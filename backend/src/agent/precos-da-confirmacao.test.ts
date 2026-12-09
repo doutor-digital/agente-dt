@@ -4,7 +4,13 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { precosDaFonte, valorDaConfirmacao } from './precos-da-confirmacao.js';
+import { precosDaFonte as precosCompletos, valorDaConfirmacao } from './precos-da-confirmacao.js';
+
+/** Os preços lidos, sem o contador interno (`leu`). */
+const precosDaFonte = (t: string) => {
+  const { leu: _leu, ...resto } = precosCompletos(t);
+  return resto;
+};
 import { PRECOS_SALTO, PRECOS_TATUI } from './fixtures/precos-salto-tatui.js';
 
 test('lê os três preços do texto real de Salto: 250 no dia, 200 antecipado, 150 de conveniado', () => {
@@ -93,4 +99,28 @@ test('nits do 2º review: «sem fila e com pagamento antecipado», «consulta de
   assert.equal(retorno.noDia, 250);
   assert.equal(retorno.ambiguo.noDia, false);
   assert.equal(precosDaFonte('Valores a partir do dia 10. R$ 200 antecipado e R$ 250 no dia.').antecipado, 200);
+});
+
+test('rótulo ANTES do valor: «Antecipado R$ 200, no dia R$ 250» — o 200 é antecipado e o 250 é do dia (o «no dia» é rótulo do 250)', () => {
+  const p = precosDaFonte('Antecipado R$ 200, no dia R$ 250.');
+  assert.equal(p.antecipado, 200);
+  assert.equal(p.noDia, 250);
+  assert.equal(valorDaConfirmacao('Antecipado R$ 200, no dia R$ 250.', 'na_clinica', undefined), 250);
+  assert.equal(valorDaConfirmacao('Antecipado R$ 200, no dia R$ 250.', 'pix_antecipado', undefined), 200);
+  // o formato de sufixo segue igual
+  const s = precosDaFonte('R$ 250 no dia, R$ 200 antecipado.');
+  assert.equal(s.noDia, 250);
+  assert.equal(s.antecipado, 200);
+});
+
+test('frase com «sessão»: só o valor da sessão sai, o da avaliação na mesma frase fica', () => {
+  const p = precosDaFonte('Sessão avulsa R$ 150 no dia, avaliação R$ 250 no dia.');
+  assert.equal(p.noDia, 250);
+  assert.equal(p.ambiguo.noDia, false);
+});
+
+test('vírgula: «R$ 250, pagando no dia, ou R$ 200 se antecipar» — o rótulo entre os valores é do primeiro quando o segundo tem o seu', () => {
+  const p = precosDaFonte('Avaliação R$ 250, pagando no dia, ou R$ 200 se antecipar.');
+  assert.equal(p.noDia, 250);
+  assert.equal(p.antecipado, 200);
 });

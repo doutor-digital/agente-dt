@@ -38,6 +38,7 @@ import { startLeadPausaWorker, stopLeadPausaWorker } from './lib/lead-pausa-work
 import { startSlaAlertWorker, stopSlaAlertWorker } from './lib/sla-alert-worker.js';
 import { startSemRespostaWorker, stopSemRespostaWorker } from './lib/sem-resposta-worker.js';
 import { ROTA_WEBHOOK_KOMMO, parserDoWebhookKommo } from './lib/parser-webhook-kommo.js';
+import { guardarCorpoCruSeForRota } from './lib/corpo-cru-webhook.js';
 import { startAgendamentoPerdidoWorker, stopAgendamentoPerdidoWorker } from './lib/agendamento-perdido-worker.js';
 import { startPrometeuSemMarcarWorker, stopPrometeuSemMarcarWorker } from './lib/prometeu-sem-marcar-worker.js';
 import { startEtiquetasAutoWorker, stopEtiquetasAutoWorker } from './lib/etiquetas-auto-worker.js';
@@ -94,6 +95,7 @@ import { startCartoesParaJuntarWorker, stopCartoesParaJuntarWorker } from './lib
 import { startTipoLeadChegadaWorker, stopTipoLeadChegadaWorker } from './lib/tipo-lead-chegada-worker.js';
 import { startLigacaoWhatsappWorker, stopLigacaoWhatsappWorker } from './controllers/ligacao-whatsapp.controller.js';
 import { startChatwootReguaWorker, stopChatwootReguaWorker } from './lib/chatwoot-regua-worker.js';
+import { startRevisaoDiariaWorker, stopRevisaoDiariaWorker } from './lib/revisao-diaria-worker.js';
 import { startVigiaDeCaixa, stopVigiaDeCaixa } from './lib/caixa-vigia.js';
 import { startAgendadosSemPixWorker, stopAgendadosSemPixWorker } from './lib/agendados-sem-pix-worker.js';
 import { contaChatwootDoAmbiente, criarContextoChatwoot } from './mcp-remoto/chatwoot.js';
@@ -101,6 +103,7 @@ import { startCrmTarefasWorker, stopCrmTarefasWorker } from './lib/crm-tarefas-w
 import { startCrmDemoraWorker, stopCrmDemoraWorker } from './lib/crm-demora-worker.js';
 import { paginaTarefasHandler } from './controllers/tarefas.controller.js';
 import { paginaMetricasHandler } from './controllers/metricas-v1.controller.js';
+import { paginaRelatoriosHandler } from './controllers/relatorios.controller.js';
 import { startChatwootAgendaWorker } from './lib/chatwoot-agenda.js';
 import { retomarVigiasDoRegistro } from './lib/chatwoot-ia.js';
 import { startChatwootDuplicadosWorker, stopChatwootDuplicadosWorker } from './lib/chatwoot-duplicados.js';
@@ -203,12 +206,8 @@ async function main(): Promise<void> {
   app.use(
     express.json({
       limit: '1mb',
-      verify: (req, _res, buf) => {
-        const url = (req as express.Request).url ?? '';
-        if (url.includes('/webhooks/') && (url.endsWith('/meta') || url.split('?')[0].endsWith('/whatsapp/ligacoes'))) {
-          (req as RawBodyRequest).rawBody = Buffer.from(buf);
-        }
-      },
+      // corpo cru das rotas que conferem assinatura da Meta (meta, instagram, facebook, ligações): pelo CAMINHO, sem a query string (corpo-cru-webhook.ts)
+      verify: (req, _res, buf) => guardarCorpoCruSeForRota(req as RawBodyRequest, buf),
     }),
   );
 
@@ -243,6 +242,8 @@ async function main(): Promise<void> {
   app.get('/funil/tarefas', paginaTarefasHandler);
   // «Métricas» (02/12): custo do WhatsApp, modelos e situação das fontes da Meta, SÓ para a gestão da conta (a API `/api/v1` é quem recusa os demais). Mesmo caminho das outras telas.
   app.get('/funil/metricas', paginaMetricasHandler);
+  // «Relatórios» (08/12): leads novos, de onde vieram, agendaram/compareceram/fecharam. SÓ a administradora; a página é só a moldura (a API confere o papel).
+  app.get('/funil/relatorios', paginaRelatoriosHandler);
   // Assistente da atendente: a página do painel (iframe do botão que entra pelo menu.js).
   app.get('/assistente', paginaAssistenteHandler);
 
@@ -369,6 +370,7 @@ async function main(): Promise<void> {
       startPreencheCamposWorker();
       startBlingRenovacaoWorker();
       startChatwootReguaWorker();
+      startRevisaoDiariaWorker(); // sinais de erro + revisão das 7h: nasce desligada (CHATWOOT_SINAIS_SLUGS), só Parauapebas, só lê
       startVigiaDeCaixa(criarContextoChatwoot(contaChatwootDoAmbiente())); // vigia de caixa parada: nasce em seco (chave por unidade)
       startAgendadosSemPixWorker(); // lista da manhã «agendados sem Pix» (chave por unidade; nasce em seco; sem PLUGGY_ITENS não faz nada)
       startCrmTarefasWorker();
@@ -413,6 +415,7 @@ async function main(): Promise<void> {
       stopPreencheCamposWorker();
       stopBlingRenovacaoWorker();
       stopChatwootReguaWorker();
+      stopRevisaoDiariaWorker();
       stopVigiaDeCaixa();
       stopAgendadosSemPixWorker();
       stopCrmTarefasWorker();

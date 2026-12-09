@@ -137,9 +137,9 @@ export function historicoSilencia(raw: any): boolean {
   return importadaDaKommo(raw) ? intactaDesdeAImportacao(raw) : true;
 }
 /** Arquivo que mesmo assim vale no funil: tem etapa (a do Kommo, gravada na unificação). */
-export function arquivoComEtapa(raw: any): boolean {
+export function arquivoComEtapa(raw: any, agora: Date = new Date()): boolean {
   const etapa = raw?.custom_attributes?.etapa;
-  return ehArquivo(raw) && typeof etapa === 'string' && etapa.trim() !== '';
+  return ehArquivo(raw, agora) && typeof etapa === 'string' && etapa.trim() !== '';
 }
 /* GERENTE_DA_CAIXA (re-exportada acima): caixa → agente gerente (lead quente parado vai para ela; decisão 26 do João). Parauapebas: Cleia (id 4). */
 /**
@@ -251,6 +251,8 @@ export interface DadosDaUnidade {
   pixKey: string | null;
   /** valor da consulta com pagamento antecipado, em reais */
   valorAntecipado: number | null;
+  /** valor da consulta paga no dia, em reais (o portão `chatwoot-um-cerebro` só deixa a Sofia citar os valores que estão nos dados da unidade) */
+  valorNoDia?: number | null;
   /** os textos dos modelos COM os dados desta unidade (`textosDoSlug`); sem isto vale `TEXTOS_PARAU` (Parauapebas, como sempre) */
   textos?: Readonly<Record<string, string>>;
   /** prefixo dos modelos desta unidade na Meta ("parau_"); sem isto o nome na Meta é o nome base */

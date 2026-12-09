@@ -77,9 +77,9 @@ test('quem já pagou não é cobrado, com ou sem trava', () => {
 
 test('o worker monta `semAntecipado` só quando a unidade realmente não recebe antecipado (a taxa de reserva obrigatória vence)', () => {
   const unit = { name: 'Clínica', pixKey: 'k', sourceProdutos: '', systemPrompt: '' };
-  assert.equal(dadosDaUnidadeDaRegua(unit, 'nenhuma-unidade').semAntecipado, undefined, 'sem a flag: como sempre');
-  assert.equal(dadosDaUnidadeDaRegua({ ...unit, acceptsAdvancePayment: true }, 'nenhuma-unidade').semAntecipado, undefined);
-  assert.equal(dadosDaUnidadeDaRegua({ ...unit, acceptsAdvancePayment: null }, 'nenhuma-unidade').semAntecipado, undefined);
-  assert.equal(dadosDaUnidadeDaRegua({ ...unit, acceptsAdvancePayment: false }, 'nenhuma-unidade').semAntecipado, true);
-  assert.equal(dadosDaUnidadeDaRegua({ ...unit, acceptsAdvancePayment: false, spineBookingRequiresPayment: true }, 'nenhuma-unidade').semAntecipado, undefined, 'a taxa obrigatória é um antecipado');
+  assert.equal(dadosDaUnidadeDaRegua(unit, 'nenhuma-unidade', null).semAntecipado, undefined, 'sem a flag: como sempre');
+  assert.equal(dadosDaUnidadeDaRegua({ ...unit, acceptsAdvancePayment: true }, 'nenhuma-unidade', null).semAntecipado, undefined);
+  assert.equal(dadosDaUnidadeDaRegua({ ...unit, acceptsAdvancePayment: null }, 'nenhuma-unidade', null).semAntecipado, undefined);
+  assert.equal(dadosDaUnidadeDaRegua({ ...unit, acceptsAdvancePayment: false }, 'nenhuma-unidade', null).semAntecipado, true);
+  assert.equal(dadosDaUnidadeDaRegua({ ...unit, acceptsAdvancePayment: false, spineBookingRequiresPayment: true }, 'nenhuma-unidade', null).semAntecipado, undefined, 'a taxa obrigatória é um antecipado');
 });

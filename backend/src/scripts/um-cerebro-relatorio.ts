@@ -27,7 +27,7 @@ async function main(): Promise<void> {
   console.log(`# um cérebro só — caixa ${caixa}, últimos ${dias} dia(s): ${r.length} decisões`);
   for (const l of r) {
     console.log(
-      [`conversa ${l.conversa}`, l.regra, `saiu=${l.saiu}`, `cérebro=${l.cerebro}`, l.motivo, l.detalhe, l.divergenciaDeEtapa ? `etapa: ${l.divergenciaDeEtapa}` : '', l.novo ? `texto novo: ${l.novo}` : ''].filter(Boolean).join(' | '),
+      [`conversa ${l.conversa}`, l.regra, `saiu=${l.saiu}`, `cérebro=${l.cerebro}`, l.motivo, l.detalhe, l.divergenciaDeEtapa ? `etapa: ${l.divergenciaDeEtapa}` : '', l.recusa ?? '', l.ressalvas.join(','), l.novo ? `texto novo: ${l.novo}` : ''].filter(Boolean).join(' | '),
     );
   }
   console.log('\n# totais');

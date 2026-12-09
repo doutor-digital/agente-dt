@@ -168,7 +168,10 @@ import {
   funilTarefaFeitaHandler,
   funilTarefaHandler,
 } from '../controllers/funil.controller.js';
+import { relatoriosLeadsHandler } from '../controllers/relatorios.controller.js';
 import { assistenteModeloPreenchidoHandler, assistenteAvaliarHandler, assistenteRespostasHandler, assistenteEstadoHandler, assistentePausaAcaoHandler, assistentePausaEstadoHandler, assistentePerguntarHandler, assistenteSugerirHandler } from '../controllers/assistente.controller.js';
+import { historicoConversaHandler } from '../controllers/historico-antigo.controller.js';
+import { secaoDaConversaHandler } from '../controllers/secao-paciente.controller.js';
 import { robosAutomacaoMudarHandler, robosAutomacoesHandler, robosEnviadosHandler, robosHandler, robosMudarHandler } from '../controllers/robos.controller.js';
 import { ligarInfoHandler, ligarRegistrarHandler } from '../controllers/ligar.controller.js';
 import { tarefasBuscarHandler, tarefasCancelarHandler, tarefasConfirmarHandler, tarefasContextoHandler, tarefasCriarHandler, tarefasEditarHandler, tarefasFeitaHandler, tarefasHandler, tarefasModelosHandler, tarefasRecentesHandler, tarefasResultadoHandler, tarefasZapHandler } from '../controllers/tarefas.controller.js';
@@ -252,6 +255,7 @@ import {
 } from '../controllers/ponte-acoes.controller.js';
 import { faxinaConversasHandler, avisoNaoLidasHandler, preencheCamposHandler } from '../controllers/faxina.controller.js';
 import { relatorioRedeDiariaHandler } from '../controllers/relatorio-rede.controller.js';
+import { lerRevisaoHandler, mudarStatusDaRevisaoHandler, mudarStatusDoSinalHandler, casosDeTesteHandler } from '../controllers/revisao-diaria.controller.js';
 import { relatorioMensalRedeHandler } from '../controllers/relatorio-mensal-rede.controller.js';
 import {
   cerebroPanoramaHandler,
@@ -514,6 +518,11 @@ apiRouter.post('/public/assistente/pausa', assistentePausaAcaoHandler);
 apiRouter.post('/public/assistente/avaliar', assistenteAvaliarHandler);
 apiRouter.get('/public/assistente/respostas', assistenteRespostasHandler);
 apiRouter.post('/public/assistente/modelo-preenchido', assistenteModeloPreenchidoHandler);
+// Tela «Relatórios» do CRM: SÓ a administradora da conta (papel conferido no servidor), só nas contas de CHATWOOT_RELATORIOS_CONTAS. Só leitura.
+apiRouter.get('/public/relatorios/leads', relatoriosLeadsHandler);
+// O histórico antigo do paciente (mensagens de antes do CRM novo) acima da conversa: só leitura, login do Chatwoot de quem abriu a conversa.
+apiRouter.get('/public/historico/conversa', historicoConversaHandler);
+apiRouter.get('/public/paciente/conversa', secaoDaConversaHandler);
 
 // Widgets privados do Kommo (coluna do cartão) leem a agenda da franquia com chave por unidade (sem sessão).
 apiRouter.get('/public/widget/:slug/ping', widgetPingHandler);
@@ -616,6 +625,11 @@ apiRouter.post('/alertas/nao-lidas', chaveDeServicoOuSessao(requireAuth, require
 // é quem manda, depois de o texto ser aprovado. Acima do requireAuth pelo mesmo motivo das rotas
 // de cima: com chave de serviço, o 401 global viria antes de alguém olhar a chave.
 apiRouter.get('/relatorios/rede-diaria', chaveDeServicoOuSessao(requireAuth, requireSuperAdmin), relatorioRedeDiariaHandler);
+// Revisão diária das mensagens automáticas + sinais de erro do paciente (Parauapebas, só leitura; o status é a única escrita): só administrador geral.
+apiRouter.get('/revisao-diaria', requireAuth, requireSuperAdmin, lerRevisaoHandler);
+apiRouter.post('/revisao-diaria/:id/status', requireAuth, requireSuperAdmin, mudarStatusDaRevisaoHandler);
+apiRouter.get('/sinais-de-erro/casos-de-teste', requireAuth, requireSuperAdmin, casosDeTesteHandler);
+apiRouter.post('/sinais-de-erro/:id/status', requireAuth, requireSuperAdmin, mudarStatusDoSinalHandler);
 // Franquia + custo de WhatsApp do mês (alimenta o relatório mensal de CRM). SÓ LEITURA, mesma chave de serviço.
 apiRouter.get('/relatorios/mensal-rede', chaveDeServicoOuSessao(requireAuth, requireSuperAdmin), relatorioMensalRedeHandler);
 apiRouter.post('/campos/preencher', chaveDeServicoOuSessao(requireAuth, requireSuperAdmin), preencheCamposHandler);

@@ -521,7 +521,7 @@ export async function abrirTarefaParaEquipe(args: {
   leadId: number;
   kommo: Pick<KommoClient, 'createTask' | 'getLead'>;
   recorder: Pick<TraceRecorder, 'step'>;
-  motivo: 'comprovante' | 'desmarcada' | 'insistiu_na_clinica' | 'cadastro_duplicado' | 'agenda_sem_conferir' | 'conferir_extrato' | 'comprovante_recusado' | 'anexo_nao_lido' | 'sinal_pix_falhou' | 'sinal_pix_sem_registro' | 'sinal_incerto' | 'sinal_em_andamento';
+  motivo: 'comprovante' | 'desmarcada' | 'insistiu_na_clinica' | 'cadastro_duplicado' | 'agenda_sem_conferir' | 'conferir_extrato' | 'comprovante_recusado' | 'anexo_nao_lido' | 'sinal_pix_falhou' | 'sinal_pix_sem_registro' | 'sinal_incerto' | 'sinal_em_andamento' | 'confirmacao_sem_marcar';
   dedupe?: Dedupe;
   agora?: () => number;
   /** Avisa o João quando a tarefa não saiu: o paciente já ouviu "a equipe confirma em 1 hora". */
@@ -543,7 +543,7 @@ export async function abrirTarefaParaEquipe(args: {
 }): Promise<'criada' | 'repetida' | 'falhou'> {
   const { slug, unitId, leadId, kommo, recorder, motivo } = args;
   const dedupe = args.dedupe ?? { avisoRecente, marcarAviso };
-  const chaveBase = { comprovante: 'comprovante_so_equipe', desmarcada: 'consulta_desmarcada_afirmada', insistiu_na_clinica: 'taxa_insistiu_na_clinica', cadastro_duplicado: 'cadastro_possivel_duplicado', agenda_sem_conferir: 'agenda_horario_sem_conferir', conferir_extrato: 'conferir_extrato', comprovante_recusado: 'comprovante_nao_aceito', anexo_nao_lido: 'anexo_nao_lido', sinal_pix_falhou: 'sinal_pix_falhou', sinal_pix_sem_registro: 'sinal_pix_sem_registro', sinal_incerto: 'sinal_incerto', sinal_em_andamento: 'sinal_em_andamento' }[motivo];
+  const chaveBase = { comprovante: 'comprovante_so_equipe', desmarcada: 'consulta_desmarcada_afirmada', insistiu_na_clinica: 'taxa_insistiu_na_clinica', cadastro_duplicado: 'cadastro_possivel_duplicado', agenda_sem_conferir: 'agenda_horario_sem_conferir', conferir_extrato: 'conferir_extrato', comprovante_recusado: 'comprovante_nao_aceito', anexo_nao_lido: 'anexo_nao_lido', sinal_pix_falhou: 'sinal_pix_falhou', sinal_pix_sem_registro: 'sinal_pix_sem_registro', sinal_incerto: 'sinal_incerto', sinal_em_andamento: 'sinal_em_andamento', confirmacao_sem_marcar: 'confirmacao_padronizada_sem_marcar' }[motivo];
   const chave = args.chaveExtra ? `${chaveBase}:${args.chaveExtra}` : chaveBase;
   try {
     if (await dedupe.avisoRecente(unitId, leadId, chave, args.janelaMs ?? (motivo === 'comprovante' || motivo === 'comprovante_recusado' || motivo === 'anexo_nao_lido' ? JANELA_COMPROVANTE_MS : undefined))) return 'repetida';
@@ -572,6 +572,7 @@ export async function abrirTarefaParaEquipe(args: {
       sinal_pix_sem_registro: `CONFERIR O PIX DO SINAL · ${slug}${quem} · a IA gerou o link do sinal no Asaas e mandou ao paciente, mas o link NÃO ficou registrado no agente: a baixa automática não vai enxergar o pagamento. Conferir no Asaas da unidade se ele pagou (referência sofia-sinal:${slug}:<cartão>) e marcar «✓ Consulta pg antecipado» à mão.`,
       sinal_em_andamento: `SINAL EM ANDAMENTO · ${slug}${quem} · já existe um sinal em andamento para este cartão (outra geração, do comercial ou do Resgate, ainda está entregando o link ao paciente). NÃO envie outro Pix nem outro link. A IA disse que o sinal chega por aqui em instantes: só confira se ele não chegar.`,
       sinal_incerto: `CONFIRMAR O LINK DO SINAL · ${slug}${quem} · a InfinitePay não respondeu com clareza ao criar o link do sinal: ele PODE existir. A IA NÃO mandou link nem Pix e disse ao paciente que a equipe confirma em instantes. Confirmar o link no app da InfinitePay ANTES de cobrar de novo (o paciente nunca pode ficar com dois meios de pagar): se existir, mandar o mesmo link; se não existir, mandar o Pix do sinal.`,
+      confirmacao_sem_marcar: `CONFERIR MARCAÇÃO · ${slug}${quem} · a IA escreveu a confirmação do agendamento («Agendado ✔ … dia e hora») SEM marcar na agenda. A mensagem NÃO foi enviada: o paciente recebeu o pedido para confirmar dia e horário, e a IA segue ligada e marca sozinha quando ele responder. NÃO marque agora. Veja a conversa e a agenda: se a IA já marcou, nada a fazer; se em 1 h não houver consulta marcada, marque na franquia e confirme ao paciente.`,
       comprovante_recusado: `VER COMPROVANTE · ${slug}${quem} · a IA NÃO aceitou o comprovante que o paciente mandou e pediu outro; a consulta NÃO foi marcada. Se ele disser que já pagou, conferir no extrato e lançar a consulta.`,
     }[motivo];
     const agora = args.agora ?? Date.now;
@@ -598,6 +599,7 @@ export async function abrirTarefaParaEquipe(args: {
       agenda_sem_conferir: `a tarefa de conferir o HORÁRIO NÃO saiu (lead ${leadId}): ${erro}. A IA foi instruída a não prometer retorno da equipe nesse caso; ainda assim o paciente ficou sem resposta sobre o horário: avisar a equipe à mão.`,
       cadastro_duplicado: `a tarefa de conferir o CADASTRO em dobro NÃO saiu (lead ${leadId}): ${erro}. A IA não prometeu nada por causa dela, mas a equipe não sabe do outro cadastro: avisar à mão.`,
       anexo_nao_lido: `a tarefa «ver anexo» (imagem/PDF que o servidor não conseguiu ler) não saiu (lead ${leadId}): ${erro}. O paciente pode ter mandado o comprovante e ninguém da equipe sabe: avisar à mão.`,
+      confirmacao_sem_marcar: `a tarefa «conferir marcação» (a IA escreveu «Agendado ✔» sem marcar; a mensagem não saiu) não saiu (lead ${leadId}): ${erro}. O paciente pode ter escolhido horário e ninguém da equipe sabe: ver a conversa e a agenda à mão (a IA segue ligada e marca sozinha: NÃO marque na hora, só se em 1 h não houver consulta).`,
       comprovante_recusado: `a tarefa «ver comprovante» (comprovante NÃO aceito pela IA) não saiu (lead ${leadId}): ${erro}. O paciente foi convidado a mandar outro comprovante e a equipe não sabe do motivo: avisar à mão se ele insistir.`,
       sinal_pix_sem_registro: `a IA mandou o link do sinal (lead ${leadId}) que NÃO ficou registrado E a tarefa «conferir o Pix do sinal» NÃO saiu: ${erro}. Conferir no Asaas da unidade se o paciente pagou.`,
       sinal_em_andamento: `há um sinal em andamento (lead ${leadId}) e a tarefa «sinal em andamento» NÃO saiu: ${erro}. NÃO mande outro Pix; conferir se o paciente recebeu o link.`,

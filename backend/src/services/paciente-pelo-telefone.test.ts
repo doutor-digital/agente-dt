@@ -1,6 +1,6 @@
 /**
- * Chave `consulta-pelo-telefone`. O caso Sérgio (Petrópolis, lead 5979131, 16/11/2026): WhatsApp da Natalia, cartão «Lead 25», consulta de 17/11 11:30 no
- * nome do Sérgio. O índice de telefones já tinha o cadastro; a Sofia não perguntou e disse «olhei aqui e não encontrei nenhuma consulta marcada».
+ * Chave `consulta-pelo-telefone`. O caso real (Petrópolis, lead 5979131, 16/11/2026): WhatsApp de uma familiar, cartão «Lead 25», consulta de 17/11 11:30 no
+ * nome do paciente. O índice de telefones já tinha o cadastro; a Sofia não perguntou e disse «olhei aqui e não encontrei nenhuma consulta marcada».
  *
  * Desenho final (4ª rodada do sênior): o telefone NÃO prova de quem é o cadastro, então o bloco (`<cadastro_pelo_telefone>`, etiqueta própria) só diz
  * que EXISTE cadastro — nunca data, hora, fisioterapeuta, nome nem valor.

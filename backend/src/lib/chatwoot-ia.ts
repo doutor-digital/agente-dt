@@ -24,7 +24,7 @@ import { logger } from './logger.js';
 import { prisma } from './prisma.js';
 import { estadoDaAutomacao, type Estado } from './automacoes-estado.js';
 import { chamar, contaChatwootDoAmbiente, contasDoChatwoot, contextoDoAmbiente, donaDaConta, ehContaDoAmbiente, tokenParaChaveDaConta, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
-import { configDaUnidade, contaDaCaixa, contaDaUnidade, unidadeDaCaixa } from './chatwoot-unidades.js';
+import { automacaoNaCaixa, caixasCloudDaAutomacao, caixasDaAutomacao, configDaUnidade, contaDaCaixa, contaDaUnidade, unidadeDaCaixa } from './chatwoot-unidades.js';
 import { CAIXAS_REGUA } from './chatwoot-regua.js';
 import { FERRAMENTAS_QUE_GRAVAM } from './chatwoot-um-cerebro.js';
 import { aplicarEtiqueta, eventoDeEtiqueta, portasDaPonte, type PortasDaPonte } from './chatwoot-etiquetas.js';
@@ -42,7 +42,7 @@ import { ehMensagemDeEspera } from './crm-demora/marca.js';
 import { atendimentoLigado, comecarAtendimento, conferirAtendimento, encerrarAtendimento, eventoDeAtendimento, portaDoAtendimento } from './chatwoot-sofia-atendendo.js';
 import { rodarTesteDaSofia } from '../controllers/playground.controller.js';
 import { cartaoNoKommoDaUnidade } from './chatwoot-cartao-kommo.js';
-import { confereCartaoNoKommo, kommoCortado, tratamentoNaFranquia } from './kommo-cortado.js';
+import { confereCartaoNoKommo, kommoCortado, kommoNaoAtendeCaixa, tratamentoNaFranquia } from './kommo-cortado.js';
 import { consultarFranquia } from './paciente-em-tratamento.js';
 import { agendarIndice } from './franquia-indice-telefones.js';
 import { foraDoHorarioDaIa } from './chatwoot-horario-da-ia.js';
@@ -51,6 +51,7 @@ import { dataPorExtenso } from './feriados.js';
 import { conferirSofiaParou, DESFECHOS_QUE_PARAM, estadoDoAlerta, minutosDoAlerta, retomarDoRegistro, type EventoDoRegistro } from './chatwoot-sofia-parou.js';
 import type { CartaoNoKommo } from './chatwoot-cartao-kommo.js';
 import { portaDoChatwoot, type ConversaLida, type PortaDoChatwoot } from './chatwoot-porta.js';
+import { contextoDoPaciente, ID_CONTEXTO, portaDoContextoNoChatwoot } from './chatwoot-contexto-paciente.js';
 import { combinadoPelaEquipe, consultaDosAtributos, consultasReaisDoPaciente, diaEHoraNoFuso, divergenciaDoCombinado, idsDaIntegracao, type ConsultaReal } from './chatwoot-horario-combinado.js';
 import { SpineService } from '../services/spine.service.js';
 import { avisarJoao } from './alerta-whatsapp.js';
@@ -105,7 +106,8 @@ export interface MensagemDoPaciente {
 }
 
 /** Corpo do webhook do Chatwoot → mensagem do paciente numa caixa do mapa, ou null. */
-export function mensagemDoPaciente(corpo: any, caixas: Readonly<Record<number, string>> = CAIXAS_REGUA): MensagemDoPaciente | null {
+// o padrão são as caixas em que a SOFIA atende: toda caixa sem lista de automações (as de sempre) + as que listam `chatwoot-ia` (o 0153)
+export function mensagemDoPaciente(corpo: any, caixas: Readonly<Record<number, string>> = caixasDaAutomacao(ID_IA)): MensagemDoPaciente | null {
   if (corpo?.event !== 'message_created') return null;
   const tipo = corpo?.message_type;
   if (!(tipo === 'incoming' || tipo === 0)) return null;
@@ -255,14 +257,28 @@ export interface PortasDaIa {
   /**
    * Só na unidade que saiu da Kommo (kommo-cortado.ts): o paciente está EM TRATAMENTO na franquia? Devolve o motivo (a Sofia cala) ou null.
    * Nunca lança (franquia fora do ar = null, a Sofia segue). Opcional: os testes que não tratam disso não precisam.
+   * `estrito`: força a regra da unidade cortada (avaliação recente e franquia que não conferiu também calam) — a CAIXA que o Kommo não atende
+   * (`kommoNaoAtendeCaixa`) pede assim, porque lá o cartão não segura ninguém. Ausente: vale o da unidade (`kommoCortado`).
    */
-  tratamentoNaFranquia?(unit: Unit, telefone: string): Promise<string | null>;
-  sofia(unit: Unit, falas: Fala[], pedido: { conversa: number; modo: ModoDaSofia; lida: ConversaLida; continuacao?: string }): Promise<ResultadoDaSofia | null>;
+  tratamentoNaFranquia?(unit: Unit, telefone: string, estrito?: boolean): Promise<string | null>;
+  sofia(unit: Unit, falas: Fala[], pedido: { conversa: number; modo: ModoDaSofia; lida: ConversaLida; continuacao?: string; contexto?: string | null }): Promise<ResultadoDaSofia | null>;
+  /**
+   * O bloco «o que o sistema já sabe deste paciente» (cadastro antigo + outras conversas do MESMO contato/telefone), ou null. Só LÊ; nunca lança. Com a chave
+   * `chatwoot-contexto-paciente` desligada devolve null sem chamar nada; em «só no papel» calcula e registra os números mas devolve null. Opcional: os testes
+   * que não tratam disso não precisam.
+   */
+  contextoDoPaciente?(a: { slug: string; caixa: number; conversa: number; lida: ConversaLida; mensagens: any[] }): Promise<string | null>;
+  /**
+   * Em que estado está o contexto por paciente PARA ESTA CAIXA (síncrono, não lê nada): `desligado` = a rodada nem chama `contextoDoPaciente`; `seco` = a rodada
+   * dispara o cálculo SEM esperar (o resultado é jogado fora; só números no log), para que o «só no papel» nunca atrase a resposta; `ligado` = a rodada espera o
+   * bloco (teto de 8 s dentro do próprio cálculo). Ausente: vale `ligado` (as portas de teste que só trazem `contextoDoPaciente`).
+   */
+  estadoDoContexto?(a: { slug: string; caixa: number }): 'desligado' | 'seco' | 'ligado';
   agendar(fn: () => void, ms: number): unknown;
   cancelar(t: unknown): void;
   hoje(): string;
   /** a Sofia marcou uma consulta (só no ligado): o aviso no WhatsApp do João, se a automação «chatwoot-aviso-agendamento» está ligada (no papel, só uma linha de registro no banco: nenhuma nota na conversa) */
-  avisarAgendamento?(a: { slug: string; unidade: string; conversa: number; paciente: string | null; data: string; hora: string }): Promise<void>;
+  avisarAgendamento?(a: { slug: string; caixa: number; unidade: string; conversa: number; paciente: string | null; data: string; hora: string }): Promise<void>;
   /** o instante de agora (horário da clínica, feriado); opcional: o teste fixa, o real usa o relógio */
   agora?(): Date;
   /** grava a etapa da conversa (o resgate de «Perdido» → «Resgate», depois de a resposta sair); opcional: os testes que não tratam disso não precisam */
@@ -307,8 +323,18 @@ export async function cartaoNoKommoDaIa(
 }
 
 /**
- * Pergunta à franquia se o telefone é de paciente EM TRATAMENTO (motivo = a Sofia cala; null = segue). Unidade que saiu da Kommo: regra estrita
- * (inclui avaliação recente e franquia que não conferiu). Unidade que ainda tem Kommo: só tratamento ativo ou sessão futura (`tratamentoNaFranquia`, `estrito`).
+ * O portão do cartão para a CAIXA onde a mensagem chegou (`kommoNaoAtendeCaixa`, nasce desligado): `consultaCartao` = vale a trava do cartão ativo no
+ * Kommo (decisão 31); `estrito` = o que se pede à franquia (`true` = regra estrita da unidade cortada; `undefined` = o da unidade). Os DOIS pontos que
+ * leem o cartão (o selo «Sofia atendendo» e a rodada) usam esta função, para nunca discordarem.
+ */
+function portaoDoCartao(unit: Pick<Unit, 'slug'>, caixa: number): { consultaCartao: boolean; estrito: true | undefined } {
+  const semKommo = kommoNaoAtendeCaixa(unit.slug, caixa);
+  return { consultaCartao: !semKommo, estrito: semKommo ? true : undefined };
+}
+
+/**
+ * Pergunta à franquia se o telefone é de paciente EM TRATAMENTO (motivo = a Sofia cala; null = segue). Regra estrita (`estrito`: unidade que saiu da Kommo,
+ * ou caixa que o Kommo não atende — `kommoNaoAtendeCaixa`) inclui avaliação recente e franquia que não conferiu. Unidade que ainda tem Kommo: só tratamento ativo ou sessão futura (`tratamentoNaFranquia`, `estrito`).
  * Pede antes a carga do índice de telefones (idempotente, 1 por dia): na unidade cortada este é o único caminho que pede — os outros
  * que pedem (paciente-em-tratamento-porta, perdido-reabre, cutucada) são do Kommo, que não recebe mais a unidade. Nunca lança.
  * `deps` só o teste troca.
@@ -317,6 +343,7 @@ export async function perguntarTratamentoNaFranquia(
   unit: Unit,
   telefone: string,
   deps: { agendar?: (u: Unit) => void; consultar?: typeof consultarFranquia } = {},
+  estrito: boolean = kommoCortado(unit.slug),
 ): Promise<string | null> {
   try {
     (deps.agendar ?? agendarIndice)(unit);
@@ -324,11 +351,10 @@ export async function perguntarTratamentoNaFranquia(
     logger.warn({ err: String(err), unit: unit.slug }, `${ID_IA}: não consegui pedir a carga do índice de telefones da franquia`);
   }
   const sinal = await (deps.consultar ?? consultarFranquia)(unit, telefone);
-  const cortada = kommoCortado(unit.slug);
-  const motivo = tratamentoNaFranquia(sinal, cortada);
-  // só a unidade cortada avisa em warn (lá a franquia é a única barreira); onde o Kommo ainda segura, «sem franquia/índice não carregado» é rotina
+  const motivo = tratamentoNaFranquia(sinal, estrito);
+  // só a regra estrita avisa em warn (lá a franquia é a única barreira); onde o Kommo ainda segura, «sem franquia/índice não carregado» é rotina
   if (!motivo && sinal.tipo === 'indisponivel') {
-    (cortada ? logger.warn : logger.info).call(logger, { unit: unit.slug, motivo: sinal.motivo }, `${ID_IA}: ${cortada ? 'unidade sem Kommo — ' : ''}a franquia não respondeu sobre o telefone (${sinal.motivo}); a Sofia segue`);
+    (estrito ? logger.warn : logger.info).call(logger, { unit: unit.slug, motivo: sinal.motivo }, `${ID_IA}: ${estrito ? 'sem Kommo aqui (unidade cortada ou caixa listada) — ' : ''}a franquia não respondeu sobre o telefone (${sinal.motivo}); a Sofia segue`);
   }
   return motivo;
 }
@@ -336,11 +362,12 @@ export async function perguntarTratamentoNaFranquia(
 /** `tokenRobo`: o token do robô DESTA conta (undefined = o de Parauapebas, `CHATWOOT_SOFIA_BOT_TOKEN`; null = sem robô; texto = o da clínica de conta própria). */
 /** O aviso de agendamento em SECO: só grava a linha da medição em `chatwoot_regua_disparo` (a caixa é a da unidade); nenhuma nota na conversa. Devolve a linha gravada (ou null). */
 export async function registrarAvisoEmSeco(
-  a: { slug: string; conversa: number; data: string; hora: string },
+  a: { slug: string; conversa: number; data: string; hora: string; caixa: number | null },
   texto: string,
   gravar: (dados: { caixa: number; conversationId: number; regra: string; chave: string; modo: string; texto: string }) => Promise<unknown> = (data) => prisma.chatwootReguaDisparo.create({ data }),
 ): Promise<{ caixa: number; conversationId: number; regra: string; chave: string; modo: string; texto: string } | null> {
-  const caixa = Number(Object.entries(CAIXAS_REGUA).find(([, slug]) => slug === a.slug)?.[0]);
+  // a caixa ONDE a conversa aconteceu; sem ela (null), a primeira caixa da unidade (como sempre foi)
+  const caixa = a.caixa ?? Number(Object.entries(CAIXAS_REGUA).find(([, slug]) => slug === a.slug)?.[0]);
   if (!Number.isInteger(caixa) || caixa <= 0) return null;
   const linha = { caixa, conversationId: a.conversa, regra: 'aviso-agendamento', chave: `${a.data}T${a.hora}`, modo: 'seco', texto: `🧪 [SECO] Aviso que iria para o WhatsApp do João: ${texto}`.slice(0, 1000) };
   try {
@@ -351,6 +378,15 @@ export async function registrarAvisoEmSeco(
     return null;
   }
   return linha;
+}
+
+/**
+ * O estado do alerta «Sofia parou» PARA ESTA CAIXA: caixa com lista de automações que não tem o alerta = desligado. Caixa 0 = caixa DESCONHECIDA (a retomada do
+ * boot rearma a vigia só com a unidade e a conversa, sem caixa): aí não há filtro por caixa, vale o estado da unidade — senão o alerta ficaria mudo depois de todo
+ * deploy, em todas as unidades.
+ */
+export function estadoDoAlertaNaCaixa(caixa: number, slug: string, estadoDaUnidade: (slug: string) => 'desligado' | 'seco' | 'ligado'): 'desligado' | 'seco' | 'ligado' {
+  return caixa === 0 || automacaoNaCaixa(caixa, 'chatwoot-sofia-parou') ? estadoDaUnidade(slug) : 'desligado';
 }
 
 export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string | null } = {}): PortasDaIa {
@@ -364,10 +400,14 @@ export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string 
   // a porta existe sempre: com o recurso desligado ela só serve para TIRAR a etiqueta que um deploy/ligação anterior deixou (abrir não faz nada)
   const atendimento = portaDoAtendimento(ctx, (conversa) => (robo ? robo.abrirParaEquipe(conversa) : Promise.resolve()));
   const vigiando = new Map<number, NodeJS.Timeout>();
+  // UMA porta de leitura do contexto por conjunto de portas (o cache do nome dos canais vive nela: refeita a cada mensagem, buscaria as caixas toda vez)
+  const portaDoContexto = portaDoContextoNoChatwoot(ctx);
   return {
     estado: (slug) => estadoDaAutomacao(slug, ID_IA, process.env.CHATWOOT_IA_SLUGS),
     unidade: (slug) => prisma.unit.findUnique({ where: { slug } }),
     async avisarAgendamento(a) {
+      // caixa com lista de automações que não tem o aviso: a Sofia marca, mas o grupo da clínica não é avisado por ela
+      if (!automacaoNaCaixa(a.caixa, 'chatwoot-aviso-agendamento')) return;
       const e = estadoDaAutomacao(a.slug, 'chatwoot-aviso-agendamento', process.env.CHATWOOT_AVISO_AGENDAMENTO_SLUGS);
       if (e === 'desligado') return;
       const texto = textoDoAviso({ unidade: a.unidade, paciente: a.paciente, dia: dataPorExtenso(a.data), hora: a.hora });
@@ -385,6 +425,27 @@ export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string 
     nota: (conversa, texto, marca) => chat.nota(conversa, texto, marca),
     // sem o robô, a Sofia sai pelo usuário conector: marca a publicação (content_attributes) para o CRM rotular «✨ Sofia (IA)» e não «modelo automático»
     publica: (conversa, texto) => (robo ? robo.publica(conversa, texto) : chat.publica(conversa, texto, { dd_sofia: true })),
+    estadoDoContexto(a) {
+      // caixa com lista de automações que não tem o contexto: desligado (nem lê o Chatwoot)
+      return automacaoNaCaixa(a.caixa, ID_CONTEXTO) ? estadoDaAutomacao(a.slug, ID_CONTEXTO, process.env.CHATWOOT_CONTEXTO_PACIENTE_SLUGS) : 'desligado';
+    },
+    async contextoDoPaciente(a) {
+      // caixa com lista de automações que não tem o contexto: nem lê o Chatwoot
+      if (!automacaoNaCaixa(a.caixa, ID_CONTEXTO)) return null;
+      const estado = estadoDaAutomacao(a.slug, ID_CONTEXTO, process.env.CHATWOOT_CONTEXTO_PACIENTE_SLUGS);
+      if (estado === 'desligado') return null;
+      const r = await contextoDoPaciente(portaDoContexto, {
+        conversa: a.conversa,
+        contatoId: a.lida.contatoId ?? null,
+        telefone: a.lida.telefone,
+        mensagensAtuais: a.mensagens,
+        // o Chatwoot da conta guarda caixas de mais de uma unidade: só as DESTA entram no contexto da Sofia
+        daUnidade: { slug: a.slug, caixa: (caixa) => unidadeDaCaixa(caixa) === a.slug },
+      });
+      // só números no log: o conteúdo das falas do paciente nunca vai para o log
+      logger.info({ conversa: a.conversa, unit: a.slug, modo: estado, ...r.medida }, `${ID_CONTEXTO}: ${estado === 'ligado' ? 'entregue à Sofia' : 'só no papel (não entregue)'}`);
+      return estado === 'ligado' ? r.bloco : null;
+    },
     registrarResposta: (r) => registrarRespostaDaSofia(r),
     registrarEvento: (e) => registrarEventoDaSofia(e),
     async agendaReal(unit, lida) {
@@ -429,7 +490,8 @@ export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string 
       const t = setTimeout(() => {
         vigiando.delete(m.conversa);
         void conferirSofiaParou(m, desfecho, {
-          estado: (slug) => estadoDoAlerta(slug),
+          // caixa com lista de automações que não tem o alerta «Sofia parou»: não avisa a equipe por ela
+          estado: (slug) => estadoDoAlertaNaCaixa(m.caixa, slug, estadoDoAlerta),
           estadoDaSofia: (slug) => estadoDaAutomacao(slug, ID_IA, process.env.CHATWOOT_IA_SLUGS),
           unidade: (slug) => prisma.unit.findUnique({ where: { slug } }),
           mensagens: async (conversa) => {
@@ -457,7 +519,7 @@ export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string 
     },
     conversa: (id) => chat.conversa(id),
     cartaoNoKommo: (unit, telefone) => cartaoNoKommoDaIa(unit, telefone),
-    tratamentoNaFranquia: (unit, telefone) => perguntarTratamentoNaFranquia(unit, telefone),
+    tratamentoNaFranquia: (unit, telefone, estrito) => perguntarTratamentoNaFranquia(unit, telefone, {}, estrito),
     sofia: (unit, falas, pedido) => rodarSofiaDoChatwoot({ unit, falas, ...pedido, chat }, { rodarTeste: rodarTesteDaSofia }),
     agendar: (fn, ms) => setTimeout(fn, ms),
     cancelar: (t) => clearTimeout(t as NodeJS.Timeout),
@@ -515,9 +577,12 @@ async function vaiAtender(m: MensagemDoPaciente, lida: ConversaLida, p: PortasDa
     if (!unit) return false;
     if (emPausa(unit)) return false; // unidade pausada: não ganha o selo «Sofia atendendo»
     if (foraDoHorarioDaIa(unit, p.agora?.())) return false; // fora do horário da IA (expediente, feriado): a equipe atende, sem selo
-    if ((await p.cartaoNoKommo(unit, lida.telefone)) !== null) return false;
+    // caixa que o Kommo não atende: o MESMO critério da rodada (sem cartão, franquia estrita) — senão o selo e a rodada discordariam
+    const portao = portaoDoCartao(unit, m.caixa);
+    if (!portao.consultaCartao && !p.tratamentoNaFranquia) return false; // sem cartão e sem franquia não há barreira nenhuma: sem selo
+    if (portao.consultaCartao && (await p.cartaoNoKommo(unit, lida.telefone)) !== null) return false;
     // paciente em tratamento na franquia também não ganha o selo (a rodada vai calar)
-    if (p.tratamentoNaFranquia && (await p.tratamentoNaFranquia(unit, lida.telefone))) return false;
+    if (p.tratamentoNaFranquia && (await p.tratamentoNaFranquia(unit, lida.telefone, portao.estrito))) return false;
     return true;
   };
   // a PROMESSA fica guardada: mensagens que chegam enquanto a primeira ainda consulta o Kommo esperam a mesma resposta
@@ -639,8 +704,9 @@ export async function rodarSofia(m: MensagemDoPaciente, p: PortasDaIa, mem: Memo
     return desfecho;
   } finally {
     mem.emAndamento.delete(m.conversa);
-    // robô ligado: a Sofia não respondeu o paciente nesta rodada → a equipe precisa ver a conversa em «Abertas»
-    if (p.abrirParaEquipe && desfecho !== 'enviada' && desfecho !== 'ocupada') {
+    // robô ligado: a Sofia não respondeu o paciente nesta rodada → a equipe precisa ver a conversa em «Abertas». Vale também quando ela respondeu
+    // PASSANDO a conversa (o recado da passagem saiu, desfecho «enviada»): quem atende dali em diante é a equipe, e a conversa não pode ficar em «Pendentes».
+    if (p.abrirParaEquipe && desfecho !== 'ocupada' && (desfecho !== 'enviada' || info.passouParaEquipe)) {
       await p.abrirParaEquipe(m.conversa).catch((err: unknown) => logger.warn({ err: String(err), conversa: m.conversa }, `${ID_IA}: não consegui abrir a conversa para a equipe`));
     }
     // a Sofia não vai mais responder nesta conversa (por ora): a etiqueta `sofia-atendendo` sai. Desfecho que ela vai tentar de novo
@@ -692,6 +758,8 @@ export const DESFECHOS_QUE_ENCERRAM: ReadonlySet<Desfecho> = new Set<Desfecho>([
 /** O que a rodada conta para o Registro além do desfecho (ex.: por que ficou calada). */
 interface InfoDaRodada {
   motivo?: string;
+  /** a Sofia passou a conversa para a equipe nesta rodada (o recado da passagem pode ter saído: desfecho «enviada») */
+  passouParaEquipe?: boolean;
 }
 /** Desfechos que viram linha «não respondeu» no Registro (enviada já está em sofia_mensagem; ocupada é só uma nova tentativa). */
 export const DESFECHOS_DO_REGISTRO: ReadonlySet<Desfecho> = new Set<Desfecho>([
@@ -710,6 +778,10 @@ export const DESFECHOS_DO_REGISTRO: ReadonlySet<Desfecho> = new Set<Desfecho>([
   'pausada-pela-unidade',
   'preco-segurado',
 ]);
+
+/** Cálculos do contexto em «só no papel» em andamento (conversa → …): uma por conversa, poucas ao mesmo tempo. */
+const contextoEmSeco = new Set<number>();
+const LIMITE_CONTEXTO_EM_SECO = 4;
 
 async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem: MemoriaDaIa, modo: ModoDaSofia, info: InfoDaRodada = {}): Promise<Desfecho> {
   const chaveDia = `${m.slug}|${p.hoje()}`;
@@ -768,9 +840,17 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
   }
 
   // cartão ATIVO no Kommo da unidade: quem atende é o Kommo (decisão 31). Se não deu para conferir, não responde (melhor calar que duplicar).
+  // EXCEÇÃO por caixa (`CHATWOOT_KOMMO_NAO_ATENDE_CAIXAS`, nasce desligada): numa caixa que o Kommo não atende, o cartão aberto de lá não é «outra Sofia falando»
+  // (a nota seria falsa e o lead de anúncio ficaria sem resposta); não consulta o cartão e a franquia vale no modo ESTRITO, como na unidade cortada.
+  const portao = portaoDoCartao(unit, m.caixa);
+  if (!portao.consultaCartao && !p.tratamentoNaFranquia) {
+    // as portas reais sempre trazem a franquia; sem ela a caixa listada ficaria SEM barreira (nem cartão nem franquia): melhor calar
+    logger.warn({ conversa: m.conversa, unit: m.slug, caixa: m.caixa }, `${ID_IA}: caixa sem Kommo mas sem porta da franquia — a Sofia não responde`);
+    return 'calada';
+  }
   let cartao: { leadId: number } | null;
   try {
-    cartao = await p.cartaoNoKommo(unit, lida.telefone);
+    cartao = portao.consultaCartao ? await p.cartaoNoKommo(unit, lida.telefone) : null;
   } catch (err) {
     logger.warn({ err: String(err), conversa: m.conversa }, `${ID_IA}: não consegui conferir o Kommo — a Sofia não responde`);
     return 'kommo-indisponivel';
@@ -793,7 +873,7 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
   // sobra o paciente cujo cartão está fechado em «Perdido» ou nunca existiu — aí só o sinal forte (tratamento ativo ou sessão futura) cala.
   // Incidente de 30/11 (conversa 104, Parauapebas): paciente com sessão marcada para o dia seguinte, cartão em Perdido, a Sofia atendeu como lead.
   if (p.tratamentoNaFranquia) {
-    const tratamento = await p.tratamentoNaFranquia(unit, lida.telefone);
+    const tratamento = await p.tratamentoNaFranquia(unit, lida.telefone, portao.estrito);
     if (tratamento) {
       info.motivo = tratamento;
       const aviso = `${m.conversa}|tratamento`;
@@ -838,7 +918,26 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
   const feitas = mem.rodadas.get(chaveDia) ?? 0;
   if (feitas >= TETO_SOFIA_POR_DIA) return 'teto';
   mem.rodadas.set(chaveDia, feitas + 1);
-  const r = await p.sofia(unit, falas, { conversa: m.conversa, modo, lida });
+  // o que ela já sabe deste paciente (outras conversas do mesmo contato, cadastro antigo): só lê, só com a chave ligada, e nunca atrapalha a rodada
+  let contexto: string | null = null;
+  if (p.contextoDoPaciente) {
+    const pedidoDoContexto = { slug: m.slug, caixa: m.caixa, conversa: m.conversa, lida, mensagens };
+    const estadoDoContexto = p.estadoDoContexto ? p.estadoDoContexto({ slug: m.slug, caixa: m.caixa }) : 'ligado';
+    if (estadoDoContexto === 'ligado') {
+      contexto = await p.contextoDoPaciente(pedidoDoContexto).catch(() => null);
+    } else if (estadoDoContexto === 'seco') {
+      // SÓ NO PAPEL: o cálculo roda ao lado, sem esperar (custaria até 8 s e ~20 leituras do Chatwoot em TODA resposta); o resultado é jogado fora e a falha só vai ao log
+      // uma por conversa e no máximo LIMITE_CONTEXTO_EM_SECO ao mesmo tempo: uma rajada de mensagens não vira uma rajada de ~20 leituras cada no Chatwoot
+      if (!contextoEmSeco.has(m.conversa) && contextoEmSeco.size < LIMITE_CONTEXTO_EM_SECO) {
+        contextoEmSeco.add(m.conversa);
+        void (async () => p.contextoDoPaciente!(pedidoDoContexto))()
+          .catch((err) => logger.warn({ err: String(err), conversa: m.conversa }, `${ID_CONTEXTO}: o cálculo do «só no papel» falhou (a resposta não esperou por ele)`))
+          .finally(() => contextoEmSeco.delete(m.conversa));
+      }
+    }
+    // desligado: não chama nada
+  }
+  const r = await p.sofia(unit, falas, { conversa: m.conversa, modo, lida, ...(contexto ? { contexto } : {}) });
   if (!r) {
     // o paciente ficaria sem resposta e sem aviso: no ligado a equipe é avisada (no seco o erro já está no log)
     if (modo === 'ligado') await p.nota(m.conversa, '⚠ A Sofia não conseguiu responder agora (falha do modelo ou das ferramentas). A mensagem do paciente está sem resposta: responda por aqui.').catch(() => undefined);
@@ -852,12 +951,13 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
   // o que ela FEZ conta agora (a resposta pode ser descartada logo abaixo): consulta marcada na franquia, passagem para a equipe
   if (r.agendou) {
     await evento('marcou', { nome: lida.nome || null, detalhe: `${r.agendou.data}T${r.agendou.hora}` });
-    await p.avisarAgendamento?.({ slug: m.slug, unidade: unit.name, conversa: m.conversa, paciente: lida.nome || null, data: r.agendou.data, hora: r.agendou.hora }).catch((err) => logger.warn({ err: String(err), conversa: m.conversa }, `${ID_IA}: o aviso do agendamento não saiu`));
+    await p.avisarAgendamento?.({ slug: m.slug, caixa: m.caixa, unidade: unit.name, conversa: m.conversa, paciente: lida.nome || null, data: r.agendou.data, hora: r.agendou.hora }).catch((err) => logger.warn({ err: String(err), conversa: m.conversa }, `${ID_IA}: o aviso do agendamento não saiu`));
   } else if (!r.passouParaEquipe && r.acoes.some((a) => a.tool === 'consultar_horarios')) {
     // ofereceu horários e não marcou: é o que o alerta de «agendamento perdido» vigia (só o ligado grava)
     await evento('ofereceu');
   }
   if (r.passouParaEquipe) {
+    info.passouParaEquipe = true;
     if (!r.motivoDaPassagem) logger.info({ conversa: m.conversa }, `${ID_IA}: passou para a equipe sem categoria de motivo (a tela mostra «sem motivo registrado»)`);
     await evento('equipe', { detalhe: r.motivoDaPassagem ?? null });
     // a Sofia passou a conversa: a etiqueta sai (o webhook da etiqueta `esperando-humano` também conferiria, isto é só mais cedo)
@@ -880,7 +980,11 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
   }
   // a equipe pode ter assumido a conversa (etiqueta, etapa, marca de interno) enquanto ela pensava, sem escrever nada
   const agoraLida = await p.conversa(m.conversa).catch(() => null);
-  const calou = agoraLida ? motivoDeNaoResponder(agoraLida) : null;
+  // RECADO DA PASSAGEM: quando foi a própria Sofia que passou a conversa nesta rodada (`pausar_ia`), a marca «esperando humano» é DELA, não da equipe
+  // assumindo. A resposta do turno é o recado da passagem («vou chamar a equipe») e TEM de sair: sem ela o paciente fica no silêncio. Medido em
+  // 09/12/2026 no CRM: 7 passagens em 14 dias, nenhum recado entregue. Qualquer OUTRO motivo (interno, pausa posta por gente, tratamento) segue calando,
+  // e a conversa em que alguém escreveu no meio do caminho já foi descartada acima.
+  const calou = agoraLida ? motivoDeNaoResponder(agoraLida, { semAPassagem: r.passouParaEquipe }) : null;
   if (calou) {
     info.motivo = calou;
     logger.info({ conversa: m.conversa, motivo: calou, gravou }, `${ID_IA}: a conversa passou para a equipe enquanto a Sofia pensava — resposta descartada`);
@@ -942,11 +1046,15 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
   }
   if (!r.resposta || r.semResposta) {
     if (gravou) await p.nota(m.conversa, alerta('o modelo não escreveu a resposta')).catch(() => undefined);
+    // contável no log: a passagem que ficou sem recado porque o modelo não escreveu nada (a equipe já foi avisada pela nota da passagem)
+    if (r.passouParaEquipe) logger.warn({ conversa: m.conversa, motivo: r.motivoDaPassagem ?? null }, `${ID_IA}: passou para a equipe SEM recado ao paciente (o modelo não escreveu a resposta)`);
     return 'sem-texto';
   }
   try {
     const enviada = await p.publica(m.conversa, r.resposta);
     if (enviada?.usuario) mem.usuariosDaIntegracao.add(enviada.usuario);
+    // contável no log: de cada passagem para a equipe, em quantas o paciente recebeu o recado
+    if (r.passouParaEquipe) logger.info({ conversa: m.conversa, motivo: r.motivoDaPassagem ?? null }, `${ID_IA}: recado da passagem entregue ao paciente`);
     // a resposta ganha 👍/👎 no balão do Chatwoot (tela Agente); falhar aqui não atrapalha o paciente
     if (enviada?.mensagem && p.registrarResposta)
       await p
@@ -1149,7 +1257,7 @@ export function aoAcharReferral(r: EstadoDaConta | null): (m: { conversa: number
     if (!r) return { etiqueta: 'sem-estado', nota: 'sem-estado', origem: 'sem-estado' };
     // etiqueta «anuncio» na conversa (informação: vale com a origem desligada) — chatwoot-origem.ts
     const etiquetou = await etiquetarAnuncio(m.conversa, ref, (c, e) => r.chat.adicionarEtiquetas(c, e));
-    const slug = CAIXAS_REGUA[m.caixa];
+    const slug = caixasDaAutomacao('chatwoot-origem')[m.caixa]; // só nas caixas em que a origem roda (sem lista: todas; com lista: se `chatwoot-origem` está nela)
     // juntas (nenhuma das duas lança): a origem é dado e não espera o download/envio da imagem da nota
     const [nota, origem] = await Promise.all([
       // o «cartão» do anúncio (título, texto, imagem, link) numa nota interna, só na 1ª vez — chatwoot-anuncio.ts
@@ -1236,7 +1344,7 @@ export function eventoChatwootHandler(req: Request, res: Response): void {
   }
   if (etq) return;
   // o código do anúncio: o referral que o Chatwoot já traz na mensagem, ou (sem ele) o que o Kapso diz — guarda e aplica (kapso-referral.ts)
-  const consultar = mensagemParaConsultar(req.body);
+  const consultar = mensagemParaConsultar(req.body, caixasCloudDaAutomacao('chatwoot-origem'));
   let anuncioPronto: Promise<unknown> = Promise.resolve();
   if (consultar) {
     const r = estadoDoReceptor(conta);

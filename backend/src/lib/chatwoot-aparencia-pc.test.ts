@@ -74,6 +74,9 @@ test('PC CSS: cada conserto está no CSS (1 a 13 da varredura)', () => {
   assert.ok(/flex-direction:row!important[^}]*height:64px!important/.test(CSS_PC));
   tem(`${P}[data-dd-wa-cab-compacto] .resolve-actions[data-wap-arq] > div > button:first-of-type > span.truncate{display:none!important}`, 'Arquivar vira ícone');
   tem(`${P}[data-dd-wa-cab-compacto] [data-dd-wa-etapa]>button.abre .v{display:none}`, 'etapa curta');
+  // com a lupa da pesquisa (#655/#693) o recuo da barra Etapa/Tarefas é MEDIDO (--dd-wa-lupa-dir): um `right` fixo com !important no modo compacto a cobriria (medido: «Tarefas» 900–944 sobre a lupa 908–948)
+  const fixo = CSS_PC.split('\n').filter((l) => /div\.border-b\.h-10\{right:/.test(l));
+  assert.ok(fixo.length > 0 && fixo.every((l) => l.includes(':not(:has([data-wap-lupa]))')), 'o recuo fixo só vale sem a lupa: ' + fixo.join(' | '));
   // 4. menu ⋮ por cima dos botões flutuantes
   assert.ok(/z-index:70!important;width:max-content!important/.test(CSS_PC));
   // 6. nota interna
@@ -137,7 +140,7 @@ function cena(rotulo: string, valor: string, categoria = 'Smileys & Emotion') {
   linha.filhos.set('span.font-medium', [r]); linha.filhos.set('span.min-w-0.text-sm', [v]);
   const h5 = new No(categoria);
   const doc = { _ligada: true, querySelectorAll: (s: string): No[] => s === 'div.group\\/attribute' ? [linha] : s === '.emoji-dialog h5' ? [h5] : s.startsWith('[data-pc-') ? [r, v, h5].filter((n) => n.hasAttribute(s.slice(1, -1))) : [] };
-  const ctx = new Function('LP', 'document', 'visualWap', `${GLUE_PC_JS}\nreturn { atualizarPc, limparPc, estado: () => pcAtivo };`)(LP, doc, () => doc._ligada) as { atualizarPc(): void; limparPc(): void; estado(): boolean };
+  const ctx = new Function('LPC', 'document', 'visualWap', `${GLUE_PC_JS}\nreturn { atualizarPc, limparPc, estado: () => pcAtivo };`)(LP, doc, () => doc._ligada) as { atualizarPc(): void; limparPc(): void; estado(): boolean };
   return { r, v, h5, doc, ...ctx };
 }
 
@@ -165,4 +168,12 @@ test('PC DOM: valor que já é data, número de outro tipo e rótulo comum ficam
   const e = cena('Kommo: atualizado_em', '1782323114');
   e.atualizarPc(); assert.equal(e.v.getAttribute('data-pc-valor'), '24/06/2026');
   e.v.textContent = '18/08/2026'; e.atualizarPc(); assert.equal(e.v.hasAttribute('data-pc-valor'), false);
+});
+
+test('PC no modo inteiro: o nome das funções puras não colide com o da pesquisa (as duas moram no mesmo escopo do menu.js)', () => {
+  const js = modoWhatsappJs({ CHATWOOT_MODO_WHATSAPP_CONTAS: '1' } as NodeJS.ProcessEnv);
+  assert.equal((js.match(/\bvar LP = /g) ?? []).length, 1, 'um só «var LP» (o da pesquisa): outro sobrescreveria o primeiro');
+  assert.equal((js.match(/\bvar LPC = /g) ?? []).length, 1, 'o da varredura do computador tem nome próprio');
+  assert.ok(!/\bLP\.(rotuloDe|dataDe|categoriaDe)\b/.test(js), 'a cola do PC não chama LP.*');
+  assert.ok(/LPC\.rotuloDe/.test(js) && /LPC\.dataDe/.test(js) && /LPC\.categoriaDe/.test(js));
 });

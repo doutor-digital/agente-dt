@@ -543,7 +543,7 @@ async function lembrarUnidade(unit: Unit): Promise<(() => Promise<void>) | null>
       if (Date.now() < LEGADO_ATE && (await avisoRecente(unit.id, link.kommoLeadId, chaveAntiga, janela))) continue;
 
       // A franquia não sabe de desistência (cancelar é só no Kommo): quem manda aqui é o cartão e a conversa.
-      // Ver `vespera-segura.ts` — caso Milena/Leomar, Canaã, 17–18/10/2026.
+      // Ver `vespera-segura.ts` — caso real, Canaã, 17–18/10/2026.
       // Uma 2ª tentativa e, falhando de novo, segue como antes destas travas: a varredura é uma por dia, e
       // segurar a véspera por um soluço do Kommo deixaria o paciente sem lembrete nenhum.
       const lead = await kommo
@@ -620,7 +620,7 @@ async function lembrarUnidade(unit: Unit): Promise<(() => Promise<void>) | null>
       }
 
       // Pendência 3 de Petrópolis (17/11): quem já confirmou não recebe a pergunta. Depois da desistência: quem
-      // confirmou e depois escreveu "não vou poder" precisa da tarefa (caso Milena/Leomar). Ver `confirmacao-unidade.ts`.
+      // confirmou e depois escreveu "não vou poder" precisa da tarefa (caso real). Ver `confirmacao-unidade.ts`.
       const confirmado = daUnidade?.pularConfirmada ? jaConfirmou({ idStatus: consulta.idStatus, oficiais }) : null;
       if (confirmado) {
         conta.ja_confirmou++;

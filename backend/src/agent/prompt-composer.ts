@@ -28,8 +28,9 @@ import { analisarRepeticao, pararDePedirNome, renderRepeticao, type Fala } from 
 import { jaRespondidas, perguntaJaRespondidaLigada, renderJaRespondido, rotulosRespondidos } from './pergunta-respondida.js';
 import { renderPrecoDasSessoes, renderPrecoInsistido } from './preco-insistido.js';
 import { renderRajada, textoSemResposta } from './rajada.js';
-import { avisoDeConvenioDoTurno } from './convenio-no-turno.js';
-import { fraseDaFichaQueEmite, travaDeReembolsoLigada } from './sem-promessa-de-reembolso.js';
+import { avisoDeConvenioParaOTurno } from './convenio-nota-parecer.js';
+import { avisoDeExplicarConsulta, explicarConsultaLigado } from './explicar-consulta.js';
+import { travaDeReembolsoLigada } from './sem-promessa-de-reembolso.js';
 import { blocoAtendePeloPlano } from './atende-pelo-plano.js';
 import { renderPacienteEncerrou } from './paciente-encerrou.js';
 import { pixDepoisDeMarcar } from './pix-depois-de-marcar.js';
@@ -2227,7 +2228,7 @@ export function renderAgoraNoTurno(input: Pick<ComposeInput, 'unit' | 'horaNoTur
 /**
  * A pessoa só disse "Bom dia". Responda o bom dia e deixe ela conduzir.
  *
- * Caso Glória, lead 22584955 da Serra, 24/09/2026: ela havia dito "estou analisando, retorno".
+ * Caso real, lead 22584955 da Serra, 24/09/2026: ela havia dito "estou analisando, retorno".
  * Dois dias depois mandou só "Bom dia" — foi ELA quem procurou a gente. A IA respondeu "Que bom
  * te ver por aqui de novo! Conseguiu pensar sobre a consulta?" e ela encerrou com "não gosto de
  * insistência... estarei procurando outro profissional".
@@ -2240,8 +2241,18 @@ export function renderAgoraNoTurno(input: Pick<ComposeInput, 'unit' | 'horaNoTur
  * cortar pedaço de resposta por regex foi o erro que a trava de intimidade cometeu na primeira
  * versão. Mas é instrução CONDICIONAL — vale só no turno em que o caso acontece, e por isso
  * pega muito melhor que uma regra solta na ficha.
+ *
+ * NUNCA no primeiro turno (`isFirstTurn`): a razão de existir deste bloco é não empurrar
+ * negociação numa conversa QUE JÁ ESTAVA ACONTECENDO. Na primeira resposta da conversa não há
+ * negociação para não empurrar — quem manda ali é `primeiro_turno` (saudação + apresentação).
+ * Caso real, conversa cmxevm5e300srpo01mrrclvp5 (Salto,
+ * 08/12 15:50 UTC): paciente mandou só "Boa tarde" como PRIMEIRA mensagem; os dois blocos
+ * entravam juntos no prompt e o modelo seguiu o `so_um_cumprimento` ("duas linhas no máximo") —
+ * a resposta saiu "Boa tarde! Estou à disposição por aqui, como posso te ajudar?", sem
+ * apresentação nenhuma da clínica.
  */
-function renderSoCumprimento(userMessage?: string): string {
+function renderSoCumprimento(userMessage: string | undefined, isFirstTurn: boolean): string {
+  if (isFirstTurn) return '';
   if (!userMessage || !ehSoCumprimento(userMessage)) return '';
   return xmlBlock(
     'so_um_cumprimento',
@@ -2263,6 +2274,7 @@ function blocosDoHistorico(
   unit: Unit,
   historico: Fala[] | undefined,
   fatos?: Record<string, unknown> | null,
+  agora?: Date,
 ): { semPedirNome: boolean; jaRespondidos: string[]; blocos: string[] } {
   if (!historico || historico.length === 0) return { semPedirNome: false, jaRespondidos: [], blocos: [] };
   const repeticao = analisarRepeticao(historico);
@@ -2307,6 +2319,11 @@ function blocosDoHistorico(
   if (pergunta) blocos.push(pergunta);
   const emTratamento = clinica ? renderFalaDePaciente(historico) : '';
   if (emTratamento) blocos.push(emTratamento);
+  // Aceitou um horário e a conversa ainda não explicou a consulta: a Sofia explica em 1–2 frases junto do passo seguinte (explicar-consulta.ts; chave por unidade, nasce desligada).
+  if (explicarConsultaLigado(unit.slug)) {
+    const explicar = avisoDeExplicarConsulta(unit, historico, agoraLocalISO(fusoDaUnidade(unit), agora));
+    if (explicar) blocos.push(xmlBlock('explicar_consulta', explicar));
+  }
   return { semPedirNome: pararDePedirNome(repeticao), jaRespondidos: rotulosRespondidos(respondidas), blocos };
 }
 
@@ -2489,7 +2506,7 @@ export function renderPacienteNaFranquia(p: PacienteNaFranquia | null | undefine
  * 8 últimos dígitos (sem DDD) e família divide WhatsApp: o cadastro pode ser de OUTRA pessoa, então o bloco diz apenas que EXISTE cadastro — nada de
  * consulta, tratamento, atendimento, data, hora, fisioterapeuta, nome nem valor (dado de saúde de outra pessoa). A etiqueta é PRÓPRIA (nunca
  * `<consulta_do_paciente>`): nenhuma trava de saída (comprovante, taxa, reserva sem marcar, validar, revisora) lê este bloco como prova de consulta.
- * Caso que motivou: Petrópolis, lead 5979131, 16/11/2026 («olhei aqui e não encontrei nenhuma consulta marcada em seu nome», com a consulta no nome do Sérgio).
+ * Caso que motivou: Petrópolis, lead 5979131, 16/11/2026 («olhei aqui e não encontrei nenhuma consulta marcada em seu nome», com a consulta no nome do paciente).
  */
 export function renderCadastroPeloTelefone(p: PacienteNaFranquia | null | undefined): string {
   if (!p) return '';
@@ -2838,7 +2855,7 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
   } = input;
 
   const customBase = escolherBase(unit, agentConfigPrompt);
-  const doHistorico = blocosDoHistorico(unit, input.historico, leadMemory?.facts as Record<string, unknown> | null | undefined);
+  const doHistorico = blocosDoHistorico(unit, input.historico, leadMemory?.facts as Record<string, unknown> | null | undefined, input.agora);
 
   if (unit.singlePromptMode) {
     const single: string[] = [];
@@ -3013,7 +3030,7 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
   if (ofertaBlock) pushV(ofertaBlock);
   // Fala de convênio/plano + regra ensinada pela unidade sobre convênio: a regra volta junto da fala (convenio-no-turno.ts). É o mesmo
   // aviso do caminho cacheável/dinâmico (composeSystemPromptParts), para o sandbox e o grafo dizerem a mesma coisa.
-  const convenioNoTurno = travaDeReembolsoLigada(unit.slug) ? avisoDeConvenioDoTurno(textoSemResposta(input.historico) ?? input.userMessage, lessons, fraseDaFichaQueEmite(unit)) : '';
+  const convenioNoTurno = avisoDeConvenioParaOTurno(unit, lessons, textoSemResposta(input.historico) ?? input.userMessage, input.historico);
   if (convenioNoTurno) pushV(xmlBlock('convenio_neste_turno', convenioNoTurno));
   // A hora vai NO FIM, junto do que é do turno: o cache por prefixo (OpenAI) vale até o primeiro byte que muda, e a hora muda a
   // cada minuto — no meio do texto ela jogaria fora as ações, regras, modelos, rede e base de conhecimento que vêm depois.
@@ -3053,7 +3070,7 @@ export function composeSystemPromptParts(input: ComposeInput): {
   } = input;
 
   const customBase = escolherBase(unit, agentConfigPrompt);
-  const doHistorico = blocosDoHistorico(unit, input.historico, leadMemory?.facts as Record<string, unknown> | null | undefined);
+  const doHistorico = blocosDoHistorico(unit, input.historico, leadMemory?.facts as Record<string, unknown> | null | undefined, input.agora);
 
   // Estes três mudam POR UNIDADE, não por paciente: o calendário vira uma vez
   // por dia (renderCalendario recebe a data sem hora, de propósito), o endereço
@@ -3077,10 +3094,11 @@ export function composeSystemPromptParts(input: ComposeInput): {
   // Depende da fala DESTE turno, então é dinâmico de verdade: não pode entrar no bloco
   // por unidade, que fica uma hora em cache.
   // A rajada inteira desde a última resposta que ele leu: "dor… boa noite" não é só um cumprimento.
-  const soCumprimento = renderSoCumprimento(textoSemResposta(input.historico) ?? userMessage);
+  // No primeiro turno quem manda é `primeiro_turno` (abaixo) — ver o comentário de renderSoCumprimento.
+  const soCumprimento = renderSoCumprimento(textoSemResposta(input.historico) ?? userMessage, isFirstTurn);
   if (soCumprimento) dynamic.push(soCumprimento);
   // Fala de convênio/plano + regra ensinada pela unidade sobre convênio: a regra volta, inteira, junto da fala (convenio-no-turno.ts).
-  const convenioNoTurno = travaDeReembolsoLigada(unit.slug) ? avisoDeConvenioDoTurno(textoSemResposta(input.historico) ?? userMessage, lessons, fraseDaFichaQueEmite(unit)) : '';
+  const convenioNoTurno = avisoDeConvenioParaOTurno(unit, lessons, textoSemResposta(input.historico) ?? userMessage, input.historico);
   if (convenioNoTurno) dynamic.push(xmlBlock('convenio_neste_turno', convenioNoTurno));
   const memoryBlock = renderLeadMemory(leadMemory, fusoDaUnidade(unit), agoraLocalISO(fusoDaUnidade(unit), input.agora));
   if (memoryBlock) dynamic.push(memoryBlock);
@@ -3378,7 +3396,7 @@ async function loadComposeInput(input: {
   // O telefone só fica pronto agora (sai do mesmo Promise.all). Se o cartão desta
   // conversa não deu sinal nenhum, ele pode ser um cartão NOVO criado porque o
   // número está gravado em dois formatos — pergunta pelo telefone antes de
-  // tratar a pessoa como desconhecida. Caso Wilson, 15/09/2026.
+  // tratar a pessoa como desconhecida. Caso real, 15/09/2026.
   const etapaFinal =
     !estadoEtapa?.jaAgendadoOuPaciente && telefone && input.leadId
       ? await estadoEtapaDoLead(input.unit, input.leadId, telefone).catch(() => estadoEtapa)

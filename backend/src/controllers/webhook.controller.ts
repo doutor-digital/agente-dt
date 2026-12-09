@@ -20,14 +20,18 @@ import { TraceRecorder, syncRecorderSequence } from '../agent/trace-recorder.js'
 import { createKommoClient, isLeadPaused, temPalavra } from '../services/kommo.service.js';
 import { leadPausadoPorJanela } from '../lib/pausa-lead.js';
 import { MOTIVO_HANDOFF_CALADO, portaDaEquipe, travaAntesDeEnviar } from '../lib/pausa-equipe.js';
-import { segurarRespostaAtropelada } from '../lib/pausa-propria.js';
+import { pausouSozinhaDesde, segurarRespostaAtropelada } from '../lib/pausa-propria.js';
+import { conferirNoInstanteDoEnvio, naoSegurarTurnoQueConfirmou, turnoConfirmouAlgo, turnoMudouEtapa } from '../lib/atropelada-no-envio.js';
+import { avisarErroDoTurno, avisarSeguradaDoTurnoPulado, avisarSeguradaSemEntrega, comPrazo, motivoDoFimDoTurno } from '../lib/segurada-nao-some.js';
+import { turnoTemPixPendente } from '../agent/sinal-pix-tool.js';
 import { devoAvisar, esquecerAviso } from '../lib/paciente-insiste.js';
 import { avisoRecente, marcarAviso } from '../lib/aviso-dedupe.js';
 import { recusaDoFunilTratamento } from '../lib/guarda-funil-tratamento.js';
 import { entraPelaMeta } from '../lib/canal-de-entrada.js';
 import { guardarRespostaSegurada, idDaUltimaResposta, marcarNaoEntregue } from '../agent/entrega-falha.js';
 import { tratarMensagemNaoRenderizada } from '../lib/mensagem-nao-renderizada.js';
-import { detectarVazamento, explicarVazamento } from '../services/vazamento.js';
+import { explicarVazamento } from '../services/vazamento.js';
+import { verificarSaida } from '../lib/verificar-saida.js';
 import { detectarInjecao, explicarInjecao, avisoDeInjecao } from '../services/injecao.js';
 import { mascararPii } from '../lib/pii.js';
 import { checkBusinessHours } from '../agent/prompt-composer.js';
@@ -60,8 +64,9 @@ import { addMessage, upsertConversation } from '../services/conversations.servic
 import { enviarPixDoSinal } from '../lib/pix-do-sinal-envio.js';
 import { judgeConversation } from '../services/conversation-judge.service.js';
 import { claimMessageId, TTL_REENTREGA_KOMMO_MS } from '../lib/dedup-cache.js';
+import { motivoDoKommo, portaoDeEntrada } from '../lib/webhook-entrada.js';
 import { rememberIncomingAudio } from '../lib/pending-audio.js';
-import { enforceReplyGap } from '../lib/reply-gate.js';
+import { devolverReplyGap, enforceReplyGap } from '../lib/reply-gate.js';
 import { trackPendingReply, confirmDelivery } from '../lib/stale-reply-monitor.js';
 import { comTurnoAvulso, scheduleAgentRun, temPendentes } from '../lib/agent-coalescer.js';
 import { ehEncerramentoRepetido } from '../lib/encerramento.js';
@@ -78,7 +83,7 @@ import { avisarComprovanteComIaPausada, avisarComprovanteDoLiteComIaPausada, ent
 import type { MensagemOficial } from '../services/kommo-talks-normalizar.js';
 import { extrairBotoes } from '../lib/botoes.js';
 import { tentarBotoes } from '../lib/resposta-com-botoes.js';
-import { agendaMexidaNoTurno, consultaMarcadaNoTurno, enviarCartaoDeChegada } from '../lib/cartao-de-chegada.js';
+import { agendaMexidaNoTurno, consultaMarcadaNoTurno, consultaMarcadaSemConsumir, enviarCartaoDeChegada } from '../lib/cartao-de-chegada.js';
 import { agendarRevisaoDeSaida } from '../services/revisora-de-saida.service.js';
 import { descreverPausa, emPausa } from '../lib/pausa-unidade.js';
 import { fusoDaUnidade } from '../lib/fuso.js';
@@ -582,6 +587,9 @@ export async function handleKommoWebhook(req: Request, res: Response): Promise<v
     res.status(404).json({ ok: false, error: 'unit_not_found' });
     return;
   }
+
+  // Prova de origem (segredo na URL + conta do Kommo + entrada manual só com chave de serviço) e limite de taxa. Chave por unidade, nasce desligada: webhook-entrada.ts
+  if (!(await portaoDeEntrada(req, res, unit, 'kommo', motivoDoKommo(req, unit, 'kommo')))) return;
 
   const parsed = webhookSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -1330,8 +1338,13 @@ export async function processAgent(args: ArgsDoTurno): Promise<void> {
   // Começa JUNTO com o turno e roda tanto quando a Sofia fala quanto quando a IA é pulada. Nunca lança e ninguém espera por ela aqui: o cadastro
   // na franquia (`cadastrarLeadDoTurno`, nos dois caminhos) é quem espera, até 8 s, se a origem deste lead ainda estiver sendo gravada.
   void aplicarOrigemPorTexto({ unit: args.unit, leadId: args.leadId, isChatMessage: args.isChatMessage });
+  // O turno quebrou (lançou) sem entregar nada? Só a chave `resposta-segurada-nao-some` olha para isto, no `finally`.
+  let turnoQuebrou = true;
   try {
     const r = await processarTurno(args);
+    turnoQuebrou = false;
+    // Chave `resposta-segurada-nao-some` (lib/segurada-nao-some.ts): turno pulado (pausa, equipe, etapa, fora do horário) com resposta segurada sem entrega → a equipe fica sabendo.
+    if (r === TURNO_PULADO && !args.deliver) void avisarSeguradaDoTurnoPulado({ unit: args.unit, leadId: args.leadId, traceId: args.traceId, isChatMessage: args.isChatMessage });
     // Sem `await`: a decisão pode chamar a IA de triagem e a franquia, e o turno (coalescer, desligamento gracioso) não espera por isso.
     // `cadastrarQuandoIaPulada` nunca lança.
     if (r === TURNO_PULADO) void cadastrarQuandoIaPulada(args);
@@ -1339,6 +1352,8 @@ export async function processAgent(args: ArgsDoTurno): Promise<void> {
     // lendo o Kommo. Só agenda (um timer); não lê, não espera e não lança. Chave desligada: nem agenda.
     if (r === TURNO_PULADO) agendarCapturaSilenciosa(args);
   } finally {
+    // Chave `resposta-segurada-nao-some`: o turno quebrou sem entregar nada; se havia resposta segurada, a equipe fica sabendo. Desligada: não faz nada.
+    if (turnoQuebrou && args.isChatMessage && !args.deliver) void avisarSeguradaDoTurnoPulado({ unit: args.unit, leadId: args.leadId, traceId: args.traceId, isChatMessage: args.isChatMessage, motivo: 'erro_do_turno' });
     // Exame de imagem (lib/exame-de-imagem.ts): a pausa não fica na mão do modelo — vale também para o turno pulado (fora do
     // horário, etapa calada) e para o que falhou no meio.
     if (tirarExameDoTurno(args.unit.id, args.leadId)) {
@@ -1999,6 +2014,9 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
   if (isChatMessage) await historicoDoWhatsappNaMemoria(unit, leadId);
   marcar('historico');
 
+  // Fora do `try` para o `catch` ver: chave `resposta-segurada-nao-some` precisa saber se ESTE turno entregou ou segurou a própria resposta antes de quebrar.
+  let entregouAoPaciente = false; // a resposta DESTE turno chegou ao paciente (nota interna não conta)
+  let segurada = false; // este turno segurou a própria resposta (o turno seguinte responde as duas)
   try {
     const threadId = buildThreadId(unit.slug, leadId);
 
@@ -2148,7 +2166,7 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
     // ferramenta escrita como texto. Nesses casos é melhor o paciente ficar sem
     // resposta neste turno (ele reescreve, e a IA responde de novo) do que
     // receber lixo — que quebra a confiança na hora e não tem desfazer.
-    const vazamento = reply ? detectarVazamento(reply) : null;
+    const vazamento = reply ? verificarSaida(reply).vazamento : null;
     if (vazamento) {
       logger.error(
         { traceId, leadId, unit: unit.slug, tipo: vazamento.tipo, trecho: vazamento.trecho, reply: mascararPii(reply) },
@@ -2174,8 +2192,23 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
     // deixar o próximo turno — que já está na fila do coalescer — responder as
     // duas de uma vez, sabendo pelo <entrega_falhou> o que ficou sem sair.
     // Exceção: se a própria Sofia pausou neste turno, o próximo será pulado — a resposta é o último aviso e sai.
-    const segurada =
+    segurada =
       isChatMessage && !!reply && podeEnviar && segurarRespostaAtropelada(unit, leadId, inicioDoTurno, temPendentes(unit.slug, leadId));
+    // Chave `resposta-atropelada-no-envio`, caminho ANTIGO: turno que marcou, remarcou, cancelou, confirmou presença, cadastrou ou gerou Pix NÃO é segurado
+    // (o texto chegava pelo turno seguinte, mas o cartão de chegada e o código do Pix do turno se perdiam). Desligada: nem lê o turno. Em «só no papel» segue segurado e só registra.
+    const registroAtropelada = { gravou: false };
+    if (
+      segurada &&
+      (await naoSegurarTurnoQueConfirmou({
+        unit,
+        leadId,
+        recorder,
+        registro: registroAtropelada,
+        turnoComEscrita: () => consultaMarcadaSemConsumir(traceId) || agendaMexidaNoTurno(traceId) || turnoTemPixPendente(traceId) || turnoConfirmouAlgo(result.messages),
+      }))
+    ) {
+      segurada = false;
+    }
     if (segurada) {
       marcarNaoEntregue(unit.id, leadId, reply, Date.now(), 'atropelada');
       // Ela fica no histórico do grafo; as contas do próximo turno precisam saber que o paciente não a leu.
@@ -2190,12 +2223,13 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
     }
 
     const vaiEnviar = isChatMessage && !!reply && podeEnviar && !segurada;
+    let vagaDoIntervalo: number | null = null; // a vaga que `enforceReplyGap` reservou para esta resposta
     if (vaiEnviar) {
       const delaySec = Math.max(0, Math.min(unit.personaResponseDelaySec ?? 0, 30));
       if (delaySec > 0) {
         await new Promise((resolve) => setTimeout(resolve, delaySec * 1000));
       }
-      await enforceReplyGap(unit.id, leadId, unit.personaMinReplyGapSec ?? 0);
+      vagaDoIntervalo = await enforceReplyGap(unit.id, leadId, unit.personaMinReplyGapSec ?? 0);
     }
 
     // Enquanto o modelo pensava (e o "digitando…" esperava), a equipe pode ter pausado o cartão ou
@@ -2220,7 +2254,27 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
     let travaDoEnvio = vaiEnviar ? await conferirTrava() : null;
     if (travaDoEnvio) await finishWidgetSilently();
 
+    // Chave `resposta-atropelada-no-envio` (lib/atropelada-no-envio.ts): a conferência de acima vale no começo da espera; esta vale no INSTANTE do envio.
+    const conferirAtropelada = (momento: 'antes_do_envio' | 'depois_do_audio', audioTentado = false) =>
+      conferirNoInstanteDoEnvio({
+        unit, leadId, inicioDoTurno, momento, reply, recorder, audioTentado, registro: registroAtropelada,
+        // lidos só com a chave ligada ou no papel (com ela desligada nada do turno é tocado)
+        mensagemId: () => idDaUltimaResposta(result.messages),
+        turnoComEscrita: () => marcouConsultaNoTurno || agendaMexidaNoTurno(traceId) || turnoTemPixPendente(traceId) || turnoConfirmouAlgo(result.messages),
+        // etapa que muda no turno: ferramenta de etapa/funil/fechar/não-paciente OU o handoff automático de mais abaixo (que move o cartão mesmo com a resposta segurada)
+        turnoMudaEtapa: () =>
+          turnoMudouEtapa(result.messages) ||
+          (!!(unit.pipelineIntents as Record<string, number> | null)?.handoff_scheduling && leadId > 0 && detectedSchedulingIntent(result.messages ?? [])),
+      });
+
     if (vaiEnviar && !travaDoEnvio) envio: {
+      if (await conferirAtropelada('antes_do_envio')) {
+        segurada = true;
+        // a vaga do intervalo mínimo foi reservada para esta resposta, que não vai sair: o turno seguinte não espera por ela
+        devolverReplyGap(unit.id, leadId, unit.personaMinReplyGapSec ?? 0, vagaDoIntervalo);
+        await finishWidgetSilently();
+        break envio;
+      }
       const conv = await upsertConversation({
         unitId: unit.id,
         leadId: String(leadId),
@@ -2275,6 +2329,10 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
           travaDoEnvio = await conferirTrava(depsDaTravaDepoisDoAudio(envioDaVozEm, reply));
           if (travaDoEnvio) break envio;
         }
+        // O texto vai sair agora (nem botões nem voz saíram). A espera da voz (TTS, envio e confirmação) também é janela para o paciente escrever, mas «voz null» não
+        // distingue «não saiu» de «o Kommo aceitou e não confirmou» (o paciente pode ter ouvido): aqui a conferência só REGISTRA (`audio_tentado`), NUNCA segura.
+        // Sem tentativa de voz (menos de 1 s desde antes dela) não há janela nova: o passo de antes do envio já valeu.
+        if (!comBotoes && !voz && (!!vozPreparada || Date.now() - envioDaVozEm >= 1_000)) await conferirAtropelada('depois_do_audio', true);
         if (comBotoes) {
           sendResult = comBotoes;
         } else if (voz) {
@@ -2301,6 +2359,7 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
         // Depois de um áudio sem confirmação, texto pulado por repetição também não é entrega.
         const pulado = !!vozPreparada && !voz && textoFoiPulado(sendResult);
         const naoChegou = sendResult.via === 'lead_note' || pulado;
+        entregouAoPaciente = !naoChegou;
         await recorder.step({
           kind: naoChegou ? 'ERROR' : 'KOMMO_ACTION',
           title: naoChegou
@@ -2408,6 +2467,20 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
       }
     }
 
+    // Chave `resposta-segurada-nao-some` (lib/segurada-nao-some.ts): este turno terminou sem entregar nada ao paciente e uma resposta segurada antes ficou sem
+    // entrega → a equipe fica sabendo (nota no cartão; tarefa só se ninguém decidiu parar). Desligada: não lê nada. Nunca envia ao paciente, nunca lança.
+    if (isChatMessage && !deliver && !segurada && !entregouAoPaciente) {
+      const motivo = motivoDoFimDoTurno({
+        travaDoEnvio,
+        passagemCalada: travaDoEnvio === MOTIVO_HANDOFF_CALADO,
+        temResposta: !!reply,
+        vazou: !!vazamento,
+        semPalavra: respostaSemPalavra,
+        pausouSozinha: pausouSozinhaDesde(unit, leadId, inicioDoTurno),
+      });
+      await comPrazo((prazo) => avisarSeguradaSemEntrega({ unit, leadId, motivo, recorder, prazo }));
+    }
+
     const totalLatency = Math.round(performance.now() - requestStart);
 
     await recorder.step({
@@ -2478,5 +2551,8 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
       errorMessage: msg,
     });
     logger.error({ err, traceId, leadId, unit: unit.slug }, 'agente falhou');
+    // Chave `resposta-segurada-nao-some`: este `catch` engole o erro do modelo/grafo e o turno retorna normal — `processAgent` não vê a queda.
+    // Sem `await` (não segura a fila do coalescer), nunca lança; só vale se o turno não entregou nem segurou a própria resposta. Desligada: não faz nada.
+    void avisarErroDoTurno({ unit, leadId, traceId, isChatMessage, deliver, entregou: entregouAoPaciente, segurou: segurada, recorder });
   }
 }

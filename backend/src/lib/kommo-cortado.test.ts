@@ -8,7 +8,7 @@ process.env.KOMMO_SUBDOMAIN ??= 'teste';
 process.env.KOMMO_ACCESS_TOKEN ??= 'token-de-teste-123';
 process.env.OPENAI_API_KEY ??= 'sk-teste-1234567890';
 
-const { kommoCortado, confereCartaoNoKommo, tratamentoNaFranquia } = await import('./kommo-cortado.js');
+const { kommoCortado, kommoNaoAtendeCaixa, confereCartaoNoKommo, tratamentoNaFranquia } = await import('./kommo-cortado.js');
 const IA = await import('./chatwoot-ia.js');
 const R = await import('./chatwoot-regua-worker.js');
 const TIMBO = 'doutor-hernia-timbo';
@@ -144,4 +144,99 @@ test('perguntarTratamentoNaFranquia: pede a carga do índice ANTES de perguntar 
     consultar: (async () => ({ tipo: 'nao_achou' })) as never,
   });
   assert.equal(r, null);
+});
+
+// ── caixa que o Kommo não atende (CHATWOOT_KOMMO_NAO_ATENDE_CAIXAS) ───────────────────────────────────────────
+const PARAU = 'doutor-hernia-parauapebas';
+
+test('kommoNaoAtendeCaixa: só o par slug:caixa listado; espaço, maiúscula e lixo não atrapalham; vazio e lixo = nenhuma caixa', () => {
+  assert.equal(kommoNaoAtendeCaixa(PARAU, 10, `${PARAU}:10`), true);
+  assert.equal(kommoNaoAtendeCaixa(PARAU, '10', `${PARAU}:10`), true);
+  assert.equal(kommoNaoAtendeCaixa(PARAU, 10, ` Doutor-Hernia-Parauapebas : 10 , doutor-hernia-salto:3 ,`), true);
+  assert.equal(kommoNaoAtendeCaixa('DOUTOR-HERNIA-PARAUAPEBAS', 10, `${PARAU}:10`), true);
+  assert.equal(kommoNaoAtendeCaixa('doutor-hernia-salto', 3, `${PARAU}:10, doutor-hernia-salto:3`), true);
+  // outra caixa da mesma unidade, outra unidade com a mesma caixa
+  assert.equal(kommoNaoAtendeCaixa(PARAU, 2, `${PARAU}:10`), false);
+  assert.equal(kommoNaoAtendeCaixa(PARAU, 3, `${PARAU}:10`), false);
+  assert.equal(kommoNaoAtendeCaixa('doutor-hernia-salto', 10, `${PARAU}:10`), false);
+  // não casa pedaço: caixa 1 não é 10, nem 100; slug parcial não vale
+  assert.equal(kommoNaoAtendeCaixa(PARAU, 1, `${PARAU}:10`), false);
+  assert.equal(kommoNaoAtendeCaixa(PARAU, 100, `${PARAU}:10`), false);
+  assert.equal(kommoNaoAtendeCaixa('doutor-hernia-parau', 10, `${PARAU}:10`), false);
+  // vazio, indefinido, sem slug, sem caixa
+  assert.equal(kommoNaoAtendeCaixa(PARAU, 10, ''), false);
+  assert.equal(kommoNaoAtendeCaixa(PARAU, 10, undefined), false);
+  assert.equal(kommoNaoAtendeCaixa(null, 10, `${PARAU}:10`), false);
+  assert.equal(kommoNaoAtendeCaixa(PARAU, null, `${PARAU}:10`), false);
+  assert.equal(kommoNaoAtendeCaixa(PARAU, undefined, `${PARAU}:10`), false);
+  // lixo na lista: nunca vira «todas as caixas» nem «a unidade inteira»
+  for (const lixo of [PARAU, `${PARAU}:`, `${PARAU}:*`, `${PARAU}:abc`, `${PARAU}:10x`, `${PARAU}:-10`, `${PARAU}:1.0`, `:10`, ':', ',,,', `${PARAU};10`, `${PARAU}=10`]) {
+    assert.equal(kommoNaoAtendeCaixa(PARAU, 10, lixo), false, `lixo «${lixo}» não pode valer`);
+    assert.equal(kommoNaoAtendeCaixa(PARAU, 2, lixo), false, `lixo «${lixo}» não pode valer para outra caixa`);
+  }
+  // caixa inválida
+  for (const c of [0, -1, 1.5, Number.NaN, '', 'dez', '10abc']) assert.equal(kommoNaoAtendeCaixa(PARAU, c as never, `${PARAU}:10`), false);
+});
+
+test('kommoNaoAtendeCaixa: sem segundo argumento lê CHATWOOT_KOMMO_NAO_ATENDE_CAIXAS (nasce desligada)', () => {
+  const antes = process.env.CHATWOOT_KOMMO_NAO_ATENDE_CAIXAS;
+  try {
+    delete process.env.CHATWOOT_KOMMO_NAO_ATENDE_CAIXAS;
+    assert.equal(kommoNaoAtendeCaixa(PARAU, 10), false);
+    process.env.CHATWOOT_KOMMO_NAO_ATENDE_CAIXAS = `${PARAU}:10`;
+    assert.equal(kommoNaoAtendeCaixa(PARAU, 10), true);
+  } finally {
+    if (antes === undefined) delete process.env.CHATWOOT_KOMMO_NAO_ATENDE_CAIXAS;
+    else process.env.CHATWOOT_KOMMO_NAO_ATENDE_CAIXAS = antes;
+  }
+});
+
+test('a chave por caixa NÃO solta a régua nem o convite: a unidade segue «com Kommo» (confereCartaoNoKommo, kommoCortado, kommoDaRegua)', () => {
+  const antes = process.env.CHATWOOT_KOMMO_NAO_ATENDE_CAIXAS;
+  const antesCortado = process.env.CHATWOOT_KOMMO_CORTADO_SLUGS;
+  try {
+    process.env.CHATWOOT_KOMMO_NAO_ATENDE_CAIXAS = `${PARAU}:10`;
+    delete process.env.CHATWOOT_KOMMO_CORTADO_SLUGS;
+    const u = { slug: PARAU, kommoSubdomain: 'clinica', kommoAccessToken: 'tok' };
+    assert.equal(kommoCortado(PARAU), false);
+    assert.equal(confereCartaoNoKommo(u), true);
+    const conferidor = async () => null;
+    assert.equal(R.kommoDaRegua(u as never, (() => conferidor) as never), conferidor);
+  } finally {
+    if (antes === undefined) delete process.env.CHATWOOT_KOMMO_NAO_ATENDE_CAIXAS;
+    else process.env.CHATWOOT_KOMMO_NAO_ATENDE_CAIXAS = antes;
+    if (antesCortado === undefined) delete process.env.CHATWOOT_KOMMO_CORTADO_SLUGS;
+    else process.env.CHATWOOT_KOMMO_CORTADO_SLUGS = antesCortado;
+  }
+});
+
+test('a chave por caixa NÃO é lida por régua, convite e vigia (o leitor que não pode ficar solto): só chatwoot-ia.ts e kommo-cortado.ts a citam entre os leitores de kommoCortado', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { fileURLToPath } = await import('node:url');
+  const dir = fileURLToPath(new URL('.', import.meta.url));
+  for (const f of ['chatwoot-regua-worker.ts', 'convite-whatsapp-estado.ts', 'convite-whatsapp.ts', 'chatwoot-convite-whatsapp.ts', 'vigia-canais-banco.ts']) {
+    assert.ok(!/NAO_ATENDE|kommoNaoAtende/.test(readFileSync(dir + f, 'utf8')), `${f} não pode ler a chave por caixa`);
+  }
+});
+
+test('perguntarTratamentoNaFranquia com `estrito` forçado (caixa que o Kommo não atende): avaliação recente e «franquia não conferiu» calam, mesmo com a unidade NÃO cortada; sem forçar, seguem como sempre', async () => {
+  const antesCortado = process.env.CHATWOOT_KOMMO_CORTADO_SLUGS;
+  try {
+    delete process.env.CHATWOOT_KOMMO_CORTADO_SLUGS;
+    const unidade = { id: 'u1', slug: PARAU } as never;
+    const deps = (sinal: object) => ({ agendar: () => undefined, consultar: (async () => sinal) as never });
+    const avaliou = { tipo: 'paciente', idClient: 9, tratamentoAtivo: false, sessaoFutura: false, avaliacaoRecente: true };
+    const naoConferiu = { tipo: 'indisponivel', motivo: 'ficha do paciente não veio' };
+    assert.match(String(await IA.perguntarTratamentoNaFranquia(unidade, '5594999990001', deps(avaliou), true)), /avaliação\/retorno/);
+    assert.match(String(await IA.perguntarTratamentoNaFranquia(unidade, '5594999990001', deps(naoConferiu), true)), /^não consegui conferir na franquia/);
+    // sem forçar (unidade não cortada): o mesmo de hoje
+    assert.equal(await IA.perguntarTratamentoNaFranquia(unidade, '5594999990001', deps(avaliou)), null);
+    assert.equal(await IA.perguntarTratamentoNaFranquia(unidade, '5594999990001', deps(naoConferiu)), null);
+    // e a unidade cortada segue estrita sozinha
+    process.env.CHATWOOT_KOMMO_CORTADO_SLUGS = PARAU;
+    assert.match(String(await IA.perguntarTratamentoNaFranquia(unidade, '5594999990001', deps(avaliou))), /avaliação\/retorno/);
+  } finally {
+    if (antesCortado === undefined) delete process.env.CHATWOOT_KOMMO_CORTADO_SLUGS;
+    else process.env.CHATWOOT_KOMMO_CORTADO_SLUGS = antesCortado;
+  }
 });

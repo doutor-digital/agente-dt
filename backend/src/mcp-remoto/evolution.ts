@@ -109,7 +109,7 @@ export function contaEvolutionDoAmbiente(e: NodeJS.ProcessEnv = process.env): Co
   return { url: (e.MCP_EVOLUTION_URL?.trim() || 'https://evolution.doutordigitalconsultoria.com').replace(/\/+$/, ''), instancia, chave };
 }
 
-/** "+55 63 8141-1248" → "556381411248"; JID de grupo/contato passa como está. */
+/** "+55 63 9999-1234" → "556399991234"; JID de grupo/contato passa como está. */
 const JID_VALIDO = /^(\d{8,20}@s\.whatsapp\.net|\d{10,30}(-\d{1,15})?@g\.us|\d{6,25}@lid)$/;
 
 export function normalizarNumero(bruto: unknown): string {

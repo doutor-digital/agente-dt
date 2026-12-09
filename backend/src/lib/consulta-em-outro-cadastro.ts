@@ -1,7 +1,7 @@
 /**
  * "Esse paciente já tem consulta de pé — em QUALQUER cadastro dele na franquia?"
  *
- * Caso Ana Christina (Timbó, 29/10/2026): a IA usava o cadastro 374228. A recepção criou OUTRO cadastro da mesma
+ * Caso real (Timbó, 29/10/2026): a IA usava o cadastro 374228. A recepção criou OUTRO cadastro da mesma
  * paciente (374234, mesmo nome e telefone) e marcou nele sexta 16:00. Na hora em que a paciente disse "ok, obrigada", a
  * IA tentou marcar 16:00 no 374228, a franquia disse "ocupado" (pela consulta da própria paciente) e a IA ofereceu
  * outro horário a quem já estava marcada. A proteção do caso Bebedouro (21/10) só olhava a agenda do idClient que a IA

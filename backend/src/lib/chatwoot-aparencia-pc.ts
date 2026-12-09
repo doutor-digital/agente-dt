@@ -51,7 +51,8 @@ ${P}[data-dd-wa-cab-compacto] .conversation-details-wrap>div.border-b.h-10 li a{
 ${P}[data-dd-wa-cab-compacto] .conversation-details-wrap>div.border-b.h-10 li a *{font-size:0!important}
 ${P}[data-dd-wa-cab-compacto] .conversation-details-wrap>div.border-b.h-10 li a [class*="i-"]{font-size:16px!important}
 ${P}[data-dd-wa-cab-compacto] [data-dd-wa-etapa]>button.abre .v{display:none}
-${P}[data-dd-wa-cab-compacto]:not([data-dd-wa-cab-linha]) .conversation-details-wrap>div.border-b.h-10{right:136px!important}
+/* só enquanto a lupa da pesquisa não existe: com ela, quem manda no recuo é a medida (--dd-wa-lupa-dir, chatwoot-aparencia-pesquisa.ts); um 136 px fixo com !important a cobria («Tarefas» por cima da lupa) */
+${P}[data-dd-wa-cab-compacto]:not([data-dd-wa-cab-linha]) .conversation-details-wrap:not(:has([data-wap-lupa]))>div.border-b.h-10{right:136px!important}
 
 /* 4. menu ⋮ do cabeçalho: por cima dos botões flutuantes e sem cortar «Enviar transcrição» */
 ${P} .conversation-details-wrap .relative.group > div.absolute.z-50{z-index:70!important;width:max-content!important;max-width:min(320px,calc(100vw - 24px))}
@@ -112,7 +113,7 @@ ${P} .emoji-dialog h5[data-pc-cat]::after{content:attr(data-pc-cat);font-size:11
 ${P} .conversation--header--actions > button:first-child + span{display:none!important}
 `.trim();
 
-/** Funções puras (testadas com `new Function`; no navegador entram no MESMO bloco do modo, como `LP`). */
+/** Funções puras (testadas com `new Function`; no navegador entram no MESMO bloco do modo, como `LPC`). */
 export const LOGICA_PC_JS = String.raw`
   // «Kommo: criado_em» → «Criado em»; «Kommo: no de mensagens trocadas» → «Nº de mensagens trocadas»; fora do padrão «Kommo: …» devolve ''
   function rotuloDe(txt){
@@ -153,12 +154,12 @@ export const GLUE_PC_JS = String.raw`
   function pcAtributos(){
     pcTodos('div.group\\/attribute', function(linha){
       var r = linha.querySelector('span.font-medium'), v = linha.querySelector('span.min-w-0.text-sm');
-      if (r) { var novo = LP.rotuloDe(r.textContent); pcMarca(r, 'data-pc-rotulo', novo); if (novo) r.setAttribute('title', String(r.textContent).replace(/^\s+|\s+$/g, '')); }
-      if (v) pcMarca(v, 'data-pc-valor', LP.dataDe(v.textContent));
+      if (r) { var novo = LPC.rotuloDe(r.textContent); pcMarca(r, 'data-pc-rotulo', novo); if (novo) r.setAttribute('title', String(r.textContent).replace(/^\s+|\s+$/g, '')); }
+      if (v) pcMarca(v, 'data-pc-valor', LPC.dataDe(v.textContent));
     });
   }
   function pcEmoji(){
-    pcTodos('.emoji-dialog h5', function(h){ pcMarca(h, 'data-pc-cat', LP.categoriaDe(h.textContent)); });
+    pcTodos('.emoji-dialog h5', function(h){ pcMarca(h, 'data-pc-cat', LPC.categoriaDe(h.textContent)); });
   }
   function limparPc(){
     pcTodos('[data-pc-rotulo]', function(e){ e.removeAttribute('data-pc-rotulo'); });
@@ -173,5 +174,6 @@ export const GLUE_PC_JS = String.raw`
   }
 `;
 
-/** O que entra no `menu.js` no lugar de `__PC__`: as funções puras (`LP`) e a cola com o DOM. */
-export const logicaPcJs = () => `var LP = (function(){${LOGICA_PC_JS}})();\n${GLUE_PC_JS}`;
+/** O que entra no `menu.js` no lugar de `__PC__`: as funções puras (`LPC`) e a cola com o DOM. */
+// «LPC», não «LP»: a pesquisa (chatwoot-aparencia-pesquisa.ts) também declara `var LP` no mesmo escopo do modo e sobrescreveria esta — os atributos data-pc-* nunca nasceriam (o try/catch do laço engoliria o erro)
+export const logicaPcJs = () => `var LPC = (function(){${LOGICA_PC_JS}})();\n${GLUE_PC_JS}`;

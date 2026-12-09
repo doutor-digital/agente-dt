@@ -2039,6 +2039,16 @@ model UnitChatwootCaixa {
   tipo               String
   /// Instância do Evolution que alimenta esta caixa (só tipo "evolution").
   instanciaEvolution String? @map("instancia_evolution")
+  /// NÚMERO PRÓPRIO DA CAIXA (opcional): o phone_number_id do Kapso desta caixa quando ela NÃO é o número da unidade (ex.: o 0153 de anúncios, de outra WABA).
+  /// Vazio = vale o da unidade (`unit_chatwoot.kapso_phone_number_id`), que é o comportamento de sempre.
+  kapsoPhoneNumberId String? @map("kapso_phone_number_id")
+  /// WABA PRÓPRIA da caixa (opcional): o CAPI e os modelos desta caixa saem por ela. Vazio = a da unidade.
+  wabaId String? @map("waba_id")
+  /// Prefixo dos modelos NESTA caixa (opcional, ex.: "parau_"): os modelos moram na WABA da caixa. Vazio = o da unidade.
+  prefixoModelos String? @map("prefixo_modelos")
+  /// AUTOMAÇÕES DESTA CAIXA (opcional, JSON: lista de ids do catálogo). NULL = todas as automações da unidade valem na caixa (as caixas de sempre). Lista = SÓ as listadas.
+  /// É jsonb e não TEXT[] de propósito: o Prisma não distingue NULL de lista VAZIA numa lista escalar, e «vazia» e «sem restrição» são coisas opostas aqui.
+  automacoes Json? @map("automacoes")
 
   config UnitChatwoot @relation(fields: [unitId], references: [unitId], onDelete: Cascade)
 
@@ -2933,6 +2943,61 @@ model ChatwootReguaDisparo {
   @@map("chatwoot_regua_disparo")
 }
 
+/// Sinal de erro (08/12/2026): o paciente respondeu a uma mensagem AUTOMÁTICA (Sofia, régua, portão, rotina) em até 48 h com algo que
+/// indica que a mensagem estava errada («já fui», «quem é?», «não marquei nada», «parem»…). Um registro por resposta do paciente.
+/// `status`: novo → confirmado | descartado (quem lê decide; confirmado vira caso de teste do portão: GET /api/sinais-de-erro/casos-de-teste).
+/// Guarda texto de conversa de paciente: mesmo cuidado de `chatwoot_regua_disparo.texto` (só o time lê, nunca vai a repositório).
+model ChatwootSinalDeErro {
+  id              Int      @id @default(autoincrement())
+  caixa           Int
+  conversationId  Int      @map("conversation_id")
+  /// id da mensagem do paciente no Chatwoot (por conta, como `conversation_id`)
+  respostaId      Int      @map("resposta_id")
+  respostaEm      DateTime @map("resposta_em")
+  textoResposta   String   @map("texto_resposta")
+  categorias      String[]
+  automaticaId    Int      @map("automatica_id")
+  /// "sofia" | "robo" (régua, portão, rotina)
+  automaticaPapel String   @map("automatica_papel")
+  /// a regra da régua que gerou a mensagem (`chatwoot_regua_disparo.regra`) ou null quando não se acha
+  regra           String?
+  textoAutomatico String   @map("texto_automatico")
+  minutosDepois   Int      @map("minutos_depois")
+  status          String   @default("novo")
+  criadoEm        DateTime @default(now()) @map("criado_em")
+  atualizadoEm    DateTime @default(now()) @updatedAt @map("atualizado_em")
+
+  @@unique([caixa, conversationId, respostaId])
+  @@index([caixa, respostaEm])
+  @@index([status, criadoEm])
+  @@map("chatwoot_sinal_de_erro")
+}
+
+/// Revisão diária (08/12/2026): às 7h de Belém uma amostra das mensagens automáticas de ONTEM passa por um juiz (modelo) que lê a conversa
+/// antes e depois. `veredito` = "ok" | "suspeita"; `motivos` ⊂ {fora-de-contexto, dado-nao-bate, repetida, tom-errado}. Nunca vai a grupo,
+/// clínica ou paciente: só o WhatsApp do João, atrás de chave (`REVISAO_DIARIA_WHATSAPP`).
+model ChatwootRevisaoDiaria {
+  id              Int      @id @default(autoincrement())
+  /// AAAA-MM-DD (dia de ontem em Belém)
+  dia             String
+  caixa           Int
+  conversationId  Int      @map("conversation_id")
+  mensagemId      Int      @map("mensagem_id")
+  mensagemEm      DateTime @map("mensagem_em")
+  papel           String
+  regra           String?
+  textoAutomatico String   @map("texto_automatico")
+  veredito        String
+  motivos         String[]
+  explicacao      String   @default("")
+  status          String   @default("novo")
+  criadoEm        DateTime @default(now()) @map("criado_em")
+
+  @@unique([caixa, conversationId, mensagemId])
+  @@index([dia, veredito])
+  @@map("chatwoot_revisao_diaria")
+}
+
 /// Central do João (fase 1b): menções e não lidas do WhatsApp Web PESSOAL do João que a extensão viu na LISTA de conversas (nunca
 /// abre conversa). Um chamado ABERTO por conversa (índice único parcial na migration); sinais seguintes anexam o trecho. Sem
 /// telefone: `chave_conversa` é HMAC do nome; dígitos longos do trecho e do nome viram "…1234" (`central-chamados.ts`).
@@ -3780,4 +3845,29 @@ model ChatwootPresencaEpisodio {
   @@index([slug, agenteId, fim])
   @@index([slug, passou30Em])
   @@map("chatwoot_presenca_episodio")
+}
+
+// ---------------------------------------------------------------------------
+// Histórico ANTIGO do paciente (08/12/2026): as mensagens de ANTES do CRM novo (Chatwoot «Doutor Digital Atende»), vindas do WhatsApp da clínica (Kapso, history_sync),
+// da Sofia (banco do agente) e, quando o token chegar, do Kommo. SÓ LEITURA para a tela: a conversa do CRM mostra isto acima das mensagens nativas e NUNCA cria mensagem no
+// Chatwoot (message_created dispara webhook e automação). Chave do paciente = o telefone normalizado (`fone_chave`, ver chatwoot-historico-antigo.ts), dentro da conta do Chatwoot.
+// Sem FK de propósito: guarda a conta do Chatwoot e o slug da unidade. Idempotente: (conta, fonte, id_externo) é único.
+// ---------------------------------------------------------------------------
+model ChatwootHistoricoAntigo {
+  id          String   @id @default(cuid())
+  contaId     Int      @map("conta_id")
+  unidade     String
+  foneChave   String   @map("fone_chave")
+  fonte       String // kommo | kapso | sofia
+  idExterno   String   @map("id_externo")
+  enviadaEm   DateTime @map("enviada_em")
+  autor       String // paciente | equipe | sofia
+  tipo        String // texto | audio | arquivo
+  texto       String?
+  detalhe     String? // a origem fina (kapso: history_sync | business_app | cloud_api)
+  importadaEm DateTime @default(now()) @map("importada_em")
+
+  @@unique([contaId, unidade, fonte, idExterno])
+  @@index([contaId, foneChave, enviadaEm])
+  @@map("chatwoot_historico_antigo")
 }

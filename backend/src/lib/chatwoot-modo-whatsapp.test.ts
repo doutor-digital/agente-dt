@@ -18,7 +18,9 @@ const { CSS_LOTE3 } = await import('./chatwoot-aparencia-lote3.js');
 const { CSS_MIDIA } = await import('./chatwoot-aparencia-midia.js');
 const { CSS_PC } = await import('./chatwoot-aparencia-pc.js');
 const { CSS_TEMA } = await import('./chatwoot-aparencia-tema.js');
-const { modoWhatsappJs, modoWhatsappContas, modoWhatsappLigado, CSS_MODO_WHATSAPP } = await import('./chatwoot-modo-whatsapp.js');
+const { CSS_PESQUISA } = await import('./chatwoot-aparencia-pesquisa.js');
+
+const { modoWhatsappJs, caixasSemEnvio, modoWhatsappContas, modoWhatsappLigado, CSS_MODO_WHATSAPP } = await import('./chatwoot-modo-whatsapp.js');
 const { montarMenuJs } = await import('../controllers/funil.controller.js');
 const { seloSofiaJs } = await import('./chatwoot-selo-sofia.js');
 
@@ -126,8 +128,9 @@ test('o CSS: toda regra é escopada em html[data-dd-wa] (sem o atributo nada mud
   // o único `url(` é o ícone «list-checks» do botão Tarefas, EMBUTIDO (data:image/svg+xml): sem endereço, sem rede. O `xmlns` do SVG é um nome, não uma requisição
   const semIcone = CSS_MODO_WHATSAPP.replace(/url\("data:image\/svg\+xml;utf8,[^")]*"\)/g, '');
   assert.ok(!/url\(|@import|@font-face|https?:\/\//i.test(semIcone), 'nada externo');
+  // ÚNICA exceção de cor: a bolinha do contador do «Responder» usa #25d366 por pedido expresso da Suzanne (07/12, prévia aprovada); o resto segue sem a paleta da marca
   // o texto «Abra esta conversa no WhatsApp Business para ler.» é o nome do aplicativo da clínica, dito ao usuário (não é marca do modo)
-  assert.ok(!/whatsapp|clinicpro|#25D366|#128C7E|#075E54/i.test(CSS_MODO_WHATSAPP.replace(/data-dd-wa/g, '').replace('Abra esta conversa no WhatsApp Business para ler.', '')), 'sem o nome nem as cores da marca; só a paleta medida (tokens.json)');
+  assert.ok(!/whatsapp|clinicpro|#25D366|#128C7E|#075E54/i.test(CSS_MODO_WHATSAPP.replace(/data-dd-wa/g, '').replace('Abra esta conversa no WhatsApp Business para ler.', '').replace('background:#25d366;color:#fff', '')), 'sem o nome nem as cores da marca; só a paleta medida (tokens.json)');
   assert.ok(!/@font-face|font-display/i.test(CSS_MODO_WHATSAPP), 'a fonte deles não é baixada nem servida: só a pilha em texto');
   assert.ok(CSS_MODO_WHATSAPP.includes('--dd-wa-fonte:"Helvetica Neue",Helvetica,Arial,sans-serif'), 'a pilha de fontes de sistema');
   assert.ok(!/roboto/i.test(CSS_MODO_WHATSAPP), 'decisão do João: sem Roboto na pilha');
@@ -218,7 +221,7 @@ class NoDom extends No {
   }
 }
 function navegador(opts: {
-  replyDesc?: No[]; path: string; search?: string; abertaNoChatwoot?: boolean; semStore?: boolean; storage?: Record<string, string>; top?: boolean;
+  replyDesc?: No[]; viaBotoes?: No[]; path: string; search?: string; abertaNoChatwoot?: boolean; semStore?: boolean; storage?: Record<string, string>; top?: boolean;
   mensagens?: Msg[]; caixaTopo?: number; ap?: { menu?: NoDom[]; lista?: NoDom; bolhas?: NoDom[]; wrap?: NoDom; nativa?: NoDom; raf?: Array<() => void>; raiz?: NoDom; achar?: Record<string, NoDom>; folhas?: Array<{ cssRules: Array<{ selectorText?: string; style: string[] }> }>; cores?: Record<string, string> }; pastasCw?: Array<{ id: number; name: string; query?: unknown }>; layout?: string; uiExtra?: Record<string, unknown>; semUi?: boolean; semUsuario?: boolean; botaoEnviar?: string; painel?: { scrollHeight: number; scrollTop: number; clientHeight: number }; larguraTela?: number; area?: boolean; aba?: boolean; atributos?: Record<string, unknown>; fetch?: (url: string, init: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<unknown>; cookie?: string; timers?: boolean; larguraConversa?: number; aviso?: { modo: string; tit?: string; sub?: string; feedback?: boolean }; cabecalho?: boolean; caixa?: { texto?: string; privada?: boolean; semEditor?: boolean }; todas?: unknown[]; spans?: Array<{ texto: string; cartao: string }>; nomeContato?: string; waiting_since?: number; listaAberta?: boolean; janelaAberta?: boolean; balaoAberto?: boolean; barra?: boolean; itens?: No[]; foco?: unknown; papel?: string; caixas?: Array<{ id: number; name: string; channel_type: string }>;
 }) {
   const attrs = new Map<string, string>();
@@ -351,6 +354,8 @@ function navegador(opts: {
       if (sel === '[data-dd-passo-on]') return avisoNo && avisoNo.hasAttribute('data-dd-passo-on') ? [avisoNo] : [];
       if (sel === '[data-dd-auto]') return containers.filter((c) => c.hasAttribute('data-dd-auto'));
       if (sel === '.reply-box *') return opts.replyDesc ?? [];
+      if (sel === '[data-popover-content] button') return opts.viaBotoes ?? []; // a lista «Via» do balão «Nova conversa»
+      if (sel === '[data-dd-via-oculta]') return (opts.viaBotoes ?? []).filter((e) => e.hasAttribute('data-dd-via-oculta'));
       if (sel === '.reply-box button[type="submit"]') return enviar ? [enviar] : [];
       if (sel === ITEM) return opts.itens ?? [];
       if (sel === '[data-dd-wa-nome]') return (opts.itens ?? []).filter((e) => e.hasAttribute('data-dd-wa-nome'));
@@ -406,7 +411,7 @@ test('conta da lista: liga (atributo no <html> + um <style>); conta fora da list
   rodar(JS, dentro);
   assert.equal(dentro.attrs.get('data-dd-wa'), '1');
   assert.equal(dentro.estilos.length, 1);
-  assert.equal(dentro.estilos[0]!.textContent, CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA + '\n' + CSS_PC + '\n' + CSS_TEMA, 'o <style> é o do modo + o da aparência + o do lote 3 + o da mídia + o da varredura do computador + o do tema escuro (inertes sem data-dd-wap)');
+  assert.equal(dentro.estilos[0]!.textContent, CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA + '\n' + CSS_PC + '\n' + CSS_TEMA + '\n' + CSS_PESQUISA, 'o <style> é o do modo + o da aparência + o do lote 3 + o da mídia + o da varredura do computador + o do tema escuro + o da pesquisa (inertes sem data-dd-wap)');
 
   const fora = navegador({ path: '/app/accounts/5/conversations/1' }); // 5 não está em «4,9» (nem 49/94: o id é comparado inteiro)
   rodar(JS, fora);
@@ -610,7 +615,7 @@ test('SIMPLES: atendente (papel agent) ganha data-dd-wa-simples (menu só «Conv
 });
 
 test('CSS SIMPLES: menu do atendente só com «Conversas» e «Sofia» (pela estrutura, não pelo texto); gaveta esconde o marcado (salvo «Mostrar tudo»), apagar e mesclar SÓ na fileira do contato; Macros fica', () => {
-  assert.ok(CSS_MODO_WHATSAPP.includes('html[data-dd-wa]:not([data-dd-wa-tudo]) aside:has(~main) nav>ul>li:not(:has(.i-lucide-message-circle)):not([data-ia-menu]):not(:has([data-ia-menu])){display:none!important}'));
+  assert.ok(CSS_MODO_WHATSAPP.includes('html[data-dd-wa]:not([data-dd-wa-tudo]) aside:has(~main) nav>ul>li:not(:has(.i-lucide-message-circle)):not([data-ia-menu]):not(:has([data-ia-menu])):not([data-relatorios-menu]):not(:has([data-relatorios-menu])){display:none!important}'));
   assert.ok(!CSS_MODO_WHATSAPP.includes('data-dd-wa-nome="Conversas"'), 'o menu não depende do texto «Conversas»');
   assert.ok(CSS_MODO_WHATSAPP.includes('html[data-dd-wa]:not([data-dd-wa-tudo]) [data-dd-wa-extra]{display:none!important}'));
   assert.ok(CSS_MODO_WHATSAPP.includes('div:has(>button .i-ph-chat-circle-dots)>button:has(.i-ph-trash)') && CSS_MODO_WHATSAPP.includes('div:has(>button .i-ph-chat-circle-dots)>button:has(.i-ph-arrows-merge)'), 'apagar e mesclar só na fileira do contato');
@@ -815,7 +820,7 @@ test('só LÊ o Chatwoot: sem requisição nem HTML injetado; as únicas escutas
   const posts = JS.match(/cwApi\('POST'[^;]*;/g) ?? [];
   const pastaPosts = posts.filter((x) => x.includes("'custom_filters'"));
   assert.equal(pastaPosts.length, 1, 'a única escrita nova: criar a pasta «WhatsApp» do canal (só a aparência WhatsApp Web, só se ela não existe)');
-  assert.ok(posts.length >= 3 && posts.every((x) => x.includes("'/custom_attributes'") || x.includes("'custom_filters'")), 'só POST em custom_attributes e na pasta');
+  assert.ok(posts.length >= 3 && posts.every((x) => x.includes("'/custom_attributes'") || x.includes("'custom_filters'") || x.includes("'conversations/filter?page=1'")), 'só POST em custom_attributes, na pasta e a consulta de leitura da pasta (conversations/filter, que não grava)');
   const patches = JS.match(/cwApi\('PATCH'[^;]*;/g) ?? [];
   assert.equal(patches.length, 1, 'a única alteração: tirar a caixa de Treinamento da pasta «WhatsApp» da própria pessoa');
   assert.ok(patches[0]!.includes("'custom_filters/' + p.id"), 'só em custom_filters/<id>');
@@ -3302,4 +3307,63 @@ test('CELULAR: o código novo não observa o DOM, não usa timer, não monta HTM
   assert.equal((JS.match(/try \{ tratado = (gravarAudioDoEnviar|abrirContatoDoCelular|trocarViaDoCelular)\(e, t\); \} catch \(x\) \{\}/g) ?? []).length, 3, 'cada toque novo tem o próprio try: um erro num não derruba os outros nem o resto do clique');
   assert.equal((JS.match(/document\.addEventListener\('click'/g) ?? []).length, 3, 'o número de ouvintes de clique do documento não mudou');
   assert.ok(JS.includes('if (contando || document.hidden || Date.now() - contouEm < 20000) return;'), 'aba escondida não consulta as conversas a cada 20 s');
+});
+
+test('A) CRM_CAIXAS_SEM_ENVIO: ids lidos do servidor (lixo ignorado), entram no JS e a caixa da lista não vira número de envio nem etiqueta; sem a variável a lista é vazia', () => {
+  assert.deepEqual(caixasSemEnvio({ CRM_CAIXAS_SEM_ENVIO: ' 3, 7,x,0,3 ' } as NodeJS.ProcessEnv), [3, 7]);
+  assert.deepEqual(caixasSemEnvio({ CRM_CAIXAS_SEM_ENVIO: '12, 3,10' } as NodeJS.ProcessEnv), [3, 10, 12], 'ids com mais de um dígito valem (a caixa 10 não pode cair fora)');
+  assert.deepEqual(caixasSemEnvio({} as NodeJS.ProcessEnv), []);
+  const com = modoWhatsappJs({ [CHAVE]: '4', CRM_CAIXAS_SEM_ENVIO: '3' });
+  assert.ok(com.includes('SEM_ENVIO = [3]'), 'a lista do servidor chega ao navegador');
+  assert.ok(JS.includes('SEM_ENVIO = []') && !JS.includes('__SEM_ENVIO__'), 'sem a variável: lista vazia e nenhum marcador sobra');
+  assert.ok(JS.includes('SEM_ENVIO.indexOf(cx.id) >= 0 || NAO_ENVIA.test(n)'), 'a caixa da lista não é número de envio');
+  assert.ok(JS.includes('ns.length < 2'), 'sobrou um número só: a barra «Enviar por» fica escondida');
+  assert.doesNotThrow(() => new Function(com));
+});
+
+test('C) contador do «Responder»: bolinha #25d366 (11px bold, min 19px) com o total da pasta «Esperando humano»; só leitura; sem número, sem bolinha; a cada rota/60 s', () => {
+  assert.ok(CSS_MODO_WHATSAPP.includes('min-width:19px') && CSS_MODO_WHATSAPP.includes('background:#25d366;color:#fff;font:700 11px/1'));
+  assert.ok(JS.includes("acharPasta(pastas(), 'Esperando humano')") && JS.includes("cwApi('POST', 'conversations/filter?page=1', p.query)"), 'consulta a pasta pelo filtro nativo');
+  assert.ok(JS.includes('Date.now() - contResp.em < 60000') && JS.includes('rota === contResp.rota'), '60 s e troca de rota');
+  assert.ok(JS.includes('contResp.n = n > 0 ? n : null') && JS.includes('a.removeChild(b)'), 'zero ou erro = sem bolinha');
+  assert.ok(JS.includes('try { contarResponder(); pintarContador(); } catch (e) {}'));
+});
+
+test('B) botão «Respostas prontas»: raio Phosphor fill #e8a400 embutido (sem emoji), rótulo novo, continua abrindo a lista NATIVA de respostas prontas (insere sem enviar)', () => {
+  const fonte = readFileSync(new URL('./chatwoot-assistente-ui.ts', import.meta.url), 'utf8');
+  assert.ok(fonte.includes("botaoAtalho('raio', 'Respostas prontas',"), 'rótulo e ícone novos');
+  assert.ok(fonte.includes("sv.setAttribute('fill', '#e8a400')") && fonte.includes('licença MIT'), 'cor ouro e licença');
+  assert.ok(!fonte.includes("botaoAtalho('⚡'"), 'sem emoji no botão');
+  assert.ok(fonte.includes('abrirProntas(wrap)'), 'abre a lista nativa da conta (editada em Configurações > Respostas prontas)');
+});
+
+test('NÃO SAIU: a caixa listada em CRM_CAIXAS_SEM_ENVIO segue sendo canal OFICIAL — a decisão é pelo tipo do canal, não pela lista «Enviar por» (não perde o «!» nem o «Reenviar pelo»)', () => {
+  const agora = Math.round(Date.now() / 1000);
+  const msgs: Msg[] = [{ id: 1, created_at: agora - 120, message_type: 1, source_id: null }, { id: 2, created_at: agora - 120, message_type: 1, source_id: 'wamid.X' }];
+  const marcas = (js: string, caixas: Array<{ id: number; name: string; channel_type: string }>) => {
+    const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens: msgs, caixas });
+    rodar(js, n);
+    return n.containers.map((c) => c.hasAttribute('data-dd-nao-saiu'));
+  };
+  const SEM = modoWhatsappJs({ [CHAVE]: '4', CRM_CAIXAS_SEM_ENVIO: '1' });
+  assert.deepEqual(marcas(SEM, CAIXAS_2), [true, false], 'caixa 1 (WhatsApp oficial) está na lista dos sem envio e MESMO ASSIM marca a mensagem sem wamid');
+  assert.deepEqual(marcas(JS, CAIXAS_2), [true, false], 'sem a variável, o mesmo');
+  // o que não é canal oficial segue sem o critério do wamid
+  assert.deepEqual(marcas(modoWhatsappJs({ [CHAVE]: '4', CRM_CAIXAS_SEM_ENVIO: '5' }), CAIXAS_EVO), [false, false], 'Evolution («Não oficial», canal API) listada ou não: nunca marca só por falta de wamid');
+  assert.deepEqual(marcas(SEM, [{ id: 1, name: 'doutorherniaparauapebas', channel_type: 'Channel::Instagram' }]), [false, false], 'Instagram: nunca');
+});
+
+test('QUAL NÚMERO: a lista «Via» da «Nova conversa» também esconde as caixas de CRM_CAIXAS_SEM_ENVIO (não só as de nome Treinamento/desligado/histórico); sem a variável, só as de nome', () => {
+  const botao = (t: string) => { const b = new No('button'); b.textContent = t; return b; };
+  const lista = () => [botao('Clínica 5883'), botao('Anúncios 1111'), botao('Treinamento (vídeos)'), botao('Instagram doutorherniaparauapebas')];
+  const caixas = [...CAIXAS_2, { id: 7, name: 'Treinamento', channel_type: 'Channel::Api' }, { id: 9, name: 'Instagram doutorherniaparauapebas', channel_type: 'Channel::Instagram' }];
+  const ocultos = (js: string) => {
+    const bs = lista();
+    const n = navegador({ path: '/app/accounts/4/conversations/3', caixas, viaBotoes: bs });
+    rodar(js, n);
+    return bs.map((b) => b.hasAttribute('data-dd-via-oculta'));
+  };
+  assert.deepEqual(ocultos(JS), [false, false, true, false], 'sem a variável: só a de nome Treinamento');
+  assert.deepEqual(ocultos(modoWhatsappJs({ [CHAVE]: '4', CRM_CAIXAS_SEM_ENVIO: '9' })), [false, false, true, true], 'a caixa 9 listada some da lista «Via»');
+  assert.deepEqual(ocultos(modoWhatsappJs({ [CHAVE]: '4', CRM_CAIXAS_SEM_ENVIO: '2' })), [false, true, true, false], 'a caixa 2 (Anúncios) listada some, a 1 fica');
 });

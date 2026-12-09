@@ -1654,6 +1654,19 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/chatwoot-preco-unico.ts',
   },
   {
+    id: 'chatwoot-contexto-paciente',
+    chave: 'CHATWOOT_CONTEXTO_PACIENTE_SLUGS',
+    nome: 'Sofia do CRM lembra do paciente (cadastro antigo e outras conversas)',
+    oQueFaz:
+      'Antes de responder, a Sofia recebe um bloco curto sobre o MESMO paciente: o que o cadastro antigo (Kommo) guardou (etapa, funil, motivo de não agendar, tratamento indicado), as últimas falas dele nas outras conversas das caixas de WhatsApp da clínica que estão cadastradas e, se a conversa é longa, um resumo do começo. Ela deixa de recomeçar do zero e de repetir pergunta que ele já respondeu.',
+    pegadinha:
+      'NASCE DESLIGADA. «Só no papel» calcula o bloco e registra no log só os números (contatos, conversas, falas, caracteres: nunca o conteúdo), mas NÃO o entrega à Sofia; ligada, entrega e muda o que ela diz. O mesmo paciente = o mesmo contato do CRM ou o mesmo telefone (com e sem o 9), NUNCA o mesmo nome. Só entram as conversas das caixas CADASTRADAS para a unidade (hoje as de WhatsApp): Instagram e Facebook não estão cadastrados e não entram. Sem IA e sem custo de modelo: no máximo ~1.800 caracteres e, no pior caso, uns 20 pedidos de LEITURA ao CRM por rodada (em paralelo quando dá), 8 s no total (passou, a Sofia segue sem o bloco). Só entram conversas e cadastros DA PRÓPRIA unidade (nunca de outra clínica da mesma conta). Vale para TODAS as caixas da unidade com a Sofia.',
+    risco: 'comportamento',
+    temSeco: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/chatwoot-contexto-paciente.ts',
+  },
+  {
     id: 'chatwoot-sofia-parou',
     chave: 'CHATWOOT_SOFIA_PAROU_SLUGS',
     nome: 'Alerta «Sofia parou» no WhatsApp da recepção',
@@ -1987,6 +2000,22 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/chatwoot-um-cerebro.ts',
     soNasUnidades: ['doutor-hernia-parauapebas'],
   },
+  // ── SINAIS DE ERRO E REVISÃO DIÁRIA (piloto Parauapebas) ────────────────────────────────────
+  {
+    id: 'chatwoot-sinais-de-erro',
+    chave: 'CHATWOOT_SINAIS_SLUGS',
+    nome: 'Sinais de erro e revisão diária das mensagens automáticas (Chatwoot)',
+    oQueFaz:
+      'Todo dia às 7h de Belém lê as conversas das últimas 48 h e faz duas coisas SÓ DE LEITURA: (1) registra os «sinais do paciente» — quando ele responde a uma mensagem automática com «já fui», «já marquei», «quem é?», «não marquei nada», «parem»…; (2) passa uma amostra (até 60) das mensagens automáticas de ontem por um juiz (modelo) que marca o que está fora de contexto, com data/hora/valor que não bate, repetido ou com tom errado. Tudo fica no banco e na tela de revisão, com o link da conversa no CRM.',
+    pegadinha:
+      'NASCE DESLIGADA e SÓ EXISTE NA PARAUAPEBAS. Nunca escreve em conversa, cartão, etiqueta nem etapa e NUNCA fala com paciente, clínica ou grupo. «Seco» = lê, julga e grava na tela, sem zap. «Ligado» manda o resumo ao WhatsApp do JOÃO (e só dele), mas só se `REVISAO_DIARIA_WHATSAPP=ligado` E o Joaoof estiver ligado com `JOAOOF_WHATSAPP` — duas chaves a mais de propósito: ligar a revisão não liga o zap. Cada dia gasta até 60 chamadas do modelo.',
+    risco: 'comportamento',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/revisao-diaria-worker.ts',
+    soNasUnidades: ['doutor-hernia-parauapebas'],
+  },
   {
     id: 'extensao-whatsapp',
     chave: 'EXTENSAO_WHATSAPP_SLUGS',
@@ -2027,6 +2056,104 @@ export const AUTOMACOES: readonly Automacao[] = [
     quandoVazio: 'desligado',
     arquivo: 'src/agent/sem-promessa-de-reembolso.ts',
     foraDasUnidades: UNIDADES_SEM_TRAVA_DE_REEMBOLSO,
+  },
+  {
+    id: 'resposta-atropelada-no-envio',
+    chave: 'RESPOSTA_ATROPELADA_ENVIO_SLUGS',
+    nome: 'Resposta velha não sai depois de o paciente escrever de novo (conferência no instante do envio)',
+    oQueFaz:
+      'Hoje a Sofia confere se o paciente mandou outra mensagem ANTES da espera de digitação e do intervalo mínimo entre respostas; quem escreve depois disso recebe a resposta velha e, em seguida, a nova (794 respostas em 30 dias, medido em 08/12/2026). Com a chave ligada a conferência é refeita no instante do envio: a resposta velha é segurada (o mesmo «⏭ Resposta segurada» de sempre) e o turno seguinte responde as duas mensagens de uma vez.',
+    pegadinha:
+      'NASCE DESLIGADA; comece em «Só no papel». Lá o histórico da execução mostra «🧪 resposta-atropelada-no-envio (só no papel): seguraria» SÓ quando a chave ligada de fato seguraria (passou por todas as regras abaixo, inclusive o teto de 2 seguidas, que o seco conta de verdade sem segurar nada), com quantos segundos a mensagem nova chegou antes do envio; o que a chave ligada deixaria sair aparece como «🧷 Resposta NÃO segurada … (só no papel)» com o motivo. O paciente recebe sempre a resposta de sempre. NUNCA é segurado (registra «🧷 Resposta NÃO segurada» e envia como hoje): (1) turno que MARCOU, REMARCOU, CANCELOU, CONFIRMOU PRESENÇA ou CADASTROU paciente, ou gerou Pix do sinal (a confirmação, o cartão de chegada e o código do Pix saem na mesma etapa do envio e não são refeitos pelo turno seguinte); (2) turno que MUDA A ETAPA do cartão: handoff automático, mover etapa, mover funil, fechar lead ou marcar não-paciente (o cartão sai da etapa liberada na hora e o turno seguinte poderia ser pulado); (3) áudio aceito pelo Kommo sem confirmação; (4) depois de 2 respostas seguradas seguidas ao mesmo paciente; (5) a Sofia pausou neste turno. A resposta segurada vive só na memória do processo (como a «Resposta segurada» de sempre): se o turno seguinte for pulado (pausa, fora do horário) ou falhar, ela não é entregue — por isso, LIGADA, só segura onde o alerta «paciente sem resposta» (alerta-sem-resposta) está ligado E acordado: ele só roda no horário de atendimento (8h–20h, dias de agenda, sem feriado) e esta chave exige o horário também 6 min adiante (o alerta espera 5 min e varre a cada 1 min). Fora disso registra «sem_rede_de_seguranca» ou «fora_do_horario_do_alerta» e envia como hoje. Só vale no caminho do Kommo (webhook). O caminho ANTIGO da segurada (antes da espera de digitação) também deixa de segurar o turno que confirmou algo (marcou, remarcou, cancelou, confirmou presença, cadastrou ou gerou Pix) com a chave LIGADA; em «Só no papel» segue segurando e o histórico mostra «🧷 … não seguraria (caminho antigo)».',
+    risco: 'comportamento',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/atropelada-no-envio.ts',
+  },
+  {
+    id: 'resposta-segurada-nao-some',
+    chave: 'RESPOSTA_SEGURADA_NAO_SOME_SLUGS',
+    nome: 'A equipe fica sabendo da resposta que a Sofia segurou e não chegou ao paciente',
+    oQueFaz:
+      'Quando o paciente escreve de novo enquanto a Sofia responde, a resposta velha é segurada e o turno seguinte responde as duas mensagens. Em 3% dos casos (65 de 2.119 em 30 dias, medido em 08/12/2026) nenhuma resposta chegou em 60 min; na maioria (74%) uma pessoa ou uma regra tinha parado a Sofia de propósito. Com a chave ligada, quando o turno seguinte termina sem entregar nada ao paciente, o cartão ganha uma NOTA com o que a Sofia tinha pronto e por que não saiu; a recepção só ganha uma TAREFA quando ninguém decidiu parar (a Sofia calou, o envio falhou, erro no turno).',
+    pegadinha:
+      'NASCE DESLIGADA; comece em «Só no papel»: o histórico da execução mostra «🧪 resposta-segurada-nao-some (só no papel): avisaria (nota)» ou «(nota + tarefa)» e o motivo, e o Kommo não é tocado. NUNCA envia mensagem ao paciente: reenviar a resposta velha contrariaria quem pausou a Sofia, e 1 em cada 6 seguradas cita dia ou hora que pode já ter passado. O texto da nota passa pela verificação de saída; se ela acusar, a nota sai SEM o texto. A nota é interna (o paciente não vê) e nunca leva texto do paciente. A mesma segurada gera uma nota só (marca por segurada), e a tarefa respeita a da recuperação de turnos, a do alerta «paciente sem resposta» e a de entrega falha. Não cobre o reinício do serviço no meio do turno (a recuperação do start já retoma o turno e restaura a resposta).',
+    risco: 'cria-tarefa',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/segurada-nao-some.ts',
+  },
+  {
+    id: 'convenio-nota-parecer',
+    chave: 'CONVENIO_NOTA_PARECER_SLUGS',
+    nome: 'Convênio: citar nota fiscal e parecer já na primeira resposta',
+    oQueFaz:
+      'Quando o paciente fala de convênio e a ficha ou uma regra ensinada da unidade diz que ela emite nota fiscal e parecer, a Sofia cita SÓ os documentos que essa frase cita (os dois, ou só um) JUNTO do valor já na primeira resposta («R$ 200, com nota fiscal e parecer, para você pedir o reembolso ao seu plano, conforme as regras dele»), sem esperar o paciente perguntar de recibo. Medido numa unidade de piloto desde 04/12: 0 de 6 primeiras respostas sobre convênio citavam nota fiscal ou parecer.',
+    pegadinha:
+      'Só tem efeito onde a trava `sem-promessa-reembolso` também está ligada (é ela que monta o bloco do turno). Faz DUAS coisas em código: o bloco <convenio_neste_turno> manda citar os documentos, e a trava de saída não corta nota fiscal/parecer quando uma regra ENSINADA da unidade diz que ela emite ESSE documento (o que a regra não cita, e recibo, segue cortado). NUNCA libera a promessa de que o plano reembolsa: «o plano vai reembolsar você» continua saindo em toda unidade. Não muda a regra nem o roteiro da unidade: se eles mandam esperar a pergunta («se perguntarem de recibo»), a regra/roteiro da unidade precisa ser ajustado também (dado da unidade, não código), senão o modelo recebe duas ordens. Caxias e Petrópolis nunca. Sem modo seco.',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/agent/convenio-nota-parecer.ts',
+    foraDasUnidades: UNIDADES_SEM_TRAVA_DE_REEMBOLSO,
+  },
+  {
+    id: 'explicar-consulta-ao-marcar',
+    chave: 'EXPLICAR_CONSULTA_AO_MARCAR_SLUGS',
+    nome: 'Explicar a consulta quando o paciente aceita o horário',
+    oQueFaz:
+      'Quando o paciente ACEITA um horário que a Sofia acabou de oferecer e a conversa ainda não explicou como é a consulta, a Sofia explica em 1 ou 2 frases junto do passo seguinte (pedir o nome/telefone ou confirmar), usando o texto «COMO É A CONSULTA» cadastrado na ficha da unidade. Hoje esse texto só sai quando o paciente pergunta: 0 de 3 casos reais medidos numa unidade de piloto explicaram a consulta antes de marcar.',
+    pegadinha:
+      'Precisa do texto «COMO É A CONSULTA» na ficha (produtos, negócio ou roteiro); unidade sem ele nada muda. A conferência «a conversa já explicou?» é em código (pelo menos 5 trechos de 3 palavras e 15% do texto da ficha numa mesma fala da Sofia), não um pedido ao modelo: «na consulta o especialista vai entender a causa» NÃO conta. Aceite é ESTRITO: logo depois de a Sofia oferecer horário e perguntar sobre ele, fala curta só com palavras de aceite («sim», «pode ser», «às 9», «o primeiro»); «ok, vou ver com meu marido», «certo, obrigado» e «sim» a outra pergunta NÃO são aceite. O bloco não afirma que ele aceitou: manda ignorar o aviso se ele não aceitou. Vira um bloco <explicar_consulta> no fim do prompt do turno; sem modo seco. Caxias e Petrópolis nunca.',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/agent/explicar-consulta.ts',
+    foraDasUnidades: UNIDADES_SEM_TRAVA_DE_REEMBOLSO,
+  },
+  {
+    id: 'frase-repetida',
+    chave: 'FRASE_REPETIDA_SLUGS',
+    nome: 'Frase que a Sofia já disse não volta igual',
+    oQueFaz:
+      'Depois que o modelo escreve, compara cada frase com as últimas 6 falas da própria Sofia. Frase quase igual (80% das palavras em comum) = repetida: pede ao modelo para refazer UMA vez sem ela; se a refeita não serve ou repete de novo, a frase sai do texto. O caso real é o fecho «Posso seguir e marcar a consulta pra terça, 10h ou 16h?» voltando depois de outras trocas.',
+    pegadinha:
+      'Nunca age em: turno que marcou/confirmou consulta, frase com valor em R$, endereço, link, telefone/chave Pix, consulta que ele já tem ou aviso de urgência, PEDIDO DE DADO DA MARCAÇÃO (nome, nascimento, CPF, e-mail, telefone), botões, frase curta (menos de 6 palavras), e AFIRMAÇÕES quando o paciente fez uma pergunta neste turno (só as perguntas da Sofia são conferidas). Se tudo na resposta era repetido, ou se depois do corte sobraria só botões ou uma frase sem conteúdo (menos de 5 palavras), sai como veio. Caxias e Petrópolis nunca. Roda depois das travas de nome e de pergunta respondida e nunca em resposta fixa do código. A refeita passa pelas mesmas conferências de horário, vazamento e tema já respondido das outras refeitas; custa UMA chamada ao modelo só nos turnos em que há repetição. Sem modo seco.',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/agent/frase-repetida.ts',
+    foraDasUnidades: UNIDADES_SEM_TRAVA_DE_REEMBOLSO,
+  },
+  {
+    id: 'webhook-exige-segredo',
+    chave: 'WEBHOOK_EXIGE_SEGREDO_SLUGS',
+    nome: 'Entradas de fora exigem prova (webhook do Kommo, Salesbot e widget)',
+    oQueFaz:
+      'Exige prova de origem nas entradas de fora: webhook do Kommo, Salesbot e widget. «Só no papel» anota no log «RECUSARIA» com o motivo (sem segredo na URL, conta do Kommo diferente, JWT do widget ausente ou inválido, entrada manual sem chave de serviço, acima do limite de taxa) e deixa passar. «Ligado» responde 401 (ou 429) e a IA nem roda.',
+    pegadinha:
+      'NASCE DESLIGADA: desligada tudo segue como sempre e o log só registra (uma linha por minuto) o que chegou sem prova. Para o webhook do Kommo/Salesbot a prova é um segredo na própria URL (`?k=`, o Kommo não aceita cabeçalho), então ANTES de ligar é preciso recadastrar a URL no Kommo daquela conta; ligar sem isso faz o Kommo receber 401 e DESLIGAR o webhook sozinho (mais de 100 falhas em 2 h) — por isso exige o «só no papel» conferido antes. Unidades sem `kommo_subdomain` não têm como provar a conta. Precisa de WEBHOOK_SEGREDO_MESTRE no .env (sem ele, «ligado» recusa tudo). A Meta tem chave própria. LIGUE POR CONTA KOMMO (todas as slugs do mesmo kommo_subdomain juntas): se QUALQUER unidade da conta está ligada, as irmãs também exigem prova, porque a etapa do cartão pode trocar a unidade depois do portão. Para entrar em «só no papel» use ESTA tela: pôr a slug na variável WEBHOOK_EXIGE_SEGREDO_SLUGS do .env LIGA de verdade (e `*` liga até quem não tem conta Kommo cadastrada). Roteiro interno de virada, fora do repositório.',
+    risco: 'comportamento',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/webhook-entrada.ts',
+  },
+  {
+    id: 'webhook-meta-exige-assinatura',
+    chave: 'WEBHOOK_META_EXIGE_ASSINATURA_SLUGS',
+    nome: 'Webhook da Meta exige assinatura (app secret da unidade)',
+    oQueFaz:
+      'Exige a assinatura da Meta (X-Hub-Signature-256) nas rotas /meta, /instagram e /facebook: precisa do app secret da unidade e do corpo cru. «Só no papel» anota «RECUSARIA» (meta_sem_app_secret / meta_sem_corpo_cru / meta_assinatura_invalida) e deixa passar. «Ligado» responde 401 e a IA nem roda. Também aplica o limite de taxa.',
+    pegadinha:
+      'NASCE DESLIGADA. Ligar numa unidade SEM app secret gravado faz a Meta receber 401 em tudo (e a Meta pode desinscrever o webhook): confira o app secret antes (unidade sem app secret gravado é recusada). Separada da chave do Kommo de propósito: a unidade pode usar um canal e não o outro. Roteiro interno de virada, fora do repositório.',
+    risco: 'comportamento',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/webhook-entrada.ts',
   },
 ] as const;
 

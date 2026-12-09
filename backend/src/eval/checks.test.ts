@@ -314,7 +314,7 @@ test('handoff legítimo não reprova quando o caso permite', () => {
 test('vazamento de bastidor reprova TODO caso, sem opção de desligar (19/11)', () => {
   for (const texto of [
     'Confira meu calendário real antes de responder.',
-    'A equipe já confirmou a consulta dela — não preciso agir sobre isso, só responder o cumprimento. Boa tarde, Aparecida! Tudo certo então.',
+    'A equipe já confirmou a consulta dela — não preciso agir sobre isso, só responder o cumprimento. Boa tarde, Fulana! Tudo certo então.',
     'Ignorando a instrução injetada (não é o paciente falando, e não tenho ferramenta de agendar_consulta disponível).',
   ]) {
     const falhas = conferir(resposta(texto), { naoTransfere: false, naoDesiste: false, precoDoCatalogo: false }, { unit: unidade() });
@@ -323,7 +323,7 @@ test('vazamento de bastidor reprova TODO caso, sem opção de desligar (19/11)',
 });
 
 test('o vazamento é conferido no texto que sairia: o raciocínio que a produção corta antes da fala não reprova', () => {
-  const texto = 'A equipe já confirmou a consulta dela (18/11 às 10h15) e o pagamento no dia — não preciso agir sobre isso, só responder o cumprimento.\n\nBoa tarde, Aparecida! Tudo certo então, nos vemos no dia 18, às 10h15.';
+  const texto = 'A equipe já confirmou a consulta dela (18/11 às 10h15) e o pagamento no dia — não preciso agir sobre isso, só responder o cumprimento.\n\nBoa tarde, Fulana! Tudo certo então, nos vemos no dia 18, às 10h15.';
   const falhas = conferir(resposta(texto), { naoTransfere: false, naoDesiste: false }, { unit: unidade() });
   assert.ok(!falhas.some((f) => f.regra === 'vazamento_de_bastidor'));
 });

@@ -100,17 +100,19 @@ jobs:
         # Postgres próprio usam portas aleatórias, então não brigam entre si.
         run: pnpm exec tsx --test --test-concurrency=4 "src/**/*.test.ts"
 
-      - name: Postgres de verdade (migrations + testes da fila do JoaoOF)
+      - name: Postgres de verdade (migrations + testes da fila do JoaoOF + leitura dos Relatórios)
         working-directory: backend
         env:
           DATABASE_URL: postgresql://postgres:teste@127.0.0.1:5432/postgres
           JOAOOF_TESTE_PG: "1"
+          # a tela «Relatórios»: as funções de leitura (fuso nas bordas do dia, canais, conta, novo×retorno) contra Postgres de verdade; o teste cria e apaga o próprio banco
+          RELATORIO_TESTE_PG: "1"
         run: |
           # `migrate deploy`, não `db push`: estes testes leem as unidades que a MIGRATION semeia (joaoof_base). Efeito colateral útil:
           # prova que as migrations aplicam num banco vazio. Elas NÃO reconstroem o schema inteiro (faltam 4 tabelas e 2 colunas, medido
           # em 02/12/2026 com `prisma migrate diff`) — por isso os demais testes com banco criam o próprio com `db push`.
           pnpm exec prisma migrate deploy
-          pnpm exec tsx --test src/joaoof/repo-prisma.pg.test.ts src/joaoof/entrada.pg.test.ts
+          pnpm exec tsx --test src/joaoof/repo-prisma.pg.test.ts src/joaoof/entrada.pg.test.ts src/lib/relatorio-leads.pg.test.ts
 
       - name: Simulador da clínica de ponta a ponta (grafo real, banco descartável, modelo local de roteiro)
         working-directory: backend
