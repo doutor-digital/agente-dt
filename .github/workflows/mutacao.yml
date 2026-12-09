@@ -10,7 +10,7 @@ name: mutacao
 # JSON e o HTML vão como artefato. SEM nota mínima por enquanto: primeiro medir.
 #
 # Quando roda:
-#  - semanal      : domingo 05:41 UTC, os 6 módulos (cada um num job, em paralelo);
+#  - semanal      : domingo 05:41 UTC, os 8 trechos (6 módulos; o guardrail vai em 3 trechos) (cada um num job, em paralelo);
 #  - manual       : entrada `modulo` (um, ou «todos»);
 #  - pull_request : SÓ quando este arquivo, a config ou os scripts mutacao-* mudam, e com UM módulo pequeno (dedup-cache), para se validar.
 #
@@ -78,11 +78,11 @@ jobs:
           if [ "$QUAL" = "todos" ]; then
             MATRIZ=$(jq -c '{include: .}' .github/stryker/modulos.json)
           else
-            MATRIZ=$(jq -c --arg q "$QUAL" '{include: map(select(.nome == $q))}' .github/stryker/modulos.json)
+            MATRIZ=$(jq -c --arg q "$QUAL" '{include: map(select(.nome == $q or (.nome | startswith($q + "-"))))}' .github/stryker/modulos.json)
           fi
           [ "$(echo "$MATRIZ" | jq '.include | length')" -gt 0 ] || { echo "::error title=Módulo desconhecido::«$QUAL» não está em .github/stryker/modulos.json"; exit 1; }
           # o arquivo e os testes têm de existir: matriz que aponta para o vazio daria nota de «nenhum mutante»
-          for a in $(echo "$MATRIZ" | jq -r '.include[].arquivo'); do [ -f "backend/$a" ] || { echo "::error::backend/$a não existe"; exit 1; }; done
+          for a in $(echo "$MATRIZ" | jq -r '.include[].arquivo'); do [ -f "backend/${a%%:*}" ] || { echo "::error::backend/${a%%:*} não existe"; exit 1; }; done
           for t in $(echo "$MATRIZ" | jq -r '.include[].testes'); do ls backend/$t > /dev/null || { echo "::error::nenhum teste em backend/$t"; exit 1; }; done
           echo "matriz=$MATRIZ" >> "$GITHUB_OUTPUT"
 
@@ -90,7 +90,9 @@ jobs:
     name: mutar ${{ matrix.nome }}
     needs: matriz
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    # TETO de 45 min por módulo (medido em 09/12/2026: dedup-cache 1 min, reserva-sem-marcar 5, coalescer 15, vazamento 20, repeticao 33; o guardrail inteiro passou
+    # de 1 h, por isso está partido em 3 trechos de linhas em modulos.json). Módulo novo que não couber: parta em trechos (`arquivo.ts:inicio-fim`).
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.matriz.outputs.matriz) }}

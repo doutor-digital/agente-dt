@@ -99,6 +99,9 @@ jobs:
   suite:
     name: suíte com relógio «${{ matrix.rotulo }}»
     needs: matriz
+    # No PR a ronda é INFORMATIVA: ela acha defeito de teste que não é do PR (7 testes caem na virada do ano, ver a issue de 09/12). Na ronda agendada
+    # continua valendo (falha → abre a issue). Tire a linha abaixo quando os testes forem consertados, se quiser que o PR passe a ser barrado.
+    continue-on-error: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:

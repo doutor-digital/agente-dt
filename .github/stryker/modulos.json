@@ -1,8 +1,10 @@
 [
-  { "nome": "vazamento", "arquivo": "src/services/vazamento.ts", "testes": "src/services/vazamento*.test.ts" },
-  { "nome": "repeticao", "arquivo": "src/agent/repeticao.ts", "testes": "src/agent/repeticao*.test.ts" },
-  { "nome": "reserva-sem-marcar", "arquivo": "src/agent/reserva-sem-marcar.ts", "testes": "src/agent/reserva-sem-marcar*.test.ts" },
-  { "nome": "guardrail", "arquivo": "src/agent/guardrail.ts", "testes": "src/agent/guardrail*.test.ts" },
-  { "nome": "dedup-cache", "arquivo": "src/lib/dedup-cache.ts", "testes": "src/lib/dedup-cache*.test.ts" },
-  { "nome": "agent-coalescer", "arquivo": "src/lib/agent-coalescer.ts", "testes": "src/lib/agent-coalescer*.test.ts" }
+  {"nome": "vazamento", "arquivo": "src/services/vazamento.ts", "testes": "src/services/vazamento*.test.ts"},
+  {"nome": "repeticao", "arquivo": "src/agent/repeticao.ts", "testes": "src/agent/repeticao*.test.ts"},
+  {"nome": "reserva-sem-marcar", "arquivo": "src/agent/reserva-sem-marcar.ts", "testes": "src/agent/reserva-sem-marcar*.test.ts"},
+  {"nome": "guardrail-1", "arquivo": "src/agent/guardrail.ts:1-200", "testes": "src/agent/guardrail*.test.ts"},
+  {"nome": "guardrail-2", "arquivo": "src/agent/guardrail.ts:201-400", "testes": "src/agent/guardrail*.test.ts"},
+  {"nome": "guardrail-3", "arquivo": "src/agent/guardrail.ts:401-600", "testes": "src/agent/guardrail*.test.ts"},
+  {"nome": "dedup-cache", "arquivo": "src/lib/dedup-cache.ts", "testes": "src/lib/dedup-cache*.test.ts"},
+  {"nome": "agent-coalescer", "arquivo": "src/lib/agent-coalescer.ts", "testes": "src/lib/agent-coalescer*.test.ts"}
 ]
