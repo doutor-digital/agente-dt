@@ -4,7 +4,10 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdtempSync, existsSync, rmSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { CSS_APARENCIA_WA, LOGICA_APARENCIA_JS, LOGO_DD_BASE64, logicaAparenciaJs } from './chatwoot-aparencia-wa.js';
 import { CSS_MODO_WHATSAPP, modoWhatsappJs } from './chatwoot-modo-whatsapp.js';
 
@@ -389,8 +392,9 @@ test('APARÊNCIA CSS (topo da conversa limpo): a faixa roxa some; a faixa «Paus
   assert.ok(regras.some((l) => seletores(l).trim() === `${P} .conversation-details-wrap > [data-dd-pausar][data-wap-escondida]` && corpo(l) === 'display:none!important'), 'só com a marca: sem ela a faixa aparece como sempre');
   assert.ok(!regras.some((l) => /^\S+ \.conversation-details-wrap > \[data-dd-pausar\]\{[^}]*display:none/.test(l)), 'nunca esconde a faixa sem a marca');
   assert.ok(regras.some((l) => seletores(l).includes('button.truncate:first-of-type') && corpo(l) === 'display:none!important'), 'o «#2730 •» da linha de baixo');
-  // chip 📅 logo depois do «#id» escondido: sem a bolinha «•» na frente e, sem espaço, encolhe com reticências (só compara texto de CSS; a prova é a medida na tela)
-  const PRE = `${P} [data-wap-cab] > div:first-child > div.flex-col > div:nth-child(2) > button.truncate:first-of-type + [data-dd-wa-consulta]`;
+  // chip 📅 depois do «#id» escondido: sem a bolinha «•» na frente e, sem espaço, encolhe com reticências (só compara texto de CSS; a prova é a medida na tela)
+  const PRE = `${P} [data-wap-cab] > div:first-child > div.flex-col > div:nth-child(2) > button.truncate:first-of-type ~ [data-dd-wa-consulta]`;
+  assert.ok(!regras.some((l) => /button\.truncate:first-of-type \+ \[data-dd-wa-consulta\]/.test(l)), 'nunca «+»: com 2 ou mais caixas (ou adiado) o chip não é o irmão logo depois do «#id»');
   assert.ok(regras.some((l) => seletores(l) === PRE + '::before' && corpo(l) === 'display:none!important'), 'sem a bolinha na frente do chip');
   assert.ok(regras.some((l) => seletores(l) === PRE && corpo(l).includes('min-width:0') && corpo(l).includes('text-overflow:ellipsis') && corpo(l).includes('flex:0 1 auto')), 'o chip encolhe com reticências');
   // a bolinha «•» some, mas o chip 📅 da consulta (data-dd-wa-consulta), que vem logo depois do «#id», fica
@@ -525,4 +529,41 @@ test('APARÊNCIA caixa de escrever: a aba ativa «Responder | Nota» leva o fund
   const sel = seletores(l[0]!); assert.ok(sel.includes('> div:first-child') && sel.includes('> div:nth-child(2)'), 'primeira aba quando o deslocamento é 0; segunda quando não é');
   assert.ok(sel.includes('[style*="--translate-x: 0px"]') && sel.includes(':not([style*="--translate-x: 0px"])'));
   assert.ok(regras.some((x) => seletores(x).includes('> button > div.absolute') && corpo(x).includes('display:none!important')), 'o marcador some');
+});
+
+// chip 📅 da consulta nos 3 arranjos da linha de baixo do cabeçalho, num Chrome de verdade (CSS do modo + desta aparência sobre um HTML com a árvore do Chatwoot 4.19.1 que o sênior descreveu: ConversationHeader.vue).
+// Sem Chrome na máquina o teste é pulado; o texto das regras segue conferido no teste de CSS acima.
+const CHROME = ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find((c) => existsSync(c));
+test('APARÊNCIA DOM (chip 📅): caixa única, 2+ caixas e adiado — sem a bolinha «•» na frente do chip e com reticências', { skip: CHROME ? false : 'sem Chrome nesta máquina' }, () => {
+  const woot = '<div><span><i class="i-woot-x"></i></span> Nome da caixa</div>';
+  const chip = '<span data-dd-wa-consulta="1" title="Consulta: qua 18/11 às 8h30">📅 qua 18/11 às 8h30 com um texto comprido para faltar espaço</span>';
+  const arranjos: Record<string, string> = {
+    'caixa única': `<button class="truncate">#938</button><span>•</span>${chip}`,
+    '2+ caixas': `<button class="truncate">#938</button><span>•</span>${woot}${chip}`,
+    'adiado': `<button class="truncate">#938</button><span>•</span><span>Adiado até amanhã</span>${chip}`,
+  };
+  const linhas = Object.entries(arranjos).map(([k, v]) => `<div data-caso="${k}" data-wap-cab style="width:340px"><div><div class="flex-col"><div>topo</div><div class="conversation--header--actions" style="display:flex;gap:8px;width:300px;overflow:hidden">${v}</div></div></div></div>`).join('');
+  const pagina = `<!doctype html><html data-dd-wap data-dd-wa><head><meta charset="utf-8"><style>${CSS_MODO_WHATSAPP}\n${CSS_APARENCIA_WA}</style></head><body>${linhas}<pre id="o"></pre><script>
+    var out = {}; document.querySelectorAll('[data-caso]').forEach(function(c){
+      var chip = c.querySelector('[data-dd-wa-consulta]'), cs = getComputedStyle(chip), antes = getComputedStyle(chip, '::before'), linha = chip.parentNode, lr = linha.getBoundingClientRect(), cr = chip.getBoundingClientRect();
+      var visiveis = [].filter.call(linha.children, function(e){ return e !== chip && getComputedStyle(e).display !== 'none'; }).map(function(e){ return e.textContent; });
+      out[c.getAttribute('data-caso')] = { antes: antes.display, reticencias: cs.textOverflow, cabe: cr.right <= lr.right + 0.5, visiveis: visiveis };
+    });
+    document.getElementById('o').textContent = JSON.stringify(out);
+  </script></body></html>`;
+  const dir = mkdtempSync(join(tmpdir(), 'chip-'));
+  try {
+    const arq = join(dir, 'p.html'); writeFileSync(arq, pagina);
+    const r = spawnSync(CHROME!, ['--headless=new', '--no-sandbox', '--disable-gpu', `--user-data-dir=${join(dir, 'perfil')}`, '--dump-dom', 'file://' + arq], { encoding: 'utf8', timeout: 60000 });
+    const m = /<pre id="o">([^<]*)<\/pre>/.exec(r.stdout ?? '');
+    assert.ok(m, 'o Chrome não devolveu a página: ' + String(r.stderr).slice(0, 300));
+    const res = JSON.parse(m![1]!.replace(/&quot;/g, '"').replace(/&amp;/g, '&')) as Record<string, { antes: string; reticencias: string; cabe: boolean; visiveis: string[] }>;
+    for (const k of Object.keys(arranjos)) {
+      assert.equal(res[k]!.antes, 'none', k + ': a bolinha «•» na frente do chip some');
+      assert.equal(res[k]!.reticencias, 'ellipsis', k + ': o chip encolhe com reticências');
+      assert.equal(res[k]!.cabe, true, k + ': o chip não passa da borda da linha');
+    }
+    assert.deepEqual(res['caixa única']!.visiveis, [], 'caixa única: nada além do chip');
+    assert.deepEqual(res['2+ caixas']!.visiveis, [], '2+ caixas: o «•» e o nome da caixa seguem escondidos');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

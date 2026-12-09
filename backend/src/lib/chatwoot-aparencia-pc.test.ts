@@ -159,7 +159,7 @@ function cena(rotulo: string, valor: string, categoria = 'Smileys & Emotion') {
   const r = new No(rotulo), v = new No(valor), linha = new No('');
   linha.filhos.set('span.font-medium', [r]); linha.filhos.set('span.min-w-0.text-sm', [v]);
   const h5 = new No(categoria);
-  const doc = { _ligada: true, querySelectorAll: (s: string): No[] => s === 'div.group\\/attribute' ? [linha] : s === '.emoji-dialog h5' ? [h5] : s.startsWith('[data-pc-') ? [r, v, h5].filter((n) => n.hasAttribute(s.slice(1, -1))) : [] };
+  const doc = { _ligada: true, documentElement: { hasAttribute: (_a: string) => false }, querySelectorAll: (s: string): No[] => s === 'div.group\\/attribute' ? [linha] : s === '.emoji-dialog h5' ? [h5] : s.startsWith('[data-pc-') ? [r, v, h5].filter((n) => n.hasAttribute(s.slice(1, -1))) : [] };
   const ctx = new Function('LPC', 'document', 'visualWap', `${GLUE_PC_JS}\nreturn { atualizarPc, limparPc, estado: () => pcAtivo };`)(LP, doc, () => doc._ligada) as { atualizarPc(): void; limparPc(): void; estado(): boolean };
   return { r, v, h5, doc, ...ctx };
 }
@@ -202,7 +202,7 @@ test('PC no modo inteiro: o nome das funções puras não colide com o da pesqui
 function cenaConversa(rotulo: string, valor: string) {
   const r = new No(rotulo), p = new No(valor), cartao = new No('');
   r.cartao = cartao; cartao.filhos.set(':scope > div > .flex.group > p', [p]);
-  const doc = { _ligada: true, querySelectorAll: (s: string): No[] => s === '.px-4.py-3 > .flex.items-center > h4 span.font-medium' ? [r] : s.startsWith('[data-pc-') ? [r, p].filter((n) => n.hasAttribute(s.slice(1, -1))) : [] };
+  const doc = { _ligada: true, documentElement: { hasAttribute: (_a: string) => false }, querySelectorAll: (s: string): No[] => s === '.px-4.py-3 > .flex.items-center > h4 span.font-medium' ? [r] : s.startsWith('[data-pc-') ? [r, p].filter((n) => n.hasAttribute(s.slice(1, -1))) : [] };
   const ctx = new Function('LPC', 'document', 'visualWap', `${GLUE_PC_JS}\nreturn { atualizarPc, limparPc };`)(LP, doc, () => doc._ligada) as { atualizarPc(): void; limparPc(): void };
   return { r, p, doc, ...ctx };
 }

@@ -13,7 +13,7 @@
  * 11. «Aplicar / Limpar / Adicionar filtro» com cara de botão;
  * 13. sem a bolinha «•» solta no título do cabeçalho.
  *
- * Quase só leitura do Chatwoot: o JS marca atributos `data-pc-*` e o CSS mostra o texto novo (`::after{content:attr(...)}`); nenhum texto do Vue é reescrito. Única exceção: o `aria-label` e o `title` do botão «Arquivar» compacto (só o ícone), que o JS grava e depois remove.
+ * Quase só leitura do Chatwoot: o JS marca atributos `data-pc-*` e o CSS mostra o texto novo (`::after{content:attr(...)}`); nenhum texto do Vue é reescrito. Exceções: o `title` da dica «Kommo: …» no rótulo do atributo (`pcTitulo`) e o `aria-label` e o `title` do botão «Arquivar» compacto (só o ícone); o JS grava e depois remove todos eles.
  * Sem observador, timer, ouvinte novo no documento nem innerHTML.
  */
 const P = 'html[data-dd-wap][data-dd-wa]';
@@ -150,7 +150,7 @@ export const LOGICA_PC_JS = String.raw`
 
 /**
  * A cola com o DOM. Entra no MESMO bloco do modo (`__PC__`), por isso usa `visualWap()`. Só marca atributos `data-pc-*` (o CSS escreve o texto novo) e os remove quando a
- * aparência desliga; o único atributo do Chatwoot que ela grava é o nome acessível do «Arquivar» compacto (`aria-label` e `title`, gravados uma vez e removidos ao sair do compacto, ao trocar o rótulo do botão ou ao desligar). Nenhum texto do Chatwoot é alterado, nenhuma escrita, nenhum observador, nenhum timer, nenhum ouvinte novo no documento, nada de innerHTML.
+ * aparência desliga; os atributos do Chatwoot que ela grava são o `title` do rótulo do atributo (`pcTitulo`) e o nome acessível do «Arquivar» compacto (`aria-label` e `title`), cada um gravado uma vez e removido ao sair do caso, ao trocar o rótulo do botão ou ao desligar. Nenhum texto do Chatwoot é alterado, nenhuma gravação no servidor, nenhum observador, nenhum timer, nenhum ouvinte novo no documento, nada de innerHTML.
  */
 export const GLUE_PC_JS = String.raw`
   var pcAtivo = false;
