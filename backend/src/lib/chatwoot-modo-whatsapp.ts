@@ -35,6 +35,7 @@
 
 import { CSS_LOTE3, logicaLote3Js } from './chatwoot-aparencia-lote3.js';
 import { CSS_MIDIA, logicaMidiaJs } from './chatwoot-aparencia-midia.js';
+import { CSS_PC, logicaPcJs } from './chatwoot-aparencia-pc.js';
 import { CSS_TEMA, logicaTemaJs } from './chatwoot-aparencia-tema.js';
 import { CSS_PESQUISA, logicaPesquisaJs } from './chatwoot-aparencia-pesquisa.js';
 
@@ -556,6 +557,7 @@ const MODO_JS = String.raw`(function(){
   // ── MÍDIA da aparência «WhatsApp Web»: cartão na tela do contato, visor e galeria. O código mora em chatwoot-aparencia-midia.ts; só leitura (um GET de anexos) ──
   __MIDIA__
   // ── TEMA ESCURO da aparência «WhatsApp Web»: a chave Claro | Escuro no menu do perfil. O código mora em chatwoot-aparencia-tema.ts; só guarda a escolha neste navegador ──
+  __PC__
   __TEMA__
 
   // ── PESQUISA NA CONVERSA da aparência «WhatsApp Web»: lupa, pílula e destaque. O código mora em chatwoot-aparencia-pesquisa.ts; só lê o texto já na tela ──
@@ -1355,7 +1357,7 @@ const MODO_JS = String.raw`(function(){
     if (btnReg) btnReg.hidden = true; if (btnResp) btnResp.hidden = true;
     if (areaObs) { try { areaObs.disconnect(); } catch (e) {} obsArea = null; }
     if (etapaRaiz) { fecharEtapa(false); etapaRaiz.hidden = true; }
-    document.documentElement.removeAttribute('data-dd-wa-cab-linha'); reservarCabecalho();
+    document.documentElement.removeAttribute('data-dd-wa-cab-linha'); document.documentElement.removeAttribute('data-dd-wa-cab-compacto'); document.documentElement.removeAttribute('data-dd-wa-cab-estreito'); reservarCabecalho();
     esconderDesfazer(); if (avisoNo) avisoNo.hidden = true;
     var ch = document.querySelector('[' + CONSULTA + ']'); if (ch && ch.parentNode) ch.parentNode.removeChild(ch);
     var ps = document.querySelector('[' + PASSO + ']'); if (ps && ps.parentNode) ps.parentNode.removeChild(ps);
@@ -1620,14 +1622,21 @@ const MODO_JS = String.raw`(function(){
     r.appendChild(ab); r.appendChild(m);
     document.body.appendChild(r); return r;
   }
-  // LINHA ou SOBE (ver o CSS): os botões só sobem para o cabeçalho quando a conversa tem folga (≥ 860 px de largura e o cabeçalho do Chatwoot em 1 linha, a partir de 1280 px de janela);
+  // LINHA ou SOBE (ver o CSS): em «Atual» os botões só sobem para o cabeçalho quando a conversa tem folga (≥ 860 px de largura e o cabeçalho do Chatwoot em 1 linha, a partir de 1280 px de janela); em «WhatsApp Web» a conta é a de baixo;
   // senão ficam numa fileira própria, sem cobrir o nome. No SOBE o JS reserva o espaço dos botões (do «Etapa» até o «Resolver») para o nome terminar em reticências antes deles
   function marcarCabecalhoLinha(){
     var w = document.querySelector('.conversation-details-wrap'), html = document.documentElement; if (!w) return;
     var lw = w.getBoundingClientRect().width; if (!(lw > 0)) return;
-    var xl = !!(window.matchMedia && window.matchMedia('(min-width:1280px)').matches), linha = !xl || lw < 860;
+    // «Atual» não muda: a regra antiga (≥ 1280 px de janela e ≥ 860 px de conversa) segue valendo sem data-dd-wap (medido: em 1280 px com a lista aberta os botões iam para o cabeçalho também em «Atual»).
+    // «WhatsApp Web» (data-dd-wap), computador (≥ 768 px): o cabeçalho fica numa linha só e os botões sobem com a conversa a partir de 560 px (abaixo: LINHA própria); até 800 px de conversa os rótulos viram ícones, com a conversa em linha própria ou não (marca data-dd-wa-cab-compacto)
+    var wap = aparenciaLigada(), xl = !!(window.matchMedia && window.matchMedia('(min-width:1280px)').matches);
+    var comp = !!(window.matchMedia && window.matchMedia('(min-width:768px)').matches), linha = wap ? (!comp || lw < 560) : (!xl || lw < 860), compacto = wap && comp && lw < 800, estreito = wap && comp && lw < 360; // medido: abaixo de ~560 px de conversa a barra que sobe deixava ao nome 34–72 px; compacta também em LINHA; abaixo de 360 px some o avatar para o nome caber
     if (linha) { if (html.getAttribute('data-dd-wa-cab-linha') !== '1') html.setAttribute('data-dd-wa-cab-linha', '1'); }
     else if (html.hasAttribute('data-dd-wa-cab-linha')) html.removeAttribute('data-dd-wa-cab-linha');
+    if (compacto) { if (html.getAttribute('data-dd-wa-cab-compacto') !== '1') html.setAttribute('data-dd-wa-cab-compacto', '1'); }
+    else if (html.hasAttribute('data-dd-wa-cab-compacto')) html.removeAttribute('data-dd-wa-cab-compacto');
+    if (estreito) { if (html.getAttribute('data-dd-wa-cab-estreito') !== '1') html.setAttribute('data-dd-wa-cab-estreito', '1'); }
+    else if (html.hasAttribute('data-dd-wa-cab-estreito')) html.removeAttribute('data-dd-wa-cab-estreito');
   }
   function reservarCabecalho(){
     var w = document.querySelector('.conversation-details-wrap'), html = document.documentElement; if (!w || !w.style) return;
@@ -2212,6 +2221,7 @@ const MODO_JS = String.raw`(function(){
     desfazerApp();
     if (l3Ativo) { l3Ativo = false; limparLote3(); }
     if (mdAtivo) { mdAtivo = false; limparMidia(); }
+    if (pcAtivo) { pcAtivo = false; limparPc(); }
     if (tmAtivo) { tmAtivo = false; limparTema(); }
     if (psAtivo) { psAtivo = false; limparPesquisa(); }
 
@@ -2345,11 +2355,12 @@ const MODO_JS = String.raw`(function(){
       try { instalarApp(); } catch (e) {}
       try { atualizarLote3(); } catch (e) {}
       try { atualizarMidia(); } catch (e) {}
+      try { atualizarPc(); } catch (e) {}
       try { atualizarTema(); } catch (e) {}
       // a lupa e a medida da barra Etapa/Tarefas nascem aqui, DEPOIS de atualizarEtapa(): quando a medida muda (lupa nova, grupo Resolver/Arquivar mais largo ou mais estreito) o «Tarefas» se move, então a Etapa é refeita na mesma volta
       // (sem pintura no meio) em vez de ficar 1 s por cima do «Tarefas»
       try { if (atualizarPesquisa()) atualizarEtapa(); } catch (e) {}
-    } else if (html.hasAttribute(ATRIBUTO)) { html.removeAttribute(ATRIBUTO); html.removeAttribute('data-dd-wa-exp'); try { limparMarcas(); } catch (e) {} try { if (l3Ativo) { l3Ativo = false; limparLote3(); } } catch (e) {} try { if (mdAtivo) { mdAtivo = false; limparMidia(); } } catch (e) {} try { if (tmAtivo) { tmAtivo = false; limparTema(); } } catch (e) {} try { if (psAtivo) { psAtivo = false; limparPesquisa(); } } catch (e) {} }
+    } else if (html.hasAttribute(ATRIBUTO)) { html.removeAttribute(ATRIBUTO); html.removeAttribute('data-dd-wa-exp'); try { limparMarcas(); } catch (e) {} try { if (l3Ativo) { l3Ativo = false; limparLote3(); } } catch (e) {} try { if (mdAtivo) { mdAtivo = false; limparMidia(); } } catch (e) {} try { if (pcAtivo) { pcAtivo = false; limparPc(); } } catch (e) {} try { if (tmAtivo) { tmAtivo = false; limparTema(); } } catch (e) {} try { if (psAtivo) { psAtivo = false; limparPesquisa(); } } catch (e) {} }
     estava = on;
   }
   try {
@@ -2377,6 +2388,5 @@ export function modoWhatsappJs(env: NodeJS.ProcessEnv = process.env, agente = ''
   if (contas.length === 0) return '';
   // JSON dentro de <script>: «<» escapado para o CSS/ids nunca fecharem a tag por acidente
   const seguro = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c');
-  return MODO_JS.split('__CONTAS__').join(seguro(contas)).split('__CSS__').join(seguro(CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA + '\n' + CSS_TEMA + '\n' + CSS_PESQUISA)).split('__LOGICA__').join(logicaCrmEnxutoJs()).split('__APAR__').join(logicaAparenciaJs()).split('__LOTE3__').join(logicaLote3Js()).split('__MIDIA__').join(logicaMidiaJs()).split('__TEMA__').join(logicaTemaJs()).split('__PESQUISA__').join(logicaPesquisaJs()).split('__AGENTE__').join(seguro(agente)).split('__SEM_ENVIO__').join(seguro(caixasSemEnvio(env)));
-
+  return MODO_JS.split('__CONTAS__').join(seguro(contas)).split('__CSS__').join(seguro(CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA + '\n' + CSS_PC + '\n' + CSS_TEMA + '\n' + CSS_PESQUISA)).split('__LOGICA__').join(logicaCrmEnxutoJs()).split('__APAR__').join(logicaAparenciaJs()).split('__LOTE3__').join(logicaLote3Js()).split('__MIDIA__').join(logicaMidiaJs()).split('__PC__').join(logicaPcJs()).split('__TEMA__').join(logicaTemaJs()).split('__PESQUISA__').join(logicaPesquisaJs()).split('__AGENTE__').join(seguro(agente)).split('__SEM_ENVIO__').join(seguro(caixasSemEnvio(env)));
 }
