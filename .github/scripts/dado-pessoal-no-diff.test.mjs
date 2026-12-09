@@ -86,7 +86,7 @@ test('e-mail de domínio pessoal é achado; nome de exemplo e domínio de empres
 
 test('máscara: 2 primeiros e 2 últimos; e-mail mostra 2 letras e o domínio', () => {
   assert.equal(mascarar('cpf', '28471936505'), '28*******05');
-  assert.equal(mascarar('telefone', '63948172530'), '63*******30');
+  assert.equal(mascarar('telefone', '63948172530'), '63*******30'); // dado-ficticio
   assert.equal(mascarar('email', 'maria.souza82@gmail.com'), 'ma***@gmail.com'); // dado-ficticio
 });
 
