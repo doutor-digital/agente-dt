@@ -186,7 +186,8 @@ test('dia da semana e turno só valem no aceite se a própria oferta os cita', (
   const dois = 'Tenho terça-feira, 03/11, às 10h ou quinta-feira, 05/11, às 16h. Qual fica melhor pra você?';
   assert.equal(aceita(dois, 'pode ser quarta'), false);
   assert.equal(aceita(dois, 'pode ser quinta'), true);
-  assert.equal(aceita(dois, 'sim, de manhã'), false);
+  assert.equal(aceita(dois, 'sim, de manhã'), true, 'o turno vale pela hora oferecida: 10h é de manhã');
+  assert.equal(aceita(dois, 'sim, à noite'), false);
 });
 
 // ── achados do sênior (rodada 3) ─────────────────────────────────────────────────────────────────────────────────────
@@ -271,4 +272,46 @@ test('chave DESLIGADA = main: o prompt do turno é idêntico ao de uma unidade s
   assert.doesNotMatch(semTexto.dynamic ?? '', /explicar_consulta/);
   const ligada = monta(unidade(), SLUG);
   assert.equal(`${ligada.dynamic}`.replace(/\n*<explicar_consulta>[\s\S]*?<\/explicar_consulta>/, ''), `${desligada.dynamic}`);
+});
+
+// ── achados do /code-review no próprio diff ────────────────────────────────────────────────────────────────────────────
+
+test('UM horário citado duas vezes (frase + botão, ou repetido na pergunta) continua sendo um só: «sim» e «ok» valem', () => {
+  const aceita = (oferta: string, fala: string) => pacienteAceitouHorario(conversa(['i', oferta], ['p', fala]), AGORA_LOCAL);
+  const comBotao = 'Tenho quarta-feira, 04/11, às 09h. Posso reservar às 09h pra você?\n[[botoes: Sim, às 09h | Não]]';
+  const repetido = 'Tenho quarta-feira, 04/11, às 09h. Posso reservar quarta-feira, 04/11, às 09h pra você?';
+  for (const oferta of [comBotao, repetido]) for (const fala of ['sim', 'ok', 'pode ser']) assert.equal(aceita(oferta, fala), true, `${fala} / ${oferta.slice(0, 30)}`);
+});
+
+test('botões sem número («Terça | Quinta», «Manhã | Tarde») são duas opções: «ok» não escolhe; o nome de uma escolhe', () => {
+  const aceita = (oferta: string, fala: string) => pacienteAceitouHorario(conversa(['i', oferta], ['p', fala]), AGORA_LOCAL);
+  const dias = 'Qual dia fica melhor pra marcar?\n[[botoes: Terça | Quinta]]';
+  assert.equal(aceita(dias, 'ok'), false);
+  assert.equal(aceita(dias, 'terça'), true);
+  assert.equal(aceita(dias, 'pode ser quinta'), true);
+});
+
+test('«9 e 10» (duas opções) e «Boa tarde» da saudação não escolhem; o turno vale pela hora dos horários', () => {
+  const aceita = (oferta: string, fala: string) => pacienteAceitouHorario(conversa(['i', oferta], ['p', fala]), AGORA_LOCAL);
+  assert.equal(aceita(OFERTA, '9 e 10'), false);
+  assert.equal(aceita(OFERTA, 'as 9'), true);
+  const saudacao = 'Boa tarde! Tenho quarta-feira, 04/11, às 09h ou às 10h. Qual fica melhor pra você?';
+  assert.equal(aceita(saudacao, 'à tarde'), false, 'a oferta é toda de manhã');
+  assert.equal(aceita(saudacao, 'de manhã'), true);
+  assert.equal(aceita('Tenho terça-feira, 03/11, às 10h ou quinta-feira, 05/11, às 16h. Qual fica melhor pra você?', 'terça e quinta'), false);
+});
+
+test('(8) o texto da consulta não é cortado por uma frase dele com dois-pontos, e a instrução com dois-pontos no fim lê o texto de baixo', () => {
+  // frase do próprio texto («A avaliação dura 1 hora: …») não é rótulo
+  const t = textoDaConsultaDaUnidade({ sourceProdutos: 'COMO É A CONSULTA:\nA avaliação dura 1 hora: conversa sobre a dor, exame físico e plano de tratamento.\nO especialista explica tudo em linguagem simples.\n\nFormas de pagamento: Pix.' })!;
+  assert.match(t, /^A avaliação dura 1 hora: conversa sobre a dor/);
+  assert.match(t, /linguagem simples\.$/);
+  assert.doesNotMatch(t, /Pix/);
+  assert.match(textoDaConsultaDaUnidade({ sourceProdutos: 'COMO É A CONSULTA:\nNo primeiro encontro: o fisioterapeuta avalia a dor com calma e explica o caminho do cuidado.\n' })!, /^No primeiro encontro: o fisioterapeuta/);
+  // «explique que …:» com o texto embaixo: o texto é o de baixo, não o resto da instrução
+  const ficha = 'COMO É A CONSULTA: explique que a avaliação inicial funciona da seguinte forma, em linhas gerais e sem pressa:\nA avaliação dura 1 hora, com exame físico e plano de tratamento para o caso do paciente.\n';
+  assert.match(textoDaConsultaDaUnidade({ sourceProdutos: ficha })!, /^A avaliação dura 1 hora, com exame físico/);
+  // palavra de instrução NO MEIO do texto da mesma linha não faz dele instrução
+  const meio = textoDaConsultaDaUnidade({ sourceProdutos: 'COMO É A CONSULTA: A avaliação dura 1 hora; o fisioterapeuta conte com você para contar a história da dor e do tratamento.' })!;
+  assert.match(meio, /^A avaliação dura 1 hora; o fisioterapeuta conte/);
 });
