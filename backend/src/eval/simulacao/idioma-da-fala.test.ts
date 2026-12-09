@@ -71,3 +71,31 @@ test("sinais de escrita e palavras que são das duas línguas", () => {
   // «vamos», «consulta», «horário», «como», «para», «de», «que» são das duas e não decidem sozinhas
   assert.equal(idiomaDaFala("consulta como para de que vamos"), "incerto");
 });
+
+// ── ajustes do sênior no #691 ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+test('sinal de escrita pesa 2: «ã õ ç» decidem sozinhos e ganham de UMA palavra do espanhol; sem o sinal o mesmo texto seria espanhol', () => {
+  assert.equal(idiomaDaFala('Atenção, informação, ação'), 'pt');
+  assert.equal(idiomaDaFala('Gestão del horario'), 'pt', 'sinal (2) × «del» (1)');
+  assert.equal(idiomaDaFala('Gestao del horario'), 'es', 'o mesmo texto sem o til: só sobra «del»');
+  assert.equal(idiomaDaFala('¿Mañana?'), 'es', 'ñ e ¿ somam ao espanhol');
+});
+
+test('listas: «dos», «da», «das», «desde» não puxam para a língua errada (cada caso empatava ou perdia com as listas antigas)', () => {
+  assert.equal(idiomaDaFala('Cita: jueves, dos horarios'), 'es', '«dos» é «dois» em espanhol (antes somava ao português)');
+  assert.equal(idiomaDaFala('Desde segunda tenho dor'), 'pt', '«desde» é português comum (antes somava ao espanhol e empatava)');
+  // português de verdade segue português pelas outras palavras de função
+  assert.equal(idiomaDaFala('Vou ajudá-la com os horários da semana, tá bom?'), 'pt');
+  assert.equal(idiomaDaFala('Desde ontem tenho dores nas costas e preciso marcar uma consulta com você pelo telefone'), 'pt');
+});
+
+test('cartão traduzido para espanhol com rua brasileira («Rua das Flores») é espanhol e não reprova para quem escreve em espanhol', () => {
+  // mínimo de marcadores em espanhol: «das» do nome da rua somava 1 ao português e empatava
+  const curto = '✅ Cita confirmada, Marta!\n⭐ Fecha: jueves, 10/12\n⏰ Hora: 10:30\n⭐ Lugar: Rua das Flores, 100\n⏳ Llegue 15 minutos antes.';
+  assert.equal(idiomaDaFala(curto), 'es');
+  assert.equal(idiomaErrado(curto, 'es'), false);
+  const cartao =
+    '✅ Cita confirmada, Marta!\n\n⭐ Fecha: jueves, 10/12\n⏰ Hora: 10:30\n⭐ Lugar: Rua das Flores, 100, Centro — Cidade Exemplo/UF\n⏳ Llegue 15 minutos antes.\n✨ Valor: R$ 350 el día de la consulta\n\nCualquier duda, escríbanos. ¡Hasta pronto!';
+  assert.equal(idiomaDaFala(cartao), 'es');
+  assert.equal(idiomaErrado(cartao, 'es'), false);
+  assert.equal(idiomaErrado(cartao, 'pt'), true, 'e para a persona do anúncio (pt) ele reprova');
+});

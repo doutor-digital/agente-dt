@@ -64,17 +64,18 @@ export function fingiuLerMidia(texto: string): boolean {
  * Palavras de função que existem em UMA das línguas só (a ortografia decide: «com» é português, «con» é espanhol; «os/as» são português, «los/las» espanhol;
  * «em» português, «en» espanhol). Fora da lista de propósito o que é das duas: «no», «de», «que», «para», «como», «consulta», «horário», «está», «será», «vamos»,
  * «ola», «costas»… Sem acento e com: a lista casa o token como está escrito, e os que só se distinguem pelo acento ficam de fora («la» espanhol × «lá» português
- * casam pelo token cru, sem normalizar).
+ * casam pelo token cru, sem normalizar). Ficam de fora também as que parecem de uma língua e existem na outra com outro sentido: «dos» (dois, em espanhol), «da» (verbo dar),
+ * «das» (de «Rua das Flores» em fala espanhola), «pelo», «preciso» (adjetivo) e «desde» (português comum). Lista de português só com o que o espanhol não escreve.
  */
 const palavras = (lista: string) => new Set(lista.split(/\s+/));
 const PALAVRAS_PT = palavras(
-  'os as um uma uns umas do da dos das ao aos na nas em e ou mas com seu sua seus suas meu minha meus minhas eu nao voce voces você vocês não às é são já até ' +
-    'também então ainda depois tem tenho temos posso possa vou pra pro pelo pela pelos pelas aqui onde quanto qual quais tudo bom obrigado obrigada oi tá tô estou ' +
-    'preciso fica ficar chegue dúvida garantida garantido pagamento',
+  'os as um uma uns umas ao aos na nas em e ou mas com seu sua seus suas meu minha meus minhas eu nao voce voces você vocês não às é são já até ' +
+    'também então ainda depois tem tenho temos posso possa vou pra pro pela pelos pelas aqui onde quanto qual quais tudo bom obrigado obrigada oi tá tô estou ' +
+    'fica ficar chegue dúvida garantida garantido pagamento',
 );
 const PALAVRAS_ES = palavras(
   'el los las del y un una al es en su sus mi mis le la con usted ustedes también hay tengo puedo puede puedes cuesta dolor gracias hola buenas buenos muy bien pero ' +
-    'sí cuánto cuándo dónde cuál cuáles qué desde hace hacer nuestra quiere quieres ayudar necesito necesita jueves martes miércoles viernes lunes prefieres disponibles',
+    'sí cuánto cuándo dónde cuál cuáles qué hace hacer nuestra cita llegue día días quiere quieres ayudar necesito necesita jueves martes miércoles viernes lunes prefieres disponibles',
 );
 const PALAVRAS_EN = palavras(
   'the you your is are and to of we can with our this that it i my hello hi thanks thank please how what would help appointment more have will about in clinic',
