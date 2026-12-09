@@ -1,0 +1,90 @@
+/**
+ * O relógio e as ligações reais da «Sofia retoma» (a regra está em `chatwoot-sofia-retomada.ts`): lê o Registro, usa as MESMAS portas e a MESMA memória da conta que o receptor
+ * de eventos do Chatwoot usa (`estadoDoReceptor`) e roda a rodada normal da Sofia (`rodarSofia`) dentro deste processo. Só o processo que tem a liderança dos workers a inicia.
+ */
+import { logger } from './logger.js';
+import { prisma } from './prisma.js';
+import { estadoDaAutomacao } from './automacoes-estado.js';
+import { caixasDaAutomacao, contaDaUnidade } from './chatwoot-unidades.js';
+import { contaChatwootDoAmbiente } from '../mcp-remoto/chatwoot.js';
+import { estadoDoReceptor, ID_IA, rodarSofia } from './chatwoot-ia.js';
+import { registrarEventoDaSofia } from './sofia-avaliacoes.js';
+import { ID_RETOMADA, TETO_DE_EVENTOS_LIDOS, varrerRetomada, type DepsDaRetomada, type ResumoDaVarredura, type UnidadeDaRetomada } from './chatwoot-sofia-retomada.js';
+
+/** de quanto em quanto tempo a varredura roda */
+export const VARREDURA_DA_RETOMADA_MS = 5 * 60_000;
+/** a primeira, depois de subir: dá tempo ao banco de automações, à configuração das caixas e à retomada da vigia «Sofia parou» (90 s) */
+const PRIMEIRA_MS = 4 * 60_000;
+
+/** A chave desta unidade (catálogo): desligada por padrão. */
+export const estadoDaRetomada = (slug: string, env: NodeJS.ProcessEnv = process.env) => estadoDaAutomacao(slug, ID_RETOMADA, env.CHATWOOT_SOFIA_RETOMADA_SLUGS);
+
+/** Por unidade, as caixas em que a Sofia atende E que listam a retomada (caixa com lista de automações sem ela fica de fora). */
+export function unidadesDaRetomada(): UnidadeDaRetomada[] {
+  const daSofia = caixasDaAutomacao(ID_IA);
+  const daRetomada = caixasDaAutomacao(ID_RETOMADA);
+  const porSlug = new Map<string, Set<number>>();
+  for (const [caixa, slug] of Object.entries(daRetomada)) {
+    if (daSofia[Number(caixa)] !== slug) continue;
+    porSlug.set(slug, (porSlug.get(slug) ?? new Set()).add(Number(caixa)));
+  }
+  return [...porSlug].map(([slug, caixas]) => ({ slug, caixas }));
+}
+
+export function depsReais(e: NodeJS.ProcessEnv = process.env): DepsDaRetomada {
+  return {
+    agora: () => Date.now(),
+    unidades: unidadesDaRetomada,
+    estado: (slug) => estadoDaRetomada(slug, e),
+    eventos: (slugs, desde) =>
+      prisma.sofiaEvento.findMany({
+        where: { unitSlug: { in: slugs }, criadoEm: { gte: desde }, tipo: { notIn: ['ofereceu', 'alerta-parou'] } },
+        orderBy: { criadoEm: 'desc' },
+        take: TETO_DE_EVENTOS_LIDOS,
+        select: { unitSlug: true, conversa: true, tipo: true, nome: true, detalhe: true, criadoEm: true },
+      }),
+    // a conta de cada unidade vem da configuração dela (`null` = a do ambiente); unidade ou conta que o servidor não conhece fica de fora — nunca cai na conta de outra clínica
+    conta: (slug) => {
+      const daUnidade = contaDaUnidade(slug);
+      if (daUnidade === undefined) return null;
+      const conta = daUnidade ?? contaChatwootDoAmbiente(e)?.conta;
+      const estado = conta ? estadoDoReceptor(conta, e) : null;
+      return estado ? { portas: estado.portas, mem: estado.mem } : null;
+    },
+    marcar: (m) => registrarEventoDaSofia({ slug: m.slug, conversa: m.conversa, tipo: m.tipo, nome: m.nome, detalhe: m.detalhe }),
+    rodar: (m, conta) => rodarSofia(m, conta.portas, conta.mem),
+  };
+}
+
+let timer: NodeJS.Timeout | null = null;
+let primeira: NodeJS.Timeout | null = null;
+let rodando = false;
+
+/** Uma varredura (duas nunca andam ao mesmo tempo: uma rodada da Sofia leva segundos). Nunca lança. */
+export async function varrerAgora(deps: DepsDaRetomada = depsReais()): Promise<ResumoDaVarredura | null> {
+  if (rodando) return null;
+  rodando = true;
+  try {
+    const r = await varrerRetomada(deps);
+    if (r.retomadas || r.simuladas || r.semRegistro) logger.info({ ...r, puladas: r.puladas }, `${ID_RETOMADA}: varredura`);
+    return r;
+  } finally {
+    rodando = false;
+  }
+}
+
+export function startChatwootSofiaRetomadaWorker(): void {
+  if (timer) return;
+  primeira = setTimeout(() => void varrerAgora(), PRIMEIRA_MS);
+  primeira.unref();
+  timer = setInterval(() => void varrerAgora(), VARREDURA_DA_RETOMADA_MS);
+  timer.unref();
+  logger.info(`${ID_RETOMADA}: worker iniciado (a chave de cada unidade nasce desligada)`);
+}
+
+export function stopChatwootSofiaRetomadaWorker(): void {
+  if (timer) clearInterval(timer);
+  if (primeira) clearTimeout(primeira);
+  timer = null;
+  primeira = null;
+}

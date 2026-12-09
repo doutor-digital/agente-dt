@@ -1680,6 +1680,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/chatwoot-sofia-parou.ts',
   },
   {
+    id: 'chatwoot-sofia-retomada',
+    chave: 'CHATWOOT_SOFIA_RETOMADA_SLUGS',
+    nome: 'Sofia do CRM retoma quem ficou sem resposta por um motivo que já não vale',
+    oQueFaz:
+      'A cada 5 minutos procura conversas em que a Sofia (LIGADA) ficou calada por um motivo AUTOMÁTICO (cartão ativo no Kommo, Kommo fora do ar, falha, resposta sem texto, limite de respostas do dia que já virou), a última mensagem pública é do paciente, tem entre 10 minutos e 20 horas (dentro da janela de 24 h do WhatsApp) e ninguém da equipe respondeu. Para cada uma roda a MESMA rodada normal da Sofia, com as mesmas travas: se o motivo já não vale ela responde; se ainda vale, cala de novo e não tenta outra vez por aquela mensagem.',
+    pegadinha:
+      'NASCE DESLIGADA. «Só no papel» anota «mandaria» na tela (com o motivo e há quantos minutos o paciente escreveu; nada do paciente) e uma marca no Registro, e NÃO manda nada, nem mexe em etiqueta, etapa ou atribuição. Ligada, manda mensagem a paciente sozinha: por isso é a Doutor Digital que liga (console), e só depois de ler o seco. Não retoma: conversa pausada, passada à equipe, interna ou em tratamento; quem a equipe já respondeu; unidade pausada; fora do horário da IA; silêncio que foi escolha de gente (IA pausada, unidade pausada, fora do horário, equipe respondeu, paciente em tratamento). No máximo 5 por varredura, 30 por unidade a cada 24 h e 1 por conversa a cada 24 h; a marca fica no Registro (`sofia_evento`), então um deploy não repete. Se a leitura do Chatwoot ou do Registro falha, não retoma. Caixa com lista de automações (a 10 de Parauapebas) só participa se esta estiver na lista dela (ops/sofia-0153-joao.sh --com chatwoot-sofia-retomada). Só vale onde a Sofia do CRM está LIGADA.',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/chatwoot-sofia-retomada.ts',
+  },
+  {
     id: 'chatwoot-sofia-resgate',
     chave: 'CHATWOOT_SOFIA_RESGATE_SLUGS',
     nome: 'Sofia do CRM atende como resgate quem volta de «Perdido»',

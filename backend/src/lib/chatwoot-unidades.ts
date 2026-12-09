@@ -47,7 +47,7 @@ export interface CaixaConfig {
  * As automações que PODEM ser listadas numa caixa: as que têm o ponto de entrada conferido e testado contra a lista (`automacaoNaCaixa`/`caixasDaAutomacao`).
  * A Sofia (`chatwoot-ia`, com o pause/reativar e o «Sofia atendendo» que a acompanham) e o contexto por paciente nascem juntos; as demais entram só se alguém listar.
  */
-export const AUTOMACOES_POR_CAIXA = ['chatwoot-ia', 'chatwoot-contexto-paciente', 'chatwoot-sofia-parou', 'chatwoot-aviso-agendamento', 'chatwoot-capi', 'chatwoot-origem'] as const;
+export const AUTOMACOES_POR_CAIXA = ['chatwoot-ia', 'chatwoot-contexto-paciente', 'chatwoot-sofia-parou', 'chatwoot-sofia-retomada', 'chatwoot-aviso-agendamento', 'chatwoot-capi', 'chatwoot-origem'] as const;
 
 /** Os dados que entram NO TEXTO dos modelos do WhatsApp (ficam gravados no corpo aprovado na Meta). */
 export interface DadosDosModelos {

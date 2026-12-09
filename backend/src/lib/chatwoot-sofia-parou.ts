@@ -91,14 +91,22 @@ export function textoDoResumo(itens: readonly ItemDoResumo[]): string {
   return `⚠️ A Sofia parou de responder no CRM e ${n === 1 ? '1 paciente segue' : `${n} pacientes seguem`} sem resposta: ${lista}${resto}. Abra ${n === 1 ? 'a conversa' : 'as conversas'} e responda por lá.`;
 }
 
-/** Instante (ms) da última mensagem pública do paciente, ou null se a última pública não é dele / não dá para saber. */
-export function ultimaDoPacienteEm(mensagens: any[]): number | null {
-  // a mensagem de espera do robô de demora («já já alguém te responde») não é resposta de ninguém: não encerra o alerta
+/**
+ * A última mensagem pública da conversa, SE for do paciente: o id dela no Chatwoot (null = a mensagem não trouxe) e o instante (ms; 0 = sem data legível). Null se a última pública
+ * não é dele ou não há nenhuma. A mensagem de espera do robô de demora («já já alguém te responde») não é resposta de ninguém e não conta.
+ */
+export function ultimaPublicaDoPaciente(mensagens: any[]): { id: number | null; em: number } | null {
   const publicas = mensagens.filter((m) => m?.private !== true && (Number(m?.message_type) === 0 || Number(m?.message_type) === 1) && !ehMensagemDeEspera(m));
   const ultima = publicas.at(-1);
   if (!ultima || Number(ultima.message_type) !== 0) return null;
   const t = Number(ultima.created_at);
-  return Number.isFinite(t) && t > 0 ? (t < 1e12 ? t * 1000 : t) : 0;
+  const id = Number(ultima.id);
+  return { id: Number.isInteger(id) && id > 0 ? id : null, em: Number.isFinite(t) && t > 0 ? (t < 1e12 ? t * 1000 : t) : 0 };
+}
+
+/** Instante (ms) da última mensagem pública do paciente, ou null se a última pública não é dele / não dá para saber. */
+export function ultimaDoPacienteEm(mensagens: any[]): number | null {
+  return ultimaPublicaDoPaciente(mensagens)?.em ?? null;
 }
 
 export interface DepsDoVigia {

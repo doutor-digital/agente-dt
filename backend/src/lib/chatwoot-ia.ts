@@ -252,6 +252,8 @@ export interface PortasDaIa {
   transcrever(unit: Unit, url: string): Promise<string>;
   /** a conversa como está agora (atributos, etiquetas, telefone) */
   conversa(conversa: number): Promise<ConversaLida | null>;
+  /** a caixa (inbox) onde a conversa mora; null = o Chatwoot não disse. Só a retomada (chatwoot-sofia-retomada.ts) pergunta; opcional: os testes que não tratam disso não precisam. */
+  caixaDaConversa?(conversa: number): Promise<number | null>;
   /** cartão ativo no Kommo da unidade para este telefone; null = nenhum (ou unidade sem Kommo); LANÇA se não deu para conferir */
   cartaoNoKommo(unit: Unit, telefone: string): Promise<{ leadId: number } | null>;
   /**
@@ -518,6 +520,11 @@ export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string 
       return (await transcribeAudio(unit, url)).text;
     },
     conversa: (id) => chat.conversa(id),
+    async caixaDaConversa(conversa) {
+      const raw = (await chamar(ctx, 'GET', `conversations/${conversa}`)) as { inbox_id?: unknown } | null;
+      const caixa = Number(raw?.inbox_id);
+      return Number.isInteger(caixa) && caixa > 0 ? caixa : null;
+    },
     cartaoNoKommo: (unit, telefone) => cartaoNoKommoDaIa(unit, telefone),
     tratamentoNaFranquia: (unit, telefone, estrito) => perguntarTratamentoNaFranquia(unit, telefone, {}, estrito),
     sofia: (unit, falas, pedido) => rodarSofiaDoChatwoot({ unit, falas, ...pedido, chat }, { rodarTeste: rodarTesteDaSofia }),
@@ -1186,7 +1193,7 @@ export async function retomarVigiasDoRegistro(
     eventos:
       d.eventos ??
       (async (desde) => {
-        const r = await prisma.sofiaEvento.findMany({ where: { criadoEm: { gte: desde }, tipo: { not: 'ofereceu' } }, orderBy: { criadoEm: 'desc' }, take: TETO, select: { unitSlug: true, conversa: true, tipo: true, nome: true, criadoEm: true } });
+        const r = await prisma.sofiaEvento.findMany({ where: { criadoEm: { gte: desde }, tipo: { notIn: ['ofereceu', 'retomada', 'retomada-seco'] } }, orderBy: { criadoEm: 'desc' }, take: TETO, select: { unitSlug: true, conversa: true, tipo: true, nome: true, criadoEm: true } });
         if (r.length >= TETO) logger.warn({ teto: TETO }, `${ID_IA}: a retomada da vigia «Sofia parou» bateu o teto de eventos do Registro — os mais antigos ficaram de fora`);
         return r;
       }),
