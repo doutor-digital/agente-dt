@@ -704,8 +704,9 @@ export async function rodarSofia(m: MensagemDoPaciente, p: PortasDaIa, mem: Memo
     return desfecho;
   } finally {
     mem.emAndamento.delete(m.conversa);
-    // robô ligado: a Sofia não respondeu o paciente nesta rodada → a equipe precisa ver a conversa em «Abertas»
-    if (p.abrirParaEquipe && desfecho !== 'enviada' && desfecho !== 'ocupada') {
+    // robô ligado: a Sofia não respondeu o paciente nesta rodada → a equipe precisa ver a conversa em «Abertas». Vale também quando ela respondeu
+    // PASSANDO a conversa (o recado da passagem saiu, desfecho «enviada»): quem atende dali em diante é a equipe, e a conversa não pode ficar em «Pendentes».
+    if (p.abrirParaEquipe && desfecho !== 'ocupada' && (desfecho !== 'enviada' || info.passouParaEquipe)) {
       await p.abrirParaEquipe(m.conversa).catch((err: unknown) => logger.warn({ err: String(err), conversa: m.conversa }, `${ID_IA}: não consegui abrir a conversa para a equipe`));
     }
     // a Sofia não vai mais responder nesta conversa (por ora): a etiqueta `sofia-atendendo` sai. Desfecho que ela vai tentar de novo
@@ -757,6 +758,8 @@ export const DESFECHOS_QUE_ENCERRAM: ReadonlySet<Desfecho> = new Set<Desfecho>([
 /** O que a rodada conta para o Registro além do desfecho (ex.: por que ficou calada). */
 interface InfoDaRodada {
   motivo?: string;
+  /** a Sofia passou a conversa para a equipe nesta rodada (o recado da passagem pode ter saído: desfecho «enviada») */
+  passouParaEquipe?: boolean;
 }
 /** Desfechos que viram linha «não respondeu» no Registro (enviada já está em sofia_mensagem; ocupada é só uma nova tentativa). */
 export const DESFECHOS_DO_REGISTRO: ReadonlySet<Desfecho> = new Set<Desfecho>([
@@ -954,6 +957,7 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
     await evento('ofereceu');
   }
   if (r.passouParaEquipe) {
+    info.passouParaEquipe = true;
     if (!r.motivoDaPassagem) logger.info({ conversa: m.conversa }, `${ID_IA}: passou para a equipe sem categoria de motivo (a tela mostra «sem motivo registrado»)`);
     await evento('equipe', { detalhe: r.motivoDaPassagem ?? null });
     // a Sofia passou a conversa: a etiqueta sai (o webhook da etiqueta `esperando-humano` também conferiria, isto é só mais cedo)

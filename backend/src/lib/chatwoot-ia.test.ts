@@ -970,6 +970,21 @@ test('ROBÔ ligado: rodada em que a Sofia NÃO respondeu tira a conversa de «Pe
   assert.equal(await rodarSofia(M, portas({ estado: 'ligado', lida: { etiquetas: ['esperando-humano'] } }).p, novaMemoriaDaIa()), 'calada');
 });
 
+test('ROBÔ ligado + RECADO DA PASSAGEM: a Sofia respondeu passando a conversa («enviada») → a conversa sai de «Pendentes» mesmo assim', async () => {
+  const abertas: number[] = [];
+  const a = portas({ estado: 'ligado', lidaDepois: { etiquetas: ['esperando-humano'], attrs: { etapa: 'Esperando humano' } }, sofia: { passouParaEquipe: true, resposta: 'Vou chamar uma colega da equipe para te ajudar.' } });
+  a.p.abrirParaEquipe = async (c) => { abertas.push(c); };
+  assert.equal(await rodarSofia(M, a.p, novaMemoriaDaIa()), 'enviada');
+  assert.deepEqual(a.publicas.map((x) => x.texto), ['Vou chamar uma colega da equipe para te ajudar.']);
+  assert.deepEqual(abertas, [12], 'quem atende dali em diante é a equipe: a conversa passada não fica escondida em «Pendentes»');
+  // a passagem cujo recado NÃO saiu (o modelo não escreveu) também abre, como antes
+  abertas.length = 0;
+  const b = portas({ estado: 'ligado', lidaDepois: { etiquetas: ['esperando-humano'] }, sofia: { passouParaEquipe: true, resposta: '' } });
+  b.p.abrirParaEquipe = async (c) => { abertas.push(c); };
+  assert.equal(await rodarSofia(M, b.p, novaMemoriaDaIa()), 'sem-texto');
+  assert.deepEqual(abertas, [12]);
+});
+
 test('ROBÔ ligado: unidade com a Sofia desligada também abre a conversa', async () => {
   const abertas: number[] = [];
   const a = portas({ estado: 'desligado' });
