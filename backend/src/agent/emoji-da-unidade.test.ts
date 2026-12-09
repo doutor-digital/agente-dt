@@ -1,0 +1,211 @@
+/**
+ * Chave `emoji-da-unidade` (09/12/2026): a unidade que proíbe emoji não recebe emoji do código nem do modelo, e a que tem a abertura escrita no papel
+ * não recebe o bloco genérico de primeira mensagem. Frases FICTÍCIAS; o caso real (Salto, 09/12 05:41 UTC) é citado só pelo id da conversa:
+ * cmxfp94uu0005pc0139ka8iqz.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import type { Unit } from '@prisma/client';
+
+import {
+  emojisDaUnidade,
+  perfilDeEmojiDaUnidade,
+  semEmojiDaUnidade,
+  SEM_PERFIL_DE_EMOJI,
+  tirarEmojiNaoAutorizado,
+  unidadeProibeEmoji,
+  unidadeTemAberturaFixa,
+} from './emoji-da-unidade.js';
+import { calcularEtapa, textoDaEtapaNoPrompt } from './etapa-da-conversa.js';
+import { composeSystemPrompt } from './prompt-composer.js';
+
+const ROTEIRO = 'Olá, bom dia! Tudo bem? Qual é o seu nome? Me chamo Sofia. *Temos o melhor tratamento do mundo! ✨* Onde são essas dores?';
+const PAPEL_DA_LUANA = `- NÃO use emoji.\n\nPRIMEIRA MENSAGEM (use palavra por palavra):\n${ROTEIRO}\n\n- Fale sempre de forma educada.`;
+
+function unidade(over: Partial<Unit> = {}): Unit {
+  return {
+    id: 'u-teste', slug: 'clinica-de-teste', name: 'Clínica de Teste', category: 'saude', personaCompanyName: 'Clínica de Teste',
+    systemPrompt: null, personaResponseLength: 'normal', personaLanguage: 'pt-BR', personaEmojis: [], handoffKeywords: [],
+    pipelineIntents: null, spineEnabled: false, spineAgendaDays: [1, 2, 3, 4, 5], businessHoursTimezone: 'America/Sao_Paulo',
+    spineTimezone: 'America/Sao_Paulo', sourceProdutos: null, llmProvider: 'anthropic', anthropicApiKey: 'chave-de-teste',
+    personaTone: 'formal', sourcePapel: PAPEL_DA_LUANA, collectNameEnabled: true,
+    ...over,
+  } as unknown as Unit;
+}
+
+const AMIGAVEL = unidade({ personaTone: 'friendly', sourcePapel: 'Você é a Sofia. Seja simpática.', personaEmojis: ['😊', '🙏'] });
+
+/** Liga a chave por variável de ambiente durante `fn` (como a tela faria para a unidade). */
+function comChave<T>(slug: string, fn: () => T): T {
+  const antes = process.env.EMOJI_DA_UNIDADE_SLUGS;
+  process.env.EMOJI_DA_UNIDADE_SLUGS = slug;
+  try {
+    return fn();
+  } finally {
+    if (antes === undefined) delete process.env.EMOJI_DA_UNIDADE_SLUGS;
+    else process.env.EMOJI_DA_UNIDADE_SLUGS = antes;
+  }
+}
+
+// ── o que é «proibir emoji» ─────────────────────────────────────────────────────────────────────────────────────────
+test('proíbe emoji: papel com «não use emoji» / «sem emoji», com acento e caixa à vontade', () => {
+  for (const papel of ['- NÃO use emoji.', '- Sem emoji.', 'Nao quero que use emojis nas respostas', 'NUNCA mande emoji', 'Nenhum emoji, por favor', 'Tom sem emojis']) {
+    assert.equal(unidadeProibeEmoji({ sourcePapel: papel, personaTone: 'friendly' }), true, papel);
+  }
+});
+
+test('proíbe emoji: tom formal sem paleta; com paleta cadastrada ou outro tom, não', () => {
+  assert.equal(unidadeProibeEmoji({ personaTone: 'formal', personaEmojis: [] }), true);
+  assert.equal(unidadeProibeEmoji({ personaTone: 'formal', personaEmojis: ['🙏'] }), false);
+  assert.equal(unidadeProibeEmoji({ personaTone: 'friendly', personaEmojis: [] }), false);
+  assert.equal(unidadeProibeEmoji({ personaTone: 'casual', sourcePapel: 'Use emojis com moderação.' }), false);
+});
+
+test('abertura fixa: só um TÍTULO «PRIMEIRA MENSAGEM» no começo de linha; citar a expressão no meio da frase não conta', () => {
+  assert.equal(unidadeTemAberturaFixa({ sourcePapel: PAPEL_DA_LUANA }), true);
+  assert.equal(unidadeTemAberturaFixa({ sourcePapel: '## Primeira mensagem\nOlá!' }), true);
+  assert.equal(unidadeTemAberturaFixa({ sourcePapel: 'Na primeira mensagem, seja breve.' }), false);
+  assert.equal(unidadeTemAberturaFixa({ sourcePapel: null }), false);
+});
+
+test('chave desligada: perfil vazio, nada muda em lugar nenhum', () => {
+  assert.deepEqual(perfilDeEmojiDaUnidade(unidade(), false), SEM_PERFIL_DE_EMOJI);
+  assert.deepEqual(perfilDeEmojiDaUnidade(unidade(), true), { semEmoji: true, aberturaFixa: true });
+  assert.deepEqual(perfilDeEmojiDaUnidade(AMIGAVEL, true), { semEmoji: false, aberturaFixa: false });
+});
+
+// ── a saída ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+const SAIDA_DO_MODELO =
+  'Bom dia! 😊 Que bom seu interesse! Me chamo Sofia, sou secretária da Clínica de Teste. *Temos o melhor tratamento do mundo! ✨* Para eu te ajudar melhor, qual é o seu nome e onde é a sua dor?';
+
+test('o 😊 sai e o ✨ do roteiro da unidade fica (negrito intacto)', () => {
+  const r = semEmojiDaUnidade(SAIDA_DO_MODELO, unidade(), perfilDeEmojiDaUnidade(unidade(), true));
+  assert.equal(
+    r.texto,
+    'Bom dia! Que bom seu interesse! Me chamo Sofia, sou secretária da Clínica de Teste. *Temos o melhor tratamento do mundo! ✨* Para eu te ajudar melhor, qual é o seu nome e onde é a sua dor?',
+  );
+  assert.deepEqual(r.removidos, ['😊']);
+});
+
+test('a unidade friendly com paleta continua com emoji (o texto passa inteiro)', () => {
+  const r = semEmojiDaUnidade(SAIDA_DO_MODELO, AMIGAVEL, perfilDeEmojiDaUnidade(AMIGAVEL, true));
+  assert.equal(r.texto, SAIDA_DO_MODELO);
+  assert.deepEqual(r.removidos, []);
+});
+
+test('chave desligada na unidade que proíbe: o texto passa inteiro', () => {
+  const r = semEmojiDaUnidade(SAIDA_DO_MODELO, unidade(), perfilDeEmojiDaUnidade(unidade(), false));
+  assert.equal(r.texto, SAIDA_DO_MODELO);
+});
+
+test('o roteiro com emoji passa intacto, mesmo variando o seletor de variação do ☺', () => {
+  const u = unidade({ sourcePapel: '- Sem emoji.\n\nFecho da confirmação: Até breve! ☺️' });
+  assert.equal(semEmojiDaUnidade('Consulta marcada. Até breve! ☺', u, { semEmoji: true, aberturaFixa: false }).texto, 'Consulta marcada. Até breve! ☺');
+  assert.equal(semEmojiDaUnidade(ROTEIRO, unidade(), { semEmoji: true, aberturaFixa: true }).texto, ROTEIRO);
+});
+
+test('os emojis do modelo de confirmação da unidade (confirmation_template) também são autorizados', () => {
+  const u = unidade({ confirmationTemplate: 'Avaliação confirmada ✅\n{data} às {hora}' });
+  assert.ok(emojisDaUnidade(u).has('✅'));
+  assert.equal(semEmojiDaUnidade('Avaliação confirmada ✅ Obrigada! 🙏', u, { semEmoji: true, aberturaFixa: false }).texto, 'Avaliação confirmada ✅ Obrigada!');
+});
+
+test('a linha que PROÍBE emoji e cita exemplos («não use 😊») não autoriza esses exemplos', () => {
+  const u = unidade({ sourcePapel: '- NÃO use emoji (nada de 😊 nem 🙏).' });
+  assert.equal(emojisDaUnidade(u).size, 0);
+  assert.equal(semEmojiDaUnidade('Oi! 🙏', u, { semEmoji: true, aberturaFixa: false }).texto, 'Oi!');
+});
+
+test('espaço, quebra de linha e negrito: nada fica colado, duplo nem solto', () => {
+  const t = (x: string) => tirarEmojiNaoAutorizado(x).texto;
+  assert.equal(t('Oi 😊, tudo bem?'), 'Oi, tudo bem?');
+  assert.equal(t('Oi😊 tudo bem?'), 'Oi tudo bem?');
+  assert.equal(t('Oi 😊tudo bem?'), 'Oi tudo bem?');
+  assert.equal(t('Oi😊tudo'), 'Oi tudo');
+  assert.equal(t('😊 Olá!'), 'Olá!');
+  assert.equal(t('Olá! 😊'), 'Olá!');
+  assert.equal(t('Olá! 😊😊 🙏 Tudo bem?'), 'Olá! Tudo bem?');
+  assert.equal(t('Primeira linha 😊\nSegunda linha'), 'Primeira linha\nSegunda linha');
+  assert.equal(t('Linha um\n😊\nLinha dois'), 'Linha um\nLinha dois');
+  assert.equal(t('Linha um\n\n🙏\n\nLinha dois'), 'Linha um\n\nLinha dois');
+  assert.equal(t('*Atenção 😊* chegou'), '*Atenção* chegou');
+  assert.equal(t('*😊 Atenção* chegou'), '*Atenção* chegou');
+  assert.equal(t('Veja *isto* 😊 agora'), 'Veja *isto* agora');
+});
+
+test('emoji composto sai inteiro: ZWJ, tom de pele, bandeira e keycap', () => {
+  assert.equal(tirarEmojiNaoAutorizado('Olá 👩‍⚕️ doutora 👍🏽 ok 🇧🇷 1️⃣').texto, 'Olá doutora ok');
+});
+
+test('©, ™ e dígitos não são emoji', () => {
+  assert.equal(tirarEmojiNaoAutorizado('Doutor Digital™ © 2026 - 10 vagas, 3x').texto, 'Doutor Digital™ © 2026 - 10 vagas, 3x');
+});
+
+test('mensagem que é só emoji não vira texto vazio: volta como veio (quem entrega a descarta)', () => {
+  assert.equal(tirarEmojiNaoAutorizado('😊').texto, '😊');
+  assert.deepEqual(tirarEmojiNaoAutorizado('😊 🙏').removidos, []);
+});
+
+// ── o prompt ────────────────────────────────────────────────────────────────────────────────────────────────────────
+const SEM_ETAPA = calcularEtapa({ mensagens: [{ tipo: 'human', texto: 'oi' }], consultaDeHorarios: null, agoraLocal: '2026-12-09T09:00', agora: new Date('2026-12-09T12:00:00Z') });
+const EMOJI_QUALQUER = /\p{Extended_Pictographic}/u;
+
+test('exemplos da etapa: sem perfil seguem com o 😊 de sempre (regressão)', () => {
+  const t = textoDaEtapaNoPrompt({ ...SEM_ETAPA, etapa: 'qualificar' }, 'lead-1', { situacao: 'desconhecida' }, false);
+  assert.match(t, /<exemplos_desta_etapa>/);
+  assert.match(t, EMOJI_QUALQUER);
+});
+
+test('exemplos da etapa: unidade que proíbe emoji recebe os exemplos SEM emoji e com o aviso', () => {
+  const perfil = { semEmoji: true, aberturaFixa: false };
+  for (const etapa of ['acolher', 'qualificar', 'confirmar', 'pagar'] as const) {
+    const t = textoDaEtapaNoPrompt({ ...SEM_ETAPA, etapa }, 'lead-1', { situacao: 'desconhecida' }, false, perfil);
+    assert.match(t, /<exemplos_desta_etapa>/, etapa);
+    const exemplos = t.slice(t.indexOf('<exemplos_desta_etapa>'));
+    assert.match(exemplos, /NÃO usa emoji/, etapa);
+    assert.doesNotMatch(exemplos.replace(/NÃO usa emoji[^\n]*/, ''), EMOJI_QUALQUER, etapa);
+  }
+});
+
+test('exemplos da etapa: com a abertura escrita no papel, os exemplos de acolher não entram (os das outras etapas sim)', () => {
+  const perfil = { semEmoji: true, aberturaFixa: true };
+  const acolher = textoDaEtapaNoPrompt({ ...SEM_ETAPA, etapa: 'acolher' }, 'lead-1', { situacao: 'desconhecida' }, false, perfil);
+  assert.doesNotMatch(acolher, /exemplos_desta_etapa/);
+  assert.match(acolher, /<etapa_da_conversa>/);
+  const qualificar = textoDaEtapaNoPrompt({ ...SEM_ETAPA, etapa: 'qualificar' }, 'lead-1', { situacao: 'desconhecida' }, false, perfil);
+  assert.match(qualificar, /exemplos_desta_etapa/);
+});
+
+test('<primeiro_turno>: unidade com abertura no papel e chave ligada recebe o bloco que manda seguir o papel, sem emoji nem «Que bom te receber»', () => {
+  const prompt = comChave('clinica-de-teste', () => composeSystemPrompt({ unit: unidade(), agentConfigPrompt: 'Manual.', isFirstTurn: true, telefone: null }));
+  const bloco = /<primeiro_turno>[\s\S]*?<\/primeiro_turno>/.exec(prompt)?.[0] ?? '';
+  assert.match(bloco, /PRIMEIRA MENSAGEM DA CONVERSA/);
+  assert.match(bloco, /palavra por palavra/);
+  assert.doesNotMatch(bloco, /PRIORIDADE MÁXIMA|Que bom te receber por aqui na|Use 2-3 emojis|\+ emoji/);
+  assert.doesNotMatch(bloco, EMOJI_QUALQUER);
+});
+
+test('<primeiro_turno>: sem a chave, o bloco é o de sempre (pede emoji)', () => {
+  const prompt = composeSystemPrompt({ unit: unidade(), agentConfigPrompt: 'Manual.', isFirstTurn: true, telefone: null });
+  const bloco = /<primeiro_turno>[\s\S]*?<\/primeiro_turno>/.exec(prompt)?.[0] ?? '';
+  assert.match(bloco, /PRIORIDADE MÁXIMA/);
+  assert.match(bloco, /\+ emoji/);
+  assert.match(bloco, /Use 2-3 emojis/);
+});
+
+test('<primeiro_turno>: unidade que proíbe emoji mas sem abertura escrita mantém a ordem do bloco, sem emoji', () => {
+  const u = unidade({ sourcePapel: '- Sem emoji.' });
+  const prompt = comChave('clinica-de-teste', () => composeSystemPrompt({ unit: u, agentConfigPrompt: 'Manual.', isFirstTurn: true, telefone: null }));
+  const bloco = /<primeiro_turno>[\s\S]*?<\/primeiro_turno>/.exec(prompt)?.[0] ?? '';
+  assert.match(bloco, /PRIORIDADE MÁXIMA/);
+  assert.match(bloco, /Antes de tudo, como posso te chamar\?/);
+  assert.match(bloco, /NÃO usa emoji/);
+  assert.doesNotMatch(bloco.replace(/❌/g, ''), EMOJI_QUALQUER);
+});
+
+test('<primeiro_turno>: a unidade friendly com a chave ligada continua pedindo emoji', () => {
+  const prompt = comChave('clinica-de-teste', () => composeSystemPrompt({ unit: AMIGAVEL, agentConfigPrompt: 'Manual.', isFirstTurn: true, telefone: null }));
+  const bloco = /<primeiro_turno>[\s\S]*?<\/primeiro_turno>/.exec(prompt)?.[0] ?? '';
+  assert.match(bloco, /Use 2-3 emojis da sua paleta/);
+  assert.match(bloco, /\+ emoji/);
+});

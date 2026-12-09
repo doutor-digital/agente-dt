@@ -77,6 +77,7 @@ import { capturaUnificada } from './captura-unificada.js';
 import { ehSoCumprimento } from '../lib/pediu-para-parar.js';
 import { automacaoLigada } from '../lib/automacoes-estado.js';
 import { roteiroDeConversaDaUnidade } from './roteiro-de-conversa.js';
+import { perfilDeEmojiDaUnidade, tirarEmojiNaoAutorizado } from './emoji-da-unidade.js';
 import { blocoOfertaDeRemarcar, oferecerNovoHorario } from '../lib/remarcar-oferta.js';
 import { jeitoDaConversa, renderConversaDireta, type JeitoDaConversa } from './conversa-direta.js';
 import { sorrisoColoridoLigado } from '../lib/carinha-antiga.js';
@@ -2353,6 +2354,26 @@ function renderPrimeiroTurnoDoRoteiro(jaConversou: boolean): string {
 }
 
 /**
+ * Chave `emoji-da-unidade`: a unidade tem a abertura ESCRITA no papel («PRIMEIRA MENSAGEM», saudação palavra por palavra). O bloco genérico («PRIORIDADE MÁXIMA»,
+ * 2 a 4 frases, «Que bom te receber por aqui!», 2-3 emojis) fecha o prompt, pesa mais que o papel e o modelo o mistura com ele (Salto, 09/12: «Bom dia! 😊 Que bom seu
+ * interesse! Me chamo Sofia…»). Aqui o bloco só manda seguir o papel.
+ */
+function renderAberturaDoPapel(semEmoji: boolean): string {
+  return xmlBlock(
+    'primeiro_turno',
+    [
+      'PRIMEIRA MENSAGEM DA CONVERSA.',
+      'A abertura desta unidade está escrita nas instruções dela, no bloco «PRIMEIRA MENSAGEM». Use-a palavra por palavra, só ajustando o que o próprio bloco manda ajustar (o cumprimento do horário, por exemplo).',
+      'Não acrescente frase sua antes, no meio nem depois («Que bom seu interesse», «Que bom te receber»…). Se o paciente já perguntou algo, responda como o bloco e as regras da unidade mandam.',
+      semEmoji ? 'Sem emoji, a não ser os que o texto do bloco já traz.' : '',
+      'Escreva SÓ a mensagem que o paciente vai ler.',
+    ]
+      .filter(Boolean)
+      .join('\n'),
+  );
+}
+
+/**
  * `jaConversou`: conversa nova, mas a pessoa já falou com a gente antes (há memória dela). O roteiro de quem
  * chega pela primeira vez ("apresentação rápida") brigava com a memória, e o modelo escreveu para o paciente
  * como resolveu a briga — Canaã, 19/10/2026 (28053204). Para quem volta, o roteiro é de reencontro.
@@ -2362,6 +2383,10 @@ function renderFirstTurnBoost(unit: Unit, isFirstTurn: boolean, jaConversou = fa
   // Chave `roteiro-conversao`: a abertura é o passo 1 do roteiro (curta, responde o que ele perguntou, UMA pergunta, um emoji). O bloco de sempre
   // — «PRIORIDADE MÁXIMA», pede o nome, 2-3 emojis, 2 a 4 frases — é o contrário e fecha o prompt, onde pesa mais; com o roteiro ligado, ele se alinha.
   if (roteiroDeConversaDaUnidade(unit) !== '') return renderPrimeiroTurnoDoRoteiro(jaConversou);
+  // Chave `emoji-da-unidade`: a unidade que proíbe emoji não recebe o bloco que manda usar 2-3; a que tem a abertura escrita no papel não recebe o bloco genérico.
+  const perfil = perfilDeEmojiDaUnidade(unit);
+  if (perfil.aberturaFixa && !jaConversou) return renderAberturaDoPapel(perfil.semEmoji);
+  const emoji = (t: string): string => (perfil.semEmoji ? tirarEmojiNaoAutorizado(t).texto : t);
   // Chave `nome-na-hora-de-marcar` (conversa-direta.ts): a primeira mensagem não pede o nome.
   const nomeSoAoMarcar = jeitoDaConversa(unit).nomeNaHoraDeMarcar;
   const collectName = unit.collectNameEnabled && !nomeSoAoMarcar;
@@ -2371,8 +2396,9 @@ function renderFirstTurnBoost(unit: Unit, isFirstTurn: boolean, jaConversou = fa
     : 'SE o paciente já trouxe um problema (dor, dúvida), reconheça com empatia ANTES de pedir o nome.';
   const collectSource = unit.collectSourceEnabled;
   const palette = (unit.personaEmojis ?? []).filter(Boolean);
-  const emojisHint =
-    palette.length > 0
+  const emojisHint = perfil.semEmoji
+    ? 'Esta unidade NÃO usa emoji: não escreva nenhum (só o que um texto fixo da unidade já traz).'
+    : palette.length > 0
       ? `Use 2-3 emojis da sua paleta (${palette.slice(0, 8).join(' ')}).`
       : 'Use 2-3 emojis acolhedores (😊 🌷 ✨ 🙏 👋).';
 
@@ -2382,7 +2408,7 @@ function renderFirstTurnBoost(unit: Unit, isFirstTurn: boolean, jaConversou = fa
       'NUNCA responda só "Olá!" ou "Oi!" sozinho.',
       '',
       'Sua resposta DEVE conter, nesta ordem:',
-      '  1. Saudação calorosa de reencontro + emoji — sem se apresentar de novo como se fosse a primeira vez',
+      `  1. Saudação calorosa de reencontro${perfil.semEmoji ? '' : ' + emoji'} — sem se apresentar de novo como se fosse a primeira vez`,
     ];
     let passo = 2;
     if (collectName) {
@@ -2397,9 +2423,11 @@ function renderFirstTurnBoost(unit: Unit, isFirstTurn: boolean, jaConversou = fa
     volta.push('');
     volta.push('Exemplo de resposta BOA (adapte, NÃO copie literal):');
     volta.push(
-      nomeSoAoMarcar
-        ? '  "Oiê, que bom ter você de volta por aqui! 🌷 Me conta: o que você está sentindo? 😊"'
-        : '  "Oiê, que bom ter você de volta por aqui! 🌷 Me conta: como posso te chamar? 😊"',
+      emoji(
+        nomeSoAoMarcar
+          ? '  "Oiê, que bom ter você de volta por aqui! 🌷 Me conta: o que você está sentindo? 😊"'
+          : '  "Oiê, que bom ter você de volta por aqui! 🌷 Me conta: como posso te chamar? 😊"',
+      ),
     );
     volta.push('');
     volta.push('Exemplo de resposta RUIM (NUNCA faça assim):');
@@ -2414,7 +2442,7 @@ function renderFirstTurnBoost(unit: Unit, isFirstTurn: boolean, jaConversou = fa
     '"Oi!" sozinho. Respostas curtas/secas estão TERMINANTEMENTE PROIBIDAS aqui.',
     '',
     'Sua resposta DEVE conter, nesta ordem:',
-    '  1. Saudação calorosa + emoji (não só "olá")',
+    `  1. Saudação calorosa${perfil.semEmoji ? '' : ' + emoji'} (não só "olá")`,
     '  2. Apresentação rápida (você é da clínica X)',
   ];
   let step = 3;
@@ -2433,10 +2461,11 @@ function renderFirstTurnBoost(unit: Unit, isFirstTurn: boolean, jaConversou = fa
   lines.push('');
   lines.push('Exemplo de resposta BOA (adapte ao tom da sua clínica, NÃO copie literal):');
   lines.push(
-    nomeSoAoMarcar
-      ? `  "Oiê! 🌷 Que bom te receber por aqui na ${unit.personaCompanyName ?? 'clínica'}! Me conta: o que você está sentindo? 😊"`
-      : `  "Oiê! 🌷 Que bom te receber por aqui na ${unit.personaCompanyName ?? 'clínica'}! ` +
-          'Antes de tudo, como posso te chamar? 😊"',
+    emoji(
+      nomeSoAoMarcar
+        ? `  "Oiê! 🌷 Que bom te receber por aqui na ${unit.personaCompanyName ?? 'clínica'}! Me conta: o que você está sentindo? 😊"`
+        : `  "Oiê! 🌷 Que bom te receber por aqui na ${unit.personaCompanyName ?? 'clínica'}! ` + 'Antes de tudo, como posso te chamar? 😊"',
+    ),
   );
   lines.push('');
   lines.push('Exemplo de resposta RUIM (NUNCA faça assim):');

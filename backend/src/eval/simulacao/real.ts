@@ -13,6 +13,7 @@ import { criarClassificador, type Classificar } from '../classificador-marcacao.
 import type { Dependencias } from './simulador.js';
 import { blocoDaEtapaNaSimulacao } from './etapa-na-simulacao.js';
 import { roteiroDeConversaDaUnidade } from '../../agent/roteiro-de-conversa.js';
+import { perfilDeEmojiDaUnidade, semEmojiDaUnidade } from '../../agent/emoji-da-unidade.js';
 
 /**
  * Liga o laço do simulador aos modelos de verdade. Mesmas garantias de `eval/runner.ts`: o prompt sai do compositor da
@@ -69,7 +70,7 @@ export async function dependenciasReais(
         })) +
           (estruturada ? `\n\n${INSTRUCAO_RESPONDER}` : '') +
           // SIM_ETAPA=1: o bloco da etapa da conversa (PR 4, chave `etapa-no-estado`) no FIM do prompt, como na produção
-          (comEtapa && contexto ? `\n\n${blocoDaEtapaNaSimulacao(contexto.turnos, contexto.dias, contexto.chamadasDoTurno, roteiroDeConversaDaUnidade(unit) !== '')}` : ''),
+          (comEtapa && contexto ? `\n\n${blocoDaEtapaNaSimulacao(contexto.turnos, contexto.dias, contexto.chamadasDoTurno, roteiroDeConversaDaUnidade(unit) !== '', perfilDeEmojiDaUnidade(unit))}` : ''),
       ),
     sofia: async (mensagens) => {
       const r = await sofiaComTools.invoke(mensagens);
@@ -93,7 +94,7 @@ export async function dependenciasReais(
     },
     guardrail: (texto, falasDoPaciente) => {
       const g = aplicarGuardrail(texto, unit, { mensagensDoPaciente: falasDoPaciente });
-      return { texto: g.text, gatilhos: g.triggered };
+      return { texto: semEmojiDaUnidade(g.text, unit).texto, gatilhos: g.triggered };
     },
     estourouOCusto: () => cfg.medidor.estourou,
     hoje: () => new Date().toISOString().slice(0, 10),

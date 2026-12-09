@@ -34,6 +34,7 @@ import { deveTentarDeNovo } from './politica-de-falha.js';
 import { FLOW_VERSION_ATUAL, fatosDoTurnoAtual, gravarFatosDasFerramentas } from './fatos-do-turno.js';
 import { comInstrucaoNoFim, decidirDaValidacao, validarAntesDeEnviarEstado } from './validar-antes-de-enviar.js';
 import { roteiroDeConversaDaUnidade } from './roteiro-de-conversa.js';
+import { perfilDeEmojiDaUnidade, semEmojiDaUnidade } from './emoji-da-unidade.js';
 import { calcularEtapa, etapaNoEstadoEstado, podeAgendar, textoDaEtapaNoPrompt, travarAgendamentoPelaEtapa, type MensagemSimples, type ResultadoDaEtapa, type SituacaoDoComprovante } from './etapa-da-conversa.js';
 import { consultaDoLead } from '../services/agenda-reconcile.service.js';
 import { estadoEtapaDoLead } from '../services/lead-stage.service.js';
@@ -1076,7 +1077,7 @@ export async function buildAgentGraph(
           : unit.spineBookingRequiresPayment
             ? { situacao: 'desconhecida' }
             : { situacao: 'sem_analise' };
-      textoDaEtapa = textoDaEtapaNoPrompt(etapaDoTurno, String(leadIdDaConversa ?? state.leadId), situacaoDoComprovante, roteiroDeConversaDaUnidade(unit) !== '');
+      textoDaEtapa = textoDaEtapaNoPrompt(etapaDoTurno, String(leadIdDaConversa ?? state.leadId), situacaoDoComprovante, roteiroDeConversaDaUnidade(unit) !== '', perfilDeEmojiDaUnidade(unit));
       // as listas que o paciente viu e ainda valem: a do estado (já somada por turno) e o que as consultas DESTE turno devolveram
       const listasVistas = [...new Set([...(state.consultaDeHorarios?.horarios ?? []), ...(fatosAgora?.horariosOferecidos ?? [])])];
       // quem já está marcado, é paciente ou já passou tem as próprias travas: a conferência do horário é de quem está negociando
@@ -2208,6 +2209,19 @@ export async function buildAgentGraph(
           response.content = saida.texto;
           guard.text = saida.texto;
         }
+      }
+
+      // Chave `emoji-da-unidade`: a unidade que proíbe emoji só manda os emojis que os textos dela trazem (o ✨ do roteiro fica, o 😊 do modelo sai). Por último, depois da confirmação
+      // padronizada: o texto fixo da unidade traz os emojis dele e passa inteiro. Não marca `textoDoCodigo`: é só o emoji, a resposta continua sendo a do modelo para o `validar`.
+      const semEmoji = semEmojiDaUnidade(guard.text, unit);
+      if (semEmoji.removidos.length > 0) {
+        await recorder.step({
+          kind: 'THINKING',
+          title: `🧹 Emoji fora do que a unidade autoriza: ${semEmoji.removidos.join(' ')} — tirado da resposta`,
+          payload: { original: guard.text, final: semEmoji.texto },
+        });
+        guard.text = semEmoji.texto;
+        if (response.content !== FALLBACK_LOOP_GUARDRAIL) response.content = semEmoji.texto; // o histórico do grafo também fica sem o emoji que o modelo não deveria copiar depois
       }
 
       if (kommoClient && unit.collectNameEnabled && userMessage && state.leadId) {

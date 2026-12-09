@@ -1505,6 +1505,19 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/agent/amanha-que-e-hoje.ts',
   },
   {
+    id: 'emoji-da-unidade',
+    chave: 'EMOJI_DA_UNIDADE_SLUGS',
+    nome: 'Emoji só onde a unidade autoriza',
+    oQueFaz:
+      'Quando o papel da unidade diz «sem emoji» (ou o tom é formal e não há paleta de emojis), o prompt para de pedir emoji (primeira mensagem e exemplos da etapa) e a resposta final perde todo emoji que NÃO aparece nos textos da própria unidade (papel, produtos, modelo de confirmação…). Se o papel traz um bloco «PRIMEIRA MENSAGEM» com a saudação escrita, o bloco genérico de primeira mensagem e os exemplos de acolher não entram. Pedido da Dra. Luana (Salto e Tatuí, 09/12): a 1ª resposta saiu «Bom dia! 😊 Que bom seu interesse!» com o papel dizendo «NÃO use emoji».',
+    pegadinha:
+      'Um só interruptor para as três partes (prompt, abertura fixa e filtro da saída). O ✨ que o roteiro da unidade traz fica; o 😊 do modelo sai. Quem escreve «sem emoji» no papel e quer emoji num texto fixo (confirmação, saudação) deve pôr o emoji NESSE texto: ele é o que autoriza. Roda no grafo, depois do guardrail e da confirmação padronizada, e na régua de follow-up. Sem modo seco.',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/agent/emoji-da-unidade.ts',
+  },
+  {
     id: 'sem-carinha',
     chave: 'SEM_CARINHA_SLUGS',
     nome: 'Sem a carinha ☺',
