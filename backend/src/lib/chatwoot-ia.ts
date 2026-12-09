@@ -323,8 +323,18 @@ export async function cartaoNoKommoDaIa(
 }
 
 /**
- * Pergunta à franquia se o telefone é de paciente EM TRATAMENTO (motivo = a Sofia cala; null = segue). Unidade que saiu da Kommo: regra estrita
- * (inclui avaliação recente e franquia que não conferiu). Unidade que ainda tem Kommo: só tratamento ativo ou sessão futura (`tratamentoNaFranquia`, `estrito`).
+ * O portão do cartão para a CAIXA onde a mensagem chegou (`kommoNaoAtendeCaixa`, nasce desligado): `consultaCartao` = vale a trava do cartão ativo no
+ * Kommo (decisão 31); `estrito` = o que se pede à franquia (`true` = regra estrita da unidade cortada; `undefined` = o da unidade). Os DOIS pontos que
+ * leem o cartão (o selo «Sofia atendendo» e a rodada) usam esta função, para nunca discordarem.
+ */
+function portaoDoCartao(unit: Pick<Unit, 'slug'>, caixa: number): { consultaCartao: boolean; estrito: true | undefined } {
+  const semKommo = kommoNaoAtendeCaixa(unit.slug, caixa);
+  return { consultaCartao: !semKommo, estrito: semKommo ? true : undefined };
+}
+
+/**
+ * Pergunta à franquia se o telefone é de paciente EM TRATAMENTO (motivo = a Sofia cala; null = segue). Regra estrita (`estrito`: unidade que saiu da Kommo,
+ * ou caixa que o Kommo não atende — `kommoNaoAtendeCaixa`) inclui avaliação recente e franquia que não conferiu. Unidade que ainda tem Kommo: só tratamento ativo ou sessão futura (`tratamentoNaFranquia`, `estrito`).
  * Pede antes a carga do índice de telefones (idempotente, 1 por dia): na unidade cortada este é o único caminho que pede — os outros
  * que pedem (paciente-em-tratamento-porta, perdido-reabre, cutucada) são do Kommo, que não recebe mais a unidade. Nunca lança.
  * `deps` só o teste troca.
@@ -341,11 +351,10 @@ export async function perguntarTratamentoNaFranquia(
     logger.warn({ err: String(err), unit: unit.slug }, `${ID_IA}: não consegui pedir a carga do índice de telefones da franquia`);
   }
   const sinal = await (deps.consultar ?? consultarFranquia)(unit, telefone);
-  const cortada = estrito;
-  const motivo = tratamentoNaFranquia(sinal, cortada);
-  // só a unidade cortada avisa em warn (lá a franquia é a única barreira); onde o Kommo ainda segura, «sem franquia/índice não carregado» é rotina
+  const motivo = tratamentoNaFranquia(sinal, estrito);
+  // só a regra estrita avisa em warn (lá a franquia é a única barreira); onde o Kommo ainda segura, «sem franquia/índice não carregado» é rotina
   if (!motivo && sinal.tipo === 'indisponivel') {
-    (cortada ? logger.warn : logger.info).call(logger, { unit: unit.slug, motivo: sinal.motivo }, `${ID_IA}: ${cortada ? 'unidade sem Kommo — ' : ''}a franquia não respondeu sobre o telefone (${sinal.motivo}); a Sofia segue`);
+    (estrito ? logger.warn : logger.info).call(logger, { unit: unit.slug, motivo: sinal.motivo }, `${ID_IA}: ${estrito ? 'sem Kommo aqui (unidade cortada ou caixa listada) — ' : ''}a franquia não respondeu sobre o telefone (${sinal.motivo}); a Sofia segue`);
   }
   return motivo;
 }
@@ -569,10 +578,11 @@ async function vaiAtender(m: MensagemDoPaciente, lida: ConversaLida, p: PortasDa
     if (emPausa(unit)) return false; // unidade pausada: não ganha o selo «Sofia atendendo»
     if (foraDoHorarioDaIa(unit, p.agora?.())) return false; // fora do horário da IA (expediente, feriado): a equipe atende, sem selo
     // caixa que o Kommo não atende: o MESMO critério da rodada (sem cartão, franquia estrita) — senão o selo e a rodada discordariam
-    const semKommo = kommoNaoAtendeCaixa(unit.slug, m.caixa);
-    if (!semKommo && (await p.cartaoNoKommo(unit, lida.telefone)) !== null) return false;
+    const portao = portaoDoCartao(unit, m.caixa);
+    if (!portao.consultaCartao && !p.tratamentoNaFranquia) return false; // sem cartão e sem franquia não há barreira nenhuma: sem selo
+    if (portao.consultaCartao && (await p.cartaoNoKommo(unit, lida.telefone)) !== null) return false;
     // paciente em tratamento na franquia também não ganha o selo (a rodada vai calar)
-    if (p.tratamentoNaFranquia && (await p.tratamentoNaFranquia(unit, lida.telefone, semKommo ? true : undefined))) return false;
+    if (p.tratamentoNaFranquia && (await p.tratamentoNaFranquia(unit, lida.telefone, portao.estrito))) return false;
     return true;
   };
   // a PROMESSA fica guardada: mensagens que chegam enquanto a primeira ainda consulta o Kommo esperam a mesma resposta
@@ -829,10 +839,15 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
   // cartão ATIVO no Kommo da unidade: quem atende é o Kommo (decisão 31). Se não deu para conferir, não responde (melhor calar que duplicar).
   // EXCEÇÃO por caixa (`CHATWOOT_KOMMO_NAO_ATENDE_CAIXAS`, nasce desligada): numa caixa que o Kommo não atende, o cartão aberto de lá não é «outra Sofia falando»
   // (a nota seria falsa e o lead de anúncio ficaria sem resposta); não consulta o cartão e a franquia vale no modo ESTRITO, como na unidade cortada.
-  const semKommo = kommoNaoAtendeCaixa(unit.slug, m.caixa);
+  const portao = portaoDoCartao(unit, m.caixa);
+  if (!portao.consultaCartao && !p.tratamentoNaFranquia) {
+    // as portas reais sempre trazem a franquia; sem ela a caixa listada ficaria SEM barreira (nem cartão nem franquia): melhor calar
+    logger.warn({ conversa: m.conversa, unit: m.slug, caixa: m.caixa }, `${ID_IA}: caixa sem Kommo mas sem porta da franquia — a Sofia não responde`);
+    return 'calada';
+  }
   let cartao: { leadId: number } | null;
   try {
-    cartao = semKommo ? null : await p.cartaoNoKommo(unit, lida.telefone);
+    cartao = portao.consultaCartao ? await p.cartaoNoKommo(unit, lida.telefone) : null;
   } catch (err) {
     logger.warn({ err: String(err), conversa: m.conversa }, `${ID_IA}: não consegui conferir o Kommo — a Sofia não responde`);
     return 'kommo-indisponivel';
@@ -855,7 +870,7 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
   // sobra o paciente cujo cartão está fechado em «Perdido» ou nunca existiu — aí só o sinal forte (tratamento ativo ou sessão futura) cala.
   // Incidente de 30/11 (conversa 104, Parauapebas): paciente com sessão marcada para o dia seguinte, cartão em Perdido, a Sofia atendeu como lead.
   if (p.tratamentoNaFranquia) {
-    const tratamento = await p.tratamentoNaFranquia(unit, lida.telefone, semKommo ? true : undefined);
+    const tratamento = await p.tratamentoNaFranquia(unit, lida.telefone, portao.estrito);
     if (tratamento) {
       info.motivo = tratamento;
       const aviso = `${m.conversa}|tratamento`;

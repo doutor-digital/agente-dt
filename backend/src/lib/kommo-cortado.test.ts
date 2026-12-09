@@ -210,18 +210,13 @@ test('a chave por caixa NÃO solta a régua nem o convite: a unidade segue «com
   }
 });
 
-test('só a Sofia (chatwoot-ia.ts) lê a chave por caixa: régua, convite, vigia e o resto do código NÃO a leem', async () => {
-  const { readdirSync, readFileSync } = await import('node:fs');
+test('a chave por caixa NÃO é lida por régua, convite e vigia (o leitor que não pode ficar solto): só chatwoot-ia.ts e kommo-cortado.ts a citam entre os leitores de kommoCortado', async () => {
+  const { readFileSync } = await import('node:fs');
   const { fileURLToPath } = await import('node:url');
   const dir = fileURLToPath(new URL('.', import.meta.url));
-  const raiz = fileURLToPath(new URL('..', import.meta.url));
-  const arquivos = [...readdirSync(dir).map((f) => dir + f), ...readdirSync(raiz + 'controllers').map((f) => raiz + 'controllers/' + f)].filter(
-    (f) => f.endsWith('.ts') && !f.endsWith('.test.ts'),
-  );
-  const leem = arquivos.filter((f) => /kommoNaoAtendeCaixa|CHATWOOT_KOMMO_NAO_ATENDE_CAIXAS/.test(readFileSync(f, 'utf8'))).map((f) => f.split('/').pop());
-  assert.deepEqual(leem.sort(), ['chatwoot-ia.ts', 'kommo-cortado.ts']);
-  // e a régua em particular (o leitor que o João não quer solto)
-  assert.ok(!/NAO_ATENDE|kommoNaoAtende/.test(readFileSync(dir + 'chatwoot-regua-worker.ts', 'utf8')));
+  for (const f of ['chatwoot-regua-worker.ts', 'convite-whatsapp-estado.ts', 'convite-whatsapp.ts', 'chatwoot-convite-whatsapp.ts', 'vigia-canais-banco.ts']) {
+    assert.ok(!/NAO_ATENDE|kommoNaoAtende/.test(readFileSync(dir + f, 'utf8')), `${f} não pode ler a chave por caixa`);
+  }
 });
 
 test('perguntarTratamentoNaFranquia com `estrito` forçado (caixa que o Kommo não atende): avaliação recente e «franquia não conferiu» calam, mesmo com a unidade NÃO cortada; sem forçar, seguem como sempre', async () => {

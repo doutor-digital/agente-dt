@@ -519,6 +519,19 @@ test('caixa LISTADA + franquia NÃO conferiu (ficha que não veio, erro): a Sofi
   });
 });
 
+test('caixa LISTADA sem a porta da franquia: sem cartão e sem franquia não há barreira, então a Sofia fica calada (e sem selo)', async () => {
+  await comChaveDaCaixa(`${SLUG_P}:10`, async () => {
+    const a = portas({ estado: 'ligado', cartao: { leadId: 7 } });
+    assert.equal(await rodarSofia(CAIXA_SEM_KOMMO, a.p, novaMemoriaDaIa()), 'calada');
+    assert.equal(a.sofias.length, 0);
+    assert.equal(a.publicas.length, 0);
+    const b = portas({ estado: 'ligado' });
+    await aoChegar(CAIXA_SEM_KOMMO, b.p, novaMemoriaDaIa());
+    await quieto();
+    assert.deepEqual(b.comecadas, []);
+  });
+});
+
 test('OUTRA caixa da mesma unidade (2, 3) com a caixa 10 listada: o cartão ativo continua calando, sem pedir franquia estrita', async () => {
   await comChaveDaCaixa(`${SLUG_P}:10`, async () => {
     for (const caixa of [2, 3]) {
