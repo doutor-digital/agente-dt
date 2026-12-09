@@ -22,6 +22,7 @@ import { createChatModel, invokeChatModel, LlmRecusaError } from '../services/op
 import { askedForName, capturaRigidaLigada, detectNameDisclosure, looksLikeName, titleCaseName, tituloJaTrazONome } from './name-capture.js';
 import { aplicarGuardrail } from './guardrail.js';
 import { ID_AUTOMACAO_SAUDACAO, registrarDaSaudacao, saudacaoNaDeclaracao, saudacaoSegueNoTexto } from './saudacao-pela-hora.js';
+import { datasDasFerramentas, dataDoBlocoDaConsulta } from './dia-da-semana-lastro.js';
 import { ID_AUTOMACAO_DIA_DA_SEMANA, diaDaSemanaNaDeclaracao, diaSegueNoTexto, registrarDoDia } from './dia-da-semana-pela-data.js';
 import { regrasEnsinadasParaATrava } from './sem-promessa-de-reembolso.js';
 import { analiseSecaDoConvenio, contarUmaVezPorTurnoDoConvenio, convenioNotaParecerSeco } from './convenio-nota-parecer.js';
@@ -2153,9 +2154,12 @@ export async function buildAgentGraph(
         response.content = textoFinal;
       }
       // Turno de aviso urgente: se o corte do pronto-socorro levar a resposta inteira, sai a frase do passe (não a de reserva).
+      // Lastro da regra do dia da semana: a data de horário consultado ou de consulta marcada NESTE turno, ou a da consulta de pé que o prompt já traz (nada de consulta nova).
+      const lastroDoDia = [...datasDasFerramentas(doTurno, agoraLocalISO(fusoDaUnidade(unit), agoraDoTurno)), ...dataDoBlocoDaConsulta(promptDoTurno)];
       const guardBruto = aplicarGuardrail(semIntimidade(semDiminutivo(textoFinal)), unit, {
         ...extrasDoGuardrail,
         agora: agoraDoTurno,
+        datasComLastro: lastroDoDia,
         mensagensDoPaciente,
         fraseDeReserva: passouPorSinal ? fraseDoPasse(retornoDaEquipe(unit), pacienteFalouDePs(mensagensDoPaciente)) : undefined,
         // Marcou, remarcou, cancelou ou confirmou presença neste turno: a resposta é a única que o paciente recebe com o dia e a hora; o guardrail não a troca pela frase do passe
@@ -2206,7 +2210,7 @@ export async function buildAgentGraph(
       const trocouODia = !!guard.diaDaSemana?.decisoes.some((d) => d.trocou);
       if (trocouODia) {
         if (!guard.rewritten) response.content = guard.text;
-        respostaEstruturada = diaDaSemanaNaDeclaracao(respostaEstruturada, agoraDoTurno, fusoDaUnidade(unit));
+        respostaEstruturada = diaDaSemanaNaDeclaracao(respostaEstruturada, agoraDoTurno, fusoDaUnidade(unit), lastroDoDia);
       }
 
       // Automação em SECO que teria agido no guardrail (hoje só a `convenio-nota-parecer`): um passo por decisão, só motivo e contagem (sem texto de paciente). A resposta já saiu como a da main.
