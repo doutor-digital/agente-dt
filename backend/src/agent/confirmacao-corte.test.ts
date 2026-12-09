@@ -260,3 +260,22 @@ test('PREÇOS (review do #688): complemento depois de «Consulta: R$ N» não ti
   assert.equal(valorDaMarcacao(u('Consulta: R$ 250,00 – retorno grátis'), 'na_clinica', undefined), 250);
   assert.equal(valorDaMarcacao(u('Consulta: R$ 250,00 em 3x no crédito'), 'na_clinica', undefined), null);
 });
+
+test('PREÇOS (sênior #688, 2ª rodada): produto no próprio rótulo não é limpo por «consulta inclusa/à parte» depois do valor; o rótulo «Consulta:» não libera «– pacote…»', async () => {
+  const { valorDaMarcacao } = await import('./agenda-tools.js');
+  const u = (t: string) => ({ sourceProdutos: t, systemPrompt: '', acceptsAdvancePayment: true }) as never;
+  const v = (t: string) => ({ clinica: valorDaMarcacao(u(t), 'na_clinica', undefined), pix: valorDaMarcacao(u(t), 'pix_antecipado', undefined) });
+  const vazio = { clinica: null, pix: null };
+  assert.deepEqual(v('Pacote de 10 sessões R$ 1.200 consulta inclusa, pagando antecipado'), vazio, 'no #688 o Pix saía 1.200');
+  assert.deepEqual(v('Sessão avulsa R$ 150 consulta à parte, no dia'), vazio, 'no #688 a clínica saía 150');
+  assert.deepEqual(v('Consulta: R$ 1.200 – pacote de 10 sessões'), vazio, 'no #688 a clínica saía 1.200');
+  assert.deepEqual(v('Consulta: R$ 1.200 (pacote de 10 sessões), pagando antecipado'), vazio);
+  assert.deepEqual(v('Valor: R$ 1.200 (pacote de 10 sessões), pagando antecipado'), vazio);
+  // «mais a 1ª sessão» / «+ 1 sessão» é complemento da avaliação, não o produto do valor
+  assert.deepEqual(v('Avaliação R$ 250 no dia mais a 1ª sessão, ou R$ 200 antecipado'), { clinica: 250, pix: 200 }, 'no #688 saía vazio');
+  assert.deepEqual(v('Avaliação: R$ 250 no dia + 1 sessão de ondas de choque'), { clinica: 250, pix: null });
+  // o que já valia segue valendo
+  assert.deepEqual(v('Consulta: R$ 250 (retorno incluso)'), { clinica: 250, pix: null });
+  assert.deepEqual(v('Consulta: R$ 250 (retorno em 30 dias)'), { clinica: 250, pix: null }, 'nota solta depois do rótulo «Consulta:» não tira o preço');
+  assert.deepEqual(v('Avaliação: R$ 250. R$ 150 na clínica pelo retorno.'), vazio);
+});

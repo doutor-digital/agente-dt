@@ -56,18 +56,21 @@ function ultimoSeparador(t: string): { ini: number; fim: number } | null {
 
 /**
  * O produto que o trecho COLADO ao valor nomeia («o pacote de 10 sessões», «(pacote de 10 sessões)», «- sessão avulsa», «no dia pelo retorno»); vazio se não nomeia.
- * Depois de «(», «:» ou travessão só vale o produto logo na abertura; no resto, o trecho vai até vírgula, «;», «(», «:», travessão, «e», «com», «que» —
- * «R$ 250 no dia - inclui sessão» e «no dia e o retorno é gratuito» seguem sendo da avaliação, mas «R$ 150 na clínica pelo retorno» não.
+ * Depois de «(», «:» ou travessão só vale o produto logo na abertura (e, com o rótulo «Consulta:» colado ao valor, só pacote ou «N sessões»); no resto, o trecho
+ * vai até vírgula, «;», «(», «:», «+», travessão, «e», «ou», «com», «que», «inclui(ndo)», «mais», «já», «contando» — o que vem depois é complemento:
+ * «R$ 250 no dia - inclui sessão», «no dia e o retorno é gratuito» e «no dia mais a 1ª sessão» seguem sendo da avaliação, mas «R$ 150 na clínica pelo retorno» não.
  */
 function produtoLogoDepois(depois: string, valorRotulado: boolean): string {
   const t = depois.slice(0, 70);
   if (/^\s*[(:\u2013\u2014-]/.test(t)) {
     const conteudo = t.replace(/^\s*[(:\u2013\u2014-]\s*/, '').split(/[,;)]/)[0];
-    // «Consulta: R$ 250 (retorno incluso)»: valor com o rótulo da consulta colado, e o que vem depois é complemento — não é o nome do que custa.
-    if (valorRotulado || /inclu|gr[aá]tis|gratuit|\bsem\b|\bn[aã]o\b/i.test(conteudo)) return '';
-    return NOME_DE_PRODUTO.test(conteudo) ? conteudo : '';
+    // «Consulta: R$ 250 (retorno incluso)»: o que vem depois é complemento — não é o nome do que custa. (Já «Consulta: R$ 1.200 – pacote de 10 sessões» é: o rótulo não libera o valor.)
+    if (/inclu|gr[aá]tis|gratuit|\bsem\b|\bn[aã]o\b/i.test(conteudo)) return '';
+    if (!NOME_DE_PRODUTO.test(conteudo)) return '';
+    // Com o rótulo «Consulta:/Avaliação:/Valor:» colado, só pacote ou «N sessões» tira o valor; nota solta («(retorno em 30 dias)», «(sessão de 50 minutos)») não.
+    return !valorRotulado || /pacote|\d+\s*sess[oõ]es|^\W*sess[aã]o\s*:/i.test(conteudo) ? conteudo : '';
   }
-  const nome = t.split(/[,;(:\u2013\u2014-]|\s(?:e|com|que|inclui|incluindo)\s/)[0];
+  const nome = t.split(/[,;(:+\u2013\u2014-]|\s(?:e|ou|com|que|inclui|incluindo|mais|j[aá]|contando)\s/)[0];
   return OUTRO_PRODUTO.test(nome) ? nome : '';
 }
 
@@ -114,9 +117,11 @@ export function precosDaFonte(fontes: string | null | undefined): PrecosDaFonte 
       // O produto colado ao valor VENCE a palavra «avaliação» que aparece mais adiante («o pacote … indicado na avaliação»).
       const produtoColado = produtoLogoDepois(depoisBruto, ROTULO_DA_CONSULTA.test(antesBruto));
       // «…, consulta R$ 250 no dia» depois de «Pacote de sessões R$ 1.200,»: a consulta (sem nenhum outro produto no rótulo) volta a ser a avaliação.
-      const eConsulta = /^\W*(?:a\s+|da\s+)?consulta\W*$/i.test(antesBruto) || /^\s*(?:a\s+|da\s+)?consulta\b(?!\s+d[eo]\b)/i.test(depoisBruto);
+      // Produto no PRÓPRIO rótulo («Pacote de 10 sessões R$ 1.200 consulta inclusa», «Sessão avulsa R$ 150 consulta à parte»): «consulta/avaliação» logo depois do valor não o limpa.
+      const produtoNoRotulo = OUTRO_PRODUTO.test(antesBruto);
+      const eConsulta = /^\W*(?:a\s+|da\s+)?consulta\W*$/i.test(antesBruto) || (!produtoNoRotulo && /^\s*(?:a\s+|da\s+)?consulta\b(?!\s+d[eo]\b)/i.test(depoisBruto));
       if (produtoColado) deOutroProduto = true;
-      else if (DA_AVALIACAO.test(antesBruto) || DA_AVALIACAO.test(depoisBruto) || eConsulta) deOutroProduto = false;
+      else if (DA_AVALIACAO.test(antesBruto) || (!produtoNoRotulo && DA_AVALIACAO.test(depoisBruto)) || eConsulta) deOutroProduto = false;
       else if (OUTRO_PRODUTO.test(antesBruto) || /\bpor\s+sess[aã]o\b/i.test(depoisBruto)) deOutroProduto = true;
       if (valor > 0) leu++;
       if (!(valor > 0) || deOutroProduto) continue;
