@@ -51,7 +51,7 @@ import { createKommoClient, isLeadPaused } from '../services/kommo.service.js';
 import { enviosDaSofia, mensagensOficiaisDaUnidade, ultimaCutucadaDoLead, type MensagemOficial } from '../services/kommo-talks.service.js';
 import { carimbarHumanoAssumiu } from '../services/lead-metrics.service.js';
 import { JANELA_DO_ENVIO_MS } from '../services/kommo-talks-normalizar.js';
-import { AVISO_DO_SISTEMA_BASE, appDoCelular, ehFalaAutomaticaDoLite } from './fala-automatica.js';
+import { AVISO_DO_SISTEMA_BASE, appDoCelular, ehFalaAutomaticaDoLite, ehSaudacaoDeModeloDoLite, ehTextoDeModeloDoApp } from './fala-automatica.js';
 
 export const AUTOMACAO_PAUSA_EQUIPE = 'pausa-equipe';
 /** Fala da equipe mais velha que isto não pausa (e não faz a ligação da chave varrer conversas antigas). Só o Lite tem janela menor (abaixo). */
@@ -71,6 +71,12 @@ export const RESPOSTA_AUTOMATICA_MS = 20_000;
 export const RESPOSTA_AUTOMATICA_ANTES_MS = 5_000;
 /** Resposta automática é texto pronto e longo; "Tenho sim." em 6 s é gente. */
 export const RESPOSTA_AUTOMATICA_MIN_CARACTERES = 40;
+/**
+ * Só no WhatsApp BUSINESS: o texto de MODELO do app (saudação/ausência, `ehTextoDeModeloDoApp`) vale como automático até 2 min depois da
+ * mensagem do paciente, não só 20 s. Balsas, 09/12/2026: a saudação do app chegou 22–35 s depois (5 cartões); Rio Verde, a ausência, em
+ * 1 cartão. Texto qualquer (sem ser de modelo) segue só com os 20 s; e o modelo que chega minutos depois é fala (a pessoa colou à mão).
+ */
+export const RESPOSTA_DE_MODELO_MS = 120_000;
 /**
  * A fala da equipe pelo celular (WhatsApp Business/Lite) só aparece na conversa oficial do Kommo alguns segundos depois de sair, e o turno
  * da Sofia dura ~20 s: a porta e a trava de antes de enviar podem não ver a fala, e a Sofia responde logo DEPOIS dela. Sem esta folga,
@@ -95,7 +101,9 @@ export function estadoDaPausaPelaEquipe(slug: string, env: NodeJS.ProcessEnv = p
  * minuto da mensagem do paciente; Balsas, "Olá, tudo bem? 😄 Clínica Doutor Hérnia é especializada…".
  * Áudio e texto curto pelo celular são gente.
  *
- * WhatsApp BUSINESS: a regra de sempre — aviso do sistema, ou texto longo até 20 s depois de uma entrada.
+ * WhatsApp BUSINESS: a regra de sempre — aviso do sistema, ou texto longo até 20 s depois de uma entrada; e, se o texto é de MODELO do app
+ * (saudação «…é especializada no tratamento…», ausência «horário de atendimento é…»), até 2 min depois (Balsas e Rio Verde, 09/12/2026).
+ * Saudação de modelo do Lite pela marca «(a)» («Seja Bem vindo (a)…», Olímpia, ~1 s depois do paciente): por texto, sem hora.
  * WhatsApp LITE (Caxias 3526512 e Petrópolis, 18/11/2026): só pelo TEXTO, sem hora — aviso do sistema (inclui «messageContextInfo») e
  * ausência/saudação ("Agradecemos o seu contato! Nosso atendimento é de segunda a sexta…", 35 em 72 h em Petrópolis). A regra de tempo
  * NÃO vale no Lite: escondia fala humana rápida ("Há quanto tempo ela vem sentindo essas dores ?", "Obrigada pela confirmação…" — 27 em 72 h
@@ -105,14 +113,16 @@ export function ehRespostaAutomatica(m: MensagemOficial, msgs: readonly Mensagem
   if (m.direcao !== 'saida') return false;
   const texto = m.texto.trim();
   if (AVISO_DO_SISTEMA_BASE.test(texto)) return true;
-  if (ehFalaAutomaticaDoLite(m)) return true;
+  if (ehFalaAutomaticaDoLite(m) || ehSaudacaoDeModeloDoLite(m)) return true;
   if (appDoCelular(m.autorNome) !== 'business' || m.anexo || texto.length < RESPOSTA_AUTOMATICA_MIN_CARACTERES) return false;
   const t = m.em.getTime();
-  return msgs.some((p) => {
-    if (p.direcao !== 'entrada') return false;
-    const d = t - p.em.getTime();
-    return d >= -RESPOSTA_AUTOMATICA_ANTES_MS && d <= RESPOSTA_AUTOMATICA_MS;
-  });
+  const depoisDaEntradaAte = (limiteMs: number) =>
+    msgs.some((p) => {
+      if (p.direcao !== 'entrada') return false;
+      const d = t - p.em.getTime();
+      return d >= -RESPOSTA_AUTOMATICA_ANTES_MS && d <= limiteMs;
+    });
+  return depoisDaEntradaAte(RESPOSTA_AUTOMATICA_MS) || (ehTextoDeModeloDoApp(texto) && depoisDaEntradaAte(RESPOSTA_DE_MODELO_MS));
 }
 
 /** PURA: o que a equipe escreveu de verdade (sem robô e sem resposta automática do app), em ordem. */
