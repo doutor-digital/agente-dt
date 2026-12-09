@@ -15,6 +15,9 @@ import {
   nomeAplicadoNaUnidade,
   nomeDaFaixa,
   nomeJaEmUso,
+  nomeNaIntencao,
+  nomeParaTextoFixo,
+  seApresentouComo,
   nomePorTurnoLigado,
   reescreverNome,
   resolverNomeDaIa,
@@ -221,6 +224,10 @@ test('reescreverNome troca só a palavra inteira e respeita reescreverFontes=fal
   const n = { nome: 'Cíntia', nomes: ['Sara', 'Cíntia'], reescreverFontes: true };
   assert.equal(reescreverNome('Sara e SARA, mas não Sarah nem Nasara nem (Sara).', n), 'Cíntia e Cíntia, mas não Sarah nem Nasara nem (Cíntia).');
   assert.equal(reescreverNome('Cíntia já está certo', n), 'Cíntia já está certo');
+  // palavra comum que coincide com um nome não é trocada (só inicial maiúscula ou tudo maiúsculo); acento não importa
+  const rosa = { nome: 'Rosa', nomes: ['Flor', 'Rosa'], reescreverFontes: true };
+  assert.equal(reescreverNome('a flor da pele, a Flor atende, FLOR também', rosa), 'a flor da pele, a Rosa atende, ROSA também'.replace('ROSA', 'Rosa'));
+  assert.equal(reescreverNome('Aqui é a Cintia e a CÍNTIA', { nome: 'Sara', nomes: ['Cíntia', 'Sara'], reescreverFontes: true }), 'Aqui é a Sara e a Sara');
   assert.equal(reescreverNome('Dra. Sara é a fisio', { ...n, reescreverFontes: false }), 'Dra. Sara é a fisio');
   assert.equal(reescreverNome('Sara', null), 'Sara');
   assert.equal(reescreverNome('', n), '');
@@ -235,22 +242,64 @@ test('aplicarNomeDaIa(null) devolve a mesma unidade; com nome, não altera a ori
   assert.equal(u.personaAgentName, 'Sara');
   assert.match(u.sourcePapel ?? '', /Sara/);
   assert.equal(c.personaAgentName, 'Cíntia');
+  // o nome aplicado sobrevive a um spread posterior (um refactor que copie a unidade não pode perdê-lo)
+  assert.equal(nomeAplicadoNaUnidade({ ...c, id: 'outro' })?.nome, 'Cíntia');
+  assert.equal(nomeAplicadoNaUnidade(u), null);
 });
 
 // ── a conversa que atravessa 13h30 ────────────────────────────────────────────────────────────
 
-test('nomeJaEmUso: a fala mais recente dentro da janela manda; fora da janela vale o relógio', () => {
+test('seApresentouComo: só quem assina vale, não quem cita (paciente chamada Sara)', () => {
+  for (const ok of ['Oi! Aqui é a Sara, da Doutor Hérnia Tatuí.', 'aqui e a SARA', 'Sou a Sara', 'Me chamo Sara 😊', 'meu nome é Sara', 'Aqui quem fala é a Sara', 'Sara aqui, tudo bem?', 'Eu sou a Sara'])
+    assert.equal(seApresentouComo(ok, 'Sara'), true, ok);
+  for (const nao of ['Oi, Sara! Tudo bem?', 'Sara, qual o melhor horário?', 'Obrigada, Sara.', 'Aqui é a Sarah', 'sou a Nasara', 'A Sara agenda as consultas'])
+    assert.equal(seApresentouComo(nao, 'Sara'), false, nao);
+  assert.equal(seApresentouComo('Aqui é a Cintia, da clínica', 'Cíntia'), true, 'sem acento também vale');
+  assert.equal(seApresentouComo('Aqui é a CÍNTIA', 'Cíntia'), true);
+});
+
+test('nomeJaEmUso: a janela conta da ÚLTIMA fala da IA, não da apresentação', () => {
+  const cfg = lerConfigNomePorTurno(CONFIG)!;
+  // 13:00 apresentou-se; 14:00 respondeu sem citar o nome; 15:10 o paciente volta (a apresentação tem 130 min, a última fala 70)
+  const falas = [
+    { content: 'Tenho terça às 9h ou quarta às 14h.', createdAt: brt('14:00') },
+    { content: 'Oi! Aqui é a Sara, da Doutor Hérnia Tatuí.', createdAt: brt('13:00') },
+  ];
+  assert.equal(nomeJaEmUso(cfg, falas, brt('15:10')), 'Sara');
+  // a conversa esfriou (a última fala tem 3 h): vale o relógio
+  assert.equal(nomeJaEmUso(cfg, falas, brt('17:00')), null);
+  // pausa maior que a janela no MEIO da cadeia a quebra: a apresentação de antes é de outro atendimento
+  const quebrada = [
+    { content: 'Tem horário sim.', createdAt: brt('16:00') },
+    { content: 'Aqui é a Sara', createdAt: brt('09:00') },
+  ];
+  assert.equal(nomeJaEmUso(cfg, quebrada, brt('16:30')), null);
+});
+
+test('nomeJaEmUso: a apresentação mais recente da cadeia manda; sem janela ou sem fala, relógio', () => {
   const cfg = lerConfigNomePorTurno(CONFIG)!;
   const agora = brt('13:40');
   const falas = [
     { content: 'Posso te ajudar com um horário?', createdAt: brt('13:35') },
-    { content: 'Oi! Aqui é a Sara, da Doutor Hérnia Tatuí.', createdAt: brt('13:20') },
+    { content: 'Oi, Sara! Aqui é a Cíntia.', createdAt: brt('13:30') },
+    { content: 'Aqui é a Sara.', createdAt: brt('13:20') },
   ];
-  assert.equal(nomeJaEmUso(cfg, falas, agora), 'Sara');
-  assert.equal(nomeJaEmUso(cfg, [{ content: 'Aqui é a Sara', createdAt: brt('10:00') }], agora), null, 'a última fala é de 3 h atrás: passou da janela de 120 min');
+  assert.equal(nomeJaEmUso(cfg, falas, agora), 'Cíntia');
   assert.equal(nomeJaEmUso(cfg, [], agora), null);
   assert.equal(nomeJaEmUso({ ...cfg, continuidadeMin: 0 }, falas, agora), null, 'continuidadeMin=0 desliga a regra');
-  assert.equal(nomeJaEmUso(cfg, [{ content: 'a Sarah escreveu', createdAt: brt('13:35') }], agora), null, 'palavra inteira');
+  assert.equal(nomeJaEmUso(cfg, [{ content: 'Oi, Sara! Tudo bem?', createdAt: brt('13:35') }], agora), null, 'citar o paciente não é se apresentar');
+});
+
+test('nomeNaIntencao e nomeParaTextoFixo: sem nome, o texto de sempre', () => {
+  const ex = 'Ex: "Oi {nome}, aqui é a Sofia 😊 não quero te deixar sem sua consulta"';
+  assert.equal(nomeNaIntencao(ex, undefined), ex);
+  assert.equal(nomeNaIntencao(ex, 'Cíntia'), ex.replace('Sofia', 'Cíntia'));
+  assert.equal(nomeNaIntencao('Sofiane é outro nome', 'Cíntia'), 'Sofiane é outro nome');
+  const u = { slug: SLUG, personaAgentName: ' Sara ' };
+  assert.equal(nomeParaTextoFixo(u, null, ''), undefined, 'chave desligada: o texto de sempre');
+  assert.equal(nomeParaTextoFixo(u, null, SLUG), 'Sara', 'ligada mas hora fora das faixas: o nome da unidade, igual ao prompt de sistema');
+  assert.equal(nomeParaTextoFixo(u, { nome: 'Cíntia', nomes: ['Sara', 'Cíntia'], reescreverFontes: true }, SLUG), 'Cíntia');
+  assert.equal(nomeParaTextoFixo({ slug: SLUG, personaAgentName: null }, null, SLUG), undefined);
 });
 
 test('conversa que começou com Sara às 13:20 e continua às 13:40 segue Sara; a conversa nova das 13:40 é Cíntia', async () => {
@@ -261,10 +310,10 @@ test('conversa que começou com Sara às 13:20 e continua às 13:40 segue Sara; 
       const continuada = await unidadeComNomeDoTurno(unidade(), { leadId: 55, agora });
       assert.equal(nomeAplicadoNaUnidade(continuada)?.nome, 'Sara');
       assert.match(composeFollowUpSystemPrompt(continuada, agora), /Você é Sara, quem atende/);
-      const filtro = chamadas[0] as { where: { role: string; createdAt: { gte: Date }; conversation: { unitId: string; leadId: string } } };
+      const filtro = chamadas[0] as { where: { role: string; createdAt: { lte: Date }; conversation: { unitId: string; leadId: string } } };
       assert.equal(filtro.where.role, 'assistant');
       assert.deepEqual(filtro.where.conversation, { unitId: 'u-tatui', leadId: '55' });
-      assert.equal(filtro.where.createdAt.gte.getTime(), agora.getTime() - 120 * 60_000, 'a janela é a continuidadeMin da configuração');
+      assert.equal(filtro.where.createdAt.lte.getTime(), agora.getTime(), 'só falas até a hora do turno');
     });
     await comBusca(async () => [], async () => {
       const nova = await unidadeComNomeDoTurno(unidade(), { leadId: 56, agora });

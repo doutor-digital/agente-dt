@@ -11,7 +11,7 @@ import { logger } from '../lib/logger.js';
 import { createChatModel, invokeChatModel, resolveModelName } from '../services/openai.service.js';
 import { composeFollowUpSystemPrompt } from './prompt-composer.js';
 import { carregarRede, type UnidadeDaRede } from './rede-doutor-hernia.js';
-import { nomeAplicadoNaUnidade } from '../lib/nome-da-ia.js';
+import { nomeAplicadoNaUnidade, nomeParaTextoFixo } from '../lib/nome-da-ia.js';
 import { unidadeComNomeDoTurno } from '../lib/nome-da-ia-conversa.js';
 import { cortarSeEstourou } from './teto-mensal.js';
 import { regraDoNome, tratarTextoDaRegua } from './follow-up.js';
@@ -91,7 +91,7 @@ export async function escreverCutucada(args: {
       ultimaDaEquipeSemTexto: !ultima.texto.trim(),
       nome: nomeApresentavel(args.tituloDoCartao, args.contato),
       clinica: unit.name,
-      nomeIa: nomeAplicadoNaUnidade(unidadeDoTurno)?.nome,
+      nomeIa: nomeParaTextoFixo(unit, nomeAplicadoNaUnidade(unidadeDoTurno)),
     });
 
     const model = createChatModel(unit, { maxTokens: 300 });

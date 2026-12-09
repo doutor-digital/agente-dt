@@ -27,17 +27,17 @@ export async function unidadeComNomeDoTurno<T extends Unit>(
   let emUso: string | null = null;
   if (cfg.continuidadeMin > 0 && (o.conversationId || o.leadId)) {
     try {
-      const desde = new Date(agora.getTime() - cfg.continuidadeMin * 60_000);
+      // Sem filtro de data: a cadeia da conversa viva é medida em `nomeJaEmUso`, a partir da ÚLTIMA fala da IA.
       const falas = await prisma.message.findMany({
         where: {
           role: 'assistant',
-          createdAt: { gte: desde, lte: agora },
+          createdAt: { lte: agora },
           conversation: o.conversationId
             ? { id: o.conversationId }
             : { unitId: unit.id, leadId: String(o.leadId) },
         },
         orderBy: { createdAt: 'desc' },
-        take: 12,
+        take: 30,
         select: { content: true, createdAt: true },
       });
       emUso = nomeJaEmUso(cfg, falas, agora);

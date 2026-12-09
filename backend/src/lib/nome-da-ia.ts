@@ -108,15 +108,56 @@ function escapar(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/** O nome como palavra inteira: "Sara" não casa dentro de "Sarah" nem de "Nasara". */
-function regexNome(nome: string, flags: string): RegExp {
-  return new RegExp(`(?<![\\p{L}\\p{N}])${escapar(nome)}(?![\\p{L}\\p{N}])`, flags);
+/** As letras com acento que um nome escrito sem acento («Cintia») ou com outro («Cíntia») pode ter. */
+const VARIANTES: Record<string, string> = {
+  a: 'aáàâãä', e: 'eéèêë', i: 'iíìîï', o: 'oóòôõö', u: 'uúùûü', c: 'cç', n: 'nñ',
+  A: 'AÁÀÂÃÄ', E: 'EÉÈÊË', I: 'IÍÌÎÏ', O: 'OÓÒÔÕÖ', U: 'UÚÙÛÜ', C: 'CÇ', N: 'NÑ',
+};
+
+/** O nome tolerante a acento: «Cíntia» casa «Cintia», «Cíntia» e «CÍNTIA». */
+function semAcentoNoPadrao(nome: string): string {
+  return [...nome.normalize('NFD').replace(/\p{M}/gu, '')]
+    .map((ch) => (VARIANTES[ch] ? `[${VARIANTES[ch]}]` : escapar(ch)))
+    .join('');
 }
 
 /**
- * O nome que a conversa já está usando: o da fala mais recente da IA (dentro da janela) que cite um
- * dos nomes da configuração. `falas` vem da mais NOVA para a mais antiga. `null` = ninguém se
- * apresentou ainda, ou já faz tempo demais — vale o relógio.
+ * O nome como palavra inteira ("Sara" não casa dentro de "Sarah" nem de "Nasara"), sem ligar para
+ * acento. `soComoNome` exige a forma de NOME: inicial maiúscula («Sara») ou tudo em maiúsculas
+ * («SARA») — assim a reescrita não troca uma palavra comum que coincida («rosa», «flor»).
+ */
+function regexNome(nome: string, o: { soComoNome: boolean }): RegExp {
+  const base = semAcentoNoPadrao(nome);
+  const corpo = o.soComoNome
+    ? `(?:${base}|${semAcentoNoPadrao(nome.toUpperCase())})`
+    : base;
+  return new RegExp(`(?<![\\p{L}\\p{N}])${corpo}(?![\\p{L}\\p{N}])`, o.soComoNome ? 'gu' : 'giu');
+}
+
+/**
+ * A fala se APRESENTA com este nome? Só vale quem assina — «aqui é a Sara», «sou a Sara», «me chamo
+ * Sara», «meu nome é Sara», «Sara aqui» —, não quem cita: «Oi, Sara!» é o paciente se chamando como a
+ * faixa, e não pode fixar o nome da IA.
+ */
+export function seApresentouComo(texto: string, nome: string): boolean {
+  const n = semAcentoNoPadrao(nome);
+  const art = '(?:a|o)\\s+';
+  const antes = `(?:aqui\\s+(?:quem\\s+fala\\s+)?[eé]\\s+${art}|quem\\s+fala\\s+[eé]\\s+${art}|(?:eu\\s+)?sou\\s+${art}|me\\s+chamo\\s+|meu\\s+nome\\s+[eé]\\s+)`;
+  const depois = `${n}(?![\\p{L}\\p{N}])(?=\\s*(?:aqui|falando)\\b)`;
+  return (
+    new RegExp(`(?<![\\p{L}\\p{N}])${antes}${n}(?![\\p{L}\\p{N}])`, 'iu').test(texto) ||
+    new RegExp(`(?<![\\p{L}\\p{N}])${depois}`, 'iu').test(texto)
+  );
+}
+
+/**
+ * O nome que a conversa já está usando. `falas` são as falas da IA, da mais NOVA para a mais antiga.
+ *
+ * Conversa VIVA = cadeia de falas da IA em que a mais nova é de menos de `continuidadeMin` antes de
+ * agora e cada uma é de menos de `continuidadeMin` depois da anterior (pausa maior que isso quebra
+ * a cadeia: é outro atendimento). Dentro da cadeia, o nome é o da apresentação mais recente. A
+ * janela conta da ÚLTIMA fala da IA, não da apresentação — a IA costuma se apresentar uma vez só.
+ * `null` = ninguém se apresentou na cadeia, ou a conversa esfriou: vale o relógio.
  */
 export function nomeJaEmUso(
   cfg: ConfigNomePorTurno,
@@ -124,22 +165,16 @@ export function nomeJaEmUso(
   agora: Date,
 ): string | null {
   if (cfg.continuidadeMin <= 0) return null;
-  const limite = agora.getTime() - cfg.continuidadeMin * 60_000;
+  const janela = cfg.continuidadeMin * 60_000;
   const nomes = [...new Set(cfg.faixas.map((f) => f.nome))];
+  let referencia = agora.getTime();
   for (const f of falas) {
-    if (f.createdAt.getTime() < limite) break; // ordenadas da mais nova: o resto é mais velho ainda
-    const achados = nomes
-      .map((n) => ({ n, i: indiceDoNome(f.content, n) }))
-      .filter((x) => x.i >= 0)
-      .sort((a, b) => b.i - a.i); // o último citado na fala é o que ela assinou
-    if (achados.length > 0) return achados[0].n;
+    if (referencia - f.createdAt.getTime() > janela) break; // a conversa esfriou aqui
+    referencia = f.createdAt.getTime();
+    const achado = nomes.find((n) => seApresentouComo(f.content, n));
+    if (achado) return achado;
   }
   return null;
-}
-
-function indiceDoNome(texto: string, nome: string): number {
-  const m = regexNome(nome, 'iu').exec(texto);
-  return m ? m.index : -1;
 }
 
 /**
@@ -162,11 +197,6 @@ export function resolverNomeDaIa(
   return { nome, nomes: [...new Set(cfg.faixas.map((f) => f.nome))], reescreverFontes: cfg.reescreverFontes };
 }
 
-/** A janela de continuidade da unidade, para quem precisa buscar as falas antes de resolver. */
-export function continuidadeDaUnidade(unit: Pick<Unit, 'personaAgentTurnos'>): number {
-  return lerConfigNomePorTurno(unit.personaAgentTurnos)?.continuidadeMin ?? 0;
-}
-
 /**
  * Troca no texto os outros nomes da lista pelo de agora. Sem `reescreverFontes`, ou sem nada para
  * trocar, devolve o MESMO texto (mesma referência de conteúdo, byte a byte).
@@ -176,7 +206,7 @@ export function reescreverNome(texto: string, n: NomeDaIa | null): string {
   let out = texto;
   for (const outro of n.nomes) {
     if (outro.toLowerCase() === n.nome.toLowerCase()) continue;
-    out = out.replace(regexNome(outro, 'giu'), n.nome);
+    out = out.replace(regexNome(outro, { soComoNome: true }), n.nome);
   }
   return out;
 }
@@ -195,11 +225,14 @@ export function regraDoNomeDaIa(n: NomeDaIa): string {
 /** Os campos de texto da unidade onde um nome de atendente escrito à mão pode estar. */
 const CAMPOS_COM_NOME = ['sourcePapel', 'sourceProdutos', 'sourceNegocio', 'sourceDemografia', 'personaGreeting', 'systemPrompt'] as const;
 
-/** Qual nome foi aplicado a esta unidade-cópia (o prompt lê daqui para acrescentar a regra). */
-const APLICADO = new WeakMap<object, NomeDaIa>();
+/**
+ * Onde a unidade-cópia guarda o nome aplicado. Propriedade com chave `Symbol`: o spread (`{ ...unit }`)
+ * de um refactor futuro a leva junto, o que um WeakMap por identidade do objeto não faria.
+ */
+const NOME_APLICADO = Symbol('nome-da-ia-aplicado');
 
 export function nomeAplicadoNaUnidade(unit: object): NomeDaIa | null {
-  return APLICADO.get(unit) ?? null;
+  return (unit as { [NOME_APLICADO]?: NomeDaIa })[NOME_APLICADO] ?? null;
 }
 
 /**
@@ -215,6 +248,31 @@ export function aplicarNomeDaIa<T extends Unit>(unit: T, n: NomeDaIa | null): T 
     const v = copia[campo];
     if (typeof v === 'string') (copia as Record<string, unknown>)[campo] = reescreverNome(v, n);
   }
-  APLICADO.set(copia, n);
+  (copia as { [NOME_APLICADO]?: NomeDaIa })[NOME_APLICADO] = n;
   return copia;
+}
+
+/**
+ * O nome que um texto fixo da régua (a instrução da cutucada) deve usar. `undefined` = o texto de
+ * sempre. Com a chave ligada na unidade mas sem nome da faixa (hora fora das faixas), vale o
+ * `personaAgentName` da unidade, o mesmo que o prompt de sistema usa — senão os dois se contradizem.
+ */
+export function nomeParaTextoFixo(
+  unit: Pick<Unit, 'slug' | 'personaAgentName'>,
+  aplicado: NomeDaIa | null,
+  lista = process.env.NOME_POR_TURNO_SLUGS,
+): string | undefined {
+  if (aplicado) return aplicado.nome;
+  if (!nomePorTurnoLigado(unit.slug, lista)) return undefined;
+  return unit.personaAgentName?.trim() || undefined;
+}
+
+/**
+ * Os exemplos escritos à mão nas intenções da régua («aqui é a Sofia 😊 não quero te deixar sem sua
+ * consulta…») citam o nome da rede. Com nome aplicado, o exemplo passa a citar o dele. Sem nome
+ * (`undefined`), o texto volta intacto.
+ */
+export function nomeNaIntencao(intencao: string, nome: string | undefined): string {
+  if (!nome) return intencao;
+  return intencao.replace(/(?<![\p{L}\p{N}])Sofia(?![\p{L}\p{N}])/gu, nome);
 }

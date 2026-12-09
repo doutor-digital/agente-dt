@@ -3321,6 +3321,10 @@ async function loadComposeInput(input: {
         })
     : Promise.resolve(null);
 
+  // Chave `nome-por-turno`: o nome da IA da faixa de horário de agora (ou o que a conversa já usou). Corre em paralelo com o resto; nunca lança.
+  // Desligada = a MESMA unidade, sem consulta nova.
+  const unitDoTurnoP = unidadeComNomeDoTurno(input.unit, { leadId: input.leadId, agora: input.agora });
+
   const [templates, flagged, knowledge, actions, globalActions, leadFieldRules, leadMemory, consulta, estadoEtapa, lessons, contato, outraSofia, redeDeUnidades, ofertaDaCampanha] = await Promise.all([
     prisma.messageTemplate.findMany({
       where: { unitId: input.unit.id },
@@ -3444,8 +3448,7 @@ async function loadComposeInput(input: {
     }
   }
 
-  // Chave `nome-por-turno`: o nome da IA da faixa de horário de agora (ou o que a conversa já usou). Desligada = a MESMA unidade, sem consulta nova.
-  const unitDoTurno = await unidadeComNomeDoTurno(input.unit, { leadId: input.leadId, agora: input.agora });
+  const unitDoTurno = await unitDoTurnoP;
 
   return {
     ...input,
