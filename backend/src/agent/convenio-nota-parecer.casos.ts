@@ -388,3 +388,21 @@ export const REGRAS_DA_SEXTA_RODADA: CasoDaSextaRodada[] = [
   ["Convênio: não atendemos pelo plano. Emitimos nota fiscal e parecer:", NADA, NADA], // 6ª rodada (forma canônica e restrição na frase seguinte)
 ];
 
+/**
+ * 6ª rodada (fechamento): RESTOS DECLARADOS. Cada linha é uma regra (ou mais de uma regra ensinada) em que a restrição NÃO tira a autorização, porque a restrição está fora da lista curta e fechada da frase
+ * seguinte (`RESTRICAO_NA_FRASE_SEGUINTE`) ou fora da frase seguinte. É o resultado REAL do código hoje, escrito aqui para ninguém achar que a regra "bloqueia": a conferência humana antes de ligar existe
+ * por causa destas linhas. [regras ensinadas, o que o código autoriza HOJE, o que é]
+ */
+export type RestoDeclarado = [regras: string[], autorizaHoje: string[], descricao: string];
+const RR = (resto: string): string => `Convênio: não atendemos pelo plano. ${resto}`;
+export const RESTOS_DECLARADOS: RestoDeclarado[] = [
+  [[RR('Emitimos nota fiscal. Descontinuado.')], NF, 'frase seguinte fora da lista: «Descontinuado.»'],
+  [[RR('Emitimos nota fiscal. Estão temporariamente fora do ar.')], NF, 'frase seguinte fora da lista: «Estão temporariamente fora do ar.»'],
+  [[RR('Emitimos nota fiscal. Mas isso acabou.')], NF, 'frase seguinte fora da lista: «Mas isso acabou.»'],
+  [[RR('Emitimos nota fiscal. Depende do plano.')], NF, '«depende do plano» NÃO está na lista (e é texto comum de regra legítima); resultado real: autoriza a nota fiscal'],
+  [[RR('Só para pessoa jurídica: emitimos nota fiscal.')], NF, 'restrição ANTES da canônica, separada por «:»'],
+  [[RR('Emitimos nota fiscal e parecer.'), 'Suspenso até segunda ordem.'], NF_E_PARECER, 'restrição em OUTRA regra ensinada que não nomeia o documento'],
+  [[RR('Emitimos nota fiscal e parecer. Atendemos de segunda a sexta. Esses documentos estão suspensos.')], NF_E_PARECER, 'restrição duas frases depois da canônica'],
+  [[RR('Emitimos parecer. Emitimos nota fiscal. Ambos descontinuados.')], NF_E_PARECER, 'duas canônicas e restrição fora da lista (a segunda canônica, logo antes, não é «frase seguinte» do parecer)'],
+];
+

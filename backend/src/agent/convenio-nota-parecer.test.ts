@@ -5,7 +5,7 @@ import { aplicarGuardrail } from './guardrail.js';
 import { composeSystemPromptParts } from './prompt-composer.js';
 import { analiseSecaDoConvenio, avisoDeConvenioParaOTurno, citaDocumentoNaoAutorizado, contarUmaVezPorTurnoDoConvenio, convenioDoTurno, documentosQueARegraAutoriza, convenioNotaParecerEstado, convenioNotaParecerLigado, convenioNotaParecerSeco, documentosDaFrase, regraEnsinadaAutorizaNotaEParecer } from './convenio-nota-parecer.js';
 import { avisoDeConvenioDoTurno, semCondicaoDePergunta } from './convenio-no-turno.js';
-import { FRASES, REGRAS, REGRAS_DA_SEXTA_RODADA, SAIDA, SLUG_DA_TABELA } from './convenio-nota-parecer.casos.js';
+import { FRASES, REGRAS, REGRAS_DA_SEXTA_RODADA, RESTOS_DECLARADOS, SAIDA, SLUG_DA_TABELA } from './convenio-nota-parecer.casos.js';
 import { AUTOMACOES, verificarCatalogo } from '../lib/automacoes.js';
 import { _esquecerOBancoParaTeste, _semearParaTeste, estadoDaAutomacao } from '../lib/automacoes-estado.js';
 import { readFileSync } from 'node:fs';
@@ -439,6 +439,21 @@ test('(6ª rodada) TABELA das sondas do sênior: só a frase canônica autoriza 
     assert.deepEqual(diferentes, []);
   });
   assert.ok(REGRAS_DA_SEXTA_RODADA.length >= 60);
+});
+
+test('(6ª rodada, fechamento) RESTOS DECLARADOS: o resultado REAL do código nas restrições que a lista curta e fechada não vê (escrito para a conferência humana, não para esconder)', () => {
+  comChaves(LIGADAS, () => {
+    const diferentes = RESTOS_DECLARADOS.filter(([regras, hoje]) => documentosQueARegraAutoriza(SLUG_DA_TABELA, regras).join() !== hoje.join()).map(([, , d]) => d);
+    assert.deepEqual(diferentes, []);
+  });
+});
+
+test('(6ª rodada, fechamento) o bloco só copia a frase da ficha se ela mesma é canônica: a restrição junto da frase («apenas para pessoa jurídica») não entra na ordem', () => {
+  const u = unidade({ systemPrompt: 'Emitimos nota fiscal apenas para pessoa jurídica.' });
+  const lessons = [lesson('Convênio: não atendemos pelo plano. Emitimos nota fiscal.')];
+  const aviso = comChaves(LIGADAS, () => avisoDeConvenioParaOTurno(u, lessons, FALA, []));
+  assert.match(aviso, /a unidade emite nota fiscal/);
+  assert.doesNotMatch(aviso, /apenas para pessoa jurídica/);
 });
 
 test('(09/12, achado 1) a trava não deixa passar o que a main cortava: «nota fiscal, além de parecer» com só a nota fiscal autorizada segue BARRADO — nas duas ordens e com «ou», «+», «e também»', () => {

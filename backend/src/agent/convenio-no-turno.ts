@@ -59,7 +59,7 @@ const ADVERBIO_ENTRE = String.raw`(?:\s+(?:at[ée]|tamb[ée]m|mesmo|sempre|muito
 const PARECER_QUE_PODE_SER_VERBO = new RegExp(String.raw`(?<![\p{L}])pareceres(?![\p{L}])|(?<![\p{L}])(?<!(?<![\p{L}])${VERBO_QUE_PEDE_PARECER_VERBO}${ADVERBIO_ENTRE}\s+)parecer(?![\p{L}])`, 'iu');
 export const CITA_PARECER: { test: (t: string) => boolean } = { test: (t: string): boolean => PARECER_DOCUMENTO_SEMPRE.test(t) || PARECER_QUE_PODE_SER_VERBO.test(t) };
 
-// ── marcadores de restrição (só para a frase SEGUINTE à canônica) ─────────────────────────────────────────────────────
+// ── negações perdoadas e restrição na frase seguinte ──────────────────────────────────────────────────────────────────
 
 /**
  * As ÚNICAS negações perdoadas (lista fechada, não um «não» qualquer): a do REEMBOLSO («não garantimos reembolso», «nunca garanta que o plano vai reembolsar», «sem garantir reembolso») e o idioma
@@ -77,16 +77,10 @@ const SEM_DOCUMENTO_NO_TRECHO = /notas?\s+fisca|(?<![\p{L}])nfs?-?e?(?![\p{L}])|
 const semNegacoesPerdoadas = (frase: string): string => NEGACOES_PERDOADAS.reduce((t, re) => t.replace(re, (trecho) => (SEM_DOCUMENTO_NO_TRECHO.test(trecho) ? trecho : ' ⟂ ')), frase);
 
 /**
- * Marcador de negação, restrição ou incerteza. QUALQUER um, em qualquer posição da oração do documento ou das seguintes, tira a autorização: «não, nunca, jamais, nem, sem, nada de, em vez de, exceto, menos,
- * salvo, indisponível, só para/apenas para, consultar, verificar, a combinar, depende, por enquanto, ainda não, talvez, em breve, normalmente…». Na dúvida NÃO autoriza.
- */
-const MARCADOR = new RegExp(
-  String.raw`(?<![\p{L}])(?:n[ãa]o|nao|nunca|jamais|nem|sem|nada|nenhum[a]?|ningu[ée]m|exceto|menos|salvo|a\s+n[ãa]o\s+ser|de\s+fora|(?:fica|ficam)\s+fora|exclu\p{L}*|em\s+vez\s+d[eao]s?|ao\s+inv[ée]s\s+d[eao]s?|no\s+lugar\s+d[eao]s?|indispon\p{L}*|inexistente|inv[áa]lid\p{L}*|(?:para|pra)\s+(?:empresas?|pessoa\s+jur[ií]dica|pj|cnpj|clientes?\s+corporativ\p{L}*)|(?:s[óo]|somente|apenas|exclusivamente)\s+(?:para|pra|a|[àa]s?|aos?|de|quando|se|em|no|na|nos|nas|com|mediante|depois|ap[óo]s|caso|quem)|consult(?:ar|e|em|ando)|verific(?:ar|que|quem|ando)|confirm(?:ar|e|em|ando)|a\s+(?:combinar|confirmar|verificar|consultar)|combinar|sob\s+consulta|mediante\s+consulta|depend\p{L}*|conforme\s+o\s+caso|caso\s+a\s+caso|por\s+enquanto|ainda|no\s+momento|momentaneamente|temporariamente|provisoriamente|talvez|quem\s+sabe|eventual\p{L}*|possivelmente|futuramente|em\s+breve|pretend\p{L}*|planej\p{L}*|estamos\s+(?:vendo|estudando|avaliando)|tent\p{L}*|pode\s+ser\s+que|quando\s+poss[ií]vel|se\s+poss[ií]vel|dif[ií]cil|dificilmente|raramente|[àa]s\s+vezes|em\s+alguns|alguns?\s+casos|geralmente|normalmente|costum(?:amos|o)|habitualmente|em\s+regra|deix(?:amos|ou|ei|ar)\s+de|par(?:ou|amos)\s+de|suspens\p{L}*|descontinu\p{L}*|cancel\p{L}*)(?![\p{L}])`,
-  'iu',
-);
-/**
- * ÚNICO lugar onde sobra lista de palavras (e só aqui): a frase que vem LOGO DEPOIS da canônica, sem nomear o documento, não pode restringi-lo («Só para PJ.», «Exceto aos sábados.», «Suspenso por enquanto.»).
- * É uma lista curta e estrutural (negação, exclusividade, exceção, suspensão), não o `MARCADOR` inteiro: «normalmente», «ainda», «depende do plano» aparecem em regra legítima («Depois siga a conversa normalmente.»).
+ * ÚNICO lugar onde sobra lista de palavras (e só aqui): a frase que vem LOGO DEPOIS da canônica, sem nomear o documento, não pode restringi-lo. É uma lista CURTA e FECHADA de formas: não|nunca|jamais|nem|sem,
+ * exceto|salvo|menos, apenas|somente|só, indispon…, suspens…, cancel…, encerrad…, «para empresas/PJ/pessoa jurídica». O que fica FORA da lista NÃO tira a autorização: «Descontinuado.», «Estão temporariamente
+ * fora do ar.», «Mas isso acabou.», «Depende do plano.» (testado: «Emitimos nota fiscal. Depende do plano.» AUTORIZA a nota fiscal). E só olha a frase imediatamente DEPOIS: restrição ANTES da canônica separada por
+ * «:» («Só para pessoa jurídica: emitimos nota fiscal.»), em OUTRA regra ensinada («Suspenso até segunda ordem.») ou duas frases depois também NÃO tiram (restos declarados; conferência humana antes de ligar).
  * A negação do reembolso («não garantimos o reembolso») já foi tirada da frase antes (`semNegacoesPerdoadas`).
  */
 const RESTRICAO_NA_FRASE_SEGUINTE = /(?<![\p{L}])(?:n[ãa]o|nao|nunca|jamais|nem|sem|exceto|salvo|menos|apenas|somente|s[óo]|indispon\p{L}*|suspens\p{L}*|cancel\p{L}*|encerrad\p{L}*|(?:para|pra)\s+(?:empresas?|pj|pessoa\s+jur[ií]dica))(?![\p{L}])/iu;
@@ -108,7 +102,7 @@ const PARECER_NA_FRASE = /(?<![\p{L}])parecer(?:es)?(?![\p{L}])/iu;
  * QUALQUER outra palavra na frase = nada autorizado. Perder uma regra legítima é o lado seguro; a unidade escreve a regra neste formato (ver o catálogo).
  *
  * E o conflito vale na regra INTEIRA: se o mesmo documento aparece em QUALQUER outra frase (antes ou depois, com «?», «:», restrição, negação, o que for), esse documento NÃO está autorizado.
- * Também não vale se a frase SEGUINTE à canônica traz marcador de restrição («só para PJ», «exceto aos sábados», «depende do plano») sem nomear o documento.
+ * Também não vale se a frase SEGUINTE à canônica traz restrição da lista curta e fechada `RESTRICAO_NA_FRASE_SEGUINTE` («só para PJ», «exceto aos sábados», «suspenso») sem nomear o documento; o resto fica fora (ver o comentário dela).
  */
 const SUJEITO_CANONICO = String.raw`(?:(?:a\s+cl[ií]nica|a\s+unidade|n[óo]s|a\s+gente)\s+)?`;
 const VERBO_CANONICO = String.raw`(?:emite|emitem|emitimos|fornece|fornecem|fornecemos|entrega|entregam|entregamos)`;
@@ -159,7 +153,7 @@ export function documentosQueOsTextosAutorizam(textos: ReadonlyArray<string | nu
     });
   }
   for (const c of comoCanonicas) {
-    // a frase seguinte, sem nomear o documento, não pode restringir («Só para PJ.», «Exceto aos sábados.», «Depende do plano.»); a negação do REEMBOLSO é perdoada
+    // a frase seguinte, sem nomear o documento, não pode trazer restrição da lista curta e fechada («Só para PJ.», «Exceto aos sábados.», «Suspenso.»); fora dela, não tira (ver `RESTRICAO_NA_FRASE_SEGUINTE`); a negação do REEMBOLSO é perdoada
     if (c.seguinte !== null && RESTRICAO_NA_FRASE_SEGUINTE.test(semNegacoesPerdoadas(c.seguinte))) continue;
     for (const d of c.docs) {
       const nome = NOME_DO_DOCUMENTO(d);
@@ -196,7 +190,8 @@ export function avisoDeConvenioDoTurno(
   const docs = opcoes.documentos ?? documentosDaFrase(fraseDaFichaQueEmite);
   const citar = !!opcoes.citarNaPrimeira && !!fraseDaFichaQueEmite && docs.length > 0;
   // A frase da ficha só é copiada para a ordem se ela NÃO nomeia documento que a regra inteira não autoriza (ex.: a frase diz «nota fiscal e parecer» mas só «parecer» está livre de conflito): aí a ordem diz só o que vale.
-  const nomeiaDocumentoNaoAutorizado = !!fraseDaFichaQueEmite && ((CITA_NOTA.test(fraseDaFichaQueEmite) && !docs.includes('nota fiscal')) || (CITA_PARECER.test(fraseDaFichaQueEmite) && !docs.includes('parecer')));
+  // E só é copiada se ela mesma é CANÔNICA (`temFraseCanonica`): «Emitimos nota fiscal apenas para pessoa jurídica.» não é, então a ordem diz só «a unidade emite nota fiscal» e não leva a restrição junto.
+  const nomeiaDocumentoNaoAutorizado = !!fraseDaFichaQueEmite && (!temFraseCanonica(fraseDaFichaQueEmite) || (CITA_NOTA.test(fraseDaFichaQueEmite) && !docs.includes('nota fiscal')) || (CITA_PARECER.test(fraseDaFichaQueEmite) && !docs.includes('parecer')));
   const fraseDaOrdem = fraseDaFichaQueEmite && !nomeiaDocumentoNaoAutorizado ? semCondicaoDePergunta(fraseDaFichaQueEmite) : `a unidade emite ${juntar(docs)}`;
   const documento = !fraseDaFichaQueEmite
     ? 'Não acrescente nada que a regra não diga: nada de recibo, nota fiscal, parecer nem reembolso, a menos que a regra OU a ficha da unidade digam que ela emite.'
