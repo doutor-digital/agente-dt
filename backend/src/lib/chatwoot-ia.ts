@@ -27,6 +27,7 @@ import { chamar, contaChatwootDoAmbiente, contasDoChatwoot, contextoDoAmbiente, 
 import { automacaoNaCaixa, caixasCloudDaAutomacao, caixasDaAutomacao, configDaUnidade, contaDaCaixa, contaDaUnidade, unidadeDaCaixa } from './chatwoot-unidades.js';
 import { CAIXAS_REGUA } from './chatwoot-regua.js';
 import { FERRAMENTAS_QUE_GRAVAM } from './chatwoot-um-cerebro.js';
+import { ultimaSaidaDaConversa, type UltimaSaida } from './chatwoot-trava-horario.js';
 import { aplicarEtiqueta, eventoDeEtiqueta, portasDaPonte, type PortasDaPonte } from './chatwoot-etiquetas.js';
 import { ETIQUETA_PAUSA, eventoDePausa, eventoDeReativacao, pausar, portaDaPausaDoChatwoot, reativar, type PortaDaPausa } from './chatwoot-pausa.js';
 import { aplicarResolucao, eventoDeResolucao, portasDoResolver, type PortasDoResolver } from './chatwoot-resolver.js';
@@ -252,6 +253,10 @@ export interface PortasDaIa {
   transcrever(unit: Unit, url: string): Promise<string>;
   /** a conversa como está agora (atributos, etiquetas, telefone) */
   conversa(conversa: number): Promise<ConversaLida | null>;
+  /** a caixa (inbox) e o status (`open`, `pending`, `resolved`, `snoozed`) da conversa, numa leitura só; null = o Chatwoot não disse. Só a retomada (chatwoot-sofia-retomada.ts) pergunta; opcional: os testes que não tratam disso não precisam. */
+  leituraDaConversa?(conversa: number): Promise<{ caixa: number | null; status: string | null } | null>;
+  /** o id do usuário dono do token desta conta (`GET /api/v1/profile`), lido uma vez por processo e guardado; null = não deu para saber. Só a retomada (chatwoot-sofia-retomada.ts) pergunta, para separar a nota privada da integração da nota de gente. */
+  donoDoToken?(): Promise<number | null>;
   /** cartão ativo no Kommo da unidade para este telefone; null = nenhum (ou unidade sem Kommo); LANÇA se não deu para conferir */
   cartaoNoKommo(unit: Unit, telefone: string): Promise<{ leadId: number } | null>;
   /**
@@ -261,7 +266,7 @@ export interface PortasDaIa {
    * (`kommoNaoAtendeCaixa`) pede assim, porque lá o cartão não segura ninguém. Ausente: vale o da unidade (`kommoCortado`).
    */
   tratamentoNaFranquia?(unit: Unit, telefone: string, estrito?: boolean): Promise<string | null>;
-  sofia(unit: Unit, falas: Fala[], pedido: { conversa: number; modo: ModoDaSofia; lida: ConversaLida; continuacao?: string; contexto?: string | null }): Promise<ResultadoDaSofia | null>;
+  sofia(unit: Unit, falas: Fala[], pedido: { conversa: number; modo: ModoDaSofia; lida: ConversaLida; continuacao?: string; contexto?: string | null; ultimaSaida?: UltimaSaida | null }): Promise<ResultadoDaSofia | null>;
   /**
    * O bloco «o que o sistema já sabe deste paciente» (cadastro antigo + outras conversas do MESMO contato/telefone), ou null. Só LÊ; nunca lança. Com a chave
    * `chatwoot-contexto-paciente` desligada devolve null sem chamar nada; em «só no papel» calcula e registra os números mas devolve null. Opcional: os testes
@@ -327,7 +332,7 @@ export async function cartaoNoKommoDaIa(
  * Kommo (decisão 31); `estrito` = o que se pede à franquia (`true` = regra estrita da unidade cortada; `undefined` = o da unidade). Os DOIS pontos que
  * leem o cartão (o selo «Sofia atendendo» e a rodada) usam esta função, para nunca discordarem.
  */
-function portaoDoCartao(unit: Pick<Unit, 'slug'>, caixa: number): { consultaCartao: boolean; estrito: true | undefined } {
+export function portaoDoCartao(unit: Pick<Unit, 'slug'>, caixa: number): { consultaCartao: boolean; estrito: true | undefined } {
   const semKommo = kommoNaoAtendeCaixa(unit.slug, caixa);
   return { consultaCartao: !semKommo, estrito: semKommo ? true : undefined };
 }
@@ -387,6 +392,30 @@ export async function registrarAvisoEmSeco(
  */
 export function estadoDoAlertaNaCaixa(caixa: number, slug: string, estadoDaUnidade: (slug: string) => 'desligado' | 'seco' | 'ligado'): 'desligado' | 'seco' | 'ligado' {
   return caixa === 0 || automacaoNaCaixa(caixa, 'chatwoot-sofia-parou') ? estadoDaUnidade(slug) : 'desligado';
+}
+
+/** conta → o dono do token já lido (um por processo); falha não fica guardada para sempre: tenta de novo daqui a 5 min */
+const donosDoToken = new WeakMap<ContextoChatwoot, { id: number | null; em: number }>();
+const REPETE_O_PERFIL_MS = 5 * 60_000;
+async function donoDoTokenDaConta(ctx: ContextoChatwoot): Promise<number | null> {
+  const guardado = donosDoToken.get(ctx);
+  if (guardado && (guardado.id !== null || ctx.agora() - guardado.em < REPETE_O_PERFIL_MS)) return guardado.id;
+  let id: number | null = null;
+  try {
+    const conta = ctx.conta;
+    if (conta) {
+      // molde de `crm-demora-worker.ts` (`conector`): o perfil fica fora do caminho da conta
+      const r = await ctx.fetch(`${conta.url.replace(/\/+$/, '')}/api/v1/profile`, { headers: { api_access_token: conta.token, Accept: 'application/json' }, signal: AbortSignal.timeout(15_000) });
+      if (r.ok) {
+        const n = Number(((await r.json().catch(() => null)) as { id?: unknown } | null)?.id);
+        id = Number.isInteger(n) && n > 0 ? n : null;
+      }
+    }
+  } catch (err) {
+    logger.warn({ err: String(err) }, `${ID_IA}: não consegui ler o perfil do dono do token`);
+  }
+  donosDoToken.set(ctx, { id, em: ctx.agora() });
+  return id;
 }
 
 export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string | null } = {}): PortasDaIa {
@@ -518,6 +547,13 @@ export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string 
       return (await transcribeAudio(unit, url)).text;
     },
     conversa: (id) => chat.conversa(id),
+    async leituraDaConversa(conversa) {
+      const raw = (await chamar(ctx, 'GET', `conversations/${conversa}`)) as { inbox_id?: unknown; status?: unknown } | null;
+      if (!raw) return null;
+      const caixa = Number(raw.inbox_id);
+      return { caixa: Number.isInteger(caixa) && caixa > 0 ? caixa : null, status: typeof raw.status === 'string' ? raw.status : null };
+    },
+    donoDoToken: () => donoDoTokenDaConta(ctx),
     cartaoNoKommo: (unit, telefone) => cartaoNoKommoDaIa(unit, telefone),
     tratamentoNaFranquia: (unit, telefone, estrito) => perguntarTratamentoNaFranquia(unit, telefone, {}, estrito),
     sofia: (unit, falas, pedido) => rodarSofiaDoChatwoot({ unit, falas, ...pedido, chat }, { rodarTeste: rodarTesteDaSofia }),
@@ -937,7 +973,8 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
     }
     // desligado: não chama nada
   }
-  const r = await p.sofia(unit, falas, { conversa: m.conversa, modo, lida, ...(contexto ? { contexto } : {}) });
+  const ultimaSaida = ultimaSaidaDaConversa(mensagens);
+  const r = await p.sofia(unit, falas, { conversa: m.conversa, modo, lida, ...(contexto ? { contexto } : {}), ...(ultimaSaida ? { ultimaSaida } : {}) });
   if (!r) {
     // o paciente ficaria sem resposta e sem aviso: no ligado a equipe é avisada (no seco o erro já está no log)
     if (modo === 'ligado') await p.nota(m.conversa, '⚠ A Sofia não conseguiu responder agora (falha do modelo ou das ferramentas). A mensagem do paciente está sem resposta: responda por aqui.').catch(() => undefined);
@@ -1042,10 +1079,15 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
       const saiu = await p.publica(m.conversa, extra).then(() => true, () => false);
       if (saiu && extra === r.pix) await evento('pix');
     }
+    // só o registro: `falhou` depois de a Sofia gravar algo (agenda, cadastro, Pix) não pode ser retomado (chatwoot-sofia-retomada.ts)
+    if (!passou && gravou) info.motivo = 'gravou';
     return passou ? 'preco-segurado' : 'falhou';
   }
   if (!r.resposta || r.semResposta) {
-    if (gravou) await p.nota(m.conversa, alerta('o modelo não escreveu a resposta')).catch(() => undefined);
+    if (gravou) {
+      await p.nota(m.conversa, alerta('o modelo não escreveu a resposta')).catch(() => undefined);
+      info.motivo = 'gravou'; // a retomada (chatwoot-sofia-retomada.ts) não repete uma rodada que já gravou na franquia ou no Asaas
+    }
     // contável no log: a passagem que ficou sem recado porque o modelo não escreveu nada (a equipe já foi avisada pela nota da passagem)
     if (r.passouParaEquipe) logger.warn({ conversa: m.conversa, motivo: r.motivoDaPassagem ?? null }, `${ID_IA}: passou para a equipe SEM recado ao paciente (o modelo não escreveu a resposta)`);
     return 'sem-texto';
@@ -1063,7 +1105,10 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
   } catch (err) {
     // as ferramentas já gravaram: sem resposta o paciente fica sem saber. A equipe é avisada (nota) e a exceção sobe para o log.
     logger.error({ err: String(err), conversa: m.conversa, gravou }, `${ID_IA}: não consegui mandar a resposta da Sofia`);
-    if (gravou) await p.nota(m.conversa, alerta('o Chatwoot recusou a mensagem')).catch(() => undefined);
+    if (gravou) {
+      await p.nota(m.conversa, alerta('o Chatwoot recusou a mensagem')).catch(() => undefined);
+      info.motivo = 'gravou'; // só o registro: a retomada não repete uma rodada que já gravou
+    }
     throw err;
   }
   // RESGATE: a resposta saiu — agora o lead que voltou de «Perdido» passa para «Resgate». Confere a etapa de AGORA (a equipe pode ter mexido enquanto a Sofia pensava).
@@ -1186,7 +1231,7 @@ export async function retomarVigiasDoRegistro(
     eventos:
       d.eventos ??
       (async (desde) => {
-        const r = await prisma.sofiaEvento.findMany({ where: { criadoEm: { gte: desde }, tipo: { not: 'ofereceu' } }, orderBy: { criadoEm: 'desc' }, take: TETO, select: { unitSlug: true, conversa: true, tipo: true, nome: true, criadoEm: true } });
+        const r = await prisma.sofiaEvento.findMany({ where: { criadoEm: { gte: desde }, tipo: { notIn: ['ofereceu', 'retomada', 'retomada-seco', 'retomada-pausada'] } }, orderBy: { criadoEm: 'desc' }, take: TETO, select: { unitSlug: true, conversa: true, tipo: true, nome: true, criadoEm: true } });
         if (r.length >= TETO) logger.warn({ teto: TETO }, `${ID_IA}: a retomada da vigia «Sofia parou» bateu o teto de eventos do Registro — os mais antigos ficaram de fora`);
         return r;
       }),

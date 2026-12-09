@@ -23,8 +23,11 @@ import { contaDaUnidade } from './chatwoot-unidades.js';
 
 export type Estado = 'ligado' | 'seco' | 'desligado';
 
-/** Os avisos pelo conteúdo da mensagem: nascem DESLIGADOS em toda unidade (lista explícita de ids, nunca por prefixo). */
-const AVISOS_SEM_SECO_DE_FABRICA: ReadonlySet<string> = new Set(['chatwoot-aviso-desmarcar', 'chatwoot-aviso-comprovante', 'chatwoot-aviso-exame', 'chatwoot-aviso-perdido-voltou']);
+/**
+ * Os que nascem DESLIGADOS em toda unidade, até na de conta própria (lista explícita de ids, nunca por prefixo): os avisos pelo conteúdo da mensagem e a retomada da Sofia
+ * (`chatwoot-sofia-retomada`, que manda mensagem a paciente sozinha: o seco dela só existe depois de a Doutor Digital pedir).
+ */
+const NASCEM_DESLIGADOS_EM_TODA_UNIDADE: ReadonlySet<string> = new Set(['chatwoot-aviso-desmarcar', 'chatwoot-aviso-comprovante', 'chatwoot-aviso-exame', 'chatwoot-aviso-perdido-voltou', 'chatwoot-sofia-retomada']);
 
 const ESTADOS: readonly Estado[] = ['ligado', 'seco', 'desligado'];
 
@@ -145,8 +148,8 @@ export function estadoDoAmbiente(slug: string, raw: string | undefined, id?: str
   if (a?.quandoVazio === 'seco' && a.temSeco) return 'seco';
   // CLÍNICA NOVA (conta própria no Chatwoot): as automações do CRM que têm modo seco nascem em SECO, sem ninguém ter gravado nada — decidem e
   // anotam, não escrevem em ninguém. Unidade sem conta própria (Parauapebas) segue exatamente como antes: desligado.
-  // (os quatro avisos pelo conteúdo — `chatwoot-aviso-*` — são a exceção: nascem DESLIGADOS em toda unidade, de conta própria ou não; quem tem `quandoVazio: 'seco'` já saiu acima)
-  if (id && a?.temSeco && id.startsWith('chatwoot-') && !AVISOS_SEM_SECO_DE_FABRICA.has(id) && typeof contaDaUnidade(slug) === 'number') return 'seco';
+  // (os quatro avisos pelo conteúdo — `chatwoot-aviso-*` — e a retomada da Sofia são a exceção: nascem DESLIGADOS em toda unidade, de conta própria ou não; quem tem `quandoVazio: 'seco'` já saiu acima)
+  if (id && a?.temSeco && id.startsWith('chatwoot-') && !NASCEM_DESLIGADOS_EM_TODA_UNIDADE.has(id) && typeof contaDaUnidade(slug) === 'number') return 'seco';
   return 'desligado';
 }
 

@@ -246,8 +246,17 @@ function Agenda({
     setErro(null);
     try {
       if (slot.status === 'bloqueado') {
+        // Mesma regra do backend (buildAgenda): o bloqueio pega o horário quando a consulta de 30 min CRUZA a faixa,
+        // não só quando o início cai dentro dela (bloqueio 13:01–14:59 pega o 13:00). Sem isto o clique não achava o bloqueio.
+        const min = (hhmm: string) => {
+          const [hh, mm] = hhmm.split(':').map(Number);
+          return hh * 60 + mm;
+        };
+        const ini = min(slot.time);
         const b = dados?.blocks.find(
-          (x) => x.dayLocal === slot.day && slot.time >= x.startTime && slot.time < x.endTime,
+          (x) =>
+            x.dayLocal === slot.day &&
+            ((slot.time >= x.startTime && slot.time < x.endTime) || (ini < min(x.endTime) && ini + 30 > min(x.startTime))),
         );
         if (b) await api.unblockAgenda(unit.id, b.id);
       } else {
