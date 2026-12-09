@@ -67,7 +67,7 @@ ${P} .reply-box.is-private .reply-box__top .input:not(.cursor-not-allowed) .Pros
 ${D} .reply-box.is-private .reply-box__top,${D} .reply-box.is-private:not(:has(.reply-box__top .cursor-not-allowed)) .left-wrap > *{background:#3b3419!important}
 ${D} .reply-box.is-private .reply-box__top .input:not(.cursor-not-allowed) .ProseMirror p.empty-node::before{color:#d9c77a!important}
 
-/* 8. seletor de emoji dentro da coluna da conversa: no Chatwoot 4.19.1 ele é filho direto de .reply-box__top (não de .left-wrap) e nasce com left:-20rem / bottom:-2.5rem e sem largura. .reply-box__top começa ~102 px DENTRO da pílula (depois dos botões de emoji e de anexo) e é quem o ancora: com left:0 a janela nascia 102 px à direita da borda e o max-width:100% a espremia (medido em produção: 151 px a 768 px, 123 px a 1100 px com painel, emojis sobrepostos). Agora, só enquanto a janela está aberta, .reply-box__top deixa de ser a referência (position:static) e quem ancora é a própria .reply-box: left:0 = borda esquerda da pílula, ACIMA dela, largura min(22 rem, pílula), nunca menos de 17 rem (a grade de 10 colunas sobrepõe os emojis abaixo disso). Computador, a partir de 768 px: no celular o do Chatwoot já cabe (208 px dentro da tela) e ali não se mexe */
+/* 8. seletor de emoji dentro da coluna da conversa: no Chatwoot 4.19.1 ele é filho direto de .reply-box__top (não de .left-wrap) e nasce com left:-20rem / bottom:-2.5rem e sem largura. .reply-box__top começa ~102 px DENTRO da pílula (depois dos botões de emoji e de anexo) e é quem o ancora: com left:0 a janela nascia 102 px à direita da borda e o max-width:100% a espremia (medido em produção: 151 px a 768 px, 123 px a 1100 px com painel, emojis sobrepostos). Agora, só enquanto a janela está aberta, .reply-box__top deixa de ser a referência (position:static) e quem ancora é a própria .reply-box: left:0 = borda esquerda da pílula, ACIMA dela, largura = a MENOR entre 22 rem e a pílula, sem piso: onde a pílula é estreita a janela a acompanha (medido: 319 px a 768 px e 291 px a 1100 px com painel, 10 colunas sem sobreposição). O min-width:min(17rem,100%) é só cinto e nunca age (a largura já é pelo menos isso), não é um piso. Computador, a partir de 768 px: no celular o do Chatwoot já cabe (208 px dentro da tela) e ali não se mexe */
 @media (min-width:768px){
 ${P} .reply-box__top:has(> .emoji-dialog){position:static!important}
 ${P} .reply-box .emoji-dialog{width:22rem!important;max-width:100%;min-width:min(17rem,100%);height:auto!important;left:0!important;right:auto!important;top:auto!important;bottom:calc(100% + 8px)!important;align-self:auto!important;padding:0!important;background:var(--wa-fundo-emoji,#fff)!important;border-radius:16px!important}
@@ -150,7 +150,7 @@ export const LOGICA_PC_JS = String.raw`
 
 /**
  * A cola com o DOM. Entra no MESMO bloco do modo (`__PC__`), por isso usa `visualWap()`. Só marca atributos `data-pc-*` (o CSS escreve o texto novo) e os remove quando a
- * aparência desliga; nenhum texto do Chatwoot é alterado, nenhuma escrita, nenhum observador, nenhum timer, nenhum ouvinte novo no documento, nada de innerHTML.
+ * aparência desliga; o único atributo do Chatwoot que ela grava é o nome acessível do «Arquivar» compacto (`aria-label` e `title`, gravados uma vez e removidos ao sair do compacto, ao trocar o rótulo do botão ou ao desligar). Nenhum texto do Chatwoot é alterado, nenhuma escrita, nenhum observador, nenhum timer, nenhum ouvinte novo no documento, nada de innerHTML.
  */
 export const GLUE_PC_JS = String.raw`
   var pcAtivo = false;
@@ -185,6 +185,11 @@ export const GLUE_PC_JS = String.raw`
       var t = compacto ? (ra.getAttribute('data-wap-arq') === 'des' ? 'Desarquivar' : 'Arquivar') : '';
       if (t) { pcMarca(b, 'data-pc-arq', t); pcMarca(b, 'aria-label', t); pcMarca(b, 'title', t); }
       else if (b.hasAttribute('data-pc-arq')) { b.removeAttribute('data-pc-arq'); b.removeAttribute('aria-label'); b.removeAttribute('title'); }
+    });
+    // o Vue reaproveita o botão para outro rótulo: o lote 3 tira data-wap-arq da .resolve-actions e o laço acima não a alcança mais, então o nome velho ficaria num botão que já não é o «Arquivar»
+    pcTodos('[data-pc-arq]', function(b){
+      var ra = b.closest('.resolve-actions');
+      if (!ra || !ra.hasAttribute('data-wap-arq')) { b.removeAttribute('data-pc-arq'); b.removeAttribute('aria-label'); b.removeAttribute('title'); }
     });
   }
   function limparPc(){
