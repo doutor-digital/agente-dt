@@ -11,7 +11,9 @@ import { CAIXAS_REGUA } from '../lib/chatwoot-regua.js';
 import { armazemDoBanco, chatDoChatwoot, dadosDaUnidadeDaRegua, kommoDaRegua } from '../lib/chatwoot-regua-worker.js';
 import { formatarPrevia, HORAS_DA_PREVIA, previaDaCaixa } from '../lib/chatwoot-regua-previa.js';
 import { ajustesDaUnidade, bancoDosRobos } from '../lib/robos-estado.js';
-import { recarregarAutomacoes } from '../lib/automacoes-estado.js';
+import { estadoDaAutomacao, recarregarAutomacoes } from '../lib/automacoes-estado.js';
+import { automacaoPorId } from '../lib/automacoes.js';
+import { ajustesComCandidato, estadoDaReguaSemCandidato } from '../lib/chatwoot-regua-candidato.js';
 import { contextoDaCaixa, contextoDoAmbiente } from '../mcp-remoto/chatwoot.js';
 import { iniciarConfigChatwoot, pararConfigChatwoot } from '../lib/chatwoot-unidades-banco.js';
 
@@ -58,7 +60,8 @@ async function main(): Promise<void> {
     dadosDaUnidadeDaRegua(unit, slug, Number(caixa)),
     agora,
     horas,
-    ajustes,
+    // a mesma conta do worker: com a chave `chatwoot-regua-sem-candidato` ligada a prévia NÃO mostra o follow-up do candidato (no papel, mostra, como o worker manda)
+    { ...ajustes, regua: ajustesComCandidato(ajustes.regua, estadoDaReguaSemCandidato(slug, (s, id) => estadoDaAutomacao(s, id, process.env[automacaoPorId(id)?.chave ?? '']))) },
   );
   if (argumento('json') !== undefined) console.log(JSON.stringify({ unidade: slug, agora, horas, ...r }, null, 2));
   else console.log(formatarPrevia(r, slug, agora, horas));
