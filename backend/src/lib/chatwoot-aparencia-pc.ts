@@ -13,7 +13,7 @@
  * 11. «Aplicar / Limpar / Adicionar filtro» com cara de botão;
  * 13. sem a bolinha «•» solta no título do cabeçalho.
  *
- * Só leitura do Chatwoot: o JS marca atributos `data-pc-*` e o CSS mostra o texto novo (`::after{content:attr(...)}`); nenhum texto do Vue é reescrito.
+ * Quase só leitura do Chatwoot: o JS marca atributos `data-pc-*` e o CSS mostra o texto novo (`::after{content:attr(...)}`); nenhum texto do Vue é reescrito. Única exceção: o `aria-label` e o `title` do botão «Arquivar» compacto (só o ícone), que o JS grava e depois remove.
  * Sem observador, timer, ouvinte novo no documento nem innerHTML.
  */
 const P = 'html[data-dd-wap][data-dd-wa]';
