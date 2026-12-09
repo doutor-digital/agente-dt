@@ -22,6 +22,9 @@
  * «sem consulta» também pega o horário repetido minutos depois de uma consulta feita em turno anterior (o Kommo deixaria passar). Custo: uma
  * reconsulta a mais, nunca uma resposta errada.
  *
+ * Para não trocar uma CONFIRMAÇÃO por uma reoferta, o «sem consulta» num horário que uma fala anterior da Sofia já tinha oferecido deixa a resposta passar
+ * (`repeteOfertaAnterior`; em «só no papel» a linha registra `faria: deixar-passar`). Horário que passou e «manhã ou tarde?» não têm essa tolerância.
+ *
  * Nada aqui fala com o paciente nem grava no Chatwoot; o único efeito é a linha do «só no papel» e a chamada a `consultar_horarios` (só leitura).
  */
 import type { AIMessage, BaseMessage } from '@langchain/core/messages';
@@ -81,6 +84,14 @@ export type TravaDaResposta = (p: PedidoDaTrava) => VereditoDaResposta;
 
 export type RegistroDaTrava = (unit: { id: string; slug: string }, automacao: string, s: Parameters<typeof registrarSimulacao>[2]) => void;
 
+/** Todo horário da resposta (com dia conhecido) já foi oferecido por uma fala ANTERIOR da Sofia nesta conversa? */
+function repeteOfertaDeFalaAnterior(falas: DadosDaTrava['falas'], ofertas: ReadonlyArray<{ data: string | null; hora: string }>, agoraLocal: string): boolean {
+  if (ofertas.length === 0) return false;
+  const antes = new Set<string>();
+  for (const f of falas) if (f.role === 'assistant') for (const o of horariosOferecidos(f.content, agoraLocal)) if (o.data) antes.add(`${o.data}T${o.hora}`);
+  return ofertas.every((o) => o.data !== null && antes.has(`${o.data}T${o.hora}`));
+}
+
 export interface DadosDaTrava {
   unit: Unit;
   conversa: number;
@@ -115,8 +126,14 @@ export function criarTravaDoHorario(d: DadosDaTrava): TravaDaResposta | null {
 
       const codigo = codigoDaTrava(v.motivo);
       const consultouNoTurno = consultas.some((c) => c.noTurno);
-      const horarios = horariosOferecidos(texto, agoraLocal).map((o) => `${o.data ?? '?'}T${o.hora}`);
-      logger.info({ conversa: d.conversa, unit: d.unit.slug, modo: d.estado, codigo, acao: v.acao, consultouNoTurno, horarios }, `${ID_TRAVA_HORARIO}: ${d.estado === 'ligado' ? 'agiu' : 'só no papel — agiria'}: ${v.motivo}`);
+      const ofertas = horariosOferecidos(texto, agoraLocal);
+      const horarios = ofertas.map((o) => `${o.data ?? '?'}T${o.hora}`);
+      // «sem consulta» num horário que a Sofia JÁ tinha oferecido em fala anterior (o paciente escolheu: «pode ser 8h» → «Pode ser quinta 10/12 às 8h?»): o laço do CRM não
+      // guarda a consulta do turno antigo, então a trava a daria por inexistente e a reconsulta faria a Sofia oferecer outros horários em vez de confirmar o escolhido.
+      // Esse repetido NÃO é cortado (a marcação confere o horário na franquia de novo); horário que passou ou dia errado seguem pegos porque não são «sem consulta».
+      const repeteOfertaAnterior = codigo === 'sem-consulta' && repeteOfertaDeFalaAnterior(d.falas, ofertas, agoraLocal);
+      const faria = repeteOfertaAnterior ? 'deixar-passar' : v.acao;
+      logger.info({ conversa: d.conversa, unit: d.unit.slug, modo: d.estado, codigo, acao: faria, consultouNoTurno, repeteOfertaAnterior, horarios }, `${ID_TRAVA_HORARIO}: ${d.estado === 'ligado' ? (repeteOfertaAnterior ? 'deixou passar' : 'agiu') : 'só no papel — agiria'}: ${v.motivo}`);
 
       if (d.estado === 'seco') {
         // SÓ NO PAPEL: a resposta sai como veio. Uma linha por turno (o instante do turno vai no alvo): `valor` é JSON para a consulta de SQL.
@@ -124,13 +141,14 @@ export function criarTravaDoHorario(d: DadosDaTrava): TravaDaResposta | null {
           leadId: leadDaConversaChatwoot(d.conversa),
           acao: 'pularia',
           alvo: `${codigo}@${agoraLocal}`,
-          valor: { codigo, faria: v.acao, horarios, consultouNoTurno, consultasNoTurno: consultas.filter((c) => c.noTurno).length },
+          valor: { codigo, faria, horarios, consultouNoTurno, consultasNoTurno: consultas.filter((c) => c.noTurno).length, repeteOfertaAnterior },
           motivo: v.motivo,
         });
         return seguir(texto);
       }
 
       // LIGADO
+      if (repeteOfertaAnterior) return seguir(texto);
       if (v.acao === 'reconsultar') {
         // uma volta para a ferramenta e outra para o modelo escrever, e uma de folga: sem isso o laço acabaria sem resposta final
         if (voltasRestantes >= 2) {

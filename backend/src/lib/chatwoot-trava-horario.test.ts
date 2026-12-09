@@ -159,7 +159,7 @@ test('HORÁRIO QUE PASSOU — só no papel: a resposta sai igual e a linha traz 
   const l = linhas[0];
   assert.deepEqual([l.unidade, l.automacao, l.leadId, l.acao], ['doutor-hernia-parauapebas', ID_TRAVA_HORARIO, leadDaConversaChatwoot(CONVERSA), 'pularia']);
   assert.equal(l.alvo, `horario-passado@${AGORA_LOCAL}`);
-  assert.deepEqual(l.valor, { codigo: 'horario-passado', faria: 'cortar_passado', horarios: ['2026-12-09T08:00', '2026-12-09T15:00'], consultouNoTurno: true, consultasNoTurno: 1 });
+  assert.deepEqual(l.valor, { codigo: 'horario-passado', faria: 'cortar_passado', horarios: ['2026-12-09T08:00', '2026-12-09T15:00'], consultouNoTurno: true, consultasNoTurno: 1, repeteOfertaAnterior: false });
   assert.match(l.motivo ?? '', /ofereceu horário que já passou \(09\/12 08:00; agora 09\/12 10:00\)/);
 });
 
@@ -208,12 +208,44 @@ test('SEM CONSULTA — só no papel: anota que NÃO houve consulta no turno; lig
   assert.equal(rs.texto, resposta);
   assert.equal(seco.linhas.length, 1);
   assert.equal(seco.linhas[0].alvo, `sem-consulta@${AGORA_LOCAL}`);
-  assert.deepEqual(seco.linhas[0].valor, { codigo: 'sem-consulta', faria: 'reconsultar', horarios: ['2026-12-10T08:00', '2026-12-10T09:30'], consultouNoTurno: false, consultasNoTurno: 0 });
+  assert.deepEqual(seco.linhas[0].valor, { codigo: 'sem-consulta', faria: 'reconsultar', horarios: ['2026-12-10T08:00', '2026-12-10T09:30'], consultouNoTurno: false, consultasNoTurno: 0, repeteOfertaAnterior: false });
 
   const ligado = trava('ligado');
   const rl = lacoDeMentira(ligado.t, historicoDoTurno(resposta), ['Tenho quinta-feira, 10/12, às 8h30 ou às 15h. Qual fica melhor?'], resultadoDaAgenda('2026-12-09T10:00', undefined, '08:30, 15:00'));
   assert.deepEqual(rl.chamadas, ['consultar_horarios:{"data":"2026-12-10"}']);
   assert.match(rl.texto, /8h30/);
+});
+
+test('SEM CONSULTA num horário que a própria Sofia já tinha oferecido antes (o paciente escolheu): a confirmação NÃO é trocada por reoferta', () => {
+  const falas = [
+    { role: 'user' as const, content: 'quero marcar' },
+    { role: 'assistant' as const, content: 'Tenho quinta-feira, 10/12, às 8h ou às 15h. Qual fica melhor?' },
+    { role: 'user' as const, content: 'pode ser 8h' },
+  ];
+  const confirmacao = 'Pode ser quinta 10/12 às 8h? Me confirma seu nome completo pra eu marcar.';
+  const ligado = trava('ligado', { falas });
+  const rl = lacoDeMentira(ligado.t, historicoDoTurno(confirmacao), [], '');
+  assert.equal(rl.texto, confirmacao);
+  assert.deepEqual(rl.chamadas, [], 'nenhuma reconsulta: ela confirma o que o paciente escolheu');
+  // em «só no papel» a linha registra que a trava DEIXARIA PASSAR (a medição não conta isto como corte)
+  const seco = trava('seco', { falas });
+  lacoDeMentira(seco.t, historicoDoTurno(confirmacao), [], '');
+  assert.equal(seco.linhas.length, 1);
+  assert.equal(seco.linhas[0].alvo, `sem-consulta@${AGORA_LOCAL}`);
+  assert.equal(seco.linhas[0].valor.faria, 'deixar-passar');
+  assert.equal(seco.linhas[0].valor.repeteOfertaAnterior, true);
+  // horário que ela NUNCA ofereceu continua sendo «sem consulta» e reconsulta
+  const outro = trava('ligado', { falas });
+  const ro = lacoDeMentira(outro.t, historicoDoTurno('Tenho sexta-feira, 11/12, às 9h30 ou às 14h. Qual fica melhor?'), ['Tenho quinta-feira, 10/12, às 8h ou às 15h. Qual fica melhor?'], resultadoDaAgenda('2026-12-09T10:00'));
+  assert.deepEqual(ro.chamadas, ['consultar_horarios:{"data":"2026-12-11"}']);
+  // um horário repetido E um novo na mesma resposta: o novo nunca foi consultado, então reconsulta
+  const misto = trava('ligado', { falas });
+  const rm = lacoDeMentira(misto.t, historicoDoTurno('Pode ser quinta 10/12 às 8h, ou prefere sexta 11/12 às 9h30?'), ['Tenho quinta-feira, 10/12, às 8h ou às 15h. Qual fica melhor?'], resultadoDaAgenda('2026-12-09T10:00'));
+  assert.equal(rm.chamadas.length, 1);
+  // e a repetição de um horário que já PASSOU não ganha a tolerância (não é «sem consulta»)
+  const antigo = trava('ligado', { falas: [{ role: 'assistant' as const, content: 'Tenho hoje às 8h ou às 15h. Qual fica melhor?' }, { role: 'user' as const, content: 'quero marcar' }] });
+  const rp = lacoDeMentira(antigo.t, historicoDoTurno('Tenho hoje às 8h ou às 15h. Qual fica melhor?'), ['Tenho quinta-feira, 10/12, às 8h ou às 15h. Qual fica melhor?'], resultadoDaAgenda('2026-12-09T10:00'));
+  assert.equal(rp.chamadas.length, 1);
 });
 
 test('MANHÃ OU TARDE — só no papel anota; ligado sem consulta reconsulta a partir de amanhã', () => {
