@@ -12,7 +12,7 @@
  *  - o bloco entra UMA vez, antes da «Mídia, links e docs» (ou antes da lista de seções), e é reposto se o Vue o apagar; trocou de conversa, o da anterior sai na hora;
  *  - um cache por conversa (5 min) evita pedir de novo; erro mostra «Não consegui ler agora» com o botão «Tentar de novo» (nunca recarrega sozinho em laço: tenta de novo em 2 min);
  *  - estados: lendo, não é paciente, não deu para conferir (cadastro sem DDD ou sem telefone: a tela NÃO afirma «é» nem «não é» paciente), vários cadastros (só os nomes), indisponível.
- *    «Não deu para conferir» e «indisponível» são tentados de novo em 2 min (não ficam como certeza); estado que a tela não conhece nunca desenha dado nem afirma nada. Sem telefone (Instagram) e caixa sem clínica: o bloco não aparece.
+ *    «Não deu para conferir» e «indisponível» são tentados de novo em 2 min (não ficam como certeza); estado que a tela não conhece nunca desenha dado nem afirma nada; pedido sem resposta em 20 s vira «Não consegui ler agora» (não fica em «Lendo…» para sempre). Sem telefone (Instagram) e caixa sem clínica: o bloco não aparece.
  * Chave: o bloco SÓ entra no `menu.js` quando `CHATWOOT_SECAO_PACIENTE_CONTAS` tem alguma conta, e a lista de contas vai dentro do script: o `menu.js` é de TODAS as contas, e conta fora da lista nunca pede nem desenha nada
  * (o servidor também recusa a conta que não está na lista). Bloco INDEPENDENTE (`;try{ … }catch(e){}`).
  */
@@ -31,7 +31,7 @@ export function secaoPacienteLigada(env: NodeJS.ProcessEnv = process.env): boole
 const PACIENTE_JS = String.raw`(function(){
   if (window.top !== window || window.__secaoPacienteDD) return; window.__secaoPacienteDD = 1;
   var AGENTE = __AGENTE__, CONTAS = __CONTAS__, MARCA = 'data-dd-paciente', ESTILO = 'data-dd-paciente-estilo';
-  var VALE_MS = 5 * 60000, RETRY_MS = 120000;
+  var VALE_MS = 5 * 60000, RETRY_MS = 120000, TETO_MS = 20000; // TETO_MS: pedido sem resposta vira «Não consegui ler agora» (nunca «Lendo…» para sempre)
   var guarda = {}; // 'conta/conversa' -> { estado: 'lendo' | 'pronto' | 'erro', j, em, retry }
   var espera = null, chaveDoBloco = null;
 
@@ -119,6 +119,7 @@ const PACIENTE_JS = String.raw`(function(){
   function ler(chave, id, conta, s){
     var e = guarda[chave] = { estado: 'lendo', j: null, em: Date.now(), retry: 0 };
     var ks = Object.keys(guarda); if (ks.length > 40) delete guarda[ks[0]];
+    setTimeout(function(){ if (e.estado === 'lendo') { e.estado = 'erro'; e.retry = Date.now() + RETRY_MS; e.em = Date.now(); agendar(); } }, TETO_MS);
     fetch(AGENTE + '/api/public/paciente/conversa?conversa=' + id + '&conta=' + conta, { headers: { 'X-CW-Token': s.token, 'X-CW-Client': s.client, 'X-CW-Uid': s.uid } })
       .then(function(r){ if (!r.ok) throw new Error('paciente ' + r.status); return r.json(); })
       .then(function(j){ e.j = j && typeof j === 'object' ? j : { estado: 'indisponivel' }; e.estado = 'pronto'; e.em = Date.now(); if (e.j.estado === 'indisponivel' || e.j.estado === 'nao_conferido') e.retry = Date.now() + RETRY_MS; })

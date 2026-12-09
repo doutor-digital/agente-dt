@@ -48,6 +48,8 @@ test('o bloco procura a lista dentro do painel do contato (section > div.max-w-s
 function navegadorDeMentira(caminho: string, contas: number[], resposta?: unknown) {
   const pedidos: string[] = [];
   const agendados: Array<() => void> = [];
+  const longos: Array<() => void> = []; // os tetos de tempo (≥ 10 s): só rodam quando o teste manda
+
   const el = (): any => {
     const e: any = { filhos: [] as any[], attrs: {} as Record<string, string>, className: '', textContent: '', scrollHeight: 0, clientHeight: 0, scrollTop: 0, parentElement: null };
     e.setAttribute = (k: string, v: string) => { e.attrs[k] = v; };
@@ -80,7 +82,7 @@ function navegadorDeMentira(caminho: string, contas: number[], resposta?: unknow
     location: { pathname: caminho },
     fetch: (url: string) => { pedidos.push(String(url)); return resposta === undefined ? new Promise(() => {}) : Promise.resolve({ ok: true, json: () => Promise.resolve(resposta) }); },
     MutationObserver: class { observe() {} },
-    setTimeout: (f: () => void) => { agendados.push(f); return 1; },
+    setTimeout: (f: () => void, ms?: number) => { (Number(ms) >= 10000 ? longos : agendados).push(f); return 1; },
     setInterval: () => 1,
     Date,
     Object,
@@ -105,7 +107,8 @@ function navegadorDeMentira(caminho: string, contas: number[], resposta?: unknow
       agendados.splice(0).forEach((f) => f());
     }
   };
-  return { pedidos, desenhou: () => pai.filhos.some((f: any) => f.attrs['data-dd-paciente'] !== undefined), textos, fluir };
+  const estourar = () => { longos.splice(0).forEach((f) => f()); agendados.splice(0).forEach((f) => f()); };
+  return { estourar, pedidos, desenhou: () => pai.filhos.some((f: any) => f.attrs['data-dd-paciente'] !== undefined), textos, fluir };
 }
 
 test('conta FORA da lista: nenhum pedido ao servidor e nenhum cartão; conta da lista: pede UMA vez e desenha', () => {
@@ -157,6 +160,17 @@ test('«nao_conferido» (cadastro sem DDD ou sem telefone): a tela NÃO afirma �
   const js = _secaoPacienteJsSemChave(AGENTE);
   const ramoConferir = js.slice(js.indexOf("j.estado === 'nao_conferido'"), js.indexOf("if (j.estado !== 'achou'"));
   assert.ok(ramoConferir.length > 50 && !ramoConferir.includes('Ainda não é paciente'));
+});
+
+test('pedido sem resposta não fica em «Lendo…» para sempre: passou o teto, mostra «Não consegui ler agora» com «Tentar de novo»', () => {
+  const tela = navegadorDeMentira('/app/accounts/1/conversations/31', [1]); // o servidor de mentira nunca responde
+  assert.match(tela.textos().join(' | '), /Lendo o cadastro na clínica/);
+  tela.estourar();
+  const t = tela.textos().join(' | ');
+  assert.doesNotMatch(t, /Lendo o cadastro/);
+  assert.match(t, /Não consegui ler agora/);
+  assert.match(t, /Tentar de novo/);
+  assert.equal(tela.pedidos.length, 1, 'não pede de novo na hora');
 });
 
 test('«nao_paciente» (com prova) continua dizendo que não é paciente; estado que a tela não conhece NUNCA afirma nada nem desenha dado', async () => {

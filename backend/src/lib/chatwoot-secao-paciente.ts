@@ -7,7 +7,9 @@
  *
  * REGRAS (cada uma tem teste):
  *  - a chave é o TELEFONE da conversa, nunca o nome. O índice da franquia acha o cadastro pelos 8 últimos dígitos; antes de mostrar qualquer dado, o telefone INTEIRO
- *    do cadastro (DDI+DDD+8 dígitos) tem de bater com o da conversa — senão é «não achei» (palpite não vira dado);
+ *    do cadastro (DDI+DDD+8 dígitos) tem de bater com o da conversa — senão não vale como achado (palpite não vira dado). E «não bateu» NUNCA vira «não é paciente»: cadastro com o telefone SEM DDD, VAZIO ou com o DDD DIFERENTE (os mesmos 8 dígitos
+ *    quase sempre são a mesma pessoa com o DDD digitado errado, e o índice guarda só o cadastro mais antigo de cada final) = `nao_conferido`, e a tela não afirma «é» nem «não é» paciente.
+ *    `nao_paciente` SÓ quando o telefone não está no índice fresco (`indice_sem_paciente`);
  *  - dois cadastros no mesmo telefone (mãe e filha no mesmo WhatsApp): o índice guarda UM cadastro por telefone, então só a busca por NOME do contato na franquia pode achar o segundo.
  *    Achou mais de um com o telefone inteiro igual: devolve só os NOMES (`varios`) e nenhum dado. A busca só vale se o nome da conversa é um nome de verdade E a busca confirma o
  *    cadastro do índice; sem isso o dado aparece COM AVISO («este telefone pode estar em mais de um cadastro, confirme o nome»). Busca que falha = `indisponivel`, nunca «não é paciente»;
@@ -258,6 +260,12 @@ export const LIMITE_DA_BUSCA_POR_NOME = 30;
 
 const CAIXA_INDISPONIVEL: Linha[] = [{ rotulo: 'Pagamentos', texto: 'Não consegui ler agora. Tente de novo daqui a pouco.', tom: 'atencao' }];
 
+/** O instante do atendimento em ms; sem data (ou data ruim) vai para o fim da ordem (`semData`), nunca vira NaN dentro de um `sort`. */
+export function msDe(c: Pick<ConsultaResumo, 'quando'>, semData: number): number {
+  const t = c.quando ? Date.parse(c.quando) : NaN;
+  return Number.isFinite(t) ? t : semData;
+}
+
 export function linhasDaFicha(f: FichaDaFranquia, agora: Date, fuso: string): Linha[] {
   // desmarcado nunca foi atendimento, e remarcado que já passou é horário que foi movido: nenhum dos dois é «o último atendimento» nem entra na conta
   const reais = f.schedules.filter((x) => {
@@ -272,14 +280,14 @@ export function linhasDaFicha(f: FichaDaFranquia, agora: Date, fuso: string): Li
   const proximos = [
     a.proximaConsulta ? { c: a.proximaConsulta, sessao: false } : null,
     a.proximaSessao ? { c: a.proximaSessao, sessao: true } : null,
-  ].filter((x): x is { c: ConsultaResumo; sessao: boolean } => !!x).sort((p, q) => Date.parse(p.c.quando!) - Date.parse(q.c.quando!));
+  ].filter((x): x is { c: ConsultaResumo; sessao: boolean } => !!x).sort((p, q) => msDe(p.c, Infinity) - msDe(q.c, Infinity));
   linhas.push(proximos[0] ? linhaDoAtendimento('Próximo atendimento', proximos[0].c, proximos[0].sessao, fuso) : { rotulo: 'Próximo atendimento', texto: 'Nenhum marcado', tom: 'neutro' });
 
   // último: o mais recente que já passou, entre avaliação/retorno e sessão
   const passados = [
     a.ultimaConsulta ? { c: a.ultimaConsulta, sessao: false } : null,
     a.ultimaSessao ? { c: a.ultimaSessao, sessao: true } : null,
-  ].filter((x): x is { c: ConsultaResumo; sessao: boolean } => !!x).sort((p, q) => Date.parse(q.c.quando!) - Date.parse(p.c.quando!));
+  ].filter((x): x is { c: ConsultaResumo; sessao: boolean } => !!x).sort((p, q) => msDe(q.c, -Infinity) - msDe(p.c, -Infinity));
   if (passados[0]) linhas.push(linhaDoAtendimento('Último atendimento', passados[0].c, passados[0].sessao, fuso));
 
   const t = tratamentoDaFicha(f.treatments);
@@ -358,10 +366,11 @@ export async function montarSecaoPaciente(deps: DepsDaSecao, e: EntradaDaSecao):
 
   if (nomes.size === 0) {
     // o telefone do cadastro não é o desta conversa. Sem número ou sem DDD NÃO prova nada (pode ser o mesmo telefone mal digitado): não afirma «não é paciente».
-    // Só o número completo e diferente (outro DDD) prova que é outra pessoa.
+    // Mesmo com o número completo e o DDD diferente: os mesmos 8 dígitos quase sempre são a mesma pessoa com o DDD digitado errado, e o índice guarda só o cadastro MAIS ANTIGO de cada final,
+    // então o cadastro certo pode estar escondido. Também não afirma nada. «Não é paciente» só com o telefone fora do índice (`indice_sem_paciente`).
     if (!ficha.whatsapp) return fim({ estado: 'nao_conferido' }, 'cadastro_sem_telefone');
     if (!telefoneCompleto(ficha.whatsapp)) return fim({ estado: 'nao_conferido' }, 'cadastro_sem_ddd');
-    return fim({ estado: 'nao_paciente' }, 'telefone_do_cadastro_difere');
+    return fim({ estado: 'nao_conferido' }, 'telefone_do_cadastro_difere');
   }
   if (nomes.size > 1) {
     const lista = [...new Set([...nomes.values()].map((n) => (n ?? 'Cadastro sem nome').trim()))].slice(0, 6);

@@ -8,6 +8,7 @@ process.env.KOMMO_SUBDOMAIN ??= 'teste';
 process.env.KOMMO_ACCESS_TOKEN ??= 'token-falso-de-teste';
 process.env.OPENAI_API_KEY ??= 'sk-falso-de-teste-123';
 
+const lib = await import('./chatwoot-secao-paciente.js');
 const {
   montarSecaoPaciente,
   quandoPorExtenso,
@@ -22,7 +23,7 @@ const {
   mesmoNumero,
   causaDoErro,
   LIMITE_DA_BUSCA_POR_NOME,
-} = await import('./chatwoot-secao-paciente.js');
+} = lib;
 type Ficha = import('./chatwoot-secao-paciente.js').FichaDaFranquia;
 type Porta = import('./chatwoot-secao-paciente.js').PortaDaFranquia;
 type CaixaPorta = import('./chatwoot-secao-paciente.js').PortaDoCaixa;
@@ -147,6 +148,19 @@ test('atendimento que já passou e ainda está «marcado» diz que ninguém deu 
   assert.equal(situacaoEmPalavras({ idStatus: null, status: 'ALGO NOVO', futura: false }).texto, 'Algo novo');
 });
 
+test('atendimento sem data (ou data ruim) nunca quebra a ordem do «próximo» e do «último»', () => {
+  const { msDe } = lib;
+  assert.equal(msDe({ quando: null }, Infinity), Infinity);
+  assert.equal(msDe({ quando: 'lixo' }, -Infinity), -Infinity);
+  assert.equal(msDe({ quando: '2026-12-10T11:00:00.000Z' }, Infinity), Date.parse('2026-12-10T11:00:00.000Z'));
+  const ms = [{ quando: null }, { quando: '2026-12-10T11:00:00.000Z' }, { quando: '2026-12-09T11:00:00.000Z' }, { quando: 'x' }];
+  assert.deepEqual([...ms].sort((p, q) => msDe(p, Infinity) - msDe(q, Infinity)).map((x) => x.quando), ['2026-12-09T11:00:00.000Z', '2026-12-10T11:00:00.000Z', null, 'x']);
+  assert.deepEqual([...ms].sort((p, q) => msDe(q, -Infinity) - msDe(p, -Infinity)).map((x) => x.quando), ['2026-12-10T11:00:00.000Z', '2026-12-09T11:00:00.000Z', null, 'x']);
+  // e a ficha com um atendimento sem data ainda sai em palavras
+  const f = ficha({ schedules: [agenda(37, '2026-12-10', '08:30', { dateAttendanceUtc: null }), agenda(37, '2026-12-11', '09:00')], treatments: [] });
+  assert.equal(linhasDaFicha(f, AGORA, FUSO).find((l) => l.rotulo === 'Próximo atendimento')?.texto.includes('sex 11/12'), true);
+});
+
 test('sem tratamento e sem sessão: diz isso em palavras, não deixa em branco', async () => {
   const { deps } = portas({ fichas: { 501: ficha({ schedules: [], treatments: [] }) } });
   const s = achou(await montarSecaoPaciente(deps, entrada()));
@@ -195,10 +209,33 @@ test('telefone que não é de paciente: «nao_paciente», sem ler ficha, sem bus
   assert.deepEqual([r.fichas, r.nomes, r.caixa], [[], [], []]);
 });
 
-test('o índice acha pelos 8 últimos dígitos, mas o telefone INTEIRO do cadastro tem de bater: DDD diferente = não é a mesma pessoa', async () => {
+test('o índice acha pelos 8 últimos dígitos, mas o telefone INTEIRO do cadastro tem de bater: DDD diferente = não mostra o dado e NÃO afirma «não é paciente» («nao_conferido»)', async () => {
   const { deps, r } = portas({ fichas: { 501: ficha({ whatsapp: '5511988880001' }) } }); // mesmo final, outro DDD
-  assert.deepEqual(await montarSecaoPaciente(deps, entrada({ nomeDoContato: null })), { estado: 'nao_paciente' });
+  assert.deepEqual(await montarSecaoPaciente(deps, entrada({ nomeDoContato: null })), { estado: 'nao_conferido' });
   assert.deepEqual(r.caixa, [], 'dado de outra pessoa nunca vai à tela');
+  assert.deepEqual(r.log.map((x) => x.motivo), ['telefone_do_cadastro_difere']);
+});
+
+test('mesmos 8 dígitos e só o DDD diferente (provável DDD digitado errado): com o nome do contato igual, vazio ou emoji, sempre «nao_conferido» e sem dado (sonda da 3ª revisão)', async () => {
+  for (const nomeDoContato of [null, '', '🙂', 'Bia Cardoso', 'Bia das Flores Cardoso']) {
+    for (const whatsapp of ['(94) 98888-0001', '5594988880001', '94988880001']) {
+      const { deps, r } = portas({ fichas: { 501: ficha({ whatsapp }) }, porNome: [{ idClient: 501, nome: 'Bia das Flores Cardoso', whatsapp }] });
+      const s = await montarSecaoPaciente(deps, entrada({ nomeDoContato }));
+      assert.deepEqual(s, { estado: 'nao_conferido' }, `${nomeDoContato} / ${whatsapp}`);
+      assert.deepEqual(r.caixa, [], 'nenhum dado do cadastro vai à tela');
+      assert.deepEqual(r.log.map((x) => [x.estado, x.motivo]), [['nao_conferido', 'telefone_do_cadastro_difere']]);
+    }
+  }
+});
+
+test('«nao_paciente» só existe com o telefone fora do índice fresco: nenhum caminho de cadastro lido o devolve', async () => {
+  const fichas = [ficha({ whatsapp: null }), ficha({ whatsapp: '988880001' }), ficha({ whatsapp: '5511988880001' }), ficha({ whatsapp: 'sem número' })];
+  for (const f of fichas) {
+    for (const nomeDoContato of [null, 'Bia Cardoso']) {
+      const { deps } = portas({ fichas: { 501: f }, porNome: [] });
+      assert.notEqual((await montarSecaoPaciente(deps, entrada({ nomeDoContato }))).estado, 'nao_paciente', JSON.stringify([f.whatsapp, nomeDoContato]));
+    }
+  }
 });
 
 test('o cadastro sem telefone não prova nada: não mostra o dado e NÃO afirma «não é paciente» («nao_conferido»)', async () => {
@@ -234,7 +271,7 @@ test('o nono dígito não atrapalha: o mesmo celular com e sem o 9 é a mesma pe
   achou(await montarSecaoPaciente(deps, entrada({ telefone: '+55 91 98888-0001' })));
 });
 
-test('cadastro salvo SEM o 55 («91988880001», «(91) 98888-0001», «9188880001») é a mesma pessoa; DDD diferente sem o 55 não é', async () => {
+test('cadastro salvo SEM o 55 («91988880001», «(91) 98888-0001», «9188880001») é a mesma pessoa; DDD diferente sem o 55 não mostra dado nem afirma «não é paciente»', async () => {
   for (const whatsapp of ['91988880001', '(91) 98888-0001', '9188880001', '+55 (91) 98888-0001', '5591988880001', '559188880001']) {
     const { deps } = portas({ fichas: { 501: ficha({ whatsapp }) }, porNome: [{ idClient: 501, nome: 'Bia das Flores Cardoso', whatsapp }] });
     achou(await montarSecaoPaciente(deps, entrada()));
@@ -244,7 +281,7 @@ test('cadastro salvo SEM o 55 («91988880001», «(91) 98888-0001», «918888000
   achou(await montarSecaoPaciente(deps, entrada({ telefone: '91988880001' })));
   for (const whatsapp of ['11988880001', '(11) 98888-0001', '1188880001']) {
     const { deps: d } = portas({ fichas: { 501: ficha({ whatsapp }) }, porNome: [] });
-    assert.deepEqual(await montarSecaoPaciente(d, entrada({ nomeDoContato: 'Bia Cardoso' })), { estado: 'nao_paciente' }, whatsapp);
+    assert.deepEqual(await montarSecaoPaciente(d, entrada({ nomeDoContato: 'Bia Cardoso' })), { estado: 'nao_conferido' }, whatsapp);
   }
   assert.equal(mesmoNumero('91988880001', '+5591988880001'), true);
   assert.equal(mesmoNumero('88880001', '+5591988880001'), false, 'sem DDD não prova nada');
@@ -388,7 +425,7 @@ test('o log leva só estado e motivo (e a causa do Caixa): nunca telefone, nome 
     [{ achado: { tipo: 'indisponivel' } }, {}, { estado: 'indisponivel', motivo: 'indice_indisponivel' }],
     [{ fichas: { 501: null } }, {}, { estado: 'indisponivel', motivo: 'ficha_nao_veio' }],
     [{ fichas: { 501: 'erro' } }, {}, { estado: 'indisponivel', motivo: 'ficha_erro' }],
-    [{ fichas: { 501: ficha({ whatsapp: '5511988880001' }) }, porNome: [] }, {}, { estado: 'nao_paciente', motivo: 'telefone_do_cadastro_difere' }],
+    [{ fichas: { 501: ficha({ whatsapp: '5511988880001' }) }, porNome: [] }, {}, { estado: 'nao_conferido', motivo: 'telefone_do_cadastro_difere' }],
     [{ fichas: { 501: ficha({ whatsapp: null }) }, porNome: [] }, {}, { estado: 'nao_conferido', motivo: 'cadastro_sem_telefone' }],
     [{ fichas: { 501: ficha({ whatsapp: '988880001' }) }, porNome: [] }, {}, { estado: 'nao_conferido', motivo: 'cadastro_sem_ddd' }],
     [{ porNome: [{ idClient: 501, nome: 'Bia das Flores Cardoso', whatsapp: '5591988880001' }, { idClient: 777, nome: 'Lia Cardoso', whatsapp: '5591988880001' }] }, {}, { estado: 'varios', motivo: 'varios_cadastros' }],
