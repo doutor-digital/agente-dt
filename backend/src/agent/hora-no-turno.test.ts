@@ -17,7 +17,8 @@ import type { Unit } from '@prisma/client';
 
 import { renderAgoraDoTurno } from '../lib/feriados.js';
 import { automacaoLigada } from '../lib/automacoes-estado.js';
-import { composeSystemPrompt, composeSystemPromptParts } from './prompt-composer.js';
+import { composeSystemPrompt, composeSystemPromptParts, renderAgoraNoTurno } from './prompt-composer.js';
+import { cumprimentoForaDeHora } from '../lib/revisora-de-saida.js';
 
 function tatui(over: Partial<Unit> = {}): Unit {
   return {
@@ -189,4 +190,20 @@ test('o fio: a chave HORA_NO_TURNO_SLUGS vira horaNoTurno, e o grafo fixa UMA ho
     'fixada fora do nó: ele roda de novo a cada volta de ferramenta',
   );
   assert.equal(grafo.match(/agora: agoraDoTurno,/g)?.length, 3, 'caminho Anthropic, caminho de texto único e o guardrail principal (amanhã-que-é-hoje)');
+});
+
+test('o cumprimento que o prompt manda usar NUNCA é o que a revisora de saída acusaria (madrugada = boa noite), em todas as horas do dia', () => {
+  const u = tatui();
+  for (let h = 0; h < 24; h++) {
+    for (const min of [0, 59]) {
+      // São Paulo é UTC-3: a hora local h:min é h+3 em UTC
+      const instante = new Date(Date.UTC(2026, 10, 19, h + 3, min));
+      const bloco = renderAgoraNoTurno({ unit: u, horaNoTurno: true, agora: instante });
+      const dito = /agora é "([^"]+)"/.exec(bloco)?.[1];
+      assert.ok(dito, `${h}:${min}`);
+      assert.equal(cumprimentoForaDeHora(`${dito}! Tudo bem?`, { hora: h, min }), null, `${h}:${min} → ${dito}`);
+    }
+  }
+  assert.match(renderAgoraNoTurno({ unit: u, horaNoTurno: true, agora: new Date('2026-11-19T05:30:00Z') }), /agora é "boa noite"/, '02:30 local');
+  assert.match(renderAgoraNoTurno({ unit: u, horaNoTurno: true, agora: new Date('2026-11-19T07:00:00Z') }), /agora é "bom dia"/, '04:00 local');
 });

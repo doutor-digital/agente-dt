@@ -8,7 +8,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import type { Unit } from '@prisma/client';
 
-import { corrigirSaudacaoPelaHora, registrarSecoDaSaudacao, saudacaoPelaHoraEstado, ID_AUTOMACAO_SAUDACAO } from './saudacao-pela-hora.js';
+import { corrigirSaudacaoPelaHora, registrarDaSaudacao, saudacaoNaDeclaracao, saudacaoPelaHoraEstado, ID_AUTOMACAO_SAUDACAO } from './saudacao-pela-hora.js';
+import { mesmoTexto, validarResposta, type EntradaDaValidacao } from './validar-resposta.js';
+import type { RespostaEstruturada } from './responder-tool.js';
 import { aplicarGuardrail } from './guardrail.js';
 import { cumprimentoForaDeHora, cumprimentoQueServeAHora } from '../lib/revisora-de-saida.js';
 import { _semearParaTeste } from '../lib/automacoes-estado.js';
@@ -182,6 +184,97 @@ test('cumprimento que o modelo NÃO escreveu (outra palavra parecida) não é to
   }
 });
 
+test('«bom dia» seguido de número é o DIA DO MÊS («fica bom dia 15 às 14h?»): nada muda', () => {
+  for (const t of ['Perfeito! Fica bom dia 15 às 14h pra você?', 'Fechado, boa tarde 20 então?']) {
+    const r = corrigirSaudacaoPelaHora(t, h(21, 10));
+    assert.equal(r.texto, t, t);
+    assert.equal(r.decisao?.trocou, false, t);
+    assert.equal(r.decisao?.motivo, 'seguido_de_numero', t);
+  }
+  // mesma frase sem número depois: é saudação e é trocada
+  assert.equal(corrigirSaudacaoPelaHora('Perfeito! Bom dia, fica 15 às 14h pra você?', h(15, 10)).texto, 'Perfeito! Boa tarde, fica 15 às 14h pra você?');
+});
+
+test('nas faixas que se sobrepõem o substituto continua valendo cinco minutos depois: 18:28 vira «Boa noite», 12:28 vira «Boa tarde»', () => {
+  assert.equal(corrigirSaudacaoPelaHora('Boa tarde! Tudo bem?', h(18, 28)).decisao, null, 'boa tarde ainda serve às 18:28: nada a trocar');
+  assert.equal(corrigirSaudacaoPelaHora('Bom dia! Tudo bem?', h(18, 28)).texto, 'Boa noite! Tudo bem?');
+  assert.equal(corrigirSaudacaoPelaHora('Boa noite! Tudo bem?', h(12, 28)).texto, 'Boa tarde! Tudo bem?');
+  assert.equal(corrigirSaudacaoPelaHora('Boa noite! Tudo bem?', h(12, 10)).texto, 'Bom dia! Tudo bem?', 'longe da fronteira vale o primeiro que serve');
+  assert.equal(corrigirSaudacaoPelaHora('Bom dia! Tudo bem?', h(3, 58)).texto, 'Boa noite! Tudo bem?', 'nenhum cobre os 5 minutos: vale o que serve agora');
+  // a revisora olhando cinco minutos depois não acusa o que a regra escolheu, em nenhum minuto em que isso é possível
+  for (let m = 0; m < 1440; m++) {
+    const agora = h(Math.floor(m / 60), m % 60);
+    const depois = (m + 5) % 1440;
+    const certo = cumprimentoQueServeAHora(agora, 5);
+    assert.equal(cumprimentoForaDeHora(`${certo}! Oi`, agora), null, `${m}`);
+    const algumCobre = (['bom dia', 'boa tarde', 'boa noite'] as const).some((c) => !cumprimentoForaDeHora(`${c}! Oi`, agora) && !cumprimentoForaDeHora(`${c}! Oi`, h(Math.floor(depois / 60), depois % 60)));
+    if (algumCobre) assert.equal(cumprimentoForaDeHora(`${certo}! Oi`, h(Math.floor(depois / 60), depois % 60)), null, `${m}+5`);
+  }
+});
+
+// ── o validar não perde as declarações do responder ────────────────────────────────────────
+
+const declaracao = (mensagem: string, extra: Partial<RespostaEstruturada> = {}): RespostaEstruturada => ({
+  mensagem,
+  afirmaMarcacao: false,
+  pacientePediuPessoa: false,
+  passaAEquipe: true,
+  ...extra,
+});
+const entrada = (texto: string, resposta: RespostaEstruturada | null): EntradaDaValidacao => ({
+  texto,
+  fatos: null,
+  resultadosDeFerramentas: [],
+  falasDeFora: ['quero falar com alguém'],
+  prompt: '',
+  unidade: {},
+  resposta,
+  pausouNoTurno: false,
+});
+
+const passa = (e: EntradaDaValidacao) => validarResposta(e).map((a) => a.motivo).filter((m) => m === 'passa-sem-pausar');
+
+test('VALIDAR: a troca de 2 palavras derrubaria a conferência da declaração (mensagem curta); com a mesma troca na declaração o validar ainda barra «passa à equipe sem pausar»', () => {
+  _semearParaTeste([{ slug: 'sp-validar', automacao: ID_AUTOMACAO_SAUDACAO, estado: 'ligado' }]);
+  const u = unidade('sp-validar');
+  for (const msg of [
+    'Bom dia! Vou passar para a equipe, já já te chamam por aqui.', // 12 palavras
+    'Bom dia! Vou passar para a equipe, já te chamam por aqui.', // 11
+    'Bom dia! Vou passar para a equipe, já já te chamam.', // 10
+  ]) {
+    const g = aplicarGuardrail(msg, u, { agora: TARDE });
+    assert.match(g.text, /^Boa tarde! /, msg);
+    const decl = declaracao(msg);
+    // a armadilha: sem acompanhar a troca, a declaração deixa de ser «o mesmo texto» e a conferência some
+    assert.equal(mesmoTexto(decl.mensagem, g.text), false, `a armadilha existe para: ${msg}`);
+    assert.deepEqual(passa(entrada(g.text, decl)), [], 'sem o conserto o validar não vê a declaração');
+    // com a mesma troca na declaração (o que o grafo faz) o validar barra
+    const decl2 = saudacaoNaDeclaracao(decl, g.saudacao!)!;
+    assert.match(decl2.mensagem, /^Boa tarde! /);
+    assert.equal(mesmoTexto(decl2.mensagem, g.text), true, msg);
+    assert.deepEqual(passa(entrada(g.text, decl2)), ['passa-sem-pausar'], msg);
+    // e com a pausa feita, não barra
+    assert.deepEqual(passa({ ...entrada(g.text, decl2), pausouNoTurno: true }), [], msg);
+  }
+});
+
+test('VALIDAR: a marcação declarada também segue conferida depois da troca', () => {
+  _semearParaTeste([{ slug: 'sp-validar', automacao: ID_AUTOMACAO_SAUDACAO, estado: 'ligado' }]);
+  const msg = 'Bom dia! Sua consulta está marcada pra quinta às 10h.';
+  const g = aplicarGuardrail(msg, unidade('sp-validar'), { agora: TARDE });
+  const decl = declaracao(msg, { passaAEquipe: false, afirmaMarcacao: true });
+  const decl2 = saudacaoNaDeclaracao(decl, g.saudacao!)!;
+  assert.ok(validarResposta(entrada(g.text, decl2)).some((a) => a.motivo === 'marcacao-sem-crm'));
+});
+
+test('saudacaoNaDeclaracao: sem troca ou sem declaração devolve o que recebeu; declaração com outra abertura não é tocada', () => {
+  const d = declaracao('Bom dia! Oi');
+  assert.equal(saudacaoNaDeclaracao(d, { hora: '15:10', trocou: false }), d);
+  assert.equal(saudacaoNaDeclaracao(null, { hora: '15:10', trocou: true }), null);
+  const outra = declaracao('Olá, Maria! Tudo bem?');
+  assert.equal(saudacaoNaDeclaracao(outra, { hora: '15:10', trocou: true }), outra);
+});
+
 // ── a decisão guardada nunca leva texto ────────────────────────────────────────────────────
 
 test('a decisão leva só códigos e a hora: nem o texto da mensagem nem o nome da paciente', () => {
@@ -191,14 +284,14 @@ test('a decisão leva só códigos e a hora: nem o texto da mensagem nem o nome 
   for (const proibido of ['Maria', 'Aparecida', 'hérnia', 'horário']) assert.ok(!gravado.includes(proibido), proibido);
 });
 
-test('registrarSecoDaSaudacao grava só o par, a hora local e o motivo (trocaria / deixaria como está)', () => {
+test('registrarDaSaudacao grava só o par, a hora local e o motivo (trocaria / deixaria como está)', () => {
   const chamadas: Array<{ automacao: string; s: Simulacao }> = [];
   const simular = ((_u: unknown, automacao: string, s: Simulacao) => {
     chamadas.push({ automacao, s });
   }) as never;
   const unidade = { id: 'u1', slug: 'x' };
-  registrarSecoDaSaudacao(unidade, 4321, { dito: 'bom dia', certo: 'boa tarde', hora: '15:07', motivo: 'trocada', trocou: false }, simular);
-  registrarSecoDaSaudacao(unidade, 4322, { dito: 'boa noite', certo: 'boa tarde', hora: '14:00', motivo: 'citacao', trocou: false }, simular);
+  registrarDaSaudacao(unidade, 4321, { dito: 'bom dia', certo: 'boa tarde', hora: '15:07', motivo: 'trocada', trocou: false }, simular);
+  registrarDaSaudacao(unidade, 4322, { dito: 'boa noite', certo: 'boa tarde', hora: '14:00', motivo: 'citacao', trocou: false }, simular);
   assert.equal(chamadas.length, 2);
   assert.equal(chamadas[0]!.automacao, ID_AUTOMACAO_SAUDACAO);
   assert.deepEqual(chamadas[0]!.s, {
@@ -208,6 +301,10 @@ test('registrarSecoDaSaudacao grava só o par, a hora local e o motivo (trocaria
     valor: 'bom dia → boa tarde',
     motivo: 'cumprimento_fora_de_hora às 15:07 (hora local); trocaria: trocada',
   });
+  registrarDaSaudacao(unidade, 4323, { dito: 'bom dia', certo: 'boa tarde', hora: '15:07', motivo: 'trocada', trocou: true }, simular);
+  assert.match(String(chamadas[2]!.s.motivo), /; trocou: trocada$/);
+  assert.match(String(chamadas[0]!.s.motivo), /; trocaria: trocada$/);
+  assert.match(String(chamadas[1]!.s.motivo), /; deixou como está: citacao$/);
   assert.equal(chamadas[1]!.s.acao, 'pularia');
   assert.equal(chamadas[1]!.s.valor, 'boa noite (fica: citacao)');
 });
@@ -312,19 +409,24 @@ test('a régua usa o mesmo guardrail com a mesma chave: o texto só é aproveita
   // a ponte que leva a troca até o texto que sai: tratarTextoDaRegua não pode devolver `tratado` quando só a saudação mudou
   const fonte = readFileSync(new URL('./follow-up.ts', import.meta.url), 'utf8');
   assert.match(fonte, /return guard\.rewritten \|\| guard\.saudacao\?\.trocou \? guard\.text : tratado;/);
-  assert.match(fonte, /guard\.saudacao\?\.estado === 'seco'\) registrarSecoDaSaudacao\(unit, args\.leadId, guard\.saudacao\)/);
+  assert.match(fonte, /if \(guard\.saudacao\) registrarDaSaudacao\(unit, args\.leadId, guard\.saudacao\)/, 'a régua registra no seco e no ligado');
 });
 
-test('o grafo aplica a troca ao histórico e ao rastro sem apagar a resposta do loop do guardrail', () => {
+test('o grafo: histórico e declaração do responder levam a troca; rastro e registro vêm depois da confirmação padronizada, sem afirmar o que o recado do loop ou a confirmação tomaram', () => {
   const fonte = readFileSync(new URL('./graph.ts', import.meta.url), 'utf8');
-  const i = fonte.indexOf('if (guard.saudacao) {');
+  const i = fonte.indexOf('if (guard.saudacao?.trocou) {');
   assert.ok(i > 0, 'o bloco da saudação sumiu do grafo');
-  const bloco = fonte.slice(i, i + 1800);
+  const bloco = fonte.slice(i, i + 400);
   assert.match(bloco, /if \(!guard\.rewritten\) response\.content = guard\.text;/, 'quando houve reescrita a resposta (ou o recado do loop) já foi acertada acima');
-  assert.match(bloco, /registrarSecoDaSaudacao\(unit, Number\(state\.leadId \|\| leadIdDaConversa \|\| 0\), sd\)/);
-  assert.match(bloco, /response\.content !== FALLBACK_LOOP_GUARDRAIL/, 'o rastro não afirma a troca quando o recado do loop tomou o lugar da resposta');
-  // e o bloco vem DEPOIS do tratamento de `guard.rewritten`
+  assert.match(bloco, /respostaEstruturada = saudacaoNaDeclaracao\(respostaEstruturada, guard\.saudacao\);/, 'a declaração do responder precisa da mesma troca, senão o validar perde as declarações');
   assert.ok(i > fonte.indexOf('if (guard.rewritten) {'));
+  // o rastro e o registro vêm DEPOIS da confirmação padronizada
+  const j = fonte.indexOf('const substituida = ');
+  assert.ok(j > fonte.indexOf('confirmacaoSubstituiuOTexto = true;'), 'o rastro tem de vir depois da confirmação padronizada');
+  const rastro = fonte.slice(j - 200, j + 1700);
+  assert.match(rastro, /response\.content === FALLBACK_LOOP_GUARDRAIL \|\| confirmacaoSubstituiuOTexto/);
+  assert.match(rastro, /if \(!substituida\) registrarDaSaudacao\(unit, Number\(state\.leadId \|\| leadIdDaConversa \|\| 0\), sd\)/);
+  assert.match(rastro, /deixada como está/, 'também deixa rastro quando decide não trocar');
 });
 
 // ── o CRM novo ───────────────────────────────────────────────────────────────────────────────
@@ -351,11 +453,14 @@ async function sofiaDoCrmNovo(slug: string, reply: string, quando: Date = TARDE)
   return { resposta: r!.resposta, simuladas: simuladas.filter((x) => x.automacao === ID_AUTOMACAO_SAUDACAO) };
 }
 
-test('CRM novo, LIGADA: a resposta sai com o cumprimento certo e nada é gravado em seco', async () => {
+test('CRM novo, LIGADA: a resposta sai com o cumprimento certo e a troca fica registrada', async () => {
   _semearParaTeste([{ slug: 'crm-ligada', automacao: ID_AUTOMACAO_SAUDACAO, estado: 'ligado' }]);
   const { resposta, simuladas } = await sofiaDoCrmNovo('crm-ligada', TEXTO);
   assert.equal(resposta, 'Boa tarde! 😊 Que bom te ver por aqui. Posso te ajudar com o agendamento?');
-  assert.deepEqual(simuladas, []);
+  // o CRM novo não deixa rastro por turno: no ligado também fica o registro (par, hora, motivo «trocou»), para haver número depois de ligar
+  assert.equal(simuladas.length, 1);
+  assert.deepEqual([simuladas[0]!.s.acao, simuladas[0]!.s.valor], ['gravaria', 'bom dia → boa tarde']);
+  assert.match(String(simuladas[0]!.s.motivo), /trocou: trocada/);
   // a hora vem do relógio do pedido (`agora`), não do relógio da máquina: a mesma resposta, às 22h05 (São Paulo), vira «Boa noite»
   const noite = await sofiaDoCrmNovo('crm-ligada', TEXTO, new Date('2026-12-10T01:05:00Z'));
   assert.equal(noite.resposta, 'Boa noite! 😊 Que bom te ver por aqui. Posso te ajudar com o agendamento?');

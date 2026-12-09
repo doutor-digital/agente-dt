@@ -20,7 +20,7 @@ import { listEnabledLeadFieldRules } from '../services/lead-field-rules.service.
 import { createChatModel, invokeChatModel, LlmRecusaError } from '../services/openai.service.js';
 import { askedForName, capturaRigidaLigada, detectNameDisclosure, looksLikeName, titleCaseName, tituloJaTrazONome } from './name-capture.js';
 import { aplicarGuardrail } from './guardrail.js';
-import { ID_AUTOMACAO_SAUDACAO, registrarSecoDaSaudacao } from './saudacao-pela-hora.js';
+import { ID_AUTOMACAO_SAUDACAO, registrarDaSaudacao, saudacaoNaDeclaracao } from './saudacao-pela-hora.js';
 import { regrasEnsinadasParaATrava } from './sem-promessa-de-reembolso.js';
 import { analiseSecaDoConvenio, contarUmaVezPorTurnoDoConvenio, convenioNotaParecerSeco } from './convenio-nota-parecer.js';
 import { textoSemResposta } from './rajada.js';
@@ -2162,24 +2162,12 @@ export async function buildAgentGraph(
       }
 
       // Saudação pela hora (saudacao-pela-hora.ts): a troca do cumprimento já está em `guard.text` (só no ligado) e NÃO conta como texto do código (`guard.rewritten`),
-      // então o `validar` segue valendo neste turno. Aqui só se acerta o histórico (`response.content`, que no rewritten já foi acertado acima) e se deixa o rastro ou o seco.
-      // O seco grava só o par «de → para», a hora local e o código do motivo, por cartão (`automacao_simulacoes`); nunca o texto da mensagem.
-      if (guard.saudacao) {
-        const sd = guard.saudacao;
-        if (sd.trocou) {
-          // sem reescrita do código o histórico ainda guardava o texto cru: passa a guardar o que sai (inclui o que `semIntimidade`/`semDiminutivo` já tiraram, como a resposta do guardrail sempre faz)
-          if (!guard.rewritten) response.content = guard.text;
-          // o recado do loop do guardrail pode ter tomado o lugar da resposta logo acima: aí a troca não chegou ao paciente e o rastro não a afirma
-          if (response.content !== FALLBACK_LOOP_GUARDRAIL) {
-            await recorder.step({
-              kind: 'THINKING',
-              title: `🕐 Saudação trocada pela hora local (${sd.dito} → ${sd.certo}, ${sd.hora})`,
-              payload: { automacao: ID_AUTOMACAO_SAUDACAO, dito: sd.dito, certo: sd.certo, hora: sd.hora, motivo: sd.motivo },
-            });
-          }
-        } else if (sd.estado === 'seco') {
-          registrarSecoDaSaudacao(unit, Number(state.leadId || leadIdDaConversa || 0), sd);
-        }
+      // então o `validar` segue valendo neste turno. Aqui se acerta o histórico (`response.content`, que no rewritten já foi acertado acima) e a DECLARAÇÃO do `responder`:
+      // o `validar` só a confere se `mesmoTexto(declarada, texto que sai)` >= 0,85, e a troca de 2 palavras derrubaria isso em mensagem curta (perderia `passa-sem-pausar`).
+      // O rastro e o registro (`automacao_simulacoes`: só o par «de → para», a hora local e o código do motivo, nunca o texto) vêm depois da confirmação padronizada, que pode trocar tudo.
+      if (guard.saudacao?.trocou) {
+        if (!guard.rewritten) response.content = guard.text;
+        respostaEstruturada = saudacaoNaDeclaracao(respostaEstruturada, guard.saudacao);
       }
 
       // Automação em SECO que teria agido no guardrail (hoje só a `convenio-nota-parecer`): um passo por decisão, só motivo e contagem (sem texto de paciente). A resposta já saiu como a da main.
@@ -2195,6 +2183,7 @@ export async function buildAgentGraph(
       // aqui, se ele não copiou, a resposta é trocada por ela (ou, no turno de aviso urgente, a mensagem vai DEPOIS do aviso, sem apagá-lo). A decisão de haver modelo
       // foi da ferramenta (que leu o banco), não da `unit` em cache: sem mensagem registrada neste turno nada muda. Recados fixos do código (comprovante, mídia sem
       // leitura, candidato) não são trocados — e aí o cartão de chegada sai como sempre, porque a mensagem NÃO foi ao paciente.
+      let confirmacaoSubstituiuOTexto = false;
       const mensagemPadrao = mensagemPadronizadaDoTurno(recorder.traceId);
       if (mensagemPadrao && !respostaFixa && !candidatoNoTurno && response.content !== FALLBACK_LOOP_GUARDRAIL) {
         const saida = aplicarConfirmacaoNaSaida(guard.text, mensagemPadrao, passouPorSinal);
@@ -2209,9 +2198,27 @@ export async function buildAgentGraph(
             payload: { original: guard.text, final: saida.texto },
           });
           textoDoCodigo = true;
+          confirmacaoSubstituiuOTexto = true;
           response.content = saida.texto;
           guard.text = saida.texto;
         }
+      }
+
+      // Rastro e registro da saudação pela hora, já sabendo se a resposta que sai ainda é a que foi trocada (o recado do loop do guardrail e a confirmação padronizada tomam o lugar dela).
+      // Em turno que o `validar` refaz, a volta que sai é a última: o registro por cartão guarda a última decisão.
+      if (guard.saudacao) {
+        const sd = guard.saudacao;
+        const substituida = sd.trocou && (response.content === FALLBACK_LOOP_GUARDRAIL || confirmacaoSubstituiuOTexto);
+        if (!substituida) registrarDaSaudacao(unit, Number(state.leadId || leadIdDaConversa || 0), sd);
+        await recorder.step({
+          kind: 'THINKING',
+          title: substituida
+            ? `🕐 Saudação trocada pela hora local, mas a resposta foi substituída depois (${sd.dito} → ${sd.certo}, ${sd.hora})`
+            : sd.trocou
+              ? `🕐 Saudação trocada pela hora local (${sd.dito} → ${sd.certo}, ${sd.hora})`
+              : `🕐 Saudação fora de hora, ${sd.estado === 'seco' ? 'só no papel' : 'deixada como está'} (${sd.dito}, ${sd.hora}: ${sd.motivo})`,
+          payload: { automacao: ID_AUTOMACAO_SAUDACAO, estado: sd.estado, dito: sd.dito, certo: sd.certo, hora: sd.hora, motivo: sd.motivo, trocou: sd.trocou && !substituida },
+        });
       }
 
       // Frase repetida, SÓ EM SECO (frase-repetida.ts, chave por unidade): a resposta traz uma frase quase igual a uma das últimas falas da própria Sofia. Aqui NADA muda — o texto que

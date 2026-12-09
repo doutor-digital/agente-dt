@@ -31,7 +31,13 @@ export function saudacaoPelaHoraEstado(slug: string | null | undefined, raw = pr
   return estadoDaAutomacao(slug, ID_AUTOMACAO_SAUDACAO, raw);
 }
 
-export type MotivoDaSaudacao = 'trocada' | 'fora_da_abertura' | 'citacao' | 'duas_saudacoes' | 'texto_com_tamanho_diferente';
+export type MotivoDaSaudacao = 'trocada' | 'fora_da_abertura' | 'citacao' | 'duas_saudacoes' | 'seguido_de_numero' | 'texto_com_tamanho_diferente';
+
+/**
+ * Folga, em minutos, que o substituto precisa ter dentro da janela dele: o turno que começa às 18:28 vira «Boa noite», não «Boa tarde» (que a revisora acusaria às 18:30,
+ * quando a mensagem já saiu). Só desempata nas faixas que se sobrepõem; fora delas, ou se nenhum cumprimento cobre a folga inteira, vale o que serve na hora do turno.
+ */
+const FOLGA_DO_SUBSTITUTO_MIN = 5;
 
 /** O que a regra decidiu: SÓ códigos e a hora local, nunca texto da mensagem. */
 export interface DecisaoDaSaudacao {
@@ -71,7 +77,7 @@ export function corrigirSaudacaoPelaHora(texto: string, hora: Pick<HoraLocal, 'h
   if (!texto || !/b(?:om|oa)\s/i.test(texto)) return { texto, decisao: null };
   const achado = acharCumprimentoForaDeHora(texto, hora);
   if (!achado) return { texto, decisao: null };
-  const base = { dito: achado.dito, certo: cumprimentoQueServeAHora(hora), hora: `${dois(hora.hora)}:${dois(hora.min)}` };
+  const base = { dito: achado.dito, certo: cumprimentoQueServeAHora(hora, FOLGA_DO_SUBSTITUTO_MIN), hora: `${dois(hora.hora)}:${dois(hora.min)}` };
   const sem = (motivo: MotivoDaSaudacao): SaudacaoCorrigida => ({ texto, decisao: { ...base, motivo, trocou: false } });
 
   const linhas = texto.split('\n');
@@ -85,25 +91,41 @@ export function corrigirSaudacaoPelaHora(texto: string, hora: Pick<HoraLocal, 'h
   const trecho = linha.slice(achado.indiceNaLinha, achado.indiceNaLinha + achado.dito.length);
   if (trecho.toLowerCase() !== achado.dito) return sem('texto_com_tamanho_diferente');
 
+  // «Fica bom dia 15 às 14h?»: «bom dia» seguido de número é o DIA DO MÊS, não saudação; trocar estragaria a data
+  if (/^\s+\d/.test(linha.slice(achado.indiceNaLinha + achado.dito.length))) return sem('seguido_de_numero');
+
   linhas[achado.linha] = linha.slice(0, achado.indiceNaLinha) + naCaixaDe(trecho, base.certo) + linha.slice(achado.indiceNaLinha + achado.dito.length);
   return { texto: linhas.join('\n'), decisao: { ...base, motivo: 'trocada', trocou: true } };
 }
 
 /**
- * Seco: grava em `automacao_simulacoes` o par «de → para», a hora local e o código do motivo (NUNCA o texto da mensagem nem dado do paciente).
+ * A declaração do `responder` (ferramenta de resposta estruturada) leva a MESMA mensagem. O `validar` só confere as declarações (passaAEquipe, marcação, horário)
+ * quando `mesmoTexto(declarada, texto que sai)` dá pelo menos 0,85: trocar «Bom dia» por «Boa tarde» muda 2 palavras e, numa mensagem de até 13 palavras,
+ * derrubaria a conferência (a de `passa-sem-pausar` inclusive). Por isso a MESMA troca vai para a mensagem declarada.
+ */
+export function saudacaoNaDeclaracao<T extends { mensagem: string }>(resposta: T | null, d: Pick<DecisaoDaSaudacao, 'hora' | 'trocou'>): T | null {
+  if (!resposta || !d.trocou) return resposta;
+  const [hora, min] = d.hora.split(':').map(Number);
+  const nela = corrigirSaudacaoPelaHora(resposta.mensagem, { hora: hora ?? 0, min: min ?? 0 });
+  return nela.decisao?.trocou ? { ...resposta, mensagem: nela.texto } : resposta;
+}
+
+/**
+ * Grava em `automacao_simulacoes` o par «de → para», a hora local e o código do motivo (NUNCA o texto da mensagem nem dado do paciente): no SECO é o que a regra
+ * trocaria; no LIGADO é o que ela trocou (a régua e o CRM novo não deixam rastro por turno, e sem isto não haveria número para provar depois de ligar).
  * Um registro por cartão (a tabela é por unidade+automação+cartão+alvo): o que vale é a última decisão daquele cartão. Nunca lança.
  */
-export function registrarSecoDaSaudacao(unit: { id: string; slug: string }, leadId: number, d: DecisaoDaSaudacao, simular: typeof registrarSimulacao = registrarSimulacao): void {
+export function registrarDaSaudacao(unit: { id: string; slug: string }, leadId: number, d: DecisaoDaSaudacao, simular: typeof registrarSimulacao = registrarSimulacao): void {
   try {
-    const trocaria = d.motivo === 'trocada';
+    const troca = d.motivo === 'trocada';
     simular(unit, ID_AUTOMACAO_SAUDACAO, {
       leadId,
-      acao: trocaria ? 'gravaria' : 'pularia',
+      acao: troca ? 'gravaria' : 'pularia',
       alvo: 'saudação da abertura',
-      valor: trocaria ? `${d.dito} → ${d.certo}` : `${d.dito} (fica: ${d.motivo})`,
-      motivo: `cumprimento_fora_de_hora às ${d.hora} (hora local); ${trocaria ? 'trocaria' : 'deixaria como está'}: ${d.motivo}`,
+      valor: troca ? `${d.dito} → ${d.certo}` : `${d.dito} (fica: ${d.motivo})`,
+      motivo: `cumprimento_fora_de_hora às ${d.hora} (hora local); ${troca ? (d.trocou ? 'trocou' : 'trocaria') : 'deixou como está'}: ${d.motivo}`,
     });
   } catch {
-    // o seco nunca derruba a resposta
+    // o registro nunca derruba a resposta
   }
 }

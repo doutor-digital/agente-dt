@@ -434,12 +434,14 @@ export function acharCumprimentoForaDeHora(texto: string, hora: Pick<HoraLocal, 
 
 /**
  * O cumprimento que serve à hora, pela MESMA tabela `JANELAS` (sem faixa nova): o primeiro, na ordem bom dia, boa tarde, boa noite, cuja janela contém o minuto.
- * Nas faixas que se sobrepõem fica o mais cedo (12h00 = bom dia; 18h00 = boa tarde). Nunca devolve um que o detector acuse.
+ * Nas faixas que se sobrepõem fica o mais cedo (12h00 = bom dia; 18h00 = boa tarde). Com `folgaMin`, prefere o primeiro que continua valendo `folgaMin` minutos
+ * depois (18:28 com folga de 5 = boa noite, que ainda serve às 18:33); se nenhum cobre a folga, volta ao primeiro que serve agora. Nunca devolve um que o detector acuse.
  */
-export function cumprimentoQueServeAHora(hora: Pick<HoraLocal, 'hora' | 'min'>): Cumprimento {
+export function cumprimentoQueServeAHora(hora: Pick<HoraLocal, 'hora' | 'min'>, folgaMin = 0): Cumprimento {
   const minutos = hora.hora * 60 + hora.min;
   const ordem: Cumprimento[] = ['bom dia', 'boa tarde', 'boa noite'];
-  return ordem.find((c) => dentroDaJanela(c, minutos)) ?? 'boa noite';
+  const servem = ordem.filter((c) => dentroDaJanela(c, minutos));
+  return servem.find((c) => dentroDaJanela(c, (minutos + folgaMin) % 1440)) ?? servem[0] ?? 'boa noite';
 }
 
 export function horaLocalDaUnidade(agora: Date, tz: string | null | undefined): HoraLocal {

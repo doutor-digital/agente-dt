@@ -2188,10 +2188,12 @@ export interface ComposeInput {
 }
 
 /**
- * "bom dia" até 11:59, "boa tarde" das 12:00 às 17:59, "boa noite" dali em diante — mesmo corte usado em
- * `renderFirstTurnBoost` e no roteiro que a Dra. Luana (Salto) mandou para a recepção em 03/12/2026.
+ * "bom dia" das 04:00 às 11:59, "boa tarde" das 12:00 às 17:59, "boa noite" dali em diante E de 00:00 às 03:59 — mesmo corte usado em
+ * `renderFirstTurnBoost` e no roteiro que a Dra. Luana (Salto) mandou para a recepção em 03/12/2026. A madrugada é «boa noite» porque é o que a revisora de saída
+ * (`JANELAS`, lib/revisora-de-saida.ts) e a regra `saudacao-pela-hora` consideram certo: o prompt dizendo «bom dia» às 02h faria a regra trocar o que o prompt mandou.
  */
 function cumprimentoDaHora(hora: number): string {
+  if (hora < 4) return 'boa noite';
   if (hora < 12) return 'bom dia';
   if (hora < 18) return 'boa tarde';
   return 'boa noite';

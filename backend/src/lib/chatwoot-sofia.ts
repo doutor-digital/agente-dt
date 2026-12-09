@@ -48,7 +48,7 @@ import { buildGerarSinalPix, pixDoSinalDoTurno, textoDoSinal } from '../agent/si
 import { fixarLeadDaConversa } from '../agent/graph.js';
 import { agendamentoDeuCerto } from '../agent/remarcacao.js';
 import { aplicarGuardrail } from '../agent/guardrail.js';
-import { registrarSecoDaSaudacao } from '../agent/saudacao-pela-hora.js';
+import { registrarDaSaudacao } from '../agent/saudacao-pela-hora.js';
 import { precosDaConsulta, sinalDaUnidade } from '../agent/prompt-composer.js';
 import { unidadeSemAntecipado } from '../agent/pagamento-da-unidade.js';
 import { pixDepoisDeMarcar } from '../agent/pix-depois-de-marcar.js';
@@ -796,8 +796,8 @@ export async function rodarSofiaDoChatwoot(p: PedidoDaSofia, deps: DepsDaRodada)
       regrasEnsinadas: await regrasEnsinadasParaATrava(p.unit),
       agora: (deps.agora ?? p.agora)?.(),
     });
-    // saudação pela hora em seco: anota o par «de → para», a hora local e o código do motivo (nunca o texto); no ligado a troca já está em `g.text`
-    if (g.saudacao?.estado === 'seco') registrarSecoDaSaudacao(p.unit, leadDaConversaChatwoot(p.conversa), g.saudacao, deps.simular);
+    // saudação pela hora: anota o par «de → para», a hora local e o código do motivo (nunca o texto), no seco e no ligado (aqui não há rastro por turno); no ligado a troca já está em `g.text`
+    if (g.saudacao) registrarDaSaudacao(p.unit, leadDaConversaChatwoot(p.conversa), g.saudacao, deps.simular);
     resposta = g.text.trim();
   }
 
