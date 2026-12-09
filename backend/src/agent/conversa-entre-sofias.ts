@@ -5,7 +5,7 @@
  *    de propósito: ela reativa e passa o bastão). Mas as ações de preço copiadas da comercial mandavam
  *    "chame consultar_horarios e ofereça dois horários concretos" — sem a ferramenta, o modelo inventou
  *    "quarta 9h ou quinta 8h30" e disse "fica reservado pro seu nome". Nada foi marcado na franquia
- *    (dois pacientes reais na mesma semana: Sergio e Giovanni). A regra abaixo vai no prompt de toda
+ *    (dois pacientes reais na mesma semana). A regra abaixo vai no prompt de toda
  *    Sofia sem agenda, acima de qualquer ação da unidade.
  *
  * 2. A CONVERSA ANDA JUNTO COM O PACIENTE. Cada Sofia (comercial, resgate…) guarda a conversa dela;

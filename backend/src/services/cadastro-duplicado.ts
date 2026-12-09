@@ -1,7 +1,7 @@
 /**
  * "Esse telefone já tem OUTRO cartão nesta conta?"
  *
- * Caso Wilson (Rio Verde, 15/09/2026): ele tinha RETORNO marcado para as 14h30,
+ * Caso real (Rio Verde, 15/09/2026): ele tinha RETORNO marcado para as 14h30,
  * respondeu ao template de véspera — e a resposta caiu num cartão NOVO, porque o
  * telefone estava gravado com o nono dígito e o WhatsApp entrega sem. O Kommo
  * compara telefone como TEXTO, então não casou. A Sofia abriu ficha em branco,
@@ -17,7 +17,7 @@
  *
  * Por que a busca é pelos ÚLTIMOS 8 DÍGITOS: é o que sobrevive às duas formas do
  * mesmo número (com e sem o nono dígito) e ao DDD escrito de jeitos diferentes.
- * Confirmado no Kommo: `?query=92135721` devolve os DOIS cartões do Wilson.
+ * Confirmado no Kommo: `?query=92135721` devolve os DOIS cartões do paciente.
  *
  * ATENÇÃO — a franquia NÃO busca por telefone. `/api/clients/search` ignora em
  * silêncio os parâmetros `whatsapp`/`phone`/`telefone` e devolve a primeira

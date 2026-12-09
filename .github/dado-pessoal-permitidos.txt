@@ -1,0 +1,11 @@
+# Valores que o dado-pessoal-no-diff.mjs deixa passar. Um por linha:
+#   cpf|telefone|email  <valor>   # motivo
+#   caminho  <glob>               # arquivo inteiro fora da varredura (ex.: caminho docs/exemplos/**)
+# Só entra aqui o que é PÚBLICO ou INVENTADO (CPF de exemplo de gerador, contato comercial já divulgado). Dado de paciente NUNCA entra aqui:
+# tira-se do commit. Para uma linha só, prefira o marcador `dado-ficticio` na própria linha.
+# (este arquivo não é lido pelo detector, para não virar o lugar onde o dado vaza)
+
+# CPFs de exemplo que todo gerador/validador usa (válidos pelo dígito, mas de ninguém)
+cpf 529.982.247-25   # exemplo clássico de validadores
+cpf 111.444.777-35   # exemplo clássico de validadores
+cpf 123.456.789-09   # sequência didática

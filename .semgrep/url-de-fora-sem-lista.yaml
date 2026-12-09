@@ -1,0 +1,42 @@
+rules:
+  - id: agente-url-de-fora-sem-lista-de-permitidos
+    languages: [typescript]
+    severity: ERROR
+    mode: taint
+    paths:
+      exclude:
+        - "*.test.ts"
+    pattern-sources:
+      - pattern: req.body
+      - pattern: req.query
+      - pattern: req.params
+    pattern-sanitizers:
+      # depois de passar pela checagem da lista (`urlPermitida(url)`, `assertHostPermitido(url)`…), a variável conta como limpa
+      - by-side-effect: true
+        patterns:
+          - pattern: $F($X)
+          - metavariable-regex:
+              metavariable: $F
+              regex: '(?i).*(permitid|allowlist|allowed|assert.*host|validar.*url|hostliberado).*'
+          - focus-metavariable: $X
+      # URL que COMEÇA por um host fixo (`https://…` ou `${env.ALGO}/…`): o que vem de fora só entra no caminho ou na query, não escolhe o destino
+      - pattern-regex: '`(?:https?://|\$\{(?:process\.)?env\.[^}]*\})[^`]*`'
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: fetch($URL, ...)
+              - pattern: axios($URL, ...)
+              - pattern: axios.$M($URL, ...)
+              - pattern: got($URL, ...)
+              - pattern: got.$M($URL, ...)
+              - pattern: http.request($URL, ...)
+              - pattern: https.request($URL, ...)
+              - pattern: http.get($URL, ...)
+              - pattern: https.get($URL, ...)
+          - focus-metavariable: $URL
+    message: >-
+      URL de uma requisição DE SAÍDA que vem de `req.body`/`req.query`/`req.params` sem passar por uma lista de permitidos. Quem manda a URL
+      escolhe para onde o servidor chama (SSRF) e, se a chamada leva token no cabeçalho, para onde o token vai. Valide o host contra uma lista
+      fechada antes (como `urlPermitida` em services/knowledge-links.service.ts).
+    metadata:
+      fato-da-casa: "a auditoria achou um token enviado a URL vinda de fora (classe que análise estática pega)"

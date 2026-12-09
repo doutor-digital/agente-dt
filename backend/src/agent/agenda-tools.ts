@@ -560,7 +560,7 @@ export function buildBuscarPaciente({ unit, recorder, kommo, telefoneDaConversa,
         if (!semGravar) await guardarPaciente(fresca.id, args.leadId, batem[0].idClient);
 
         // Achar o cadastro não basta: o texto antigo mandava agendar, e a Sofia
-        // agendava — inclusive para quem já tinha horário marcado (caso Wilson,
+        // agendava — inclusive para quem já tinha horário marcado (caso real,
         // 15/09/2026). Antes de liberar, olhar o que ele já tem.
         const idClient = batem[0].idClient;
         if (idClient !== null) {

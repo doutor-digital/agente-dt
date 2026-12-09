@@ -1,7 +1,7 @@
 /**
  * "Esse paciente já tem consulta marcada?" — a pergunta que faltava antes de agendar.
  *
- * Caso Wilson (Rio Verde, 15/09/2026): ele tinha RETORNO marcado para 15/09 às 14h30
+ * Caso real (Rio Verde, 15/09/2026): ele tinha RETORNO marcado para 15/09 às 14h30
  * pela Kamila. Recebeu o template de véspera, respondeu "2e meia" — e a resposta caiu
  * num cartão NOVO, porque o telefone estava gravado com o nono dígito e o WhatsApp
  * entrega sem. A Sofia abriu ficha em branco, tratou um paciente de 12 dias como
@@ -15,7 +15,7 @@
  * sem nunca olhar o que ele já tinha.
  *
  * FUSO: a franquia devolve `dateAttendance` em UTC de verdade (ancorado na conversa do
- * Wilson: ele combinou 16h, a API devolve 19:00Z). Renderizar aqui em hora local da
+ * Caso real: o paciente combinou 16h, a API devolve 19:00Z). Renderizar aqui em hora local da
  * unidade — nunca em UTC, que foi como me enganei três vezes no mesmo dia.
  */
 
@@ -25,7 +25,7 @@ const DESMARCADO = 57;
 /** Recorte do que `SpineService.getClient` devolve — mesmos nomes de campo. */
 export interface AgendamentoDoPaciente {
   idSchedule: number | null;
-  /** ISO da franquia; é UTC de verdade (ancorado na conversa do Wilson). */
+  /** ISO da franquia; é UTC de verdade (ancorado na conversa do caso real). */
   dateAttendanceUtc: string | null;
   categoryName: string | null;
   idStatus: number | null;

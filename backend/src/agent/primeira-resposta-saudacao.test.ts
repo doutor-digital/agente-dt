@@ -10,7 +10,7 @@
  * `renderFirstTurnBoost` (prompt-composer.ts) que obriga saudação + apresentação. A resposta sai
  * com cara de continuação de uma conversa que nunca começou.
  *
- * Caso real, conversa cmxe0gm510d1buu012wvd0y04 (+5515997459586, Salto): 22:18 paciente "Qual é
+ * Caso real, conversa cmxe0gm510d1buu012wvd0y04 (Salto): 22:18 paciente "Qual é
  * o custo da consulta particular?", 22:19 paciente "Boa noite", 22:19 Sofia "Fico no aguardo,
  * viu: me conta onde é a sua dor..." — sem saudação. Só 3 mensagens na conversa inteira.
  *
@@ -18,7 +18,7 @@
  * não quantas vezes o paciente falou antes dela.
  *
  * CAMINHO B — "só um cumprimento" atropelando o primeiro turno: ver o comentário antes do teste
- * (c), mais abaixo. Caso real, conversa cmxevm5e300srpo01mrrclvp5 (+5511914556711, Salto, 08/12
+ * (c), mais abaixo. Caso real, conversa cmxevm5e300srpo01mrrclvp5 (Salto, 08/12
  * 15:50 UTC).
  */
 import { test } from 'node:test';
@@ -99,7 +99,7 @@ test('(b) depois que a IA já respondeu, o bloco de primeira mensagem não entra
  * diga que está à disposição e PARE... duas linhas no máximo") sempre que a fala do turno é só
  * um cumprimento — INCLUSIVE no primeiro turno, junto com `<primeiro_turno>` no mesmo `dynamic`.
  *
- * Caso real, conversa cmxevm5e300srpo01mrrclvp5 (+5511914556711, Patrícia S. Fabricio, Salto,
+ * Caso real, conversa cmxevm5e300srpo01mrrclvp5 (Salto,
  * 08/12 15:50 UTC): paciente mandou só "Boa tarde" como PRIMEIRA mensagem da conversa (isFirstTurn
  * = true) e a Sofia respondeu "Boa tarde! Estou à disposição por aqui, como posso te ajudar?" —
  * sem apresentação da clínica, porque o modelo seguiu `<so_um_cumprimento>` em vez de

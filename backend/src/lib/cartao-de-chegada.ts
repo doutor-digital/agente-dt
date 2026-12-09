@@ -24,6 +24,12 @@ export function marcarConsultaNoTurno(traceId: string): void {
   marcados.set(traceId, agora);
 }
 
+/** Só olha a marca (NÃO consome): a conferência do caminho antigo da resposta segurada precisa saber se o turno marcou consulta sem tirar o cartão de chegada do envio. */
+export function consultaMarcadaSemConsumir(traceId: string): boolean {
+  const em = marcados.get(traceId);
+  return em !== undefined && Date.now() - em <= TTL_MS;
+}
+
 /** Consome a marca: cada turno manda no máximo um cartão. */
 export function consultaMarcadaNoTurno(traceId: string): boolean {
   return marcados.delete(traceId);

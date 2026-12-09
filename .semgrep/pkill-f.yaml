@@ -1,0 +1,19 @@
+rules:
+  - id: agente-pkill-f
+    languages: [generic]
+    severity: ERROR
+    paths:
+      include:
+        - "*.sh"
+        - "*.bash"
+        - "*.yml"
+        - "*.yaml"
+        - "*.rb"
+        - "Dockerfile*"
+        - "Makefile"
+    pattern-regex: '(?m)^(?!\s*(#|//|\*)).*\bpkill\s+(?:-[A-Za-z0-9]+\s+)*(?:-[A-Za-z0-9]*f[A-Za-z0-9]*|--full)\b'
+    message: >-
+      `pkill -f` casa o nome inteiro da linha de comando de QUALQUER processo, inclusive o próprio shell que o chamou e o que você não queria.
+      Regra da casa: nunca. Ache o PID (pgrep, `docker ps`, o arquivo de PID) e mate esse PID.
+    metadata:
+      fato-da-casa: "regra da casa: nunca pkill -f"
