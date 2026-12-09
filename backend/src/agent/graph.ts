@@ -20,6 +20,7 @@ import { listEnabledLeadFieldRules } from '../services/lead-field-rules.service.
 import { createChatModel, invokeChatModel, LlmRecusaError } from '../services/openai.service.js';
 import { askedForName, capturaRigidaLigada, detectNameDisclosure, looksLikeName, titleCaseName, tituloJaTrazONome } from './name-capture.js';
 import { aplicarGuardrail } from './guardrail.js';
+import { ID_AUTOMACAO_SAUDACAO, registrarSecoDaSaudacao } from './saudacao-pela-hora.js';
 import { regrasEnsinadasParaATrava } from './sem-promessa-de-reembolso.js';
 import { analiseSecaDoConvenio, contarUmaVezPorTurnoDoConvenio, convenioNotaParecerSeco } from './convenio-nota-parecer.js';
 import { textoSemResposta } from './rajada.js';
@@ -2157,6 +2158,23 @@ export async function buildAgentGraph(
             title: `🛡️ Guardrail reescreveu a resposta (${guard.triggered.join(', ')})`,
             payload: { original: textoFinal, reescrito: guard.text, motivos: guard.triggered },
           });
+        }
+      }
+
+      // Saudação pela hora (saudacao-pela-hora.ts): a troca do cumprimento já está em `guard.text` (só no ligado) e NÃO conta como texto do código (`guard.rewritten`),
+      // então o `validar` segue valendo neste turno. Aqui só se acerta o histórico (`response.content`, que no rewritten já foi acertado acima) e se deixa o rastro ou o seco.
+      // O seco grava só o par «de → para», a hora local e o código do motivo, por cartão (`automacao_simulacoes`); nunca o texto da mensagem.
+      if (guard.saudacao) {
+        const sd = guard.saudacao;
+        if (sd.trocou) {
+          if (!guard.rewritten) response.content = guard.text;
+          await recorder.step({
+            kind: 'THINKING',
+            title: `🕐 Saudação trocada pela hora local (${sd.dito} → ${sd.certo}, ${sd.hora})`,
+            payload: { automacao: ID_AUTOMACAO_SAUDACAO, dito: sd.dito, certo: sd.certo, hora: sd.hora, motivo: sd.motivo },
+          });
+        } else if (sd.estado === 'seco') {
+          registrarSecoDaSaudacao(unit, Number(state.leadId), sd);
         }
       }
 

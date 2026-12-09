@@ -8,6 +8,7 @@ import { carregarRede, semDraSofiaNaDH, type UnidadeDaRede } from './rede-doutor
 import { extrairBotoes } from '../lib/botoes.js';
 import type { Unit } from '@prisma/client';
 import { aplicarGuardrail } from './guardrail.js';
+import { registrarSecoDaSaudacao } from './saudacao-pela-hora.js';
 import { regrasEnsinadasParaATrava } from './sem-promessa-de-reembolso.js';
 import { ofertaDoLead } from '../lib/disparo/oferta.js';
 import { explicarVazamento } from '../services/vazamento.js';
@@ -213,7 +214,9 @@ export async function tratarTextoDaRegua(
     );
     return null;
   }
-  return guard.rewritten ? guard.text : tratado;
+  // a troca da saudação pela hora não conta como `rewritten` (guardrail.ts), mas o texto dela vale aqui; em seco só se anota (códigos e hora, por cartão)
+  if (guard.saudacao?.estado === 'seco') registrarSecoDaSaudacao(unit, args.leadId, guard.saudacao);
+  return guard.rewritten || guard.saudacao?.trocou ? guard.text : tratado;
 }
 
 export async function runAgentFollowUp(args: FollowUpArgs): Promise<string | null> {

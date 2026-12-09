@@ -1505,6 +1505,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/agent/amanha-que-e-hoje.ts',
   },
   {
+    id: 'saudacao-pela-hora',
+    chave: 'SAUDACAO_PELA_HORA_SLUGS',
+    nome: 'Saudação certa para a hora',
+    oQueFaz:
+      'Quando a mensagem da Sofia ABRE com um cumprimento que não serve à hora local da unidade («Bom dia» às 15h, «Boa tarde» às 22h), troca só o cumprimento pelo que serve («Boa tarde», «Boa noite»…) antes de enviar. Usa o mesmo detector da revisora de saída e a mesma tabela de janelas dela; o substituto é o primeiro que serve, na ordem bom dia (04:00–12:29), boa tarde (12:30–18:29), boa noite (18:30–03:59). Medido em 14 dias: 34 mensagens da rede com a saudação fora de hora (3 de régua/cutucada), todas com o cumprimento na abertura.',
+    pegadinha:
+      'Só a ABERTURA (primeira linha com texto, com no máximo 40 caracteres antes do cumprimento) é trocada. NÃO mexe em: despedida e desejo («tenha um bom dia», «uma boa noite»), cumprimento entre aspas ou depois de «disse/falou/escreveu/respondeu» (citação do paciente), «obrigada pelo bom dia», duas saudações na mesma linha, cumprimento numa linha que não é a primeira. Limite conhecido: o detector chama de saudação o cumprimento até 40 caracteres do começo da linha; uma frase curta que não é saudação e tem «bom dia» nesse trecho, sem aspas nem verbo de fala, seria trocada (0 casos em 34 na medição). A hora é a do início do turno na unidade (Boa Vista UTC−4, demais UTC−3), não a do envio. SECO: a resposta NÃO muda; grava em `automacao_simulacoes` só o par «de → para», a hora local e o código do motivo, um registro por cartão (a última decisão do cartão), nunca o texto. Roda no guardrail: vale no Kommo, na régua/cutucada e no CRM novo (a sugestão para o atendente recebe a troca no ligado, sem registro de seco). A troca NÃO conta como reescrita do código: o `validar` segue conferindo o turno.',
+    risco: 'comportamento',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/agent/saudacao-pela-hora.ts',
+  },
+  {
     id: 'sem-carinha',
     chave: 'SEM_CARINHA_SLUGS',
     nome: 'Sem a carinha ☺',

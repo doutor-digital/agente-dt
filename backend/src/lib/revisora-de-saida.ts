@@ -357,7 +357,7 @@ const semAcento = (t: string): string =>
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase();
 
-type Cumprimento = 'bom dia' | 'boa tarde' | 'boa noite';
+export type Cumprimento = 'bom dia' | 'boa tarde' | 'boa noite';
 
 /**
  * Janelas em que cada cumprimento é aceitável, em minutos desde a meia-noite local. SOBREPOSTAS de propósito (quem escreve
@@ -384,23 +384,62 @@ const CUMPRIMENTOS = /\b(bom dia|boa tarde|boa noite)\b/g;
  * "Um bom dia pra você" também. Na dúvida (cumprimento no fim de frase longa) não conta: a regra errar para o lado de não acusar.
  */
 export function cumprimentoForaDeHora(texto: string, hora: Pick<HoraLocal, 'hora' | 'min'>): Violacao | null {
-  const minutos = hora.hora * 60 + hora.min;
-  for (const linha of semAcento(String(texto ?? '')).split('\n')) {
+  const achado = acharCumprimentoForaDeHora(texto, hora);
+  if (!achado) return null;
+  const dois = (n: number) => String(n).padStart(2, '0');
+  return {
+    regra: 'cumprimento_fora_de_hora',
+    motivo: `Disse "${achado.dito}" às ${dois(hora.hora)}:${dois(hora.min)} (hora local da unidade).`,
+    trecho: achado.dito,
+    origem: 'codigo',
+  };
+}
+
+/** Um cumprimento que o detector reconhece como SAUDAÇÃO (perto do começo da linha, não é despedida/desejo): onde está e o que vem antes dele. */
+export interface SaudacaoDoTexto {
+  dito: Cumprimento;
+  /** linha do texto (0 = a primeira) */
+  linha: number;
+  /** posição na linha SEM acento e em minúsculas (igual à da linha original quando esse tratamento não muda o tamanho dela) */
+  indiceNaLinha: number;
+  /** o que vem antes dele na linha, sem acento e em minúsculas */
+  antes: string;
+}
+
+/**
+ * TODAS as saudações do texto, na ordem, pela MESMA regra de `cumprimentoForaDeHora` (que fica com a primeira fora de hora): o conserto em
+ * `agent/saudacao-pela-hora.ts` usa a lista para saber onde está o cumprimento e se há mais de um na mesma linha, sem refazer a regra.
+ */
+export function saudacoesDoTexto(texto: string): SaudacaoDoTexto[] {
+  const achadas: SaudacaoDoTexto[] = [];
+  const linhas = semAcento(String(texto ?? '')).split('\n');
+  for (let i = 0; i < linhas.length; i++) {
+    const linha = linhas[i]!;
     for (const m of linha.matchAll(CUMPRIMENTOS)) {
       const antes = linha.slice(0, m.index).trimEnd();
       if (antes.length > ATE_ONDE_E_SAUDACAO || ANTES_DE_DESPEDIDA.test(antes)) continue;
-      const dito = m[1] as Cumprimento;
-      if (JANELAS[dito].some(([ini, fim]) => minutos >= ini && minutos <= fim)) continue;
-      const dois = (n: number) => String(n).padStart(2, '0');
-      return {
-        regra: 'cumprimento_fora_de_hora',
-        motivo: `Disse "${dito}" às ${dois(hora.hora)}:${dois(hora.min)} (hora local da unidade).`,
-        trecho: dito,
-        origem: 'codigo',
-      };
+      achadas.push({ dito: m[1] as Cumprimento, linha: i, indiceNaLinha: m.index ?? 0, antes });
     }
   }
-  return null;
+  return achadas;
+}
+
+const dentroDaJanela = (c: Cumprimento, minutos: number): boolean => JANELAS[c].some(([ini, fim]) => minutos >= ini && minutos <= fim);
+
+/** A primeira saudação do texto que está fora da janela da hora (o que `cumprimentoForaDeHora` acusa). */
+export function acharCumprimentoForaDeHora(texto: string, hora: Pick<HoraLocal, 'hora' | 'min'>): SaudacaoDoTexto | null {
+  const minutos = hora.hora * 60 + hora.min;
+  return saudacoesDoTexto(texto).find((s) => !dentroDaJanela(s.dito, minutos)) ?? null;
+}
+
+/**
+ * O cumprimento que serve à hora, pela MESMA tabela `JANELAS` (sem faixa nova): o primeiro, na ordem bom dia, boa tarde, boa noite, cuja janela contém o minuto.
+ * Nas faixas que se sobrepõem fica o mais cedo (12h00 = bom dia; 18h00 = boa tarde). Nunca devolve um que o detector acuse.
+ */
+export function cumprimentoQueServeAHora(hora: Pick<HoraLocal, 'hora' | 'min'>): Cumprimento {
+  const minutos = hora.hora * 60 + hora.min;
+  const ordem: Cumprimento[] = ['bom dia', 'boa tarde', 'boa noite'];
+  return ordem.find((c) => dentroDaJanela(c, minutos)) ?? 'boa noite';
 }
 
 export function horaLocalDaUnidade(agora: Date, tz: string | null | undefined): HoraLocal {
