@@ -1622,13 +1622,15 @@ const MODO_JS = String.raw`(function(){
     r.appendChild(ab); r.appendChild(m);
     document.body.appendChild(r); return r;
   }
-  // LINHA ou SOBE (ver o CSS): os botões só sobem para o cabeçalho quando a conversa tem folga (≥ 860 px de largura e o cabeçalho do Chatwoot em 1 linha, a partir de 1280 px de janela);
+  // LINHA ou SOBE (ver o CSS): em «Atual» os botões só sobem para o cabeçalho quando a conversa tem folga (≥ 860 px de largura e o cabeçalho do Chatwoot em 1 linha, a partir de 1280 px de janela); em «WhatsApp Web» a conta é a de baixo;
   // senão ficam numa fileira própria, sem cobrir o nome. No SOBE o JS reserva o espaço dos botões (do «Etapa» até o «Resolver») para o nome terminar em reticências antes deles
   function marcarCabecalhoLinha(){
     var w = document.querySelector('.conversation-details-wrap'), html = document.documentElement; if (!w) return;
     var lw = w.getBoundingClientRect().width; if (!(lw > 0)) return;
-    // computador (≥ 768 px): o cabeçalho fica numa linha só e os botões sobem com a conversa a partir de 400 px; até 800 px de conversa os rótulos viram ícones (marca data-dd-wa-cab-compacto)
-    var comp = !!(window.matchMedia && window.matchMedia('(min-width:768px)').matches), linha = !comp || lw < 400, compacto = !linha && lw < 800;
+    // «Atual» não muda: a regra antiga (≥ 1280 px de janela e ≥ 860 px de conversa) segue valendo sem data-dd-wap (medido: em 1280 px com a lista aberta os botões iam para o cabeçalho também em «Atual»).
+    // «WhatsApp Web» (data-dd-wap), computador (≥ 768 px): o cabeçalho fica numa linha só e os botões sobem com a conversa a partir de 400 px; até 800 px de conversa os rótulos viram ícones (marca data-dd-wa-cab-compacto)
+    var wap = aparenciaLigada(), xl = !!(window.matchMedia && window.matchMedia('(min-width:1280px)').matches);
+    var comp = !!(window.matchMedia && window.matchMedia('(min-width:768px)').matches), linha = wap ? (!comp || lw < 400) : (!xl || lw < 860), compacto = wap && !linha && lw < 800;
     if (linha) { if (html.getAttribute('data-dd-wa-cab-linha') !== '1') html.setAttribute('data-dd-wa-cab-linha', '1'); }
     else if (html.hasAttribute('data-dd-wa-cab-linha')) html.removeAttribute('data-dd-wa-cab-linha');
     if (compacto) { if (html.getAttribute('data-dd-wa-cab-compacto') !== '1') html.setAttribute('data-dd-wa-cab-compacto', '1'); }

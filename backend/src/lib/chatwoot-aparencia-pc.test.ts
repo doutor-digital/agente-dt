@@ -86,7 +86,10 @@ test('PC CSS: cada conserto está no CSS (1 a 13 da varredura)', () => {
   tem('content:"Mais de 24 h sem resposta: só modelo ou nota interna"', 'aviso das 24 h');
   tem(`${P} .reply-box > div:first-child > button[disabled] + div::after`, 'ao lado das abas');
   // 8. emoji
-  tem(`${P} .reply-box .left-wrap > .emoji-dialog{width:22rem!important`, 'seletor de emoji com largura própria');
+  tem(`${P} .reply-box .emoji-dialog{width:22rem!important`, 'seletor de emoji com largura própria (filho de .reply-box__top, não de .left-wrap)');
+  tem('left:0!important;right:auto!important;top:auto!important;bottom:calc(100% + 8px)!important', 'seletor de emoji acima da pílula e dentro da coluna');
+  assert.ok(!CSS_PC.includes('.left-wrap > .emoji-dialog'), 'o seletor antigo nunca casou');
+  assert.ok(/@media \(min-width:768px\)\{\n[^\n]*\.reply-box \.emoji-dialog\{width:22rem/.test(CSS_PC), 'só no computador: no celular o seletor do Chatwoot já cabe e a regra o empurrava para fora da tela (medido em 360 px)');
   tem(`${P} .emoji-dialog h5[data-pc-cat]::after{content:attr(data-pc-cat)`, 'categorias em português');
   // 9. atributos
   tem(`${P} [data-pc-rotulo]::after{content:attr(data-pc-rotulo)`, 'rótulo do atributo');

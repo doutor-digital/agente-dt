@@ -69,9 +69,11 @@ ${P} .reply-box > div:first-child > button[disabled] + div{flex:1 1 auto;min-wid
 ${P} .reply-box > div:first-child > button[disabled] + div::after{content:"Mais de 24 h sem resposta: só modelo ou nota interna";display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font:500 12.5px/1.3 ${FONTE};color:#54656f}
 ${D} .reply-box > div:first-child > button[disabled] + div::after{color:#aebac1}
 
-/* 8. seletor de emoji dentro da coluna da conversa (a grade do rodapé o esticava até a lista) */
-${P} .reply-box .left-wrap > .emoji-dialog{width:22rem!important;max-width:calc(100vw - 24px);height:auto!important;align-self:auto!important;padding:0!important;background:var(--wa-fundo-emoji,#fff)!important;border-radius:16px!important}
-${D} .reply-box .left-wrap > .emoji-dialog{background:#202c33!important}
+/* 8. seletor de emoji dentro da coluna da conversa: no Chatwoot 4.19.1 ele é filho direto de .reply-box__top (não de .left-wrap) e nasce com left:-20rem / bottom:-2.5rem e sem largura (a grade o esticava a 775 px, de dentro da lista até abaixo da janela). Agora (computador, a partir de 768 px): 22 rem, alinhado à esquerda da pílula e ACIMA dela (medido ao vivo). No celular o do Chatwoot já cabe (208 px dentro da tela): ali não se mexe */
+@media (min-width:768px){
+${P} .reply-box .emoji-dialog{width:22rem!important;max-width:calc(100vw - 24px);height:auto!important;left:0!important;right:auto!important;top:auto!important;bottom:calc(100% + 8px)!important;align-self:auto!important;padding:0!important;background:var(--wa-fundo-emoji,#fff)!important;border-radius:16px!important}
+${D} .reply-box .emoji-dialog{background:#202c33!important}
+}
 
 /* 9. atributos do Kommo no painel do contato: rótulo e valor legíveis (o texto original fica, só sem aparecer) */
 ${P} [data-pc-rotulo]{font-size:0!important}
