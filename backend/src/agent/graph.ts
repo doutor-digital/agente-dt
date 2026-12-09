@@ -995,7 +995,7 @@ export async function buildAgentGraph(
       promptDoTurno = dynamicPrompt;
       systemMessage = new SystemMessage(avisoDeIdioma ? `${dynamicPrompt}\n\n${avisoDeIdioma}` : dynamicPrompt);
     }
-    // Chave `explicar-consulta-ao-marcar`: quando o bloco <explicar_consulta> entrou no prompt, um passo no rastro (só na 1ª chamada do turno; sem texto de paciente) para medir quantas vezes entra.
+    // Chave `explicar-consulta-ao-marcar`: quando o bloco <explicar_consulta> entrou no prompt, um passo no rastro (sem texto de paciente) para medir quantas vezes entra. NÃO é «só na 1ª chamada do turno»: roda em toda chamada que não vem logo depois de ferramenta (`!meioDoTurno`), então com `validar-antes-de-enviar` ligada e turno sem ferramenta o passo é gravado 2 vezes no mesmo rastro. A medição (seco e ligado) conta RASTROS DISTINTOS, não passos.
     if (!meioDoTurno && explicarConsultaLigado(unit.slug) && promptTemExplicarConsulta(promptDoTurno)) {
       await recorder.step({
         kind: 'THINKING',

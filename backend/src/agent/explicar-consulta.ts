@@ -158,7 +158,8 @@ export function textoDaConsultaDaUnidade(unit: { [K in 'systemPrompt' | 'sourceP
       corpo = linhasDeBaixo(); // rótulo sozinho na linha: o texto vem embaixo
     } else {
       // A instrução ficou na linha do rótulo e não há aspas. O texto é (a) o que a própria instrução manda dizer («explique que …»), ou (b) as linhas de baixo SE a linha termina em
-      // dois-pontos («responda com este texto:»). Fora disso não há texto: nunca pegar a linha seguinte só porque ela veio depois (era o «Formas de pagamento: …»).
+      // dois-pontos («responda com este texto:») OU em «abaixo», «a seguir» ou «seguinte» (ver o `if` abaixo). Fora disso não há texto: nunca pegar a linha seguinte só porque ela veio depois (era o «Formas de pagamento: …»).
+      // LIMITE CONHECIDO: esse fim de linha vence o «explique que …» (`conteudo`): «…o resultado sai no dia seguinte» pega a linha de baixo, que pode ser alheia. A main é mais larga (com instrução na linha lê SEMPRE a linha de baixo, sem olhar o fim da linha), então não é regressão deste PR.
       const conteudo = cortarNoProximoRotulo(CONTEUDO_DA_INSTRUCAO.exec(mesmaLinha)?.[1]?.trim() ?? CONTEUDO_APOS_DOIS_PONTOS.exec(mesmaLinha)?.[1]?.trim() ?? '');
       if (/(?::|\b(?:abaixo|a\s+seguir|seguinte))\s*$/i.test(mesmaLinha)) corpo = linhasDeBaixo(); // «…responda com este texto:» / «…responda com o texto abaixo»: o texto vem embaixo, não é o resto da instrução
       else if (conteudo.length >= 60) corpo = conteudo;
