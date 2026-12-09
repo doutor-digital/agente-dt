@@ -25,9 +25,9 @@ export type Estado = 'ligado' | 'seco' | 'desligado';
 
 /**
  * Os que nascem DESLIGADOS em toda unidade, até na de conta própria (lista explícita de ids, nunca por prefixo): os avisos pelo conteúdo da mensagem e a retomada da Sofia
- * (`chatwoot-sofia-retomada`, que manda mensagem a paciente sozinha: o seco dela só existe depois de a Doutor Digital pedir).
+ * (`chatwoot-sofia-retomada`, que manda mensagem a paciente sozinha: o seco dela só existe depois de a Doutor Digital pedir) e os avisos de demora à equipe numa caixa com lista (`chatwoot-demora-equipe`: só a Doutor Digital coloca a caixa no seco e depois no ligado).
  */
-const NASCEM_DESLIGADOS_EM_TODA_UNIDADE: ReadonlySet<string> = new Set(['chatwoot-aviso-desmarcar', 'chatwoot-aviso-comprovante', 'chatwoot-aviso-exame', 'chatwoot-aviso-perdido-voltou', 'chatwoot-sofia-retomada']);
+const NASCEM_DESLIGADOS_EM_TODA_UNIDADE: ReadonlySet<string> = new Set(['chatwoot-aviso-desmarcar', 'chatwoot-aviso-comprovante', 'chatwoot-aviso-exame', 'chatwoot-aviso-perdido-voltou', 'chatwoot-sofia-retomada', 'chatwoot-demora-equipe']);
 
 const ESTADOS: readonly Estado[] = ['ligado', 'seco', 'desligado'];
 
