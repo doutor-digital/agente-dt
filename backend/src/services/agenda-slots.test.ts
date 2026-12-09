@@ -212,3 +212,39 @@ test('a sobreposição é de blocos de 30 min — encostar não é cruzar (achad
   assert.equal(status('08:45'), 'ocupado', '08:45–09:15 cruza');
   assert.equal(status('09:20'), 'ocupado', '09:20–09:50 cruza');
 });
+
+// ── Bloqueio lançado com 1 minuto de folga (13:01–14:59): o primeiro horário não pode escapar ──────────────────
+// Açailândia, 09/12/2026: a franquia tem «ALMOÇO» de terça a sexta 13:01–14:59 e segunda 12:31–14:29. A grade só
+// barrava o horário cujo INÍCIO caía dentro do bloqueio, então o 13:00 saía como livre, a Sofia sondava e a
+// franquia recusava (28 recusas, nenhum aceite em 14 dias).
+test('bloqueio 13:01–14:59 tira o 13:00 (a consulta de 30 min cruza a faixa) e não tira o 12:30 nem o 15:00', () => {
+  const cfg = { start: '12:00', end: '16:00', lunchStart: null, lunchEnd: null, days: [1, 2, 3, 4, 5], slotMinutes: 30 };
+  const bloqueio: AgendaBlockInput[] = [{ dayLocal: DIA, startTime: '13:01', endTime: '14:59', reason: 'ALMOÇO' }];
+  const slots = buildAgenda(cfg, [], RANGE, CEDO, bloqueio);
+  assert.deepEqual(horas(slots, 'bloqueado'), ['13:00', '13:30', '14:00', '14:30']);
+  assert.deepEqual(horas(slots, 'livre'), ['12:00', '12:30', '15:00', '15:30']);
+});
+
+test('bloqueio 12:31–14:29 (segunda de Açailândia) tira 12:30 a 14:00 e deixa o 12:00 e o 14:30', () => {
+  const cfg = { start: '12:00', end: '15:00', lunchStart: null, lunchEnd: null, days: [1, 2, 3, 4, 5], slotMinutes: 30 };
+  const bloqueio: AgendaBlockInput[] = [{ dayLocal: DIA, startTime: '12:31', endTime: '14:29', reason: 'ALMOÇO' }];
+  const slots = buildAgenda(cfg, [], RANGE, CEDO, bloqueio);
+  assert.deepEqual(horas(slots, 'bloqueado'), ['12:30', '13:00', '13:30', '14:00']);
+  assert.deepEqual(horas(slots, 'livre'), ['12:00', '14:30']);
+});
+
+test('bloqueio em hora cheia segue igual: encostar não é cruzar (12:30 antes de 13:00–15:00 fica livre)', () => {
+  const cfg = { start: '12:00', end: '16:00', lunchStart: null, lunchEnd: null, days: [1, 2, 3, 4, 5], slotMinutes: 30 };
+  const bloqueio: AgendaBlockInput[] = [{ dayLocal: DIA, startTime: '13:00', endTime: '15:00', reason: 'ALMOÇO' }];
+  const slots = buildAgenda(cfg, [], RANGE, CEDO, bloqueio);
+  assert.deepEqual(horas(slots, 'bloqueado'), ['13:00', '13:30', '14:00', '14:30']);
+  assert.deepEqual(horas(slots, 'livre'), ['12:00', '12:30', '15:00', '15:30']);
+});
+
+test('grade de 60 min: o que conta são os 30 min da franquia — 12:00 antes de 12:31–14:29 fica livre', () => {
+  const cfg = { start: '11:00', end: '16:00', lunchStart: null, lunchEnd: null, days: [1, 2, 3, 4, 5], slotMinutes: 60 };
+  const bloqueio: AgendaBlockInput[] = [{ dayLocal: DIA, startTime: '12:31', endTime: '14:29', reason: 'ALMOÇO' }];
+  const slots = buildAgenda(cfg, [], RANGE, CEDO, bloqueio);
+  assert.deepEqual(horas(slots, 'bloqueado'), ['13:00', '14:00']);
+  assert.deepEqual(horas(slots, 'livre'), ['11:00', '12:00', '15:00']);
+});
