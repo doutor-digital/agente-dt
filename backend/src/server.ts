@@ -37,6 +37,7 @@ import { startPausaEquipeVoltaWorker, stopPausaEquipeVoltaWorker } from './lib/p
 import { startLeadPausaWorker, stopLeadPausaWorker } from './lib/lead-pausa-worker.js';
 import { startSlaAlertWorker, stopSlaAlertWorker } from './lib/sla-alert-worker.js';
 import { startSemRespostaWorker, stopSemRespostaWorker } from './lib/sem-resposta-worker.js';
+import { startSemRespostaGrupoWorker, stopSemRespostaGrupoWorker } from './lib/sem-resposta-grupo.js';
 import { ROTA_WEBHOOK_KOMMO, parserDoWebhookKommo } from './lib/parser-webhook-kommo.js';
 import { guardarCorpoCruSeForRota } from './lib/corpo-cru-webhook.js';
 import { startAgendamentoPerdidoWorker, stopAgendamentoPerdidoWorker } from './lib/agendamento-perdido-worker.js';
@@ -328,6 +329,7 @@ async function main(): Promise<void> {
       startLeadPausaWorker();
       startSlaAlertWorker();
       startSemRespostaWorker();
+      startSemRespostaGrupoWorker();
       startAgendamentoPerdidoWorker();
       startPrometeuSemMarcarWorker();
       startEtiquetasAutoWorker();
@@ -445,6 +447,7 @@ async function main(): Promise<void> {
       stopLeadPausaWorker();
       stopSlaAlertWorker();
       stopSemRespostaWorker();
+      stopSemRespostaGrupoWorker();
       stopAgendamentoPerdidoWorker();
       stopPrometeuSemMarcarWorker();
       stopEtiquetasAutoWorker();
