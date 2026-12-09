@@ -92,7 +92,7 @@ function primeiroNomeDe(bruto: string | null | undefined, fonte: 'titulo' | 'con
   if (fonte === 'titulo' && TITULO_AUTOMATICO.test(s)) return null;
   s = s.replace(DATA_E_RESTO, '').replace(COMPLEMENTO, '').trim();
   if (!s || /\d/.test(s)) return null; // telefone, "Lead 123", número solto
-  // "/" separa quem escreve de quem é o paciente ("Milena/Leomar dos Santos"); "_" e "~" são enfeite de perfil.
+  // "/" separa quem escreve de quem é o paciente ("Fulana/Fulano dos Santos"); "_" e "~" são enfeite de perfil.
   s = s.replace(/[/_~*"“”]+/g, ' ').replace(/\s+/g, ' ').trim();
 
   let palavras = s.split(' ').filter(Boolean);

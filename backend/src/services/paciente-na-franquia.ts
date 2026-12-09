@@ -175,8 +175,8 @@ export function estadoConsultaPeloTelefone(slug: string, env: NodeJS.ProcessEnv 
 /**
  * A MESMA pergunta, mas pelo TELEFONE (chave `consulta-pelo-telefone`) — para o cartão novo e vazio de quem já tem cadastro na franquia.
  *
- * Caso Sérgio (Petrópolis, lead 5979131, 16/11/2026): o WhatsApp era da Natalia, o cartão «Lead 25 16/11/2026» e a consulta (17/11 11:30) estava no
- * nome do Sérgio. O cartão nem dizia que ele agendou, então `perguntarAFranquia` deu falso, a Sofia NÃO consultou nada e escreveu «olhei aqui e
+ * Caso real (Petrópolis, lead 5979131, 16/11/2026): o WhatsApp era de uma familiar, o cartão «Lead 25 16/11/2026» e a consulta (17/11 11:30) estava no
+ * nome do paciente. O cartão nem dizia que ele agendou, então `perguntarAFranquia` deu falso, a Sofia NÃO consultou nada e escreveu «olhei aqui e
  * não encontrei nenhuma consulta marcada em seu nome» — um «olhei» que nunca aconteceu (o passo do turno é «IA respondeu (sem tool call)»).
  * A busca por NOME (acima) não acharia mesmo: o nome do cartão e o do WhatsApp não são o do paciente. O índice local de telefones da franquia
  * (`franquia_telefones`) já sabia o cadastro 378192 desde 10/11.

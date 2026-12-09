@@ -13,12 +13,20 @@ const F = '"Segoe UI","Helvetica Neue",Helvetica,Arial,sans-serif';
 const svg = (d: string, cor = '#54656f', w = 2) =>
   `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='${cor}' stroke-width='${w}' stroke-linecap='round' stroke-linejoin='round'>${d}</svg>`)}")`;
 const VOLTA = (cor: string) => svg("<path d='M19 12H5'/><path d='m12 19-7-7 7-7'/>", cor);
+// Cabeçalho em computador: a barra Etapa/Tarefas é position:absolute e ancora pela direita da conversa (right:180px em chatwoot-modo-whatsapp.ts, conta feita só para o grupo Resolver/Arquivar).
+// A lupa é irmã à esquerda desse grupo e a conta não a conhecia: o «Tarefas» a cobria (medido em produção, #655). A barra precisa terminar FOLGA px antes da borda esquerda da lupa.
+// A largura do grupo VARIA (conversa arquivada: «Desarquivar» é ~23 px mais largo que «Arquivar»; resolvida: «Reabrir»), então um número fixo não serve: o JS (psBarra) mede a caixa real da lupa
+// e grava --dd-wa-lupa-dir na conversa; a regra usa essa medida e, no instante antes da 1ª medida, o padrão abaixo (grupo de 172 px).
+// Na linha própria (data-dd-wa-cab-linha: celular, tablet, conversa estreita) a barra não é absoluta e nada muda. Em «Atual» esta CSS e esta medida nem existem (tudo escopado em html[data-dd-wap]).
+const LUPA_LADO = 40, LUPA_VAO = 8, TAREFAS_FOLGA = 6, GRUPO_PADRAO = 172, AR_DIREITA = 16;
+const BARRA_DIR_PADRAO = AR_DIREITA + GRUPO_PADRAO + LUPA_VAO + LUPA_LADO + TAREFAS_FOLGA;
 const LUPA = "<circle cx='11' cy='11' r='7'/><path d='m20 20-3.5-3.5'/>";
 
 export const CSS_PESQUISA = `
-${P} [data-wap-lupa]{width:40px;height:40px;border:0;border-radius:50%;background:transparent;cursor:pointer;display:grid;place-items:center}
+${P} [data-wap-lupa]{width:${LUPA_LADO}px;height:${LUPA_LADO}px;border:0;border-radius:50%;background:transparent;cursor:pointer;display:grid;place-items:center}
 ${P} [data-wap-lupa]::before{content:"";width:20px;height:20px;background:#54656f;-webkit-mask:${svg(LUPA, 'black')} center/20px no-repeat;mask:${svg(LUPA, 'black')} center/20px no-repeat}
 ${P} [data-wap-lupa]:hover{background:rgba(11,20,26,.06)}
+${P}:not([data-dd-wa-cab-linha]) .conversation-details-wrap:has([data-wap-lupa])>div.border-b.h-10{right:var(--dd-wa-lupa-dir,${BARRA_DIR_PADRAO}px)}
 @media (max-width:767px){ ${P} [data-wap-lupa]{display:none} }
 ${P} section > div.max-w-sm.fixed div.w-full:has(> span > button > .i-ph-chat-circle-dots) button[data-wap-bt=pesq]::before{background-image:${svg(LUPA, '#111b21')}!important}
 ${P} section > div.max-w-sm.fixed div.w-full:has(> span > button > .i-ph-chat-circle-dots) [data-wap-bt=pesq]::after{content:"Pesquisar"}
@@ -66,9 +74,14 @@ export const LOGICA_PESQUISA_JS = String.raw`
     if (a < 0 || b < 0 || b < a) return null;
     return { a: a, ao: ini - partes[a].ini, b: b, bo: fim - partes[b].ini };
   }
+  // quanto a barra Etapa/Tarefas recua da borda direita da conversa para o «Tarefas» terminar «folga» px antes da lupa («» quando a lupa não tem caixa na tela: escondida ou sem medida)
+  function direitaBarra(dirConversa, esqLupa, largLupa, folga){
+    if (!(largLupa > 0) || !(dirConversa > esqLupa)) return '';
+    return Math.round(dirConversa - esqLupa + folga) + 'px';
+  }
   function volta(i, n){ return n > 0 ? ((i % n) + n) % n : -1; }
   function rotuloAchado(i, n, tem){ return n > 0 ? (i + 1) + ' de ' + n : (tem ? 'nada' : ''); }
-  return { tira: tira, semAcento: semAcento, acharTrechos: acharTrechos, ondeCai: ondeCai, volta: volta, rotuloAchado: rotuloAchado };
+  return { tira: tira, semAcento: semAcento, acharTrechos: acharTrechos, ondeCai: ondeCai, direitaBarra: direitaBarra, volta: volta, rotuloAchado: rotuloAchado };
 `;
 
 /**
@@ -183,19 +196,33 @@ export const GLUE_PESQUISA_JS = String.raw`
   }
 
   // ── o laço (1 s): liga, mantém e desfaz ──
+  // a medida da barra Etapa/Tarefas (computador): depois de a lupa existir, mede a caixa REAL dela e grava --dd-wa-lupa-dir na conversa; refaz a cada volta do laço (troca de conversa,
+  // arquivar/desarquivar, resolver/reabrir e redimensionar mudam a largura do grupo Resolver/Arquivar e, com ela, a posição da lupa). Devolve true quando a medida MUDOU (o laço então refaz a Etapa)
+  function psBarra(){
+    var w = document.querySelector('.conversation-details-wrap'); if (!w || !w.style) return false;
+    var l = w.querySelector('[data-wap-lupa]'), v = '';
+    if (l && !document.documentElement.hasAttribute('data-dd-wa-cab-linha')) { var rw = w.getBoundingClientRect(), rl = l.getBoundingClientRect(); v = LP.direitaBarra(rw.right, rl.left, rl.width, ${TAREFAS_FOLGA}); }
+    if ((w.style.getPropertyValue('--dd-wa-lupa-dir') || '') === v) return false;
+    if (v) w.style.setProperty('--dd-wa-lupa-dir', v); else w.style.removeProperty('--dd-wa-lupa-dir');
+    return true;
+  }
   function limparPesquisa(){
     psFechaPesquisa(false); psTodos('[data-wap-lupa],[data-wap-bt=pesq]', psTira);
+    psTodos('.conversation-details-wrap', function(w){ if (w.style && w.style.removeProperty) w.style.removeProperty('--dd-wa-lupa-dir'); });
     pq.conv = null;
   }
   function atualizarPesquisa(){
     if (!visualWap()) { if (psAtivo) { psAtivo = false; limparPesquisa(); } return; }
     psAtivo = true;
+    var mudou = false;
     try { psLupa(); } catch (e) {}
+    try { mudou = psBarra(); } catch (e) {}
     var id = psConvId(); if (id !== pq.conv) { pq.conv = id; try { psFechaPesquisa(false); } catch (e) {} }
     try { // pesquisa aberta e chegou mensagem (ou a transcrição entrou no balão): refaz a busca sem esperar a próxima tecla
       var bar = document.querySelector('[data-wap-pesq]'), inp = bar && bar.querySelector('input');
       if (inp && !pq.t && LP.semAcento(LP.tira(inp.value)) && psAssinatura() !== pq.sig) psBusca(inp.value, true);
     } catch (e) {}
+    return mudou;
   }
 `;
 

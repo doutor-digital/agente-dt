@@ -1,0 +1,13 @@
+# Lido pelo Semgrep (analise-estatica.yml). Existir este arquivo DESLIGA a lista padrão do programa, que ignora `test/`, `tests/` e arquivos de teste:
+# aqui os testes SÃO alvo (regras de teste, como o dia da semana escrito à mão). O .gitignore continua valendo.
+:include .gitignore
+
+# regras próprias e seus casos de teste (de propósito cheios de exemplo ruim; o workflow já copia as regras para fora da árvore)
+.semgrep/
+# saída de ferramentas locais e rascunho
+graphify-out/
+scratchpad/
+# dependências e artefatos
+node_modules/
+dist/
+pnpm-lock.yaml

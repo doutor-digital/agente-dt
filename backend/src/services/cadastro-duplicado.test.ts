@@ -18,7 +18,7 @@ const irmao = (p: Partial<CartaoIrmao> & { leadId: number }): CartaoIrmao => ({
 });
 
 test('a chave sobrevive às duas formas do mesmo número', () => {
-  // foi exatamente essa diferença que criou o cartão novo do Wilson
+  // foi exatamente essa diferença que criou o cartão novo do paciente
   const comNove = chaveTelefone('64992135721');
   const semNove = chaveTelefone('+556492135721');
   assert.equal(comNove, semNove);
@@ -87,7 +87,7 @@ test('divergência vira handoff, não negociação de horário', () => {
 });
 
 test('a data sai em hora LOCAL, não em UTC', () => {
-  // 1789493400 = 15/09/2026 17:30 UTC = 14:30 em São Paulo — o horário real do Wilson
+  // 1789493400 = 15/09/2026 17:30 UTC = 14:30 em São Paulo — o horário real do caso
   const d = escolherIrmao([irmao({ leadId: 1, dataConsulta: 1789493400 })], 2)!;
   const t = avisoDeCartaoDuplicado(d, TZ);
   assert.match(t, /14:30/);

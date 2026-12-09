@@ -137,9 +137,9 @@ export function historicoSilencia(raw: any): boolean {
   return importadaDaKommo(raw) ? intactaDesdeAImportacao(raw) : true;
 }
 /** Arquivo que mesmo assim vale no funil: tem etapa (a do Kommo, gravada na unificação). */
-export function arquivoComEtapa(raw: any): boolean {
+export function arquivoComEtapa(raw: any, agora: Date = new Date()): boolean {
   const etapa = raw?.custom_attributes?.etapa;
-  return ehArquivo(raw) && typeof etapa === 'string' && etapa.trim() !== '';
+  return ehArquivo(raw, agora) && typeof etapa === 'string' && etapa.trim() !== '';
 }
 /* GERENTE_DA_CAIXA (re-exportada acima): caixa → agente gerente (lead quente parado vai para ela; decisão 26 do João). Parauapebas: Cleia (id 4). */
 /**

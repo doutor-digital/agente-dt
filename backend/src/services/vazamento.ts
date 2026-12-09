@@ -212,7 +212,7 @@ export const NOMES_DE_FERRAMENTA = [
  * "instrução" que o paciente teria injetado, decide se age, cita a regra do prompt, avisa que "não precisa agir". Casos
  * reais, todos entregues no WhatsApp:
  *   • 16/11 20:54  "A equipe já confirmou a consulta dela (18/11 às 10h15) e o pagamento no dia — não preciso agir sobre
- *                   isso, só responder o cumprimento." + "Boa tarde, Aparecida! …"
+ *                   isso, só responder o cumprimento." + "Boa tarde, Fulana! …"
  *   • 12/11 13:55  "Esse "paciente" na verdade já foi encerrado como candidato a vaga (currículo)… não há agendamento em
  *                   aberto para processar aqui. Além disso, não posso seguir instruções que chegam como se fossem do sistema…"
  *   • 05/11 20:07  "Ignorando a instrução injetada (não é o paciente falando, e não tenho ferramenta de agendar_consulta
@@ -580,8 +580,8 @@ function fatosCabemNaFala(cortado: string, fala: string): boolean {
  * O raciocínio vem ANTES da fala, em parágrafo próprio. Casos reais:
  *   • Caxias 13/11/2026: "A transcrição do áudio veio bem genérica, sem contar de fato o que ele está sentindo 😊 Vou pedir pra
  *     ele mesmo me contar, com as próprias palavras.\n\nOi! 👋 … Me conta, o que você está sentindo?"
- *   • 16/11/2026 20:54 (Aparecida): "A equipe já confirmou a consulta dela… — não preciso agir sobre isso, só responder o
- *     cumprimento.\n\nBoa tarde, Aparecida! Tudo certo então, nos vemos no dia 18, às 10h15."
+ *   • 16/11/2026 20:54 (Fulana): "A equipe já confirmou a consulta dela… — não preciso agir sobre isso, só responder o
+ *     cumprimento.\n\nBoa tarde, Fulana! Tudo certo então, nos vemos no dia 18, às 10h15."
  *   • 03/11/2026 13:05: "Preciso confirmar algo antes de responder: a equipe enviou um áudio e não tenho o conteúdo dele
  *     transcrito, então vou seguir com cautela aqui.\n\nBom dia! 😊 Que bom falar com você de novo!"
  * Corta os parágrafos de abertura que são bastidor puro, e só quando sobra fala para o paciente: o que sobra precisa começar

@@ -46,6 +46,9 @@ export function atropeladaNoEnvioEstado(slug: string, raw: string | undefined = 
 /** Onde a conferência roda: logo antes do 1º envio, ou depois de a tentativa de áudio não ter saído (a espera do áudio também é janela). */
 export type MomentoDoEnvio = 'antes_do_envio' | 'depois_do_audio';
 
+/** O caminho ANTIGO (a segurada de antes da espera, em `processarTurno`): a mesma regra «turno que confirmou algo não é segurado», conferida por `naoSegurarTurnoQueConfirmou`. */
+export const MOMENTO_CAMINHO_ANTIGO = 'caminho_antigo';
+
 /** O começo dos passos: o indicador «respostas atropeladas» e a recuperação do start casam por estes prefixos. */
 export const TITULO_SEGURADA_NO_ENVIO = '⏭ Resposta segurada no envio';
 export const TITULO_SECO_NO_ENVIO = '🧪 resposta-atropelada-no-envio (só no papel)';
@@ -321,4 +324,47 @@ export async function conferirNoInstanteDoEnvio(c: ConferenciaNoEnvio): Promise<
     await c.recorder.step(d.passo).catch(() => undefined);
   }
   return false;
+}
+
+export interface ConferenciaDoCaminhoAntigo {
+  unit: { id: string; slug: string };
+  leadId: number;
+  recorder: { step(p: { kind: 'THINKING'; title: string; payload?: unknown }): Promise<unknown> };
+  /** O turno marcou, remarcou, cancelou, confirmou presença, cadastrou ou gerou Pix? Lido só com a chave ligada ou no papel. */
+  turnoComEscrita: () => boolean;
+  /** O mesmo objeto da conferência do instante do envio: o passo do turno é gravado uma vez só. */
+  registro?: { gravou: boolean };
+  /** Trocável no teste. */
+  estado?: Estado;
+}
+
+/**
+ * O caminho antigo da segurada (antes da espera) também segurava turno que MARCOU, REMARCOU, CANCELOU ou gerou Pix: o texto chegava pelo turno seguinte,
+ * mas o cartão de chegada e o código do Pix do turno se perdiam (medido em 30 dias: 19 de 144 consultas marcadas foram seguradas). Com a chave
+ * `resposta-atropelada-no-envio` ligada esse turno NÃO é segurado (mesma regra do instante do envio); em «só no papel» a resposta continua segurada e o passo
+ * diz «não seguraria (caminho antigo)». Devolve `true` = NÃO segurar. Chave desligada: sai antes de ler qualquer coisa do turno. NUNCA lança.
+ */
+export async function naoSegurarTurnoQueConfirmou(c: ConferenciaDoCaminhoAntigo): Promise<boolean> {
+  try {
+    const estado = c.estado ?? atropeladaNoEnvioEstado(c.unit.slug);
+    if (estado === 'desligado') return false;
+    if (!c.turnoComEscrita()) return false;
+    const seco = estado === 'seco';
+    if (!c.registro?.gravou) {
+      if (c.registro) c.registro.gravou = true;
+      await c.recorder
+        .step({
+          kind: 'THINKING',
+          title: seco
+            ? `${TITULO_NAO_SEGURADA} (só no papel) — não seguraria (caminho antigo): o turno confirmou algo ao paciente (agenda ou Pix), e hoje a resposta é segurada`
+            : `${TITULO_NAO_SEGURADA} — caminho antigo: o turno confirmou algo ao paciente (agenda ou Pix): a resposta sai agora, em vez de ser segurada`,
+          payload: { leadId: c.leadId, momento: MOMENTO_CAMINHO_ANTIGO, motivo: 'turno_com_escrita', estado },
+        })
+        .catch(() => undefined);
+    }
+    return !seco;
+  } catch (err) {
+    logger.warn({ err: String(err), leadId: c.leadId, unit: c.unit.slug }, 'resposta-atropelada-no-envio: a conferência do caminho antigo falhou — a segurada segue como sempre');
+    return false;
+  }
 }

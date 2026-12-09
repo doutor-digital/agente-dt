@@ -1,0 +1,137 @@
+name: dados-sensiveis
+
+# SEGREDO E DADO PESSOAL NÃO ENTRAM NO REPOSITÓRIO PÚBLICO. Origem: um PR foi reprovado por trazer nome real de paciente; um token da Meta
+# já apareceu em arquivo de apoio; o secret scanning nativo do GitHub só conhece os formatos de provedor e não olha CPF nem telefone.
+#
+# Dois jobs, os dois só sobre o que o PR (ou o push na main) TROUXE, nunca sobre o histórico inteiro:
+#  - segredos    : gitleaks (binário, versão FIXA, checksum conferido; nenhuma action de terceiros), só nos commits do intervalo,
+#                  com --redact (o segredo nunca vai para o log). Regras padrão + .gitleaks.toml (só valores inventados de teste).
+#                  Falso positivo numa linha de fixture: comentário `gitleaks:allow` na própria linha.
+#  - dado pessoal: .github/scripts/dado-pessoal-no-diff.mjs, só nas linhas ADICIONADAS: CPF com dígito verificador válido, celular
+#                  brasileiro que não seja obviamente fictício, e-mail de domínio pessoal. Saída MASCARADA (2 primeiros e 2 últimos dígitos).
+#                  Linha inventada: marcador `dado-ficticio`. Valores permitidos: .github/dado-pessoal-permitidos.txt.
+#
+# MODO do dado pessoal, pela variável de repositório DADO_PESSOAL_MODO (Settings > Secrets and variables > Actions > Variables):
+#     ausente ou «aviso» → anotação amarela, o job passa;   «barrar» → o job FALHA.
+# Nasce em aviso: primeiro se mede o ruído em PRs de verdade. O job de segredos já falha sempre (achado de gitleaks é segredo provável).
+#
+# O QUE ISTO NÃO É:
+#  - NOME DE PESSOA não se detecta por expressão regular: «Maria da Silva» passa. O que sobra é revisão humana e o hábito de usar nome inventado;
+#  - não olha o histórico antigo, imagem, PDF nem arquivo binário;
+#  - não substitui o secret scanning + push protection nativos do GitHub (que seguem ligados); soma-se a eles;
+#  - sem secret nem permissão de escrita: só lê o código e escreve anotação.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: dados-sensiveis-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  GITLEAKS_VERSAO: "8.30.1"
+  # sha256 do gitleaks_8.30.1_linux_x64.tar.gz (conferido contra o gitleaks_8.30.1_checksums.txt da release e contra o arquivo baixado)
+  GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+
+jobs:
+  segredos:
+    name: segredos (gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Intervalo de commits desta rodada
+        id: intervalo
+        env:
+          EVENTO: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_ANTES: ${{ github.event.before }}
+          PUSH_DEPOIS: ${{ github.sha }}
+        run: |
+          if [ "$EVENTO" = "pull_request" ]; then
+            INTERVALO="$PR_BASE..$PR_HEAD"
+          elif [ "$PUSH_ANTES" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$PUSH_ANTES^{commit}" 2>/dev/null; then
+            INTERVALO="-1 $PUSH_DEPOIS"   # primeira vez no ramo, ou rebase que apagou o commit anterior: só o último commit
+          else
+            INTERVALO="$PUSH_ANTES..$PUSH_DEPOIS"
+          fi
+          echo "intervalo=$INTERVALO" >> "$GITHUB_OUTPUT"
+          echo "Commits examinados: $(git rev-list --count $INTERVALO)"
+
+      - name: Instalar o gitleaks (versão fixa, checksum conferido)
+        run: |
+          curl -sSfL --retry 3 -o "$RUNNER_TEMP/gitleaks.tgz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSAO}/gitleaks_${GITLEAKS_VERSAO}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/gitleaks.tgz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/gitleaks"
+          tar -xzf "$RUNNER_TEMP/gitleaks.tgz" -C "$RUNNER_TEMP/gitleaks" gitleaks
+          "$RUNNER_TEMP/gitleaks/gitleaks" version
+
+      - name: Procurar segredo nos commits do intervalo
+        env:
+          INTERVALO: ${{ steps.intervalo.outputs.intervalo }}
+        run: |
+          set +e
+          # --redact: o segredo nunca aparece no log. O relatório JSON (sem o segredo) alimenta só a tabela do resumo.
+          "$RUNNER_TEMP/gitleaks/gitleaks" git --log-opts="$INTERVALO" --redact --no-banner --config .gitleaks.toml \
+            --report-format json --report-path "$RUNNER_TEMP/gitleaks.json" .
+          CODIGO=$?
+          set -e
+          {
+            echo "## Segredos (gitleaks $GITLEAKS_VERSAO)"
+            echo
+            if [ "$CODIGO" -eq 0 ]; then
+              echo "Nenhum segredo nos commits do intervalo \`$INTERVALO\`."
+            else
+              echo "| arquivo:linha | regra | commit |"
+              echo "|---|---|---|"
+              jq -r '.[] | "| `\(.File):\(.StartLine)` | \(.RuleID) | \(.Commit[0:9]) |"' "$RUNNER_TEMP/gitleaks.json"
+              echo
+              echo "Se for valor INVENTADO de fixture, ponha \`gitleaks:allow\` num comentário da própria linha. Se for real: revogue o segredo AGORA (tirar do commit não basta, o repositório é público)."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$CODIGO"
+
+  dado-pessoal:
+    name: dado pessoal (CPF, telefone, e-mail)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Testes do detector
+        run: node --test .github/scripts/dado-pessoal-no-diff.test.mjs
+
+      - name: Linhas adicionadas
+        env:
+          EVENTO: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_ANTES: ${{ github.event.before }}
+          PUSH_DEPOIS: ${{ github.sha }}
+          # ausente = aviso. Variável de repositório: PR de fork não a recebe e cai no aviso, que é o lado seguro.
+          DADO_PESSOAL_MODO: ${{ vars.DADO_PESSOAL_MODO }}
+        run: |
+          if [ "$EVENTO" = "pull_request" ]; then
+            # a base é o ponto de encontro, não a ponta da main: senão o que a main andou depois entraria no diff do PR
+            BASE=$(git merge-base "$PR_BASE" "$PR_HEAD"); HEAD="$PR_HEAD"
+          elif [ "$PUSH_ANTES" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$PUSH_ANTES^{commit}" 2>/dev/null; then
+            BASE=$(git rev-parse "$PUSH_DEPOIS^"); HEAD="$PUSH_DEPOIS"
+          else
+            BASE="$PUSH_ANTES"; HEAD="$PUSH_DEPOIS"
+          fi
+          node .github/scripts/dado-pessoal-no-diff.mjs --base "$BASE" --head "$HEAD"
