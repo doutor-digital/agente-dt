@@ -542,6 +542,20 @@ test('GARANTIA CENTRAL (Business): texto COMUM de 120+ caracteres 60 s depois do
   assert.equal(falasHumanasDaEquipe([entrada, humana]).length, 1);
 });
 
+test('Business: pessoa com 100 a 119 caracteres e frase de modelo («fora do horário», «somos especializados no tratamento»), 90 s depois, PAUSA — o mínimo é 120', () => {
+  const entrada = msg('entrada', em('09:00:00'), 'oi');
+  for (const t of [
+    'Oi! Desculpa a demora, ontem já estávamos fora do horário quando você escreveu. Vamos marcar a avaliação?',
+    'Sim! Somos especializados no tratamento de hérnia de disco e da coluna. Posso te encaixar amanhã às 8h?',
+  ]) {
+    assert.ok(t.length >= 100 && t.length < 120, `${t.length} caracteres`);
+    assert.equal(ehTextoDeModeloDoApp(t), true, 'tem frase de modelo');
+    const humana = msg('saida', em('09:01:30'), t);
+    assert.equal(ehRespostaAutomatica(humana, [entrada, humana]), false, t.slice(0, 25));
+    assert.equal(falasHumanasDaEquipe([entrada, humana]).length, 1);
+  }
+});
+
 test('Business: «especializada» sem «no tratamento» (texto longo, 60 s depois) é pessoa — a regra do modelo não é frouxa', () => {
   const t = 'Oi! Sim, aqui a fisioterapeuta é especializada em coluna e vai te avaliar pessoalmente. Posso te encaixar amanhã às 8h ou às 15h? Me confirma seu nome completo, por favor.';
   assert.ok(t.length >= 120);
