@@ -3,11 +3,13 @@ import assert from 'node:assert/strict';
 import type { Unit, UnitLesson } from '@prisma/client';
 import { aplicarGuardrail } from './guardrail.js';
 import { composeSystemPromptParts } from './prompt-composer.js';
-import { avisoDeConvenioParaOTurno, citaDocumentoNaoAutorizado, convenioDoTurno, documentosQueARegraAutoriza, convenioNotaParecerLigado, documentosDaFrase, regraEnsinadaAutorizaNotaEParecer } from './convenio-nota-parecer.js';
+import { avisoDeConvenioParaOTurno, citaDocumentoNaoAutorizado, convenioDoTurno, documentosQueARegraAutoriza, convenioNotaParecerEstado, convenioNotaParecerLigado, convenioNotaParecerSeco, documentosDaFrase, regraEnsinadaAutorizaNotaEParecer } from './convenio-nota-parecer.js';
 import { avisoDeConvenioDoTurno, semCondicaoDePergunta } from './convenio-no-turno.js';
 import { FRASES, REGRAS, SAIDA, SLUG_DA_TABELA } from './convenio-nota-parecer.casos.js';
 import { AUTOMACOES, verificarCatalogo } from '../lib/automacoes.js';
-import { _esquecerOBancoParaTeste, estadoDaAutomacao } from '../lib/automacoes-estado.js';
+import { _esquecerOBancoParaTeste, _semearParaTeste, estadoDaAutomacao } from '../lib/automacoes-estado.js';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 // Fixtures inventadas: nada de paciente nem de texto real de conversa.
 const SLUG = 'doutor-hernia-teste';
@@ -378,12 +380,16 @@ test('regra que NEGA «notas fiscais» (plural) é veto, não autorização', ()
   });
 });
 
-test('o verbo «parecer» seguido de adjetivo, e «faz parecer», não são o documento; «emissão de parecer» é', () => {
-  for (const f of ['o que pode parecer técnico demais', 'isso vai parecer médico', 'o que faz parecer caro', 'sem medo de parecer exigente']) {
+test('o verbo «parecer»: o ESTRITO nunca o lê como documento; o LARGO só o libera sem adjetivo de documento («parecer técnico/médico/fisioterapêutico» é SEMPRE documento); «emissão de parecer» é', () => {
+  for (const f of ['o que pode parecer técnico demais', 'isso vai parecer médico', 'o que faz parecer caro']) {
     assert.deepEqual(documentosDaFrase(`A clínica emite nota fiscal, ${f}.`), ['nota fiscal'], f);
-    assert.equal(citaDocumentoNaoAutorizado(`Isso é ${f}.`, ['nota fiscal']), false, f);
   }
+  assert.deepEqual(documentosDaFrase('A clínica emite nota fiscal, sem medo de parecer exigente.'), [], '«sem» é marcador: na dúvida, nenhum');
+  // o LARGO (barra): sem adjetivo de documento o verbo passa; com «técnico/médico/fisioterapêutico…» depois, é documento venha o verbo que vier antes
+  for (const f of ['Isso é o que faz parecer caro.', 'Isso é sem medo de parecer exigente.', 'Isso pode parecer caro.']) assert.equal(citaDocumentoNaoAutorizado(f, ['nota fiscal']), false, f);
+  for (const f of ['Isso é o que pode parecer técnico demais.', 'Isso vai parecer médico.', 'Deve parecer fisioterapêutico.', 'Costuma parecer técnico.', 'Isso vai parecer junto.']) assert.equal(citaDocumentoNaoAutorizado(f, ['nota fiscal']), true, f);
   assert.deepEqual(documentosDaFrase('A emissão de parecer é nossa.'), ['parecer']);
+  assert.deepEqual(documentosDaFrase('Com emissão de parecer fisioterapêutico.'), ['parecer']);
   assert.equal(citaDocumentoNaoAutorizado('A emissão de parecer fica por conta do plano.', ['nota fiscal']), true);
   assert.equal(citaDocumentoNaoAutorizado('Com parecer fisioterapêutico, sim.', ['nota fiscal']), true);
 });
@@ -432,4 +438,88 @@ test('(09/12, achado 2) «Emitimos recibo, mas notas fiscais não.» e as varia�
     const aviso = avisoDeConvenioParaOTurno(unidade({ systemPrompt: 'Atendimento de WhatsApp.' }), [lesson(regra)], 'aceita plano?', []);
     assert.doesNotMatch(aviso, /COM nota fiscal/);
   });
+});
+
+// ── modo seco ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** A chave `convenio-nota-parecer` gravada como «seco» na unidade (a trava de reembolso, essa, ligada pela lista). */
+function emSeco<T>(fn: () => T): T {
+  return comChaves(TRAVA, () => {
+    _semearParaTeste([{ slug: SLUG, automacao: 'convenio-nota-parecer', estado: 'seco' }]);
+    try {
+      return fn();
+    } finally {
+      _esquecerOBancoParaTeste();
+    }
+  });
+}
+
+test('SECO: a chave tem três estados; só `ligado` muda o prompt e a trava, `seco` não', () => {
+  comChaves({ CONVENIO_NOTA_PARECER_SLUGS: undefined }, () => {
+    assert.equal(convenioNotaParecerEstado(SLUG), 'desligado');
+    assert.equal(convenioNotaParecerSeco(SLUG), false);
+  });
+  comChaves({ CONVENIO_NOTA_PARECER_SLUGS: SLUG }, () => {
+    assert.equal(convenioNotaParecerEstado(SLUG), 'ligado');
+    assert.equal(convenioNotaParecerLigado(SLUG), true);
+    assert.equal(convenioNotaParecerSeco(SLUG), false);
+  });
+  emSeco(() => {
+    assert.equal(convenioNotaParecerEstado(SLUG), 'seco');
+    assert.equal(convenioNotaParecerLigado(SLUG), false);
+    assert.equal(convenioNotaParecerSeco(SLUG), true);
+    assert.deepEqual(documentosQueARegraAutoriza(SLUG, [REGRA_CONVENIO_COM_NOTA]), [], 'em seco a trava não ganha autorização nenhuma');
+  });
+  assert.equal(AUTOMACOES.find((a) => a.id === 'convenio-nota-parecer')?.temSeco, true);
+  assert.deepEqual(verificarCatalogo(AUTOMACOES), []);
+});
+
+test('SECO na trava de saída: o texto é IDÊNTICO ao da chave desligada e o guardrail devolve «autorizaria» (só motivo, documentos e contagem)', () => {
+  const u = unidade({ systemPrompt: ROTEIRO_PROIBE });
+  const entrada = { mensagensDoPaciente: [FALA], regrasEnsinadas: [REGRA_CONVENIO_COM_NOTA] };
+  const desligada = comChaves(TRAVA, () => aplicarGuardrail(RESPOSTA, u, entrada));
+  const seca = emSeco(() => aplicarGuardrail(RESPOSTA, u, entrada));
+  assert.equal(seca.text, desligada.text, 'a resposta é a da main');
+  assert.deepEqual(seca.triggered, desligada.triggered);
+  assert.equal(desligada.seco, undefined);
+  assert.equal(seca.seco?.length, 1);
+  const d = seca.seco![0]!;
+  assert.equal(d.decisao, 'autorizaria');
+  assert.deepEqual(d.documentos, ['nota fiscal', 'parecer']);
+  assert.ok(d.oracoesQueAMainCorta > 0);
+  assert.doesNotMatch(JSON.stringify(d), /onde dói|R\$ 200|convênio\?/i, 'nada de texto de paciente nem da resposta');
+  // ligada, o texto MUDA (é o que o seco mede)
+  assert.notEqual(comChaves(LIGADAS, () => aplicarGuardrail(RESPOSTA, u, entrada)).text, desligada.text);
+});
+
+test('SECO na trava de saída: resposta que cita o que a regra não autorizou (recibo para o plano) vira «barraria»; sem nada a cortar, não registra', () => {
+  const u = unidade({ systemPrompt: ROTEIRO_PROIBE });
+  const entrada = { mensagensDoPaciente: [FALA], regrasEnsinadas: [REGRA_CONVENIO_COM_NOTA] };
+  const comRecibo = 'A consulta sai por R$ 200, com nota fiscal. Depois do Pix te mando o recibo. Com ele você pede o reembolso ao plano. Me conta: onde dói?';
+  const barra = emSeco(() => aplicarGuardrail(comRecibo, u, entrada));
+  assert.equal(barra.seco?.[0]?.decisao, 'barraria');
+  assert.equal(barra.text, comChaves(TRAVA, () => aplicarGuardrail(comRecibo, u, entrada)).text);
+  const limpa = 'A consulta sai por R$ 200. Me conta: onde dói?';
+  assert.equal(emSeco(() => aplicarGuardrail(limpa, u, entrada)).seco, undefined);
+});
+
+test('SECO: o bloco do turno é IDÊNTICO ao da chave desligada (não manda citar nada)', () => {
+  const u = unidade();
+  const lessons = [lesson(REGRA_CONVENIO_COM_NOTA)];
+  const desligado = comChaves(TRAVA, () => avisoDeConvenioParaOTurno(u, lessons, FALA, []));
+  const seco = emSeco(() => avisoDeConvenioParaOTurno(u, lessons, FALA, []));
+  assert.equal(seco, desligado);
+  assert.doesNotMatch(seco, /primeira resposta sobre convênio/);
+});
+
+test('SECO no grafo: o passo seco só registra (motivo e contagem), depois do guardrail, sem escrever na resposta', () => {
+  const graph = readFileSync(fileURLToPath(new URL('./graph.ts', import.meta.url)), 'utf8');
+  const ini = graph.indexOf('for (const d of guard.seco ?? []) {');
+  assert.ok(ini > 0, 'o grafo registra as decisões secas do guardrail');
+  const bloco = graph.slice(ini, graph.indexOf('// Modelo fixo de confirmação da unidade', ini));
+  assert.match(bloco, /recorder\.step\(/);
+  for (const proibido of [/textoFinal\s*=[^=]/, /response\.content\s*=[^=]/, /guard\.text\s*=[^=]/, /\.invoke\(/]) assert.doesNotMatch(bloco, proibido, `o passo seco não pode conter ${proibido}`);
+  // as chamadas do guardrail que não são a final não carregam `seco` (nada de seco vira motivo de reescrita)
+  const guardrail = readFileSync(fileURLToPath(new URL('./guardrail.ts', import.meta.url)), 'utf8');
+  assert.doesNotMatch(guardrail, /triggered\.push\([^)]*seco/i);
 });

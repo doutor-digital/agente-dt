@@ -14,7 +14,7 @@
  *
  * Só vale onde a trava `sem-promessa-reembolso` também está ligada (é ela que monta o bloco do turno e roda a trava de saída). Caxias e Petrópolis nunca.
  */
-import { estadoDaAutomacao } from '../lib/automacoes-estado.js';
+import { estadoDaAutomacao, type Estado } from '../lib/automacoes-estado.js';
 import { UNIDADES_SEM_TRAVA_DE_REEMBOLSO } from '../lib/automacoes.js';
 import { avisoDeConvenioDoTurno, CITA_NOTA, CITA_PARECER, documentosDaFrase, falaDeConvenio, regrasDeConvenioDaUnidade } from './convenio-no-turno.js';
 import { fraseDaFichaQueEmite, fraseDeRegraQueEmite, soDoPagamento, travaDeReembolsoLigada } from './sem-promessa-de-reembolso.js';
@@ -23,11 +23,17 @@ import type { Fala } from './repeticao.js';
 
 export const ID_CONVENIO_NOTA_PARECER = 'convenio-nota-parecer';
 
-/** A chave está ligada nesta unidade? (`CONVENIO_NOTA_PARECER_SLUGS` ou a tela; Caxias e Petrópolis nunca.) */
-export function convenioNotaParecerLigado(slug: string | null | undefined, env: NodeJS.ProcessEnv = process.env): boolean {
-  if (!slug || UNIDADES_SEM_TRAVA_DE_REEMBOLSO.includes(slug)) return false;
-  return estadoDaAutomacao(slug, ID_CONVENIO_NOTA_PARECER, env.CONVENIO_NOTA_PARECER_SLUGS) === 'ligado';
+/** O estado da chave nesta unidade (`CONVENIO_NOTA_PARECER_SLUGS` ou a tela). Caxias e Petrópolis nunca. */
+export function convenioNotaParecerEstado(slug: string | null | undefined, env: NodeJS.ProcessEnv = process.env): Estado {
+  if (!slug || UNIDADES_SEM_TRAVA_DE_REEMBOLSO.includes(slug)) return 'desligado';
+  return estadoDaAutomacao(slug, ID_CONVENIO_NOTA_PARECER, env.CONVENIO_NOTA_PARECER_SLUGS);
 }
+
+/** A chave está LIGADA nesta unidade (muda o prompt e a trava de saída)? Em `seco` NÃO: tudo segue como na main e só se registra o que ela faria. */
+export const convenioNotaParecerLigado = (slug: string | null | undefined, env: NodeJS.ProcessEnv = process.env): boolean => convenioNotaParecerEstado(slug, env) === 'ligado';
+
+/** A unidade só REGISTRA o que a chave faria (`seco`): a trava de saída e o prompt são os da main. */
+export const convenioNotaParecerSeco = (slug: string | null | undefined, env: NodeJS.ProcessEnv = process.env): boolean => convenioNotaParecerEstado(slug, env) === 'seco';
 
 export { documentosDaFrase };
 
@@ -62,21 +68,28 @@ export const regraEnsinadaAutorizaNotaEParecer = (slug: string | null | undefine
   documentosQueARegraAutoriza(slug, regrasEnsinadas, env).length > 0;
 
 const CITA_RECIBO = /\brecibos?\b/i;
-/** O recibo é para o PLANO («serve pra sua operadora», «para apresentar à Unimed», «pra pedir reembolso»), mesmo que a frase também fale de pagamento. */
-const PARA_O_PLANO = /operadora|seguradora|apresent\p{L}*|reembols\p{L}*|ressarc\p{L}*|\bserv\p{L}*\s+(?:pra|para)\s+(?:o\s+|a\s+|sua?\s+|seu\s+)?(?:plano|operadora|conv[êe]nio|seguro)/iu;
-/** Recibo do PAGAMENTO de verdade: fala do Pix/sinal/pagar e NÃO fala de plano, operadora, convênio nem de apresentar/reembolso (sênior, 09/12: «depois do Pix te mando o recibo, que serve pra sua operadora» passava). */
-const soDoPagamentoDeVerdade = (frase: string): boolean => soDoPagamento(frase) && !falaDeConvenio(frase) && !PARA_O_PLANO.test(frase);
+/** Outro papel para o plano («declaração», «laudo», «relatório», «comprovante»…): a regra da unidade só fala de nota fiscal e parecer, então citar outro documento PARA O PLANO não está autorizado por ela. */
+const OUTRO_DOCUMENTO = /(?<![\p{L}])(?:declara[çc][ãa]o|declara[çc][õo]es|laudos?|relat[óo]rios?|comprovantes?|atestados?|faturas?)(?![\p{L}])/iu;
+/**
+ * Recibo do PAGAMENTO de verdade: a frase fala do Pix/sinal/pagar (`soDoPagamento`) E o TEXTO INTEIRO da resposta não fala de plano, convênio, operadora, seguro nem reembolso
+ * (sênior, 09/12: «Depois do Pix te mando o recibo. Com ele você pede o reembolso ao plano.» passava porque o plano estava na frase SEGUINTE). Errar para barrar: «plano» solto também conta.
+ */
+const FALA_DE_PLANO_NO_TEXTO = /(?<![\p{L}\p{N}])(?:plano|planos|conv[êe]nio|conv[êe]nios|operadora|operadoras|seguro|seguros|seguradora|reembols\p{L}*|ressarc\p{L}*)(?![\p{L}\p{N}])/iu;
+/** «para apresentar…», «serve pra…»: o recibo que se APRESENTA a alguém é do plano, mesmo sem a palavra plano. */
+const PARA_APRESENTAR = /apresent\p{L}*|\bserv\p{L}*\s+(?:pra|para)\b/iu;
+const reciboSoDoPagamento = (frase: string, textoInteiro: string): boolean =>
+  soDoPagamento(frase) && !falaDeConvenio(textoInteiro) && !FALA_DE_PLANO_NO_TEXTO.test(textoInteiro) && !PARA_APRESENTAR.test(textoInteiro);
 
 /**
  * O texto cita, em alguma FRASE, um documento (recibo, nota fiscal, parecer) que a regra NÃO autorizou? Se sim, a trava de saída segue valendo. Este é o reconhecedor LARGO (barra): na
  * dúvida é documento — qualquer «parecer» que não seja claramente o verbo, qualquer nota fiscal que a regra não citou. (A regra da unidade é lida pelo reconhecedor ESTRITO,
  * `documentosDaFrase`: ver convenio-no-turno.ts.)
- * Recibo NUNCA é autorizado por regra de convênio: só passa na frase que é do PAGAMENTO («depois do Pix te mando o recibo», `soDoPagamentoDeVerdade`). Qualquer outra frase com recibo
- * numa conversa de convênio («a gente te entrega o recibo também», «o recibo serve pra sua operadora») conta como não autorizada.
+ * Recibo NUNCA é autorizado por regra de convênio: só passa na frase que é do PAGAMENTO («depois do Pix te mando o recibo») e só se o TEXTO INTEIRO não fala de plano/reembolso.
  */
 export function citaDocumentoNaoAutorizado(texto: string, autorizados: ReadonlyArray<string>): boolean {
   for (const frase of texto.split(/(?<=[.!?])\s+|\n+/)) {
-    if (CITA_RECIBO.test(frase) && !soDoPagamentoDeVerdade(frase)) return true;
+    if (OUTRO_DOCUMENTO.test(frase) && (FALA_DE_PLANO_NO_TEXTO.test(frase) || falaDeConvenio(frase))) return true;
+    if (CITA_RECIBO.test(frase) && !reciboSoDoPagamento(frase, texto)) return true;
     if (CITA_NOTA.test(frase) && !autorizados.includes('nota fiscal')) return true;
     if (CITA_PARECER.test(frase) && !autorizados.includes('parecer')) return true;
   }

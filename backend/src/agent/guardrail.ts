@@ -14,9 +14,9 @@ import { ehClinicaParaSinalDeAlerta } from './sinal-de-alerta.js';
 import { sobrouVenda } from './venda-em-alerta.js';
 import { unidadeSemAntecipado } from './pagamento-da-unidade.js';
 import { semOAntecipadoNaSaida } from './sem-antecipado-saida.js';
-import { semGarantiaDeReembolso, semPromessaDeReembolso, travaDeReembolsoLigada, unidadeNaoOfereceReciboOuNota } from './sem-promessa-de-reembolso.js';
+import { fraseDeRegraQueEmite, semGarantiaDeReembolso, semPromessaDeReembolso, travaDeReembolsoLigada, unidadeNaoOfereceReciboOuNota } from './sem-promessa-de-reembolso.js';
 import { falaDeConvenio } from './convenio-no-turno.js';
-import { citaDocumentoNaoAutorizado, documentosQueARegraAutoriza } from './convenio-nota-parecer.js';
+import { citaDocumentoNaoAutorizado, convenioNotaParecerSeco, documentosDaFrase, documentosQueARegraAutoriza } from './convenio-nota-parecer.js';
 import { posicoesDeValorDoPaciente, posicoesDeValorNegado } from './valor-do-paciente.js';
 import { corrigirRestoDoSinal, ehTotalComSinal, type PrecosComSinal } from './total-com-sinal.js';
 
@@ -42,10 +42,25 @@ export interface ContextoDoGuardrail {
   agora?: Date;
 }
 
+/** O que uma automação em SECO decidiria neste turno (a resposta NÃO muda): só motivo e contagem, nunca texto de paciente. */
+export interface DecisaoSeca {
+  automacao: string;
+  /** «autorizaria»: ligada, a trava deixaria passar o que a main corta; «barraria»: ligada, a trava cortaria igual à main. */
+  decisao: 'autorizaria' | 'barraria';
+  /** Qual reconhecedor decidiu. */
+  reconhecedor: string;
+  /** Os documentos que a regra da unidade autorizaria (nomes, não texto). */
+  documentos: string[];
+  /** Quantas orações a trava da main corta neste turno. */
+  oracoesQueAMainCorta: number;
+}
+
 export interface GuardrailResult {
   text: string;
   triggered: string[];
   rewritten: boolean;
+  /** Só com automação em seco que teria agido neste turno; ausente = nada a registrar. NÃO é motivo de reescrita. */
+  seco?: DecisaoSeca[];
 }
 
 function parseAmounts(...texts: (string | null | undefined)[]): Set<number> {
@@ -318,6 +333,7 @@ const FALLBACK_SEM_PRONTO_SOCORRO = 'Entendi, obrigada por me contar 🙏 Me con
 export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoGuardrail = {}): GuardrailResult {
   if (!text || !text.trim()) return { text, triggered: [], rewritten: false };
   const triggered: string[] = [];
+  const seco: DecisaoSeca[] = [];
   let texto = text;
   let reescreveu = false;
   let cortouPsEmAlerta = false;
@@ -446,6 +462,20 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
     // A regra ensinada autoriza SÓ os documentos que ela cita (nota fiscal e/ou parecer); o que ela não cita (parecer de quem só emite nota, e recibo, sempre) segue sob a trava.
     const autorizados = documentosQueARegraAutoriza(unit.slug, regrasDaUnidade);
     const autorizada = autorizados.length > 0 && !citaDocumentoNaoAutorizado(texto, autorizados);
+    // SECO da chave `convenio-nota-parecer`: a trava abaixo é a da main; só se REGISTRA o que a chave ligada faria (autorizaria o que a main corta, ou barraria igual). Nada muda na resposta.
+    if (convenioNotaParecerSeco(unit.slug) && unidadeNaoOfereceReciboOuNota(unit, regrasDaUnidade)) {
+      const docs = documentosDaFrase(fraseDeRegraQueEmite(regrasDaUnidade));
+      const daMain = docs.length > 0 ? semPromessaDeReembolso(texto, { contextoDeConvenio: (contexto.mensagensDoPaciente ?? []).slice(-3).some(falaDeConvenio) }).removidas.length : 0;
+      if (docs.length > 0 && daMain > 0) {
+        seco.push({
+          automacao: 'convenio-nota-parecer',
+          decisao: citaDocumentoNaoAutorizado(texto, docs) ? 'barraria' : 'autorizaria',
+          reconhecedor: 'estrito (regra da unidade) + largo (saída da Sofia)',
+          documentos: docs,
+          oracoesQueAMainCorta: daMain,
+        });
+      }
+    }
     if (unidadeNaoOfereceReciboOuNota(unit, regrasDaUnidade) && !autorizada) {
       const semPromessa = semPromessaDeReembolso(texto, { contextoDeConvenio: (contexto.mensagensDoPaciente ?? []).slice(-3).some(falaDeConvenio) });
       if (semPromessa.removidas.length > 0) {
@@ -565,12 +595,12 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
       );
       if (corrigido) {
         triggered.push('preco_corrigido:' + corrigido.trocas.join('/'));
-        return { text: mostraOferta(corrigido.texto), triggered, rewritten: true };
+        return { text: mostraOferta(corrigido.texto), triggered, rewritten: true, ...(seco.length > 0 ? { seco } : {}) };
       }
       triggered.push('preco:' + foraDoCatalogo.join('/'));
-      return { text: FALLBACK_PRECO, triggered, rewritten: true };
+      return { text: FALLBACK_PRECO, triggered, rewritten: true, ...(seco.length > 0 ? { seco } : {}) };
     }
   }
 
-  return { text: mostraOferta(texto), triggered, rewritten: reescreveu };
+  return { text: mostraOferta(texto), triggered, rewritten: reescreveu, ...(seco.length > 0 ? { seco } : {}) };
 }

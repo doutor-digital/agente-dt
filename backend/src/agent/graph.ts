@@ -2187,6 +2187,15 @@ export async function buildAgentGraph(
         }
       }
 
+      // Automação em SECO que teria agido no guardrail (hoje só a `convenio-nota-parecer`): um passo por decisão, só motivo e contagem (sem texto de paciente). A resposta já saiu como a da main.
+      for (const d of guard.seco ?? []) {
+        await recorder.step({
+          kind: 'THINKING',
+          title: `📄 seco: ${d.decisao} — ${d.automacao} (${d.documentos.join(' e ')}; a trava de hoje corta ${d.oracoesQueAMainCorta} oração(ões))`,
+          payload: { seco: true, automacao: d.automacao, decisao: d.decisao, reconhecedor: d.reconhecedor, documentos: d.documentos, oracoesQueAMainCorta: d.oracoesQueAMainCorta },
+        });
+      }
+
       // Modelo fixo de confirmação da unidade (Salto, Tatuí): REDE DE SEGURANÇA. A ferramenta agendar_consulta já montou a mensagem e mandou o modelo copiá-la;
       // aqui, se ele não copiou, a resposta é trocada por ela (ou, no turno de aviso urgente, a mensagem vai DEPOIS do aviso, sem apagá-lo). A decisão de haver modelo
       // foi da ferramenta (que leu o banco), não da `unit` em cache: sem mensagem registrada neste turno nada muda. Recados fixos do código (comprovante, mídia sem
