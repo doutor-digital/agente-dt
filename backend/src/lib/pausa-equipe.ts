@@ -20,7 +20,8 @@
  *
  * O QUE CONTA COMO "A EQUIPE TEM A PALAVRA" (`equipeComAPalavra`):
  *  - uma fala HUMANA da equipe (não robô: Salesbot, régua, transmissão já saem como 'sofia'; e não a
- *    resposta automática do próprio WhatsApp Business — saudação e ausência, ver `ehRespostaAutomatica`);
+ *    resposta automática do próprio WhatsApp Business — saudação e ausência, ver `ehRespostaAutomatica`: texto longo até 20 s depois do paciente,
+ *    ou texto longo DE MODELO até 2 min; e, no Lite, a saudação de modelo de Olímpia («bem-vindo(a)» E «somos especializados no tratamento» juntos) e a ausência, por texto);
  *  - DEPOIS da última mensagem que o agente mandou (se a Sofia falou depois, a conversa voltou para ela) — exceto a Sofia que saiu
  *    até `CORRIDA_DA_IA_MS` (3 min) depois da fala: é corrida (o eco do celular ainda não estava na conversa oficial quando ela
  *    conferiu), não devolução — a fala da equipe continua valendo (Salto, lead 3185496, 17/11);
@@ -44,14 +45,14 @@ import { automacaoLigada, estadoDaAutomacao, type Estado } from './automacoes-es
 import { registrarSimulacao, type Simulacao } from './so-no-papel.js';
 import { emPausa } from './pausa-unidade.js';
 import { leadPausadoPorJanela } from './pausa-lead.js';
-import { handoffDaSofiaDesde, pausouSozinhaDesde } from './pausa-propria.js';
+import { handoffDaSofiaDesde, pausaPorFalhaDaIaDesde, pausouSozinhaDesde } from './pausa-propria.js';
 import { citaProntoSocorro } from '../agent/sinal-de-alerta.js';
 import { registrarPausaDaEquipe } from './pausa-equipe-registro.js';
 import { createKommoClient, isLeadPaused } from '../services/kommo.service.js';
 import { enviosDaSofia, mensagensOficiaisDaUnidade, ultimaCutucadaDoLead, type MensagemOficial } from '../services/kommo-talks.service.js';
 import { carimbarHumanoAssumiu } from '../services/lead-metrics.service.js';
 import { JANELA_DO_ENVIO_MS } from '../services/kommo-talks-normalizar.js';
-import { AVISO_DO_SISTEMA_BASE, appDoCelular, ehFalaAutomaticaDoLite } from './fala-automatica.js';
+import { AVISO_DO_SISTEMA_BASE, appDoCelular, ehFalaAutomaticaDoLite, ehSaudacaoDeModeloDoLite, ehTextoDeModeloDoApp } from './fala-automatica.js';
 
 export const AUTOMACAO_PAUSA_EQUIPE = 'pausa-equipe';
 /** Fala da equipe mais velha que isto não pausa (e não faz a ligação da chave varrer conversas antigas). Só o Lite tem janela menor (abaixo). */
@@ -71,6 +72,18 @@ export const RESPOSTA_AUTOMATICA_MS = 20_000;
 export const RESPOSTA_AUTOMATICA_ANTES_MS = 5_000;
 /** Resposta automática é texto pronto e longo; "Tenho sim." em 6 s é gente. */
 export const RESPOSTA_AUTOMATICA_MIN_CARACTERES = 40;
+/**
+ * Só no WhatsApp BUSINESS: o texto de MODELO do app (saudação/ausência, `ehTextoDeModeloDoApp`) vale como automático até 2 min depois da
+ * mensagem do paciente, não só 20 s. Balsas, 09/12/2026: a saudação do app chegou 22–35 s depois (5 cartões); Rio Verde, a ausência, em
+ * 1 cartão. Texto qualquer (sem ser de modelo) segue só com os 20 s; e o modelo que chega minutos depois é fala (a pessoa colou à mão).
+ */
+export const RESPOSTA_DE_MODELO_MS = 120_000;
+/**
+ * ...e só se o texto é LONGO como o modelo (a saudação de Balsas tem ~190 caracteres, a ausência de Rio Verde ~150): a secretária que responde
+ * «Sim! Somos especializados no tratamento de hérnia de disco, pode vir amanhã?» (~75) escreve a mesma frase, mas é gente e pausa.
+ * Limite conhecido: quem cola o modelo INTEIRO à mão em até 2 min da mensagem do paciente não pausa.
+ */
+export const RESPOSTA_DE_MODELO_MIN_CARACTERES = 120;
 /**
  * A fala da equipe pelo celular (WhatsApp Business/Lite) só aparece na conversa oficial do Kommo alguns segundos depois de sair, e o turno
  * da Sofia dura ~20 s: a porta e a trava de antes de enviar podem não ver a fala, e a Sofia responde logo DEPOIS dela. Sem esta folga,
@@ -95,7 +108,10 @@ export function estadoDaPausaPelaEquipe(slug: string, env: NodeJS.ProcessEnv = p
  * minuto da mensagem do paciente; Balsas, "Olá, tudo bem? 😄 Clínica Doutor Hérnia é especializada…".
  * Áudio e texto curto pelo celular são gente.
  *
- * WhatsApp BUSINESS: a regra de sempre — aviso do sistema, ou texto longo até 20 s depois de uma entrada.
+ * WhatsApp BUSINESS: a regra de sempre — aviso do sistema, ou texto longo até 20 s depois de uma entrada; e, se o texto é de MODELO do app
+ * (saudação «…é especializada no tratamento…», ausência «horário de atendimento é…»), até 2 min depois (Balsas e Rio Verde, 09/12/2026).
+ * Saudação de modelo do Lite de Olímpia («Seja Bem vindo (a)… Somos especializados no tratamento…», ~1 s depois do paciente): por texto, sem hora;
+ * as DUAS marcas são exigidas (só «bem-vindo(a)» é a secretária que assume).
  * WhatsApp LITE (Caxias 3526512 e Petrópolis, 18/11/2026): só pelo TEXTO, sem hora — aviso do sistema (inclui «messageContextInfo») e
  * ausência/saudação ("Agradecemos o seu contato! Nosso atendimento é de segunda a sexta…", 35 em 72 h em Petrópolis). A regra de tempo
  * NÃO vale no Lite: escondia fala humana rápida ("Há quanto tempo ela vem sentindo essas dores ?", "Obrigada pela confirmação…" — 27 em 72 h
@@ -105,14 +121,16 @@ export function ehRespostaAutomatica(m: MensagemOficial, msgs: readonly Mensagem
   if (m.direcao !== 'saida') return false;
   const texto = m.texto.trim();
   if (AVISO_DO_SISTEMA_BASE.test(texto)) return true;
-  if (ehFalaAutomaticaDoLite(m)) return true;
+  if (ehFalaAutomaticaDoLite(m) || ehSaudacaoDeModeloDoLite(m)) return true;
   if (appDoCelular(m.autorNome) !== 'business' || m.anexo || texto.length < RESPOSTA_AUTOMATICA_MIN_CARACTERES) return false;
   const t = m.em.getTime();
-  return msgs.some((p) => {
-    if (p.direcao !== 'entrada') return false;
-    const d = t - p.em.getTime();
-    return d >= -RESPOSTA_AUTOMATICA_ANTES_MS && d <= RESPOSTA_AUTOMATICA_MS;
-  });
+  const depoisDaEntradaAte = (limiteMs: number) =>
+    msgs.some((p) => {
+      if (p.direcao !== 'entrada') return false;
+      const d = t - p.em.getTime();
+      return d >= -RESPOSTA_AUTOMATICA_ANTES_MS && d <= limiteMs;
+    });
+  return depoisDaEntradaAte(RESPOSTA_AUTOMATICA_MS) || (texto.length >= RESPOSTA_DE_MODELO_MIN_CARACTERES && ehTextoDeModeloDoApp(texto) && depoisDaEntradaAte(RESPOSTA_DE_MODELO_MS));
 }
 
 /** PURA: o que a equipe escreveu de verdade (sem robô e sem resposta automática do app), em ordem. */
@@ -357,6 +375,11 @@ export interface DepsAntesDeEnviar extends DepsPausaEquipe {
   handoffCalado: (unit: Unit) => boolean;
   /** A pausa da própria Sofia neste turno foi um handoff COMUM (não sinal de alerta, não teto, não candidato)? */
   handoffDaSofia: (unit: Unit, leadId: number, desde: number) => boolean;
+  /**
+   * Essa pausa de handoff foi porque a IA NÃO conseguiu responder (chave `erro-passa-a-equipe`)? Então a nota do handoff calado diz o que
+   * houve (a IA não respondeu e o paciente está sem resposta), em vez de «a Sofia tinha uma resposta pronta». Opcional.
+   */
+  pausaPorFalhaDaIa?: (unit: Unit, leadId: number, desde: number) => boolean;
 }
 
 /** A chave `handoff-calado` da unidade (desligada quando vazia). */
@@ -369,6 +392,11 @@ const RESPOSTA_DE_URGENCIA = /pronto[\s-]?socorro|\bupa\b|\bhospital\b|\bsamu\b|
 
 /** O motivo do descarte pelo handoff calado — o webhook o reconhece para mover a etapa do handoff mesmo assim. */
 export const MOTIVO_HANDOFF_CALADO = 'a Sofia passou o atendimento para a equipe e esta unidade pede que o paciente não seja avisado';
+
+/** O que a equipe lê no cartão quando a passagem calada foi por a IA não ter respondido: o paciente ficou sem resposta e ninguém o avisou. */
+export const NOTA_DA_FALHA_CALADA =
+  '⏸ A IA não conseguiu responder agora (falha técnica) e a conversa foi passada à equipe. Esta unidade pede que o paciente NÃO seja avisado da passagem: ' +
+  'ele está SEM resposta à última mensagem e não recebeu nenhum aviso. Responda por aqui.';
 
 export const DEPS_ANTES_DE_ENVIAR_PADRAO: DepsAntesDeEnviar = {
   ...DEPS_PAUSA_EQUIPE_PADRAO,
@@ -388,6 +416,7 @@ export const DEPS_ANTES_DE_ENVIAR_PADRAO: DepsAntesDeEnviar = {
   },
   handoffCalado: handoffCaladoNaUnidade,
   handoffDaSofia: handoffDaSofiaDesde,
+  pausaPorFalhaDaIa: pausaPorFalhaDaIaDesde,
 };
 
 /**
@@ -459,6 +488,7 @@ export async function travaAntesDeEnviar(
   // que a unidade), teto de gasto, candidato a vaga e turno em que ela MARCOU consulta.
   // Também nunca cala: turno que remarcou/cancelou (mexeuNaAgenda) e resposta que fala de pronto-socorro/UPA/hospital/
   // SAMU/emergência (alerta que o modelo esqueceu de marcar — "pode ir, a equipe já foi avisada" tem de sair).
+  const porFalhaDaIa = deps.pausaPorFalhaDaIa?.(unit, leadId, inicioDoTurno) ?? false;
   if (
     !motivo &&
     !args.marcouConsulta &&
@@ -478,13 +508,27 @@ export async function travaAntesDeEnviar(
     title: `⏸ Resposta descartada antes de enviar — ${motivo}`,
     payload: { leadId, motivo, resposta },
   });
-  const nota =
-    `⏸ A Sofia tinha uma resposta pronta e NÃO enviou: ${motivo}.` +
-    (args.marcouConsulta ? ' ATENÇÃO: neste turno ela MARCOU consulta — confira a agenda antes de marcar de novo.' : '') +
-    ` O que ela ia dizer: "${resposta.trim().slice(0, 300)}"`;
-  await deps.anotar(unit, leadId, nota).catch((err) =>
-    logger.warn({ err: String(err), unit: unit.slug, leadId }, 'pausa-equipe: não consegui anotar a resposta descartada (segue)'),
-  );
+  const passagemCaladaPorFalha = motivo === MOTIVO_HANDOFF_CALADO && porFalhaDaIa;
+  const nota = passagemCaladaPorFalha
+    ? NOTA_DA_FALHA_CALADA
+    : `⏸ A Sofia tinha uma resposta pronta e NÃO enviou: ${motivo}.` +
+      (args.marcouConsulta ? ' ATENÇÃO: neste turno ela MARCOU consulta — confira a agenda antes de marcar de novo.' : '') +
+      ` O que ela ia dizer: "${resposta.trim().slice(0, 300)}"`;
+  let anotou = true;
+  await deps.anotar(unit, leadId, nota).catch((err) => {
+    anotou = false;
+    logger.warn({ err: String(err), unit: unit.slug, leadId }, 'pausa-equipe: não consegui anotar a resposta descartada (segue)');
+  });
+  // Passagem calada por falha da IA: a nota é o ÚNICO aviso (o paciente fica sem a frase). Sem ela, a frase sai — melhor o paciente saber que a
+  // conversa foi para a equipe do que ficar sem nada e sem ninguém sabendo. (Handoff calado comum: segue como sempre, calado mesmo sem nota.)
+  if (passagemCaladaPorFalha && !anotou) {
+    await recorder?.step({
+      kind: 'THINKING',
+      title: '⚠ A nota à equipe não foi gravada: a frase de passagem sai mesmo com o handoff calado (senão ninguém ficaria sabendo)',
+      payload: { leadId },
+    });
+    return null;
+  }
   return motivo;
 }
 
