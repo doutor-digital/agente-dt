@@ -31,11 +31,11 @@ export const CSS_LOTE3 = `
 /* a lista não estoura a tela no celular (20 px a mais hoje) */
 @media (max-width:767px){ ${P} .conversations-list-wrap{min-width:0!important;max-width:100vw!important} }
 /* Arquivar / Desarquivar no lugar de Resolver / Reabrir: o texto aparece (no computador dentro do botão, no celular embaixo do ícone) e «desarquivar» tem o ícone próprio (caixa com seta para cima) */
-${P} .resolve-actions[data-wap-arq] button:first-of-type > span.truncate{font-size:0!important}
-${P} .resolve-actions[data-wap-arq] button:first-of-type > span.truncate::after{font-size:14px;content:"Arquivar"}
-${P} .resolve-actions[data-wap-arq=des] button:first-of-type > span.truncate::after{content:"Desarquivar"}
-${P} .resolve-actions[data-wap-arq] button:first-of-type::before{content:"";width:16px;height:16px;flex:none;background:currentColor;-webkit-mask:${svg(ARQ, 'black')} center/16px no-repeat;mask:${svg(ARQ, 'black')} center/16px no-repeat}
-${P} .resolve-actions[data-wap-arq=des] button:first-of-type::before{-webkit-mask:${svg(DESARQ, 'black')} center/16px no-repeat;mask:${svg(DESARQ, 'black')} center/16px no-repeat}
+${P} .resolve-actions[data-wap-arq] > div > button:first-of-type > span.truncate{font-size:0!important}
+${P} .resolve-actions[data-wap-arq] > div > button:first-of-type > span.truncate::after{font-size:14px;content:"Arquivar"}
+${P} .resolve-actions[data-wap-arq=des] > div > button:first-of-type > span.truncate::after{content:"Desarquivar"}
+${P} .resolve-actions[data-wap-arq] > div > button:first-of-type::before{content:"";width:16px;height:16px;flex:none;background:currentColor;-webkit-mask:${svg(ARQ, 'black')} center/16px no-repeat;mask:${svg(ARQ, 'black')} center/16px no-repeat}
+${P} .resolve-actions[data-wap-arq=des] > div > button:first-of-type::before{-webkit-mask:${svg(DESARQ, 'black')} center/16px no-repeat;mask:${svg(DESARQ, 'black')} center/16px no-repeat}
 @media (max-width:767px){
 ${P} [data-wap-cab] .resolve-actions[data-wap-arq] button:first-of-type{flex-direction:column!important;gap:1px!important;height:44px!important;min-width:44px!important;padding:2px 4px!important}
 ${P} [data-wap-cab] .resolve-actions[data-wap-arq] button:first-of-type::before{width:22px!important;height:22px!important;background:#54656f!important;-webkit-mask:${svg(ARQ, 'black', 2)} center/22px no-repeat!important;mask:${svg(ARQ, 'black', 2)} center/22px no-repeat!important}
