@@ -12,6 +12,7 @@ import {
   corrigirDiaDaSemana,
   diaDaSemanaNaDeclaracao,
   diaDaSemanaPelaDataEstado,
+  diaSegueNoTexto,
   ID_AUTOMACAO_DIA_DA_SEMANA,
   registrarDoDia,
 } from './dia-da-semana-pela-data.js';
@@ -516,10 +517,11 @@ test('diaDaSemanaNaDeclaracao: sem declaração ou sem troca devolve o que receb
 
 // ── a fiação: régua e grafo ────────────────────────────────────────────────────────────────
 
-test('a régua aproveita o texto trocado e registra; o grafo acerta o histórico e a declaração e deixa o rastro depois da confirmação padronizada', () => {
+test('a régua aproveita o texto trocado e registra; o grafo acerta o histórico e a declaração e deixa o rastro depois da confirmação padronizada, com UMA marca para dia e saudação', () => {
   const regua = readFileSync(new URL('./follow-up.ts', import.meta.url), 'utf8');
   assert.match(regua, /for \(const d of guard\.diaDaSemana\?\.decisoes \?\? \[\]\) registrarDoDia\(unit, args\.leadId, d\);/);
-  assert.match(regua, /return guard\.rewritten \|\| guard\.diaDaSemana\?\.decisoes\.some\(\(d\) => d\.trocou\) \? guard\.text : tratado;/);
+  // a escolha do texto olha as TRÊS trocas (reescrita do código, saudação, dia) e o filtro de emoji envolve o resultado
+  assert.match(regua, /semEmojiDaUnidade\(guard\.rewritten \|\| guard\.saudacao\?\.trocou \|\| guard\.diaDaSemana\?\.decisoes\.some\(\(d\) => d\.trocou\) \? guard\.text : tratado, unit\)\.texto;/);
 
   const fonte = readFileSync(new URL('./graph.ts', import.meta.url), 'utf8');
   const i = fonte.indexOf('const trocouODia = ');
@@ -527,11 +529,18 @@ test('a régua aproveita o texto trocado e registra; o grafo acerta o histórico
   const bloco = fonte.slice(i, i + 700);
   assert.match(bloco, /if \(!guard\.rewritten\) response\.content = guard\.text;/);
   assert.match(bloco, /respostaEstruturada = diaDaSemanaNaDeclaracao\(respostaEstruturada, agoraDoTurno, fusoDaUnidade\(unit\)\);/);
-  const j = fonte.indexOf('const substituida = trocouODia');
-  assert.ok(j > fonte.indexOf('confirmacaoSubstituiuOTextoDoDia = true;'), 'o rastro tem de vir depois da confirmação padronizada');
-  const rastro = fonte.slice(j, j + 1500);
-  assert.match(rastro, /response\.content === FALLBACK_LOOP_GUARDRAIL \|\| confirmacaoSubstituiuOTextoDoDia/);
-  assert.match(rastro, /if \(!\(substituida && d\.trocou\)\) registrarDoDia\(unit, Number\(state\.leadId \|\| leadIdDaConversa \|\| 0\), d\)/);
+  // UMA marca de «a confirmação tomou o texto», a mesma da saudação; não sobrou a marca antiga só do dia
+  assert.ok(!fonte.includes('confirmacaoSubstituiuOTextoDoDia'), 'a marca só do dia saiu');
+  assert.equal(fonte.match(/let confirmacao: 'nenhuma' \| 'anexada' \| 'trocada'/g)?.length, 1);
+  assert.match(fonte, /confirmacao = saida\.como === 'anexada' \? 'anexada' : 'trocada';/);
+  const j = fonte.indexOf('const substituida = d.motivo === ');
+  assert.ok(j > fonte.indexOf("confirmacao = saida.como === 'anexada'"), 'o rastro tem de vir depois da confirmação padronizada');
+  const rastro = fonte.slice(j - 300, j + 1800);
+  assert.match(rastro, /const substituida = d\.motivo === 'trocado' && textoTomado\(diaSegueNoTexto\(response\.content, d\)\);/, 'vale no seco também: o «trocaria» de um texto tomado não é anotado');
+  assert.match(rastro, /if \(!substituida\) registrarDoDia\(unit, Number\(state\.leadId \|\| leadIdDaConversa \|\| 0\), d\)/);
+  assert.match(fonte, /const textoTomado = \(aindaNoTexto: boolean\) => response\.content === FALLBACK_LOOP_GUARDRAIL \|\| confirmacao === 'trocada' \|\| \(confirmacao === 'anexada' && !aindaNoTexto\);/);
+  // o filtro de emoji segue por último
+  assert.ok(fonte.indexOf('semEmojiDaUnidade(guard.text, unit)') > j, 'o filtro de emoji vem depois do rastro do dia');
 });
 
 // ── o CRM novo ───────────────────────────────────────────────────────────────────────────────
@@ -563,7 +572,7 @@ test('CRM novo, LIGADA: a resposta sai com o dia certo e a troca fica registrada
   const { resposta, simuladas } = await sofiaDoCrmNovo('crm-ligada', TEXTO);
   assert.equal(resposta, CERTO);
   assert.equal(simuladas.length, 1);
-  assert.deepEqual([simuladas[0]!.s.acao, simuladas[0]!.s.valor], ['gravaria', 'terça → quarta (09/12)']);
+  assert.deepEqual([simuladas[0]!.s.acao, simuladas[0]!.s.valor], ['gravaria', 'terça → quarta (09/12) (trocou)']);
   assert.match(String(simuladas[0]!.s.motivo), /trocou: trocado/);
   // o ano da data vem do relógio do pedido (`agora`), não da máquina: em 28/12/2026, «segunda, 05/01» é janeiro de 2027 (terça)
   const virada = await sofiaDoCrmNovo('crm-ligada', 'Fica segunda, 05/01, às 9h. Pode ser?', DIA_28_12);
@@ -587,4 +596,99 @@ test('CRM novo, DESLIGADA: nada muda e nada é gravado', async () => {
   const { resposta, simuladas } = await sofiaDoCrmNovo('crm-desligada', TEXTO);
   assert.equal(resposta, TEXTO);
   assert.deepEqual(simuladas, []);
+});
+
+// ── os consertos que o #706 já fez, levados para o dia da semana ─────────────────────────────
+
+test('travas que rodam DEPOIS da troca e cortam a frase: o dia trocado some do texto, então `trocou` volta a ser falso (a medição não conta o que o paciente não recebeu)', () => {
+  _semearParaTeste([{ slug: 'dia-corte', automacao: ID_AUTOMACAO_DIA_DA_SEMANA, estado: 'ligado' }]);
+  const u = { ...unidade('dia-corte'), acceptsAdvancePayment: false, spineBookingRequiresPayment: false } as unknown as Unit;
+  // a frase com o dia errado também fala de Pix antecipado: a trava do «sem antecipado» corta a frase INTEIRA
+  const g = aplicarGuardrail('Fica terça, 09/12 e garanta seu horário com o Pix antecipado. Qual horário prefere?', u, { agora: DIA_02_12 });
+  assert.doesNotMatch(g.text, /09\/12/, 'pré-condição: a frase do dia saiu do texto');
+  assert.deepEqual(g.diaDaSemana?.decisoes.map((d) => [d.motivo, d.trocou]), [['trocado', false]]);
+  // controle: sem corte, a troca fica e `trocou` é verdadeiro
+  const ok = aplicarGuardrail('Fica terça, 09/12 às 10h. Qual horário prefere?', u, { agora: DIA_02_12 });
+  assert.equal(ok.text, 'Fica quarta, 09/12 às 10h. Qual horário prefere?');
+  assert.deepEqual(ok.diaDaSemana?.decisoes.map((d) => d.trocou), [true]);
+});
+
+test('diaSegueNoTexto: ligado procura o dia NOVO colado à data, seco o que o modelo escreveu; a forma lida é a mesma da regra', () => {
+  const ligado = { de: 'terça', para: 'quarta', data: '09/12', trocou: true };
+  const seco = { ...ligado, trocou: false };
+  assert.equal(diaSegueNoTexto('Aviso.\n\nQuarta, 09/12 às 10h', ligado), true);
+  assert.equal(diaSegueNoTexto('Fica na quarta-feira (09/12).', ligado), true);
+  assert.equal(diaSegueNoTexto('Fica terça, 09/12.', ligado), false, 'o dia velho não vale para a decisão trocada');
+  assert.equal(diaSegueNoTexto('Agendado ✔ 09/12', ligado), false, 'a confirmação tomou o lugar');
+  assert.equal(diaSegueNoTexto('Fica terça, 09/12.', seco), true);
+  assert.equal(diaSegueNoTexto('Fica sábado, 05/12.', { de: 'sábado', para: 'sexta', data: '05/12', trocou: false }), true, 'acento não atrapalha');
+});
+
+test('registrarDoDia: cartão sem número não grava; o ligado leva «(trocou)» no valor e a trava de 1 hora não esconde o «trocou» depois de um «trocaria»', async () => {
+  const chamadas: Array<unknown> = [];
+  const simular = ((_u: unknown, _a: string, s: unknown) => void chamadas.push(s)) as never;
+  const u = { id: 'u-sem-numero', slug: 'x' };
+  const base = { de: 'sexta', para: 'sábado', data: '05/12', motivo: 'trocado' as const };
+  registrarDoDia(u, 0, { ...base, trocou: true }, simular);
+  registrarDoDia(u, -1, { ...base, trocou: true }, simular);
+  registrarDoDia(u, Number.NaN, { ...base, trocou: true }, simular);
+  assert.deepEqual(chamadas, [], 'sem número do cartão não há onde anotar');
+  registrarDoDia(u, 4321, { ...base, trocou: true }, simular);
+  assert.equal((chamadas[0] as Simulacao).valor, 'sexta → sábado (05/12) (trocou)');
+  registrarDoDia(u, 4321, { ...base, trocou: false }, simular);
+  assert.equal((chamadas[1] as Simulacao).valor, 'sexta → sábado (05/12)', 'o seco segue sem a marca');
+  // com o registrarSimulacao de verdade: o mesmo cartão, seco e depois ligado dentro da hora, grava as duas
+  const { prisma } = await import('../lib/prisma.js');
+  const gravados: Array<{ valor: string | null }> = [];
+  Object.defineProperty(prisma, 'automacaoSimulacao', {
+    value: { upsert: async (a: { create: { valor: string | null } }) => void gravados.push(a.create), deleteMany: async () => ({}) },
+    configurable: true,
+  });
+  const v = { id: 'u-trava-dia', slug: 'x-trava-dia' };
+  registrarDoDia(v, 777002, { ...base, trocou: false });
+  registrarDoDia(v, 777002, { ...base, trocou: false });
+  registrarDoDia(v, 777002, { ...base, trocou: true });
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(gravados.map((g) => g.valor), ['sexta → sábado (05/12)', 'sexta → sábado (05/12) (trocou)']);
+});
+
+test('CRM novo: mensagem SEGURADA pelo preço único não anota o dia (ela não sai); sem o preço fora o mesmo texto anota', async () => {
+  _semearParaTeste([{ slug: 'crm-preco', automacao: ID_AUTOMACAO_DIA_DA_SEMANA, estado: 'ligado' }]);
+  const u = { ...unidade('crm-preco'), systemPrompt: 'A consulta de avaliação custa R$ 200.', sourceProdutos: 'Consulta de avaliação: R$ 200' } as unknown as Unit;
+  const rodar = async (reply: string) => {
+    const simuladas: Array<{ automacao: string; s: Simulacao }> = [];
+    const r = await rodarSofiaDoChatwoot(
+      { unit: u, falas: [{ role: 'user', content: 'oi' }], conversa: 12, modo: 'ligado', lida, chat, agora: () => DIA_02_12 },
+      { rodarTeste: modelo(reply), precoUnico: 'ligado', simular: ((_x: unknown, automacao: string, s: Simulacao) => void simuladas.push({ automacao, s })) as never },
+    );
+    return { r, dia: simuladas.filter((x) => x.automacao === ID_AUTOMACAO_DIA_DA_SEMANA) };
+  };
+  const certo = await rodar('Fica terça, 09/12. A consulta de avaliação custa R$ 200.');
+  assert.equal(certo.r!.precoSegurado, null, 'pré-condição: preço da unidade não é segurado');
+  assert.equal(certo.dia.length, 1, 'controle: com o preço certo a troca é anotada');
+  const fora = await rodar('Fica terça, 09/12. A consulta de avaliação custa R$ 987.');
+  assert.ok(fora.r!.precoSegurado, 'pré-condição: o preço de fora foi segurado');
+  assert.deepEqual(fora.dia, []);
+});
+
+test('CRM novo em modo de observação (a mensagem não chega ao paciente): com a chave ligada anota «trocaria», nunca «trocou»', async () => {
+  _semearParaTeste([{ slug: 'crm-obs', automacao: ID_AUTOMACAO_DIA_DA_SEMANA, estado: 'ligado' }]);
+  const simuladas: Array<{ automacao: string; s: Simulacao }> = [];
+  await rodarSofiaDoChatwoot(
+    { unit: unidade('crm-obs'), falas: [{ role: 'user', content: 'oi' }], conversa: 12, modo: 'seco', lida, chat, agora: () => DIA_02_12 },
+    { rodarTeste: modelo(TEXTO), simular: ((_u: unknown, automacao: string, s: Simulacao) => void simuladas.push({ automacao, s })) as never },
+  );
+  const s = simuladas.filter((x) => x.automacao === ID_AUTOMACAO_DIA_DA_SEMANA);
+  assert.equal(s.length, 1);
+  assert.equal(s[0]!.s.valor, 'terça → quarta (09/12)');
+  assert.match(String(s[0]!.s.motivo), /trocaria: trocado/);
+});
+
+test('chave DESLIGADA: o guardrail devolve o texto da main byte a byte, mesmo com par errado, forma não lida e horas', () => {
+  _semearParaTeste([]);
+  for (const t of [TEXTO, 'Fica sexta, 10/12 às 9h. Sábado: 8/12:00. Terça, 3/10, a gente continua.', 'Sexta-Feira, 05/12, às 8h.']) {
+    const g = aplicarGuardrail(t, unidade('dia-desligada-main'), { agora: DIA_02_12 });
+    assert.equal(g.text, t);
+    assert.equal(g.diaDaSemana, undefined);
+  }
 });

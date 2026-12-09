@@ -14,6 +14,7 @@ import type { TraceRecorder } from '../agent/trace-recorder.js';
 import { chatSemSessao, enviarMensagemDeChat, SessaoWebMorta } from '../services/kommo-chat.service.js';
 import { PASSO_SESSAO_MORTA } from './sessao-web-freio.js';
 import { confirmacaoAplicadaNoTurno } from '../agent/confirmacao-padrao.js';
+import { semEmojiDaUnidade, type UnidadeParaEmoji } from '../agent/emoji-da-unidade.js';
 
 const marcados = new Map<string, number>();
 const TTL_MS = 10 * 60_000;
@@ -51,7 +52,7 @@ export function agendaMexidaNoTurno(traceId: string): boolean {
   return em !== undefined && Date.now() - em <= TTL_MS;
 }
 
-export function legendaDoCartao(unit: Pick<Unit, 'clinicAddress' | 'clinicMapUrl'>, traceId?: string): string | null {
+export function legendaDoCartao(unit: Pick<Unit, 'clinicAddress' | 'clinicMapUrl'> & UnidadeParaEmoji, traceId?: string): string | null {
   // A confirmação padronizada da unidade (Salto, Tatuí) FOI ao paciente neste turno: ela é SÓ o modelo — «sem nada além disto». O cartão (foto, endereço, mapa,
   // «chega 15 minutos antes») seria uma segunda mensagem; o endereço já vai no próprio modelo. Só some se a troca de fato aconteceu: turno de aviso urgente sem
   // a mensagem, recado fixo do código, remarcação, sessão e unidade sem modelo mandam o cartão de sempre.
@@ -64,7 +65,8 @@ export function legendaDoCartao(unit: Pick<Unit, 'clinicAddress' | 'clinicMapUrl
   if (mapa) linhas.push(`🗺️ Como chegar: ${mapa}`);
   linhas.push('');
   linhas.push('Chega uns 15 minutos antes, tá? Te esperamos! 💙');
-  return linhas.join('\n');
+  // Chave `emoji-da-unidade`: a unidade que não usa emoji recebe o cartão sem o 📍, o 🗺️ e o 💙 (o endereço e o link ficam).
+  return semEmojiDaUnidade(linhas.join('\n'), unit).texto;
 }
 
 export interface EnvioDoCartao {

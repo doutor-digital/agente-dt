@@ -15,12 +15,14 @@ import { zodToJsonSchema } from 'zod-to-json-schema';
 import { TraceRecorder } from './trace-recorder.js';
 import { getActiveConfig } from './config.js';
 import { composeSystemPromptForUnit, composeSystemPromptPartsForUnit, precosDaConsulta, sinalDaUnidade } from './prompt-composer.js';
+import { analiseSecaDoExplicarConsulta, explicarConsultaLigado, explicarConsultaSeco, promptTemExplicarConsulta } from './explicar-consulta.js';
 import { createKommoClient } from '../services/kommo.service.js';
 import { listEnabledLeadFieldRules } from '../services/lead-field-rules.service.js';
 import { createChatModel, invokeChatModel, LlmRecusaError } from '../services/openai.service.js';
 import { askedForName, capturaRigidaLigada, detectNameDisclosure, looksLikeName, titleCaseName, tituloJaTrazONome } from './name-capture.js';
 import { aplicarGuardrail } from './guardrail.js';
-import { ID_AUTOMACAO_DIA_DA_SEMANA, diaDaSemanaNaDeclaracao, registrarDoDia } from './dia-da-semana-pela-data.js';
+import { ID_AUTOMACAO_SAUDACAO, registrarDaSaudacao, saudacaoNaDeclaracao, saudacaoSegueNoTexto } from './saudacao-pela-hora.js';
+import { ID_AUTOMACAO_DIA_DA_SEMANA, diaDaSemanaNaDeclaracao, diaSegueNoTexto, registrarDoDia } from './dia-da-semana-pela-data.js';
 import { regrasEnsinadasParaATrava } from './sem-promessa-de-reembolso.js';
 import { analiseSecaDoConvenio, contarUmaVezPorTurnoDoConvenio, convenioNotaParecerSeco } from './convenio-nota-parecer.js';
 import { textoSemResposta } from './rajada.js';
@@ -32,11 +34,13 @@ import { pacienteFalouDePs } from './sem-pronto-socorro.js';
 import { SLUG_MAGALHAES } from '../lib/magalhaes.js';
 import { passarPorSinalNoTurno } from './passe-por-sinal.js';
 import { retornoDaEquipe } from '../lib/retorno-da-equipe.js';
+import { simularAlertaDaPassagem } from '../lib/erro-passa-a-equipe-aviso.js';
 import { decidirPorFalhaDoModelo, erroPassaAEquipeEstado, textoQuandoAIANaoRespondeu, type DecisaoPorFalha } from './passa-a-equipe-por-falha.js';
 import { deveTentarDeNovo } from './politica-de-falha.js';
 import { FLOW_VERSION_ATUAL, fatosDoTurnoAtual, gravarFatosDasFerramentas } from './fatos-do-turno.js';
 import { comInstrucaoNoFim, decidirDaValidacao, validarAntesDeEnviarEstado } from './validar-antes-de-enviar.js';
 import { roteiroDeConversaDaUnidade } from './roteiro-de-conversa.js';
+import { perfilDeEmojiDaUnidade, semEmojiDaUnidade } from './emoji-da-unidade.js';
 import { calcularEtapa, etapaNoEstadoEstado, podeAgendar, textoDaEtapaNoPrompt, travarAgendamentoPelaEtapa, type MensagemSimples, type ResultadoDaEtapa, type SituacaoDoComprovante } from './etapa-da-conversa.js';
 import { consultaDoLead } from '../services/agenda-reconcile.service.js';
 import { estadoEtapaDoLead } from '../services/lead-stage.service.js';
@@ -521,8 +525,9 @@ async function passarEmFalhaDoModelo(args: {
   const { unit, leadId, tools, kommo, recorder, origem, causa } = args;
   try {
     const ferramenta = tools.find((t) => t.name === 'pausar_ia');
+    const estadoDaPassagem = erroPassaAEquipeEstado(unit.slug);
     const decisao = await decidirPorFalhaDoModelo({
-      estado: erroPassaAEquipeEstado(unit.slug),
+      estado: estadoDaPassagem,
       origem,
       causa,
       textoDeSempre: FALLBACK_INDISPONIVEL,
@@ -538,6 +543,8 @@ async function passarEmFalhaDoModelo(args: {
           : null,
     });
     if (decisao.passo) await recorder.step(decisao.passo);
+    // Passagem só no papel + handoff calado: nada foi pausado, mas é a queda que tocaria o grupo da recepção — registra «mandaria» (nunca manda).
+    simularAlertaDaPassagem({ estadoDaPassagem, handoffCalado: handoffCaladoNaUnidade(unit), unit, leadId });
     return decisao;
   } catch (err) {
     // Isto roda NA HORA da queda: o que falhar aqui não pode derrubar o nó nem tirar o texto de sempre do paciente.
@@ -995,6 +1002,28 @@ export async function buildAgentGraph(
       promptDoTurno = dynamicPrompt;
       systemMessage = new SystemMessage(avisoDeIdioma ? `${dynamicPrompt}\n\n${avisoDeIdioma}` : dynamicPrompt);
     }
+    // Chave `explicar-consulta-ao-marcar`: quando o bloco <explicar_consulta> entrou no prompt, um passo no rastro (sem texto de paciente) para medir quantas vezes entra. NÃO é «só na 1ª chamada do turno»: roda em toda chamada que não vem logo depois de ferramenta (`!meioDoTurno`), então com `validar-antes-de-enviar` ligada e turno sem ferramenta o passo é gravado 2 vezes no mesmo rastro. A medição (seco e ligado) conta RASTROS DISTINTOS, não passos.
+    if (!meioDoTurno && explicarConsultaLigado(unit.slug) && promptTemExplicarConsulta(promptDoTurno)) {
+      await recorder.step({
+        kind: 'THINKING',
+        title: '📖 Explicar a consulta: bloco entrou (paciente escolheu o horário e a conversa ainda não explicou a consulta)',
+        payload: { unidade: unit.slug },
+      });
+    } else if (!meioDoTurno && explicarConsultaSeco(unit.slug)) {
+      // SECO: o prompt NÃO leva o bloco; só um passo diz que ele entraria (motivo e contagem, sem texto de paciente nem da ficha). Falha da conferência nunca vira falha da resposta.
+      try {
+        const seca = analiseSecaDoExplicarConsulta(unit, falas, agoraLocalISO(fusoDaUnidade(unit), agoraDoTurno));
+        if (seca) {
+          await recorder.step({
+            kind: 'THINKING',
+            title: seca.titulo,
+            payload: { seco: true, entraria: true, reconhecedor: seca.reconhecedor, palavrasDoTexto: seca.palavrasDoTexto, unidade: unit.slug },
+          });
+        }
+      } catch (err) {
+        logger.warn({ err, unit: unit.slug }, 'explicar a consulta (seco): a conferência falhou — o prompt segue como estava');
+      }
+    }
     promptDoTurnoParaNome = promptDoTurno;
     sim?.aoMontarPrompt?.(promptDoTurno);
     paraValidar.prompt = promptDoTurno;
@@ -1099,7 +1128,7 @@ export async function buildAgentGraph(
           : unit.spineBookingRequiresPayment
             ? { situacao: 'desconhecida' }
             : { situacao: 'sem_analise' };
-      textoDaEtapa = textoDaEtapaNoPrompt(etapaDoTurno, String(leadIdDaConversa ?? state.leadId), situacaoDoComprovante, roteiroDeConversaDaUnidade(unit) !== '');
+      textoDaEtapa = textoDaEtapaNoPrompt(etapaDoTurno, String(leadIdDaConversa ?? state.leadId), situacaoDoComprovante, roteiroDeConversaDaUnidade(unit) !== '', perfilDeEmojiDaUnidade(unit));
       // as listas que o paciente viu e ainda valem: a do estado (já somada por turno) e o que as consultas DESTE turno devolveram
       const listasVistas = [...new Set([...(state.consultaDeHorarios?.horarios ?? []), ...(fatosAgora?.horariosOferecidos ?? [])])];
       // quem já está marcado, é paciente ou já passou tem as próprias travas: a conferência do horário é de quem está negociando
@@ -2161,6 +2190,15 @@ export async function buildAgentGraph(
         }
       }
 
+      // Saudação pela hora (saudacao-pela-hora.ts): a troca do cumprimento já está em `guard.text` (só no ligado) e NÃO conta como texto do código (`guard.rewritten`),
+      // então o `validar` segue valendo neste turno. Aqui se acerta o histórico (`response.content`, que no rewritten já foi acertado acima) e a DECLARAÇÃO do `responder`:
+      // o `validar` só a confere se `mesmoTexto(declarada, texto que sai)` >= 0,85, e a troca de 2 palavras derrubaria isso em mensagem curta (perderia `passa-sem-pausar`).
+      // O rastro e o registro (`automacao_simulacoes`: só o par «de → para», a hora local e o código do motivo, nunca o texto) vêm depois da confirmação padronizada, que pode trocar tudo.
+      if (guard.saudacao?.trocou) {
+        if (!guard.rewritten) response.content = guard.text;
+        respostaEstruturada = saudacaoNaDeclaracao(respostaEstruturada, guard.saudacao);
+      }
+
       // Dia da semana pela data (dia-da-semana-pela-data.ts): a troca já está em `guard.text` (só no ligado) e NÃO conta como texto do código (`guard.rewritten`), então o `validar` segue
       // valendo neste turno. Aqui se acerta o histórico (`response.content`, que no rewritten já foi acertado acima) e a DECLARAÇÃO do `responder`: o `validar` só a confere se
       // `mesmoTexto(declarada, texto que sai)` >= 0,85, e a troca de uma palavra derrubaria isso em mensagem curta (perderia `passa-sem-pausar`).
@@ -2184,7 +2222,9 @@ export async function buildAgentGraph(
       // aqui, se ele não copiou, a resposta é trocada por ela (ou, no turno de aviso urgente, a mensagem vai DEPOIS do aviso, sem apagá-lo). A decisão de haver modelo
       // foi da ferramenta (que leu o banco), não da `unit` em cache: sem mensagem registrada neste turno nada muda. Recados fixos do código (comprovante, mídia sem
       // leitura, candidato) não são trocados — e aí o cartão de chegada sai como sempre, porque a mensagem NÃO foi ao paciente.
-      let confirmacaoSubstituiuOTextoDoDia = false;
+      // A confirmação padronizada tomou o texto? UMA marca para a saudação e para o dia da semana: «trocada» = a mensagem do molde ficou no lugar da resposta; «anexada» = o aviso do modelo
+      // (turno de aviso urgente) FICA e o molde vai depois, então cada troca só se perdeu se a frase dela sumiu do texto que sai.
+      let confirmacao: 'nenhuma' | 'anexada' | 'trocada' = 'nenhuma';
       const mensagemPadrao = mensagemPadronizadaDoTurno(recorder.traceId);
       if (mensagemPadrao && !respostaFixa && !candidatoNoTurno && response.content !== FALLBACK_LOOP_GUARDRAIL) {
         const saida = aplicarConfirmacaoNaSaida(guard.text, mensagemPadrao, passouPorSinal);
@@ -2199,28 +2239,63 @@ export async function buildAgentGraph(
             payload: { original: guard.text, final: saida.texto },
           });
           textoDoCodigo = true;
-          confirmacaoSubstituiuOTextoDoDia = true;
+          confirmacao = saida.como === 'anexada' ? 'anexada' : 'trocada';
           response.content = saida.texto;
           guard.text = saida.texto;
         }
       }
 
-      // Rastro e registro do dia da semana pela data, já sabendo se a resposta que sai ainda é a que foi trocada (o recado do loop do guardrail e a confirmação padronizada tomam o lugar dela).
+      // O texto que sai ainda é a resposta que o guardrail (ou o dia/saudação trocados) entregou? `aindaNoTexto` = a frase trocada sobreviveu (só importa na confirmação «anexada»).
+      const textoTomado = (aindaNoTexto: boolean) => response.content === FALLBACK_LOOP_GUARDRAIL || confirmacao === 'trocada' || (confirmacao === 'anexada' && !aindaNoTexto);
+
+      // Rastro e registro da saudação pela hora, já sabendo se a resposta que sai ainda é a que foi (ou seria) trocada (o recado do loop do guardrail e a confirmação padronizada tomam o lugar dela).
+      // `motivo === 'trocada'` vale no seco também: lá a troca não acontece (`trocou` é falso), mas se o recado do loop ou a confirmação tomariam o texto, a decisão «trocaria» não vale e não é anotada.
+      // Em turno que o `validar` refaz, cada volta que passa por aqui anota a sua decisão (um registro por cartão: a última que ANOTOU vale); uma volta SEM cumprimento fora de hora
+      // não anota nada e, portanto, não apaga o que a volta anterior anotou (limite declarado no PR).
+      if (guard.saudacao) {
+        const sd = guard.saudacao;
+        const substituida = sd.motivo === 'trocada' && textoTomado(saudacaoSegueNoTexto(response.content, sd));
+        if (!substituida) registrarDaSaudacao(unit, Number(state.leadId || leadIdDaConversa || 0), sd);
+        await recorder.step({
+          kind: 'THINKING',
+          title: substituida
+            ? `🕐 Saudação ${sd.trocou ? 'trocada' : 'que seria trocada'} pela hora local, mas a resposta foi substituída depois (${sd.dito} → ${sd.certo}, ${sd.hora})`
+            : sd.trocou
+              ? `🕐 Saudação trocada pela hora local (${sd.dito} → ${sd.certo}, ${sd.hora})`
+              : `🕐 Saudação fora de hora, ${sd.estado === 'seco' ? 'só no papel' : 'deixada como está'} (${sd.dito}, ${sd.hora}: ${sd.motivo})`,
+          payload: { automacao: ID_AUTOMACAO_SAUDACAO, estado: sd.estado, dito: sd.dito, certo: sd.certo, hora: sd.hora, motivo: sd.motivo, trocou: sd.trocou && !substituida },
+        });
+      }
+
+      // Rastro e registro do dia da semana pela data, já sabendo se a resposta que sai ainda é a que foi (ou seria) trocada. Mesma marca da saudação (`textoTomado`): o recado do loop do guardrail e a
+      // confirmação padronizada tomam o lugar dela; no seco o «trocaria» de um texto tomado também não é anotado (`motivo === 'trocado'` vale nos dois estados).
       if (guard.diaDaSemana) {
-        const substituida = trocouODia && (response.content === FALLBACK_LOOP_GUARDRAIL || confirmacaoSubstituiuOTextoDoDia);
         for (const d of guard.diaDaSemana.decisoes) {
-          if (!(substituida && d.trocou)) registrarDoDia(unit, Number(state.leadId || leadIdDaConversa || 0), d);
+          const substituida = d.motivo === 'trocado' && textoTomado(diaSegueNoTexto(response.content, d));
+          if (!substituida) registrarDoDia(unit, Number(state.leadId || leadIdDaConversa || 0), d);
           await recorder.step({
             kind: 'THINKING',
-            title:
-              substituida && d.trocou
-                ? `📅 Dia da semana trocado pela data, mas a resposta foi substituída depois (${d.de} → ${d.para}, ${d.data})`
-                : d.trocou
-                  ? `📅 Dia da semana trocado pela data (${d.de} → ${d.para}, ${d.data})`
-                  : `📅 Dia da semana não bate com a data ${d.data} (${d.de}, calendário: ${d.para || 'data inválida'}): ${guard.diaDaSemana.estado === 'seco' ? 'só no papel' : 'deixado como está'} (${d.motivo})`,
+            title: substituida
+              ? `📅 Dia da semana ${d.trocou ? 'trocado' : 'que seria trocado'} pela data, mas a resposta foi substituída depois (${d.de} → ${d.para}, ${d.data})`
+              : d.trocou
+                ? `📅 Dia da semana trocado pela data (${d.de} → ${d.para}, ${d.data})`
+                : `📅 Dia da semana não bate com a data ${d.data} (${d.de}, calendário: ${d.para || 'data inválida'}): ${guard.diaDaSemana.estado === 'seco' ? 'só no papel' : 'deixado como está'} (${d.motivo})`,
             payload: { automacao: ID_AUTOMACAO_DIA_DA_SEMANA, estado: guard.diaDaSemana.estado, de: d.de, para: d.para, data: d.data, motivo: d.motivo, trocou: d.trocou && !substituida },
           });
         }
+      }
+
+      // Chave `emoji-da-unidade`: a unidade que proíbe emoji só manda os emojis que os textos dela trazem (o ✨ do roteiro fica, o 😊 do modelo sai). Por último, depois da confirmação
+      // padronizada: só o que os textos da unidade trazem (modelo de confirmação, papel) passa inteiro. Não marca `textoDoCodigo`: é só o emoji, a resposta continua sendo a do modelo para o `validar`.
+      const semEmoji = semEmojiDaUnidade(guard.text, unit);
+      if (semEmoji.removidos.length > 0) {
+        await recorder.step({
+          kind: 'THINKING',
+          title: `🧹 Emoji fora do que a unidade autoriza: ${semEmoji.removidos.join(' ')} — tirado da resposta`,
+          payload: { original: guard.text, final: semEmoji.texto },
+        });
+        guard.text = semEmoji.texto;
+        if (response.content !== FALLBACK_LOOP_GUARDRAIL) response.content = semEmoji.texto; // o histórico do grafo também fica sem o emoji que o modelo não deveria copiar depois
       }
 
       // Frase repetida, SÓ EM SECO (frase-repetida.ts, chave por unidade): a resposta traz uma frase quase igual a uma das últimas falas da própria Sofia. Aqui NADA muda — o texto que

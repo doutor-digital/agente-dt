@@ -20,6 +20,7 @@ import { estadoDaAutomacao, type Estado } from '../lib/automacoes-estado.js';
 import { RESPOSTA_QUE_MARCA } from '../lib/comprovante-pix.js';
 import { adiouConfirmacao } from './confirmacao-adiada.js';
 import { comprovantesDoTexto } from './confirmacao-so-com-crm.js';
+import { SEM_PERFIL_DE_EMOJI, tirarEmojiNaoAutorizado, type PerfilDeEmoji } from './emoji-da-unidade.js';
 import { fatosDoResultado, horariosDoResultado } from './fatos-do-turno.js';
 import type { TraceRecorder } from './trace-recorder.js';
 
@@ -747,7 +748,7 @@ export function hashDaChave(chave: string): number {
 }
 
 /** Até 2 trocas da etapa, a partir de um ponto escolhido pela chave (leadId + etapa). Sem exemplo para a etapa: ''. */
-export function exemplosDaEtapa(etapa: Etapa, chave: string, comprovante: SituacaoDoComprovante | null = null): string {
+export function exemplosDaEtapa(etapa: Etapa, chave: string, comprovante: SituacaoDoComprovante | null = null, semEmoji = false): string {
   const pool =
     etapa === 'pagar' && comprovante
       ? comprovante.situacao === 'aceito'
@@ -762,18 +763,29 @@ export function exemplosDaEtapa(etapa: Etapa, chave: string, comprovante: Situac
   const n = Math.min(2, pool.length);
   const inicio = hashDaChave(`${chave}:${etapa}`) % pool.length;
   const trocas = Array.from({ length: n }, (_, k) => pool[(inicio + k) % pool.length]);
+  // Unidade que proíbe emoji (chave `emoji-da-unidade`): o modelo copia o 😊 do exemplo por cima do «NÃO use emoji» do papel — os exemplos entram sem emoji.
+  const fala = (t: string): string => (semEmoji ? tirarEmojiNaoAutorizado(t).texto : t);
   return [
     '<exemplos_desta_etapa>',
     'Só o tom e a ordem da conversa; nunca copie deles dia, horário, valor ou nome — esses vêm das ferramentas e do paciente.',
-    ...trocas.map(([p, s]) => `Paciente: ${p}\nSofia: ${s}`),
+    ...(semEmoji ? ['Esta unidade NÃO usa emoji: os exemplos estão sem e a sua resposta também fica sem (só vale o emoji que um texto fixo da unidade já traz).'] : []),
+    ...trocas.map(([p, s]) => `Paciente: ${p}\nSofia: ${fala(s)}`),
     '</exemplos_desta_etapa>',
   ].join('\n');
 }
 
 /** O texto que entra no fim do prompt do turno. */
-export function textoDaEtapaNoPrompt(r: ResultadoDaEtapa, chaveDosExemplos: string, comprovante: SituacaoDoComprovante = { situacao: 'desconhecida' }, comRoteiro = false): string {
+export function textoDaEtapaNoPrompt(
+  r: ResultadoDaEtapa,
+  chaveDosExemplos: string,
+  comprovante: SituacaoDoComprovante = { situacao: 'desconhecida' },
+  comRoteiro = false,
+  perfilDeEmoji: PerfilDeEmoji = SEM_PERFIL_DE_EMOJI,
+): string {
   // Com o roteiro ligado, os exemplos de acolher, qualificar e oferecer saem: eles mostram pedir o nome primeiro e perguntar «quer que eu veja os horários?», o contrário do roteiro.
-  const exemplos = comRoteiro && (r.etapa === 'acolher' || r.etapa === 'qualificar' || r.etapa === 'oferecer') ? '' : exemplosDaEtapa(r.etapa, chaveDosExemplos, r.comprovanteDepoisDaOferta ? comprovante : null);
+  // Unidade com a abertura escrita no papel (chave `emoji-da-unidade`): os exemplos de acolher («Oi! 😊 Que bom te receber aqui…») também contradizem o roteiro dela.
+  const semExemplos = (comRoteiro && (r.etapa === 'acolher' || r.etapa === 'qualificar' || r.etapa === 'oferecer')) || (perfilDeEmoji.aberturaFixa && r.etapa === 'acolher');
+  const exemplos = semExemplos ? '' : exemplosDaEtapa(r.etapa, chaveDosExemplos, r.comprovanteDepoisDaOferta ? comprovante : null, perfilDeEmoji.semEmoji);
   return [blocoDaEtapa(r, comprovante, comRoteiro), exemplos].filter(Boolean).join('\n\n');
 }
 

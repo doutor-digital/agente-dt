@@ -48,6 +48,7 @@ import { buildGerarSinalPix, pixDoSinalDoTurno, textoDoSinal } from '../agent/si
 import { fixarLeadDaConversa } from '../agent/graph.js';
 import { agendamentoDeuCerto } from '../agent/remarcacao.js';
 import { aplicarGuardrail } from '../agent/guardrail.js';
+import { registrarDaSaudacao } from '../agent/saudacao-pela-hora.js';
 import { registrarDoDia } from '../agent/dia-da-semana-pela-data.js';
 import { precosDaConsulta, sinalDaUnidade } from '../agent/prompt-composer.js';
 import { unidadeSemAntecipado } from '../agent/pagamento-da-unidade.js';
@@ -796,8 +797,13 @@ export async function rodarSofiaDoChatwoot(p: PedidoDaSofia, deps: DepsDaRodada)
       regrasEnsinadas: await regrasEnsinadasParaATrava(p.unit),
       agora: (deps.agora ?? p.agora)?.(),
     });
-    // dia da semana pela data: anota o par «de → para», a data e o código do motivo (nunca o texto), no seco e no ligado (aqui não há rastro por turno); no ligado a troca já está em `g.text`
-    for (const d of g.diaDaSemana?.decisoes ?? []) registrarDoDia(p.unit, leadDaConversaChatwoot(p.conversa), d, deps.simular);
+    // saudação pela hora: anota o par «de → para», a hora local e o código do motivo (nunca o texto), no seco e no ligado (aqui não há rastro por turno); no ligado a troca já está em `g.text`.
+    // Não anota quando a mensagem foi SEGURADA pelo preço único (não sai, quem chama avisa a equipe) e, com o CRM em modo de observação (`seco`, a mensagem não chega ao paciente),
+    // anota como «trocaria» mesmo com a chave ligada: nunca «trocou» para uma mensagem que ninguém recebeu.
+    if (g.saudacao && !precoSegurado) registrarDaSaudacao(p.unit, leadDaConversaChatwoot(p.conversa), { ...g.saudacao, trocou: g.saudacao.trocou && p.modo === 'ligado' }, deps.simular);
+    // dia da semana pela data: anota o par «de → para», a data e o código do motivo (nunca o texto), no seco e no ligado (aqui não há rastro por turno); no ligado a troca já está em `g.text`.
+    // Mesmas regras da saudação: nada quando o preço único SEGUROU a mensagem, e «trocaria» (nunca «trocou») com o CRM em modo de observação.
+    if (!precoSegurado) for (const d of g.diaDaSemana?.decisoes ?? []) registrarDoDia(p.unit, leadDaConversaChatwoot(p.conversa), { ...d, trocou: d.trocou && p.modo === 'ligado' }, deps.simular);
     resposta = g.text.trim();
   }
 

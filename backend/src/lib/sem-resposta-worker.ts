@@ -64,7 +64,7 @@ export const REGRA_TAREFA_TURNO_PERDIDO = 'turno_perdido_tarefa';
 /** Espera que segue sem resposta há mais que isto ganha UM lembrete novo (e cobre a conversa nova de quem volta semanas depois). */
 export const REALERTA_MS = 12 * 3600_000;
 /** Quantas mensagens da conversa oficial se leem: folga para ver a resposta mesmo com o paciente escrevendo muito. */
-const MENSAGENS_LIDAS = 40;
+export const MENSAGENS_LIDAS = 40;
 
 /**
  * PURA: esta espera já foi alertada? Sim quando houve alerta há menos de 12 h e nada saiu para o paciente
@@ -128,14 +128,14 @@ export function soAgradecimento(textos: readonly string[]): boolean {
 }
 
 /**
- * PURA: alerta agora? O paciente espera há 5 min ou mais E escreveu na última hora. A segunda trava
+ * PURA: alerta agora? O paciente espera há `esperaMs` (padrão 5 min) ou mais E escreveu na última hora (a janela anda junto com a espera; o alerta de grupo usa 15 min). A segunda trava
  * segura a rajada da volta de uma queda; ela olha a ÚLTIMA mensagem (e não a primeira) para não perder
  * quem começou a esperar com a clínica fechada e voltou a escrever de manhã.
  */
-export function deveAlertar(espera: Pick<EsperaDoPaciente, 'desde' | 'ultimaEm'>, agora: Date): boolean {
+export function deveAlertar(espera: Pick<EsperaDoPaciente, 'desde' | 'ultimaEm'>, agora: Date, esperaMs: number = ESPERA_MS): boolean {
   return (
-    agora.getTime() - espera.desde.getTime() >= ESPERA_MS &&
-    agora.getTime() - espera.ultimaEm.getTime() <= ESPERA_MS + JANELA_MS
+    agora.getTime() - espera.desde.getTime() >= esperaMs &&
+    agora.getTime() - espera.ultimaEm.getTime() <= esperaMs + JANELA_MS
   );
 }
 
@@ -208,7 +208,7 @@ export interface DepsSemResposta {
 }
 
 /** Mensagens do paciente gravadas na janela, sem resposta da Sofia gravada depois — 1 por conversa. */
-async function candidatasDoBanco(unit: Unit, de: Date, ate: Date): Promise<CandidataSemResposta[]> {
+export async function candidatasDoBanco(unit: Unit, de: Date, ate: Date): Promise<CandidataSemResposta[]> {
   const msgs = await prisma.message.findMany({
     where: { role: 'user', createdAt: { gte: de, lte: ate }, conversation: { unitId: unit.id, channel: 'kommo_chat' } },
     orderBy: { createdAt: 'desc' },

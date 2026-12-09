@@ -27,6 +27,7 @@
  * "Só no papel": não responde nem escreve nada; registra na tela o que faria e devolve null, e a conversa
  * segue exatamente como hoje.
  */
+import { semEmojiDaUnidade } from '../agent/emoji-da-unidade.js';
 import type { Conversation, Unit } from '@prisma/client';
 import { prisma } from './prisma.js';
 import { logger } from './logger.js';
@@ -661,7 +662,8 @@ async function responderRepeticao(
   ref: string | null,
 ): Promise<ResultadoDoLembrete> {
   const quando = tipo !== 'incerto' && ref && ref.slice(11, 16) !== '00:00' ? ref : null;
-  const texto = textoRepeticao({ resposta: c.resposta, tipo, nome: nomeDoContexto(c), quando });
+  // Chave `emoji-da-unidade`: texto do CÓDIGO, sem emoji na unidade que não usa (mesmo filtro da resposta do modelo)
+  const texto = semEmojiDaUnidade(textoRepeticao({ resposta: c.resposta, tipo, nome: nomeDoContexto(c), quando }), c.unit).texto;
   await c.kommo.sendChatReply({ leadId: c.leadId, text: texto, chatId: null, talkId: null, contactId: null });
   await deps.registrarResposta(c.conv.id ?? null, texto);
   logger.info({ ...c.log, tipo }, 'lembrete: o mesmo toque de novo — respondido "já está", sem refazer nada');
@@ -811,10 +813,12 @@ async function responderIncerto(c: Contexto, deps: DepsLembrete, motivo: string,
       completeAt: Math.floor(deps.agora().getTime() / 1000) + 30 * 60,
     })
     .catch((err) => logger.warn({ ...c.log, err: String(err) }, 'lembrete: falha ao abrir a tarefa do toque incerto'));
-  const resp =
+  const resp = semEmojiDaUnidade(
     resposta === 'confirmou'
       ? textoConfirmacaoIncerta(nomeDoContexto(c))
-      : textoRespostaAoLembrete({ tipo: 'consulta', resposta, nome: nomeDoContexto(c), quando: null });
+      : textoRespostaAoLembrete({ tipo: 'consulta', resposta, nome: nomeDoContexto(c), quando: null }),
+    unit,
+  ).texto;
   await kommo.sendChatReply({ leadId, text: resp, chatId: null, talkId: null, contactId: null });
   await deps.marcarTratado(unit.id, leadId, chave).catch(() => undefined);
   await deps.registrarResposta(conv.id ?? null, resp);
@@ -853,7 +857,7 @@ async function responderAoLembrete(
     });
   }
 
-  const resp = textoRespostaAoLembrete({ tipo, resposta, nome: nomeDoContexto(c), quando: quandoDito, seguidas });
+  const resp = semEmojiDaUnidade(textoRespostaAoLembrete({ tipo, resposta, nome: nomeDoContexto(c), quando: quandoDito, seguidas }), unit).texto;
   await kommo.sendChatReply({ leadId, text: resp, chatId: null, talkId: null, contactId: null });
   // A resposta já saiu: marca antes de falar com a franquia, que pode demorar ou falhar.
   await deps.marcarTratado(unit.id, leadId, chave).catch(() => undefined);

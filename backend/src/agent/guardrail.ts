@@ -7,7 +7,9 @@ import { corrigirSinalErrado, corrigirValorAntecipado } from './valor-antecipado
 import { corrigirTomDaSaida } from './tom-da-saida.js';
 import { corrigirLinkDeMapa } from './link-de-mapa.js';
 import { amanhaQueEHojeLigado, corrigirAmanhaQueEHoje } from './amanha-que-e-hoje.js';
-import { corrigirDiaDaSemana, diaDaSemanaPelaDataEstado, type DecisaoDoDia } from './dia-da-semana-pela-data.js';
+import { corrigirDiaDaSemana, diaDaSemanaPelaDataEstado, diaSegueNoTexto, type DecisaoDoDia } from './dia-da-semana-pela-data.js';
+import { corrigirSaudacaoPelaHora, saudacaoPelaHoraEstado, type DecisaoDaSaudacao } from './saudacao-pela-hora.js';
+import { horaLocalDaUnidade } from '../lib/revisora-de-saida.js';
 import { fusoDaUnidade } from '../lib/fuso.js';
 import { fmtBRL, precosDaConsulta, sinalDaUnidade } from './prompt-composer.js';
 import { semProntoSocorro } from './sem-pronto-socorro.js';
@@ -39,7 +41,7 @@ export interface ContextoDoGuardrail {
    * sem elas, uma regra «emitimos nota fiscal» (ou «não prometa recibo») que só existe como lição seria ignorada ao abrir a chave para a rede inteira.
    */
   regrasEnsinadas?: ReadonlyArray<string>;
-  /** O instante do turno, para o "amanhã" que é hoje (amanha-que-e-hoje.ts) e o ano da data sem ano (dia-da-semana-pela-data.ts). Padrão: agora. O grafo do Kommo passa o instante do início do turno; o CRM novo (em produção não recebe), a régua, a cutucada e a sugestão do assistente usam a hora da chamada. */
+  /** O instante do turno, para o "amanhã" que é hoje (amanha-que-e-hoje.ts) , a saudação pela hora (saudacao-pela-hora.ts) e o ano da data sem ano (dia-da-semana-pela-data.ts). Padrão: agora. O grafo do Kommo passa o instante do início do turno; o CRM novo, o `agora` do pedido; a régua, a cutucada e a sugestão do assistente não passam (vale a hora da chamada). */
   agora?: Date;
 }
 
@@ -68,6 +70,13 @@ export interface GuardrailResult {
    * (o `validar` do grafo pula o turno) e quem lê `triggered.length === 0` (refazer a chamada final) deixaria de refazer. Quem só usa o texto quando `rewritten` (a régua) precisa olhar `trocou`.
    */
   diaDaSemana?: { estado: 'seco' | 'ligado'; decisoes: DecisaoDoDia[] };
+  /**
+   * Só quando a chave `saudacao-pela-hora` está em seco ou ligada E o detector acusou cumprimento fora de hora: o que a regra decidiu (códigos e hora, nunca texto).
+   * `trocou` = o `text` já traz o cumprimento certo (só no ligado). NÃO entra em `rewritten` nem em `triggered` de propósito: é uma troca de cosmética, e quem lê
+   * `rewritten` trata o texto como texto do código (o `validar` do grafo pula o turno) e quem lê `triggered.length === 0` (refazer a chamada final) deixaria de refazer.
+   * Quem usa `guard.text` sem olhar `rewritten` (CRM novo, assistente) já recebe a troca; quem só usa o texto quando `rewritten` (régua) precisa olhar `saudacao.trocou`.
+   */
+  saudacao?: DecisaoDaSaudacao & { estado: 'seco' | 'ligado' };
 }
 
 function parseAmounts(...texts: (string | null | undefined)[]): Set<number> {
@@ -337,6 +346,14 @@ function violaRegra(regra: { key: string; re: RegExp }, text: string): boolean {
  */
 const FALLBACK_SEM_PRONTO_SOCORRO = 'Entendi, obrigada por me contar 🙏 Me conta um pouquinho mais do que você está sentindo?';
 
+/**
+ * As travas que rodam DEPOIS da troca do dia da semana (preço, lacuna, corte de frase) podem tirar do texto a frase que foi trocada. `trocou` só vale se o dia novo ainda está
+ * lá, ao lado da data, no texto que sai; senão a decisão fica como «não trocou» (a medição não conta uma troca que o paciente não recebeu).
+ */
+function diaFinal(d: NonNullable<GuardrailResult['diaDaSemana']>, textoFinal: string): NonNullable<GuardrailResult['diaDaSemana']> {
+  return { ...d, decisoes: d.decisoes.map((x) => (x.trocou && !diaSegueNoTexto(textoFinal, x) ? { ...x, trocou: false } : x)) };
+}
+
 export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoGuardrail = {}): GuardrailResult {
   if (!text || !text.trim()) return { text, triggered: [], rewritten: false };
   const triggered: string[] = [];
@@ -407,6 +424,19 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
     triggered.push('data:amanha_que_e_hoje');
     texto = amanha.texto;
     reescreveu = true;
+  }
+
+  // «Bom dia» dito à tarde: troca só o cumprimento da ABERTURA pelo que serve à hora local da unidade — ver saudacao-pela-hora.ts. Chave `saudacao-pela-hora` (nasce desligada;
+  // em seco decide e devolve a decisão, sem mudar o texto). Não entra em `reescreveu`/`triggered` (ver `GuardrailResult.saudacao`).
+  let saudacao: GuardrailResult['saudacao'];
+  const estadoDaSaudacao = saudacaoPelaHoraEstado(unit.slug);
+  if (estadoDaSaudacao !== 'desligado') {
+    const s = corrigirSaudacaoPelaHora(texto, horaLocalDaUnidade(contexto.agora ?? new Date(), fusoDaUnidade(unit)));
+    if (s.decisao) {
+      const trocou = estadoDaSaudacao === 'ligado' && s.decisao.trocou;
+      saudacao = { ...s.decisao, trocou, estado: estadoDaSaudacao };
+      if (trocou) texto = s.texto;
+    }
   }
 
   // Unidade SEM pagamento antecipado (Timbó): o modelo repetiu "antecipado pelo Pix", "garante seu horário", chave Pix para
@@ -615,12 +645,12 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
       );
       if (corrigido) {
         triggered.push('preco_corrigido:' + corrigido.trocas.join('/'));
-        return { text: mostraOferta(corrigido.texto), triggered, rewritten: true, ...(seco.length > 0 ? { seco } : {}), ...(diaDaSemana ? { diaDaSemana } : {}) };
+        return { text: mostraOferta(corrigido.texto), triggered, rewritten: true, ...(seco.length > 0 ? { seco } : {}), ...(diaDaSemana ? { diaDaSemana: diaFinal(diaDaSemana, corrigido.texto) } : {}), ...(saudacao ? { saudacao } : {}) };
       }
       triggered.push('preco:' + foraDoCatalogo.join('/'));
       return { text: FALLBACK_PRECO, triggered, rewritten: true, ...(seco.length > 0 ? { seco } : {}) };
     }
   }
 
-  return { text: mostraOferta(texto), triggered, rewritten: reescreveu, ...(seco.length > 0 ? { seco } : {}), ...(diaDaSemana ? { diaDaSemana } : {}) };
+  return { text: mostraOferta(texto), triggered, rewritten: reescreveu, ...(seco.length > 0 ? { seco } : {}), ...(diaDaSemana ? { diaDaSemana: diaFinal(diaDaSemana, texto) } : {}), ...(saudacao ? { saudacao } : {}) };
 }

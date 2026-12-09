@@ -77,6 +77,7 @@ import { capturaUnificada } from './captura-unificada.js';
 import { ehSoCumprimento } from '../lib/pediu-para-parar.js';
 import { automacaoLigada } from '../lib/automacoes-estado.js';
 import { roteiroDeConversaDaUnidade } from './roteiro-de-conversa.js';
+import { perfilDeEmojiDaUnidade, tirarEmojiNaoAutorizado } from './emoji-da-unidade.js';
 import { blocoOfertaDeRemarcar, oferecerNovoHorario } from '../lib/remarcar-oferta.js';
 import { jeitoDaConversa, renderConversaDireta, type JeitoDaConversa } from './conversa-direta.js';
 import { sorrisoColoridoLigado } from '../lib/carinha-antiga.js';
@@ -361,6 +362,7 @@ function renderPersona(unit: Unit, rede: ReadonlyArray<UnidadeDaRede> = [], opts
 }
 
 function renderEmojiStyle(unit: Unit): string {
+  if (perfilDeEmojiDaUnidade(unit).semEmoji) return ''; // chave `emoji-da-unidade`: a paleta mandaria «DEVE usar»; quem manda é o <sem_emoji>
   const palette = (unit.personaEmojis ?? []).filter((e) => e && e.trim().length > 0);
   if (palette.length === 0) return '';
   const freq = unit.personaEmojiFrequency ?? 'normal';
@@ -1343,12 +1345,17 @@ export function conduzirDiretoNoRoteiro(texto: string): string {
   return TROCAS_DO_CONDUZIR_DIRETO.reduce((t, [de, para]) => t.split(de).join(para), texto);
 }
 
+const FRASE_DE_EMOJI_DO_ROTEIRO = 'No máximo um emoji.';
+
 /** Os blocos de jeito de conversa da unidade: <roteiro_de_conversa> (chave `roteiro-conversao`) e <conversa_direta> (as três chaves de conversa-direta.ts), esta por último. Vazio com todas desligadas. */
 function renderConversaDiretaDaUnidade(unit: Unit): string {
   const direta = renderConversaDireta(jeitoDaConversa(unit), { clinica: ehClinicaParaSinalDeAlerta(unit) });
   // Chave `roteiro-conversao` (roteiro-de-conversa.ts): a ordem e o tamanho da conversa, sem nenhum fato novo. Vazio com a chave desligada.
   // Vem ANTES da conversa direta: o que está por último no prompt pesa mais, e `<conversa_direta>` (decisão do João) vence o roteiro.
-  return [roteiroDeConversaDaUnidade(unit), direta].filter(Boolean).join('\n\n');
+  // Chave `emoji-da-unidade`: o roteiro diz «No máximo um emoji»; numa unidade que proíbe emoji ele vira «Sem emoji».
+  const roteiro = roteiroDeConversaDaUnidade(unit);
+  const roteiroDaUnidade = roteiro && perfilDeEmojiDaUnidade(unit).semEmoji ? roteiro.replace(FRASE_DE_EMOJI_DO_ROTEIRO, 'Sem emoji (esta unidade não usa).') : roteiro;
+  return [roteiroDaUnidade, direta].filter(Boolean).join('\n\n');
 }
 
 function renderConversao(unit: Unit): string {
@@ -1726,9 +1733,15 @@ function renderCollectName(unit: Unit): string {
   if (!unit.collectNameEnabled) return '';
   // Chave `nome-na-hora-de-marcar`: o pedido do nome mora no bloco <conversa_direta> (junto da escolha do horário).
   if (jeitoDaConversa(unit).nomeNaHoraDeMarcar) return '';
+  // Chave `emoji-da-unidade`: com a abertura escrita no papel, a saudação e o pedido do nome já estão lá (a linha abaixo mandava «Que bom te receber! 😊» por cima); sem emoji, a mesma linha sem emoji.
+  const perfil = perfilDeEmojiDaUnidade(unit);
+  const saudacaoDoNome = perfil.aberturaFixa
+    ? ''
+    : perfil.semEmoji
+      ? '- Se ainda NÃO souber o nome, sua PRIMEIRA mensagem deve abrir com saudação calorosa + pergunta pelo nome. Ex: "Oiê! Que bom te receber! Como posso te chamar?" (varie as palavras, não soe robótico).\n'
+      : '- Se ainda NÃO souber o nome, sua PRIMEIRA mensagem deve abrir com saudação calorosa + 1-2 emojis + pergunta pelo nome. Ex: "Oiê! 😊 Que bom te receber! Como posso te chamar?" (varie as palavras, não soe robótico).\n';
   return xmlBlock('coleta_nome', `(PROATIVA — ALTA PRIORIDADE)
-- Se ainda NÃO souber o nome, sua PRIMEIRA mensagem deve abrir com saudação calorosa + 1-2 emojis + pergunta pelo nome. Ex: "Oiê! 😊 Que bom te receber! Como posso te chamar?" (varie as palavras, não soe robótico).
-- Assim que o paciente disser o nome, chame IMEDIATAMENTE atualizar_titulo_lead({ nome: "<Nome>" }) — passe SÓ o nome (o sistema adiciona a data, vira "<Nome> DD/MM/YYYY"). Silencioso, não comente.
+${saudacaoDoNome}- Assim que o paciente disser o nome, chame IMEDIATAMENTE atualizar_titulo_lead({ nome: "<Nome>" }) — passe SÓ o nome (o sistema adiciona a data, vira "<Nome> DD/MM/YYYY"). Silencioso, não comente.
 - Sequência obrigatória: (1) chamar a tool com o nome, (2) só então responder usando o nome. NUNCA use o nome em texto antes de chamar a tool no mesmo turno.
 - Depois, use o nome com moderação (1 a cada 2-3 mensagens).
 - NO MÁXIMO 2 PEDIDOS na conversa inteira. Recusou, ignorou, respondeu outra coisa (contou da dor, perguntou o preço,
@@ -1743,13 +1756,17 @@ function renderCollectSource(unit: Unit): string {
     opts.length > 0
       ? `Cite 2 ou 3 opções dessas no exemplo, de forma natural: ${opts.join(', ')}.`
       : 'Pergunte aberto, sem sugerir opções fixas.';
+  const semEmoji = perfilDeEmojiDaUnidade(unit).semEmoji; // chave `emoji-da-unidade`
+  const exemplos = [
+    '    • "Ah, antes que eu esqueça: por onde você nos conheceu? 🤔 (Instagram, indicação…)"',
+    '    • "Curiosidade nossa 🌸: como você chegou até a gente?"',
+    '    • "Pra fechar o quebra-gelo 🍃 — por onde nos descobriu?"',
+  ].map((l) => (semEmoji ? tirarEmojiNaoAutorizado(l).texto : l)).join('\n');
   return xmlBlock('coleta_origem', `(COMO CONHECEU)
 - Em algum momento dos PRIMEIROS 2-3 turnos da conversa (depois do nome se
   estiver coletando nome também), pergunte de forma leve e curiosa por onde o
-  paciente conheceu a clínica. Sempre com 1-2 emojis. Exemplos:
-    • "Ah, antes que eu esqueça: por onde você nos conheceu? 🤔 (Instagram, indicação…)"
-    • "Curiosidade nossa 🌸: como você chegou até a gente?"
-    • "Pra fechar o quebra-gelo 🍃 — por onde nos descobriu?"
+  paciente conheceu a clínica. ${semEmoji ? 'Sem emoji.' : 'Sempre com 1-2 emojis.'} Exemplos:
+${exemplos}
 - ${optsLine}
 - Faça UMA vez só na conversa. Se ele desconversar, deixa pra lá.
 - Quando ele responder, chame aplicar_tag("Origem: <fonte>"), exemplo:
@@ -2183,6 +2200,11 @@ export interface ComposeInput {
    * Só vale no bloco do turno (`dynamic`), nunca no prefixo cacheado.
    */
   horaNoTurno?: boolean;
+  /**
+   * A chave `saudacao-pela-hora` está LIGADA (não seco) na unidade. Só então o prompt de `hora-no-turno` diz «boa noite» na madrugada (00:00–03:59), igual à regra de saída;
+   * sem ela o prompt é o da main. Só pergunta: quem lê a chave é `montarComposeInput` (a mesma leitura do `horaNoTurno`).
+   */
+  saudacaoPelaHora?: boolean;
   /** O instante do turno. O grafo fixa um por turno, para a hora não mudar entre as voltas das ferramentas. Padrão: agora. */
   agora?: Date;
 }
@@ -2190,8 +2212,13 @@ export interface ComposeInput {
 /**
  * "bom dia" até 11:59, "boa tarde" das 12:00 às 17:59, "boa noite" dali em diante — mesmo corte usado em
  * `renderFirstTurnBoost` e no roteiro que a Dra. Luana (Salto) mandou para a recepção em 03/12/2026.
+ *
+ * Com a chave `saudacao-pela-hora` LIGADA na unidade (`madrugadaEhNoite`), de 00:00 a 03:59 vale «boa noite», que é o que a revisora de saída
+ * (`JANELAS`, lib/revisora-de-saida.ts) e a própria regra consideram certo: o prompt dizendo «bom dia» às 02h faria a regra trocar o que o prompt mandou.
+ * Com a chave desligada ou em seco o prompt é IDÊNTICO ao da main («bom dia» desde 00:00): a chave desligada não muda fala ao paciente.
  */
-function cumprimentoDaHora(hora: number): string {
+function cumprimentoDaHora(hora: number, madrugadaEhNoite = false): string {
+  if (madrugadaEhNoite && hora < 4) return 'boa noite';
   if (hora < 12) return 'bom dia';
   if (hora < 18) return 'boa tarde';
   return 'boa noite';
@@ -2207,12 +2234,12 @@ function cumprimentoDaHora(hora: number): string {
  * cabeça falhou; agora o próprio texto já diz qual cumprimento usar, e manda não copiar o do paciente quando ele erra
  * (fuso diferente do dele, mensagem de madrugada, ou só engano).
  */
-export function renderAgoraNoTurno(input: Pick<ComposeInput, 'unit' | 'horaNoTurno' | 'agora'>): string {
+export function renderAgoraNoTurno(input: Pick<ComposeInput, 'unit' | 'horaNoTurno' | 'agora' | 'saudacaoPelaHora'>): string {
   if (!input.horaNoTurno) return '';
   const agora = input.agora ?? new Date();
   const tz = fusoDaUnidade(input.unit);
   const hora = Number(agoraLocalISO(tz, agora).slice(11, 13));
-  const cumprimento = Number.isNaN(hora) ? null : cumprimentoDaHora(hora);
+  const cumprimento = Number.isNaN(hora) ? null : cumprimentoDaHora(hora, input.saudacaoPelaHora === true);
   return xmlBlock(
     'agora',
     `${renderAgoraDoTurno(agora, tz)}\n` +
@@ -2328,7 +2355,7 @@ function blocosDoHistorico(
 }
 
 /** O `<primeiro_turno>` com o roteiro de conversa ligado: a mesma abertura do passo 1 do roteiro, sem a ordem de pedir o nome nem o tamanho de antes. */
-function renderPrimeiroTurnoDoRoteiro(jaConversou: boolean): string {
+function renderPrimeiroTurnoDoRoteiro(jaConversou: boolean, semEmoji = false): string {
   const lines: string[] = [
     jaConversou
       ? 'PRIMEIRA RESPOSTA DESTA CONVERSA — mas a pessoa JÁ falou com a gente antes (ver <memoria_paciente>).'
@@ -2342,7 +2369,7 @@ function renderPrimeiroTurnoDoRoteiro(jaConversou: boolean): string {
     '  4. UMA pergunta no fim: o que ele está sentindo (ou a que a unidade já faz primeiro). NÃO peça o nome agora: o roteiro o pede só ao fechar o horário.',
     '  Isso vale para quem AINDA NÃO tem consulta marcada nem é paciente. Se ele já tem consulta marcada ou já é paciente (etapa agendado, pagar, paciente ou pós-consulta; <memoria_paciente> ou <estado_da_conversa> dizem isso), NÃO pergunte o que ele está sentindo: responda o que ele disse e siga a etapa dele, como sem o roteiro.',
     '',
-    'Tamanho e tom: até 3 linhas, no máximo um emoji; nada de lista nem de texto-livro. Escreva SÓ a mensagem que o paciente vai ler.',
+    `Tamanho e tom: até 3 linhas, ${semEmoji ? 'sem emoji (esta unidade não usa)' : 'no máximo um emoji'}; nada de lista nem de texto-livro. Escreva SÓ a mensagem que o paciente vai ler.`,
     '',
     'Exemplo de resposta RUIM (NUNCA faça assim):',
     '  ❌ "Olá!"',
@@ -2350,6 +2377,40 @@ function renderPrimeiroTurnoDoRoteiro(jaConversou: boolean): string {
     '  ❌ "Oi! Eu sou a assistente virtual da clínica." (NUNCA anuncie que é virtual SEM SER PERGUNTADA; se a 1ª mensagem for "vc é robô?", responda a pergunta conforme as regras gerais)',
   ];
   return xmlBlock('primeiro_turno', lines.join('\n'));
+}
+
+/**
+ * Chave `emoji-da-unidade`: o bloco que fecha o prompt base (e o dinâmico) de uma unidade que proíbe emoji; o texto da etapa e a instrução de correção do `validar` vêm depois, já sem emoji. O prompt tem outras ordens de emoji que não dependem do primeiro turno
+ * (tom «emojis ocasionais», <coleta_nome> «1-2 emojis… Que bom te receber!», <coleta_origem> «sempre com 1-2 emojis», cumprimento sozinho): em vez de reescrever cada
+ * uma, esta fecha o prompt dizendo que nenhuma vale. Vazio com a chave desligada ou na unidade que usa emoji.
+ */
+export function renderSemEmoji(unit: Unit): string {
+  if (!perfilDeEmojiDaUnidade(unit).semEmoji) return '';
+  return xmlBlock(
+    'sem_emoji',
+    'PRIORIDADE MÁXIMA: esta unidade NÃO usa emoji. Isso vale mais que o tom, a paleta, os exemplos e qualquer outra instrução deste prompt que peça ou mostre emoji (cumprimento, pedido de nome, «como conheceu», despedida): escreva sem emoji. ' +
+      'Só vale o emoji que um TEXTO FIXO da unidade já traz (a abertura escrita no papel, o modelo de confirmação), copiado como está.',
+  );
+}
+
+/**
+ * Chave `emoji-da-unidade`: a unidade tem a abertura ESCRITA no papel («PRIMEIRA MENSAGEM», saudação palavra por palavra). O bloco genérico («PRIORIDADE MÁXIMA»,
+ * 2 a 4 frases, «Que bom te receber por aqui!», 2-3 emojis) fecha o prompt, pesa mais que o papel e o modelo o mistura com ele (Salto, 09/12: «Bom dia! 😊 Que bom seu
+ * interesse! Me chamo Sofia…»). Aqui o bloco só manda seguir o papel.
+ */
+function renderAberturaDoPapel(semEmoji: boolean): string {
+  return xmlBlock(
+    'primeiro_turno',
+    [
+      'PRIMEIRA MENSAGEM DA CONVERSA.',
+      'A saudação desta unidade está escrita nas instruções dela. Use-a palavra por palavra, só ajustando o que o próprio texto manda ajustar (o cumprimento do horário, o nome, por exemplo).',
+      'Não acrescente frase sua antes, no meio nem depois («Que bom seu interesse», «Que bom te receber»…). Se o paciente já perguntou algo, responda como as instruções e as regras da unidade mandam.',
+      semEmoji ? 'Sem emoji, a não ser os que o texto da saudação já traz.' : '',
+      'Escreva SÓ a mensagem que o paciente vai ler.',
+    ]
+      .filter(Boolean)
+      .join('\n'),
+  );
 }
 
 /**
@@ -2361,7 +2422,12 @@ function renderFirstTurnBoost(unit: Unit, isFirstTurn: boolean, jaConversou = fa
   if (!isFirstTurn) return '';
   // Chave `roteiro-conversao`: a abertura é o passo 1 do roteiro (curta, responde o que ele perguntou, UMA pergunta, um emoji). O bloco de sempre
   // — «PRIORIDADE MÁXIMA», pede o nome, 2-3 emojis, 2 a 4 frases — é o contrário e fecha o prompt, onde pesa mais; com o roteiro ligado, ele se alinha.
-  if (roteiroDeConversaDaUnidade(unit) !== '') return renderPrimeiroTurnoDoRoteiro(jaConversou);
+  // Chave `emoji-da-unidade`: a unidade que não usa emoji não recebe o bloco que manda usar 2-3; a que tem a saudação escrita no papel não recebe o bloco genérico
+  // (nem o do roteiro: a saudação do papel vem primeiro, como a Dra. Luana pediu).
+  const perfil = perfilDeEmojiDaUnidade(unit);
+  if (perfil.aberturaFixa && !jaConversou) return renderAberturaDoPapel(perfil.semEmoji);
+  if (roteiroDeConversaDaUnidade(unit) !== '') return renderPrimeiroTurnoDoRoteiro(jaConversou, perfil.semEmoji);
+  const emoji = (t: string): string => (perfil.semEmoji ? tirarEmojiNaoAutorizado(t).texto : t);
   // Chave `nome-na-hora-de-marcar` (conversa-direta.ts): a primeira mensagem não pede o nome.
   const nomeSoAoMarcar = jeitoDaConversa(unit).nomeNaHoraDeMarcar;
   const collectName = unit.collectNameEnabled && !nomeSoAoMarcar;
@@ -2371,8 +2437,9 @@ function renderFirstTurnBoost(unit: Unit, isFirstTurn: boolean, jaConversou = fa
     : 'SE o paciente já trouxe um problema (dor, dúvida), reconheça com empatia ANTES de pedir o nome.';
   const collectSource = unit.collectSourceEnabled;
   const palette = (unit.personaEmojis ?? []).filter(Boolean);
-  const emojisHint =
-    palette.length > 0
+  const emojisHint = perfil.semEmoji
+    ? 'Esta unidade NÃO usa emoji: não escreva nenhum (só o que um texto fixo da unidade já traz).'
+    : palette.length > 0
       ? `Use 2-3 emojis da sua paleta (${palette.slice(0, 8).join(' ')}).`
       : 'Use 2-3 emojis acolhedores (😊 🌷 ✨ 🙏 👋).';
 
@@ -2382,7 +2449,7 @@ function renderFirstTurnBoost(unit: Unit, isFirstTurn: boolean, jaConversou = fa
       'NUNCA responda só "Olá!" ou "Oi!" sozinho.',
       '',
       'Sua resposta DEVE conter, nesta ordem:',
-      '  1. Saudação calorosa de reencontro + emoji — sem se apresentar de novo como se fosse a primeira vez',
+      `  1. Saudação calorosa de reencontro${perfil.semEmoji ? '' : ' + emoji'} — sem se apresentar de novo como se fosse a primeira vez`,
     ];
     let passo = 2;
     if (collectName) {
@@ -2397,9 +2464,11 @@ function renderFirstTurnBoost(unit: Unit, isFirstTurn: boolean, jaConversou = fa
     volta.push('');
     volta.push('Exemplo de resposta BOA (adapte, NÃO copie literal):');
     volta.push(
-      nomeSoAoMarcar
-        ? '  "Oiê, que bom ter você de volta por aqui! 🌷 Me conta: o que você está sentindo? 😊"'
-        : '  "Oiê, que bom ter você de volta por aqui! 🌷 Me conta: como posso te chamar? 😊"',
+      emoji(
+        nomeSoAoMarcar
+          ? '  "Oiê, que bom ter você de volta por aqui! 🌷 Me conta: o que você está sentindo? 😊"'
+          : '  "Oiê, que bom ter você de volta por aqui! 🌷 Me conta: como posso te chamar? 😊"',
+      ),
     );
     volta.push('');
     volta.push('Exemplo de resposta RUIM (NUNCA faça assim):');
@@ -2414,7 +2483,7 @@ function renderFirstTurnBoost(unit: Unit, isFirstTurn: boolean, jaConversou = fa
     '"Oi!" sozinho. Respostas curtas/secas estão TERMINANTEMENTE PROIBIDAS aqui.',
     '',
     'Sua resposta DEVE conter, nesta ordem:',
-    '  1. Saudação calorosa + emoji (não só "olá")',
+    `  1. Saudação calorosa${perfil.semEmoji ? '' : ' + emoji'} (não só "olá")`,
     '  2. Apresentação rápida (você é da clínica X)',
   ];
   let step = 3;
@@ -2433,10 +2502,11 @@ function renderFirstTurnBoost(unit: Unit, isFirstTurn: boolean, jaConversou = fa
   lines.push('');
   lines.push('Exemplo de resposta BOA (adapte ao tom da sua clínica, NÃO copie literal):');
   lines.push(
-    nomeSoAoMarcar
-      ? `  "Oiê! 🌷 Que bom te receber por aqui na ${unit.personaCompanyName ?? 'clínica'}! Me conta: o que você está sentindo? 😊"`
-      : `  "Oiê! 🌷 Que bom te receber por aqui na ${unit.personaCompanyName ?? 'clínica'}! ` +
-          'Antes de tudo, como posso te chamar? 😊"',
+    emoji(
+      nomeSoAoMarcar
+        ? `  "Oiê! 🌷 Que bom te receber por aqui na ${unit.personaCompanyName ?? 'clínica'}! Me conta: o que você está sentindo? 😊"`
+        : `  "Oiê! 🌷 Que bom te receber por aqui na ${unit.personaCompanyName ?? 'clínica'}! ` + 'Antes de tudo, como posso te chamar? 😊"',
+    ),
   );
   lines.push('');
   lines.push('Exemplo de resposta RUIM (NUNCA faça assim):');
@@ -3041,6 +3111,8 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
 
   const firstTurnBlock = renderFirstTurnBoost(unit, isFirstTurn, jaConversouAntes(leadMemory));
   if (firstTurnBlock) pushV(firstTurnBlock);
+  const semEmojiBlock = renderSemEmoji(unit);
+  if (semEmojiBlock) pushV(semEmojiBlock);
 
   return { blocks, corte };
 }
@@ -3212,6 +3284,8 @@ export function composeSystemPromptParts(input: ComposeInput): {
 
   const firstTurnBlock = renderFirstTurnBoost(unit, isFirstTurn, jaConversouAntes(leadMemory));
   if (firstTurnBlock) dynamic.push(firstTurnBlock);
+  const semEmojiBlock = renderSemEmoji(unit);
+  if (semEmojiBlock) dynamic.push(semEmojiBlock);
 
   return { cacheable: cache.join('\n\n'), dynamic: dynamic.join('\n\n') };
 }
@@ -3460,6 +3534,8 @@ async function loadComposeInput(input: {
     agora: input.agora,
     // Só pergunta; quem escreve o texto é renderAgoraNoTurno, e só no bloco do turno
     horaNoTurno: automacaoLigada(input.unit.slug, 'hora-no-turno', process.env.HORA_NO_TURNO_SLUGS),
+    // Só ligada (seco não): a madrugada do prompt só vira «boa noite» quando a troca de saída também vale na unidade
+    saudacaoPelaHora: automacaoLigada(input.unit.slug, 'saudacao-pela-hora', process.env.SAUDACAO_PELA_HORA_SLUGS),
   };
 }
 

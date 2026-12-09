@@ -262,17 +262,28 @@ export function diaDaSemanaNaDeclaracao<T extends { mensagem: string }>(resposta
 }
 
 /**
+ * O dia da decisão ainda está no texto, colado à data nas duas formas lidas? Depois da troca (ligado) é o dia NOVO (`para`); em seco a resposta não mudou, é o que o modelo escreveu (`de`).
+ * Usada quando uma trava posterior pode ter cortado a frase (guardrail) e no turno de aviso urgente, em que a confirmação padronizada é ANEXADA depois do aviso do modelo.
+ */
+export function diaSegueNoTexto(texto: string, d: Pick<DecisaoDoDia, 'de' | 'para' | 'data' | 'trocou'>): boolean {
+  const dia = (d.trocou ? d.para : d.de).normalize('NFD').replace(/[̀-ͯ]/g, '');
+  const sem = texto.normalize('NFD').replace(/[̀-ͯ]/g, '');
+  return new RegExp(String.raw`(?<![\p{L}\p{N}])${dia}(?:-feira)?(?![\p{L}\p{N}])(?:,[ ]|[ ]?\([ ]?)${d.data.replace('/', String.raw`\/`)}`, 'iu').test(sem);
+}
+
+/**
  * Grava em `automacao_simulacoes` o par «de → para», a data (dd/mm) e o código do motivo (NUNCA o texto da mensagem nem dado do paciente): no SECO é o que a regra trocaria;
- * no LIGADO é o que ela trocou. Um registro por cartão e por data (a tabela é por unidade+automação+cartão+alvo): vale a última decisão. Nunca lança.
+ * no LIGADO é o que ela trocou (o `valor` termina em «(trocou)»; sem isso a trava de 1 hora do `registrarSimulacao`, que não olha o motivo, esconderia um «trocou» logo depois de um «trocaria»). Um registro por cartão e por data (a tabela é por unidade+automação+cartão+alvo): vale a última decisão. Nunca lança.
  */
 export function registrarDoDia(unit: { id: string; slug: string }, leadId: number, d: DecisaoDoDia, simular: typeof registrarSimulacao = registrarSimulacao): void {
+  if (!Number.isFinite(leadId) || leadId <= 0) return; // cartão sem número: não há onde anotar (o registro com 0 só ia ser descartado adiante)
   try {
     const troca = d.motivo === 'trocado';
     simular(unit, ID_AUTOMACAO_DIA_DA_SEMANA, {
       leadId,
       acao: troca ? 'gravaria' : 'pularia',
       alvo: `dia da semana de ${d.data}`,
-      valor: troca ? `${d.de} → ${d.para} (${d.data})` : `${d.de} em ${d.data} (fica: ${d.motivo})`,
+      valor: troca ? `${d.de} → ${d.para} (${d.data})${d.trocou ? ' (trocou)' : ''}` : `${d.de} em ${d.data} (fica: ${d.motivo})`,
       motivo: `dia_da_semana_nao_bate_com_a_data; ${troca ? (d.trocou ? 'trocou' : 'trocaria') : 'deixou como está'}: ${d.motivo}`,
     });
   } catch {
