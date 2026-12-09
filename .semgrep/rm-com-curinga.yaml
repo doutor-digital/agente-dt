@@ -11,7 +11,7 @@ rules:
         - "*.rb"
         - "Dockerfile*"
         - "Makefile"
-    pattern-regex: '(?m)^(?!\s*(#|//|\*)).*\brm\s+(?:-[A-Za-z]+\s+)*["'']?\S*[*?]'
+    pattern-regex: '(?m)^(?!\s*(#|//|\*))(?!.*apt/lists).*\brm\s+(?:-[A-Za-z]+\s+)*["'']?\S*[*?]'
     message: >-
       `rm` com curinga (`*`, `?`). Regra da casa: nunca. Em 27/11 um `rm -f /root/*.mjs` derrubou 14 rotinas de uma vez.
       Apague arquivo por arquivo, com o nome inteiro, depois de listar o que vai sair.

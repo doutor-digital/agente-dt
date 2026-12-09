@@ -1,0 +1,58 @@
+name: higiene-do-pr
+
+# HIGIENE DO PR: três conferências baratas sobre o que o PR mexeu (script .github/scripts/higiene-do-pr.mjs, com testes que rodam aqui mesmo).
+# Nada do código é executado: só `git diff`. Roda em todo PR.
+#
+#  (a) MUDANÇA DE COMPORTAMENTO SEM TESTE. O PR altera arquivo que não é teste em backend/src/agent/** (inclui o compositor de prompt e o graph.ts) ou
+#      um controller de webhook, e não altera nenhum `*.test.ts` nem backend/src/eval/**. Regra do dono: nenhuma mudança de prompt, modelo ou fluxo
+#      do agente vai a produção sem teste de regressão. Saída de emergência: a etiqueta `sem-teste-justificado` no PR (dizendo o porquê no texto).
+#  (b) ARQUIVO QUE NÃO DEVIA ENTRAR: `*.bak*` (um PR entrou com 2), `.env*` (menos `.env.example`), `*.pem`/`*.p12`/`*.pfx`/`*.key`, qualquer arquivo
+#      acima de 1 MB, pastas `scratchpad/` e `graphify-out/`. O repositório é PÚBLICO e o histórico não encolhe.
+#  (c) MIGRAÇÃO PERIGOSA: linhas ADICIONADAS em backend/prisma/migrations/**/*.sql com DROP TABLE, DROP COLUMN, mudança de tipo, SET NOT NULL, TRUNCATE
+#      ou DELETE FROM; e campo (ou model) removido ou com tipo mudado em schema.prisma. Motivo: o deploy é `start-first` com 1 réplica, então a
+#      versão VELHA do código roda alguns segundos contra o banco JÁ migrado. Mudança que quebra a velha tem de ser feita em duas fases.
+#
+# MODO, pela variável de repositório HIGIENE_MODO (Settings > Secrets and variables > Actions > Variables):
+#     ausente ou «aviso» → anotação amarela, o job passa;   «barrar» → o job FALHA.
+# Nasce em aviso. Também reroda quando uma etiqueta entra ou sai do PR (para a `sem-teste-justificado` valer sem novo commit).
+#
+# O QUE ISTO NÃO É: não julga se o teste é BOM (só se existe algum teste no PR; quem mede se o teste pega defeito é o mutacao.yml), não lê o SQL
+# inteiro (só as linhas novas, por expressão regular: um DROP montado dentro de um bloco DO $$ passa) e não decide nada sozinho no modo aviso.
+# Nenhum secret; só lê o repositório.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+concurrency:
+  group: higiene-do-pr-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  higiene:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Testes do script
+        run: node --test .github/scripts/higiene-do-pr.test.mjs
+
+      - name: Conferir o PR
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          HIGIENE_MODO: ${{ vars.HIGIENE_MODO }}
+        run: |
+          # a base é o ponto de encontro com a main, não a ponta dela: senão o que a main andou depois entraria no diff do PR
+          BASE=$(git merge-base "$PR_BASE" "$PR_HEAD")
+          node .github/scripts/higiene-do-pr.mjs --base "$BASE" --head "$PR_HEAD"

@@ -10,3 +10,5 @@ rm -f /tmp/x/arquivo-1.log
 # rm -f /root/*.mjs  (comentário explicando o que NÃO fazer)
 # ok: agente-rm-com-curinga
 rm -rf node_modules
+# ok: agente-rm-com-curinga
+RUN apt-get install -y x && rm -rf /var/lib/apt/lists/*

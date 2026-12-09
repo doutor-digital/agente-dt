@@ -19,6 +19,8 @@ rules:
               metavariable: $F
               regex: '(?i).*(permitid|allowlist|allowed|assert.*host|validar.*url|hostliberado).*'
           - focus-metavariable: $X
+      # URL que COMEÇA por um host fixo (`https://…` ou `${env.ALGO}/…`): o que vem de fora só entra no caminho ou na query, não escolhe o destino
+      - pattern-regex: '`(?:https?://|\$\{(?:process\.)?env\.[^}]*\})[^`]*`'
     pattern-sinks:
       - patterns:
           - pattern-either:

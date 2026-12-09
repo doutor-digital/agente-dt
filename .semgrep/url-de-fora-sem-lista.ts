@@ -23,3 +23,10 @@ export async function bom2(req: Request) {
   // ok: agente-url-de-fora-sem-lista-de-permitidos
   return fetch('https://api.exemplo.invalid/leads/' + 'fixo', { method: 'GET' });
 }
+
+export async function bom3(req: Request) {
+  const unitId = String(req.query.unitId);
+  const url = `${env.DASHBOARD_API_URL.replace(/\/$/, '')}/internal/kpis?unitId=${unitId}`;
+  // ok: agente-url-de-fora-sem-lista-de-permitidos
+  return fetch(url, { headers: { 'X-Admin-Key': env.KEY } });
+}
