@@ -169,6 +169,22 @@ test('rótulo que também é atributo de DATA do contato é ambíguo: não se me
   assert.equal(p.textContent, ERRADO());
 });
 
+test('rótulo igual ao de atributo do contato de TEXTO/LISTA: a linha do contato (texto «19/12/2026») não vira 20/12', () => {
+  // conversa: retomar_em = 2026-12-20 (o Chatwoot mostraria «19/12/2026»); contato: atributo de texto «Retomar em» = «19/12/2026», o mesmo texto na tela
+  const textoDoContato = new Date('2026-12-20').toLocaleDateString();
+  assert.notEqual(textoDoContato, new Date(2026, 11, 20).toLocaleDateString());
+  for (const tipo of ['text', 'list', 'date']) {
+    const p = new P(textoDoContato);
+    const t = montar({
+      attrs: { retomar_em: '2026-12-20' },
+      defsContato: [{ attribute_key: 'retomar_contato', attribute_display_name: 'Retomar em', attribute_display_type: tipo }],
+      titulos: [new Titulo('Retomar em', new Linha([p]))],
+    });
+    t.rodar();
+    assert.equal(p.textContent, textoDoContato, `atributo de contato do tipo ${tipo}`);
+  }
+});
+
 test('o contêiner da «linha» tem mais de um título (o HTML do Chatwoot mudou): não se mexe em nada', () => {
   const p = new P(ERRADO());
   const caixa = new Caixa('2026-12-04');

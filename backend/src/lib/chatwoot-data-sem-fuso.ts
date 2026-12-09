@@ -63,9 +63,9 @@ const DATA_SEM_FUSO_JS = String.raw`(function(){
     var chat = g.getSelectedChat, f = g['attributes/getAttributesByModel'];
     if (!chat || !chat.custom_attributes || typeof f !== 'function') return;
     var defs = f('conversation_attribute'); if (!Array.isArray(defs)) return;
-    // rótulo que também existe como atributo de DATA do contato é ambíguo (o painel do contato tem linhas iguais): fica de fora
+    // rótulo que também existe como atributo do CONTATO (de qualquer tipo: texto, lista, data) é ambíguo (o painel do contato tem linhas iguais): fica de fora
     var doContato = {}, dc = f('contact_attribute');
-    if (Array.isArray(dc)) for (var c = 0; c < dc.length; c++) if (dc[c] && dc[c].attribute_display_type === 'date') doContato[norm(dc[c].attribute_display_name)] = 1;
+    if (Array.isArray(dc)) for (var c = 0; c < dc.length; c++) if (dc[c]) doContato[norm(dc[c].attribute_display_name)] = 1;
     var chaves = {}, repetido = {}, tem = false;
     for (var i = 0; i < defs.length; i++) {
       var d = defs[i]; if (!d || d.attribute_display_type !== 'date') continue;
