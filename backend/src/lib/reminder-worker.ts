@@ -49,7 +49,7 @@ import { avisoRecente, marcarAviso } from './aviso-dedupe.js';
 import { PAUSA_POR } from '../agent/teto-mensal.js';
 import type { Unit } from '@prisma/client';
 import { automacaoLigada } from './automacoes-estado.js';
-import { semEmojiDaUnidade } from '../agent/emoji-da-unidade.js';
+import { semEmojiNoTextoDoCodigo } from '../agent/emoji-da-unidade.js';
 import { clinicaAtendendoAgora } from './cutucada-apos-equipe.js';
 import { registrarSimulacao } from './so-no-papel.js';
 import { canalDaManha, estadoDaManha, decidirManha, talvezDentroDaJanela, textoConfirmacaoManha, MAX_ENVIOS_POR_HORA, ID_CONFIRMACAO_MANHA } from './confirmacao-manha.js';
@@ -275,7 +275,7 @@ async function pedirConfirmacao(e: Envio): Promise<'chat_botoes' | 'texto' | 'te
       comBotoes,
     });
   // Chave `emoji-da-unidade`: o texto do CÓDIGO (não o modelo que a unidade escreveu) sai sem o 📍 e o 😊 na unidade que não usa emoji.
-  const doCodigoSemEmoji = (t: string): string => (modeloDaUnidade ? t : semEmojiDaUnidade(t, unit).texto);
+  const doCodigoSemEmoji = (t: string): string => (modeloDaUnidade ? t : semEmojiNoTextoDoCodigo(t, unit));
   const texto = doCodigoSemEmoji(toque === 'd0'
     ? textoDaManha(false)
     : modeloDaUnidade

@@ -12,7 +12,7 @@ import { ID_CONFIRMACAO_DIA_UTIL } from './confirmacao-unidade.js';
 import { ID_REMARCAR_OFERTA, oferecerNovoHorario, semInteresse, textoTarefaRemarcarComOferta } from './remarcar-oferta.js';
 import { faltasLigadas } from './confirmacao-manha.js';
 import { registrarSimulacao } from './so-no-papel.js';
-import { semEmojiDaUnidade, type UnidadeParaEmoji } from '../agent/emoji-da-unidade.js';
+import { semEmojiNoTextoDoCodigo, type UnidadeParaEmoji } from '../agent/emoji-da-unidade.js';
 
 export type RespostaD1 = 'confirmou' | 'remarcar';
 
@@ -128,7 +128,7 @@ export function textoDaRespostaD1(
       : tipo === 'espera'
         ? `Recebi${a.nome}! Já te respondo por aqui 🙏`
         : `Sem problema${a.nome}! 🙏 Vou pedir para a equipe combinar um novo horário com você por aqui. Se preferir, me diga qual dia e período ficam melhores.`;
-  return semEmojiDaUnidade(texto, unit).texto;
+  return semEmojiNoTextoDoCodigo(texto, unit);
 }
 
 /** "quinta, 24/09" — o dia da semana sai da própria data, nunca de cálculo do modelo. */

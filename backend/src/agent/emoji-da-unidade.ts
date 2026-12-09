@@ -59,11 +59,12 @@ const linhaDeAviso = (linha: string): boolean => {
 /** O título de uma lista de exemplos do que NÃO fazer («Exemplo ruim:», «Respostas erradas»): as linhas até o próximo parágrafo também não autorizam nada. */
 const titulosDeExemploRuim = (linha: string): boolean => /(?:exemplos?|respostas?|mensagens?)\s+(?:ruim|ruins|errad[oa]s?|a\s+evitar|proibid[oa]s?)\s*:?\s*$/.test(semAcento(linha).trim());
 
-function textosDaUnidade(u: UnidadeParaEmoji): string[] {
-  return [u.sourcePapel, u.systemPrompt, u.sourceProdutos, u.sourceNegocio, u.confirmationTemplate, u.personaGreeting, u.outOfHoursMessage].filter(
-    (t): t is string => typeof t === 'string' && t.trim() !== '',
-  );
-}
+const comTexto = (ts: Array<string | null | undefined>): string[] => ts.filter((t): t is string => typeof t === 'string' && t.trim() !== '');
+
+/** Texto de INSTRUÇÃO (fala COM o modelo, inclusive as fichas de produtos e negócio; pode citar emoji só para proibir: «evite 😊», «Exemplo ruim:»): as linhas de aviso não autorizam emoji. */
+const textosDeInstrucao = (u: UnidadeParaEmoji): string[] => comTexto([u.sourcePapel, u.systemPrompt, u.sourceProdutos, u.sourceNegocio]);
+/** Texto que a unidade escreveu para o PACIENTE (modelo de confirmação, saudação, recado fora do horário): todo emoji dele é autorizado, mesmo numa linha «Evite atrasos ⏰» ou «❌ Falta sem aviso». */
+const textosParaOPaciente = (u: UnidadeParaEmoji): string[] => comTexto([u.confirmationTemplate, u.personaGreeting, u.outOfHoursMessage]);
 
 const doTexto = new WeakMap<object, { abertura: boolean; autorizados?: Set<string> }>();
 
@@ -123,14 +124,16 @@ export function perfilDeEmojiDaUnidade(u: UnidadeParaEmoji, ligado: boolean = em
 // Um emoji inteiro: bandeira, ou pictograma (+ seletor de variação, tom de pele e sequência com ZWJ). ©, ® e ™ são «pictográficos» no Unicode mas não são emoji de conversa.
 const EMOJI_FONTE = String.raw`\p{Regional_Indicator}{2}|(?![\u00A9\u00AE\u2122])\p{Extended_Pictographic}[\uFE0E\uFE0F]?\p{Emoji_Modifier}?[\u{E0020}-\u{E007F}]*(?:\u200D\p{Extended_Pictographic}[\uFE0E\uFE0F]?\p{Emoji_Modifier}?)*`;
 const EMOJI = new RegExp(EMOJI_FONTE, 'gu');
+const EMOJI_ENTRE_PARENTESES = new RegExp(String.raw`\(\s*((?:${EMOJI_FONTE})(?:\s*(?:${EMOJI_FONTE}))*)\s*\)`, 'gu');
 
 /** A identidade do emoji: sem seletor de variação nem tom de pele (☺ e ☺️ são o mesmo; o envio até arranca o seletor). */
 const chaveDoEmoji = (e: string): string => e.replace(/[\uFE0E\uFE0F]/g, '').replace(/\p{Emoji_Modifier}/gu, '');
 
-/** Os emojis que os textos da PRÓPRIA unidade trazem (menos os das linhas de aviso, que são exemplos do que não fazer). */
+/** Os emojis que os textos da PRÓPRIA unidade trazem. No papel e no prompt, menos os das linhas de aviso (exemplos do que não fazer); no que ela escreveu para o paciente, todos. */
 export function emojisDaUnidade(u: UnidadeParaEmoji): Set<string> {
   const achados = new Set<string>();
-  for (const texto of textosDaUnidade(u)) {
+  for (const texto of textosParaOPaciente(u)) for (const m of texto.matchAll(EMOJI)) achados.add(chaveDoEmoji(m[0]));
+  for (const texto of textosDeInstrucao(u)) {
     let emExemploRuim = false;
     for (const linha of texto.split(/\r?\n/)) {
       if (linha.trim() === '') {
@@ -155,6 +158,11 @@ const MARCA_DE_NEGRITO = /[*_~]/;
  */
 export function tirarEmojiNaoAutorizado(texto: string, autorizados: ReadonlySet<string> = new Set()): { texto: string; removidos: string[] } {
   if (!texto) return { texto, removidos: [] };
+  const original = texto;
+  // «(😊)» sem o emoji sobraria «()»: os parênteses saem junto, se TODO o conteúdo é emoji a tirar
+  texto = texto.replace(EMOJI_ENTRE_PARENTESES, (todo: string, dentro: string) =>
+    [...dentro.matchAll(EMOJI)].every((m) => !autorizados.has(chaveDoEmoji(m[0]))) ? dentro : todo,
+  );
   // numeral em keycap («1️⃣ quinta 09:00  2️⃣ sexta 10:30») perde o enfeite e fica o número: tirar o número deixaria a lista sem sentido
   const keycaps: string[] = [];
   const comDigitos = texto.replace(/([0-9#*])\uFE0F?\u20E3/g, (m: string, d: string) => {
@@ -208,7 +216,7 @@ export function tirarEmojiNaoAutorizado(texto: string, autorizados: ReadonlySet<
       }
     } else if (teveDepois) {
       // «*😊 Olá*»: o espaço depois da abertura do negrito sairia junto, senão o WhatsApp deixa de ver o negrito
-      troca = !teveAntes && anterior !== undefined && MARCA_DE_NEGRITO.test(anterior) ? '' : ' ';
+      troca = !teveAntes && anterior !== undefined && /[*_~(]/.test(anterior) ? '' : ' '; // também «(👍 aqui)» → «(aqui)»
     } else if (seguinte !== undefined && (FECHA_FRASE.test(seguinte) || MARCA_DE_NEGRITO.test(seguinte))) {
       troca = ''; // «Oi 😊, tudo» → «Oi, tudo»; «*Olá 😊*» → «*Olá*»
     } else if (teveAntes) {
@@ -221,7 +229,7 @@ export function tirarEmojiNaoAutorizado(texto: string, autorizados: ReadonlySet<
     cursor = fim;
   }
   saida += texto.slice(cursor);
-  if (saida.trim() === '') return { texto, removidos: [] };
+  if (saida.trim() === '') return { texto: original, removidos: [] };
   return { texto: saida, removidos: fora.map((f) => f.emoji) };
 }
 
@@ -236,4 +244,14 @@ export function semEmojiDaUnidade(texto: string, u: UnidadeParaEmoji, perfil: Pe
   }
   lido.autorizados ??= emojisDaUnidade(u);
   return tirarEmojiNaoAutorizado(texto, lido.autorizados);
+}
+
+/**
+ * Para as mensagens montadas pelo CÓDIGO: o mesmo filtro, e a mensagem que terminava no emoji («…já te respondo por aqui 🙏») não fica sem ponto final.
+ */
+export function semEmojiNoTextoDoCodigo(texto: string, u: UnidadeParaEmoji): string {
+  const r = semEmojiDaUnidade(texto, u);
+  if (r.removidos.length === 0) return texto;
+  const acabavaNoEmoji = !/[\p{L}\p{N}]$/u.test(texto.trimEnd()) && new RegExp(`(?:${EMOJI_FONTE})$`, 'u').test(texto.trimEnd());
+  return acabavaNoEmoji && /[\p{L}\p{N}]$/u.test(r.texto) ? `${r.texto}.` : r.texto;
 }

@@ -12,6 +12,7 @@ import {
   emojisDaUnidade,
   perfilDeEmojiDaUnidade,
   semEmojiDaUnidade,
+  semEmojiNoTextoDoCodigo,
   SEM_PERFIL_DE_EMOJI,
   tirarEmojiNaoAutorizado,
   unidadeTemAberturaFixa,
@@ -408,7 +409,7 @@ test('respostas do código ao «1»/«2» da véspera: sem 💙 e 🙏 na unidad
   assert.equal(textoDaRespostaD1('espera', { nome }, unidade()), 'Recebi, Maria! Já te respondo por aqui 🙏');
   comChave('clinica-de-teste', () => {
     assert.equal(textoDaRespostaD1('confirmou', { nome, quandoCurto: 'quinta, 10/12', hora: '09:00' }, unidade()), 'Confirmado, Maria! Te esperamos quinta, 10/12 às 09:00. Chegue uns 15 minutos antes, tá? Qualquer coisa é só me chamar por aqui.');
-    assert.equal(textoDaRespostaD1('espera', { nome }, unidade()), 'Recebi, Maria! Já te respondo por aqui');
+    assert.equal(textoDaRespostaD1('espera', { nome }, unidade()), 'Recebi, Maria! Já te respondo por aqui.');
     assert.match(textoDaRespostaD1('remarcar', { nome }, unidade()), /^Sem problema, Maria! Vou pedir para a equipe/);
   });
 });
@@ -416,7 +417,7 @@ test('respostas do código ao «1»/«2» da véspera: sem 💙 e 🙏 na unidad
 test('fiação dos caminhos do código: lembrete (texto do código, não o modelo da unidade), respostas do D-1 e cartão usam o mesmo filtro', () => {
   const lerFonte = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
   const lembrete = lerFonte('../lib/reminder-worker.ts');
-  assert.match(lembrete, /const doCodigoSemEmoji = \(t: string\): string => \(modeloDaUnidade \? t : semEmojiDaUnidade\(t, unit\)\.texto\);/);
+  assert.match(lembrete, /const doCodigoSemEmoji = \(t: string\): string => \(modeloDaUnidade \? t : semEmojiNoTextoDoCodigo\(t, unit\)\);/);
   assert.match(lembrete, /const texto = doCodigoSemEmoji\(/);
   assert.match(lembrete, /: doCodigoSemEmoji\(texto\.replace\(/);
   const d1 = lerFonte('../lib/confirmacao-d1.ts');
@@ -433,4 +434,48 @@ test('respostas ao lembrete (resposta-ao-lembrete.ts): os textos do código pass
   const saida = comChave('clinica-de-teste', () => semEmojiDaUnidade(textoRespostaAoLembrete({ tipo: 'consulta', resposta: 'confirmou', nome: 'Maria', quando: null }), u).texto);
   assert.doesNotMatch(saida, EMOJI_QUALQUER);
   assert.match(saida, /^Confirmado, Maria! Te esperamos/);
+});
+
+// ── 2ª rodada do sênior ─────────────────────────────────────────────────────────────────────────────────────────────────
+test('texto que a unidade escreveu para o PACIENTE (molde, saudação, fora do horário): a regra de «linha de aviso» não vale, todo emoji dele fica', () => {
+  const molde = 'Agendado ✔\nAvaliação: *{data} às {hora}*\nEvite atrasos ⏰: tolerância de 10 min\n❌ Falta sem aviso será cobrada';
+  const u = unidade({ sourcePapel: 'NÃO use emoji.', confirmationTemplate: molde });
+  assert.deepEqual([...emojisDaUnidade(u)].sort(), ['⏰', '✔', '❌'].sort());
+  const msg = molde.replace('{data}', '10/12').replace('{hora}', '09:00');
+  const r = semEmojiDaUnidade(msg, u, { semEmoji: true, aberturaFixa: false });
+  assert.equal(r.texto, msg);
+  assert.deepEqual(r.removidos, []);
+  const g = unidade({ sourcePapel: 'NÃO use emoji.', personaGreeting: 'Nunca esperamos você sem avisar 🙏', outOfHoursMessage: 'Evite ligar fora do horário ☎️' });
+  assert.deepEqual([...emojisDaUnidade(g)].sort(), ['☎', '🙏'].sort());
+  // fichas de produtos/negócio são instrução: «❌ não incluso» não autoriza
+  assert.equal(emojisDaUnidade(unidade({ sourcePapel: 'NÃO use emoji.', sourceProdutos: '❌ Não atendemos convênio\nEvite 😊 nas respostas' })).size, 0);
+  // no papel, a mesma linha de aviso continua NÃO autorizando
+  assert.equal(emojisDaUnidade(unidade({ sourcePapel: 'NÃO use emoji.\nEvite atrasos ⏰\n❌ Nunca prometa cura' })).size, 0);
+});
+
+test('«(😊)» sai inteiro, sem sobrar «()»; só quando TODO o conteúdo é emoji a tirar', () => {
+  const t = (x: string, a: ReadonlySet<string> = new Set()) => tirarEmojiNaoAutorizado(x, a).texto;
+  assert.equal(t('Até logo (😊) e boa semana'), 'Até logo e boa semana');
+  assert.equal(t('Até logo (😊🙏).'), 'Até logo.');
+  assert.equal(t('Veja (👍 aqui)'), 'Veja (aqui)');
+  assert.equal(t('Até logo (😊)', new Set(['😊'])), 'Até logo (😊)');
+  assert.equal(t('(😊)'), '(😊)', 'mensagem só de emoji volta como veio');
+});
+
+test('mensagem do código que terminava no emoji não fica sem ponto final; a que já tinha pontuação não ganha outra', () => {
+  const u = unidade();
+  comChave('clinica-de-teste', () => {
+    assert.equal(semEmojiNoTextoDoCodigo('Recebi, Maria! Já te respondo por aqui 🙏', u), 'Recebi, Maria! Já te respondo por aqui.');
+    assert.equal(semEmojiNoTextoDoCodigo('Toca no botão aqui embaixo pra me avisar 😊', u), 'Toca no botão aqui embaixo pra me avisar.');
+    assert.equal(semEmojiNoTextoDoCodigo('Responda *1* para confirmar ou *2* se precisar remarcar. 😊', u), 'Responda *1* para confirmar ou *2* se precisar remarcar.');
+    assert.equal(semEmojiNoTextoDoCodigo('Te esperamos! 💙', u), 'Te esperamos!');
+    assert.equal(semEmojiNoTextoDoCodigo('Sem emoji nenhum', u), 'Sem emoji nenhum');
+    assert.equal(semEmojiNoTextoDoCodigo('Já te respondo por aqui 👍🏽', u), 'Já te respondo por aqui.');
+  });
+  assert.equal(semEmojiNoTextoDoCodigo('Recebi, Maria! Já te respondo por aqui 🙏', u), 'Recebi, Maria! Já te respondo por aqui 🙏', 'chave desligada: igual');
+});
+
+test('catálogo: a chave lista o que fica fora do filtro (teto, «IA fora do ar», sinal Pix)', () => {
+  const fonte = readFileSync(new URL('../lib/automacoes.ts', import.meta.url), 'utf8');
+  assert.match(fonte, /aviso de teto e o texto de «IA fora do ar» \(resolverQueda e errorHandler do graph\.ts\); o sinal Pix \(sinal-confirmacao-paciente\.ts\)/);
 });
