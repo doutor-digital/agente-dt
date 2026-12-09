@@ -94,12 +94,27 @@ test('com chatwoot-demora-equipe na lista: a caixa 10 vem SÓ por `unidadesSoEqu
     assert.ok(!normais.some((u) => u.caixas.some((c) => c.id === 10)), '`unidades()` nunca traz a caixa 10');
     _semearParaTeste([{ slug: SLUG, automacao: ID_EQUIPE, estado: 'ligado' }]);
     assert.equal((await m.unidadesSoEquipe!())[0]!.modo, 'ligado');
-    // a Sofia só conta como «quem responde» se está na lista DA CAIXA (ligada na unidade não basta)
+    // `iaLigada` da caixa só-equipe vale se a Sofia está na lista DA CAIXA. Isso NÃO muda a fala do robô (AgentBot), que conta como resposta sempre;
+    // só muda se a fala em texto livre do conector (sem o robô do CRM na conta) é lida como fala da Sofia. Prova de COMPORTAMENTO nos dois casos:
     _semearParaTeste([{ slug: SLUG, automacao: ID_EQUIPE, estado: 'ligado' }, { slug: SLUG, automacao: 'chatwoot-ia', estado: 'ligado' }]);
-    assert.equal((await m.unidadesSoEquipe!())[0]!.iaLigada, true, 'Sofia na lista da caixa');
+    const comSofia = (await m.unidadesSoEquipe!())[0]!;
     aplicarConfigs([comCaixa10([ID_EQUIPE])]);
     const semSofia = (await m.unidadesSoEquipe!())[0]!;
-    assert.deepEqual([semSofia.iaLigada, semSofia.conectorEhSofia], [false, false], 'Sofia ligada na unidade mas FORA da lista da caixa: não conta como resposta');
+    assert.deepEqual([comSofia.iaLigada, semSofia.iaLigada], [true, false], 'campos: Sofia na lista da caixa / fora dela');
+    const { classificarMensagem, esperaDaEquipe, mensagensDaConversa } = await import('./crm-demora/regras.js');
+    const t = (min: number) => 1_800_000_000 + min * 60;
+    const paciente = { id: 1, message_type: 0, private: false, content: 'tenho uma dúvida sobre a consulta', created_at: t(0), sender: { type: 'contact', id: 55 } };
+    const robo = { id: 2, message_type: 1, private: false, content: 'Posso ajudar?', created_at: t(1), sender: { type: 'agent_bot', id: 1 } };
+    const conector = { id: 3, message_type: 1, private: false, content: 'Posso ajudar?', created_at: t(1), sender: { type: 'user', id: 2 } };
+    const espera = (entrada: typeof comSofia, resposta: object) => esperaDaEquipe(mensagensDaConversa([paciente, resposta], new Set(), entrada.conectorEhSofia), { esperandoHumano: false });
+    assert.equal(classificarMensagem(robo)?.papel, 'sofia');
+    // o robô da Sofia (AgentBot) conta como resposta COM ou SEM a Sofia na lista da caixa: ninguém é avisado
+    assert.equal(espera(comSofia, robo), null);
+    assert.equal(espera(semSofia, robo), null);
+    // a fala em texto livre do conector: só é «da Sofia» (resposta) quando a Sofia está na caixa e a conta não tem o robô do CRM; fora da lista é régua/tarefa e o paciente segue esperando
+    assert.equal(comSofia.conectorEhSofia, true, 'neste teste a conta não tem o robô do CRM');
+    assert.equal(espera(comSofia, conector), null, 'Sofia na lista: o conector conta como a Sofia');
+    assert.notEqual(espera(semSofia, conector), null, 'Sofia fora da lista: o conector não é resposta, o paciente espera e o aviso sai');
   });
 });
 

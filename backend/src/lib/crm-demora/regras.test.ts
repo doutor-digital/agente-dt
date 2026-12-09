@@ -355,3 +355,14 @@ test('Sofia (AgentBot) conta como resposta: o paciente só espera a equipe com a
   // sem a etiqueta de pé (a equipe já pegou), a Sofia segue sendo o piso e não há espera
   assert.equal(R.esperaDaEquipe(R.mensagensDaConversa(msgs), { esperandoHumano: false }), null);
 });
+
+test('soEquipe: a espera ao paciente não aparece nem como «barrada» em prazo nenhum (70 min já passou do prazo dela); sem soEquipe o caso é o de sempre', () => {
+  for (const minutos of [6, 20, 70, 200]) {
+    const so = decisao([P(minutos)], minutos, { soEquipe: true });
+    assert.equal(so.barrados.some((b) => b.passo === 'espera'), false, `aos ${minutos} min`);
+    assert.equal(so.devidos.includes('espera'), false);
+  }
+  const padrao = decisao([P(70)], 70);
+  assert.deepEqual(padrao.barrados.filter((b) => b.passo === 'espera'), [{ passo: 'espera', motivo: 'passou do prazo do aviso' }], 'sem soEquipe: barrada por prazo, como na main');
+  assert.deepEqual(decisao([P(70)], 70, { soEquipe: false }), padrao);
+});

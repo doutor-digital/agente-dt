@@ -476,8 +476,9 @@ async function passoAviso30(c: Ctx, a: Alvo, e: Estado1, minutos: number, gerent
   const texto = textoDoAviso(a, nomeNoAviso(a, e), minutos, id, ` — ${dono ? `com ${dono.nome.split(/\s+/)[0]}` : 'sem responsável'}`);
   if (!destino && u.modo !== 'seco') {
     // sem o número da gerente não há o que mandar: NÃO registra (quando o número for cadastrado, ainda dentro do prazo, sai)
-    contar(c.resumo.barrados, 'aviso-30: a gerente não tem WhatsApp cadastrado');
-    avisarSemDestino(c, a, id, 'aviso-30', chave, 'a gerente não tem WhatsApp cadastrado: nada foi enviado');
+    const semGerente = !a.caixa.gerente;
+    contar(c.resumo.barrados, semGerente ? 'aviso-30: a caixa não tem gerente' : 'aviso-30: a gerente não tem WhatsApp cadastrado');
+    avisarSemDestino(c, a, id, 'aviso-30', chave, semGerente ? 'a caixa não tem gerente configurada: nada foi enviado' : 'a gerente não tem WhatsApp cadastrado: nada foi enviado');
     adiar(c, a, id, 'demora-aviso-30', chave);
     return;
   }
@@ -551,7 +552,15 @@ export async function rodarCicloDaDemora(deps: { armazem: Armazem; mundo: MundoD
   const c: Ctx = { deps, resumo, agora: mundo.agora() };
   const janela = janelaDeEnvio(mundo.env ?? process.env);
   // as caixas com lista própria (o 0153) vêm DEPOIS das de sempre: o teto de saídas do ciclo é de todas, e a caixa de sempre não pode ficar sem aviso por causa delas
-  const todas = [...(await mundo.unidades()), ...((await mundo.unidadesSoEquipe?.()) ?? [])];
+  // se ler as caixas com lista falhar, o ciclo segue só com as de sempre (a caixa 3 nunca fica sem aviso por causa delas)
+  let soEquipe: UnidadeDaDemora[] = [];
+  try {
+    soEquipe = (await mundo.unidadesSoEquipe?.()) ?? [];
+  } catch (err) {
+    resumo.falhas++;
+    logger.warn({ err: msgDoErro(err) }, `${ID_CICLO}: não consegui ler as caixas só com os avisos à equipe — sigo só com as de sempre`);
+  }
+  const todas = [...(await mundo.unidades()), ...soEquipe];
   for (const u of todas) {
     if (u.modo !== 'ligado') await esquecerLigado(deps, u, resumo);
     if (u.modo === 'desligado') continue;

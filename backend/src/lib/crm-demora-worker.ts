@@ -99,7 +99,9 @@ async function paginaDeMensagens(ctx: ContextoChatwoot, id: number, antes?: numb
 
 /**
  * A entrada de uma unidade para o ciclo: o mesmo desenho para as caixas de sempre e para as caixas com lista própria (muda o modo, `soEquipe` e se a Sofia vale na caixa).
- * `sofiaNaCaixa` (só caixa com lista): a Sofia só conta como «quem responde» se `chatwoot-ia` está na lista DA CAIXA, não apenas ligada na unidade.
+ * `sofiaNaCaixa` (só caixa com lista): `iaLigada` só vale se `chatwoot-ia` está na lista DA CAIXA, não apenas ligada na unidade. Isto NÃO muda a fala do robô da Sofia (`AgentBot`),
+ * que conta como resposta sempre (`regras.ts`, `classificarMensagem`). `iaLigada` só decide `conectorEhSofia`: se a fala em texto livre do usuário-conector (sem o robô do CRM
+ * na conta) é lida como fala da Sofia (conta como resposta) ou como régua/tarefa (não conta).
  */
 async function entradaDaUnidade(slug: string, caixas: number[], modo: Estado, base: ContextoChatwoot | null, o: { soEquipe: boolean; cloud: (id: number) => boolean; sofiaNaCaixa?: boolean }): Promise<UnidadeDaDemora | null> {
   const iaLigada = estadoDaAutomacao(slug, ID_IA, process.env.CHATWOOT_IA_SLUGS) === 'ligado' && (o.sofiaNaCaixa ?? true);

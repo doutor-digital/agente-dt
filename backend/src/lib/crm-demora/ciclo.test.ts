@@ -879,3 +879,40 @@ test('SEM PARA QUEM AVISAR vai para o LOG (uma vez por conversa), sem decidir ne
     (logger as { warn: unknown }).warn = original;
   }
 });
+
+test('se ler as caixas só-equipe FALHAR, a caixa de sempre decide e envia igual (o ciclo não cai) e a falha vai para o log', async () => {
+  conv({ mensagens: [P(-12)] });
+  const m = mundo('ligado');
+  const quebrado = { ...m, unidadesSoEquipe: async () => Promise.reject(new Error('banco fora')) };
+  const r = await C.rodarCicloDaDemora({ armazem: armazem(), mundo: quebrado, memoria });
+  assert.equal(r.falhas, 1);
+  const referencia = saidas;
+  assert.equal(referencia.espera.length, 1);
+  assert.equal(referencia.zaps.length, 1);
+  assert.equal(referencia.notas.length, 1);
+  assert.deepEqual([...new Set(banco.filter((l) => l.conversationId !== 0).map((l) => l.caixa))], [3]);
+  // e é o MESMO que o ciclo sem a falha faz
+  const antes = JSON.stringify({ banco: banco.filter((l) => l.conversationId !== 0), saidas });
+  convs = []; banco = []; saidas = { espera: [], notas: [], zaps: [] }; memoria = C.novaMemoriaDaDemora(); ligadoDesdeDoBanco = null;
+  conv({ mensagens: [P(-12)] });
+  await C.rodarCicloDaDemora({ armazem: armazem(), mundo: m, memoria });
+  assert.equal(JSON.stringify({ banco: banco.filter((l) => l.conversationId !== 0), saidas }), antes);
+});
+
+test('aviso de 30 min sem destino: o log distingue «a caixa não tem gerente» de «a gerente não tem WhatsApp»', async () => {
+  zaps = {};
+  const avisos: string[] = [];
+  const original = logger.warn.bind(logger);
+  (logger as { warn: unknown }).warn = (...a: unknown[]) => void avisos.push(String(a[a.length - 1]));
+  try {
+    conv({ id: 91, mensagens: [P(-32)] });
+    await C.rodarCicloDaDemora({ armazem: armazem(), mundo: mundo('ligado', { gerente: null }), memoria });
+    assert.ok(avisos.some((a) => /aviso-30 sem para quem avisar — a caixa não tem gerente/.test(a)));
+    memoria = C.novaMemoriaDaDemora();
+    avisos.length = 0;
+    await C.rodarCicloDaDemora({ armazem: armazem(), mundo: mundo('ligado', { gerente: 4 }), memoria });
+    assert.ok(avisos.some((a) => /aviso-30 sem para quem avisar — a gerente não tem WhatsApp cadastrado/.test(a)));
+  } finally {
+    (logger as { warn: unknown }).warn = original;
+  }
+});

@@ -251,6 +251,7 @@ export function decidirDemora(e: EntradaDaDecisao): Decisao {
 
   for (const passo of PASSOS) {
     if (minutos < MINUTOS_DO_PASSO[passo]) continue;
+    if (passo === 'espera' && e.soEquipe) continue; // este passo não existe nesta caixa: nem devido nem «barrado» (não entra no resumo do ciclo, em prazo nenhum)
     const barra = (motivo: string) => saida.barrados.push({ passo, motivo });
     if (minutos > VALE_ATE_MINUTOS[passo]) {
       barra('passou do prazo do aviso');
@@ -265,7 +266,6 @@ export function decidirDemora(e: EntradaDaDecisao): Decisao {
       continue;
     }
     if (passo === 'espera') {
-      if (e.soEquipe) continue; // este passo não existe nesta caixa: não é «barrado» (não entra no resumo do ciclo a cada minuto)
       if (sofiaAtendendo) barra('a Sofia está atendendo (etiqueta sofia-atendendo)');
       else if (tem(etiquetas, ETIQUETA_SEM_FOLLOW_UP)) barra('etiqueta sem-follow-up');
       else if (e.conectorEhSofia) barra('a Sofia fala pelo mesmo usuário (sem o robô do CRM): não dá para saber se está conversando')
