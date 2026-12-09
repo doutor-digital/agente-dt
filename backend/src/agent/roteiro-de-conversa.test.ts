@@ -254,7 +254,7 @@ test('roteiro desligado: o bloco da etapa e os exemplos ficam como eram (nenhuma
 
 test('o graph passa a chave do roteiro ao texto da etapa (a fiação existe)', () => {
   const g = readFileSync(new URL('./graph.ts', import.meta.url), 'utf8');
-  assert.match(g, /textoDaEtapa = textoDaEtapaNoPrompt\(.*roteiroDeConversaDaUnidade\(unit\) !== ''\);/);
+  assert.match(g, /textoDaEtapa = textoDaEtapaNoPrompt\(.*roteiroDeConversaDaUnidade\(unit\) !== ''(?:, perfilDeEmojiDaUnidade\(unit\))?\);/);
 });
 
 test('lead de disparo com preço de campanha: o roteiro NÃO manda o preço cheio nem proíbe «valor menor»; a oferta vigente é fonte do valor', () => {
@@ -312,7 +312,7 @@ test('etapa oferecer alinhada ao roteiro (valor e horários juntos), a linha «r
   assert.match(sem, /Isto é apoio: as regras da unidade valem mais\./, 'desligado: a linha de sempre');
   assert.match(sem, /<exemplos_desta_etapa>/);
   // a simulação passa a chave ao bloco da etapa
-  assert.match(readFileSync(new URL('../eval/simulacao/real.ts', import.meta.url), 'utf8'), /blocoDaEtapaNaSimulacao\([^\n]*roteiroDeConversaDaUnidade\(unit\) !== ''\)/);
+  assert.match(readFileSync(new URL('../eval/simulacao/real.ts', import.meta.url), 'utf8'), /blocoDaEtapaNaSimulacao\([^\n]*roteiroDeConversaDaUnidade\(unit\) !== ''(?:, perfilDeEmojiDaUnidade\(unit\))?\)/);
 });
 
 test('passo 1: quem abre perguntando «quanto custa?» ouve o valor completo e UMA pergunta; os horários vêm no passo 3, não aqui', () => {

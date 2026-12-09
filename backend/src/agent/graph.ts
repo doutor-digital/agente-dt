@@ -2212,7 +2212,7 @@ export async function buildAgentGraph(
       }
 
       // Chave `emoji-da-unidade`: a unidade que proíbe emoji só manda os emojis que os textos dela trazem (o ✨ do roteiro fica, o 😊 do modelo sai). Por último, depois da confirmação
-      // padronizada: o texto fixo da unidade traz os emojis dele e passa inteiro. Não marca `textoDoCodigo`: é só o emoji, a resposta continua sendo a do modelo para o `validar`.
+      // padronizada: só o que os textos da unidade trazem (modelo de confirmação, papel) passa inteiro. Não marca `textoDoCodigo`: é só o emoji, a resposta continua sendo a do modelo para o `validar`.
       const semEmoji = semEmojiDaUnidade(guard.text, unit);
       if (semEmoji.removidos.length > 0) {
         await recorder.step({

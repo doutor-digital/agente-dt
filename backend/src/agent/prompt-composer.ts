@@ -362,6 +362,7 @@ function renderPersona(unit: Unit, rede: ReadonlyArray<UnidadeDaRede> = [], opts
 }
 
 function renderEmojiStyle(unit: Unit): string {
+  if (perfilDeEmojiDaUnidade(unit).semEmoji) return ''; // chave `emoji-da-unidade`: a paleta mandaria «DEVE usar»; quem manda é o <sem_emoji>
   const palette = (unit.personaEmojis ?? []).filter((e) => e && e.trim().length > 0);
   if (palette.length === 0) return '';
   const freq = unit.personaEmojiFrequency ?? 'normal';
@@ -1344,12 +1345,17 @@ export function conduzirDiretoNoRoteiro(texto: string): string {
   return TROCAS_DO_CONDUZIR_DIRETO.reduce((t, [de, para]) => t.split(de).join(para), texto);
 }
 
+const FRASE_DE_EMOJI_DO_ROTEIRO = 'No máximo um emoji.';
+
 /** Os blocos de jeito de conversa da unidade: <roteiro_de_conversa> (chave `roteiro-conversao`) e <conversa_direta> (as três chaves de conversa-direta.ts), esta por último. Vazio com todas desligadas. */
 function renderConversaDiretaDaUnidade(unit: Unit): string {
   const direta = renderConversaDireta(jeitoDaConversa(unit), { clinica: ehClinicaParaSinalDeAlerta(unit) });
   // Chave `roteiro-conversao` (roteiro-de-conversa.ts): a ordem e o tamanho da conversa, sem nenhum fato novo. Vazio com a chave desligada.
   // Vem ANTES da conversa direta: o que está por último no prompt pesa mais, e `<conversa_direta>` (decisão do João) vence o roteiro.
-  return [roteiroDeConversaDaUnidade(unit), direta].filter(Boolean).join('\n\n');
+  // Chave `emoji-da-unidade`: o roteiro diz «No máximo um emoji»; numa unidade que proíbe emoji ele vira «Sem emoji».
+  const roteiro = roteiroDeConversaDaUnidade(unit);
+  const roteiroDaUnidade = roteiro && perfilDeEmojiDaUnidade(unit).semEmoji ? roteiro.replace(FRASE_DE_EMOJI_DO_ROTEIRO, 'Sem emoji (esta unidade não usa).') : roteiro;
+  return [roteiroDaUnidade, direta].filter(Boolean).join('\n\n');
 }
 
 function renderConversao(unit: Unit): string {
@@ -2329,7 +2335,7 @@ function blocosDoHistorico(
 }
 
 /** O `<primeiro_turno>` com o roteiro de conversa ligado: a mesma abertura do passo 1 do roteiro, sem a ordem de pedir o nome nem o tamanho de antes. */
-function renderPrimeiroTurnoDoRoteiro(jaConversou: boolean): string {
+function renderPrimeiroTurnoDoRoteiro(jaConversou: boolean, semEmoji = false): string {
   const lines: string[] = [
     jaConversou
       ? 'PRIMEIRA RESPOSTA DESTA CONVERSA — mas a pessoa JÁ falou com a gente antes (ver <memoria_paciente>).'
@@ -2343,7 +2349,7 @@ function renderPrimeiroTurnoDoRoteiro(jaConversou: boolean): string {
     '  4. UMA pergunta no fim: o que ele está sentindo (ou a que a unidade já faz primeiro). NÃO peça o nome agora: o roteiro o pede só ao fechar o horário.',
     '  Isso vale para quem AINDA NÃO tem consulta marcada nem é paciente. Se ele já tem consulta marcada ou já é paciente (etapa agendado, pagar, paciente ou pós-consulta; <memoria_paciente> ou <estado_da_conversa> dizem isso), NÃO pergunte o que ele está sentindo: responda o que ele disse e siga a etapa dele, como sem o roteiro.',
     '',
-    'Tamanho e tom: até 3 linhas, no máximo um emoji; nada de lista nem de texto-livro. Escreva SÓ a mensagem que o paciente vai ler.',
+    `Tamanho e tom: até 3 linhas, ${semEmoji ? 'sem emoji (esta unidade não usa)' : 'no máximo um emoji'}; nada de lista nem de texto-livro. Escreva SÓ a mensagem que o paciente vai ler.`,
     '',
     'Exemplo de resposta RUIM (NUNCA faça assim):',
     '  ❌ "Olá!"',
@@ -2351,6 +2357,20 @@ function renderPrimeiroTurnoDoRoteiro(jaConversou: boolean): string {
     '  ❌ "Oi! Eu sou a assistente virtual da clínica." (NUNCA anuncie que é virtual SEM SER PERGUNTADA; se a 1ª mensagem for "vc é robô?", responda a pergunta conforme as regras gerais)',
   ];
   return xmlBlock('primeiro_turno', lines.join('\n'));
+}
+
+/**
+ * Chave `emoji-da-unidade`: o último bloco do prompt de uma unidade que proíbe emoji. O prompt tem outras ordens de emoji que não dependem do primeiro turno
+ * (tom «emojis ocasionais», <coleta_nome> «1-2 emojis… Que bom te receber!», <coleta_origem> «sempre com 1-2 emojis», cumprimento sozinho): em vez de reescrever cada
+ * uma, esta fecha o prompt dizendo que nenhuma vale. Vazio com a chave desligada ou na unidade que usa emoji.
+ */
+export function renderSemEmoji(unit: Unit): string {
+  if (!perfilDeEmojiDaUnidade(unit).semEmoji) return '';
+  return xmlBlock(
+    'sem_emoji',
+    'PRIORIDADE MÁXIMA: esta unidade NÃO usa emoji. Isso vale mais que o tom, a paleta, os exemplos e qualquer outra instrução deste prompt que peça ou mostre emoji (cumprimento, pedido de nome, «como conheceu», despedida): escreva sem emoji. ' +
+      'Só vale o emoji que um TEXTO FIXO da unidade já traz (a abertura escrita no papel, o modelo de confirmação), copiado como está.',
+  );
 }
 
 /**
@@ -2382,7 +2402,7 @@ function renderFirstTurnBoost(unit: Unit, isFirstTurn: boolean, jaConversou = fa
   if (!isFirstTurn) return '';
   // Chave `roteiro-conversao`: a abertura é o passo 1 do roteiro (curta, responde o que ele perguntou, UMA pergunta, um emoji). O bloco de sempre
   // — «PRIORIDADE MÁXIMA», pede o nome, 2-3 emojis, 2 a 4 frases — é o contrário e fecha o prompt, onde pesa mais; com o roteiro ligado, ele se alinha.
-  if (roteiroDeConversaDaUnidade(unit) !== '') return renderPrimeiroTurnoDoRoteiro(jaConversou);
+  if (roteiroDeConversaDaUnidade(unit) !== '') return renderPrimeiroTurnoDoRoteiro(jaConversou, perfilDeEmojiDaUnidade(unit).semEmoji);
   // Chave `emoji-da-unidade`: a unidade que proíbe emoji não recebe o bloco que manda usar 2-3; a que tem a abertura escrita no papel não recebe o bloco genérico.
   const perfil = perfilDeEmojiDaUnidade(unit);
   if (perfil.aberturaFixa && !jaConversou) return renderAberturaDoPapel(perfil.semEmoji);
@@ -3070,6 +3090,8 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
 
   const firstTurnBlock = renderFirstTurnBoost(unit, isFirstTurn, jaConversouAntes(leadMemory));
   if (firstTurnBlock) pushV(firstTurnBlock);
+  const semEmojiBlock = renderSemEmoji(unit);
+  if (semEmojiBlock) pushV(semEmojiBlock);
 
   return { blocks, corte };
 }
@@ -3241,6 +3263,8 @@ export function composeSystemPromptParts(input: ComposeInput): {
 
   const firstTurnBlock = renderFirstTurnBoost(unit, isFirstTurn, jaConversouAntes(leadMemory));
   if (firstTurnBlock) dynamic.push(firstTurnBlock);
+  const semEmojiBlock = renderSemEmoji(unit);
+  if (semEmojiBlock) dynamic.push(semEmojiBlock);
 
   return { cacheable: cache.join('\n\n'), dynamic: dynamic.join('\n\n') };
 }

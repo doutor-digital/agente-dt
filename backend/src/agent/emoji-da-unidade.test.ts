@@ -5,6 +5,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import type { Unit } from '@prisma/client';
 
 import {
@@ -17,7 +18,8 @@ import {
   unidadeTemAberturaFixa,
 } from './emoji-da-unidade.js';
 import { calcularEtapa, textoDaEtapaNoPrompt } from './etapa-da-conversa.js';
-import { composeSystemPrompt } from './prompt-composer.js';
+import { composeSystemPrompt, composeSystemPromptParts, renderSemEmoji } from './prompt-composer.js';
+import { renderRoteiroDeConversa } from './roteiro-de-conversa.js';
 
 const ROTEIRO = 'Olá, bom dia! Tudo bem? Qual é o seu nome? Me chamo Sofia. *Temos o melhor tratamento do mundo! ✨* Onde são essas dores?';
 const PAPEL_DA_LUANA = `- NÃO use emoji.\n\nPRIMEIRA MENSAGEM (use palavra por palavra):\n${ROTEIRO}\n\n- Fale sempre de forma educada.`;
@@ -54,6 +56,20 @@ test('proíbe emoji: papel com «não use emoji» / «sem emoji», com acento e 
   }
 });
 
+test('NÃO proíbe emoji: limite, condição ou ordem de usar', () => {
+  for (const papel of [
+    'Não use muitos emojis',
+    'Nunca deixe de usar emoji no cumprimento',
+    'Não esqueça de usar emojis 😊',
+    'Não precisa usar emoji toda hora',
+    'Use emoji com moderação, nunca use emoji em assunto de dor',
+    'Sem emoji quando o paciente falar de dor',
+    'Sem emojis a não ser que o cliente use primeiro',
+  ]) {
+    assert.equal(unidadeProibeEmoji({ sourcePapel: papel, personaTone: 'friendly' }), false, papel);
+  }
+});
+
 test('proíbe emoji: tom formal sem paleta; com paleta cadastrada ou outro tom, não', () => {
   assert.equal(unidadeProibeEmoji({ personaTone: 'formal', personaEmojis: [] }), true);
   assert.equal(unidadeProibeEmoji({ personaTone: 'formal', personaEmojis: ['🙏'] }), false);
@@ -66,6 +82,9 @@ test('abertura fixa: só um TÍTULO «PRIMEIRA MENSAGEM» no começo de linha; c
   assert.equal(unidadeTemAberturaFixa({ sourcePapel: '## Primeira mensagem\nOlá!' }), true);
   assert.equal(unidadeTemAberturaFixa({ sourcePapel: 'Na primeira mensagem, seja breve.' }), false);
   assert.equal(unidadeTemAberturaFixa({ sourcePapel: null }), false);
+  // só o título, ou uma regra de comportamento sem texto para copiar, não é abertura escrita
+  assert.equal(unidadeTemAberturaFixa({ sourcePapel: 'Primeira mensagem: pergunte o nome do paciente' }), false);
+  assert.equal(unidadeTemAberturaFixa({ sourcePapel: '1. Primeira mensagem da conversa deve ser curta.\n2. Seja educada.' }), false);
 });
 
 test('chave desligada: perfil vazio, nada muda em lugar nenhum', () => {
@@ -116,6 +135,15 @@ test('a linha que PROÍBE emoji e cita exemplos («não use 😊») não autoriz
   assert.equal(semEmojiDaUnidade('Oi! 🙏', u, { semEmoji: true, aberturaFixa: false }).texto, 'Oi!');
 });
 
+test('emoji citado como exemplo do que evitar, em outra linha, também não autoriza', () => {
+  const u = unidade({ sourcePapel: 'NÃO use emoji.\nEvite 😊 e 🙏 em qualquer mensagem.' });
+  assert.equal(emojisDaUnidade(u).size, 0);
+});
+
+test('quebra de linha do Windows: não sobra espaço no fim da linha', () => {
+  assert.equal(tirarEmojiNaoAutorizado('Oi 😊\r\nTudo bem?').texto, 'Oi\r\nTudo bem?');
+});
+
 test('espaço, quebra de linha e negrito: nada fica colado, duplo nem solto', () => {
   const t = (x: string) => tirarEmojiNaoAutorizado(x).texto;
   assert.equal(t('Oi 😊, tudo bem?'), 'Oi, tudo bem?');
@@ -133,12 +161,13 @@ test('espaço, quebra de linha e negrito: nada fica colado, duplo nem solto', ()
   assert.equal(t('Veja *isto* 😊 agora'), 'Veja *isto* agora');
 });
 
-test('emoji composto sai inteiro: ZWJ, tom de pele, bandeira e keycap', () => {
-  assert.equal(tirarEmojiNaoAutorizado('Olá 👩‍⚕️ doutora 👍🏽 ok 🇧🇷 1️⃣').texto, 'Olá doutora ok');
+test('emoji composto sai inteiro: ZWJ, tom de pele e bandeira', () => {
+  assert.equal(tirarEmojiNaoAutorizado('Olá 👩‍⚕️ doutora 👍🏽 ok 🇧🇷').texto, 'Olá doutora ok');
 });
 
-test('©, ™ e dígitos não são emoji', () => {
+test('©, ™, dígitos e numerais em keycap (1️⃣ 2️⃣) não são emoji de enfeite: ficam', () => {
   assert.equal(tirarEmojiNaoAutorizado('Doutor Digital™ © 2026 - 10 vagas, 3x').texto, 'Doutor Digital™ © 2026 - 10 vagas, 3x');
+  assert.equal(tirarEmojiNaoAutorizado('1️⃣ Opção A\n2️⃣ Opção B 😊').texto, '1️⃣ Opção A\n2️⃣ Opção B');
 });
 
 test('mensagem que é só emoji não vira texto vazio: volta como veio (quem entrega a descarta)', () => {
@@ -208,4 +237,36 @@ test('<primeiro_turno>: a unidade friendly com a chave ligada continua pedindo e
   const bloco = /<primeiro_turno>[\s\S]*?<\/primeiro_turno>/.exec(prompt)?.[0] ?? '';
   assert.match(bloco, /Use 2-3 emojis da sua paleta/);
   assert.match(bloco, /\+ emoji/);
+});
+
+test('<sem_emoji>: fecha o prompt da unidade que proíbe emoji (e só dela, e só com a chave ligada)', () => {
+  const entrada = { unit: unidade(), agentConfigPrompt: 'Manual.', isFirstTurn: false, telefone: null };
+  const ligado = comChave('clinica-de-teste', () => composeSystemPromptParts(entrada));
+  assert.match(ligado.dynamic, /<sem_emoji>[\s\S]*NÃO usa emoji[\s\S]*<\/sem_emoji>\s*$/);
+  assert.doesNotMatch(composeSystemPromptParts(entrada).dynamic, /sem_emoji/, 'chave desligada: nada muda');
+  assert.equal(comChave('clinica-de-teste', () => renderSemEmoji(AMIGAVEL)), '', 'unidade que usa emoji: nada muda');
+  const prompt = comChave('clinica-de-teste', () => composeSystemPrompt(entrada));
+  assert.match(prompt, /<sem_emoji>/);
+});
+
+test('a paleta «DEVE usar» não é mandada a quem proíbe emoji', () => {
+  const comPaleta = unidade({ sourcePapel: '- NÃO use emoji.', personaEmojis: ['😊'] });
+  const entrada = { unit: comPaleta, agentConfigPrompt: 'Manual.', isFirstTurn: false, telefone: null };
+  assert.match(composeSystemPrompt(entrada), /você TEM uma paleta autorizada e DEVE usar/);
+  assert.doesNotMatch(comChave('clinica-de-teste', () => composeSystemPrompt(entrada)), /você TEM uma paleta autorizada e DEVE usar/);
+});
+
+test('o roteiro de conversa diz «No máximo um emoji.» (a troca para quem proíbe depende desta frase exata)', () => {
+  assert.ok(renderRoteiroDeConversa().includes('No máximo um emoji.'));
+});
+
+test('fiação: o grafo filtra a resposta final depois da confirmação padronizada, a régua filtra o degrau, a simulação usa o mesmo perfil', () => {
+  const lerFonte = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
+  const g = lerFonte('./graph.ts');
+  const iConfirmacao = g.indexOf('aplicarConfirmacaoNaSaida(guard.text');
+  const iFiltro = g.indexOf('semEmojiDaUnidade(guard.text, unit)');
+  assert.ok(iConfirmacao > 0 && iFiltro > iConfirmacao, 'o filtro vem DEPOIS da confirmação padronizada');
+  assert.match(g, /decision: guard\.text,/);
+  assert.match(lerFonte('./follow-up.ts'), /semEmojiDaUnidade\(guard\.rewritten \? guard\.text : tratado, unit\)/);
+  assert.match(lerFonte('../eval/simulacao/real.ts'), /semEmojiDaUnidade\(g\.text, unit\)/);
 });
