@@ -221,6 +221,16 @@ export function temPendentes(unitSlug: string, leadId: number | string): boolean
   return !!entry && entry.running && entry.pending.length > 0;
 }
 
+/**
+ * Quando chegou a mensagem nova mais antiga que espera na fila enquanto o turno atual roda (null = não há). Mesma condição de
+ * `temPendentes`; devolve a hora para a conferência do instante do envio medir quanto tempo a resposta velha ficou "atropelada".
+ */
+export function chegadaDaPrimeiraPendente(unitSlug: string, leadId: number | string): number | null {
+  const entry = buffers.get(bufferKey(unitSlug, leadId));
+  if (!entry || !entry.running || entry.pending.length === 0) return null;
+  return Math.min(...entry.pending.map((m) => m.arrivedAt));
+}
+
 export function _coalescerStats(): { activeBursts: number } {
   return { activeBursts: buffers.size };
 }
