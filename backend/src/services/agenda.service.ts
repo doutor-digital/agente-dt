@@ -148,9 +148,17 @@ export function buildAgenda(
         continue;
       }
 
-      const bloqueio = blocks.find(
-        (b) => b.dayLocal === dia && hhmm >= b.startTime && hhmm < b.endTime,
-      );
+      // O bloqueio vale quando a consulta (30 min na franquia) CRUZA a faixa, e não só quando o início cai dentro
+      // dela. A recepção lança o almoço como 13:01–14:59 (Açailândia, Petrópolis, Caxias, Canaã): comparando só o
+      // início, o 13:00 escapava, a Sofia sondava e a franquia recusava — 28 recusas e nenhum aceite em 14 dias em
+      // Açailândia (medido 09/12/2026). A comparação antiga fica no "ou": nada que já era barrado deixa de ser.
+      const bloqueio = blocks.find((b) => {
+        if (b.dayLocal !== dia) return false;
+        if (hhmm >= b.startTime && hhmm < b.endTime) return true;
+        const bIni = toMinutes(b.startTime);
+        const bFim = toMinutes(b.endTime);
+        return Number.isFinite(bIni) && Number.isFinite(bFim) && m < bFim && m + DURACAO_NA_FRANQUIA_MIN > bIni;
+      });
       if (bloqueio) {
         out.push({
           day: dia,

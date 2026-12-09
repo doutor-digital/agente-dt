@@ -74,7 +74,7 @@ export function unidadeNaoOfereceReciboOuNota(
 
 const frasesDaFicha = (t: string): string[] => t.split(/(?<=[.!?])\s+|\n+/).map((f) => f.trim()).filter(Boolean);
 /** «Nunca envie recibo do sinal», «mande o recibo do Pix depois»: recibo de PAGAMENTO é da clínica, não diz nada sobre nota fiscal/parecer/reembolso do plano. */
-const soDoPagamento = (f: string): boolean => DO_PAGAMENTO.test(f) && !/nota\s+fiscal|parecer|reembols|ressarc|(?<![\p{L}\p{N}])plano|conv[êe]nio/iu.test(f);
+export const soDoPagamento = (f: string): boolean => DO_PAGAMENTO.test(f) && !/nota\s+fiscal|parecer|reembols|ressarc|(?<![\p{L}\p{N}])plano|conv[êe]nio/iu.test(f);
 const proibeDocumento = (texto: string): boolean => frasesDaFicha(texto).some((f) => (PROIBE.test(f) || NAO_EMITE.test(f)) && !soDoPagamento(f));
 const emiteDocumento = (f: string): boolean => EMITE_NA_FICHA.test(f) && !soDoPagamento(f);
 
@@ -103,10 +103,13 @@ export function fraseDaFichaQueEmite(unit: Ficha): string | null {
  * unidade (usada só atrás da chave `convenio-nota-parecer`; ver convenio-nota-parecer.ts).
  */
 export function fraseDeRegraQueEmite(regras: ReadonlyArray<string>): string | null {
-  for (const t of regras) {
+  for (const original of regras) {
+    // «notas fiscais» (plural) não casa com `DOCUMENTOS_DA_FICHA` (que lê «nota fiscal»): aqui, e só aqui (atrás da chave), o plural vale TANTO para «emite» quanto para «não emite»
+    // (a regra «não emitimos notas fiscais» é veto, não autorização); as frases devolvidas são as originais (a troca não mexe na pontuação, os índices batem).
+    const t = original.replace(/\bnotas[ \t]+fiscais\b/gi, 'nota fiscal');
     if (proibeDocumento(t)) continue; // a própria regra que proíbe não serve de prova de que emite
-    const frases = frasesDaFicha(t);
-    const i = frases.findIndex(emiteDocumento);
+    const frases = frasesDaFicha(original);
+    const i = frasesDaFicha(t).findIndex(emiteDocumento);
     if (i < 0) continue;
     const seguinte = frases[i + 1] && /garant|reembols/i.test(frases[i + 1]!) ? ` ${frases[i + 1]}` : '';
     return `${frases[i]}${seguinte}`.slice(0, 500);

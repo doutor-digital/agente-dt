@@ -389,6 +389,9 @@ test('APARÊNCIA CSS (topo da conversa limpo): a faixa roxa some; a faixa «Paus
   assert.ok(regras.some((l) => seletores(l).trim() === `${P} .conversation-details-wrap > [data-dd-pausar][data-wap-escondida]` && corpo(l) === 'display:none!important'), 'só com a marca: sem ela a faixa aparece como sempre');
   assert.ok(!regras.some((l) => /^\S+ \.conversation-details-wrap > \[data-dd-pausar\]\{[^}]*display:none/.test(l)), 'nunca esconde a faixa sem a marca');
   assert.ok(regras.some((l) => seletores(l).includes('button.truncate:first-of-type') && corpo(l) === 'display:none!important'), 'o «#2730 •» da linha de baixo');
+  // a bolinha «•» some, mas o chip 📅 da consulta (data-dd-wa-consulta), que vem logo depois do «#id», fica
+  const bolinha = regras.filter((l) => seletores(l).includes('button.truncate + span'));
+  assert.ok(bolinha.length > 0 && bolinha.every((l) => seletores(l).includes('button.truncate + span:not([data-dd-wa-consulta])')), 'a regra do «#id •» não esconde o chip da consulta: ' + bolinha.map(seletores).join(' | '));
   const st = doSeletor('[data-wap-sofia] .st{')[0]!;
   for (const v of ['color:#667781!important', 'font:400 13px/20px', 'background:none!important', 'padding:0!important']) assert.ok(corpo(st).includes(v), v);
   const ic = doSeletor('[data-wap-sofia] .ic{')[0]!;

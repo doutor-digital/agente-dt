@@ -286,7 +286,7 @@ ${P} .conversations-list .relative.flex.items-start > div.py-3 > div.leading-6[d
 /* topo da conversa limpo: só o cabeçalho */
 ${P} .conversation-details-wrap > [data-dd-sofia-barra]{display:none!important}
 ${P} .conversation-details-wrap > [data-dd-pausar][data-wap-escondida]{display:none!important}
-${P} [data-wap-cab] > div:first-child > div.flex-col > div:nth-child(2) > button.truncate:first-of-type,${P} [data-wap-cab] > div:first-child > div.flex-col > div:nth-child(2) > button.truncate + span{display:none!important}
+${P} [data-wap-cab] > div:first-child > div.flex-col > div:nth-child(2) > button.truncate:first-of-type,${P} [data-wap-cab] > div:first-child > div.flex-col > div:nth-child(2) > button.truncate + span:not([data-dd-wa-consulta]){display:none!important}
 ${P} [data-wap-sofia]{display:inline-flex;align-items:center;gap:0;flex:none}
 ${P} [data-wap-sofia] .st{display:inline-block!important;padding:0!important;background:none!important;color:#667781!important;font:400 13px/20px "Segoe UI","Helvetica Neue",Helvetica,Arial,sans-serif!important;white-space:nowrap;border:0!important;box-shadow:none!important}
 ${P} [data-wap-sofia] .ic{width:24px!important;height:24px!important;margin-left:8px!important;padding:0!important;border-radius:50%!important;border:0!important;cursor:pointer!important;background:#ede9fe ${pausaLilas} no-repeat center/11px 11px!important}
