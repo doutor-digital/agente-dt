@@ -64,7 +64,7 @@ test('o aviso PROÍBE agendar de novo — não basta informar', () => {
 });
 
 test('o aviso avisa que o horário ocupado pode ser o do próprio paciente', () => {
-  // Foi o que a Sofia disse ao Wilson: que as 14h30 dele estavam tomadas.
+  // Foi o que a Sofia disse ao paciente: que as 14h30 dele estavam tomadas.
   const c = consultasFuturas([s('2026-09-15T17:30:00.000Z')], AGORA);
   const t = avisoDeConsultaExistente('Wilson', 1, c, TZ);
   assert.match(t, /porque é dele/);

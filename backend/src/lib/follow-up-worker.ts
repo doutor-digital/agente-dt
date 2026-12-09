@@ -390,7 +390,7 @@ async function varrer(): Promise<void> {
 
         // "Vou analisar e te aviso", "vou falar com meu marido", "qualquer coisa eu retorno":
         // 532 pacientes disseram isso em 30 dias. Hoje a régua zera o contador e cobra em 5
-        // minutos — foi o que a Glória (Serra, 22584955) recebeu antes de escrever "não gosto
+        // minutos — foi o que a paciente do lead 22584955 (Serra) recebeu antes de escrever "não gosto
         // de insistência" e ir procurar outro profissional.
         //
         // Quem pede tempo não perde a régua, só perde os degraus curtos: na escada de

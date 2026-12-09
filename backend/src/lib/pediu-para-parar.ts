@@ -1,7 +1,7 @@
 /**
  * QUANDO O PACIENTE PEDE PARA A GENTE PARAR, A RÉGUA TEM DE OUVIR.
  *
- * Origem: Glória, lead 22584955 da Serra, 22–24/09/2026. Ela recebeu o preço e dois horários
+ * Origem: caso real, lead 22584955 da Serra, 22–24/09/2026. Ela recebeu o preço e dois horários
  * às 17:42; às 17:48 (SEIS minutos depois) tomou o degrau 1 da régua, e às 18:44 o degrau 2.
  * Às 18:50 escreveu "Estou analisando, decidindo, retorno a ligação". Dois dias depois mandou
  * "Bom dia", a IA emendou "conseguiu pensar sobre a consulta?", e ela encerrou:
@@ -91,7 +91,7 @@ export function pediuParaParar(texto: string): MotivoDeParada | null {
  *
  * Serve à terceira trava: quando a paciente volta dias depois e diz "Bom dia", responder
  * "conseguiu pensar sobre a consulta?" é, na leitura dela, a enésima cobrança — foi
- * literalmente o que fez a Glória desistir. Cumprimento se responde com cumprimento, e
+ * literalmente o que fez a paciente desistir. Cumprimento se responde com cumprimento, e
  * quem conduz o assunto é ela.
  */
 // Fronteira unicode, não `\b`: em JS o `\b` é ASCII, então depois do "á" de "Olá" ele NÃO

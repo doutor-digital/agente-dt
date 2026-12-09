@@ -304,7 +304,7 @@ export async function blocoDaConversaOficial(args: {
  * O bloco entra no HumanMessage de propósito (cauda dinâmica, não estoura o prefixo em cache), mas
  * quem decide COISAS SOBRE O QUE O PACIENTE ESCREVEU tem de ver só o que ele escreveu. Sem isto,
  * `ehSoCumprimento` recebe "<conversa_oficial>…</conversa_oficial>\n\nbom dia" e nunca reconhece o
- * cumprimento — justamente o caso da Glória, que foi o motivo de a regra existir. Vale igual para
+ * cumprimento — justamente o caso real do lead 22584955, que foi o motivo de a regra existir. Vale igual para
  * a busca no RAG e para a detecção de nome.
  */
 export function semBlocoOficial(texto: string | undefined): string | undefined {
