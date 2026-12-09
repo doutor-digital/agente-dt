@@ -38,6 +38,7 @@ import { startLeadPausaWorker, stopLeadPausaWorker } from './lib/lead-pausa-work
 import { startSlaAlertWorker, stopSlaAlertWorker } from './lib/sla-alert-worker.js';
 import { startSemRespostaWorker, stopSemRespostaWorker } from './lib/sem-resposta-worker.js';
 import { ROTA_WEBHOOK_KOMMO, parserDoWebhookKommo } from './lib/parser-webhook-kommo.js';
+import { guardarCorpoCruSeForRota } from './lib/corpo-cru-webhook.js';
 import { startAgendamentoPerdidoWorker, stopAgendamentoPerdidoWorker } from './lib/agendamento-perdido-worker.js';
 import { startPrometeuSemMarcarWorker, stopPrometeuSemMarcarWorker } from './lib/prometeu-sem-marcar-worker.js';
 import { startEtiquetasAutoWorker, stopEtiquetasAutoWorker } from './lib/etiquetas-auto-worker.js';
@@ -205,12 +206,8 @@ async function main(): Promise<void> {
   app.use(
     express.json({
       limit: '1mb',
-      verify: (req, _res, buf) => {
-        const url = (req as express.Request).url ?? '';
-        if (url.includes('/webhooks/') && (url.endsWith('/meta') || url.split('?')[0].endsWith('/whatsapp/ligacoes'))) {
-          (req as RawBodyRequest).rawBody = Buffer.from(buf);
-        }
-      },
+      // corpo cru das rotas que conferem assinatura da Meta (meta, instagram, facebook, ligações): pelo CAMINHO, sem a query string (corpo-cru-webhook.ts)
+      verify: (req, _res, buf) => guardarCorpoCruSeForRota(req as RawBodyRequest, buf),
     }),
   );
 

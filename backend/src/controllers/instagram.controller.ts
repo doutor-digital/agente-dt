@@ -5,7 +5,7 @@ import { prisma } from '../lib/prisma.js';
 import { logger } from '../lib/logger.js';
 import { findUnitBySlug } from '../services/units.service.js';
 import { claimMessageId } from '../lib/dedup-cache.js';
-import { MetaService } from '../services/meta.service.js';
+import { motivoDaAssinaturaDaMeta, portaoDeEntrada } from '../lib/webhook-entrada.js';
 import {
   InstagramService,
   platformConfig,
@@ -20,8 +20,9 @@ interface RawBodyRequest extends Request {
   rawBody?: Buffer;
 }
 
-function platformOf(req: Request): SocialPlatform {
-  return req.path.endsWith('/facebook') ? 'facebook' : 'instagram';
+/** Mesma leitura da rota que o servidor usa para guardar o corpo cru (corpo-cru-webhook.ts): sem query (req.path), barra final opcional, sem diferenciar caixa — o Express casa `/Facebook/` na mesma rota. */
+export function platformOf(req: Pick<Request, 'path'>): SocialPlatform {
+  return /\/facebook\/?$/i.test(req.path) ? 'facebook' : 'instagram';
 }
 
 export async function handleInstagramVerify(req: Request, res: Response): Promise<void> {
@@ -68,20 +69,10 @@ export async function handleInstagramWebhook(req: Request, res: Response): Promi
 
   const platform = platformOf(req);
   const cfg = platformConfig(unit, platform);
-  const appSecret = cfg.appSecret;
   const rawBody = (req as RawBodyRequest).rawBody;
-  if (rawBody && appSecret) {
-    const valid = MetaService.validateSignature(
-      rawBody,
-      req.header('x-hub-signature-256'),
-      appSecret,
-    );
-    if (!valid) {
-      logger.warn({ slug }, 'instagram signature inválida');
-      res.status(401).json({ ok: false, error: 'invalid_signature' });
-      return;
-    }
-  }
+  // A assinatura da Meta (`X-Hub-Signature-256`) é conferida no portão, atrás da MESMA chave da Meta (`webhook-meta-exige-assinatura`; desligada = segue como sempre).
+  // O corpo cru vem de corpo-cru-webhook.ts (guardado pelo caminho da URL); a regra mora em webhook-entrada.ts.
+  if (!(await portaoDeEntrada(req, res, unit, platform, motivoDaAssinaturaDaMeta(cfg.appSecret, rawBody, req.header('x-hub-signature-256'))))) return;
 
   const comments =
     platform === 'facebook'
