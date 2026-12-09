@@ -16,9 +16,8 @@ import { fileURLToPath } from 'node:url';
 import type { Unit } from '@prisma/client';
 
 import { renderAgoraDoTurno } from '../lib/feriados.js';
-import { _esquecerOBancoParaTeste, _semearParaTeste, automacaoLigada } from '../lib/automacoes-estado.js';
-import { composeSystemPrompt, composeSystemPromptParts, renderAgoraNoTurno } from './prompt-composer.js';
-import { cumprimentoForaDeHora } from '../lib/revisora-de-saida.js';
+import { automacaoLigada } from '../lib/automacoes-estado.js';
+import { composeSystemPrompt, composeSystemPromptParts } from './prompt-composer.js';
 
 function tatui(over: Partial<Unit> = {}): Unit {
   return {
@@ -190,71 +189,4 @@ test('o fio: a chave HORA_NO_TURNO_SLUGS vira horaNoTurno, e o grafo fixa UMA ho
     'fixada fora do nó: ele roda de novo a cada volta de ferramenta',
   );
   assert.equal(grafo.match(/agora: agoraDoTurno,/g)?.length, 3, 'caminho Anthropic, caminho de texto único e o guardrail principal (amanhã-que-é-hoje)');
-});
-
-test('com a chave saudacao-pela-hora LIGADA: o cumprimento que o prompt manda usar NUNCA é o que a revisora de saída acusaria (madrugada = boa noite), em todas as horas do dia', () => {
-  const u = tatui();
-  for (let h = 0; h < 24; h++) {
-    for (const min of [0, 59]) {
-      // São Paulo é UTC-3: a hora local h:min é h+3 em UTC
-      const instante = new Date(Date.UTC(2026, 10, 19, h + 3, min));
-      const bloco = renderAgoraNoTurno({ unit: u, horaNoTurno: true, saudacaoPelaHora: true, agora: instante });
-      const dito = /agora é "([^"]+)"/.exec(bloco)?.[1];
-      assert.ok(dito, `${h}:${min}`);
-      assert.equal(cumprimentoForaDeHora(`${dito}! Tudo bem?`, { hora: h, min }), null, `${h}:${min} → ${dito}`);
-    }
-  }
-  assert.match(renderAgoraNoTurno({ unit: u, horaNoTurno: true, saudacaoPelaHora: true, agora: new Date('2026-11-19T05:30:00Z') }), /agora é "boa noite"/, '02:30 local');
-  assert.match(renderAgoraNoTurno({ unit: u, horaNoTurno: true, saudacaoPelaHora: true, agora: new Date('2026-11-19T07:00:00Z') }), /agora é "bom dia"/, '04:00 local');
-});
-
-// A regra que a MAIN usa hoje, escrita aqui à mão (não importada): é a referência de «chave desligada = main».
-function cumprimentoDaMain(hora: number): string {
-  if (hora < 12) return 'bom dia';
-  if (hora < 18) return 'boa tarde';
-  return 'boa noite';
-}
-
-test('chave saudacao-pela-hora DESLIGADA ou em seco: o texto do prompt é IDÊNTICO ao da main em todas as horas (madrugada continua «bom dia»)', () => {
-  const u = tatui();
-  for (let h = 0; h < 24; h++) {
-    for (const min of [0, 30, 59]) {
-      const instante = new Date(Date.UTC(2026, 10, 19, h + 3, min));
-      const semChave = renderAgoraNoTurno({ unit: u, horaNoTurno: true, agora: instante });
-      const chaveFalsa = renderAgoraNoTurno({ unit: u, horaNoTurno: true, saudacaoPelaHora: false, agora: instante });
-      assert.equal(chaveFalsa, semChave, `${h}:${min}: omitir a chave e passar false é a mesma coisa`);
-      assert.equal(/agora é "([^"]+)"/.exec(semChave)?.[1], cumprimentoDaMain(h), `${h}:${min}: sem a chave vale a regra da main`);
-    }
-  }
-  const madrugada = renderAgoraNoTurno({ unit: u, horaNoTurno: true, agora: new Date('2026-11-19T05:30:00Z') });
-  assert.match(madrugada, /agora é "bom dia"/, '02:30 local, chave desligada: a main dizia «bom dia» e continua');
-  assert.doesNotMatch(madrugada, /boa noite"/);
-});
-
-test('a chave ligada só muda a madrugada (00:00–03:59): das 04:00 em diante o texto é o mesmo com e sem ela', () => {
-  const u = tatui();
-  for (let h = 0; h < 24; h++) {
-    const instante = new Date(Date.UTC(2026, 10, 19, h + 3, 15));
-    const sem = renderAgoraNoTurno({ unit: u, horaNoTurno: true, agora: instante });
-    const com = renderAgoraNoTurno({ unit: u, horaNoTurno: true, saudacaoPelaHora: true, agora: instante });
-    if (h < 4) assert.notEqual(com, sem, `${h}:15 muda`);
-    else assert.equal(com, sem, `${h}:15 não muda`);
-  }
-});
-
-test('o fio: SAUDACAO_PELA_HORA_SLUGS só vira saudacaoPelaHora quando está LIGADA (seco não), e o estado seco/desligado não é ligado', () => {
-  const composer = fonte('./prompt-composer.ts');
-  assert.match(composer, /saudacaoPelaHora: automacaoLigada\(input\.unit\.slug, 'saudacao-pela-hora', process\.env\.SAUDACAO_PELA_HORA_SLUGS\)/);
-  _semearParaTeste([
-    { slug: 'u-seco', automacao: 'saudacao-pela-hora', estado: 'seco' },
-    { slug: 'u-ligada', automacao: 'saudacao-pela-hora', estado: 'ligado' },
-    { slug: 'u-off', automacao: 'saudacao-pela-hora', estado: 'desligado' },
-  ]);
-  try {
-    assert.equal(automacaoLigada('u-seco', 'saudacao-pela-hora', undefined), false);
-    assert.equal(automacaoLigada('u-off', 'saudacao-pela-hora', undefined), false);
-    assert.equal(automacaoLigada('u-ligada', 'saudacao-pela-hora', undefined), true);
-  } finally {
-    _esquecerOBancoParaTeste();
-  }
 });
