@@ -41,9 +41,10 @@ import { foraDoHorarioDaIa } from './chatwoot-horario-da-ia.js';
 import { motivoDeNaoResponder } from './chatwoot-sofia.js';
 import { diaDoTetoDaSofia } from './chatwoot-sofia-responde.js';
 import { ultimaPublicaDoPaciente } from './chatwoot-sofia-parou.js';
-import type { Desfecho, MemoriaDaIa, MensagemDoPaciente, PortasDaIa } from './chatwoot-ia.js';
+import { falasDaConversa, type Desfecho, type MemoriaDaIa, type MensagemDoPaciente, type PortasDaIa } from './chatwoot-ia.js';
 
 export const ID_RETOMADA = 'chatwoot-sofia-retomada';
+const MIN_EM_MS = 60_000;
 
 /** o paciente escreveu há pelo menos isto: a rodada normal já teve a sua chance e o outro robô/equipe também */
 export const MINUTOS_MINIMOS = 10;
@@ -57,6 +58,8 @@ export const ENTRE_RETOMADAS_DA_CONVERSA_MS = 24 * 3_600_000;
 export const LEITURAS_POR_VARREDURA = 40;
 /** quanto tempo uma conversa lida e descartada fica sem ser relida */
 export const MEMORIA_DO_DESCARTE_MS = 3_600_000;
+/** conversa cuja leitura falhou (apagada, 404, sem caixa): não gasta as leituras da varredura a cada 5 min */
+export const MEMORIA_DA_LEITURA_QUE_FALHOU_MS = 10 * MIN_EM_MS;
 export const TETO_DE_EVENTOS_LIDOS = 20_000;
 /** o Registro é lido por 24 h: cobre a janela da mensagem (20 h) e a das marcas (24 h) */
 const JANELA_DO_REGISTRO_MS = 24 * 3_600_000;
@@ -241,9 +244,6 @@ export async function varrerRetomada(deps: DepsDaRetomada): Promise<ResumoDaVarr
           if (conta.portas.estado(slug) !== 'ligado') return { ok: false as const, motivo: 'sofia-nao-ligada' };
           const unit = await conta.portas.unidade(slug).catch(() => null);
           if (!unit) return { ok: false as const, motivo: 'sem-unidade' };
-          if (emPausa(unit, new Date(agora))) return { ok: false as const, motivo: 'unidade-pausada' };
-          // só no horário em que a IA atende: fora dele a mensagem é da equipe
-          if (foraDoHorarioDaIa(unit, new Date(agora))) return { ok: false as const, motivo: 'fora-do-horario-da-ia' };
           return { ok: true as const, conta, unit };
         })();
         unidadesPreparadas.set(slug, p);
@@ -253,6 +253,8 @@ export async function varrerRetomada(deps: DepsDaRetomada): Promise<ResumoDaVarr
 
     let feitas = 0;
     for (const c of candidatas) {
+      // uma rodada da Sofia leva segundos: o relógio é lido de novo a cada conversa (pausa, horário e idade valem NO INSTANTE de cada uma)
+      const agora = deps.agora();
       if (feitas >= POR_VARREDURA) {
         pular('teto-da-varredura');
         continue;
@@ -282,6 +284,15 @@ export async function varrerRetomada(deps: DepsDaRetomada): Promise<ResumoDaVarr
         continue;
       }
       const { conta, unit } = prep;
+      if (emPausa(unit, new Date(agora))) {
+        pular('unidade-pausada');
+        continue;
+      }
+      // só no horário em que a IA atende: fora dele a mensagem é da equipe
+      if (foraDoHorarioDaIa(unit, new Date(agora))) {
+        pular('fora-do-horario-da-ia');
+        continue;
+      }
       if (conta.mem.emAndamento.has(c.conversa)) {
         pular('rodada-em-andamento');
         continue;
@@ -290,18 +301,18 @@ export async function varrerRetomada(deps: DepsDaRetomada): Promise<ResumoDaVarr
         pular('limite-de-leituras');
         continue;
       }
-      const descartar = (motivo: string) => {
+      const descartar = (motivo: string, por = MEMORIA_DO_DESCARTE_MS) => {
         if (descartadas.size > 5000) descartadas.clear();
-        descartadas.set(descarte, agora + MEMORIA_DO_DESCARTE_MS);
+        descartadas.set(descarte, agora + por);
         pular(motivo);
       };
       r.lidas++;
       const lida = await conta.portas.conversa(c.conversa).catch(() => null);
       const caixa = lida ? await conta.portas.caixaDaConversa!(c.conversa).catch(() => null) : null;
       const mensagens = lida && caixa ? await conta.portas.mensagens(c.conversa).catch(() => null) : null;
-      // leitura que falhou: não retoma e não decora (a próxima varredura tenta de novo)
+      // leitura que falhou: não retoma; só espera um pouco para tentar de novo (uma conversa que falha sempre não pode comer as leituras de todas as varreduras)
       if (!lida || !caixa || !mensagens) {
-        pular('leitura-falhou');
+        descartar('leitura-falhou', MEMORIA_DA_LEITURA_QUE_FALHOU_MS);
         continue;
       }
       if (!u.caixas.has(caixa)) {
@@ -323,6 +334,11 @@ export async function varrerRetomada(deps: DepsDaRetomada): Promise<ResumoDaVarr
       }
       if (!ultima.em) {
         descartar('mensagem-sem-data');
+        continue;
+      }
+      // áudio que ninguém transcreveu (a transcrição da chegada falhou): a rodada só veria «[áudio]» e responderia no escuro
+      if (falasDaConversa(mensagens)?.at(-1)?.content.split('\n').includes('[áudio]')) {
+        descartar('audio-sem-transcricao');
         continue;
       }
       const idade = agora - ultima.em;
@@ -377,7 +393,9 @@ export async function varrerRetomada(deps: DepsDaRetomada): Promise<ResumoDaVarr
         continue;
       }
       r.retomadas++;
+      // `audios: []` de propósito: a transcrição já foi feita (ou a conversa nem chega aqui, acima) e refazê-la deixaria uma nota privada repetida
       const m: MensagemDoPaciente = { conversa: c.conversa, caixa, slug: c.slug, audios: [], ...(ultima.id ? { mensagem: ultima.id } : {}) };
+      // `ocupada` (o receptor pegou a conversa entre a conferência e a rodada) conta como retomada: outra rodada está julgando ESTA conversa agora, com o que o Chatwoot tem hoje
       try {
         const desfecho = await deps.rodar(m, conta);
         r.desfechos.push(desfecho);

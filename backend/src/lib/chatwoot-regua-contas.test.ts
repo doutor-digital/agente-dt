@@ -140,7 +140,7 @@ test('clínica NOVA (conta própria, nada gravado): a régua nasce em SECO — d
   assert.equal(estadoDoAmbiente('clinica-demonstracao', undefined, 'chatwoot-ia'), 'seco');
   assert.equal(estadoDoAmbiente('clinica-demonstracao', undefined, 'chatwoot-agenda'), 'seco');
   assert.equal(estadoDoAmbiente('clinica-demonstracao', undefined, 'chatwoot-capi'), 'seco');
-  for (const id of ['chatwoot-aviso-desmarcar', 'chatwoot-aviso-comprovante', 'chatwoot-aviso-exame', 'chatwoot-aviso-perdido-voltou']) assert.equal(estadoDoAmbiente('clinica-demonstracao', undefined, id), 'desligado', `${id}: os avisos pelo conteúdo nascem DESLIGADOS até em clínica de conta própria`);
+  for (const id of ['chatwoot-aviso-desmarcar', 'chatwoot-aviso-comprovante', 'chatwoot-aviso-exame', 'chatwoot-aviso-perdido-voltou', 'chatwoot-sofia-retomada']) assert.equal(estadoDoAmbiente('clinica-demonstracao', undefined, id), 'desligado', `${id}: os avisos pelo conteúdo e a retomada da Sofia nascem DESLIGADOS até em clínica de conta própria`);
   assert.equal(estadoDoAmbiente(SLUG_PARAU, undefined, 'chatwoot-regua'), 'desligado', 'Parauapebas: igual a antes');
   assert.equal(estadoDoAmbiente('unidade-sem-config', undefined, 'chatwoot-regua'), 'desligado');
   assert.equal(estadoDoAmbiente('clinica-demonstracao', 'clinica-demonstracao', 'chatwoot-regua'), 'ligado', 'quem está na lista do ambiente continua ligado');

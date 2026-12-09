@@ -309,17 +309,56 @@ test('teto de leituras: no máximo LEITURAS_POR_VARREDURA conversas lidas no Cha
   assert.equal(r.puladas['limite-de-leituras'], 10);
 });
 
-test('a conversa descartada não é relida a cada varredura (1 h), mas leitura que FALHOU é tentada de novo', async () => {
+test('a conversa descartada não é relida a cada varredura (1 h); a de leitura que FALHOU espera 10 min e tenta de novo', async () => {
   const w = mundo({ lida: { etiquetas: [ETIQUETA_PAUSA] } });
   await varrerRetomada(w.deps);
   await varrerRetomada(w.deps);
   assert.equal(w.leituras.conversa, 1);
   esquecerDescartes();
   const f = mundo({ falha: { conversa: true } });
+  const r1 = await varrerRetomada(f.deps);
+  assert.equal(r1.puladas['leitura-falhou'], 1);
+  const r2 = await varrerRetomada(f.deps);
+  assert.equal(f.leituras.conversa, 1, 'não gasta a leitura de novo na mesma hora do relógio');
+  assert.equal(r2.puladas['ja-conferida'], 1);
+  // 11 minutos depois: tenta de novo (e o Chatwoot voltou)
+  f.deps.agora = () => AGORA + 11 * MIN;
   await varrerRetomada(f.deps);
-  const r = await varrerRetomada(f.deps);
   assert.equal(f.leituras.conversa, 2);
-  assert.equal(r.puladas['leitura-falhou'], 1);
+});
+
+test('a mesma conversa que sempre falha na leitura não come o orçamento de leituras das candidatas seguintes', async () => {
+  const eventos = Array.from({ length: LEITURAS_POR_VARREDURA }, (_, i) => ev('decisao', 'falhou', 15 * HORA - MIN - i * 1000, 3000 + i));
+  const w = mundo({ eventos: [...eventos, ev('decisao', 'falhou', 11 * HORA - MIN, 9999)], falha: { conversa: true } });
+  const r1 = await varrerRetomada(w.deps);
+  assert.equal(r1.lidas, LEITURAS_POR_VARREDURA);
+  assert.equal(r1.puladas['limite-de-leituras'], 1, 'a candidata nova ficou para a próxima');
+  const r2 = await varrerRetomada(w.deps);
+  assert.equal(r2.lidas, 1, 'as 40 que falharam esperam 10 min; a nova é lida');
+});
+
+test('NÃO retoma: o último áudio do paciente nunca foi transcrito (a rodada só veria «[áudio]»)', () =>
+  naoRetoma('áudio sem transcrição', { mensagens: [pac(501, 11 * HORA, { content: '', attachments: [{ file_type: 'audio' }] })] }, 'audio-sem-transcricao'));
+
+test('o áudio JÁ transcrito (nota privada com a marca) é retomado normalmente', async () => {
+  const nota = { id: 777, message_type: 1, private: true, content: '🎙️ Transcrição do áudio\n\n«quero marcar uma consulta»', content_attributes: { dd_transcricao_de: 501 }, created_at: Math.floor((AGORA - 11 * HORA + 5000) / 1000) };
+  const w = mundo({ mensagens: [pac(501, 11 * HORA, { content: '', attachments: [{ file_type: 'audio' }] }), nota] });
+  assert.equal((await varrerRetomada(w.deps)).retomadas, 1);
+});
+
+test('a pausa da unidade é conferida de novo a cada conversa (uma rodada leva segundos: a recepção pode pausar no meio da varredura)', async () => {
+  const eventos = [ev('decisao', 'falhou', 11 * HORA - MIN, 3000), ev('decisao', 'falhou', 11 * HORA - 2 * MIN, 3001)];
+  const w = mundo({ eventos, cartao: { leadId: 7 }, unidade: { pausaDesde: new Date(AGORA + MIN), pausaAte: new Date(AGORA + HORA) } as Partial<Unit> });
+  let relogio = AGORA;
+  w.deps.agora = () => relogio;
+  const rodar = w.deps.rodar;
+  w.deps.rodar = async (m, c) => {
+    relogio += 2 * MIN; // a 1ª rodada demorou: a pausa agendada já começou
+    return rodar(m, c);
+  };
+  const r = await varrerRetomada(w.deps);
+  assert.equal(r.retomadas, 1);
+  assert.equal(r.puladas['unidade-pausada'], 1);
 });
 
 // ── falhou a leitura: calar é o lado seguro ──────────────────────────────────────────────────────────

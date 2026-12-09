@@ -66,7 +66,8 @@ export async function varrerAgora(deps: DepsDaRetomada = depsReais()): Promise<R
   rodando = true;
   try {
     const r = await varrerRetomada(deps);
-    if (r.retomadas || r.simuladas || r.semRegistro) logger.info({ ...r, puladas: r.puladas }, `${ID_RETOMADA}: varredura`);
+    // só quando houve o que contar: conversa lida (no máximo 1 vez por hora cada), retomada, «retomaria» ou Registro ilegível — nunca a cada 5 min por candidata já descartada
+    if (r.lidas || r.retomadas || r.simuladas || r.semRegistro) logger.info({ ...r }, `${ID_RETOMADA}: varredura`);
     return r;
   } finally {
     rodando = false;
