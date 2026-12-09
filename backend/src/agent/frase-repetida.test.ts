@@ -6,15 +6,18 @@ import * as modulo from './frase-repetida.js';
 import {
   analiseDoSeco,
   conferirFrasesRepetidas,
+  fraseIsenta,
   fraseRepetidaEstado,
   fraseRepetidaRegistra,
   frasesRepetidas,
   marcadoresDeAgenda,
+  ULTIMAS_FALAS_DA_SOFIA,
   pacientePerguntou,
   semAsFrases,
   similaridade,
 } from './frase-repetida.js';
 import type { Fala } from './repeticao.js';
+import { FECHO, PACIENTE_PERGUNTOU, TABELA } from './frase-repetida.casos.js';
 import { AUTOMACOES, verificarCatalogo } from '../lib/automacoes.js';
 import { _esquecerOBancoParaTeste, _semearParaTeste } from '../lib/automacoes-estado.js';
 
@@ -233,4 +236,93 @@ test('chave DESLIGADA = main: nada é registrado, em nenhuma entrada', () => {
   // o portão que o grafo usa é `fraseRepetidaRegistra`: desligado, a conferência nem roda
   const graph = readFileSync(fileURLToPath(new URL('./graph.ts', import.meta.url)), 'utf8');
   assert.equal((graph.match(/analiseDoSeco\(/g) ?? []).length, 1, 'um único ponto de chamada, atrás do portão');
+});
+
+// ── a TABELA de frases nas duas direções (revisão de 09/12) ───────────────────────────────────────────────────────────────
+
+test('TABELA: cada frase da tabela é registrada (ou não) como a tabela diz — pergunta em 1 ou 2 mensagens, depois de vírgula, sem «?»; ofertas; isentas; pedido de repetir', () => {
+  const erradas = TABELA.filter((c) => (frasesRepetidas({ texto: c.texto, falas: c.falas }).length > 0) !== c.espera).map((c) => c.nome);
+  assert.deepEqual(erradas, []);
+  assert.ok(TABELA.length >= 50 && TABELA.some((c) => c.espera) && TABELA.some((c) => !c.espera), 'a tabela tem as duas direções');
+});
+
+test('pacientePerguntou: mensagens soltas (lista) dão o mesmo que a tabela; a pergunta atrás do cumprimento, em outra mensagem ou depois de vírgula conta', () => {
+  for (const [msgs, perguntou] of PACIENTE_PERGUNTOU) assert.equal(pacientePerguntou(msgs), perguntou, msgs.join(' | '));
+  // a pergunta numa mensagem só, com cumprimento antes (o caso do sênior)
+  assert.equal(pacientePerguntou('qual o endereço da clínica'), true);
+  assert.equal(pacientePerguntou('Boa tarde qual o endereço da clínica'), true);
+  assert.equal(pacientePerguntou('Bom dia, como funciona o tratamento'), true);
+  assert.equal(pacientePerguntou(['Boa tarde', 'qual o endereço da clínica']), true);
+  // e as que NÃO são pergunta (o lado inverso): afirmação que começa por palavra de pergunta ou traz vírgula
+  assert.equal(pacientePerguntou('o valor é alto, mas tudo bem'), false);
+  assert.equal(pacientePerguntou(['Boa tarde', 'ok']), false);
+  assert.equal(pacientePerguntou('Porque eu trabalho de manhã'), false);
+});
+
+test('a explicação repetida a pedido (cumprimento + pergunta em 2 mensagens, ou depois de vírgula) NÃO é registrada como afirmação repetida', () => {
+  const expl = 'O tratamento é conservador e trabalha a causa da dor, sem cirurgia e sem remédio.';
+  const antes = [ia(`${expl} Prefere de manhã ou à tarde?`), pa('ok'), ia('Certo, me conta um pouco mais sobre a dor nas costas.')];
+  assert.deepEqual(frasesRepetidas({ texto: expl, falas: [...antes, pa('Boa tarde'), pa('como funciona o tratamento')] }), []);
+  assert.deepEqual(frasesRepetidas({ texto: expl, falas: [...antes, pa('Bom dia, como funciona o tratamento')] }), []);
+  assert.equal(analiseDoSeco({ texto: expl, falas: [...antes, pa('Boa tarde'), pa('qual o endereço da clínica')] }), null);
+  // sem pergunta, a mesma afirmação repetida É registrada
+  assert.equal(analiseDoSeco({ texto: expl, falas: [...antes, pa('Boa tarde'), pa('ok')] })?.motivo, 'afirmação repetida');
+});
+
+// ── testes que cobrem código vivo e tinham sido apagados com a refeita (a refeita saiu; estes não) ─────────────────────────
+
+const SO_FECHO = `Sim, o método é conservador, sem operação, e trata a origem do problema. ${FECHO}`;
+const COM_FECHO_ANTES: Fala[] = [
+  pa('Dor na lombar faz um ano'),
+  ia(`Imagino o quanto isso pesa no dia a dia. A consulta com o especialista é o próximo passo. ${FECHO}`),
+  pa('Quanto custa o tratamento?'),
+  ia('O valor do tratamento só é definido depois da avaliação, conforme o caso. Posso te ajudar com mais alguma dúvida?'),
+  pa('Ele é parecido com fisioterapia?'),
+];
+
+test('similaridade: igual = 1; sem acento, caixa nem emoji também; uma palavra trocada passa de 0,8; outro dia e horário não; outra frase não', () => {
+  assert.equal(similaridade(FECHO, FECHO), 1);
+  assert.equal(similaridade(FECHO, 'QUER QUE EU RESERVE O ATENDIMENTO PARA SEXTA-FEIRA, ÀS 8H OU ÀS 15H? 😊'), 1);
+  assert.ok(similaridade(FECHO, 'Quer que eu reserve o atendimento dela para sexta-feira, às 8h ou às 15h?') >= 0.8);
+  assert.ok(similaridade(FECHO, 'Quer que eu reserve o atendimento para segunda-feira, às 9h ou às 11h?') < 0.8);
+  assert.ok(similaridade(FECHO, 'Me conta há quanto tempo você sente essa dor.') < 0.3);
+});
+
+test('o caso real: o fecho volta igual depois de outras trocas → é a frase repetida (e só ela)', () => {
+  assert.deepEqual(frasesRepetidas({ texto: SO_FECHO, falas: COM_FECHO_ANTES }), [FECHO]);
+});
+
+test('só as últimas ULTIMAS_FALAS_DA_SOFIA falas contam: o fecho dito há muito tempo não é «repetição»', () => {
+  const enchimento: Array<[Fala['papel'], string]> = [];
+  for (let i = 0; i < ULTIMAS_FALAS_DA_SOFIA; i++) enchimento.push(['paciente', `mensagem ${i}`], ['ia', `Resposta número ${i} com palavras bem diferentes sobre assunto ${i * 7} da conversa.`]);
+  const f = (...x: Array<[Fala['papel'], string]>): Fala[] => x.map(([papel, texto]) => ({ papel, texto }));
+  const longa = f(['ia', FECHO], ...enchimento, ['paciente', 'Ele é parecido com fisioterapia?']);
+  assert.deepEqual(frasesRepetidas({ texto: SO_FECHO, falas: longa }), []);
+  const curta = f(['ia', FECHO], ...enchimento.slice(0, 2 * (ULTIMAS_FALAS_DA_SOFIA - 1)), ['paciente', 'Ele é parecido com fisioterapia?']);
+  assert.deepEqual(frasesRepetidas({ texto: SO_FECHO, falas: curta }), [FECHO]);
+});
+
+test('rascunho da Sofia DEPOIS da fala do paciente (antes de uma ferramenta, ainda não enviado) não conta como «já disse»', () => {
+  const falas = [pa('Dor na lombar faz um ano'), ia(`Imagino o quanto isso pesa. ${FECHO}`), pa('Ele é parecido com fisioterapia?'), ia(`Deixa eu ver os horários. ${FECHO}`)];
+  assert.deepEqual(frasesRepetidas({ texto: SO_FECHO, falas }), [FECHO]);
+  assert.deepEqual(frasesRepetidas({ texto: SO_FECHO, falas: [pa('Ele é parecido com fisioterapia?'), ia(`Deixa eu ver os horários. ${FECHO}`)] }), []);
+});
+
+test('pedido de dado da marcação (nome, nascimento, CPF, e-mail) e Pix/telefone são isentos: a frase volta igual por boa razão', () => {
+  for (const f of [
+    'Pode fazer o Pix para o número 11 99999 0000 em nome da clínica.',
+    'Me passa a sua data de nascimento para eu fazer o cadastro, por favor?',
+    'Qual é o seu CPF para eu concluir o cadastro, por favor?',
+    'Pode me mandar o seu e-mail para eu enviar a confirmação, por favor?',
+  ]) assert.equal(fraseIsenta(f), true, f);
+  // e uma frase comum não é isenta
+  assert.equal(fraseIsenta('O tratamento é conservador e trabalha a causa da dor, sem cirurgia.'), false);
+});
+
+test('só some o botão de horário quando a frase cortada tinha hora de RELÓGIO («10h», «9h30»), não «2 horas»', () => {
+  const duracao = 'A sessão dura cerca de 2 horas no total, com tempo para tirar dúvidas.';
+  const resposta = `${duracao} Quer ver os horários de sexta?\n[[botoes: Sex 8h | Sex 15h]]`;
+  assert.match(semAsFrases(resposta, [duracao]), /\[\[botoes: Sex 8h \| Sex 15h\]\]/);
+  assert.doesNotMatch(semAsFrases(`${SO_FECHO}\n[[botoes: Sex 8h | Sex 15h]]`, [FECHO]), /botoes/);
+  assert.equal(semAsFrases(SO_FECHO, [FECHO]), 'Sim, o método é conservador, sem operação, e trata a origem do problema.');
 });

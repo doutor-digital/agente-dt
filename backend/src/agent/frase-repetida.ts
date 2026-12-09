@@ -101,19 +101,54 @@ export function marcadoresDeAgenda(frase: string): Set<string> {
   for (const m of frase.matchAll(DATA_NUMERICA)) out.add(m[0].split('/').map((x) => x.padStart(2, '0')).join('/'));
   return out;
 }
+const ehData = (m: string): boolean => /^\d\d\/\d\d(?:\/\d+)?$/.test(m);
+/**
+ * Mesma oferta? Os dias da semana e as horas têm de ser os mesmos. A DATA numérica só separa duas ofertas quando as duas a trazem («terça (09/12)» × «terça (16/12)»);
+ * uma data a mais num lado que o outro lado já dá pelo dia da semana («terça (09/12), 10h ou 16h» × «terça, 10h ou 16h») é a mesma oferta com mais detalhe.
+ */
 const mesmosMarcadores = (a: string, b: string): boolean => {
   const A = marcadoresDeAgenda(a);
   const B = marcadoresDeAgenda(b);
-  return A.size === B.size && [...A].every((x) => B.has(x));
+  const semData = (x: Set<string>): Set<string> => new Set([...x].filter((m) => !ehData(m)));
+  const dA = [...A].filter(ehData);
+  const dB = [...B].filter(ehData);
+  const A0 = semData(A);
+  const B0 = semData(B);
+  if (A0.size !== B0.size || ![...A0].every((x) => B0.has(x))) return false;
+  if (dA.length === 0 && dB.length === 0) return true;
+  if (dA.length > 0 && dB.length > 0) return dA.length === dB.length && dA.every((x) => B.has(x));
+  // data só de um lado: é a mesma oferta se o outro lado já tem o dia da semana (a data é só detalhe); sem dia da semana, a data é o que o distingue
+  const semDataLado = dA.length === 0 ? A0 : B0;
+  return [...semDataLado].some((m) => /^[a-z]+$/.test(m));
 };
 
 // ── o paciente perguntou? ─────────────────────────────────────────────────────────────────────────────────────────
 
-/** Pergunta sem «?» (comum no WhatsApp): começa por palavra interrogativa, ou traz a pergunta de sempre. «pode ser às 9» NÃO é pergunta. */
-const COMECA_COM_INTERROGATIVA = /(?:^|[.!\n]\s*)(?:e\s+)?(?:quanto|quantos|quantas|qual|quais|onde|por\s*que|o\s+que|que\s+horas|aceita(?:m)?|atende(?:m)?|existe|d[aá]\s+(?:pra|para))(?![\p{L}])/iu;
+/**
+ * O paciente PERGUNTOU? (a pergunta sem «?» é comum no WhatsApp). Quando a regra não tem certeza, ela erra para «perguntou»: o efeito disso é a explicação repetida NÃO entrar na conta
+ * (quem pergunta de novo merece a resposta de novo), e é o lado que não corta resposta devida no dia em que este módulo passar a cortar. Por isso a pergunta é procurada
+ *   - em CADA mensagem do turno («Boa tarde» + «qual o endereço da clínica» são duas mensagens: juntá-las num texto só escondia a pergunta atrás do cumprimento);
+ *   - em CADA oração da mensagem (depois de vírgula, ponto, «;» ou quebra de linha: «Bom dia, onde fica a clínica»);
+ *   - depois de cumprimento, conectivo ou introdução («oi quanto custa», «ok, mas quanto tempo dura», «queria saber onde fica», «me diz qual o valor»).
+ * «pode ser às 9», «tem sim, terça fica bom», «como falei, terça» e «porque eu trabalho de manhã» (conjunção) NÃO são pergunta.
+ */
+const ENTRADA_DE_ORACAO =
+  /^(?:(?:oi+|ol[áa]|opa|e\s+a[ií]|bom\s+dia|boa\s+tarde|boa\s+noite|tudo\s+bem|ent[ãa]o|ah|ok|certo|mas|e|desculpa|por\s+favor|pf|pfv|s[óo]\s+uma\s+d[úu]vida|me\s+(?:diz|diga|fala|fale|conta|informa|explica)|pode\s+me\s+(?:dizer|falar|informar|explicar)|queria\s+saber|quero\s+saber|gostaria\s+de\s+saber|preciso\s+saber)(?![\p{L}\p{N}])[\s,!.:-]*)+/iu;
+const ABRE_PERGUNTA =
+  /^(?:quanto|quantos|quantas|qual|quais|onde|quem\s+(?:vai|[eé]|atende|faz)|quando\s+(?:[eé]|fica|abre|funciona|tem|posso|podemos|d[aá])|por\s+que|o\s+que|que\s+horas|como\s+(?:funciona|[eé]|faz|fazem|fica|posso|fa[çc]o|marc|agend)|aceita(?:m)?|atende(?:m)?|existe|d[aá]\s+(?:pra|para)|tem\s+(?:como|vaga|hor[áa]rio|atendimento|estacionamento|desconto)|posso|precisa(?:m)?\s+(?:de\s+|levar|trazer))(?![\p{L}])/iu;
+/** «e o valor», «e o endereço» (a oração inteira, com o «e» que `ENTRADA_DE_ORACAO` tiraria: «o valor é alto» é afirmação). */
+const E_O_ASSUNTO = /^e\s+(?:o|a|os|as)\s+(?:valor|pre[çc]o|endere[çc]o|hor[áa]rios?|custo|conv[êe]nio|telefone|dura[çc][ãa]o)(?![\p{L}])/iu;
 const PERGUNTA_DE_SEMPRE = /quanto\s+tempo|quanto\s+custa|qual\s+(?:[oa]\s+)?(?:valor|pre[çc]o)|como\s+(?:[eé]|funciona)\s+a\s+consulta/iu;
-export function pacientePerguntou(fala: string): boolean {
-  return fala.includes('?') || COMECA_COM_INTERROGATIVA.test(fala.trim()) || PERGUNTA_DE_SEMPRE.test(fala);
+const ORACOES = /[.!?,;:\n]+/;
+
+const mensagemPergunta = (mensagem: string): boolean =>
+  mensagem.includes('?') ||
+  PERGUNTA_DE_SEMPRE.test(mensagem) ||
+  mensagem.split(ORACOES).some((o) => E_O_ASSUNTO.test(o.trim()) || ABRE_PERGUNTA.test(o.trim().replace(ENTRADA_DE_ORACAO, '')));
+
+/** `fala` é UMA mensagem ou as mensagens do turno (cada uma conferida sozinha). */
+export function pacientePerguntou(fala: string | ReadonlyArray<string>): boolean {
+  return (typeof fala === 'string' ? [fala] : fala).some(mensagemPergunta);
 }
 
 // ── as frases ───────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -145,13 +180,13 @@ export interface EntradaDaConferencia {
   consultaMarcada?: boolean;
 }
 
-/** A fala do paciente neste turno: as mensagens dele desde a última da Sofia. */
-function falaDoPacienteNoTurno(falas: ReadonlyArray<Fala>): string {
+/** As mensagens do paciente neste turno (desde a última da Sofia), UMA A UMA: juntá-las num texto só esconde a pergunta atrás do cumprimento. */
+function mensagensDoPacienteNoTurno(falas: ReadonlyArray<Fala>): string[] {
   let fim = falas.length - 1;
   while (fim >= 0 && falas[fim]!.papel !== 'paciente') fim--;
   const partes: string[] = [];
   for (let i = fim; i >= 0 && falas[i]!.papel === 'paciente'; i--) partes.unshift(falas[i]!.texto);
-  return partes.join(' ');
+  return partes;
 }
 
 export interface FraseRepetida {
@@ -165,8 +200,8 @@ export function conferirFrasesRepetidas(e: EntradaDaConferencia): FraseRepetida[
   if (e.consultaMarcada || !e.texto.trim()) return [];
   const anteriores = frasesDasUltimasFalas(e.falas).filter((f) => !fraseIsenta(f) && palavrasDe(f).length >= MIN_PALAVRAS);
   if (anteriores.length === 0) return [];
-  const doPaciente = falaDoPacienteNoTurno(e.falas);
-  if (PEDE_PARA_REPETIR.test(doPaciente)) return [];
+  const doPaciente = mensagensDoPacienteNoTurno(e.falas);
+  if (doPaciente.some((m) => PEDE_PARA_REPETIR.test(m))) return [];
   const perguntou = pacientePerguntou(doPaciente);
   const achadas: FraseRepetida[] = [];
   for (const frase of frasesDe(e.texto)) {
