@@ -20,6 +20,7 @@ declare module 'axios' {
   }
 }
 import { semCoracao } from '../lib/sem-coracao.js';
+import { returnUrlDoKommoConfere } from '../lib/return-url-kommo.js';
 import { preservandoSorrisoColorido, semCarinha, semCarinhaLigado } from '../lib/carinha-antiga.js';
 
 export interface KommoCustomFieldValue {
@@ -3359,6 +3360,11 @@ export class KommoClient {
    * mas quebrar o fluxo de quem NÃO ia receber resposta seria pior.
    */
   async finalizarSalesbotWidget(returnUrl: string): Promise<boolean> {
+    // o `return_url` vem do corpo de uma chamada de fora e o cliente manda o token da unidade a qualquer URL absoluta: só a conta Kommo da própria unidade
+    if (!returnUrlDoKommoConfere(returnUrl, this.creds.subdomain)) {
+      logger.warn({ unit: this.creds.subdomain }, 'widget: return_url fora da conta Kommo da unidade — recusado, nenhuma chamada saiu');
+      return false;
+    }
     try {
       await this.http.post(returnUrl, {
         data: { status: 'success' },
@@ -3384,6 +3390,10 @@ export class KommoClient {
       recorder?: KommoStepRecorder;
     },
   ): Promise<{ via: 'widget_continue'; chunks: number; detail: unknown }> {
+    if (!returnUrlDoKommoConfere(returnUrl, this.creds.subdomain)) {
+      logger.warn({ unit: this.creds.subdomain }, 'widget: return_url fora da conta Kommo da unidade — recusado, nenhuma chamada saiu');
+      throw new Error('return_url fora da conta Kommo da unidade');
+    }
     const t0 = performance.now();
     // O Kommo valida cada balão do `show` em 80 chars — passar disso derruba a
     // chamada inteira com 400 TooLong (execute_handlers.params.value) e o

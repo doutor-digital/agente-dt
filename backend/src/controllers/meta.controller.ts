@@ -10,7 +10,11 @@ import { TraceRecorder, syncRecorderSequence } from '../agent/trace-recorder.js'
 import { findUnitBySlug } from '../services/units.service.js';
 import { addMessage, upsertConversation } from '../services/conversations.service.js';
 import { MetaService, type MetaInboundMessage } from '../services/meta.service.js';
+import { explicarVazamento } from '../services/vazamento.js';
+import { verificarSaida } from '../lib/verificar-saida.js';
+import { mascararPii } from '../lib/pii.js';
 import { claimMessageId } from '../lib/dedup-cache.js';
+import { motivoDaMeta, portaoDeEntrada } from '../lib/webhook-entrada.js';
 
 export async function handleMetaVerify(req: Request, res: Response): Promise<void> {
   const slug = String(req.params.unitSlug ?? '');
@@ -55,11 +59,17 @@ export async function handleMetaWebhook(req: Request, res: Response): Promise<vo
   }
 
   const rawBody = (req as RawBodyRequest).rawBody;
-  if (rawBody && unit.metaAppSecret) {
-    const sigHeader = req.header('x-hub-signature-256');
-    const valid = MetaService.validateSignature(rawBody, sigHeader, unit.metaAppSecret);
+  // Sem app secret, sem o corpo cru ou com assinatura que não confere NÃO há prova; o portão confere a assinatura também (assinatura lixo não pode gastar o balde da unidade).
+  // Chave própria por unidade (nasce desligada): com ela desligada o código abaixo segue como sempre. webhook-entrada.ts
+  if (!(await portaoDeEntrada(req, res, unit, 'meta', motivoDaMeta(unit, rawBody, req.header('x-hub-signature-256'))))) return;
+  // Unidade COM app secret: a assinatura é obrigatória, qualquer que seja a chave. O corpo cru só existe para JSON (server.ts); corpo de outro tipo
+  // (form-urlencoded, texto, sem Content-Type, vazio) não tem os bytes assinados: é «assinatura não conferível» = 401. A Meta manda JSON assinado.
+  // Secret em branco (só espaços) vale como «sem secret», igual ao Instagram/Facebook.
+  const appSecret = unit.metaAppSecret?.trim() || null;
+  if (appSecret) {
+    const valid = rawBody ? MetaService.validateSignature(rawBody, req.header('x-hub-signature-256'), appSecret) : false;
     if (!valid) {
-      logger.warn({ slug }, 'meta signature inválida');
+      logger.warn({ slug, semCorpoCru: !rawBody }, 'meta signature inválida');
       res.status(401).json({ ok: false, error: 'invalid_signature' });
       return;
     }
@@ -153,7 +163,20 @@ async function processMetaMessage(
     ));
 
     const reply = (result.decision ?? '').toString().trim();
-    if (reply) {
+    // Mesma barreira da entrega do Kommo (webhook.controller): bastidor que as travas do grafo não limparam não sai — melhor sem resposta neste turno.
+    const vazamento = reply ? verificarSaida(reply).vazamento : null;
+    if (vazamento) {
+      logger.error(
+        { traceId: trace.id, leadId, unit: unit.slug, tipo: vazamento.tipo, trecho: vazamento.trecho, reply: mascararPii(reply) },
+        `meta: resposta bloqueada — ${explicarVazamento(vazamento)}`,
+      );
+      await recorder.step({
+        kind: 'ERROR',
+        title: `🚫 Resposta bloqueada — ${explicarVazamento(vazamento)} ("${vazamento.trecho.slice(0, 40)}")`,
+        payload: { leadId, tipo: vazamento.tipo, trecho: vazamento.trecho, reply },
+      });
+    }
+    if (reply && !vazamento) {
       const delaySec = Math.max(0, Math.min(unit.personaResponseDelaySec ?? 0, 30));
       if (delaySec > 0) {
         await new Promise((resolve) => setTimeout(resolve, delaySec * 1000));

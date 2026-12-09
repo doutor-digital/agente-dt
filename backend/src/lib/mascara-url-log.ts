@@ -8,6 +8,7 @@ export function mascararUrlDoLog(url: string): string {
     .replace(/^(\/infinitepay\/webhook\/[^/?]+\/[^/?]+\/)[^/?]+/, '$1[assinatura]')
     .replace(/^(\/focus-nfe\/webhook\/[^/?]+\/)[^/?]+/, '$1[assinatura]')
     .replace(/(\/nova-clinica\/)[^/?#\s]+/, '$1[codigo]')
-    .replace(/([?&]k=)[^&]+/, '$1[chave]')
-    .replace(/([?&]access_token=)[^&]+/, '$1[chave]');
+    // TODAS as ocorrências (`?k=a&k=b` ou `?k=a&x=1&k=b`): o Express junta repetidas, e mascarar só a primeira deixaria a outra no log
+    .replace(/([?&]k=)[^&]+/gi, '$1[chave]')
+    .replace(/([?&]access_token=)[^&]+/gi, '$1[chave]');
 }
