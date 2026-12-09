@@ -307,12 +307,23 @@ export interface Disparo {
   limite?: Date;
 }
 
+/** Uma retomada de lead de candidato: a regra e a chave do evento (a mesma de `feitos`, ex.: `perdido@<instante>`): um 2º «Perdido» da mesma conversa é outro evento. */
+export interface EventoDeCandidato {
+  regra: string;
+  chave: string;
+}
+
 export interface Decisao {
   disparos: Disparo[];
   /** regras que acabaram de passar do atraso máximo sem disparar (só para o log) */
   perdidas: string[];
   /** retomadas de lead seguradas porque a conversa tem consulta de pé ou avaliou há pouco (só quando houve; o worker as registra no log) */
   seguradas?: string[];
+  /**
+   * Retomadas de lead de conversa de CANDIDATO (etiqueta `curriculo`, a que o CRM já põe): `calou` = ficou sem sair (chave `chatwoot-regua-sem-candidato` ligada);
+   * `calaria` = SAIRIA como sempre e o worker só registra que a chave calaria (modo «só no papel»). Só aparece quando houve.
+   */
+  candidato?: { calou: EventoDeCandidato[]; calaria: EventoDeCandidato[] };
 }
 
 // ── texto/valor ────────────────────────────────────────────────────────────────────────────────────
@@ -749,7 +760,11 @@ const SITUACOES_DE_PE = new Set(['', 'Agendado', 'Confirmado', 'Remarcado']);
 const MOTIVOS_DE_PERDA_ENCERRADA = new Set(['outra cidade', 'clicou por engano', 'outra patologia', 'plano de saúde', 'sem interesse', 'bandeira vermelha', 'assinou contrato']);
 /** Etapas em que o paciente já está marcado, atendido ou fechado: a reativação de «Em espera» não vale. */
 const ETAPAS_COM_PACIENTE_ANDANDO = new Set(['Agendado', 'Confirmado', 'Compareceu', 'Pós-consulta', 'Fechou']);
-const ETIQUETAS_QUE_ENCERRAM_O_CONTATO = ['curriculo', 'currículo', 'fora-do-escopo', 'nao-perturbar', 'não-perturbar'];
+/** A etiqueta de candidato a vaga: a regra «📄 Currículo ou vaga de emprego» do próprio CRM a põe (nada novo reconhece fala aqui). */
+export const ETIQUETAS_DE_CANDIDATO: readonly string[] = ['curriculo', 'currículo'];
+const ETIQUETAS_QUE_ENCERRAM_O_CONTATO = [...ETIQUETAS_DE_CANDIDATO, 'fora-do-escopo', 'nao-perturbar', 'não-perturbar'];
+/** A conversa é de candidato a vaga (etiqueta posta pela regra do CRM ou pela equipe)? */
+export const conversaDeCandidato = (etiquetas: readonly string[]): boolean => etiquetas.some((e) => ETIQUETAS_DE_CANDIDATO.includes(e.toLowerCase()));
 const PEDE_RESPOSTA = /\b(oi|ol[aá]|bom dia|boa tarde|boa noite|sim|n[aã]o)\b/i;
 /** Agradecimento sem pergunta («ok», «obrigada 🙏»): ninguém precisa responder. */
 const soAgradecimento = (t: string): boolean => t.trim() !== '' && ehEncerramento(t) && !PEDE_RESPOSTA.test(t);
@@ -820,6 +835,11 @@ const MODELO_DA_ETIQUETA: Record<
 export interface AjustesDaRegua {
   tempoMin?: ReadonlyMap<string, number>;
   modelos?: ReadonlyMap<string, string>;
+  /**
+   * `chatwoot-regua-sem-candidato`: «ligado» = a conversa de candidato (etiqueta `curriculo`) NÃO recebe retomada de lead (`RETOMADAS_DE_LEAD`: follow-up de 48/96/120 h
+   * e as retomadas da SDR); «seco» = recebe como sempre e a decisão volta em `Decisao.candidato.calaria`. Ausente = a régua de sempre (o worker só põe quando a unidade é do piloto).
+   */
+  calarCandidato?: 'seco' | 'ligado';
 }
 
 /** "X horas antes" de um compromisso (consulta ou sessão): sem hora, a véspera vale 09:00 do dia anterior e as outras duas não existem. */
@@ -1267,6 +1287,7 @@ export function decidirRegua(c: ConversaRegua, memoria: Memoria, agora: Date, un
   const perdidas: string[] = [];
   const aberta = janelaAberta(agora);
   const seguradas: string[] = [];
+  const candidato = { calou: [] as EventoDeCandidato[], calaria: [] as EventoDeCandidato[] };
   const todos = candidatos(c, memoria.vistos, ajustes);
   const recente = (f: string): boolean => {
     const quando = memoria.feitosEm?.get(f);
@@ -1315,6 +1336,15 @@ export function decidirRegua(c: ConversaRegua, memoria: Memoria, agora: Date, un
       if (!seguradas.includes(k.regra)) seguradas.push(k.regra);
       continue;
     }
+    // retomada de lead para candidato a vaga: quem pede emprego não é lead de paciente. Vem DEPOIS da guarda da consulta (quem voltou como paciente e marcou nunca chega aqui) e,
+    // como ela, não registra nada: se a equipe tirar a etiqueta, a regra ainda vale dentro do prazo. Em «seco» a mensagem sai como sempre e só se anota que a chave calaria.
+    if (ajustes?.calarCandidato && RETOMADAS_DE_LEAD.has(k.regra) && conversaDeCandidato(c.etiquetas)) {
+      if (ajustes.calarCandidato === 'ligado') {
+        if (!candidato.calou.some((e) => e.regra === k.regra && e.chave === k.chave)) candidato.calou.push({ regra: k.regra, chave: k.chave });
+        continue;
+      }
+      if (!candidato.calaria.some((e) => e.regra === k.regra && e.chave === k.chave)) candidato.calaria.push({ regra: k.regra, chave: k.chave });
+    }
     if (k.interna) {
       disparos.push({ regra: k.regra, chave: k.chave, modelo: k.modelo, texto: k.textoInterno ?? DESCRICAO_INTERNA[k.interna], variaveis: null, faltando: [], alvo: k.alvo, interna: k.interna });
       continue;
@@ -1325,7 +1355,7 @@ export function decidirRegua(c: ConversaRegua, memoria: Memoria, agora: Date, un
     const reserva = original?.texto != null && original.variaveis ? { reserva: { modelo: k.modeloComPedido!, texto: original.texto, variaveis: original.variaveis } } : {};
     disparos.push({ regra: k.regra, chave: k.chave, modelo: k.modelo, texto: r.texto, variaveis: r.variaveis, faltando: r.faltando, alvo: k.alvo, limite, ...reserva, ...(k.cobre ? { cobre: k.cobre } : {}) });
   }
-  return { disparos, perdidas, ...(seguradas.length ? { seguradas } : {}) };
+  return { disparos, perdidas, ...(seguradas.length ? { seguradas } : {}), ...(candidato.calou.length || candidato.calaria.length ? { candidato } : {}) };
 }
 
 /** Por onde a mensagem iria: texto livre (caixa sem janela, ou janela de 24 h aberta) ou template aprovado (janela fechada). */

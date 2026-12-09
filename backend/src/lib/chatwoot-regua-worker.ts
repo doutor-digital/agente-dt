@@ -24,6 +24,7 @@ import { logger } from './logger.js';
 import { prisma } from './prisma.js';
 import { estadoDaAutomacao, type Estado } from './automacoes-estado.js';
 import { automacaoPorId } from './automacoes.js';
+import { ajustesComCandidato, estadoDaReguaSemCandidato } from './chatwoot-regua-candidato.js';
 import { ajustesDaUnidade, bancoDosRobos, SEM_AJUSTES, type AjustesDaUnidade } from './robos-estado.js';
 import { precosDaConsulta } from '../agent/prompt-composer.js';
 import { unidadeSemAntecipado, type FlagsDePagamento } from '../agent/pagamento-da-unidade.js';
@@ -57,6 +58,7 @@ import {
   precisaUltimaPublica,
   resumoDaMensagem,
   type AcaoInterna,
+  type EventoDeCandidato,
   type MensagemResumo,
   type ViaDoEnvio,
   ID_REGUA,
@@ -589,6 +591,10 @@ export interface ResumoDoCiclo {
   desligados: number;
   /** mensagens a pacientes que ficaram para amanhã porque a rotina já chegou no teto do dia (`tetoDaRotinaPorDia`) */
   noTeto: number;
+  /** retomadas de lead que ficaram sem sair porque a conversa é de candidato a vaga (`chatwoot-regua-sem-candidato` ligada) */
+  candidatoCalado: number;
+  /** retomadas de lead que a chave CALARIA (modo «só no papel»: saíram como sempre) */
+  candidatoCalaria: number;
 }
 
 /**
@@ -709,6 +715,28 @@ export async function executarInterna(
 const statusDoErro = (e: unknown): number | undefined => (e as { status?: number })?.status;
 
 /**
+ * O que a chave `chatwoot-regua-sem-candidato` já anotou (log e contador), por `slug|caixa|conversa|regra|chave do evento`. A decisão se repete a cada ciclo de 10 min
+ * (a chave ligada não registra nada em `feitos`; no «só no papel» outra trava pode segurar o envio), então sem esta memória cada ciclo anotaria de novo.
+ * Mora no NÍVEL DO MÓDULO: `varrer()` monta portas novas a cada varredura, uma memória presa a elas nasceria vazia a cada ciclo. É memória do PROCESSO: um reinício do servidor
+ * anota de novo (uma linha por evento). A chave do evento faz um 2º «Perdido» da mesma conversa contar como outro evento. Passou do teto: esvazia e registra uma linha.
+ */
+const candidatosNotados = new Set<string>();
+export const TETO_DOS_CANDIDATOS_NOTADOS = 5_000;
+function notarCandidato(chave: string): boolean {
+  if (candidatosNotados.has(chave)) return false;
+  if (candidatosNotados.size >= TETO_DOS_CANDIDATOS_NOTADOS) {
+    candidatosNotados.clear();
+    logger.warn({ teto: TETO_DOS_CANDIDATOS_NOTADOS }, `${ID_REGUA}: memória de candidatos anotados passou do teto — esvaziada (o que já foi anotado pode aparecer de novo no log)`);
+  }
+  candidatosNotados.add(chave);
+  return true;
+}
+/** Só para teste: esquece o que já foi anotado (como um reinício do servidor). */
+export function _esquecerCandidatosNotados(): void {
+  candidatosNotados.clear();
+}
+
+/**
  * Um ciclo de uma caixa. `modo` nunca é «desligado» aqui. Não lança por causa de UMA conversa: a falha dela vira log e conta em `falhas`.
  * Falha ao LISTAR as conversas aborta o ciclo (a memória não é tocada).
  */
@@ -716,6 +744,9 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
   const { armazem, chat } = deps;
   // a configuração da tela «Robôs» (lida ANTES de qualquer escrita: se falhar, o ciclo não roda)
   const ajustes = deps.ajustes ? await deps.ajustes(slug) : SEM_AJUSTES;
+  // a chave `chatwoot-regua-sem-candidato`: desligada (ou fora do piloto) o objeto é o MESMO de antes, sem o campo novo
+  const estadoDoCandidato = estadoDaReguaSemCandidato(slug, deps.estadoDaRotina);
+  const ajustesDoCiclo = ajustesComCandidato(ajustes.regua, estadoDoCandidato);
   const { conversas, atividades, truncada } = await lerConversas(chat, caixa, agora);
   const quemFala = quemFalaPorTelefone(conversas.map((c) => ({ c, atividade: atividades.get(c.id) ?? 0 })));
 
@@ -774,7 +805,7 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
       return null;
     });
   }
-  const resumo: ResumoDoCiclo = { conversas: conversas.length, truncada, disparos: 0, faltando: 0, perdidas: {}, etiquetas: 0, falhas: 0, primeiraVez, noKommo: 0, comTemplate: 0, semTemplate: 0, desligados: 0, noTeto: 0, cerebroCalou: 0, cerebroAdaptou: 0 };
+  const resumo: ResumoDoCiclo = { conversas: conversas.length, truncada, disparos: 0, faltando: 0, perdidas: {}, etiquetas: 0, falhas: 0, primeiraVez, noKommo: 0, comTemplate: 0, semTemplate: 0, desligados: 0, noTeto: 0, candidatoCalado: 0, candidatoCalaria: 0, cerebroCalou: 0, cerebroAdaptou: 0 };
   const mudancas: Array<Mudanca & { conversationId: number }> = [];
   if (primeiraVez) mudancas.push({ conversationId: 0, tipo: 'criar', campo: CAMPO_PARTIDA, valor: '1', desde: agora, inicial: true });
   const pendentes: Array<{ c: ConversaRegua; vistos: ReadonlyMap<string, Visto> }> = [];
@@ -877,10 +908,22 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
       const mandados = new Set<string>(mandadosPorConversa.get(c.id) ?? []);
       for (const id of irmas) for (const f of mandadosPorConversa.get(id) ?? []) mandados.add(f);
       const vida = [c.id, ...irmas].reduce((n, id) => n + (reativacoesDaVida?.get(id) ?? 0), 0);
-      const { disparos, perdidas, seguradas } = decidirRegua(c, { vistos, feitos: feitosDaConversa, reativacoes: vida, mandados, feitosEm }, agora, unidade, ajustes.regua);
+      const { disparos, perdidas, seguradas, candidato } = decidirRegua(c, { vistos, feitos: feitosDaConversa, reativacoes: vida, mandados, feitosEm }, agora, unidade, ajustesDoCiclo);
       for (const r of perdidas) resumo.perdidas[r] = (resumo.perdidas[r] ?? 0) + 1;
       // retomada de lead que não saiu porque a conversa tem consulta de pé ou avaliou há pouco: fica no log (quem pôs a etiqueta pergunta por que não saiu)
       if (seguradas) logger.debug({ caixa, conversa: c.id, regras: seguradas }, `${ID_REGUA}: retomada de lead segurada — a conversa tem consulta de pé ou avaliou há pouco`);
+      // cada evento (conversa × regra × chave) é anotado UMA vez por processo (`candidatosNotados`): a decisão se repete a cada ciclo; um reinício do servidor anota de novo
+      const novasDoCandidato = (eventos: readonly EventoDeCandidato[]) => eventos.filter((e) => notarCandidato(`${slug}|${caixa}|${c.id}|${e.regra}|${e.chave}`)).map((e) => e.regra);
+      const caladas = candidato ? novasDoCandidato(candidato.calou) : [];
+      const calariam = candidato ? novasDoCandidato(candidato.calaria) : [];
+      if (caladas.length) {
+        resumo.candidatoCalado += caladas.length;
+        logger.info({ caixa, slug, conversa: c.id, regras: caladas }, `${ID_REGUA}: retomada de lead calada — a conversa é de candidato a vaga (etiqueta curriculo)`);
+      }
+      if (calariam.length) {
+        resumo.candidatoCalaria += calariam.length;
+        logger.info({ caixa, slug, conversa: c.id, regras: calariam }, `${ID_REGUA}: «só no papel» — calaria a retomada de lead: a conversa é de candidato a vaga (etiqueta curriculo); a régua segue como sempre (se nenhuma outra trava segurar, sai)`);
+      }
       for (const d of disparos) {
         // robô desligado na tela «Robôs»: nem envia, nem deixa nota, nem registra (se religarem, ainda dentro do prazo, sai)
         if (ajustes.desligados.has(d.regra)) {
