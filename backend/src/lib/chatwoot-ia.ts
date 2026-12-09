@@ -42,7 +42,7 @@ import { ehMensagemDeEspera } from './crm-demora/marca.js';
 import { atendimentoLigado, comecarAtendimento, conferirAtendimento, encerrarAtendimento, eventoDeAtendimento, portaDoAtendimento } from './chatwoot-sofia-atendendo.js';
 import { rodarTesteDaSofia } from '../controllers/playground.controller.js';
 import { cartaoNoKommoDaUnidade } from './chatwoot-cartao-kommo.js';
-import { confereCartaoNoKommo, kommoCortado, tratamentoNaFranquia } from './kommo-cortado.js';
+import { confereCartaoNoKommo, kommoCortado, kommoNaoAtendeCaixa, tratamentoNaFranquia } from './kommo-cortado.js';
 import { consultarFranquia } from './paciente-em-tratamento.js';
 import { agendarIndice } from './franquia-indice-telefones.js';
 import { foraDoHorarioDaIa } from './chatwoot-horario-da-ia.js';
@@ -257,8 +257,10 @@ export interface PortasDaIa {
   /**
    * Só na unidade que saiu da Kommo (kommo-cortado.ts): o paciente está EM TRATAMENTO na franquia? Devolve o motivo (a Sofia cala) ou null.
    * Nunca lança (franquia fora do ar = null, a Sofia segue). Opcional: os testes que não tratam disso não precisam.
+   * `estrito`: força a regra da unidade cortada (avaliação recente e franquia que não conferiu também calam) — a CAIXA que o Kommo não atende
+   * (`kommoNaoAtendeCaixa`) pede assim, porque lá o cartão não segura ninguém. Ausente: vale o da unidade (`kommoCortado`).
    */
-  tratamentoNaFranquia?(unit: Unit, telefone: string): Promise<string | null>;
+  tratamentoNaFranquia?(unit: Unit, telefone: string, estrito?: boolean): Promise<string | null>;
   sofia(unit: Unit, falas: Fala[], pedido: { conversa: number; modo: ModoDaSofia; lida: ConversaLida; continuacao?: string; contexto?: string | null }): Promise<ResultadoDaSofia | null>;
   /**
    * O bloco «o que o sistema já sabe deste paciente» (cadastro antigo + outras conversas do MESMO contato/telefone), ou null. Só LÊ; nunca lança. Com a chave
@@ -331,6 +333,7 @@ export async function perguntarTratamentoNaFranquia(
   unit: Unit,
   telefone: string,
   deps: { agendar?: (u: Unit) => void; consultar?: typeof consultarFranquia } = {},
+  estrito: boolean = kommoCortado(unit.slug),
 ): Promise<string | null> {
   try {
     (deps.agendar ?? agendarIndice)(unit);
@@ -338,7 +341,7 @@ export async function perguntarTratamentoNaFranquia(
     logger.warn({ err: String(err), unit: unit.slug }, `${ID_IA}: não consegui pedir a carga do índice de telefones da franquia`);
   }
   const sinal = await (deps.consultar ?? consultarFranquia)(unit, telefone);
-  const cortada = kommoCortado(unit.slug);
+  const cortada = estrito;
   const motivo = tratamentoNaFranquia(sinal, cortada);
   // só a unidade cortada avisa em warn (lá a franquia é a única barreira); onde o Kommo ainda segura, «sem franquia/índice não carregado» é rotina
   if (!motivo && sinal.tipo === 'indisponivel') {
@@ -507,7 +510,7 @@ export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string 
     },
     conversa: (id) => chat.conversa(id),
     cartaoNoKommo: (unit, telefone) => cartaoNoKommoDaIa(unit, telefone),
-    tratamentoNaFranquia: (unit, telefone) => perguntarTratamentoNaFranquia(unit, telefone),
+    tratamentoNaFranquia: (unit, telefone, estrito) => perguntarTratamentoNaFranquia(unit, telefone, {}, estrito),
     sofia: (unit, falas, pedido) => rodarSofiaDoChatwoot({ unit, falas, ...pedido, chat }, { rodarTeste: rodarTesteDaSofia }),
     agendar: (fn, ms) => setTimeout(fn, ms),
     cancelar: (t) => clearTimeout(t as NodeJS.Timeout),
@@ -565,9 +568,11 @@ async function vaiAtender(m: MensagemDoPaciente, lida: ConversaLida, p: PortasDa
     if (!unit) return false;
     if (emPausa(unit)) return false; // unidade pausada: não ganha o selo «Sofia atendendo»
     if (foraDoHorarioDaIa(unit, p.agora?.())) return false; // fora do horário da IA (expediente, feriado): a equipe atende, sem selo
-    if ((await p.cartaoNoKommo(unit, lida.telefone)) !== null) return false;
+    // caixa que o Kommo não atende: o MESMO critério da rodada (sem cartão, franquia estrita) — senão o selo e a rodada discordariam
+    const semKommo = kommoNaoAtendeCaixa(unit.slug, m.caixa);
+    if (!semKommo && (await p.cartaoNoKommo(unit, lida.telefone)) !== null) return false;
     // paciente em tratamento na franquia também não ganha o selo (a rodada vai calar)
-    if (p.tratamentoNaFranquia && (await p.tratamentoNaFranquia(unit, lida.telefone))) return false;
+    if (p.tratamentoNaFranquia && (await p.tratamentoNaFranquia(unit, lida.telefone, semKommo ? true : undefined))) return false;
     return true;
   };
   // a PROMESSA fica guardada: mensagens que chegam enquanto a primeira ainda consulta o Kommo esperam a mesma resposta
@@ -822,9 +827,12 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
   }
 
   // cartão ATIVO no Kommo da unidade: quem atende é o Kommo (decisão 31). Se não deu para conferir, não responde (melhor calar que duplicar).
+  // EXCEÇÃO por caixa (`CHATWOOT_KOMMO_NAO_ATENDE_CAIXAS`, nasce desligada): numa caixa que o Kommo não atende, o cartão aberto de lá não é «outra Sofia falando»
+  // (a nota seria falsa e o lead de anúncio ficaria sem resposta); não consulta o cartão e a franquia vale no modo ESTRITO, como na unidade cortada.
+  const semKommo = kommoNaoAtendeCaixa(unit.slug, m.caixa);
   let cartao: { leadId: number } | null;
   try {
-    cartao = await p.cartaoNoKommo(unit, lida.telefone);
+    cartao = semKommo ? null : await p.cartaoNoKommo(unit, lida.telefone);
   } catch (err) {
     logger.warn({ err: String(err), conversa: m.conversa }, `${ID_IA}: não consegui conferir o Kommo — a Sofia não responde`);
     return 'kommo-indisponivel';
@@ -847,7 +855,7 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
   // sobra o paciente cujo cartão está fechado em «Perdido» ou nunca existiu — aí só o sinal forte (tratamento ativo ou sessão futura) cala.
   // Incidente de 30/11 (conversa 104, Parauapebas): paciente com sessão marcada para o dia seguinte, cartão em Perdido, a Sofia atendeu como lead.
   if (p.tratamentoNaFranquia) {
-    const tratamento = await p.tratamentoNaFranquia(unit, lida.telefone);
+    const tratamento = await p.tratamentoNaFranquia(unit, lida.telefone, semKommo ? true : undefined);
     if (tratamento) {
       info.motivo = tratamento;
       const aviso = `${m.conversa}|tratamento`;

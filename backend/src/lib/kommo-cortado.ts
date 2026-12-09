@@ -27,6 +27,34 @@ export function kommoCortado(slug: string | null | undefined, lista: string | un
 }
 
 /**
+ * CAIXA que o Kommo não atende (estreito, por caixa; nasce desligado). Caso: o número novo de anúncios de Parauapebas (caixa 10) sai só pela Kapso, o Kommo não
+ * recebe nem responde nada dele — mas a campanha é de remarketing e quase todo lead dela já tem cartão ABERTO no Kommo (lista importada). A trava do cartão (decisão 31:
+ * «duas Sofias falando com a mesma pessoa») calava a Sofia por uma Sofia do Kommo que nunca fala por aquele número.
+ *
+ * `kommoCortado` não serve: vale para a UNIDADE inteira e também solta a régua e muda a rota do convite (abriria disparo proativo para quem tem cartão no Kommo).
+ * Esta chave só é lida por `chatwoot-ia.ts`, no portão do cartão: régua, convite e vigia NÃO a leem (teste em kommo-cortado.test.ts).
+ *
+ * Env: `CHATWOOT_KOMMO_NAO_ATENDE_CAIXAS` — pares `slug:caixa` separados por vírgula (ex.: `doutor-hernia-parauapebas:10`), sem diferença de maiúscula e com espaço
+ * sobrando. Item sem `:`, sem caixa numérica ou com lixo é IGNORADO (nunca vira «todas as caixas»). Vazio = nenhuma caixa (o comportamento de sempre).
+ */
+export function kommoNaoAtendeCaixa(
+  slug: string | null | undefined,
+  caixa: number | string | null | undefined,
+  lista: string | undefined = process.env.CHATWOOT_KOMMO_NAO_ATENDE_CAIXAS,
+): boolean {
+  const alvo = (slug ?? '').trim().toLowerCase();
+  const numero = typeof caixa === 'number' ? caixa : /^\s*\d+\s*$/.test(String(caixa ?? '')) ? Number(caixa) : NaN;
+  if (!alvo || !lista || !Number.isInteger(numero) || numero <= 0) return false;
+  return lista.split(',').some((par) => {
+    const corte = par.lastIndexOf(':');
+    if (corte < 0) return false;
+    const s = par.slice(0, corte).trim().toLowerCase();
+    const c = par.slice(corte + 1).trim();
+    return s === alvo && /^\d+$/.test(c) && Number(c) === numero;
+  });
+}
+
+/**
  * A Sofia do CRM e a régua devem conferir «cartão ATIVO no Kommo» desta unidade? Só se ela tem Kommo configurado E não foi cortada.
  * Usada nos dois lugares (chatwoot-ia.ts e chatwoot-regua-worker.ts) para a regra não divergir.
  */
