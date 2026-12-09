@@ -581,3 +581,25 @@ test('a leitura do alerta de 15 min que falha vale «não tocou» (melhor um avi
   t.plantar();
   assert.equal((await reenviarAvisosDaFalhaPendentes(t.deps)).enviados, 1);
 });
+
+test('uma saída colada na passagem (2 s depois: relógio do Kommo × relógio do banco) não conta como resposta; 1 min depois conta', async () => {
+  const t = montar({ conversa: () => [conv('saida', '2026-12-09T23:00:02Z', 'automática'), conv('entrada', '2026-12-09T23:00:30Z', 'Alguém aí?')] });
+  t.avancar(-5 * 60_000);
+  t.plantar();
+  t.avancar(30 * 60_000);
+  assert.equal((await reenviarAvisosDaFalhaPendentes(t.deps)).enviados, 1, 'saída a 2 s da passagem + paciente depois: segue sem resposta');
+  const real = montar({ conversa: () => [conv('saida', '2026-12-09T23:01:00Z', 'Aqui é a recepção'), conv('entrada', '2026-12-09T23:05:00Z', 'ok, e o horário?')] });
+  real.avancar(-5 * 60_000);
+  real.plantar();
+  real.avancar(30 * 60_000);
+  assert.equal((await reenviarAvisosDaFalhaPendentes(real.deps)).enviados, 0, 'saída 1 min depois: atendido');
+});
+
+test('o banco que falha ao desistir (`concluir` devolve null) NÃO é confundido com «já não estava pendente»: a desistência é contada e registrada', async () => {
+  const t = montar();
+  t.plantar();
+  t.avancar(IDADE_MAXIMA_DO_REENVIO_MS + 60_000);
+  t.deps.marcador = { ...t.banco.m, concluir: async () => null };
+  const r = await reenviarAvisosDaFalhaPendentes(t.deps);
+  assert.equal(r.desistidos, 1);
+});

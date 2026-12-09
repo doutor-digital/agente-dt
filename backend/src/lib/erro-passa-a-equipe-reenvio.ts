@@ -23,6 +23,10 @@
  * está), com o motivo em `payload.motivo`: `velho`, `tentativas`, `equipe_respondeu`,
  * `outro_aviso`, `sem_texto` (marca de antes do reenvio, que não guardava o texto), `sem_cartao`.
  *
+ * RESIDUAL ASSUMIDO: o dedupe contra o alerta de 15 min é lido antes do `pegar`, não dentro dele. Se os dois vigias rodarem no mesmo segundo, o grupo pode receber os dois
+ * alertas deste cartão (um «aguardando a equipe» e um «aguardando resposta»): a janela é de milissegundos, o custo é uma mensagem a mais e fechar de vez exigiria reler
+ * depois do envio, quando já não dá para desfazer.
+ *
  * UMA VEZ SÓ: quem ganha o `pegar` (UPDATE condicional pendente→enviando) manda; dois processos ou duas varreduras nunca mandam a mesma marca. Recusou de novo:
  * volta a `pendente` e a unidade para nesta varredura (Evolution fora do ar não leva uma rajada). Sem resposta (`incerto`): pode ter saído, não repete.
  * Nunca lança. O texto reenviado é EXATAMENTE o que foi montado na queda (o aprovado, `MODELO_DO_ALERTA`), com a hora da passagem de verdade.
@@ -60,6 +64,8 @@ export const IDADE_MAXIMA_DO_REENVIO_MS = JANELA_DO_ALERTA_MS;
 export const MAX_REENVIOS = 6;
 /** No máximo isto de envios por varredura (cada um pode levar 15 s e a varredura do vigia espera por esta função). */
 const MAX_ENVIOS_POR_VARREDURA = 10;
+/** Uma mensagem de saída só vale como «respondeu depois da passagem» se vier mais de isto depois do nascimento da marca (relógios do Kommo e do banco não são o mesmo). */
+const FOLGA_DE_RELOGIO_MS = 5_000;
 /** No máximo isto de conversas do Kommo lidas por varredura: com o Kommo lento a varredura não segura o resto do vigia (a lista inteira são até 50 marcas). */
 const MAX_LEITURAS_POR_VARREDURA = 15;
 /** Quanto do passado a consulta enxerga: além da idade máxima, para poder ENCERRAR (desistido) o que envelheceu em vez de deixá-lo `pendente` para sempre. */
@@ -139,10 +145,13 @@ export async function reenviarAvisosDaFalhaPendentes(deps: DepsDoReenvioDaFalha 
     for (const p of lista) {
       if (envios >= MAX_ENVIOS_POR_VARREDURA) break;
       let pegou = false;
+      // O banco sempre devolve o nascimento da marca; sem ele não há como saber se o paciente foi atendido depois da passagem nem se outro alerta a cobre: não decide.
+      if (!p.criadoEm) continue;
+      const criadoEm = p.criadoEm;
       try {
         const unit = await carregar(p.unitId);
         const agora = (deps.agora ?? (() => new Date()))();
-        const velho = (p.criadoEm ? agora.getTime() - p.criadoEm.getTime() : 0) > IDADE_MAXIMA_DO_REENVIO_MS;
+        const velho = agora.getTime() - criadoEm.getTime() > IDADE_MAXIMA_DO_REENVIO_MS;
         if (!unit) {
           // Unidade que sumiu: nada a mandar; o que envelheceu sai da fila (a consulta olha só as 50 mais antigas e não pode ficar presa a elas).
           if (velho) await marcador.concluir(p.id, 'desistido', 'velho');
@@ -198,7 +207,7 @@ export async function reenviarAvisosDaFalhaPendentes(deps: DepsDoReenvioDaFalha 
         const jaTocouOGrupo = async (): Promise<boolean> => {
           if (await marcador.houveRecente(unit.id, p.leadId, prefixoDaMarcaDoAviso(unit.id, leadId), JANELA_DO_ALERTA_MS).catch(() => false)) return true;
           const quando = await alertaSemRespostaEm(unit, leadId).catch(() => null);
-          return Boolean(quando && p.criadoEm && quando.getTime() >= p.criadoEm.getTime());
+          return Boolean(quando && quando.getTime() >= criadoEm.getTime());
         };
         if (await jaTocouOGrupo()) {
           await desistir('outro_aviso', 'outro alerta deste cartão já tocou o grupo — o pendente está coberto', false);
@@ -220,7 +229,8 @@ export async function reenviarAvisosDaFalhaPendentes(deps: DepsDoReenvioDaFalha 
         }
         // A equipe (ou a Sofia, ou o robô) falou DEPOIS da passagem: o paciente foi atendido, mesmo que ele tenha escrito de novo depois (`esperaDoPaciente` só olha a
         // espera de agora, e o alerta diz «ainda não teve resposta»). Qualquer saída depois do nascimento da marca encerra.
-        const respondeuDepois = p.criadoEm ? msgs.some((m) => m.direcao === 'saida' && m.em.getTime() > p.criadoEm!.getTime()) : false;
+        // Folga de relógio: o `em` vem do Kommo (segundos) e o nascimento da marca do banco; uma saída colada na passagem não é resposta a ela.
+        const respondeuDepois = msgs.some((m) => m.direcao === 'saida' && m.em.getTime() > criadoEm.getTime() + FOLGA_DE_RELOGIO_MS);
         const espera = esperaDoPaciente(msgs);
         if (respondeuDepois || !espera || soAgradecimento(espera.textos)) {
           await desistir('equipe_respondeu', 'o paciente já foi respondido depois da passagem (ou só agradeceu) — não reenvio', false);

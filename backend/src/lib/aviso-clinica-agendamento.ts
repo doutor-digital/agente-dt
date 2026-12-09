@@ -307,10 +307,10 @@ export interface Marcador {
   houveRecente(unitId: string, leadId: string, prefixoDoId: string, janelaMs: number): Promise<boolean>;
   /**
    * Anota o desfecho. `motivo` (opcional, vai para `payload.motivo`) diz por que uma marca terminou `desistido` — e `desistido` só vale sobre uma marca ainda `pendente`
-   * (quem decidiu devagar não passa por cima de uma reabertura que mandou no meio-tempo; devolve `false` quando nada mudou). Só nas marcas do alerta da falha (prefixo
+   * (quem decidiu devagar não passa por cima de uma reabertura que mandou no meio-tempo; devolve `false` quando nada mudou e `null` quando o banco falhou). Só nas marcas do alerta da falha (prefixo
    * `aviso-falha-grupo:`): `enviado`/`incerto` numa marca reaberta renovam o relógio dela (`created_at`).
    */
-  concluir(id: string, estado: 'enviado' | 'incerto' | 'pendente' | 'desistido', motivo?: string): Promise<boolean | void>;
+  concluir(id: string, estado: 'enviado' | 'incerto' | 'pendente' | 'desistido', motivo?: string): Promise<boolean | null | void>;
   /** Marcas `pendente` com este prefixo de id, nascidas há menos de `idadeMaxMs`. */
   pendentes(prefixoDoId: string, idadeMaxMs: number): Promise<MarcaPendente[]>;
 }
@@ -419,9 +419,9 @@ export const marcadorNoBanco: Marcador = {
       : prisma.$executeRaw`UPDATE execution_steps SET payload = jsonb_set(payload, '{estado}', to_jsonb(${estado}::text)) WHERE trace_id = ${id} ${soSePendente}`
     ).catch((err: unknown) => {
       logger.warn({ err: String(err), id, estado }, 'aviso-clinica-agendamento: não consegui anotar o desfecho na marca');
-      return 0;
+      return null;
     });
-    return mudou > 0;
+    return mudou === null ? null : mudou > 0;
   },
   async pendentes(prefixoDoId, idadeMaxMs) {
     const linhas = await prisma.$queryRaw<Array<{ id: string; unitId: string; leadId: string; payload: Record<string, unknown> | null; criadoEm: Date }>>`

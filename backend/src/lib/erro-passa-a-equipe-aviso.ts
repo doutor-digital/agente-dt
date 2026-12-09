@@ -66,12 +66,14 @@ import { createKommoClient } from '../services/kommo.service.js';
 
 export const ID_AVISO_DA_FALHA_NO_GRUPO = 'erro-passa-a-equipe-avisa-grupo';
 
+/** O prefixo `aviso-falha-grupo:` mora em aviso-clinica-agendamento.ts (o marcador compartilhado o usa); quem importa daqui continua achando. */
+export { PREFIXO_DA_MARCA_DA_FALHA };
+
 /**
  * O prefixo do id da marca que este alerta grava (`<prefixo><número da janela>`). É CONTRATO: o `alerta-sem-resposta-grupo` (sem-resposta-grupo.ts) lê a marca
  * por ele para não tocar o grupo duas vezes pelo mesmo paciente. Os dois lados usam esta função (e um teste liga os dois), então mudar o formato aqui
  * muda lá junto.
  */
-export { PREFIXO_DA_MARCA_DA_FALHA };
 export const prefixoDaMarcaDoAviso = (unitId: string, leadId: number | string): string => `${PREFIXO_DA_MARCA_DA_FALHA}${unitId}:${leadId}:`;
 
 /** O id da marca: o prefixo do cartão + o NÚMERO DA JANELA FIXA de 2 h em que o alerta nasce (determinístico: dois processos na mesma janela colidem no banco). */
