@@ -511,6 +511,10 @@ test('Lite: o modelo de Olímpia exige as DUAS marcas — só «(a)» ou só «s
   const soEspecializados = msg('saida', em('09:00:01'), 'Olá! Somos especializados no tratamento de hérnia de disco. Me conta o que você sente na coluna e há quanto tempo?', 'equipe', LITE_MSG);
   assert.equal(ehRespostaAutomatica(soEspecializados, [entrada, soEspecializados]), false);
   assert.equal(falasHumanasDaEquipe([entrada, soEspecializados]).length, 1);
+  // «bem-vindo» SEM o «(a)» + «somos especializados no tratamento»: é a pessoa cumprimentando, não o modelo (que tem o «(a)»)
+  const semOA = msg('saida', em('09:00:02'), 'Seja bem-vindo, Maria! Somos especializados no tratamento de hérnia de disco. Me conta o que você sente?', 'equipe', LITE_MSG);
+  assert.equal(ehModeloDeSaudacaoDeOlimpia(semOA.texto), false);
+  assert.equal(ehRespostaAutomatica(semOA, [entrada, semOA]), false);
 });
 
 test('os três textos de modelo medidos (Olímpia/Lite, Balsas/Business 30 s, Rio Verde/Business 60 s) não pausam; trocados de app ou de hora, sim', () => {
