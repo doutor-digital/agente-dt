@@ -51,18 +51,28 @@ export const SEM_PERFIL_DE_EMOJI: PerfilDeEmoji = { semEmoji: false, aberturaFix
 const semAcento = (s: string): string => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
 // A proibição inteira, sem condição: «sem emoji», «nenhum emoji», «zero emojis», «proibido emoji» / «não use emoji», «não quero que use emojis», «nunca mande emoji».
-// A negação vem COLADA ao verbo («não deixe de usar», «não precisa usar», «não esqueça de usar» não proíbem) e o «emoji» não pode ser seguido de condição
-// («sem emoji quando o paciente está com dor», «não use emoji em assunto de dor» limitam, não proíbem): só a proibição total liga o filtro.
-const CONDICAO = String.raw`(?!\s+(?:em(?!\s+(?:nenhum|nenhuma|toda|todas|todo|todos|qualquer)\b)|quando|ao|durante|se|apos|depois|antes|com|ate|salvo|perante|a\s+nao\s+ser|exceto\s+(?:se|quando|que))\b)`;
+// A negação vem COLADA ao verbo («não deixe de usar», «não precisa usar», «não esqueça de usar» não proíbem). Frase com limite ou condição («não use emoji demais»,
+// «sem emoji quando o paciente fala de dor», «não use emoji, exceto no cumprimento») NÃO é proibição total: só a total liga o filtro.
 const PROIBE_EMOJI = new RegExp(
-  String.raw`(?:\b(?:sem|nenhum|nenhuma|zero|proibid[oa])\s+(?:uso\s+de\s+)?emojis?\b${CONDICAO})|` +
-    String.raw`(?:\b(?:nao|nunca)\s+(?:quero\s+que\s+(?:voce\s+)?)?(?:use|usar|utilize|utilizar|mande|mandar|envie|enviar|coloque|colocar|escreva|escrever|ponha|bote)\s+(?:nenhum\s+|qualquer\s+)?emojis?\b${CONDICAO})`,
+  String.raw`\b(?:sem|nenhum|nenhuma|zero|proibid[oa])\s+(?:uso\s+de\s+)?emojis?\b|` +
+    String.raw`\b(?:nao|nunca)\s+(?:quero\s+que\s+(?:voce\s+)?)?(?:use|usar|utilize|utilizar|mande|mandar|envie|enviar|coloque|colocar|escreva|escrever|ponha|bote)\s+(?:nenhum\s+|qualquer\s+)?emojis?\b`,
 );
+const COM_LIMITE_OU_CONDICAO = new RegExp(
+  String.raw`\b(?:demais|excess\w+|exceto|salvo|a\s+nao\s+ser|moderac\w+|poucos?|muitos?|quando|se|durante|apos|depois\s+de|antes\s+de|ate|` +
+    String.raw`(?:so|somente|apenas)\s+(?:se|quando|no|na)|em\s+(?!toda|todas|todo|todos|nenhum|nenhuma|qualquer|suas|seus|as\s+respostas|as\s+mensagens)\w+|` +
+    String.raw`(?:nas?|nos?)\s+(?:mensagens?|conversas?|assuntos?|casos?|momentos?|situacoes?)\s+(?:de|com|sobre|em)|(?:no|na)\s+(?:cumprimento|saudacao|despedida|abertura))\b`,
+);
+/** A frase proíbe emoji POR INTEIRO (sem limite nem condição)? */
+const proibicaoTotal = (frase: string): boolean => PROIBE_EMOJI.test(frase) && !COM_LIMITE_OU_CONDICAO.test(frase);
+
+const frasesDe = (texto: string): string[] => semAcento(texto).split(/[.;!?\n]+/);
 
 /** Linha que fala DE proibir emoji («NÃO use emoji 😊 nem 🙏»): os emojis dela são exemplos do que NÃO fazer, não os que a unidade autoriza. */
 const linhaQueProibe = (linha: string): boolean => PROIBE_EMOJI.test(semAcento(linha));
-/** Linha de aviso («evite 😊», «nunca use 🙏», «proibido…»): o emoji nela é exemplo do que NÃO fazer. */
-const linhaDeAviso = (linha: string): boolean => /\b(?:evit\w+|nunca|proibid\w+|nao\s+(?:use|usar|mande|envie|coloque))\b/.test(semAcento(linha));
+/** Linha de aviso («evite 😊», «nunca use 🙏», «exemplo ruim», ❌): o emoji nela é exemplo do que NÃO fazer. */
+const linhaDeAviso = (linha: string): boolean => /\b(?:evit\w+|proibid\w+|ruim|ruins|errad[oa]s?|(?:nao|nunca)\s+(?:use|usar|mande|envie|coloque))\b/.test(semAcento(linha)) || linha.includes('❌');
+/** O título de uma lista de exemplos do que NÃO fazer («Exemplo ruim:», «Respostas erradas»): as linhas até o próximo parágrafo também não autorizam nada. */
+const titulosDeExemploRuim = (linha: string): boolean => /(?:exemplos?|respostas?|mensagens?)\s+(?:ruim|ruins|errad[oa]s?|a\s+evitar|proibid[oa]s?)\s*:?\s*$/.test(semAcento(linha).trim());
 
 function textosDaUnidade(u: UnidadeParaEmoji): string[] {
   return [u.sourcePapel, u.systemPrompt, u.sourceProdutos, u.sourceNegocio, u.confirmationTemplate, u.personaGreeting, u.outOfHoursMessage].filter(
@@ -70,28 +80,39 @@ function textosDaUnidade(u: UnidadeParaEmoji): string[] {
   );
 }
 
-/** O texto da unidade proíbe emoji? (papel e prompt) Ou o tom é formal e não há paleta de emojis cadastrada. */
+/** O texto manda USAR emoji («use um 🙏 ao se despedir», «termine com emoji»)? Então o tom formal sozinho não prova proibição. */
+const PEDE_EMOJI = /\b(?:use|usar|utilize|utilizar|coloque|colocar|termine|finalize|feche|mande)\b[^.\n]{0,40}(?:emojis?|\p{Extended_Pictographic})/u;
+
+const doTexto = new WeakMap<object, { proibe: boolean; abertura: boolean }>();
+
+/**
+ * O texto da unidade proíbe emoji POR INTEIRO (papel e prompt: «não use emoji», «sem emoji»)? Ou o tom é formal, não há paleta de emojis cadastrada e o texto
+ * não manda usar emoji em lugar nenhum.
+ */
 export function unidadeProibeEmoji(u: UnidadeParaEmoji): boolean {
-  if ([u.sourcePapel, u.systemPrompt].some((t) => !!t && linhaQueProibe(t))) return true;
+  const regras = [u.sourcePapel, u.systemPrompt].filter((t): t is string => !!t);
+  if (regras.some((t) => frasesDe(t).some(proibicaoTotal))) return true;
   const semPaleta = !(u.personaEmojis ?? []).some((e) => !!e && e.trim() !== '');
-  return u.personaTone === 'formal' && semPaleta;
+  return u.personaTone === 'formal' && semPaleta && !regras.some((t) => PEDE_EMOJI.test(semAcento(t)));
 }
 
 /** Um bloco «PRIMEIRA MENSAGEM» no começo de uma linha do papel. */
-const TITULO_DA_ABERTURA = /^[\s>#*\-•\d.):]*primeira\s+mensagem\b[^\n]*/gm;
-const SAUDACAO = /\b(?:ola|oi|oie|bom\s+dia|boa\s+tarde|boa\s+noite|bem[- ]vind[oa])\b/;
+const TITULO_DA_ABERTURA = /^[\s>#*\-•\d.):]*primeira\s+mensagem\b([^\n]*)/gm;
+/** O texto da abertura COMEÇA por uma saudação (entre aspas ou não): «Olá, bom dia! …». «Cumprimente com bom dia…» é instrução, não texto para copiar. */
+const COMECA_COM_SAUDACAO = /^[\s"“”'«»>*_\-•\d.)]*(?:ola|oi|oie|bom\s+dia|boa\s+tarde|boa\s+noite|bem[- ]vind[oa])\b/;
 
 /**
- * A abertura está ESCRITA no papel: um título «PRIMEIRA MENSAGEM» seguido (na mesma linha ou nas 3 linhas de texto depois) de uma saudação.
- * Só o título, ou «Primeira mensagem: pergunte o nome», é regra de comportamento, não texto para copiar: não conta.
+ * A abertura está ESCRITA no papel: um título «PRIMEIRA MENSAGEM» seguido (no resto da linha, depois dos «:» ou do parêntese, ou na linha de texto seguinte) de um texto que começa
+ * por uma saudação. Só o título, ou «Primeira mensagem: pergunte o nome» / «cumprimente com bom dia…», é regra de comportamento, não texto para copiar: não conta.
  */
 export function unidadeTemAberturaFixa(u: UnidadeParaEmoji): boolean {
   for (const t of [u.sourcePapel, u.systemPrompt]) {
     if (!t) continue;
     const texto = semAcento(t);
     for (const m of texto.matchAll(TITULO_DA_ABERTURA)) {
-      const depois = texto.slice((m.index ?? 0) + m[0].length).split('\n').filter((l) => l.trim() !== '').slice(0, 3).join('\n');
-      if (SAUDACAO.test(`${m[0]}\n${depois}`)) return true;
+      const resto = m[1].replace(/\([^)\n]*\)/g, ' ').replace(/^[\s:–—-]+/, '');
+      const candidato = resto.trim() !== '' ? resto : (texto.slice((m.index ?? 0) + m[0].length).split('\n').find((l) => l.trim() !== '') ?? '');
+      if (COMECA_COM_SAUDACAO.test(candidato)) return true;
     }
   }
   return false;
@@ -100,13 +121,19 @@ export function unidadeTemAberturaFixa(u: UnidadeParaEmoji): boolean {
 /** O perfil desta unidade AGORA. Chave desligada: nada muda em lugar nenhum. */
 export function perfilDeEmojiDaUnidade(u: UnidadeParaEmoji, ligado: boolean = emojiDaUnidadeLigado(u.slug)): PerfilDeEmoji {
   if (!ligado) return SEM_PERFIL_DE_EMOJI;
-  return { semEmoji: unidadeProibeEmoji(u), aberturaFixa: unidadeTemAberturaFixa(u) };
+  // o que vem do TEXTO da unidade (as regexes sobre o papel inteiro) é calculado uma vez por objeto de unidade; só a chave é lida de novo
+  let texto = doTexto.get(u);
+  if (!texto) {
+    texto = { proibe: unidadeProibeEmoji(u), abertura: unidadeTemAberturaFixa(u) };
+    doTexto.set(u, texto);
+  }
+  return { semEmoji: texto.proibe, aberturaFixa: texto.abertura };
 }
 
 // ── o emoji no texto ────────────────────────────────────────────────────────────────────────────────────────────────
 
 // Um emoji inteiro: bandeira, ou pictograma (+ seletor de variação, tom de pele e sequência com ZWJ). ©, ® e ™ são «pictográficos» no Unicode mas não são emoji de conversa.
-const EMOJI_FONTE = String.raw`\p{Regional_Indicator}{2}|(?![\u00A9\u00AE\u2122])\p{Extended_Pictographic}[\uFE0E\uFE0F]?\p{Emoji_Modifier}?(?:\u200D\p{Extended_Pictographic}[\uFE0E\uFE0F]?\p{Emoji_Modifier}?)*`;
+const EMOJI_FONTE = String.raw`\p{Regional_Indicator}{2}|(?![\u00A9\u00AE\u2122])\p{Extended_Pictographic}[\uFE0E\uFE0F]?\p{Emoji_Modifier}?[\u{E0020}-\u{E007F}]*(?:\u200D\p{Extended_Pictographic}[\uFE0E\uFE0F]?\p{Emoji_Modifier}?)*`;
 const EMOJI = new RegExp(EMOJI_FONTE, 'gu');
 
 /** A identidade do emoji: sem seletor de variação nem tom de pele (☺ e ☺️ são o mesmo; o envio até arranca o seletor). */
@@ -116,8 +143,14 @@ const chaveDoEmoji = (e: string): string => e.replace(/[\uFE0E\uFE0F]/g, '').rep
 export function emojisDaUnidade(u: UnidadeParaEmoji): Set<string> {
   const achados = new Set<string>();
   for (const texto of textosDaUnidade(u)) {
+    let emExemploRuim = false;
     for (const linha of texto.split(/\r?\n/)) {
-      if (linhaQueProibe(linha) || linhaDeAviso(linha)) continue;
+      if (linha.trim() === '') {
+        emExemploRuim = false;
+        continue;
+      }
+      if (titulosDeExemploRuim(linha)) emExemploRuim = true;
+      if (emExemploRuim || linhaQueProibe(linha) || linhaDeAviso(linha)) continue;
       for (const m of linha.matchAll(EMOJI)) achados.add(chaveDoEmoji(m[0]));
     }
   }

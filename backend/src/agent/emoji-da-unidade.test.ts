@@ -65,6 +65,10 @@ test('NÃO proíbe emoji: limite, condição ou ordem de usar', () => {
     'Use emoji com moderação, nunca use emoji em assunto de dor',
     'Sem emoji quando o paciente falar de dor',
     'Sem emojis a não ser que o cliente use primeiro',
+    'Não use emoji demais.',
+    'Não use emojis excessivos',
+    'Não use emoji, exceto no cumprimento.',
+    'Nunca use emoji nas mensagens de dor',
   ]) {
     assert.equal(unidadeProibeEmoji({ sourcePapel: papel, personaTone: 'friendly' }), false, papel);
   }
@@ -73,6 +77,7 @@ test('NÃO proíbe emoji: limite, condição ou ordem de usar', () => {
 test('proíbe emoji: tom formal sem paleta; com paleta cadastrada ou outro tom, não', () => {
   assert.equal(unidadeProibeEmoji({ personaTone: 'formal', personaEmojis: [] }), true);
   assert.equal(unidadeProibeEmoji({ personaTone: 'formal', personaEmojis: ['🙏'] }), false);
+  assert.equal(unidadeProibeEmoji({ personaTone: 'formal', personaEmojis: [], sourcePapel: 'Use um 🙏 ao se despedir.' }), false, 'o papel manda usar: o tom formal sozinho não prova proibição');
   assert.equal(unidadeProibeEmoji({ personaTone: 'friendly', personaEmojis: [] }), false);
   assert.equal(unidadeProibeEmoji({ personaTone: 'casual', sourcePapel: 'Use emojis com moderação.' }), false);
 });
@@ -85,6 +90,8 @@ test('abertura fixa: só um TÍTULO «PRIMEIRA MENSAGEM» no começo de linha; c
   // só o título, ou uma regra de comportamento sem texto para copiar, não é abertura escrita
   assert.equal(unidadeTemAberturaFixa({ sourcePapel: 'Primeira mensagem: pergunte o nome do paciente' }), false);
   assert.equal(unidadeTemAberturaFixa({ sourcePapel: '1. Primeira mensagem da conversa deve ser curta.\n2. Seja educada.' }), false);
+  assert.equal(unidadeTemAberturaFixa({ sourcePapel: '- Primeira mensagem: cumprimente com bom dia e peça o nome' }), false);
+  assert.equal(unidadeTemAberturaFixa({ sourcePapel: 'Primeira mensagem: "Olá, bom dia! Tudo bem?"' }), true);
 });
 
 test('chave desligada: perfil vazio, nada muda em lugar nenhum', () => {
@@ -138,6 +145,15 @@ test('a linha que PROÍBE emoji e cita exemplos («não use 😊») não autoriz
 test('emoji citado como exemplo do que evitar, em outra linha, também não autoriza', () => {
   const u = unidade({ sourcePapel: 'NÃO use emoji.\nEvite 😊 e 🙏 em qualquer mensagem.' });
   assert.equal(emojisDaUnidade(u).size, 0);
+});
+
+test('bloco de exemplos ruins («Exemplo ruim:» e as linhas seguintes) não autoriza o emoji que traz', () => {
+  const u = unidade({ sourcePapel: 'NÃO use emoji.\n\nExemplo ruim:\n"Oi! 😊 Tudo bem?"\n"Obrigada 🙏"\n\nTexto do roteiro: Até breve ✨' });
+  assert.deepEqual([...emojisDaUnidade(u)], ['✨']);
+});
+
+test('bandeira de subdivisão (sequência de tags) sai inteira, sem deixar caractere invisível', () => {
+  assert.equal(tirarEmojiNaoAutorizado('Oi 🏴󠁧󠁢󠁥󠁮󠁧󠁿 tudo').texto, 'Oi tudo');
 });
 
 test('quebra de linha do Windows: não sobra espaço no fim da linha', () => {

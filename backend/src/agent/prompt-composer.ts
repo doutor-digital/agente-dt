@@ -2360,7 +2360,7 @@ function renderPrimeiroTurnoDoRoteiro(jaConversou: boolean, semEmoji = false): s
 }
 
 /**
- * Chave `emoji-da-unidade`: o último bloco do prompt de uma unidade que proíbe emoji. O prompt tem outras ordens de emoji que não dependem do primeiro turno
+ * Chave `emoji-da-unidade`: o bloco que fecha o prompt base (e o dinâmico) de uma unidade que proíbe emoji; o texto da etapa e a instrução de correção do `validar` vêm depois, já sem emoji. O prompt tem outras ordens de emoji que não dependem do primeiro turno
  * (tom «emojis ocasionais», <coleta_nome> «1-2 emojis… Que bom te receber!», <coleta_origem> «sempre com 1-2 emojis», cumprimento sozinho): em vez de reescrever cada
  * uma, esta fecha o prompt dizendo que nenhuma vale. Vazio com a chave desligada ou na unidade que usa emoji.
  */
