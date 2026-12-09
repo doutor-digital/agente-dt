@@ -36,6 +36,10 @@ const ANTECIPADO_NEGADO = /\b(?:sem|nem|n[aã]o)\s+(?:(?!e\s|com\s)[^\s,.;:()]+\
 /** Preço de OUTRO produto («sessão avulsa R$ 150 no dia», pacote, exame) não é o da avaliação — a menos que a frase também fale dela. */
 const OUTRO_PRODUTO = /\bsess[aã]o\b|\bsess[oõ]es\b|\bpacote\b|\bretorno\b|\bexame\b(?!\s+f[ií]sico)|\bultrassom\b|\bondas?\s+de\s+choque\b|\bmensalidade\b/i;
 const DA_AVALIACAO = /avalia[cç][aã]o/i;
+/** Valor que a frase atribui à consulta/avaliação, sem dizer a forma («Consulta: R$ 250,00»). */
+const ROTULO_DA_CONSULTA = /\bconsulta\b|avalia[cç][aã]o|^\W*valor\W*$/i;
+/** Outra forma de pagar ou desconto: com isso na frase, o valor sem pista NÃO é «o do dia». */
+const OUTRA_FORMA = /\bpix\b|boleto|cart[aã]o|desconto|\bsinal\b|\bentrada\b|promo[cç][aã]o/i;
 /** O ponto que fecha a frase — não o de «1.250,00» nem o de «ex.:» dentro de colchetes de ficha. */
 const FIM_DE_FRASE = /\n|;|(?<!\d)\.(?!\d)|(?<=,\d{1,2}|R\$[\s\u00a0]*[\d.]*\d)\.(?=\s|$)/;
 
@@ -44,6 +48,15 @@ function ultimoSeparador(t: string): { ini: number; fim: number } | null {
   let achado: { ini: number; fim: number } | null = null;
   for (const m of t.matchAll(/[,;/]|\s(?:e|ou)\s/g)) achado = { ini: m.index ?? 0, fim: (m.index ?? 0) + m[0].length };
   return achado;
+}
+
+/** O trecho colado ao valor que NOMEIA o que custa («o pacote de 10 sessões»); vazio se a forma de pagamento vem antes do produto («no dia pelo retorno»). */
+function produtoLogoDepois(depois: string): string {
+  const nome = depois.slice(0, 60).split(/[,;(:\u2013\u2014-]|\s(?:e|com|que|inclui|incluindo)\s/)[0];
+  const p = nome.search(OUTRO_PRODUTO);
+  if (p < 0) return '';
+  const antes = nome.slice(0, p);
+  return ANTECIPADO.test(antes) || NO_DIA.test(antes) || CONVENIADO.test(antes) ? '' : nome;
 }
 
 function emReais(inteiro: string, centavos: string | undefined): number {
@@ -60,6 +73,7 @@ export function precosDaFonte(fontes: string | null | undefined): PrecosDaFonte 
   const antes = new Set<number>();
   const conv = new Set<number>();
   let leu = 0;
+  const semForma: number[] = [];
   for (const frase of String(fontes ?? '').split(FIM_DE_FRASE)) {
     const achados = [...frase.matchAll(VALOR)];
     // O produto da frase PASSA para os valores seguintes («Sessão: R$ 150 no dia, R$ 120 antecipado» — o 120 também é da sessão), até a frase falar da avaliação.
@@ -67,7 +81,6 @@ export function precosDaFonte(fontes: string | null | undefined): PrecosDaFonte 
     for (let i = 0; i < achados.length; i++) {
       const m = achados[i];
       const valor = emReais(m[1], m[2]);
-      if (valor > 0) leu++;
       const ini = m.index ?? 0;
       const fim = ini + m[0].length;
       const proximo = achados[i + 1];
@@ -85,8 +98,15 @@ export function precosDaFonte(fontes: string | null | undefined): PrecosDaFonte 
       const depois = depoisBruto.replace(ANTECIPADO_NEGADO, ' ');
       const antesDele = antesBruto.replace(ANTECIPADO_NEGADO, ' ');
       // Preço de OUTRO produto não é o da avaliação (só o rótulo ANTES do valor diz qual é o produto: «(já inclui a 1ª sessão)» depois dele não conta).
-      if (DA_AVALIACAO.test(antesBruto) || DA_AVALIACAO.test(depoisBruto)) deOutroProduto = false;
-      else if (OUTRO_PRODUTO.test(antesBruto) || /\bpor\s+sess[aã]o\b/i.test(depoisBruto)) deOutroProduto = true;
+      // O produto também vem DEPOIS do valor, colado a ele («R$ 1.200 o pacote de 10 sessões, pagando antecipado»): só o trecho até a 1ª vírgula/parêntese,
+      // que é o nome do que custa aquilo («R$ 250,00 no dia (já inclui a 1ª sessão)» continua sendo da avaliação).
+      // Só o nome logo colado ao valor (até vírgula, «;», «(», «:», travessão, «e», «com», «que»), e só se o produto vem ANTES de qualquer forma de pagamento nele.
+      const produtoColado = produtoLogoDepois(depoisBruto);
+      // «…, consulta R$ 250 no dia» depois de «Pacote de sessões R$ 1.200,»: a consulta (sem nenhum outro produto no rótulo) volta a ser a avaliação.
+      const eConsulta = /^\W*(?:a\s+|da\s+)?consulta\W*$/i.test(antesBruto) && !OUTRO_PRODUTO.test(produtoColado);
+      if (DA_AVALIACAO.test(antesBruto) || DA_AVALIACAO.test(depoisBruto) || eConsulta) deOutroProduto = false;
+      else if (OUTRO_PRODUTO.test(antesBruto) || OUTRO_PRODUTO.test(produtoColado) || /\bpor\s+sess[aã]o\b/i.test(depoisBruto)) deOutroProduto = true;
+      if (valor > 0) leu++;
       if (!(valor > 0) || deOutroProduto) continue;
       if (CONVENIADO.test(depois)) {
         conv.add(valor);
@@ -112,13 +132,22 @@ export function precosDaFonte(fontes: string | null | undefined): PrecosDaFonte 
       const d = NO_DIA.test(antesDele);
       if (a && !d) antes.add(valor);
       else if (d && !a) dia.add(valor);
+      else if (!a && !d && achados.length === 1 && ROTULO_DA_CONSULTA.test(antesDele) && !ANTECIPADO.test(frase) && !OUTRA_FORMA.test(frase)) {
+        // «Consulta: R$ 250,00»: o único valor da frase, da consulta, sem forma nenhuma. Fica FORA do leu (continua vazio aqui) para o leitor antigo,
+        // se a unidade o tiver, poder responder — e só ele: com outro preço lido nas fontes, ou com Pix/desconto na frase, continua vazio.
+        leu--;
+        semForma.push(valor);
+      }
     }
   }
+  // Duas fichas com «Consulta: R$ X» e «Consulta: R$ Y»: sem forma e sem acordo — o valor é desconhecido, e a reserva não pode chutar um deles.
+  const conflito = new Set(semForma).size > 1;
+  if (conflito) leu += semForma.length;
   return {
     noDia: unico(dia),
     antecipado: unico(antes),
     conveniado: unico(conv),
-    ambiguo: { noDia: dia.size > 1, antecipado: antes.size > 1 },
+    ambiguo: { noDia: dia.size > 1 || conflito, antecipado: antes.size > 1 },
     leu,
   };
 }
