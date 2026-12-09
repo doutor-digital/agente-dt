@@ -39,6 +39,8 @@ import { renderFalaDePaciente } from './fala-de-paciente.js';
 import { consumirNaoEntregueDetalhe, renderEntregaFalha } from './entrega-falha.js';
 import { dataLocalISO, dataPorExtenso, ehFeriadoNacional, renderAgoraDoTurno, renderCalendario } from '../lib/feriados.js';
 import { fusoDaUnidade } from '../lib/fuso.js';
+import { nomeAplicadoNaUnidade, regraDoNomeDaIa, reescreverNome } from '../lib/nome-da-ia.js';
+import { unidadeComNomeDoTurno } from '../lib/nome-da-ia-conversa.js';
 import { semNomeDeProfissional } from '../lib/nome-do-profissional.js';
 import { modeloDaConfirmacao, modeloParaOPrompt } from './confirmacao-padrao.js';
 import {
@@ -336,6 +338,9 @@ function renderPersona(unit: Unit, rede: ReadonlyArray<UnidadeDaRede> = [], opts
   } else {
     lines.push('Você é quem atende o WhatsApp da empresa, conversando com os clientes.');
   }
+  // Chave `nome-por-turno`: a unidade chega aqui com o nome de AGORA (ver lib/nome-da-ia.ts). Sem a chave não há nome aplicado e esta linha não existe.
+  const nomeDoTurno = nomeAplicadoNaUnidade(unit);
+  if (nomeDoTurno) lines.push(regraDoNomeDaIa(nomeDoTurno));
   lines.push(
     'NUNCA se apresente como "assistente virtual", "atendente virtual", "IA", "bot" ou "robô" — ' +
       'não diga isso na saudação nem em nenhuma outra mensagem por iniciativa própria. ' +
@@ -2747,7 +2752,8 @@ export function escolherBase(
   // ela não tiver manual nenhum, cai no config em vez de ficar sem instrução.
   // O manual e o config podem mandar "pronto-atendimento": a ressalva da rede vai na linha (ver sinal-de-alerta.ts).
   const base = ligado ? daUnidade || doConfig || undefined : doConfig || daUnidade || undefined;
-  return base === undefined ? undefined : travarProntoSocorroPorLinha(base);
+  // Chave `nome-por-turno`: o manual também pode ter o nome escrito à mão; a unidade do turno diz qual vale agora. Sem nome aplicado, o texto passa intacto.
+  return base === undefined ? undefined : reescreverNome(travarProntoSocorroPorLinha(base), nomeAplicadoNaUnidade(unit));
 }
 
 export function composeFlattenedPrompt(input: ComposeInput): string {
@@ -3438,8 +3444,12 @@ async function loadComposeInput(input: {
     }
   }
 
+  // Chave `nome-por-turno`: o nome da IA da faixa de horário de agora (ou o que a conversa já usou). Desligada = a MESMA unidade, sem consulta nova.
+  const unitDoTurno = await unidadeComNomeDoTurno(input.unit, { leadId: input.leadId, agora: input.agora });
+
   return {
     ...input,
+    unit: unitDoTurno,
     templates,
     flaggedExamples: flagged,
     knowledge,

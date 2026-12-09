@@ -11,6 +11,8 @@ import { pacienteDeRedeSocialCalado } from './sofia-so-whatsapp.js';
 import { temEtiquetaDePrioridade } from '../agent/sinal-de-alerta.js';
 import { decisaoDaTrava, estadoDoJaEPaciente, pacienteNoCartao } from './ja-e-paciente.js';
 import { registrarSimulacao } from './so-no-papel.js';
+import { nomeAplicadoNaUnidade } from './nome-da-ia.js';
+import { unidadeComNomeDoTurno } from './nome-da-ia-conversa.js';
 
 const SWEEP_MS = 5 * 60_000;
 const ESPERA_MIN = 30;
@@ -176,6 +178,8 @@ async function reativarUnidade(unit: Unit): Promise<void> {
           .catch((e) => logger.warn({ err: String(e), leadId }, 'reativação: falha ao despausar'));
       }
 
+      // Chave `nome-por-turno`: o exemplo da mensagem usa o nome da faixa de agora; sem a chave segue «Sofia», como sempre.
+      const nomeDaIa = nomeAplicadoNaUnidade(await unidadeComNomeDoTurno(unit, { conversationId: conv.id }))?.nome ?? 'Sofia';
       const { runAgentFollowUp } = await import('../agent/follow-up.js');
       const texto = await runAgentFollowUp({
         unitId: unit.id,
@@ -187,7 +191,7 @@ async function reativarUnidade(unit: Unit): Promise<void> {
           'Reabra o contato com acolhimento, retome de onde parou e conduza pro agendamento ' +
           '(ou encaixe, se a agenda estava cheia). Uma mensagem curta, calorosa e humana — ' +
           'sem parecer automática, sem cobrar, sem citar que houve pausa ou transferência. ' +
-          'Ex: "Oi {nome}, aqui é a Sofia 😊 não quero te deixar sem sua consulta — consegui ' +
+          `Ex: "Oi {nome}, aqui é a ${nomeDaIa} 😊 não quero te deixar sem sua consulta — consegui ` +
           'um retorno pra ver seu horário. Quer que eu veja as opções pra você?"',
         ultimoDegrau: false,
       });

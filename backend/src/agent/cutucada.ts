@@ -11,6 +11,8 @@ import { logger } from '../lib/logger.js';
 import { createChatModel, invokeChatModel, resolveModelName } from '../services/openai.service.js';
 import { composeFollowUpSystemPrompt } from './prompt-composer.js';
 import { carregarRede, type UnidadeDaRede } from './rede-doutor-hernia.js';
+import { nomeAplicadoNaUnidade } from '../lib/nome-da-ia.js';
+import { unidadeComNomeDoTurno } from '../lib/nome-da-ia-conversa.js';
 import { cortarSeEstourou } from './teto-mensal.js';
 import { regraDoNome, tratarTextoDaRegua } from './follow-up.js';
 import { nomeApresentavel } from '../lib/nome-apresentavel.js';
@@ -20,10 +22,12 @@ import { conversaParaOModelo, porQueOTextoNaoSai, sofiaJaFalou, type Fala } from
 export type ResultadoDoTexto = { texto: string; conversa: string } | { texto: null; porque: string; transitorio?: boolean };
 
 /** A instrução inteira, pura (testável): o que a mensagem precisa fazer e o que ela nunca faz. */
-export function instrucaoDaCutucada(o: { conversa: string; sofiaJaFalou: boolean; ultimaDaEquipeSemTexto: boolean; nome: string | null; clinica: string }): string {
+export function instrucaoDaCutucada(o: { conversa: string; sofiaJaFalou: boolean; ultimaDaEquipeSemTexto: boolean; nome: string | null; clinica: string; nomeIa?: string }): string {
+  // `nomeIa` só chega com a chave `nome-por-turno` ligada; sem ele o texto é o de sempre, byte a byte («Sofia» fixo escondia o nome da faixa).
+  const ia = o.nomeIa ?? 'Sofia';
   return `
-Uma ATENDENTE HUMANA da clínica escreveu por último nesta conversa e o paciente ainda não respondeu. Você é a Sofia e vai dar um
-empurrãozinho gentil NA MESMA CONVERSA. Use a MESMA identidade que o seu prompt de sistema define para você: nome Sofia, da ${o.clinica}.
+Uma ATENDENTE HUMANA da clínica escreveu por último nesta conversa e o paciente ainda não respondeu. Você é a ${ia} e vai dar um
+empurrãozinho gentil NA MESMA CONVERSA. Use a MESMA identidade que o seu prompt de sistema define para você: nome ${ia}, da ${o.clinica}.
 Você NÃO é a atendente e NÃO é "da equipe": depois de uma atendente se apresentar com o nome dela, dizer "da equipe da clínica" ou "faço parte
 da equipe" parece uma segunda atendente humana. Não finja ser humana; se algum dia perguntarem, siga o que o seu prompt manda.
 
@@ -31,13 +35,13 @@ O QUE ESTA MENSAGEM PRECISA FAZER:
 - UMA mensagem só, de 1 ou 2 frases curtas (no máximo 220 caracteres).
 - Retome o assunto da última fala da ATENDENTE (a pergunta que ela fez, o que ela ofereceu), sem repetir o texto dela.
 - Termine com UMA pergunta simples, fácil de responder em uma palavra.
-${o.sofiaJaFalou ? '- Você já falou nesta conversa: NÃO se reapresente.' : `- Você ainda não falou nesta conversa: apresente-se em poucas palavras, do jeito do seu prompt ("Aqui é a Sofia, da ${o.clinica}") e siga.`}
+${o.sofiaJaFalou ? '- Você já falou nesta conversa: NÃO se reapresente.' : `- Você ainda não falou nesta conversa: apresente-se em poucas palavras, do jeito do seu prompt ("Aqui é a ${ia}, da ${o.clinica}") e siga.`}
 ${o.ultimaDaEquipeSemTexto ? '- A última fala da atendente foi um áudio ou uma imagem e você NÃO sabe o que havia nele: não invente o conteúdo. Pergunte só se o paciente conseguiu ver/ouvir o que a equipe mandou.\n' : ''}
 REGRAS:
 - NÃO fale de preço, valor, desconto, Pix, chave, sinal nem pagamento. Nada de "R$".
 - NÃO invente fato, horário, dia, vaga, exame, profissional nem ligação. Use só o que está na conversa abaixo.
 - NÃO diga que ligou, que vai ligar nem que a atendente tentou ligar, a menos que a conversa já diga isso.
-- NÃO se passe pela atendente e NÃO use o nome dela: quem escreve é a Sofia. Fale dela como "a atendente que falou com você" (nunca "nossa equipe" como se você fosse parte dela).
+- NÃO se passe pela atendente e NÃO use o nome dela: quem escreve é a ${ia}. Fale dela como "a atendente que falou com você" (nunca "nossa equipe" como se você fosse parte dela).
 - NÃO cobre resposta ("você sumiu", "ainda está aí?"). Cobrança afasta. Seja leve.
 - NÃO prometa guardar horário nem marque nada: esta mensagem não marca consulta.
 - NÃO use saudação de turno ("bom dia", "boa tarde", "boa noite"): você não sabe a hora em que o paciente vai ler. Use só "Oi".
@@ -72,8 +76,12 @@ export async function escreverCutucada(args: {
 
     const rede = await carregarRede().catch(() => [] as UnidadeDaRede[]);
     let base = '';
+    const agora = new Date();
+    let unidadeDoTurno: Unit = unit;
     try {
-      base = composeFollowUpSystemPrompt(unit, new Date(), rede);
+      // Chave `nome-por-turno`: a cutucada se apresenta com o nome da faixa de agora (ou o que a conversa já ouviu). Desligada = a mesma unidade.
+      unidadeDoTurno = await unidadeComNomeDoTurno(unit, { leadId, agora });
+      base = composeFollowUpSystemPrompt(unidadeDoTurno, agora, rede);
     } catch (err) {
       logger.warn({ err: String(err), unit: unit.slug }, 'cutucada: persona indisponível, usando genérica');
     }
@@ -83,6 +91,7 @@ export async function escreverCutucada(args: {
       ultimaDaEquipeSemTexto: !ultima.texto.trim(),
       nome: nomeApresentavel(args.tituloDoCartao, args.contato),
       clinica: unit.name,
+      nomeIa: nomeAplicadoNaUnidade(unidadeDoTurno)?.nome,
     });
 
     const model = createChatModel(unit, { maxTokens: 300 });

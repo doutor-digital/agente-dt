@@ -5,6 +5,7 @@ import { logger } from '../lib/logger.js';
 import { createChatModel, invokeChatModel, resolveModelName } from '../services/openai.service.js';
 import { composeFollowUpSystemPrompt, fraseDePrecoComSinal, sinalDaUnidade } from './prompt-composer.js';
 import { carregarRede, semDraSofiaNaDH, type UnidadeDaRede } from './rede-doutor-hernia.js';
+import { unidadeComNomeDoTurno } from '../lib/nome-da-ia-conversa.js';
 import { extrairBotoes } from '../lib/botoes.js';
 import type { Unit } from '@prisma/client';
 import { aplicarGuardrail } from './guardrail.js';
@@ -248,7 +249,9 @@ export async function runAgentFollowUp(args: FollowUpArgs): Promise<string | nul
   // A rede (cache de 10 min) é o que reconhece um slug de resgate que divide o Kommo de uma clínica DH.
   const rede = await carregarRede().catch(() => [] as UnidadeDaRede[]);
   try {
-    base = composeFollowUpSystemPrompt(unit, new Date(), rede);
+    const agora = new Date();
+    // Chave `nome-por-turno`: a régua assina com o nome da faixa de agora, ou com o que esta conversa já ouviu. Desligada = a mesma unidade.
+    base = composeFollowUpSystemPrompt(await unidadeComNomeDoTurno(unit, { conversationId: args.conversationId, agora }), agora, rede);
   } catch (err) {
     logger.warn({ err: String(err), unit: unit.slug }, 'follow-up: persona indisponível, usando genérica');
   }
