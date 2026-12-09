@@ -321,7 +321,8 @@ const LINHA_DA_DATA = /^[\s*_]*avalia[cç][aã]o\s*:\s*[*_]*\s*\d{1,2}\s+de\s+\p
 function confirmacaoPadronizadaEscrita(texto: string, primeiraLinhaDoModelo?: string | null): Promessa | null {
   const alvos = new Set([linhaNormalizada(LINHA_PADRAO_DA_CONFIRMACAO)]);
   const doModelo = linhaNormalizada(String(primeiraLinhaDoModelo ?? ''));
-  if (doModelo.length >= 8 && !ABERTURA_GENERICA.test(doModelo) && !/[{}]/.test(doModelo)) alvos.add(doModelo);
+  // distintiva = 8+ caracteres, ou 5+ com o símbolo de confirmado («Feito ✔», «Pronto ✔»): só a saudação sozinha não conta
+  if ((doModelo.length >= 8 || (doModelo.length >= 5 && doModelo.includes('✔'))) && !ABERTURA_GENERICA.test(doModelo) && !/[{}]/.test(doModelo)) alvos.add(doModelo);
   const linhas = texto.split('\n');
   const i = linhas.findIndex((l) => alvos.has(linhaNormalizada(l)));
   // a linha do dia só vale com o resto do bloco (valor ou endereço): um lembrete ou uma oferta com «Avaliação: dia às hora» solta não é confirmação

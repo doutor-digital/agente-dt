@@ -7,10 +7,12 @@
  * «CAMPEÕES DA REDE» / «🎯 LEADS», criada na conta da Araguaína) o Graph responde 400 «does not exist, cannot
  * be loaded due to missing permissions», e o Bebedouro tem o token com a sessão invalidada. O fluxo segue
  * "com sucesso" — grava o ID do anúncio e deixa campanha, conjunto e nome vazios, sem uma falha sequer no log.
+ * 08/12: `META_ADS_TOKEN_REDE` NÃO existe nos serviços do n8n e `META_ADS_TOKEN` está invalidado (401); só `META_ADS_TOKEN_ARAGUAINA`
+ * lê esses anúncios (conta de anúncios da Araguaína), por isso ele entra na lista de reserva — sem env nova e sem reinício do n8n.
  * Em 25/11–07/12: 267 cartões (Bebedouro 110, Imperatriz 69, Açailândia 37, Balsas 28, Boituva 19, Porto 3, Rio Verde 1).
  *
  * A correção: um nó novo entre o Graph e o "Normalizar atribuicao". Só age no item que voltou com erro:
- * tenta de novo com os tokens das envs `META_ADS_TOKEN_REDE` e `META_ADS_TOKEN` (lidas dentro do nó, nunca
+ * tenta de novo com os tokens das envs `META_ADS_TOKEN_REDE`, `META_ADS_TOKEN_ARAGUAINA` e `META_ADS_TOKEN` (lidas dentro do nó, nunca
  * copiadas para o `cfg`, que é gravado em todo item e no histórico de execuções), um por vez, e devolve a primeira resposta com `id`. Se nenhum servir, devolve o item ORIGINAL — o mesmo
  * comportamento de hoje. Sai sempre 1 item por entrada, na mesma ordem (o "Normalizar" casa por índice).
  * O token vai no header Authorization, nunca na URL: mensagem de erro de HTTP costuma imprimir a URL.
@@ -50,7 +52,8 @@ try {
   if (!this || !this.helpers || typeof this.helpers.httpRequest !== 'function') throw new Error('sem this.helpers.httpRequest neste n8n');
   const cfg = $('Config').first().json.cfg;
   const contexto = $('Contexto do anuncio').all();
-  const reservas = [...new Set([$env.META_ADS_TOKEN_REDE, $env.META_ADS_TOKEN].filter((t) => t && t !== cfg.tokenAds))];
+  // Ordem: token da rede (se um dia existir), o da Araguaína (é a conta de anúncios das campanhas da rede; medido 08/12: ele lê 100% dos ids ...0119), o global.
+  const reservas = [...new Set([$env.META_ADS_TOKEN_REDE, $env.META_ADS_TOKEN_ARAGUAINA, $env.META_ADS_TOKEN].filter((t) => t && t !== cfg.tokenAds))];
   const campos = __FIELDS__;
   const jaVistos = new Map();
   const saida = [];
@@ -109,7 +112,8 @@ export function aplicarReservaAds(wf) {
   }
   const novo = JSON.parse(JSON.stringify(wf));
 
-  if (!/tokenAds:/.test(no(novo, 'Config').parameters.jsCode)) throw new Error('Config sem tokenAds — fluxo diferente do esperado');
+  // aceita o Config já limpo por tirar-token-do-cfg.mjs (o token então vem do $env no nó do Graph)
+  if (!/tokenAds:|tokenAds NÃO fica no cfg/.test(no(novo, 'Config').parameters.jsCode)) throw new Error('Config sem tokenAds — fluxo diferente do esperado');
 
   const graph = no(novo, NO_GRAPH);
   const campos = (graph.parameters.queryParameters.parameters.find((p) => p.name === 'fields') || {}).value;

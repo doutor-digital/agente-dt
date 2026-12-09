@@ -71,7 +71,8 @@ export function datasCitadas(texto: string | null | undefined): Set<string> {
   for (const m of s.replace(/\b\d{4}-\d{2}-\d{2}(?!\d)/g, ' ').matchAll(/\b(\d{1,2})\/(\d{1,2})\b/g)) out.add(`${Number(m[1])}/${Number(m[2])}`);
   // «17 de novembro» (a confirmação padronizada escreve assim): a mesma data que 17/11. Sem isso só a HORA era comparada com a consulta que existe.
   const sem = s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
-  for (const m of sem.matchAll(/\b(\d{1,2})\s+de\s+(janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)\b/g)) {
+  // «Rua 7 de Setembro», «Av. 15 de Novembro»: nome de rua não é data (a promessa comum «te espero na Rua 7 de Setembro» não pode virar 7/9).
+  for (const m of sem.matchAll(/(?<!\b(?:rua|r|av|avenida|alameda|travessa|praca|rodovia|estrada)\.?\s+)\b(\d{1,2})\s+de\s+(janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)\b/g)) {
     out.add(`${Number(m[1])}/${MESES_POR_EXTENSO.indexOf(m[2]) + 1}`);
   }
   return out;
