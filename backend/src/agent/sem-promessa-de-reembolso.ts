@@ -97,6 +97,23 @@ export function fraseDaFichaQueEmite(unit: Ficha): string | null {
   return null;
 }
 
+/**
+ * A frase de uma regra ENSINADA pela unidade (`unit_lessons`, source `unidade`) que diz que ela emite recibo/nota/parecer, copiada palavra por palavra (com a frase seguinte,
+ * se ela fala de garantia/reembolso); `null` se nenhuma regra diz. Diferente de `fraseDaFichaQueEmite`: aqui NÃO há veto da ficha — a regra ensinada é a palavra mais recente da
+ * unidade (usada só atrás da chave `convenio-nota-parecer`; ver convenio-nota-parecer.ts).
+ */
+export function fraseDeRegraQueEmite(regras: ReadonlyArray<string>): string | null {
+  for (const t of regras) {
+    if (proibeDocumento(t)) continue; // a própria regra que proíbe não serve de prova de que emite
+    const frases = frasesDaFicha(t);
+    const i = frases.findIndex(emiteDocumento);
+    if (i < 0) continue;
+    const seguinte = frases[i + 1] && /garant|reembols/i.test(frases[i + 1]!) ? ` ${frases[i + 1]}` : '';
+    return `${frases[i]}${seguinte}`.slice(0, 500);
+  }
+  return null;
+}
+
 /** A ficha/roteiro DIZ que a unidade emite recibo/nota/parecer (e nenhuma linha proíbe)? */
 export const fichaDizQueEmite = (unit: Ficha): boolean => fraseDaFichaQueEmite(unit) !== null;
 

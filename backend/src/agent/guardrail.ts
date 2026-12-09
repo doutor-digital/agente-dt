@@ -16,6 +16,7 @@ import { unidadeSemAntecipado } from './pagamento-da-unidade.js';
 import { semOAntecipadoNaSaida } from './sem-antecipado-saida.js';
 import { semGarantiaDeReembolso, semPromessaDeReembolso, travaDeReembolsoLigada, unidadeNaoOfereceReciboOuNota } from './sem-promessa-de-reembolso.js';
 import { falaDeConvenio } from './convenio-no-turno.js';
+import { citaDocumentoNaoAutorizado, documentosQueARegraAutoriza } from './convenio-nota-parecer.js';
 import { posicoesDeValorDoPaciente, posicoesDeValorNegado } from './valor-do-paciente.js';
 import { corrigirRestoDoSinal, ehTotalComSinal, type PrecosComSinal } from './total-com-sinal.js';
 
@@ -439,7 +440,13 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
   //  2) em QUALQUER unidade da chave, a GARANTIA de reembolso («o plano vai reembolsar você»): quem decide é o plano.
   // A oração sai e o valor fica.
   if (ehClinicaParaSinalDeAlerta(unit) && travaDeReembolsoLigada(unit.slug)) {
-    if (unidadeNaoOfereceReciboOuNota(unit, contexto.regrasEnsinadas ?? [])) {
+    // Chave `convenio-nota-parecer`: uma regra ensinada pela unidade diz que ela emite nota fiscal/parecer → «R$ 200 com nota fiscal e parecer» não é promessa que ela não oferece,
+    // mesmo com uma linha antiga do roteiro dizendo o contrário. A garantia de reembolso (abaixo) continua saindo.
+    const regrasDaUnidade = contexto.regrasEnsinadas ?? [];
+    // A regra ensinada autoriza SÓ os documentos que ela cita (nota fiscal e/ou parecer); o que ela não cita (parecer de quem só emite nota, e recibo, sempre) segue sob a trava.
+    const autorizados = documentosQueARegraAutoriza(unit.slug, regrasDaUnidade);
+    const autorizada = autorizados.length > 0 && !citaDocumentoNaoAutorizado(texto, autorizados);
+    if (unidadeNaoOfereceReciboOuNota(unit, regrasDaUnidade) && !autorizada) {
       const semPromessa = semPromessaDeReembolso(texto, { contextoDeConvenio: (contexto.mensagensDoPaciente ?? []).slice(-3).some(falaDeConvenio) });
       if (semPromessa.removidas.length > 0) {
         triggered.push('sem_promessa_de_reembolso:' + semPromessa.removidas.length);
