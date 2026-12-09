@@ -1,0 +1,19 @@
+rules:
+  - id: agente-dia-da-semana-escrito-a-mao
+    languages: [generic]
+    severity: WARNING
+    paths:
+      include:
+        - "*.test.ts"
+        - "*.test.js"
+        - "*.test.mjs"
+        # o caso de teste desta regra (`semgrep --test` olha só este arquivo); o `.yaml` NÃO pode terminar em `.test.yaml`: o Semgrep o ignora ao ler a pasta
+        - "dia-da-semana-a-mao.ts"
+    pattern-regex: '(?i)\b(segunda|ter.{1,2}a|quarta|quinta|sexta|s.{1,2}bado|domingo)(-feira)?[,. (]{1,3}\d{1,2}/\d{1,2}'
+    message: >-
+      Dia da semana junto com data («Quarta, 10/12») escritos à mão num teste. Se o teste usa o relógio de verdade (new Date(), Date.now()),
+      ele quebra na virada do dia: foi o que derrubou a suíte da main em 09/12/2026 (reminder-worker-encaixe.test.ts, «Quarta, 10/12»).
+      Calcule a data a partir do relógio do teste (e escreva o dia da semana com a mesma conta), ou congele o relógio com data FIXA.
+      Se o texto é só entrada de um parser que não olha o relógio, ignore com `// nosemgrep: agente-dia-da-semana-escrito-a-mao`.
+    metadata:
+      fato-da-casa: "09/12/2026 a suíte da main quebrou sozinha na virada do dia (data escrita à mão); o #644 já tinha consertado quebras de meia-noite"

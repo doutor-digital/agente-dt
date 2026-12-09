@@ -1,0 +1,153 @@
+name: mutacao
+
+# TESTE DE MUTAÇÃO COM STRYKER: automatiza o que os revisores fizeram à mão. Origem: um revisor achou defeito quebrando o código de propósito
+# (trocou `=== 'ligado'` por `!== 'desligado'`) e NENHUM teste caiu. Cobertura de linha não pega isso: a linha rodou, mas ninguém conferiu o resultado.
+# O Stryker troca o código, uma mudança por vez («mutante»), roda os testes do módulo e anota se algum caiu. Mutante que SOBREVIVE = teste fraco.
+#
+# Como funciona: `@stryker-mutator/core@<versão fixa>` instalado num diretório temporário (o equivalente a `pnpm dlx`: o pnpm 9 do projeto não instala o `typescript` ao lado, que o Stryker exige) com `testRunner: command` (package.json e lockfile NÃO mudam). Para cada módulo da
+# matriz (.github/stryker/modulos.json) roda `tsx --test <testes do módulo>` uma vez por mutante. A config está em .github/stryker/stryker.conf.mjs.
+# Saída: a NOTA DE MUTAÇÃO por módulo e a lista dos mutantes que sobreviveram (arquivo:linha e o que foi trocado), no resumo do job; o relatório
+# JSON e o HTML vão como artefato. SEM nota mínima por enquanto: primeiro medir.
+#
+# Quando roda:
+#  - semanal      : domingo 05:41 UTC, os 8 trechos (6 módulos; o guardrail vai em 3 trechos) (cada um num job, em paralelo);
+#  - manual       : entrada `modulo` (um, ou «todos»);
+#  - pull_request : SÓ quando este arquivo, a config ou os scripts mutacao-* mudam, e com UM módulo pequeno (dedup-cache), para se validar.
+#
+# O QUE ISTO NÃO É:
+#  - não é portão: nenhuma nota barra nada; o job só falha se o Stryker não conseguir rodar (ex.: o teste já cai SEM mutante);
+#  - a nota mede só os testes DIRETOS do módulo (o glob da matriz). Um teste de outro arquivo que também cobre o módulo (ex.: o do grafo) não
+#    entra na conta: a nota pode subestimar. Amplie o glob em modulos.json se o sobrevivente já é coberto em outro lugar;
+#  - mutante sobrevivente nem sempre é teste faltando: pode ser código morto ou mudança sem efeito observável (mutante equivalente). Leitura de gente.
+# Nenhum secret; ambiente falso igual ao do testes.yml. Nunca --test-force-exit.
+
+on:
+  schedule:
+    - cron: "41 5 * * 0"
+  workflow_dispatch:
+    inputs:
+      modulo:
+        description: "Qual módulo mutar (nome em .github/stryker/modulos.json) ou «todos»."
+        required: false
+        default: "todos"
+  pull_request:
+    paths:
+      - ".github/workflows/mutacao.yml"
+      - ".github/stryker/**"
+      - ".github/scripts/mutacao-*.mjs"
+
+concurrency:
+  group: mutacao-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  STRYKER_VERSAO: "10.1.1"
+  DATABASE_URL: postgresql://falso:falso@127.0.0.1:1/falso
+  KOMMO_SUBDOMAIN: teste
+  KOMMO_ACCESS_TOKEN: token-falso-de-teste
+  OPENAI_API_KEY: sk-falso-de-teste-123
+  SESSION_JWT_SECRET: segredo-falso-de-teste-com-tamanho-suficiente-123456
+  PRISMA_HIDE_UPDATE_MESSAGE: "1"
+
+jobs:
+  matriz:
+    name: escolher os módulos
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matriz: ${{ steps.escolher.outputs.matriz }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Testes do resumo
+        run: node --test .github/scripts/mutacao-resumo.test.mjs
+      - name: Escolher
+        id: escolher
+        env:
+          EVENTO: ${{ github.event_name }}
+          ENTRADA: ${{ inputs.modulo }}
+        run: |
+          if [ "$EVENTO" = "pull_request" ]; then QUAL=dedup-cache
+          elif [ -n "$ENTRADA" ]; then QUAL="$ENTRADA"
+          else QUAL=todos; fi
+          if [ "$QUAL" = "todos" ]; then
+            MATRIZ=$(jq -c '{include: .}' .github/stryker/modulos.json)
+          else
+            MATRIZ=$(jq -c --arg q "$QUAL" '{include: map(select(.nome == $q or (.nome | startswith($q + "-"))))}' .github/stryker/modulos.json)
+          fi
+          [ "$(echo "$MATRIZ" | jq '.include | length')" -gt 0 ] || { echo "::error title=Módulo desconhecido::«$QUAL» não está em .github/stryker/modulos.json"; exit 1; }
+          # o arquivo e os testes têm de existir: matriz que aponta para o vazio daria nota de «nenhum mutante»
+          for a in $(echo "$MATRIZ" | jq -r '.include[].arquivo'); do [ -f "backend/${a%%:*}" ] || { echo "::error::backend/${a%%:*} não existe"; exit 1; }; done
+          for t in $(echo "$MATRIZ" | jq -r '.include[].testes'); do ls backend/$t > /dev/null || { echo "::error::nenhum teste em backend/$t"; exit 1; }; done
+          echo "matriz=$MATRIZ" >> "$GITHUB_OUTPUT"
+
+  mutar:
+    name: mutar ${{ matrix.nome }}
+    needs: matriz
+    runs-on: ubuntu-latest
+    # TETO de 45 min por módulo (medido em 09/12/2026: dedup-cache 1 min, reserva-sem-marcar 5, coalescer 15, vazamento 20, repeticao 33; o guardrail inteiro passou
+    # de 1 h, por isso está partido em 3 trechos de linhas em modulos.json). Módulo novo que não couber: parta em trechos (`arquivo.ts:inicio-fim`).
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.matriz.outputs.matriz) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Instalar dependências (só o backend, lockfile congelado)
+        run: pnpm install --frozen-lockfile --filter=agente-dt-backend
+
+      - name: Prisma Client
+        working-directory: backend
+        run: pnpm exec prisma generate
+
+      - name: Os testes do módulo passam SEM mutante? (o Stryker também confere, mas aqui a mensagem é clara)
+        working-directory: backend
+        env:
+          TESTES: ${{ matrix.testes }}
+        run: ./node_modules/.bin/tsx --test --test-concurrency=1 $TESTES
+
+      - name: Instalar o Stryker (versão fixa, fora do projeto)
+        run: |
+          # o mesmo que `pnpm dlx`: pacote temporário FORA do repositório (package.json e lockfile não mudam). `typescript` vai ao lado porque o Stryker
+          # o importa para ler o tsconfig do projeto (sem ele: ERR_MODULE_NOT_FOUND); 5.9.3 é a versão do lockfile do backend.
+          npm install --prefix "$RUNNER_TEMP/stryker" --no-audit --no-fund --ignore-scripts "@stryker-mutator/core@${STRYKER_VERSAO}" typescript@5.9.3
+          "$RUNNER_TEMP/stryker/node_modules/.bin/stryker" --version
+
+      - name: Stryker
+        working-directory: backend
+        env:
+          MUT_ARQUIVO: ${{ matrix.arquivo }}
+          MUT_TESTES: ${{ matrix.testes }}
+        run: $RUNNER_TEMP/stryker/node_modules/.bin/stryker run "$GITHUB_WORKSPACE/.github/stryker/stryker.conf.mjs"
+
+      - name: Nota e sobreviventes
+        if: always()
+        working-directory: backend
+        env:
+          NOME: ${{ matrix.nome }}
+        run: |
+          if [ -f reports/mutation/mutation.json ]; then
+            node ../.github/scripts/mutacao-resumo.mjs reports/mutation/mutation.json reports/mutation/resumo.json "$NOME" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "## Teste de mutação: $NOME" >> "$GITHUB_STEP_SUMMARY"
+            echo "O Stryker não produziu relatório (veja o log do passo «Stryker»)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mutacao-${{ matrix.nome }}
+          path: backend/reports/mutation/
+          retention-days: 30
+          if-no-files-found: ignore
