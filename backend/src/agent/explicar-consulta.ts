@@ -12,17 +12,24 @@
  * Só então o bloco `<explicar_consulta>` entra no prompt do turno, com o texto da própria unidade copiado (nada inventado). Atrás da chave `explicar-consulta-ao-marcar` (por unidade,
  * nasce desligada). Unidade sem o texto, conversa que já explicou, ou fala que não é aceite: bloco vazio, prompt idêntico ao de antes.
  */
-import { estadoDaAutomacao } from '../lib/automacoes-estado.js';
+import { estadoDaAutomacao, type Estado } from '../lib/automacoes-estado.js';
 import { UNIDADES_SEM_TRAVA_DE_REEMBOLSO } from '../lib/automacoes.js';
 import { diaSeguinte, horariosOferecidos } from './horario-oferecido.js';
 import type { Fala } from './repeticao.js';
 
 export const ID_EXPLICAR_CONSULTA = 'explicar-consulta-ao-marcar';
 
-export function explicarConsultaLigado(slug: string | null | undefined, env: NodeJS.ProcessEnv = process.env): boolean {
-  if (!slug || UNIDADES_SEM_TRAVA_DE_REEMBOLSO.includes(slug)) return false; // Caxias e Petrópolis nunca (como as outras chaves de conversa)
-  return estadoDaAutomacao(slug, ID_EXPLICAR_CONSULTA, env.EXPLICAR_CONSULTA_AO_MARCAR_SLUGS) === 'ligado';
+/** O estado da chave nesta unidade. Caxias e Petrópolis (como as outras chaves de conversa) são sempre `desligado`. */
+export function explicarConsultaEstado(slug: string | null | undefined, env: NodeJS.ProcessEnv = process.env): Estado {
+  if (!slug || UNIDADES_SEM_TRAVA_DE_REEMBOLSO.includes(slug)) return 'desligado';
+  return estadoDaAutomacao(slug, ID_EXPLICAR_CONSULTA, env.EXPLICAR_CONSULTA_AO_MARCAR_SLUGS);
 }
+
+/** O bloco entra no prompt (muda o que a Sofia diz)? SÓ em `ligado`: em `seco` o prompt é o de sempre. */
+export const explicarConsultaLigado = (slug: string | null | undefined, env: NodeJS.ProcessEnv = process.env): boolean => explicarConsultaEstado(slug, env) === 'ligado';
+
+/** A unidade só REGISTRA o que o bloco faria (`seco`): o prompt não muda. */
+export const explicarConsultaSeco = (slug: string | null | undefined, env: NodeJS.ProcessEnv = process.env): boolean => explicarConsultaEstado(slug, env) === 'seco';
 
 // ── 1. o texto da unidade ────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -42,12 +49,23 @@ const ROTULO_CONHECIDO = new RegExp(String.raw`^[ \t]*(?:[-*#]+\s*)?(?:\p{L}[\p{
  */
 const ROTULO_NO_MEIO_CAIXA_ALTA = /(?<=^|[\s;|])[A-ZÀ-Ý][A-ZÀ-Ý0-9 /()-]{5,}:/;
 const ROTULO_NO_MEIO_CONHECIDO = new RegExp(String.raw`(?<=[.;!|–—]\s*|\s[-–—]\s)(?:\p{L}[\p{L}\p{N}/()'’-]*[ \t]+){0,4}${NOMES_DE_ROTULO}[ \t]*:(?:[ \t]|$)`, 'iu');
-/** Frase de pagamento: dinheiro, Pix, cartão, sinal, parcela. Uma frase assim nunca é «como é a consulta» (sênior, 09/12: «Pagamento só no Pix…» sem dois-pontos voltava junto). */
-const FALA_DE_PAGAMENTO = /R\$|\bpix\b|\bcart[ãa]o\b|\bsinal\b|\bparcel|\bboleto\b|\bdinheiro\b/i;
+/**
+ * Frase que fala de DINHEIRO: R$, Pix, cartão, sinal, parcela, boleto, dinheiro, valor, preço, custa/custo, pagamento/pagar, investimento, reais («duzentos reais», «250 reais»), à vista, entrada, desconto, taxa,
+ * cobrança, grátis. Uma frase assim nunca é «como é a consulta»: este texto vai para o prompt como a explicação, e o preço que entra nele é pior do que uma explicação mais curta. REGRA DO ERRO: na dúvida CORTA
+ * (a palavra «sinal» no sentido clínico e «valor» num sentido qualquer também cortam: o texto fica menor ou vira «não há texto»).
+ */
+const FALA_DE_PAGAMENTO = new RegExp(
+  String.raw`R\$|(?<![\p{L}\p{N}])(?:pix|cart(?:[ãa]o|[õo]es)|sinal|sinais|parcel\p{L}*|boletos?|dinheiro|valor(?:es)?|pre[çc]os?|cust(?:a|am|ar|ando|o|os|ou)|pag(?:amentos?|ar|a|o|am|aremos|ou)|investimentos?|reais|real\s+(?:no|na|de)|[àa]\s+vista|entrada|descontos?|taxas?|cobr(?:a|am|ado|ar|an[çc]a|an[çc]as)|gr[áa]tis|gratuit[oa]s?|d[ée]bito|cr[ée]dito|cheques?|antecipad\p{L}*|barat\p{L}*)(?![\p{L}\p{N}])`,
+  'iu',
+);
 
-/** Corta no PRÓXIMO rótulo da mesma linha. */
+/**
+ * Corta no PRIMEIRO rótulo que começa DEPOIS do início do texto (`matchAll`: um rótulo que abre o texto, como «AVALIAÇÃO COMPLETA:», fica; o seguinte, «VALORES E CONDIÇÕES:», é onde o texto acaba).
+ * Com um `exec` só o primeiro rótulo era visto e, estando no começo, era descartado sem procurar o seguinte (sênior, 09/12).
+ */
 function cortarNoProximoRotulo(texto: string): string {
-  const cortes = [ROTULO_NO_MEIO_CAIXA_ALTA, ROTULO_NO_MEIO_CONHECIDO].map((r) => r.exec(texto)?.index).filter((i): i is number => i !== undefined && i > 0);
+  const todos = (r: RegExp): number[] => [...texto.matchAll(new RegExp(r.source, r.flags.includes('g') ? r.flags : `${r.flags}g`))].map((m) => m.index ?? 0).filter((i) => i > 0);
+  const cortes = [...todos(ROTULO_NO_MEIO_CAIXA_ALTA), ...todos(ROTULO_NO_MEIO_CONHECIDO)];
   return cortes.length > 0 ? texto.slice(0, Math.min(...cortes)).replace(/[\s;|–—-]+$/, '') : texto;
 }
 /**
@@ -76,7 +94,7 @@ const OUTRO_ROTULO = { test: (linha: string): boolean => ROTULO_EM_MAIUSCULAS.te
 const VERBO_DE_INSTRUCAO = String.raw`(?:responda|explique|diga|fale|informe|conte|descreva|mencione|oriente)`;
 /** Depois da vírgula, o verbo só é instrução quando vem o que mandar dizer («, explique que…», «, responda…»): «…dura 1 hora, fale à vontade sobre a sua dor» é o próprio texto. */
 const INSTRUCAO = new RegExp(
-  String.raw`\b(?:quando|se)\s+o\s+paciente|\bresponda\b|^\s*${VERBO_DE_INSTRUCAO}\b|,\s*${VERBO_DE_INSTRUCAO}\s+(?:ao\s+paciente\b|que\b|o\s+seguinte|assim\b|isto\b|isso\b|com\s+(?:este|esse|calma)\b)|\busar?\s+(?:este|esse)\s+texto|\bcom\s+este\s+texto\b`,
+  String.raw`\b(?:quando|se)\s+o\s+paciente|\bresponda\b|^\s*${VERBO_DE_INSTRUCAO}\s*(?::|,|(?=\s+(?:ao\s+paciente\b|que\b|o\s+seguinte|assim\b|isto\b|isso\b|com\s+(?:este|esse|o\s+texto|calma)\b)))|,\s*${VERBO_DE_INSTRUCAO}\s+(?:ao\s+paciente\b|que\b|o\s+seguinte|assim\b|isto\b|isso\b|com\s+(?:este|esse|calma)\b)|\busar?\s+(?:este|esse)\s+texto|\bcom\s+este\s+texto\b`,
   'i',
 );
 /** O que a instrução manda dizer, quando ela mesma traz o conteúdo na linha: «…explique que a avaliação dura 1 hora, com exame físico…» (até o próximo rótulo da MESMA linha) ou «responda: a avaliação dura…». */
@@ -124,10 +142,10 @@ export function textoDaConsultaDaUnidade(unit: { [K in 'systemPrompt' | 'sourceP
       // A instrução ficou na linha do rótulo e não há aspas. O texto é (a) o que a própria instrução manda dizer («explique que …»), ou (b) as linhas de baixo SE a linha termina em
       // dois-pontos («responda com este texto:»). Fora disso não há texto: nunca pegar a linha seguinte só porque ela veio depois (era o «Formas de pagamento: …»).
       const conteudo = cortarNoProximoRotulo(CONTEUDO_DA_INSTRUCAO.exec(mesmaLinha)?.[1]?.trim() ?? CONTEUDO_APOS_DOIS_PONTOS.exec(mesmaLinha)?.[1]?.trim() ?? '');
-      if (/:\s*$/.test(mesmaLinha)) corpo = linhasDeBaixo(); // «…responda com este texto:» / «…funciona assim:»: o texto vem embaixo, não é o resto da instrução
+      if (/(?::|\b(?:abaixo|a\s+seguir|seguinte))\s*$/i.test(mesmaLinha)) corpo = linhasDeBaixo(); // «…responda com este texto:» / «…responda com o texto abaixo»: o texto vem embaixo, não é o resto da instrução
       else if (conteudo.length >= 60) corpo = conteudo;
     }
-    const limpo = ateOPagamento(corpo.replace(ASPAS, '')).replace(ASPAS, '').slice(0, 1500).trim();
+    const limpo = ateOPagamento(corpo.replace(ASPAS, '')).replace(ASPAS, '').replace(/[\s;,|–—-]+$/, '').slice(0, 1500).trim();
     if (limpo.length >= 60) return limpo;
   }
   return null;
@@ -175,14 +193,16 @@ export function conversaJaExplicouAConsulta(historico: ReadonlyArray<Fala>, text
  * Aceite ESTRITO: a fala do paciente só tem palavras de quem aceita («sim», «pode ser», «às 9», «o primeiro», «fechado, obrigada») e pelo menos uma que decide. Qualquer palavra
  * fora desta lista («vou ver com meu marido», «certo, obrigado», «mas só às 15h») NÃO é aceite: na dúvida, o aviso não entra e a Sofia responde o que ele disse.
  */
-const DECIDE = new Set(['sim', 'pode', 'quero', 'fechado', 'fechada', 'combinado', 'combinada', 'confirmo', 'topo', 'bora', 'vamos', 'isso', 'esse', 'essa', 'primeiro', 'primeira', 'segundo', 'ultimo', 'ultima', 'marcar', 'marca', 'agendar', 'agenda', 'reservar', 'reserva', 'ok', 'okay', 'beleza', 'perfeito']);
+const DECIDE = new Set(['sim', 'pode', 'quero', 'fechado', 'fechada', 'combinado', 'combinada', 'confirmo', 'topo', 'bora', 'vamos', 'isso', 'esse', 'essa', 'primeiro', 'primeira', 'segundo', 'ultimo', 'ultima', 'marcar', 'marca', 'agendar', 'agenda', 'reservar', 'reserva', 'ok', 'okay', 'beleza', 'perfeito', 'confirmar']);
 const NEUTRAS = new Set(['ser', 'ta', 'o', 'a', 'as', 'os', 'h', 'hora', 'horas', 'horario', 'mesmo', 'por', 'favor', 'obrigado', 'obrigada', 'pra', 'para', 'de', 'e', 'entao', 'claro', 'da', 'das', 'do', 'dos', 'no', 'na', 'em', 'dia', 'fica', 'melhor', 'mim']);
 /** «o primeiro», «a segunda», «o último»: escolhem entre as opções pela posição. */
 const ESCOLHE_PELA_POSICAO = new Set(['primeiro', 'primeira', 'segundo', 'ultimo', 'ultima']);
+/** Qual opção a palavra escolhe (-1 = a última). */
+const POSICAO: Record<string, number> = { primeiro: 0, primeira: 0, segundo: 1, ultimo: -1, ultima: -1 };
 /** Dia da semana e turno só valem se a PRÓPRIA oferta os cita («pode ser quarta» a uma oferta de terça e quinta não é aceite). */
 const DA_OFERTA = new Set(['hoje', 'amanha', 'terca', 'quarta', 'quinta', 'sexta', 'sabado', 'segunda', 'manha', 'tarde']);
 /** Ao que a Sofia perguntou por último: só vale «sim» solto se a pergunta era sobre o horário/marcar. */
-const PERGUNTA_DO_HORARIO = /hor[áa]rio|reserv|marc(?:ar|o|amos)|agend|fech|qual\s+(?:fica|prefere|melhor|desses)|\bpode\s+ser\b|combina|encaix|seguir|\d{1,2}\s*(?:h|:)|op[çc][ãa]o|qual\s+dos?|prefere/i;
+const PERGUNTA_DO_HORARIO = /hor[áa]rio|reserv|marc(?:ar|o|amos)|agend|fech|qual\s+(?:fica|prefere|melhor|desses)|\bpode\s+ser\b|combina|encaix|seguir|confirm(?:ar|o|amos)|\d{1,2}\s*(?:h|:)|op[çc][ãa]o|qual\s+dos?|prefere/i;
 /** A última fala da Sofia já é a confirmação de uma consulta marcada, não uma oferta. */
 const JA_CONFIRMADA = /(?:confirmad[ao]|marcad[ao]|agendad[ao]|te\s+esper)/i;
 
@@ -225,7 +245,7 @@ export function pacienteAceitouHorario(historico: ReadonlyArray<Fala>, agoraLoca
     (/\[\[\s*botoes\s*:([^\]]*)\]\]/i.exec(oferta.texto)?.[1] ?? '')
       .split('|')
       .map((o) => semAcento(o).trim())
-      .filter((o) => o && !/^(?:sim|nao|ok|confirm|outr[oa]|remarc|cancel|mudar|trocar|depois|talvez)(?![a-z])/.test(o)),
+      .filter((o) => o && !/^(?:sim|nao|ok|confirm|outr[oa]|remarc|cancel|mudar|trocar|depois|talvez|pode\s+ser|prefiro\s+outr|tudo\s+bem|fechad|combinad|perfeit|beleza)(?![a-z])/.test(o)),
   );
   const variosHorarios = opcoes.length >= 2 || opcoesDeBotao.size >= 2;
   // as horas da fala: «10h15» é UMA hora com minuto (nunca «10» e «15» soltos, que «10h15 ou 15h» leria como as duas opções); o número solto («às 9», «10 por favor») é a hora ou o minuto
@@ -250,14 +270,14 @@ export function pacienteAceitouHorario(historico: ReadonlyArray<Fala>, agoraLoca
     return candidatas.length > 0;
   };
   let decide = false;
-  let pelaPosicao = false;
+  const posicoes = new Set<string>();
   let separou = false;
   const diasOuTurnos = new Set<string>();
   for (const w of palavras) {
     if (/^\d+$/.test(w)) horasCitadas.push({ h: Number(w), m: null, solta: true });
     else if (DECIDE.has(w)) {
       decide = true;
-      if (ESCOLHE_PELA_POSICAO.has(w)) pelaPosicao = true;
+      if (ESCOLHE_PELA_POSICAO.has(w)) posicoes.add(w);
     } else if (DA_OFERTA.has(w)) {
       if (w === 'manha' || w === 'tarde' ? !turnoDaOferta(w) : !textoDaOferta.includes(w)) return false; // dia ou turno que a oferta não citou: outra proposta
       diasOuTurnos.add(w);
@@ -273,11 +293,22 @@ export function pacienteAceitouHorario(historico: ReadonlyArray<Fala>, agoraLoca
     const porHora = (o: Opcao): boolean => horaCheia(o) === c.h && (c.m === null || o.hora.slice(3, 5) === c.m);
     // o número solto também pode ser o minuto («às 30» a «9h30 ou 10h»); hora ou minuto que nenhuma opção tem é OUTRA proposta
     const ehHora = candidatas.some(porHora);
-    if (!afunilar((o) => (ehHora ? porHora(o) : c.solta && o.hora.slice(3, 5) === String(c.h).padStart(2, '0')))) return false;
+    if (!afunilar((o) => (ehHora ? porHora(o) : c.solta && horasCitadas.length === 1 && o.hora.slice(3, 5) === String(c.h).padStart(2, '0')))) return false;
     separou = true;
   }
   if (!variosHorarios) return decide; // UMA opção só: «sim», «ok», «pode ser» valem (não há o que escolher)
-  if (pelaPosicao) return true; // «o primeiro», «o último»
+  if (posicoes.size > 0) {
+    // «o primeiro», «o último» escolhem pela posição, MAS não podem contradizer o que a mesma fala diz do dia, do turno ou da hora («o último, de manhã» a «09h ou 15h»: o último é 15h e de manhã é 09h = NÃO é aceite).
+    // Por isso os filtros acima rodam ANTES deste retorno (o `return true` antes deles aceitava a contradição).
+    if (posicoes.size > 1) return false;
+    const [palavra] = [...posicoes];
+    const p = POSICAO[palavra!]!;
+    if (opcoes.length >= 2) {
+      const alvo = p === -1 ? opcoes[opcoes.length - 1] : opcoes[p];
+      return !!alvo && candidatas.includes(alvo);
+    }
+    return diasOuTurnos.size === 0 && horasCitadas.length === 0; // botões sem hora: a posição sozinha
+  }
   if (opcoes.length >= 2) return separou && candidatas.length === 1; // com várias opções, só vale o que deixa UMA
   return diasOuTurnos.size === 1 && horasCitadas.length === 0; // botões sem hora («Terça | Quinta»): o nome de UMA
 }
@@ -320,3 +351,33 @@ export function avisoDeExplicarConsulta(
 
 /** O prompt do turno traz o bloco `<explicar_consulta>`? (O grafo registra um passo no rastro quando sim, para medir quantas vezes o bloco entra.) */
 export const promptTemExplicarConsulta = (prompt: string): boolean => prompt.includes('<explicar_consulta>');
+
+// ── modo seco ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+export interface AnaliseSecaDoBloco {
+  titulo: string;
+  /** Qual reconhecedor decidiu (para saber o que medir): o aceite estrito do horário + o texto «COMO É A CONSULTA» da ficha. */
+  reconhecedor: string;
+  /** Quantas palavras tem o texto da unidade que o bloco copiaria (só contagem; nada do paciente). */
+  palavrasDoTexto: number;
+}
+
+/**
+ * Em SECO: o bloco `<explicar_consulta>` ENTRARIA neste turno? Usa a MESMA função que monta o bloco (`avisoDeExplicarConsulta`), então «entraria» e «entrou» nunca divergem. Devolve só motivo e contagem
+ * (sem texto de paciente e sem o texto da ficha); null = não entraria. Não muda o prompt nem a resposta.
+ */
+export function analiseSecaDoExplicarConsulta(
+  unit: Parameters<typeof textoDaConsultaDaUnidade>[0],
+  historico: ReadonlyArray<Fala> | undefined,
+  agoraLocal: string,
+): AnaliseSecaDoBloco | null {
+  const aviso = avisoDeExplicarConsulta(unit, historico, agoraLocal);
+  if (!aviso) return null;
+  const texto = textoDaConsultaDaUnidade(unit) ?? '';
+  const palavrasDoTexto = texto.split(/\s+/).filter(Boolean).length;
+  return {
+    titulo: `📖 seco: entraria — explicar a consulta (o paciente escolheu o horário e a conversa ainda não explicou; ${palavrasDoTexto} palavras da ficha)`,
+    reconhecedor: 'aceite estrito do horário + texto «COMO É A CONSULTA» da ficha',
+    palavrasDoTexto,
+  };
+}

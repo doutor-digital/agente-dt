@@ -2,11 +2,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Unit } from '@prisma/client';
 import { composeSystemPromptParts } from './prompt-composer.js';
-import { avisoDeExplicarConsulta, conversaJaExplicouAConsulta, explicarConsultaLigado, pacienteAceitouHorario, promptTemExplicarConsulta, textoDaConsultaDaUnidade } from './explicar-consulta.js';
+import { analiseSecaDoExplicarConsulta, avisoDeExplicarConsulta, conversaJaExplicouAConsulta, explicarConsultaEstado, explicarConsultaLigado, explicarConsultaSeco, pacienteAceitouHorario, promptTemExplicarConsulta, textoDaConsultaDaUnidade } from './explicar-consulta.js';
 import type { Fala } from './repeticao.js';
-import { ACEITE, AGORA_LOCAL as AGORA_DA_TABELA, FICHAS } from './explicar-consulta.casos.js';
+import { ACEITE, AGORA_LOCAL as AGORA_DA_TABELA, FICHAS, FICHAS_COM_DINHEIRO, FICHAS_COM_ROTULO_SEGUINTE } from './explicar-consulta.casos.js';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { AUTOMACOES, verificarCatalogo } from '../lib/automacoes.js';
-import { _esquecerOBancoParaTeste } from '../lib/automacoes-estado.js';
+import { _esquecerOBancoParaTeste, _semearParaTeste } from '../lib/automacoes-estado.js';
 
 // Fixtures inventadas (nenhuma conversa real).
 const SLUG = 'doutor-hernia-teste';
@@ -348,4 +350,95 @@ test('(09/12) a instrução cortada no próximo rótulo da MESMA linha: «expliq
   assert.doesNotMatch(t, /Pix|pagamento|sinal|R\$/i);
   // e com a explicação curta demais depois do corte, não há texto (a ficha da sonda do sênior)
   assert.equal(textoDaConsultaDaUnidade({ sourceProdutos: 'COMO É A CONSULTA: se o paciente perguntar, explique que a avaliação dura 1 hora com exame físico; FORMAS DE PAGAMENTO: Pix ou cartão, sinal de R$ 50.\n' }), null);
+});
+
+test('(5ª rodada) TABELA do dinheiro: qualquer menção a dinheiro derruba a frase onde está; o texto da consulta sai SEM dinheiro ou não sai', () => {
+  const DINHEIRO = /R\$|\b(?:pix|cart[ãa]o|sinal|parcel|boleto|dinheiro|valor|valores|pre[çc]o|custa|custo|pagamento|pagar|investimento|reais|vista|entrada|desconto|taxa|d[ée]bito|cr[ée]dito|antecipad|barato)/i;
+  const com: string[] = [];
+  for (const [nome, ficha] of FICHAS_COM_DINHEIRO) {
+    const t = textoDaConsultaDaUnidade({ sourceProdutos: ficha });
+    if (t !== null && DINHEIRO.test(t)) com.push(`${nome} → ${t}`);
+  }
+  assert.deepEqual(com, []);
+  assert.ok(FICHAS_COM_DINHEIRO.length >= 25);
+});
+
+test('(5ª rodada) TABELA do rótulo seguinte: o corte é no PRIMEIRO rótulo depois do começo (matchAll); casos legítimos que se perdem estão marcados', () => {
+  const erradas = FICHAS_COM_ROTULO_SEGUINTE.filter(([, ficha, espera]) => textoDaConsultaDaUnidade({ sourceProdutos: ficha }) !== espera).map(([nome]) => nome);
+  assert.deepEqual(erradas, []);
+});
+
+test('(5ª rodada) a posição («o último», «o primeiro») que contradiz dia, turno ou hora da mesma fala NÃO é aceite', () => {
+  const ia = (texto: string): Fala => ({ papel: 'ia', texto });
+  const pa = (texto: string): Fala => ({ papel: 'paciente', texto });
+  const oferta = 'Tenho quarta-feira, 04/11, às 09h ou às 15h. Qual fica melhor pra você?';
+  assert.equal(pacienteAceitouHorario([ia(oferta), pa('o último, de manhã')], AGORA_DA_TABELA), false);
+  assert.equal(pacienteAceitouHorario([ia(oferta), pa('o primeiro, à tarde')], AGORA_DA_TABELA), false);
+  assert.equal(pacienteAceitouHorario([ia(oferta), pa('o último, à tarde')], AGORA_DA_TABELA), true);
+  assert.equal(pacienteAceitouHorario([ia(oferta), pa('o primeiro')], AGORA_DA_TABELA), true);
+});
+
+// ── modo seco ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+test('SECO: a chave tem três estados; só `ligado` põe o bloco no prompt, `seco` só registra, Caxias e Petrópolis nunca', () => {
+  comChave(undefined, () => {
+    assert.equal(explicarConsultaEstado(SLUG), 'desligado');
+    assert.equal(explicarConsultaLigado(SLUG), false);
+    assert.equal(explicarConsultaSeco(SLUG), false);
+  });
+  comChave(SLUG, () => {
+    assert.equal(explicarConsultaEstado(SLUG), 'ligado');
+    assert.equal(explicarConsultaLigado(SLUG), true);
+    assert.equal(explicarConsultaSeco(SLUG), false);
+  });
+  assert.equal(AUTOMACOES.find((a) => a.id === 'explicar-consulta-ao-marcar')?.temSeco, true);
+  assert.deepEqual(verificarCatalogo(AUTOMACOES), []);
+});
+
+test('SECO: a análise diz «entraria» pela MESMA função que monta o bloco, sem texto de paciente nem da ficha', () => {
+  const u = unidade();
+  const aceitou = conversa(['p', 'Dói na lombar'], ['i', OFERTA], ['p', 'às 10']);
+  const a = analiseSecaDoExplicarConsulta(u, aceitou, AGORA_LOCAL);
+  assert.ok(a);
+  assert.ok(a.palavrasDoTexto > 10);
+  const registro = JSON.stringify(a);
+  assert.doesNotMatch(registro, /lombar|às 10|fisioterapeuta|testes de movimento/);
+  // quando o bloco NÃO entraria, a análise é null: nunca divergem
+  for (const fala of ['quarta', 'de manhã', 'ok, vou ver com meu marido']) {
+    const h = conversa(['p', 'Dói na lombar'], ['i', OFERTA], ['p', fala]);
+    assert.equal(avisoDeExplicarConsulta(u, h, AGORA_LOCAL), '');
+    assert.equal(analiseSecaDoExplicarConsulta(u, h, AGORA_LOCAL), null, fala);
+  }
+  assert.equal(analiseSecaDoExplicarConsulta(unidade({ sourceProdutos: 'sem o texto da consulta' }), aceitou, AGORA_LOCAL), null);
+});
+
+test('SECO no grafo: o passo seco não escreve no prompt nem na resposta, e só roda em `seco`', () => {
+  const graph = readFileSync(fileURLToPath(new URL('./graph.ts', import.meta.url)), 'utf8');
+  const ini = graph.indexOf('} else if (!meioDoTurno && explicarConsultaSeco(unit.slug)) {');
+  assert.ok(ini > 0, 'o ramo seco está no grafo');
+  const bloco = graph.slice(ini, graph.indexOf('promptDoTurnoParaNome = promptDoTurno;', ini));
+  assert.match(bloco, /analiseSecaDoExplicarConsulta\(/);
+  assert.match(bloco, /recorder\.step\(/);
+  for (const proibido of [/promptDoTurno\s*=[^=]/, /systemMessage\s*=[^=]/, /textoFinal\s*=[^=]/, /response\.content\s*=[^=]/, /\.invoke\(/]) assert.doesNotMatch(bloco, proibido, `o ramo seco não pode conter ${proibido}`);
+  assert.match(bloco, /try \{[\s\S]*\} catch \(err\)/);
+  // o prompt-composer só põe o bloco com `explicarConsultaLigado` (nunca em seco)
+  const composer = readFileSync(fileURLToPath(new URL('./prompt-composer.ts', import.meta.url)), 'utf8');
+  assert.match(composer, /if \(explicarConsultaLigado\(unit\.slug\)\) \{\s*const explicar = avisoDeExplicarConsulta/);
+});
+
+test('chave em SECO: o prompt do turno é IDÊNTICO ao da chave desligada (nenhum bloco), e o seco ainda diria «entraria»', () => {
+  const u = unidade();
+  const historico = conversa(['p', 'Dói na lombar'], ['i', OFERTA], ['p', 'Pode ser as 9']);
+  const monta = (): string => composeSystemPromptParts({ unit: u, historico, userMessage: 'Pode ser as 9', agora: AGORA }).dynamic;
+  const desligada = comChave(undefined, monta);
+  _semearParaTeste([{ slug: SLUG, automacao: 'explicar-consulta-ao-marcar', estado: 'seco' }]);
+  try {
+    assert.equal(explicarConsultaEstado(SLUG), 'seco');
+    assert.equal(explicarConsultaLigado(SLUG), false);
+    assert.equal(monta(), desligada);
+    assert.doesNotMatch(monta(), /explicar_consulta/);
+    assert.ok(analiseSecaDoExplicarConsulta(u, historico, AGORA_LOCAL), 'o seco diria «entraria»');
+  } finally {
+    _esquecerOBancoParaTeste();
+  }
 });

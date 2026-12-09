@@ -28,6 +28,14 @@ export const OFERTAS = {
   umComBotoes: 'Posso reservar quarta-feira, 04/11, às 09h pra você?\n[[botoes: Confirmar | Outro horário]]',
   /** botões só com o dia */
   botoesDia: 'Qual dia fica melhor pra marcar?\n[[botoes: Terça | Quinta]]',
+  /** duas opções em dois dias, as horas diferentes (quarta 9h, quinta 15h) */
+  doisDiasHorasDiferentes: `Tenho quarta-feira, 04/11, às 09h, ou quinta-feira, 05/11, às 15h. ${PERGUNTA}`,
+  /** hora com minuto, pergunta «Qual prefere?» */
+  comMinutoPrefere: 'Tenho quarta-feira, 04/11, às 10h15 ou às 15h. Qual prefere?',
+  /** UM horário e os botões «Pode ser | Prefiro outro» (as duas palavras são resposta, não horário) */
+  umComBotoesPodeSer: 'Posso reservar quarta-feira, 04/11, às 09h pra você?\n[[botoes: Pode ser | Prefiro outro]]',
+  /** UM horário e «Posso confirmar?» com os botões Confirmar / Outro horário */
+  umConfirmar: 'Tenho quarta-feira, 04/11, às 09h. Posso confirmar?\n[[botoes: Confirmar | Outro horário]]',
   /** outra pergunta no fim */
   outraPergunta: 'Tenho quarta-feira, 04/11, às 09h ou às 10h. Você tem convênio?',
 } as const;
@@ -114,6 +122,66 @@ export const ACEITE: CasoDeAceite[] = [
   [OFERTAS.botoesDia, 'terça e quinta', false],
   [OFERTAS.botoesDia, '9h', false],
   [OFERTAS.outraPergunta, 'sim', false],
+  // sondas do sênior (3ª e 4ª rodadas) e achados da lista, nos dois sentidos
+  [OFERTAS.mesmoDia, 'de manhã', false],
+  [OFERTAS.mesmoDia, 'ok, de manhã', false],
+  [OFERTAS.mesmoDia, 'pela manhã', false],
+  [OFERTAS.mesmoDia, 'manha', false],
+  [OFERTAS.mesmoDia, 'MANHÃ', false],
+  [OFERTAS.mesmoDia, 'quarta de manhã', false],
+  [OFERTAS.mesmoDia, 'quarta pela manhã, pode ser', false],
+  [OFERTAS.mesmoDia, 'Quarta', false],
+  [OFERTAS.mesmoDia, 'quarta sim', false],
+  [OFERTAS.mesmoDia, 'sim, quarta', false],
+  [OFERTAS.duasTardes, 'a tarde', false],
+  [OFERTAS.duasTardes, 'pode ser a tarde', false],
+  [OFERTAS.duasTardes, 'quarta à tarde', false],
+  [OFERTAS.mesmoDia, 'dia 04', false],
+  [OFERTAS.mesmoDia, 'pode ser dia 4', false],
+  [OFERTAS.mesmoDia, '04/11', false],
+  [OFERTAS.mesmoDia, 'beleza', false],
+  [OFERTAS.mesmoDia, 'ok vou ver com meu marido', false],
+  [OFERTAS.mesmoDia, 'às 11', false],
+  [OFERTAS.mesmoDia, 'sexta', false],
+  [OFERTAS.um, 'ok vou ver', false],
+  [OFERTAS.mesmoDia, 'pode ser às 10', true],
+  [OFERTAS.mesmoDia, '9:00', true],
+  [OFERTAS.mesmoDia, 'Às 9H', true],
+  [OFERTAS.mesmoDia, 'as 9', true],
+  [OFERTAS.mesmoDia, 'pode ser as 10h', true],
+  [OFERTAS.mesmoDia, 'quarta às 10', true],
+  [OFERTAS.mesmoDia, 'o segundo', true],
+  [OFERTAS.doisDiasHorasDiferentes, 'quinta', true],
+  [OFERTAS.doisDiasHorasDiferentes, 'pode ser quinta', true],
+  [OFERTAS.doisDiasHorasDiferentes, 'quarta', true],
+  [OFERTAS.doisDiasHorasDiferentes, 'à tarde', true],
+  [OFERTAS.doisDiasHorasDiferentes, 'de manhã', true],
+  [OFERTAS.manhaETarde, 'de manhã', true],
+  [OFERTAS.um, 'quarta sim', true],
+  [OFERTAS.comMinutoPrefere, '10h15', true],
+  [OFERTAS.comMinutoPrefere, 'às 15h', true],
+  [OFERTAS.comMinutoPrefere, '15', true],
+  [OFERTAS.comMinutoPrefere, '10:15', true],
+  [OFERTAS.umComBotoes, 'Confirmar', true],
+  [OFERTAS.umConfirmar, 'Confirmar', true],
+  [OFERTAS.umConfirmar, 'sim', true],
+  [OFERTAS.manhaETarde, 'o último, de manhã', false],
+  [OFERTAS.manhaETarde, 'o primeiro, à tarde', false],
+  [OFERTAS.manhaETarde, 'o primeiro, de manhã', true],
+  [OFERTAS.manhaETarde, 'o último, à tarde', true],
+  [OFERTAS.mesmoDia, 'o primeiro, às 10', false],
+  [OFERTAS.mesmoDia, 'o último, às 9', false],
+  [OFERTAS.mesmoDia, 'o primeiro, às 9', true],
+  [OFERTAS.mesmoDia, 'o primeiro e o último', false],
+  [OFERTAS.doisDias, 'o último, terça', false],
+  [OFERTAS.doisDias, 'o último, quinta', true],
+  [OFERTAS.comMinutoPrefere, '10h15 e 15', false],
+  [OFERTAS.comMinuto, '10h15 e 15', false],
+  [OFERTAS.mesmoDia, '9 ou 10', false],
+  [OFERTAS.umComBotoesPodeSer, 'Pode ser', true],
+  [OFERTAS.umComBotoesPodeSer, 'ok vou ver', false],
+  [OFERTAS.mesmoDia, 'a segunda', false],
+  [OFERTAS.amanha, 'pode ser amanhã', false],
 ];
 
 const PAGAMENTO = 'Formas de pagamento: Pix ou cartão em até 3x, com sinal de R$ 50 para reservar.';
@@ -142,4 +210,34 @@ export const FICHAS: CasoDeFicha[] = [
   ['rótulo sozinho e embaixo só uma linha em caixa alta', 'COMO É A CONSULTA:\nAVALIAÇÃO COMPLETA: conversa, exame físico, testes e plano de tratamento, em cerca de 1 hora de atendimento.\n', null],
   ['texto curto demais', 'COMO É A CONSULTA: Conversa e exame.\n', null],
   ['a ficha não tem o rótulo', `${PAGAMENTO}\n`, null],
+];
+
+const INSTRUCAO_DA_FICHA = 'COMO É A CONSULTA: se o paciente perguntar, explique que a avaliação dura 1 hora com exame físico e testes de movimento';
+const TEXTO_DIRETO = 'COMO É A CONSULTA: A avaliação dura 1 hora, com conversa, exame físico e testes de movimento';
+/**
+ * Qualquer menção a dinheiro derruba a frase onde está (e as seguintes): o texto da consulta sai SEM dinheiro, ou não sai (null). A tabela não fixa qual das duas, só que NÃO sobra dinheiro nele
+ * (a main devolvia null em todas; uma explicação mais curta também é segura). [nome, ficha]
+ */
+export const FICHAS_COM_DINHEIRO: Array<[nome: string, ficha: string]> = [
+  ...['; o valor é duzentos reais à vista.', ', e custa 250 reais.', '; investimento de 250 no dia.', '; o pagamento é feito na recepção.', ', no valor de 250.', '; a consulta custa duzentos e cinquenta.', '. Valor da consulta 250 reais.', '; aceitamos débito e crédito.', '; antecipado sai mais barato.', ' (preço: 250).', '; entrada de 50 no dia.', '; com desconto no Pix.', '; taxa de reserva de 30.', '; sai por 250 reais.', '. O pagamento é à vista.', '; sinal de 50.', '; parcelamos em 3 vezes.'].map(
+    (resto): [string, string] => [`instrução + «${resto.trim()}»`, `${INSTRUCAO_DA_FICHA}${resto}\n`],
+  ),
+  ...['; o valor é duzentos reais à vista.', '. Custa 250 reais.', '; pagamento na recepção.', '; investimento de 250.', '. Valor da consulta: 250.'].map((resto): [string, string] => [`texto direto + «${resto.trim()}»`, `${TEXTO_DIRETO}${resto}\n`]),
+  ['instrução + pagamento em caixa alta na linha', `${INSTRUCAO_DA_FICHA}; FORMAS DE PAGAMENTO: Pix ou cartão, sinal de R$ 50.\n`],
+  ['instrução + pagamento só com a inicial maiúscula', `${INSTRUCAO_DA_FICHA}. Formas de pagamento: Pix ou cartão.\n`],
+  ['instrução + travessão e «Valores»', `COMO É A CONSULTA: quando o paciente perguntar, diga que a avaliação dura 1 hora com exame físico e testes de movimento — Valores: R$ 250 antecipado.\n`],
+  ['instrução + barra vertical e «Pagamento»', `${INSTRUCAO_DA_FICHA} | Pagamento: Pix.\n`],
+  ['instrução + «valores:» em minúscula', `${INSTRUCAO_DA_FICHA}. valores: R$ 250.\n`],
+  ['instrução + pagamento sem dois-pontos', `${INSTRUCAO_DA_FICHA}, e o pagamento é no Pix ou cartão com sinal de 50 reais.\n`],
+];
+
+/** Os rótulos da ficha que se SEGUEM um ao outro: o texto acaba no PRIMEIRO rótulo depois do começo (`matchAll`), não só se o primeiro rótulo não estiver no começo. */
+export const FICHAS_COM_ROTULO_SEGUINTE: CasoDeFicha[] = [
+  ['rótulo no começo e outro depois, na mesma linha', 'COMO É A CONSULTA: AVALIAÇÃO COMPLETA: conversa, exame físico e testes de movimento em 1 hora. VALORES E CONDIÇÕES: consultar a recepção da clínica.\n', 'AVALIAÇÃO COMPLETA: conversa, exame físico e testes de movimento em 1 hora.'],
+  ['«Conte com…» é o texto, não instrução', 'COMO É A CONSULTA: Conte com uma avaliação de 1 hora, com exame físico, testes de movimento e plano para o seu caso.\n', 'Conte com uma avaliação de 1 hora, com exame físico, testes de movimento e plano para o seu caso.'],
+  ['«responda com o texto abaixo» e o texto embaixo', 'COMO É A CONSULTA: quando o paciente perguntar, responda com o texto abaixo\n"A avaliação dura 1 hora, com exame físico, testes de movimento e plano de tratamento."\n', 'A avaliação dura 1 hora, com exame físico, testes de movimento e plano de tratamento.'],
+  // PERDE um texto legítimo, de propósito (lado seguro: «Durante o atendimento:» é lido como outro rótulo da ficha, e o texto que fosse dele não entra no prompt)
+  ['«Durante o atendimento:» embaixo → sem texto (lado seguro)', 'COMO É A CONSULTA:\nDurante o atendimento: o fisioterapeuta ouve a sua história, faz testes de movimento e monta o plano.\n', null],
+  // PERDE um texto legítimo, de propósito: «sinal» e «valor» cortam em qualquer sentido
+  ['«sinal» no sentido clínico corta o texto (lado seguro)', 'COMO É A CONSULTA: A avaliação dura 1 hora e o especialista investiga a causa da dor, com exame físico e testes de movimento, sem sinal de cirurgia.\n', null],
 ];

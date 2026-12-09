@@ -15,7 +15,7 @@ import { zodToJsonSchema } from 'zod-to-json-schema';
 import { TraceRecorder } from './trace-recorder.js';
 import { getActiveConfig } from './config.js';
 import { composeSystemPromptForUnit, composeSystemPromptPartsForUnit, precosDaConsulta, sinalDaUnidade } from './prompt-composer.js';
-import { explicarConsultaLigado, promptTemExplicarConsulta } from './explicar-consulta.js';
+import { analiseSecaDoExplicarConsulta, explicarConsultaLigado, explicarConsultaSeco, promptTemExplicarConsulta } from './explicar-consulta.js';
 import { createKommoClient } from '../services/kommo.service.js';
 import { listEnabledLeadFieldRules } from '../services/lead-field-rules.service.js';
 import { createChatModel, invokeChatModel, LlmRecusaError } from '../services/openai.service.js';
@@ -996,6 +996,20 @@ export async function buildAgentGraph(
         title: '📖 Explicar a consulta: bloco entrou (paciente escolheu o horário e a conversa ainda não explicou a consulta)',
         payload: { unidade: unit.slug },
       });
+    } else if (!meioDoTurno && explicarConsultaSeco(unit.slug)) {
+      // SECO: o prompt NÃO leva o bloco; só um passo diz que ele entraria (motivo e contagem, sem texto de paciente nem da ficha). Falha da conferência nunca vira falha da resposta.
+      try {
+        const seca = analiseSecaDoExplicarConsulta(unit, falas, agoraLocalISO(fusoDaUnidade(unit), agoraDoTurno));
+        if (seca) {
+          await recorder.step({
+            kind: 'THINKING',
+            title: seca.titulo,
+            payload: { seco: true, entraria: true, reconhecedor: seca.reconhecedor, palavrasDoTexto: seca.palavrasDoTexto, unidade: unit.slug },
+          });
+        }
+      } catch (err) {
+        logger.warn({ err, unit: unit.slug }, 'explicar a consulta (seco): a conferência falhou — o prompt segue como estava');
+      }
     }
     promptDoTurnoParaNome = promptDoTurno;
     sim?.aoMontarPrompt?.(promptDoTurno);
