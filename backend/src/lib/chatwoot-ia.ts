@@ -27,6 +27,7 @@ import { chamar, contaChatwootDoAmbiente, contasDoChatwoot, contextoDoAmbiente, 
 import { automacaoNaCaixa, caixasCloudDaAutomacao, caixasDaAutomacao, configDaUnidade, contaDaCaixa, contaDaUnidade, unidadeDaCaixa } from './chatwoot-unidades.js';
 import { CAIXAS_REGUA } from './chatwoot-regua.js';
 import { FERRAMENTAS_QUE_GRAVAM } from './chatwoot-um-cerebro.js';
+import { ultimaSaidaDaConversa, type UltimaSaida } from './chatwoot-trava-horario.js';
 import { aplicarEtiqueta, eventoDeEtiqueta, portasDaPonte, type PortasDaPonte } from './chatwoot-etiquetas.js';
 import { ETIQUETA_PAUSA, eventoDePausa, eventoDeReativacao, pausar, portaDaPausaDoChatwoot, reativar, type PortaDaPausa } from './chatwoot-pausa.js';
 import { aplicarResolucao, eventoDeResolucao, portasDoResolver, type PortasDoResolver } from './chatwoot-resolver.js';
@@ -261,7 +262,7 @@ export interface PortasDaIa {
    * (`kommoNaoAtendeCaixa`) pede assim, porque lá o cartão não segura ninguém. Ausente: vale o da unidade (`kommoCortado`).
    */
   tratamentoNaFranquia?(unit: Unit, telefone: string, estrito?: boolean): Promise<string | null>;
-  sofia(unit: Unit, falas: Fala[], pedido: { conversa: number; modo: ModoDaSofia; lida: ConversaLida; continuacao?: string; contexto?: string | null }): Promise<ResultadoDaSofia | null>;
+  sofia(unit: Unit, falas: Fala[], pedido: { conversa: number; modo: ModoDaSofia; lida: ConversaLida; continuacao?: string; contexto?: string | null; ultimaSaida?: UltimaSaida | null }): Promise<ResultadoDaSofia | null>;
   /**
    * O bloco «o que o sistema já sabe deste paciente» (cadastro antigo + outras conversas do MESMO contato/telefone), ou null. Só LÊ; nunca lança. Com a chave
    * `chatwoot-contexto-paciente` desligada devolve null sem chamar nada; em «só no papel» calcula e registra os números mas devolve null. Opcional: os testes
@@ -937,7 +938,8 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
     }
     // desligado: não chama nada
   }
-  const r = await p.sofia(unit, falas, { conversa: m.conversa, modo, lida, ...(contexto ? { contexto } : {}) });
+  const ultimaSaida = ultimaSaidaDaConversa(mensagens);
+  const r = await p.sofia(unit, falas, { conversa: m.conversa, modo, lida, ...(contexto ? { contexto } : {}), ...(ultimaSaida ? { ultimaSaida } : {}) });
   if (!r) {
     // o paciente ficaria sem resposta e sem aviso: no ligado a equipe é avisada (no seco o erro já está no log)
     if (modo === 'ligado') await p.nota(m.conversa, '⚠ A Sofia não conseguiu responder agora (falha do modelo ou das ferramentas). A mensagem do paciente está sem resposta: responda por aqui.').catch(() => undefined);

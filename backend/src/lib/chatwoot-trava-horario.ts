@@ -17,20 +17,26 @@
  *        refaz uma vez; aqui o corte em código é o caminho mais seguro, nenhuma chamada a mais);
  *      · sem voltas sobrando no laço para reconsultar: só o horário que passou sai (em código); os outros motivos deixam a resposta passar.
  *
- * DIFERENÇA CONHECIDA em relação ao Kommo: o laço do CRM só guarda as ferramentas do TURNO EM CURSO (o histórico são as falas, sem os resultados de
- * ferramentas de turnos antigos). Por isso «consulta vencida» (a de um turno antigo, com carimbo de mais de 3 h ou de outro dia) não existe aqui, e
- * «sem consulta» também pega o horário repetido minutos depois de uma consulta feita em turno anterior (o Kommo deixaria passar). Custo: uma
- * reconsulta a mais, nunca uma resposta errada.
+ * DIFERENÇA em relação ao Kommo: o laço do CRM só guarda as ferramentas do TURNO EM CURSO (o histórico são as falas, sem os resultados de ferramentas de turnos
+ * antigos). Por isso «consulta vencida» (a de um turno antigo) não chega a existir aqui: o que o Kommo deixaria passar por ter uma consulta recente de turno anterior,
+ * aqui é «sem consulta» e reconsulta — a não ser na única tolerância abaixo. Custo: uma reconsulta a mais, nunca uma resposta errada.
  *
- * Para não trocar uma CONFIRMAÇÃO por uma reoferta, o «sem consulta» num horário que uma fala anterior da Sofia já tinha oferecido deixa a resposta passar
- * (`repeteOfertaAnterior`; em «só no papel» a linha registra `faria: deixar-passar`). Horário que passou e «manhã ou tarde?» não têm essa tolerância.
+ * TOLERÂNCIA ESTREITA (só o «sem consulta»; horário que passou e «manhã ou tarde?» nunca a têm): a resposta que só CONFIRMA o que o paciente escolheu («pode ser 8h» →
+ * «Pode ser quinta 10/12 às 8h?») não vira reoferta. Passa SOMENTE se TODAS as condições valem:
+ *  1. a ÚLTIMA mensagem que saiu da clínica na conversa (`ultimaSaidaDaConversa`) é da Sofia (robô da Sofia ou publicada com a marca `dd_sofia`); equipe, celular,
+ *     lembrete, modelo da régua e histórico antigo da Sofia sem a marca NÃO contam (lado seguro: reconsulta);
+ *  2. essa mensagem saiu há no máximo `VALIDADE_DA_CONSULTA_MIN` minutos e no MESMO dia (a mesma validade que o Kommo dá a uma consulta à agenda);
+ *  3. TODO horário da resposta (com dia conhecido) está nessa mensagem, com o dia resolvido pela data EM QUE ELA SAIU — «amanhã às 8h» dito antes não é o amanhã de hoje,
+ *     e «sexta» sem data dita numa sexta não tem dia conhecido: não tolera.
+ * Em «só no papel» a linha registra os fatos (`ultimaSaida`, `idadeUltimaSaidaMin`, `repeteUltimaOferta`, `dentroDoPrazo`, `tolerada`) para separar a confirmação
+ * legítima da repetição antiga. LIMITE: a tolerância não sabe se a oferta original teve consulta à agenda; a oferta feita sem consulta é pega no turno dela.
  *
  * Nada aqui fala com o paciente nem grava no Chatwoot; o único efeito é a linha do «só no papel» e a chamada a `consultar_horarios` (só leitura).
  */
 import type { AIMessage, BaseMessage } from '@langchain/core/messages';
 import type { Unit } from '@prisma/client';
 import { agoraLocalISO } from '../agent/consulta-que-passou.js';
-import { consultasDaAgenda, horariosOferecidos, ofertaDaConsultaDoTurno, reconsultaDaAgenda, semHorarioPassado, semPerguntaDeTurno, travaDoHorario } from '../agent/horario-oferecido.js';
+import { consultaAindaVale, consultasDaAgenda, horariosOferecidos, ofertaDaConsultaDoTurno, reconsultaDaAgenda, semHorarioPassado, semPerguntaDeTurno, travaDoHorario } from '../agent/horario-oferecido.js';
 import { pacienteEncerrou } from '../agent/paciente-encerrou.js';
 import { ferramentasDoTurno } from '../agent/repeticao.js';
 import { estadoDaAutomacao, type Estado } from './automacoes-estado.js';
@@ -84,12 +90,55 @@ export type TravaDaResposta = (p: PedidoDaTrava) => VereditoDaResposta;
 
 export type RegistroDaTrava = (unit: { id: string; slug: string }, automacao: string, s: Parameters<typeof registrarSimulacao>[2]) => void;
 
-/** Todo horário da resposta (com dia conhecido) já foi oferecido por uma fala ANTERIOR da Sofia nesta conversa? */
-function repeteOfertaDeFalaAnterior(falas: DadosDaTrava['falas'], ofertas: ReadonlyArray<{ data: string | null; hora: string }>, agoraLocal: string): boolean {
-  if (ofertas.length === 0) return false;
-  const antes = new Set<string>();
-  for (const f of falas) if (f.role === 'assistant') for (const o of horariosOferecidos(f.content, agoraLocal)) if (o.data) antes.add(`${o.data}T${o.hora}`);
-  return ofertas.every((o) => o.data !== null && antes.has(`${o.data}T${o.hora}`));
+/** A última mensagem PÚBLICA que saiu da clínica na conversa, e de quem era. */
+export interface UltimaSaida {
+  deSofia: boolean;
+  texto: string;
+  /** quando saiu (ms desde 1970, `created_at` do Chatwoot) */
+  emMs: number;
+}
+
+/**
+ * A última mensagem pública que SAIU da clínica (nota privada, paciente, atividade e a mensagem de espera da demora não contam), com o dia e a hora em que saiu e se era da
+ * Sofia: o robô «Sofia» do Chatwoot, ou o usuário conector com a marca `content_attributes.dd_sofia` (a mesma regra do rótulo «✨ Sofia (IA)»). Modelo aprovado (tipo 3),
+ * equipe, eco do celular e conector sem marca são «de outro». Sem `created_at` válido, null (não dá para datar: sem tolerância).
+ */
+export function ultimaSaidaDaConversa(mensagens: ReadonlyArray<any>): UltimaSaida | null {
+  for (let i = mensagens.length - 1; i >= 0; i--) {
+    const m = mensagens[i];
+    const tipo = Number(m?.message_type);
+    if (m?.private === true || (tipo !== 1 && tipo !== 3)) continue;
+    const ca = m?.content_attributes && typeof m.content_attributes === 'object' ? m.content_attributes : {};
+    if (ca.demora_espera) continue;
+    const emMs = Number(m?.created_at) * 1000;
+    if (!Number.isFinite(emMs) || emMs <= 0) return null;
+    const quem = String(m?.sender?.type ?? m?.sender_type ?? '').toLowerCase().replace(/[^a-z]/g, '');
+    const deSofia = tipo === 1 && (quem === 'agentbot' || (!!ca.dd_sofia && (quem === 'user' || quem === '')));
+    return { deSofia, texto: typeof m?.content === 'string' ? m.content : '', emMs };
+  }
+  return null;
+}
+
+export interface FatosDaTolerancia {
+  ultimaSaida: 'sofia' | 'outro' | 'nenhuma';
+  idadeUltimaSaidaMin: number | null;
+  /** todo horário da resposta (com dia conhecido) está na última saída, com o dia resolvido pela data em que ela saiu */
+  repeteUltimaOferta: boolean;
+  dentroDoPrazo: boolean;
+}
+
+/** Os fatos que decidem a tolerância (ver o topo do arquivo). Pura. */
+export function fatosDaTolerancia(a: { ultimaSaida: UltimaSaida | null; ofertas: ReadonlyArray<{ data: string | null; hora: string }>; agora: Date; agoraLocal: string; fuso: string }): FatosDaTolerancia {
+  const u = a.ultimaSaida;
+  if (!u) return { ultimaSaida: 'nenhuma', idadeUltimaSaidaMin: null, repeteUltimaOferta: false, dentroDoPrazo: false };
+  const saiuLocal = agoraLocalISO(a.fuso, new Date(u.emMs));
+  const oferecidos = new Set(horariosOferecidos(u.texto, saiuLocal).filter((o) => o.data !== null).map((o) => `${o.data}T${o.hora}`));
+  return {
+    ultimaSaida: u.deSofia ? 'sofia' : 'outro',
+    idadeUltimaSaidaMin: Math.max(0, Math.round((a.agora.getTime() - u.emMs) / 60_000)),
+    repeteUltimaOferta: a.ofertas.length > 0 && a.ofertas.every((o) => o.data !== null && oferecidos.has(`${o.data}T${o.hora}`)),
+    dentroDoPrazo: consultaAindaVale(saiuLocal, a.agoraLocal),
+  };
 }
 
 export interface DadosDaTrava {
@@ -97,6 +146,8 @@ export interface DadosDaTrava {
   conversa: number;
   /** as falas que o modelo leu (o fim «obrigado» do paciente não recebe horário: a trava nem entra, como no Kommo) */
   falas: ReadonlyArray<{ role: 'user' | 'assistant'; content: string }>;
+  /** a última mensagem que saiu da clínica (`ultimaSaidaDaConversa`); ausente = sem tolerância nenhuma */
+  ultimaSaida?: UltimaSaida | null;
   estado: Estado;
   /** o relógio (só o teste fixa) */
   agora?: () => Date;
@@ -119,7 +170,8 @@ export function criarTravaDoHorario(d: DadosDaTrava): TravaDaResposta | null {
 
   return ({ texto, historico, voltasRestantes }) => {
     try {
-      const agoraLocal = agoraLocalISO(fusoDaUnidade(d.unit), d.agora?.());
+      const agora = d.agora?.() ?? new Date();
+      const agoraLocal = agoraLocalISO(fusoDaUnidade(d.unit), agora);
       const consultas = consultasDaAgenda(historico);
       const v = travaDoHorario({ texto, agoraLocal, consultas, ferramentas: ferramentasDoTurno(historico), jaReconsultou });
       if (!v) return seguir(texto);
@@ -128,12 +180,11 @@ export function criarTravaDoHorario(d: DadosDaTrava): TravaDaResposta | null {
       const consultouNoTurno = consultas.some((c) => c.noTurno);
       const ofertas = horariosOferecidos(texto, agoraLocal);
       const horarios = ofertas.map((o) => `${o.data ?? '?'}T${o.hora}`);
-      // «sem consulta» num horário que a Sofia JÁ tinha oferecido em fala anterior (o paciente escolheu: «pode ser 8h» → «Pode ser quinta 10/12 às 8h?»): o laço do CRM não
-      // guarda a consulta do turno antigo, então a trava a daria por inexistente e a reconsulta faria a Sofia oferecer outros horários em vez de confirmar o escolhido.
-      // Esse repetido NÃO é cortado (a marcação confere o horário na franquia de novo); horário que passou ou dia errado seguem pegos porque não são «sem consulta».
-      const repeteOfertaAnterior = codigo === 'sem-consulta' && repeteOfertaDeFalaAnterior(d.falas, ofertas, agoraLocal);
-      const faria = repeteOfertaAnterior ? 'deixar-passar' : v.acao;
-      logger.info({ conversa: d.conversa, unit: d.unit.slug, modo: d.estado, codigo, acao: faria, consultouNoTurno, repeteOfertaAnterior, horarios }, `${ID_TRAVA_HORARIO}: ${d.estado === 'ligado' ? (repeteOfertaAnterior ? 'deixou passar' : 'agiu') : 'só no papel — agiria'}: ${v.motivo}`);
+      // TOLERÂNCIA ESTREITA do «sem consulta» (ver o topo do arquivo): a confirmação do que o paciente escolheu não vira reoferta
+      const fatos = fatosDaTolerancia({ ultimaSaida: d.ultimaSaida ?? null, ofertas, agora, agoraLocal, fuso: fusoDaUnidade(d.unit) });
+      const tolerada = codigo === 'sem-consulta' && fatos.ultimaSaida === 'sofia' && fatos.dentroDoPrazo && fatos.repeteUltimaOferta;
+      const faria = tolerada ? 'deixar-passar' : v.acao;
+      logger.info({ conversa: d.conversa, unit: d.unit.slug, modo: d.estado, codigo, acao: faria, consultouNoTurno, tolerada, ...fatos, horarios }, `${ID_TRAVA_HORARIO}: ${d.estado === 'ligado' ? (tolerada ? 'deixou passar' : 'agiu') : 'só no papel — agiria'}: ${v.motivo}`);
 
       if (d.estado === 'seco') {
         // SÓ NO PAPEL: a resposta sai como veio. Uma linha por turno (o instante do turno vai no alvo): `valor` é JSON para a consulta de SQL.
@@ -141,14 +192,14 @@ export function criarTravaDoHorario(d: DadosDaTrava): TravaDaResposta | null {
           leadId: leadDaConversaChatwoot(d.conversa),
           acao: 'pularia',
           alvo: `${codigo}@${agoraLocal}`,
-          valor: { codigo, faria, horarios, consultouNoTurno, consultasNoTurno: consultas.filter((c) => c.noTurno).length, repeteOfertaAnterior },
+          valor: { codigo, faria, horarios, consultouNoTurno, consultasNoTurno: consultas.filter((c) => c.noTurno).length, ...fatos, tolerada },
           motivo: v.motivo,
         });
         return seguir(texto);
       }
 
       // LIGADO
-      if (repeteOfertaAnterior) return seguir(texto);
+      if (tolerada) return seguir(texto);
       if (v.acao === 'reconsultar') {
         // uma volta para a ferramenta e outra para o modelo escrever, e uma de folga: sem isso o laço acabaria sem resposta final
         if (voltasRestantes >= 2) {

@@ -66,7 +66,7 @@ import { estadoDaAutomacao, type Estado } from './automacoes-estado.js';
 import { registrarSimulacao } from './so-no-papel.js';
 import { fusoDaUnidade } from './fuso.js';
 import { ID_PRECO_UNICO, textoDosValores, valoresForaDaConfiguracao } from './chatwoot-preco-unico.js';
-import { criarTravaDoHorario, estadoDaTravaDoHorario } from './chatwoot-trava-horario.js';
+import { criarTravaDoHorario, estadoDaTravaDoHorario, type UltimaSaida } from './chatwoot-trava-horario.js';
 import type { SandboxAction, rodarTesteDaSofia } from '../controllers/playground.controller.js';
 
 export type { ConversaLida, PortaDoChatwoot };
@@ -660,6 +660,8 @@ export interface PedidoDaSofia {
   agora?: () => Date;
   /** o que o sistema já sabe DESTE paciente (cadastro antigo, outras conversas): vai no preâmbulo. Só com a chave `chatwoot-contexto-paciente` LIGADA. */
   contexto?: string | null;
+  /** a última mensagem pública que saiu da clínica (`ultimaSaidaDaConversa`): só a trava do horário a usa, para não trocar a confirmação do horário escolhido por uma reoferta */
+  ultimaSaida?: UltimaSaida | null;
 }
 
 export interface ResultadoDaSofia {
@@ -719,6 +721,7 @@ export async function rodarSofiaDoChatwoot(p: PedidoDaSofia, deps: DepsDaRodada)
     unit: p.unit,
     conversa: p.conversa,
     falas: p.falas,
+    ultimaSaida: p.ultimaSaida,
     estado: p.continuacao ? 'desligado' : (deps.travaHorario ?? estadoDaTravaDoHorario(p.unit.slug)),
     agora: deps.agora ?? p.agora,
     simular: deps.simular,

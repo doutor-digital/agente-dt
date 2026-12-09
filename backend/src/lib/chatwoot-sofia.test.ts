@@ -9,6 +9,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { z } from 'zod';
+import { AIMessage, HumanMessage, type BaseMessage } from '@langchain/core/messages';
 import { DynamicStructuredTool } from '@langchain/core/tools';
 import type { Unit } from '@prisma/client';
 import {
@@ -575,6 +576,52 @@ test('trava do horário: DESLIGADA o laço não recebe o gancho (o resultado é 
   const fora = captura();
   await rodarSofiaDoChatwoot(pedido({ unit: unidade({ spineEnabled: false }) }), { rodarTeste: fora.rodarTeste, travaHorario: 'ligado' });
   assert.equal('travaDaResposta' in fora.vistas[0], false, 'sem agenda conectada: sem gancho');
+});
+
+test('trava do horário: a fiação entrega as falas, a última saída da clínica e o relógio à trava (o gancho decide como a trava decide)', async () => {
+  const AGORA = new Date('2026-12-09T13:00:00Z'); // 10:00 em Belém
+  const OFERTA = 'Tenho quinta-feira, 10/12, às 8h ou às 15h. Qual fica melhor?';
+  const CONFIRMA = 'Pode ser quinta 10/12 às 8h? Me confirma seu nome completo.';
+  let gancho: ((p: { texto: string; historico: BaseMessage[]; voltasRestantes: number }) => { acao: string; texto?: string }) | undefined;
+  const rodarTeste = (async (_u: Unit, _f: unknown, opts: any) => {
+    gancho = opts.travaDaResposta;
+    return { ok: true as const, reply: 'Oi', actions: [], timeline: [], meta: { base: 'vivo' as const, model: 'x', iterations: 1, totalLatencyMs: 1, tokens: null, costUsd: null } };
+  }) as never;
+  const pedido = (extra: { falas?: Array<{ role: 'user' | 'assistant'; content: string }>; ultimaSaida?: { deSofia: boolean; texto: string; emMs: number } } = {}) => ({
+    unit: unidade(),
+    falas: extra.falas ?? [{ role: 'user' as const, content: 'quero marcar' }, { role: 'assistant' as const, content: OFERTA }, { role: 'user' as const, content: 'pode ser 8h' }],
+    conversa: CONVERSA,
+    modo: 'ligado' as const,
+    lida: lida(),
+    chat: chatFalso().chat,
+    ...(extra.ultimaSaida ? { ultimaSaida: extra.ultimaSaida } : {}),
+  });
+  const decide = (texto: string) => gancho!({ texto, historico: [new HumanMessage('pode ser 8h'), new AIMessage(texto)], voltasRestantes: 5 });
+  const saida = { deSofia: true, texto: OFERTA, emMs: AGORA.getTime() - 20 * 60_000 };
+
+  // com a última saída DA SOFIA, há 20 min, e o relógio da rodada: a confirmação passa
+  await rodarSofiaDoChatwoot(pedido({ ultimaSaida: saida }), { rodarTeste, travaHorario: 'ligado', agora: () => AGORA });
+  assert.deepEqual(decide(CONFIRMA), { acao: 'seguir', texto: CONFIRMA });
+  // sem a última saída (a fiação não a entregou): reconsulta
+  await rodarSofiaDoChatwoot(pedido(), { rodarTeste, travaHorario: 'ligado', agora: () => AGORA });
+  assert.equal(decide(CONFIRMA).acao, 'consultar');
+  // o relógio das deps vale sobre o do pedido; o do pedido vale quando as deps não trazem o seu; dias depois a oferta já não está no prazo
+  const DEPOIS = () => new Date(AGORA.getTime() + 10 * 86_400_000);
+  await rodarSofiaDoChatwoot({ ...pedido({ ultimaSaida: saida }), agora: DEPOIS }, { rodarTeste, travaHorario: 'ligado', agora: () => AGORA });
+  assert.deepEqual(decide(CONFIRMA), { acao: 'seguir', texto: CONFIRMA }, 'o relógio das deps vence');
+  await rodarSofiaDoChatwoot({ ...pedido({ ultimaSaida: saida }), agora: DEPOIS }, { rodarTeste, travaHorario: 'ligado' });
+  assert.equal(decide(CONFIRMA).acao, 'consultar', 'o relógio do pedido, 10 dias depois: fora do prazo');
+  await rodarSofiaDoChatwoot({ ...pedido({ ultimaSaida: saida }), agora: () => AGORA }, { rodarTeste, travaHorario: 'ligado' });
+  assert.deepEqual(decide(CONFIRMA), { acao: 'seguir', texto: CONFIRMA }, 'o relógio do pedido, dentro do prazo');
+  // «só no papel»: a linha vai para o `simular` das deps (a fiação do registro) e a resposta sai como veio
+  const linhas: Array<{ automacao: string; alvo: string }> = [];
+  await rodarSofiaDoChatwoot(pedido(), { rodarTeste, travaHorario: 'seco', agora: () => AGORA, simular: ((_u: unknown, automacao: string, l: { alvo: string }) => void linhas.push({ automacao, alvo: l.alvo })) as never });
+  assert.deepEqual(decide(CONFIRMA), { acao: 'seguir', texto: CONFIRMA });
+  assert.deepEqual(linhas, [{ automacao: 'chatwoot-trava-horario', alvo: 'sem-consulta@2026-12-09T10:00' }]);
+  // o paciente agradeceu/encerrou: as falas chegam à trava e ela nem entra
+  gancho = undefined;
+  await rodarSofiaDoChatwoot(pedido({ falas: [{ role: 'user' as const, content: 'quero marcar' }, { role: 'assistant' as const, content: 'Sua consulta está marcada para amanhã às 9h.' }, { role: 'user' as const, content: 'Obrigado!' }] }), { rodarTeste, travaHorario: 'ligado', agora: () => AGORA });
+  assert.equal(gancho, undefined);
 });
 
 test('baixa do sinal de conversa do Chatwoot: pago = etiqueta «pagou-antecipado» + nota; vencido = só a nota; nunca mexe em atributo', async () => {
