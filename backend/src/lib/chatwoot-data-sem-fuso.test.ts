@@ -22,11 +22,14 @@ class No {
 }
 class P {
   nodeType = 1;
+  attrs: Record<string, string> = {};
   filho: No | null;
   constructor(texto: string) { this.filho = new No(texto); }
   get firstChild() { return this.filho; }
   get textContent() { return this.filho?.nodeValue ?? ''; }
   set textContent(v: string) { this.filho = new No(v); }
+  hasAttribute(k: string) { return k in this.attrs; }
+  setAttribute(k: string, v: string) { this.attrs[k] = v; }
 }
 class Caixa {
   attrs: Record<string, string> = {};
@@ -37,8 +40,8 @@ class Caixa {
   dispatchEvent(e: { type: string }) { this.eventos.push(e.type); return true; }
 }
 class Linha {
-  constructor(public ps: P[], public caixa: Caixa | null = null) {}
-  querySelectorAll(sel: string) { return sel === 'p' ? this.ps : []; }
+  constructor(public ps: P[], public caixa: Caixa | null = null, public titulosDentro = 1) {}
+  querySelectorAll(sel: string) { return sel === 'p' ? this.ps : sel === 'h4' ? Array.from({ length: this.titulosDentro }, () => ({})) : []; }
   querySelector(sel: string) { return sel === 'input[type="date"]' ? this.caixa : null; }
 }
 // o título: `<span>Data da consulta <div>balão de ajuda…</div></span>` — o texto PRÓPRIO é o 1º filho; o balão é outro nó
@@ -55,17 +58,20 @@ const DEFS: Def[] = [
   { attribute_key: 'hora_consulta', attribute_display_name: 'Hora da consulta', attribute_display_type: 'text' },
 ];
 
-function montar(o: { attrs: Record<string, unknown>; titulos: Titulo[]; caminho?: string; defs?: Def[] | null; semGetter?: boolean; escondido?: boolean; env?: NodeJS.ProcessEnv }) {
+function montar(o: { attrs: Record<string, unknown>; titulos: Titulo[]; caminho?: string; defs?: Def[] | null; defsContato?: Def[]; semGetter?: boolean; escondido?: boolean; env?: NodeJS.ProcessEnv }) {
+  const varreduras = { n: 0 };
   const timers: Array<() => void> = [];
   const win: Record<string, unknown> = {};
   win.top = win;
   const getters: Record<string, unknown> = { getSelectedChat: { id: 2855, custom_attributes: o.attrs } };
-  if (!o.semGetter) getters['attributes/getAttributesByModel'] = (m: string) => (m === 'conversation_attribute' ? (o.defs === undefined ? DEFS : o.defs) : []);
+  if (!o.semGetter) getters['attributes/getAttributesByModel'] = (m: string) => (m === 'conversation_attribute' ? (o.defs === undefined ? DEFS : o.defs) : m === 'contact_attribute' ? (o.defsContato ?? []) : []);
   const doc = {
     documentElement: {},
     hidden: !!o.escondido,
     getElementById: (id: string) => (id === 'app' ? { __vue_app__: { config: { globalProperties: { $store: { getters } } } } } : null),
-    querySelectorAll: (sel: string) => (sel === 'h4 span' ? o.titulos : []),
+    querySelectorAll: (sel: string) => { if (sel === 'h4 span') varreduras.n++; return sel === 'h4 span' ? o.titulos : []; },
+    // p[data-dd-dia-p]: algum texto já trocado por nós na tela
+    querySelector: (sel: string) => (sel === 'p[data-dd-dia-p]' ? (o.titulos.flatMap((t) => t.linha?.ps ?? []).find((p) => p.hasAttribute('data-dd-dia-p')) ?? null) : null),
     addEventListener: () => {},
   };
   const loc = { pathname: o.caminho ?? '/app/accounts/1/conversations/2855' };
@@ -77,7 +83,7 @@ function montar(o: { attrs: Record<string, unknown>; titulos: Titulo[]; caminho?
   const rodar = () => { const t = timers.splice(0); t.forEach((f) => f()); };
   // o Vue mexeu na tela: o MutationObserver dispara e agenda uma passada
   const mutar = () => { obs.forEach((x) => x.f()); rodar(); };
-  return { rodar, mutar, getters };
+  return { rodar, mutar, getters, varreduras };
 }
 
 const ERRADO = () => new Date('2026-12-05').toLocaleDateString(); // o que o Chatwoot mostra hoje (new Date(valor).toLocaleDateString())
@@ -107,6 +113,55 @@ test('o Vue reescreve o texto errado de novo (mudou de conversa/valor): a próxi
   p.textContent = ERRADO(); // o Vue pôs o texto errado (setElementText)
   t.mutar();
   assert.equal(p.textContent, CERTO());
+});
+
+test('o Vue NÃO reescreve (o texto que ele calcula é igual ao anterior): ao trocar para uma conversa cujo valor o Chatwoot já mostra certo, o texto nosso é desfeito', () => {
+  const p = new P(ERRADO()); // conversa A: '2026-12-05' → Vue desenhou o texto errado
+  const attrs: Record<string, unknown> = { data_consulta: '2026-12-05' };
+  const t = montar({ attrs, titulos: [new Titulo('Data da consulta', new Linha([p]))] });
+  t.rodar();
+  assert.equal(p.textContent, CERTO());
+  // conversa B: instante de 04/12 (gravado pelo próprio Chatwoot); o Vue vê o MESMO texto de antes e não toca no DOM, que continua com o nosso «05/12»
+  const instante = '2026-12-04T03:00:00.000Z';
+  const natural = new Date(instante).toLocaleDateString();
+  assert.equal(natural, ERRADO(), 'pré-condição: o Chatwoot mostraria o mesmo texto que mostrou para A');
+  (t.getters.getSelectedChat as { custom_attributes: Record<string, unknown> }).custom_attributes = { data_consulta: instante };
+  t.mutar();
+  assert.equal(p.textContent, natural, 'volta ao que o Chatwoot mostraria para 04/12');
+  // e voltando a uma conversa só-data, corrige de novo
+  (t.getters.getSelectedChat as { custom_attributes: Record<string, unknown> }).custom_attributes = { data_consulta: '2026-12-05' };
+  t.mutar();
+  assert.equal(p.textContent, CERTO());
+});
+
+test('rótulo que também é atributo de DATA do contato é ambíguo: não se mexe', () => {
+  const p = new P(ERRADO());
+  const t = montar({
+    attrs: { data_consulta: '2026-12-05' },
+    defsContato: [{ attribute_key: 'x', attribute_display_name: 'Data da consulta', attribute_display_type: 'date' }],
+    titulos: [new Titulo('Data da consulta', new Linha([p]))],
+  });
+  t.rodar();
+  assert.equal(p.textContent, ERRADO());
+});
+
+test('o contêiner da «linha» tem mais de um título (o HTML do Chatwoot mudou): não se mexe em nada', () => {
+  const p = new P(ERRADO());
+  const caixa = new Caixa('2026-12-04');
+  const t = montar({ attrs: { data_consulta: '2026-12-05' }, titulos: [new Titulo('Data da consulta', new Linha([p], caixa, 2))] });
+  t.rodar();
+  assert.equal(p.textContent, ERRADO());
+  assert.equal(caixa.value, '2026-12-04');
+  assert.deepEqual(caixa.eventos, []);
+});
+
+test('conversa sem nenhum valor de data e nada nosso na tela: nem varre o documento; com valor, varre', () => {
+  const sem = montar({ attrs: { etapa: 'Agendado', data_consulta: '' }, titulos: [] });
+  sem.mutar();
+  assert.equal(sem.varreduras.n, 0);
+  const com = montar({ attrs: { data_consulta: '2026-12-05' }, titulos: [] });
+  com.mutar();
+  assert.equal(com.varreduras.n, 1);
 });
 
 test('outros atributos de data (retomar_em) também; atributo que NÃO é data com o mesmo formato fica intacto', () => {

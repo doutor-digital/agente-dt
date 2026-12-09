@@ -43,9 +43,10 @@ const DOMINIOS = { 'x.exemplo.test': 5 };
 test('SEM a chave o menu.js sai BYTE A BYTE igual ao de main (tamanho e SHA-256); «0», vazio, «true» e «2» também não ligam', () => {
   const salvo = process.env.CHATWOOT_BARRA_POR_PAPEL;
   // as chaves de OUTROS blocos do menu.js mudam o arquivo: o teste mede com todas no padrão
-  const outras = ['CHATWOOT_SELO_SOFIA', 'CHATWOOT_ATALHOS', 'CHATWOOT_RESOLVER_OBRIGATORIO', 'CHATWOOT_BOTAO_PAUSAR', 'CHATWOOT_HISTORICO_ANTIGO'];
+  const outras = ['CHATWOOT_SELO_SOFIA', 'CHATWOOT_ATALHOS', 'CHATWOOT_RESOLVER_OBRIGATORIO', 'CHATWOOT_BOTAO_PAUSAR', 'CHATWOOT_HISTORICO_ANTIGO', 'CHATWOOT_DATA_SEM_FUSO'];
   const guardadas = outras.map((k) => [k, process.env[k]] as const);
   for (const k of outras) delete process.env[k];
+  process.env.CHATWOOT_DATA_SEM_FUSO = '0'; // a correção da data no perfil nasce ligada (09/12): o hash de main é o do menu.js SEM ela; o bloco novo tem teste próprio
   process.env.CHATWOOT_BOTAO_PAUSAR = '0'; // o botão «Pausar a Sofia» nasce ligado (04/12): o hash de main é o do menu.js SEM ele; o bloco novo tem teste próprio
   try {
     for (const v of [undefined, '', '0', 'true', '2', ' ']) {

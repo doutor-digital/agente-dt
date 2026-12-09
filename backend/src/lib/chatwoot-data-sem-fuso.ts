@@ -28,7 +28,7 @@ export const dataSemFusoLigada = (env: NodeJS.ProcessEnv = process.env): boolean
 // String.raw: o que está aqui é o JavaScript que o navegador recebe. Sem crases nem «${» aqui dentro.
 const DATA_SEM_FUSO_JS = String.raw`(function(){
   if (window.top !== window || window.__dataSemFusoDD) return; window.__dataSemFusoDD = 1;
-  var MARCA = 'data-dd-dia', espera = null;
+  var MARCA = 'data-dd-dia', MARCA_P = 'data-dd-dia-p', espera = null;
   function dois(n){ return (n < 10 ? '0' : '') + n; }
   function isoLocal(d){ return d.getFullYear() + '-' + dois(d.getMonth() + 1) + '-' + dois(d.getDate()); }
   function norm(t){ return String(t || '').replace(/\s+/g, ' ').trim(); }
@@ -50,6 +50,12 @@ const DATA_SEM_FUSO_JS = String.raw`(function(){
     for (var i = 0; i < n.length; i++) if (n[i].nodeType === 3) t += n[i].nodeValue;
     return norm(t);
   }
+  // o que o Chatwoot mostra para um valor que NÃO é só-data (instante gravado pelo próprio Chatwoot): new Date(valor).toLocaleDateString(); vazio/ilegível = null
+  function natural(v){
+    if (typeof v !== 'string' || !v) return null;
+    var t = new Date(v); return isNaN(t.getTime()) ? null : t.toLocaleDateString();
+  }
+  function trocar(p, texto){ var no = p.firstChild; if (no && no.nodeType === 3) no.nodeValue = texto; else p.textContent = texto; }
   function passar(){
     espera = null;
     if (document.hidden || !/\/app\/accounts\//.test(location.pathname)) return;
@@ -57,28 +63,34 @@ const DATA_SEM_FUSO_JS = String.raw`(function(){
     var chat = g.getSelectedChat, f = g['attributes/getAttributesByModel'];
     if (!chat || !chat.custom_attributes || typeof f !== 'function') return;
     var defs = f('conversation_attribute'); if (!Array.isArray(defs)) return;
+    // rótulo que também existe como atributo de DATA do contato é ambíguo (o painel do contato tem linhas iguais): fica de fora
+    var doContato = {}, dc = f('contact_attribute');
+    if (Array.isArray(dc)) for (var c = 0; c < dc.length; c++) if (dc[c] && dc[c].attribute_display_type === 'date') doContato[norm(dc[c].attribute_display_name)] = 1;
     var chaves = {}, tem = false;
     for (var i = 0; i < defs.length; i++) {
       var d = defs[i]; if (!d || d.attribute_display_type !== 'date') continue;
-      var nome = norm(d.attribute_display_name); if (nome && !Object.prototype.hasOwnProperty.call(chaves, nome)) { chaves[nome] = d.attribute_key; tem = true; }
+      var nome = norm(d.attribute_display_name);
+      if (!nome || Object.prototype.hasOwnProperty.call(chaves, nome) || Object.prototype.hasOwnProperty.call(doContato, nome)) continue;
+      chaves[nome] = d.attribute_key; if (chat.custom_attributes[d.attribute_key]) tem = true;
     }
-    if (!tem) return;
+    // sem valor de data na conversa e nenhum texto nosso por desfazer: nada a fazer (e nada de varrer a tela)
+    if (!tem && !document.querySelector('p[' + MARCA_P + ']')) return;
     var titulos = document.querySelectorAll('h4 span');
     for (var j = 0; j < titulos.length; j++) {
       var rot = proprio(titulos[j]); if (!rot || !Object.prototype.hasOwnProperty.call(chaves, rot)) continue;
-      var x = dia(chat.custom_attributes[chaves[rot]]); if (!x) continue;
+      var valor = chat.custom_attributes[chaves[rot]], x = dia(valor);
       var linha = titulos[j].closest && titulos[j].closest('div.px-4'); if (!linha) continue;
-      // o texto mostrado: só troca se for exatamente o erro conhecido (e o erro difere do certo)
-      if (x.tortoTexto !== x.certo) {
-        var ps = linha.querySelectorAll('p');
-        for (var k = 0; k < ps.length; k++) {
-          if (norm(ps[k].textContent) !== x.tortoTexto) continue;
-          var no = ps[k].firstChild;
-          if (no && no.nodeType === 3) no.nodeValue = x.certo; else ps[k].textContent = x.certo;
-        }
+      // a linha tem de ser UM atributo só (se o Chatwoot mudar o HTML e o contêiner juntar várias, não se mexe em nada)
+      var hs = linha.querySelectorAll('h4'); if (hs && hs.length > 1) continue;
+      var esperado = x ? x.certo : natural(valor), ps = linha.querySelectorAll('p');
+      for (var k = 0; k < ps.length; k++) {
+        var txt = norm(ps[k].textContent);
+        if (x && x.tortoTexto !== x.certo && txt === x.tortoTexto) { trocar(ps[k], x.certo); ps[k].setAttribute(MARCA_P, '1'); }
+        // o Vue só reescreve o texto quando o que ELE calcula muda; se este <p> já foi trocado por nós e o valor agora é outro (conversa nova), devolve o que o Chatwoot mostraria
+        else if (esperado && ps[k].hasAttribute(MARCA_P) && txt !== esperado) trocar(ps[k], esperado);
       }
       // a edição: a caixinha abre com o dia anterior; se a pessoa salvar sem mexer, regravaria o dia errado. Corrige UMA vez por caixinha, só se ela ainda tem o valor errado
-      var cx = linha.querySelector('input[type="date"]');
+      var cx = x && linha.querySelector('input[type="date"]');
       if (cx && cx.value && !cx.hasAttribute(MARCA)) {
         cx.setAttribute(MARCA, '1');
         if (x.tortoCaixa !== x.iso && cx.value === x.tortoCaixa) { cx.value = x.iso; cx.dispatchEvent(new Event('input', { bubbles: true })); }
