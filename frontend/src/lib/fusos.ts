@@ -42,3 +42,11 @@ export function horaAgoraEm(tz: string, agora: Date = new Date()): string {
     return '';
   }
 }
+
+/** O relógio da operação (o mesmo do relatório da rede): Brasília. «Hoje» na tela da rede é o dia de LÁ, não o do relógio de quem abriu o navegador. */
+export const FUSO_DA_OPERACAO = 'America/Sao_Paulo';
+
+/** O dia (AAAA-MM-DD) de um instante no fuso pedido — para comparar «é hoje?» sem depender do fuso do navegador. */
+export function diaEm(tz: string, instante: Date | number | string): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(instante));
+}

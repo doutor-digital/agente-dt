@@ -175,3 +175,6 @@ jobs:
       - name: Typecheck (tsc -b, o passo de tipos do build)
         working-directory: frontend
         run: pnpm exec tsc -b
+      - name: Testes da lógica das telas (node --test; o frontend não tem outro runner)
+        working-directory: frontend
+        run: node --experimental-strip-types --disable-warning=ExperimentalWarning --test src/lib/automacoes-rede-logica.test.ts
