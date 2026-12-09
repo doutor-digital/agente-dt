@@ -210,7 +210,7 @@ test('a marca da falha é do turno: de um turno anterior, ou sem a pausa de hand
   assert.match(notas[0], /O que ela ia dizer/);
 });
 
-test('handoff comum calado com consulta marcada no turno: NÃO cala (a confirmação sai) — só a passagem por falha ignora essa exceção', async () => {
+test('handoff comum calado com consulta marcada no turno: NÃO cala (a confirmação sai) — a exceção vale também para a queda da IA (ver o teste de cima)', async () => {
   registrarPausaPropria(unit, LEAD, Date.now(), 'handoff');
   const { deps, notas } = depsDaTrava(true);
   const motivo = await travaAntesDeEnviar({ unit, leadId: LEAD, inicioDoTurno: Date.now() - 1000, resposta: 'Consulta marcada!', marcouConsulta: true }, deps);
@@ -229,4 +229,26 @@ test('a marca falhando não derruba a passagem: a decisão segue e a trava deixa
   const { deps, notas } = depsDaTrava(true);
   assert.equal(await travaAntesDeEnviar({ unit, leadId: LEAD, inicioDoTurno: inicio, resposta: d.texto }, deps), MOTIVO_HANDOFF_CALADO);
   assert.match(notas[0], /A Sofia tinha uma resposta pronta e NÃO enviou/);
+});
+
+test('outro motivo na trava (pausa com data no meio do turno) + marca da falha: a nota é a desse motivo, não a da queda, e nota que falha não solta a frase', async () => {
+  const inicio = Date.now() - 1;
+  const pausa = pausarComoAFerramenta();
+  await decidirPorFalhaDoModelo({
+    estado: 'ligado', origem: 'modelo-fora', causa: 'x', textoDeSempre: SEMPRE, textoDaPassagem: FRASE, pausar: pausa.pausar, handoffCalado: true,
+    registrarFalha: () => registrarFalhaDaIa(unit, LEAD),
+  });
+  assert.equal(pausaPorFalhaDaIaDesde(unit, LEAD, inicio), true);
+  const { deps, notas } = depsDaTrava(true);
+  const comPausaComData = { ...deps, pausaComData: async () => true };
+  const motivo = await travaAntesDeEnviar({ unit, leadId: LEAD, inicioDoTurno: inicio, resposta: FRASE }, comPausaComData);
+  assert.match(motivo ?? '', /pausa com data/);
+  assert.equal(notas.length, 1);
+  assert.doesNotMatch(notas[0], /IA não conseguiu responder/, 'a nota da queda só aparece quando o motivo é o handoff calado');
+  // e a nota falhando NÃO solta a frase quando o motivo é outro (a regra «frase sai sem nota» é só da passagem calada por falha)
+  const semNota = await travaAntesDeEnviar(
+    { unit, leadId: LEAD, inicioDoTurno: inicio, resposta: FRASE },
+    { ...comPausaComData, anotar: async () => { throw new Error('kommo fora'); } },
+  );
+  assert.match(semNota ?? '', /pausa com data/);
 });
