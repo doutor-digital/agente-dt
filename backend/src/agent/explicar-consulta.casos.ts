@@ -176,7 +176,7 @@ export const ACEITE: CasoDeAceite[] = [
   [OFERTAS.comMinutoPrefere, 'às 15h', true],
   [OFERTAS.comMinutoPrefere, '15', true],
   [OFERTAS.comMinutoPrefere, '10:15', true],
-  [OFERTAS.umComBotoes, 'Confirmar', true],
+  [OFERTAS.umComBotoes, 'Confirmar', false], // 12ª rodada: "confirmar" saiu do DECIDE; igual à main
   [OFERTAS.umConfirmar, 'Confirmar', false], // 8ª rodada: era aceite (igual à main; «Posso confirmar?» solto não é aceite)
   [OFERTAS.umConfirmar, 'sim', false], // 8ª rodada: era aceite (igual à main)
   [OFERTAS.manhaETarde, 'o último, de manhã', false],
@@ -203,7 +203,8 @@ export const ACEITE: CasoDeAceite[] = [
   [OFERTAS_6.q, 'às 9 não dá', false], [OFERTAS_6.q, 'às 9? ok', false], [OFERTAS_6.q, 'pode ser às 9 ou às 15', false], [OFERTAS_6.q, 'qualquer um dos dois', false], [OFERTAS_6.q, 'tanto faz', false],
   [OFERTAS_6.botaoPodeSer, 'Pode ser', false], [OFERTAS_6.hojeAmanha, 'às 15', false], [OFERTAS_6.hojeAmanha, 'hoje às 15', true], [OFERTAS_6.hojeAmanha, 'amanhã', true], [OFERTAS_6.hojeAmanha, 'o primeiro', true],
   [OFERTAS_6.q, 'sim', false], [OFERTAS_6.q, 'ok de manhã não', false], [OFERTAS_6.q, 'manhã não', false], [OFERTAS_6.q, 'de manhã nem pensar', false], [OFERTAS_6.q, 'tarde nao', false],
-  [OFERTAS_6.umConfirmarRemarcar, 'Confirmar', true], [OFERTAS_6.umConfirmarRemarcar, 'Remarcar', false], [OFERTAS_6.umConfirmarRemarcar, 'Cancelar', false], [OFERTAS_6.umConfirmarRemarcar, 'Prefiro outro', false],
+  [OFERTAS_6.umConfirmarRemarcar, 'Confirmar', false], // 12ª rodada: "confirmar" saiu do DECIDE; igual à main
+   [OFERTAS_6.umConfirmarRemarcar, 'Remarcar', false], [OFERTAS_6.umConfirmarRemarcar, 'Cancelar', false], [OFERTAS_6.umConfirmarRemarcar, 'Prefiro outro', false],
   [OFERTAS_6.umConfirmarRemarcar, 'Fechado', true], [OFERTAS_6.umConfirmarRemarcar, 'Perfeito', true], [OFERTAS_6.umConfirmarRemarcar, 'Sim', true],
   [OFERTAS_6.umFechadoOutro, 'Fechado', true], [OFERTAS_6.umPerfeitoCancelar, 'Perfeito', true], [OFERTAS_6.umPerfeitoCancelar, 'Cancelar', false],
   [OFERTAS_6.umComDoisBotoesDeHora, 'Quarta 9h', true], [OFERTAS_6.umComDoisBotoesDeHora, 'Quinta 10h', true],
@@ -246,6 +247,12 @@ export const ACEITE: CasoDeAceite[] = [
   ['Tenho quarta-feira, 04/11, às 09h livre. Não sei se o estacionamento é conveniado. Confirmo pra você?', 'sim', false],
   ['Tenho quarta-feira, 04/11, às 09h livre. O valor da avaliação eu preciso checar com a recepção. Posso confirmar pra você?', 'pode', false],
   ['Tenho quarta-feira, 04/11, às 09h livre. Antes, tem convênio? Posso confirmar a consulta?', 'sim', false],
+  // 12ª rodada (sênior, s11-687): «confirmar» como fala do paciente não escolhe horário (a main também recusa)
+  ['Sua consulta de quarta-feira, 04/11, às 09h continua de pé?\n[[botoes: Confirmar | Remarcar]]', 'Confirmar', false],
+  ['Tenho quarta-feira, 04/11, às 09h livre. Prefere esse horário ou quer que eu confirme seu convênio antes?', 'pode confirmar', false],
+  ['Tenho quarta-feira, 04/11, às 09h livre. Fica bom esse horário ou prefere que eu confirme antes com o fisioterapeuta?', 'pode confirmar', false],
+  ['Tenho quarta-feira, 04/11, às 09h livre. Posso confirmar o horário com a clínica e te retorno?', 'pode confirmar', false],
+  ['Tenho quarta-feira, 04/11, às 09h livre. Pra eu marcar, você pode confirmar seu nome completo?', 'confirmar', false],
   ['Tenho quarta-feira, 04/11, às 09h livre. Posso confirmar o agendamento?', 'sim', true],
   ['Tenho quarta-feira, 04/11, às 09h livre. Posso confirmar esse horário?', 'pode', true],
 ];
