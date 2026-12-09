@@ -15,6 +15,7 @@ import { zodToJsonSchema } from 'zod-to-json-schema';
 import { TraceRecorder } from './trace-recorder.js';
 import { getActiveConfig } from './config.js';
 import { composeSystemPromptForUnit, composeSystemPromptPartsForUnit, precosDaConsulta, sinalDaUnidade } from './prompt-composer.js';
+import { explicarConsultaLigado, promptTemExplicarConsulta } from './explicar-consulta.js';
 import { createKommoClient } from '../services/kommo.service.js';
 import { listEnabledLeadFieldRules } from '../services/lead-field-rules.service.js';
 import { createChatModel, invokeChatModel, LlmRecusaError } from '../services/openai.service.js';
@@ -987,6 +988,14 @@ export async function buildAgentGraph(
       });
       promptDoTurno = dynamicPrompt;
       systemMessage = new SystemMessage(avisoDeIdioma ? `${dynamicPrompt}\n\n${avisoDeIdioma}` : dynamicPrompt);
+    }
+    // Chave `explicar-consulta-ao-marcar`: quando o bloco <explicar_consulta> entrou no prompt, um passo no rastro (só na 1ª chamada do turno; sem texto de paciente) para medir quantas vezes entra.
+    if (!meioDoTurno && explicarConsultaLigado(unit.slug) && promptTemExplicarConsulta(promptDoTurno)) {
+      await recorder.step({
+        kind: 'THINKING',
+        title: '📖 Explicar a consulta: bloco entrou (paciente escolheu o horário e a conversa ainda não explicou a consulta)',
+        payload: { unidade: unit.slug },
+      });
     }
     promptDoTurnoParaNome = promptDoTurno;
     sim?.aoMontarPrompt?.(promptDoTurno);

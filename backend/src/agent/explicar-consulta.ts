@@ -27,10 +27,15 @@ export function explicarConsultaLigado(slug: string | null | undefined, env: Nod
 // ── 1. o texto da unidade ────────────────────────────────────────────────────────────────────────────────────────────
 
 const ROTULO = /(?:^|\n)[ \t]*(?:[-*#]+\s*)?COMO\s+[ÉE]\s+A\s+CONSULTA\s*(?::|(?=\n|$))([^\n]*)\n?/i;
-/** Início de outro rótulo da ficha em maiúsculas («FORMAS DE PAGAMENTO:»). */
-const OUTRO_ROTULO = /^[ \t]*[A-ZÀ-Ý][A-ZÀ-Ý0-9 /()-]{5,}:/;
-/** O resto do rótulo é instrução para a IA («quando o paciente perguntar… responda com este texto:»), não a explicação. */
-const INSTRUCAO = /\b(?:quando|se)\s+o\s+paciente|\bresponda\b|\busar?\s+(?:este|esse)\s+texto|\bcom\s+este\s+texto\b/i;
+/**
+ * Início de OUTRO rótulo da ficha, em maiúsculas («FORMAS DE PAGAMENTO:») ou em maiúscula só na inicial («Formas de pagamento:», «Valores e sinal:», «Atenção:»): até 5 palavras e dois-pontos.
+ * Uma linha assim nunca é o texto da consulta (sênior, 08/12: «Formas de pagamento: Pix, cartão…» voltava como se fosse a explicação).
+ */
+const OUTRO_ROTULO = /^[ \t]*(?:[-*#]+\s*)?(?:[A-ZÀ-Ý][A-ZÀ-Ý0-9 /()-]{5,}|\p{Lu}[\p{L}\p{N}/()'’-]*(?:[ \t]+[\p{L}\p{N}/()'’-]+){0,4}):(?:[ \t]|$)/u;
+/** O resto do rótulo é instrução para a IA («quando o paciente perguntar… responda/explique que…»), não a explicação. */
+const INSTRUCAO = /\b(?:quando|se)\s+o\s+paciente|\b(?:responda|explique|diga|fale|informe|conte|descreva|mencione|oriente)\b|\busar?\s+(?:este|esse)\s+texto|\bcom\s+este\s+texto\b/i;
+/** O que a instrução manda dizer, quando ela mesma traz o conteúdo na linha: «…explique que a avaliação dura 1 hora, com exame físico…». */
+const CONTEUDO_DA_INSTRUCAO = /\b(?:responda|explique|diga|fale|informe|conte|descreva|mencione|oriente)\s+(?:ao\s+paciente\s+)?que\s+([^\n]+)/i;
 
 /** Aspas de abrir/fechar que cercam o texto na ficha. */
 const ASPAS = /^[\s"“”']+|[\s"“”']+$/g;
@@ -47,12 +52,7 @@ export function textoDaConsultaDaUnidade(unit: { [K in 'systemPrompt' | 'sourceP
     const mesmaLinha = (m[1] ?? '').trim();
     const depois = fonte.slice(m.index + m[0].length);
     let corpo = '';
-    const entreAspas = mesmaLinha ? /[«"“]([^»"”]{40,})[»"”]/.exec(mesmaLinha)?.[1] : undefined;
-    if (mesmaLinha && !INSTRUCAO.test(mesmaLinha)) {
-      corpo = mesmaLinha;
-    } else if (entreAspas) {
-      corpo = entreAspas; // «quando o paciente perguntar, responda: «A consulta é…»»: o texto é o que está entre aspas
-    } else {
+    const linhasDeBaixo = (): string => {
       // o texto vem nas linhas de baixo: para no primeiro branco depois dele ou no próximo rótulo da ficha, e uma linha que já é OUTRO rótulo não é o texto
       const linhas: string[] = [];
       for (const linha of depois.split('\n')) {
@@ -63,7 +63,21 @@ export function textoDaConsultaDaUnidade(unit: { [K in 'systemPrompt' | 'sourceP
         if (OUTRO_ROTULO.test(linha)) break;
         linhas.push(linha.trimEnd());
       }
-      corpo = linhas.join('\n');
+      return linhas.join('\n');
+    };
+    const entreAspas = mesmaLinha ? /[«"“]([^»"”]{40,})[»"”]/.exec(mesmaLinha)?.[1] : undefined;
+    if (mesmaLinha && !INSTRUCAO.test(mesmaLinha)) {
+      corpo = mesmaLinha;
+    } else if (entreAspas) {
+      corpo = entreAspas; // «quando o paciente perguntar, responda: «A consulta é…»»: o texto é o que está entre aspas
+    } else if (!mesmaLinha) {
+      corpo = linhasDeBaixo(); // rótulo sozinho na linha: o texto vem embaixo
+    } else {
+      // A instrução ficou na linha do rótulo e não há aspas. O texto é (a) o que a própria instrução manda dizer («explique que …»), ou (b) as linhas de baixo SE a linha termina em
+      // dois-pontos («responda com este texto:»). Fora disso não há texto: nunca pegar a linha seguinte só porque ela veio depois (era o «Formas de pagamento: …»).
+      const conteudo = CONTEUDO_DA_INSTRUCAO.exec(mesmaLinha)?.[1]?.trim() ?? '';
+      if (conteudo.length >= 60) corpo = conteudo;
+      else if (/:\s*$/.test(mesmaLinha)) corpo = linhasDeBaixo();
     }
     const limpo = corpo.replace(ASPAS, '').slice(0, 1500).trim();
     if (limpo.length >= 60) return limpo;
@@ -115,6 +129,8 @@ export function conversaJaExplicouAConsulta(historico: ReadonlyArray<Fala>, text
  */
 const DECIDE = new Set(['sim', 'pode', 'quero', 'fechado', 'fechada', 'combinado', 'combinada', 'confirmo', 'topo', 'bora', 'vamos', 'isso', 'esse', 'essa', 'primeiro', 'primeira', 'segundo', 'ultimo', 'ultima', 'marcar', 'marca', 'agendar', 'agenda', 'reservar', 'reserva', 'ok', 'okay', 'beleza', 'perfeito']);
 const NEUTRAS = new Set(['ser', 'ta', 'o', 'a', 'as', 'os', 'h', 'hora', 'horas', 'horario', 'mesmo', 'por', 'favor', 'obrigado', 'obrigada', 'pra', 'para', 'de', 'e', 'entao', 'claro', 'da', 'das', 'do', 'dos', 'no', 'na', 'em', 'dia', 'fica', 'melhor', 'mim']);
+/** «o primeiro», «a segunda», «o último»: escolhem entre as opções pela posição. */
+const ESCOLHE_PELA_POSICAO = new Set(['primeiro', 'primeira', 'segundo', 'ultimo', 'ultima']);
 /** Dia da semana e turno só valem se a PRÓPRIA oferta os cita («pode ser quarta» a uma oferta de terça e quinta não é aceite). */
 const DA_OFERTA = new Set(['hoje', 'amanha', 'terca', 'quarta', 'quinta', 'sexta', 'sabado', 'segunda', 'manha', 'tarde']);
 /** Ao que a Sofia perguntou por último: só vale «sim» solto se a pergunta era sobre o horário/marcar. */
@@ -151,19 +167,28 @@ export function pacienteAceitouHorario(historico: ReadonlyArray<Fala>, agoraLoca
   const fala = historico.slice(ini, fim + 1).map((f) => f.texto).join(' ').trim();
   if (!fala || fala.length > 60 || fala.includes('?')) return false;
   const horas = new Set(ofertados.flatMap((o) => [String(Number(o.hora.slice(0, 2))), o.hora.slice(3, 5)]));
+  // Dois ou mais horários na oferta («09h ou 10h», «terça ou quinta», botões «10h | 16h»): «ok», «sim», «beleza», «ok obrigada» não dizem QUAL. Aí só vale fala que ESCOLHE: a hora,
+  // «primeiro/segundo/último», o dia ou o turno que a oferta citou (sênior, 08/12).
+  const opcoesDeBotao = (/\[\[\s*botoes\s*:([^\]]*)\]\]/i.exec(oferta.texto)?.[1] ?? '').split('|').filter((o) => /\d/.test(o)).length;
+  const variosHorarios = ofertados.length >= 2 || opcoesDeBotao >= 2;
   const palavras = palavrasDe(fala.replace(/(\d{1,2})\s*(?::|h)\s*(\d{2})?/gi, ' $1 h $2 '));
   if (palavras.length === 0) return false;
   let decide = false;
+  let escolhe = false;
   for (const w of palavras) {
     if (/^\d+$/.test(w)) {
       if (!horas.has(String(Number(w))) && !horas.has(w)) return false; // número que não é um dos horários oferecidos: outra proposta
       decide = true;
-    } else if (DECIDE.has(w)) decide = true;
-    else if (DA_OFERTA.has(w)) {
+      escolhe = true;
+    } else if (DECIDE.has(w)) {
+      decide = true;
+      if (ESCOLHE_PELA_POSICAO.has(w)) escolhe = true;
+    } else if (DA_OFERTA.has(w)) {
       if (!palavrasDe(oferta.texto).includes(w)) return false;
+      escolhe = true;
     } else if (!NEUTRAS.has(w)) return false;
   }
-  return decide;
+  return variosHorarios ? escolhe : decide; // com várias opções, só a fala que ESCOLHE vale (a hora, a posição, o dia ou o turno da oferta)
 }
 
 /** Algum turno ANTERIOR do paciente (não o de agora) já foi um aceite de horário? Então o bloco já entrou naquele turno e a explicação já teve a vez dela. */
@@ -201,3 +226,6 @@ export function avisoDeExplicarConsulta(
     'Única exceção: se, relendo a fala dele, ele claramente NÃO escolheu o horário (pediu outro, perguntou outra coisa, ficou de ver com alguém), ignore este aviso e responda o que ele disse.',
   ].join('\n');
 }
+
+/** O prompt do turno traz o bloco `<explicar_consulta>`? (O grafo registra um passo no rastro quando sim, para medir quantas vezes o bloco entra.) */
+export const promptTemExplicarConsulta = (prompt: string): boolean => prompt.includes('<explicar_consulta>');

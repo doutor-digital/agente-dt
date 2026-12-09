@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Unit } from '@prisma/client';
 import { composeSystemPromptParts } from './prompt-composer.js';
-import { avisoDeExplicarConsulta, conversaJaExplicouAConsulta, explicarConsultaLigado, pacienteAceitouHorario, textoDaConsultaDaUnidade } from './explicar-consulta.js';
+import { avisoDeExplicarConsulta, conversaJaExplicouAConsulta, explicarConsultaLigado, pacienteAceitouHorario, promptTemExplicarConsulta, textoDaConsultaDaUnidade } from './explicar-consulta.js';
 import type { Fala } from './repeticao.js';
 import { AUTOMACOES, verificarCatalogo } from '../lib/automacoes.js';
 import { _esquecerOBancoParaTeste } from '../lib/automacoes-estado.js';
@@ -98,8 +98,8 @@ test('aceite de horário ESTRITO: só palavras de aceite, logo depois de uma ofe
   const aceita = (...f: Array<['p' | 'i', string]>) => pacienteAceitouHorario(conversa(...f), AGORA_LOCAL);
   assert.equal(aceita(['i', OFERTA], ['p', 'Pode ser as 9']), true);
   assert.equal(aceita(['i', OFERTA], ['p', '9h']), true);
-  assert.equal(aceita(['i', OFERTA], ['p', 'Fechado']), true);
-  assert.equal(aceita(['i', OFERTA], ['p', 'ok obrigado']), true);
+  assert.equal(aceita(['i', OFERTA], ['p', 'o primeiro']), true);
+  assert.equal(aceita(['i', OFERTA], ['p', 'Fechado, as 10h']), true);
   assert.equal(aceita(['i', OFERTA], ['p', 'Quero'], ['p', 'o das 10']), true, 'duas mensagens seguidas contam como a fala do turno');
   assert.equal(aceita(['i', OFERTA], ['p', 'Teria para semana que vem?']), false, 'pergunta não é aceite');
   assert.equal(aceita(['i', OFERTA], ['p', 'Prefiro outro dia']), false, 'recusa');
@@ -187,4 +187,88 @@ test('dia da semana e turno só valem no aceite se a própria oferta os cita', (
   assert.equal(aceita(dois, 'pode ser quarta'), false);
   assert.equal(aceita(dois, 'pode ser quinta'), true);
   assert.equal(aceita(dois, 'sim, de manhã'), false);
+});
+
+// ── achados do sênior (rodada 3) ─────────────────────────────────────────────────────────────────────────────────────
+
+test('(7) com DOIS ou mais horários na oferta, «ok», «sim», «beleza», «ok obrigada» NÃO escolhem nenhum: só vale a hora, a posição, o dia ou o turno', () => {
+  const aceita = (oferta: string, fala: string) => pacienteAceitouHorario(conversa(['i', oferta], ['p', fala]), AGORA_LOCAL);
+  for (const fala of ['ok', 'Ok obrigada', 'beleza', 'sim', 'Fechado', 'pode ser', 'perfeito', 'isso', 'combinado']) {
+    assert.equal(aceita(OFERTA, fala), false, fala);
+  }
+  // escolher: a hora, a posição, o dia ou o turno
+  for (const fala of ['9h', 'pode ser às 10', 'o primeiro', 'o último', 'ok, às 9', 'ok obrigada, o das 10']) {
+    assert.equal(aceita(OFERTA, fala), true, fala);
+  }
+  const doisDias = 'Tenho terça-feira, 03/11, às 10h ou quinta-feira, 05/11, às 16h. Qual fica melhor pra você?';
+  assert.equal(aceita(doisDias, 'quinta'), true);
+  assert.equal(aceita(doisDias, 'pode ser terça'), true);
+  assert.equal(aceita(doisDias, 'beleza'), false);
+  assert.equal(aceita(doisDias, 'ok obrigada'), false);
+  const turnos = 'Tenho quarta-feira, 04/11, às 09h de manhã ou às 15h à tarde. Qual fica melhor pra você?';
+  assert.equal(aceita(turnos, 'à tarde'), true, 'o turno que a oferta citou escolhe');
+  assert.equal(aceita(turnos, 'à noite'), false, 'turno que a oferta não citou é outra proposta');
+  assert.equal(aceita(turnos, 'de manhã, pode ser'), true);
+  // oferta de UM horário só: «ok», «sim» e «pode ser» seguem valendo (não há o que escolher)
+  const um = 'Posso reservar quarta-feira, 04/11, às 09h pra você?';
+  for (const fala of ['ok', 'sim', 'beleza', 'ok obrigada', 'pode ser', 'fechado']) assert.equal(aceita(um, fala), true, fala);
+  // botões com dois horários: o «ok» também não escolhe
+  const botoes = 'Qual horário fica melhor?\n[[botoes: Quarta 9h | Quarta 10h]]';
+  assert.equal(aceita(botoes, 'ok'), false);
+  assert.equal(aceita(botoes, 'Quarta 10h'), true);
+  // botões de sim/não sobre UM horário não contam como duas opções
+  assert.equal(aceita('Posso reservar quarta-feira, 04/11, às 09h?\n[[botoes: Sim | Não]]', 'sim'), true);
+});
+
+test('(7) o bloco <explicar_consulta> não entra no «ok obrigada» a uma oferta de dois horários', () => {
+  const u = unidade();
+  assert.equal(avisoDeExplicarConsulta(u, conversa(['p', 'Dói na lombar'], ['i', OFERTA], ['p', 'ok obrigada']), AGORA_LOCAL), '');
+  assert.equal(avisoDeExplicarConsulta(u, conversa(['p', 'Dói na lombar'], ['i', OFERTA], ['p', 'beleza']), AGORA_LOCAL), '');
+  assert.notEqual(avisoDeExplicarConsulta(u, conversa(['p', 'Dói na lombar'], ['i', OFERTA], ['p', 'pode ser as 9']), AGORA_LOCAL), '');
+});
+
+test('(8) rótulo com a instrução na mesma linha NUNCA devolve o texto do rótulo seguinte (nem em minúsculas)', () => {
+  const pagamento = 'Formas de pagamento: Pix, cartão em até 3x ou dinheiro, e o sinal de R$ 50 é obrigatório para reservar o horário.';
+  // a instrução traz o conteúdo («explique que …»): o texto é ele, e o pagamento fica de fora
+  const explique = `COMO É A CONSULTA: quando o paciente perguntar, explique que a avaliação dura 1 hora, com exame físico e plano de tratamento.\n${pagamento}\n`;
+  const t = textoDaConsultaDaUnidade({ sourceProdutos: explique })!;
+  assert.equal(t, 'a avaliação dura 1 hora, com exame físico e plano de tratamento.');
+  assert.doesNotMatch(t, /Pix|pagamento|sinal/);
+  // a instrução NÃO traz o conteúdo e não termina em dois-pontos: não há texto (nada de pegar a linha de baixo)
+  const semConteudo = `COMO É A CONSULTA: quando o paciente perguntar, explique com calma.\n${pagamento}\n`;
+  assert.equal(textoDaConsultaDaUnidade({ sourceProdutos: semConteudo }), null);
+  // termina em dois-pontos mas a linha de baixo é OUTRO rótulo (minúsculas ou maiúsculas): nada
+  assert.equal(textoDaConsultaDaUnidade({ sourceProdutos: `COMO É A CONSULTA: quando o paciente perguntar, responda com este texto:\n${pagamento}\n` }), null);
+  assert.equal(textoDaConsultaDaUnidade({ sourceProdutos: `COMO É A CONSULTA: quando o paciente perguntar, responda com este texto:\nFORMAS DE PAGAMENTO: ${pagamento.slice(22)}\n` }), null);
+  assert.equal(textoDaConsultaDaUnidade({ sourceProdutos: `COMO É A CONSULTA: quando o paciente perguntar, responda com este texto:\nValores e sinal: R$ 250 antecipado ou R$ 350 no dia, com sinal de R$ 50 no Pix.\n` }), null);
+  // rótulo sozinho na linha, texto embaixo e, depois, outro rótulo em minúsculas: o texto para ali
+  const embaixo = `COMO É A CONSULTA:\nA avaliação dura cerca de 1 hora: conversa sobre a dor, exame físico, testes e, no fim, o plano de tratamento.\nFormas de pagamento: Pix ou cartão em até 3x, com sinal de R$ 50.\n`;
+  const e = textoDaConsultaDaUnidade({ sourceProdutos: embaixo })!;
+  assert.match(e, /^A avaliação dura cerca de 1 hora/);
+  assert.doesNotMatch(e, /Pix|pagamento|sinal/);
+  // e a ficha de sempre segue lendo: instrução terminando em dois-pontos + texto entre aspas embaixo
+  assert.match(textoDaConsultaDaUnidade({ sourceProdutos: FICHA })!, /^No primeiro encontro o fisioterapeuta/);
+  // o texto da consulta não é derrubado por uma linha comum sem dois-pontos
+  assert.match(textoDaConsultaDaUnidade({ sourceProdutos: 'COMO É A CONSULTA:\nA avaliação dura cerca de 1 hora, com exame físico e plano de tratamento.\nO especialista explica o caso em linguagem simples.' })!, /linguagem simples\.$/);
+});
+
+test('rastro: o bloco <explicar_consulta> é reconhecido no prompt do turno só com a chave ligada (o grafo registra o passo quando é)', () => {
+  const historico = conversa(['p', 'Dói na lombar'], ['i', OFERTA], ['p', 'Pode ser as 9']);
+  const parts = (chave: string | undefined) => comChave(chave, () => composeSystemPromptParts({ unit: unidade(), historico, userMessage: 'Pode ser as 9', agora: AGORA }));
+  const ligada = parts(SLUG);
+  assert.equal(promptTemExplicarConsulta(`${ligada.cacheable}\n${ligada.dynamic ?? ''}`), true);
+  const desligada = parts(undefined);
+  assert.equal(promptTemExplicarConsulta(`${desligada.cacheable}\n${desligada.dynamic ?? ''}`), false);
+});
+
+test('chave DESLIGADA = main: o prompt do turno é idêntico ao de uma unidade sem o texto da consulta, aceite ou não', () => {
+  const historico = conversa(['p', 'Dói na lombar'], ['i', OFERTA], ['p', 'Pode ser as 9']);
+  const monta = (u: Unit, chave: string | undefined) => comChave(chave, () => composeSystemPromptParts({ unit: u, historico, userMessage: 'Pode ser as 9', agora: AGORA }));
+  const semTexto = monta(unidade({ sourceProdutos: 'A CONSULTA presencial: R$ 250 antecipado ou R$ 350 no dia.' }), SLUG);
+  const desligada = monta(unidade(), undefined);
+  // a diferença entre ligada e desligada é só o bloco; chave desligada com a ficha COMPLETA = unidade sem o texto
+  assert.doesNotMatch(desligada.dynamic ?? '', /explicar_consulta/);
+  assert.doesNotMatch(semTexto.dynamic ?? '', /explicar_consulta/);
+  const ligada = monta(unidade(), SLUG);
+  assert.equal(`${ligada.dynamic}`.replace(/\n*<explicar_consulta>[\s\S]*?<\/explicar_consulta>/, ''), `${desligada.dynamic}`);
 });
