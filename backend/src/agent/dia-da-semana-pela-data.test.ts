@@ -211,7 +211,8 @@ test('a mesma data duas vezes na mensagem: a frase está explicando o erro, nada
   // a mesma data só uma vez: troca (12/12 é sábado)
   assert.equal(troca('Fica sexta, 12/12, certo?', DIA_09_12).texto, 'Fica sábado, 12/12, certo?');
   // datas diferentes não contam como repetida
-  assert.equal(troca('Fica sexta, 12/12. Ou então sexta, 11/12 de tarde.', DIA_09_12).texto, 'Fica sábado, 12/12. Ou então sexta, 11/12 de tarde.');
+  // (lastro só do dia 12: o atalho `lastroDe` daria lastro também ao 11/12, que cai na sexta escrita e seria o caso espelho)
+  assert.equal(corrigirDiaDaSemana('Fica sexta, 12/12. Ou então sexta, 11/12 de tarde.', DIA_09_12, SP, ['2026-12-12']).texto, 'Fica sábado, 12/12. Ou então sexta, 11/12 de tarde.');
 });
 
 test('maiúscula e minúscula: «SEXTA-FEIRA, 10/12», «Sexta, 10/12»', () => {
@@ -944,4 +945,21 @@ test('CRM novo: a rodada que remarcou NÃO deixa a data velha do cartão como la
   // a de antes (09/12) saiu da agenda: «terça, 09/12» não tem mais lastro e fica como está; a nova (17/12) tem
   assert.equal((await sofiaComLastro('crm-remarcou', TEXTO, { attrs, actions: [remarcada] })).resposta, TEXTO);
   assert.equal((await sofiaComLastro('crm-remarcou', 'Fica terça, 17/12, às 15h30.', { attrs, actions: [remarcada] })).resposta, 'Fica quinta, 17/12, às 15h30.');
+});
+
+test('turno que consultou duas datas PRÓXIMAS: «quarta, 08/10» com lastro quarta 07/10 e quinta 08/10 não troca (dia certo, data errada); com 08/10 sozinho no lastro troca para quinta', () => {
+  const agora = new Date('2026-10-05T15:00:00Z');
+  const texto = 'Fica quarta, 08/10, às 9h?';
+  const duas = corrigirDiaDaSemana(texto, agora, SP, ['2026-10-07', '2026-10-08']);
+  assert.equal(duas.texto, texto);
+  assert.deepEqual(duas.decisoes.map((d) => [d.motivo, d.trocou]), [['data_diverge_da_agenda', false]]);
+  // controle: só a quinta 08/10 no lastro, não há outra data que cai na quarta: a data da agenda manda e o dia vira quinta
+  const so = corrigirDiaDaSemana(texto, agora, SP, ['2026-10-08']);
+  assert.equal(so.texto, 'Fica quinta, 08/10, às 9h?');
+  assert.deepEqual(so.decisoes.map((d) => [d.motivo, d.trocou]), [['trocado', true]]);
+  // duas datas a mais de 7 dias uma da outra: a outra não é «a data ao lado», troca
+  const longe = corrigirDiaDaSemana(texto, agora, SP, ['2026-10-08', '2026-10-21']);
+  assert.equal(longe.texto, 'Fica quinta, 08/10, às 9h?');
+  // duas datas, nenhuma no dia escrito: troca
+  assert.equal(corrigirDiaDaSemana(texto, agora, SP, ['2026-10-08', '2026-10-09']).texto, 'Fica quinta, 08/10, às 9h?');
 });

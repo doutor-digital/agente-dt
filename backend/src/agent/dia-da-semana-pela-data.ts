@@ -36,7 +36,7 @@ import { registrarSimulacao } from '../lib/so-no-papel.js';
  * LASTRO (PR de 09/12, depois do QA de 180 dias): a data da frase só vale para a troca se TEM LASTRO na agenda, isto é, se é uma das datas que quem chama recebe em `lastro` (AAAA-MM-DD):
  * (a) a que `consultar_horarios` devolveu NESTE turno ou a da consulta marcada/remarcada neste turno; (b) a da consulta já gravada para o cartão, quando quem chama a tem à mão sem ir buscar
  * (o bloco `<consulta_do_paciente>` do prompt no Kommo, `data_consulta` no CRM novo). Sem lastro NÃO troca (`data_sem_lastro`): se a DATA saiu da cabeça do modelo, trocar o dia leva o paciente ao dia errado.
- * Caso espelho só para medir (nada muda no texto): há lastro, a data da frase não bate com nenhum, mas o DIA da semana da frase bate com o de uma data do lastro a até 7 dias dela («quarta, 08/10» com a agenda em
+ * Caso espelho só para medir (nada muda no texto): OUTRA data do lastro, a até 7 dias da escrita, cai no DIA da semana da frase, esteja a data escrita no lastro ou não (duas datas consultadas lado a lado não dizem qual errou) («quarta, 08/10» com a agenda em
  * quarta 07/10): `data_diverge_da_agenda`. Medido em 180 dias: de 10 respostas que a regra trocaria, 9 tinham a data certa e o dia errado, 1 (Taubaté) o dia certo e a data errada, sem ferramenta no turno.
  * A checagem do lastro é a ÚLTIMA: `data_sem_lastro` conta só o que a regra TROCARIA se houvesse lastro (as outras regras de corte e o artigo vêm antes e mantêm o motivo delas).
  * Quem chama sem lastro à mão (régua, cutucada, sugestão do assistente, eval) passa nada e fica sem troca: é a direção segura, e buscar o lastro ali custaria uma consulta nova ao banco ou ao Kommo.
@@ -251,15 +251,19 @@ export function corrigirDiaDaSemana(texto: string, agora: Date, tz: string, last
       else {
         const conc = concordarComODia(frase, iniDia, escrito, nome(certo));
         if ('erro' in conc) decisoes.push({ ...dupla, motivo: conc.erro, trocou: false });
-        else if (!datasDoLastro.has(iso(ano.ano, m, d))) {
-          // sem lastro (a última checagem, para `data_sem_lastro` contar só o que TROCARIA com lastro): a data pode ter saído da cabeça do modelo. Se o DIA escrito é o de uma data do lastro
-          // a até 7 dias da escrita, é o caso espelho (dia certo, data errada, o erro de digitar a data ao lado): só se mede, nada é trocado nem corrigido.
+        else {
+          // ESPELHO (dia certo, data errada, o erro de digitar a data ao lado): outra data do lastro, a até 7 dias da escrita, cai no dia da semana ESCRITO. Vale MESMO com a data escrita no
+          // lastro: turno que consultou duas datas próximas (quarta 07/10 e quinta 08/10) e a frase diz «quarta, 08/10» não sabe qual dos dois errou; nada é trocado, só se mede.
+          const aEscrita = iso(ano.ano, m, d);
           const escritaMs = Date.UTC(ano.ano, m - 1, d);
-          const espelho = [...datasDoLastro].some((l) => nome(diaDaSemana(l)) === escrito && Math.abs(Date.parse(`${l}T00:00:00Z`) - escritaMs) <= 7 * MS_DIA);
-          decisoes.push({ ...dupla, motivo: espelho ? 'data_diverge_da_agenda' : 'data_sem_lastro', trocou: false });
-        } else {
-          decisoes.push({ ...dupla, motivo: 'trocado', trocou: true });
-          trocas.push({ inicio: desde + conc.inicio, fim: desde + fimDia, novo: conc.antes + naFormaDe(par[1]!, par[2], certo) });
+          const espelho = [...datasDoLastro].some((l) => l !== aEscrita && nome(diaDaSemana(l)) === escrito && Math.abs(Date.parse(`${l}T00:00:00Z`) - escritaMs) <= 7 * MS_DIA);
+          if (espelho) decisoes.push({ ...dupla, motivo: 'data_diverge_da_agenda', trocou: false });
+          // sem lastro (a última checagem, para `data_sem_lastro` contar só o que TROCARIA com lastro): a data pode ter saído da cabeça do modelo
+          else if (!datasDoLastro.has(aEscrita)) decisoes.push({ ...dupla, motivo: 'data_sem_lastro', trocou: false });
+          else {
+            decisoes.push({ ...dupla, motivo: 'trocado', trocou: true });
+            trocas.push({ inicio: desde + conc.inicio, fim: desde + fimDia, novo: conc.antes + naFormaDe(par[1]!, par[2], certo) });
+          }
         }
       }
     }
