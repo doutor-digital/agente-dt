@@ -63,6 +63,7 @@ import { secaoPacienteJs } from '../lib/chatwoot-secao-paciente-ui.js';
 import { dominioContaJs } from '../lib/chatwoot-dominio-conta.js';
 import { dominiosDasClinicas } from '../lib/chatwoot-unidades.js';
 import { rotuloRoboJs } from '../lib/chatwoot-rotulo-robo.js';
+import { dataSemFusoJs } from '../lib/chatwoot-data-sem-fuso.js';
 import { cartaoEnxutoJs } from '../lib/chatwoot-cartao-enxuto.js';
 import { modeloPreenchidoJs } from '../lib/chatwoot-modelo-preenchido-ui.js';
 import {
@@ -1803,6 +1804,8 @@ export function montarMenuJs(agente: string, contasDoGuiaSemAntecipado: readonly
   const pausar = botaoPausarJs(origem);
   // o histórico antigo do paciente (mensagens de antes do CRM novo) acima das mensagens da conversa: só lê, com o login de quem abriu; DESLIGADO por padrão (só CHATWOOT_HISTORICO_ANTIGO=1 liga)
   const historico = historicoAntigoJs(origem);
+  // as datas do painel «Informação da conversa» sem o dia a menos (o Chatwoot lê «AAAA-MM-DD» como meia-noite UTC): só exibição, só lê; ligado por padrão (CHATWOOT_DATA_SEM_FUSO=0 desliga)
+  const dataSemFuso = dataSemFusoJs();
   // a barra lateral por papel (Hoje no topo; a atendente com a barra enxuta e o contador na pasta «A Sofia passou para mim»): só visual, só lê; vazia sem CHATWOOT_BARRA_POR_PAPEL=1
   // (por último: o teste dela exige que o bloco da barra seja o fim do arquivo)
   const barra = barraPorPapelJs();
@@ -1810,7 +1813,7 @@ export function montarMenuJs(agente: string, contasDoGuiaSemAntecipado: readonly
   const modoWhatsapp = modoWhatsappJs(process.env, agente);
   // a seção «Paciente» nos dados do contato (franquia + Caixa, só leitura, só na aparência «WhatsApp Web»): vazia sem CHATWOOT_SECAO_PACIENTE_CONTAS
   const secaoPaciente = secaoPacienteJs(origem);
-  const opcionais = [guia, selo, dominio, rotulo, cartao, modelo, pausar, historico, barra, modoWhatsapp, secaoPaciente].map((b) => (b ? `;try{\n${b}\n}catch(e){}\n` : '')).join('');
+  const opcionais = [guia, selo, dominio, rotulo, cartao, modelo, pausar, historico, dataSemFuso, barra, modoWhatsapp, secaoPaciente].map((b) => (b ? `;try{\n${b}\n}catch(e){}\n` : '')).join('');
   // «Relatórios» (08/12): as contas do CRM com a tela ligada (CHATWOOT_RELATORIOS_CONTAS; vazia = o item nunca aparece). Só ids inteiros: nada do ambiente além disto vai neste arquivo público
   const contasRel = JSON.stringify(contasDosRelatorios(process.env));
   return `${MENU_JS.split('__AGENTE__').join(origem).split('__CONTAS_REL__').join(contasRel)}\n;try{\n${assistenteJs().split('__AGENTE__').join(origem)}\n}catch(e){}\n${opcionais}`;
