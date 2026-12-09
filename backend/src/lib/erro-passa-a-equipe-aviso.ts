@@ -50,6 +50,13 @@ import { createKommoClient } from '../services/kommo.service.js';
 
 export const ID_AVISO_DA_FALHA_NO_GRUPO = 'erro-passa-a-equipe-avisa-grupo';
 
+/**
+ * O prefixo do id da marca que este alerta grava (`<prefixo><instante>`). É CONTRATO: o `alerta-sem-resposta-grupo` (sem-resposta-grupo.ts) lê a marca
+ * por ele para não tocar o grupo duas vezes pelo mesmo paciente. Os dois lados usam esta função (e um teste liga os dois), então mudar o formato aqui
+ * muda lá junto.
+ */
+export const prefixoDaMarcaDoAviso = (unitId: string, leadId: number | string): string => `aviso-falha-grupo:${unitId}:${leadId}:`;
+
 /** O mesmo cartão não recebe outro alerta dentro desta janela (justificativa no cabeçalho). */
 export const JANELA_DO_ALERTA_MS = 2 * 60 * 60_000;
 
@@ -209,7 +216,7 @@ export async function avisarGrupoDaFalha(
     reservada = chave;
 
     const marcador = deps.marcador ?? marcadorNoBanco;
-    const prefixo = `aviso-falha-grupo:${unit.id}:${leadId}:`;
+    const prefixo = prefixoDaMarcaDoAviso(unit.id, leadId);
     // Banco que falha ao ler NÃO segura o alerta: repetir um é pouco, deixar o paciente sem ninguém sabendo é o que isto existe para evitar.
     if (await marcador.houveRecente(unit.id, String(leadId), prefixo, JANELA_DO_ALERTA_MS).catch(() => false)) {
       // O alerta anterior pode ser bem mais velho que «agora» (reinício): a reserva em memória não pode esticar a janela dele.
