@@ -19,6 +19,7 @@ import { prisma } from '../prisma.js';
 Object.defineProperty(prisma, 'systemLog', { value: { create: async () => ({}) }, configurable: true });
 
 const C = await import('./ciclo.js');
+const { logger } = await import('../logger.js');
 const M = await import('./marca.js');
 const T = await import('../crm-tarefas/regras.js');
 type Estado = import('../automacoes-estado.js').Estado;
@@ -749,4 +750,132 @@ test('GRUPO: recusa da Evolution tenta mais uma vez e o grupo não recebe em dob
   avanca(1);
   await ciclo('ligado', { grupo: GRUPO });
   assert.equal(saidas.zaps.length, 2, 'depois que saiu, não repete');
+});
+
+// ── CAIXA COM LISTA PRÓPRIA (o 0153): só os avisos à EQUIPE, em modo próprio ──────────────────────
+
+/** A mesma unidade, mas a conversa mora numa caixa COM lista (a 10) que lista `chatwoot-demora-equipe`: vem por `unidadesSoEquipe`, nunca por `unidades`. */
+function mundoSoEquipe(modo: Estado, o: Parameters<typeof mundo>[1] = {}, naOutra: { modo: Estado } | null = null) {
+  const base = mundo(modo, o);
+  const outra = naOutra ? mundo(naOutra.modo, o) : null;
+  return {
+    ...base,
+    async unidades() {
+      return outra ? outra.unidades() : [];
+    },
+    async unidadesSoEquipe() {
+      const [u] = await base.unidades();
+      return [{ ...u!, caixas: [{ ...u!.caixas[0]!, id: 10 }], soEquipe: true }];
+    },
+  };
+}
+const cicloEquipe = (modo: Estado, o: Parameters<typeof mundo>[1] = {}, naOutra: { modo: Estado } | null = null) => C.rodarCicloDaDemora({ armazem: armazem(), mundo: mundoSoEquipe(modo, o, naOutra), memoria });
+
+test('CAIXA COM LISTA, SECO: decide e só anota os avisos de 10 e 30 min na caixa dela; NUNCA a espera ao paciente; nada sai', async () => {
+  conv({ mensagens: [P(-12)] });
+  const r = await cicloEquipe('seco');
+  assert.equal(r.simulados['aviso-10'], 1);
+  assert.equal(r.simulados.espera, 0);
+  avanca(20); // 32 min
+  await cicloEquipe('seco');
+  assert.deepEqual(regras(), ['demora-aviso-10~seco', 'demora-aviso-30~seco']);
+  assert.deepEqual([...new Set(banco.map((l) => l.caixa))], [10], 'registrado na caixa DELA');
+  assert.ok(banco.every((l) => l.modo === 'seco'));
+  assert.match(banco.find((l) => l.regra === 'demora-aviso-10~seco')!.texto, /mandaria \(há \d+ min\): nota com @Maria · WhatsApp para o responsável/);
+  assert.doesNotMatch(banco.map((l) => l.texto).join('\n'), /Silva|5594999/, 'nem nome de paciente nem telefone ficam gravados');
+  nada();
+});
+
+test('CAIXA COM LISTA, LIGADO: aviso de 10 min (WhatsApp + nota com menção) e de 30 min (gerente), cada um uma vez; a mensagem de espera ao paciente NÃO sai', async () => {
+  conv({ mensagens: [P(-12)] });
+  await cicloEquipe('ligado');
+  assert.deepEqual(saidas.espera, [], 'nada ao paciente');
+  assert.equal(saidas.notas.length, 1);
+  assert.match(saidas.notas[0]!.texto, /mention:\/\/user\/5\/Maria/);
+  assert.deepEqual(saidas.zaps.map((z) => z.numero), ['5594999990002']);
+  avanca(20);
+  await cicloEquipe('ligado');
+  assert.deepEqual(saidas.zaps.map((z) => z.numero), ['5594999990002', '5594999990001'], 'aos 30 min, a gerente');
+  for (let i = 0; i < 3; i++) await cicloEquipe('ligado');
+  assert.deepEqual([saidas.zaps.length, saidas.notas.length, saidas.espera.length], [2, 1, 0], 'nada se repete');
+  assert.ok(!regras().some((r) => r.startsWith('demora-espera')));
+  assert.deepEqual([...new Set(banco.filter((l) => l.conversationId !== 0).map((l) => l.caixa))], [10]);
+});
+
+test('CAIXA COM LISTA: a Sofia (AgentBot) respondeu = ninguém é avisado; Sofia calada, pausada ou passando a conversa = avisado', async () => {
+  conv({ id: 71, mensagens: [P(-12), SOFIA(-11.5)] }); // respondeu em 30 s
+  conv({ id: 72, mensagens: [P(-12)] }); // calada
+  conv({ id: 73, mensagens: [P(-300), HUMANO(-290), P(-12)] }); // a equipe falou, a Sofia pausou, o paciente voltou
+  await cicloEquipe('ligado', { iaLigada: true });
+  assert.deepEqual(saidas.notas.map((n) => n.conversa).sort(), [72, 73]);
+  const avisadas = [...new Set(banco.filter((l) => l.regra === 'demora-aviso-10').map((l) => l.conversationId))].sort();
+  assert.deepEqual(avisadas, [72, 73]);
+  assert.ok(!banco.some((l) => l.conversationId === 71 && l.regra.startsWith('demora-aviso')));
+  assert.deepEqual(saidas.espera, []);
+});
+
+test('CAIXA COM LISTA e caixa de sempre no MESMO ciclo: cada uma no seu modo (a de sempre ligada manda; a com lista em seco só anota)', async () => {
+  conv({ mensagens: [P(-12)] });
+  await cicloEquipe('seco', {}, { modo: 'ligado' });
+  // caixa 3 (ligado): espera ao paciente + WhatsApp + nota; caixa 10 (seco): só a linha ~seco do aviso de 10 min
+  assert.equal(saidas.espera.length, 1);
+  assert.equal(saidas.zaps.length, 1);
+  assert.equal(saidas.notas.length, 1);
+  assert.deepEqual(banco.filter((l) => l.caixa === 10).map((l) => l.regra), ['demora-aviso-10~seco']);
+  assert.ok(banco.filter((l) => l.caixa === 3 && l.conversationId !== 0).every((l) => !l.regra.endsWith('~seco')));
+});
+
+test('CAIXA COM LISTA desligada: não lê, não anota (só apaga o marcador); a de sempre segue ligada', async () => {
+  conv({ mensagens: [P(-12)] });
+  await cicloEquipe('desligado', {}, { modo: 'ligado' });
+  assert.equal(banco.filter((l) => l.caixa === 10).length, 0);
+  assert.equal(esquecidos, 1, 'o marcador da caixa 10 é apagado (uma vez)');
+  assert.equal(saidas.zaps.length, 1, 'a caixa de sempre mandou o dela');
+});
+
+test('PADRÃO: sem caixa com lista (unidadesSoEquipe ausente ou vazia), o ciclo faz EXATAMENTE o que fazia: mesmas saídas e mesmas linhas, nos três modos e nos três prazos', async () => {
+  const roda = async (extra: boolean, modo: Estado) => {
+    convs = [];
+    banco = [];
+    saidas = { espera: [], notas: [], zaps: [] };
+    memoria = C.novaMemoriaDaDemora();
+    agora = BASE;
+    ligadoDesdeDoBanco = null;
+    marcadorApagado = false;
+    esquecidos = 0;
+    conv({ id: 81, mensagens: [P(-6)] });
+    conv({ id: 82, mensagens: [P(-12), SOFIA(-11)] });
+    conv({ id: 83, mensagens: [P(-35), HUMANO(-30), P(-12)] });
+    const m = mundo(modo);
+    const mm = extra ? { ...m, unidadesSoEquipe: async () => [] } : m;
+    const resumos = [];
+    for (let i = 0; i < 4; i++) {
+      resumos.push(await C.rodarCicloDaDemora({ armazem: armazem(), mundo: mm, memoria }));
+      avanca(11);
+    }
+    return JSON.stringify({ banco, saidas, resumos });
+  };
+  for (const modo of ['seco', 'ligado', 'desligado'] as Estado[]) {
+    assert.equal(await roda(true, modo), await roda(false, modo), `modo ${modo}`);
+  }
+});
+
+test('SEM PARA QUEM AVISAR vai para o LOG (uma vez por conversa), sem decidir nem gravar nada a mais: dono e gerente sem número', async () => {
+  zaps = {};
+  const avisos: string[] = [];
+  const original = logger.warn.bind(logger);
+  (logger as { warn: unknown }).warn = (...a: unknown[]) => void avisos.push(String(a[a.length - 1]));
+  try {
+    conv({ mensagens: [P(-12)] });
+    for (let i = 0; i < 3; i++) await cicloEquipe('ligado');
+    assert.equal(saidas.notas.length, 1, 'a nota com menção sai');
+    assert.equal(saidas.zaps.length, 0);
+    assert.equal(avisos.filter((a) => /aviso-10 sem para quem avisar/.test(a)).length, 1, 'uma linha de log, não uma por tentativa');
+    avanca(20);
+    await cicloEquipe('ligado');
+    assert.equal(avisos.filter((a) => /aviso-30 sem para quem avisar/.test(a)).length, 1);
+    assert.ok(!regras().includes('demora-aviso-30'), 'nada registrado no banco: quando o número for cadastrado, ainda dentro do prazo, o aviso sai');
+  } finally {
+    (logger as { warn: unknown }).warn = original;
+  }
 });

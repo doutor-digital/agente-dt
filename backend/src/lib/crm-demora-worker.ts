@@ -10,17 +10,18 @@
  */
 import { logger } from './logger.js';
 import { prisma } from './prisma.js';
-import { estadoDaAutomacao } from './automacoes-estado.js';
+import { estadoDaAutomacao, type Estado } from './automacoes-estado.js';
 import { fusoDaUnidade } from './fuso.js';
 import { enviarPelaEvolutionComResultado } from './alerta-whatsapp.js';
 import { chamar, contaChatwootDoAmbiente, contextoDaCaixa, contextoDoAmbiente, ehContaDoAmbiente, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { CAIXAS_CLOUD, CAIXAS_REGUA, GERENTE_DA_CAIXA } from './chatwoot-regua.js';
-import { configDaUnidade } from './chatwoot-unidades.js';
+import { automacoesDaCaixa, caixasCloudDaAutomacao, caixasDaAutomacao, configDaUnidade } from './chatwoot-unidades.js';
 import { ID_IA } from './chatwoot-ia.js';
 import { portaDoRobo, tokenDoRobo } from './chatwoot-sofia-bot.js';
 import { ultimoPedidoDeSaidaDoContato } from './disparo/chatwoot/mensagens.js';
 import { estadoDoPortao, gravarDecisaoDoCerebro } from './chatwoot-um-cerebro-real.js';
-import { grupoDaDemora, modoDaDemora, modoDaMencao } from './crm-demora/gerente.js';
+import { grupoDaDemora, modoDaDemora, modoDaDemoraEquipe, modoDaMencao } from './crm-demora/gerente.js';
+import { AUTOMACAO_DEMORA_EQUIPE } from './crm-demora/marca.js';
 import { novaMemoriaDaMencao, rodarCicloDaMencao, ID_MENCAO } from './crm-mencao/ciclo.js';
 import { despacharFilaDosAvisos } from './crm-avisos-conteudo/gancho.js';
 import { ID_CICLO, novaMemoriaDaDemora, rodarCicloDaDemora, type Armazem, type MundoDaDemora, type UnidadeDaDemora } from './crm-demora/ciclo.js';
@@ -37,8 +38,8 @@ export { modoDaDemora };
 function tokenDoRoboDaConta(conta: number | undefined, slug: string): string | null {
   return conta !== undefined && ehContaDoAmbiente(conta) ? tokenDoRobo() : tokenDoRobo(process.env, configDaUnidade(slug)?.envSufixo);
 }
-function tokenDoRoboDaUnidade(slug: string, base: ContextoChatwoot | null): string | null {
-  const caixa = Object.entries(CAIXAS_REGUA).find(([, s]) => s === slug)?.[0];
+function tokenDoRoboDaUnidade(slug: string, base: ContextoChatwoot | null, caixaDeReserva?: number): string | null {
+  const caixa = Object.entries(CAIXAS_REGUA).find(([, s]) => s === slug)?.[0] ?? (caixaDeReserva !== undefined ? String(caixaDeReserva) : undefined);
   const conta = base && caixa ? contextoDaCaixa(base, Number(caixa))?.conta?.conta : undefined;
   return tokenDoRoboDaConta(conta, slug);
 }
@@ -96,6 +97,28 @@ async function paginaDeMensagens(ctx: ContextoChatwoot, id: number, antes?: numb
   return Array.isArray(r?.payload) ? r.payload : [];
 }
 
+/** A entrada de uma unidade para o ciclo: o mesmo desenho para as caixas de sempre e para as caixas só com os avisos à equipe (muda o modo e `soEquipe`). */
+async function entradaDaUnidade(slug: string, caixas: number[], modo: Estado, base: ContextoChatwoot | null, o: { soEquipe: boolean; cloud: (id: number) => boolean }): Promise<UnidadeDaDemora | null> {
+  const iaLigada = estadoDaAutomacao(slug, ID_IA, process.env.CHATWOOT_IA_SLUGS) === 'ligado';
+  const unit = await unidadeEmMemoria(slug);
+  if (!unit) return null;
+  return {
+    slug,
+    nome: unit.name,
+    fuso: fusoDaUnidade(unit),
+    modo,
+    iaLigada,
+    // Sofia ligada e SEM o robô do CRM nesta conta: ela fala pelo conector, o mesmo usuário das nossas mensagens
+    conectorEhSofia: iaLigada && !tokenDoRoboDaUnidade(slug, base, caixas[0]),
+    // o Chatwoot da CONTA da caixa (cada clínica tem a sua); as caixas de uma unidade moram na mesma conta
+    ctx: base && caixas[0] !== undefined ? contextoDaCaixa(base, caixas[0]) : null,
+    caixas: caixas.map((id) => ({ id, oficial: o.cloud(id), gerente: GERENTE_DA_CAIXA[id] ?? null })),
+    // CRM_DEMORA_GRUPOS: o grupo de WhatsApp da unidade que recebe os avisos de 10 e 30 min (sem entrada = os números de crm_tarefa_zap); as caixas só com a equipe usam o MESMO grupo
+    grupo: grupoDaDemora(slug),
+    ...(o.soEquipe ? { soEquipe: true } : {}),
+  };
+}
+
 export function mundoReal(): MundoDaDemora {
   return {
     async unidades() {
@@ -104,25 +127,23 @@ export function mundoReal(): MundoDaDemora {
       const base = contextoDoAmbiente();
       const saida: UnidadeDaDemora[] = [];
       for (const [slug, caixas] of porSlug) {
-        const modo = modoDaDemora(slug);
         // a desligada também vem: o ciclo só apaga o marcador «ligado desde» dela (religar não pode herdar o marcador velho) e não lê nada
-        const iaLigada = estadoDaAutomacao(slug, ID_IA, process.env.CHATWOOT_IA_SLUGS) === 'ligado';
-        const unit = await unidadeEmMemoria(slug);
-        if (!unit) continue;
-        saida.push({
-          slug,
-          nome: unit.name,
-          fuso: fusoDaUnidade(unit),
-          modo,
-          iaLigada,
-          // Sofia ligada e SEM o robô do CRM nesta conta: ela fala pelo conector, o mesmo usuário das nossas mensagens
-          conectorEhSofia: iaLigada && !tokenDoRoboDaUnidade(slug, base),
-          // o Chatwoot da CONTA da caixa (cada clínica tem a sua); as caixas de uma unidade moram na mesma conta
-          ctx: base && caixas[0] !== undefined ? contextoDaCaixa(base, caixas[0]) : null,
-          caixas: caixas.map((id) => ({ id, oficial: CAIXAS_CLOUD.has(id), gerente: GERENTE_DA_CAIXA[id] ?? null })),
-          // CRM_DEMORA_GRUPOS: o grupo de WhatsApp da unidade que recebe os avisos de 10 e 30 min (sem entrada = os números de crm_tarefa_zap)
-          grupo: grupoDaDemora(slug),
-        });
+        const u = await entradaDaUnidade(slug, caixas, modoDaDemora(slug), base, { soEquipe: false, cloud: (id) => CAIXAS_CLOUD.has(id) });
+        if (u) saida.push(u);
+      }
+      return saida;
+    },
+    async unidadesSoEquipe() {
+      // SÓ as caixas COM lista que listam `chatwoot-demora-equipe` (as sem lista já vêm de `unidades()`; `caixasDaAutomacao` as traz também, por isso o filtro)
+      const porSlug = new Map<string, number[]>();
+      for (const [caixa, slug] of Object.entries(caixasDaAutomacao(AUTOMACAO_DEMORA_EQUIPE))) if (automacoesDaCaixa(Number(caixa))) porSlug.set(slug, [...(porSlug.get(slug) ?? []), Number(caixa)]);
+      if (!porSlug.size) return [];
+      const base = contextoDoAmbiente();
+      const cloud = caixasCloudDaAutomacao(AUTOMACAO_DEMORA_EQUIPE);
+      const saida: UnidadeDaDemora[] = [];
+      for (const [slug, caixas] of porSlug) {
+        const u = await entradaDaUnidade(slug, caixas.sort((x, y) => x - y), modoDaDemoraEquipe(slug), base, { soEquipe: true, cloud: (id) => cloud.has(id) });
+        if (u) saida.push(u);
       }
       return saida;
     },

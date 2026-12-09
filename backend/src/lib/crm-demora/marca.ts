@@ -9,6 +9,8 @@
 
 /** O id desta automação no catálogo (`lib/automacoes.ts`). Mora aqui (sem imports) para a régua poder perguntar o estado dela sem puxar o resto. */
 export const AUTOMACAO_DEMORA = 'chatwoot-demora';
+/** O id da chave dos avisos à EQUIPE numa caixa com lista de automações (o 0153): só ela decide se a caixa é lida e em que modo (seco/ligado). */
+export const AUTOMACAO_DEMORA_EQUIPE = 'chatwoot-demora-equipe';
 
 const RODAPE_DA_ESPERA = 'Recebemos sua mensagem 😊 Já já alguém da equipe te responde.';
 const MARCA_DA_ESPERA = /Recebemos sua mensagem 😊 Já já alguém da equipe te responde\.\s*$/u;

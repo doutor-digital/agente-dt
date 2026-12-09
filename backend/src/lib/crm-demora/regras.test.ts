@@ -287,3 +287,72 @@ test('a demora fica DESLIGADA na clínica de demonstração (não em seco), mesm
   assert.equal(modoDaDemora('doutor-hernia-parauapebas', { CHATWOOT_DEMORA_SLUGS: 'doutor-hernia-parauapebas' } as never), 'ligado');
   assert.equal(modoDaDemora('doutor-hernia-parauapebas', {} as never), 'seco', 'e as demais nascem em seco');
 });
+
+// ── caixa com lista própria (o 0153): só os avisos à equipe ──────────────────────────────────────
+
+const decisao = (msgs: unknown[], minutosDeEspera: number, extra: Partial<Parameters<typeof R.decidirDemora>[0]> = {}) => {
+  const agora = new Date(AGORA.getTime());
+  const e = R.esperaDaEquipe(R.mensagensDaConversa(msgs), { esperandoHumano: false });
+  return R.decidirDemora({
+    espera: e,
+    agora,
+    fuso: FUSO,
+    janela: { inicio: 8, fim: 20 },
+    status: 'open',
+    lida: { etiquetas: [], grupo: false, interno: false, attrs: {} },
+    iaLigada: false,
+    caixaOficial: true,
+    ...extra,
+  });
+};
+
+test('soEquipe: a mensagem de espera ao paciente NUNCA é devida; os avisos de 10 e 30 min saem como sempre (e `soEquipe` ausente ou falso não muda nada)', () => {
+  for (const minutos of [0, 4, 5, 9, 10, 14, 15, 29, 30, 31, 60, 89, 90, 91, 179, 180, 181]) {
+    const msgs = [P(minutos)];
+    const sempre = decisao(msgs, minutos);
+    assert.deepEqual(decisao(msgs, minutos, { soEquipe: false }), sempre, `soEquipe=false igual ao padrão aos ${minutos} min`);
+    assert.deepEqual(decisao(msgs, minutos, { soEquipe: undefined }), sempre, `soEquipe ausente igual ao padrão aos ${minutos} min`);
+    const equipe = decisao(msgs, minutos, { soEquipe: true });
+    assert.equal(equipe.devidos.includes('espera'), false, `sem espera ao paciente aos ${minutos} min`);
+    assert.deepEqual(equipe.devidos, sempre.devidos.filter((p) => p !== 'espera'), `os avisos à equipe iguais aos ${minutos} min`);
+    assert.equal(equipe.minutos, sempre.minutos);
+  }
+  // com a mensagem de espera devida (6 min), o padrão a manda e a caixa só-equipe a barra com o motivo dito
+  assert.deepEqual(decisao([P(6)], 6).devidos, ['espera']);
+  const so = decisao([P(6)], 6, { soEquipe: true });
+  assert.deepEqual(so.devidos, []);
+  assert.deepEqual(so.barrados.map((b) => b.passo), ['espera']);
+  assert.match(so.barrados[0]!.motivo, /só com os avisos à equipe/);
+});
+
+test('soEquipe: o que barra os avisos (conversa resolvida, grupo, histórico, fora do prazo, Sofia atendendo) segue barrando', () => {
+  assert.deepEqual(decisao([P(12)], 12, { soEquipe: true }).devidos, ['aviso-10']);
+  assert.deepEqual(decisao([P(12)], 12, { soEquipe: true, status: 'resolved' }).devidos, []);
+  assert.deepEqual(decisao([P(12)], 12, { soEquipe: true, lida: { etiquetas: [], grupo: true, interno: false, attrs: {} } }).devidos, []);
+  assert.deepEqual(decisao([P(12)], 12, { soEquipe: true, lida: { etiquetas: ['historico'], grupo: false, interno: false, attrs: {} } }).devidos, []);
+  assert.deepEqual(decisao([P(100)], 100, { soEquipe: true }).devidos, ['aviso-30'], 'aos 100 min o de 10 min já é atraso (vale até 90); o de 30 min ainda vale');
+  assert.deepEqual(decisao([P(200)], 200, { soEquipe: true }).devidos, [], 'aos 200 min nenhum dos dois vale');
+  assert.deepEqual(decisao([P(12)], 12, { soEquipe: true, lida: { etiquetas: ['sofia-atendendo'], grupo: false, interno: false, attrs: {} } }).devidos, [], 'Sofia conversando: espera 15 min');
+  assert.deepEqual(decisao([P(16)], 16, { soEquipe: true, lida: { etiquetas: ['sofia-atendendo'], grupo: false, interno: false, attrs: {} } }).devidos, ['aviso-10'], 'travou: a equipe é avisada');
+});
+
+test('Sofia (AgentBot) conta como resposta: o paciente só espera a equipe com a Sofia pausada, passando a conversa ou calada', () => {
+  // a Sofia respondeu em menos de 1 min: não há espera, nenhum aviso, em nenhum prazo
+  for (const minutos of [12, 35, 80]) {
+    assert.deepEqual(decisao([P(minutos), SOFIA(minutos - 0.5)], minutos, { soEquipe: true }).devidos, [], `Sofia respondeu: sem aviso aos ${minutos} min`);
+  }
+  // a Sofia nunca respondeu (calada): aviso aos 10 min
+  assert.deepEqual(decisao([P(12)], 12, { soEquipe: true, iaLigada: true }).devidos, ['aviso-10']);
+  // a equipe respondeu, a Sofia pausou, o paciente voltou e ninguém respondeu: aviso (o caso da conversa 2809 do dia 09/12)
+  assert.deepEqual(decisao([P(300), HUMANO(290), P(12)], 12, { soEquipe: true, iaLigada: true }).devidos, ['aviso-10']);
+  // a Sofia respondeu DEPOIS da pergunta e a equipe falou depois dela: sem espera
+  assert.deepEqual(decisao([P(40), SOFIA(39.5), P(20), HUMANO(15)], 20, { soEquipe: true }).devidos, []);
+  // a Sofia passou a conversa (nota de passagem + etiqueta esperando-humano): a espera abre na passagem
+  const msgs = [P(40), SOFIA(39.5), NOTA(12, `${M.TRECHO_DA_PASSAGEM} para a equipe`)];
+  const comPassagem = R.esperaDaEquipe(R.mensagensDaConversa(msgs), { esperandoHumano: true });
+  assert.equal(comPassagem?.pelaPassagem, true);
+  assert.equal(min(comPassagem?.desde), 12);
+  assert.deepEqual(decisao(msgs, 12, { soEquipe: true, iaLigada: true, espera: comPassagem }).devidos, ['aviso-10'], 'com a Sofia pausada e passada: aviso aos 10 min da passagem');
+  // sem a etiqueta de pé (a equipe já pegou), a Sofia segue sendo o piso e não há espera
+  assert.equal(R.esperaDaEquipe(R.mensagensDaConversa(msgs), { esperandoHumano: false }), null);
+});

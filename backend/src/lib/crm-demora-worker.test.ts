@@ -9,7 +9,7 @@ process.env.OPENAI_API_KEY ??= 'sk-teste-1234567890';
 process.env.DATABASE_URL ??= 'postgresql://x:y@127.0.0.1:1/z';
 process.env.SESSION_JWT_SECRET ??= 'segredo-de-teste-com-tamanho-suficiente-123456';
 
-import { test } from 'node:test';
+import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 
 const W = await import('./crm-demora-worker.js');
@@ -30,4 +30,78 @@ test('start e stop zeram a memória do processo (marcador «ligado desde», «j�
   assert.equal(depoisDoStart.ligadoDesde.size, 0);
   assert.equal(depoisDoStart.semMarcador.size, 0);
   W.stopCrmDemoraWorker();
+});
+
+
+// ── caixa com lista própria de automações (o 0153): quem entra no ciclo e em que modo ─────────────────
+
+const { aplicarConfigs, SEMENTE_PARAUAPEBAS } = await import('./chatwoot-unidades.js');
+const { _semearParaTeste, _esquecerOBancoParaTeste } = await import('./automacoes-estado.js');
+const { prisma } = await import('./prisma.js');
+const SLUG = SEMENTE_PARAUAPEBAS.slug;
+const comCaixa10 = (automacoes: readonly string[] | null) => ({ ...SEMENTE_PARAUAPEBAS, caixas: [...SEMENTE_PARAUAPEBAS.caixas, { id: 10, tipo: 'cloud' as const, ...(automacoes ? { automacoes } : {}) }] });
+const SO_SOFIA = ['chatwoot-ia', 'chatwoot-contexto-paciente'];
+const ID_EQUIPE = 'chatwoot-demora-equipe';
+
+afterEach(() => {
+  aplicarConfigs([SEMENTE_PARAUAPEBAS]);
+  _esquecerOBancoParaTeste();
+});
+
+async function comUnidadeFalsa<T>(f: () => Promise<T>): Promise<T> {
+  const antes = Object.getOwnPropertyDescriptor(prisma, 'unit');
+  Object.defineProperty(prisma, 'unit', { value: { findUnique: async () => ({ name: 'Doutor Hérnia Parauapebas', slug: SLUG, timezone: 'America/Belem' }) }, configurable: true });
+  try {
+    return await f();
+  } finally {
+    if (antes) Object.defineProperty(prisma, 'unit', antes);
+    else delete (prisma as unknown as Record<string, unknown>).unit;
+  }
+}
+
+test('a caixa 10 (lista da Sofia) NÃO entra no ciclo se a lista não tem chatwoot-demora-equipe: `unidades()` e `unidadesSoEquipe()` não a trazem — como hoje', async () => {
+  aplicarConfigs([comCaixa10(SO_SOFIA)]);
+  _semearParaTeste([{ slug: SLUG, automacao: 'chatwoot-demora', estado: 'ligado' }, { slug: SLUG, automacao: ID_EQUIPE, estado: 'ligado' }]);
+  await comUnidadeFalsa(async () => {
+    const m = W.mundoReal();
+    const normais = await m.unidades();
+    assert.deepEqual(normais.map((u) => u.caixas.map((c) => c.id)), [[2, 3]], 'as caixas de sempre, e só elas');
+    assert.equal(normais[0]!.modo, 'ligado');
+    assert.equal(normais[0]!.soEquipe, undefined);
+    assert.deepEqual(await m.unidadesSoEquipe!(), [], 'mesmo com a chave da caixa LIGADA no banco: sem o item na lista, nada');
+  });
+});
+
+test('com chatwoot-demora-equipe na lista: a caixa 10 vem SÓ por `unidadesSoEquipe()` (a «menção esquecida», que lê `unidades()`, não a vê), no modo da chave PRÓPRIA', async () => {
+  aplicarConfigs([comCaixa10([...SO_SOFIA, ID_EQUIPE])]);
+  await comUnidadeFalsa(async () => {
+    const m = W.mundoReal();
+    // chave própria sem linha = desligada (nasce desligada); a da unidade (ligada) NÃO a liga
+    _semearParaTeste([{ slug: SLUG, automacao: 'chatwoot-demora', estado: 'ligado' }]);
+    let eq = await m.unidadesSoEquipe!();
+    assert.equal(eq.length, 1);
+    assert.deepEqual(eq[0]!.caixas.map((c) => c.id), [10]);
+    assert.equal(eq[0]!.soEquipe, true);
+    assert.equal(eq[0]!.modo, 'desligado');
+    assert.equal(eq[0]!.caixas[0]!.gerente, SEMENTE_PARAUAPEBAS.gerenteId, 'a gerente da unidade, como na caixa 3');
+    // seco na chave da caixa; a unidade segue ligada na de sempre
+    _semearParaTeste([{ slug: SLUG, automacao: 'chatwoot-demora', estado: 'ligado' }, { slug: SLUG, automacao: ID_EQUIPE, estado: 'seco' }]);
+    eq = await m.unidadesSoEquipe!();
+    assert.equal(eq[0]!.modo, 'seco');
+    const normais = await m.unidades();
+    assert.deepEqual(normais.map((u) => [u.modo, u.caixas.map((c) => c.id)]), [['ligado', [2, 3]]], 'a caixa 3 segue ligada, intacta');
+    assert.ok(!normais.some((u) => u.caixas.some((c) => c.id === 10)), '`unidades()` nunca traz a caixa 10');
+    _semearParaTeste([{ slug: SLUG, automacao: ID_EQUIPE, estado: 'ligado' }]);
+    assert.equal((await m.unidadesSoEquipe!())[0]!.modo, 'ligado');
+  });
+});
+
+test('a caixa SEM lista (as de sempre) não aparece em `unidadesSoEquipe()` mesmo que a chave da caixa esteja ligada', async () => {
+  aplicarConfigs([comCaixa10(null)]); // sem lista na 10: roda tudo, como a 3
+  _semearParaTeste([{ slug: SLUG, automacao: ID_EQUIPE, estado: 'ligado' }]);
+  await comUnidadeFalsa(async () => {
+    const m = W.mundoReal();
+    assert.deepEqual(await m.unidadesSoEquipe!(), []);
+    assert.deepEqual((await m.unidades()).map((u) => u.caixas.map((c) => c.id)), [[2, 3, 10]]);
+  });
 });

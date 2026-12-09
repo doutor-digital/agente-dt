@@ -157,6 +157,11 @@ export interface EntradaDaDecisao {
   caixaOficial: boolean;
   /** a Sofia está ligada mas SEM o robô do CRM nesta conta: ela fala pelo mesmo usuário das nossas mensagens, então a mensagem de espera não pode sair (não dá para saber se ela está conversando) */
   conectorEhSofia?: boolean;
+  /**
+   * A caixa tem lista própria de automações (o 0153): só os avisos à EQUIPE (10 e 30 min) valem nela. A mensagem de espera ao PACIENTE (5 min) nunca é devida —
+   * mensagem nova a paciente numa caixa é decisão do dono. Ausente/false = como sempre.
+   */
+  soEquipe?: boolean;
 }
 
 const z2 = (n: number) => String(n).padStart(2, '0');
@@ -260,7 +265,8 @@ export function decidirDemora(e: EntradaDaDecisao): Decisao {
       continue;
     }
     if (passo === 'espera') {
-      if (sofiaAtendendo) barra('a Sofia está atendendo (etiqueta sofia-atendendo)');
+      if (e.soEquipe) barra('caixa só com os avisos à equipe (sem mensagem de espera ao paciente)');
+      else if (sofiaAtendendo) barra('a Sofia está atendendo (etiqueta sofia-atendendo)');
       else if (tem(etiquetas, ETIQUETA_SEM_FOLLOW_UP)) barra('etiqueta sem-follow-up');
       else if (e.conectorEhSofia) barra('a Sofia fala pelo mesmo usuário (sem o robô do CRM): não dá para saber se está conversando')
       else if (e.caixaOficial && !janelaDe24hAberta(e.espera.ultimaDoPaciente, e.agora)) barra('janela de 24 h do WhatsApp fechada');
