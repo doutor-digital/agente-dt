@@ -8,7 +8,6 @@
  *  4. menu ⋮ por cima dos botões flutuantes e sem cortar o texto;
  *  5. (o conserto do menu «Arquivar ⌄» está no lote 3: só o botão principal ganha o rótulo)
  *  6. nota privada tem cara de nota (âmbar, «Nota interna — só a equipe vê»);
- *  7. aviso quando «Responder» está bloqueado pela janela de 24 h (sinal real: .cursor-not-allowed no editor; NÃO a gravação de áudio): «Mais de 24 h sem resposta: só modelo ou nota interna»;
  *  8. seletor de emoji em português e dentro da coluna da conversa;
  *  9. atributos do Kommo, na página Contatos E no painel da conversa: rótulo legível («Criado em») e data dd/mm/aaaa quando vem número (10 ou 13 dígitos) EM CAMPO DE DATA (telefone nunca);
  * 11. «Aplicar / Limpar / Adicionar filtro» com cara de botão;
@@ -68,11 +67,6 @@ ${P} .reply-box.is-private .reply-box__top,${P} .reply-box.is-private:not(:has(.
 ${P} .reply-box.is-private .reply-box__top .input:not(.cursor-not-allowed) .ProseMirror p.empty-node::before{content:"Nota interna — só a equipe vê"!important;color:#6b5a13!important}
 ${D} .reply-box.is-private .reply-box__top,${D} .reply-box.is-private:not(:has(.reply-box__top .cursor-not-allowed)) .left-wrap > *{background:#3b3419!important}
 ${D} .reply-box.is-private .reply-box__top .input:not(.cursor-not-allowed) .ProseMirror p.empty-node::before{color:#d9c77a!important}
-
-/* 7. «Responder» bloqueado (janela de 24 h fechada): o motivo fica escrito ao lado das abas. Amarrado ao sinal real das 24 h (.cursor-not-allowed no editor), NÃO a button[disabled]: o Chatwoot também desativa esse botão enquanto se grava áudio */
-${P} .reply-box:has(.reply-box__top .cursor-not-allowed) > div:first-child > button[disabled] + div{flex:1 1 auto;min-width:0;margin:0 8px!important}
-${P} .reply-box:has(.reply-box__top .cursor-not-allowed) > div:first-child > button[disabled] + div::after{content:"Mais de 24 h sem resposta: só modelo ou nota interna";display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font:500 12.5px/1.3 ${FONTE};color:#54656f}
-${D} .reply-box:has(.reply-box__top .cursor-not-allowed) > div:first-child > button[disabled] + div::after{color:#aebac1}
 
 /* 8. seletor de emoji dentro da coluna da conversa: no Chatwoot 4.19.1 ele é filho direto de .reply-box__top (não de .left-wrap) e nasce com left:-20rem / bottom:-2.5rem e sem largura (a grade o esticava a 775 px, de dentro da lista até abaixo da janela). Agora (computador, a partir de 768 px): 22 rem, alinhado à esquerda da pílula e ACIMA dela (medido ao vivo). No celular o do Chatwoot já cabe (208 px dentro da tela): ali não se mexe */
 @media (min-width:768px){
@@ -164,13 +158,15 @@ export const GLUE_PC_JS = String.raw`
   function pcTodos(sel, f){ var ns = document.querySelectorAll(sel); for (var i = 0; i < ns.length; i++) f(ns[i]); }
   // dois lugares: a página Contatos (div.group/attribute: [rótulo span.font-medium] [valor span.text-sm]) e o painel da CONVERSA (components/CustomAttribute.vue do Chatwoot 4.19.1:
   // div.px-4.py-3 > h4 span.font-medium [rótulo] + div.flex.group > p [valor]). O valor só é formatado quando o RÓTULO é de campo de data
+  // só o 1º nó de texto: o <span> do rótulo também leva o balão da descrição do atributo (HelperTextPopup), que não pode grudar no nome («Criado em<descrição>»)
+  function pcTexto(r){ for (var n = r.firstChild; n; n = n.nextSibling) if (n.nodeType === 3 && /\S/.test(n.nodeValue)) return n.nodeValue; return r.textContent; }
   function pcTitulo(r, novo){
-    var t = String(r.textContent).replace(/^\s+|\s+$/g, '');
+    var t = String(pcTexto(r)).replace(/^\s+|\s+$/g, '');
     if (novo) { if (r.getAttribute('data-pc-titulo') !== t) { r.setAttribute('data-pc-titulo', t); r.setAttribute('title', t); } }
     else if (r.hasAttribute('data-pc-titulo')) { if (r.getAttribute('title') === r.getAttribute('data-pc-titulo')) r.removeAttribute('title'); r.removeAttribute('data-pc-titulo'); }
   }
   function pcLinha(r, v){
-    var novo = r ? LPC.rotuloDe(r.textContent) : '';
+    var novo = r ? LPC.rotuloDe(pcTexto(r)) : '';
     if (r) { pcMarca(r, 'data-pc-rotulo', novo); pcTitulo(r, novo); }
     if (v) pcMarca(v, 'data-pc-valor', novo && LPC.campoDeData(novo) ? LPC.dataDe(v.textContent) : '');
   }

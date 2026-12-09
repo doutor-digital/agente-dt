@@ -90,14 +90,10 @@ test('PC CSS: cada conserto está no CSS (1 a 13 da varredura)', () => {
   // 6. nota interna
   tem('content:"Nota interna — só a equipe vê"!important', 'texto da nota interna');
   tem(`${P} .reply-box.is-private .reply-box__top`, 'fundo âmbar da nota');
-  // 7 (obrigatório do sênior): o aviso das 24 h nunca vale só por button[disabled] (o Chatwoot desativa o enviar durante a gravação de áudio); amarrado ao .cursor-not-allowed do editor — só compara texto de CSS
-  const avisos = CSS_PC.split('\n').filter((l) => l.includes('Mais de 24 h sem resposta') || /button\[disabled\] \+ div/.test(l));
-  assert.ok(avisos.length >= 3 && avisos.every((l) => l.includes('.reply-box:has(.reply-box__top .cursor-not-allowed) > div:first-child > button[disabled] + div')), 'aviso só com o sinal real das 24 h: ' + avisos.join(' | '));
+  // 7 retirado (sênior): o aviso das 24 h nunca casava no Chatwoot 4.19.1 (pedia editor travado E botão desativado, que não acontecem juntos) e a pílula já avisa «Passou de 24 h…»
+  assert.ok(!CSS_PC.includes('Mais de 24 h') && !/button\[disabled\] \+ div/.test(CSS_PC), 'a regra do aviso das 24 h saiu inteira');
   // 11 (sugestão do sênior): a regra da bolinha não esconde o chip 📅 da consulta (data-dd-wa-consulta)
   tem(`${P} .conversation--header--actions > button:first-child + span:not([data-dd-wa-consulta]){display:none!important}`, 'a bolinha some, o chip da consulta não');
-  // 7. aviso quando «Responder» está bloqueado
-  tem('content:"Mais de 24 h sem resposta: só modelo ou nota interna"', 'aviso das 24 h');
-  tem(`${P} .reply-box:has(.reply-box__top .cursor-not-allowed) > div:first-child > button[disabled] + div::after`, 'ao lado das abas, só com o sinal das 24 h');
   // 8. emoji
   tem(`${P} .reply-box .emoji-dialog{width:22rem!important;max-width:100%;`, 'seletor de emoji com largura própria (filho de .reply-box__top, não de .left-wrap)');
   tem('left:0!important;right:auto!important;top:auto!important;bottom:calc(100% + 8px)!important', 'seletor de emoji acima da pílula e dentro da coluna');
@@ -234,4 +230,14 @@ test('PC DOM: a dica «Kommo: …» não é regravada a cada volta e some quando
   assert.equal(gravacoes, 1, 'uma gravação só, não uma por volta do laço');
   c.r.textContent = 'Origem'; c.atualizarPc();
   assert.equal(c.r.hasAttribute('title'), false, 'o Vue reaproveitou a linha para um rótulo comum: a dica velha sai');
+});
+
+test('PC DOM (painel da conversa): a descrição do atributo (balão ao lado do rótulo) não gruda no nome nem na dica', () => {
+  const c = cenaConversa('Kommo: criado_em Quando o cartão foi criado', '1782323114');
+  // a árvore do CustomAttribute.vue: o span leva o texto do rótulo e, depois dele, o balão da descrição
+  (c.r as unknown as { firstChild: unknown }).firstChild = { nodeType: 3, nodeValue: ' Kommo: criado_em ', nextSibling: { nodeType: 1, nodeValue: null, nextSibling: null } };
+  c.atualizarPc();
+  assert.equal(c.r.getAttribute('data-pc-rotulo'), 'Criado em', 'só o 1º texto vira rótulo');
+  assert.equal(c.r.getAttribute('title'), 'Kommo: criado_em', 'a dica também é só o nome original');
+  assert.equal(c.p.getAttribute('data-pc-valor'), '24/06/2026');
 });
