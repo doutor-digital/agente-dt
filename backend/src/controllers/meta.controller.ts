@@ -10,6 +10,9 @@ import { TraceRecorder, syncRecorderSequence } from '../agent/trace-recorder.js'
 import { findUnitBySlug } from '../services/units.service.js';
 import { addMessage, upsertConversation } from '../services/conversations.service.js';
 import { MetaService, type MetaInboundMessage } from '../services/meta.service.js';
+import { explicarVazamento } from '../services/vazamento.js';
+import { verificarSaida } from '../lib/verificar-saida.js';
+import { mascararPii } from '../lib/pii.js';
 import { claimMessageId } from '../lib/dedup-cache.js';
 
 export async function handleMetaVerify(req: Request, res: Response): Promise<void> {
@@ -153,7 +156,20 @@ async function processMetaMessage(
     ));
 
     const reply = (result.decision ?? '').toString().trim();
-    if (reply) {
+    // Mesma barreira da entrega do Kommo (webhook.controller): bastidor que as travas do grafo não limparam não sai — melhor sem resposta neste turno.
+    const vazamento = reply ? verificarSaida(reply).vazamento : null;
+    if (vazamento) {
+      logger.error(
+        { traceId: trace.id, leadId, unit: unit.slug, tipo: vazamento.tipo, trecho: vazamento.trecho, reply: mascararPii(reply) },
+        `meta: resposta bloqueada — ${explicarVazamento(vazamento)}`,
+      );
+      await recorder.step({
+        kind: 'ERROR',
+        title: `🚫 Resposta bloqueada — ${explicarVazamento(vazamento)} ("${vazamento.trecho.slice(0, 40)}")`,
+        payload: { leadId, tipo: vazamento.tipo, trecho: vazamento.trecho, reply },
+      });
+    }
+    if (reply && !vazamento) {
       const delaySec = Math.max(0, Math.min(unit.personaResponseDelaySec ?? 0, 30));
       if (delaySec > 0) {
         await new Promise((resolve) => setTimeout(resolve, delaySec * 1000));
