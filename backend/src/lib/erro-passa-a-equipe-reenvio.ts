@@ -9,7 +9,8 @@
  * QUANDO REENVIA (todas as condições; qualquer uma falhando, não manda):
  *  - a chave está LIGADA para a unidade (seco/desligado: a marca fica e envelhece), a unidade está ativa e tem destino e instância;
  *  - a marca tem menos de `IDADE_MAXIMA_DO_REENVIO_MS` (alerta velho não ajuda: o texto diz «passou às HH:MM» e a equipe já teve tempo de ver o cartão);
- *  - ainda restam tentativas (`MAX_REENVIOS`, contadas em `payload.tentativas` por `pegar`): destino que nunca aceita não é martelado para sempre;
+ *  - ainda restam tentativas (`MAX_REENVIOS`, contadas em `payload.tentativas` por `pegar`: cada REABERTURA da marca, da varredura ou de uma queda nova no mesmo cartão e
+ *    janela, soma uma; a desistência anterior zera): destino que nunca aceita não é martelado para sempre;
  *  - NENHUM outro alerta deste cartão saiu na janela (`houveRecente`, lido ANTES de pegar a marca: depois de pega ela mesma contaria): dedupe;
  *  - o cartão AINDA está sem resposta: a conversa oficial do Kommo (a mesma que o alerta de 15 min usa) mostra fala do paciente sem NENHUMA saída depois dela
  *    (equipe, Sofia ou robô encerram a espera) e que não é só um «ok/obrigado». Se a conversa não pôde ser lida, não manda agora e tenta na próxima varredura
@@ -53,6 +54,8 @@ export const IDADE_MAXIMA_DO_REENVIO_MS = JANELA_DO_ALERTA_MS;
 export const MAX_REENVIOS = 6;
 /** No máximo isto de envios por varredura (cada um pode levar 15 s e a varredura do vigia espera por esta função). */
 const MAX_ENVIOS_POR_VARREDURA = 10;
+/** No máximo isto de conversas do Kommo lidas por varredura: com o Kommo lento a varredura não segura o resto do vigia (a lista inteira são até 50 marcas). */
+const MAX_LEITURAS_POR_VARREDURA = 15;
 /** Quanto do passado a consulta enxerga: além da idade máxima, para poder ENCERRAR (desistido) o que envelheceu em vez de deixá-lo `pendente` para sempre. */
 const OLHAR_PARA_TRAS_MS = 24 * 60 * 60_000;
 
@@ -122,6 +125,7 @@ export async function reenviarAvisosDaFalhaPendentes(deps: DepsDoReenvioDaFalha 
     resumo.lidas = lista.length;
     const recusouNaUnidade = new Set<string>();
     let envios = 0;
+    let leituras = 0;
 
     for (const p of lista) {
       if (envios >= MAX_ENVIOS_POR_VARREDURA) break;
@@ -141,14 +145,14 @@ export async function reenviarAvisosDaFalhaPendentes(deps: DepsDoReenvioDaFalha 
           resumo.desistidos++;
           const campos = { unit: unit.slug, leadId: p.leadId, motivo, tentativas: tentativasDe(p) };
           const msg = `${PREFIXO_DA_MARCA_DA_FALHA}reenvio: ${aviso}`;
-          // Só vira erro o que era devido e não saiu (o paciente seguia sem aviso à recepção); o resto é decisão certa.
+          // Só vira erro o que era devido e não saiu (a Evolution não aceitou por tempo demais: sinal de infraestrutura, mesmo que a equipe tenha atendido por conta própria); o resto é decisão certa.
           if (perdaDeVerdade) logger.error(campos, msg);
           else logger.info(campos, msg);
         };
 
         // 1. Envelheceu: sai da fila MESMO com a chave desligada (senão marcas de unidade desligada ocupariam as 50 vagas da consulta e esconderiam as das outras).
         if (velho) {
-          await desistir('velho', 'o alerta ficou velho demais para reenviar — o grupo não foi avisado desta passagem', ligada);
+          await desistir('velho', 'o alerta ficou velho demais para reenviar — o grupo não recebeu este alerta', ligada);
           continue;
         }
         if (!ligada) continue; // a marca envelhece
@@ -156,7 +160,7 @@ export async function reenviarAvisosDaFalhaPendentes(deps: DepsDoReenvioDaFalha 
 
         // 2. As outras condições que ENCERRAM a marca (não sai mais, e fica registrado por quê).
         if (tentativasDe(p) >= MAX_REENVIOS) {
-          await desistir('tentativas', 'tentativas esgotadas — a Evolution não aceitou o alerta; o grupo não foi avisado desta passagem', true);
+          await desistir('tentativas', 'tentativas esgotadas — a Evolution não aceitou o alerta; o grupo não recebeu este alerta', true);
           continue;
         }
         const texto = typeof p.payload.texto === 'string' ? p.payload.texto : '';
@@ -185,6 +189,8 @@ export async function reenviarAvisosDaFalhaPendentes(deps: DepsDoReenvioDaFalha 
         }
 
         // 4. O cartão AINDA está sem resposta? Não se avisa a recepção de quem a equipe já atendeu.
+        if (leituras >= MAX_LEITURAS_POR_VARREDURA) break; // o resto fica para a próxima varredura
+        leituras++;
         let msgs: MensagemOficial[] | null = null;
         try {
           msgs = await oficiais(unit, leadId);

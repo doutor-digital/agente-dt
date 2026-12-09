@@ -62,6 +62,7 @@ function marcadorEmMemoria(relogio: () => Date) {
       if (a.estado === 'pendente') return 'repetido';
       if (await m.pegar(id)) {
         ja.payload = { ...ja.payload, ...a.payload }; // o texto desta tentativa substitui o da anterior
+        ja.criadoEm = relogio(); // queda nova = passagem nova
         return 'novo';
       }
       // `desistido`: fato novo (outra queda no mesmo cartão e janela) reabre a marca com o texto novo e as tentativas zeradas
@@ -69,6 +70,7 @@ function marcadorEmMemoria(relogio: () => Date) {
         const { motivo: _motivo, ...resto } = ja.payload;
         ja.estado = 'enviando';
         ja.payload = { ...resto, ...a.payload, estado: 'enviando', tentativas: 0 };
+        ja.criadoEm = relogio();
         return 'novo';
       }
       return 'repetido';
@@ -88,6 +90,8 @@ function marcadorEmMemoria(relogio: () => Date) {
     async concluir(id, estado, motivo) {
       const x = marcas.get(id);
       if (!x) return;
+      if (estado === 'desistido' && x.estado !== 'pendente') return; // como no banco: desistir só vale sobre pendente
+      if ((estado === 'enviado' || estado === 'incerto') && x.payload.tentativas !== undefined) x.criadoEm = relogio(); // marca reaberta que saiu: o relógio é o do envio
       x.estado = estado;
       x.payload = { ...x.payload, estado, ...(motivo ? { motivo } : {}) };
     },
@@ -450,4 +454,49 @@ test('unidade que sumiu: o pendente velho sai da fila; o recente espera', async 
   assert.equal(t.banco.marcas.get(velho)?.estado, 'desistido');
   assert.equal(t.banco.marcas.get(novo)?.estado, 'pendente');
   assert.equal(t.enviados.length, 0);
+});
+
+test('queda NOVA reabre a marca com o RELÓGIO novo: perto do fim da janela o reenvio não a larga como «velho» na varredura seguinte, e o dedupe de 2 h conta do envio', async () => {
+  const t = montar();
+  const d = { ...t.deps, estado: 'ligado' as const, nomeDoCartao: async () => 'MARIA' };
+  t.avancar(-64 * 60_000); // 22:01 UTC: o começo da janela fixa 22:00–24:00 UTC
+  t.resultados.push('recusado');
+  assert.equal(await avisarGrupoDaFalha({ unit, leadId: LEAD }, d), 'recusado');
+  const id = idDaMarcaDoAviso(unit.id, LEAD, t.agora());
+  await t.banco.m.concluir(id, 'desistido', 'tentativas');
+  t.avancar(110 * 60_000); // 1h50 depois, ainda na MESMA janela fixa
+  t.resultados.push('recusado');
+  assert.equal(await avisarGrupoDaFalha({ unit, leadId: LEAD }, d), 'recusado', 'a queda nova tenta e a Evolution recusa de novo');
+  t.avancar(20 * 60_000); // 2h10 depois da primeira queda, 20 min depois da segunda
+  const r = await reenviarAvisosDaFalhaPendentes(t.deps);
+  assert.equal(r.enviados, 1, 'a marca tem 20 min de vida (da queda nova), não 2h10: reenvia em vez de largar como velho');
+  assert.equal(t.banco.marcas.get(id)?.estado, 'enviado');
+  assert.equal(t.banco.marcas.get(id)?.criadoEm.getTime(), t.agora().getTime(), 'e o relógio da marca é o do envio: o dedupe de 2 h conta a partir dele');
+});
+
+test('a desistência NÃO passa por cima de uma marca que uma queda nova reabriu e mandou no meio da leitura do Kommo', async () => {
+  const t = montar();
+  const d = { ...t.deps, estado: 'ligado' as const, nomeDoCartao: async () => 'MARIA' };
+  t.resultados.push('recusado');
+  await avisarGrupoDaFalha({ unit, leadId: LEAD }, d);
+  const id = idDaMarcaDoAviso(unit.id, LEAD, t.agora());
+  // a varredura começa a ler a conversa (devagar); no meio dela a queda nova reabre a marca e o alerta sai
+  t.deps.oficiais = async () => {
+    t.avancar(1000);
+    assert.equal(await avisarGrupoDaFalha({ unit, leadId: LEAD }, d), 'enviado');
+    return [msg('entrada', 30, 'oi', t.agora()), msg('saida', 5, 'oi, aqui é a recepção', t.agora())]; // a conversa lida diz «equipe respondeu»
+  };
+  await reenviarAvisosDaFalhaPendentes(t.deps);
+  assert.equal(t.banco.marcas.get(id)?.estado, 'enviado', 'o estado verdadeiro (saiu) não é sobrescrito por desistido');
+});
+
+test('o teto de LEITURAS do Kommo por varredura: com o Kommo lento a varredura não lê as 50 marcas', async () => {
+  const t = montar();
+  for (let i = 1; i <= 30; i++) t.plantar({ leadId: i });
+  t.deps.oficiais = async () => {
+    t.lidas.push(1);
+    return null; // Kommo fora: nada chega a enviar
+  };
+  await reenviarAvisosDaFalhaPendentes(t.deps);
+  assert.equal(t.lidas.length, 15);
 });

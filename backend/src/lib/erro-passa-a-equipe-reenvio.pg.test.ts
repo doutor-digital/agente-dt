@@ -102,6 +102,7 @@ test('`pegar` soma uma tentativa e só UM chamador ganha; `concluir` com motivo 
   assert.equal(await marcadorNoBanco.pegar(id), true);
   assert.equal((await passo()).tentativas, 2, 'a segunda pegada soma outra');
 
+  await marcadorNoBanco.concluir(id, 'pendente'); // recusou de novo
   await marcadorNoBanco.concluir(id, 'desistido', 'tentativas');
   assert.deepEqual({ estado: (await passo()).estado, motivo: (await passo()).motivo, texto: (await passo()).texto }, { estado: 'desistido', motivo: 'tentativas', texto: 'oi' });
   assert.equal((await marcadorNoBanco.pendentes('aviso-falha-grupo:', 60 * 60_000)).length, 0, 'desistido não volta como pendente');
@@ -124,6 +125,7 @@ test('`houveRecente` conta enviado, incerto e enviando — e NÃO conta pendente
   for (const [lead, estado] of casos) {
     const id = `${prefixoDaMarcaDoAviso(u.id, lead)}1`;
     await marcadorNoBanco.reivindicar(id, { unitId: u.id, leadId: String(lead), titulo: 't', payload: {}, estado: 'enviando' });
+    if (estado === 'desistido') await marcadorNoBanco.concluir(id, 'pendente'); // desistido só vale sobre pendente
     if (estado !== 'enviando') await marcadorNoBanco.concluir(id, estado as 'enviado');
   }
   for (const [lead, estado, conta] of casos) {
@@ -218,6 +220,7 @@ test('uma marca DESISTIDA é reaberta por uma queda nova (id repetido): zera ten
   await marcadorNoBanco.reivindicar(id, a('às 20:05'));
   await marcadorNoBanco.concluir(id, 'pendente');
   await marcadorNoBanco.pegar(id); // tentativas 1
+  await marcadorNoBanco.concluir(id, 'pendente');
   await marcadorNoBanco.concluir(id, 'desistido', 'tentativas');
   assert.equal(await marcadorNoBanco.reivindicar(id, a('às 20:45')), 'novo', 'queda nova no mesmo cartão e janela: reabre');
   assert.deepEqual({ estado: (await passo(id)).estado, tentativas: (await passo(id)).tentativas, motivo: (await passo(id)).motivo, texto: (await passo(id)).texto }, { estado: 'enviando', tentativas: 0, motivo: undefined, texto: 'às 20:45' });
@@ -249,4 +252,47 @@ test('a varredura carrega a unidade COMPLETA (credenciais do Kommo): o cliente d
   assert.equal(lida.kommoAccessToken, 'token-de-teste-123');
   assert.doesNotThrow(() => createKommoClient(lida), 'sem credenciais, o reenvio nunca leria a conversa e ficaria parado em silêncio');
   assert.equal(await carregarUnidadeDoReenvio('nao-existe'), null);
+});
+
+test('`desistido` só vale sobre marca PENDENTE (não passa por cima de enviando/enviado); e o relógio da marca renova na queda nova e no envio da marca reaberta', { skip: PULAR }, async (ctx) => {
+  if (indisponivel) return ctx.skip(indisponivel);
+  const { marcadorNoBanco } = await import('./aviso-clinica-agendamento.js');
+  const u = await unidade('u-relogio');
+  const passo = async (id: string) => (await prisma.executionStep.findFirstOrThrow({ where: { traceId: id } })).payload as Record<string, unknown>;
+  const criado = async (id: string) => (await prisma.executionTrace.findUniqueOrThrow({ where: { id } })).createdAt.getTime();
+  const a = (lead: number) => ({ unitId: u.id, leadId: String(lead), titulo: 't', payload: { leadId: lead, texto: 'x' }, estado: 'enviando' as const });
+
+  // 1. desistir sobre enviando/enviado não faz nada; sobre pendente faz
+  for (const [lead, estado] of [[41, 'enviando'], [42, 'enviado'], [43, 'pendente']] as const) {
+    const id = `aviso-falha-grupo:${u.id}:${lead}:1`;
+    await marcadorNoBanco.reivindicar(id, a(lead));
+    if (estado !== 'enviando') await marcadorNoBanco.concluir(id, estado);
+    await marcadorNoBanco.concluir(id, 'desistido', 'equipe_respondeu');
+    assert.equal((await passo(id)).estado, estado === 'pendente' ? 'desistido' : estado, `desistir sobre ${estado}`);
+  }
+
+  // 2. o relógio: a marca nasceu há 100 min (queda antiga na mesma janela); a queda nova a reabre e o relógio volta a «agora»
+  const id = `aviso-falha-grupo:${u.id}:44:1`;
+  await marcadorNoBanco.reivindicar(id, a(44));
+  await marcadorNoBanco.concluir(id, 'pendente');
+  await marcadorNoBanco.concluir(id, 'desistido', 'tentativas');
+  await prisma.$executeRaw`UPDATE execution_traces SET created_at = created_at - interval '100 minutes' WHERE id = ${id}`;
+  assert.ok(Date.now() - (await criado(id)) > 99 * 60_000);
+  assert.equal(await marcadorNoBanco.reivindicar(id, a(44)), 'novo');
+  assert.ok(Math.abs(Date.now() - (await criado(id))) < 2 * 60_000, 'queda nova: relógio recomeça');
+
+  // 3. marca reaberta pela varredura e que SAIU: o relógio é o do envio (a janela de 2 h do dedupe conta daqui); marca nunca reaberta não é tocada
+  const id2 = `aviso-falha-grupo:${u.id}:45:1`;
+  await marcadorNoBanco.reivindicar(id2, a(45));
+  await marcadorNoBanco.concluir(id2, 'pendente');
+  await prisma.$executeRaw`UPDATE execution_traces SET created_at = created_at - interval '100 minutes' WHERE id = ${id2}`;
+  await marcadorNoBanco.pegar(id2);
+  assert.ok(Date.now() - (await criado(id2)) > 99 * 60_000, 'pegar não mexe no relógio (a idade máxima conta da passagem)');
+  await marcadorNoBanco.concluir(id2, 'enviado');
+  assert.ok(Math.abs(Date.now() - (await criado(id2))) < 2 * 60_000, 'enviou: relógio do envio');
+  const id3 = `aviso-falha-grupo:${u.id}:46:1`;
+  await marcadorNoBanco.reivindicar(id3, a(46));
+  await prisma.$executeRaw`UPDATE execution_traces SET created_at = created_at - interval '100 minutes' WHERE id = ${id3}`;
+  await marcadorNoBanco.concluir(id3, 'enviado');
+  assert.ok(Date.now() - (await criado(id3)) > 99 * 60_000, 'marca que nunca foi reaberta: intocada');
 });
