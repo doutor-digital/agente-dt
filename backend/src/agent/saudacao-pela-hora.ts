@@ -44,8 +44,11 @@ export interface DecisaoDaSaudacao {
   trocou: boolean;
 }
 
-/** Depois destas marcas o cumprimento é citação ou agradecimento, não saudação. */
-const ANTES_DE_CITACAO = /["'“”‘’«»`]|(?:^|\s)(?:disse|disseram|falou|falaram|escreveu|mandou|respondeu|pelo|pela)(?:\s|$)/;
+/**
+ * Depois destas marcas o cumprimento é citação ou agradecimento, não saudação: aspas em qualquer lugar antes dele, verbo de fala em qualquer lugar antes dele,
+ * e «pelo/pela» só COLADO nele («obrigada pelo bom dia»; «Aqui é a Sofia pela clínica, bom dia!» continua sendo saudação).
+ */
+const ANTES_DE_CITACAO = /["'“”‘’«»`]|(?:^|\s)(?:disse|disseram|falou|falaram|escreveu|mandou|respondeu)(?:\s|$)|(?:^|\s)(?:pelo|pela)\s*[,:;-]?$/;
 
 const dois = (n: number) => String(n).padStart(2, '0');
 

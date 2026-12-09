@@ -40,7 +40,7 @@ export interface ContextoDoGuardrail {
    * sem elas, uma regra «emitimos nota fiscal» (ou «não prometa recibo») que só existe como lição seria ignorada ao abrir a chave para a rede inteira.
    */
   regrasEnsinadas?: ReadonlyArray<string>;
-  /** O instante do turno, para o "amanhã" que é hoje (amanha-que-e-hoje.ts). Padrão: agora. Só o teste passa. */
+  /** O instante do turno, para o "amanhã" que é hoje (amanha-que-e-hoje.ts) e a saudação pela hora (saudacao-pela-hora.ts). Padrão: agora. O grafo do Kommo passa o instante do início do turno; o CRM novo, o `agora` do pedido; a régua, a cutucada e a sugestão do assistente não passam (vale a hora da chamada). */
   agora?: Date;
 }
 

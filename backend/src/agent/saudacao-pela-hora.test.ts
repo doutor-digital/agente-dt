@@ -117,6 +117,14 @@ test('citação da fala do paciente e agradecimento ao cumprimento: nada muda, o
   }
 });
 
+test('«pela clínica» antes do cumprimento NÃO é agradecimento: a saudação é trocada; «pelo» colado nele continua sendo citação', () => {
+  const r = corrigirSaudacaoPelaHora('Oi, Maria! Aqui é a Sofia pela clínica, bom dia!', h(15));
+  assert.equal(r.texto, 'Oi, Maria! Aqui é a Sofia pela clínica, boa tarde!');
+  assert.equal(r.decisao?.trocou, true);
+  assert.equal(corrigirSaudacaoPelaHora('Valeu pelo, bom dia!', h(15)).decisao?.motivo, 'citacao');
+  assert.equal(corrigirSaudacaoPelaHora('Obrigada pela boa noite!', h(15)).decisao?.motivo, 'citacao');
+});
+
 test('«bom dia» numa linha que não é a primeira, ou o fecho «Boa noite!» depois do recado: nada muda', () => {
   const t = 'Olá, Maria! Posso ajudar?\nBoa noite!';
   const r = corrigirSaudacaoPelaHora(t, h(14));
@@ -288,9 +296,10 @@ test('o grafo aplica a troca ao histórico e ao rastro sem apagar a resposta do 
   const fonte = readFileSync(new URL('./graph.ts', import.meta.url), 'utf8');
   const i = fonte.indexOf('if (guard.saudacao) {');
   assert.ok(i > 0, 'o bloco da saudação sumiu do grafo');
-  const bloco = fonte.slice(i, i + 900);
+  const bloco = fonte.slice(i, i + 1800);
   assert.match(bloco, /if \(!guard\.rewritten\) response\.content = guard\.text;/, 'quando houve reescrita a resposta (ou o recado do loop) já foi acertada acima');
-  assert.match(bloco, /registrarSecoDaSaudacao\(unit, Number\(state\.leadId\), sd\)/);
+  assert.match(bloco, /registrarSecoDaSaudacao\(unit, Number\(state\.leadId \|\| leadIdDaConversa \|\| 0\), sd\)/);
+  assert.match(bloco, /response\.content !== FALLBACK_LOOP_GUARDRAIL/, 'o rastro não afirma a troca quando o recado do loop tomou o lugar da resposta');
   // e o bloco vem DEPOIS do tratamento de `guard.rewritten`
   assert.ok(i > fonte.indexOf('if (guard.rewritten) {'));
 });

@@ -2167,14 +2167,18 @@ export async function buildAgentGraph(
       if (guard.saudacao) {
         const sd = guard.saudacao;
         if (sd.trocou) {
+          // sem reescrita do código o histórico ainda guardava o texto cru: passa a guardar o que sai (inclui o que `semIntimidade`/`semDiminutivo` já tiraram, como a resposta do guardrail sempre faz)
           if (!guard.rewritten) response.content = guard.text;
-          await recorder.step({
-            kind: 'THINKING',
-            title: `🕐 Saudação trocada pela hora local (${sd.dito} → ${sd.certo}, ${sd.hora})`,
-            payload: { automacao: ID_AUTOMACAO_SAUDACAO, dito: sd.dito, certo: sd.certo, hora: sd.hora, motivo: sd.motivo },
-          });
+          // o recado do loop do guardrail pode ter tomado o lugar da resposta logo acima: aí a troca não chegou ao paciente e o rastro não a afirma
+          if (response.content !== FALLBACK_LOOP_GUARDRAIL) {
+            await recorder.step({
+              kind: 'THINKING',
+              title: `🕐 Saudação trocada pela hora local (${sd.dito} → ${sd.certo}, ${sd.hora})`,
+              payload: { automacao: ID_AUTOMACAO_SAUDACAO, dito: sd.dito, certo: sd.certo, hora: sd.hora, motivo: sd.motivo },
+            });
+          }
         } else if (sd.estado === 'seco') {
-          registrarSecoDaSaudacao(unit, Number(state.leadId), sd);
+          registrarSecoDaSaudacao(unit, Number(state.leadId || leadIdDaConversa || 0), sd);
         }
       }
 
