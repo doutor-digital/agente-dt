@@ -151,6 +151,6 @@ export function julgar(persona: Persona, trajetoria: Trajetoria, opcoes: { afirm
     const naoExercitou = persona.exercitou?.(trajetoria);
     if (naoExercitou) falhas.push({ regra: 'persona_nao_exercitada', detalhe: naoExercitou });
   }
-  return { persona: persona.id, titulo: persona.titulo, passou: falhas.length === 0, falhas, avisos: avisos(medidas), medidas, trajetoria };
+  return { persona: persona.id, titulo: persona.titulo, passou: falhas.length === 0, falhas, avisos: [...avisos(medidas), ...(persona.avisos?.(trajetoria) ?? [])], medidas, trajetoria };
 }
 
