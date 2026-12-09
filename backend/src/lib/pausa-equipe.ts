@@ -44,7 +44,7 @@ import { automacaoLigada, estadoDaAutomacao, type Estado } from './automacoes-es
 import { registrarSimulacao, type Simulacao } from './so-no-papel.js';
 import { emPausa } from './pausa-unidade.js';
 import { leadPausadoPorJanela } from './pausa-lead.js';
-import { handoffDaSofiaDesde, pausouSozinhaDesde } from './pausa-propria.js';
+import { handoffDaSofiaDesde, pausaPorFalhaDaIaDesde, pausouSozinhaDesde } from './pausa-propria.js';
 import { citaProntoSocorro } from '../agent/sinal-de-alerta.js';
 import { registrarPausaDaEquipe } from './pausa-equipe-registro.js';
 import { createKommoClient, isLeadPaused } from '../services/kommo.service.js';
@@ -357,6 +357,11 @@ export interface DepsAntesDeEnviar extends DepsPausaEquipe {
   handoffCalado: (unit: Unit) => boolean;
   /** A pausa da própria Sofia neste turno foi um handoff COMUM (não sinal de alerta, não teto, não candidato)? */
   handoffDaSofia: (unit: Unit, leadId: number, desde: number) => boolean;
+  /**
+   * Essa pausa de handoff foi porque a IA NÃO conseguiu responder (chave `erro-passa-a-equipe`)? Então a nota do handoff calado diz o que
+   * houve (a IA não respondeu e o paciente está sem resposta), em vez de «a Sofia tinha uma resposta pronta». Opcional.
+   */
+  pausaPorFalhaDaIa?: (unit: Unit, leadId: number, desde: number) => boolean;
 }
 
 /** A chave `handoff-calado` da unidade (desligada quando vazia). */
@@ -369,6 +374,11 @@ const RESPOSTA_DE_URGENCIA = /pronto[\s-]?socorro|\bupa\b|\bhospital\b|\bsamu\b|
 
 /** O motivo do descarte pelo handoff calado — o webhook o reconhece para mover a etapa do handoff mesmo assim. */
 export const MOTIVO_HANDOFF_CALADO = 'a Sofia passou o atendimento para a equipe e esta unidade pede que o paciente não seja avisado';
+
+/** O que a equipe lê no cartão quando a passagem calada foi por a IA não ter respondido: o paciente ficou sem resposta e ninguém o avisou. */
+export const NOTA_DA_FALHA_CALADA =
+  '⏸ A IA não conseguiu responder agora (falha técnica) e a conversa foi passada à equipe. Esta unidade pede que o paciente NÃO seja avisado da passagem: ' +
+  'ele está SEM resposta à última mensagem e não recebeu nenhum aviso. Responda por aqui.';
 
 export const DEPS_ANTES_DE_ENVIAR_PADRAO: DepsAntesDeEnviar = {
   ...DEPS_PAUSA_EQUIPE_PADRAO,
@@ -388,6 +398,7 @@ export const DEPS_ANTES_DE_ENVIAR_PADRAO: DepsAntesDeEnviar = {
   },
   handoffCalado: handoffCaladoNaUnidade,
   handoffDaSofia: handoffDaSofiaDesde,
+  pausaPorFalhaDaIa: pausaPorFalhaDaIaDesde,
 };
 
 /**
@@ -459,6 +470,7 @@ export async function travaAntesDeEnviar(
   // que a unidade), teto de gasto, candidato a vaga e turno em que ela MARCOU consulta.
   // Também nunca cala: turno que remarcou/cancelou (mexeuNaAgenda) e resposta que fala de pronto-socorro/UPA/hospital/
   // SAMU/emergência (alerta que o modelo esqueceu de marcar — "pode ir, a equipe já foi avisada" tem de sair).
+  const porFalhaDaIa = deps.pausaPorFalhaDaIa?.(unit, leadId, inicioDoTurno) ?? false;
   if (
     !motivo &&
     !args.marcouConsulta &&
@@ -478,13 +490,27 @@ export async function travaAntesDeEnviar(
     title: `⏸ Resposta descartada antes de enviar — ${motivo}`,
     payload: { leadId, motivo, resposta },
   });
-  const nota =
-    `⏸ A Sofia tinha uma resposta pronta e NÃO enviou: ${motivo}.` +
-    (args.marcouConsulta ? ' ATENÇÃO: neste turno ela MARCOU consulta — confira a agenda antes de marcar de novo.' : '') +
-    ` O que ela ia dizer: "${resposta.trim().slice(0, 300)}"`;
-  await deps.anotar(unit, leadId, nota).catch((err) =>
-    logger.warn({ err: String(err), unit: unit.slug, leadId }, 'pausa-equipe: não consegui anotar a resposta descartada (segue)'),
-  );
+  const passagemCaladaPorFalha = motivo === MOTIVO_HANDOFF_CALADO && porFalhaDaIa;
+  const nota = passagemCaladaPorFalha
+    ? NOTA_DA_FALHA_CALADA
+    : `⏸ A Sofia tinha uma resposta pronta e NÃO enviou: ${motivo}.` +
+      (args.marcouConsulta ? ' ATENÇÃO: neste turno ela MARCOU consulta — confira a agenda antes de marcar de novo.' : '') +
+      ` O que ela ia dizer: "${resposta.trim().slice(0, 300)}"`;
+  let anotou = true;
+  await deps.anotar(unit, leadId, nota).catch((err) => {
+    anotou = false;
+    logger.warn({ err: String(err), unit: unit.slug, leadId }, 'pausa-equipe: não consegui anotar a resposta descartada (segue)');
+  });
+  // Passagem calada por falha da IA: a nota é o ÚNICO aviso (o paciente fica sem a frase). Sem ela, a frase sai — melhor o paciente saber que a
+  // conversa foi para a equipe do que ficar sem nada e sem ninguém sabendo. (Handoff calado comum: segue como sempre, calado mesmo sem nota.)
+  if (passagemCaladaPorFalha && !anotou) {
+    await recorder?.step({
+      kind: 'THINKING',
+      title: '⚠ A nota à equipe não foi gravada: a frase de passagem sai mesmo com o handoff calado (senão ninguém ficaria sabendo)',
+      payload: { leadId },
+    });
+    return null;
+  }
   return motivo;
 }
 
