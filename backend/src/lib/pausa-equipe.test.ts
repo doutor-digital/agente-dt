@@ -451,6 +451,12 @@ test('Business: a janela maior vale SÓ para texto de modelo — texto qualquer 
   const msgs = [entrada, audio, rapidaCurta, curto, longoComum];
   for (const m of [longoComum, curto, audio, rapidaCurta]) assert.equal(ehRespostaAutomatica(m, msgs), false, m.texto || 'áudio');
   assert.equal(falasHumanasDaEquipe(msgs).length, 4);
+  // a frase do modelo digitada por gente (curta) 70 s depois do paciente: pausa
+  const digitada = msg('saida', em('09:01:10'), 'Sim! Somos especializados no tratamento de hérnia de disco, pode vir amanhã?');
+  const digitadaAusencia = msg('saida', em('09:01:10'), 'Estamos fora do horário agora, mas retornamos amanhã cedo, tudo bem?');
+  assert.equal(ehRespostaAutomatica(digitada, [entrada, digitada]), false);
+  assert.equal(ehRespostaAutomatica(digitadaAusencia, [entrada, digitadaAusencia]), false);
+  assert.equal(falasHumanasDaEquipe([entrada, digitada]).length, 1);
   // modelo de verdade com anexo também não passa
   const modeloComAnexo = msg('saida', em('09:00:30'), SAUDACAO_BUSINESS, 'equipe', 'WhatsApp Business', { tipo: 'picture', link: null });
   assert.equal(ehRespostaAutomatica(modeloComAnexo, [entrada, modeloComAnexo]), false);

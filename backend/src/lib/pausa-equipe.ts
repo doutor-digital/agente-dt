@@ -20,7 +20,8 @@
  *
  * O QUE CONTA COMO "A EQUIPE TEM A PALAVRA" (`equipeComAPalavra`):
  *  - uma fala HUMANA da equipe (não robô: Salesbot, régua, transmissão já saem como 'sofia'; e não a
- *    resposta automática do próprio WhatsApp Business — saudação e ausência, ver `ehRespostaAutomatica`);
+ *    resposta automática do próprio WhatsApp Business — saudação e ausência, ver `ehRespostaAutomatica`: texto longo até 20 s depois do paciente,
+ *    ou texto longo DE MODELO até 2 min; e, no Lite, a saudação de modelo com a marca «(a)» e a ausência, por texto);
  *  - DEPOIS da última mensagem que o agente mandou (se a Sofia falou depois, a conversa voltou para ela) — exceto a Sofia que saiu
  *    até `CORRIDA_DA_IA_MS` (3 min) depois da fala: é corrida (o eco do celular ainda não estava na conversa oficial quando ela
  *    conferiu), não devolução — a fala da equipe continua valendo (Salto, lead 3185496, 17/11);
@@ -78,6 +79,12 @@ export const RESPOSTA_AUTOMATICA_MIN_CARACTERES = 40;
  */
 export const RESPOSTA_DE_MODELO_MS = 120_000;
 /**
+ * ...e só se o texto é LONGO como o modelo (a saudação de Balsas tem ~190 caracteres, a ausência de Rio Verde ~150): a secretária que responde
+ * «Sim! Somos especializados no tratamento de hérnia de disco, pode vir amanhã?» (~75) escreve a mesma frase, mas é gente e pausa.
+ * Limite conhecido: quem cola o modelo INTEIRO à mão em até 2 min da mensagem do paciente não pausa.
+ */
+export const RESPOSTA_DE_MODELO_MIN_CARACTERES = 120;
+/**
  * A fala da equipe pelo celular (WhatsApp Business/Lite) só aparece na conversa oficial do Kommo alguns segundos depois de sair, e o turno
  * da Sofia dura ~20 s: a porta e a trava de antes de enviar podem não ver a fala, e a Sofia responde logo DEPOIS dela. Sem esta folga,
  * essa resposta contava como "a Sofia falou depois, a conversa voltou para ela" e liberava as seguintes (Salto, lead 3185496, 17/11:
@@ -122,7 +129,7 @@ export function ehRespostaAutomatica(m: MensagemOficial, msgs: readonly Mensagem
       const d = t - p.em.getTime();
       return d >= -RESPOSTA_AUTOMATICA_ANTES_MS && d <= limiteMs;
     });
-  return depoisDaEntradaAte(RESPOSTA_AUTOMATICA_MS) || (ehTextoDeModeloDoApp(texto) && depoisDaEntradaAte(RESPOSTA_DE_MODELO_MS));
+  return depoisDaEntradaAte(RESPOSTA_AUTOMATICA_MS) || (texto.length >= RESPOSTA_DE_MODELO_MIN_CARACTERES && ehTextoDeModeloDoApp(texto) && depoisDaEntradaAte(RESPOSTA_DE_MODELO_MS));
 }
 
 /** PURA: o que a equipe escreveu de verdade (sem robô e sem resposta automática do app), em ordem. */
