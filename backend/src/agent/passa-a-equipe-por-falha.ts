@@ -5,8 +5,10 @@
  *
  * CHAVE `erro-passa-a-equipe` (por unidade; env `ERRO_PASSA_A_EQUIPE_SLUGS`, padrão DESLIGADA):
  *  - `seco`      → registra «teria passado à equipe» no histórico da execução; o paciente recebe o texto de sempre e NADA é pausado;
- *  - `ligado`    → pausa a IA no cartão pelo MESMO caminho do handoff (`pausar_ia`: campo de pausa, tarefa/nota, carimbo, reativação) e
+ *  - `ligado`    → pausa a IA no cartão pelo MESMO caminho do handoff (`pausar_ia`: campo de pausa, carimbo, reativação) e
  *                  o paciente recebe a frase de passagem; se a pausa não pegar, fica o texto de sempre (nunca prometer o que não aconteceu);
+ *                  com a chave `handoff-calado` TAMBÉM ligada (Salto) a frase não sai: a trava de antes de enviar a segura e deixa uma NOTA no
+ *                  cartão dizendo que a IA não respondeu e que o paciente está sem resposta (`NOTA_DA_FALHA_CALADA`, pausa-equipe.ts);
  *  - `desligado` → como sempre.
  *
  * É o mesmo molde da trava de repetição (graph.ts: `trava.acao === 'passar_para_equipe'`) e do teto de gasto: pausa primeiro,
@@ -62,8 +64,15 @@ export async function decidirPorFalhaDoModelo(args: {
   pausar: ((motivo: string) => Promise<string>) | null;
   /** A caixinha de pausa do cartão está marcada (a equipe já atende)? Lida ANTES de pausar; erro na leitura = segue (pausar é idempotente). */
   equipeJaAtende?: (() => Promise<boolean>) | null;
+  /**
+   * A unidade tem o `handoff-calado` ligado: pelo Kommo (webhook e Salesbot) a trava de antes de enviar segura a frase e deixa a nota.
+   * Só descreve o rastro e liga `registrarFalha`; quem segura a frase e escreve a nota é `travaAntesDeEnviar`.
+   */
+  handoffCalado?: boolean;
+  /** Chamado só quando a pausa pegou: marca, para a trava de antes de enviar, que esta passagem foi por falha da IA (a nota diz o que houve). */
+  registrarFalha?: (() => void) | null;
 }): Promise<DecisaoPorFalha> {
-  const { estado, origem, causa, textoDeSempre, textoDaPassagem, pausar, equipeJaAtende } = args;
+  const { estado, origem, causa, textoDeSempre, textoDaPassagem, pausar, equipeJaAtende, handoffCalado, registrarFalha } = args;
   if (estado === 'desligado') return { texto: textoDeSempre, passouAEquipe: false, passo: null };
 
   if (estado === 'seco') {
@@ -118,13 +127,20 @@ export async function decidirPorFalhaDoModelo(args: {
       },
     };
   }
+  if (handoffCalado) {
+    try {
+      registrarFalha?.();
+    } catch {
+      // a marca só troca o texto da nota; sem ela a trava ainda segura a frase e deixa a nota de sempre do handoff calado
+    }
+  }
   return {
     texto: textoDaPassagem,
     passouAEquipe: true,
     passo: {
       kind: 'THINKING',
-      title: TITULO_DA_PASSAGEM_POR_FALHA,
-      payload: { origem, causa, pausa: resultado.slice(0, 300) },
+      title: handoffCalado ? `${TITULO_DA_PASSAGEM_POR_FALHA} (handoff calado ligado: pelo Kommo a frase é segurada e a equipe recebe a nota)` : TITULO_DA_PASSAGEM_POR_FALHA,
+      payload: { origem, causa, pausa: resultado.slice(0, 300), ...(handoffCalado ? { handoffCalado: true } : {}) },
     },
   };
 }

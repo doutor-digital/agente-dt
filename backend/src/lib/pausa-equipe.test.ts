@@ -22,6 +22,7 @@ import {
 } from './pausa-equipe.js';
 import { _limparPausasProprias, handoffDaSofiaDesde, pausouSozinhaDesde, registrarPausaPropria } from './pausa-propria.js';
 import { _semearParaTeste } from './automacoes-estado.js';
+import { ehFalaAutomaticaDoLite, ehModeloDeSaudacaoDeOlimpia, ehTextoDeModeloDoApp } from './fala-automatica.js';
 import { automacaoPorId } from './automacoes.js';
 import { normalizar, type MensagemOficial } from '../services/kommo-talks.service.js';
 import type { KommoTalkMessage } from '../services/kommo.service.js';
@@ -368,6 +369,211 @@ test('WhatsApp Business: a ausência fora dos 20 s segue sendo fala (regra de te
   assert.equal(ehRespostaAutomatica(tarde, [entrada, tarde]), false);
   const liteTarde = msg('saida', em('00:03:00'), AUSENCIA_RIO_VERDE, 'equipe', 'WhatsApp Lite');
   assert.equal(ehRespostaAutomatica(liteTarde, [entrada, liteTarde]), true);
+});
+
+// ── saudação automática do app (Olímpia / Balsas) e ausência (Rio Verde), 09/12/2026 ──────────────
+// Clínica e secretária inventadas: o texto real é de modelo da clínica, mas o repositório é público.
+
+const SAUDACAO_LITE =
+  'Olá, Seja Bem vindo (a) á Clínica Modelo Aurora!😀        Somos especializados no tratamento das patologias da coluna vertebral.\n\nMe chamo Dora, sou secretária da clínica.\nDiga seu nome e como posso ajudar?😀';
+const SAUDACAO_BUSINESS =
+  'Olá, tudo bem? 😄\n\nClínica Modelo Aurora é especializada no tratamento de hérnia de disco, dores no nervo ciático e patologias da coluna.\n\nComo posso te ajudar?';
+const LITE_MSG = 'WhatsApp Lite';
+
+test('Olímpia (Lite): a saudação «Seja Bem vindo (a)…» ~1 s depois do paciente NÃO é fala da equipe — e a chave ligada não cala a Sofia por ela', async () => {
+  _semearParaTeste([{ slug: SLUG, automacao: 'pausa-equipe', estado: 'ligado' }]);
+  const msgs = normalizar([
+    bruta('1', '2026-12-09T10:00:00-03:00', 'incoming', { type: 'external', name: 'Paciente' }, 'oi, queria saber sobre o tratamento'),
+    bruta('2', '2026-12-09T10:00:01-03:00', 'outgoing', LITE, SAUDACAO_LITE),
+  ]);
+  assert.deepEqual(msgs.map((m) => m.autor), ['paciente', 'equipe']);
+  assert.equal(ehRespostaAutomatica(msgs[1], msgs), true);
+  assert.deepEqual(falasHumanasDaEquipe(msgs), []);
+  const { deps, chamadas } = depsFalsas({ agora: () => new Date('2026-12-09T10:00:20-03:00'), mensagens: async () => msgs, ultimaFalaDaIa: async () => null });
+  const r = await portaDaEquipe({ unit: unidade, leadId: LEAD }, deps);
+  assert.equal(r.pausou, false);
+  assert.equal(chamadas.marcarPausa, 0);
+});
+
+test('Olímpia (Lite): a saudação de madrugada, sem paciente por perto (04:11), e repetida minutos depois, também é automática: o texto do modelo decide, não a hora', () => {
+  const sozinha = msg('saida', new Date('2026-12-09T04:11:00-03:00'), SAUDACAO_LITE, 'equipe', LITE_MSG);
+  const entrada = msg('entrada', new Date('2026-12-09T04:20:00-03:00'), 'bom dia');
+  const repetida = msg('saida', new Date('2026-12-09T04:24:00-03:00'), SAUDACAO_LITE, 'equipe', LITE_MSG);
+  assert.equal(ehRespostaAutomatica(sozinha, [sozinha]), true);
+  assert.equal(ehRespostaAutomatica(repetida, [sozinha, entrada, repetida]), true);
+});
+
+test('Olímpia (Lite): saudação + pessoa em seguida → a PESSOA pausa (texto curto, texto longo e áudio, até no mesmo segundo da saudação)', () => {
+  const entrada = msg('entrada', em('10:00:00'), 'oi');
+  const saud = msg('saida', em('10:00:01'), SAUDACAO_LITE, 'equipe', LITE_MSG);
+  for (const [nome, humana] of [
+    ['texto curto', msg('saida', em('10:00:02'), 'Tenho sim.', 'equipe', LITE_MSG)],
+    ['texto bem-vinda sem (a)', msg('saida', em('10:00:03'), 'Seja bem-vinda, Maria! Em que posso ajudar?', 'equipe', LITE_MSG)],
+    ['texto longo', msg('saida', em('10:00:04'), 'Oi Maria, sou a Dora, da recepção. Me conta há quanto tempo a dor começou?', 'equipe', LITE_MSG)],
+    ['áudio', msg('saida', em('10:00:05'), '', 'equipe', LITE_MSG, { tipo: 'voice', link: null })],
+  ] as const) {
+    const msgs = [entrada, saud, humana];
+    assert.equal(ehRespostaAutomatica(humana, msgs), false, nome);
+    assert.deepEqual(falasHumanasDaEquipe(msgs).map((m) => m.id), [humana.id], nome);
+    assert.equal(equipeComAPalavra(msgs, null, em('10:01:00')).fala?.id, humana.id, nome);
+  }
+});
+
+test('Olímpia (Lite): a saudação com anexo (sem texto de modelo de verdade) não é automática', () => {
+  const comAnexo = msg('saida', em('10:00:01'), SAUDACAO_LITE, 'equipe', LITE_MSG, { tipo: 'picture', link: null });
+  assert.equal(ehRespostaAutomatica(comAnexo, [comAnexo]), false);
+});
+
+test('Balsas (Business): a saudação «…é especializada no tratamento…» que chega 30 s depois do paciente é automática; 3 min depois (colada à mão) é fala', () => {
+  const entrada = msg('entrada', em('09:00:00'), 'oi, bom dia');
+  const aos30 = msg('saida', em('09:00:30'), SAUDACAO_BUSINESS);
+  const aos2min = msg('saida', em('09:02:00'), SAUDACAO_BUSINESS);
+  const aos3min = msg('saida', em('09:03:00'), SAUDACAO_BUSINESS);
+  assert.equal(ehRespostaAutomatica(aos30, [entrada, aos30]), true);
+  assert.equal(ehRespostaAutomatica(aos2min, [entrada, aos2min]), true);
+  assert.equal(ehRespostaAutomatica(aos3min, [entrada, aos3min]), false);
+  assert.deepEqual(falasHumanasDaEquipe([entrada, aos30]), []);
+});
+
+test('Rio Verde (Business): a ausência do app 60 s depois do paciente é automática; a mesma ausência 4 min depois segue sendo fala (como já era)', () => {
+  const entrada = msg('entrada', em('19:41:00'), 'boa noite, tem horário?');
+  const aos60 = msg('saida', em('19:42:00'), AUSENCIA_RIO_VERDE);
+  const aos4min = msg('saida', em('19:45:00'), AUSENCIA_RIO_VERDE);
+  assert.equal(ehRespostaAutomatica(aos60, [entrada, aos60]), true);
+  assert.equal(ehRespostaAutomatica(aos4min, [entrada, aos4min]), false);
+});
+
+test('Business: a janela maior vale SÓ para texto de modelo — texto qualquer 60 s depois, texto curto, áudio e fala rápida seguem sendo gente', () => {
+  const entrada = msg('entrada', em('09:00:00'), 'qual o valor?');
+  const longoComum = msg('saida', em('09:01:00'), 'Dora aqui, da recepção. A avaliação custa R$ 200,00 e dura cerca de uma hora, pode ser?');
+  const curto = msg('saida', em('09:00:30'), 'Tenho sim, me passa seu nome?');
+  const audio = msg('saida', em('09:00:10'), '', 'equipe', 'WhatsApp Business', { tipo: 'voice', link: null });
+  const rapidaCurta = msg('saida', em('09:00:05'), 'Tenho sim.');
+  const msgs = [entrada, audio, rapidaCurta, curto, longoComum];
+  for (const m of [longoComum, curto, audio, rapidaCurta]) assert.equal(ehRespostaAutomatica(m, msgs), false, m.texto || 'áudio');
+  assert.equal(falasHumanasDaEquipe(msgs).length, 4);
+  // a frase do modelo digitada por gente (curta) 70 s depois do paciente: pausa
+  const digitada = msg('saida', em('09:01:10'), 'Sim! Somos especializados no tratamento de hérnia de disco, pode vir amanhã?');
+  const digitadaAusencia = msg('saida', em('09:01:10'), 'Estamos fora do horário agora, mas retornamos amanhã cedo, tudo bem?');
+  assert.equal(ehRespostaAutomatica(digitada, [entrada, digitada]), false);
+  assert.equal(ehRespostaAutomatica(digitadaAusencia, [entrada, digitadaAusencia]), false);
+  assert.equal(falasHumanasDaEquipe([entrada, digitada]).length, 1);
+  // modelo de verdade com anexo também não passa
+  const modeloComAnexo = msg('saida', em('09:00:30'), SAUDACAO_BUSINESS, 'equipe', 'WhatsApp Business', { tipo: 'picture', link: null });
+  assert.equal(ehRespostaAutomatica(modeloComAnexo, [entrada, modeloComAnexo]), false);
+});
+
+test('Balsas (Business): saudação automática 30 s depois + pessoa depois → só a pessoa pausa, e a porta pausa por ela', async () => {
+  _semearParaTeste([{ slug: SLUG, automacao: 'pausa-equipe', estado: 'ligado' }]);
+  const msgs = [
+    msg('entrada', new Date('2026-12-09T09:00:00-03:00'), 'oi, bom dia'),
+    msg('saida', new Date('2026-12-09T09:00:30-03:00'), SAUDACAO_BUSINESS),
+    msg('saida', new Date('2026-12-09T09:05:00-03:00'), 'Bom dia! Dora aqui, vou te ajudar.'),
+  ];
+  const { deps, chamadas } = depsFalsas({ agora: () => new Date('2026-12-09T09:06:00-03:00'), mensagens: async () => msgs, ultimaFalaDaIa: async () => null });
+  const r = await portaDaEquipe({ unit: unidade, leadId: LEAD }, deps);
+  assert.equal(r.pausou, true);
+  assert.equal(chamadas.marcarPausa, 1);
+});
+
+// ── reprovação do sênior no #702 (09/12/2026): o detector NÃO pode esconder fala de PESSOA ─────────────
+
+/** A secretária que ASSUME a conversa escreve «bem-vindo(a)»: texto que existe na rede (39 vezes em 30 dias em uma unidade). */
+const ASSUME =
+  'Olá! Seja muito bem-vindo(a) à Clínica Modelo Aurora! 😊 Meu nome é Dora, sou secretária da clínica e vou dar continuidade ao seu atendimento. Me conta: qual é o seu nome e o que você está buscando tratar?';
+const TEXTO_COMUM_LONGO =
+  'Bom dia! A avaliação é com o fisioterapeuta e dura uma hora, posso te encaixar amanhã às 8h ou às 15h, qual fica melhor pra você? Me confirma o seu nome completo.';
+
+test('H1/H2 (Lite): a secretária que assume com «bem-vindo(a)» PAUSA — 40 min e 3 h depois, longo ou curto', () => {
+  const entrada = msg('entrada', em('09:00:00'), 'oi, quero saber da consulta');
+  for (const [nome, humana] of [
+    ['H1 longo 40 min', msg('saida', em('09:40:00'), ASSUME, 'equipe', LITE_MSG)],
+    ['H2 curto 3 h', msg('saida', em('12:00:00'), 'Seja bem-vindo(a)! Qual seu nome?', 'equipe', LITE_MSG)],
+    ['longo 1 s depois do paciente', msg('saida', em('09:00:01'), ASSUME, 'equipe', LITE_MSG)],
+  ] as const) {
+    assert.equal(ehRespostaAutomatica(humana, [entrada, humana]), false, nome);
+    assert.equal(falasHumanasDaEquipe([entrada, humana]).length, 1, nome);
+  }
+});
+
+test('H3 (Business): a secretária que assume com «bem-vindo(a)» 60 s depois do paciente PAUSA', () => {
+  const entrada = msg('entrada', em('09:00:00'), 'oi, quero saber da consulta');
+  const humana = msg('saida', em('09:01:00'), ASSUME);
+  assert.equal(ehTextoDeModeloDoApp(ASSUME), false, 'a marca «bem-vindo(a)» não é texto de modelo do Business');
+  assert.equal(ehRespostaAutomatica(humana, [entrada, humana]), false);
+  assert.equal(falasHumanasDaEquipe([entrada, humana]).length, 1);
+});
+
+test('Lite: o modelo de Olímpia exige as DUAS marcas — só «(a)» ou só «somos especializados no tratamento» é pessoa', () => {
+  const entrada = msg('entrada', em('09:00:00'), 'oi');
+  assert.equal(ehModeloDeSaudacaoDeOlimpia(SAUDACAO_LITE), true);
+  assert.equal(ehModeloDeSaudacaoDeOlimpia(ASSUME), false);
+  const soEspecializados = msg('saida', em('09:00:01'), 'Olá! Somos especializados no tratamento de hérnia de disco. Me conta o que você sente na coluna e há quanto tempo?', 'equipe', LITE_MSG);
+  assert.equal(ehRespostaAutomatica(soEspecializados, [entrada, soEspecializados]), false);
+  assert.equal(falasHumanasDaEquipe([entrada, soEspecializados]).length, 1);
+  // «bem-vindo» SEM o «(a)» + «somos especializados no tratamento»: é a pessoa cumprimentando, não o modelo (que tem o «(a)»)
+  const semOA = msg('saida', em('09:00:02'), 'Seja bem-vindo, Maria! Somos especializados no tratamento de hérnia de disco. Me conta o que você sente?', 'equipe', LITE_MSG);
+  assert.equal(ehModeloDeSaudacaoDeOlimpia(semOA.texto), false);
+  assert.equal(ehRespostaAutomatica(semOA, [entrada, semOA]), false);
+});
+
+test('os três textos de modelo medidos (Olímpia/Lite, Balsas/Business 30 s, Rio Verde/Business 60 s) não pausam; trocados de app ou de hora, sim', () => {
+  const entrada = msg('entrada', em('09:00:00'), 'oi');
+  const olimpia = msg('saida', em('09:00:01'), SAUDACAO_LITE, 'equipe', LITE_MSG);
+  const balsas = msg('saida', em('09:00:30'), SAUDACAO_BUSINESS);
+  const rioVerde = msg('saida', em('09:01:00'), AUSENCIA_RIO_VERDE);
+  for (const m of [olimpia, balsas, rioVerde]) assert.deepEqual(falasHumanasDaEquipe([entrada, m]), [], m.texto.slice(0, 20));
+  // o modelo de Olímpia é do Lite: pelo Business, 40 min depois do paciente, é pessoa (a marca não vale para qualquer app nem a qualquer hora)
+  const olimpiaNoBusiness = msg('saida', em('09:40:00'), SAUDACAO_LITE);
+  assert.equal(ehRespostaAutomatica(olimpiaNoBusiness, [entrada, olimpiaNoBusiness]), false);
+  // e, no Business, só vale até a borda: 120 s sim, 121 s e 150 s não
+  for (const [seg, auto] of [[120, true], [121, false], [150, false]] as const) {
+    const m = msg('saida', new Date(em('09:00:00').getTime() + seg * 1000), SAUDACAO_BUSINESS);
+    assert.equal(ehRespostaAutomatica(m, [entrada, m]), auto, `${seg} s`);
+  }
+});
+
+test('GARANTIA CENTRAL (Business): texto COMUM de 120+ caracteres 60 s depois do paciente é pessoa e PAUSA', () => {
+  assert.ok(TEXTO_COMUM_LONGO.length >= 120);
+  const entrada = msg('entrada', em('09:00:00'), 'oi');
+  const humana = msg('saida', em('09:01:00'), TEXTO_COMUM_LONGO);
+  assert.equal(ehTextoDeModeloDoApp(TEXTO_COMUM_LONGO), false);
+  assert.equal(ehRespostaAutomatica(humana, [entrada, humana]), false);
+  assert.equal(falasHumanasDaEquipe([entrada, humana]).length, 1);
+});
+
+test('Business: pessoa com 100 a 119 caracteres e frase de modelo («fora do horário», «somos especializados no tratamento»), 90 s depois, PAUSA — o mínimo é 120', () => {
+  const entrada = msg('entrada', em('09:00:00'), 'oi');
+  for (const t of [
+    'Oi! Desculpa a demora, ontem já estávamos fora do horário quando você escreveu. Vamos marcar a avaliação?',
+    'Sim! Somos especializados no tratamento de hérnia de disco e da coluna. Posso te encaixar amanhã às 8h?',
+  ]) {
+    assert.ok(t.length >= 100 && t.length < 120, `${t.length} caracteres`);
+    assert.equal(ehTextoDeModeloDoApp(t), true, 'tem frase de modelo');
+    const humana = msg('saida', em('09:01:30'), t);
+    assert.equal(ehRespostaAutomatica(humana, [entrada, humana]), false, t.slice(0, 25));
+    assert.equal(falasHumanasDaEquipe([entrada, humana]).length, 1);
+  }
+});
+
+test('Business: «especializada» sem «no tratamento» (texto longo, 60 s depois) é pessoa — a regra do modelo não é frouxa', () => {
+  const t = 'Oi! Sim, aqui a fisioterapeuta é especializada em coluna e vai te avaliar pessoalmente. Posso te encaixar amanhã às 8h ou às 15h? Me confirma seu nome completo, por favor.';
+  assert.ok(t.length >= 120);
+  const entrada = msg('entrada', em('09:00:00'), 'oi');
+  const humana = msg('saida', em('09:01:00'), t);
+  assert.equal(ehRespostaAutomatica(humana, [entrada, humana]), false);
+});
+
+test('Business: a janela do modelo conta de 5 s ANTES até 120 s DEPOIS da mensagem do paciente (a borda de antes é a de sempre)', () => {
+  const entrada = msg('entrada', em('09:00:10'), 'oi');
+  const antes4s = msg('saida', em('09:00:06'), SAUDACAO_BUSINESS);
+  const antes10s = msg('saida', em('09:00:00'), SAUDACAO_BUSINESS);
+  assert.equal(ehRespostaAutomatica(antes4s, [entrada, antes4s]), true, '4 s antes (eco que chegou antes)');
+  assert.equal(ehRespostaAutomatica(antes10s, [entrada, antes10s]), false, '10 s antes: sem paciente por perto, é pessoa');
+});
+
+test('Olímpia: a saudação continua VISÍVEL para a Sofia no prompt (não entra em ehFalaAutomaticaDoLite): senão ela cumprimenta de novo', () => {
+  assert.equal(ehFalaAutomaticaDoLite({ texto: SAUDACAO_LITE, autorNome: LITE_MSG }), false);
 });
 
 // ── leitura com dependências falsas ─────────────────────────────────────────────────────────────
