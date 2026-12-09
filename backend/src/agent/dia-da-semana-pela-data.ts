@@ -12,6 +12,10 @@ import { registrarSimulacao } from '../lib/so-no-papel.js';
  *
  * Regra («a data manda», a mesma convenção de `horario-oferecido.ts`: «a data escrita manda; o dia da semana colado nela não conta de novo»): quando o texto traz UM dia da semana
  * colado a UMA data dd/mm numa mesma frase e os dois não batem no calendário, troca o dia da semana pelo que o calendário diz para aquela data. Só ele; a data nunca muda.
+ *
+ * ALCANCE (3ª rodada, reduzido de propósito): a regra só LÊ duas formas, com dia E mês de DOIS dígitos: «<dia>, DD/MM» e «<dia> (DD/MM)» (ano de 4 dígitos opcional). Todo o resto não é lido
+ * e nada é trocado: «dia 10/12, quinta», «10/12 é quinta», «quinta 10/12», «terça: 3/10», «sábado: 8/12:00», «5/12», «05/3». Medido em 90 dias: das 8 trocas reais, 7 têm essa forma;
+ * perder a oitava é o preço certo de não estragar frase correta (cada forma a mais trouxe um caso novo de barra que não é data).
  * Sem oráculo (sem conferir a agenda): se a DATA é que estava errada, a frase fica coerente e errada em vez de contraditória. Por isso nasce em SECO e a leitura é humana.
  *
  * NÃO mexe quando:
@@ -21,9 +25,9 @@ import { registrarSimulacao } from '../lib/so-no-papel.js';
  *  - a data não existe (31/02);
  *  - a data resolvida não é FUTURA PRÓXIMA: mais de 7 dias no passado («terça (3/10)» dita em dezembro, «sábado 24/7» dito em dezembro) ou mais de 60 dias à frente (o ano seria palpite e
  *    a barra pode ser fração, código ou contagem). Medido: as 5 trocas reais tinham data futura de 1 a 30 dias;
- *  - a barra é seguida de «h» («das 8/12h» são horas, não 8 de dezembro);
+ *  - a data é seguida de «h», «hs», «hrs» ou «:dd» («8/12hrs», «8/12:00» são horas, não 8 de dezembro);
  *  - a MESMA data aparece mais de uma vez na mensagem («Você pediu sexta, 12/12, certo? Só que 12/12 é sábado.»: a frase já está explicando o erro);
- *  - o dia vem depois de «a/o» sozinho («A segunda: 10/12» é ordinal, «a segunda opção»), de um artigo no plural, ou de uma palavra de gênero que a regra não conhece e o gênero muda;
+ *  - o dia vem depois de «a/o» sozinho («A segunda, 10/12» é ordinal, «a segunda opção»), de um artigo no plural, ou de uma palavra de gênero que a regra não conhece e o gênero muda;
  *  - o dia da semana já bate (a regra só age no que está errado).
  * REGRA DE CORTE: na dúvida a função NÃO troca e grava o motivo. «Deixou passar um dia errado» custa pouco (cerca de 1 troca a cada 6 dias na rede); «estragou uma frase certa» chega ao paciente.
  * Gênero: sexta/quinta… são femininos e sábado/domingo masculinos, então a troca leva junto o artigo que vem imediatamente antes (na/no, da/do, numa/num, pela/pelo, nesta/neste, à/ao).
@@ -68,12 +72,16 @@ export interface DecisaoDoDia {
 const DIAS = String.raw`(segunda|ter[çc]a|quarta|quinta|sexta|s[áa]bado|domingo)(-feira)?`;
 // fim de palavra à mão: o \b do JS não enxerga letra acentuada como letra
 const DIA_G = new RegExp(String.raw`(?<![\p{L}\p{N}])${DIAS}(?![\p{L}\p{N}])`, 'giu');
-// dd/mm ou dd/mm/aa(aa); não é parte de outro número («99/9999-99», «10/12/2026/3»), nem fração («1/2 hora», «1/2 dose») nem intervalo de horas («das 8/12h»)
-const DATA_G = /(?<![\p{N}/.-])(\d{1,2})\/(\d{1,2})(?:\/(\d{4}|\d{2}))?(?![\p{N}/]|-\d|\s*(?:horas?|doses?|vezes?|litros?|copos?)(?![\p{L}])|\s?h(?![\p{L}]))/gu;
-// do dia da semana para a data: «quinta, 10/12», «quinta (10/12)», «quinta 10/12», «quinta, dia 10/12», «quinta-feira - 10/12»
-const DIA_ANTES = /^(?:\s*[,(:–—-]\s*|\s+)(?:dia\s+)?\(?$/iu;
-// da data para o dia da semana: «10/12 (quinta)», «10/12, quinta», «10/12 é quinta», «10/12 cai numa quinta»
-const DIA_DEPOIS = /^\)?(?:\s*[,(:–—-]\s*|\s+)\(?(?:é\s+|cai\s+(?:numa|na|num|em)\s+)?$/iu;
+/**
+ * O ÚNICO jeito de ler um par dia×data (alcance reduzido na 3ª rodada): «<dia>, DD/MM» e «<dia> (DD/MM)», com dia E mês de DOIS dígitos (ano, se vier, de quatro).
+ * Qualquer outra forma não é lida e nada é trocado: «terça: 3/10», «8/12hrs», «sábado: 8/12:00», «dia 10/12, quinta», «10/12 é quinta», «quinta 10/12», «5/12», «05/3».
+ * Depois da data não pode vir dígito, barra, «:» + dígito (hora «8/12:00»), «h», «hs», «hrs» (horas) nem fração («1/2 hora», «1/2 dose»).
+ * Grupos: 1 = dia, 2 = «-feira», 3-5 = data na forma da vírgula, 6-8 = data na forma do parêntese.
+ */
+const PAR_G =
+  /(?<![\p{L}\p{N}])(segunda|ter[çc]a|quarta|quinta|sexta|s[áa]bado|domingo)(-feira)?(?![\p{L}\p{N}])(?:,[ ](\d{2})\/(\d{2})(?:\/(\d{4}))?(?![\p{N}/]|:\d|-\d|\s*(?:horas?|doses?|vezes?|litros?|copos?)(?![\p{L}])|\s?h(?:rs?|s)?(?![\p{L}]))|[ ]?\([ ]?(\d{2})\/(\d{2})(?:\/(\d{4}))?[ ]?\))/giu;
+/** Qualquer «d/m» solto, só para contar («mais de uma data na frase», «a mesma data duas vezes»): não é leitura de data. */
+const BARRA_G = /(?<![\p{N}/])(\d{1,2})\/(\d{1,2})(?![\p{N}])/gu;
 // palavras que ancoram o dia por outro caminho que não a data: «hoje», «próxima sexta», «sexta que vem», «esta sexta», «semana que vem»
 const RELATIVA = new RegExp(
   String.raw`(?<![\p{L}\p{N}])(?:hoje|amanh[ãa]|depois de amanh[ãa]|ontem|anteontem|pr[óo]xim[oa]s?|que vem|semana que vem|(?:es[ts][ea]|n[ae]s[ts][ea]|d[ae]s[ts][ea])\s+(?:semana|segunda|ter[çc]a|quarta|quinta|sexta|s[áa]bado|domingo))(?![\p{L}\p{N}])`,
@@ -124,11 +132,11 @@ const nome = (dia: string) =>
   ] ?? dia.toLowerCase();
 
 /** O dia da semana novo na forma do que estava escrito: «-feira» só se havia e só onde existe (sábado e domingo não têm), e a caixa do original. */
-function naFormaDe(original: string, comFeira: boolean, certo: string): string {
-  const semFeira = certo.replace(/-feira$/, '');
-  const novo = comFeira ? certo : semFeira; // `certo` só traz «-feira» onde existe (sábado e domingo vêm sem)
-  if (original.length > 1 && original === original.toUpperCase()) return novo.toUpperCase();
-  return original[0] === original[0]!.toUpperCase() ? novo[0]!.toUpperCase() + novo.slice(1) : novo;
+function naFormaDe(original: string, sufixo: string | undefined, certo: string): string {
+  const base = certo.replace(/-feira$/, '');
+  const comFeira = !!sufixo && certo.endsWith('-feira'); // `certo` só traz «-feira» onde existe (sábado e domingo vêm sem)
+  const caixa = original.length > 1 && original === original.toUpperCase() ? base.toUpperCase() : original[0] === original[0]!.toUpperCase() ? base[0]!.toUpperCase() + base.slice(1) : base;
+  return comFeira ? caixa + sufixo : caixa; // o sufixo volta como estava escrito («-Feira», «-FEIRA»)
 }
 
 // ── gênero: «na sexta» → «no sábado» ────────────────────────────────────────────────────────
@@ -191,55 +199,47 @@ export function corrigirDiaDaSemana(texto: string, agora: Date, tz: string): Dia
   const trocas: Array<{ inicio: number; fim: number; novo: string }> = [];
   // quantas vezes cada dd/mm aparece na mensagem inteira: a mesma data duas vezes é a frase explicando o erro («pediu sexta, 12/12. Só que 12/12 é sábado»)
   const vezesDaData = new Map<string, number>();
-  for (const m of texto.matchAll(DATA_G)) vezesDaData.set(`${Number(m[1])}/${Number(m[2])}`, (vezesDaData.get(`${Number(m[1])}/${Number(m[2])}`) ?? 0) + 1);
+  for (const m of texto.matchAll(BARRA_G)) vezesDaData.set(`${Number(m[1])}/${Number(m[2])}`, (vezesDaData.get(`${Number(m[1])}/${Number(m[2])}`) ?? 0) + 1);
 
   // por frase: o que vale é «um dia colado numa data» sem mais nada disputando a frase
   for (const f of texto.matchAll(/[^.!?\n]+/g)) {
     const frase = f[0];
     if (!frase.includes('/')) continue;
     const desde = f.index ?? 0;
-    const dias = [...frase.matchAll(DIA_G)];
-    const datas = [...frase.matchAll(DATA_G)];
-    if (dias.length === 0 || datas.length === 0) continue;
+    const nDias = [...frase.matchAll(DIA_G)].length;
+    const nDatas = [...frase.matchAll(BARRA_G)].length;
 
-    const decididos = new Set<number>(); // um dia da semana colado a duas datas vale UMA decisão (a contagem do seco não infla)
-    for (const dt of datas) {
-      const iniData = dt.index ?? 0;
-      const fimData = iniData + dt[0].length;
-      for (const dia of dias) {
-        const iniDia = dia.index ?? 0;
-        const fimDia = iniDia + dia[0].length;
-        const entre = iniDia >= fimData ? frase.slice(fimData, iniDia) : frase.slice(fimDia, iniData);
-        const colados = iniDia >= fimData ? DIA_DEPOIS.test(entre) : iniData >= fimDia && DIA_ANTES.test(entre);
-        if (!colados || decididos.has(iniDia)) continue;
-        decididos.add(iniDia);
-
-        const d = Number(dt[1]);
-        const m = Number(dt[2]);
-        const escrito = nome(dia[1]!);
-        const data = `${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}`;
-        const ano = resolverAno(d, m, dt[3], hojeISO);
-        if (!ano) {
-          decisoes.push({ de: escrito, para: '', data, motivo: 'data_invalida', trocou: false });
-          continue;
-        }
-        const certo = diaDaSemana(iso(ano.ano, m, d));
-        if (nome(certo) === escrito) continue; // já bate: nada a fazer, nada a registrar
-        const par = { de: escrito, para: nome(certo), data };
-        if (dias.length > 1) decisoes.push({ ...par, motivo: 'mais_de_um_dia', trocou: false });
-        else if (datas.length > 1) decisoes.push({ ...par, motivo: 'mais_de_uma_data', trocou: false });
-        else if (RELATIVA.test(frase)) decisoes.push({ ...par, motivo: 'relativa', trocou: false });
-        else if (CONTAGEM.test(frase) && !dt[3]) decisoes.push({ ...par, motivo: 'contagem', trocou: false });
-        else if (ano.dias < -MAX_PASSADO_DIAS) decisoes.push({ ...par, motivo: 'data_no_passado', trocou: false });
-        else if (ano.dias > MAX_FUTURO_DIAS) decisoes.push({ ...par, motivo: 'data_longe', trocou: false });
-        else if ((vezesDaData.get(`${d}/${m}`) ?? 0) > 1) decisoes.push({ ...par, motivo: 'data_repetida', trocou: false });
+    for (const par of frase.matchAll(PAR_G)) {
+      const iniDia = par.index ?? 0;
+      const fimDia = iniDia + par[1]!.length + (par[2]?.length ?? 0);
+      const dd = par[3] ?? par[6]!;
+      const mm = par[4] ?? par[7]!;
+      const anoEscrito = par[5] ?? par[8];
+      const d = Number(dd);
+      const m = Number(mm);
+      const escrito = nome(par[1]!);
+      const data = `${dd}/${mm}`;
+      const ano = resolverAno(d, m, anoEscrito, hojeISO);
+      if (!ano) {
+        decisoes.push({ de: escrito, para: '', data, motivo: 'data_invalida', trocou: false });
+        continue;
+      }
+      const certo = diaDaSemana(iso(ano.ano, m, d));
+      if (nome(certo) === escrito) continue; // já bate: nada a fazer, nada a registrar
+      const dupla = { de: escrito, para: nome(certo), data };
+      if (nDias > 1) decisoes.push({ ...dupla, motivo: 'mais_de_um_dia', trocou: false });
+      else if (nDatas > 1) decisoes.push({ ...dupla, motivo: 'mais_de_uma_data', trocou: false });
+      else if (RELATIVA.test(frase)) decisoes.push({ ...dupla, motivo: 'relativa', trocou: false });
+      else if (CONTAGEM.test(frase) && !anoEscrito) decisoes.push({ ...dupla, motivo: 'contagem', trocou: false });
+      else if (ano.dias < -MAX_PASSADO_DIAS) decisoes.push({ ...dupla, motivo: 'data_no_passado', trocou: false });
+      else if (ano.dias > MAX_FUTURO_DIAS) decisoes.push({ ...dupla, motivo: 'data_longe', trocou: false });
+      else if ((vezesDaData.get(`${d}/${m}`) ?? 0) > 1) decisoes.push({ ...dupla, motivo: 'data_repetida', trocou: false });
+      else {
+        const conc = concordarComODia(frase, iniDia, escrito, nome(certo));
+        if ('erro' in conc) decisoes.push({ ...dupla, motivo: conc.erro, trocou: false });
         else {
-          const conc = concordarComODia(frase, iniDia, escrito, nome(certo));
-          if ('erro' in conc) decisoes.push({ ...par, motivo: conc.erro, trocou: false });
-          else {
-            decisoes.push({ ...par, motivo: 'trocado', trocou: true });
-            trocas.push({ inicio: desde + conc.inicio, fim: desde + fimDia, novo: conc.antes + naFormaDe(dia[1]!, !!dia[2], certo) });
-          }
+          decisoes.push({ ...dupla, motivo: 'trocado', trocou: true });
+          trocas.push({ inicio: desde + conc.inicio, fim: desde + fimDia, novo: conc.antes + naFormaDe(par[1]!, par[2], certo) });
         }
       }
     }

@@ -44,13 +44,12 @@ test('o calendário que o teste usa: 09/12/2026 é quarta, 17/12 é quinta, 05/1
 
 // ── o que deve ser trocado: os 6 casos reais, nas formas em que apareceram ───────────────────
 
-test('os casos reais: «terça, dia 09/12», «terça, 17/12», «sexta-feira, 05/12», «sexta, 05/12», «05/12 é sexta-feira»', () => {
+test('os casos reais que têm a forma lida: «terça, 09/12», «terça, 17/12», «sexta-feira, 05/12», «sexta, 05/12»', () => {
   const casos: Array<[string, Date, string, string, string]> = [
-    ['Perfeito! Fica então terça, dia 09/12, às 11h?', DIA_02_12, 'Perfeito! Fica então quarta, dia 09/12, às 11h?', 'terça', 'quarta'],
+    ['Perfeito! Fica então terça, 09/12, às 11h?', DIA_02_12, 'Perfeito! Fica então quarta, 09/12, às 11h?', 'terça', 'quarta'],
     ['Tenho terça, 17/12, às 15h30. Pode ser?', DIA_02_12, 'Tenho quinta, 17/12, às 15h30. Pode ser?', 'terça', 'quinta'],
     ['Sua consulta está para sexta-feira, 05/12, às 07:30.', DIA_04_12, 'Sua consulta está para sábado, 05/12, às 07:30.', 'sexta', 'sábado'],
     ['Combinado: sexta, 05/12 às 07:30 😊', DIA_04_12, 'Combinado: sábado, 05/12 às 07:30 😊', 'sexta', 'sábado'],
-    ['Só confirmando: 05/12 é sexta-feira, certo?', DIA_04_12, 'Só confirmando: 05/12 é sábado, certo?', 'sexta', 'sábado'],
   ];
   for (const [entra, agora, sai, de, para] of casos) {
     const r = troca(entra, agora);
@@ -62,24 +61,74 @@ test('os casos reais: «terça, dia 09/12», «terça, 17/12», «sexta-feira, 0
   }
 });
 
-test('todas as formas coladas: parênteses, sem vírgula, «dia», data primeiro, «cai numa»', () => {
+test('ALCANCE: só «<dia>, DD/MM» e «<dia> (DD/MM)» são lidos (dia e mês de dois dígitos, ano de quatro opcional)', () => {
   const t = (s: string) => troca(s).texto;
+  assert.equal(t('Pode ser sexta, 10/12?'), 'Pode ser quinta, 10/12?');
   assert.equal(t('Pode ser sexta (10/12)?'), 'Pode ser quinta (10/12)?');
-  assert.equal(t('Pode ser sexta 10/12?'), 'Pode ser quinta 10/12?');
-  assert.equal(t('Pode ser sexta, dia 10/12?'), 'Pode ser quinta, dia 10/12?');
-  assert.equal(t('Pode ser dia 10/12, sexta?'), 'Pode ser dia 10/12, quinta?');
-  assert.equal(t('Pode ser 10/12 (sexta)?'), 'Pode ser 10/12 (quinta)?');
-  assert.equal(t('Fica 10/12 - sexta, ok?'), 'Fica 10/12 - quinta, ok?');
-  assert.equal(t('O dia 10/12 cai numa sexta, ok?'), 'O dia 10/12 cai numa quinta, ok?');
-  assert.equal(t('Sexta-feira - 10/12: confirmado.'), 'Quinta-feira - 10/12: confirmado.');
+  assert.equal(t('Pode ser sexta(10/12)?'), 'Pode ser quinta(10/12)?');
+  assert.equal(t('Pode ser sexta ( 10/12 )?'), 'Pode ser quinta ( 10/12 )?');
+  assert.equal(t('Sexta-feira, 10/12/2026: confirmado.'), 'Quinta-feira, 10/12/2026: confirmado.');
 });
 
-test('«-feira» só onde existe, e a caixa do que o modelo escreveu é mantida', () => {
+test('ALCANCE: todo o resto NÃO é lido como par dia×data — nada muda e nada é registrado (as formas que saíram na 3ª rodada)', () => {
+  const naoLidas = [
+    'Pode ser sexta 10/12?', // sem vírgula
+    'Pode ser sexta, dia 10/12?', // «dia»
+    'Pode ser dia 10/12, sexta?', // data primeiro
+    'Pode ser 10/12 (sexta)?',
+    'Fica 10/12 - sexta, ok?',
+    'O dia 10/12 cai numa sexta, ok?',
+    'Só confirmando: 10/12 é sexta, certo?',
+    'Sexta-feira - 10/12: confirmado.', // hífen
+    'Sexta: 10/12 às 9h.', // dois-pontos
+    'Segunda: 10/12 às 9h.', // «Segunda:» começando frase
+    'Sexta, 10/12/26, às 9h.', // ano de dois dígitos
+    'Sexta, 10/12/2026/3.',
+    // um dígito em qualquer posição
+    'Fica sexta, 5/12.',
+    'Fica sexta, 05/3.',
+    'Fica sexta, 5/3.',
+    'Fica sexta (5/12).',
+    'Fica sexta (05/3).',
+    'Fica sexta 10/12), ok.', // parêntese sem abrir
+    'Terça, 3/10, a gente continua.',
+    // horas e códigos que a vírgula deixaria passar
+    'No sábado, 8/12hrs.',
+    'Sábado: 8/12:00',
+    'Fica sábado, 08/12hrs.',
+    'Fica sábado, 08/12hs.',
+    'Fica sábado, 08/12h.',
+    'Fica sábado, 08/12 h.',
+    'Fica sábado, 08/12:00.',
+    'Fica sábado (08/12h).',
+    'Atendimento sábado 24/7 pelo WhatsApp.',
+    'Caminhe quinta, 01/02 hora por dia.',
+    'Protocolo sexta, 99/9999-99.',
+    'Pedido sexta, 12/12/2026/3.',
+    // o dia e a data em lugares separados
+    'Atendemos sexta às 8h, e o dia 10/12 está livre.',
+    'Sexta é o dia que atendemos. Vaga em 10/12.',
+    'Sua consulta é sexta às 8h, dia 10/12.',
+  ];
+  for (const t of naoLidas) assert.deepEqual(troca(t, DIA_09_12), { texto: t, decisoes: [] }, t);
+  // mês de um dígito numa data que cairia na janela (05/09/2026 é sábado, 4 dias depois de 01/09): se fosse lida seria trocada
+  const SETEMBRO = new Date('2026-09-01T15:00:00Z');
+  for (const t of ['Fica sexta, 05/9.', 'Fica sexta, 5/9.', 'Fica sexta (05/9).', 'Fica sexta (5/9).']) assert.deepEqual(troca(t, SETEMBRO), { texto: t, decisoes: [] }, t);
+  assert.equal(troca('Fica sexta, 05/09.', SETEMBRO).texto, 'Fica sábado, 05/09.', 'o controle: com dois dígitos é lida');
+  // o controle: sem o «h» e com dois dígitos é data e é trocada (08/12/2026 é terça)
+  assert.equal(troca('Fica sábado, 08/12.', DIA_09_12).texto, 'Fica terça, 08/12.');
+  // «h» que começa outra palavra («há») não é hora
+  assert.equal(troca('Fica sexta, 10/12 há vaga.', DIA_09_12).texto, 'Fica quinta, 10/12 há vaga.');
+});
+
+test('«-feira» só onde existe, e a caixa do que o modelo escreveu é mantida (inclusive a do «-Feira»)', () => {
   assert.equal(troca('Sexta-feira, 05/12, às 8h.', DIA_04_12).texto, 'Sábado, 05/12, às 8h.', 'sábado não tem «-feira»');
   assert.equal(troca('sexta, 05/12, às 8h.', DIA_04_12).texto, 'sábado, 05/12, às 8h.');
-  assert.equal(troca('SEXTA 05/12.', DIA_04_12).texto, 'SÁBADO 05/12.');
+  assert.equal(troca('SEXTA, 05/12.', DIA_04_12).texto, 'SÁBADO, 05/12.');
   assert.equal(troca('Sábado, 10/12, às 8h.').texto, 'Quinta, 10/12, às 8h.', 'sem «-feira» no original: não inventa');
   assert.equal(troca('Sábado-feira, 10/12.').texto, 'Quinta-feira, 10/12.', '(texto torto do modelo) com «-feira» no original e dia que tem: mantém');
+  assert.equal(troca('Sábado-Feira, 10/12.').texto, 'Quinta-Feira, 10/12.', 'a caixa do «-Feira» é a do original');
+  assert.equal(troca('SÁBADO-FEIRA, 10/12.').texto, 'QUINTA-FEIRA, 10/12.');
   assert.equal(troca('Domingo, 09/12, às 8h.').texto, 'Quarta, 09/12, às 8h.');
 });
 
@@ -97,9 +146,9 @@ test('duas frases, cada uma com o seu par errado: as duas são trocadas', () => 
 
 // ── o ano ───────────────────────────────────────────────────────────────────────────────────
 
-test('data com ano escrito: vale o ano escrito (4 ou 2 dígitos)', () => {
+test('data com ano escrito de quatro dígitos: vale o ano escrito; ano de dois dígitos não é lido', () => {
   assert.equal(troca('Sexta-feira, 05/12/2026.', DIA_04_12).texto, 'Sábado, 05/12/2026.');
-  assert.equal(troca('Sexta, 05/12/26.', DIA_04_12).texto, 'Sábado, 05/12/26.');
+  assert.deepEqual(troca('Sexta, 05/12/26.', DIA_04_12), { texto: 'Sexta, 05/12/26.', decisoes: [] });
   // 05/12/2025 foi sexta: com o ano escrito já bate, mesmo que o dia mais perto de hoje seja outro
   assert.deepEqual(troca('Sexta, 05/12/2025.', DIA_04_12), { texto: 'Sexta, 05/12/2025.', decisoes: [] });
 });
@@ -124,19 +173,16 @@ test('data a mais de 60 dias à frente: não é «futura próxima», não mexe; 
   const errado = diaDaSemana('2027-02-08') === 'segunda-feira' ? 'terça' : 'segunda';
   assert.equal(motivos(`Fica ${errado}, 08/02.`, virada)[0], 'trocado', 'São Paulo: 60 dias');
   assert.equal(corrigirDiaDaSemana(`Fica ${errado}, 08/02.`, virada, BV).decisoes[0]!.motivo, 'data_longe', 'Boa Vista: 61 dias');
-  // «2/3, sexta» (fração ou código) dito em dezembro: 02/03 fica a 83 dias, longe demais para ser tratado como data
-  assert.deepEqual(motivos('Fica 2/3, sexta.', DIA_09_12), ['data_longe']);
+  // 02/03 dito em dezembro fica a 83 dias
+  assert.deepEqual(motivos('Fica sexta, 02/03.', DIA_09_12), ['data_longe']);
   // o mesmo vale para o ano escrito: 05/06/2027 é longe, mesmo com o ano na frase
   assert.deepEqual(motivos('Fica sexta, 05/06/2027.', DIA_09_12), ['data_longe']);
 });
 
-test('data no passado (mais de 7 dias antes de hoje): não mexe — «terça (3/10)» dita em dezembro, «sábado 24/7», datas antigas com ano', () => {
-  // 03/10/2026 foi sábado: antes da regra de corte seria trocado em dezembro («terça (3/10)» → «sábado (3/10)») e estragaria a contagem
-  assert.deepEqual(motivos('Sua terça (3/10) está confirmada.'), ['data_no_passado']);
-  assert.equal(troca('Sua terça (3/10) está confirmada.').texto, 'Sua terça (3/10) está confirmada.');
-  // «sábado 24/7»: 24/07/2026 foi sexta; sem a regra viraria «sexta 24/7» em dezembro
-  assert.deepEqual(motivos('Atendimento sábado 24/7 pelo WhatsApp.'), ['data_no_passado']);
-  assert.equal(troca('Atendimento sábado 24/7 pelo WhatsApp.').texto, 'Atendimento sábado 24/7 pelo WhatsApp.');
+test('data no passado (mais de 7 dias antes de hoje): não mexe, mesmo com dois dígitos e com ano escrito', () => {
+  // 03/10/2026 foi sábado: antes da regra de corte seria trocado em dezembro e estragaria a contagem
+  assert.deepEqual(motivos('Sua terça (03/10) está confirmada.'), ['data_no_passado']);
+  assert.equal(troca('Sua terça (03/10) está confirmada.').texto, 'Sua terça (03/10) está confirmada.');
   assert.deepEqual(motivos('Foi terça, 03/10/2026.'), ['data_no_passado'], 'com ano escrito também');
   // a borda: 7 dias atrás ainda vale (02/12 é quarta; escrito em 09/12), 8 dias atrás não
   assert.equal(troca('Foi terça, 02/12.', DIA_09_12).texto, 'Foi quarta, 02/12.');
@@ -144,17 +190,6 @@ test('data no passado (mais de 7 dias antes de hoje): não mexe — «terça (3/
   assert.deepEqual(motivos('Foi quarta, 01/12.', DIA_09_12), ['data_no_passado']);
   // data de hoje e dos próximos dias continua valendo
   assert.equal(troca('Fica sexta, 10/12.', DIA_09_12).texto, 'Fica quinta, 10/12.');
-});
-
-test('número seguido de «h» é intervalo de horas, não data: «sábado 8/12h» fica como está', () => {
-  for (const t of ['Fica sábado 8/12h.', 'Fica sábado, 8/12h, sem fechar.', 'Fica sábado (8/12h) o plantão.']) {
-    assert.deepEqual(troca(t, DIA_09_12), { texto: t, decisoes: [] }, t);
-  }
-  assert.deepEqual(troca('Fica sábado 8/12 h.', DIA_09_12), { texto: 'Fica sábado 8/12 h.', decisoes: [] });
-  // sem o «h» é data (08/12/2026 é terça, 1 dia antes de 09/12): troca
-  assert.equal(troca('Fica sábado 8/12.', DIA_09_12).texto, 'Fica terça 8/12.');
-  // «h» que começa outra palavra («há») não é hora
-  assert.equal(troca('Fica sexta, 10/12 há vaga.', DIA_09_12).texto, 'Fica quinta, 10/12 há vaga.');
 });
 
 test('a mesma data duas vezes na mensagem: a frase está explicando o erro, nada muda', () => {
@@ -168,10 +203,9 @@ test('a mesma data duas vezes na mensagem: a frase está explicando o erro, nada
   assert.equal(troca('Fica sexta, 12/12. Ou então sexta, 11/12 de tarde.', DIA_09_12).texto, 'Fica sábado, 12/12. Ou então sexta, 11/12 de tarde.');
 });
 
-test('maiúscula e minúscula: «Dia 10/12», «É sexta», «CAI NUMA SEXTA»', () => {
-  assert.equal(troca('Sexta, Dia 10/12, às 9h.').texto, 'Quinta, Dia 10/12, às 9h.');
-  assert.equal(troca('10/12 É sexta, certo?').texto, '10/12 É quinta, certo?');
-  assert.equal(troca('O dia 10/12 Cai Numa sexta, ok?').texto, 'O dia 10/12 Cai Numa quinta, ok?');
+test('maiúscula e minúscula: «SEXTA-FEIRA, 10/12», «Sexta, 10/12»', () => {
+  assert.equal(troca('SEXTA-FEIRA, 10/12.').texto, 'QUINTA-FEIRA, 10/12.');
+  assert.equal(troca('Sexta, 10/12, às 9h.').texto, 'Quinta, 10/12, às 9h.');
 });
 
 // ── gênero: o artigo acompanha o dia ────────────────────────────────────────────────────────
@@ -182,17 +216,16 @@ test('o artigo concorda com o dia NOVO nos dois sentidos (a/o, na/no, da/do, num
     ['Fica na sexta, 05/12, às 9h.', 'Fica no sábado, 05/12, às 9h.'],
     ['Fica Na sexta, 05/12, às 9h.', 'Fica No sábado, 05/12, às 9h.'],
     ['Sobre a consulta da sexta, 05/12, tudo certo.', 'Sobre a consulta do sábado, 05/12, tudo certo.'],
-    ['O dia 05/12 cai numa sexta, ok?', 'O dia 05/12 cai num sábado, ok?'],
+    ['Fica na sexta (05/12), ok?', 'Fica no sábado (05/12), ok?'],
     ['Confirmo pela sexta, 05/12.', 'Confirmo pelo sábado, 05/12.'],
     ['Confirmo NA SEXTA, 05/12.', 'Confirmo NO SÁBADO, 05/12.'],
     ['Vai à sexta, 05/12.', 'Vai ao sábado, 05/12.'],
-    ['05/12 cai na sexta, ok?', '05/12 cai no sábado, ok?'],
   ];
   for (const [entra, sai] of casos) assert.equal(troca(entra, DIA_04_12).texto, sai, entra);
   const volta: Array<[string, string]> = [
     ['Fica no sábado, 10/12, às 9h.', 'Fica na quinta, 10/12, às 9h.'],
     ['Sobre o horário do domingo, 10/12, tudo certo.', 'Sobre o horário da quinta, 10/12, tudo certo.'],
-    ['O dia 10/12 cai num domingo, ok?', 'O dia 10/12 cai numa quinta, ok?'],
+    ['Fica no domingo (10/12), ok?', 'Fica na quinta (10/12), ok?'],
     ['Confirmo pelo sábado (10/12).', 'Confirmo pela quinta (10/12).'],
     ['Vai ao sábado, 10/12.', 'Vai à quinta, 10/12.'],
   ];
@@ -216,8 +249,8 @@ test('artigo que a regra não reconhece com certeza, e o gênero muda: NÃO troc
   assert.equal(troca('Quero uma sexta, 10/12.').texto, 'Quero uma quinta, 10/12.');
 });
 
-test('«a/o» sozinhos antes do dia são ordinal («A segunda: 10/12»): não troca', () => {
-  for (const t of ['A segunda: 10/12 às 9h.', 'Fica a sexta, 10/12.', 'Prefiro o sábado, 10/12.']) {
+test('«a/o» sozinhos antes do dia são ordinal («A segunda, 10/12»): não troca', () => {
+  for (const t of ['A segunda, 10/12 às 9h.', 'Fica a sexta, 10/12.', 'Prefiro o sábado, 10/12.']) {
     const r = troca(t);
     assert.equal(r.texto, t, t);
     assert.deepEqual(r.decisoes.map((d) => d.motivo), ['artigo_solto'], t);
@@ -229,7 +262,6 @@ test('palavras que não concordam com o dia (verbos, «para», «de», «é», d
     ['Sua consulta está para sexta-feira, 05/12.', 'Sua consulta está para sábado, 05/12.'],
     ['Fica então sexta, 05/12, às 9h.', 'Fica então sábado, 05/12, às 9h.'],
     ['Combinado: sexta, 05/12 às 07:30.', 'Combinado: sábado, 05/12 às 07:30.'],
-    ['Só confirmando: 05/12 é sexta-feira, certo?', 'Só confirmando: 05/12 é sábado, certo?'],
     ['Está marcada sexta, 05/12.', 'Está marcada sábado, 05/12.'],
   ] as const) {
     assert.equal(troca(entra, DIA_04_12).texto, sai, entra);
@@ -269,38 +301,30 @@ test('«hoje/amanhã/depois de amanhã/ontem» na frase: a palavra relativa anco
   assert.equal(troca('Amanhã é o dia. Fica sexta, 10/12, às 9h.').texto, 'Amanhã é o dia. Fica quinta, 10/12, às 9h.');
 });
 
-test('outras palavras que ancoram o dia («próxima sexta», «sexta que vem», «esta sexta», «semana que vem»): nada muda, o motivo é «relativa»', () => {
-  for (const t of ['Posso te encaixar na próxima sexta, 10/12?', 'Fica 10/12, sexta que vem, às 9h.', 'Pode ser esta sexta (10/12)?', 'Na semana que vem, sexta, 10/12, tem vaga.', 'Nesta sexta-feira, 10/12, às 9h.']) {
+test('outras palavras que ancoram o dia («próxima sexta», «que vem», «esta sexta», «semana que vem»): nada muda, o motivo é «relativa»', () => {
+  for (const t of ['Posso te encaixar na próxima sexta, 10/12?', 'Fica sexta, 10/12, que vem, às 9h.', 'Pode ser esta sexta (10/12)?', 'Na semana que vem, sexta, 10/12, tem vaga.', 'Nesta sexta-feira, 10/12, às 9h.']) {
     const r = troca(t);
     assert.equal(r.texto, t, t);
     assert.deepEqual(r.decisoes.map((d) => d.motivo), ['relativa'], t);
   }
 });
 
-test('contagem («sessão 3/10», «terça (3/10)»): sem ano escrito, a barra não é data e nada muda; com ano escrito é data', () => {
-  for (const t of ['Sua sessão de terça (3/10) está confirmada.', 'Parcela de sexta 1/2 foi paga.', 'Etapa 5/12, sexta, concluída.', 'É a vez de terça, 3/10.']) {
+test('contagem («sessão de terça (03/10)»): sem ano escrito, a barra não é data e nada muda; com ano escrito é data', () => {
+  for (const t of ['Sua sessão de terça (03/10) está confirmada.', 'Parcela de sexta (01/02) foi paga.', 'É a vez de terça, 03/10.']) {
     const r = troca(t);
     assert.equal(r.texto, t, t);
     assert.deepEqual(r.decisoes.map((d) => d.motivo), ['contagem'], t);
   }
-  // com ano a barra é data de verdade, mesmo numa frase que fala de sessão (03/10/2026 é sábado)
+  // com ano a barra é data de verdade, mesmo numa frase que fala de sessão (12/12/2026 é sábado)
   assert.equal(troca('A sessão é terça, 12/12/2026.').texto, 'A sessão é sábado, 12/12/2026.');
   // «no» (preposição) não é «nº»; o artigo acompanha o dia novo
-  assert.equal(troca('Fica no sexta 10/12.').texto, 'Fica na quinta 10/12.');
+  assert.equal(troca('Fica no sexta, 10/12.').texto, 'Fica na quinta, 10/12.');
 });
 
-test('«e» (conjunção) não é o «é» de «10/12 é quinta»: «Tenho 10/12 e sexta» oferece dois dias e não é mexido', () => {
-  const t = 'Tenho 10/12 e sexta à tarde, qual prefere?';
-  assert.deepEqual(troca(t), { texto: t, decisoes: [] });
-  // com o acento é a afirmação «10/12 é sexta»
-  assert.equal(troca('Tenho 10/12 é sexta à tarde.').texto, 'Tenho 10/12 é quinta à tarde.');
-});
-
-test('um dia da semana colado a duas datas vale UMA decisão (a contagem do seco não infla)', () => {
-  const r = troca('Pode 10/12 sexta 12/12 ou 13/12?');
-  assert.equal(r.texto, 'Pode 10/12 sexta 12/12 ou 13/12?');
-  assert.equal(r.decisoes.length, 1, JSON.stringify(r.decisoes));
-  assert.equal(r.decisoes[0]!.motivo, 'mais_de_uma_data');
+test('duas datas na frase: nada muda e a decisão é uma só por dia', () => {
+  const r = troca('Posso sexta, 10/12 ou 11/12, qual prefere?');
+  assert.equal(r.texto, 'Posso sexta, 10/12 ou 11/12, qual prefere?');
+  assert.deepEqual(r.decisoes.map((d) => d.motivo), ['mais_de_uma_data']);
 });
 
 test('data que não existe: nada muda (31/02, 29/02 fora de ano bissexto, mês 13)', () => {
@@ -312,25 +336,8 @@ test('data que não existe: nada muda (31/02, 29/02 fora de ano bissexto, mês 1
   assert.equal(troca('Fica sexta, 29/02/2028.', new Date('2028-02-20T15:00:00Z')).texto, 'Fica terça, 29/02/2028.');
 });
 
-test('dia da semana e data em lugares separados, ou só um deles: não são lidos', () => {
-  for (const t of [
-    'Atendemos quinta às 8h, e o dia 10/12 está livre.',
-    'Quinta é o dia que atendemos. Vaga em 10/12.',
-    'Sua consulta é quinta às 8h, dia 10/12.',
-    'Sexta-feira temos horário livre.',
-    'A data é 10/12.',
-    'De segunda a sexta, das 8h às 18h.',
-  ]) {
-    assert.deepEqual(troca(t), { texto: t, decisoes: [] }, t);
-  }
-  // os mesmos lugares separados, mas com o dia da semana que NÃO bate com a data (10/12/2026 é quinta): só o «colado» é lido
-  for (const t of ['Atendemos sexta às 8h, e o dia 10/12 está livre.', 'Sexta é o dia que atendemos. Vaga em 10/12.', 'Sua consulta é sexta às 8h, dia 10/12.']) {
-    assert.deepEqual(troca(t), { texto: t, decisoes: [] }, t);
-  }
-});
-
-test('o que parece data e não é: fração («1/2 hora»), código e número com barra', () => {
-  for (const t of ['Caminhe quinta 1/2 hora por dia.', 'Tome sexta 1/2 dose.', 'Protocolo sexta 99/9999-99.', 'Pedido sexta 12/12/2026/3.']) {
+test('dia da semana ou data sozinhos: nada a ler', () => {
+  for (const t of ['Sexta-feira temos horário livre.', 'A data é 10/12.', 'De segunda a sexta, das 8h às 18h.']) {
     assert.deepEqual(troca(t), { texto: t, decisoes: [] }, t);
   }
 });
@@ -373,8 +380,8 @@ test('registrarDoDia grava só o par, a data e o motivo (trocaria / trocou / dei
 
 const unidade = (slug: string, tz = SP) =>
   ({ id: `id-${slug}`, slug, category: 'saude', businessHoursTimezone: tz, sourceProdutos: null, sourcePapel: null, sourceNegocio: null }) as unknown as Unit;
-const TEXTO = 'Perfeito! Fica então terça, dia 09/12, às 11h. Posso confirmar?';
-const CERTO = 'Perfeito! Fica então quarta, dia 09/12, às 11h. Posso confirmar?';
+const TEXTO = 'Perfeito! Fica então terça, 09/12, às 11h. Posso confirmar?';
+const CERTO = 'Perfeito! Fica então quarta, 09/12, às 11h. Posso confirmar?';
 
 test('a chave nasce desligada, com modo seco e exigindo seco antes de ligar', () => {
   const a = automacaoPorId(ID_AUTOMACAO_DIA_DA_SEMANA)!;
