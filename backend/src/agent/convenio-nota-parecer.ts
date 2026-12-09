@@ -16,8 +16,8 @@
  */
 import { estadoDaAutomacao } from '../lib/automacoes-estado.js';
 import { UNIDADES_SEM_TRAVA_DE_REEMBOLSO } from '../lib/automacoes.js';
-import { avisoDeConvenioDoTurno, documentosDaFrase, regrasDeConvenioDaUnidade } from './convenio-no-turno.js';
-import { fraseDaFichaQueEmite, fraseDeRegraQueEmite, travaDeReembolsoLigada } from './sem-promessa-de-reembolso.js';
+import { avisoDeConvenioDoTurno, CITA_NOTA, CITA_PARECER, documentosDaFrase, regrasDeConvenioDaUnidade } from './convenio-no-turno.js';
+import { fraseDaFichaQueEmite, fraseDeRegraQueEmite, soDoPagamento, travaDeReembolsoLigada } from './sem-promessa-de-reembolso.js';
 import type { UnitLesson } from '@prisma/client';
 import type { Fala } from './repeticao.js';
 
@@ -61,19 +61,16 @@ export function documentosQueARegraAutoriza(slug: string | null | undefined, reg
 export const regraEnsinadaAutorizaNotaEParecer = (slug: string | null | undefined, regrasEnsinadas: ReadonlyArray<string>, env: NodeJS.ProcessEnv = process.env): boolean =>
   documentosQueARegraAutoriza(slug, regrasEnsinadas, env).length > 0;
 
-const CITA_NOTA = /\bnotas?\s+fisca(?:l|is)|\bnfs?-?e?\b/i;
-const CITA_PARECER = /\bparecer(?:es)?\s+(?:fisioterap\p{L}*|t[ée]cnic\p{L}*|m[ée]dic\p{L}*|escrit\p{L}*)|\b(?:e|com|o|um|seu|este|esse|de|do)\s+parecer(?:es)?(?![\p{L}])/iu;
 const CITA_RECIBO = /\brecibos?\b/i;
-/** Recibo do PAGAMENTO («depois do Pix te mando o recibo») não é promessa de documento para o plano: a trava normal também o deixa passar. */
-const CONTEXTO_DO_PLANO = /nota\s+fiscal|parecer|reembols|ressarc|(?<![\p{L}\p{N}])plano|conv[êe]nio/iu;
 
 /**
- * O texto cita, em alguma FRASE, um documento (recibo, nota fiscal, parecer) que a regra NÃO autorizou? Se sim, a trava de saída segue valendo. Recibo só conta na frase que fala de
- * plano/reembolso/nota/parecer; «te envio o recibo do Pix» fica de fora.
+ * O texto cita, em alguma FRASE, um documento (recibo, nota fiscal, parecer) que a regra NÃO autorizou? Se sim, a trava de saída segue valendo.
+ * Recibo NUNCA é autorizado por regra de convênio: só passa na frase que é do PAGAMENTO («depois do Pix te mando o recibo», `soDoPagamento`). Qualquer outra frase com recibo
+ * numa conversa de convênio («a gente te entrega o recibo também») conta como não autorizada — não depende de a frase falar de plano, porque a frase de cima já falou.
  */
 export function citaDocumentoNaoAutorizado(texto: string, autorizados: ReadonlyArray<string>): boolean {
   for (const frase of texto.split(/(?<=[.!?])\s+|\n+/)) {
-    if (CITA_RECIBO.test(frase) && CONTEXTO_DO_PLANO.test(frase)) return true;
+    if (CITA_RECIBO.test(frase) && !soDoPagamento(frase)) return true;
     if (CITA_NOTA.test(frase) && !autorizados.includes('nota fiscal')) return true;
     if (CITA_PARECER.test(frase) && !autorizados.includes('parecer')) return true;
   }

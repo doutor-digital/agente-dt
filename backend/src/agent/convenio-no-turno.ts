@@ -35,12 +35,21 @@ export function regrasDeConvenioDaUnidade(lessons: ReadonlyArray<Pick<UnitLesson
 const CONDICAO_DE_PERGUNTA = /^\s*(?:se|quando|caso)\s+(?:o\s+paciente\s+)?(?:perguntar(?:em)?|pedir(?:em)?|falar(?:em)?|quiser(?:em)?)\b[^:.\n]{0,80}:\s*/i;
 export const semCondicaoDePergunta = (frase: string): string => frase.replace(CONDICAO_DE_PERGUNTA, '');
 
+/**
+ * Os reconhecedores de documento, UM só lugar: a frase da unidade (`documentosDaFrase`) e a trava de saída (`citaDocumentoNaoAutorizado`, convenio-nota-parecer.ts) leem os mesmos.
+ * «nota fiscal», «notas fiscais», «NF-e». «parecer» só como SUBSTANTIVO — «parecer fisioterapêutico», «e parecer», «com parecer», «emitimos parecer», «nota fiscal, parecer» —
+ * e nunca o verbo («o que pode parecer burocrático», «sem medo de parecer exigente»).
+ */
+export const CITA_NOTA = /\bnotas?\s+fisca(?:l|is)|\bnfs?-?e?\b/i;
+export const CITA_PARECER =
+  /\bparecer(?:es)?\s+(?:fisioterap\p{L}*|t[ée]cnic\p{L}*|m[ée]dic\p{L}*|escrit\p{L}*)|(?:\b(?:e|com|o|um|seu|este|esse|do)\s+|[,/]\s*|\b(?:emit\p{L}*|forne[cç]\p{L}*|entreg\p{L}*|ger[ae]\p{L}*|fa[zç]\p{L}*|d[áa]|damos|dou|receb\p{L}*|disponibiliz\p{L}*|oferec\p{L}*|envi\p{L}*|mand\p{L}*|inclu\p{L}*)\s+(?:(?:o|um)\s+)?)parecer(?:es)?(?![\p{L}])|\bparecer(?:es)?\s*[:-]\s*sim\b/iu;
+
 /** Dos documentos que a frase da unidade cita, os que valem para citar já na primeira resposta (recibo fica de fora: é do pagamento). Só o que a frase CITA: quem emite só nota fiscal não promete parecer. */
 export function documentosDaFrase(frase: string | null | undefined): string[] {
   const f = frase ?? '';
   const docs: string[] = [];
-  if (/nota\s+fiscal/i.test(f)) docs.push('nota fiscal');
-  if (/(?<![\p{L}])parecer(?:es)?(?![\p{L}])/iu.test(f)) docs.push('parecer');
+  if (CITA_NOTA.test(f)) docs.push('nota fiscal');
+  if (CITA_PARECER.test(f)) docs.push('parecer');
   return docs;
 }
 const juntar = (docs: string[]): string => docs.join(' e ');

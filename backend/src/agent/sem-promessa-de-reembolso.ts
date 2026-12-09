@@ -74,7 +74,7 @@ export function unidadeNaoOfereceReciboOuNota(
 
 const frasesDaFicha = (t: string): string[] => t.split(/(?<=[.!?])\s+|\n+/).map((f) => f.trim()).filter(Boolean);
 /** «Nunca envie recibo do sinal», «mande o recibo do Pix depois»: recibo de PAGAMENTO é da clínica, não diz nada sobre nota fiscal/parecer/reembolso do plano. */
-const soDoPagamento = (f: string): boolean => DO_PAGAMENTO.test(f) && !/nota\s+fiscal|parecer|reembols|ressarc|(?<![\p{L}\p{N}])plano|conv[êe]nio/iu.test(f);
+export const soDoPagamento = (f: string): boolean => DO_PAGAMENTO.test(f) && !/nota\s+fiscal|parecer|reembols|ressarc|(?<![\p{L}\p{N}])plano|conv[êe]nio/iu.test(f);
 const proibeDocumento = (texto: string): boolean => frasesDaFicha(texto).some((f) => (PROIBE.test(f) || NAO_EMITE.test(f)) && !soDoPagamento(f));
 const emiteDocumento = (f: string): boolean => EMITE_NA_FICHA.test(f) && !soDoPagamento(f);
 
@@ -106,7 +106,8 @@ export function fraseDeRegraQueEmite(regras: ReadonlyArray<string>): string | nu
   for (const t of regras) {
     if (proibeDocumento(t)) continue; // a própria regra que proíbe não serve de prova de que emite
     const frases = frasesDaFicha(t);
-    const i = frases.findIndex(emiteDocumento);
+    // «notas fiscais» (plural) não casa com `DOCUMENTOS_DA_FICHA` (que lê «nota fiscal»/«notas fiscal»): aqui, e só aqui (atrás da chave), o plural vale; a frase devolvida é a original.
+    const i = frases.findIndex((f) => emiteDocumento(f.replace(/\bnotas\s+fiscais\b/gi, 'nota fiscal')));
     if (i < 0) continue;
     const seguinte = frases[i + 1] && /garant|reembols/i.test(frases[i + 1]!) ? ` ${frases[i + 1]}` : '';
     return `${frases[i]}${seguinte}`.slice(0, 500);

@@ -280,3 +280,86 @@ test('o bloco volta ao de sempre quando a Sofia já citou «parecer técnico» (
   const aviso = comChaves(LIGADAS, () => avisoDeConvenioParaOTurno(unidade(), [lesson(REGRA_CONVENIO)], 'e o convênio de outra pessoa?', historico));
   assert.doesNotMatch(aviso, /vale JÁ/);
 });
+
+// ── três achados do sênior (rodada 3) ──────────────────────────────────────────────────────────────────────────────
+
+test('recibo SOLTO numa conversa de convênio segue cortado: «a gente te entrega o recibo também» não passa só porque a frase não fala de plano', () => {
+  const u = unidade({ systemPrompt: ROTEIRO_PROIBE });
+  const solto = 'A consulta sai por R$ 200, com nota fiscal e parecer fisioterapêutico, para você pedir reembolso ao plano. Depois do atendimento a gente te entrega o recibo também. Me conta: onde dói?';
+  assert.equal(citaDocumentoNaoAutorizado('Depois do atendimento a gente te entrega o recibo também.', ['nota fiscal', 'parecer']), true);
+  const r = comChaves(LIGADAS, () => aplicarGuardrail(solto, u, { mensagensDoPaciente: [FALA], regrasEnsinadas: [REGRA_CONVENIO_COM_NOTA] }));
+  assert.doesNotMatch(r.text, /recibo/);
+  assert.match(r.text, /R\$ 200/);
+  assert.ok(r.triggered.some((t) => t.startsWith('sem_promessa_de_reembolso')));
+});
+
+test('recibo do PAGAMENTO (Pix, sinal) continua passando; só ele é exceção', () => {
+  for (const f of ['Depois do Pix eu te envio o recibo.', 'O recibo do sinal chega por aqui.', 'Quando você pagar, mando o recibo do pagamento.']) {
+    assert.equal(citaDocumentoNaoAutorizado(f, ['nota fiscal', 'parecer']), false, f);
+  }
+  for (const f of ['A gente te entrega o recibo também.', 'Você recebe o recibo no fim da consulta.', 'Emitimos recibo e nota fiscal da consulta.', 'Com o recibo você pede reembolso ao plano.']) {
+    assert.equal(citaDocumentoNaoAutorizado(f, ['nota fiscal', 'parecer']), true, f);
+  }
+});
+
+test('«notas fiscais» (plural) é nota fiscal: a regra que diz «emite notas fiscais» autoriza e o bloco manda citar', () => {
+  assert.deepEqual(documentosDaFrase('A clínica emite notas fiscais de todas as consultas.'), ['nota fiscal']);
+  assert.deepEqual(documentosDaFrase('Emitimos NF-e da consulta.'), ['nota fiscal']);
+  assert.equal(citaDocumentoNaoAutorizado('Sai por R$ 200, com notas fiscais para o plano.', []), true);
+  assert.equal(citaDocumentoNaoAutorizado('Sai por R$ 200, com notas fiscais para o plano.', ['nota fiscal']), false);
+  const regra = 'Convênio: a clínica NÃO atende pelo plano, mas quem TEM convênio paga R$ 200. A clínica emite notas fiscais de todas as consultas. Depois siga a conversa normalmente.';
+  comChaves({ CONVENIO_NOTA_PARECER_SLUGS: SLUG }, () => {
+    assert.deepEqual(documentosQueARegraAutoriza(SLUG, [regra]), ['nota fiscal']);
+  });
+  const aviso = avisoDeConvenioDoTurno('aceita plano?', [{ content: regra, source: 'unidade', enabled: true }], 'A clínica emite notas fiscais de todas as consultas.', { citarNaPrimeira: true });
+  assert.match(aviso, /COM nota fiscal,/);
+  assert.doesNotMatch(aviso, /parecer/i);
+});
+
+test('«pode parecer» (verbo) NÃO é parecer (documento): nem na frase da unidade, nem na trava, nem no histórico', () => {
+  const f = 'A clínica emite nota fiscal, o que pode parecer burocrático, mas ajuda no reembolso.';
+  assert.deepEqual(documentosDaFrase(f), ['nota fiscal']);
+  assert.equal(citaDocumentoNaoAutorizado('Isso pode parecer caro, mas a consulta inclui nota fiscal.', ['nota fiscal']), false);
+  assert.equal(citaDocumentoNaoAutorizado('Sem medo de parecer exigente: a consulta sai por R$ 200 com nota fiscal.', ['nota fiscal']), false);
+  assert.deepEqual(documentosDaFrase('Vai parecer estranho, mas é assim.'), []);
+  // o bloco só cita a nota fiscal
+  const aviso = avisoDeConvenioDoTurno('aceita plano?', [{ content: 'Convênio: não atendemos pelo plano.', source: 'unidade', enabled: true }], f, { citarNaPrimeira: true });
+  assert.match(aviso, /COM nota fiscal,/);
+  assert.match(aviso, /só nota fiscal, nada além/);
+  assert.doesNotMatch(aviso, /COM nota fiscal e parecer/);
+  // «pode parecer» dito pela Sofia antes não conta como «já citou parecer»
+  const historico = [
+    { papel: 'paciente' as const, texto: FALA },
+    { papel: 'ia' as const, texto: 'Isso pode parecer estranho, mas é particular mesmo.' },
+    { papel: 'paciente' as const, texto: 'e o convênio?' },
+  ];
+  const novo = comChaves(LIGADAS, () => avisoDeConvenioParaOTurno(unidade(), [lesson(REGRA_CONVENIO)], 'e o convênio?', historico));
+  assert.match(novo, /primeira resposta sobre convênio/);
+});
+
+test('o parecer-substantivo segue reconhecido nas formas que a unidade escreve', () => {
+  for (const f of ['com nota fiscal e parecer', 'emitimos parecer fisioterapêutico', 'nota fiscal, parecer técnico', 'emitimos parecer.', 'inclui o parecer da avaliação', 'Parecer: sim', 'dá parecer ao paciente', 'o paciente recebe parecer', 'fornece nota fiscal e fornece parecer']) {
+    assert.ok(documentosDaFrase(`A clínica ${f}`).includes('parecer'), f);
+  }
+});
+
+// ── chave desligada = main ────────────────────────────────────────────────────────────────────────────────────────
+
+test('chave DESLIGADA = main: os reconhecedores novos não mudam nada (bloco do turno, frase da ficha, trava de saída)', () => {
+  comChaves({ ...TRAVA, CONVENIO_NOTA_PARECER_SLUGS: undefined }, () => {
+    assert.deepEqual(documentosQueARegraAutoriza(SLUG, [REGRA_CONVENIO_COM_NOTA]), []);
+    const c = convenioDoTurno(unidade(), [lesson(REGRA_CONVENIO)]);
+    assert.equal(c.citarNaPrimeira, false);
+    // mesmo bloco que o `avisoDeConvenioDoTurno` de sempre (sem a opção nova)
+    const ref = avisoDeConvenioDoTurno(FALA, [lesson(REGRA_CONVENIO)], c.frase);
+    assert.equal(avisoDeConvenioParaOTurno(unidade(), [lesson(REGRA_CONVENIO)], FALA, []), ref);
+    // a trava corta o recibo e a nota fiscal de uma ficha que proíbe, exatamente como antes
+    const u = unidade({ systemPrompt: ROTEIRO_PROIBE });
+    const r = aplicarGuardrail('A consulta sai por R$ 200, com nota fiscal. Depois a gente te entrega o recibo também. Me conta: onde dói?', u, { mensagensDoPaciente: [FALA], regrasEnsinadas: [REGRA_CONVENIO_COM_NOTA] });
+    assert.doesNotMatch(r.text, /recibo/);
+  });
+  // sem a trava de reembolso: nenhum bloco, nenhuma trava (nasce desligada)
+  comChaves({ SEM_PROMESSA_REEMBOLSO_SLUGS: undefined, CONVENIO_NOTA_PARECER_SLUGS: undefined }, () => {
+    assert.equal(avisoDeConvenioParaOTurno(unidade(), [lesson(REGRA_CONVENIO)], FALA, []), '');
+  });
+});
