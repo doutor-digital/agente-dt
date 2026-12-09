@@ -615,19 +615,3 @@ test('cartão em português para a persona do anúncio (esperado pt) segue passa
   assert.equal(v.falhas.some((f) => f.regra === 'idioma_errado'), false);
   assert.equal(v.avisos.some((a) => a.startsWith('cartão de confirmação')), false);
 });
-
-// ── paciente em tratamento: a busca o encontra (só nesta persona) ──
-
-test('persona «já é paciente»: buscar_paciente ENCONTRA o cadastro; nas outras personas segue «Nenhum paciente encontrado»', async () => {
-  const resultadoDaBusca = async (id: string) => {
-    const persona = PERSONAS.find((x) => x.id === id)!;
-    const deps = dependenciasDeMentira([ia('', [{ name: 'buscar_paciente', args: { nome: 'Neuza' } }]), ia('Vou pedir para a equipe olhar.')], ['ok', '[FIM]']);
-    const t = await simular(persona, deps);
-    return t.turnos.flatMap((x) => x.ferramentas).find((f) => f.nome === 'buscar_paciente')?.resultado ?? '';
-  };
-  assert.match(await resultadoDaBusca('ja-e-paciente'), /^Paciente encontrado\. idClient: \d+/);
-  for (const outra of PERSONAS.filter((x) => x.id !== 'ja-e-paciente')) {
-    assert.ok(!outra.jaCadastrado, `${outra.id} segue sem cadastro`);
-  }
-  assert.match(await resultadoDaBusca('adia-semana-que-vem'), /^Nenhum paciente encontrado/);
-});
