@@ -70,6 +70,8 @@ export const codigoDaCelula = (estado: Estado, origem: OrigemDaCelula): string =
 export interface AutomacaoDoCatalogo {
   id: string;
   nome: string;
+  /** UMA frase de gente (até 120 caracteres): o que a clínica percebe com a chave ligada. A tela mostra esta primeiro. */
+  resumo: string;
   oQueFaz: string;
   pegadinha: string | null;
   risco: Risco;
@@ -136,6 +138,7 @@ export function montarVisaoDaRede(
     automacoes: AUTOMACOES.map((a) => ({
       id: a.id,
       nome: a.nome,
+      resumo: a.resumo,
       oQueFaz: a.oQueFaz,
       pegadinha: a.pegadinha ?? null,
       risco: a.risco,
