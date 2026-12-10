@@ -13,6 +13,8 @@
 import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 
+import { AUTOMACOES, automacaoPorId, verificarCatalogo } from './automacoes.js';
+import { SO_NO_KOMMO } from './robos-automacoes.js';
 import { AVISO_POR_FONTE, FONTES_COM_AVISO, textoDoAvisoDeLeitura } from './avisos-de-leitura.js';
 import { _semearParaTeste } from './automacoes-estado.js';
 import {
@@ -361,6 +363,18 @@ test('`eFalhaDeLeitura`: reconhece a falha que o leitor lança (inclusive a rece
   assert.equal(eFalhaDeLeitura(erro), true);
   // um erro que o leitor nunca viu segue sendo de quem o chamou
   assert.equal(eFalhaDeLeitura(new Error('banco caiu')), false);
+});
+
+test('catálogo: a chave nasce DESLIGADA, sem «seco», com resumo de uma frase, e é só do caminho do Kommo (o Atende não a usa)', () => {
+  const a = automacaoPorId('falha-nao-e-silencio')!;
+  assert.ok(a, 'está no catálogo');
+  assert.equal(a.chave, 'FALHA_NAO_E_SILENCIO_SLUGS');
+  assert.equal(a.quandoVazio, 'desligado');
+  assert.equal(a.temSeco, false);
+  assert.ok(a.resumo.length <= 120 && !/[.!?]\s+\S/.test(a.resumo), `resumo de uma frase (${a.resumo.length} caracteres)`);
+  assert.deepEqual(verificarCatalogo(AUTOMACOES), []);
+  assert.ok(SO_NO_KOMMO.includes('falha-nao-e-silencio'), 'o caminho do Chatwoot não a lê: ela fica fora das telas dele');
+  assert.match(a.oQueFaz, /falha_recente_nao_leu_de_novo/, 'o catálogo explica o detalhe que mais aparece depois de uma falha');
 });
 
 test('todo desfecho é detalhe que o registro do contexto aceita (senão ele o zeraria em silêncio)', () => {
