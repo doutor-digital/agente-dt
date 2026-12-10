@@ -71,16 +71,16 @@ test('a chave existe no catálogo, nasce DESLIGADA, não tem «só no papel» e 
   assert.ok((AUTOMACOES_POR_CAIXA as readonly string[]).includes(ID_REGISTRO_DO_CONTEXTO), 'a lista por caixa a conhece');
   // sem ninguém ter ligado: desligada em toda unidade
   _semearParaTeste([]);
-  assert.equal(registroDoContextoLigado(SLUG), false);
-  assert.equal(registroDoContextoLigado('qualquer-outra'), false);
+  assert.equal(registroDoContextoLigado(SLUG, null), false);
+  assert.equal(registroDoContextoLigado('qualquer-outra', null), false);
 });
 
 test('ligada por unidade: só a unidade ligada; «seco» gravado na tela vale desligada (a chave não tem seco)', () => {
   ligar();
-  assert.equal(registroDoContextoLigado(SLUG), true);
-  assert.equal(registroDoContextoLigado('outra-unidade'), false);
+  assert.equal(registroDoContextoLigado(SLUG, null), true);
+  assert.equal(registroDoContextoLigado('outra-unidade', null), false);
   _semearParaTeste([{ slug: SLUG, automacao: ID_REGISTRO_DO_CONTEXTO, estado: 'seco' }]);
-  assert.equal(registroDoContextoLigado(SLUG), false);
+  assert.equal(registroDoContextoLigado(SLUG, null), false);
 });
 
 test('no Atende a caixa também precisa rodar a automação: caixa sem lista roda; caixa com lista só se listar a chave', () => {

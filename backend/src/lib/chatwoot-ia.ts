@@ -470,7 +470,7 @@ export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string 
       // caixa com lista de automações que não tem o contexto: desligado (nem lê o Chatwoot)
       return automacaoNaCaixa(a.caixa, ID_CONTEXTO) ? estadoDaAutomacao(a.slug, ID_CONTEXTO, process.env.CHATWOOT_CONTEXTO_PACIENTE_SLUGS) : 'desligado';
     },
-    coletorDoContexto: (e) => (registroDoContextoLigado(e.slug, e.chatwoot?.caixa) ? new ColetorDoContexto(e) : null),
+    coletorDoContexto: (e) => (registroDoContextoLigado(e.slug, e.chatwoot?.caixa ?? null) ? new ColetorDoContexto(e) : null),
     async contextoDoPaciente(a) {
       // caixa com lista de automações que não tem o contexto: nem lê o Chatwoot
       if (!automacaoNaCaixa(a.caixa, ID_CONTEXTO)) return null;

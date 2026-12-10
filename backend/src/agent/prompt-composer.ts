@@ -22,7 +22,7 @@ import {
   type LeadMemoryFacts,
 } from '../services/lead-memory.service.js';
 import { listEnabledLessons } from '../services/lessons.service.js';
-import { avaliarLista, avaliarPresenca, medirFonte, type ColetorDoContexto } from '../lib/registro-do-contexto.js';
+import { avaliarLista, avaliarPresenca, medirFonte, type ColetorDoContexto, type DadosDaFonte } from '../lib/registro-do-contexto.js';
 import { renderFaltaParaAgendar } from './falta-para-agendar.js';
 import { ehClinicaParaSinalDeAlerta, renderSinalDeAlerta, travaDaRegraDeSinalDeAlerta, travaDoProntoSocorro, travarProntoSocorroPorLinha } from './sinal-de-alerta.js';
 import { analisarRepeticao, pararDePedirNome, renderRepeticao, type Fala } from './repeticao.js';
@@ -3546,7 +3546,7 @@ async function loadComposeInput(input: {
       ? await pacienteNaFranquia(input.unit, input.leadId, [etapaFinal?.tituloDoCartao, contato?.contactName], telefone)
           .catch(() => null)
       : null;
-  let fonteDaFranquia: { situacao: 'usada' | 'vazia' | 'falhou'; quantidade?: number | null; ms?: number; detalhe?: 'nao_consultada' | 'pelo_telefone' } | null = null;
+  let fonteDaFranquia: DadosDaFonte | null = null;
   if (coletor && input.leadId && input.unit.spineEnabled) {
     // a franquia só é perguntada de quem o cartão diz que já agendou/é paciente; o serviço engole o erro (devolve null), então a falha vem do registro dele
     // (a anotação sai DEPOIS da busca pelo telefone abaixo, que também alimenta o prompt: «vazia» só vale se as duas nada trouxeram)
@@ -3583,8 +3583,7 @@ async function loadComposeInput(input: {
   }
 
   if (coletor && fonteDaFranquia) {
-    const { detalhe, ...resto } = fonteDaFranquia;
-    coletor.fonte('paciente_na_franquia', detalhe ? { ...resto, detalhe } : resto);
+    coletor.fonte('paciente_na_franquia', fonteDaFranquia);
   }
 
   const unitDoTurno = await unitDoTurnoP;

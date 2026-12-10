@@ -118,15 +118,15 @@ export interface BancoDoRegistro {
  * A chave está LIGADA aqui? Por unidade; no Atende, a caixa também precisa rodar a automação (caixa com lista de automações que não lista esta = não grava).
  * Não tem «só no papel» (`temSeco: false`): «seco» gravado na tela vale «desligado».
  */
-export function registroDoContextoLigado(slug: string, caixa?: number): boolean {
-  if (caixa !== undefined && !automacaoNaCaixa(caixa, ID_REGISTRO_DO_CONTEXTO)) return false;
+export function registroDoContextoLigado(slug: string, caixa: number | null): boolean {
+  if (caixa !== null && !automacaoNaCaixa(caixa, ID_REGISTRO_DO_CONTEXTO)) return false;
   return estadoDaAutomacao(slug, ID_REGISTRO_DO_CONTEXTO, process.env.REGISTRO_DO_CONTEXTO_SLUGS) === 'ligado';
 }
 
 /** O coletor do Kommo, ou `null` com a chave desligada (e então NADA no turno muda). */
 export function criarColetorDoKommo(unit: { id: string; slug: string }, threadId: string, traceId: string | null): ColetorDoContexto | null {
   try {
-    if (!registroDoContextoLigado(unit.slug)) return null;
+    if (!registroDoContextoLigado(unit.slug, null)) return null;
     return new ColetorDoContexto({ unitId: unit.id, slug: unit.slug, canal: 'kommo', threadId, traceId });
   } catch {
     return null;
