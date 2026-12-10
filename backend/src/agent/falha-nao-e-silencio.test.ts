@@ -52,6 +52,8 @@ interface Roteiro {
   agendado: boolean;
   /** a consulta marcada do cartão existe (vínculo com a franquia) */
   temConsulta: boolean;
+  /** a ficha do paciente na franquia veio, mas sem nada a dizer (sem consulta, sem tratamento, sem atendimento) */
+  franquiaVazia?: boolean;
 }
 const chamadas = { memoria: 0, consulta: 0, etapa: 0, franquia: 0 };
 const proximo = (lista: Passo[], que: keyof typeof chamadas): Passo => {
@@ -106,6 +108,7 @@ function instalar(r: Roteiro): void {
     const p = proximo(r.franquia, 'franquia');
     if (p === 'erro') return { ok: false, error: 'franquia fora do ar' };
     if (p === 'pendura') return new Promise(() => undefined);
+    if (r.franquiaVazia) return { ok: true, data: { client: { schedules: [], treatments: [] } } };
     return {
       ok: true,
       data: {
@@ -247,6 +250,27 @@ test('etapa: a falha NÃO fica guardada como «vazia»: o turno seguinte lê de 
   assert.ok(TAG_ETAPA.test(p2.dynamic), 'a falha do turno anterior não virou «sem etapa» por 90 s');
   assert.equal(fonteDe(c2, 'etapa_do_cartao')?.situacao, 'usada');
   assert.ok(!p2.dynamic.includes('leitura_que_falhou'));
+});
+
+test('etapa: a falha de quem tem a chave ligada também não fica guardada para os OUTROS chamadores (o grafo, os workers): eles leem o Kommo de novo em vez de receber «sem etapa»', async () => {
+  ligar();
+  const cartao = novoCartao();
+  await montar(roteiro({ etapa: ['erro'], agendado: true }), { leadId: cartao });
+  const getLead = mock.method(KommoClient.prototype, 'getLead', async () => ({ id: 1, name: TITULO_DO_CARTAO, status_id: 111, pipeline_id: 1 }));
+  const doChamadorDeSempre = await estadoEtapaDoLead(unidade(), cartao);
+  assert.equal(getLead.mock.callCount(), 1, 'não serviu a falha do cache');
+  assert.equal(doChamadorDeSempre?.nome, 'Agendado');
+});
+
+test('franquia: a nova tentativa funcionou mas a ficha não tem nada a dizer = `vazia` (e não `falhou` pelo rastro da 1ª falha) e o registro diz da nova tentativa', async () => {
+  ligar();
+  const c = coletorFalso();
+  const p = await montar(roteiro({ agendado: true, franquia: ['erro', 'ok'], franquiaVazia: true }), { coletor: c });
+  assert.equal(chamadas.franquia, 2);
+  assert.ok(!p.tudo.includes('leitura_que_falhou'));
+  const f = fonteDe(c, 'paciente_na_franquia');
+  assert.equal(f?.situacao, 'vazia');
+  assert.equal(f?.detalhe, 'nova_tentativa_deu_certo');
 });
 
 test('etapa, chave DESLIGADA: a falha segue guardada por 90 s como antes (o 2º turno nem pergunta ao Kommo) — o contrário da chave ligada', async () => {
