@@ -14,10 +14,10 @@
  * uma regra nova dentro dela a ligaria em todas de uma vez, sem «só no papel» e sem a prova de cada unidade.
  *
  * O LIMITE É PROPOSITALMENTE CONSERVADOR (paciente de verdade repete a mesma frase e NÃO pode ser calado). Cala quando, nos últimos 3 dias, E a mensagem que está chegando agora também tem o sinal (a automática, ou uma das repetidas):
- *  (a) pelo menos 2 mensagens do «paciente» têm cara de resposta automática — saudação de conta comercial («obrigado por entrar em contato», «em breve
+ *  (a) pelo menos 2 mensagens do «paciente» (e a de agora) têm cara de resposta automática — saudação de conta comercial («obrigado por entrar em contato», «em breve
  *      retornaremos», «nosso horário de atendimento», «mensagem automática»), menu de robô («digite 1», «em que posso ajudar?») ou o outro lado se diz robô
  *      («sou a assistente virtual da…»); OU
- *  (b) a MESMA mensagem (8 letras ou mais) aparece 3 vezes em 30 minutos E há pelo menos 1 mensagem com cara de automática.
+ *  (b) a mensagem de agora é uma das que aparecem 3 vezes em 30 minutos (8 letras ou mais) E há uma com cara de automática a até 30 minutos dela.
  *  Repetição SOZINHA nunca cala (é o paciente nervoso: «oi? oi? oi?»); UMA saudação automática sozinha também não (é só a conta comercial respondendo uma vez).
  *  Não cala pelo tempo de resposta (o horário das mensagens vem do webhook e não é confiável a ponto de calar alguém) nem por conversa longa (não há prova de robô).
  *
@@ -65,9 +65,9 @@ const LEITURA_MAX = 60;
 export const SAUDACAO_AUTOMATICA_FONTE =
   'obrigad[oa] por (entrar em )?contato|em breve (retornaremos|responderemos|entraremos em contato)|nosso hor[aá]rio de atendimento|mensagem autom[aá]tica|resposta autom[aá]tica|estamos fora do hor[aá]rio';
 export const MENU_DE_ROBO_FONTE =
-  'digite (o n[uú]mero|a op[cç][aã]o|[0-9])|escolha uma das op[cç][oõ]es|(^|[.!?] )(em que|como) (posso|podemos) (te |lhe |vos )?ajudar( voc[eê]| hoje)?[?!. ]*$';
+  'digite (o n[uú]mero|a op[cç][aã]o|[0-9])|escolha uma das op[cç][oõ]es|(^|[^a-zà-ú])(em que|como) (posso|podemos) (te |lhe |vos )?ajudar( voc[eê]| hoje)*([?!.:,]|$)';
 export const SE_DIZ_ROBO_FONTE =
-  'sou (a|o) [a-zçáàâãéêíóôõú]+,? (a |o )?(assistente|atendente) virtual|(assistente|atendente) virtual d[aoe]|sou um (rob[oô]|bot)([^a-zà-ú]|$)|sou uma (ia|intelig[eê]ncia artificial)([^a-zà-ú]|$)';
+  'sou (a|o) [a-zçáàâãéêíóôõú]+( [a-zçáàâãéêíóôõú]+){0,2},? (a |o )?(assistente|atendente) virtual|(assistente|atendente) virtual d[aoe]|sou um (rob[oô]|bot)([^a-zà-ú]|$)|sou uma (ia|intelig[eê]ncia artificial)([^a-zà-ú]|$)';
 /** As três juntas — o que o SQL da medição e o JS usam. */
 export const CARA_DE_AUTOMATICA_FONTE = `${SAUDACAO_AUTOMATICA_FONTE}|${MENU_DE_ROBO_FONTE}|${SE_DIZ_ROBO_FONTE}`;
 
@@ -83,8 +83,10 @@ export interface SinaisDeRobo {
   automaticas: number;
   /** a mesma fala, 3 vezes em 30 minutos */
   repetida: boolean;
-  /** a ÚLTIMA fala (a que está chegando) tem cara de automática, ou é uma das repetidas — sem isto nada cala: quem voltou a escrever normal é gente */
-  ultimaComSinal: boolean;
+  /** a ÚLTIMA fala (a que está chegando) tem cara de automática — sem isto a regra (a) não cala: quem voltou a escrever normal é gente */
+  ultimaAutomatica: boolean;
+  /** a última fala é uma das repetidas E há uma fala com cara de automática a até 30 minutos dela — a regra (b) */
+  repeticaoComAutomatica: boolean;
 }
 
 const normalizar = (t: string): string => t.toLowerCase().replace(/\s+/g, ' ').trim();
@@ -116,8 +118,10 @@ export function contarSinais(falas: ReadonlyArray<FalaDoOutroLado>, agora: Date)
     }
   }
   const ultima = unicas[unicas.length - 1];
-  const ultimaComSinal = !!ultima && (CARA_DE_AUTOMATICA.test(ultima.n) || repetidas.has(ultima.n));
-  return { automaticas, repetida, ultimaComSinal };
+  const ultimaAutomatica = !!ultima && CARA_DE_AUTOMATICA.test(ultima.n);
+  const repeticaoComAutomatica =
+    !!ultima && repetidas.has(ultima.n) && unicas.some((f) => CARA_DE_AUTOMATICA.test(f.n) && Math.abs(f.t - ultima.t) <= janela);
+  return { automaticas, repetida, ultimaAutomatica, repeticaoComAutomatica };
 }
 
 export interface DecisaoDoRobo {
@@ -126,16 +130,17 @@ export interface DecisaoDoRobo {
 }
 
 /**
- * Puro: a Sofia cala? Repetição sozinha e uma automática sozinha NUNCA calam, e a fala que está chegando agora precisa ter o sinal: quem teve duas respostas
- * automáticas na segunda e volta a escrever «quero marcar consulta» na quinta é gente, e a Sofia responde.
+ * Puro: a Sofia cala? Só em dois casos, e sempre com a fala que está chegando agora mostrando o sinal:
+ *  (a) 2 ou mais falas com cara de automática nos últimos 3 dias E a de agora também tem essa cara;
+ *  (b) a fala de agora é uma das 3 repetidas em 30 minutos E há uma fala com cara de automática a até 30 minutos dela.
+ * Repetição sozinha e uma automática sozinha NUNCA calam. Quem teve 2 automáticas na segunda e escreve «quero marcar consulta» na quinta é gente.
  */
 export function decidirRobo(s: SinaisDeRobo): DecisaoDoRobo {
-  if (!s.ultimaComSinal) return { calar: false, motivo: null };
-  if (s.automaticas >= AUTOMATICAS_PARA_CALAR) {
+  if (s.ultimaAutomatica && s.automaticas >= AUTOMATICAS_PARA_CALAR) {
     return { calar: true, motivo: `${s.automaticas} mensagens com cara de resposta automática (saudação de conta comercial, menu de robô ou «sou o assistente virtual»)` };
   }
-  if (s.repetida && s.automaticas >= 1) {
-    return { calar: true, motivo: 'a mesma mensagem 3 vezes em 30 minutos, mais uma com cara de resposta automática' };
+  if (s.repeticaoComAutomatica) {
+    return { calar: true, motivo: 'a mesma mensagem 3 vezes em 30 minutos, junto com uma com cara de resposta automática' };
   }
   return { calar: false, motivo: null };
 }
@@ -174,12 +179,22 @@ async function lerDoBanco(unitId: string, leadId: number, desde: Date): Promise<
   return msgs.map((m) => ({ texto: m.content ?? '', em: m.createdAt }));
 }
 
+/** O robô manda várias mensagens de uma vez e os turnos correm juntos: só um deles deixa a nota (a marca do dia só é gravada depois que o Kommo confirma). */
+const notasEmAndamento = new Set<string>();
+
 async function anotarNoCartao(unit: Unit, leadId: number, texto: string): Promise<boolean> {
-  if (await avisoRecente(unit.id, leadId, REGRA_NOTA_ROBO)) return false;
-  const nota = await createKommoClient(unit).addLeadNote(leadId, texto);
-  if (!nota?.id) return false;
-  await marcarAviso(unit.id, leadId, REGRA_NOTA_ROBO);
-  return true;
+  const k = `${unit.id}:${leadId}`;
+  if (notasEmAndamento.has(k)) return false;
+  notasEmAndamento.add(k);
+  try {
+    if (await avisoRecente(unit.id, leadId, REGRA_NOTA_ROBO)) return false;
+    const nota = await createKommoClient(unit).addLeadNote(leadId, texto);
+    if (!nota?.id) return false;
+    await marcarAviso(unit.id, leadId, REGRA_NOTA_ROBO);
+    return true;
+  } finally {
+    notasEmAndamento.delete(k);
+  }
 }
 
 /**

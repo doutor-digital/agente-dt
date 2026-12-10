@@ -95,6 +95,18 @@ test('robô que se apresenta com nome acentuado («Sou a Letícia, atendente vir
   assert.equal(contarSinais([fala('Olá! Em que posso ajudar?', 5)], agora).automaticas, 1);
 });
 
+test('menu com opções, vírgula antes e nome composto contam; «ajudar» no meio da frase não', () => {
+  for (const t of [
+    'Olá, em que posso ajudar? 1 - Agendar 2 - Valores',
+    'Olá! Em que posso ajudar?\n1 - Agendar\n2 - Valores',
+    'Como posso ajudar você hoje?',
+    'Olá, sou a Maria Clara, assistente virtual',
+  ]) {
+    assert.equal(contarSinais([fala(t, 5)], agora).automaticas, 1, t);
+  }
+  assert.equal(contarSinais([fala('como posso ajudar meu pai a chegar aí?', 5)], agora).automaticas, 0);
+});
+
 test('a fala que está chegando precisa ter o sinal: quem teve 2 automáticas na segunda e escreve normal na quinta é respondido', () => {
   const segunda = [fala(AUTO1, 3 * 24 * 60 - 60), fala(MENU, 3 * 24 * 60 - 30)];
   const quinta = [...segunda, fala('Bom dia, quero marcar uma consulta', 2)];
@@ -114,6 +126,15 @@ test('repetição 3 vezes MAIS uma mensagem com cara de automática cala', () =>
   assert.equal(s.repetida, true);
   assert.equal(s.automaticas, 1);
   assert.equal(decidirRobo(s).calar, true);
+});
+
+test('a automática tem de estar PERTO da repetição: uma colada há 2 dias não cala quem repete a pergunta com pressa', () => {
+  const x = 'Quero saber o valor da consulta';
+  const velha = [fala('Esta é uma mensagem automática', 2 * 24 * 60), fala(x, 10), fala(x, 6), fala(x, 2)];
+  const s = contarSinais(velha, agora);
+  assert.equal(s.repetida, true);
+  assert.equal(s.automaticas, 1);
+  assert.equal(decidirRobo(s).calar, false);
 });
 
 test('o motivo vai na nota do cartão, com o que a equipe faz', () => {
