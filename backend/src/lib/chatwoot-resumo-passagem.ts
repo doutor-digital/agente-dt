@@ -46,13 +46,15 @@ const escapar = (t: string): string => t.replace(/([\\*_~#|!])/g, '\\$1');
  */
 const neutro = (t: string, max?: number): string => escapar(max ? cortar(limpar(t), max) : limpar(t));
 
+/** a leitura de foto/PDF que o servidor põe na fala (chatwoot-leitura-de-anexo.ts) e o aviso de que não foi lida: não é o que o paciente escreveu */
+const LEITURA_DE_ANEXO = /^\[(?:imagem do cliente\]: |arquivo do cliente\]: |cliente mandou uma imagem ou um arquivo, mas não foi possível ler\])/;
 /** só o que o paciente escreveu de verdade (sem as marcas «[áudio]» e «[anexo]» que a leitura da conversa põe no lugar do que não é texto) */
 function falasDoPaciente(falas: readonly Fala[]): string[] {
   return falas
     .filter((f) => f.role === 'user')
     .flatMap((f) => f.content.split('\n'))
     .map((l) => l.trim())
-    .filter((l) => l && l !== '[áudio]' && l !== '[anexo]');
+    .filter((l) => l && l !== '[áudio]' && l !== '[anexo]' && !LEITURA_DE_ANEXO.test(l));
 }
 
 // «dor na lombar», «dor de cabeça», «dores nos joelhos»: a preposição é obrigatória («a dor melhorou bastante» não é queixa)

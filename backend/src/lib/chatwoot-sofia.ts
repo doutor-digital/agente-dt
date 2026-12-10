@@ -53,6 +53,7 @@ import { registrarDoDia } from '../agent/dia-da-semana-pela-data.js';
 import { lastroDoTurno } from '../agent/dia-da-semana-lastro.js';
 import { agoraLocalISO } from '../agent/consulta-que-passou.js';
 import { precosDaConsulta, sinalDaUnidade } from '../agent/prompt-composer.js';
+import { AVISO_DA_LEITURA, temLeituraDeAnexo } from './chatwoot-leitura-de-anexo.js';
 import { unidadeSemAntecipado } from '../agent/pagamento-da-unidade.js';
 import { pixDepoisDeMarcar } from '../agent/pix-depois-de-marcar.js';
 import { travaDaAgendaDaIa } from './crm-compartilhado.js';
@@ -640,14 +641,14 @@ export function montarFerramentas(p: PedidoDasFerramentas): DynamicStructuredToo
 
 // ── a rodada ───────────────────────────────────────────────────────────────────────────────────────
 
-export function preambuloDoChatwoot(a: { modo: ModoDaSofia; unitNome: string; telefone: string | null; resgate?: { motivo: string } | null; continuacao?: string | null; /** o bloco «o que o sistema já sabe deste paciente» (chatwoot-contexto-paciente.ts) */ contexto?: string | null }): string {
+export function preambuloDoChatwoot(a: { modo: ModoDaSofia; unitNome: string; telefone: string | null; resgate?: { motivo: string } | null; continuacao?: string | null; /** o bloco «o que o sistema já sabe deste paciente» (chatwoot-contexto-paciente.ts) */ contexto?: string | null; /** a conversa traz leitura de foto/PDF do paciente (chatwoot-leitura-de-anexo.ts) */ leituraDeAnexo?: boolean }): string {
   return `# CONTEXTO DESTE ATENDIMENTO
 Você está respondendo uma conversa REAL de WhatsApp da ${a.unitNome}, que chegou pelo Chatwoot. Aqui NÃO existe Kommo, cartão nem leadId: não cite nada disso ao paciente.
 ${a.telefone ? `O telefone do paciente (o WhatsApp desta conversa) é ${a.telefone}: use este em buscar_paciente e cadastrar_paciente, a menos que ele diga outro.` : ''}
 Ferramentas deste canal: consultar_horarios, buscar_paciente, cadastrar_paciente, agendar_consulta, remarcar_consulta, cancelar_consulta, gerar_sinal_pix (se a unidade usa sinal), aplicar_tag, mover_etapa, registrar_qualificacao e pausar_ia. Não existem ferramentas de campos do cartão nem de título do lead: o que o paciente contar (queixa, cidade…) fica só na conversa.
 - Não escreva a linha [[botoes: …]]: aqui não há botões. Ofereça as opções no próprio texto, em frase curta.
 - A etapa «Agendado» e a data da consulta são gravadas sozinhas quando agendar_consulta dá certo. Para passar o paciente à equipe use pausar_ia.
-${a.resgate ? `- RESGATE: esta conversa foi dada como «Perdido»${a.resgate.motivo ? ` (motivo registrado: ${a.resgate.motivo})` : ''} e o paciente VOLTOU a escrever. Não recomece do zero nem repita a abertura: leia a conversa, reconheça que ele voltou e retome de onde parou, sem cobrar nem lembrar que ele sumiu. Se ele disser que não quer, respeite e encerre sem insistir. Se ele quer marcar, conduza normalmente.\n` : ''}${a.continuacao ? '- Esta é uma mensagem que o SISTEMA vai enviar ao paciente depois de você escrever: devolva só o texto dela, sem ferramentas que gravam.' : a.modo === 'seco' ? '- MODO DE OBSERVAÇÃO: as ferramentas que gravam estão simuladas; a sua mensagem NÃO chega ao paciente. Aja exatamente como agiria de verdade.' : '- Sua mensagem vai direto ao paciente, e as ferramentas gravam de verdade.'}${a.continuacao ? `
+${a.leituraDeAnexo ? `${AVISO_DA_LEITURA}\n` : ''}${a.resgate ? `- RESGATE: esta conversa foi dada como «Perdido»${a.resgate.motivo ? ` (motivo registrado: ${a.resgate.motivo})` : ''} e o paciente VOLTOU a escrever. Não recomece do zero nem repita a abertura: leia a conversa, reconheça que ele voltou e retome de onde parou, sem cobrar nem lembrar que ele sumiu. Se ele disser que não quer, respeite e encerre sem insistir. Se ele quer marcar, conduza normalmente.\n` : ''}${a.continuacao ? '- Esta é uma mensagem que o SISTEMA vai enviar ao paciente depois de você escrever: devolva só o texto dela, sem ferramentas que gravam.' : a.modo === 'seco' ? '- MODO DE OBSERVAÇÃO: as ferramentas que gravam estão simuladas; a sua mensagem NÃO chega ao paciente. Aja exatamente como agiria de verdade.' : '- Sua mensagem vai direto ao paciente, e as ferramentas gravam de verdade.'}${a.continuacao ? `
 - CONTINUAÇÃO (pedido do sistema, não do paciente): ${a.continuacao}` : ''}${a.contexto ? `\n\n${a.contexto}` : ''}`;
 }
 
@@ -751,7 +752,7 @@ export async function rodarSofiaDoChatwoot(p: PedidoDaSofia, deps: DepsDaRodada)
         deps: deps.ferramentas,
       }),
     // o «VOLTOU a escrever… reconheça» é só da 1ª rodada (a conversa ainda em «Perdido»); em «Resgate» a Sofia já o acolheu e não repete
-    preambulo: preambuloDoChatwoot({ modo: p.modo, unitNome: p.unit.name, telefone: p.lida.telefone, resgate: valendo && resgate?.mover ? resgate : null, continuacao: p.continuacao, contexto: p.contexto }),
+    preambulo: preambuloDoChatwoot({ modo: p.modo, unitNome: p.unit.name, telefone: p.lida.telefone, resgate: valendo && resgate?.mover ? resgate : null, continuacao: p.continuacao, contexto: p.contexto, leituraDeAnexo: temLeituraDeAnexo(p.falas) }),
     maxVoltas: 8,
   });
   if (!r.ok) {

@@ -65,6 +65,13 @@ test('não inventa: sem dor, sem dia, sem preço no que o paciente disse, nada d
   assert.equal(resumoDaPassagem({}), null);
 });
 
+test('a leitura de foto/PDF e o aviso de «não foi possível ler» não são fala do paciente: não viram queixa nem «última fala»', () => {
+  const lida = [u('[imagem do cliente]: Ressonância com dor na coluna lombar há 2 anos.'), u('[arquivo do cliente]: Laudo.'), u('[cliente mandou uma imagem ou um arquivo, mas não foi possível ler]')];
+  assert.equal(resumoDaPassagem({ falas: lida }), null);
+  // o que ele ESCREVEU junto continua valendo
+  assert.equal(resumoDaPassagem({ falas: [u('olha só\n[imagem do cliente]: Laudo de coluna lombar.')] }), 'Resumo: última fala: «olha só»');
+});
+
 test('«falou de preço» (sem pergunta), convênio e exame; última fala cortada; dor sem lugar não vira queixa', () => {
   const longa = 'x'.repeat(300);
   const r = resumoDaPassagem({ falas: [u('o valor é muito alto'), u('vocês aceitam plano de saúde'), u('tenho a ressonância aqui'), u(longa)] })!;
