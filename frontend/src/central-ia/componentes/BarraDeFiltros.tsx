@@ -3,35 +3,11 @@ import { FilterX } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
-import type { ClinicaResumo } from '../contratos';
+import { Lock } from 'lucide-react';
+import { useCentral } from '../contexto';
+import { PERIODOS, TIPOS_DE_ERRO, filtrosAlterados, limparFiltros, type Filtros, type PeriodoDoFiltro, type TipoDeErroDoFiltro } from '../filtros';
 
-export type PeriodoDoFiltro = 'tudo' | '1h' | '24h' | '7d';
-export type TipoDeErroDoFiltro = 'todos' | 'sem_erro' | 'execucao_falhou' | 'modelo_com_erro';
-
-export interface Filtros {
-  /** `''` = todas as clínicas. */
-  unitId: string;
-  /** `''` = todos os canais. */
-  canal: string;
-  periodo: PeriodoDoFiltro;
-  tipoDeErro: TipoDeErroDoFiltro;
-}
-
-export const FILTROS_PADRAO: Filtros = { unitId: '', canal: '', periodo: 'tudo', tipoDeErro: 'todos' };
-
-export const PERIODOS: Array<{ valor: PeriodoDoFiltro; rotulo: string; ms: number | null }> = [
-  { valor: 'tudo', rotulo: 'Tudo carregado', ms: null },
-  { valor: '1h', rotulo: 'Última hora', ms: 3_600_000 },
-  { valor: '24h', rotulo: 'Últimas 24 horas', ms: 86_400_000 },
-  { valor: '7d', rotulo: 'Últimos 7 dias', ms: 7 * 86_400_000 },
-];
-
-export const TIPOS_DE_ERRO: Array<{ valor: TipoDeErroDoFiltro; rotulo: string }> = [
-  { valor: 'todos', rotulo: 'Todos' },
-  { valor: 'sem_erro', rotulo: 'Sem erro' },
-  { valor: 'execucao_falhou', rotulo: 'Execução falhou' },
-  { valor: 'modelo_com_erro', rotulo: 'Erro numa chamada ao modelo' },
-];
+export { FILTROS_PADRAO, PERIODOS, TIPOS_DE_ERRO, type Filtros, type PeriodoDoFiltro, type TipoDeErroDoFiltro } from '../filtros';
 
 const TODOS = '__todos__';
 
@@ -45,7 +21,6 @@ export function BarraDeFiltros({
   valor,
   aoMudar,
   mostrar,
-  clinicas,
   canais = [],
   rodape,
   className,
@@ -53,39 +28,58 @@ export function BarraDeFiltros({
   valor: Filtros;
   aoMudar: (proximo: Filtros) => void;
   mostrar: CampoDoFiltro[];
-  clinicas: ClinicaResumo[];
   /** Canais que existem nos dados carregados (a API não lista canais). */
   canais?: string[];
   /** Linha de texto sob os filtros, para dizer ONDE cada filtro é aplicado (servidor ou só no que foi carregado). */
   rodape?: string;
   className?: string;
 }) {
-  const alterado =
-    mostrar.some((c) => (c === 'clinica' ? valor.unitId : c === 'canal' ? valor.canal : c === 'periodo' ? valor.periodo !== 'tudo' : valor.tipoDeErro !== 'todos'));
+  const { clinicaId, mudarClinica, clinicas, nomeDaClinica } = useCentral();
+  // Só os filtros que ESTA barra mostra contam para «Limpar filtros»; a clínica nunca é limpa por aqui (é a do seletor do topo).
+  const alterado = filtrosAlterados({
+    canal: mostrar.includes('canal') ? valor.canal : '',
+    periodo: mostrar.includes('periodo') ? valor.periodo : 'tudo',
+    tipoDeErro: mostrar.includes('tipoDeErro') ? valor.tipoDeErro : 'todos',
+  });
 
   return (
     <div className={cn('space-y-2', className)}>
       <div role="group" aria-label="Filtros" className="grid grid-cols-2 items-end sm:grid-cols-[repeat(auto-fill,minmax(min(100%,11rem),15rem))] gap-x-3 gap-y-3">
-        {mostrar.includes('clinica') && (
-          <Campo rotulo="Clínica">
-            {(id) => (
-              <Select value={valor.unitId || TODOS} onValueChange={(v) => aoMudar({ ...valor, unitId: v === TODOS ? '' : v })}>
-                <SelectTrigger id={id} className="h-10 w-full px-2.5 text-[13px] sm:px-3 sm:text-sm">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={TODOS}>Todas as clínicas</SelectItem>
-                  {clinicas.map((c) => (
-                    <SelectItem key={c.id} value={c.id}>
-                      {c.name}
-                      {!c.isActive ? ' (inativa)' : ''}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            )}
-          </Campo>
-        )}
+        {mostrar.includes('clinica') &&
+          (mudarClinica ? (
+            // Prévia isolada: não há seletor no topo, então a Central tem o seu.
+            <Campo rotulo="Clínica">
+              {(id) => (
+                <Select value={clinicaId ?? TODOS} onValueChange={(v) => mudarClinica(v === TODOS ? null : v)}>
+                  <SelectTrigger id={id} className="h-10 w-full px-2.5 text-[13px] sm:px-3 sm:text-sm">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={TODOS}>Todos os agentes</SelectItem>
+                    {clinicas.map((c) => (
+                      <SelectItem key={c.id} value={c.id}>
+                        {c.name}
+                        {!c.isActive ? ' (inativa)' : ''}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+            </Campo>
+          ) : (
+            // Console: a clínica é a do seletor do topo. Aqui só se LÊ, para ninguém achar que são dois controles.
+            <div className="col-span-2 min-w-0 space-y-1.5 sm:col-span-1">
+              <p className="block text-[11.5px] font-medium text-muted-foreground">Clínica</p>
+              <p
+                className="flex h-10 items-center gap-2 rounded-md border border-border bg-card/50 px-2.5 text-[13px] text-foreground sm:px-3 sm:text-sm"
+                title="Troque no seletor «Todos os agentes» da barra de cima do console"
+              >
+                <Lock className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                <span className="truncate">{clinicaId ? nomeDaClinica(clinicaId) : 'Todos os agentes'}</span>
+              </p>
+              <p className="text-[11px] leading-snug text-muted-foreground">Vale a escolha da barra de cima.</p>
+            </div>
+          ))}
         {mostrar.includes('canal') && (
           <Campo rotulo="Canal">
             {(id) => (
@@ -145,7 +139,7 @@ export function BarraDeFiltros({
           <Button
             variant="ghost"
             className="col-span-2 h-10 justify-start gap-1.5 px-2 text-[13px] text-muted-foreground sm:col-span-1 sm:justify-center"
-            onClick={() => aoMudar({ ...FILTROS_PADRAO, unitId: mostrar.includes('clinica') ? '' : valor.unitId })}
+            onClick={() => aoMudar(limparFiltros())}
           >
             <FilterX className="size-4" aria-hidden /> Limpar filtros
           </Button>

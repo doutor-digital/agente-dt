@@ -35,11 +35,22 @@ export function indicadoresDoAcumulado(s: Estatisticas): IndicadoresDoAcumulado 
 
 export interface IndicadoresDaAmostra {
   execucoes: number;
+  /** Execuções FAILED: o numerador da taxa de falha (a base é `execucoes`). */
+  execucoesComFalha: number;
   taxaDeFalha: number | null;
+  /** Quantas execuções entraram nos percentis de tempo (SUCCESS com latência gravada): o `n` do p50 e do p95. */
+  execucoesNoTempo: number;
   tempoP50Ms: number | null;
   tempoP95Ms: number | null;
+  /** Todas as chamadas da amostra (inclui canceladas). */
   chamadas: number;
+  /** A BASE da taxa de erro: chamadas success + error. As canceladas não entram. */
+  chamadasConcluidas: number;
+  chamadasCanceladas: number;
+  chamadasComErro: number;
   taxaDeErroDoModelo: number | null;
+  /** Quantas chamadas entraram no p95 de resposta do modelo (as success): o `n` desse p95. */
+  chamadasNoTempo: number;
   latenciaDoModeloP95Ms: number | null;
   custoUsd: number;
 }
@@ -50,10 +61,16 @@ export function indicadoresDaAmostra(execucoes: ExecucaoResumo[], chamadas: Cham
   const erro = chamadas.filter((c) => c.status === 'error');
   return {
     execucoes: execucoes.length,
+    execucoesComFalha: execucoes.filter((e) => e.status === 'FAILED').length,
+    execucoesNoTempo: tempos.length,
     taxaDeFalha: razao(execucoes.filter((e) => e.status === 'FAILED').length, execucoes.length),
     tempoP50Ms: percentil(tempos, 0.5),
     tempoP95Ms: percentil(tempos, 0.95),
     chamadas: chamadas.length,
+    chamadasConcluidas: ok.length + erro.length,
+    chamadasCanceladas: chamadas.filter((c) => c.status === 'cancelled').length,
+    chamadasComErro: erro.length,
+    chamadasNoTempo: ok.length,
     // `cancelled` não entra: o backend não conta como falha do provedor (quem chamou desistiu).
     taxaDeErroDoModelo: razao(erro.length, ok.length + erro.length),
     latenciaDoModeloP95Ms: percentil(ok.map((c) => c.latencyMs), 0.95),

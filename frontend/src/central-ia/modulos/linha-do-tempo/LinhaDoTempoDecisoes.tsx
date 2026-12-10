@@ -19,7 +19,7 @@ import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { montarCascata } from './cascata';
 
 export function LinhaDoTempoDecisoes() {
-  const { filtros, mudarFiltros, clinicas, params, definirParams, erroDasClinicas } = useCentral();
+  const { filtros, mudarFiltros, params, definirParams, erroDasClinicas } = useCentral();
   const recentes = useExecucoesRecentes();
   const { execucoes } = recentes;
   const larga = useMediaQuery('(min-width: 1700px)');
@@ -38,12 +38,11 @@ export function LinhaDoTempoDecisoes() {
         valor={filtros}
         aoMudar={mudarFiltros}
         mostrar={['clinica', 'canal', 'periodo', 'tipoDeErro']}
-        clinicas={clinicas}
         canais={canais}
         rodape={
           erroDasClinicas
-            ? 'Não consegui carregar a lista de clínicas; o filtro mostra só «Todas».'
-            : 'Clínica é filtrada no servidor. Canal, período e tipo de erro são aplicados sobre as execuções já carregadas, porque a API ainda não filtra por eles.'
+            ? 'Não consegui carregar a lista de clínicas; o nome da clínica pode aparecer genérico.'
+            : 'A clínica é filtrada no servidor. Canal, período e tipo de erro são aplicados sobre as execuções já carregadas, porque a API ainda não filtra por eles.'
         }
       />
       )}
@@ -108,7 +107,7 @@ function DetalheDaExecucao({ id, aoVoltar, mostrarVoltar }: { id: string; aoVolt
   return (
     <div className="space-y-4">
       {voltar}
-      <ResumoDaExecucao e={e} />
+      <ResumoDaExecucao e={e} atualizaACadaSegundos={15} />
 
       <div className="flex flex-wrap gap-2">
         <Button variant="outline" size="sm" className="h-10 gap-1.5" onClick={() => setGavetaDaExecucao('entrada')}>

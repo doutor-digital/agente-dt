@@ -41,8 +41,8 @@ const D = {
 } satisfies Record<string, DefinicaoDoIndicador>;
 
 export function VisaoGeral() {
-  const { filtros, mudarFiltros, clinicas, erroDasClinicas } = useCentral();
-  const unitId = filtros.unitId || undefined;
+  const { filtros, mudarFiltros, clinicaId, erroDasClinicas } = useCentral();
+  const unitId = clinicaId || undefined;
 
   const stats = useConsulta((f) => f.obterEstatisticas(unitId), [unitId], { intervaloMs: 60_000 });
   const execs = useConsulta((f) => f.listarExecucoes({ unitId, limite: LIMITE_EXEC }), [unitId], { intervaloMs: 60_000 });
@@ -66,10 +66,9 @@ export function VisaoGeral() {
         valor={filtros}
         aoMudar={mudarFiltros}
         mostrar={['clinica']}
-        clinicas={clinicas}
         rodape={
           erroDasClinicas
-            ? 'Não consegui carregar a lista de clínicas; o filtro mostra só «Todas».'
+            ? 'Não consegui carregar a lista de clínicas; o nome da clínica pode aparecer genérico.'
             : 'Esta tela só filtra por clínica: as rotas de números não aceitam canal, período nem tipo de erro. Esses filtros aparecem na Linha do tempo.'
         }
       />
@@ -83,7 +82,7 @@ export function VisaoGeral() {
           <EstadoDeErro erro={stats.erro} aoTentar={stats.recarregar} compacto />
         ) : !acumulado || acumulado.execucoes === 0 ? (
           <EstadoVazio icone={Gauge} titulo="Nenhuma execução registrada ainda" compacto>
-            {filtros.unitId ? 'Esta clínica ainda não tem execução gravada.' : 'A rede ainda não gravou nenhuma execução.'} Quando a IA responder o primeiro
+            {clinicaId ? 'Esta clínica ainda não tem execução gravada.' : 'A rede ainda não gravou nenhuma execução.'} Quando a IA responder o primeiro
             atendimento pelo Kommo, os indicadores aparecem aqui.
           </EstadoVazio>
         ) : (
@@ -130,7 +129,7 @@ export function VisaoGeral() {
           />
         ) : !amostra || (amostra.execucoes === 0 && amostra.chamadas === 0) ? (
           <EstadoVazio icone={Gauge} titulo="Sem execução nem chamada recente" compacto>
-            Nada foi gravado {filtros.unitId ? 'para esta clínica' : 'na rede'} ainda. Os gráficos abaixo ficam vazios até haver dado.
+            Nada foi gravado {clinicaId ? 'para esta clínica' : 'na rede'} ainda. Os gráficos abaixo ficam vazios até haver dado.
           </EstadoVazio>
         ) : (
           <>
@@ -151,18 +150,18 @@ export function VisaoGeral() {
               <Indicador
                 rotulo="Falhas na amostra"
                 valor={fmtPct(amostra.taxaDeFalha)}
-                complemento={`${fmtNum(execs.dados?.filter((e) => e.status === 'FAILED').length)} de ${fmtNum(amostra.execucoes)}`}
+                complemento={`${fmtNum(amostra.execucoesComFalha)} de ${fmtNum(amostra.execucoes)} execuções`}
                 definicao={D.falhaAmostra}
               />
-              <Indicador rotulo="Tempo de execução, mediana" valor={fmtMs(amostra.tempoP50Ms)} definicao={D.p50} />
-              <Indicador rotulo="Tempo de execução, p95" valor={fmtMs(amostra.tempoP95Ms)} definicao={D.p95} />
+              <Indicador rotulo="Tempo de execução, mediana" valor={fmtMs(amostra.tempoP50Ms)} complemento={`n = ${fmtNum(amostra.execucoesNoTempo)} execuções`} definicao={D.p50} />
+              <Indicador rotulo="Tempo de execução, p95" valor={fmtMs(amostra.tempoP95Ms)} complemento={`n = ${fmtNum(amostra.execucoesNoTempo)} execuções`} definicao={D.p95} />
               <Indicador
                 rotulo="Erro nas chamadas ao modelo"
                 valor={fmtPct(amostra.taxaDeErroDoModelo)}
-                complemento={`${fmtNum(chamadas.dados?.filter((c) => c.status === 'error').length)} de ${fmtNum(amostra.chamadas)} chamadas`}
+                complemento={`${fmtNum(amostra.chamadasComErro)} de ${fmtNum(amostra.chamadasConcluidas)} chamadas concluídas${amostra.chamadasCanceladas > 0 ? ` (${fmtNum(amostra.chamadasCanceladas)} canceladas fora da conta)` : ''}`}
                 definicao={D.erroModelo}
               />
-              <Indicador rotulo="Resposta do modelo, p95" valor={fmtMs(amostra.latenciaDoModeloP95Ms)} definicao={D.latModelo} />
+              <Indicador rotulo="Resposta do modelo, p95" valor={fmtMs(amostra.latenciaDoModeloP95Ms)} complemento={`n = ${fmtNum(amostra.chamadasNoTempo)} chamadas`} definicao={D.latModelo} />
               <Indicador rotulo="Custo da amostra" valor={<ValorUsd v={amostra.custoUsd} />} definicao={D.custoAmostra} />
             </div>
 

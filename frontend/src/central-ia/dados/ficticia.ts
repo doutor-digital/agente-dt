@@ -319,11 +319,22 @@ export const fonteFicticia: FonteDeDados = {
     }),
 
   listarChamadas: ({ unitId, traceId, limite }) =>
-    espera(() =>
-      estadoDePrevia() === 'vazio'
-        ? []
-        : TODAS_AS_CHAMADAS.filter((c) => (!unitId || c.unitId === unitId) && (!traceId || c.traceId === traceId)).slice(0, limite).map(resumoDaChamada),
-    ),
+    espera(() => {
+      if (estadoDePrevia() === 'vazio') return [];
+      const lista = TODAS_AS_CHAMADAS.filter((c) => (!unitId || c.unitId === unitId) && (!traceId || c.traceId === traceId));
+      if (new URLSearchParams(window.location.search).get('cobertura') !== 'parcial' || traceId) return lista.slice(0, limite).map(resumoDaChamada);
+      // `?cobertura=parcial`: simula a rota cheia (devolve exatamente `limite` chamadas, juiz e revisora incluídos) que só
+      // alcança as 15 execuções mais recentes — as mais antigas ficam fora e a tela tem de dizer que não as conferiu.
+      const corte = EXECUCOES.filter((e) => !unitId || e.detalhe.unitId === unitId)[14]?.detalhe.createdAt ?? '';
+      const recentes = lista.filter((c) => c.createdAt > corte);
+      const enchimento = Array.from({ length: Math.max(0, limite - recentes.length) }, (_, i) => ({
+        ...(lista.find((c) => c.traceId === null) ?? lista[0]!),
+        id: `enchimento_${i}`,
+        traceId: null,
+        createdAt: new Date(Date.parse(corte) + (i + 1) * 1000).toISOString(),
+      }));
+      return [...recentes, ...enchimento].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, limite).map(resumoDaChamada);
+    }),
 
   obterChamada: (id) =>
     espera(() => {

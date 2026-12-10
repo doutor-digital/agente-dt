@@ -52,3 +52,12 @@ test('corpo que chegou como texto JSON também é lido', () => {
   const c = lerContexto(JSON.stringify({ model: 'x', toolNames: [], messages: [{ role: 'system', content: 's' }] }));
   assert.equal(c.tipo, 'completo');
 });
+
+test('ferramentas: lista vazia gera 0 itens (é isto que faz a tela dizer «nenhuma ferramenta»)', () => {
+  const r = lerContexto({ model: 'm', toolNames: [], messages: [{ role: 'system', content: 'x' }, { role: 'user', content: 'oi' }] });
+  assert.equal(r.tipo, 'completo');
+  if (r.tipo === 'completo') {
+    assert.equal(r.ferramentas.length, 0);
+    assert.equal(r.sistema.length, 1);
+  }
+});

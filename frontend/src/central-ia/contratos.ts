@@ -8,7 +8,7 @@
  *              reports.controller.ts, saude-ia.controller.ts, automacoes.controller.ts e o schema Prisma).
  *   PARTE B — PROPOSTO: rotas que AINDA NÃO EXISTEM. Servem de pedido de implementação para o backend.
  *             Nenhuma tela da Central chama uma rota da parte B: os módulos que dependem delas mostram
- *             «Ainda sem dados» (ver modulos/Pendente.tsx). Quando a rota existir, o tipo vira parte A.
+ *             «Ainda sem dados» (ver modulos/ModuloPendente.tsx). Quando a rota existir, o tipo vira parte A.
  *
  * Datas: sempre texto ISO 8601 em UTC (o JSON do Prisma). Dinheiro: USD, número (o backend converte o Decimal).
  * Os nomes dos campos são exatamente os do JSON (camelCase), em português só os nomes dos TIPOS.
@@ -354,43 +354,62 @@ export interface GrupoDeErro {
 }
 
 /**
- * PROPOSTO — catálogo de modelos e uso por modelo.
- * GET /api/central-ia/modelos → `{ modelos: ModeloDoCatalogo[] }`
- * GET /api/central-ia/modelos/uso?unitId=&de=&ate=&agrupar=dia|hora → UsoPorModelo
+ * PROPOSTO — modelos de MENSAGEM (não são modelos de IA): os textos prontos que a clínica envia, por clínica e por caixa.
  *
- * Hoje o preço mora no código (cálculo de `costUsd`) e o modelo por unidade em colunas da unidade
- * (`llmProvider`, `anthropicModel`, `googleModel`...). Falta uma fonte única que a tela possa ler.
+ * GET /api/central-ia/modelos-de-mensagem?unitId=&inboxId=&origem= → `{ modelos: ModeloDeMensagem[] }`
+ * GET /api/central-ia/modelos-de-mensagem/uso?unitId=&inboxId=&de=&ate=&threadId= → `{ usos: UsoDeModeloNoAtendimento[] }`
+ *
+ * Hoje esses textos moram em lugares diferentes: templates da Meta (conta do WhatsApp Business), respostas prontas
+ * (tabela `message_templates`: nome, palavras-gatilho e texto), a confirmação fixa e a mensagem fixa da unidade (colunas
+ * da unidade) e a régua de lembretes. Falta uma fonte única que a tela possa ler. O CUSTO e o uso por modelo de IA ficam
+ * só na Visão geral (`/api/llm-calls`, parte A); nada disso entra aqui.
  */
-export interface ModeloDoCatalogo {
+export type OrigemDoModeloDeMensagem = 'meta' | 'resposta_pronta' | 'confirmacao_fixa' | 'mensagem_fixa_da_unidade' | 'regua';
+
+export interface ModeloDeMensagem {
   id: string;
-  provedor: string;
+  origem: OrigemDoModeloDeMensagem;
+  unitId: string;
+  /** Caixa (número de WhatsApp) em que o modelo vale. `null` = vale em todas as caixas da clínica. */
+  inboxId: string | null;
   nome: string;
-  /** Para que a rede usa este modelo. */
-  papeis: Array<'principal' | 'revisora_de_saida' | 'juiz' | 'voz' | 'simulador'>;
-  janelaDeContextoTokens: number | null;
-  /** USD por 1 milhão de tokens. */
-  precoEntradaUsd: number;
-  precoSaidaUsd: number;
-  precoLeituraDeCacheUsd: number | null;
-  /** Quantas clínicas usam este modelo como principal agora. */
-  clinicasUsando: number;
+  /** Código do idioma (`pt_BR`). Só os templates da Meta têm; os demais são sempre texto livre em português. */
+  idioma: string | null;
+  /** Categoria na Meta (`UTILITY`, `MARKETING`, `AUTHENTICATION`). `null` fora da Meta. */
+  categoria: string | null;
+  /** Situação da aprovação na Meta. `null` fora da Meta. */
+  statusNaMeta: 'APPROVED' | 'PENDING' | 'REJECTED' | 'PAUSED' | 'DISABLED' | null;
+  /** O texto, com as variáveis ainda no lugar (`{{1}}`, `{{nome}}`). */
+  corpo: string;
+  /** Variáveis do texto, na ordem, com o que cada uma recebe. */
+  variaveis: Array<{ nome: string; descricao: string | null }>;
+  /** Para que serve (texto livre da equipe): «confirmar consulta», «cobrar sinal»... */
+  finalidade: string | null;
+  /** A IA pode escolher este modelo sozinha? `false` = só uma regra fixa ou uma pessoa envia. */
+  liberadoParaIa: boolean;
+  /** Mudanças registradas (criação, edição de texto, aprovação, rejeição, liberação para a IA), da mais recente para a mais antiga. */
+  eventos: Array<{ em: string; tipo: 'criado' | 'texto_editado' | 'aprovado_na_meta' | 'rejeitado_na_meta' | 'liberado_para_ia' | 'retirado_da_ia'; por: string | null }>;
 }
 
-export interface UsoPorModelo {
-  de: string;
-  ate: string;
-  linhas: Array<{
-    modelo: string;
-    chamadas: number;
-    chamadasComErro: number;
-    tokensEntrada: number;
-    tokensSaida: number;
-    tokensLidosDoCache: number;
-    custoUsd: number;
-    latenciaP50Ms: number;
-    latenciaP95Ms: number;
-  }>;
-  serie: Array<{ periodo: string; modelo: string; chamadas: number; custoUsd: number }>;
+/**
+ * PROPOSTO — o que a IA fez com os modelos de mensagem NUM atendimento (uma execução). Responde: quais ela considerou, qual
+ * escolheu e por quê, se havia um aplicável que ignorou, e se o envio foi barrado (e por quê).
+ */
+export interface UsoDeModeloNoAtendimento {
+  executionId: string;
+  threadId: string;
+  em: string;
+  /** Modelos que ela olhou antes de decidir. */
+  considerados: Array<{ modeloId: string; aplicavel: boolean; motivo: string | null }>;
+  /** O que foi enviado. `null` = nenhum modelo (texto livre ou nada). */
+  escolhidoId: string | null;
+  /** A justificativa que a IA registrou para a escolha. */
+  justificativa: string | null;
+  /** Havia modelo aplicável e a IA não usou? Preenche o item da lista que ela ignorou. */
+  aplicavelIgnoradoId: string | null;
+  /** O envio foi barrado? (janela de 24 h da Meta fechada, template não aprovado, regra da unidade...) */
+  envioBloqueado: boolean;
+  motivoDoBloqueio: string | null;
 }
 
 /**

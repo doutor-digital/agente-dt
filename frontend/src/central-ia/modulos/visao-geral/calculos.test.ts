@@ -47,6 +47,16 @@ test('amostra: erro do modelo ignora cancelada; p95 só de chamadas ok; tempo s�
   assert.equal(r.tempoP95Ms, 3000);
   assert.equal(r.taxaDeErroDoModelo, 1 / 3);
   assert.equal(r.latenciaDoModeloP95Ms, 300);
+  // Mesma base no número e na porcentagem: «1 de 3 chamadas concluídas» = 33%, e a cancelada aparece à parte.
+  assert.equal(r.chamadas, 4);
+  assert.equal(r.chamadasConcluidas, 3);
+  assert.equal(r.chamadasComErro, 1);
+  assert.equal(r.chamadasCanceladas, 1);
+  assert.equal(r.taxaDeErroDoModelo, r.chamadasComErro / r.chamadasConcluidas);
+  // n dos percentis: 2 execuções SUCCESS com latência (a FAILED e a RUNNING ficam de fora); 2 chamadas success
+  assert.equal(r.execucoesNoTempo, 2);
+  assert.equal(r.execucoesComFalha, 1);
+  assert.equal(r.chamadasNoTempo, 2);
   assert.ok(Math.abs(r.custoUsd - 0.4) < 1e-9);
 });
 

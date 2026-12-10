@@ -15,6 +15,8 @@ export interface PendenciaDoModulo {
   contrato: Array<{ rota: string; tipo: string }>;
   /** O que já existe hoje em outras abas do console, para a pessoa não ficar sem caminho. */
   hoje?: Array<{ aba: AppTab; rotulo: string }>;
+  /** Esclarecimento que a página mostra sob o aviso (ex.: o que este módulo NÃO é). */
+  observacao?: string;
 }
 
 export const PENDENCIAS: Partial<Record<IdDoModulo, PendenciaDoModulo>> = {
@@ -27,14 +29,22 @@ export const PENDENCIAS: Partial<Record<IdDoModulo, PendenciaDoModulo>> = {
       { aba: 'automacoes', rotulo: 'Automações' },
     ],
   },
-  modelos: {
-    dependeDe: 'catálogo de modelos e uso por modelo (preço, janela de contexto e papel de cada modelo na rede)',
-    vaiMostrar: ['Quais modelos a rede usa e para quê', 'Preço por milhão de tokens e custo por período', 'Latência p50 e p95 e taxa de erro por modelo'],
-    contrato: [
-      { rota: 'GET /api/central-ia/modelos', tipo: 'ModeloDoCatalogo[]' },
-      { rota: 'GET /api/central-ia/modelos/uso', tipo: 'UsoPorModelo' },
+  'modelos-de-mensagem': {
+    dependeDe: 'catálogo dos modelos de mensagem por clínica e por caixa (templates da Meta, respostas prontas, confirmação fixa, mensagem fixa da unidade e régua) e o registro de como a IA os usa em cada atendimento',
+    vaiMostrar: [
+      'Cada modelo de mensagem, de onde vem, o texto, as variáveis e a situação na Meta',
+      'Quais a IA pode escolher sozinha e o histórico de mudanças',
+      'Por atendimento: quais modelos ela considerou, qual enviou e por quê, se ignorou um aplicável e se o envio foi barrado (e o motivo)',
     ],
-    hoje: [{ aba: 'llm', rotulo: 'Chamadas IA' }],
+    contrato: [
+      { rota: 'GET /api/central-ia/modelos-de-mensagem', tipo: 'ModeloDeMensagem[]' },
+      { rota: 'GET /api/central-ia/modelos-de-mensagem/uso', tipo: 'UsoDeModeloNoAtendimento[]' },
+    ],
+    hoje: [
+      { aba: 'disparo', rotulo: 'Disparo' },
+      { aba: 'follow-up', rotulo: 'Follow-up' },
+    ],
+    observacao: 'Isto trata das mensagens, não dos modelos de IA. O custo e o uso por modelo de IA estão na Visão geral.',
   },
   erros: {
     dependeDe: 'radar de erros agrupado (tipo, tendência e execução de exemplo por grupo)',
@@ -71,6 +81,7 @@ export function ModuloPendente({ id }: { id: IdDoModulo }) {
     <PaginaDoModulo id={id}>
       <EstadoVazio icone={Hourglass} titulo="Ainda sem dados">
         Esta tela depende de: <strong className="font-medium text-foreground">{p.dependeDe}</strong>. Enquanto essa entrega não existir, não há número para mostrar.
+        {p.observacao && <span className="mt-2 block">{p.observacao}</span>}
       </EstadoVazio>
 
       <div className="grid gap-4 md:grid-cols-2">

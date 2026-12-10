@@ -1,10 +1,11 @@
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
-import { ChevronLeft, ChevronRight, Search, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Search, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { cn } from '@/lib/utils';
 import { EstadoVazio } from './Estados';
+import { guardarEstado, irParaPagina, mudarBusca, mudarOrdem, ordenarLinhas, paginar, reconciliar, recuperarEstado, type EstadoDaTabela, type ValorOrdenavel } from '../tabela';
 
 export interface ColunaDaTabela<L> {
   id: string;
@@ -14,11 +15,17 @@ export interface ColunaDaTabela<L> {
   /** Some em tela estreita (celular): a linha continua legível com as colunas que ficam. */
   ocultarNoCelular?: boolean;
   classe?: string;
+  /** Valor pelo qual a coluna ordena. Sem isto a coluna não é ordenável. */
+  ordenar?: (linha: L) => ValorOrdenavel;
 }
 
 /**
  * Tabela com busca e paginação. A busca é no navegador, sobre as linhas já carregadas — o texto «Procurando em N
  * registros carregados» deixa isso claro, para ninguém achar que a busca varreu o banco inteiro.
+ *
+ * Busca, ordem e página SOBREVIVEM à atualização automática (as linhas mudam a cada 30 s): só voltam à página 1 quando a
+ * pessoa muda a busca, a ordem ou os filtros (`chaveDosFiltros`). Com `idDoEstado` o estado também sobrevive a sair da
+ * tela e voltar (no celular, «Voltar para a lista»). Regras puras e testadas em `../tabela.ts`.
  */
 export function TabelaBuscavel<L>({
   rotulo,
@@ -32,6 +39,8 @@ export function TabelaBuscavel<L>({
   aoEscolher,
   vazio,
   nomeDoItem = ['registro', 'registros'],
+  idDoEstado,
+  chaveDosFiltros = '',
 }: {
   rotulo: string;
   linhas: L[];
@@ -45,10 +54,20 @@ export function TabelaBuscavel<L>({
   /** O que mostrar quando NÃO há linha nenhuma (sem filtro, sem busca). */
   vazio?: ReactNode;
   nomeDoItem?: [string, string];
+  /** Nome sob o qual lembrar busca, ordem e página ao sair e voltar para esta tabela. */
+  idDoEstado?: string;
+  /** Identifica o conjunto de filtros que gerou as linhas. Mudou = página 1. Mudança só nas linhas (refresh) não conta. */
+  chaveDosFiltros?: string;
 }) {
-  const [busca, setBusca] = useState('');
-  const [pagina, setPagina] = useState(0);
+  const [estado, setEstado] = useState<EstadoDaTabela>(() => reconciliar(idDoEstado ? recuperarEstado(idDoEstado) : { busca: '', pagina: 0, ordem: null, chave: chaveDosFiltros }, chaveDosFiltros));
+  const { busca, ordem } = estado;
   const idBusca = useId();
+
+  useEffect(() => setEstado((e) => reconciliar(e, chaveDosFiltros)), [chaveDosFiltros]);
+  useEffect(() => {
+    if (idDoEstado) guardarEstado(idDoEstado, estado);
+  }, [idDoEstado, estado]);
+  const setBusca = (b: string) => setEstado((e) => mudarBusca(e, b));
 
   const filtradas = useMemo(() => {
     const termo = normalizar(busca.trim());
@@ -60,14 +79,16 @@ export function TabelaBuscavel<L>({
     });
   }, [linhas, busca, textoDeBusca]);
 
-  const totalDePaginas = Math.max(1, Math.ceil(filtradas.length / tamanhoDaPagina));
-  const paginaSegura = Math.min(pagina, totalDePaginas - 1);
-  // Mudou a busca ou a lista: volta para a primeira página (senão fica numa página que não existe mais).
-  useEffect(() => setPagina(0), [busca, linhas]);
+  const colunaOrdenada = ordem ? colunas.find((c) => c.id === ordem.coluna && c.ordenar) : undefined;
+  const ordenadas = useMemo(
+    () => (colunaOrdenada?.ordenar && ordem ? ordenarLinhas(filtradas, colunaOrdenada.ordenar, ordem.direcao) : filtradas),
+    [filtradas, colunaOrdenada, ordem],
+  );
 
-  const visiveis = filtradas.slice(paginaSegura * tamanhoDaPagina, (paginaSegura + 1) * tamanhoDaPagina);
-  const de = filtradas.length === 0 ? 0 : paginaSegura * tamanhoDaPagina + 1;
-  const ate = Math.min(filtradas.length, (paginaSegura + 1) * tamanhoDaPagina);
+  // A página guardada pode não existir mais (a lista encolheu num refresh): mostra a última, sem mexer no que foi guardado.
+  const { paginaSegura, totalDePaginas, inicio, fim, de, ate } = paginar(ordenadas.length, estado.pagina, tamanhoDaPagina);
+  const setPagina = (p: number) => setEstado((e) => irParaPagina(e, p));
+  const visiveis = ordenadas.slice(inicio, fim);
 
   return (
     <div className="space-y-3">
@@ -114,6 +135,7 @@ export function TabelaBuscavel<L>({
                 {colunas.map((c) => (
                   <TableHead
                     key={c.id}
+                    aria-sort={ordem?.coluna === c.id ? (ordem.direcao === 'asc' ? 'ascending' : 'descending') : c.ordenar ? 'none' : undefined}
                     className={cn(
                       'h-9 text-[11px] font-medium uppercase tracking-wider text-muted-foreground',
                       c.alinhar === 'direita' && 'text-right',
@@ -121,7 +143,19 @@ export function TabelaBuscavel<L>({
                       c.classe,
                     )}
                   >
-                    {c.titulo}
+                    {c.ordenar ? (
+                      <button
+                        type="button"
+                        onClick={() => setEstado((e) => mudarOrdem(e, c.id))}
+                        className={cn('-mx-1 inline-flex min-h-8 items-center gap-1 rounded px-1 uppercase tracking-wider hover:text-foreground', ordem?.coluna === c.id && 'text-foreground')}
+                        title={`Ordenar por ${c.titulo.toLowerCase()}`}
+                      >
+                        {c.titulo}
+                        {ordem?.coluna === c.id && (ordem.direcao === 'asc' ? <ArrowUp className="size-3" aria-hidden /> : <ArrowDown className="size-3" aria-hidden />)}
+                      </button>
+                    ) : (
+                      c.titulo
+                    )}
                   </TableHead>
                 ))}
               </TableRow>
@@ -174,10 +208,10 @@ export function TabelaBuscavel<L>({
         </div>
       )}
 
-      {filtradas.length > 0 && (
+      {ordenadas.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-muted-foreground">
           <span aria-live="polite">
-            {de.toLocaleString('pt-BR')}–{ate.toLocaleString('pt-BR')} de {filtradas.length.toLocaleString('pt-BR')}
+            {de.toLocaleString('pt-BR')}–{ate.toLocaleString('pt-BR')} de {ordenadas.length.toLocaleString('pt-BR')}
             {busca ? ` (busca no que foi carregado: ${linhas.length.toLocaleString('pt-BR')})` : ''}
           </span>
           {totalDePaginas > 1 && (

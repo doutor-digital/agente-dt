@@ -216,7 +216,7 @@ function Shell({ onBackToHub }: { onBackToHub?: () => void }) {
             {tab === 'suporte' && <SuportePanel />}
             {tab === 'central-ia' &&
               (user?.role === 'SUPER_ADMIN' ? (
-                <CentralDaIA clinicaInicial={selectedUnitId} abrirAbaDoConsole={navigate} />
+                <CentralDaIA clinicaDoConsole={selectedUnitId} abrirAbaDoConsole={navigate} />
               ) : (
                 <div className="flex flex-1 items-center justify-center p-6 text-center text-sm text-zinc-400">
                   A Central da IA é só da equipe (administrador geral).

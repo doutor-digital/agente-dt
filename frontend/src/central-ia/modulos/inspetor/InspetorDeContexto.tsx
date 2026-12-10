@@ -17,10 +17,11 @@ import { fmtMs, fmtNum, fmtUsd } from '../../formato';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { lerContexto, tamanhoDasPartes, type ContextoLido, type ParteDoContexto } from './lerContexto';
 
+const INTERVALO_DA_EXECUCAO_MS = 15_000;
 const MOTIVO_DA_MONTAGEM = 'Ainda sem dados: depende do registro da montagem de contexto.';
 
 export function InspetorDeContexto() {
-  const { filtros, mudarFiltros, clinicas, params, definirParams, erroDasClinicas } = useCentral();
+  const { filtros, mudarFiltros, params, definirParams, erroDasClinicas } = useCentral();
   const recentes = useExecucoesRecentes();
   const { execucoes } = recentes;
   const larga = useMediaQuery('(min-width: 1700px)');
@@ -34,9 +35,8 @@ export function InspetorDeContexto() {
         valor={filtros}
         aoMudar={mudarFiltros}
         mostrar={['clinica', 'canal', 'periodo', 'tipoDeErro']}
-        clinicas={clinicas}
         canais={canais}
-        rodape={erroDasClinicas ? 'Não consegui carregar a lista de clínicas; o filtro mostra só «Todas».' : 'Escolha uma execução; o inspetor mostra o que o modelo recebeu em cada chamada dela.'}
+        rodape={erroDasClinicas ? 'Não consegui carregar a lista de clínicas; o nome da clínica pode aparecer genérico.' : 'Escolha uma execução; o inspetor mostra o que o modelo recebeu em cada chamada dela.'}
       />
       )}
       <div className="grid items-start gap-5 min-[1700px]:grid-cols-[minmax(21rem,27rem)_minmax(0,1fr)]">
@@ -64,7 +64,10 @@ export function InspetorDeContexto() {
 
 function ContextoDaExecucao({ id, mostrarVoltar }: { id: string; mostrarVoltar: boolean }) {
   const { params, definirParams } = useCentral();
-  const consulta = useConsulta((f) => f.obterExecucao(id), [id]);
+  // Execução em andamento ganha passos novos: só ela é buscada de novo (15 s). Terminada, não gasta chamada à toa.
+  const [andando, setAndando] = useState(false);
+  const consulta = useConsulta((f) => f.obterExecucao(id), [id], { intervaloMs: andando ? INTERVALO_DA_EXECUCAO_MS : undefined });
+  useEffect(() => setAndando(consulta.dados?.status === 'RUNNING'), [consulta.dados?.status]);
   const chamadaParam = params.get('chamada');
 
   const voltar = mostrarVoltar && (
@@ -95,7 +98,7 @@ function ContextoDaExecucao({ id, mostrarVoltar }: { id: string; mostrarVoltar: 
   return (
     <div className="space-y-4">
       {voltar}
-      <ResumoDaExecucao e={e} />
+      <ResumoDaExecucao e={e} atualizaACadaSegundos={andando ? INTERVALO_DA_EXECUCAO_MS / 1000 : undefined} />
       {e.llmCalls.length === 0 || !escolhida ? (
         <EstadoVazio icone={Braces} titulo="Esta execução não chamou o modelo" compacto>
           Não há contexto enviado para inspecionar. A decisão saiu de uma regra fixa, de uma resposta pronta ou de um turno agrupado em outro.
@@ -103,7 +106,8 @@ function ContextoDaExecucao({ id, mostrarVoltar }: { id: string; mostrarVoltar: 
       ) : (
         <>
           <SeletorDeChamada chamadas={e.llmCalls} escolhidaId={escolhida.id} aoEscolher={(c) => definirParams({ chamada: c.id })} />
-          <ContextoDaChamada resumo={escolhida} />
+          {/* key: ao trocar de chamada o painel é refeito do zero (o que estava aberto/fechado na outra não vale nesta). */}
+          <ContextoDaChamada key={escolhida.id} resumo={escolhida} />
         </>
       )}
       <PaineisSemDados />
@@ -251,19 +255,19 @@ function ContextoCompleto({ contexto }: { contexto: Extract<ContextoLido, { tipo
         </ul>
       </section>
 
-      <BlocoDoContexto titulo="Texto de sistema" contagem={`${contexto.sistema.length} ${contexto.sistema.length === 1 ? 'bloco' : 'blocos'}`} cor={cores.sistema} vazio="O modelo não recebeu texto de sistema nesta chamada.">
+      <BlocoDoContexto titulo="Texto de sistema" quantidade={contexto.sistema.length} contagem={`${contexto.sistema.length} ${contexto.sistema.length === 1 ? 'bloco' : 'blocos'}`} cor={cores.sistema} vazio="O modelo não recebeu texto de sistema nesta chamada.">
         {contexto.sistema.map((p, i) => (
           <ParteComTexto key={i} p={p} abertaPorPadrao />
         ))}
       </BlocoDoContexto>
 
-      <BlocoDoContexto titulo="Mensagens" contagem={`${contexto.mensagens.length} ${contexto.mensagens.length === 1 ? 'mensagem' : 'mensagens'}`} cor={cores.mensagens} vazio="Nenhuma mensagem foi enviada além do texto de sistema.">
+      <BlocoDoContexto titulo="Mensagens" quantidade={contexto.mensagens.length} contagem={`${contexto.mensagens.length} ${contexto.mensagens.length === 1 ? 'mensagem' : 'mensagens'}`} cor={cores.mensagens} vazio="Nenhuma mensagem foi enviada além do texto de sistema.">
         {contexto.mensagens.map((p, i) => (
           <ParteComTexto key={i} p={p} ordem={i + 1} abertaPorPadrao={i >= contexto.mensagens.length - 3} />
         ))}
       </BlocoDoContexto>
 
-      <BlocoDoContexto titulo="Ferramentas" contagem={`${contexto.ferramentas.length} ${contexto.ferramentas.length === 1 ? 'ferramenta' : 'ferramentas'}`} cor={cores.ferramentas} vazio="Nenhuma ferramenta foi oferecida ao modelo nesta chamada.">
+      <BlocoDoContexto titulo="Ferramentas" quantidade={contexto.ferramentas.length} contagem={`${contexto.ferramentas.length} ${contexto.ferramentas.length === 1 ? 'ferramenta' : 'ferramentas'}`} cor={cores.ferramentas} vazio="Nenhuma ferramenta foi oferecida ao modelo nesta chamada.">
         <div className="space-y-2">
           <ul className="flex flex-wrap gap-1.5">
             {contexto.ferramentas.map((t) => (
@@ -281,8 +285,9 @@ function ContextoCompleto({ contexto }: { contexto: Extract<ContextoLido, { tipo
   );
 }
 
-function BlocoDoContexto({ titulo, contagem, cor, vazio, children }: { titulo: string; contagem: string; cor: string; vazio: string; children: React.ReactNode }) {
-  const temFilhos = Array.isArray(children) ? children.length > 0 : !!children;
+function BlocoDoContexto({ titulo, quantidade, contagem, cor, vazio, children }: { titulo: string; quantidade: number; contagem: string; cor: string; vazio: string; children: React.ReactNode }) {
+  // Conta pelos ITENS, não pelos filhos do React: um bloco com um <div> dentro nunca parece vazio.
+  const temFilhos = quantidade > 0;
   return (
     <section aria-label={titulo} className="space-y-2.5 rounded-xl border border-border bg-card p-4">
       <h2 className="flex items-center gap-2 text-[13px] font-medium text-foreground">

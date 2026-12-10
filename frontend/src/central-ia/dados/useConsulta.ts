@@ -88,7 +88,15 @@ export function useConsulta<T>(
       if (timer) clearInterval(timer);
       timer = null;
     };
-    const aoMudarVisibilidade = () => (document.hidden ? desligar() : ligar());
+    // Voltou para a aba: busca JÁ (o dado pode ter ficado velho minutos) e só então religa o relógio. Só quando há intervalo:
+    // sem ele, esta consulta é de uma vez só e voltar à aba não pede nada.
+    const aoMudarVisibilidade = () => {
+      if (document.hidden) return desligar();
+      if (!intervaloMs) return;
+      desligar();
+      void rodar(true);
+      ligar();
+    };
     ligar();
     document.addEventListener('visibilitychange', aoMudarVisibilidade);
     return () => {

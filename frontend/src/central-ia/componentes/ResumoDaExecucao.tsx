@@ -8,7 +8,7 @@ import { rotuloDaDecisao } from './ListaDeExecucoes';
 import { SeloDaExecucao } from './Selo';
 
 /** Identificação da execução escolhida + números do que ela gastou. Aparece no alto da Linha do tempo e do Inspetor. */
-export function ResumoDaExecucao({ e }: { e: ExecucaoDetalhe }) {
+export function ResumoDaExecucao({ e, atualizaACadaSegundos }: { e: ExecucaoDetalhe; atualizaACadaSegundos?: number }) {
   const { nomeDaClinica } = useCentral();
   const [copiado, setCopiado] = useState(false);
   const tokens = e.llmCalls.reduce((t, c) => t + c.totalTokens, 0);
@@ -60,7 +60,8 @@ export function ResumoDaExecucao({ e }: { e: ExecucaoDetalhe }) {
       )}
       {e.status === 'RUNNING' && (
         <p className="rounded-lg border border-viz-1/30 bg-viz-1/5 px-3 py-2 text-[12.5px] leading-relaxed text-foreground">
-          Esta execução ainda está em andamento: novos passos podem aparecer. A tela atualiza sozinha.
+          Esta execução ainda está em andamento: novos passos podem aparecer.{' '}
+          {atualizaACadaSegundos ? `Esta tela busca de novo a cada ${atualizaACadaSegundos} segundos enquanto ela roda.` : 'Esta tela não se atualiza: volte à lista e abra a execução de novo para ver o que mudou.'}
         </p>
       )}
     </div>

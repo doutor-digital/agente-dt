@@ -1,12 +1,17 @@
 import { createContext, useContext } from 'react';
 import type { ClinicaResumo } from './contratos';
-import type { Filtros } from './componentes/BarraDeFiltros';
+import type { Filtros } from './filtros';
 import type { IdDoModulo } from './rotas';
 import type { AppTab } from '@/lib/nav';
 
 export interface ContextoDaCentral {
+  /** Canal, período e tipo de erro. A CLÍNICA não está aqui: é `clinicaId`. */
   filtros: Filtros;
   mudarFiltros: (f: Filtros) => void;
+  /** A clínica que vale: a do seletor do topo do console (`null` = «Todos os agentes»). */
+  clinicaId: string | null;
+  /** Só existe na prévia isolada, que não tem seletor de topo. No console é `undefined`: ninguém muda a clínica por dentro. */
+  mudarClinica?: (id: string | null) => void;
   clinicas: ClinicaResumo[];
   erroDasClinicas: boolean;
   nomeDaClinica: (unitId: string | null | undefined) => string;

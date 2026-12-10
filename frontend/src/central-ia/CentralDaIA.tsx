@@ -3,7 +3,7 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import type { AppTab } from '@/lib/nav';
 import { Carregando } from './componentes/Estados';
-import { FILTROS_PADRAO, type Filtros } from './componentes/BarraDeFiltros';
+import { FILTROS_PADRAO, centralTemSeletorProprio, clinicaEfetiva, type Filtros } from './filtros';
 import { FaixaFicticia } from './componentes/FaixaFicticia';
 import { CentralContext, type ContextoDaCentral } from './contexto';
 import { obterFonte, previaFicticiaPedida } from './dados/fonte';
@@ -19,9 +19,14 @@ const ModuloPendente = lazy(() => import('./modulos/ModuloPendente').then((m) =>
  * Central da IA — a seção do console para inspecionar a IA: o que o modelo recebeu, o que decidiu, que ferramentas chamou
  * e onde falhou. Só para a equipe (SUPER_ADMIN): quem monta a tela garante o papel (`App.tsx`).
  */
-export function CentralDaIA({ clinicaInicial, abrirAbaDoConsole }: { clinicaInicial?: string | null; abrirAbaDoConsole?: (aba: AppTab) => void }) {
+export function CentralDaIA({ clinicaDoConsole, abrirAbaDoConsole }: { clinicaDoConsole?: string | null; abrirAbaDoConsole?: (aba: AppTab) => void }) {
   const { modulo, params, ir, definirParams } = useRotaDaCentral();
-  const [filtros, setFiltros] = useState<Filtros>({ ...FILTROS_PADRAO, unitId: clinicaInicial ?? '' });
+  const [filtros, setFiltros] = useState<Filtros>(FILTROS_PADRAO);
+  // Uma clínica só vale. No console é a do seletor do topo (`clinicaDoConsole`, que a Central apenas lê); fora dele (prévia
+  // isolada) a Central guarda a sua e desenha o seletor. Regra e teste: `filtros.ts` / `filtros.test.ts`.
+  const [clinicaPropria, setClinicaPropria] = useState<string | null>(null);
+  const clinicaId = clinicaEfetiva(clinicaDoConsole, clinicaPropria);
+  const mudarClinica = centralTemSeletorProprio(clinicaDoConsole) ? setClinicaPropria : undefined;
   const [ficticia, setFicticia] = useState(previaFicticiaPedida());
 
   // A fonte decide se é fictícia; a faixa acompanha a fonte de verdade, não só a variável.
@@ -44,6 +49,8 @@ export function CentralDaIA({ clinicaInicial, abrirAbaDoConsole }: { clinicaInic
     () => ({
       filtros,
       mudarFiltros: setFiltros,
+      clinicaId,
+      mudarClinica,
       clinicas,
       erroDasClinicas: clinicasQ.estado === 'erro',
       nomeDaClinica,
@@ -52,7 +59,7 @@ export function CentralDaIA({ clinicaInicial, abrirAbaDoConsole }: { clinicaInic
       definirParams,
       abrirAbaDoConsole,
     }),
-    [filtros, clinicas, clinicasQ.estado, nomeDaClinica, params, ir, definirParams, abrirAbaDoConsole],
+    [filtros, clinicaId, mudarClinica, clinicas, clinicasQ.estado, nomeDaClinica, params, ir, definirParams, abrirAbaDoConsole],
   );
 
   return (
@@ -113,13 +120,20 @@ function NavegacaoDaCentral({ atual, aoIr }: { atual: IdDoModulo; aoIr: (id: IdD
                 <Icone className={cn('size-4 shrink-0', ativo && 'text-primary')} aria-hidden />
                 <span className="flex-1">{m.rotulo}</span>
                 {m.situacao === 'pendente' && (
-                  <span className="hidden rounded-full border border-border px-1.5 py-px text-[10px] font-medium uppercase tracking-wider text-muted-foreground lg:inline">em breve</span>
+                  <>
+                    <span className="hidden size-1.5 shrink-0 rounded-full bg-muted-foreground/60 lg:inline-block" title="Ainda sem dados" aria-hidden />
+                    <span className="sr-only">(em breve, ainda sem dados)</span>
+                  </>
                 )}
               </button>
             </li>
           );
         })}
       </ul>
+      <p className="hidden items-center gap-2 px-4 pb-4 text-[11px] leading-snug text-muted-foreground lg:flex">
+        <span className="inline-block size-1.5 shrink-0 rounded-full bg-muted-foreground/60" aria-hidden />
+        Ainda sem dados
+      </p>
     </nav>
   );
 }

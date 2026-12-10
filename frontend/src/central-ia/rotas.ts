@@ -3,14 +3,15 @@ import {
   Activity,
   BrainCircuit,
   Building2,
-  Cpu,
   FileSearch,
   FlaskConical,
   GanttChartSquare,
   LayoutDashboard,
+  MessageSquareText,
   TriangleAlert,
 } from 'lucide-react';
 import type { ComponentType } from 'react';
+import { aplicarParametros, modoDaNavegacao } from './navegacao';
 
 /** Prefixo da seção no roteador do console (`hooks/useRoute.ts` mapeia `central-ia` → aba). */
 export const BASE_DA_CENTRAL = '/central-ia';
@@ -19,7 +20,7 @@ export type IdDoModulo =
   | 'visao-geral'
   | 'nucleo'
   | 'inspetor'
-  | 'modelos'
+  | 'modelos-de-mensagem'
   | 'linha-do-tempo'
   | 'erros'
   | 'clinicas'
@@ -64,11 +65,11 @@ export const MODULOS: readonly Modulo[] = [
     situacao: 'dados',
   },
   {
-    id: 'modelos',
-    slug: 'modelos',
-    rotulo: 'Modelos',
-    proposito: 'Quais modelos a rede usa, quanto cada um custa e quão rápido responde.',
-    icone: Cpu,
+    id: 'modelos-de-mensagem',
+    slug: 'modelos-de-mensagem',
+    rotulo: 'Modelos de mensagem',
+    proposito: 'Os textos prontos que a clínica envia (Meta, respostas prontas, confirmação, régua) e como a IA os usa.',
+    icone: MessageSquareText,
     situacao: 'pendente',
   },
   {
@@ -164,14 +165,16 @@ export function useRotaDaCentral() {
     setRota(lerRota());
   }, []);
 
-  /** Muda só os parâmetros do módulo atual, sem empilhar outra entrada no Voltar (ex.: trocar a execução aberta). */
+  /**
+   * Muda os parâmetros do módulo atual. Abrir o detalhe ou voltar à lista empilha uma entrada no histórico; trocar de execução
+   * ou de chamada dentro do detalhe só troca a atual (`navegacao.ts`).
+   */
   const definirParams = useCallback((params: Record<string, string | null | undefined>) => {
-    const q = new URLSearchParams(window.location.search);
-    for (const [k, v] of Object.entries(params)) {
-      if (v) q.set(k, v);
-      else q.delete(k);
-    }
-    window.history.replaceState(null, '', `${window.location.pathname}${q.size ? `?${q}` : ''}`);
+    const antes = new URLSearchParams(window.location.search);
+    const depois = aplicarParametros(antes, params);
+    const url = `${window.location.pathname}${depois.size ? `?${depois}` : ''}`;
+    if (modoDaNavegacao(antes, depois) === 'push') window.history.pushState(null, '', url);
+    else window.history.replaceState(null, '', url);
     setRota(lerRota());
   }, []);
 

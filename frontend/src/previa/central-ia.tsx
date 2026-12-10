@@ -2,7 +2,7 @@
  * Prévia da Central da IA com DADOS FICTÍCIOS, sem login e sem backend. Só existe no `vite dev`
  * (main.tsx faz import dinâmico dentro de `import.meta.env.DEV`), então nunca vai para o pacote de produção.
  *
- *   /__previa/central-ia/visao-geral            (ou linha-do-tempo, inspetor-de-contexto, nucleo, modelos, erros, clinicas, avaliacao)
+ *   /__previa/central-ia/visao-geral            (ou linha-do-tempo, inspetor-de-contexto, nucleo, modelos-de-mensagem, erros, clinicas, avaliacao)
  *   ?execucao=<id>                              abre uma execução (ids ex_000sss: veja a lista na tela)
  *   ?estado=vazio | erro | lento                os estados de vazio, de erro e de carregamento
  */
