@@ -22,6 +22,7 @@ import {
   type LeadMemoryFacts,
 } from '../services/lead-memory.service.js';
 import { listEnabledLessons } from '../services/lessons.service.js';
+import { avaliarLista, avaliarPresenca, medirFonte, type ColetorDoContexto, type DadosDaFonte } from '../lib/registro-do-contexto.js';
 import { renderFaltaParaAgendar } from './falta-para-agendar.js';
 import { CONDICAO_SINAL_DE_ALERTA, ehClinicaParaSinalDeAlerta, MOTIVO_DE_SINAL_NO_CRM, renderSinalDeAlerta, travaDaRegraDeSinalDeAlerta, travaDoProntoSocorro, travarProntoSocorroPorLinha } from './sinal-de-alerta.js';
 import { analisarRepeticao, pararDePedirNome, renderRepeticao, type Fala } from './repeticao.js';
@@ -58,10 +59,14 @@ import {
 import { SPINE_STATUS } from '../services/spine.service.js';
 import {
   estadoEtapaDoLead,
+  etapaDoLeadFalhou,
   type EstadoEtapaLead,
 } from '../services/lead-stage.service.js';
 import {
   nadaADizer,
+  falhouNaFranquia,
+  falhouNaFranquiaPeloTelefone,
+  estourouNaBuscaPeloTelefone,
   pacienteNaFranquia,
   pacienteNaFranquiaPeloTelefone,
   estadoConsultaPeloTelefone,
@@ -2233,6 +2238,8 @@ export function renderLessons(lessons: UnitLesson[], ferramentasDoCanal?: Readon
 export interface ComposeInput {
   unit: Unit;
   agentConfigPrompt?: string;
+  /** Registro da montagem de contexto (chave `registro-do-contexto`): quem monta o texto diz aqui o que de cada fonte entrou. Ausente = nada muda. */
+  coletor?: ColetorDoContexto | null;
   templates?: MessageTemplate[];
   /** A ferramenta `consultar_modelos` foi oferecida neste turno: a lista de respostas prontas vira uma linha (chave `modelos-inteligentes` ligada). Ausente = a lista de sempre. */
   modelosPorFerramenta?: boolean;
@@ -3013,6 +3020,9 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
   const doHistorico = blocosDoHistorico(unit, input.historico, leadMemory?.facts as Record<string, unknown> | null | undefined, input.agora);
 
   if (unit.singlePromptMode) {
+    // o prompt único (escrito à mão) não leva modelos de mensagem nem lições neste compositor
+    input.coletor?.confirmar('modelos_de_mensagem', false, { detalheSeVazia: 'prompt_unico' });
+    input.coletor?.confirmar('licoes', false, { detalheSeVazia: 'prompt_unico' });
     const single: string[] = [];
     let corteSingle = -1;
     const marcarSingle = () => {
@@ -3117,6 +3127,7 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
   }
 
   const lessonsBlock = renderLessons(lessons, input.ferramentasDoCanal);
+  input.coletor?.confirmar('licoes', !!lessonsBlock);
   // O que ainda impede esta conversa de virar consulta. Sai dos fatos que a
   // própria IA grava; sem isso ela sabe o que já foi dito e não o que falta.
   const faltaBlock = renderFaltaParaAgendar(
@@ -3151,6 +3162,8 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
   if (leadFieldsBlock) blocks.push(leadFieldsBlock);
 
   const templatesBlock = renderTemplates(templates, modelosPorFerramenta);
+  // chave `modelos-inteligentes`: com a ferramenta oferecida o prompt leva só uma linha e a lista fica fora dele (a consulta é pela ferramenta): não é «usada»
+  input.coletor?.confirmar('modelos_de_mensagem', !!templatesBlock && !modelosPorFerramenta, modelosPorFerramenta ? { detalheSeVazia: 'por_ferramenta' } : {});
   if (templatesBlock) blocks.push(templatesBlock);
 
   // Depois das regras e modelos da unidade: o que ele diz sobre "Dra." e "avaliação" vale acima deles.
@@ -3241,6 +3254,7 @@ export function composeSystemPromptParts(input: ComposeInput): {
   const ondeFica = renderOndeFica(unit);
   if (ondeFica) porUnidade.push(ondeFica);
   const lessonsBlock = renderLessons(lessons, input.ferramentasDoCanal);
+  input.coletor?.confirmar('licoes', !!lessonsBlock);
   if (lessonsBlock) porUnidade.push(lessonsBlock);
 
   const dynamic: string[] = [];
@@ -3309,6 +3323,7 @@ export function composeSystemPromptParts(input: ComposeInput): {
     // Sem prompt montado por nós, não há bloco estável onde encaixar: os três
     // voltam pra parte viva, como era antes. O da rede é estável e fica no cache,
     // depois do prompt da unidade — vale também para quem escreveu o prompt inteiro.
+    input.coletor?.confirmar('modelos_de_mensagem', false, { detalheSeVazia: 'prompt_unico' }); // as lições entram (porUnidade, acima), os modelos não
     const semAgenda = renderSemAgenda(unit);
     // As chaves de conversa curta (conversa-direta.ts) logo depois do prompt escrito à mão, para valerem mais que ele.
     return {
@@ -3358,6 +3373,8 @@ export function composeSystemPromptParts(input: ComposeInput): {
   const leadFieldsBlock = renderLeadFieldRules(leadFieldRules, unit.slug);
   if (leadFieldsBlock) cache.push(leadFieldsBlock);
   const templatesBlock = renderTemplates(templates, modelosPorFerramenta);
+  // chave `modelos-inteligentes`: com a ferramenta oferecida o prompt leva só uma linha e a lista fica fora dele (a consulta é pela ferramenta): não é «usada»
+  input.coletor?.confirmar('modelos_de_mensagem', !!templatesBlock && !modelosPorFerramenta, modelosPorFerramenta ? { detalheSeVazia: 'por_ferramenta' } : {});
   if (templatesBlock) cache.push(templatesBlock);
   const flaggedBlock = renderFlaggedExamples(flaggedExamples);
   if (flaggedBlock) cache.push(flaggedBlock);
@@ -3402,19 +3419,28 @@ export async function composeSystemPromptForUnit(input: {
   aprendizadosExtras?: string[];
   /** O instante do turno (a hora que o bloco `<agora>` mostra, nas unidades com `hora-no-turno` ligada). Padrão: agora. */
   agora?: Date;
+  /** Registro da montagem de contexto (`registro-do-contexto`): só anota o que entrou e o que falhou; ausente (chave desligada), nada muda. */
+  coletor?: ColetorDoContexto | null;
   /** O grafo avisa que a ferramenta `consultar_modelos` foi oferecida neste turno (ver `ComposeInput.modelosPorFerramenta`). */
   modelosPorFerramenta?: boolean;
   /** As ferramentas do canal (ver `ComposeInput.ferramentasDoCanal`): só o CRM passa. */
   ferramentasDoCanal?: ReadonlySet<string>;
 }): Promise<string> {
-  return composeSystemPrompt(await loadComposeInput(input));
+  const inicio = Date.now();
+  const texto = composeSystemPrompt(await loadComposeInput(input));
+  input.coletor?.montagem(Date.now() - inicio);
+  input.coletor?.tamanhos(null, null, texto.length); // uma string só: não há como separar a parte fixa da que muda
+  return texto;
 }
 
 /** `composeSystemPromptForUnit` cortado em `{ estavel, resto }` (ver `composeSystemPromptEmPartes`): o mesmo texto, com o lugar onde o cache pode ser marcado. */
 export async function composeSystemPromptEmPartesForUnit(
   input: Omit<Parameters<typeof composeSystemPromptForUnit>[0], 'leadId'>,
 ): Promise<{ estavel: string; resto: string }> {
-  return composeSystemPromptEmPartes(await loadComposeInput(input));
+  const inicio = Date.now();
+  const partes = composeSystemPromptEmPartes(await loadComposeInput(input));
+  input.coletor?.montagem(Date.now() - inicio);
+  return partes;
 }
 
 export async function composeSystemPromptPartsForUnit(input: {
@@ -3433,12 +3459,18 @@ export async function composeSystemPromptPartsForUnit(input: {
   aprendizadosExtras?: string[];
   /** O instante do turno (a hora que o bloco `<agora>` mostra, nas unidades com `hora-no-turno` ligada). Padrão: agora. */
   agora?: Date;
+  /** Registro da montagem de contexto (`registro-do-contexto`): só anota o que entrou e o que falhou; ausente (chave desligada), nada muda. */
+  coletor?: ColetorDoContexto | null;
   /** O grafo avisa que a ferramenta `consultar_modelos` foi oferecida neste turno (ver `ComposeInput.modelosPorFerramenta`). */
   modelosPorFerramenta?: boolean;
   /** As ferramentas do canal (ver `ComposeInput.ferramentasDoCanal`); o caminho do Kommo não passa. */
   ferramentasDoCanal?: ReadonlySet<string>;
 }): Promise<{ cacheable: string; dynamic: string }> {
-  return composeSystemPromptParts(await loadComposeInput(input));
+  const inicio = Date.now();
+  const partes = composeSystemPromptParts(await loadComposeInput(input));
+  input.coletor?.montagem(Date.now() - inicio);
+  input.coletor?.tamanhos(partes.cacheable.length, partes.dynamic.length);
+  return partes;
 }
 
 async function loadComposeInput(input: {
@@ -3457,6 +3489,8 @@ async function loadComposeInput(input: {
   aprendizadosExtras?: string[];
   /** O instante do turno (a hora que o bloco `<agora>` mostra, nas unidades com `hora-no-turno` ligada). Padrão: agora. */
   agora?: Date;
+  /** Registro da montagem de contexto (`registro-do-contexto`): só anota o que entrou e o que falhou; ausente (chave desligada), nada muda. */
+  coletor?: ColetorDoContexto | null;
   modelosPorFerramenta?: boolean;
   /** As ferramentas do canal (ver `ComposeInput.ferramentasDoCanal`): só o CRM passa. */
   ferramentasDoCanal?: ReadonlySet<string>;
@@ -3490,11 +3524,30 @@ async function loadComposeInput(input: {
   // Desligada = a MESMA unidade, sem consulta nova.
   const unitDoTurnoP = unidadeComNomeDoTurno(input.unit, { leadId: input.leadId, agora: input.agora });
 
+  // Registro da montagem de contexto: o que NÃO é lido neste turno fica dito por quê (nunca «vazia»: seria «nada a dizer»).
+  const coletor = input.coletor;
+  if (coletor) {
+    if (!shouldRunRag) coletor.fonte('base_de_conhecimento', input.unit.openaiApiKey ? { situacao: 'vazia', detalhe: 'nao_consultada' } : { situacao: 'desligada', detalhe: 'sem_chave_de_embedding' });
+    if (!input.leadId) {
+      for (const f of ['memoria_do_lead', 'consulta_do_lead', 'etapa_do_cartao', 'paciente_na_franquia', 'conversa_com_outra_sofia'] as const) coletor.fonte(f, { situacao: 'inexistente_no_canal' });
+    } else if (!input.unit.spineEnabled) {
+      coletor.fonte('consulta_do_lead', { situacao: 'desligada', detalhe: 'unidade_sem_franquia' });
+      coletor.fonte('paciente_na_franquia', { situacao: 'desligada', detalhe: 'unidade_sem_franquia' });
+    } else if (!input.unit.spineToken) {
+      // franquia ligada mas sem token: o serviço devolve null sem perguntar nada (não é «vazia»: nunca consultou)
+      coletor.fonte('paciente_na_franquia', { situacao: 'desligada', detalhe: 'unidade_sem_franquia' });
+    }
+  }
   const [templates, flagged, knowledge, actions, globalActions, leadFieldRules, leadMemory, consulta, estadoEtapa, lessons, contato, outraSofia, redeDeUnidades, ofertaDaCampanha] = await Promise.all([
-    prisma.messageTemplate.findMany({
-      where: { unitId: input.unit.id },
-      orderBy: { name: 'asc' },
-    }),
+    medirFonte(
+      coletor,
+      'modelos_de_mensagem',
+      prisma.messageTemplate.findMany({
+        where: { unitId: input.unit.id },
+        orderBy: { name: 'asc' },
+      }),
+      avaliarLista,
+    ),
     prisma.message.findMany({
       where: {
         conversation: { unitId: input.unit.id },
@@ -3506,7 +3559,7 @@ async function loadComposeInput(input: {
       select: { content: true },
     }),
     shouldRunRag
-      ? searchKnowledge(input.unit, input.userMessage!, { topK: 3, minScore: 0.25 }).catch(
+      ? medirFonte(coletor, 'base_de_conhecimento', searchKnowledge(input.unit, input.userMessage!, { topK: 3, minScore: 0.25 }), avaliarLista).catch(
           (err) => {
             logger.warn({ err, unitId: input.unit.id }, 'RAG search failed, sem KB no prompt');
             return [];
@@ -3522,13 +3575,22 @@ async function loadComposeInput(input: {
       ? Promise.resolve([])
       : listEnabledLeadFieldRules(input.unit.id, input.unit.slug),
     input.leadId
-      ? getLeadMemoryForAgent(input.unit, input.leadId).catch((err) => {
+      ? medirFonte(coletor, 'memoria_do_lead', getLeadMemoryForAgent(input.unit, input.leadId), (m) => {
+          // memória sem resumo e sem fatos é «vazia»; a que veio de OUTRA unidade da mesma conta Kommo (irmã) é dita como herdada
+          const vazia = !m || (!(m.summary ?? '').trim() && Object.keys((m.facts ?? {}) as object).length === 0);
+          return {
+            situacao: vazia ? 'vazia' : 'usada',
+            quantidade: m ? Object.keys((m.facts ?? {}) as object).length : 0,
+            idadeS: m ? (Date.now() - m.updatedAt.getTime()) / 1000 : null,
+            detalhe: m && m.unitId !== input.unit.id ? 'herdada_de_unidade_irma' : null,
+          };
+        }).catch((err) => {
           logger.warn({ err, leadId: input.leadId }, 'getLeadMemory falhou — sem memória no prompt');
           return null;
         })
       : Promise.resolve(null),
     input.leadId && input.unit.spineEnabled
-      ? consultaDoLead(input.unit, input.leadId).catch((err) => {
+      ? medirFonte(coletor, 'consulta_do_lead', consultaDoLead(input.unit, input.leadId), avaliarPresenca).catch((err) => {
           logger.warn(
             { err, leadId: input.leadId },
             'consultaDoLead falhou — sem bloco de consulta no prompt',
@@ -3537,7 +3599,10 @@ async function loadComposeInput(input: {
         })
       : Promise.resolve(null),
     input.leadId
-      ? estadoEtapaDoLead(input.unit, input.leadId).catch((err) => {
+      ? medirFonte(coletor, 'etapa_do_cartao', estadoEtapaDoLead(input.unit, input.leadId), (e) =>
+          // o serviço engole o erro do Kommo e devolve null (e guarda o null em cache): a falha vem do registro dele, também nos turnos servidos pelo cache
+          etapaDoLeadFalhou(input.unit.id, input.leadId) ? { situacao: 'falhou' } : avaliarPresenca(e),
+        ).catch((err) => {
           logger.warn(
             { err, leadId: input.leadId },
             'estadoEtapaDoLead falhou — sem bloco de etapa no prompt',
@@ -3545,7 +3610,7 @@ async function loadComposeInput(input: {
           return null;
         })
       : Promise.resolve(null),
-    listEnabledLessons(input.unit.id)
+    medirFonte(coletor, 'licoes', listEnabledLessons(input.unit.id), avaliarLista)
       .catch((err) => {
         logger.warn({ err, unitId: input.unit.id }, 'listEnabledLessons falhou — sem aprendizados no prompt');
         return [] as UnitLesson[];
@@ -3553,7 +3618,7 @@ async function loadComposeInput(input: {
       .then((ls) => [...ls, ...licoesDaPrevia(input.unit.id, input.aprendizadosExtras)]),
     contatoDoLead,
     input.leadId
-      ? conversaComOutraSofia(input.unit, input.leadId).catch((err) => {
+      ? medirFonte(coletor, 'conversa_com_outra_sofia', conversaComOutraSofia(input.unit, input.leadId), avaliarLista).catch((err) => {
           logger.warn({ err, leadId: input.leadId }, 'conversaComOutraSofia falhou — sem a conversa da outra Sofia no prompt');
           return [] as FalaDeOutraSofia[];
         })
@@ -3592,18 +3657,31 @@ async function loadComposeInput(input: {
       ? await pacienteNaFranquia(input.unit, input.leadId, [etapaFinal?.tituloDoCartao, contato?.contactName], telefone)
           .catch(() => null)
       : null;
+  let fonteDaFranquia: DadosDaFonte | null = null;
+  if (coletor && input.leadId && input.unit.spineEnabled) {
+    // a franquia só é perguntada de quem o cartão diz que já agendou/é paciente; o serviço engole o erro (devolve null), então a falha vem do registro dele
+    // (a anotação sai DEPOIS da busca pelo telefone abaixo, que também alimenta o prompt: «vazia» só vale se as duas nada trouxeram)
+    if (!perguntarAFranquia) fonteDaFranquia = { situacao: 'vazia', detalhe: 'nao_consultada' };
+    else if (falhouNaFranquia(input.unit.id, input.leadId, inicioDaFranquia)) fonteDaFranquia = { situacao: 'falhou', ms: Date.now() - inicioDaFranquia };
+    else fonteDaFranquia = { ...avaliarPresenca(pacienteFranquia), ms: Date.now() - inicioDaFranquia };
+  }
   // Chave `consulta-pelo-telefone`: cartão novo e vazio de quem JÁ tem cadastro na franquia (a consulta no nome de outro, o WhatsApp de um familiar):
   // o nome não acha, o cartão não diz nada — o índice de telefones diz. Sem isto a Sofia «olhava» sem consultar e negava a consulta (Petrópolis, 16/11).
   // A busca por nome (acima) não tem teto próprio: o que ela já gastou sai do teto desta, para a espera total da Sofia ficar em TIMEOUT_FRANQUIA_MS
   // (franquia lenta: nome demorou → não soma mais 3 s; sobrou menos de 1 s → nem tenta).
   let cadastroPeloTelefone: PacienteNaFranquia | null = null;
+  let buscouPeloTelefone = false; // a busca pelo telefone rodou ESTE turno e o prompt esperou por ela (chave ligada)
+  const inicioDaBuscaPeloTelefone = Date.now();
   const sobrouDoTeto = TIMEOUT_FRANQUIA_MS - (Date.now() - inicioDaFranquia);
   if (cabeBuscaPeloTelefone({ pacienteFranquia, consulta, jaAgendadoOuPaciente: etapaFinal?.jaAgendadoOuPaciente }) && input.leadId && input.unit.spineEnabled && telefone && sobrouDoTeto >= 1000) {
     const modo = estadoConsultaPeloTelefone(input.unit.slug);
     if (modo !== 'desligado') {
       agendarIndice(input.unit); // o índice só é carregado nas unidades com alguma automação que o usa ligada: esta chave também o pede
       const busca = pacienteNaFranquiaPeloTelefone(input.unit, input.leadId, telefone, { timeoutMs: sobrouDoTeto }).catch(() => null);
-      if (modo === 'ligado') cadastroPeloTelefone = await busca;
+      if (modo === 'ligado') {
+        buscouPeloTelefone = true;
+        cadastroPeloTelefone = await busca;
+      }
       else {
         // «seco» NÃO segura a resposta: a leitura roda por fora (o prompt não muda, então esperar por ela seria latência sem efeito) e só anota no log.
         void busca.then((achado) => {
@@ -3614,6 +3692,49 @@ async function loadComposeInput(input: {
   }
 
   const unitDoTurno = await unitDoTurnoP;
+
+  // REGISTRO: a situação de cada fonte sai do que ENTROU no prompt (as mesmas funções que o compositor chama, sobre os mesmos dados), não do que a leitura
+  // devolveu. Fonte lida e que não rendeu texto = `vazia/nada_a_dizer`. Roda uma vez por turno (a 1ª passada vale) e só com a chave ligada.
+  if (coletor?.primeiraConfirmacao()) {
+    try {
+      const u = unitDoTurno;
+      const agoraLocal = agoraLocalISO(fusoDaUnidade(u), input.agora);
+      const tratamento = tratamentoDaUnidade(u);
+      const comFranquia = renderConsultaMarcada(consulta, agoraLocal, pacienteFranquia, tratamento);
+      const semFranquia = renderConsultaMarcada(consulta, agoraLocal, null, tratamento);
+      const franquiaEntrou = comFranquia !== semFranquia && comFranquia !== '';
+      const telefoneBloco = renderCadastroPeloTelefone(cadastroPeloTelefone);
+      const cartaoBloco = comFranquia ? '' : renderConsultaDoCartaoQuePassou(etapaFinal, agoraLocal);
+      const etapaBloco = renderEtapaLead(etapaFinal, u.spineTimezone, agoraLocal);
+      const anuncioBloco = renderAnuncioDeOrigem(etapaFinal?.anuncio);
+      coletor.confirmar('base_de_conhecimento', !!renderKnowledge(knowledge));
+      // modelos_de_mensagem e licoes são confirmados onde cada compositor os põe (ou não) no prompt: o prompt único não leva modelos, e só um dos três compositores leva as lições nele
+      coletor.confirmar('memoria_do_lead', !!renderLeadMemory(leadMemory, fusoDaUnidade(u), agoraLocal));
+      coletor.confirmar('conversa_com_outra_sofia', !!renderConversaComOutraSofia(outraSofia, u.spineEnabled, relogioDaUnidade(u, input.agora)));
+      // a consulta do cartão só entrou se a franquia não a substituiu (consulta vencida + franquia com o que dizer)
+      coletor.confirmar('consulta_do_lead', !!consulta && !franquiaEntrou && semFranquia !== '', {
+        detalheSeVazia: consulta && franquiaEntrou ? 'substituida_pela_franquia' : undefined,
+        ...(consulta?.estado === 'nao_confirmada' ? { detalheSeUsada: 'nao_confirmada' as const } : {}),
+      });
+      coletor.confirmar('etapa_do_cartao', !!(cartaoBloco || etapaBloco || anuncioBloco));
+      // paciente_na_franquia: entrou pelo nome (bloco da franquia), ou pelo telefone (bloco à parte); senão `falhou` se alguma das duas buscas falhou, senão `vazia`
+      const falhouPeloTel = buscouPeloTelefone && !cadastroPeloTelefone && !!input.leadId && falhouNaFranquiaPeloTelefone(input.unit.id, input.leadId);
+      // estourou o tempo que sobrou da busca por nome: o serviço não grava essa falha (não prova franquia fora do ar), mas a busca rodou e não terminou
+      const estourouPeloTel = buscouPeloTelefone && !cadastroPeloTelefone && !!input.leadId && estourouNaBuscaPeloTelefone(input.unit.id, input.leadId, inicioDaBuscaPeloTelefone);
+      if (fonteDaFranquia) {
+        const lida = fonteDaFranquia;
+        if (franquiaEntrou) coletor.fonte('paciente_na_franquia', { situacao: 'usada', quantidade: 1, ms: lida.ms });
+        else if (telefoneBloco) coletor.fonte('paciente_na_franquia', { situacao: 'usada', quantidade: 1, ms: lida.ms, detalhe: 'pelo_telefone' });
+        else if (estourouPeloTel) coletor.fonte('paciente_na_franquia', { situacao: 'falhou', ms: lida.ms, detalhe: 'tempo_esgotado' });
+        else if (lida.situacao === 'falhou' || falhouPeloTel) coletor.fonte('paciente_na_franquia', { situacao: 'falhou', ms: lida.ms });
+        else if (pacienteFranquia) coletor.fonte('paciente_na_franquia', { situacao: 'vazia', quantidade: 0, total: 1, ms: lida.ms, detalhe: 'nada_a_dizer' });
+        // `nao_consultada` só vale se NENHUMA busca rodou: a do telefone rodou = consultada, sem achar
+        else coletor.fonte('paciente_na_franquia', { situacao: 'vazia', quantidade: 0, ms: lida.ms, detalhe: buscouPeloTelefone ? null : (lida.detalhe ?? null) });
+      }
+    } catch {
+      /* o registro nunca derruba a montagem */
+    }
+  }
 
   return {
     ...input,

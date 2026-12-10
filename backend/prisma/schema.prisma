@@ -568,6 +568,7 @@ model Unit {
   actions               UnitAction[]
   admins                User[]
   systemLogs            SystemLog[]
+  contextoRegistros     ContextoRegistro[]
   leadFieldRules        LeadFieldRule[]
   leadMemories          LeadMemory[]
   leadFactEvents        LeadFactEvent[]
@@ -1339,6 +1340,9 @@ model LlmCall {
   requestBody      Json?    @map("request_body")
   responseBody     Json?    @map("response_body")
   createdAt        DateTime @default(now()) @map("created_at")
+  // Id do registro de contexto (`contexto_registros.id`) do turno que fez a chamada, no CRM Atende (que não tem trace). Só com a chave
+  // `registro-do-contexto` ligada; nulo em todo o resto. SEM índice e SEM chave estrangeira de propósito: a tabela é grande e a escrita do turno não espera por isso.
+  contextoRegistroId String? @map("contexto_registro_id")
 
   unit  Unit?           @relation(fields: [unitId], references: [id], onDelete: SetNull)
   trace ExecutionTrace? @relation(fields: [traceId], references: [id], onDelete: SetNull)
@@ -3908,4 +3912,42 @@ model ChatwootHistoricoAntigo {
   @@unique([contaId, unidade, fonte, idExterno])
   @@index([contaId, foneChave, enviadaEm])
   @@map("chatwoot_historico_antigo")
+}
+
+// ---------------------------------------------------------------------------
+// ContextoRegistro — o REGISTRO DA MONTAGEM DE CONTEXTO (Context Engine, 1ª entrega, 10/12/2026): uma linha por turno RESPONDIDO da Sofia, nos dois
+// caminhos (Kommo e CRM Atende), dizendo o que ENTROU no contexto enviado ao modelo e o que ficou de fora.
+//
+// SEM TEXTO DE PACIENTE, NOME OU TELEFONE: só contagens, situações, ids e tamanhos (o texto completo mora em `llm_calls.request_body`, mascarado).
+// `fontes` é uma lista de { fonte, situacao: usada|vazia|falhou|desligada|cortada|inexistente_no_canal, quantidade, total_disponivel, idade_do_dado_s, ms, detalhe }.
+// Ligação com as chamadas ao modelo: no Kommo, `trace_id` (= llm_calls.trace_id); no Atende, `id` (= llm_calls.contexto_registro_id).
+// Só se grava com a automação `registro-do-contexto` ligada na unidade (e na caixa, no Atende). Nasce desligada.
+// ---------------------------------------------------------------------------
+model ContextoRegistro {
+  id                 String   @id // gerado pelo coletor (uuid): as chamadas ao modelo do turno o carregam antes de a linha existir
+  unitId             String   @map("unit_id")
+  canal              String // kommo | chatwoot
+  threadId           String?  @map("thread_id") // Kommo: o thread_id do checkpoint
+  contaChatwoot      Int?     @map("conta_chatwoot")
+  caixaChatwoot      Int?     @map("caixa_chatwoot")
+  conversaChatwoot   Int?     @map("conversa_chatwoot")
+  traceId            String?  @map("trace_id") // Kommo: execution_traces.id (sem chave estrangeira: o registro não depende do trace)
+  montagemMs         Int?     @map("montagem_ms") // quanto durou carregar as fontes e montar o prompt (1ª passada do turno)
+  passadas           Int      @default(1) // quantas vezes o nó do agente montou o contexto no turno (1 + voltas de ferramenta)
+  primeiroTurno      Boolean? @map("primeiro_turno")
+  caracteresPrefixo  Int?     @map("caracteres_prefixo") // a parte fixa (cacheável) do prompt
+  caracteresDinamico Int?     @map("caracteres_dinamico") // a parte que muda a cada turno
+  caracteresTotal    Int?     @map("caracteres_total") // o texto do sistema que foi ao modelo, separadores incluídos; fixa + dinâmica = total quando há as duas (nos provedores que montam uma string só, é o único que se sabe)
+  fontes             Json
+  faltas             String[] // nomes das fontes que falharam ou vieram cortadas
+  errosDeLeitura     Json     @default("[]") @map("erros_de_leitura") // [{ fonte, tipo }]: só o NOME do erro, nunca a mensagem
+  createdAt          DateTime @default(now()) @map("created_at")
+
+  unit Unit @relation(fields: [unitId], references: [id], onDelete: Cascade)
+
+  @@index([unitId, createdAt(sort: Desc)])
+  @@index([unitId, threadId])
+  @@index([unitId, contaChatwoot, conversaChatwoot], map: "contexto_registros_conversa_idx")
+  @@index([traceId])
+  @@map("contexto_registros")
 }

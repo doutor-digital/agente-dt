@@ -10,6 +10,7 @@ import { handleSalesbotWebhook } from '../controllers/salesbot.controller.js';
 import { handleWidgetRequest } from '../controllers/widget.controller.js';
 import { handleMetaVerify, handleMetaWebhook } from '../controllers/meta.controller.js';
 import { listTraces, getTrace, getStats } from '../controllers/traces.controller.js';
+import { detalheDoContextoRegistroHandler, listarContextoRegistrosHandler } from '../controllers/contexto-registros.controller.js';
 import { listSystemLogs, listSystemLogModules } from '../controllers/logs.controller.js';
 import { getConfig, putConfig, getFlattenedPrompt } from '../controllers/config.controller.js';
 import {
@@ -841,6 +842,9 @@ apiRouter.get('/units/:id/kommo-lead-custom-fields', requireUnitAccess, listKomm
 
 apiRouter.get('/traces', listTraces);
 apiRouter.get('/traces/:id', getTrace);
+// Registro da montagem de contexto da Sofia (Context Engine): só contagens, situações e ids. SÓ SUPER_ADMIN.
+apiRouter.get('/contexto-registros', requireSuperAdmin, listarContextoRegistrosHandler);
+apiRouter.get('/contexto-registros/:id', requireSuperAdmin, detalheDoContextoRegistroHandler);
 apiRouter.get('/stats', getStats);
 apiRouter.get('/dashboard', dashboardAggregateHandler);
 apiRouter.get('/system-logs', listSystemLogs);

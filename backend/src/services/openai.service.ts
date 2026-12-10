@@ -292,6 +292,8 @@ export function createChatModel(
 export interface RecordLlmCallParams {
   unitId: string | null;
   traceId: string | null;
+  /** o registro do contexto do turno (CRM Atende); ausente = coluna nula */
+  contextoRegistroId?: string | null;
   provider?: string;
   model: string;
   endpoint?: 'chat.completions' | 'assistants';
@@ -333,6 +335,7 @@ export async function recordLlmCall(pedido: RecordLlmCallParams): Promise<void> 
       data: {
         unitId: p.unitId,
         traceId: p.traceId,
+        ...(p.contextoRegistroId ? { contextoRegistroId: p.contextoRegistroId } : {}),
         provider: p.provider ?? 'openai',
         model: p.model,
         endpoint: p.endpoint ?? 'chat.completions',
@@ -399,6 +402,8 @@ export interface InvokeChatModelArgs {
   corteEsperado?: boolean;
   /** Quem chamou pode desistir (prazo estourado): o sinal vai até o cliente HTTP do modelo, que para de esperar e de gastar. */
   signal?: AbortSignal;
+  /** O registro do contexto do turno (`contexto_registros.id`), para as chamadas do CRM Atende (que não tem trace de banco). Ausente = a coluna fica nula, como sempre. */
+  contextoRegistroId?: string | null;
 }
 
 /**
@@ -520,6 +525,7 @@ export async function invokeChatModel(args: InvokeChatModelArgs): Promise<unknow
     void recordLlmCall({
       unitId: args.unitId,
       traceId: args.traceId,
+      ...(args.contextoRegistroId ? { contextoRegistroId: args.contextoRegistroId } : {}),
       provider: args.provider ?? 'openai',
       model: args.modelName,
       endpoint: 'chat.completions',
@@ -566,6 +572,7 @@ export async function invokeChatModel(args: InvokeChatModelArgs): Promise<unknow
     void recordLlmCall({
       unitId: args.unitId,
       traceId: args.traceId,
+      ...(args.contextoRegistroId ? { contextoRegistroId: args.contextoRegistroId } : {}),
       provider: args.provider ?? 'openai',
       model: args.modelName,
       endpoint: 'chat.completions',

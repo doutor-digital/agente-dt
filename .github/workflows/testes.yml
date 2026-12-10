@@ -126,7 +126,8 @@ jobs:
           # o «OpenAI» é um servidor local com roteiro (SIMULACAO_HOSTS_LIBERADOS=127.0.0.1 é posto pelo próprio teste).
           psql -h 127.0.0.1 -U postgres -c "create database simulacao_e2e"
           pnpm exec prisma db push --skip-generate
-          pnpm exec tsx --test src/simulacao/simulacao.e2e.test.ts
+          # --test-concurrency=1: os dois arquivos dividem o mesmo banco
+          pnpm exec tsx --test --test-concurrency=1 src/simulacao/simulacao.e2e.test.ts src/simulacao/registro-do-contexto.e2e.test.ts
 
   # Node 22 = o da imagem de produção (node:22-slim). Só os 5 arquivos que o executor de testes da 22 cancelava (34 testes, «Promise resolution is
   # still pending but the event loop has already resolved»: esperam um setTimeout(...).unref()); a suíte inteira roda no job `backend`, em Node 24.

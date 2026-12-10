@@ -24,6 +24,7 @@ import { logger } from '../lib/logger.js';
 import { fusoDaUnidade } from '../lib/fuso.js';
 import { rodarLacoDoModelo } from '../agent/laco-do-modelo.js';
 import type { TravaDaResposta } from '../lib/chatwoot-trava-horario.js';
+import type { ColetorDoContexto } from '../lib/registro-do-contexto.js';
 
 const SANDBOX_LEAD_ID = 999_000_001;
 
@@ -401,6 +402,8 @@ export async function rodarTesteDaSofia(
      * "primeira resposta"), quando as `messages` não são a conversa de verdade (a assistente da atendente manda uma instrução fixa).
      */
     contextoDoPrompt?: { userMessage?: string; isFirstTurn?: boolean };
+    /** Registro da montagem de contexto (só o Chatwoot, com a chave `registro-do-contexto` ligada): anota o que entrou no prompt e liga as chamadas ao modelo ao registro. */
+    coletor?: ColetorDoContexto;
   } = {},
 ): Promise<ResultadoDoTeste> {
   const promptDeTeste = opts.promptDeTeste;
@@ -428,6 +431,7 @@ export async function rodarTesteDaSofia(
     excludeLeadFieldRules: !!opts.ferramentas,
     ferramentasDoCanal: opts.ferramentasDoCanal,
     aprendizadosExtras: opts.aprendizadosExtras,
+    coletor: opts.coletor,
   });
   const sandboxPreamble = `# CONTEXTO DE TESTE
 Você está rodando em MODO SANDBOX. O leadId atual é ${SANDBOX_LEAD_ID}. Trate
@@ -439,6 +443,9 @@ operador revisar.`;
   // (digitado na hora, ninguém o reaproveita) fica no cache curto: a gravação de 1 h custa o dobro.
   const restoDoSistema = `\n\n${[partesDoPrompt.resto, opts.preambulo ?? sandboxPreamble].filter(Boolean).join('\n\n')}`;
   const fullSystem = `${partesDoPrompt.estavel}${restoDoSistema}`;
+  // registro do contexto: o tamanho da parte fixa e da que muda (com o preâmbulo da conversa, que é onde entra o bloco do paciente)
+  opts.coletor?.tamanhos(partesDoPrompt.estavel.length, restoDoSistema.length);
+  opts.coletor?.oPrimeiroTurno(opts.contextoDoPrompt?.isFirstTurn ?? isFirstTurn);
 
   const actions: SandboxAction[] = [];
   const timeline: TimelineEvent[] = [];
@@ -510,6 +517,8 @@ operador revisar.`;
           messages: historico,
           unitId: unit.id,
           traceId: null,
+          // sem trace de banco no Atende: a chamada carrega o id do registro do contexto do turno (nulo = como sempre)
+          ...(opts.coletor ? { contextoRegistroId: opts.coletor.id } : {}),
           modelName,
           tools,
         })) as AIMessage,
