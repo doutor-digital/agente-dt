@@ -262,6 +262,21 @@ export const AUTOMACOES: readonly Automacao[] = [
     foraDasUnidades: UNIDADES_FORA_DAS_FALTAS,
   },
   {
+    id: 'follow-up-um-cerebro',
+    chave: 'FOLLOW_UP_UM_CEREBRO_SLUGS',
+    nome: 'Um cérebro só na cobrança do Kommo (texto conferido antes de sair)',
+    oQueFaz:
+      'Antes de o degrau da escada do follow-up sair, o texto que a Sofia escreveu é conferido contra a consulta que a franquia tem para o paciente e contra os dados da unidade: data, hora e dia da semana que não batem, endereço, CEP ou cidade de outra unidade, link e promessa de vaga ou de horário novo. Se o texto afirma o que o dado não sustenta (sem consulta no vínculo, dia da semana e «amanhã» perto de «horário» são oferta de olhar a agenda e passam), ele NÃO sai: a Sofia escreve de novo no próximo ciclo (até 2 tentativas) e, na segunda recusa, o degrau é pulado e a escada segue no degrau seguinte.',
+    pegadinha:
+      'NASCE DESLIGADA e exige «Só no papel» antes. Não chama o modelo a mais: a conferência é uma função (a mesma `recusarTexto` do CRM novo, com os dados do cadastro do Kommo). Em «Só no papel» o envio não muda e a tela anota uma linha por cartão: «mandaria» ou «pularia (texto-recusado:<motivo>)», com o TIPO da decisão no campo «valor». O valor em reais NÃO é conferido aqui (o guardrail da régua já o confere com a oferta da campanha). NÃO decide por recusa do paciente («não quero», «já marquei»): o reconhecimento de pedido de parar é o de `pediu-para-parar.ts`, na chegada da mensagem. O degrau pulado na segunda recusa não aparece como parada da conversa: o motivo está na tela de «Só no papel»/linhas desta automação. Desligar a chave devolve a régua ao comportamento da main sem migração. NUNCA liga em Caxias e Petrópolis.',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/follow-up-um-cerebro.ts',
+    foraDasUnidades: UNIDADES_FORA_DAS_FALTAS,
+  },
+  {
     id: 'nao-paciente-manual',
     chave: 'NAO_PACIENTE_MANUAL_SLUGS',
     nome: 'Não-paciente marcado pela equipe (funcionário, currículo)',

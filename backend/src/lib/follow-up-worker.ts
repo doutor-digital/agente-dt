@@ -17,6 +17,7 @@ import { unidadeSemAntecipado, type FlagsDePagamento } from '../agent/pagamento-
 import { sinalDaUnidade } from '../agent/prompt-composer.js';
 import { decisaoDaTrava, estadoDoJaEPaciente, pacienteNoCartao, type MotivoDePaciente } from './ja-e-paciente.js';
 import { registrarSimulacao } from './so-no-papel.js';
+import { desfechoImpossivel, passarPeloPortaoDoDegrau } from './follow-up-um-cerebro.js';
 
 const SWEEP_MS = 60_000;
 
@@ -591,6 +592,19 @@ async function enviarDegrau(
       await devolver();
       return;
     }
+    // Chave `follow-up-um-cerebro`: o texto que o agente escreveu é conferido contra a consulta e os dados da unidade ANTES de sair (desligada: não lê nada).
+    // No papel `aplicar` é sempre «mandar»; ligada, `calar` não envia: tenta de novo no próximo ciclo (devolve o degrau) ou, esgotadas as tentativas, deixa o degrau pulado.
+    const portao = await passarPeloPortaoDoDegrau({ unit: unitCompleta, leadId, conversationId: conv.id, indice, texto });
+    switch (portao.aplicar.tipo) {
+      case 'mandar':
+        break;
+      case 'calar':
+        if (portao.aplicar.tentarDeNovo) await devolver();
+        return;
+      default:
+        return desfechoImpossivel(portao.aplicar);
+    }
+
     const kommo = createKommoClient(unitCompleta);
     await kommo.sendChatReply({ leadId, text: texto, chatId: null, talkId: null, contactId: null });
 
