@@ -200,7 +200,8 @@ export async function blocoDaConversaOficial(args: {
   /** Fotos/PDFs que o webhook já trouxe e leu neste turno (aparecem também na rota oficial): não contam como a mídia do aviso. */
   midiaJaLidaNoWebhook?: number;
   /** `transcritos`: os ids dos áudios do paciente que ESTE turno transcreveu (para saber se o áudio do turno foi lido). */
-  saida?: { msgs: MensagemOficial[] | null; transcritos?: Set<string>; falhaEstrutural?: boolean };
+  /** `itens`: quantas mensagens entraram no bloco devolvido (0 = bloco vazio); só o registro do contexto lê. */
+  saida?: { msgs: MensagemOficial[] | null; transcritos?: Set<string>; falhaEstrutural?: boolean; itens?: number };
   /** Testes: leitura da rota oficial, espera e o histórico local trocáveis. */
   ler?: () => Promise<MensagemOficial[]>;
   dormir?: (ms: number) => Promise<void>;
@@ -239,7 +240,10 @@ export async function blocoDaConversaOficial(args: {
     });
   }
 
-  if (args.saida) args.saida.msgs = msgs;
+  if (args.saida) {
+    args.saida.msgs = msgs;
+    args.saida.itens = 0;
+  }
 
   // áudio de um turno anterior que a Sofia respondeu sem ouvir (estava antes da última fala dela)
   let perdidos: MensagemOficial[] = [];
@@ -272,7 +276,10 @@ export async function blocoDaConversaOficial(args: {
     itens.push({ ...m, transcricao });
   }
 
-  if (args.saida) args.saida.transcritos = transcritosOuSemFala;
+  if (args.saida) {
+    args.saida.transcritos = transcritosOuSemFala;
+    args.saida.itens = itens.length;
+  }
   const daEquipe = itens.filter((m) => m.autor === 'equipe').length;
   await recorder.step({
     kind: 'THINKING',

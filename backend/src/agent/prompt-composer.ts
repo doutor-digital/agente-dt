@@ -59,6 +59,7 @@ import {
 import { SPINE_STATUS } from '../services/spine.service.js';
 import {
   estadoEtapaDoLead,
+  etapaDoLeadFalhou,
   type EstadoEtapaLead,
 } from '../services/lead-stage.service.js';
 import {
@@ -3491,7 +3492,10 @@ async function loadComposeInput(input: {
         })
       : Promise.resolve(null),
     input.leadId
-      ? medirFonte(coletor, 'etapa_do_cartao', estadoEtapaDoLead(input.unit, input.leadId), avaliarPresenca).catch((err) => {
+      ? medirFonte(coletor, 'etapa_do_cartao', estadoEtapaDoLead(input.unit, input.leadId), (e) =>
+          // o serviço engole o erro do Kommo e devolve null (e guarda o null em cache): a falha vem do registro dele, também nos turnos servidos pelo cache
+          etapaDoLeadFalhou(input.unit.id, input.leadId) ? { situacao: 'falhou' } : avaliarPresenca(e),
+        ).catch((err) => {
           logger.warn(
             { err, leadId: input.leadId },
             'estadoEtapaDoLead falhou — sem bloco de etapa no prompt',
@@ -3565,14 +3569,7 @@ async function loadComposeInput(input: {
     if (modo !== 'desligado') {
       agendarIndice(input.unit); // o índice só é carregado nas unidades com alguma automação que o usa ligada: esta chave também o pede
       const busca = pacienteNaFranquiaPeloTelefone(input.unit, input.leadId, telefone, { timeoutMs: sobrouDoTeto }).catch(() => null);
-      if (modo === 'ligado') {
-        cadastroPeloTelefone = await busca;
-        if (coletor && fonteDaFranquia && fonteDaFranquia.situacao === 'vazia') {
-          // o cadastro achado pelo telefone entra no prompt: o registro não pode dizer «vazia»
-          if (cadastroPeloTelefone) fonteDaFranquia = { situacao: 'usada', quantidade: 1, ms: Date.now() - inicioDaFranquia, detalhe: 'pelo_telefone' };
-          else if (falhouNaFranquiaPeloTelefone(input.unit.id, input.leadId)) fonteDaFranquia = { situacao: 'falhou', ms: Date.now() - inicioDaFranquia };
-        }
-      }
+      if (modo === 'ligado') cadastroPeloTelefone = await busca;
       else {
         // «seco» NÃO segura a resposta: a leitura roda por fora (o prompt não muda, então esperar por ela seria latência sem efeito) e só anota no log.
         void busca.then((achado) => {
@@ -3582,11 +3579,47 @@ async function loadComposeInput(input: {
     }
   }
 
-  if (coletor && fonteDaFranquia) {
-    coletor.fonte('paciente_na_franquia', fonteDaFranquia);
-  }
-
   const unitDoTurno = await unitDoTurnoP;
+
+  // REGISTRO: a situação de cada fonte sai do que ENTROU no prompt (as mesmas funções que o compositor chama, sobre os mesmos dados), não do que a leitura
+  // devolveu. Fonte lida e que não rendeu texto = `vazia/nada_a_dizer`. Roda uma vez por turno (a 1ª passada vale) e só com a chave ligada.
+  if (coletor) {
+    try {
+      const u = unitDoTurno;
+      const agoraLocal = agoraLocalISO(fusoDaUnidade(u), input.agora);
+      const tratamento = tratamentoDaUnidade(u);
+      const comFranquia = renderConsultaMarcada(consulta, agoraLocal, pacienteFranquia, tratamento);
+      const semFranquia = renderConsultaMarcada(consulta, agoraLocal, null, tratamento);
+      const franquiaEntrou = comFranquia !== semFranquia && comFranquia !== '';
+      const telefoneBloco = renderCadastroPeloTelefone(cadastroPeloTelefone);
+      const cartaoBloco = comFranquia ? '' : renderConsultaDoCartaoQuePassou(etapaFinal, agoraLocal);
+      const etapaBloco = renderEtapaLead(etapaFinal, u.spineTimezone, agoraLocal);
+      const anuncioBloco = renderAnuncioDeOrigem(etapaFinal?.anuncio);
+      coletor.confirmar('modelos_de_mensagem', !!renderTemplates(templates));
+      coletor.confirmar('base_de_conhecimento', !!renderKnowledge(knowledge));
+      coletor.confirmar('licoes', !!renderLessons(lessons));
+      coletor.confirmar('memoria_do_lead', !!renderLeadMemory(leadMemory, fusoDaUnidade(u), agoraLocal));
+      coletor.confirmar('conversa_com_outra_sofia', !!renderConversaComOutraSofia(outraSofia, u.spineEnabled, relogioDaUnidade(u, input.agora)));
+      // a consulta do cartão só entrou se a franquia não a substituiu (consulta vencida + franquia com o que dizer)
+      coletor.confirmar('consulta_do_lead', !!consulta && !franquiaEntrou && semFranquia !== '', {
+        detalheSeVazia: consulta && franquiaEntrou ? 'substituida_pela_franquia' : undefined,
+        ...(consulta?.estado === 'nao_confirmada' ? { detalheSeUsada: 'nao_confirmada' as const } : {}),
+      });
+      coletor.confirmar('etapa_do_cartao', !!(cartaoBloco || etapaBloco || anuncioBloco));
+      // paciente_na_franquia: entrou pelo nome (bloco da franquia), ou pelo telefone (bloco à parte); senão `falhou` se alguma das duas buscas falhou, senão `vazia`
+      const falhouPeloTel = !cadastroPeloTelefone && !!telefone && !!input.leadId && estadoConsultaPeloTelefone(input.unit.slug) === 'ligado' && falhouNaFranquiaPeloTelefone(input.unit.id, input.leadId);
+      if (fonteDaFranquia) {
+        const lida = fonteDaFranquia;
+        if (franquiaEntrou) coletor.fonte('paciente_na_franquia', { situacao: 'usada', quantidade: 1, ms: lida.ms });
+        else if (telefoneBloco) coletor.fonte('paciente_na_franquia', { situacao: 'usada', quantidade: 1, ms: lida.ms, detalhe: 'pelo_telefone' });
+        else if (lida.situacao === 'falhou' || falhouPeloTel) coletor.fonte('paciente_na_franquia', { situacao: 'falhou', ms: lida.ms });
+        else if (pacienteFranquia) coletor.fonte('paciente_na_franquia', { situacao: 'vazia', quantidade: 0, total: 1, ms: lida.ms, detalhe: 'nada_a_dizer' });
+        else coletor.fonte('paciente_na_franquia', { situacao: 'vazia', quantidade: 0, ms: lida.ms, detalhe: lida.detalhe ?? null });
+      }
+    } catch {
+      /* o registro nunca derruba a montagem */
+    }
+  }
 
   return {
     ...input,

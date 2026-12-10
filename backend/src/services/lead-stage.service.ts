@@ -71,7 +71,17 @@ const ETAPA_TTL_MS = 90_000;
 const PIPE_TTL_MS = 10 * 60_000;
 
 const pipeCache = new Map<string, { em: number; pipes: KommoPipeline[] }>();
-const etapaCache = new Map<string, { em: number; valor: EstadoEtapaLead | null }>();
+const etapaCache = new Map<string, { em: number; valor: EstadoEtapaLead | null; falhou?: true }>();
+
+/**
+ * O que está em cache para este cartão veio de uma FALHA (Kommo fora do ar, erro de leitura)? O serviço devolve `null` nos dois casos («cartão sem etapa» e
+ * «não consegui ler») e guarda o `null`; o registro do contexto precisa distinguir, inclusive nos turnos seguintes servidos pelo cache. Só leitura:
+ * o que `estadoEtapaDoLead` devolve não muda.
+ */
+export function etapaDoLeadFalhou(unitId: string, leadId: number | undefined): boolean {
+  const hit = etapaCache.get(`${unitId}:${leadId}`);
+  return !!hit?.falhou && Date.now() - hit.em < ETAPA_TTL_MS;
+}
 
 /** Quem MOVE o cartão no meio de um turno (ex.: volta de EM ESPERA) chama isto, senão o prompt lê a etapa velha por até 90 s. */
 export function invalidarEtapa(unitId: string, leadId: number): void {
@@ -208,6 +218,7 @@ export async function estadoEtapaDoLead(
   if (hit && Date.now() - hit.em < ETAPA_TTL_MS) return hit.valor;
 
   let valor: EstadoEtapaLead | null = null;
+  let falhou = false;
   try {
     const kommo = createKommoClient(unit);
     const lead = await kommo.getLead(leadId);
@@ -260,9 +271,10 @@ export async function estadoEtapaDoLead(
       'estadoEtapaDoLead falhou — sem bloco de etapa no prompt',
     );
     valor = null;
+    falhou = true;
   }
 
   if (etapaCache.size > 5000) etapaCache.clear();
-  etapaCache.set(key, { em: Date.now(), valor });
+  etapaCache.set(key, falhou ? { em: Date.now(), valor, falhou: true } : { em: Date.now(), valor });
   return valor;
 }

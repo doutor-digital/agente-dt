@@ -9,13 +9,13 @@ export interface FiltroDosRegistros {
   unitId: string;
   de?: Date;
   ate?: Date;
-  /** só os mais velhos que este instante (paginação: o `createdAt` do último da página anterior) */
-  antes?: Date;
+  /** só os mais velhos que este ponto (paginação: o `createdAt` E o `id` do último da página anterior; sem `id` vale só a data) */
+  antes?: { em: Date; id?: string };
   canal?: 'kommo' | 'chatwoot';
   /** Kommo: o thread_id exato */
   threadId?: string;
-  /** Atende */
-  conta?: number;
+  /** Atende; `null` = a conta do ambiente (a linha guarda `conta_chatwoot` nulo) */
+  conta?: number | null;
   conversa?: number;
   limite: number;
 }
@@ -42,10 +42,16 @@ export function filtroDoPrisma(f: FiltroDosRegistros): Record<string, unknown> {
   const quando: Record<string, Date> = {};
   if (f.de) quando.gte = f.de;
   if (f.ate) quando.lte = f.ate;
-  if (f.antes) quando.lt = f.antes;
+  // cursor composto: a data sozinha perdia as linhas gravadas no MESMO milissegundo da fronteira (rajada de turnos na mesma unidade)
+  const cursor = f.antes
+    ? f.antes.id
+      ? { OR: [{ createdAt: { lt: f.antes.em } }, { createdAt: f.antes.em, id: { lt: f.antes.id } }] }
+      : { createdAt: { lt: f.antes.em } }
+    : null;
   return {
     unitId: f.unitId,
     ...(Object.keys(quando).length ? { createdAt: quando } : {}),
+    ...(cursor ? { AND: [cursor] } : {}),
     ...(f.canal ? { canal: f.canal } : {}),
     ...(f.threadId ? { threadId: f.threadId } : {}),
     ...(f.conta !== undefined ? { contaChatwoot: f.conta } : {}),
@@ -56,13 +62,14 @@ export function filtroDoPrisma(f: FiltroDosRegistros): Record<string, unknown> {
 export async function listarRegistros(banco: BancoDeLeitura, f: FiltroDosRegistros) {
   const registros = await banco.contextoRegistro.findMany({
     where: filtroDoPrisma(f),
-    orderBy: { createdAt: 'desc' },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     take: f.limite,
   });
+  const ultimo = registros[registros.length - 1];
   return {
     registros,
-    // a próxima página começa antes do último daqui; nulo quando a página veio incompleta (acabou)
-    proximo: registros.length === f.limite ? (registros[registros.length - 1]!.createdAt as Date).toISOString() : null,
+    // a próxima página começa antes do último daqui («data|id»; o `antes` da consulta seguinte aceita este valor); nulo quando a página veio incompleta (acabou)
+    proximo: registros.length === f.limite && ultimo ? `${(ultimo.createdAt as Date).toISOString()}|${String(ultimo.id)}` : null,
   };
 }
 

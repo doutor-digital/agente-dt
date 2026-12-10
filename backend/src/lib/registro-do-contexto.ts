@@ -62,6 +62,14 @@ export const DETALHES = [
   'sem_chave_de_embedding',
   'unidade_sem_franquia',
   'resposta_vazia',
+  // a leitura devolveu algo, mas o texto que vai ao prompt saiu vazio (ex.: paciente na franquia sem consulta, sem tratamento e sem atendimento)
+  'nada_a_dizer',
+  // a consulta do cartão entrou no prompt, mas a franquia não a confirmou (não achou, ou ficou fora do ar): o prompt a trata como «não confirmada»
+  'nao_confirmada',
+  // a consulta do cartão venceu e o prompt mostra o que a franquia diz agora no lugar dela
+  'substituida_pela_franquia',
+  // Atende: a conversa abre com fala da equipe e o prompt começa sempre por fala do paciente
+  'comeca_na_equipe',
 ] as const;
 export type DetalheDaFonte = (typeof DETALHES)[number];
 
@@ -159,6 +167,8 @@ export class ColetorDoContexto {
   private caracteresDinamico: number | null = null;
   private caracteresTotal: number | null = null;
   private gravado = false;
+  private somouOFimDoPrompt = false;
+  private readonly confirmadas = new Set<NomeDaFonte>();
 
   constructor(
     readonly entrada: EntradaDoColetor,
@@ -182,6 +192,32 @@ export class ColetorDoContexto {
       });
     } catch {
       /* anotar nunca derruba o turno */
+    }
+  }
+
+  /**
+   * A situação sai do que ENTROU no prompt, não do que a leitura devolveu: depois de montar (ou de renderizar com as mesmas funções), quem chama diz se
+   * o texto da fonte saiu não vazio. Só mexe em fonte lida sem falha (`usada` ou `vazia`) e só na 1ª vez: `falhou`, `cortada`, `desligada` e
+   * `inexistente_no_canal` ficam como estão. Leitura que devolveu algo mas não rendeu texto vira `vazia/nada_a_dizer` (o que veio fica em `total_disponivel`).
+   */
+  confirmar(nome: NomeDaFonte, entrou: boolean, opcoes: { detalheSeVazia?: DetalheDaFonte; detalheSeUsada?: DetalheDaFonte } = {}): void {
+    try {
+      if (this.confirmadas.has(nome)) return;
+      this.confirmadas.add(nome);
+      const f = this.fontes.get(nome);
+      if (!f || (f.situacao !== 'usada' && f.situacao !== 'vazia')) return;
+      if (entrou) {
+        f.situacao = 'usada';
+        f.quantidade = f.quantidade && f.quantidade > 0 ? f.quantidade : 1;
+        f.detalhe = opcoes.detalheSeUsada ?? f.detalhe;
+      } else {
+        if (f.situacao === 'usada') f.total_disponivel = f.total_disponivel ?? f.quantidade;
+        f.situacao = 'vazia';
+        f.quantidade = 0;
+        f.detalhe = f.detalhe === 'nao_consultada' || f.detalhe === 'herdada_de_unidade_irma' ? f.detalhe : (opcoes.detalheSeVazia ?? 'nada_a_dizer');
+      }
+    } catch {
+      /* idem */
     }
   }
 
@@ -246,6 +282,23 @@ export class ColetorDoContexto {
     this.caracteresTotal = inteiro(total ?? (this.caracteresPrefixo !== null && this.caracteresDinamico !== null ? this.caracteresPrefixo + this.caracteresDinamico : null));
   }
 
+  /**
+   * O que o grafo acrescenta ao prompt DEPOIS da montagem (aviso de idioma do áudio e instruções de fim de turno: responder, etapa, correção pendente) e que o compositor
+   * não vê. Soma uma vez, na 1ª passada (chamado depois de `historico`, quando `passadas` vale 1), ao total e à parte dinâmica.
+   */
+  acrescentarAoPrompt(caracteres: number): void {
+    try {
+      if (this.somouOFimDoPrompt || this.passadas !== 1 || !this.tamanhosVistos) return;
+      this.somouOFimDoPrompt = true;
+      const n = inteiro(caracteres) ?? 0;
+      if (n <= 0) return;
+      if (this.caracteresDinamico !== null) this.caracteresDinamico += n;
+      if (this.caracteresTotal !== null) this.caracteresTotal += n;
+    } catch {
+      /* idem */
+    }
+  }
+
   /** Quanto durou a montagem do contexto (1ª passada). */
   montagem(ms: number): void {
     if (this.montagemMs === null) this.montagemMs = inteiro(ms);
@@ -292,9 +345,80 @@ export class ColetorDoContexto {
       const banco = this.deps.banco ?? (prisma as unknown as BancoDoRegistro);
       await banco.contextoRegistro.create({ data: this.paraGravar() });
     } catch (err) {
-      logger.warn({ err: nomeDoErro(err), unit: this.entrada.slug, canal: this.entrada.canal }, `${ID_REGISTRO_DO_CONTEXTO}: não consegui gravar o registro do turno (o turno seguiu)`);
+      avisarFalhaDeGravacao(nomeDoErro(err), this.entrada.slug, this.entrada.canal);
     }
   }
+}
+
+/**
+ * O WARN de falha de gravação vai para `system_logs` (uma linha no banco por WARN). Banco oscilando = uma falha por turno: sem agrupar, a rajada de log
+ * cairia no MESMO banco que está ruim. Então: uma linha por janela, com a contagem. A 1ª falha avisa na hora (conta 1); as seguintes só somam e,
+ * ao fim da janela, uma linha diz quantas foram. Estado em memória do processo.
+ */
+export const JANELA_DO_AVISO_MS = 60_000;
+const falhasDeGravacao = { naJanela: 0, avisadas: 0, aberta: false, ultimoErro: 'Erro', slug: '', canal: '' };
+function avisarFalhaDeGravacao(erro: string, slug: string, canal: string): void {
+  try {
+    const f = falhasDeGravacao;
+    f.naJanela++;
+    f.ultimoErro = erro;
+    if (f.aberta) return;
+    f.aberta = true;
+    f.avisadas = 1;
+    logger.warn({ err: erro, unit: slug, canal, falhas: 1, janela_s: JANELA_DO_AVISO_MS / 1000 }, `${ID_REGISTRO_DO_CONTEXTO}: não consegui gravar o registro do turno (o turno seguiu); as próximas falhas desta janela entram numa linha só`);
+    fechar.timer = setTimeout(encerrarJanelaDoAviso, JANELA_DO_AVISO_MS);
+    fechar.timer.unref?.();
+  } catch {
+    /* log nunca derruba o turno */
+  }
+}
+const fechar: { timer: ReturnType<typeof setTimeout> | null } = { timer: null };
+/** Fim da janela: se houve mais falhas além da 1ª, uma linha com o total. Exportada só para o teste. */
+export function encerrarJanelaDoAviso(): void {
+  try {
+    const f = falhasDeGravacao;
+    if (fechar.timer) clearTimeout(fechar.timer);
+    fechar.timer = null;
+    const extras = f.naJanela - f.avisadas;
+    if (f.aberta && extras > 0) logger.warn({ err: f.ultimoErro, falhas: f.naJanela, janela_s: JANELA_DO_AVISO_MS / 1000 }, `${ID_REGISTRO_DO_CONTEXTO}: ${f.naJanela} registros de turno não gravados na última janela`);
+    f.naJanela = 0;
+    f.avisadas = 0;
+    f.aberta = false;
+  } catch {
+    /* idem */
+  }
+}
+
+/**
+ * Grava sem esperar e SEM deixar rejeição sem dono (no Node 22 uma rejeição não tratada derruba o processo). `gravar()` já engole a falha do banco; o `.catch`
+ * é o cinto para o dia em que ela rejeitar por outro motivo. Sem coletor (chave desligada) não faz nada.
+ */
+export function gravarSemEsperar(coletor: ColetorDoContexto | null | undefined): void {
+  if (!coletor) return;
+  try {
+    void Promise.resolve(coletor.gravar()).catch(() => undefined);
+  } catch {
+    /* gravar nunca derruba o turno */
+  }
+}
+
+/** Kommo, `conversa_oficial`: a leitura da rota oficial falhou (o turno segue sem o bloco). */
+export function anotarFalhaDaConversaOficial(coletor: ColetorDoContexto | null | undefined, err: unknown, ms: number): void {
+  if (!coletor) return;
+  coletor.fonte('conversa_oficial', { situacao: 'falhou', ms });
+  coletor.erroDeLeitura('conversa_oficial', err);
+}
+
+/**
+ * Kommo, `conversa_oficial`: `itens` = quantas mensagens ENTRARAM no bloco; `lidas` = quantas a rota oficial devolveu (até 40). Não é conversa de chat (nota
+ * etc.) = `inexistente_no_canal`. Se a leitura falhou, a falha anotada antes é a que vale (a 1ª anotação vence).
+ */
+export function anotarConversaOficial(
+  coletor: ColetorDoContexto | null | undefined,
+  d: { ehConversaDeChat: boolean; blocoVazio: boolean; itens: number | null | undefined; lidas: number | null | undefined; ms: number },
+): void {
+  if (!coletor) return;
+  coletor.fonte('conversa_oficial', d.ehConversaDeChat ? { situacao: d.blocoVazio ? 'vazia' : 'usada', quantidade: d.blocoVazio ? 0 : (d.itens ?? null), total: d.lidas ?? null, ms: d.ms } : { situacao: 'inexistente_no_canal' });
 }
 
 /** Sem coletor (chave desligada) devolve a MESMA promessa: nada é interposto no caminho do turno. */
@@ -322,5 +446,8 @@ export function registrarLeituraDoChatwoot(
   const paginaCheia = d.lidas >= d.pagina;
   coletor.fonte('chatwoot_mensagens_lidas', { situacao: d.lidas === 0 ? 'vazia' : paginaCheia ? 'cortada' : 'usada', quantidade: d.lidas, ms: d.ms, detalhe: paginaCheia ? 'pagina_cheia' : null });
   const tetoAtingido = d.juntas > d.teto;
-  coletor.fonte('chatwoot_falas', { situacao: d.enviadas === 0 ? 'vazia' : tetoAtingido ? 'cortada' : 'usada', quantidade: d.enviadas, total: d.juntas, detalhe: tetoAtingido ? 'teto_de_falas' : null });
+  // enviadas < juntas sem estourar o teto = a conversa abre com fala da equipe e o prompt começa sempre pelo paciente: também é corte, com o motivo dele
+  const cortou = d.enviadas > 0 && d.enviadas < d.juntas;
+  const motivo = tetoAtingido ? 'teto_de_falas' : cortou ? 'comeca_na_equipe' : null;
+  coletor.fonte('chatwoot_falas', { situacao: d.enviadas === 0 ? 'vazia' : cortou ? 'cortada' : 'usada', quantidade: d.enviadas, total: d.juntas, detalhe: motivo });
 }

@@ -9,7 +9,7 @@
  *  - banco que falha na gravação NÃO derruba o turno;
  *  - o registro não carrega texto de mensagem, nome nem telefone (teste estrutural, no código e no schema do banco).
  */
-import { test, afterEach } from 'node:test';
+import { test, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { AIMessage, HumanMessage } from '@langchain/core/messages';
 import type { Unit } from '@prisma/client';
@@ -21,9 +21,14 @@ import { aplicarConfigs, AUTOMACOES_POR_CAIXA, SEMENTE_PARAUAPEBAS, type ConfigC
 import type { ConversaLida } from './chatwoot-porta.js';
 import type { ResultadoDaSofia } from './chatwoot-sofia.js';
 import { novaMemoriaDaIa, rodarSofia, type Fala, type PortasDaIa } from './chatwoot-ia.js';
+import { logger } from './logger.js';
 import {
+  anotarConversaOficial,
+  anotarFalhaDaConversaOficial,
   ColetorDoContexto,
   criarColetorDoKommo,
+  encerrarJanelaDoAviso,
+  gravarSemEsperar,
   DETALHES,
   FONTES,
   ID_REGISTRO_DO_CONTEXTO,
@@ -444,4 +449,185 @@ test('a busca pelo telefone que falha fica visível para o registro (e quem não
   assert.equal(falhouNaFranquiaPeloTelefone(unidade.id, 4001), true);
   assert.equal(falhouNaFranquiaPeloTelefone(unidade.id, 4002), false, 'outro cartão não herda a falha');
   assert.equal(falhouNaFranquiaPeloTelefone('outra-unidade', 4001), false, 'outra unidade não herda a falha');
+});
+
+
+// ── o que o sênior reprovou: situação pelo que ENTROU, rejeição sem dono, WARN agrupado, caminho do webhook ───────────────────────────────
+
+test('confirmar(): a situação sai do que entrou; «falhou», «cortada» e «desligada» não são mexidas; só vale a 1ª vez', () => {
+  const c = new ColetorDoContexto(UNIDADE);
+  c.fonte('licoes', { situacao: 'usada', quantidade: 3 });
+  c.confirmar('licoes', false); // a leitura trouxe 3, nenhuma virou texto
+  c.confirmar('licoes', true); // a 2ª confirmação não vale
+  const l = fonteDe(c.paraGravar(), 'licoes');
+  assert.deepEqual([l.situacao, l.quantidade, l.total_disponivel, l.detalhe], ['vazia', 0, 3, 'nada_a_dizer']);
+
+  c.fonte('memoria_do_lead', { situacao: 'vazia', quantidade: 0 });
+  c.confirmar('memoria_do_lead', true); // veio vazia da leitura, mas rendeu texto: o prompt manda
+  assert.equal(fonteDe(c.paraGravar(), 'memoria_do_lead').situacao, 'usada');
+  assert.equal(fonteDe(c.paraGravar(), 'memoria_do_lead').quantidade, 1);
+
+  c.fonte('etapa_do_cartao', { situacao: 'falhou' });
+  c.confirmar('etapa_do_cartao', false);
+  c.fonte('historico_do_checkpoint', { situacao: 'cortada', quantidade: 40, total: 70, detalhe: 'poda_do_historico' });
+  c.confirmar('historico_do_checkpoint', true);
+  c.fonte('base_de_conhecimento', { situacao: 'vazia', detalhe: 'nao_consultada' });
+  c.confirmar('base_de_conhecimento', false);
+  const linha = c.paraGravar();
+  assert.equal(fonteDe(linha, 'etapa_do_cartao').situacao, 'falhou');
+  assert.equal(fonteDe(linha, 'historico_do_checkpoint').situacao, 'cortada');
+  assert.equal(fonteDe(linha, 'base_de_conhecimento').detalhe, 'nao_consultada', 'o motivo mais específico não é trocado por «nada a dizer»');
+  assert.ok(DETALHES.includes('nada_a_dizer'));
+});
+
+test('falhouNaFranquia: a busca que falha (banco fora do ar) fica registrada e o cartão que nem falhou não aparece como falha', async () => {
+  const { pacienteNaFranquia, falhouNaFranquia } = await import('../services/paciente-na-franquia.js');
+  const unidade = { id: 'u-franquia-registro', slug: 'unidade-inventada', spineEnabled: true, spineToken: 'x', spineTimezone: 'America/Sao_Paulo' } as unknown as Unit;
+  const antes = Date.now();
+  assert.equal(falhouNaFranquia(unidade.id, 5001, antes), false, 'ainda não houve busca');
+  const r = await pacienteNaFranquia(unidade, 5001, ['Nome Inventado'], '5511900000002'); // o banco da suíte é falso (127.0.0.1:1): a busca lança e o serviço devolve null
+  assert.equal(r, null);
+  assert.equal(falhouNaFranquia(unidade.id, 5001, antes), true, 'o null veio de uma FALHA, não de «não achei»');
+  assert.equal(falhouNaFranquia(unidade.id, 5001, Date.now() + 1000), false, 'falha anterior ao instante pedido não conta');
+  assert.equal(falhouNaFranquia(unidade.id, 5002, antes), false);
+});
+
+test('gravarSemEsperar: gravar() que REJEITA não vira rejeição sem dono (no Node 22 derrubaria o processo); sem coletor não faz nada', async () => {
+  const semDono: unknown[] = [];
+  const ouvir = (e: unknown) => void semDono.push(e);
+  process.on('unhandledRejection', ouvir);
+  try {
+    class QueRejeita extends ColetorDoContexto {
+      async gravar(): Promise<void> {
+        throw new Error('gravar rejeitou');
+      }
+    }
+    gravarSemEsperar(new QueRejeita(UNIDADE));
+    gravarSemEsperar(null);
+    gravarSemEsperar(undefined);
+    // gravar() que lança de forma SÍNCRONA também não escapa
+    gravarSemEsperar({ gravar: () => { throw new Error('síncrono'); } } as unknown as ColetorDoContexto);
+    await new Promise((ok) => setImmediate(ok));
+    await new Promise((ok) => setImmediate(ok));
+    assert.deepEqual(semDono, []);
+  } finally {
+    process.off('unhandledRejection', ouvir);
+  }
+});
+
+test('Atende com gravar() REJEITANDO: a rodada termina igual (mesmo desfecho e mesma nota) e nada fica sem dono', async () => {
+  const semDono: unknown[] = [];
+  const ouvir = (e: unknown) => void semDono.push(e);
+  process.on('unhandledRejection', ouvir);
+  try {
+    class QueRejeita extends ColetorDoContexto {
+      async gravar(): Promise<void> {
+        throw new Error('gravar rejeitou');
+      }
+    }
+    const rejeita = portas({ coletor: new QueRejeita({ ...UNIDADE, canal: 'chatwoot', chatwoot: { conta: null, caixa: 2, conversa: 12 } }) });
+    const d1 = await rodarSofia(M, rejeita.p, novaMemoriaDaIa());
+    const sem = portas({ coletor: 'sem-porta' });
+    const d2 = await rodarSofia(M, sem.p, novaMemoriaDaIa());
+    await new Promise((ok) => setImmediate(ok));
+    await new Promise((ok) => setImmediate(ok));
+    assert.equal(d1, d2);
+    assert.deepEqual(rejeita.notas, sem.notas);
+    assert.deepEqual(semDono, []);
+  } finally {
+    process.off('unhandledRejection', ouvir);
+  }
+});
+
+test('WARN de falha de gravação: uma linha por janela, com a contagem (banco oscilando não vira rajada no system_logs)', async () => {
+  encerrarJanelaDoAviso(); // zera o estado de testes anteriores
+  const avisos = mock.method(logger, 'warn', () => undefined);
+  try {
+    for (let i = 0; i < 40; i++) await new ColetorDoContexto(UNIDADE, { banco: bancoFalso(new Error('banco fora do ar')) }).gravar();
+    const doRegistro = () => avisos.mock.calls.filter((c) => String(c.arguments[1] ?? '').includes(ID_REGISTRO_DO_CONTEXTO));
+    assert.equal(doRegistro().length, 1, '40 falhas, 1 linha');
+    assert.equal((doRegistro()[0]!.arguments[0] as { falhas: number }).falhas, 1);
+    encerrarJanelaDoAviso(); // fim da janela
+    assert.equal(doRegistro().length, 2);
+    assert.equal((doRegistro()[1]!.arguments[0] as { falhas: number }).falhas, 40, 'a 2ª linha diz quantas foram');
+    encerrarJanelaDoAviso(); // janela já fechada: não repete
+    assert.equal(doRegistro().length, 2);
+    // uma falha sozinha: 1 linha só (sem «mais 0»)
+    await new ColetorDoContexto(UNIDADE, { banco: bancoFalso(new Error('x')) }).gravar();
+    encerrarJanelaDoAviso();
+    assert.equal(doRegistro().length, 3);
+  } finally {
+    avisos.mock.restore();
+    encerrarJanelaDoAviso();
+  }
+});
+
+test('Kommo, conversa_oficial (o caminho do webhook): quantas entraram no bloco × quantas foram lidas; vazia; falha; fora do chat', async () => {
+  const banco = bancoFalso();
+  const cria = () => new ColetorDoContexto(UNIDADE, { banco });
+  const usada = cria();
+  anotarConversaOficial(usada, { ehConversaDeChat: true, blocoVazio: false, itens: 3, lidas: 40, ms: 12 });
+  const u = fonteDe(usada.paraGravar(), 'conversa_oficial');
+  assert.deepEqual([u.situacao, u.quantidade, u.total_disponivel, u.ms], ['usada', 3, 40, 12], 'quantidade = o que entrou no bloco; total = o que a rota oficial devolveu');
+
+  const vazia = cria();
+  anotarConversaOficial(vazia, { ehConversaDeChat: true, blocoVazio: true, itens: 0, lidas: 40, ms: 5 });
+  const v = fonteDe(vazia.paraGravar(), 'conversa_oficial');
+  assert.deepEqual([v.situacao, v.quantidade, v.total_disponivel], ['vazia', 0, 40]);
+
+  // a leitura falhou: a falha vale, mesmo que o webhook anote «vazia» em seguida (o catch devolve '' e o fluxo segue)
+  const falhou = cria();
+  anotarFalhaDaConversaOficial(falhou, new TypeError('mensagem com dado de paciente'), 7);
+  anotarConversaOficial(falhou, { ehConversaDeChat: true, blocoVazio: true, itens: undefined, lidas: undefined, ms: 9 });
+  const linhaFalha = falhou.paraGravar() as Record<string, any>;
+  assert.equal(fonteDe(linhaFalha, 'conversa_oficial').situacao, 'falhou');
+  assert.deepEqual(linhaFalha.errosDeLeitura, [{ fonte: 'conversa_oficial', tipo: 'TypeError' }]);
+  assert.ok(linhaFalha.faltas.includes('conversa_oficial'));
+  assert.ok(!JSON.stringify(linhaFalha).includes('dado de paciente'), 'a mensagem do erro não entra');
+
+  const nota = cria();
+  anotarConversaOficial(nota, { ehConversaDeChat: false, blocoVazio: true, itens: undefined, lidas: undefined, ms: 1 });
+  assert.equal(fonteDe(nota.paraGravar(), 'conversa_oficial').situacao, 'inexistente_no_canal');
+
+  // sem coletor (chave desligada): nada acontece
+  anotarConversaOficial(null, { ehConversaDeChat: true, blocoVazio: false, itens: 1, lidas: 1, ms: 1 });
+  anotarFalhaDaConversaOficial(undefined, new Error('x'), 1);
+
+  // e a gravação do turno do webhook: grava uma linha, uma vez, sem esperar
+  gravarSemEsperar(usada);
+  gravarSemEsperar(usada);
+  await new Promise((ok) => setImmediate(ok));
+  assert.equal(banco.linhas.length, 1, 'gravar é idempotente');
+  assert.equal(fonteDe(banco.linhas[0]!, 'conversa_oficial').quantidade, 3);
+});
+
+test('Atende: a conversa que ABRE com a equipe é «cortada» (comeca_na_equipe) mesmo sem estourar o teto; sem corte é «usada»', async () => {
+  const banco = bancoFalso();
+  const c = new ColetorDoContexto({ ...UNIDADE, canal: 'chatwoot', chatwoot: { conta: null, caixa: 2, conversa: 12 } }, { banco });
+  // equipe, paciente, equipe, paciente: o prompt da Sofia começa sempre por fala do paciente, então a 1ª fala (da equipe) fica de fora
+  const { p } = portas({ mensagens: [msg(1, 'fala da equipe'), msg(0, 'fala do paciente'), msg(1, 'fala da equipe 2'), msg(0, 'fala do paciente 2')], coletor: c });
+  await rodarSofia(M, p, novaMemoriaDaIa());
+  const f = fonteDe(banco.linhas[0]!, 'chatwoot_falas');
+  assert.deepEqual([f.situacao, f.quantidade, f.total_disponivel, f.detalhe], ['cortada', 3, 4, 'comeca_na_equipe']);
+  assert.ok(banco.linhas[0]!.faltas.includes('chatwoot_falas'));
+});
+
+test('contexto_do_paciente ligado traz o tempo da leitura (ms), não nulo', async () => {
+  const banco = bancoFalso();
+  const c = new ColetorDoContexto({ ...UNIDADE, canal: 'chatwoot', chatwoot: { conta: null, caixa: 2, conversa: 12 } }, { banco });
+  const { p } = portas({ coletor: c, contexto: { estado: 'ligado', bloco: 'bloco inventado' } });
+  await rodarSofia(M, p, novaMemoriaDaIa());
+  assert.ok(Number.isInteger(fonteDe(banco.linhas[0]!, 'contexto_do_paciente').ms), 'ms preenchido');
+});
+
+test('acrescentarAoPrompt: o aviso de idioma e as instruções de fim entram no tamanho, uma vez, na 1ª passada', () => {
+  const c = new ColetorDoContexto(UNIDADE);
+  c.tamanhos(1000, 200);
+  c.historico(10, 10); // 1ª passada
+  c.acrescentarAoPrompt(50);
+  c.acrescentarAoPrompt(500); // a mesma passada de novo: não soma
+  c.historico(12, 12); // 2ª passada (volta de ferramenta)
+  c.acrescentarAoPrompt(500);
+  const l = c.paraGravar() as Record<string, any>;
+  assert.deepEqual([l.caracteresPrefixo, l.caracteresDinamico, l.caracteresTotal], [1000, 250, 1250]);
 });

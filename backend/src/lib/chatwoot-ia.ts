@@ -53,7 +53,7 @@ import { conferirSofiaParou, DESFECHOS_QUE_PARAM, estadoDoAlerta, minutosDoAlert
 import type { CartaoNoKommo } from './chatwoot-cartao-kommo.js';
 import { portaDoChatwoot, type ConversaLida, type PortaDoChatwoot } from './chatwoot-porta.js';
 import { contextoDoPaciente, ID_CONTEXTO, portaDoContextoNoChatwoot, TAMANHO_DA_PAGINA } from './chatwoot-contexto-paciente.js';
-import { ColetorDoContexto, registrarLeituraDoChatwoot, registroDoContextoLigado, type EntradaDoColetor } from './registro-do-contexto.js';
+import { ColetorDoContexto, gravarSemEsperar, registrarLeituraDoChatwoot, registroDoContextoLigado, type EntradaDoColetor } from './registro-do-contexto.js';
 import { combinadoPelaEquipe, consultaDosAtributos, consultasReaisDoPaciente, diaEHoraNoFuso, divergenciaDoCombinado, idsDaIntegracao, type ConsultaReal } from './chatwoot-horario-combinado.js';
 import { SpineService } from '../services/spine.service.js';
 import { avisarJoao } from './alerta-whatsapp.js';
@@ -476,6 +476,7 @@ export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string 
       if (!automacaoNaCaixa(a.caixa, ID_CONTEXTO)) return null;
       const estado = estadoDaAutomacao(a.slug, ID_CONTEXTO, process.env.CHATWOOT_CONTEXTO_PACIENTE_SLUGS);
       if (estado === 'desligado') return null;
+      const inicioDaLeitura = Date.now();
       const r = await contextoDoPaciente(portaDoContexto, {
         conversa: a.conversa,
         contatoId: a.lida.contatoId ?? null,
@@ -488,7 +489,8 @@ export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string 
       logger.info({ conversa: a.conversa, unit: a.slug, modo: estado, ...r.medida }, `${ID_CONTEXTO}: ${estado === 'ligado' ? 'entregue à Sofia' : 'só no papel (não entregue)'}`);
       // registro do contexto (só o ligado entrega o bloco; o seco é anotado pela rodada, que nem espera por ele)
       if (estado === 'ligado') {
-        a.coletor?.fonte('contexto_do_paciente', r.desfecho === 'tempo' ? { situacao: 'falhou', detalhe: 'tempo_esgotado' } : r.desfecho === 'falhou' ? { situacao: 'falhou' } : r.bloco ? { situacao: 'usada', quantidade: r.medida.falas, total: r.medida.falas } : { situacao: 'vazia', detalhe: 'resposta_vazia' });
+        const ms = Date.now() - inicioDaLeitura;
+        a.coletor?.fonte('contexto_do_paciente', r.desfecho === 'tempo' ? { situacao: 'falhou', detalhe: 'tempo_esgotado', ms } : r.desfecho === 'falhou' ? { situacao: 'falhou', ms } : r.bloco ? { situacao: 'usada', quantidade: r.medida.falas, total: r.medida.falas, ms } : { situacao: 'vazia', detalhe: 'resposta_vazia', ms });
       }
       return estado === 'ligado' ? r.bloco : null;
     },
@@ -1013,8 +1015,8 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
   } else coletor?.fonte('contexto_do_paciente', { situacao: 'desligada' });
   const ultimaSaida = ultimaSaidaDaConversa(mensagens);
   const r = await p.sofia(unit, falas, { conversa: m.conversa, modo, lida, ...(contexto ? { contexto } : {}), ...(ultimaSaida ? { ultimaSaida } : {}), ...(coletor ? { coletor } : {}) });
-  // grava sem esperar: falha vira aviso no log e o turno segue (só turno que a Sofia respondeu)
-  if (r) void coletor?.gravar();
+  // grava sem esperar: falha vira aviso no log e o turno segue (só rodada em que a Sofia devolveu resposta, inclusive no seco; sem resposta não grava)
+  if (r) gravarSemEsperar(coletor);
   if (!r) {
     // o paciente ficaria sem resposta e sem aviso: no ligado a equipe é avisada (no seco o erro já está no log)
     if (modo === 'ligado') await p.nota(m.conversa, '⚠ A Sofia não conseguiu responder agora (falha do modelo ou das ferramentas). A mensagem do paciente está sem resposta: responda por aqui.').catch(() => undefined);

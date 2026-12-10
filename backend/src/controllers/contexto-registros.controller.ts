@@ -5,9 +5,22 @@ import { detalheDoRegistro, limiteDaConsulta, listarRegistros, type BancoDeLeitu
 const banco = prisma as unknown as BancoDeLeitura;
 
 const texto = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
-const inteiro = (v: unknown): number | undefined => {
-  const n = Number(texto(v));
-  return Number.isInteger(n) && n >= 0 ? n : undefined;
+/** Ausente = `undefined`; presente e que não é inteiro ≥ 0 = `'invalido'` (a consulta devolve 400 em vez de ignorar o filtro e trazer a unidade inteira). */
+const inteiro = (v: unknown): number | undefined | 'invalido' => {
+  const t = texto(v);
+  if (t === undefined) return undefined;
+  const n = Number(t);
+  return /^\d+$/.test(t) && Number.isSafeInteger(n) ? n : 'invalido';
+};
+/** O cursor da página seguinte: «<data ISO>|<id>» (o que `proximo` devolve) ou só a data. */
+const cursor = (v: unknown): { em: Date; id?: string } | undefined | 'invalida' => {
+  const t = texto(v);
+  if (!t) return undefined;
+  const [dataTxt, ...resto] = t.split('|');
+  const id = resto.join('|').trim();
+  const d = new Date(dataTxt ?? '');
+  if (Number.isNaN(d.getTime()) || (resto.length > 0 && !id)) return 'invalida';
+  return id ? { em: d, id } : { em: d };
 };
 const data = (v: unknown): Date | undefined | 'invalida' => {
   const t = texto(v);
@@ -16,7 +29,7 @@ const data = (v: unknown): Date | undefined | 'invalida' => {
   return Number.isNaN(d.getTime()) ? 'invalida' : d;
 };
 
-/** GET /api/contexto-registros?unitId=…&de=…&ate=…&canal=kommo|chatwoot&threadId=…&conta=…&conversa=…&limite=…&antes=… (só SUPER_ADMIN; a rota põe `requireSuperAdmin`) */
+/** GET /api/contexto-registros?unitId=…&de=…&ate=…&canal=kommo|chatwoot&threadId=…&conta=<n>|ambiente&conversa=<n>&limite=…&antes=<o `proximo` da página anterior> (só SUPER_ADMIN; a rota põe `requireSuperAdmin`) */
 export async function listarContextoRegistrosHandler(req: Request, res: Response): Promise<void> {
   const unitId = texto(req.query.unitId);
   if (!unitId) {
@@ -25,7 +38,7 @@ export async function listarContextoRegistrosHandler(req: Request, res: Response
   }
   const de = data(req.query.de);
   const ate = data(req.query.ate);
-  const antes = data(req.query.antes);
+  const antes = cursor(req.query.antes);
   if (de === 'invalida' || ate === 'invalida' || antes === 'invalida') {
     res.status(400).json({ error: 'data_invalida' });
     return;
@@ -35,6 +48,18 @@ export async function listarContextoRegistrosHandler(req: Request, res: Response
     res.status(400).json({ error: 'canal_invalido' });
     return;
   }
+  // `conta=ambiente` = a conta do ambiente (linha com conta nula)
+  const contaTxt = texto(req.query.conta);
+  const conta = contaTxt === 'ambiente' ? null : inteiro(req.query.conta);
+  const conversa = inteiro(req.query.conversa);
+  if (conta === 'invalido') {
+    res.status(400).json({ error: 'conta_invalida' });
+    return;
+  }
+  if (conversa === 'invalido') {
+    res.status(400).json({ error: 'conversa_invalida' });
+    return;
+  }
   const filtro: FiltroDosRegistros = {
     unitId,
     de,
@@ -42,8 +67,8 @@ export async function listarContextoRegistrosHandler(req: Request, res: Response
     antes,
     canal: canal as FiltroDosRegistros['canal'],
     threadId: texto(req.query.threadId),
-    conta: inteiro(req.query.conta),
-    conversa: inteiro(req.query.conversa),
+    conta,
+    conversa,
     limite: limiteDaConsulta(req.query.limite),
   };
   res.json(await listarRegistros(banco, filtro));

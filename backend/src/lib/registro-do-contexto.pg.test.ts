@@ -94,7 +94,9 @@ test('o compositor REAL do Kommo com coletor: cada fonte com a situação certa,
   assert.equal(fonte(linha, 'conversa_com_outra_sofia')!.situacao, 'vazia');
   assert.ok(fonte(linha, 'etapa_do_cartao'));
   assert.ok(fonte(linha, 'licoes'));
-  assert.deepEqual(linha.faltas, [], 'nada falhou nem foi cortado');
+  // a unidade do teste não tem credencial do Kommo: a leitura da etapa do cartão lança e o serviço devolve null. Antes aparecia «vazia»; agora é «falhou» (é a única falta)
+  assert.equal(fonte(linha, 'etapa_do_cartao')!.situacao, 'falhou');
+  assert.deepEqual(linha.faltas, ['etapa_do_cartao'], 'só a etapa (sem credencial do Kommo) falhou; nada foi cortado');
 });
 
 test('o coletor NÃO muda o prompt: o texto montado com e sem coletor é byte a byte o mesmo', { skip: PULAR }, async (ctx) => {
@@ -190,6 +192,11 @@ test('a API de leitura: só SUPER_ADMIN; unitId obrigatório; filtros e detalhe'
     assert.equal((await get('/contexto-registros')).status, 400, 'sem unidade não há consulta');
     assert.equal((await get(`/contexto-registros?unitId=${unidadeA.id}&canal=outro`)).status, 400);
     assert.equal((await get(`/contexto-registros?unitId=${unidadeA.id}&de=ontem`)).status, 400);
+    assert.equal((await get(`/contexto-registros?unitId=${unidadeA.id}&conta=abc`)).status, 400, 'conta inválida não vira «a unidade inteira»');
+    assert.equal((await get(`/contexto-registros?unitId=${unidadeA.id}&conversa=-3`)).status, 400);
+    assert.equal((await get(`/contexto-registros?unitId=${unidadeA.id}&conversa=1.5`)).status, 400);
+    assert.equal((await get(`/contexto-registros?unitId=${unidadeA.id}&antes=ontem`)).status, 400);
+    assert.equal((await get(`/contexto-registros?unitId=${unidadeA.id}&conta=ambiente`)).status, 200, 'conta=ambiente filtra a conta do ambiente (conta nula)');
     const lista = await get(`/contexto-registros?unitId=${unidadeA.id}&threadId=unit-ctx-a-lead-111`);
     assert.equal(lista.status, 200);
     assert.equal(lista.corpo.registros.length, 1);
@@ -210,6 +217,131 @@ test('a API de leitura: só SUPER_ADMIN; unitId obrigatório; filtros e detalhe'
   const rotas = readFileSync(new URL('../routes/api.routes.ts', import.meta.url), 'utf8');
   assert.match(rotas, /apiRouter\.get\('\/contexto-registros', requireSuperAdmin, listarContextoRegistrosHandler\)/);
   assert.match(rotas, /apiRouter\.get\('\/contexto-registros\/:id', requireSuperAdmin, detalheDoContextoRegistroHandler\)/);
+});
+
+test('paginação por cursor «data|id»: três linhas no MESMO milissegundo, duas páginas, nenhuma perdida e nenhuma repetida', { skip: PULAR }, async (ctx) => {
+  if (pular(ctx)) return;
+  const { listarRegistros } = await import('./registro-do-contexto-leitura.js');
+  const banco = prisma as unknown as import('./registro-do-contexto-leitura.js').BancoDeLeitura;
+  const u = await prisma.unit.create({ data: { slug: 'ctx-pag', name: 'Clínica Paginação' } });
+  const instante = new Date('2026-12-09T12:00:00.000Z');
+  for (const id of ['pag-a', 'pag-b', 'pag-c']) {
+    await prisma.contextoRegistro.create({ data: { id, unitId: u.id, canal: 'chatwoot', fontes: [], faltas: [], createdAt: instante } as never });
+  }
+  await prisma.contextoRegistro.create({ data: { id: 'pag-z-sem-conta', unitId: u.id, canal: 'chatwoot', contaChatwoot: null, conversaChatwoot: 9, fontes: [], faltas: [], createdAt: new Date('2026-12-09T11:00:00.000Z') } as never });
+  const p1 = await listarRegistros(banco, { unitId: u.id, limite: 2 });
+  assert.deepEqual(p1.registros.map((r) => r.id), ['pag-c', 'pag-b']);
+  assert.equal(p1.proximo, `${instante.toISOString()}|pag-b`);
+  const [em, id] = p1.proximo!.split('|');
+  const p2 = await listarRegistros(banco, { unitId: u.id, limite: 2, antes: { em: new Date(em!), id } });
+  assert.deepEqual(p2.registros.map((r) => r.id), ['pag-a', 'pag-z-sem-conta'], 'a linha do mesmo milissegundo que ficou para a 2ª página aparece');
+  // conta nula (a do ambiente) também se filtra
+  assert.deepEqual((await listarRegistros(banco, { unitId: u.id, conta: null, conversa: 9, limite: 5 })).registros.map((r) => r.id), ['pag-z-sem-conta']);
+});
+
+test('byte a byte com VÁRIOS modelos e lições: com e sem coletor o texto é o mesmo (a ordem das listas não muda), e cada fonte conta o que entrou', { skip: PULAR }, async (ctx) => {
+  if (pular(ctx)) return;
+  const { composeSystemPromptPartsForUnit, composeSystemPromptForUnit, composeSystemPromptEmPartesForUnit } = await import('../agent/prompt-composer.js');
+  const { ColetorDoContexto } = await import('./registro-do-contexto.js');
+  const u = await prisma.unit.create({ data: { slug: 'ctx-c', name: 'Clínica C', kommoSubdomain: 'conta-c' } });
+  for (const [i, nomeModelo] of ['Boas-vindas', 'Endereço', 'Convênios'].entries()) {
+    await prisma.messageTemplate.create({ data: { unitId: u.id, name: nomeModelo, triggerKeywords: [`gatilho${i}`], response: `resposta inventada ${i}` } });
+  }
+  for (const [i, regra] of ['primeira regra inventada', 'segunda regra inventada', 'terceira regra inventada'].entries()) {
+    await prisma.unitLesson.create({ data: { unitId: u.id, content: regra, enabled: true, createdAt: new Date(Date.UTC(2026, 11, 1, 12, i)) } });
+  }
+  await prisma.leadMemory.create({ data: { unitId: u.id, leadId: '444', summary: 'resumo inventado', facts: { queixa: 'lombar' } } });
+  const agora = new Date('2026-12-10T15:00:00Z');
+  const base = { unit: u, userMessage: 'bom dia', isFirstTurn: false, leadId: 444, agora };
+  const novoColetor = () => new ColetorDoContexto({ unitId: u.id, slug: u.slug, canal: 'kommo' });
+
+  const sem = await composeSystemPromptPartsForUnit(base);
+  const c1 = novoColetor();
+  const com = await composeSystemPromptPartsForUnit({ ...base, coletor: c1 });
+  assert.deepEqual(com, sem);
+  // os modelos saem por nome (Boas-vindas, Convênios, Endereço = respostas 0, 2, 1): é a ordem que o coletor não pode mexer
+  const pos = (t: string) => sem.cacheable.indexOf(t);
+  assert.ok(pos('resposta inventada 0') > 0 && pos('resposta inventada 0') < pos('resposta inventada 2') && pos('resposta inventada 2') < pos('resposta inventada 1'), 'os modelos saem em ordem de nome');
+  assert.equal(await composeSystemPromptForUnit({ ...base, coletor: novoColetor() }), await composeSystemPromptForUnit(base));
+  // o caminho do Atende (sem cartão): o compositor em partes não serve prompt com lead
+  const doAtende = { ...base, leadId: undefined };
+  assert.deepEqual(await composeSystemPromptEmPartesForUnit({ ...doAtende, coletor: novoColetor() } as never), await composeSystemPromptEmPartesForUnit(doAtende as never));
+
+  const linha = c1.paraGravar();
+  assert.equal(fonte(linha, 'modelos_de_mensagem')!.situacao, 'usada');
+  assert.equal(fonte(linha, 'modelos_de_mensagem')!.quantidade, 3);
+  assert.equal(fonte(linha, 'licoes')!.situacao, 'usada');
+  assert.equal(fonte(linha, 'licoes')!.quantidade, 3);
+  assert.equal(fonte(linha, 'memoria_do_lead')!.situacao, 'usada');
+});
+
+test('a situação sai do que ENTROU no prompt: paciente da franquia sem nada a dizer = «vazia»; consulta cancelada entra; Kommo que falha na etapa = «falhou», também no turno seguinte (cache)', { skip: PULAR }, async (ctx) => {
+  if (pular(ctx)) return;
+  const { mock } = await import('node:test');
+  const { composeSystemPromptPartsForUnit } = await import('../agent/prompt-composer.js');
+  const { ColetorDoContexto } = await import('./registro-do-contexto.js');
+  const { SpineService } = await import('../services/spine.service.js');
+  const { KommoClient } = await import('../services/kommo.service.js');
+  const u = await prisma.unit.create({
+    data: { slug: 'ctx-d', name: 'Clínica D', kommoSubdomain: 'conta-d', kommoAccessToken: 'token-inventado', spineEnabled: true, spineToken: 'token-spine-inventado' },
+  });
+  const cartoes = { vazio: 333, falha: 334, comTexto: 335 };
+  for (const [leadId, idClient, idSchedule] of [[cartoes.vazio, 5001, 9001], [cartoes.falha, 5002, 9002], [cartoes.comTexto, 5003, 9003]] as const) {
+    await prisma.spineLeadLink.create({ data: { unitId: u.id, kommoLeadId: leadId, spineIdClient: idClient, spineIdSchedule: idSchedule, agendadoPara: '2026-12-01T10:00' } });
+  }
+  const consultaCancelada = (idSchedule: number) => ({ idSchedule, idStatus: SpineService.SPINE_STATUS.DESMARCADO, dayLocal: '2026-12-01', timeLocal: '10:00', physicalTherapist: null, clientName: null });
+  const ficha = (extra: Record<string, unknown>) => ({ ok: true, data: { client: { schedules: [], treatments: [], ...extra } } });
+  let kommoForaDoAr = true;
+  mock.method(SpineService, 'searchSchedules', async () => ({ ok: true, data: { schedules: [consultaCancelada(9001), consultaCancelada(9002), consultaCancelada(9003)] } }) as never);
+  mock.method(SpineService, 'getClient', async (_u: unknown, idClient: number) => {
+    if (idClient === 5001) return ficha({}) as never; // paciente sem consulta, sem tratamento e sem atendimento: nada a dizer
+    if (idClient === 5002) return { ok: false, error: 'franquia fora do ar' } as never;
+    return ficha({ schedules: [{ idSchedule: 1, idStatus: SpineService.SPINE_STATUS.AGENDADO, dayLocal: '2099-01-05', timeLocal: '10:00', categoryName: 'AVALIACAO', dateAttendanceUtc: '2099-01-05T13:00:00Z', physicalTherapist: null }] }) as never;
+  });
+  mock.method(KommoClient.prototype, 'getLead', async () => {
+    if (kommoForaDoAr) throw new Error('kommo fora do ar');
+    return { id: 1, name: 'cartao inventado' } as never; // cartão sem etapa: «não há o que dizer», não é falha
+  });
+  try {
+    const compor = async (leadId: number) => {
+      const c = new ColetorDoContexto({ unitId: u.id, slug: u.slug, canal: 'kommo', threadId: `ctx-d-${leadId}` });
+      await composeSystemPromptPartsForUnit({ unit: u, userMessage: 'bom dia', isFirstTurn: false, leadId, agora: new Date('2026-12-10T15:00:00Z'), coletor: c });
+      return c.paraGravar() as { fontes: unknown; faltas: string[] };
+    };
+
+    // 1) a franquia devolveu o paciente, mas sem nada a dizer: o texto sai vazio, então «usada» seria mentira
+    const vazio = await compor(cartoes.vazio);
+    const pf = fonte(vazio, 'paciente_na_franquia')!;
+    assert.equal(pf.situacao, 'vazia');
+    assert.equal(pf.detalhe, 'nada_a_dizer');
+    assert.equal(pf.quantidade, 0);
+    assert.equal(pf.total_disponivel, 1, 'a leitura trouxe o paciente; só não rendeu texto');
+    assert.equal(fonte(vazio, 'consulta_do_lead')!.situacao, 'usada', 'a consulta cancelada entrou no prompt');
+
+    // 2) a franquia FALHA: «falhou», nunca «vazia» (e é falta)
+    const falhou = await compor(cartoes.falha);
+    assert.equal(fonte(falhou, 'paciente_na_franquia')!.situacao, 'falhou');
+    assert.ok(falhou.faltas.includes('paciente_na_franquia'));
+
+    // 3) o paciente com agendamento de futuro: o bloco entrou
+    const comTexto = await compor(cartoes.comTexto);
+    assert.equal(fonte(comTexto, 'paciente_na_franquia')!.situacao, 'usada');
+    assert.equal(fonte(comTexto, 'paciente_na_franquia')!.quantidade, 1);
+
+    // 4) Kommo fora do ar: a etapa do cartão é «falhou» (o serviço devolve null e guarda o null)...
+    assert.equal(fonte(vazio, 'etapa_do_cartao')!.situacao, 'falhou');
+    assert.ok(vazio.faltas.includes('etapa_do_cartao'));
+    // ...e o turno SEGUINTE, servido pelo cache de 90 s do serviço, continua «falhou» (não vira «vazia»)
+    const seguinte = await compor(cartoes.vazio);
+    assert.equal(fonte(seguinte, 'etapa_do_cartao')!.situacao, 'falhou', 'cache de uma falha continua dizendo falha');
+
+    // 5) Kommo no ar e cartão sem etapa: aí sim «vazia»
+    kommoForaDoAr = false;
+    const outro = await compor(cartoes.comTexto + 1);
+    assert.equal(fonte(outro, 'etapa_do_cartao')!.situacao, 'vazia');
+  } finally {
+    mock.restoreAll();
+  }
 });
 
 test('memória do lead que LANÇA (a tabela some): a fonte vira «falhou», o turno segue e o resto do prompt sai igual', { skip: PULAR }, async (ctx) => {
