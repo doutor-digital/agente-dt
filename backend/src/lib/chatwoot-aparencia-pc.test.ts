@@ -2,6 +2,7 @@
 // construções proibidas no modo e a cola com o DOM (atributos `data-pc-*`, nenhum texto do Chatwoot reescrito).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 process.env.KOMMO_SUBDOMAIN ??= 'teste';
 process.env.KOMMO_ACCESS_TOKEN ??= 'token-de-teste-123';
@@ -98,7 +99,13 @@ test('PC CSS: cada conserto está no CSS (1 a 13 da varredura)', () => {
   tem(`${P} .reply-box .emoji-dialog{width:22rem!important;max-width:100%;`, 'seletor de emoji com largura própria (filho de .reply-box__top, não de .left-wrap)');
   tem('left:0!important;right:auto!important;top:auto!important;bottom:calc(100% + 8px)!important', 'seletor de emoji acima da pílula e dentro da coluna');
   assert.ok(!CSS_PC.includes('.left-wrap > .emoji-dialog'), 'o seletor antigo nunca casou');
-  assert.ok(/@media \(min-width:768px\)\{\n[^\n]*\.reply-box \.emoji-dialog\{width:22rem/.test(CSS_PC), 'só no computador: no celular o seletor do Chatwoot já cabe e a regra o empurrava para fora da tela (medido em 360 px)');
+  // emoji espremido (151 px a 768 px, 123 px a 1100 px com painel, medido em produção): quem ancora a janela é a pílula (.reply-box), não .reply-box__top (que começa ~102 px dentro dela). A largura é a MENOR entre 22 rem e a pílula, SEM piso (medido: 319 px a 768 px, 291 px a 1100 px com painel): o min-width:min(17rem,100%) nunca age, porque a largura já é no mínimo isso. Só compara texto de CSS: a prova é a medida na tela
+  const emo = CSS_PC.slice(CSS_PC.indexOf('@media (min-width:768px){\n' + P + ' .reply-box__top:has(> .emoji-dialog)'));
+  assert.ok(emo.startsWith('@media (min-width:768px){\n' + P + ' .reply-box__top:has(> .emoji-dialog){position:static!important}\n' + P + ' .reply-box .emoji-dialog{width:22rem!important;max-width:100%;min-width:min(17rem,100%);'), 'a pílula ancora o seletor; a largura é min(22rem, pílula)');
+  assert.ok(!/nunca menos de ~?17 ?rem/.test(CSS_PC) && !/piso de 17/.test(CSS_PC), 'o texto não promete um piso de 17 rem que o CSS não tem (o min-width nunca age)');
+  assert.ok(/left:0!important;right:auto!important/.test(emo.slice(0, emo.indexOf('\n}'))), 'na borda esquerda da pílula');
+  assert.ok(!/const FONTE\b/.test(readFileSync(new URL('./chatwoot-aparencia-pc.ts', import.meta.url), 'utf8')), 'constante FONTE sem uso removida');
+  assert.ok(/@media \(min-width:768px\)\{\n[^\n]*\.reply-box__top:has/.test(CSS_PC), 'só no computador: no celular o seletor do Chatwoot já cabe e a regra o empurrava para fora da tela (medido em 360 px)');
   tem(`${P} .emoji-dialog h5[data-pc-cat]::after{content:attr(data-pc-cat)`, 'categorias em português');
   // 9. atributos
   tem(`${P} [data-pc-rotulo]::after{content:attr(data-pc-rotulo)`, 'rótulo do atributo');
@@ -145,14 +152,14 @@ class No {
   removeAttribute(a: string) { this.attrs.delete(a); }
   hasAttribute(a: string) { return this.attrs.has(a); }
   querySelector(s: string) { return (this.filhos.get(s) ?? [])[0] ?? null; }
-  closest(s: string): No | null { return s === '.px-4.py-3' ? (this.cartao ?? null) : null; }
-  cartao?: No;
+  closest(s: string): No | null { return s === '.px-4.py-3' ? (this.cartao ?? null) : s === '.resolve-actions' ? (this.acoes ?? null) : null; }
+  cartao?: No; acoes?: No;
 }
 function cena(rotulo: string, valor: string, categoria = 'Smileys & Emotion') {
   const r = new No(rotulo), v = new No(valor), linha = new No('');
   linha.filhos.set('span.font-medium', [r]); linha.filhos.set('span.min-w-0.text-sm', [v]);
   const h5 = new No(categoria);
-  const doc = { _ligada: true, querySelectorAll: (s: string): No[] => s === 'div.group\\/attribute' ? [linha] : s === '.emoji-dialog h5' ? [h5] : s.startsWith('[data-pc-') ? [r, v, h5].filter((n) => n.hasAttribute(s.slice(1, -1))) : [] };
+  const doc = { _ligada: true, documentElement: { hasAttribute: (_a: string) => false }, querySelectorAll: (s: string): No[] => s === 'div.group\\/attribute' ? [linha] : s === '.emoji-dialog h5' ? [h5] : s.startsWith('[data-pc-') ? [r, v, h5].filter((n) => n.hasAttribute(s.slice(1, -1))) : [] };
   const ctx = new Function('LPC', 'document', 'visualWap', `${GLUE_PC_JS}\nreturn { atualizarPc, limparPc, estado: () => pcAtivo };`)(LP, doc, () => doc._ligada) as { atualizarPc(): void; limparPc(): void; estado(): boolean };
   return { r, v, h5, doc, ...ctx };
 }
@@ -195,7 +202,7 @@ test('PC no modo inteiro: o nome das funções puras não colide com o da pesqui
 function cenaConversa(rotulo: string, valor: string) {
   const r = new No(rotulo), p = new No(valor), cartao = new No('');
   r.cartao = cartao; cartao.filhos.set(':scope > div > .flex.group > p', [p]);
-  const doc = { _ligada: true, querySelectorAll: (s: string): No[] => s === '.px-4.py-3 > .flex.items-center > h4 span.font-medium' ? [r] : s.startsWith('[data-pc-') ? [r, p].filter((n) => n.hasAttribute(s.slice(1, -1))) : [] };
+  const doc = { _ligada: true, documentElement: { hasAttribute: (_a: string) => false }, querySelectorAll: (s: string): No[] => s === '.px-4.py-3 > .flex.items-center > h4 span.font-medium' ? [r] : s.startsWith('[data-pc-') ? [r, p].filter((n) => n.hasAttribute(s.slice(1, -1))) : [] };
   const ctx = new Function('LPC', 'document', 'visualWap', `${GLUE_PC_JS}\nreturn { atualizarPc, limparPc };`)(LP, doc, () => doc._ligada) as { atualizarPc(): void; limparPc(): void };
   return { r, p, doc, ...ctx };
 }
@@ -240,4 +247,43 @@ test('PC DOM (painel da conversa): a descrição do atributo (balão ao lado do 
   assert.equal(c.r.getAttribute('data-pc-rotulo'), 'Criado em', 'só o 1º texto vira rótulo');
   assert.equal(c.r.getAttribute('title'), 'Kommo: criado_em', 'a dica também é só o nome original');
   assert.equal(c.p.getAttribute('data-pc-valor'), '24/06/2026');
+});
+
+// «Arquivar» compacto vira só o ícone (texto display:none): o botão ganha nome e dica só enquanto compacto, e os perde ao sair do compacto ou ao desligar a aparência
+function cenaArquivar(rotulo: 'arq' | 'des') {
+  const b = new No(''), ra = new No(''), marcas = new Set<string>(['data-dd-wa-cab-compacto']);
+  ra.attrs.set('data-wap-arq', rotulo); ra.filhos.set(':scope > div > button:first-of-type', [b]); b.acoes = ra;
+  const doc = {
+    _ligada: true, documentElement: { hasAttribute: (a: string) => marcas.has(a) },
+    querySelectorAll: (s: string): No[] => s === '.resolve-actions[data-wap-arq]' ? [ra] : s === '[data-pc-arq]' ? (b.hasAttribute('data-pc-arq') ? [b] : []) : [],
+  };
+  const ctx = new Function('LPC', 'document', 'visualWap', `${GLUE_PC_JS}\nreturn { atualizarPc, limparPc };`)(LP, doc, () => doc._ligada) as { atualizarPc(): void; limparPc(): void };
+  return { b, marcas, doc, ...ctx };
+}
+
+test('PC DOM: «Arquivar» compacto ganha nome e dica (só enquanto compacto); «Desarquivar» também; some ao sair do compacto e ao desligar', () => {
+  const c = cenaArquivar('arq'); c.atualizarPc();
+  assert.equal(c.b.getAttribute('aria-label'), 'Arquivar'); assert.equal(c.b.getAttribute('title'), 'Arquivar');
+  c.marcas.delete('data-dd-wa-cab-compacto'); c.atualizarPc();
+  for (const a of ['aria-label', 'title', 'data-pc-arq']) assert.equal(c.b.hasAttribute(a), false, 'fora do compacto: ' + a);
+  const d = cenaArquivar('des'); d.atualizarPc();
+  assert.equal(d.b.getAttribute('aria-label'), 'Desarquivar');
+  d.doc._ligada = false; d.atualizarPc();
+  for (const a of ['aria-label', 'title', 'data-pc-arq']) assert.equal(d.b.hasAttribute(a), false, 'aparência desligada: ' + a);
+});
+
+test('PC DOM: o nome do botão «Arquivar» não é regravado a cada volta do laço', () => {
+  const c = cenaArquivar('arq'); let gravacoes = 0; const sa = c.b.setAttribute.bind(c.b); c.b.setAttribute = (a: string, v: string) => { gravacoes++; sa(a, v); };
+  c.atualizarPc(); c.atualizarPc(); c.atualizarPc();
+  assert.equal(gravacoes, 3, 'três atributos, uma vez só');
+});
+
+test('PC DOM: o Vue reaproveita o botão para outro rótulo (o lote 3 tira data-wap-arq): o nome «Arquivar» velho sai do botão', () => {
+  const c = cenaArquivar('arq'); c.atualizarPc();
+  assert.equal(c.b.getAttribute('aria-label'), 'Arquivar');
+  c.b.acoes!.removeAttribute('data-wap-arq');
+  // a .resolve-actions deixa de casar com '.resolve-actions[data-wap-arq]': só a varredura do botão marcado o alcança
+  c.doc.querySelectorAll = (s: string): No[] => s === '[data-pc-arq]' ? (c.b.hasAttribute('data-pc-arq') ? [c.b] : []) : [];
+  c.atualizarPc();
+  for (const a of ['aria-label', 'title', 'data-pc-arq']) assert.equal(c.b.hasAttribute(a), false, 'rótulo trocado: ' + a);
 });
