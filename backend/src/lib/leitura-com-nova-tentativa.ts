@@ -55,8 +55,8 @@ const MAX_FALHAS_RECENTES = 2000;
 const chaveDoFreio = (unidade: string, leadId: number, fonte: FonteLida): string => `${unidade}:${leadId}:${fonte}`;
 
 /**
- * Solta o freio de 10 s de UMA fonte de UM cartão numa unidade. Quem muda o dado no meio do turno (a ferramenta que marca a consulta chama `esqueceConsulta`; quem move o cartão
- * chama `invalidarEtapa`) chama isto, senão a volta seguinte do prompt não leria a fonte e continuaria com o aviso, escondendo o que a Sofia acabou de fazer.
+ * Solta o freio de 10 s de UMA fonte de UM cartão numa unidade. Quem muda o dado no meio do turno (a ferramenta que marca a consulta chama `esqueceConsulta`; os robôs que movem o cartão
+ * — parados, perdido-reabre, fecha-quente-morno — chamam `invalidarEtapa`; o `mover_etapa` da Sofia NÃO chama, e o aviso da etapa pode durar até 90 s) chama isto, senão a volta seguinte do prompt não leria a fonte e continuaria com o aviso, escondendo o que a Sofia acabou de fazer.
  */
 export function soltarFreioDaFonte(unitId: string, leadId: number, fonte: FonteLida): void {
   FALHAS_RECENTES.delete(chaveDoFreio(unitId, leadId, fonte));
