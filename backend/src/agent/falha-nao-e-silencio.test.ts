@@ -235,21 +235,42 @@ test('etapa: falha duas vezes = aviso da etapa no prompt; sem etapa a franquia n
   assert.equal(f?.detalhe, 'falhou_apos_nova_tentativa');
 });
 
-test('etapa: a falha NÃO fica guardada como «vazia»: o turno seguinte lê de novo (e o chamador de sempre continua guardando a falha, como antes)', async () => {
+test('etapa: a falha NÃO fica guardada como «vazia» por 90 s: passada a janela curta do freio (10 s), o turno seguinte lê de novo e o bloco volta', async () => {
   ligar();
   const cartao = novoCartao();
   const c1 = coletorFalso();
   await montar(roteiro({ etapa: ['erro', 'erro', 'ok'] }), { leadId: cartao, coletor: c1 });
   assert.equal(fonteDe(c1, 'etapa_do_cartao')?.situacao, 'falhou');
-  const antes = chamadas.etapa;
-  // próximo turno do MESMO cartão, dentro dos 90 s: com a chave ligada o Kommo respondeu e o bloco volta
+  assert.equal(chamadas.etapa, 2);
+  // próximo turno do MESMO cartão, 11 s depois (bem antes dos 90 s do cache de sempre): o Kommo voltou e o bloco volta
+  mock.timers.enable({ apis: ['Date'], now: Date.now() + 11_000 });
+  try {
+    const c2 = coletorFalso();
+    const getLead = mock.method(KommoClient.prototype, 'getLead', async () => ({ id: 1, name: TITULO_DO_CARTAO, status_id: 111, pipeline_id: 1 }));
+    const p2 = await composeSystemPromptPartsForUnit({ unit: unidade(), leadId: cartao, userMessage: 'oi', agora: AGORA, coletor: c2 });
+    assert.equal(getLead.mock.callCount(), 1, 'leu o Kommo de novo, não serviu a falha do cache');
+    assert.ok(TAG_ETAPA.test(p2.dynamic), 'a falha do turno anterior não virou «sem etapa» por 90 s');
+    assert.equal(fonteDe(c2, 'etapa_do_cartao')?.situacao, 'usada');
+    assert.ok(!p2.dynamic.includes('leitura_que_falhou'));
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test('etapa: a volta SEGUINTE do mesmo turno (o prompt é remontado a cada ferramenta) não lê de novo nem repete a espera: o aviso segue e o registro diz que a falha é recente', async () => {
+  ligar();
+  const cartao = novoCartao();
+  await montar(roteiro({ etapa: ['erro'], agendado: true }), { leadId: cartao });
+  assert.equal(chamadas.etapa, 2, '1ª passada: leitura + 1 nova tentativa');
   const c2 = coletorFalso();
-  mock.method(KommoClient.prototype, 'getLead', async () => ({ id: 1, name: TITULO_DO_CARTAO, status_id: 111, pipeline_id: 1 }));
+  const getLead = mock.method(KommoClient.prototype, 'getLead', async () => ({ id: 1, name: TITULO_DO_CARTAO, status_id: 111, pipeline_id: 1 }));
+  const t0 = Date.now();
   const p2 = await composeSystemPromptPartsForUnit({ unit: unidade(), leadId: cartao, userMessage: 'oi', agora: AGORA, coletor: c2 });
-  assert.equal(antes, 2);
-  assert.ok(TAG_ETAPA.test(p2.dynamic), 'a falha do turno anterior não virou «sem etapa» por 90 s');
-  assert.equal(fonteDe(c2, 'etapa_do_cartao')?.situacao, 'usada');
-  assert.ok(!p2.dynamic.includes('leitura_que_falhou'));
+  assert.ok(Date.now() - t0 < 1000, 'sem pausa nem espera');
+  assert.equal(getLead.mock.callCount(), 0, '2ª passada não pergunta ao Kommo');
+  assert.ok(p2.dynamic.includes(AVISO_POR_FONTE.etapa), 'o aviso segue');
+  assert.equal(fonteDe(c2, 'etapa_do_cartao')?.situacao, 'falhou');
+  assert.equal(fonteDe(c2, 'etapa_do_cartao')?.detalhe, 'falha_recente_nao_leu_de_novo');
 });
 
 test('etapa: a falha de quem tem a chave ligada também não fica guardada para os OUTROS chamadores (o grafo, os workers): eles leem o Kommo de novo em vez de receber «sem etapa»', async () => {
@@ -270,7 +291,7 @@ test('franquia: a nova tentativa funcionou mas a ficha não tem nada a dizer = `
   assert.ok(!p.tudo.includes('leitura_que_falhou'));
   const f = fonteDe(c, 'paciente_na_franquia');
   assert.equal(f?.situacao, 'vazia');
-  assert.equal(f?.detalhe, 'nova_tentativa_deu_certo');
+  assert.equal(f?.detalhe, 'nada_a_dizer', 'o motivo que o registro já dava vale mais que o fato da nova tentativa (que fica no log)');
 });
 
 test('etapa, chave DESLIGADA: a falha segue guardada por 90 s como antes (o 2º turno nem pergunta ao Kommo) — o contrário da chave ligada', async () => {

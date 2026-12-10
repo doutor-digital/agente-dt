@@ -10,7 +10,7 @@
  *  - chave desligada: os pontos de ligação devolvem a mesma promessa / função / objeto;
  *  - os textos dos avisos (e que o registro conhece todos os detalhes novos).
  */
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { AVISO_POR_FONTE, FONTES_COM_AVISO, textoDoAvisoDeLeitura } from './avisos-de-leitura.js';
@@ -18,11 +18,13 @@ import { _semearParaTeste } from './automacoes-estado.js';
 import {
   DESFECHOS,
   FalhaDeLeitura,
+  JANELA_DA_FALHA_MS,
   LIMITE_DA_PRIMEIRA_FALHA_MS,
   LeituraComNovaTentativa,
   PAUSA_MS,
   TETO_DA_NOVA_TENTATIVA_MS,
   TempoEsgotado,
+  _esquecerFalhasRecentesParaTeste,
   avaliarComNovaTentativa,
   comDetalheDaNovaTentativa,
   criarLeituraComNovaTentativa,
@@ -32,6 +34,7 @@ import {
 import { ColetorDoContexto, DETALHES, avaliarPresenca } from './registro-do-contexto.js';
 
 const RAPIDO = { pausaMs: 5, tetoMs: 80, limiteDaPrimeiraFalhaMs: 60 };
+const CARTAO = { slug: 'clinica-de-teste', leadId: 4242 };
 const coletorFalso = () => new ColetorDoContexto({ unitId: 'u1', slug: 'clinica-de-teste', canal: 'kommo' }, { banco: { contextoRegistro: { create: async () => undefined } } });
 const fonteDe = (c: ColetorDoContexto, nome: string) => (c.paraGravar().fontes as Array<Record<string, unknown>>).find((f) => f.fonte === nome);
 
@@ -122,6 +125,35 @@ test('`podeTentarDeNovo` falso (ex.: o Kommo está freando a conta): não insist
     assert.equal(nt.detalhe('etapa_do_cartao'), 'falhou_sem_nova_tentativa');
     assert.deepEqual(nt.fontesComAviso(), ['etapa']);
   }
+});
+
+test('fonte que acabou de falhar neste cartão não é lida de novo por 10 s (volta de ferramenta, mensagem seguinte); passada a janela, lê e tenta de novo; acerto limpa o freio', async () => {
+  _esquecerFalhasRecentesParaTeste();
+  assert.equal(JANELA_DA_FALHA_MS, 10_000);
+  const falha = async () => { throw new Error('x'); };
+  const nt1 = new LeituraComNovaTentativa({ ...RAPIDO, ...CARTAO });
+  await assert.rejects(nt1.ler('memoria_do_lead', falha));
+  // outra montagem do MESMO turno (outro objeto): não chama a leitura
+  let chamadas = 0;
+  const nt2 = new LeituraComNovaTentativa({ ...RAPIDO, ...CARTAO });
+  await assert.rejects(nt2.ler('memoria_do_lead', async () => { chamadas++; return 1; }), (e: unknown) => e instanceof FalhaDeLeitura);
+  assert.equal(chamadas, 0, 'nem leu');
+  assert.equal(nt2.detalhe('memoria_do_lead'), 'falha_recente_nao_leu_de_novo');
+  assert.deepEqual(nt2.fontesComAviso(), ['memoria'], 'o aviso segue');
+  // outro cartão, e outra fonte do mesmo cartão: não são afetados
+  assert.equal(await new LeituraComNovaTentativa({ ...RAPIDO, slug: 'clinica-de-teste', leadId: 9 }).ler('memoria_do_lead', async () => 5), 5);
+  assert.equal(await new LeituraComNovaTentativa({ ...RAPIDO, ...CARTAO }).ler('etapa_do_cartao', async () => 6), 6);
+  // passada a janela lê de novo, e o acerto limpa o freio
+  mock.timers.enable({ apis: ['Date'], now: Date.now() + JANELA_DA_FALHA_MS + 1000 });
+  try {
+    const nt3 = new LeituraComNovaTentativa({ ...RAPIDO, ...CARTAO });
+    assert.equal(await nt3.ler('memoria_do_lead', async () => 7), 7);
+    assert.equal(nt3.detalhe('memoria_do_lead'), null);
+    assert.equal(await new LeituraComNovaTentativa({ ...RAPIDO, ...CARTAO }).ler('memoria_do_lead', async () => 8), 8, 'depois do acerto, lê sempre');
+  } finally {
+    mock.timers.reset();
+  }
+  _esquecerFalhasRecentesParaTeste();
 });
 
 test('leu de primeira: uma leitura só, nada anotado, nenhum aviso', async () => {

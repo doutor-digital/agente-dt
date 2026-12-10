@@ -17,7 +17,11 @@
  *    (timeout de 15 s do Kommo, 30 s da franquia): tentar de novo dobraria uma espera que já foi longa, então vai direto ao aviso;
  *  - espera `PAUSA_MS` = 150 ms antes (dá tempo de a conexão se refazer; sem pausa a 2ª tentativa bate no mesmo soluço);
  *  - a 2ª tentativa tem teto PRÓPRIO de `TETO_DA_NOVA_TENTATIVA_MS` = 2 s. Pior caso de atraso que a chave acrescenta a UMA fonte: 150 ms + 2 s, e só quando a fonte já
- *    está falhando; as fontes são lidas em paralelo, então o turno paga o pior delas, não a soma. No caso comum (soluço de banco) a 2ª leitura leva dezenas de ms.
+ *    está falhando. Memória, consulta e etapa são lidas em paralelo (o turno paga a pior delas); o paciente na franquia é lido DEPOIS delas (precisa da etapa), então com etapa E
+ *    franquia falhando o pior caso soma os dois (cerca de 4,3 s). No caso comum (soluço de banco) a 2ª leitura leva dezenas de ms.
+ *  - a fonte que acabou de falhar (duas vezes, ou lenta) fica «aberta» por `JANELA_DA_FALHA_MS` = 10 s neste cartão: a volta seguinte do MESMO turno (o prompt é remontado a cada
+ *    volta de ferramenta) e a mensagem seguinte não leem de novo nem repetem a espera; o aviso segue (Nygard: circuit breaker). Sem isto, uma queda do Kommo viraria 2 chamadas
+ *    por mensagem e por volta, e +2,15 s em cada volta. Passada a janela, lê e tenta de novo como na 1ª vez.
  *  - a etapa do cartão não insiste enquanto o Kommo está freando a conta (429/403: a fila dele já espera mais que o teto): uma 2ª chamada só pioraria o freio (`podeTentarDeNovo`);
  *  - uma vez só: nunca um laço. Fonte que falhou duas vezes vira aviso, não terceira tentativa (Nygard: fail fast).
  *
@@ -37,6 +41,19 @@ export const PAUSA_MS = 150;
 export const TETO_DA_NOVA_TENTATIVA_MS = 2000;
 /** A 1ª falha que levou mais que isto não é soluço: não se tenta de novo. */
 export const LIMITE_DA_PRIMEIRA_FALHA_MS = 3000;
+/** Fonte que falhou de vez fica «aberta» por este tempo neste cartão: ninguém lê de novo nem tenta de novo até passar (as voltas de ferramenta do mesmo turno incluídas). */
+export const JANELA_DA_FALHA_MS = 10_000;
+
+/**
+ * Quando cada fonte falhou de vez, por cartão (`unidade:cartão:fonte`). Estado em memória do processo: some no restart, e é só um freio (nunca é lido como dado).
+ * Sem unidade ou cartão na chave não há freio (o teste sem identificação não divide estado).
+ */
+const FALHAS_RECENTES = new Map<string, number>();
+const MAX_FALHAS_RECENTES = 2000;
+/** Só para o teste: esquece as falhas recentes. */
+export function _esquecerFalhasRecentesParaTeste(): void {
+  FALHAS_RECENTES.clear();
+}
 
 /** As fontes do Kommo que esta chave cobre (os mesmos nomes do registro do contexto). */
 export const FONTES_LIDAS = ['memoria_do_lead', 'consulta_do_lead', 'etapa_do_cartao', 'paciente_na_franquia'] as const;
@@ -57,7 +74,7 @@ const AVISO_DA_FONTE: Readonly<Record<FonteLida, FonteComAviso>> = {
 const ANOTA_NO_REGISTRO: ReadonlySet<FonteLida> = new Set<FonteLida>(['memoria_do_lead', 'consulta_do_lead', 'etapa_do_cartao']);
 
 /** Os desfechos, que são também detalhes do registro do contexto (o teste confere que todos estão em `DETALHES`). */
-export const DESFECHOS = ['nova_tentativa_deu_certo', 'falhou_apos_nova_tentativa', 'nova_tentativa_estourou_o_tempo', 'falhou_sem_nova_tentativa'] as const satisfies readonly DetalheDaFonte[];
+export const DESFECHOS = ['nova_tentativa_deu_certo', 'falhou_apos_nova_tentativa', 'nova_tentativa_estourou_o_tempo', 'falhou_sem_nova_tentativa', 'falha_recente_nao_leu_de_novo'] as const satisfies readonly DetalheDaFonte[];
 export type DesfechoDaLeitura = (typeof DESFECHOS)[number];
 
 /** A leitura falhou sem lançar (o serviço engole o erro e devolve `null`): quem chama a transforma nisto para a nova tentativa enxergá-la. */
@@ -141,12 +158,22 @@ export class LeituraComNovaTentativa {
    */
   async ler<T>(nome: FonteLida, fn: () => Promise<T>, opcoes: OpcoesDaLeitura = {}): Promise<T> {
     const inicio = Date.now();
+    const chave = this.chaveDaFalha(nome);
+    const falhouHaPouco = chave ? FALHAS_RECENTES.get(chave) : undefined;
+    if (falhouHaPouco !== undefined && inicio - falhouHaPouco >= 0 && inicio - falhouHaPouco < JANELA_DA_FALHA_MS) {
+      // acabou de falhar neste cartão: não lê de novo (nem espera de novo); o aviso segue valendo
+      this.marcarFalha(nome, 'falha_recente_nao_leu_de_novo', 0);
+      throw new FalhaDeLeitura(nome);
+    }
     try {
-      return await fn();
+      const valor = await fn();
+      if (chave) FALHAS_RECENTES.delete(chave);
+      return valor;
     } catch (primeira) {
       const gastou = Date.now() - inicio;
       if (gastou >= this.limiteMs || !this.valeTentarDeNovo(opcoes)) {
-        this.marcarFalha(nome, 'falhou_sem_nova_tentativa', Date.now() - inicio);
+        this.marcarFalha(nome, 'falhou_sem_nova_tentativa', gastou);
+        this.lembrarDaFalha(chave);
         throw primeira;
       }
       this.avisarNoLog(nome, 'a 1ª leitura falhou; tentando de novo uma vez', gastou, 'info'); // info: só o desfecho final vira WARN (que vai para o banco)
@@ -154,13 +181,26 @@ export class LeituraComNovaTentativa {
       try {
         const valor = await comTeto(fn, this.tetoMs);
         this.desfechos.set(nome, 'nova_tentativa_deu_certo');
+        if (chave) FALHAS_RECENTES.delete(chave);
         this.avisarNoLog(nome, 'a 2ª leitura funcionou', Date.now() - inicio, 'info');
         return valor;
       } catch (segunda) {
         this.marcarFalha(nome, segunda instanceof TempoEsgotado ? 'nova_tentativa_estourou_o_tempo' : 'falhou_apos_nova_tentativa', Date.now() - inicio);
+        this.lembrarDaFalha(chave);
         throw segunda;
       }
     }
+  }
+
+  private chaveDaFalha(nome: FonteLida): string | null {
+    const { slug, leadId } = this.opcoes;
+    return slug && leadId ? `${slug}:${leadId}:${nome}` : null;
+  }
+
+  private lembrarDaFalha(chave: string | null): void {
+    if (!chave) return;
+    if (FALHAS_RECENTES.size >= MAX_FALHAS_RECENTES) FALHAS_RECENTES.clear();
+    FALHAS_RECENTES.set(chave, Date.now());
   }
 
   /** `podeTentarDeNovo` que lança conta como «não pode»: na dúvida, não insiste na fonte. */
@@ -226,18 +266,23 @@ export function lerComNovaTentativa<T>(nt: LeituraComNovaTentativa | null, nome:
   return nt ? nt.ler(nome, fn, opcoes) : fn();
 }
 
-/** Sem leitor devolve a MESMA função `avaliar`; com ele, junta o `detalhe` da nova tentativa à avaliação (a da memória pode já ter o seu: o da nova tentativa vale, é o fato novo). */
+/** Sem leitor devolve a MESMA função `avaliar`; com ele, junta o `detalhe` da nova tentativa à avaliação (sem tomar o lugar do que já diz de onde veio o dado). */
 export function avaliarComNovaTentativa<T>(nt: LeituraComNovaTentativa | null, nome: FonteLida, avaliar: (valor: T) => Omit<DadosDaFonte, 'ms'>): (valor: T) => Omit<DadosDaFonte, 'ms'> {
   if (!nt) return avaliar;
   return (valor: T) => {
     const dados = avaliar(valor);
-    const detalhe = nt.detalhe(nome);
-    return detalhe ? { ...dados, detalhe } : dados;
+    return juntarDetalhe(dados, nt.detalhe(nome));
   };
 }
 
-/** Sem leitor devolve o MESMO objeto; com ele, o `detalhe` da nova tentativa entra nos dados da fonte. */
+/** Sem leitor devolve o MESMO objeto; com ele, o `detalhe` da nova tentativa entra nos dados da fonte (mesma regra de `avaliarComNovaTentativa`). */
 export function comDetalheDaNovaTentativa(nt: LeituraComNovaTentativa | null, nome: FonteLida, dados: DadosDaFonte): DadosDaFonte {
-  const detalhe = nt?.detalhe(nome);
-  return detalhe ? { ...dados, detalhe } : dados;
+  return juntarDetalhe(dados, nt?.detalhe(nome) ?? null);
+}
+
+/** O desfecho da nova tentativa só toma o lugar do `detalhe` quando a fonte falhou, ou quando ela não tinha nenhum: `herdada_de_unidade_irma`, `pelo_telefone` e `nada_a_dizer` dizem de onde veio (ou por que não rendeu) o dado e valem mais. */
+function juntarDetalhe<D extends Omit<DadosDaFonte, 'ms'>>(dados: D, desfecho: DesfechoDaLeitura | null): D {
+  if (!desfecho) return dados;
+  if (dados.detalhe && dados.situacao !== 'falhou') return dados;
+  return { ...dados, detalhe: desfecho };
 }

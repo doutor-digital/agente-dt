@@ -85,8 +85,10 @@ export const DETALHES = [
   'falhou_apos_nova_tentativa',
   // a 2ª leitura passou do teto dela
   'nova_tentativa_estourou_o_tempo',
-  // a 1ª falha foi lenta (fonte pendurada): não se tentou de novo
+  // não se tentou de novo: a 1ª falha foi lenta (fonte pendurada), ou o Kommo está freando a conta
   'falhou_sem_nova_tentativa',
+  // a fonte tinha acabado de falhar neste cartão (há menos de 10 s): nem foi lida de novo, o aviso segue
+  'falha_recente_nao_leu_de_novo',
 ] as const;
 export type DetalheDaFonte = (typeof DETALHES)[number];
 
