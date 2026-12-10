@@ -17,7 +17,7 @@
  *  4. o telefone virou PACIENTE em OUTRA unidade da rede depois da oferta (índice local de telefones da franquia, `franquia_telefones`: uma consulta no
  *     banco, sem chamar a franquia). Telefone que só virou LEAD em outra unidade não cala o aviso: ele só ganha a frase «também falou com outra unidade».
  *
- * LIMITE DECLARADO (reconhecedor de fala por regex): só a ÚLTIMA oração, inteira, de uma mensagem curta (até 90 caracteres, sem «?», sem «mas/queria/gostaria…»): «não tenho interesse, obrigada», «demorou, já marquei em outra clínica»;
+ * LIMITE DECLARADO (reconhecedor de fala por regex): só a ÚLTIMA oração, inteira, de uma mensagem curta (até 90 caracteres, sem «?», sem «mas/queria/gostaria…»): «não tenho interesse, obrigada», «demorou, já marquei em outra clínica» («já marquei» sozinho, «marquei com vocês» e «marquei na quinta» NÃO valem: podem ser o aceite da oferta);
  * «não quero mais de manhã», «não tenho interesse nesse horário» NÃO valem — é negociação. Depois de uma recusa, quem volta a pedir para marcar reabre a conversa. «Vou deixar pra lá», «depois eu vejo»,
  * recusa em áudio e recusa em mensagem longa NÃO são reconhecidas: nesses casos o aviso sai como hoje (e agora com o contexto escrito, para a recepção
  * decidir). Errar para o lado do aviso custa um telefonema a mais; errar para o lado do silêncio custa um paciente.
@@ -57,7 +57,11 @@ const NEGOCIANDO = /\b(mas|por[ée]m|s[oó] que|queria|gostaria|prefiro|n[aã]o 
  * Frase qualificada («não quero mais de manhã», «não tenho interesse nesse horário», «pode cancelar a quinta e marcar sexta») NÃO casa — é o paciente ainda negociando.
  */
 const RECUSA = /^(?:eu )?(?:j[aá] )?(?:n[aã]o (?:tenho|tenho mais|temos) interesse(?: mais)?|n[aã]o quero mais|n[aã]o preciso mais|desisti|desisto|pode (?:cancelar|encerrar|esquecer))$/;
-const JA_RESOLVEU = /^(?:eu )?(?:j[aá] (?:marquei|agendei|resolvi|me consultei|operei)|(?:marquei|agendei) (?:em|na|no|com|l[aá]|outr[ao]))(?: [a-zçáàâãéêíóôõú0-9]+){0,6}$/;
+// SÓ outro lugar: «já marquei com vocês», «marquei na quinta» podem ser o paciente aceitando a oferta (e a consulta NÃO está gravada: o aviso existe para isso)
+const PALAVRAS = '(?: [a-zçáàâãéêíóôõú0-9]+)';
+const JA_RESOLVEU = new RegExp(
+  `^(?:eu )?(?:(?:j[aá] )?(?:marquei|agendei) (?:em|na|no|com|pra|para) (?:outr[ao]|particular|plano|o plano|conv[eê]nio|o conv[eê]nio)${PALAVRAS}{0,4}|(?:j[aá] )?(?:marquei|agendei) l[aá]${PALAVRAS}{0,3}|j[aá] (?:resolvi|me consultei|operei)${PALAVRAS}{0,3})$`,
+);
 /** Depois de uma recusa clara, quem volta a pedir para marcar reabriu a conversa: o desfecho cai. */
 const VOLTOU_A_QUERER = /\b(quero|queria|gostaria|posso|podemos|tem|tenho)\b.*\b(marcar|agendar|consulta|vaga|hor[aá]rio|avalia[cç][aã]o)\b|\b(marcar|agendar)\b/;
 
@@ -98,6 +102,7 @@ const DATA = /(?<![\d/])\d{1,2}\/\d{1,2}(?![\d/])/g;
 // a mesma família de horários que o vigia reconhece como OFERTA (`HORARIO_NA_RESPOSTA_FONTE`, agendamento-perdido-worker.ts), sem a âncora do começo
 const HORA = /\b(?:[01]?\d|2[0-3]):[0-5]\d\b|\b(?:[01]?\d|2[0-3]) ?h(?:rs?|s)?(?: ?[0-5]\d)?(?![a-zà-ú])/gi;
 
+const FAIXA_DE_FUNCIONAMENTO = /\b(?:das|entre|de)\s+\d{1,2}(?::\d{2}|\s?h)\s*(?:às|as|a|e|até|-|–)\s*\d{1,2}/i;
 const limpo = (s: string): string => s.replace(/\s+/g, ' ').trim();
 
 /**
@@ -107,6 +112,8 @@ const limpo = (s: string): string => s.replace(/\s+/g, ' ').trim();
 export function resumoDaOferta(texto: string | null | undefined): string | null {
   const t = String(texto ?? '').replace(/[*_~`]/g, '');
   if (!t.trim()) return null;
+  // «atendemos das 8h às 18h» / «entre 8h e 18h»: faixa de funcionamento no meio do texto — não dá para separar do que foi oferecido, então não resume
+  if (FAIXA_DE_FUNCIONAMENTO.test(t)) return null;
   const achados: Array<{ dia: string | null; data: string | null; hora: string }> = [];
   let diaAtual: string | null = null;
   let dataAtual: string | null = null;

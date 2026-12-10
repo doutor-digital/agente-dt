@@ -141,9 +141,9 @@ export function respostaOfereceHorario(texto: string | null | undefined): boolea
  * O fecho do aviso com a chave `aviso-clinica-com-contexto` ligada: o que foi oferecido, o que o paciente disse por último e «leia a conversa antes de
  * retomar» no lugar de «vale retomar». A fala passa por `trechoSeguro` (sem link, e-mail nem número comprido).
  */
-export function fraseDoContexto(abertura: string, c: { oferta: string | null; ultimaFala: string | null }): string {
+export function fraseDoContexto(abertura: string, c: { oferta: string | null; ultimaFala: string | null; falouComOutraUnidade?: boolean }): string {
   const trecho = trechoSeguro(c.ultimaFala);
-  return `${abertura}${c.oferta ? ` Ofereceu: ${c.oferta}.` : ''}${trecho ? ` Última fala do paciente: "${trecho}".` : ''} Leia a conversa antes de retomar.`;
+  return `${abertura}${c.oferta ? ` Ofereceu: ${c.oferta}.` : ''}${trecho ? ` Última fala do paciente: "${trecho}".` : ''}${c.falouComOutraUnidade ? ' Ele também falou com outra unidade da rede depois da oferta.' : ''} Leia a conversa antes de retomar.`;
 }
 
 /** A mensagem do Telegram: quem, de qual unidade, quando a IA ofereceu, e o link pra abrir o cartão. */
@@ -155,7 +155,7 @@ export function textoTelegramPerdido(args: {
   ofereceuEm: Date;
   fuso: string;
   /** chave `aviso-clinica-com-contexto` ligada: diz o que foi oferecido e manda ler a conversa (sem «vale retomar») */
-  contexto?: { oferta: string | null; ultimaFala: string | null } | null;
+  contexto?: { oferta: string | null; ultimaFala: string | null; falouComOutraUnidade?: boolean } | null;
 }): string {
   const hora = new Intl.DateTimeFormat('pt-BR', { timeZone: args.fuso, hour: '2-digit', minute: '2-digit' }).format(args.ofereceuEm);
   const quem = (args.nomeDoCartao ?? '').trim() || `lead ${args.leadId}`;
@@ -510,14 +510,13 @@ async function varrer(): Promise<void> {
         const dCtx = decisaoDoContexto(estadoCtx, ctx);
         if (dCtx.pula) {
           logger.info({ unit: unit.slug, leadId, desfecho: ctx?.desfecho?.codigo }, 'agendamento perdido: conversa já tem desfecho — sem aviso');
-          // a oferta já tem desfecho: não relê a cada varredura até ela sair da janela
-          comConsulta.set(chave, Date.now() + JANELA_HORAS * 60 * 60_000);
+          // SEM memória de propósito: se o paciente voltar a pedir para marcar, a próxima varredura (15 min) lê de novo e o aviso sai
           continue;
         }
         if (dCtx.anotaPularia) registrarSimulacao(unit, ID_DA_AUTOMACAO_CONTEXTO, { leadId, acao: 'pularia', alvo: 'aviso de agendamento perdido', motivo: dCtx.anotaPularia });
         // AVISO_CLINICA_AGENDAMENTO_SEM_TRECHO=1: nenhuma fala do paciente sai em aviso nenhum (grupo, nota, Telegram) nem vai para a tela do só no papel
         const falaNoAviso = avisoSemTrecho() ? null : (ctx?.ultimaFala ?? null);
-        const comContexto = dCtx.comContexto && ctx ? { oferta: ctx.oferta, ultimaFala: falaNoAviso } : null;
+        const comContexto = dCtx.comContexto && ctx ? { oferta: ctx.oferta, ultimaFala: falaNoAviso, falouComOutraUnidade: ctx.falouComOutraUnidade } : null;
         if (estadoCtx === 'seco' && ctx && !ctx.desfecho) {
           registrarSimulacao(unit, ID_DA_AUTOMACAO_CONTEXTO, {
             leadId,
@@ -531,14 +530,15 @@ async function varrer(): Promise<void> {
         if (paraClinica) {
           // Sem esperar: WhatsApp lento não segura a varredura. Nunca lança (falha vira log).
           void (async () => {
-            const ultimaFala = avisoSemTrecho() ? null : (ctx?.ultimaFala ?? (await ultimaFalaDoPaciente(unitId, unit.kommoSubdomain, c.leadId)));
+            // «só no papel» e desligada: a fala vem de onde sempre veio (o texto do grupo fica IGUAL ao de antes); só a chave ligada usa a leitura nova
+            const ultimaFala = comContexto ? comContexto.ultimaFala : avisoSemTrecho() ? null : await ultimaFalaDoPaciente(unitId, unit.kommoSubdomain, c.leadId);
             const desfecho = await avisarClinicaNaoFechou({
               unit,
               leadId,
               nome: lead.name,
               ultimaFala,
               ofereceuEm: c.ofereceuEm,
-              contexto: comContexto && ctx ? { oferta: comContexto.oferta, falouComOutraUnidade: ctx.falouComOutraUnidade } : null,
+              contexto: comContexto ? { oferta: comContexto.oferta, falouComOutraUnidade: comContexto.falouComOutraUnidade } : null,
             });
             // Saiu (ou já tinha saído): esta oferta não volta a ser lida. Seco, recusado, sem destino: espera 1 h para tentar de novo.
             const silencio = silencioDepoisDe(desfecho, JANELA_HORAS * 60 * 60_000);

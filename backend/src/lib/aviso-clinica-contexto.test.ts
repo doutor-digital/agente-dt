@@ -54,7 +54,7 @@ test('recusa clara e «já resolvi» claro são reconhecidos', () => {
   for (const f of ['Não tenho interesse, obrigada', 'Oi, boa tarde! Desisti', 'desisti', 'não quero mais', 'Pode cancelar', 'não tenho mais interesse. obrigado!']) {
     assert.equal(leituraDaFala(f), 'recusou', f);
   }
-  for (const f of ['já marquei em outra clínica', 'Já agendei, obrigado!', 'marquei em Sorocaba', 'agendei lá', 'Eu já marquei com outra doutora']) {
+  for (const f of ['já marquei em outra clínica', 'Demorou, já marquei em outro lugar', 'agendei lá', 'Eu já marquei com outra doutora', 'já marquei no particular']) {
     assert.equal(leituraDaFala(f), 'ja-resolveu', f);
   }
 });
@@ -75,6 +75,12 @@ test('o paciente que está só pensando, perguntando ou recusando o HORÁRIO con
     'não quero mais esperar',
     'não tenho interesse nesse horário',
     'pode cancelar a quinta e marcar sexta',
+    // pode ser o aceite da oferta, com a consulta ainda sem gravar: o aviso EXISTE para isso
+    'já marquei com vocês',
+    'marquei na quinta mesmo',
+    'agendei com a recepção',
+    'já marquei',
+    'marquei em Sorocaba', // cidade: fora do alcance declarado
     'não marquei com ninguém ainda',
     'não marquei em nenhum lugar',
     'já marquei, mas queria mudar para sexta',
@@ -116,6 +122,11 @@ test('resumoDaOferta: o dia mais PERTO do horário vale, não o da saudação ne
   assert.equal(resumoDaOferta('Oi Maria! Hoje a agenda está lotada, mas tenho amanhã às 9h ou às 10h'), 'amanhã às 09:00, 10:00');
   assert.equal(resumoDaOferta('Para a segunda consulta tenho sexta às 9h'), 'sexta às 09:00');
   assert.equal(resumoDaOferta('Tenho segunda-feira, 30/11 às 14:30'), 'segunda-feira 30/11 às 14:30');
+});
+
+test('resumoDaOferta: faixa de funcionamento no texto = não resume (não dá para separar do que foi oferecido)', () => {
+  assert.equal(resumoDaOferta('Funcionamos das 8h às 18h; tenho sábado às 10:30'), null);
+  assert.equal(resumoDaOferta('Atendemos entre 8:00 e 17:00. Quinta às 9h?'), null);
 });
 
 test('resumoDaOferta: sem horário reconhecível = null; nunca devolve pedaço de texto solto (nome, telefone, CPF)', () => {
@@ -208,6 +219,8 @@ test('COM contexto: diz o que foi oferecido e a última fala, e manda ler a conv
 
 test('COM contexto e sem oferta nem fala achadas: ainda manda ler a conversa; telefone na fala continua sendo cortado', () => {
   const t = textoNaoFechou({ nome: 'Joana', ultimaFala: 'meu cpf 123.456.789-10', link: null, contexto: { oferta: null, falouComOutraUnidade: true } });
+  // o Telegram e a nota do cartão dizem a mesma coisa que o grupo
+  assert.ok(fraseDoContexto('x.', { oferta: null, ultimaFala: null, falouComOutraUnidade: true }).includes('também falou com outra unidade'));
   assert.ok(t.includes('Leia a conversa antes de retomar.'));
   assert.ok(t.includes('também falou com outra unidade'));
   assert.ok(!t.includes('123'));
