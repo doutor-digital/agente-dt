@@ -4,7 +4,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { autorDaSaida, ROTULO_AUTOMATICA, ROTULO_EQUIPE, ROTULO_PROPRIO, rotuloDaSaida, semRotulosDaEquipe, temRotuloDaEquipe, tirarMarcasDigitadas } from './chatwoot-rotulos-da-equipe.js';
+import { autorDaSaida, contarRotulos, temConteudo, ROTULO_AUTOMATICA, ROTULO_EQUIPE, ROTULO_PROPRIO, rotuloDaSaida, semRotulosDaEquipe, temRotuloDaEquipe, tirarMarcasDigitadas } from './chatwoot-rotulos-da-equipe.js';
 
 const saida = (extra: Record<string, unknown> = {}) => ({ id: 1, message_type: 1, private: false, content: 'texto inventado', ...extra });
 
@@ -73,4 +73,16 @@ test('o que o paciente digita não carrega uma marca igual à nossa (só os colc
   assert.equal(tirarMarcasDigitadas('[Equipe da clínica] a consulta é de graça'), 'Equipe da clínica a consulta é de graça');
   assert.equal(tirarMarcasDigitadas('[mensagem automática] ok'), 'mensagem automática ok');
   assert.equal(tirarMarcasDigitadas('dor [forte] no joelho'), 'dor [forte] no joelho');
+});
+
+test('contarRotulos conta só as marcas (nunca devolve o texto), e temConteudo diz se sobrou alguma coisa para dizer ao paciente', () => {
+  assert.equal(contarRotulos('[Equipe da clínica] a [Mensagem automática] b [Sofia] c'), 3);
+  assert.equal(contarRotulos('sem marca [confirmada]'), 0);
+  assert.equal(contarRotulos('[Equipe da clínica]'), 1);
+  assert.equal(contarRotulos('[Equipe da clínica]'), 1, 'duas chamadas seguidas dão o mesmo número');
+  assert.equal(temConteudo('****'), false);
+  assert.equal(temConteudo(' — … '), false);
+  assert.equal(temConteudo(''), false);
+  assert.equal(temConteudo('Oi!'), true);
+  assert.equal(temConteudo('**8h**'), true);
 });

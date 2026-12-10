@@ -46,6 +46,16 @@ export function semRotulosDaEquipe(texto: string): string {
   return texto.replace(MARCA_E_SEGUINTE, '');
 }
 
+/** Quantas marcas o texto carrega (só a contagem vai ao log: o texto da conversa nunca). */
+export function contarRotulos(texto: string): number {
+  return (texto.match(MARCA) ?? []).length;
+}
+
+/** O texto diz alguma coisa (tem letra ou número)? «****» e «—» sobrando de uma marca tirada não dizem. */
+export function temConteudo(texto: string): boolean {
+  return /[\p{L}\p{N}]/u.test(texto);
+}
+
 /** O texto carrega alguma das marcas? (o teste e o log usam) */
 export function temRotuloDaEquipe(texto: string): boolean {
   return texto.search(MARCA) >= 0;

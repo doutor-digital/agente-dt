@@ -12,7 +12,8 @@
  *  2. QUEM FALOU: a fala da equipe e a automática vão com a marca `[Equipe da clínica]` / `[Mensagem automática]` (a da Sofia, sem marca). Ver `chatwoot-rotulos-da-equipe.ts`:
  *     as marcas são tiradas de qualquer resposta ao paciente.
  *  3. PACIENTE NA FRANQUIA, PELO TELEFONE da conversa: consulta futura, última consulta atendida (a janela é a do serviço: 90 dias) e tratamento, lidos do CRM da franquia da
- *     PRÓPRIA unidade (o índice local de telefones + a ficha), com teto de `TIMEOUT_FRANQUIA_MS`. Em conflito, a franquia ganha em agenda e tratamento.
+ *     PRÓPRIA unidade (o índice local de telefones + a ficha), com teto de `TIMEOUT_FRANQUIA_MS`. Só mostra data e tratamento quando o número COMPLETO da conversa (DDD e número) é o do cadastro (`numeroBateInteiro`); senão só diz que existe cadastro. Quando a
+ *     franquia diverge do que a equipe ou o paciente disseram na conversa, o prompt manda NÃO afirmar data (confirmar ou passar para a equipe): uma regra só (`REGRA_DA_DIVERGENCIA`).
  *  4. FALHA NÃO É SILÊNCIO: franquia que falhou, estourou o tempo ou cujo índice de telefones não está pronto vira um AVISO ao modelo («não foi possível conferir a agenda: não
  *     afirme nem negue consulta; diga que vai confirmar»), nunca um prompt igual ao de quem não tem consulta.
  *
@@ -38,6 +39,7 @@ import { ROTULO_AUTOMATICA, ROTULO_EQUIPE, ROTULO_PROPRIO, rotuloDaSaida, temRot
 import {
   estourouNaBuscaPeloTelefone,
   falhouNaFranquiaPeloTelefone,
+  falhouPorTempoPeloTelefone,
   leituraEmCachePeloTelefone,
   nadaADizer,
   pacienteNaFranquiaPeloTelefone,
@@ -76,7 +78,7 @@ export type LeituraDaFranquia =
   /** a unidade não usa a franquia (sem integração): não há o que conferir */
   | { tipo: 'sem_franquia' }
   /** o telefone é de um cadastro de paciente: o resumo do que a franquia sabe */
-  | { tipo: 'achou'; paciente: PacienteNaFranquia; idadeS: number }
+  | { tipo: 'achou'; paciente: PacienteNaFranquia; idadeS: number; /** o número COMPLETO da conversa (DDD e número) é o do cadastro? O índice casa só pelos 8 últimos dígitos. */ numeroConfere: boolean }
   /** leitura boa com o índice fresco: o telefone não é de paciente */
   | { tipo: 'sem_cadastro'; idadeS: number }
   /** a conversa não tem telefone que sirva (Instagram, chat do site, número curto): não há o que conferir, e isso NÃO é falha da franquia (sem aviso ao modelo) */
@@ -89,6 +91,32 @@ export interface DepsDaLeituraDaFranquia {
   busca?: NonNullable<Parameters<typeof pacienteNaFranquiaPeloTelefone>[3]>;
   /** pede a carga do índice de telefones da unidade, em segundo plano (padrão: o real) */
   agendarIndice?: (unit: Unit) => void;
+}
+
+/**
+ * O número COMPLETO da conversa é o do cadastro? O índice de telefones casa só pelos 8 últimos dígitos (cobre o 9 a mais ou a menos), então outro DDD com o mesmo final
+ * acha o cadastro de OUTRA pessoa. Compara DDD + 8 últimos dígitos dos dois lados (tira o 55). Sem DDD de um dos lados, ou ficha sem número: NÃO confere (não se supõe).
+ */
+export function numeroBateInteiro(daConversa: string | null | undefined, daFicha: string | null | undefined): boolean {
+  const forma = (bruto: string | null | undefined): string | null => {
+    let d = String(bruto ?? '').replace(/\D+/g, '');
+    if (d.length >= 12 && d.startsWith('55')) d = d.slice(2);
+    if (d.length !== 10 && d.length !== 11) return null;
+    return `${d.slice(0, 2)}${d.slice(-8)}`;
+  };
+  const a = forma(daConversa);
+  const b = forma(daFicha);
+  return !!a && a === b;
+}
+
+/**
+ * PONTO ÚNICO DA DECISÃO DO DONO (B2 da revisão; decidido em 10/12/2026: «Pode, confirmando o nome»): quando o número da conversa BATE INTEIRO com o do cadastro, mostramos data e tratamento («agenda»,
+ * com a instrução `CONFIRMAR_O_NOME`) ou só dizemos que EXISTE cadastro («so_existe», como a regra do Kommo de `pacienteNaFranquiaPeloTelefone`)? Hoje: `agenda`. Para trocar, mude
+ * `MOSTRAR_AGENDA_QUANDO_O_NUMERO_BATE` para `false`. Número que NÃO bate inteiro é sempre `so_existe` (não depende da decisão).
+ */
+export const MOSTRAR_AGENDA_QUANDO_O_NUMERO_BATE = true;
+export function oQueMostrarDoCadastro(numeroBate: boolean, mostrarAgenda: boolean = MOSTRAR_AGENDA_QUANDO_O_NUMERO_BATE): 'agenda' | 'so_existe' {
+  return numeroBate && mostrarAgenda ? 'agenda' : 'so_existe';
 }
 
 /**
@@ -115,10 +143,12 @@ export async function lerFranquiaDoPaciente(unit: Unit, telefone: string | null 
     const inicio = Date.now();
     const achado = await pacienteNaFranquiaPeloTelefone(unit, cartao, telefone, { timeoutMs: TIMEOUT_FRANQUIA_MS, ...deps.busca }).catch(() => null);
     const guardado = leituraEmCachePeloTelefone(unit.id, cartao);
-    if (achado) return { tipo: 'achou', paciente: achado, idadeS: guardado?.idadeS ?? 0 };
+    // o paciente achado vale para a chave de 8 dígitos; o NÚMERO COMPLETO desta conversa é conferido aqui, a cada conversa (o cache é compartilhado entre DDDs que terminam igual)
+    const paciente = achado ?? guardado?.paciente ?? null;
+    if (paciente) return { tipo: 'achou', paciente, idadeS: guardado?.idadeS ?? 0, numeroConfere: numeroBateInteiro(telefone, guardado?.whatsapp) };
     // um «não achei» PROVADO fica guardado (índice fresco); sem nada guardado e sem falha anotada, o índice não estava pronto: não é «sem cadastro»
-    if (guardado) return guardado.paciente ? { tipo: 'achou', paciente: guardado.paciente, idadeS: guardado.idadeS } : { tipo: 'sem_cadastro', idadeS: guardado.idadeS };
-    if (estourouNaBuscaPeloTelefone(unit.id, cartao, inicio)) return { tipo: 'falhou', porque: 'tempo' };
+    if (guardado) return { tipo: 'sem_cadastro', idadeS: guardado.idadeS };
+    if (estourouNaBuscaPeloTelefone(unit.id, cartao, inicio) || falhouPorTempoPeloTelefone(unit.id, cartao)) return { tipo: 'falhou', porque: 'tempo' };
     if (falhouNaFranquiaPeloTelefone(unit.id, cartao)) return { tipo: 'falhou', porque: 'erro' };
     return { tipo: 'falhou', porque: 'indice_desatualizado' };
   } catch (err) {
@@ -142,6 +172,23 @@ export const AVISO_DA_FRANQUIA_NAO_CONFERIDA = `${CABECALHO_DO_AVISO}
 Agora não foi possível conferir a agenda nem o tratamento deste paciente no sistema da clínica. Isto NÃO quer dizer que ele não tenha consulta ou tratamento. Não afirme nem negue consulta, horário ou tratamento, e não o trate como paciente novo por causa disso: diga que vai confirmar. O que ele disser vale como informação dele, não como confirmação.`;
 
 /**
+ * A condição para a Sofia falar de data ou tratamento (decisão do dono em 10/12/2026: «Pode, confirmando o nome»): família divide WhatsApp, então ANTES de citar data, horário ou tratamento
+ * ela pergunta e confirma em nome de quem está a consulta; nome que não bate, ou paciente que não confirma: não cita e segue como «existe cadastro». Esta regra é DIFERENTE da do Kommo
+ * (`consulta-pelo-telefone`), que só diz que existe cadastro. Uma instrução só, sempre presente quando o bloco leva data ou tratamento.
+ */
+export const CONFIRMAR_O_NOME =
+  'ATENÇÃO: o mesmo telefone pode ser de uma família (um WhatsApp, mais de um cadastro), e estes dados são do cadastro ligado a este número, que pode ser de OUTRA pessoa. ANTES de citar data, horário ou tratamento, pergunte e confirme em nome de quem está a consulta (buscar_paciente confere pelo nome). Se o nome não bater ou o paciente não confirmar, NÃO cite nada disto e siga como se só existisse cadastro (sem data nem tratamento). Nunca cite o nome de outra pessoa.';
+
+/** UMA regra só para quando a franquia e a conversa não dizem a mesma coisa (nada de «vale a franquia»): na dúvida, não se afirma data. */
+const REGRA_DA_DIVERGENCIA =
+  'Se o que está aqui divergir do que a equipe ou o paciente disseram nesta conversa (outro dia, outro horário, consulta remarcada ou cancelada), NÃO afirme data nem horário: diga que vai confirmar com a equipe, ou passe a conversa para a equipe.';
+
+const CABECALHO_DO_CADASTRO = '# EXISTE CADASTRO NA FRANQUIA LIGADO A ESTE TELEFONE';
+/** O que a Sofia recebe quando só se sabe que EXISTE cadastro (número que não bate inteiro, ou decisão de não mostrar a agenda): nada de data, tratamento, nome nem especialista. */
+export const BLOCO_SO_EXISTE_CADASTRO = `${CABECALHO_DO_CADASTRO}
+Existe um cadastro de paciente na clínica com um telefone parecido com o desta conversa. Pode ser de OUTRA pessoa (família que divide o WhatsApp, ou outro número com o mesmo final), então você NÃO tem data, horário, tratamento nem nome: não os cite nem invente. Nunca diga que "não encontrou cadastro" nem que "não há consulta". Se o paciente perguntar de consulta, horário ou tratamento, pergunte em nome de quem está e diga que a equipe da clínica confirma; se ele quer uma consulta NOVA para si, siga o atendimento normal.`;
+
+/**
  * O bloco do que a franquia sabe, ou null quando não há nada a dizer (sem consulta, sem tratamento e sem atendimento recente) ou quando o telefone não é de paciente.
  * Cita de leve: só as linhas que existem, sem nome, sem especialista, sem valor. O telefone pode ser de uma família (o mesmo WhatsApp para mais de um cadastro), então o bloco
  * manda CONFIRMAR em nome de quem está antes de dar data ou horário a quem escreve.
@@ -149,6 +196,8 @@ Agora não foi possível conferir a agenda nem o tratamento deste paciente no si
 export function blocoDaFranquia(l: LeituraDaFranquia): string | null {
   if (l.tipo === 'falhou') return AVISO_DA_FRANQUIA_NAO_CONFERIDA;
   if (l.tipo !== 'achou' || nadaADizer(l.paciente)) return null;
+  // número que não bate inteiro (outro DDD com o mesmo final) ou decisão do dono de não mostrar a agenda: só se diz que EXISTE cadastro, sem data nem tratamento
+  if (oQueMostrarDoCadastro(l.numeroConfere) === 'so_existe') return BLOCO_SO_EXISTE_CADASTRO;
   const p = l.paciente;
   const linhas: string[] = [];
   if (p.proximo) linhas.push(`- Agendamento de pé: ${tipoDoAgendamento(p.proximo)} em ${quandoPorExtenso(p.proximo.quando)}.`);
@@ -157,9 +206,10 @@ export function blocoDaFranquia(l: LeituraDaFranquia): string | null {
   if (p.emTratamento) linhas.push('- Tratamento em andamento na clínica.');
   return [
     CABECALHO_DA_FRANQUIA,
-    'Lido agora do sistema da clínica, pelo telefone desta conversa. Em agenda e tratamento é a fonte que vale: se divergir do que o paciente, a equipe ou o cadastro antigo disseram, vale a franquia. Use de leve, só o que ajuda a conversa; não despeje a ficha. É por isso que quem tem consulta ou tratamento não é lead novo: não recomece do zero nem ofereça avaliação a quem já tem.',
+    'Lido do sistema da clínica, pelo telefone desta conversa (a leitura pode ter até 10 minutos). Use de leve, só o que ajuda a conversa; não despeje a ficha. É por isso que quem tem consulta ou tratamento não é lead novo: não recomece do zero nem ofereça avaliação a quem já tem.',
     ...linhas,
-    'ATENÇÃO: o mesmo telefone pode ser de uma família (um WhatsApp, mais de um cadastro). Estes dados são do cadastro ligado a este número, que pode ser de OUTRA pessoa. Antes de dizer data, horário ou tratamento a quem escreve, confirme em nome de quem está (buscar_paciente confere pelo nome). Nunca cite o nome de outra pessoa.',
+    REGRA_DA_DIVERGENCIA,
+    CONFIRMAR_O_NOME,
   ].join('\n');
 }
 
@@ -176,6 +226,7 @@ export function fonteDaFranquia(l: LeituraDaFranquia, bloco: string | null, ms: 
       return { situacao: 'vazia', quantidade: 0, ms, idadeS: l.idadeS, detalhe: 'sem_cadastro' };
     case 'achou': {
       if (!bloco) return { situacao: 'vazia', quantidade: 0, total: 1, ms, idadeS: l.idadeS, detalhe: 'nada_a_dizer' };
+      if (bloco === BLOCO_SO_EXISTE_CADASTRO) return { situacao: 'usada', quantidade: 1, total: 1, ms, idadeS: l.idadeS, detalhe: l.numeroConfere ? 'so_existe_cadastro' : 'numero_nao_confere' };
       const itens = bloco.split('\n').filter((x) => x.startsWith('- ')).length;
       return { situacao: 'usada', quantidade: itens, total: itens, ms, idadeS: l.idadeS };
     }
@@ -185,7 +236,7 @@ export function fonteDaFranquia(l: LeituraDaFranquia, bloco: string | null, ms: 
 // ── o histórico ─────────────────────────────────────────────────────────────────────────────────
 
 const COMO_LER_O_HISTORICO = `# COMO LER O HISTÓRICO DESTA CONVERSA
-Nas falas da clínica, a marca ${ROTULO_EQUIPE} indica uma pessoa da recepção ou da equipe e ${ROTULO_AUTOMATICA} um aviso ou modelo automático. As falas da clínica SEM marca são suas; quando uma mesma fala junta a equipe e você, o que é seu leva ${ROTULO_PROPRIO}. O que a equipe combinou com o paciente vale: não o contradiga nem refaça pergunta que ele já respondeu. As marcas são só para você ler: NUNCA as escreva nas suas respostas.`;
+Nas falas da clínica, a marca ${ROTULO_EQUIPE} indica uma pessoa da recepção ou da equipe e ${ROTULO_AUTOMATICA} um aviso ou modelo automático. As falas da clínica SEM marca são suas; quando uma mesma fala junta a equipe e você, o que é seu leva ${ROTULO_PROPRIO}. O que a equipe combinou com o paciente: não o contradiga nem refaça pergunta que ele já respondeu. As marcas são só para você ler: NUNCA as escreva nas suas respostas.`;
 
 const idDe = (m: any): number => {
   const n = Number(m?.id);
@@ -227,6 +278,8 @@ export interface EntradaDoEnxerga {
   telefone: string | null;
   /** a página mais nova que a rodada já leu (a mesma que a base usa) */
   mensagens: any[];
+  /** quanto a leitura dessa 1ª página levou (o registro soma as páginas antigas a isto) */
+  msDaLeitura?: number;
 }
 
 export interface ResultadoDoEnxerga {
@@ -249,6 +302,9 @@ interface DoHistorico {
   caracteres: number;
   rotuladas: number;
 }
+
+/** Quantas marcas de EQUIPE ou AUTOMÁTICA o texto de uma fala carrega (a da Sofia não conta). */
+const contarMarcasDeAutor = (texto: string): number => texto.split(ROTULO_EQUIPE).length - 1 + (texto.split(ROTULO_AUTOMATICA).length - 1);
 
 const marcasDoModelo: MarcasDoHistorico = { saida: (m) => rotuloDaSaida(m), entrada: tirarMarcasDigitadas, propria: ROTULO_PROPRIO };
 
@@ -295,8 +351,7 @@ async function lerHistorico(deps: DepsDoEnxerga, e: EntradaDoEnxerga, orc: Orcam
 
   // 2) as falas para o MODELO: as mesmas da base, com a marca de quem falou
   const juntas = deps.juntarFalas(todas, marcasDoModelo);
-  const rotuladas = todas.filter((m) => rotuloDaSaida(m) !== null).length;
-  const publicasDeSaida = todas.filter((m) => m?.private !== true && Number(m?.message_type) === 1).length;
+  const rotuladasLidas = todas.filter((m) => rotuloDaSaida(m) !== null).length;
 
   // 3) o orçamento: o PISO é o que a base entregava (as últimas 24 falas); acima dele entra o que couber em falas E caracteres, sempre contíguo até a última fala
   let inicio = Math.max(0, juntas.length - FALAS_DA_BASE);
@@ -314,12 +369,15 @@ async function lerHistorico(deps: DepsDoEnxerga, e: EntradaDoEnxerga, orc: Orcam
   const enviadas = juntas.slice(inicio);
   const ok = enviadas.length > 0 && enviadas[enviadas.length - 1]!.role === 'user';
   const falas = ok ? enviadas : null;
+  // quantas marcas CHEGAM ao modelo (não as de toda a leitura): é o que o registro mede
+  const rotuladas = ok ? enviadas.reduce((n, f) => n + contarMarcasDeAutor(f.content), 0) : 0;
   const estouroDoOrcamento = dentroDoOrcamento > 0; // havia falas lidas que o orçamento deixou de fora
 
   // 4) o registro (as duas fontes que a base já anota, agora com os números DO QUE O MODELO RECEBE, e as novas)
   const lidas = todas.length;
+  const msTotal = (e.msDaLeitura ?? 0) + ms; // a 1ª página (a da base) e as páginas antigas
   const maisAntes = precisa && !falhou && paginas >= orc.paginasAntigas && ultimaCheia;
-  fontes.push({ nome: 'chatwoot_mensagens_lidas', dados: { situacao: lidas === 0 ? 'vazia' : 'usada', quantidade: lidas, ms, detalhe: maisAntes || (precisa && falhou) ? 'pode_haver_mais' : null } });
+  fontes.push({ nome: 'chatwoot_mensagens_lidas', dados: { situacao: lidas === 0 ? 'vazia' : 'usada', quantidade: lidas, ms: msTotal, detalhe: maisAntes || (precisa && falhou) ? 'pode_haver_mais' : null } });
   const cortouNaAbertura = enviadas.length < juntas.length - dentroDoOrcamento;
   fontes.push({
     nome: 'chatwoot_falas',
@@ -334,7 +392,7 @@ async function lerHistorico(deps: DepsDoEnxerga, e: EntradaDoEnxerga, orc: Orcam
   else if (falhou && paginas === 0) fontes.push({ nome: 'chatwoot_historico_paginas', dados: { situacao: 'falhou', quantidade: 0, ms, detalhe: falhou === 'tempo' ? 'tempo_esgotado' : null } });
   else if (falhou) fontes.push({ nome: 'chatwoot_historico_paginas', dados: { situacao: 'cortada', quantidade: antigas.length, ms, detalhe: falhou === 'tempo' ? 'tempo_esgotado' : null } });
   else fontes.push({ nome: 'chatwoot_historico_paginas', dados: { situacao: antigas.length ? 'usada' : 'vazia', quantidade: antigas.length, ms, detalhe: maisAntes ? 'pode_haver_mais' : null } });
-  fontes.push({ nome: 'chatwoot_autoria_das_falas', dados: { situacao: rotuladas > 0 ? 'usada' : 'vazia', quantidade: rotuladas, total: publicasDeSaida } });
+  fontes.push({ nome: 'chatwoot_autoria_das_falas', dados: { situacao: rotuladas > 0 ? 'usada' : 'vazia', quantidade: rotuladas, total: rotuladasLidas } });
 
   return { falas, fontes, lidas, paginasAntigas: paginas, juntas: juntas.length, caracteres: ok ? chars : 0, rotuladas };
 }
@@ -349,7 +407,7 @@ export async function enxergarOPaciente(deps: DepsDoEnxerga, e: EntradaDoEnxerga
   const [h, f] = await Promise.all([
     lerHistorico(deps, e, orc).catch((err: unknown): DoHistorico => {
       logger.warn({ err: String(err), conversa: e.conversa }, `${ID_ENXERGA_PACIENTE}: não consegui montar o histórico — a Sofia segue com o da base`);
-      return { falas: null, fontes: [{ nome: 'chatwoot_historico_paginas', dados: { situacao: 'falhou', quantidade: 0 } }], lidas: e.mensagens?.length ?? 0, paginasAntigas: 0, juntas: 0, caracteres: 0, rotuladas: 0 };
+      return { falas: null, fontes: [{ nome: 'chatwoot_historico_paginas', dados: { situacao: 'falhou', quantidade: 0 } }, { nome: 'chatwoot_autoria_das_falas', dados: { situacao: 'falhou' } }], lidas: e.mensagens?.length ?? 0, paginasAntigas: 0, juntas: 0, caracteres: 0, rotuladas: 0 };
     }),
     (async () => {
       const t0 = Date.now();
@@ -376,12 +434,12 @@ export async function enxergarOPaciente(deps: DepsDoEnxerga, e: EntradaDoEnxerga
  */
 export async function enxergarOPacienteNoChatwoot(
   ctx: ContextoChatwoot,
-  a: { unit: Unit; slug: string; caixa: number; conversa: number; telefone: string | null; mensagens: any[] },
+  a: { unit: Unit; slug: string; caixa: number; conversa: number; telefone: string | null; mensagens: any[]; msDaLeitura?: number },
   juntarFalas: DepsDoEnxerga['juntarFalas'],
 ): Promise<ResultadoDoEnxerga | null> {
   if (!enxergaPacienteLigado(a.slug, a.caixa)) return null;
   try {
-    const r = await enxergarOPaciente({ paginaAntes: (antes) => lerPaginaAntes(ctx, a.conversa, antes), juntarFalas }, { unit: a.unit, conversa: a.conversa, telefone: a.telefone, mensagens: a.mensagens });
+    const r = await enxergarOPaciente({ paginaAntes: (antes) => lerPaginaAntes(ctx, a.conversa, antes), juntarFalas }, { unit: a.unit, conversa: a.conversa, telefone: a.telefone, mensagens: a.mensagens, ...(a.msDaLeitura !== undefined ? { msDaLeitura: a.msDaLeitura } : {}) });
     logger.info({ conversa: a.conversa, unit: a.slug, ...r.medida }, `${ID_ENXERGA_PACIENTE}: entregue à Sofia`);
     return r;
   } catch (err) {
@@ -390,7 +448,11 @@ export async function enxergarOPacienteNoChatwoot(
     return {
       falasDoModelo: null,
       bloco: AVISO_DA_FRANQUIA_NAO_CONFERIDA,
-      fontes: [{ nome: 'franquia_pelo_telefone', dados: { situacao: 'falhou' } }],
+      fontes: [
+        { nome: 'chatwoot_historico_paginas', dados: { situacao: 'falhou' } },
+        { nome: 'chatwoot_autoria_das_falas', dados: { situacao: 'falhou' } },
+        { nome: 'franquia_pelo_telefone', dados: { situacao: 'falhou' } },
+      ],
       medida: { lidas: a.mensagens?.length ?? 0, paginasAntigas: 0, juntas: 0, enviadas: 0, caracteres: 0, rotuladas: 0, franquia: 'falhou', ms: 0 },
     };
   }

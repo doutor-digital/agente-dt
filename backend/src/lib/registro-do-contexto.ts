@@ -91,6 +91,10 @@ export const DETALHES = [
   'indice_desatualizado',
   // franquia pelo telefone: a conversa não tem telefone que sirva (Instagram, chat do site, número curto); não é falha, não há o que conferir
   'sem_telefone',
+  // franquia pelo telefone: o cadastro existe, mas o número COMPLETO da conversa (DDD e número) não é o dele; a Sofia só sabe que existe cadastro (sem data nem tratamento)
+  'numero_nao_confere',
+  // franquia pelo telefone: o cadastro existe e o número bate, mas a decisão do dono é só dizer que existe (sem data nem tratamento)
+  'so_existe_cadastro',
 ] as const;
 export type DetalheDaFonte = (typeof DETALHES)[number];
 

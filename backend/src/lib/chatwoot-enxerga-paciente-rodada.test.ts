@@ -35,15 +35,17 @@ function bancoFalso() {
 }
 const fonteDe = (linha: Record<string, any>, nome: string) => (linha.fontes as any[]).find((f) => f.fonte === nome);
 
-function portas(o: { mensagens?: any[]; contexto?: string | null; enxergar?: PortasDaIa['enxergarPaciente'] | 'sem-porta'; coletor?: ColetorDoContexto } = {}) {
+function portas(o: { mensagens?: any[]; contexto?: string | null; contextoFn?: () => Promise<string | null>; enxergar?: PortasDaIa['enxergarPaciente'] | 'sem-porta'; coletor?: ColetorDoContexto; modo?: 'seco' | 'ligado'; resultado?: ResultadoDaSofia } = {}) {
   const pedidos: Array<Record<string, any>> = [];
+  const notas: string[] = [];
+  const publicadas: string[] = [];
   const falasRecebidas: Fala[][] = [];
   const p: PortasDaIa = {
-    estado: () => 'seco',
+    estado: () => o.modo ?? 'seco',
     unidade: async () => ({ id: 'u-rodada', slug: SLUG }) as Unit,
     mensagens: async () => o.mensagens ?? conversaComEquipe(),
-    nota: async () => undefined,
-    publica: async () => ({ usuario: 3 }),
+    nota: async (_c, t) => void notas.push(t),
+    publica: async (_c, t) => { publicadas.push(t); return { usuario: 3 }; },
     agendaReal: async () => [],
     passarParaEquipe: async () => undefined,
     transcrever: async () => 'x',
@@ -52,16 +54,16 @@ function portas(o: { mensagens?: any[]; contexto?: string | null; enxergar?: Por
     sofia: async (_u, falas, pedido) => {
       falasRecebidas.push(falas);
       pedidos.push(pedido as Record<string, any>);
-      return resposta();
+      return o.resultado ?? resposta();
     },
     agendar: (fn, ms) => ({ fn, ms }),
     cancelar: () => undefined,
     hoje: () => '2026-12-10',
-    ...(o.contexto !== undefined ? { estadoDoContexto: () => 'ligado' as const, contextoDoPaciente: async () => o.contexto ?? null } : {}),
+    ...(o.contexto !== undefined || o.contextoFn ? { estadoDoContexto: () => 'ligado' as const, contextoDoPaciente: o.contextoFn ?? (async () => o.contexto ?? null) } : {}),
     ...(o.coletor ? { coletorDoContexto: () => o.coletor! } : {}),
     ...(o.enxergar && o.enxergar !== 'sem-porta' ? { enxergarPaciente: o.enxergar } : {}),
   };
-  return { p, pedidos, falasRecebidas };
+  return { p, pedidos, falasRecebidas, notas, publicadas };
 }
 
 const resultadoDeMentira = (o: Partial<ResultadoDoEnxerga> = {}): ResultadoDoEnxerga => ({
@@ -254,4 +256,73 @@ test('com a chave ligada, a marca que o modelo copiou sai ANTES do guardrail: a 
   const m = modeloQueEscreve('Combinado [Equipe da clínica] fico à disposição.');
   const r = await rodarSofiaDoChatwoot({ unit: unidade, falas, falasDoModelo, conversa: 12, modo: 'seco', lida: lida(), chat }, { rodarTeste: m.rodarTeste });
   assert.equal(r!.resposta, 'Combinado fico à disposição.');
+});
+
+// ── resposta que sobra SÓ com a marca: falha com nota, nunca silêncio ─────────────────────────────
+
+test('a resposta do modelo que era SÓ a marca (ou a marca com enfeite) vira vazia e «soMarca»; resposta normal não', async () => {
+  const falas: Fala[] = [{ role: 'user', content: 'ok, obrigado' }];
+  const falasDoModelo: Fala[] = [{ role: 'user', content: 'ok, obrigado' }];
+  for (const texto of [`${ROTULO_EQUIPE}`, `**${ROTULO_EQUIPE}**`, `${ROTULO_EQUIPE}: `]) {
+    const m = modeloQueEscreve(texto);
+    const r = await rodarSofiaDoChatwoot({ unit: unidade, falas, falasDoModelo, conversa: 12, modo: 'seco', lida: lida(), chat }, { rodarTeste: m.rodarTeste });
+    assert.equal(r!.resposta, '', `«${texto}» não deixa nem «****» nem a frase de reserva`);
+    assert.equal(r!.soMarca, true);
+  }
+  const normal = modeloQueEscreve(`${ROTULO_EQUIPE} Combinado!`);
+  const r = await rodarSofiaDoChatwoot({ unit: unidade, falas, falasDoModelo, conversa: 12, modo: 'seco', lida: lida(), chat }, { rodarTeste: normal.rodarTeste });
+  assert.equal(r!.resposta, 'Combinado!');
+  assert.equal(r!.soMarca, undefined);
+  // sem a chave (sem falasDoModelo) o modelo não vê marca: nada é tirado e nada vira «soMarca»
+  const base = modeloQueEscreve('Combinado!');
+  const b = await rodarSofiaDoChatwoot({ unit: unidade, falas, conversa: 12, modo: 'seco', lida: lida(), chat }, { rodarTeste: base.rodarTeste });
+  assert.equal(b!.soMarca, undefined);
+});
+
+test('rodada LIGADA com a resposta só-marca: nada sai ao paciente, a equipe recebe a nota na hora e o desfecho é «falhou» (nunca silêncio)', async () => {
+  const { p, notas, publicadas } = portas({ modo: 'ligado', resultado: { ...resposta(), resposta: '', soMarca: true } });
+  const d = await rodarSofia(M, p, novaMemoriaDaIa());
+  assert.equal(d, 'falhou');
+  assert.equal(publicadas.length, 0, 'nenhuma mensagem ao paciente');
+  assert.equal(notas.length, 1, 'uma nota à equipe');
+  assert.match(notas[0]!, /sem resposta|responda por aqui/i);
+  assert.doesNotMatch(notas[0]!, /\[Equipe da cl/i);
+});
+
+// ── as duas leituras andam JUNTAS ───────────────────────────────────────────────────────────────
+
+test('o «enxerga» e o contexto do paciente rodam JUNTOS: cada um começa antes de o outro terminar (a espera é a maior, não a soma)', async () => {
+  let enxergaComecou!: () => void;
+  let contextoComecou!: () => void;
+  const eC = new Promise<void>((r) => (enxergaComecou = r));
+  const cC = new Promise<void>((r) => (contextoComecou = r));
+  const tempo = <T,>(ms: number, v: T) => new Promise<T>((r) => setTimeout(() => r(v), ms));
+  let enxergaViuOContexto = false;
+  let contextoViuOEnxerga = false;
+  const { p, pedidos } = portas({
+    contextoFn: async () => {
+      contextoComecou();
+      contextoViuOEnxerga = await Promise.race([eC.then(() => true), tempo(1500, false)]);
+      return 'BLOCO DO CONTEXTO';
+    },
+    enxergar: async () => {
+      enxergaComecou();
+      enxergaViuOContexto = await Promise.race([cC.then(() => true), tempo(1500, false)]);
+      return resultadoDeMentira();
+    },
+  });
+  await rodarSofia(M, p, novaMemoriaDaIa());
+  assert.equal(enxergaViuOContexto, true, 'o «enxerga» viu o contexto começar enquanto ele ainda lia');
+  assert.equal(contextoViuOEnxerga, true, 'o contexto viu o «enxerga» começar enquanto ele ainda lia');
+  assert.equal(pedidos[0]!.contexto, 'BLOCO DO CONTEXTO\n\n# BLOCO DE MENTIRA', 'a ordem do preâmbulo segue a mesma: o contexto primeiro');
+});
+
+test('registro: a leitura da 1ª página (msDaLeitura) entra no «ms» das mensagens lidas, e o registro anota o «enxerga» ANTES da base mesmo com as leituras juntas', async () => {
+  const { banco, linhas } = bancoFalso();
+  const coletor = new ColetorDoContexto(unidadeDoColetor, { banco });
+  const { p } = portas({ coletor, contexto: 'BLOCO DO CONTEXTO', enxergar: async () => resultadoDeMentira({ fontes: [{ nome: 'chatwoot_falas', dados: { situacao: 'usada', quantidade: 3, total: 3 } }, { nome: 'franquia_pelo_telefone', dados: { situacao: 'usada', quantidade: 1 } }] }) });
+  await rodarSofia(M, p, novaMemoriaDaIa());
+  await gravou();
+  assert.equal(fonteDe(linhas[0]!, 'chatwoot_falas').quantidade, 3, 'a primeira anotação (a do «enxerga») vale');
+  assert.equal(fonteDe(linhas[0]!, 'contexto_do_paciente').situacao, 'usada');
 });

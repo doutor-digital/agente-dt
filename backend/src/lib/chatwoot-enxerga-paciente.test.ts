@@ -10,7 +10,12 @@ import { automacaoPorId, AUTOMACOES, verificarCatalogo } from './automacoes.js';
 import { dataPorExtenso } from './feriados.js';
 import {
   AVISO_DA_FRANQUIA_NAO_CONFERIDA,
+  BLOCO_SO_EXISTE_CADASTRO,
   blocoDaFranquia,
+  CONFIRMAR_O_NOME,
+  MOSTRAR_AGENDA_QUANDO_O_NUMERO_BATE,
+  numeroBateInteiro,
+  oQueMostrarDoCadastro,
   enxergaPacienteLigado,
   enxergarOPaciente,
   enxergarOPacienteNoChatwoot,
@@ -24,7 +29,8 @@ import {
 } from './chatwoot-enxerga-paciente.js';
 import { falasDaConversa, juntarFalas } from './chatwoot-ia.js';
 import { ROTULO_EQUIPE, ROTULO_PROPRIO, temRotuloDaEquipe } from './chatwoot-rotulos-da-equipe.js';
-import { leituraEmCachePeloTelefone } from '../services/paciente-na-franquia.js';
+import { falhouPorTempoPeloTelefone, leituraEmCachePeloTelefone } from '../services/paciente-na-franquia.js';
+import { aplicarConfigs, SEMENTE_PARAUAPEBAS, type ConfigChatwootUnidade } from './chatwoot-unidades.js';
 import { SPINE_STATUS, type SpineSchedule } from '../services/spine.service.js';
 import type { ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 
@@ -187,7 +193,7 @@ test('equipe e Sofia coladas numa fala só: cada trecho leva a sua marca, e a li
   assert.equal(base.length, modelo.length, 'a mesma estrutura de turnos');
   assert.equal(fonte(r, 'chatwoot_autoria_das_falas')?.situacao, 'usada');
   assert.equal(fonte(r, 'chatwoot_autoria_das_falas')?.quantidade, 1);
-  assert.equal(fonte(r, 'chatwoot_autoria_das_falas')?.total, 2);
+  assert.equal(fonte(r, 'chatwoot_autoria_das_falas')?.total, 1, 'total = as marcadas lidas');
   assert.match(r.bloco!, /COMO LER O HISTÓRICO/);
   assert.match(r.bloco!, /NUNCA as escreva nas suas respostas/);
 });
@@ -260,7 +266,7 @@ const TEL = '+5500912345678';
 test('franquia com consulta FUTURA, consulta passada e tratamento: o bloco diz as três coisas, de leve, sem nome nem especialista, e manda confirmar em nome de quem', async () => {
   const l = await lerFranquiaDoPaciente(unidade(10), TEL, {
     ...semIndice,
-    busca: { indice: indiceCom(500), agora: AGORA, ficha: async () => ({ schedules: [sch('2026-12-03', '09:00', SPINE_STATUS.ATENDIDO), sch('2026-12-11', '09:30', SPINE_STATUS.AGENDADO)], treatments: [{ idTreatment: 1, idStatus: 45, statusName: null, typeName: null }] }) },
+    busca: { indice: indiceCom(500), agora: AGORA, ficha: async () => ({ whatsapp: TEL, schedules: [sch('2026-12-03', '09:00', SPINE_STATUS.ATENDIDO), sch('2026-12-11', '09:30', SPINE_STATUS.AGENDADO)], treatments: [{ idTreatment: 1, idStatus: 45, statusName: null, typeName: null }] }) },
   });
   assert.equal(l.tipo, 'achou');
   const b = blocoDaFranquia(l)!;
@@ -268,7 +274,8 @@ test('franquia com consulta FUTURA, consulta passada e tratamento: o bloco diz a
   assert.ok(b.includes(`consulta (avaliação ou retorno) em ${dataPorExtenso('2026-12-11')} às 09:30`), b);
   assert.ok(b.includes(`Última consulta já atendida (nos últimos 90 dias): ${dataPorExtenso('2026-12-03')}`), b);
   assert.match(b, /Tratamento em andamento/);
-  assert.match(b, /Em agenda e tratamento é a fonte que vale/);
+  assert.match(b, /divergir do que a equipe ou o paciente disseram nesta conversa[^.]*NÃO afirme data nem horário/, 'uma regra só para a divergência');
+  assert.doesNotMatch(b, /vale a franquia|fonte que vale/, 'nada de «a franquia ganha»');
   assert.match(b, /pode ser de uma família/);
   assert.match(b, /confirme em nome de quem está/);
   assert.doesNotMatch(b, /INVENTADA|Inventado|PESSOA|Dr\./, 'sem nome do paciente nem do especialista');
@@ -283,7 +290,7 @@ test('franquia SEM cadastro (índice fresco, telefone fora da lista de pacientes
 });
 
 test('cadastro que não diz nada (sem consulta de pé, sem tratamento, sem atendimento recente): sem bloco, «vazia / nada_a_dizer»', async () => {
-  const l = await lerFranquiaDoPaciente(unidade(12), TEL, { ...semIndice, busca: { indice: indiceCom(501), agora: AGORA, ficha: async () => ({ schedules: [sch('2026-05-02', '09:00', SPINE_STATUS.ATENDIDO)], treatments: [] }) } });
+  const l = await lerFranquiaDoPaciente(unidade(12), TEL, { ...semIndice, busca: { indice: indiceCom(501), agora: AGORA, ficha: async () => ({ whatsapp: TEL, schedules: [sch('2026-05-02', '09:00', SPINE_STATUS.ATENDIDO)], treatments: [] }) } });
   assert.equal(l.tipo, 'achou');
   assert.equal(blocoDaFranquia(l), null);
   assert.equal(fonteDaFranquia(l, null, 3).detalhe, 'nada_a_dizer');
@@ -338,7 +345,7 @@ test('banco do índice fora do ar: aviso (não «sem cadastro»); telefone que n
 test('a busca usa a chave NEGATIVA do telefone: nunca colide com id de cartão do Kommo, e duas conversas do mesmo telefone dividem uma busca só', async () => {
   const u = unidade(19);
   let fichas = 0;
-  const deps = { ...semIndice, busca: { indice: indiceCom(504), agora: AGORA, ficha: async () => { fichas++; return { schedules: [sch('2026-12-11', '09:30', SPINE_STATUS.AGENDADO)], treatments: [] }; } } };
+  const deps = { ...semIndice, busca: { indice: indiceCom(504), agora: AGORA, ficha: async () => { fichas++; return { whatsapp: TEL, schedules: [sch('2026-12-11', '09:30', SPINE_STATUS.AGENDADO)], treatments: [] }; } } };
   await lerFranquiaDoPaciente(u, TEL, deps);
   await lerFranquiaDoPaciente(u, TEL, deps);
   assert.equal(fichas, 1, 'o segundo turno vem do cache de 10 minutos');
@@ -348,20 +355,45 @@ test('a busca usa a chave NEGATIVA do telefone: nunca colide com id de cartão d
 
 // ── 4) as duas leituras juntas, o bloco e a chave ───────────────────────────────────────────────
 
-test('histórico e franquia rodam JUNTOS (a espera é a maior, não a soma) e o bloco soma «como ler» e a franquia', async () => {
+test('histórico e franquia rodam JUNTOS: cada um começa ANTES de o outro terminar (a espera é a maior, não a soma) e o bloco soma «como ler» e a franquia', async () => {
   const todas = [
-    { id: 1, message_type: 0, private: false, content: 'oi' },
-    { id: 2, message_type: 1, private: false, content: 'Tenho quinta.', ...EQUIPE },
-    { id: 3, message_type: 0, private: false, content: 'pode' },
+    ...conversaDe(21),
+    { id: 22, message_type: 1, private: false, content: 'Tenho quinta.', ...EQUIPE },
+    { id: 23, message_type: 0, private: false, content: 'pode' },
   ];
   const c = chatwootDe(todas);
+  const tempo = <T,>(ms: number, v: T) => new Promise<T>((r) => setTimeout(() => r(v), ms));
+  let paginaComecou!: () => void;
+  let franquiaComecou!: () => void;
+  const pC = new Promise<void>((r) => (paginaComecou = r));
+  const fC = new Promise<void>((r) => (franquiaComecou = r));
+  let paginaViuAFranquia = false;
+  let franquiaViuAPagina = false;
   const paciente = { idClient: 1, emTratamento: false, proximo: { quando: '2026-12-11T09:30', categoria: null, consulta: true, especialista: null }, proximaConsulta: { quando: '2026-12-11T09:30', categoria: null, consulta: true, especialista: null }, ultimaConsultaAtendida: null };
-  const r = await enxergarOPaciente({ ...c.deps, franquia: async () => ({ tipo: 'achou', paciente, idadeS: 7 }) }, { unit: unidade(30), conversa: 1, telefone: TEL, mensagens: c.pagina1 });
+  const r = await enxergarOPaciente(
+    {
+      ...c.deps,
+      async paginaAntes(antes) {
+        paginaComecou();
+        paginaViuAFranquia = await Promise.race([fC.then(() => true), tempo(1500, false)]);
+        return c.deps.paginaAntes(antes);
+      },
+      franquia: async () => {
+        franquiaComecou();
+        franquiaViuAPagina = await Promise.race([pC.then(() => true), tempo(1500, false)]);
+        return { tipo: 'achou', paciente, idadeS: 7, numeroConfere: true };
+      },
+    },
+    { unit: unidade(30), conversa: 1, telefone: TEL, mensagens: c.pagina1 },
+  );
+  assert.equal(paginaViuAFranquia, true, 'a leitura de páginas viu a franquia começar enquanto lia (se fosse em série, a franquia só começaria depois)');
+  assert.equal(franquiaViuAPagina, true, 'a franquia viu a leitura de páginas começar enquanto lia');
   assert.match(r.bloco!, /^# COMO LER O HISTÓRICO[\s\S]*\n\n# O QUE A FRANQUIA SABE DESTE TELEFONE/);
   assert.deepEqual(fonte(r, 'franquia_pelo_telefone'), { situacao: 'usada', quantidade: 1, total: 1, ms: (fonte(r, 'franquia_pelo_telefone') as any).ms, idadeS: 7 });
   assert.equal(r.medida.franquia, 'achou');
   // franquia que lança por dentro da dependência: aviso, nunca silêncio, e o histórico segue
-  const caiu = await enxergarOPaciente({ ...c.deps, franquia: async () => { throw new Error('boom'); } }, { unit: unidade(31), conversa: 1, telefone: TEL, mensagens: c.pagina1 });
+  const pequena = chatwootDe([{ id: 1, message_type: 0, private: false, content: 'oi' }, { id: 2, message_type: 1, private: false, content: 'Tenho quinta.', ...EQUIPE }, { id: 3, message_type: 0, private: false, content: 'pode' }]);
+  const caiu = await enxergarOPaciente({ ...pequena.deps, franquia: async () => { throw new Error('boom'); } }, { unit: unidade(31), conversa: 1, telefone: TEL, mensagens: pequena.pagina1 });
   assert.match(caiu.bloco!, /NÃO FOI POSSÍVEL CONFERIR/);
   assert.equal(caiu.falasDoModelo!.length, 3);
 });
@@ -404,4 +436,188 @@ test('chave DESLIGADA: a porta devolve null sem tocar no Chatwoot nem na franqui
   } finally {
     if (antes !== undefined) process.env.CHATWOOT_ENXERGA_PACIENTE_SLUGS = antes;
   }
+});
+
+// ── B2: o número COMPLETO tem de bater (DDD e número), e o nome é confirmado antes de falar de data ─────────────────────────────────────
+
+const ficha1 = (whatsapp: string | null) => async () => ({ whatsapp, schedules: [sch('2026-12-11', '09:30', SPINE_STATUS.AGENDADO)], treatments: [{ idTreatment: 1, idStatus: 45, statusName: null, typeName: null }] });
+
+test('mesmo final de número, DDD DIFERENTE: não mostra data nem tratamento do outro, só «existe cadastro»; o registro diz «numero_nao_confere»', async () => {
+  const l = await lerFranquiaDoPaciente(unidade(40), '+55 11 91234-5678', { ...semIndice, busca: { indice: indiceCom(600), agora: AGORA, ficha: ficha1('+55 21 91234-5678') } });
+  assert.equal(l.tipo, 'achou');
+  assert.equal(l.tipo === 'achou' && l.numeroConfere, false);
+  const b = blocoDaFranquia(l)!;
+  assert.equal(b, BLOCO_SO_EXISTE_CADASTRO);
+  assert.doesNotMatch(b, /Agendamento de pé|Tratamento em andamento|Última consulta|Próxima consulta|dezembro|2026|09:30/, 'nenhum dado de saúde de outra pessoa');
+  assert.match(b, /NÃO tem data, horário, tratamento nem nome/);
+  assert.match(b, /Nunca diga que "não encontrou cadastro"/);
+  assert.deepEqual(fonteDaFranquia(l, b, 3), { situacao: 'usada', quantidade: 1, total: 1, ms: 3, idadeS: 0, detalhe: 'numero_nao_confere' });
+});
+
+test('o número que bate inteiro (com ou sem o 9, com ou sem o 55) leva a data; ficha sem número, ou sem DDD, NÃO prova nada', () => {
+  assert.equal(numeroBateInteiro('+55 11 91234-5678', '(11) 91234-5678'), true);
+  assert.equal(numeroBateInteiro('+5511912345678', '1112345678'), true, 'o 9 a mais ou a menos');
+  assert.equal(numeroBateInteiro('+55 11 91234-5678', '+55 21 91234-5678'), false, 'DDD diferente');
+  assert.equal(numeroBateInteiro('+55 11 91234-5678', '+55 11 91234-5679'), false, 'final diferente');
+  assert.equal(numeroBateInteiro('+55 11 91234-5678', null), false, 'ficha sem número');
+  assert.equal(numeroBateInteiro('+55 11 91234-5678', '91234-5678'), false, 'ficha sem DDD: não se supõe');
+  assert.equal(numeroBateInteiro('91234-5678', '+55 11 91234-5678'), false, 'conversa sem DDD: não se supõe');
+  assert.equal(numeroBateInteiro(null, null), false);
+});
+
+test('o cache da busca é dividido entre DDDs que terminam igual, mas o número é conferido a CADA conversa: a 1ª (bate) vê a agenda, a 2ª (outro DDD) só «existe cadastro»', async () => {
+  const u = unidade(41);
+  const deps = { ...semIndice, busca: { indice: indiceCom(601), agora: AGORA, ficha: ficha1('+55 11 91234-5678') } };
+  const primeira = await lerFranquiaDoPaciente(u, '+55 11 91234-5678', deps);
+  const segunda = await lerFranquiaDoPaciente(u, '+55 21 91234-5678', deps);
+  assert.equal(primeira.tipo === 'achou' && primeira.numeroConfere, true);
+  assert.equal(segunda.tipo === 'achou' && segunda.numeroConfere, false, 'veio do cache, e mesmo assim não confere');
+  assert.match(blocoDaFranquia(primeira)!, /Agendamento de pé/);
+  assert.equal(blocoDaFranquia(segunda), BLOCO_SO_EXISTE_CADASTRO);
+});
+
+test('cadastro que não diz nada com número que não bate: nenhum bloco (não há o que esconder nem o que avisar)', async () => {
+  const l = await lerFranquiaDoPaciente(unidade(42), '+55 11 91234-5678', { ...semIndice, busca: { indice: indiceCom(602), agora: AGORA, ficha: async () => ({ whatsapp: '+55 21 91234-5678', schedules: [], treatments: [] }) } });
+  assert.equal(blocoDaFranquia(l), null);
+  assert.equal(fonteDaFranquia(l, null, 1).detalhe, 'nada_a_dizer');
+});
+
+test('DECISÃO DO JOÃO (10/12/2026, «pode, confirmando o nome»): o bloco que leva data ou tratamento leva SEMPRE a instrução de confirmar em nome de quem está, antes de citar', async () => {
+  const combinacoes: Array<[string, Array<ReturnType<typeof sch>>, Array<{ idTreatment: number; idStatus: number; statusName: null; typeName: null }>, RegExp]> = [
+    ['só agendamento de pé', [sch('2026-12-11', '09:30', SPINE_STATUS.AGENDADO)], [], /Agendamento de pé/],
+    ['só consulta atendida', [sch('2026-12-03', '09:00', SPINE_STATUS.ATENDIDO)], [], /Última consulta já atendida/],
+    ['só tratamento', [], [{ idTreatment: 1, idStatus: 45, statusName: null, typeName: null }], /Tratamento em andamento/],
+    ['tudo', [sch('2026-12-03', '09:00', SPINE_STATUS.ATENDIDO), sch('2026-12-11', '09:30', SPINE_STATUS.AGENDADO)], [{ idTreatment: 1, idStatus: 45, statusName: null, typeName: null }], /Agendamento de pé/],
+  ];
+  for (const [nome, schedules, treatments, linha] of combinacoes) {
+    const l = await lerFranquiaDoPaciente(unidade(50 + combinacoes.findIndex((c) => c[0] === nome)), TEL, { ...semIndice, busca: { indice: indiceCom(610), agora: AGORA, ficha: async () => ({ whatsapp: TEL, schedules, treatments }) } });
+    const b = blocoDaFranquia(l)!;
+    assert.match(b, linha, nome);
+    assert.ok(b.includes(CONFIRMAR_O_NOME), `${nome}: a instrução vem junto`);
+  }
+  assert.match(CONFIRMAR_O_NOME, /ANTES de citar data, horário ou tratamento, pergunte e confirme em nome de quem está/);
+  assert.match(CONFIRMAR_O_NOME, /Se o nome não bater ou o paciente não confirmar, NÃO cite nada disto e siga como se só existisse cadastro/);
+  assert.match(CONFIRMAR_O_NOME, /Nunca cite o nome de outra pessoa/);
+  // a regra é UMA só: a instrução aparece uma vez no bloco
+  const todo = blocoDaFranquia(await lerFranquiaDoPaciente(unidade(59), TEL, { ...semIndice, busca: { indice: indiceCom(611), agora: AGORA, ficha: ficha1(TEL) } }))!;
+  assert.equal(todo.split('ANTES de citar data, horário ou tratamento').length - 1, 1);
+});
+
+test('o ponto único da decisão: número que não bate é sempre «so_existe»; o que bate depende só da constante (hoje, mostra a agenda com a confirmação do nome)', () => {
+  assert.equal(MOSTRAR_AGENDA_QUANDO_O_NUMERO_BATE, true);
+  assert.equal(oQueMostrarDoCadastro(true), 'agenda');
+  assert.equal(oQueMostrarDoCadastro(false), 'so_existe');
+  assert.equal(oQueMostrarDoCadastro(true, false), 'so_existe', 'se o dono mandar voltar à regra do Kommo, é só trocar a constante');
+  assert.equal(oQueMostrarDoCadastro(false, true), 'so_existe');
+});
+
+// ── B3: uma regra só para a divergência ─────────────────────────────────────────────────────────
+
+test('uma regra só quando a franquia diverge do que foi dito na conversa: não afirma data; sem «vale a franquia»; e o «como ler» não manda o oposto', async () => {
+  const l = await lerFranquiaDoPaciente(unidade(60), TEL, { ...semIndice, busca: { indice: indiceCom(620), agora: AGORA, ficha: ficha1(TEL) } });
+  const b = blocoDaFranquia(l)!;
+  assert.match(b, /divergir do que a equipe ou o paciente disseram nesta conversa[^.]*NÃO afirme data nem horário[^.]*confirmar com a equipe, ou passe a conversa para a equipe/);
+  assert.doesNotMatch(b, /vale a franquia|fonte que vale|Lido agora/i);
+  assert.match(b, /até 10 minutos/, 'o texto diz que a leitura pode ser de até 10 minutos');
+  const { r } = await rodar([
+    { id: 1, message_type: 0, private: false, content: 'oi' },
+    { id: 2, message_type: 1, private: false, content: 'Remarquei para quinta.', ...EQUIPE },
+    { id: 3, message_type: 0, private: false, content: 'ok' },
+  ]);
+  assert.doesNotMatch(r.bloco!, /vale: não o contradiga|combinou com o paciente vale/, 'o «como ler» não diz que o combinado «vale» por cima da regra da franquia');
+});
+
+// ── B4: a chave vale por CAIXA (a caixa com lista própria) ──────────────────────────────────────
+
+const comLista = (automacoes: readonly string[] | null): ConfigChatwootUnidade => ({
+  ...SEMENTE_PARAUAPEBAS,
+  caixas: [...SEMENTE_PARAUAPEBAS.caixas, { id: 10, tipo: 'cloud', kapsoPhoneNumberId: '5550001112223334', wabaId: '7770001112223334', ...(automacoes ? { automacoes } : {}) }],
+});
+
+test('a trava POR CAIXA: caixa com lista própria que não cita a chave fica desligada mesmo com a unidade ligada; citando, liga; sem lista, liga; caixa de ninguém, não', () => {
+  _esquecerOBancoParaTeste();
+  const env = { CHATWOOT_ENXERGA_PACIENTE_SLUGS: '*' } as NodeJS.ProcessEnv;
+  const slug = SEMENTE_PARAUAPEBAS.slug;
+  try {
+    aplicarConfigs([comLista(['chatwoot-ia', 'chatwoot-contexto-paciente'])]);
+    assert.equal(enxergaPacienteLigado(slug, 10, env), false, 'a caixa 10 tem lista e não cita a chave');
+    assert.equal(enxergaPacienteLigado(slug, 2, env), true, 'as caixas sem lista seguem a unidade');
+    aplicarConfigs([comLista(['chatwoot-ia', ID_ENXERGA_PACIENTE])]);
+    assert.equal(enxergaPacienteLigado(slug, 10, env), true, 'a caixa 10 cita a chave');
+    assert.equal(enxergaPacienteLigado(slug, 999, env), false, 'caixa de ninguém');
+    assert.equal(enxergaPacienteLigado(slug, 10, {} as NodeJS.ProcessEnv), false, 'a caixa citar não liga a unidade');
+  } finally {
+    aplicarConfigs([SEMENTE_PARAUAPEBAS]);
+  }
+});
+
+test('a leitura da franquia PEDE a carga do índice de telefones (uma vez por leitura) e pedir nunca derruba a leitura', async () => {
+  const pedidas: string[] = [];
+  const u = unidade(70);
+  const l = await lerFranquiaDoPaciente(u, TEL, { agendarIndice: (x) => void pedidas.push(x.id), busca: { indice: indiceCom(null, true), agora: AGORA } });
+  assert.deepEqual(pedidas, [u.id]);
+  assert.equal(l.tipo, 'sem_cadastro');
+  const quebra = await lerFranquiaDoPaciente(unidade(71), TEL, { agendarIndice: () => { throw new Error('carga fora'); }, busca: { indice: indiceCom(null, true), agora: AGORA } });
+  assert.equal(quebra.tipo, 'sem_cadastro', 'o pedido que falha não vira falha da leitura');
+  // sem telefone que sirva não há o que carregar
+  const nada: string[] = [];
+  await lerFranquiaDoPaciente(unidade(72), '12', { agendarIndice: (x) => void nada.push(x.id) });
+  assert.deepEqual(nada, []);
+});
+
+test('o teto da franquia é o de 3 s (o padrão do serviço): ficha que não responde dá «tempo» em cerca de 3 s, nunca 30', async () => {
+  const t0 = Date.now();
+  const l = await lerFranquiaDoPaciente(unidade(73), TEL, { ...semIndice, busca: { indice: indiceCom(630), agora: AGORA, ficha: () => new Promise(() => undefined) } });
+  const gastou = Date.now() - t0;
+  assert.deepEqual(l, { tipo: 'falhou', porque: 'tempo' });
+  assert.ok(gastou >= 2500 && gastou < 4500, `esperou ${gastou} ms (o teto é 3000)`);
+});
+
+test('depois de um estouro de tempo, os 3 minutos seguintes continuam «tempo» (e não viram «erro»); um erro de verdade segue «erro»', async () => {
+  const u = unidade(74);
+  const lenta = { ...semIndice, busca: { indice: indiceCom(640), agora: AGORA, ficha: () => new Promise<never>(() => undefined), timeoutMs: 30, tetoCheioMs: 30 } };
+  assert.deepEqual(await lerFranquiaDoPaciente(u, TEL, lenta), { tipo: 'falhou', porque: 'tempo' });
+  assert.equal(falhouPorTempoPeloTelefone(u.id, -12345679), true);
+  // a mensagem seguinte (dentro dos 3 min) nem espera: vem da falha guardada e diz «tempo» também (os 5 ms separam este turno do estouro do anterior, que o relógio de 1 ms confundiria)
+  await new Promise((r) => setTimeout(r, 5));
+  const t0 = Date.now();
+  assert.deepEqual(await lerFranquiaDoPaciente(u, TEL, lenta), { tipo: 'falhou', porque: 'tempo' });
+  assert.ok(Date.now() - t0 < 25, 'não esperou o teto de novo');
+  const e = unidade(75);
+  const quebrada = { ...semIndice, busca: { indice: indiceCom(641), agora: AGORA, ficha: async () => { throw new Error('franquia 500'); } } };
+  assert.deepEqual(await lerFranquiaDoPaciente(e, TEL, quebrada), { tipo: 'falhou', porque: 'erro' });
+  assert.deepEqual(await lerFranquiaDoPaciente(e, TEL, quebrada), { tipo: 'falhou', porque: 'erro' });
+});
+
+// ── f: os números do registro ───────────────────────────────────────────────────────────────────
+
+test('registro: as marcas contam o que CHEGA ao modelo (e o total lido); o «ms» das mensagens lidas soma a 1ª página; os caminhos de erro anotam as três fontes', async () => {
+  const todas = [...conversaDe(61, { clinica: EQUIPE })];
+  const c = chatwootDe(todas);
+  const r = await enxergarOPaciente({ ...c.deps, franquia: nenhumaFranquia }, { unit: unidade(80), conversa: 1, telefone: TEL, mensagens: c.pagina1, msDaLeitura: 700 });
+  const autoria = fonte(r, 'chatwoot_autoria_das_falas') as any;
+  assert.equal(autoria.total, 30, 'lidas: 61 mensagens = 30 da clínica, todas de equipe');
+  assert.equal(autoria.quantidade, 29, 'chegam ao modelo 29: a fala mais antiga da clínica fica de fora (60 falas e a conversa abre pelo paciente)');
+  assert.ok((fonte(r, 'chatwoot_mensagens_lidas') as any).ms >= 700, 'soma a 1ª página');
+  // o orçamento deixa falas de equipe de fora: o que chega é menor que o lido
+  const longa = conversaDe(201, { clinica: EQUIPE });
+  const c2 = chatwootDe(longa);
+  const r2 = await enxergarOPaciente({ ...c2.deps, franquia: nenhumaFranquia }, { unit: unidade(81), conversa: 1, telefone: TEL, mensagens: c2.pagina1 });
+  const a2 = fonte(r2, 'chatwoot_autoria_das_falas') as any;
+  assert.ok(a2.quantidade < a2.total, `chegam ${a2.quantidade} de ${a2.total} marcadas lidas`);
+  // defeito na montagem do histórico: as fontes de autoria também aparecem (como «falhou»)
+  const c3 = chatwootDe(todas);
+  const r3 = await enxergarOPaciente({ ...c3.deps, juntarFalas: () => { throw new Error('juntar quebrou'); }, franquia: nenhumaFranquia }, { unit: unidade(82), conversa: 1, telefone: TEL, mensagens: c3.pagina1 });
+  assert.equal((fonte(r3, 'chatwoot_autoria_das_falas') as any).situacao, 'falhou');
+  assert.equal((fonte(r3, 'chatwoot_historico_paginas') as any).situacao, 'falhou');
+});
+
+test('o texto do catálogo diz o que a Sofia RECEBE, sem prometer resultado que ninguém mediu', () => {
+  const a = automacaoPorId(ID_ENXERGA_PACIENTE)!;
+  assert.doesNotMatch(a.oQueFaz, /deixa de tratar|deixa de repetir|nunca aparecem|nunca aparece/i);
+  assert.match(a.oQueFaz, /^Ligada, a Sofia do CRM Atende recebe/);
+  assert.match(a.oQueFaz, /Nada disto foi medido em produção/);
+  assert.match(a.pegadinha ?? '', /ANTES DE LIGAR NUMA UNIDADE CONFIRA/);
+  for (const parte of [/índice de telefones da franquia dela está fresco/, /nome da IA da unidade/, /eco do celular na caixa do Kapso/, /Central da IA/, /um cérebro/]) assert.match(a.pegadinha ?? '', parte);
+  assert.ok(a.resumo.length <= 120);
 });
