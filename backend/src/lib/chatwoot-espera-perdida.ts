@@ -17,15 +17,17 @@
  * (`motivoDeNaoResponder`: pausa da IA, equipe que assumiu, interno, tratamento, grupo).
  *
  * POR QUE NÃO RESPONDE EM DOBRO:
- *  - contêiner antigo VIVO: o timer dele dispara em 60 s e a rodada deixa saída pública (a conversa deixa de ser candidata) ou uma linha no Registro. A varredura só olha mensagem com 2 min ou mais
- *    — 60 s de espera + 60 s de folga para a rodada. Se a varredura roda no MESMO processo do timer, `mem.esperas` e `mem.emAndamento` a seguram; se roda em outro processo, é a idade mínima,
- *    a saída pública e as linhas do Registro que seguram. A rodada normal ainda relê a conversa antes de enviar e DESCARTA a resposta se a lista de mensagens públicas mudou (`mudou`).
- *  - duas varreduras seguidas (ou dois processos varrendo): a marca `espera-perdida` é gravada ANTES da rodada, dentro de uma transação com `pg_advisory_xact_lock` por (unidade, conversa), e a
+ *  - contêiner antigo VIVO: o timer dele dispara em 60 s e a rodada dele deixa uma saída pública (a conversa deixa de ser candidata) ou uma linha no Registro. A varredura só olha mensagem com 2 min ou mais:
+ *    medido em produção (183 respostas em 14 dias), do último recado do paciente até a resposta levou p50 63,8 s, p90 67,6 s, p99 86,8 s, máximo 98,4 s — 120 s cobre o máximo medido com folga. No MESMO processo
+ *    do timer, `mem.esperas` e `mem.emAndamento` seguram.
+ *  - no deploy normal (`start-first`) a varredura do processo novo nem existe enquanto o antigo vive: só o líder dos workers varre, o lease só é solto no FIM do desligamento do antigo e a 1ª varredura do novo
+ *    é 2 min depois de ele assumir. O desligamento do antigo também PARA a varredura dele no começo (server.ts), antes da drenagem.
+ *  - duas varreduras seguidas (ou dois líderes): a marca `espera-perdida` é gravada ANTES da rodada, dentro de uma transação com `pg_advisory_xact_lock` por (unidade, conversa), e a
  *    própria marca é uma linha «depois da mensagem»: a segunda varredura não é mais candidata.
  *  - webhook no meio: a mensagem nova entra no `aoChegar` (timer de 60 s em `mem.esperas`); a rodada da varredura relê as mensagens ao começar (já a inclui) ou, se já estava pensando, descarta a
- *    resposta no fim (`mudou`); o timer depois só acha a última fala NOSSA e não responde.
- *  LIMITE DECLARADO: com dois processos vivos (janela do deploy, `start-first`), uma rodada do OUTRO processo que dure mais que ~1 min depois do timer (60 s + 60 s de folga) não é vista por esta
- *  varredura; a barreira que sobra é a releitura do fim da rodada (`mudou`), que tem uma janela curta entre reler e enviar.
+ *    resposta no fim (`mudou`); o timer depois só acha a última fala NOSSA e não responde (a decisão `equipe-respondeu` fica no Registro).
+ *  LIMITE DECLARADO: só em estado ANORMAL — dois processos vivos e líderes por mais de 2 min (lease sem banco, processo antigo que não sai) — uma rodada do OUTRO processo que dure mais que o máximo
+ *  medido não é vista por esta varredura; a barreira que sobra é a releitura do fim da rodada (`mudou`), que tem uma janela curta entre reler e enviar.
  *
  * Passou de 15 min: NÃO responde (resposta velha é pior que nenhuma). Registra UMA vez por mensagem (`espera-perdida` / `velha-demais`, também em `sofia_evento`) e deixa o resto para o aviso de demora
  * à equipe (`chatwoot-demora-equipe`).
@@ -96,6 +98,8 @@ export interface DepsDaEsperaPerdida {
   lider(): Promise<boolean>;
   /** a rodada normal da Sofia (`rodarSofia`) */
   rodar(m: MensagemDoPaciente, conta: ContaDaEspera): Promise<Desfecho>;
+  /** o servidor está saindo (ou perdeu a liderança): nenhuma conversa nova é marcada nem atendida; a que já está rodando termina */
+  parando?(): boolean;
 }
 
 export interface ResumoDaEspera {
@@ -162,6 +166,10 @@ export async function varrerEsperaPerdida(deps: DepsDaEsperaPerdida): Promise<Re
 
     for (const c of candidatas) {
       const agora = deps.agora();
+      if (deps.parando?.()) {
+        pular('parando');
+        break;
+      }
       if (r.atendidas >= POR_VARREDURA) {
         pular('teto-da-varredura');
         continue;

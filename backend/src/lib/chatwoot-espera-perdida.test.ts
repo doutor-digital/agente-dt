@@ -8,9 +8,11 @@ import type { Unit } from '@prisma/client';
 import type { Estado } from './automacoes-estado.js';
 import type { ConversaLida } from './chatwoot-porta.js';
 import { ETIQUETA_PAUSA } from './chatwoot-pausa.js';
+import { aplicarConfigs, SEMENTE_PARAUAPEBAS } from './chatwoot-unidades.js';
 import { ETIQUETA_SOFIA_ATENDENDO } from './chatwoot-sofia-atendendo.js';
 import { aoChegar, ESPERA_SOFIA_MS, novaMemoriaDaIa, rodarSofia, type MensagemDoPaciente, type PortasDaIa } from './chatwoot-ia.js';
 import type { EventoDaSofia } from './sofia-avaliacoes.js';
+import { turnosEmAndamento } from './turnos-em-andamento.js';
 import {
   esquecerDescartesDaEspera,
   FOLGA_DA_RODADA_ANTERIOR_MS,
@@ -25,7 +27,7 @@ import {
   type DepsDaEsperaPerdida,
   type ResultadoDaMarca,
 } from './chatwoot-espera-perdida.js';
-import { depsReais, esperaPerdidaLigada, esquecerAParada, marcarEspera, stopChatwootEsperaPerdidaWorker, unidadesDaEspera, type BancoDaEspera, type TransacaoDaEspera } from './chatwoot-espera-perdida-worker.js';
+import { depsReais, esperaPerdidaLigada, esquecerAParada, marcarEspera, stopChatwootEsperaPerdidaWorker, unidadesDaEspera, varrerAgora, type BancoDaEspera, type TransacaoDaEspera } from './chatwoot-espera-perdida-worker.js';
 
 const SLUG = 'doutor-hernia-parauapebas';
 /** quarta-feira, 12h em São Paulo — injetado em tudo: nada aqui lê o relógio real */
@@ -35,10 +37,13 @@ const SEG = 1_000;
 const CAIXA = 10;
 const CONVERSA = 2857;
 
+const CAIXAS_DO_KOMMO_ANTES = process.env.CHATWOOT_KOMMO_NAO_ATENDE_CAIXAS;
 afterEach(() => {
   esquecerDescartesDaEspera();
   esquecerAParada();
-  delete process.env.CHATWOOT_KOMMO_NAO_ATENDE_CAIXAS;
+  // restaura o que havia (o teste mexe nesta variável de ambiente, não a apaga)
+  if (CAIXAS_DO_KOMMO_ANTES === undefined) delete process.env.CHATWOOT_KOMMO_NAO_ATENDE_CAIXAS;
+  else process.env.CHATWOOT_KOMMO_NAO_ATENDE_CAIXAS = CAIXAS_DO_KOMMO_ANTES;
 });
 
 interface Linha {
@@ -498,7 +503,16 @@ test('marcarEspera: dentro da transação confere de novo (outra linha depois da
 });
 
 test('as caixas varridas são as da Sofia (`chatwoot-ia`); o freio de emergência CHATWOOT_ESPERA_PERDIDA=0 desliga', () => {
-  assert.ok(unidadesDaEspera().every((u) => u.caixas.size > 0));
+  // semente + a caixa 10 com lista que traz a Sofia + a caixa 11 com lista que NÃO a traz: só entram as caixas em que a Sofia atende
+  aplicarConfigs([{ ...SEMENTE_PARAUAPEBAS, caixas: [...SEMENTE_PARAUAPEBAS.caixas, { id: 10, tipo: 'cloud', automacoes: ['chatwoot-ia'] }, { id: 11, tipo: 'cloud', automacoes: ['chatwoot-capi'] }] }]);
+  try {
+    const unidades = unidadesDaEspera();
+    assert.equal(unidades.length, 1, JSON.stringify(unidades.map((u) => [u.slug, [...u.caixas]])));
+    assert.equal(unidades[0]!.slug, SLUG);
+    assert.deepEqual([...unidades[0]!.caixas].sort((x, y) => x - y), [2, 3, 10]);
+  } finally {
+    aplicarConfigs([SEMENTE_PARAUAPEBAS]);
+  }
   assert.equal(esperaPerdidaLigada({}), true);
   assert.equal(esperaPerdidaLigada({ CHATWOOT_ESPERA_PERDIDA: '0' }), false);
   assert.equal(esperaPerdidaLigada({ CHATWOOT_ESPERA_PERDIDA: '1' }), true);
@@ -580,4 +594,40 @@ test('a «velha demais» também confere a liderança antes de gravar', async ()
   const w = mundo({ conversas: [{ id: CONVERSA, mensagens: [pac(501, 20 * MIN)] }], lider: false });
   const r = await varrerEsperaPerdida(w.deps);
   assert.deepEqual([r.velhas, r.puladas['sem-lideranca'], w.marcas.length], [0, 1, 0]);
+});
+
+test('desligamento: a varredura que já começou conta como turno em andamento (o contador não está em 0 entre a marca e a rodada) e, com `parando`, ninguém novo é marcado nem atendido', async () => {
+  const conversas = [
+    { id: 7000, mensagens: [pac(1000, 5 * MIN)] },
+    { id: 7001, mensagens: [pac(1001, 4 * MIN)] },
+  ];
+  const w = mundo({ conversas });
+  let parar = false;
+  const noMeio: number[] = [];
+  const deps: DepsDaEsperaPerdida = {
+    ...w.deps,
+    marcar: async (m) => {
+      noMeio.push(turnosEmAndamento()); // entre a leitura e a rodada
+      return w.deps.marcar(m);
+    },
+    rodar: async (m, conta) => {
+      noMeio.push(turnosEmAndamento());
+      const d = await w.deps.rodar(m, conta);
+      parar = true; // o SIGTERM chega durante a primeira rodada
+      return d;
+    },
+    parando: () => parar,
+  };
+  assert.equal(turnosEmAndamento(), 0);
+  const r = await varrerAgora(deps);
+  assert.ok(r);
+  assert.deepEqual(noMeio, [1, 1], 'a marca e a rodada acontecem DENTRO do turno em andamento');
+  assert.equal(r.atendidas, 1, 'a rodada em curso terminou; a segunda conversa não foi marcada');
+  assert.equal(r.puladas['parando'], 1);
+  assert.deepEqual(
+    w.publicas.map((p) => p.conversa),
+    [7000],
+  );
+  assert.equal(w.marcas.length, 1);
+  assert.equal(turnosEmAndamento(), 0, 'o turno acaba junto com a varredura');
 });

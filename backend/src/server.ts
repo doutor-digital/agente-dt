@@ -490,6 +490,9 @@ async function main(): Promise<void> {
     logger.info({ signal }, 'shutdown iniciado');
     // Este processo está saindo: a varredura de turnos perdidos é do próximo.
     pararRecuperacao();
+    // A varredura da «espera perdida» também é deste processo: para AGORA, não depois da drenagem. Nos 20 a 55 s da drenagem ela ainda marcaria uma conversa e começaria uma rodada
+    // que o SIGTERM corta (a marca ficaria e aquela mensagem não seria atendida nunca mais). Quem já está rodando termina (conta como turno em andamento); ninguém novo começa.
+    stopChatwootEsperaPerdidaWorker();
     // Ordem (lib/desligamento.ts): espera o Traefik tirar este container da lista → fecha a porta → drena a fila do
     // coalescer e espera os turnos da IA (Timbó, lead 5142896, 30/10/2026: a foto da paciente morreu na fila do
     // coalescer). Turno no meio não pode ser cortado: deixa o checkpoint com chamada sem resultado e a conversa passa a

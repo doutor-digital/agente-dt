@@ -80,8 +80,8 @@ export function depsReais(e: NodeJS.ProcessEnv = process.env): DepsDaEsperaPerdi
     marcar: (m) => marcarEspera(prisma as unknown as BancoDaEspera, m),
     // depois do `stop` (perdeu a liderança ou o servidor está saindo) a varredura em andamento não começa conversa nova
     lider: async () => !parando && (await souOLider()),
-    // o desligamento espera os turnos em andamento (turnos-em-andamento.ts): a rodada entregue por aqui não morre no meio por causa de um SIGTERM
-    rodar: (m, conta) => comTurnoEmAndamento(() => rodarSofia(m, conta.portas, conta.mem)),
+    rodar: (m, conta) => rodarSofia(m, conta.portas, conta.mem),
+    parando: () => parando,
   };
 }
 
@@ -102,7 +102,9 @@ export async function varrerAgora(deps: DepsDaEsperaPerdida = depsReais()): Prom
   if (!esperaPerdidaLigada()) return null;
   rodando = true;
   try {
-    const r = await varrerEsperaPerdida(deps);
+    // a varredura inteira conta como turno em andamento (turnos-em-andamento.ts): o desligamento espera a que já começou, e não há instante entre a marca e a rodada em que o contador esteja em 0.
+    // Depois do `stop` ela não começa conversa nova (`parando`), então a espera é de uma rodada no máximo.
+    const r = await comTurnoEmAndamento(() => varrerEsperaPerdida(deps));
     // só quando houve o que contar: nunca a cada 2 min por conversa já conferida
     if (r.atendidas || r.velhas || r.puladas['lista-falhou'] || r.puladas['registro-falhou'] || r.puladas['marca-nao-gravou']) logger.info({ ...r }, `${ID_ESPERA_PERDIDA}: varredura`);
     return r;
