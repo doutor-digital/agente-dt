@@ -48,7 +48,10 @@ test('nenhum-serve: consultou e nada cobria a situação; livre-sem-modelo: nem 
   assert.equal(detectar({ resposta, fala, disponiveis: [], consultou: false }).decisao, 'livre-sem-modelo');
 });
 
-test('consultou, viu o modelo cujo gatilho estava na fala e escreveu livre: é «livre com modelo disponível», não «nenhum serve»', () => {
-  const v = detectar({ resposta: 'Cada caso é um caso, só na avaliação dá para dizer.', fala: 'tem cura?', disponiveis, consultou: true });
-  assert.equal(v.decisao, 'livre-com-modelo-disponivel');
+test('consultou, viu o modelo cujo gatilho estava na fala e escreveu livre: é «nenhum serve» (escolha dela), com o candidato gravado; sem consultar seria «livre com modelo»', () => {
+  const resposta = 'Cada caso é um caso, só na avaliação dá para dizer.';
+  const v = detectar({ resposta, fala: 'tem cura?', disponiveis, consultou: true });
+  assert.equal(v.decisao, 'nenhum-serve');
+  assert.deepEqual(v.candidatos, ['unidade:c1']);
+  assert.equal(detectar({ resposta, fala: 'tem cura?', disponiveis, consultou: false }).decisao, 'livre-com-modelo-disponivel');
 });

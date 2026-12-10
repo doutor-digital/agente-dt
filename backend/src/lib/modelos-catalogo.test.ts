@@ -132,3 +132,9 @@ test('paraConsulta: curto, com finalidade, quando usar/não usar e o gatilho só
   assert.match(t, /Escolha pelo CONTEXTO/);
   assert.equal(paraConsulta([]), 'Nenhum modelo está disponível nesta conversa. Escreva a mensagem normalmente.');
 });
+
+test('paraConsulta: texto longo é cortado com aviso explícito (nunca no meio sem dizer)', () => {
+  const longo = montarCatalogo({ modelosDaUnidade: [{ ...PRECO, response: 'palavra '.repeat(300) }] });
+  assert.match(paraConsulta(longo), /\[…texto cortado\]/);
+  assert.ok(!/cortado/.test(paraConsulta(montarCatalogo({ modelosDaUnidade: [PRECO] }))));
+});

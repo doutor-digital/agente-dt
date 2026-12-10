@@ -110,14 +110,20 @@ export const portasReais: Portas = {
 
 type UnidadeParaOCatalogo = Pick<Unit, 'id' | 'slug' | 'metaWabaId' | 'metaAccessToken'>;
 
-export async function carregarCatalogo(unit: UnidadeParaOCatalogo, portas: Portas = portasReais): Promise<ItemDoCatalogo[]> {
-  const [modelosDaUnidade, statusNaMeta] = await Promise.all([portas.modelosDaUnidade(unit.id), portas.statusNaMeta(unit).catch(() => undefined)]);
+/**
+ * `comMeta` = consultar a Meta pelo status dos modelos aprovados. Nesta entrega NADA em produção pede (a Sofia só escreve a partir de modelo da unidade, então uma ida à Meta por turno seria
+ * custo sem uso); a entrega B liga. A listagem da Meta traz até 200 modelos sem paginar e o resultado fica 60 s em cache, falha inclusive: quem ligar precisa tratar isso.
+ */
+export async function carregarCatalogo(unit: UnidadeParaOCatalogo, portas: Portas = portasReais, opcoes: { comMeta?: boolean } = {}): Promise<ItemDoCatalogo[]> {
+  const [modelosDaUnidade, statusNaMeta] = await Promise.all([portas.modelosDaUnidade(unit.id), opcoes.comMeta ? portas.statusNaMeta(unit).catch(() => undefined) : undefined]);
   return montarCatalogo({ modelosDaUnidade, regua: portas.regua(unit.slug), statusNaMeta });
 }
 
 /**
- * Canal e janela DESTE turno. A Sofia só responde a uma mensagem que o paciente acabou de mandar, então a janela de 24 h está aberta agora; o canal vem da conversa
- * (`meta` = WhatsApp oficial; Kommo/Evolution não têm janela e não mandam modelo da Meta). Conversa não achada = não oficial (o lado que NÃO oferece modelo da Meta).
+ * Canal e janela DESTE turno. A Sofia só responde a uma mensagem que o paciente acabou de mandar, então a janela de 24 h está aberta agora. O canal vem da conversa:
+ * só `meta` (WhatsApp Cloud direto, `meta.controller`) é tratado como oficial. LIMITE CONHECIDO: conversa que chega pelo chat nativo do Kommo (`kommo_chat`) pode estar num número oficial e
+ * hoje cai em «nao-oficial» (o lado que NÃO oferece modelo da Meta e não aplica janela; na entrega A isso não muda nada do que a Sofia vê, porque ela só usa modelo da unidade). A entrega B
+ * precisa de um sinal melhor (a caixa/o número da unidade) antes de mandar modelo da Meta. `channel` é regravado a cada turno, então o canal gravado vale POR TURNO.
  */
 export async function contextoDoTurno(unit: Pick<Unit, 'id'>, leadId: string | number | null | undefined, portas: Portas = portasReais): Promise<ContextoDaConversa> {
   const canal = leadId == null ? null : await portas.canalDaConversa(unit.id, String(leadId)).catch(() => null);
@@ -208,7 +214,8 @@ export async function registrarTurno(a: {
   const portas = a.portas ?? portasReais;
   try {
     const [catalogo, contexto] = await Promise.all([a.turno.itens ?? carregarCatalogo(a.unit, portas), a.turno.contexto ?? contextoDoTurno(a.unit, a.leadId, portas)]);
-    const disponiveis = disponiveisAgora(catalogo, contexto);
+    // só o que a Sofia pode de fato usar nesta entrega (modelo da Meta fica no catálogo, mas ela não o vê nem o envia): sem isso uma clínica só com régua gravaria uma linha por turno sem nada a dizer
+    const disponiveis = disponiveisAgora(catalogo, contexto).filter(aSofiaPodeUsar);
     if (disponiveis.length === 0 && !a.turno.consultou) return null;
     const v = detectar({ resposta: a.resposta, fala: a.fala, disponiveis, consultou: a.turno.consultou });
     await portas.gravar({

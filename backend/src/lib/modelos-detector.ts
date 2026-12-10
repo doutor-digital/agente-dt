@@ -4,7 +4,7 @@
  *
  *   usou-modelo                 — a resposta contém quase todo o texto de um modelo disponível (SEMELHANÇA_MINIMA das palavras do modelo);
  *   livre-com-modelo-disponivel — escreveu por conta própria havendo modelo disponível cuja FINALIDADE cobre a situação;
- *   nenhum-serve                — consultou os modelos e nenhum cobria a situação (a frase da situação vem da própria IA);
+ *   nenhum-serve                — consultou os modelos e não usou nenhum: a escolha foi dela (a frase da situação vem da própria IA; os candidatos por gatilho ficam gravados para quem quiser discordar);
  *   livre-sem-modelo            — escreveu livre e não havia modelo para aquilo.
  *
  * «Cobre a situação», sem modelo de linguagem: o único sinal determinístico que existe é o GATILHO que a clínica cadastrou aparecer na fala do paciente. Ele serve para MEDIR (é a
@@ -57,6 +57,8 @@ export function detectar(a: { resposta: string; fala: string; disponiveis: reado
   }
   if (melhor) return { decisao: 'usou-modelo', modeloId: melhor.id, candidatos: [], semelhanca: melhor.s };
   const candidatos = a.disponiveis.filter((i) => aSofiaPodeUsar(i) && i.gatilhos.length > 0 && gatilhoNaFala(a.fala, i.gatilhos)).map((i) => i.id);
+  // Consultou e não usou: foi uma ESCOLHA dela (o modelo pode dizer «não use para isto»), então não é «ignorou» — fica `nenhum-serve`. Os candidatos seguem gravados para quem ler o caso poder discordar.
+  if (a.consultou) return { decisao: 'nenhum-serve', modeloId: null, candidatos, semelhanca: null };
   if (candidatos.length > 0) return { decisao: 'livre-com-modelo-disponivel', modeloId: null, candidatos, semelhanca: null };
-  return { decisao: a.consultou ? 'nenhum-serve' : 'livre-sem-modelo', modeloId: null, candidatos: [], semelhanca: null };
+  return { decisao: 'livre-sem-modelo', modeloId: null, candidatos: [], semelhanca: null };
 }

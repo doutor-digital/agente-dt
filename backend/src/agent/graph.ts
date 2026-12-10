@@ -63,7 +63,7 @@ import {
   pedeNome,
   travaDaResposta,
 } from './repeticao.js';
-import { ferramentasDosModelos, modelosInteligentesEstado, registrarTurno, turnoDosModelosVazio } from './modelos-inteligentes.js';
+import { NOME_DA_FERRAMENTA_MODELOS, ferramentasDosModelos, modelosInteligentesEstado, registrarTurno, turnoDosModelosVazio } from './modelos-inteligentes.js';
 import { analiseDoSeco, contarUmaVezPorTurno, fraseRepetidaRegistra, similaridade } from './frase-repetida.js';
 import { midiaNaoLidaLigada, respostaDeMidiaNaoLida } from './midia-nao-lida.js';
 import {
@@ -660,6 +660,7 @@ export async function montarPrefixoAnthropic(unit: Unit, recorder: TraceRecorder
     userMessage: undefined,
     isFirstTurn: false,
     leadId: undefined,
+    modelosPorFerramenta: tools.some((t) => t.name === NOME_DA_FERRAMENTA_MODELOS),
   });
   const systemMessage = new SystemMessage({
     content: [
@@ -740,6 +741,7 @@ export async function buildAgentGraph(
   const modelosEstado = modelosInteligentesEstado(unit.slug);
   const modelosDoTurno = turnoDosModelosVazio();
   tools.push(...(await ferramentasDosModelos(unit, leadIdDaConversa, modelosDoTurno)));
+  const modelosPorFerramenta = tools.some((t) => t.name === NOME_DA_FERRAMENTA_MODELOS); // o prompt só troca a lista pela linha curta se a ferramenta veio mesmo
 
   // Comprovante em foto/PDF: só a equipe confirma. Nas unidades com taxa de reserva (Boa Vista, decisão do João de 03/11/2026) a IA
   // marca quando o CÓDIGO aceita o comprovante (lib/comprovante-pix.ts) e a equipe confere o extrato depois. O agentNode preenche
@@ -989,6 +991,7 @@ export async function buildAgentGraph(
         ofertaSaida: ofertaDoTurno,
         fatosSaida: fatosDoTurno,
         agora: agoraDoTurno,
+        modelosPorFerramenta,
       });
       promptDoTurno = `${cacheable}\n${dynamic ?? ''}`;
       systemMessage = new SystemMessage({
@@ -1008,6 +1011,7 @@ export async function buildAgentGraph(
         ofertaSaida: ofertaDoTurno,
         fatosSaida: fatosDoTurno,
         agora: agoraDoTurno,
+        modelosPorFerramenta,
       });
       promptDoTurno = dynamicPrompt;
       systemMessage = new SystemMessage(avisoDeIdioma ? `${dynamicPrompt}\n\n${avisoDeIdioma}` : dynamicPrompt);

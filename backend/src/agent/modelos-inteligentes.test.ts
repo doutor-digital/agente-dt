@@ -11,6 +11,7 @@ import type { ModeloDaUnidade } from '../lib/modelos-catalogo.js';
 import { composeSystemPrompt } from './prompt-composer.js';
 import {
   LINHA_DO_PROMPT,
+  NOME_DA_FERRAMENTA_MODELOS,
   ferramentasDosModelos,
   limparSituacao,
   modelosInteligentesEstado,
@@ -152,6 +153,7 @@ test('prompt DESLIGADO ou SECO: a lista de respostas prontas é a de sempre, byt
   for (const estado of [undefined, 'seco'] as const) {
     comChave(undefined, () => {
       if (estado) _semearParaTeste([{ slug: SLUG, automacao: 'modelos-inteligentes', estado }]);
+      // o grafo só pede a linha curta quando a ferramenta veio: desligada/seco ela não vem, então o pedido é falso/ausente
       const prompt = composeSystemPrompt({ unit: unidadeDoPrompt(), agentConfigPrompt: 'Manual.', templates: MODELOS_DO_PROMPT, isFirstTurn: false, telefone: null });
       assert.ok(prompt.includes(BLOCO_ANTIGO), `estado ${estado ?? 'desligado'}`);
       assert.ok(!prompt.includes(LINHA_DO_PROMPT));
@@ -159,16 +161,29 @@ test('prompt DESLIGADO ou SECO: a lista de respostas prontas é a de sempre, byt
   }
 });
 
-test('prompt LIGADO: a lista vira uma linha curta (e some o texto dos modelos); unidade sem modelo não ganha linha', () => {
-  comChave(undefined, () => {
+test('prompt com a ferramenta oferecida: a lista vira uma linha curta (e some o texto dos modelos); unidade sem modelo não ganha linha', () => {
+  const unit = unidadeDoPrompt();
+  const prompt = composeSystemPrompt({ unit, agentConfigPrompt: 'Manual.', templates: MODELOS_DO_PROMPT, isFirstTurn: false, telefone: null, modelosPorFerramenta: true });
+  assert.ok(prompt.includes(LINHA_DO_PROMPT));
+  assert.ok(!prompt.includes('[gatilhos:'));
+  assert.ok(!prompt.includes(CURA.response));
+  assert.match(LINHA_DO_PROMPT, /consultar_modelos/);
+  const semModelo = composeSystemPrompt({ unit, agentConfigPrompt: 'Manual.', templates: [], isFirstTurn: false, telefone: null, modelosPorFerramenta: true });
+  assert.ok(!semModelo.includes(LINHA_DO_PROMPT));
+});
+
+test('chave ligada mas a ferramenta NÃO veio (leitura falhou, prévia do console, eval): o prompt mantém a lista e a IA nunca fica sem modelo nem sem ferramenta', async () => {
+  const falha = portas();
+  falha.portas.modelosDaUnidade = async () => {
+    throw new Error('banco fora');
+  };
+  await comChaveAsync(async () => {
     _semearParaTeste([{ slug: SLUG, automacao: 'modelos-inteligentes', estado: 'ligado' }]);
-    const prompt = composeSystemPrompt({ unit: unidadeDoPrompt(), agentConfigPrompt: 'Manual.', templates: MODELOS_DO_PROMPT, isFirstTurn: false, telefone: null });
-    assert.ok(prompt.includes(LINHA_DO_PROMPT));
-    assert.ok(!prompt.includes('[gatilhos:'));
-    assert.ok(!prompt.includes(CURA.response));
-    assert.match(LINHA_DO_PROMPT, /consultar_modelos/);
-    const semModelo = composeSystemPrompt({ unit: unidadeDoPrompt(), agentConfigPrompt: 'Manual.', templates: [], isFirstTurn: false, telefone: null });
-    assert.ok(!semModelo.includes(LINHA_DO_PROMPT));
+    const ferramentas = await ferramentasDosModelos(UNIT, 10, turnoDosModelosVazio(), falha.portas);
+    const porFerramenta = ferramentas.some((t) => t.name === NOME_DA_FERRAMENTA_MODELOS); // é exatamente a conta que o grafo faz
+    assert.equal(porFerramenta, false);
+    const prompt = composeSystemPrompt({ unit: unidadeDoPrompt(), agentConfigPrompt: 'Manual.', templates: MODELOS_DO_PROMPT, isFirstTurn: false, telefone: null, modelosPorFerramenta: porFerramenta });
+    assert.ok(prompt.includes(BLOCO_ANTIGO));
   });
 });
 
@@ -234,13 +249,27 @@ test('registro: ignorou o modelo (escreveu livre com o gatilho na fala); o canal
   assert.equal(e.gravadas[0]!.canal, 'oficial');
 });
 
-test('registro: consultou e nenhum serviu guarda a situação que a IA escreveu', async () => {
+test('registro: consultou e nenhum serviu guarda a situação que a IA escreveu; com o gatilho na fala os candidatos ficam gravados, mas a decisão continua dela', async () => {
   const e = portas();
   const turno = { ...turnoDosModelosVazio(), consultou: true, situacao: 'combinar o dia da consulta' };
   const v = await registrarTurno({ unit: UNIT, leadId: 10, traceId: 't3', fala: 'sexta pode?', resposta: 'Pode sim, sexta às 10h?', turno, estado: 'ligado', portas: e.portas });
   assert.equal(v?.decisao, 'nenhum-serve');
   assert.equal(e.gravadas[0]!.situacao, 'combinar o dia da consulta');
   assert.equal(e.gravadas[0]!.consultou, true);
+  const e2 = portas();
+  const v2 = await registrarTurno({ unit: UNIT, leadId: 10, traceId: 't3b', fala: 'tem cura e quanto custa o tratamento?', resposta: 'Depende da avaliação.', turno, estado: 'ligado', portas: e2.portas });
+  assert.equal(v2?.decisao, 'nenhum-serve');
+  assert.deepEqual(e2.gravadas[0]!.candidatos, ['unidade:c1']);
+});
+
+test('registro: modelo da Meta aprovado sem nenhum modelo da unidade NÃO gera linha (a Sofia não o vê nesta entrega)', async () => {
+  const e = portas({ modelos: [] });
+  e.portas.regua = () => ({ textos: { parau_alta_conclusao: 'Olá, {{contact.name}}. Parabéns pela conclusão do seu tratamento.' }, prefixo: 'parau_' });
+  e.portas.statusNaMeta = async () => new Map([['parau_alta_conclusao', { status: 'APPROVED' }]]);
+  const turno = { ...turnoDosModelosVazio(), contexto: { canal: 'oficial' as const, janelaAteMs: Number.MAX_SAFE_INTEGER, agoraMs: 1 } };
+  assert.equal(await registrarTurno({ unit: UNIT, leadId: 10, traceId: 't7', fala: 'oi', resposta: 'Olá!', turno, estado: 'seco', portas: e.portas }), null);
+  assert.deepEqual(e.gravadas, []);
+  assert.ok(!e.leituras.includes('meta'), 'e nenhuma ida à Meta nesta entrega');
 });
 
 test('registro: não havia modelo disponível e a IA não consultou = nada gravado (sem linha por turno de clínica sem modelo)', async () => {

@@ -177,7 +177,7 @@ export const aSofiaPodeUsar = (i: ItemDoCatalogo): boolean => i.origem === 'unid
 /** A lista de pendências: o que ninguém sabe dizer para que serve. */
 export const semFinalidade = (catalogo: readonly ItemDoCatalogo[]): ItemDoCatalogo[] => catalogo.filter((i) => i.semFinalidade);
 
-const TEXTO_MAX = 400;
+const TEXTO_MAX = 1200;
 
 /** O que a ferramenta devolve à IA: curto, com finalidade, quando usar e não usar, variáveis e o texto. Os gatilhos entram só como dica. */
 export function paraConsulta(itens: readonly ItemDoCatalogo[]): string {
@@ -187,7 +187,8 @@ export function paraConsulta(itens: readonly ItemDoCatalogo[]): string {
     const quando = [i.quandoUsar ? `Use: ${i.quandoUsar}` : '', i.quandoNaoUsar ? `Não use: ${i.quandoNaoUsar}` : ''].filter(Boolean).join(' | ');
     const dica = i.gatilhos.length ? `Dica (palavras que a clínica ligou a ele; NÃO decidem sozinhas): ${i.gatilhos.join(', ')}` : '';
     const vars = i.variaveis.length ? `Variáveis: ${i.variaveis.join('; ')}` : '';
-    const texto = `Texto: "${i.texto.replace(/\s+/g, ' ').trim().slice(0, TEXTO_MAX)}"`;
+    const plano = i.texto.replace(/\s+/g, ' ').trim();
+    const texto = `Texto: "${plano.slice(0, TEXTO_MAX)}${plano.length > TEXTO_MAX ? ' […texto cortado]' : ''}"`;
     return [cabeca, quando, dica, vars, texto].filter(Boolean).join('\n  ');
   });
   return (
