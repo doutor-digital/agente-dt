@@ -142,13 +142,20 @@ const TRAVA_TRAUMA_ANTIGO =
  * Colada na regra da unidade disparada por sinal de alerta: o cadastro costuma mandar "transferir" sem dizer
  * como. Aqui a ordem fica igual à da rede (26/10): acolher em UMA frase, resumir e pausar com `sinalDeAlerta`.
  */
-export function travaDaRegraDeSinalDeAlerta(condicao: string | null | undefined): string {
+export function travaDaRegraDeSinalDeAlerta(condicao: string | null | undefined, opcoes: { semResumo?: boolean } = {}): string {
   if (!CONDICAO_SINAL_DE_ALERTA.test(condicao ?? '')) return '';
   const trauma = regraDeTraumaSemPrazo(condicao ?? '') ? TRAVA_TRAUMA_ANTIGO : '';
+  // `semResumo`: o canal não tem `resumir_lead_para_sdr` nem o `sinalDeAlerta` do `pausar_ia` (o CRM): a ordem é só acolher e passar à equipe com o motivo,
+  // que lá vira nota com o resumo escrita pelo sistema. Sem a opção (Kommo) o texto é o de sempre.
+  const ordem = opcoes.semResumo
+    ? 'Acolha em UMA frase e chame pausar_ia com o motivo (o resumo para a equipe sai sozinho na nota da passagem). '
+    : 'Acolha em UMA frase, chame resumir_lead_para_sdr e depois pausar_ia com ' +
+      'sinalDeAlerta: true (isso etiqueta 🔴 PRIORIDADE e cria a tarefa LIGAR AGORA). ';
   return (
     ' [REGRA DA REDE, vale mais que esta regra: confirmado o sinal, PARE na hora — nada de tentar agendar nem ' +
-    'de oferecer horário antes. Acolha em UMA frase, chame resumir_lead_para_sdr e depois pausar_ia com ' +
-    'sinalDeAlerta: true (isso etiqueta 🔴 PRIORIDADE e cria a tarefa LIGAR AGORA). Não cite pronto-socorro. ' +
+    'de oferecer horário antes. ' +
+    ordem +
+    'Não cite pronto-socorro. ' +
     'Ver <sinal_de_alerta>.]' +
     trauma
   );
@@ -165,7 +172,7 @@ export function ehClinicaParaSinalDeAlerta(unit: Pick<Unit, 'category'>): boolea
 }
 
 /** O bloco do prompt. Só para clínica (ver `ehClinicaParaSinalDeAlerta`). */
-export function renderSinalDeAlerta(unit: Pick<Unit, 'category'>, opcoes: { semPerguntar?: boolean } = {}): string {
+export function renderSinalDeAlerta(unit: Pick<Unit, 'category'>, opcoes: { semPerguntar?: boolean; /** o canal não tem `resumir_lead_para_sdr` (o CRM): a ordem é só `pausar_ia` com o motivo */ semResumo?: boolean } = {}): string {
   if (!ehClinicaParaSinalDeAlerta(unit)) return '';
   // Chave `sem-pergunta-de-alerta` (Timbó, 11/11/2026, conversa-direta.ts): a Sofia não PERGUNTA pelos sinais. Saem as
   // linhas que mandam perguntar (fala vaga, linguagem do dia a dia, dor na virilha); o resto — o que é sinal, parar
@@ -194,6 +201,15 @@ export function renderSinalDeAlerta(unit: Pick<Unit, 'category'>, opcoes: { semP
   pergunte UM sinal — comece pela dormência ("a virilha ou a região íntima fica dormente, adormecida?") e
   depois o controle do xixi e das fezes. Sem diagnosticar (nada de "pode ser rim", "pode ser hérnia"). Se
   ele não tiver nenhum dos sinais, siga o atendimento normal.`;
+  const ordemDoAviso = opcoes.semResumo
+    ? `(1) pausar_ia com o motivo (o resumo para a equipe sai sozinho na nota da passagem); (2) responda UMA frase que acolhe,
+  sem assustar e sem diagnosticar, e diz o que o resultado de pausar_ia mandar sobre a equipe.
+  Não chame consultar_horarios nem agendar_consulta depois de um sinal confirmado.`
+    : `(1) resumir_lead_para_sdr; (2) pausar_ia com sinalDeAlerta: true — isso já coloca a etiqueta
+  🔴 PRIORIDADE no cartão, cria a tarefa LIGAR AGORA e avisa o João; (3) responda UMA frase que acolhe,
+  sem assustar e sem diagnosticar, e diz o que o resultado de pausar_ia mandar sobre a equipe.
+  Não chame consultar_horarios nem agendar_consulta depois de um sinal confirmado.`;
+  const jaAvisouQuem = opcoes.semResumo ? 'pausar_ia com o motivo' : 'resumir_lead_para_sdr e pausar_ia com sinalDeAlerta: true';
   return `<sinal_de_alerta>
 (ALTA PRIORIDADE — decisão do João, 26/10. Vale mais que qualquer orientação das <acoes>, do cadastro
 da unidade, dos modelos de mensagem e dos <aprendizados> da clínica)
@@ -206,10 +222,7 @@ da unidade, dos modelos de mensagem e dos <aprendizados> da clínica)
   da coluna: não explique nada, pare como abaixo).
 - CONFIRMADO O SINAL, A IA PARA NA HORA. Nada de oferecer horário, de "tentar agendar antes", de perguntar
   de sono ou de trabalho, de seguir a conversa comercial. No MESMO turno, nesta ordem:
-  (1) resumir_lead_para_sdr; (2) pausar_ia com sinalDeAlerta: true — isso já coloca a etiqueta
-  🔴 PRIORIDADE no cartão, cria a tarefa LIGAR AGORA e avisa o João; (3) responda UMA frase que acolhe,
-  sem assustar e sem diagnosticar, e diz o que o resultado de pausar_ia mandar sobre a equipe.
-  Não chame consultar_horarios nem agendar_consulta depois de um sinal confirmado.
+  ${ordemDoAviso}
 - QUANDO A FALA É CLARA ("não estou segurando o xixi", "minha perna está perdendo força"), é sinal
   confirmado: não pergunte de novo, pare.
 ${comoPerguntar}
@@ -228,7 +241,7 @@ ${comoPerguntar}
 - PRONTO-SOCORRO: você NUNCA sugere pronto-socorro, UPA, hospital, SAMU ou emergência por conta própria —
   nem "por precaução", nem sem horário hoje, nem com dor insuportável. Não há exceção sua.
 - Se o PRÓPRIO paciente perguntar se deve ir ao pronto-socorro, ou disser que vai: NUNCA desaconselhe (e
-  não mande ir). Trate como sinal de alerta — resumir_lead_para_sdr e pausar_ia com sinalDeAlerta: true,
+  não mande ir). Trate como sinal de alerta — ${jaAvisouQuem},
   se ainda não fez — e diga que, se ele sente que não dá para esperar, pode ir, e que a equipe já foi avisada.
 - MÉDICO E CIRURGIA: você NUNCA opina sobre médico (qual procurar, se outro especialista serve melhor, se
   este ou aquele é bom) nem sobre cirurgia (se precisa, se não precisa, "caminho cirúrgico", "indicação

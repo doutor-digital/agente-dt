@@ -23,7 +23,7 @@ import {
 } from '../services/lead-memory.service.js';
 import { listEnabledLessons } from '../services/lessons.service.js';
 import { renderFaltaParaAgendar } from './falta-para-agendar.js';
-import { ehClinicaParaSinalDeAlerta, renderSinalDeAlerta, travaDaRegraDeSinalDeAlerta, travaDoProntoSocorro, travarProntoSocorroPorLinha } from './sinal-de-alerta.js';
+import { CONDICAO_SINAL_DE_ALERTA, ehClinicaParaSinalDeAlerta, renderSinalDeAlerta, travaDaRegraDeSinalDeAlerta, travaDoProntoSocorro, travarProntoSocorroPorLinha } from './sinal-de-alerta.js';
 import { analisarRepeticao, pararDePedirNome, renderRepeticao, type Fala } from './repeticao.js';
 import { jaRespondidas, perguntaJaRespondidaLigada, renderJaRespondido, rotulosRespondidos } from './pergunta-respondida.js';
 import { renderPrecoDasSessoes, renderPrecoInsistido } from './preco-insistido.js';
@@ -1988,7 +1988,11 @@ function humanizeAction(action: ActionLike, ferramentasDoCanal?: ReadonlySet<str
         : [];
   // Canal sem a ferramenta do passo (o CRM não tem resumo ao SDR, tarefa, responsável…): o passo sai; sobrando nenhum, a regra sai (ver renderActions).
   const steps = todos.filter((s) => { const f = FERRAMENTA_DO_PASSO_DO_KOMMO[s.kind]; return !f || canalTem(ferramentasDoCanal, f); });
-  if (todos.length > 0 && steps.length === 0) return SEM_PASSO_NO_CANAL;
+  if (todos.length > 0 && steps.length === 0) {
+    // Regra de SINAL DE ALERTA nunca sai do prompt por ter ficado sem passo: sobra a passagem à equipe, que o canal tem.
+    if (CONDICAO_SINAL_DE_ALERTA.test(action.conditionDescription)) return 'chame pausar_ia com o motivo';
+    return SEM_PASSO_NO_CANAL;
+  }
   if (steps.length === 0) return 'sem ação configurada';
   if (steps.length === 1) return humanizeActionStep(steps[0]);
   const parts = steps.map((s, i) => `(${i + 1}) ${humanizeActionStep(s)}`);
@@ -2019,7 +2023,7 @@ function molduraDasAcoes(ferramentasDoCanal?: ReadonlySet<string>): string {
   const transfira = canalTem(ferramentasDoCanal, 'resumir_lead_para_sdr')
     ? `- "TRANSFIRA" — chame resumir_lead_para_sdr e SÓ DEPOIS pausar_ia, nessa ordem e sem pedir
   confirmação. Nunca pule o resumo: é ele que entrega o contexto pra pessoa que vai assumir.`
-    : '- "TRANSFIRA" — chame pausar_ia com o motivo, sem pedir confirmação. O resumo para a equipe sai sozinho na nota da passagem: você não o escreve.';
+    : '- "TRANSFIRA" — chame pausar_ia com o motivo, sem pedir confirmação. O resumo para a equipe sai sozinho na nota da passagem.';
   return `- Detecte a situação e dispare TODAS as ações da regra (via tools), juntas no mesmo turno.
 - Ações silenciosas — não anuncie (tag, etapa, transferência, resumo, tarefa, pausa).
 - "ORIENTE: X" — escreva a resposta DESTE turno seguindo X. Use SUAS palavras, não copie
@@ -2035,7 +2039,7 @@ function linhasDasRegras(regras: ActionLike[], ferramentasDoCanal?: ReadonlySet<
   for (const a of regras) {
     const acao = humanizeAction(a, ferramentasDoCanal);
     if (acao === SEM_PASSO_NO_CANAL) continue;
-    linhas.push(`${linhas.length + 1}. Quando ${a.conditionDescription.trim()}, ${acao}${travaDaRegraDeSinalDeAlerta(a.conditionDescription)}`);
+    linhas.push(`${linhas.length + 1}. Quando ${a.conditionDescription.trim()}, ${acao}${travaDaRegraDeSinalDeAlerta(a.conditionDescription, { semResumo: !canalTem(ferramentasDoCanal, 'resumir_lead_para_sdr') })}`);
   }
   return linhas;
 }
@@ -2203,14 +2207,15 @@ function licoesDaPrevia(unitId: string, textos: string[] | undefined): UnitLesso
     .map((content, i) => ({ id: `previa-${i}`, unitId, content, source: 'previa', enabled: true, createdAt: agora, updatedAt: agora }));
 }
 
-export function renderLessons(lessons: UnitLesson[]): string {
+export function renderLessons(lessons: UnitLesson[], ferramentasDoCanal?: ReadonlySet<string>): string {
   const ativos = lessons.filter((l) => l.enabled && l.content.trim());
   if (ativos.length === 0) return '';
+  const semResumo = !canalTem(ferramentasDoCanal, 'resumir_lead_para_sdr');
   // a regra da clínica que fala de sinal de alerta ganha a ressalva da rede, como as regras de campo (achado do sênior no #265)
-  const linhas = ativos.map((l) => `- ${travarProntoSocorroPorLinha(l.content.trim())}${travaDaRegraDeSinalDeAlerta(l.content)}`).join('\n');
+  const linhas = ativos.map((l) => `- ${travarProntoSocorroPorLinha(l.content.trim())}${travaDaRegraDeSinalDeAlerta(l.content, { semResumo })}`).join('\n');
   return xmlBlock(
     'aprendizados',
-    `(ALTA PRIORIDADE — regras que esta clínica já ensinou; respeite como verdade da unidade. EXCETO contra as regras da rede, que vencem qualquer linha daqui: <sinal_de_alerta> (parar, chamar resumir_lead_para_sdr e pausar_ia), nunca sugerir pronto-socorro, o valor do cadastro, nunca prometer cura ou resultado, nunca diagnosticar nem indicar remédio. Linha daqui que contrarie uma delas: ignore só essa linha.)\n${linhas}`,
+    `(ALTA PRIORIDADE — regras que esta clínica já ensinou; respeite como verdade da unidade. EXCETO contra as regras da rede, que vencem qualquer linha daqui: <sinal_de_alerta> (${semResumo ? 'parar e chamar pausar_ia' : 'parar, chamar resumir_lead_para_sdr e pausar_ia'}), nunca sugerir pronto-socorro, o valor do cadastro, nunca prometer cura ou resultado, nunca diagnosticar nem indicar remédio. Linha daqui que contrarie uma delas: ignore só essa linha.)\n${linhas}`,
   );
 }
 
@@ -2259,7 +2264,7 @@ export interface ComposeInput {
   agora?: Date;
   /**
    * As ferramentas que o canal que vai ler o prompt TEM (o CRM/Chatwoot: `FERRAMENTAS_DO_CHATWOOT`). Ausente = canal sem restrição (o caminho do Kommo): o prompt é o de sempre.
-   * Com ela, o prompt não manda chamar o que o canal não tem (hoje: o bloco `<coleta_nome>`; o teste `prompt-canal-crm-ferramentas.test.ts` lista o que ainda cita).
+   * Com ela, o prompt não manda chamar o que o canal não tem (hoje: o título do lead em `<coleta_nome>` e na `conversa-direta`, os passos das regras da unidade e a ordem de resumo+pausa do sinal de alerta; o teste `prompt-canal-crm-ferramentas.test.ts` lista o que ainda cita).
    */
   ferramentasDoCanal?: ReadonlySet<string>;
 }
@@ -2907,7 +2912,7 @@ export function composeFlattenedPrompt(input: ComposeInput): string {
     renderKnockout(unit),
     renderAutoChecagem(unit),
     renderTriage(unit),
-    renderSinalDeAlerta(unit, { semPerguntar: jeitoDaConversa(unit).semPerguntaDeAlerta }),
+    renderSinalDeAlerta(unit, { semPerguntar: jeitoDaConversa(unit).semPerguntaDeAlerta, semResumo: !canalTem(input.ferramentasDoCanal, 'resumir_lead_para_sdr') }),
     renderHandoff(unit),
     renderPipelineIntents(unit),
     renderAgenda(unit),
@@ -3070,7 +3075,7 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
     renderKnockout(unit),
     renderAutoChecagem(unit),
     renderTriage(unit),
-    renderSinalDeAlerta(unit, { semPerguntar: jeitoDaConversa(unit).semPerguntaDeAlerta }),
+    renderSinalDeAlerta(unit, { semPerguntar: jeitoDaConversa(unit).semPerguntaDeAlerta, semResumo: !canalTem(input.ferramentasDoCanal, 'resumir_lead_para_sdr') }),
     renderHandoff(unit),
     renderPipelineIntents(unit),
     renderAgenda(unit),
@@ -3087,7 +3092,7 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
     blocks.push(xmlBlock('comportamentos_ativados', featureBlocks.join('\n\n')));
   }
 
-  const lessonsBlock = renderLessons(lessons);
+  const lessonsBlock = renderLessons(lessons, input.ferramentasDoCanal);
   // O que ainda impede esta conversa de virar consulta. Sai dos fatos que a
   // própria IA grava; sem isso ela sabe o que já foi dito e não o que falta.
   const faltaBlock = renderFaltaParaAgendar(
@@ -3210,7 +3215,7 @@ export function composeSystemPromptParts(input: ComposeInput): {
   porUnidade.push(xmlBlock('calendario', renderCalendario(input.agora ?? new Date(), fusoDaUnidade(unit))));
   const ondeFica = renderOndeFica(unit);
   if (ondeFica) porUnidade.push(ondeFica);
-  const lessonsBlock = renderLessons(lessons);
+  const lessonsBlock = renderLessons(lessons, input.ferramentasDoCanal);
   if (lessonsBlock) porUnidade.push(lessonsBlock);
 
   const dynamic: string[] = [];
@@ -3305,7 +3310,7 @@ export function composeSystemPromptParts(input: ComposeInput): {
     renderKnockout(unit),
     renderAutoChecagem(unit),
     renderTriage(unit),
-    renderSinalDeAlerta(unit, { semPerguntar: jeitoDaConversa(unit).semPerguntaDeAlerta }),
+    renderSinalDeAlerta(unit, { semPerguntar: jeitoDaConversa(unit).semPerguntaDeAlerta, semResumo: !canalTem(input.ferramentasDoCanal, 'resumir_lead_para_sdr') }),
     renderHandoff(unit),
     renderPipelineIntents(unit),
     renderAgenda(unit),
@@ -3401,6 +3406,8 @@ export async function composeSystemPromptPartsForUnit(input: {
   aprendizadosExtras?: string[];
   /** O instante do turno (a hora que o bloco `<agora>` mostra, nas unidades com `hora-no-turno` ligada). Padrão: agora. */
   agora?: Date;
+  /** As ferramentas do canal (ver `ComposeInput.ferramentasDoCanal`); o caminho do Kommo não passa. */
+  ferramentasDoCanal?: ReadonlySet<string>;
 }): Promise<{ cacheable: string; dynamic: string }> {
   return composeSystemPromptParts(await loadComposeInput(input));
 }
