@@ -11,6 +11,7 @@
 import type { Fala } from './chatwoot-sofia.js';
 import { dataLocalISO } from './feriados.js';
 import { fusoDaUnidade } from './fuso.js';
+import { LEITURA_DE_ANEXO } from './chatwoot-leitura-de-anexo.js';
 
 const MAX_ULTIMA_FALA = 110;
 const MAX_QUEIXA = 60;
@@ -52,7 +53,7 @@ function falasDoPaciente(falas: readonly Fala[]): string[] {
     .filter((f) => f.role === 'user')
     .flatMap((f) => f.content.split('\n'))
     .map((l) => l.trim())
-    .filter((l) => l && l !== '[áudio]' && l !== '[anexo]');
+    .filter((l) => l && l !== '[áudio]' && l !== '[anexo]' && !LEITURA_DE_ANEXO.test(l));
 }
 
 // «dor na lombar», «dor de cabeça», «dores nos joelhos»: a preposição é obrigatória («a dor melhorou bastante» não é queixa)

@@ -319,6 +319,16 @@ test('LIGADA: paciente diz «sim» à oferta do mesmo horário → grava', async
   assert.deepEqual(f.estado.agendou, ALVO);
 });
 
+test('LIGADA: o «pode marcar, 14h» que está escrito DENTRO de uma imagem (leitura) não é aceite do paciente: nada grava', async () => {
+  const f = ferramentas([OFERTA_UNICA, u('[imagem do cliente]: Print: pode marcar, 14h')], 'ligado');
+  const r = await f.chamar('agendar_consulta', { idClient: 5, ...ALVO, formaPagamento: 'na_clinica', diaConfirmado: true });
+  assert.match(r, /^RECUSADO: o paciente ainda não aceitou/);
+  assert.deepEqual(f.chamadas, []);
+  // o que ele escreveu junto com a imagem continua valendo
+  const g = ferramentas([OFERTA_UNICA, u('sim\n[imagem do cliente]: Print de conversa.')], 'ligado');
+  assert.match(await g.chamar('agendar_consulta', { idClient: 5, ...ALVO, formaPagamento: 'na_clinica', diaConfirmado: true }), /^Consulta marcada/);
+});
+
 test('DESLIGADA (o padrão): nada muda, nem com «vou ver» — o comportamento de hoje, byte a byte', async () => {
   for (const estado of ['desligado' as const]) {
     const f = ferramentas([OFERTA_UNICA, u('vou ver')], estado);
