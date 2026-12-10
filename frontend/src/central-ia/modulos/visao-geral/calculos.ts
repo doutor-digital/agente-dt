@@ -2,7 +2,7 @@
  * Contas da Visão geral, puras e testáveis (`calculos.test.ts`). Cada função é a FÓRMULA que a tela mostra no «i» do indicador:
  * se mudar uma, muda a outra.
  */
-import type { ChamadaAoModeloResumo, Estatisticas, ExecucaoResumo } from '../../contratos';
+import type { ChamadaAoModeloResumo, Estatisticas, ExecucaoResumo, RegistroDeContexto } from '../../contratos';
 import { diaEm } from '../../../lib/fusos.ts';
 import { percentil, razao, soma } from '../../matematica.ts';
 
@@ -140,4 +140,71 @@ export function intervaloDaAmostra(itens: Array<{ createdAt: string }>): { de: s
     if (i.createdAt > ate) ate = i.createdAt;
   }
   return { de, ate };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Montagem do contexto (`GET /api/contexto-registros`, tabela `contexto_registros`). Só o que o contrato entrega.
+// ---------------------------------------------------------------------------------------------------------------------
+
+export interface IndicadoresDaMontagem {
+  /** Registros na amostra (a base das três taxas). */
+  registros: number;
+  /** Registros que gravaram `montagemMs`: o `n` do p50 e do p95 de tempo. */
+  comTempo: number;
+  montagemP50Ms: number | null;
+  montagemP95Ms: number | null;
+  /** Registros que gravaram `caracteresTotal`: o `n` da mediana de tamanho. */
+  comTamanho: number;
+  tamanhoP50Caracteres: number | null;
+  comFonteQueFalhou: number;
+  comFonteCortada: number;
+  comErroDeLeitura: number;
+  taxaComFonteQueFalhou: number | null;
+  taxaComFonteCortada: number | null;
+  taxaComErroDeLeitura: number | null;
+}
+
+export function indicadoresDaMontagem(registros: RegistroDeContexto[]): IndicadoresDaMontagem {
+  const tempos = registros.filter((r) => r.montagemMs !== null).map((r) => r.montagemMs as number);
+  const tamanhos = registros.filter((r) => r.caracteresTotal !== null).map((r) => r.caracteresTotal as number);
+  const falhou = registros.filter((r) => r.fontes.some((f) => f.situacao === 'falhou')).length;
+  const cortada = registros.filter((r) => r.fontes.some((f) => f.situacao === 'cortada')).length;
+  const erro = registros.filter((r) => r.errosDeLeitura.length > 0).length;
+  return {
+    registros: registros.length,
+    comTempo: tempos.length,
+    montagemP50Ms: percentil(tempos, 0.5),
+    montagemP95Ms: percentil(tempos, 0.95),
+    comTamanho: tamanhos.length,
+    tamanhoP50Caracteres: percentil(tamanhos, 0.5),
+    comFonteQueFalhou: falhou,
+    comFonteCortada: cortada,
+    comErroDeLeitura: erro,
+    taxaComFonteQueFalhou: razao(falhou, registros.length),
+    taxaComFonteCortada: razao(cortada, registros.length),
+    taxaComErroDeLeitura: razao(erro, registros.length),
+  };
+}
+
+export interface FonteComProblema {
+  fonte: string;
+  falhou: number;
+  cortada: number;
+  /** Em quantos registros desta amostra a fonte aparece (a base). */
+  registros: number;
+}
+
+/** Fontes que mais falham ou são cortadas, do pior para o melhor; fonte sem nenhum problema fica de fora. */
+export function fontesComProblema(registros: RegistroDeContexto[]): FonteComProblema[] {
+  const m = new Map<string, FonteComProblema>();
+  for (const r of registros) {
+    for (const f of r.fontes) {
+      const x = m.get(f.fonte) ?? { fonte: f.fonte, falhou: 0, cortada: 0, registros: 0 };
+      x.registros++;
+      if (f.situacao === 'falhou') x.falhou++;
+      if (f.situacao === 'cortada') x.cortada++;
+      m.set(f.fonte, x);
+    }
+  }
+  return [...m.values()].filter((x) => x.falhou + x.cortada > 0).sort((a, b) => b.falhou - a.falhou || b.cortada - a.cortada || a.fonte.localeCompare(b.fonte));
 }

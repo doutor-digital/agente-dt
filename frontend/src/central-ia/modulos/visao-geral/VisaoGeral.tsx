@@ -12,12 +12,15 @@ import {
   custoPorModelo,
   execucoesPorDia,
   indicadoresDaAmostra,
+  fontesComProblema,
+  indicadoresDaMontagem,
   indicadoresDoAcumulado,
   intervaloDaAmostra,
   type CustoDoModelo,
   type ExecucoesDoDia,
 } from './calculos';
-import { Gauge } from 'lucide-react';
+import { Gauge, Layers } from 'lucide-react';
+import { LIMITE_DA_AMOSTRA, TEXTO_DO_VAZIO, rotuloDaFonte } from '../../registros';
 
 const LIMITE_EXEC = 200;
 const LIMITE_CHAMADAS = 500;
@@ -38,10 +41,16 @@ const D = {
   erroModelo: { formula: 'taxa de erro = chamadas com status error ÷ (chamadas success + error) da amostra', fonte: `GET /api/llm-calls?limit=${LIMITE_CHAMADAS} → status`, ressalva: 'Chamadas canceladas (quem chamou desistiu) ficam de fora, como o backend as trata.' },
   latModelo: { formula: 'p95 de latencyMs das chamadas com status success da amostra: ordena e pega a posição ⌈0,95 × n⌉', fonte: `GET /api/llm-calls?limit=${LIMITE_CHAMADAS} → latencyMs` },
   custoAmostra: { formula: 'custo da amostra = soma de costUsd das chamadas da amostra', fonte: `GET /api/llm-calls?limit=${LIMITE_CHAMADAS} → costUsd`, ressalva: 'Só as chamadas mais recentes; por isso é menor que o custo acumulado acima.' },
+  regTempoP50: { formula: 'mediana (p50) de montagemMs dos registros da amostra que gravaram o tempo, pelo posto mais próximo: ordena e pega a posição ⌈0,50 × n⌉', fonte: `GET /api/contexto-registros?unitId=&limite=${LIMITE_DA_AMOSTRA} → montagemMs (tabela contexto_registros)`, ressalva: 'Registro sem montagemMs fica fora; o n está no cartão.' },
+  regTempoP95: { formula: 'p95 de montagemMs dos registros da amostra que gravaram o tempo: ordena e pega a posição ⌈0,95 × n⌉', fonte: `GET /api/contexto-registros?unitId=&limite=${LIMITE_DA_AMOSTRA} → montagemMs (tabela contexto_registros)`, ressalva: 'Com poucos registros, o p95 é praticamente o maior valor.' },
+  regTamanho: { formula: 'mediana (p50) de caracteresTotal dos registros da amostra que gravaram o tamanho', fonte: `GET /api/contexto-registros?unitId=&limite=${LIMITE_DA_AMOSTRA} → caracteresTotal`, ressalva: 'Em caracteres, não em tokens. Registro sem caracteresTotal fica fora; o n está no cartão.' },
+  regFalhou: { formula: 'registros com ao menos uma fonte de situacao «falhou» ÷ registros da amostra', fonte: `GET /api/contexto-registros?unitId=&limite=${LIMITE_DA_AMOSTRA} → fontes[].situacao`, ressalva: 'A base é TODOS os registros da amostra.' },
+  regCortada: { formula: 'registros com ao menos uma fonte de situacao «cortada» ÷ registros da amostra', fonte: `GET /api/contexto-registros?unitId=&limite=${LIMITE_DA_AMOSTRA} → fontes[].situacao`, ressalva: 'A base é TODOS os registros da amostra.' },
+  regErroLeitura: { formula: 'registros com errosDeLeitura não vazio ÷ registros da amostra', fonte: `GET /api/contexto-registros?unitId=&limite=${LIMITE_DA_AMOSTRA} → errosDeLeitura`, ressalva: 'A base é TODOS os registros da amostra. O registro guarda só o nome do erro.' },
 } satisfies Record<string, DefinicaoDoIndicador>;
 
 export function VisaoGeral() {
-  const { filtros, mudarFiltros, clinicaId, erroDasClinicas } = useCentral();
+  const { filtros, mudarFiltros, clinicaId, mudarClinica, erroDasClinicas } = useCentral();
   const unitId = clinicaId || undefined;
 
   const stats = useConsulta((f) => f.obterEstatisticas(unitId), [unitId], { intervaloMs: 60_000 });
@@ -58,7 +67,12 @@ export function VisaoGeral() {
   const intervaloExec = useMemo(() => (execs.dados ? intervaloDaAmostra(execs.dados) : null), [execs.dados]);
   const intervaloCham = useMemo(() => (chamadas.dados ? intervaloDaAmostra(chamadas.dados) : null), [chamadas.dados]);
 
-  const atualizando = stats.atualizando || execs.atualizando || chamadas.atualizando;
+  // Montagem do contexto: a API exige a clínica, então sem clínica nem chama (`ativo`).
+  const registros = useConsulta((f) => f.listarRegistrosDeContexto({ unitId: unitId!, limite: LIMITE_DA_AMOSTRA }), [unitId], { intervaloMs: 60_000, ativo: !!unitId });
+  const montagem = useMemo(() => (registros.dados ? indicadoresDaMontagem(registros.dados.registros) : null), [registros.dados]);
+  const fontesProblema = useMemo(() => (registros.dados ? fontesComProblema(registros.dados.registros) : []), [registros.dados]);
+
+  const atualizando = stats.atualizando || execs.atualizando || chamadas.atualizando || registros.atualizando;
 
   return (
     <PaginaDoModulo id="visao-geral" acoes={atualizando ? <Atualizando /> : undefined}>
@@ -186,7 +200,98 @@ export function VisaoGeral() {
           </>
         )}
       </section>
+
+      {/* ------------------------------ MONTAGEM DO CONTEXTO ------------------------------ */}
+      <section aria-labelledby="t-montagem" className="space-y-3">
+        <TituloDeBloco
+          id="t-montagem"
+          titulo="Montagem do contexto"
+          detalhe={`Do registro da montagem (tabela contexto_registros): os ${LIMITE_DA_AMOSTRA} registros mais recentes de UMA clínica. Só o que esse registro guarda: tempo, tamanho em caracteres e o estado de cada fonte.`}
+        />
+        {!unitId ? (
+          <EstadoVazio icone={Layers} titulo="Escolha uma clínica" compacto>
+            O registro da montagem é consultado clínica por clínica (a API exige a clínica).{' '}
+            {mudarClinica ? 'Escolha uma no filtro «Clínica» acima.' : 'Escolha uma no seletor «Todos os agentes», na barra de cima do console.'}
+          </EstadoVazio>
+        ) : registros.estado === 'carregando' ? (
+          <Carregando forma="cartoes" linhas={6} rotulo="Carregando a montagem do contexto" />
+        ) : registros.estado === 'erro' ? (
+          <EstadoDeErro erro={registros.erro} aoTentar={registros.recarregar} compacto />
+        ) : !montagem || montagem.registros === 0 ? (
+          <EstadoVazio icone={Layers} titulo="Nenhum registro de montagem" compacto>
+            {TEXTO_DO_VAZIO}
+          </EstadoVazio>
+        ) : (
+          <>
+            <p className="text-[12px] leading-relaxed text-muted-foreground">
+              Amostra: {fmtNum(montagem.registros)} registros.
+              {registros.dados?.proximo && ' Há registros mais antigos fora da amostra.'}
+            </p>
+            <div className="grid grid-cols-2 gap-3 md:grid-cols-3 2xl:grid-cols-6">
+              <Indicador rotulo="Tempo de montagem, mediana" valor={fmtMs(montagem.montagemP50Ms)} complemento={`n = ${fmtNum(montagem.comTempo)} registros`} definicao={D.regTempoP50} />
+              <Indicador rotulo="Tempo de montagem, p95" valor={fmtMs(montagem.montagemP95Ms)} complemento={`n = ${fmtNum(montagem.comTempo)} registros`} definicao={D.regTempoP95} />
+              <Indicador
+                rotulo="Tamanho do contexto, mediana"
+                valor={montagem.tamanhoP50Caracteres === null ? '—' : `${fmtNum(montagem.tamanhoP50Caracteres)} car.`}
+                complemento={`n = ${fmtNum(montagem.comTamanho)} registros`}
+                definicao={D.regTamanho}
+              />
+              <Indicador
+                rotulo="Com fonte que falhou"
+                valor={fmtPct(montagem.taxaComFonteQueFalhou)}
+                complemento={`${fmtNum(montagem.comFonteQueFalhou)} de ${fmtNum(montagem.registros)} registros`}
+                definicao={D.regFalhou}
+              />
+              <Indicador
+                rotulo="Com fonte cortada"
+                valor={fmtPct(montagem.taxaComFonteCortada)}
+                complemento={`${fmtNum(montagem.comFonteCortada)} de ${fmtNum(montagem.registros)} registros`}
+                definicao={D.regCortada}
+              />
+              <Indicador
+                rotulo="Com erro de leitura"
+                valor={fmtPct(montagem.taxaComErroDeLeitura)}
+                complemento={`${fmtNum(montagem.comErroDeLeitura)} de ${fmtNum(montagem.registros)} registros`}
+                definicao={D.regErroLeitura}
+              />
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <SemFonte rotulo="Uso do orçamento de tokens" motivo="O registro guarda caracteres, não tokens nem o limite do contexto: não dá para dizer quanto do orçamento foi usado." />
+              <SemFonte rotulo="Relevância das memórias usadas" motivo="O registro guarda a situação e a quantidade de cada fonte, não a relevância de cada memória." />
+            </div>
+            {fontesProblema.length > 0 && (
+              <div className="space-y-1.5">
+                <h3 className="text-[13px] font-medium text-foreground">Fontes que mais falham ou são cortadas</h3>
+                <ul className="grid gap-1.5 sm:grid-cols-2">
+                  {fontesProblema.map((f) => (
+                    <li key={f.fonte} className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-3 py-2 text-[12.5px]">
+                      <span className="text-foreground">{rotuloDaFonte(f.fonte)}</span>
+                      <span className="font-mono text-muted-foreground">
+                        {f.falhou > 0 && <span className="text-foreground">{f.falhou} falhou</span>}
+                        {f.falhou > 0 && f.cortada > 0 && ' · '}
+                        {f.cortada > 0 && <span className="text-foreground">{f.cortada} cortada</span>} de {f.registros}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </>
+        )}
+      </section>
     </PaginaDoModulo>
+  );
+}
+
+/** Indicador que a API ainda não permite calcular: diz «sem fonte ainda» e por quê, em vez de inventar um número. */
+function SemFonte({ rotulo, motivo }: { rotulo: string; motivo: string }) {
+  return (
+    <Indicador
+      rotulo={rotulo}
+      valor={<span className="text-base font-medium text-muted-foreground">sem fonte ainda</span>}
+      complemento={motivo}
+      definicao={{ formula: 'Sem fórmula: nenhuma rota entrega este dado hoje.', fonte: 'nenhuma (GET /api/contexto-registros não traz este campo)', ressalva: motivo }}
+    />
   );
 }
 

@@ -17,7 +17,8 @@ export interface ContextoDaCentral {
   nomeDaClinica: (unitId: string | null | undefined) => string;
   params: URLSearchParams;
   ir: (id: IdDoModulo, params?: Record<string, string | null | undefined>) => void;
-  definirParams: (params: Record<string, string | null | undefined>) => void;
+  /** `substituir`: troca a entrada atual do histórico em vez de empilhar/voltar (ex.: trocar de aba dentro do módulo). */
+  definirParams: (params: Record<string, string | null | undefined>, opcoes?: { substituir?: boolean }) => void;
   /** Abre uma aba do console fora da Central (ex.: «Saúde da IA»). Ausente na prévia isolada. */
   abrirAbaDoConsole?: (aba: AppTab) => void;
 }

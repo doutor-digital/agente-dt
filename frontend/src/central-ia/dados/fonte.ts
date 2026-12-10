@@ -12,6 +12,8 @@ import type {
   Estatisticas,
   ExecucaoDetalhe,
   ExecucaoResumo,
+  RespostaDaListaDeRegistros,
+  RespostaDoDetalheDoRegistro,
 } from '../contratos';
 
 export interface PedidoDeExecucoes {
@@ -24,6 +26,21 @@ export interface PedidoDeChamadas {
   limite: number;
 }
 
+/** Os filtros de `GET /contexto-registros`. `unitId` é obrigatório; `antes` é o `proximo` da página anterior. */
+export interface PedidoDeRegistros {
+  unitId: string;
+  de?: string;
+  ate?: string;
+  canal?: 'kommo' | 'chatwoot';
+  threadId?: string;
+  /** Número da conta do CRM Atende, ou `'ambiente'`. Só vale com `canal: 'chatwoot'`. */
+  conta?: number | 'ambiente';
+  conversa?: number;
+  /** 1 a 200. */
+  limite?: number;
+  antes?: string;
+}
+
 export interface FonteDeDados {
   /** `true` só na fonte fictícia: a tela mostra a faixa fixa «DADOS FICTÍCIOS». */
   readonly ficticia: boolean;
@@ -33,6 +50,8 @@ export interface FonteDeDados {
   listarChamadas(p: PedidoDeChamadas): Promise<ChamadaAoModeloResumo[]>;
   obterChamada(id: string): Promise<ChamadaAoModeloDetalhe>;
   obterEstatisticas(unitId?: string): Promise<Estatisticas>;
+  listarRegistrosDeContexto(p: PedidoDeRegistros): Promise<RespostaDaListaDeRegistros>;
+  obterRegistroDeContexto(id: string): Promise<RespostaDoDetalheDoRegistro>;
 }
 
 /** A prévia local com dados inventados está pedida? Sempre `false` fora do `vite dev`. */

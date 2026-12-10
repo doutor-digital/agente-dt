@@ -15,12 +15,60 @@ import { useConsulta } from '../../dados/useConsulta';
 import type { ChamadaAoModeloDetalhe, ChamadaDaExecucao } from '../../contratos';
 import { fmtMs, fmtNum, fmtUsd } from '../../formato';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
+import { MontagemDaExecucao, MontagemDoContexto } from './MontagemDoContexto';
 import { lerContexto, tamanhoDasPartes, type ContextoLido, type ParteDoContexto } from './lerContexto';
 
 const INTERVALO_DA_EXECUCAO_MS = 15_000;
-const MOTIVO_DA_MONTAGEM = 'Ainda sem dados: depende do registro da montagem de contexto.';
+
+/** As duas leituras do mesmo assunto: o texto que o modelo recebeu (por execução) e a montagem do contexto (por registro). */
+type Visao = 'texto' | 'montagem';
 
 export function InspetorDeContexto() {
+  const { params, definirParams } = useCentral();
+  const visao: Visao = params.get('visao') === 'montagem' ? 'montagem' : 'texto';
+  // Trocar de leitura troca a entrada do histórico (não empilha) e fecha o detalhe aberto da outra.
+  const trocar = (v: Visao) => definirParams({ visao: v === 'montagem' ? 'montagem' : null, execucao: null, chamada: null, registro: null }, { substituir: true });
+  const detalheAberto = !!params.get('execucao') || !!params.get('registro');
+
+  return (
+    <PaginaDoModulo id="inspetor" larga>
+      {!detalheAberto && <AbasDoInspetor visao={visao} aoMudar={trocar} />}
+      {visao === 'montagem' ? <MontagemDoContexto /> : <TextoEnviado />}
+    </PaginaDoModulo>
+  );
+}
+
+function AbasDoInspetor({ visao, aoMudar }: { visao: Visao; aoMudar: (v: Visao) => void }) {
+  const abas: Array<[Visao, string, string]> = [
+    ['texto', 'Texto enviado', 'o que o modelo recebeu em cada chamada'],
+    ['montagem', 'Montagem do contexto', 'de onde veio cada pedaço e em que estado'],
+  ];
+  return (
+    <div role="tablist" aria-label="O que inspecionar" className="flex gap-2 overflow-x-auto pb-1">
+      {abas.map(([id, rotulo, dica]) => {
+        const ativa = id === visao;
+        return (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={ativa}
+            onClick={() => !ativa && aoMudar(id)}
+            title={dica}
+            className={cn(
+              'flex min-h-11 shrink-0 items-center rounded-lg border px-3.5 text-[13px] transition-colors',
+              ativa ? 'border-primary/60 bg-accent font-medium text-foreground' : 'border-border bg-card text-muted-foreground hover:bg-accent/60 hover:text-foreground',
+            )}
+          >
+            {rotulo}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function TextoEnviado() {
   const { filtros, mudarFiltros, params, definirParams, erroDasClinicas } = useCentral();
   const recentes = useExecucoesRecentes();
   const { execucoes } = recentes;
@@ -29,15 +77,15 @@ export function InspetorDeContexto() {
   const canais = useMemo(() => [...new Set((execucoes.dados ?? []).map((e) => e.channel))].sort(), [execucoes.dados]);
 
   return (
-    <PaginaDoModulo id="inspetor" larga>
+    <>
       {(larga || !selecionada) && (
-      <BarraDeFiltros
-        valor={filtros}
-        aoMudar={mudarFiltros}
-        mostrar={['clinica', 'canal', 'periodo', 'tipoDeErro']}
-        canais={canais}
-        rodape={erroDasClinicas ? 'Não consegui carregar a lista de clínicas; o nome da clínica pode aparecer genérico.' : 'Escolha uma execução; o inspetor mostra o que o modelo recebeu em cada chamada dela.'}
-      />
+        <BarraDeFiltros
+          valor={filtros}
+          aoMudar={mudarFiltros}
+          mostrar={['clinica', 'canal', 'periodo', 'tipoDeErro']}
+          canais={canais}
+          rodape={erroDasClinicas ? 'Não consegui carregar a lista de clínicas; o nome da clínica pode aparecer genérico.' : 'Escolha uma execução; o inspetor mostra o que o modelo recebeu em cada chamada dela.'}
+        />
       )}
       <div className="grid items-start gap-5 min-[1700px]:grid-cols-[minmax(21rem,27rem)_minmax(0,1fr)]">
         {(larga || !selecionada) && (
@@ -58,7 +106,7 @@ export function InspetorDeContexto() {
           </section>
         )}
       </div>
-    </PaginaDoModulo>
+    </>
   );
 }
 
@@ -110,7 +158,7 @@ function ContextoDaExecucao({ id, mostrarVoltar }: { id: string; mostrarVoltar: 
           <ContextoDaChamada key={escolhida.id} resumo={escolhida} />
         </>
       )}
-      <PaineisSemDados />
+      <MontagemDaExecucao execucao={e} />
     </div>
   );
 }
@@ -348,29 +396,5 @@ function ParteComTexto({ p, ordem, abertaPorPadrao }: { p: ParteDoContexto; orde
         </div>
       )}
     </div>
-  );
-}
-
-/** Os quatro painéis que dependem do registro da montagem de contexto (contrato PROPOSTO em `contratos.ts`). */
-function PaineisSemDados() {
-  const paineis = [
-    ['Fontes da montagem', 'De onde veio cada pedaço do contexto e quanto ele pesou.'],
-    ['Memórias usadas', 'Quais memórias e lições entraram, e com que relevância.'],
-    ['O que ficou de fora', 'O que era candidato e foi cortado, e por quê (limite de tokens, duplicado, desligado).'],
-    ['Erros de leitura', 'Fontes que falharam ao ler e a resposta seguiu sem elas.'],
-  ] as const;
-  return (
-    <section aria-label="Painéis que dependem do registro da montagem de contexto" className="space-y-2">
-      <h2 className="text-[13px] font-medium text-foreground">Montagem do contexto</h2>
-      <div className="grid gap-3 sm:grid-cols-2">
-        {paineis.map(([titulo, oQue]) => (
-          <div key={titulo} className="rounded-xl border border-dashed border-border p-4">
-            <h3 className="text-[13px] font-medium text-foreground">{titulo}</h3>
-            <p className="mt-0.5 text-[12px] leading-relaxed text-muted-foreground">{oQue}</p>
-            <p className="mt-2 text-[12.5px] leading-relaxed text-foreground">{MOTIVO_DA_MONTAGEM}</p>
-          </div>
-        ))}
-      </div>
-    </section>
   );
 }

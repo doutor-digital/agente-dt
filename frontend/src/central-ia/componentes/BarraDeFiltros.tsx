@@ -172,6 +172,7 @@ export function rotuloDoCanal(canal: string): string {
       return 'WhatsApp (Meta)';
     case 'manual':
       return 'Manual';
+    case 'chatwoot':
     case 'atende':
       return 'CRM Atende';
     default:

@@ -17,9 +17,14 @@ export function entradaEhDoDetalhe(estadoDoHistorico: unknown): boolean {
   return typeof estadoDoHistorico === 'object' && estadoDoHistorico !== null && (estadoDoHistorico as Record<string, unknown>)[MARCA_DO_DETALHE] === true;
 }
 
+/** O detalhe está aberto? Uma execução (`execucao`) ou um registro de montagem (`registro`). */
+export function temDetalhe(q: URLSearchParams): boolean {
+  return !!q.get('execucao') || !!q.get('registro');
+}
+
 export function modoDaNavegacao(antes: URLSearchParams, depois: URLSearchParams, estadoDoHistorico: unknown): AcaoDoHistorico {
-  const tinha = !!antes.get('execucao');
-  const tem = !!depois.get('execucao');
+  const tinha = temDetalhe(antes);
+  const tem = temDetalhe(depois);
   if (!tinha && tem) return 'push';
   if (tinha && !tem) return entradaEhDoDetalhe(estadoDoHistorico) ? 'voltar' : 'replace';
   return 'replace';

@@ -4,7 +4,7 @@
  * coloca no pacote de produção. Nenhum nome, telefone, e-mail ou conversa daqui existe: clínicas, textos e valores
  * são inventados, e os ids são gerados por um sorteio com semente fixa (a prévia é igual a cada abertura).
  *
- * Estados de teste pela URL da prévia:  ?estado=vazio | erro | lento
+ * Estados de teste pela URL da prévia:  ?estado=vazio | erro | lento | 401 | 403 | 400 | 404 (os quatro últimos valem para o registro de contexto)
  */
 import type {
   CanalDaExecucao,
@@ -22,6 +22,7 @@ import type {
   TipoDePasso,
 } from '../contratos';
 import type { FonteDeDados } from './fonte';
+import { detalheFicticio, erroSimulado, gerarRegistrosFicticios, listarFicticio } from './ficticia-registros';
 
 // ---- sorteio com semente fixa (mulberry32) -------------------------------------------------------------------------
 function criarSorteio(semente: number) {
@@ -272,6 +273,12 @@ function chamadasAvulsas(): ChamadaAoModeloDetalhe[] {
   return out;
 }
 
+const REGISTROS = gerarRegistrosFicticios(
+  EXECUCOES.map((e) => ({ id: e.detalhe.id, threadId: e.detalhe.threadId, unitId: e.detalhe.unitId!, createdAt: e.detalhe.createdAt, latencyMs: e.detalhe.latencyMs })),
+  CLINICAS,
+  AGORA,
+);
+
 const TODAS_AS_CHAMADAS: ChamadaAoModeloDetalhe[] = [...EXECUCOES.flatMap((e) => e.chamadas), ...chamadasAvulsas()].sort((a, b) =>
   b.createdAt.localeCompare(a.createdAt),
 );
@@ -344,6 +351,24 @@ export const fonteFicticia: FonteDeDados = {
       const c = TODAS_AS_CHAMADAS.find((x) => x.id === id);
       if (!c) throw Object.assign(new Error('not found'), { response: { status: 404 } });
       return c;
+    }),
+
+  listarRegistrosDeContexto: (p) =>
+    espera(() => {
+      const e = estadoDePrevia();
+      const simulado = erroSimulado(e, false);
+      if (simulado) throw simulado;
+      return e === 'vazio' ? { registros: [], proximo: null } : listarFicticio(REGISTROS, p);
+    }),
+
+  obterRegistroDeContexto: (id) =>
+    espera(() => {
+      const simulado = erroSimulado(estadoDePrevia(), true);
+      if (simulado) throw simulado;
+      return detalheFicticio(REGISTROS, id, (traceId) => {
+        const e = EXECUCOES.find((x) => x.detalhe.id === traceId);
+        return e ? e.chamadas.map(({ requestBody: _a, responseBody: _b, unitId: _u, traceId: _t, provider: _p, errorMessage: _e, ...c }) => c) : null;
+      });
     }),
 
   obterEstatisticas: (unitId) =>

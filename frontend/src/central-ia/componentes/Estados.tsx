@@ -54,8 +54,10 @@ export function EstadoDeErro({
   compacto?: boolean;
   className?: string;
 }) {
-  const { titulo, detalhe } = explicarErro(erro);
-  const semPermissao = titulo === 'Sem permissão';
+  const { titulo, detalhe, tipo } = explicarErro(erro);
+  const semPermissao = tipo === 'sem_permissao';
+  // Tentar de novo não resolve «sem permissão» nem «registro que não existe»: só mostra o que houve.
+  const semTentar = semPermissao || tipo === 'nao_encontrado';
   const Icone = semPermissao ? ShieldAlert : CircleAlert;
   return (
     <div
@@ -71,7 +73,7 @@ export function EstadoDeErro({
       </span>
       <p className="text-sm font-medium text-foreground">{titulo}</p>
       <p className="max-w-md text-[13px] leading-relaxed text-muted-foreground">{detalhe}</p>
-      {aoTentar && !semPermissao && (
+      {aoTentar && !semTentar && (
         <Button variant="outline" size="sm" onClick={aoTentar} className="mt-1 min-h-9">
           Tentar de novo
         </Button>

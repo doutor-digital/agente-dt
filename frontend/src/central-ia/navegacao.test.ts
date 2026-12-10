@@ -1,7 +1,7 @@
 // Roda com: node --experimental-strip-types --disable-warning=ExperimentalWarning --test src/central-ia/navegacao.test.ts
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { MARCA_DO_DETALHE, aplicarParametros, entradaEhDoDetalhe, modoDaNavegacao, slugCanonico } from './navegacao.ts';
+import { MARCA_DO_DETALHE, aplicarParametros, entradaEhDoDetalhe, modoDaNavegacao, slugCanonico, temDetalhe } from './navegacao.ts';
 
 const q = (s: string) => new URLSearchParams(s);
 const marcado = { [MARCA_DO_DETALHE]: true };
@@ -67,4 +67,14 @@ test('endereço antigo /modelos leva a modelos-de-mensagem; os demais ficam como
   assert.equal(slugCanonico('linha-do-tempo'), 'linha-do-tempo');
   assert.equal(slugCanonico(undefined), undefined);
   assert.equal(slugCanonico('toString'), 'toString'); // nada herdado do Object
+});
+
+test('o registro de montagem é um detalhe como a execução: abrir empilha, fechar volta, trocar de registro substitui', () => {
+  assert.equal(temDetalhe(q('visao=montagem&registro=r1')), true);
+  assert.equal(temDetalhe(q('visao=montagem')), false);
+  assert.equal(modoDaNavegacao(q('visao=montagem'), q('visao=montagem&registro=r1'), null), 'push');
+  assert.equal(modoDaNavegacao(q('visao=montagem&registro=r1'), q('visao=montagem'), marcado), 'voltar');
+  assert.equal(modoDaNavegacao(q('visao=montagem&registro=r1'), q('visao=montagem&registro=r2'), marcado), 'replace');
+  // da execução para o registro (ou o contrário) continua dentro de um detalhe: substitui
+  assert.equal(modoDaNavegacao(q('execucao=a'), q('registro=r1'), marcado), 'replace');
 });

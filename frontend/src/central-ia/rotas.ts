@@ -11,7 +11,7 @@ import {
   TriangleAlert,
 } from 'lucide-react';
 import type { ComponentType } from 'react';
-import { MARCA_DO_DETALHE, aplicarParametros, modoDaNavegacao, slugCanonico } from './navegacao';
+import { MARCA_DO_DETALHE, aplicarParametros, modoDaNavegacao, slugCanonico, temDetalhe } from './navegacao';
 
 /** Prefixo da seção no roteador do console (`hooks/useRoute.ts` mapeia `central-ia` → aba). */
 export const BASE_DA_CENTRAL = '/central-ia';
@@ -60,7 +60,7 @@ export const MODULOS: readonly Modulo[] = [
     id: 'inspetor',
     slug: 'inspetor-de-contexto',
     rotulo: 'Inspetor de contexto',
-    proposito: 'O que o modelo recebeu numa execução: sistema, mensagens e ferramentas.',
+    proposito: 'O que o modelo recebeu numa execução e como o contexto foi montado: de onde veio cada fonte e em que estado.',
     icone: FileSearch,
     situacao: 'dados',
   },
@@ -176,18 +176,19 @@ export function useRotaDaCentral() {
    * Muda os parâmetros do módulo atual. Abrir o detalhe empilha uma entrada marcada; fechar pelo botão volta no histórico;
    * trocar de execução ou de chamada dentro do detalhe só troca a atual (`navegacao.ts`).
    */
-  const definirParams = useCallback((params: Record<string, string | null | undefined>) => {
+  const definirParams = useCallback((params: Record<string, string | null | undefined>, opcoes?: { substituir?: boolean }) => {
     const antes = new URLSearchParams(window.location.search);
     const depois = aplicarParametros(antes, params);
     const url = `${window.location.pathname}${depois.size ? `?${depois}` : ''}`;
-    const modo = modoDaNavegacao(antes, depois, window.history.state);
+    const modo = opcoes?.substituir ? 'replace' : modoDaNavegacao(antes, depois, window.history.state);
     if (modo === 'voltar') {
       // O popstate que isto dispara atualiza a rota (o ouvinte acima).
       window.history.back();
       return;
     }
     if (modo === 'push') window.history.pushState({ [MARCA_DO_DETALHE]: true }, '', url);
-    else window.history.replaceState(window.history.state, '', url);
+    // A marca do detalhe só fica numa entrada que ainda é de detalhe.
+    else window.history.replaceState(temDetalhe(depois) ? window.history.state : null, '', url);
     setRota(lerRota());
   }, []);
 

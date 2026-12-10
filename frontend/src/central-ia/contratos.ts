@@ -1,11 +1,12 @@
 /**
  * Central da IA — contratos de API.
  *
- * ESTE É O ÚNICO ARQUIVO DE TIPOS DA SEÇÃO. Ele tem duas partes que não se misturam:
+ * ESTE É O ÚNICO ARQUIVO DE TIPOS DA SEÇÃO. Ele tem partes que não se misturam:
  *
  *   PARTE A — EXISTENTE: o que as rotas de hoje devolvem, conferido nos controllers do backend
  *             (backend/src/controllers/traces.controller.ts, llm-calls.controller.ts, logs.controller.ts,
  *              reports.controller.ts, saude-ia.controller.ts, automacoes.controller.ts e o schema Prisma).
+ *   PARTE A2 — REAL NO BACKEND APROVADO, FORA DA MAIN: o registro da montagem de contexto (`/api/contexto-registros`).
  *   PARTE B — PROPOSTO: rotas que AINDA NÃO EXISTEM. Servem de pedido de implementação para o backend.
  *             Nenhuma tela da Central chama uma rota da parte B: os módulos que dependem delas mostram
  *             «Ainda sem dados» (ver modulos/ModuloPendente.tsx). Quando a rota existir, o tipo vira parte A.
@@ -227,6 +228,137 @@ export type { RedeAutomacoes, PanoramaAutomacoes } from '@/lib/api';
 export type { SaudeIa } from '@/types/api';
 
 // ===========================================================================================================
+// PARTE A2 — REAL, NO BACKEND APROVADO (branch `feat/registro-do-contexto`; AINDA FORA DA MAIN)
+// ===========================================================================================================
+//
+// Registro da montagem de contexto (`contexto_registros`). Só SUPER_ADMIN (401 sem sessão, 403 sem papel).
+// Fonte: `backend/src/controllers/contexto-registros.controller.ts` e `lib/registro-do-contexto-leitura.ts`.
+//
+// O registro NÃO traz o texto do prompt nem o das fontes: só o que foi usado, quanto e em que estado. Nenhuma tela pode
+// prometer «ver o texto» a partir desta API. NÃO existem na API (e a tela não inventa): orçamento/limite de tokens, tokens por
+// fonte, relevância das memórias, o motivo de cada corte além do campo `detalhe`, a mensagem dos erros de leitura.
+
+export type CanalDoRegistro = 'kommo' | 'chatwoot';
+
+export type SituacaoDaFonte = 'usada' | 'vazia' | 'falhou' | 'desligada' | 'cortada' | 'inexistente_no_canal';
+
+export type NomeDaFonte =
+  | 'historico_do_checkpoint'
+  | 'conversa_oficial'
+  | 'memoria_do_lead'
+  | 'consulta_do_lead'
+  | 'etapa_do_cartao'
+  | 'paciente_na_franquia'
+  | 'conversa_com_outra_sofia'
+  | 'base_de_conhecimento'
+  | 'licoes'
+  | 'modelos_de_mensagem'
+  | 'chatwoot_mensagens_lidas'
+  | 'chatwoot_falas'
+  | 'chatwoot_anexos_lidos'
+  | 'contexto_do_paciente';
+
+export type DetalheDaFonte =
+  | 'herdada_de_unidade_irma'
+  | 'poda_do_historico'
+  | 'teto_de_falas'
+  | 'pagina_cheia'
+  | 'pode_haver_mais'
+  | 'so_no_papel'
+  | 'pelo_telefone'
+  | 'tempo_esgotado'
+  | 'nao_consultada'
+  | 'sem_chave_de_embedding'
+  | 'unidade_sem_franquia'
+  | 'resposta_vazia'
+  | 'nada_a_dizer'
+  | 'nao_confirmada'
+  | 'substituida_pela_franquia'
+  | 'comeca_na_equipe'
+  | 'anexo_nao_lido'
+  | 'por_ferramenta'
+  | 'prompt_unico';
+
+/** Os nomes dos campos da fonte vêm em snake_case, exatamente como o backend grava. */
+export interface FonteDoRegistro {
+  fonte: NomeDaFonte;
+  situacao: SituacaoDaFonte;
+  quantidade: number | null;
+  total_disponivel: number | null;
+  /** Idade do dado, em segundos. */
+  idade_do_dado_s: number | null;
+  ms: number | null;
+  detalhe: DetalheDaFonte | null;
+}
+
+export interface ErroDeLeituraDoRegistro {
+  fonte: NomeDaFonte;
+  /** Só o NOME do erro (`P2024`, `TypeError`, `ECONNRESET`) ou `Erro`. Nunca há mensagem. */
+  tipo: string;
+}
+
+export interface RegistroDeContexto {
+  id: string;
+  unitId: string;
+  canal: CanalDoRegistro;
+  /** Kommo: o thread_id. */
+  threadId: string | null;
+  contaChatwoot: number | null;
+  caixaChatwoot: number | null;
+  conversaChatwoot: number | null;
+  /** Kommo: o id da execução (`/api/traces/:id`) a que este registro pertence. */
+  traceId: string | null;
+  montagemMs: number | null;
+  passadas: number | null;
+  primeiroTurno: boolean | null;
+  /** Em caracteres (não tokens). Nos provedores que montam uma string só, prefixo e dinâmico vêm `null` e só o total existe. */
+  caracteresPrefixo: number | null;
+  caracteresDinamico: number | null;
+  caracteresTotal: number | null;
+  fontes: FonteDoRegistro[];
+  /** Fontes marcadas como faltantes pelo registro. */
+  faltas: NomeDaFonte[];
+  errosDeLeitura: ErroDeLeituraDoRegistro[];
+  createdAt: string;
+}
+
+/**
+ * GET /api/contexto-registros?unitId=&de=&ate=&canal=kommo|chatwoot&threadId=&conta=<n>|ambiente&conversa=&limite=1..200&antes=
+ *
+ * `unitId` é obrigatório. Paginação por CURSOR: `proximo` (`"<createdAt ISO>|<id>"`, ou `null` quando acabou) volta no
+ * parâmetro `antes`. Não há número de página nem total. Erros 400: `{ error }` com `parametro_repetido`, `unitId_obrigatorio`,
+ * `data_invalida`, `canal_invalido`, `conta_invalida`, `conversa_invalida`, `limite_invalido`.
+ */
+export interface RespostaDaListaDeRegistros {
+  registros: RegistroDeContexto[];
+  proximo: string | null;
+}
+
+/** Como as chamadas ao modelo foram achadas. `indisponivel_sem_trace_id`: `chamadas: []` NÃO quer dizer que não houve chamada. */
+export type LigacaoDasChamadas = 'trace_id' | 'contexto_registro_id' | 'indisponivel_sem_trace_id';
+
+/** As chamadas do detalhe vêm SEM o corpo (`requestBody`/`responseBody`). `status` é o da tabela de chamadas. */
+export interface ChamadaDoRegistro {
+  id: string;
+  model: string;
+  endpoint: string;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  costUsd: number;
+  latencyMs: number;
+  status: string;
+  createdAt: string;
+}
+
+/** GET /api/contexto-registros/:id → 404 `registro_nao_encontrado`. */
+export interface RespostaDoDetalheDoRegistro {
+  registro: RegistroDeContexto;
+  ligacao: LigacaoDasChamadas;
+  chamadas: ChamadaDoRegistro[];
+}
+
+// ===========================================================================================================
 // PARTE B — PROPOSTO  (NÃO EXISTE NO BACKEND. Nada abaixo é chamado pela tela hoje.)
 // ===========================================================================================================
 //
@@ -235,86 +367,6 @@ export type { SaudeIa } from '@/types/api';
 //  - Mesmo padrão das rotas atuais: `unitId` opcional (sem ele = rede toda), datas ISO, limite máximo explícito.
 //  - Dado de paciente continua com a mascaragem que o backend já aplica (`mascararPiiProfundo`).
 //  - O canal do CRM Atende entra como `channel: 'atende'` nas execuções quando a outra entrega gravar o rastro.
-
-/**
- * PROPOSTO — registro da montagem de contexto.
- * GET /api/central-ia/execucoes/:traceId/contexto → `{ contexto: MontagemDeContexto | null }` (null = montagem não registrada).
- *
- * Hoje só se sabe o que FOI ENVIADO (o requestBody). Não se sabe de onde cada pedaço veio, o que foi
- * cortado por falta de espaço, que memória entrou, nem se uma leitura falhou. Este registro responde isso.
- * Deve ser gravado por quem monta o contexto, no mesmo momento, uma linha por chamada ao modelo.
- */
-export interface MontagemDeContexto {
-  traceId: string;
-  /** A chamada ao modelo que recebeu esta montagem (liga ao `requestBody` real). */
-  llmCallId: string;
-  montadoEm: string;
-  orcamento: { limiteDeTokens: number; tokensUsados: number };
-  fontes: FonteDeContexto[];
-  memorias: MemoriaUsada[];
-  /** Tudo que foi candidato e NÃO entrou, com o motivo. */
-  deFora: ItemDeFora[];
-  errosDeLeitura: ErroDeLeitura[];
-}
-
-export type TipoDeFonte =
-  | 'prompt_base'
-  | 'regras_da_unidade'
-  | 'base_de_conhecimento'
-  | 'historico_da_conversa'
-  | 'campos_do_lead'
-  | 'agenda'
-  | 'memoria'
-  | 'ferramentas';
-
-export interface FonteDeContexto {
-  id: string;
-  tipo: TipoDeFonte;
-  /** Nome legível («Regras da unidade», «Base: valores»). Nunca conteúdo de paciente. */
-  rotulo: string;
-  /** De onde veio (tabela, arquivo ou serviço), para quem for investigar. */
-  origem: string;
-  /** Ordem em que entrou no prompt (0 = primeiro). */
-  posicao: number;
-  caracteres: number;
-  tokensEstimados: number;
-  /** Versão ou hash do conteúdo naquele momento (para saber se o texto mudou entre duas execuções). */
-  versao: string | null;
-}
-
-export interface MemoriaUsada {
-  id: string;
-  tipo: 'licao' | 'preferencia_do_paciente' | 'fato_da_conversa' | 'conhecimento';
-  /** Trecho que entrou (mascarado). */
-  conteudo: string;
-  /** Relevância de 0 a 1 que decidiu a entrada, quando a busca é por similaridade. */
-  pontuacao: number | null;
-  tokensEstimados: number;
-}
-
-export type MotivoDeExclusao =
-  | 'limite_de_tokens'
-  | 'menos_relevante'
-  | 'duplicado'
-  | 'desligado_na_unidade'
-  | 'erro_de_leitura';
-
-export interface ItemDeFora {
-  fonteId: string | null;
-  tipo: TipoDeFonte;
-  rotulo: string;
-  motivo: MotivoDeExclusao;
-  tokensEstimados: number;
-}
-
-export interface ErroDeLeitura {
-  fonteId: string | null;
-  rotulo: string;
-  mensagem: string;
-  /** A resposta seguiu sem essa fonte? (`true` = degradou em silêncio, o caso mais perigoso.) */
-  seguiuSemEla: boolean;
-  ocorridoEm: string;
-}
 
 /**
  * PROPOSTO — radar de erros.

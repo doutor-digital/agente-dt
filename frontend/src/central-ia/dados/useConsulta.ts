@@ -123,15 +123,4 @@ export function useConsulta<T>(
   return { estado, dados, erro, atualizadoEm, atualizando, recarregar };
 }
 
-/** Traduz o erro técnico (axios) em frase que diz o que houve e o que fazer. */
-export function explicarErro(e: unknown): { titulo: string; detalhe: string } {
-  const anyE = e as { response?: { status?: number; data?: { error?: unknown } }; code?: string; message?: string } | null;
-  const status = anyE?.response?.status;
-  if (status === 401) return { titulo: 'Sessão vencida', detalhe: 'Entre de novo no console para continuar.' };
-  if (status === 403) return { titulo: 'Sem permissão', detalhe: 'Esta seção é só da equipe (administrador geral).' };
-  if (status === 404) return { titulo: 'Não encontrado', detalhe: 'Este registro não existe mais ou foi apagado.' };
-  if (status && status >= 500) return { titulo: 'O servidor falhou', detalhe: `Resposta ${status}. Tente de novo em instantes; se repetir, olhe os logs do backend.` };
-  if (anyE?.code === 'ECONNABORTED') return { titulo: 'A consulta demorou demais', detalhe: 'O servidor não respondeu a tempo. Tente de novo.' };
-  if (anyE?.code === 'ERR_NETWORK') return { titulo: 'Sem conexão com o servidor', detalhe: 'Confira a internet e se o backend está no ar.' };
-  return { titulo: 'Não deu para carregar', detalhe: anyE?.message ?? 'Erro desconhecido.' };
-}
+export { explicarErro } from './erros';

@@ -7,6 +7,8 @@ import type {
   Estatisticas,
   ExecucaoDetalhe,
   ExecucaoResumo,
+  RespostaDaListaDeRegistros,
+  RespostaDoDetalheDoRegistro,
 } from '../contratos';
 
 // Mesma regra de endereço do restante do console (`lib/api.ts`): VITE_API_URL ou caminho relativo.
@@ -58,6 +60,18 @@ export const fonteReal: FonteDeDados = {
 
   async obterEstatisticas(unitId) {
     const { data } = await http.get<Estatisticas>('/stats', { params: unitId ? { unitId } : undefined });
+    return data;
+  },
+
+  async listarRegistrosDeContexto(p) {
+    // Só vão os parâmetros preenchidos: a API recusa parâmetro repetido e valida cada um (400).
+    const params = Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined && v !== ''));
+    const { data } = await http.get<RespostaDaListaDeRegistros>('/contexto-registros', { params });
+    return data;
+  },
+
+  async obterRegistroDeContexto(id) {
+    const { data } = await http.get<RespostaDoDetalheDoRegistro>(`/contexto-registros/${encodeURIComponent(id)}`);
     return data;
   },
 };

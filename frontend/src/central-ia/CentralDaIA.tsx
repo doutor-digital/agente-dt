@@ -31,10 +31,14 @@ export function CentralDaIA({ clinicaDoConsole, abrirAbaDoConsole }: { clinicaDo
   const execucaoAberta = params.get('execucao');
   const execucaoAbertaRef = useRef(execucaoAberta);
   execucaoAbertaRef.current = execucaoAberta;
+  const registroAbertoRef = useRef(params.get('registro'));
+  registroAbertoRef.current = params.get('registro');
   const clinicaAnterior = useRef(clinicaId);
   useEffect(() => {
     if (clinicaAnterior.current === clinicaId) return;
     clinicaAnterior.current = clinicaId;
+    // Um registro de montagem é sempre de UMA clínica: trocou a clínica, fecha (o link direto no primeiro desenho continua valendo).
+    if (registroAbertoRef.current) definirParams({ registro: null });
     const id = execucaoAbertaRef.current;
     if (!id) return;
     let vivo = true;
