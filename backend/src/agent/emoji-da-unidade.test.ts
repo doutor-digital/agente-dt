@@ -22,7 +22,7 @@ import { composeSystemPrompt, composeSystemPromptParts, renderSemEmoji } from '.
 import { renderRoteiroDeConversa } from './roteiro-de-conversa.js';
 import { legendaDoCartao } from '../lib/cartao-de-chegada.js';
 import { textoConfirmacaoD1, textoDaRespostaD1 } from '../lib/confirmacao-d1.js';
-import { textoRespostaAoLembrete } from '../lib/resposta-ao-lembrete.js';
+import { textoConfirmacaoIncerta, textoRepeticao, textoRespostaAoLembrete } from '../lib/resposta-ao-lembrete.js';
 
 const ROTEIRO = 'Olá, bom dia! Tudo bem? Qual é o seu nome? Me chamo Sofia. *Temos o melhor tratamento do mundo! ✨* Onde são essas dores?';
 const PAPEL_DA_LUANA = `- NÃO use emoji.\n\nPRIMEIRA MENSAGEM (use palavra por palavra):\n${ROTEIRO}\n\n- Fale sempre de forma educada.`;
@@ -428,11 +428,12 @@ test('fiação dos caminhos do código: lembrete (texto do código, não o model
 
 test('respostas ao lembrete (resposta-ao-lembrete.ts): os textos do código passam pelo mesmo filtro', () => {
   const fonte = readFileSync(new URL('../lib/resposta-ao-lembrete.ts', import.meta.url), 'utf8');
-  assert.equal((fonte.match(/semEmojiDaUnidade\(/g) ?? []).length, 3);
-  assert.match(fonte, /const texto = semEmojiDaUnidade\(textoRepeticao\(/);
-  assert.match(fonte, /const resp = semEmojiDaUnidade\(textoRespostaAoLembrete\(/);
+  assert.equal((fonte.match(/semEmojiNoTextoDoCodigo\(/g) ?? []).length, 3);
+  assert.doesNotMatch(fonte, /semEmojiDaUnidade\(/);
+  assert.match(fonte, /const texto = semEmojiNoTextoDoCodigo\(textoRepeticao\(/);
+  assert.match(fonte, /const resp = semEmojiNoTextoDoCodigo\(textoRespostaAoLembrete\(/);
   const u = unidade();
-  const saida = comChave('clinica-de-teste', () => semEmojiDaUnidade(textoRespostaAoLembrete({ tipo: 'consulta', resposta: 'confirmou', nome: 'Maria', quando: null }), u).texto);
+  const saida = comChave('clinica-de-teste', () => semEmojiNoTextoDoCodigo(textoRespostaAoLembrete({ tipo: 'consulta', resposta: 'confirmou', nome: 'Maria', quando: null }), u));
   assert.doesNotMatch(saida, EMOJI_QUALQUER);
   assert.match(saida, /^Confirmado, Maria! Te esperamos/);
 });
@@ -479,4 +480,171 @@ test('mensagem do código que terminava no emoji não fica sem ponto final; a qu
 test('catálogo: a chave lista o que fica fora do filtro (teto, «IA fora do ar», sinal Pix)', () => {
   const fonte = readFileSync(new URL('../lib/automacoes.ts', import.meta.url), 'utf8');
   assert.match(fonte, /aviso de teto e o texto de «IA fora do ar» \(resolverQueda e errorHandler do graph\.ts\); o sinal Pix \(sinal-confirmacao-paciente\.ts\)/);
+});
+
+// ── fronteira de frase (PR seguinte) ────────────────────────────────────────────────────────────────────────────────────
+const AS_10_DO_SENIOR = [
+  'Sua consulta ficou para 📅 Quinta-feira, 12/12, às 9h.',
+  'Nosso endereço fica na 📍 Rua Barão do Rio Branco, 425, Centro.',
+  'A avaliação é com a 👩‍⚕️ Dra. Michele, especialista em coluna.',
+  'Me chamo Sofia, sou secretária da Clínica 😊 Doutor Hérnia de Tatuí.',
+  'Trabalhamos com o método 🌟 Doutor Hérnia, que é conservador.',
+  'Pode pagar via 💳 Pix ou cartão.',
+  'Temos um encaixe para o senhor na 🗓️ Segunda às 14h.',
+  'Seja bem-vinda à clínica 🏥 Doutor Hérnia de Salto!',
+  'O valor da avaliação 💰 R$ 250,00 pode ser pago no dia.',
+  'Consulta com o Dr. Asaph 👨‍⚕️ Ele é especialista em coluna.',
+];
+
+test('RESPOSTA DA IA: o emoji removido nunca vira ponto («para 📅 Quinta-feira» → «para Quinta-feira»)', () => {
+  const u = unidade();
+  comChave('clinica-de-teste', () => {
+    for (const f of AS_10_DO_SENIOR) {
+      const r = semEmojiDaUnidade(f, u).texto;
+      assert.doesNotMatch(r, EMOJI_QUALQUER);
+      // nenhum ponto novo: os pontos que sobram são os do original
+      assert.equal(r.split('.').length, f.split('.').length, f);
+      assert.equal(r, f.replace(/ \p{Extended_Pictographic}[\uFE0F\u200D\p{Extended_Pictographic}]* /gu, ' '));
+    }
+    assert.equal(semEmojiDaUnidade('Sua consulta ficou para 📅 Quinta-feira, 12/12, às 9h.', u).texto, 'Sua consulta ficou para Quinta-feira, 12/12, às 9h.');
+    assert.equal(semEmojiDaUnidade('Pode pagar via 💳 Pix ou cartão.', u).texto, 'Pode pagar via Pix ou cartão.');
+  });
+  // nem pelo tirarEmojiNaoAutorizado de uso direto
+  assert.equal(tirarEmojiNaoAutorizado('A avaliação é com a 👩‍⚕️ Dra. Michele').texto, 'A avaliação é com a Dra. Michele');
+});
+
+test('TEXTO DO CÓDIGO (semEmojiNoTextoDoCodigo): «Maria 🙏 Eles» vira «Maria. Eles»; só em frase com corpo; a contagem olha o que já saiu', () => {
+  const u = unidade();
+  comChave('clinica-de-teste', () => {
+    const t = (x: string) => semEmojiNoTextoDoCodigo(x, u);
+    assert.equal(t('Já pedi para a equipe combinar um novo horário com você, Maria 🙏 Eles te chamam por aqui.'), 'Já pedi para a equipe combinar um novo horário com você, Maria. Eles te chamam por aqui.');
+    assert.equal(t('Confirmado! Sua sessão é dia 10 💙 Te esperamos'), 'Confirmado! Sua sessão é dia 10. Te esperamos');
+    assert.equal(t('Já pedi à equipe, Maria🙏Eles te chamam'), 'Já pedi à equipe, Maria. Eles te chamam');
+    assert.equal(t('Já pedi à equipe, *Maria* 🙏 Eles te chamam'), 'Já pedi à equipe, *Maria*. Eles te chamam');
+    assert.equal(t('Já pedi à equipe, Maria 🙏 🙏 Eles'), 'Já pedi à equipe, Maria. Eles');
+    // sem maiúscula depois, com pontuação antes, ou frase curta: nada de ponto
+    assert.equal(t('Já pedi à equipe, com você 🙏 e eles te chamam'), 'Já pedi à equipe, com você e eles te chamam');
+    assert.equal(t('Tudo certo! 🙏 Eles te chamam'), 'Tudo certo! Eles te chamam');
+    assert.equal(t('Olá 👋 Maria, tudo bem?'), 'Olá Maria, tudo bem?');
+    assert.equal(t('Endereço 📍 Rua das Flores, 10'), 'Endereço Rua das Flores, 10');
+    assert.equal(t('Sua consulta é com o Doutor 🩺 Silva'), 'Sua consulta é com o Doutor Silva');
+    assert.equal(t('Já pedi à equipe, tudo certo, 🙏 Eles'), 'Já pedi à equipe, tudo certo, Eles');
+    assert.equal(t('Consulta com 🩺 Dr. João'), 'Consulta com Dr. João');
+    assert.equal(t('Sua consulta ficou marcada às 📅 Quinta-feira'), 'Sua consulta ficou marcada às Quinta-feira');
+    // palavras que PODEM fechar frase («dia», «por», «sua») não travam o ponto
+    assert.equal(t('Tenha um ótimo dia 😊 Qualquer dúvida estou aqui'), 'Tenha um ótimo dia. Qualquer dúvida estou aqui');
+    assert.equal(t('A escolha é sua 🙏 Nós vamos te avisar'), 'A escolha é sua. Nós vamos te avisar');
+    assert.equal(t('Quem te atende é a Dra. Ana, com uma 👩‍⚕️ Fisioterapeuta'), 'Quem te atende é a Dra. Ana, com uma Fisioterapeuta');
+    assert.equal(t('Pode ir até 🏥 Salto'), 'Pode ir até Salto');
+    assert.equal(t('Fale conosco por 📱 WhatsApp'), 'Fale conosco por WhatsApp');
+    assert.equal(t('Obrigada por sua 🙏 Nós vamos te avisar'), 'Obrigada por sua. Nós vamos te avisar'); // possessivo pode fechar frase
+    // 2 emojis: a 2ª frase («Eles te») só tem 2 palavras desde o ponto que acabou de entrar
+    assert.equal(t('Já pedi à equipe, tudo bem 🙏 Eles te 💙 Nós vamos'), 'Já pedi à equipe, tudo bem. Eles te Nós vamos');
+  });
+});
+
+test('o ponto da fronteira só liga pela opção: sem opção (resposta da IA) e com a opção desligada, nunca; emoji autorizado fica', () => {
+  const f = 'Já pedi para a equipe combinar um novo horário com você, Maria 🙏 Eles te chamam';
+  assert.equal(tirarEmojiNaoAutorizado(f).texto, 'Já pedi para a equipe combinar um novo horário com você, Maria Eles te chamam');
+  assert.equal(tirarEmojiNaoAutorizado(f, new Set(), { fronteiraDeFrase: false }).texto, 'Já pedi para a equipe combinar um novo horário com você, Maria Eles te chamam');
+  assert.equal(tirarEmojiNaoAutorizado(f, new Set(), { fronteiraDeFrase: true }).texto, 'Já pedi para a equipe combinar um novo horário com você, Maria. Eles te chamam');
+  assert.equal(tirarEmojiNaoAutorizado(f, new Set(['🙏']), { fronteiraDeFrase: true }).texto, f);
+});
+
+test('a resposta ao lembrete: ligada põe o ponto; chave desligada, a saída é a do código, byte a byte', () => {
+  const u = unidade();
+  const casos = [
+    textoRepeticao({ resposta: 'remarcar', tipo: 'consulta', nome: 'Maria', quando: null }),
+    textoRepeticao({ resposta: 'confirmou', tipo: 'sessao', nome: 'Maria', quando: null }),
+    textoConfirmacaoIncerta('Maria'),
+    textoRespostaAoLembrete({ tipo: 'consulta', resposta: 'remarcar', nome: 'Maria', quando: null }),
+    textoRespostaAoLembrete({ tipo: 'sessao', resposta: 'confirmou', nome: 'Maria', quando: '2026-12-10T09:00' }),
+  ];
+  assert.match(casos[0], /Maria 🙏 Eles te chamam por aqui\./);
+  for (const c of casos) assert.equal(semEmojiNoTextoDoCodigo(c, u), c, 'chave desligada: igual ao código, byte a byte');
+  comChave('clinica-de-teste', () => {
+    assert.match(semEmojiNoTextoDoCodigo(casos[0], u), /com você, Maria\. Eles te chamam por aqui\.$/);
+    for (const c of casos) assert.doesNotMatch(semEmojiNoTextoDoCodigo(c, u), EMOJI_QUALQUER);
+  });
+});
+
+test('o ponto final antes da quebra de linha só entra se o emoji estava na MESMA linha do texto, e nunca colado em endereço', () => {
+  const u = unidade();
+  comChave('clinica-de-teste', () => {
+    assert.equal(semEmojiNoTextoDoCodigo('Já te respondo por aqui 🙏\n', u), 'Já te respondo por aqui.\n');
+    assert.equal(semEmojiNoTextoDoCodigo('Já te respondo por aqui 🙏\r\n\n', u), 'Já te respondo por aqui.\r\n\n');
+    assert.equal(semEmojiNoTextoDoCodigo('Já te respondo por aqui!\n', u), 'Já te respondo por aqui!\n');
+    // o emoji numa linha só dele: nenhum ponto
+    assert.equal(semEmojiNoTextoDoCodigo('Como chegar: https://maps.example/abc\n\n💙', u), 'Como chegar: https://maps.example/abc\n');
+    assert.equal(semEmojiNoTextoDoCodigo('Te esperamos\n💙\n', u), 'Te esperamos\n');
+    // emoji na mesma linha do endereço: sem ponto colado nele
+    assert.equal(semEmojiNoTextoDoCodigo('Como chegar: https://maps.example/abc 💙', u), 'Como chegar: https://maps.example/abc');
+  });
+});
+
+test('parênteses que só tinham emoji saem inteiros, mesmo em linhas diferentes; aspas, colchetes e negrito: mesma lista de quem abre nos dois ramos', () => {
+  const t = (x: string) => tirarEmojiNaoAutorizado(x, new Set()).texto;
+  assert.equal(t('Até logo (\n😊\n)\nAbraço'), 'Até logo\nAbraço');
+  assert.equal(t('Veja (\n😊\n) agora'), 'Veja agora');
+  assert.equal(t('Veja (\u00A0😊\u00A0) agora'), 'Veja agora');
+  assert.equal(t('Ela disse “😊 aqui”'), 'Ela disse “aqui”');
+  assert.equal(t('Ela disse «😊 aqui»'), 'Ela disse «aqui»');
+  assert.equal(t('Ela disse [😊 aqui]'), 'Ela disse [aqui]');
+  assert.equal(t('Ela disse “aqui 😊”'), 'Ela disse “aqui”');
+  // colado: a mesma lista nos dois ramos («“😊Oi”» não ganha espaço; aspa reta é ambígua e fica como a frase pede)
+  assert.equal(t('Ela disse “😊Oi”'), 'Ela disse “Oi”');
+  assert.equal(t('Ela disse [😊Oi]'), 'Ela disse [Oi]');
+  assert.equal(t('Disse "oi"😊 Depois'), 'Disse "oi" Depois');
+  assert.equal(t('Ela disse "😊Oi"'), 'Ela disse "Oi"');
+  assert.equal(t('Ela disse "Oi 😊"'), 'Ela disse "Oi"');
+  assert.equal(t('Ela disse "Oi 😊" e saiu'), 'Ela disse "Oi" e saiu');
+  // aspa reta colada ao emoji e seguida de letra/número ABRE a citação: o espaço antes dela fica
+  assert.equal(t('Responda 👉"SIM" para confirmar'), 'Responda "SIM" para confirmar');
+  assert.equal(t('Ele disse 😊"Tudo bem" ontem'), 'Ele disse "Tudo bem" ontem');
+  assert.equal(t('Digite 😊"1"'), 'Digite "1"');
+  assert.equal(t('Olá 😊"Maria"'), 'Olá "Maria"');
+  // o que vem depois da aspa e também ABRE (`*`, `_`, `(`, `[`, `@`, `#`, `¿`, reticência): o espaço antes dela fica
+  assert.equal(t('Responda 👉"*SIM*" para confirmar'), 'Responda "*SIM*" para confirmar');
+  assert.equal(t('Digite 👉"#1"'), 'Digite "#1"');
+  assert.equal(t('Responda 👉"_sim_"'), 'Responda "_sim_"');
+  assert.equal(t('Siga 👉"@clinica" no Instagram'), 'Siga "@clinica" no Instagram');
+  assert.equal(t('Responda 👉"(1) Sim"'), 'Responda "(1) Sim"');
+  assert.equal(t('Clique 👉"[aqui]"'), 'Clique "[aqui]"');
+  assert.equal(t('Ele disse 😊"...e foi"'), 'Ele disse "...e foi"');
+  assert.equal(t('Responda 👉"¿Sí?"'), 'Responda "¿Sí?"');
+  // e a que FECHA, seguida de pontuação de fechar, continua colada ao que veio antes
+  assert.equal(t('Ela disse "Oi 😊".'), 'Ela disse "Oi".');
+  assert.equal(t('Ela disse "Oi 😊", e saiu'), 'Ela disse "Oi", e saiu');
+  // fechamento seguido de negrito, reticência, travessão ou apóstrofo: fecha igual (a aspa já estava aberta na linha)
+  // limite aceito: igual ao #698 (espaço dentro da aspa quando a aspa que fecha é seguida de * _ -)
+  assert.equal(t('*"Confirmar 😊"* agora'), '*"Confirmar "* agora');
+  assert.equal(t('_"Oi 😊"_ ok'), '_"Oi "_ ok');
+  // reticência depois da aspa pode abrir a fala: limite aceito, igual ao #698
+  assert.equal(t('Ele disse "Tudo bem 😊"...'), 'Ele disse "Tudo bem "...');
+  assert.equal(t('Ele disse "Tudo bem 😊"… e saiu'), 'Ele disse "Tudo bem "… e saiu');
+  assert.equal(t('Ele mede 5" de tela 😊"...'), 'Ele mede 5" de tela "...');
+  assert.equal(t('Ela disse "Oi 😊"-'), 'Ela disse "Oi "-'); // limite aceito: igual ao #698
+  // aspa que ABRE (contagem de aspas da linha par) precedida de * _ : - e emoji colado depois: sem espaço dentro da aspa, igual ao #698
+  assert.equal(t('Responda *"😊Confirmar"*'), 'Responda *"Confirmar"*');
+  assert.equal(t('Responda _"😊sim"_'), 'Responda _"sim"_');
+  assert.equal(t('Responda:"😊Sim"'), 'Responda:"Sim"');
+  assert.equal(t('Digite -"😊1"'), 'Digite -"1"');
+  assert.equal(t('Ela disse "oi"😊Depois'), 'Ela disse "oi" Depois'); // aqui a aspa FECHA (contagem ímpar): espaço
+  // aspa depois de espaço/abertura sempre ABRE, mesmo com aspa solta antes na linha (igual ao #698)
+  assert.equal(t('Tem 5" de altura, responda "😊Sim"'), 'Tem 5" de altura, responda "Sim"');
+  assert.equal(t('"Linha 1\nlinha 2" e responda "😊Sim"'), '"Linha 1\nlinha 2" e responda "Sim"');
+  // limite declarado (polegada antes): com aspa solta antes na mesma linha a contagem inverte e a aspa que ABRE, seguida de emoji colado, ganha
+  // espaço dentro; o #698 dava `*"Sim"*`, `:"Sim"`, `_"sim"_`, `-"1"`. Travado só para o limite ficar visível: se a heurística melhorar, atualizar aqui.
+  assert.equal(t('Tem 5" de altura, responda *"😊Sim"*'), 'Tem 5" de altura, responda *" Sim"*');
+  assert.equal(t('Tem 5" de altura, responda:"😊Sim"'), 'Tem 5" de altura, responda:" Sim"');
+  assert.equal(t('Tem 5" de altura, responda _"😊sim"_'), 'Tem 5" de altura, responda _" sim"_');
+  assert.equal(t('Tem 5" de altura, digite -"😊1"'), 'Tem 5" de altura, digite -" 1"');
+  // limite declarado: aspa solta (polegada) antes inverte a contagem e a aspa depois do emoji vira «fecha» (#698 mantinha o espaço antes dela)
+  assert.equal(t('Tela de 5" e ela disse 😊" ok'), 'Tela de 5" e ela disse" ok');
+  // aspa solta ANTES, na mesma linha ou em linha anterior: a contagem não inverte, a aspa colada ao emoji continua ABRINDO (igual ao #698)
+  assert.equal(t('Tem 5" de altura, responda 👉"*SIM*"'), 'Tem 5" de altura, responda "*SIM*"');
+  assert.equal(t('"Linha 1\nlinha 2" e responda 👉"*NÃO*"'), '"Linha 1\nlinha 2" e responda "*NÃO*"');
+  assert.equal(t('Use 5" 😊"#1"'), 'Use 5" "#1"');
+  // a aspa «aberta» é por linha: uma aspa solta numa linha anterior não vira fechamento na seguinte
+  assert.equal(t('Tem 5" de altura\nResponda 👉"*SIM*"'), 'Tem 5" de altura\nResponda "*SIM*"');
 });

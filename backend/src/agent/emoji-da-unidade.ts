@@ -124,6 +124,7 @@ export function perfilDeEmojiDaUnidade(u: UnidadeParaEmoji, ligado: boolean = em
 // Um emoji inteiro: bandeira, ou pictograma (+ seletor de variação, tom de pele e sequência com ZWJ). ©, ® e ™ são «pictográficos» no Unicode mas não são emoji de conversa.
 const EMOJI_FONTE = String.raw`\p{Regional_Indicator}{2}|(?![\u00A9\u00AE\u2122])\p{Extended_Pictographic}[\uFE0E\uFE0F]?\p{Emoji_Modifier}?[\u{E0020}-\u{E007F}]*(?:\u200D\p{Extended_Pictographic}[\uFE0E\uFE0F]?\p{Emoji_Modifier}?)*`;
 const EMOJI = new RegExp(EMOJI_FONTE, 'gu');
+// «(😊)» e também «(\n😊\n)»: parênteses que só tinham emoji saem inteiros, mesmo em linhas diferentes
 const EMOJI_ENTRE_PARENTESES = new RegExp(String.raw`\(\s*((?:${EMOJI_FONTE})(?:\s*(?:${EMOJI_FONTE}))*)\s*\)`, 'gu');
 
 /** A identidade do emoji: sem seletor de variação nem tom de pele (☺ e ☺️ são o mesmo; o envio até arranca o seletor). */
@@ -148,15 +149,56 @@ export function emojisDaUnidade(u: UnidadeParaEmoji): Set<string> {
   return achados;
 }
 
-const FECHA_FRASE = /[,.;:!?)…\]]/;
+/**
+ * SÓ para o texto FIXO do código (`semEmojiNoTextoDoCodigo`); na resposta da IA o ponto cairia no meio da frase («para 📅 Quinta-feira» → «para. Quinta-feira»).
+ * O emoji saía de uma fronteira de frase («…com você, Maria 🙏 Eles te chamam»): sem ele, «Maria Eles» cola duas frases. Letra ou número antes (olhando
+ * através de fechamento de negrito/parêntese/aspas), palavra com maiúscula depois, e uma frase com corpo (3 palavras ou mais desde o último ponto ou quebra
+ * de linha): o emoji fazia o papel do ponto, então o ponto entra no lugar. Rótulo e saudação curtos («Olá 👋 Maria», «Endereço 📍 Rua das Flores») NÃO
+ * são fronteira de frase: ali fica o espaço de sempre.
+ */
+const fronteiraDeFrase = (antes: string, seguinte: string | undefined): boolean => {
+  if (seguinte === undefined || !/\p{Lu}/u.test(seguinte)) return false;
+  const base = antes.replace(/[*_~)”»’"']+$/u, '').trimEnd();
+  if (!/[\p{L}\p{N}]$/u.test(base)) return false;
+  const frase = base.split(/[.!?\n]/).pop() ?? '';
+  const palavras = frase.match(/[\p{L}\p{N}]+/gu) ?? [];
+  // título, artigo ou preposição antes do emoji («com o Doutor 🩺 Silva», «com a 👩‍⚕️ Dra.»): o nome continua, não é fim de frase
+  if (/^(?:dr|dra|doutor|doutora|sr|sra|de|da|do|dos|das|com|na|no|nas|nos|para|a|o|as|os|e|em|via|à|às|ao|aos|pela|pelo|pelas|pelos|um|uma|pra|pro|num|numa|até|sem|por|sobre|entre|ou|que|como|se)$/iu.test(palavras[palavras.length - 1] ?? '')) return false;
+  return palavras.length >= 3;
+};
+/** O que ABRE algo: o espaço depois dele sai junto com o emoji («“😊 aqui”», «(👍 aqui)», «*😊 Olá*»). A aspa reta fica de fora: abre e fecha. */
+const ABRE = /[“«‘(\[{*_~]/;
+/** Quantas aspas retas há na linha de `texto[i]` ANTES de `i`. */
+const aspasAntes = (texto: string, i: number): number => (texto.slice(texto.lastIndexOf('\n', i - 1) + 1, i).match(/"/g) ?? []).length;
+/** `ABRE`, ou aspa reta que abre: com o emoji colado dos dois lados (`porContagem`) a contagem de aspas da linha antes dela é par («*"😊Oi"*», «:"😊Oi"»); em qualquer caso ela abre se está no começo do texto / depois de espaço ou abertura (aspa solta antes não muda isso); em «"oi"😊 Depois» ela FECHA. */
+const abreAlgo = (texto: string, ini: number, porContagem: boolean): boolean => {
+  const a = texto[ini - 1];
+  return a !== undefined && (ABRE.test(a) || (a === '"' && ((porContagem && aspasAntes(texto, ini - 1) % 2 === 0) || ini < 2 || /[\s(\[{]/.test(texto[ini - 2]))));
+};
+/**
+ * A aspa reta em `texto[i]` FECHA a citação só se (1) já havia uma aspa reta aberta antes DELA NA MESMA LINHA (quantidade ímpar) e (2) o que vem depois é
+ * fim do texto, espaço ou pontuação que FECHA (`, . ; : ! ? ) ] ” »`, menos reticência); qualquer outra coisa (letra, número, `*`, `_`, `-`, `...`, `…`) fica como no #698, que mantém o espaço. Aspa sem abertura antes («👉"*SIM*"», «😊"...e foi"», «👉"#1"») ABRE: o espaço antes dela fica.
+ */
+const fechaAspaReta = (texto: string, i: number): boolean => {
+  if (aspasAntes(texto, i) % 2 === 0) return false;
+  const prox = texto[i + 1];
+  if (prox === '…' || (prox === '.' && texto[i + 2] === '.')) return false; // reticência pode abrir a fala («5" 😊"...e foi»): fica como no #698
+  return prox === undefined || /[\s,.;:!?)\]”»]/u.test(prox);
+};
+const FECHA_FRASE = /[,.;:!?)…\]”»]/;
 const MARCA_DE_NEGRITO = /[*_~]/;
+
+/** `fronteiraDeFrase`: só para texto fixo do código (veja `fronteiraDeFrase`). */
+export interface OpcoesDoFiltro {
+  fronteiraDeFrase?: boolean;
+}
 
 /**
  * Tira da `texto` os emojis fora de `autorizados` (chaves de `emojisDaUnidade`; vazio = todos saem) sem mexer no resto: quebras de linha ficam, o
  * *negrito* do WhatsApp continua fechando colado na palavra, e o espaço em volta do emoji some junto («Bom dia! 😊 Que bom» → «Bom dia! Que bom»).
  * Se só sobrasse espaço (a mensagem era só emoji) devolve o texto como veio: quem entrega já descarta resposta sem palavra.
  */
-export function tirarEmojiNaoAutorizado(texto: string, autorizados: ReadonlySet<string> = new Set()): { texto: string; removidos: string[] } {
+export function tirarEmojiNaoAutorizado(texto: string, autorizados: ReadonlySet<string> = new Set(), opcoes: OpcoesDoFiltro = {}): { texto: string; removidos: string[] } {
   if (!texto) return { texto, removidos: [] };
   const original = texto;
   // «(😊)» sem o emoji sobraria «()»: os parênteses saem junto, se TODO o conteúdo é emoji a tirar
@@ -171,7 +213,7 @@ export function tirarEmojiNaoAutorizado(texto: string, autorizados: ReadonlySet<
     return d;
   });
   if (keycaps.length > 0) {
-    const r = tirarEmojiNaoAutorizado(comDigitos, autorizados);
+    const r = tirarEmojiNaoAutorizado(comDigitos, autorizados, opcoes);
     return { texto: r.texto, removidos: [...keycaps, ...r.removidos] };
   }
   const fora: Array<{ ini: number; fim: number; emoji: string }> = [];
@@ -188,6 +230,8 @@ export function tirarEmojiNaoAutorizado(texto: string, autorizados: ReadonlySet<
     else corridas.push({ ini: f.ini, fim: f.fim });
   }
 
+  // a contagem de palavras da frase olha o que JÁ SAIU (com os pontos já postos), não o texto original
+  const pontoNaFronteira = (antes: string, seguinte: string | undefined): boolean => opcoes.fronteiraDeFrase === true && fronteiraDeFrase(antes, seguinte);
   let saida = '';
   let cursor = 0;
   for (const c of corridas) {
@@ -216,14 +260,15 @@ export function tirarEmojiNaoAutorizado(texto: string, autorizados: ReadonlySet<
       }
     } else if (teveDepois) {
       // «*😊 Olá*»: o espaço depois da abertura do negrito sairia junto, senão o WhatsApp deixa de ver o negrito
-      troca = !teveAntes && anterior !== undefined && /[*_~(]/.test(anterior) ? '' : ' '; // também «(👍 aqui)» → «(aqui)»
-    } else if (seguinte !== undefined && (FECHA_FRASE.test(seguinte) || MARCA_DE_NEGRITO.test(seguinte))) {
+      const abre = !teveAntes && abreAlgo(texto, ini, false);
+      troca = abre ? '' : pontoNaFronteira(saida, seguinte) ? '. ' : ' ';
+    } else if (seguinte !== undefined && (FECHA_FRASE.test(seguinte) || MARCA_DE_NEGRITO.test(seguinte) || (seguinte === '"' && teveAntes && fechaAspaReta(texto, fim)))) {
       troca = ''; // «Oi 😊, tudo» → «Oi, tudo»; «*Olá 😊*» → «*Olá*»
     } else if (teveAntes) {
-      troca = ' ';
+      troca = pontoNaFronteira(saida, seguinte) ? '. ' : ' ';
     } else {
       // «Olá!😊Tudo» → «Olá! Tudo»; só não separa o que abre algo («(😊Oi)», «*😊Oi*»)
-      troca = anterior !== undefined && /["“«([{*_~]/.test(anterior) ? '' : ' ';
+      troca = abreAlgo(texto, ini, true) ? '' : pontoNaFronteira(saida, seguinte) ? '. ' : ' ';
     }
     saida += troca;
     cursor = fim;
@@ -234,7 +279,7 @@ export function tirarEmojiNaoAutorizado(texto: string, autorizados: ReadonlySet<
 }
 
 /** A saída final da unidade: só emoji que os textos dela trazem. Sem o perfil `semEmoji`, devolve o MESMO texto. */
-export function semEmojiDaUnidade(texto: string, u: UnidadeParaEmoji, perfil: PerfilDeEmoji = perfilDeEmojiDaUnidade(u)): { texto: string; removidos: string[] } {
+export function semEmojiDaUnidade(texto: string, u: UnidadeParaEmoji, perfil: PerfilDeEmoji = perfilDeEmojiDaUnidade(u), opcoes: OpcoesDoFiltro = {}): { texto: string; removidos: string[] } {
   if (!perfil.semEmoji || !texto) return { texto, removidos: [] };
   // os emojis autorizados saem de dezenas de KB de texto: calculados uma vez por objeto de unidade (o cache de unidades já renova o objeto quando o cadastro muda)
   let lido = doTexto.get(u);
@@ -243,15 +288,25 @@ export function semEmojiDaUnidade(texto: string, u: UnidadeParaEmoji, perfil: Pe
     doTexto.set(u, lido);
   }
   lido.autorizados ??= emojisDaUnidade(u);
-  return tirarEmojiNaoAutorizado(texto, lido.autorizados);
+  return tirarEmojiNaoAutorizado(texto, lido.autorizados, opcoes);
 }
 
 /**
- * Para as mensagens montadas pelo CÓDIGO: o mesmo filtro, e a mensagem que terminava no emoji («…já te respondo por aqui 🙏») não fica sem ponto final.
+ * Para as mensagens montadas pelo CÓDIGO (textos fixos e conhecidos): o mesmo filtro, mais duas coisas que só valem aqui, onde se sabe o que o texto
+ * diz: o emoji que fazia o papel do ponto entre duas frases vira «. » («…você, Maria 🙏 Eles te chamam» → «…Maria. Eles te chamam»), e a mensagem que
+ * terminava no emoji («…já te respondo por aqui 🙏») não fica sem ponto final. Na resposta do MODELO nada disso: ali o texto é livre.
+ * Com a chave desligada devolve o MESMO texto.
  */
 export function semEmojiNoTextoDoCodigo(texto: string, u: UnidadeParaEmoji): string {
-  const r = semEmojiDaUnidade(texto, u);
+  const r = semEmojiDaUnidade(texto, u, undefined, { fronteiraDeFrase: true });
   if (r.removidos.length === 0) return texto;
-  const acabavaNoEmoji = !/[\p{L}\p{N}]$/u.test(texto.trimEnd()) && new RegExp(`(?:${EMOJI_FONTE})$`, 'u').test(texto.trimEnd());
-  return acabavaNoEmoji && /[\p{L}\p{N}]$/u.test(r.texto) ? `${r.texto}.` : r.texto;
+  const original = texto.trimEnd();
+  const acabavaNoEmoji = !/[\p{L}\p{N}]$/u.test(original) && new RegExp(`(?:${EMOJI_FONTE})$`, 'u').test(original);
+  if (!acabavaNoEmoji) return r.texto;
+  // o ponto só entra se o emoji estava na MESMA linha do texto («…por aqui 🙏»), não numa linha só dele («…https://…\n\n💙»), e nunca colado em endereço
+  const ultimaLinha = original.slice(original.lastIndexOf('\n') + 1).replace(EMOJI, '');
+  if (!/[\p{L}\p{N}]/u.test(ultimaLinha) || /(?:https?:\/\/|www\.)\S*\s*$/iu.test(ultimaLinha)) return r.texto;
+  // o ponto vai antes das quebras de linha / espaços do fim («…por aqui 🙏\n» → «…por aqui.\n»)
+  const base = r.texto.trimEnd();
+  return /[\p{L}\p{N}]$/u.test(base) ? `${base}.${r.texto.slice(base.length)}` : r.texto;
 }
