@@ -103,7 +103,7 @@ function normalizarResposta(s: string): string {
   return s.replace(/\s+/g, ' ').trim().toLowerCase();
 }
 import { podarHistorico } from './history-window.js';
-import type { ColetorDoContexto } from '../lib/registro-do-contexto.js';
+import { caracteresDoSistema, type ColetorDoContexto } from '../lib/registro-do-contexto.js';
 import { mensagensParaPlanoB } from './raciocinio-plano-b.js';
 import { alvoDoReescritor, podeRefazerNoPrincipal, type PlanoBEmUso } from './pos-processamento-plano-b.js';
 import { sanearHistorico, TEXTO_FERRAMENTA_INTERROMPIDA } from './historico-orfao.js';
@@ -1111,7 +1111,7 @@ export async function buildAgentGraph(
     // é alterado. O rastro registra, pra poder contar em produção.
     const saneado = sanearHistorico(nonSystemMessages);
     const janela = podarHistorico(saneado.messages);
-    coletor?.historico(saneado.messages.length, janela.length, { primeiroTurno: isFirstTurn });
+    coletor?.historico(nonSystemMessages.length, janela.length, { primeiroTurno: isFirstTurn });
     const sinteticosNaJanela = janela.filter(
       (m) => m.getType() === 'tool' && m.content === TEXTO_FERRAMENTA_INTERROMPIDA,
     ).length;
@@ -1163,7 +1163,7 @@ export async function buildAgentGraph(
     }
     const instrucoesDoFim = [respostaEstruturadaLigada ? INSTRUCAO_RESPONDER : null, textoDaEtapa || null, paraValidar.instrucaoPendente].filter(Boolean).join('\n\n');
     const sistemaDoTurno = instrucoesDoFim ? comInstrucaoNoFim(systemMessage, instrucoesDoFim) : systemMessage;
-    coletor?.acrescentarAoPrompt((avisoDeIdioma?.length ?? 0) + (instrucoesDoFim?.length ?? 0));
+    coletor?.tamanhoFinalDoSistema(caracteresDoSistema(sistemaDoTurno.content));
     // A instrução NÃO é apagada aqui: se a correção pede uma ferramenta (agendar_consulta), a volta seguinte do agente também a lê. Quem apaga é o `validar`.
     const finalMessages: BaseMessage[] = [sistemaDoTurno, ...(unit.spineBookingRequiresPayment ? janela.map(semAReferenciaDoComprovante) : janela)];
 

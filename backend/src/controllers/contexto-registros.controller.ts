@@ -65,6 +65,11 @@ export async function listarContextoRegistrosHandler(req: Request, res: Response
     res.status(400).json({ error: 'conversa_invalida' });
     return;
   }
+  const limite = limiteDaConsulta(req.query.limite);
+  if (limite === 'invalido') {
+    res.status(400).json({ error: 'limite_invalido' });
+    return;
+  }
   const filtro: FiltroDosRegistros = {
     unitId,
     de,
@@ -74,7 +79,7 @@ export async function listarContextoRegistrosHandler(req: Request, res: Response
     threadId: texto(req.query.threadId),
     conta,
     conversa,
-    limite: limiteDaConsulta(req.query.limite),
+    limite,
   };
   res.json(await listarRegistros(banco, filtro));
 }

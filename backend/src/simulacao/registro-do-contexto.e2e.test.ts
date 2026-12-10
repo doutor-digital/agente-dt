@@ -104,4 +104,47 @@ if (!LIGADO) {
     assert.equal(doComColetor.messages.length, doSem.messages.length, 'mesma quantidade de mensagens ao modelo');
     assert.equal(JSON.stringify(doComColetor.messages), JSON.stringify(doSem.messages), 'mesmo conteúdo ao modelo');
   });
+
+  test('o total do histórico é o que o checkpoint tinha ANTES do saneamento: resultados de ferramenta órfãos limpos não somem da conta (e fixa + dinâmica = total do prompt)', async () => {
+    const { prisma } = await import('../lib/prisma.js');
+    const { semearUnidadeDeTeste, SLUG_DA_UNIDADE_DE_TESTE } = await import('../eval/simulacao/unidade-de-teste.js');
+    await semearUnidadeDeTeste(prisma);
+    const unit = await prisma.unit.findUniqueOrThrow({ where: { slug: SLUG_DA_UNIDADE_DE_TESTE } });
+    const { buildAgentGraph } = await import('../agent/graph.js');
+    const { rodarSimulacaoDaClinica } = await import('./turno.js');
+    const { ColetorDoContexto } = await import('../lib/registro-do-contexto.js');
+    const { ToolMessage } = await import('@langchain/core/messages');
+
+    const gravadas: Array<Record<string, any>> = [];
+    const coletor = new ColetorDoContexto({ unitId: unit.id, slug: unit.slug, canal: 'kommo', threadId: 'unit-ci-simulacao-lead-2', traceId: 'trace-e2e-orfaos' }, { banco: { contextoRegistro: { create: async ({ data }) => void gravadas.push(data) } } });
+    // 4 falas + 3 resultados de ferramenta SEM a chamada (turno cortado no meio): o saneamento tira os 3 antes de ir ao modelo
+    const historico = [
+      { role: 'assistant' as const, content: 'Oi! Sou a Sofia.' },
+      { role: 'user' as const, content: 'quero saber da consulta' },
+      { role: 'assistant' as const, content: 'Claro, posso ajudar.' },
+      { role: 'user' as const, content: 'qual o endereço?' },
+    ];
+    const comOrfaos = (r: unknown, u: unknown, l: unknown, o: unknown) => {
+      const real = (buildAgentGraph as any)(r, u, l, o, coletor);
+      return {
+        invoke: async (entrada: any, cfg: unknown) => {
+          const orfaos = [1, 2, 3].map((i) => new ToolMessage({ content: `resultado solto ${i}`, tool_call_id: `chamada-que-nao-existe-${i}` }));
+          const [primeira, ...resto] = entrada.messages;
+          return (await real).invoke({ ...entrada, messages: [primeira, ...orfaos, ...resto] }, cfg);
+        },
+      };
+    };
+    const r = await rodarSimulacaoDaClinica(unit, historico, {}, { construirGrafo: comOrfaos as never, agora: () => Date.now() });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    await coletor.gravar();
+    const linha = gravadas[0]!;
+    const h = (linha.fontes as any[]).find((f) => f.fonte === 'historico_do_checkpoint');
+    assert.equal(h.total_disponivel, 7, 'o checkpoint tinha 4 falas + 3 resultados órfãos, contados antes do saneamento');
+    assert.equal(h.quantidade, 4, 'o saneamento tirou os 3 órfãos antes de ir ao modelo');
+    assert.equal(h.situacao, 'cortada');
+    // o total do prompt é o que o modelo recebeu (texto do sistema da chamada), e a soma das partes bate quando as duas existem
+    const sistema = pedidos[pedidos.length - 1]!.messages.find((m) => m.role === 'system')!;
+    assert.equal(linha.caracteresTotal, String(sistema.content).length, 'caracteresTotal = o texto do sistema que o modelo recebeu');
+    if (linha.caracteresPrefixo !== null && linha.caracteresDinamico !== null) assert.equal(linha.caracteresPrefixo + linha.caracteresDinamico, linha.caracteresTotal);
+  });
 }

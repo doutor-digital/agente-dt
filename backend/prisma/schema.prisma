@@ -3937,7 +3937,7 @@ model ContextoRegistro {
   primeiroTurno      Boolean? @map("primeiro_turno")
   caracteresPrefixo  Int?     @map("caracteres_prefixo") // a parte fixa (cacheável) do prompt
   caracteresDinamico Int?     @map("caracteres_dinamico") // a parte que muda a cada turno
-  caracteresTotal    Int?     @map("caracteres_total") // o prompt inteiro (nos provedores que montam uma string só, é o único que se sabe)
+  caracteresTotal    Int?     @map("caracteres_total") // o texto do sistema que foi ao modelo, separadores incluídos; fixa + dinâmica = total quando há as duas (nos provedores que montam uma string só, é o único que se sabe)
   fontes             Json
   faltas             String[] // nomes das fontes que falharam ou vieram cortadas
   errosDeLeitura     Json     @default("[]") @map("erros_de_leitura") // [{ fonte, tipo }]: só o NOME do erro, nunca a mensagem

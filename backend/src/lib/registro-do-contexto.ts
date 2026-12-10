@@ -152,10 +152,20 @@ export function criarColetorDoKommo(unit: { id: string; slug: string }, threadId
 
 // ── o coletor ────────────────────────────────────────────────────────────────────────────────────
 
+/** Os caracteres do texto de uma mensagem de sistema: texto simples, ou a soma dos blocos de texto (Anthropic, com cache em dois blocos). */
+export function caracteresDoSistema(content: unknown): number {
+  if (typeof content === 'string') return content.length;
+  if (!Array.isArray(content)) return 0;
+  return content.reduce((n: number, b: unknown) => n + (typeof b === 'string' ? b.length : typeof (b as { text?: unknown } | null)?.text === 'string' ? (b as { text: string }).text.length : 0), 0);
+}
+
 const inteiro = (n: unknown): number | null => (typeof n === 'number' && Number.isFinite(n) ? Math.max(0, Math.round(n)) : null);
+/** O NOME do erro, nunca a mensagem: o `code` se for texto (ex.: `P2002`, `ECONNRESET`); `code` numérico (status HTTP, errno) não serve de nome e cai no `name` (ex.: `TypeError`); sem nenhum dos dois, `Erro`. */
 const nomeDoErro = (err: unknown): string => {
-  const bruto = (err as { code?: unknown } | null)?.code ?? (err as { name?: unknown } | null)?.name;
-  return typeof bruto === 'string' && /^[A-Za-z0-9_.]{1,60}$/.test(bruto) ? bruto : 'Erro';
+  const valido = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9_.]{1,60}$/.test(v);
+  const code = (err as { code?: unknown } | null)?.code;
+  const name = (err as { name?: unknown } | null)?.name;
+  return valido(code) ? code : valido(name) ? name : 'Erro';
 };
 const DETALHES_VALIDOS: ReadonlySet<string> = new Set(DETALHES);
 
@@ -272,7 +282,7 @@ export class ColetorDoContexto {
   }
 
   /**
-   * O histórico do checkpoint (Kommo): `total` = mensagens que o checkpoint tinha, `enviadas` = o que foi ao modelo depois do saneamento e da poda.
+   * O histórico do checkpoint (Kommo): `total` = mensagens que o checkpoint tinha ANTES de qualquer limpeza ou corte (saneamento de chamadas órfãs e poda), `enviadas` = o que foi ao modelo depois dos dois.
    * Chamado a cada volta do agente: conta a passada e guarda só a 1ª.
    */
   historico(total: number, enviadas: number, opcoes: { primeiroTurno?: boolean } = {}): void {
@@ -289,8 +299,10 @@ export class ColetorDoContexto {
   }
 
   /**
-   * O tamanho do prompt deste turno (1ª passada): a parte fixa (cacheável) e a que muda; quem monta uma string só (provedores sem cache em duas partes) passa só o
-   * `total`. Sem o total, ele é a soma das duas partes.
+   * O tamanho do prompt deste turno (1ª passada). CONTRATO: `caracteresTotal` = os caracteres do texto do sistema que foi ao modelo, separadores (`\n\n`) incluídos, e
+   * `caracteresPrefixo + caracteresDinamico = caracteresTotal` sempre que as duas partes existem (a parte dinâmica é o que sobra do total depois da fixa, então ela
+   * inclui os separadores e o que o grafo acrescenta no fim). Quem monta uma string só (provedores sem cache em duas partes) passa só o `total`, e as duas partes ficam nulas.
+   * Aqui entra a medida da montagem; o grafo corrige para a medida final com `tamanhoFinalDoSistema` (depois do aviso de idioma e das instruções de fim de turno).
    */
   tamanhos(prefixo: number | null, dinamico: number | null, total?: number | null): void {
     if (this.tamanhosVistos) return;
@@ -301,17 +313,18 @@ export class ColetorDoContexto {
   }
 
   /**
-   * O que o grafo acrescenta ao prompt DEPOIS da montagem (aviso de idioma do áudio e instruções de fim de turno: responder, etapa, correção pendente) e que o compositor
-   * não vê. Soma uma vez, na 1ª passada (chamado depois de `historico`, quando `passadas` vale 1), ao total e à parte dinâmica.
+   * O texto do sistema como o MODELO o recebe neste turno (depois do aviso de idioma do áudio e das instruções de fim de turno: responder, etapa, correção pendente),
+   * medido na mensagem pronta, e não somado por peças: somar peças perdia os separadores que cada acréscimo traz e o total não batia com o que foi enviado. Vale uma vez,
+   * na 1ª passada (chamado depois de `historico`, quando `passadas` vale 1). Com a parte fixa conhecida, a dinâmica passa a ser `total - fixa`.
    */
-  acrescentarAoPrompt(caracteres: number): void {
+  tamanhoFinalDoSistema(caracteres: number): void {
     try {
       if (this.somouOFimDoPrompt || this.passadas !== 1 || !this.tamanhosVistos) return;
       this.somouOFimDoPrompt = true;
-      const n = inteiro(caracteres) ?? 0;
-      if (n <= 0) return;
-      if (this.caracteresDinamico !== null) this.caracteresDinamico += n;
-      if (this.caracteresTotal !== null) this.caracteresTotal += n;
+      const total = inteiro(caracteres);
+      if (total === null) return;
+      this.caracteresTotal = total;
+      if (this.caracteresPrefixo !== null) this.caracteresDinamico = Math.max(0, total - this.caracteresPrefixo);
     } catch {
       /* idem */
     }

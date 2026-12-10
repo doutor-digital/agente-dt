@@ -205,7 +205,11 @@ test('a API de leitura: só SUPER_ADMIN; unitId obrigatório; filtros e detalhe'
     assert.equal((await get(`/contexto-registros?unitId=${unidadeA.id}&antes=ontem`)).status, 400);
     assert.equal((await get(`/contexto-registros?unitId=${unidadeA.id}&conta=1&conta=2`)).status, 400, 'parâmetro repetido não é «ausente»');
     assert.equal((await get(`/contexto-registros?unitId=${unidadeA.id}&antes=2026-12-10T00:00:00.000Z&antes=2026-12-11T00:00:00.000Z`)).status, 400);
-    assert.equal((await get(`/contexto-registros?unitId=${unidadeA.id}&conta=ambiente`)).status, 200, 'conta=ambiente filtra a conta do ambiente (conta nula)');
+    const ambiente = await get(`/contexto-registros?unitId=${unidadeA.id}&conta=ambiente`);
+    assert.equal(ambiente.status, 200, 'conta=ambiente filtra a conta do ambiente (conta nula)');
+    assert.equal(ambiente.corpo.registros.length, 0, 'a unidade A só tem linhas do Kommo: elas também têm conta nula, mas NÃO são «Atende da conta do ambiente»');
+    for (const ruim of ['0', '0.5', '-1', 'abc', '201']) assert.equal((await get(`/contexto-registros?unitId=${unidadeA.id}&limite=${ruim}`)).status, 400, `limite=${ruim} é inválido`);
+    assert.equal((await get(`/contexto-registros?unitId=${unidadeA.id}&limite=1`)).corpo.registros.length, 1, 'limite=1 passa e devolve uma linha');
     const lista = await get(`/contexto-registros?unitId=${unidadeA.id}&threadId=unit-ctx-a-lead-111`);
     assert.equal(lista.status, 200);
     assert.equal(lista.corpo.registros.length, 1);
@@ -244,7 +248,11 @@ test('paginação por cursor «data|id»: três linhas no MESMO milissegundo, du
   const [em, id] = p1.proximo!.split('|');
   const p2 = await listarRegistros(banco, { unitId: u.id, limite: 2, antes: { em: new Date(em!), id } });
   assert.deepEqual(p2.registros.map((r) => r.id), ['pag-a', 'pag-z-sem-conta'], 'a linha do mesmo milissegundo que ficou para a 2ª página aparece');
-  // conta nula (a do ambiente) também se filtra
+  // conta nula (a do ambiente) também se filtra — e uma linha do KOMMO (conta nula também) não entra nesse filtro, nem com o canal pedido ao contrário
+  await prisma.contextoRegistro.create({ data: { id: 'pag-kommo', unitId: u.id, canal: 'kommo', threadId: 'unit-pag-lead-1', fontes: [], faltas: [], createdAt: new Date('2026-12-09T11:30:00.000Z') } as never });
+  assert.deepEqual((await listarRegistros(banco, { unitId: u.id, conta: null, limite: 10 })).registros.map((r) => r.id), ['pag-c', 'pag-b', 'pag-a', 'pag-z-sem-conta'], 'sem o Kommo');
+  assert.deepEqual((await listarRegistros(banco, { unitId: u.id, conta: null, canal: 'kommo', limite: 10 })).registros, [], 'conta + canal kommo não acha nada');
+  assert.deepEqual((await listarRegistros(banco, { unitId: u.id, canal: 'kommo', limite: 10 })).registros.map((r) => r.id), ['pag-kommo'], 'sem filtro de conta o Kommo continua aparecendo');
   assert.deepEqual((await listarRegistros(banco, { unitId: u.id, conta: null, conversa: 9, limite: 5 })).registros.map((r) => r.id), ['pag-z-sem-conta']);
 });
 

@@ -25,6 +25,7 @@ import { logger } from './logger.js';
 import {
   anotarConversaOficial,
   anotarFalhaDaConversaOficial,
+  caracteresDoSistema,
   ColetorDoContexto,
   criarColetorDoKommo,
   encerrarJanelaDoAviso,
@@ -626,16 +627,53 @@ test('contexto_do_paciente ligado traz o tempo da leitura (ms), não nulo', asyn
   assert.ok(Number.isInteger(fonteDe(banco.linhas[0]!, 'contexto_do_paciente').ms), 'ms preenchido');
 });
 
-test('acrescentarAoPrompt: o aviso de idioma e as instruções de fim entram no tamanho, uma vez, na 1ª passada', () => {
+test('tamanho do prompt: o total é o texto que foi ao modelo (separadores incluídos), uma vez, na 1ª passada, e fixa + dinâmica = total', () => {
   const c = new ColetorDoContexto(UNIDADE);
   c.tamanhos(1000, 200);
   c.historico(10, 10); // 1ª passada
-  c.acrescentarAoPrompt(50);
-  c.acrescentarAoPrompt(500); // a mesma passada de novo: não soma
+  // blocos como a Anthropic recebe: fixo (1000) + [dinâmico 200, «\n\n», aviso 30] + instrução de fim 20; o texto é a soma dos blocos
+  const sistema = [{ type: 'text', text: 'a'.repeat(1000) }, { type: 'text', text: `${'b'.repeat(200)}\n\n${'c'.repeat(30)}` }, { type: 'text', text: 'd'.repeat(20) }];
+  assert.equal(caracteresDoSistema(sistema), 1252);
+  c.tamanhoFinalDoSistema(caracteresDoSistema(sistema));
+  c.tamanhoFinalDoSistema(5000); // a mesma passada de novo: não muda
   c.historico(12, 12); // 2ª passada (volta de ferramenta)
-  c.acrescentarAoPrompt(500);
+  c.tamanhoFinalDoSistema(6000);
   const l = c.paraGravar() as Record<string, any>;
-  assert.deepEqual([l.caracteresPrefixo, l.caracteresDinamico, l.caracteresTotal], [1000, 250, 1250]);
+  assert.deepEqual([l.caracteresPrefixo, l.caracteresDinamico, l.caracteresTotal], [1000, 252, 1252]);
+  assert.equal(l.caracteresPrefixo + l.caracteresDinamico, l.caracteresTotal, 'a soma das partes bate com o total');
+  // texto simples (provedor sem cache em dois blocos): só o total, as partes seguem nulas
+  const u = new ColetorDoContexto(UNIDADE);
+  u.tamanhos(null, null, 800);
+  u.historico(2, 2);
+  u.tamanhoFinalDoSistema(caracteresDoSistema(`${'x'.repeat(800)}\n\n${'y'.repeat(40)}`));
+  const lu = u.paraGravar() as Record<string, any>;
+  assert.deepEqual([lu.caracteresPrefixo, lu.caracteresDinamico, lu.caracteresTotal], [null, null, 842]);
+});
+
+test('erro de leitura: sai o NOME do erro, nunca a mensagem; code numérico cai no name; sem nada útil, «Erro»', () => {
+  const c = new ColetorDoContexto(UNIDADE);
+  const comCodeNumerico = Object.assign(new TypeError('mensagem com dado do paciente'), { code: 503 });
+  c.erroDeLeitura('memoria_do_lead', comCodeNumerico);
+  c.erroDeLeitura('consulta_do_lead', Object.assign(new Error('segredo'), { code: 'ECONNRESET' }));
+  c.erroDeLeitura('etapa_do_cartao', { code: 404 });
+  c.erroDeLeitura('licoes', 'texto solto');
+  const l = c.paraGravar() as Record<string, any>;
+  assert.deepEqual(l.errosDeLeitura, [
+    { fonte: 'memoria_do_lead', tipo: 'TypeError' },
+    { fonte: 'consulta_do_lead', tipo: 'ECONNRESET' },
+    { fonte: 'etapa_do_cartao', tipo: 'Erro' },
+    { fonte: 'licoes', tipo: 'Erro' },
+  ]);
+  assert.ok(!JSON.stringify(l.errosDeLeitura).includes('segredo') && !JSON.stringify(l.errosDeLeitura).includes('paciente'), 'a mensagem nunca é gravada');
+});
+
+test('limite da consulta: ausente = 50; inteiro de 1 a 200 passa; 0, 0.5, -3, abc, 201 e vazio-com-lixo são inválidos', async () => {
+  const { limiteDaConsulta, LIMITE_PADRAO } = await import('./registro-do-contexto-leitura.js');
+  assert.equal(limiteDaConsulta(undefined), LIMITE_PADRAO);
+  assert.equal(limiteDaConsulta(''), LIMITE_PADRAO);
+  assert.equal(limiteDaConsulta('1'), 1);
+  assert.equal(limiteDaConsulta('200'), 200);
+  for (const ruim of ['0', '0.5', '-3', 'abc', '201', '1e2', '10.0', ' x ']) assert.equal(limiteDaConsulta(ruim), 'invalido', ruim);
 });
 
 

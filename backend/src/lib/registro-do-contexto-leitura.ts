@@ -31,10 +31,15 @@ export interface BancoDeLeitura {
 export const LIMITE_PADRAO = 50;
 export const LIMITE_MAXIMO = 200;
 
-export function limiteDaConsulta(bruto: unknown): number {
-  const n = Number(bruto);
-  if (!Number.isFinite(n) || n <= 0) return LIMITE_PADRAO;
-  return Math.min(Math.floor(n), LIMITE_MAXIMO);
+/**
+ * O `limite` da página: ausente = `LIMITE_PADRAO`; presente tem de ser inteiro de 1 a `LIMITE_MAXIMO` (texto de dígitos). `0`, `0.5`, `-3`, `abc` e `201` são `'invalido'`
+ * (a consulta devolve 400, como os outros parâmetros inválidos: antes `0.5` virava 0 linhas e `abc` virava 50, sem avisar).
+ */
+export function limiteDaConsulta(bruto: unknown): number | 'invalido' {
+  if (bruto === undefined || bruto === null || (typeof bruto === 'string' && !bruto.trim())) return LIMITE_PADRAO;
+  const t = typeof bruto === 'string' ? bruto.trim() : '';
+  const n = Number(t);
+  return /^\d+$/.test(t) && Number.isSafeInteger(n) && n >= 1 && n <= LIMITE_MAXIMO ? n : 'invalido';
 }
 
 /** O filtro do Prisma. `unitId` SEMPRE presente. */
@@ -48,10 +53,15 @@ export function filtroDoPrisma(f: FiltroDosRegistros): Record<string, unknown> {
       ? { OR: [{ createdAt: { lt: f.antes.em } }, { createdAt: f.antes.em, id: { lt: f.antes.id } }] }
       : { createdAt: { lt: f.antes.em } }
     : null;
+  // `conta_chatwoot` nulo não quer dizer «Atende da conta do ambiente»: toda linha do Kommo também o tem nulo. Filtrar por conta (número ou `null`) é falar do Atende, então
+  // exige o canal `chatwoot` ALÉM do `canal` pedido (`conta=…&canal=kommo` não acha nada, em vez de trazer o Kommo).
+  const e: Record<string, unknown>[] = [];
+  if (cursor) e.push(cursor);
+  if (f.conta !== undefined) e.push({ canal: 'chatwoot' });
   return {
     unitId: f.unitId,
     ...(Object.keys(quando).length ? { createdAt: quando } : {}),
-    ...(cursor ? { AND: [cursor] } : {}),
+    ...(e.length ? { AND: e } : {}),
     ...(f.canal ? { canal: f.canal } : {}),
     ...(f.threadId ? { threadId: f.threadId } : {}),
     ...(f.conta !== undefined ? { contaChatwoot: f.conta } : {}),
