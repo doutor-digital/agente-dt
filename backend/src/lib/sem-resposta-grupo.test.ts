@@ -10,6 +10,7 @@ import {
   _esquecerSemRespostaGrupo,
   alertasDaHoraNoBanco,
   passagemCaladaJaAvisouNoBanco,
+  stopSemRespostaGrupoWorker,
   textoDoAlerta,
   textoDoAvisoDoTeto,
   verificarUnidadeSemRespostaNoGrupo,
@@ -469,16 +470,72 @@ test('ACHADO 1 — aviso do teto RECUSADO: a varredura da unidade PARA (1 tentat
   assert.equal(avisosDoTeto(c).length, 2, 'saiu: um por hora');
 });
 
-test('ACHADO 1 — aviso do teto «INCERTO» (ou envio que lança): conta como enviado, 1 tentativa, e não repete na hora', async () => {
-  for (const envio of ['incerto', 'lanca'] as const) {
+test('ACHADO 1 — aviso do teto «INCERTO» (pode ter saído): conta como enviado, 1 tentativa, e não repete na hora', async () => {
+  const c = tetoCheioComFila(10, { envio: 'incerto' });
+  const r = await c.varrer();
+  assert.equal(c.enviados.length, 1);
+  assert.equal(r.avisosDoTeto, 1);
+  c.avancar(6);
+  await c.varrer();
+  assert.equal(c.enviados.length, 1, 'pode ter saído — não repete dentro da hora');
+});
+
+test('arremate 2 — aviso do teto cujo envio LANÇA vale como RECUSADO (o catálogo diz «para e tenta em 5 min»): 1 tentativa, a unidade espera 5 min, e a tentativa seguinte volta', async () => {
+  const c = tetoCheioComFila(10, { envio: 'lanca' });
+  const r = await c.varrer();
+  assert.equal(c.enviados.length, 1, 'uma tentativa, não dez');
+  assert.equal(r.avisosDoTeto, 0, 'não saiu');
+  c.avancar(1);
+  await c.varrer();
+  assert.equal(c.enviados.length, 1, 'dentro dos 5 min a unidade nem tenta');
+  c.trocarEnvio('ok');
+  c.avancar(5);
+  const r3 = await c.varrer();
+  assert.equal(c.enviados.length, 2, 'passado o recuo, o aviso que não saiu é tentado de novo');
+  assert.equal(r3.avisosDoTeto, 1);
+  c.avancar(6);
+  await c.varrer();
+  assert.equal(c.enviados.length, 2, 'saiu: um por hora');
+});
+
+test('arremate 3 — `avisosDoTeto` conta só o aviso que SAIU: recusado = 0, ok = 1, incerto = 1; e «só no papel» conta o que teria saído', async () => {
+  const contar = async (envio: ResultadoDoEnvio, estado: 'ligado' | 'seco' = 'ligado') => {
     _esquecerSemRespostaGrupo();
-    const c = tetoCheioComFila(10, { envio });
-    await c.varrer();
-    assert.equal(c.enviados.length, 1, envio);
-    c.avancar(6);
-    await c.varrer();
-    assert.equal(c.enviados.length, 1, `${envio}: pode ter saído — não repete dentro da hora`);
-  }
+    const c = tetoCheioComFila(3, { envio, estado });
+    return (await c.varrer()).avisosDoTeto;
+  };
+  assert.equal(await contar('recusado'), 0);
+  assert.equal(await contar('ok'), 1);
+  assert.equal(await contar('incerto'), 1);
+  // «só no papel»: nada é enviado, o aviso do teto fica registrado e conta como antes
+  _esquecerSemRespostaGrupo();
+  const papel = cenario({ cartoes: Array.from({ length: TETO_POR_HORA + 3 }, (_, i) => ({ leadId: 100 + i, esperaMin: 40 })), estado: 'seco' });
+  const r = await papel.varrer();
+  assert.equal(r.avisosDoTeto, 1);
+  assert.equal(papel.enviados.length, 0);
+});
+
+test('arremate 4 — parar o worker limpa a memória do limite (aviso único, recuo da Evolution, vagas): a partida seguinte não herda nada', async () => {
+  // aviso único já saído: sem o stop não repete dentro da hora
+  const a = tetoCheioComFila(3);
+  await a.varrer();
+  assert.equal(avisosDoTeto(a).length, 1);
+  a.avancar(6);
+  await a.varrer();
+  assert.equal(avisosDoTeto(a).length, 1, 'sem parar, o aviso único segue valendo');
+  stopSemRespostaGrupoWorker();
+  await a.varrer();
+  assert.equal(avisosDoTeto(a).length, 2, 'depois do stop a memória do aviso único foi esquecida (as vagas voltam das marcas do banco: o teto segue cheio)');
+  assert.equal(a.enviados.filter((e) => !/Vários pacientes/.test(e.texto)).length, 0, 'e nenhum alerta normal passou do teto');
+  // recuo da Evolution: depois de uma recusa a unidade espera 5 min; o stop zera o recuo
+  _esquecerSemRespostaGrupo();
+  const b = tetoCheioComFila(3, { envio: 'recusado' });
+  await b.varrer();
+  await b.varrer();
+  assert.equal(b.enviados.length, 1, 'no recuo a unidade não tenta');
+  stopSemRespostaGrupoWorker();
+  await b.varrer();
+  assert.equal(b.enviados.length, 2, 'depois do stop não há recuo guardado');
 });
 
 test('ACHADO 2 — quando abre vaga ela vai para quem espera há MAIS tempo, mesmo com o banco entregando a mais nova primeiro', async () => {
