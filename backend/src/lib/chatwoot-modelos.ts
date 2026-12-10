@@ -34,6 +34,8 @@ export const RODAPE_SAIR = 'Para não receber mais mensagens deste tipo, respond
 export const METADADOS_DOS_MODELOS: Readonly<Record<string, MetadadosDoModelo>> = {
   parau_lead_reengajamento_48h: { categoria: 'MARKETING', botoes: ['Piorou', 'Continua igual', 'Melhorou'], rodape: true },
   parau_lead_metodo_convite_96h: { categoria: 'MARKETING', botoes: ['Ver horários', 'Tenho uma dúvida', 'Quanto custa?'], rodape: true },
+  // pedido como UTILITY com troca de categoria permitida: a Meta pode reclassificar para MARKETING (aí o rodapé de SAIR passa a ser exigido)
+  parau_lead_sem_resposta_desculpa: { categoria: 'UTILITY', botoes: [] },
   parau_lead_encerramento_120h: { categoria: 'UTILITY', botoes: ['Quero retomar', 'Pode encerrar'] },
   parau_consulta_prepagamento: { categoria: 'UTILITY', botoes: ['Enviar dados PIX', 'Preciso remarcar', 'Tenho uma dúvida'] },
   parau_consulta_prepagamento_pendente: { categoria: 'UTILITY', botoes: ['Já paguei', 'Preciso de ajuda', 'Prefiro pagar no dia'] },

@@ -7,6 +7,8 @@
 export const TEXTOS_PARAU: Readonly<Record<string, string>> = {
   parau_lead_reengajamento_48h: "Olá, {{contact.name}}, aqui é da Doutor Hérnia Parauapebas.\nFiquei sem a sua resposta e não quero deixar o seu caso parado.\nComo está a sua dor hoje?",
   parau_lead_metodo_convite_96h: "Olá, {{contact.name}}. Na Doutor Hérnia, hérnia de disco e dor na coluna são tratadas sem cirurgia.\nO primeiro passo é a consulta presencial: o nosso especialista faz os testes clínicos, físicos e neurológicos e identifica a causa real da sua dor e explica o que faz sentido para o seu caso.\nQuer que eu veja os horários desta semana?",
+  // Da Sofia (10/12/2026), não da régua: para quem escreveu e ficou sem resposta até a janela de 24 h fechar. Criado na WABA do 0153; PENDENTE de aprovação na Meta (a Sofia só o usa aprovado).
+  parau_lead_sem_resposta_desculpa: "Olá, {{contact.name}}! Aqui é a Sofia, da Doutor Hérnia Parauapebas. Vi que você nos mandou mensagem e ficou sem resposta. Desculpe a demora! Ainda posso te ajudar? É só responder aqui.",
   parau_lead_encerramento_120h: "Olá, {{contact.name}}. Como não tivemos retorno, o seu atendimento será encerrado no nosso sistema.\nSe quiser retomar o cuidado com a sua coluna, responda esta mensagem que eu reabro o seu cadastro.",
   parau_consulta_prepagamento: "Olá, {{contact.name}}. A sua consulta está pré-agendada.\nData e horário: {{lead.cf.2450736}}\nPara eu reservar o horário, a consulta com pagamento antecipado é {{lead.cf.2451104}}.\nQuer que eu envie os dados para pagamento?",
   parau_consulta_prepagamento_pendente: "Olá, {{contact.name}}. O seu horário de {{lead.cf.2450736}} ainda está reservado, mas o pagamento não foi identificado.\nConsigo segurar a vaga até amanhã. Depois disso ela volta para a agenda.\nPrecisa de ajuda com o pagamento?",
@@ -53,4 +55,9 @@ export const TEXTOS_PARAU: Readonly<Record<string, string>> = {
  * Modelos de texto PROPOSTO que ainda não estão aprovados na Meta (aniversário): o kit de unidade nova NÃO os manda à Meta, e a régua só os usa com o
  * modelo APROVADO na caixa (nunca como texto livre). Quando a Meta aprovar, tire o nome daqui.
  */
-export const MODELOS_AINDA_NAO_APROVADOS: ReadonlySet<string> = new Set(['parau_rotina_aniversario', 'parau_rotina_aniversario_tratamento']);
+export const MODELOS_AINDA_NAO_APROVADOS: ReadonlySet<string> = new Set([
+  'parau_rotina_aniversario',
+  'parau_rotina_aniversario_tratamento',
+  // da Sofia (10/12/2026): já criado na WABA do 0153 e PENDENTE; o kit de unidade nova não o manda ainda. A Sofia só o usa quando a caixa o lista APROVADO. Tire daqui quando a Meta aprovar.
+  'parau_lead_sem_resposta_desculpa',
+]);

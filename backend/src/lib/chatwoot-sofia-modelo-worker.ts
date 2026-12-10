@@ -19,11 +19,13 @@ import {
   ID_MODELO,
   POR_UNIDADE_POR_DIA,
   ENTRE_ENVIOS_DA_CONVERSA_MS,
+  JANELA_DO_TETO_DA_CLINICA_MS,
   TETO_DE_EVENTOS_LIDOS,
   TIPOS_DESTA_AUTOMACAO,
   TIPO_DO_REGISTRO,
   TIPO_DO_REGISTRO_SECO,
   modeloChegouNaMeta,
+  contarModelosDoContato,
   varrerModelo,
   type DepsDoModelo,
   type ResultadoDaReserva,
@@ -56,19 +58,20 @@ export interface TransacaoDaReserva {
 }
 
 /**
- * A reserva, ATÔMICA entre processos: dentro de uma transação pega `pg_advisory_xact_lock` da unidade e da (unidade, conversa), confere o `enviar` das últimas 24 h da conversa e o teto
- * da unidade e só então grava. Dois processos varrendo juntos não passam os dois. O seco só barra o seco (e o real já mandado também o barra); o real só conta o real.
+ * A reserva, ATÔMICA entre processos: dentro de uma transação pega `pg_advisory_xact_lock` da unidade e da (unidade, conversa), confere o `enviar` dos últimos 3 dias da conversa e o teto
+ * da clínica nas últimas 24 h e só então grava. Dois processos varrendo juntos não passam os dois. O seco só barra o seco (e o real já mandado também o barra); o real só conta o real.
  */
 export async function reservarComTrava(db: BancoDaReserva, m: { slug: string; conversa: number; tipo: string; nome: string; detalhe: string }, agora: number): Promise<ResultadoDaReserva> {
-  const desde = new Date(agora - ENTRE_ENVIOS_DA_CONVERSA_MS);
+  const desdeDaConversa = new Date(agora - ENTRE_ENVIOS_DA_CONVERSA_MS); // 1 modelo por paciente a cada 3 dias (aqui, por conversa: o Registro)
+  const desdeDoDia = new Date(agora - JANELA_DO_TETO_DA_CLINICA_MS); // o teto da clínica é por dia (as últimas 24 h)
   return db.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${ID_MODELO}:${m.slug}`}))`;
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${ID_MODELO}:${m.slug}:${m.conversa}`}))`;
     const tiposQueBarram = m.tipo === TIPO_DO_REGISTRO_SECO ? [TIPO_DO_REGISTRO, TIPO_DO_REGISTRO_SECO] : [TIPO_DO_REGISTRO];
     for (const tipo of tiposQueBarram) {
-      if (await tx.sofiaEvento.findFirst({ where: { unitSlug: m.slug, conversa: m.conversa, tipo, nome: 'enviar', criadoEm: { gte: desde } }, select: { id: true } })) return 'ja-decidida';
+      if (await tx.sofiaEvento.findFirst({ where: { unitSlug: m.slug, conversa: m.conversa, tipo, nome: 'enviar', criadoEm: { gte: desdeDaConversa } }, select: { id: true } })) return 'ja-decidida';
     }
-    if ((await tx.sofiaEvento.count({ where: { unitSlug: m.slug, tipo: m.tipo, nome: 'enviar', criadoEm: { gte: desde } } })) >= POR_UNIDADE_POR_DIA) return 'teto-da-unidade-por-dia';
+    if ((await tx.sofiaEvento.count({ where: { unitSlug: m.slug, tipo: m.tipo, nome: 'enviar', criadoEm: { gte: desdeDoDia } } })) >= POR_UNIDADE_POR_DIA) return 'teto-da-unidade-por-dia';
     await tx.sofiaEvento.create({ data: { unitSlug: m.slug, conversa: m.conversa, tipo: m.tipo, nome: m.nome, detalhe: m.detalhe } });
     return 'gravada';
   });
@@ -142,6 +145,29 @@ export function depsReais(e: NodeJS.ProcessEnv = process.env): DepsDoModelo {
         where: { caixa, conversationId: conversa, modo: 'ligado', criadoEm: { gte: new Date(desde) }, NOT: [{ texto: { startsWith: '🛑' } }, { texto: { startsWith: '🤖' } }] },
       });
       return n > 0;
+    },
+    // o limite do paciente: TODO modelo que saiu para o contato no Chatwoot (todas as conversas dele), de qualquer origem
+    modelosDoPaciente: async (caixa, contatoId, agora) => {
+      const ctx = contextoDaCaixaReal(caixa, e);
+      if (!ctx) throw new Error(`a caixa ${caixa} não tem conta do Chatwoot válida`);
+      return contarModelosDoContato(
+        {
+          conversas: async () => {
+            const r = (await chamar(ctx, 'GET', `contacts/${contatoId}/conversations`)) as { payload?: unknown[] } | null;
+            if (!Array.isArray(r?.payload)) throw new Error('o Chatwoot não devolveu as conversas do contato');
+            return (r.payload as Array<{ id?: unknown; last_activity_at?: unknown }>).map((c) => {
+              const t = Number(c?.last_activity_at) * 1000;
+              return { id: Number(c?.id), ultimaAtividade: Number.isFinite(t) && t > 0 ? t : null };
+            }).filter((c) => Number.isInteger(c.id) && c.id > 0);
+          },
+          pagina: async (conversa, antes) => {
+            const r = (await chamar(ctx, 'GET', `conversations/${conversa}/messages`, { query: antes ? { before: String(antes) } : {} })) as { payload?: unknown[] } | null;
+            if (!Array.isArray(r?.payload)) throw new Error(`o Chatwoot não devolveu as mensagens da conversa ${conversa}`);
+            return r.payload;
+          },
+        },
+        agora,
+      );
     },
     pediuSair: async (caixa, conversa, contatoId) => {
       const ctx = contextoDaCaixaReal(caixa, e);

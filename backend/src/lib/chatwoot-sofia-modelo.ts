@@ -6,7 +6,7 @@
  * O PAPEL DE CADA UM (desenho: a IA escolhe, o CÓDIGO decide):
  *  - A IA só devolve UM NOME de uma lista fechada (e, para os modelos que citam o que o paciente disse, a frase dele). Ela NÃO escreve valor de variável: as variáveis vêm da MESMA
  *    regra da régua (`variaveisDoModeloCampoACampo`, a de `renderizar`), então nome/data/valor nunca são inventados. Variável sem dado = não manda.
- *  - A lista que a IA vê é a interseção de três coisas: (1) o catálogo `MODELOS_ESCOLHIVEIS` (aqui, no código: modelo novo só entra por PR), (2) o texto do modelo existir na unidade
+ *  - A lista que a IA vê é a interseção de três coisas: (1) o catálogo `MODELOS_ESCOLHIVEIS`, DERIVADO do catálogo único de modelos (`FINALIDADE_DA_REGUA`, em `modelos-finalidades.ts`: o que tem `janelaFechada` entra; modelo novo só entra por PR), (2) o texto do modelo existir na unidade
  *    (`textos`), (3) estar APROVADO na Meta desta caixa, no idioma da régua. Modelo de cobrança, lembrete, parabéns, NPS, encerramento e os que citam consulta marcada NÃO estão no
  *    catálogo: esses são da régua.
  *  - Resposta fora do formato, nome fora da lista, número de variáveis que não bate com a Meta, valor vazio, frase-prova que o paciente não disse = NÃO manda, e deixa a nota
@@ -21,7 +21,7 @@
  * horas; (2) o filtro do Registro olha a idade da DECISÃO (≥ 23 h): se a retomada calou de novo às 21 h, a decisão é mais nova que a janela e a conversa fica de fora; (3) o disjuntor não
  * trava se a mensagem do último modelo saiu das últimas 20 lidas (não dá para saber: segue).
  *
- * TRAVAS (as da retomada, mais as de quem manda MENSAGEM PAGA): chave por unidade (nasce desligada; seco grava só a decisão); 1 por conversa a cada 24 h e `POR_UNIDADE_POR_DIA` por
+ * TRAVAS (as da retomada, mais as de quem manda MENSAGEM PAGA): chave por unidade (nasce desligada; seco grava só a decisão); 1 modelo por paciente a cada 3 dias e no máximo 3 em 30 dias (conta TODO modelo que saiu para o contato no Chatwoot, de qualquer origem; não deu para contar = não manda; na mesma conversa o Registro e a reserva também barram por 3 dias) e `POR_UNIDADE_POR_DIA` (50) por
  * unidade a cada 24 h, NO BANCO e entre processos (`pg_advisory_xact_lock`, no worker); `POR_VARREDURA` por varredura; só quem lidera os workers; nunca em conversa pausada, passada
  * à equipe, interna, em tratamento, em Perdido (a régua é a dona), com etiqueta `sem-follow-up`, com consulta marcada, de quem pediu SAIR, com cartão ativo no Kommo, resolvida, nem
  * se a régua já mandou mensagem depois do paciente. Em ligado, só entre `HORA_MINIMA_DO_ENVIO` e `HORA_MAXIMA_DO_ENVIO` (horário da clínica).
@@ -49,6 +49,7 @@ import { falasDaConversa, portaoDoCartao, type Fala, type PortasDaIa, type Memor
 import { candidatasDoRegistro, notaDeGenteDepois, pausouDesde, type EventoDoRegistro } from './chatwoot-sofia-retomada.js';
 import { janelaDe24hAberta, primeiroNome, proximaDataDaConversa, renderizar, variaveisDoModeloCampoACampo, type ConversaRegua, type DadosDaUnidade } from './chatwoot-regua.js';
 import { nomeDoModeloNaMeta } from './chatwoot-unidades.js';
+import { FINALIDADE_DA_REGUA } from './modelos-finalidades.js';
 import type { EnvioTemplate } from './chatwoot-regua-worker.js';
 
 export const ID_MODELO = 'chatwoot-sofia-modelo';
@@ -62,8 +63,19 @@ export const TIPOS_DESTA_AUTOMACAO: readonly string[] = [TIPO_DO_REGISTRO, TIPO_
 /** a mensagem do paciente tem no máximo isto: depois a régua (48/96/120 h) é a dona e o modelo seria uma cobrança tardia */
 export const HORAS_MAXIMAS = 72;
 export const POR_VARREDURA = 3;
-export const POR_UNIDADE_POR_DIA = 20;
-export const ENTRE_ENVIOS_DA_CONVERSA_MS = 24 * 3_600_000;
+/** os limites de envio (decisão do João, 10/12/2026): até 50 por dia por clínica (só este recurso, nas últimas 24 h) … */
+export const POR_UNIDADE_POR_DIA = 50;
+/** … 1 modelo por paciente a cada 3 dias e no máximo 3 por paciente nos últimos 30 dias, contando TODO modelo que saiu para o contato no Chatwoot, de qualquer origem */
+export const DIAS_ENTRE_MODELOS_DO_PACIENTE = 3;
+export const MAX_POR_PACIENTE_NO_MES = 3;
+export const DIAS_DO_MES_DO_PACIENTE = 30;
+/** o mesmo limite de 3 dias, no Registro e dentro da reserva (atômico entre processos), para a MESMA conversa */
+export const ENTRE_ENVIOS_DA_CONVERSA_MS = DIAS_ENTRE_MODELOS_DO_PACIENTE * 24 * 3_600_000;
+/** o teto da clínica é «por dia»: as últimas 24 h */
+export const JANELA_DO_TETO_DA_CLINICA_MS = 24 * 3_600_000;
+/** a contagem do paciente não confia em leitura parcial: contato com mais conversas ativas ou conversa com mais mensagens que isto = não deu para contar = não manda */
+export const CONVERSAS_MAXIMAS_DO_CONTATO = 20;
+export const PAGINAS_MAXIMAS_POR_CONVERSA = 5;
 export const LEITURAS_POR_VARREDURA = 30;
 /** o modelo mandado só é conferido depois disto (a Meta leva alguns minutos para devolver o id) */
 export const ESPERA_DA_ENTREGA_MS = 10 * 60_000;
@@ -93,18 +105,13 @@ export interface ModeloEscolhivel {
 }
 
 /**
- * O catálogo FECHADO do que a Sofia pode escolher. Só modelos de CONVERSA (que reabrem a janela com uma pergunta e cujo único dado é o primeiro nome). Entrar aqui é decisão de
- * PR: o modelo precisa existir em `textos` da unidade E estar aprovado na Meta da caixa. Cobrança de Pix, lembretes, confirmações, «faltou», parabéns/alta, NPS, aniversário,
- * cancelamento e encerramento não entram: têm dono (a régua) e dependem de um estado da conversa que não é «o paciente escreveu e ficou sem resposta».
+ * O catálogo FECHADO do que a Sofia pode escolher — DERIVADO do catálogo único de modelos (`FINALIDADE_DA_REGUA`, em `modelos-finalidades.ts`): entra o modelo que tem `janelaFechada` lá.
+ * Só modelos de CONVERSA (que reabrem a janela com uma pergunta e cujo único dado é o primeiro nome). Marcar um modelo novo lá o traz para cá; ele só SAI se o texto existir na unidade
+ * E estiver APROVADO na Meta da caixa. Cobrança de Pix, lembretes, confirmações, «faltou», parabéns/alta, NPS, aniversário, cancelamento e encerramento não têm a marca: têm dono (a régua).
  */
-export const MODELOS_ESCOLHIVEIS: readonly ModeloEscolhivel[] = [
-  { base: 'parau_lead_reengajamento_48h', serveQuando: 'caso geral, quando nada mais específico couber: reabre a conversa perguntando como está a dor (o texto diz «fiquei sem a sua resposta»).' },
-  { base: 'parau_lead_metodo_convite_96h', serveQuando: 'o paciente pediu informação sobre o tratamento, o método ou a consulta e ainda não marcou: explica o método e convida para a consulta presencial.' },
-  { base: 'parau_espera_exames', serveQuando: 'o paciente disse que ia fazer um exame antes de marcar a consulta.', exigeProva: true },
-  { base: 'parau_espera_viagem', serveQuando: 'o paciente disse que estava viajando e que falariam depois.', exigeProva: true },
-  { base: 'parau_espera_decisao', serveQuando: 'o paciente disse que ia pensar com calma sobre a consulta.', exigeProva: true },
-  { base: 'parau_espera_financeiro', serveQuando: 'o paciente disse que o mês estava apertado e que veriam depois.', exigeProva: true },
-];
+export const MODELOS_ESCOLHIVEIS: readonly ModeloEscolhivel[] = Object.entries(FINALIDADE_DA_REGUA).flatMap(([base, f]) =>
+  f.janelaFechada ? [{ base, serveQuando: f.janelaFechada.serveQuando, ...(f.janelaFechada.exigeProva ? { exigeProva: true } : {}) }] : [],
+);
 
 /** O que a varredura precisa da caixa: os modelos APROVADOS (nome na Meta → quantas variáveis o corpo pede; null = não deu para contar). */
 export type AprovadosDaCaixa = ReadonlyMap<string, number | null>;
@@ -284,7 +291,7 @@ export function marcasDoRegistro(eventos: readonly EventoDoRegistro[], tipoDoMod
     m.julgadaPorConversa.set(k, Math.max(m.julgadaPorConversa.get(k) ?? 0, t));
     if (e.nome === 'enviar') {
       m.envioPorConversa.set(k, Math.max(m.envioPorConversa.get(k) ?? 0, t));
-      if (agora - t < ENTRE_ENVIOS_DA_CONVERSA_MS) m.enviosPorUnidade.set(e.unitSlug, (m.enviosPorUnidade.get(e.unitSlug) ?? 0) + 1);
+      if (agora - t < JANELA_DO_TETO_DA_CLINICA_MS) m.enviosPorUnidade.set(e.unitSlug, (m.enviosPorUnidade.get(e.unitSlug) ?? 0) + 1);
     }
   }
   return m;
@@ -329,6 +336,89 @@ export function modeloChegouNaMeta(mensagens: readonly any[], id: number): boole
   return false;
 }
 
+// ── o limite por PACIENTE (3 dias / 3 no mês), contando todo modelo que saiu no Chatwoot ─────────────────────
+
+const objeto = (x: unknown): Record<string, unknown> => {
+  if (x && typeof x === 'object' && !Array.isArray(x)) return x as Record<string, unknown>;
+  if (typeof x === 'string') {
+    try {
+      const j = JSON.parse(x) as unknown;
+      if (j && typeof j === 'object' && !Array.isArray(j)) return j as Record<string, unknown>;
+    } catch {
+      /* texto que não é objeto */
+    }
+  }
+  return {};
+};
+
+/**
+ * Esta mensagem CRUA do Chatwoot é um MODELO que saiu para o paciente (de qualquer origem: régua, disparo, tarefa, este recurso)? Saída pública do tipo «modelo» (3) ou com `template_params`.
+ * Conta também o que falhou na entrega: na dúvida, conta. Nota privada e entrada nunca contam. Puro.
+ */
+export function ehModeloEnviado(m: unknown): boolean {
+  const x = (m ?? {}) as { message_type?: unknown; private?: unknown; additional_attributes?: unknown; content_attributes?: unknown };
+  if (x.private === true) return false;
+  const tipo = typeof x.message_type === 'string' ? x.message_type.toLowerCase() : Number(x.message_type);
+  if (tipo === 3 || tipo === 'template') return true;
+  if (tipo !== 1 && tipo !== 'outgoing') return false;
+  return !!objeto(x.additional_attributes).template_params || !!objeto(x.content_attributes).template_params;
+}
+
+/** O que a contagem lê do Chatwoot (as portas reais ficam no worker). Lançam se o Chatwoot não respondeu. */
+export interface LeitorDoContato {
+  /** as conversas do contato, com a última atividade em ms (null = o Chatwoot não disse) */
+  conversas(): Promise<Array<{ id: number; ultimaAtividade: number | null }>>;
+  /** uma página de até 20 mensagens CRUAS, em ordem crescente; `antes` = o id da mais antiga já lida (null = as mais novas) */
+  pagina(conversa: number, antes: number | null): Promise<unknown[]>;
+}
+
+export interface ModelosDoPaciente {
+  em3dias: number;
+  em30dias: number;
+}
+
+/**
+ * Quantos modelos saíram para este CONTATO (todas as conversas dele, no Chatwoot) nas últimas 72 h e nos últimos 30 dias. LANÇA, e o chamador não manda, quando não dá para contar com
+ * certeza: contato com mais de `CONVERSAS_MAXIMAS_DO_CONTATO` conversas ativas, conversa com mais de `PAGINAS_MAXIMAS_POR_CONVERSA` páginas dentro dos 30 dias, mensagem sem data ou sem id.
+ */
+export async function contarModelosDoContato(leitor: LeitorDoContato, agora: number): Promise<ModelosDoPaciente> {
+  const corte30 = agora - DIAS_DO_MES_DO_PACIENTE * 86_400_000;
+  const corte3 = agora - DIAS_ENTRE_MODELOS_DO_PACIENTE * 86_400_000;
+  const ativas = (await leitor.conversas()).filter((c) => c.ultimaAtividade === null || c.ultimaAtividade >= corte30);
+  if (ativas.length > CONVERSAS_MAXIMAS_DO_CONTATO) throw new Error(`o contato tem ${ativas.length} conversas nos últimos ${DIAS_DO_MES_DO_PACIENTE} dias: não dá para contar com certeza`);
+  const r: ModelosDoPaciente = { em3dias: 0, em30dias: 0 };
+  for (const conversa of ativas) {
+    let antes: number | null = null;
+    for (let pagina = 0; ; pagina++) {
+      if (pagina >= PAGINAS_MAXIMAS_POR_CONVERSA) throw new Error(`a conversa ${conversa.id} tem mensagens demais nos últimos ${DIAS_DO_MES_DO_PACIENTE} dias: não dá para contar com certeza`);
+      const lista = await leitor.pagina(conversa.id, antes);
+      if (!lista.length) break;
+      let maisAntiga = Infinity;
+      for (const m of lista) {
+        const t = Number((m as { created_at?: unknown })?.created_at) * 1000;
+        if (!Number.isFinite(t) || t <= 0) throw new Error(`mensagem sem data na conversa ${conversa.id}: não dá para contar com certeza`);
+        maisAntiga = Math.min(maisAntiga, t);
+        if (t >= corte30 && ehModeloEnviado(m)) {
+          r.em30dias++;
+          if (t >= corte3) r.em3dias++;
+        }
+      }
+      const primeiro = Number((lista[0] as { id?: unknown })?.id);
+      if (lista.length < 20 || maisAntiga < corte30) break;
+      if (!Number.isInteger(primeiro) || primeiro <= 0) throw new Error(`mensagem sem id na conversa ${conversa.id}: não dá para contar com certeza`);
+      antes = primeiro;
+    }
+  }
+  return r;
+}
+
+/** O paciente já bateu o limite? `null` = pode receber. Puro. */
+export function limiteDoPaciente(n: ModelosDoPaciente): { codigo: 'paciente-recebeu-em-3-dias' | 'paciente-recebeu-3-no-mes'; motivo: string } | null {
+  if (n.em3dias >= 1) return { codigo: 'paciente-recebeu-em-3-dias', motivo: `o paciente já recebeu ${n.em3dias} modelo(s) nos últimos ${DIAS_ENTRE_MODELOS_DO_PACIENTE} dias` };
+  if (n.em30dias >= MAX_POR_PACIENTE_NO_MES) return { codigo: 'paciente-recebeu-3-no-mes', motivo: `o paciente já recebeu ${n.em30dias} modelos nos últimos ${DIAS_DO_MES_DO_PACIENTE} dias (o máximo é ${MAX_POR_PACIENTE_NO_MES})` };
+  return null;
+}
+
 // ── a varredura ─────────────────────────────────────────────────────────────────────────────────
 
 export interface UnidadeDoModelo {
@@ -358,6 +448,8 @@ export interface DepsDoModelo {
   idioma: string;
   /** a régua mandou mensagem ao paciente nesta conversa depois de `desde` (ms)? LANÇA se não deu para ler */
   reguaMandou(caixa: number, conversa: number, desde: number): Promise<boolean>;
+  /** quantos modelos saíram para este contato no Chatwoot (de qualquer origem) nas últimas 72 h e nos últimos 30 dias; LANÇA se não deu para contar com certeza (aí não manda) */
+  modelosDoPaciente(caixa: number, contatoId: number, agora: number): Promise<ModelosDoPaciente>;
   /** o contato pediu SAIR em alguma conversa? LANÇA se não deu para ler (falha nunca vale «não pediu») */
   pediuSair(caixa: number, conversa: number, contatoId: number | null): Promise<boolean>;
   /** a IA escolhe; devolve o texto da resposta ou null se falhou (sem chave, HTTP, tempo) */
@@ -365,7 +457,7 @@ export interface DepsDoModelo {
   /** o modelo mandado por último chegou na Meta? null = não deu para saber */
   entregue(conta: ContaDoModelo, conversa: number, mensagem: number): Promise<boolean | null>;
   /**
-   * Grava a decisão `enviar` ATOMICAMENTE entre processos (o real faz dentro de uma transação com `pg_advisory_xact_lock`): 1 por conversa a cada 24 h, teto por unidade por dia. LANÇA se o banco falhar.
+   * Grava a decisão `enviar` ATOMICAMENTE entre processos (o real faz dentro de uma transação com `pg_advisory_xact_lock`): 1 por conversa a cada 3 dias, teto da clínica nas últimas 24 h. LANÇA se o banco falhar.
    */
   reservar(m: { slug: string; conversa: number; tipo: string; detalhe: string; nome: string }): Promise<ResultadoDaReserva>;
   /** grava um evento (decisão `nao:…`, `modelo-janela-ok`, `modelo-janela-falhou`). LANÇA se o banco falhar. */
@@ -451,6 +543,8 @@ export async function varrerModelo(deps: DepsDoModelo): Promise<ResumoDaVarredur
     const reais = marcasDoRegistro(eventos, TIPO_DO_REGISTRO, agora0);
     const secas = marcasDoRegistro(eventos, TIPO_DO_REGISTRO_SECO, agora0);
     const nestaVarredura = new Map<string, number>();
+    /** `slug|contato` que já recebeu (ou receberia, no seco) um modelo nesta varredura: duas conversas do mesmo paciente não saem juntas */
+    const contatosDestaVarredura = new Set<string>();
     const unidadesFechadas = new Set<string>(); // disjuntor ou recusa do Chatwoot nesta varredura
     const disjuntorVisto = new Map<string, Promise<'ok' | 'aberto' | 'sonda'>>();
     const aprovadosDaCaixa = new Map<number, Promise<AprovadosDaCaixa>>();
@@ -519,10 +613,10 @@ export async function varrerModelo(deps: DepsDoModelo): Promise<ResumoDaVarredur
         pular('ja-julgada');
         continue;
       }
-      // 1 por conversa a cada 24 h. Envio real sempre conta; o seco só conta no seco
+      // 1 por conversa a cada 3 dias (o limite do paciente, no Registro). Envio real sempre conta; o seco só conta no seco
       const ultimoEnvio = Math.max(reais.envioPorConversa.get(chave) ?? 0, seco ? (secas.envioPorConversa.get(chave) ?? 0) : 0);
       if (ultimoEnvio && agora - ultimoEnvio < ENTRE_ENVIOS_DA_CONVERSA_MS) {
-        pular('ja-mandado-hoje');
+        pular('ja-mandado-em-3-dias');
         continue;
       }
       if ((marcas.enviosPorUnidade.get(c.slug) ?? 0) + (nestaVarredura.get(c.slug) ?? 0) >= POR_UNIDADE_POR_DIA) {
@@ -711,6 +805,31 @@ export async function varrerModelo(deps: DepsDoModelo): Promise<ResumoDaVarredur
         continue;
       }
 
+      // o limite do PACIENTE: 1 modelo a cada 3 dias e no máximo 3 em 30 dias, contando TODO modelo que saiu para ele no Chatwoot (régua, disparo, este recurso). Não deu para contar = não manda
+      const contatoId = lida.contatoId ?? null;
+      if (contatoId === null) {
+        descartar('contato-desconhecido', 10 * 60_000);
+        continue;
+      }
+      const chaveDoContato = `${c.slug}|${contatoId}`;
+      if (contatosDestaVarredura.has(chaveDoContato)) {
+        pular('paciente-ja-recebeu-nesta-varredura');
+        continue;
+      }
+      let doPaciente: ModelosDoPaciente;
+      try {
+        doPaciente = await deps.modelosDoPaciente(caixa, contatoId, agora);
+      } catch (err) {
+        logger.warn({ err: String(err), conversa: c.conversa, unit: c.slug }, `${ID_MODELO}: não consegui contar os modelos que o paciente já recebeu — não mando agora`);
+        descartar('contagem-do-paciente-falhou', 10 * 60_000);
+        continue;
+      }
+      const limite = limiteDoPaciente(doPaciente);
+      if (limite) {
+        descartar(limite.codigo);
+        continue;
+      }
+
       // os modelos aprovados DESTA caixa
       let aprovados: AprovadosDaCaixa;
       try {
@@ -803,6 +922,7 @@ export async function varrerModelo(deps: DepsDoModelo): Promise<ResumoDaVarredur
       }
       feitas++;
       nestaVarredura.set(c.slug, (nestaVarredura.get(c.slug) ?? 0) + 1);
+      contatosDestaVarredura.add(chaveDoContato);
       // a chave pode ter mudado enquanto gravava: a marca já foi gasta (preço de nunca mandar duas vezes), mas chave que mudou não manda nada
       if (deps.estado(c.slug) !== estadoNaMarca) {
         pular('chave-mudou');
