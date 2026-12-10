@@ -57,7 +57,7 @@ const diaDaSemana = (y: number, m: number, d: number): number => new Date(Date.U
 
 // ── data, hora e dia da semana ────────────────────────────────────────────────────────────────────
 
-interface MencaoDeData {
+export interface MencaoDeData {
   d: number;
   /** ausente em «dia 15» */
   m: number | null;
@@ -67,7 +67,7 @@ interface MencaoDeData {
   ate: number;
 }
 
-function mencoesDeData(texto: string): MencaoDeData[] {
+export function mencoesDeData(texto: string): MencaoDeData[] {
   const t = sem(texto);
   const saida: MencaoDeData[] = [];
   // 15/12, 15/12/2026 (24/7 é «24 horas, 7 dias», não data)
@@ -87,7 +87,7 @@ function mencoesDeData(texto: string): MencaoDeData[] {
   return saida.filter((m) => !/\b(rua|av\.?|avenida|travessa|alameda|rodovia|praca|estrada|largo|beco)\s+$/.test(t.slice(Math.max(0, m.de - 14), m.de)));
 }
 
-interface MencaoDeHora {
+export interface MencaoDeHora {
   hh: number;
   mm: number;
 }
@@ -103,7 +103,7 @@ function ehDuracao(t: string, de: number, tamanho: number): boolean {
   );
 }
 
-function mencoesDeHora(texto: string): MencaoDeHora[] {
+export function mencoesDeHora(texto: string): MencaoDeHora[] {
   const t = sem(texto);
   const saida: MencaoDeHora[] = [];
   // 14:30 · 14h · 14h30 · 14 h (duração como «24 h» fica de fora: só 0–23 e «h» não seguido de letra)

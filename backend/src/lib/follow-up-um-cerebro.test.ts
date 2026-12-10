@@ -8,15 +8,19 @@ import { prisma } from './prisma.js';
 import { _esquecerOBancoParaTeste, _semearParaTeste } from './automacoes-estado.js';
 import {
   decidirDoDegrau,
-  esquecerRecusasDoDegrau,
-  motivoDaRecusaAnterior,
   estadoDoPortaoDoFollowUp,
   passarPeloPortaoDoDegrau,
   registrarDecisaoDoDegrau,
+  semAVespera,
+  semHorarioDeFuncionamento,
+  semHorasDoPaciente,
+  semOfertaDeVerAAgenda,
   type Decisao,
   type DependenciasDoPortao,
 } from './follow-up-um-cerebro.js';
+import { esquecerRecusasDaConversa, esquecerTodasAsRecusas, motivoDaRecusaAnterior } from './follow-up-um-cerebro-recusas.js';
 import { instrucaoParaEvitar } from '../agent/follow-up.js';
+import { addMessage } from '../services/conversations.service.js';
 import type { UnidadeDaRede } from '../agent/rede-doutor-hernia.js';
 
 const gravadas: Array<{ kommoLeadId: number; automacao: string; alvo: string; acao: string; valor: string | null; motivo: string | null }> = [];
@@ -25,25 +29,29 @@ Object.defineProperty(prisma, 'automacaoSimulacao', {
   configurable: true,
 });
 
+Object.defineProperty(prisma, 'message', { value: { create: async () => ({ id: 'm1' }) }, configurable: true });
+Object.defineProperty(prisma, 'conversation', { value: { update: async () => ({}) }, configurable: true });
+
 const rede: UnidadeDaRede[] = [
   { id: '1', slug: 'doutor-hernia-araguaina', cidade: 'Araguaína/TO', kommoSubdomain: null, contaDoCrm: null, whatsapp: null, endereco: 'Rua das Flores, 123, Centro, Araguaína/TO' },
   { id: '2', slug: 'doutor-hernia-balsas', cidade: 'Balsas/MA', kommoSubdomain: null, contaDoCrm: null, whatsapp: null, endereco: 'Avenida Central, 50, Balsas/MA' },
 ];
 const unit = { id: 'u1', slug: 'doutor-hernia-araguaina', spineTimezone: 'America/Araguaina' };
 const AGORA = new Date('2026-12-10T15:00:00Z');
-const ctx = (consulta: string | null = null) => ({ slug: unit.slug, consulta, rede, agora: AGORA });
+const ctx = (consulta: string | null = null, falasDoPaciente: string[] = []) => ({ slug: unit.slug, consulta, rede, agora: AGORA, falasDoPaciente });
 
 const BOM = 'Oi! Vi que a gente conversou sobre a dor na coluna. Quer que eu veja os horários para você?';
 const DATA_INVENTADA = 'Oi! Tenho um horário no dia 15/12 às 14h para você.';
 const OUTRA_CIDADE = 'Oi! Nossa clínica fica em Balsas, perto do centro. Posso te ajudar com o horário?';
 
 function deps(estado: 'desligado' | 'seco' | 'ligado', extra: Partial<DependenciasDoPortao> = {}) {
-  const chamadas = { vinculo: 0, rede: 0, registrar: [] as Decisao[] };
+  const chamadas = { vinculo: 0, rede: 0, falas: 0, registrar: [] as Decisao[], onde: [] as Array<{ indice: number; tentativa: number }> };
   const d: DependenciasDoPortao = {
     estado: () => estado,
     vinculo: async () => (chamadas.vinculo++, null),
     rede: async () => (chamadas.rede++, rede),
-    registrar: (_u, _l, dec) => void chamadas.registrar.push(dec),
+    falasDoPaciente: async () => (chamadas.falas++, []),
+    registrar: (_u, _l, dec, onde) => void (chamadas.registrar.push(dec), chamadas.onde.push(onde)),
     agora: () => AGORA,
     ...extra,
   };
@@ -54,7 +62,7 @@ const passar = (texto: string, d: DependenciasDoPortao, conversationId = 'c1', i
 
 beforeEach(() => {
   gravadas.length = 0;
-  esquecerRecusasDoDegrau();
+  esquecerTodasAsRecusas();
   _esquecerOBancoParaTeste();
 });
 
@@ -93,8 +101,8 @@ test('link escrito pelo modelo: CALAR; valor em reais NÃO é conferido aqui (o 
 test('sem consulta, «ver os horários de quinta» é oferta de olhar a agenda e SAI; com consulta em outro dia, não', () => {
   const oferta = 'Oi! Quer que eu veja os horários de quinta para você?';
   assert.equal(decidirDoDegrau(oferta, ctx(), 0).tipo, 'mandar');
-  assert.equal(decidirDoDegrau('Oi! Sua consulta é na quinta às 14:30, combinado?', ctx('2026-12-11T14:30'), 0).tipo, 'calar');
-  assert.equal(decidirDoDegrau('Oi! Sua consulta é na sexta às 14:30, combinado?', ctx('2026-12-11T14:30'), 0).tipo, 'mandar');
+  assert.equal(decidirDoDegrau('Oi! Sua consulta é na terça às 14:30, combinado?', ctx('2026-12-18T14:30'), 0).tipo, 'calar'); // 18/12/2026 é sexta
+  assert.equal(decidirDoDegrau('Oi! Sua consulta é na sexta às 14:30, combinado?', ctx('2026-12-18T14:30'), 0).tipo, 'mandar');
 });
 
 test('1ª recusa tenta de novo; a 2ª deixa o degrau pulado', () => {
@@ -108,7 +116,7 @@ test('DESLIGADA (o padrão): nada é lido, nada é registrado, o texto sai como 
   const { d, chamadas } = deps('desligado');
   const r = await passar(DATA_INVENTADA, d);
   assert.equal(r.aplicar.tipo, 'mandar');
-  assert.deepEqual([chamadas.vinculo, chamadas.rede, chamadas.registrar.length], [0, 0, 0]);
+  assert.deepEqual([chamadas.vinculo, chamadas.rede, chamadas.falas, chamadas.registrar.length], [0, 0, 0, 0]);
 });
 
 test('SÓ NO PAPEL: decide «calar» e REGISTRA, mas o que se aplica é «mandar» (o envio não muda), em todas as vezes', async () => {
@@ -169,21 +177,142 @@ test('Caxias e Petrópolis: a chave não vale nunca (nem com linha gravada)', ()
 });
 
 // ── o registro ─────────────────────────────────────────────────────────────────────────────────────
-test('o registro guarda o TIPO em campo próprio (`valor`) e o motivo em `motivo` — contável por tipo', () => {
-  registrarDecisaoDoDegrau(unit, 1, { tipo: 'mandar', motivo: 'ok' });
-  registrarDecisaoDoDegrau(unit, 2, { tipo: 'calar', motivo: 'texto-recusado:data-errada', tentarDeNovo: true });
+test('o registro guarda o TIPO em campo próprio (`valor`), o desfecho em `noCartao`, o degrau e a tentativa no `alvo` — contável por tipo', () => {
+  registrarDecisaoDoDegrau(unit, 1, { tipo: 'mandar', motivo: 'ok' }, { indice: 0, tentativa: 1 });
+  registrarDecisaoDoDegrau(unit, 2, { tipo: 'calar', motivo: 'texto-recusado:data-errada', tentarDeNovo: true }, { indice: 1, tentativa: 1 });
+  registrarDecisaoDoDegrau(unit, 2, { tipo: 'calar', motivo: 'texto-recusado:data-errada', tentarDeNovo: false }, { indice: 1, tentativa: 2 });
   assert.deepEqual(
-    gravadas.map((g) => [g.kommoLeadId, g.automacao, g.alvo, g.acao, g.valor, g.motivo]),
+    gravadas.map((g) => [g.kommoLeadId, g.automacao, g.alvo, g.acao, g.valor, g.noCartao, g.motivo]),
     [
-      [1, 'follow-up-um-cerebro', 'follow-up', 'mandaria', 'mandar', 'ok'],
-      [2, 'follow-up-um-cerebro', 'follow-up', 'pularia', 'calar', 'texto-recusado:data-errada'],
+      [1, 'follow-up-um-cerebro', 'follow-up:d1:t1', 'mandaria', 'mandar', 'envia', 'ok'],
+      [2, 'follow-up-um-cerebro', 'follow-up:d2:t1', 'pularia', 'calar', 'reescreve', 'texto-recusado:data-errada'],
+      [2, 'follow-up-um-cerebro', 'follow-up:d2:t2', 'pularia', 'calar', 'pula', 'texto-recusado:data-errada'],
     ],
   );
 });
 
-test('sem consulta, a data CONCRETA continua recusada (só o dia da semana solto e «amanhã» passam)', () => {
+test('o papel NÃO perde recusas: o «mandaria» do degrau seguinte não sobrescreve o «pularia» do anterior (uma linha por degrau)', () => {
+  registrarDecisaoDoDegrau(unit, 7, { tipo: 'calar', motivo: 'texto-recusado:hora-errada', tentarDeNovo: true }, { indice: 0, tentativa: 1 });
+  registrarDecisaoDoDegrau(unit, 7, { tipo: 'mandar', motivo: 'ok' }, { indice: 1, tentativa: 1 });
+  assert.equal(new Set(gravadas.map((g) => g.alvo)).size, 2);
+  assert.deepEqual(gravadas.map((g) => g.valor), ['calar', 'mandar']);
+});
+
+test('passando pelo portão, o papel registra o degrau e a tentativa de cada decisão; a recusa que a reescrita resolveu continua contável (ligada)', async () => {
+  const { d, chamadas } = deps('ligado');
+  await passar(DATA_INVENTADA, d, 'c3', 2); // t1 recusada
+  await passar(BOM, d, 'c3', 2); // t2 passou
+  assert.deepEqual(chamadas.onde, [{ indice: 2, tentativa: 1 }, { indice: 2, tentativa: 2 }]);
+  assert.deepEqual(chamadas.registrar.map((x) => x.tipo), ['calar', 'mandar']);
+});
+
+// ── 1. a OFERTA de ver a agenda não é promessa de vaga ─────────────────────────────────────────────
+test('oferta de CONSULTAR a agenda passa, em vários fraseados (é o que o prompt da régua pede)', () => {
+  for (const f of [
+    'Oi! Consigo ver os horários desta semana pra você?',
+    'Oi! Posso ver os horários desta semana pra você?',
+    'Oi! Vou verificar a disponibilidade na agenda e já te falo, pode ser?',
+    'Oi! Consigo olhar os horários disponíveis para você ainda esta semana?',
+    'Oi! Conseguimos ver uma vaga para você nos próximos dias?',
+    'Oi! Posso consultar a agenda e ver se tem horário livre para você?',
+    'Oi! Consigo checar os melhores horários para você?',
+  ]) {
+    assert.equal(decidirDoDegrau(f, ctx(), 0).tipo, 'mandar', f);
+  }
+});
+
+test('AFIRMAR vaga ou horário continua recusado, mesmo ao lado de uma oferta de ver a agenda', () => {
+  for (const f of [
+    'Oi! Tenho uma vaga amanhã para você.',
+    'Oi! Consigo uma vaga ainda esta semana para você, quer?',
+    'Oi! Posso ver os horários, e já reservei uma vaga para você.',
+    'Oi! Posso ver os horários: tenho às 14h disponível.',
+  ]) {
+    assert.equal(decidirDoDegrau(f, ctx(), 0).tipo, 'calar', f);
+  }
+  assert.equal(semOfertaDeVerAAgenda('Posso ver os horários?').includes('horários'), false);
+});
+
+// ── 2. hora de funcionamento e hora que o paciente disse ────────────────────────────────────────────
+test('horário de FUNCIONAMENTO passa; hora oferecida como horário de consulta, não', () => {
+  assert.equal(decidirDoDegrau('Oi! Atendemos das 8h às 18h, de segunda a sexta. Quer que eu veja os horários?', ctx(), 0).tipo, 'mandar');
+  assert.equal(decidirDoDegrau('Oi! Estamos abertos de 08:00 às 18:00. Posso ver os horários?', ctx(), 0).tipo, 'mandar');
+  assert.equal(decidirDoDegrau('Oi! Atendemos até as 18h, posso ver os horários?', ctx(), 0).tipo, 'mandar');
+  assert.equal(decidirDoDegrau('Oi! Tenho horário às 14h para você.', ctx(), 0).tipo, 'calar');
+  assert.equal(semHorarioDeFuncionamento('das 8h às 18h').trim(), '');
+});
+
+test('a hora que o PRÓPRIO paciente disse passa (sem consulta); outra hora, não', () => {
+  const falas = ['Só posso depois das 17h', 'moro longe'];
+  assert.equal(decidirDoDegrau('Oi! Entendi, depois das 17h fica melhor para você? Posso ver os horários.', ctx(null, falas), 0).tipo, 'mandar');
+  assert.equal(decidirDoDegrau('Oi! Entendi, depois das 15h fica melhor para você?', ctx(null, falas), 0).tipo, 'calar');
+  assert.equal(semHorasDoPaciente('às 17h30 e às 17h', ['17h30']).includes('17h30'), false);
+  assert.equal(semHorasDoPaciente('às 17h30 e às 17h', ['17h30']).includes('17h'), true);
+});
+
+// ── 3. a VÉSPERA da consulta é lastro (cobrança do Pix) ─────────────────────────────────────────────
+test('cobrança do Pix: o prazo «até a véspera da consulta» passa; outra data, não', () => {
+  const consulta = '2026-12-15T14:30'; // terça; a véspera é segunda 14/12
+  assert.equal(decidirDoDegrau('Oi! Para garantir sua consulta do dia 15/12 às 14:30, o Pix pode ser feito até segunda, 14/12.', ctx(consulta), 0).tipo, 'mandar');
+  assert.equal(decidirDoDegrau('Oi! Sua consulta é dia 15/12 às 14:30 e o prazo do Pix é dia 14 de dezembro.', ctx(consulta), 0).tipo, 'mandar');
+  assert.equal(decidirDoDegrau('Oi! Sua consulta é dia 15/12 às 14:30 e o prazo do Pix é até 13/12.', ctx(consulta), 0).tipo, 'calar');
+  assert.equal(decidirDoDegrau('Oi! Sua consulta é dia 16/12 às 14:30 e o Pix vai até 14/12.', ctx(consulta), 0).tipo, 'calar');
+  assert.equal(semAVespera('até segunda, 14/12', consulta, AGORA).replace(/[\s,]+/g, ' ').trim(), 'até');
+});
+
+test('a véspera que é «amanhã»/«hoje» também passa (relativa ao dia real)', () => {
+  // AGORA = 10/12 12:00 em Belém; consulta dia 12 → véspera = 11/12 = amanhã
+  assert.equal(decidirDoDegrau('Oi! Sua consulta é dia 12/12 às 09:00; o Pix vai até amanhã.', ctx('2026-12-12T09:00'), 0).tipo, 'mandar');
+  assert.equal(decidirDoDegrau('Oi! Sua consulta é dia 20/12 às 09:00; o Pix vai até amanhã.', ctx('2026-12-20T09:00'), 0).tipo, 'calar');
+});
+
+test('degrau de PAGAMENTO sem consulta no vínculo: data, hora e dia do prazo não têm como ser conferidos e passam; vaga e endereço de outra unidade, não', () => {
+  const pix = (consulta: string | null = null) => ({ ...ctx(consulta), pagamento: true });
+  assert.equal(decidirDoDegrau('Oi! Para garantir sua consulta de quinta, 17/12, às 14h, o Pix vai até quarta, 16/12.', pix(), 0).tipo, 'mandar');
+  assert.equal(decidirDoDegrau('Oi! Tenho uma vaga amanhã, faça o Pix e eu reservo.', pix(), 0).tipo, 'calar');
+  assert.equal(decidirDoDegrau('Oi! Sua consulta é em Balsas, faça o Pix até amanhã.', pix(), 0).tipo, 'calar');
+  // COM consulta no vínculo continua conferido
+  assert.equal(decidirDoDegrau('Oi! Sua consulta é dia 20/12 às 14:30, Pix até 19/12.', pix('2026-12-20T14:30'), 0).tipo, 'mandar');
+  assert.equal(decidirDoDegrau('Oi! Sua consulta é dia 22/12 às 14:30, Pix até 21/12.', pix('2026-12-20T14:30'), 0).tipo, 'calar');
+  // a mesma frase em degrau que NÃO é de pagamento, sem consulta, é recusada (data concreta)
+  assert.equal(decidirDoDegrau('Oi! Para garantir sua consulta de quinta, 17/12, às 14h, o Pix vai até quarta, 16/12.', ctx(), 0).tipo, 'calar');
+});
+
+// ── 4. a escada recomeçou: a contagem de recusas não sobrevive ───────────────────────────────────────
+test('a escada recomeça (o paciente escreveu / reiniciarFollowUp): a recusa antiga é esquecida — o degrau novo tem a nova tentativa e o «evitar» antigo some', async () => {
+  const { d } = deps('ligado');
+  await passar(DATA_INVENTADA, d, 'c7', 0);
+  assert.ok(motivoDaRecusaAnterior('c7', 0));
+  esquecerRecusasDaConversa('c7');
+  assert.equal(motivoDaRecusaAnterior('c7', 0), null);
+  const r = (await passar(DATA_INVENTADA, d, 'c7', 0)).aplicar;
+  assert.equal(r.tipo === 'calar' && r.tentarDeNovo, true);
+  // só a conversa que recomeçou é esquecida
+  await passar(DATA_INVENTADA, d, 'c8', 0);
+  esquecerRecusasDaConversa('c7');
+  assert.ok(motivoDaRecusaAnterior('c8', 0));
+});
+
+// ── 5. a frase da nova tentativa depende do motivo e do tipo de escada ──────────────────────────────
+test('instrução da nova tentativa: depende do motivo, do último degrau e da escada de pagamento', () => {
+  const comum = instrucaoParaEvitar('texto-recusado:hora-errada');
+  assert.match(comum, /afirmava um horário/);
+  assert.match(comum, /pergunte se ele quer que você veja os horários/);
+  const ultimo = instrucaoParaEvitar('texto-recusado:data-errada', { ultimoDegrau: true });
+  assert.match(ultimo, /afirmava uma data/);
+  assert.match(ultimo, /NÃO faça pergunta/);
+  assert.doesNotMatch(ultimo, /veja os horários/);
+  const pix = instrucaoParaEvitar('texto-recusado:dia-da-semana', { escadaDePagamento: true });
+  assert.match(pix, /JÁ está marcada: não ofereça ver horários/);
+  assert.match(pix, /prazo para pagar \(a véspera da consulta\)/);
+  assert.doesNotMatch(pix, /pergunte se ele quer/);
+  assert.match(instrucaoParaEvitar('texto-recusado:data-errada', { escadaDePagamento: true, ultimoDegrau: true }), /Não faça pergunta/);
+});
+
+test('sem consulta, a data CONCRETA continua recusada (só o dia da semana solto e «amanhã» passam); «24/7» não é data', () => {
   assert.equal(decidirDoDegrau('Oi! Sua avaliação ficou para o dia 15/12, tudo certo?', ctx(), 0).tipo, 'calar');
   assert.equal(decidirDoDegrau('Oi! Posso ver os horários de amanhã para você?', ctx(), 0).tipo, 'mandar');
+  assert.equal(decidirDoDegrau('Oi! Nosso atendimento por WhatsApp é 24/7, posso ver os horários?', ctx(), 0).tipo, 'mandar');
 });
 
 test('a leitura do estado falhar também não para a régua', async () => {
@@ -198,6 +327,14 @@ test('nova tentativa: o agente recebe o motivo da recusa anterior — só no LIG
   await passar(DATA_INVENTADA, deps('ligado').d, 'c5', 0);
   const m = motivoDaRecusaAnterior('c5', 0);
   assert.match(m ?? '', /^texto-recusado:/);
-  assert.match(instrucaoParaEvitar(m!), /Não cite data, horário, dia da semana, endereço, link nem vaga/);
   assert.equal(motivoDaRecusaAnterior('c5', 1), null);
+});
+
+test('o paciente escreveu (addMessage, o ponto onde a escada volta ao degrau 0): a recusa da conversa é esquecida; fala da Sofia não esquece', async () => {
+  await passar(DATA_INVENTADA, deps('ligado').d, 'c11', 0);
+  assert.ok(motivoDaRecusaAnterior('c11', 0));
+  await addMessage({ conversationId: 'c11', role: 'assistant', content: 'Oi!' });
+  assert.ok(motivoDaRecusaAnterior('c11', 0));
+  await addMessage({ conversationId: 'c11', role: 'user', content: 'Oi, tudo bem?' });
+  assert.equal(motivoDaRecusaAnterior('c11', 0), null);
 });

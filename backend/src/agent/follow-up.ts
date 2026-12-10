@@ -89,6 +89,8 @@ export interface FollowUpArgs {
   tituloDoCartao?: string | null;
   /** Chave `follow-up-um-cerebro`: o motivo por que o texto anterior deste degrau foi recusado (`texto-recusado:<motivo>`); só na nova tentativa. */
   evitar?: string | null;
+  /** O degrau é da escada de pagamento (a consulta JÁ está marcada): a nova tentativa não oferece ver horários. */
+  escadaDePagamento?: boolean;
 }
 
 /**
@@ -228,8 +230,13 @@ export async function tratarTextoDaRegua(
   return semEmojiDaUnidade(guard.rewritten || guard.saudacao?.trocou || guard.diaDaSemana?.decisoes.some((d) => d.trocou) ? guard.text : tratado, unit).texto;
 }
 
-/** A linha da nova tentativa: o que o texto anterior afirmou sem ter como saber. */
-export function instrucaoParaEvitar(rotulo: string): string {
+/**
+ * A linha da nova tentativa, que depende do MOTIVO da recusa e do TIPO de degrau:
+ *  - escada de pagamento: a consulta já está marcada; nada de «ver os horários». O prazo para pagar (a véspera da consulta) é o que a intenção pede e continua valendo;
+ *  - último degrau: o prompt manda NÃO fazer pergunta, então a nova tentativa também não oferece nada em forma de pergunta;
+ *  - os demais: retoma pelo que o paciente contou e pergunta se quer que você veja os horários.
+ */
+export function instrucaoParaEvitar(rotulo: string, contexto: { ultimoDegrau?: boolean; escadaDePagamento?: boolean } = {}): string {
   const o: Record<string, string> = {
     'data-errada': 'uma data',
     'hora-errada': 'um horário',
@@ -239,7 +246,13 @@ export function instrucaoParaEvitar(rotulo: string): string {
     'link-de-fora': 'um link',
   };
   const motivo = rotulo.replace(/^texto-recusado:/, '');
-  return `Sua tentativa anterior foi descartada porque afirmava ${o[motivo] ?? 'um dado que você não tem'}. Não cite data, horário, dia da semana, endereço, link nem vaga: retome só pelo que o paciente contou e ofereça ver os horários.`;
+  const porque = `Sua tentativa anterior foi descartada porque afirmava ${o[motivo] ?? 'um dado que você não tem'}.`;
+  if (contexto.escadaDePagamento) {
+    return `${porque} A consulta deste paciente JÁ está marcada: não ofereça ver horários. Fale só da consulta marcada e do prazo para pagar (a véspera da consulta); não cite outra data, outro horário, dia da semana, endereço, link nem vaga.${contexto.ultimoDegrau ? ' Não faça pergunta.' : ''}`;
+  }
+  const proibido = 'Não cite data, horário, dia da semana, endereço, link nem vaga.';
+  if (contexto.ultimoDegrau) return `${porque} ${proibido} Retome só pelo que o paciente contou, despeça-se com a porta aberta e NÃO faça pergunta.`;
+  return `${porque} ${proibido} Retome só pelo que o paciente contou e pergunte se ele quer que você veja os horários.`;
 }
 
 export async function runAgentFollowUp(args: FollowUpArgs): Promise<string | null> {
@@ -305,7 +318,7 @@ REGRAS:
   Ou você escreve o dado exato que está nas Fontes Oficiais, ou não fala dele.
 - Retome pelo que ELE contou: a queixa, a preferência, o que ficou pendente.
 ${regraDoNome(nome)}${regraDePagamento(unit)}
-${pedidosDeNome >= LIMITE_TENTATIVAS ? `- NÃO peça o nome: você já pediu ${pedidosDeNome} vezes e ele não deu. Siga sem.\n` : ''}${args.ultimoDegrau ? '- ESTA É A ÚLTIMA. Despeça-se com a porta aberta e NÃO faça pergunta.' : ''}${args.evitar ? `\n- ${instrucaoParaEvitar(args.evitar)}` : ''}
+${pedidosDeNome >= LIMITE_TENTATIVAS ? `- NÃO peça o nome: você já pediu ${pedidosDeNome} vezes e ele não deu. Siga sem.\n` : ''}${args.ultimoDegrau ? '- ESTA É A ÚLTIMA. Despeça-se com a porta aberta e NÃO faça pergunta.' : ''}${args.evitar ? `\n- ${instrucaoParaEvitar(args.evitar, { ultimoDegrau: args.ultimoDegrau, escadaDePagamento: args.escadaDePagamento })}` : ''}
 
 Responda APENAS com o texto da mensagem, sem aspas e sem explicação.
 

@@ -18,6 +18,7 @@ import { sinalDaUnidade } from '../agent/prompt-composer.js';
 import { decisaoDaTrava, estadoDoJaEPaciente, pacienteNoCartao, type MotivoDePaciente } from './ja-e-paciente.js';
 import { registrarSimulacao } from './so-no-papel.js';
 import { desfechoImpossivel, motivoDaRecusaAnterior, passarPeloPortaoDoDegrau } from './follow-up-um-cerebro.js';
+import { esquecerRecusasDaConversa } from './follow-up-um-cerebro-recusas.js';
 
 const SWEEP_MS = 60_000;
 
@@ -583,6 +584,7 @@ async function enviarDegrau(
       tituloDoCartao,
       // só existe depois de uma recusa do portão (chave ligada): sem ela é `null` e o prompt é o de sempre
       evitar: motivoDaRecusaAnterior(conv.id, indice),
+      escadaDePagamento: degrau.pularSePagou === true || degrau.soPix === true,
     });
     if (!texto) {
       await devolver();
@@ -596,7 +598,7 @@ async function enviarDegrau(
     }
     // Chave `follow-up-um-cerebro`: o texto que o agente escreveu é conferido contra a consulta e os dados da unidade ANTES de sair (desligada: não lê nada).
     // No papel `aplicar` é sempre «mandar»; ligada, `calar` não envia: tenta de novo no próximo ciclo (devolve o degrau) ou, esgotadas as tentativas, deixa o degrau pulado.
-    const portao = await passarPeloPortaoDoDegrau({ unit: unitCompleta, leadId, conversationId: conv.id, indice, texto });
+    const portao = await passarPeloPortaoDoDegrau({ unit: unitCompleta, leadId, conversationId: conv.id, indice, texto, pagamento: degrau.pularSePagou === true || degrau.soPix === true });
     switch (portao.aplicar.tipo) {
       case 'mandar':
         break;
@@ -680,6 +682,11 @@ export async function pararFollowUp(
 }
 
 export async function reiniciarFollowUp(unitId: string, leadId: string | number): Promise<void> {
+  // a escada recomeça: o que o portão `follow-up-um-cerebro` recusou na anterior não vale mais (o degrau novo não herda a recusa)
+  await prisma.conversation
+    .findMany({ where: { unitId, leadId: String(leadId) }, select: { id: true } })
+    .then((cs) => cs.forEach((c) => esquecerRecusasDaConversa(c.id)))
+    .catch(() => undefined);
   await prisma.conversation
     .updateMany({
       where: { unitId, leadId: String(leadId), followUpStep: { gt: 0 } },
