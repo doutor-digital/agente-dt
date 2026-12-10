@@ -19,7 +19,7 @@
 # job não tem usuário logado e não é filtrado). Sem imagem nova. LEIA ops/crm-privacidade-contatos/README.md antes de aplicar.
 #
 # Chave: CHATWOOT_CONTATOS_POR_CAIXA (padrão LIGADO; `0`, `false`, `off` ou `nao` desligam e o Chatwoot volta a ser o de fábrica).
-#        CHATWOOT_CONTATOS_ORFAO_MINUTOS (padrão 10; número inteiro; `0` ou negativo desliga a janela): contato recém-criado, SEM conversa e SEM caixa
+#        CHATWOOT_CONTATOS_ORFAO_MINUTOS (padrão 10; número inteiro; `0` desliga a janela; texto torto ou negativo volta a 10): contato recém-criado, SEM conversa e SEM caixa
 #        (contact_inbox), pode ser aberto por id (o «novo contato» e o «nova conversa» criam o contato antes da conversa). Nunca aparece em lista nem na
 #        busca, só por id (abrir/editar), nunca para mesclar, e só nesses minutos. Contato criado já com uma caixa (contact_inbox) é da unidade dessa caixa.
 #
@@ -27,6 +27,15 @@
 # vê») tem o atributo `unidade` de uma unidade que o agente atende. O Chatwoot não sabe qual caixa é de qual unidade: o mapa vem da env
 #        CHATWOOT_UNIDADE_CAIXAS=parauapebas:2,3,7,8,10   (várias unidades separadas por `;`: `parauapebas:2,3;salto:5`)
 # Sem o mapa, o atributo `unidade` não abre nada. A regra é POR CONTATO, não por conversa: paciente que conversou com duas unidades aparece para as duas.
+#        CHATWOOT_CONTATOS_CONTAS=1   (padrão `1`; ids de conta separados por vírgula): a regra SÓ vale nessas contas. Conta fora da lista segue como o
+#        Chatwoot de fábrica (conta de uma clínica só não tem outra unidade para vazar, e muitas nem têm caixa: o atendente veria 0 contatos). Lista
+#        vazia ou torta volta ao padrão `1` (falha fechada).
+#
+# API PÚBLICA DE CLIENTE (public/api/v1/inboxes/<identificador>/contacts), sem login: o identificador da caixa API é entregue a qualquer atendente da
+# caixa (`_inbox.json.jbuilder`), e `ContactInboxWithContactBuilder` / `ContactIdentifyAction` ACHAM o contato existente pelo telefone/e-mail/identificador
+# e o LIGAM à caixa (contact_inbox). Isso fazia o contato de outra unidade passar a ser «da caixa» do atendente. Nas contas protegidas, `create` e
+# `update` da API pública devolvem 422 quando o pedido casaria com um contato JÁ EXISTENTE (criar contato novo e reenviar o mesmo source_id seguem como são).
+# (`hmac_token` só aparece para administrador; com `hmac_mandatory` ligado o atendente não consegue assinar o pedido.)
 #
 # Quem NÃO é limitado: administrador da conta, token de bot, job/webhook (sem Current.user). Falha fechada quanto ao PAPEL: papel que não é
 # `administrator` (inclusive vazio, ou sem registro na conta) é tratado como agente. Se os ganchos não puderem ser aplicados (versão nova do Chatwoot),
@@ -43,7 +52,7 @@ module DoutorDigital
       !DESLIGADO.include?(ENV.fetch('CHATWOOT_CONTATOS_POR_CAIXA', '1').to_s.strip.downcase)
     end
 
-    # Inteiro em minutos; texto que não é número vira 10; zero ou negativo desliga a janela (nada de «-1 = 10»).
+    # Inteiro em minutos; texto que não é número ou negativo vira 10; só o zero desliga a janela.
     def orfao_minutos
       n = Integer(ENV.fetch('CHATWOOT_CONTATOS_ORFAO_MINUTOS', '10').to_s.strip, exception: false)
       (n.nil? || n.negative?) ? 10 : n
@@ -73,10 +82,22 @@ module DoutorDigital
       mapa_unidades.select { |_nome, ids| (ids & caixas).any? }.keys
     end
 
-    # Só o usuário (User) que não é administrador da conta é limitado.
+    # Contas (ids) em que a regra vale. Lista vazia ou torta volta ao padrão `1` (nunca «nenhuma» por engano).
+    def contas_protegidas
+      ids = ENV.fetch('CHATWOOT_CONTATOS_CONTAS', '1').to_s.split(',').map(&:strip).select { |x| x.match?(/\A\d+\z/) }.map(&:to_i).uniq
+      ids.empty? ? [1] : ids
+    end
+
+    def conta_protegida?(conta)
+      id = conta.respond_to?(:id) ? conta.id : conta.to_i
+      contas_protegidas.include?(id)
+    end
+
+    # Só o usuário (User) que não é administrador da conta, e só numa conta protegida, é limitado.
     def restrito?(user, account)
       return false unless ligado?
       return false unless user.is_a?(User) && account
+      return false unless conta_protegida?(account)
 
       conta_usuario = Current.account_user if Current.account_user&.user_id == user.id && Current.account_user&.account_id == account.id
       conta_usuario ||= AccountUser.find_by(account_id: account.id, user_id: user.id)
@@ -115,9 +136,19 @@ module DoutorDigital
       raise ActiveRecord::RecordNotFound, "Couldn't find Contact with 'id'=#{contato.id}"
     end
 
+    # O pedido da API pública casaria com um contato que JÁ EXISTE na conta (mesma busca de ContactInboxWithContactBuilder e ContactIdentifyAction:
+    # identificador, e-mail, telefone)? `ignorar_id`: o próprio contato do pedido (no `update`, igual a si mesmo não é mesclagem).
+    def contato_existente?(conta, params, ignorar_id: nil)
+      achados = []
+      achados << conta.contacts.find_by(identifier: params[:identifier].to_s) if params[:identifier].present?
+      achados << conta.contacts.from_email(params[:email].to_s) if params[:email].present?
+      achados << conta.contacts.find_by(phone_number: params[:phone_number].to_s) if params[:phone_number].present?
+      achados.compact.any? { |c| c.id != ignorar_id }
+    end
+
     def status
       {
-        ligado: ligado?, orfao_minutos: orfao_minutos, unidades: mapa_unidades, chatwoot: Chatwoot.config[:version], testado_em: VERSAO_TESTADA,
+        ligado: ligado?, orfao_minutos: orfao_minutos, unidades: mapa_unidades, contas: contas_protegidas, chatwoot: Chatwoot.config[:version], testado_em: VERSAO_TESTADA,
         aplicado: Array(@aplicado).sort
       }
     end
@@ -216,6 +247,42 @@ module DoutorDigital
       end
     end
 
+    # API pública de cliente (sem login): nas contas protegidas não deixa ligar/mesclar um contato JÁ EXISTENTE a uma caixa. Ver o cabeçalho.
+    module ApiPublicaContatos
+      def create
+        caixa = @inbox_channel.inbox
+        if DoutorDigital::ContatosPorCaixa.conta_protegida?(caixa.account_id) && dd_recusa_contato_existente?(caixa)
+          return dd_recusa_api_publica(caixa)
+        end
+
+        super
+      end
+
+      def update
+        caixa = @inbox_channel.inbox
+        if DoutorDigital::ContatosPorCaixa.conta_protegida?(caixa.account_id) &&
+           DoutorDigital::ContatosPorCaixa.contato_existente?(caixa.account, params, ignorar_id: @contact_inbox&.contact_id)
+          return dd_recusa_api_publica(caixa)
+        end
+
+        super
+      end
+
+      private
+
+      def dd_recusa_contato_existente?(caixa)
+        # reenviar o MESMO source_id da caixa devolve o contact_inbox que já existe: não liga nada novo
+        return false if params[:source_id].present? && caixa.contact_inboxes.exists?(source_id: params[:source_id].to_s)
+
+        DoutorDigital::ContatosPorCaixa.contato_existente?(caixa.account, params)
+      end
+
+      def dd_recusa_api_publica(caixa)
+        Rails.logger.warn("[contatos-por-caixa] API pública recusou ligar contato existente à caixa #{caixa.id} (conta #{caixa.account_id})")
+        render json: { error: 'Contato já existe nesta conta: a API pública não liga contato existente a uma caixa.' }, status: :unprocessable_entity
+      end
+    end
+
     GANCHOS = [
       ['SearchService', BuscaGlobal],
       ['Contacts::FilterService', FiltroDeContatos],
@@ -224,7 +291,8 @@ module DoutorDigital
       ['Api::V1::Accounts::ConversationsController', ContatoDaConversa],
       ['Api::V1::Accounts::Actions::ContactMergesController', MesclarContatos],
       ['Api::V1::Accounts::Companies::ContactsController', ContatosDaEmpresa],
-      ['Api::V1::Accounts::BulkActionsController', AcoesEmLote]
+      ['Api::V1::Accounts::BulkActionsController', AcoesEmLote],
+      ['Public::Api::V1::Inboxes::ContactsController', ApiPublicaContatos]
     ].freeze
 
     def aplicar!

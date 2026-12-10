@@ -45,7 +45,7 @@ test('o initializer falha FECHADO: só administrador passa livre; papel vazio ou
   assert.doesNotMatch(ruby, /\.agent\?/);
 });
 
-test('o initializer embrulha os 8 pontos do Chatwoot 4.19.1 que expõem contato, e não aplica pela metade', () => {
+test('o initializer embrulha os 9 pontos do Chatwoot 4.19.1 que expõem contato, e não aplica pela metade', () => {
   const alvos = [...ruby.matchAll(/^\s+\['([A-Za-z:0-9]+)', [A-Za-z]+\],?$/gm)].map((m) => m[1]);
   assert.deepEqual(alvos.sort(), [
     'Api::V1::Accounts::Actions::ContactMergesController',
@@ -55,6 +55,7 @@ test('o initializer embrulha os 8 pontos do Chatwoot 4.19.1 que expõem contato,
     'Api::V1::Accounts::ContactsController',
     'Api::V1::Accounts::ConversationsController',
     'Contacts::FilterService',
+    'Public::Api::V1::Inboxes::ContactsController',
     'SearchService',
   ]);
   assert.ok(ruby.indexOf('alvos = GANCHOS.map') < ruby.indexOf('alvos.each do'), 'confere TUDO antes de aplicar qualquer gancho');
@@ -108,9 +109,10 @@ test('o script --executar monta o MESMO arquivo, somente leitura, no caminho dos
   assert.match(rodar(['--executar', '--confirmo-tokens-de-servico']).stdinSsh, /^CONFIRMO='--confirmo-tokens-de-servico'$/m);
   assert.match(r.stdinSsh, /--update-order start-first/);
   assert.doesNotMatch(r.stdinSsh, /rm -rf|DROP|TRUNCATE|DELETE FROM/i);
-  // a única conversa com o banco do Chatwoot é a contagem só de leitura do que some para o atendente
+  // a única conversa com o banco do Chatwoot são SELECTs de contagem/aviso (contas, contatos que somem, caixas API): nada de escrita
   const psql = r.stdinSsh.split('\n').filter((l) => /psql/.test(l));
-  assert.ok(psql.length >= 1 && psql.every((l) => /^\s*lista=.*select .* from contacts x where x\.account_id=\$CONTA_CRM .*group by/i.test(l) && !/\b(insert|update|delete|drop|truncate|alter|create)\b/i.test(l)), psql.join('\n'));
+  assert.equal(psql.length, 3, 'contas, contatos por unidade, caixas API e nada mais');
+  assert.ok(psql.every((l) => /-c "select /i.test(l) && !/\b(insert|update|delete|drop|truncate|alter|create|grant|copy)\b/i.test(l)), psql.join('\n'));
 });
 
 test('o 2º argumento vai para um shell de root: só o valor exato; o mapa e a conta são validados; o mapa vai junto no mesmo update', () => {
@@ -121,11 +123,11 @@ test('o 2º argumento vai para um shell de root: só o valor exato; o mapa e a c
   const sem = (v: Record<string, string>): number | null => rodar(['--conferir'], v).status;
   assert.equal(sem({ UNIDADE_CAIXAS: "x'; id; echo '" }), 2);
   assert.equal(sem({ UNIDADE_CAIXAS: 'parauapebas:2,3;salto:5' }), 0);
-  assert.equal(sem({ CONTA_CRM: '1; id' }), 2);
   const r = rodar(['--executar']);
   assert.match(r.stdinSsh, /^UNIDADE_CAIXAS='parauapebas:2,3,7,8,10'$/m);
   assert.equal((r.stdinSsh.match(/--env-add "CHATWOOT_UNIDADE_CAIXAS=\$UNIDADE_CAIXAS"/g) ?? []).length, 2, 'nos dois caminhos do update (primeira montagem e remontagem)');
-  assert.match(r.stdinSsh, /where x\.account_id=\$CONTA_CRM/, 'a contagem é só da conta do CRM');
+  assert.match(r.stdinSsh, /from accounts a order by a\.id/, 'a contagem passa por TODAS as contas, uma linha por conta');
+  assert.match(r.stdinSsh, /NÃO protegida \(segue como o Chatwoot de fábrica/, 'e marca quais contas estão protegidas');
 });
 
 test('desligar e religar mexem só na chave; desfazer só tira a montagem', () => {
@@ -180,7 +182,86 @@ test('conferir_tokens: todos administradores = 0; um agente = 1; token que não 
 
 test('o aviso de persistência exige o mount E o mapa no stack-chatwoot.yml, e a contagem não morre por SIGPIPE', () => {
   const r = rodar(['--executar']);
-  assert.match(r.stdinSsh, /grep -q 'zz_contatos_por_caixa' \/root\/stack-chatwoot\.yml 2>\/dev\/null && grep -q 'CHATWOOT_UNIDADE_CAIXAS' \/root\/stack-chatwoot\.yml/);
+  assert.match(r.stdinSsh, /grep -q 'zz_contatos_por_caixa' \/root\/stack-chatwoot\.yml 2>\/dev\/null && yml_tem_mapa "\$UNIDADE_CAIXAS"/);
   assert.doesNotMatch(r.stdinSsh, /psql[^\n]*\| head/, 'head fecha o pipe antes do fim e o set -o pipefail mata o script remoto');
   assert.match(r.stdinSsh, /ATENÇÃO: a unidade «\$un» do mapa não bate/, 'avisa quando a grafia do mapa não bate com o atributo');
+});
+
+test('conta fora de CHATWOOT_CONTATOS_CONTAS segue como o Chatwoot de fábrica (conta de uma clínica só, sem caixa); lista vazia ou torta volta ao padrão 1', () => {
+  assert.match(ruby, /ENV\.fetch\('CHATWOOT_CONTATOS_CONTAS', '1'\)/);
+  assert.match(ruby, /ids\.empty\? \? \[1\] : ids/, 'lista torta = só a conta 1 (falha fechada), nunca «nenhuma»');
+  assert.match(ruby, /return false unless conta_protegida\?\(account\)/, 'restrito? é o portão único: conta fora da lista nunca é limitada');
+});
+
+test('API pública de cliente: create e update recusam (422) ligar ou mesclar contato EXISTENTE, só nas contas protegidas, e reenviar o mesmo source_id não conta', () => {
+  assert.match(ruby, /module ApiPublicaContatos/);
+  assert.match(ruby, /\['Public::Api::V1::Inboxes::ContactsController', ApiPublicaContatos\]/);
+  assert.match(ruby, /conta_protegida\?\(caixa\.account_id\) && dd_recusa_contato_existente\?\(caixa\)/);
+  assert.match(ruby, /contato_existente\?\(caixa\.account, params, ignorar_id: @contact_inbox&\.contact_id\)/, 'update: igual a si mesmo não é mesclagem');
+  assert.match(ruby, /caixa\.contact_inboxes\.exists\?\(source_id: params\[:source_id\]\.to_s\)/);
+  assert.match(ruby, /status: :unprocessable_entity/);
+  // a busca é a mesma do Chatwoot (ContactInboxWithContactBuilder / ContactIdentifyAction): identificador, e-mail, telefone
+  for (const campo of ['identifier', 'email', 'phone_number']) assert.match(ruby, new RegExp(`params\\[:${campo}\\]\\.present\\?`));
+});
+
+/** Roda o script remoto (--executar) de verdade, com um `docker` de mentira, e devolve os `docker service update` que ele faria. */
+function executarComDockerFalso(mapaDoServico: string, extraEnv: Record<string, string>): { status: number | null; saida: string; updates: string[] } {
+  const r = rodar(['--executar', '--confirmo-tokens-de-servico'], extraEnv);
+  const d = mkdtempSync(join(tmpdir(), 'priv-exec-'));
+  temporarios.push(d);
+  const bin = join(d, 'bin');
+  mkdirSync(bin);
+  mkdirSync(join(d, 'root'));
+  const log = join(d, 'docker.log');
+  writeFileSync(
+    join(bin, 'docker'),
+    `#!/usr/bin/env bash
+echo "$@" >> "${log}"
+case "$1 $2" in
+  "service inspect")
+    case "$*" in
+      *Mounts*) ;;
+      *ContainerSpec.Env*) [ -z "${mapaDoServico}" ] || echo "CHATWOOT_UNIDADE_CAIXAS=${mapaDoServico}" ;;
+      *Image*) echo chatwoot/chatwoot:v4.19.1-ce ;;
+    esac ;;
+  "run --rm") echo "[contatos-por-caixa] LIGADO em 9 pontos" ;;
+esac
+exit 0
+`,
+  );
+  writeFileSync(join(bin, 'sleep'), '#!/usr/bin/env bash\nexit 0\n');
+  chmodSync(join(bin, 'docker'), 0o755);
+  chmodSync(join(bin, 'sleep'), 0o755);
+  const roteiro = r.stdinSsh.split('/root/').join(`${d}/root/`);
+  const out = spawnSync('bash', ['-s'], { input: roteiro, encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH ?? ''}`, HOME: d } });
+  const updates = (existsSync(log) ? readFileSync(log, 'utf8') : '').split('\n').filter((l) => l.startsWith('service update'));
+  return { status: out.status, saida: out.stdout + out.stderr, updates };
+}
+
+test('--executar NÃO regrava o mapa: mantém o que o serviço já tem; o padrão só vale na primeira montagem; o explícito vence', () => {
+  const mantem = executarComDockerFalso('salto:5;parauapebas:2,3', {});
+  assert.equal(mantem.status, 0, mantem.saida);
+  assert.match(mantem.saida, /MANTENHO o que o serviço já tem \(salto:5;parauapebas:2,3\)/);
+  assert.equal(mantem.updates.length, 1);
+  assert.ok(mantem.updates[0].includes('CHATWOOT_UNIDADE_CAIXAS=salto:5;parauapebas:2,3'), mantem.updates[0]);
+  assert.ok(!mantem.updates[0].includes('parauapebas:2,3,7,8,10'), 'não volta para o padrão');
+
+  const primeira = executarComDockerFalso('', {});
+  assert.equal(primeira.status, 0, primeira.saida);
+  assert.ok(primeira.updates[0].includes('CHATWOOT_UNIDADE_CAIXAS=parauapebas:2,3,7,8,10'), primeira.updates[0]);
+  assert.match(primeira.saida, /padrão, primeira montagem/);
+
+  const explicito = executarComDockerFalso('salto:5', { UNIDADE_CAIXAS: 'parauapebas:2,3' });
+  assert.equal(explicito.status, 0, explicito.saida);
+  assert.ok(explicito.updates[0].includes('CHATWOOT_UNIDADE_CAIXAS=parauapebas:2,3'), explicito.updates[0]);
+
+  const torto = executarComDockerFalso('x;;torto', {});
+  assert.notEqual(torto.status, 0, 'mapa torto no serviço: recusa, sem montar nada');
+  assert.equal(torto.updates.length, 0);
+});
+
+test('o valor do mapa no stack-chatwoot.yml é conferido, não só o nome da variável', () => {
+  const r = rodar(['--executar']);
+  assert.match(r.stdinSsh, /yml_tem_mapa\(\) \{ grep 'CHATWOOT_UNIDADE_CAIXAS' \/root\/stack-chatwoot\.yml 2>\/dev\/null \| grep -F -- "\$1" >\/dev\/null; \}/);
+  assert.match(r.stdinSsh, /yml_tem_mapa "\$UNIDADE_CAIXAS"/);
 });
