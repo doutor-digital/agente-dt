@@ -87,6 +87,8 @@ export interface FollowUpArgs {
   ultimoDegrau: boolean;
   /** Título do cartão (a régua lê de graça na listagem das etapas): é dele que sai o nome do paciente. */
   tituloDoCartao?: string | null;
+  /** Chave `follow-up-um-cerebro`: o motivo por que o texto anterior deste degrau foi recusado (`texto-recusado:<motivo>`); só na nova tentativa. */
+  evitar?: string | null;
 }
 
 /**
@@ -226,6 +228,20 @@ export async function tratarTextoDaRegua(
   return semEmojiDaUnidade(guard.rewritten || guard.saudacao?.trocou || guard.diaDaSemana?.decisoes.some((d) => d.trocou) ? guard.text : tratado, unit).texto;
 }
 
+/** A linha da nova tentativa: o que o texto anterior afirmou sem ter como saber. */
+export function instrucaoParaEvitar(rotulo: string): string {
+  const o: Record<string, string> = {
+    'data-errada': 'uma data',
+    'hora-errada': 'um horário',
+    'dia-da-semana': 'um dia da semana',
+    'promessa-de-vaga': 'uma vaga ou um horário disponível',
+    'endereco-outro': 'um endereço ou cidade',
+    'link-de-fora': 'um link',
+  };
+  const motivo = rotulo.replace(/^texto-recusado:/, '');
+  return `Sua tentativa anterior foi descartada porque afirmava ${o[motivo] ?? 'um dado que você não tem'}. Não cite data, horário, dia da semana, endereço, link nem vaga: retome só pelo que o paciente contou e ofereça ver os horários.`;
+}
+
 export async function runAgentFollowUp(args: FollowUpArgs): Promise<string | null> {
   const unit = await prisma.unit.findUnique({ where: { id: args.unitId } });
   if (!unit) return null;
@@ -289,7 +305,7 @@ REGRAS:
   Ou você escreve o dado exato que está nas Fontes Oficiais, ou não fala dele.
 - Retome pelo que ELE contou: a queixa, a preferência, o que ficou pendente.
 ${regraDoNome(nome)}${regraDePagamento(unit)}
-${pedidosDeNome >= LIMITE_TENTATIVAS ? `- NÃO peça o nome: você já pediu ${pedidosDeNome} vezes e ele não deu. Siga sem.\n` : ''}${args.ultimoDegrau ? '- ESTA É A ÚLTIMA. Despeça-se com a porta aberta e NÃO faça pergunta.' : ''}
+${pedidosDeNome >= LIMITE_TENTATIVAS ? `- NÃO peça o nome: você já pediu ${pedidosDeNome} vezes e ele não deu. Siga sem.\n` : ''}${args.ultimoDegrau ? '- ESTA É A ÚLTIMA. Despeça-se com a porta aberta e NÃO faça pergunta.' : ''}${args.evitar ? `\n- ${instrucaoParaEvitar(args.evitar)}` : ''}
 
 Responda APENAS com o texto da mensagem, sem aspas e sem explicação.
 

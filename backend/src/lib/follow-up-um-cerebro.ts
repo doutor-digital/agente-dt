@@ -26,7 +26,7 @@ export const ID_FOLLOW_UP_UM_CEREBRO = 'follow-up-um-cerebro';
 export const AUTOMACAO_DA_SIMULACAO = ID_FOLLOW_UP_UM_CEREBRO;
 /** O texto recusado ganha mais uma tentativa (o modelo escreve de novo no próximo ciclo); na seguinte o degrau é pulado. */
 export const MAX_RECUSAS_POR_DEGRAU = 2;
-const VALIDADE_DAS_RECUSAS_MS = 24 * 3_600_000;
+const VALIDADE_DAS_RECUSAS_MS = 3_600_000;
 
 /** O desfecho do portão. Todo consumidor faz `switch (d.tipo)` exaustivo (ver `desfechoImpossivel`). */
 export type Decisao =
@@ -64,6 +64,8 @@ export const MOTIVOS_QUE_A_REGUA_JA_CONFERE: ReadonlySet<MotivoDeRecusa> = new S
  * Medido em 7 dias (1.076 degraus): conferir também sem consulta recusaria 52; assim, 24.
  */
 export const SO_COM_CONSULTA: ReadonlySet<MotivoDeRecusa> = new Set<MotivoDeRecusa>(['dia-da-semana', 'data-errada']);
+/** Data concreta escrita no texto (15/12, «15 de dezembro», «dia 15»): sem consulta, essa É invenção e continua recusada. */
+const DATA_EXPLICITA = /\d{1,2}\s*\/\s*\d{1,2}|\d{1,2}\s+de\s+(?:janeiro|fevereiro|mar[çc]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)|\bdia\s+\d{1,2}\b/i;
 
 export interface ContextoDoDegrau {
   slug: string;
@@ -94,8 +96,13 @@ export function fatosDoDegrau(c: ContextoDoDegrau): FatosDoTexto {
   };
 }
 
-/** Em memória: quantas vezes o texto deste degrau já foi recusado (um reinício zera; o pior é mais uma tentativa). */
-const recusasPorDegrau = new Map<string, { n: number; ate: number }>();
+/** Em memória (1 h): quantas vezes o texto deste degrau já foi recusado e por quê. Um reinício zera; o pior é mais uma tentativa. */
+const recusasPorDegrau = new Map<string, { n: number; ate: number; motivo: string }>();
+/** O motivo da última recusa deste degrau (para o agente não repetir o erro na nova tentativa); null = nenhuma vigente. */
+export function motivoDaRecusaAnterior(conversationId: string, indice: number, agora: number = Date.now()): string | null {
+  const r = recusasPorDegrau.get(`${conversationId}|${indice}`);
+  return r && r.ate > agora ? r.motivo : null;
+}
 export const esquecerRecusasDoDegrau = (): void => recusasPorDegrau.clear();
 
 function recusasVigentes(k: string, agora: number): number {
@@ -111,7 +118,8 @@ function recusasVigentes(k: string, agora: number): number {
 /** A decisão. PURA (a contagem de recusas é o único estado, e entra como número). */
 export function decidirDoDegrau(texto: string, c: ContextoDoDegrau, recusasAnteriores: number): Decisao {
   const r = recusarTexto(texto, fatosDoDegrau(c));
-  const motivos = r ? r.todos.filter((m) => !MOTIVOS_QUE_A_REGUA_JA_CONFERE.has(m) && (c.consulta || !SO_COM_CONSULTA.has(m))) : [];
+  const dataExplicita = DATA_EXPLICITA.test(texto);
+  const motivos = r ? r.todos.filter((m) => !MOTIVOS_QUE_A_REGUA_JA_CONFERE.has(m) && (c.consulta || !SO_COM_CONSULTA.has(m) || (m === 'data-errada' && dataExplicita))) : [];
   if (motivos.length === 0) return { tipo: 'mandar', motivo: 'o texto confere com a consulta e com os dados da unidade' };
   return { tipo: 'calar', motivo: rotuloDaRecusa(motivos[0]!), tentarDeNovo: recusasAnteriores + 1 < MAX_RECUSAS_POR_DEGRAU };
 }
@@ -161,9 +169,9 @@ export async function passarPeloPortaoDoDegrau(
   a: { unit: Pick<Unit, 'id' | 'slug' | 'businessHoursTimezone' | 'spineTimezone'>; leadId: number; conversationId: string; indice: number; texto: string },
   deps: DependenciasDoPortao = dependenciasReais,
 ): Promise<ResultadoDoPortao> {
-  const estado = deps.estado(a.unit.slug);
-  if (estado === 'desligado') return { decisao: MANDAR_COMO_SEMPRE, aplicar: MANDAR_COMO_SEMPRE };
   try {
+    const estado = deps.estado(a.unit.slug);
+    if (estado === 'desligado') return { decisao: MANDAR_COMO_SEMPRE, aplicar: MANDAR_COMO_SEMPRE };
     const agora = deps.agora();
     const [consulta, rede] = await Promise.all([deps.vinculo(a.unit.id, a.leadId, fusoDaUnidade(a.unit)), deps.rede()]);
     const chave = `${a.conversationId}|${a.indice}`;
@@ -171,7 +179,7 @@ export async function passarPeloPortaoDoDegrau(
     if (estado === 'ligado' && decisao.tipo === 'calar') {
       // só o LIGADO conta recusa: o papel não impede nada e não pode fazer o ligado desistir antes de tentar
       if (recusasPorDegrau.size > 5000) recusasPorDegrau.clear();
-      recusasPorDegrau.set(chave, { n: recusasVigentes(chave, agora.getTime()) + 1, ate: agora.getTime() + VALIDADE_DAS_RECUSAS_MS });
+      recusasPorDegrau.set(chave, { n: recusasVigentes(chave, agora.getTime()) + 1, ate: agora.getTime() + VALIDADE_DAS_RECUSAS_MS, motivo: decisao.motivo });
     } else if (decisao.tipo === 'mandar') {
       recusasPorDegrau.delete(chave);
     }

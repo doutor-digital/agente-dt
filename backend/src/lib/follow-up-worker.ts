@@ -17,7 +17,7 @@ import { unidadeSemAntecipado, type FlagsDePagamento } from '../agent/pagamento-
 import { sinalDaUnidade } from '../agent/prompt-composer.js';
 import { decisaoDaTrava, estadoDoJaEPaciente, pacienteNoCartao, type MotivoDePaciente } from './ja-e-paciente.js';
 import { registrarSimulacao } from './so-no-papel.js';
-import { desfechoImpossivel, passarPeloPortaoDoDegrau } from './follow-up-um-cerebro.js';
+import { desfechoImpossivel, motivoDaRecusaAnterior, passarPeloPortaoDoDegrau } from './follow-up-um-cerebro.js';
 
 const SWEEP_MS = 60_000;
 
@@ -581,6 +581,8 @@ async function enviarDegrau(
       intencao: degrau.intencao,
       ultimoDegrau: indice === totalDegraus - 1,
       tituloDoCartao,
+      // só existe depois de uma recusa do portão (chave ligada): sem ela é `null` e o prompt é o de sempre
+      evitar: motivoDaRecusaAnterior(conv.id, indice),
     });
     if (!texto) {
       await devolver();
@@ -599,7 +601,16 @@ async function enviarDegrau(
       case 'mandar':
         break;
       case 'calar':
-        if (portao.aplicar.tentarDeNovo) await devolver();
+        if (portao.aplicar.tentarDeNovo) {
+          await devolver();
+          return;
+        }
+        // 2ª recusa: o degrau fica pulado. Se era o ÚLTIMO, a escada fecha como se tivesse saído (parados e o carimbo «Sem resposta» dependem disto).
+        if (indice + 1 >= totalDegraus) {
+          await prisma.conversation.update({ where: { id: conv.id }, data: { followUpStoppedReason: MOTIVO_ESCADA_CONCLUIDA } });
+          carimbarContato(unit.id, leadId, { desfecho: 'sumiu' });
+          void carimbarSemResposta(unitCompleta, leadId, createKommoClient(unitCompleta));
+        }
         return;
       default:
         return desfechoImpossivel(portao.aplicar);

@@ -9,12 +9,14 @@ import { _esquecerOBancoParaTeste, _semearParaTeste } from './automacoes-estado.
 import {
   decidirDoDegrau,
   esquecerRecusasDoDegrau,
+  motivoDaRecusaAnterior,
   estadoDoPortaoDoFollowUp,
   passarPeloPortaoDoDegrau,
   registrarDecisaoDoDegrau,
   type Decisao,
   type DependenciasDoPortao,
 } from './follow-up-um-cerebro.js';
+import { instrucaoParaEvitar } from '../agent/follow-up.js';
 import type { UnidadeDaRede } from '../agent/rede-doutor-hernia.js';
 
 const gravadas: Array<{ kommoLeadId: number; automacao: string; alvo: string; acao: string; valor: string | null; motivo: string | null }> = [];
@@ -177,4 +179,25 @@ test('o registro guarda o TIPO em campo próprio (`valor`) e o motivo em `motivo
       [2, 'follow-up-um-cerebro', 'follow-up', 'pularia', 'calar', 'texto-recusado:data-errada'],
     ],
   );
+});
+
+test('sem consulta, a data CONCRETA continua recusada (só o dia da semana solto e «amanhã» passam)', () => {
+  assert.equal(decidirDoDegrau('Oi! Sua avaliação ficou para o dia 15/12, tudo certo?', ctx(), 0).tipo, 'calar');
+  assert.equal(decidirDoDegrau('Oi! Posso ver os horários de amanhã para você?', ctx(), 0).tipo, 'mandar');
+});
+
+test('a leitura do estado falhar também não para a régua', async () => {
+  const { d } = deps('ligado', { estado: () => { throw new Error('estado fora'); } });
+  assert.equal((await passar(DATA_INVENTADA, d)).aplicar.tipo, 'mandar');
+});
+
+test('nova tentativa: o agente recebe o motivo da recusa anterior — só no LIGADO; desligada e papel não deixam rastro', async () => {
+  await passar(DATA_INVENTADA, deps('desligado').d, 'c5', 0);
+  await passar(DATA_INVENTADA, deps('seco').d, 'c5', 0);
+  assert.equal(motivoDaRecusaAnterior('c5', 0), null);
+  await passar(DATA_INVENTADA, deps('ligado').d, 'c5', 0);
+  const m = motivoDaRecusaAnterior('c5', 0);
+  assert.match(m ?? '', /^texto-recusado:/);
+  assert.match(instrucaoParaEvitar(m!), /Não cite data, horário, dia da semana, endereço, link nem vaga/);
+  assert.equal(motivoDaRecusaAnterior('c5', 1), null);
 });
