@@ -45,6 +45,7 @@ export const FONTES = [
   // Atende
   'chatwoot_mensagens_lidas',
   'chatwoot_falas',
+  'chatwoot_anexos_lidos',
   'contexto_do_paciente',
 ] as const;
 export type NomeDaFonte = (typeof FONTES)[number];
@@ -72,6 +73,10 @@ export const DETALHES = [
   'substituida_pela_franquia',
   // Atende: a conversa abre com fala da equipe e o prompt começa sempre por fala do paciente
   'comeca_na_equipe',
+  // foto ou PDF do paciente neste turno que a leitura automática não leu: a Sofia recebe só o aviso «não foi possível ler»
+  'anexo_nao_lido',
+  // a lista não vai no prompt: o modelo a consulta por uma ferramenta (chave `modelos-inteligentes`); o prompt leva só um aviso de que ela existe
+  'por_ferramenta',
   // a unidade usa prompt único (escrito à mão): o compositor não leva esta fonte
   'prompt_unico',
 ] as const;
@@ -455,13 +460,18 @@ export const avaliarPresenca = (v: unknown): Omit<DadosDaFonte, 'ms'> => ({ situ
  */
 export function registrarLeituraDoChatwoot(
   coletor: ColetorDoContexto | null | undefined,
-  d: { lidas: number; juntas: number; enviadas: number; teto: number; pagina: number; ms: number },
+  d: { lidas: number; juntas: number; enviadas: number; teto: number; pagina: number; ms: number; anexos?: { total: number; lidos: number } },
 ): void {
   if (!coletor) return;
   const paginaCheia = d.lidas >= d.pagina;
   // Página cheia NÃO prova corte: o Chatwoot devolve uma página sem dizer se há mais. Só é falta com motivo para crer que algo ficou de fora; aqui não há, então fica «usada» e o
   // detalhe diz que pode haver mais (as falas cortadas pelo teto ou pela abertura da equipe, estas sim provadas, são `chatwoot_falas`).
   coletor.fonte('chatwoot_mensagens_lidas', { situacao: d.lidas === 0 ? 'vazia' : 'usada', quantidade: d.lidas, ms: d.ms, detalhe: paginaCheia ? 'pode_haver_mais' : null });
+  // Fotos e PDFs do paciente NESTE turno (a visão os lê e a leitura entra na fala): `usada` = todos lidos; `cortada` = alguns; `falhou` = nenhum (a Sofia recebeu só o aviso de que não foi possível ler)
+  if (d.anexos) {
+    const { total, lidos } = d.anexos;
+    coletor.fonte('chatwoot_anexos_lidos', total === 0 ? { situacao: 'vazia', quantidade: 0 } : lidos >= total ? { situacao: 'usada', quantidade: lidos, total } : { situacao: lidos === 0 ? 'falhou' : 'cortada', quantidade: lidos, total, detalhe: 'anexo_nao_lido' });
+  }
   const tetoAtingido = d.juntas > d.teto;
   // enviadas < juntas sem estourar o teto = a conversa abre com fala da equipe e o prompt começa sempre pelo paciente: também é corte, com o motivo dele
   const cortou = d.enviadas > 0 && d.enviadas < d.juntas;

@@ -386,6 +386,8 @@ export async function rodarTesteDaSofia(
      * Recebe quem registra as ações (aparecem em `actions`/`timeline`). Este módulo não importa nada de produção: a escolha é de fora.
      */
     ferramentas?: (base: { onCall: (a: SandboxAction) => void; tz: string }) => DynamicStructuredTool[];
+    /** Os nomes das ferramentas que `ferramentas` monta: o prompt não manda chamar nenhuma outra (o CRM não tem as do cartão do Kommo). Sem isto, o prompt é o de sempre. */
+    ferramentasDoCanal?: ReadonlySet<string>;
     /** Troca o aviso de «modo sandbox» que fecha o prompt (a conversa real do Chatwoot diz o que é de verdade e o que não é). */
     preambulo?: string;
     /** Voltas de ferramenta antes de desistir (padrão 5). */
@@ -427,6 +429,7 @@ export async function rodarTesteDaSofia(
     isFirstTurn: opts.contextoDoPrompt?.isFirstTurn ?? isFirstTurn,
     // com ferramentas de fora, as de campo do Kommo não existem: o prompt não manda chamá-las
     excludeLeadFieldRules: !!opts.ferramentas,
+    ferramentasDoCanal: opts.ferramentasDoCanal,
     aprendizadosExtras: opts.aprendizadosExtras,
     coletor: opts.coletor,
   });

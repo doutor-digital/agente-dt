@@ -24,7 +24,7 @@ import {
 import { listEnabledLessons } from '../services/lessons.service.js';
 import { avaliarLista, avaliarPresenca, medirFonte, type ColetorDoContexto, type DadosDaFonte } from '../lib/registro-do-contexto.js';
 import { renderFaltaParaAgendar } from './falta-para-agendar.js';
-import { ehClinicaParaSinalDeAlerta, renderSinalDeAlerta, travaDaRegraDeSinalDeAlerta, travaDoProntoSocorro, travarProntoSocorroPorLinha } from './sinal-de-alerta.js';
+import { CONDICAO_SINAL_DE_ALERTA, ehClinicaParaSinalDeAlerta, MOTIVO_DE_SINAL_NO_CRM, renderSinalDeAlerta, travaDaRegraDeSinalDeAlerta, travaDoProntoSocorro, travarProntoSocorroPorLinha } from './sinal-de-alerta.js';
 import { analisarRepeticao, pararDePedirNome, renderRepeticao, type Fala } from './repeticao.js';
 import { jaRespondidas, perguntaJaRespondidaLigada, renderJaRespondido, rotulosRespondidos } from './pergunta-respondida.js';
 import { renderPrecoDasSessoes, renderPrecoInsistido } from './preco-insistido.js';
@@ -86,7 +86,9 @@ import { automacaoLigada } from '../lib/automacoes-estado.js';
 import { roteiroDeConversaDaUnidade } from './roteiro-de-conversa.js';
 import { perfilDeEmojiDaUnidade, tirarEmojiNaoAutorizado } from './emoji-da-unidade.js';
 import { blocoOfertaDeRemarcar, oferecerNovoHorario } from '../lib/remarcar-oferta.js';
+import { ehTextoPadraoSemeado } from './prompt-padrao.js';
 import { jeitoDaConversa, renderConversaDireta, type JeitoDaConversa } from './conversa-direta.js';
+import { LINHA_DO_PROMPT } from './modelos-inteligentes.js';
 import { sorrisoColoridoLigado } from '../lib/carinha-antiga.js';
 import {
   FORMAS_NO_DIA,
@@ -1358,8 +1360,8 @@ export function conduzirDiretoNoRoteiro(texto: string): string {
 const FRASE_DE_EMOJI_DO_ROTEIRO = 'No máximo um emoji.';
 
 /** Os blocos de jeito de conversa da unidade: <roteiro_de_conversa> (chave `roteiro-conversao`) e <conversa_direta> (as três chaves de conversa-direta.ts), esta por último. Vazio com todas desligadas. */
-function renderConversaDiretaDaUnidade(unit: Unit): string {
-  const direta = renderConversaDireta(jeitoDaConversa(unit), { clinica: ehClinicaParaSinalDeAlerta(unit) });
+function renderConversaDiretaDaUnidade(unit: Unit, ferramentasDoCanal?: ReadonlySet<string>): string {
+  const direta = renderConversaDireta(jeitoDaConversa(unit), { clinica: ehClinicaParaSinalDeAlerta(unit), ...(canalTem(ferramentasDoCanal, 'atualizar_titulo_lead') ? {} : { semTitulo: true }), ...(canalTem(ferramentasDoCanal, 'resumir_lead_para_sdr') ? {} : { semResumo: true }) });
   // Chave `roteiro-conversao` (roteiro-de-conversa.ts): a ordem e o tamanho da conversa, sem nenhum fato novo. Vazio com a chave desligada.
   // Vem ANTES da conversa direta: o que está por último no prompt pesa mais, e `<conversa_direta>` (decisão do João) vence o roteiro.
   // Chave `emoji-da-unidade`: o roteiro diz «No máximo um emoji»; numa unidade que proíbe emoji ele vira «Sem emoji».
@@ -1368,9 +1370,17 @@ function renderConversaDiretaDaUnidade(unit: Unit): string {
   return [roteiroDaUnidade, direta].filter(Boolean).join('\n\n');
 }
 
-function renderConversao(unit: Unit): string {
+function renderConversao(unit: Unit, ferramentasDoCanal?: ReadonlySet<string>): string {
   const valores = valoresAprovados(unit);
   if (valores.length === 0) return '';
+  // Sinal de alerta na tabela de estados. No CRM (sem `resumir_lead_para_sdr` nem `sinalDeAlerta` no `pausar_ia`) a ordem é só a passagem com o motivo, que lá é onde a urgência aparece.
+  const sinalNaTabela = canalTem(ferramentasDoCanal, 'resumir_lead_para_sdr')
+    ? `  sinal de alerta clínico      →  acolher em UMA frase e PARAR: resumir e
+                                  pausar_ia com sinalDeAlerta: true. Nunca
+                                  sugira pronto-socorro (ver o bloco sinal_de_alerta)`
+    : `  sinal de alerta clínico      →  acolher em UMA frase e PARAR: pausar_ia com
+                                  o motivo (${MOTIVO_DE_SINAL_NO_CRM}).
+                                  Nunca sugira pronto-socorro (ver o bloco sinal_de_alerta)`;
   const precoAncora = `R$ ${valores[valores.length - 1]}`;
   const precoPix = `R$ ${valores[0]}`;
   // Unidade sem pagamento antecipado (Timbó): não existe "à vista no PIX" nem valor menor — a consulta é paga no dia.
@@ -1613,9 +1623,7 @@ ${tabelaInicio}  escolheu horário             →  ${comTaxa ? 'pedir a taxa de
   agendou                      →  confirmar em bloco e proteger o comparecimento
   objeção em qualquer ponto    →  acolher, reenquadrar, e VOLTAR ao movimento
                                   que estava fazendo — não recomece do zero
-  sinal de alerta clínico      →  acolher em UMA frase e PARAR: resumir e
-                                  pausar_ia com sinalDeAlerta: true. Nunca
-                                  sugira pronto-socorro (ver o bloco sinal_de_alerta)
+${sinalNaTabela}
 
 Não pule etapas para acelerar. Cada uma existe porque a seguinte não funciona
 sem ela — e pular é o que faz a conversa travar em "vou pensar".
@@ -1739,7 +1747,12 @@ Na dúvida, PREFIRA confirmar depois a inventar agora: um "vou confirmar" nunca 
   );
 }
 
-function renderCollectName(unit: Unit): string {
+/** Esta ferramenta existe no canal que vai ler o prompt? `undefined` = canal sem restrição (o caminho do Kommo): todas valem, como sempre. */
+function canalTem(ferramentasDoCanal: ReadonlySet<string> | undefined, nome: string): boolean {
+  return !ferramentasDoCanal || ferramentasDoCanal.has(nome);
+}
+
+function renderCollectName(unit: Unit, ferramentasDoCanal?: ReadonlySet<string>): string {
   if (!unit.collectNameEnabled) return '';
   // Chave `nome-na-hora-de-marcar`: o pedido do nome mora no bloco <conversa_direta> (junto da escolha do horário).
   if (jeitoDaConversa(unit).nomeNaHoraDeMarcar) return '';
@@ -1750,10 +1763,15 @@ function renderCollectName(unit: Unit): string {
     : perfil.semEmoji
       ? '- Se ainda NÃO souber o nome, sua PRIMEIRA mensagem deve abrir com saudação calorosa + pergunta pelo nome. Ex: "Oiê! Que bom te receber! Como posso te chamar?" (varie as palavras, não soe robótico).\n'
       : '- Se ainda NÃO souber o nome, sua PRIMEIRA mensagem deve abrir com saudação calorosa + 1-2 emojis + pergunta pelo nome. Ex: "Oiê! 😊 Que bom te receber! Como posso te chamar?" (varie as palavras, não soe robótico).\n';
-  return xmlBlock('coleta_nome', `(PROATIVA — ALTA PRIORIDADE)
-${saudacaoDoNome}- Assim que o paciente disser o nome, chame IMEDIATAMENTE atualizar_titulo_lead({ nome: "<Nome>" }) — passe SÓ o nome (o sistema adiciona a data, vira "<Nome> DD/MM/YYYY"). Silencioso, não comente.
+  // O título do cartão é do Kommo: no canal que não tem `atualizar_titulo_lead` (o CRM/Chatwoot) o prompt não manda chamá-la — mandar levou a Sofia a escrever ao
+  // paciente o raciocínio sobre a ferramenta que não existe (conversa 2854 da caixa 10, 09/12/2026). Com ela (Kommo) o texto é o de sempre, byte a byte.
+  const usoDoNome = canalTem(ferramentasDoCanal, 'atualizar_titulo_lead')
+    ? `- Assim que o paciente disser o nome, chame IMEDIATAMENTE atualizar_titulo_lead({ nome: "<Nome>" }) — passe SÓ o nome (o sistema adiciona a data, vira "<Nome> DD/MM/YYYY"). Silencioso, não comente.
 - Sequência obrigatória: (1) chamar a tool com o nome, (2) só então responder usando o nome. NUNCA use o nome em texto antes de chamar a tool no mesmo turno.
-- Depois, use o nome com moderação (1 a cada 2-3 mensagens).
+- Depois, use o nome com moderação (1 a cada 2-3 mensagens).`
+    : '- Assim que o paciente disser o nome, passe a chamá-lo por ele, com moderação (1 a cada 2-3 mensagens).';
+  return xmlBlock('coleta_nome', `(PROATIVA — ALTA PRIORIDADE)
+${saudacaoDoNome}${usoDoNome}
 - NO MÁXIMO 2 PEDIDOS na conversa inteira. Recusou, ignorou, respondeu outra coisa (contou da dor, perguntou o preço,
   mandou o anúncio de novo) — cada vez conta. Depois do 2º pedido sem nome, siga sem ele e NUNCA peça de novo, nem
   no meio de outra pergunta. O nome completo para marcar a consulta é outra coisa: esse você pede na hora de marcar.`);
@@ -1792,8 +1810,11 @@ function renderFollowUp(unit: Unit): string {
   ${msg ? `"${msg}"` : '"Sem pressão, fica à vontade. Te chamo daqui ${unit.followUpAfterHours}h pra ver se posso ajudar em algo, ok?"'}`);
 }
 
-function renderTemplates(templates: MessageTemplate[]): string {
+function renderTemplates(templates: MessageTemplate[], porFerramenta?: boolean): string {
   if (templates.length === 0) return '';
+  // Chave `modelos-inteligentes` LIGADA: a Sofia consulta os modelos pela ferramenta (agent/modelos-inteligentes.ts) e o prompt só avisa que eles existem. O grafo só pede isto
+  // quando a ferramenta FOI oferecida neste turno (`modelosPorFerramenta`): quem monta o prompt sem grafo (prévia do console, eval) e o turno em que a ferramenta não veio mantêm a lista de sempre.
+  if (porFerramenta) return LINHA_DO_PROMPT;
   const lines = templates.map((t, i) => {
     const kws = t.triggerKeywords.length ? `[gatilhos: ${t.triggerKeywords.join(', ')}]` : '[sem gatilho fixo]';
     return `${i + 1}. ${t.name} ${kws}\n   "${t.response.replace(/\n/g, ' ').slice(0, 280)}"`;
@@ -1959,14 +1980,35 @@ interface ActionLike {
   notes?: string | null;
 }
 
-function humanizeAction(action: ActionLike): string {
+/** A ferramenta do Kommo que cada tipo de passo manda chamar e que o CRM não tem (`aplicar_tag`, `mover_etapa` e `pausar_ia` o CRM tem). */
+const FERRAMENTA_DO_PASSO_DO_KOMMO: Readonly<Record<string, string>> = {
+  summarize_to_note: 'resumir_lead_para_sdr',
+  create_task: 'criar_tarefa',
+  assign_responsible: 'atribuir_responsavel',
+  remove_tag: 'remover_tag',
+  set_lead_value: 'definir_valor_lead',
+  mark_lead_status: 'fechar_lead',
+  move_pipeline: 'mover_funil',
+};
+
+/** A regra tinha passos, mas todos chamam ferramenta que o canal não tem: não há o que mandar a Sofia fazer. */
+const SEM_PASSO_NO_CANAL = Symbol('sem-passo-no-canal');
+
+function humanizeAction(action: ActionLike, ferramentasDoCanal?: ReadonlySet<string>): string | typeof SEM_PASSO_NO_CANAL {
   const arr = Array.isArray(action.actions) ? (action.actions as Array<{ kind: string; params: Record<string, unknown> }>) : [];
-  const steps =
+  const todos =
     arr.length > 0
       ? arr
       : action.actionKind
         ? [{ kind: action.actionKind, params: (action.actionParams as Record<string, unknown>) ?? {} }]
         : [];
+  // Canal sem a ferramenta do passo (o CRM não tem resumo ao SDR, tarefa, responsável…): o passo sai; sobrando nenhum, a regra sai (ver renderActions).
+  const steps = todos.filter((s) => { const f = FERRAMENTA_DO_PASSO_DO_KOMMO[s.kind]; return !f || canalTem(ferramentasDoCanal, f); });
+  if (todos.length > 0 && steps.length === 0) {
+    // Regra de SINAL DE ALERTA nunca sai do prompt por ter ficado sem passo: sobra a passagem à equipe, que o canal tem.
+    if (CONDICAO_SINAL_DE_ALERTA.test(action.conditionDescription)) return `chame pausar_ia com o motivo (${MOTIVO_DE_SINAL_NO_CRM})`;
+    return SEM_PASSO_NO_CANAL;
+  }
   if (steps.length === 0) return 'sem ação configurada';
   if (steps.length === 1) return humanizeActionStep(steps[0]);
   const parts = steps.map((s, i) => `(${i + 1}) ${humanizeActionStep(s)}`);
@@ -1989,33 +2031,51 @@ function isPureGuardRule(action: ActionLike): boolean {
  *
  * O que está aqui é exatamente o que saiu de lá; nenhuma regra perdeu instrução.
  */
-const MOLDURA_DAS_ACOES = `- Detecte a situação e dispare TODAS as ações da regra (via tools), juntas no mesmo turno.
+/**
+ * A moldura é uma só; a linha do «TRANSFIRA» muda no canal que não tem `resumir_lead_para_sdr` (o CRM): lá o resumo para a equipe sai sozinho na nota da passagem,
+ * escrita pelo sistema, e `pausar_ia` leva o motivo. Sem a restrição (Kommo) o texto é o de sempre, byte a byte.
+ */
+function molduraDasAcoes(ferramentasDoCanal?: ReadonlySet<string>): string {
+  const transfira = canalTem(ferramentasDoCanal, 'resumir_lead_para_sdr')
+    ? `- "TRANSFIRA" — chame resumir_lead_para_sdr e SÓ DEPOIS pausar_ia, nessa ordem e sem pedir
+  confirmação. Nunca pule o resumo: é ele que entrega o contexto pra pessoa que vai assumir.`
+    : '- "TRANSFIRA" — chame pausar_ia com o motivo, sem pedir confirmação. O resumo para a equipe sai sozinho na nota da passagem.';
+  return `- Detecte a situação e dispare TODAS as ações da regra (via tools), juntas no mesmo turno.
 - Ações silenciosas — não anuncie (tag, etapa, transferência, resumo, tarefa, pausa).
 - "ORIENTE: X" — escreva a resposta DESTE turno seguindo X. Use SUAS palavras, não copie
   literalmente; respeite a intenção, o conteúdo e qualquer lógica condicional ("se X então Y")
   que a orientação trouxer; mantenha o tom da persona (sem ficar formal demais nem robótico).
-- "TRANSFIRA" — chame resumir_lead_para_sdr e SÓ DEPOIS pausar_ia, nessa ordem e sem pedir
-  confirmação. Nunca pule o resumo: é ele que entrega o contexto pra pessoa que vai assumir.
+${transfira}
 - Itens numerados dentro de uma regra: dispare na ordem escrita.`;
+}
 
-function renderActions(actions: UnitAction[]): string {
+/** «N. Quando <condição>, <ações>» por regra. No canal sem a ferramenta de todos os passos de uma regra, a regra não entra e a numeração segue sem buraco. */
+function linhasDasRegras(regras: ActionLike[], ferramentasDoCanal?: ReadonlySet<string>): string[] {
+  const linhas: string[] = [];
+  for (const a of regras) {
+    const acao = humanizeAction(a, ferramentasDoCanal);
+    if (acao === SEM_PASSO_NO_CANAL) continue;
+    linhas.push(`${linhas.length + 1}. Quando ${a.conditionDescription.trim()}, ${acao}${travaDaRegraDeSinalDeAlerta(a.conditionDescription, { semResumo: !canalTem(ferramentasDoCanal, 'resumir_lead_para_sdr') })}`);
+  }
+  return linhas;
+}
+
+function renderActions(actions: UnitAction[], ferramentasDoCanal?: ReadonlySet<string>): string {
   const visible = actions.filter((a) => !isPureGuardRule(a));
   if (visible.length === 0) return '';
   // `notes` é recado de operador pra operador ("Objeção preço.", "RED FLAG: urgência
   // + transferência.") — repete a condição que já está na linha e não diz nada novo
   // ao modelo. Continua no banco, para quem edita a regra no console.
-  const lines = visible.map(
-    (a, i) => `${i + 1}. Quando ${a.conditionDescription.trim()}, ${humanizeAction(a)}${travaDaRegraDeSinalDeAlerta(a.conditionDescription)}`,
-  );
-  return xmlBlock('acoes', `${MOLDURA_DAS_ACOES}\n\n${lines.join('\n\n')}`);
+  const lines = linhasDasRegras(visible, ferramentasDoCanal);
+  if (lines.length === 0) return '';
+  return xmlBlock('acoes', `${molduraDasAcoes(ferramentasDoCanal)}\n\n${lines.join('\n\n')}`);
 }
 
-function renderGlobalActions(actions: GlobalAction[]): string {
+function renderGlobalActions(actions: GlobalAction[], ferramentasDoCanal?: ReadonlySet<string>): string {
   const visible = actions.filter((a) => !isPureGuardRule(a));
   if (visible.length === 0) return '';
-  const lines = visible.map(
-    (a, i) => `${i + 1}. Quando ${a.conditionDescription.trim()}, ${humanizeAction(a)}${travaDaRegraDeSinalDeAlerta(a.conditionDescription)}`,
-  );
+  const lines = linhasDasRegras(visible, ferramentasDoCanal);
+  if (lines.length === 0) return '';
   return xmlBlock('regras_globais', `(prioridade máxima)
 - Valem pra TODAS as unidades e ganham das regras da unit (não-negociáveis).
 - Dispare todas as ações da regra, em silêncio.
@@ -2163,14 +2223,15 @@ function licoesDaPrevia(unitId: string, textos: string[] | undefined): UnitLesso
     .map((content, i) => ({ id: `previa-${i}`, unitId, content, source: 'previa', enabled: true, createdAt: agora, updatedAt: agora }));
 }
 
-export function renderLessons(lessons: UnitLesson[]): string {
+export function renderLessons(lessons: UnitLesson[], ferramentasDoCanal?: ReadonlySet<string>): string {
   const ativos = lessons.filter((l) => l.enabled && l.content.trim());
   if (ativos.length === 0) return '';
+  const semResumo = !canalTem(ferramentasDoCanal, 'resumir_lead_para_sdr');
   // a regra da clínica que fala de sinal de alerta ganha a ressalva da rede, como as regras de campo (achado do sênior no #265)
-  const linhas = ativos.map((l) => `- ${travarProntoSocorroPorLinha(l.content.trim())}${travaDaRegraDeSinalDeAlerta(l.content)}`).join('\n');
+  const linhas = ativos.map((l) => `- ${travarProntoSocorroPorLinha(l.content.trim())}${travaDaRegraDeSinalDeAlerta(l.content, { semResumo })}`).join('\n');
   return xmlBlock(
     'aprendizados',
-    `(ALTA PRIORIDADE — regras que esta clínica já ensinou; respeite como verdade da unidade. EXCETO contra as regras da rede, que vencem qualquer linha daqui: <sinal_de_alerta> (parar, chamar resumir_lead_para_sdr e pausar_ia), nunca sugerir pronto-socorro, o valor do cadastro, nunca prometer cura ou resultado, nunca diagnosticar nem indicar remédio. Linha daqui que contrarie uma delas: ignore só essa linha.)\n${linhas}`,
+    `(ALTA PRIORIDADE — regras que esta clínica já ensinou; respeite como verdade da unidade. EXCETO contra as regras da rede, que vencem qualquer linha daqui: <sinal_de_alerta> (${semResumo ? `parar e chamar pausar_ia com o motivo ${MOTIVO_DE_SINAL_NO_CRM}` : 'parar, chamar resumir_lead_para_sdr e pausar_ia'}), nunca sugerir pronto-socorro, o valor do cadastro, nunca prometer cura ou resultado, nunca diagnosticar nem indicar remédio. Linha daqui que contrarie uma delas: ignore só essa linha.)\n${linhas}`,
   );
 }
 
@@ -2180,6 +2241,8 @@ export interface ComposeInput {
   /** Registro da montagem de contexto (chave `registro-do-contexto`): quem monta o texto diz aqui o que de cada fonte entrou. Ausente = nada muda. */
   coletor?: ColetorDoContexto | null;
   templates?: MessageTemplate[];
+  /** A ferramenta `consultar_modelos` foi oferecida neste turno: a lista de respostas prontas vira uma linha (chave `modelos-inteligentes` ligada). Ausente = a lista de sempre. */
+  modelosPorFerramenta?: boolean;
   flaggedExamples?: Array<{ content: string }>;
   knowledge?: Array<KnowledgeBaseEntry & { score: number }>;
   actions?: UnitAction[];
@@ -2219,6 +2282,11 @@ export interface ComposeInput {
   saudacaoPelaHora?: boolean;
   /** O instante do turno. O grafo fixa um por turno, para a hora não mudar entre as voltas das ferramentas. Padrão: agora. */
   agora?: Date;
+  /**
+   * As ferramentas que o canal que vai ler o prompt TEM (o CRM/Chatwoot: `FERRAMENTAS_DO_CHATWOOT`). Ausente = canal sem restrição (o caminho do Kommo): o prompt é o de sempre.
+   * Com ela, o prompt não manda chamar o que o canal não tem (hoje: o título do lead em `<coleta_nome>` e na `conversa-direta`, os passos das regras da unidade e a ordem de resumo+pausa do sinal de alerta; o teste `prompt-canal-crm-ferramentas.test.ts` lista o que ainda cita). Também com ela, o texto PADRÃO semeado do AgentConfig não entra em `<instrucoes_extras>` (ver `escolherBase`).
+   */
+  ferramentasDoCanal?: ReadonlySet<string>;
 }
 
 /**
@@ -2820,15 +2888,24 @@ export function renderConversationContext(_leadId: number, telefone?: string | n
 export function escolherBase(
   unit: Unit,
   agentConfigPrompt: string | undefined,
+  ferramentasDoCanal?: ReadonlySet<string>,
 ): string | undefined {
   const daUnidade = unit.systemPrompt?.trim();
   const doConfig = agentConfigPrompt?.trim();
   const ligado = automacaoLigada(unit.slug, 'prompt-da-unidade', process.env.PROMPT_DA_UNIDADE_SLUGS);
 
+  // Canal com lista de ferramentas (o CRM/Chatwoot; o Kommo não passa): o texto PADRÃO do AgentConfig («agente de qualificação de leads do CRM Kommo»,
+  // «chame UMA tool (aplicar_tag, mover_etapa…)», «responda em UMA frase explicando o que fez») é escrito para o Kommo e manda o modelo narrar o que fez e
+  // chamar o que o canal não tem: no CRM ele não entra (o atual e a versão anterior, que 5 unidades têm salva). Só eles, e só por igualdade exata (depois do `trim`): o que a clínica escreveu no config entra como sempre.
+  // Também não entra o manual da unidade NO LUGAR dele: quem decide que o manual vale no CRM é a chave `prompt-da-unidade`, não o texto padrão ter saído.
+  const configPadraoNoCanal = ferramentasDoCanal !== undefined && ehTextoPadraoSemeado(doConfig);
+  if (configPadraoNoCanal && !ligado) return undefined;
+  const configDaClinica = configPadraoNoCanal ? undefined : doConfig;
+
   // Fora do piloto, nada muda. Dentro dele, o manual da unidade ganha — e se
   // ela não tiver manual nenhum, cai no config em vez de ficar sem instrução.
   // O manual e o config podem mandar "pronto-atendimento": a ressalva da rede vai na linha (ver sinal-de-alerta.ts).
-  const base = ligado ? daUnidade || doConfig || undefined : doConfig || daUnidade || undefined;
+  const base = ligado ? daUnidade || configDaClinica || undefined : configDaClinica || daUnidade || undefined;
   // Chave `nome-por-turno`: o manual também pode ter o nome escrito à mão; a unidade do turno diz qual vale agora. Sem nome aplicado, o texto passa intacto.
   return base === undefined ? undefined : reescreverNome(travarProntoSocorroPorLinha(base), nomeAplicadoNaUnidade(unit));
 }
@@ -2838,12 +2915,13 @@ export function composeFlattenedPrompt(input: ComposeInput): string {
     unit,
     agentConfigPrompt,
     templates = [],
+    modelosPorFerramenta,
     actions = [],
     globalActions = [],
     leadFieldRules = [],
   } = input;
 
-  const customBase = escolherBase(unit, agentConfigPrompt);
+  const customBase = escolherBase(unit, agentConfigPrompt, input.ferramentasDoCanal);
 
   const blocks: string[] = [];
   blocks.push(renderPersona(unit, input.redeDeUnidades));
@@ -2857,14 +2935,14 @@ export function composeFlattenedPrompt(input: ComposeInput): string {
   blocks.push(xmlBlock('calendario', renderCalendario(new Date(), fusoDaUnidade(unit))));
 
   const featureBlocks = [
-    renderCollectName(unit),
+    renderCollectName(unit, input.ferramentasDoCanal),
     renderCollectSource(unit),
     renderQualification(unit),
-    renderConversao(unit),
+    renderConversao(unit, input.ferramentasDoCanal),
     renderKnockout(unit),
     renderAutoChecagem(unit),
     renderTriage(unit),
-    renderSinalDeAlerta(unit, { semPerguntar: jeitoDaConversa(unit).semPerguntaDeAlerta }),
+    renderSinalDeAlerta(unit, { semPerguntar: jeitoDaConversa(unit).semPerguntaDeAlerta, semResumo: !canalTem(input.ferramentasDoCanal, 'resumir_lead_para_sdr') }),
     renderHandoff(unit),
     renderPipelineIntents(unit),
     renderAgenda(unit),
@@ -2874,19 +2952,19 @@ export function composeFlattenedPrompt(input: ComposeInput): string {
     renderBusinessHours(unit),
     renderFollowUp(unit),
     // Chaves de conversa curta (Timbó, 11/11/2026): por último, porque vale mais que o resto (conversa-direta.ts).
-    renderConversaDiretaDaUnidade(unit),
+    renderConversaDiretaDaUnidade(unit, input.ferramentasDoCanal),
   ].filter((b) => b.trim().length > 0);
   if (featureBlocks.length > 0) {
     blocks.push(xmlBlock('comportamentos_ativados', featureBlocks.join('\n\n')));
   }
 
-  const globalActionsBlock = renderGlobalActions(globalActions);
+  const globalActionsBlock = renderGlobalActions(globalActions, input.ferramentasDoCanal);
   if (globalActionsBlock) blocks.push(globalActionsBlock);
-  const actionsBlock = renderActions(actions);
+  const actionsBlock = renderActions(actions, input.ferramentasDoCanal);
   if (actionsBlock) blocks.push(actionsBlock);
   const leadFieldsBlock = renderLeadFieldRules(leadFieldRules, unit.slug);
   if (leadFieldsBlock) blocks.push(leadFieldsBlock);
-  const templatesBlock = renderTemplates(templates);
+  const templatesBlock = renderTemplates(templates, modelosPorFerramenta);
   if (templatesBlock) blocks.push(templatesBlock);
   const redeBlock = renderDoutorHernia(unit, input.redeDeUnidades);
   if (redeBlock) blocks.push(redeBlock);
@@ -2922,6 +3000,7 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
     unit,
     agentConfigPrompt,
     templates = [],
+    modelosPorFerramenta,
     flaggedExamples = [],
     knowledge = [],
     actions = [],
@@ -2937,7 +3016,7 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
     outraSofia = [],
   } = input;
 
-  const customBase = escolherBase(unit, agentConfigPrompt);
+  const customBase = escolherBase(unit, agentConfigPrompt, input.ferramentasDoCanal);
   const doHistorico = blocosDoHistorico(unit, input.historico, leadMemory?.facts as Record<string, unknown> | null | undefined, input.agora);
 
   if (unit.singlePromptMode) {
@@ -2955,7 +3034,7 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
     };
     if (customBase) single.push(customBase);
     // O prompt único é escrito à mão: as chaves de conversa curta entram logo depois dele, para valer mais (conversa-direta.ts).
-    const conversaDiretaSingle = renderConversaDiretaDaUnidade(unit);
+    const conversaDiretaSingle = renderConversaDiretaDaUnidade(unit, input.ferramentasDoCanal);
     if (conversaDiretaSingle) single.push(conversaDiretaSingle);
     // ANTES de qualquer bloco do turno (memória, outra Sofia…): `pushVS` marca o corte do cache e o que vem depois sairia do prefixo cacheável.
     single.push(xmlBlock('identidade_da_ia', renderIdentidadeIA(unit)));
@@ -3023,14 +3102,14 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
   blocks.push(xmlBlock('calendario', renderCalendario(input.agora ?? new Date(), fusoDaUnidade(unit))));
 
   const featureBlocks = [
-    renderCollectName(unit),
+    renderCollectName(unit, input.ferramentasDoCanal),
     renderCollectSource(unit),
     renderQualification(unit),
-    renderConversao(unit),
+    renderConversao(unit, input.ferramentasDoCanal),
     renderKnockout(unit),
     renderAutoChecagem(unit),
     renderTriage(unit),
-    renderSinalDeAlerta(unit, { semPerguntar: jeitoDaConversa(unit).semPerguntaDeAlerta }),
+    renderSinalDeAlerta(unit, { semPerguntar: jeitoDaConversa(unit).semPerguntaDeAlerta, semResumo: !canalTem(input.ferramentasDoCanal, 'resumir_lead_para_sdr') }),
     renderHandoff(unit),
     renderPipelineIntents(unit),
     renderAgenda(unit),
@@ -3040,14 +3119,14 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
     renderBusinessHours(unit),
     renderFollowUp(unit),
     // Chaves de conversa curta (Timbó, 11/11/2026): por último, porque vale mais que o resto (conversa-direta.ts).
-    renderConversaDiretaDaUnidade(unit),
+    renderConversaDiretaDaUnidade(unit, input.ferramentasDoCanal),
   ].filter((b) => b.trim().length > 0);
 
   if (featureBlocks.length > 0) {
     blocks.push(xmlBlock('comportamentos_ativados', featureBlocks.join('\n\n')));
   }
 
-  const lessonsBlock = renderLessons(lessons);
+  const lessonsBlock = renderLessons(lessons, input.ferramentasDoCanal);
   input.coletor?.confirmar('licoes', !!lessonsBlock);
   // O que ainda impede esta conversa de virar consulta. Sai dos fatos que a
   // própria IA grava; sem isso ela sabe o que já foi dito e não o que falta.
@@ -3073,17 +3152,18 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
     pushV(renderConversationContext(leadId, telefone));
   }
 
-  const globalActionsBlock = renderGlobalActions(globalActions);
+  const globalActionsBlock = renderGlobalActions(globalActions, input.ferramentasDoCanal);
   if (globalActionsBlock) blocks.push(globalActionsBlock);
 
-  const actionsBlock = renderActions(actions);
+  const actionsBlock = renderActions(actions, input.ferramentasDoCanal);
   if (actionsBlock) blocks.push(actionsBlock);
 
   const leadFieldsBlock = renderLeadFieldRules(leadFieldRules, unit.slug);
   if (leadFieldsBlock) blocks.push(leadFieldsBlock);
 
-  const templatesBlock = renderTemplates(templates);
-  input.coletor?.confirmar('modelos_de_mensagem', !!templatesBlock);
+  const templatesBlock = renderTemplates(templates, modelosPorFerramenta);
+  // chave `modelos-inteligentes`: com a ferramenta oferecida o prompt leva só uma linha e a lista fica fora dele (a consulta é pela ferramenta): não é «usada»
+  input.coletor?.confirmar('modelos_de_mensagem', !!templatesBlock && !modelosPorFerramenta, modelosPorFerramenta ? { detalheSeVazia: 'por_ferramenta' } : {});
   if (templatesBlock) blocks.push(templatesBlock);
 
   // Depois das regras e modelos da unidade: o que ele diz sobre "Dra." e "avaliação" vale acima deles.
@@ -3143,6 +3223,7 @@ export function composeSystemPromptParts(input: ComposeInput): {
     unit,
     agentConfigPrompt,
     templates = [],
+    modelosPorFerramenta,
     flaggedExamples = [],
     knowledge = [],
     actions = [],
@@ -3159,7 +3240,7 @@ export function composeSystemPromptParts(input: ComposeInput): {
     userMessage,
   } = input;
 
-  const customBase = escolherBase(unit, agentConfigPrompt);
+  const customBase = escolherBase(unit, agentConfigPrompt, input.ferramentasDoCanal);
   const doHistorico = blocosDoHistorico(unit, input.historico, leadMemory?.facts as Record<string, unknown> | null | undefined, input.agora);
 
   // Estes três mudam POR UNIDADE, não por paciente: o calendário vira uma vez
@@ -3172,7 +3253,7 @@ export function composeSystemPromptParts(input: ComposeInput): {
   porUnidade.push(xmlBlock('calendario', renderCalendario(input.agora ?? new Date(), fusoDaUnidade(unit))));
   const ondeFica = renderOndeFica(unit);
   if (ondeFica) porUnidade.push(ondeFica);
-  const lessonsBlock = renderLessons(lessons);
+  const lessonsBlock = renderLessons(lessons, input.ferramentasDoCanal);
   input.coletor?.confirmar('licoes', !!lessonsBlock);
   if (lessonsBlock) porUnidade.push(lessonsBlock);
 
@@ -3246,7 +3327,7 @@ export function composeSystemPromptParts(input: ComposeInput): {
     const semAgenda = renderSemAgenda(unit);
     // As chaves de conversa curta (conversa-direta.ts) logo depois do prompt escrito à mão, para valerem mais que ele.
     return {
-      cacheable: [(customBase ?? '').trim(), renderConversaDiretaDaUnidade(unit), redeBlock, renderNaoPaciente(), xmlBlock('identidade_da_ia', renderIdentidadeIA(unit))].filter(Boolean).join('\n\n'),
+      cacheable: [(customBase ?? '').trim(), renderConversaDiretaDaUnidade(unit, input.ferramentasDoCanal), redeBlock, renderNaoPaciente(), xmlBlock('identidade_da_ia', renderIdentidadeIA(unit))].filter(Boolean).join('\n\n'),
       dynamic: [...porUnidade, ...(semAgenda ? [semAgenda] : []), ...dynamic].join('\n\n'),
     };
   }
@@ -3262,14 +3343,14 @@ export function composeSystemPromptParts(input: ComposeInput): {
   cache.push(renderNaoPaciente());
 
   const featureBlocks = [
-    renderCollectName(unit),
+    renderCollectName(unit, input.ferramentasDoCanal),
     renderCollectSource(unit),
     renderQualification(unit),
-    renderConversao(unit),
+    renderConversao(unit, input.ferramentasDoCanal),
     renderKnockout(unit),
     renderAutoChecagem(unit),
     renderTriage(unit),
-    renderSinalDeAlerta(unit, { semPerguntar: jeitoDaConversa(unit).semPerguntaDeAlerta }),
+    renderSinalDeAlerta(unit, { semPerguntar: jeitoDaConversa(unit).semPerguntaDeAlerta, semResumo: !canalTem(input.ferramentasDoCanal, 'resumir_lead_para_sdr') }),
     renderHandoff(unit),
     renderPipelineIntents(unit),
     renderAgenda(unit),
@@ -3279,20 +3360,21 @@ export function composeSystemPromptParts(input: ComposeInput): {
     renderBusinessHours(unit),
     renderFollowUp(unit),
     // Chaves de conversa curta (Timbó, 11/11/2026): por último, porque vale mais que o resto (conversa-direta.ts).
-    renderConversaDiretaDaUnidade(unit),
+    renderConversaDiretaDaUnidade(unit, input.ferramentasDoCanal),
   ].filter((b) => b.trim().length > 0);
   if (featureBlocks.length > 0) {
     cache.push(xmlBlock('comportamentos_ativados', featureBlocks.join('\n\n')));
   }
 
-  const globalActionsBlock = renderGlobalActions(globalActions);
+  const globalActionsBlock = renderGlobalActions(globalActions, input.ferramentasDoCanal);
   if (globalActionsBlock) cache.push(globalActionsBlock);
-  const actionsBlock = renderActions(actions);
+  const actionsBlock = renderActions(actions, input.ferramentasDoCanal);
   if (actionsBlock) cache.push(actionsBlock);
   const leadFieldsBlock = renderLeadFieldRules(leadFieldRules, unit.slug);
   if (leadFieldsBlock) cache.push(leadFieldsBlock);
-  const templatesBlock = renderTemplates(templates);
-  input.coletor?.confirmar('modelos_de_mensagem', !!templatesBlock);
+  const templatesBlock = renderTemplates(templates, modelosPorFerramenta);
+  // chave `modelos-inteligentes`: com a ferramenta oferecida o prompt leva só uma linha e a lista fica fora dele (a consulta é pela ferramenta): não é «usada»
+  input.coletor?.confirmar('modelos_de_mensagem', !!templatesBlock && !modelosPorFerramenta, modelosPorFerramenta ? { detalheSeVazia: 'por_ferramenta' } : {});
   if (templatesBlock) cache.push(templatesBlock);
   const flaggedBlock = renderFlaggedExamples(flaggedExamples);
   if (flaggedBlock) cache.push(flaggedBlock);
@@ -3339,6 +3421,10 @@ export async function composeSystemPromptForUnit(input: {
   agora?: Date;
   /** Registro da montagem de contexto (`registro-do-contexto`): só anota o que entrou e o que falhou; ausente (chave desligada), nada muda. */
   coletor?: ColetorDoContexto | null;
+  /** O grafo avisa que a ferramenta `consultar_modelos` foi oferecida neste turno (ver `ComposeInput.modelosPorFerramenta`). */
+  modelosPorFerramenta?: boolean;
+  /** As ferramentas do canal (ver `ComposeInput.ferramentasDoCanal`): só o CRM passa. */
+  ferramentasDoCanal?: ReadonlySet<string>;
 }): Promise<string> {
   const inicio = Date.now();
   const texto = composeSystemPrompt(await loadComposeInput(input));
@@ -3375,6 +3461,10 @@ export async function composeSystemPromptPartsForUnit(input: {
   agora?: Date;
   /** Registro da montagem de contexto (`registro-do-contexto`): só anota o que entrou e o que falhou; ausente (chave desligada), nada muda. */
   coletor?: ColetorDoContexto | null;
+  /** O grafo avisa que a ferramenta `consultar_modelos` foi oferecida neste turno (ver `ComposeInput.modelosPorFerramenta`). */
+  modelosPorFerramenta?: boolean;
+  /** As ferramentas do canal (ver `ComposeInput.ferramentasDoCanal`); o caminho do Kommo não passa. */
+  ferramentasDoCanal?: ReadonlySet<string>;
 }): Promise<{ cacheable: string; dynamic: string }> {
   const inicio = Date.now();
   const partes = composeSystemPromptParts(await loadComposeInput(input));
@@ -3401,6 +3491,9 @@ async function loadComposeInput(input: {
   agora?: Date;
   /** Registro da montagem de contexto (`registro-do-contexto`): só anota o que entrou e o que falhou; ausente (chave desligada), nada muda. */
   coletor?: ColetorDoContexto | null;
+  modelosPorFerramenta?: boolean;
+  /** As ferramentas do canal (ver `ComposeInput.ferramentasDoCanal`): só o CRM passa. */
+  ferramentasDoCanal?: ReadonlySet<string>;
 }): Promise<ComposeInput> {
   const shouldRunRag =
     !!input.userMessage &&
@@ -3664,6 +3757,7 @@ async function loadComposeInput(input: {
     ofertaDaCampanha,
     // O instante do turno que o grafo fixou (já vinha no `...input`; explícito para um refactor não perder)
     agora: input.agora,
+    modelosPorFerramenta: input.modelosPorFerramenta,
     // Só pergunta; quem escreve o texto é renderAgoraNoTurno, e só no bloco do turno
     horaNoTurno: automacaoLigada(input.unit.slug, 'hora-no-turno', process.env.HORA_NO_TURNO_SLUGS),
     // Só ligada (seco não): a madrugada do prompt só vira «boa noite» quando a troca de saída também vale na unidade

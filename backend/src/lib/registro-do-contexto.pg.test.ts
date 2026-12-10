@@ -282,6 +282,15 @@ test('byte a byte com VÁRIOS modelos e lições: com e sem coletor o texto é o
   assert.equal(fonte(linha, 'licoes')!.situacao, 'usada');
   assert.equal(fonte(linha, 'licoes')!.quantidade, 3);
   assert.equal(fonte(linha, 'memoria_do_lead')!.situacao, 'usada');
+
+  // chave `modelos-inteligentes`: com a ferramenta oferecida a lista NÃO vai no prompt (só uma linha); o registro não pode dizer «usada»
+  const porFerramenta = novoColetor();
+  const comLinha = await composeSystemPromptPartsForUnit({ ...base, modelosPorFerramenta: true, coletor: porFerramenta });
+  assert.ok(!`${comLinha.cacheable}${comLinha.dynamic}`.includes('resposta inventada 0'), 'a lista saiu do prompt');
+  const m = fonte(porFerramenta.paraGravar(), 'modelos_de_mensagem')!;
+  assert.deepEqual([m.situacao, m.detalhe, m.quantidade, m.total_disponivel], ['vazia', 'por_ferramenta', 0, 3]);
+  // sem a ferramenta (turno em que ela não veio) a lista fica e a fonte é «usada»
+  assert.equal(fonte(c1.paraGravar(), 'modelos_de_mensagem')!.situacao, 'usada');
 });
 
 test('prompt único (singlePromptMode): modelos de mensagem não entram em nenhum compositor; as lições só entram no compositor em partes (o registro diz o que cada um fez)', { skip: PULAR }, async (ctx) => {

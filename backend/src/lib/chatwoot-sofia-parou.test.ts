@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import type { Unit } from '@prisma/client';
 import type { Estado } from './automacoes-estado.js';
 import type { ConversaLida } from './chatwoot-porta.js';
-import { conferirSofiaParou, DESFECHOS_QUE_PARAM, descarregarPendentes, ENTRE_AVISOS_DA_UNIDADE_MS, ENTRE_LOTES_DA_RETOMADA_MS, LOTE_DA_RETOMADA, paradosDoRegistro, retomarDoRegistro, type EventoDoRegistro, ENTRE_AVISOS_MS, esquecerAvisosDoVigia, minutosDoAlerta, pendentesDoVigia, textoDoAviso, ultimaDoPacienteEm, type DepsDoVigia } from './chatwoot-sofia-parou.js';
+import { conferirSofiaParou, DESFECHOS_QUE_PARAM, descarregarPendentes, destinoDoSofiaParou, envioDoSofiaParou, ENTRE_AVISOS_DA_UNIDADE_MS, ENTRE_LOTES_DA_RETOMADA_MS, LOTE_DA_RETOMADA, paradosDoRegistro, retomarDoRegistro, type EventoDoRegistro, ENTRE_AVISOS_MS, esquecerAvisosDoVigia, minutosDoAlerta, pendentesDoVigia, textoDoAviso, ultimaDoPacienteEm, type DepsDoVigia } from './chatwoot-sofia-parou.js';
 import { novaMemoriaDaIa, rodarSofia, type PortasDaIa } from './chatwoot-ia.js';
 import { textoDaEspera } from './crm-demora/marca.js';
 
@@ -21,7 +21,7 @@ const lida = (o: Partial<ConversaLida> = {}): ConversaLida => ({ id: 12, nome: '
 const doPaciente = (minAtras: number) => ({ message_type: 0, private: false, content: 'oi', created_at: Math.floor((T0 - minAtras * 60_000) / 1000) });
 
 function deps(o: { estado?: Estado; sofia?: Estado; mensagens?: any[]; lida?: ConversaLida | null; unidade?: Partial<Unit>; env?: Record<string, string>; envio?: 'ok' | 'recusado' | 'incerto'; agora?: () => number } = {}) {
-  const enviados: Array<{ numero: string; texto: string }> = [];
+  const enviados: Array<{ numero: string; texto: string; url: string }> = [];
   const simulados: unknown[] = [];
   const registrados: Array<{ slug: string; conversa: number; desfecho: string }> = [];
   const d: DepsDoVigia = {
@@ -33,7 +33,7 @@ function deps(o: { estado?: Estado; sofia?: Estado; mensagens?: any[]; lida?: Co
     agora: o.agora ?? (() => T0),
     link: (c) => `https://crm/app/accounts/1/conversations/${c}`,
     env: o.env ?? ENV,
-    enviar: async (a) => (enviados.push({ numero: a.numero, texto: a.texto }), o.envio ?? 'ok'),
+    enviar: async (a) => (enviados.push({ numero: a.numero, texto: a.texto, url: a.url }), o.envio ?? 'ok'),
     simular: ((_u: unknown, _id: unknown, s: unknown) => void simulados.push(s)) as never,
     registrarAviso: async (slug, conversa, desfecho) => void registrados.push({ slug, conversa, desfecho }),
   };
@@ -216,6 +216,55 @@ test('chave desligada ou Sofia desligada: nada; SECO: só anota «alertaria» (n
   esquecerAvisosDoVigia();
   assert.equal(await conferirSofiaParou(M, 'falhou', deps({ env: {} }).d), 'sem-destino');
   assert.equal(await conferirSofiaParou(M, 'falhou', deps({ env: { AVISO_CLINICA_AGENDAMENTO_DESTINOS: ENV.AVISO_CLINICA_AGENDAMENTO_DESTINOS } }).d), 'sem-config');
+});
+
+test('destino: o próprio da unidade ganha; sem ele cai no grupo da demora (CRM_DEMORA_GRUPOS); sem nenhum dos dois, não manda', async () => {
+  const DEMORA = '{"doutor-hernia-parauapebas":"777@g.us"}';
+  // o canal dos alertas (o que está nos grupos da demora) e a instância do aviso de agendamento são configurações DIFERENTES aqui: cada destino sai pela sua
+  const ALERTAS = { EVOLUTION_ALERT_URL: 'https://evo/message/sendText/alertas', EVOLUTION_ALERT_HEADER: 'apikey', EVOLUTION_ALERT_VALUE: 'a' };
+  assert.equal(destinoDoSofiaParou(M.slug, {}), null);
+  assert.equal(destinoDoSofiaParou(M.slug, { CRM_DEMORA_GRUPOS: DEMORA }), '777@g.us');
+  assert.equal(destinoDoSofiaParou(M.slug, { ...ENV, CRM_DEMORA_GRUPOS: DEMORA }), '1203630@g.us', 'o destino próprio ganha do grupo da demora');
+  assert.equal(destinoDoSofiaParou('doutor-hernia-caxias', { ...ENV, CRM_DEMORA_GRUPOS: DEMORA }), null, 'grupo de uma unidade não serve a outra');
+  assert.equal(destinoDoSofiaParou(M.slug, { CRM_DEMORA_GRUPOS: '{"doutor-hernia-parauapebas":"5563999990000"}' }), null, 'só grupo (@g.us) vale como queda');
+  assert.equal(destinoDoSofiaParou(M.slug, { CRM_DEMORA_GRUPOS: 'não é json' }), null);
+  // a instância acompanha o destino
+  assert.deepEqual(envioDoSofiaParou(M.slug, { ...ENV, ...ALERTAS, CRM_DEMORA_GRUPOS: DEMORA }), { destino: '1203630@g.us', cfg: { url: ENV.AVISO_CLINICA_AGENDAMENTO_EVOLUTION_URL, header: 'apikey', valor: 'k' }, origem: 'proprio' });
+  assert.deepEqual(envioDoSofiaParou(M.slug, { ...ALERTAS, CRM_DEMORA_GRUPOS: DEMORA }), { destino: '777@g.us', cfg: { url: ALERTAS.EVOLUTION_ALERT_URL, header: 'apikey', valor: 'a' }, origem: 'grupo-da-demora' });
+  assert.deepEqual(envioDoSofiaParou(M.slug, { CRM_DEMORA_GRUPOS: DEMORA }), { destino: '777@g.us', cfg: null, origem: 'grupo-da-demora' });
+
+  const soDemora = deps({ env: { ...ALERTAS, CRM_DEMORA_GRUPOS: DEMORA } });
+  assert.equal(await conferirSofiaParou(M, 'falhou', soDemora.d), 'avisou');
+  assert.equal(soDemora.enviados.length, 1);
+  assert.equal(soDemora.enviados[0]!.numero, '777@g.us');
+  assert.equal(soDemora.enviados[0]!.url, ALERTAS.EVOLUTION_ALERT_URL, 'o grupo da demora recebe pelo canal dos alertas, que é a instância que está nele');
+  esquecerAvisosDoVigia();
+  const osDois = deps({ env: { ...ENV, ...ALERTAS, CRM_DEMORA_GRUPOS: DEMORA } });
+  assert.equal(await conferirSofiaParou(M, 'falhou', osDois.d), 'avisou');
+  assert.equal(osDois.enviados[0]!.numero, '1203630@g.us');
+  assert.equal(osDois.enviados[0]!.url, ENV.AVISO_CLINICA_AGENDAMENTO_EVOLUTION_URL, 'o destino próprio segue pela instância do aviso de agendamento');
+  esquecerAvisosDoVigia();
+  // grupo da demora sem o canal dos alertas: a instância do aviso de agendamento NÃO serve de queda (pode não estar no grupo)
+  const semCanal = deps({ env: { AVISO_CLINICA_AGENDAMENTO_EVOLUTION_URL: ENV.AVISO_CLINICA_AGENDAMENTO_EVOLUTION_URL, AVISO_CLINICA_AGENDAMENTO_EVOLUTION_HEADER: 'apikey', AVISO_CLINICA_AGENDAMENTO_EVOLUTION_VALUE: 'k', CRM_DEMORA_GRUPOS: DEMORA } });
+  assert.equal(await conferirSofiaParou(M, 'falhou', semCanal.d), 'sem-config');
+  assert.equal(semCanal.enviados.length, 0);
+  esquecerAvisosDoVigia();
+  assert.equal(await conferirSofiaParou(M, 'falhou', deps({ env: ALERTAS }).d), 'sem-destino');
+});
+
+test('o RESUMO também vai para o grupo da demora, pelo canal dos alertas, quando a unidade não tem destino próprio', async () => {
+  let agora = T0;
+  const ALERTAS = { EVOLUTION_ALERT_URL: 'https://evo/message/sendText/alertas', EVOLUTION_ALERT_HEADER: 'apikey', EVOLUTION_ALERT_VALUE: 'a' };
+  const a = deps({ agora: () => agora, env: { ...ALERTAS, CRM_DEMORA_GRUPOS: '{"doutor-hernia-parauapebas":"777@g.us"}' } });
+  // duas conversas paradas juntas: uma avisa na hora, a outra fica para o resumo (teto de 30 min por unidade e motivo)
+  const r = await Promise.all([201, 202].map((c) => conferirSofiaParou({ slug: M.slug, conversa: c }, 'falhou', a.d)));
+  assert.deepEqual([...r].sort(), ['acumulada', 'avisou']);
+  assert.equal(a.enviados.length, 1);
+  agora = T0 + ENTRE_AVISOS_DA_UNIDADE_MS + 1000;
+  assert.equal(await descarregarPendentes(), 1, 'passada a janela sai o resumo');
+  assert.equal(a.enviados.length, 2);
+  assert.equal(a.enviados[1]!.numero, '777@g.us');
+  assert.equal(a.enviados[1]!.url, ALERTAS.EVOLUTION_ALERT_URL);
 });
 
 test('peças: N minutos pelo env (padrão 15), tempo longo em horas, última fala do paciente, desfechos que contam', () => {

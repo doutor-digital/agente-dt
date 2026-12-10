@@ -53,6 +53,7 @@ import { registrarDoDia } from '../agent/dia-da-semana-pela-data.js';
 import { lastroDoTurno } from '../agent/dia-da-semana-lastro.js';
 import { agoraLocalISO } from '../agent/consulta-que-passou.js';
 import { precosDaConsulta, sinalDaUnidade } from '../agent/prompt-composer.js';
+import { AVISO_DA_LEITURA, soODigitado, temLeituraDeAnexo } from './chatwoot-leitura-de-anexo.js';
 import { unidadeSemAntecipado } from '../agent/pagamento-da-unidade.js';
 import { pixDepoisDeMarcar } from '../agent/pix-depois-de-marcar.js';
 import { travaDaAgendaDaIa } from './crm-compartilhado.js';
@@ -77,7 +78,12 @@ import type { ColetorDoContexto } from './registro-do-contexto.js';
 export type { ConversaLida, PortaDoChatwoot };
 
 
-export type Fala = { role: 'user' | 'assistant'; content: string };
+export type Fala = {
+  role: 'user' | 'assistant';
+  content: string;
+  /** só quando a fala traz leitura de foto/PDF: o que ela seria SEM a leitura (o texto, ou `[anexo]` quando só havia a foto). É o que os reconhecedores que mudam estado leem (`soODigitado`). */
+  digitado?: string;
+};
 export type ModoDaSofia = 'seco' | 'ligado';
 
 // ── regras da conversa (puras) ─────────────────────────────────────────────────────────────────────
@@ -179,7 +185,8 @@ const NAO_SECO = /^[\s\W]*(?:n[aã]o|nao)[\s,.!]*(?:obrigad[oa])?[\s.!]*$/i;
  * Sofia («já fez fisioterapia?»), não recusa. Para NÃO tirar de «Perdido» quem acabou de voltar, o «não» seco conta (lado seguro).
  */
 export function recusouDeVez(falas: readonly Fala[], forte = false): boolean {
-  const turno = falasDoUltimoTurno(falas);
+  // só o que o paciente DIGITOU: o texto lido de um print («não tenho interesse») não move a conversa de etapa
+  const turno = falasDoUltimoTurno(soODigitado(falas));
   const classe = classificarFala(turno);
   if (classe === 'parar-contato') return true;
   if (classe !== 'recusa') return false;
@@ -187,7 +194,10 @@ export function recusouDeVez(falas: readonly Fala[], forte = false): boolean {
 }
 
 /** o paciente falou de falecimento/luto: caso para a equipe, a etapa não anda (nem para «Resgate», nem de volta a «Perdido») */
-export const falouDeLuto = (falas: readonly Fala[]): boolean => classificarFala(falasDoUltimoTurno(falas)) === 'obito';
+export const falouDeLuto = (falas: readonly Fala[]): boolean => classificarFala(falasDoUltimoTurno(soODigitado(falas))) === 'obito';
+
+/** O motivo da passagem vai numa nota privada: cabe isto. O que passar é cortado, não recusado. */
+export const LIMITE_DO_MOTIVO = 300;
 
 /**
  * Passa a conversa para a equipe: etiqueta `esperando-humano`, etapa «Esperando humano» e uma nota com o motivo. Etapa não é campo: quem
@@ -214,7 +224,7 @@ export async function passarParaEquipeNoChatwoot(chat: PortaDoChatwoot, a: {
     await chat.gravarAtributos(a.conversa, { etapa: 'Esperando humano' });
     etapa = 'Esperando humano';
   }
-  const motivo = a.motivo.slice(0, 300);
+  const motivo = a.motivo.slice(0, LIMITE_DO_MOTIVO);
   // com a conversa já ABERTA desde a 1ª mensagem o Chatwoot não avisa ninguém na passagem: a menção na nota privada avisa quem está com a
   // conversa (rodízio) ou, sem dono, a gerente da caixa. Falhar em achar a pessoa cai na nota de sempre.
   const destino = jaPassada || !chat.destinoDaPassagem ? null : await chat.destinoDaPassagem(a.conversa).catch(() => null);
@@ -573,9 +583,11 @@ export function montarFerramentas(p: PedidoDasFerramentas): DynamicStructuredToo
     name: 'pausar_ia',
     description:
       'Passa a conversa para a equipe humana (etiqueta esperando-humano, etapa «Esperando humano» e uma nota com o motivo) e a Sofia para de responder nela até a equipe tirar a etiqueta e mudar a etapa. Use quando o paciente pede um atendente, quando você não sabe ou não pode resolver, ou quando uma ferramenta pedir. Termine a sua mensagem avisando o paciente que a equipe continua.',
-    schema: z.object({ motivo: z.string().min(1).max(300) }),
+    // Sem teto no schema: motivo longo RECUSADO faz a passagem não acontecer se o modelo não tentar de novo, e no CRM não há outra rede (medido em 30 dias:
+    // motivos de 104 a 283 caracteres, e o pedido de sinal de alerta ainda acrescenta o prefixo). O corte é aqui, antes de tudo que lê o motivo.
+    schema: z.object({ motivo: z.string().min(1) }),
     func: async ({ motivo }: { motivo: string }) => {
-      const ok = await passarParaEquipe(motivo);
+      const ok = await passarParaEquipe(motivo.slice(0, LIMITE_DO_MOTIVO));
       return ok
         ? `${seco ? '[SECO] ' : ''}Conversa passada para a equipe. Diga ao paciente, em uma frase, que a equipe continua o atendimento por aqui.`
         : 'NÃO consegui avisar a equipe agora. NÃO prometa retorno; diga que vai verificar.';
@@ -597,7 +609,7 @@ export function montarFerramentas(p: PedidoDasFerramentas): DynamicStructuredToo
       return null;
     }
     const agora = p.agora?.() ?? new Date();
-    const r = aceitouEsteHorario(p.falas ?? [], { data: a.data, hora: a.hora }, dataLocalISO(agora, fusoDaUnidade(unit)));
+    const r = aceitouEsteHorario(soODigitado(p.falas ?? []), { data: a.data, hora: a.hora }, dataLocalISO(agora, fusoDaUnidade(unit)));
     if (r.ok) return null;
     const texto = recusaDeAceite(ferramenta, r, { data: a.data, hora: a.hora });
     logger.info({ conversa, ferramenta, modo: soComSim, motivo: r.motivo }, 'chatwoot-sofia: só agenda com sim — o paciente não aceitou este horário');
@@ -641,14 +653,24 @@ export function montarFerramentas(p: PedidoDasFerramentas): DynamicStructuredToo
 
 // ── a rodada ───────────────────────────────────────────────────────────────────────────────────────
 
-export function preambuloDoChatwoot(a: { modo: ModoDaSofia; unitNome: string; telefone: string | null; resgate?: { motivo: string } | null; continuacao?: string | null; /** o bloco «o que o sistema já sabe deste paciente» (chatwoot-contexto-paciente.ts) */ contexto?: string | null }): string {
+/**
+ * As ferramentas que este canal TEM, todas as que `montarFerramentas` pode montar (`gerar_sinal_pix` só nas unidades com sinal, mas o preâmbulo a nomeia). O compositor do prompt
+ * recebe esta lista (`ferramentasDoCanal`) para não mandar chamar o que não existe aqui — as de campo, título, tarefa, resumo ao SDR e afins são do cartão do Kommo.
+ * É escrita à mão: o teste `prompt-canal-crm-ferramentas.test.ts` a confere contra `montarFerramentas` (agenda real, com e sem sinal) e contra a linha «Ferramentas deste canal» do preâmbulo.
+ */
+export const FERRAMENTAS_DO_CHATWOOT: ReadonlySet<string> = new Set([
+  'consultar_horarios', 'buscar_paciente', 'cadastrar_paciente', 'agendar_consulta', 'remarcar_consulta', 'cancelar_consulta', 'gerar_sinal_pix',
+  'aplicar_tag', 'mover_etapa', 'registrar_qualificacao', 'pausar_ia',
+]);
+
+export function preambuloDoChatwoot(a: { modo: ModoDaSofia; unitNome: string; telefone: string | null; resgate?: { motivo: string } | null; continuacao?: string | null; /** o bloco «o que o sistema já sabe deste paciente» (chatwoot-contexto-paciente.ts) */ contexto?: string | null; /** a conversa traz leitura de foto/PDF do paciente (chatwoot-leitura-de-anexo.ts) */ leituraDeAnexo?: boolean }): string {
   return `# CONTEXTO DESTE ATENDIMENTO
 Você está respondendo uma conversa REAL de WhatsApp da ${a.unitNome}, que chegou pelo Chatwoot. Aqui NÃO existe Kommo, cartão nem leadId: não cite nada disso ao paciente.
 ${a.telefone ? `O telefone do paciente (o WhatsApp desta conversa) é ${a.telefone}: use este em buscar_paciente e cadastrar_paciente, a menos que ele diga outro.` : ''}
 Ferramentas deste canal: consultar_horarios, buscar_paciente, cadastrar_paciente, agendar_consulta, remarcar_consulta, cancelar_consulta, gerar_sinal_pix (se a unidade usa sinal), aplicar_tag, mover_etapa, registrar_qualificacao e pausar_ia. Não existem ferramentas de campos do cartão nem de título do lead: o que o paciente contar (queixa, cidade…) fica só na conversa.
 - Não escreva a linha [[botoes: …]]: aqui não há botões. Ofereça as opções no próprio texto, em frase curta.
 - A etapa «Agendado» e a data da consulta são gravadas sozinhas quando agendar_consulta dá certo. Para passar o paciente à equipe use pausar_ia.
-${a.resgate ? `- RESGATE: esta conversa foi dada como «Perdido»${a.resgate.motivo ? ` (motivo registrado: ${a.resgate.motivo})` : ''} e o paciente VOLTOU a escrever. Não recomece do zero nem repita a abertura: leia a conversa, reconheça que ele voltou e retome de onde parou, sem cobrar nem lembrar que ele sumiu. Se ele disser que não quer, respeite e encerre sem insistir. Se ele quer marcar, conduza normalmente.\n` : ''}${a.continuacao ? '- Esta é uma mensagem que o SISTEMA vai enviar ao paciente depois de você escrever: devolva só o texto dela, sem ferramentas que gravam.' : a.modo === 'seco' ? '- MODO DE OBSERVAÇÃO: as ferramentas que gravam estão simuladas; a sua mensagem NÃO chega ao paciente. Aja exatamente como agiria de verdade.' : '- Sua mensagem vai direto ao paciente, e as ferramentas gravam de verdade.'}${a.continuacao ? `
+${a.leituraDeAnexo ? `${AVISO_DA_LEITURA}\n` : ''}${a.resgate ? `- RESGATE: esta conversa foi dada como «Perdido»${a.resgate.motivo ? ` (motivo registrado: ${a.resgate.motivo})` : ''} e o paciente VOLTOU a escrever. Não recomece do zero nem repita a abertura: leia a conversa, reconheça que ele voltou e retome de onde parou, sem cobrar nem lembrar que ele sumiu. Se ele disser que não quer, respeite e encerre sem insistir. Se ele quer marcar, conduza normalmente.\n` : ''}${a.continuacao ? '- Esta é uma mensagem que o SISTEMA vai enviar ao paciente depois de você escrever: devolva só o texto dela, sem ferramentas que gravam.' : a.modo === 'seco' ? '- MODO DE OBSERVAÇÃO: as ferramentas que gravam estão simuladas; a sua mensagem NÃO chega ao paciente. Aja exatamente como agiria de verdade.' : '- Sua mensagem vai direto ao paciente, e as ferramentas gravam de verdade.'}${a.continuacao ? `
 - CONTINUAÇÃO (pedido do sistema, não do paciente): ${a.continuacao}` : ''}${a.contexto ? `\n\n${a.contexto}` : ''}`;
 }
 
@@ -735,6 +757,7 @@ export async function rodarSofiaDoChatwoot(p: PedidoDaSofia, deps: DepsDaRodada)
   });
   const r = await deps.rodarTeste(p.unit, p.falas, {
     ...(trava ? { travaDaResposta: trava } : {}),
+    ferramentasDoCanal: FERRAMENTAS_DO_CHATWOOT,
     ferramentas: ({ onCall }) =>
       montarFerramentas({
         unit: p.unit,
@@ -754,7 +777,7 @@ export async function rodarSofiaDoChatwoot(p: PedidoDaSofia, deps: DepsDaRodada)
         deps: deps.ferramentas,
       }),
     // o «VOLTOU a escrever… reconheça» é só da 1ª rodada (a conversa ainda em «Perdido»); em «Resgate» a Sofia já o acolheu e não repete
-    preambulo: preambuloDoChatwoot({ modo: p.modo, unitNome: p.unit.name, telefone: p.lida.telefone, resgate: valendo && resgate?.mover ? resgate : null, continuacao: p.continuacao, contexto: p.contexto }),
+    preambulo: preambuloDoChatwoot({ modo: p.modo, unitNome: p.unit.name, telefone: p.lida.telefone, resgate: valendo && resgate?.mover ? resgate : null, continuacao: p.continuacao, contexto: p.contexto, leituraDeAnexo: temLeituraDeAnexo(p.falas) }),
     maxVoltas: 8,
     ...(p.coletor ? { coletor: p.coletor } : {}),
   });

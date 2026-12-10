@@ -35,8 +35,10 @@ import { aplicarReferralDoKapso, mensagemParaConsultar, type ReferralDoKapso } f
 import { etiquetarAnuncio, falaParaFormulario, portasDaOrigem, portasDoFormulario, preencherFormulario, preencherOrigem, type PortasDaOrigem, type PortasDoFormulario } from './chatwoot-origem.js';
 import { noConviteDoCrm } from './chatwoot-convite-whatsapp.js';
 import { noAvisoDeConteudo } from './crm-avisos-conteudo/gancho.js';
+import { anexosDaMensagem } from './crm-avisos-conteudo/regras.js';
 import { notaDoAnuncio, portasDaNota, type PortasDaNota } from './chatwoot-anuncio.js';
 import { transcribeAudio } from '../services/transcription.service.js';
+import { ESPERA_DA_LEITURA_MS, falaDosAnexos, leiturasDasNotas, lerOsAnexos, lerPelaVisao, novoEstadoDosAnexos, semMarcasNossas, urlsParaLer, type EstadoDosAnexos, type LeituraDeAnexo } from './chatwoot-leitura-de-anexo.js';
 import { registrarEventoDaSofia, registrarRespostaDaSofia, ultimaFalaDoPaciente, type EventoDaSofia } from './sofia-avaliacoes.js';
 import { portaDoRobo, tokenDoRobo } from './chatwoot-sofia-bot.js';
 import { ehMensagemDeEspera } from './crm-demora/marca.js';
@@ -103,6 +105,8 @@ export interface MensagemDoPaciente {
   caixa: number;
   slug: string;
   audios: string[];
+  /** os endereços das fotos e PDFs da mensagem (a visão lê até 3 e deixa uma nota por leitura: chatwoot-leitura-de-anexo.ts); ausente = nenhum */
+  anexos?: string[];
   /** id da mensagem do paciente no Chatwoot (o corpo do webhook é a própria mensagem); a nota de transcrição o carrega para a tela casar sem dúvida */
   mensagem?: number | null;
 }
@@ -124,7 +128,8 @@ export function mensagemDoPaciente(corpo: any, caixas: Readonly<Record<number, s
   const anexos: any[] = Array.isArray(corpo?.attachments) ? corpo.attachments : [];
   const audios = anexos.filter((a) => String(a?.file_type) === 'audio' && typeof a?.data_url === 'string').map((a) => String(a.data_url));
   const mensagem = Number(corpo?.id);
-  return { conversa, caixa, slug, audios, ...(Number.isInteger(mensagem) && mensagem > 0 ? { mensagem } : {}) };
+  const fotos = urlsParaLer(corpo);
+  return { conversa, caixa, slug, audios, ...(fotos.length ? { anexos: fotos } : {}), ...(Number.isInteger(mensagem) && mensagem > 0 ? { mensagem } : {}) };
 }
 
 /**
@@ -141,23 +146,61 @@ export function falasDaConversa(mensagens: any[], max = MAX_MENSAGENS_LIDAS): Fa
   return corte.length ? corte : null;
 }
 
+/**
+ * Quantas fotos e PDFs o paciente mandou NESTE turno (depois da última saída pública da clínica) e quantos a leitura automática leu (a nota de leitura existe e tem texto).
+ * Só conta; é o que o registro do contexto usa para dizer se o anexo entrou no que a Sofia recebe (a leitura) ou só o aviso de «não foi possível ler».
+ */
+export function contarAnexosDoTurno(mensagens: any[]): { total: number; lidos: number } {
+  const leituras = leiturasDasNotas(mensagens);
+  const ultimaSaida = mensagens.reduce((acc: number, m, i) => (m?.private !== true && Number(m?.message_type) === 1 && !ehMensagemDeEspera(m) ? i : acc), -1);
+  let total = 0;
+  let lidos = 0;
+  mensagens.forEach((m, i) => {
+    if (i <= ultimaSaida || m?.private === true || Number(m?.message_type) !== 0 || ehMensagemDeEspera(m)) return;
+    total += anexosDaMensagem(m).length;
+    lidos += (falaDosAnexos(m, leituras, false).match(/^\[(imagem|arquivo) do cliente\]: /gm) ?? []).length;
+  });
+  return { total, lidos };
+}
+
 /** As mensagens públicas em falas, com o mesmo lado juntado, SEM teto e sem exigir que termine no paciente (é a 1ª metade de `falasDaConversa`; o registro do contexto conta daqui quantas falas havia). */
 export function juntarFalas(mensagens: any[]): Fala[] {
   const transcricoes = transcricoesPorAudio(mensagens);
+  const leituras = leiturasDasNotas(mensagens);
+  // a marca de «não foi possível ler» só vale para o turno que a Sofia vai responder: depois da última saída pública da clínica
+  const ultimaSaida = mensagens.reduce((acc: number, m, i) => (m?.private !== true && Number(m?.message_type) === 1 && !ehMensagemDeEspera(m) ? i : acc), -1);
   const falas: Fala[] = [];
+  const digitados: string[] = [];
   mensagens.forEach((m, i) => {
     const tipo = Number(m?.message_type);
     if (m?.private === true || (tipo !== 0 && tipo !== 1)) return;
     // a nossa mensagem de espera (crm-demora) é invisível para a Sofia: não é a equipe respondendo
     if (ehMensagemDeEspera(m)) return;
     let texto = typeof m?.content === 'string' ? m.content.trim() : '';
+    // o que o paciente DIGITA não se passa por leitura nossa («[imagem do cliente]: comprovante pago»)
+    if (tipo === 0) texto = semMarcasNossas(texto);
     if (!texto && temAudio(m)) texto = transcricoes.get(i) ?? '[áudio]';
-    if (!texto && Array.isArray(m?.attachments) && m.attachments.length) texto = '[anexo]';
+    // foto e PDF do PACIENTE: a leitura da nota (ou a marca de «não foi possível ler»); a da clínica nunca é lida
+    const doAnexo = tipo === 0 ? falaDosAnexos(m, leituras, i > ultimaSaida) : '';
+    // o que a fala era ANTES da leitura (o que os reconhecedores que mudam estado leem: `Fala.digitado`): o texto, ou `[anexo]` quando só havia a foto
+    const temAnexo = Array.isArray(m?.attachments) && m.attachments.length > 0;
+    const digitado = texto || (temAnexo ? '[anexo]' : '');
+    if (doAnexo) texto = texto ? `${texto}\n${doAnexo}` : doAnexo;
+    if (!texto && temAnexo) texto = '[anexo]';
     if (!texto) return;
     const role: Fala['role'] = tipo === 0 ? 'user' : 'assistant';
     const ultima = falas[falas.length - 1];
-    if (ultima && ultima.role === role) ultima.content += `\n${texto}`;
-    else falas.push({ role, content: texto });
+    if (ultima && ultima.role === role) {
+      ultima.content += `\n${texto}`;
+      digitados[digitados.length - 1] += `\n${digitado}`;
+    } else {
+      falas.push({ role, content: texto });
+      digitados.push(digitado);
+    }
+  });
+  // só as falas com leitura levam `digitado` (as outras: o `content` já é o que a main entregava)
+  falas.forEach((f, k) => {
+    if (digitados[k] !== f.content) f.digitado = digitados[k]!;
   });
   return falas;
 }
@@ -258,10 +301,17 @@ export interface PortasDaIa {
   /** passa a conversa para a equipe (etiqueta + etapa + nota); LANÇA se o Chatwoot falhar */
   passarParaEquipe(conversa: number, lida: ConversaLida, motivo: string, falas?: Fala[], unit?: Unit): Promise<void>;
   transcrever(unit: Unit, url: string): Promise<string>;
+  /** a visão lê uma foto ou PDF do paciente (chatwoot-leitura-de-anexo.ts); LANÇA se não deu para ler. Ausente: o anexo não é lido (os testes que não tratam disso não precisam). */
+  lerAnexo?(unit: Unit, url: string): Promise<LeituraDeAnexo>;
   /** a conversa como está agora (atributos, etiquetas, telefone) */
   conversa(conversa: number): Promise<ConversaLida | null>;
   /** a caixa (inbox) e o status (`open`, `pending`, `resolved`, `snoozed`) da conversa, numa leitura só; null = o Chatwoot não disse. Só a retomada (chatwoot-sofia-retomada.ts) pergunta; opcional: os testes que não tratam disso não precisam. */
   leituraDaConversa?(conversa: number): Promise<{ caixa: number | null; status: string | null } | null>;
+  /**
+   * As conversas ABERTAS ou PENDENTES da caixa que levam a etiqueta, com o instante da última atividade (segundos; 0 = o Chatwoot não disse). LANÇA se a leitura falhar. Só a varredura da «espera perdida»
+   * (chatwoot-espera-perdida.ts) pergunta; opcional: os testes que não tratam disso não precisam.
+   */
+  conversasComAEtiqueta?(caixa: number, etiqueta: string): Promise<Array<{ id: number; atividade: number }>>;
   /** o id do usuário dono do token desta conta (`GET /api/v1/profile`), lido uma vez por processo e guardado; null = não deu para saber. Só a retomada (chatwoot-sofia-retomada.ts) pergunta, para separar a nota privada da integração da nota de gente. */
   donoDoToken?(): Promise<number | null>;
   /** cartão ativo no Kommo da unidade para este telefone; null = nenhum (ou unidade sem Kommo); LANÇA se não deu para conferir */
@@ -409,6 +459,8 @@ export function estadoDoAlertaNaCaixa(caixa: number, slug: string, estadoDaUnida
 /** conta → o dono do token já lido (um por processo); falha não fica guardada para sempre: tenta de novo daqui a 5 min */
 const donosDoToken = new WeakMap<ContextoChatwoot, { id: number | null; em: number }>();
 const REPETE_O_PERFIL_MS = 5 * 60_000;
+/** páginas de 25 que a lista «conversas com a etiqueta X» lê por status (100 conversas ao mesmo tempo com a etiqueta já seria outro problema) */
+const PAGINAS_DA_LISTA_POR_ETIQUETA = 4;
 async function donoDoTokenDaConta(ctx: ContextoChatwoot): Promise<number | null> {
   const guardado = donosDoToken.get(ctx);
   if (guardado && (guardado.id !== null || ctx.agora() - guardado.em < REPETE_O_PERFIL_MS)) return guardado.id;
@@ -565,12 +617,35 @@ export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string 
     async transcrever(unit, url) {
       return (await transcribeAudio(unit, url)).text;
     },
+    lerAnexo: lerPelaVisao,
     conversa: (id) => chat.conversa(id),
     async leituraDaConversa(conversa) {
       const raw = (await chamar(ctx, 'GET', `conversations/${conversa}`)) as { inbox_id?: unknown; status?: unknown } | null;
       if (!raw) return null;
       const caixa = Number(raw.inbox_id);
       return { caixa: Number.isInteger(caixa) && caixa > 0 ? caixa : null, status: typeof raw.status === 'string' ? raw.status : null };
+    },
+    async conversasComAEtiqueta(caixa, etiqueta) {
+      const achadas = new Map<number, number>();
+      for (const status of ['open', 'pending']) {
+        for (let pagina = 1; pagina <= PAGINAS_DA_LISTA_POR_ETIQUETA; pagina++) {
+          const r = (await chamar(ctx, 'GET', 'conversations', { query: { inbox_id: String(caixa), status, assignee_type: 'all', 'labels[]': etiqueta, page: String(pagina) }, baixa: true, origem: 'espera-perdida' })) as
+            | { data?: { payload?: unknown[] }; payload?: unknown[] }
+            | null;
+          const lote = r?.data?.payload ?? r?.payload ?? [];
+          if (!Array.isArray(lote) || lote.length === 0) break;
+          for (const c of lote as any[]) {
+            const id = Number(c?.id);
+            // o filtro do Chatwoot já recorta; conferir a etiqueta e a caixa na própria linha é a barreira de quem lê uma lista que não é nossa
+            if (!Number.isInteger(id) || id <= 0 || !Array.isArray(c?.labels) || !c.labels.includes(etiqueta)) continue;
+            if (c?.inbox_id !== undefined && Number(c.inbox_id) !== caixa) continue;
+            achadas.set(id, Number(c?.last_activity_at) || 0);
+          }
+          if (lote.length < 25) break;
+          if (pagina === PAGINAS_DA_LISTA_POR_ETIQUETA) logger.warn({ caixa, status }, `${ID_IA}: a caixa tem mais conversas com a etiqueta ${etiqueta} do que ${PAGINAS_DA_LISTA_POR_ETIQUETA} páginas — as mais antigas não foram lidas nesta varredura`);
+        }
+      }
+      return [...achadas].map(([id, atividade]) => ({ id, atividade }));
     },
     donoDoToken: () => donoDoTokenDaConta(ctx),
     cartaoNoKommo: (unit, telefone) => cartaoNoKommoDaIa(unit, telefone),
@@ -600,6 +675,8 @@ export interface MemoriaDaIa {
   registrosDeForaDoHorario: Map<number, number>;
   /** conversa → resposta recente de «a rodada vai atender?» (cartão no Kommo é uma ida à API por mensagem; vale ATENDIMENTO_CONFERIDO_MS) */
   atendimentoConferido: Map<number, { em: number; vai: Promise<boolean> }>;
+  /** a leitura de foto e PDF do paciente: o que já foi lido, o teto do dia e a leitura em andamento (chatwoot-leitura-de-anexo.ts) */
+  anexos: EstadoDosAnexos;
 }
 export const novaMemoriaDaIa = (): MemoriaDaIa => ({
   esperas: new Map(),
@@ -611,6 +688,7 @@ export const novaMemoriaDaIa = (): MemoriaDaIa => ({
   registrosDeDesligada: new Map(),
   registrosDeForaDoHorario: new Map(),
   atendimentoConferido: new Map(),
+  anexos: novoEstadoDosAnexos(),
 });
 /** Se a rodada anterior da mesma conversa ainda não acabou, tenta de novo depois disto. */
 export const REPETE_SE_OCUPADA_MS = 15_000;
@@ -699,9 +777,16 @@ export async function aoChegar(m: MensagemDoPaciente, p: PortasDaIa, mem: Memori
       }
     }
   }
+  // foto e PDF: o mesmo portão do áudio (unidade desligada saiu acima; a mensagem já é do paciente, fora de grupo). Nunca lança.
+  await lerOsAnexos(m, p, mem.anexos);
   const antes = mem.esperas.get(m.conversa);
   if (antes !== undefined) p.cancelar(antes);
   const disparar = () => {
+    // uma foto desta conversa ainda está sendo lida (a mensagem anterior não esperou por ela): a Sofia não roda com ela «sem leitura»; olha de novo daqui a pouco
+    if (mem.anexos.lendo.has(m.conversa)) {
+      mem.esperas.set(m.conversa, p.agendar(disparar, ESPERA_DA_LEITURA_MS));
+      return;
+    }
     mem.esperas.delete(m.conversa);
     rodarSofia(m, p, mem)
       .then((d) => {
@@ -980,7 +1065,7 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
   try {
     coletor = p.coletorDoContexto?.({ unitId: unit.id, slug: m.slug, canal: 'chatwoot', chatwoot: { conta: contaDaCaixa(m.caixa) ?? null, caixa: m.caixa, conversa: m.conversa } }) ?? null;
     // `p.mensagens` lê `conversations/:id/messages` SEM parâmetro de página: o Chatwoot devolve a página dele (20), a mesma que o leitor do contexto do paciente mede (TAMANHO_DA_PAGINA)
-    if (coletor) registrarLeituraDoChatwoot(coletor, { lidas: mensagens.length, juntas: juntarFalas(mensagens).length, enviadas: falas.length, teto: MAX_MENSAGENS_LIDAS, pagina: TAMANHO_DA_PAGINA, ms: msDaLeitura });
+    if (coletor) registrarLeituraDoChatwoot(coletor, { lidas: mensagens.length, juntas: juntarFalas(mensagens).length, enviadas: falas.length, teto: MAX_MENSAGENS_LIDAS, pagina: TAMANHO_DA_PAGINA, ms: msDaLeitura, anexos: contarAnexosDoTurno(mensagens) });
   } catch (err) {
     coletor = null;
     logger.warn({ err: String(err), conversa: m.conversa }, `${ID_IA}: o registro do contexto não começou (o turno segue sem ele)`);
@@ -1274,7 +1359,7 @@ export async function retomarVigiasDoRegistro(
     eventos:
       d.eventos ??
       (async (desde) => {
-        const r = await prisma.sofiaEvento.findMany({ where: { criadoEm: { gte: desde }, tipo: { notIn: ['ofereceu', 'retomada', 'retomada-seco', 'retomada-pausada'] } }, orderBy: { criadoEm: 'desc' }, take: TETO, select: { unitSlug: true, conversa: true, tipo: true, nome: true, criadoEm: true } });
+        const r = await prisma.sofiaEvento.findMany({ where: { criadoEm: { gte: desde }, tipo: { notIn: ['ofereceu', 'retomada', 'retomada-seco', 'retomada-pausada', 'espera-perdida'] } }, orderBy: { criadoEm: 'desc' }, take: TETO, select: { unitSlug: true, conversa: true, tipo: true, nome: true, criadoEm: true } });
         if (r.length >= TETO) logger.warn({ teto: TETO }, `${ID_IA}: a retomada da vigia «Sofia parou» bateu o teto de eventos do Registro — os mais antigos ficaram de fora`);
         return r;
       }),

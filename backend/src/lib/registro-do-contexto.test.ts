@@ -20,7 +20,7 @@ import { AUTOMACOES, automacaoPorId, verificarCatalogo } from './automacoes.js';
 import { aplicarConfigs, AUTOMACOES_POR_CAIXA, SEMENTE_PARAUAPEBAS, type ConfigChatwootUnidade } from './chatwoot-unidades.js';
 import type { ConversaLida } from './chatwoot-porta.js';
 import type { ResultadoDaSofia } from './chatwoot-sofia.js';
-import { novaMemoriaDaIa, rodarSofia, type Fala, type PortasDaIa } from './chatwoot-ia.js';
+import { contarAnexosDoTurno, novaMemoriaDaIa, rodarSofia, type Fala, type PortasDaIa } from './chatwoot-ia.js';
 import { logger } from './logger.js';
 import {
   anotarConversaOficial,
@@ -636,4 +636,38 @@ test('acrescentarAoPrompt: o aviso de idioma e as instruções de fim entram no 
   c.acrescentarAoPrompt(500);
   const l = c.paraGravar() as Record<string, any>;
   assert.deepEqual([l.caracteresPrefixo, l.caracteresDinamico, l.caracteresTotal], [1000, 250, 1250]);
+});
+
+
+test('Atende: foto e PDF do paciente neste turno aparecem como fonte (lidos = usada; parte lida = cortada; nenhum lido = falhou), e o que veio antes da última saída da clínica não conta', async () => {
+  const foto = (id: number) => ({ id, message_type: 0, content: '', private: false, attachments: [{ file_type: 'image', data_url: `https://exemplo.invalido/${id}.jpg` }] });
+  const leitura = (idDaMensagem: number, n: number) => ({ id: 900 + idDaMensagem * 10 + n, message_type: 1, private: true, content: '🖼️ Leitura da imagem:\n«comprovante inventado»', content_attributes: { dd_leitura_de: idDaMensagem, dd_leitura_n: n } });
+  const antiga = foto(1); // antes da última saída da clínica: nem entra na conta
+  const saida = { id: 2, message_type: 1, content: 'olá', private: false };
+  const todas = contarAnexosDoTurno([antiga, saida, foto(3), leitura(3, 0), foto(4), leitura(4, 0)]);
+  assert.deepEqual(todas, { total: 2, lidos: 2 });
+  assert.deepEqual(contarAnexosDoTurno([antiga, saida, foto(3), leitura(3, 0), foto(4)]), { total: 2, lidos: 1 });
+  assert.deepEqual(contarAnexosDoTurno([antiga, saida, foto(3)]), { total: 1, lidos: 0 });
+  assert.deepEqual(contarAnexosDoTurno([msg(0, 'só texto')]), { total: 0, lidos: 0 });
+
+  const situacaoDe = async (anexos: { total: number; lidos: number } | undefined) => {
+    const banco = bancoFalso();
+    const c = new ColetorDoContexto({ ...UNIDADE, canal: 'chatwoot', chatwoot: { conta: null, caixa: 2, conversa: 12 } }, { banco });
+    const { registrarLeituraDoChatwoot } = await import('./registro-do-contexto.js');
+    registrarLeituraDoChatwoot(c, { lidas: 5, juntas: 5, enviadas: 5, teto: 24, pagina: 20, ms: 3, ...(anexos ? { anexos } : {}) });
+    return fonteDe(c.paraGravar(), 'chatwoot_anexos_lidos');
+  };
+  assert.deepEqual((({ situacao, quantidade, total_disponivel, detalhe }) => ({ situacao, quantidade, total_disponivel, detalhe }))(await situacaoDe({ total: 2, lidos: 2 })), { situacao: 'usada', quantidade: 2, total_disponivel: 2, detalhe: null });
+  assert.deepEqual((({ situacao, detalhe }) => ({ situacao, detalhe }))(await situacaoDe({ total: 2, lidos: 1 })), { situacao: 'cortada', detalhe: 'anexo_nao_lido' });
+  assert.deepEqual((({ situacao, detalhe }) => ({ situacao, detalhe }))(await situacaoDe({ total: 1, lidos: 0 })), { situacao: 'falhou', detalhe: 'anexo_nao_lido' });
+  assert.equal((await situacaoDe({ total: 0, lidos: 0 }))!.situacao, 'vazia');
+
+  // e a rodada do Atende de ponta a ponta: foto SEM leitura entra na linha como falta
+  const banco = bancoFalso();
+  const c = new ColetorDoContexto({ ...UNIDADE, canal: 'chatwoot', chatwoot: { conta: null, caixa: 2, conversa: 12 } }, { banco });
+  const { p } = portas({ mensagens: [msg(0, 'oi'), foto(30)], coletor: c });
+  await rodarSofia(M, p, novaMemoriaDaIa());
+  const linha = banco.linhas[0]!;
+  assert.deepEqual([fonteDe(linha, 'chatwoot_anexos_lidos').situacao, fonteDe(linha, 'chatwoot_anexos_lidos').detalhe], ['falhou', 'anexo_nao_lido']);
+  assert.ok(linha.faltas.includes('chatwoot_anexos_lidos'));
 });

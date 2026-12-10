@@ -63,6 +63,7 @@ import {
   pedeNome,
   travaDaResposta,
 } from './repeticao.js';
+import { NOME_DA_FERRAMENTA_MODELOS, ferramentasDosModelos, modelosInteligentesEstado, registrarTurno, turnoDosModelosVazio, turnoRegistravel } from './modelos-inteligentes.js';
 import { analiseDoSeco, contarUmaVezPorTurno, fraseRepetidaRegistra, similaridade } from './frase-repetida.js';
 import { midiaNaoLidaLigada, respostaDeMidiaNaoLida } from './midia-nao-lida.js';
 import {
@@ -639,6 +640,8 @@ export async function montarPrefixoAnthropic(unit: Unit, recorder: TraceRecorder
   // lead, então a mesma poda entra na mão.
   // Mesmo conjunto de tools do atendimento (senão o aquecimento grava um prefixo que ninguém lê): `responder` só com a chave `resposta-estruturada` ligada.
   if (respostaEstruturadaEstado(unit.slug) === 'ligado') tools.push(criarFerramentaResponder());
+  // Chave `modelos-inteligentes`: a ferramenta `consultar_modelos` só com a chave LIGADA (e a unidade com modelo) — o prefixo aquecido tem de ter as mesmas tools do atendimento.
+  tools.push(...(await ferramentasDosModelos(unit, undefined, turnoDosModelosVazio())));
   for (const t of tools) esconderLeadIdDoModelo(t);
   limparSchemaDoModelo(tools);
   const modelName = unit.anthropicModel || 'claude-opus-4-8';
@@ -658,6 +661,7 @@ export async function montarPrefixoAnthropic(unit: Unit, recorder: TraceRecorder
     userMessage: undefined,
     isFirstTurn: false,
     leadId: undefined,
+    modelosPorFerramenta: tools.some((t) => t.name === NOME_DA_FERRAMENTA_MODELOS),
   });
   const systemMessage = new SystemMessage({
     content: [
@@ -734,6 +738,13 @@ export async function buildAgentGraph(
   // de cache da Anthropic, em que elas vêm antes do prompt) ficam exatamente como estavam.
   const respostaEstruturadaLigada = respostaEstruturadaEstado(unit.slug) === 'ligado';
   if (respostaEstruturadaLigada) tools.push(criarFerramentaResponder());
+
+  // Chave `modelos-inteligentes` (nasce desligada): LIGADA, a Sofia ganha `consultar_modelos` e o prompt troca a lista de respostas prontas por uma linha; em seco (ou ligada) o fim do turno REGISTRA
+  // o que ela fez com os modelos. Desligada: nenhuma leitura, nenhuma tool a mais — o grafo é o de sempre.
+  const modelosEstado = modelosInteligentesEstado(unit.slug);
+  const modelosDoTurno = turnoDosModelosVazio();
+  tools.push(...(await ferramentasDosModelos(unit, leadIdDaConversa, modelosDoTurno)));
+  const modelosPorFerramenta = tools.some((t) => t.name === NOME_DA_FERRAMENTA_MODELOS); // o prompt só troca a lista pela linha curta se a ferramenta veio mesmo
 
   // Comprovante em foto/PDF: só a equipe confirma. Nas unidades com taxa de reserva (Boa Vista, decisão do João de 03/11/2026) a IA
   // marca quando o CÓDIGO aceita o comprovante (lib/comprovante-pix.ts) e a equipe confere o extrato depois. O agentNode preenche
@@ -984,6 +995,7 @@ export async function buildAgentGraph(
         fatosSaida: fatosDoTurno,
         agora: agoraDoTurno,
         coletor,
+        modelosPorFerramenta,
       });
       promptDoTurno = `${cacheable}\n${dynamic ?? ''}`;
       systemMessage = new SystemMessage({
@@ -1004,6 +1016,7 @@ export async function buildAgentGraph(
         fatosSaida: fatosDoTurno,
         agora: agoraDoTurno,
         coletor,
+        modelosPorFerramenta,
       });
       promptDoTurno = dynamicPrompt;
       systemMessage = new SystemMessage(avisoDeIdioma ? `${dynamicPrompt}\n\n${avisoDeIdioma}` : dynamicPrompt);
@@ -2338,6 +2351,34 @@ export async function buildAgentGraph(
         } catch (err) {
           logger.warn({ err, unit: unit.slug }, 'frase repetida (seco): a conferência falhou — a resposta segue como estava');
         }
+      }
+
+      // Modelos inteligentes (entrega A): só REGISTRA, em segundo plano, o que a resposta fez com os modelos (usou, escreveu livre havendo modelo, nenhum serviu). Nada muda no texto; falha nunca vira falha da resposta.
+      // Mesmos portões da frase repetida (nada sobre resposta fixa do código, passagem à equipe ou turno que marcou), nunca na simulação (não grava no banco de verdade) e nunca quando o
+      // texto que sai é do código (`textoDoCodigo`: guardrail que reescreveu ou confirmação padronizada; ou o aviso do guardrail em laço): a linha é sobre a decisão da Sofia.
+      if (
+        modelosEstado !== 'desligado' &&
+        turnoRegistravel({
+          simulacao: Boolean(sim),
+          trava: Boolean(trava),
+          passouPorSinal: Boolean(passouPorSinal),
+          candidatoNoTurno: Boolean(candidatoNoTurno),
+          respostaFixa: Boolean(respostaFixa),
+          midiaFixa: Boolean(midiaFixa),
+          textoDoCodigo,
+          guardrailEmLaco: response.content === FALLBACK_LOOP_GUARDRAIL,
+          frasesRepetidas: repetidas.length,
+        })
+      ) {
+        void registrarTurno({
+          unit,
+          leadId: leadIdDaConversa ?? (state.leadId || null),
+          traceId: recorder.traceId,
+          fala: userMessage ?? '',
+          resposta: guard.text,
+          turno: modelosDoTurno,
+          estado: modelosEstado,
+        });
       }
 
       if (kommoClient && unit.collectNameEnabled && userMessage && state.leadId) {

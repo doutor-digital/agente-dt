@@ -958,6 +958,11 @@ model MessageTemplate {
   name            String
   triggerKeywords String[] @default([]) @map("trigger_keywords")
   response        String   @db.Text
+  // Para que serve, quando usar e quando NÃO usar, em uma frase cada (o catálogo `modelos-catalogo.ts` lê; a IA escolhe por isto, não pelo gatilho).
+  // Nulos = «sem finalidade»: o catálogo cai no mapa de padrões em código, e o que nem ele cobre aparece como pendência.
+  finalidade      String?  @db.Text
+  quandoUsar      String?  @map("quando_usar") @db.Text
+  quandoNaoUsar   String?  @map("quando_nao_usar") @db.Text
   createdAt       DateTime @default(now()) @map("created_at")
   updatedAt       DateTime @updatedAt @map("updated_at")
 
@@ -966,6 +971,36 @@ model MessageTemplate {
   @@unique([unitId, name])
   @@index([unitId])
   @@map("message_templates")
+}
+
+// ===========================================================================
+// ModeloDecisao — o que a IA fez com os modelos de mensagem em UM turno (chave `modelos-inteligentes`).
+// ===========================================================================
+// Uma linha por turno (traceId): quais modelos estavam disponíveis, se a IA consultou, qual usou (ou «nenhum serve» / «escreveu livre»).
+// SEM texto de paciente e sem texto de resposta: só ids do catálogo, uma frase de situação escrita pela IA e a semelhança medida.
+// Base do relatório de modelo ignorado / escolhido errado / situação sem modelo. Sem FK de propósito: é log, não pode travar apagar unidade nem o turno.
+model ModeloDecisao {
+  id          String   @id @default(cuid())
+  unitId      String   @map("unit_id")
+  traceId     String?  @unique @map("trace_id")
+  leadId      String?  @map("lead_id")
+  canal       String // oficial | nao-oficial
+  // usou-modelo | livre-com-modelo-disponivel | livre-sem-modelo | nenhum-serve
+  decisao     String
+  modeloId    String?  @map("modelo_id")
+  disponiveis String[] @default([])
+  candidatos  String[] @default([])
+  consultou   Boolean  @default(false)
+  situacao    String?  @db.Text
+  semelhanca  Float?
+  estado      String // seco | ligado: a chave naquele turno
+  // enviado | falhou | segurado — NULO nesta versão: quem sabe o desfecho do envio é a `enviar_modelo` (entrega B)
+  desfecho    String?
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([unitId, createdAt(sort: Desc)])
+  @@index([decisao, createdAt(sort: Desc)])
+  @@map("modelo_decisoes")
 }
 
 // ===========================================================================
