@@ -19,7 +19,7 @@
  * «faltou», alta e NPS (são da régua); o que a Sofia escreveu e não pôde mandar (não existe: a rodada responde ~1 min depois da mensagem, sempre dentro da janela).
  * LIMITES DECLARADOS: (1) a régua pode mandar o MESMO modelo depois (ex.: `followup-48h` a quem entrar em «Perdido» depois do nosso envio): o portão `um-cerebro` só a segura se saímos há poucas
  * horas; (2) o filtro do Registro olha a idade da DECISÃO (≥ 23 h): se a retomada calou de novo às 21 h, a decisão é mais nova que a janela e a conversa fica de fora; (3) o disjuntor não
- * trava se o Chatwoot responder o envio sem id da mensagem ou se a mensagem sair das últimas 20 lidas (não dá para saber: segue).
+ * trava se a mensagem do último modelo saiu das últimas 20 lidas (não dá para saber: segue).
  *
  * TRAVAS (as da retomada, mais as de quem manda MENSAGEM PAGA): chave por unidade (nasce desligada; seco grava só a decisão); 1 por conversa a cada 24 h e `POR_UNIDADE_POR_DIA` por
  * unidade a cada 24 h, NO BANCO e entre processos (`pg_advisory_xact_lock`, no worker); `POR_VARREDURA` por varredura; só quem lidera os workers; nunca em conversa pausada, passada
@@ -28,7 +28,8 @@
  *
  * SALDO DO KAPSO (402): o Chatwoot 4.19.1 grava a mensagem de modelo como enviada mesmo quando o Kapso recusa por falta de crédito; ela fica sem id da Meta (`source_id`). Por isso a
  * varredura confere o ÚLTIMO modelo que ela mesma mandou (com mais de `ESPERA_DA_ENTREGA_MS`): sem id da Meta = não entregue = DISJUNTOR ABERTO, nenhum modelo novo sai até o último
- * ser entregue. E recusa explícita do Chatwoot (4xx) também fecha a unidade nesta varredura. Os modelos que ficaram sem entrega NÃO são reenviados.
+ * ser entregue. O envio SEM id (`msg:sem-id`) e a recusa do Chatwoot (`modelo-janela-falhou`) também valem como «não chegou» (disjuntor aberto, com UM modelo de prova por hora), e a recusa 4xx
+ * ainda fecha a unidade nesta varredura. O 402 do Kapso não volta no POST do Chatwoot (o envio é assíncrono): o saldo só aparece pelo disjuntor. Os modelos que ficaram sem entrega NÃO são reenviados.
  *
  * REGISTRO (`sofia_evento`, para medir): tipo `modelo-janela` (ligado) ou `modelo-janela-seco` (seco), `nome` = `enviar` | `nao:<código>`, `detalhe` = JSON (modelo, variáveis, motivo, id da
  * mensagem do paciente, caixa). Depois do envio: `modelo-janela-ok` (`detalhe` = `msg:<id>`) ou `modelo-janela-falhou`. A marca é gravada ANTES do envio (um deploy no meio não repete).
@@ -289,16 +290,28 @@ export function marcasDoRegistro(eventos: readonly EventoDoRegistro[], tipoDoMod
   return m;
 }
 
-/** O último modelo que ESTA automação mandou e deu certo no Chatwoot (`modelo-janela-ok`) por unidade, com o id da mensagem; só entra o que tem idade para ser conferido. Puro. */
-export function ultimoEntregueParaConferir(eventos: readonly EventoDoRegistro[], slug: string, agora: number): { conversa: number; mensagem: number; em: number } | null {
-  let melhor: { conversa: number; mensagem: number; t: number } | null = null;
+/**
+ * O último fato que o disjuntor julga, por unidade (puro): o último modelo que ESTA automação mandou, dentro da validade.
+ *  - `modelo-janela-ok` com id (`msg:<id>`) e idade para ser conferido: `mensagem` = o id, a conferência diz se chegou na Meta;
+ *  - `modelo-janela-ok` sem id (`msg:sem-id`): não dá para conferir, vale como NÃO CHEGOU (`mensagem: null`);
+ *  - `modelo-janela-falhou` (o Chatwoot recusou ou não respondeu): vale como NÃO CHEGOU na hora (`mensagem: null`), sem esperar idade.
+ * Um `ok` com id mais novo que 10 min é a prova em andamento: não entra (o disjuntor a espera).
+ */
+export function ultimoEntregueParaConferir(eventos: readonly EventoDoRegistro[], slug: string, agora: number): { conversa: number; mensagem: number | null; em: number } | null {
+  let melhor: { conversa: number; mensagem: number | null; t: number } | null = null;
   for (const e of eventos) {
-    if (e.tipo !== TIPO_ENTREGA_OK || e.unitSlug !== slug) continue;
+    if (e.unitSlug !== slug || (e.tipo !== TIPO_ENTREGA_OK && e.tipo !== TIPO_ENTREGA_FALHOU)) continue;
     const t = e.criadoEm.getTime();
-    if (agora - t < ESPERA_DA_ENTREGA_MS || agora - t > VALIDADE_DO_DISJUNTOR_MS) continue;
-    const id = Number(/^msg:(\d+)/.exec(e.detalhe ?? '')?.[1]);
-    if (!Number.isInteger(id) || id <= 0) continue;
-    if (!melhor || t > melhor.t) melhor = { conversa: e.conversa, mensagem: id, t };
+    if (agora - t > VALIDADE_DO_DISJUNTOR_MS) continue;
+    let mensagem: number | null = null;
+    if (e.tipo === TIPO_ENTREGA_OK) {
+      const id = Number(/^msg:(\d+)/.exec(e.detalhe ?? '')?.[1]);
+      if (Number.isInteger(id) && id > 0) {
+        if (agora - t < ESPERA_DA_ENTREGA_MS) continue;
+        mensagem = id;
+      }
+    }
+    if (!melhor || t > melhor.t) melhor = { conversa: e.conversa, mensagem, t };
   }
   return melhor ? { conversa: melhor.conversa, mensagem: melhor.mensagem, em: melhor.t } : null;
 }
@@ -468,12 +481,13 @@ export async function varrerModelo(deps: DepsDoModelo): Promise<ResumoDaVarredur
         p = (async () => {
           const ultimo = ultimoEntregueParaConferir(eventos, slug, deps.agora());
           if (!ultimo) return 'ok' as const;
-          const chegou = await deps.entregue(conta, ultimo.conversa, ultimo.mensagem).catch(() => null);
+          // recusa do Chatwoot ou envio sem id: não há mensagem para conferir, e vale como «não chegou»
+          const chegou = ultimo.mensagem === null ? false : await deps.entregue(conta, ultimo.conversa, ultimo.mensagem).catch(() => null);
           if (chegou !== false) return 'ok' as const;
           // um modelo mandado há menos de `ESPERA_DA_ENTREGA_MS` ainda não pode ser conferido: é a sonda em andamento, e só o resultado dela reabre ou fecha o disjuntor
           const emAndamento = eventos.some((e) => e.tipo === TIPO_ENTREGA_OK && e.unitSlug === slug && deps.agora() - e.criadoEm.getTime() < ESPERA_DA_ENTREGA_MS);
           const sonda = !emAndamento && deps.agora() - ultimo.em >= SONDA_A_CADA_MS;
-          logger.warn({ unit: slug, conversa: ultimo.conversa, mensagem: ultimo.mensagem, sonda }, `${ID_MODELO}: o último modelo que mandei não chegou na Meta (sem id da Meta: saldo do Kapso?) — disjuntor ABERTO${sonda ? ', sai UM modelo de prova' : ', nenhum modelo novo sai'}`);
+          logger.warn({ unit: slug, conversa: ultimo.conversa, mensagem: ultimo.mensagem, sonda }, `${ID_MODELO}: o último modelo que mandei não chegou na Meta (sem id da Meta, ou o Chatwoot recusou: saldo do Kapso?) — disjuntor ABERTO${sonda ? ', sai UM modelo de prova' : ', nenhum modelo novo sai'}`);
           return sonda ? ('sonda' as const) : ('aberto' as const);
         })();
         disjuntorVisto.set(slug, p);
@@ -563,6 +577,20 @@ export async function varrerModelo(deps: DepsDoModelo): Promise<ResumoDaVarredur
       if (conta.mem.emAndamento.has(c.conversa)) {
         pular('rodada-em-andamento');
         continue;
+      }
+      // as travas BARATAS vêm ANTES de qualquer leitura (conversa, Kommo, franquia, régua) e da IA: fora do horário ou com o disjuntor aberto, nada disso se consulta a cada 10 min
+      if (!seco && !podeSairNestaHora(new Date(agora), unit.businessHoursTimezone)) {
+        pular('fora-do-horario-de-envio'); // volta no próximo horário permitido; não é decisão final
+        continue;
+      }
+      const portaDoDisjuntor = seco ? 'ok' : await disjuntor(c.slug, conta);
+      if (portaDoDisjuntor === 'aberto') {
+        pular('disjuntor-sem-entrega');
+        continue;
+      }
+      if (!(await deps.lider().catch(() => false))) {
+        pular('sem-lideranca');
+        break;
       }
       if (r.lidas >= LEITURAS_POR_VARREDURA) {
         pular('limite-de-leituras');
@@ -717,20 +745,6 @@ export async function varrerModelo(deps: DepsDoModelo): Promise<ResumoDaVarredur
         continue;
       }
 
-      // as travas BARATAS vêm antes da IA (cada chamada custa e, se a varredura desiste depois dela, a mesma conversa a repetiria a cada 10 min)
-      if (!seco && !podeSairNestaHora(new Date(agora), unit.businessHoursTimezone)) {
-        pular('fora-do-horario-de-envio'); // volta no próximo horário permitido; não é decisão final
-        continue;
-      }
-      const portaDoDisjuntor = seco ? 'ok' : await disjuntor(c.slug, conta);
-      if (portaDoDisjuntor === 'aberto') {
-        pular('disjuntor-sem-entrega');
-        continue;
-      }
-      if (!(await deps.lider().catch(() => false))) {
-        pular('sem-lideranca');
-        break;
-      }
       // a IA escolhe (lista fechada); falha dela = tenta de novo mais tarde, sem registro
       const resposta = await deps
         .escolher(unit, {
@@ -766,6 +780,11 @@ export async function varrerModelo(deps: DepsDoModelo): Promise<ResumoDaVarredur
       const estadoNaMarca = deps.estado(c.slug);
       if (estadoNaMarca !== 'ligado' && estadoNaMarca !== 'seco') {
         pular('chave-desligada');
+        continue;
+      }
+      // a chave mudou (seco↔ligado) durante a avaliação: o portão de horário e o disjuntor foram decididos para o modo ANTIGO. Não manda nada; a próxima varredura avalia de novo no modo certo
+      if (estadoNaMarca !== estadoDaChave) {
+        pular('chave-mudou');
         continue;
       }
       const detalhe = JSON.stringify({ ultima: ultima.id, cx: caixa, desfecho: c.desfecho, modelo: decisao.nomeNaMeta, variaveis: decisao.template.variaveis, motivo: decisao.motivo, horasDesdeOPaciente: idade, ...(estadoNaMarca === 'seco' && !podeSairNestaHora(new Date(agora), unit.businessHoursTimezone) ? { deMadrugada: true } : {}) }).slice(0, 1500);

@@ -195,6 +195,17 @@ test('o Registro: o que já foi mandado/julgado por modo, o teto por unidade e o
   // o último a conferir: o mais novo com idade para isso (≥ 10 min) e que não seja velho demais (≤ 48 h); id inválido não entra
   assert.deepEqual(ultimoEntregueParaConferir(eventos, SLUG, AGORA), { conversa: 1, mensagem: 77, em: AGORA - 20 * MIN });
   assert.equal(ultimoEntregueParaConferir(eventos, 'outra-unidade', AGORA), null);
+  // recusa do Chatwoot e envio sem id contam como «não chegou» (sem mensagem para conferir) e não esperam idade
+  const recusa = ev(TIPO_ENTREGA_FALHOU, 'x', 2 * MIN, { conversa: 8, detalhe: 'status:422' });
+  assert.deepEqual(ultimoEntregueParaConferir([...eventos, recusa], SLUG, AGORA), { conversa: 8, mensagem: null, em: AGORA - 2 * MIN });
+  const semId = ev(TIPO_ENTREGA_OK, 'x', 3 * MIN, { conversa: 7, detalhe: 'msg:sem-id' });
+  assert.deepEqual(ultimoEntregueParaConferir([semId], SLUG, AGORA), { conversa: 7, mensagem: null, em: AGORA - 3 * MIN });
+  // o mais novo manda: uma recusa antiga não pesa depois de um envio que chegou
+  const antiga = ev(TIPO_ENTREGA_FALHOU, 'x', 3 * HORA, { conversa: 8, detalhe: 'status:422' });
+  assert.deepEqual(ultimoEntregueParaConferir([antiga, ev(TIPO_ENTREGA_OK, 'x', 30 * MIN, { conversa: 1, detalhe: 'msg:77' })], SLUG, AGORA)?.mensagem, 77);
+  // uma prova ainda em andamento (ok com id, < 10 min) não entra: vale o fato anterior
+  assert.equal(ultimoEntregueParaConferir([antiga, ev(TIPO_ENTREGA_OK, 'x', 3 * MIN, { conversa: 1, detalhe: 'msg:90' })], SLUG, AGORA)?.mensagem, null);
+  assert.equal(ultimoEntregueParaConferir([ev(TIPO_ENTREGA_FALHOU, 'x', 60 * HORA, { detalhe: 'status:422' })], SLUG, AGORA), null, 'mais velho que a validade');
 });
 
 test('horário de envio: de 8h a 20h no fuso da clínica', () => {
@@ -269,6 +280,8 @@ interface Opcoes {
   falhaRegistro?: boolean;
   falhaAprovados?: boolean;
   falhaRegua?: boolean;
+  /** a chave muda de valor no meio da avaliação: o teste a vira dentro da chamada da IA */
+  viraChaveNaIa?: Estado;
 }
 
 /** a conversa-padrão: o paciente escreveu há 30 h, a Sofia calou por falha 1 min depois, ninguém respondeu */
@@ -288,6 +301,10 @@ function mundo(o: Opcoes = {}) {
     leituras: 0,
     /** o relógio da varredura: o teste o adianta para vencer a espera de «tentar de novo mais tarde» */
     relogio: { t: agora },
+    chave: (o.chave ?? 'ligado') as Estado,
+    conferencias: 0,
+    kommo: 0,
+    regua: 0,
   };
   const unit = { id: 'u1', slug: SLUG, name: 'Doutor Hérnia Parauapebas', businessHoursEnabled: false, iaTodosAte: null, pausaAte: null, pausaDesde: null, spineTimezone: 'America/Sao_Paulo', anthropicApiKey: 'k', ...o.unidade } as unknown as Unit;
   const lida: ConversaLida = { id: CONVERSA, nome: 'Maria da Silva', telefone: '+5594999990000', attrs: {}, etiquetas: [], grupo: false, interno: false, ...o.lida };
@@ -300,13 +317,13 @@ function mundo(o: Opcoes = {}) {
     mensagens: async () => mensagens,
     nota: async (_c: number, texto: string) => void w.notas.push(texto),
     donoDoToken: async () => 2,
-    cartaoNoKommo: async () => o.cartao ?? null,
-    tratamentoNaFranquia: async () => o.tratamento ?? null,
+    cartaoNoKommo: async () => (w.kommo++, o.cartao ?? null),
+    tratamentoNaFranquia: async () => (w.kommo++, o.tratamento ?? null),
   } as unknown as PortasDaIa;
   const deps: DepsDoModelo = {
     agora: () => w.relogio.t,
     unidades: () => [{ slug: SLUG, caixas: new Set([CAIXA]) }],
-    estado: () => o.chave ?? 'ligado',
+    estado: () => w.chave,
     eventos: async () => {
       if (o.falhaRegistro) throw new Error('banco fora');
       return eventos;
@@ -319,15 +336,17 @@ function mundo(o: Opcoes = {}) {
     dados: () => DADOS,
     idioma: 'pt_BR',
     reguaMandou: async () => {
+      w.regua++;
       if (o.falhaRegua) throw new Error('banco fora');
       return o.reguaMandou ?? false;
     },
     pediuSair: async () => o.pediuSair ?? false,
     escolher: async (_u, p) => {
       w.pedidosIa.push(p.user);
+      if (o.viraChaveNaIa) w.chave = o.viraChaveNaIa;
       return o.ia === undefined ? JSON.stringify({ modelo: REENGAJAMENTO, motivo: 'a clínica ficou sem responder' }) : o.ia;
     },
-    entregue: async () => (o.entregueAnterior === undefined ? true : o.entregueAnterior),
+    entregue: async () => (w.conferencias++, o.entregueAnterior === undefined ? true : o.entregueAnterior),
     reservar: async (m) => {
       if (o.reserva && o.reserva !== 'gravada') return o.reserva;
       w.reservas.push({ tipo: m.tipo, nome: m.nome, detalhe: m.detalhe, conversa: m.conversa });
@@ -595,7 +614,9 @@ test('no máximo POR_VARREDURA modelos por varredura', async () => {
   assert.deepEqual([r.enviados, r.puladas['teto-da-varredura'], w.enviados.length], [POR_VARREDURA, 2, POR_VARREDURA]);
 });
 
-test('402 do Kapso: o Chatwoot recusa o envio — registra a falha, não manda mais nenhuma da unidade nesta varredura e não reenvia depois', async () => {
+// ATENÇÃO: o POST do Chatwoot NÃO devolve o 402 do Kapso (o envio é assíncrono, no SendReplyJob): o saldo se vê pelo disjuntor (teste abaixo). Este teste cobre só o caminho DEFENSIVO
+// de qualquer recusa 4xx do próprio Chatwoot (token, conta, corpo inválido), que o código trata do mesmo jeito.
+test('recusa 4xx do Chatwoot (caminho defensivo; 402 do Kapso não chega aqui): registra a falha, não manda mais nenhuma da unidade nesta varredura e não reenvia depois', async () => {
   const eventos = [ev('decisao', 'falhou', 30 * HORA - MIN, { conversa: 1 }), ev('decisao', 'falhou', 30 * HORA - MIN, { conversa: 2 })];
   const { w, deps } = mundo({ eventos, enviar: { falha: 402 } });
   const r = await varrerModelo(deps);
@@ -628,6 +649,80 @@ test('disjuntor aberto há mais de 1 h: sai UM modelo de prova (o saldo pode ter
   const b = mundo({ eventos: emAndamento, entregueAnterior: false });
   const rb = await varrerModelo(b.deps);
   assert.deepEqual([rb.enviados, rb.puladas['disjuntor-sem-entrega']], [0, 2], 'a prova de 3 min atrás ainda não pode ser conferida');
+});
+
+test('o disjuntor também conta a RECUSA do Chatwoot (modelo-janela-falhou) e o envio sem id (msg:sem-id): nenhum modelo novo, sem gastar a IA nem ler a conversa', async () => {
+  const decisao = ev('decisao', 'falhou', 30 * HORA - MIN, { conversa: 1 });
+  for (const anterior of [ev(TIPO_ENTREGA_FALHOU, 'x', 5 * MIN, { conversa: 9, detalhe: 'status:422' }), ev(TIPO_ENTREGA_FALHOU, 'x', 30 * MIN, { conversa: 9, detalhe: 'status:sem-resposta' }), ev(TIPO_ENTREGA_OK, 'x', 30 * MIN, { conversa: 9, detalhe: 'msg:sem-id' })]) {
+    esquecerDescartes();
+    const { w, deps } = mundo({ eventos: [decisao, anterior], entregueAnterior: true });
+    const r = await varrerModelo(deps);
+    assert.deepEqual([r.enviados, r.puladas['disjuntor-sem-entrega'], w.reservas.length, w.pedidosIa.length, w.leituras, w.conferencias], [0, 1, 0, 0, 0, 0], `${anterior.tipo} ${anterior.detalhe}`);
+  }
+  // depois de 1 h, UM modelo de prova (o saldo pode ter voltado); os demais da unidade esperam
+  esquecerDescartes();
+  const velho = ev(TIPO_ENTREGA_FALHOU, 'x', SONDA_A_CADA_MS + 5 * MIN, { conversa: 9, detalhe: 'status:422' });
+  const a = mundo({ eventos: [decisao, ev('decisao', 'falhou', 30 * HORA - MIN, { conversa: 2 }), velho] });
+  const ra = await varrerModelo(a.deps);
+  assert.deepEqual([ra.enviados, ra.puladas['unidade-fechada']], [1, 1]);
+  // um envio que CHEGOU depois da recusa fecha o assunto: a unidade volta ao normal
+  esquecerDescartes();
+  const b = mundo({ eventos: [decisao, ev(TIPO_ENTREGA_FALHOU, 'x', 3 * HORA, { conversa: 9, detalhe: 'status:422' }), ev(TIPO_ENTREGA_OK, 'x', 30 * MIN, { conversa: 9, detalhe: 'msg:77' })], entregueAnterior: true });
+  assert.equal((await varrerModelo(b.deps)).enviados, 1);
+  // de ponta a ponta: a recusa gravada numa varredura fecha a unidade na seguinte
+  esquecerDescartes();
+  const c = mundo({ eventos: [decisao, ev('decisao', 'falhou', 30 * HORA - MIN, { conversa: 2 })], enviar: { falha: 422 } });
+  await varrerModelo(c.deps);
+  const falhou = c.w.gravados.find((g) => g.tipo === TIPO_ENTREGA_FALHOU)!;
+  esquecerDescartes();
+  const d = mundo({ eventos: [decisao, ev('decisao', 'falhou', 30 * HORA - MIN, { conversa: 2 }), ev(TIPO_ENTREGA_FALHOU, falhou.nome, 10 * MIN, { conversa: falhou.conversa, detalhe: falhou.detalhe })] });
+  const rd = await varrerModelo(d.deps);
+  assert.deepEqual([rd.enviados, rd.puladas['disjuntor-sem-entrega']], [0, 2]);
+});
+
+test('CORRIDA seco→ligado: a chave muda durante a avaliação — nada sai (o portão de horário e o disjuntor foram decididos para o modo antigo)', async () => {
+  const noite = Date.UTC(2026, 11, 10, 5, 0, 0); // 02h em São Paulo
+  const aberto = [ev('decisao', 'falhou', 30 * HORA - MIN, { criadoEm: new Date(noite - 30 * HORA + MIN) }), ev(TIPO_ENTREGA_OK, 'x', 30 * MIN, { conversa: 9, detalhe: 'msg:77', criadoEm: new Date(noite - 30 * MIN) })];
+  const a = mundo({ chave: 'seco', viraChaveNaIa: 'ligado', agora: noite, eventos: aberto, entregueAnterior: false });
+  const ra = await varrerModelo(a.deps);
+  assert.deepEqual([ra.enviados, ra.simulados, a.w.enviados.length, a.w.reservas.length, a.w.gravados.length, ra.puladas['chave-mudou']], [0, 0, 0, 0, 0, 1], 'às 2 h, com o disjuntor aberto: nada sai, nem reserva');
+  // a mesma coisa de dia, com o disjuntor fechado: a chave mudou, então espera a próxima varredura (que avalia já no modo certo)
+  esquecerDescartes();
+  const b = mundo({ chave: 'seco', viraChaveNaIa: 'ligado' });
+  const rb = await varrerModelo(b.deps);
+  assert.deepEqual([rb.enviados, b.w.reservas.length, rb.puladas['chave-mudou']], [0, 0, 1]);
+  esquecerDescartes();
+  // ligado→seco: também não grava «mandaria» com as regras do ligado
+  const c = mundo({ chave: 'ligado', viraChaveNaIa: 'seco' });
+  const rc = await varrerModelo(c.deps);
+  assert.deepEqual([rc.enviados, rc.simulados, c.w.reservas.length, rc.puladas['chave-mudou']], [0, 0, 0, 1]);
+  // e na varredura seguinte, já com a chave no valor novo, avalia direito
+  esquecerDescartes();
+  const d = mundo({ chave: 'ligado' });
+  assert.equal((await varrerModelo(d.deps)).enviados, 1);
+});
+
+test('fora do horário de envio ou com o disjuntor aberto, o LIGADO não consulta nada à noite: 0 leituras de conversa, Kommo, franquia, régua e IA; o seco segue avaliando', async () => {
+  const noite = Date.UTC(2026, 11, 10, 5, 0, 0); // 02h em São Paulo
+  const a = mundo({ agora: noite });
+  const ra = await varrerModelo(a.deps);
+  assert.deepEqual([ra.enviados, ra.lidas, a.w.leituras, a.w.kommo, a.w.regua, a.w.pedidosIa.length, a.w.conferencias, ra.puladas['fora-do-horario-de-envio']], [0, 0, 0, 0, 0, 0, 0, 1]);
+  esquecerDescartes();
+  // disjuntor aberto de dia: confere o último modelo (1 leitura) e para por aí
+  const aberto = [ev('decisao', 'falhou', 30 * HORA - MIN), ev(TIPO_ENTREGA_OK, 'x', 30 * MIN, { conversa: 9, detalhe: 'msg:77' })];
+  const b = mundo({ eventos: aberto, entregueAnterior: false });
+  const rb = await varrerModelo(b.deps);
+  assert.deepEqual([rb.enviados, rb.lidas, b.w.leituras, b.w.kommo, b.w.regua, b.w.pedidosIa.length, b.w.conferencias], [0, 0, 0, 0, 0, 0, 1]);
+  esquecerDescartes();
+  // sem liderança: também não lê nada
+  const c = mundo({ lider: false });
+  const rc = await varrerModelo(c.deps);
+  assert.deepEqual([rc.enviados, c.w.leituras, c.w.kommo, c.w.regua, rc.puladas['sem-lideranca']], [0, 0, 0, 0, 1]);
+  esquecerDescartes();
+  // o seco não tem horário nem disjuntor: lê e avalia
+  const d = mundo({ chave: 'seco', agora: noite });
+  const rd = await varrerModelo(d.deps);
+  assert.deepEqual([rd.simulados, d.w.leituras > 0, d.w.regua > 0], [1, true, true]);
 });
 
 test('o SECO não consulta o disjuntor (não manda nada)', async () => {
