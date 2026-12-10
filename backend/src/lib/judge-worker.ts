@@ -22,7 +22,12 @@ let rodando = false;
 const descartes = new Descartes();
 const juizNovoLigado = (): boolean => process.env.JUDGE_SO_AVALIAVEIS === '1' || process.env.JUDGE_PROVIDER?.trim().toLowerCase() === 'anthropic';
 
-async function candidatas(limite: number): Promise<Array<{ id: string; unitId: string }>> {
+/**
+ * As conversas que a varredura vai avaliar. UNIDADE DESLIGADA (`units.is_active` falso) não entra: a avaliação é uma chamada paga ao modelo e o dono
+ * mandou desligar a unidade por inteiro (medido em 10/12: 145 de 1578 avaliações dos últimos 7 dias eram de unidade desligada). O filtro é aqui, no SQL, e
+ * não no laço depois: o `LIMIT` vale para quem PODE ser avaliada — descartar depois da consulta deixaria a unidade desligada ocupando as 15 vagas da varredura.
+ */
+export async function candidatas(limite: number): Promise<Array<{ id: string; unitId: string }>> {
   const idleAntes = new Date(Date.now() - IDLE_HORAS * 3_600_000);
   const desde = new Date(Date.now() - JANELA_DIAS * 86_400_000);
   // O sentinela '' (nunca é id: são cuid) evita depender de como o driver tipa um array vazio.
@@ -32,7 +37,9 @@ async function candidatas(limite: number): Promise<Array<{ id: string; unitId: s
   return prisma.$queryRaw<Array<{ id: string; unitId: string }>>`
     SELECT c.id, c.unit_id AS "unitId"
     FROM conversations c
-    WHERE c.last_message_at < ${idleAntes}
+    JOIN units u ON u.id = c.unit_id
+    WHERE u.is_active
+      AND c.last_message_at < ${idleAntes}
       AND c.last_message_at >= ${desde}
       AND NOT EXISTS (
         SELECT 1 FROM conversation_evaluations e WHERE e.conversation_id = c.id

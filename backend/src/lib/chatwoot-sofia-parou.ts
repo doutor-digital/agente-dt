@@ -1,6 +1,7 @@
 /**
  * Alerta «Sofia parou» (26/11/2026): a Sofia do CRM deveria estar atendendo, o paciente escreveu, a rodada acabou em falha, teto ou erro e
- * ninguém respondeu há mais de N minutos — a equipe é avisada no mesmo grupo de WhatsApp da recepção do `aviso-clinica-agendamento`.
+ * ninguém respondeu há mais de N minutos — a equipe é avisada no grupo de WhatsApp da recepção do `aviso-clinica-agendamento` ou, quando a
+ * unidade não tem esse destino, no grupo que já recebe os avisos de demora (`CRM_DEMORA_GRUPOS`).
  *
  * Por que existe: quando a rodada falha o paciente fica sem resposta e a única pista é uma nota privada (e, no teto do dia, nem isso). A
  * reclamação das unidades é «a Sofia passa para a equipe e ninguém pega» / «ficou sem resposta». O alerta pega o silêncio, não só o erro:
@@ -21,7 +22,9 @@
  * a lista do Registro (`sofia_evento`, últimas 24 h, o último evento de cada conversa — `retomarDoRegistro`). O aviso que SAIU também é gravado no Registro
  * (`alerta-parou`), então a retomada não o repete. As janelas de «já avisada» e da unidade (2 h, 30 min) continuam em memória: um deploy dentro de 30 min de um aviso pode
  * mandar mais um aviso individual da unidade. Se a Evolution recusa o aviso que reservou a janela, a unidade libera a janela mas as conversas já seguradas esperam o próximo resumo. O destino é
- * `AVISO_CLINICA_AGENDAMENTO_DESTINOS` (JSON por unidade) e a instância é a do mesmo aviso; sem destino não manda e diz no log.
+ * `AVISO_CLINICA_AGENDAMENTO_DESTINOS` (JSON por unidade) e, quando a unidade não está nele, o grupo que já recebe os avisos de demora (`CRM_DEMORA_GRUPOS`, ver `destinoDoSofiaParou`);
+ * a instância acompanha o destino: a do aviso de agendamento (`configDaEvolution`) para o destino próprio e o canal dos alertas (`EVOLUTION_ALERT_*`,
+ * o que está nos grupos da demora) para o grupo da demora; sem destino em nenhum dos dois não manda e diz no log.
  */
 import type { Unit } from '@prisma/client';
 import { logger } from './logger.js';
@@ -35,6 +38,7 @@ import { motivoDeNaoResponder } from './chatwoot-sofia.js';
 import { foraDoHorarioDaIa } from './chatwoot-horario-da-ia.js';
 import { dentroDoHorario } from './sla-alert-worker.js';
 import { ehMensagemDeEspera } from './crm-demora/marca.js';
+import { grupoDaDemora } from './crm-demora/gerente.js';
 import type { ConversaLida } from './chatwoot-porta.js';
 
 export const ID_SOFIA_PAROU = 'chatwoot-sofia-parou';
@@ -150,6 +154,34 @@ const avisadas = new Map<string, number>();
 const avisadasPorUnidade = new Map<string, number>();
 const semDestinoAvisado = new Set<string>();
 
+type CfgDoEnvio = { url: string; header: string; valor: string };
+
+/** O canal dos alertas (`EVOLUTION_ALERT_*`): é a instância que está nos grupos de `CRM_DEMORA_GRUPOS` (a mesma que manda os avisos de demora). */
+function configDoCanalDosAlertas(env: Partial<NodeJS.ProcessEnv>): CfgDoEnvio | null {
+  const { EVOLUTION_ALERT_URL: url, EVOLUTION_ALERT_HEADER: header, EVOLUTION_ALERT_VALUE: valor } = env;
+  return url && header && valor ? { url, header, valor } : null;
+}
+
+/**
+ * Para onde e por qual instância vai o alerta desta unidade: o destino próprio (`AVISO_CLINICA_AGENDAMENTO_DESTINOS`), pela instância do
+ * aviso de agendamento; sem ele, o grupo que já recebe os avisos de demora (`CRM_DEMORA_GRUPOS`), pelo canal dos alertas — a instância que
+ * está nesse grupo. Unidade que ligou o CRM depois do aviso de agendamento tinha a chave ligada e nenhum destino: o alerta ficava mudo.
+ * O destino próprio ganha quando existe; sem nenhum dos dois, `destino: null`. `cfg: null` = há destino, mas a instância dele não está configurada.
+ */
+export function envioDoSofiaParou(slug: string, env: Partial<NodeJS.ProcessEnv>): { destino: string | null; cfg: CfgDoEnvio | null; origem: 'proprio' | 'grupo-da-demora' | null } {
+  // `?? ''`: sem a variável no `env` recebido, não cai no `process.env` da máquina
+  const proprio = destinoDoAvisoClinica(slug, env.AVISO_CLINICA_AGENDAMENTO_DESTINOS ?? '');
+  if (proprio) return { destino: proprio, cfg: configDaEvolution(env), origem: 'proprio' };
+  const grupo = grupoDaDemora(slug, env as NodeJS.ProcessEnv);
+  if (grupo) return { destino: grupo, cfg: configDoCanalDosAlertas(env), origem: 'grupo-da-demora' };
+  return { destino: null, cfg: null, origem: null };
+}
+
+/** Só o destino (ver `envioDoSofiaParou`). */
+export function destinoDoSofiaParou(slug: string, env: Partial<NodeJS.ProcessEnv>): string | null {
+  return envioDoSofiaParou(slug, env).destino;
+}
+
 /** O que ficou para o resumo: a conversa, por que parou, e as portas da conta dela (a varredura relê a conversa por elas). */
 interface Pendente {
   slug: string;
@@ -230,17 +262,17 @@ export async function conferirSofiaParou(m: { slug: string; conversa: number }, 
     const antes = avisadas.get(chave);
     if (antes !== undefined && deps.agora() - antes < ENTRE_AVISOS_MS) return 'ja-avisada';
 
-    const destino = destinoDoAvisoClinica(m.slug, env.AVISO_CLINICA_AGENDAMENTO_DESTINOS);
+    const { destino, cfg, origem } = envioDoSofiaParou(m.slug, env);
     if (estado !== 'seco') {
       if (!destino) {
         if (!semDestinoAvisado.has(m.slug)) {
           semDestinoAvisado.add(m.slug);
-          logger.warn({ unit: m.slug }, `${ID_SOFIA_PAROU}: ligado, mas a unidade não tem destino em AVISO_CLINICA_AGENDAMENTO_DESTINOS — não mando`);
+          logger.warn({ unit: m.slug }, `${ID_SOFIA_PAROU}: ligado, mas a unidade não tem destino em AVISO_CLINICA_AGENDAMENTO_DESTINOS nem grupo em CRM_DEMORA_GRUPOS — não mando`);
         }
         return 'sem-destino';
       }
-      if (!configDaEvolution(env)) {
-        logger.warn({ unit: m.slug }, `${ID_SOFIA_PAROU}: sem AVISO_CLINICA_AGENDAMENTO_EVOLUTION_URL/HEADER/VALUE — não mando`);
+      if (!cfg) {
+        logger.warn({ unit: m.slug, origem }, `${ID_SOFIA_PAROU}: sem ${origem === 'grupo-da-demora' ? 'EVOLUTION_ALERT_URL/HEADER/VALUE (o destino é o grupo da demora)' : 'AVISO_CLINICA_AGENDAMENTO_EVOLUTION_URL/HEADER/VALUE'} — não mando`);
         return 'sem-config';
       }
     }
@@ -258,7 +290,7 @@ export async function conferirSofiaParou(m: { slug: string; conversa: number }, 
     }
 
     const texto = textoDoAviso({ nome: nomeDeGente(lida?.nome), minutos: passou, desfecho, conversa: m.conversa, link: deps.link(m.conversa) });
-    const r = await enviarOuSimular({ unit, slug: m.slug, conversas: [m.conversa], texto, estado, destino, deps, env, chaves: [chave, chaveDaUnidade] });
+    const r = await enviarOuSimular({ unit, slug: m.slug, conversas: [m.conversa], texto, estado, destino, cfg, deps, chaves: [chave, chaveDaUnidade] });
     if (r === 'avisou' || r === 'simulado') pendentes.delete(`${prefixo}${m.slug}|${m.conversa}`);
     if (r === 'avisou') await deps.registrarAviso?.(m.slug, m.conversa, desfecho).catch(() => undefined);
     if (r === 'avisou') logger.info({ unit: m.slug, conversa: m.conversa, desfecho }, `${ID_SOFIA_PAROU}: aviso enviado`);
@@ -280,8 +312,9 @@ async function enviarOuSimular(a: {
   texto: string;
   estado: Estado;
   destino: string | null;
+  /** a instância que acompanha o destino (ver `envioDoSofiaParou`); só é usada fora do «só no papel», onde quem chama já conferiu que existe */
+  cfg: CfgDoEnvio | null;
   deps: DepsDoVigia;
-  env: Partial<NodeJS.ProcessEnv>;
   /** a primeira é a da conversa (ou de cada conversa do resumo, em `chavesPorConversa`); as demais, da unidade */
   chaves: string[];
 }): Promise<'avisou' | 'simulado' | 'recusado'> {
@@ -293,13 +326,13 @@ async function enviarOuSimular(a: {
         acao: 'alertaria',
         alvo: 'sofia-parou',
         valor: a.texto,
-        motivo: a.destino ? `para ${a.destino}` : 'SEM destino configurado (AVISO_CLINICA_AGENDAMENTO_DESTINOS): ligado, não sairia',
+        motivo: a.destino ? `para ${a.destino}` : 'SEM destino configurado (AVISO_CLINICA_AGENDAMENTO_DESTINOS ou CRM_DEMORA_GRUPOS): ligado, não sairia',
       });
     }
     marcar(a.chaves, a.conversas, a.estado, a.slug, agora);
     return 'simulado';
   }
-  const cfg = configDaEvolution(a.env)!;
+  const cfg = a.cfg!;
   if (avisadas.size > 5000) avisadas.clear(); // antes de reservar: não apaga a reserva desta própria conversa
   marcar(a.chaves, a.conversas, a.estado, a.slug, agora);
   const r = await (a.deps.enviar ?? enviarPelaEvolutionComResultado)({ ...cfg, numero: a.destino!, texto: a.texto });
@@ -378,16 +411,16 @@ export async function descarregarPendentes(): Promise<number> {
           }
         }
         if (!aindaEsperam.length) continue;
-        const destino = destinoDoAvisoClinica(slug, env.AVISO_CLINICA_AGENDAMENTO_DESTINOS);
-        if (estado !== 'seco' && (!destino || !configDaEvolution(env))) {
+        const { destino, cfg } = envioDoSofiaParou(slug, env);
+        if (estado !== 'seco' && (!destino || !cfg)) {
           if (!semDestinoAvisado.has(slug)) {
             semDestinoAvisado.add(slug);
-            logger.warn({ unit: slug }, `${ID_SOFIA_PAROU}: o resumo não tem destino/instância — não mando (os pendentes ficam por até 24 h)`);
+            logger.warn({ unit: slug }, `${ID_SOFIA_PAROU}: o resumo não tem destino (AVISO_CLINICA_AGENDAMENTO_DESTINOS ou CRM_DEMORA_GRUPOS) ou a instância dele — não mando (os pendentes ficam por até 24 h)`);
           }
           continue;
         }
         aindaEsperam.sort((x, y) => y.minutos - x.minutos);
-        const r = await enviarOuSimular({ unit, slug, conversas: aindaEsperam.map((i) => i.conversa), texto: textoDoResumo(aindaEsperam), estado, destino, deps, env, chaves: ['resumo', chaveDoResumo] });
+        const r = await enviarOuSimular({ unit, slug, conversas: aindaEsperam.map((i) => i.conversa), texto: textoDoResumo(aindaEsperam), estado, destino, cfg, deps, chaves: ['resumo', chaveDoResumo] });
         if (r !== 'recusado') {
           resumos++;
           for (const k of chavesDoResumo) pendentes.delete(k);

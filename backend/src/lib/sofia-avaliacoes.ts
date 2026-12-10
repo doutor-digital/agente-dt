@@ -150,7 +150,8 @@ export interface EventoDaSofia {
    */
   /** `alerta-parou`: o aviso «Sofia parou» saiu (a retomada do boot não o repete); a tela do Registro ignora este tipo */
   /** `retomada` / `retomada-seco` / `retomada-pausada` (a unidade estava pausada: a conversa fica fora até o paciente escrever de novo): a varredura «retomar quem ficou sem resposta» reservou esta conversa (nome = por que a Sofia tinha calado); só ela lê, a tela do Registro e a vigia «Sofia parou» ignoram */
-  tipo: 'marcou' | 'equipe' | 'pix' | 'decisao' | 'ofereceu' | 'alerta-parou' | 'retomada' | 'retomada-seco' | 'retomada-pausada';
+  /** `espera-perdida` (nome `atendida` | `velha-demais`): a varredura «espera perdida» (chatwoot-espera-perdida.ts) entregou à Sofia a mensagem cuja espera de 60 s se perdeu num deploy, ou registrou que era velha demais; a tela do Registro e a vigia «Sofia parou» ignoram */
+  tipo: 'marcou' | 'equipe' | 'pix' | 'decisao' | 'ofereceu' | 'alerta-parou' | 'retomada' | 'retomada-seco' | 'retomada-pausada' | 'espera-perdida';
   /** marcou: o nome do contato no Chatwoot */
   nome?: string | null;
   /** marcou: "AAAA-MM-DDTHH:mm" da consulta, no fuso da clínica */
