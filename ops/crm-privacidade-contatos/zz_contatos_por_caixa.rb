@@ -19,11 +19,14 @@
 # job não tem usuário logado e não é filtrado). Sem imagem nova. LEIA ops/crm-privacidade-contatos/README.md antes de aplicar.
 #
 # Chave: CHATWOOT_CONTATOS_POR_CAIXA (padrão LIGADO; `0`, `false`, `off` ou `nao` desligam e o Chatwoot volta a ser o de fábrica).
-#        CHATWOOT_CONTATOS_ORFAO_MINUTOS (padrão 10): contato recém-criado e ainda SEM conversa nenhuma pode ser aberto por id (o «novo contato» e o
-#        «nova conversa» criam o contato antes da conversa). Nunca aparece em lista nem na busca, só por id (abrir/editar), nunca para mesclar, e só nesses minutos.
+#        CHATWOOT_CONTATOS_ORFAO_MINUTOS (padrão 10; número inteiro; `0` ou negativo desliga a janela): contato recém-criado, SEM conversa e SEM caixa
+#        (contact_inbox), pode ser aberto por id (o «novo contato» e o «nova conversa» criam o contato antes da conversa). Nunca aparece em lista nem na
+#        busca, só por id (abrir/editar), nunca para mesclar, e só nesses minutos. Contato criado já com uma caixa (contact_inbox) é da unidade dessa caixa.
 #
-# Visível = o contato tem conversa numa caixa do agente OU está ligado (contact_inbox) a uma caixa dele. A regra é POR CONTATO, não por conversa: paciente
-# que conversou com duas unidades aparece para as duas (nome, notas, atributos).
+# Visível = o contato tem conversa numa caixa do agente OU está ligado (contact_inbox) a uma caixa dele OU (decisão do João, 10/12: «só a unidade dona
+# vê») tem o atributo `unidade` de uma unidade que o agente atende. O Chatwoot não sabe qual caixa é de qual unidade: o mapa vem da env
+#        CHATWOOT_UNIDADE_CAIXAS=parauapebas:2,3,7,8,10   (várias unidades separadas por `;`: `parauapebas:2,3;salto:5`)
+# Sem o mapa, o atributo `unidade` não abre nada. A regra é POR CONTATO, não por conversa: paciente que conversou com duas unidades aparece para as duas.
 #
 # Quem NÃO é limitado: administrador da conta, token de bot, job/webhook (sem Current.user). Falha fechada quanto ao PAPEL: papel que não é
 # `administrator` (inclusive vazio, ou sem registro na conta) é tratado como agente. Se os ganchos não puderem ser aplicados (versão nova do Chatwoot),
@@ -40,9 +43,34 @@ module DoutorDigital
       !DESLIGADO.include?(ENV.fetch('CHATWOOT_CONTATOS_POR_CAIXA', '1').to_s.strip.downcase)
     end
 
+    # Inteiro em minutos; texto que não é número vira 10; zero ou negativo desliga a janela (nada de «-1 = 10»).
     def orfao_minutos
       n = Integer(ENV.fetch('CHATWOOT_CONTATOS_ORFAO_MINUTOS', '10').to_s.strip, exception: false)
-      n.nil? || n.negative? ? 10 : n
+      n.nil? ? 10 : [n, 0].max
+    end
+
+    # CHATWOOT_UNIDADE_CAIXAS=parauapebas:2,3,7;salto:5 -> { 'parauapebas' => [2, 3, 7], 'salto' => [5] }. Entrada torta é ignorada (nada abre).
+    def mapa_unidades
+      ENV.fetch('CHATWOOT_UNIDADE_CAIXAS', '').to_s.split(';').each_with_object({}) do |par, mapa|
+        nome, ids = par.split(':', 2).map { |x| x.to_s.strip }
+        next if nome.to_s.empty? || ids.to_s.empty?
+
+        lista = ids.split(',').map(&:strip)
+        next unless lista.all? { |i| i.match?(/\A\d+\z/) }
+
+        mapa[nome.downcase] = ((mapa[nome.downcase] || []) + lista.map(&:to_i)).uniq
+      end
+    end
+
+    # Caixas (ids) de que o usuário é membro nesta conta: resolvidas AQUI e mandadas como lista literal, para o planejador do Postgres estimar certo
+    # (subconsulta correlacionada larga dava custo de 579 mil, acima do limite do JIT: a contagem de /contacts foi de 2,6 ms para 228-635 ms).
+    def caixas_do_usuario(user, account)
+      InboxMember.joins(:inbox).where(user_id: user.id, inboxes: { account_id: account.id }).pluck(:inbox_id)
+    end
+
+    # Unidades (nomes, minúsculos) que o usuário atende: as do mapa com alguma caixa em comum com as dele.
+    def unidades_do_usuario(caixas)
+      mapa_unidades.select { |_nome, ids| (ids & caixas).any? }.keys
     end
 
     # Só o usuário (User) que não é administrador da conta é limitado.
@@ -56,24 +84,27 @@ module DoutorDigital
     end
 
     # Restringe uma relação de Contact (a tabela tem de ser `contacts`, sem apelido). `orfaos: true` só para busca por id.
+    # SQL pensado para o planejador: listas literais de caixas e `IN (subconsulta)` não correlacionada (o Postgres resolve uma vez, em hash).
     def visiveis(escopo, user, account, orfaos: false)
       return escopo unless restrito?(user, account)
 
-      caixas = <<~SQL.squish
-        SELECT dd_im.inbox_id FROM inbox_members dd_im INNER JOIN inboxes dd_ib ON dd_ib.id = dd_im.inbox_id
-        WHERE dd_im.user_id = :usuario AND dd_ib.account_id = :conta
-      SQL
-      # visível = tem conversa numa caixa dele OU está ligado (contact_inbox) a uma caixa dele (contato criado «com a caixa», ainda sem conversa)
-      sql = <<~SQL.squish
-        (EXISTS (SELECT 1 FROM conversations dd_cv WHERE dd_cv.contact_id = contacts.id AND dd_cv.account_id = :conta AND dd_cv.inbox_id IN (#{caixas}))
-         OR EXISTS (SELECT 1 FROM contact_inboxes dd_ci WHERE dd_ci.contact_id = contacts.id AND dd_ci.inbox_id IN (#{caixas}))
-      SQL
-      binds = { conta: account.id, usuario: user.id }
-      if orfaos
-        sql += ' OR (contacts.created_at >= :desde AND NOT EXISTS (SELECT 1 FROM conversations dd_c2 WHERE dd_c2.contact_id = contacts.id))'
+      caixas = caixas_do_usuario(user, account)
+      unidades = unidades_do_usuario(caixas)
+      binds = { conta: account.id, caixas: caixas.presence || [0], unidades: unidades.presence || [''] }
+      partes = [
+        'contacts.id IN (SELECT dd_cv.contact_id FROM conversations dd_cv WHERE dd_cv.account_id = :conta AND dd_cv.inbox_id IN (:caixas))',
+        'contacts.id IN (SELECT dd_ci.contact_id FROM contact_inboxes dd_ci WHERE dd_ci.inbox_id IN (:caixas))'
+      ]
+      # «só a unidade dona vê»: o atributo `unidade` do contato (importação do Kommo) abre para quem atende alguma caixa daquela unidade
+      partes << "lower(contacts.custom_attributes ->> 'unidade') IN (:unidades)" if unidades.any?
+      if orfaos && orfao_minutos.positive?
+        # recém-criado e sem NADA (nem conversa nem caixa): quem criou ainda vai ligar a uma caixa. Com contact_inbox é da unidade dessa caixa.
+        partes << 'contacts.created_at >= :desde AND NOT EXISTS (SELECT 1 FROM conversations dd_c2 WHERE dd_c2.contact_id = contacts.id) ' \
+                  'AND NOT EXISTS (SELECT 1 FROM contact_inboxes dd_c3 WHERE dd_c3.contact_id = contacts.id)'
         binds[:desde] = orfao_minutos.minutes.ago
+        partes[-1] = "(#{partes[-1]})"
       end
-      escopo.where("#{sql})", binds)
+      escopo.where("(#{partes.join(' OR ')})", binds)
     end
 
     # Para rotas por id: o contato que o agente não pode ver «não existe» (404, igual a um id inexistente).
@@ -86,7 +117,7 @@ module DoutorDigital
 
     def status
       {
-        ligado: ligado?, orfao_minutos: orfao_minutos, chatwoot: Chatwoot.config[:version], testado_em: VERSAO_TESTADA,
+        ligado: ligado?, orfao_minutos: orfao_minutos, unidades: mapa_unidades, chatwoot: Chatwoot.config[:version], testado_em: VERSAO_TESTADA,
         aplicado: Array(@aplicado).sort
       }
     end
