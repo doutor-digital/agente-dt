@@ -102,6 +102,7 @@ function normalizarResposta(s: string): string {
   return s.replace(/\s+/g, ' ').trim().toLowerCase();
 }
 import { podarHistorico } from './history-window.js';
+import type { ColetorDoContexto } from '../lib/registro-do-contexto.js';
 import { mensagensParaPlanoB } from './raciocinio-plano-b.js';
 import { alvoDoReescritor, podeRefazerNoPrincipal, type PlanoBEmUso } from './pos-processamento-plano-b.js';
 import { sanearHistorico, TEXTO_FERRAMENTA_INTERROMPIDA } from './historico-orfao.js';
@@ -675,6 +676,8 @@ export async function buildAgentGraph(
   unit: Unit,
   leadIdDaConversa?: number,
   opcoes: OpcoesDoGrafo = {},
+  /** Registro da montagem de contexto (chave `registro-do-contexto`): só anota o que entrou no prompt; ausente = o turno é o de sempre. */
+  coletor?: ColetorDoContexto | null,
 ) {
   // Simulador da clínica: o MESMO grafo, com o que toca o mundo trocado (ver simulacao/ambiente.ts). Fora de `rodarNaSimulacao` não monta: sem o
   // contexto, o Kommo e os avisos seriam os de verdade.
@@ -980,6 +983,7 @@ export async function buildAgentGraph(
         ofertaSaida: ofertaDoTurno,
         fatosSaida: fatosDoTurno,
         agora: agoraDoTurno,
+        coletor,
       });
       promptDoTurno = `${cacheable}\n${dynamic ?? ''}`;
       systemMessage = new SystemMessage({
@@ -999,6 +1003,7 @@ export async function buildAgentGraph(
         ofertaSaida: ofertaDoTurno,
         fatosSaida: fatosDoTurno,
         agora: agoraDoTurno,
+        coletor,
       });
       promptDoTurno = dynamicPrompt;
       systemMessage = new SystemMessage(avisoDeIdioma ? `${dynamicPrompt}\n\n${avisoDeIdioma}` : dynamicPrompt);
@@ -1093,6 +1098,7 @@ export async function buildAgentGraph(
     // é alterado. O rastro registra, pra poder contar em produção.
     const saneado = sanearHistorico(nonSystemMessages);
     const janela = podarHistorico(saneado.messages);
+    coletor?.historico(nonSystemMessages.length, janela.length, { primeiroTurno: isFirstTurn });
     const sinteticosNaJanela = janela.filter(
       (m) => m.getType() === 'tool' && m.content === TEXTO_FERRAMENTA_INTERROMPIDA,
     ).length;

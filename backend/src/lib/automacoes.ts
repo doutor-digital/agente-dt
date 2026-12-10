@@ -2300,6 +2300,19 @@ export const AUTOMACOES: readonly Automacao[] = [
     quandoVazio: 'desligado',
     arquivo: 'src/lib/webhook-entrada.ts',
   },
+  {
+    id: 'registro-do-contexto',
+    chave: 'REGISTRO_DO_CONTEXTO_SLUGS',
+    nome: 'Registro do que entrou no contexto da Sofia (por turno)',
+    oQueFaz:
+      'A cada resposta da Sofia (no Kommo e no CRM Atende) grava UMA linha dizendo o que entrou no contexto enviado ao modelo e o que ficou de fora: histórico (total, enviado, cortado), memória do lead, consulta, etapa do cartão, paciente na franquia, conversa com outra Sofia, base de conhecimento, lições, modelos, o tamanho do prompt e as leituras que falharam. Alimenta a tela «Context Inspector» e a conferência de «a IA perdeu o contexto».',
+    pegadinha:
+      'NASCE DESLIGADA. Só LÊ e anota: não muda o prompt, a resposta, o tempo nem a ordem do turno (a gravação não é esperada; falha de gravação vira aviso no log). SEM texto de paciente, nome ou telefone: só contagens, situações, ids e tamanhos (o texto completo já mora em llm_calls.request_body, mascarado). Não tem «só no papel»: ligada, grava. No CRM Atende vale por unidade E pela lista de automações da caixa (caixa com lista precisa listar `registro-do-contexto`). Não cobre as rotas salesbot, Meta e widget do Kommo, só o webhook principal. Leitura: GET /api/contexto-registros (só SUPER_ADMIN).',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/registro-do-contexto.ts',
+  },
 ] as const;
 
 const PORCHAVE = new Map(AUTOMACOES.map((a) => [a.chave, a]));

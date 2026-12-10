@@ -22,6 +22,7 @@ import {
   type LeadMemoryFacts,
 } from '../services/lead-memory.service.js';
 import { listEnabledLessons } from '../services/lessons.service.js';
+import { avaliarLista, avaliarPresenca, medirFonte, type ColetorDoContexto } from '../lib/registro-do-contexto.js';
 import { renderFaltaParaAgendar } from './falta-para-agendar.js';
 import { ehClinicaParaSinalDeAlerta, renderSinalDeAlerta, travaDaRegraDeSinalDeAlerta, travaDoProntoSocorro, travarProntoSocorroPorLinha } from './sinal-de-alerta.js';
 import { analisarRepeticao, pararDePedirNome, renderRepeticao, type Fala } from './repeticao.js';
@@ -62,6 +63,7 @@ import {
 } from '../services/lead-stage.service.js';
 import {
   nadaADizer,
+  falhouNaFranquia,
   pacienteNaFranquia,
   pacienteNaFranquiaPeloTelefone,
   estadoConsultaPeloTelefone,
@@ -3322,15 +3324,24 @@ export async function composeSystemPromptForUnit(input: {
   aprendizadosExtras?: string[];
   /** O instante do turno (a hora que o bloco `<agora>` mostra, nas unidades com `hora-no-turno` ligada). Padrão: agora. */
   agora?: Date;
+  /** Registro da montagem de contexto (`registro-do-contexto`): só anota o que entrou e o que falhou; ausente (chave desligada), nada muda. */
+  coletor?: ColetorDoContexto | null;
 }): Promise<string> {
-  return composeSystemPrompt(await loadComposeInput(input));
+  const inicio = Date.now();
+  const texto = composeSystemPrompt(await loadComposeInput(input));
+  input.coletor?.montagem(Date.now() - inicio);
+  input.coletor?.tamanhos(null, null, texto.length); // uma string só: não há como separar a parte fixa da que muda
+  return texto;
 }
 
 /** `composeSystemPromptForUnit` cortado em `{ estavel, resto }` (ver `composeSystemPromptEmPartes`): o mesmo texto, com o lugar onde o cache pode ser marcado. */
 export async function composeSystemPromptEmPartesForUnit(
   input: Omit<Parameters<typeof composeSystemPromptForUnit>[0], 'leadId'>,
 ): Promise<{ estavel: string; resto: string }> {
-  return composeSystemPromptEmPartes(await loadComposeInput(input));
+  const inicio = Date.now();
+  const partes = composeSystemPromptEmPartes(await loadComposeInput(input));
+  input.coletor?.montagem(Date.now() - inicio);
+  return partes;
 }
 
 export async function composeSystemPromptPartsForUnit(input: {
@@ -3349,8 +3360,14 @@ export async function composeSystemPromptPartsForUnit(input: {
   aprendizadosExtras?: string[];
   /** O instante do turno (a hora que o bloco `<agora>` mostra, nas unidades com `hora-no-turno` ligada). Padrão: agora. */
   agora?: Date;
+  /** Registro da montagem de contexto (`registro-do-contexto`): só anota o que entrou e o que falhou; ausente (chave desligada), nada muda. */
+  coletor?: ColetorDoContexto | null;
 }): Promise<{ cacheable: string; dynamic: string }> {
-  return composeSystemPromptParts(await loadComposeInput(input));
+  const inicio = Date.now();
+  const partes = composeSystemPromptParts(await loadComposeInput(input));
+  input.coletor?.montagem(Date.now() - inicio);
+  input.coletor?.tamanhos(partes.cacheable.length, partes.dynamic.length);
+  return partes;
 }
 
 async function loadComposeInput(input: {
@@ -3369,6 +3386,8 @@ async function loadComposeInput(input: {
   aprendizadosExtras?: string[];
   /** O instante do turno (a hora que o bloco `<agora>` mostra, nas unidades com `hora-no-turno` ligada). Padrão: agora. */
   agora?: Date;
+  /** Registro da montagem de contexto (`registro-do-contexto`): só anota o que entrou e o que falhou; ausente (chave desligada), nada muda. */
+  coletor?: ColetorDoContexto | null;
 }): Promise<ComposeInput> {
   const shouldRunRag =
     !!input.userMessage &&
@@ -3399,11 +3418,27 @@ async function loadComposeInput(input: {
   // Desligada = a MESMA unidade, sem consulta nova.
   const unitDoTurnoP = unidadeComNomeDoTurno(input.unit, { leadId: input.leadId, agora: input.agora });
 
+  // Registro da montagem de contexto: o que NÃO é lido neste turno fica dito por quê (nunca «vazia»: seria «nada a dizer»).
+  const coletor = input.coletor;
+  if (coletor) {
+    if (!shouldRunRag) coletor.fonte('base_de_conhecimento', input.unit.openaiApiKey ? { situacao: 'vazia', detalhe: 'nao_consultada' } : { situacao: 'desligada', detalhe: 'sem_chave_de_embedding' });
+    if (!input.leadId) {
+      for (const f of ['memoria_do_lead', 'consulta_do_lead', 'etapa_do_cartao', 'paciente_na_franquia', 'conversa_com_outra_sofia'] as const) coletor.fonte(f, { situacao: 'inexistente_no_canal' });
+    } else if (!input.unit.spineEnabled) {
+      coletor.fonte('consulta_do_lead', { situacao: 'desligada', detalhe: 'unidade_sem_franquia' });
+      coletor.fonte('paciente_na_franquia', { situacao: 'desligada', detalhe: 'unidade_sem_franquia' });
+    }
+  }
   const [templates, flagged, knowledge, actions, globalActions, leadFieldRules, leadMemory, consulta, estadoEtapa, lessons, contato, outraSofia, redeDeUnidades, ofertaDaCampanha] = await Promise.all([
-    prisma.messageTemplate.findMany({
-      where: { unitId: input.unit.id },
-      orderBy: { name: 'asc' },
-    }),
+    medirFonte(
+      coletor,
+      'modelos_de_mensagem',
+      prisma.messageTemplate.findMany({
+        where: { unitId: input.unit.id },
+        orderBy: { name: 'asc' },
+      }),
+      avaliarLista,
+    ),
     prisma.message.findMany({
       where: {
         conversation: { unitId: input.unit.id },
@@ -3415,7 +3450,7 @@ async function loadComposeInput(input: {
       select: { content: true },
     }),
     shouldRunRag
-      ? searchKnowledge(input.unit, input.userMessage!, { topK: 3, minScore: 0.25 }).catch(
+      ? medirFonte(coletor, 'base_de_conhecimento', searchKnowledge(input.unit, input.userMessage!, { topK: 3, minScore: 0.25 }), avaliarLista).catch(
           (err) => {
             logger.warn({ err, unitId: input.unit.id }, 'RAG search failed, sem KB no prompt');
             return [];
@@ -3431,13 +3466,22 @@ async function loadComposeInput(input: {
       ? Promise.resolve([])
       : listEnabledLeadFieldRules(input.unit.id, input.unit.slug),
     input.leadId
-      ? getLeadMemoryForAgent(input.unit, input.leadId).catch((err) => {
+      ? medirFonte(coletor, 'memoria_do_lead', getLeadMemoryForAgent(input.unit, input.leadId), (m) => {
+          // memória sem resumo e sem fatos é «vazia»; a que veio de OUTRA unidade da mesma conta Kommo (irmã) é dita como herdada
+          const vazia = !m || (!(m.summary ?? '').trim() && Object.keys((m.facts ?? {}) as object).length === 0);
+          return {
+            situacao: vazia ? 'vazia' : 'usada',
+            quantidade: m ? Object.keys((m.facts ?? {}) as object).length : 0,
+            idadeS: m ? (Date.now() - m.updatedAt.getTime()) / 1000 : null,
+            detalhe: m && m.unitId !== input.unit.id ? 'herdada_de_unidade_irma' : null,
+          };
+        }).catch((err) => {
           logger.warn({ err, leadId: input.leadId }, 'getLeadMemory falhou — sem memória no prompt');
           return null;
         })
       : Promise.resolve(null),
     input.leadId && input.unit.spineEnabled
-      ? consultaDoLead(input.unit, input.leadId).catch((err) => {
+      ? medirFonte(coletor, 'consulta_do_lead', consultaDoLead(input.unit, input.leadId), avaliarPresenca).catch((err) => {
           logger.warn(
             { err, leadId: input.leadId },
             'consultaDoLead falhou — sem bloco de consulta no prompt',
@@ -3446,7 +3490,7 @@ async function loadComposeInput(input: {
         })
       : Promise.resolve(null),
     input.leadId
-      ? estadoEtapaDoLead(input.unit, input.leadId).catch((err) => {
+      ? medirFonte(coletor, 'etapa_do_cartao', estadoEtapaDoLead(input.unit, input.leadId), avaliarPresenca).catch((err) => {
           logger.warn(
             { err, leadId: input.leadId },
             'estadoEtapaDoLead falhou — sem bloco de etapa no prompt',
@@ -3454,7 +3498,7 @@ async function loadComposeInput(input: {
           return null;
         })
       : Promise.resolve(null),
-    listEnabledLessons(input.unit.id)
+    medirFonte(coletor, 'licoes', listEnabledLessons(input.unit.id), avaliarLista)
       .catch((err) => {
         logger.warn({ err, unitId: input.unit.id }, 'listEnabledLessons falhou — sem aprendizados no prompt');
         return [] as UnitLesson[];
@@ -3462,7 +3506,7 @@ async function loadComposeInput(input: {
       .then((ls) => [...ls, ...licoesDaPrevia(input.unit.id, input.aprendizadosExtras)]),
     contatoDoLead,
     input.leadId
-      ? conversaComOutraSofia(input.unit, input.leadId).catch((err) => {
+      ? medirFonte(coletor, 'conversa_com_outra_sofia', conversaComOutraSofia(input.unit, input.leadId), avaliarLista).catch((err) => {
           logger.warn({ err, leadId: input.leadId }, 'conversaComOutraSofia falhou — sem a conversa da outra Sofia no prompt');
           return [] as FalaDeOutraSofia[];
         })
@@ -3501,6 +3545,12 @@ async function loadComposeInput(input: {
       ? await pacienteNaFranquia(input.unit, input.leadId, [etapaFinal?.tituloDoCartao, contato?.contactName], telefone)
           .catch(() => null)
       : null;
+  if (coletor && input.leadId && input.unit.spineEnabled) {
+    // a franquia só é perguntada de quem o cartão diz que já agendou/é paciente; o serviço engole o erro (devolve null), então a falha vem do registro dele
+    if (!perguntarAFranquia) coletor.fonte('paciente_na_franquia', { situacao: 'vazia', detalhe: 'nao_consultada' });
+    else if (falhouNaFranquia(input.unit.id, input.leadId, inicioDaFranquia)) coletor.fonte('paciente_na_franquia', { situacao: 'falhou', ms: Date.now() - inicioDaFranquia });
+    else coletor.fonte('paciente_na_franquia', { ...avaliarPresenca(pacienteFranquia), ms: Date.now() - inicioDaFranquia });
+  }
   // Chave `consulta-pelo-telefone`: cartão novo e vazio de quem JÁ tem cadastro na franquia (a consulta no nome de outro, o WhatsApp de um familiar):
   // o nome não acha, o cartão não diz nada — o índice de telefones diz. Sem isto a Sofia «olhava» sem consultar e negava a consulta (Petrópolis, 16/11).
   // A busca por nome (acima) não tem teto próprio: o que ela já gastou sai do teto desta, para a espera total da Sofia ficar em TIMEOUT_FRANQUIA_MS

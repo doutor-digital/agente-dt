@@ -1,0 +1,84 @@
+/**
+ * Leitura do registro da montagem de contexto (`contexto_registros`), para a API só de SUPER_ADMIN (`controllers/contexto-registros.controller.ts`) e, depois, a tela
+ * «Context Inspector». Tudo o que se devolve aqui já é só contagem, situação, id e tamanho (a tabela não tem texto de paciente); as chamadas ao modelo voltam SEM
+ * `request_body`/`response_body` (o texto, mascarado, mora lá e é uma ida deliberada).
+ *
+ * ISOLAMENTO: toda consulta leva `unitId` no filtro. Sem unidade, não há consulta (quem chama devolve 400).
+ */
+export interface FiltroDosRegistros {
+  unitId: string;
+  de?: Date;
+  ate?: Date;
+  /** só os mais velhos que este instante (paginação: o `createdAt` do último da página anterior) */
+  antes?: Date;
+  canal?: 'kommo' | 'chatwoot';
+  /** Kommo: o thread_id exato */
+  threadId?: string;
+  /** Atende */
+  conta?: number;
+  conversa?: number;
+  limite: number;
+}
+
+export interface BancoDeLeitura {
+  contextoRegistro: {
+    findMany(args: Record<string, unknown>): Promise<Array<Record<string, any>>>;
+    findUnique(args: Record<string, unknown>): Promise<Record<string, any> | null>;
+  };
+  llmCall: { findMany(args: Record<string, unknown>): Promise<Array<Record<string, any>>> };
+}
+
+export const LIMITE_PADRAO = 50;
+export const LIMITE_MAXIMO = 200;
+
+export function limiteDaConsulta(bruto: unknown): number {
+  const n = Number(bruto);
+  if (!Number.isFinite(n) || n <= 0) return LIMITE_PADRAO;
+  return Math.min(Math.floor(n), LIMITE_MAXIMO);
+}
+
+/** O filtro do Prisma. `unitId` SEMPRE presente. */
+export function filtroDoPrisma(f: FiltroDosRegistros): Record<string, unknown> {
+  const quando: Record<string, Date> = {};
+  if (f.de) quando.gte = f.de;
+  if (f.ate) quando.lte = f.ate;
+  if (f.antes) quando.lt = f.antes;
+  return {
+    unitId: f.unitId,
+    ...(Object.keys(quando).length ? { createdAt: quando } : {}),
+    ...(f.canal ? { canal: f.canal } : {}),
+    ...(f.threadId ? { threadId: f.threadId } : {}),
+    ...(f.conta !== undefined ? { contaChatwoot: f.conta } : {}),
+    ...(f.conversa !== undefined ? { conversaChatwoot: f.conversa } : {}),
+  };
+}
+
+export async function listarRegistros(banco: BancoDeLeitura, f: FiltroDosRegistros) {
+  const registros = await banco.contextoRegistro.findMany({
+    where: filtroDoPrisma(f),
+    orderBy: { createdAt: 'desc' },
+    take: f.limite,
+  });
+  return {
+    registros,
+    // a próxima página começa antes do último daqui; nulo quando a página veio incompleta (acabou)
+    proximo: registros.length === f.limite ? (registros[registros.length - 1]!.createdAt as Date).toISOString() : null,
+  };
+}
+
+/** As `llm_calls` do turno ficam gravadas ATÉ pouco antes da linha (que é escrita no fim do turno): a janela evita varrer a tabela, que não tem índice na coluna nova. */
+const ANTES_DA_LINHA_MS = 30 * 60_000;
+const DEPOIS_DA_LINHA_MS = 5 * 60_000;
+
+export async function detalheDoRegistro(banco: BancoDeLeitura, id: string) {
+  const registro = await banco.contextoRegistro.findUnique({ where: { id } });
+  if (!registro) return null;
+  const criado = (registro.createdAt as Date).getTime();
+  const janela = { gte: new Date(criado - ANTES_DA_LINHA_MS), lte: new Date(criado + DEPOIS_DA_LINHA_MS) };
+  const campos = { id: true, model: true, endpoint: true, promptTokens: true, completionTokens: true, totalTokens: true, costUsd: true, latencyMs: true, status: true, createdAt: true };
+  // Kommo: pelo trace (índice); Atende: pela coluna nova, dentro da janela de tempo (índice de created_at). O mesmo registro nunca tem os dois.
+  const chamadas = registro.traceId
+    ? await banco.llmCall.findMany({ where: { traceId: registro.traceId, unitId: registro.unitId }, orderBy: { createdAt: 'asc' }, select: campos })
+    : await banco.llmCall.findMany({ where: { contextoRegistroId: registro.id, unitId: registro.unitId, createdAt: janela }, orderBy: { createdAt: 'asc' }, select: campos });
+  return { registro, chamadas: chamadas.map((c): Record<string, any> => ({ ...c, costUsd: Number(c.costUsd) })) };
+}

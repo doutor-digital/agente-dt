@@ -14,6 +14,7 @@ import { aplicarEtiquetaDeResposta } from '../lib/etiqueta-resposta-disparo.js';
 import { deixaMarcaDeCalada, marcarCartaoCalado, type PedidoDeTurno } from '../lib/atendimento-adiado.js';
 import { logger } from '../lib/logger.js';
 import { buildAgentGraph, buildThreadId } from '../agent/graph.js';
+import { criarColetorDoKommo } from '../lib/registro-do-contexto.js';
 import { comTurnoEmAndamento } from '../lib/turnos-em-andamento.js';
 import { rodarTurnoDoBurst } from '../lib/turno-do-burst.js';
 import { TraceRecorder, syncRecorderSequence } from '../agent/trace-recorder.js';
@@ -2007,7 +2008,9 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
   };
   // Montar o grafo (configuração, regras de campo, ferramentas) não depende do histórico do Evolution nem da conversa oficial: começa já
   // e é esperado só na hora de chamar o grafo. O `.then` com 2 braços marca a rejeição como tratada (quem a lança é o `await` mais abaixo).
-  const grafoP = buildAgentGraph(recorder, unit, leadId);
+  // Registro da montagem de contexto (chave `registro-do-contexto`; desligada = null e nada abaixo muda): anota o que entra no prompt deste turno.
+  const coletor = criarColetorDoKommo(unit, buildThreadId(unit.slug, leadId), traceId);
+  const grafoP = buildAgentGraph(recorder, unit, leadId, undefined, coletor);
   grafoP.then(() => marcar('grafo'), () => undefined);
   // Unidade no WhatsApp Lite com o número também no Evolution (só leitura): na 1ª resposta, a conversa antiga do
   // paciente vai para a memória do lead. Unidade sem `HISTORICO_EVO` sai na hora; falha nunca segura o turno (≤ 4 s).
@@ -2051,6 +2054,7 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
     // do paciente que o webhook não trouxe. Só entra quando existe algo novo desde
     // a última fala da Sofia, e uma falha aqui nunca segura o atendimento.
     const conversaLida: { msgs: MensagemOficial[] | null; transcritos?: Set<string>; falhaEstrutural?: boolean } = { msgs: porta.msgs };
+    const inicioDaOficial = Date.now();
     const blocoOficial = isChatMessage
       ? await blocoDaConversaOficial({
           unit,
@@ -2065,9 +2069,13 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
           saida: conversaLida,
         }).catch((err) => {
           logger.warn({ err: String(err), leadId, unit: unit.slug }, 'conversa oficial: falha ao ler (segue sem)');
+          coletor?.fonte('conversa_oficial', { situacao: 'falhou', ms: Date.now() - inicioDaOficial });
+          coletor?.erroDeLeitura('conversa_oficial', err);
           return '';
         })
       : '';
+    // a falha já foi anotada acima (a 1ª anotação vale); aqui, o resto: entrou (há bloco), nada de novo para dizer, ou não é conversa de chat (nota, etc.)
+    coletor?.fonte('conversa_oficial', isChatMessage ? { situacao: blocoOficial ? 'usada' : 'vazia', quantidade: conversaLida.msgs?.length ?? null, ms: Date.now() - inicioDaOficial } : { situacao: 'inexistente_no_canal' });
     // Unidade com taxa de reserva: a foto/PDF que o Lite deixou só na rota oficial (o webhook trouxe apenas o aviso de mídia) é lida pelo
     // servidor e guardada no banco, como no salesbot — sem isto o comprovante do Lite nunca chegava à trava (lib/anexos-do-turno.ts).
     // Turno sem aviso de mídia: só ENTREGA o comprovante que ficou lido e sem entregar (lido com a IA pausada) — a Sofia o vê quando volta.
@@ -2137,6 +2145,8 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
         recursionLimit: limiteDeRecursao(unit.slug),
       },
     ));
+    // Registro da montagem de contexto: grava sem esperar (falha vira aviso no log; o turno não paga latência por isso).
+    void coletor?.gravar();
 
     // O turno deu certo: os comprovantes lidos da rota oficial já estão na conversa e não precisam ser entregues de novo.
     await entregarAnexosDoTurno(anexosDaRotaOficial.paraEntregar, leadId);

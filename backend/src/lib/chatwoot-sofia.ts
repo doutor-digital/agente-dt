@@ -72,6 +72,7 @@ import { fusoDaUnidade } from './fuso.js';
 import { ID_PRECO_UNICO, textoDosValores, valoresForaDaConfiguracao } from './chatwoot-preco-unico.js';
 import { criarTravaDoHorario, estadoDaTravaDoHorario, type UltimaSaida } from './chatwoot-trava-horario.js';
 import type { SandboxAction, rodarTesteDaSofia } from '../controllers/playground.controller.js';
+import type { ColetorDoContexto } from './registro-do-contexto.js';
 
 export type { ConversaLida, PortaDoChatwoot };
 
@@ -666,6 +667,8 @@ export interface PedidoDaSofia {
   contexto?: string | null;
   /** a última mensagem pública que saiu da clínica (`ultimaSaidaDaConversa`): só a trava do horário a usa, para não trocar a confirmação do horário escolhido por uma reoferta */
   ultimaSaida?: UltimaSaida | null;
+  /** registro do contexto (chave `registro-do-contexto`): só anota o que entrou no prompt e liga as chamadas ao modelo ao registro; ausente = tudo como sempre */
+  coletor?: ColetorDoContexto | null;
 }
 
 export interface ResultadoDaSofia {
@@ -753,6 +756,7 @@ export async function rodarSofiaDoChatwoot(p: PedidoDaSofia, deps: DepsDaRodada)
     // o «VOLTOU a escrever… reconheça» é só da 1ª rodada (a conversa ainda em «Perdido»); em «Resgate» a Sofia já o acolheu e não repete
     preambulo: preambuloDoChatwoot({ modo: p.modo, unitNome: p.unit.name, telefone: p.lida.telefone, resgate: valendo && resgate?.mover ? resgate : null, continuacao: p.continuacao, contexto: p.contexto }),
     maxVoltas: 8,
+    ...(p.coletor ? { coletor: p.coletor } : {}),
   });
   if (!r.ok) {
     logger.warn({ conversa: p.conversa, erro: r.error, mensagem: 'message' in r ? r.message : undefined }, 'chatwoot-sofia: a rodada falhou');

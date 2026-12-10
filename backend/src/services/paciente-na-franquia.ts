@@ -115,6 +115,13 @@ const emVoo = new Map<string, Promise<PacienteNaFranquia | null>>();
 /** Cada termo é uma chamada à franquia; quem decide é o telefone, e os primeiros termos já são os nomes inteiros. */
 const MAX_TERMOS = 5;
 
+/** Quando a última busca de cada cartão FALHOU (erro ou franquia fora): o serviço devolve `null` nos dois casos («não achei» e «falhou»), e o registro do contexto precisa distinguir. */
+const ultimaFalha = new Map<string, number>();
+/** A busca deste cartão falhou depois de `desde` (ms)? Só leitura; quem chama é o registro da montagem de contexto. */
+export function falhouNaFranquia(unitId: string, leadId: number, desde: number): boolean {
+  return (ultimaFalha.get(`${unitId}:${leadId}`) ?? 0) >= desde;
+}
+
 /** Erro da franquia: não é "não é paciente" — fica sem o bloco e NÃO entra no cache. */
 class FalhaDaFranquia extends Error {}
 
@@ -139,6 +146,8 @@ export async function pacienteNaFranquia(
     })
     .catch((err) => {
       logger.warn({ err: String(err), unit: unit.slug, leadId }, 'paciente-na-franquia: busca falhou — sem bloco');
+      if (ultimaFalha.size >= MAX_ENTRADAS) ultimaFalha.clear();
+      ultimaFalha.set(k, Date.now());
       return null;
     })
     .finally(() => emVoo.delete(k));
