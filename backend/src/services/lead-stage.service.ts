@@ -206,17 +206,15 @@ function classificar(
   return semAgenda(jaAgendado);
 }
 
-export async function estadoEtapaDoLead(
+/**
+ * Lê o cartão no Kommo e monta o estado. NUNCA lança: falha de leitura vira `{ valor: null, falhou: true }` (o `catch` é o de sempre, com o mesmo aviso no log).
+ * Quem chama decide o que fazer com o cache; esta função não toca nele.
+ */
+async function lerEtapaNoKommo(
   unit: Unit,
-  leadId: number | undefined,
+  leadId: number,
   telefone?: string | null,
-): Promise<EstadoEtapaLead | null> {
-  if (!leadId || !Number.isFinite(leadId)) return null;
-
-  const key = `${unit.id}:${leadId}`;
-  const hit = etapaCache.get(key);
-  if (hit && Date.now() - hit.em < ETAPA_TTL_MS) return hit.valor;
-
+): Promise<{ valor: EstadoEtapaLead | null; falhou: boolean }> {
   let valor: EstadoEtapaLead | null = null;
   let falhou = false;
   try {
@@ -273,8 +271,51 @@ export async function estadoEtapaDoLead(
     valor = null;
     falhou = true;
   }
+  return { valor, falhou };
+}
+
+export async function estadoEtapaDoLead(
+  unit: Unit,
+  leadId: number | undefined,
+  telefone?: string | null,
+): Promise<EstadoEtapaLead | null> {
+  if (!leadId || !Number.isFinite(leadId)) return null;
+
+  const key = `${unit.id}:${leadId}`;
+  const hit = etapaCache.get(key);
+  if (hit && Date.now() - hit.em < ETAPA_TTL_MS) return hit.valor;
+
+  const { valor, falhou } = await lerEtapaNoKommo(unit, leadId, telefone);
 
   if (etapaCache.size > 5000) etapaCache.clear();
   etapaCache.set(key, falhou ? { em: Date.now(), valor, falhou: true } : { em: Date.now(), valor });
   return valor;
+}
+
+/**
+ * A MESMA leitura, para o caminho que precisa SABER se falhou (chave `falha-nao-e-silencio`): devolve `falhou` junto do valor, e a falha NUNCA fica em cache.
+ * Em `estadoEtapaDoLead` a falha vira `null` guardado por 90 s e serve de «sem etapa» aos turnos seguintes; aqui o turno seguinte lê de novo. Uma entrada de falha
+ * que OUTRO chamador deixou no cache também é ignorada (não é resposta: é o rastro de um erro), e o acerto desta leitura a substitui.
+ * Sucesso entra no cache como sempre, e uma entrada boa em cache vale (a mesma janela de 90 s).
+ */
+export async function estadoEtapaDoLeadOuFalha(
+  unit: Unit,
+  leadId: number | undefined,
+  telefone?: string | null,
+): Promise<{ valor: EstadoEtapaLead | null; falhou: boolean }> {
+  if (!leadId || !Number.isFinite(leadId)) return { valor: null, falhou: false };
+
+  const key = `${unit.id}:${leadId}`;
+  const hit = etapaCache.get(key);
+  if (hit && !hit.falhou && Date.now() - hit.em < ETAPA_TTL_MS) return { valor: hit.valor, falhou: false };
+
+  const lida = await lerEtapaNoKommo(unit, leadId, telefone);
+  if (lida.falhou) {
+    // não guarda a falha; e tira a que outro chamador guardou, para ninguém a servir como «vazia»
+    if (etapaCache.get(key)?.falhou) etapaCache.delete(key);
+    return lida;
+  }
+  if (etapaCache.size > 5000) etapaCache.clear();
+  etapaCache.set(key, { em: Date.now(), valor: lida.valor });
+  return lida;
 }

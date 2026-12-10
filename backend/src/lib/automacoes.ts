@@ -2541,6 +2541,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     quandoVazio: 'desligado',
     arquivo: 'src/lib/registro-do-contexto.ts',
   },
+  {
+    id: 'falha-nao-e-silencio',
+    chave: 'FALHA_NAO_E_SILENCIO_SLUGS',
+    nome: 'Leitura que falha é dita à Sofia (nova tentativa e aviso)',
+    resumo: 'Se a Sofia não consegue conferir a consulta do paciente, tenta de novo e avisa, em vez de dizer que não existe.',
+    oQueFaz:
+      'No Kommo, quando a leitura da memória do lead, da consulta do cartão, da etapa do cartão ou do paciente na franquia FALHA ao montar o prompt, a fonte é tentada de novo UMA vez (pausa de 150 ms e teto de 2 s, e só se a 1ª falha foi rápida: menos de 3 s). Se falhar de novo, entra no prompt um bloco curto dizendo o que não pôde ser conferido e como agir («não afirme nem negue consulta; diga que vai confirmar»); sem a chave, o bloco simplesmente some e o modelo trata «não consegui conferir» como «não existe». A falha da etapa também deixa de ficar 90 s guardada como se fosse «vazia». Cada nova tentativa e cada aviso ficam no `detalhe` da fonte do registro do contexto (nova_tentativa_deu_certo, falhou_apos_nova_tentativa, nova_tentativa_estourou_o_tempo, falhou_sem_nova_tentativa).',
+    pegadinha:
+      'NASCE DESLIGADA: desligada, o que vai ao modelo é byte a byte o de sempre. Não tem «só no papel» (o aviso muda o prompt). Só vale quando o cartão existe (Kommo); o CRM Atende monta o prompt sem cartão e não é tocado. Pior atraso que a chave acrescenta a uma fonte: 150 ms + 2 s, e só enquanto ela já está falhando; as fontes são lidas em paralelo. A consulta cuja checagem na franquia falha (franquia fora do ar) JÁ virava «horário não confirmado» no prompt e continua assim: o aviso novo cobre a leitura que antes sumia (banco da consulta, etapa, memória, ficha na franquia). A busca pelo telefone (`consulta-pelo-telefone`) não ganha nova tentativa. Convive com `registro-do-contexto` (que mostra o desfecho) e é independente dele: sem o registro ligado, a nova tentativa e o aviso valem do mesmo jeito.',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/leitura-com-nova-tentativa.ts',
+  },
 ] as const;
 
 const PORCHAVE = new Map(AUTOMACOES.map((a) => [a.chave, a]));

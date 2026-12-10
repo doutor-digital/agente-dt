@@ -79,6 +79,14 @@ export const DETALHES = [
   'por_ferramenta',
   // a unidade usa prompt único (escrito à mão): o compositor não leva esta fonte
   'prompt_unico',
+  // chave `falha-nao-e-silencio`: a 1ª leitura falhou e a 2ª funcionou (a fonte entrou normalmente, sem aviso)
+  'nova_tentativa_deu_certo',
+  // as duas leituras falharam: a fonte ficou de fora e o prompt leva o aviso «não foi possível conferir» (idem nas duas linhas seguintes)
+  'falhou_apos_nova_tentativa',
+  // a 2ª leitura passou do teto dela
+  'nova_tentativa_estourou_o_tempo',
+  // a 1ª falha foi lenta (fonte pendurada): não se tentou de novo
+  'falhou_sem_nova_tentativa',
 ] as const;
 export type DetalheDaFonte = (typeof DETALHES)[number];
 
