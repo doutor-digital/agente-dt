@@ -92,7 +92,7 @@ export function depsReais(e: NodeJS.ProcessEnv = process.env): DepsDaRetomada {
     estado: (slug) => estadoDaRetomada(slug, e),
     eventos: (slugs, desde) =>
       prisma.sofiaEvento.findMany({
-        where: { unitSlug: { in: slugs }, criadoEm: { gte: desde }, tipo: { notIn: ['ofereceu', 'alerta-parou'] } },
+        where: { unitSlug: { in: slugs }, criadoEm: { gte: desde }, tipo: { notIn: ['ofereceu', 'alerta-parou', 'espera-perdida'] } },
         orderBy: { criadoEm: 'desc' },
         take: TETO_DE_EVENTOS_LIDOS,
         select: { unitSlug: true, conversa: true, tipo: true, nome: true, detalhe: true, criadoEm: true },
