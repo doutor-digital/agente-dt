@@ -87,7 +87,7 @@ test('config: a caixa só equipe NÃO sai de nenhum mapa (régua, demora, CAPI, 
   assert.equal(automacaoNaCaixa(2, 'chatwoot-demora'), true);
   assert.equal(automacaoNaCaixa(2, 'chatwoot-regua'), true);
   // e a webhook segue reconhecendo a mensagem do paciente na caixa
-  const corpo = { event: 'message_created', message_type: 'incoming', private: false, id: 7, conversation: { id: 12, inbox_id: 2 }, sender: { identifier: '559481854046@s.whatsapp.net' }, attachments: [] };
+  const corpo = { event: 'message_created', message_type: 'incoming', private: false, id: 7, conversation: { id: 12, inbox_id: 2 }, sender: { identifier: '5594999990000@s.whatsapp.net' }, attachments: [] };
   assert.equal(mensagemDoPaciente(corpo)?.caixa, 2);
 });
 

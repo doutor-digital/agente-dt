@@ -8,6 +8,7 @@
  *  - `foraDoHorarioDaIa(unit)`  — o horário da IA (idem);
  *  - `motivoDeNaoResponder()`   — grupo, contato interno, «Esperando humano», paciente em tratamento (chatwoot-sofia.ts);
  *  - sem telefone               — a Sofia não responde conversa sem telefone (chatwoot-ia.ts).
+ *  - caixa «só equipe»          — `sofiaSoEquipeNaCaixa(caixa)`: a Sofia não responde paciente NESTA caixa, qualquer que seja a conversa (vem antes de tudo, como em `aoChegar`).
  * A ORDEM é a de chatwoot-ia.ts (`rodarSofiaDessaConversa`): pausa da clínica → horário → motivo da conversa → telefone. A pausa DESTA conversa (etiqueta
  * `ia-pausada`) NÃO entra aqui: ela tem faixa própria (laranja, com «Devolver para a Sofia»); por isso a conversa é avaliada como se essa etiqueta não
  * existisse — o que sobra é o que continuaria calando a Sofia depois de devolvida.
@@ -23,8 +24,10 @@ import { motivoDeNaoResponder } from './chatwoot-sofia.js';
 import type { Desfecho } from './chatwoot-ia.js';
 import { emPausa } from './pausa-unidade.js';
 import { foraDoHorarioDaIa } from './chatwoot-horario-da-ia.js';
+import { sofiaSoEquipeNaCaixa } from './chatwoot-unidades.js';
 
 export type MotivoDaSofiaCalada =
+  | 'so-equipe'
   | 'sem-unidade'
   | 'pausa-da-clinica'
   | 'fora-do-horario'
@@ -59,7 +62,9 @@ const DO_MOTIVO_DA_CONVERSA: Readonly<Record<string, MotivoDaSofiaCalada>> = {
  * Por que a Sofia ficaria calada nesta conversa agora (sem contar a pausa da própria conversa)? `null` = ela responderia.
  * `outro` = um motivo novo de `motivoDeNaoResponder` que esta tela ainda não conhece: a faixa diz só «a equipe atende», sem inventar o porquê.
  */
-export function porQueASofiaFicaCalada(unit: Unit | null, lida: ConversaLida, agora: Date = new Date()): SofiaCalada | null {
+export function porQueASofiaFicaCalada(unit: Unit | null, lida: ConversaLida, agora: Date = new Date(), caixa: number | null = null): SofiaCalada | null {
+  // a marca da caixa vale antes de tudo (é o 1º portão de `aoChegar`): sem isto a faixa diria «A Sofia está respondendo» onde ninguém responde
+  if (caixa !== null && sofiaSoEquipeNaCaixa(caixa)) return { motivo: 'so-equipe', ate: null };
   if (!unit) return { motivo: 'sem-unidade', ate: null };
   if (emPausa(unit, agora)) return { motivo: 'pausa-da-clinica', ate: unit.pausaAte ? unit.pausaAte.toISOString() : null };
   if (foraDoHorarioDaIa(unit, agora)) return { motivo: 'fora-do-horario', ate: null };

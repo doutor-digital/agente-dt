@@ -327,6 +327,13 @@ export async function varrerEsperaPerdida(deps: DepsDaEsperaPerdida): Promise<Re
           logger.info({ unit: c.slug, conversa: c.conversa, idadeMin }, `${ID_ESPERA_PERDIDA}: a rodada normal pegou a conversa antes — nada a fazer aqui`);
           continue;
         }
+        // `so-equipe`: a caixa foi marcada «só equipe» entre a conferência acima e a rodada (a rodada calou sem responder): a conversa NÃO foi atendida, e contá-la como atendida esconderia um paciente sem resposta
+        if (desfecho === 'so-equipe') {
+          r.atendidas--;
+          pular('caixa-so-equipe');
+          logger.info({ unit: c.slug, conversa: c.conversa, idadeMin }, `${ID_ESPERA_PERDIDA}: a caixa virou «só equipe» antes da rodada — a Sofia não respondeu, a equipe atende`);
+          continue;
+        }
         r.desfechos.push(desfecho);
         logger.info({ unit: c.slug, conversa: c.conversa, desfecho, idadeMin, mensagem: ultima.id }, `${ID_ESPERA_PERDIDA}: espera perdida — rodada entregue à Sofia`);
       } catch (err) {

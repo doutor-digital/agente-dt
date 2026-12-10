@@ -383,6 +383,28 @@ test('NÃO retoma: sem telefone no Chatwoot', () => naoRetoma('sem telefone', { 
 test('NÃO retoma: a mensagem calada não é a última (o paciente escreveu depois e essa nunca foi julgada)', () =>
   naoRetoma('decisão de outra mensagem', { eventos: [ev('decisao', 'falhou', 12 * HORA)], mensagens: [pac(501, 12 * HORA + MIN), pac(502, 11 * HORA)] }, 'decisao-de-outra-mensagem'));
 test('NÃO retoma: caixa em que a retomada não está listada', () => naoRetoma('caixa fora', { caixa: 3 }, 'caixa-sem-a-retomada'));
+test('NÃO retoma: a caixa foi marcada «Sofia só equipe» DEPOIS de a varredura escolher as unidades (a corrida) — a reconferência da conversa a barra ANTES de gastar a marca; sem a marca nada muda', async () => {
+  const marcarCaixa2 = () => aplicarConfigs([{ ...SEMENTE_PARAUAPEBAS, caixas: SEMENTE_PARAUAPEBAS.caixas.map((c) => (c.id === 2 ? { ...c, soEquipe: true } : c)) }]);
+  const w = mundo({ caixa: 2, caixasDaUnidade: [2] });
+  // `unidades()` já foi lida (a caixa 2 entrou na lista da varredura); a marca chega enquanto o Registro é lido, antes de a conversa ser conferida
+  const lerRegistro = w.deps.eventos;
+  w.deps.eventos = async (...a) => {
+    const lido = await lerRegistro(...a);
+    marcarCaixa2();
+    return lido;
+  };
+  const r = await varrerRetomada(w.deps);
+  assert.equal(r.puladas['caixa-sem-a-retomada'], 1, JSON.stringify(r.puladas));
+  assert.equal(r.retomadas + r.simuladas, 0);
+  assert.equal(w.marcas.length, 0, 'a marca de «já retomada» não foi gasta (24 h sem poder retomar) por uma conversa que a Sofia nunca responderia');
+  assert.deepEqual(w.rodadas, [], 'nem a rodada foi disparada');
+  assert.equal(w.publicas.length, 0);
+  // o controle: a MESMA situação sem a marca retoma (o teste cai pelo motivo certo)
+  aplicarConfigs([SEMENTE_PARAUAPEBAS]);
+  esquecerDescartes();
+  const v = mundo({ caixa: 2, caixasDaUnidade: [2] });
+  assert.equal((await varrerRetomada(v.deps)).retomadas, 1, 'sem a marca a conversa é retomada');
+});
 test('NÃO retoma: unidade pausada', () => naoRetoma('unidade pausada', { unidade: { pausaAte: new Date(AGORA + HORA) } as Partial<Unit> }, 'unidade-pausada'));
 test('NÃO retoma: fora do horário em que a IA atende a unidade', () =>
   naoRetoma('fora do horário', { unidade: { businessHoursEnabled: true, businessHoursTimezone: 'America/Sao_Paulo', businessHoursDays: ['sat', 'sun'], businessHoursStart: 9, businessHoursEnd: 18, businessHoursByDay: null, businessHoursExpediente: null } as Partial<Unit> }, 'fora-do-horario-da-ia'));

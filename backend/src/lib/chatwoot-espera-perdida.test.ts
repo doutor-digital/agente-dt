@@ -465,6 +465,27 @@ test('caixa marcada «só equipe» DEPOIS de a lista sair: nem grava a marca, ne
   }
 });
 
+test('caixa marcada «só equipe» ENTRE a conferência e o `marcar` (a corrida): a rodada cala (`so-equipe`) e a conversa NÃO conta como atendida nem entra nos desfechos', async () => {
+  const w = mundo();
+  const marcarOriginal = w.deps.marcar;
+  w.deps.marcar = async (...a) => {
+    const r = await marcarOriginal(...a);
+    // a marca chega agora: a conferência da caixa (acima do `marcar`) já passou
+    aplicarConfigs([{ ...SEMENTE_PARAUAPEBAS, caixas: [...SEMENTE_PARAUAPEBAS.caixas, { id: CAIXA, tipo: 'cloud', soEquipe: true }] }]);
+    return r;
+  };
+  try {
+    const r = await varrerEsperaPerdida(w.deps);
+    assert.equal(r.atendidas, 0, 'a Sofia não respondeu: não foi atendida');
+    assert.deepEqual(r.desfechos, [], 'o desfecho `so-equipe` não entra como «rodada entregue»');
+    assert.equal(r.puladas['caixa-so-equipe'], 1, JSON.stringify(r.puladas));
+    assert.equal(w.publicas.length, 0);
+    assert.equal(w.rodadasDaModelo.length, 0, 'nem chamou o modelo');
+  } finally {
+    aplicarConfigs([SEMENTE_PARAUAPEBAS]);
+  }
+});
+
 test('a rodada entregue que falha (modelo fora do ar) conta como atendida, uma vez só; a mensagem não é entregue de novo', async () => {
   const w = mundo({ sofiaFalha: true });
   assert.deepEqual((await varrerEsperaPerdida(w.deps)).desfechos, ['falhou']);
