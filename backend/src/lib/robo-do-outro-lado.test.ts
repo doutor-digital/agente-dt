@@ -29,7 +29,7 @@ const MENU = 'Digite 1 para agendar, 2 para falar com o financeiro.';
 // ── os sinais ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
 test('resposta automática de conta comercial, menu e «sou o assistente virtual» têm cara de automática', () => {
-  for (const t of [AUTO1, AUTO2, MENU, 'Olá, sou a Júlia, assistente virtual da Clínica Vida', 'Em que posso ajudar?', 'Esta é uma mensagem automática']) {
+  for (const t of [AUTO1, AUTO2, MENU, 'Olá, sou a Júlia, assistente virtual da Clínica Vida', 'Em que posso ajudar?', 'Sou um robô e não consigo ajudar nisso', 'Estamos fora do horário de atendimento']) {
     assert.equal(contarSinais([fala(t, 5)], agora).automaticas, 1, t);
   }
 });
@@ -130,11 +130,57 @@ test('repetição 3 vezes MAIS uma mensagem com cara de automática cala', () =>
 
 test('a automática tem de estar PERTO da repetição: uma colada há 2 dias não cala quem repete a pergunta com pressa', () => {
   const x = 'Quero saber o valor da consulta';
-  const velha = [fala('Esta é uma mensagem automática', 2 * 24 * 60), fala(x, 10), fala(x, 6), fala(x, 2)];
+  const velha = [fala(AUTO1, 2 * 24 * 60), fala(x, 10), fala(x, 6), fala(x, 2)];
   const s = contarSinais(velha, agora);
   assert.equal(s.repetida, true);
   assert.equal(s.automaticas, 1);
   assert.equal(decidirRobo(s).calar, false);
+});
+
+test('PACIENTE que pergunta «isso é mensagem automática?» e pede uma pessoa 3 vezes NÃO é calado («mensagem automática» saiu da regra)', () => {
+  const pede = 'Quero falar com uma pessoa de verdade';
+  const msgs = [fala('Isso é mensagem automática?', 22), fala(pede, 20), fala('é resposta automática isso?', 15), fala(pede, 12), fala(pede, 3)];
+  const s = contarSinais(msgs, agora);
+  assert.equal(s.automaticas, 0);
+  assert.equal(s.repetida, true); // repetiu 3 vezes, mas nada nele tem cara de automática
+  assert.equal(decidirRobo(s).calar, false);
+});
+
+test('PACIENTE que reclama duas vezes da «assistente virtual de vocês» NÃO é calado («assistente virtual de/da/do» saiu da regra)', () => {
+  const msgs = [fala('A assistente virtual de vocês não entende nada', 30), fala('Cansei dessa atendente virtual da clínica, quero uma pessoa', 3)];
+  const s = contarSinais(msgs, agora);
+  assert.equal(s.automaticas, 0);
+  assert.equal(decidirRobo(s).calar, false);
+  // quem SE DIZ assistente virtual, na primeira pessoa, continua valendo
+  assert.equal(contarSinais([fala('Olá, sou a Ana, assistente virtual da clínica', 5)], agora).automaticas, 1);
+});
+
+test('REPETIÇÃO de ontem não cala: 3 vezes ontem, 1 automática hoje, e a mesma frase UMA vez hoje, é respondida', () => {
+  const x = 'Quero saber o valor da consulta de coluna';
+  const ontem = 20 * 60; // há 20 horas
+  // hoje: uma automática da conta comercial e a mesma frase, UMA vez
+  const msgs = [fala(x, ontem + 4), fala(x, ontem + 2), fala(x, ontem), fala(AUTO1, 10), fala(x, 2)];
+  const s = contarSinais(msgs, agora);
+  assert.equal(s.repetida, false, 'a de agora só aparece uma vez nos últimos 30 minutos');
+  assert.equal(s.repeticaoComAutomatica, false);
+  assert.equal(decidirRobo(s).calar, false);
+});
+
+test('REPETIÇÃO só vale nos 30 minutos da mensagem de agora: a automática de 40 minutos atrás não conta', () => {
+  const x = 'Pode me mandar o endereço completo da clínica';
+  const s = contarSinais([fala(AUTO1, 40), fala(x, 20), fala(x, 12), fala(x, 3)], agora);
+  assert.equal(s.repetida, true);
+  assert.equal(s.repeticaoComAutomatica, false);
+  assert.equal(decidirRobo(s).calar, false);
+});
+
+test('LIMITE DECLARADO: conta comercial com mensagem de ausência que repete a frase 3 vezes em 30 minutos É calada nessa mensagem; a seguinte, diferente, é respondida', () => {
+  const x = 'Preciso remarcar minha consulta de coluna';
+  const ausencia = 'Estamos fora do horário de atendimento, retornaremos assim que possível.';
+  const calada = contarSinais([fala(x, 25), fala(ausencia, 24), fala(x, 12), fala(x, 3)], agora);
+  assert.equal(decidirRobo(calada).calar, true);
+  const seguinte = contarSinais([fala(x, 25), fala(ausencia, 24), fala(x, 12), fala(x, 3), fala('Pode ser quinta à tarde?', 1)], agora);
+  assert.equal(decidirRobo(seguinte).calar, false);
 });
 
 test('o motivo vai na nota do cartão, com o que a equipe faz', () => {

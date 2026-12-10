@@ -13,22 +13,28 @@
  * sinal FORTE de que o outro lado é automático. Por quê chave nova e não estender `calar-paciente-em-tratamento`: aquela chave está LIGADA em várias unidades; pôr
  * uma regra nova dentro dela a ligaria em todas de uma vez, sem «só no papel» e sem a prova de cada unidade.
  *
- * O LIMITE É PROPOSITALMENTE CONSERVADOR (paciente de verdade repete a mesma frase e NÃO pode ser calado). Cala quando, nos últimos 3 dias, E a mensagem que está chegando agora também tem o sinal (a automática, ou uma das repetidas):
+ * O LIMITE É PROPOSITALMENTE CONSERVADOR (paciente de verdade repete a mesma frase e NÃO pode ser calado). Cala quando, nos últimos 3 dias, E a mensagem que está chegando agora também tem o sinal:
  *  (a) pelo menos 2 mensagens do «paciente» (e a de agora) têm cara de resposta automática — saudação de conta comercial («obrigado por entrar em contato», «em breve
- *      retornaremos», «nosso horário de atendimento», «mensagem automática»), menu de robô («digite 1», «em que posso ajudar?») ou o outro lado se diz robô
- *      («sou a assistente virtual da…»); OU
- *  (b) a mensagem de agora é uma das que aparecem 3 vezes em 30 minutos (8 letras ou mais) E há uma com cara de automática a até 30 minutos dela.
+ *      retornaremos», «nosso horário de atendimento», «estamos fora do horário»), menu de robô («digite 1», «em que posso ajudar?») ou o outro lado se diz robô
+ *      («sou um robô», «sou a Ana, assistente virtual»); OU
+ *  (b) a mensagem de agora é a que se repetiu 3 vezes nos ÚLTIMOS 30 MINUTOS (contando ela, 8 letras ou mais) E há uma com cara de automática nesses mesmos 30 minutos.
+ *      Repetição de ontem não vale: a que conta é a de agora.
  *  Repetição SOZINHA nunca cala (é o paciente nervoso: «oi? oi? oi?»); UMA saudação automática sozinha também não (é só a conta comercial respondendo uma vez).
  *  Não cala pelo tempo de resposta (o horário das mensagens vem do webhook e não é confiável a ponto de calar alguém) nem por conversa longa (não há prova de robô).
+ *  Ficaram DE FORA, de propósito (sênior, 10/12/2026): «mensagem automática» e «resposta automática» (o paciente pergunta «isso é mensagem automática?») e
+ *  «assistente/atendente virtual de/da/do…» (o paciente reclama «a assistente virtual de vocês não resolve»). Só vale o robô que SE DIZ robô na primeira pessoa.
  *
  * LIMITES DECLARADOS: (1) só impede a Sofia de RESPONDER — a escada de follow-up, a cutucada e a régua de lembretes não consultam esta chave (ficam para quando
- * o `follow-up-worker` estiver livre); (2) toda mensagem gravada como recebida conta como fala do «paciente», inclusive texto colado pela equipe; (3) reconhecedor de
- * fala por regex: só as frases listadas abaixo; um robô que responde com texto livre, sem saudação nem menu (outra IA
- * conversando de verdade), NÃO é reconhecido — esse caso precisa do número em `NUMEROS_INTERNOS`. Um paciente de verdade que cole o texto de uma resposta
- * automática duas vezes seria calado: por isso a nota no cartão diz o motivo e como a equipe assume.
+ * o `follow-up-worker` estiver livre) e CONTINUAM mandando para o número calado; (2) toda mensagem gravada como recebida conta como fala do «paciente», inclusive
+ * texto colado pela equipe; (3) reconhecedor de fala por regex: só as frases listadas acima; um robô que responde com texto livre, sem saudação nem menu (outra IA
+ * conversando de verdade), NÃO é reconhecido — esse caso precisa do número em `NUMEROS_INTERNOS`; (4) a regra (b) NÃO distingue o robô do paciente que tem conta
+ * comercial com mensagem de ausência: se ele escreve a mesma frase 3 vezes em 30 minutos e a ausência automática responde no meio, a Sofia fica calada nessa
+ * mensagem (a nota no cartão diz o motivo, e a próxima mensagem dele, diferente, é respondida normalmente).
  *
- * O QUE ACONTECE: ligada, a Sofia não responde, deixa UMA nota por dia no cartão com o motivo, e continua calada nas mensagens seguintes (os sinais seguem
- * dentro dos 3 dias e a mensagem que chega continua com o jeito de automática) — não volta sozinha enquanto o outro lado for robô; quem volta a escrever normal é respondido. Em «só no papel» só registra («ficaria calada»). Quem fala com o paciente de verdade é a equipe (pelo celular da clínica).
+ * O QUE ACONTECE: ligada, a Sofia não responde àquela mensagem e deixa UMA nota por dia no cartão com o motivo. Só isso: NÃO sai aviso para grupo nem Telegram; o que fica é a nota
+ * no cartão e o registro do turno («Sofia calada — parece robô do outro lado»). A decisão é refeita a CADA mensagem que chega: enquanto a mensagem de agora tiver o sinal, a Sofia
+ * segue calada; a primeira mensagem sem cara de automática (e que não seja a repetida) é respondida normalmente. A equipe também pode: responder pelo celular da clínica,
+ * apertar «Passar para a Sofia» (vale só para aquele turno, 3 minutos) ou desligar a chave da unidade. Em «só no papel» só registra («ficaria calada»).
  * Nunca lança: qualquer falha = a Sofia responde como sempre.
  */
 import type { Unit } from '@prisma/client';
@@ -63,11 +69,11 @@ const LEITURA_MAX = 60;
  * código usa. «Horário de atendimento» sozinho NÃO está aqui: paciente de verdade pergunta isso; só «NOSSO horário de atendimento».
  */
 export const SAUDACAO_AUTOMATICA_FONTE =
-  'obrigad[oa] por (entrar em )?contato|em breve (retornaremos|responderemos|entraremos em contato)|nosso hor[aá]rio de atendimento|mensagem autom[aá]tica|resposta autom[aá]tica|estamos fora do hor[aá]rio';
+  'obrigad[oa] por (entrar em )?contato|em breve (retornaremos|responderemos|entraremos em contato)|nosso hor[aá]rio de atendimento|estamos fora do hor[aá]rio';
 export const MENU_DE_ROBO_FONTE =
   'digite (o n[uú]mero|a op[cç][aã]o|[0-9])|escolha uma das op[cç][oõ]es|(^|[^a-zà-ú])(em que|como) (posso|podemos) (te |lhe |vos )?ajudar( voc[eê]| hoje)*([?!.:,]|$)';
 export const SE_DIZ_ROBO_FONTE =
-  'sou (a|o) [a-zçáàâãéêíóôõú]+( [a-zçáàâãéêíóôõú]+){0,2},? (a |o )?(assistente|atendente) virtual|(assistente|atendente) virtual d[aoe]|sou um (rob[oô]|bot)([^a-zà-ú]|$)|sou uma (ia|intelig[eê]ncia artificial)([^a-zà-ú]|$)';
+  'sou (a|o) [a-zçáàâãéêíóôõú]+( [a-zçáàâãéêíóôõú]+){0,2},? (a |o )?(assistente|atendente) virtual|sou um (rob[oô]|bot)([^a-zà-ú]|$)|sou uma (ia|intelig[eê]ncia artificial)([^a-zà-ú]|$)';
 /** As três juntas — o que o SQL da medição e o JS usam. */
 export const CARA_DE_AUTOMATICA_FONTE = `${SAUDACAO_AUTOMATICA_FONTE}|${MENU_DE_ROBO_FONTE}|${SE_DIZ_ROBO_FONTE}`;
 
@@ -81,11 +87,11 @@ export interface FalaDoOutroLado {
 export interface SinaisDeRobo {
   /** mensagens (sem duplicata) com cara de resposta automática */
   automaticas: number;
-  /** a mesma fala, 3 vezes em 30 minutos */
+  /** a fala que está chegando agora, a mesma, 3 vezes nos últimos 30 minutos (contando ela) */
   repetida: boolean;
   /** a ÚLTIMA fala (a que está chegando) tem cara de automática — sem isto a regra (a) não cala: quem voltou a escrever normal é gente */
   ultimaAutomatica: boolean;
-  /** a última fala é uma das repetidas E há uma fala com cara de automática a até 30 minutos dela — a regra (b) */
+  /** a última fala é a repetida (3 vezes em 30 minutos) E há uma fala com cara de automática nesses mesmos 30 minutos — a regra (b) */
   repeticaoComAutomatica: boolean;
 }
 
@@ -102,25 +108,13 @@ export function contarSinais(falas: ReadonlyArray<FalaDoOutroLado>, agora: Date)
   const unicas = recentes.filter((f, i) => !recentes.slice(0, i).some((g) => g.n === f.n && f.t - g.t < DUPLICADA_MS));
   const automaticas = unicas.filter((f) => CARA_DE_AUTOMATICA.test(f.n)).length;
   const janela = JANELA_DA_REPETICAO_MIN * 60_000;
-  let repetida = false;
-  const repetidas = new Set<string>();
-  const porTexto = new Map<string, number[]>();
-  for (const f of unicas) {
-    if (f.n.replace(/[^\p{L}\p{N}]/gu, '').length < TAMANHO_MINIMO_DA_REPETICAO) continue;
-    porTexto.set(f.n, [...(porTexto.get(f.n) ?? []), f.t]);
-  }
-  for (const [texto, tempos] of porTexto) {
-    for (let i = 0; i + REPETICOES - 1 < tempos.length; i++) {
-      if (tempos[i + REPETICOES - 1] - tempos[i] <= janela) {
-        repetida = true;
-        repetidas.add(texto);
-      }
-    }
-  }
   const ultima = unicas[unicas.length - 1];
   const ultimaAutomatica = !!ultima && CARA_DE_AUTOMATICA.test(ultima.n);
-  const repeticaoComAutomatica =
-    !!ultima && repetidas.has(ultima.n) && unicas.some((f) => CARA_DE_AUTOMATICA.test(f.n) && Math.abs(f.t - ultima.t) <= janela);
+  // «repetida» é sobre a fala que está chegando AGORA: ela mesma, 3 vezes ou mais nos últimos 30 minutos (contando ela).
+  // Repetição de ontem, ou de outra frase, não vale: o sinal tem de estar na mensagem de agora.
+  const comprida = !!ultima && ultima.n.replace(/[^\p{L}\p{N}]/gu, '').length >= TAMANHO_MINIMO_DA_REPETICAO;
+  const repetida = !!ultima && comprida && unicas.filter((f) => f.n === ultima.n && ultima.t - f.t <= janela).length >= REPETICOES;
+  const repeticaoComAutomatica = repetida && unicas.some((f) => CARA_DE_AUTOMATICA.test(f.n) && ultima.t - f.t <= janela);
   return { automaticas, repetida, ultimaAutomatica, repeticaoComAutomatica };
 }
 
@@ -132,7 +126,7 @@ export interface DecisaoDoRobo {
 /**
  * Puro: a Sofia cala? Só em dois casos, e sempre com a fala que está chegando agora mostrando o sinal:
  *  (a) 2 ou mais falas com cara de automática nos últimos 3 dias E a de agora também tem essa cara;
- *  (b) a fala de agora é uma das 3 repetidas em 30 minutos E há uma fala com cara de automática a até 30 minutos dela.
+ *  (b) a fala de agora é a que se repetiu 3 vezes nos últimos 30 minutos (contando ela) E há uma fala com cara de automática nesses 30 minutos.
  * Repetição sozinha e uma automática sozinha NUNCA calam. Quem teve 2 automáticas na segunda e escreve «quero marcar consulta» na quinta é gente.
  */
 export function decidirRobo(s: SinaisDeRobo): DecisaoDoRobo {
