@@ -463,8 +463,9 @@ test('o número que bate inteiro (com ou sem o 9, com ou sem o 55) leva a data; 
   assert.equal(numeroBateInteiro('+55 00 3333-4444', '(00) 93333-4444'), false, 'fixo de 8 dígitos × celular de 9 com o mesmo DDD e final');
   assert.equal(numeroBateInteiro('(00) 93333-4444', '0033334444'), false, 'o mesmo, de lado trocado');
   assert.equal(numeroBateInteiro('+55 00 3333-4444', '(00) 3333-4444'), true, 'fixo contra fixo bate');
-  assert.equal(numeroBateInteiro('+1 555 123 4567', '(15) 95123-4567'), false, '+1 não é DDD 15');
-  assert.equal(numeroBateInteiro('+1 291 234 5678', '(12) 91234-5678'), false, '+1 com «291» não vira DDD 12 + celular');
+  assert.equal(numeroBateInteiro('+1 055 123 4567', '(10) 95123-4567'), false, '+1 não é DDD 10');
+  assert.equal(numeroBateInteiro('10551234567', '(10) 95123-4567'), false, 'sem o +, 11 dígitos cujo resto não é celular não vira DDD 10 + celular');
+  assert.equal(numeroBateInteiro('+1 091 234 5678', '(10) 91234-5678'), false, '+1 com «091» não vira DDD 10 + celular');
   assert.equal(numeroBateInteiro('+44 20 7946 0958', '(44) 20794-60958'), false, 'outro país não vira DDD');
   assert.equal(numeroBateInteiro('+55 00 91234-5678', '+55 00 91234-5678'), true, 'o 55 explícito vale');
   assert.equal(numeroBateInteiro('+55 00 91234-5678', '+55 00 91234-5679'), false, 'final diferente');
@@ -644,8 +645,8 @@ test('o LOG da franquia não leva os 8 dígitos do telefone: nem o cartão negat
   assert.doesNotMatch(todo, /"leadId":-/);
   // o cartão do Kommo é positivo e segue com o id (não é telefone)
   aviso.mock.resetCalls();
-  await pacienteNaFranquiaPeloTelefone(unidade(91), 5979131, '+55 00 91234-5678', { indice: async () => { throw new Error('boom'); }, agora: AGORA });
-  assert.match(JSON.stringify(aviso.mock.calls.map((c) => c.arguments)), /"leadId":5979131/);
+  await pacienteNaFranquiaPeloTelefone(unidade(91), 4242001, '+55 00 91234-5678', { indice: async () => { throw new Error('boom'); }, agora: AGORA });
+  assert.match(JSON.stringify(aviso.mock.calls.map((c) => c.arguments)), /"leadId":4242001/);
 });
 
 test('o mapa das falhas por tempo tem teto, como os outros: depois de 2000 entradas ele recomeça (a mais antiga some, a mais nova fica)', async (t) => {
