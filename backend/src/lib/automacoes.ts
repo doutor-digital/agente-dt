@@ -1294,6 +1294,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/paciente-em-tratamento.ts',
   },
   {
+    id: 'calar-robo-do-outro-lado',
+    chave: 'CALAR_ROBO_DO_OUTRO_LADO_SLUGS',
+    nome: 'Sofia calada quando o outro lado é um robô (resposta automática, menu, outra IA)',
+    resumo: 'A partir da 2ª mensagem com cara de resposta automática em 3 dias, a Sofia pode não responder a elas e anotar no cartão.',
+    oQueFaz:
+      'Quando o «paciente» tem cara de robô — pelo menos 2 mensagens nos últimos 3 dias (e a que está chegando agora também com esse jeito) com resposta automática de conta comercial («obrigado por entrar em contato», «em breve retornaremos», «nosso horário de atendimento», «estamos fora do horário»), menu de robô («digite 1», «em que posso ajudar?» no começo da frase) ou o outro lado se dizendo robô («sou um robô», «sou a Ana, assistente virtual») — a Sofia não responde àquela mensagem e deixa uma nota no cartão com o motivo (no máximo 1 por dia). Nada vai para grupo nem Telegram.',
+    pegadinha:
+      'Caso R-081 (Balsas, Olímpia, Rio Verde, Taubaté): a chave «Sofia calada para paciente em tratamento e número interno» só cala quem está em NUMEROS_INTERNOS (6 números hoje, sem os das clínicas da rede); esta lê o conteúdo. Nasce DESLIGADA; em «só no papel» a Sofia segue respondendo e a tela mostra «ficaria calada». Limite conservador de propósito: repetição de mensagem NÃO é sinal (a regra «mesma frase 3 vezes em 30 minutos + 1 automática» foi apagada porque calava o comerciante que repete o pedido com a mensagem de ausência da conta no meio) e UMA saudação automática sozinha também não cala. Reconhecedor de fala por regex: um robô que responde com texto livre (outra IA conversando de verdade), sem saudação nem menu, NÃO é reconhecido — esse precisa do número em NUMEROS_INTERNOS. FORA de propósito: «mensagem automática», «resposta automática» e «assistente virtual de/da/do…» (paciente pergunta «isso é mensagem automática?» e reclama «a assistente virtual de vocês não resolve»). LIMITE QUE SOBRA: quem escreve uma dessas frases («obrigada por entrar em contato») 2 vezes em 3 dias é calado na segunda (1 mensagem em 30 dias na rede toda, sem palavra de paciente); a nota no cartão diz o motivo. Como volta: a decisão é refeita a cada mensagem — a primeira sem cara de automática é respondida; a equipe pode responder pelo celular, apertar «Passar para a Sofia» (vale só para aquele turno) ou desligar a chave da unidade. LIMITES: (1) só vale no Kommo (o caminho do Chatwoot não tem esta porta); (2) só impede a Sofia de RESPONDER — a escada de follow-up, a cutucada e a régua de lembretes não consultam esta chave e CONTINUAM mandando mensagem ao número já calado; (3) a leitura trata como fala do paciente tudo o que foi gravado como recebido, inclusive texto colado pela equipe; (4) mensagem só com imagem, áudio ou figurinha (sem texto) não passa por esta porta. Não estende «calar-paciente-em-tratamento» porque aquela está LIGADA em várias unidades e a regra nova entraria ligada em todas, sem o seco.',
+    risco: 'comportamento',
+    temSeco: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/robo-do-outro-lado.ts',
+  },
+  {
     id: 'perdido-responde-reabre',
     chave: 'PERDIDO_REABRE_SLUGS',
     nome: 'Paciente respondeu em PERDIDO: o cartão volta e a Sofia assume',
