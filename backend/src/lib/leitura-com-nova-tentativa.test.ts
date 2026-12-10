@@ -37,6 +37,7 @@ import {
   falhaNaoESilencioLigada,
   lerComNovaTentativa,
 } from './leitura-com-nova-tentativa.js';
+import { logger } from './logger.js';
 import { ColetorDoContexto, DETALHES, avaliarPresenca } from './registro-do-contexto.js';
 
 const RAPIDO = { pausaMs: 5, tetoMs: 80, limiteDaPrimeiraFalhaMs: 60 };
@@ -345,6 +346,17 @@ test('`registrarFalha` (a busca pelo telefone): marca a fonte para o aviso, põe
   assert.deepEqual(nt.fontesComAviso(), ['paciente_na_franquia']);
   assert.equal(nt.detalhe('paciente_na_franquia'), 'busca_pelo_telefone_falhou');
   assert.equal(_tamanhoDoFreioParaTeste(), 0);
+  // a busca pelo telefone repete a cada volta de ferramenta por 3 min: o log é info (o WARN é o do serviço, quando a busca de fato rodou)
+  const niveis: string[] = [];
+  mock.method(logger, 'warn', () => { niveis.push('warn'); });
+  mock.method(logger, 'info', () => { niveis.push('info'); });
+  try {
+    for (const d of ['busca_pelo_telefone_falhou', 'busca_pelo_telefone_estourou_o_tempo', 'falha_recente_nao_leu_de_novo'] as const) nt.registrarFalha('paciente_na_franquia', d);
+    new LeituraComNovaTentativa({ ...RAPIDO }).registrarFalha('memoria_do_lead', 'falhou_apos_nova_tentativa');
+  } finally {
+    mock.restoreAll();
+  }
+  assert.deepEqual(niveis, ['info', 'info', 'info', 'warn']);
   // a fonte da franquia é anotada pelo compositor, não pelo leitor (a 1ª anotação valeria e tomaria a do compositor)
   assert.equal(fonteDe(coletor, 'paciente_na_franquia'), undefined);
 });

@@ -174,6 +174,9 @@ function comTeto<T>(fn: () => Promise<T>, ms: number): Promise<T> {
 
 const dormir = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
+/** Desfechos em que nenhuma leitura rodou NESTA passada: não geram WARN (o da leitura que falhou de verdade já saiu). */
+const NIVEL_SEM_LEITURA: ReadonlySet<DesfechoDaLeitura> = new Set<DesfechoDaLeitura>(['falha_recente_nao_leu_de_novo', 'busca_pelo_telefone_falhou', 'busca_pelo_telefone_estourou_o_tempo']);
+
 export class LeituraComNovaTentativa {
   private readonly desfechos = new Map<FonteLida, DesfechoDaLeitura>();
   private readonly falhas = new Set<FonteLida>();
@@ -273,8 +276,8 @@ export class LeituraComNovaTentativa {
     this.desfechos.set(nome, desfecho);
     this.falhas.add(nome);
     if (typeof err === 'object' && err !== null) JA_AVISADOS.add(err);
-    // `falha_recente_nao_leu_de_novo` é só info: nenhuma leitura aconteceu, e o WARN da leitura que de fato falhou já foi gravado
-    this.avisarNoLog(nome, `a fonte não pôde ser conferida (${desfecho}); o prompt leva o aviso`, ms, desfecho === 'falha_recente_nao_leu_de_novo' ? 'info' : 'warn', err);
+    // sem leitura nesta passada (falha recente; busca pelo telefone, que o serviço já avisou e guarda por 3 min) o log é só info: o WARN da leitura que de fato falhou já foi gravado, e o compositor passa por aqui a cada volta de ferramenta
+    this.avisarNoLog(nome, `a fonte não pôde ser conferida (${desfecho}); o prompt leva o aviso`, ms, NIVEL_SEM_LEITURA.has(desfecho) ? 'info' : 'warn', err);
     if (ANOTA_NO_REGISTRO.has(nome)) this.opcoes.coletor?.fonte(nome, { situacao: 'falhou', ms, detalhe: desfecho });
   }
 
