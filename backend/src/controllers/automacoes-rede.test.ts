@@ -58,6 +58,8 @@ test('o catálogo vai UMA vez e o estado numa matriz automação × unidade de c
   assert.equal(v.estados.length, AUTOMACOES.length);
   for (const [i, a] of v.automacoes.entries()) {
     assert.ok(a.nome && a.oQueFaz, `${a.id} sem texto`);
+    assert.equal(a.resumo, AUTOMACOES[i]!.resumo, `${a.id}: o resumo do catálogo vai na resposta`);
+    assert.ok(a.resumo.length > 0 && a.resumo.length <= 120, `${a.id}: resumo com ${a.resumo.length} caracteres`);
     assert.equal(v.estados[i]!.length, 2, a.id);
     for (const c of v.estados[i]!) assert.match(c, /^[lsd][bapf]$/, `${a.id}: código ${c}`);
   }

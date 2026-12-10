@@ -3,6 +3,8 @@ import { BookOpen, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import clsx from 'clsx';
 import { useAuth } from '../context/AuthContext';
 import { tabToPath } from '../hooks/useRoute';
+import { useMediaQuery } from '../hooks/useMediaQuery';
+import { aoAlternarBarra, estadoDaBarra } from '../lib/barra-lateral';
 import {
   NAV_ITEMS,
   SECTION_LABEL,
@@ -21,13 +23,17 @@ export function AppSidebar({
   tab,
   onChange,
   onBackToHub,
+  recolherEmTelaEstreita,
 }: {
   tab: AppTab;
   onChange: (t: AppTab) => void;
   onBackToHub?: () => void;
+  /** A tela atual precisa da largura toda no celular (Central da IA): abaixo de 1024 px a barra vira só os ícones, sem mexer na preferência salva. */
+  recolherEmTelaEstreita?: boolean;
 }) {
   const { user } = useAuth();
-  const [collapsed, setCollapsed] = useState(() => {
+  const telaEstreita = useMediaQuery('(max-width: 1023px)');
+  const [collapsedPref, setCollapsed] = useState(() => {
     try {
       return window.localStorage.getItem(COLLAPSE_KEY) === '1';
     } catch {
@@ -37,17 +43,38 @@ export function AppSidebar({
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(COLLAPSE_KEY, collapsed ? '1' : '0');
+      window.localStorage.setItem(COLLAPSE_KEY, collapsedPref ? '1' : '0');
     } catch {
     }
-  }, [collapsed]);
+  }, [collapsedPref]);
+  // «Expandir» abaixo de 1024 px na Central abre a barra POR CIMA do conteúdo (regra e teste em lib/barra-lateral.ts).
+  const [sobreposta, setSobreposta] = useState(false);
+  const entrada = { preferenciaRecolhida: collapsedPref, telaEstreitaNaCentral: !!recolherEmTelaEstreita && telaEstreita, sobreposta };
+  const { recolhida: collapsed, comoSobreposicao } = estadoDaBarra(entrada);
+  const alternar = (querRecolher: boolean) => {
+    const p = aoAlternarBarra(entrada, querRecolher);
+    setCollapsed(p.preferenciaRecolhida);
+    setSobreposta(p.sobreposta);
+  };
+  // Trocou de tela ou a janela ficou larga: a sobreposição não faz mais sentido.
+  useEffect(() => setSobreposta(false), [tab, telaEstreita]);
 
   const visible = NAV_ITEMS.filter((n) => !n.superOnly || user?.role === 'SUPER_ADMIN');
 
   return (
+    <>
+    {comoSobreposicao && (
+      <>
+        {/* Ocupa o lugar da barra recolhida para o conteúdo não pular, e escurece o resto: toque fora fecha. */}
+        <div className="w-16 shrink-0" aria-hidden />
+        <button type="button" aria-label="Fechar o menu" onClick={() => alternar(true)} className="fixed inset-0 z-40 bg-black/60" />
+      </>
+    )}
     <aside
       className={clsx(
         'shrink-0 h-full flex flex-col border-r border-zinc-800 bg-zinc-900/50 transition-[width] duration-200 ease-out',
+        comoSobreposicao && 'bg-zinc-900',
+        comoSobreposicao && 'fixed inset-y-0 left-0 z-50 shadow-2xl shadow-black/60',
         collapsed ? 'w-16' : 'w-62',
       )}
     >
@@ -85,7 +112,7 @@ export function AppSidebar({
         {!collapsed && (
           <button
             type="button"
-            onClick={() => setCollapsed(true)}
+            onClick={() => alternar(true)}
             title="Recolher menu"
             className="ml-auto p-1.5 rounded-md text-zinc-500 hover:text-zinc-200 hover:bg-zinc-800 transition-colors"
           >
@@ -112,7 +139,10 @@ export function AppSidebar({
                     item={item}
                     active={tab === item.id}
                     collapsed={collapsed}
-                    onClick={onChange}
+                    onClick={(t) => {
+                      setSobreposta(false);
+                      onChange(t);
+                    }}
                   />
                 ))}
               </ul>
@@ -130,7 +160,7 @@ export function AppSidebar({
         {collapsed && (
           <button
             type="button"
-            onClick={() => setCollapsed(false)}
+            onClick={() => alternar(false)}
             title="Expandir menu"
             className="w-full flex items-center justify-center p-2 rounded-lg text-zinc-500 hover:text-zinc-200 hover:bg-zinc-800 transition-colors"
           >
@@ -152,6 +182,7 @@ export function AppSidebar({
         </a>
       </div>
     </aside>
+    </>
   );
 }
 

@@ -109,6 +109,7 @@ import { startChatwootAgendaWorker } from './lib/chatwoot-agenda.js';
 import { retomarVigiasDoRegistro } from './lib/chatwoot-ia.js';
 import { startChatwootSofiaRetomadaWorker, stopChatwootSofiaRetomadaWorker } from './lib/chatwoot-sofia-retomada-worker.js';
 import { startChatwootSofiaModeloWorker, stopChatwootSofiaModeloWorker } from './lib/chatwoot-sofia-modelo-worker.js';
+import { startChatwootEsperaPerdidaWorker, stopChatwootEsperaPerdidaWorker } from './lib/chatwoot-espera-perdida-worker.js';
 import { startChatwootDuplicadosWorker, stopChatwootDuplicadosWorker } from './lib/chatwoot-duplicados.js';
 import { startChatwootRodizioWorker, stopChatwootRodizioWorker } from './lib/chatwoot-rodizio.js';
 import { startChatwootPresencaWorker, stopChatwootPresencaWorker } from './lib/chatwoot-presenca.js';
@@ -385,6 +386,7 @@ async function main(): Promise<void> {
       retomadaDaVigia.unref();
       startChatwootSofiaRetomadaWorker(); // a Sofia retoma quem ficou sem resposta por um silêncio que já não vale: chave por unidade, nasce DESLIGADA
       startChatwootSofiaModeloWorker(); // a Sofia escolhe o modelo aprovado quando a janela de 24 h fechou: chave por unidade, nasce DESLIGADA
+      startChatwootEsperaPerdidaWorker(); // a mensagem cuja espera de 60 s se perdeu num deploy volta para a rodada normal da Sofia (sem chave: vale onde a Sofia está ligada; freio CHATWOOT_ESPERA_PERDIDA=0)
       startChatwootDuplicadosWorker();
       startChatwootPresencaWorker(); // relógio de presença: usa a configuração do rodízio; destino em CRM_PRESENCA_DESTINO
       startChatwootRodizioWorker(); // rodízio pelo turno: só roda com CHATWOOT_RODIZIO_CONFIG; estado por unidade na tela de automações
@@ -432,6 +434,7 @@ async function main(): Promise<void> {
       stopChatwootCapiWorker();
       stopChatwootSofiaRetomadaWorker();
       stopChatwootSofiaModeloWorker();
+      stopChatwootEsperaPerdidaWorker();
       stopFranquiaSyncWorker();
       stopFranquiaCalendarioWorker();
       stopRecuperacaoAgendaWorker();
@@ -490,6 +493,9 @@ async function main(): Promise<void> {
     logger.info({ signal }, 'shutdown iniciado');
     // Este processo está saindo: a varredura de turnos perdidos é do próximo.
     pararRecuperacao();
+    // A varredura da «espera perdida» também é deste processo: para AGORA, não depois da drenagem. Nos 20 a 55 s da drenagem ela ainda marcaria uma conversa e começaria uma rodada
+    // que o SIGTERM corta (a marca ficaria e aquela mensagem não seria atendida nunca mais). Quem já está rodando termina (conta como turno em andamento); ninguém novo começa.
+    stopChatwootEsperaPerdidaWorker();
     // Ordem (lib/desligamento.ts): espera o Traefik tirar este container da lista → fecha a porta → drena a fila do
     // coalescer e espera os turnos da IA (Timbó, lead 5142896, 30/10/2026: a foto da paciente morreu na fila do
     // coalescer). Turno no meio não pode ser cortado: deixa o checkpoint com chamada sem resultado e a conversa passa a

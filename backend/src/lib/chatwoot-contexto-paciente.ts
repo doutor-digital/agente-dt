@@ -53,7 +53,7 @@ export const LIMITES = {
 } as const;
 
 /** a página de mensagens do Chatwoot traz 20: com 20, a conversa pode ter mais antes (é «longa») */
-const TAMANHO_DA_PAGINA = 20;
+export const TAMANHO_DA_PAGINA = 20;
 
 // ── o que a porta devolve (formas já limpas; quem lê o Chatwoot cru está em `portaDoContextoNoChatwoot`) ────────────────────────────
 
@@ -127,6 +127,8 @@ export interface ResultadoDoContexto {
   bloco: string | null;
   /** só números (nunca conteúdo): para o log do «só no papel» */
   medida: { contatos: number; conversas: number; falas: number; caracteres: number; cadastroAntigo: boolean; resumo: boolean; historicoAntigo: number; cortado: boolean };
+  /** como terminou, para o registro do contexto distinguir «nada a dizer» de «não deu»: `tempo` = passou do teto de tempo, `falhou` = lançou; ausente/`montado` = leu e montou (o bloco pode ser null) */
+  desfecho?: 'montado' | 'tempo' | 'falhou';
 }
 
 // ── texto ────────────────────────────────────────────────────────────────────────────────────────
@@ -303,14 +305,14 @@ export async function contextoDoPaciente(porta: PortaDoContexto, e: EntradaDoCon
     temporizador = setTimeout(() => {
       estado.cancelado = true;
       logger.warn({ conversa: e.conversa }, `${ID_CONTEXTO}: passou do tempo — a Sofia segue sem o contexto`);
-      resolve(vazio);
+      resolve({ ...vazio, desfecho: 'tempo' });
     }, e.tempoMs ?? LIMITES.tempoMs);
   });
   try {
     return await Promise.race([montar(portaCancelavel(porta, estado), e), estouro]);
   } catch (err) {
     logger.warn({ err: String(err), conversa: e.conversa }, `${ID_CONTEXTO}: não consegui montar o contexto — a Sofia segue sem ele`);
-    return vazio;
+    return { ...vazio, desfecho: 'falhou' };
   } finally {
     estado.cancelado = true;
     if (temporizador) clearTimeout(temporizador);

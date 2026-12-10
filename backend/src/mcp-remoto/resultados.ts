@@ -1,6 +1,7 @@
 /**
  * «Resultados do mês» de uma unidade (aba Resultados da tela /agente/:slug), para a reunião da dona com as fisioterapeutas:
- *  1. por fisioterapeuta: avaliações (atendidas, não compareceu, desmarcado), protocolos fechados e % de fechamento (resultados-fisio.ts);
+ *  1. por fisioterapeuta: avaliações (atendidas, não compareceu, desmarcado), protocolos fechados (na conta de quem avaliou o paciente, lendo a ficha
+ *     dele; sem avaliação, o cadastro do tratamento) e % de fechamento (resultados-fisio.ts);
  *  2. o funil do mês: leads do Kommo → agendaram → compareceram → não compareceram → fecharam (o MESMO cruzamento do `relatorio_funil`
  *     do conector, funil.ts) e, ao lado, o que a franquia registrou no mês, de qualquer origem. As duas fontes têm rótulo próprio na tela:
  *     «agendaram» do Kommo conta PESSOAS que vieram de um lead; a agenda da franquia conta CONSULTAS, inclusive de quem nunca foi lead.
@@ -11,7 +12,9 @@
 import { ErroDeEntrada } from '../franquia-mcp/travas.js';
 import { normalizarNome, type Funil } from './funil.js';
 import { calcularUnidade, diaDoItem, type DepsRelatorio } from './relatorio.js';
-import { contarPorFisio, limitesDoMes, mesesDisponiveis, type AgendaDoMes, type LinhaDoFisio, type TratamentoDoMes } from './resultados-fisio.js';
+import * as franquia from '../franquia-mcp/consultas.js';
+import { emParalelo } from '../franquia-mcp/ritmo.js';
+import { consultasDaFicha, contarPorFisio, fisioDaAvaliacao, limitesDoMes, mesesDisponiveis, type AgendaDoMes, type LinhaDoFisio, type TratamentoDoMes } from './resultados-fisio.js';
 import { hojeNoFuso } from './tempo.js';
 import type { UnidadeKommo } from './kommo.js';
 
@@ -48,6 +51,40 @@ export interface ResultadosDoMes {
   fisios: { linhas: LinhaDoFisio[]; total: LinhaDoFisio };
   funilKommo: FunilDoMes;
   avisos: string[];
+}
+
+/** Fichas lidas ao mesmo tempo: são ~15 protocolos por mês e por unidade, e a franquia é lenta. */
+export const FICHAS_EM_PARALELO = 3;
+
+/**
+ * Põe cada protocolo na conta de QUEM AVALIOU o paciente (a gestora: «sempre quem avalia é responsável pelo fechamento»): lê a ficha do paciente
+ * (`lerFicha(idClient)` → o que o `paciente_por_id` devolve) e vale a fisio da última avaliação atendida até o dia da criação do tratamento
+ * (`fisioDaAvaliacao`). Sem avaliação atendida, sem idClient ou com a ficha que não veio, fica o `staffName` do cadastro: uma ficha ruim NUNCA
+ * derruba o painel. Cada paciente é lido uma vez, mesmo com dois protocolos no mês. Devolve também quantas fichas não puderam ser lidas.
+ */
+export async function atribuirFisioPelaAvaliacao(
+  tratamentos: TratamentoDoMes[],
+  lerFicha: (idClient: number) => Promise<unknown>,
+  fuso: string,
+  limite = FICHAS_EM_PARALELO,
+): Promise<{ tratamentos: TratamentoDoMes[]; fichasComFalha: number }> {
+  const ids = [...new Set(tratamentos.map((t) => t.idClient).filter((id): id is number => typeof id === 'number' && Number.isFinite(id)))];
+  const fichas = new Map<number, ReturnType<typeof consultasDaFicha> | null>();
+  await emParalelo(ids, limite, async (id) => {
+    try {
+      fichas.set(id, consultasDaFicha(await lerFicha(id), fuso));
+    } catch {
+      fichas.set(id, null);
+    }
+  });
+  const comFalha = new Set([...fichas].filter(([, c]) => c === null).map(([id]) => id));
+  const saida = tratamentos.map((t): TratamentoDoMes => {
+    const doCadastro = t.fisioDoCadastro ?? t.fisio;
+    const consultas = typeof t.idClient === 'number' ? fichas.get(t.idClient) : null;
+    const avaliou = consultas ? fisioDaAvaliacao(consultas, t.criado) : null;
+    return avaliou ? { ...t, fisio: avaliou, fisioDoCadastro: doCadastro, origem: 'avaliacao' } : { ...t, fisio: doCadastro, fisioDoCadastro: doCadastro, origem: 'cadastro' };
+  });
+  return { tratamentos: saida, fichasComFalha: comFalha.size };
 }
 
 export function funilDoMes(f: Funil): FunilDoMes {
@@ -95,7 +132,7 @@ export function avisosDaConta(r: ReturnType<typeof contarPorFisio>, haAgenda: bo
   if (r.linhas.some((l) => l.semNome)) avisos.push('Há consultas ou protocolos sem o nome da fisioterapeuta na franquia: aparecem na linha «Sem nome na franquia».');
   if (r.linhasComNomeAmbiguo.length) avisos.push(`O nome de mais de uma fisioterapeuta pode ter sido somado numa linha só (mesmo primeiro e último nome): ${r.linhasComNomeAmbiguo.join(', ')}. Confira com a franquia.`);
   const soProtocolo = r.linhas.filter((l) => l.soProtocolo).map((l) => l.nome);
-  if (soProtocolo.length) avisos.push(`Protocolo sem avaliação no mês (ou nome que não casou com a agenda): ${soProtocolo.join(', ')}.`);
+  if (soProtocolo.length) avisos.push(`Protocolo de quem não avaliou no mês (ou nome que não casou com a agenda): ${soProtocolo.join(', ')}.`);
   return avisos;
 }
 
@@ -118,7 +155,15 @@ export async function calcularResultados(deps: DepsRelatorio, slug: string, mes:
     status: String(a.statusName ?? ''),
     idStatus: typeof a.idStatus === 'number' ? a.idStatus : null,
   }));
-  const tratamentos: TratamentoDoMes[] = brutos.tratamentos.map((t) => ({ fisio: texto(t.staffName), criado: diaDoItem(t, 'created') }));
+  // só os protocolos do mês precisam da ficha do paciente; a conta (contarPorFisio) também só olha estes
+  const doMes: TratamentoDoMes[] = brutos.tratamentos
+    .map((t) => ({ fisio: texto(t.staffName), criado: diaDoItem(t, 'created'), idClient: typeof t.idClient === 'number' ? t.idClient : null }))
+    .filter((t) => t.criado >= inicio && t.criado <= fim);
+  const { tratamentos, fichasComFalha } = await atribuirFisioPelaAvaliacao(
+    doMes,
+    (idClient) => franquia.pacientePorId(deps.franquia, { unidade: ku.slug, idClient }).then((r) => r.paciente),
+    brutos.fuso,
+  );
   const fisios = contarPorFisio({ agenda, tratamentos, inicio, fim });
 
   return {
@@ -127,7 +172,13 @@ export async function calcularResultados(deps: DepsRelatorio, slug: string, mes:
     geradoEm: new Date().toISOString(),
     fisios: { linhas: fisios.linhas, total: fisios.total },
     funilKommo: funilDoMes(brutos.funil),
-    avisos: [...new Set([...brutos.avisos, ...avisosDaConta(fisios, agenda.length > 0)])],
+    avisos: [
+      ...new Set([
+        ...brutos.avisos,
+        ...avisosDaConta(fisios, agenda.length > 0),
+        ...(fichasComFalha ? [`Não consegui ler a ficha de ${fichasComFalha} paciente(s) com protocolo no mês: esses protocolos ficaram na conta da fisioterapeuta do cadastro do tratamento.`] : []),
+      ]),
+    ],
   };
 }
 

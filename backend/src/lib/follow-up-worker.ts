@@ -17,6 +17,7 @@ import { unidadeSemAntecipado, type FlagsDePagamento } from '../agent/pagamento-
 import { sinalDaUnidade } from '../agent/prompt-composer.js';
 import { decisaoDaTrava, estadoDoJaEPaciente, pacienteNoCartao, type MotivoDePaciente } from './ja-e-paciente.js';
 import { registrarSimulacao } from './so-no-papel.js';
+import { desfechoImpossivel, motivoParaEvitar, passarPeloPortaoDoDegrau } from './follow-up-um-cerebro.js';
 
 const SWEEP_MS = 60_000;
 
@@ -580,6 +581,9 @@ async function enviarDegrau(
       intencao: degrau.intencao,
       ultimoDegrau: indice === totalDegraus - 1,
       tituloDoCartao,
+      // só existe depois de uma recusa do portão (chave ligada): sem ela é `null` e o prompt é o de sempre
+      evitar: motivoParaEvitar(unit.slug, conv.id, indice),
+      escadaDePagamento: degrau.pularSePagou === true || degrau.soPix === true,
     });
     if (!texto) {
       await devolver();
@@ -591,6 +595,28 @@ async function enviarDegrau(
       await devolver();
       return;
     }
+    // Chave `follow-up-um-cerebro`: o texto que o agente escreveu é conferido contra a consulta e os dados da unidade ANTES de sair (desligada: não lê nada).
+    // No papel `aplicar` é sempre «mandar»; ligada, `calar` não envia: tenta de novo no próximo ciclo (devolve o degrau) ou, esgotadas as tentativas, deixa o degrau pulado.
+    const portao = await passarPeloPortaoDoDegrau({ unit: unitCompleta, leadId, conversationId: conv.id, indice, texto, pagamento: degrau.pularSePagou === true || degrau.soPix === true });
+    switch (portao.aplicar.tipo) {
+      case 'mandar':
+        break;
+      case 'calar':
+        if (portao.aplicar.tentarDeNovo) {
+          await devolver();
+          return;
+        }
+        // 2ª recusa: o degrau fica pulado. Se era o ÚLTIMO, a escada fecha como se tivesse saído (parados e o carimbo «Sem resposta» dependem disto).
+        if (indice + 1 >= totalDegraus) {
+          await prisma.conversation.update({ where: { id: conv.id }, data: { followUpStoppedReason: MOTIVO_ESCADA_CONCLUIDA } });
+          carimbarContato(unit.id, leadId, { desfecho: 'sumiu' });
+          void carimbarSemResposta(unitCompleta, leadId, createKommoClient(unitCompleta));
+        }
+        return;
+      default:
+        return desfechoImpossivel(portao.aplicar);
+    }
+
     const kommo = createKommoClient(unitCompleta);
     await kommo.sendChatReply({ leadId, text: texto, chatId: null, talkId: null, contactId: null });
 

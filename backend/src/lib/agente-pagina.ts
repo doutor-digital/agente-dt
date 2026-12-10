@@ -1688,7 +1688,7 @@ table.res-tab{font-size:15px}
     s1.appendChild(el('div', 'meta', 'Avaliações pela data da consulta e protocolos pela data em que foram criados, ambos em ' + mesRotulo(r.mes) + '. Passe o mouse no título da coluna para ver como é contado.'));
     var cols = [['Fisioterapeuta', ''], ['Avaliações', 'Consultas da categoria AVALIAÇÃO na agenda da franquia, pela data da consulta, de qualquer situação. Reavaliação não entra.'], ['Atendidas', 'Avaliações em que a paciente foi atendida.'], ['Não compareceu', 'Avaliações marcadas como Não compareceu.'], ['Desmarcadas', 'Avaliações marcadas como Desmarcado.']];
     if (outras) cols.push(['Outras situações', 'Avaliações em qualquer outra situação: agendadas para os próximos dias, confirmadas, remarcadas, canceladas… Não são atendidas, nem faltas, nem desmarcadas.']);
-    cols.push(['Protocolos fechados', 'Tratamentos criados no mês, pelo nome da fisioterapeuta que consta no tratamento.']);
+    cols.push(['Protocolos fechados', 'Tratamentos criados no mês, na conta da fisioterapeuta que fez a avaliação do paciente. Sem avaliação registrada, vale a fisioterapeuta do cadastro do tratamento.']);
     cols.push(['% de fechamento', 'Protocolos fechados ÷ avaliações atendidas.']);
     var tab = el('table', 'tab empilha res-tab'), hd = el('thead'), htr = el('tr');
     cols.forEach(function(c){ var th = el('th', null, c[0]); if (c[1]) th.title = c[1]; htr.appendChild(th); });
@@ -1755,7 +1755,7 @@ table.res-tab{font-size:15px}
     var ul = el('ul');
     [['Avaliação', 'consulta da agenda da franquia, pela data da consulta, na categoria «AVALIAÇÃO». A «REAVALIAÇÃO» não conta.'],
      ['Atendida, não compareceu, desmarcada', 'a situação que a recepção deu à consulta na franquia. As demais (agendada, confirmada, remarcada, cancelada…) ficam em «Outras situações».'],
-     ['Protocolo fechado', 'tratamento criado na franquia no mês, na conta de quem aparece como responsável pelo tratamento. O nome é casado pelo primeiro e o último nome (DR./DRA. e acento não contam).'],
+     ['Protocolo fechado', 'tratamento criado na franquia no mês, na conta da fisioterapeuta que fez a avaliação do paciente (a última avaliação atendida até o dia em que o tratamento foi criado, mesmo que de meses antes). Sem avaliação registrada, na conta da fisioterapeuta do cadastro do tratamento. O nome é casado pelo primeiro e o último nome (DR./DRA. e acento não contam).'],
      ['% de fechamento', 'protocolos fechados ÷ avaliações atendidas. Quem não foi atendida não entra na divisão.'],
      ['Funil pelo CRM', 'leads criados no CRM no mês e o que aconteceu com eles na franquia (agendou, compareceu, não compareceu, fechou protocolo), casados pelo telefone. «Não compareceu» é quem agendou, não foi atendido em nenhuma consulta e faltou ao menos uma vez, mesmo que tenha remarcado depois.'],
      [SEM_IA ? 'Conversão da secretária' : '% do funil', (SEM_IA ? 'leads que agendaram ÷ leads que chegaram no mês, pelo CRM. É um piso: lead repetido e lead que não foi ligado a um paciente da franquia (sem cadastro, ou com outro telefone) contam como não agendados. ' : 'agendaram ÷ leads que chegaram no mês, pelo CRM. ') + 'Compareceram e não compareceram ÷ agendaram; fecharam protocolo ÷ leads que chegaram.'],

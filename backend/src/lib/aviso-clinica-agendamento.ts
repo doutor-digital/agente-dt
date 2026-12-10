@@ -249,21 +249,40 @@ export function textoMarcou(d: DadosDoMarcou): string {
   return `${d.remarcando ? '🔄' : '✅'} A Sofia ${verbo} *${quem}* para ${quando} (${d.tipo}).${d.link ? ` Cartão: ${d.link}` : ''}`;
 }
 
+/** O que a chave `aviso-clinica-com-contexto` acrescenta ao aviso (aviso-clinica-contexto.ts). Ausente = o texto de sempre. */
+export interface ContextoDoTexto {
+  /** «sábado 28/11 às 09:00, 16:30», ou null se não achou */
+  oferta: string | null;
+  /** o telefone também virou lead em outra unidade da rede depois da oferta */
+  falouComOutraUnidade: boolean;
+}
+
 export interface DadosDoNaoFechou {
   nome: string | null | undefined;
   ultimaFala: string | null | undefined;
   link: string | null;
+  contexto?: ContextoDoTexto | null;
 }
 
-/** «⚠️ A Sofia ofereceu horário a *Maria* e não fechou. Última fala do paciente: "…". Vale retomar. Cartão: <link>» */
+/**
+ * «⚠️ A Sofia ofereceu horário a *Maria* e não fechou. Última fala do paciente: "…". Vale retomar. Cartão: <link>»
+ * Com contexto (chave `aviso-clinica-com-contexto`): «… e não fechou. Ofereceu: sábado 28/11 às 09:00. Última fala do paciente: "…". Leia a
+ * conversa antes de retomar. Cartão: <link>» — sem o «Vale retomar», que mandava a recepção ao paciente no escuro.
+ */
 export function textoNaoFechou(d: DadosDoNaoFechou): string {
   const quem = primeiroNome(d.nome) ?? SEM_NOME;
   const trecho = trechoSeguro(d.ultimaFala);
-  return (
-    `⚠️ A Sofia ofereceu horário a *${quem}* e não fechou.` +
-    `${trecho ? ` Última fala do paciente: "${trecho}".` : ''} Vale retomar.` +
-    `${d.link ? ` Cartão: ${d.link}` : ''}`
-  );
+  const link = d.link ? ` Cartão: ${d.link}` : '';
+  if (d.contexto) {
+    return (
+      `⚠️ A Sofia ofereceu horário a *${quem}* e não fechou.` +
+      `${d.contexto.oferta ? ` Ofereceu: ${d.contexto.oferta}.` : ''}` +
+      `${trecho ? ` Última fala do paciente: "${trecho}".` : ''}` +
+      `${d.contexto.falouComOutraUnidade ? ' O paciente também falou com outra unidade da rede depois da oferta.' : ''}` +
+      ` Leia a conversa antes de retomar.${link}`
+    );
+  }
+  return `⚠️ A Sofia ofereceu horário a *${quem}* e não fechou.${trecho ? ` Última fala do paciente: "${trecho}".` : ''} Vale retomar.${link}`;
 }
 
 // ── Marca de «já avisei» (uma por evento) ─────────────────────────────────────────────────────────────────────────
@@ -724,7 +743,7 @@ export async function avisarClinicaMarcou(
 /** O vigia decidiu que a oferta não fechou (mesma decisão do alerta de «agendamento perdido»). Nunca lança. */
 export async function avisarClinicaNaoFechou(
   /** `nome` = o do CARTÃO do Kommo: só vale se não for título genérico, e só depois do nome do contato da conversa. */
-  a: { unit: UnidadeDoAviso; leadId: number; nome: string | null | undefined; ultimaFala: string | null | undefined; ofereceuEm: Date },
+  a: { unit: UnidadeDoAviso; leadId: number; nome: string | null | undefined; ultimaFala: string | null | undefined; ofereceuEm: Date; contexto?: ContextoDoTexto | null },
   deps: DepsDoAviso = {},
 ): Promise<Desfecho> {
   try {
@@ -735,7 +754,7 @@ export async function avisarClinicaNaoFechou(
       {
         evento: 'nao-fechou',
         leadId: a.leadId,
-        texto: textoNaoFechou({ nome, ultimaFala: avisoSemTrecho(deps.env ?? process.env) ? null : a.ultimaFala, link: linkDoCartao(a.unit, a.leadId) }),
+        texto: textoNaoFechou({ nome, ultimaFala: avisoSemTrecho(deps.env ?? process.env) ? null : a.ultimaFala, link: linkDoCartao(a.unit, a.leadId), contexto: a.contexto }),
         idDaMarca: `${prefixo}${a.ofereceuEm.getTime()}`,
         leadDaMarca: String(a.leadId),
         titulo: `AVISO CLÍNICA · ofereceu e não fechou — lead ${a.leadId}`,

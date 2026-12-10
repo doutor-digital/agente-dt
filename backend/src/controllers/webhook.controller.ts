@@ -14,6 +14,7 @@ import { aplicarEtiquetaDeResposta } from '../lib/etiqueta-resposta-disparo.js';
 import { deixaMarcaDeCalada, marcarCartaoCalado, type PedidoDeTurno } from '../lib/atendimento-adiado.js';
 import { logger } from '../lib/logger.js';
 import { buildAgentGraph, buildThreadId } from '../agent/graph.js';
+import { anotarConversaOficial, anotarFalhaDaConversaOficial, criarColetorDoKommo, gravarSemEsperar } from '../lib/registro-do-contexto.js';
 import { comTurnoEmAndamento } from '../lib/turnos-em-andamento.js';
 import { rodarTurnoDoBurst } from '../lib/turno-do-burst.js';
 import { TraceRecorder, syncRecorderSequence } from '../agent/trace-recorder.js';
@@ -100,6 +101,7 @@ import { esquemaDaUnidade as esquemaKommoDaUnidade } from '../lib/kommo-schema.j
 import { etapaPermitida, precisaDoFunil, type FunisDaConta } from '../lib/etapa-permitida.js';
 import { etapaCalada, notaSofiaCalada, REGRA_NOTA_CALADA, sofiaCaladaLiberada } from '../lib/sofia-calada.js';
 import { portaPacienteEmTratamento } from '../lib/paciente-em-tratamento-porta.js';
+import { portaRoboDoOutroLado } from '../lib/robo-do-outro-lado.js';
 import { portaPerdidoReabre } from '../lib/perdido-reabre.js';
 import { portaRodaNoTurno } from '../lib/paciente-em-tratamento.js';
 import { portaClienteDoEscritorio } from '../lib/cliente-do-escritorio.js';
@@ -1973,6 +1975,35 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
         return;
       }
     }
+
+    // ROBÔ DO OUTRO LADO (R-081, chave `calar-robo-do-outro-lado`, lib/robo-do-outro-lado.ts): resposta automática de conta comercial, menu de robô ou outra IA
+    // repetindo com a nossa. Cala só com sinal forte (2 mensagens com cara de automática, e a de agora também); desligada, nem lê o banco. Em «só no papel»
+    // só registra. Nunca derruba o atendimento.
+    const robo = await portaRoboDoOutroLado({ unit, leadId });
+    if (robo?.decisao.calar) {
+      const motivoDoRobo = robo.decisao.motivo ?? '';
+      if (robo.estado === 'seco') {
+        await recorder.step({
+          kind: 'THINKING',
+          title: '🧪 (só no papel) a Sofia ficaria calada — parece robô do outro lado',
+          payload: { leadId, motivo: motivoDoRobo, sinais: robo.sinais, reason: 'calar_robo_do_outro_lado_seco' },
+        });
+        logger.info({ traceId, leadId, unit: unit.slug, motivo: motivoDoRobo }, 'calar-robo-do-outro-lado (seco): calaria — segue respondendo');
+      } else {
+        await finishWidgetSilently();
+        const totalLatency = Math.round(performance.now() - requestStart);
+        await recorder.step({
+          kind: 'COMPLETED',
+          title: `Sofia calada — parece robô do outro lado${robo.anotou ? ' (nota deixada no cartão)' : ''}`,
+          payload: { leadId, motivo: motivoDoRobo, sinais: robo.sinais, anotou: robo.anotou, reason: 'calar_robo_do_outro_lado' },
+          latencyMs: totalLatency,
+        });
+        await recorder.finalize({ status: 'SUCCESS', latencyMs: totalLatency, iaDecision: '__robo_do_outro_lado__' });
+        logger.info({ traceId, leadId, unit: unit.slug, motivo: motivoDoRobo, anotou: robo.anotou }, 'agente pulado (robô do outro lado)');
+        // `return` simples, como na porta de cima e de propósito: `TURNO_PULADO` dispararia o cadastro de lead na franquia e a captura silenciosa — e o «lead» aqui é um robô.
+        return;
+      }
+    }
   }
 
   // A EQUIPE FALOU, A SOFIA PARA (prioridade 3, 21/10/2026): pela conversa oficial, que enxerga também o
@@ -2007,7 +2038,9 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
   };
   // Montar o grafo (configuração, regras de campo, ferramentas) não depende do histórico do Evolution nem da conversa oficial: começa já
   // e é esperado só na hora de chamar o grafo. O `.then` com 2 braços marca a rejeição como tratada (quem a lança é o `await` mais abaixo).
-  const grafoP = buildAgentGraph(recorder, unit, leadId);
+  // Registro da montagem de contexto (chave `registro-do-contexto`; desligada = null e nada abaixo muda): anota o que entra no prompt deste turno.
+  const coletor = criarColetorDoKommo(unit, buildThreadId(unit.slug, leadId), traceId);
+  const grafoP = buildAgentGraph(recorder, unit, leadId, undefined, coletor);
   grafoP.then(() => marcar('grafo'), () => undefined);
   // Unidade no WhatsApp Lite com o número também no Evolution (só leitura): na 1ª resposta, a conversa antiga do
   // paciente vai para a memória do lead. Unidade sem `HISTORICO_EVO` sai na hora; falha nunca segura o turno (≤ 4 s).
@@ -2050,7 +2083,8 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
     // A conversa como o WhatsApp a vê (rota oficial): resposta da equipe e mensagem
     // do paciente que o webhook não trouxe. Só entra quando existe algo novo desde
     // a última fala da Sofia, e uma falha aqui nunca segura o atendimento.
-    const conversaLida: { msgs: MensagemOficial[] | null; transcritos?: Set<string>; falhaEstrutural?: boolean } = { msgs: porta.msgs };
+    const conversaLida: { msgs: MensagemOficial[] | null; transcritos?: Set<string>; falhaEstrutural?: boolean; itens?: number } = { msgs: porta.msgs };
+    const inicioDaOficial = Date.now();
     const blocoOficial = isChatMessage
       ? await blocoDaConversaOficial({
           unit,
@@ -2065,9 +2099,13 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
           saida: conversaLida,
         }).catch((err) => {
           logger.warn({ err: String(err), leadId, unit: unit.slug }, 'conversa oficial: falha ao ler (segue sem)');
+          anotarFalhaDaConversaOficial(coletor, err, Date.now() - inicioDaOficial);
           return '';
         })
       : '';
+    // a falha já foi anotada acima (a 1ª anotação vale); aqui, o resto: entrou (há bloco), nada de novo para dizer, ou não é conversa de chat (nota, etc.)
+    // quantidade = quantas mensagens entraram no bloco; total_disponivel = quantas a rota oficial devolveu (até 40)
+    anotarConversaOficial(coletor, { ehConversaDeChat: isChatMessage, blocoVazio: !blocoOficial, itens: conversaLida.itens, lidas: conversaLida.msgs?.length, ms: Date.now() - inicioDaOficial });
     // Unidade com taxa de reserva: a foto/PDF que o Lite deixou só na rota oficial (o webhook trouxe apenas o aviso de mídia) é lida pelo
     // servidor e guardada no banco, como no salesbot — sem isto o comprovante do Lite nunca chegava à trava (lib/anexos-do-turno.ts).
     // Turno sem aviso de mídia: só ENTREGA o comprovante que ficou lido e sem entregar (lido com a IA pausada) — a Sofia o vê quando volta.
@@ -2137,6 +2175,8 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
         recursionLimit: limiteDeRecursao(unit.slug),
       },
     ));
+    // Registro da montagem de contexto: grava sem esperar (falha vira aviso no log; o turno não paga latência por isso).
+    gravarSemEsperar(coletor);
 
     // O turno deu certo: os comprovantes lidos da rota oficial já estão na conversa e não precisam ser entregues de novo.
     await entregarAnexosDoTurno(anexosDaRotaOficial.paraEntregar, leadId);

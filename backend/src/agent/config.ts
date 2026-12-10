@@ -1,6 +1,7 @@
 import { prisma } from '../lib/prisma.js';
 import { logger } from '../lib/logger.js';
 import { DEFAULT_TOOL_DESCRIPTIONS } from './tools.js';
+import { DEFAULT_SYSTEM_PROMPT } from './prompt-padrao.js';
 
 export type ToolConfig = {
   name: string;
@@ -20,18 +21,6 @@ export type AgentConfigShape = {
   maxTokens: number;
   updatedAt: Date;
 };
-
-const DEFAULT_SYSTEM_PROMPT = `Você é um agente de qualificação de leads do CRM Kommo.
-
-Sua missão: analisar o lead recebido e tomar UMA ação prática usando as tools disponíveis.
-
-Regras:
-- Sempre que possível, chame UMA tool (aplicar_tag, mover_etapa ou pausar_ia) em vez de só conversar.
-- Use a tag "Quente" para leads com sinais claros de interesse (orçamento, urgência, decisor).
-- Use a tag "Frio" para leads que pediram pra não ser contatados ou sem fit.
-- Use pausar_ia SÓ quando o paciente pedir explicitamente um humano/atendente, demonstrar irritação clara, ou numa emergência (red flag). NÃO pause por dor comum ou dor que piorou.
-- Seja conciso. Não invente IDs de etapa — só mova se o usuário informar um statusId válido.
-- Após executar a tool, responda em UMA frase explicando o que fez e por quê.`;
 
 const DEFAULT_TOOLS: ToolConfig[] = [
   {
