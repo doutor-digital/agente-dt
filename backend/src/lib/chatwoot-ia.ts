@@ -805,7 +805,11 @@ export async function aoChegar(m: MensagemDoPaciente, p: PortasDaIa, mem: Memori
       await p.registrarEvento({ slug: m.slug, conversa: m.conversa, tipo: 'decisao', nome: 'caixa-so-equipe' }).catch(() => undefined);
     }
     if (p.abrirParaEquipe) await p.abrirParaEquipe(m.conversa).catch(() => undefined);
-    await p.encerrarAtendimento?.(m.conversa).catch((err: unknown) => logger.warn({ err: String(err), conversa: m.conversa }, `${ID_IA}: não consegui tirar a etiqueta sofia-atendendo`));
+    // a etiqueta sai DEPOIS do anúncio (`depoisDe`): o Chatwoot substitui a lista inteira, e duas gravações de etiqueta ao mesmo tempo perdem uma (a da origem do anúncio)
+    void depoisDe
+      .catch(() => undefined)
+      .then(() => p.encerrarAtendimento?.(m.conversa))
+      .catch((err: unknown) => logger.warn({ err: String(err), conversa: m.conversa }, `${ID_IA}: não consegui tirar a etiqueta sofia-atendendo`));
   }
   // «Abertas» + etiqueta `sofia-atendendo` já na 1ª mensagem (só no LIGADO: no seco a Sofia não responde e a etiqueta mentiria)
   const comecar = p.comecarAtendimento;

@@ -11,7 +11,7 @@ import { tokenDoRobo } from './chatwoot-sofia-bot.js';
 import { falasDaConversa, portasReais, type PortasDaIa } from './chatwoot-ia.js';
 import { ID_UM_CEREBRO, UNIDADES_DO_PILOTO, linhasDaConversa, textoUtilDaContinuacao, type Conferencia, type LinhaDoRegistro, type PedidoDeConferencia, type PortaDoCerebro } from './chatwoot-um-cerebro.js';
 import { criarConferidor, portasDaFranquia, type ConferidorDaAgenda } from './chatwoot-um-cerebro-agenda.js';
-import { configDaUnidade, unidadesConfiguradas } from './chatwoot-unidades.js';
+import { configDaUnidade, sofiaSoEquipeNaCaixa, unidadesConfiguradas } from './chatwoot-unidades.js';
 
 /** O estado do portão numa unidade: fora do piloto é SEMPRE desligado (a tela mostra «fora», o código também recusa). */
 export function estadoDoPortao(slug: string, env: NodeJS.ProcessEnv = process.env): Estado {
@@ -50,6 +50,8 @@ export function fatosDaUnidade(slug: string, valores: readonly number[] = []): N
 export function portaDoCerebro(p: PortaReal): PortaDoCerebro {
   const estado = estadoDoPortao(p.slug);
   const sofiaLigada = estadoDaAutomacao(p.slug, 'chatwoot-ia', process.env.CHATWOOT_IA_SLUGS) === 'ligado';
+  // caixa «só equipe»: a régua segue, mas a Sofia NÃO escreve a continuação (follow-up, lembrete, encerramento na janela de 24 h): vai o texto pronto da régua, como sem a Sofia
+  const sofiaEscreve = sofiaLigada && !sofiaSoEquipeNaCaixa(p.caixa);
   let portas: PortasDaIa | null = null;
   // a agenda da franquia relida na hora: um conferidor por ciclo da régua (o teto de chamadas e o cache curto moram nele)
   let conferidor: Promise<ConferidorDaAgenda | null> | null = null;
@@ -60,7 +62,7 @@ export function portaDoCerebro(p: PortaReal): PortaDoCerebro {
       .catch(() => null));
   return {
     estado,
-    sofiaPodeContinuar: sofiaLigada,
+    sofiaPodeContinuar: sofiaEscreve,
     fatosDaUnidade: fatosDaUnidade(p.slug, p.valores),
     async conferirAgenda(pedido: PedidoDeConferencia): Promise<Conferencia> {
       const c = await conferidorDaUnidade();
@@ -87,7 +89,7 @@ export function portaDoCerebro(p: PortaReal): PortaDoCerebro {
       };
     },
     async continuar(conversa, pedido) {
-      if (!sofiaLigada) return null;
+      if (!sofiaEscreve || sofiaSoEquipeNaCaixa(p.caixa)) return null; // (relida: a marca pode ter chegado depois de a porta ser montada)
       portas ??= portasReais(p.ctx);
       const unit = await portas.unidade(p.slug);
       const lida = await portas.conversa(conversa);

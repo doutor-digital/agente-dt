@@ -452,6 +452,19 @@ test('a rodada entregue passa pelas portas de sempre: unidade pausada = não res
   assert.equal(w.rodadasDaModelo.length, 0);
 });
 
+test('caixa marcada «só equipe» DEPOIS de a lista sair: nem grava a marca, nem roda a Sofia (a conversa não fica «atendida» sem ter sido)', async () => {
+  aplicarConfigs([{ ...SEMENTE_PARAUAPEBAS, caixas: [...SEMENTE_PARAUAPEBAS.caixas, { id: CAIXA, tipo: 'cloud', soEquipe: true }] }]);
+  try {
+    const w = mundo();
+    const r = await varrerEsperaPerdida(w.deps);
+    assert.equal(r.atendidas, 0);
+    assert.equal(r.puladas['caixa-so-equipe'], 1);
+    assert.deepEqual([w.marcas.length, w.rodadasDaModelo.length, w.publicas.length], [0, 0, 0]);
+  } finally {
+    aplicarConfigs([SEMENTE_PARAUAPEBAS]);
+  }
+});
+
 test('a rodada entregue que falha (modelo fora do ar) conta como atendida, uma vez só; a mensagem não é entregue de novo', async () => {
   const w = mundo({ sofiaFalha: true });
   assert.deepEqual((await varrerEsperaPerdida(w.deps)).desfechos, ['falhou']);

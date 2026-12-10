@@ -13,6 +13,7 @@ let carregando: Promise<void> | null = null;
 let ultimoErro: string | null = null;
 let ultimasListas: string | null = null;
 let ultimasSoEquipe: string | null = null;
+let ultimasSoEquipeLista: number[] = [];
 const RELEITURA_MS = 60_000;
 
 /** Relê o banco. Nunca lança: banco fora do ar mantém o que já estava carregado (a semente, no primeiro boot). */
@@ -43,6 +44,10 @@ export async function recarregarConfigChatwoot(): Promise<void> {
       const soEquipe = caixasSoEquipeCarregadas();
       const assinaturaSoEquipe = JSON.stringify(soEquipe);
       if (assinaturaSoEquipe !== ultimasSoEquipe) {
+        // a caixa que SAIU do conjunto (a marca desfeita de propósito, ou a linha da unidade descartada por conflito/erro e a semente de volta) devolve a caixa à Sofia: sobe como aviso
+        const saiu = ultimasSoEquipeLista.filter((c) => !soEquipe.includes(c));
+        if (saiu.length) logger.warn({ caixasQueSairam: saiu }, 'chatwoot-unidades: caixa só equipe deixou de estar carregada — a Sofia volta a responder nela (esperado só se a marca foi desfeita)');
+        ultimasSoEquipeLista = soEquipe;
         ultimasSoEquipe = assinaturaSoEquipe;
         logger.info({ caixasSoEquipe: soEquipe }, 'chatwoot-unidades: caixas só equipe (Sofia não responde paciente) carregadas');
       }

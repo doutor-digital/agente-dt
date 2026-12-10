@@ -60,6 +60,7 @@ import { idsDaIntegracao, PREFIXOS_DAS_NOTAS_NOSSAS } from './chatwoot-horario-c
 import { confereCartaoNoKommo, kommoNaoAtendeCaixa } from './kommo-cortado.js';
 import { NOTA_PAUSA, NOTA_REATIVADA } from './chatwoot-pausa.js';
 import { NOTA_RODIZIO } from './chatwoot-rodizio.js';
+import { sofiaSoEquipeNaCaixa } from './chatwoot-unidades.js';
 import { falasDaConversa, portaoDoCartao, type Desfecho, type MemoriaDaIa, type MensagemDoPaciente, type PortasDaIa } from './chatwoot-ia.js';
 
 export const ID_RETOMADA = 'chatwoot-sofia-retomada';
@@ -463,8 +464,8 @@ export async function varrerRetomada(deps: DepsDaRetomada): Promise<ResumoDaVarr
         descartar('leitura-falhou', MEMORIA_DA_LEITURA_QUE_FALHOU_MS);
         continue;
       }
-      if (!u.caixas.has(caixa)) {
-        descartar('caixa-sem-a-retomada');
+      if (!u.caixas.has(caixa) || sofiaSoEquipeNaCaixa(caixa)) {
+        descartar('caixa-sem-a-retomada'); // (inclui a caixa marcada «só equipe» depois de a lista sair)
         continue;
       }
       // só conversa aberta ou pendente: a que a equipe resolveu não se reabre (a rodada que cala chama `abrirParaEquipe`), e status desconhecido é lado seguro

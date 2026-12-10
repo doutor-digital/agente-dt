@@ -189,6 +189,7 @@ test('chegada numa caixa só equipe: transcreve o áudio e lê o anexo, mas NÃO
   const a = ambiente();
   const mem = novaMemoriaDaIa();
   await aoChegar({ ...M, audios: ['https://x/a.ogg'], anexos: ['https://x/f.jpg'], mensagem: 9001 }, a.p, mem);
+  await new Promise((r) => setImmediate(r)); // a etiqueta sai logo depois do anúncio, sem segurar a transcrição
   // continua igual
   assert.equal(a.notas.length, 2, 'a transcrição e a leitura da foto');
   assert.ok(a.notas[0]!.texto.includes('dor no joelho'), 'transcrição do áudio');
@@ -338,4 +339,41 @@ test('contraste: a MESMA entrada fala sem a marca e cala com ela (o portão é a
   await aoChegar(M, com.p, novaMemoriaDaIa());
   assert.equal(await rodarSofia(M, com.p, novaMemoriaDaIa()), 'so-equipe');
   assert.equal(com.agendados.length + com.publicas.length + com.modelo.length + com.comecadas.length, 0);
+});
+
+test('a etiqueta só sai DEPOIS do anúncio (`depoisDe`): duas gravações de etiqueta ao mesmo tempo perdem uma', async () => {
+  aplicarConfigs([comMarca(true)]);
+  const a = ambiente();
+  let soltar!: () => void;
+  const anuncio = new Promise<void>((r) => (soltar = r));
+  await aoChegar(M, a.p, novaMemoriaDaIa(), anuncio);
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(a.encerradas, [], 'o anúncio ainda grava as etiquetas dele');
+  soltar();
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(a.encerradas, [12]);
+  // o anúncio que falha não deixa a etiqueta da Sofia para sempre
+  const b = ambiente();
+  await aoChegar(M, b.p, novaMemoriaDaIa(), Promise.reject(new Error('anúncio falhou')));
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(b.encerradas, [12]);
+});
+
+test('régua: a caixa só equipe segue na régua, mas a Sofia NÃO escreve a continuação ao paciente (vai o texto pronto); sem a marca, escreve', async () => {
+  const antes = { ia: process.env.CHATWOOT_IA_SLUGS };
+  process.env.CHATWOOT_IA_SLUGS = SLUG;
+  try {
+    const { portaDoCerebro } = await import('./chatwoot-um-cerebro-real.js');
+    const porta = () => portaDoCerebro({ slug: SLUG, caixa: 2, ctx: {} as never, robos: async () => new Set<number>() });
+    aplicarConfigs([comMarca(false)]);
+    assert.equal(porta().sofiaPodeContinuar, true, 'sem a marca: a Sofia continua a conversa na janela de 24 h, como sempre');
+    aplicarConfigs([comMarca(true)]);
+    const p = porta();
+    assert.equal(p.sofiaPodeContinuar, false);
+    assert.equal(await p.continuar(12, 'pedido'), null, 'nem chega a pedir o texto ao modelo');
+    assert.equal(CAIXAS_REGUA[2], SLUG, 'e a caixa segue no mapa da régua');
+  } finally {
+    if (antes.ia === undefined) delete process.env.CHATWOOT_IA_SLUGS;
+    else process.env.CHATWOOT_IA_SLUGS = antes.ia;
+  }
 });

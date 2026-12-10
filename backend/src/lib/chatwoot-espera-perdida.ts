@@ -41,6 +41,7 @@ import { logger } from './logger.js';
 import { ETIQUETA_SOFIA_ATENDENDO } from './chatwoot-sofia-atendendo.js';
 import { motivoDeNaoResponder } from './chatwoot-sofia.js';
 import { ultimaPublicaDoPaciente } from './chatwoot-sofia-parou.js';
+import { sofiaSoEquipeNaCaixa } from './chatwoot-unidades.js';
 import { ESPERA_SOFIA_MS, falasDaConversa, type Desfecho, type MemoriaDaIa, type MensagemDoPaciente, type PortasDaIa } from './chatwoot-ia.js';
 
 export const ID_ESPERA_PERDIDA = 'chatwoot-espera-perdida';
@@ -290,6 +291,11 @@ export async function varrerEsperaPerdida(deps: DepsDaEsperaPerdida): Promise<Re
       }
       if (portas.estado(c.slug) !== 'ligado') {
         pular('sofia-nao-atende-aqui');
+        continue;
+      }
+      // a caixa foi marcada «só equipe» depois de a lista sair: nem grava a marca (a rodada calaria, e a conversa ficaria «atendida» sem ter sido)
+      if (sofiaSoEquipeNaCaixa(c.caixa)) {
+        pular('caixa-so-equipe');
         continue;
       }
       // só quem lidera os workers age (a varredura em andamento não sobrevive à perda do lease)
