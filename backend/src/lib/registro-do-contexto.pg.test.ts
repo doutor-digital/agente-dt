@@ -196,6 +196,8 @@ test('a API de leitura: só SUPER_ADMIN; unitId obrigatório; filtros e detalhe'
     assert.equal((await get(`/contexto-registros?unitId=${unidadeA.id}&conversa=-3`)).status, 400);
     assert.equal((await get(`/contexto-registros?unitId=${unidadeA.id}&conversa=1.5`)).status, 400);
     assert.equal((await get(`/contexto-registros?unitId=${unidadeA.id}&antes=ontem`)).status, 400);
+    assert.equal((await get(`/contexto-registros?unitId=${unidadeA.id}&conta=1&conta=2`)).status, 400, 'parâmetro repetido não é «ausente»');
+    assert.equal((await get(`/contexto-registros?unitId=${unidadeA.id}&antes=2026-12-10T00:00:00.000Z&antes=2026-12-11T00:00:00.000Z`)).status, 400);
     assert.equal((await get(`/contexto-registros?unitId=${unidadeA.id}&conta=ambiente`)).status, 200, 'conta=ambiente filtra a conta do ambiente (conta nula)');
     const lista = await get(`/contexto-registros?unitId=${unidadeA.id}&threadId=unit-ctx-a-lead-111`);
     assert.equal(lista.status, 200);
@@ -273,6 +275,33 @@ test('byte a byte com VÁRIOS modelos e lições: com e sem coletor o texto é o
   assert.equal(fonte(linha, 'licoes')!.situacao, 'usada');
   assert.equal(fonte(linha, 'licoes')!.quantidade, 3);
   assert.equal(fonte(linha, 'memoria_do_lead')!.situacao, 'usada');
+});
+
+test('prompt único (singlePromptMode): modelos de mensagem não entram em nenhum compositor; as lições só entram no compositor em partes (o registro diz o que cada um fez)', { skip: PULAR }, async (ctx) => {
+  if (pular(ctx)) return;
+  const { composeSystemPromptPartsForUnit, composeSystemPromptForUnit } = await import('../agent/prompt-composer.js');
+  const { ColetorDoContexto } = await import('./registro-do-contexto.js');
+  const u = await prisma.unit.create({ data: { slug: 'ctx-e', name: 'Clínica E', singlePromptMode: true } });
+  await prisma.messageTemplate.create({ data: { unitId: u.id, name: 'Modelo', triggerKeywords: ['oi'], response: 'resposta de modelo inventada' } });
+  await prisma.unitLesson.create({ data: { unitId: u.id, content: 'regra de lição inventada', enabled: true } });
+  const base = { unit: u, userMessage: 'bom dia', isFirstTurn: false, agora: new Date('2026-12-10T15:00:00Z') };
+  const novo = () => new ColetorDoContexto({ unitId: u.id, slug: u.slug, canal: 'chatwoot', chatwoot: { conta: null, caixa: 2, conversa: 1 } });
+
+  const emPartes = novo();
+  const partes = await composeSystemPromptPartsForUnit({ ...base, coletor: emPartes });
+  const textoPartes = `${partes.cacheable}\n${partes.dynamic}`;
+  assert.ok(!textoPartes.includes('resposta de modelo inventada'));
+  assert.ok(textoPartes.includes('regra de lição inventada'), 'o compositor em partes mantém as lições no prompt único');
+  const l1 = emPartes.paraGravar();
+  assert.deepEqual([fonte(l1, 'modelos_de_mensagem')!.situacao, fonte(l1, 'modelos_de_mensagem')!.detalhe], ['vazia', 'prompt_unico']);
+  assert.equal(fonte(l1, 'licoes')!.situacao, 'usada');
+
+  const emTexto = novo();
+  const texto = await composeSystemPromptForUnit({ ...base, coletor: emTexto });
+  assert.ok(!texto.includes('resposta de modelo inventada') && !texto.includes('regra de lição inventada'));
+  const l2 = emTexto.paraGravar();
+  assert.deepEqual([fonte(l2, 'modelos_de_mensagem')!.situacao, fonte(l2, 'modelos_de_mensagem')!.detalhe], ['vazia', 'prompt_unico']);
+  assert.deepEqual([fonte(l2, 'licoes')!.situacao, fonte(l2, 'licoes')!.detalhe], ['vazia', 'prompt_unico'], 'a lição lida não chegou ao texto: não é «usada»');
 });
 
 test('a situação sai do que ENTROU no prompt: paciente da franquia sem nada a dizer = «vazia»; consulta cancelada entra; Kommo que falha na etapa = «falhou», também no turno seguinte (cache)', { skip: PULAR }, async (ctx) => {

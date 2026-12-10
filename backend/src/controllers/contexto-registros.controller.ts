@@ -31,6 +31,11 @@ const data = (v: unknown): Date | undefined | 'invalida' => {
 
 /** GET /api/contexto-registros?unitId=…&de=…&ate=…&canal=kommo|chatwoot&threadId=…&conta=<n>|ambiente&conversa=<n>&limite=…&antes=<o `proximo` da página anterior> (só SUPER_ADMIN; a rota põe `requireSuperAdmin`) */
 export async function listarContextoRegistrosHandler(req: Request, res: Response): Promise<void> {
+  // `?conta=1&conta=2` chega como lista: tratar como «ausente» ignoraria o filtro em silêncio e devolveria a unidade inteira (ou a 1ª página de novo)
+  if (['unitId', 'de', 'ate', 'antes', 'canal', 'threadId', 'conta', 'conversa', 'limite'].some((k) => Array.isArray(req.query[k]))) {
+    res.status(400).json({ error: 'parametro_repetido' });
+    return;
+  }
   const unitId = texto(req.query.unitId);
   if (!unitId) {
     res.status(400).json({ error: 'unitId_obrigatorio' });

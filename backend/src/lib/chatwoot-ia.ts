@@ -979,6 +979,7 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
   let coletor: ColetorDoContexto | null = null;
   try {
     coletor = p.coletorDoContexto?.({ unitId: unit.id, slug: m.slug, canal: 'chatwoot', chatwoot: { conta: contaDaCaixa(m.caixa) ?? null, caixa: m.caixa, conversa: m.conversa } }) ?? null;
+    // `p.mensagens` lê `conversations/:id/messages` SEM parâmetro de página: o Chatwoot devolve a página dele (20), a mesma que o leitor do contexto do paciente mede (TAMANHO_DA_PAGINA)
     if (coletor) registrarLeituraDoChatwoot(coletor, { lidas: mensagens.length, juntas: juntarFalas(mensagens).length, enviadas: falas.length, teto: MAX_MENSAGENS_LIDAS, pagina: TAMANHO_DA_PAGINA, ms: msDaLeitura });
   } catch (err) {
     coletor = null;

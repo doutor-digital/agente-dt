@@ -70,6 +70,8 @@ export const DETALHES = [
   'substituida_pela_franquia',
   // Atende: a conversa abre com fala da equipe e o prompt começa sempre por fala do paciente
   'comeca_na_equipe',
+  // a unidade usa prompt único (escrito à mão): o compositor não leva esta fonte
+  'prompt_unico',
 ] as const;
 export type DetalheDaFonte = (typeof DETALHES)[number];
 
@@ -169,6 +171,7 @@ export class ColetorDoContexto {
   private gravado = false;
   private somouOFimDoPrompt = false;
   private readonly confirmadas = new Set<NomeDaFonte>();
+  private confirmouAMontagem = false;
 
   constructor(
     readonly entrada: EntradaDoColetor,
@@ -219,6 +222,13 @@ export class ColetorDoContexto {
     } catch {
       /* idem */
     }
+  }
+
+  /** `true` só na 1ª chamada: o contexto é remontado a cada volta de ferramenta e só a 1ª passada vale, então as renderizações de conferência rodam uma vez. */
+  primeiraConfirmacao(): boolean {
+    if (this.confirmouAMontagem) return false;
+    this.confirmouAMontagem = true;
+    return true;
   }
 
   /** Anota que a leitura de uma fonte lançou (só o nome do erro). */
@@ -356,12 +366,13 @@ export class ColetorDoContexto {
  * ao fim da janela, uma linha diz quantas foram. Estado em memória do processo.
  */
 export const JANELA_DO_AVISO_MS = 60_000;
-const falhasDeGravacao = { naJanela: 0, avisadas: 0, aberta: false, ultimoErro: 'Erro', slug: '', canal: '' };
+const falhasDeGravacao = { naJanela: 0, avisadas: 0, aberta: false, ultimoErro: 'Erro', unidades: new Set<string>() };
 function avisarFalhaDeGravacao(erro: string, slug: string, canal: string): void {
   try {
     const f = falhasDeGravacao;
     f.naJanela++;
     f.ultimoErro = erro;
+    if (f.unidades.size < 20) f.unidades.add(slug);
     if (f.aberta) return;
     f.aberta = true;
     f.avisadas = 1;
@@ -380,10 +391,11 @@ export function encerrarJanelaDoAviso(): void {
     if (fechar.timer) clearTimeout(fechar.timer);
     fechar.timer = null;
     const extras = f.naJanela - f.avisadas;
-    if (f.aberta && extras > 0) logger.warn({ err: f.ultimoErro, falhas: f.naJanela, janela_s: JANELA_DO_AVISO_MS / 1000 }, `${ID_REGISTRO_DO_CONTEXTO}: ${f.naJanela} registros de turno não gravados na última janela`);
+    if (f.aberta && extras > 0) logger.warn({ err: f.ultimoErro, falhas: f.naJanela, unidades: [...f.unidades], janela_s: JANELA_DO_AVISO_MS / 1000 }, `${ID_REGISTRO_DO_CONTEXTO}: ${f.naJanela} registros de turno não gravados na última janela`);
     f.naJanela = 0;
     f.avisadas = 0;
     f.aberta = false;
+    f.unidades.clear();
   } catch {
     /* idem */
   }

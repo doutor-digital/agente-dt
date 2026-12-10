@@ -550,6 +550,7 @@ test('WARN de falha de gravação: uma linha por janela, com a contagem (banco o
     encerrarJanelaDoAviso(); // fim da janela
     assert.equal(doRegistro().length, 2);
     assert.equal((doRegistro()[1]!.arguments[0] as { falhas: number }).falhas, 40, 'a 2ª linha diz quantas foram');
+    assert.deepEqual((doRegistro()[1]!.arguments[0] as { unidades: string[] }).unidades, [SLUG], 'e em quais unidades');
     encerrarJanelaDoAviso(); // janela já fechada: não repete
     assert.equal(doRegistro().length, 2);
     // uma falha sozinha: 1 linha só (sem «mais 0»)
