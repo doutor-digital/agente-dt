@@ -396,19 +396,28 @@ test('JANELA: quem já esteve na lista fica de fora ANTES do teto (a vaga vai pa
   assert.equal(montar(candidatos, { jaListados: new Set() }).contagens.jaListados, 0);
 });
 
-test('JANELA: CONF e FALTOU repetidos saem; mas o fato novo entra (resgate → CONF, CONF → FALTOU); A e B são a mesma classe', () => {
-  // 6001 já foi CONF, 6002 já foi FALTOU: ficam de fora
-  const repetidos = montar([conf('6001'), faltou('6002'), conf('6003')], { jaListados: new Set([chaveDaJanela('6001', 'CONF'), chaveDaJanela('6002', 'FALTOU')]) });
+test('JANELA: CONF e FALTOU da MESMA consulta saem; consulta outra e falta outra entram; o fato novo (resgate → CONF, CONF → FALTOU) entra; A e B são a mesma classe', () => {
+  // conf() = consulta de 03/12 14:30; faltou() = falta de 20/11 09:00
+  const CONF1 = chaveDaJanela('6001', 'CONF', '2026-12-03T14:30');
+  const FALTA1 = chaveDaJanela('6002', 'FALTOU', '2026-11-20T09:00');
+  const repetidos = montar([conf('6001'), faltou('6002'), conf('6003')], { jaListados: new Set([CONF1, FALTA1]) });
   assert.deepEqual(repetidos.corpo.leads.map((l) => l.k), ['6003']);
   assert.equal(repetidos.contagens.jaListados, 2);
   assert.equal(repetidos.contagens.descartes['sem-ag'], 0);
+  assert.equal(repetidos.contagens.auditoria.jaListadosNaLista, 0);
+  // DEFEITO A: 6001 confirmou a consulta de 25/11 e marcou OUTRA (03/12): o CONF da nova entra
+  const outraConsulta = montar([conf('6001')], { jaListados: new Set([chaveDaJanela('6001', 'CONF', '2026-11-25T10:00')]) });
+  assert.deepEqual(outraConsulta.corpo.leads.map((l) => [l.k, l.ag]), [['6001', '2026-12-03T14:30']]);
+  // DEFEITO A: 6002 já foi FALTOU de uma falta anterior (10/11) e faltou de novo (20/11): a 2ª falta entra
+  const segundaFalta = montar([faltou('6002', {}, [ag(2, S.NAO_COMPARECEU, '2026-11-10', '09:00')])], { jaListados: new Set([chaveDaJanela('6002', 'FALTOU', '2026-11-10T09:00')]) });
+  assert.deepEqual(segundaFalta.corpo.leads.map((l) => [l.k, l.df]), [['6002', '2026-11-20']]);
   // 6001 estava na lista como resgate (B) e agora marcou: o CONF dele entra; 6002 foi CONF e agora faltou: o FALTOU entra
-  const novo = montar([conf('6001'), faltou('6002')], { jaListados: new Set([chaveDaJanela('6001', 'B'), chaveDaJanela('6002', 'CONF')]) });
+  const novo = montar([conf('6001'), faltou('6002')], { jaListados: new Set([chaveDaJanela('6001', 'B'), chaveDaJanela('6002', 'CONF', '2026-11-20T09:00')]) });
   assert.deepEqual(novo.corpo.leads.map((l) => [l.k, l.g]).sort(), [['6001', 'CONF'], ['6002', 'FALTOU']]);
   assert.equal(novo.contagens.jaListados, 0);
   // quem foi A e hoje seria B é a mesma pessoa a recuperar: fica de fora
   const ab = montar([cand('6004', 'avaliou-nao-fechou')], { jaListados: new Set([chaveDaJanela('6004', 'A')]) });
   assert.equal(ab.corpo.leads.length, 0);
   // quem foi CONF ou FALTOU e hoje seria resgate (B) é fato novo: entra
-  assert.equal(montar([cand('6005', 'avaliou-nao-fechou')], { jaListados: new Set([chaveDaJanela('6005', 'FALTOU'), chaveDaJanela('6005', 'CONF')]) }).corpo.leads.length, 1);
+  assert.equal(montar([cand('6005', 'avaliou-nao-fechou')], { jaListados: new Set([chaveDaJanela('6005', 'FALTOU', '2026-11-20T09:00'), chaveDaJanela('6005', 'CONF', '2026-12-03T14:30')]) }).corpo.leads.length, 1);
 });

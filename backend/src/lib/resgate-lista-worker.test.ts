@@ -761,8 +761,9 @@ test('FILTRO: sem conseguir ler as listas anteriores a rodada FALHA (não lista 
 
 test('FILTRO: a janela cabe nos dias em que o corpo da lista fica guardado, e `chavesDasListas` lê só o id e o tipo (corpo torto é ignorado)', () => {
   assert.ok(JANELA_SEM_REPETIR_DIAS <= DIAS_COM_O_CORPO);
-  const chaves = chavesDasListas([{ leads: [{ k: '1', g: 'A', n: 'Ana Teste', t: '5563999990001' }, { k: 'crm:2', g: 'CONF' }, { k: '5' }, { n: 'sem k' }, null, { k: 3 }] }, null, 'x', {}, { leads: 'não é lista' }]);
-  assert.deepEqual([...chaves].sort(), ['CONF:crm:2', 'R:1', 'R:5']);
+  const chaves = chavesDasListas([{ leads: [{ k: '1', g: 'A', n: 'Ana Teste', t: '5563999990001' }, { k: 'crm:2', g: 'CONF', ag: '2026-12-03T14:30' }, { k: '5' }, { n: 'sem k' }, null, { k: 3 }] }, null, 'x', {}, { leads: 'não é lista' }]);
+  assert.deepEqual([...chaves].sort(), ['CONF:crm:2:2026-12-03T14:30', 'R:1', 'R:5']);
+  assert.notEqual(chaveDaJanela('7', 'CONF', '2026-12-03T14:30'), chaveDaJanela('7', 'CONF', '2026-12-10T09:00')); // outra consulta, outra chave
   assert.equal(chaveDaJanela('7', 'B'), chaveDaJanela('7', 'A')); // A, B e C são a mesma classe (resgate)
   assert.notEqual(chaveDaJanela('7', 'B'), chaveDaJanela('7', 'FALTOU'));
   assert.notEqual(chaveDaJanela('7', 'CONF'), chaveDaJanela('7', 'FALTOU'));

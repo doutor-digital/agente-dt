@@ -104,7 +104,7 @@ export interface ArmazemDoDia {
   /** a unidade já teve uma lista montada em seco em algum dia ANTERIOR a este? É o que «ligado» exige antes de escrever no RH (o seco de hoje, montado agora há pouco, ainda não foi conferido por ninguém) */
   temSecoPronto(unitId: string, antesDoDia: string): Promise<boolean>;
   /**
-   * As `chaveDaJanela(k, g)` de quem JÁ ESTEVE na lista desta unidade, no mesmo modo, entre `desdeODia` (inclusive) e `antesDoDia` (exclusive). Só conta lista que chegou a quem a lê:
+   * As `chaveDaJanela(k, g, ag)` de quem JÁ ESTEVE na lista desta unidade, no mesmo modo, entre `desdeODia` (inclusive) e `antesDoDia` (exclusive). Só conta lista que chegou a quem a lê:
    * seco = `pronta`; ligado = `gravado` e `ja_gravado` (e o corpo é o que foi ao RH, sem o CONF/FALTOU retido pela trava da Suzanne). Seco e ligado nunca se misturam:
    * ninguém viu o seco, então ele não pode esconder gente da primeira lista ligada. `incerto` e `falhou` NÃO contam (não se sabe se alguém viu; esconder por 30 dias quem ninguém viu é pior que repetir).
    */
@@ -128,8 +128,8 @@ export function chavesDasListas(corpos: ReadonlyArray<unknown>): Set<string> {
     const leads = c && typeof c === 'object' ? (c as { leads?: unknown }).leads : null;
     if (!Array.isArray(leads)) continue;
     for (const l of leads) {
-      const o = l && typeof l === 'object' ? (l as { k?: unknown; g?: unknown }) : null;
-      if (o && typeof o.k === 'string' && o.k) chaves.add(chaveDaJanela(o.k, typeof o.g === 'string' ? o.g : null));
+      const o = l && typeof l === 'object' ? (l as { k?: unknown; g?: unknown; ag?: unknown }) : null;
+      if (o && typeof o.k === 'string' && o.k) chaves.add(chaveDaJanela(o.k, typeof o.g === 'string' ? o.g : null, typeof o.ag === 'string' ? o.ag : null));
     }
   }
   return chaves;
@@ -361,6 +361,8 @@ async function rodada(unit: Unit, deps: DepsDaCarga, ctx: { agora: Date; env: Pa
       franquia: deps.franquia !== undefined ? deps.franquia : franquiaDaUnidade(unit, limites.dias),
       confDias: limites.confDias,
       maximoConf: limites.maximo,
+      // quem já esteve na lista não gasta vaga nem leitura no Kommo/franquia: a vaga é de gente nova (o `montarLista` confere de novo, no corpo pronto)
+      jaListados,
       // «ligado» sem a trava da Suzanne: CONF e FALTOU não vão ao RH, então não gastam as vagas de quem vai (o seco mostra a lista completa, como ficará com a trava ligada)
       confFaltouContaVaga: modoDaLinha === 'seco' || confFaltouNoRh(unit.slug, env.RESGATE_LISTA_CONF_FALTOU),
       tzDaUnidade: unit.spineTimezone || FUSO_DA_CARGA,
