@@ -20,9 +20,9 @@
  * vem de `prefixoDaMarcaDoAviso` (exportada por aquele módulo e usada nos dois lados; um teste liga os dois).
  *
  * TETO POR UNIDADE (`TETO_POR_HORA`, 6): no máximo 6 alertas por hora e unidade. O que passa do teto NÃO se perde de cara: fica sem marca e é reavaliado a cada 5 min — sai
- * quando abrir vaga, enquanto o paciente seguir esperando e a mensagem tiver menos de ~75 min. QUANDO ABRE VAGA ELA VAI PARA QUEM ESPERA HÁ MAIS TEMPO: as candidatas são
- * percorridas da mais antiga para a mais nova (pela última fala do paciente; o banco as entrega da mais nova para a mais antiga) e quem já estava na fila do teto não
- * espera os 5 min do recuo quando há vaga livre, senão o paciente que acabou de chegar aos 15 min levaria a vaga de quem espera há mais. O que ESPERA HÁ 30 MIN OU MAIS
+ * quando abrir vaga, enquanto o paciente seguir esperando e a mensagem tiver menos de ~75 min. QUANDO ABRE VAGA ELA VAI PARA A CANDIDATA DE ÚLTIMA FALA MAIS ANTIGA: as candidatas são
+ * percorridas da mais antiga para a mais nova PELA ÚLTIMA FALA DO PACIENTE gravada no banco (o banco as entrega da mais nova para a mais antiga) — quem escreve de novo vai para o fim da fila — e quem já estava na fila do teto não
+ * espera os 5 min do recuo quando há vaga livre, senão o paciente que acabou de chegar aos 15 min levaria a vaga de quem está na frente. O que ESPERA HÁ 30 MIN OU MAIS
  * (tempo total de espera, não tempo na fila) e segue sem vaga dispara o AVISO ÚNICO do teto (1 por hora e unidade, sem nome, sem número): «o limite foi atingido, há mais
  * pacientes sem resposta, abra a lista no Kommo». As vagas vêm da memória e, depois de um reinício, são refeitas pelas marcas gravadas na última hora. LIMITES: (1) a marca é UMA
  * linha por cartão em `card_alert`: quem foi alertado duas vezes na mesma hora (esperas diferentes do mesmo cartão) conta uma vez depois de um reinício — o teto pode
@@ -208,16 +208,21 @@ function aparar<T>(m: Map<string, T>, vale: (v: T) => boolean): void {
   if (m.size > 20_000) for (const [k, v] of m) if (!vale(v)) m.delete(k);
 }
 
+/** Esquece a memória do LIMITE (vagas da hora, aviso único, fila do teto, recuo da Evolution): ao parar o worker nada dela sobra para uma nova partida (no ligado as vagas são refeitas pelas marcas do banco). */
+function esquecerOLimite(): void {
+  vagasUsadas.clear();
+  avisoDoTetoEm.clear();
+  naFilaDoTeto.clear();
+  recuoDaUnidade.clear();
+}
+
 /** Só para teste. */
 export function _esquecerSemRespostaGrupo(): void {
   conferidas.clear();
   alertadoNaMemoria.clear();
-  naFilaDoTeto.clear();
-  vagasUsadas.clear();
-  avisoDoTetoEm.clear();
   lerDepoisDe.clear();
-  recuoDaUnidade.clear();
   jaDisseNoLog.clear();
+  esquecerOLimite();
 }
 
 /** Reserva uma vaga do teto da unidade; false = teto atingido. A reserva é síncrona. */
@@ -288,7 +293,7 @@ export async function verificarUnidadeSemRespostaNoGrupo(
   const ate = new Date(agora0.getTime() - ESPERA_GRUPO_MS);
   const doBanco = await deps.candidatas(unit, de, ate);
   resumo.candidatas = doBanco.length;
-  // Quando abre vaga do teto ela vai para quem espera há MAIS tempo: da mais antiga para a mais nova (o banco as entrega ao contrário, e o worker antigo depende disso).
+  // Quando abre vaga do teto ela vai para a de ÚLTIMA FALA mais antiga (a gravada no banco; quem escreve de novo vai para o fim): da mais antiga para a mais nova (o banco as entrega ao contrário, e o worker antigo depende disso).
   const candidatas = [...doBanco].sort((a, b) => a.ultimaDoPacienteEm.getTime() - b.ultimaDoPacienteEm.getTime());
   // Depois de um reinício a memória do teto está vazia: refaz as vagas pelas marcas gravadas na última hora.
   if (estado === 'ligado' && candidatas.length > 0 && !vagasUsadas.has(chaveDoTeto)) {
@@ -359,8 +364,8 @@ export async function verificarUnidadeSemRespostaNoGrupo(
         if (esperaMs >= AVISO_DO_TETO_APOS_MS && (ultimoAviso === undefined || agora.getTime() - ultimoAviso >= HORA_MS)) {
           avisoDoTetoEm.set(chaveDoTeto, agora.getTime());
           aparar(avisoDoTetoEm, (t) => agora.getTime() - t < HORA_MS);
-          resumo.avisosDoTeto++;
           if (estado === 'seco') {
+            resumo.avisosDoTeto++; // «só no papel»: conta o que TERIA saído (nada é enviado)
             deps.simular(unit, AUTOMACAO_SEM_RESPOSTA_GRUPO, {
               leadId: c.leadId,
               acao: 'mandaria',
@@ -369,7 +374,8 @@ export async function verificarUnidadeSemRespostaNoGrupo(
               motivo: `o teto de ${TETO_POR_HORA} alertas por hora foi atingido e há paciente esperando há ${humanizarEspera(esperaMs)} sem vaga${semDestino ? ` — ${semDestino}` : ''}`,
             });
           } else {
-            const r = await deps.enviar({ ...cfg!, numero: destino!, texto: textoDoAvisoDoTeto() }).catch(() => 'incerto' as ResultadoDoEnvio);
+            // Envio que LANÇA vale como recusado (como no alerta normal): para a varredura e tenta de novo depois do recuo. `incerto` (pode ter saído) vale como enviado: não repete na hora.
+            const r = await deps.enviar({ ...cfg!, numero: destino!, texto: textoDoAvisoDoTeto() }).catch(() => 'recusado' as ResultadoDoEnvio);
             logger.warn({ unit: unit.slug, resultado: r }, `${AUTOMACAO_SEM_RESPOSTA_GRUPO}: teto de ${TETO_POR_HORA} alertas por hora atingido — aviso único ao grupo`);
             if (r === 'recusado') {
               // não saiu: tenta de novo depois do recuo — e a varredura da unidade PARA aqui, como no alerta normal (as outras candidatas também estão sem vaga)
@@ -377,6 +383,7 @@ export async function verificarUnidadeSemRespostaNoGrupo(
               recuoDaUnidade.set(unit.id, agora.getTime() + RECUO_DA_EVOLUTION_MS);
               break;
             }
+            resumo.avisosDoTeto++; // só o que saiu (ok ou incerto), não o recusado
           }
         }
         continue;
@@ -460,4 +467,5 @@ export function startSemRespostaGrupoWorker(): void {
 export function stopSemRespostaGrupoWorker(): void {
   if (timer) clearInterval(timer);
   timer = null;
+  esquecerOLimite();
 }
