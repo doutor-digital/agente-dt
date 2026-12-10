@@ -82,6 +82,7 @@ import { roteiroDeConversaDaUnidade } from './roteiro-de-conversa.js';
 import { perfilDeEmojiDaUnidade, tirarEmojiNaoAutorizado } from './emoji-da-unidade.js';
 import { blocoOfertaDeRemarcar, oferecerNovoHorario } from '../lib/remarcar-oferta.js';
 import { jeitoDaConversa, renderConversaDireta, type JeitoDaConversa } from './conversa-direta.js';
+import { LINHA_DO_PROMPT } from './modelos-inteligentes.js';
 import { sorrisoColoridoLigado } from '../lib/carinha-antiga.js';
 import {
   FORMAS_NO_DIA,
@@ -1803,8 +1804,11 @@ function renderFollowUp(unit: Unit): string {
   ${msg ? `"${msg}"` : '"Sem pressão, fica à vontade. Te chamo daqui ${unit.followUpAfterHours}h pra ver se posso ajudar em algo, ok?"'}`);
 }
 
-function renderTemplates(templates: MessageTemplate[]): string {
+function renderTemplates(templates: MessageTemplate[], porFerramenta?: boolean): string {
   if (templates.length === 0) return '';
+  // Chave `modelos-inteligentes` LIGADA: a Sofia consulta os modelos pela ferramenta (agent/modelos-inteligentes.ts) e o prompt só avisa que eles existem. O grafo só pede isto
+  // quando a ferramenta FOI oferecida neste turno (`modelosPorFerramenta`): quem monta o prompt sem grafo (prévia do console, eval) e o turno em que a ferramenta não veio mantêm a lista de sempre.
+  if (porFerramenta) return LINHA_DO_PROMPT;
   const lines = templates.map((t, i) => {
     const kws = t.triggerKeywords.length ? `[gatilhos: ${t.triggerKeywords.join(', ')}]` : '[sem gatilho fixo]';
     return `${i + 1}. ${t.name} ${kws}\n   "${t.response.replace(/\n/g, ' ').slice(0, 280)}"`;
@@ -2229,6 +2233,8 @@ export interface ComposeInput {
   unit: Unit;
   agentConfigPrompt?: string;
   templates?: MessageTemplate[];
+  /** A ferramenta `consultar_modelos` foi oferecida neste turno: a lista de respostas prontas vira uma linha (chave `modelos-inteligentes` ligada). Ausente = a lista de sempre. */
+  modelosPorFerramenta?: boolean;
   flaggedExamples?: Array<{ content: string }>;
   knowledge?: Array<KnowledgeBaseEntry & { score: number }>;
   actions?: UnitAction[];
@@ -2892,6 +2898,7 @@ export function composeFlattenedPrompt(input: ComposeInput): string {
     unit,
     agentConfigPrompt,
     templates = [],
+    modelosPorFerramenta,
     actions = [],
     globalActions = [],
     leadFieldRules = [],
@@ -2940,7 +2947,7 @@ export function composeFlattenedPrompt(input: ComposeInput): string {
   if (actionsBlock) blocks.push(actionsBlock);
   const leadFieldsBlock = renderLeadFieldRules(leadFieldRules, unit.slug);
   if (leadFieldsBlock) blocks.push(leadFieldsBlock);
-  const templatesBlock = renderTemplates(templates);
+  const templatesBlock = renderTemplates(templates, modelosPorFerramenta);
   if (templatesBlock) blocks.push(templatesBlock);
   const redeBlock = renderDoutorHernia(unit, input.redeDeUnidades);
   if (redeBlock) blocks.push(redeBlock);
@@ -2976,6 +2983,7 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
     unit,
     agentConfigPrompt,
     templates = [],
+    modelosPorFerramenta,
     flaggedExamples = [],
     knowledge = [],
     actions = [],
@@ -3132,7 +3140,7 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
   const leadFieldsBlock = renderLeadFieldRules(leadFieldRules, unit.slug);
   if (leadFieldsBlock) blocks.push(leadFieldsBlock);
 
-  const templatesBlock = renderTemplates(templates);
+  const templatesBlock = renderTemplates(templates, modelosPorFerramenta);
   if (templatesBlock) blocks.push(templatesBlock);
 
   // Depois das regras e modelos da unidade: o que ele diz sobre "Dra." e "avaliação" vale acima deles.
@@ -3192,6 +3200,7 @@ export function composeSystemPromptParts(input: ComposeInput): {
     unit,
     agentConfigPrompt,
     templates = [],
+    modelosPorFerramenta,
     flaggedExamples = [],
     knowledge = [],
     actions = [],
@@ -3338,7 +3347,7 @@ export function composeSystemPromptParts(input: ComposeInput): {
   if (actionsBlock) cache.push(actionsBlock);
   const leadFieldsBlock = renderLeadFieldRules(leadFieldRules, unit.slug);
   if (leadFieldsBlock) cache.push(leadFieldsBlock);
-  const templatesBlock = renderTemplates(templates);
+  const templatesBlock = renderTemplates(templates, modelosPorFerramenta);
   if (templatesBlock) cache.push(templatesBlock);
   const flaggedBlock = renderFlaggedExamples(flaggedExamples);
   if (flaggedBlock) cache.push(flaggedBlock);
@@ -3383,6 +3392,8 @@ export async function composeSystemPromptForUnit(input: {
   aprendizadosExtras?: string[];
   /** O instante do turno (a hora que o bloco `<agora>` mostra, nas unidades com `hora-no-turno` ligada). Padrão: agora. */
   agora?: Date;
+  /** O grafo avisa que a ferramenta `consultar_modelos` foi oferecida neste turno (ver `ComposeInput.modelosPorFerramenta`). */
+  modelosPorFerramenta?: boolean;
   /** As ferramentas do canal (ver `ComposeInput.ferramentasDoCanal`): só o CRM passa. */
   ferramentasDoCanal?: ReadonlySet<string>;
 }): Promise<string> {
@@ -3412,6 +3423,8 @@ export async function composeSystemPromptPartsForUnit(input: {
   aprendizadosExtras?: string[];
   /** O instante do turno (a hora que o bloco `<agora>` mostra, nas unidades com `hora-no-turno` ligada). Padrão: agora. */
   agora?: Date;
+  /** O grafo avisa que a ferramenta `consultar_modelos` foi oferecida neste turno (ver `ComposeInput.modelosPorFerramenta`). */
+  modelosPorFerramenta?: boolean;
   /** As ferramentas do canal (ver `ComposeInput.ferramentasDoCanal`); o caminho do Kommo não passa. */
   ferramentasDoCanal?: ReadonlySet<string>;
 }): Promise<{ cacheable: string; dynamic: string }> {
@@ -3434,6 +3447,7 @@ async function loadComposeInput(input: {
   aprendizadosExtras?: string[];
   /** O instante do turno (a hora que o bloco `<agora>` mostra, nas unidades com `hora-no-turno` ligada). Padrão: agora. */
   agora?: Date;
+  modelosPorFerramenta?: boolean;
   /** As ferramentas do canal (ver `ComposeInput.ferramentasDoCanal`): só o CRM passa. */
   ferramentasDoCanal?: ReadonlySet<string>;
 }): Promise<ComposeInput> {
@@ -3612,6 +3626,7 @@ async function loadComposeInput(input: {
     ofertaDaCampanha,
     // O instante do turno que o grafo fixou (já vinha no `...input`; explícito para um refactor não perder)
     agora: input.agora,
+    modelosPorFerramenta: input.modelosPorFerramenta,
     // Só pergunta; quem escreve o texto é renderAgoraNoTurno, e só no bloco do turno
     horaNoTurno: automacaoLigada(input.unit.slug, 'hora-no-turno', process.env.HORA_NO_TURNO_SLUGS),
     // Só ligada (seco não): a madrugada do prompt só vira «boa noite» quando a troca de saída também vale na unidade
