@@ -92,7 +92,9 @@ test('o script --executar monta o MESMO arquivo, somente leitura, no caminho dos
   assert.match(rodar(['--executar', '--confirmo-tokens-de-servico']).stdinSsh, /^CONFIRMO='--confirmo-tokens-de-servico'$/m);
   assert.match(r.stdinSsh, /--update-order start-first/);
   assert.doesNotMatch(r.stdinSsh, /rm -rf|DROP|TRUNCATE|DELETE FROM/i);
-  assert.doesNotMatch(r.stdinSsh, /psql/, 'não toca no banco do Chatwoot');
+  // a única conversa com o banco do Chatwoot é a contagem só de leitura do que some para o atendente
+  const psql = r.stdinSsh.split('\n').filter((l) => /psql/.test(l));
+  assert.ok(psql.length >= 1 && psql.every((l) => /select count\(\*\) from contacts/i.test(l) && !/\b(insert|update|delete|drop|truncate|alter|create)\b/i.test(l)), psql.join('\n'));
 });
 
 test('desligar e religar mexem só na chave; desfazer só tira a montagem', () => {
