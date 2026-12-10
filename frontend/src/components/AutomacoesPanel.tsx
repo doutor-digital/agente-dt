@@ -34,6 +34,7 @@ import { api, type AcaoSimulada, type Automacao, type EstadoAutomacao, type Risc
 import { useUnit } from '../context/UnitContext';
 import { useAuth } from '../context/AuthContext';
 import { AutomacoesRede } from './AutomacoesRede';
+import { modoParaUnidade, type ModoDaAba } from '../lib/automacoes-rede-logica';
 
 const GRUPOS: Array<{ risco: RiscoAutomacao; titulo: string; explica: string; Icone: typeof PiArrowsLeftRightBold }> = [
   {
@@ -289,6 +290,7 @@ function Linha({
               </span>
             )}
           </div>
+          <p className="mt-1 text-sm leading-relaxed text-zinc-200">{a.resumo}</p>
           <p className="mt-1 text-sm leading-relaxed text-zinc-400">{a.oQueFaz}</p>
           {a.pegadinha && (
             <button
@@ -516,11 +518,17 @@ export default function AutomacoesPanel() {
   const { user } = useAuth();
   const { selectedUnitId } = useUnit();
   // sem unidade escolhida (o administrador geral entrou em «ver todas») a tela por unidade só diria «Escolha uma unidade»: abre direto na rede
-  const [modo, setModo] = useState<'unidade' | 'rede'>(() => (selectedUnitId ? 'unidade' : 'rede'));
+  const [modo, setModo] = useState<ModoDaAba>(() => modoParaUnidade(selectedUnitId));
+  // trocar de unidade (ou ir para «ver todas») com a aba aberta leva o modo junto: quem escolheu a Serra quer ver a Serra, não a rede
+  const [unidadeVista, setUnidadeVista] = useState(selectedUnitId);
+  if (unidadeVista !== selectedUnitId) {
+    setUnidadeVista(selectedUnitId);
+    setModo(modoParaUnidade(selectedUnitId));
+  }
   const podeVerRede = user?.role === 'SUPER_ADMIN';
   if (!podeVerRede) return <AutomacoesDaUnidade />;
 
-  const opcoes: Array<{ id: 'unidade' | 'rede'; rotulo: string }> = [
+  const opcoes: Array<{ id: ModoDaAba; rotulo: string }> = [
     { id: 'unidade', rotulo: 'Esta unidade' },
     { id: 'rede', rotulo: 'Rede' },
   ];

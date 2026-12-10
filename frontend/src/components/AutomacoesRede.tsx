@@ -29,19 +29,21 @@ import {
 import { api, type VisaoDaRedeBruta } from '../lib/api';
 import {
   SEM_FILTROS,
+  avisoDeAuxiliares,
   celulasVisiveis,
   decodificar,
+  ehForaDaChave,
   haQuanto,
   idadeMs,
   mudouNaJanela,
   nomeCurto,
+  ordenarLista,
   papelSemData,
   papelVencido,
   passa,
   placarDaRede,
-  primeiraFrase,
   resumoDe,
-  rotuloDaOrigem,
+  rotuloDaCelula,
   type AutomacaoRede,
   type CelulaRede,
   type EstadoRede,
@@ -50,7 +52,7 @@ import {
 } from '../lib/automacoes-rede-logica';
 
 const RISCO: Record<string, { rotulo: string; explica: string; Icone: typeof PiGearSixBold; ordem: number }> = {
-  'move-cartao': { rotulo: 'Move cartão', explica: 'Muda a etapa do lead no Kommo sem ninguém arrastar.', Icone: PiArrowsLeftRightBold, ordem: 0 },
+  'move-cartao': { rotulo: 'Move cartão', explica: 'Muda a etapa do cartão no Kommo sem ninguém arrastar.', Icone: PiArrowsLeftRightBold, ordem: 0 },
   'manda-mensagem': { rotulo: 'Manda mensagem', explica: 'Manda mensagem ao paciente ou aviso à equipe (o catálogo ainda não separa os dois).', Icone: PiChatCircleDotsBold, ordem: 1 },
   'escreve-campo': { rotulo: 'Escreve campo', explica: 'Preenche campo do cartão. Erro aqui é dado errado, corrigível.', Icone: PiPencilSimpleLineBold, ordem: 2 },
   'cria-tarefa': { rotulo: 'Cria tarefa', explica: 'Põe e conclui tarefas no calendário do Kommo.', Icone: PiClipboardTextBold, ordem: 3 },
@@ -68,6 +70,9 @@ const ESTADO: Record<EstadoRede, { rotulo: string; frase: string; cor: string; p
   desligado: { rotulo: 'Desligada', frase: 'desligada em', cor: 'text-zinc-300', ponto: 'bg-zinc-500' },
 };
 
+/** «Fora» (regra do código: a chave nunca liga ali) não é «desligada»: ninguém escolheu desligar. Tem faixa própria. */
+const NAO_SE_APLICA = { rotulo: 'Não se aplica', cor: 'text-zinc-400', ponto: 'bg-zinc-600' };
+
 const quando = (iso: string) => new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 
 // ── peças de tela ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -84,8 +89,8 @@ function Selo({ risco }: { risco: string }) {
   );
 }
 
-/** «ligada em 3 · no papel em 2 · desligada em 14» — só das unidades visíveis; a cor diz o estado, a palavra também (nunca só cor). */
-function Placar({ cs, agora }: { cs: CelulaRede[]; agora: number }) {
+/** «ligada em 3 · no papel em 2 · desligada em 14 · não se aplica em 1» — só das unidades visíveis; a cor diz o estado, a palavra também (nunca só cor). */
+function Placar({ cs, agora, aviso }: { cs: CelulaRede[]; agora: number; aviso: string | null }) {
   const r = resumoDe(cs);
   const vencidas = cs.filter((c) => papelVencido(c, agora)).length;
   const semData = cs.filter(papelSemData).length;
@@ -97,6 +102,20 @@ function Placar({ cs, agora }: { cs: CelulaRede[]; agora: number }) {
           {ESTADO[e].frase} <strong className="font-semibold">{r[e]}</strong>
         </span>
       ))}
+      {r.naoSeAplica > 0 && (
+        <span className="inline-flex items-center gap-1.5 text-zinc-400" title="Esta chave não existe nessas unidades (regra do código): não é o mesmo que estar desligada.">
+          <span aria-hidden className={`size-1.5 rounded-full ${NAO_SE_APLICA.ponto}`} />
+          não se aplica em <strong className="font-semibold">{r.naoSeAplica}</strong>
+        </span>
+      )}
+      {aviso && (
+        <span
+          className="inline-flex items-center rounded bg-emerald-500/10 px-1.5 py-0.5 font-medium text-emerald-300 ring-1 ring-emerald-500/30"
+          title="Nas clínicas não está ligada; numa conta auxiliar (resgate, financeiro, laboratório…) está. Marque «Incluir contas auxiliares» para ver qual."
+        >
+          {aviso}
+        </span>
+      )}
       {vencidas > 0 && (
         <span className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 font-medium text-amber-200 ring-1 ring-amber-500/40">
           <PiWarningBold aria-hidden /> papel vencido em {vencidas}
@@ -117,13 +136,15 @@ function Unidade({ nome, c, agora, janela }: { nome: string; c: CelulaRede; agor
   const vencido = papelVencido(c, agora);
   const mudou = janela ? mudouNaJanela(c, janela, agora) : false;
   const semDataNoPapel = papelSemData(c);
-  const origem = rotuloDaOrigem(c.origem);
+  const origem = rotuloDaCelula(c);
   const tooltipOrigem =
     c.origem === 'ambiente'
       ? 'Ninguém decidiu pela tela: esta unidade está na lista da variável de ambiente do servidor (.env). Por isso não existe data.'
       : c.origem === 'fora'
         ? 'Esta unidade está fora desta automação por regra do código: ela nunca liga aqui.'
-        : 'Ninguém decidiu pela tela: vale o padrão do catálogo. Por isso não existe data.';
+        : c.origem === 'banco'
+          ? 'Alguém decidiu pela tela, mas a data não veio: a decisão mudou (ou voltou ao padrão) enquanto o servidor lia. Clique em «Atualizar».'
+          : 'Ninguém decidiu pela tela: vale o padrão do catálogo. Por isso não existe data.';
   return (
     <li
       className={`rounded-lg border px-3 py-2 ${
@@ -176,18 +197,24 @@ function ordenarCelulas(estado: EstadoRede, cs: CelulaRede[], nomes: Map<string,
   });
 }
 
-/** As três faixas de estado de um conjunto de unidades (ligada / no papel / desligada). */
+/** As faixas de estado de um conjunto de unidades (ligada / no papel / desligada / não se aplica). */
 function GruposDeEstado({ cs, nomes, agora, janela, rotulo }: { cs: CelulaRede[]; nomes: Map<string, string>; agora: number; janela: Janela | null; rotulo: string }) {
+  const faixas: Array<{ chave: string; estado: EstadoRede; cels: CelulaRede[]; visual: { rotulo: string; cor: string; ponto: string } }> = [
+    { chave: 'ligado', estado: 'ligado', cels: cs.filter((c) => c.estado === 'ligado'), visual: ESTADO.ligado },
+    { chave: 'seco', estado: 'seco', cels: cs.filter((c) => c.estado === 'seco'), visual: ESTADO.seco },
+    { chave: 'desligado', estado: 'desligado', cels: cs.filter((c) => c.estado === 'desligado' && !ehForaDaChave(c)), visual: ESTADO.desligado },
+    { chave: 'fora', estado: 'desligado', cels: cs.filter(ehForaDaChave), visual: NAO_SE_APLICA },
+  ];
   return (
     <>
-      {(['ligado', 'seco', 'desligado'] as const).map((e) => {
-        const doEstado = ordenarCelulas(e, cs.filter((c) => c.estado === e), nomes);
-        if (doEstado.length === 0) return null;
+      {faixas.map(({ chave, estado, cels, visual }) => {
+        if (cels.length === 0) return null;
+        const doEstado = ordenarCelulas(estado, cels, nomes);
         return (
-          <section key={e} aria-label={`${rotulo}: ${ESTADO[e].rotulo} em ${doEstado.length}`}>
-            <h4 className={`mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide ${ESTADO[e].cor}`}>
-              <span aria-hidden className={`size-2 rounded-full ${ESTADO[e].ponto}`} />
-              {ESTADO[e].rotulo} em <span className="tabular-nums">{doEstado.length}</span>
+          <section key={chave} aria-label={`${rotulo}: ${visual.rotulo} em ${doEstado.length}`}>
+            <h4 className={`mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide ${visual.cor}`}>
+              <span aria-hidden className={`size-2 rounded-full ${visual.ponto}`} />
+              {visual.rotulo} em <span className="tabular-nums">{doEstado.length}</span>
             </h4>
             <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(15rem,100%),1fr))] gap-2">
               {doEstado.map((c) => (
@@ -236,7 +263,7 @@ function ResumoDoFiltro({ cs, f, agora, nomes }: { cs: CelulaRede[]; f: Filtros;
             ) : (
               <span className={vencido ? 'text-amber-200' : 'text-zinc-400'}>
                 {' '}
-                {idade !== null ? haQuanto(idade) : (rotuloDaOrigem(c.origem) ?? '')}
+                {idade !== null ? haQuanto(idade) : (rotuloDaCelula(c) ?? '')}
                 {vencido ? ' (vencido)' : ''}
               </span>
             )}
@@ -250,7 +277,6 @@ function ResumoDoFiltro({ cs, f, agora, nomes }: { cs: CelulaRede[]; f: Filtros;
 
 function Linha({ a, f, agora, nomes, incluirAuxiliares }: { a: AutomacaoRede; f: Filtros; agora: number; nomes: Map<string, string>; incluirAuxiliares: boolean }) {
   const [aberta, setAberta] = useState(false);
-  const { frase, temMais } = primeiraFrase(a.oQueFaz);
   const idPainel = `rede-${a.id}`;
   const clinicas = a.porUnidade.filter((c) => c.tipo === 'clinica');
   const auxiliares = a.porUnidade.filter((c) => c.tipo === 'auxiliar');
@@ -271,12 +297,9 @@ function Linha({ a, f, agora, nomes, incluirAuxiliares }: { a: AutomacaoRede; f:
             <span className="font-medium text-zinc-100">{a.nome}</span>
             <Selo risco={a.risco} />
           </span>
-          <span className={`mt-1 text-sm leading-relaxed text-zinc-400 ${aberta ? 'hidden' : 'line-clamp-2'}`}>
-            {frase}
-            {temMais && <span className="text-zinc-500"> …</span>}
-          </span>
+          <span className="mt-1 block text-sm leading-relaxed text-zinc-200">{a.resumo}</span>
           <span className="mt-2 block">
-            <Placar cs={visiveis} agora={agora} />
+            <Placar cs={visiveis} agora={agora} aviso={avisoDeAuxiliares(a, incluirAuxiliares)} />
           </span>
           {!aberta && <ResumoDoFiltro cs={visiveis} f={f} agora={agora} nomes={nomes} />}
         </span>
@@ -284,17 +307,20 @@ function Linha({ a, f, agora, nomes, incluirAuxiliares }: { a: AutomacaoRede; f:
 
       {aberta && (
         <div id={idPainel} className="space-y-4 px-4 pb-4 sm:pl-10">
-          <p className="max-w-prose text-sm leading-relaxed text-zinc-300">{a.oQueFaz}</p>
-          {a.pegadinha && (
-            <div className="max-w-prose rounded border-l-2 border-amber-500/50 bg-zinc-900/60 px-3 py-2">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">O que ninguém te conta</p>
-              <p className="mt-1 text-xs leading-relaxed text-zinc-300">{a.pegadinha}</p>
-            </div>
-          )}
-          <p className="text-xs text-zinc-400">
-            {a.temSeco ? 'Tem modo «só no papel» (decide e anota, não mexe em nada).' : 'Não tem modo «só no papel»: ou liga, ou desliga.'}
-            {a.exigeSecoAntes && ' Só liga depois de rodar no papel.'}
-          </p>
+          <section aria-label="Detalhe técnico" className="max-w-prose space-y-3 rounded-lg border border-zinc-800 bg-zinc-950/40 p-3">
+            <h3 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Detalhe técnico</h3>
+            <p className="text-sm leading-relaxed text-zinc-300">{a.oQueFaz}</p>
+            {a.pegadinha && (
+              <div className="rounded border-l-2 border-amber-500/50 bg-zinc-900/60 px-3 py-2">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">O que ninguém te conta</p>
+                <p className="mt-1 text-xs leading-relaxed text-zinc-300">{a.pegadinha}</p>
+              </div>
+            )}
+            <p className="text-xs text-zinc-400">
+              {a.temSeco ? 'Tem modo «só no papel» (decide e anota, não mexe em nada).' : 'Não tem modo «só no papel»: ou liga, ou desliga.'}
+              {a.exigeSecoAntes && ' Só liga depois de rodar no papel.'}
+            </p>
+          </section>
 
           <div className="space-y-4">
             <h3 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
@@ -359,6 +385,12 @@ export function AutomacoesRede() {
     void carregar();
   }, [carregar]);
 
+  // «há 3 h» e o papel vencido envelhecem com a tela aberta: o relógio anda a cada minuto, SEM refazer a chamada ao servidor (isso é o «Atualizar»)
+  useEffect(() => {
+    const t = setInterval(() => setAgora(Date.now()), 60_000);
+    return () => clearInterval(t);
+  }, []);
+
   const nomes = useMemo(() => new Map((visao?.unidades ?? []).map((u) => [u.slug, u.nome])), [visao]);
   const todas = useMemo(() => (visao ? decodificar(visao) : []), [visao]);
   const nClinicas = visao?.unidades.filter((u) => u.tipo === 'clinica').length ?? 0;
@@ -366,21 +398,15 @@ export function AutomacoesRede() {
 
   const placar = useMemo(() => placarDaRede(todas, agora, incluirAuxiliares), [todas, agora, incluirAuxiliares]);
 
-  const visiveis = useMemo(() => {
-    const lista = todas.filter((a) => passa(a, f, agora, incluirAuxiliares));
-    // com filtro de papel ou de mudança a ordem é a da urgência (o mais antigo no papel / o que mudou por último); sem filtro, por tipo de risco
-    const ts = (cs: CelulaRede[]) => cs.map((c) => (c.atualizadoEm ? new Date(c.atualizadoEm).getTime() : Infinity));
-    if (f.janela) {
-      const j = f.janela;
-      const ultima = (a: AutomacaoRede) => Math.max(...celulasVisiveis(a, incluirAuxiliares).filter((c) => mudouNaJanela(c, j, agora)).map((c) => new Date(c.atualizadoEm!).getTime()));
-      return lista.sort((x, y) => ultima(y) - ultima(x));
-    }
-    if (f.estado === 'papel') {
-      const maisAntigo = (a: AutomacaoRede) => Math.min(...ts(celulasVisiveis(a, incluirAuxiliares).filter((c) => c.estado === 'seco')));
-      return lista.sort((x, y) => maisAntigo(x) - maisAntigo(y));
-    }
-    return lista;
-  }, [todas, f, agora, incluirAuxiliares]);
+  const visiveis = useMemo(
+    () => ordenarLista(
+      todas.filter((a) => passa(a, f, agora, incluirAuxiliares)),
+      f,
+      agora,
+      incluirAuxiliares,
+    ),
+    [todas, f, agora, incluirAuxiliares],
+  );
 
   const achatada = f.janela !== null || f.estado === 'papel';
   const filtrando = f.busca.trim() !== '' || f.estado !== 'todas' || f.janela !== null || f.soMensagem;
