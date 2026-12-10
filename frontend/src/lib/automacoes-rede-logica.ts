@@ -23,6 +23,8 @@ export interface CelulaRede {
 export interface AutomacaoRede {
   id: string;
   nome: string;
+  /** UMA frase de gente (até 120 caracteres): o que a clínica percebe com a chave ligada. A linha da tela mostra esta; o `oQueFaz` fica no «Detalhe técnico». */
+  resumo: string;
   oQueFaz: string;
   pegadinha: string | null;
   risco: string;
@@ -67,10 +69,28 @@ export function celulasVisiveis(a: AutomacaoRede, incluirAuxiliares: boolean): C
   return incluirAuxiliares ? a.porUnidade : a.porUnidade.filter((c) => c.tipo === 'clinica');
 }
 
-export function resumoDe(cs: CelulaRede[]): Record<EstadoRede, number> {
-  const r: Record<EstadoRede, number> = { ligado: 0, seco: 0, desligado: 0 };
-  for (const c of cs) r[c.estado]++;
+/** `desligado` NÃO inclui as unidades «fora» (regra do código: a chave nunca liga ali) — essas vão em `naoSeAplica`, que não é o mesmo que escolher desligar. */
+export type ResumoDeEstados = Record<EstadoRede, number> & { naoSeAplica: number };
+
+export const ehForaDaChave = (c: CelulaRede): boolean => c.origem === 'fora';
+
+export function resumoDe(cs: CelulaRede[]): ResumoDeEstados {
+  const r: ResumoDeEstados = { ligado: 0, seco: 0, desligado: 0, naoSeAplica: 0 };
+  for (const c of cs) {
+    if (ehForaDaChave(c)) r.naoSeAplica++;
+    else r[c.estado]++;
+  }
   return r;
+}
+
+/** Quantas contas auxiliares têm a chave LIGADA — é o que a linha avisa («+ ligada em N contas auxiliares») quando as auxiliares estão escondidas. */
+export const auxiliaresLigadas = (a: AutomacaoRede): number => a.porUnidade.filter((c) => c.tipo === 'auxiliar' && c.estado === 'ligado').length;
+
+/** O aviso a mostrar na linha: só com as auxiliares escondidas e só quando N > 0 (com elas à mostra, a conta já as inclui). */
+export function avisoDeAuxiliares(a: AutomacaoRede, incluirAuxiliares: boolean): string | null {
+  const n = incluirAuxiliares ? 0 : auxiliaresLigadas(a);
+  if (n === 0) return null;
+  return `+ ligada em ${n} ${n === 1 ? 'conta auxiliar' : 'contas auxiliares'}`;
 }
 
 export function idadeMs(c: CelulaRede, agora: number): number | null {
@@ -114,6 +134,15 @@ export function rotuloDaOrigem(o: OrigemRede): string | null {
   return null;
 }
 
+/**
+ * O rótulo de uma célula SEM data. Quem é «banco» mas chega sem data é quem mudou entre as duas leituras do servidor (voltou ao padrão pela seta
+ * «devolver ao .env», ou foi gravado agora): a linha de `unit_automacoes` não estava mais lá (ou ainda não estava) quando as datas foram lidas.
+ */
+export function rotuloDaCelula(c: CelulaRede): string | null {
+  if (c.origem === 'banco' && c.atualizadoEm === null) return 'sem data: mudou durante a leitura';
+  return rotuloDaOrigem(c.origem);
+}
+
 // ── filtros ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 export type FiltroEstado = 'todas' | 'ligadas' | 'papel';
@@ -135,7 +164,8 @@ export const semAcento = (t: string): string => t.normalize('NFD').replace(/[\u0
 export function passa(a: AutomacaoRede, f: Filtros, agora: number, incluirAuxiliares: boolean): boolean {
   const cs = celulasVisiveis(a, incluirAuxiliares);
   if (f.soMensagem && a.risco !== 'manda-mensagem') return false;
-  if (f.estado === 'ligadas' && !cs.some((c) => c.estado === 'ligado')) return false;
+  // «Ligadas» mantém a chave que só está ligada numa conta auxiliar escondida (a linha avisa «+ ligada em N contas auxiliares»)
+  if (f.estado === 'ligadas' && !cs.some((c) => c.estado === 'ligado') && avisoDeAuxiliares(a, incluirAuxiliares) === null) return false;
   if (f.estado === 'papel') {
     const certa = f.papel === 'vencido' ? (c: CelulaRede) => papelVencido(c, agora) : f.papel === 'semData' ? papelSemData : (c: CelulaRede) => c.estado === 'seco';
     if (!cs.some(certa)) return false;
@@ -143,12 +173,12 @@ export function passa(a: AutomacaoRede, f: Filtros, agora: number, incluirAuxili
   const j = f.janela;
   if (j && !cs.some((c) => mudouNaJanela(c, j, agora))) return false;
   const q = semAcento(f.busca.trim());
-  if (q && !semAcento(`${a.nome} ${a.oQueFaz} ${a.pegadinha ?? ''}`).includes(q)) return false;
+  if (q && !semAcento(`${a.nome} ${a.resumo} ${a.oQueFaz} ${a.pegadinha ?? ''}`).includes(q)) return false;
   return true;
 }
 
 export interface Placar {
-  /** automações ligadas em ao menos uma unidade visível */
+  /** automações ligadas em ao menos uma unidade visível — ou só numa conta auxiliar escondida (o mesmo critério do filtro «Ligadas») */
   ligadas: number;
   papel: number;
   /** automações com papel vencido (com data) / quantas células (chave × unidade) */
@@ -166,7 +196,7 @@ export function placarDaRede(automacoes: AutomacaoRede[], agora: number, incluir
   const p: Placar = { ligadas: 0, papel: 0, vencidas: 0, vencidasCelulas: 0, semData: 0, semDataCelulas: 0, hoje: 0, semana: 0, mensagem: 0 };
   for (const a of automacoes) {
     const cs = celulasVisiveis(a, incluirAuxiliares);
-    if (cs.some((c) => c.estado === 'ligado')) p.ligadas++;
+    if (cs.some((c) => c.estado === 'ligado') || avisoDeAuxiliares(a, incluirAuxiliares) !== null) p.ligadas++;
     if (cs.some((c) => c.estado === 'seco')) p.papel++;
     const v = cs.filter((c) => papelVencido(c, agora)).length;
     if (v > 0) {
@@ -184,6 +214,45 @@ export function placarDaRede(automacoes: AutomacaoRede[], agora: number, incluir
   }
   return p;
 }
+
+// ── ordem da lista ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+const tempo = (c: CelulaRede): number | null => (c.atualizadoEm ? new Date(c.atualizadoEm).getTime() : null);
+
+/**
+ * A ordem da lista quando há filtro (sem filtro a tela agrupa por tipo de risco e mantém a do catálogo):
+ *  - «mudou hoje / em 7 dias»: o que mudou por último primeiro;
+ *  - «no papel, sem data»: quem está sem data em MAIS clínicas primeiro (sem data não há «mais antigo»: o critério é o tamanho do esquecimento);
+ *  - «no papel» e «vencido»: o papel mais antigo primeiro; quem não tem nenhuma data vem depois, ordenado pelo número de unidades no papel.
+ * Nunca devolve NaN ao comparar (Infinity − Infinity quebrava a ordem): empate mantém a ordem do catálogo (o `sort` do JS é estável).
+ */
+export function ordenarLista(lista: AutomacaoRede[], f: Filtros, agora: number, incluirAuxiliares: boolean): AutomacaoRede[] {
+  const visiveis = (a: AutomacaoRede) => celulasVisiveis(a, incluirAuxiliares);
+  const copia = [...lista];
+  if (f.janela) {
+    const j = f.janela;
+    const ultima = (a: AutomacaoRede) => Math.max(...visiveis(a).filter((c) => mudouNaJanela(c, j, agora)).map((c) => tempo(c) ?? 0));
+    return copia.sort((x, y) => ultima(y) - ultima(x));
+  }
+  if (f.estado !== 'papel') return copia;
+  if (f.papel === 'semData') {
+    const n = (a: AutomacaoRede) => visiveis(a).filter(papelSemData).length;
+    return copia.sort((x, y) => n(y) - n(x));
+  }
+  const certa = f.papel === 'vencido' ? (c: CelulaRede) => papelVencido(c, agora) : (c: CelulaRede) => c.estado === 'seco';
+  const maisAntigo = (a: AutomacaoRede) => Math.min(Infinity, ...visiveis(a).filter(certa).map((c) => tempo(c) ?? Infinity));
+  const quantas = (a: AutomacaoRede) => visiveis(a).filter(certa).length;
+  return copia.sort((x, y) => {
+    const tx = maisAntigo(x);
+    const ty = maisAntigo(y);
+    if (tx !== ty) return tx < ty ? -1 : 1; // Infinity === Infinity cai no empate; nunca subtrai
+    return quantas(y) - quantas(x);
+  });
+}
+
+/** O modo com que a aba abre, e para o qual volta quando a pessoa troca de unidade: sem unidade escolhida («ver todas») só a rede faz sentido. */
+export type ModoDaAba = 'unidade' | 'rede';
+export const modoParaUnidade = (unidadeEscolhida: string | null | undefined): ModoDaAba => (unidadeEscolhida ? 'unidade' : 'rede');
 
 // ── texto ────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
