@@ -108,6 +108,7 @@ import { paginaRelatoriosHandler } from './controllers/relatorios.controller.js'
 import { startChatwootAgendaWorker } from './lib/chatwoot-agenda.js';
 import { retomarVigiasDoRegistro } from './lib/chatwoot-ia.js';
 import { startChatwootSofiaRetomadaWorker, stopChatwootSofiaRetomadaWorker } from './lib/chatwoot-sofia-retomada-worker.js';
+import { startChatwootEsperaPerdidaWorker, stopChatwootEsperaPerdidaWorker } from './lib/chatwoot-espera-perdida-worker.js';
 import { startChatwootDuplicadosWorker, stopChatwootDuplicadosWorker } from './lib/chatwoot-duplicados.js';
 import { startChatwootRodizioWorker, stopChatwootRodizioWorker } from './lib/chatwoot-rodizio.js';
 import { startChatwootPresencaWorker, stopChatwootPresencaWorker } from './lib/chatwoot-presenca.js';
@@ -383,6 +384,7 @@ async function main(): Promise<void> {
       retomadaDaVigia = setTimeout(() => void retomarVigiasDoRegistro(), 90_000);
       retomadaDaVigia.unref();
       startChatwootSofiaRetomadaWorker(); // a Sofia retoma quem ficou sem resposta por um silêncio que já não vale: chave por unidade, nasce DESLIGADA
+      startChatwootEsperaPerdidaWorker(); // a mensagem cuja espera de 60 s se perdeu num deploy volta para a rodada normal da Sofia (sem chave: vale onde a Sofia está ligada; freio CHATWOOT_ESPERA_PERDIDA=0)
       startChatwootDuplicadosWorker();
       startChatwootPresencaWorker(); // relógio de presença: usa a configuração do rodízio; destino em CRM_PRESENCA_DESTINO
       startChatwootRodizioWorker(); // rodízio pelo turno: só roda com CHATWOOT_RODIZIO_CONFIG; estado por unidade na tela de automações
@@ -429,6 +431,7 @@ async function main(): Promise<void> {
       stopChatwootPresencaWorker();
       stopChatwootCapiWorker();
       stopChatwootSofiaRetomadaWorker();
+      stopChatwootEsperaPerdidaWorker();
       stopFranquiaSyncWorker();
       stopFranquiaCalendarioWorker();
       stopRecuperacaoAgendaWorker();
