@@ -47,6 +47,10 @@ export const FONTES = [
   'chatwoot_falas',
   'chatwoot_anexos_lidos',
   'contexto_do_paciente',
+  // Atende, chave `chatwoot-enxerga-paciente`: as páginas ANTIGAS da conversa lidas além da 1ª, quem falou em cada fala da clínica, e a franquia lida pelo TELEFONE da conversa
+  'chatwoot_historico_paginas',
+  'chatwoot_autoria_das_falas',
+  'franquia_pelo_telefone',
 ] as const;
 export type NomeDaFonte = (typeof FONTES)[number];
 
@@ -92,6 +96,18 @@ export const DETALHES = [
   // chave `consulta-pelo-telefone`: a busca pelo telefone falhou (ou estourou o teto dela) e o prompt leva o aviso; essa busca não tem nova tentativa (o teto já foi gasto)
   'busca_pelo_telefone_falhou',
   'busca_pelo_telefone_estourou_o_tempo',
+  // Atende: o histórico passou do orçamento (quantidade ou caracteres) e as falas mais antigas ficaram de fora
+  'orcamento_do_historico',
+  // franquia pelo telefone: o telefone não é de paciente no índice (leitura boa, sem cadastro)
+  'sem_cadastro',
+  // franquia pelo telefone: o índice de telefones da unidade ainda não está pronto ou venceu — não prova que o telefone não é de paciente, e a Sofia recebe o aviso de «não conferi»
+  'indice_desatualizado',
+  // franquia pelo telefone: a conversa não tem telefone que sirva (Instagram, chat do site, número curto); não é falha, não há o que conferir
+  'sem_telefone',
+  // franquia pelo telefone: o cadastro existe, mas o número COMPLETO da conversa (DDD e número) não é o dele; a Sofia só sabe que existe cadastro (sem data nem tratamento)
+  'numero_nao_confere',
+  // franquia pelo telefone: o cadastro existe e o número bate, mas a decisão do dono é só dizer que existe (sem data nem tratamento)
+  'so_existe_cadastro',
 ] as const;
 export type DetalheDaFonte = (typeof DETALHES)[number];
 

@@ -74,6 +74,7 @@ import { ID_PRECO_UNICO, textoDosValores, valoresForaDaConfiguracao } from './ch
 import { criarTravaDoHorario, estadoDaTravaDoHorario, type UltimaSaida } from './chatwoot-trava-horario.js';
 import type { SandboxAction, rodarTesteDaSofia } from '../controllers/playground.controller.js';
 import type { ColetorDoContexto } from './registro-do-contexto.js';
+import { contarRotulos, semRotulosDaEquipe, temConteudo } from './chatwoot-rotulos-da-equipe.js';
 
 export type { ConversaLida, PortaDoChatwoot };
 
@@ -691,6 +692,11 @@ export interface PedidoDaSofia {
   ultimaSaida?: UltimaSaida | null;
   /** registro do contexto (chave `registro-do-contexto`): só anota o que entrou no prompt e liga as chamadas ao modelo ao registro; ausente = tudo como sempre */
   coletor?: ColetorDoContexto | null;
+  /**
+   * Chave `chatwoot-enxerga-paciente` (só ligada): as falas como o MODELO as lê — histórico fundo, com a marca de quem falou na saída da clínica. Só o modelo recebe isto; as travas e os
+   * reconhecedores seguem lendo `falas`. Presente = as marcas existem no que o modelo viu, então a resposta passa por `semRotulosDaEquipe`. Ausente = tudo como sempre.
+   */
+  falasDoModelo?: Fala[];
 }
 
 export interface ResultadoDaSofia {
@@ -707,6 +713,8 @@ export interface ResultadoDaSofia {
   agendou?: { data: string; hora: string } | null;
   /** o modelo falhou ou não escreveu resposta, mas as ferramentas já tinham agido: nada a enviar, equipe avisada */
   semResposta?: boolean;
+  /** chave `chatwoot-enxerga-paciente`: a resposta do modelo era SÓ uma marca interna do histórico (sobrou nada para dizer ao paciente): vazia, e quem chama deixa a nota para a equipe */
+  soMarca?: true;
   /** a etapa em que a conversa ficou no FIM da rodada (a Sofia pode ter marcado: «Agendado»); quem passa para a equipe depois usa esta, não a lida antes */
   etapa?: string;
   /** «preço único» LIGADO: a fala do modelo trazia R$ que não é da unidade — NÃO sai; `texto` é o que ela ia dizer (vai na nota para a equipe) */
@@ -755,7 +763,7 @@ export async function rodarSofiaDoChatwoot(p: PedidoDaSofia, deps: DepsDaRodada)
     agora: deps.agora ?? p.agora,
     simular: deps.simular,
   });
-  const r = await deps.rodarTeste(p.unit, p.falas, {
+  const r = await deps.rodarTeste(p.unit, p.falasDoModelo ?? p.falas, {
     ...(trava ? { travaDaResposta: trava } : {}),
     ferramentasDoCanal: FERRAMENTAS_DO_CHATWOOT,
     ferramentas: ({ onCall }) =>
@@ -800,7 +808,15 @@ export async function rodarSofiaDoChatwoot(p: PedidoDaSofia, deps: DepsDaRodada)
   const acoes = r.actions.map((a) => ({ tool: a.tool, args: a.args }));
 
   // a mesma limpeza da saída que o Kommo faz: sem botões (não há aqui) e com o guardrail de preço, tom e pronto-socorro
-  const semBotoes = extrairBotoes(r.reply).texto;
+  // as marcas `[Equipe da clínica]`/`[Mensagem automática]` só existem para o modelo ler (chave `chatwoot-enxerga-paciente`): este é o ÚNICO ponto por onde o texto dele vira a mensagem ao
+  // paciente (a segurada pelo preço único, a do guardrail e a enviada saem de `semBotoes`), e aqui elas são tiradas. Sem a chave (sem `falasDoModelo`) o texto passa como sempre.
+  const comBotoesFora = extrairBotoes(r.reply).texto;
+  const semBotoes = p.falasDoModelo ? semRotulosDaEquipe(comBotoesFora) : comBotoesFora;
+  // só a contagem vai ao log (nunca o texto): quantas marcas o modelo copiou para a resposta. Se a resposta ficou SEM NADA além da marca («[Equipe da clínica]», «**[Equipe da clínica]**»), não se manda o que sobrou
+  // (nem a frase de reserva do guardrail): é falha, e quem chama deixa a nota para a equipe
+  const tiradas = p.falasDoModelo && semBotoes !== comBotoesFora ? contarRotulos(comBotoesFora) : 0;
+  const soMarca = tiradas > 0 && !temConteudo(semBotoes);
+  if (tiradas > 0) logger.warn({ conversa: p.conversa, unit: p.unit.slug, tiradas, soMarca }, 'chatwoot-sofia: o modelo copiou a marca interna do histórico na resposta; a marca foi tirada');
   // PREÇO ÚNICO (chatwoot-preco-unico.ts): R$ na fala do MODELO que não é da unidade. Ligado: a mensagem é segurada (quem chama avisa a equipe);
   // «só no papel»: anota o que seguraria e a mensagem sai como sempre; desligado (o padrão): nada.
   let precoSegurado: ResultadoDaSofia['precoSegurado'] = null;
@@ -819,6 +835,7 @@ export async function rodarSofiaDoChatwoot(p: PedidoDaSofia, deps: DepsDaRodada)
   if (mensagemPadrao) marcarConfirmacaoAplicada(recorder.traceId);
   let resposta: string;
   if (mensagemPadrao) resposta = mensagemPadrao;
+  else if (soMarca) resposta = '';
   else {
     const g = aplicarGuardrail(semBotoes, p.unit, {
       mensagensDoPaciente: p.falas.filter((f) => f.role === 'user').map((f) => f.content),
@@ -900,5 +917,6 @@ export async function rodarSofiaDoChatwoot(p: PedidoDaSofia, deps: DepsDaRodada)
     precoSegurado,
     resgatar,
     devolverAPerdido,
+    ...(soMarca && !mensagemPadrao ? { soMarca: true as const } : {}),
   };
 }

@@ -2555,6 +2555,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     quandoVazio: 'desligado',
     arquivo: 'src/lib/leitura-com-nova-tentativa.ts',
   },
+  {
+    id: 'chatwoot-enxerga-paciente',
+    chave: 'CHATWOOT_ENXERGA_PACIENTE_SLUGS',
+    nome: 'Sofia do CRM enxerga o paciente (histórico completo, quem falou e a agenda da franquia)',
+    resumo: 'No CRM, a Sofia lê a conversa toda sabendo quem falou e confere a consulta do paciente na franquia.',
+    oQueFaz:
+      'Ligada, a Sofia do CRM Atende recebe, junto da conversa: (1) o histórico além das últimas mensagens, até 60 falas e 16 mil caracteres (nunca menos do que recebia antes); (2) nas falas da clínica, a marca de quem falou: «[Equipe da clínica]» para a recepção e o celular da unidade, «[Mensagem automática]» para modelos e avisos, e «[Sofia]» só quando uma mesma fala junta a equipe e ela; as marcas são tiradas do texto que ela escreve antes de ir ao paciente; (3) o que a franquia da PRÓPRIA unidade tem no telefone da conversa: agendamento de pé, última consulta atendida (últimos 90 dias) e tratamento em andamento, só quando o número completo (DDD e número) é o do cadastro, e com a instrução de confirmar em nome de quem está antes de citar data ou tratamento; número que não bate inteiro só rende o aviso de que existe cadastro, e cadastro sem agendamento, sem consulta nos últimos 90 dias e sem tratamento não manda bloco nenhum. Se a franquia não puder ser lida (erro, tempo de 3 s ou índice de telefones ainda não pronto), ela recebe um aviso para não afirmar nem negar consulta e dizer que vai confirmar. Se o que veio da franquia divergir do que a equipe ou o paciente disseram na conversa, ela recebe a ordem de não afirmar data. Nada disto foi medido em produção.',
+    pegadinha:
+      'NASCE DESLIGADA. Não tem «só no papel»: ligada, muda o que a Sofia lê e diz. Só LÊ (Chatwoot e franquia), nunca escreve; vale por unidade E pela lista de automações da caixa (caixa com lista precisa listar `chatwoot-enxerga-paciente`). Custo: até 4 leituras a mais do Chatwoot por resposta (só em conversa com 20 mensagens ou mais; passou de 3 s, segue com o que leu) e uma leitura da franquia (3 s no máximo); o «enxerga» e o contexto do paciente rodam juntos. A franquia vale por até 10 minutos de cache. ANTES DE LIGAR NUMA UNIDADE CONFIRA: (a) o índice de telefones da franquia dela está fresco (até ficar pronto, ou se a carga foi cortada, todo telefone fora do índice recebe o aviso «não foi possível conferir» em toda resposta; este pedido carrega o índice em segundo plano); (b) o nome da IA da unidade: a marca da fala dela dentro de fala mista é «[Sofia]» fixo, mesmo em unidade com outro nome de IA ou nome por faixa de horário; (c) como chega o eco do celular na caixa do Kapso: se vier pelo conector sem marca, o que a equipe disser pelo celular aparece como «[Mensagem automática]». LIMITES: as marcas só são tiradas da resposta quando escritas entre colchetes (formas como «(Equipe da clínica)» ou «Equipe da clínica:» passam; resposta que sobra sem texto vira falha com nota à equipe); a leitura de páginas antigas que passa de 3 s segue no limitador do Chatwoot em segundo plano (até 60 s) sem cancelar; a continuação do «um cérebro» não recebe o «enxerga»; a Central da IA mostra os nomes técnicos das 3 fontes novas e dos detalhes novos; as mensagens de modelo aprovado da régua (tipo 3 do Chatwoot) continuam invisíveis para o modelo, como antes. Esta chave NÃO substitui a `chatwoot-contexto-paciente` (que lê outras conversas do mesmo contato e o cadastro antigo do Kommo): as duas se somam. A regra de data é DIFERENTE da do Kommo (`consulta-pelo-telefone`, que só diz que existe cadastro): aqui a Sofia pode citar data e tratamento depois de confirmar o nome (decisão do João, 10/12/2026). Cada leitura entra no registro do contexto como histórico_paginas, autoria_das_falas e franquia_pelo_telefone.',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/chatwoot-enxerga-paciente.ts',
+  },
 ] as const;
 
 const PORCHAVE = new Map(AUTOMACOES.map((a) => [a.chave, a]));
