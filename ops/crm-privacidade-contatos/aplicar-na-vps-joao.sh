@@ -15,7 +15,17 @@
 set -euo pipefail
 MODO="${1:---conferir}"
 CONFIRMO="${2:-}"
-case "$MODO" in --conferir|--executar|--desligar|--religar|--desfazer) ;; *) echo "uso: $0 [--conferir|--executar [--confirmo-tokens-de-servico]|--desligar|--religar|--desfazer]"; exit 2;; esac
+USO="uso: $0 [--conferir|--executar [--confirmo-tokens-de-servico]|--desligar|--religar|--desfazer]"
+case "$MODO" in --conferir|--executar|--desligar|--religar|--desfazer) ;; *) echo "$USO"; exit 2;; esac
+# o 2º argumento vai para um shell de root na VPS: só o valor exato, nada além
+case "$CONFIRMO" in ""|--confirmo-tokens-de-servico) ;; *) echo "argumento desconhecido: $USO"; exit 2;; esac
+[ -z "$CONFIRMO" ] || [ "$MODO" = "--executar" ] || { echo "$USO"; exit 2; }
+# Mapa unidade -> caixas do CRM (decisão do João, 10/12: «só a unidade dona vê» o contato com o atributo `unidade`). Caixas 2, 3 e 10 conferidas em
+# unit_chatwoot_caixa (doutor-hernia-parauapebas); 7 e 8 vêm do João (não estão nessa tabela). Conta do CRM: 1.
+UNIDADE_CAIXAS="${UNIDADE_CAIXAS:-parauapebas:2,3,7,8,10}"
+CONTA_CRM="${CONTA_CRM:-1}"
+[[ "$UNIDADE_CAIXAS" =~ ^[a-z0-9-]+:[0-9]+(,[0-9]+)*(\;[a-z0-9-]+:[0-9]+(,[0-9]+)*)*$ ]] || { echo "UNIDADE_CAIXAS inválido (use nome:2,3;outra:5): $UNIDADE_CAIXAS"; exit 2; }
+[[ "$CONTA_CRM" =~ ^[0-9]+$ ]] || { echo "CONTA_CRM inválida: $CONTA_CRM"; exit 2; }
 AQUI="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VPS="${VPS:-root@89.116.214.130}"
 CHAVE_SSH="${CHAVE_SSH:-$HOME/.ssh/doutordigital_vps}"
@@ -53,20 +63,34 @@ except Exception as e:
   return "$ruim"
 }
 # EFEITO COLATERAL QUE VOCÊ PRECISA CONHECER: contato sem nenhuma conversa e sem caixa (ex.: os leads do Kommo de Parauapebas importados em 08/12) deixa de
-# aparecer na busca e em /contacts para quem NÃO é administrador. Só leitura (um SELECT count).
+# aparecer na busca e em /contacts para quem NÃO é administrador, EXCETO o que tem o atributo `unidade` de uma unidade que o atendente atende (mapa
+# CHATWOOT_UNIDADE_CAIXAS). Só leitura (SELECT count), só na conta do CRM ($CONTA_CRM).
 contar_sem_conversa() {
-  local c n
+  local mapa="${1:-}" c lista chaves linha un n visiveis=0 somem=0 marca
   c=$(docker ps -q -f name=chatwoot_postgres | head -1)
   if [ -z "$c" ]; then echo "  (não achei o contêiner chatwoot_postgres: conte à mão, README)"; return 0; fi
-  n=$(docker exec "$c" psql -U chatwoot -d chatwoot -tAc "select count(*) from contacts x where not exists (select 1 from conversations v where v.contact_id=x.id) and not exists (select 1 from contact_inboxes i where i.contact_id=x.id)" </dev/null 2>&1 | head -1)
-  echo "  contatos SEM conversa e sem caixa (somem da busca/lista dos atendentes que não são administradores): $n"
+  lista=$(docker exec "$c" psql -U chatwoot -d chatwoot -tAF' ' -c "select coalesce(lower(x.custom_attributes->>'unidade'),'(sem unidade)'), count(*) from contacts x where x.account_id=$CONTA_CRM and not exists (select 1 from conversations v where v.contact_id=x.id) and not exists (select 1 from contact_inboxes i where i.contact_id=x.id) group by 1 order by 2 desc" </dev/null 2>&1 | sed -n '1,30p')
+  chaves=$(echo "$mapa" | tr ';' '\n' | sed 's/:.*//' | tr 'A-Z' 'a-z')
+  echo "  contatos SEM conversa e SEM caixa na conta $CONTA_CRM, por atributo «unidade» (mapa: ${mapa:-vazio}):"
+  while IFS= read -r linha; do
+    [ -n "$linha" ] || continue
+    n="${linha##* }"; un="${linha% *}"
+    if [[ "$n" =~ ^[0-9]+$ ]] && printf '%s\n' "$chaves" | grep -xF -- "$un" >/dev/null; then marca="visível para a unidade dona"; visiveis=$((visiveis + n))
+    elif [[ "$n" =~ ^[0-9]+$ ]]; then marca="SOME para o atendente (unidade fora do mapa ou sem unidade)"; somem=$((somem + n))
+    else marca="(linha inesperada do banco)"; fi
+    echo "    $linha  -> $marca"
+  done <<< "$lista"
+  echo "  total visível pela unidade dona: $visiveis; some para o atendente: $somem"
+  for un in $chaves; do
+    printf '%s\n' "$lista" | grep -- "^$un " >/dev/null || echo "  ATENÇÃO: a unidade «$un» do mapa não bate com nenhum atributo «unidade» destes contatos: confira a grafia (o mapa compara em minúsculas) antes de ligar."
+  done
 }
 FUNCOES_FIM
 
 if [ "$MODO" = "--executar" ]; then
   # o arquivo vai junto, em base64, numa só conexão (nada de scp separado)
   B64="$(base64 -w0 "$ARQ")"
-  { echo "B64='$B64'"; echo "CONFIRMO='$CONFIRMO'"; echo "$FUNCOES"; cat <<'CORPO'
+  { echo "B64='$B64'"; echo "CONFIRMO='$CONFIRMO'"; echo "UNIDADE_CAIXAS='$UNIDADE_CAIXAS'"; echo "CONTA_CRM='$CONTA_CRM'"; echo "$FUNCOES"; cat <<'CORPO'
 set -euo pipefail
 SV=chatwoot_rails
 ALVO=/app/config/initializers/zz_contatos_por_caixa.rb
@@ -80,8 +104,9 @@ if ! conferir_tokens; then
   if [ "$CONFIRMO" = "--confirmo-tokens-de-servico" ]; then echo "  (seguindo mesmo assim: você confirmou)"
   else echo "ERRO: algum token de serviço não é de administrador (ou não deu para conferir). Com a proteção, a Sofia/os relatórios que usam esse token passariam a ver só as caixas desse usuário. Nada foi montado. Para seguir mesmo assim: --executar --confirmo-tokens-de-servico"; exit 1; fi
 fi
+echo "== mapa de unidades que vai junto: CHATWOOT_UNIDADE_CAIXAS=$UNIDADE_CAIXAS"
 echo "== o que SOME para o atendente (não administrador) quando a proteção ligar"
-contar_sem_conversa
+contar_sem_conversa "$UNIDADE_CAIXAS"
 JA=$(docker service inspect "$SV" --format '{{range .Spec.TaskTemplate.ContainerSpec.Mounts}}{{.Target}} {{end}}')
 case " $JA" in *" $ALVO "*) echo "já montado em $ALVO (atualizo o arquivo em $FONTE e reinicio para ler a versão nova)"; JA_MONTADO=1;; *) JA_MONTADO=0;; esac
 echo "$B64" | base64 -d > "$FONTE.novo"
@@ -98,9 +123,9 @@ T=$(date +%Y%m%d-%H%M)
 [ -f "$FONTE" ] && cp -p "$FONTE" "$FONTE.bak-$T"
 mv "$FONTE.novo" "$FONTE"; chmod 644 "$FONTE"
 if [ "$JA_MONTADO" = 1 ]; then
-  docker service update --quiet --force --update-order start-first "$SV" >/dev/null
+  docker service update --quiet --force --env-add "CHATWOOT_UNIDADE_CAIXAS=$UNIDADE_CAIXAS" --update-order start-first "$SV" >/dev/null
 else
-  docker service update --quiet --mount-add "type=bind,source=$FONTE,target=$ALVO,readonly" --update-order start-first "$SV" >/dev/null
+  docker service update --quiet --env-add "CHATWOOT_UNIDADE_CAIXAS=$UNIDADE_CAIXAS" --mount-add "type=bind,source=$FONTE,target=$ALVO,readonly" --update-order start-first "$SV" >/dev/null
 fi
 echo "montado. Esperando o rails subir..."
 sleep 90
@@ -108,15 +133,15 @@ docker service ps "$SV" --filter desired-state=running --format '{{.Name}} {{.Cu
 echo "== log do rails (procure «LIGADO em 8 pontos»)"
 timeout 60 docker service logs --since 10m "$SV" 2>&1 | grep -E "contatos-por-caixa" | tail -5 || echo "(nenhuma linha ainda: espere 1 min e rode --conferir)"
 echo "$(date -Is) chatwoot_rails monta $ALVO (contatos por caixa); backup $FONTE.bak-$T (se havia)" >> /root/kit/logs/ligar-27-11.log 2>/dev/null || true
-if grep -q 'zz_contatos_por_caixa' /root/stack-chatwoot.yml 2>/dev/null; then echo "stack-chatwoot.yml já tem o mount: ok."; else
-  echo "ATENÇÃO (1): o /root/stack-chatwoot.yml NÃO tem o mount. Um 'docker stack deploy' com ele TIRA a proteção sem aviso. Acrescente (volumes: - $FONTE:$ALVO:ro) e confira o mount depois de cada deploy do stack."; fi
+if grep -q 'zz_contatos_por_caixa' /root/stack-chatwoot.yml 2>/dev/null && grep -q 'CHATWOOT_UNIDADE_CAIXAS' /root/stack-chatwoot.yml 2>/dev/null; then echo "stack-chatwoot.yml já tem o mount e o mapa: ok."; else
+  echo "ATENÇÃO (1): o /root/stack-chatwoot.yml NÃO tem o mount e/ou o mapa. Um 'docker stack deploy' com ele TIRA a proteção sem aviso. Acrescente (volumes: - $FONTE:$ALVO:ro; environment: CHATWOOT_UNIDADE_CAIXAS=$UNIDADE_CAIXAS) e confira o mount depois de cada deploy do stack."; fi
 echo "FALTA: provar com o login de treino (README, seção 'Como provar em produção')."
 CORPO
   } | "${SSH[@]}" 'bash -s'
   exit 0
 fi
 
-{ echo "MODO='$MODO'"; echo "$FUNCOES"; cat <<'REMOTO'
+{ echo "MODO='$MODO'"; echo "CONTA_CRM='$CONTA_CRM'"; echo "UNIDADE_CAIXAS='$UNIDADE_CAIXAS'"; echo "$FUNCOES"; cat <<'REMOTO'
 set -euo pipefail
 SV=chatwoot_rails
 ALVO=/app/config/initializers/zz_contatos_por_caixa.rb
@@ -125,16 +150,19 @@ estado() {
   echo "imagem: $(docker service inspect "$SV" --format '{{.Spec.TaskTemplate.ContainerSpec.Image}}' | sed 's/@sha256.*//')"
   echo "montagens: $(docker service inspect "$SV" --format '{{range .Spec.TaskTemplate.ContainerSpec.Mounts}}{{.Source}}->{{.Target}} {{end}}')"
   echo "chave: CHATWOOT_CONTATOS_POR_CAIXA=$(docker service inspect "$SV" --format '{{range .Spec.TaskTemplate.ContainerSpec.Env}}{{println .}}{{end}}' | sed -n 's/^CHATWOOT_CONTATOS_POR_CAIXA=//p' | head -1) (vazio = padrão LIGADO)"
-  echo "stack-chatwoot.yml tem o mount: $(grep -c 'zz_contatos_por_caixa' /root/stack-chatwoot.yml 2>/dev/null || true) (0 = um 'docker stack deploy' tira a proteção)"
+  echo "mapa: CHATWOOT_UNIDADE_CAIXAS=$(docker service inspect "$SV" --format '{{range .Spec.TaskTemplate.ContainerSpec.Env}}{{println .}}{{end}}' | sed -n 's/^CHATWOOT_UNIDADE_CAIXAS=//p' | head -1) (vazio = o atributo «unidade» não abre nada)"
+  echo "stack-chatwoot.yml tem o mount: $(grep -c 'zz_contatos_por_caixa' /root/stack-chatwoot.yml 2>/dev/null || true) e o mapa: $(grep -c 'CHATWOOT_UNIDADE_CAIXAS' /root/stack-chatwoot.yml 2>/dev/null || true) (0 em qualquer um = um 'docker stack deploy' tira essa parte da proteção)"
   echo "papel do dono de cada token de serviço do agente:"; conferir_tokens || echo "  (algum NÃO é administrador ou não deu para conferir: o --executar recusa sem --confirmo-tokens-de-servico)"
-  contar_sem_conversa
+  MAPA_ATUAL=$(docker service inspect "$SV" --format '{{range .Spec.TaskTemplate.ContainerSpec.Env}}{{println .}}{{end}}' | sed -n 's/^CHATWOOT_UNIDADE_CAIXAS=//p' | head -1)
+  [ -n "$MAPA_ATUAL" ] || echo "ATENÇÃO: o serviço NÃO tem o mapa CHATWOOT_UNIDADE_CAIXAS: com a proteção ligada, os contatos importados somem para os atendentes. Abaixo, a conta com o mapa PLANEJADO ($UNIDADE_CAIXAS)."
+  contar_sem_conversa "${MAPA_ATUAL:-$UNIDADE_CAIXAS}"
   timeout 60 docker service logs --since 24h "$SV" 2>&1 | grep -E "contatos-por-caixa" | tail -3 || true
 }
 case "$MODO" in
   --conferir) estado; echo; echo "Só conferi. Para aplicar: --executar";;
   --desligar) docker service update --quiet --env-add CHATWOOT_CONTATOS_POR_CAIXA=0 --update-order start-first "$SV" >/dev/null; echo "DESLIGADO (rails reiniciando)."; ;;
   --religar)  docker service update --quiet --env-rm CHATWOOT_CONTATOS_POR_CAIXA --update-order start-first "$SV" >/dev/null; echo "RELIGADO (padrão; rails reiniciando).";;
-  --desfazer) docker service update --quiet --mount-rm "$ALVO" --update-order start-first "$SV" >/dev/null; echo "DESFEITO: arquivo desmontado (rails reiniciando). O arquivo em /root fica guardado.";;
+  --desfazer) docker service update --quiet --mount-rm "$ALVO" --env-rm CHATWOOT_UNIDADE_CAIXAS --update-order start-first "$SV" >/dev/null; echo "DESFEITO: arquivo desmontado e mapa de unidades tirado (rails reiniciando). O arquivo em /root fica guardado.";;
 esac
 REMOTO
 } | "${SSH[@]}" 'bash -s'

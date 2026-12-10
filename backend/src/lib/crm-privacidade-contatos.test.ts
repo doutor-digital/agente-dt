@@ -23,14 +23,14 @@ after(() => {
 });
 
 /** `ssh` de mentira: guarda os argumentos e tudo que o script manda pelo stdin, e não faz mais nada. */
-function rodar(args: string[]): { status: number | null; stdout: string; stderr: string; argsSsh: string; stdinSsh: string } {
+function rodar(args: string[], extraEnv: Record<string, string> = {}): { status: number | null; stdout: string; stderr: string; argsSsh: string; stdinSsh: string } {
   const d = mkdtempSync(join(tmpdir(), 'priv-contatos-'));
   temporarios.push(d);
   const bin = join(d, 'bin');
   mkdirSync(bin);
   writeFileSync(join(bin, 'ssh'), `#!/usr/bin/env bash\necho "$@" > "${d}/ssh-args"\ncat > "${d}/ssh-stdin"\n`);
   chmodSync(join(bin, 'ssh'), 0o755);
-  const r = spawnSync('bash', [SCRIPT, ...args], { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH ?? ''}`, HOME: d } });
+  const r = spawnSync('bash', [SCRIPT, ...args], { encoding: 'utf8', env: { ...process.env, ...extraEnv, PATH: `${bin}:${process.env.PATH ?? ''}`, HOME: d } });
   const ler = (n: string): string => (existsSync(join(d, n)) ? readFileSync(join(d, n), 'utf8') : '');
   return { status: r.status, stdout: r.stdout, stderr: r.stderr, argsSsh: ler('ssh-args'), stdinSsh: ler('ssh-stdin') };
 }
@@ -65,7 +65,23 @@ test('contato recém-criado sem conversa só abre por id (nunca em lista/busca):
   const comOrfao = [...ruby.matchAll(/orfaos: true\)/g)].length;
   assert.equal(comOrfao, 1, 'só exigir_visivel! (rotas por id)');
   assert.match(ruby, /ENV\.fetch\('CHATWOOT_CONTATOS_ORFAO_MINUTOS', '10'\)/);
+  assert.match(ruby, /\(n\.nil\? \|\| n\.negative\?\) \? 10 : n/, 'texto torto ou negativo volta a 10; só o 0 desliga a janela');
+  // o «órfão» não pode ter conversa NEM caixa: contato criado já com a caixa de Tatuí não é aberto pelo atendente de Salto (sonda do sênior, PR 733)
+  assert.match(ruby, /NOT EXISTS \(SELECT 1 FROM conversations dd_c2 WHERE dd_c2\.contact_id = contacts\.id\) ' \\\s*'AND NOT EXISTS \(SELECT 1 FROM contact_inboxes dd_c3 WHERE dd_c3\.contact_id = contacts\.id\)/, 'o órfão exige NÃO ter conversa E NÃO ter contact_inbox, na mesma cláusula');
   assert.match(ruby, /def visiveis\(escopo, user, account, orfaos: false\)/);
+});
+
+test('«só a unidade dona vê»: o atributo `unidade` só abre com o mapa CHATWOOT_UNIDADE_CAIXAS, e só para quem atende uma caixa daquela unidade', () => {
+  assert.match(ruby, /ENV\.fetch\('CHATWOOT_UNIDADE_CAIXAS', ''\)/, 'sem o mapa a env vem vazia e nada abre');
+  assert.match(ruby, /partes << "lower\(contacts\.custom_attributes ->> 'unidade'\) IN \(:unidades\)" if unidades\.any\?/);
+  assert.match(ruby, /\(ids & caixas\)\.any\?/, 'a unidade vale para quem tem alguma caixa dela');
+  assert.match(ruby, /next unless lista\.all\? \{ \|i\| i\.match\?\(\/\\A\\d\+\\z\/\) \}/, 'mapa torto é ignorado');
+});
+
+test('o filtro é escrito para o planejador do Postgres: listas literais de caixas e IN não correlacionado (a versão com EXISTS correlacionado custava 579 mil e ligava o JIT)', () => {
+  assert.doesNotMatch(ruby, /dd_cv\.contact_id = contacts\.id/, 'sem subconsulta correlacionada larga nas conversas');
+  assert.match(ruby, /contacts\.id IN \(SELECT dd_cv\.contact_id FROM conversations dd_cv WHERE dd_cv\.account_id = :conta AND dd_cv\.inbox_id IN \(:caixas\)\)/);
+  assert.match(ruby, /InboxMember\.joins\(:inbox\)\.where\(user_id: user\.id, inboxes: \{ account_id: account\.id \}\)\.pluck\(:inbox_id\)/);
 });
 
 test('o script SEM --executar não muda nada na VPS (padrão é só conferir) e recusa modo desconhecido', () => {
@@ -94,13 +110,29 @@ test('o script --executar monta o MESMO arquivo, somente leitura, no caminho dos
   assert.doesNotMatch(r.stdinSsh, /rm -rf|DROP|TRUNCATE|DELETE FROM/i);
   // a única conversa com o banco do Chatwoot é a contagem só de leitura do que some para o atendente
   const psql = r.stdinSsh.split('\n').filter((l) => /psql/.test(l));
-  assert.ok(psql.length >= 1 && psql.every((l) => /select count\(\*\) from contacts/i.test(l) && !/\b(insert|update|delete|drop|truncate|alter|create)\b/i.test(l)), psql.join('\n'));
+  assert.ok(psql.length >= 1 && psql.every((l) => /^\s*lista=.*select .* from contacts x where x\.account_id=\$CONTA_CRM .*group by/i.test(l) && !/\b(insert|update|delete|drop|truncate|alter|create)\b/i.test(l)), psql.join('\n'));
+});
+
+test('o 2º argumento vai para um shell de root: só o valor exato; o mapa e a conta são validados; o mapa vai junto no mesmo update', () => {
+  assert.equal(rodar(['--executar', '$(rm -rf /)']).status, 2);
+  assert.equal(rodar(['--executar', '--confirmo-tokens-de-servico; id']).status, 2);
+  assert.equal(rodar(['--conferir', '--confirmo-tokens-de-servico']).status, 2, 'a confirmação só existe com --executar');
+  assert.equal(rodar(['--executar', '--confirmo-tokens-de-servico']).status, 0);
+  const sem = (v: Record<string, string>): number | null => rodar(['--conferir'], v).status;
+  assert.equal(sem({ UNIDADE_CAIXAS: "x'; id; echo '" }), 2);
+  assert.equal(sem({ UNIDADE_CAIXAS: 'parauapebas:2,3;salto:5' }), 0);
+  assert.equal(sem({ CONTA_CRM: '1; id' }), 2);
+  const r = rodar(['--executar']);
+  assert.match(r.stdinSsh, /^UNIDADE_CAIXAS='parauapebas:2,3,7,8,10'$/m);
+  assert.equal((r.stdinSsh.match(/--env-add "CHATWOOT_UNIDADE_CAIXAS=\$UNIDADE_CAIXAS"/g) ?? []).length, 2, 'nos dois caminhos do update (primeira montagem e remontagem)');
+  assert.match(r.stdinSsh, /where x\.account_id=\$CONTA_CRM/, 'a contagem é só da conta do CRM');
 });
 
 test('desligar e religar mexem só na chave; desfazer só tira a montagem', () => {
   assert.match(rodar(['--desligar']).stdinSsh, /--env-add CHATWOOT_CONTATOS_POR_CAIXA=0/);
   assert.match(rodar(['--religar']).stdinSsh, /--env-rm CHATWOOT_CONTATOS_POR_CAIXA/);
   assert.match(rodar(['--desfazer']).stdinSsh, /--mount-rm "\$ALVO"/);
+  assert.match(rodar(['--desfazer']).stdinSsh, /--mount-rm "\$ALVO" --env-rm CHATWOOT_UNIDADE_CAIXAS/, 'desfazer também tira o mapa');
 });
 
 /** Roda `conferir_tokens` (a função que o script manda para a VPS) com `docker` e `curl` de mentira: o papel de cada token, sem nunca imprimir o token. */
@@ -144,4 +176,11 @@ test('conferir_tokens: todos administradores = 0; um agente = 1; token que não 
   const nenhum = conferirTokens('OUTRA=1\n', {});
   assert.equal(nenhum.status, 1);
   assert.match(nenhum.saida, /nenhum CHATWOOT_API_TOKEN\*/);
+});
+
+test('o aviso de persistência exige o mount E o mapa no stack-chatwoot.yml, e a contagem não morre por SIGPIPE', () => {
+  const r = rodar(['--executar']);
+  assert.match(r.stdinSsh, /grep -q 'zz_contatos_por_caixa' \/root\/stack-chatwoot\.yml 2>\/dev\/null && grep -q 'CHATWOOT_UNIDADE_CAIXAS' \/root\/stack-chatwoot\.yml/);
+  assert.doesNotMatch(r.stdinSsh, /psql[^\n]*\| head/, 'head fecha o pipe antes do fim e o set -o pipefail mata o script remoto');
+  assert.match(r.stdinSsh, /ATENÇÃO: a unidade «\$un» do mapa não bate/, 'avisa quando a grafia do mapa não bate com o atributo');
 });

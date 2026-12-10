@@ -36,6 +36,14 @@ ENV
 rodar() { docker run --rm --network "$NET" --env-file "$TRAB/env" -v "$AQUI/privacidade-teste.rb":/t/privacidade-teste.rb:ro "$@"; }
 SEMENTE() { rodar "$IMG" bundle exec rails db:schema:load > "$TRAB/semente.log" 2>&1 || { echo "!! db:schema:load falhou:"; tail -15 "$TRAB/semente.log"; ok=1; }; }
 filtra() { awk '/contatos-por-caixa/ {print; next} /^[WIDE], \[/ {next} /^[[:space:]]*$/ {next} /INFO: Sidekiq|warning:/ {next} {print}'; }
+if [ "${1:-}" = "--desempenho" ]; then
+  echo "== medida de desempenho (dados inventados no tamanho da conta 1; SQL antigo × novo)"
+  SEMENTE
+  docker run --rm --network "$NET" --env-file "$TRAB/env" -v "$AQUI/desempenho-teste.rb":/t/desempenho-teste.rb:ro \
+    -v "$AQUI/zz_contatos_por_caixa.rb":/app/config/initializers/zz_contatos_por_caixa.rb:ro "$IMG" bundle exec rails runner /t/desempenho-teste.rb 2>&1 | filtra > "$TRAB/desemp"
+  grep -E "^(DADOS|MEDIDA|DESEMPENHO)" "$TRAB/desemp" || head -12 "$TRAB/desemp"
+  grep -q "^DESEMPENHO OK" "$TRAB/desemp"; exit $?
+fi
 echo "== 1/2 SEM o conserto (tem de reproduzir o defeito)"
 SEMENTE
 rodar -e COM_CONSERTO=0 "$IMG" bundle exec rails runner /t/privacidade-teste.rb 2>&1 | filtra | tee "$TRAB/sem" | grep -E "^(VAZA|FALHOU|DEFEITO|PASSOU  \[controle\]|.*Error)"
