@@ -515,13 +515,15 @@ async function varrer(): Promise<void> {
           continue;
         }
         if (dCtx.anotaPularia) registrarSimulacao(unit, ID_DA_AUTOMACAO_CONTEXTO, { leadId, acao: 'pularia', alvo: 'aviso de agendamento perdido', motivo: dCtx.anotaPularia });
-        const comContexto = dCtx.comContexto && ctx ? { oferta: ctx.oferta, ultimaFala: ctx.ultimaFala } : null;
+        // AVISO_CLINICA_AGENDAMENTO_SEM_TRECHO=1: nenhuma fala do paciente sai em aviso nenhum (grupo, nota, Telegram) nem vai para a tela do só no papel
+        const falaNoAviso = avisoSemTrecho() ? null : (ctx?.ultimaFala ?? null);
+        const comContexto = dCtx.comContexto && ctx ? { oferta: ctx.oferta, ultimaFala: falaNoAviso } : null;
         if (estadoCtx === 'seco' && ctx && !ctx.desfecho) {
           registrarSimulacao(unit, ID_DA_AUTOMACAO_CONTEXTO, {
             leadId,
             acao: 'mandaria',
             alvo: 'aviso de agendamento perdido',
-            valor: textoNaoFechou({ nome: lead.name, ultimaFala: ctx.ultimaFala, link: null, contexto: { oferta: ctx.oferta, falouComOutraUnidade: ctx.falouComOutraUnidade } }),
+            valor: textoNaoFechou({ nome: lead.name, ultimaFala: falaNoAviso, link: null, contexto: { oferta: ctx.oferta, falouComOutraUnidade: ctx.falouComOutraUnidade } }),
             motivo: 'texto novo: diz o que foi oferecido e manda ler a conversa antes de retomar',
           });
         }
@@ -546,7 +548,7 @@ async function varrer(): Promise<void> {
         if (!paraVigia) continue;
 
         const texto = comContexto
-          ? `${MARCA} · ${unit.slug} · lead ${leadId} — ${fraseDoContexto('a IA ofereceu horário e a consulta não foi marcada.', avisoSemTrecho() ? { ...comContexto, ultimaFala: null } : comContexto)}`
+          ? `${MARCA} · ${unit.slug} · lead ${leadId} — ${fraseDoContexto('a IA ofereceu horário e a consulta não foi marcada.', comContexto)}`
           : `${MARCA} · ${unit.slug} · lead ${leadId} — a IA ofereceu horário e ` +
             `a consulta não foi marcada. O paciente queria agendar: vale retomar antes que esfrie.`;
 

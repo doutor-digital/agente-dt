@@ -35,10 +35,10 @@ function leitura(o: Partial<{ falas: string[]; oferta: string | null; cadastros:
 
 test('chave: nasce DESLIGADA, a lista do .env liga e a tela põe em seco; o catálogo segue sem problema', () => {
   _esquecerOBancoParaTeste();
-  assert.equal(estadoDoContexto('doutor-hernia-salto', undefined), 'desligado');
+  assert.equal(estadoDoContexto('doutor-hernia-salto', ''), 'desligado');
   assert.equal(estadoDoContexto('doutor-hernia-salto', 'doutor-hernia-salto'), 'ligado');
   _semearParaTeste([{ slug: 'doutor-hernia-tatui', automacao: 'aviso-clinica-com-contexto', estado: 'seco' }]);
-  assert.equal(estadoDoContexto('doutor-hernia-tatui', undefined), 'seco');
+  assert.equal(estadoDoContexto('doutor-hernia-tatui', ''), 'seco');
   _esquecerOBancoParaTeste();
   const a = AUTOMACOES.find((x) => x.id === 'aviso-clinica-com-contexto');
   assert.ok(a);
@@ -51,10 +51,10 @@ test('chave: nasce DESLIGADA, a lista do .env liga e a tela põe em seco; o cat�
 // ── o que o paciente disse ──────────────────────────────────────────────────────────────────────────────────────────
 
 test('recusa clara e «já resolvi» claro são reconhecidos', () => {
-  for (const f of ['Não tenho interesse, obrigada', 'desisti', 'não quero mais', 'Pode cancelar', 'não me mande mais mensagem']) {
+  for (const f of ['Não tenho interesse, obrigada', 'Oi, boa tarde! Desisti', 'desisti', 'não quero mais', 'Pode cancelar', 'não tenho mais interesse. obrigado!']) {
     assert.equal(leituraDaFala(f), 'recusou', f);
   }
-  for (const f of ['já marquei em outra clínica', 'Já agendei, obrigado!', 'marquei em Sorocaba', 'agendei lá']) {
+  for (const f of ['já marquei em outra clínica', 'Já agendei, obrigado!', 'marquei em Sorocaba', 'agendei lá', 'Eu já marquei com outra doutora']) {
     assert.equal(leituraDaFala(f), 'ja-resolveu', f);
   }
 });
@@ -70,6 +70,15 @@ test('o paciente que está só pensando, perguntando ou recusando o HORÁRIO con
     'quero marcar',
     'tem outra unidade perto de Salto?',
     'depois eu vejo',
+    // negociação e negação: NÃO são recusa nem «já resolvi» (o aviso continua)
+    'não quero mais de manhã, só à tarde',
+    'não quero mais esperar',
+    'não tenho interesse nesse horário',
+    'pode cancelar a quinta e marcar sexta',
+    'não marquei com ninguém ainda',
+    'não marquei em nenhum lugar',
+    'já marquei, mas queria mudar para sexta',
+    'não me mande mais mensagem de manhã', // pede para mudar o horário do contato; fora do alcance, vira aviso
     '',
     null,
   ]) {
@@ -83,8 +92,11 @@ test('mensagem comprida não é lida como recusa (mistura assuntos)', () => {
   assert.equal(leituraDaFala(longa), null);
 });
 
-test('desfechoNasFalas: a primeira fala clara decide; sem fala clara, null', () => {
+test('desfechoNasFalas: vale a ÚLTIMA fala clara; quem volta a pedir para marcar depois dela reabriu a conversa', () => {
   assert.equal(desfechoNasFalas(['oi', 'pode ser quinta?', 'já marquei em outro lugar'])?.codigo, 'ja-resolveu');
+  assert.equal(desfechoNasFalas(['já marquei em outro lugar', 'ok obrigado'])?.codigo, 'ja-resolveu');
+  assert.equal(desfechoNasFalas(['já marquei em outro lugar', 'cancelei lá, quero marcar com vocês'])?.codigo ?? null, null);
+  assert.equal(desfechoNasFalas(['desisti', 'posso marcar para sexta?']), null);
   assert.equal(desfechoNasFalas(['não tenho interesse'])?.codigo, 'recusou');
   assert.equal(desfechoNasFalas(['ok', 'vou ver']), null);
 });
@@ -98,6 +110,12 @@ test('resumoDaOferta: dia, data e horários, no máximo 3, só o que foi achado'
   );
   assert.equal(resumoDaOferta('Posso na quinta às 8h ou na sexta às 14h30?'), 'quinta às 08:00, sexta às 14:30');
   assert.equal(resumoDaOferta('segunda 9:00, 10:00, 11:00 e 12:00'), 'segunda às 09:00, 10:00, 11:00');
+});
+
+test('resumoDaOferta: o dia mais PERTO do horário vale, não o da saudação nem uma palavra solta dentro de outra', () => {
+  assert.equal(resumoDaOferta('Oi Maria! Hoje a agenda está lotada, mas tenho amanhã às 9h ou às 10h'), 'amanhã às 09:00, 10:00');
+  assert.equal(resumoDaOferta('Para a segunda consulta tenho sexta às 9h'), 'sexta às 09:00');
+  assert.equal(resumoDaOferta('Tenho segunda-feira, 30/11 às 14:30'), 'segunda-feira 30/11 às 14:30');
 });
 
 test('resumoDaOferta: sem horário reconhecível = null; nunca devolve pedaço de texto solto (nome, telefone, CPF)', () => {

@@ -17,7 +17,8 @@
  *  4. o telefone virou PACIENTE em OUTRA unidade da rede depois da oferta (índice local de telefones da franquia, `franquia_telefones`: uma consulta no
  *     banco, sem chamar a franquia). Telefone que só virou LEAD em outra unidade não cala o aviso: ele só ganha a frase «também falou com outra unidade».
  *
- * LIMITE DECLARADO (reconhecedor de fala por regex): só frases explícitas e curtas (até 200 caracteres, sem «?»). «Vou deixar pra lá», «depois eu vejo»,
+ * LIMITE DECLARADO (reconhecedor de fala por regex): só a ÚLTIMA oração, inteira, de uma mensagem curta (até 90 caracteres, sem «?», sem «mas/queria/gostaria…»): «não tenho interesse, obrigada», «demorou, já marquei em outra clínica»;
+ * «não quero mais de manhã», «não tenho interesse nesse horário» NÃO valem — é negociação. Depois de uma recusa, quem volta a pedir para marcar reabre a conversa. «Vou deixar pra lá», «depois eu vejo»,
  * recusa em áudio e recusa em mensagem longa NÃO são reconhecidas: nesses casos o aviso sai como hoje (e agora com o contexto escrito, para a recepção
  * decidir). Errar para o lado do aviso custa um telefonema a mais; errar para o lado do silêncio custa um paciente.
  *
@@ -44,47 +45,56 @@ export interface DesfechoDaConversa {
 // ── O que o paciente disse ────────────────────────────────────────────────────────────────────────────────────────
 
 /** Mensagem maior que isto não é lida como recusa: recusa clara é curta, e texto longo mistura assuntos. */
-const FALA_MAX = 200;
+const FALA_MAX = 90;
 
-const RECUSA: readonly RegExp[] = [
-  /\bn[aã]o (tenho|tenho mais|temos) interesse\b/,
-  /\bn[aã]o (quero|preciso|vou querer|vou precisar) mais\b/,
-  /\bdesist(i|o|imos)\b/,
-  /\bpode (cancelar|encerrar|esquecer|tirar (meu|o meu) (nome|contato))\b/,
-  /\b(n[aã]o|nunca) (me )?(chame|chamem|mande|mandem|envie|enviem|procure|procurem) mais\b/,
-];
+/** Cortesia que pode vir em volta da frase («Oi, boa tarde!», «obrigada», «ok»). Só isto é tirado do fim da mensagem antes de ler a última oração. */
+const CORTESIA_NO_FIM = /(?:[\s,.!:;-]+(?:obrigad[oa]|valeu|ok|por favor|pfv|desculpa|desculpe|tudo bem))+[\s.!]*$/;
+/** Quem está negociando («mas queria mudar para sexta», «quero só à tarde») NÃO está recusando nem dizendo que já resolveu. */
+const NEGOCIANDO = /\b(mas|por[ée]m|s[oó] que|queria|gostaria|prefiro|n[aã]o marquei|n[aã]o agendei|ainda n[aã]o)\b/;
 
-const JA_RESOLVEU: readonly RegExp[] = [
-  /\bj[aá] (marquei|agendei|resolvi|me consultei|operei|estou me tratando|estou em tratamento)\b/,
-  /\b(marquei|agendei|fechei) (em|na|no|com|l[aá]|outr[ao]|pra outr[ao]|para outr[ao])(?![a-zà-ú])/,
-];
+/**
+ * A ÚLTIMA oração da mensagem (depois de tirar a cortesia do fim) tem de SER a frase, inteira: «não tenho interesse», «já marquei em outra clínica».
+ * Frase qualificada («não quero mais de manhã», «não tenho interesse nesse horário», «pode cancelar a quinta e marcar sexta») NÃO casa — é o paciente ainda negociando.
+ */
+const RECUSA = /^(?:eu )?(?:j[aá] )?(?:n[aã]o (?:tenho|tenho mais|temos) interesse(?: mais)?|n[aã]o quero mais|n[aã]o preciso mais|desisti|desisto|pode (?:cancelar|encerrar|esquecer))$/;
+const JA_RESOLVEU = /^(?:eu )?(?:j[aá] (?:marquei|agendei|resolvi|me consultei|operei)|(?:marquei|agendei) (?:em|na|no|com|l[aá]|outr[ao]))(?: [a-zçáàâãéêíóôõú0-9]+){0,6}$/;
+/** Depois de uma recusa clara, quem volta a pedir para marcar reabriu a conversa: o desfecho cai. */
+const VOLTOU_A_QUERER = /\b(quero|queria|gostaria|posso|podemos|tem|tenho)\b.*\b(marcar|agendar|consulta|vaga|hor[aá]rio|avalia[cç][aã]o)\b|\b(marcar|agendar)\b/;
 
 /**
  * A fala é uma recusa ou um «já resolvi» claro? Mensagem com «?» (é pergunta) ou maior que FALA_MAX nunca vale.
- * Devolve o código ou null. Só frases explícitas — ver o limite declarado no topo.
+ * Devolve o código ou null. Só frases explícitas e inteiras — ver o limite declarado no topo.
  */
 export function leituraDaFala(fala: string | null | undefined): 'recusou' | 'ja-resolveu' | null {
   const t = (fala ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
-  if (!t || t.length > FALA_MAX || t.includes('?')) return null;
-  if (RECUSA.some((r) => r.test(t))) return 'recusou';
-  if (JA_RESOLVEU.some((r) => r.test(t))) return 'ja-resolveu';
+  if (!t || t.length > FALA_MAX || t.includes('?') || NEGOCIANDO.test(t)) return null;
+  const oracao = t.replace(CORTESIA_NO_FIM, '').split(/[,.!;:]+\s*/).map((o) => o.trim()).filter(Boolean).pop() ?? '';
+  if (RECUSA.test(oracao)) return 'recusou';
+  if (JA_RESOLVEU.test(oracao)) return 'ja-resolveu';
   return null;
 }
 
-/** O desfecho que as falas do paciente DEPOIS da oferta mostram (a primeira que for clara), ou null. */
+/**
+ * O desfecho que as falas do paciente DEPOIS da oferta mostram: vale a ÚLTIMA fala clara, e só se depois dela o paciente não voltou a pedir para marcar.
+ * As falas vêm da mais antiga para a mais nova.
+ */
 export function desfechoNasFalas(falas: ReadonlyArray<string | null | undefined>): DesfechoDaConversa | null {
-  for (const f of falas) {
-    const l = leituraDaFala(f);
-    if (l === 'recusou') return { codigo: 'recusou', texto: 'o paciente disse depois da oferta que não quer / desistiu' };
-    if (l === 'ja-resolveu') return { codigo: 'ja-resolveu', texto: 'o paciente disse depois da oferta que já marcou / já resolveu' };
+  for (let i = falas.length - 1; i >= 0; i--) {
+    const l = leituraDaFala(falas[i]);
+    if (!l) continue;
+    if (falas.slice(i + 1).some((f) => VOLTOU_A_QUERER.test((f ?? '').toLowerCase()))) return null;
+    return l === 'recusou'
+      ? { codigo: 'recusou', texto: 'o paciente disse depois da oferta que não quer / desistiu' }
+      : { codigo: 'ja-resolveu', texto: 'o paciente disse depois da oferta que já marcou / já resolveu' };
   }
   return null;
 }
 
 // ── O que foi oferecido ───────────────────────────────────────────────────────────────────────────────────────────
 
-const DIA_DA_SEMANA = /(segunda|ter[çc]a|quarta|quinta|sexta|s[áa]bado|domingo)(-feira)?|amanh[ãa]|hoje/i;
-const DATA = /\b\d{1,2}\/\d{1,2}\b/;
+// «segunda consulta», «quarta vez» não são dia da semana; a borda de palavra impede achar «sexta» dentro de outra palavra
+const DIA_DA_SEMANA = /(?<![a-zà-ú])(?:(?:segunda|ter[çc]a|quarta|quinta|sexta|s[áa]bado|domingo)(?:-feira)?(?!\s+(?:consulta|opini[ãa]o|vez|parte|sess[ãa]o|etapa|dose|op[cç][aã]o))|amanh[ãa]|hoje)(?![a-zà-ú])/gi;
+const DATA = /(?<![\d/])\d{1,2}\/\d{1,2}(?![\d/])/g;
 // a mesma família de horários que o vigia reconhece como OFERTA (`HORARIO_NA_RESPOSTA_FONTE`, agendamento-perdido-worker.ts), sem a âncora do começo
 const HORA = /\b(?:[01]?\d|2[0-3]):[0-5]\d\b|\b(?:[01]?\d|2[0-3]) ?h(?:rs?|s)?(?: ?[0-5]\d)?(?![a-zà-ú])/gi;
 
@@ -105,8 +115,9 @@ export function resumoDaOferta(texto: string | null | undefined): string | null 
     const ini = m.index ?? 0;
     // o que veio entre o horário anterior e este: dia da semana e data valem para os horários seguintes até aparecer outro
     const trecho = t.slice(fim, ini);
-    const dia = trecho.match(DIA_DA_SEMANA);
-    const data = trecho.match(DATA);
+    // o dia e a data MAIS PERTO do horário (a saudação e o aparte vêm antes: «Hoje a agenda está lotada, mas tenho amanhã às 9h» → amanhã)
+    const dia = [...trecho.matchAll(DIA_DA_SEMANA)].pop();
+    const data = [...trecho.matchAll(DATA)].pop();
     if (dia || data) {
       diaAtual = dia ? dia[0].toLowerCase() : null;
       dataAtual = data ? data[0] : null;
@@ -156,7 +167,7 @@ export interface ContextoDoAviso {
 }
 
 export interface LeituraDoBanco {
-  /** as falas do paciente DEPOIS da última oferta, da mais antiga para a mais nova (mesma conta Kommo) */
+  /** as (até 40) falas MAIS NOVAS do paciente depois da última oferta, da mais antiga para a mais nova (mesma conta Kommo) */
   falasDepois(a: { unitId: string; subdominio: string | null; leadId: string }): Promise<string[]>;
   /** o texto da resposta da IA que trouxe o horário (a última oferta), ou null */
   textoDaOferta(a: { unitId: string; leadId: string }): Promise<string | null>;
@@ -191,14 +202,15 @@ export const leituraPadrao: LeituraDoBanco = {
           and (cu.id = $2 or ($4::text is not null and cu.kommo_subdomain = $4))
           and m.role = 'user'
           and m.created_at > o.em
-        order by m.created_at asc
+        order by m.created_at desc
         limit 40`,
       leadId,
       unitId,
       HORARIO_NA_RESPOSTA_FONTE,
       subdominio,
     );
-    return linhas.map((l) => l.content ?? '');
+    // as 40 mais novas (a última fala é a mais nova de verdade), devolvidas da mais antiga para a mais nova
+    return linhas.map((l) => l.content ?? '').reverse();
   },
   async textoDaOferta({ unitId, leadId }) {
     const linhas = await prisma.$queryRawUnsafe<Array<{ texto: string | null }>>(
