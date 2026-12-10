@@ -11,6 +11,7 @@ import { caixasDaAutomacao, contaDaUnidade } from './chatwoot-unidades.js';
 import { contaChatwootDoAmbiente } from '../mcp-remoto/chatwoot.js';
 import { estadoDoReceptor, ID_IA, rodarSofia } from './chatwoot-ia.js';
 import { souOLider } from './chatwoot-sofia-retomada-worker.js';
+import { comTurnoEmAndamento } from './turnos-em-andamento.js';
 import { ID_ESPERA_PERDIDA, TIPO_DA_ESPERA_PERDIDA, varrerEsperaPerdida, type DepsDaEsperaPerdida, type ResultadoDaMarca, type ResumoDaEspera, type UnidadeDaEspera } from './chatwoot-espera-perdida.js';
 
 /** de quanto em quanto tempo a varredura roda (a janela da mensagem é de 2 a 15 min: cabem 6 varreduras) */
@@ -77,14 +78,18 @@ export function depsReais(e: NodeJS.ProcessEnv = process.env): DepsDaEsperaPerdi
       return !!evento || !!mensagem;
     },
     marcar: (m) => marcarEspera(prisma as unknown as BancoDaEspera, m),
-    lider: souOLider,
-    rodar: (m, conta) => rodarSofia(m, conta.portas, conta.mem),
+    // depois do `stop` (perdeu a liderança ou o servidor está saindo) a varredura em andamento não começa conversa nova
+    lider: async () => !parando && (await souOLider()),
+    // o desligamento espera os turnos em andamento (turnos-em-andamento.ts): a rodada entregue por aqui não morre no meio por causa de um SIGTERM
+    rodar: (m, conta) => comTurnoEmAndamento(() => rodarSofia(m, conta.portas, conta.mem)),
   };
 }
 
 let timer: NodeJS.Timeout | null = null;
 let primeira: NodeJS.Timeout | null = null;
 let rodando = false;
+/** `stop` foi chamado: a varredura que ainda anda não atende mais ninguém */
+let parando = false;
 
 /** Uma varredura (duas nunca andam ao mesmo tempo: uma rodada da Sofia leva segundos). Nunca lança. */
 export async function varrerAgora(deps: DepsDaEsperaPerdida = depsReais()): Promise<ResumoDaEspera | null> {
@@ -103,6 +108,7 @@ export async function varrerAgora(deps: DepsDaEsperaPerdida = depsReais()): Prom
 
 export function startChatwootEsperaPerdidaWorker(): void {
   if (timer) return;
+  parando = false;
   primeira = setTimeout(() => void varrerAgora(), PRIMEIRA_MS);
   primeira.unref();
   timer = setInterval(() => void varrerAgora(), VARREDURA_DA_ESPERA_MS);
@@ -111,6 +117,7 @@ export function startChatwootEsperaPerdidaWorker(): void {
 }
 
 export function stopChatwootEsperaPerdidaWorker(): void {
+  parando = true;
   if (timer) clearInterval(timer);
   if (primeira) clearTimeout(primeira);
   timer = null;

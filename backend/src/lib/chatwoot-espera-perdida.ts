@@ -39,7 +39,7 @@ import { logger } from './logger.js';
 import { ETIQUETA_SOFIA_ATENDENDO } from './chatwoot-sofia-atendendo.js';
 import { motivoDeNaoResponder } from './chatwoot-sofia.js';
 import { ultimaPublicaDoPaciente } from './chatwoot-sofia-parou.js';
-import { falasDaConversa, type Desfecho, type MemoriaDaIa, type MensagemDoPaciente, type PortasDaIa } from './chatwoot-ia.js';
+import { ESPERA_SOFIA_MS, falasDaConversa, type Desfecho, type MemoriaDaIa, type MensagemDoPaciente, type PortasDaIa } from './chatwoot-ia.js';
 
 export const ID_ESPERA_PERDIDA = 'chatwoot-espera-perdida';
 /** `sofia_evento.tipo` das marcas desta varredura (a tela do Registro, o painel e a vigia «Sofia parou» não as usam) */
@@ -51,12 +51,20 @@ export const NOME_VELHA_DEMAIS = 'velha-demais';
 export const IDADE_MINIMA_MS = 2 * 60_000;
 /** passou disto, resposta é pior que nenhuma */
 export const IDADE_MAXIMA_MS = 15 * 60_000;
+/**
+ * A rodada desta mensagem só roda DEPOIS do timer de 60 s; uma linha do Registro mais nova que a mensagem mas anterior a isto é de uma rodada ANTERIOR que ainda estava pensando quando o
+ * paciente escreveu (termina em `mudou`, ou grava a resposta da fala velha): não prova que a espera DESTA mensagem foi cumprida. 10 s a menos que o timer cobrem o arredondamento do `created_at`
+ * (segundos) e o relógio. LIMITE: uma rodada anterior que ainda esteja pensando 50 s depois da mensagem seguinte tira a conversa da lista.
+ */
+export const FOLGA_DA_RODADA_ANTERIOR_MS = ESPERA_SOFIA_MS - 10_000;
 /** conversas ATENDIDAS por varredura */
 export const POR_VARREDURA = 5;
 /** conversas lidas (mensagens) por varredura */
 export const LEITURAS_POR_VARREDURA = 40;
 /** quanto tempo uma conversa lida e sem nada a fazer (mesma atividade no Chatwoot) fica sem ser relida */
 export const MEMORIA_DO_DESCARTE_MS = 10 * 60_000;
+/** o que depende da conversa (pausa, etiqueta) e pode mudar sem mexer na atividade: memória curta, só para não reler a conversa a cada varredura */
+export const MEMORIA_DO_QUE_MUDA_MS = 4 * 60_000;
 
 export interface UnidadeDaEspera {
   slug: string;
@@ -145,8 +153,9 @@ export async function varrerEsperaPerdida(deps: DepsDaEsperaPerdida): Promise<Re
     }
     r.candidatas = candidatas.length;
     if (!candidatas.length) return r;
-    // quem espera há mais tempo (menor atividade) primeiro
-    candidatas.sort((a, b) => a.atividade - b.atividade);
+    // quem espera há mais tempo (menor atividade) primeiro; sem a atividade (0 = o Chatwoot não disse) vai para o fim, não para a frente
+    const chaveDaOrdem = (c: Candidata) => c.atividade || Number.MAX_SAFE_INTEGER;
+    candidatas.sort((a, b) => chaveDaOrdem(a) - chaveDaOrdem(b));
 
     for (const c of candidatas) {
       const agora = deps.agora();
@@ -169,9 +178,9 @@ export async function varrerEsperaPerdida(deps: DepsDaEsperaPerdida): Promise<Re
         pular('ja-conferida');
         continue;
       }
-      const descartar = (motivo: string) => {
+      const descartar = (motivo: string, por = MEMORIA_DO_DESCARTE_MS) => {
         if (descartadas.size > 5000) descartadas.clear();
-        if (c.atividade > 0) descartadas.set(descarte, agora + MEMORIA_DO_DESCARTE_MS);
+        if (c.atividade > 0) descartadas.set(descarte, agora + por);
         pular(motivo);
       };
       if (r.lidas >= LEITURAS_POR_VARREDURA) {
@@ -201,7 +210,8 @@ export async function varrerEsperaPerdida(deps: DepsDaEsperaPerdida): Promise<Re
         pular('recente'); // o timer de 60 s ainda pode estar certo; vira elegível numa varredura seguinte (não decora)
         continue;
       }
-      const desde = new Date(ultima.em);
+      // só vale linha de uma rodada que começou DEPOIS da espera desta mensagem (ver FOLGA_DA_RODADA_ANTERIOR_MS)
+      const desde = new Date(ultima.em + FOLGA_DA_RODADA_ANTERIOR_MS);
       // alguma rodada (deste ou de outro processo) já deixou linha depois da mensagem: não foi espera perdida
       let jaHouve: boolean;
       try {
@@ -228,10 +238,12 @@ export async function varrerEsperaPerdida(deps: DepsDaEsperaPerdida): Promise<Re
           pular('marca-nao-gravou');
           continue;
         }
-        if (marca === 'gravada') {
-          r.velhas++;
-          logger.warn({ unit: c.slug, conversa: c.conversa, idadeMin, mensagem: ultima.id }, `${ID_ESPERA_PERDIDA}: velha demais — não respondo (a mensagem ficou sem rodada e já passou de ${IDADE_MAXIMA_MS / 60_000} min)`);
+        if (marca !== 'gravada') {
+          descartar('ja-houve-rodada'); // outro processo chegou antes: a linha dele é a que vale
+          continue;
         }
+        r.velhas++;
+        logger.warn({ unit: c.slug, conversa: c.conversa, idadeMin, mensagem: ultima.id }, `${ID_ESPERA_PERDIDA}: velha demais — não respondo (a mensagem ficou sem rodada e já passou de ${IDADE_MAXIMA_MS / 60_000} min)`);
         descartar('velha-demais');
         continue;
       }
@@ -248,11 +260,11 @@ export async function varrerEsperaPerdida(deps: DepsDaEsperaPerdida): Promise<Re
         continue;
       }
       if (!lida.etiquetas.includes(ETIQUETA_SOFIA_ATENDENDO)) {
-        pular('sem-etiqueta');
+        descartar('sem-etiqueta', MEMORIA_DO_QUE_MUDA_MS);
         continue;
       }
       if (motivoDeNaoResponder(lida)) {
-        pular('ja-tem-gente');
+        descartar('ja-tem-gente', MEMORIA_DO_QUE_MUDA_MS);
         continue;
       }
       // as leituras levaram tempo: o paciente pode ter escrito (timer novo) ou a rodada pode ter começado
@@ -286,6 +298,13 @@ export async function varrerEsperaPerdida(deps: DepsDaEsperaPerdida): Promise<Re
       const m: MensagemDoPaciente = { conversa: c.conversa, caixa: c.caixa, slug: c.slug, audios: [], ...(ultima.id ? { mensagem: ultima.id } : {}) };
       try {
         const desfecho = await deps.rodar(m, c.conta);
+        // `ocupada`: o timer (ou o webhook) pegou a conversa entre a conferência e a rodada — é ele quem a atende; a rodada daqui não fez nada e não conta
+        if (desfecho === 'ocupada') {
+          r.atendidas--;
+          pular('ocupada-depois-da-marca');
+          logger.info({ unit: c.slug, conversa: c.conversa, idadeMin }, `${ID_ESPERA_PERDIDA}: a rodada normal pegou a conversa antes — nada a fazer aqui`);
+          continue;
+        }
         r.desfechos.push(desfecho);
         logger.info({ unit: c.slug, conversa: c.conversa, desfecho, idadeMin, mensagem: ultima.id }, `${ID_ESPERA_PERDIDA}: espera perdida — rodada entregue à Sofia`);
       } catch (err) {

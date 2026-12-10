@@ -13,6 +13,7 @@ import { aoChegar, ESPERA_SOFIA_MS, novaMemoriaDaIa, rodarSofia, type MensagemDo
 import type { EventoDaSofia } from './sofia-avaliacoes.js';
 import {
   esquecerDescartesDaEspera,
+  FOLGA_DA_RODADA_ANTERIOR_MS,
   IDADE_MAXIMA_MS,
   IDADE_MINIMA_MS,
   LEITURAS_POR_VARREDURA,
@@ -24,7 +25,7 @@ import {
   type DepsDaEsperaPerdida,
   type ResultadoDaMarca,
 } from './chatwoot-espera-perdida.js';
-import { esperaPerdidaLigada, marcarEspera, unidadesDaEspera, type BancoDaEspera, type TransacaoDaEspera } from './chatwoot-espera-perdida-worker.js';
+import { depsReais, esperaPerdidaLigada, marcarEspera, stopChatwootEsperaPerdidaWorker, unidadesDaEspera, type BancoDaEspera, type TransacaoDaEspera } from './chatwoot-espera-perdida-worker.js';
 
 const SLUG = 'doutor-hernia-parauapebas';
 /** quarta-feira, 12h em São Paulo — injetado em tudo: nada aqui lê o relógio real */
@@ -56,6 +57,8 @@ interface ConversaDoMundo {
   mensagens: any[];
   etiquetas?: string[];
   lida?: Partial<ConversaLida>;
+  /** o `last_activity_at` que a lista devolve (padrão: o da última mensagem; 0 = o Chatwoot não disse) */
+  atividade?: number;
 }
 interface Opcoes {
   /** as conversas da caixa (padrão: a 2857 com uma mensagem do paciente de 3 min) */
@@ -70,6 +73,8 @@ interface Opcoes {
   lider?: boolean;
   falha?: { lista?: boolean; mensagens?: boolean; registro?: boolean; marca?: boolean };
   sofiaFalha?: boolean;
+  /** a rodada devolve `ocupada` (o timer pegou a conversa antes) */
+  ocupada?: boolean;
 }
 
 function mundo(o: Opcoes = {}) {
@@ -134,7 +139,7 @@ function mundo(o: Opcoes = {}) {
       if (o.falha?.lista) throw new Error('Chatwoot fora');
       assert.equal(caixa, CAIXA);
       assert.equal(etiqueta, ETIQUETA_SOFIA_ATENDENDO);
-      return conversas.filter((c) => (c.etiquetas ?? [ETIQUETA_SOFIA_ATENDENDO]).includes(etiqueta)).map((c) => ({ id: c.id, atividade: Math.floor(((c.mensagens.at(-1)?.created_at ?? 0) * 1000 + 0) / 1000) }));
+      return conversas.filter((c) => (c.etiquetas ?? [ETIQUETA_SOFIA_ATENDENDO]).includes(etiqueta)).map((c) => ({ id: c.id, atividade: c.atividade ?? c.mensagens.at(-1)?.created_at ?? 0 }));
     },
   };
   const houve = (slug: string, conversa: number, desde: Date) =>
@@ -158,7 +163,7 @@ function mundo(o: Opcoes = {}) {
     },
     marcar,
     lider: async () => o.lider ?? true,
-    rodar: async (m, conta) => rodarSofia(m, conta.portas, conta.mem),
+    rodar: async (m, conta) => (o.ocupada ? 'ocupada' : rodarSofia(m, conta.portas, conta.mem)),
   };
   return { deps, portas, mem, registro, publicas, rodadasDaModelo, marcas, leituras, rel, conversas, respostasGravadas };
 }
@@ -496,4 +501,61 @@ test('as caixas varridas são as da Sofia (`chatwoot-ia`); o freio de emergênci
   assert.equal(esperaPerdidaLigada({}), true);
   assert.equal(esperaPerdidaLigada({ CHATWOOT_ESPERA_PERDIDA: '0' }), false);
   assert.equal(esperaPerdidaLigada({ CHATWOOT_ESPERA_PERDIDA: '1' }), true);
+});
+
+// ── o que o /code-review achou (10/12) ────────────────────────────────────────────────────────────
+
+test('linha de uma rodada ANTERIOR que ainda pensava quando o paciente escreveu (nos 50 s depois da mensagem) NÃO conta como a espera cumprida', async () => {
+  const msgEm = AGORA - 3 * MIN;
+  // `mudou` de uma fala velha gravado 20 s depois da mensagem nova (o deploy matou o timer da nova)
+  const w = mundo({ registro: [{ unitSlug: SLUG, conversa: CONVERSA, tipo: 'decisao', nome: 'mudou', detalhe: null, criadoEm: new Date(msgEm + 20 * SEG) }] });
+  assert.equal((await varrerEsperaPerdida(w.deps)).atendidas, 1, 'o `mudou` da rodada velha não esconde a mensagem');
+  // idem a resposta da fala velha gravada logo depois (a publicação saiu antes da mensagem, o registro veio depois)
+  const v = mundo({ respostasGravadas: [{ conversa: CONVERSA, criadoEm: new Date(msgEm + 5 * SEG) }] });
+  assert.equal((await varrerEsperaPerdida(v.deps)).atendidas, 1);
+  // a partir do momento em que o timer desta mensagem teria disparado, a linha vale
+  const dentro = mundo({ registro: [{ unitSlug: SLUG, conversa: CONVERSA, tipo: 'decisao', nome: 'mudou', detalhe: null, criadoEm: new Date(msgEm + FOLGA_DA_RODADA_ANTERIOR_MS + SEG) }] });
+  assert.equal((await varrerEsperaPerdida(dentro.deps)).atendidas, 0);
+  assert.equal(FOLGA_DA_RODADA_ANTERIOR_MS, 50_000);
+});
+
+test('`ocupada` depois da marca (o timer pegou a conversa): não conta como atendida e a rodada normal é quem cuida', async () => {
+  const w = mundo({ ocupada: true });
+  const r = await varrerEsperaPerdida(w.deps);
+  assert.deepEqual([r.atendidas, r.puladas['ocupada-depois-da-marca'], r.desfechos], [0, 1, []]);
+  assert.equal(w.publicas.length, 0);
+});
+
+test('«velha demais» que outro processo já registrou: não conta como registrada aqui', async () => {
+  const w = mundo({ conversas: [{ id: CONVERSA, mensagens: [pac(501, 20 * MIN)] }] });
+  const r = await varrerEsperaPerdida({ ...w.deps, houveRodadaDepois: async () => false, marcar: async () => 'ja-houve' });
+  assert.deepEqual([r.velhas, r.puladas['ja-houve-rodada'], r.puladas['velha-demais']], [0, 1, undefined]);
+});
+
+test('conversa sem `last_activity_at` vai para o FIM da fila (não come as leituras das novas); a que não tem o que fazer não é relida por 4 min', async () => {
+  const w = mundo({
+    conversas: [
+      { id: 5000, mensagens: [pac(801, 3 * MIN)], atividade: 0 },
+      { id: 5001, mensagens: [pac(802, 4 * MIN)] },
+    ],
+  });
+  await varrerEsperaPerdida(w.deps);
+  assert.deepEqual(
+    w.publicas.map((p) => p.conversa),
+    [5001, 5000],
+  );
+  // «já tem gente»: lida uma vez, sem releitura nos 4 min seguintes; depois relê
+  const g = mundo({ conversas: [{ id: CONVERSA, mensagens: [pac(501, 3 * MIN)], lida: { interno: true } }] });
+  await varrerEsperaPerdida(g.deps);
+  g.rel.t += 2 * MIN;
+  await varrerEsperaPerdida(g.deps);
+  assert.equal(g.leituras.mensagens, 1);
+  g.rel.t += 3 * MIN;
+  await varrerEsperaPerdida(g.deps);
+  assert.equal(g.leituras.mensagens, 2);
+});
+
+test('depois do `stop` a varredura em andamento não atende mais ninguém (lider() passa a dizer não)', async () => {
+  stopChatwootEsperaPerdidaWorker();
+  assert.equal(await depsReais({}).lider(), false);
 });
