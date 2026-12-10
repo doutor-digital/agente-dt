@@ -1976,7 +1976,7 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
     }
 
     // ROBÔ DO OUTRO LADO (R-081, chave `calar-robo-do-outro-lado`, lib/robo-do-outro-lado.ts): resposta automática de conta comercial, menu de robô ou outra IA
-    // repetindo com a nossa. Cala só com sinal forte (2 mensagens com cara de automática, ou repetição + 1 automática); desligada, nem lê o banco. Em «só no papel»
+    // repetindo com a nossa. Cala só com sinal forte (2 mensagens com cara de automática, e a de agora também); desligada, nem lê o banco. Em «só no papel»
     // só registra. Nunca derruba o atendimento.
     const robo = await portaRoboDoOutroLado({ unit, leadId });
     if (robo?.decisao.calar) {

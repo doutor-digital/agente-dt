@@ -52,17 +52,6 @@ test('o que o paciente de verdade escreve NÃO tem cara de automática (inclusiv
   }
 });
 
-test('a mesma mensagem 3 vezes em 30 minutos é repetição; 3 vezes em horas diferentes, ou 2 vezes, não é', () => {
-  const m = 'Quero saber o valor da consulta';
-  assert.equal(contarSinais([fala(m, 20), fala(m, 12), fala(m, 3)], agora).repetida, true);
-  assert.equal(contarSinais([fala(m, 200), fala(m, 120), fala(m, 3)], agora).repetida, false);
-  assert.equal(contarSinais([fala(m, 12), fala(m, 3)], agora).repetida, false);
-  // fala curta nunca conta como repetição
-  assert.equal(contarSinais([fala('oi?', 20), fala('oi?', 12), fala('oi?', 3)], agora).repetida, false);
-  // «oi, tudo?» tem 9 caracteres mas 6 letras: continua sendo fala curta
-  assert.equal(contarSinais([fala('oi, tudo?', 20), fala('oi, tudo?', 12), fala('oi, tudo?', 3)], agora).repetida, false);
-});
-
 test('a entrega dupla do webhook (mesma fala com poucos segundos de diferença) conta UMA vez', () => {
   const dupla = [{ texto: AUTO1, em: new Date(agora.getTime() - 60_000) }, { texto: AUTO1, em: new Date(agora.getTime() - 55_000) }];
   assert.equal(contarSinais(dupla, agora).automaticas, 1);
@@ -115,34 +104,11 @@ test('a fala que está chegando precisa ter o sinal: quem teve 2 automáticas na
   assert.equal(decidirRobo(contarSinais([...segunda, fala(AUTO2, 2)], agora)).calar, true);
 });
 
-test('repetição 3 vezes MAIS uma mensagem com cara de automática cala', () => {
-  const m = 'Em breve retornaremos o seu contato assim que possível';
-  const msgs = [fala(m, 20), fala(m, 12), fala(m, 3)];
-  // a própria repetida já tem cara de automática (3 mensagens) — cala pelas duas razões
-  assert.equal(decidirRobo(contarSinais(msgs, agora)).calar, true);
-  const x = 'Pode me mandar o endereço completo da clínica por favor';
-  const mista = [fala(AUTO1, 25), fala(x, 20), fala(x, 12), fala(x, 3)];
-  const s = contarSinais(mista, agora);
-  assert.equal(s.repetida, true);
-  assert.equal(s.automaticas, 1);
-  assert.equal(decidirRobo(s).calar, true);
-});
-
-test('a automática tem de estar PERTO da repetição: uma colada há 2 dias não cala quem repete a pergunta com pressa', () => {
-  const x = 'Quero saber o valor da consulta';
-  const velha = [fala(AUTO1, 2 * 24 * 60), fala(x, 10), fala(x, 6), fala(x, 2)];
-  const s = contarSinais(velha, agora);
-  assert.equal(s.repetida, true);
-  assert.equal(s.automaticas, 1);
-  assert.equal(decidirRobo(s).calar, false);
-});
-
 test('PACIENTE que pergunta «isso é mensagem automática?» e pede uma pessoa 3 vezes NÃO é calado («mensagem automática» saiu da regra)', () => {
   const pede = 'Quero falar com uma pessoa de verdade';
   const msgs = [fala('Isso é mensagem automática?', 22), fala(pede, 20), fala('é resposta automática isso?', 15), fala(pede, 12), fala(pede, 3)];
   const s = contarSinais(msgs, agora);
   assert.equal(s.automaticas, 0);
-  assert.equal(s.repetida, true); // repetiu 3 vezes, mas nada nele tem cara de automática
   assert.equal(decidirRobo(s).calar, false);
 });
 
@@ -155,32 +121,30 @@ test('PACIENTE que reclama duas vezes da «assistente virtual de vocês» NÃO �
   assert.equal(contarSinais([fala('Olá, sou a Ana, assistente virtual da clínica', 5)], agora).automaticas, 1);
 });
 
-test('REPETIÇÃO de ontem não cala: 3 vezes ontem, 1 automática hoje, e a mesma frase UMA vez hoje, é respondida', () => {
-  const x = 'Quero saber o valor da consulta de coluna';
-  const ontem = 20 * 60; // há 20 horas
-  // hoje: uma automática da conta comercial e a mesma frase, UMA vez
-  const msgs = [fala(x, ontem + 4), fala(x, ontem + 2), fala(x, ontem), fala(AUTO1, 10), fala(x, 2)];
-  const s = contarSinais(msgs, agora);
-  assert.equal(s.repetida, false, 'a de agora só aparece uma vez nos últimos 30 minutos');
-  assert.equal(s.repeticaoComAutomatica, false);
-  assert.equal(decidirRobo(s).calar, false);
+test('robô que repete a MESMA saudação automática 3 vezes cala (pela regra das 2 automáticas, não pela repetição)', () => {
+  const m = 'Em breve retornaremos o seu contato assim que possível';
+  assert.equal(decidirRobo(contarSinais([fala(m, 20), fala(m, 12), fala(m, 3)], agora)).calar, true);
 });
 
-test('REPETIÇÃO só vale nos 30 minutos da mensagem de agora: a automática de 40 minutos atrás não conta', () => {
-  const x = 'Pode me mandar o endereço completo da clínica';
-  const s = contarSinais([fala(AUTO1, 40), fala(x, 20), fala(x, 12), fala(x, 3)], agora);
-  assert.equal(s.repetida, true);
-  assert.equal(s.repeticaoComAutomatica, false);
-  assert.equal(decidirRobo(s).calar, false);
-});
-
-test('LIMITE DECLARADO: conta comercial com mensagem de ausência que repete a frase 3 vezes em 30 minutos É calada nessa mensagem; a seguinte, diferente, é respondida', () => {
-  const x = 'Preciso remarcar minha consulta de coluna';
+test('COMERCIANTE que repete o pedido 3 vezes em 30 minutos com a mensagem de ausência da conta no meio NÃO é calado (a regra de repetição foi apagada)', () => {
+  const x = 'Quero marcar consulta';
   const ausencia = 'Estamos fora do horário de atendimento, retornaremos assim que possível.';
-  const calada = contarSinais([fala(x, 25), fala(ausencia, 24), fala(x, 12), fala(x, 3)], agora);
-  assert.equal(decidirRobo(calada).calar, true);
-  const seguinte = contarSinais([fala(x, 25), fala(ausencia, 24), fala(x, 12), fala(x, 3), fala('Pode ser quinta à tarde?', 1)], agora);
-  assert.equal(decidirRobo(seguinte).calar, false);
+  const s = contarSinais([fala(x, 25), fala(ausencia, 24), fala(x, 12), fala(x, 3)], agora);
+  assert.equal(s.automaticas, 1);
+  assert.equal(decidirRobo(s).calar, false);
+  // nem com a ausência chegando depois: uma automática sozinha nunca cala
+  assert.equal(decidirRobo(contarSinais([fala(x, 25), fala(x, 12), fala(x, 3), fala(ausencia, 1)], agora)).calar, false);
+});
+
+test('o contrato não tem mais campos de repetição', () => {
+  const s = contarSinais([fala('Quero marcar consulta', 3)], agora) as unknown as Record<string, unknown>;
+  assert.deepEqual(Object.keys(s).sort(), ['automaticas', 'ultimaAutomatica']);
+});
+
+test('LIMITE QUE SOBRA: a mesma frase de conta comercial 2 vezes em 3 dias cala na segunda (a nota diz o motivo; a mensagem normal seguinte é respondida)', () => {
+  const dia = 24 * 60;
+  assert.equal(decidirRobo(contarSinais([fala(AUTO1, 2 * dia), fala(AUTO1, 5)], agora)).calar, true);
+  assert.equal(decidirRobo(contarSinais([fala(AUTO1, 2 * dia), fala(AUTO1, 60), fala('Pode ser quinta à tarde?', 1)], agora)).calar, false);
 });
 
 test('o motivo vai na nota do cartão, com o que a equipe faz', () => {
