@@ -22,8 +22,23 @@
  * JANELA DE 2 h POR CARTÃO. Depois da passagem a IA fica pausada, então as mensagens seguidas do paciente NÃO geram nova falha (nada de enxurrada).
  * O que pode repetir é a reativação automática (30 min depois do handoff, se a equipe não falou): se o modelo segue fora, o paciente que escreve de novo
  * cai na mesma passagem — sem janela seriam 2 alertas por hora para o mesmo paciente. 2 h é a mesma janela do alerta «Sofia parou» (ENTRE_AVISOS_MS):
- * a equipe é lembrada uma vez de duas em duas horas enquanto o paciente continua sem resposta, não a cada tentativa. A janela vale entre reinícios (marca no
- * banco) e entre processos; o envio recusado pela Evolution NÃO gasta a janela (a próxima queda tenta de novo).
+ * a equipe é lembrada uma vez de duas em duas horas enquanto o paciente continua sem resposta, não a cada tentativa.
+ *
+ * COMO A JANELA É GUARDADA: (1) na memória do processo, com reserva síncrona (duas quedas ao mesmo tempo no mesmo processo mandam um só); (2) no banco, pela
+ * LEITURA das marcas (`houveRecente`), que vale entre reinícios; (3) pelo ID da marca, que é `<prefixo><número da janela fixa de 2 h>`: dois processos que
+ * decidam mandar na MESMA janela fixa colidem no id e o banco recusa o segundo. O que NÃO está garantido: na virada de uma janela fixa para a outra os dois
+ * processos só se cruzam pela leitura (2), então dois processos que passem da leitura ao mesmo tempo, em cima da virada, podem mandar dois alertas — raro e
+ * inofensivo (o grupo lê duas vezes o mesmo aviso). Antes do reenvio o id levava o milissegundo e o banco NUNCA recusava o segundo: a janela entre processos
+ * dependia só da leitura (e este cabeçalho dizia o contrário).
+ *
+ * ENVIO RECUSADO PELA EVOLUTION (não saiu): a marca fica `pendente` e NÃO gasta a janela. Quem tenta de novo é a varredura `reenviarAvisosDaFalhaPendentes`
+ * (erro-passa-a-equipe-reenvio.ts, no vigia de 15 min), porque a IA já está pausada no cartão: não há «próxima queda» para repetir o alerta. Uma queda NOVA do
+ * mesmo cartão na mesma janela fixa também reabre a marca pendente (é a mesma marca) e manda.
+ *
+ * O QUE CADA MARCA SIGNIFICA (para contar): `enviado` = saiu; `incerto` = a Evolution conectou e não respondeu (pode ter saído; não repete); `pendente` = não saiu e
+ * ainda vai ser tentado; `desistido` = não saiu e não vai mais sair (velho, tentativas esgotadas, a equipe já respondeu ou outro alerta cobriu; o motivo está em
+ * `payload.motivo`); `enviando` = alguém está mandando agora. Quantos alertas SAÍRAM = marcas com id `aviso-falha-grupo:` e `estado = 'enviado'` (`incerto` é «talvez»).
+ * A marca grava `origem` = esta chave (antes gravava a do aviso à recepção, e uma contagem por origem misturava as duas automações).
  *
  * CONTEÚDO: só o nome do cartão (primeiro nome, como no aviso à recepção), a hora da passagem NO FUSO DA UNIDADE e o link do cartão. Sem telefone, sem
  * fala do paciente, sem dado clínico — e sem admitir falha técnica (nada de «IA caiu», «erro», «falha»…): o teste trava isso na constante do texto.
@@ -38,6 +53,7 @@ import {
   destinoDoAvisoClinica,
   linkDoCartao,
   marcadorNoBanco,
+  PREFIXO_DA_MARCA_DA_FALHA,
   nomeDoContatoDaConversa,
   primeiraFonteComNome,
   primeiroNome,
@@ -50,12 +66,19 @@ import { createKommoClient } from '../services/kommo.service.js';
 
 export const ID_AVISO_DA_FALHA_NO_GRUPO = 'erro-passa-a-equipe-avisa-grupo';
 
+/** O prefixo `aviso-falha-grupo:` mora em aviso-clinica-agendamento.ts (o marcador compartilhado o usa); quem importa daqui continua achando. */
+export { PREFIXO_DA_MARCA_DA_FALHA };
+
 /**
- * O prefixo do id da marca que este alerta grava (`<prefixo><instante>`). É CONTRATO: o `alerta-sem-resposta-grupo` (sem-resposta-grupo.ts) lê a marca
+ * O prefixo do id da marca que este alerta grava (`<prefixo><número da janela>`). É CONTRATO: o `alerta-sem-resposta-grupo` (sem-resposta-grupo.ts) lê a marca
  * por ele para não tocar o grupo duas vezes pelo mesmo paciente. Os dois lados usam esta função (e um teste liga os dois), então mudar o formato aqui
  * muda lá junto.
  */
-export const prefixoDaMarcaDoAviso = (unitId: string, leadId: number | string): string => `aviso-falha-grupo:${unitId}:${leadId}:`;
+export const prefixoDaMarcaDoAviso = (unitId: string, leadId: number | string): string => `${PREFIXO_DA_MARCA_DA_FALHA}${unitId}:${leadId}:`;
+
+/** O id da marca: o prefixo do cartão + o NÚMERO DA JANELA FIXA de 2 h em que o alerta nasce (determinístico: dois processos na mesma janela colidem no banco). */
+export const idDaMarcaDoAviso = (unitId: string, leadId: number | string, agora: Date): string =>
+  `${prefixoDaMarcaDoAviso(unitId, leadId)}${Math.floor(agora.getTime() / JANELA_DO_ALERTA_MS)}`;
 
 /** O mesmo cartão não recebe outro alerta dentro desta janela (justificativa no cabeçalho). */
 export const JANELA_DO_ALERTA_MS = 2 * 60 * 60_000;
@@ -114,6 +137,15 @@ const reservas = new Map<string, number>();
 const MAX_RESERVAS = 5_000;
 const jaDisseNoLog = new Set<string>();
 
+/** Guarda a reserva do cartão; passando do teto de memória, esquece as mais antigas (vale para o «só no papel» também: antes só o ligado aparava). */
+function reservar(chave: string, quando: number): void {
+  if (reservas.size >= MAX_RESERVAS && !reservas.has(chave)) for (const k of [...reservas.keys()].slice(0, MAX_RESERVAS / 5)) reservas.delete(k);
+  reservas.set(chave, quando);
+}
+
+/** Só teste: quantos cartões a memória guarda. */
+export const tamanhoDasReservasDaFalha = (): number => reservas.size;
+
 export function esquecerAlertasDaFalha(): void {
   reservas.clear();
   jaDisseNoLog.clear();
@@ -161,6 +193,9 @@ export async function avisarGrupoDaFalha(
 ): Promise<DesfechoDoAlerta> {
   const { unit, leadId } = a;
   let reservada: string | null = null;
+  /** A marca que esta chamada abriu e ainda não fechou: se algo lançar no meio, ela não pode ficar `enviando` para sempre (conta como «saiu» e nunca é tentada de novo). */
+  let marcaAberta: string | null = null;
+  let tentouEnviar = false;
   try {
     const env = deps.env ?? process.env;
     const estado = deps.estado ?? estadoDoAvisoDaFalha(unit.slug, env.ERRO_PASSA_A_EQUIPE_AVISA_GRUPO_SLUGS);
@@ -184,7 +219,7 @@ export async function avisarGrupoDaFalha(
       const chaveDoPapel = `papel|${unit.id}|${leadId}`;
       const vista = reservas.get(chaveDoPapel);
       if (vista !== undefined && agora.getTime() - vista < JANELA_DO_ALERTA_MS) return 'repetido';
-      reservas.set(chaveDoPapel, agora.getTime());
+      reservar(chaveDoPapel, agora.getTime());
       (deps.simular ?? registrarSimulacao)(unit, ID_AVISO_DA_FALHA_NO_GRUPO, {
         leadId,
         acao: 'mandaria',
@@ -211,8 +246,7 @@ export async function avisarGrupoDaFalha(
     const chave = `${unit.id}|${leadId}`;
     const antes = reservas.get(chave);
     if (antes !== undefined && agora.getTime() - antes < JANELA_DO_ALERTA_MS) return 'repetido';
-    if (reservas.size >= MAX_RESERVAS) for (const k of [...reservas.keys()].slice(0, MAX_RESERVAS / 5)) reservas.delete(k);
-    reservas.set(chave, agora.getTime());
+    reservar(chave, agora.getTime());
     reservada = chave;
 
     const marcador = deps.marcador ?? marcadorNoBanco;
@@ -226,21 +260,25 @@ export async function avisarGrupoDaFalha(
     }
 
     const texto = await montar();
-    const idDaMarca = `${prefixo}${agora.getTime()}`;
+    const idDaMarca = idDaMarcaDoAviso(unit.id, leadId, agora);
     const marca = await marcador.reivindicar(idDaMarca, {
       unitId: unit.id,
       leadId: String(leadId),
       titulo: 'AVISO À RECEPÇÃO · paciente aguardando a equipe (passagem calada)',
-      payload: { leadId },
+      // O texto fica na marca: é ele que a varredura de reenvio manda se a Evolution recusar (a IA já está pausada, não há «próxima queda»).
+      payload: { leadId, texto },
       estado: 'enviando',
+      origem: ID_AVISO_DA_FALHA_NO_GRUPO,
     });
     if (marca === 'repetido') {
       reservas.delete(chave);
       reservada = null;
       return 'repetido';
     }
+    if (marca === 'novo') marcaAberta = idDaMarca;
 
     let resultado: ResultadoDoEnvio;
+    tentouEnviar = true;
     try {
       resultado = await (deps.enviar ?? enviarPelaEvolutionComResultado)({ ...cfg, numero: destino, texto });
     } catch (err) {
@@ -251,22 +289,27 @@ export async function avisarGrupoDaFalha(
     if (resultado === 'ok') {
       logger.info({ unit: unit.slug, leadId }, `${ID_AVISO_DA_FALHA_NO_GRUPO}: alerta enviado ao grupo da recepção`);
       if (marca === 'novo') await marcador.concluir(idDaMarca, 'enviado');
+      marcaAberta = null;
       return 'enviado';
     }
     if (resultado === 'recusado') {
-      // Não saiu: devolve a janela para a próxima queda tentar de novo.
+      // Não saiu: devolve a janela (uma queda nova do cartão tenta de novo) e deixa a marca pendente (a varredura de reenvio tenta mesmo sem queda nova).
       reservas.delete(chave);
       reservada = null;
       if (marca === 'novo') await marcador.concluir(idDaMarca, 'pendente');
-      logger.warn({ unit: unit.slug, leadId }, `${ID_AVISO_DA_FALHA_NO_GRUPO}: a Evolution recusou o alerta — o paciente segue sem aviso à recepção`);
+      marcaAberta = null;
+      logger.warn({ unit: unit.slug, leadId }, `${ID_AVISO_DA_FALHA_NO_GRUPO}: a Evolution recusou o alerta — a marca fica pendente e o vigia tenta de novo`);
       return 'recusado';
     }
     // Conectou e ficou sem resposta: pode ter saído; não repete.
     if (marca === 'novo') await marcador.concluir(idDaMarca, 'incerto');
+    marcaAberta = null;
     logger.warn({ unit: unit.slug, leadId }, `${ID_AVISO_DA_FALHA_NO_GRUPO}: envio sem resposta — pode ter saído, não repito`);
     return 'incerto';
   } catch (err) {
     if (reservada) reservas.delete(reservada);
+    // Já tentou mandar e o erro veio depois: pode ter saído (`incerto`, não repete). Não tentou: nada saiu (`pendente`, o vigia manda).
+    if (marcaAberta) await (deps.marcador ?? marcadorNoBanco).concluir(marcaAberta, tentouEnviar ? 'incerto' : 'pendente').catch(() => undefined);
     logger.warn({ err: String(err), unit: unit.slug, leadId }, `${ID_AVISO_DA_FALHA_NO_GRUPO}: falhou ao avisar o grupo — o turno e a nota no cartão seguem`);
     return 'falhou';
   }

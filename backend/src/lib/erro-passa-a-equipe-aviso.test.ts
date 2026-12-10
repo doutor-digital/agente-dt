@@ -8,7 +8,10 @@ import {
   avisarGrupoDaFalha,
   esquecerAlertasDaFalha,
   horaNaUnidade,
+  idDaMarcaDoAviso,
+  prefixoDaMarcaDoAviso,
   simularAlertaDaPassagem,
+  tamanhoDasReservasDaFalha,
   textoDoAlerta,
   type DepsDoAlertaDaFalha,
 } from './erro-passa-a-equipe-aviso.js';
@@ -38,17 +41,21 @@ const AGORA = new Date('2026-12-09T17:05:00Z'); // 14:05 em São Paulo
 const FALA_DE_FALHA = /\b(ia\s+caiu|caiu|erro|falha|falhou|instabilidade|bug|t[eé]cnic[ao]|fora\s+do\s+ar|n[ãa]o\s+conseguiu|panes?)\b/i;
 
 function marcadorFalso(opcoes: { recente?: boolean } = {}) {
-  const chamadas = { houveRecente: 0, reivindicar: [] as string[], concluir: [] as Array<[string, string]> };
-  const marcas = new Set<string>();
+  const chamadas = { houveRecente: 0, reivindicar: [] as string[], dados: [] as Array<Record<string, unknown>>, concluir: [] as Array<[string, string]> };
+  // id → estado, como no banco: id repetido é recusado (P2002), MENOS marca `pendente`, que o primeiro a pegar reabre (é o que o marcador do banco faz).
+  const marcas = new Map<string, string>();
   const m: Marcador = {
-    async reivindicar(id) {
+    async reivindicar(id, a) {
       chamadas.reivindicar.push(id);
-      if (marcas.has(id)) return 'repetido';
-      marcas.add(id);
+      chamadas.dados.push(a);
+      if (marcas.has(id)) return a.estado === 'enviando' && (await m.pegar(id)) ? 'novo' : 'repetido';
+      marcas.set(id, a.estado);
       return 'novo';
     },
-    async pegar() {
-      return false;
+    async pegar(id) {
+      if (marcas.get(id) !== 'pendente') return false;
+      marcas.set(id, 'enviando');
+      return true;
     },
     async houveRecente() {
       chamadas.houveRecente++;
@@ -56,6 +63,7 @@ function marcadorFalso(opcoes: { recente?: boolean } = {}) {
     },
     async concluir(id, estado) {
       chamadas.concluir.push([id, estado]);
+      marcas.set(id, estado);
     },
     async pendentes() {
       return [];
@@ -365,4 +373,95 @@ test('a chave está no catálogo como o João pediu: por unidade, nasce desligad
   assert.equal(a.risco, 'manda-mensagem');
   assert.match(a.pegadinha ?? '', /ORDEM PARA LIGAR/);
   assert.ok(automacaoPorId(ID_ERRO_PASSA_A_EQUIPE), 'a chave da passagem continua no catálogo');
+});
+
+// ── o reenvio mexeu na marca, não no caminho feliz ──────────────────────────────────────────────────
+
+test('CAMINHO FELIZ igual ao de antes: UM envio, para o grupo, com o texto aprovado e a marca terminando «enviado» (nada de pendente, nada de segundo envio)', async () => {
+  const t = montar();
+  assert.equal(await avisarGrupoDaFalha({ unit, leadId: LEAD }, t.deps), 'enviado');
+  assert.deepEqual(t.enviados, [
+    {
+      url: 'https://evolucao.exemplo/message/sendText/instancia',
+      header: 'apikey',
+      valor: 'segredo',
+      numero: GRUPO,
+      texto: '🔔 *Paciente aguardando a equipe*\nMaria\nA Sofia passou esta conversa para vocês às 14:05. O paciente ainda não teve resposta.\nCartão: https://clinicamodelo.kommo.com/leads/detail/4242',
+    },
+  ]);
+  assert.equal(t.marcador.chamadas.reivindicar.length, 1);
+  assert.deepEqual(t.marcador.chamadas.concluir.map((c) => c[1]), ['enviado']);
+  assert.equal(t.simulacoes.length, 0);
+});
+
+test('a marca é do ALERTA DA FALHA (origem própria, não a do aviso à recepção), guarda o texto para o reenvio e tem id determinístico por cartão e janela', async () => {
+  const t = montar();
+  await avisarGrupoDaFalha({ unit, leadId: LEAD }, t.deps);
+  const dados = t.marcador.chamadas.dados[0] as { origem?: string; payload: { leadId: number; texto: string }; estado: string };
+  assert.equal(dados.origem, 'erro-passa-a-equipe-avisa-grupo');
+  assert.equal(dados.estado, 'enviando');
+  assert.equal(dados.payload.leadId, LEAD);
+  assert.equal(dados.payload.texto, t.enviados[0].texto, 'o que fica na marca é o que foi enviado');
+  assert.equal(t.marcador.chamadas.reivindicar[0], idDaMarcaDoAviso(unit.id, LEAD, AGORA));
+  assert.ok(t.marcador.chamadas.reivindicar[0].startsWith(prefixoDaMarcaDoAviso(unit.id, LEAD)), 'o prefixo (contrato com o alerta de 15 min) não mudou');
+});
+
+test('o id da marca: mesmo cartão na mesma janela de 2 h = MESMO id (o banco recusa o segundo, entre processos); outra janela ou outro cartão = id diferente', () => {
+  const a = idDaMarcaDoAviso('u1', 10, new Date('2026-12-09T20:00:01Z'));
+  assert.equal(a, idDaMarcaDoAviso('u1', 10, new Date('2026-12-09T20:00:02Z')), 'dois processos no mesmo instante (milissegundos diferentes) colidem');
+  assert.equal(a, idDaMarcaDoAviso('u1', 10, new Date('2026-12-09T21:59:59Z')), 'a janela fixa vai de 2 h em 2 h');
+  assert.notEqual(a, idDaMarcaDoAviso('u1', 10, new Date(new Date('2026-12-09T20:00:01Z').getTime() + JANELA_DO_ALERTA_MS)));
+  assert.notEqual(a, idDaMarcaDoAviso('u1', 11, new Date('2026-12-09T20:00:01Z')));
+  assert.notEqual(a, idDaMarcaDoAviso('u2', 10, new Date('2026-12-09T20:00:01Z')));
+});
+
+test('DOIS PROCESSOS (memória zerada entre eles) decidindo mandar ao mesmo tempo: o id repetido faz o banco recusar o segundo — um só alerta', async () => {
+  const t = montar();
+  const processoB = async () => {
+    esquecerAlertasDaFalha(); // outro processo não vê a reserva em memória deste
+    return avisarGrupoDaFalha({ unit, leadId: LEAD }, t.deps);
+  };
+  assert.equal(await avisarGrupoDaFalha({ unit, leadId: LEAD }, t.deps), 'enviado');
+  t.avancar(5); // milissegundos depois: antes do reenvio o id mudava e o banco deixava passar
+  assert.equal(await processoB(), 'repetido');
+  assert.equal(t.enviados.length, 1);
+});
+
+test('erro DEPOIS de a marca ser aberta não a deixa «enviando» (que contaria como enviado e nunca seria tentada): antes do envio vira pendente, depois do envio vira incerto', async () => {
+  // o envio saiu e a marca não conseguiu ser fechada como «enviado»: pode ter saído, não repete
+  const a = montar();
+  let primeira = true;
+  a.deps.marcador = {
+    ...a.marcador.m,
+    concluir: async (id, estado) => {
+      a.marcador.chamadas.concluir.push([id, estado]);
+      if (primeira) {
+        primeira = false;
+        throw new Error('banco caiu ao fechar a marca');
+      }
+    },
+  };
+  assert.equal(await avisarGrupoDaFalha({ unit, leadId: LEAD }, a.deps), 'falhou');
+  assert.deepEqual(a.marcador.chamadas.concluir.map((c) => c[1]), ['enviado', 'incerto']);
+  assert.equal(a.enviados.length, 1);
+});
+
+test('o «só no papel» também tem teto de memória (a lista de cartões não cresce sem limite)', async () => {
+  const t = montar({ estado: 'seco' });
+  for (let i = 1; i <= 5_200; i++) await avisarGrupoDaFalha({ unit, leadId: i }, t.deps);
+  assert.ok(tamanhoDasReservasDaFalha() <= 5_000, `ficou com ${tamanhoDasReservasDaFalha()} cartões na memória`);
+  assert.equal(t.enviados.length, 0);
+  assert.equal(t.simulacoes.length, 5_200, 'o teto de memória não cala o «mandaria»');
+});
+
+test('as duas pegadinhas do catálogo (a passagem e o handoff calado) dizem a ORDEM: ligar a passagem calada sem o alerta deixa o paciente sem NADA', async () => {
+  const { automacaoPorId } = await import('./automacoes.js');
+  for (const id of ['erro-passa-a-equipe', 'handoff-calado']) {
+    const a = automacaoPorId(id);
+    assert.ok(a, id);
+    assert.match(a.pegadinha ?? '', /erro-passa-a-equipe-avisa-grupo/, `${id} cita o alerta`);
+    assert.match(a.pegadinha ?? '', /sem NADA/, `${id} diz o que acontece sem o alerta`);
+  }
+  // e a do alerta não diz mais que «a marca conta quantos saíram»
+  assert.doesNotMatch(automacaoPorId('erro-passa-a-equipe-avisa-grupo')?.pegadinha ?? '', /é o que conta quantos saíram/);
 });
