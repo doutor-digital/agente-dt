@@ -9,9 +9,9 @@ import { _esquecerOBancoParaTeste, _semearParaTeste } from './automacoes-estado.
 import { carregarFunis } from './franquia-sync-worker.js';
 import type { FranquiaDaLista, KommoDaLista } from './resgate-lista-fontes.js';
 import type { KommoLead } from '../services/kommo.service.js';
-import { _limparMemoriaDaCarga, confFaltouNoRh, DIAS_COM_O_CORPO, ehDoutorHernia, ksDasListas, estadoDaLista, limitesDaLista, podarCorposAntigos, rodarCarga, secoNoFormatoNovo, type ArmazemDoDia, type DepsDaCarga, type LinhaDoDia, type Modo, type Situacao } from './resgate-lista-worker.js';
+import { _limparMemoriaDaCarga, confFaltouNoRh, DIAS_COM_O_CORPO, ehDoutorHernia, chavesDasListas, estadoDaLista, limitesDaLista, podarCorposAntigos, rodarCarga, secoNoFormatoNovo, type ArmazemDoDia, type DepsDaCarga, type LinhaDoDia, type Modo, type Situacao } from './resgate-lista-worker.js';
 import { GravacaoIncerta, type RhDaLista } from './resgate-lista-rh.js';
-import { JANELA_SEM_REPETIR_DIAS, mapaDeUnidades, type Candidato, type LinhaDoRh } from './resgate-lista.js';
+import { JANELA_SEM_REPETIR_DIAS, chaveDaJanela, mapaDeUnidades, type Candidato, type LinhaDoRh } from './resgate-lista.js';
 import type { Coleta } from './resgate-lista-fontes.js';
 
 // 02/12/2026 07:00 em Brasília
@@ -41,7 +41,7 @@ function armazemFalso() {
     },
     async jaListados(unitId, modo, desdeODia, antesDoDia) {
       const vale = modo === 'seco' ? ['pronta'] : ['gravado', 'ja_gravado'];
-      return ksDasListas(linhas.filter((l) => l.unitId === unitId && l.modo === modo && vale.includes(l.situacao) && l.dia >= desdeODia && l.dia < antesDoDia && l.json).map((l) => l.json));
+      return chavesDasListas(linhas.filter((l) => l.unitId === unitId && l.modo === modo && vale.includes(l.situacao) && l.dia >= desdeODia && l.dia < antesDoDia && l.json).map((l) => l.json));
     },
     async limparCorposAntes(dia) {
       let n = 0;
@@ -716,14 +716,14 @@ test('FILTRO: o seco não esconde gente do ligado (ninguém viu o seco) e o liga
   const armazem = armazemFalso();
   const { d } = deps({ estado: 'ligado', rh, armazem });
   // um seco de ontem com as 3 pessoas (já guardado, com corpo) e uma lista que falhou, com corpo, anteontem
-  const corpo = { leads: CANDIDATOS.map((c) => ({ k: c.k })) };
+  const corpo = { leads: CANDIDATOS.map((c) => ({ k: c.k, g: 'B' })) };
   armazem.linhas.push({ id: 'seco-d1', unitId: unit.id, unidade: 'porto', dia: '2026-12-01', modo: 'seco', situacao: 'pronta', atualizadoEm: new Date('2026-12-01T10:00:00Z'), json: corpo });
   armazem.linhas.push({ id: 'lig-falhou', unitId: unit.id, unidade: 'porto', dia: '2026-11-30', modo: 'ligado', situacao: 'falhou', atualizadoEm: new Date('2026-11-30T10:00:00Z'), json: corpo });
   await rodarCarga(unit, d);
   assert.deepEqual(ks(rh.escritas[0]), ['1001', '1002', 'crm:9001']); // o seco de ontem e a falha não escondem ninguém
   // no seco o filtro vale com o histórico do seco: 02/12 em seco (outra unidade do mesmo teste não existe; usa a mesma com outro estado)
   const seco = deps({ estado: 'seco', armazem: armazemFalso() });
-  seco.armazem.linhas.push({ id: 'seco-d1', unitId: unit.id, unidade: 'porto', dia: '2026-12-01', modo: 'seco', situacao: 'pronta', atualizadoEm: new Date('2026-12-01T10:00:00Z'), json: { leads: [{ k: '1001' }] } });
+  seco.armazem.linhas.push({ id: 'seco-d1', unitId: unit.id, unidade: 'porto', dia: '2026-12-01', modo: 'seco', situacao: 'pronta', atualizadoEm: new Date('2026-12-01T10:00:00Z'), json: { leads: [{ k: '1001', g: 'A' }] } });
   await rodarCarga(unit, seco.d);
   const json = seco.armazem.linhas.find((l) => l.dia === '2026-12-02')!.json as { leads: Array<{ k: string }> };
   assert.deepEqual(json.leads.map((l) => l.k).sort(), ['1002', 'crm:9001']);
@@ -759,7 +759,11 @@ test('FILTRO: sem conseguir ler as listas anteriores a rodada FALHA (não lista 
   assert.equal(rh.escritas.length, 1);
 });
 
-test('FILTRO: a janela cabe nos dias em que o corpo da lista fica guardado, e `ksDasListas` lê só o id (corpo torto é ignorado)', () => {
+test('FILTRO: a janela cabe nos dias em que o corpo da lista fica guardado, e `chavesDasListas` lê só o id e o tipo (corpo torto é ignorado)', () => {
   assert.ok(JANELA_SEM_REPETIR_DIAS <= DIAS_COM_O_CORPO);
-  assert.deepEqual([...ksDasListas([{ leads: [{ k: '1', n: 'Ana Teste', t: '5563999990001' }, { k: 'crm:2' }, { n: 'sem k' }, null, { k: 3 }] }, null, 'x', {}, { leads: 'não é lista' }])].sort(), ['1', 'crm:2']);
+  const chaves = chavesDasListas([{ leads: [{ k: '1', g: 'A', n: 'Ana Teste', t: '5563999990001' }, { k: 'crm:2', g: 'CONF' }, { k: '5' }, { n: 'sem k' }, null, { k: 3 }] }, null, 'x', {}, { leads: 'não é lista' }]);
+  assert.deepEqual([...chaves].sort(), ['CONF:crm:2', 'R:1', 'R:5']);
+  assert.equal(chaveDaJanela('7', 'B'), chaveDaJanela('7', 'A')); // A, B e C são a mesma classe (resgate)
+  assert.notEqual(chaveDaJanela('7', 'B'), chaveDaJanela('7', 'FALTOU'));
+  assert.notEqual(chaveDaJanela('7', 'CONF'), chaveDaJanela('7', 'FALTOU'));
 });

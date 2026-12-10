@@ -39,6 +39,11 @@ export const MAXIMO_PADRAO = 150;
  * TEM de caber nos dias em que o corpo das listas fica guardado (`DIAS_COM_O_CORPO`, no worker): o filtro lê esse corpo.
  */
 export const JANELA_SEM_REPETIR_DIAS = 30;
+/**
+ * A chave do filtro. Resgate (A, B, C) é UMA classe só: quem esteve como A e hoje é B é a mesma pessoa a recuperar (229 casos em 9 listas). CONF e FALTOU são classes À PARTE, porque
+ * o fato é novo: quem foi lembrado do resgate e depois marcou (CONF), ou foi CONF e faltou (FALTOU), não pode ser calado por ter estado na lista antes (21 casos nas mesmas 9 listas).
+ */
+export const chaveDaJanela = (k: string, g: string | null | undefined): string => `${g === 'CONF' || g === 'FALTOU' ? g : 'R'}:${k}`;
 /** Um corpo maior que isto não vai ao RH (o painel carrega a linha inteira): corta o fim da lista. */
 export const TAMANHO_MAXIMO_DO_CORPO = 60_000; // em bytes
 
@@ -336,7 +341,7 @@ export interface EntradaDaMontagem {
   maximoConf?: number;
   /** o CONF só vai até hoje + isto (dias); mais longe é a mesma consulta, mas de outro dia: não é desta lista */
   confDias?: number;
-  /** os `k` de quem esteve na lista desta unidade dentro de `JANELA_SEM_REPETIR_DIAS`: não entram (o filtro roda ANTES do teto, para a gente nova ocupar a vaga) */
+  /** `chaveDaJanela(k, g)` de quem esteve na lista desta unidade dentro de `JANELA_SEM_REPETIR_DIAS`: não entra de novo no mesmo tipo de lista (o filtro roda ANTES do teto, para a gente nova ocupar a vaga) */
   jaListados?: ReadonlySet<string>;
 }
 
@@ -376,8 +381,8 @@ export function montarLista(e: EntradaDaMontagem): { corpo: CorpoDaLista; contag
       descartes.bloqueado++;
       continue;
     }
-    // já esteve nesta lista dentro da janela: fica de fora (antes do teto, para quem é novo ocupar a vaga). Sem exceção: nada nos dados diz «algo novo» de forma confiável.
-    if (jaListados.has(c.k)) {
+    // já esteve nesta lista, do mesmo tipo (resgate, CONF ou FALTOU), dentro da janela: fica de fora (antes do teto, para quem é novo ocupar a vaga)
+    if (jaListados.has(chaveDaJanela(c.k, ORIGENS[c.origem].g))) {
       jaListadosFora++;
       continue;
     }
@@ -476,7 +481,7 @@ function auditar(itens: ReadonlyArray<{ lead: LeadDaLista; p: Preparado }>, agor
     if (agValido(l.ag) && Math.abs(diasEntre(hojeLocal, l.ag.slice(0, 10))) > AG_LIMITE_DIAS) a.agMaisDe120Dias++;
     if (l.g === 'CONF' && (!agValido(l.ag) || l.ag <= agoraLocal)) a.confPassada++;
     if (p.c.naoChamar) a.bloqueadosNaLista++;
-    if (jaListados.has(l.k)) a.jaListadosNaLista++;
+    if (jaListados.has(chaveDaJanela(l.k, l.g))) a.jaListadosNaLista++;
     if (l.g === 'FALTOU' && l.ag && l.df && p.c.agenda && voltouDepoisDaFalta(p.c.agenda, { ...(ultimaFalta(p.c.agenda, agoraLocal).falta ?? { idSchedule: null, categoria: null }), ag: l.ag, df: l.df })) a.faltouDeQuemVoltou++;
     // a mesma régua da montagem: sem primeiro nome não há como dizer «mesma pessoa» (duas famílias sem nome no mesmo número não são repetição)
     const nome1 = primeiroNomeNormalizado(p.c.nome);

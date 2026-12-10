@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { SPINE_STATUS } from '../services/spine.service.js';
 import {
-  HORA_DA_CARGA, JANELA_SEM_REPETIR_DIAS, MAXIMO_PADRAO, ORIGENS, TAMANHO_MAXIMO_DO_CORPO, agValido, agoraNoFuso, bloqueiosRetirados, decidirDaFranquia, diaEHoraDeBrasilia, horaDaCarga, linhaDoRh, mapaDeUnidades, montarLista, motivoSeguro, nomeParaExibir, refDaCarga, telefoneDaLista, totaisDoSeco,
+  HORA_DA_CARGA, JANELA_SEM_REPETIR_DIAS, chaveDaJanela, MAXIMO_PADRAO, ORIGENS, TAMANHO_MAXIMO_DO_CORPO, agValido, agoraNoFuso, bloqueiosRetirados, decidirDaFranquia, diaEHoraDeBrasilia, horaDaCarga, linhaDoRh, mapaDeUnidades, montarLista, motivoSeguro, nomeParaExibir, refDaCarga, telefoneDaLista, totaisDoSeco,
   type AgendamentoDaPessoa, type Candidato, type Origem,
 } from './resgate-lista.js';
 
@@ -384,7 +384,7 @@ test('decidirDaFranquia é a MESMA decisão da montagem (a coleta a usa antes de
 
 test('JANELA: quem já esteve na lista fica de fora ANTES do teto (a vaga vai para gente nova), é contado e a auditoria da lista dá zero', () => {
   assert.equal(JANELA_SEM_REPETIR_DIAS, 30);
-  const velhos = ['5001', '5002', 'crm:5003'];
+  const velhos = ['5001', '5002', 'crm:5003'].map((k) => chaveDaJanela(k, 'B'));
   const candidatos = [cand('5001', 'lead-perdido'), cand('5002', 'lead-semana'), cand('crm:5003', 'fechou-nao-iniciou'), cand('5004', 'lead-semana'), cand('5005', 'lead-semana'), cand('5006', 'lead-semana')];
   const { corpo, contagens } = montar(candidatos, { jaListados: new Set(velhos), maximo: 2 });
   assert.deepEqual(corpo.leads.map((l) => l.k).sort(), ['5004', '5005']); // os 3 velhos fora; dos 3 novos, o teto de 2 corta 1
@@ -396,10 +396,19 @@ test('JANELA: quem já esteve na lista fica de fora ANTES do teto (a vaga vai pa
   assert.equal(montar(candidatos, { jaListados: new Set() }).contagens.jaListados, 0);
 });
 
-test('JANELA: vale para todos os grupos (CONF e FALTOU também) e quem já esteve não gasta o descarte da franquia', () => {
-  const { corpo, contagens } = montar([conf('6001'), faltou('6002'), conf('6003')], { jaListados: new Set(['6001', '6002']) });
-  assert.deepEqual(corpo.leads.map((l) => l.k), ['6003']);
-  assert.equal(contagens.jaListados, 2);
-  assert.equal(contagens.descartes['sem-ag'], 0);
-  assert.equal(contagens.descartes.voltou, 0);
+test('JANELA: CONF e FALTOU repetidos saem; mas o fato novo entra (resgate → CONF, CONF → FALTOU); A e B são a mesma classe', () => {
+  // 6001 já foi CONF, 6002 já foi FALTOU: ficam de fora
+  const repetidos = montar([conf('6001'), faltou('6002'), conf('6003')], { jaListados: new Set([chaveDaJanela('6001', 'CONF'), chaveDaJanela('6002', 'FALTOU')]) });
+  assert.deepEqual(repetidos.corpo.leads.map((l) => l.k), ['6003']);
+  assert.equal(repetidos.contagens.jaListados, 2);
+  assert.equal(repetidos.contagens.descartes['sem-ag'], 0);
+  // 6001 estava na lista como resgate (B) e agora marcou: o CONF dele entra; 6002 foi CONF e agora faltou: o FALTOU entra
+  const novo = montar([conf('6001'), faltou('6002')], { jaListados: new Set([chaveDaJanela('6001', 'B'), chaveDaJanela('6002', 'CONF')]) });
+  assert.deepEqual(novo.corpo.leads.map((l) => [l.k, l.g]).sort(), [['6001', 'CONF'], ['6002', 'FALTOU']]);
+  assert.equal(novo.contagens.jaListados, 0);
+  // quem foi A e hoje seria B é a mesma pessoa a recuperar: fica de fora
+  const ab = montar([cand('6004', 'avaliou-nao-fechou')], { jaListados: new Set([chaveDaJanela('6004', 'A')]) });
+  assert.equal(ab.corpo.leads.length, 0);
+  // quem foi CONF ou FALTOU e hoje seria resgate (B) é fato novo: entra
+  assert.equal(montar([cand('6005', 'avaliou-nao-fechou')], { jaListados: new Set([chaveDaJanela('6005', 'FALTOU'), chaveDaJanela('6005', 'CONF')]) }).corpo.leads.length, 1);
 });

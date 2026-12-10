@@ -27,7 +27,7 @@ import { SpineService, somarDias } from '../services/spine.service.js';
 import { contaDoKommo, grupoDaUnidade } from './crm-compartilhado.js';
 import { camposDaConta, carregarFunis, idClientDoCartao } from './franquia-sync-worker.js';
 import {
-  AG_LIMITE_DIAS, CONF_DIAS_PADRAO, ID_RESGATE_LISTA, JANELA_SEM_REPETIR_DIAS, MAXIMO_PADRAO, ORIGENS, diaEHoraDeBrasilia, refDaCarga, horaDaCarga, linhaDoRh, mapaDeUnidades, montarLista, FUSO_DA_CARGA,
+  AG_LIMITE_DIAS, CONF_DIAS_PADRAO, ID_RESGATE_LISTA, chaveDaJanela, JANELA_SEM_REPETIR_DIAS, MAXIMO_PADRAO, ORIGENS, diaEHoraDeBrasilia, refDaCarga, horaDaCarga, linhaDoRh, mapaDeUnidades, montarLista, FUSO_DA_CARGA,
   bloqueiosRetirados, motivoSeguro, totaisDoSeco, type ContagensDaLista, type CorpoDaLista,
 } from './resgate-lista.js';
 import { coletar, type Coleta, type FranquiaDaLista, type IdClientDoCartao, type KommoDaLista } from './resgate-lista-fontes.js';
@@ -104,9 +104,9 @@ export interface ArmazemDoDia {
   /** a unidade já teve uma lista montada em seco em algum dia ANTERIOR a este? É o que «ligado» exige antes de escrever no RH (o seco de hoje, montado agora há pouco, ainda não foi conferido por ninguém) */
   temSecoPronto(unitId: string, antesDoDia: string): Promise<boolean>;
   /**
-   * Os `k` de quem JÁ ESTEVE na lista desta unidade, no mesmo modo, entre `desdeODia` (inclusive) e `antesDoDia` (exclusive). Só conta lista que chegou a quem a lê:
+   * As `chaveDaJanela(k, g)` de quem JÁ ESTEVE na lista desta unidade, no mesmo modo, entre `desdeODia` (inclusive) e `antesDoDia` (exclusive). Só conta lista que chegou a quem a lê:
    * seco = `pronta`; ligado = `gravado` e `ja_gravado` (e o corpo é o que foi ao RH, sem o CONF/FALTOU retido pela trava da Suzanne). Seco e ligado nunca se misturam:
-   * ninguém viu o seco, então ele não pode esconder gente da primeira lista ligada.
+   * ninguém viu o seco, então ele não pode esconder gente da primeira lista ligada. `incerto` e `falhou` NÃO contam (não se sabe se alguém viu; esconder por 30 dias quem ninguém viu é pior que repetir).
    */
   jaListados(unitId: string, modo: Modo, desdeODia: string, antesDoDia: string): Promise<Set<string>>;
   /** pega de volta uma linha que ficou `falhou`, `incerto` ou `gravando` velha; true = esta rodada é a dona */
@@ -121,18 +121,18 @@ export function secoNoFormatoNovo(contagens: unknown): boolean {
   return !!contagens && typeof contagens === 'object' && !Array.isArray(contagens) && 'auditoria' in contagens;
 }
 
-/** Os `k` (só o id da origem, nunca nome nem telefone) de uma pilha de corpos de lista; corpo que não tem o formato esperado é ignorado. */
-export function ksDasListas(corpos: ReadonlyArray<unknown>): Set<string> {
-  const ks = new Set<string>();
+/** As chaves do filtro (id da origem + tipo da lista; nunca nome nem telefone) de uma pilha de corpos de lista; corpo que não tem o formato esperado é ignorado. */
+export function chavesDasListas(corpos: ReadonlyArray<unknown>): Set<string> {
+  const chaves = new Set<string>();
   for (const c of corpos) {
     const leads = c && typeof c === 'object' ? (c as { leads?: unknown }).leads : null;
     if (!Array.isArray(leads)) continue;
     for (const l of leads) {
-      const k = l && typeof l === 'object' ? (l as { k?: unknown }).k : null;
-      if (typeof k === 'string' && k) ks.add(k);
+      const o = l && typeof l === 'object' ? (l as { k?: unknown; g?: unknown }) : null;
+      if (o && typeof o.k === 'string' && o.k) chaves.add(chaveDaJanela(o.k, typeof o.g === 'string' ? o.g : null));
     }
   }
-  return ks;
+  return chaves;
 }
 
 export const armazemDoDia: ArmazemDoDia = {
@@ -158,7 +158,7 @@ export const armazemDoDia: ArmazemDoDia = {
       where: { unitId, modo, situacao: { in: modo === 'seco' ? ['pronta'] : ['gravado', 'ja_gravado'] }, dia: { gte: desdeODia, lt: antesDoDia }, json: { not: Prisma.DbNull } },
       select: { json: true },
     });
-    return ksDasListas(linhas.map((l) => l.json));
+    return chavesDasListas(linhas.map((l) => l.json));
   },
   async retomar(id, situacaoAtual, atualizadoEm) {
     // só vale se NINGUÉM mexeu na linha desde que ela foi lida (situação e hora iguais): duas rodadas não retomam a mesma linha
@@ -184,8 +184,7 @@ export const armazemDoDia: ArmazemDoDia = {
 /** Quanto tempo o corpo da lista (nome e telefone de paciente) fica no banco do agente; depois só ficam as contagens. */
 export const DIAS_COM_O_CORPO = 45;
 
-// O filtro «já esteve na lista» lê o corpo guardado: a janela não pode ser maior que o prazo em que ele existe (senão o filtro esqueceria gente antes da hora).
-if (JANELA_SEM_REPETIR_DIAS > DIAS_COM_O_CORPO) throw new Error(`JANELA_SEM_REPETIR_DIAS (${JANELA_SEM_REPETIR_DIAS}) não pode passar de DIAS_COM_O_CORPO (${DIAS_COM_O_CORPO})`);
+// O filtro «já esteve na lista» lê o corpo guardado: a janela não pode ser maior que `DIAS_COM_O_CORPO` (senão o filtro esqueceria gente antes da hora). Quem garante é o teste, não um erro na subida do servidor.
 
 /** Limpa o `json` (nome e telefone) das linhas com mais de `DIAS_COM_O_CORPO` dias. NÃO apaga a linha: as contagens e a situação ficam. Melhor-esforço. */
 export async function podarCorposAntigos(agora: Date, alvo: Pick<ArmazemDoDia, 'limparCorposAntes'> = armazemDoDia): Promise<number> {
@@ -344,6 +343,7 @@ async function rodada(unit: Unit, deps: DepsDaCarga, ctx: { agora: Date; env: Pa
     jaListados = await armazem.jaListados(unit.id, modoDaLinha, somarDias(dia, -JANELA_SEM_REPETIR_DIAS), dia);
   } catch (err) {
     registrarFalha(chaveDeFalhas, agora);
+    logger.warn({ unit: unit.slug, dia, err: motivoSeguro(err) }, `${ID_RESGATE_LISTA}: não consegui ler as listas anteriores (filtro «já esteve na lista») — não monto a lista sem ele; tento de novo`);
     await armazem.concluir(linhaId, { situacao: 'falhou', motivo: `não li as listas anteriores: ${motivoSeguro(err)}` });
     throw err;
   }
