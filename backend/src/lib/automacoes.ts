@@ -1790,6 +1790,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/chatwoot-sofia-retomada.ts',
   },
   {
+    id: 'chatwoot-sofia-modelo',
+    chave: 'CHATWOOT_SOFIA_MODELO_SLUGS',
+    nome: 'Sofia do CRM escolhe e manda o modelo aprovado quando a janela de 24 h fechou',
+    oQueFaz:
+      'A cada 10 minutos procura conversas em que a Sofia (LIGADA) ficou calada por um motivo AUTOMÁTICO (cartão ativo no Kommo, Kommo fora do ar, falha, resposta sem texto, limite de respostas do dia), a última mensagem pública é do paciente, JÁ PASSOU das 24 h do WhatsApp (a retomada, que fala com texto livre, desiste em 20 h) e tem no máximo 72 h. Aí a Sofia ESCOLHE, entre os modelos de conversa APROVADOS na Meta da caixa (hoje: reengajamento, convite do método e as quatro «espera»: exame, viagem, decisão, financeiro), o que serve à conversa, e manda. A IA só devolve o NOME do modelo (lista fechada); as variáveis (primeiro nome…) vêm da MESMA regra da régua e o código confere: modelo aprovado, mesmo número de variáveis do corpo na Meta, nenhum valor vazio, e, nos modelos que citam algo que o paciente teria dito, a frase dele tem de estar na fala. Sem modelo que sirva ou sem dado: não manda e deixa a nota «🤖 Sofia: janela fechada, não achei modelo que sirva para …».',
+    pegadinha:
+      'NASCE DESLIGADA e MANDA MENSAGEM NOVA PAGA a paciente (um modelo da Meta custa por envio): por isso é a Doutor Digital que liga (console), e só depois de ler o «só no papel». Em «só no papel» grava no Registro (`sofia_evento`, tipo modelo-janela-seco) o modelo escolhido, as variáveis e o motivo, e uma linha na tela; NÃO manda, NÃO deixa nota na conversa e NÃO mexe em etiqueta, etapa nem atribuição. Só caixa de WhatsApp Cloud (a Evolution não tem janela). NÃO manda: conversa pausada, passada à equipe, interna, em tratamento, resolvida, em «Perdido» (a régua de 48/96/120 h é a dona), com etiqueta sem-follow-up, com consulta/sessão/retorno marcado, de quem pediu SAIR, com cartão ativo no Kommo, com nota de gente depois da mensagem, se a régua já mandou mensagem depois do paciente, nem com a unidade pausada (nem depois que a pausa acaba). Fora do horário da IA da unidade não manda; em ligado só entre 8h e 20h da clínica. Teto: 3 por varredura, 20 por unidade e 1 por conversa a cada 24 h, no banco e entre processos. SALDO DO KAPSO: o Chatwoot grava o modelo como enviado mesmo quando o Kapso recusa (402) e a mensagem fica sem id da Meta; por isso, se o último modelo que ela mandou (com mais de 10 min) não tem id da Meta, o DISJUNTOR abre e nenhum modelo novo sai (só um modelo de prova por hora); modelo que ficou sem entrega NÃO é reenviado. Caixa com lista de automações (a 10 de Parauapebas) só participa se esta estiver na lista dela (ops/sofia-0153-joao.sh --com chatwoot-sofia-modelo) e se os modelos da caixa estiverem aprovados na WABA dela (o prefixo vem da caixa). Só vale onde a Sofia do CRM está LIGADA.',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/chatwoot-sofia-modelo.ts',
+  },
+  {
     id: 'chatwoot-sofia-resgate',
     chave: 'CHATWOOT_SOFIA_RESGATE_SLUGS',
     nome: 'Sofia do CRM atende como resgate quem volta de «Perdido»',
