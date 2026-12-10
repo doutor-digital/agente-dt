@@ -168,6 +168,8 @@ export function contarAnexosDoTurno(mensagens: any[]): { total: number; lidos: n
 export interface MarcasDoHistorico {
   saida?: (m: any) => string | null;
   entrada?: (texto: string) => string;
+  /** a marca da Sofia, que só entra DENTRO de uma fala da clínica que mistura autores (a equipe e a Sofia seguidas, sem o paciente no meio) */
+  propria?: string;
 }
 
 /** As mensagens públicas em falas, com o mesmo lado juntado, SEM teto e sem exigir que termine no paciente (é a 1ª metade de `falasDaConversa`; o registro do contexto conta daqui quantas falas havia). */
@@ -178,6 +180,8 @@ export function juntarFalas(mensagens: any[], marcas?: MarcasDoHistorico): Fala[
   const ultimaSaida = mensagens.reduce((acc: number, m, i) => (m?.private !== true && Number(m?.message_type) === 1 && !ehMensagemDeEspera(m) ? i : acc), -1);
   const falas: Fala[] = [];
   const digitados: string[] = [];
+  // só com `marcas`: os trechos de cada fala da clínica com a marca de quem falou (a marca vai na frente no fim, quando se sabe se a fala mistura autores)
+  const trechos: Array<Array<{ marca: string | null; texto: string; digitado: string }> | null> = [];
   mensagens.forEach((m, i) => {
     const tipo = Number(m?.message_type);
     if (m?.private === true || (tipo !== 0 && tipo !== 1)) return;
@@ -195,15 +199,11 @@ export function juntarFalas(mensagens: any[], marcas?: MarcasDoHistorico): Fala[
     if (doAnexo) texto = texto ? `${texto}\n${doAnexo}` : doAnexo;
     if (!texto && temAnexo) texto = '[anexo]';
     if (!texto) return;
-    // só a chave `chatwoot-enxerga-paciente` passa `marcas` (sem elas, nada abaixo muda): a fala da equipe leva a marca de quem falou, e o que o paciente digitou perde marca igual à nossa
+    // só a chave `chatwoot-enxerga-paciente` passa `marcas` (sem elas, nada abaixo muda): o que o paciente digitou perde marca igual à nossa, e a fala da clínica guarda quem falou
+    let marca: string | null = null;
     if (marcas) {
-      if (tipo === 1) {
-        const marca = marcas.saida?.(m);
-        if (marca) {
-          texto = `${marca} ${texto}`;
-          digitado = `${marca} ${digitado}`;
-        }
-      } else if (marcas.entrada) {
+      if (tipo === 1) marca = marcas.saida?.(m) ?? null;
+      else if (marcas.entrada) {
         texto = marcas.entrada(texto);
         digitado = marcas.entrada(digitado);
       }
@@ -213,10 +213,24 @@ export function juntarFalas(mensagens: any[], marcas?: MarcasDoHistorico): Fala[
     if (ultima && ultima.role === role) {
       ultima.content += `\n${texto}`;
       digitados[digitados.length - 1] += `\n${digitado}`;
+      trechos[trechos.length - 1]?.push({ marca, texto, digitado });
     } else {
       falas.push({ role, content: texto });
       digitados.push(digitado);
+      trechos.push(marcas && tipo === 1 ? [{ marca, texto, digitado }] : null);
     }
+  });
+  // a marca de quem falou na frente de cada trecho da clínica; se a fala mistura autores (alguns com marca, a Sofia sem), a Sofia também ganha a dela: senão o trecho dela ficaria «debaixo» da marca da equipe
+  falas.forEach((f, k) => {
+    const partes = trechos[k];
+    if (!partes) return;
+    const mistura = partes.some((x) => x.marca) && partes.some((x) => !x.marca);
+    const comMarca = (x: { marca: string | null }, t: string): string => {
+      const mk = x.marca ?? (mistura ? marcas?.propria ?? null : null);
+      return mk ? `${mk} ${t}` : t;
+    };
+    f.content = partes.map((x) => comMarca(x, x.texto)).join('\n');
+    digitados[k] = partes.map((x) => comMarca(x, x.digitado)).join('\n');
   });
   // só as falas com leitura levam `digitado` (as outras: o `content` já é o que a main entregava)
   falas.forEach((f, k) => {
@@ -1087,7 +1101,8 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
   if (feitas >= TETO_SOFIA_POR_DIA) return 'teto';
   mem.rodadas.set(chaveDia, feitas + 1);
   // «O ATENDE ENXERGA O PACIENTE» (chave `chatwoot-enxerga-paciente`, por unidade e por caixa; nasce desligada): o histórico fundo com a marca de quem falou e a franquia pelo telefone
-  // (ou o aviso de que não foi possível conferir). Só LÊ e nunca lança; a porta devolve null com a chave desligada e então NADA abaixo muda (nem o prompt, nem o registro)
+  // (ou o aviso de que não foi possível conferir). Só LÊ e nunca lança; a porta devolve null com a chave desligada e então NADA abaixo muda no que a Sofia recebe nem no que ela responde (o registro do contexto, se ligado, só anota as 3 fontes novas como `desligada`)
+  // Se a porta lançar (a real nunca lança), a rodada segue como na base e o registro anota `falhou`: nesse caso o modelo NÃO recebe o aviso de agenda não conferida (defeito de montagem, não de franquia)
   let enxergaFalhou = false;
   const enxerga = p.enxergarPaciente
     ? await p.enxergarPaciente({ unit, slug: m.slug, caixa: m.caixa, conversa: m.conversa, lida, mensagens }).catch((err: unknown) => {

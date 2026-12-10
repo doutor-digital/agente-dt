@@ -23,7 +23,7 @@ import {
   type LeituraDaFranquia,
 } from './chatwoot-enxerga-paciente.js';
 import { falasDaConversa, juntarFalas } from './chatwoot-ia.js';
-import { ROTULO_EQUIPE, temRotuloDaEquipe } from './chatwoot-rotulos-da-equipe.js';
+import { ROTULO_EQUIPE, ROTULO_PROPRIO, temRotuloDaEquipe } from './chatwoot-rotulos-da-equipe.js';
 import { leituraEmCachePeloTelefone } from '../services/paciente-na-franquia.js';
 import { SPINE_STATUS, type SpineSchedule } from '../services/spine.service.js';
 import type { ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
@@ -170,7 +170,7 @@ test('o juntarFalas que lança não derruba: sem lista nova, a rodada fica com a
 
 // ── 2) quem falou ────────────────────────────────────────────────────────────────────────────────
 
-test('equipe × Sofia: a fala da equipe leva a marca, a da Sofia não, e a lista da base (que as travas leem) continua sem marca nenhuma', async () => {
+test('equipe e Sofia coladas numa fala só: cada trecho leva a sua marca, e a lista da base (que as travas leem) continua sem marca nenhuma', async () => {
   const todas = [
     { id: 1, message_type: 0, private: false, content: 'oi, quero marcar' },
     { id: 2, message_type: 1, private: false, content: 'Oi! Sou a Sofia.', ...SOFIA },
@@ -180,8 +180,8 @@ test('equipe × Sofia: a fala da equipe leva a marca, a da Sofia não, e a lista
   const { r } = await rodar(todas);
   const modelo = r.falasDoModelo!;
   assert.deepEqual(modelo.map((f) => f.role), ['user', 'assistant', 'user']);
-  assert.equal(modelo[1]!.content, `Oi! Sou a Sofia.\n${ROTULO_EQUIPE} Aqui é da recepção, tenho quinta às 8h.`);
-  assert.ok(!modelo[1]!.content.startsWith('['), 'a fala dela, sem marca');
+  // as duas falas da clínica estão coladas (sem o paciente no meio): a fala mista leva a marca da Sofia também, para a dela não ficar «debaixo» da marca da equipe
+  assert.equal(modelo[1]!.content, `${ROTULO_PROPRIO} Oi! Sou a Sofia.\n${ROTULO_EQUIPE} Aqui é da recepção, tenho quinta às 8h.`);
   const base = falasDaConversa(todas)!;
   assert.ok(base.every((f) => !temRotuloDaEquipe(f.content)), 'a base (as travas) não vê marca');
   assert.equal(base.length, modelo.length, 'a mesma estrutura de turnos');
@@ -190,6 +190,37 @@ test('equipe × Sofia: a fala da equipe leva a marca, a da Sofia não, e a lista
   assert.equal(fonte(r, 'chatwoot_autoria_das_falas')?.total, 2);
   assert.match(r.bloco!, /COMO LER O HISTÓRICO/);
   assert.match(r.bloco!, /NUNCA as escreva nas suas respostas/);
+});
+
+test('fala só da Sofia (sem a equipe junto) vai SEM marca; fala só da equipe leva a marca em cada mensagem; a mistura marca todos os trechos, na ordem', async () => {
+  const so = await rodar([
+    { id: 1, message_type: 0, private: false, content: 'oi' },
+    { id: 2, message_type: 1, private: false, content: 'Oi!', ...SOFIA },
+    { id: 3, message_type: 1, private: false, content: 'Posso ajudar?', ...SOFIA },
+    { id: 4, message_type: 0, private: false, content: 'sim' },
+  ]);
+  assert.equal(so.r.falasDoModelo![1]!.content, 'Oi!\nPosso ajudar?', 'só a Sofia: sem marca nenhuma');
+  const eq = await rodar([
+    { id: 1, message_type: 0, private: false, content: 'oi' },
+    { id: 2, message_type: 1, private: false, content: 'Bom dia.', ...EQUIPE },
+    { id: 3, message_type: 1, private: false, content: 'Tudo bem?', ...EQUIPE },
+    { id: 4, message_type: 0, private: false, content: 'sim' },
+  ]);
+  assert.equal(eq.r.falasDoModelo![1]!.content, `${ROTULO_EQUIPE} Bom dia.\n${ROTULO_EQUIPE} Tudo bem?`);
+  const mix = await rodar([
+    { id: 1, message_type: 0, private: false, content: 'oi' },
+    { id: 2, message_type: 1, private: false, content: 'Bom dia, aqui é a recepção.', ...EQUIPE },
+    { id: 3, message_type: 1, private: false, content: 'Posso ajudar com mais alguma coisa?', ...SOFIA },
+    { id: 4, message_type: 1, private: false, content: 'Qualquer coisa chame.', ...EQUIPE },
+    { id: 5, message_type: 0, private: false, content: 'sim' },
+  ]);
+  assert.equal(mix.r.falasDoModelo![1]!.content, `${ROTULO_EQUIPE} Bom dia, aqui é a recepção.\n${ROTULO_PROPRIO} Posso ajudar com mais alguma coisa?\n${ROTULO_EQUIPE} Qualquer coisa chame.`);
+  assert.match(mix.r.bloco!, /\[Sofia\]/, 'o preâmbulo explica a marca dela');
+  // sem a chave (sem `marcas`), a base junta como sempre
+  assert.equal(juntarFalas([
+    { id: 2, message_type: 1, private: false, content: 'a', ...EQUIPE },
+    { id: 3, message_type: 1, private: false, content: 'b', ...SOFIA },
+  ])[0]!.content, 'a\nb');
 });
 
 test('mensagem automática (conector sem marca) também vem marcada; conversa só com a Sofia não leva marca nem o aviso de como ler', async () => {
@@ -289,10 +320,15 @@ test('índice de telefones que ainda não está pronto NÃO prova «sem cadastro
   assert.equal(fonteDaFranquia(l, AVISO_DA_FRANQUIA_NAO_CONFERIDA, 1).detalhe, 'indice_desatualizado');
 });
 
-test('banco do índice fora do ar: aviso (não «sem cadastro»); telefone sem 8 dígitos: aviso; unidade sem franquia: nada a conferir', async () => {
+test('banco do índice fora do ar: aviso (não «sem cadastro»); telefone que não serve: sem aviso e «sem_telefone»; unidade sem franquia: nada a conferir', async () => {
   const banco = await lerFranquiaDoPaciente(unidade(16), TEL, { ...semIndice, busca: { indice: async () => { throw new Error('banco'); }, agora: AGORA } });
   assert.equal(banco.tipo, 'falhou');
-  assert.deepEqual(await lerFranquiaDoPaciente(unidade(17), '1234', semIndice), { tipo: 'falhou', porque: 'erro' });
+  // telefone que não serve (Instagram, chat do site, número curto) NÃO é falha da franquia: sem aviso, e o registro diz que não há o que conferir
+  const curto = await lerFranquiaDoPaciente(unidade(17), '1234', semIndice);
+  assert.deepEqual(curto, { tipo: 'sem_telefone' });
+  assert.deepEqual(await lerFranquiaDoPaciente(unidade(17), null, semIndice), { tipo: 'sem_telefone' });
+  assert.equal(blocoDaFranquia(curto), null, 'nenhum aviso espúrio em toda resposta');
+  assert.deepEqual(fonteDaFranquia(curto, null, 0), { situacao: 'inexistente_no_canal', detalhe: 'sem_telefone' });
   const sem = await lerFranquiaDoPaciente(unidade(18, { spineToken: null }), TEL, semIndice);
   assert.deepEqual(sem, { tipo: 'sem_franquia' });
   assert.equal(blocoDaFranquia(sem), null);

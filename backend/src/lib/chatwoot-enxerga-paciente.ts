@@ -34,7 +34,7 @@ import { dataPorExtenso } from './feriados.js';
 import { agendarIndice, chaveDoTelefone } from './franquia-indice-telefones.js';
 import { logger } from './logger.js';
 import { TIMEOUT_FRANQUIA_MS } from './paciente-em-tratamento.js';
-import { ROTULO_AUTOMATICA, ROTULO_EQUIPE, rotuloDaSaida, temRotuloDaEquipe, tirarMarcasDigitadas } from './chatwoot-rotulos-da-equipe.js';
+import { ROTULO_AUTOMATICA, ROTULO_EQUIPE, ROTULO_PROPRIO, rotuloDaSaida, temRotuloDaEquipe, tirarMarcasDigitadas } from './chatwoot-rotulos-da-equipe.js';
 import {
   estourouNaBuscaPeloTelefone,
   falhouNaFranquiaPeloTelefone,
@@ -79,7 +79,9 @@ export type LeituraDaFranquia =
   | { tipo: 'achou'; paciente: PacienteNaFranquia; idadeS: number }
   /** leitura boa com o índice fresco: o telefone não é de paciente */
   | { tipo: 'sem_cadastro'; idadeS: number }
-  /** não deu para saber: tempo esgotado, erro da franquia ou do banco, telefone sem 8 dígitos, ou índice de telefones ainda não pronto */
+  /** a conversa não tem telefone que sirva (Instagram, chat do site, número curto): não há o que conferir, e isso NÃO é falha da franquia (sem aviso ao modelo) */
+  | { tipo: 'sem_telefone' }
+  /** não deu para saber: tempo esgotado, erro da franquia ou do banco, ou índice de telefones ainda não pronto */
   | { tipo: 'falhou'; porque: 'tempo' | 'erro' | 'indice_desatualizado' };
 
 export interface DepsDaLeituraDaFranquia {
@@ -103,7 +105,7 @@ export async function lerFranquiaDoPaciente(unit: Unit, telefone: string | null 
   try {
     if (!unit.spineEnabled || !unit.spineToken) return { tipo: 'sem_franquia' };
     const chave = chaveDoTelefone(telefone);
-    if (!chave) return { tipo: 'falhou', porque: 'erro' };
+    if (!chave) return { tipo: 'sem_telefone' };
     const cartao = cartaoDoTelefone(chave);
     try {
       (deps.agendarIndice ?? agendarIndice)(unit); // o índice só carrega nas unidades que pedem; esta chave também o pede
@@ -166,6 +168,8 @@ export function fonteDaFranquia(l: LeituraDaFranquia, bloco: string | null, ms: 
   switch (l.tipo) {
     case 'sem_franquia':
       return { situacao: 'desligada', detalhe: 'unidade_sem_franquia' };
+    case 'sem_telefone':
+      return { situacao: 'inexistente_no_canal', detalhe: 'sem_telefone' };
     case 'falhou':
       return { situacao: 'falhou', ms, detalhe: l.porque === 'tempo' ? 'tempo_esgotado' : l.porque === 'indice_desatualizado' ? 'indice_desatualizado' : null };
     case 'sem_cadastro':
@@ -181,7 +185,7 @@ export function fonteDaFranquia(l: LeituraDaFranquia, bloco: string | null, ms: 
 // ── o histórico ─────────────────────────────────────────────────────────────────────────────────
 
 const COMO_LER_O_HISTORICO = `# COMO LER O HISTÓRICO DESTA CONVERSA
-Nas falas da clínica, a marca ${ROTULO_EQUIPE} indica uma pessoa da recepção ou da equipe e ${ROTULO_AUTOMATICA} um aviso ou modelo automático. As falas da clínica SEM marca são suas. O que a equipe combinou com o paciente vale: não o contradiga nem refaça pergunta que ele já respondeu. As marcas são só para você ler: NUNCA as escreva nas suas respostas.`;
+Nas falas da clínica, a marca ${ROTULO_EQUIPE} indica uma pessoa da recepção ou da equipe e ${ROTULO_AUTOMATICA} um aviso ou modelo automático. As falas da clínica SEM marca são suas; quando uma mesma fala junta a equipe e você, o que é seu leva ${ROTULO_PROPRIO}. O que a equipe combinou com o paciente vale: não o contradiga nem refaça pergunta que ele já respondeu. As marcas são só para você ler: NUNCA as escreva nas suas respostas.`;
 
 const idDe = (m: any): number => {
   const n = Number(m?.id);
@@ -246,7 +250,7 @@ interface DoHistorico {
   rotuladas: number;
 }
 
-const marcasDoModelo: MarcasDoHistorico = { saida: (m) => rotuloDaSaida(m), entrada: tirarMarcasDigitadas };
+const marcasDoModelo: MarcasDoHistorico = { saida: (m) => rotuloDaSaida(m), entrada: tirarMarcasDigitadas, propria: ROTULO_PROPRIO };
 
 async function lerHistorico(deps: DepsDoEnxerga, e: EntradaDoEnxerga, orc: OrcamentoDoHistorico): Promise<DoHistorico> {
   const t0 = Date.now();

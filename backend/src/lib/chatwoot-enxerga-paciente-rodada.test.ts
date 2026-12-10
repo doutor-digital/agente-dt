@@ -1,5 +1,5 @@
 /**
- * «O Atende enxerga o paciente», na RODADA: o que a Sofia recebe com a chave ligada, e a prova de que desligada nada muda (nem o que vai ao modelo, nem o registro),
+ * «O Atende enxerga o paciente», na RODADA: o que a Sofia recebe com a chave ligada, e a prova de que desligada nada muda (nem o que vai ao modelo, nem o que ela responde; o registro só anota as 3 fontes novas como desligada),
  * e de que a marca da equipe não sai na resposta ao paciente. Dados todos inventados.
  */
 import { test } from 'node:test';

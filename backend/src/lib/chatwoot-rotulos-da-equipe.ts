@@ -17,6 +17,9 @@
  *     paciente (`rodarSofiaDoChatwoot`, logo depois de `extrairBotoes`);
  *  3. o que o PACIENTE digita nunca carrega uma marca igual (`tirarMarcasDigitadas`): senão ele se passaria pela equipe.
  *
+ * Dentro de UMA fala da clínica que junta autores diferentes (a equipe e depois a Sofia, sem o paciente no meio), cada trecho leva a sua marca, a da Sofia com `[Sofia]`: assim a fala dela não
+ * fica «debaixo» da marca da equipe.
+ *
  * Módulo sem dependência pesada (o `chatwoot-sofia.ts` o importa): só funções puras.
  */
 import { conectoresDoRotulo } from './chatwoot-rotulo-robo.js';
@@ -25,10 +28,16 @@ export type AutorDaSaida = 'sofia' | 'equipe' | 'automatica';
 
 export const ROTULO_EQUIPE = '[Equipe da clínica]';
 export const ROTULO_AUTOMATICA = '[Mensagem automática]';
+/** Só dentro de uma fala da clínica que mistura autores (a equipe e a Sofia seguidas, sem o paciente no meio): marca o que foi dela, para a marca da equipe não cobrir a fala dela. */
+export const ROTULO_PROPRIO = '[Sofia]';
 
-/** As duas marcas, em qualquer caixa e com espaço dentro dos colchetes; com o «:» e os espaços que o modelo costuma pôr depois. */
-const MARCA = /\[\s*(?:equipe\s+da\s+cl[ií]nica|mensagem\s+autom[aá]tica)\s*\]/giu;
-const MARCA_E_SEGUINTE = /\[\s*(?:equipe\s+da\s+cl[ií]nica|mensagem\s+autom[aá]tica)\s*\][ \t]*:?[ \t]*/giu;
+/**
+ * As marcas, em qualquer caixa e com espaço dentro dos colchetes; com o «:» e os espaços que o modelo costuma pôr depois. Aceita também as formas curtas que o modelo inventa
+ * ao copiar («[Equipe]», «[Automática]»): o que é nosso e o que é variação nossa nunca sai ao paciente.
+ */
+const NOMES_DA_MARCA = '(?:equipe(?:\\s+da\\s+cl[ií]nica)?|mensagem(?:\\s+autom[aá]tica)?|autom[aá]tica|sofia)';
+const MARCA = new RegExp(`\\[\\s*${NOMES_DA_MARCA}\\s*\\]`, 'giu');
+const MARCA_E_SEGUINTE = new RegExp(`\\[\\s*${NOMES_DA_MARCA}\\s*\\][ \\t]*:?[ \\t]*`, 'giu');
 
 /**
  * A resposta que o modelo escreveu, sem nenhuma das marcas (em qualquer ponto do texto). Texto sem marca volta IGUAL (a mesma string).

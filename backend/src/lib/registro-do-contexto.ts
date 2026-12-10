@@ -89,6 +89,8 @@ export const DETALHES = [
   'sem_cadastro',
   // franquia pelo telefone: o índice de telefones da unidade ainda não está pronto ou venceu — não prova que o telefone não é de paciente, e a Sofia recebe o aviso de «não conferi»
   'indice_desatualizado',
+  // franquia pelo telefone: a conversa não tem telefone que sirva (Instagram, chat do site, número curto); não é falha, não há o que conferir
+  'sem_telefone',
 ] as const;
 export type DetalheDaFonte = (typeof DETALHES)[number];
 

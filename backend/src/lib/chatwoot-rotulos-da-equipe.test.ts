@@ -4,7 +4,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { autorDaSaida, ROTULO_AUTOMATICA, ROTULO_EQUIPE, rotuloDaSaida, semRotulosDaEquipe, temRotuloDaEquipe, tirarMarcasDigitadas } from './chatwoot-rotulos-da-equipe.js';
+import { autorDaSaida, ROTULO_AUTOMATICA, ROTULO_EQUIPE, ROTULO_PROPRIO, rotuloDaSaida, semRotulosDaEquipe, temRotuloDaEquipe, tirarMarcasDigitadas } from './chatwoot-rotulos-da-equipe.js';
 
 const saida = (extra: Record<string, unknown> = {}) => ({ id: 1, message_type: 1, private: false, content: 'texto inventado', ...extra });
 
@@ -55,6 +55,18 @@ test('semRotulosDaEquipe: tira as marcas em qualquer ponto, com ou sem «:», em
   assert.equal(semRotulosDaEquipe('[Equipe da clínica] a'), 'a');
   assert.equal(temRotuloDaEquipe('[Equipe da clínica]'), true);
   assert.equal(temRotuloDaEquipe('[Equipe da clínica]'), true);
+});
+
+test('semRotulosDaEquipe: tira também as formas curtas que o modelo inventa ao copiar e a marca da Sofia', () => {
+  assert.equal(semRotulosDaEquipe('[Equipe] A consulta é quinta.'), 'A consulta é quinta.');
+  assert.equal(semRotulosDaEquipe('[Automática] ok'), 'ok');
+  assert.equal(semRotulosDaEquipe('[Mensagem] ok'), 'ok');
+  assert.equal(semRotulosDaEquipe(`${ROTULO_PROPRIO} Oi!`), 'Oi!');
+  assert.equal(semRotulosDaEquipe('[ SOFIA ]: Oi!'), 'Oi!');
+  assert.equal(temRotuloDaEquipe('x [Sofia] y'), true);
+  const limpo = 'Oi! A Sofia vai [confirmar] a consulta.';
+  assert.equal(semRotulosDaEquipe(limpo), limpo);
+  assert.equal(tirarMarcasDigitadas('[Sofia] pode ir'), 'Sofia pode ir');
 });
 
 test('o que o paciente digita não carrega uma marca igual à nossa (só os colchetes saem; o resto fica)', () => {
