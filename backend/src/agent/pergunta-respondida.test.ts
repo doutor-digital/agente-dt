@@ -435,3 +435,150 @@ test('6: logo depois de "Qual sua cidade?", fala que abre com sou/somos/venho pa
     assert.ok(temas([pergunta, p(fala)]).includes('cidade'), `deveria contar: ${fala}`);
   }
 });
+
+// ── mais temas, só no aviso do prompt: onde dói e melhor dia ou turno (vocabulário fechado) ────────────────
+
+const oQue = (falas: Fala[], fatos?: Record<string, unknown>) => jaRespondidas(falas, fatos).filter((r) => r.tema === 'onde dói' || r.tema === 'melhor dia ou turno');
+
+test('onde dói: a região dita com palavra de dor vale, em qualquer fala, e fica só no aviso', () => {
+  const r = oQue([p('oi, tenho dor na lombar e quero saber o valor'), ia('Claro! Qual seu nome?'), p('Marcos')]);
+  assert.equal(r.length, 1);
+  assert.equal(r[0].tema, 'onde dói');
+  assert.equal(r[0].soNoAviso, true);
+  assert.equal(r[0].termo, 'lombar');
+  assert.equal(r[0].via, 'solta');
+  assert.equal(r[0].trecho, 'lombar');
+  assert.deepEqual(oQue([p('hérnia de disco na cervical e dor no ombro')]).map((x) => x.trecho), ['cervical e ombro']);
+});
+
+test('onde dói: logo depois de "onde dói?" a região sozinha vale; sem a pergunta, a região sem palavra de dor não vale', () => {
+  const r = oQue([p('oi, quero marcar'), ia('Oi! Onde você sente a dor?'), p('lombar')]);
+  assert.equal(r.length, 1);
+  assert.equal(r[0].via, 'direta');
+  assert.deepEqual(oQue([p('a ressonância falou da lombar')]), []);
+  assert.deepEqual(oQue([ia('Onde dói?'), p('lombar, e o preço?')]), []); // fala que também pergunta: na dúvida, não conta
+  assert.deepEqual(oQue([ia('Onde dói?'), p('qual o valor?')]), []);
+});
+
+test('onde dói: "coluna", "costas", "perna" não dizem a região; negação, outra pessoa e cirurgia também não', () => {
+  for (const fala of [
+    'tenho dor na coluna',
+    'dor nas costas faz tempo',
+    'sinto formigamento na perna',
+    'não é na lombar, é só dor de cabeça',
+    'sem dor no joelho, só no quadril? não',
+    'minha mãe tem dor no joelho',
+    'operei a lombar em 2019 e tenho dor',
+    'qual o valor da consulta?',
+  ]) {
+    const achou = oQue([p(fala)]).map((x) => x.termo);
+    assert.ok(!achou.includes('lombar') && !achou.includes('joelho') || fala.startsWith('sem dor'), `não devia reconhecer: ${fala} -> ${achou}`);
+  }
+  assert.deepEqual(oQue([p('tenho dor na coluna'), p('dor nas costas'), p('formigamento na perna')]), []);
+  assert.deepEqual(oQue([p('não é na lombar')]), []);
+  assert.deepEqual(oQue([p('minha mãe tem dor no joelho')]), []);
+  assert.deepEqual(oQue([p('operei a lombar e ainda tenho dor')]), []);
+});
+
+test('onde dói: o cartão vale só com região de verdade (localizacao=lombar sim; cidade ou diagnóstico, não)', () => {
+  const r = oQue([p('oi')], { localizacao: 'cervical' });
+  assert.equal(r.length, 1);
+  assert.equal(r[0].origem, 'cartão');
+  assert.equal(r[0].via, 'cartao');
+  assert.deepEqual(oQue([p('oi')], { localizacao: 'Imperatriz' }), []);
+  assert.deepEqual(oQue([p('oi')], { queixa: 'hérnia de disco' }), []);
+});
+
+test('melhor dia ou turno: só a resposta logo depois da pergunta da Sofia vale', () => {
+  for (const [pergunta, resposta, termo] of [
+    ['Prefere manhã ou tarde?', 'tarde', 'tarde'],
+    ['Qual dia fica melhor pra você?', 'terça-feira', 'terça'],
+    ['Qual o melhor turno?', 'de manhã', 'manhã'],
+    ['Que dia fica melhor?', 'sábado de manhã', 'manhã'],
+    ['Qual o melhor dia?', 'qualquer dia', 'qualquer'],
+    ['Qual o melhor dia?', 'tanto faz', 'qualquer'],
+  ] as const) {
+    const r = oQue([p('quero marcar'), ia(pergunta), p(resposta)]);
+    assert.equal(r.length, 1, `${pergunta} / ${resposta}`);
+    assert.equal(r[0].tema, 'melhor dia ou turno');
+    assert.equal(r[0].termo, termo);
+    assert.equal(r[0].soNoAviso, true);
+  }
+});
+
+test('melhor dia ou turno: dito solto, cumprimento, negação, trabalho, outra pessoa e "qual desses horários?" NÃO valem', () => {
+  assert.deepEqual(oQue([p('boa tarde, quero marcar na terça de manhã')]), []);
+  assert.deepEqual(oQue([ia('Qual dia fica melhor?'), p('boa tarde')]), []);
+  assert.deepEqual(oQue([ia('Qual dia fica melhor?'), p('boa noite!')]), []);
+  assert.deepEqual(oQue([ia('Prefere manhã ou tarde?'), p('não posso de manhã')]), []);
+  assert.deepEqual(oQue([ia('Prefere manhã ou tarde?'), p('trabalho de tarde')]), []);
+  assert.deepEqual(oQue([ia('Qual o melhor dia?'), p('minha filha só pode na quarta')]), []);
+  assert.deepEqual(oQue([ia('Qual desses horários fica melhor?'), p('terça')]), []);
+  assert.deepEqual(oQue([ia('Qual o melhor dia?'), p('queria uma segunda opinião')]), []);
+  assert.deepEqual(oQue([ia('Qual o melhor dia?'), p('qual o valor?')]), []);
+});
+
+test('melhor dia ou turno: depois que a Sofia ofereceu horário a partir da preferência, ela já foi usada: não vale mais', () => {
+  const usada = [ia('Prefere manhã ou tarde?'), p('tarde'), ia('Tenho terça às 15h ou quarta às 16:30. Qual prefere?'), p('nenhum desses')];
+  assert.deepEqual(oQue(usada), []);
+  assert.equal(oQue(usada.slice(0, 2)).length, 1);
+  // se ele mudou de ideia, vale a mais recente
+  const mudou = oQue([ia('Prefere manhã ou tarde?'), p('tarde'), ia('Certo. E qual o melhor dia?'), p('sexta')]);
+  assert.equal(mudou.length, 1);
+  assert.equal(mudou[0].termo, 'sexta');
+});
+
+test('a TRAVA (camada 2) não muda: onde dói e melhor dia ou turno nunca fazem a resposta ser refeita', () => {
+  const ja = jaRespondidas([p('dor na lombar'), ia('Prefere manhã ou tarde?'), p('tarde')]);
+  assert.deepEqual(ja.map((r) => r.tema), ['onde dói', 'melhor dia ou turno']);
+  assert.deepEqual(temasRepetidosNaResposta('Onde dói? Prefere manhã ou tarde?', ja), []);
+  // os 3 temas de hoje continuam sendo vistos, e só eles
+  const com3 = jaRespondidas([p('dor na lombar há 3 anos'), ia('Prefere manhã ou tarde?'), p('tarde')]);
+  assert.deepEqual(temasRepetidosNaResposta('Onde dói? E há quanto tempo sente essa dor?', com3), ['tempo de dor']);
+  // `soNoAviso` fora da lista que a trava recebe (mesmo que a pergunta fosse reconhecida)
+  assert.deepEqual(
+    temasRepetidosNaResposta('Há quanto tempo?', [{ tema: 'tempo de dor', trecho: 'x', origem: 'conversa', soNoAviso: true }]),
+    [],
+  );
+});
+
+test('quem não tem os temas novos recebe exatamente o que recebia (a ordem e o conteúdo dos 3 antigos não mudam)', () => {
+  const antes = jaRespondidas([p('dói há 3 anos'), p('moro em Marabá'), p('não consigo trabalhar')]);
+  assert.deepEqual(antes, [
+    { tema: 'tempo de dor', trecho: 'ha 3 anos', origem: 'conversa' },
+    { tema: 'cidade', trecho: 'moro em Marabá', origem: 'conversa' },
+    { tema: 'impacto na rotina', trecho: 'nao consigo trabalhar', origem: 'conversa' },
+  ]);
+  const comNovo = jaRespondidas([p('dói há 3 anos na lombar'), p('moro em Marabá')]);
+  assert.deepEqual(comNovo.map((r) => r.tema), ['tempo de dor', 'cidade', 'onde dói']);
+});
+
+test('o aviso do prompt cita os temas novos e a lista tira a "queixa" (onde dói), sem tocar no horário', () => {
+  const ja = jaRespondidas([p('dor na lombar'), ia('Prefere manhã ou tarde?'), p('tarde')]);
+  const bloco = renderJaRespondido(ja);
+  assert.match(bloco, /ONDE DÓI: ele JÁ respondeu \(na conversa\): "lombar"\. NÃO pergunte onde dói/);
+  assert.match(bloco, /MELHOR DIA OU TURNO: ele JÁ respondeu \(na conversa\): "tarde"\. NÃO pergunte de novo o melhor dia/);
+  assert.deepEqual(rotulosRespondidos(ja), ['queixa']);
+  const lista = renderFaltaParaAgendar({ nome: 'Marcos' }, { jaRespondidos: rotulosRespondidos(ja) });
+  assert.doesNotMatch(lista, /queixa/);
+  assert.match(lista, /horário escolhido/);
+});
+
+test('CHAVE DESLIGADA: com onde dói e turno ditos, o prompt não ganha aviso nem perde item da lista; ligada, ganha', () => {
+  const historico: Fala[] = [p('oi, tenho dor na lombar'), ia('Oi! Prefere manhã ou tarde?'), p('tarde')];
+  const facts = { nome: 'Marcos' } as never;
+  const desligado = comChaveLigada(undefined, () => composeSystemPrompt({ unit, historico, leadMemory: { facts } as never }));
+  assert.doesNotMatch(desligado, /<ja_respondido>/);
+  assert.doesNotMatch(desligado, /ONDE DÓI: ele JÁ respondeu/);
+  assert.match(desligado, /pergunte onde dói/);
+  const outraUnidade = comChaveLigada('outra-unidade', () => composeSystemPrompt({ unit, historico, leadMemory: { facts } as never }));
+  assert.equal(outraUnidade, desligado);
+  const ligado = comChaveLigada('unidade-de-teste', () => composeSystemPrompt({ unit, historico, leadMemory: { facts } as never }));
+  assert.match(ligado, /<ja_respondido>[\s\S]*ONDE DÓI: ele JÁ respondeu[\s\S]*MELHOR DIA OU TURNO/);
+  const falta = ligado.slice(ligado.indexOf('<falta_para_agendar>'), ligado.indexOf('</falta_para_agendar>'));
+  assert.doesNotMatch(falta, /pergunte onde dói/);
+  // a resposta do grafo: sem aviso (lista vazia) a trava não existe, qualquer que seja a resposta
+  assert.deepEqual(temasRepetidosNaResposta('Onde dói? Prefere manhã ou tarde? Há quanto tempo?', []), []);
+  assert.equal(renderJaRespondido([]), '');
+  assert.deepEqual(rotulosRespondidos([]), []);
+});

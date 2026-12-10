@@ -7,6 +7,10 @@
  * Duas camadas, como no nome:
  *  1. o bloco `<ja_respondido>` no prompt, e a lista `<falta_para_agendar>` sem o que já foi dito;
  *  2. depois da resposta do modelo, se ela repete uma dessas perguntas, o grafo a refaz UMA vez sem a pergunta.
+ * A camada 2 só conhece os 3 temas da trava (tempo, cidade, rotina). Os temas que entraram depois (onde dói, melhor dia ou
+ * turno) só alimentam a camada 1 (`soNoAviso`): a refeita não muda. Reconhecer a resposta nesses temas é por VOCABULÁRIO FECHADO
+ * (região do corpo, dia da semana, turno): nada de regex aberta sobre fala livre. O que não dá para reconhecer assim fica de
+ * fora, e a Sofia ainda pergunta.
  *
  * Função pura sobre a lista de falas e os fatos do cartão — sem banco, sem Kommo — para testar com conversa de
  * verdade. A resposta só conta quando há evidência: na dúvida, NÃO diz que foi respondida (perguntar uma vez a mais é
@@ -19,13 +23,25 @@ import { perguntasDe, respostaVazia, type Fala } from './repeticao.js';
 import { automacaoLigada } from '../lib/automacoes-estado.js';
 import { ehSoCumprimento } from '../lib/pediu-para-parar.js';
 
-export type Tema = 'tempo de dor' | 'cidade' | 'impacto na rotina';
+/** Os 3 temas da trava (camada 2: a resposta que pergunta de novo é refeita). Não cresce sem decisão do dono. */
+export type TemaDaTrava = 'tempo de dor' | 'cidade' | 'impacto na rotina';
+/** Temas que só entram no AVISO do prompt (camada 1): o modelo é lembrado, mas a resposta dele não é refeita por causa deles. */
+export type TemaSoNoAviso = 'onde dói' | 'melhor dia ou turno';
+export type Tema = TemaDaTrava | TemaSoNoAviso;
 
 export interface JaRespondida {
   tema: Tema;
   /** O que ele disse (ou o fato do cartão), curto, para a IA citar em meia frase. */
   trecho: string;
   origem: 'conversa' | 'cartão';
+  /**
+   * Só o aviso do prompt usa esta entrada; a trava da resposta (`temasRepetidosNaResposta`) a ignora. Marcada nos temas novos,
+   * que a trava de hoje nunca viu: a camada 2 continua exatamente como era.
+   */
+  soNoAviso?: true;
+  /** Só nas entradas novas: o termo do vocabulário fechado que reconheceu a resposta e por onde veio (para medir; o modelo não lê). */
+  termo?: string;
+  via?: 'solta' | 'direta' | 'cartao';
 }
 
 /** Chave `pergunta-ja-respondida` (automacoes.ts): nasce DESLIGADA; liga-se por unidade (piloto) pela tela ou pelo `.env`. */
@@ -54,14 +70,14 @@ const PERGUNTA_IMPACTO = new RegExp(
 const PERGUNTA_DE_OUTRO_ASSUNTO =
   /onde\s+(?:[eé]\s+)?(?:que\s+)?(?:d[oó]i|sente)|qual\s+(?:a\s+)?regi[aã]o|em\s+que\s+(?:parte|regi[aã]o)|como\s+(?:eu\s+)?posso\s+te\s+chamar|(?:qual|seu)\s+(?:[eé]\s+)?(?:o\s+)?(?:seu\s+)?nome|(?:qual|que)\s+hor[aá]rio|qual\s+dia/i;
 
-const PERGUNTAS: Array<[Tema, RegExp]> = [
+const PERGUNTAS: Array<[TemaDaTrava, RegExp]> = [
   ['tempo de dor', PERGUNTA_TEMPO],
   ['cidade', PERGUNTA_CIDADE],
   ['impacto na rotina', PERGUNTA_IMPACTO],
 ];
 
 /** Do que trata a pergunta (um dos 3 temas), ou null. */
-export function temaDaPergunta(pergunta: string): Tema | null {
+export function temaDaPergunta(pergunta: string): TemaDaTrava | null {
   for (const [tema, re] of PERGUNTAS) if (re.test(pergunta)) return tema;
   return null;
 }
@@ -227,20 +243,20 @@ function respostaDeImpacto(texto: string): string | null {
   return m ? m[0].trim() : null;
 }
 
-const RESPOSTAS: Record<Tema, (texto: string) => string | null> = {
+const RESPOSTAS: Record<TemaDaTrava, (texto: string) => string | null> = {
   'tempo de dor': respostaDeTempo,
   cidade: respostaDeCidade,
   'impacto na rotina': respostaDeImpacto,
 };
 
 /** O cartão já tem a resposta (os apelidos que a IA inventa para a mesma coisa; fatos-canonicos.ts). */
-const FATO_DO_TEMA: Record<Tema, string[]> = {
+const FATO_DO_TEMA: Record<TemaDaTrava, string[]> = {
   'tempo de dor': ['tempo_dor', 'tempo_de_dor', 'duracao', 'duracao_dor'],
   cidade: [],
   'impacto na rotina': ['impacto', 'impacto_rotina', 'impacto_na_rotina', 'limitacao', 'limitacoes', 'atrapalha_rotina', 'impacto_dor'],
 };
 
-function doCartao(tema: Tema, fatosBrutos: Fatos | null | undefined): string | null {
+function doCartao(tema: TemaDaTrava, fatosBrutos: Fatos | null | undefined): string | null {
   if (!fatosBrutos) return null;
   // os mesmos apelidos que a escrita junta (tempo_de_dor -> tempo_dor, localizacao -> cidade): lê pela gaveta canônica
   const fatos = canonizarFatos(fatosBrutos);
@@ -300,7 +316,7 @@ const ONDE_MORA_SEM_CIDADE = /\b(?:bairro|centro|rua|avenida|av\.|casa|apartamen
  * cumprimento nem outra pergunta ("não lembro" também é resposta: perguntar de novo não adianta). Para a cidade é mais
  * estrito (curta, sem pergunta, sem assunto de preço/horário): é ela que decide se há horário a oferecer.
  */
-function respostaImediata(tema: Tema, fala: string, anterior: string | null): string | null {
+function respostaImediata(tema: TemaDaTrava, fala: string, anterior: string | null): string | null {
   if (respostaVazia(fala, anterior) || ehSoCumprimento(fala)) return null;
   const t = falaLimpa(fala);
   if (!t || t.includes('?')) return null;
@@ -319,6 +335,137 @@ function respostaImediata(tema: Tema, fala: string, anterior: string | null): st
   // um nome, o aviso de mídia do Lite e pergunta de convênio sem "?" não respondem nada: na dúvida a Sofia ainda pergunta.
   if (tema === 'tempo de dor') return respostaDiretaDeTempo(t) ? t.slice(0, 80) : null;
   return respostaDeImpacto(t) ?? (IMPACTO_ATIVIDADE.test(semAcento(t)) && !PALAVRAS_DE_OUTRO_ASSUNTO.test(t) ? t.slice(0, 80) : null);
+}
+
+// ── Temas que só o aviso conhece: VOCABULÁRIO FECHADO ──────────────────────────────────────────────────────────
+
+/** "onde dói / em que região" (as mesmas formas de `repeticao.ts` e de PERGUNTA_DE_OUTRO_ASSUNTO). */
+const PERGUNTA_ONDE_DOI =
+  /onde\s+(?:[eé]\s+)?(?:que\s+)?(?:d[oó]i|sente)|onde\s+(?:voc[eê]|vc)\s+sente|onde\s+(?:fica|est[aá])\s+(?:a\s+|essa\s+)?dor|qual\s+(?:a\s+)?regi[aã]o|em\s+que\s+(?:parte|regi[aã]o|lugar)|qual\s+parte\b/i;
+/** "manhã ou tarde?", "qual o melhor dia?", "que dia fica melhor?". NÃO é "qual desses horários?" (escolher entre horários oferecidos). */
+const PERGUNTA_DIA_TURNO =
+  /manh[aã]\s+ou\s+(?:[àa]\s+|de\s+|pela\s+)?tarde|(?:tarde|noite)\s+ou\s+(?:[àa]\s+|de\s+|pela\s+)?(?:manh[aã]|tarde|noite)|qual\s+(?:o\s+|seu\s+)*(?:melhor\s+)?(?:dia|turno|per[ií]odo)\b|que\s+dia\s+(?:fica|seria|[eé]\s+melhor|voc[eê]|prefere)|melhor\s+(?:dia|turno|per[ií]odo)\b|prefere\s+(?:de\s+|pela\s+|[àa]\s+)?(?:manh[aã]|tarde|noite)/i;
+const PERGUNTAS_SO_AVISO: Array<[TemaSoNoAviso, RegExp]> = [
+  ['onde dói', PERGUNTA_ONDE_DOI],
+  ['melhor dia ou turno', PERGUNTA_DIA_TURNO],
+];
+
+/** A fala fala de OUTRA pessoa ("minha mãe sente no joelho"): o termo não é do paciente. */
+const OUTRA_PESSOA = /\b(?:filh[oa]s?|mae|pai|marido|esposa|mulher|neto|neta|irma[o]?|avo|avos|sobrinh[oa]|namorad[oa]|tia|tio|vizinh[oa]|amig[oa]|cunhad[oa]|sogr[oa])\b/;
+/** "não", "nunca", "sem", "nem" logo antes do termo (até 2 palavras no meio): "não é na lombar", "sem dor no joelho". */
+function negadoAntes(t: string, indice: number): boolean {
+  return /(?:\bnao|\bnunca|\bsem|\bnem)\s+(?:\w+\s+){0,2}$/.test(t.slice(Math.max(0, indice - 24), indice));
+}
+/** Fala que não responde nada: vazia, só cumprimento, ou ela mesma é pergunta. */
+function falaQueNaoResponde(fala: string, anterior: string | null): boolean {
+  return respostaVazia(fala, anterior) || ehSoCumprimento(fala) || falaLimpa(fala).includes('?');
+}
+
+// Onde dói: só região ESPECÍFICA. "coluna", "costas", "perna" e "braço" não entram: não dizem a região, e "em que parte da coluna?"
+// é detalhar, não repetir. "oper…/cirurgia/fiz" fora: "operei a lombar" não diz onde dói agora.
+const REGIOES: Array<[string, RegExp]> = [
+  ['lombar', /\blombar(?:es)?\b/],
+  ['cervical', /\b(?:cervical|cervicais)\b/],
+  ['torácica', /\b(?:toracic[ao]s?|dorsal)\b/],
+  ['pescoço', /\b(?:pescoco|nuca)\b/],
+  ['ombro', /\bombros?\b/],
+  ['joelho', /\bjoelhos?\b/],
+  ['quadril', /\b(?:quadril|quadris)\b/],
+];
+/** Fora da resposta direta, a região só vale com palavra de dor na MESMA fala ("dor na lombar", "hérnia na cervical"). */
+const DOR_NA_FALA = /\b(?:dor|dores|doi|doem|doendo|doeu|dolorid\w*|incomod\w*|latej\w*|formig\w*|travad\w*|hernias?|disco|discos|protrusao|abaulamento|artrose|inflama\w*|problema|lesao|sofro|sofrendo|sinto|sentindo|desconforto)\b/;
+const JA_OPERADO = /\b(?:oper\w+|cirurgi\w*|fiz|fez|protese)\b/;
+
+function respostaDeRegiao(texto: string, direta: boolean): { termo: string; trecho: string } | null {
+  const t = semAcento(falaLimpa(texto));
+  if (!t || OUTRA_PESSOA.test(t) || JA_OPERADO.test(t) || (!direta && !DOR_NA_FALA.test(t))) return null;
+  const achados: string[] = [];
+  for (const [nome, re] of REGIOES) {
+    const m = re.exec(t);
+    if (m && !negadoAntes(t, m.index)) achados.push(nome);
+  }
+  return achados.length ? { termo: achados[0], trecho: achados.slice(0, 3).join(' e ') } : null;
+}
+
+/**
+ * O cartão guarda a região onde dói em `localizacao` (a escrita a troca por `cidade`: aqui se lê o valor BRUTO) e dentro da `queixa`
+ * (a gaveta de `dor` e `localizacao_dor`). Vale se o valor traz uma região da lista.
+ */
+function regiaoDoCartao(fatosBrutos: Fatos | null | undefined): { termo: string; trecho: string } | null {
+  if (!fatosBrutos) return null;
+  const valores = [fatosBrutos.localizacao, fatosBrutos.localizacao_dor, canonizarFatos(fatosBrutos).queixa];
+  for (const v of valores) {
+    const r = respostaDeRegiao(String(v ?? ''), true);
+    if (r) return r;
+  }
+  return null;
+}
+
+type Achada = { trecho: string; termo: string; origem: 'conversa' | 'cartão'; via: NonNullable<JaRespondida['via']> };
+
+function jaDissePraOndeDoi(falas: Fala[], fatos: Fatos | null | undefined): Achada | null {
+  // 1) em qualquer fala dele, com palavra de dor junto ("tenho dor na lombar" já no primeiro contato)
+  for (const f of falas) {
+    if (f.papel !== 'paciente') continue;
+    const r = respostaDeRegiao(f.texto, false);
+    if (r) return { ...r, origem: 'conversa', via: 'solta' };
+  }
+  // 2) a fala logo depois de uma pergunta da IA sobre onde dói ("lombar")
+  for (let i = 0; i < falas.length; i++) {
+    if (falas[i].papel !== 'ia' || !perguntasDe(falas[i].texto).some((q) => PERGUNTA_ONDE_DOI.test(q))) continue;
+    for (let j = i + 1; j < falas.length && falas[j].papel === 'paciente'; j++) {
+      const anterior = [...falas.slice(0, j)].reverse().find((x) => x.papel === 'paciente')?.texto ?? null;
+      if (falaQueNaoResponde(falas[j].texto, anterior)) continue;
+      const r = respostaDeRegiao(falas[j].texto, true);
+      if (r) return { ...r, origem: 'conversa', via: 'direta' };
+    }
+  }
+  // 3) o cartão
+  const doFato = regiaoDoCartao(fatos);
+  return doFato ? { ...doFato, origem: 'cartão', via: 'cartao' } : null;
+}
+
+// Melhor dia ou turno: dia da semana, turno ou "qualquer dia", e SÓ como resposta à pergunta da Sofia (a fala logo depois dela).
+// Dito solto pela conversa não vale: "boa tarde" é cumprimento e "fiz o exame na quarta" não é preferência.
+const TURNOS: Array<[string, RegExp]> = [
+  ['manhã', /\bmanha\b/],
+  ['tarde', /\btarde\b/],
+  ['noite', /\bnoite\b/],
+  ['segunda', /\bsegundas?(?:\s*-?\s*feiras?)?\b(?!\s+(?:opiniao|vez|vezes|consulta|parcela|via|sessao|dose))/],
+  ['terça', /\btercas?(?:\s*-?\s*feiras?)?\b/],
+  ['quarta', /\bquartas?(?:\s*-?\s*feiras?)?\b(?!\s+(?:parte|vez|vezes|dose))/],
+  ['quinta', /\bquintas?(?:\s*-?\s*feiras?)?\b/],
+  ['sexta', /\bsextas?(?:\s*-?\s*feiras?)?\b/],
+  ['sábado', /\bsabados?\b/],
+  ['domingo', /\bdomingos?\b/],
+  ['qualquer', /\bqualquer\s+(?:dia|horario|turno|periodo|hora)\b|\btanto\s+faz\b/],
+];
+const CUMPRIMENTO_DE_HORARIO = /\bboa\s+(?:tarde|noite)\b|\bbom\s+dia\b/g;
+/** Negação, restrição e compromisso na mesma fala mudam o sentido ("não posso de manhã", "trabalho de tarde"): aí não conta, a Sofia pergunta. */
+const RESTRINGE_O_TURNO = /\b(?:nao|nunca|exceto|menos|sem|trabalh\w*|estud\w*|plantao|aula|servico)\b/;
+const HORA_NA_FALA = /\b\d{1,2}\s*(?:h(?:\d{2})?\b|:\d{2})/;
+
+function respostaDeDiaOuTurno(texto: string): { termo: string; trecho: string } | null {
+  const t = semAcento(falaLimpa(texto)).replace(CUMPRIMENTO_DE_HORARIO, ' ');
+  if (!t.trim() || OUTRA_PESSOA.test(t) || RESTRINGE_O_TURNO.test(t)) return null;
+  const termo = TURNOS.find(([, re]) => re.test(t))?.[0];
+  return termo ? { termo, trecho: falaLimpa(texto).slice(0, 80) } : null;
+}
+
+function jaDisseDiaOuTurno(falas: Fala[]): Achada | null {
+  let ultima: Achada | null = null;
+  for (let i = 0; i < falas.length; i++) {
+    if (falas[i].papel !== 'ia' || !perguntasDe(falas[i].texto).some((q) => PERGUNTA_DIA_TURNO.test(q))) continue;
+    for (let j = i + 1; j < falas.length && falas[j].papel === 'paciente'; j++) {
+      const anterior = [...falas.slice(0, j)].reverse().find((x) => x.papel === 'paciente')?.texto ?? null;
+      if (falaQueNaoResponde(falas[j].texto, anterior)) continue;
+      // Depois da preferência ela já foi USADA para oferecer horário: se ele não aceitou e a Sofia pergunta de novo, pode ser outra pergunta (horário recusado)
+      if (falas.slice(j + 1).some((x) => x.papel === 'ia' && HORA_NA_FALA.test(x.texto))) continue;
+      const r = respostaDeDiaOuTurno(falas[j].texto);
+      if (r) ultima = { ...r, origem: 'conversa', via: 'direta' }; // vale a mais recente: ele pode ter mudado
+    }
+  }
+  return ultima;
 }
 
 /**
@@ -363,12 +510,22 @@ export function jaRespondidas(falasTodas: Fala[], fatos?: Fatos | null): JaRespo
     const doFato = doCartao(tema, fatos);
     if (doFato) saida.push({ tema, trecho: doFato, origem: 'cartão' });
   }
+  // Os temas que só o aviso conhece (vêm depois dos 3 antigos: o texto de quem não os tem não muda)
+  for (const [tema] of PERGUNTAS_SO_AVISO) {
+    const achada = tema === 'onde dói' ? jaDissePraOndeDoi(falas, fatos) : jaDisseDiaOuTurno(falas);
+    if (achada) saida.push({ tema, soNoAviso: true, ...achada });
+  }
   return saida;
 }
 
-/** O rótulo da lista <falta_para_agendar> que cada tema resolve (o de rotina não está na lista). */
+/**
+ * O rótulo da lista <falta_para_agendar> que cada tema resolve. Rotina e «melhor dia ou turno» não estão na lista (o de horário
+ * é «ofereça 2 ou 3 horários», que continua valendo); «onde dói» é o item «queixa».
+ */
 export function rotulosRespondidos(ja: readonly JaRespondida[]): string[] {
-  return ja.filter((r) => r.tema !== 'impacto na rotina').map((r) => r.tema);
+  return ja
+    .filter((r) => r.tema !== 'impacto na rotina' && r.tema !== 'melhor dia ou turno')
+    .map((r) => (r.tema === 'onde dói' ? 'queixa' : r.tema));
 }
 
 // ── O que o modelo lê, e a trava da resposta ───────────────────────────────────────────────────────────
@@ -377,6 +534,8 @@ const COMO_NAO_PERGUNTAR: Record<Tema, string> = {
   'tempo de dor': 'NÃO pergunte "há quanto tempo", "desde quando" nem "quando começou"',
   cidade: 'NÃO pergunte a cidade nem "onde você mora"',
   'impacto na rotina': 'NÃO pergunte como a dor atrapalha a rotina, o trabalho ou o sono',
+  'onde dói': 'NÃO pergunte onde dói nem em que região; se faltar detalhe, parta do que ele disse',
+  'melhor dia ou turno': 'NÃO pergunte de novo o melhor dia nem se prefere manhã ou tarde; use o que ele disse para escolher os horários que oferecer',
 };
 
 export function renderJaRespondido(ja: readonly JaRespondida[]): string {
@@ -393,11 +552,11 @@ export function renderJaRespondido(ja: readonly JaRespondida[]): string {
 
 const CONFIRMA_CIDADE_DITA = /\bmora\s+(?:aqui\s+)?(?:em|no|na)\s+\p{Lu}/u;
 
-/** Os temas já respondidos que a resposta do modelo pergunta de novo. */
-export function temasRepetidosNaResposta(resposta: string, ja: readonly JaRespondida[]): Tema[] {
+/** Os temas já respondidos que a resposta do modelo pergunta de novo. Só os 3 da trava: o que é `soNoAviso` a refeita não vê. */
+export function temasRepetidosNaResposta(resposta: string, ja: readonly JaRespondida[]): TemaDaTrava[] {
   if (ja.length === 0) return [];
-  const respondidos = new Set(ja.map((r) => r.tema));
-  const repetidos = new Set<Tema>();
+  const respondidos = new Set(ja.filter((r) => !r.soNoAviso).map((r) => r.tema));
+  const repetidos = new Set<TemaDaTrava>();
   for (const q of perguntasDe(resposta)) {
     const tema = temaDaPergunta(q);
     if (!tema || !respondidos.has(tema)) continue;
@@ -408,7 +567,7 @@ export function temasRepetidosNaResposta(resposta: string, ja: readonly JaRespon
   return [...repetidos];
 }
 
-export function instrucaoRefazerSemPerguntaRepetida(temas: readonly Tema[], ja: readonly JaRespondida[]): string {
+export function instrucaoRefazerSemPerguntaRepetida(temas: readonly TemaDaTrava[], ja: readonly JaRespondida[]): string {
   const lembrete = temas
     .map((t) => ja.find((r) => r.tema === t))
     .filter((r): r is JaRespondida => !!r)
