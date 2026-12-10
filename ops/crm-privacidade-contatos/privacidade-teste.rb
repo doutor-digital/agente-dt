@@ -203,6 +203,23 @@ protege('...e o agente de Tatui deixa de poder abri-lo por id (agora tem convers
 st, = pedir(ag_salto, :post, '/actions/contact_merge', { base_contact_id: c_salto.id, mergee_contact_id: c_tatui.id })
 protege('agente de Salto: mesclar o contato dele com o de Tatui = 404 e o de Tatui continua existindo', st == 404 && Contact.exists?(c_tatui.id), "#{st} #{Contact.exists?(c_tatui.id)}")
 
+st, = pedir(ag_salto, :post, '/actions/contact_merge', { base_contact_id: c_salto.id, mergee_contact_id: c_velho.id })
+protege('agente de Salto: mesclar com o importado antigo sem conversa = 404', st == 404 && Contact.exists?(c_velho.id), "#{st} #{Contact.exists?(c_velho.id)}")
+c_novo2 = contato(conta, 'Zeta Recem Criado Dois', '+5515999000007')
+st, = pedir(ag_salto, :post, '/actions/contact_merge', { base_contact_id: c_salto.id, mergee_contact_id: c_novo2.id })
+protege('agente de Salto: mesclar com contato recém-criado sem conversa (de quem?) = 404: a exceção dos minutos NÃO vale para mesclar', st == 404 && Contact.exists?(c_novo2.id), "#{st} #{Contact.exists?(c_novo2.id)}")
+
+# ── 4b. ações em lote (etiquetar contatos por id) ──
+puts '== lote'
+def ids_do_ultimo_lote
+  job = ActiveJob::Base.queue_adapter.enqueued_jobs.reverse.find { |j| j['job_class'] == 'Contacts::BulkActionJob' }
+  job && Array((job['arguments'][2] || {})['ids']).map(&:to_i).sort
+end
+st, = pedir(ag_salto, :post, '/bulk_actions', { type: 'Contact', ids: [c_salto.id, c_tatui.id, c_velho.id], labels: { add: ['zeta'] } })
+protege('agente de Salto: etiquetar em lote [Salto, Tatui, importado] só leva o id que ele vê', st == 200 && ids_do_ultimo_lote == [c_salto.id], "#{st} #{ids_do_ultimo_lote.inspect}")
+st, = pedir(admin, :post, '/bulk_actions', { type: 'Contact', ids: [c_salto.id, c_tatui.id, c_velho.id], labels: { add: ['zeta'] } })
+controle('admin: etiquetar em lote leva os 3 ids', st == 200 && ids_do_ultimo_lote == [c_salto.id, c_tatui.id, c_velho.id].sort, "#{st} #{ids_do_ultimo_lote.inspect}")
+
 # ── 5. empresas (a lista de contatos de uma empresa) ──
 puts '== empresas'
 begin
@@ -211,6 +228,13 @@ begin
   st, j = pedir(ag_salto, :get, "/companies/#{empresa.id}/contacts/search?q=Zeta")
   controle('empresas ligadas na conta de teste e a rota responde 200 ao agente', st == 200, st)
   protege('agente de Salto: a busca de contatos para uma empresa só traz os dele', st == 200 && nomes_da_lista(j, 'payload').all? { |n| SO_SALTO.include?(n) || n.include?('Recem') } && nomes_da_lista(j, 'payload').any?, nomes_da_lista(j, 'payload').inspect)
+  c_alheio = contato(conta, 'Zeta Alheio Para Empresa', '+5515999000008', 2.days.ago)
+  c_proprio = contato(conta, 'Zeta Proprio Para Empresa', '+5515999000009')
+  conversar(conta, salto, c_proprio, 'conversa dele')
+  st, = pedir(ag_salto, :post, "/companies/#{empresa.id}/contacts", { contact_id: c_alheio.id })
+  protege('agente de Salto: juntar a uma empresa um contato que ele não vê = 404 e o contato não entra na empresa', st == 404 && Contact.find_by(id: c_alheio.id)&.company_id.nil?, "#{st} #{Contact.find_by(id: c_alheio.id)&.company_id.inspect}")
+  st, = pedir(ag_salto, :post, "/companies/#{empresa.id}/contacts", { contact_id: c_proprio.id })
+  controle('agente de Salto: juntar a uma empresa um contato dele = 200', st == 200, st)
 rescue StandardError => e
   controle('empresas: preparar o teste', false, "#{e.class} #{e.message[0, 100]}")
 end
@@ -218,7 +242,7 @@ end
 # ── 7. o ambiente tem os ganchos que dizemos ──
 if COM_CONSERTO
   s = DoutorDigital::ContatosPorCaixa.status
-  controle('o initializer aplicou os 7 ganchos', s[:aplicado].size == 7, s.inspect)
+  controle('o initializer aplicou os 8 ganchos', s[:aplicado].size == 8, s.inspect)
   puts "STATUS #{s.inspect}"
 else
   controle('sem o initializer, o módulo nem existe (o teste está mesmo medindo o Chatwoot de fábrica)', !defined?(DoutorDigital::ContatosPorCaixa))

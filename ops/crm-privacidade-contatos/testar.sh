@@ -29,10 +29,11 @@ ENABLE_ACCOUNT_SIGNUP=false
 INSTALLATION_ENV=docker
 DISABLE_DATABASE_ENVIRONMENT_CHECK=1
 FORCE_SSL=false
+RAILS_LOG_TO_STDOUT=true
 ENV
 rodar() { docker run --rm --network "$NET" --env-file "$TRAB/env" -v "$AQUI/privacidade-teste.rb":/t/privacidade-teste.rb:ro "$@"; }
 SEMENTE() { rodar "$IMG" bundle exec rails db:schema:load >/dev/null 2>&1; }
-filtra() { grep -v -E "^\s*$|^[WIDE], \[|INFO: Sidekiq|warning:"; }
+filtra() { awk '/contatos-por-caixa/ {print; next} /^[WIDE], \[/ {next} /^[[:space:]]*$/ {next} /INFO: Sidekiq|warning:/ {next} {print}'; }
 ok=0
 echo "== 1/2 SEM o conserto (tem de reproduzir o defeito)"
 SEMENTE
@@ -43,7 +44,7 @@ echo "== 2/2 COM o conserto montado como na VPS"
 # banco novo (o teste cria os dados dele)
 docker exec "$PG" psql -U postgres -d postgres -qc "drop database chatwoot" -c "create database chatwoot" >/dev/null 2>&1
 SEMENTE
-rodar -v "$AQUI/zz_contatos_por_caixa.rb":/app/config/initializers/zz_contatos_por_caixa.rb:ro -e COM_CONSERTO=1 "$IMG" bundle exec rails runner /t/privacidade-teste.rb 2>&1 | filtra | tee "$TRAB/com" | grep -E "^(PASSOU|FALHOU|TUDO|HOUVE|STATUS|PULOU|.*Error|\[contatos)"
+rodar -v "$AQUI/zz_contatos_por_caixa.rb":/app/config/initializers/zz_contatos_por_caixa.rb:ro -e COM_CONSERTO=1 "$IMG" bundle exec rails runner /t/privacidade-teste.rb 2>&1 | filtra | tee "$TRAB/com" | grep -E "^(PASSOU|FALHOU|TUDO|HOUVE|STATUS|PULOU|.*Error|.*contatos-por-caixa)"
 grep -q "^TUDO PASSOU" "$TRAB/com" || ok=1
 echo
 [ "$ok" = 0 ] && echo "PROVA DA PRIVACIDADE: TUDO PASSOU (defeito reproduzido sem o conserto, sumiu com ele)" || echo "PROVA DA PRIVACIDADE: HOUVE FALHA (veja acima)"

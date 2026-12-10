@@ -11,18 +11,20 @@
 #   app/controllers/api/v1/accounts/contacts/base_controller.rb  ensure_contact -> notas, etiquetas, anexos, conversas do contato por id
 #   app/controllers/api/v1/accounts/actions/contact_merges_controller.rb  contacts -> mesclar dois contatos quaisquer da conta
 #   app/controllers/api/v1/accounts/conversations_controller.rb  contact       -> abrir conversa para qualquer contact_id da conta
-#   app/controllers/api/v1/accounts/companies/contacts_controller.rb  fetch_contacts -> lista/busca de contatos de uma empresa
+#   app/controllers/api/v1/accounts/companies/contacts_controller.rb  fetch_contacts/create -> lista/busca de contatos de uma empresa e juntar contato a empresa
+#   app/controllers/api/v1/accounts/bulk_actions_controller.rb  contact_params -> etiquetar/desetiquetar contatos em lote por id
 #   app/policies/contact_policy.rb                     show?/update?/search?... -> `true` para todo mundo (a política não sabe de caixa)
 #
 # Como entra: arquivo montado em /app/config/initializers/zz_contatos_por_caixa.rb (somente leitura) nos serviços chatwoot_rails (o sidekiq não precisa:
 # job não tem usuário logado e não é filtrado). Sem imagem nova. LEIA ops/crm-privacidade-contatos/README.md antes de aplicar.
 #
 # Chave: CHATWOOT_CONTATOS_POR_CAIXA (padrão LIGADO; `0`, `false`, `off` ou `nao` desligam e o Chatwoot volta a ser o de fábrica).
-#        CHATWOOT_CONTATOS_ORFAO_MINUTOS (padrão 30): contato recém-criado e ainda SEM conversa nenhuma pode ser aberto por id (o «novo contato» e o
-#        «nova conversa» criam o contato antes da conversa). Nunca aparece em lista nem na busca, só por id, e só nesses minutos.
+#        CHATWOOT_CONTATOS_ORFAO_MINUTOS (padrão 10): contato recém-criado e ainda SEM conversa nenhuma pode ser aberto por id (o «novo contato» e o
+#        «nova conversa» criam o contato antes da conversa). Nunca aparece em lista nem na busca, só por id (abrir/editar), nunca para mesclar, e só nesses minutos.
 #
-# Quem NÃO é limitado: administrador da conta, token de bot, job/webhook (sem Current.user). Falha FECHADA: papel que não é `administrator`
-# (inclusive vazio) é tratado como agente.
+# Quem NÃO é limitado: administrador da conta, token de bot, job/webhook (sem Current.user). Falha fechada quanto ao PAPEL: papel que não é
+# `administrator` (inclusive vazio, ou sem registro na conta) é tratado como agente. Se os ganchos não puderem ser aplicados (versão nova do Chatwoot),
+# o Chatwoot sobe igual, SEM a proteção, e grita no log (`NÃO APLICADO`): derrubar o CRM inteiro seria pior.
 
 module DoutorDigital
   module ContatosPorCaixa
@@ -36,8 +38,8 @@ module DoutorDigital
     end
 
     def orfao_minutos
-      n = Integer(ENV.fetch('CHATWOOT_CONTATOS_ORFAO_MINUTOS', '30').to_s.strip, exception: false)
-      n.nil? || n.negative? ? 30 : n
+      n = Integer(ENV.fetch('CHATWOOT_CONTATOS_ORFAO_MINUTOS', '10').to_s.strip, exception: false)
+      n.nil? || n.negative? ? 10 : n
     end
 
     # Só o usuário (User) que não é administrador da conta é limitado.
@@ -85,7 +87,7 @@ module DoutorDigital
     end
 
     def registrar(nome)
-      (@aplicado ||= []) << nome
+      @aplicado = (@aplicado || []) | [nome]
     end
 
     # ── os ganchos (cada um só embrulha o método original e o troca por uma relação mais estreita) ──
@@ -142,15 +144,39 @@ module DoutorDigital
       private
 
       def contacts
-        DoutorDigital::ContatosPorCaixa.visiveis(super, Current.user, Current.account, orfaos: true)
+        DoutorDigital::ContatosPorCaixa.visiveis(super, Current.user, Current.account)
       end
     end
 
     module ContatosDaEmpresa
+      def self.prepended(base)
+        base.before_action :dd_exigir_contato_visivel, only: [:create]
+      end
+
       private
 
       def fetch_contacts(contacts)
         super(DoutorDigital::ContatosPorCaixa.visiveis(contacts, Current.user, Current.account))
+      end
+
+      # `create` acha o contato por `Current.account.contacts.find(params[:contact_id])` dentro do método: o gancho é um before_action
+      def dd_exigir_contato_visivel
+        contato = Current.account.contacts.find_by(id: params[:contact_id])
+        DoutorDigital::ContatosPorCaixa.exigir_visivel!(contato, Current.user, Current.account)
+      end
+    end
+
+    module AcoesEmLote
+      private
+
+      # etiquetar/desetiquetar contatos em lote por id: os ids que o agente não pode ver saem da lista (o lote segue com os que ele pode)
+      def contact_params
+        base = super
+        return base unless DoutorDigital::ContatosPorCaixa.restrito?(Current.user, Current.account)
+
+        ids = Array(base['ids'] || base[:ids]).map(&:to_i)
+        visiveis = DoutorDigital::ContatosPorCaixa.visiveis(Contact.where(account_id: Current.account.id, id: ids), Current.user, Current.account).pluck(:id)
+        base.to_h.with_indifferent_access.merge(ids: visiveis)
       end
     end
 
@@ -161,7 +187,8 @@ module DoutorDigital
       ['Api::V1::Accounts::Contacts::BaseController', ContatoDaRota],
       ['Api::V1::Accounts::ConversationsController', ContatoDaConversa],
       ['Api::V1::Accounts::Actions::ContactMergesController', MesclarContatos],
-      ['Api::V1::Accounts::Companies::ContactsController', ContatosDaEmpresa]
+      ['Api::V1::Accounts::Companies::ContactsController', ContatosDaEmpresa],
+      ['Api::V1::Accounts::BulkActionsController', AcoesEmLote]
     ].freeze
 
     def aplicar!
@@ -172,8 +199,8 @@ module DoutorDigital
       # efeito, em silêncio); 2º aplica. Nunca fica aplicado pela metade.
       alvos = GANCHOS.map do |nome, modulo|
         alvo = nome.constantize
-        metodos = modulo.private_instance_methods(false) + modulo.public_instance_methods(false)
-        faltam = metodos.reject { |m| alvo.method_defined?(m) || alvo.private_method_defined?(m) }
+        metodos = (modulo.private_instance_methods(false) + modulo.public_instance_methods(false)).reject { |m| m.to_s.start_with?('dd_') }
+        faltam = alvo.ancestors.include?(modulo) ? [] : metodos.reject { |m| alvo.method_defined?(m) || alvo.private_method_defined?(m) }
         raise "#{nome} não tem #{faltam.join(', ')}" if faltam.any?
 
         [nome, alvo, modulo]
