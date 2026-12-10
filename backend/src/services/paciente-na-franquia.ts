@@ -122,6 +122,12 @@ export function falhouNaFranquia(unitId: string, leadId: number, desde: number):
   return (ultimaFalha.get(`${unitId}:${leadId}`) ?? 0) >= desde;
 }
 
+/** A busca PELO TELEFONE deste cartão falhou há menos de 3 min (erro ou franquia lenta)? Só leitura, para o registro do contexto. */
+export function falhouNaFranquiaPeloTelefone(unitId: string, leadId: number): boolean {
+  const quando = falhas.get(`${unitId}:${leadId}:tel`);
+  return !!quando && Date.now() - quando < TTL_FALHA_MS;
+}
+
 /** Erro da franquia: não é "não é paciente" — fica sem o bloco e NÃO entra no cache. */
 class FalhaDaFranquia extends Error {}
 

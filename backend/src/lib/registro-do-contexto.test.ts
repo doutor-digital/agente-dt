@@ -430,3 +430,18 @@ test('o registro mantém o prompt: nenhuma chamada extra ao modelo (o coletor n�
   const fonte = readFileSync(new URL('./registro-do-contexto.ts', import.meta.url), 'utf8');
   assert.ok(!/openai\.service|invokeChatModel|createChatModel|langchain/i.test(fonte), 'o coletor não fala com o modelo');
 });
+
+test('a busca pelo telefone que falha fica visível para o registro (e quem não falhou não aparece como falha)', async () => {
+  const { pacienteNaFranquiaPeloTelefone, falhouNaFranquiaPeloTelefone } = await import('../services/paciente-na-franquia.js');
+  const unidade = { id: 'u-tel-registro', slug: 'unidade-inventada', spineEnabled: true, spineToken: 'x', spineTimezone: 'America/Sao_Paulo' } as unknown as Unit;
+  assert.equal(falhouNaFranquiaPeloTelefone(unidade.id, 4001), false, 'ainda não houve busca');
+  const r = await pacienteNaFranquiaPeloTelefone(unidade, 4001, '5511900000001', {
+    indice: async () => {
+      throw new Error('franquia fora do ar');
+    },
+  });
+  assert.equal(r, null);
+  assert.equal(falhouNaFranquiaPeloTelefone(unidade.id, 4001), true);
+  assert.equal(falhouNaFranquiaPeloTelefone(unidade.id, 4002), false, 'outro cartão não herda a falha');
+  assert.equal(falhouNaFranquiaPeloTelefone('outra-unidade', 4001), false, 'outra unidade não herda a falha');
+});

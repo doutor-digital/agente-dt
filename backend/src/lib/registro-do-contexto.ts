@@ -56,6 +56,7 @@ export const DETALHES = [
   'teto_de_falas',
   'pagina_cheia',
   'so_no_papel',
+  'pelo_telefone',
   'tempo_esgotado',
   'nao_consultada',
   'sem_chave_de_embedding',

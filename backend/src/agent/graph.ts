@@ -1098,7 +1098,7 @@ export async function buildAgentGraph(
     // é alterado. O rastro registra, pra poder contar em produção.
     const saneado = sanearHistorico(nonSystemMessages);
     const janela = podarHistorico(saneado.messages);
-    coletor?.historico(nonSystemMessages.length, janela.length, { primeiroTurno: isFirstTurn });
+    coletor?.historico(saneado.messages.length, janela.length, { primeiroTurno: isFirstTurn });
     const sinteticosNaJanela = janela.filter(
       (m) => m.getType() === 'tool' && m.content === TEXTO_FERRAMENTA_INTERROMPIDA,
     ).length;

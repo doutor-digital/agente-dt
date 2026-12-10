@@ -64,6 +64,7 @@ import {
 import {
   nadaADizer,
   falhouNaFranquia,
+  falhouNaFranquiaPeloTelefone,
   pacienteNaFranquia,
   pacienteNaFranquiaPeloTelefone,
   estadoConsultaPeloTelefone,
@@ -3545,11 +3546,13 @@ async function loadComposeInput(input: {
       ? await pacienteNaFranquia(input.unit, input.leadId, [etapaFinal?.tituloDoCartao, contato?.contactName], telefone)
           .catch(() => null)
       : null;
+  let fonteDaFranquia: { situacao: 'usada' | 'vazia' | 'falhou'; quantidade?: number | null; ms?: number; detalhe?: 'nao_consultada' | 'pelo_telefone' } | null = null;
   if (coletor && input.leadId && input.unit.spineEnabled) {
     // a franquia só é perguntada de quem o cartão diz que já agendou/é paciente; o serviço engole o erro (devolve null), então a falha vem do registro dele
-    if (!perguntarAFranquia) coletor.fonte('paciente_na_franquia', { situacao: 'vazia', detalhe: 'nao_consultada' });
-    else if (falhouNaFranquia(input.unit.id, input.leadId, inicioDaFranquia)) coletor.fonte('paciente_na_franquia', { situacao: 'falhou', ms: Date.now() - inicioDaFranquia });
-    else coletor.fonte('paciente_na_franquia', { ...avaliarPresenca(pacienteFranquia), ms: Date.now() - inicioDaFranquia });
+    // (a anotação sai DEPOIS da busca pelo telefone abaixo, que também alimenta o prompt: «vazia» só vale se as duas nada trouxeram)
+    if (!perguntarAFranquia) fonteDaFranquia = { situacao: 'vazia', detalhe: 'nao_consultada' };
+    else if (falhouNaFranquia(input.unit.id, input.leadId, inicioDaFranquia)) fonteDaFranquia = { situacao: 'falhou', ms: Date.now() - inicioDaFranquia };
+    else fonteDaFranquia = { ...avaliarPresenca(pacienteFranquia), ms: Date.now() - inicioDaFranquia };
   }
   // Chave `consulta-pelo-telefone`: cartão novo e vazio de quem JÁ tem cadastro na franquia (a consulta no nome de outro, o WhatsApp de um familiar):
   // o nome não acha, o cartão não diz nada — o índice de telefones diz. Sem isto a Sofia «olhava» sem consultar e negava a consulta (Petrópolis, 16/11).
@@ -3562,7 +3565,14 @@ async function loadComposeInput(input: {
     if (modo !== 'desligado') {
       agendarIndice(input.unit); // o índice só é carregado nas unidades com alguma automação que o usa ligada: esta chave também o pede
       const busca = pacienteNaFranquiaPeloTelefone(input.unit, input.leadId, telefone, { timeoutMs: sobrouDoTeto }).catch(() => null);
-      if (modo === 'ligado') cadastroPeloTelefone = await busca;
+      if (modo === 'ligado') {
+        cadastroPeloTelefone = await busca;
+        if (coletor && fonteDaFranquia && fonteDaFranquia.situacao === 'vazia') {
+          // o cadastro achado pelo telefone entra no prompt: o registro não pode dizer «vazia»
+          if (cadastroPeloTelefone) fonteDaFranquia = { situacao: 'usada', quantidade: 1, ms: Date.now() - inicioDaFranquia, detalhe: 'pelo_telefone' };
+          else if (falhouNaFranquiaPeloTelefone(input.unit.id, input.leadId)) fonteDaFranquia = { situacao: 'falhou', ms: Date.now() - inicioDaFranquia };
+        }
+      }
       else {
         // «seco» NÃO segura a resposta: a leitura roda por fora (o prompt não muda, então esperar por ela seria latência sem efeito) e só anota no log.
         void busca.then((achado) => {
@@ -3570,6 +3580,11 @@ async function loadComposeInput(input: {
         });
       }
     }
+  }
+
+  if (coletor && fonteDaFranquia) {
+    const { detalhe, ...resto } = fonteDaFranquia;
+    coletor.fonte('paciente_na_franquia', detalhe ? { ...resto, detalhe } : resto);
   }
 
   const unitDoTurno = await unitDoTurnoP;
