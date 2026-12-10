@@ -15,7 +15,7 @@ import assert from 'node:assert/strict';
 
 import { AUTOMACOES, automacaoPorId, verificarCatalogo } from './automacoes.js';
 import { SO_NO_KOMMO } from './robos-automacoes.js';
-import { AVISO_POR_FONTE, FONTES_COM_AVISO, textoDoAvisoDeLeitura } from './avisos-de-leitura.js';
+import { AVISO_POR_FONTE, FONTES_COM_AVISO, FONTES_QUE_FALAM_DE_CONSULTA, textoDoAvisoDeLeitura } from './avisos-de-leitura.js';
 import { _semearParaTeste } from './automacoes-estado.js';
 import {
   DESFECHOS,
@@ -439,6 +439,14 @@ test('textos: cada fonte tem frase, curta, sem prazo prometido e sem dado de pac
   assert.match(AVISO_POR_FONTE.etapa, /não afirme nem negue/);
   assert.match(AVISO_POR_FONTE.paciente_na_franquia, /não afirme nem negue/);
   assert.match(AVISO_POR_FONTE.memoria, /releia a conversa/);
+});
+
+test('textos x regra geral: a lista das fontes que «falam de consulta» é a das frases que de fato falam (fonte nova com frase de consulta e fora da lista contradiria um bloco confirmado)', () => {
+  const fala = (t: string) => /consulta|agend|tratamento/i.test(t);
+  for (const f of FONTES_COM_AVISO) {
+    assert.equal(FONTES_QUE_FALAM_DE_CONSULTA.has(f), fala(AVISO_POR_FONTE[f]), `${f}: ${AVISO_POR_FONTE[f]}`);
+  }
+  assert.ok(!FONTES_QUE_FALAM_DE_CONSULTA.has('memoria'), 'a memória não fala de consulta e continua avisada');
 });
 
 test('textoDoAvisoDeLeitura: vazio sem falha; ordem do catálogo; ignora repetida e desconhecida; mesmo conjunto = mesmo texto', () => {

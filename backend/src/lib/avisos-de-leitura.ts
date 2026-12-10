@@ -30,6 +30,13 @@ export const AVISO_POR_FONTE: Readonly<Record<FonteComAviso, string>> = {
     'Não foi possível consultar o cadastro do paciente na clínica: não afirme nem negue que ele é paciente, que tem consulta ou que está em tratamento; diga que vai confirmar.',
 };
 
+/**
+ * As fontes cuja linha FALA DE CONSULTA («não afirme nem negue que há consulta», «que já agendou», «que está em tratamento»). Quando algum dado de consulta já está no prompt
+ * por outro caminho (consulta do cartão, ficha da franquia com consulta, cadastro pelo telefone), essas linhas contradiriam o bloco confirmado e saem; as outras (a memória)
+ * continuam. Fonte nova com frase sobre consulta TEM de entrar aqui: o teste confere o texto de cada aviso contra esta lista.
+ */
+export const FONTES_QUE_FALAM_DE_CONSULTA: ReadonlySet<FonteComAviso> = new Set<FonteComAviso>(['agenda', 'etapa', 'paciente_na_franquia']);
+
 /** A linha que abre o bloco: deixa claro que é falha de leitura, e não ausência do dado. */
 export const ABERTURA_DO_AVISO =
   'Alguma consulta de dados falhou neste momento. «Não consegui conferir» NÃO é «não existe»: trate cada item abaixo como DESCONHECIDO.';

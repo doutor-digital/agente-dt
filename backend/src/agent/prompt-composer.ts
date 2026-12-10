@@ -23,7 +23,7 @@ import {
 } from '../services/lead-memory.service.js';
 import { listEnabledLessons } from '../services/lessons.service.js';
 import { avaliarLista, avaliarPresenca, medirFonte, type ColetorDoContexto, type DadosDaFonte } from '../lib/registro-do-contexto.js';
-import { textoDoAvisoDeLeitura, type FonteComAviso } from '../lib/avisos-de-leitura.js';
+import { FONTES_QUE_FALAM_DE_CONSULTA, textoDoAvisoDeLeitura, type FonteComAviso } from '../lib/avisos-de-leitura.js';
 import { kommoAtrasoDaFilaMs } from '../services/kommo.service.js';
 import { FalhaDeLeitura, FalhaRecente, TETO_DA_NOVA_TENTATIVA_MS, avaliarComNovaTentativa, eFalhaDeLeitura, comDetalheDaNovaTentativa, criarLeituraComNovaTentativa, lerComNovaTentativa } from '../lib/leitura-com-nova-tentativa.js';
 import { renderFaltaParaAgendar } from './falta-para-agendar.js';
@@ -2671,14 +2671,14 @@ export function renderAvisoDeFalhaDeLeitura(falhas: readonly string[] | null | u
 }
 
 /**
- * As fontes que de fato vão para o aviso: as linhas que falam de CONSULTA (`agenda` e `etapa`) saem quando a consulta, a ficha na franquia ou o cadastro pelo telefone já
- * está no prompt por outro caminho (`consultaNoPrompt`, avaliada só se alguma delas falhou): o aviso «não afirme nem negue» contradiria o bloco confirmado.
- * Qualquer erro ao decidir mantém a lista inteira (o aviso a mais é o lado seguro).
+ * As fontes que de fato vão para o aviso: quando algum dado de consulta já está no prompt por outro caminho (`consultaNoPrompt`: consulta do cartão, ficha da franquia ou
+ * cadastro pelo telefone; avaliada só se alguma fonte que fala de consulta falhou), TODA linha que fala de consulta (`FONTES_QUE_FALAM_DE_CONSULTA`) sai: «não afirme nem negue»
+ * contradiria o bloco confirmado. As outras linhas (memória) ficam. Qualquer erro ao decidir mantém a lista inteira (o aviso a mais é o lado seguro).
  */
 export function falhasQueAvisam(falhas: readonly FonteComAviso[], consultaNoPrompt: () => boolean): FonteComAviso[] {
-  if (!falhas.includes('etapa') && !falhas.includes('agenda')) return [...falhas];
+  if (!falhas.some((f) => FONTES_QUE_FALAM_DE_CONSULTA.has(f))) return [...falhas];
   try {
-    return consultaNoPrompt() ? falhas.filter((f) => f !== 'etapa' && f !== 'agenda') : [...falhas];
+    return consultaNoPrompt() ? falhas.filter((f) => !FONTES_QUE_FALAM_DE_CONSULTA.has(f)) : [...falhas];
   } catch {
     return [...falhas];
   }
@@ -3800,7 +3800,7 @@ async function loadComposeInput(input: {
     }
   }
 
-  // Chave `falha-nao-e-silencio`: os avisos da AGENDA e da ETAPA falam de «tem consulta»; se a consulta, a ficha na franquia ou o cadastro pelo telefone ENTROU no prompt, o aviso
+  // Chave `falha-nao-e-silencio`: os avisos da AGENDA, da ETAPA e da FICHA NA FRANQUIA falam de «tem consulta»; se a consulta, a ficha na franquia ou o cadastro pelo telefone ENTROU no prompt, o aviso
   // contradiria o bloco confirmado («use sempre o horário acima» × «não afirme nem negue»), então essas linhas ficam fora do aviso (o registro segue dizendo que a fonte falhou).
   const falhasDeLeitura = falhasQueAvisam(nt?.fontesComAviso() ?? [], () => {
     const agoraLocal = agoraLocalISO(fusoDaUnidade(unitDoTurno), input.agora);
