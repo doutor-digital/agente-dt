@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { chaveDoNome, contarPorFisio, ehAvaliacao, limitesDoMes, mesesDisponiveis, nomeParaMostrar, situacaoDaConsulta, type AgendaDoMes, type TratamentoDoMes } from './resultados-fisio.js';
+import { chaveDoNome, consultasDaFicha, contarPorFisio, ehAvaliacao, fisioDaAvaliacao, limitesDoMes, mesesDisponiveis, nomeParaMostrar, situacaoDaConsulta, type AgendaDoMes, type ConsultaDaFicha, type TratamentoDoMes } from './resultados-fisio.js';
 
 const WILIAN = 'DR. WILIAN DIAS LEÃO';
 const RITHIELLI = 'DRA. RITHIELLI VITORIA SILVA LEITE';
@@ -205,4 +205,64 @@ test('os meses oferecidos: o corrente e os 4 anteriores, virando o ano; e os lim
   assert.deepEqual(limitesDoMes('2026-11'), { inicio: '2026-11-01', fim: '2026-11-30' });
   assert.deepEqual(limitesDoMes('2028-02'), { inicio: '2028-02-01', fim: '2028-02-29' });
   assert.deepEqual(limitesDoMes('2026-12'), { inicio: '2026-12-01', fim: '2026-12-31' });
+});
+
+// ───────────── protocolo na conta de quem AVALIOU (10/12/2026, Capivari) ─────────────
+
+const ficha = (categoria: string, dia: string, fisio: string | null, status = 'ATENDIDO', idStatus = 42): ConsultaDaFicha => ({ categoria, quando: `${dia}T10:00:00`, fisio, status, idStatus });
+const ISABELE = 'ISABELE SANCHES';
+const JULIA = 'JULIA CARAVITA';
+
+test('fisioDaAvaliacao: a ÚLTIMA avaliação atendida até o dia da criação (mesmo dia conta); sessão, não atendida e avaliação depois da criação são ignoradas', () => {
+  // Marlene: avaliação atendida 09/10 com a Isabele, tratamento criado 07/12
+  assert.equal(fisioDaAvaliacao([ficha('AVALIAÇÃO', '2026-10-09', ISABELE)], '2026-12-07'), ISABELE);
+  // Carlos: avaliação 29/10 com a Julia; a 1ª sessão (8/12, com a Isabele) não é avaliação
+  assert.equal(fisioDaAvaliacao([ficha('AVALIAÇÃO', '2026-10-29', JULIA), ficha('SESSÃO', '2026-12-08', ISABELE)], '2026-12-03'), JULIA);
+  // sem avaliação atendida: ninguém diz (vale o cadastro)
+  assert.equal(fisioDaAvaliacao([ficha('SESSÃO', '2026-12-01', ISABELE), ficha('REAVALIAÇÃO', '2026-11-20', ISABELE)], '2026-12-07'), null);
+  assert.equal(fisioDaAvaliacao([], '2026-12-07'), null);
+  // avaliação desmarcada, que faltou ou só agendada não vale
+  assert.equal(fisioDaAvaliacao([ficha('AVALIAÇÃO', '2026-12-01', ISABELE, 'DESMARCADO', 57), ficha('AVALIAÇÃO', '2026-11-25', ISABELE, 'NÃO COMPARECEU', 40), ficha('AVALIAÇÃO', '2026-11-20', ISABELE, 'AGENDADO', 37)], '2026-12-07'), null);
+  // depois da criação do tratamento: ignorada; no mesmo dia: vale
+  assert.equal(fisioDaAvaliacao([ficha('AVALIAÇÃO', '2026-12-08', ISABELE)], '2026-12-07'), null);
+  assert.equal(fisioDaAvaliacao([ficha('AVALIAÇÃO', '2026-12-07', ISABELE)], '2026-12-07'), ISABELE);
+  // duas atendidas com fisios diferentes: a mais recente até a criação, na ordem que vier
+  const duas = [ficha('AVALIAÇÃO', '2026-09-01', JULIA), ficha('AVALIAÇÃO', '2026-11-01', ISABELE), ficha('AVALIAÇÃO', '2026-12-20', JULIA)];
+  assert.equal(fisioDaAvaliacao(duas, '2026-12-07'), ISABELE);
+  assert.equal(fisioDaAvaliacao([...duas].reverse(), '2026-12-07'), ISABELE);
+  // a última avaliação veio sem o nome da fisio: não adivinha com a anterior, cai no cadastro
+  assert.equal(fisioDaAvaliacao([ficha('AVALIAÇÃO', '2026-09-01', JULIA), ficha('AVALIAÇÃO', '2026-11-01', null)], '2026-12-07'), null);
+});
+
+test('consultasDaFicha: lê a ficha como a franquia manda (`category`, data em UTC) e ignora o que não se entende', () => {
+  const r = consultasDaFicha(
+    {
+      schedules: [
+        { category: 'AVALIAÇÃO', dateAttendance: '2026-10-09T13:00:00Z', physicalTherapist: ISABELE, idStatus: 42, statusName: 'ATENDIDO' },
+        { categoryName: 'SESSÃO', dateAttendance: '2026-12-09T02:30:00Z', physicalTherapist: JULIA, idStatus: 42, statusName: 'ATENDIDO' }, // 23:30 do dia 8 em São Paulo
+        { category: 'AVALIAÇÃO', physicalTherapist: JULIA }, // sem data
+        null,
+      ],
+    },
+    'America/Sao_Paulo',
+  );
+  assert.deepEqual(r.map((c) => [c.categoria, c.quando, c.fisio, c.idStatus]), [['AVALIAÇÃO', '2026-10-09T10:00:00', ISABELE, 42], ['SESSÃO', '2026-12-08T23:30:00', JULIA, 42]]);
+  assert.deepEqual(consultasDaFicha(null, 'America/Sao_Paulo'), []);
+  assert.deepEqual(consultasDaFicha({ schedules: 'x' }, 'America/Sao_Paulo'), []);
+});
+
+test('contarPorFisio: o protocolo cai na fisio que `resultados.ts` resolveu, e `protocolosPorOrigem` mostra de onde veio', () => {
+  const r = contarPorFisio({
+    agenda: [...consultas(ISABELE, 'AVALIAÇÃO', ...ATENDIDO, 2, '2026-12-02'), ...consultas(JULIA, 'AVALIAÇÃO', ...ATENDIDO, 1, '2026-12-03')],
+    tratamentos: [
+      { fisio: ISABELE, fisioDoCadastro: JULIA, origem: 'avaliacao', criado: '2026-12-07' },
+      { fisio: ISABELE, fisioDoCadastro: ISABELE, origem: 'cadastro', criado: '2026-12-02' },
+      { fisio: JULIA, criado: '2026-12-03' }, // nunca resolvido: vale o cadastro
+    ],
+    inicio: '2026-12-01',
+    fim: '2026-12-31',
+  });
+  assert.equal(r.linhas.find((l) => l.nome === 'Isabele Sanches')?.protocolos, 2);
+  assert.equal(r.linhas.find((l) => l.nome === 'Julia Caravita')?.protocolos, 1);
+  assert.deepEqual(r.protocolosPorOrigem, { avaliacao: 1, cadastro: 2 });
 });
