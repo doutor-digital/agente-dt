@@ -130,7 +130,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     id: 'perda-ia',
     chave: 'PERDA_IA_SLUGS',
     nome: 'IA move pra PERDIDO quem já recusou',
-    resumo: 'Quem já disse que não quer (recusou, é de fora, engano) e está há 48 h sem escrever vai sozinho para PERDIDO.',
+    resumo: 'Em EM QUALIFICAÇÃO ou EM ESPERA, quem já disse que não quer e está há 48 h sem escrever vai sozinho para PERDIDO.',
     oQueFaz:
       'De hora em hora a IA lê a conversa dos cartões em EM QUALIFICAÇÃO e EM ESPERA em que o paciente não escreve há 48 h ou mais e move pra PERDIDO só quem JÁ DISSE que acabou: recusa clara ("já fechei com outro", "não tenho interesse", "achei muito caro"), fora da região ou do serviço, ou engano/spam. Grava o ⊘ Motivo do não agendamento (opção da lista da conta), uma nota com a justificativa e a frase do paciente, e a etiqueta "perdido pela IA".',
     pegadinha:
@@ -252,7 +252,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     id: 'cutucada-apos-equipe',
     chave: 'CUTUCADA_APOS_EQUIPE_SLUGS',
     nome: 'Cutucada da Sofia depois da equipe',
-    resumo: 'Paciente que não responde em 2 horas depois da equipe recebe da Sofia uma única pergunta curta, no horário da clínica.',
+    resumo: 'Na entrada ou em EM QUALIFICAÇÃO, 2 h sem responder à equipe: a Sofia manda uma única pergunta, no expediente.',
     oQueFaz:
       'Quando a SDR (a Mariana, a Giovana…) fala com um lead da entrada ou de EM QUALIFICAÇÃO e o lead não responde em 2 horas, a Sofia lê a conversa e manda UMA mensagem curta (1 ou 2 frases, terminando em pergunta) retomando o assunto da SDR. Só quando a clínica está atendendo (o horário de cada dia, ex.: sábado 7h30–13h; fuso e feriado; nunca antes das 8h nem depois das 20h), e uma única vez por lead.',
     pegadinha:
@@ -354,7 +354,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     id: 'confirmacao-manha',
     chave: 'CONFIRMACAO_MANHA_SLUGS',
     nome: 'Confirmação na manhã da consulta',
-    resumo: 'No dia da consulta o paciente recebe «você consegue vir?» com botões para confirmar ou remarcar.',
+    resumo: 'No dia da consulta, de 5 h a 1h30 antes e com a clínica aberta, o paciente recebe «você consegue vir?» com botões.',
     oQueFaz:
       'No próprio dia da consulta, de 5 h a 1 h 30 antes do horário (e só com a clínica atendendo, 8h–20h), manda UMA mensagem curta ("sua consulta é hoje, às 14:30. Você consegue vir?") com os botões Confirmo / Preciso remarcar. Confirmou: o mesmo tratador da véspera marca CONFIRMADO na franquia e no cartão. Pediu para remarcar: segue a chave «Oferecer 2 horários a quem não vai conseguir ir».',
     pegadinha:
@@ -874,7 +874,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     id: 'valor-consulta',
     chave: 'VALOR_CONSULTA_SLUGS',
     nome: 'Valor da Consulta preenchido sozinho',
-    resumo: 'O valor da consulta entra sozinho no cartão de quem tem consulta marcada, se o campo estiver vazio.',
+    resumo: 'Com consulta marcada, o valor entra no campo vazio do cartão; convênio e unidade com taxa de reserva ficam de fora.',
     oQueFaz:
       'Preenche o ¤ Valor da Consulta com o preço da consulta das fontes da unidade quando o paciente tem consulta marcada. Grava só em campo vazio. Unidade com pagamento antecipado: grava o preço antecipado quando o ¤ Pagamento antecipado é Sim (ou a consulta já foi paga antes) e o preço no dia quando é Não; a Sofia já grava na hora de agendar. Paciente com plano/convênio e unidade com taxa de reserva ficam de fora.',
     pegadinha:
@@ -1693,7 +1693,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     id: 'dia-da-semana-pela-data',
     chave: 'DIA_DA_SEMANA_PELA_DATA_SLUGS',
     nome: 'Dia da semana que bate com a data',
-    resumo: 'Se o dia da semana não bate com a data («sexta, 05/12»), a mensagem sai com o dia certo da data.',
+    resumo: 'Se o dia da semana não bate com a data («sexta, 05/12») e a data está na agenda, a mensagem sai com o dia certo.',
     oQueFaz:
       'Quando a resposta da Sofia traz um dia da semana colado a uma data dd/mm e os dois não batem no calendário («sexta-feira, 05/12» sendo 05/12 um sábado), troca o dia da semana pelo que o calendário diz para aquela data. A DATA manda: ela nunca muda. Medido em 30 dias até 09/12: 6 mensagens em 2.459 que trazem o par (0,24%), em 2 conversas (Bebedouro e Imperatriz); nos 3 casos com origem identificável a data era a verdadeira. SÓ TROCA SE A DATA TEM LASTRO NA AGENDA (QA de 180 dias, 10 respostas em que a regra trocaria: 9 com a data certa e o dia errado, 1 em Taubaté com o dia certo e a data errada, sem ferramenta no turno): a data da frase tem de ser uma que a agenda sustenta neste turno, isto é, o dia que `consultar_horarios` devolveu, a consulta marcada ou remarcada no turno, ou a consulta de pé que o cartão já grava (bloco `<consulta_do_paciente>` do prompt no Kommo; `data_consulta` com situação Agendado, Confirmado ou Remarcado no CRM novo). Dos 10 casos a regra troca 7 e deixa passar 3.',
     pegadinha:
@@ -1926,7 +1926,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     id: 'chatwoot-sofia-resgate',
     chave: 'CHATWOOT_SOFIA_RESGATE_SLUGS',
     nome: 'Sofia do CRM atende como resgate quem volta de «Perdido»',
-    resumo: 'Quem volta a escrever em «Perdido» é atendido pela Sofia; a conversa vai para «Resgate» se ninguém mexeu na etapa.',
+    resumo: 'Quem volta a escrever em «Perdido» pode ser atendido pela Sofia e ir para «Resgate»; depende do motivo e da etapa.',
     oQueFaz:
       'Quando a conversa está em «Perdido» e o paciente volta a escrever, a Sofia recebe na PRIMEIRA rodada o aviso de que ele foi dado como perdido e voltou (não recomeça do zero), e DEPOIS de a resposta sair a conversa passa de «Perdido» para «Resgate» (só se ninguém mexeu na etapa e a conta tem «Resgate»). Se ele recusa de vez («não quero mais», «pare de me mandar»), fica em «Perdido»; quem a Sofia pôs em «Resgate» e recusa volta para «Perdido» com a etiqueta sem-follow-up (a régua não manda as de 48/96/120 h). Fora do resgate: motivos mortos da casa (outra cidade, clicou por engano, outra patologia, plano de saúde, sem interesse, bandeira vermelha…), os da equipe (lead morto, cancelamento de tratamento, currículo, fornecedor, não perturbar) e luto.',
     pegadinha:
@@ -2104,7 +2104,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     id: 'magalhaes-confirmacao-analise',
     chave: 'MAGALHAES_CONFIRMACAO_ANALISE_SLUGS',
     nome: 'Magalhães: confirmar a análise marcada no Tramitação',
-    resumo: 'Magalhães: cliente com análise marcada na agenda recebe a confirmação pelo WhatsApp oficial.',
+    resumo: 'Magalhães: análise na agenda com telefone e modalidade gera confirmação no WhatsApp; ganho ou de outro funil não recebe.',
     oQueFaz:
       'A cada 10 min lê a agenda do Tramitação (atividade Event ou Task, título começando com «Atendimento» — «Atendimento - Nome (Dr/Dra X)» ou «Atendimento Nome - remoto (Dr/Dra X)» —, ainda não concluída e no futuro, criada ou alterada nas últimas 72 h). Com telefone e modalidade (uma linha «remoto» ou «presencial») na descrição, manda o modelo aprovado «confirmacao_analise_agendada» pelo WhatsApp oficial (quem já tem cartão ganho ou em outro funil NÃO recebe, ver abaixo); havendo cartão aberto do cliente no Comercial, move-o para «4 - Análise agendada» (só quem está antes dela) e deixa uma nota nele; e avisa o grupo da equipe: confirmação enviada, ou o motivo de não ter saído.',
     pegadinha:
@@ -2395,7 +2395,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     id: 'convenio-nota-parecer',
     chave: 'CONVENIO_NOTA_PARECER_SLUGS',
     nome: 'Convênio: citar nota fiscal e parecer já na primeira resposta',
-    resumo: 'Paciente que fala de convênio já recebe, junto do valor, a informação de que a clínica emite nota e parecer.',
+    resumo: 'Onde a clínica emite nota ou parecer, quem fala de convênio já recebe essa informação junto do valor.',
     oQueFaz:
       'Quando o paciente fala de convênio e a ficha ou uma regra ensinada da unidade diz que ela emite nota fiscal e parecer, a Sofia cita SÓ os documentos que essa frase cita (os dois, ou só um) JUNTO do valor já na primeira resposta («R$ 200, com nota fiscal e parecer, para você pedir o reembolso ao seu plano, conforme as regras dele»), sem esperar o paciente perguntar de recibo. Medido numa unidade de piloto desde 04/12: 0 de 6 primeiras respostas sobre convênio citavam nota fiscal ou parecer.',
     pegadinha:
