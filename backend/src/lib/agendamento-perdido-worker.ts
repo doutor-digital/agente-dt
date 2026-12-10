@@ -7,9 +7,11 @@ import { fusoDaUnidade } from './fuso.js';
 import { enviarTelegramSofia } from './telegram.js';
 import { estadoDaAutomacao, type Estado } from './automacoes-estado.js';
 import { registrarSimulacao } from './so-no-papel.js';
-import { avisoClinicaAtivo, avisarClinicaNaoFechou, avisoSemTrecho, reenviarMarcouPendentes, silencioDepoisDe } from './aviso-clinica-agendamento.js';
+import { avisoClinicaAtivo, avisarClinicaNaoFechou, avisoSemTrecho, reenviarMarcouPendentes, silencioDepoisDe, textoNaoFechou, trechoSeguro } from './aviso-clinica-agendamento.js';
+import { decisaoDoContexto, estadoDoContexto, ID_DA_AUTOMACAO_CONTEXTO, lerContextoDoAviso, type ContextoDoAviso } from './aviso-clinica-contexto.js';
 import { reenviarAvisosDaFalhaPendentes } from './erro-passa-a-equipe-reenvio.js';
 import { AGORA_UTC } from './sql-tempo.js';
+import { HORARIO_NA_RESPOSTA_FONTE } from './horario-na-resposta.js';
 
 /**
  * Avisa quando a IA chegou a oferecer horário e não fechou.
@@ -129,11 +131,19 @@ export function cartaoTemConsulta(
  * A MESMA fonte vai para o SQL (`~*` com este texto) e para o teste (`RegExp`, flag `i`): só usa o que o POSIX ARE do Postgres e o JS
  * entendem igual — sem `\b` (no Postgres é backspace) nem `\m`/`\M` (só no Postgres).
  */
-export const HORARIO_NA_RESPOSTA_FONTE =
-  '(^|[^0-9:])(([01]?[0-9]|2[0-3]):[0-5][0-9]|([01]?[0-9]|2[0-3]) ?h(rs?|s)?([^a-zà-ú]|$)|[0-9]{1,2} ?(da|de) ?(manh|tarde|noite)|às ?([01]?[0-9]|2[0-3])([^0-9/:a-zà-ú]|$))|meio[- ]?dia';
+export { HORARIO_NA_RESPOSTA_FONTE };
 
 export function respostaOfereceHorario(texto: string | null | undefined): boolean {
   return !!texto && new RegExp(HORARIO_NA_RESPOSTA_FONTE, 'i').test(texto);
+}
+
+/**
+ * O fecho do aviso com a chave `aviso-clinica-com-contexto` ligada: o que foi oferecido, o que o paciente disse por último e «leia a conversa antes de
+ * retomar» no lugar de «vale retomar». A fala passa por `trechoSeguro` (sem link, e-mail nem número comprido).
+ */
+export function fraseDoContexto(abertura: string, c: { oferta: string | null; ultimaFala: string | null }): string {
+  const trecho = trechoSeguro(c.ultimaFala);
+  return `${abertura}${c.oferta ? ` Ofereceu: ${c.oferta}.` : ''}${trecho ? ` Última fala do paciente: "${trecho}".` : ''} Leia a conversa antes de retomar.`;
 }
 
 /** A mensagem do Telegram: quem, de qual unidade, quando a IA ofereceu, e o link pra abrir o cartão. */
@@ -144,10 +154,13 @@ export function textoTelegramPerdido(args: {
   nomeDoCartao: string | null | undefined;
   ofereceuEm: Date;
   fuso: string;
+  /** chave `aviso-clinica-com-contexto` ligada: diz o que foi oferecido e manda ler a conversa (sem «vale retomar») */
+  contexto?: { oferta: string | null; ultimaFala: string | null } | null;
 }): string {
   const hora = new Intl.DateTimeFormat('pt-BR', { timeZone: args.fuso, hour: '2-digit', minute: '2-digit' }).format(args.ofereceuEm);
   const quem = (args.nomeDoCartao ?? '').trim() || `lead ${args.leadId}`;
   const link = args.subdominio ? `https://${args.subdominio}.kommo.com/leads/detail/${args.leadId}` : `lead ${args.leadId}`;
+  if (args.contexto) return [`⚠️ Agendamento perdido · ${args.unidade}`, `${quem} — ${fraseDoContexto(`a IA ofereceu horário (${hora}) e a consulta não foi marcada.`, args.contexto)}`, link].join('\n');
   return [
     `⚠️ Agendamento perdido · ${args.unidade}`,
     `${quem} — a IA ofereceu horário (${hora}) e a consulta não foi marcada. Vale retomar antes que esfrie.`,
@@ -488,11 +501,43 @@ async function varrer(): Promise<void> {
           continue;
         }
 
+        // Chave `aviso-clinica-com-contexto`: lê COMO A CONVERSA TERMINOU. Desligada, não lê nada e tudo abaixo é como era.
+        // Ligada: conversa com desfecho (recusou, já marcou, já é paciente, virou paciente em outra unidade) não gera aviso nenhum. «Só no papel»: o aviso
+        // sai como sempre e a tela anota o que a chave faria.
+        const estadoCtx = estadoDoContexto(unit.slug);
+        const ctx: ContextoDoAviso | null =
+          estadoCtx === 'desligado' ? null : await lerContextoDoAviso({ unit, leadId: c.leadId, cartao: lead });
+        const dCtx = decisaoDoContexto(estadoCtx, ctx);
+        if (dCtx.pula) {
+          logger.info({ unit: unit.slug, leadId, desfecho: ctx?.desfecho?.codigo }, 'agendamento perdido: conversa já tem desfecho — sem aviso');
+          // a oferta já tem desfecho: não relê a cada varredura até ela sair da janela
+          comConsulta.set(chave, Date.now() + JANELA_HORAS * 60 * 60_000);
+          continue;
+        }
+        if (dCtx.anotaPularia) registrarSimulacao(unit, ID_DA_AUTOMACAO_CONTEXTO, { leadId, acao: 'pularia', alvo: 'aviso de agendamento perdido', motivo: dCtx.anotaPularia });
+        const comContexto = dCtx.comContexto && ctx ? { oferta: ctx.oferta, ultimaFala: ctx.ultimaFala } : null;
+        if (estadoCtx === 'seco' && ctx && !ctx.desfecho) {
+          registrarSimulacao(unit, ID_DA_AUTOMACAO_CONTEXTO, {
+            leadId,
+            acao: 'mandaria',
+            alvo: 'aviso de agendamento perdido',
+            valor: textoNaoFechou({ nome: lead.name, ultimaFala: ctx.ultimaFala, link: null, contexto: { oferta: ctx.oferta, falouComOutraUnidade: ctx.falouComOutraUnidade } }),
+            motivo: 'texto novo: diz o que foi oferecido e manda ler a conversa antes de retomar',
+          });
+        }
+
         if (paraClinica) {
           // Sem esperar: WhatsApp lento não segura a varredura. Nunca lança (falha vira log).
           void (async () => {
-            const ultimaFala = avisoSemTrecho() ? null : await ultimaFalaDoPaciente(unitId, unit.kommoSubdomain, c.leadId);
-            const desfecho = await avisarClinicaNaoFechou({ unit, leadId, nome: lead.name, ultimaFala, ofereceuEm: c.ofereceuEm });
+            const ultimaFala = avisoSemTrecho() ? null : (ctx?.ultimaFala ?? (await ultimaFalaDoPaciente(unitId, unit.kommoSubdomain, c.leadId)));
+            const desfecho = await avisarClinicaNaoFechou({
+              unit,
+              leadId,
+              nome: lead.name,
+              ultimaFala,
+              ofereceuEm: c.ofereceuEm,
+              contexto: comContexto && ctx ? { oferta: comContexto.oferta, falouComOutraUnidade: ctx.falouComOutraUnidade } : null,
+            });
             // Saiu (ou já tinha saído): esta oferta não volta a ser lida. Seco, recusado, sem destino: espera 1 h para tentar de novo.
             const silencio = silencioDepoisDe(desfecho, JANELA_HORAS * 60 * 60_000);
             if (silencio !== null) comAvisoDaClinica.set(chave, Date.now() + silencio);
@@ -500,9 +545,10 @@ async function varrer(): Promise<void> {
         }
         if (!paraVigia) continue;
 
-        const texto =
-          `${MARCA} · ${unit.slug} · lead ${leadId} — a IA ofereceu horário e ` +
-          `a consulta não foi marcada. O paciente queria agendar: vale retomar antes que esfrie.`;
+        const texto = comContexto
+          ? `${MARCA} · ${unit.slug} · lead ${leadId} — ${fraseDoContexto('a IA ofereceu horário e a consulta não foi marcada.', avisoSemTrecho() ? { ...comContexto, ultimaFala: null } : comContexto)}`
+          : `${MARCA} · ${unit.slug} · lead ${leadId} — a IA ofereceu horário e ` +
+            `a consulta não foi marcada. O paciente queria agendar: vale retomar antes que esfrie.`;
 
         try {
           // 21/09/2026: nota no cartão em vez de tarefa (decisão do João: tarefa só pra ação com prazo).
@@ -553,6 +599,7 @@ async function varrer(): Promise<void> {
               nomeDoCartao: lead.name,
               ofereceuEm: c.ofereceuEm,
               fuso: fusoDaUnidade(unit),
+              contexto: comContexto,
             }),
           );
         } catch (err) {

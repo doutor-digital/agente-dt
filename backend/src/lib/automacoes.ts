@@ -609,6 +609,19 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/aviso-clinica-agendamento.ts',
   },
   {
+    id: 'aviso-clinica-com-contexto',
+    chave: 'AVISO_CLINICA_COM_CONTEXTO_SLUGS',
+    nome: 'Aviso «ofereceu e não fechou» só quando a conversa ainda está aberta, e com o contexto',
+    oQueFaz:
+      'O aviso de agendamento perdido (nota no cartão, Telegram do João e grupo da recepção) deixa de sair quando a conversa já tem desfecho: o paciente disse depois da oferta que não quer ou que já marcou, já é paciente pelo cartão (consulta atendida, tratamento fechado) ou o telefone virou paciente em OUTRA unidade da rede depois da oferta. Quando sai, diz o que a Sofia ofereceu («sábado 28/11 às 09:00, 16:30»), a última fala do paciente e «leia a conversa antes de retomar», no lugar de «vale retomar».',
+    pegadinha:
+      'Pedido da Dra. Luana (Salto, 25/11/2026): «vocês estão pedindo para retomar, mas vocês estão vendo o contexto?». Nasce DESLIGADA: desligada, o aviso fica igual ao de hoje. Em «só no papel» o aviso sai como sempre e a tela anota «pularia — motivo» (conversa com desfecho) ou o texto novo («mandaria»). Tudo por regra, sem chamada de modelo. LIMITE: só reconhece frases explícitas e curtas (até 200 caracteres, sem «?»): «não tenho interesse», «desisti», «não quero mais», «já marquei», «marquei em outra clínica». «Vou deixar pra lá» ou recusa em áudio NÃO são reconhecidas — o aviso sai (agora com o contexto escrito). O «marcou em outra unidade» só é visto quando a outra unidade está no índice de telefones da franquia (18 unidades hoje) e cadastrou o telefone como PACIENTE depois da oferta; cadastro só como lead em outra unidade não cala, só acrescenta a frase «também falou com outra unidade». Vale para o vigia inteiro nas unidades em que estiver ligada (nota, Telegram e grupo da recepção); o grupo da recepção continua dependendo da chave «Aviso à recepção no WhatsApp».',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/aviso-clinica-contexto.ts',
+  },
+  {
     id: 'rotina-exlead',
     chave: 'ROTINA_EXLEAD_SLUGS',
     nome: 'Rotina diária: ex-lead que nunca agendou',
