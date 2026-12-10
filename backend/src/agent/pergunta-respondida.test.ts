@@ -582,3 +582,37 @@ test('CHAVE DESLIGADA: com onde dói e turno ditos, o prompt não ganha aviso ne
   assert.equal(renderJaRespondido([]), '');
   assert.deepEqual(rotulosRespondidos([]), []);
 });
+
+// ── achados da revisão (/code-review high) ─────────────────────────────────────────────────────────────
+
+test('revisão: pergunta da DOR ("piora de tarde ou à noite?") e da MORADIA ("em que região você mora?") não são as perguntas dos temas novos', () => {
+  assert.deepEqual(oQue([ia('A dor piora de tarde ou à noite?'), p('à noite')]), []);
+  assert.deepEqual(oQue([ia('Qual período do dia a dor é pior?'), p('de manhã')]), []);
+  assert.deepEqual(oQue([ia('Qual dia a dor começou?'), p('segunda')]), []);
+  assert.deepEqual(oQue([ia('Em que região você mora?'), p('perto do quadril')]), []);
+  assert.deepEqual(oQue([ia('Qual a região da cidade?'), p('lombar')]), []);
+  // as perguntas de verdade continuam valendo
+  assert.equal(oQue([ia('Qual o melhor dia pra você vir?'), p('quinta')]).length, 1);
+  assert.equal(oQue([ia('Em que região da coluna é a dor?'), p('lombar')]).length, 1);
+});
+
+test('revisão: "mais tarde eu falo", "hoje à noite", "amanhã de manhã", "é tarde" e fala longa não são o turno de preferência', () => {
+  for (const fala of ['mais tarde eu te falo', 'hoje à noite', 'amanhã de manhã', 'já é tarde', 'tarde demais', 'pode ser, mas só consigo ver isso na semana que vem de tarde mesmo, ok']) {
+    assert.deepEqual(oQue([ia('Qual o melhor dia pra você?'), p(fala)]), [], fala);
+  }
+});
+
+test('revisão: "não tenho dor na lombar, é só no ombro" tira a lombar; vale a região mais recente, não a primeira', () => {
+  assert.deepEqual(oQue([p('não tenho dor na lombar, é só dor no ombro')]).map((x) => x.trecho), ['ombro']);
+  assert.deepEqual(oQue([p('não sinto dor na lombar')]), []);
+  const r = oQue([p('tive dor no joelho ano passado'), ia('Onde você sente a dor agora?'), p('na lombar')]);
+  assert.equal(r.length, 1);
+  assert.equal(r[0].trecho, 'lombar');
+  assert.equal(r[0].via, 'direta');
+});
+
+test('revisão: "às 15 horas" e "às 3" também contam como horário oferecido (a preferência já foi usada)', () => {
+  const base = [ia('Prefere manhã ou tarde?'), p('tarde'), ia('Tenho às 15 horas ou às 16 horas.'), p('não rola'), ia('Qual o melhor dia?')];
+  assert.deepEqual(oQue(base), []);
+  assert.equal(oQue(base.slice(0, 2)).length, 1);
+});

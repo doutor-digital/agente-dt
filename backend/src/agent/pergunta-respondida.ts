@@ -341,20 +341,29 @@ function respostaImediata(tema: TemaDaTrava, fala: string, anterior: string | nu
 
 /** "onde dói / em que região" (as mesmas formas de `repeticao.ts` e de PERGUNTA_DE_OUTRO_ASSUNTO). */
 const PERGUNTA_ONDE_DOI =
-  /onde\s+(?:[eé]\s+)?(?:que\s+)?(?:d[oó]i|sente)|onde\s+(?:voc[eê]|vc)\s+sente|onde\s+(?:fica|est[aá])\s+(?:a\s+|essa\s+)?dor|qual\s+(?:a\s+)?regi[aã]o|em\s+que\s+(?:parte|regi[aã]o|lugar)|qual\s+parte\b/i;
+  /onde\s+(?:[eé]\s+)?(?:que\s+)?(?:d[oó]i|sente)|onde\s+(?:voc[eê]|vc)\s+sente|onde\s+(?:fica|est[aá])\s+(?:a\s+|essa\s+)?dor|qual\s+(?:a\s+)?regi[aã]o|em\s+que\s+(?:parte|regi[aã]o)|qual\s+parte\b/i;
+/** "Em que região você mora?" e "qual a região da cidade?" são da cidade, não da dor. */
+const PERGUNTA_DE_MORADA = /\b(?:mora|moram|morar|cidade|bairro|reside)\b/i;
+function perguntaDeOndeDoi(q: string): boolean {
+  return PERGUNTA_ONDE_DOI.test(q) && !PERGUNTA_DE_MORADA.test(q);
+}
 /** "manhã ou tarde?", "qual o melhor dia?", "que dia fica melhor?". NÃO é "qual desses horários?" (escolher entre horários oferecidos). */
 const PERGUNTA_DIA_TURNO =
   /manh[aã]\s+ou\s+(?:[àa]\s+|de\s+|pela\s+)?tarde|(?:tarde|noite)\s+ou\s+(?:[àa]\s+|de\s+|pela\s+)?(?:manh[aã]|tarde|noite)|qual\s+(?:o\s+|seu\s+)*(?:melhor\s+)?(?:dia|turno|per[ií]odo)\b|que\s+dia\s+(?:fica|seria|[eé]\s+melhor|voc[eê]|prefere)|melhor\s+(?:dia|turno|per[ií]odo)\b|prefere\s+(?:de\s+|pela\s+|[àa]\s+)?(?:manh[aã]|tarde|noite)/i;
-const PERGUNTAS_SO_AVISO: Array<[TemaSoNoAviso, RegExp]> = [
-  ['onde dói', PERGUNTA_ONDE_DOI],
-  ['melhor dia ou turno', PERGUNTA_DIA_TURNO],
-];
+/** "A dor piora de tarde ou à noite?", "qual dia a dor começou?" são da dor, não da agenda. */
+const PERGUNTA_DA_DOR = /\b(?:d[oó]i|dor|dores|piora|pior|come[cç]ou|surgiu|acorda|sente|sentindo)\b/i;
+function perguntaDeDiaOuTurno(q: string): boolean {
+  return PERGUNTA_DIA_TURNO.test(q) && !PERGUNTA_DA_DOR.test(q);
+}
+
+/** Os temas que só o aviso conhece, na ordem em que entram depois dos 3 da trava. */
+const TEMAS_SO_AVISO: readonly TemaSoNoAviso[] = ['onde dói', 'melhor dia ou turno'];
 
 /** A fala fala de OUTRA pessoa ("minha mãe sente no joelho"): o termo não é do paciente. */
 const OUTRA_PESSOA = /\b(?:filh[oa]s?|mae|pai|marido|esposa|mulher|neto|neta|irma[o]?|avo|avos|sobrinh[oa]|namorad[oa]|tia|tio|vizinh[oa]|amig[oa]|cunhad[oa]|sogr[oa])\b/;
-/** "não", "nunca", "sem", "nem" logo antes do termo (até 2 palavras no meio): "não é na lombar", "sem dor no joelho". */
+/** "não", "nunca", "sem", "nem" antes do termo (até 4 palavras no meio): "não é na lombar", "não tenho dor na lombar", "sem dor no joelho". */
 function negadoAntes(t: string, indice: number): boolean {
-  return /(?:\bnao|\bnunca|\bsem|\bnem)\s+(?:\w+\s+){0,2}$/.test(t.slice(Math.max(0, indice - 24), indice));
+  return /(?:\bnao|\bnunca|\bsem|\bnem)\s+(?:\w+\s+){0,4}$/.test(t.slice(Math.max(0, indice - 44), indice));
 }
 /** Fala que não responde nada: vazia, só cumprimento, ou ela mesma é pergunta. */
 function falaQueNaoResponde(fala: string, anterior: string | null): boolean {
@@ -404,21 +413,20 @@ function regiaoDoCartao(fatosBrutos: Fatos | null | undefined): { termo: string;
 type Achada = { trecho: string; termo: string; origem: 'conversa' | 'cartão'; via: NonNullable<JaRespondida['via']> };
 
 function jaDissePraOndeDoi(falas: Fala[], fatos: Fatos | null | undefined): Achada | null {
-  // 1) em qualquer fala dele, com palavra de dor junto ("tenho dor na lombar" já no primeiro contato)
-  for (const f of falas) {
-    if (f.papel !== 'paciente') continue;
-    const r = respostaDeRegiao(f.texto, false);
-    if (r) return { ...r, origem: 'conversa', via: 'solta' };
-  }
-  // 2) a fala logo depois de uma pergunta da IA sobre onde dói ("lombar")
-  for (let i = 0; i < falas.length; i++) {
-    if (falas[i].papel !== 'ia' || !perguntasDe(falas[i].texto).some((q) => PERGUNTA_ONDE_DOI.test(q))) continue;
-    for (let j = i + 1; j < falas.length && falas[j].papel === 'paciente'; j++) {
+  // A mais RECENTE vale ("tive dor no joelho ano passado" no 1º contato, "coluna... é na lombar" depois): varre da última fala para a primeira.
+  for (let j = falas.length - 1; j >= 0; j--) {
+    if (falas[j].papel !== 'paciente') continue;
+    // 1) a fala logo depois de uma pergunta da IA sobre onde dói: a região sozinha vale ("lombar")
+    let i = j - 1;
+    while (i >= 0 && falas[i].papel === 'paciente') i--;
+    if (i >= 0 && perguntasDe(falas[i].texto).some(perguntaDeOndeDoi)) {
       const anterior = [...falas.slice(0, j)].reverse().find((x) => x.papel === 'paciente')?.texto ?? null;
-      if (falaQueNaoResponde(falas[j].texto, anterior)) continue;
-      const r = respostaDeRegiao(falas[j].texto, true);
-      if (r) return { ...r, origem: 'conversa', via: 'direta' };
+      const direta = falaQueNaoResponde(falas[j].texto, anterior) ? null : respostaDeRegiao(falas[j].texto, true);
+      if (direta) return { ...direta, origem: 'conversa', via: 'direta' };
     }
+    // 2) em qualquer fala dele, com palavra de dor junto ("tenho dor na lombar" já no primeiro contato)
+    const solta = respostaDeRegiao(falas[j].texto, false);
+    if (solta) return { ...solta, origem: 'conversa', via: 'solta' };
   }
   // 3) o cartão
   const doFato = regiaoDoCartao(fatos);
@@ -441,13 +449,16 @@ const TURNOS: Array<[string, RegExp]> = [
   ['qualquer', /\bqualquer\s+(?:dia|horario|turno|periodo|hora)\b|\btanto\s+faz\b/],
 ];
 const CUMPRIMENTO_DE_HORARIO = /\bboa\s+(?:tarde|noite)\b|\bbom\s+dia\b/g;
+/** "mais tarde eu falo", "é tarde", "hoje à noite", "amanhã de manhã": o tempo que vem, não o turno de preferência. */
+const TEMPO_RELATIVO = /\bmais\s+tarde\b|\btarde\s+demais\b|\b(?:e|ja\s+e|esta|ta)\s+tarde\b|\b(?:hoje|amanha|ontem|depois|logo|agora|semana\s+que\s+vem|proxim[ao])\b/;
 /** Negação, restrição e compromisso na mesma fala mudam o sentido ("não posso de manhã", "trabalho de tarde"): aí não conta, a Sofia pergunta. */
 const RESTRINGE_O_TURNO = /\b(?:nao|nunca|exceto|menos|sem|trabalh\w*|estud\w*|plantao|aula|servico)\b/;
-const HORA_NA_FALA = /\b\d{1,2}\s*(?:h(?:\d{2})?\b|:\d{2})/;
+/** Horário dito pela Sofia: "15h", "16:30", "15 horas", "às 3". */
+const HORA_NA_FALA = /\b\d{1,2}\s*(?:h(?:\d{2})?\b|:\d{2}|horas?\b)|\b[àa]s\s+\d{1,2}\b/i;
 
 function respostaDeDiaOuTurno(texto: string): { termo: string; trecho: string } | null {
   const t = semAcento(falaLimpa(texto)).replace(CUMPRIMENTO_DE_HORARIO, ' ');
-  if (!t.trim() || OUTRA_PESSOA.test(t) || RESTRINGE_O_TURNO.test(t)) return null;
+  if (!t.trim() || t.trim().split(/\s+/).length > 8 || OUTRA_PESSOA.test(t) || RESTRINGE_O_TURNO.test(t) || TEMPO_RELATIVO.test(t)) return null;
   const termo = TURNOS.find(([, re]) => re.test(t))?.[0];
   return termo ? { termo, trecho: falaLimpa(texto).slice(0, 80) } : null;
 }
@@ -455,7 +466,7 @@ function respostaDeDiaOuTurno(texto: string): { termo: string; trecho: string } 
 function jaDisseDiaOuTurno(falas: Fala[]): Achada | null {
   let ultima: Achada | null = null;
   for (let i = 0; i < falas.length; i++) {
-    if (falas[i].papel !== 'ia' || !perguntasDe(falas[i].texto).some((q) => PERGUNTA_DIA_TURNO.test(q))) continue;
+    if (falas[i].papel !== 'ia' || !perguntasDe(falas[i].texto).some(perguntaDeDiaOuTurno)) continue;
     for (let j = i + 1; j < falas.length && falas[j].papel === 'paciente'; j++) {
       const anterior = [...falas.slice(0, j)].reverse().find((x) => x.papel === 'paciente')?.texto ?? null;
       if (falaQueNaoResponde(falas[j].texto, anterior)) continue;
@@ -511,7 +522,7 @@ export function jaRespondidas(falasTodas: Fala[], fatos?: Fatos | null): JaRespo
     if (doFato) saida.push({ tema, trecho: doFato, origem: 'cartão' });
   }
   // Os temas que só o aviso conhece (vêm depois dos 3 antigos: o texto de quem não os tem não muda)
-  for (const [tema] of PERGUNTAS_SO_AVISO) {
+  for (const tema of TEMAS_SO_AVISO) {
     const achada = tema === 'onde dói' ? jaDissePraOndeDoi(falas, fatos) : jaDisseDiaOuTurno(falas);
     if (achada) saida.push({ tema, soNoAviso: true, ...achada });
   }

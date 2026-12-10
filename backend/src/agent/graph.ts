@@ -2067,7 +2067,8 @@ export async function buildAgentGraph(
             : serve
               ? `🔁 Perguntou de novo o que ele já respondeu (${repetidas.join(', ')}) — refeita sem a pergunta`
               : `🔁 Perguntou de novo o que ele já respondeu (${repetidas.join(', ')}); a refeita não serviu — saiu a original`,
-          payload: { refeita: textoRefeito || null, final: textoFinal, ...(porNome ? {} : { repetidas, respondidas }) },
+          // o passo guarda só o que a trava vê (os temas `soNoAviso` ficam de fora: o registro de hoje não muda)
+          payload: { refeita: textoRefeito || null, final: textoFinal, ...(porNome ? {} : { repetidas, respondidas: respondidas.filter((r) => !r.soNoAviso) }) },
           latencyMs: Math.round(performance.now() - t1),
         });
       }
