@@ -166,7 +166,7 @@ const MANDAR_COMO_SEMPRE: Decisao = { tipo: 'mandar', motivo: 'chave desligada' 
  * Desligada: devolve «mandar» sem ler nada nem registrar (a régua é a da main). Qualquer falha do portão manda o texto como hoje: a régua não para por causa dele.
  */
 export async function passarPeloPortaoDoDegrau(
-  a: { unit: Pick<Unit, 'id' | 'slug' | 'businessHoursTimezone' | 'spineTimezone'>; leadId: number; conversationId: string; indice: number; texto: string },
+  a: { unit: Pick<Unit, 'id' | 'slug'> & Partial<Pick<Unit, 'businessHoursTimezone' | 'spineTimezone'>>; leadId: number; conversationId: string; indice: number; texto: string },
   deps: DependenciasDoPortao = dependenciasReais,
 ): Promise<ResultadoDoPortao> {
   try {

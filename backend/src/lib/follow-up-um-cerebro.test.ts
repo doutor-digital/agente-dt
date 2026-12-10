@@ -29,7 +29,7 @@ const rede: UnidadeDaRede[] = [
   { id: '1', slug: 'doutor-hernia-araguaina', cidade: 'Araguaína/TO', kommoSubdomain: null, contaDoCrm: null, whatsapp: null, endereco: 'Rua das Flores, 123, Centro, Araguaína/TO' },
   { id: '2', slug: 'doutor-hernia-balsas', cidade: 'Balsas/MA', kommoSubdomain: null, contaDoCrm: null, whatsapp: null, endereco: 'Avenida Central, 50, Balsas/MA' },
 ];
-const unit = { id: 'u1', slug: 'doutor-hernia-araguaina', businessHoursTimezone: null, spineTimezone: 'America/Araguaina' };
+const unit = { id: 'u1', slug: 'doutor-hernia-araguaina', spineTimezone: 'America/Araguaina' };
 const AGORA = new Date('2026-12-10T15:00:00Z');
 const ctx = (consulta: string | null = null) => ({ slug: unit.slug, consulta, rede, agora: AGORA });
 
