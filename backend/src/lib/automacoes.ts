@@ -654,7 +654,8 @@ export const AUTOMACOES: readonly Automacao[] = [
   {
     id: 'aviso-clinica-com-contexto',
     chave: 'AVISO_CLINICA_COM_CONTEXTO_SLUGS',
-    nome: 'Aviso «ofereceu e não fechou» só quando a conversa ainda está aberta, e com o contexto',
+    nome: 'Aviso «ofereceu e não fechou» com o contexto da conversa',
+    resumo: 'Pode deixar de avisar quem já virou paciente em outra unidade; nos outros avisos, pode trazer a oferta e a última fala.',
     oQueFaz:
       'O aviso de agendamento perdido (nota no cartão, Telegram do João e grupo da recepção) deixa de sair quando o telefone virou paciente em OUTRA unidade da rede depois da oferta. Quando sai, diz o que a Sofia ofereceu («sábado 28/11 às 09:00, 16:30»), a última fala do paciente e «leia a conversa antes de retomar», no lugar de «vale retomar».',
     pegadinha:
