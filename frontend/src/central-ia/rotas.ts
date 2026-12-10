@@ -1,0 +1,179 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Activity,
+  BrainCircuit,
+  Building2,
+  Cpu,
+  FileSearch,
+  FlaskConical,
+  GanttChartSquare,
+  LayoutDashboard,
+  TriangleAlert,
+} from 'lucide-react';
+import type { ComponentType } from 'react';
+
+/** Prefixo da seção no roteador do console (`hooks/useRoute.ts` mapeia `central-ia` → aba). */
+export const BASE_DA_CENTRAL = '/central-ia';
+
+export type IdDoModulo =
+  | 'visao-geral'
+  | 'nucleo'
+  | 'inspetor'
+  | 'modelos'
+  | 'linha-do-tempo'
+  | 'erros'
+  | 'clinicas'
+  | 'avaliacao';
+
+export interface Modulo {
+  id: IdDoModulo;
+  /** Trecho da URL: /central-ia/<slug>. */
+  slug: string;
+  rotulo: string;
+  /** Uma frase: o que se resolve nesta tela. */
+  proposito: string;
+  icone: ComponentType<{ className?: string; size?: number | string }>;
+  /** `dados` = lê rota que já existe · `pendente` = depende de uma entrega que ainda não foi feita. */
+  situacao: 'dados' | 'pendente';
+}
+
+/** A ordem é a da navegação: primeiro o que se olha todo dia, depois o que se abre para investigar, por fim o que ainda vem. */
+export const MODULOS: readonly Modulo[] = [
+  {
+    id: 'visao-geral',
+    slug: 'visao-geral',
+    rotulo: 'Visão geral',
+    proposito: 'Como a IA está agora: execuções, falhas, tempo e custo.',
+    icone: LayoutDashboard,
+    situacao: 'dados',
+  },
+  {
+    id: 'nucleo',
+    slug: 'nucleo',
+    rotulo: 'Núcleo',
+    proposito: 'A versão do prompt, as ferramentas e as guardas que estão valendo.',
+    icone: BrainCircuit,
+    situacao: 'pendente',
+  },
+  {
+    id: 'inspetor',
+    slug: 'inspetor-de-contexto',
+    rotulo: 'Inspetor de contexto',
+    proposito: 'O que o modelo recebeu numa execução: sistema, mensagens e ferramentas.',
+    icone: FileSearch,
+    situacao: 'dados',
+  },
+  {
+    id: 'modelos',
+    slug: 'modelos',
+    rotulo: 'Modelos',
+    proposito: 'Quais modelos a rede usa, quanto cada um custa e quão rápido responde.',
+    icone: Cpu,
+    situacao: 'pendente',
+  },
+  {
+    id: 'linha-do-tempo',
+    slug: 'linha-do-tempo',
+    rotulo: 'Linha do tempo das decisões',
+    proposito: 'Passo a passo de uma execução: o que a IA decidiu, chamou e onde falhou.',
+    icone: GanttChartSquare,
+    situacao: 'dados',
+  },
+  {
+    id: 'erros',
+    slug: 'erros',
+    rotulo: 'Erros',
+    proposito: 'Erros agrupados por tipo, com tendência e uma execução de exemplo.',
+    icone: TriangleAlert,
+    situacao: 'pendente',
+  },
+  {
+    id: 'clinicas',
+    slug: 'clinicas',
+    rotulo: 'Clínicas',
+    proposito: 'A saúde da IA clínica por clínica, lado a lado.',
+    icone: Building2,
+    situacao: 'pendente',
+  },
+  {
+    id: 'avaliacao',
+    slug: 'avaliacao',
+    rotulo: 'Avaliação',
+    proposito: 'Conjuntos de teste e a nota da IA a cada mudança de prompt.',
+    icone: FlaskConical,
+    situacao: 'pendente',
+  },
+];
+
+export const MODULO_INICIAL: IdDoModulo = 'visao-geral';
+
+export function moduloPorSlug(slug: string | undefined): Modulo | undefined {
+  return MODULOS.find((m) => m.slug === slug);
+}
+export function moduloPorId(id: IdDoModulo): Modulo {
+  return MODULOS.find((m) => m.id === id) ?? MODULOS[0]!;
+}
+
+export const ICONE_DA_SECAO = Activity;
+
+/** Evento que o `useRoute` do console dispara depois de cada navegação por aba (pushState não avisa ninguém). */
+export const EVENTO_DE_ROTA = 'app:rota';
+
+interface Rota {
+  modulo: Modulo;
+  params: URLSearchParams;
+}
+
+/** Tudo da URL até `central-ia` (`/central-ia`, ou `/__previa/central-ia` no servidor de prévia) e o que vem depois. */
+function partesDaUrl(): { prefixo: string; resto: string[] } {
+  const partes = window.location.pathname.replace(/^\/+/, '').split('/');
+  const i = partes.indexOf(BASE_DA_CENTRAL.slice(1));
+  if (i < 0) return { prefixo: BASE_DA_CENTRAL, resto: [] };
+  return { prefixo: `/${partes.slice(0, i + 1).join('/')}`, resto: partes.slice(i + 1) };
+}
+
+function lerRota(): Rota {
+  const modulo = moduloPorSlug(partesDaUrl().resto[0]);
+  return { modulo: modulo ?? moduloPorId(MODULO_INICIAL), params: new URLSearchParams(window.location.search) };
+}
+
+/**
+ * Roteador da seção, em cima do `pushState` como o resto do console (sem biblioteca de rotas).
+ * A URL guarda o módulo e a seleção (`?execucao=<id>`), então dá para mandar o link e o botão Voltar funciona.
+ * No servidor de prévia (`/__previa/central-ia/...`) o mesmo código lê o prefixo da prévia.
+ */
+export function useRotaDaCentral() {
+  const [rota, setRota] = useState<Rota>(() => lerRota());
+
+  useEffect(() => {
+    const atualizar = () => setRota(lerRota());
+    window.addEventListener('popstate', atualizar);
+    window.addEventListener(EVENTO_DE_ROTA, atualizar);
+    return () => {
+      window.removeEventListener('popstate', atualizar);
+      window.removeEventListener(EVENTO_DE_ROTA, atualizar);
+    };
+  }, []);
+
+  const ir = useCallback((id: IdDoModulo, params?: Record<string, string | null | undefined>) => {
+    const alvo = moduloPorId(id);
+    const q = new URLSearchParams();
+    for (const [k, v] of Object.entries(params ?? {})) if (v) q.set(k, v);
+    const url = `${partesDaUrl().prefixo}/${alvo.slug}${q.size ? `?${q}` : ''}`;
+    window.history.pushState(null, '', url);
+    setRota(lerRota());
+  }, []);
+
+  /** Muda só os parâmetros do módulo atual, sem empilhar outra entrada no Voltar (ex.: trocar a execução aberta). */
+  const definirParams = useCallback((params: Record<string, string | null | undefined>) => {
+    const q = new URLSearchParams(window.location.search);
+    for (const [k, v] of Object.entries(params)) {
+      if (v) q.set(k, v);
+      else q.delete(k);
+    }
+    window.history.replaceState(null, '', `${window.location.pathname}${q.size ? `?${q}` : ''}`);
+    setRota(lerRota());
+  }, []);
+
+  return { modulo: rota.modulo, params: rota.params, ir, definirParams };
+}

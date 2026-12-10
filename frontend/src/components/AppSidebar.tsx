@@ -3,6 +3,7 @@ import { BookOpen, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import clsx from 'clsx';
 import { useAuth } from '../context/AuthContext';
 import { tabToPath } from '../hooks/useRoute';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 import {
   NAV_ITEMS,
   SECTION_LABEL,
@@ -21,13 +22,17 @@ export function AppSidebar({
   tab,
   onChange,
   onBackToHub,
+  recolherEmTelaEstreita,
 }: {
   tab: AppTab;
   onChange: (t: AppTab) => void;
   onBackToHub?: () => void;
+  /** A tela atual precisa da largura toda no celular (Central da IA): abaixo de 1024 px a barra vira só os ícones, sem mexer na preferência salva. */
+  recolherEmTelaEstreita?: boolean;
 }) {
   const { user } = useAuth();
-  const [collapsed, setCollapsed] = useState(() => {
+  const telaEstreita = useMediaQuery('(max-width: 1023px)');
+  const [collapsedPref, setCollapsed] = useState(() => {
     try {
       return window.localStorage.getItem(COLLAPSE_KEY) === '1';
     } catch {
@@ -37,10 +42,11 @@ export function AppSidebar({
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(COLLAPSE_KEY, collapsed ? '1' : '0');
+      window.localStorage.setItem(COLLAPSE_KEY, collapsedPref ? '1' : '0');
     } catch {
     }
-  }, [collapsed]);
+  }, [collapsedPref]);
+  const collapsed = collapsedPref || (!!recolherEmTelaEstreita && telaEstreita);
 
   const visible = NAV_ITEMS.filter((n) => !n.superOnly || user?.role === 'SUPER_ADMIN');
 

@@ -24,6 +24,11 @@ async function montar() {
     const { PreviaDisparo } = await import('./previa/disparo.tsx');
     raiz = <PreviaDisparo />;
   }
+  // Idem para a Central da IA: dados inventados, sem login e sem backend (ver central-ia/dados/ficticia.ts).
+  if (import.meta.env.DEV && window.location.pathname.startsWith('/__previa/central-ia')) {
+    const { PreviaCentralDaIA } = await import('./previa/central-ia.tsx');
+    raiz = <PreviaCentralDaIA />;
+  }
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
       <ThemeProvider>
