@@ -668,6 +668,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/aviso-clinica-agendamento.ts',
   },
   {
+    id: 'aviso-clinica-com-contexto',
+    chave: 'AVISO_CLINICA_COM_CONTEXTO_SLUGS',
+    nome: 'Aviso «ofereceu e não fechou» com o contexto da conversa',
+    resumo: 'Pode deixar de avisar quem já virou paciente em outra unidade; nos outros avisos, pode trazer a oferta e a última fala.',
+    oQueFaz:
+      'O aviso de agendamento perdido (nota no cartão, Telegram do João e grupo da recepção) deixa de sair quando o telefone virou paciente em OUTRA unidade da rede depois da oferta. Quando sai, diz o que a Sofia ofereceu («sábado 28/11 às 09:00, 16:30»), a última fala do paciente e «leia a conversa antes de retomar», no lugar de «vale retomar».',
+    pegadinha:
+      'Pedido da Dra. Luana (Salto, 25/11/2026): «vocês estão pedindo para retomar, mas vocês estão vendo o contexto?». Nasce DESLIGADA: desligada, o aviso fica igual ao de hoje. Em «só no papel» o aviso sai como sempre e a tela anota «pularia — motivo» (telefone virou paciente em outra unidade) ou o texto novo («mandaria»). Tudo sem chamada de modelo. A chave NÃO cala por fala do paciente: «desisti», «não tenho interesse», «já marquei em outra clínica» e afins NÃO são reconhecidos (reconhecer fala por regex calava paciente que queria marcar); nesses casos o aviso sai com a última fala no texto e a recepção decide. Também não cala por «já é paciente pelo cartão». O «marcou em outra unidade» só é visto quando a outra unidade está no índice de telefones da franquia (18 unidades hoje) e cadastrou o telefone como PACIENTE depois da oferta; a busca do telefone olha só a conversa da PRÓPRIA unidade e a oferta é procurada nas últimas 72 h (fixo); cadastro só como lead em outra unidade não cala, só acrescenta a frase «O paciente também falou com outra unidade da rede depois da oferta.». Com a chave ligada a última fala do paciente (até 80 caracteres, sem link, e-mail nem número de 4 dígitos ou mais) passa a aparecer também na nota do cartão, no Telegram e na tela «só no papel», não só no grupo; a chave de privacidade AVISO_CLINICA_AGENDAMENTO_SEM_TRECHO=1 tira a fala de todos. Conversa silenciada é relida a cada varredura (15 min), com até 4 leituras de lote do Kommo (50 cartões por chamada) por hora e por unidade. Vale para o vigia inteiro nas unidades em que estiver ligada (nota, Telegram e grupo da recepção); o grupo da recepção continua dependendo da chave «Aviso à recepção no WhatsApp».',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/aviso-clinica-contexto.ts',
+  },
+  {
     id: 'rotina-exlead',
     chave: 'ROTINA_EXLEAD_SLUGS',
     nome: 'Rotina diária: ex-lead que nunca agendou',
