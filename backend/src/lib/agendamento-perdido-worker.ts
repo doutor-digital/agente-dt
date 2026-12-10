@@ -502,7 +502,7 @@ async function varrer(): Promise<void> {
         }
 
         // Chave `aviso-clinica-com-contexto`: lê COMO A CONVERSA TERMINOU. Desligada, não lê nada e tudo abaixo é como era.
-        // Ligada: conversa com desfecho (recusou com frase inteira, ou virou paciente em outra unidade) não gera aviso nenhum. «Só no papel»: o aviso
+        // Ligada: conversa com desfecho (o telefone virou paciente em outra unidade) não gera aviso nenhum; o que o paciente DISSE não cala. «Só no papel»: o aviso
         // sai como sempre e a tela anota o que a chave faria.
         const estadoCtx = estadoDoContexto(unit.slug);
         const ctx: ContextoDoAviso | null =

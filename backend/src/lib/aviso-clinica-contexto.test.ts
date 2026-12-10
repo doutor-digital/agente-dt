@@ -1,6 +1,6 @@
 /**
  * R-146 (Salto, 25/11/2026): «vocês estão pedindo para retomar, mas vocês estão vendo o contexto? A IA falhou, ela reclamou e marcou em outra unidade.»
- * Prova: o aviso «ofereceu e não fechou» não sai quando a conversa já tem desfecho, e quando sai diz o que foi oferecido e manda LER a conversa.
+ * Prova: o aviso «ofereceu e não fechou» não sai quando o telefone virou paciente em outra unidade (o que o paciente DISSE não cala, só aparece no texto), e quando sai diz o que foi oferecido e manda LER a conversa.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -8,9 +8,7 @@ import { AUTOMACOES, verificarCatalogo } from './automacoes.js';
 import { _esquecerOBancoParaTeste, _semearParaTeste } from './automacoes-estado.js';
 import {
   decisaoDoContexto,
-  desfechoNasFalas,
   estadoDoContexto,
-  leituraDaFala,
   lerContextoDoAviso,
   resumoDaOferta,
   type LeituraDoBanco,
@@ -46,79 +44,35 @@ test('chave: nasce DESLIGADA, a lista do .env liga e a tela põe em seco; o cat�
   assert.deepEqual(verificarCatalogo(), []);
 });
 
-// ── o que o paciente disse ──────────────────────────────────────────────────────────────────────────────────────────
+// ── o que o paciente disse NÃO cala (sênior, 10/12: o reconhecedor calava paciente que queria marcar) ───────────────
 
-test('recusa clara (frase inteira e curta) é reconhecida', () => {
-  for (const f of ['Não tenho interesse, obrigada', 'Oi, boa tarde! Desisti', 'desisti', 'Pode cancelar', 'não tenho mais interesse. obrigado!']) {
-    assert.equal(leituraDaFala(f), 'recusou', f);
-  }
-});
-
-test('«já marquei» em QUALQUER forma, «não quero mais» e «não preciso mais» sem complemento NÃO calam o aviso (sênior, 10/12: pegavam paciente de verdade)', () => {
+test('recusa e «já marquei» NÃO calam o aviso: a conversa não tem desfecho e a fala vai no texto, para a recepção decidir', async () => {
   for (const f of [
-    'já marquei em outra clínica',
-    'Demorou, já marquei em outro lugar',
-    'agendei lá',
-    'Eu já marquei com outra doutora',
-    'já marquei no particular',
+    'desisti',
+    'Não tenho interesse, obrigada',
+    'Pode cancelar',
     'não quero mais',
-    'não preciso mais',
-    'Não quero mais, obrigada',
-    'já não preciso mais',
+    'já marquei em outra clínica',
+    'liguei e ninguém atende, desisto',
+    'tá caro, desisti',
   ]) {
-    assert.equal(leituraDaFala(f), null, f);
-  }
-  // e o desfecho da conversa também não nasce deles
-  assert.equal(desfechoNasFalas(['oi', 'pode ser quinta?', 'já marquei em outro lugar']), null);
-  assert.equal(desfechoNasFalas(['não quero mais']), null);
-});
-
-test('o paciente que está só pensando, perguntando ou recusando o HORÁRIO continua sendo lead (não cala o aviso)', () => {
-  for (const f of [
-    'vou ver com meu marido e te falo',
-    'não quero de manhã, só à tarde', // recusa o horário, não o serviço
-    'não quero esperar tanto',
-    'ainda não marquei', // negação: nada marcado
-    'já marquei?', // pergunta
-    'será que eu já marquei em outra clínica?', // pergunta
-    'quero marcar',
-    'tem outra unidade perto de Salto?',
-    'depois eu vejo',
-    // negociação e negação: NÃO são recusa nem «já resolvi» (o aviso continua)
-    'não quero mais de manhã, só à tarde',
-    'não quero mais esperar',
-    'não tenho interesse nesse horário',
-    'pode cancelar a quinta e marcar sexta',
-    // pode ser o aceite da oferta, com a consulta ainda sem gravar: o aviso EXISTE para isso
-    'já marquei com vocês',
-    'marquei na quinta mesmo',
-    'agendei com a recepção',
-    'já marquei',
-    'marquei em Sorocaba', // cidade: fora do alcance declarado
-    'não marquei com ninguém ainda',
-    'não marquei em nenhum lugar',
-    'já marquei, mas queria mudar para sexta',
-    'não me mande mais mensagem de manhã', // pede para mudar o horário do contato; fora do alcance, vira aviso
-    '',
-    null,
-  ]) {
-    assert.equal(leituraDaFala(f), null, String(f));
+    const c = await lerContextoDoAviso({ unit, leadId: '1' }, { leitura: leitura({ falas: ['oi', f], oferta: 'Tenho sábado, 28/11 às 09:00' }) });
+    assert.equal(c.desfecho, null, f);
+    assert.equal(c.ultimaFala, f);
+    // ligada: o aviso sai, com contexto
+    assert.deepEqual(decisaoDoContexto('ligado', c), { pula: false, anotaPularia: null, comContexto: true }, f);
+    const t = textoNaoFechou({ nome: 'Joana', ultimaFala: c.ultimaFala, link: null, contexto: { oferta: c.oferta, falouComOutraUnidade: c.falouComOutraUnidade } });
+    assert.ok(t.includes(`Última fala do paciente: "${f}"`), f);
+    assert.ok(t.includes('Leia a conversa antes de retomar.'));
   }
 });
 
-test('mensagem comprida não é lida como recusa (mistura assuntos)', () => {
-  const longa = `${'Boa tarde, estou com muita dor na coluna e queria saber o valor, '.repeat(4)} já marquei em outra clínica mas não gostei`;
-  assert.ok(longa.length > 200);
-  assert.equal(leituraDaFala(longa), null);
-});
-
-test('desfechoNasFalas: vale a ÚLTIMA fala clara; quem volta a pedir para marcar depois dela reabriu a conversa', () => {
-  assert.equal(desfechoNasFalas(['oi', 'pode ser quinta?', 'desisti'])?.codigo, 'recusou');
-  assert.equal(desfechoNasFalas(['desisti', 'ok obrigado'])?.codigo, 'recusou');
-  assert.equal(desfechoNasFalas(['desisti', 'cancelei lá, quero marcar com vocês']), null);
-  assert.equal(desfechoNasFalas(['desisti', 'posso marcar para sexta?']), null);
-  assert.equal(desfechoNasFalas(['não tenho interesse'])?.codigo, 'recusou');
-  assert.equal(desfechoNasFalas(['ok', 'vou ver']), null);
+test('depois de «desisti», quem aceita («pensando bem, sábado às 9h», «sim, pode ser») continua com aviso e a última fala é a do aceite', async () => {
+  for (const aceite of ['pensando bem, sábado às 9h', 'sim, pode ser']) {
+    const c = await lerContextoDoAviso({ unit, leadId: '1' }, { leitura: leitura({ falas: ['desisti', aceite] }) });
+    assert.equal(c.desfecho, null);
+    assert.equal(c.ultimaFala, aceite);
+  }
 });
 
 // ── o que foi oferecido ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -151,22 +105,6 @@ test('resumoDaOferta: sem horário reconhecível = null; nunca devolve pedaço d
 });
 
 // ── a leitura: desfecho ─────────────────────────────────────────────────────────────────────────────────────────────
-
-test('Salto 25/11: paciente que disse «já marquei em outra clínica» NÃO tem desfecho — o aviso sai, com a fala escrita para a recepção ler', async () => {
-  const c = await lerContextoDoAviso({ unit, leadId: '1' }, { leitura: leitura({ falas: ['vcs demoraram, já marquei em outra clínica'] }) });
-  assert.equal(c.desfecho, null);
-  assert.equal(c.ultimaFala, 'vcs demoraram, já marquei em outra clínica');
-});
-
-test('«já é paciente» pelo cartão NÃO é motivo de silêncio: a leitura nem recebe o cartão', async () => {
-  const c = await lerContextoDoAviso({ unit, leadId: '1' }, { leitura: leitura() });
-  assert.equal(c.desfecho, null);
-});
-
-test('recusou com frase inteira depois da oferta: o aviso não sai', async () => {
-  const c = await lerContextoDoAviso({ unit, leadId: '1' }, { leitura: leitura({ falas: ['oi', 'não tenho interesse, obrigada'] }) });
-  assert.equal(c.desfecho?.codigo, 'recusou');
-});
 
 test('virou PACIENTE em outra unidade depois da oferta: o aviso não sai. Só LEAD em outra unidade: sai, com a frase «também falou com outra unidade»', async () => {
   const p = await lerContextoDoAviso({ unit, leadId: '1' }, { leitura: leitura({ cadastros: ['paciente'] }) });
@@ -249,15 +187,15 @@ test('Telegram e nota do vigia: sem contexto = o texto de sempre; com contexto =
 });
 
 test('decisaoDoContexto: DESLIGADA = igual a antes (nunca pula, nunca anota, nunca muda o texto), com ou sem desfecho', () => {
-  const comDesfecho = { desfecho: { codigo: 'recusou' as const, texto: 'x' } };
+  const comDesfecho = { desfecho: { codigo: 'paciente-em-outra-unidade' as const, texto: 'x' } };
   assert.deepEqual(decisaoDoContexto('desligado', comDesfecho), { pula: false, anotaPularia: null, comContexto: false });
   assert.deepEqual(decisaoDoContexto('desligado', { desfecho: null }), { pula: false, anotaPularia: null, comContexto: false });
   assert.deepEqual(decisaoDoContexto('ligado', null), { pula: false, anotaPularia: null, comContexto: false });
 });
 
 test('decisaoDoContexto: SECO manda como sempre e só anota; LIGADA pula quem tem desfecho e põe contexto em quem não tem', () => {
-  const comDesfecho = { desfecho: { codigo: 'recusou' as const, texto: 'já marcou' } };
-  assert.deepEqual(decisaoDoContexto('seco', comDesfecho), { pula: false, anotaPularia: 'já marcou', comContexto: false });
+  const comDesfecho = { desfecho: { codigo: 'paciente-em-outra-unidade' as const, texto: 'virou paciente em outra unidade' } };
+  assert.deepEqual(decisaoDoContexto('seco', comDesfecho), { pula: false, anotaPularia: 'virou paciente em outra unidade', comContexto: false });
   assert.deepEqual(decisaoDoContexto('seco', { desfecho: null }), { pula: false, anotaPularia: null, comContexto: false });
   assert.deepEqual(decisaoDoContexto('ligado', comDesfecho), { pula: true, anotaPularia: null, comContexto: false });
   assert.deepEqual(decisaoDoContexto('ligado', { desfecho: null }), { pula: false, anotaPularia: null, comContexto: true });
