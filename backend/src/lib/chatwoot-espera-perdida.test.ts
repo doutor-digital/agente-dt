@@ -25,7 +25,7 @@ import {
   type DepsDaEsperaPerdida,
   type ResultadoDaMarca,
 } from './chatwoot-espera-perdida.js';
-import { depsReais, esperaPerdidaLigada, marcarEspera, stopChatwootEsperaPerdidaWorker, unidadesDaEspera, type BancoDaEspera, type TransacaoDaEspera } from './chatwoot-espera-perdida-worker.js';
+import { depsReais, esperaPerdidaLigada, esquecerAParada, marcarEspera, stopChatwootEsperaPerdidaWorker, unidadesDaEspera, type BancoDaEspera, type TransacaoDaEspera } from './chatwoot-espera-perdida-worker.js';
 
 const SLUG = 'doutor-hernia-parauapebas';
 /** quarta-feira, 12h em São Paulo — injetado em tudo: nada aqui lê o relógio real */
@@ -37,6 +37,7 @@ const CONVERSA = 2857;
 
 afterEach(() => {
   esquecerDescartesDaEspera();
+  esquecerAParada();
   delete process.env.CHATWOOT_KOMMO_NAO_ATENDE_CAIXAS;
 });
 
@@ -556,6 +557,27 @@ test('conversa sem `last_activity_at` vai para o FIM da fila (não come as leitu
 });
 
 test('depois do `stop` a varredura em andamento não atende mais ninguém (lider() passa a dizer não)', async () => {
-  stopChatwootEsperaPerdidaWorker();
-  assert.equal(await depsReais({}).lider(), false);
+  try {
+    stopChatwootEsperaPerdidaWorker();
+    assert.equal(await depsReais({}).lider(), false);
+  } finally {
+    esquecerAParada();
+  }
+});
+
+test('na fila, as conversas na janela de 2 a 15 min vêm ANTES das muito antigas já respondidas (logo depois de um deploy a memória de descarte está vazia): com 45 antigas e 1 perdida, a perdida é lida na 1ª varredura', async () => {
+  const antigas = Array.from({ length: LEITURAS_POR_VARREDURA + 5 }, (_, i) => ({ id: 6000 + i, mensagens: [pac(900 + i, 3 * 60 * MIN), nos(950 + i, 3 * 60 * MIN - MIN)] })); // 3 h atrás, já respondidas
+  const w = mundo({ conversas: [...antigas, { id: CONVERSA, mensagens: [pac(501, 3 * MIN)] }] });
+  const r = await varrerEsperaPerdida(w.deps);
+  assert.equal(r.atendidas, 1);
+  assert.deepEqual(
+    w.publicas.map((p) => p.conversa),
+    [CONVERSA],
+  );
+});
+
+test('a «velha demais» também confere a liderança antes de gravar', async () => {
+  const w = mundo({ conversas: [{ id: CONVERSA, mensagens: [pac(501, 20 * MIN)] }], lider: false });
+  const r = await varrerEsperaPerdida(w.deps);
+  assert.deepEqual([r.velhas, r.puladas['sem-lideranca'], w.marcas.length], [0, 1, 0]);
 });

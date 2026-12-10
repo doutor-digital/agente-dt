@@ -577,6 +577,7 @@ export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string 
             achadas.set(id, Number(c?.last_activity_at) || 0);
           }
           if (lote.length < 25) break;
+          if (pagina === PAGINAS_DA_LISTA_POR_ETIQUETA) logger.warn({ caixa, status }, `${ID_IA}: a caixa tem mais conversas com a etiqueta ${etiqueta} do que ${PAGINAS_DA_LISTA_POR_ETIQUETA} páginas — as mais antigas não foram lidas nesta varredura`);
         }
       }
       return [...achadas].map(([id, atividade]) => ({ id, atividade }));

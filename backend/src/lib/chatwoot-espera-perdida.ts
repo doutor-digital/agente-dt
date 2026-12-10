@@ -153,8 +153,11 @@ export async function varrerEsperaPerdida(deps: DepsDaEsperaPerdida): Promise<Re
     }
     r.candidatas = candidatas.length;
     if (!candidatas.length) return r;
-    // quem espera há mais tempo (menor atividade) primeiro; sem a atividade (0 = o Chatwoot não disse) vai para o fim, não para a frente
-    const chaveDaOrdem = (c: Candidata) => c.atividade || Number.MAX_SAFE_INTEGER;
+    // primeiro as que podem estar na janela de 2 a 15 min (pela última atividade da lista), a mais antiga primeiro; depois as outras (muito antigas, mais novas que 2 min ou sem atividade: 0 = o Chatwoot
+    // não disse). A etiqueta fica na conversa enquanto a Sofia conversa, então logo depois de um deploy (memória de descarte vazia) as antigas já respondidas não podem gastar as leituras da perdida.
+    const agoraDaLista = deps.agora();
+    const naJanela = (c: Candidata) => c.atividade > 0 && agoraDaLista - c.atividade * 1000 >= IDADE_MINIMA_MS && agoraDaLista - c.atividade * 1000 <= IDADE_MAXIMA_MS;
+    const chaveDaOrdem = (c: Candidata) => (naJanela(c) ? 0 : Number.MAX_SAFE_INTEGER / 2) + (c.atividade || Number.MAX_SAFE_INTEGER / 4);
     candidatas.sort((a, b) => chaveDaOrdem(a) - chaveDaOrdem(b));
 
     for (const c of candidatas) {
@@ -230,6 +233,11 @@ export async function varrerEsperaPerdida(deps: DepsDaEsperaPerdida): Promise<Re
 
       if (idade > IDADE_MAXIMA_MS) {
         // resposta velha é pior que nenhuma: só registra, UMA vez por mensagem (a própria marca é a linha «depois da mensagem» que a tira da lista)
+        // (não mexe na etiqueta nem na conversa: de propósito, o aviso de demora à equipe é quem cobre este resto)
+        if (!(await deps.lider().catch(() => false))) {
+          pular('sem-lideranca');
+          break;
+        }
         let marca: ResultadoDaMarca;
         try {
           marca = await deps.marcar({ slug: c.slug, conversa: c.conversa, nome: NOME_VELHA_DEMAIS, detalhe, desde });

@@ -91,6 +91,11 @@ let rodando = false;
 /** `stop` foi chamado: a varredura que ainda anda não atende mais ninguém */
 let parando = false;
 
+/** só para os testes: tira a parada que o `stop` deixou */
+export const esquecerAParada = (): void => {
+  parando = false;
+};
+
 /** Uma varredura (duas nunca andam ao mesmo tempo: uma rodada da Sofia leva segundos). Nunca lança. */
 export async function varrerAgora(deps: DepsDaEsperaPerdida = depsReais()): Promise<ResumoDaEspera | null> {
   if (rodando) return null;
