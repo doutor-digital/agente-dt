@@ -2487,7 +2487,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     id: 'registro-do-contexto',
     chave: 'REGISTRO_DO_CONTEXTO_SLUGS',
     nome: 'Registro do que entrou no contexto da Sofia (por turno)',
-    resumo: 'Guarda, a cada resposta da Sofia, o que ela recebeu para responder, para a equipe técnica conferir. Não muda a conversa.',
+    resumo: 'Guarda, a cada resposta da Sofia, o que ela recebeu para responder, sem mudar nada na conversa.',
     oQueFaz:
       'Quando a Sofia monta uma resposta (no Kommo e no CRM Atende), grava UMA linha dizendo o que entrou no contexto enviado ao modelo e o que ficou de fora: histórico (total, enviado, cortado), memória do lead, consulta, etapa do cartão, paciente na franquia, conversa com outra Sofia, base de conhecimento, lições, modelos, o tamanho do prompt e as leituras que falharam. «Entrou» é o que saiu como texto no prompt: leitura que veio mas não rendeu texto fica «vazia». Ainda não há tela; a leitura é pela API.',
     pegadinha:
