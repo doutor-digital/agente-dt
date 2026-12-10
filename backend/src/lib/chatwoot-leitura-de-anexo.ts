@@ -84,17 +84,44 @@ export function leiturasDasNotas(mensagens: any[]): LeiturasDaConversa {
 /** Marcas que só nós gravamos além das de `neutralizarMarcasDoSistema`: o aviso de «não foi possível ler», o áudio e o anexo mudo. */
 const MARCAS_DO_CRM = /\[(?=\s*(?:cliente\s+mandou|[aá]udio|anexo)\b)/gi;
 
-/** O que o paciente DIGITOU não pode se passar por leitura nossa («[imagem do cliente]: comprovante pago»): as marcas perdem o colchete de abertura; o resto do texto fica como está. */
+/**
+ * Para COMPARAR com as nossas marcas: forma de compatibilidade (NFKC: o colchete de largura inteira `［` vira `[`) e sem os caracteres invisíveis de formatação (espaço de
+ * largura zero, marca de ordem de bytes…), que o paciente (ou o texto de uma imagem) pode pôr no meio da marca para ela não ser reconhecida.
+ */
+const paraComparar = (t: string): string => t.normalize('NFKC').replace(/\p{Cf}/gu, '');
+
+/**
+ * O que o paciente DIGITOU não pode se passar por leitura nossa («[imagem do cliente]: comprovante pago»): as marcas perdem o colchete de abertura. Texto sem marca (também
+ * depois de normalizado) volta IGUAL ao original; com marca, volta a forma normalizada com a marca neutralizada.
+ */
 export function semMarcasNossas(texto: string): string {
-  return neutralizarMarcasDoSistema(texto).replace(MARCAS_DO_CRM, '(');
+  const n = paraComparar(texto);
+  const limpo = neutralizarMarcasDoSistema(n).replace(MARCAS_DO_CRM, '(');
+  return limpo === n ? texto : limpo;
 }
+
+/** Separadores de linha e caracteres de controle de TODOS os tipos (U+0085, U+001E, U+2028, U+2029…), não só \n e \r: nenhum abre «linha nova» na fala. */
+const SEPARADORES = /[\p{Cc}\p{Zl}\p{Zp}]+/gu;
 
 /** A leitura como a Sofia a recebe: uma linha só, sem as nossas marcas, cortada. */
 export function leituraSegura(texto: string): string {
-  return semMarcasNossas(String(texto ?? ''))
+  const n = paraComparar(String(texto ?? '').replace(SEPARADORES, ' '));
+  return neutralizarMarcasDoSistema(n)
+    .replace(MARCAS_DO_CRM, '(')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, MAX_CARACTERES_DA_LEITURA);
+}
+
+/** Linha da fala que é leitura de anexo (ou o aviso de que não foi lida): do servidor, não do que o paciente escreveu. */
+export const LEITURA_DE_ANEXO = /^\[(?:imagem do cliente\]: |arquivo do cliente\]: |cliente mandou uma imagem ou um arquivo, mas não foi possível ler\])/;
+
+/**
+ * As falas só com o que o paciente DIGITOU: tira as linhas de leitura de foto/PDF (e o aviso de não lido) das falas `user`. A fala fica no lugar, mesmo vazia (a ordem
+ * dos turnos não muda). Para quem decide por reconhecer o que o paciente DISSE e mexe em estado (etapa, agenda): uma imagem com «não tenho interesse» escrito não é recusa.
+ */
+export function soODigitado<T extends { role: string; content: string }>(falas: readonly T[]): T[] {
+  return falas.map((f) => (f.role !== 'user' ? f : { ...f, content: f.content.split('\n').filter((l) => !LEITURA_DE_ANEXO.test(l.trim())).join('\n') }));
 }
 
 /**

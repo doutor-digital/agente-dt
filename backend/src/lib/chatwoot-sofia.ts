@@ -53,7 +53,7 @@ import { registrarDoDia } from '../agent/dia-da-semana-pela-data.js';
 import { lastroDoTurno } from '../agent/dia-da-semana-lastro.js';
 import { agoraLocalISO } from '../agent/consulta-que-passou.js';
 import { precosDaConsulta, sinalDaUnidade } from '../agent/prompt-composer.js';
-import { AVISO_DA_LEITURA, temLeituraDeAnexo } from './chatwoot-leitura-de-anexo.js';
+import { AVISO_DA_LEITURA, soODigitado, temLeituraDeAnexo } from './chatwoot-leitura-de-anexo.js';
 import { unidadeSemAntecipado } from '../agent/pagamento-da-unidade.js';
 import { pixDepoisDeMarcar } from '../agent/pix-depois-de-marcar.js';
 import { travaDaAgendaDaIa } from './crm-compartilhado.js';
@@ -179,7 +179,8 @@ const NAO_SECO = /^[\s\W]*(?:n[aã]o|nao)[\s,.!]*(?:obrigad[oa])?[\s.!]*$/i;
  * Sofia («já fez fisioterapia?»), não recusa. Para NÃO tirar de «Perdido» quem acabou de voltar, o «não» seco conta (lado seguro).
  */
 export function recusouDeVez(falas: readonly Fala[], forte = false): boolean {
-  const turno = falasDoUltimoTurno(falas);
+  // só o que o paciente DIGITOU: o texto lido de um print («não tenho interesse») não move a conversa de etapa
+  const turno = falasDoUltimoTurno(soODigitado(falas));
   const classe = classificarFala(turno);
   if (classe === 'parar-contato') return true;
   if (classe !== 'recusa') return false;
@@ -187,7 +188,7 @@ export function recusouDeVez(falas: readonly Fala[], forte = false): boolean {
 }
 
 /** o paciente falou de falecimento/luto: caso para a equipe, a etapa não anda (nem para «Resgate», nem de volta a «Perdido») */
-export const falouDeLuto = (falas: readonly Fala[]): boolean => classificarFala(falasDoUltimoTurno(falas)) === 'obito';
+export const falouDeLuto = (falas: readonly Fala[]): boolean => classificarFala(falasDoUltimoTurno(soODigitado(falas))) === 'obito';
 
 /**
  * Passa a conversa para a equipe: etiqueta `esperando-humano`, etapa «Esperando humano» e uma nota com o motivo. Etapa não é campo: quem
@@ -597,7 +598,7 @@ export function montarFerramentas(p: PedidoDasFerramentas): DynamicStructuredToo
       return null;
     }
     const agora = p.agora?.() ?? new Date();
-    const r = aceitouEsteHorario(p.falas ?? [], { data: a.data, hora: a.hora }, dataLocalISO(agora, fusoDaUnidade(unit)));
+    const r = aceitouEsteHorario(soODigitado(p.falas ?? []), { data: a.data, hora: a.hora }, dataLocalISO(agora, fusoDaUnidade(unit)));
     if (r.ok) return null;
     const texto = recusaDeAceite(ferramenta, r, { data: a.data, hora: a.hora });
     logger.info({ conversa, ferramenta, modo: soComSim, motivo: r.motivo }, 'chatwoot-sofia: só agenda com sim — o paciente não aceitou este horário');
