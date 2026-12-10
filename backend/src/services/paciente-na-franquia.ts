@@ -288,7 +288,9 @@ export async function pacienteNaFranquiaPeloTelefone(
     return guardar(resumirPaciente(idClient, ficha.schedules, ficha.treatments, agora), ficha.whatsapp ?? null);
   })(), teto)
     .catch((err) => {
-      logger.warn({ err: String(err), unit: unit.slug, leadId }, 'paciente-na-franquia: busca pelo telefone falhou ou estourou o tempo — sem bloco');
+      // o `leadId` NEGATIVO é o cartão do Atende e carrega os 8 últimos dígitos do telefone do paciente: não vai ao log (no máximo os 4 finais, como o resto da casa)
+      const quem = leadId >= 0 ? { leadId } : { final: String(-leadId - 1).padStart(8, '0').slice(-4) };
+      logger.warn({ err: String(err), unit: unit.slug, ...quem }, 'paciente-na-franquia: busca pelo telefone falhou ou estourou o tempo — sem bloco');
       // O teto CURTO de um turno (sobra do teto da busca por nome) estourar não é prova de franquia fora do ar: só grava a falha de 3 min quando o teto CHEIO estoura
       // (ou a franquia/o banco erra de verdade). Senão uma mensagem apertada de tempo apagaria o bloco das próximas.
       const soTetoCurto = teto < tetoCheio && /timeout de \d+ ms/.test(String(err));
@@ -296,7 +298,10 @@ export async function pacienteNaFranquiaPeloTelefone(
       if (!soTetoCurto) {
         if (falhas.size >= MAX_ENTRADAS) falhas.clear();
         falhas.set(k, Date.now());
-        if (/timeout de \d+ ms/.test(String(err))) falhasPorTempo.set(k, Date.now());
+        if (/timeout de \d+ ms/.test(String(err))) {
+          if (falhasPorTempo.size >= MAX_ENTRADAS) falhasPorTempo.clear();
+          falhasPorTempo.set(k, Date.now());
+        }
         else falhasPorTempo.delete(k);
       }
       return null;

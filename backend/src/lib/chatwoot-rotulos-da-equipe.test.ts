@@ -86,3 +86,17 @@ test('contarRotulos conta só as marcas (nunca devolve o texto), e temConteudo d
   assert.equal(temConteudo('Oi!'), true);
   assert.equal(temConteudo('**8h**'), true);
 });
+
+test('o enfeite que o modelo põe em volta da marca sai junto («**» não sobra), mas só quando abre e fecha junto da marca', () => {
+  assert.equal(semRotulosDaEquipe('**[Equipe da clínica]** Combinado'), 'Combinado');
+  assert.equal(semRotulosDaEquipe('__[Equipe da clínica]__ Combinado'), 'Combinado');
+  assert.equal(semRotulosDaEquipe('**[Equipe da clínica]:** Combinado'), 'Combinado');
+  assert.equal(semRotulosDaEquipe('**[Equipe da clínica]**: Combinado'), 'Combinado');
+  assert.equal(semRotulosDaEquipe('**[Equipe da clínica]**'), '');
+  assert.equal(semRotulosDaEquipe('*[Mensagem automática]* oi'), 'oi');
+  // o `**` que abre mais texto não é da marca: fica, e o negrito continua fechado
+  assert.equal(semRotulosDaEquipe('**[Equipe da clínica] Combinado**'), '**Combinado**');
+  assert.equal(semRotulosDaEquipe('**importante** [Equipe da clínica] ok'), '**importante** ok');
+  assert.equal(semRotulosDaEquipe('Combinado **às 8h**'), 'Combinado **às 8h**', 'sem marca, a mesma string');
+  assert.equal(temConteudo(semRotulosDaEquipe('**[Equipe da clínica]**')), false);
+});

@@ -13,6 +13,7 @@ import type { ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { juntarFalas } from './chatwoot-ia.js';
 import { ColetorDoContexto, type BancoDoRegistro } from './registro-do-contexto.js';
 import { ROTULO_EQUIPE } from './chatwoot-rotulos-da-equipe.js';
+import { candidatasDoRegistro } from './chatwoot-sofia-retomada.js';
 
 const SLUG = 'doutor-hernia-parauapebas';
 const M = { conversa: 12, caixa: 2, slug: SLUG, audios: [] as string[] };
@@ -35,7 +36,7 @@ function bancoFalso() {
 }
 const fonteDe = (linha: Record<string, any>, nome: string) => (linha.fontes as any[]).find((f) => f.fonte === nome);
 
-function portas(o: { mensagens?: any[]; contexto?: string | null; contextoFn?: () => Promise<string | null>; enxergar?: PortasDaIa['enxergarPaciente'] | 'sem-porta'; coletor?: ColetorDoContexto; modo?: 'seco' | 'ligado'; resultado?: ResultadoDaSofia } = {}) {
+function portas(o: { mensagens?: any[]; contexto?: string | null; contextoFn?: () => Promise<string | null>; enxergar?: PortasDaIa['enxergarPaciente'] | 'sem-porta'; coletor?: ColetorDoContexto; modo?: 'seco' | 'ligado'; resultado?: ResultadoDaSofia; eventos?: Array<Record<string, any>> } = {}) {
   const pedidos: Array<Record<string, any>> = [];
   const notas: string[] = [];
   const publicadas: string[] = [];
@@ -61,6 +62,7 @@ function portas(o: { mensagens?: any[]; contexto?: string | null; contextoFn?: (
     hoje: () => '2026-12-10',
     ...(o.contexto !== undefined || o.contextoFn ? { estadoDoContexto: () => 'ligado' as const, contextoDoPaciente: o.contextoFn ?? (async () => o.contexto ?? null) } : {}),
     ...(o.coletor ? { coletorDoContexto: () => o.coletor! } : {}),
+    ...(o.eventos ? { registrarEvento: async (e: any) => void o.eventos!.push(e) } : {}),
     ...(o.enxergar && o.enxergar !== 'sem-porta' ? { enxergarPaciente: o.enxergar } : {}),
   };
   return { p, pedidos, falasRecebidas, notas, publicadas };
@@ -325,4 +327,35 @@ test('registro: a leitura da 1ª página (msDaLeitura) entra no «ms» das mensa
   await gravou();
   assert.equal(fonteDe(linhas[0]!, 'chatwoot_falas').quantidade, 3, 'a primeira anotação (a do «enxerga») vale');
   assert.equal(fonteDe(linhas[0]!, 'contexto_do_paciente').situacao, 'usada');
+});
+
+test('resposta só-marca DEPOIS de a Sofia gravar algo: o registro leva «gravou» e a retomada NÃO a repete (0 candidatas); sem gravar, a retomada pode tentar de novo', async () => {
+  const agora = Date.now();
+  const candidatas = (eventos: Array<Record<string, any>>) => {
+    const ev = eventos.find((e) => e.tipo === 'decisao')!;
+    assert.ok(ev, 'a decisão foi registrada');
+    return { ev, n: candidatasDoRegistro([{ unitSlug: ev.slug, conversa: ev.conversa, tipo: ev.tipo, nome: ev.nome, detalhe: ev.detalhe, criadoEm: new Date(agora - 15 * 60_000) }], agora).length };
+  };
+  // gravou (cancelou uma consulta) e respondeu só a marca
+  const gravou1: Array<Record<string, any>> = [];
+  const a = portas({ modo: 'ligado', eventos: gravou1, resultado: { ...resposta(), resposta: '', soMarca: true, acoes: [{ tool: 'cancelar_consulta', args: {} }] } });
+  assert.equal(await rodarSofia(M, a.p, novaMemoriaDaIa()), 'falhou');
+  const ra = candidatas(gravou1);
+  assert.equal(ra.ev.detalhe, 'gravou');
+  assert.equal(ra.n, 0, 'a retomada não repete a rodada que já gravou (cancelamento, cadastro ou Pix em dobro)');
+  assert.equal(a.publicadas.length, 0);
+  assert.equal(a.notas.length, 1, 'e a equipe é avisada');
+  assert.match(a.notas[0]!, /Confira com ele o que foi feito/);
+  // a mesma rodada com a resposta vazia (a base): o mesmo
+  const base: Array<Record<string, any>> = [];
+  const b = portas({ modo: 'ligado', eventos: base, resultado: { ...resposta(), resposta: '', acoes: [{ tool: 'cancelar_consulta', args: {} }] } });
+  await rodarSofia(M, b.p, novaMemoriaDaIa());
+  assert.equal(candidatas(base).n, 0);
+  // só-marca SEM ter gravado nada: o detalhe é o da marca, e a retomada pode tentar de novo (nada foi gravado)
+  const sem: Array<Record<string, any>> = [];
+  const c = portas({ modo: 'ligado', eventos: sem, resultado: { ...resposta(), resposta: '', soMarca: true } });
+  await rodarSofia(M, c.p, novaMemoriaDaIa());
+  const rc = candidatas(sem);
+  assert.equal(rc.ev.detalhe, 'resposta só com marca interna');
+  assert.equal(rc.n, 1);
 });

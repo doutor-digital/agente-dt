@@ -95,14 +95,21 @@ export interface DepsDaLeituraDaFranquia {
 
 /**
  * O número COMPLETO da conversa é o do cadastro? O índice de telefones casa só pelos 8 últimos dígitos (cobre o 9 a mais ou a menos), então outro DDD com o mesmo final
- * acha o cadastro de OUTRA pessoa. Compara DDD + 8 últimos dígitos dos dois lados (tira o 55). Sem DDD de um dos lados, ou ficha sem número: NÃO confere (não se supõe).
+ * acha o cadastro de OUTRA pessoa. Compara DDD + 8 últimos dígitos dos dois lados (tira o 55), tolerando o 9 só no celular (fixo nunca vira celular) e sem aceitar número de outro país como se fosse DDD. Sem DDD de um dos lados, ou ficha sem número: NÃO confere (não se supõe).
  */
 export function numeroBateInteiro(daConversa: string | null | undefined, daFicha: string | null | undefined): boolean {
   const forma = (bruto: string | null | undefined): string | null => {
-    let d = String(bruto ?? '').replace(/\D+/g, '');
+    const texto = String(bruto ?? '').trim();
+    let d = texto.replace(/\D+/g, '');
+    // «+1 …», «+44 …»: número de outro país não tem DDD brasileiro (só o 55 é tratado como o do Brasil)
+    if (texto.startsWith('+') && !d.startsWith('55')) return null;
     if (d.length >= 12 && d.startsWith('55')) d = d.slice(2);
-    if (d.length !== 10 && d.length !== 11) return null;
-    return `${d.slice(0, 2)}${d.slice(-8)}`;
+    const ddd = d.slice(0, 2);
+    // celular com o 9 (11 dígitos) e celular de 8 dígitos (10, o formato antigo, que começa em 6 a 9) são o MESMO número; fixo (começa em 2 a 5) é outro tipo e nunca vira celular
+    if (d.length === 11 && d[2] === '9') return `C${ddd}${d.slice(3)}`;
+    if (d.length === 10 && /[6-9]/.test(d[2]!)) return `C${ddd}${d.slice(2)}`;
+    if (d.length === 10 && /[2-5]/.test(d[2]!)) return `F${ddd}${d.slice(2)}`;
+    return null;
   };
   const a = forma(daConversa);
   const b = forma(daFicha);
@@ -206,7 +213,7 @@ export function blocoDaFranquia(l: LeituraDaFranquia): string | null {
   if (p.emTratamento) linhas.push('- Tratamento em andamento na clínica.');
   return [
     CABECALHO_DA_FRANQUIA,
-    'Lido do sistema da clínica, pelo telefone desta conversa (a leitura pode ter até 10 minutos). Use de leve, só o que ajuda a conversa; não despeje a ficha. É por isso que quem tem consulta ou tratamento não é lead novo: não recomece do zero nem ofereça avaliação a quem já tem.',
+    'Lido do sistema da clínica, pelo telefone desta conversa (a leitura pode ter até 10 minutos). Use de leve, só o que ajuda a conversa; não despeje a ficha. É por isso que quem tem consulta ou tratamento não é lead novo: não recomece do zero nem ofereça avaliação a quem já tem. Mas se quem escreve quer uma consulta NOVA, para si ou para outra pessoa, siga o atendimento normal.',
     ...linhas,
     REGRA_DA_DIVERGENCIA,
     CONFIRMAR_O_NOME,

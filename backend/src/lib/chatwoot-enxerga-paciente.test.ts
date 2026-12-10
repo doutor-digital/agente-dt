@@ -29,7 +29,8 @@ import {
 } from './chatwoot-enxerga-paciente.js';
 import { falasDaConversa, juntarFalas } from './chatwoot-ia.js';
 import { ROTULO_EQUIPE, ROTULO_PROPRIO, temRotuloDaEquipe } from './chatwoot-rotulos-da-equipe.js';
-import { falhouPorTempoPeloTelefone, leituraEmCachePeloTelefone } from '../services/paciente-na-franquia.js';
+import { falhouPorTempoPeloTelefone, leituraEmCachePeloTelefone, pacienteNaFranquiaPeloTelefone } from '../services/paciente-na-franquia.js';
+import { logger } from './logger.js';
 import { aplicarConfigs, SEMENTE_PARAUAPEBAS, type ConfigChatwootUnidade } from './chatwoot-unidades.js';
 import { SPINE_STATUS, type SpineSchedule } from '../services/spine.service.js';
 import type { ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
@@ -443,7 +444,7 @@ test('chave DESLIGADA: a porta devolve null sem tocar no Chatwoot nem na franqui
 const ficha1 = (whatsapp: string | null) => async () => ({ whatsapp, schedules: [sch('2026-12-11', '09:30', SPINE_STATUS.AGENDADO)], treatments: [{ idTreatment: 1, idStatus: 45, statusName: null, typeName: null }] });
 
 test('mesmo final de número, DDD DIFERENTE: não mostra data nem tratamento do outro, só «existe cadastro»; o registro diz «numero_nao_confere»', async () => {
-  const l = await lerFranquiaDoPaciente(unidade(40), '+55 11 91234-5678', { ...semIndice, busca: { indice: indiceCom(600), agora: AGORA, ficha: ficha1('+55 21 91234-5678') } });
+  const l = await lerFranquiaDoPaciente(unidade(40), '+55 00 91234-5678', { ...semIndice, busca: { indice: indiceCom(600), agora: AGORA, ficha: ficha1('+55 01 91234-5678') } });
   assert.equal(l.tipo, 'achou');
   assert.equal(l.tipo === 'achou' && l.numeroConfere, false);
   const b = blocoDaFranquia(l)!;
@@ -455,21 +456,29 @@ test('mesmo final de número, DDD DIFERENTE: não mostra data nem tratamento do 
 });
 
 test('o número que bate inteiro (com ou sem o 9, com ou sem o 55) leva a data; ficha sem número, ou sem DDD, NÃO prova nada', () => {
-  assert.equal(numeroBateInteiro('+55 11 91234-5678', '(11) 91234-5678'), true);
-  assert.equal(numeroBateInteiro('+5511912345678', '1112345678'), true, 'o 9 a mais ou a menos');
-  assert.equal(numeroBateInteiro('+55 11 91234-5678', '+55 21 91234-5678'), false, 'DDD diferente');
-  assert.equal(numeroBateInteiro('+55 11 91234-5678', '+55 11 91234-5679'), false, 'final diferente');
-  assert.equal(numeroBateInteiro('+55 11 91234-5678', null), false, 'ficha sem número');
-  assert.equal(numeroBateInteiro('+55 11 91234-5678', '91234-5678'), false, 'ficha sem DDD: não se supõe');
-  assert.equal(numeroBateInteiro('91234-5678', '+55 11 91234-5678'), false, 'conversa sem DDD: não se supõe');
+  assert.equal(numeroBateInteiro('+55 00 91234-5678', '(00) 91234-5678'), true);
+  assert.equal(numeroBateInteiro('+5500982345678', '0082345678'), true, 'o 9 a mais ou a menos (celular: o lado de 8 dígitos começa em 6 a 9)');
+  assert.equal(numeroBateInteiro('+55 00 91234-5678', '+55 01 91234-5678'), false, 'DDD diferente');
+  // fixo nunca vira celular, e número de outro país não tem DDD brasileiro
+  assert.equal(numeroBateInteiro('+55 00 3333-4444', '(00) 93333-4444'), false, 'fixo de 8 dígitos × celular de 9 com o mesmo DDD e final');
+  assert.equal(numeroBateInteiro('(00) 93333-4444', '0033334444'), false, 'o mesmo, de lado trocado');
+  assert.equal(numeroBateInteiro('+55 00 3333-4444', '(00) 3333-4444'), true, 'fixo contra fixo bate');
+  assert.equal(numeroBateInteiro('+1 555 123 4567', '(15) 95123-4567'), false, '+1 não é DDD 15');
+  assert.equal(numeroBateInteiro('+1 291 234 5678', '(12) 91234-5678'), false, '+1 com «291» não vira DDD 12 + celular');
+  assert.equal(numeroBateInteiro('+44 20 7946 0958', '(44) 20794-60958'), false, 'outro país não vira DDD');
+  assert.equal(numeroBateInteiro('+55 00 91234-5678', '+55 00 91234-5678'), true, 'o 55 explícito vale');
+  assert.equal(numeroBateInteiro('+55 00 91234-5678', '+55 00 91234-5679'), false, 'final diferente');
+  assert.equal(numeroBateInteiro('+55 00 91234-5678', null), false, 'ficha sem número');
+  assert.equal(numeroBateInteiro('+55 00 91234-5678', '91234-5678'), false, 'ficha sem DDD: não se supõe');
+  assert.equal(numeroBateInteiro('91234-5678', '+55 00 91234-5678'), false, 'conversa sem DDD: não se supõe');
   assert.equal(numeroBateInteiro(null, null), false);
 });
 
 test('o cache da busca é dividido entre DDDs que terminam igual, mas o número é conferido a CADA conversa: a 1ª (bate) vê a agenda, a 2ª (outro DDD) só «existe cadastro»', async () => {
   const u = unidade(41);
-  const deps = { ...semIndice, busca: { indice: indiceCom(601), agora: AGORA, ficha: ficha1('+55 11 91234-5678') } };
-  const primeira = await lerFranquiaDoPaciente(u, '+55 11 91234-5678', deps);
-  const segunda = await lerFranquiaDoPaciente(u, '+55 21 91234-5678', deps);
+  const deps = { ...semIndice, busca: { indice: indiceCom(601), agora: AGORA, ficha: ficha1('+55 00 91234-5678') } };
+  const primeira = await lerFranquiaDoPaciente(u, '+55 00 91234-5678', deps);
+  const segunda = await lerFranquiaDoPaciente(u, '+55 01 91234-5678', deps);
   assert.equal(primeira.tipo === 'achou' && primeira.numeroConfere, true);
   assert.equal(segunda.tipo === 'achou' && segunda.numeroConfere, false, 'veio do cache, e mesmo assim não confere');
   assert.match(blocoDaFranquia(primeira)!, /Agendamento de pé/);
@@ -477,7 +486,7 @@ test('o cache da busca é dividido entre DDDs que terminam igual, mas o número 
 });
 
 test('cadastro que não diz nada com número que não bate: nenhum bloco (não há o que esconder nem o que avisar)', async () => {
-  const l = await lerFranquiaDoPaciente(unidade(42), '+55 11 91234-5678', { ...semIndice, busca: { indice: indiceCom(602), agora: AGORA, ficha: async () => ({ whatsapp: '+55 21 91234-5678', schedules: [], treatments: [] }) } });
+  const l = await lerFranquiaDoPaciente(unidade(42), '+55 00 91234-5678', { ...semIndice, busca: { indice: indiceCom(602), agora: AGORA, ficha: async () => ({ whatsapp: '+55 01 91234-5678', schedules: [], treatments: [] }) } });
   assert.equal(blocoDaFranquia(l), null);
   assert.equal(fonteDaFranquia(l, null, 1).detalhe, 'nada_a_dizer');
 });
@@ -620,4 +629,37 @@ test('o texto do catálogo diz o que a Sofia RECEBE, sem prometer resultado que 
   assert.match(a.pegadinha ?? '', /ANTES DE LIGAR NUMA UNIDADE CONFIRA/);
   for (const parte of [/índice de telefones da franquia dela está fresco/, /nome da IA da unidade/, /eco do celular na caixa do Kapso/, /Central da IA/, /um cérebro/]) assert.match(a.pegadinha ?? '', parte);
   assert.ok(a.resumo.length <= 120);
+});
+
+// ── rodada 3 ────────────────────────────────────────────────────────────────────────────────────
+
+test('o LOG da franquia não leva os 8 dígitos do telefone: nem o cartão negativo, só os 4 finais; o cartão do Kommo (positivo) segue logando o id', async (t) => {
+  const aviso = t.mock.method(logger, 'warn', () => undefined);
+  // telefone inventado, 8 últimos dígitos = 87654321: o cartão negativo do Atende é -87654322
+  await lerFranquiaDoPaciente(unidade(90), '+55 00 98765-4321', { ...semIndice, busca: { indice: async () => { throw new Error('timeout de 1 ms'); }, agora: AGORA } });
+  assert.ok(aviso.mock.calls.length >= 1, 'a falha foi logada');
+  const todo = JSON.stringify(aviso.mock.calls.map((c) => c.arguments));
+  assert.doesNotMatch(todo, /87654322|87654321|-8765/, 'nem o cartão negativo nem os 8 dígitos');
+  assert.match(todo, /"final":"4321"/, 'só os 4 finais');
+  assert.doesNotMatch(todo, /"leadId":-/);
+  // o cartão do Kommo é positivo e segue com o id (não é telefone)
+  aviso.mock.resetCalls();
+  await pacienteNaFranquiaPeloTelefone(unidade(91), 5979131, '+55 00 91234-5678', { indice: async () => { throw new Error('boom'); }, agora: AGORA });
+  assert.match(JSON.stringify(aviso.mock.calls.map((c) => c.arguments)), /"leadId":5979131/);
+});
+
+test('o mapa das falhas por tempo tem teto, como os outros: depois de 2000 entradas ele recomeça (a mais antiga some, a mais nova fica)', async (t) => {
+  t.mock.method(logger, 'warn', () => undefined);
+  const u = unidade(92);
+  const estoura = { indice: async () => { throw new Error('timeout de 1 ms'); }, agora: AGORA };
+  for (let i = 1; i <= 2001; i++) await pacienteNaFranquiaPeloTelefone(u, -i, '+55 00 91234-5678', estoura);
+  assert.equal(falhouPorTempoPeloTelefone(u.id, -1), false, 'a mais antiga saiu quando o mapa encheu');
+  assert.equal(falhouPorTempoPeloTelefone(u.id, -2001), true, 'a mais nova ficou');
+});
+
+test('a frase de família do «só existe cadastro» e a saída para consulta nova existem; e o bloco com agenda também deixa consulta nova seguir normal', async () => {
+  assert.match(BLOCO_SO_EXISTE_CADASTRO, /Pode ser de OUTRA pessoa \(família que divide o WhatsApp, ou outro número com o mesmo final\)/);
+  assert.match(BLOCO_SO_EXISTE_CADASTRO, /se ele quer uma consulta NOVA para si, siga o atendimento normal/);
+  const l = await lerFranquiaDoPaciente(unidade(93), TEL, { ...semIndice, busca: { indice: indiceCom(650), agora: AGORA, ficha: ficha1(TEL) } });
+  assert.match(blocoDaFranquia(l)!, /nem ofereça avaliação a quem já tem\. Mas se quem escreve quer uma consulta NOVA, para si ou para outra pessoa, siga o atendimento normal/);
 });

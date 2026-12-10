@@ -37,7 +37,8 @@ export const ROTULO_PROPRIO = '[Sofia]';
  */
 const NOMES_DA_MARCA = '(?:equipe(?:\\s+da\\s+cl[ií]nica)?|mensagem(?:\\s+autom[aá]tica)?|autom[aá]tica|sofia)';
 const MARCA = new RegExp(`\\[\\s*${NOMES_DA_MARCA}\\s*\\]`, 'giu');
-const MARCA_E_SEGUINTE = new RegExp(`\\[\\s*${NOMES_DA_MARCA}\\s*\\][ \\t]*:?[ \\t]*`, 'giu');
+// a marca com o enfeite que o modelo põe em volta (`**[Equipe da clínica]**`, `__[Equipe da clínica]:__`): o enfeite só sai quando ABRE e FECHA junto da marca (um `**` que abre mais texto fica)
+const MARCA_E_SEGUINTE = new RegExp(`(?:(\\*{1,3}|_{1,3})\\[\\s*${NOMES_DA_MARCA}\\s*\\][ \\t]*:?[ \\t]*\\1|\\[\\s*${NOMES_DA_MARCA}\\s*\\])[ \\t]*:?[ \\t]*`, 'giu');
 
 /**
  * A resposta que o modelo escreveu, sem nenhuma das marcas (em qualquer ponto do texto). Texto sem marca volta IGUAL (a mesma string).

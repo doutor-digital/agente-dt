@@ -1285,7 +1285,8 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
   }
   if (r.soMarca) {
     // chave `chatwoot-enxerga-paciente`: o modelo respondeu SÓ com uma marca interna do histórico (sobrou nada a dizer). Não é silêncio: a equipe é avisada na hora e o desfecho é «falhou»
-    info.motivo = 'resposta só com marca interna';
+    // a rodada que GRAVOU algo (cadastro, cancelamento, Pix) e respondeu só a marca leva «gravou», como a de resposta vazia: senão a retomada a repete e grava em dobro
+    info.motivo = gravou ? 'gravou' : 'resposta só com marca interna';
     logger.warn({ conversa: m.conversa, unit: m.slug, gravou }, `${ID_IA}: a resposta do modelo era só uma marca interna do histórico — nada saiu ao paciente, a equipe foi avisada`);
     await p
       .nota(m.conversa, gravou ? alerta('o modelo respondeu só com uma marca interna, sem texto') : '⚠ A Sofia não conseguiu responder agora (a resposta veio sem texto para o paciente). A mensagem do paciente está sem resposta: responda por aqui.')
