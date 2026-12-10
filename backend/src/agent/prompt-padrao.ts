@@ -16,7 +16,7 @@ Regras:
 - Após executar a tool, responda em UMA frase explicando o que fez e por quê.`;
 
 /**
- * A versão anterior do texto padrão (commit d4e3a78b7: só a linha do `pausar_ia` era outra). Está salva, igual, no AgentConfig ativo de 5 unidades da rede (medido em 10/12/2026):
+ * A versão anterior do texto padrão (a que valia até o commit 7c3f7f13c, que trocou só a linha do `pausar_ia`). Está salva, igual, no AgentConfig ativo de 5 unidades da rede (medido em 10/12/2026):
  * o texto foi semeado ANTES de a linha mudar e o painel nunca o reescreveu. Reconhecer só a versão atual deixaria essas unidades com o texto padrão no CRM.
  */
 export const DEFAULT_SYSTEM_PROMPT_ANTERIOR = `Você é um agente de qualificação de leads do CRM Kommo.
