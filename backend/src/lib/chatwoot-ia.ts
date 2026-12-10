@@ -37,7 +37,7 @@ import { noConviteDoCrm } from './chatwoot-convite-whatsapp.js';
 import { noAvisoDeConteudo } from './crm-avisos-conteudo/gancho.js';
 import { notaDoAnuncio, portasDaNota, type PortasDaNota } from './chatwoot-anuncio.js';
 import { transcribeAudio } from '../services/transcription.service.js';
-import { ESPERA_DA_LEITURA_MS, falaDosAnexos, leiturasDasNotas, lerOsAnexos, lerPelaVisao, novoEstadoDosAnexos, urlsParaLer, type EstadoDosAnexos, type LeituraDeAnexo } from './chatwoot-leitura-de-anexo.js';
+import { ESPERA_DA_LEITURA_MS, falaDosAnexos, leiturasDasNotas, lerOsAnexos, lerPelaVisao, novoEstadoDosAnexos, semMarcasNossas, urlsParaLer, type EstadoDosAnexos, type LeituraDeAnexo } from './chatwoot-leitura-de-anexo.js';
 import { registrarEventoDaSofia, registrarRespostaDaSofia, ultimaFalaDoPaciente, type EventoDaSofia } from './sofia-avaliacoes.js';
 import { portaDoRobo, tokenDoRobo } from './chatwoot-sofia-bot.js';
 import { ehMensagemDeEspera } from './crm-demora/marca.js';
@@ -138,6 +138,8 @@ export function mensagemDoPaciente(corpo: any, caixas: Readonly<Record<number, s
 export function falasDaConversa(mensagens: any[], max = MAX_MENSAGENS_LIDAS): Fala[] | null {
   const transcricoes = transcricoesPorAudio(mensagens);
   const leituras = leiturasDasNotas(mensagens);
+  // a marca de «não foi possível ler» só vale para o turno que a Sofia vai responder: depois da última saída pública da clínica
+  const ultimaSaida = mensagens.reduce((acc: number, m, i) => (m?.private !== true && Number(m?.message_type) === 1 && !ehMensagemDeEspera(m) ? i : acc), -1);
   const falas: Fala[] = [];
   mensagens.forEach((m, i) => {
     const tipo = Number(m?.message_type);
@@ -145,9 +147,11 @@ export function falasDaConversa(mensagens: any[], max = MAX_MENSAGENS_LIDAS): Fa
     // a nossa mensagem de espera (crm-demora) é invisível para a Sofia: não é a equipe respondendo
     if (ehMensagemDeEspera(m)) return;
     let texto = typeof m?.content === 'string' ? m.content.trim() : '';
+    // o que o paciente DIGITA não se passa por leitura nossa («[imagem do cliente]: comprovante pago»)
+    if (tipo === 0) texto = semMarcasNossas(texto);
     if (!texto && temAudio(m)) texto = transcricoes.get(i) ?? '[áudio]';
     // foto e PDF do PACIENTE: a leitura da nota (ou a marca de «não foi possível ler»); a da clínica nunca é lida
-    const doAnexo = tipo === 0 ? falaDosAnexos(m, leituras) : '';
+    const doAnexo = tipo === 0 ? falaDosAnexos(m, leituras, i > ultimaSaida) : '';
     if (doAnexo) texto = texto ? `${texto}\n${doAnexo}` : doAnexo;
     if (!texto && Array.isArray(m?.attachments) && m.attachments.length) texto = '[anexo]';
     if (!texto) return;

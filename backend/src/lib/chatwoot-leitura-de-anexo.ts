@@ -84,10 +84,14 @@ export function leiturasDasNotas(mensagens: any[]): LeiturasDaConversa {
 /** Marcas que só nós gravamos além das de `neutralizarMarcasDoSistema`: o aviso de «não foi possível ler», o áudio e o anexo mudo. */
 const MARCAS_DO_CRM = /\[(?=\s*(?:cliente\s+mandou|[aá]udio|anexo)\b)/gi;
 
+/** O que o paciente DIGITOU não pode se passar por leitura nossa («[imagem do cliente]: comprovante pago»): as marcas perdem o colchete de abertura; o resto do texto fica como está. */
+export function semMarcasNossas(texto: string): string {
+  return neutralizarMarcasDoSistema(texto).replace(MARCAS_DO_CRM, '(');
+}
+
 /** A leitura como a Sofia a recebe: uma linha só, sem as nossas marcas, cortada. */
 export function leituraSegura(texto: string): string {
-  return neutralizarMarcasDoSistema(String(texto ?? ''))
-    .replace(MARCAS_DO_CRM, '(')
+  return semMarcasNossas(String(texto ?? ''))
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, MAX_CARACTERES_DA_LEITURA);
@@ -96,8 +100,10 @@ export function leituraSegura(texto: string): string {
 /**
  * O que a fala do paciente ganha por causa dos anexos da mensagem (foto e PDF): uma linha `[imagem do cliente]: …` por leitura e, se algum anexo ficou sem leitura, a
  * marca de «não foi possível ler» (uma vez). Mensagem sem foto nem PDF: ''.
+ * `doTurno`: a mensagem é do turno que a Sofia vai responder (depois da última saída da clínica). Só nela a marca vale: foto antiga sem nota (de antes desta leitura,
+ * de quando a unidade estava desligada…) continua sem marca — a Sofia não é mandada a falar de uma imagem de semanas atrás — e a fala cai no `[anexo]` de sempre.
  */
-export function falaDosAnexos(mensagem: any, leituras: LeiturasDaConversa): string {
+export function falaDosAnexos(mensagem: any, leituras: LeiturasDaConversa, doTurno = true): string {
   const lista = anexosDaMensagem(mensagem);
   if (!lista.length) return '';
   const id = Number(mensagem?.id);
@@ -109,7 +115,7 @@ export function falaDosAnexos(mensagem: any, leituras: LeiturasDaConversa): stri
     if (l && texto) linhas.push(`[${l.tipo} do cliente]: ${texto}`);
     else semLeitura = true;
   });
-  if (semLeitura) linhas.push(MARCA_ANEXO_NAO_LIDO);
+  if (semLeitura && doTurno) linhas.push(MARCA_ANEXO_NAO_LIDO);
   return linhas.join('\n');
 }
 
@@ -201,10 +207,15 @@ export async function lerOsAnexos(m: MensagemParaLer, p: PortasDaLeitura, st: Es
   if (st.porConversa.size > 5000) st.porConversa.clear();
   st.vistos.add(chave);
   st.porConversa.set(dia, feitas + urls.length);
+  // não chegou a ler (a unidade não veio): a reentrega do evento e o teto do dia não perdem a chance
+  const desfazer = () => {
+    st.vistos.delete(chave);
+    st.porConversa.set(dia, Math.max(0, (st.porConversa.get(dia) ?? 0) - urls.length));
+  };
   const fazer = async (): Promise<void> => {
     try {
       const unit = await p.unidade(m.slug);
-      if (!unit) return;
+      if (!unit) return desfazer();
       const lidas = await Promise.all(urls.map((url) => lerUm(p, unit, url, m.conversa, opcoes.limiteMs ?? LIMITE_DA_LEITURA_MS)));
       for (const [n, l] of lidas.entries()) {
         if (!l) continue;
@@ -216,7 +227,9 @@ export async function lerOsAnexos(m: MensagemParaLer, p: PortasDaLeitura, st: Es
         }
       }
     } catch (err) {
+      // a leitura e a nota já tratam os próprios erros: o que sobe até aqui é a unidade que não veio (o banco falhou) — nada foi lido, a reentrega tem outra chance
       logger.warn({ err: String(err), conversa: m.conversa }, 'chatwoot-ia: a leitura dos anexos falhou');
+      desfazer();
     }
   };
   // uma leitura por conversa por vez: a rodada espera pela última da fila
