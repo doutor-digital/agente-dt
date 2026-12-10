@@ -49,7 +49,7 @@ ESTADO_PAUSAS="${ESTADO_PAUSAS:-$HOME/.local/state/sofia-0153/pausas-caixa10.txt
 [ -r "$CHAVE" ] || { echo "RECUSO: não achei a chave ssh em $CHAVE. Este comando roda no computador do João (que tem a chave da VPS), não aqui."; exit 1; }
 
 # Automações que a lista da caixa consegue ligar (a MESMA lista de AUTOMACOES_POR_CAIXA em backend/src/lib/chatwoot-unidades.ts; um teste confere as duas).
-PERMITIDAS=(chatwoot-ia chatwoot-contexto-paciente chatwoot-sofia-parou chatwoot-sofia-retomada chatwoot-aviso-agendamento chatwoot-capi chatwoot-origem chatwoot-demora-equipe)
+PERMITIDAS=(chatwoot-ia chatwoot-contexto-paciente chatwoot-sofia-parou chatwoot-sofia-retomada chatwoot-aviso-agendamento chatwoot-capi chatwoot-origem chatwoot-demora-equipe registro-do-contexto)
 LISTA=(chatwoot-ia chatwoot-contexto-paciente)   # o padrão da caixa 10: só a Sofia e o contexto
 
 acrescentar() { # valida o nome contra a lista de permitidas e acrescenta (sem duplicar)
