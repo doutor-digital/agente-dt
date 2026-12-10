@@ -116,8 +116,9 @@ export function travarProntoSocorroPorLinha(texto: string | null | undefined): s
 /**
  * No CRM (Chatwoot) o `pausar_ia` não tem etiqueta de prioridade, tarefa «ligar agora» nem aviso: a passagem leva a etiqueta `esperando-humano`, a etapa e uma nota com o motivo
  * (`passarParaEquipeNoChatwoot`). A urgência só existe no texto do motivo, então o prompt do CRM pede que ele comece assim. Só texto de prompt; o Kommo não usa.
+ * O prefixo NÃO vai entre aspas no pedido (o modelo copia para dentro do motivo o que está entre aspas) nem seguido de «escrito assim»/«exatamente» (copiaria também isso).
  */
-export const MOTIVO_DE_SINAL_NO_CRM = 'que COMEÇA com «SINAL DE ALERTA: » seguido do que o paciente relatou';
+export const MOTIVO_DE_SINAL_NO_CRM = 'que COMEÇA com as palavras SINAL DE ALERTA seguidas de dois-pontos, sem aspas, e em seguida o que o paciente relatou';
 
 /** Regra da unidade cuja CONDIÇÃO é sinal de alerta — costuma mandar transferir de cara. */
 export const CONDICAO_SINAL_DE_ALERTA = /sina(?:l|is) de alerta|red ?flag|bandeira vermelha|emerg[eê]ncia|perda de for[cç]a|xixi|urina|fezes|esf[ií]ncter|\bsela\b|dorm[eê]ncia|febre|virilha|de repente/i;
