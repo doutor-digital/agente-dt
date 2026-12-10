@@ -269,6 +269,11 @@ export interface PortasDaIa {
   conversa(conversa: number): Promise<ConversaLida | null>;
   /** a caixa (inbox) e o status (`open`, `pending`, `resolved`, `snoozed`) da conversa, numa leitura só; null = o Chatwoot não disse. Só a retomada (chatwoot-sofia-retomada.ts) pergunta; opcional: os testes que não tratam disso não precisam. */
   leituraDaConversa?(conversa: number): Promise<{ caixa: number | null; status: string | null } | null>;
+  /**
+   * As conversas ABERTAS ou PENDENTES da caixa que levam a etiqueta, com o instante da última atividade (segundos; 0 = o Chatwoot não disse). LANÇA se a leitura falhar. Só a varredura da «espera perdida»
+   * (chatwoot-espera-perdida.ts) pergunta; opcional: os testes que não tratam disso não precisam.
+   */
+  conversasComAEtiqueta?(caixa: number, etiqueta: string): Promise<Array<{ id: number; atividade: number }>>;
   /** o id do usuário dono do token desta conta (`GET /api/v1/profile`), lido uma vez por processo e guardado; null = não deu para saber. Só a retomada (chatwoot-sofia-retomada.ts) pergunta, para separar a nota privada da integração da nota de gente. */
   donoDoToken?(): Promise<number | null>;
   /** cartão ativo no Kommo da unidade para este telefone; null = nenhum (ou unidade sem Kommo); LANÇA se não deu para conferir */
@@ -411,6 +416,8 @@ export function estadoDoAlertaNaCaixa(caixa: number, slug: string, estadoDaUnida
 /** conta → o dono do token já lido (um por processo); falha não fica guardada para sempre: tenta de novo daqui a 5 min */
 const donosDoToken = new WeakMap<ContextoChatwoot, { id: number | null; em: number }>();
 const REPETE_O_PERFIL_MS = 5 * 60_000;
+/** páginas de 25 que a lista «conversas com a etiqueta X» lê por status (100 conversas ao mesmo tempo com a etiqueta já seria outro problema) */
+const PAGINAS_DA_LISTA_POR_ETIQUETA = 4;
 async function donoDoTokenDaConta(ctx: ContextoChatwoot): Promise<number | null> {
   const guardado = donosDoToken.get(ctx);
   if (guardado && (guardado.id !== null || ctx.agora() - guardado.em < REPETE_O_PERFIL_MS)) return guardado.id;
@@ -567,6 +574,28 @@ export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string 
       if (!raw) return null;
       const caixa = Number(raw.inbox_id);
       return { caixa: Number.isInteger(caixa) && caixa > 0 ? caixa : null, status: typeof raw.status === 'string' ? raw.status : null };
+    },
+    async conversasComAEtiqueta(caixa, etiqueta) {
+      const achadas = new Map<number, number>();
+      for (const status of ['open', 'pending']) {
+        for (let pagina = 1; pagina <= PAGINAS_DA_LISTA_POR_ETIQUETA; pagina++) {
+          const r = (await chamar(ctx, 'GET', 'conversations', { query: { inbox_id: String(caixa), status, assignee_type: 'all', 'labels[]': etiqueta, page: String(pagina) }, baixa: true, origem: 'espera-perdida' })) as
+            | { data?: { payload?: unknown[] }; payload?: unknown[] }
+            | null;
+          const lote = r?.data?.payload ?? r?.payload ?? [];
+          if (!Array.isArray(lote) || lote.length === 0) break;
+          for (const c of lote as any[]) {
+            const id = Number(c?.id);
+            // o filtro do Chatwoot já recorta; conferir a etiqueta e a caixa na própria linha é a barreira de quem lê uma lista que não é nossa
+            if (!Number.isInteger(id) || id <= 0 || !Array.isArray(c?.labels) || !c.labels.includes(etiqueta)) continue;
+            if (c?.inbox_id !== undefined && Number(c.inbox_id) !== caixa) continue;
+            achadas.set(id, Number(c?.last_activity_at) || 0);
+          }
+          if (lote.length < 25) break;
+          if (pagina === PAGINAS_DA_LISTA_POR_ETIQUETA) logger.warn({ caixa, status }, `${ID_IA}: a caixa tem mais conversas com a etiqueta ${etiqueta} do que ${PAGINAS_DA_LISTA_POR_ETIQUETA} páginas — as mais antigas não foram lidas nesta varredura`);
+        }
+      }
+      return [...achadas].map(([id, atividade]) => ({ id, atividade }));
     },
     donoDoToken: () => donoDoTokenDaConta(ctx),
     cartaoNoKommo: (unit, telefone) => cartaoNoKommoDaIa(unit, telefone),
@@ -1256,7 +1285,7 @@ export async function retomarVigiasDoRegistro(
     eventos:
       d.eventos ??
       (async (desde) => {
-        const r = await prisma.sofiaEvento.findMany({ where: { criadoEm: { gte: desde }, tipo: { notIn: ['ofereceu', 'retomada', 'retomada-seco', 'retomada-pausada'] } }, orderBy: { criadoEm: 'desc' }, take: TETO, select: { unitSlug: true, conversa: true, tipo: true, nome: true, criadoEm: true } });
+        const r = await prisma.sofiaEvento.findMany({ where: { criadoEm: { gte: desde }, tipo: { notIn: ['ofereceu', 'retomada', 'retomada-seco', 'retomada-pausada', 'espera-perdida'] } }, orderBy: { criadoEm: 'desc' }, take: TETO, select: { unitSlug: true, conversa: true, tipo: true, nome: true, criadoEm: true } });
         if (r.length >= TETO) logger.warn({ teto: TETO }, `${ID_IA}: a retomada da vigia «Sofia parou» bateu o teto de eventos do Registro — os mais antigos ficaram de fora`);
         return r;
       }),
