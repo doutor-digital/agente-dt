@@ -178,4 +178,17 @@ jobs:
         run: pnpm exec tsc -b
       - name: Testes da lógica das telas (node --test; o frontend não tem outro runner)
         working-directory: frontend
-        run: node --experimental-strip-types --disable-warning=ExperimentalWarning --test src/lib/automacoes-rede-logica.test.ts
+        run: >-
+          node --experimental-strip-types --disable-warning=ExperimentalWarning --test
+          src/lib/automacoes-rede-logica.test.ts
+          src/lib/barra-lateral.test.ts
+          src/central-ia/filtros.test.ts
+          src/central-ia/tabela.test.ts
+          src/central-ia/navegacao.test.ts
+          src/central-ia/dados/ultimaBusca.test.ts
+          src/central-ia/dados/erros.test.ts
+          src/central-ia/dados/useConsulta.test.ts
+          src/central-ia/registros.test.ts
+          src/central-ia/paginacao-registros.test.ts
+          src/central-ia/modulos/visao-geral/calculos.test.ts
+          src/central-ia/modulos/inspetor/lerContexto.test.ts

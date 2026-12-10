@@ -33,6 +33,7 @@ const TAB_TO_SLUG: Record<AppTab, string> = {
   disparo: 'disparo',
   'como-funciona': 'como-funciona',
   suporte: 'suporte',
+  'central-ia': 'central-ia',
 };
 
 const SLUG_TO_TAB = Object.fromEntries(
@@ -74,6 +75,9 @@ export function useRoute(): {
       window.history.pushState(null, '', target);
     }
     setTab(next);
+    // pushState não avisa ninguém. Telas com sub-rotas próprias (a Central da IA: /central-ia/<módulo>) escutam este evento
+    // para voltar ao módulo inicial quando a aba é clicada de novo.
+    window.dispatchEvent(new Event('app:rota'));
   }, []);
 
   return { tab, navigate };

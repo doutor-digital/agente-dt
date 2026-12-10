@@ -9,6 +9,7 @@ import {
   Megaphone,
   MessageCircle,
   MessagesSquare,
+  Radar,
   Settings2,
   Sparkles,
   Target,
@@ -64,7 +65,8 @@ export type AppTab =
   | 'resultados'
   | 'disparo'
   | 'como-funciona'
-  | 'suporte';
+  | 'suporte'
+  | 'central-ia';
 
 export type NavSection = 'operacao' | 'agente' | 'analise' | 'plataforma';
 
@@ -247,6 +249,15 @@ export const NAV_ITEMS: NavItem[] = [
     section: 'analise',
     superOnly: true,
     keywords: ['campanha', 'onda', 'modelo', 'template', 'envio', 'funil', 'sair', 'outubro rosa', 'ciatico'],
+  },
+  {
+    id: 'central-ia',
+    label: 'Central da IA',
+    hint: 'Inspeção da IA: o que o modelo recebeu, o que decidiu, que ferramentas chamou e onde falhou.',
+    icon: Radar,
+    section: 'analise',
+    superOnly: true,
+    keywords: ['observabilidade', 'inspetor', 'contexto', 'decisoes', 'linha do tempo', 'modelo', 'trace', 'ia', 'sofia', 'avaliacao'],
   },
   {
     id: 'whatsapp',

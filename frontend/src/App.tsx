@@ -90,6 +90,9 @@ const UnitsPanel = lazy(() =>
 const AgentWorkspace = lazy(() =>
   import('./components/AgentWorkspace').then((m) => ({ default: m.AgentWorkspace })),
 );
+const CentralDaIA = lazy(() =>
+  import('./central-ia/CentralDaIA').then((m) => ({ default: m.CentralDaIA })),
+);
 const UsersPanel = lazy(() =>
   import('./components/UsersPanel').then((m) => ({ default: m.UsersPanel })),
 );
@@ -163,6 +166,8 @@ function AppEntry() {
 
 function Shell({ onBackToHub }: { onBackToHub?: () => void }) {
   const { tab, navigate } = useRoute();
+  const { user } = useAuth();
+  const { selectedUnitId } = useUnit();
   const [paletteOpen, openPalette, closePalette] = useCommandPalette();
 
   useEffect(() => {
@@ -173,7 +178,7 @@ function Shell({ onBackToHub }: { onBackToHub?: () => void }) {
 
   return (
     <div className="flex h-screen overflow-hidden bg-zinc-950 text-zinc-100">
-      <AppSidebar tab={tab} onChange={navigate} onBackToHub={onBackToHub} />
+      <AppSidebar tab={tab} onChange={navigate} onBackToHub={onBackToHub} recolherEmTelaEstreita={tab === 'central-ia'} />
       <main className="flex-1 flex flex-col overflow-hidden min-w-0">
         <TopBar tab={tab} onOpenPalette={openPalette} onBackToHub={onBackToHub} />
         <div key={tab} className="app-ambient flex-1 flex flex-col overflow-hidden animate-fade-in-up">
@@ -209,6 +214,14 @@ function Shell({ onBackToHub }: { onBackToHub?: () => void }) {
             {tab === 'units' && <UnitsPanel />}
             {tab === 'users' && <UsersPanel />}
             {tab === 'suporte' && <SuportePanel />}
+            {tab === 'central-ia' &&
+              (user?.role === 'SUPER_ADMIN' ? (
+                <CentralDaIA clinicaDoConsole={selectedUnitId} abrirAbaDoConsole={navigate} />
+              ) : (
+                <div className="flex flex-1 items-center justify-center p-6 text-center text-sm text-zinc-400">
+                  A Central da IA é só da equipe (administrador geral).
+                </div>
+              ))}
           </Suspense>
         </div>
       </main>
