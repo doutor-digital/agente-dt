@@ -5,6 +5,8 @@ import { logger } from '../lib/logger.js';
 import { createChatModel, invokeChatModel, resolveModelName } from '../services/openai.service.js';
 import { composeFollowUpSystemPrompt, fraseDePrecoComSinal, sinalDaUnidade } from './prompt-composer.js';
 import { carregarRede, semDraSofiaNaDH, type UnidadeDaRede } from './rede-doutor-hernia.js';
+import { unidadeComNomeDoTurno } from '../lib/nome-da-ia-conversa.js';
+import { nomeAplicadoNaUnidade, nomeNaIntencao } from '../lib/nome-da-ia.js';
 import { extrairBotoes } from '../lib/botoes.js';
 import type { Unit } from '@prisma/client';
 import { aplicarGuardrail } from './guardrail.js';
@@ -255,8 +257,14 @@ export async function runAgentFollowUp(args: FollowUpArgs): Promise<string | nul
   let base = '';
   // A rede (cache de 10 min) é o que reconhece um slug de resgate que divide o Kommo de uma clínica DH.
   const rede = await carregarRede().catch(() => [] as UnidadeDaRede[]);
+  // Chave `nome-por-turno`: a régua assina com o nome da faixa de agora, ou com o que esta conversa já ouviu. Resolvido UMA vez: o prompt de
+  // sistema e o exemplo de mensagem da intenção (que cita «Sofia» fixo, ex.: a reabertura) têm de dizer o mesmo nome. Desligada = a mesma unidade.
+  const agora = new Date();
+  const unidadeDoTurno = await unidadeComNomeDoTurno(unit, { conversationId: args.conversationId, agora });
+  const nomeDoTurno = nomeAplicadoNaUnidade(unidadeDoTurno)?.nome;
+  const intencao = nomeNaIntencao(args.intencao, nomeDoTurno);
   try {
-    base = composeFollowUpSystemPrompt(unit, new Date(), rede);
+    base = composeFollowUpSystemPrompt(unidadeDoTurno, agora, rede);
   } catch (err) {
     logger.warn({ err: String(err), unit: unit.slug }, 'follow-up: persona indisponível, usando genérica');
   }
@@ -266,7 +274,7 @@ VOCÊ ESTÁ RETOMANDO UMA CONVERSA QUE PAROU. O paciente não respondeu sua últ
 mensagem. Escreva UMA mensagem curta de reengajamento.
 
 O QUE ESTA MENSAGEM PRECISA FAZER:
-${intencaoDoDegrauParaAUnidade(args.intencao, unit, sinalDaUnidade(unit) !== null)}
+${intencaoDoDegrauParaAUnidade(intencao, unit, sinalDaUnidade(unit) !== null)}
 
 REGRAS:
 - UMA mensagem só, curta. Duas ou três linhas no máximo.

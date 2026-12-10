@@ -418,6 +418,9 @@ model Unit {
 
   // PERSONA — quem a IA está representando.
   personaCompanyName      String? @map("persona_company_name")
+  // Nome da IA por faixa de horário local ({faixas:[{das,ate,nome}], continuidadeMin, reescreverFontes}).
+  // Só vale com a automação `nome-por-turno` ligada na unidade — ver lib/nome-da-ia.ts. NULL = nada muda.
+  personaAgentTurnos      Json?   @map("persona_agent_turnos")
   personaTone             String? @map("persona_tone") // "casual" | "formal" | "friendly"
   personaGreeting         String? @map("persona_greeting")
   // Nome da IA nesta unidade (ex: "Aline"). NULL = o nome da categoria (Saúde → Sofia). Vale acima do

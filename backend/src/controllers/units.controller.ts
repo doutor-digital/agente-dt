@@ -386,7 +386,7 @@ export async function cloneUnitHandler(req: Request, res: Response): Promise<voi
 
     const newName = `${source.name} (cópia)`.slice(0, 120);
 
-    const { id: _id, slug: _slug, name: _name, createdAt: _c, updatedAt: _u, pipelineIntents, spineDayHours, businessHoursByDay, businessHoursExpediente, spineStaffPorTurno, ...rest } = source;
+    const { id: _id, slug: _slug, name: _name, createdAt: _c, updatedAt: _u, pipelineIntents, spineDayHours, businessHoursByDay, businessHoursExpediente, spineStaffPorTurno, personaAgentTurnos, ...rest } = source;
     const cloned = await prisma.unit.create({
       data: {
         ...rest,
@@ -400,6 +400,7 @@ export async function cloneUnitHandler(req: Request, res: Response): Promise<voi
           businessHoursExpediente === null ? Prisma.DbNull : (businessHoursExpediente as Prisma.InputJsonValue),
         spineStaffPorTurno:
           spineStaffPorTurno === null ? Prisma.DbNull : (spineStaffPorTurno as Prisma.InputJsonValue),
+        personaAgentTurnos: personaAgentTurnos === null ? Prisma.DbNull : (personaAgentTurnos as Prisma.InputJsonValue),
       },
     });
 
