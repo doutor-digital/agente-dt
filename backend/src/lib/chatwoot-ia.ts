@@ -24,7 +24,7 @@ import { logger } from './logger.js';
 import { prisma } from './prisma.js';
 import { estadoDaAutomacao, type Estado } from './automacoes-estado.js';
 import { chamar, contaChatwootDoAmbiente, contasDoChatwoot, contextoDoAmbiente, donaDaConta, ehContaDoAmbiente, tokenParaChaveDaConta, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
-import { automacaoNaCaixa, caixasCloudDaAutomacao, caixasDaAutomacao, configDaUnidade, contaDaCaixa, contaDaUnidade, unidadeDaCaixa } from './chatwoot-unidades.js';
+import { automacaoNaCaixa, caixasCloudDaAutomacao, caixasDaAutomacao, configDaUnidade, contaDaCaixa, contaDaUnidade, sofiaSoEquipeNaCaixa, unidadeDaCaixa } from './chatwoot-unidades.js';
 import { CAIXAS_REGUA } from './chatwoot-regua.js';
 import { FERRAMENTAS_QUE_GRAVAM } from './chatwoot-um-cerebro.js';
 import { ultimaSaidaDaConversa, type UltimaSaida } from './chatwoot-trava-horario.js';
@@ -711,6 +711,8 @@ export interface MemoriaDaIa {
   usuariosDaIntegracao: Set<number>;
   /** conversa → quando o Registro anotou «Sofia desligada nesta unidade» (uma vez por hora por conversa) */
   registrosDeDesligada: Map<number, number>;
+  /** conversa → quando o Registro anotou «caixa só equipe: a Sofia não responde aqui» (uma vez por hora por conversa) */
+  registrosDeSoEquipe: Map<number, number>;
   /** conversa → quando o Registro anotou «fora do horário da IA» (uma vez por hora por conversa: no modo «só fora do expediente» são todas as mensagens do expediente) */
   registrosDeForaDoHorario: Map<number, number>;
   /** conversa → resposta recente de «a rodada vai atender?» (cartão no Kommo é uma ida à API por mensagem; vale ATENDIMENTO_CONFERIDO_MS) */
@@ -726,6 +728,7 @@ export const novaMemoriaDaIa = (): MemoriaDaIa => ({
   avisosDeHorario: new Set(),
   usuariosDaIntegracao: new Set(),
   registrosDeDesligada: new Map(),
+  registrosDeSoEquipe: new Map(),
   registrosDeForaDoHorario: new Map(),
   atendimentoConferido: new Map(),
   anexos: novoEstadoDosAnexos(),
@@ -784,9 +787,29 @@ export async function aoChegar(m: MensagemDoPaciente, p: PortasDaIa, mem: Memori
     await p.encerrarAtendimento?.(m.conversa).catch((err: unknown) => logger.warn({ err: String(err), conversa: m.conversa }, `${ID_IA}: não consegui tirar a etiqueta sofia-atendendo`));
     return;
   }
+  // CAIXA «SÓ EQUIPE» (`unit_chatwoot_caixa.sofia_so_equipe`): a Sofia não atende paciente aqui — não abre o atendimento, não põe a etiqueta e não agenda a rodada. O resto da chegada (transcrição do áudio,
+  // leitura de foto/PDF) segue igual, logo abaixo; só a ESPERA da rodada é cortada, depois dela. Mesmo molde do ramo `desligado`: a conversa vai para a equipe e a etiqueta que sobrou de antes sai.
+  const soEquipe = sofiaSoEquipeNaCaixa(m.caixa);
+  if (soEquipe) {
+    // um timer que já estava armado (a marca chegou depois da mensagem anterior) não pode disparar a rodada
+    const armado = mem.esperas.get(m.conversa);
+    if (armado !== undefined) {
+      p.cancelar(armado);
+      mem.esperas.delete(m.conversa);
+    }
+    // aba Registro: «por que ela não respondeu?» — uma linha por conversa por hora
+    const antes = mem.registrosDeSoEquipe.get(m.conversa) ?? 0;
+    if (Date.now() - antes >= 3_600_000 && p.registrarEvento) {
+      mem.registrosDeSoEquipe.set(m.conversa, Date.now());
+      if (mem.registrosDeSoEquipe.size > 5000) mem.registrosDeSoEquipe.clear();
+      await p.registrarEvento({ slug: m.slug, conversa: m.conversa, tipo: 'decisao', nome: 'caixa-so-equipe' }).catch(() => undefined);
+    }
+    if (p.abrirParaEquipe) await p.abrirParaEquipe(m.conversa).catch(() => undefined);
+    await p.encerrarAtendimento?.(m.conversa).catch((err: unknown) => logger.warn({ err: String(err), conversa: m.conversa }, `${ID_IA}: não consegui tirar a etiqueta sofia-atendendo`));
+  }
   // «Abertas» + etiqueta `sofia-atendendo` já na 1ª mensagem (só no LIGADO: no seco a Sofia não responde e a etiqueta mentiria)
   const comecar = p.comecarAtendimento;
-  if (comecar && p.estado(m.slug) === 'ligado') {
+  if (comecar && !soEquipe && p.estado(m.slug) === 'ligado') {
     void depoisDe
       .then(() => comecar(m.conversa, (lida) => vaiAtender(m, lida, p, mem)))
       .catch((err: unknown) => logger.warn({ err: String(err), conversa: m.conversa }, `${ID_IA}: não consegui abrir a conversa / pôr a etiqueta sofia-atendendo`));
@@ -819,6 +842,7 @@ export async function aoChegar(m: MensagemDoPaciente, p: PortasDaIa, mem: Memori
   }
   // foto e PDF: o mesmo portão do áudio (unidade desligada saiu acima; a mensagem já é do paciente, fora de grupo). Nunca lança.
   await lerOsAnexos(m, p, mem.anexos);
+  if (soEquipe) return; // a Sofia não roda nesta caixa: nenhuma rodada é agendada
   const antes = mem.esperas.get(m.conversa);
   if (antes !== undefined) p.cancelar(antes);
   const disparar = () => {
@@ -855,7 +879,8 @@ export type Desfecho =
   | 'kommo-indisponivel'
   | 'pausada-pela-unidade'
   | 'fora-do-horario'
-  | 'preco-segurado';
+  | 'preco-segurado'
+  | 'so-equipe';
 
 /**
  * A «assinatura» das mensagens PÚBLICAS da conversa: quantas são e qual é a última (pelo id do Chatwoot; sem id, pelo texto).
@@ -874,6 +899,12 @@ export async function rodarSofia(m: MensagemDoPaciente, p: PortasDaIa, mem: Memo
   if (modo === 'desligado') {
     await p.encerrarAtendimento?.(m.conversa).catch((err: unknown) => logger.warn({ err: String(err), conversa: m.conversa }, `${ID_IA}: não consegui tirar a etiqueta sofia-atendendo`));
     return 'desligado';
+  }
+  // caixa «só equipe»: a Sofia não responde paciente aqui, por NENHUM caminho (o timer de 60 s, a retomada, a espera perdida…). Cala antes de qualquer leitura ou chamada ao modelo.
+  // A etiqueta que sobrou de antes sai (nada mais: quem registra «por que não respondeu» é a chegada, uma vez por hora)
+  if (sofiaSoEquipeNaCaixa(m.caixa)) {
+    await p.encerrarAtendimento?.(m.conversa).catch((err: unknown) => logger.warn({ err: String(err), conversa: m.conversa }, `${ID_IA}: não consegui tirar a etiqueta sofia-atendendo`));
+    return 'so-equipe';
   }
   if (mem.emAndamento.has(m.conversa)) return 'ocupada';
   mem.emAndamento.add(m.conversa);
