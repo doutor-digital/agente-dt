@@ -208,16 +208,21 @@ function aparar<T>(m: Map<string, T>, vale: (v: T) => boolean): void {
   if (m.size > 20_000) for (const [k, v] of m) if (!vale(v)) m.delete(k);
 }
 
+/** Esquece a memória do LIMITE (vagas da hora, aviso único, fila do teto, recuo da Evolution): ao parar o worker nada dela sobra para uma nova partida (no ligado as vagas são refeitas pelas marcas do banco). */
+function esquecerOLimite(): void {
+  vagasUsadas.clear();
+  avisoDoTetoEm.clear();
+  naFilaDoTeto.clear();
+  recuoDaUnidade.clear();
+}
+
 /** Só para teste. */
 export function _esquecerSemRespostaGrupo(): void {
   conferidas.clear();
   alertadoNaMemoria.clear();
-  naFilaDoTeto.clear();
-  vagasUsadas.clear();
-  avisoDoTetoEm.clear();
   lerDepoisDe.clear();
-  recuoDaUnidade.clear();
   jaDisseNoLog.clear();
+  esquecerOLimite();
 }
 
 /** Reserva uma vaga do teto da unidade; false = teto atingido. A reserva é síncrona. */
@@ -457,14 +462,6 @@ export function startSemRespostaGrupoWorker(): void {
   if (timer) return;
   timer = setInterval(() => void varrer(), SWEEP_MS);
   logger.info('sem-resposta-grupo: worker iniciado (chave alerta-sem-resposta-grupo por unidade; WhatsApp do grupo da recepção)');
-}
-
-/** Esquece a memória do LIMITE (vagas da hora, aviso único, fila do teto, recuo da Evolution): ao parar o worker nada dela sobra para uma nova partida (no ligado as vagas são refeitas pelas marcas do banco). */
-function esquecerOLimite(): void {
-  vagasUsadas.clear();
-  avisoDoTetoEm.clear();
-  naFilaDoTeto.clear();
-  recuoDaUnidade.clear();
 }
 
 export function stopSemRespostaGrupoWorker(): void {

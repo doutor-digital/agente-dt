@@ -49,6 +49,9 @@ after(async () => {
   spawnSync('docker', ['rm', '-f', nome], { stdio: 'ignore' });
 });
 
+/** Banco descartável: cada caso começa sem conversa nenhuma, para não depender da ordem dos outros. */
+const comecarLimpo = () => prisma.conversation.deleteMany();
+
 async function unidade(sufixo: string, isActive: boolean) {
   return prisma.unit.create({ data: { slug: `u-${sufixo}-${randomUUID().slice(0, 6)}`, name: `u-${sufixo}`, kommoSubdomain: sufixo, isActive } });
 }
@@ -64,6 +67,7 @@ async function conversaElegivel(unitId: string, paradaHaH: number) {
 
 test('unidade DESLIGADA não é avaliada: a conversa dela fica fora, a da unidade ligada entra', { skip: PULAR }, async (ctx) => {
   if (indisponivel) return ctx.skip(indisponivel);
+  await comecarLimpo();
   const ligada = await unidade('ligada', true);
   const desligada = await unidade('desligada', false);
   const daLigada = await conversaElegivel(ligada.id, 8);
@@ -76,7 +80,7 @@ test('unidade DESLIGADA não é avaliada: a conversa dela fica fora, a da unidad
 
 test('a unidade desligada não ocupa as vagas da varredura: o LIMIT vale para quem pode ser avaliada', { skip: PULAR }, async (ctx) => {
   if (indisponivel) return ctx.skip(indisponivel);
-  await prisma.conversation.deleteMany(); // banco descartável: só as conversas deste caso
+  await comecarLimpo();
   const ligada = await unidade('ligada2', true);
   const desligada = await unidade('desligada2', false);
   // a desligada tem as conversas MAIS RECENTES (a consulta ordena da mais nova para a mais antiga) e são mais que o teto; a da ligada é a mais antiga
@@ -89,6 +93,7 @@ test('a unidade desligada não ocupa as vagas da varredura: o LIMIT vale para qu
 
 test('ligar a unidade de novo devolve as conversas dela à fila', { skip: PULAR }, async (ctx) => {
   if (indisponivel) return ctx.skip(indisponivel);
+  await comecarLimpo();
   const u = await unidade('volta', false);
   const c = await conversaElegivel(u.id, 9);
   assert.ok(!(await candidatas(500)).some((x) => x.id === c));
