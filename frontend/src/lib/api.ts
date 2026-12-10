@@ -90,6 +90,8 @@ export interface Automacao {
   id: string;
   chave: string;
   nome: string;
+  /** UMA frase de gente (até 120 caracteres): o que a clínica percebe com a chave ligada. */
+  resumo: string;
   oQueFaz: string;
   pegadinha?: string;
   risco: RiscoAutomacao;
@@ -150,6 +152,7 @@ export interface VisaoDaRedeBruta {
   automacoes: Array<{
     id: string;
     nome: string;
+    resumo: string;
     oQueFaz: string;
     pegadinha: string | null;
     risco: string;

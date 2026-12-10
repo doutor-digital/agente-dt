@@ -640,6 +640,16 @@ export function montarFerramentas(p: PedidoDasFerramentas): DynamicStructuredToo
 
 // ── a rodada ───────────────────────────────────────────────────────────────────────────────────────
 
+/**
+ * As ferramentas que este canal TEM, todas as que `montarFerramentas` pode montar (`gerar_sinal_pix` só nas unidades com sinal, mas o preâmbulo a nomeia). O compositor do prompt
+ * recebe esta lista (`ferramentasDoCanal`) para não mandar chamar o que não existe aqui — as de campo, título, tarefa, resumo ao SDR e afins são do cartão do Kommo.
+ * É escrita à mão: o teste `prompt-canal-crm-ferramentas.test.ts` a confere contra `montarFerramentas` (agenda real, com e sem sinal) e contra a linha «Ferramentas deste canal» do preâmbulo.
+ */
+export const FERRAMENTAS_DO_CHATWOOT: ReadonlySet<string> = new Set([
+  'consultar_horarios', 'buscar_paciente', 'cadastrar_paciente', 'agendar_consulta', 'remarcar_consulta', 'cancelar_consulta', 'gerar_sinal_pix',
+  'aplicar_tag', 'mover_etapa', 'registrar_qualificacao', 'pausar_ia',
+]);
+
 export function preambuloDoChatwoot(a: { modo: ModoDaSofia; unitNome: string; telefone: string | null; resgate?: { motivo: string } | null; continuacao?: string | null; /** o bloco «o que o sistema já sabe deste paciente» (chatwoot-contexto-paciente.ts) */ contexto?: string | null }): string {
   return `# CONTEXTO DESTE ATENDIMENTO
 Você está respondendo uma conversa REAL de WhatsApp da ${a.unitNome}, que chegou pelo Chatwoot. Aqui NÃO existe Kommo, cartão nem leadId: não cite nada disso ao paciente.
@@ -732,6 +742,7 @@ export async function rodarSofiaDoChatwoot(p: PedidoDaSofia, deps: DepsDaRodada)
   });
   const r = await deps.rodarTeste(p.unit, p.falas, {
     ...(trava ? { travaDaResposta: trava } : {}),
+    ferramentasDoCanal: FERRAMENTAS_DO_CHATWOOT,
     ferramentas: ({ onCall }) =>
       montarFerramentas({
         unit: p.unit,

@@ -16,6 +16,7 @@ import {
   atributosDoAgendamento,
   construirAgendaReal,
   etiquetaNormalizada,
+  FERRAMENTAS_DO_CHATWOOT,
   montarFerramentas,
   motivoDeNaoResponder,
   passarParaEquipeNoChatwoot,
@@ -563,7 +564,7 @@ test('trava do horário: DESLIGADA o laço não recebe o gancho (o resultado é 
   const rDes = await rodarSofiaDoChatwoot(pedido(), { rodarTeste: desligada.rodarTeste, travaHorario: 'desligado' });
   assert.equal('travaDaResposta' in semChave.vistas[0], false, 'sem chave nenhuma: sem gancho');
   assert.equal('travaDaResposta' in desligada.vistas[0], false, 'desligada: sem gancho');
-  assert.deepEqual(Object.keys(desligada.vistas[0]).sort(), ['ferramentas', 'maxVoltas', 'preambulo'], 'as opções do laço são exatamente as de antes');
+  assert.deepEqual(Object.keys(desligada.vistas[0]).sort(), ['ferramentas', 'ferramentasDoCanal', 'maxVoltas', 'preambulo'], 'as opções do laço são as de antes mais a lista de ferramentas do canal');
   assert.deepEqual(rDes, rSem);
   for (const estado of ['seco', 'ligado'] as const) {
     const c = captura();
@@ -746,4 +747,18 @@ test('destino da passagem (Chatwoot de verdade): o responsável do rodízio; sem
   assert.deepEqual(await porta(conversa(null)).destinoDaPassagem!(77), { id: 4, nome: 'Cleia Santos' });
   assert.deepEqual(await porta(conversa({ id: 2, name: 'Conector Claude' })).destinoDaPassagem!(77), { id: 4, nome: 'Cleia Santos' });
   assert.equal(await porta({ ...conversa(null), inbox_id: 999 }).destinoDaPassagem!(77), null);
+});
+
+test('a rodada entrega ao compositor do prompt a lista de ferramentas do canal (o prompt não manda chamar o título do cartão, que o CRM não tem)', async () => {
+  let recebida: unknown;
+  const rodarTeste = async (_u: Unit, _f: unknown, opts: any) => {
+    recebida = opts.ferramentasDoCanal;
+    // as ferramentas que a rodada monta de verdade estão todas dentro da lista
+    const tools = opts.ferramentas({ onCall: () => undefined, tz: 'America/Belem' }) as DynamicStructuredTool[];
+    for (const t of tools) assert.ok(FERRAMENTAS_DO_CHATWOOT.has(t.name), `${t.name} montada mas fora da lista do canal`);
+    return { ok: true as const, reply: 'Oi!', actions: [], timeline: [], meta: { base: 'vivo' as const, model: 'x', iterations: 1, totalLatencyMs: 1, tokens: null, costUsd: null } };
+  };
+  await rodarSofiaDoChatwoot({ unit: unidade(), falas: [{ role: 'user', content: 'Luiz' }], conversa: CONVERSA, modo: 'ligado', lida: lida({ attrs: {} }), chat: chatFalso().chat }, { rodarTeste: rodarTeste as never, ferramentas: ferramentasFalsas() });
+  assert.equal(recebida, FERRAMENTAS_DO_CHATWOOT);
+  assert.equal(FERRAMENTAS_DO_CHATWOOT.has('atualizar_titulo_lead'), false);
 });

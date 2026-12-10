@@ -21,6 +21,7 @@
  */
 import type { Unit } from '@prisma/client';
 import { automacaoLigada } from '../lib/automacoes-estado.js';
+import { MOTIVO_DE_SINAL_NO_CRM } from './sinal-de-alerta.js';
 
 export interface JeitoDaConversa {
   semPerguntaDeAlerta: boolean;
@@ -50,15 +51,16 @@ export function jeitoDaConversa(unit: Pick<Unit, 'slug'> | null | undefined): Je
  * `clinica` = a unidade recebe o bloco <sinal_de_alerta> (ver `ehClinicaParaSinalDeAlerta`); fora disso a chave de
  * alerta não tem o que mudar.
  */
-export function renderConversaDireta(j: JeitoDaConversa, opcoes: { clinica: boolean }): string {
+export function renderConversaDireta(j: JeitoDaConversa, opcoes: { clinica: boolean; /** o canal não tem `atualizar_titulo_lead` (o CRM): a frase não manda chamá-la */ semTitulo?: boolean; /** o canal não tem `resumir_lead_para_sdr` nem o `sinalDeAlerta` do `pausar_ia` (o CRM) */ semResumo?: boolean }): string {
   const linhas: string[] = [];
   if (j.semPerguntaDeAlerta && opcoes.clinica) {
     linhas.push(
       '- SEM PERGUNTA DE SEGURANÇA: você NÃO pergunta se a perna perdeu força ou está fraca, se ele segura o xixi ou as ' +
         'fezes, se a virilha ou a região íntima está dormente, nem por nenhum outro sinal de alerta — nem uma vez, nem ' +
         '"só pra confirmar". Se o PRÓPRIO paciente CONTAR um sinal de alerta com clareza ("não estou segurando o xixi", ' +
-        '"minha perna perdeu a força"), a regra <sinal_de_alerta> vale inteira: pare, resumir_lead_para_sdr e pausar_ia ' +
-        'com sinalDeAlerta: true. Fala vaga ("a perna bambeou", "travei", dor que vai para a virilha): acolha em UMA ' +
+        '"minha perna perdeu a força"), a regra <sinal_de_alerta> vale inteira: ' +
+        (opcoes.semResumo ? `pare e chame pausar_ia com o motivo ${MOTIVO_DE_SINAL_NO_CRM}. ` : 'pare, resumir_lead_para_sdr e pausar_ia com sinalDeAlerta: true. ') +
+        'Fala vaga ("a perna bambeou", "travei", dor que vai para a virilha): acolha em UMA ' +
         'frase, sem perguntar sinal nenhum, e siga o atendimento — quem avalia é o especialista, na consulta.',
     );
   }
@@ -67,7 +69,7 @@ export function renderConversaDireta(j: JeitoDaConversa, opcoes: { clinica: bool
       '- NOME SÓ NA HORA DE MARCAR: NÃO pergunte "como posso te chamar?" nem o nome em nenhum outro momento da ' +
         'conversa — nem na primeira mensagem. Peça o nome completo UMA vez, junto da escolha do horário ("Perfeito! ' +
         'Pra deixar reservado, me passa seu nome completo?"), porque o cadastro da consulta precisa dele. Se o ' +
-        'paciente disser o nome antes por conta própria, use-o (e chame atualizar_titulo_lead como sempre).',
+        'paciente disser o nome antes por conta própria, use-o' + (opcoes.semTitulo ? '.' : ' (e chame atualizar_titulo_lead como sempre).'),
     );
   }
   if (j.conduzirDireto) {
