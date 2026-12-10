@@ -23,7 +23,7 @@ import {
 } from '../services/lead-memory.service.js';
 import { listEnabledLessons } from '../services/lessons.service.js';
 import { renderFaltaParaAgendar } from './falta-para-agendar.js';
-import { CONDICAO_SINAL_DE_ALERTA, ehClinicaParaSinalDeAlerta, renderSinalDeAlerta, travaDaRegraDeSinalDeAlerta, travaDoProntoSocorro, travarProntoSocorroPorLinha } from './sinal-de-alerta.js';
+import { CONDICAO_SINAL_DE_ALERTA, ehClinicaParaSinalDeAlerta, MOTIVO_DE_SINAL_NO_CRM, renderSinalDeAlerta, travaDaRegraDeSinalDeAlerta, travaDoProntoSocorro, travarProntoSocorroPorLinha } from './sinal-de-alerta.js';
 import { analisarRepeticao, pararDePedirNome, renderRepeticao, type Fala } from './repeticao.js';
 import { jaRespondidas, perguntaJaRespondidaLigada, renderJaRespondido, rotulosRespondidos } from './pergunta-respondida.js';
 import { renderPrecoDasSessoes, renderPrecoInsistido } from './preco-insistido.js';
@@ -1354,7 +1354,7 @@ const FRASE_DE_EMOJI_DO_ROTEIRO = 'No máximo um emoji.';
 
 /** Os blocos de jeito de conversa da unidade: <roteiro_de_conversa> (chave `roteiro-conversao`) e <conversa_direta> (as três chaves de conversa-direta.ts), esta por último. Vazio com todas desligadas. */
 function renderConversaDiretaDaUnidade(unit: Unit, ferramentasDoCanal?: ReadonlySet<string>): string {
-  const direta = renderConversaDireta(jeitoDaConversa(unit), { clinica: ehClinicaParaSinalDeAlerta(unit), ...(canalTem(ferramentasDoCanal, 'atualizar_titulo_lead') ? {} : { semTitulo: true }) });
+  const direta = renderConversaDireta(jeitoDaConversa(unit), { clinica: ehClinicaParaSinalDeAlerta(unit), ...(canalTem(ferramentasDoCanal, 'atualizar_titulo_lead') ? {} : { semTitulo: true }), ...(canalTem(ferramentasDoCanal, 'resumir_lead_para_sdr') ? {} : { semResumo: true }) });
   // Chave `roteiro-conversao` (roteiro-de-conversa.ts): a ordem e o tamanho da conversa, sem nenhum fato novo. Vazio com a chave desligada.
   // Vem ANTES da conversa direta: o que está por último no prompt pesa mais, e `<conversa_direta>` (decisão do João) vence o roteiro.
   // Chave `emoji-da-unidade`: o roteiro diz «No máximo um emoji»; numa unidade que proíbe emoji ele vira «Sem emoji».
@@ -1363,9 +1363,17 @@ function renderConversaDiretaDaUnidade(unit: Unit, ferramentasDoCanal?: Readonly
   return [roteiroDaUnidade, direta].filter(Boolean).join('\n\n');
 }
 
-function renderConversao(unit: Unit): string {
+function renderConversao(unit: Unit, ferramentasDoCanal?: ReadonlySet<string>): string {
   const valores = valoresAprovados(unit);
   if (valores.length === 0) return '';
+  // Sinal de alerta na tabela de estados. No CRM (sem `resumir_lead_para_sdr` nem `sinalDeAlerta` no `pausar_ia`) a ordem é só a passagem com o motivo, que lá é onde a urgência aparece.
+  const sinalNaTabela = canalTem(ferramentasDoCanal, 'resumir_lead_para_sdr')
+    ? `  sinal de alerta clínico      →  acolher em UMA frase e PARAR: resumir e
+                                  pausar_ia com sinalDeAlerta: true. Nunca
+                                  sugira pronto-socorro (ver o bloco sinal_de_alerta)`
+    : `  sinal de alerta clínico      →  acolher em UMA frase e PARAR: pausar_ia com
+                                  o motivo (${MOTIVO_DE_SINAL_NO_CRM}).
+                                  Nunca sugira pronto-socorro (ver o bloco sinal_de_alerta)`;
   const precoAncora = `R$ ${valores[valores.length - 1]}`;
   const precoPix = `R$ ${valores[0]}`;
   // Unidade sem pagamento antecipado (Timbó): não existe "à vista no PIX" nem valor menor — a consulta é paga no dia.
@@ -1608,9 +1616,7 @@ ${tabelaInicio}  escolheu horário             →  ${comTaxa ? 'pedir a taxa de
   agendou                      →  confirmar em bloco e proteger o comparecimento
   objeção em qualquer ponto    →  acolher, reenquadrar, e VOLTAR ao movimento
                                   que estava fazendo — não recomece do zero
-  sinal de alerta clínico      →  acolher em UMA frase e PARAR: resumir e
-                                  pausar_ia com sinalDeAlerta: true. Nunca
-                                  sugira pronto-socorro (ver o bloco sinal_de_alerta)
+${sinalNaTabela}
 
 Não pule etapas para acelerar. Cada uma existe porque a seguinte não funciona
 sem ela — e pular é o que faz a conversa travar em "vou pensar".
@@ -1990,7 +1996,7 @@ function humanizeAction(action: ActionLike, ferramentasDoCanal?: ReadonlySet<str
   const steps = todos.filter((s) => { const f = FERRAMENTA_DO_PASSO_DO_KOMMO[s.kind]; return !f || canalTem(ferramentasDoCanal, f); });
   if (todos.length > 0 && steps.length === 0) {
     // Regra de SINAL DE ALERTA nunca sai do prompt por ter ficado sem passo: sobra a passagem à equipe, que o canal tem.
-    if (CONDICAO_SINAL_DE_ALERTA.test(action.conditionDescription)) return 'chame pausar_ia com o motivo';
+    if (CONDICAO_SINAL_DE_ALERTA.test(action.conditionDescription)) return `chame pausar_ia com o motivo (${MOTIVO_DE_SINAL_NO_CRM})`;
     return SEM_PASSO_NO_CANAL;
   }
   if (steps.length === 0) return 'sem ação configurada';
@@ -2215,7 +2221,7 @@ export function renderLessons(lessons: UnitLesson[], ferramentasDoCanal?: Readon
   const linhas = ativos.map((l) => `- ${travarProntoSocorroPorLinha(l.content.trim())}${travaDaRegraDeSinalDeAlerta(l.content, { semResumo })}`).join('\n');
   return xmlBlock(
     'aprendizados',
-    `(ALTA PRIORIDADE — regras que esta clínica já ensinou; respeite como verdade da unidade. EXCETO contra as regras da rede, que vencem qualquer linha daqui: <sinal_de_alerta> (${semResumo ? 'parar e chamar pausar_ia' : 'parar, chamar resumir_lead_para_sdr e pausar_ia'}), nunca sugerir pronto-socorro, o valor do cadastro, nunca prometer cura ou resultado, nunca diagnosticar nem indicar remédio. Linha daqui que contrarie uma delas: ignore só essa linha.)\n${linhas}`,
+    `(ALTA PRIORIDADE — regras que esta clínica já ensinou; respeite como verdade da unidade. EXCETO contra as regras da rede, que vencem qualquer linha daqui: <sinal_de_alerta> (${semResumo ? `parar e chamar pausar_ia com o motivo ${MOTIVO_DE_SINAL_NO_CRM}` : 'parar, chamar resumir_lead_para_sdr e pausar_ia'}), nunca sugerir pronto-socorro, o valor do cadastro, nunca prometer cura ou resultado, nunca diagnosticar nem indicar remédio. Linha daqui que contrarie uma delas: ignore só essa linha.)\n${linhas}`,
   );
 }
 
@@ -2908,7 +2914,7 @@ export function composeFlattenedPrompt(input: ComposeInput): string {
     renderCollectName(unit, input.ferramentasDoCanal),
     renderCollectSource(unit),
     renderQualification(unit),
-    renderConversao(unit),
+    renderConversao(unit, input.ferramentasDoCanal),
     renderKnockout(unit),
     renderAutoChecagem(unit),
     renderTriage(unit),
@@ -3071,7 +3077,7 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
     renderCollectName(unit, input.ferramentasDoCanal),
     renderCollectSource(unit),
     renderQualification(unit),
-    renderConversao(unit),
+    renderConversao(unit, input.ferramentasDoCanal),
     renderKnockout(unit),
     renderAutoChecagem(unit),
     renderTriage(unit),
@@ -3306,7 +3312,7 @@ export function composeSystemPromptParts(input: ComposeInput): {
     renderCollectName(unit, input.ferramentasDoCanal),
     renderCollectSource(unit),
     renderQualification(unit),
-    renderConversao(unit),
+    renderConversao(unit, input.ferramentasDoCanal),
     renderKnockout(unit),
     renderAutoChecagem(unit),
     renderTriage(unit),

@@ -93,16 +93,16 @@ function acoesDaUnidade(): UnitAction[] {
 }
 
 /** O prompt que o canal do CRM manda ao modelo: o do compositor (como `rodarTesteDaSofia` o monta: estável + resto) mais o preâmbulo do canal. */
-function promptDoCanalCrm(unit: Unit, o: { ferramentasDoCanal?: ReadonlySet<string> | null; chavesExtras?: string[] } = {}): string {
+function promptDoCanalCrm(unit: Unit, o: { ferramentasDoCanal?: ReadonlySet<string> | null; chavesExtras?: string[]; primeiroTurno?: boolean; semRegrasNemLicoes?: boolean } = {}): string {
   semear(o.chavesExtras ?? []);
   const ferramentasDoCanal = o.ferramentasDoCanal === null ? undefined : (o.ferramentasDoCanal ?? FERRAMENTAS_DO_CHATWOOT);
   const p = composeSystemPromptEmPartes({
     unit,
-    actions: acoesDaUnidade(),
+    actions: o.semRegrasNemLicoes ? [] : acoesDaUnidade(),
     horaNoTurno: true,
-    isFirstTurn: false,
+    isFirstTurn: o.primeiroTurno ?? false,
     userMessage: 'Luiz',
-    lessons: [{ id: 'l1', unitId: 'u-parau', content: 'Quando o paciente falar de febre com dor, a equipe liga na hora.', source: 'manual', enabled: true, createdAt: new Date(0), updatedAt: new Date(0) } as never],
+    lessons: o.semRegrasNemLicoes ? [] : [{ id: 'l1', unitId: 'u-parau', content: 'Quando o paciente falar de febre com dor, a equipe liga na hora.', source: 'manual', enabled: true, createdAt: new Date(0), updatedAt: new Date(0) } as never],
     ...(ferramentasDoCanal ? { ferramentasDoCanal } : {}),
   });
   const preambulo = preambuloDoChatwoot({ modo: 'ligado', unitNome: unit.name, telefone: '+5594999990000' });
@@ -169,7 +169,7 @@ test('o preâmbulo do canal diz as mesmas ferramentas que o canal tem', () => {
  * O teste é uma catraca: ferramenta NOVA fora do canal reprova; entrada daqui que deixou de aparecer também reprova (a lista só encolhe).
  */
 const AINDA_CITADAS_NO_CANAL_CRM: Record<string, string> = {
-  resumir_lead_para_sdr: 'prompt-composer.ts (4 trechos: pagar antes, transferir com contexto, 2 de passagem), conversa-direta.ts (chave sem-pergunta-de-alerta), confirmacao-so-com-crm.ts (2); convenio-no-turno.ts (a trava de sinal, fora do compositor do CRM)',
+  resumir_lead_para_sdr: 'prompt-composer.ts (4 trechos: pagar antes, transferir com contexto, 2 de passagem), conversa-direta.ts (chave sem-pergunta-de-alerta), confirmacao-so-com-crm.ts (2); convenio-no-turno.ts (chama travaDaRegraDeSinalDeAlerta sem semResumo; entra pelo compositor do CRM em avisoDeConvenioParaOTurno, mas a chave sem-promessa-reembolso está desligada na unidade do CRM, então hoje não chega)',
   criar_tarefa: 'rede-doutor-hernia.ts (2, cidade sem unidade), atende-pelo-plano.ts (2)',
   marcar_nao_paciente: 'prompt-composer.ts renderNaoPaciente (currículo)',
   confirmar_presenca: 'prompt-composer.ts (botões «Confirmar presença»)',
@@ -217,6 +217,38 @@ test('as ferramentas do Kommo que o canal do CRM já NÃO manda chamar (regras d
   assert.match(prompt, /"TRANSFIRA" — chame pausar_ia com o motivo, sem pedir confirmação\./);
 });
 
+/**
+ * Onde o prompt do CRM AINDA manda chamar `resumir_lead_para_sdr` (a catraca, só estes seis trechos; ver `AINDA_CITADAS_NO_CANAL_CRM`). Qualquer outra ocorrência é uma
+ * ordem nova que o CRM não executa. Cada item é a janela de texto em volta da ocorrência.
+ */
+const RESUMO_AINDA_PERMITIDO: RegExp[] = [
+  /chame resumir_lead_para_sdr \(a promessa fica registrada\)/, // prompt-composer.ts: pagar antes
+  /chame resumir_lead_para_sdr e pausar_ia, pra a/, // prompt-composer.ts: sem horário que sirva
+  /confirma e chame resumir_lead_para_sdr e pausar_ia\./, // prompt-composer.ts: 2 trechos de passagem
+  /confirmação e chame resumir_lead_para_sdr\./, // confirmacao-so-com-crm.ts
+  /chame resumir_lead_para_sdr para a equipe acompanhar/, // confirmacao-so-com-crm.ts
+];
+
+/** Cada linha do prompt que cita `texto` (com o número da linha), para o teste dizer ONDE a ordem contrária está. */
+function linhasCom(prompt: string, texto: RegExp): string[] {
+  return prompt.split('\n').map((l, i) => ({ l, i })).filter(({ l }) => texto.test(l)).map(({ l, i }) => `linha ${i + 1}: ${l.trim().slice(0, 140)}`);
+}
+
+test('PROMPT INTEIRO do CRM (todas as variações, primeiro turno ou não, com e sem regras e lições): 0 `sinalDeAlerta` e 0 `resumir_lead_para_sdr` fora da catraca', () => {
+  const achados: string[] = [];
+  for (const v of VARIACOES_DA_UNIDADE) for (const primeiroTurno of [false, true]) for (const semRegrasNemLicoes of [false, true]) {
+    const prompt = promptDoCanalCrm(parauapebas(v.over), { ...v, primeiroTurno, semRegrasNemLicoes });
+    const onde = `${JSON.stringify(v)} primeiroTurno=${primeiroTurno} semRegras=${semRegrasNemLicoes}`;
+    for (const l of linhasCom(prompt, /sinalDeAlerta/)) achados.push(`[sinalDeAlerta] ${onde} ${l}`);
+    for (const m of prompt.matchAll(/resumir_lead_para_sdr/g)) {
+      const janela = prompt.slice(Math.max(0, m.index! - 40), m.index! + 70).replace(/\s+/g, ' ');
+      if (!RESUMO_AINDA_PERMITIDO.some((re) => re.test(janela))) achados.push(`[resumir_lead_para_sdr] ${onde} …${janela}…`);
+    }
+  }
+  // o mesmo achado repetido em várias variações aparece uma vez
+  assert.deepEqual([...new Set(achados.map((a) => a.replace(/^(\[[^\]]+\]) .*? (linha \d+: |…)/, '$1 $2').replace(/linha \d+: /, '')))], []);
+});
+
 /** O bloco que ABRE numa linha (as tags também aparecem citadas no meio de outros textos, como «das <acoes>»). */
 function bloco(prompt: string, tag: string): string {
   return new RegExp(`(?:^|\\n)<${tag}>\\n[\\s\\S]*?\\n</${tag}>`).exec(prompt)?.[0] ?? '';
@@ -235,10 +267,31 @@ test('sinal de alerta no CRM: a moldura, a trava da regra, o bloco <sinal_de_ale
   // a regra da unidade de sinal de alerta continua no prompt, sem o passo do Kommo, com a passagem à equipe
   const regra = /\d+\. Quando Sinal de alerta confirmado pelo paciente[^\n]*/.exec(acoes)?.[0] ?? '';
   assert.ok(regra, 'a regra de sinal de alerta sumiu do prompt do CRM');
-  assert.match(regra, /, chame pausar_ia com o motivo \[REGRA DA REDE/);
-  assert.match(regra, /chame pausar_ia com o motivo \(o resumo para a equipe sai sozinho na nota da passagem\)/);
+  assert.match(regra, /, chame pausar_ia com o motivo \(que COMEÇA com «SINAL DE ALERTA: » seguido do que o paciente relatou\) \[REGRA DA REDE/);
+  assert.match(regra, /chame pausar_ia com o motivo que COMEÇA com «SINAL DE ALERTA: » seguido do que o paciente relatou \(o resumo para a equipe sai sozinho na nota da passagem\)/);
   // e a moldura diz o mesmo que o bloco: o resumo sai na nota da passagem
   assert.match(acoes, /"TRANSFIRA" — chame pausar_ia com o motivo, sem pedir confirmação\. O resumo para a equipe sai sozinho na nota da passagem\./);
+});
+
+const PEDIDO_DO_MOTIVO = 'que COMEÇA com «SINAL DE ALERTA: » seguido do que o paciente relatou';
+
+test('sinal de alerta no CRM: a urgência só existe no texto do motivo, então todo lugar que manda pausar_ia por sinal pede que ele comece com «SINAL DE ALERTA: »', () => {
+  const prompt = promptDoCanalCrm(parauapebas());
+  // a trava da regra da unidade, o bloco <sinal_de_alerta> (a ordem e a linha «já avisou quem») e a tabela do <conversao>
+  assert.ok(bloco(prompt, 'acoes').includes(`chame pausar_ia com o motivo ${PEDIDO_DO_MOTIVO} (o resumo para a equipe`), 'a trava da regra de sinal de alerta não pede o começo do motivo');
+  const sinal = bloco(prompt, 'sinal_de_alerta');
+  assert.match(sinal, /\(1\) pausar_ia com o motivo que COMEÇA com «SINAL DE ALERTA: »/);
+  assert.match(sinal, /Trate como sinal de alerta — pausar_ia com o motivo que COMEÇA com «SINAL DE ALERTA: »/);
+  assert.match(bloco(prompt, 'conversao'), /sinal de alerta clínico +→ +acolher em UMA frase e PARAR: pausar_ia com\n +o motivo \(que COMEÇA com «SINAL DE ALERTA: » seguido do que o paciente relatou\)/);
+  // a moldura dos aprendizados da clínica
+  assert.ok(bloco(prompt, 'aprendizados').includes(`<sinal_de_alerta> (parar e chamar pausar_ia com o motivo ${PEDIDO_DO_MOTIVO})`), 'a moldura dos aprendizados não pede o começo do motivo');
+  // a conversa direta (chave sem-pergunta-de-alerta)
+  const direta = promptDoCanalCrm(parauapebas(), { chavesExtras: ['sem-pergunta-de-alerta'] });
+  assert.match(direta, /a regra <sinal_de_alerta> vale inteira: pare e chame pausar_ia com o motivo que COMEÇA com «SINAL DE ALERTA: »/);
+  // e o Kommo não ganha nada disso
+  for (const chavesExtras of [[], ['sem-pergunta-de-alerta']]) {
+    assert.doesNotMatch(promptDoCanalCrm(parauapebas(), { ferramentasDoCanal: null, chavesExtras }), /SINAL DE ALERTA: /);
+  }
 });
 
 test('fiação (só confere o texto-fonte): o rodarTesteDaSofia entrega ferramentasDoCanal ao compositor e o compositor o leva até os blocos', () => {

@@ -113,6 +113,12 @@ export function travarProntoSocorroPorLinha(texto: string | null | undefined): s
     .join('\n');
 }
 
+/**
+ * No CRM (Chatwoot) o `pausar_ia` não tem etiqueta de prioridade, tarefa «ligar agora» nem aviso: a passagem leva a etiqueta `esperando-humano`, a etapa e uma nota com o motivo
+ * (`passarParaEquipeNoChatwoot`). A urgência só existe no texto do motivo, então o prompt do CRM pede que ele comece assim. Só texto de prompt; o Kommo não usa.
+ */
+export const MOTIVO_DE_SINAL_NO_CRM = 'que COMEÇA com «SINAL DE ALERTA: » seguido do que o paciente relatou';
+
 /** Regra da unidade cuja CONDIÇÃO é sinal de alerta — costuma mandar transferir de cara. */
 export const CONDICAO_SINAL_DE_ALERTA = /sina(?:l|is) de alerta|red ?flag|bandeira vermelha|emerg[eê]ncia|perda de for[cç]a|xixi|urina|fezes|esf[ií]ncter|\bsela\b|dorm[eê]ncia|febre|virilha|de repente/i;
 
@@ -148,7 +154,7 @@ export function travaDaRegraDeSinalDeAlerta(condicao: string | null | undefined,
   // `semResumo`: o canal não tem `resumir_lead_para_sdr` nem o `sinalDeAlerta` do `pausar_ia` (o CRM): a ordem é só acolher e passar à equipe com o motivo,
   // que lá vira nota com o resumo escrita pelo sistema. Sem a opção (Kommo) o texto é o de sempre.
   const ordem = opcoes.semResumo
-    ? 'Acolha em UMA frase e chame pausar_ia com o motivo (o resumo para a equipe sai sozinho na nota da passagem). '
+    ? `Acolha em UMA frase e chame pausar_ia com o motivo ${MOTIVO_DE_SINAL_NO_CRM} (o resumo para a equipe sai sozinho na nota da passagem). `
     : 'Acolha em UMA frase, chame resumir_lead_para_sdr e depois pausar_ia com ' +
       'sinalDeAlerta: true (isso etiqueta 🔴 PRIORIDADE e cria a tarefa LIGAR AGORA). ';
   return (
@@ -202,14 +208,14 @@ export function renderSinalDeAlerta(unit: Pick<Unit, 'category'>, opcoes: { semP
   depois o controle do xixi e das fezes. Sem diagnosticar (nada de "pode ser rim", "pode ser hérnia"). Se
   ele não tiver nenhum dos sinais, siga o atendimento normal.`;
   const ordemDoAviso = opcoes.semResumo
-    ? `(1) pausar_ia com o motivo (o resumo para a equipe sai sozinho na nota da passagem); (2) responda UMA frase que acolhe,
+    ? `(1) pausar_ia com o motivo ${MOTIVO_DE_SINAL_NO_CRM} (a equipe lê o motivo na nota da passagem, onde o resumo sai sozinho); (2) responda UMA frase que acolhe,
   sem assustar e sem diagnosticar, e diz o que o resultado de pausar_ia mandar sobre a equipe.
   Não chame consultar_horarios nem agendar_consulta depois de um sinal confirmado.`
     : `(1) resumir_lead_para_sdr; (2) pausar_ia com sinalDeAlerta: true — isso já coloca a etiqueta
   🔴 PRIORIDADE no cartão, cria a tarefa LIGAR AGORA e avisa o João; (3) responda UMA frase que acolhe,
   sem assustar e sem diagnosticar, e diz o que o resultado de pausar_ia mandar sobre a equipe.
   Não chame consultar_horarios nem agendar_consulta depois de um sinal confirmado.`;
-  const jaAvisouQuem = opcoes.semResumo ? 'pausar_ia com o motivo' : 'resumir_lead_para_sdr e pausar_ia com sinalDeAlerta: true';
+  const jaAvisouQuem = opcoes.semResumo ? `pausar_ia com o motivo ${MOTIVO_DE_SINAL_NO_CRM}` : 'resumir_lead_para_sdr e pausar_ia com sinalDeAlerta: true';
   return `<sinal_de_alerta>
 (ALTA PRIORIDADE — decisão do João, 26/10. Vale mais que qualquer orientação das <acoes>, do cadastro
 da unidade, dos modelos de mensagem e dos <aprendizados> da clínica)
