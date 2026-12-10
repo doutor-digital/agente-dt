@@ -52,6 +52,15 @@ except Exception as e:
   if [ "$achou" = 0 ]; then echo "  nenhum CHATWOOT_API_TOKEN* no serviço ddagent_agent: não consegui conferir"; ruim=1; fi
   return "$ruim"
 }
+# EFEITO COLATERAL QUE VOCÊ PRECISA CONHECER: contato sem nenhuma conversa e sem caixa (ex.: os leads do Kommo de Parauapebas importados em 08/12) deixa de
+# aparecer na busca e em /contacts para quem NÃO é administrador. Só leitura (um SELECT count).
+contar_sem_conversa() {
+  local c n
+  c=$(docker ps -q -f name=chatwoot_postgres | head -1)
+  if [ -z "$c" ]; then echo "  (não achei o contêiner chatwoot_postgres: conte à mão, README)"; return 0; fi
+  n=$(docker exec "$c" psql -U chatwoot -d chatwoot -tAc "select count(*) from contacts x where not exists (select 1 from conversations v where v.contact_id=x.id) and not exists (select 1 from contact_inboxes i where i.contact_id=x.id)" </dev/null 2>&1 | head -1)
+  echo "  contatos SEM conversa e sem caixa (somem da busca/lista dos atendentes que não são administradores): $n"
+}
 FUNCOES_FIM
 
 if [ "$MODO" = "--executar" ]; then
@@ -71,6 +80,8 @@ if ! conferir_tokens; then
   if [ "$CONFIRMO" = "--confirmo-tokens-de-servico" ]; then echo "  (seguindo mesmo assim: você confirmou)"
   else echo "ERRO: algum token de serviço não é de administrador (ou não deu para conferir). Com a proteção, a Sofia/os relatórios que usam esse token passariam a ver só as caixas desse usuário. Nada foi montado. Para seguir mesmo assim: --executar --confirmo-tokens-de-servico"; exit 1; fi
 fi
+echo "== o que SOME para o atendente (não administrador) quando a proteção ligar"
+contar_sem_conversa
 JA=$(docker service inspect "$SV" --format '{{range .Spec.TaskTemplate.ContainerSpec.Mounts}}{{.Target}} {{end}}')
 case " $JA" in *" $ALVO "*) echo "já montado em $ALVO (atualizo o arquivo em $FONTE e reinicio para ler a versão nova)"; JA_MONTADO=1;; *) JA_MONTADO=0;; esac
 echo "$B64" | base64 -d > "$FONTE.novo"
@@ -116,6 +127,7 @@ estado() {
   echo "chave: CHATWOOT_CONTATOS_POR_CAIXA=$(docker service inspect "$SV" --format '{{range .Spec.TaskTemplate.ContainerSpec.Env}}{{println .}}{{end}}' | sed -n 's/^CHATWOOT_CONTATOS_POR_CAIXA=//p' | head -1) (vazio = padrão LIGADO)"
   echo "stack-chatwoot.yml tem o mount: $(grep -c 'zz_contatos_por_caixa' /root/stack-chatwoot.yml 2>/dev/null || true) (0 = um 'docker stack deploy' tira a proteção)"
   echo "papel do dono de cada token de serviço do agente:"; conferir_tokens || echo "  (algum NÃO é administrador ou não deu para conferir: o --executar recusa sem --confirmo-tokens-de-servico)"
+  contar_sem_conversa
   timeout 60 docker service logs --since 24h "$SV" 2>&1 | grep -E "contatos-por-caixa" | tail -3 || true
 }
 case "$MODO" in

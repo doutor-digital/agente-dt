@@ -10,12 +10,14 @@ IMG="${IMG:-chatwoot/chatwoot:v4.19.1-ce}"
 SUF="$$"
 NET="cw-priv-$SUF"; PG="cw-priv-pg-$SUF"; RD="cw-priv-redis-$SUF"
 TRAB="$(mktemp -d)"
+ok=0
 limpar() { docker rm -f "$PG" "$RD" >/dev/null 2>&1; docker network rm "$NET" >/dev/null 2>&1; rm -rf "$TRAB"; }
 trap limpar EXIT
 docker network create "$NET" >/dev/null
 docker run -d --name "$PG" --network "$NET" -e POSTGRES_PASSWORD=teste -e POSTGRES_USER=postgres -e POSTGRES_DB=chatwoot pgvector/pgvector:pg16 >/dev/null
 docker run -d --name "$RD" --network "$NET" redis:7-alpine >/dev/null 2>&1 || docker run -d --name "$RD" --network "$NET" redis:alpine >/dev/null
-for _ in $(seq 1 90); do docker exec "$PG" psql -U postgres -d chatwoot -Atc 'select 1' >/dev/null 2>&1 && break; sleep 1; done
+# por TCP: o servidor temporário da inicialização do Postgres só atende pelo socket, e o `db:schema:load` bateria no reinício
+for _ in $(seq 1 120); do docker exec -e PGPASSWORD=teste "$PG" psql -h 127.0.0.1 -U postgres -d chatwoot -Atc 'select 1' >/dev/null 2>&1 && break; sleep 1; done
 cat > "$TRAB/env" <<ENV
 RAILS_ENV=production
 SECRET_KEY_BASE=teste-privacidade-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
@@ -32,9 +34,8 @@ FORCE_SSL=false
 RAILS_LOG_TO_STDOUT=true
 ENV
 rodar() { docker run --rm --network "$NET" --env-file "$TRAB/env" -v "$AQUI/privacidade-teste.rb":/t/privacidade-teste.rb:ro "$@"; }
-SEMENTE() { rodar "$IMG" bundle exec rails db:schema:load >/dev/null 2>&1; }
+SEMENTE() { rodar "$IMG" bundle exec rails db:schema:load > "$TRAB/semente.log" 2>&1 || { echo "!! db:schema:load falhou:"; tail -15 "$TRAB/semente.log"; ok=1; }; }
 filtra() { awk '/contatos-por-caixa/ {print; next} /^[WIDE], \[/ {next} /^[[:space:]]*$/ {next} /INFO: Sidekiq|warning:/ {next} {print}'; }
-ok=0
 echo "== 1/2 SEM o conserto (tem de reproduzir o defeito)"
 SEMENTE
 rodar -e COM_CONSERTO=0 "$IMG" bundle exec rails runner /t/privacidade-teste.rb 2>&1 | filtra | tee "$TRAB/sem" | grep -E "^(VAZA|FALHOU|DEFEITO|PASSOU  \[controle\]|.*Error)"

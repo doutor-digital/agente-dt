@@ -11,7 +11,7 @@
 #   app/controllers/api/v1/accounts/contacts/base_controller.rb  ensure_contact -> notas, etiquetas, anexos, conversas do contato por id
 #   app/controllers/api/v1/accounts/actions/contact_merges_controller.rb  contacts -> mesclar dois contatos quaisquer da conta
 #   app/controllers/api/v1/accounts/conversations_controller.rb  contact       -> abrir conversa para qualquer contact_id da conta
-#   app/controllers/api/v1/accounts/companies/contacts_controller.rb  fetch_contacts/create -> lista/busca de contatos de uma empresa e juntar contato a empresa
+#   app/controllers/api/v1/accounts/companies/contacts_controller.rb  fetch_contacts/create/destroy -> lista/busca de contatos de uma empresa e juntar contato a empresa
 #   app/controllers/api/v1/accounts/bulk_actions_controller.rb  contact_params -> etiquetar/desetiquetar contatos em lote por id
 #   app/policies/contact_policy.rb                     show?/update?/search?... -> `true` para todo mundo (a política não sabe de caixa)
 #
@@ -21,6 +21,9 @@
 # Chave: CHATWOOT_CONTATOS_POR_CAIXA (padrão LIGADO; `0`, `false`, `off` ou `nao` desligam e o Chatwoot volta a ser o de fábrica).
 #        CHATWOOT_CONTATOS_ORFAO_MINUTOS (padrão 10): contato recém-criado e ainda SEM conversa nenhuma pode ser aberto por id (o «novo contato» e o
 #        «nova conversa» criam o contato antes da conversa). Nunca aparece em lista nem na busca, só por id (abrir/editar), nunca para mesclar, e só nesses minutos.
+#
+# Visível = o contato tem conversa numa caixa do agente OU está ligado (contact_inbox) a uma caixa dele. A regra é POR CONTATO, não por conversa: paciente
+# que conversou com duas unidades aparece para as duas (nome, notas, atributos).
 #
 # Quem NÃO é limitado: administrador da conta, token de bot, job/webhook (sem Current.user). Falha fechada quanto ao PAPEL: papel que não é
 # `administrator` (inclusive vazio, ou sem registro na conta) é tratado como agente. Se os ganchos não puderem ser aplicados (versão nova do Chatwoot),
@@ -56,12 +59,14 @@ module DoutorDigital
     def visiveis(escopo, user, account, orfaos: false)
       return escopo unless restrito?(user, account)
 
+      caixas = <<~SQL.squish
+        SELECT dd_im.inbox_id FROM inbox_members dd_im INNER JOIN inboxes dd_ib ON dd_ib.id = dd_im.inbox_id
+        WHERE dd_im.user_id = :usuario AND dd_ib.account_id = :conta
+      SQL
+      # visível = tem conversa numa caixa dele OU está ligado (contact_inbox) a uma caixa dele (contato criado «com a caixa», ainda sem conversa)
       sql = <<~SQL.squish
-        (EXISTS (SELECT 1 FROM conversations dd_cv
-                  WHERE dd_cv.contact_id = contacts.id AND dd_cv.account_id = :conta
-                    AND dd_cv.inbox_id IN (SELECT dd_im.inbox_id FROM inbox_members dd_im
-                                            INNER JOIN inboxes dd_ib ON dd_ib.id = dd_im.inbox_id
-                                            WHERE dd_im.user_id = :usuario AND dd_ib.account_id = :conta))
+        (EXISTS (SELECT 1 FROM conversations dd_cv WHERE dd_cv.contact_id = contacts.id AND dd_cv.account_id = :conta AND dd_cv.inbox_id IN (#{caixas}))
+         OR EXISTS (SELECT 1 FROM contact_inboxes dd_ci WHERE dd_ci.contact_id = contacts.id AND dd_ci.inbox_id IN (#{caixas}))
       SQL
       binds = { conta: account.id, usuario: user.id }
       if orfaos
@@ -150,7 +155,7 @@ module DoutorDigital
 
     module ContatosDaEmpresa
       def self.prepended(base)
-        base.before_action :dd_exigir_contato_visivel, only: [:create]
+        base.before_action :dd_exigir_contato_visivel, only: [:create, :destroy]
       end
 
       private
@@ -161,7 +166,7 @@ module DoutorDigital
 
       # `create` acha o contato por `Current.account.contacts.find(params[:contact_id])` dentro do método: o gancho é um before_action
       def dd_exigir_contato_visivel
-        contato = Current.account.contacts.find_by(id: params[:contact_id])
+        contato = Current.account.contacts.find_by(id: params[:contact_id] || params[:id])
         DoutorDigital::ContatosPorCaixa.exigir_visivel!(contato, Current.user, Current.account)
       end
     end

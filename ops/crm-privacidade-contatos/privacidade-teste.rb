@@ -70,6 +70,8 @@ c_tatui = contato(conta, 'Zeta Paciente Tatui', '+5515999000002')
 c_dois = contato(conta, 'Zeta Paciente Nas Duas', '+5515999000003')
 c_velho = contato(conta, 'Zeta Importado Sem Conversa', '+5515999000004', 2.days.ago)
 c_novo = contato(conta, 'Zeta Recem Criado Sem Conversa', '+5515999000005')
+c_ligado = contato(conta, 'Zeta Ligado A Caixa Sem Conversa', '+5515999000010', 2.days.ago)
+ContactInbox.create!(contact: c_ligado, inbox: salto, source_id: SecureRandom.uuid)
 c_de_fora = contato(outra_conta, 'Zeta De Outra Conta', '+5515999000006')
 conversar(conta, salto, c_salto, 'queixa zetaquimica de Salto')
 conversar(conta, tatui, c_tatui, 'queixa zetaquimica de Tatui')
@@ -104,7 +106,9 @@ def nomes_da_lista(json, *chave)
 end
 
 TODOS_COM_CONVERSA = ['Zeta Paciente Nas Duas', 'Zeta Paciente Salto', 'Zeta Paciente Tatui'].freeze
-SO_SALTO = ['Zeta Paciente Nas Duas', 'Zeta Paciente Salto'].freeze
+# o «ligado à caixa» (contact_inbox em Salto, sem conversa) também é de Salto
+SO_SALTO = ['Zeta Ligado A Caixa Sem Conversa', 'Zeta Paciente Nas Duas', 'Zeta Paciente Salto'].freeze
+TODOS_DE_SALTO_E_TATUI = (SO_SALTO + ['Zeta Paciente Tatui']).sort.freeze
 SO_TATUI = ['Zeta Paciente Nas Duas', 'Zeta Paciente Tatui'].freeze
 
 # ── 1. busca global (a tela «Pesquisar ou começar uma nova conversa») ──
@@ -117,13 +121,13 @@ protege('agente de Salto: a busca global (aba Todos) NÃO traz paciente de Tatui
 st, j = pedir(ag_salto, :get, '/search/contacts?q=Zeta')
 protege('agente de Salto: a aba Contatos NÃO traz paciente de Tatui', st == 200 && nomes_da_lista(j, 'payload', 'contacts') == SO_SALTO, nomes_da_lista(j, 'payload', 'contacts').inspect)
 st, j = pedir(ag_salto, :get, '/search/conversations?q=Zeta')
-controle('agente de Salto: a aba Conversas já só traz a caixa dele (o Chatwoot de fábrica já filtra)', st == 200 && Array(j.dig('payload', 'conversations')).map { |c| c.dig('contact', 'name') }.sort == SO_SALTO, j.inspect[0, 200])
+controle('agente de Salto: a aba Conversas já só traz a caixa dele (o Chatwoot de fábrica já filtra)', st == 200 && Array(j.dig('payload', 'conversations')).map { |c| c.dig('contact', 'name') }.sort == ['Zeta Paciente Nas Duas', 'Zeta Paciente Salto'], j.inspect[0, 200])
 st, j = pedir(ag_salto, :get, '/search/messages?q=zetaquimica')
 controle('agente de Salto: a aba Mensagens já só traz a caixa dele (o Chatwoot de fábrica já filtra)', st == 200 && Array(j.dig('payload', 'messages')).size == 2, j.inspect[0, 200])
 st, j = pedir(ag_tatui, :get, '/search/contacts?q=Zeta')
 protege('agente de Tatui: só os dele', nomes_da_lista(j, 'payload', 'contacts') == SO_TATUI, nomes_da_lista(j, 'payload', 'contacts').inspect)
 st, j = pedir(ag_dois, :get, '/search/contacts?q=Zeta')
-protege('agente das duas caixas: os pacientes das duas, nunca o sem conversa', nomes_da_lista(j, 'payload', 'contacts') == TODOS_COM_CONVERSA, nomes_da_lista(j, 'payload', 'contacts').inspect)
+protege('agente das duas caixas: os pacientes das duas, nunca o importado sem conversa nem o recém-criado', nomes_da_lista(j, 'payload', 'contacts') == TODOS_DE_SALTO_E_TATUI, nomes_da_lista(j, 'payload', 'contacts').inspect)
 st, j = pedir(ag_nenhuma, :get, '/search/contacts?q=Zeta')
 protege('agente sem nenhuma caixa: zero contatos', st == 200 && nomes_da_lista(j, 'payload', 'contacts').empty?, nomes_da_lista(j, 'payload', 'contacts').inspect)
 st, j = pedir(ag_salto, :get, '/search/contacts?q=5515999000002')
@@ -132,22 +136,22 @@ protege('buscar pelo TELEFONE do paciente de outra unidade: zero', nomes_da_list
 # ── 2. lista de contatos, autocompletar, filtro ──
 puts '== listas'
 st, j = pedir(admin, :get, '/contacts')
-controle('admin: /contacts traz todos os contatos da conta (5), nunca os de outra conta', st == 200 && j['payload'].size == 5 && j.dig('meta', 'count') == 5, "#{j['payload']&.size} #{j['meta']}")
+controle('admin: /contacts traz todos os contatos da conta (6), nunca os de outra conta', st == 200 && j['payload'].size == 6 && j.dig('meta', 'count') == 6, "#{j['payload']&.size} #{j['meta']}")
 st, j = pedir(ag_salto, :get, '/contacts')
 protege('agente de Salto: /contacts só os dele', st == 200 && nomes_da_lista(j, 'payload') == SO_SALTO, nomes_da_lista(j, 'payload').inspect)
-protege('agente de Salto: o total (meta.count) de /contacts não conta os de outras unidades', j.dig('meta', 'count') == 2, j['meta'].inspect)
+protege('agente de Salto: o total (meta.count) de /contacts não conta os de outras unidades', j.dig('meta', 'count') == SO_SALTO.size, j['meta'].inspect)
 st, j = pedir(ag_salto, :get, '/contacts?sort=name&page=1')
 protege('agente de Salto: /contacts com ordenação e página', nomes_da_lista(j, 'payload') == SO_SALTO, nomes_da_lista(j, 'payload').inspect)
 st, j = pedir(ag_salto, :get, '/contacts/search?q=Zeta')
 protege('agente de Salto: o autocompletar (/contacts/search) só traz os dele', st == 200 && nomes_da_lista(j, 'payload') == SO_SALTO, nomes_da_lista(j, 'payload').inspect)
 st, j = pedir(admin, :get, '/contacts/search?q=Zeta')
-controle('admin: o autocompletar traz os 5', st == 200 && j['payload'].size == 5, j['payload']&.size)
+controle('admin: o autocompletar traz os 6', st == 200 && j['payload'].size == 6, j['payload']&.size)
 filtro = { payload: [{ attribute_key: 'name', filter_operator: 'contains', values: ['Zeta'], query_operator: nil }] }
 st, j = pedir(ag_salto, :post, '/contacts/filter', filtro)
 protege('agente de Salto: o filtro avançado só traz os dele', st == 200 && nomes_da_lista(j, 'payload') == SO_SALTO, "#{st} #{nomes_da_lista(j, 'payload').inspect}")
-protege('agente de Salto: a contagem do filtro avançado não conta os de outras unidades', j.dig('meta', 'count') == 2, j['meta'].inspect)
+protege('agente de Salto: a contagem do filtro avançado não conta os de outras unidades', j.dig('meta', 'count') == SO_SALTO.size, j['meta'].inspect)
 st, j = pedir(admin, :post, '/contacts/filter', filtro)
-controle('admin: o filtro avançado traz os 5', st == 200 && j['payload'].size == 5, "#{st} #{j['payload']&.size}")
+controle('admin: o filtro avançado traz os 6', st == 200 && j['payload'].size == 6, "#{st} #{j['payload']&.size}")
 st, j = pedir(ag_salto, :get, '/contacts/active')
 controle('agente: /contacts/active responde 200', st == 200, st)
 
@@ -155,10 +159,10 @@ controle('agente: /contacts/active responde 200', st == 200, st)
 puts '== chave'
 ENV['CHATWOOT_CONTATOS_POR_CAIXA'] = '0'
 st, j = pedir(ag_salto, :get, '/search/contacts?q=Zeta')
-controle('chave DESLIGADA (CHATWOOT_CONTATOS_POR_CAIXA=0): volta ao Chatwoot de fábrica, o agente vê os 5 da conta', st == 200 && nomes_da_lista(j, 'payload', 'contacts').size == 5, nomes_da_lista(j, 'payload', 'contacts').inspect)
+controle('chave DESLIGADA (CHATWOOT_CONTATOS_POR_CAIXA=0): volta ao Chatwoot de fábrica, o agente vê os 6 da conta', st == 200 && nomes_da_lista(j, 'payload', 'contacts').size == 6, nomes_da_lista(j, 'payload', 'contacts').inspect)
 ENV.delete('CHATWOOT_CONTATOS_POR_CAIXA')
 st, j = pedir(ag_salto, :get, '/search/contacts?q=Zeta')
-protege('chave de novo no padrão: volta a proteger', nomes_da_lista(j, 'payload', 'contacts').size < 5, nomes_da_lista(j, 'payload', 'contacts').inspect)
+protege('chave de novo no padrão: volta a proteger', nomes_da_lista(j, 'payload', 'contacts').size < 6, nomes_da_lista(j, 'payload', 'contacts').inspect)
 
 # ── 3. por id (show, atualizar, rotas aninhadas) ──
 puts '== por id'
@@ -170,6 +174,10 @@ st, = pedir(ag_dois, :get, "/contacts/#{c_tatui.id}")
 controle('agente das duas caixas: GET /contacts/<id de Tatui> = 200', st == 200, st)
 st, = pedir(ag_salto, :get, "/contacts/#{c_velho.id}")
 protege('agente: GET /contacts/<importado antigo sem conversa> = 404', st == 404, st)
+st, = pedir(ag_salto, :get, "/contacts/#{c_ligado.id}")
+controle('agente de Salto: GET /contacts/<ligado à caixa de Salto, sem conversa> = 200', st == 200, st)
+st, = pedir(ag_tatui, :get, "/contacts/#{c_ligado.id}")
+protege('agente de Tatui: GET /contacts/<ligado à caixa de Salto, sem conversa> = 404', st == 404, st)
 st, = pedir(ag_salto, :get, "/contacts/#{c_novo.id}")
 controle('agente: GET /contacts/<recém-criado sem conversa> = 200 (o «novo contato»/«nova conversa» precisam)', st == 200, st)
 st, = pedir(ag_salto, :get, "/contacts/#{c_novo.id}/contactable_inboxes")
@@ -235,6 +243,9 @@ begin
   protege('agente de Salto: juntar a uma empresa um contato que ele não vê = 404 e o contato não entra na empresa', st == 404 && Contact.find_by(id: c_alheio.id)&.company_id.nil?, "#{st} #{Contact.find_by(id: c_alheio.id)&.company_id.inspect}")
   st, = pedir(ag_salto, :post, "/companies/#{empresa.id}/contacts", { contact_id: c_proprio.id })
   controle('agente de Salto: juntar a uma empresa um contato dele = 200', st == 200, st)
+  c_alheio.update_columns(company_id: empresa.id)
+  st, = pedir(ag_salto, :delete, "/companies/#{empresa.id}/contacts/#{c_alheio.id}")
+  protege('agente de Salto: tirar de uma empresa um contato que ele não vê = 404 e o vínculo continua', st == 404 && Contact.find_by(id: c_alheio.id)&.company_id == empresa.id, "#{st} #{Contact.find_by(id: c_alheio.id)&.company_id.inspect}")
 rescue StandardError => e
   controle('empresas: preparar o teste', false, "#{e.class} #{e.message[0, 100]}")
 end
