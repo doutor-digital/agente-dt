@@ -278,7 +278,7 @@ export function textoNaoFechou(d: DadosDoNaoFechou): string {
       `⚠️ A Sofia ofereceu horário a *${quem}* e não fechou.` +
       `${d.contexto.oferta ? ` Ofereceu: ${d.contexto.oferta}.` : ''}` +
       `${trecho ? ` Última fala do paciente: "${trecho}".` : ''}` +
-      `${d.contexto.falouComOutraUnidade ? ' Ele também falou com outra unidade da rede depois da oferta.' : ''}` +
+      `${d.contexto.falouComOutraUnidade ? ' O paciente também falou com outra unidade da rede depois da oferta.' : ''}` +
       ` Leia a conversa antes de retomar.${link}`
     );
   }

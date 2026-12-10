@@ -11,14 +11,16 @@
  *    oferecido e o que o paciente disse por último, e manda LER a conversa antes de retomar.
  *
  * O que conta como desfecho (tudo por regra, sem modelo, sem chamada nova):
- *  1. o paciente RECUSOU depois da oferta («não tenho interesse», «desisti», «não quero mais»);
- *  2. o paciente DISSE que já resolveu («já marquei», «marquei em outra clínica», «já agendei»);
- *  3. já é PACIENTE pelo cartão (consulta atendida, tratamento fechado — a mesma regra da chave `ja-e-paciente`, `pacienteNoCartao`);
- *  4. o telefone virou PACIENTE em OUTRA unidade da rede depois da oferta (índice local de telefones da franquia, `franquia_telefones`: uma consulta no
- *     banco, sem chamar a franquia). Telefone que só virou LEAD em outra unidade não cala o aviso: ele só ganha a frase «também falou com outra unidade».
+ *  1. o paciente RECUSOU depois da oferta, com a frase inteira e curta («não tenho interesse», «desisti», «pode cancelar»);
+ *  2. o telefone virou PACIENTE em OUTRA unidade da rede depois da oferta (índice local de telefones da franquia, `franquia_telefones`: uma consulta no
+ *     banco, sem chamar a franquia). Telefone que só virou LEAD em outra unidade não cala o aviso: ele só ganha a frase «o paciente também falou com outra unidade da rede depois da oferta».
  *
- * LIMITE DECLARADO (reconhecedor de fala por regex): só a ÚLTIMA oração, inteira, de uma mensagem curta (até 90 caracteres, sem «?», sem «mas/queria/gostaria…»): «não tenho interesse, obrigada», «demorou, já marquei em outra clínica» («já marquei» sozinho, «marquei com vocês» e «marquei na quinta» NÃO valem: podem ser o aceite da oferta);
- * «não quero mais de manhã», «não tenho interesse nesse horário» NÃO valem — é negociação. Depois de uma recusa, quem volta a pedir para marcar reabre a conversa. «Vou deixar pra lá», «depois eu vejo»,
+ * NÃO calam o aviso (tirados na revisão do sênior, 10/12/2026, porque pegavam paciente de verdade): «já marquei / marquei em outra clínica» (reconhecer
+ * isso por regex confunde com o aceite da oferta) e «já é paciente pelo cartão» (a recepção marcou outra coisa, o tratamento é de outro assunto…).
+ * Nesses casos o aviso sai, agora com o contexto escrito, e a recepção decide.
+ *
+ * LIMITE DECLARADO (reconhecedor de fala por regex): só a ÚLTIMA oração, inteira, de uma mensagem curta (até 90 caracteres, sem «?», sem «mas/queria/gostaria…»): «não tenho interesse, obrigada», «desisti», «pode cancelar»;
+ * «não quero mais», «não preciso mais» (sem complemento), «não quero mais de manhã», «não tenho interesse nesse horário» NÃO valem — é negociação ou pode ser outro assunto. Depois de uma recusa, quem volta a pedir para marcar reabre a conversa. «Vou deixar pra lá», «depois eu vejo»,
  * recusa em áudio e recusa em mensagem longa NÃO são reconhecidas: nesses casos o aviso sai como hoje (e agora com o contexto escrito, para a recepção
  * decidir). Errar para o lado do aviso custa um telefonema a mais; errar para o lado do silêncio custa um paciente.
  *
@@ -27,7 +29,6 @@
 import { prisma } from './prisma.js';
 import { logger } from './logger.js';
 import { estadoDaAutomacao, type Estado } from './automacoes-estado.js';
-import { pacienteNoCartao, type CartaoDoPaciente } from './ja-e-paciente.js';
 import { HORARIO_NA_RESPOSTA_FONTE } from './horario-na-resposta.js';
 import { AGORA_UTC } from './sql-tempo.js';
 
@@ -38,7 +39,7 @@ export function estadoDoContexto(slug: string, raw: string | undefined = process
 }
 
 export interface DesfechoDaConversa {
-  codigo: 'recusou' | 'ja-resolveu' | 'ja-paciente' | 'paciente-em-outra-unidade';
+  codigo: 'recusou' | 'paciente-em-outra-unidade';
   texto: string;
 }
 
@@ -49,32 +50,26 @@ const FALA_MAX = 90;
 
 /** Cortesia que pode vir em volta da frase («Oi, boa tarde!», «obrigada», «ok»). Só isto é tirado do fim da mensagem antes de ler a última oração. */
 const CORTESIA_NO_FIM = /(?:[\s,.!:;-]+(?:obrigad[oa]|valeu|ok|por favor|pfv|desculpa|desculpe|tudo bem))+[\s.!]*$/;
-/** Quem está negociando («mas queria mudar para sexta», «quero só à tarde») NÃO está recusando nem dizendo que já resolveu. */
+/** Quem está negociando («mas queria mudar para sexta», «quero só à tarde») NÃO está recusando. */
 const NEGOCIANDO = /\b(mas|por[ée]m|s[oó] que|queria|gostaria|prefiro|n[aã]o marquei|n[aã]o agendei|ainda n[aã]o)\b/;
 
 /**
- * A ÚLTIMA oração da mensagem (depois de tirar a cortesia do fim) tem de SER a frase, inteira: «não tenho interesse», «já marquei em outra clínica».
- * Frase qualificada («não quero mais de manhã», «não tenho interesse nesse horário», «pode cancelar a quinta e marcar sexta») NÃO casa — é o paciente ainda negociando.
+ * A ÚLTIMA oração da mensagem (depois de tirar a cortesia do fim) tem de SER a frase, inteira: «não tenho interesse», «desisti».
+ * Frase qualificada («não tenho interesse nesse horário», «pode cancelar a quinta e marcar sexta») NÃO casa — é o paciente ainda negociando.
  */
-const RECUSA = /^(?:eu )?(?:j[aá] )?(?:n[aã]o (?:tenho|tenho mais|temos) interesse(?: mais)?|n[aã]o quero mais|n[aã]o preciso mais|desisti|desisto|pode (?:cancelar|encerrar|esquecer))$/;
-// SÓ outro lugar: «já marquei com vocês», «marquei na quinta» podem ser o paciente aceitando a oferta (e a consulta NÃO está gravada: o aviso existe para isso)
-const PALAVRAS = '(?: [a-zçáàâãéêíóôõú0-9]+)';
-const JA_RESOLVEU = new RegExp(
-  `^(?:eu )?(?:(?:j[aá] )?(?:marquei|agendei) (?:em|na|no|com|pra|para) (?:outr[ao]|particular|plano|o plano|conv[eê]nio|o conv[eê]nio)${PALAVRAS}{0,4}|(?:j[aá] )?(?:marquei|agendei) l[aá]${PALAVRAS}{0,3}|j[aá] (?:resolvi|me consultei|operei)${PALAVRAS}{0,3})$`,
-);
+const RECUSA = /^(?:eu )?(?:j[aá] )?(?:n[aã]o (?:tenho|tenho mais|temos) interesse(?: mais)?|desisti|desisto|pode (?:cancelar|encerrar|esquecer))$/;
 /** Depois de uma recusa clara, quem volta a pedir para marcar reabriu a conversa: o desfecho cai. */
 const VOLTOU_A_QUERER = /\b(quero|queria|gostaria|posso|podemos|tem|tenho)\b.*\b(marcar|agendar|consulta|vaga|hor[aá]rio|avalia[cç][aã]o)\b|\b(marcar|agendar)\b/;
 
 /**
- * A fala é uma recusa ou um «já resolvi» claro? Mensagem com «?» (é pergunta) ou maior que FALA_MAX nunca vale.
+ * A fala é uma recusa clara? Mensagem com «?» (é pergunta) ou maior que FALA_MAX nunca vale.
  * Devolve o código ou null. Só frases explícitas e inteiras — ver o limite declarado no topo.
  */
-export function leituraDaFala(fala: string | null | undefined): 'recusou' | 'ja-resolveu' | null {
+export function leituraDaFala(fala: string | null | undefined): 'recusou' | null {
   const t = (fala ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
   if (!t || t.length > FALA_MAX || t.includes('?') || NEGOCIANDO.test(t)) return null;
   const oracao = t.replace(CORTESIA_NO_FIM, '').split(/[,.!;:]+\s*/).map((o) => o.trim()).filter(Boolean).pop() ?? '';
   if (RECUSA.test(oracao)) return 'recusou';
-  if (JA_RESOLVEU.test(oracao)) return 'ja-resolveu';
   return null;
 }
 
@@ -84,12 +79,9 @@ export function leituraDaFala(fala: string | null | undefined): 'recusou' | 'ja-
  */
 export function desfechoNasFalas(falas: ReadonlyArray<string | null | undefined>): DesfechoDaConversa | null {
   for (let i = falas.length - 1; i >= 0; i--) {
-    const l = leituraDaFala(falas[i]);
-    if (!l) continue;
+    if (!leituraDaFala(falas[i])) continue;
     if (falas.slice(i + 1).some((f) => VOLTOU_A_QUERER.test((f ?? '').toLowerCase()))) return null;
-    return l === 'recusou'
-      ? { codigo: 'recusou', texto: 'o paciente disse depois da oferta que não quer / desistiu' }
-      : { codigo: 'ja-resolveu', texto: 'o paciente disse depois da oferta que já marcou / já resolveu' };
+    return { codigo: 'recusou', texto: 'o paciente disse depois da oferta que não quer / desistiu' };
   }
   return null;
 }
@@ -268,15 +260,14 @@ export const leituraPadrao: LeituraDoBanco = {
 
 /**
  * Lê o contexto do aviso. NUNCA lança: leitura que falha vira «sem esse dado» (o aviso sai, sem a frase que faltou).
- * A ordem do desfecho: o que o paciente disse > já é paciente pelo cartão > virou paciente em outra unidade.
+ * A ordem do desfecho: o que o paciente disse > virou paciente em outra unidade.
  */
 export async function lerContextoDoAviso(
   a: {
     unit: { id: string; slug: string; kommoSubdomain: string | null };
     leadId: string;
-    cartao: CartaoDoPaciente | null | undefined;
   },
-  deps: { leitura?: LeituraDoBanco; agora?: () => Date } = {},
+  deps: { leitura?: LeituraDoBanco } = {},
 ): Promise<ContextoDoAviso> {
   const leitura = deps.leitura ?? leituraPadrao;
   const sub = a.unit.kommoSubdomain?.trim() || null;
@@ -299,10 +290,6 @@ export async function lerContextoDoAviso(
   ]);
 
   let desfecho = desfechoNasFalas(falas);
-  if (!desfecho && a.cartao) {
-    const p = pacienteNoCartao(a.cartao, Math.floor((deps.agora?.() ?? new Date()).getTime() / 1000));
-    if (p) desfecho = { codigo: 'ja-paciente', texto: `já é paciente: ${p.texto}` };
-  }
   if (!desfecho && cadastros.includes('paciente')) {
     desfecho = { codigo: 'paciente-em-outra-unidade', texto: 'o telefone virou paciente em outra unidade da rede depois da oferta' };
   }

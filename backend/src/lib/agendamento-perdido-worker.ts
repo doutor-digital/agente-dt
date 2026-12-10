@@ -143,7 +143,7 @@ export function respostaOfereceHorario(texto: string | null | undefined): boolea
  */
 export function fraseDoContexto(abertura: string, c: { oferta: string | null; ultimaFala: string | null; falouComOutraUnidade?: boolean }): string {
   const trecho = trechoSeguro(c.ultimaFala);
-  return `${abertura}${c.oferta ? ` Ofereceu: ${c.oferta}.` : ''}${trecho ? ` Última fala do paciente: "${trecho}".` : ''}${c.falouComOutraUnidade ? ' Ele também falou com outra unidade da rede depois da oferta.' : ''} Leia a conversa antes de retomar.`;
+  return `${abertura}${c.oferta ? ` Ofereceu: ${c.oferta}.` : ''}${trecho ? ` Última fala do paciente: "${trecho}".` : ''}${c.falouComOutraUnidade ? ' O paciente também falou com outra unidade da rede depois da oferta.' : ''} Leia a conversa antes de retomar.`;
 }
 
 /** A mensagem do Telegram: quem, de qual unidade, quando a IA ofereceu, e o link pra abrir o cartão. */
@@ -502,11 +502,11 @@ async function varrer(): Promise<void> {
         }
 
         // Chave `aviso-clinica-com-contexto`: lê COMO A CONVERSA TERMINOU. Desligada, não lê nada e tudo abaixo é como era.
-        // Ligada: conversa com desfecho (recusou, já marcou, já é paciente, virou paciente em outra unidade) não gera aviso nenhum. «Só no papel»: o aviso
+        // Ligada: conversa com desfecho (recusou com frase inteira, ou virou paciente em outra unidade) não gera aviso nenhum. «Só no papel»: o aviso
         // sai como sempre e a tela anota o que a chave faria.
         const estadoCtx = estadoDoContexto(unit.slug);
         const ctx: ContextoDoAviso | null =
-          estadoCtx === 'desligado' ? null : await lerContextoDoAviso({ unit, leadId: c.leadId, cartao: lead });
+          estadoCtx === 'desligado' ? null : await lerContextoDoAviso({ unit, leadId: c.leadId });
         const dCtx = decisaoDoContexto(estadoCtx, ctx);
         if (dCtx.pula) {
           logger.info({ unit: unit.slug, leadId, desfecho: ctx?.desfecho?.codigo }, 'agendamento perdido: conversa já tem desfecho — sem aviso');
