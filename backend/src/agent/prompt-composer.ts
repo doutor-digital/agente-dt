@@ -82,6 +82,7 @@ import { roteiroDeConversaDaUnidade } from './roteiro-de-conversa.js';
 import { perfilDeEmojiDaUnidade, tirarEmojiNaoAutorizado } from './emoji-da-unidade.js';
 import { blocoOfertaDeRemarcar, oferecerNovoHorario } from '../lib/remarcar-oferta.js';
 import { jeitoDaConversa, renderConversaDireta, type JeitoDaConversa } from './conversa-direta.js';
+import { LINHA_DO_PROMPT, modelosInteligentesOferece } from './modelos-inteligentes.js';
 import { sorrisoColoridoLigado } from '../lib/carinha-antiga.js';
 import {
   FORMAS_NO_DIA,
@@ -1787,8 +1788,10 @@ function renderFollowUp(unit: Unit): string {
   ${msg ? `"${msg}"` : '"Sem pressão, fica à vontade. Te chamo daqui ${unit.followUpAfterHours}h pra ver se posso ajudar em algo, ok?"'}`);
 }
 
-function renderTemplates(templates: MessageTemplate[]): string {
+function renderTemplates(templates: MessageTemplate[], slug?: string): string {
   if (templates.length === 0) return '';
+  // Chave `modelos-inteligentes` LIGADA: a Sofia consulta os modelos pela ferramenta (agent/modelos-inteligentes.ts) e o prompt só avisa que eles existem. Desligada/seco: a lista de sempre.
+  if (modelosInteligentesOferece(slug)) return LINHA_DO_PROMPT;
   const lines = templates.map((t, i) => {
     const kws = t.triggerKeywords.length ? `[gatilhos: ${t.triggerKeywords.join(', ')}]` : '[sem gatilho fixo]';
     return `${i + 1}. ${t.name} ${kws}\n   "${t.response.replace(/\n/g, ' ').slice(0, 280)}"`;
@@ -2879,7 +2882,7 @@ export function composeFlattenedPrompt(input: ComposeInput): string {
   if (actionsBlock) blocks.push(actionsBlock);
   const leadFieldsBlock = renderLeadFieldRules(leadFieldRules, unit.slug);
   if (leadFieldsBlock) blocks.push(leadFieldsBlock);
-  const templatesBlock = renderTemplates(templates);
+  const templatesBlock = renderTemplates(templates, unit.slug);
   if (templatesBlock) blocks.push(templatesBlock);
   const redeBlock = renderDoutorHernia(unit, input.redeDeUnidades);
   if (redeBlock) blocks.push(redeBlock);
@@ -3071,7 +3074,7 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
   const leadFieldsBlock = renderLeadFieldRules(leadFieldRules, unit.slug);
   if (leadFieldsBlock) blocks.push(leadFieldsBlock);
 
-  const templatesBlock = renderTemplates(templates);
+  const templatesBlock = renderTemplates(templates, unit.slug);
   if (templatesBlock) blocks.push(templatesBlock);
 
   // Depois das regras e modelos da unidade: o que ele diz sobre "Dra." e "avaliação" vale acima deles.
@@ -3277,7 +3280,7 @@ export function composeSystemPromptParts(input: ComposeInput): {
   if (actionsBlock) cache.push(actionsBlock);
   const leadFieldsBlock = renderLeadFieldRules(leadFieldRules, unit.slug);
   if (leadFieldsBlock) cache.push(leadFieldsBlock);
-  const templatesBlock = renderTemplates(templates);
+  const templatesBlock = renderTemplates(templates, unit.slug);
   if (templatesBlock) cache.push(templatesBlock);
   const flaggedBlock = renderFlaggedExamples(flaggedExamples);
   if (flaggedBlock) cache.push(flaggedBlock);
