@@ -46,7 +46,7 @@ module DoutorDigital
     # Inteiro em minutos; texto que não é número vira 10; zero ou negativo desliga a janela (nada de «-1 = 10»).
     def orfao_minutos
       n = Integer(ENV.fetch('CHATWOOT_CONTATOS_ORFAO_MINUTOS', '10').to_s.strip, exception: false)
-      n.nil? ? 10 : [n, 0].max
+      (n.nil? || n.negative?) ? 10 : n
     end
 
     # CHATWOOT_UNIDADE_CAIXAS=parauapebas:2,3,7;salto:5 -> { 'parauapebas' => [2, 3, 7], 'salto' => [5] }. Entrada torta é ignorada (nada abre).

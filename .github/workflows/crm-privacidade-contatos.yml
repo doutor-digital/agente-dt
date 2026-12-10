@@ -32,3 +32,5 @@ jobs:
       - uses: actions/checkout@v4
       - name: Prova da privacidade (Chatwoot descartável)
         run: bash ops/crm-privacidade-contatos/testar.sh
+      - name: Desempenho (contagem de /contacts com 18 mil contatos, falha acima de 50 ms)
+        run: bash ops/crm-privacidade-contatos/testar.sh --desempenho
