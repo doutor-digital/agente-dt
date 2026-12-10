@@ -130,7 +130,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     id: 'perda-ia',
     chave: 'PERDA_IA_SLUGS',
     nome: 'IA move pra PERDIDO quem já recusou',
-    resumo: 'Paciente que já disse que não quer (recusou, é de fora da região, engano) vai sozinho para PERDIDO.',
+    resumo: 'Quem já disse que não quer (recusou, é de fora, engano) e está há 48 h sem escrever vai sozinho para PERDIDO.',
     oQueFaz:
       'De hora em hora a IA lê a conversa dos cartões em EM QUALIFICAÇÃO e EM ESPERA em que o paciente não escreve há 48 h ou mais e move pra PERDIDO só quem JÁ DISSE que acabou: recusa clara ("já fechei com outro", "não tenho interesse", "achei muito caro"), fora da região ou do serviço, ou engano/spam. Grava o ⊘ Motivo do não agendamento (opção da lista da conta), uma nota com a justificativa e a frase do paciente, e a etiqueta "perdido pela IA".',
     pegadinha:
@@ -252,7 +252,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     id: 'cutucada-apos-equipe',
     chave: 'CUTUCADA_APOS_EQUIPE_SLUGS',
     nome: 'Cutucada da Sofia depois da equipe',
-    resumo: 'Se o paciente não responde em 2 horas depois da equipe, a Sofia manda uma pergunta curta retomando a conversa.',
+    resumo: 'Paciente que não responde em 2 horas depois da equipe recebe da Sofia uma única pergunta curta, no horário da clínica.',
     oQueFaz:
       'Quando a SDR (a Mariana, a Giovana…) fala com um lead da entrada ou de EM QUALIFICAÇÃO e o lead não responde em 2 horas, a Sofia lê a conversa e manda UMA mensagem curta (1 ou 2 frases, terminando em pergunta) retomando o assunto da SDR. Só quando a clínica está atendendo (o horário de cada dia, ex.: sábado 7h30–13h; fuso e feriado; nunca antes das 8h nem depois das 20h), e uma única vez por lead.',
     pegadinha:
@@ -414,7 +414,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     id: 'alerta-sem-resposta-grupo',
     chave: 'ALERTA_SEM_RESPOSTA_GRUPO_SLUGS',
     nome: 'Alerta no grupo de WhatsApp da recepção: paciente 15 minutos sem resposta',
-    resumo: 'Paciente sem resposta há 15 minutos gera um aviso no grupo de WhatsApp da recepção.',
+    resumo: 'Paciente sem resposta há 15 minutos, no horário de atendimento, gera um aviso no grupo de WhatsApp da recepção.',
     oQueFaz:
       'Quando uma mensagem do paciente fica 15 minutos sem NENHUMA resposta (nem da equipe, nem da Sofia, nem de robô), em horário de atendimento da unidade, manda UMA mensagem curta ao grupo de WhatsApp da recepção da própria clínica: «🔔 Paciente aguardando resposta — primeiro nome — sem resposta há N min — link do cartão». É o alerta que o «Alerta: paciente sem resposta (Telegram + tarefa no cartão)» faz só para o João, agora para quem pode responder.',
     pegadinha:
@@ -627,7 +627,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     id: 'agendamento-perdido-filtro',
     chave: 'AGENDAMENTO_PERDIDO_FILTRO_SLUGS',
     nome: 'Alerta de agendamento perdido sem alarme falso',
-    resumo: 'Deixa de avisar «horário oferecido e não marcado» quando o paciente adiou, sumiu ou é de madrugada.',
+    resumo: 'O aviso «ofereceu horário e não marcou» não sai se o paciente adiou ou sumiu; de madrugada, espera a manhã.',
     oQueFaz:
       'O aviso "a IA ofereceu horário e a consulta não foi marcada" (nota no cartão + Telegram do João) deixa de sair em três casos que não são venda perdida: o paciente adiou e a IA gravou ⊘ Motivo da espera com ◷ Retomar em (a retomada automática cuida); o paciente nunca respondeu depois da oferta (a régua de follow-up cuida); e de madrugada, entre 21h e 8h na hora da unidade (o vigia espera a manhã e só avisa se ainda valer).',
     pegadinha:
@@ -787,7 +787,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     id: 'campos-sdr',
     chave: 'CAMPOS_SDR_SLUGS',
     nome: 'Campos que a SDR preenchia (teste)',
-    resumo: 'O cartão ganha sozinho o tipo (Resgate ou Cadastro), quem marcou a consulta e a data do pedido de cancelamento.',
+    resumo: 'Campos vazios do cartão ganham sozinhos o tipo (Resgate ou Cadastro), quem marcou e a data do pedido de cancelamento.',
     oQueFaz:
       'Calcula Tipo de lead (Resgate = já estava na base; Cadastro = novo), Responsável agendamento (quem marcou na franquia, ou a Sofia) e Data de solicitação de cancelamento (desistência na franquia). Grava só em campo vazio.',
     pegadinha:
@@ -816,7 +816,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     id: 'tipo-lead-chegada',
     chave: 'TIPO_LEAD_CHEGADA_SLUGS',
     nome: '⬢ Tipo de lead na chegada do lead',
-    resumo: 'Quando o contato chega, o cartão já ganha o tipo: Resgate se a pessoa já existia, Cadastro se é nova.',
+    resumo: 'Quando o contato chega, o cartão sem tipo ganha Resgate se a pessoa já existia ou Cadastro se é nova.',
     oQueFaz:
       'Preenche o ⬢ Tipo de lead quando o lead chega: Resgate se a pessoa já existia (na franquia ou primeiro contato há mais de 90 dias), Cadastro se é nova. Grava só em campo vazio e não troca depois.',
     pegadinha:
@@ -830,7 +830,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     id: 'campos-sdr-tipos',
     chave: 'CAMPOS_SDR_TIPOS_SLUGS',
     nome: 'Tipo de agendamento e de fechamento = Tipo de lead',
-    resumo: 'O tipo de agendamento e o de fechamento são copiados do tipo do cartão, sem a recepção preencher.',
+    resumo: 'O tipo de agendamento e o de fechamento, se vazios, são copiados do tipo do cartão, sem a recepção preencher.',
     oQueFaz:
       'Copia o ⬢ Tipo de lead do cartão para o ⬢ Tipo de agendamento (quando há consulta) e o ⬢ Tipo de fechamento de tratamento (quando há tratamento fechado). Grava só em campo vazio. Feito para a SDR não preencher mais esses dois.',
     pegadinha:
@@ -874,7 +874,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     id: 'valor-consulta',
     chave: 'VALOR_CONSULTA_SLUGS',
     nome: 'Valor da Consulta preenchido sozinho',
-    resumo: 'O valor da consulta é preenchido sozinho no cartão quando o paciente tem consulta marcada.',
+    resumo: 'O valor da consulta entra sozinho no cartão de quem tem consulta marcada, se o campo estiver vazio.',
     oQueFaz:
       'Preenche o ¤ Valor da Consulta com o preço da consulta das fontes da unidade quando o paciente tem consulta marcada. Grava só em campo vazio. Unidade com pagamento antecipado: grava o preço antecipado quando o ¤ Pagamento antecipado é Sim (ou a consulta já foi paga antes) e o preço no dia quando é Não; a Sofia já grava na hora de agendar. Paciente com plano/convênio e unidade com taxa de reserva ficam de fora.',
     pegadinha:
@@ -930,7 +930,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     id: 'sinal-pix',
     chave: 'SINAL_PIX_SLUGS',
     nome: 'Baixa do sinal Pix da Sofia (Asaas)',
-    resumo: 'Quando o paciente paga o Pix do sinal, o cartão é marcado «Consulta pg antecipado» e fica uma nota.',
+    resumo: 'Na unidade com sinal por Pix, o pagamento marca o cartão como «Consulta pg antecipado» e deixa uma nota.',
     oQueFaz:
       'A cada 5 min lê os Pix pagos no Asaas da unidade (só leitura, sem webhook) e, quando o link de sinal que a Sofia mandou é pago, marca "✓ Consulta pg antecipado" no cartão e deixa uma nota "Sinal de R$ 50 pago no Asaas". Link vencido sem pagamento vira nota para a SDR. Só vale na unidade com sinal ligado (units.sinal_pix_centavos). Na unidade com SOFIA_SINAL_VIA_<UNIDADE>=infinitepay o sinal sai por link da InfinitePay e a baixa vem do aviso assinado dela (o Pix do Asaas fica de reserva se a InfinitePay falhar).',
     pegadinha:
@@ -1001,7 +1001,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     id: 'cadastro-todo-lead',
     chave: 'CADASTRO_TODO_LEAD_SLUGS',
     nome: 'Cadastrar TODO lead na franquia (como lead)',
-    resumo: 'A Sofia cadastra na franquia quem entra em contato já na primeira mensagem, não só quem agenda.',
+    resumo: 'Quem chega por anúncio é cadastrado na franquia na 1ª mensagem; os demais, só se a conversa for mesmo de paciente.',
     oQueFaz:
       'A IA cadastra na franquia, como LEAD e já na primeira mensagem, toda pessoa que entra em contato — não só quem agenda (a regra de 26/09 deixa de valer para o lead). Paciente continua sendo criado só ao agendar. Número interno da rede e telefone que fala com 3 ou mais unidades em 30 dias nunca são cadastrados — nem quando veio de anúncio. Quem veio de anúncio pago (rastreio no cartão: origem Meta-* ou campanha) é lead, sempre. Quem NÃO veio de anúncio (orgânico: um "oi", engano, secretária que não está na lista, fornecedor) tem a conversa lida por uma IA barata, que decide: lead (cadastra), não é lead (barra e guarda o motivo) ou dúvida (não cadastra agora e lê de novo numa mensagem futura — no máximo 3 leituras por lead, 1 a cada 10 minutos).',
     pegadinha:
@@ -1029,7 +1029,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     id: 'primeiro-contato-triagem',
     chave: 'PRIMEIRO_CONTATO_TRIAGEM_SLUGS',
     nome: 'Cadastro no 1º contato: não cadastrar fornecedor, equipe e outra unidade',
-    resumo: 'No cadastro do primeiro contato, fornecedor, equipe da clínica, outra unidade e engano não são cadastrados.',
+    resumo: 'No cadastro do primeiro contato, fica de fora só quem é claramente fornecedor, equipe, outra unidade ou engano.',
     oQueFaz:
       'Dentro do "Cadastrar TODO lead no 1º contato", a IA lê as falas do contato e BARRA só quando fica claro que não é paciente: fornecedor ou prestador de serviço, profissional ou equipe da clínica, outra unidade da rede, engano evidente. Também barra, sem gastar IA, o contato cujo nome é igual ao de um profissional da escala da unidade (spine_staff_por_turno). Lead que veio de anúncio continua cadastrando sem leitura. Pedido da clínica de Olímpia (03/12/2026): apareceram na franquia um fornecedor de ar-condicionado, o próprio fisioterapeuta e o contato de outra unidade.',
     pegadinha:
@@ -1412,7 +1412,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     id: 'convite-whatsapp',
     chave: 'CONVITE_WHATSAPP_SLUGS',
     nome: 'Convite ao WhatsApp: quem escreve no Instagram/Facebook recebe UM convite com o link da clínica',
-    resumo: 'Quem escreve pelo Instagram ou Messenger recebe um convite único com o link do WhatsApp da clínica.',
+    resumo: 'Quem escreve pelo Instagram ou Messenger recebe um convite com o link do WhatsApp; de novo, só depois de 7 dias.',
     oQueFaz:
       'Quando um lead escreve DIRETO (Direct do Instagram ou Messenger do Facebook), um robô (não é a Sofia) responde uma vez: «Oi! Aqui é da Doutor Hérnia <cidade>. Para te atender mais rápido e já ver os horários, continue pelo nosso WhatsApp» + o link wa.me da clínica. O link já leva o texto «Olá! Vim pelo Instagram e quero saber mais.» — com a frase cadastrada em «origem por texto pronto» (contém: sim), o lead que chega ao WhatsApp já vem com a origem certa. No Kommo o convite sai pelo mesmo Salesbot da Sofia; no CRM (Chatwoot), pela API como mensagem do robô. Uma vez por conversa; de novo só depois de 7 dias. Onde está LIGADO e a unidade tem número e Salesbot, a Sofia não fala no Instagram/Facebook COM O LEAD QUE RECEBEU O CONVITE — nem a escada de follow-up, a reativação e a cutucada (não falam os dois).',
     pegadinha:
@@ -1581,7 +1581,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     id: 'pergunta-ja-respondida',
     chave: 'PERGUNTA_JA_RESPONDIDA_SLUGS',
     nome: 'Sofia não pergunta de novo o que o paciente já respondeu',
-    resumo: 'A Sofia não repete pergunta que o paciente já respondeu, como há quanto tempo dói ou a cidade.',
+    resumo: 'Resposta da Sofia que repete pergunta já respondida (tempo de dor, cidade) é refeita uma vez sem a pergunta.',
     oQueFaz:
       'Se o paciente já disse há quanto tempo dói, em que cidade mora ou como a dor atrapalha a rotina (na conversa ou no cartão), a Sofia não pergunta isso de novo: o prompt ganha um aviso com o que ele disse, a lista «o que falta para agendar» tira o item, e, se a resposta do modelo repetir a pergunta mesmo assim, ela é refeita UMA vez sem ela. Antes só o pedido de nome tinha essa trava (relatório de 27/11/2026: 2 a 3 repetições na mesma conversa).',
     pegadinha:
@@ -1897,7 +1897,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     id: 'chatwoot-sofia-parou',
     chave: 'CHATWOOT_SOFIA_PAROU_SLUGS',
     nome: 'Alerta «Sofia parou» no WhatsApp da recepção',
-    resumo: 'Se a Sofia do CRM parar de responder, a recepção recebe um aviso no grupo de WhatsApp após 15 minutos.',
+    resumo: 'Se a Sofia do CRM parar de responder, a recepção recebe um aviso no grupo após 15 minutos, no horário da equipe.',
     oQueFaz:
       'Quando a Sofia do CRM (LIGADA) deveria estar atendendo e a rodada acaba em falha, teto do dia ou erro, espera 15 minutos (CHATWOOT_SOFIA_PAROU_MIN), relê a conversa e, se a última mensagem pública continua sendo do paciente, avisa no grupo de WhatsApp da recepção: «⚠️ A Sofia parou de responder no CRM: *Maria* escreveu há 17 min e ninguém respondeu (…). Abra a conversa N e responda por lá.» Na hora SÓ durante o horário da EQUIPE (dias da agenda da unidade, 8h–20h, sem feriado) e no máximo UM aviso por unidade e motivo a cada 30 minutos. O que não sai na hora (clínica fechada, ou aviso da unidade recente) fica numa lista e, quando a clínica abre (ou a janela de 30 min acaba), sai UM resumo com quem AINDA está sem resposta. Um aviso por conversa a cada 2 horas.',
     pegadinha:
@@ -1926,7 +1926,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     id: 'chatwoot-sofia-resgate',
     chave: 'CHATWOOT_SOFIA_RESGATE_SLUGS',
     nome: 'Sofia do CRM atende como resgate quem volta de «Perdido»',
-    resumo: 'Paciente que volta a escrever em «Perdido» é atendido pela Sofia e a conversa passa para «Resgate».',
+    resumo: 'Quem volta a escrever em «Perdido» é atendido pela Sofia; a conversa vai para «Resgate» se ninguém mexeu na etapa.',
     oQueFaz:
       'Quando a conversa está em «Perdido» e o paciente volta a escrever, a Sofia recebe na PRIMEIRA rodada o aviso de que ele foi dado como perdido e voltou (não recomeça do zero), e DEPOIS de a resposta sair a conversa passa de «Perdido» para «Resgate» (só se ninguém mexeu na etapa e a conta tem «Resgate»). Se ele recusa de vez («não quero mais», «pare de me mandar»), fica em «Perdido»; quem a Sofia pôs em «Resgate» e recusa volta para «Perdido» com a etiqueta sem-follow-up (a régua não manda as de 48/96/120 h). Fora do resgate: motivos mortos da casa (outra cidade, clicou por engano, outra patologia, plano de saúde, sem interesse, bandeira vermelha…), os da equipe (lead morto, cancelamento de tratamento, currículo, fornecedor, não perturbar) e luto.',
     pegadinha:
@@ -2225,7 +2225,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     id: 'chatwoot-agendamento-perdido',
     chave: 'CHATWOOT_AGENDAMENTO_PERDIDO_SLUGS',
     nome: 'Alerta no Chatwoot: agendamento perdido (sem alarme falso)',
-    resumo: 'No CRM, se a Sofia ofereceu horários e nada foi marcado, a equipe é avisada 90 minutos depois.',
+    resumo: 'No CRM, se a Sofia ofereceu horário, o paciente respondeu e nada foi marcado, sai um aviso 90 minutos depois.',
     oQueFaz:
       'Quando a Sofia ofereceu horários e a consulta não foi marcada, 90 minutos depois deixa uma NOTA PRIVADA «agendamento perdido» e avisa o João — só se o paciente RESPONDEU depois da oferta, não adiou (sem «Retomar em»/motivo de espera) e a equipe ainda pode agir (entre 8h e 20h). Um por conversa por dia.',
     pegadinha:
@@ -2254,7 +2254,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     id: 'chatwoot-um-cerebro',
     chave: 'CHATWOOT_UM_CEREBRO_SLUGS',
     nome: 'Um cérebro só: portão único das mensagens automáticas (Chatwoot)',
-    resumo: 'Antes de qualquer mensagem automática, o sistema lê a conversa e a agenda e decide se manda, adapta ou cala.',
+    resumo: 'No CRM, o sistema lê a conversa e a agenda antes de cada mensagem automática e decide se manda, adapta ou cala.',
     oQueFaz:
       'Antes de a régua, as retomadas, o encerramento, as rotinas ou o aviso de espera falarem com o paciente, o portão lê a conversa de verdade (última fala do paciente, da equipe — inclusive o celular —, da Sofia e dos robôs, a pausa), a agenda da franquia e o que o sistema já mandou, e decide MANDAR, ADAPTAR (a Sofia escreve uma continuação que lê o histórico, ou um template coerente) ou CALAR. Nada de «encerrado» com consulta marcada, com a Sofia conversando, com a pausa humana ou com o paciente falando por último; nenhum robô fala por cima de outro que falou há menos de 6 h sem resposta. Lembretes de consulta também passam, mas NUNCA deixam de sair: na janela de 24 h a Sofia continua a conversa trazendo data, hora e endereço (senão vai o pronto); fora dela espera 6 h e manda o template; a menos de 2 h da consulta vai o pronto.',
     pegadinha:
@@ -2271,7 +2271,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     id: 'chatwoot-trava-horario',
     chave: 'CHATWOOT_TRAVA_HORARIO_SLUGS',
     nome: 'Trava do horário na Sofia do CRM (horário que passou, sem consultar a agenda, «manhã ou tarde?»)',
-    resumo: 'No CRM, a Sofia não oferece horário que já passou nem «manhã ou tarde?»: dá dois horários da agenda.',
+    resumo: 'No CRM, resposta da Sofia com horário que já passou ou «manhã ou tarde?» é refeita com dois horários da agenda.',
     oQueFaz:
       'A mesma conferência que a Sofia do Kommo já faz sobre a resposta pronta, agora na do CRM: horário que já passou, horário oferecido sem ter consultado a agenda neste turno e «manhã ou tarde?» no lugar de dois horários. Ligada, a Sofia consulta a agenda de novo (uma vez) e escreve com a agenda de agora; horário que passou, ou o «manhã ou tarde?» depois de a agenda já ter sido consultada, saem da resposta e dão lugar aos dois horários da agenda.',
     pegadinha:
@@ -2365,7 +2365,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     id: 'resposta-atropelada-no-envio',
     chave: 'RESPOSTA_ATROPELADA_ENVIO_SLUGS',
     nome: 'Resposta velha não sai depois de o paciente escrever de novo (conferência no instante do envio)',
-    resumo: 'Se o paciente escreve de novo, a resposta antiga da Sofia não sai: ele recebe uma só, para as duas mensagens.',
+    resumo: 'Se o paciente escreve de novo antes de a resposta sair, a antiga não vai: ele recebe uma só, para as duas mensagens.',
     oQueFaz:
       'Hoje a Sofia confere se o paciente mandou outra mensagem ANTES da espera de digitação e do intervalo mínimo entre respostas; quem escreve depois disso recebe a resposta velha e, em seguida, a nova (794 respostas em 30 dias, medido em 08/12/2026). Com a chave ligada a conferência é refeita no instante do envio: a resposta velha é segurada (o mesmo «⏭ Resposta segurada» de sempre) e o turno seguinte responde as duas mensagens de uma vez.',
     pegadinha:

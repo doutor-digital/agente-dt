@@ -256,22 +256,5 @@ export const modoParaUnidade = (unidadeEscolhida: string | null | undefined): Mo
 
 // ── texto ────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** Abreviações que terminam em ponto sem terminar a frase («Dr.», «Dra.»). */
-const ABREVIACOES = new Set(['dr', 'dra', 'drs', 'sr', 'sra', 'srs', 'prof', 'profa', 'ex', 'ref', 'vs', 'obs', 'tel', 'nº', 'no', 'art', 'cap', 'fl']);
-
-/** A primeira frase do texto (até o primeiro ponto final seguido de espaço, pulando «Dr.»); o resto vira «mais» no clique. */
-export function primeiraFrase(texto: string): { frase: string; temMais: boolean } {
-  const t = texto.trim();
-  const fim = /[.!?](?=\s|$)/g;
-  let m: RegExpExecArray | null;
-  while ((m = fim.exec(t)) !== null) {
-    const antes = /([\p{L}º]+)$/u.exec(t.slice(0, m.index))?.[1]?.toLowerCase() ?? '';
-    if (m[0] === '.' && ABREVIACOES.has(antes)) continue;
-    const frase = t.slice(0, m.index + 1);
-    return { frase, temMais: frase.length < t.length };
-  }
-  return { frase: t, temMais: false };
-}
-
 /** «Doutor Hérnia Serra» → «Serra»: a rede toda tem o mesmo prefixo, e repeti-lo só atrapalha a leitura. */
 export const nomeCurto = (nome: string): string => nome.replace(/^Doutor H[ée]rnia\s+/i, '');

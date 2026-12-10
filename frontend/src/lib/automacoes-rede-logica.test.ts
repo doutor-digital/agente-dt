@@ -18,7 +18,6 @@ import {
   papelVencido,
   passa,
   placarDaRede,
-  primeiraFrase,
   resumoDe,
   rotuloDaCelula,
   rotuloDaOrigem,
@@ -154,14 +153,6 @@ test('filtros: No papel, Só vencido, Só sem data, Ligadas, Mudou hoje, Mudou e
 test('busca ignora acento e caixa', () => {
   const v = decodificar({ geradoEm: '', unidades, automacoes: [{ ...catalogo('z'), nome: 'Confirmação de presença' }], estados: [['dp', 'dp', 'dp']], mudancas: [] });
   assert.equal(passa(v[0]!, { ...SEM_FILTROS, busca: 'CONFIRMACAO' }, AGORA, false), true);
-});
-
-test('primeira frase: corta no primeiro ponto, mas não em «Dr.»/«Dra.»; sem ponto devolve tudo', () => {
-  assert.deepEqual(primeiraFrase('Avisa o paciente. Depois confere a agenda.'), { frase: 'Avisa o paciente.', temMais: true });
-  assert.deepEqual(primeiraFrase('Manda a mensagem da Dra. Luana ao paciente. O resto vai no clique.'), { frase: 'Manda a mensagem da Dra. Luana ao paciente.', temMais: true });
-  assert.deepEqual(primeiraFrase('Aviso do Dr. Asaph'), { frase: 'Aviso do Dr. Asaph', temMais: false });
-  assert.deepEqual(primeiraFrase('Uma frase só.'), { frase: 'Uma frase só.', temMais: false });
-  assert.deepEqual(primeiraFrase('Sem ponto final'), { frase: 'Sem ponto final', temMais: false });
 });
 
 test('haQuanto: minutos, horas, dias (singular e plural)', () => {
