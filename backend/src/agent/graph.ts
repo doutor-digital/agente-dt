@@ -63,7 +63,7 @@ import {
   pedeNome,
   travaDaResposta,
 } from './repeticao.js';
-import { NOME_DA_FERRAMENTA_MODELOS, ferramentasDosModelos, modelosInteligentesEstado, registrarTurno, turnoDosModelosVazio } from './modelos-inteligentes.js';
+import { NOME_DA_FERRAMENTA_MODELOS, ferramentasDosModelos, modelosInteligentesEstado, registrarTurno, turnoDosModelosVazio, turnoRegistravel } from './modelos-inteligentes.js';
 import { analiseDoSeco, contarUmaVezPorTurno, fraseRepetidaRegistra, similaridade } from './frase-repetida.js';
 import { midiaNaoLidaLigada, respostaDeMidiaNaoLida } from './midia-nao-lida.js';
 import {
@@ -2347,14 +2347,28 @@ export async function buildAgentGraph(
       }
 
       // Modelos inteligentes (entrega A): só REGISTRA, em segundo plano, o que a resposta fez com os modelos (usou, escreveu livre havendo modelo, nenhum serviu). Nada muda no texto; falha nunca vira falha da resposta.
-      // Mesmos portões da frase repetida (nada sobre resposta fixa do código, passagem à equipe ou turno que marcou) e nunca na simulação (não grava no banco de verdade).
-      if (modelosEstado !== 'desligado' && !sim && !trava && !passouPorSinal && !candidatoNoTurno && !respostaFixa && !midiaFixa && repetidas.length === 0) {
+      // Mesmos portões da frase repetida (nada sobre resposta fixa do código, passagem à equipe ou turno que marcou), nunca na simulação (não grava no banco de verdade) e nunca quando o
+      // texto que sai é do código (`textoDoCodigo`: guardrail que reescreveu ou confirmação padronizada; ou o aviso do guardrail em laço): a linha é sobre a decisão da Sofia.
+      if (
+        modelosEstado !== 'desligado' &&
+        turnoRegistravel({
+          simulacao: Boolean(sim),
+          trava: Boolean(trava),
+          passouPorSinal: Boolean(passouPorSinal),
+          candidatoNoTurno: Boolean(candidatoNoTurno),
+          respostaFixa: Boolean(respostaFixa),
+          midiaFixa: Boolean(midiaFixa),
+          textoDoCodigo,
+          guardrailEmLaco: response.content === FALLBACK_LOOP_GUARDRAIL,
+          frasesRepetidas: repetidas.length,
+        })
+      ) {
         void registrarTurno({
           unit,
           leadId: leadIdDaConversa ?? (state.leadId || null),
           traceId: recorder.traceId,
           fala: userMessage ?? '',
-          resposta: response.content === FALLBACK_LOOP_GUARDRAIL ? FALLBACK_LOOP_GUARDRAIL : guard.text,
+          resposta: guard.text,
           turno: modelosDoTurno,
           estado: modelosEstado,
         });

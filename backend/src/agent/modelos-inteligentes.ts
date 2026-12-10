@@ -198,6 +198,27 @@ export async function ferramentasDosModelos(unit: UnidadeParaOCatalogo, leadId: 
 // ── o registro do turno ──────────────────────────────────────────────────────────────────────────────────────────────
 
 /**
+ * O turno só vira linha quando o texto que saiu foi DECISÃO da Sofia. Ficam de fora: o texto que o código pôs no lugar do dela (guardrail que reescreve, guardrail em laço que escala,
+ * confirmação padronizada), resposta ou mídia fixa, passagem à equipe, turno que marcou consulta, frase repetida e simulação. Gravados, esses turnos contariam como «a Sofia escreveu livre
+ * havendo modelo» um texto que ela não escreveu (medido na revisão: 52 de 6.027 turnos em 14 dias nas unidades com modelo).
+ */
+export function turnoRegistravel(a: {
+  simulacao: boolean;
+  trava: boolean;
+  passouPorSinal: boolean;
+  candidatoNoTurno: boolean;
+  respostaFixa: boolean;
+  midiaFixa: boolean;
+  textoDoCodigo: boolean;
+  guardrailEmLaco: boolean;
+  frasesRepetidas: number;
+}): boolean {
+  if (a.simulacao || a.trava || a.passouPorSinal || a.candidatoNoTurno) return false;
+  if (a.respostaFixa || a.midiaFixa || a.textoDoCodigo || a.guardrailEmLaco) return false;
+  return a.frasesRepetidas === 0;
+}
+
+/**
  * Depois que a resposta está pronta: compara com o catálogo e grava UMA linha por turno. Não grava (devolve null) quando não havia modelo disponível e a IA nem consultou: seria uma linha
  * por turno de clínica sem modelo, sem nada a dizer. Nunca lança.
  */

@@ -19,6 +19,7 @@ import {
   modelosInteligentesRegistra,
   registrarTurno,
   turnoDosModelosVazio,
+  turnoRegistravel,
   type DecisaoGravada,
   type Portas,
 } from './modelos-inteligentes.js';
@@ -41,10 +42,13 @@ function comChave<T>(valor: string | undefined, fn: () => T): T {
 }
 
 async function comChaveAsync<T>(fn: () => Promise<T>): Promise<T> {
+  const antes = process.env.MODELOS_INTELIGENTES_SLUGS;
   _esquecerOBancoParaTeste();
   try {
     return await fn();
   } finally {
+    if (antes === undefined) delete process.env.MODELOS_INTELIGENTES_SLUGS;
+    else process.env.MODELOS_INTELIGENTES_SLUGS = antes;
     _esquecerOBancoParaTeste();
   }
 }
@@ -288,4 +292,27 @@ test('registro: modelo da unidade no canal oficial com a janela fechada não con
 test('registro: o banco fora NUNCA vira falha da resposta', async () => {
   const e = portas({ falhaAoGravar: true });
   assert.equal(await registrarTurno({ unit: UNIT, leadId: 10, traceId: 't6', fala: 'tem cura?', resposta: 'Vamos agendar?', turno: turnoDosModelosVazio(), estado: 'seco', portas: e.portas }), null);
+});
+
+// O que a revisão achou: o turno em que o código trocou a resposta (guardrail, confirmação padronizada) era gravado como «a Sofia escreveu livre». A linha é só da decisão dela.
+const TURNO_DA_SOFIA = { simulacao: false, trava: false, passouPorSinal: false, candidatoNoTurno: false, respostaFixa: false, midiaFixa: false, textoDoCodigo: false, guardrailEmLaco: false, frasesRepetidas: 0 };
+
+test('registro: turno em que a Sofia escreveu a resposta que saiu é registrável', () => {
+  assert.equal(turnoRegistravel(TURNO_DA_SOFIA), true);
+});
+
+test('registro: texto do código no lugar do da Sofia NÃO vira linha (guardrail que reescreveu, confirmação padronizada, guardrail em laço)', () => {
+  assert.equal(turnoRegistravel({ ...TURNO_DA_SOFIA, textoDoCodigo: true }), false);
+  assert.equal(turnoRegistravel({ ...TURNO_DA_SOFIA, guardrailEmLaco: true }), false);
+  assert.equal(turnoRegistravel({ ...TURNO_DA_SOFIA, textoDoCodigo: true, guardrailEmLaco: true }), false);
+});
+
+test('registro: os portões que já existiam continuam fechando, um a um', () => {
+  assert.equal(turnoRegistravel({ ...TURNO_DA_SOFIA, simulacao: true }), false);
+  assert.equal(turnoRegistravel({ ...TURNO_DA_SOFIA, trava: true }), false);
+  assert.equal(turnoRegistravel({ ...TURNO_DA_SOFIA, passouPorSinal: true }), false);
+  assert.equal(turnoRegistravel({ ...TURNO_DA_SOFIA, candidatoNoTurno: true }), false);
+  assert.equal(turnoRegistravel({ ...TURNO_DA_SOFIA, respostaFixa: true }), false);
+  assert.equal(turnoRegistravel({ ...TURNO_DA_SOFIA, midiaFixa: true }), false);
+  assert.equal(turnoRegistravel({ ...TURNO_DA_SOFIA, frasesRepetidas: 1 }), false);
 });
