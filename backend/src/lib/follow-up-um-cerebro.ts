@@ -37,8 +37,8 @@ import { motivoDaRecusaAnterior } from './follow-up-um-cerebro-recusas.js';
  * O motivo da recusa anterior que o agente deve receber na nova tentativa — SÓ com a chave LIGADA. Desligada (ou em papel, onde o envio não muda) o prompt é o da main,
  * mesmo que ainda haja recusa guardada na memória (até 1 h depois de desligar).
  */
-export function motivoParaEvitar(slug: string, conversationId: string, indice: number): string | null {
-  return estadoDoPortaoDoFollowUp(slug) === 'ligado' ? motivoDaRecusaAnterior(conversationId, indice) : null;
+export function motivoParaEvitar(slug: string, conversationId: string, indice: number, agora: number = Date.now()): string | null {
+  return estadoDoPortaoDoFollowUp(slug) === 'ligado' ? motivoDaRecusaAnterior(conversationId, indice, agora) : null;
 }
 
 export const ID_FOLLOW_UP_UM_CEREBRO = 'follow-up-um-cerebro';

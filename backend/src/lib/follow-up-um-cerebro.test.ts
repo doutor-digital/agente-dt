@@ -38,6 +38,8 @@ const rede: UnidadeDaRede[] = [
   { id: '2', slug: 'doutor-hernia-balsas', cidade: 'Balsas/MA', kommoSubdomain: null, contaDoCrm: null, whatsapp: null, endereco: 'Avenida Central, 50, Balsas/MA' },
 ];
 const unit = { id: 'u1', slug: 'doutor-hernia-araguaina', spineTimezone: 'America/Araguaina' };
+// Relógio fixo: quem lê a recusa guardada (que vale 1 h a partir de AGORA) tem de ler com AGORA, não com o relógio de verdade,
+// senão o teste cai depois das 16:00 UTC de 10/12/2026 (foi o que aconteceu).
 const AGORA = new Date('2026-12-10T15:00:00Z');
 const ctx = (consulta: string | null = null, falasDoPaciente: string[] = []) => ({ slug: unit.slug, consulta, rede, agora: AGORA, falasDoPaciente });
 
@@ -283,15 +285,15 @@ test('degrau de PAGAMENTO sem consulta no vínculo: data, hora e dia do prazo n�
 test('a escada recomeça (o paciente escreveu: addMessage): a recusa antiga é esquecida — o degrau novo tem a nova tentativa e o «evitar» antigo some', async () => {
   const { d } = deps('ligado');
   await passar(DATA_INVENTADA, d, 'c7', 0);
-  assert.ok(motivoDaRecusaAnterior('c7', 0));
+  assert.ok(motivoDaRecusaAnterior('c7', 0, AGORA.getTime()));
   esquecerRecusasDaConversa('c7');
-  assert.equal(motivoDaRecusaAnterior('c7', 0), null);
+  assert.equal(motivoDaRecusaAnterior('c7', 0, AGORA.getTime()), null);
   const r = (await passar(DATA_INVENTADA, d, 'c7', 0)).aplicar;
   assert.equal(r.tipo === 'calar' && r.tentarDeNovo, true);
   // só a conversa que recomeçou é esquecida
   await passar(DATA_INVENTADA, d, 'c8', 0);
   esquecerRecusasDaConversa('c7');
-  assert.ok(motivoDaRecusaAnterior('c8', 0));
+  assert.ok(motivoDaRecusaAnterior('c8', 0, AGORA.getTime()));
 });
 
 // ── 5. a frase da nova tentativa depende do motivo e do tipo de escada ──────────────────────────────
@@ -324,20 +326,20 @@ test('a leitura do estado falhar também não para a régua', async () => {
 test('nova tentativa: o agente recebe o motivo da recusa anterior — só no LIGADO; desligada e papel não deixam rastro', async () => {
   await passar(DATA_INVENTADA, deps('desligado').d, 'c5', 0);
   await passar(DATA_INVENTADA, deps('seco').d, 'c5', 0);
-  assert.equal(motivoDaRecusaAnterior('c5', 0), null);
+  assert.equal(motivoDaRecusaAnterior('c5', 0, AGORA.getTime()), null);
   await passar(DATA_INVENTADA, deps('ligado').d, 'c5', 0);
-  const m = motivoDaRecusaAnterior('c5', 0);
+  const m = motivoDaRecusaAnterior('c5', 0, AGORA.getTime());
   assert.match(m ?? '', /^texto-recusado:/);
-  assert.equal(motivoDaRecusaAnterior('c5', 1), null);
+  assert.equal(motivoDaRecusaAnterior('c5', 1, AGORA.getTime()), null);
 });
 
 test('o paciente escreveu (addMessage, o ponto onde a escada volta ao degrau 0): a recusa da conversa é esquecida; fala da Sofia não esquece', async () => {
   await passar(DATA_INVENTADA, deps('ligado').d, 'c11', 0);
-  assert.ok(motivoDaRecusaAnterior('c11', 0));
+  assert.ok(motivoDaRecusaAnterior('c11', 0, AGORA.getTime()));
   await addMessage({ conversationId: 'c11', role: 'assistant', content: 'Oi!' });
-  assert.ok(motivoDaRecusaAnterior('c11', 0));
+  assert.ok(motivoDaRecusaAnterior('c11', 0, AGORA.getTime()));
   await addMessage({ conversationId: 'c11', role: 'user', content: 'Oi, tudo bem?' });
-  assert.equal(motivoDaRecusaAnterior('c11', 0), null);
+  assert.equal(motivoDaRecusaAnterior('c11', 0, AGORA.getTime()), null);
 });
 
 test('«há vaga» COM e SEM acento é afirmação de vaga (o \\b do JS não trata «á» como letra)', () => {
@@ -350,11 +352,11 @@ test('«há vaga» COM e SEM acento é afirmação de vaga (o \\b do JS não tra
 
 test('o «evitar» só vai ao agente com a chave LIGADA: desligada (ou em papel) com recusa guardada no mapa = prompt da main', async () => {
   await passar(DATA_INVENTADA, deps('ligado').d, 'c12', 0);
-  assert.ok(motivoDaRecusaAnterior('c12', 0)); // a recusa está guardada
+  assert.ok(motivoDaRecusaAnterior('c12', 0, AGORA.getTime())); // a recusa está guardada
   _esquecerOBancoParaTeste();
-  assert.equal(motivoParaEvitar(unit.slug, 'c12', 0), null); // desligada (o padrão)
+  assert.equal(motivoParaEvitar(unit.slug, 'c12', 0, AGORA.getTime()), null); // desligada (o padrão)
   _semearParaTeste([{ slug: unit.slug, automacao: 'follow-up-um-cerebro', estado: 'seco' }]);
-  assert.equal(motivoParaEvitar(unit.slug, 'c12', 0), null); // só no papel: o envio não muda
+  assert.equal(motivoParaEvitar(unit.slug, 'c12', 0, AGORA.getTime()), null); // só no papel: o envio não muda
   _semearParaTeste([{ slug: unit.slug, automacao: 'follow-up-um-cerebro', estado: 'ligado' }]);
-  assert.match(motivoParaEvitar(unit.slug, 'c12', 0) ?? '', /^texto-recusado:/);
+  assert.match(motivoParaEvitar(unit.slug, 'c12', 0, AGORA.getTime()) ?? '', /^texto-recusado:/);
 });
