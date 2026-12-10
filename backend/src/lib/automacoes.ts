@@ -2440,6 +2440,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     foraDasUnidades: UNIDADES_SEM_TRAVA_DE_REEMBOLSO,
   },
   {
+    id: 'modelos-inteligentes',
+    chave: 'MODELOS_INTELIGENTES_SLUGS',
+    nome: 'Modelos de mensagem consultados pela Sofia (e registrados)',
+    resumo: 'Onde há modelos de mensagem cadastrados, a Sofia os consulta antes de responder; o uso de cada um fica registrado.',
+    oQueFaz:
+      'A Sofia passa a CONSULTAR os modelos de mensagem da unidade (finalidade, quando usar, quando não usar) em vez de ler uma lista de gatilhos no prompt, e cada turno deixa uma linha no registro: usou o modelo, escreveu livre havendo modelo, consultou e nenhum servia, ou não havia modelo. «Só no papel» monta o catálogo e REGISTRA; não oferece a ferramenta e o prompt fica igual. «Ligado» oferece a ferramenta `consultar_modelos` e troca a lista de respostas prontas do prompt por uma linha curta. Nunca escreve no cadastro da Meta nem refaz a resposta.',
+    pegadinha:
+      'NASCE DESLIGADA: desligada, 0 leitura e 0 chamada a mais e o prompt é byte a byte o de sempre. O detector do seco usa o GATILHO cadastrado na fala do paciente como sinal de «havia modelo para isto» (só para medir; quem escolhe, quando ligado, é a IA pelo contexto), então ele conta a MAIS quando o gatilho aparece sem ser o assunto («valor» numa frase sobre outra coisa). Modelo sem finalidade cadastrada cai no mapa de padrões em código; o que nem ele cobre aparece como «SEM FINALIDADE» para a IA. Nesta versão a Sofia só ESCREVE a partir de modelo da unidade: modelo aprovado na Meta fica no catálogo mas o envio dele é de outra entrega. A tabela `modelo_decisoes` guarda ids e, só com a chave LIGADA, uma frase de situação escrita pela IA (número, e-mail e link são tirados; nome ou diagnóstico PODEM passar — resolver antes de ligar); em «Só no papel» essa frase fica vazia. Nunca guarda o texto da conversa. Turno em que o código trocou a resposta (guardrail, confirmação padronizada) não vira linha.',
+    risco: 'comportamento',
+    temSeco: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/agent/modelos-inteligentes.ts',
+  },
+  {
     id: 'webhook-exige-segredo',
     chave: 'WEBHOOK_EXIGE_SEGREDO_SLUGS',
     nome: 'Entradas de fora exigem prova (webhook do Kommo, Salesbot e widget)',

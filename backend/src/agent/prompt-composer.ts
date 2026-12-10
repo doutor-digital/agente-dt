@@ -81,7 +81,9 @@ import { automacaoLigada } from '../lib/automacoes-estado.js';
 import { roteiroDeConversaDaUnidade } from './roteiro-de-conversa.js';
 import { perfilDeEmojiDaUnidade, tirarEmojiNaoAutorizado } from './emoji-da-unidade.js';
 import { blocoOfertaDeRemarcar, oferecerNovoHorario } from '../lib/remarcar-oferta.js';
+import { ehTextoPadraoSemeado } from './prompt-padrao.js';
 import { jeitoDaConversa, renderConversaDireta, type JeitoDaConversa } from './conversa-direta.js';
+import { LINHA_DO_PROMPT } from './modelos-inteligentes.js';
 import { sorrisoColoridoLigado } from '../lib/carinha-antiga.js';
 import {
   FORMAS_NO_DIA,
@@ -1803,8 +1805,11 @@ function renderFollowUp(unit: Unit): string {
   ${msg ? `"${msg}"` : '"Sem pressão, fica à vontade. Te chamo daqui ${unit.followUpAfterHours}h pra ver se posso ajudar em algo, ok?"'}`);
 }
 
-function renderTemplates(templates: MessageTemplate[]): string {
+function renderTemplates(templates: MessageTemplate[], porFerramenta?: boolean): string {
   if (templates.length === 0) return '';
+  // Chave `modelos-inteligentes` LIGADA: a Sofia consulta os modelos pela ferramenta (agent/modelos-inteligentes.ts) e o prompt só avisa que eles existem. O grafo só pede isto
+  // quando a ferramenta FOI oferecida neste turno (`modelosPorFerramenta`): quem monta o prompt sem grafo (prévia do console, eval) e o turno em que a ferramenta não veio mantêm a lista de sempre.
+  if (porFerramenta) return LINHA_DO_PROMPT;
   const lines = templates.map((t, i) => {
     const kws = t.triggerKeywords.length ? `[gatilhos: ${t.triggerKeywords.join(', ')}]` : '[sem gatilho fixo]';
     return `${i + 1}. ${t.name} ${kws}\n   "${t.response.replace(/\n/g, ' ').slice(0, 280)}"`;
@@ -2229,6 +2234,8 @@ export interface ComposeInput {
   unit: Unit;
   agentConfigPrompt?: string;
   templates?: MessageTemplate[];
+  /** A ferramenta `consultar_modelos` foi oferecida neste turno: a lista de respostas prontas vira uma linha (chave `modelos-inteligentes` ligada). Ausente = a lista de sempre. */
+  modelosPorFerramenta?: boolean;
   flaggedExamples?: Array<{ content: string }>;
   knowledge?: Array<KnowledgeBaseEntry & { score: number }>;
   actions?: UnitAction[];
@@ -2270,7 +2277,7 @@ export interface ComposeInput {
   agora?: Date;
   /**
    * As ferramentas que o canal que vai ler o prompt TEM (o CRM/Chatwoot: `FERRAMENTAS_DO_CHATWOOT`). Ausente = canal sem restrição (o caminho do Kommo): o prompt é o de sempre.
-   * Com ela, o prompt não manda chamar o que o canal não tem (hoje: o título do lead em `<coleta_nome>` e na `conversa-direta`, os passos das regras da unidade e a ordem de resumo+pausa do sinal de alerta; o teste `prompt-canal-crm-ferramentas.test.ts` lista o que ainda cita).
+   * Com ela, o prompt não manda chamar o que o canal não tem (hoje: o título do lead em `<coleta_nome>` e na `conversa-direta`, os passos das regras da unidade e a ordem de resumo+pausa do sinal de alerta; o teste `prompt-canal-crm-ferramentas.test.ts` lista o que ainda cita). Também com ela, o texto PADRÃO semeado do AgentConfig não entra em `<instrucoes_extras>` (ver `escolherBase`).
    */
   ferramentasDoCanal?: ReadonlySet<string>;
 }
@@ -2874,15 +2881,24 @@ export function renderConversationContext(_leadId: number, telefone?: string | n
 export function escolherBase(
   unit: Unit,
   agentConfigPrompt: string | undefined,
+  ferramentasDoCanal?: ReadonlySet<string>,
 ): string | undefined {
   const daUnidade = unit.systemPrompt?.trim();
   const doConfig = agentConfigPrompt?.trim();
   const ligado = automacaoLigada(unit.slug, 'prompt-da-unidade', process.env.PROMPT_DA_UNIDADE_SLUGS);
 
+  // Canal com lista de ferramentas (o CRM/Chatwoot; o Kommo não passa): o texto PADRÃO do AgentConfig («agente de qualificação de leads do CRM Kommo»,
+  // «chame UMA tool (aplicar_tag, mover_etapa…)», «responda em UMA frase explicando o que fez») é escrito para o Kommo e manda o modelo narrar o que fez e
+  // chamar o que o canal não tem: no CRM ele não entra (o atual e a versão anterior, que 5 unidades têm salva). Só eles, e só por igualdade exata (depois do `trim`): o que a clínica escreveu no config entra como sempre.
+  // Também não entra o manual da unidade NO LUGAR dele: quem decide que o manual vale no CRM é a chave `prompt-da-unidade`, não o texto padrão ter saído.
+  const configPadraoNoCanal = ferramentasDoCanal !== undefined && ehTextoPadraoSemeado(doConfig);
+  if (configPadraoNoCanal && !ligado) return undefined;
+  const configDaClinica = configPadraoNoCanal ? undefined : doConfig;
+
   // Fora do piloto, nada muda. Dentro dele, o manual da unidade ganha — e se
   // ela não tiver manual nenhum, cai no config em vez de ficar sem instrução.
   // O manual e o config podem mandar "pronto-atendimento": a ressalva da rede vai na linha (ver sinal-de-alerta.ts).
-  const base = ligado ? daUnidade || doConfig || undefined : doConfig || daUnidade || undefined;
+  const base = ligado ? daUnidade || configDaClinica || undefined : configDaClinica || daUnidade || undefined;
   // Chave `nome-por-turno`: o manual também pode ter o nome escrito à mão; a unidade do turno diz qual vale agora. Sem nome aplicado, o texto passa intacto.
   return base === undefined ? undefined : reescreverNome(travarProntoSocorroPorLinha(base), nomeAplicadoNaUnidade(unit));
 }
@@ -2892,12 +2908,13 @@ export function composeFlattenedPrompt(input: ComposeInput): string {
     unit,
     agentConfigPrompt,
     templates = [],
+    modelosPorFerramenta,
     actions = [],
     globalActions = [],
     leadFieldRules = [],
   } = input;
 
-  const customBase = escolherBase(unit, agentConfigPrompt);
+  const customBase = escolherBase(unit, agentConfigPrompt, input.ferramentasDoCanal);
 
   const blocks: string[] = [];
   blocks.push(renderPersona(unit, input.redeDeUnidades));
@@ -2940,7 +2957,7 @@ export function composeFlattenedPrompt(input: ComposeInput): string {
   if (actionsBlock) blocks.push(actionsBlock);
   const leadFieldsBlock = renderLeadFieldRules(leadFieldRules, unit.slug);
   if (leadFieldsBlock) blocks.push(leadFieldsBlock);
-  const templatesBlock = renderTemplates(templates);
+  const templatesBlock = renderTemplates(templates, modelosPorFerramenta);
   if (templatesBlock) blocks.push(templatesBlock);
   const redeBlock = renderDoutorHernia(unit, input.redeDeUnidades);
   if (redeBlock) blocks.push(redeBlock);
@@ -2976,6 +2993,7 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
     unit,
     agentConfigPrompt,
     templates = [],
+    modelosPorFerramenta,
     flaggedExamples = [],
     knowledge = [],
     actions = [],
@@ -2991,7 +3009,7 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
     outraSofia = [],
   } = input;
 
-  const customBase = escolherBase(unit, agentConfigPrompt);
+  const customBase = escolherBase(unit, agentConfigPrompt, input.ferramentasDoCanal);
   const doHistorico = blocosDoHistorico(unit, input.historico, leadMemory?.facts as Record<string, unknown> | null | undefined, input.agora);
 
   if (unit.singlePromptMode) {
@@ -3132,7 +3150,7 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
   const leadFieldsBlock = renderLeadFieldRules(leadFieldRules, unit.slug);
   if (leadFieldsBlock) blocks.push(leadFieldsBlock);
 
-  const templatesBlock = renderTemplates(templates);
+  const templatesBlock = renderTemplates(templates, modelosPorFerramenta);
   if (templatesBlock) blocks.push(templatesBlock);
 
   // Depois das regras e modelos da unidade: o que ele diz sobre "Dra." e "avaliação" vale acima deles.
@@ -3192,6 +3210,7 @@ export function composeSystemPromptParts(input: ComposeInput): {
     unit,
     agentConfigPrompt,
     templates = [],
+    modelosPorFerramenta,
     flaggedExamples = [],
     knowledge = [],
     actions = [],
@@ -3208,7 +3227,7 @@ export function composeSystemPromptParts(input: ComposeInput): {
     userMessage,
   } = input;
 
-  const customBase = escolherBase(unit, agentConfigPrompt);
+  const customBase = escolherBase(unit, agentConfigPrompt, input.ferramentasDoCanal);
   const doHistorico = blocosDoHistorico(unit, input.historico, leadMemory?.facts as Record<string, unknown> | null | undefined, input.agora);
 
   // Estes três mudam POR UNIDADE, não por paciente: o calendário vira uma vez
@@ -3338,7 +3357,7 @@ export function composeSystemPromptParts(input: ComposeInput): {
   if (actionsBlock) cache.push(actionsBlock);
   const leadFieldsBlock = renderLeadFieldRules(leadFieldRules, unit.slug);
   if (leadFieldsBlock) cache.push(leadFieldsBlock);
-  const templatesBlock = renderTemplates(templates);
+  const templatesBlock = renderTemplates(templates, modelosPorFerramenta);
   if (templatesBlock) cache.push(templatesBlock);
   const flaggedBlock = renderFlaggedExamples(flaggedExamples);
   if (flaggedBlock) cache.push(flaggedBlock);
@@ -3383,6 +3402,8 @@ export async function composeSystemPromptForUnit(input: {
   aprendizadosExtras?: string[];
   /** O instante do turno (a hora que o bloco `<agora>` mostra, nas unidades com `hora-no-turno` ligada). Padrão: agora. */
   agora?: Date;
+  /** O grafo avisa que a ferramenta `consultar_modelos` foi oferecida neste turno (ver `ComposeInput.modelosPorFerramenta`). */
+  modelosPorFerramenta?: boolean;
   /** As ferramentas do canal (ver `ComposeInput.ferramentasDoCanal`): só o CRM passa. */
   ferramentasDoCanal?: ReadonlySet<string>;
 }): Promise<string> {
@@ -3412,6 +3433,8 @@ export async function composeSystemPromptPartsForUnit(input: {
   aprendizadosExtras?: string[];
   /** O instante do turno (a hora que o bloco `<agora>` mostra, nas unidades com `hora-no-turno` ligada). Padrão: agora. */
   agora?: Date;
+  /** O grafo avisa que a ferramenta `consultar_modelos` foi oferecida neste turno (ver `ComposeInput.modelosPorFerramenta`). */
+  modelosPorFerramenta?: boolean;
   /** As ferramentas do canal (ver `ComposeInput.ferramentasDoCanal`); o caminho do Kommo não passa. */
   ferramentasDoCanal?: ReadonlySet<string>;
 }): Promise<{ cacheable: string; dynamic: string }> {
@@ -3434,6 +3457,7 @@ async function loadComposeInput(input: {
   aprendizadosExtras?: string[];
   /** O instante do turno (a hora que o bloco `<agora>` mostra, nas unidades com `hora-no-turno` ligada). Padrão: agora. */
   agora?: Date;
+  modelosPorFerramenta?: boolean;
   /** As ferramentas do canal (ver `ComposeInput.ferramentasDoCanal`): só o CRM passa. */
   ferramentasDoCanal?: ReadonlySet<string>;
 }): Promise<ComposeInput> {
@@ -3612,6 +3636,7 @@ async function loadComposeInput(input: {
     ofertaDaCampanha,
     // O instante do turno que o grafo fixou (já vinha no `...input`; explícito para um refactor não perder)
     agora: input.agora,
+    modelosPorFerramenta: input.modelosPorFerramenta,
     // Só pergunta; quem escreve o texto é renderAgoraNoTurno, e só no bloco do turno
     horaNoTurno: automacaoLigada(input.unit.slug, 'hora-no-turno', process.env.HORA_NO_TURNO_SLUGS),
     // Só ligada (seco não): a madrugada do prompt só vira «boa noite» quando a troca de saída também vale na unidade
