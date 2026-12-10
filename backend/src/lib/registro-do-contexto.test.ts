@@ -456,6 +456,22 @@ test('a busca pelo telefone que falha fica visível para o registro (e quem não
 
 // ── o que o sênior reprovou: situação pelo que ENTROU, rejeição sem dono, WARN agrupado, caminho do webhook ───────────────────────────────
 
+test('confirmar() não apaga `nova_tentativa_deu_certo` (única prova de que a chave agiu), nem quando entrou com detalhe próprio nem quando virou «nada a dizer»', () => {
+  for (const entrou of [true, false]) {
+    const c = new ColetorDoContexto({ unitId: 'u1', slug: 's', canal: 'kommo' }, { banco: { contextoRegistro: { create: async () => undefined } } });
+    c.fonte('consulta_do_lead', { situacao: 'usada', quantidade: 1, detalhe: 'nova_tentativa_deu_certo' });
+    c.confirmar('consulta_do_lead', entrou, { detalheSeUsada: 'nao_confirmada', detalheSeVazia: 'substituida_pela_franquia' });
+    const f = (c.paraGravar().fontes as Array<Record<string, unknown>>).find((x) => x.fonte === 'consulta_do_lead');
+    assert.equal(f?.detalhe, 'nova_tentativa_deu_certo', `entrou=${entrou}`);
+    assert.equal(f?.situacao, entrou ? 'usada' : 'vazia');
+  }
+  // o que já valia segue valendo: sem o detalhe da chave, o detalhe da confirmação entra
+  const c2 = new ColetorDoContexto({ unitId: 'u1', slug: 's', canal: 'kommo' }, { banco: { contextoRegistro: { create: async () => undefined } } });
+  c2.fonte('consulta_do_lead', { situacao: 'usada', quantidade: 1 });
+  c2.confirmar('consulta_do_lead', true, { detalheSeUsada: 'nao_confirmada' });
+  assert.equal((c2.paraGravar().fontes as Array<Record<string, unknown>>).find((x) => x.fonte === 'consulta_do_lead')?.detalhe, 'nao_confirmada');
+});
+
 test('confirmar(): a situação sai do que entrou; «falhou», «cortada» e «desligada» não são mexidas; só vale a 1ª vez', () => {
   const c = new ColetorDoContexto(UNIDADE);
   c.fonte('licoes', { situacao: 'usada', quantidade: 3 });

@@ -4,6 +4,7 @@ import { comQuemVaiSerAtendido } from '../lib/nome-do-profissional.js';
 import { logger } from '../lib/logger.js';
 import { SpineService } from './spine.service.js';
 import type { SpineSchedule } from './spine.service.js';
+import { soltarFreioDaFonte } from '../lib/leitura-com-nova-tentativa.js';
 
 export type EstadoConsulta = 'confirmada' | 'cancelada' | 'nao_confirmada';
 
@@ -47,8 +48,16 @@ function podar(): void {
   }
 }
 
+/** Há resposta fresca em cache para este cartão (só leitura: não pergunta nada)? Serve à chave `falha-nao-e-silencio`: com resposta em cache não há falha a lembrar. */
+export function consultaEmCache(unitId: string, kommoLeadId: number): boolean {
+  const hit = cache.get(chave(unitId, kommoLeadId));
+  return !!hit && Date.now() - hit.em < TTL_MS;
+}
+
 export function esqueceConsulta(unitId: string, kommoLeadId: number): void {
   cache.delete(chave(unitId, kommoLeadId));
+  // chave `falha-nao-e-silencio`: a consulta mudou no meio do turno; o freio de uma falha anterior não pode esconder o que a ferramenta acabou de marcar
+  soltarFreioDaFonte(unitId, kommoLeadId, 'consulta_do_lead');
 }
 
 function hojeNaClinica(unit: Unit): string {

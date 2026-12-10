@@ -161,6 +161,18 @@ function anotarEstouroPeloTelefone(k: string, err: unknown): void {
   estouroDoTurnoPeloTelefone.set(k, Date.now());
 }
 
+/** A busca PELO TELEFONE deste cartão já tem resposta fresca em cache (inclusive «não achei»)? Só leitura. A resposta que chega depois do teto de um turno enche este cache: com ela à mão não há falha a avisar. */
+export function buscaPeloTelefoneEmCache(unitId: string, leadId: number): boolean {
+  const hit = cache.get(`${unitId}:${leadId}:tel`);
+  return !!hit && Date.now() - hit.em < TTL_MS;
+}
+
+/** Há resposta fresca da busca por NOME em cache para este cartão (só leitura: não pergunta nada)? Serve à chave `falha-nao-e-silencio`: com resposta em cache não há falha a lembrar. */
+export function franquiaEmCache(unitId: string, leadId: number): boolean {
+  const hit = cache.get(`${unitId}:${leadId}`);
+  return !!hit && Date.now() - hit.em < TTL_MS;
+}
+
 /** Erro da franquia: não é "não é paciente" — fica sem o bloco e NÃO entra no cache. */
 class FalhaDaFranquia extends Error {}
 
