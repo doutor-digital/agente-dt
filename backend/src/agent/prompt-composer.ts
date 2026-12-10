@@ -2671,13 +2671,14 @@ export function renderAvisoDeFalhaDeLeitura(falhas: readonly string[] | null | u
 }
 
 /**
- * As fontes que de fato vão para o aviso: a etapa sai quando a consulta já está no prompt por outro caminho (`consultaNoPrompt`, avaliada só se a etapa falhou).
+ * As fontes que de fato vão para o aviso: as linhas que falam de CONSULTA (`agenda` e `etapa`) saem quando a consulta, a ficha na franquia ou o cadastro pelo telefone já
+ * está no prompt por outro caminho (`consultaNoPrompt`, avaliada só se alguma delas falhou): o aviso «não afirme nem negue» contradiria o bloco confirmado.
  * Qualquer erro ao decidir mantém a lista inteira (o aviso a mais é o lado seguro).
  */
 export function falhasQueAvisam(falhas: readonly FonteComAviso[], consultaNoPrompt: () => boolean): FonteComAviso[] {
-  if (!falhas.includes('etapa')) return [...falhas];
+  if (!falhas.includes('etapa') && !falhas.includes('agenda')) return [...falhas];
   try {
-    return consultaNoPrompt() ? falhas.filter((f) => f !== 'etapa') : [...falhas];
+    return consultaNoPrompt() ? falhas.filter((f) => f !== 'etapa' && f !== 'agenda') : [...falhas];
   } catch {
     return [...falhas];
   }
@@ -3799,8 +3800,8 @@ async function loadComposeInput(input: {
     }
   }
 
-  // Chave `falha-nao-e-silencio`: o aviso da ETAPA fala de «já tem consulta»; se a consulta, a ficha na franquia ou o cadastro pelo telefone ENTROU no prompt, o aviso
-  // contradiria o bloco confirmado («use sempre o horário acima» × «não afirme nem negue»), então a etapa fica fora do aviso (o registro segue dizendo que ela falhou).
+  // Chave `falha-nao-e-silencio`: os avisos da AGENDA e da ETAPA falam de «tem consulta»; se a consulta, a ficha na franquia ou o cadastro pelo telefone ENTROU no prompt, o aviso
+  // contradiria o bloco confirmado («use sempre o horário acima» × «não afirme nem negue»), então essas linhas ficam fora do aviso (o registro segue dizendo que a fonte falhou).
   const falhasDeLeitura = falhasQueAvisam(nt?.fontesComAviso() ?? [], () => {
     const agoraLocal = agoraLocalISO(fusoDaUnidade(unitDoTurno), input.agora);
     return renderConsultaMarcada(consulta, agoraLocal, pacienteFranquia, tratamentoDaUnidade(unitDoTurno)) !== '' || renderCadastroPeloTelefone(cadastroPeloTelefone) !== '';

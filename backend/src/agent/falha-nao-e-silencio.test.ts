@@ -57,6 +57,10 @@ interface Roteiro {
   temConsulta: boolean;
   /** a ficha do paciente na franquia veio, mas sem nada a dizer (sem consulta, sem tratamento, sem atendimento) */
   franquiaVazia?: boolean;
+  /** a consulta do cartão está cancelada na franquia (consulta «vencida»: a franquia é perguntada mesmo com a consulta lida) */
+  consultaCancelada?: boolean;
+  /** a ficha da franquia traz uma consulta futura (20/12/2026 às 10:00) */
+  franquiaComProxima?: boolean;
 }
 const chamadas = { memoria: 0, consulta: 0, etapa: 0, franquia: 0 };
 const proximo = (lista: Passo[], que: keyof typeof chamadas): Passo => {
@@ -96,7 +100,7 @@ function instalar(r: Roteiro): void {
   };
   mock.method(SpineService, 'searchSchedules', async () => ({
     ok: true,
-    data: { schedules: [{ idSchedule: 777, idStatus: SPINE_STATUS.AGENDADO, dayLocal: '2026-12-20', timeLocal: '10:00', physicalTherapist: null, clientName: 'Paciente Inventado' }] },
+    data: { schedules: [{ idSchedule: 777, idStatus: r.consultaCancelada ? SPINE_STATUS.DESMARCADO : SPINE_STATUS.AGENDADO, dayLocal: '2026-12-20', timeLocal: '10:00', physicalTherapist: null, clientName: 'Paciente Inventado' }] },
   }));
   // etapa do cartão (Kommo)
   mock.method(KommoClient.prototype, 'getLead', async () => {
@@ -117,6 +121,9 @@ function instalar(r: Roteiro): void {
     if (p === 'erro') return { ok: false, error: 'franquia fora do ar' };
     if (p === 'pendura') return new Promise(() => undefined);
     if (r.franquiaVazia) return { ok: true, data: { client: { schedules: [], treatments: [] } } };
+    if (r.franquiaComProxima) {
+      return { ok: true, data: { client: { schedules: [{ idSchedule: 9, idTreatment: null, idStatus: SPINE_STATUS.AGENDADO, statusName: null, clientName: 'Paciente Inventado', categoryName: 'AVALIACAO', physicalTherapist: null, dateAttendanceUtc: null, dateAttendanceLocal: '2026-12-20T10:00:00', dayLocal: '2026-12-20', timeLocal: '10:00', isBusy: true, requiresManualValidation: false }], treatments: [] } } };
+    }
     return {
       ok: true,
       data: {
@@ -688,11 +695,61 @@ test('aviso x cadastro pelo telefone: etapa falha e o cadastro pelo telefone ent
   assert.ok(!p.dynamic.includes(AVISO_POR_FONTE.etapa));
 });
 
+// ── a grade: fontes que falham × o que entrou no prompt ────────────────────────────────────────────
+
+type Falha = 'agenda' | 'etapa' | 'agenda+etapa';
+type Entrou = 'consulta' | 'ficha' | 'telefone' | 'nada';
+const MARCA_DO_DADO: Record<Exclude<Entrou, 'nada'>, RegExp> = {
+  consulta: /Consulta CONFIRMADA agora/,
+  ficha: /Próximo agendamento/,
+  telefone: /^<cadastro_pelo_telefone>$/m,
+};
+/** Monta o turno em que as fontes de `falha` falham e `entrou` chega ao prompt por outro caminho; `null` = combinação que não existe (a leitura que falhou é a que traria o dado). */
+function cenarioDaGrade(falha: Falha, entrou: Entrou): Partial<Roteiro> | null {
+  const agendaFalha = falha !== 'etapa';
+  const etapaFalha = falha !== 'agenda';
+  const base: Partial<Roteiro> = { consulta: [agendaFalha ? 'erro' : 'ok'], etapa: [etapaFalha ? 'erro' : 'ok'] };
+  switch (entrou) {
+    case 'nada': return { ...base, agendado: false, temConsulta: false };
+    // a consulta do cartão só chega ao prompt se a leitura dela não falhou
+    case 'consulta': return agendaFalha ? null : { ...base, agendado: true, temConsulta: true };
+    // a franquia é perguntada se a consulta foi lida e está vencida, ou se não há consulta e a etapa diz «agendado»; sem nenhuma das duas, não é perguntada
+    case 'ficha':
+      if (agendaFalha) return etapaFalha ? null : { ...base, agendado: true, temConsulta: false, franquiaComProxima: true };
+      return { ...base, agendado: true, temConsulta: true, consultaCancelada: true, franquiaComProxima: true };
+    case 'telefone': return { ...base, agendado: false, temConsulta: false, franquia: ['ok'] };
+  }
+}
+
+for (const falha of ['agenda', 'etapa', 'agenda+etapa'] as const) {
+  for (const entrou of ['consulta', 'ficha', 'telefone', 'nada'] as const) {
+    const cenario = cenarioDaGrade(falha, entrou);
+    if (!cenario) continue;
+    const avisosEsperados = (entrou === 'nada' ? (falha === 'agenda+etapa' ? ['agenda', 'etapa'] : [falha]) : []) as Array<'agenda' | 'etapa'>;
+    test(`grade: ${falha} falha(m) e ${entrou === 'nada' ? 'NADA entrou no prompt (controle)' : `${entrou} entrou no prompt`} = ${entrou === 'nada' ? 'o aviso aparece' : 'o dado aparece e o aviso daquela fonte NÃO'}`, async () => {
+      if (entrou === 'telefone') ligarComBuscaPeloTelefone();
+      else ligar();
+      instalar(roteiro(cenario));
+      if (entrou === 'telefone') instalarIndiceDeTelefones();
+      const p = await composeSystemPromptPartsForUnit({ unit: unidade(), leadId: novoCartao(), userMessage: 'minha consulta está confirmada?', agora: AGORA, coletor: coletorFalso() });
+      if (entrou !== 'nada') assert.ok(MARCA_DO_DADO[entrou].test(p.dynamic), 'o dado entrou no prompt');
+      for (const f of ['agenda', 'etapa'] as const) {
+        const deveAvisar = avisosEsperados.includes(f);
+        assert.equal(p.dynamic.includes(AVISO_POR_FONTE[f]), deveAvisar, `aviso da ${f}: ${deveAvisar ? 'tem de aparecer' : 'não pode aparecer'}`);
+      }
+      if (entrou !== 'nada') assert.ok(!p.dynamic.includes('leitura_que_falhou'), 'nada mais falhou: sem bloco de aviso');
+    });
+  }
+}
+
 test('aviso x consulta (decisão pura): a mesma função que o compositor usa tira só a etapa, e só quando a consulta está no prompt por qualquer caminho (consulta, ficha na franquia ou telefone)', () => {
   assert.deepEqual(falhasQueAvisam(['etapa', 'memoria'], () => true), ['memoria']);
   assert.deepEqual(falhasQueAvisam(['etapa', 'memoria'], () => false), ['etapa', 'memoria']);
   assert.deepEqual(falhasQueAvisam(['memoria'], () => { throw new Error('não deveria nem ser perguntado'); }), ['memoria']);
   assert.deepEqual(falhasQueAvisam(['etapa'], () => { throw new Error('x'); }), ['etapa'], 'na dúvida, o aviso fica');
+  assert.deepEqual(falhasQueAvisam(['agenda', 'etapa', 'memoria', 'paciente_na_franquia'], () => true), ['memoria', 'paciente_na_franquia'], 'a agenda sai junto com a etapa');
+  assert.deepEqual(falhasQueAvisam(['agenda'], () => { throw new Error('x'); }), ['agenda'], 'na dúvida, o aviso da agenda fica');
+  assert.deepEqual(falhasQueAvisam(['agenda'], () => false), ['agenda']);
 });
 
 // ── a ferramenta mudou o dado no meio do turno: o freio daquela fonte é solto ─────────────────────────
