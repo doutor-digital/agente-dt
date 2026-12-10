@@ -40,10 +40,11 @@ export const MAXIMO_PADRAO = 150;
  */
 export const JANELA_SEM_REPETIR_DIAS = 30;
 /**
- * A chave do filtro. Resgate (A, B, C) é UMA classe só: quem esteve como A e hoje é B é a mesma pessoa a recuperar (229 casos em 9 listas). CONF e FALTOU são classes À PARTE, porque
- * o fato é novo: quem foi lembrado do resgate e depois marcou (CONF), ou foi CONF e faltou (FALTOU), não pode ser calado por ter estado na lista antes (21 casos nas mesmas 9 listas).
+ * A chave do filtro. Resgate (A, B, C) é UMA classe só, pelo `k`: quem esteve como A e hoje é B é a mesma pessoa a recuperar (229 casos em 9 listas). CONF e FALTOU são classes À PARTE
+ * e levam a CONSULTA (`ag`) na chave: o fato é novo quando a consulta é outra. Quem foi lembrado do resgate e depois marcou (CONF), quem confirmou uma consulta e marcou OUTRA dentro da
+ * janela, quem foi CONF e faltou, e a 2ª falta (outro `ag`) entram de novo; só a MESMA consulta (mesmo `ag`) repetida fica de fora.
  */
-export const chaveDaJanela = (k: string, g: string | null | undefined): string => `${g === 'CONF' || g === 'FALTOU' ? g : 'R'}:${k}`;
+export const chaveDaJanela = (k: string, g: string | null | undefined, ag?: string | null): string => (g === 'CONF' || g === 'FALTOU' ? `${g}:${k}:${ag ?? ''}` : `R:${k}`);
 /** Um corpo maior que isto não vai ao RH (o painel carrega a linha inteira): corta o fim da lista. */
 export const TAMANHO_MAXIMO_DO_CORPO = 60_000; // em bytes
 
@@ -381,19 +382,26 @@ export function montarLista(e: EntradaDaMontagem): { corpo: CorpoDaLista; contag
       descartes.bloqueado++;
       continue;
     }
-    // já esteve nesta lista, do mesmo tipo (resgate, CONF ou FALTOU), dentro da janela: fica de fora (antes do teto, para quem é novo ocupar a vaga)
-    if (jaListados.has(chaveDaJanela(c.k, ORIGENS[c.origem].g))) {
-      jaListadosFora++;
-      continue;
-    }
     const g = ORIGENS[c.origem].g;
+    // já esteve nesta lista, do mesmo tipo (resgate, CONF ou FALTOU) e, no CONF e no FALTOU, para a MESMA consulta, dentro da janela: fica de fora (antes do teto, para quem é novo ocupar a vaga)
     if (g !== 'CONF' && g !== 'FALTOU') {
+      if (jaListados.has(chaveDaJanela(c.k, g))) {
+        jaListadosFora++;
+        continue;
+      }
       preparados.push({ c });
       continue;
     }
     const d = decidirDaFranquia(c.origem, c.agenda, { agoraLocal, hojeLocal, confDias });
-    if (d.ok) preparados.push({ c, ag: d.ag, ...(d.df ? { df: d.df } : {}) });
-    else descartes[d.descarte]++;
+    if (!d.ok) {
+      descartes[d.descarte]++;
+      continue;
+    }
+    if (jaListados.has(chaveDaJanela(c.k, g, d.ag))) {
+      jaListadosFora++;
+      continue;
+    }
+    preparados.push({ c, ag: d.ag, ...(d.df ? { df: d.df } : {}) });
   }
 
   const ordenados = [...preparados].sort((a, b) => {
@@ -481,7 +489,7 @@ function auditar(itens: ReadonlyArray<{ lead: LeadDaLista; p: Preparado }>, agor
     if (agValido(l.ag) && Math.abs(diasEntre(hojeLocal, l.ag.slice(0, 10))) > AG_LIMITE_DIAS) a.agMaisDe120Dias++;
     if (l.g === 'CONF' && (!agValido(l.ag) || l.ag <= agoraLocal)) a.confPassada++;
     if (p.c.naoChamar) a.bloqueadosNaLista++;
-    if (jaListados.has(chaveDaJanela(l.k, l.g))) a.jaListadosNaLista++;
+    if (jaListados.has(chaveDaJanela(l.k, l.g, l.ag))) a.jaListadosNaLista++;
     if (l.g === 'FALTOU' && l.ag && l.df && p.c.agenda && voltouDepoisDaFalta(p.c.agenda, { ...(ultimaFalta(p.c.agenda, agoraLocal).falta ?? { idSchedule: null, categoria: null }), ag: l.ag, df: l.df })) a.faltouDeQuemVoltou++;
     // a mesma régua da montagem: sem primeiro nome não há como dizer «mesma pessoa» (duas famílias sem nome no mesmo número não são repetição)
     const nome1 = primeiroNomeNormalizado(p.c.nome);

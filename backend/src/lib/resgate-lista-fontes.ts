@@ -31,7 +31,7 @@ import { ETAPA, type Funil } from './franquia-move.js';
 import type { Funis } from './franquia-sync-worker.js';
 import { epochDoValor, valorDoCampo } from './ponte-fila.js';
 import { contatoPrincipal, cartaoMostraConsulta, pessoaDoCartao, porQueNaoTocar, type MotivosNativos } from './rotina-nucleo.js';
-import { CONF_DIAS_PADRAO, ORIGENS, chaveDoTelefone, decidirDaFranquia, relogioDaUnidade, temHorarioFuturoMarcado, telefoneDaLista, variantesDoTelefone, type AgendamentoDaPessoa, type Candidato, type Origem } from './resgate-lista.js';
+import { CONF_DIAS_PADRAO, ORIGENS, chaveDaJanela, chaveDoTelefone, decidirDaFranquia, relogioDaUnidade, temHorarioFuturoMarcado, telefoneDaLista, variantesDoTelefone, type AgendamentoDaPessoa, type Candidato, type Origem } from './resgate-lista.js';
 
 const DIA_S = 86_400;
 const ID_PERDIDO = 143;
@@ -91,6 +91,11 @@ export interface EntradaDaColeta {
   maximoConf?: number;
   /** o fuso da unidade (o do `ag` e do «já passou»); sem ele, `tz` */
   tzDaUnidade?: string;
+  /**
+   * `chaveDaJanela` de quem já esteve na lista desta unidade na janela. Quem está aqui NÃO gasta vaga nem leitura (Kommo, franquia): a coleta corta o resgate no teto ANTES de a lista
+   * ser montada, e sem isto as vagas iam para quem o filtro da lista tira depois, deixando a gente nova de fora. CONF e FALTOU só são conhecidos depois de lida a agenda (a chave leva a consulta).
+   */
+  jaListados?: ReadonlySet<string>;
   /** quanto esperar uma leitura de cadastro na franquia (padrão 20 s) e quanto tempo a unidade pode gastar lendo agendas (padrão 10 min): passou, o disjuntor abre */
   timeoutFranquiaMs?: number;
   orcamentoFranquiaMs?: number;
@@ -476,6 +481,14 @@ async function escolherQuemFica(
     return false;
   };
   const noLote = new Set<string>();
+  const jaListados = e.jaListados ?? new Set<string>();
+  /** CONF/FALTOU admitido pela franquia cuja MESMA consulta já esteve na lista: fica de fora sem gastar vaga (a pessoa segue «tomada», para o outro cartão dela não entrar no lugar) */
+  const mesmaConsultaJaListada = (i: DoCartao): boolean => {
+    const franq = daFranquia.get(i.lead.id);
+    if (!franq || jaListados.size === 0) return false;
+    const d = decidirDaFranquia(i.origem, franq.agenda, { ...relogio, confDias });
+    return d.ok && jaListados.has(chaveDaJanela(String(i.lead.id), ORIGENS[i.origem].g, d.ag));
+  };
 
   // sem a trava (CONF/FALTOU não vão ao RH) só o resgate pede vaga: o laço não segue por causa do CONF
   while (proximo < ordenados.length && ((contaVaga && nConf < vagasConf) || nResgate < vagasResgate) && tentados < freio) {
@@ -487,6 +500,13 @@ async function escolherQuemFica(
     const recusados = new Set<number>();
     noLote.clear();
     for (const i of lote) {
+      // resgate (A, B, C) que já esteve na lista: não gasta vaga nem leitura. A pessoa segue «tomada» (o outro cartão dela não entra no lugar: seria a mesma pessoa de novo)
+      if (!ehConfOuFaltou(i) && jaListados.has(chaveDaJanela(String(i.lead.id), ORIGENS[i.origem].g))) {
+        marca(i, 'ja-esteve-na-lista');
+        pessoas.add(pessoaDoCartao(i.lead));
+        recusados.add(i.lead.id);
+        continue;
+      }
       if (cheio(i)) {
         marca(i, 'alem-do-teto');
         recusados.add(i.lead.id);
@@ -503,6 +523,13 @@ async function escolherQuemFica(
         continue;
       }
       if (ehConfOuFaltou(i) && (await veredito(i)) !== 'admitido') {
+        recusados.add(i.lead.id);
+        continue;
+      }
+      if (ehConfOuFaltou(i) && mesmaConsultaJaListada(i)) {
+        marca(i, 'ja-esteve-na-lista');
+        if (contaVaga || ehConf(i)) pessoas.add(pessoaDoCartao(i.lead));
+        if (ehConf(i)) vereditos.set(i.lead.id, 'bloqueia'); // a consulta está marcada, só não é desta lista: segura os outros cartões da pessoa
         recusados.add(i.lead.id);
         continue;
       }
@@ -680,7 +707,11 @@ async function doFranquia(e: EntradaDaColeta, franquia: FranquiaDaLista, motivos
     .sort((a, b) => (a.dia < b.dia ? 1 : a.dia > b.dia ? -1 : 0) || (a.t.idClient as number) - (b.t.idClient as number));
   // uma pessoa com dois tratamentos «não iniciado» gasta UMA vaga (o mais recente)
   const vistos = new Set<number>();
-  const unicos = candidatos.filter((x) => (vistos.has(x.t.idClient as number) ? false : (vistos.add(x.t.idClient as number), true)));
+  const todosUnicos = candidatos.filter((x) => (vistos.has(x.t.idClient as number) ? false : (vistos.add(x.t.idClient as number), true)));
+  // quem já esteve na lista na janela não gasta conferência (cadastro + Kommo) nem vaga dos TRATAMENTOS_CONFERIDOS: a vaga é de gente nova
+  const jaListados = e.jaListados ?? new Set<string>();
+  const unicos = todosUnicos.filter((x) => !jaListados.has(chaveDaJanela(`crm:${x.t.idClient}`, ORIGENS['fechou-nao-iniciou'].g)));
+  if (unicos.length < todosUnicos.length) conta(coleta.fora, 'ja-esteve-na-lista', todosUnicos.length - unicos.length);
   const pendentes = unicos.slice(0, TRATAMENTOS_CONFERIDOS);
   if (unicos.length > pendentes.length) coleta.fora['alem-do-teto-franquia'] = unicos.length - pendentes.length;
   const pausa = e.pausaMs ?? PAUSA_MS;
