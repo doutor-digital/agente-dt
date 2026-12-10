@@ -1,5 +1,5 @@
 -- Registro da montagem de contexto (Context Engine, 1ª entrega): uma linha por turno respondido da Sofia, SEM texto de paciente.
--- Só aditivo: tabela nova e UMA coluna nula em llm_calls (sem default, sem índice, sem chave estrangeira: não reescreve nem trava a tabela grande).
+-- Só aditivo. Esta migration cria a tabela nova (e a chave estrangeira para units); a coluna nula em llm_calls vem na migration seguinte, 20261210120100_llm_calls_contexto_registro_id, separada de propósito (ver lá).
 -- Nasce vazia; só se grava com a automação `registro-do-contexto` ligada (nasce desligada).
 CREATE TABLE IF NOT EXISTS "contexto_registros" (
     "id" TEXT NOT NULL,
@@ -29,16 +29,28 @@ CREATE INDEX IF NOT EXISTS "contexto_registros_unit_id_thread_id_idx" ON "contex
 CREATE INDEX IF NOT EXISTS "contexto_registros_conversa_idx" ON "contexto_registros"("unit_id", "conta_chatwoot", "conversa_chatwoot");
 CREATE INDEX IF NOT EXISTS "contexto_registros_trace_id_idx" ON "contexto_registros"("trace_id");
 
--- Os dois comandos abaixo pedem trava em tabela que JÁ existe e está em uso (units: a FK; llm_calls: a coluna). Se uma transação longa estiver segurando
--- uma delas, o ALTER entra na fila e TODA leitura/gravação nova na tabela fica atrás dele (llm_calls recebe uma linha por chamada ao modelo).
--- Com lock_timeout curto, ele desiste em vez de formar fila: a migration falha e o `migrate deploy` do boot sai com erro (o contêiner antigo segue servindo;
--- depois de `prisma migrate resolve --rolled-back 20261210120000_contexto_registros` o deploy tenta de novo, e o script é idempotente).
-SET lock_timeout = '5s';
-
-DO $$ BEGIN
-  ALTER TABLE "contexto_registros" ADD CONSTRAINT "contexto_registros_unit_id_fkey" FOREIGN KEY ("unit_id") REFERENCES "units"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-EXCEPTION WHEN duplicate_object THEN NULL; END $$;
-
-ALTER TABLE "llm_calls" ADD COLUMN IF NOT EXISTS "contexto_registro_id" TEXT;
-
-RESET lock_timeout;
+-- A chave estrangeira pede trava (SHARE ROW EXCLUSIVE) em `units`, que já existe e está em uso. Se uma transação longa a estiver segurando, o ALTER entra na fila.
+-- Em vez de esperar sem limite (fila atrás dele) ou desistir (a migration falharia e, a partir daí, QUALQUER boot pararia em P3009, inclusive o da imagem antiga),
+-- tenta de novo DENTRO da migration: até 12 tentativas, cada uma esperando no máximo 2 s a trava (SET LOCAL lock_timeout) e dormindo 3 s entre elas (~1 min no total).
+-- Cada tentativa é uma subtransação (BEGIN ... EXCEPTION): ao falhar ela é desfeita e solta a trava, então NADA fica segurado enquanto o laço dorme (a única trava
+-- que a transação da migration segura durante o sono é a da tabela nova contexto_registros, que ninguém usa ainda).
+-- Se as 12 tentativas acabarem (transação com mais de ~1 min segurando `units`): a migration falha, nada é aplicado (tudo é uma transação) e o `migrate deploy`
+-- sai com erro; o banco volta a como estava e a linha desta migration em _prisma_migrations fica «falhada» (finished_at nulo) — aí o boot seguinte para em P3009 até
+-- alguém rodar:  pnpm exec prisma migrate resolve --rolled-back 20261210120000_contexto_registros  (o script é idempotente; depois o `migrate deploy` aplica sozinho).
+DO $$
+DECLARE tentativa integer := 0;
+BEGIN
+  LOOP
+    tentativa := tentativa + 1;
+    BEGIN
+      SET LOCAL lock_timeout = '2s';
+      ALTER TABLE "contexto_registros" ADD CONSTRAINT "contexto_registros_unit_id_fkey" FOREIGN KEY ("unit_id") REFERENCES "units"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+      EXIT;
+    EXCEPTION
+      WHEN duplicate_object THEN EXIT;
+      WHEN lock_not_available THEN
+        IF tentativa >= 12 THEN RAISE; END IF;
+        PERFORM pg_sleep(3);
+    END;
+  END LOOP;
+END $$;

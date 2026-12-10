@@ -281,9 +281,10 @@ test('Atende com teto de falas atingido: «cortada», com o total antes do corte
   assert.ok(falas.quantidade <= 24 && falas.quantidade > 0, `enviadas ${falas.quantidade}`);
   const lidas = fonteDe(linha, 'chatwoot_mensagens_lidas');
   assert.equal(lidas.quantidade, 61);
-  assert.equal(lidas.situacao, 'cortada');
-  assert.equal(lidas.detalhe, 'pagina_cheia');
-  assert.deepEqual(linha.faltas.sort(), ['chatwoot_falas', 'chatwoot_mensagens_lidas']);
+  // página cheia do Chatwoot não prova corte: «usada» com o aviso de que pode haver mais, e NÃO é falta (a falta provada é a das falas, pelo teto)
+  assert.equal(lidas.situacao, 'usada');
+  assert.equal(lidas.detalhe, 'pode_haver_mais');
+  assert.deepEqual(linha.faltas, ['chatwoot_falas']);
   assert.equal(linha.canal, 'chatwoot');
   assert.equal(linha.conversaChatwoot, 12);
   assert.equal(linha.contaChatwoot, 7);
@@ -467,6 +468,10 @@ test('confirmar(): a situação sai do que entrou; «falhou», «cortada» e «d
   assert.equal(fonteDe(c.paraGravar(), 'memoria_do_lead').situacao, 'usada');
   assert.equal(fonteDe(c.paraGravar(), 'memoria_do_lead').quantidade, 1);
 
+  // fonte que JÁ veio vazia da leitura continua como veio: «nada a dizer» é só para a que a leitura trouxe e o render não usou
+  c.fonte('conversa_com_outra_sofia', { situacao: 'vazia', quantidade: 0 });
+  c.confirmar('conversa_com_outra_sofia', false);
+  assert.equal(fonteDe(c.paraGravar(), 'conversa_com_outra_sofia').detalhe, null);
   c.fonte('etapa_do_cartao', { situacao: 'falhou' });
   c.confirmar('etapa_do_cartao', false);
   c.fonte('historico_do_checkpoint', { situacao: 'cortada', quantidade: 40, total: 70, detalhe: 'poda_do_historico' });

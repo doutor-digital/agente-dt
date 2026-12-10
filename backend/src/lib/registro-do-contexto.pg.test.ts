@@ -160,10 +160,17 @@ test('grava de verdade, lê por unidade e período, isola uma unidade da outra, 
   // o detalhe: Kommo pelo trace, Atende pela coluna nova
   const dk = await detalheDoRegistro(banco, k.id);
   assert.equal(dk!.chamadas.length, 2);
+  assert.equal(dk!.ligacao, 'trace_id');
   assert.ok(dk!.chamadas.every((c) => c.model === 'modelo-inventado' && c.costUsd === 0.01));
   assert.ok(!('requestBody' in dk!.chamadas[0]!), 'o texto das mensagens não vem no detalhe');
   const da = await detalheDoRegistro(banco, at.id);
   assert.equal(da!.chamadas.length, 2, 'só as chamadas da unidade B com o id do registro');
+  assert.equal(da!.ligacao, 'contexto_registro_id');
+  // linha do Kommo SEM trace: não há por onde ligar, e o `[]` não pode passar por «nenhuma chamada»
+  const semTrace = new ColetorDoContexto({ unitId: unidadeA.id, slug: unidadeA.slug, canal: 'kommo', threadId: 'unit-ctx-a-lead-999', traceId: null });
+  await semTrace.gravar();
+  const ds = await detalheDoRegistro(banco, semTrace.id);
+  assert.deepEqual([ds!.ligacao, ds!.chamadas.length], ['indisponivel_sem_trace_id', 0]);
   assert.equal(fonte(da!.registro, 'chatwoot_falas')!.detalhe, 'teto_de_falas');
   assert.equal(await detalheDoRegistro(banco, 'nao-existe'), null);
 });
@@ -370,6 +377,57 @@ test('a situação sai do que ENTROU no prompt: paciente da franquia sem nada a 
     assert.equal(fonte(outro, 'etapa_do_cartao')!.situacao, 'vazia');
   } finally {
     mock.restoreAll();
+  }
+});
+
+test('busca pelo telefone: rodou e estourou o tempo = «falhou/tempo_esgotado»; rodou e não achou = «vazia» sem «nao_consultada»; franquia sem token = «desligada»', { skip: PULAR }, async (ctx) => {
+  if (pular(ctx)) return;
+  const { mock } = await import('node:test');
+  const { composeSystemPromptPartsForUnit } = await import('../agent/prompt-composer.js');
+  const { ColetorDoContexto } = await import('./registro-do-contexto.js');
+  const { _semearParaTeste } = await import('./automacoes-estado.js');
+  const { armazemPadrao } = await import('./franquia-indice-telefones.js');
+  const { KommoClient } = await import('../services/kommo.service.js');
+  const u = await prisma.unit.create({
+    data: { slug: 'ctx-f', name: 'Clínica F', kommoSubdomain: 'conta-f', kommoAccessToken: 'token-inventado', spineEnabled: true, spineToken: 'token-spine-inventado' },
+  });
+  const semToken = await prisma.unit.create({ data: { slug: 'ctx-g', name: 'Clínica G', kommoSubdomain: 'conta-g', kommoAccessToken: 'token-inventado', spineEnabled: true, spineToken: null } });
+  for (const [unitId, leadId, phone] of [[u.id, '661', '5511900000661'], [u.id, '662', '5511900000662'], [semToken.id, '663', '5511900000663']] as const) {
+    await prisma.conversation.create({ data: { unitId, leadId, phone, contactName: 'Contato Inventado' } });
+  }
+  _semearParaTeste([{ slug: 'ctx-f', automacao: 'consulta-pelo-telefone', estado: 'ligado' }]);
+  let indiceLento = true;
+  const agora = () => new Date();
+  mock.method(armazemPadrao, 'lerStatus', async () => ({ completoEm: agora(), cargaCompletaEm: agora(), tentativaEm: agora(), clientesTotal: 1, leadsAte: null, resultado: 'ok' }));
+  mock.method(armazemPadrao, 'procurar', async () => {
+    if (indiceLento) await new Promise((ok) => setTimeout(ok, 4500)); // passa do teto de 3 s da busca
+    return [];
+  });
+  mock.method(KommoClient.prototype, 'getLead', async () => ({ id: 1, name: 'cartao inventado' }) as never); // cartão sem sinal: a busca pelo telefone cabe
+  try {
+    const compor = async (unit: typeof u, leadId: number) => {
+      const c = new ColetorDoContexto({ unitId: unit.id, slug: unit.slug, canal: 'kommo', threadId: `t-${leadId}` });
+      await composeSystemPromptPartsForUnit({ unit, userMessage: 'bom dia', isFirstTurn: false, leadId, agora: new Date('2026-12-10T15:00:00Z'), coletor: c });
+      return c.paraGravar() as { fontes: unknown; faltas: string[] };
+    };
+    // 1) o índice demora mais que o teto: a busca RODOU e não terminou. Nunca «nao_consultada»; é «falhou/tempo_esgotado» (e é falta)
+    const lenta = await compor(u, 661);
+    const f1 = fonte(lenta, 'paciente_na_franquia')!;
+    assert.deepEqual([f1.situacao, f1.detalhe], ['falhou', 'tempo_esgotado']);
+    assert.ok(lenta.faltas.includes('paciente_na_franquia'));
+    // 2) o índice responde (e não tem o telefone): consultada, nada achado = «vazia» sem «nao_consultada»
+    indiceLento = false;
+    const rapida = await compor(u, 662);
+    const f2 = fonte(rapida, 'paciente_na_franquia')!;
+    assert.equal(f2.situacao, 'vazia');
+    assert.notEqual(f2.detalhe, 'nao_consultada', 'a busca pelo telefone rodou');
+    assert.ok(!rapida.faltas.includes('paciente_na_franquia'));
+    // 3) franquia ligada mas sem token: o serviço nem pergunta; é «desligada», não «vazia»
+    const sem = await compor(semToken, 663);
+    assert.deepEqual([fonte(sem, 'paciente_na_franquia')!.situacao, fonte(sem, 'paciente_na_franquia')!.detalhe], ['desligada', 'unidade_sem_franquia']);
+  } finally {
+    mock.restoreAll();
+    _semearParaTeste([]);
   }
 });
 

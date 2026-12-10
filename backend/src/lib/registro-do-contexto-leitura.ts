@@ -77,6 +77,9 @@ export async function listarRegistros(banco: BancoDeLeitura, f: FiltroDosRegistr
 const ANTES_DA_LINHA_MS = 30 * 60_000;
 const DEPOIS_DA_LINHA_MS = 5 * 60_000;
 
+/** Como as chamadas ao modelo foram achadas: pelo trace (Kommo), pela coluna nova (Atende), ou `indisponivel_sem_trace_id` (linha do Kommo sem trace: `chamadas` vazio NÃO quer dizer que não houve chamada). */
+export type LigacaoDasChamadas = 'trace_id' | 'contexto_registro_id' | 'indisponivel_sem_trace_id';
+
 export async function detalheDoRegistro(banco: BancoDeLeitura, id: string) {
   const registro = await banco.contextoRegistro.findUnique({ where: { id } });
   if (!registro) return null;
@@ -84,8 +87,13 @@ export async function detalheDoRegistro(banco: BancoDeLeitura, id: string) {
   const janela = { gte: new Date(criado - ANTES_DA_LINHA_MS), lte: new Date(criado + DEPOIS_DA_LINHA_MS) };
   const campos = { id: true, model: true, endpoint: true, promptTokens: true, completionTokens: true, totalTokens: true, costUsd: true, latencyMs: true, status: true, createdAt: true };
   // Kommo: pelo trace (índice); Atende: pela coluna nova, dentro da janela de tempo (índice de created_at). O mesmo registro nunca tem os dois.
-  const chamadas = registro.traceId
-    ? await banco.llmCall.findMany({ where: { traceId: registro.traceId, unitId: registro.unitId }, orderBy: { createdAt: 'asc' }, select: campos })
-    : await banco.llmCall.findMany({ where: { contextoRegistroId: registro.id, unitId: registro.unitId, createdAt: janela }, orderBy: { createdAt: 'asc' }, select: campos });
-  return { registro, chamadas: chamadas.map((c): Record<string, any> => ({ ...c, costUsd: Number(c.costUsd) })) };
+  // `ligacao` separa «não há chamadas» de «não deu para ligar»: linha do Kommo sem trace_id não tem por onde achar as chamadas (o `[]` não quer dizer que não houve)
+  const ligacao: LigacaoDasChamadas = registro.traceId ? 'trace_id' : registro.canal === 'chatwoot' ? 'contexto_registro_id' : 'indisponivel_sem_trace_id';
+  const chamadas =
+    ligacao === 'trace_id'
+      ? await banco.llmCall.findMany({ where: { traceId: registro.traceId, unitId: registro.unitId }, orderBy: { createdAt: 'asc' }, select: campos })
+      : ligacao === 'contexto_registro_id'
+        ? await banco.llmCall.findMany({ where: { contextoRegistroId: registro.id, unitId: registro.unitId, createdAt: janela }, orderBy: { createdAt: 'asc' }, select: campos })
+        : [];
+  return { registro, ligacao, chamadas: chamadas.map((c): Record<string, any> => ({ ...c, costUsd: Number(c.costUsd) })) };
 }

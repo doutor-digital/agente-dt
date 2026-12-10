@@ -55,6 +55,8 @@ export const DETALHES = [
   'poda_do_historico',
   'teto_de_falas',
   'pagina_cheia',
+  // a página do Chatwoot veio cheia: não dá para saber se ficou mensagem antiga de fora
+  'pode_haver_mais',
   'so_no_papel',
   'pelo_telefone',
   'tempo_esgotado',
@@ -213,11 +215,12 @@ export class ColetorDoContexto {
         f.situacao = 'usada';
         f.quantidade = f.quantidade && f.quantidade > 0 ? f.quantidade : 1;
         f.detalhe = opcoes.detalheSeUsada ?? f.detalhe;
-      } else {
-        if (f.situacao === 'usada') f.total_disponivel = f.total_disponivel ?? f.quantidade;
+      } else if (f.situacao === 'usada') {
+        // a leitura TROUXE e o render não usou: é o único caso de «nada a dizer» (fonte que já veio vazia da leitura continua como veio)
+        f.total_disponivel = f.total_disponivel ?? f.quantidade;
         f.situacao = 'vazia';
         f.quantidade = 0;
-        f.detalhe = f.detalhe === 'nao_consultada' || f.detalhe === 'herdada_de_unidade_irma' ? f.detalhe : (opcoes.detalheSeVazia ?? 'nada_a_dizer');
+        f.detalhe = f.detalhe === 'herdada_de_unidade_irma' ? f.detalhe : (opcoes.detalheSeVazia ?? 'nada_a_dizer');
       }
     } catch {
       /* idem */
@@ -456,7 +459,9 @@ export function registrarLeituraDoChatwoot(
 ): void {
   if (!coletor) return;
   const paginaCheia = d.lidas >= d.pagina;
-  coletor.fonte('chatwoot_mensagens_lidas', { situacao: d.lidas === 0 ? 'vazia' : paginaCheia ? 'cortada' : 'usada', quantidade: d.lidas, ms: d.ms, detalhe: paginaCheia ? 'pagina_cheia' : null });
+  // Página cheia NÃO prova corte: o Chatwoot devolve uma página sem dizer se há mais. Só é falta com motivo para crer que algo ficou de fora; aqui não há, então fica «usada» e o
+  // detalhe diz que pode haver mais (as falas cortadas pelo teto ou pela abertura da equipe, estas sim provadas, são `chatwoot_falas`).
+  coletor.fonte('chatwoot_mensagens_lidas', { situacao: d.lidas === 0 ? 'vazia' : 'usada', quantidade: d.lidas, ms: d.ms, detalhe: paginaCheia ? 'pode_haver_mais' : null });
   const tetoAtingido = d.juntas > d.teto;
   // enviadas < juntas sem estourar o teto = a conversa abre com fala da equipe e o prompt começa sempre pelo paciente: também é corte, com o motivo dele
   const cortou = d.enviadas > 0 && d.enviadas < d.juntas;

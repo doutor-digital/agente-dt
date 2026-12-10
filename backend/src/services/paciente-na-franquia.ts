@@ -128,6 +128,20 @@ export function falhouNaFranquiaPeloTelefone(unitId: string, leadId: number): bo
   return !!quando && Date.now() - quando < TTL_FALHA_MS;
 }
 
+/**
+ * A busca pelo telefone estourou o tempo DESTE turno (teto curto = o que sobrou da busca por nome)? Esse estouro não grava a falha de 3 min (não prova franquia fora do ar),
+ * então `falhouNaFranquiaPeloTelefone` não o vê; o registro do contexto precisa dele para não dizer «vazia» de uma busca que rodou e não terminou. Só leitura.
+ */
+const estouroDoTurnoPeloTelefone = new Map<string, number>();
+export function estourouNaBuscaPeloTelefone(unitId: string, leadId: number, desde: number): boolean {
+  return (estouroDoTurnoPeloTelefone.get(`${unitId}:${leadId}:tel`) ?? 0) >= desde;
+}
+function anotarEstouroPeloTelefone(k: string, err: unknown): void {
+  if (!/timeout de \d+ ms/.test(String(err))) return;
+  if (estouroDoTurnoPeloTelefone.size >= MAX_ENTRADAS) estouroDoTurnoPeloTelefone.clear();
+  estouroDoTurnoPeloTelefone.set(k, Date.now());
+}
+
 /** Erro da franquia: não é "não é paciente" — fica sem o bloco e NÃO entra no cache. */
 class FalhaDaFranquia extends Error {}
 
@@ -230,7 +244,7 @@ export async function pacienteNaFranquiaPeloTelefone(
   // quem pega uma busca já em andamento respeita o PRÓPRIO teto (a busca é de outro turno e pode ter teto maior)
   const tetoCheio = deps.tetoCheioMs ?? TIMEOUT_FRANQUIA_MS;
   const teto = deps.timeoutMs ?? tetoCheio;
-  if (voando) return comTimeout(voando, teto).catch(() => null);
+  if (voando) return comTimeout(voando, teto).catch((err) => { anotarEstouroPeloTelefone(k, err); return null; });
   // O acerto entra no cache de DENTRO da busca: se a franquia responder depois do teto, o resultado tardio não se perde (o próximo turno o usa).
   const guardar = (valor: PacienteNaFranquia | null): PacienteNaFranquia | null => {
     if (cache.size >= MAX_ENTRADAS) cache.clear();
@@ -258,6 +272,7 @@ export async function pacienteNaFranquiaPeloTelefone(
       // O teto CURTO de um turno (sobra do teto da busca por nome) estourar não é prova de franquia fora do ar: só grava a falha de 3 min quando o teto CHEIO estoura
       // (ou a franquia/o banco erra de verdade). Senão uma mensagem apertada de tempo apagaria o bloco das próximas.
       const soTetoCurto = teto < tetoCheio && /timeout de \d+ ms/.test(String(err));
+      anotarEstouroPeloTelefone(k, err);
       if (!soTetoCurto) {
         if (falhas.size >= MAX_ENTRADAS) falhas.clear();
         falhas.set(k, Date.now());

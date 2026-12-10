@@ -66,6 +66,7 @@ import {
   nadaADizer,
   falhouNaFranquia,
   falhouNaFranquiaPeloTelefone,
+  estourouNaBuscaPeloTelefone,
   pacienteNaFranquia,
   pacienteNaFranquiaPeloTelefone,
   estadoConsultaPeloTelefone,
@@ -3439,6 +3440,9 @@ async function loadComposeInput(input: {
     } else if (!input.unit.spineEnabled) {
       coletor.fonte('consulta_do_lead', { situacao: 'desligada', detalhe: 'unidade_sem_franquia' });
       coletor.fonte('paciente_na_franquia', { situacao: 'desligada', detalhe: 'unidade_sem_franquia' });
+    } else if (!input.unit.spineToken) {
+      // franquia ligada mas sem token: o serviço devolve null sem perguntar nada (não é «vazia»: nunca consultou)
+      coletor.fonte('paciente_na_franquia', { situacao: 'desligada', detalhe: 'unidade_sem_franquia' });
     }
   }
   const [templates, flagged, knowledge, actions, globalActions, leadFieldRules, leadMemory, consulta, estadoEtapa, lessons, contato, outraSofia, redeDeUnidades, ofertaDaCampanha] = await Promise.all([
@@ -3574,6 +3578,7 @@ async function loadComposeInput(input: {
   // (franquia lenta: nome demorou → não soma mais 3 s; sobrou menos de 1 s → nem tenta).
   let cadastroPeloTelefone: PacienteNaFranquia | null = null;
   let buscouPeloTelefone = false; // a busca pelo telefone rodou ESTE turno e o prompt esperou por ela (chave ligada)
+  const inicioDaBuscaPeloTelefone = Date.now();
   const sobrouDoTeto = TIMEOUT_FRANQUIA_MS - (Date.now() - inicioDaFranquia);
   if (cabeBuscaPeloTelefone({ pacienteFranquia, consulta, jaAgendadoOuPaciente: etapaFinal?.jaAgendadoOuPaciente }) && input.leadId && input.unit.spineEnabled && telefone && sobrouDoTeto >= 1000) {
     const modo = estadoConsultaPeloTelefone(input.unit.slug);
@@ -3621,13 +3626,17 @@ async function loadComposeInput(input: {
       coletor.confirmar('etapa_do_cartao', !!(cartaoBloco || etapaBloco || anuncioBloco));
       // paciente_na_franquia: entrou pelo nome (bloco da franquia), ou pelo telefone (bloco à parte); senão `falhou` se alguma das duas buscas falhou, senão `vazia`
       const falhouPeloTel = buscouPeloTelefone && !cadastroPeloTelefone && !!input.leadId && falhouNaFranquiaPeloTelefone(input.unit.id, input.leadId);
+      // estourou o tempo que sobrou da busca por nome: o serviço não grava essa falha (não prova franquia fora do ar), mas a busca rodou e não terminou
+      const estourouPeloTel = buscouPeloTelefone && !cadastroPeloTelefone && !!input.leadId && estourouNaBuscaPeloTelefone(input.unit.id, input.leadId, inicioDaBuscaPeloTelefone);
       if (fonteDaFranquia) {
         const lida = fonteDaFranquia;
         if (franquiaEntrou) coletor.fonte('paciente_na_franquia', { situacao: 'usada', quantidade: 1, ms: lida.ms });
         else if (telefoneBloco) coletor.fonte('paciente_na_franquia', { situacao: 'usada', quantidade: 1, ms: lida.ms, detalhe: 'pelo_telefone' });
+        else if (estourouPeloTel) coletor.fonte('paciente_na_franquia', { situacao: 'falhou', ms: lida.ms, detalhe: 'tempo_esgotado' });
         else if (lida.situacao === 'falhou' || falhouPeloTel) coletor.fonte('paciente_na_franquia', { situacao: 'falhou', ms: lida.ms });
         else if (pacienteFranquia) coletor.fonte('paciente_na_franquia', { situacao: 'vazia', quantidade: 0, total: 1, ms: lida.ms, detalhe: 'nada_a_dizer' });
-        else coletor.fonte('paciente_na_franquia', { situacao: 'vazia', quantidade: 0, ms: lida.ms, detalhe: lida.detalhe ?? null });
+        // `nao_consultada` só vale se NENHUMA busca rodou: a do telefone rodou = consultada, sem achar
+        else coletor.fonte('paciente_na_franquia', { situacao: 'vazia', quantidade: 0, ms: lida.ms, detalhe: buscouPeloTelefone ? null : (lida.detalhe ?? null) });
       }
     } catch {
       /* o registro nunca derruba a montagem */
