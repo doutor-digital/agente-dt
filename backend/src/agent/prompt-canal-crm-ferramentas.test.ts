@@ -23,6 +23,7 @@ import { DEFAULTS } from './config.js';
 import { composeSystemPromptEmPartes } from './prompt-composer.js';
 import { DEFAULT_TOOL_DESCRIPTIONS } from './tools.js';
 import {
+  construirAgendaReal,
   FERRAMENTAS_DO_CHATWOOT,
   montarFerramentas,
   preambuloDoChatwoot,
@@ -30,8 +31,6 @@ import {
   type DepsDasFerramentas,
   type PortaDoChatwoot,
 } from '../lib/chatwoot-sofia.js';
-import { DynamicStructuredTool } from '@langchain/core/tools';
-import { z } from 'zod';
 
 const SLUG = 'doutor-hernia-parauapebas';
 
@@ -92,7 +91,8 @@ function acoesDaUnidade(): UnitAction[] {
 }
 
 /** O prompt que o canal do CRM manda ao modelo: o do compositor (como `rodarTesteDaSofia` o monta: estável + resto) mais o preâmbulo do canal. */
-function promptDoCanalCrm(unit: Unit, o: { ferramentasDoCanal?: ReadonlySet<string> | null } = {}): string {
+function promptDoCanalCrm(unit: Unit, o: { ferramentasDoCanal?: ReadonlySet<string> | null; chavesExtras?: string[] } = {}): string {
+  semear(o.chavesExtras ?? []);
   const ferramentasDoCanal = o.ferramentasDoCanal === null ? undefined : (o.ferramentasDoCanal ?? FERRAMENTAS_DO_CHATWOOT);
   const p = composeSystemPromptEmPartes({
     unit,
@@ -121,7 +121,10 @@ function citadas(prompt: string, nomes: Iterable<string>): string[] {
   return [...nomes].filter((n) => new RegExp(`(?<![A-Za-z_])${n}(?![A-Za-z_])`).test(prompt)).sort();
 }
 
-_semearParaTeste(CHAVES_DE_PARAUAPEBAS.map(([automacao, estado]) => ({ slug: SLUG, automacao, estado })));
+/** As chaves de Parauapebas + as extras (ligadas) que mudam o texto do prompt: as de conversa-direta.ts e o roteiro. */
+function semear(extras: string[]): void {
+  _semearParaTeste([...CHAVES_DE_PARAUAPEBAS.map(([automacao, estado]) => ({ slug: SLUG, automacao, estado })), ...extras.map((automacao) => ({ slug: SLUG, automacao, estado: 'ligado' as const }))]);
+}
 after(() => _esquecerOBancoParaTeste());
 
 test('o registro lê as ferramentas dos arquivos de verdade (vigia o próprio teste)', () => {
@@ -129,21 +132,23 @@ test('o registro lê as ferramentas dos arquivos de verdade (vigia o próprio te
   for (const n of ['atualizar_titulo_lead', 'resumir_lead_para_sdr', 'criar_tarefa', 'registrar_campo', 'confirmar_presenca', 'gerar_sinal_pix', 'registrar_qualificacao', 'pausar_ia']) assert.ok(r.has(n), `o registro não achou ${n}`);
 });
 
-test('a lista de ferramentas do canal do CRM é exatamente a que montarFerramentas monta (com e sem sinal)', () => {
-  const ferramenta = (nome: string) => new DynamicStructuredTool({ name: nome, description: nome, schema: z.object({ leadId: z.number().optional() }), func: async () => 'ok' });
+test('a lista de ferramentas do canal do CRM é a que montarFerramentas monta de verdade (agenda real, com e sem sinal)', () => {
   const deps: DepsDasFerramentas = {
-    construirAgenda: (_ctx, _sinal) => ({
-      consultar_horarios: ferramenta('consultar_horarios'), buscar_paciente: ferramenta('buscar_paciente'), cadastrar_paciente: ferramenta('cadastrar_paciente'),
-      agendar_consulta: ferramenta('agendar_consulta'), remarcar_consulta: ferramenta('remarcar_consulta'), cancelar_consulta: ferramenta('cancelar_consulta'),
-      gerar_sinal_pix: ferramenta('gerar_sinal_pix'),
-    }),
+    construirAgenda: construirAgendaReal,
     contaDividida: async () => null,
     grade: async () => ({ erro: null, slots: [] }),
     consulta: async () => null,
   };
   const chat = {} as PortaDoChatwoot;
-  const tools = montarFerramentas({ unit: parauapebas(), modo: 'ligado', conversa: 1, telefone: null, chat, recorder: new RastroEmMemoria('cw-1-t', 'u-parau'), estado: { etapa: '', agendou: null, passouParaEquipe: false }, onCall: () => undefined, deps });
-  assert.deepEqual(tools.map((t) => t.name).sort(), [...FERRAMENTAS_DO_CHATWOOT].sort());
+  const nomes = (unit: Unit) =>
+    montarFerramentas({ unit, modo: 'ligado', conversa: 1, telefone: null, chat, recorder: new RastroEmMemoria('cw-1-t', 'u-parau'), estado: { etapa: '', agendou: null, passouParaEquipe: false }, onCall: () => undefined, deps })
+      .map((t) => t.name)
+      .sort();
+  const semSinal = nomes(parauapebas());
+  const comSinal = nomes(parauapebas({ sinalPixCentavos: 5000 }));
+  const todas = [...FERRAMENTAS_DO_CHATWOOT].sort();
+  assert.deepEqual(comSinal, todas, 'com sinal: o canal tem todas as da lista');
+  assert.deepEqual(semSinal, todas.filter((n) => n !== 'gerar_sinal_pix'), 'sem sinal: a lista menos gerar_sinal_pix (que o preâmbulo já diz «se a unidade usa sinal»)');
 });
 
 test('o preâmbulo do canal diz as mesmas ferramentas que o canal tem', () => {
@@ -171,24 +176,29 @@ function foraDoCanal(): string[] {
   return [...registroDeFerramentas()].filter((n) => !FERRAMENTAS_DO_CHATWOOT.has(n));
 }
 
-const VARIACOES_DA_UNIDADE: Array<Record<string, unknown>> = [
-  {},
-  { sinalPixCentavos: 5000 },
-  { collectNameEnabled: false },
-  { collectSourceEnabled: true, qualificationEnabled: true },
+/** A unidade como está + as variações em que outras unidades do CRM e as chaves de jeito de conversa (conversa-direta.ts) mudam o texto do prompt. */
+const VARIACOES_DA_UNIDADE: Array<{ over: Record<string, unknown>; chavesExtras?: string[] }> = [
+  { over: {} },
+  { over: { sinalPixCentavos: 5000 } },
+  { over: { collectNameEnabled: false } },
+  { over: { collectSourceEnabled: true, qualificationEnabled: true } },
+  { over: {}, chavesExtras: ['nome-na-hora-de-marcar'] },
+  { over: {}, chavesExtras: ['conduzir-direto'] },
+  { over: {}, chavesExtras: ['sem-pergunta-de-alerta'] },
+  { over: {}, chavesExtras: ['nome-na-hora-de-marcar', 'conduzir-direto', 'sem-pergunta-de-alerta', 'roteiro-conversao', 'emoji-da-unidade'] },
 ];
 
 test('o prompt do canal do CRM (Parauapebas e variações) não cita ferramenta nova que o canal não tem', () => {
-  for (const over of VARIACOES_DA_UNIDADE) {
-    const citadasAgora = citadas(promptDoCanalCrm(parauapebas(over)), foraDoCanal());
+  for (const v of VARIACOES_DA_UNIDADE) {
+    const citadasAgora = citadas(promptDoCanalCrm(parauapebas(v.over), v), foraDoCanal());
     const novas = citadasAgora.filter((n) => !(n in AINDA_CITADAS_NO_CANAL_CRM));
-    assert.deepEqual(novas, [], `ferramenta fora do canal no prompt do CRM (${JSON.stringify(over)}): troque a instrução ou passe pelo ferramentasDoCanal`);
+    assert.deepEqual(novas, [], `ferramenta fora do canal no prompt do CRM (${JSON.stringify(v)}): troque a instrução ou passe pelo ferramentasDoCanal`);
   }
 });
 
 test('a lista das ainda citadas só encolhe: entrada que deixou de aparecer sai da lista', () => {
   const todas = new Set<string>();
-  for (const over of VARIACOES_DA_UNIDADE) for (const n of citadas(promptDoCanalCrm(parauapebas(over)), foraDoCanal())) todas.add(n);
+  for (const v of VARIACOES_DA_UNIDADE) for (const n of citadas(promptDoCanalCrm(parauapebas(v.over), v), foraDoCanal())) todas.add(n);
   assert.deepEqual([...todas].sort(), Object.keys(AINDA_CITADAS_NO_CANAL_CRM).sort());
 });
 
@@ -201,7 +211,7 @@ test('as ferramentas do Kommo que o canal do CRM já NÃO manda chamar (regras d
   assert.doesNotMatch(prompt, /Quando Paciente pediu para marcar/);
   assert.match(prompt, /Quando Sinal GRAVE da coluna confirmado pelo paciente[^\n]*, dispare TODAS as ações abaixo, em ordem: \(1\) chame aplicar_tag\(\{ tag: "alerta" \}\); \(2\) TRANSFIRA/);
   // sem o resumo ao SDR, «TRANSFIRA» é pausar_ia: o resumo sai na nota da passagem, escrita pelo sistema
-  assert.match(prompt, /"TRANSFIRA" — chame pausar_ia, sem pedir confirmação\./);
+  assert.match(prompt, /"TRANSFIRA" — chame pausar_ia com o motivo, sem pedir confirmação\./);
 });
 
 test('o bloco <coleta_nome> do canal do CRM mantém a saudação, o pedido do nome e o teto de pedidos', () => {

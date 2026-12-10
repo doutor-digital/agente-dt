@@ -50,7 +50,7 @@ export function jeitoDaConversa(unit: Pick<Unit, 'slug'> | null | undefined): Je
  * `clinica` = a unidade recebe o bloco <sinal_de_alerta> (ver `ehClinicaParaSinalDeAlerta`); fora disso a chave de
  * alerta não tem o que mudar.
  */
-export function renderConversaDireta(j: JeitoDaConversa, opcoes: { clinica: boolean }): string {
+export function renderConversaDireta(j: JeitoDaConversa, opcoes: { clinica: boolean; /** o canal não tem `atualizar_titulo_lead` (o CRM): a frase não manda chamá-la */ semTitulo?: boolean }): string {
   const linhas: string[] = [];
   if (j.semPerguntaDeAlerta && opcoes.clinica) {
     linhas.push(
@@ -67,7 +67,7 @@ export function renderConversaDireta(j: JeitoDaConversa, opcoes: { clinica: bool
       '- NOME SÓ NA HORA DE MARCAR: NÃO pergunte "como posso te chamar?" nem o nome em nenhum outro momento da ' +
         'conversa — nem na primeira mensagem. Peça o nome completo UMA vez, junto da escolha do horário ("Perfeito! ' +
         'Pra deixar reservado, me passa seu nome completo?"), porque o cadastro da consulta precisa dele. Se o ' +
-        'paciente disser o nome antes por conta própria, use-o (e chame atualizar_titulo_lead como sempre).',
+        'paciente disser o nome antes por conta própria, use-o' + (opcoes.semTitulo ? '.' : ' (e chame atualizar_titulo_lead como sempre).'),
     );
   }
   if (j.conduzirDireto) {

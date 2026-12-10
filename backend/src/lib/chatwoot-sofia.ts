@@ -641,9 +641,9 @@ export function montarFerramentas(p: PedidoDasFerramentas): DynamicStructuredToo
 // ── a rodada ───────────────────────────────────────────────────────────────────────────────────────
 
 /**
- * As ferramentas que este canal TEM (o que `montarFerramentas` monta; `gerar_sinal_pix` só nas unidades com sinal). O compositor do prompt recebe esta lista
- * (`ferramentasDoCanal`) para não mandar chamar o que não existe aqui — as de campo, título, tarefa, resumo ao SDR e afins são do cartão do Kommo.
- * O teste `prompt-canal-crm-ferramentas.test.ts` confere que a lista é a que `montarFerramentas` monta e que o preâmbulo diz a mesma.
+ * As ferramentas que este canal TEM, todas as que `montarFerramentas` pode montar (`gerar_sinal_pix` só nas unidades com sinal, mas o preâmbulo a nomeia). O compositor do prompt
+ * recebe esta lista (`ferramentasDoCanal`) para não mandar chamar o que não existe aqui — as de campo, título, tarefa, resumo ao SDR e afins são do cartão do Kommo.
+ * É escrita à mão: o teste `prompt-canal-crm-ferramentas.test.ts` a confere contra `montarFerramentas` (agenda real, com e sem sinal) e contra a linha «Ferramentas deste canal» do preâmbulo.
  */
 export const FERRAMENTAS_DO_CHATWOOT: ReadonlySet<string> = new Set([
   'consultar_horarios', 'buscar_paciente', 'cadastrar_paciente', 'agendar_consulta', 'remarcar_consulta', 'cancelar_consulta', 'gerar_sinal_pix',

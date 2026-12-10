@@ -1353,8 +1353,8 @@ export function conduzirDiretoNoRoteiro(texto: string): string {
 const FRASE_DE_EMOJI_DO_ROTEIRO = 'No máximo um emoji.';
 
 /** Os blocos de jeito de conversa da unidade: <roteiro_de_conversa> (chave `roteiro-conversao`) e <conversa_direta> (as três chaves de conversa-direta.ts), esta por último. Vazio com todas desligadas. */
-function renderConversaDiretaDaUnidade(unit: Unit): string {
-  const direta = renderConversaDireta(jeitoDaConversa(unit), { clinica: ehClinicaParaSinalDeAlerta(unit) });
+function renderConversaDiretaDaUnidade(unit: Unit, ferramentasDoCanal?: ReadonlySet<string>): string {
+  const direta = renderConversaDireta(jeitoDaConversa(unit), { clinica: ehClinicaParaSinalDeAlerta(unit), ...(canalTem(ferramentasDoCanal, 'atualizar_titulo_lead') ? {} : { semTitulo: true }) });
   // Chave `roteiro-conversao` (roteiro-de-conversa.ts): a ordem e o tamanho da conversa, sem nenhum fato novo. Vazio com a chave desligada.
   // Vem ANTES da conversa direta: o que está por último no prompt pesa mais, e `<conversa_direta>` (decisão do João) vence o roteiro.
   // Chave `emoji-da-unidade`: o roteiro diz «No máximo um emoji»; numa unidade que proíbe emoji ele vira «Sem emoji».
@@ -2011,21 +2011,23 @@ function isPureGuardRule(action: ActionLike): boolean {
  *
  * O que está aqui é exatamente o que saiu de lá; nenhuma regra perdeu instrução.
  */
-const MOLDURA_DAS_ACOES = `- Detecte a situação e dispare TODAS as ações da regra (via tools), juntas no mesmo turno.
+/**
+ * A moldura é uma só; a linha do «TRANSFIRA» muda no canal que não tem `resumir_lead_para_sdr` (o CRM): lá o resumo para a equipe sai sozinho na nota da passagem,
+ * escrita pelo sistema, e `pausar_ia` leva o motivo. Sem a restrição (Kommo) o texto é o de sempre, byte a byte.
+ */
+function molduraDasAcoes(ferramentasDoCanal?: ReadonlySet<string>): string {
+  const transfira = canalTem(ferramentasDoCanal, 'resumir_lead_para_sdr')
+    ? `- "TRANSFIRA" — chame resumir_lead_para_sdr e SÓ DEPOIS pausar_ia, nessa ordem e sem pedir
+  confirmação. Nunca pule o resumo: é ele que entrega o contexto pra pessoa que vai assumir.`
+    : '- "TRANSFIRA" — chame pausar_ia com o motivo, sem pedir confirmação. O resumo para a equipe sai sozinho na nota da passagem: você não o escreve.';
+  return `- Detecte a situação e dispare TODAS as ações da regra (via tools), juntas no mesmo turno.
 - Ações silenciosas — não anuncie (tag, etapa, transferência, resumo, tarefa, pausa).
 - "ORIENTE: X" — escreva a resposta DESTE turno seguindo X. Use SUAS palavras, não copie
   literalmente; respeite a intenção, o conteúdo e qualquer lógica condicional ("se X então Y")
   que a orientação trouxer; mantenha o tom da persona (sem ficar formal demais nem robótico).
-- "TRANSFIRA" — chame resumir_lead_para_sdr e SÓ DEPOIS pausar_ia, nessa ordem e sem pedir
-  confirmação. Nunca pule o resumo: é ele que entrega o contexto pra pessoa que vai assumir.
+${transfira}
 - Itens numerados dentro de uma regra: dispare na ordem escrita.`;
-
-/** O mesmo, para o canal que não tem `resumir_lead_para_sdr` (o CRM): o resumo para a equipe sai sozinho na nota da passagem, escrito pelo sistema. */
-const MOLDURA_DAS_ACOES_SEM_RESUMO = MOLDURA_DAS_ACOES.replace(
-  `- "TRANSFIRA" — chame resumir_lead_para_sdr e SÓ DEPOIS pausar_ia, nessa ordem e sem pedir
-  confirmação. Nunca pule o resumo: é ele que entrega o contexto pra pessoa que vai assumir.`,
-  `- "TRANSFIRA" — chame pausar_ia, sem pedir confirmação. O resumo para a equipe sai sozinho na nota da passagem: você não o escreve.`,
-);
+}
 
 /** «N. Quando <condição>, <ações>» por regra. No canal sem a ferramenta de todos os passos de uma regra, a regra não entra e a numeração segue sem buraco. */
 function linhasDasRegras(regras: ActionLike[], ferramentasDoCanal?: ReadonlySet<string>): string[] {
@@ -2046,8 +2048,7 @@ function renderActions(actions: UnitAction[], ferramentasDoCanal?: ReadonlySet<s
   // ao modelo. Continua no banco, para quem edita a regra no console.
   const lines = linhasDasRegras(visible, ferramentasDoCanal);
   if (lines.length === 0) return '';
-  const moldura = canalTem(ferramentasDoCanal, 'resumir_lead_para_sdr') ? MOLDURA_DAS_ACOES : MOLDURA_DAS_ACOES_SEM_RESUMO;
-  return xmlBlock('acoes', `${moldura}\n\n${lines.join('\n\n')}`);
+  return xmlBlock('acoes', `${molduraDasAcoes(ferramentasDoCanal)}\n\n${lines.join('\n\n')}`);
 }
 
 function renderGlobalActions(actions: GlobalAction[], ferramentasDoCanal?: ReadonlySet<string>): string {
@@ -2916,7 +2917,7 @@ export function composeFlattenedPrompt(input: ComposeInput): string {
     renderBusinessHours(unit),
     renderFollowUp(unit),
     // Chaves de conversa curta (Timbó, 11/11/2026): por último, porque vale mais que o resto (conversa-direta.ts).
-    renderConversaDiretaDaUnidade(unit),
+    renderConversaDiretaDaUnidade(unit, input.ferramentasDoCanal),
   ].filter((b) => b.trim().length > 0);
   if (featureBlocks.length > 0) {
     blocks.push(xmlBlock('comportamentos_ativados', featureBlocks.join('\n\n')));
@@ -2994,7 +2995,7 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
     };
     if (customBase) single.push(customBase);
     // O prompt único é escrito à mão: as chaves de conversa curta entram logo depois dele, para valer mais (conversa-direta.ts).
-    const conversaDiretaSingle = renderConversaDiretaDaUnidade(unit);
+    const conversaDiretaSingle = renderConversaDiretaDaUnidade(unit, input.ferramentasDoCanal);
     if (conversaDiretaSingle) single.push(conversaDiretaSingle);
     // ANTES de qualquer bloco do turno (memória, outra Sofia…): `pushVS` marca o corte do cache e o que vem depois sairia do prefixo cacheável.
     single.push(xmlBlock('identidade_da_ia', renderIdentidadeIA(unit)));
@@ -3079,7 +3080,7 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
     renderBusinessHours(unit),
     renderFollowUp(unit),
     // Chaves de conversa curta (Timbó, 11/11/2026): por último, porque vale mais que o resto (conversa-direta.ts).
-    renderConversaDiretaDaUnidade(unit),
+    renderConversaDiretaDaUnidade(unit, input.ferramentasDoCanal),
   ].filter((b) => b.trim().length > 0);
 
   if (featureBlocks.length > 0) {
@@ -3281,7 +3282,7 @@ export function composeSystemPromptParts(input: ComposeInput): {
     const semAgenda = renderSemAgenda(unit);
     // As chaves de conversa curta (conversa-direta.ts) logo depois do prompt escrito à mão, para valerem mais que ele.
     return {
-      cacheable: [(customBase ?? '').trim(), renderConversaDiretaDaUnidade(unit), redeBlock, renderNaoPaciente(), xmlBlock('identidade_da_ia', renderIdentidadeIA(unit))].filter(Boolean).join('\n\n'),
+      cacheable: [(customBase ?? '').trim(), renderConversaDiretaDaUnidade(unit, input.ferramentasDoCanal), redeBlock, renderNaoPaciente(), xmlBlock('identidade_da_ia', renderIdentidadeIA(unit))].filter(Boolean).join('\n\n'),
       dynamic: [...porUnidade, ...(semAgenda ? [semAgenda] : []), ...dynamic].join('\n\n'),
     };
   }
@@ -3314,7 +3315,7 @@ export function composeSystemPromptParts(input: ComposeInput): {
     renderBusinessHours(unit),
     renderFollowUp(unit),
     // Chaves de conversa curta (Timbó, 11/11/2026): por último, porque vale mais que o resto (conversa-direta.ts).
-    renderConversaDiretaDaUnidade(unit),
+    renderConversaDiretaDaUnidade(unit, input.ferramentasDoCanal),
   ].filter((b) => b.trim().length > 0);
   if (featureBlocks.length > 0) {
     cache.push(xmlBlock('comportamentos_ativados', featureBlocks.join('\n\n')));
