@@ -42,6 +42,11 @@ test('o que o paciente de verdade escreve NÃO tem cara de automática (inclusiv
     'Vocês atendem sábado?',
     'oi',
     'estou com dor na coluna há 2 meses',
+    'não estou disponível de manhã', // dizer a própria agenda ao marcar é normal
+    'no momento não posso atender o telefone',
+    'como posso ajudar meu pai a chegar aí?', // «como posso ajudar» no meio da frase
+    'sou uma iara moradora do centro', // «sou uma ia» dentro de outra palavra
+    'sou um botânico, qual o valor da consulta?',
   ]) {
     assert.equal(contarSinais([fala(t, 5)], agora).automaticas, 0, t);
   }
@@ -54,6 +59,8 @@ test('a mesma mensagem 3 vezes em 30 minutos é repetição; 3 vezes em horas di
   assert.equal(contarSinais([fala(m, 12), fala(m, 3)], agora).repetida, false);
   // fala curta nunca conta como repetição
   assert.equal(contarSinais([fala('oi?', 20), fala('oi?', 12), fala('oi?', 3)], agora).repetida, false);
+  // «oi, tudo?» tem 9 caracteres mas 6 letras: continua sendo fala curta
+  assert.equal(contarSinais([fala('oi, tudo?', 20), fala('oi, tudo?', 12), fala('oi, tudo?', 3)], agora).repetida, false);
 });
 
 test('a entrega dupla do webhook (mesma fala com poucos segundos de diferença) conta UMA vez', () => {
@@ -61,8 +68,8 @@ test('a entrega dupla do webhook (mesma fala com poucos segundos de diferença) 
   assert.equal(contarSinais(dupla, agora).automaticas, 1);
 });
 
-test('só vale o que está nos últimos 7 dias', () => {
-  const velha = { texto: AUTO1, em: new Date(agora.getTime() - 8 * 86_400_000) };
+test('só vale o que está nos últimos 3 dias', () => {
+  const velha = { texto: AUTO1, em: new Date(agora.getTime() - 4 * 86_400_000) };
   assert.equal(contarSinais([velha, fala(AUTO2, 5)], agora).automaticas, 1);
 });
 
@@ -83,13 +90,26 @@ test('PACIENTE DE VERDADE que manda a mesma frase duas, três ou quatro vezes N�
   assert.equal(decidirRobo(contarSinais([fala('oi', 40), fala(m, 20), fala('obrigado', 15), fala(m, 12), fala(m, 3)], agora)).calar, false);
 });
 
+test('robô que se apresenta com nome acentuado («Sou a Letícia, atendente virtual») conta', () => {
+  assert.equal(contarSinais([fala('Sou a Letícia, atendente virtual', 5)], agora).automaticas, 1);
+  assert.equal(contarSinais([fala('Olá! Em que posso ajudar?', 5)], agora).automaticas, 1);
+});
+
+test('a fala que está chegando precisa ter o sinal: quem teve 2 automáticas na segunda e escreve normal na quinta é respondido', () => {
+  const segunda = [fala(AUTO1, 3 * 24 * 60 - 60), fala(MENU, 3 * 24 * 60 - 30)];
+  const quinta = [...segunda, fala('Bom dia, quero marcar uma consulta', 2)];
+  assert.equal(decidirRobo(contarSinais(quinta, agora)).calar, false);
+  // e o mesmo histórico com uma automática chegando agora cala
+  assert.equal(decidirRobo(contarSinais([...segunda, fala(AUTO2, 2)], agora)).calar, true);
+});
+
 test('repetição 3 vezes MAIS uma mensagem com cara de automática cala', () => {
   const m = 'Em breve retornaremos o seu contato assim que possível';
   const msgs = [fala(m, 20), fala(m, 12), fala(m, 3)];
   // a própria repetida já tem cara de automática (3 mensagens) — cala pelas duas razões
   assert.equal(decidirRobo(contarSinais(msgs, agora)).calar, true);
   const x = 'Pode me mandar o endereço completo da clínica por favor';
-  const mista = [fala(x, 20), fala(x, 12), fala(x, 3), fala(AUTO1, 25)];
+  const mista = [fala(AUTO1, 25), fala(x, 20), fala(x, 12), fala(x, 3)];
   const s = contarSinais(mista, agora);
   assert.equal(s.repetida, true);
   assert.equal(s.automaticas, 1);
@@ -116,7 +136,7 @@ test('chave DESLIGADA: a porta não lê nada e devolve null (a Sofia responde co
   const r = await portaRoboDoOutroLado(
     { unit, leadId: 1 },
     {
-      estado: estadoDoRobo('doutor-hernia-balsas', undefined),
+      estado: estadoDoRobo('doutor-hernia-balsas', ''),
       ler: async () => {
         leu = true;
         return [fala(AUTO1, 10), fala(AUTO2, 5)];
@@ -171,10 +191,10 @@ test('banco ou nota que falham: nunca lança e a Sofia responde', async () => {
 
 test('chave: nasce DESLIGADA, a lista do .env liga, a tela põe em seco; catálogo sem problema', () => {
   _esquecerOBancoParaTeste();
-  assert.equal(estadoDoRobo('doutor-hernia-balsas', undefined), 'desligado');
+  assert.equal(estadoDoRobo('doutor-hernia-balsas', ''), 'desligado');
   assert.equal(estadoDoRobo('doutor-hernia-balsas', 'doutor-hernia-balsas'), 'ligado');
   _semearParaTeste([{ slug: 'doutor-hernia-olimpia', automacao: 'calar-robo-do-outro-lado', estado: 'seco' }]);
-  assert.equal(estadoDoRobo('doutor-hernia-olimpia', undefined), 'seco');
+  assert.equal(estadoDoRobo('doutor-hernia-olimpia', ''), 'seco');
   _esquecerOBancoParaTeste();
   const a = AUTOMACOES.find((x) => x.id === 'calar-robo-do-outro-lado');
   assert.ok(a);

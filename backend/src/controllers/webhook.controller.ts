@@ -1999,6 +1999,7 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
         });
         await recorder.finalize({ status: 'SUCCESS', latencyMs: totalLatency, iaDecision: '__robo_do_outro_lado__' });
         logger.info({ traceId, leadId, unit: unit.slug, motivo: motivoDoRobo, anotou: robo.anotou }, 'agente pulado (robô do outro lado)');
+        // `return` simples, como na porta de cima e de propósito: `TURNO_PULADO` dispararia o cadastro de lead na franquia e a captura silenciosa — e o «lead» aqui é um robô.
         return;
       }
     }
