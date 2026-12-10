@@ -30,6 +30,33 @@ test('catálogo: toda automação se explica — sem isto a tela vira outra list
   }
 });
 
+/** Palavras que a recepção não lê: jargão de código e as siglas da casa. Palavra inteira, sem acento nem caixa fazendo diferença. */
+const PALAVRAS_PROIBIDAS_NO_RESUMO = [
+  'lead', 'leads', 'slug', 'slugs', 'seco', 'webhook', 'webhooks', 'guardrail', 'guardrails', 'trace', 'traces', 'payload', 'payloads',
+  'prompt', 'prompts', 'cron', 'worker', 'workers', 'handoff', 'sdr', 'api', 'json', 'sql', 'http', 'https', 'url', 'token', 'variavel', 'variaveis', 'env',
+];
+
+const semAcentoCaixa = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+test('catálogo: toda automação tem um «resumo» de gente (uma frase, até 120 caracteres, sem jargão) — é o que a tela da rede mostra primeiro', () => {
+  const proibidas = new RegExp(`(?<![a-z0-9])(${PALAVRAS_PROIBIDAS_NO_RESUMO.join('|')})(?![a-z0-9])`);
+  for (const a of AUTOMACOES) {
+    const r = a.resumo;
+    assert.equal(typeof r, 'string', `${a.id} sem resumo`);
+    assert.equal(r, r.trim(), `${a.id}: resumo com espaço sobrando`);
+    assert.ok(r.length >= 20, `${a.id}: resumo curto demais (${r.length})`);
+    assert.ok(r.length <= 120, `${a.id}: resumo com ${r.length} caracteres (máximo 120)`);
+    assert.ok(r.endsWith('.'), `${a.id}: o resumo termina com ponto`);
+    assert.ok(!/[.!?]\s+\S/.test(r.replace(/\b(Dr|Dra)\./g, '')), `${a.id}: o resumo é UMA frase só`);
+    const achada = proibidas.exec(semAcentoCaixa(r));
+    assert.equal(achada, null, `${a.id}: «${achada?.[1]}» não pode aparecer no resumo`);
+    assert.ok(!/[A-Z][A-Z0-9]*_[A-Z0-9_]+/.test(r), `${a.id}: nome de variável no resumo`);
+    assert.ok(!/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(r), `${a.id}: emoji no resumo`);
+    assert.notEqual(semAcentoCaixa(r.replace(/\.$/, '')), semAcentoCaixa(a.nome.trim().replace(/\.$/, '')), `${a.id}: o resumo é igual ao nome`);
+    assert.notEqual(r, a.oQueFaz, `${a.id}: o resumo é igual ao oQueFaz`);
+  }
+});
+
 test('sem linha no banco, vale o .env — é isto que faz a migração não ligar nada sozinha', () => {
   _semearParaTeste([]);
 
