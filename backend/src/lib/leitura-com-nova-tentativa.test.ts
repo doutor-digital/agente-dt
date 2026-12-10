@@ -35,6 +35,7 @@ import {
   criarLeituraComNovaTentativa,
   eFalhaDeLeitura,
   falhaNaoESilencioLigada,
+  soltarFreioDaFonte,
   lerComNovaTentativa,
 } from './leitura-com-nova-tentativa.js';
 import { logger } from './logger.js';
@@ -306,6 +307,36 @@ test('o freio tem teto de tamanho (não cresce sem fim com cartões novos) e con
   let leituras = 0;
   await assert.rejects(new LeituraComNovaTentativa({ ...RAPIDO, slug: 'clinica-de-teste', leadId: LIMITE_DO_FREIO + 50 }).ler('memoria_do_lead', async () => { leituras++; return 1; }), (e: unknown) => e instanceof FalhaRecente);
   assert.equal(leituras, 0, 'a falha mais nova segue no freio');
+  _esquecerFalhasRecentesParaTeste();
+});
+
+test('o freio é por UNIDADE: o mesmo cartão e a mesma fonte em outra unidade não são freados (a chave leva o id da unidade), e na falta dele vale o slug', async () => {
+  _esquecerFalhasRecentesParaTeste();
+  const deA = { ...RAPIDO, slug: 'clinica-a', unitId: 'unidade-a', leadId: 77 };
+  const deB = { ...RAPIDO, slug: 'clinica-b', unitId: 'unidade-b', leadId: 77 };
+  await assert.rejects(new LeituraComNovaTentativa(deA).ler('memoria_do_lead', falhaRapida, { podeTentarDeNovo: () => false }));
+  let leituras = 0;
+  assert.equal(await new LeituraComNovaTentativa(deB).ler('memoria_do_lead', async () => { leituras++; return 1; }), 1, 'a outra unidade lê');
+  assert.equal(leituras, 1);
+  await assert.rejects(new LeituraComNovaTentativa(deA).ler('memoria_do_lead', async () => { leituras++; return 2; }), (e: unknown) => e instanceof FalhaRecente);
+  assert.equal(leituras, 1, 'a unidade que falhou segue freada');
+  _esquecerFalhasRecentesParaTeste();
+});
+
+test('`soltarFreioDaFonte`: solta só aquela fonte, daquele cartão, naquela unidade (a ferramenta mudou o dado no meio do turno)', async () => {
+  _esquecerFalhasRecentesParaTeste();
+  const base = { ...RAPIDO, slug: 'clinica-a', unitId: 'unidade-a' };
+  for (const [leadId, fonte] of [[5, 'consulta_do_lead'], [5, 'etapa_do_cartao'], [6, 'consulta_do_lead']] as const) {
+    await assert.rejects(new LeituraComNovaTentativa({ ...base, leadId }).ler(fonte, falhaRapida, { podeTentarDeNovo: () => false }));
+  }
+  soltarFreioDaFonte('unidade-a', 5, 'consulta_do_lead');
+  soltarFreioDaFonte('outra-unidade', 6, 'consulta_do_lead'); // unidade errada: não solta nada
+  let leituras = 0;
+  const ler = (leadId: number, fonte: 'consulta_do_lead' | 'etapa_do_cartao') => new LeituraComNovaTentativa({ ...base, leadId }).ler(fonte, async () => { leituras++; return 1; });
+  assert.equal(await ler(5, 'consulta_do_lead'), 1, 'solto');
+  await assert.rejects(ler(5, 'etapa_do_cartao'), (e: unknown) => e instanceof FalhaRecente); // outra fonte do mesmo cartão: freada
+  await assert.rejects(ler(6, 'consulta_do_lead'), (e: unknown) => e instanceof FalhaRecente); // outro cartão: freado
+  assert.equal(leituras, 1);
   _esquecerFalhasRecentesParaTeste();
 });
 

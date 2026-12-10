@@ -6,6 +6,7 @@ import { fusoDaUnidade } from '../lib/fuso.js';
 import { agoraLocalISO } from '../agent/consulta-que-passou.js';
 import { esquemaDaUnidade } from '../lib/kommo-schema.js';
 import { lerAnuncioDoLead, type AnuncioDeOrigem } from '../agent/anuncio-de-origem.js';
+import { soltarFreioDaFonte } from '../lib/leitura-com-nova-tentativa.js';
 import {
   chaveTelefone,
   escolherIrmao,
@@ -86,6 +87,8 @@ export function etapaDoLeadFalhou(unitId: string, leadId: number | undefined): b
 /** Quem MOVE o cartão no meio de um turno (ex.: volta de EM ESPERA) chama isto, senão o prompt lê a etapa velha por até 90 s. */
 export function invalidarEtapa(unitId: string, leadId: number): void {
   etapaCache.delete(`${unitId}:${leadId}`);
+  // chave `falha-nao-e-silencio`: idem `esqueceConsulta` (o freio de 10 s de uma falha anterior não pode esconder a etapa nova)
+  soltarFreioDaFonte(unitId, leadId, 'etapa_do_cartao');
 }
 
 async function pipelinesDaUnidade(unit: Unit): Promise<KommoPipeline[]> {

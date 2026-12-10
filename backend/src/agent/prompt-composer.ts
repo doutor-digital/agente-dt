@@ -74,6 +74,7 @@ import {
   falhouNaFranquiaPeloTelefone,
   estourouNaBuscaPeloTelefone,
   franquiaEmCache,
+  buscaPeloTelefoneEmCache,
   pacienteNaFranquia,
   pacienteNaFranquiaPeloTelefone,
   estadoConsultaPeloTelefone,
@@ -2670,6 +2671,19 @@ export function renderAvisoDeFalhaDeLeitura(falhas: readonly string[] | null | u
 }
 
 /**
+ * As fontes que de fato vão para o aviso: a etapa sai quando a consulta já está no prompt por outro caminho (`consultaNoPrompt`, avaliada só se a etapa falhou).
+ * Qualquer erro ao decidir mantém a lista inteira (o aviso a mais é o lado seguro).
+ */
+export function falhasQueAvisam(falhas: readonly FonteComAviso[], consultaNoPrompt: () => boolean): FonteComAviso[] {
+  if (!falhas.includes('etapa')) return [...falhas];
+  try {
+    return consultaNoPrompt() ? falhas.filter((f) => f !== 'etapa') : [...falhas];
+  } catch {
+    return [...falhas];
+  }
+}
+
+/**
  * Chave `consulta-pelo-telefone`: o telefone deste WhatsApp casa com um cadastro de PACIENTE da franquia, mas o cartão não diz nada. O casamento é só pelos
  * 8 últimos dígitos (sem DDD) e família divide WhatsApp: o cadastro pode ser de OUTRA pessoa, então o bloco diz apenas que EXISTE cadastro — nada de
  * consulta, tratamento, atendimento, data, hora, fisioterapeuta, nome nem valor (dado de saúde de outra pessoa). A etiqueta é PRÓPRIA (nunca
@@ -3551,7 +3565,7 @@ async function loadComposeInput(input: {
   // Registro da montagem de contexto: o que NÃO é lido neste turno fica dito por quê (nunca «vazia»: seria «nada a dizer»).
   const coletor = input.coletor;
   // Chave `falha-nao-e-silencio`: `null` com a chave desligada (ou sem cartão), e então cada ponto abaixo é a leitura de sempre, sem nada interposto.
-  const nt = criarLeituraComNovaTentativa(input.unit.slug, input.leadId, coletor);
+  const nt = criarLeituraComNovaTentativa(input.unit.slug, input.leadId, coletor, { unitId: input.unit.id });
   const idDoCartao = input.leadId ?? 0;
   let tentativasDaEtapa = 0; // 0 = 1ª leitura; a partir da 2ª (nova tentativa) o cache de falha da etapa não vale
   if (coletor) {
@@ -3723,7 +3737,8 @@ async function loadComposeInput(input: {
         cadastroPeloTelefone = await busca;
         // chave `falha-nao-e-silencio`: a busca rodou (ou estava em 3 min de falha guardada) e não trouxe nada porque FALHOU, não porque o telefone não é de paciente. O serviço engole
         // o erro e devolve null, igual ao «não achei»: sem isto o prompt sai como o de «não é paciente». Sem nova tentativa (o teto dela já foi gasto); o desfecho vai ao registro.
-        if (nt && !cadastroPeloTelefone) {
+        // (a resposta que chegou DEPOIS do teto já está no cache do serviço: com ela à mão não há falha a avisar)
+        if (nt && !cadastroPeloTelefone && !buscaPeloTelefoneEmCache(input.unit.id, input.leadId)) {
           if (estourouNaBuscaPeloTelefone(input.unit.id, input.leadId, inicioDaBuscaPeloTelefone)) nt.registrarFalha('paciente_na_franquia', 'busca_pelo_telefone_estourou_o_tempo');
           else if (falhouNaFranquiaPeloTelefone(input.unit.id, input.leadId)) nt.registrarFalha('paciente_na_franquia', 'busca_pelo_telefone_falhou');
         }
@@ -3784,6 +3799,13 @@ async function loadComposeInput(input: {
     }
   }
 
+  // Chave `falha-nao-e-silencio`: o aviso da ETAPA fala de «já tem consulta»; se a consulta, a ficha na franquia ou o cadastro pelo telefone ENTROU no prompt, o aviso
+  // contradiria o bloco confirmado («use sempre o horário acima» × «não afirme nem negue»), então a etapa fica fora do aviso (o registro segue dizendo que ela falhou).
+  const falhasDeLeitura = falhasQueAvisam(nt?.fontesComAviso() ?? [], () => {
+    const agoraLocal = agoraLocalISO(fusoDaUnidade(unitDoTurno), input.agora);
+    return renderConsultaMarcada(consulta, agoraLocal, pacienteFranquia, tratamentoDaUnidade(unitDoTurno)) !== '' || renderCadastroPeloTelefone(cadastroPeloTelefone) !== '';
+  });
+
   return {
     ...input,
     unit: unitDoTurno,
@@ -3806,7 +3828,7 @@ async function loadComposeInput(input: {
     // O instante do turno que o grafo fixou (já vinha no `...input`; explícito para um refactor não perder)
     agora: input.agora,
     // Chave `falha-nao-e-silencio`: o que não pôde ser conferido (só com a chave ligada e alguma falha; senão a chave nem existe no objeto)
-    ...(nt && nt.fontesComAviso().length > 0 ? { falhasDeLeitura: nt.fontesComAviso() } : {}),
+    ...(falhasDeLeitura.length > 0 ? { falhasDeLeitura } : {}),
     modelosPorFerramenta: input.modelosPorFerramenta,
     // Só pergunta; quem escreve o texto é renderAgoraNoTurno, e só no bloco do turno
     horaNoTurno: automacaoLigada(input.unit.slug, 'hora-no-turno', process.env.HORA_NO_TURNO_SLUGS),

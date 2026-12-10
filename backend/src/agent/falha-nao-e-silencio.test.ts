@@ -22,9 +22,10 @@ import { prisma } from '../lib/prisma.js';
 import { AxiosError } from 'axios';
 import { KommoClient, buildHttp } from '../services/kommo.service.js';
 import { SPINE_STATUS, SpineService } from '../services/spine.service.js';
-import { estadoEtapaDoLead } from '../services/lead-stage.service.js';
+import { estadoEtapaDoLead, invalidarEtapa } from '../services/lead-stage.service.js';
+import { esqueceConsulta } from '../services/agenda-reconcile.service.js';
 import { armazemPadrao } from '../lib/franquia-indice-telefones.js';
-import { composeSystemPrompt, composeSystemPromptPartsForUnit, composeSystemPromptParts } from './prompt-composer.js';
+import { composeSystemPrompt, composeSystemPromptPartsForUnit, composeSystemPromptParts, falhasQueAvisam } from './prompt-composer.js';
 
 // o nome das tags também aparece nas regras escritas do prompt: só vale a tag aberta numa linha sozinha
 const TAG_ETAPA = /^<etapa_do_lead>$/m;
@@ -629,6 +630,116 @@ test('telefone: a falha vira aviso SÓ com a chave nova ligada; sem ela o prompt
   assert.ok(!p.dynamic.includes('leitura_que_falhou'));
   assert.equal(fonteDe(c, 'paciente_na_franquia')?.situacao, 'falhou');
   assert.equal(fonteDe(c, 'paciente_na_franquia')?.detalhe ?? null, null);
+});
+
+test('telefone: a resposta «não achei» que chegou DEPOIS do teto já está no cache: na volta seguinte não há aviso (nem por 3 min)', async () => {
+  ligarComBuscaPeloTelefone();
+  instalar(roteiro({ franquia: ['ok'] }));
+  const agora = new Date();
+  mock.method(armazemPadrao, 'lerStatus', async () => ({ completoEm: agora, cargaCompletaEm: agora, tentativaEm: agora, clientesTotal: 1, leadsAte: null, resultado: 'ok' }) as any);
+  mock.method(armazemPadrao, 'procurar', async () => {
+    await new Promise((r) => setTimeout(r, 3300)); // passa do teto de 3 s do turno e responde em seguida: «não há cadastro com este telefone»
+    return [];
+  });
+  const cartao = novoCartao();
+  const c1 = coletorFalso();
+  const p1 = await composeSystemPromptPartsForUnit({ unit: unidade(), leadId: cartao, userMessage: 'oi', agora: AGORA, coletor: c1 });
+  assert.ok(p1.dynamic.includes(AVISO_POR_FONTE.paciente_na_franquia), 'no turno em que estourou, o aviso é verdadeiro');
+  assert.equal(fonteDe(c1, 'paciente_na_franquia')?.detalhe, 'busca_pelo_telefone_estourou_o_tempo');
+  await new Promise((r) => setTimeout(r, 500)); // a resposta tardia entra no cache do serviço
+  const c2 = coletorFalso();
+  const p2 = await composeSystemPromptPartsForUnit({ unit: unidade(), leadId: cartao, userMessage: 'oi', agora: AGORA, coletor: c2 });
+  assert.ok(!p2.dynamic.includes('leitura_que_falhou'), 'com a resposta à mão não há falha a avisar');
+});
+
+// ── o aviso da etapa não contradiz o que já está no prompt ───────────────────────────────────────
+
+test('aviso x consulta: etapa falha, MAS a consulta confirmada está no prompt = o aviso da etapa NÃO entra (não manda «não afirme nem negue» sobre uma consulta que o prompt confirma); o registro segue dizendo que a etapa falhou', async () => {
+  ligar();
+  const c = coletorFalso();
+  const p = await montar(roteiro({ etapa: ['erro'], agendado: true, temConsulta: true }), { coletor: c });
+  assert.ok(TAG_CONSULTA.test(p.dynamic), 'a consulta confirmada está no prompt');
+  assert.ok(/Consulta CONFIRMADA agora/.test(p.dynamic));
+  assert.ok(!p.dynamic.includes(AVISO_POR_FONTE.etapa), 'sem o aviso da etapa');
+  assert.ok(!p.dynamic.includes('leitura_que_falhou'), 'e sem bloco de aviso nenhum (nada mais falhou)');
+  assert.equal(fonteDe(c, 'etapa_do_cartao')?.situacao, 'falhou');
+});
+
+test('aviso x consulta: etapa falha e a consulta NÃO está no prompt = o aviso da etapa entra (a regra só tira o que contradiria)', async () => {
+  ligar();
+  const p = await montar(roteiro({ etapa: ['erro'], agendado: true, temConsulta: false }));
+  assert.ok(!TAG_CONSULTA.test(p.dynamic));
+  assert.ok(p.dynamic.includes(AVISO_POR_FONTE.etapa));
+});
+
+test('aviso x consulta: etapa falha E outra fonte também (a memória) = a memória segue avisada, só a linha da etapa sai', async () => {
+  ligar();
+  const p = await montar(roteiro({ etapa: ['erro'], memoria: ['erro'], agendado: true, temConsulta: true }));
+  assert.ok(p.dynamic.includes(AVISO_POR_FONTE.memoria));
+  assert.ok(!p.dynamic.includes(AVISO_POR_FONTE.etapa));
+});
+
+test('aviso x cadastro pelo telefone: etapa falha e o cadastro pelo telefone entrou no prompt = sem o aviso da etapa', async () => {
+  ligarComBuscaPeloTelefone();
+  instalar(roteiro({ etapa: ['erro'], franquia: ['ok'], agendado: false }));
+  instalarIndiceDeTelefones();
+  const p = await composeSystemPromptPartsForUnit({ unit: unidade(), leadId: novoCartao(), userMessage: 'oi', agora: AGORA });
+  assert.ok(p.dynamic.includes('<cadastro_pelo_telefone>'), 'o cadastro pelo telefone entrou');
+  assert.ok(!p.dynamic.includes(AVISO_POR_FONTE.etapa));
+});
+
+test('aviso x consulta (decisão pura): a mesma função que o compositor usa tira só a etapa, e só quando a consulta está no prompt por qualquer caminho (consulta, ficha na franquia ou telefone)', () => {
+  assert.deepEqual(falhasQueAvisam(['etapa', 'memoria'], () => true), ['memoria']);
+  assert.deepEqual(falhasQueAvisam(['etapa', 'memoria'], () => false), ['etapa', 'memoria']);
+  assert.deepEqual(falhasQueAvisam(['memoria'], () => { throw new Error('não deveria nem ser perguntado'); }), ['memoria']);
+  assert.deepEqual(falhasQueAvisam(['etapa'], () => { throw new Error('x'); }), ['etapa'], 'na dúvida, o aviso fica');
+});
+
+// ── a ferramenta mudou o dado no meio do turno: o freio daquela fonte é solto ─────────────────────────
+
+test('freio x ferramenta (consulta): a leitura falha, a ferramenta marca a consulta (`esqueceConsulta`) e a volta seguinte MOSTRA a consulta, sem aviso; sem o `esqueceConsulta` o freio segue e o aviso fica', async () => {
+  ligar();
+  const cartao = novoCartao();
+  const c1 = coletorFalso();
+  const p1 = await montar(roteiro({ consulta: ['erro', 'erro', 'ok'], temConsulta: true }), { leadId: cartao, coletor: c1 });
+  assert.ok(p1.dynamic.includes(AVISO_POR_FONTE.agenda));
+  assert.equal(chamadas.consulta, 2);
+  // controle: sem a ferramenta, a volta seguinte não lê (freio) e o aviso segue
+  const controle = await composeSystemPromptPartsForUnit({ unit: unidade(), leadId: cartao, userMessage: 'oi', agora: AGORA, coletor: coletorFalso() });
+  assert.equal(chamadas.consulta, 2);
+  assert.ok(controle.dynamic.includes(AVISO_POR_FONTE.agenda));
+  // a ferramenta marcou a consulta
+  esqueceConsulta('u-teste-falha', cartao);
+  const p2 = await composeSystemPromptPartsForUnit({ unit: unidade(), leadId: cartao, userMessage: 'oi', agora: AGORA, coletor: coletorFalso() });
+  assert.equal(chamadas.consulta, 3, 'leu de novo');
+  assert.ok(TAG_CONSULTA.test(p2.dynamic), 'o bloco da consulta entrou');
+  assert.ok(!p2.dynamic.includes('leitura_que_falhou'), 'e sem aviso');
+});
+
+test('freio x ferramenta (etapa): a etapa falha, o cartão é movido (`invalidarEtapa`) e a volta seguinte MOSTRA a etapa nova, sem aviso', async () => {
+  ligar();
+  const cartao = novoCartao();
+  const p1 = await montar(roteiro({ etapa: ['erro', 'erro', 'ok'], agendado: true }), { leadId: cartao });
+  assert.ok(p1.dynamic.includes(AVISO_POR_FONTE.etapa));
+  invalidarEtapa('u-teste-falha', cartao);
+  const p2 = await composeSystemPromptPartsForUnit({ unit: unidade(), leadId: cartao, userMessage: 'oi', agora: AGORA, coletor: coletorFalso() });
+  assert.ok(TAG_ETAPA.test(p2.dynamic), 'o bloco da etapa entrou');
+  assert.ok(!p2.dynamic.includes('leitura_que_falhou'));
+});
+
+test('freio x ferramenta: soltar o freio de um cartão não solta o de OUTRO cartão', async () => {
+  ligar();
+  const a = novoCartao();
+  const b = novoCartao();
+  await montar(roteiro({ consulta: ['erro'], temConsulta: true }), { leadId: a });
+  await composeSystemPromptPartsForUnit({ unit: unidade(), leadId: b, userMessage: 'oi', agora: AGORA });
+  const antes = chamadas.consulta;
+  esqueceConsulta('u-teste-falha', a);
+  const pb = await composeSystemPromptPartsForUnit({ unit: unidade(), leadId: b, userMessage: 'oi', agora: AGORA });
+  assert.equal(chamadas.consulta, antes, 'b segue no freio: nada lido');
+  assert.ok(pb.dynamic.includes(AVISO_POR_FONTE.agenda));
+  await composeSystemPromptPartsForUnit({ unit: unidade(), leadId: a, userMessage: 'oi', agora: AGORA });
+  assert.ok(chamadas.consulta > antes, 'a foi solto: lê de novo');
 });
 
 // O freio do Kommo é global e dura segundos: este teste fica por ÚLTIMO para não afetar os que esperam a nova tentativa da etapa.

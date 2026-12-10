@@ -242,13 +242,14 @@ export class ColetorDoContexto {
       if (entrou) {
         f.situacao = 'usada';
         f.quantidade = f.quantidade && f.quantidade > 0 ? f.quantidade : 1;
-        f.detalhe = opcoes.detalheSeUsada ?? f.detalhe;
+        // `nova_tentativa_deu_certo` é a única prova de que a chave agiu: o detalhe de origem da confirmação não a apaga (a contagem em produção sairia baixa)
+        f.detalhe = f.detalhe === 'nova_tentativa_deu_certo' ? f.detalhe : (opcoes.detalheSeUsada ?? f.detalhe);
       } else if (f.situacao === 'usada') {
         // a leitura TROUXE e o render não usou: é o único caso de «nada a dizer» (fonte que já veio vazia da leitura continua como veio)
         f.total_disponivel = f.total_disponivel ?? f.quantidade;
         f.situacao = 'vazia';
         f.quantidade = 0;
-        f.detalhe = f.detalhe === 'herdada_de_unidade_irma' ? f.detalhe : (opcoes.detalheSeVazia ?? 'nada_a_dizer');
+        f.detalhe = f.detalhe === 'herdada_de_unidade_irma' || f.detalhe === 'nova_tentativa_deu_certo' ? f.detalhe : (opcoes.detalheSeVazia ?? 'nada_a_dizer');
       }
     } catch {
       /* idem */

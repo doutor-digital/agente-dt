@@ -24,7 +24,7 @@
  *    volta de ferramenta) e a mensagem seguinte não leem de novo nem repetem a espera; o aviso segue (Nygard: circuit breaker). O freio NÃO vale quando já há resposta em cache
  *    (`jaTemResposta`: a 2ª tentativa abandonada pelo teto pode terminar depois e encher o cache; aí o dado entra, em vez de o aviso ficar até 10 s com ele disponível);
  *  - a ETAPA tem ainda o cache de 90 s do serviço (`estadoEtapaDoLeadOuFalha`): falha guardada por quem for não é relida, só a nova tentativa desta própria leitura passa por cima;
- *  - a etapa do cartão não insiste enquanto o Kommo está freando a conta (429/403: a fila dele já espera mais que o teto): uma 2ª chamada só pioraria o freio (`podeTentarDeNovo`);
+ *  - a etapa do cartão não insiste enquanto a fila do Kommo está atrasada (429/403; a fila é UMA só para o processo inteiro, então um 429 de uma conta também desliga a nova tentativa nas outras unidades: é o lado seguro do erro): uma 2ª chamada só pioraria o freio (`podeTentarDeNovo`);
  *  - uma vez só: nunca um laço. Fonte que falhou duas vezes vira aviso, não terceira tentativa (Nygard: fail fast).
  *
  * NUNCA lança por conta própria: o que `ler` relança é o MESMO erro da leitura (ou `TempoEsgotado`), e quem chama já tem o `.catch` de sempre.
@@ -52,6 +52,16 @@ export const JANELA_DA_FALHA_MS = 10_000;
  */
 const FALHAS_RECENTES = new Map<string, number>();
 const MAX_FALHAS_RECENTES = 2000;
+const chaveDoFreio = (unidade: string, leadId: number, fonte: FonteLida): string => `${unidade}:${leadId}:${fonte}`;
+
+/**
+ * Solta o freio de 10 s de UMA fonte de UM cartão numa unidade. Quem muda o dado no meio do turno (a ferramenta que marca a consulta chama `esqueceConsulta`; quem move o cartão
+ * chama `invalidarEtapa`) chama isto, senão a volta seguinte do prompt não leria a fonte e continuaria com o aviso, escondendo o que a Sofia acabou de fazer.
+ */
+export function soltarFreioDaFonte(unitId: string, leadId: number, fonte: FonteLida): void {
+  FALHAS_RECENTES.delete(chaveDoFreio(unitId, leadId, fonte));
+}
+
 /** Só para o teste: quantas fontes estão com o freio aberto agora. */
 export function _tamanhoDoFreioParaTeste(): number {
   return FALHAS_RECENTES.size;
@@ -125,7 +135,7 @@ export class TempoEsgotado extends Error {
 
 export interface OpcoesDaLeitura {
   /**
-   * Diz se vale insistir na fonte DEPOIS da 1ª falha. O Kommo, por exemplo, freia a conta inteira quando responde 429/403: uma 2ª chamada nesse momento só piora o freio
+   * Diz se vale insistir na fonte DEPOIS da 1ª falha. O Kommo, por exemplo, atrasa a fila inteira do processo (todas as contas) quando responde 429/403: uma 2ª chamada nesse momento só piora o freio
    * (e esperaria na fila além do teto), então a etapa do cartão pergunta à fila do Kommo antes de tentar de novo.
    */
   podeTentarDeNovo?: () => boolean;
@@ -142,8 +152,9 @@ export interface OpcoesDaNovaTentativa {
   pausaMs?: number;
   tetoMs?: number;
   limiteDaPrimeiraFalhaMs?: number;
-  /** quem é a unidade/o cartão, só para o log */
+  /** quem é a unidade/o cartão: o log usa o `slug`; o freio de 10 s usa o `unitId` (o mesmo id que `esqueceConsulta` e `invalidarEtapa` recebem), e na falta dele o `slug` */
   slug?: string;
+  unitId?: string;
   leadId?: number;
 }
 
@@ -236,8 +247,9 @@ export class LeituraComNovaTentativa {
   }
 
   private chaveDaFalha(nome: FonteLida): string | null {
-    const { slug, leadId } = this.opcoes;
-    return slug && leadId ? `${slug}:${leadId}:${nome}` : null;
+    const { slug, unitId, leadId } = this.opcoes;
+    const dono = unitId ?? slug;
+    return dono && leadId ? chaveDoFreio(dono, leadId, nome) : null;
   }
 
   private lembrarDaFalha(chave: string | null): void {
