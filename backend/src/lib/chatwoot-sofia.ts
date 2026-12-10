@@ -188,6 +188,9 @@ export function recusouDeVez(falas: readonly Fala[], forte = false): boolean {
 /** o paciente falou de falecimento/luto: caso para a equipe, a etapa não anda (nem para «Resgate», nem de volta a «Perdido») */
 export const falouDeLuto = (falas: readonly Fala[]): boolean => classificarFala(falasDoUltimoTurno(falas)) === 'obito';
 
+/** O motivo da passagem vai numa nota privada: cabe isto. O que passar é cortado, não recusado. */
+export const LIMITE_DO_MOTIVO = 300;
+
 /**
  * Passa a conversa para a equipe: etiqueta `esperando-humano`, etapa «Esperando humano» e uma nota com o motivo. Etapa não é campo: quem
  * tem consulta de pé ou já passou por ela (`ETAPAS_PROTEGIDAS`) fica na etapa em que está — a etiqueta e a nota avisam a equipe, e a
@@ -213,7 +216,7 @@ export async function passarParaEquipeNoChatwoot(chat: PortaDoChatwoot, a: {
     await chat.gravarAtributos(a.conversa, { etapa: 'Esperando humano' });
     etapa = 'Esperando humano';
   }
-  const motivo = a.motivo.slice(0, 300);
+  const motivo = a.motivo.slice(0, LIMITE_DO_MOTIVO);
   // com a conversa já ABERTA desde a 1ª mensagem o Chatwoot não avisa ninguém na passagem: a menção na nota privada avisa quem está com a
   // conversa (rodízio) ou, sem dono, a gerente da caixa. Falhar em achar a pessoa cai na nota de sempre.
   const destino = jaPassada || !chat.destinoDaPassagem ? null : await chat.destinoDaPassagem(a.conversa).catch(() => null);
@@ -572,9 +575,11 @@ export function montarFerramentas(p: PedidoDasFerramentas): DynamicStructuredToo
     name: 'pausar_ia',
     description:
       'Passa a conversa para a equipe humana (etiqueta esperando-humano, etapa «Esperando humano» e uma nota com o motivo) e a Sofia para de responder nela até a equipe tirar a etiqueta e mudar a etapa. Use quando o paciente pede um atendente, quando você não sabe ou não pode resolver, ou quando uma ferramenta pedir. Termine a sua mensagem avisando o paciente que a equipe continua.',
-    schema: z.object({ motivo: z.string().min(1).max(300) }),
+    // Sem teto no schema: motivo longo RECUSADO faz a passagem não acontecer se o modelo não tentar de novo, e no CRM não há outra rede (medido em 30 dias:
+    // motivos de 104 a 283 caracteres, e o pedido de sinal de alerta ainda acrescenta o prefixo). O corte é aqui, antes de tudo que lê o motivo.
+    schema: z.object({ motivo: z.string().min(1) }),
     func: async ({ motivo }: { motivo: string }) => {
-      const ok = await passarParaEquipe(motivo);
+      const ok = await passarParaEquipe(motivo.slice(0, LIMITE_DO_MOTIVO));
       return ok
         ? `${seco ? '[SECO] ' : ''}Conversa passada para a equipe. Diga ao paciente, em uma frase, que a equipe continua o atendimento por aqui.`
         : 'NÃO consegui avisar a equipe agora. NÃO prometa retorno; diga que vai verificar.';

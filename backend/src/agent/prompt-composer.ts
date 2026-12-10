@@ -81,6 +81,7 @@ import { automacaoLigada } from '../lib/automacoes-estado.js';
 import { roteiroDeConversaDaUnidade } from './roteiro-de-conversa.js';
 import { perfilDeEmojiDaUnidade, tirarEmojiNaoAutorizado } from './emoji-da-unidade.js';
 import { blocoOfertaDeRemarcar, oferecerNovoHorario } from '../lib/remarcar-oferta.js';
+import { ehTextoPadraoSemeado } from './prompt-padrao.js';
 import { jeitoDaConversa, renderConversaDireta, type JeitoDaConversa } from './conversa-direta.js';
 import { LINHA_DO_PROMPT } from './modelos-inteligentes.js';
 import { sorrisoColoridoLigado } from '../lib/carinha-antiga.js';
@@ -2276,7 +2277,7 @@ export interface ComposeInput {
   agora?: Date;
   /**
    * As ferramentas que o canal que vai ler o prompt TEM (o CRM/Chatwoot: `FERRAMENTAS_DO_CHATWOOT`). Ausente = canal sem restrição (o caminho do Kommo): o prompt é o de sempre.
-   * Com ela, o prompt não manda chamar o que o canal não tem (hoje: o título do lead em `<coleta_nome>` e na `conversa-direta`, os passos das regras da unidade e a ordem de resumo+pausa do sinal de alerta; o teste `prompt-canal-crm-ferramentas.test.ts` lista o que ainda cita).
+   * Com ela, o prompt não manda chamar o que o canal não tem (hoje: o título do lead em `<coleta_nome>` e na `conversa-direta`, os passos das regras da unidade e a ordem de resumo+pausa do sinal de alerta; o teste `prompt-canal-crm-ferramentas.test.ts` lista o que ainda cita). Também com ela, o texto PADRÃO semeado do AgentConfig não entra em `<instrucoes_extras>` (ver `escolherBase`).
    */
   ferramentasDoCanal?: ReadonlySet<string>;
 }
@@ -2880,15 +2881,24 @@ export function renderConversationContext(_leadId: number, telefone?: string | n
 export function escolherBase(
   unit: Unit,
   agentConfigPrompt: string | undefined,
+  ferramentasDoCanal?: ReadonlySet<string>,
 ): string | undefined {
   const daUnidade = unit.systemPrompt?.trim();
   const doConfig = agentConfigPrompt?.trim();
   const ligado = automacaoLigada(unit.slug, 'prompt-da-unidade', process.env.PROMPT_DA_UNIDADE_SLUGS);
 
+  // Canal com lista de ferramentas (o CRM/Chatwoot; o Kommo não passa): o texto PADRÃO do AgentConfig («agente de qualificação de leads do CRM Kommo»,
+  // «chame UMA tool (aplicar_tag, mover_etapa…)», «responda em UMA frase explicando o que fez») é escrito para o Kommo e manda o modelo narrar o que fez e
+  // chamar o que o canal não tem: no CRM ele não entra (o atual e a versão anterior, que 5 unidades têm salva). Só eles, e só por igualdade exata (depois do `trim`): o que a clínica escreveu no config entra como sempre.
+  // Também não entra o manual da unidade NO LUGAR dele: quem decide que o manual vale no CRM é a chave `prompt-da-unidade`, não o texto padrão ter saído.
+  const configPadraoNoCanal = ferramentasDoCanal !== undefined && ehTextoPadraoSemeado(doConfig);
+  if (configPadraoNoCanal && !ligado) return undefined;
+  const configDaClinica = configPadraoNoCanal ? undefined : doConfig;
+
   // Fora do piloto, nada muda. Dentro dele, o manual da unidade ganha — e se
   // ela não tiver manual nenhum, cai no config em vez de ficar sem instrução.
   // O manual e o config podem mandar "pronto-atendimento": a ressalva da rede vai na linha (ver sinal-de-alerta.ts).
-  const base = ligado ? daUnidade || doConfig || undefined : doConfig || daUnidade || undefined;
+  const base = ligado ? daUnidade || configDaClinica || undefined : configDaClinica || daUnidade || undefined;
   // Chave `nome-por-turno`: o manual também pode ter o nome escrito à mão; a unidade do turno diz qual vale agora. Sem nome aplicado, o texto passa intacto.
   return base === undefined ? undefined : reescreverNome(travarProntoSocorroPorLinha(base), nomeAplicadoNaUnidade(unit));
 }
@@ -2904,7 +2914,7 @@ export function composeFlattenedPrompt(input: ComposeInput): string {
     leadFieldRules = [],
   } = input;
 
-  const customBase = escolherBase(unit, agentConfigPrompt);
+  const customBase = escolherBase(unit, agentConfigPrompt, input.ferramentasDoCanal);
 
   const blocks: string[] = [];
   blocks.push(renderPersona(unit, input.redeDeUnidades));
@@ -2999,7 +3009,7 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
     outraSofia = [],
   } = input;
 
-  const customBase = escolherBase(unit, agentConfigPrompt);
+  const customBase = escolherBase(unit, agentConfigPrompt, input.ferramentasDoCanal);
   const doHistorico = blocosDoHistorico(unit, input.historico, leadMemory?.facts as Record<string, unknown> | null | undefined, input.agora);
 
   if (unit.singlePromptMode) {
@@ -3217,7 +3227,7 @@ export function composeSystemPromptParts(input: ComposeInput): {
     userMessage,
   } = input;
 
-  const customBase = escolherBase(unit, agentConfigPrompt);
+  const customBase = escolherBase(unit, agentConfigPrompt, input.ferramentasDoCanal);
   const doHistorico = blocosDoHistorico(unit, input.historico, leadMemory?.facts as Record<string, unknown> | null | undefined, input.agora);
 
   // Estes três mudam POR UNIDADE, não por paciente: o calendário vira uma vez
