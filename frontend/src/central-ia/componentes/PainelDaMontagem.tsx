@@ -15,6 +15,7 @@ import {
   rotuloDoDetalhe,
   tamanhoDoRegistro,
   temAlerta,
+  selosDeAlerta,
   textoDaLigacao,
   avisoDeQuantidade,
   seloDoStatusDaChamada,
@@ -34,9 +35,9 @@ export function AlertasDoRegistro({ registro }: { registro: Pick<RegistroDeConte
   if (!temAlerta(a)) return <span className="text-[12.5px] text-muted-foreground">sem alerta</span>;
   return (
     <span className="flex flex-wrap gap-1">
-      {a.falhou > 0 && <Selo tom="critico">{`${a.falhou} falhou`}</Selo>}
-      {a.cortada > 0 && <Selo tom="atencao">{`${a.cortada} cortada${a.cortada > 1 ? 's' : ''}`}</Selo>}
-      {a.errosDeLeitura > 0 && a.falhou === 0 && <Selo tom="critico">{`${a.errosDeLeitura} erro${a.errosDeLeitura > 1 ? 's' : ''} de leitura`}</Selo>}
+      {selosDeAlerta(a).map((s) => (
+        <Selo key={s.texto} tom={s.tom}>{s.texto}</Selo>
+      ))}
     </span>
   );
 }

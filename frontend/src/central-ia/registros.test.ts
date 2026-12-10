@@ -1,7 +1,7 @@
 // Roda com: node --experimental-strip-types --disable-warning=ExperimentalWarning --test src/central-ia/registros.test.ts
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { FonteDoRegistro } from './contratos.ts';
+import type { FonteDoRegistro, RegistroDeContexto } from './contratos.ts';
 import {
   FILTROS_DE_MONTAGEM_PADRAO,
   alertasDoRegistro,
@@ -19,6 +19,8 @@ import {
   tamanhoDoRegistro,
   temAlerta,
   textoDaLigacao,
+  selosDeAlerta,
+  procurarRegistroDaExecucao,
   avisoDeQuantidade,
   fontePorNome,
   seloDoStatusDaChamada,
@@ -176,4 +178,45 @@ test('estados da lista: carregando, erro, vazio e lista', () => {
   assert.equal(estadoDaLista('u1', 'erro', 0), 'erro');
   assert.equal(estadoDaLista('u1', 'ok', 0), 'vazio');
   assert.equal(estadoDaLista('u1', 'ok', 3), 'lista');
+});
+
+test('coluna «Alertas»: fonte que falhou NÃO esconde o erro de leitura (os dois aparecem)', () => {
+  const a = alertasDoRegistro({ fontes: [fonte('a', 'falhou'), fonte('b', 'cortada')], errosDeLeitura: [{ fonte: 'memoria_do_lead', tipo: 'P2024' }, { fonte: 'licoes', tipo: 'Timeout' }] });
+  assert.deepEqual(selosDeAlerta(a), [
+    { tom: 'critico', texto: '1 falhou' },
+    { tom: 'atencao', texto: '1 cortada' },
+    { tom: 'critico', texto: '2 erros de leitura' },
+  ]);
+  assert.deepEqual(selosDeAlerta({ falhou: 0, cortada: 2, errosDeLeitura: 1 }), [
+    { tom: 'atencao', texto: '2 cortadas' },
+    { tom: 'critico', texto: '1 erro de leitura' },
+  ]);
+  assert.deepEqual(selosDeAlerta({ falhou: 0, cortada: 0, errosDeLeitura: 0 }), []);
+});
+
+// ---- registro de uma execução: não afirma «não existe» havendo mais páginas -----------------------------------------------
+const reg = (id: string, traceId: string | null) => ({ id, traceId }) as unknown as RegistroDeContexto;
+
+test('registro da execução: acha na 2ª página pelo cursor', async () => {
+  const pedidos: Array<string | undefined> = [];
+  const paginas: Record<string, { registros: RegistroDeContexto[]; proximo: string | null }> = {
+    '': { registros: [reg('1', 't1'), reg('2', 't2')], proximo: 'c1' },
+    c1: { registros: [reg('3', 't3'), reg('4', 'alvo')], proximo: null },
+  };
+  const r = await procurarRegistroDaExecucao(async (antes) => (pedidos.push(antes), paginas[antes ?? '']!), 'alvo');
+  assert.equal(r.tipo, 'achado');
+  assert.equal((r as { registro: RegistroDeContexto }).registro.id, '4');
+  assert.deepEqual(pedidos, [undefined, 'c1']);
+});
+
+test('registro da execução: só diz «sem registro» quando leu TUDO (proximo nulo)', async () => {
+  const r = await procurarRegistroDaExecucao(async () => ({ registros: [reg('1', 'outro')], proximo: null }), 'alvo');
+  assert.deepEqual(r, { tipo: 'sem_registro', lidos: 1 });
+});
+
+test('registro da execução: bateu no limite de páginas com mais por ler → NÃO afirma que não existe', async () => {
+  let n = 0;
+  const r = await procurarRegistroDaExecucao(async () => ({ registros: [reg(String(n++), 'outro'), reg(String(n++), 'outro')], proximo: 'mais' }), 'alvo', 3);
+  assert.deepEqual(r, { tipo: 'nao_achado_entre_os_lidos', lidos: 6 });
+  assert.equal(n, 6); // parou no limite
 });

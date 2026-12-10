@@ -100,3 +100,21 @@ test('visão: busca por todas as palavras sem acento, ordem e página saem do es
   assert.equal(longe.paginaSegura, 2);
   assert.equal(longe.visiveis.length, 5);
 });
+
+test('filtro A → B → A: a tabela NÃO volta à página antiga (a chave nova fica guardada)', () => {
+  let guardado: EstadoDaTabela = reduzir(ESTADO_INICIAL, { tipo: 'pagina', valor: 3, chave: 'A' });
+  assert.equal(guardado.pagina, 3);
+  // o componente nota a chave nova e despacha `chave`, sem a pessoa tocar na tabela
+  guardado = reduzir(guardado, { tipo: 'chave', chave: 'B' });
+  assert.equal(guardado.pagina, 0);
+  assert.equal(guardado.chave, 'B');
+  guardado = reduzir(guardado, { tipo: 'chave', chave: 'A' });
+  assert.equal(guardado.chave, 'A');
+  assert.equal(guardado.pagina, 0); // sem a ação `chave` a chave guardada ficava em «A» e a página 3 voltava
+  // mesma chave: nada muda (a atualização de 30 s não passa por aqui)
+  const p5 = irParaPagina(guardado, 5);
+  assert.equal(reduzir(p5, { tipo: 'chave', chave: 'A' }), p5);
+  // busca e ordem sobrevivem à troca de filtro
+  const comBusca = reduzir(guardado, { tipo: 'busca', valor: 'norte', chave: 'A' });
+  assert.equal(reduzir(reduzir(comBusca, { tipo: 'chave', chave: 'B' }), { tipo: 'chave', chave: 'A' }).busca, 'norte');
+});

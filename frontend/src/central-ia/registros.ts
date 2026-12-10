@@ -144,6 +144,19 @@ export function alertasDoRegistro(r: Pick<RegistroDeContexto, 'fontes' | 'errosD
 }
 export const temAlerta = (a: Alertas): boolean => a.falhou + a.cortada + a.errosDeLeitura > 0;
 
+export interface SeloDeAlerta {
+  tom: 'critico' | 'atencao';
+  texto: string;
+}
+/** Os selos da coluna «Alertas». Falhou, cortada e erro de leitura aparecem JUNTOS: um não esconde o outro. */
+export function selosDeAlerta(a: Alertas): SeloDeAlerta[] {
+  const l: SeloDeAlerta[] = [];
+  if (a.falhou > 0) l.push({ tom: 'critico', texto: `${a.falhou} falhou` });
+  if (a.cortada > 0) l.push({ tom: 'atencao', texto: `${a.cortada} cortada${a.cortada > 1 ? 's' : ''}` });
+  if (a.errosDeLeitura > 0) l.push({ tom: 'critico', texto: `${a.errosDeLeitura} erro${a.errosDeLeitura > 1 ? 's' : ''} de leitura` });
+  return l;
+}
+
 /** Quantas fontes em cada situação, na ordem de gravidade; situações novas entram também. */
 export function contagemPorSituacao(fontes: FonteDoRegistro[]): Array<{ situacao: string; quantidade: number }> {
   const m = new Map<string, number>();
@@ -265,3 +278,36 @@ export function estadoDaLista(clinicaId: string | null, consulta: 'carregando' |
 
 export const TEXTO_DO_VAZIO =
   'Nenhum registro neste período. A chave «registro-do-contexto» pode estar desligada nesta clínica: sem ela, nada é gravado.';
+
+// ---- achar o registro de UMA execução ------------------------------------------------------------------------------------
+
+export const PAGINAS_NA_BUSCA_DA_EXECUCAO = 5;
+
+export type AchadoDaExecucao =
+  | { tipo: 'achado'; registro: RegistroDeContexto }
+  /** Olhou TODOS os registros da janela e nenhum é desta execução. */
+  | { tipo: 'sem_registro'; lidos: number }
+  /** Parou no limite de páginas com mais registros por ler: NÃO dá para dizer que não existe. */
+  | { tipo: 'nao_achado_entre_os_lidos'; lidos: number };
+
+/**
+ * Procura, pelo `traceId`, o registro de uma execução na janela do pedido, página por página (cursor), até achar, até acabar
+ * (`proximo` nulo) ou até o limite de páginas. Só afirma «sem registro» quando leu tudo; senão diz quantos leu.
+ */
+export async function procurarRegistroDaExecucao(
+  listar: (antes: string | undefined) => Promise<{ registros: RegistroDeContexto[]; proximo: string | null }>,
+  traceId: string,
+  maxPaginas = PAGINAS_NA_BUSCA_DA_EXECUCAO,
+): Promise<AchadoDaExecucao> {
+  let antes: string | undefined;
+  let lidos = 0;
+  for (let i = 0; i < maxPaginas; i++) {
+    const p = await listar(antes);
+    lidos += p.registros.length;
+    const registro = p.registros.find((r) => r.traceId === traceId);
+    if (registro) return { tipo: 'achado', registro };
+    if (p.proximo === null) return { tipo: 'sem_registro', lidos };
+    antes = p.proximo;
+  }
+  return { tipo: 'nao_achado_entre_os_lidos', lidos };
+}

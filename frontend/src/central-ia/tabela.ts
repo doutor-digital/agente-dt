@@ -83,6 +83,8 @@ export function ordenarLinhas<L>(linhas: L[], valorDe: (l: L) => ValorOrdenavel,
 // então não há como zerar a página por causa dela. Quem quiser recolocar esse efeito terá de mexer neste arquivo, e o teste cai.
 
 export type AcaoDaTabela =
+  /** Os filtros mudaram (o componente despacha ao notar). Grava a chave NOVA no estado: voltar ao filtro anterior também é «mudou». */
+  | { tipo: 'chave'; chave: string }
   | { tipo: 'busca'; valor: string; chave: string }
   | { tipo: 'ordem'; coluna: string; chave: string }
   | { tipo: 'pagina'; valor: number; chave: string };
@@ -90,6 +92,8 @@ export type AcaoDaTabela =
 export function reduzir(e: EstadoDaTabela, a: AcaoDaTabela): EstadoDaTabela {
   const base = reconciliar(e, a.chave);
   switch (a.tipo) {
+    case 'chave':
+      return base;
     case 'busca':
       return mudarBusca(base, a.valor);
     case 'ordem':

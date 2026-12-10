@@ -61,3 +61,25 @@ export function aplicarMais<T extends ComId>(estado: EstadoDaListaPaginada<T>, c
   if (estado.chave !== chave) return estado;
   return { ...estado, itens: uniao(estado.itens, pagina.registros), cursor: pagina.proximo, haMais: pagina.proximo !== null };
 }
+
+/**
+ * A lista que a tela mostra AGORA: a guardada, se for da chave de agora (senão, vazia), já com a primeira página que chegou.
+ * Calculada na renderização, sem esperar um efeito: antes, por um quadro a consulta já estava «ok» e a lista ainda vazia, e a
+ * tela dizia «Nenhum registro» antes de a lista chegar. A união por `id` é idempotente, então repetir não duplica nada.
+ */
+export function listaVisivel<T extends ComId>(guardada: EstadoDaListaPaginada<T>, chave: string, cabeca: PaginaDaApi<T> | null): EstadoDaListaPaginada<T> {
+  const base = guardada.chave === chave ? guardada : listaVazia<T>(chave);
+  return cabeca ? aplicarCabeca(base, chave, cabeca) : base;
+}
+
+/** O «carregar mais» de uma chave: carregando e erro são DESTA lista, e não vazam para a lista da clínica nova. */
+export interface EstadoDoCarregarMais {
+  chave: string;
+  carregando: boolean;
+  erro: unknown;
+}
+export const semCarregarMais = (chave: string): EstadoDoCarregarMais => ({ chave, carregando: false, erro: null });
+
+export function carregarMaisDaChave(estado: EstadoDoCarregarMais, chave: string): EstadoDoCarregarMais {
+  return estado.chave === chave ? estado : semCarregarMais(chave);
+}

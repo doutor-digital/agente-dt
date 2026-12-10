@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { obterFonte, type FonteDeDados } from './fonte';
 import { criarBuscadorDaUltima } from './ultimaBusca';
+import { estadoAposErro, type EstadoDaConsulta } from './estadoDaConsulta';
+import { iniciarRelogioDeFundo } from './relogioDeFundo';
 
-export type EstadoDaConsulta = 'carregando' | 'ok' | 'erro';
+export type { EstadoDaConsulta };
 
 export interface Consulta<T> {
   estado: EstadoDaConsulta;
@@ -69,8 +71,8 @@ export function useConsulta<T>(
         },
         aoErro: (e, silenciosa) => {
           setErro(e);
-          // Erro numa atualização de fundo não derruba o que já está na tela: só avisa quando não há nada para mostrar.
-          if (!silenciosa) setEstado('erro');
+          // Erro numa atualização de fundo não derruba o que já está na tela, mas não deixa a tela em «carregando» para sempre.
+          setEstado((atual) => estadoAposErro(atual, silenciosa));
         },
         aoTerminarAUltima: () => setAtualizando(false),
       },
@@ -93,26 +95,7 @@ export function useConsulta<T>(
       setAtualizando(true);
       void b.executar(true);
     };
-    let timer: ReturnType<typeof setInterval> | null = null;
-    const ligar = () => {
-      if (!timer) timer = setInterval(atualizarDeFundo, intervaloMs);
-    };
-    const desligar = () => {
-      if (timer) clearInterval(timer);
-      timer = null;
-    };
-    const aoMudarVisibilidade = () => {
-      if (document.hidden) return desligar();
-      desligar();
-      atualizarDeFundo();
-      ligar();
-    };
-    ligar();
-    document.addEventListener('visibilitychange', aoMudarVisibilidade);
-    return () => {
-      desligar();
-      document.removeEventListener('visibilitychange', aoMudarVisibilidade);
-    };
+    return iniciarRelogioDeFundo(intervaloMs, atualizarDeFundo, document);
   }, [depsKey, ativo, intervaloMs, rodada]);
 
   const recarregar = useCallback(() => {

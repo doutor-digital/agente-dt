@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { ArrowLeft, ExternalLink, Layers, Loader2, TriangleAlert } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
@@ -17,6 +17,7 @@ import {
   chaveDaLista,
   descricaoDaConversa,
   estadoDaLista,
+  procurarRegistroDaExecucao,
   rotuloDoCanalDoRegistro,
   type FiltrosDeMontagem,
 } from '../../registros';
@@ -235,17 +236,22 @@ export function MontagemDaExecucao({ execucao: e }: { execucao: ExecucaoDetalhe 
   const criada = Date.parse(e.createdAt);
   const consulta = useConsulta(
     (f) =>
-      f.listarRegistrosDeContexto({
-        unitId: unitId!,
-        threadId: e.threadId,
-        de: new Date(criada - 10 * 60_000).toISOString(),
-        ate: new Date(criada + 60 * 60_000).toISOString(),
-        limite: 50,
-      }),
+      procurarRegistroDaExecucao(
+        (antes) =>
+          f.listarRegistrosDeContexto({
+            unitId: unitId!,
+            threadId: e.threadId,
+            de: new Date(criada - 10 * 60_000).toISOString(),
+            ate: new Date(criada + 60 * 60_000).toISOString(),
+            limite: 50,
+            antes,
+          }),
+        e.id,
+      ),
     [e.id],
     { ativo: !!unitId && !!e.threadId },
   );
-  const achado = useMemo(() => consulta.dados?.registros.find((r) => r.traceId === e.id) ?? null, [consulta.dados, e.id]);
+  const achado = consulta.dados;
 
   return (
     <section aria-label="Montagem do contexto desta execução" className="space-y-2">
@@ -256,8 +262,12 @@ export function MontagemDaExecucao({ execucao: e }: { execucao: ExecucaoDetalhe 
         <Carregando forma="bloco" rotulo="Procurando o registro da montagem" />
       ) : consulta.estado === 'erro' ? (
         <EstadoDeErro erro={consulta.erro} aoTentar={consulta.recarregar} compacto />
-      ) : achado ? (
-        <PainelDaMontagem registro={achado} />
+      ) : achado?.tipo === 'achado' ? (
+        <PainelDaMontagem registro={achado.registro} />
+      ) : achado?.tipo === 'nao_achado_entre_os_lidos' ? (
+        <EstadoVazio icone={Layers} titulo="Não achei o registro entre os mais recentes" compacto>
+          Li os {achado.lidos.toLocaleString('pt-BR')} registros mais recentes desta conversa na janela desta execução e nenhum é dela, mas há mais antigos que não li. Não dá para dizer que ela não tem registro.
+        </EstadoVazio>
       ) : (
         <EstadoVazio icone={Layers} titulo="Sem registro de montagem para esta execução" compacto>
           {TEXTO_DO_VAZIO} Execuções anteriores ao registro também não têm.

@@ -1,7 +1,7 @@
 // Roda com: node --experimental-strip-types --disable-warning=ExperimentalWarning --test src/central-ia/paginacao-registros.test.ts
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { aplicarCabeca, aplicarMais, listaVazia, type PaginaDaApi } from './paginacao-registros.ts';
+import { aplicarCabeca, aplicarMais, carregarMaisDaChave, listaVazia, listaVisivel, semCarregarMais, type PaginaDaApi } from './paginacao-registros.ts';
 
 interface R {
   id: string;
@@ -79,4 +79,32 @@ test('mudou a chave (clínica, canal ou período): recomeça do zero; resposta d
   assert.equal(tarde, emOutra);
   e = aplicarMais(e, 'a', pagina(50, 1, null));
   assert.equal(e.haMais, false);
+});
+
+test('SEM QUADRO VAZIO: a lista visível já tem a primeira página no mesmo quadro em que a consulta fica «ok» (o efeito ainda não rodou)', () => {
+  const guardada = listaVazia<R>('A'); // o que o estado guardado tem antes do efeito
+  const v = listaVisivel(guardada, 'A', pagina(3, 1, null));
+  assert.deepEqual(ids(v), ['r003', 'r002', 'r001']); // sem isto: [] e a tela dizia «Nenhum registro» por um quadro
+  // resposta realmente vazia: aí sim vazia
+  assert.deepEqual(ids(listaVisivel(guardada, 'A', { registros: [], proximo: null })), []);
+  // sem resposta ainda: vazia (a tela está em «carregando»)
+  assert.deepEqual(ids(listaVisivel(guardada, 'A', null)), []);
+});
+
+test('lista guardada de OUTRA chave nunca aparece sob a chave nova', () => {
+  const daClinicaA = aplicarCabeca(listaVazia<R>('A'), 'A', pagina(3, 1, 'p'));
+  assert.deepEqual(ids(listaVisivel(daClinicaA, 'B', null)), []);
+  assert.deepEqual(ids(listaVisivel(daClinicaA, 'B', pagina(9, 8, null))), ['r009', 'r008']);
+  // idempotente: a primeira página chegando de novo não duplica nem tira o que «carregar mais» trouxe
+  const comMais = aplicarMais(daClinicaA, 'A', pagina(0, 0, null));
+  assert.deepEqual(ids(listaVisivel(comMais, 'A', pagina(3, 1, 'p'))), ['r003', 'r002', 'r001', 'r000']);
+});
+
+test('«carregar mais» carregando ou com erro NÃO vaza para a lista da clínica nova', () => {
+  const daA = { chave: 'A', carregando: true, erro: new Error('falhou na A') };
+  assert.equal(carregarMaisDaChave(daA, 'A'), daA);
+  const naB = carregarMaisDaChave(daA, 'B');
+  assert.deepEqual(naB, semCarregarMais('B'));
+  assert.equal(naB.carregando, false);
+  assert.equal(naB.erro, null);
 });

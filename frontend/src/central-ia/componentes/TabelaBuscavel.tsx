@@ -63,6 +63,9 @@ export function TabelaBuscavel<L>({
   // `visaoDaTabela` devolve (ambos em `../tabela.ts`, testados). Mudança só nas `linhas` (atualização automática) não passa por lá.
   const [guardado, despachar] = useReducer(reduzir, undefined, () => (idDoEstado ? recuperarEstado(idDoEstado) : ESTADO_INICIAL));
   const estado = reconciliar(guardado, chaveDosFiltros);
+  // A chave NOVA precisa ficar guardada: sem isto, filtro A → B → A (sem nenhuma ação da pessoa no meio) deixava a chave guardada
+  // em A e a tabela voltava à página antiga. Despachar durante a renderização é permitido para o estado do próprio componente.
+  if (guardado.chave !== chaveDosFiltros) despachar({ tipo: 'chave', chave: chaveDosFiltros });
   const { busca, ordem } = estado;
   const idBusca = useId();
 
