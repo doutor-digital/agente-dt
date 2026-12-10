@@ -1267,7 +1267,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     id: 'calar-robo-do-outro-lado',
     chave: 'CALAR_ROBO_DO_OUTRO_LADO_SLUGS',
     nome: 'Sofia calada quando o outro lado é um robô (resposta automática, menu, outra IA)',
-    resumo: 'Se o outro lado manda 2 respostas automáticas em 3 dias, a Sofia não responde à próxima delas e anota no cartão.',
+    resumo: 'A partir da 2ª mensagem com cara de resposta automática em 3 dias, a Sofia pode não responder a elas e anotar no cartão.',
     oQueFaz:
       'Quando o «paciente» tem cara de robô — pelo menos 2 mensagens nos últimos 3 dias (e a que está chegando agora também com esse jeito) com resposta automática de conta comercial («obrigado por entrar em contato», «em breve retornaremos», «nosso horário de atendimento», «estamos fora do horário»), menu de robô («digite 1», «em que posso ajudar?» no começo da frase) ou o outro lado se dizendo robô («sou um robô», «sou a Ana, assistente virtual») — a Sofia não responde àquela mensagem e deixa uma nota no cartão com o motivo (no máximo 1 por dia). Nada vai para grupo nem Telegram.',
     pegadinha:
