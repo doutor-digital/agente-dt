@@ -71,16 +71,16 @@ export async function escreverCutucada(args: {
   try {
     if (await cortarSeEstourou(unit)) return { texto: null, porque: 'conta no teto do mês', transitorio: true };
     const ultima = falas[falas.length - 1];
-    const conversa = conversaParaOModelo(falas);
-    if (!conversa.trim() || !ultima) return { texto: null, porque: 'conversa vazia' };
+    if (!ultima || !conversaParaOModelo(falas).trim()) return { texto: null, porque: 'conversa vazia' };
+    const agora = new Date();
+    // Chave `nome-por-turno`: a cutucada se apresenta com o nome da faixa em que esta conversa COMEÇOU (ou a de agora, se esfriou). Desligada = a mesma unidade.
+    const unidadeDoTurno: Unit = await unidadeComNomeDoTurno(unit, { leadId, agora });
+    const nomeIa = nomeParaTextoFixo(unit, nomeAplicadoNaUnidade(unidadeDoTurno));
+    const conversa = conversaParaOModelo(falas, undefined, nomeIa !== undefined);
 
     const rede = await carregarRede().catch(() => [] as UnidadeDaRede[]);
     let base = '';
-    const agora = new Date();
-    let unidadeDoTurno: Unit = unit;
     try {
-      // Chave `nome-por-turno`: a cutucada se apresenta com o nome da faixa de agora (ou o que a conversa já ouviu). Desligada = a mesma unidade.
-      unidadeDoTurno = await unidadeComNomeDoTurno(unit, { leadId, agora });
       base = composeFollowUpSystemPrompt(unidadeDoTurno, agora, rede);
     } catch (err) {
       logger.warn({ err: String(err), unit: unit.slug }, 'cutucada: persona indisponível, usando genérica');
@@ -91,7 +91,7 @@ export async function escreverCutucada(args: {
       ultimaDaEquipeSemTexto: !ultima.texto.trim(),
       nome: nomeApresentavel(args.tituloDoCartao, args.contato),
       clinica: unit.name,
-      nomeIa: nomeParaTextoFixo(unit, nomeAplicadoNaUnidade(unidadeDoTurno)),
+      nomeIa,
     });
 
     const model = createChatModel(unit, { maxTokens: 300 });
