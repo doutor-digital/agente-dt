@@ -31,7 +31,15 @@ import { fusoDaUnidade } from './fuso.js';
 import { agendamentoDoVinculo } from '../agent/reserva-sem-marcar.js';
 import { carregarRede, type UnidadeDaRede } from '../agent/rede-doutor-hernia.js';
 
-export { motivoDaRecusaAnterior } from './follow-up-um-cerebro-recusas.js';
+import { motivoDaRecusaAnterior } from './follow-up-um-cerebro-recusas.js';
+
+/**
+ * O motivo da recusa anterior que o agente deve receber na nova tentativa — SÓ com a chave LIGADA. Desligada (ou em papel, onde o envio não muda) o prompt é o da main,
+ * mesmo que ainda haja recusa guardada na memória (até 1 h depois de desligar).
+ */
+export function motivoParaEvitar(slug: string, conversationId: string, indice: number): string | null {
+  return estadoDoPortaoDoFollowUp(slug) === 'ligado' ? motivoDaRecusaAnterior(conversationId, indice) : null;
+}
 
 export const ID_FOLLOW_UP_UM_CEREBRO = 'follow-up-um-cerebro';
 export const AUTOMACAO_DA_SIMULACAO = ID_FOLLOW_UP_UM_CEREBRO;
@@ -79,11 +87,11 @@ export const SO_COM_CONSULTA: ReadonlySet<MotivoDeRecusa> = new Set<MotivoDeRecu
 const HORA = '(?:[01]?\\d|2[0-3])\\s*(?:h(?:\\s*[0-5]\\d)?|:\\s*[0-5]\\d|\\s+horas?)';
 const SO_HORA = new RegExp(HORA, 'gi');
 /**
- * «ver / verificar / consultar / checar / olhar … (até 40 caracteres, sem número, sem «tenho» nem «há») … horário / vaga / agenda / disponibilidade»: o verbo é de CONSULTAR, então o
+ * «ver / verificar / consultar / checar / olhar … (até 40 caracteres, sem número, sem «tenho» nem «há», salvo em «ver SE há…») … horário / vaga / agenda / disponibilidade»: o verbo é de CONSULTAR, então o
  * que vem depois é o objeto da consulta, não algo que temos («Consigo ver os horários desta semana», «Vou verificar com a equipe qual a melhor vaga»).
  */
 const OFERTA_DE_VER_A_AGENDA =
-  /\b(?:ver|verificar|consultar|checar|olhar|conferir|buscar|procurar|pesquisar|analisar)\b(?:(?!\b(?:tenho|temos|h[áa]|abriu|liberou|surgiu|sobrou|reservei|garanti)\b)[^.!?\n\d]){0,40}?\b(?:hor[áa]rios?|vagas?|agenda|disponibilidade|encaixes?)\b(?:\s+(?:dispon[íi]ve(?:l|is)|livres?))?/gi;
+  /\b(?:ver|verificar|consultar|checar|olhar|conferir|buscar|procurar|pesquisar|analisar)\b(?:(?!(?<![\p{L}\d])(?<!\bse\s)(?:tenho|temos|h[áa]|abriu|liberou|surgiu|sobrou|reservei|garanti)(?![\p{L}\d]))[^.!?\n\d]){0,40}?\b(?:hor[áa]rios?|vagas?|agenda|disponibilidade|encaixes?)\b(?:\s+(?:dispon[íi]ve(?:l|is)|livres?))?/giu;
 const FUNCIONAMENTO_EM_FAIXA = new RegExp(`\\b(?:das?|de|entre|a\\s+partir\\s+d[aeo]s?)\\s+(?:as\\s+)?${HORA}\\s*(?:[àa]s|a|at[ée]|e|-|–)\\s*(?:as\\s+)?${HORA}`, 'gi');
 const FUNCIONAMENTO_EM_PALAVRA = /\b(?:atendemos|funcionamos|funcionamento|abrimos|fechamos|expediente|hor[áa]rio\s+de\s+(?:atendimento|funcionamento))\b[^.!?\n]{0,40}/gi;
 

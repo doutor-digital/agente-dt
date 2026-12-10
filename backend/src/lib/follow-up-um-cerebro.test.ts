@@ -9,6 +9,7 @@ import { _esquecerOBancoParaTeste, _semearParaTeste } from './automacoes-estado.
 import {
   decidirDoDegrau,
   estadoDoPortaoDoFollowUp,
+  motivoParaEvitar,
   passarPeloPortaoDoDegrau,
   registrarDecisaoDoDegrau,
   semAVespera,
@@ -279,7 +280,7 @@ test('degrau de PAGAMENTO sem consulta no vínculo: data, hora e dia do prazo n�
 });
 
 // ── 4. a escada recomeçou: a contagem de recusas não sobrevive ───────────────────────────────────────
-test('a escada recomeça (o paciente escreveu / reiniciarFollowUp): a recusa antiga é esquecida — o degrau novo tem a nova tentativa e o «evitar» antigo some', async () => {
+test('a escada recomeça (o paciente escreveu: addMessage): a recusa antiga é esquecida — o degrau novo tem a nova tentativa e o «evitar» antigo some', async () => {
   const { d } = deps('ligado');
   await passar(DATA_INVENTADA, d, 'c7', 0);
   assert.ok(motivoDaRecusaAnterior('c7', 0));
@@ -337,4 +338,23 @@ test('o paciente escreveu (addMessage, o ponto onde a escada volta ao degrau 0):
   assert.ok(motivoDaRecusaAnterior('c11', 0));
   await addMessage({ conversationId: 'c11', role: 'user', content: 'Oi, tudo bem?' });
   assert.equal(motivoDaRecusaAnterior('c11', 0), null);
+});
+
+test('«há vaga» COM e SEM acento é afirmação de vaga (o \\b do JS não trata «á» como letra)', () => {
+  for (const f of ['Oi! Fui ver aqui e há vaga para você amanhã.', 'Oi! Fui ver aqui e ha vaga para voce amanha.', 'Oi! Vi a agenda: há horário livre amanhã, quer?']) {
+    assert.equal(decidirDoDegrau(f, ctx(), 0).tipo, 'calar', f);
+  }
+  // e a oferta de consultar continua passando, com acento
+  assert.equal(decidirDoDegrau('Oi! Posso ver se há horário para você?', ctx(), 0).tipo, 'mandar');
+});
+
+test('o «evitar» só vai ao agente com a chave LIGADA: desligada (ou em papel) com recusa guardada no mapa = prompt da main', async () => {
+  await passar(DATA_INVENTADA, deps('ligado').d, 'c12', 0);
+  assert.ok(motivoDaRecusaAnterior('c12', 0)); // a recusa está guardada
+  _esquecerOBancoParaTeste();
+  assert.equal(motivoParaEvitar(unit.slug, 'c12', 0), null); // desligada (o padrão)
+  _semearParaTeste([{ slug: unit.slug, automacao: 'follow-up-um-cerebro', estado: 'seco' }]);
+  assert.equal(motivoParaEvitar(unit.slug, 'c12', 0), null); // só no papel: o envio não muda
+  _semearParaTeste([{ slug: unit.slug, automacao: 'follow-up-um-cerebro', estado: 'ligado' }]);
+  assert.match(motivoParaEvitar(unit.slug, 'c12', 0) ?? '', /^texto-recusado:/);
 });

@@ -17,8 +17,7 @@ import { unidadeSemAntecipado, type FlagsDePagamento } from '../agent/pagamento-
 import { sinalDaUnidade } from '../agent/prompt-composer.js';
 import { decisaoDaTrava, estadoDoJaEPaciente, pacienteNoCartao, type MotivoDePaciente } from './ja-e-paciente.js';
 import { registrarSimulacao } from './so-no-papel.js';
-import { desfechoImpossivel, motivoDaRecusaAnterior, passarPeloPortaoDoDegrau } from './follow-up-um-cerebro.js';
-import { esquecerRecusasDaConversa } from './follow-up-um-cerebro-recusas.js';
+import { desfechoImpossivel, motivoParaEvitar, passarPeloPortaoDoDegrau } from './follow-up-um-cerebro.js';
 
 const SWEEP_MS = 60_000;
 
@@ -583,7 +582,7 @@ async function enviarDegrau(
       ultimoDegrau: indice === totalDegraus - 1,
       tituloDoCartao,
       // só existe depois de uma recusa do portão (chave ligada): sem ela é `null` e o prompt é o de sempre
-      evitar: motivoDaRecusaAnterior(conv.id, indice),
+      evitar: motivoParaEvitar(unit.slug, conv.id, indice),
       escadaDePagamento: degrau.pularSePagou === true || degrau.soPix === true,
     });
     if (!texto) {
@@ -682,11 +681,6 @@ export async function pararFollowUp(
 }
 
 export async function reiniciarFollowUp(unitId: string, leadId: string | number): Promise<void> {
-  // a escada recomeça: o que o portão `follow-up-um-cerebro` recusou na anterior não vale mais (o degrau novo não herda a recusa)
-  await prisma.conversation
-    .findMany({ where: { unitId, leadId: String(leadId) }, select: { id: true } })
-    .then((cs) => cs.forEach((c) => esquecerRecusasDaConversa(c.id)))
-    .catch(() => undefined);
   await prisma.conversation
     .updateMany({
       where: { unitId, leadId: String(leadId), followUpStep: { gt: 0 } },
