@@ -13,8 +13,13 @@
  *    privada «🤖 Sofia: janela fechada, não achei modelo que sirva para …» (no seco, só o registro). Nenhuma dessas travas é regex sobre a fala do paciente: é lista fechada + dado.
  *
  * QUANDO SE APLICA (a única origem hoje): a conversa cuja ÚLTIMA decisão da Sofia no Registro é um silêncio retomável (`DESFECHOS_RETOMAVEIS`: cartão no Kommo, Kommo fora, falha,
- * sem texto, teto), a última mensagem pública é do paciente e tem entre «janela fechada» e `HORAS_MAXIMAS` (72 h; depois disso a régua é a dona). Casos de FORA: ver a automação
- * no catálogo (`automacoes.ts`) e o corpo do PR.
+ * sem texto, teto), a última mensagem pública é do paciente e tem entre «janela fechada» e `HORAS_MAXIMAS` (72 h; depois disso a régua é a dona).
+ * FORA, de propósito: o silêncio que foi escolha de gente (IA pausada, equipe respondeu, fora do horário, unidade pausada, preço segurado, horário divergente); a janela ainda aberta
+ * (é da retomada, com texto livre; entre 20 h e ~24 h ninguém fala); a caixa Evolution (não tem janela); a conversa em «Perdido» (régua de 48/96/120 h); lembrete, cobrança, confirmação,
+ * «faltou», alta e NPS (são da régua); o que a Sofia escreveu e não pôde mandar (não existe: a rodada responde ~1 min depois da mensagem, sempre dentro da janela).
+ * LIMITES DECLARADOS: (1) a régua pode mandar o MESMO modelo depois (ex.: `followup-48h` a quem entrar em «Perdido» depois do nosso envio): o portão `um-cerebro` só a segura se saímos há poucas
+ * horas; (2) o filtro do Registro olha a idade da DECISÃO (≥ 23 h): se a retomada calou de novo às 21 h, a decisão é mais nova que a janela e a conversa fica de fora; (3) o disjuntor não
+ * trava se o Chatwoot responder o envio sem id da mensagem ou se a mensagem sair das últimas 20 lidas (não dá para saber: segue).
  *
  * TRAVAS (as da retomada, mais as de quem manda MENSAGEM PAGA): chave por unidade (nasce desligada; seco grava só a decisão); 1 por conversa a cada 24 h e `POR_UNIDADE_POR_DIA` por
  * unidade a cada 24 h, NO BANCO e entre processos (`pg_advisory_xact_lock`, no worker); `POR_VARREDURA` por varredura; só quem lidera os workers; nunca em conversa pausada, passada
@@ -92,7 +97,7 @@ export interface ModeloEscolhivel {
  * cancelamento e encerramento não entram: têm dono (a régua) e dependem de um estado da conversa que não é «o paciente escreveu e ficou sem resposta».
  */
 export const MODELOS_ESCOLHIVEIS: readonly ModeloEscolhivel[] = [
-  { base: 'parau_lead_reengajamento_48h', serveQuando: 'caso geral: a clínica ficou sem falar com o paciente depois da mensagem dele. Reabre a conversa perguntando como está a dor.' },
+  { base: 'parau_lead_reengajamento_48h', serveQuando: 'caso geral, quando nada mais específico couber: reabre a conversa perguntando como está a dor (o texto diz «fiquei sem a sua resposta»).' },
   { base: 'parau_lead_metodo_convite_96h', serveQuando: 'o paciente pediu informação sobre o tratamento, o método ou a consulta e ainda não marcou: explica o método e convida para a consulta presencial.' },
   { base: 'parau_espera_exames', serveQuando: 'o paciente disse que ia fazer um exame antes de marcar a consulta.', exigeProva: true },
   { base: 'parau_espera_viagem', serveQuando: 'o paciente disse que estava viajando e que falariam depois.', exigeProva: true },
@@ -181,8 +186,9 @@ export function montarPedidoDaEscolha(modelos: ReadonlyArray<{ base: string; ser
 
 const Escolha = z.object({
   modelo: z.string().min(1).max(120),
-  frase_do_paciente: z.string().max(600).optional().default(''),
-  motivo: z.string().max(300).optional().default(''),
+  // `null` e campo ausente valem «vazio» (o modelo costuma devolver null quando não tem o que dizer)
+  frase_do_paciente: z.string().max(600).nullish().transform((v) => v ?? ''),
+  motivo: z.string().max(300).nullish().transform((v) => v ?? ''),
 });
 export type EscolhaDaIa = z.infer<typeof Escolha>;
 
@@ -206,13 +212,18 @@ const semAcento = (t: string): string =>
     .toLowerCase()
     .replace(/\s+/g, ' ')
     .trim();
-const TAMANHO_MINIMO_DA_PROVA = 6;
+/** a frase-prova tem de ser uma frase de verdade, não uma palavra solta («exames» está em «não preciso de exames») */
+const TAMANHO_MINIMO_DA_PROVA = 15;
 
-/** A frase que a IA citou está mesmo numa fala do PACIENTE? (só fala dele; nada da clínica). Puro. */
+/**
+ * A frase que a IA citou está mesmo na ÚLTIMA fala do paciente (a que ficou sem resposta)? O modelo «espera» afirma o que ele acabou de dizer; o que ele disse dias antes não prova o assunto de
+ * agora. Só fala dele, nunca da clínica; sem acento nem caixa; frase de `TAMANHO_MINIMO_DA_PROVA` caracteres ou mais. Puro.
+ */
 export function provaNaFalaDoPaciente(frase: string, falas: readonly Fala[]): boolean {
   const f = semAcento(frase);
   if (f.length < TAMANHO_MINIMO_DA_PROVA) return false;
-  return falas.some((x) => x.role === 'user' && semAcento(x.content).includes(f));
+  const ultima = falas.at(-1);
+  return !!ultima && ultima.role === 'user' && semAcento(ultima.content).includes(f);
 }
 
 export type Decisao =
@@ -367,7 +378,14 @@ export interface ResumoDaVarredura {
 
 /** conversa|decisão → até quando não precisa ser relida */
 const descartadas = new Map<string, number>();
-export const esquecerDescartes = (): void => descartadas.clear();
+/** quantas vezes a IA respondeu fora do formato para esta mensagem */
+const formatosRuins = new Map<string, number>();
+/** a IA que responde fora do formato é falha dela até esta tentativa; na última a mensagem é julgada «não deu» */
+export const TENTATIVAS_DE_FORMATO = 3;
+export const esquecerDescartes = (): void => {
+  descartadas.clear();
+  formatosRuins.clear();
+};
 
 const statusDoErro = (err: unknown): number | undefined => {
   const s = Number((err as { status?: unknown; statusCode?: unknown })?.status ?? (err as { statusCode?: unknown })?.statusCode);
@@ -699,6 +717,20 @@ export async function varrerModelo(deps: DepsDoModelo): Promise<ResumoDaVarredur
         continue;
       }
 
+      // as travas BARATAS vêm antes da IA (cada chamada custa e, se a varredura desiste depois dela, a mesma conversa a repetiria a cada 10 min)
+      if (!seco && !podeSairNestaHora(new Date(agora), unit.businessHoursTimezone)) {
+        pular('fora-do-horario-de-envio'); // volta no próximo horário permitido; não é decisão final
+        continue;
+      }
+      const portaDoDisjuntor = seco ? 'ok' : await disjuntor(c.slug, conta);
+      if (portaDoDisjuntor === 'aberto') {
+        pular('disjuntor-sem-entrega');
+        continue;
+      }
+      if (!(await deps.lider().catch(() => false))) {
+        pular('sem-lideranca');
+        break;
+      }
       // a IA escolhe (lista fechada); falha dela = tenta de novo mais tarde, sem registro
       const resposta = await deps
         .escolher(unit, {
@@ -713,42 +745,41 @@ export async function varrerModelo(deps: DepsDoModelo): Promise<ResumoDaVarredur
         descartar('ia-falhou', ESPERA_DA_IA_MS);
         continue;
       }
-      const decisao = decidirEscolha(lerEscolha(resposta), preparados, falas);
+      const escolha = lerEscolha(resposta);
+      if (!escolha) {
+        // formato fora do pedido: falha da IA, não decisão. Tenta de novo (até `TENTATIVAS_DE_FORMATO`); só então julga que não deu
+        const k = `${chave}|${ultima.id ?? 'sem-id'}`;
+        const n = (formatosRuins.get(k) ?? 0) + 1;
+        if (formatosRuins.size > 5000) formatosRuins.clear();
+        formatosRuins.set(k, n);
+        if (n < TENTATIVAS_DE_FORMATO) {
+          descartar('ia-formato', ESPERA_DA_IA_MS);
+          continue;
+        }
+      }
+      const decisao = decidirEscolha(escolha, preparados, falas);
       if (decisao.tipo === 'nao') {
         await naoMandar(decisao.codigo, decisao.motivo, caixa, ultima.id);
         continue;
       }
 
-      // ── vai mandar (ou, no seco, anotar) ──
-      if (!seco && !podeSairNestaHora(new Date(agora), unit.spineTimezone)) {
-        pular('fora-do-horario-de-envio'); // volta no próximo horário permitido; não é decisão final
-        continue;
-      }
-      const portaDoDisjuntor = seco ? 'ok' : await disjuntor(c.slug, conta);
-      if (portaDoDisjuntor === 'aberto') {
-        pular('disjuntor-sem-entrega');
-        continue;
-      }
-      if (!(await deps.lider().catch(() => false))) {
-        pular('sem-lideranca');
-        break;
-      }
       const estadoNaMarca = deps.estado(c.slug);
       if (estadoNaMarca !== 'ligado' && estadoNaMarca !== 'seco') {
         pular('chave-desligada');
         continue;
       }
-      const detalhe = JSON.stringify({ ultima: ultima.id, cx: caixa, desfecho: c.desfecho, modelo: decisao.nomeNaMeta, variaveis: decisao.template.variaveis, motivo: decisao.motivo, horasDesdeOPaciente: idade, ...(estadoNaMarca === 'seco' && !podeSairNestaHora(new Date(agora), unit.spineTimezone) ? { deMadrugada: true } : {}) }).slice(0, 1500);
+      const detalhe = JSON.stringify({ ultima: ultima.id, cx: caixa, desfecho: c.desfecho, modelo: decisao.nomeNaMeta, variaveis: decisao.template.variaveis, motivo: decisao.motivo, horasDesdeOPaciente: idade, ...(estadoNaMarca === 'seco' && !podeSairNestaHora(new Date(agora), unit.businessHoursTimezone) ? { deMadrugada: true } : {}) }).slice(0, 1500);
       let reserva: ResultadoDaReserva;
       try {
         reserva = await deps.reservar({ slug: c.slug, conversa: c.conversa, tipo: estadoNaMarca === 'seco' ? TIPO_DO_REGISTRO_SECO : TIPO_DO_REGISTRO, nome: 'enviar', detalhe });
       } catch (err) {
         logger.warn({ err: String(err), conversa: c.conversa, unit: c.slug }, `${ID_MODELO}: não consegui gravar a decisão no Registro — não mando`);
-        pular('registro-nao-gravou');
+        descartar('registro-nao-gravou', 10 * 60_000);
         continue;
       }
       if (reserva !== 'gravada') {
-        pular(reserva);
+        // outro processo chegou antes, ou a unidade bateu o teto: a IA já foi paga, então não a chama de novo por esta mensagem a cada varredura
+        descartar(reserva);
         continue;
       }
       feitas++;

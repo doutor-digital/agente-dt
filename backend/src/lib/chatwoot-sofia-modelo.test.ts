@@ -14,6 +14,7 @@ import type { DadosDaUnidade } from './chatwoot-regua.js';
 import type { PortasDaIa } from './chatwoot-ia.js';
 import type { EventoDoRegistro } from './chatwoot-sofia-retomada.js';
 import {
+  TENTATIVAS_DE_FORMATO,
   candidatosAprovados,
   conversaParaAsVariaveis,
   decidirEscolha,
@@ -115,24 +116,30 @@ test('prepararModelo: variáveis da MESMA regra da régua; sem dado, número que
 test('lerEscolha: só o formato pedido', () => {
   assert.deepEqual(lerEscolha('{"modelo":"parau_espera_exames","frase_do_paciente":"vou fazer o exame","motivo":"disse que ia fazer exame"}'), { modelo: ESPERA_EXAMES, frase_do_paciente: 'vou fazer o exame', motivo: 'disse que ia fazer exame' });
   assert.deepEqual(lerEscolha('Claro! {"modelo":"NENHUM"} pronto'), { modelo: 'NENHUM', frase_do_paciente: '', motivo: '' });
+  assert.deepEqual(lerEscolha('{"modelo":"parau_lead_reengajamento_48h","frase_do_paciente":null,"motivo":null}'), { modelo: REENGAJAMENTO, frase_do_paciente: '', motivo: '' }, 'null vale vazio: o modelo costuma devolver null');
   for (const ruim of ['', 'sem json', '{"modelo":""}', '{"nome":"x"}', '{"modelo":123}', '{"modelo": "a", ', null, undefined]) assert.equal(lerEscolha(ruim as string), null, String(ruim));
 });
 
 test('provaNaFalaDoPaciente: a frase tem de estar numa fala DO PACIENTE (não da clínica), sem acento nem caixa, com tamanho mínimo', () => {
   const falas = [
-    { role: 'user' as const, content: 'Preciso fazer um exame de ressonância antes.' },
+    { role: 'user' as const, content: 'Vou viajar na semana que vem.' },
     { role: 'assistant' as const, content: 'Posso agendar para a próxima semana' },
+    { role: 'user' as const, content: 'Preciso fazer um exame de ressonância antes.' },
   ];
   assert.equal(provaNaFalaDoPaciente('fazer um EXAME de ressonancia', falas), true);
   assert.equal(provaNaFalaDoPaciente('agendar para a próxima semana', falas), false, 'frase da clínica não prova nada do paciente');
+  assert.equal(provaNaFalaDoPaciente('Vou viajar na semana que vem', falas), false, 'frase de uma fala ANTERIOR: o assunto de agora é o da última fala dele');
   assert.equal(provaNaFalaDoPaciente('exame', falas), false, 'curta demais');
+  assert.equal(provaNaFalaDoPaciente('exame de ressonância', falas), true);
   assert.equal(provaNaFalaDoPaciente('', falas), false);
+  assert.equal(provaNaFalaDoPaciente('fazer um exame', [{ role: 'user', content: 'Não preciso de exames, quero marcar' }]), false, '«exames» solto não prova «ia fazer o exame»');
+  assert.equal(provaNaFalaDoPaciente('qualquer frase longa o bastante', [{ role: 'assistant', content: 'qualquer frase longa o bastante' }]), false, 'a última fala é da clínica');
 });
 
 test('decidirEscolha: nada sai sem passar por TODAS as conferências', () => {
   const ca = candidatosAprovados(TODOS, DADOS);
   const preparados = ca.map((c) => ({ c, preparo: prepararModelo(c, conv('Maria'), DADOS, 'pt_BR', new Date(AGORA)) })).filter((x): x is { c: (typeof ca)[number]; preparo: Extract<typeof x.preparo, { ok: true }> } => x.preparo.ok);
-  const falas = [{ role: 'user' as const, content: 'vou fazer o exame primeiro' }];
+  const falas = [{ role: 'user' as const, content: 'vou fazer o exame primeiro, depois eu volto' }];
   const d = (m: object) => decidirEscolha(lerEscolha(JSON.stringify(m)), preparados, falas);
   const bom = d({ modelo: REENGAJAMENTO, motivo: 'caso geral' });
   assert.deepEqual([bom.tipo, bom.tipo === 'enviar' && bom.template.variaveis, bom.tipo === 'enviar' && bom.nomeNaMeta], ['enviar', ['Maria'], REENGAJAMENTO]);
@@ -145,6 +152,7 @@ test('decidirEscolha: nada sai sem passar por TODAS as conferências', () => {
   assert.equal((d({ modelo: ESPERA_EXAMES }) as { codigo: string }).codigo, 'sem-prova');
   assert.equal((d({ modelo: ESPERA_EXAMES, frase_do_paciente: 'ele falou do exame' }) as { codigo: string }).codigo, 'sem-prova', 'frase que ele não disse');
   assert.equal(d({ modelo: ESPERA_EXAMES, frase_do_paciente: 'vou fazer o exame primeiro' }).tipo, 'enviar');
+  assert.equal((d({ modelo: ESPERA_EXAMES, frase_do_paciente: 'exame' }) as { codigo: string }).codigo, 'sem-prova', 'palavra solta não é prova');
 });
 
 test('o pedido à IA traz só a lista fechada, o texto que o paciente receberia e o fim da conversa; a fala dele é dado, não instrução', () => {
@@ -278,6 +286,8 @@ function mundo(o: Opcoes = {}) {
     pedidosIa: [] as string[],
     simulacoes: [] as unknown[],
     leituras: 0,
+    /** o relógio da varredura: o teste o adianta para vencer a espera de «tentar de novo mais tarde» */
+    relogio: { t: agora },
   };
   const unit = { id: 'u1', slug: SLUG, name: 'Doutor Hérnia Parauapebas', businessHoursEnabled: false, iaTodosAte: null, pausaAte: null, pausaDesde: null, spineTimezone: 'America/Sao_Paulo', anthropicApiKey: 'k', ...o.unidade } as unknown as Unit;
   const lida: ConversaLida = { id: CONVERSA, nome: 'Maria da Silva', telefone: '+5594999990000', attrs: {}, etiquetas: [], grupo: false, interno: false, ...o.lida };
@@ -294,7 +304,7 @@ function mundo(o: Opcoes = {}) {
     tratamentoNaFranquia: async () => o.tratamento ?? null,
   } as unknown as PortasDaIa;
   const deps: DepsDoModelo = {
-    agora: () => agora,
+    agora: () => w.relogio.t,
     unidades: () => [{ slug: SLUG, caixas: new Set([CAIXA]) }],
     estado: () => o.chave ?? 'ligado',
     eventos: async () => {
@@ -371,7 +381,7 @@ test('SECO de madrugada: avalia a qualquer hora e anota que seria de madrugada; 
   assert.equal(JSON.parse(seco.w.reservas[0]!.detalhe).deMadrugada, true);
   const real = mundo({ agora: noite });
   const r = await varrerModelo(real.deps);
-  assert.deepEqual([r.enviados, real.w.reservas.length, real.w.notas.length], [0, 0, 0]);
+  assert.deepEqual([r.enviados, real.w.reservas.length, real.w.notas.length, real.w.pedidosIa.length], [0, 0, 0, 0], 'e nem gasta a IA');
   assert.equal(r.puladas['fora-do-horario-de-envio'], 1);
 });
 
@@ -407,8 +417,21 @@ test('no SECO a decisão de não mandar fica só no Registro: sem nota na conver
   assert.deepEqual([w.notas, w.gravados.map((g) => [g.tipo, g.nome])], [[], [[TIPO_DO_REGISTRO_SECO, 'nao:nenhum-serve']]]);
 });
 
-test('a IA responde fora do formato, ou cita modelo que não está na lista: não manda e deixa a nota', async () => {
-  for (const ia of ['não sei', '{"modelo":"parau_consulta_prepagamento"}', '{"modelo":"inventado_123"}', '{"modelo":"parau_lead_reengajamento_48h_x"}']) {
+test('a IA responde fora do formato: é falha dela (tenta de novo, sem registro e sem nota); só na última tentativa a mensagem é julgada', async () => {
+  const { w, deps } = mundo({ ia: 'não sei' });
+  for (let i = 1; i < TENTATIVAS_DE_FORMATO; i++) {
+    w.relogio.t += ESPERA_DA_IA_MS + MIN;
+    const r = await varrerModelo(deps);
+    assert.deepEqual([r.enviados, r.naoMandou, w.gravados.length, w.notas.length, r.puladas['ia-formato']], [0, 0, 0, 0, 1], `tentativa ${i}`);
+  }
+  w.relogio.t += ESPERA_DA_IA_MS + MIN;
+  const ultima = await varrerModelo(deps);
+  assert.deepEqual([ultima.naoMandou, w.gravados[0]!.nome, w.notas.length], [1, 'nao:resposta-invalida', 1]);
+  assert.equal(w.pedidosIa.length, TENTATIVAS_DE_FORMATO);
+});
+
+test('a IA cita modelo que não está na lista: não manda e deixa a nota', async () => {
+  for (const ia of ['{"modelo":"parau_consulta_prepagamento"}', '{"modelo":"inventado_123"}', '{"modelo":"parau_lead_reengajamento_48h_x"}']) {
     esquecerDescartes();
     const { w, deps } = mundo({ ia });
     const r = await varrerModelo(deps);
@@ -554,6 +577,9 @@ test('1 por conversa a cada 24 h e teto por unidade por dia (no Registro e na re
   esquecerDescartes();
   const d = mundo({ reserva: 'teto-da-unidade-por-dia' });
   assert.deepEqual([(await varrerModelo(d.deps)).enviados, d.w.enviados.length], [0, 0]);
+  // a IA já foi paga: a próxima varredura não a chama de novo pela mesma mensagem
+  await varrerModelo(d.deps);
+  assert.equal(d.w.pedidosIa.length, 1);
 });
 
 test('o seco de ontem não bloqueia o ligado de hoje (a decisão seca só barra o seco)', async () => {
@@ -583,7 +609,7 @@ test('SALDO do Kapso (o Chatwoot grava como enviado, sem id da Meta): o último 
   const anterior = [ev('decisao', 'falhou', 30 * HORA - MIN, { conversa: 1 }), ev(TIPO_ENTREGA_OK, 'x', 30 * MIN, { conversa: 9, detalhe: 'msg:77' })];
   const aberto = mundo({ eventos: anterior, entregueAnterior: false });
   const r = await varrerModelo(aberto.deps);
-  assert.deepEqual([r.enviados, r.puladas['disjuntor-sem-entrega'], aberto.w.reservas.length], [0, 1, 0]);
+  assert.deepEqual([r.enviados, r.puladas['disjuntor-sem-entrega'], aberto.w.reservas.length, aberto.w.pedidosIa.length], [0, 1, 0, 0], 'e nem gasta a IA');
   esquecerDescartes();
   const fechado = mundo({ eventos: anterior, entregueAnterior: true });
   assert.equal((await varrerModelo(fechado.deps)).enviados, 1, 'o último chegou: segue');
@@ -637,7 +663,7 @@ test('falhas de leitura = não manda: Registro, conversa, modelos aprovados, IA'
 test('só o processo que lidera os workers manda', async () => {
   const { w, deps } = mundo({ lider: false });
   const r = await varrerModelo(deps);
-  assert.deepEqual([r.enviados, r.puladas['sem-lideranca'], w.reservas.length], [0, 1, 0]);
+  assert.deepEqual([r.enviados, r.puladas['sem-lideranca'], w.reservas.length, w.pedidosIa.length], [0, 1, 0, 0], 'e nem gasta a IA');
 });
 
 test('a Sofia desligada na unidade (ou o horário da IA fechado): esta automação nem lê a conversa', async () => {
