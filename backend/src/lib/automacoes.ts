@@ -1619,7 +1619,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     oQueFaz:
       'A IA se apresenta com o nome da faixa de horário em que a mensagem chega, no relógio da unidade (ex.: 00h–13h30 um nome, 13h30–24h outro). Vale na conversa e na régua de retomada.',
     pegadinha:
-      'Só funciona com as faixas gravadas na unidade (coluna persona_agent_turnos); ligar sem isso não muda nada. Os nomes ficam na configuração, não no código. Uma conversa viva (a IA falou há menos de 120 min) mantém o nome que já usou, então a troca das 13h30 só aparece na conversa seguinte. Com a chave ligada, o servidor troca os outros nomes da lista dentro do papel/fontes da unidade — se a clínica tem profissional com o mesmo nome de uma faixa, ponha reescreverFontes=false. Mensagens prontas (modelos fixos, botões, Salesbot do Kommo) com nome escrito à mão NÃO são alcançadas.',
+      'Só funciona com as faixas gravadas na unidade (coluna persona_agent_turnos); ligar sem isso não muda nada. Os nomes ficam na configuração, não no código. Uma conversa viva (a IA falou há menos de 120 min) mantém o nome da faixa em que ela começou, decidido pelo horário e só pelas falas da IA (a equipe e o robô do Kommo não contam), então a troca das 13h30 só aparece na conversa seguinte. Com a chave ligada, o servidor troca os outros nomes da lista dentro do papel/fontes da unidade — se a clínica tem profissional com o mesmo nome de uma faixa, ponha reescreverFontes=false. A régua de retomada quase sempre dispara com a conversa já fria e assina com o nome da hora em que sai, não com o da conversa antiga. Mensagens prontas (modelos fixos, botões, Salesbot do Kommo) com nome escrito à mão NÃO são alcançadas.',
     risco: 'comportamento',
     temSeco: false,
     quandoVazio: 'desligado',

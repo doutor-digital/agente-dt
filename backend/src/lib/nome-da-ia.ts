@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { Unit } from '@prisma/client';
 import { automacaoLigada } from './automacoes-estado.js';
 import { fusoDaUnidade } from './fuso.js';
+import { ehDoutorHernia, nomeDaIaDH } from '../agent/rede-doutor-hernia.js';
 
 /**
  * O nome da IA por faixa de horário, na hora LOCAL da unidade.
@@ -135,64 +136,44 @@ function regexNome(nome: string, o: { soComoNome: boolean }): RegExp {
 }
 
 /**
- * A fala se APRESENTA com este nome? Só vale quem assina — «aqui é a Sara», «sou a Sara», «me chamo
- * Sara», «meu nome é Sara», «Sara aqui» —, não quem cita: «Oi, Sara!» é o paciente se chamando como a
- * faixa, e não pode fixar o nome da IA.
- */
-export function seApresentouComo(texto: string, nome: string): boolean {
-  const n = semAcentoNoPadrao(nome);
-  const art = '(?:a|o)\\s+';
-  const antes = `(?:aqui\\s+(?:quem\\s+fala\\s+)?[eé]\\s+${art}|quem\\s+fala\\s+[eé]\\s+${art}|(?:eu\\s+)?sou\\s+${art}|me\\s+chamo\\s+|meu\\s+nome\\s+[eé]\\s+)`;
-  const depois = `${n}(?![\\p{L}\\p{N}])(?=\\s*(?:aqui|falando)\\b)`;
-  return (
-    new RegExp(`(?<![\\p{L}\\p{N}])${antes}${n}(?![\\p{L}\\p{N}])`, 'iu').test(texto) ||
-    new RegExp(`(?<![\\p{L}\\p{N}])${depois}`, 'iu').test(texto)
-  );
-}
-
-/**
- * O nome que a conversa já está usando. `falas` são as falas da IA, da mais NOVA para a mais antiga.
+ * Quando começou a conversa viva, olhando SÓ as falas da IA. `falas` = instantes das falas da IA, da
+ * mais NOVA para a mais antiga (quem chama já tirou a equipe, o robô do Kommo e as automações — ver
+ * `autorDaFala`). Conversa viva = cadeia em que a fala mais nova é de menos de `continuidadeMin` antes
+ * de agora e cada uma é de menos de `continuidadeMin` depois da anterior; uma pausa maior quebra a
+ * cadeia (é outro atendimento). Devolve o instante da PRIMEIRA fala da cadeia, ou `null` (sem cadeia:
+ * conversa nova, ou esfriada — vale a hora de agora).
  *
- * Conversa VIVA = cadeia de falas da IA em que a mais nova é de menos de `continuidadeMin` antes de
- * agora e cada uma é de menos de `continuidadeMin` depois da anterior (pausa maior que isso quebra
- * a cadeia: é outro atendimento). Dentro da cadeia, o nome é o da apresentação mais recente. A
- * janela conta da ÚLTIMA fala da IA, não da apresentação — a IA costuma se apresentar uma vez só.
- * `null` = ninguém se apresentou na cadeia, ou a conversa esfriou: vale o relógio.
+ * É decisão por DADO, sem reconhecer texto: o nome da conversa é o da faixa em que ela começou.
  */
-export function nomeJaEmUso(
-  cfg: ConfigNomePorTurno,
-  falas: ReadonlyArray<{ content: string; createdAt: Date }>,
-  agora: Date,
-): string | null {
-  if (cfg.continuidadeMin <= 0) return null;
-  const janela = cfg.continuidadeMin * 60_000;
-  const nomes = [...new Set(cfg.faixas.map((f) => f.nome))];
+export function inicioDaCadeia(falas: ReadonlyArray<Date>, agora: Date, continuidadeMin: number): Date | null {
+  if (continuidadeMin <= 0) return null;
+  const janela = continuidadeMin * 60_000;
   let referencia = agora.getTime();
+  let inicio: Date | null = null;
   for (const f of falas) {
-    if (referencia - f.createdAt.getTime() > janela) break; // a conversa esfriou aqui
-    referencia = f.createdAt.getTime();
-    const achado = nomes.find((n) => seApresentouComo(f.content, n));
-    if (achado) return achado;
+    if (referencia - f.getTime() > janela) break; // a conversa esfriou aqui
+    referencia = f.getTime();
+    inicio = f;
   }
-  return null;
+  return inicio;
 }
 
 /**
  * O nome da IA para este turno, ou `null` quando nada muda (chave desligada, sem configuração, hora
- * fora das faixas). `emUso` é o nome que a conversa já ouviu, quando o chamador sabe — ele ganha do
- * relógio.
+ * fora das faixas). `inicioDaConversa` é o instante da 1ª fala da IA da conversa viva (ver
+ * `inicioDaCadeia`): a conversa segue o nome da faixa em que COMEÇOU. Sem ele, vale a hora de agora.
  */
 export function resolverNomeDaIa(
   unit: Pick<Unit, 'slug' | 'businessHoursTimezone' | 'spineTimezone' | 'personaAgentTurnos'>,
   agora: Date = new Date(),
-  emUso: string | null = null,
+  inicioDaConversa: Date | null = null,
   lista = process.env.NOME_POR_TURNO_SLUGS,
 ): NomeDaIa | null {
   if (!nomePorTurnoLigado(unit.slug, lista)) return null;
   const cfg = lerConfigNomePorTurno(unit.personaAgentTurnos);
   if (!cfg) return null;
-  const doRelogio = nomeDaFaixa(cfg, agora, fusoDaUnidade(unit));
-  const nome = emUso && cfg.faixas.some((f) => f.nome === emUso) ? emUso : doRelogio;
+  const tz = fusoDaUnidade(unit);
+  const nome = (inicioDaConversa ? nomeDaFaixa(cfg, inicioDaConversa, tz) : null) ?? nomeDaFaixa(cfg, agora, tz);
   if (!nome) return null;
   return { nome, nomes: [...new Set(cfg.faixas.map((f) => f.nome))], reescreverFontes: cfg.reescreverFontes };
 }
@@ -254,17 +235,19 @@ export function aplicarNomeDaIa<T extends Unit>(unit: T, n: NomeDaIa | null): T 
 
 /**
  * O nome que um texto fixo da régua (a instrução da cutucada) deve usar. `undefined` = o texto de
- * sempre. Com a chave ligada na unidade mas sem nome da faixa (hora fora das faixas), vale o
- * `personaAgentName` da unidade, o mesmo que o prompt de sistema usa — senão os dois se contradizem.
+ * sempre. Com a chave ligada na unidade mas sem nome da faixa (hora fora das faixas), vale o mesmo
+ * nome que o prompt de sistema usa: nas clínicas Doutor Hérnia `nomeDaIaDH` (sem «Dra.», padrão
+ * «Sofia»); fora delas o nome cadastrado, se houver — senão os dois se contradizem.
  */
 export function nomeParaTextoFixo(
-  unit: Pick<Unit, 'slug' | 'personaAgentName'>,
+  unit: Pick<Unit, 'slug' | 'name' | 'personaCompanyName' | 'kommoSubdomain' | 'personaAgentName'>,
   aplicado: NomeDaIa | null,
   lista = process.env.NOME_POR_TURNO_SLUGS,
 ): string | undefined {
   if (aplicado) return aplicado.nome;
   if (!nomePorTurnoLigado(unit.slug, lista)) return undefined;
-  return unit.personaAgentName?.trim() || undefined;
+  // Fora da rede Doutor Hérnia o prompt usa o nome cadastrado (ou o do preset da categoria): sem nome cadastrado, o texto de sempre.
+  return ehDoutorHernia(unit) ? nomeDaIaDH(unit) : unit.personaAgentName?.trim() || undefined;
 }
 
 /**

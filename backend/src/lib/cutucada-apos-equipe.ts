@@ -264,8 +264,9 @@ export function porQueOTextoNaoSai(texto: string, conversa: string): string | nu
 }
 
 /** A conversa como o modelo a lê (as últimas `max` falas). Áudio e imagem da equipe aparecem como marca: o conteúdo não é conhecido. */
-export function conversaParaOModelo(falas: readonly Fala[], max = 14): string {
-  const rotulo: Record<AutorDaFala, string> = { paciente: 'PACIENTE', sofia: 'VOCÊ (Sofia)', equipe: 'ATENDENTE DA CLÍNICA (humana)', robo: 'MENSAGEM AUTOMÁTICA' };
+/** `neutro`: chave `nome-por-turno` com nome aplicado — o rótulo da IA é só «VOCÊ», porque as falas antigas podem ter outro nome e «VOCÊ (Cíntia): … aqui é a Sara» se contradiz. Sem ele, «VOCÊ (Sofia)», como sempre. */
+export function conversaParaOModelo(falas: readonly Fala[], max = 14, neutro = false): string {
+  const rotulo: Record<AutorDaFala, string> = { paciente: 'PACIENTE', sofia: neutro ? 'VOCÊ' : 'VOCÊ (Sofia)', equipe: 'ATENDENTE DA CLÍNICA (humana)', robo: 'MENSAGEM AUTOMÁTICA' };
   return falas
     .slice(-max)
     .map((f) => {
