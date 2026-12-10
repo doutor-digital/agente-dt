@@ -5,7 +5,7 @@ import { useCentral } from '../contexto';
 import { useConsulta } from '../dados/useConsulta';
 import { fmtDataHora, fmtHa, fmtMs } from '../formato';
 import { rotuloDoCanal } from './BarraDeFiltros';
-import { coberturaDasChamadas, contarNaoConferidas, filtrarExecucoes } from '../filtros';
+import { coberturaDasChamadas, filtrarExecucoes, resumirConferencia, rotuloDaSituacao, textoDaCobertura } from '../filtros';
 import { Carregando, EstadoDeErro, EstadoVazio } from './Estados';
 import { SeloDaExecucao } from './Selo';
 import { TabelaBuscavel, type ColunaDaTabela } from './TabelaBuscavel';
@@ -58,8 +58,8 @@ export function ListaDeExecucoes({
   );
   // Quantas execuções ficaram sem conferência de erro de chamada (a amostra de chamadas não chega nelas): entra na tela.
   const cobertura = useMemo(() => coberturaDasChamadas(chamadas.dados, LIMITE_DE_CHAMADAS), [chamadas.dados]);
-  const naoConferidas = useMemo(
-    () => (execucoes.dados ? contarNaoConferidas(execucoes.dados, chamadas.dados, LIMITE_DE_CHAMADAS) : 0),
+  const conferencia = useMemo(
+    () => resumirConferencia(execucoes.dados ?? [], chamadas.dados, LIMITE_DE_CHAMADAS),
     [execucoes.dados, chamadas.dados],
   );
 
@@ -84,7 +84,7 @@ export function ListaDeExecucoes({
       ocultarNoCelular: true,
       celula: (e) => <span className="text-[12.5px] text-muted-foreground">{rotuloDoCanal(e.channel)}</span>,
     },
-    { id: 'situacao', titulo: 'Situação', ordenar: (e) => e.status, celula: (e) => <SeloDaExecucao status={e.status} /> },
+    { id: 'situacao', titulo: 'Situação', ordenar: (e) => rotuloDaSituacao(e.status), celula: (e) => <SeloDaExecucao status={e.status} /> },
     {
       id: 'decisao',
       titulo: 'Decisão',
@@ -114,7 +114,7 @@ export function ListaDeExecucoes({
         linhas={visiveis}
         colunas={colunasDaLista}
         chaveDe={(e) => e.id}
-        textoDeBusca={(e) => `${e.id} ${e.threadId} ${e.leadId} ${nomeDaClinica(e.unitId)} ${rotuloDoCanal(e.channel)} ${rotuloDaDecisao(e.iaDecision)} ${e.status === 'FAILED' ? 'falhou' : e.status === 'SUCCESS' ? 'sucesso' : 'andamento'}`}
+        textoDeBusca={(e) => `${e.id} ${e.threadId} ${e.leadId} ${nomeDaClinica(e.unitId)} ${rotuloDoCanal(e.channel)} ${rotuloDaDecisao(e.iaDecision)} ${rotuloDaSituacao(e.status)}`}
         placeholderDaBusca="Buscar por clínica, decisão ou id"
         tamanhoDaPagina={compacta ? 8 : 10}
         idDoEstado="lista-de-execucoes"
@@ -134,9 +134,11 @@ export function ListaDeExecucoes({
           )
         }
       />
-      <p className="text-[11.5px] leading-relaxed text-muted-foreground" data-testid="cobertura-de-erro">
-        {textoDaCobertura(cobertura, chamadas.estado === 'ok', naoConferidas, execucoes.dados?.length ?? 0)}
-      </p>
+      {conferencia.total > 0 && (
+        <p className="text-[11.5px] leading-relaxed text-muted-foreground" data-testid="cobertura-de-erro">
+          {textoDaCobertura(chamadas.estado, cobertura, conferencia, cobertura.desde ? fmtDataHora(cobertura.desde) : null, LIMITE_DE_CHAMADAS)}
+        </p>
+      )}
       {cheia && (
         <p className="text-[11.5px] leading-relaxed text-muted-foreground">
           A lista traz no máximo as {LIMITE_DE_EXECUCOES} execuções mais recentes. Execuções mais antigas não aparecem aqui.
@@ -144,12 +146,4 @@ export function ListaDeExecucoes({
       )}
     </div>
   );
-}
-
-/** O que a tela afirma sobre «sem erro»: diz até onde as chamadas ao modelo foram conferidas, em vez de supor. */
-function textoDaCobertura(cob: ReturnType<typeof coberturaDasChamadas>, carregou: boolean, naoConferidas: number, total: number): string {
-  if (!carregou) return 'As chamadas ao modelo não carregaram: nenhuma execução pode ser dada como «sem erro». O filtro «Chamadas não conferidas» lista todas.';
-  if (cob.completa) return `Erros de chamada conferidos nas ${total.toLocaleString('pt-BR')} execuções (vieram todas as ${cob.carregadas.toLocaleString('pt-BR')} chamadas registradas).`;
-  const desde = cob.desde ? ` a partir de ${fmtDataHora(cob.desde)}` : '';
-  return `Erros de chamada conferidos só${desde}: as ${LIMITE_DE_CHAMADAS} chamadas mais recentes (juiz e revisora incluídos) não alcançam as execuções mais antigas. ${naoConferidas.toLocaleString('pt-BR')} de ${total.toLocaleString('pt-BR')} execuções ficaram sem conferência — «Sem erro (conferido)» não as inclui; veja-as em «Chamadas não conferidas».`;
 }

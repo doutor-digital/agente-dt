@@ -1,11 +1,11 @@
-import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useId, useReducer, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Search, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { cn } from '@/lib/utils';
 import { EstadoVazio } from './Estados';
-import { guardarEstado, irParaPagina, mudarBusca, mudarOrdem, ordenarLinhas, paginar, reconciliar, recuperarEstado, type EstadoDaTabela, type ValorOrdenavel } from '../tabela';
+import { ESTADO_INICIAL, guardarEstado, reconciliar, recuperarEstado, reduzir, visaoDaTabela, type ValorOrdenavel } from '../tabela';
 
 export interface ColunaDaTabela<L> {
   id: string;
@@ -59,36 +59,26 @@ export function TabelaBuscavel<L>({
   /** Identifica o conjunto de filtros que gerou as linhas. Mudou = página 1. Mudança só nas linhas (refresh) não conta. */
   chaveDosFiltros?: string;
 }) {
-  const [estado, setEstado] = useState<EstadoDaTabela>(() => reconciliar(idDoEstado ? recuperarEstado(idDoEstado) : { busca: '', pagina: 0, ordem: null, chave: chaveDosFiltros }, chaveDosFiltros));
+  // Este componente não decide nada sobre página, busca ou ordem: despacha as ações da pessoa para `reduzir` e desenha o que
+  // `visaoDaTabela` devolve (ambos em `../tabela.ts`, testados). Mudança só nas `linhas` (atualização automática) não passa por lá.
+  const [guardado, despachar] = useReducer(reduzir, undefined, () => (idDoEstado ? recuperarEstado(idDoEstado) : ESTADO_INICIAL));
+  const estado = reconciliar(guardado, chaveDosFiltros);
   const { busca, ordem } = estado;
   const idBusca = useId();
 
-  useEffect(() => setEstado((e) => reconciliar(e, chaveDosFiltros)), [chaveDosFiltros]);
   useEffect(() => {
     if (idDoEstado) guardarEstado(idDoEstado, estado);
   }, [idDoEstado, estado]);
-  const setBusca = (b: string) => setEstado((e) => mudarBusca(e, b));
 
-  const filtradas = useMemo(() => {
-    const termo = normalizar(busca.trim());
-    if (!termo) return linhas;
-    const partes = termo.split(/\s+/);
-    return linhas.filter((l) => {
-      const alvo = normalizar(textoDeBusca(l));
-      return partes.every((p) => alvo.includes(p));
-    });
-  }, [linhas, busca, textoDeBusca]);
+  const setBusca = (valor: string) => despachar({ tipo: 'busca', valor, chave: chaveDosFiltros });
+  const setPagina = (valor: number) => despachar({ tipo: 'pagina', valor, chave: chaveDosFiltros });
+  const ordenarPor = (coluna: string) => despachar({ tipo: 'ordem', coluna, chave: chaveDosFiltros });
 
-  const colunaOrdenada = ordem ? colunas.find((c) => c.id === ordem.coluna && c.ordenar) : undefined;
-  const ordenadas = useMemo(
-    () => (colunaOrdenada?.ordenar && ordem ? ordenarLinhas(filtradas, colunaOrdenada.ordenar, ordem.direcao) : filtradas),
-    [filtradas, colunaOrdenada, ordem],
-  );
-
-  // A página guardada pode não existir mais (a lista encolheu num refresh): mostra a última, sem mexer no que foi guardado.
-  const { paginaSegura, totalDePaginas, inicio, fim, de, ate } = paginar(ordenadas.length, estado.pagina, tamanhoDaPagina);
-  const setPagina = (p: number) => setEstado((e) => irParaPagina(e, p));
-  const visiveis = ordenadas.slice(inicio, fim);
+  const { filtradas, ordenadas, visiveis, paginaSegura, totalDePaginas, de, ate } = visaoDaTabela(linhas, estado, {
+    textoDeBusca,
+    valorDeOrdem: (coluna) => colunas.find((c) => c.id === coluna)?.ordenar,
+    tamanhoDaPagina,
+  });
 
   return (
     <div className="space-y-3">
@@ -146,7 +136,7 @@ export function TabelaBuscavel<L>({
                     {c.ordenar ? (
                       <button
                         type="button"
-                        onClick={() => setEstado((e) => mudarOrdem(e, c.id))}
+                        onClick={() => ordenarPor(c.id)}
                         className={cn('-mx-1 inline-flex min-h-8 items-center gap-1 rounded px-1 uppercase tracking-wider hover:text-foreground', ordem?.coluna === c.id && 'text-foreground')}
                         title={`Ordenar por ${c.titulo.toLowerCase()}`}
                       >
@@ -237,8 +227,4 @@ export function TabelaBuscavel<L>({
       )}
     </div>
   );
-}
-
-function normalizar(s: string): string {
-  return s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 }

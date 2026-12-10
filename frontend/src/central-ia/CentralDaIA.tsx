@@ -1,9 +1,9 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import type { AppTab } from '@/lib/nav';
 import { Carregando } from './componentes/Estados';
-import { FILTROS_PADRAO, centralTemSeletorProprio, clinicaEfetiva, type Filtros } from './filtros';
+import { FILTROS_PADRAO, centralTemSeletorProprio, clinicaEfetiva, execucaoPertenceAClinica, type Filtros } from './filtros';
 import { FaixaFicticia } from './componentes/FaixaFicticia';
 import { CentralContext, type ContextoDaCentral } from './contexto';
 import { obterFonte, previaFicticiaPedida } from './dados/fonte';
@@ -27,6 +27,30 @@ export function CentralDaIA({ clinicaDoConsole, abrirAbaDoConsole }: { clinicaDo
   const [clinicaPropria, setClinicaPropria] = useState<string | null>(null);
   const clinicaId = clinicaEfetiva(clinicaDoConsole, clinicaPropria);
   const mudarClinica = centralTemSeletorProprio(clinicaDoConsole) ? setClinicaPropria : undefined;
+  // Trocou a clínica com uma execução aberta e ela não é da clínica nova: fecha o detalhe (volta à lista).
+  const execucaoAberta = params.get('execucao');
+  const execucaoAbertaRef = useRef(execucaoAberta);
+  execucaoAbertaRef.current = execucaoAberta;
+  const clinicaAnterior = useRef(clinicaId);
+  useEffect(() => {
+    if (clinicaAnterior.current === clinicaId) return;
+    clinicaAnterior.current = clinicaId;
+    const id = execucaoAbertaRef.current;
+    if (!id) return;
+    let vivo = true;
+    void obterFonte()
+      .then((f) => f.obterExecucao(id))
+      .then((e) => {
+        if (vivo && execucaoAbertaRef.current === id && !execucaoPertenceAClinica(e.unitId ?? e.unit?.id, clinicaId)) definirParams({ execucao: null, chamada: null });
+      })
+      .catch(() => {
+        /* não achou a execução: o próprio detalhe já mostra o erro, com saída */
+      });
+    return () => {
+      vivo = false;
+    };
+  }, [clinicaId, definirParams]);
+
   const [ficticia, setFicticia] = useState(previaFicticiaPedida());
 
   // A fonte decide se é fictícia; a faixa acompanha a fonte de verdade, não só a variável.

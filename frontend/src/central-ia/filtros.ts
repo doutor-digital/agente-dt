@@ -122,14 +122,65 @@ export function filtrarExecucoes(
   });
 }
 
-/** Quantas execuções (já filtradas por canal e período) não têm as chamadas conferidas — para avisar na tela. */
-export function contarNaoConferidas(execucoes: ExecucaoResumo[], chamadas: ChamadaAoModeloResumo[] | null, limiteDeChamadas = 500): number {
+/** O texto da situação da execução, o MESMO do selo da tela (usado para mostrar, ordenar e buscar). */
+export function rotuloDaSituacao(status: ExecucaoResumo['status']): string {
+  if (status === 'SUCCESS') return 'Sucesso';
+  if (status === 'FAILED') return 'Falhou';
+  return 'Em andamento';
+}
+
+/**
+ * Como ficam as execuções diante da conferência de erro de chamada. Os grupos NÃO se sobrepõem e somam `total`:
+ *  - `comErroConhecido`: a execução falhou ou há chamada dela com erro entre as carregadas;
+ *  - das demais: `emAndamento` (ainda pode falhar, nunca é conferida), `conferidas` (as chamadas dela estão dentro do que foi
+ *    carregado e nenhuma deu erro) e `naoConferidas` (a amostra não chega nelas).
+ * «Sem erro (conferido)» = `conferidas`. «Chamadas não conferidas» = `naoConferidas` + `emAndamento`.
+ */
+export interface ResumoDaConferencia {
+  total: number;
+  comErroConhecido: number;
+  conferidas: number;
+  naoConferidas: number;
+  emAndamento: number;
+}
+
+export function resumirConferencia(execucoes: ExecucaoResumo[], chamadas: ChamadaAoModeloResumo[] | null, limiteDeChamadas = 500): ResumoDaConferencia {
   const cob = coberturaDasChamadas(chamadas, limiteDeChamadas);
   const comErro = idsComErroDeModelo(chamadas);
-  return execucoes.filter((e) => {
+  const r: ResumoDaConferencia = { total: execucoes.length, comErroConhecido: 0, conferidas: 0, naoConferidas: 0, emAndamento: 0 };
+  for (const e of execucoes) {
     const c = classificarErro(e, cob, comErro);
-    return !c.falhou && !c.modeloComErro && !c.conferida;
-  }).length;
+    if (c.falhou || c.modeloComErro) r.comErroConhecido++;
+    else if (e.status === 'RUNNING') r.emAndamento++;
+    else if (c.conferida) r.conferidas++;
+    else r.naoConferidas++;
+  }
+  return r;
+}
+
+/**
+ * A frase de cobertura que a tela mostra sob a lista. `estadoDasChamadas`: enquanto carregam, não se afirma nada; se falharam, diz
+ * que não deu para conferir. `desde` já vem formatado (data e hora) para esta função continuar pura.
+ */
+export function textoDaCobertura(
+  estadoDasChamadas: 'carregando' | 'erro' | 'ok',
+  cob: Cobertura,
+  r: ResumoDaConferencia,
+  desde: string | null,
+  limiteDeChamadas = 500,
+): string {
+  if (estadoDasChamadas === 'carregando') return 'Conferindo os erros das chamadas ao modelo…';
+  if (estadoDasChamadas === 'erro') return 'As chamadas ao modelo não carregaram: nenhuma execução pode ser dada como «sem erro». O filtro «Chamadas não conferidas» lista todas as que não falharam.';
+  const n = (v: number) => v.toLocaleString('pt-BR');
+  const partes = [`${n(r.conferidas)} conferidas sem erro`, `${n(r.naoConferidas)} não conferidas`, `${n(r.emAndamento)} em andamento (ainda podem falhar)`, `${n(r.comErroConhecido)} com erro`];
+  const base = `De ${n(r.total)} execuções: ${partes.join(' · ')}.`;
+  if (cob.completa) return `${base} Vieram todas as ${n(cob.carregadas)} chamadas registradas.`;
+  return `${base} As ${n(limiteDeChamadas)} chamadas mais recentes (juiz e revisora incluídos) só alcançam${desde ? ` a partir de ${desde}` : ' parte do período'}; as execuções mais antigas ficam sem conferência.`;
+}
+
+/** A execução aberta serve para a clínica escolhida? Sem clínica escolhida («Todos os agentes»), toda serve. */
+export function execucaoPertenceAClinica(unitIdDaExecucao: string | null | undefined, clinicaId: string | null): boolean {
+  return clinicaId === null || unitIdDaExecucao === clinicaId;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

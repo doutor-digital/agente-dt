@@ -184,5 +184,6 @@ jobs:
           src/central-ia/filtros.test.ts
           src/central-ia/tabela.test.ts
           src/central-ia/navegacao.test.ts
+          src/central-ia/dados/ultimaBusca.test.ts
           src/central-ia/modulos/visao-geral/calculos.test.ts
           src/central-ia/modulos/inspetor/lerContexto.test.ts

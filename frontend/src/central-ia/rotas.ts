@@ -11,7 +11,7 @@ import {
   TriangleAlert,
 } from 'lucide-react';
 import type { ComponentType } from 'react';
-import { aplicarParametros, modoDaNavegacao } from './navegacao';
+import { MARCA_DO_DETALHE, aplicarParametros, modoDaNavegacao, slugCanonico } from './navegacao';
 
 /** Prefixo da seção no roteador do console (`hooks/useRoute.ts` mapeia `central-ia` → aba). */
 export const BASE_DA_CENTRAL = '/central-ia';
@@ -134,7 +134,7 @@ function partesDaUrl(): { prefixo: string; resto: string[] } {
 }
 
 function lerRota(): Rota {
-  const modulo = moduloPorSlug(partesDaUrl().resto[0]);
+  const modulo = moduloPorSlug(slugCanonico(partesDaUrl().resto[0]));
   return { modulo: modulo ?? moduloPorId(MODULO_INICIAL), params: new URLSearchParams(window.location.search) };
 }
 
@@ -145,6 +145,13 @@ function lerRota(): Rota {
  */
 export function useRotaDaCentral() {
   const [rota, setRota] = useState<Rota>(() => lerRota());
+
+  // Endereço antigo (/central-ia/modelos): troca pelo novo na barra, sem empilhar entrada.
+  useEffect(() => {
+    const { prefixo, resto } = partesDaUrl();
+    const canonico = slugCanonico(resto[0]);
+    if (resto[0] && canonico !== resto[0]) window.history.replaceState(window.history.state, '', `${prefixo}/${canonico}${window.location.search}`);
+  }, []);
 
   useEffect(() => {
     const atualizar = () => setRota(lerRota());
@@ -166,15 +173,21 @@ export function useRotaDaCentral() {
   }, []);
 
   /**
-   * Muda os parâmetros do módulo atual. Abrir o detalhe ou voltar à lista empilha uma entrada no histórico; trocar de execução
-   * ou de chamada dentro do detalhe só troca a atual (`navegacao.ts`).
+   * Muda os parâmetros do módulo atual. Abrir o detalhe empilha uma entrada marcada; fechar pelo botão volta no histórico;
+   * trocar de execução ou de chamada dentro do detalhe só troca a atual (`navegacao.ts`).
    */
   const definirParams = useCallback((params: Record<string, string | null | undefined>) => {
     const antes = new URLSearchParams(window.location.search);
     const depois = aplicarParametros(antes, params);
     const url = `${window.location.pathname}${depois.size ? `?${depois}` : ''}`;
-    if (modoDaNavegacao(antes, depois) === 'push') window.history.pushState(null, '', url);
-    else window.history.replaceState(null, '', url);
+    const modo = modoDaNavegacao(antes, depois, window.history.state);
+    if (modo === 'voltar') {
+      // O popstate que isto dispara atualiza a rota (o ouvinte acima).
+      window.history.back();
+      return;
+    }
+    if (modo === 'push') window.history.pushState({ [MARCA_DO_DETALHE]: true }, '', url);
+    else window.history.replaceState(window.history.state, '', url);
     setRota(lerRota());
   }, []);
 

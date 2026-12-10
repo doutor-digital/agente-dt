@@ -77,6 +77,59 @@ export function ordenarLinhas<L>(linhas: L[], valorDe: (l: L) => ValorOrdenavel,
     .map((x) => x.l);
 }
 
+// ---- o que o componente usa --------------------------------------------------------------------------------------------
+// O componente `TabelaBuscavel` NÃO decide nada sobre página, busca ou ordem: só despacha ações do usuário para `reduzir` e
+// desenha o que `visaoDaTabela` devolve. Não existe ação «as linhas mudaram»: uma atualização automática não passa por aqui,
+// então não há como zerar a página por causa dela. Quem quiser recolocar esse efeito terá de mexer neste arquivo, e o teste cai.
+
+export type AcaoDaTabela =
+  | { tipo: 'busca'; valor: string; chave: string }
+  | { tipo: 'ordem'; coluna: string; chave: string }
+  | { tipo: 'pagina'; valor: number; chave: string };
+
+export function reduzir(e: EstadoDaTabela, a: AcaoDaTabela): EstadoDaTabela {
+  const base = reconciliar(e, a.chave);
+  switch (a.tipo) {
+    case 'busca':
+      return mudarBusca(base, a.valor);
+    case 'ordem':
+      return mudarOrdem(base, a.coluna);
+    case 'pagina':
+      return irParaPagina(base, a.valor);
+  }
+}
+
+export function normalizarParaBusca(s: string): string {
+  return s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
+
+export interface VisaoDaTabela<L> extends Paginacao {
+  /** Depois da busca. */
+  filtradas: L[];
+  /** Depois da ordem. */
+  ordenadas: L[];
+  /** A página que aparece. */
+  visiveis: L[];
+}
+
+/** Tudo que a tabela mostra, calculado só do estado e das linhas: busca (todas as palavras), ordem e página. */
+export function visaoDaTabela<L>(
+  linhas: L[],
+  estado: EstadoDaTabela,
+  { textoDeBusca, valorDeOrdem, tamanhoDaPagina }: { textoDeBusca: (l: L) => string; valorDeOrdem?: (coluna: string) => ((l: L) => ValorOrdenavel) | undefined; tamanhoDaPagina: number },
+): VisaoDaTabela<L> {
+  const termo = normalizarParaBusca(estado.busca.trim());
+  const partes = termo ? termo.split(/\s+/) : [];
+  const filtradas = partes.length === 0 ? linhas : linhas.filter((l) => {
+    const alvo = normalizarParaBusca(textoDeBusca(l));
+    return partes.every((p) => alvo.includes(p));
+  });
+  const fn = estado.ordem ? valorDeOrdem?.(estado.ordem.coluna) : undefined;
+  const ordenadas = fn && estado.ordem ? ordenarLinhas(filtradas, fn, estado.ordem.direcao) : filtradas;
+  const pag = paginar(ordenadas.length, estado.pagina, tamanhoDaPagina);
+  return { ...pag, filtradas, ordenadas, visiveis: ordenadas.slice(pag.inicio, pag.fim) };
+}
+
 // ---- memória entre telas ---------------------------------------------------------------------------------------------
 // No celular a lista some enquanto o detalhe está aberto; ao «Voltar para a lista» a pessoa tem de reencontrar a página,
 // a busca e a ordem onde deixou. A memória vive no módulo (dura a sessão da aba) e é indexada pelo `id` de cada tabela.

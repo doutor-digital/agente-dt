@@ -325,7 +325,10 @@ export const fonteFicticia: FonteDeDados = {
       if (new URLSearchParams(window.location.search).get('cobertura') !== 'parcial' || traceId) return lista.slice(0, limite).map(resumoDaChamada);
       // `?cobertura=parcial`: simula a rota cheia (devolve exatamente `limite` chamadas, juiz e revisora incluídos) que só
       // alcança as 15 execuções mais recentes — as mais antigas ficam fora e a tela tem de dizer que não as conferiu.
-      const corte = EXECUCOES.filter((e) => !unitId || e.detalhe.unitId === unitId)[14]?.detalhe.createdAt ?? '';
+      const daClinica = EXECUCOES.filter((e) => !unitId || e.detalhe.unitId === unitId);
+      // Com 15 execuções ou menos não há o que cortar: a rota «cheia» alcançaria todas (sem isto o corte vira data inválida).
+      if (daClinica.length <= 15) return lista.slice(0, limite).map(resumoDaChamada);
+      const corte = daClinica[14]!.detalhe.createdAt;
       const recentes = lista.filter((c) => c.createdAt > corte);
       const enchimento = Array.from({ length: Math.max(0, limite - recentes.length) }, (_, i) => ({
         ...(lista.find((c) => c.traceId === null) ?? lista[0]!),

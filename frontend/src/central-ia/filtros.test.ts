@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ChamadaAoModeloResumo, ExecucaoResumo } from './contratos.ts';
-import { FILTROS_PADRAO, contarNaoConferidas, coberturaDasChamadas, filtrarExecucoes, filtrosAlterados, limparFiltros, rotuloDaClinicaAtiva, clinicaEfetiva, centralTemSeletorProprio, type Filtros } from './filtros.ts';
+import { FILTROS_PADRAO, coberturaDasChamadas, execucaoPertenceAClinica, resumirConferencia, rotuloDaSituacao, textoDaCobertura, filtrarExecucoes, filtrosAlterados, limparFiltros, rotuloDaClinicaAtiva, clinicaEfetiva, centralTemSeletorProprio, type Filtros } from './filtros.ts';
 
 const AGORA = Date.parse('2026-01-10T12:00:00Z');
 const exec = (id: string, status: ExecucaoResumo['status'], createdAt: string, channel = 'kommo'): ExecucaoResumo => ({
@@ -37,7 +37,6 @@ test('«Sem erro» só afirma o que conferiu: execução anterior à cobertura N
 test('«Chamadas não conferidas» mostra as que o filtro anterior escondeu (e a que está em andamento)', () => {
   const r = filtrarExecucoes(execs, chamadas, com('nao_conferido'), AGORA, 3);
   assert.deepEqual(ids(r), ['andando', 'antiga']);
-  assert.equal(contarNaoConferidas(execs, chamadas, 3), 2);
 });
 
 test('erro conhecido vale sempre, mesmo fora da cobertura; falha da execução também', () => {
@@ -85,4 +84,41 @@ test('UM seletor só: dentro do console vale o do topo e a Central não desenha 
   // prévia isolada: sem seletor de topo
   assert.equal(clinicaEfetiva(undefined, 'b'), 'b');
   assert.equal(centralTemSeletorProprio(undefined), true);
+});
+
+test('conferência: os grupos não se sobrepõem e somam o total (em andamento NÃO conta como conferida)', () => {
+  const r = resumirConferencia(execs, chamadas, 3);
+  assert.deepEqual(r, { total: 5, comErroConhecido: 2, conferidas: 1, naoConferidas: 1, emAndamento: 1 });
+  assert.equal(r.comErroConhecido + r.conferidas + r.naoConferidas + r.emAndamento, r.total);
+  // coerente com os filtros da lista
+  assert.equal(filtrarExecucoes(execs, chamadas, com('sem_erro'), AGORA, 3).length, r.conferidas);
+  assert.equal(filtrarExecucoes(execs, chamadas, com('nao_conferido'), AGORA, 3).length, r.naoConferidas + r.emAndamento);
+});
+
+test('texto da cobertura: carregando não diz «não carregaram»; o erro diz; o ok separa os quatro grupos', () => {
+  const cob = coberturaDasChamadas(chamadas, 3);
+  const r = resumirConferencia(execs, chamadas, 3);
+  assert.equal(textoDaCobertura('carregando', cob, r, null, 3), 'Conferindo os erros das chamadas ao modelo…');
+  assert.match(textoDaCobertura('erro', cob, r, null, 3), /não carregaram/);
+  const ok = textoDaCobertura('ok', cob, r, '10/01 10:00', 3);
+  assert.match(ok, /1 conferidas sem erro · 1 não conferidas · 1 em andamento \(ainda podem falhar\) · 2 com erro/);
+  assert.match(ok, /a partir de 10\/01 10:00/);
+  assert.doesNotMatch(ok, /não carregaram/);
+  // cobertura completa: sem ressalva de período
+  const completa = textoDaCobertura('ok', coberturaDasChamadas(chamadas, 500), resumirConferencia(execs, chamadas, 500), null, 500);
+  assert.match(completa, /Vieram todas as 3 chamadas/);
+});
+
+test('rótulo da situação é o do selo: ordenar por ele ordena o que a pessoa lê', () => {
+  assert.deepEqual(
+    (['SUCCESS', 'FAILED', 'RUNNING'] as const).map(rotuloDaSituacao).sort((a, b) => a.localeCompare(b, 'pt-BR')),
+    ['Em andamento', 'Falhou', 'Sucesso'],
+  );
+});
+
+test('trocar a clínica do topo: a execução aberta só continua se for da clínica nova (ou se for «Todos os agentes»)', () => {
+  assert.equal(execucaoPertenceAClinica('a', null), true);
+  assert.equal(execucaoPertenceAClinica('a', 'a'), true);
+  assert.equal(execucaoPertenceAClinica('a', 'b'), false);
+  assert.equal(execucaoPertenceAClinica(undefined, 'b'), false);
 });

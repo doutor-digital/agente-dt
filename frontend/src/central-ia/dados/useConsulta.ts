@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { obterFonte, type FonteDeDados } from './fonte';
+import { criarBuscadorDaUltima } from './ultimaBusca';
 
 export type EstadoDaConsulta = 'carregando' | 'ok' | 'erro';
 
@@ -39,7 +40,6 @@ export function useConsulta<T>(
   const [rodada, setRodada] = useState(0);
   const buscarRef = useRef(buscar);
   buscarRef.current = buscar;
-  const chave = useRef(0);
 
   // Mudou o filtro: limpa na hora (a próxima pintura já mostra «carregando», não o dado da clínica anterior).
   const depsKey = JSON.stringify(deps);
@@ -52,55 +52,64 @@ export function useConsulta<T>(
     setAtualizadoEm(null);
   }
 
+  // Quem busca e só aceita a resposta da última busca (`ultimaBusca.ts`). Vive entre os dois efeitos abaixo.
+  const buscadorRef = useRef<ReturnType<typeof criarBuscadorDaUltima<T>> | null>(null);
+
+  // 1) BUSCA quando as dependências mudam (ou em «Tentar de novo»). Mudar só o intervalo NÃO passa por aqui: não busca duas vezes.
   useEffect(() => {
     if (!ativo) return;
-    let vivo = true;
-    const minha = ++chave.current;
-
-    const rodar = async (silencioso: boolean) => {
-      if (silencioso) setAtualizando(true);
-      try {
-        const fonte = await obterFonte();
-        const r = await buscarRef.current(fonte);
-        if (!vivo || minha !== chave.current) return;
-        setDados(r);
-        setErro(null);
-        setEstado('ok');
-        setAtualizadoEm(Date.now());
-      } catch (e) {
-        if (!vivo || minha !== chave.current) return;
-        setErro(e);
-        // Erro numa atualização de fundo não derruba o que já está na tela: só avisa quando não há nada para mostrar.
-        if (!silencioso) setEstado('erro');
-      } finally {
-        if (vivo) setAtualizando(false);
-      }
+    const buscador = criarBuscadorDaUltima<T>(
+      async () => buscarRef.current(await obterFonte()),
+      {
+        aoOk: (r) => {
+          setDados(r);
+          setErro(null);
+          setEstado('ok');
+          setAtualizadoEm(Date.now());
+        },
+        aoErro: (e, silenciosa) => {
+          setErro(e);
+          // Erro numa atualização de fundo não derruba o que já está na tela: só avisa quando não há nada para mostrar.
+          if (!silenciosa) setEstado('erro');
+        },
+        aoTerminarAUltima: () => setAtualizando(false),
+      },
+    );
+    buscadorRef.current = buscador;
+    void buscador.executar(false);
+    return () => {
+      buscador.encerrar();
+      if (buscadorRef.current === buscador) buscadorRef.current = null;
     };
+  }, [depsKey, ativo, rodada]);
 
-    void rodar(false);
-
+  // 2) RELÓGIO da atualização de fundo. Pausa com a aba escondida; ao voltar, busca JÁ (o dado pode ter ficado velho minutos)
+  // e só então religa. Sem `intervaloMs` a consulta é de uma vez só e voltar à aba não pede nada.
+  useEffect(() => {
+    if (!ativo || !intervaloMs) return;
+    const atualizarDeFundo = () => {
+      const b = buscadorRef.current;
+      if (!b) return;
+      setAtualizando(true);
+      void b.executar(true);
+    };
     let timer: ReturnType<typeof setInterval> | null = null;
     const ligar = () => {
-      if (!intervaloMs || timer) return;
-      timer = setInterval(() => void rodar(true), intervaloMs);
+      if (!timer) timer = setInterval(atualizarDeFundo, intervaloMs);
     };
     const desligar = () => {
       if (timer) clearInterval(timer);
       timer = null;
     };
-    // Voltou para a aba: busca JÁ (o dado pode ter ficado velho minutos) e só então religa o relógio. Só quando há intervalo:
-    // sem ele, esta consulta é de uma vez só e voltar à aba não pede nada.
     const aoMudarVisibilidade = () => {
       if (document.hidden) return desligar();
-      if (!intervaloMs) return;
       desligar();
-      void rodar(true);
+      atualizarDeFundo();
       ligar();
     };
     ligar();
     document.addEventListener('visibilitychange', aoMudarVisibilidade);
     return () => {
-      vivo = false;
       desligar();
       document.removeEventListener('visibilitychange', aoMudarVisibilidade);
     };

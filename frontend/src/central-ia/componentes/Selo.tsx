@@ -2,6 +2,7 @@ import type { ComponentType } from 'react';
 import { CheckCircle2, CircleDashed, CircleSlash, Info, OctagonAlert, TriangleAlert, XCircle } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { SituacaoDaExecucao, StatusDaChamada } from '../contratos';
+import { rotuloDaSituacao } from '../filtros';
 
 export type TomDoSelo = 'bom' | 'atencao' | 'grave' | 'critico' | 'neutro' | 'info';
 
@@ -46,9 +47,10 @@ export function Selo({
 }
 
 export function SeloDaExecucao({ status }: { status: SituacaoDaExecucao }) {
-  if (status === 'SUCCESS') return <Selo tom="bom">Sucesso</Selo>;
-  if (status === 'FAILED') return <Selo tom="critico">Falhou</Selo>;
-  return <Selo tom="info" icone={CircleDashed}>Em andamento</Selo>;
+  const rotulo = rotuloDaSituacao(status);
+  if (status === 'SUCCESS') return <Selo tom="bom">{rotulo}</Selo>;
+  if (status === 'FAILED') return <Selo tom="critico">{rotulo}</Selo>;
+  return <Selo tom="info" icone={CircleDashed}>{rotulo}</Selo>;
 }
 
 export function SeloDaChamada({ status }: { status: StatusDaChamada }) {
