@@ -73,12 +73,14 @@ env_do_servico() {
 contas_protegidas() {
   local v ids
   v=$(env_do_servico CHATWOOT_CONTATOS_CONTAS || true)
-  ids=$(printf '%s' "${v:-1}" | tr ',' '\n' | sed 's/ //g' | grep -E '^[0-9]+$' | sort -un | tr '\n' ' ' || true)
+  # igual ao Ruby: separa por vírgula, tira os espaços de cada item, só aceita número (007 vira 7); «1 2» é um item torto e cai fora
+  ids=$(printf '%s' "${v:-1}" | tr ',' '\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep -E '^[0-9]+$' | sed 's/^0*\([0-9]\)/\1/' | sort -un | tr '\n' ' ' || true)
   ids=$(echo $ids)
   echo "${ids:-1}"
 }
 linhas_no_yml() { local n; n=$(grep -c -- "$1" /root/stack-chatwoot.yml 2>/dev/null) || n=0; echo "${n:-0}"; }
-yml_tem_mapa() { grep 'CHATWOOT_UNIDADE_CAIXAS' /root/stack-chatwoot.yml 2>/dev/null | grep -F -- "$1" >/dev/null; }
+# o VALOR inteiro do mapa no yml (sem aspas nem espaços) tem de ser IGUAL ao do serviço: pedaço não vale (`parauapebas:2,3` não é `parauapebas:2,3,7,8,10`)
+yml_tem_mapa() { grep 'CHATWOOT_UNIDADE_CAIXAS' /root/stack-chatwoot.yml 2>/dev/null | sed -n 's/.*CHATWOOT_UNIDADE_CAIXAS[=:][[:space:]]*//p' | tr -d "\"' \r" | grep -xF -- "$1" >/dev/null; }
 contar_por_unidade() {
   local c="$1" conta="$2" mapa="$3" lista chaves linha un n visiveis=0 somem=0 marca
   lista=$(docker exec "$c" psql -U chatwoot -d chatwoot -tAF' ' -c "select coalesce(lower(x.custom_attributes->>'unidade'),'(sem unidade)'), count(*) from contacts x where x.account_id=$conta and not exists (select 1 from conversations v where v.contact_id=x.id) and not exists (select 1 from contact_inboxes i where i.contact_id=x.id) group by 1 order by 2 desc" </dev/null 2>&1)
@@ -110,6 +112,17 @@ avisar_caixas_api() {
     else echo "    (linha inesperada do banco: $conta|$id|$nome|$hm)"; fi
   done <<< "$linhas"
 }
+# Caixa de SITE (web widget) usa a API do widget, que também junta contato existente (ContactIdentifyAction) e o conserto NÃO cobre: só avisa se existir.
+avisar_caixas_de_site() {
+  local c="$1" ids linhas conta tipo n
+  ids=$(printf '%s\n' $2 | paste -sd, -)
+  linhas=$(docker exec "$c" psql -U chatwoot -d chatwoot -tA -F '|' -c "select b.account_id, b.channel_type, count(*) from inboxes b where b.channel_type='Channel::WebWidget' and b.account_id in ($ids) group by 1,2 order by 1" </dev/null 2>&1)
+  if [ -z "$linhas" ]; then echo "  caixas de site (web widget) nas contas protegidas: nenhuma (a API do widget não é coberta pelo conserto)"; return 0; fi
+  while IFS='|' read -r conta tipo n; do
+    [ -n "$conta" ] || continue
+    echo "    ATENÇÃO conta $conta tem $n caixa(s) de site (web widget): a API do widget pode juntar contato existente e NÃO é coberta pelo conserto (README)."
+  done <<< "$linhas"
+}
 contar_por_conta() {
   local mapa="${1:-}" protegidas="${2:-1}" c linhas id nome total sem caixas marca protegida
   c=$(docker ps -q -f name=chatwoot_postgres | head -1)
@@ -122,9 +135,11 @@ contar_por_conta() {
     protegida=0; if printf '%s\n' $protegidas | grep -xF -- "$id" >/dev/null; then protegida=1; fi
     if [ "$protegida" = 1 ]; then marca="PROTEGIDA"; else marca="NÃO protegida (segue como o Chatwoot de fábrica: o atendente vê os $total contatos)"; fi
     echo "    conta $id «$nome»: $total contatos, $caixas caixas, $sem sem conversa e sem caixa -> $marca"
-    if [ "$protegida" = 1 ]; then contar_por_unidade "$c" "$id" "$mapa"; fi
+    if [ "$protegida" = 1 ]; then contar_por_unidade "$c" "$id" "$mapa"
+    elif [ "${caixas:-0}" -ge 2 ] 2>/dev/null; then echo "      ATENÇÃO: a conta $id tem $caixas caixas e NÃO está na lista de protegidas: se forem unidades diferentes, o atendente de uma vê os contatos da outra. Acrescente $id a CHATWOOT_CONTATOS_CONTAS (e monte o mapa dela)."; fi
   done <<< "$linhas"
   avisar_caixas_api "$c" "$protegidas"
+  avisar_caixas_de_site "$c" "$protegidas"
 }
 FUNCOES_FIM
 

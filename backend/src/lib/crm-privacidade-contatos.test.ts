@@ -111,7 +111,7 @@ test('o script --executar monta o MESMO arquivo, somente leitura, no caminho dos
   assert.doesNotMatch(r.stdinSsh, /rm -rf|DROP|TRUNCATE|DELETE FROM/i);
   // a única conversa com o banco do Chatwoot são SELECTs de contagem/aviso (contas, contatos que somem, caixas API): nada de escrita
   const psql = r.stdinSsh.split('\n').filter((l) => /psql/.test(l));
-  assert.equal(psql.length, 3, 'contas, contatos por unidade, caixas API e nada mais');
+  assert.equal(psql.length, 4, 'contas, contatos por unidade, caixas API, caixas de site e nada mais');
   assert.ok(psql.every((l) => /-c "select /i.test(l) && !/\b(insert|update|delete|drop|truncate|alter|create|grant|copy)\b/i.test(l)), psql.join('\n'));
 });
 
@@ -197,7 +197,7 @@ test('API pública de cliente: create e update recusam (422) ligar ou mesclar co
   assert.match(ruby, /module ApiPublicaContatos/);
   assert.match(ruby, /\['Public::Api::V1::Inboxes::ContactsController', ApiPublicaContatos\]/);
   assert.match(ruby, /conta_protegida\?\(caixa\.account_id\) && dd_recusa_contato_existente\?\(caixa\)/);
-  assert.match(ruby, /contato_existente\?\(caixa\.account, params, ignorar_id: @contact_inbox&\.contact_id\)/, 'update: igual a si mesmo não é mesclagem');
+  assert.match(ruby, /contato_existente\?\(caixa\.account, params, ignorar_id: @contact_inbox&\.contact_id, caixa: caixa\)/, 'update: igual a si mesmo, ou já da própria caixa, não é mesclagem');
   assert.match(ruby, /caixa\.contact_inboxes\.exists\?\(source_id: params\[:source_id\]\.to_s\)/);
   assert.match(ruby, /status: :unprocessable_entity/);
   // a busca é a mesma do Chatwoot (ContactInboxWithContactBuilder / ContactIdentifyAction): identificador, e-mail, telefone
@@ -262,6 +262,47 @@ test('--executar NÃO regrava o mapa: mantém o que o serviço já tem; o padrã
 
 test('o valor do mapa no stack-chatwoot.yml é conferido, não só o nome da variável', () => {
   const r = rodar(['--executar']);
-  assert.match(r.stdinSsh, /yml_tem_mapa\(\) \{ grep 'CHATWOOT_UNIDADE_CAIXAS' \/root\/stack-chatwoot\.yml 2>\/dev\/null \| grep -F -- "\$1" >\/dev\/null; \}/);
   assert.match(r.stdinSsh, /yml_tem_mapa "\$UNIDADE_CAIXAS"/);
+});
+
+/** Extrai uma função do script remoto e a roda de verdade (com o yml de mentira num diretório temporário). */
+function rodarFuncao(nome: string, corpo: string, yml?: string, env: Record<string, string> = {}): { status: number | null; saida: string } {
+  const d = mkdtempSync(join(tmpdir(), 'priv-func-'));
+  temporarios.push(d);
+  mkdirSync(join(d, 'bin'));
+  if (yml !== undefined) writeFileSync(join(d, 'stack.yml'), yml);
+  const stdin = rodar(['--executar']).stdinSsh.split('/root/stack-chatwoot.yml').join(join(d, 'stack.yml'));
+  const funcao = new RegExp(`^${nome}\\(\\) \\{[\\s\\S]*?^\\}$|^${nome}\\(\\) \\{.*\\}$`, 'm').exec(stdin)?.[0] ?? '';
+  assert.ok(funcao, `a função ${nome} vai junto no script`);
+  const r = spawnSync('bash', ['-c', `${funcao}\n${corpo}`], { encoding: 'utf8', env: { ...process.env, ...env, PATH: `${join(d, 'bin')}:${process.env.PATH ?? ''}` } });
+  return { status: r.status, saida: r.stdout + r.stderr };
+}
+
+test('o valor do mapa no yml tem de ser IGUAL ao do serviço (pedaço não vale; aspas e dois-pontos do yaml valem)', () => {
+  const sim = (yml: string, valor: string): boolean => rodarFuncao('yml_tem_mapa', `yml_tem_mapa '${valor}' && echo SIM || echo NAO`, yml).saida.trim() === 'SIM';
+  assert.equal(sim('    environment:\n      - CHATWOOT_UNIDADE_CAIXAS=parauapebas:2,3,7,8,10\n', 'parauapebas:2,3,7,8,10'), true);
+  assert.equal(sim('      - CHATWOOT_UNIDADE_CAIXAS=parauapebas:2,3,7,8,10\n', 'parauapebas:2,3'), false, 'o serviço tem menos que o yml: o deploy alargaria o acesso');
+  assert.equal(sim('      CHATWOOT_UNIDADE_CAIXAS: "salto:5"\n', 'salto:5'), true);
+  assert.equal(sim('      CHATWOOT_UNIDADE_CAIXAS: "salto:55"\n', 'salto:5'), false);
+  assert.equal(sim('      - OUTRA=1\n', 'salto:5'), false);
+});
+
+test('contas_protegidas do script lê a lista como o initializer: separa por vírgula, número puro, «1 2» cai fora, vazio = 1', () => {
+  const stub = (v: string): string => {
+    const d = mkdtempSync(join(tmpdir(), 'priv-contas-'));
+    temporarios.push(d);
+    mkdirSync(join(d, 'bin'));
+    writeFileSync(join(d, 'bin', 'docker'), `#!/usr/bin/env bash\n[ -z "${v}" ] || echo "CHATWOOT_CONTATOS_CONTAS=${v}"\n`);
+    chmodSync(join(d, 'bin', 'docker'), 0o755);
+    const stdin = rodar(['--executar']).stdinSsh;
+    const env = /^env_do_servico\(\) \{[\s\S]*?^\}$/m.exec(stdin)?.[0] ?? '';
+    const f = /^contas_protegidas\(\) \{[\s\S]*?^\}$/m.exec(stdin)?.[0] ?? '';
+    return spawnSync('bash', ['-c', `${env}\n${f}\ncontas_protegidas`], { encoding: 'utf8', env: { ...process.env, PATH: `${join(d, 'bin')}:${process.env.PATH ?? ''}` } }).stdout.trim();
+  };
+  assert.equal(stub(''), '1');
+  assert.equal(stub('1,4'), '1 4');
+  assert.equal(stub('1, 4'), '1 4');
+  assert.equal(stub('1 4'), '1', 'item torto (dois números sem vírgula): o Ruby ignora, o script também');
+  assert.equal(stub('007,x'), '7');
+  assert.equal(stub('abc'), '1');
 });

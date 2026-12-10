@@ -42,6 +42,8 @@ def novo_usuario(conta, nome, papel)
   u
 end
 
+# o padrão de CHATWOOT_CONTATOS_CONTAS é a conta 1: o teste precisa de uma instalação limpa (a conta principal = 1)
+controle('instalação limpa: a conta principal é a 1 (o padrão de CHATWOOT_CONTATOS_CONTAS)', conta.id == 1, conta.id)
 salto = Inbox.create!(account: conta, channel: Channel::Api.create!(account: conta), name: 'Salto')
 tatui = Inbox.create!(account: conta, channel: Channel::Api.create!(account: conta), name: 'Tatui')
 admin = novo_usuario(conta, 'Admin', :administrator)
@@ -417,6 +419,9 @@ st, = pedir(ag_salto, :get, "/contacts/#{c_alvo.id}/notes")
 protege('...nem lê as notas privadas (404)', st == 404, st)
 st, j = pedir(ag_salto, :get, '/search/contacts?q=Alvo+Da+Api')
 protege('...nem acha na busca', nomes_da_lista(j, 'payload', 'contacts').empty?, nomes_da_lista(j, 'payload', 'contacts').inspect)
+# re-identificar um contato que JÁ está na própria caixa (mesmo telefone, outro source_id) não é recusado
+st, = publico(:post, raiz, { phone_number: c_salto.phone_number, source_id: 'outro-source-id-do-salto' })
+controle('API pública: re-identificar contato que JÁ está na própria caixa (mesmo telefone, source_id novo) segue 200', st == 200, st)
 st, = publico(:patch, "#{raiz}/#{source_novo}", { name: 'Paciente Novo Renomeado (teste)' })
 controle('API pública: atualizar o PRÓPRIO contato (só o nome) segue funcionando (200)', st == 200 && Contact.where(name: 'Paciente Novo Renomeado (teste)').exists?, st)
 quantos = Contact.where(account_id: conta.id).count

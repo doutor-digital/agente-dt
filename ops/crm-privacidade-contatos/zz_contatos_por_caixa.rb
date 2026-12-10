@@ -29,12 +29,15 @@
 # Sem o mapa, o atributo `unidade` não abre nada. A regra é POR CONTATO, não por conversa: paciente que conversou com duas unidades aparece para as duas.
 #        CHATWOOT_CONTATOS_CONTAS=1   (padrão `1`; ids de conta separados por vírgula): a regra SÓ vale nessas contas. Conta fora da lista segue como o
 #        Chatwoot de fábrica (conta de uma clínica só não tem outra unidade para vazar, e muitas nem têm caixa: o atendente veria 0 contatos). Lista
-#        vazia ou torta volta ao padrão `1` (falha fechada).
+#        vazia ou torta volta ao padrão `1`. ATENÇÃO: conta que NÃO está na lista fica livre (como o Chatwoot de fábrica): o `--conferir` avisa conta
+#        com 2 ou mais caixas fora da lista.
 #
 # API PÚBLICA DE CLIENTE (public/api/v1/inboxes/<identificador>/contacts), sem login: o identificador da caixa API é entregue a qualquer atendente da
 # caixa (`_inbox.json.jbuilder`), e `ContactInboxWithContactBuilder` / `ContactIdentifyAction` ACHAM o contato existente pelo telefone/e-mail/identificador
 # e o LIGAM à caixa (contact_inbox). Isso fazia o contato de outra unidade passar a ser «da caixa» do atendente. Nas contas protegidas, `create` e
-# `update` da API pública devolvem 422 quando o pedido casaria com um contato JÁ EXISTENTE (criar contato novo e reenviar o mesmo source_id seguem como são).
+# `update` da API pública devolvem 422 quando o pedido casaria com um contato JÁ EXISTENTE que não é desta caixa (criar contato novo, reenviar o mesmo
+# source_id e re-identificar um contato que já está na própria caixa seguem como são). Limite: o 422 (contato existe) × 200 (não existe) é um oráculo de
+# existência para quem lê o identificador; só HMAC obrigatório fecha.
 # (`hmac_token` só aparece para administrador; com `hmac_mandatory` ligado o atendente não consegue assinar o pedido.)
 #
 # Quem NÃO é limitado: administrador da conta, token de bot, job/webhook (sem Current.user). Falha fechada quanto ao PAPEL: papel que não é
@@ -138,12 +141,13 @@ module DoutorDigital
 
     # O pedido da API pública casaria com um contato que JÁ EXISTE na conta (mesma busca de ContactInboxWithContactBuilder e ContactIdentifyAction:
     # identificador, e-mail, telefone)? `ignorar_id`: o próprio contato do pedido (no `update`, igual a si mesmo não é mesclagem).
-    def contato_existente?(conta, params, ignorar_id: nil)
+    # `caixa`: contato que já está ligado a ESTA caixa não conta (re-identificar o próprio contato não leva nada para outra unidade).
+    def contato_existente?(conta, params, ignorar_id: nil, caixa: nil)
       achados = []
       achados << conta.contacts.find_by(identifier: params[:identifier].to_s) if params[:identifier].present?
       achados << conta.contacts.from_email(params[:email].to_s) if params[:email].present?
       achados << conta.contacts.find_by(phone_number: params[:phone_number].to_s) if params[:phone_number].present?
-      achados.compact.any? { |c| c.id != ignorar_id }
+      achados.compact.any? { |c| c.id != ignorar_id && !(caixa && caixa.contact_inboxes.exists?(contact_id: c.id)) }
     end
 
     def status
@@ -261,7 +265,7 @@ module DoutorDigital
       def update
         caixa = @inbox_channel.inbox
         if DoutorDigital::ContatosPorCaixa.conta_protegida?(caixa.account_id) &&
-           DoutorDigital::ContatosPorCaixa.contato_existente?(caixa.account, params, ignorar_id: @contact_inbox&.contact_id)
+           DoutorDigital::ContatosPorCaixa.contato_existente?(caixa.account, params, ignorar_id: @contact_inbox&.contact_id, caixa: caixa)
           return dd_recusa_api_publica(caixa)
         end
 
@@ -274,7 +278,7 @@ module DoutorDigital
         # reenviar o MESMO source_id da caixa devolve o contact_inbox que já existe: não liga nada novo
         return false if params[:source_id].present? && caixa.contact_inboxes.exists?(source_id: params[:source_id].to_s)
 
-        DoutorDigital::ContatosPorCaixa.contato_existente?(caixa.account, params)
+        DoutorDigital::ContatosPorCaixa.contato_existente?(caixa.account, params, caixa: caixa)
       end
 
       def dd_recusa_api_publica(caixa)
