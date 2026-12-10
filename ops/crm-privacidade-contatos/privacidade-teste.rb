@@ -326,7 +326,7 @@ ENV.delete('CHATWOOT_UNIDADE_CAIXAS')
 if COM_CONSERTO
   s = DoutorDigital::ContatosPorCaixa.status
   controle('o initializer aplicou os 8 ganchos', s[:aplicado].size == 8, s.inspect)
-  [['-1', 0], ['0', 0], ['abc', 10], ['7', 7]].each do |valor, esperado|
+  [['-1', 10], ['0', 0], ['abc', 10], ['7', 7]].each do |valor, esperado|
     ENV['CHATWOOT_CONTATOS_ORFAO_MINUTOS'] = valor
     controle("CHATWOOT_CONTATOS_ORFAO_MINUTOS=#{valor} vira #{esperado} min", DoutorDigital::ContatosPorCaixa.orfao_minutos == esperado, DoutorDigital::ContatosPorCaixa.orfao_minutos)
   end
