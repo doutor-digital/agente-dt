@@ -1,0 +1,269 @@
+# frozen_string_literal: true
+
+# Roda SÓ dentro de testar.sh, numa instalação DESCARTÁVEL do Chatwoot 4.19.1-ce (banco vazio, nenhum dado real, nenhuma ligação com a produção), por
+# `rails runner`. Faz pedidos HTTP de verdade à API do Chatwoot (ActionDispatch::Integration::Session, com o token de cada usuário), como o navegador faria.
+#
+#   COM_CONSERTO=0  o initializer NÃO está montado: o teste tem de REPRODUZIR o defeito (o agente de uma unidade vê contato de outra). Sai 0 se reproduziu.
+#   COM_CONSERTO=1  o initializer está montado: o agente só vê contato com conversa numa caixa dele; administrador vê tudo. Sai 0 se tudo passou.
+require 'json'
+
+COM_CONSERTO = ENV['COM_CONSERTO'] == '1'
+$falhas = []
+$vazamentos = []
+$total = 0
+
+# «controle»: vale nos dois modos (prova que o teste enxerga o que deve). «protege»: só passa com o conserto; sem ele, a falha É a reprodução do defeito.
+def controle(nome, condicao, detalhe = nil)
+  $total += 1
+  puts "#{condicao ? 'PASSOU' : 'FALHOU'}  [controle] #{nome}#{condicao ? '' : " -> #{detalhe}"}"
+  $falhas << nome unless condicao
+end
+
+def protege(nome, condicao, detalhe = nil)
+  $total += 1
+  if COM_CONSERTO
+    puts "#{condicao ? 'PASSOU' : 'FALHOU'}  #{nome}#{condicao ? '' : " -> #{detalhe}"}"
+    $falhas << nome unless condicao
+  else
+    puts "#{condicao ? 'nao-vazou' : 'VAZA'}  #{nome}#{condicao ? '' : " -> #{detalhe}"}"
+    $vazamentos << nome unless condicao
+  end
+end
+
+ActiveJob::Base.queue_adapter = :test
+conta = Account.create!(name: 'Conta unica (varias unidades)')
+outra_conta = Account.create!(name: 'Outra conta')
+
+def novo_usuario(conta, nome, papel)
+  u = User.new(name: nome, email: "#{nome.downcase.gsub(/\W+/, '.')}@teste.invalid", password: 'Teste1234!x', password_confirmation: 'Teste1234!x')
+  u.skip_confirmation!
+  u.save!
+  AccountUser.create!(account: conta, user: u, role: papel)
+  u
+end
+
+salto = Inbox.create!(account: conta, channel: Channel::Api.create!(account: conta), name: 'Salto')
+tatui = Inbox.create!(account: conta, channel: Channel::Api.create!(account: conta), name: 'Tatui')
+admin = novo_usuario(conta, 'Admin', :administrator)
+ag_salto = novo_usuario(conta, 'Atendente Salto', :agent)
+ag_tatui = novo_usuario(conta, 'Atendente Tatui', :agent)
+ag_dois = novo_usuario(conta, 'Atendente Dois', :agent)
+ag_nenhuma = novo_usuario(conta, 'Atendente Sem Caixa', :agent)
+InboxMember.create!(inbox: salto, user: ag_salto)
+InboxMember.create!(inbox: tatui, user: ag_tatui)
+InboxMember.create!(inbox: salto, user: ag_dois)
+InboxMember.create!(inbox: tatui, user: ag_dois)
+
+def contato(conta, nome, fone, quando = nil)
+  Contact.create!({ account: conta, name: nome, phone_number: fone, contact_type: :lead }.merge(quando ? { created_at: quando, updated_at: quando } : {}))
+end
+
+def conversar(conta, caixa, contato, texto)
+  ci = ContactInbox.create!(contact: contato, inbox: caixa, source_id: SecureRandom.uuid)
+  cv = Conversation.create!(account: conta, inbox: caixa, contact: contato, contact_inbox: ci)
+  Message.create!(account: conta, inbox: caixa, conversation: cv, content: texto, message_type: :incoming, sender: contato)
+  cv
+end
+
+c_salto = contato(conta, 'Zeta Paciente Salto', '+5515999000001')
+c_tatui = contato(conta, 'Zeta Paciente Tatui', '+5515999000002')
+c_dois = contato(conta, 'Zeta Paciente Nas Duas', '+5515999000003')
+c_velho = contato(conta, 'Zeta Importado Sem Conversa', '+5515999000004', 2.days.ago)
+c_novo = contato(conta, 'Zeta Recem Criado Sem Conversa', '+5515999000005')
+c_ligado = contato(conta, 'Zeta Ligado A Caixa Sem Conversa', '+5515999000010', 2.days.ago)
+ContactInbox.create!(contact: c_ligado, inbox: salto, source_id: SecureRandom.uuid)
+c_de_fora = contato(outra_conta, 'Zeta De Outra Conta', '+5515999000006')
+conversar(conta, salto, c_salto, 'queixa zetaquimica de Salto')
+conversar(conta, tatui, c_tatui, 'queixa zetaquimica de Tatui')
+conversar(conta, salto, c_dois, 'queixa zetaquimica das duas')
+conversar(conta, tatui, c_dois, 'segunda conversa das duas')
+Note.create!(account: conta, contact: c_tatui, user: admin, content: 'nota privada de Tatui')
+
+ENV.delete('CHATWOOT_CONTATOS_POR_CAIXA')
+$sessao = ActionDispatch::Integration::Session.new(Rails.application)
+$sessao.https!
+$sessao.host = 'teste.invalid'
+
+def pedir(usuario, metodo, caminho, corpo = nil)
+  cab = { 'api_access_token' => usuario.access_token.token, 'Accept' => 'application/json' }
+  if corpo
+    $sessao.public_send(metodo, "/api/v1/accounts/#{$conta_id}#{caminho}", params: corpo.to_json, headers: cab.merge('Content-Type' => 'application/json'))
+  else
+    $sessao.public_send(metodo, "/api/v1/accounts/#{$conta_id}#{caminho}", headers: cab)
+  end
+  json = begin
+    JSON.parse($sessao.response.body)
+  rescue StandardError
+    {}
+  end
+  [$sessao.response.status, json]
+end
+$conta_id = conta.id
+
+def nomes_da_lista(json, *chave)
+  lista = chave.reduce(json) { |j, k| j.is_a?(Hash) ? j[k] : nil }
+  Array(lista).map { |c| c['name'] }.compact.sort
+end
+
+TODOS_COM_CONVERSA = ['Zeta Paciente Nas Duas', 'Zeta Paciente Salto', 'Zeta Paciente Tatui'].freeze
+# o «ligado à caixa» (contact_inbox em Salto, sem conversa) também é de Salto
+SO_SALTO = ['Zeta Ligado A Caixa Sem Conversa', 'Zeta Paciente Nas Duas', 'Zeta Paciente Salto'].freeze
+TODOS_DE_SALTO_E_TATUI = (SO_SALTO + ['Zeta Paciente Tatui']).sort.freeze
+SO_TATUI = ['Zeta Paciente Nas Duas', 'Zeta Paciente Tatui'].freeze
+
+# ── 1. busca global (a tela «Pesquisar ou começar uma nova conversa») ──
+puts '== busca global'
+st, j = pedir(admin, :get, '/search?q=Zeta')
+controle('admin: a busca global acha os 3 pacientes com conversa (e os sem conversa, que o admin também vê)', st == 200 && (TODOS_COM_CONVERSA - nomes_da_lista(j, 'payload', 'contacts')).empty?, nomes_da_lista(j, 'payload', 'contacts').inspect)
+controle('admin: não vaza contato de OUTRA conta', !nomes_da_lista(j, 'payload', 'contacts').include?('Zeta De Outra Conta'))
+st, j = pedir(ag_salto, :get, '/search?q=Zeta')
+protege('agente de Salto: a busca global (aba Todos) NÃO traz paciente de Tatui nem contato sem conversa', st == 200 && nomes_da_lista(j, 'payload', 'contacts') == SO_SALTO, nomes_da_lista(j, 'payload', 'contacts').inspect)
+st, j = pedir(ag_salto, :get, '/search/contacts?q=Zeta')
+protege('agente de Salto: a aba Contatos NÃO traz paciente de Tatui', st == 200 && nomes_da_lista(j, 'payload', 'contacts') == SO_SALTO, nomes_da_lista(j, 'payload', 'contacts').inspect)
+st, j = pedir(ag_salto, :get, '/search/conversations?q=Zeta')
+controle('agente de Salto: a aba Conversas já só traz a caixa dele (o Chatwoot de fábrica já filtra)', st == 200 && Array(j.dig('payload', 'conversations')).map { |c| c.dig('contact', 'name') }.sort == ['Zeta Paciente Nas Duas', 'Zeta Paciente Salto'], j.inspect[0, 200])
+st, j = pedir(ag_salto, :get, '/search/messages?q=zetaquimica')
+controle('agente de Salto: a aba Mensagens já só traz a caixa dele (o Chatwoot de fábrica já filtra)', st == 200 && Array(j.dig('payload', 'messages')).size == 2, j.inspect[0, 200])
+st, j = pedir(ag_tatui, :get, '/search/contacts?q=Zeta')
+protege('agente de Tatui: só os dele', nomes_da_lista(j, 'payload', 'contacts') == SO_TATUI, nomes_da_lista(j, 'payload', 'contacts').inspect)
+st, j = pedir(ag_dois, :get, '/search/contacts?q=Zeta')
+protege('agente das duas caixas: os pacientes das duas, nunca o importado sem conversa nem o recém-criado', nomes_da_lista(j, 'payload', 'contacts') == TODOS_DE_SALTO_E_TATUI, nomes_da_lista(j, 'payload', 'contacts').inspect)
+st, j = pedir(ag_nenhuma, :get, '/search/contacts?q=Zeta')
+protege('agente sem nenhuma caixa: zero contatos', st == 200 && nomes_da_lista(j, 'payload', 'contacts').empty?, nomes_da_lista(j, 'payload', 'contacts').inspect)
+st, j = pedir(ag_salto, :get, '/search/contacts?q=5515999000002')
+protege('buscar pelo TELEFONE do paciente de outra unidade: zero', nomes_da_lista(j, 'payload', 'contacts').empty?, nomes_da_lista(j, 'payload', 'contacts').inspect)
+
+# ── 2. lista de contatos, autocompletar, filtro ──
+puts '== listas'
+st, j = pedir(admin, :get, '/contacts')
+controle('admin: /contacts traz todos os contatos da conta (6), nunca os de outra conta', st == 200 && j['payload'].size == 6 && j.dig('meta', 'count') == 6, "#{j['payload']&.size} #{j['meta']}")
+st, j = pedir(ag_salto, :get, '/contacts')
+protege('agente de Salto: /contacts só os dele', st == 200 && nomes_da_lista(j, 'payload') == SO_SALTO, nomes_da_lista(j, 'payload').inspect)
+protege('agente de Salto: o total (meta.count) de /contacts não conta os de outras unidades', j.dig('meta', 'count') == SO_SALTO.size, j['meta'].inspect)
+st, j = pedir(ag_salto, :get, '/contacts?sort=name&page=1')
+protege('agente de Salto: /contacts com ordenação e página', nomes_da_lista(j, 'payload') == SO_SALTO, nomes_da_lista(j, 'payload').inspect)
+st, j = pedir(ag_salto, :get, '/contacts/search?q=Zeta')
+protege('agente de Salto: o autocompletar (/contacts/search) só traz os dele', st == 200 && nomes_da_lista(j, 'payload') == SO_SALTO, nomes_da_lista(j, 'payload').inspect)
+st, j = pedir(admin, :get, '/contacts/search?q=Zeta')
+controle('admin: o autocompletar traz os 6', st == 200 && j['payload'].size == 6, j['payload']&.size)
+filtro = { payload: [{ attribute_key: 'name', filter_operator: 'contains', values: ['Zeta'], query_operator: nil }] }
+st, j = pedir(ag_salto, :post, '/contacts/filter', filtro)
+protege('agente de Salto: o filtro avançado só traz os dele', st == 200 && nomes_da_lista(j, 'payload') == SO_SALTO, "#{st} #{nomes_da_lista(j, 'payload').inspect}")
+protege('agente de Salto: a contagem do filtro avançado não conta os de outras unidades', j.dig('meta', 'count') == SO_SALTO.size, j['meta'].inspect)
+st, j = pedir(admin, :post, '/contacts/filter', filtro)
+controle('admin: o filtro avançado traz os 6', st == 200 && j['payload'].size == 6, "#{st} #{j['payload']&.size}")
+st, j = pedir(ag_salto, :get, '/contacts/active')
+controle('agente: /contacts/active responde 200', st == 200, st)
+
+# ── 2b. a chave (antes de qualquer escrita, para o estado ser o do começo) ──
+puts '== chave'
+ENV['CHATWOOT_CONTATOS_POR_CAIXA'] = '0'
+st, j = pedir(ag_salto, :get, '/search/contacts?q=Zeta')
+controle('chave DESLIGADA (CHATWOOT_CONTATOS_POR_CAIXA=0): volta ao Chatwoot de fábrica, o agente vê os 6 da conta', st == 200 && nomes_da_lista(j, 'payload', 'contacts').size == 6, nomes_da_lista(j, 'payload', 'contacts').inspect)
+ENV.delete('CHATWOOT_CONTATOS_POR_CAIXA')
+st, j = pedir(ag_salto, :get, '/search/contacts?q=Zeta')
+protege('chave de novo no padrão: volta a proteger', nomes_da_lista(j, 'payload', 'contacts').size < 6, nomes_da_lista(j, 'payload', 'contacts').inspect)
+
+# ── 3. por id (show, atualizar, rotas aninhadas) ──
+puts '== por id'
+st, = pedir(ag_salto, :get, "/contacts/#{c_tatui.id}")
+protege('agente de Salto: GET /contacts/<id de Tatui> = 404', st == 404, st)
+st, = pedir(ag_salto, :get, "/contacts/#{c_salto.id}")
+controle('agente de Salto: GET /contacts/<id de Salto> = 200', st == 200, st)
+st, = pedir(ag_dois, :get, "/contacts/#{c_tatui.id}")
+controle('agente das duas caixas: GET /contacts/<id de Tatui> = 200', st == 200, st)
+st, = pedir(ag_salto, :get, "/contacts/#{c_velho.id}")
+protege('agente: GET /contacts/<importado antigo sem conversa> = 404', st == 404, st)
+st, = pedir(ag_salto, :get, "/contacts/#{c_ligado.id}")
+controle('agente de Salto: GET /contacts/<ligado à caixa de Salto, sem conversa> = 200', st == 200, st)
+st, = pedir(ag_tatui, :get, "/contacts/#{c_ligado.id}")
+protege('agente de Tatui: GET /contacts/<ligado à caixa de Salto, sem conversa> = 404', st == 404, st)
+st, = pedir(ag_salto, :get, "/contacts/#{c_novo.id}")
+controle('agente: GET /contacts/<recém-criado sem conversa> = 200 (o «novo contato»/«nova conversa» precisam)', st == 200, st)
+st, = pedir(ag_salto, :get, "/contacts/#{c_novo.id}/contactable_inboxes")
+controle('agente: contactable_inboxes do recém-criado = 200', st == 200, st)
+st, = pedir(admin, :get, "/contacts/#{c_velho.id}")
+controle('admin: GET /contacts/<importado antigo sem conversa> = 200', st == 200, st)
+st, = pedir(ag_salto, :patch, "/contacts/#{c_tatui.id}", { name: 'Alterado por Salto' })
+protege('agente de Salto: PATCH em contato de Tatui = 404 e o nome NÃO muda', st == 404 && c_tatui.reload.name == 'Zeta Paciente Tatui', "#{st} #{c_tatui.reload.name}")
+st, j = pedir(ag_salto, :get, "/contacts/#{c_tatui.id}/notes")
+protege('agente de Salto: notas do contato de Tatui = 404', st == 404, "#{st} #{j.inspect[0, 120]}")
+st, = pedir(ag_salto, :get, "/contacts/#{c_tatui.id}/conversations")
+protege('agente de Salto: conversas do contato de Tatui = 404', st == 404, st)
+st, = pedir(ag_salto, :get, "/contacts/#{c_tatui.id}/labels")
+protege('agente de Salto: etiquetas do contato de Tatui = 404', st == 404, st)
+st, = pedir(ag_salto, :get, "/contacts/#{c_salto.id}/notes")
+controle('agente de Salto: notas do contato dele = 200', st == 200, st)
+st, = pedir(admin, :get, "/contacts/#{c_tatui.id}/notes")
+controle('admin: notas de qualquer contato = 200', st == 200, st)
+
+# ── 4. mesclar e abrir conversa com contato de outra unidade ──
+puts '== mesclar / abrir conversa'
+st, = pedir(ag_salto, :post, '/conversations', { inbox_id: salto.id, contact_id: c_tatui.id })
+protege('agente de Salto: abrir conversa na caixa dele com o contato de Tatui = 404 e nenhuma conversa nova', st == 404 && Conversation.where(contact_id: c_tatui.id).count == 1, "#{st} #{Conversation.where(contact_id: c_tatui.id).count}")
+st, = pedir(ag_salto, :post, '/conversations', { inbox_id: salto.id, contact_id: c_novo.id })
+controle('agente de Salto: abrir conversa com o contato recém-criado (fluxo «nova conversa») = 200', st == 200, st)
+st, j = pedir(ag_salto, :get, '/search/contacts?q=Recem')
+protege('depois de abrir a conversa, o recém-criado passa a ser dele (e só então aparece na busca)', nomes_da_lista(j, 'payload', 'contacts') == ['Zeta Recem Criado Sem Conversa'], nomes_da_lista(j, 'payload', 'contacts').inspect)
+st, = pedir(ag_tatui, :get, "/contacts/#{c_novo.id}")
+protege('...e o agente de Tatui deixa de poder abri-lo por id (agora tem conversa só em Salto)', st == 404, st)
+
+st, = pedir(ag_salto, :post, '/actions/contact_merge', { base_contact_id: c_salto.id, mergee_contact_id: c_tatui.id })
+protege('agente de Salto: mesclar o contato dele com o de Tatui = 404 e o de Tatui continua existindo', st == 404 && Contact.exists?(c_tatui.id), "#{st} #{Contact.exists?(c_tatui.id)}")
+
+st, = pedir(ag_salto, :post, '/actions/contact_merge', { base_contact_id: c_salto.id, mergee_contact_id: c_velho.id })
+protege('agente de Salto: mesclar com o importado antigo sem conversa = 404', st == 404 && Contact.exists?(c_velho.id), "#{st} #{Contact.exists?(c_velho.id)}")
+c_novo2 = contato(conta, 'Zeta Recem Criado Dois', '+5515999000007')
+st, = pedir(ag_salto, :post, '/actions/contact_merge', { base_contact_id: c_salto.id, mergee_contact_id: c_novo2.id })
+protege('agente de Salto: mesclar com contato recém-criado sem conversa (de quem?) = 404: a exceção dos minutos NÃO vale para mesclar', st == 404 && Contact.exists?(c_novo2.id), "#{st} #{Contact.exists?(c_novo2.id)}")
+
+# ── 4b. ações em lote (etiquetar contatos por id) ──
+puts '== lote'
+def ids_do_ultimo_lote
+  job = ActiveJob::Base.queue_adapter.enqueued_jobs.reverse.find { |j| j['job_class'] == 'Contacts::BulkActionJob' }
+  job && Array((job['arguments'][2] || {})['ids']).map(&:to_i).sort
+end
+st, = pedir(ag_salto, :post, '/bulk_actions', { type: 'Contact', ids: [c_salto.id, c_tatui.id, c_velho.id], labels: { add: ['zeta'] } })
+protege('agente de Salto: etiquetar em lote [Salto, Tatui, importado] só leva o id que ele vê', st == 200 && ids_do_ultimo_lote == [c_salto.id], "#{st} #{ids_do_ultimo_lote.inspect}")
+st, = pedir(admin, :post, '/bulk_actions', { type: 'Contact', ids: [c_salto.id, c_tatui.id, c_velho.id], labels: { add: ['zeta'] } })
+controle('admin: etiquetar em lote leva os 3 ids', st == 200 && ids_do_ultimo_lote == [c_salto.id, c_tatui.id, c_velho.id].sort, "#{st} #{ids_do_ultimo_lote.inspect}")
+
+# ── 5. empresas (a lista de contatos de uma empresa) ──
+puts '== empresas'
+begin
+  conta.enable_features!('companies')
+  empresa = Company.create!(account: conta, name: 'Empresa Zeta')
+  st, j = pedir(ag_salto, :get, "/companies/#{empresa.id}/contacts/search?q=Zeta")
+  controle('empresas ligadas na conta de teste e a rota responde 200 ao agente', st == 200, st)
+  protege('agente de Salto: a busca de contatos para uma empresa só traz os dele', st == 200 && nomes_da_lista(j, 'payload').all? { |n| SO_SALTO.include?(n) || n.include?('Recem') } && nomes_da_lista(j, 'payload').any?, nomes_da_lista(j, 'payload').inspect)
+  c_alheio = contato(conta, 'Zeta Alheio Para Empresa', '+5515999000008', 2.days.ago)
+  c_proprio = contato(conta, 'Zeta Proprio Para Empresa', '+5515999000009')
+  conversar(conta, salto, c_proprio, 'conversa dele')
+  st, = pedir(ag_salto, :post, "/companies/#{empresa.id}/contacts", { contact_id: c_alheio.id })
+  protege('agente de Salto: juntar a uma empresa um contato que ele não vê = 404 e o contato não entra na empresa', st == 404 && Contact.find_by(id: c_alheio.id)&.company_id.nil?, "#{st} #{Contact.find_by(id: c_alheio.id)&.company_id.inspect}")
+  st, = pedir(ag_salto, :post, "/companies/#{empresa.id}/contacts", { contact_id: c_proprio.id })
+  controle('agente de Salto: juntar a uma empresa um contato dele = 200', st == 200, st)
+  c_alheio.update_columns(company_id: empresa.id)
+  st, = pedir(ag_salto, :delete, "/companies/#{empresa.id}/contacts/#{c_alheio.id}")
+  protege('agente de Salto: tirar de uma empresa um contato que ele não vê = 404 e o vínculo continua', st == 404 && Contact.find_by(id: c_alheio.id)&.company_id == empresa.id, "#{st} #{Contact.find_by(id: c_alheio.id)&.company_id.inspect}")
+rescue StandardError => e
+  controle('empresas: preparar o teste', false, "#{e.class} #{e.message[0, 100]}")
+end
+
+# ── 7. o ambiente tem os ganchos que dizemos ──
+if COM_CONSERTO
+  s = DoutorDigital::ContatosPorCaixa.status
+  controle('o initializer aplicou os 8 ganchos', s[:aplicado].size == 8, s.inspect)
+  puts "STATUS #{s.inspect}"
+else
+  controle('sem o initializer, o módulo nem existe (o teste está mesmo medindo o Chatwoot de fábrica)', !defined?(DoutorDigital::ContatosPorCaixa))
+end
+
+puts
+if COM_CONSERTO
+  puts($falhas.empty? ? "TUDO PASSOU (#{$total} conferências)" : "HOUVE FALHA: #{$falhas.size} de #{$total}: #{$falhas.join(' | ')}")
+  exit($falhas.empty? ? 0 : 1)
+else
+  puts "DEFEITO #{$vazamentos.size >= 5 && $falhas.empty? ? 'REPRODUZIDO' : 'NÃO REPRODUZIDO'}: #{$vazamentos.size} pontos vazam no Chatwoot de fábrica (controles com falha: #{$falhas.size})"
+  exit($vazamentos.size >= 5 && $falhas.empty? ? 0 : 1)
+end

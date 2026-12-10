@@ -1,0 +1,33 @@
+name: crm-privacidade-contatos
+
+# PRIVACIDADE DE CONTATOS DO ATENDE: roda `ops/crm-privacidade-contatos/testar.sh`, a prova de verdade (instalação DESCARTÁVEL do Chatwoot 4.19.1-ce, a
+# MESMA imagem da produção, Postgres e Redis próprios, banco vazio, pedidos HTTP à API): sem o conserto tem de reproduzir o defeito (agente de uma unidade
+# vê contato de outra) e com o conserto montado o agente só pode ver contato com conversa numa caixa dele. Nenhum dado real, nenhum secret.
+# Só roda quando o PR mexe na pasta do conserto (puxa ~2,5 GB de imagem; leva alguns minutos).
+
+on:
+  pull_request:
+    paths:
+      - 'ops/crm-privacidade-contatos/**'
+      - '.github/workflows/crm-privacidade-contatos.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'ops/crm-privacidade-contatos/**'
+  workflow_dispatch:
+
+concurrency:
+  group: crm-privacidade-contatos-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  prova:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prova da privacidade (Chatwoot descartável)
+        run: bash ops/crm-privacidade-contatos/testar.sh
