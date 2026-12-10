@@ -100,6 +100,7 @@ import { esquemaDaUnidade as esquemaKommoDaUnidade } from '../lib/kommo-schema.j
 import { etapaPermitida, precisaDoFunil, type FunisDaConta } from '../lib/etapa-permitida.js';
 import { etapaCalada, notaSofiaCalada, REGRA_NOTA_CALADA, sofiaCaladaLiberada } from '../lib/sofia-calada.js';
 import { portaPacienteEmTratamento } from '../lib/paciente-em-tratamento-porta.js';
+import { portaRoboDoOutroLado } from '../lib/robo-do-outro-lado.js';
 import { portaPerdidoReabre } from '../lib/perdido-reabre.js';
 import { portaRodaNoTurno } from '../lib/paciente-em-tratamento.js';
 import { portaClienteDoEscritorio } from '../lib/cliente-do-escritorio.js';
@@ -1970,6 +1971,34 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
         await recorder.finalize({ status: 'SUCCESS', latencyMs: totalLatency, iaDecision: '__paciente_em_tratamento__' });
         logger.info({ traceId, leadId, unit: unit.slug, motivo: d.motivo, detalhe: d.detalhe, anotou: calar.anotou }, 'agente pulado (paciente em tratamento / número interno)');
         // Como na etapa calada: cartão de paciente, não lead novo — sem cadastro de lead na franquia por aqui.
+        return;
+      }
+    }
+
+    // ROBÔ DO OUTRO LADO (R-081, chave `calar-robo-do-outro-lado`, lib/robo-do-outro-lado.ts): resposta automática de conta comercial, menu de robô ou outra IA
+    // repetindo com a nossa. Cala só com sinal forte (2 mensagens com cara de automática, ou repetição + 1 automática); desligada, nem lê o banco. Em «só no papel»
+    // só registra. Nunca derruba o atendimento.
+    const robo = await portaRoboDoOutroLado({ unit, leadId });
+    if (robo?.decisao.calar) {
+      const motivoDoRobo = robo.decisao.motivo ?? '';
+      if (robo.estado === 'seco') {
+        await recorder.step({
+          kind: 'THINKING',
+          title: '🧪 (só no papel) a Sofia ficaria calada — parece robô do outro lado',
+          payload: { leadId, motivo: motivoDoRobo, sinais: robo.sinais, reason: 'calar_robo_do_outro_lado_seco' },
+        });
+        logger.info({ traceId, leadId, unit: unit.slug, motivo: motivoDoRobo }, 'calar-robo-do-outro-lado (seco): calaria — segue respondendo');
+      } else {
+        await finishWidgetSilently();
+        const totalLatency = Math.round(performance.now() - requestStart);
+        await recorder.step({
+          kind: 'COMPLETED',
+          title: `Sofia calada — parece robô do outro lado${robo.anotou ? ' (nota deixada no cartão)' : ''}`,
+          payload: { leadId, motivo: motivoDoRobo, sinais: robo.sinais, anotou: robo.anotou, reason: 'calar_robo_do_outro_lado' },
+          latencyMs: totalLatency,
+        });
+        await recorder.finalize({ status: 'SUCCESS', latencyMs: totalLatency, iaDecision: '__robo_do_outro_lado__' });
+        logger.info({ traceId, leadId, unit: unit.slug, motivo: motivoDoRobo, anotou: robo.anotou }, 'agente pulado (robô do outro lado)');
         return;
       }
     }

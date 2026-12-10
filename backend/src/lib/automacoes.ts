@@ -1178,6 +1178,19 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/paciente-em-tratamento.ts',
   },
   {
+    id: 'calar-robo-do-outro-lado',
+    chave: 'CALAR_ROBO_DO_OUTRO_LADO_SLUGS',
+    nome: 'Sofia calada quando o outro lado é um robô (resposta automática, menu, outra IA)',
+    oQueFaz:
+      'Quando o «paciente» tem cara de robô — pelo menos 2 mensagens nos últimos 7 dias com resposta automática de conta comercial («obrigado por entrar em contato», «em breve retornaremos», «nosso horário de atendimento»), menu de robô («digite 1», «em que posso ajudar?») ou «sou o assistente virtual da…», ou a mesma mensagem 3 vezes em 30 minutos mais 1 dessas — a Sofia para de responder, deixa uma nota no cartão com o motivo (no máximo 1 por dia) e continua calada nas mensagens seguintes.',
+    pegadinha:
+      'Caso R-081 (Balsas, Olímpia, Rio Verde, Taubaté): a chave «Sofia calada para paciente em tratamento e número interno» só cala quem está em NUMEROS_INTERNOS (6 números hoje, sem os das clínicas da rede); esta lê o conteúdo. Nasce DESLIGADA; em «só no papel» a Sofia segue respondendo e a tela mostra «ficaria calada». Limite conservador de propósito: repetição SOZINHA nunca cala (paciente nervoso repete «oi?») e UMA saudação automática sozinha também não. Reconhecedor de fala por regex: um robô que responde com texto livre (outra IA conversando de verdade), sem saudação nem menu, NÃO é reconhecido — esse precisa do número em NUMEROS_INTERNOS. Paciente de verdade que cole 2 vezes um texto de resposta automática seria calado: a nota no cartão diz o motivo e a equipe responde pelo celular. Só vale no Kommo (caminho do Chatwoot não tem esta porta). Não estende «calar-paciente-em-tratamento» porque aquela está LIGADA em várias unidades e a regra nova entraria ligada em todas, sem o seco.',
+    risco: 'comportamento',
+    temSeco: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/robo-do-outro-lado.ts',
+  },
+  {
     id: 'perdido-responde-reabre',
     chave: 'PERDIDO_REABRE_SLUGS',
     nome: 'Paciente respondeu em PERDIDO: o cartão volta e a Sofia assume',
