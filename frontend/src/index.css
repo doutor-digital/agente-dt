@@ -1,4 +1,9 @@
 @import "tailwindcss";
+/* Animações de entrada/saída usadas pelos componentes do shadcn/ui (Central da IA). Só define utilitários novos (animate-in, fade-in...). */
+@import "tw-animate-css";
+
+/* `dark:` do shadcn segue a classe que o console já põe no <html> (e não a preferência do sistema). Nenhuma tela antiga usa `dark:`. */
+@custom-variant dark (&:is(.dark *));
 
 @theme {
 
@@ -108,7 +113,108 @@
   --hairline:      rgb(0 0 0 / 0.07);
 }
 
+/* ==========================================================================
+   Central da IA — ponte entre os tokens do shadcn/ui e os do console.
+   Só ADICIONA variáveis e utilitários novos (bg-background, text-muted-foreground, ...):
+   nenhuma tela existente usa esses nomes, então nada muda fora da Central.
+   As variáveis ficam no :root (e não num wrapper) porque Select, Tooltip, Sheet e
+   Popover do Radix renderizam num portal, fora da árvore da Central.
+   ========================================================================== */
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --color-viz-1: var(--viz-1);
+  --color-viz-2: var(--viz-2);
+  --color-viz-3: var(--viz-3);
+  --color-viz-4: var(--viz-4);
+  --color-viz-5: var(--viz-5);
+  --color-viz-6: var(--viz-6);
+  --color-viz-7: var(--viz-7);
+  --color-viz-8: var(--viz-8);
+  --color-st-bom: var(--st-bom);
+  --color-st-atencao: var(--st-atencao);
+  --color-st-grave: var(--st-grave);
+  --color-st-critico: var(--st-critico);
+}
+
+:root,
+.dark,
+.light {
+  --background: var(--z-950);
+  --foreground: var(--z-100);
+  --card: var(--z-900);
+  --card-foreground: var(--z-100);
+  --popover: var(--z-900);
+  --popover-foreground: var(--z-100);
+  --primary: var(--b-400);
+  --primary-foreground: var(--z-950);
+  --secondary: var(--z-800);
+  --secondary-foreground: var(--z-100);
+  --muted: var(--z-800);
+  --muted-foreground: var(--z-400);
+  --accent: var(--z-800);
+  --accent-foreground: var(--z-50);
+  --destructive: #dc3c3d;
+  --border: var(--hairline);
+  --input: var(--z-700);
+  --ring: var(--b-500);
+}
+
+/* Paleta categórica e de estado da Central: a de dataviz (validada contra a superfície #131517 com o validador
+   de paleta: separação para daltônicos, piso de visão normal e contraste ≥ 3:1). Ordem fixa: nunca ciclar. */
+:root,
+.dark {
+  --viz-1: #338ced;
+  --viz-2: #e76624;
+  --viz-3: #00a888;
+  --viz-4: #d28e05;
+  --viz-5: #e24d8b;
+  --viz-6: #0aac23;
+  --viz-7: #9887ef;
+  --viz-8: #eb6263;
+  --st-bom: #0aac23;
+  --st-atencao: #fbb315;
+  --st-grave: #f18a59;
+  --st-critico: #dc3c3d;
+}
+.light {
+  --viz-1: #257de0;
+  --viz-2: #f47230;
+  --viz-3: #00b894;
+  --viz-4: #f2a600;
+  --viz-5: #ee7fac;
+  --viz-6: #008a17;
+  --viz-7: #6a4ce2;
+  --viz-8: #ec4647;
+  /* Estado (bom/atenção/grave/crítico) é fixo, não muda com o tema: sempre vem com ícone e rótulo. */
+}
+
 @layer base {
+  /* Borda dos componentes do shadcn e da Central usa o token --border. Escopo restrito (não é `*`): as telas antigas
+     dependem do padrão do Tailwind v4 (borda sem cor = cor do texto) e não podem mudar. */
+  [data-slot],
+  .central-ia,
+  .central-ia * {
+    border-color: var(--border);
+  }
+
   html,
   body {
     font-family: var(--font-body);
