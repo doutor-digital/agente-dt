@@ -3,7 +3,7 @@
 // Aqui as duas peças reais são ligadas do mesmo jeito que o hook liga, sem React, e o relógio de 30 s roda com relógio falso.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { estadoAposErro, type EstadoDaConsulta } from './estadoDaConsulta.ts';
+import { comHora, estadoAposErro, ouvintesDaConsulta, type EstadoDaConsulta } from './estadoDaConsulta.ts';
 import { iniciarRelogioDeFundo, type DocumentoMinimo } from './relogioDeFundo.ts';
 import { criarBuscadorDaUltima } from './ultimaBusca.ts';
 
@@ -17,21 +17,22 @@ function adiada<T>() {
   return { promessa, resolver, rejeitar };
 }
 
-/** O que o hook guarda: estado, dado, erro. Os ouvintes são os mesmos do `useConsulta`. */
-function montarConsulta(buscas: Array<ReturnType<typeof adiada<string>>>) {
-  const tela = { estado: 'carregando' as EstadoDaConsulta, dados: null as string | null, erro: null as unknown };
+/**
+ * O que o hook guarda (estado, dado, erro, hora) com os MESMOS ouvintes do hook (`ouvintesDaConsulta`) e a mesma busca com hora
+ * (`comHora`): o hook só troca este registro pelos `setState` do React. Desfazer um conserto nos ouvintes derruba estes testes.
+ */
+function montarConsulta(buscas: Array<ReturnType<typeof adiada<string>>>, agora: () => number = () => 0) {
+  const tela = { estado: 'carregando' as EstadoDaConsulta, dados: null as string | null, erro: null as unknown, atualizadoEm: null as number | null };
   let n = 0;
-  const buscador = criarBuscadorDaUltima<string>(() => buscas[n++]!.promessa, {
-    aoOk: (r) => {
-      tela.dados = r;
-      tela.erro = null;
-      tela.estado = 'ok';
-    },
-    aoErro: (e, silenciosa) => {
-      tela.erro = e;
-      tela.estado = estadoAposErro(tela.estado, silenciosa);
-    },
-  });
+  const buscador = criarBuscadorDaUltima(
+    comHora(() => buscas[n++]!.promessa, agora),
+    ouvintesDaConsulta<string>({
+      setDados: (v) => (tela.dados = v),
+      setErro: (v) => (tela.erro = v),
+      setEstado: (v) => (tela.estado = typeof v === 'function' ? v(tela.estado) : v),
+      setAtualizadoEm: (v) => (tela.atualizadoEm = v),
+    }),
+  );
   return { tela, buscador };
 }
 
@@ -139,3 +140,15 @@ test('relógio de fundo: aba já escondida ao montar não liga o relógio até v
   t.mock.timers.reset();
 });
 
+
+test('«atualizado em» é a hora do PEDIDO, não a da chegada (resposta lenta não se passa por «agora»)', async () => {
+  const b = [adiada<string>()];
+  let relogio = 1_000;
+  const { tela, buscador } = montarConsulta(b, () => relogio);
+  const p = buscador.executar(false); // pedido às 1.000
+  relogio = 91_000; // a resposta demorou 90 s
+  b[0]!.resolver('dados');
+  await p;
+  assert.equal(tela.atualizadoEm, 1_000);
+  assert.equal(tela.estado, 'ok');
+});

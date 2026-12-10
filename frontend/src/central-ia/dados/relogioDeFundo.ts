@@ -1,5 +1,5 @@
 /**
- * O relógio da atualização de fundo (puro: recebe o «documento» e o que fazer; testado em `relogioDeFundo.test.ts` com
+ * O relógio da atualização de fundo (puro: recebe o «documento» e o que fazer; testado em `useConsulta.test.ts` com
  * relógio falso). Roda a cada `intervaloMs`; com a aba escondida PARA; ao voltar, atualiza JÁ (o dado pode ter ficado velho
  * por minutos) e só então religa. `parar()` desliga o relógio e solta o ouvinte.
  */

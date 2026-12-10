@@ -30,6 +30,9 @@ export interface EstadoDaListaPaginada<T extends ComId> {
   lacuna: boolean;
 }
 
+/** `proximo` nulo, ausente ou vazio = fim da lista (hoje o backend manda `null`). */
+export const temMaisPaginas = (proximo: string | null | undefined): proximo is string => typeof proximo === 'string' && proximo !== '';
+
 export function listaVazia<T extends ComId>(chave: string): EstadoDaListaPaginada<T> {
   return { chave, itens: [], cursor: null, haMais: false, lacuna: false };
 }
@@ -46,20 +49,20 @@ function uniao<T extends ComId>(antigos: T[], novos: T[]): T[] {
 /** A página de cima (a atualização automática, e também a primeira carga). */
 export function aplicarCabeca<T extends ComId>(estado: EstadoDaListaPaginada<T>, chave: string, pagina: PaginaDaApi<T>): EstadoDaListaPaginada<T> {
   const base = estado.chave === chave ? estado : listaVazia<T>(chave);
-  if (base.itens.length === 0) return { ...base, itens: [...pagina.registros].sort(depois), cursor: pagina.proximo, haMais: pagina.proximo !== null, lacuna: false };
+  if (base.itens.length === 0) return { ...base, itens: [...pagina.registros].sort(depois), cursor: temMaisPaginas(pagina.proximo) ? pagina.proximo : null, haMais: temMaisPaginas(pagina.proximo), lacuna: false };
   if (pagina.registros.length === 0) return base;
   const maisNovoJaVisto = base.itens[0]!;
   const maisVelhoDaPagina = [...pagina.registros].sort(depois).at(-1)!;
   // A página cheia (`proximo` ≠ null) cujo registro mais velho ainda é MAIS NOVO que o mais novo já visto não se encosta no
   // que temos: há registros no meio que não vieram.
-  const lacuna = base.lacuna || (pagina.proximo !== null && depois(maisVelhoDaPagina, maisNovoJaVisto) < 0);
+  const lacuna = base.lacuna || (temMaisPaginas(pagina.proximo) && depois(maisVelhoDaPagina, maisNovoJaVisto) < 0);
   return { ...base, itens: uniao(base.itens, pagina.registros), lacuna };
 }
 
 /** «Carregar mais»: a página seguinte pelo cursor. Se a chave mudou no meio do caminho, a resposta é jogada fora. */
 export function aplicarMais<T extends ComId>(estado: EstadoDaListaPaginada<T>, chave: string, pagina: PaginaDaApi<T>): EstadoDaListaPaginada<T> {
   if (estado.chave !== chave) return estado;
-  return { ...estado, itens: uniao(estado.itens, pagina.registros), cursor: pagina.proximo, haMais: pagina.proximo !== null };
+  return { ...estado, itens: uniao(estado.itens, pagina.registros), cursor: temMaisPaginas(pagina.proximo) ? pagina.proximo : null, haMais: temMaisPaginas(pagina.proximo) };
 }
 
 /**

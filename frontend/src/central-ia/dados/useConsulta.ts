@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { obterFonte, type FonteDeDados } from './fonte';
 import { criarBuscadorDaUltima } from './ultimaBusca';
-import { estadoAposErro, type EstadoDaConsulta } from './estadoDaConsulta';
+import { comHora, ouvintesDaConsulta, type EstadoDaConsulta, type RespostaComHora } from './estadoDaConsulta';
 import { iniciarRelogioDeFundo } from './relogioDeFundo';
 
 export type { EstadoDaConsulta };
@@ -10,7 +10,7 @@ export interface Consulta<T> {
   estado: EstadoDaConsulta;
   dados: T | null;
   erro: unknown;
-  /** Hora (ms) da última resposta boa — para «atualizado há…». */
+  /** Hora (ms) em que foi PEDIDA a consulta da última resposta boa (não a da chegada) — para «atualizado há…». */
   atualizadoEm: number | null;
   /** `true` quando já há dado na tela e está buscando de novo (atualização em segundo plano). */
   atualizando: boolean;
@@ -55,25 +55,15 @@ export function useConsulta<T>(
   }
 
   // Quem busca e só aceita a resposta da última busca (`ultimaBusca.ts`). Vive entre os dois efeitos abaixo.
-  const buscadorRef = useRef<ReturnType<typeof criarBuscadorDaUltima<T>> | null>(null);
+  const buscadorRef = useRef<ReturnType<typeof criarBuscadorDaUltima<RespostaComHora<T>>> | null>(null);
 
   // 1) BUSCA quando as dependências mudam (ou em «Tentar de novo»). Mudar só o intervalo NÃO passa por aqui: não busca duas vezes.
   useEffect(() => {
     if (!ativo) return;
-    const buscador = criarBuscadorDaUltima<T>(
-      async () => buscarRef.current(await obterFonte()),
+    const buscador = criarBuscadorDaUltima(
+      comHora(async () => buscarRef.current(await obterFonte())),
       {
-        aoOk: (r) => {
-          setDados(r);
-          setErro(null);
-          setEstado('ok');
-          setAtualizadoEm(Date.now());
-        },
-        aoErro: (e, silenciosa) => {
-          setErro(e);
-          // Erro numa atualização de fundo não derruba o que já está na tela, mas não deixa a tela em «carregando» para sempre.
-          setEstado((atual) => estadoAposErro(atual, silenciosa));
-        },
+        ...ouvintesDaConsulta<T>({ setDados, setErro, setEstado, setAtualizadoEm }),
         aoTerminarAUltima: () => setAtualizando(false),
       },
     );

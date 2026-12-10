@@ -220,3 +220,12 @@ test('registro da execução: bateu no limite de páginas com mais por ler → N
   assert.deepEqual(r, { tipo: 'nao_achado_entre_os_lidos', lidos: 6 });
   assert.equal(n, 6); // parou no limite
 });
+
+test('registro da execução: `proximo` vazio ou ausente também é o fim da lista (não pede outra página)', async () => {
+  for (const proximo of ['', undefined, null]) {
+    let pedidos = 0;
+    const r = await procurarRegistroDaExecucao(async () => (pedidos++, { registros: [reg('1', 'outro')], proximo: proximo as string | null }), 'alvo');
+    assert.deepEqual(r, { tipo: 'sem_registro', lidos: 1 });
+    assert.equal(pedidos, 1);
+  }
+});

@@ -1,7 +1,7 @@
 // Roda com: node --experimental-strip-types --disable-warning=ExperimentalWarning --test src/central-ia/paginacao-registros.test.ts
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { aplicarCabeca, aplicarMais, carregarMaisDaChave, listaVazia, listaVisivel, semCarregarMais, type PaginaDaApi } from './paginacao-registros.ts';
+import { aplicarCabeca, aplicarMais, carregarMaisDaChave, listaVazia, temMaisPaginas, listaVisivel, semCarregarMais, type PaginaDaApi } from './paginacao-registros.ts';
 
 interface R {
   id: string;
@@ -107,4 +107,19 @@ test('«carregar mais» carregando ou com erro NÃO vaza para a lista da clínic
   assert.deepEqual(naB, semCarregarMais('B'));
   assert.equal(naB.carregando, false);
   assert.equal(naB.erro, null);
+});
+
+test('`proximo` nulo, ausente ou vazio é o fim da lista: sem «Carregar mais» e sem cursor', () => {
+  assert.equal(temMaisPaginas(null), false);
+  assert.equal(temMaisPaginas(undefined), false);
+  assert.equal(temMaisPaginas(''), false);
+  assert.equal(temMaisPaginas('2026-12-10T00:00:00.000Z|r001'), true);
+  for (const proximo of ['', undefined as unknown as null, null]) {
+    const e = aplicarCabeca(listaVazia<R>('A'), 'A', { registros: [r(2), r(1)], proximo });
+    assert.equal(e.haMais, false);
+    assert.equal(e.cursor, null);
+    const m = aplicarMais(aplicarCabeca(listaVazia<R>('A'), 'A', pagina(5, 4, 'c')), 'A', { registros: [r(3)], proximo });
+    assert.equal(m.haMais, false);
+    assert.equal(m.cursor, null);
+  }
 });

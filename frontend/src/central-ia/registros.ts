@@ -306,7 +306,7 @@ export async function procurarRegistroDaExecucao(
     lidos += p.registros.length;
     const registro = p.registros.find((r) => r.traceId === traceId);
     if (registro) return { tipo: 'achado', registro };
-    if (p.proximo === null) return { tipo: 'sem_registro', lidos };
+    if (!p.proximo) return { tipo: 'sem_registro', lidos }; // nulo, ausente ou vazio = fim da lista
     antes = p.proximo;
   }
   return { tipo: 'nao_achado_entre_os_lidos', lidos };
