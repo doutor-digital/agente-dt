@@ -22,6 +22,7 @@ import { AxiosError } from 'axios';
 import { KommoClient, buildHttp } from '../services/kommo.service.js';
 import { SPINE_STATUS, SpineService } from '../services/spine.service.js';
 import { estadoEtapaDoLead } from '../services/lead-stage.service.js';
+import { armazemPadrao } from '../lib/franquia-indice-telefones.js';
 import { composeSystemPrompt, composeSystemPromptPartsForUnit, composeSystemPromptParts } from './prompt-composer.js';
 
 // o nome das tags também aparece nas regras escritas do prompt: só vale a tag aberta numa linha sozinha
@@ -42,7 +43,7 @@ function unidade(): Unit {
 }
 
 /** O que cada fonte faz a cada chamada: `ok` devolve o dado, `erro` lança, `pendura` nunca responde. */
-type Passo = 'ok' | 'erro' | 'pendura';
+type Passo = 'ok' | 'erro' | 'pendura' | 'lenta' | 'demora';
 interface Roteiro {
   memoria: Passo[];
   consulta: Passo[];
@@ -99,6 +100,11 @@ function instalar(r: Roteiro): void {
   mock.method(KommoClient.prototype, 'getLead', async () => {
     const p = proximo(r.etapa, 'etapa');
     if (p === 'erro') throw new Error('kommo fora do ar');
+    if (p === 'lenta') {
+      await new Promise((r) => setTimeout(r, 3100)); // acima do limite de 3 s da 1ª falha
+      throw new Error('kommo pendurado e caiu');
+    }
+    if (p === 'demora') await new Promise((r) => setTimeout(r, 2400)); // passa do teto de 2 s da nova tentativa e ainda assim responde
     if (p === 'pendura') return new Promise(() => undefined);
     return { id: 1, name: TITULO_DO_CARTAO, status_id: r.agendado ? 111 : 110, pipeline_id: 1 };
   });
@@ -235,23 +241,37 @@ test('etapa: falha duas vezes = aviso da etapa no prompt; sem etapa a franquia n
   assert.equal(f?.detalhe, 'falhou_apos_nova_tentativa');
 });
 
-test('etapa: a falha NÃO fica guardada como «vazia» por 90 s: passada a janela curta do freio (10 s), o turno seguinte lê de novo e o bloco volta', async () => {
+test('etapa: a falha fica guardada pelos mesmos 90 s de sempre, mas é DITA como falha (aviso), nunca como «sem etapa»; vencidos os 90 s, o bloco volta', async () => {
   ligar();
   const cartao = novoCartao();
   const c1 = coletorFalso();
-  await montar(roteiro({ etapa: ['erro', 'erro', 'ok'] }), { leadId: cartao, coletor: c1 });
+  const p1 = await montar(roteiro({ etapa: ['erro', 'erro', 'ok'] }), { leadId: cartao, coletor: c1 });
   assert.equal(fonteDe(c1, 'etapa_do_cartao')?.situacao, 'falhou');
+  assert.ok(p1.dynamic.includes(AVISO_POR_FONTE.etapa));
   assert.equal(chamadas.etapa, 2);
-  // próximo turno do MESMO cartão, 11 s depois (bem antes dos 90 s do cache de sempre): o Kommo voltou e o bloco volta
-  mock.timers.enable({ apis: ['Date'], now: Date.now() + 11_000 });
+  // próximo turno do MESMO cartão, 20 s depois (passou o freio de 10 s, não passou o cache de 90 s): nada é lido, o aviso segue
+  mock.timers.enable({ apis: ['Date'], now: Date.now() + 20_000 });
   try {
     const c2 = coletorFalso();
     const getLead = mock.method(KommoClient.prototype, 'getLead', async () => ({ id: 1, name: TITULO_DO_CARTAO, status_id: 111, pipeline_id: 1 }));
     const p2 = await composeSystemPromptPartsForUnit({ unit: unidade(), leadId: cartao, userMessage: 'oi', agora: AGORA, coletor: c2 });
-    assert.equal(getLead.mock.callCount(), 1, 'leu o Kommo de novo, não serviu a falha do cache');
-    assert.ok(TAG_ETAPA.test(p2.dynamic), 'a falha do turno anterior não virou «sem etapa» por 90 s');
-    assert.equal(fonteDe(c2, 'etapa_do_cartao')?.situacao, 'usada');
-    assert.ok(!p2.dynamic.includes('leitura_que_falhou'));
+    assert.equal(getLead.mock.callCount(), 0, 'a falha guardada não é relida (o Kommo não ouve mais perguntas por causa da chave)');
+    assert.ok(p2.dynamic.includes(AVISO_POR_FONTE.etapa), 'e é dita como falha, não como «sem etapa»');
+    assert.equal(fonteDe(c2, 'etapa_do_cartao')?.detalhe, 'falha_recente_nao_leu_de_novo');
+    assert.equal(fonteDe(c2, 'etapa_do_cartao')?.situacao, 'falhou');
+  } finally {
+    mock.timers.reset();
+  }
+  // 100 s depois a falha guardada venceu: lê de novo e o bloco volta
+  mock.timers.enable({ apis: ['Date'], now: Date.now() + 100_000 });
+  try {
+    const c3 = coletorFalso();
+    const getLead = mock.method(KommoClient.prototype, 'getLead', async () => ({ id: 1, name: TITULO_DO_CARTAO, status_id: 111, pipeline_id: 1 }));
+    const p3 = await composeSystemPromptPartsForUnit({ unit: unidade(), leadId: cartao, userMessage: 'oi', agora: AGORA, coletor: c3 });
+    assert.equal(getLead.mock.callCount(), 1);
+    assert.ok(TAG_ETAPA.test(p3.dynamic));
+    assert.equal(fonteDe(c3, 'etapa_do_cartao')?.situacao, 'usada');
+    assert.ok(!p3.dynamic.includes('leitura_que_falhou'));
   } finally {
     mock.timers.reset();
   }
@@ -273,14 +293,15 @@ test('etapa: a volta SEGUINTE do mesmo turno (o prompt é remontado a cada ferra
   assert.equal(fonteDe(c2, 'etapa_do_cartao')?.detalhe, 'falha_recente_nao_leu_de_novo');
 });
 
-test('etapa: a falha de quem tem a chave ligada também não fica guardada para os OUTROS chamadores (o grafo, os workers): eles leem o Kommo de novo em vez de receber «sem etapa»', async () => {
+test('etapa: a falha de quem tem a chave ligada fica guardada para os OUTROS chamadores (o grafo, os workers): eles NÃO releem o Kommo por causa da chave', async () => {
   ligar();
   const cartao = novoCartao();
   await montar(roteiro({ etapa: ['erro'], agendado: true }), { leadId: cartao });
+  assert.equal(chamadas.etapa, 2);
   const getLead = mock.method(KommoClient.prototype, 'getLead', async () => ({ id: 1, name: TITULO_DO_CARTAO, status_id: 111, pipeline_id: 1 }));
   const doChamadorDeSempre = await estadoEtapaDoLead(unidade(), cartao);
-  assert.equal(getLead.mock.callCount(), 1, 'não serviu a falha do cache');
-  assert.equal(doChamadorDeSempre?.nome, 'Agendado');
+  assert.equal(getLead.mock.callCount(), 0, 'serviu a falha guardada, como sem a chave');
+  assert.equal(doChamadorDeSempre, null);
 });
 
 test('franquia: a nova tentativa funcionou mas a ficha não tem nada a dizer = `vazia` (e não `falhou` pelo rastro da 1ª falha) e o registro diz da nova tentativa', async () => {
@@ -306,23 +327,25 @@ test('etapa, chave DESLIGADA: a falha segue guardada por 90 s como antes (o 2º 
   assert.ok(!TAG_ETAPA.test(p2.dynamic), 'sem a chave, a falha continua virando «sem etapa» por 90 s');
 });
 
-test('etapa: entrada de FALHA que outro chamador deixou no cache não é servida à chave ligada (e o acerto a substitui)', async () => {
+test('etapa: falha que OUTRO chamador (o nó `situar`) já guardou não é relida nem apagada: o compositor a dá como falha (aviso), sem getLead e sem nova tentativa', async () => {
   const cartao = novoCartao();
-  // outro chamador (ex.: o grafo) falha primeiro e deixa a falha guardada
   instalar(roteiro({ etapa: ['erro'] }));
   assert.equal(await estadoEtapaDoLead(unidade(), cartao), null);
   assert.equal(chamadas.etapa, 1);
   ligar();
   const c = coletorFalso();
-  mock.method(KommoClient.prototype, 'getLead', async () => ({ id: 1, name: TITULO_DO_CARTAO, status_id: 111, pipeline_id: 1 }));
+  const getLead = mock.method(KommoClient.prototype, 'getLead', async () => ({ id: 1, name: TITULO_DO_CARTAO, status_id: 111, pipeline_id: 1 }));
+  const t0 = Date.now();
   const p = await composeSystemPromptPartsForUnit({ unit: unidade(), leadId: cartao, userMessage: 'oi', agora: AGORA, coletor: c });
-  assert.ok(TAG_ETAPA.test(p.dynamic));
-  assert.equal(fonteDe(c, 'etapa_do_cartao')?.situacao, 'usada', 'a falha velha do cache não vira «falhou» à toa');
-  // e o acerto agora está guardado: o chamador de sempre o recebe
-  assert.equal((await estadoEtapaDoLead(unidade(), cartao))?.nome, 'Agendado');
+  assert.equal(getLead.mock.callCount(), 0, 'não releu');
+  assert.ok(Date.now() - t0 < 1000, 'sem pausa de nova tentativa');
+  assert.ok(p.dynamic.includes(AVISO_POR_FONTE.etapa), 'a falha guardada vira aviso, não silêncio');
+  assert.equal(fonteDe(c, 'etapa_do_cartao')?.situacao, 'falhou');
+  assert.equal(fonteDe(c, 'etapa_do_cartao')?.detalhe, 'falha_recente_nao_leu_de_novo');
+  // e a entrada continua lá para quem vem depois (não foi apagada)
+  assert.equal(await estadoEtapaDoLead(unidade(), cartao), null);
+  assert.equal(getLead.mock.callCount(), 0);
 });
-
-// ── paciente na franquia ─────────────────────────────────────────────────────────────────────
 
 test('franquia: falha uma vez e a 2ª funciona = o bloco do paciente entra, sem aviso, registro com a nova tentativa', async () => {
   ligar();
@@ -423,6 +446,165 @@ test('os três montadores de prompt levam o aviso (prompt achatado, em partes e 
   const vazia = composeSystemPromptParts({ unit: unidade(), leadId: 1, userMessage: 'oi', agora: AGORA, falhasDeLeitura: [] });
   assert.equal(sem.dynamic, vazia.dynamic);
   assert.equal(sem.cacheable, vazia.cacheable);
+});
+
+// ── custo por mensagem: a chave nunca faz o Kommo ser lido mais do que a base lia ──────────────────────
+
+/** Roda `fn` com o relógio (só `Date`) adiantado em `ms`: passa o freio de 10 s sem esperar. Não serve para leitura lenta (o relógio fica parado). */
+async function adiantado<T>(ms: number, fn: () => Promise<T>): Promise<T> {
+  mock.timers.enable({ apis: ['Date'], now: Date.now() + ms });
+  try {
+    return await fn();
+  } finally {
+    mock.timers.reset();
+  }
+}
+
+/** Uma mensagem como o grafo a faz: `situar` (estadoEtapaDoLead) antes, se `comSituar`, e depois o compositor. */
+async function mensagem(cartao: number, comSituar: boolean): Promise<{ lidas: number; ms: number; prompt: { dynamic: string }; coletor: ColetorDoContexto }> {
+  const antes = chamadas.etapa;
+  const t0 = Date.now();
+  if (comSituar) await estadoEtapaDoLead(unidade(), cartao);
+  const coletor = coletorFalso();
+  const prompt = await composeSystemPromptPartsForUnit({ unit: unidade(), leadId: cartao, userMessage: 'oi', agora: AGORA, coletor });
+  return { lidas: chamadas.etapa - antes, ms: Date.now() - t0, prompt, coletor };
+}
+
+test('CUSTO (a): chave ligada + falha LENTA do Kommo (3,1 s) + `situar` antes do compositor = 1 leitura na 1ª mensagem e ZERO da 2ª em diante, sem tempo a mais e com o aviso em todas', async () => {
+  ligar();
+  const cartao = novoCartao();
+  instalar(roteiro({ etapa: ['lenta'], agendado: true }));
+  const m1 = await mensagem(cartao, true);
+  assert.equal(m1.lidas, 1, 'a 1ª mensagem lê UMA vez (o `situar`); o compositor não relê a falha de outro chamador');
+  assert.ok(m1.ms < 4500, `sem tempo a mais (gastou ${m1.ms} ms: só a leitura lenta do situar)`);
+  assert.ok(m1.prompt.dynamic.includes(AVISO_POR_FONTE.etapa), 'e o aviso entra, mesmo assim');
+  for (const [i, depois] of [11_000, 22_000, 33_000].entries()) {
+    const m = await adiantado(depois, () => mensagem(cartao, true));
+    assert.equal(m.lidas, 0, `mensagem ${i + 2}: nenhuma leitura do Kommo (a falha guardada vale os mesmos 90 s de sempre)`);
+    assert.ok(m.ms < 500, `mensagem ${i + 2}: nenhuma espera (${m.ms} ms)`);
+    assert.ok(m.prompt.dynamic.includes(AVISO_POR_FONTE.etapa), `mensagem ${i + 2}: o aviso segue`);
+  }
+});
+
+test('CUSTO (a, sem `situar`): falha LENTA lida pelo próprio compositor = 1 leitura (sem 2ª tentativa: já gastou o limite), e zero nas mensagens seguintes', async () => {
+  ligar();
+  const cartao = novoCartao();
+  instalar(roteiro({ etapa: ['lenta'], agendado: true }));
+  const c = coletorFalso();
+  const t0 = Date.now();
+  const p1 = await composeSystemPromptPartsForUnit({ unit: unidade(), leadId: cartao, userMessage: 'oi', agora: AGORA, coletor: c });
+  assert.equal(chamadas.etapa, 1);
+  assert.ok(Date.now() - t0 < 4500);
+  assert.equal(fonteDe(c, 'etapa_do_cartao')?.detalhe, 'falhou_sem_nova_tentativa');
+  assert.ok(p1.dynamic.includes(AVISO_POR_FONTE.etapa));
+  const m2 = await adiantado(11_000, () => mensagem(cartao, true));
+  assert.equal(m2.lidas, 0);
+  assert.ok(m2.prompt.dynamic.includes(AVISO_POR_FONTE.etapa));
+});
+
+test('CUSTO (b): falha RÁPIDA = no máximo 2 leituras na mensagem (a 2ª é a nova tentativa), `situar` depois do compositor NÃO relê, e nenhuma nas mensagens seguintes', async () => {
+  ligar();
+  const cartao = novoCartao();
+  instalar(roteiro({ etapa: ['erro'], agendado: true }));
+  const m1 = await mensagem(cartao, false);
+  assert.equal(m1.lidas, 2, 'leitura + nova tentativa');
+  assert.ok(m1.prompt.dynamic.includes(AVISO_POR_FONTE.etapa));
+  const antes = chamadas.etapa;
+  assert.equal(await estadoEtapaDoLead(unidade(), cartao), null);
+  assert.equal(chamadas.etapa, antes, 'o `situar` que vem depois serve a falha guardada, não relê');
+  for (const depois of [11_000, 22_000]) {
+    const m = await adiantado(depois, () => mensagem(cartao, true));
+    assert.equal(m.lidas, 0, 'dentro dos 90 s a falha guardada vale: nada é lido (nem pelo `situar`, nem pelo compositor)');
+    assert.ok(m.prompt.dynamic.includes(AVISO_POR_FONTE.etapa));
+  }
+});
+
+test('CUSTO (b, `situar` primeiro): falha rápida lida pelo `situar` = 1 leitura na mensagem (a do `situar`, como na base); o compositor não relê nem tenta de novo', async () => {
+  ligar();
+  const cartao = novoCartao();
+  instalar(roteiro({ etapa: ['erro'], agendado: true }));
+  const m1 = await mensagem(cartao, true);
+  assert.equal(m1.lidas, 1);
+  assert.ok(m1.ms < 1000);
+  assert.ok(m1.prompt.dynamic.includes(AVISO_POR_FONTE.etapa));
+});
+
+test('CUSTO: a nova tentativa que estourou o tempo termina DEPOIS e enche o cache; a mensagem seguinte (ainda dentro dos 10 s do freio) usa o dado e NÃO mostra o aviso', async () => {
+  ligar();
+  const cartao = novoCartao();
+  instalar(roteiro({ etapa: ['erro', 'demora'], agendado: true }));
+  const c1 = coletorFalso();
+  const p1 = await composeSystemPromptPartsForUnit({ unit: unidade(), leadId: cartao, userMessage: 'oi', agora: AGORA, coletor: c1 });
+  assert.equal(fonteDe(c1, 'etapa_do_cartao')?.detalhe, 'nova_tentativa_estourou_o_tempo');
+  assert.ok(p1.dynamic.includes(AVISO_POR_FONTE.etapa));
+  await new Promise((r) => setTimeout(r, 700)); // a leitura abandonada (2,4 s) termina e guarda a resposta
+  const c2 = coletorFalso();
+  const antes = chamadas.etapa;
+  const p2 = await composeSystemPromptPartsForUnit({ unit: unidade(), leadId: cartao, userMessage: 'oi', agora: AGORA, coletor: c2 });
+  assert.equal(chamadas.etapa, antes, 'nada foi lido de novo');
+  assert.ok(TAG_ETAPA.test(p2.dynamic), 'o bloco da etapa voltou');
+  assert.ok(!p2.dynamic.includes('leitura_que_falhou'), 'sem aviso: o dado está à mão (o freio não o esconde)');
+  assert.equal(fonteDe(c2, 'etapa_do_cartao')?.situacao, 'usada');
+});
+
+// ── busca pelo telefone (chave `consulta-pelo-telefone`) ──────────────────────────────────────────────
+
+/** Liga a busca pelo telefone com um índice falso que acha o cadastro 555 para qualquer telefone; a ficha vem de `SpineService.getClient` (o roteiro manda). */
+function instalarIndiceDeTelefones(): void {
+  const agora = new Date();
+  mock.method(armazemPadrao, 'lerStatus', async () => ({ completoEm: agora, cargaCompletaEm: agora, tentativaEm: agora, clientesTotal: 1, leadsAte: null, resultado: 'ok' }) as any);
+  mock.method(armazemPadrao, 'procurar', async (_u: string, chave: string) => [{ chave, origem: 'paciente' as const, id: 555, criado: null }]);
+}
+const ligarComBuscaPeloTelefone = () =>
+  _semearParaTeste([
+    { slug: SLUG, automacao: 'falha-nao-e-silencio', estado: 'ligado' },
+    { slug: SLUG, automacao: 'consulta-pelo-telefone', estado: 'ligado' },
+  ]);
+
+test('telefone: a busca pelo telefone FALHA (franquia fora) com as duas chaves ligadas = aviso do cadastro no prompt e o registro diz `busca_pelo_telefone_falhou` (sem nova tentativa: uma busca só)', async () => {
+  ligarComBuscaPeloTelefone();
+  instalar(roteiro({ franquia: ['erro'] }));
+  instalarIndiceDeTelefones();
+  const c = coletorFalso();
+  const p = await composeSystemPromptPartsForUnit({ unit: unidade(), leadId: novoCartao(), userMessage: 'tenho consulta amanhã?', agora: AGORA, coletor: c });
+  assert.equal(chamadas.franquia, 1, 'uma tentativa só: o teto da busca já foi gasto');
+  assert.ok(p.dynamic.includes(AVISO_POR_FONTE.paciente_na_franquia), 'o aviso do cadastro entra: sem ele o prompt seria o de «não é paciente»');
+  assert.ok(!p.dynamic.includes('<cadastro_pelo_telefone>'));
+  const f = fonteDe(c, 'paciente_na_franquia');
+  assert.equal(f?.situacao, 'falhou');
+  assert.equal(f?.detalhe, 'busca_pelo_telefone_falhou');
+});
+
+test('telefone: a busca pelo telefone ESTOURA o tempo (franquia pendurada) = aviso e `busca_pelo_telefone_estourou_o_tempo`', async () => {
+  ligarComBuscaPeloTelefone();
+  instalar(roteiro({ franquia: ['pendura'] }));
+  instalarIndiceDeTelefones();
+  const c = coletorFalso();
+  const p = await composeSystemPromptPartsForUnit({ unit: unidade(), leadId: novoCartao(), userMessage: 'tenho consulta amanhã?', agora: AGORA, coletor: c });
+  assert.ok(p.dynamic.includes(AVISO_POR_FONTE.paciente_na_franquia));
+  assert.equal(fonteDe(c, 'paciente_na_franquia')?.situacao, 'falhou');
+  assert.equal(fonteDe(c, 'paciente_na_franquia')?.detalhe, 'busca_pelo_telefone_estourou_o_tempo');
+});
+
+test('telefone: a busca acha o cadastro = o bloco entra e NÃO há aviso (a chave só fala quando falha)', async () => {
+  ligarComBuscaPeloTelefone();
+  instalar(roteiro({ franquia: ['ok'] }));
+  instalarIndiceDeTelefones();
+  const c = coletorFalso();
+  const p = await composeSystemPromptPartsForUnit({ unit: unidade(), leadId: novoCartao(), userMessage: 'oi', agora: AGORA, coletor: c });
+  assert.ok(!p.dynamic.includes('leitura_que_falhou'));
+  assert.equal(fonteDe(c, 'paciente_na_franquia')?.situacao, 'usada');
+});
+
+test('telefone: a falha vira aviso SÓ com a chave nova ligada; sem ela o prompt não ganha aviso nenhum (e o registro segue como sempre: `falhou` sem desfecho de nova tentativa)', async () => {
+  _semearParaTeste([{ slug: SLUG, automacao: 'consulta-pelo-telefone', estado: 'ligado' }]);
+  instalar(roteiro({ franquia: ['erro'] }));
+  instalarIndiceDeTelefones();
+  const c = coletorFalso();
+  const p = await composeSystemPromptPartsForUnit({ unit: unidade(), leadId: novoCartao(), userMessage: 'oi', agora: AGORA, coletor: c });
+  assert.ok(!p.dynamic.includes('leitura_que_falhou'));
+  assert.equal(fonteDe(c, 'paciente_na_franquia')?.situacao, 'falhou');
+  assert.equal(fonteDe(c, 'paciente_na_franquia')?.detalhe ?? null, null);
 });
 
 // O freio do Kommo é global e dura segundos: este teste fica por ÚLTIMO para não afetar os que esperam a nova tentativa da etapa.

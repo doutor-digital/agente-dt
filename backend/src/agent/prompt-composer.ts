@@ -25,7 +25,7 @@ import { listEnabledLessons } from '../services/lessons.service.js';
 import { avaliarLista, avaliarPresenca, medirFonte, type ColetorDoContexto, type DadosDaFonte } from '../lib/registro-do-contexto.js';
 import { textoDoAvisoDeLeitura, type FonteComAviso } from '../lib/avisos-de-leitura.js';
 import { kommoAtrasoDaFilaMs } from '../services/kommo.service.js';
-import { FalhaDeLeitura, TETO_DA_NOVA_TENTATIVA_MS, avaliarComNovaTentativa, comDetalheDaNovaTentativa, criarLeituraComNovaTentativa, lerComNovaTentativa } from '../lib/leitura-com-nova-tentativa.js';
+import { FalhaDeLeitura, FalhaRecente, TETO_DA_NOVA_TENTATIVA_MS, avaliarComNovaTentativa, eFalhaDeLeitura, comDetalheDaNovaTentativa, criarLeituraComNovaTentativa, lerComNovaTentativa } from '../lib/leitura-com-nova-tentativa.js';
 import { renderFaltaParaAgendar } from './falta-para-agendar.js';
 import { CONDICAO_SINAL_DE_ALERTA, ehClinicaParaSinalDeAlerta, MOTIVO_DE_SINAL_NO_CRM, renderSinalDeAlerta, travaDaRegraDeSinalDeAlerta, travaDoProntoSocorro, travarProntoSocorroPorLinha } from './sinal-de-alerta.js';
 import { analisarRepeticao, pararDePedirNome, renderRepeticao, type Fala } from './repeticao.js';
@@ -56,6 +56,7 @@ import {
 } from './consulta-que-passou.js';
 import {
   consultaDoLead,
+  consultaEmCache,
   porExtenso,
   type ConsultaReconciliada,
 } from '../services/agenda-reconcile.service.js';
@@ -63,6 +64,7 @@ import { SPINE_STATUS } from '../services/spine.service.js';
 import {
   estadoEtapaDoLead,
   estadoEtapaDoLeadOuFalha,
+  etapaComAcertoEmCache,
   etapaDoLeadFalhou,
   type EstadoEtapaLead,
 } from '../services/lead-stage.service.js';
@@ -71,6 +73,7 @@ import {
   falhouNaFranquia,
   falhouNaFranquiaPeloTelefone,
   estourouNaBuscaPeloTelefone,
+  franquiaEmCache,
   pacienteNaFranquia,
   pacienteNaFranquiaPeloTelefone,
   estadoConsultaPeloTelefone,
@@ -2658,13 +2661,6 @@ export function renderPacienteNaFranquia(p: PacienteNaFranquia | null | undefine
 }
 
 /**
- * Chave `consulta-pelo-telefone`: o telefone deste WhatsApp casa com um cadastro de PACIENTE da franquia, mas o cartão não diz nada. O casamento é só pelos
- * 8 últimos dígitos (sem DDD) e família divide WhatsApp: o cadastro pode ser de OUTRA pessoa, então o bloco diz apenas que EXISTE cadastro — nada de
- * consulta, tratamento, atendimento, data, hora, fisioterapeuta, nome nem valor (dado de saúde de outra pessoa). A etiqueta é PRÓPRIA (nunca
- * `<consulta_do_paciente>`): nenhuma trava de saída (comprovante, taxa, reserva sem marcar, validar, revisora) lê este bloco como prova de consulta.
- * Caso que motivou: Petrópolis, lead 5979131, 16/11/2026 («olhei aqui e não encontrei nenhuma consulta marcada em seu nome», com a consulta no nome do paciente).
- */
-/**
  * Chave `falha-nao-e-silencio`: o aviso de que uma leitura FALHOU (vazio quando nada falhou, e então o prompt é o de sempre). Os textos moram em `lib/avisos-de-leitura.ts`,
  * que o CRM Atende também usa. Vai ao lado dos blocos que a falha fez sumir (consulta, cadastro pelo telefone, etapa).
  */
@@ -2673,6 +2669,13 @@ export function renderAvisoDeFalhaDeLeitura(falhas: readonly string[] | null | u
   return texto ? xmlBlock('leitura_que_falhou', texto) : '';
 }
 
+/**
+ * Chave `consulta-pelo-telefone`: o telefone deste WhatsApp casa com um cadastro de PACIENTE da franquia, mas o cartão não diz nada. O casamento é só pelos
+ * 8 últimos dígitos (sem DDD) e família divide WhatsApp: o cadastro pode ser de OUTRA pessoa, então o bloco diz apenas que EXISTE cadastro — nada de
+ * consulta, tratamento, atendimento, data, hora, fisioterapeuta, nome nem valor (dado de saúde de outra pessoa). A etiqueta é PRÓPRIA (nunca
+ * `<consulta_do_paciente>`): nenhuma trava de saída (comprovante, taxa, reserva sem marcar, validar, revisora) lê este bloco como prova de consulta.
+ * Caso que motivou: Petrópolis, lead 5979131, 16/11/2026 («olhei aqui e não encontrei nenhuma consulta marcada em seu nome», com a consulta no nome do paciente).
+ */
 export function renderCadastroPeloTelefone(p: PacienteNaFranquia | null | undefined): string {
   if (!p) return '';
   return xmlBlock('cadastro_pelo_telefone', [
@@ -3550,6 +3553,7 @@ async function loadComposeInput(input: {
   // Chave `falha-nao-e-silencio`: `null` com a chave desligada (ou sem cartão), e então cada ponto abaixo é a leitura de sempre, sem nada interposto.
   const nt = criarLeituraComNovaTentativa(input.unit.slug, input.leadId, coletor);
   const idDoCartao = input.leadId ?? 0;
+  let tentativasDaEtapa = 0; // 0 = 1ª leitura; a partir da 2ª (nova tentativa) o cache de falha da etapa não vale
   if (coletor) {
     if (!shouldRunRag) coletor.fonte('base_de_conhecimento', input.unit.openaiApiKey ? { situacao: 'vazia', detalhe: 'nao_consultada' } : { situacao: 'desligada', detalhe: 'sem_chave_de_embedding' });
     if (!input.leadId) {
@@ -3609,13 +3613,13 @@ async function loadComposeInput(input: {
             detalhe: m && m.unitId !== input.unit.id ? 'herdada_de_unidade_irma' : null,
           };
         })).catch((err) => {
-          logger.warn({ err, leadId: input.leadId }, 'getLeadMemory falhou — sem memória no prompt');
+          if (!eFalhaDeLeitura(err)) logger.warn({ err, leadId: input.leadId }, 'getLeadMemory falhou — sem memória no prompt');
           return null;
         })
       : Promise.resolve(null),
     input.leadId && input.unit.spineEnabled
-      ? medirFonte(coletor, 'consulta_do_lead', lerComNovaTentativa(nt, 'consulta_do_lead', () => consultaDoLead(input.unit, idDoCartao)), avaliarComNovaTentativa(nt, 'consulta_do_lead', avaliarPresenca)).catch((err) => {
-          logger.warn(
+      ? medirFonte(coletor, 'consulta_do_lead', lerComNovaTentativa(nt, 'consulta_do_lead', () => consultaDoLead(input.unit, idDoCartao), { jaTemResposta: () => consultaEmCache(input.unit.id, idDoCartao) }), avaliarComNovaTentativa(nt, 'consulta_do_lead', avaliarPresenca)).catch((err) => {
+          if (!eFalhaDeLeitura(err)) logger.warn(
             { err, leadId: input.leadId },
             'consultaDoLead falhou — sem bloco de consulta no prompt',
           );
@@ -3624,15 +3628,16 @@ async function loadComposeInput(input: {
       : Promise.resolve(null),
     input.leadId
       ? medirFonte(coletor, 'etapa_do_cartao', nt ? nt.ler('etapa_do_cartao', async () => {
-          // com a chave ligada o serviço devolve a falha à parte (e não a guarda em cache): ela vira exceção aqui para a nova tentativa enxergá-la
-          const lida = await estadoEtapaDoLeadOuFalha(input.unit, idDoCartao);
-          if (lida.falhou) throw new FalhaDeLeitura('etapa_do_cartao');
+          // com a chave ligada o serviço devolve a falha à parte (e a guarda em cache 90 s, como sempre: ninguém relê o Kommo por causa da chave): ela vira exceção aqui para a
+          // nova tentativa enxergá-la. Falha que já estava no cache = `FalhaRecente` (nada foi lido, não há o que tentar de novo); a 2ª tentativa desta leitura passa por cima do cache.
+          const lida = await estadoEtapaDoLeadOuFalha(input.unit, idDoCartao, undefined, { reler: tentativasDaEtapa++ > 0 });
+          if (lida.falhou) throw lida.deCache ? new FalhaRecente('etapa_do_cartao') : new FalhaDeLeitura('etapa_do_cartao');
           return lida.valor;
-        }, { podeTentarDeNovo: () => kommoAtrasoDaFilaMs() < TETO_DA_NOVA_TENTATIVA_MS }) : estadoEtapaDoLead(input.unit, input.leadId), avaliarComNovaTentativa(nt, 'etapa_do_cartao', (e) =>
+        }, { podeTentarDeNovo: () => kommoAtrasoDaFilaMs() < TETO_DA_NOVA_TENTATIVA_MS, jaTemResposta: () => etapaComAcertoEmCache(input.unit.id, idDoCartao) }) : estadoEtapaDoLead(input.unit, input.leadId), avaliarComNovaTentativa(nt, 'etapa_do_cartao', (e) =>
           // o serviço engole o erro do Kommo e devolve null (e guarda o null em cache): a falha vem do registro dele, também nos turnos servidos pelo cache
           !nt && etapaDoLeadFalhou(input.unit.id, input.leadId) ? { situacao: 'falhou' } : avaliarPresenca(e),
         )).catch((err) => {
-          logger.warn(
+          if (!eFalhaDeLeitura(err)) logger.warn(
             { err, leadId: input.leadId },
             'estadoEtapaDoLead falhou — sem bloco de etapa no prompt',
           );
@@ -3689,7 +3694,7 @@ async function loadComposeInput(input: {
           // com a chave ligada: o serviço engole a falha e devolve null («não achei» e «falhou» iguais); o registro dele os distingue, e a nova tentativa precisa enxergar a falha
           if (nt && falhouNaFranquia(input.unit.id, idDoCartao, inicioDaLeitura)) throw new FalhaDeLeitura('paciente_na_franquia');
           return achado;
-        }).catch(() => null)
+        }, { jaTemResposta: () => franquiaEmCache(input.unit.id, idDoCartao) }).catch(() => null)
       : null;
   let fonteDaFranquia: DadosDaFonte | null = null;
   if (coletor && input.leadId && input.unit.spineEnabled) {
@@ -3716,6 +3721,12 @@ async function loadComposeInput(input: {
       if (modo === 'ligado') {
         buscouPeloTelefone = true;
         cadastroPeloTelefone = await busca;
+        // chave `falha-nao-e-silencio`: a busca rodou (ou estava em 3 min de falha guardada) e não trouxe nada porque FALHOU, não porque o telefone não é de paciente. O serviço engole
+        // o erro e devolve null, igual ao «não achei»: sem isto o prompt sai como o de «não é paciente». Sem nova tentativa (o teto dela já foi gasto); o desfecho vai ao registro.
+        if (nt && !cadastroPeloTelefone) {
+          if (estourouNaBuscaPeloTelefone(input.unit.id, input.leadId, inicioDaBuscaPeloTelefone)) nt.registrarFalha('paciente_na_franquia', 'busca_pelo_telefone_estourou_o_tempo');
+          else if (falhouNaFranquiaPeloTelefone(input.unit.id, input.leadId)) nt.registrarFalha('paciente_na_franquia', 'busca_pelo_telefone_falhou');
+        }
       }
       else {
         // «seco» NÃO segura a resposta: a leitura roda por fora (o prompt não muda, então esperar por ela seria latência sem efeito) e só anota no log.

@@ -47,6 +47,12 @@ function podar(): void {
   }
 }
 
+/** Há resposta fresca em cache para este cartão (só leitura: não pergunta nada)? Serve à chave `falha-nao-e-silencio`: com resposta em cache não há falha a lembrar. */
+export function consultaEmCache(unitId: string, kommoLeadId: number): boolean {
+  const hit = cache.get(chave(unitId, kommoLeadId));
+  return !!hit && Date.now() - hit.em < TTL_MS;
+}
+
 export function esqueceConsulta(unitId: string, kommoLeadId: number): void {
   cache.delete(chave(unitId, kommoLeadId));
 }

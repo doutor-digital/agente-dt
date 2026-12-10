@@ -12,16 +12,18 @@
  * COM A CHAVE DESLIGADA (o padrão) `criarLeituraComNovaTentativa` devolve `null`, e os pontos de ligação (`lerComNovaTentativa`, `avaliarComNovaTentativa`,
  * `comDetalheDaNovaTentativa`) devolvem a MESMA promessa / a MESMA função / o MESMO objeto: nada é interposto no caminho do turno.
  *
- * O TEMPO (a resposta não pode atrasar de forma perceptível; o turno da Sofia já leva vários segundos até a 1ª palavra):
- *  - só tenta de novo quando a 1ª falha foi RÁPIDA (menos de `LIMITE_DA_PRIMEIRA_FALHA_MS` = 3 s: banco que piscou, conexão que caiu, 5xx). Falha lenta é fonte pendurada
- *    (timeout de 15 s do Kommo, 30 s da franquia): tentar de novo dobraria uma espera que já foi longa, então vai direto ao aviso;
+ * O TEMPO (o turno da Sofia já leva vários segundos até a 1ª palavra; o que a chave acrescenta só existe quando uma fonte JÁ está falhando):
+ *  - só tenta de novo quando a 1ª falha foi RÁPIDA (menos de `LIMITE_DA_PRIMEIRA_FALHA_MS` = 3 s: banco que piscou, conexão que caiu, 5xx). Falha LENTA é fonte pendurada
+ *    (timeout de 15 s do Kommo, 30 s da franquia): tentar de novo dobraria uma espera que já foi longa, então vai direto ao aviso. Nesse caso a chave NÃO acrescenta tempo
+ *    nenhum: a espera é a que a leitura de sempre já tinha;
  *  - espera `PAUSA_MS` = 150 ms antes (dá tempo de a conexão se refazer; sem pausa a 2ª tentativa bate no mesmo soluço);
- *  - a 2ª tentativa tem teto PRÓPRIO de `TETO_DA_NOVA_TENTATIVA_MS` = 2 s. Pior caso de atraso que a chave acrescenta a UMA fonte: 150 ms + 2 s, e só quando a fonte já
- *    está falhando. Memória, consulta e etapa são lidas em paralelo (o turno paga a pior delas); o paciente na franquia é lido DEPOIS delas (precisa da etapa), então com etapa E
- *    franquia falhando o pior caso soma os dois (cerca de 4,3 s). No caso comum (soluço de banco) a 2ª leitura leva dezenas de ms.
+ *  - a 2ª tentativa tem teto PRÓPRIO de `TETO_DA_NOVA_TENTATIVA_MS` = 2 s. ATRASO MÁXIMO que a chave acrescenta a UMA fonte: 150 ms + 2 s, **e só para falha RÁPIDA** (a leitura de
+ *    sempre já esperava a 1ª). Memória, consulta e etapa são lidas em paralelo (o turno paga a pior delas); o paciente na franquia é lido DEPOIS delas (precisa da etapa), então
+ *    com etapa E franquia falhando rápido o pior caso soma os dois (cerca de 4,3 s). No caso comum (soluço de banco) a 2ª leitura leva dezenas de ms;
  *  - a fonte que acabou de falhar (duas vezes, ou lenta) fica «aberta» por `JANELA_DA_FALHA_MS` = 10 s neste cartão: a volta seguinte do MESMO turno (o prompt é remontado a cada
- *    volta de ferramenta) e a mensagem seguinte não leem de novo nem repetem a espera; o aviso segue (Nygard: circuit breaker). Sem isto, uma queda do Kommo viraria 2 chamadas
- *    por mensagem e por volta, e +2,15 s em cada volta. Passada a janela, lê e tenta de novo como na 1ª vez.
+ *    volta de ferramenta) e a mensagem seguinte não leem de novo nem repetem a espera; o aviso segue (Nygard: circuit breaker). O freio NÃO vale quando já há resposta em cache
+ *    (`jaTemResposta`: a 2ª tentativa abandonada pelo teto pode terminar depois e encher o cache; aí o dado entra, em vez de o aviso ficar até 10 s com ele disponível);
+ *  - a ETAPA tem ainda o cache de 90 s do serviço (`estadoEtapaDoLeadOuFalha`): falha guardada por quem for não é relida, só a nova tentativa desta própria leitura passa por cima;
  *  - a etapa do cartão não insiste enquanto o Kommo está freando a conta (429/403: a fila dele já espera mais que o teto): uma 2ª chamada só pioraria o freio (`podeTentarDeNovo`);
  *  - uma vez só: nunca um laço. Fonte que falhou duas vezes vira aviso, não terceira tentativa (Nygard: fail fast).
  *
@@ -50,6 +52,11 @@ export const JANELA_DA_FALHA_MS = 10_000;
  */
 const FALHAS_RECENTES = new Map<string, number>();
 const MAX_FALHAS_RECENTES = 2000;
+/** Só para o teste: quantas fontes estão com o freio aberto agora. */
+export function _tamanhoDoFreioParaTeste(): number {
+  return FALHAS_RECENTES.size;
+}
+export const LIMITE_DO_FREIO = MAX_FALHAS_RECENTES;
 /** Só para o teste: esquece as falhas recentes. */
 export function _esquecerFalhasRecentesParaTeste(): void {
   FALHAS_RECENTES.clear();
@@ -74,7 +81,7 @@ const AVISO_DA_FONTE: Readonly<Record<FonteLida, FonteComAviso>> = {
 const ANOTA_NO_REGISTRO: ReadonlySet<FonteLida> = new Set<FonteLida>(['memoria_do_lead', 'consulta_do_lead', 'etapa_do_cartao']);
 
 /** Os desfechos, que são também detalhes do registro do contexto (o teste confere que todos estão em `DETALHES`). */
-export const DESFECHOS = ['nova_tentativa_deu_certo', 'falhou_apos_nova_tentativa', 'nova_tentativa_estourou_o_tempo', 'falhou_sem_nova_tentativa', 'falha_recente_nao_leu_de_novo'] as const satisfies readonly DetalheDaFonte[];
+export const DESFECHOS = ['nova_tentativa_deu_certo', 'falhou_apos_nova_tentativa', 'nova_tentativa_estourou_o_tempo', 'falhou_sem_nova_tentativa', 'falha_recente_nao_leu_de_novo', 'busca_pelo_telefone_falhou', 'busca_pelo_telefone_estourou_o_tempo'] as const satisfies readonly DetalheDaFonte[];
 export type DesfechoDaLeitura = (typeof DESFECHOS)[number];
 
 /** A leitura falhou sem lançar (o serviço engole o erro e devolve `null`): quem chama a transforma nisto para a nova tentativa enxergá-la. */
@@ -83,6 +90,25 @@ export class FalhaDeLeitura extends Error {
     super(`leitura falhou: ${fonte}`);
     this.name = 'FalhaDeLeitura';
   }
+}
+
+/**
+ * A fonte NÃO foi lida de novo porque acabou de falhar (o freio de 10 s deste cartão, ou a falha que o cache da etapa já guardava): não há nova tentativa e não há WARN a mais,
+ * porque nenhuma leitura aconteceu. O aviso ao modelo segue.
+ */
+export class FalhaRecente extends FalhaDeLeitura {
+  constructor(fonte: FonteLida) {
+    super(fonte);
+    this.name = 'FalhaRecente';
+  }
+}
+
+/**
+ * Quem tem um `.catch` que registra a falha em WARN pergunta antes: `FalhaDeLeitura` (e a `FalhaRecente`, que é uma delas) é a falha que a chave já registrou, com o WARN da
+ * leitura real (ou sem WARN, se nenhuma leitura aconteceu). Repetir o WARN no `.catch` do compositor dobraria as linhas do log, a cada volta de ferramenta.
+ */
+export function eFalhaDeLeitura(err: unknown): boolean {
+  return err instanceof FalhaDeLeitura;
 }
 
 /** A 2ª tentativa passou do teto dela. */
@@ -99,6 +125,11 @@ export interface OpcoesDaLeitura {
    * (e esperaria na fila além do teto), então a etapa do cartão pergunta à fila do Kommo antes de tentar de novo.
    */
   podeTentarDeNovo?: () => boolean;
+  /**
+   * Diz se a fonte já tem resposta fresca em cache. Com ela o freio de 10 s não vale: a leitura devolve o cache na hora, e o dado entra no prompt em vez do aviso (a 2ª tentativa
+   * que o teto abandonou pode terminar e gravar o cache depois).
+   */
+  jaTemResposta?: () => boolean;
 }
 
 export interface OpcoesDaNovaTentativa {
@@ -160,10 +191,10 @@ export class LeituraComNovaTentativa {
     const inicio = Date.now();
     const chave = this.chaveDaFalha(nome);
     const falhouHaPouco = chave ? FALHAS_RECENTES.get(chave) : undefined;
-    if (falhouHaPouco !== undefined && inicio - falhouHaPouco >= 0 && inicio - falhouHaPouco < JANELA_DA_FALHA_MS) {
-      // acabou de falhar neste cartão: não lê de novo (nem espera de novo); o aviso segue valendo
+    if (falhouHaPouco !== undefined && inicio - falhouHaPouco >= 0 && inicio - falhouHaPouco < JANELA_DA_FALHA_MS && !this.temResposta(opcoes)) {
+      // acabou de falhar neste cartão (e nada em cache): não lê de novo (nem espera de novo); o aviso segue valendo
       this.marcarFalha(nome, 'falha_recente_nao_leu_de_novo', 0);
-      throw new FalhaDeLeitura(nome);
+      throw new FalhaRecente(nome);
     }
     try {
       const valor = await fn();
@@ -171,6 +202,11 @@ export class LeituraComNovaTentativa {
       return valor;
     } catch (primeira) {
       const gastou = Date.now() - inicio;
+      if (primeira instanceof FalhaRecente) {
+        // a própria leitura diz que a falha já estava guardada (cache da etapa): nada foi lido, então não há o que tentar de novo
+        this.marcarFalha(nome, 'falha_recente_nao_leu_de_novo', gastou);
+        throw primeira;
+      }
       if (gastou >= this.limiteMs || !this.valeTentarDeNovo(opcoes)) {
         this.marcarFalha(nome, 'falhou_sem_nova_tentativa', gastou);
         this.lembrarDaFalha(chave);
@@ -203,6 +239,23 @@ export class LeituraComNovaTentativa {
     FALHAS_RECENTES.set(chave, Date.now());
   }
 
+  /** `jaTemResposta` que lança conta como «não tem»: na dúvida, o freio vale. */
+  private temResposta(opcoes: OpcoesDaLeitura): boolean {
+    try {
+      return opcoes.jaTemResposta ? opcoes.jaTemResposta() : false;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Anota que a fonte terminou o turno SEM leitura por um motivo que o chamador já conhece, e que NÃO pede nova tentativa (a busca pelo telefone: o teto dela já foi gasto).
+   * Entra em `fontesComAviso()` e no `detalhe`. Não alimenta o freio de 10 s: o serviço já guarda a falha por conta própria.
+   */
+  registrarFalha(nome: FonteLida, desfecho: DesfechoDaLeitura): void {
+    this.marcarFalha(nome, desfecho, 0);
+  }
+
   /** `podeTentarDeNovo` que lança conta como «não pode»: na dúvida, não insiste na fonte. */
   private valeTentarDeNovo(opcoes: OpcoesDaLeitura): boolean {
     try {
@@ -215,7 +268,8 @@ export class LeituraComNovaTentativa {
   private marcarFalha(nome: FonteLida, desfecho: DesfechoDaLeitura, ms: number): void {
     this.desfechos.set(nome, desfecho);
     this.falhas.add(nome);
-    this.avisarNoLog(nome, `a fonte não pôde ser conferida (${desfecho}); o prompt leva o aviso`, ms);
+    // `falha_recente_nao_leu_de_novo` é só info: nenhuma leitura aconteceu, e o WARN da leitura que de fato falhou já foi gravado
+    this.avisarNoLog(nome, `a fonte não pôde ser conferida (${desfecho}); o prompt leva o aviso`, ms, desfecho === 'falha_recente_nao_leu_de_novo' ? 'info' : 'warn');
     if (ANOTA_NO_REGISTRO.has(nome)) this.opcoes.coletor?.fonte(nome, { situacao: 'falhou', ms, detalhe: desfecho });
   }
 

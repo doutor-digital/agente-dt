@@ -89,6 +89,9 @@ export const DETALHES = [
   'falhou_sem_nova_tentativa',
   // a fonte tinha acabado de falhar neste cartão (há menos de 10 s): nem foi lida de novo, o aviso segue
   'falha_recente_nao_leu_de_novo',
+  // chave `consulta-pelo-telefone`: a busca pelo telefone falhou (ou estourou o teto dela) e o prompt leva o aviso; essa busca não tem nova tentativa (o teto já foi gasto)
+  'busca_pelo_telefone_falhou',
+  'busca_pelo_telefone_estourou_o_tempo',
 ] as const;
 export type DetalheDaFonte = (typeof DETALHES)[number];
 

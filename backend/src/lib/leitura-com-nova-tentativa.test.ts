@@ -18,16 +18,20 @@ import { _semearParaTeste } from './automacoes-estado.js';
 import {
   DESFECHOS,
   FalhaDeLeitura,
+  FalhaRecente,
   JANELA_DA_FALHA_MS,
+  LIMITE_DO_FREIO,
   LIMITE_DA_PRIMEIRA_FALHA_MS,
   LeituraComNovaTentativa,
   PAUSA_MS,
   TETO_DA_NOVA_TENTATIVA_MS,
   TempoEsgotado,
   _esquecerFalhasRecentesParaTeste,
+  _tamanhoDoFreioParaTeste,
   avaliarComNovaTentativa,
   comDetalheDaNovaTentativa,
   criarLeituraComNovaTentativa,
+  eFalhaDeLeitura,
   falhaNaoESilencioLigada,
   lerComNovaTentativa,
 } from './leitura-com-nova-tentativa.js';
@@ -220,9 +224,136 @@ test('a chave liga por unidade (tela ou lista do ambiente) e sem cartão não h�
   assert.equal(falhaNaoESilencioLigada('clinica-de-teste', { FALHA_NAO_E_SILENCIO_SLUGS: 'clinica-de-teste' }), true, 'e pela variável de ambiente');
 });
 
-test('os números: a espera extra de uma fonte que já falha é no máximo pausa + teto (2,15 s), e só com a 1ª falha rápida', () => {
-  assert.equal(PAUSA_MS + TETO_DA_NOVA_TENTATIVA_MS, 2150);
-  assert.ok(LIMITE_DA_PRIMEIRA_FALHA_MS <= 3000);
+test('os números, medidos: 1ª falha rápida + 2ª pendurada = pausa + teto (cerca de 2,15 s), e 1ª falha LENTA (3,1 s) não soma nada ao que a leitura já gastou', async () => {
+  assert.equal(PAUSA_MS, 150);
+  assert.equal(TETO_DA_NOVA_TENTATIVA_MS, 2000);
+  assert.equal(LIMITE_DA_PRIMEIRA_FALHA_MS, 3000);
+  // com as constantes de verdade (sem o `RAPIDO` dos outros testes)
+  const t0 = Date.now();
+  const nt = new LeituraComNovaTentativa({});
+  let n = 0;
+  await assert.rejects(nt.ler('etapa_do_cartao', () => { n++; return n === 1 ? Promise.reject(new Error('caiu')) : new Promise<never>(() => undefined); }), (e: unknown) => e instanceof TempoEsgotado);
+  const gastou = Date.now() - t0;
+  assert.equal(n, 2);
+  assert.ok(gastou >= 2100 && gastou < 2700, `pausa + teto, não mais (${gastou} ms)`);
+  // lenta: a leitura gasta os seus 3,1 s e o leitor não acrescenta pausa nem 2ª leitura
+  const t1 = Date.now();
+  let m = 0;
+  await assert.rejects(new LeituraComNovaTentativa({}).ler('etapa_do_cartao', async () => { m++; await new Promise((r) => setTimeout(r, LIMITE_DA_PRIMEIRA_FALHA_MS + 100)); throw new Error('caiu devagar'); }), /caiu devagar/);
+  const gastouLenta = Date.now() - t1;
+  assert.equal(m, 1);
+  assert.ok(gastouLenta < LIMITE_DA_PRIMEIRA_FALHA_MS + 400, `nada somado (${gastouLenta} ms)`);
+});
+
+// ── o freio e a resposta que já está à mão ───────────────────────────────────────────────────
+
+const falhaRapida = async (): Promise<never> => { throw new Error('x'); };
+
+test('`jaTemResposta`: com resposta à mão o freio de 10 s não vale e o acerto o LIMPA (acerto de primeira E acerto da nova tentativa); sem o acerto, o freio segue de pé', async () => {
+  for (const caminho of ['de primeira', 'na nova tentativa'] as const) {
+    _esquecerFalhasRecentesParaTeste();
+    await assert.rejects(new LeituraComNovaTentativa({ ...RAPIDO, ...CARTAO }).ler('etapa_do_cartao', falhaRapida));
+    // freio de pé: lê zero vezes
+    let leituras = 0;
+    await assert.rejects(new LeituraComNovaTentativa({ ...RAPIDO, ...CARTAO }).ler('etapa_do_cartao', async () => { leituras++; return 1; }), (e: unknown) => e instanceof FalhaDeLeitura);
+    assert.equal(leituras, 0, `${caminho}: o freio vale sem resposta à mão`);
+    // `jaTemResposta` que lança = «não tem»: o freio vale
+    await assert.rejects(new LeituraComNovaTentativa({ ...RAPIDO, ...CARTAO }).ler('etapa_do_cartao', async () => { leituras++; return 1; }, { jaTemResposta: () => { throw new Error('x'); } }));
+    assert.equal(leituras, 0, `${caminho}: dúvida = freio`);
+    // com resposta à mão: passa por cima do freio e lê
+    let primeira = true;
+    const nt = new LeituraComNovaTentativa({ ...RAPIDO, ...CARTAO });
+    const valor = await nt.ler('etapa_do_cartao', async () => {
+      leituras++;
+      if (caminho === 'na nova tentativa' && primeira) { primeira = false; throw new Error('caiu uma vez'); }
+      return 42;
+    }, { jaTemResposta: () => true });
+    assert.equal(valor, 42);
+    assert.equal(leituras, caminho === 'de primeira' ? 1 : 2);
+    assert.equal(nt.detalhe('etapa_do_cartao'), caminho === 'de primeira' ? null : 'nova_tentativa_deu_certo');
+    // o acerto limpou o freio: a próxima leitura (sem `jaTemResposta`) CHAMA a função em vez de dar FalhaRecente
+    const antes = leituras;
+    assert.equal(await new LeituraComNovaTentativa({ ...RAPIDO, ...CARTAO }).ler('etapa_do_cartao', async () => { leituras++; return 43; }), 43);
+    assert.equal(leituras, antes + 1, `${caminho}: o acerto limpou o freio`);
+  }
+  _esquecerFalhasRecentesParaTeste();
+});
+
+test('`FalhaRecente` lançada pela própria leitura (a falha já guardada em outro lugar): sem nova tentativa, detalhe `falha_recente_nao_leu_de_novo`, aviso, e nenhum freio novo', async () => {
+  _esquecerFalhasRecentesParaTeste();
+  const coletor = coletorFalso();
+  const nt = new LeituraComNovaTentativa({ ...RAPIDO, ...CARTAO, coletor });
+  let leituras = 0;
+  await assert.rejects(nt.ler('etapa_do_cartao', async () => { leituras++; throw new FalhaRecente('etapa_do_cartao'); }), (e: unknown) => e instanceof FalhaRecente);
+  assert.equal(leituras, 1, 'nada de 2ª leitura');
+  assert.equal(nt.detalhe('etapa_do_cartao'), 'falha_recente_nao_leu_de_novo');
+  assert.deepEqual(nt.fontesComAviso(), ['etapa']);
+  assert.equal(fonteDe(coletor, 'etapa_do_cartao')?.detalhe, 'falha_recente_nao_leu_de_novo');
+  assert.equal(fonteDe(coletor, 'etapa_do_cartao')?.situacao, 'falhou');
+  assert.equal(_tamanhoDoFreioParaTeste(), 0, 'o freio só nasce de uma leitura que de fato falhou aqui');
+});
+
+test('o freio tem teto de tamanho (não cresce sem fim com cartões novos) e continua lembrando das falhas mais novas', async () => {
+  _esquecerFalhasRecentesParaTeste();
+  for (let i = 1; i <= LIMITE_DO_FREIO + 50; i++) {
+    await assert.rejects(new LeituraComNovaTentativa({ ...RAPIDO, slug: 'clinica-de-teste', leadId: i }).ler('memoria_do_lead', falhaRapida, { podeTentarDeNovo: () => false }));
+    assert.ok(_tamanhoDoFreioParaTeste() <= LIMITE_DO_FREIO, `passou do limite no cartão ${i}`);
+  }
+  assert.ok(_tamanhoDoFreioParaTeste() >= 1);
+  let leituras = 0;
+  await assert.rejects(new LeituraComNovaTentativa({ ...RAPIDO, slug: 'clinica-de-teste', leadId: LIMITE_DO_FREIO + 50 }).ler('memoria_do_lead', async () => { leituras++; return 1; }), (e: unknown) => e instanceof FalhaRecente);
+  assert.equal(leituras, 0, 'a falha mais nova segue no freio');
+  _esquecerFalhasRecentesParaTeste();
+});
+
+// ── o que entra no `detalhe` do registro ───────────────────────────────────────────────────────
+
+test('`comDetalheDaNovaTentativa` / `avaliarComNovaTentativa`: o desfecho TOMA o lugar do detalhe de uma fonte que FALHOU, mas nunca o de uma fonte usada que diz de onde veio o dado', async () => {
+  _esquecerFalhasRecentesParaTeste();
+  const nt = new LeituraComNovaTentativa({ ...RAPIDO });
+  await assert.rejects(nt.ler('paciente_na_franquia', falhaRapida));
+  assert.equal(nt.detalhe('paciente_na_franquia'), 'falhou_apos_nova_tentativa');
+  // falhou com um detalhe antigo (`tempo_esgotado`): vale o desfecho novo
+  assert.equal(comDetalheDaNovaTentativa(nt, 'paciente_na_franquia', { situacao: 'falhou', ms: 5, detalhe: 'tempo_esgotado' }).detalhe, 'falhou_apos_nova_tentativa');
+  // falhou sem detalhe: vale o desfecho
+  assert.equal(comDetalheDaNovaTentativa(nt, 'paciente_na_franquia', { situacao: 'falhou', ms: 5 }).detalhe, 'falhou_apos_nova_tentativa');
+  // usada com detalhe de origem: o detalhe de origem fica
+  assert.equal(comDetalheDaNovaTentativa(nt, 'paciente_na_franquia', { situacao: 'usada', quantidade: 1, ms: 5, detalhe: 'pelo_telefone' }).detalhe, 'pelo_telefone');
+  // usada sem detalhe: ganha o desfecho
+  assert.equal(comDetalheDaNovaTentativa(nt, 'paciente_na_franquia', { situacao: 'usada', quantidade: 1, ms: 5 }).detalhe, 'falhou_apos_nova_tentativa');
+  // fonte sem desfecho e leitor ausente: os dados voltam como vieram (o MESMO objeto)
+  const d = { situacao: 'usada', quantidade: 1, ms: 5, detalhe: 'pelo_telefone' } as const;
+  assert.equal(comDetalheDaNovaTentativa(nt, 'memoria_do_lead', d), d);
+  assert.equal(comDetalheDaNovaTentativa(null, 'paciente_na_franquia', d), d);
+  // a mesma regra pela avaliação do resultado
+  const nt2 = new LeituraComNovaTentativa({ ...RAPIDO });
+  let n = 0;
+  await nt2.ler('consulta_do_lead', async () => { n++; if (n === 1) throw new Error('x'); return 1; });
+  assert.equal(avaliarComNovaTentativa(nt2, 'consulta_do_lead', () => ({ situacao: 'usada', quantidade: 1, detalhe: 'nao_confirmada' }))(1).detalhe, 'nao_confirmada');
+  assert.equal(avaliarComNovaTentativa(nt2, 'consulta_do_lead', () => ({ situacao: 'usada', quantidade: 1 }))(1).detalhe, 'nova_tentativa_deu_certo');
+  _esquecerFalhasRecentesParaTeste();
+});
+
+test('`registrarFalha` (a busca pelo telefone): marca a fonte para o aviso, põe o desfecho no registro e NÃO cria freio', () => {
+  _esquecerFalhasRecentesParaTeste();
+  const coletor = coletorFalso();
+  const nt = new LeituraComNovaTentativa({ ...CARTAO, coletor });
+  nt.registrarFalha('paciente_na_franquia', 'busca_pelo_telefone_falhou');
+  assert.equal(nt.falhou('paciente_na_franquia'), true);
+  assert.deepEqual(nt.fontesComAviso(), ['paciente_na_franquia']);
+  assert.equal(nt.detalhe('paciente_na_franquia'), 'busca_pelo_telefone_falhou');
+  assert.equal(_tamanhoDoFreioParaTeste(), 0);
+  // a fonte da franquia é anotada pelo compositor, não pelo leitor (a 1ª anotação valeria e tomaria a do compositor)
+  assert.equal(fonteDe(coletor, 'paciente_na_franquia'), undefined);
+});
+
+test('`eFalhaDeLeitura`: reconhece a falha que o leitor lança (inclusive a recente) e nada mais', () => {
+  assert.equal(eFalhaDeLeitura(new FalhaDeLeitura('memoria_do_lead')), true);
+  assert.equal(eFalhaDeLeitura(new FalhaRecente('etapa_do_cartao')), true);
+  assert.equal(eFalhaDeLeitura(new Error('x')), false);
+  assert.equal(eFalhaDeLeitura(new TempoEsgotado(10)), false);
+  assert.equal(eFalhaDeLeitura(null), false);
+  assert.equal(eFalhaDeLeitura('x'), false);
 });
 
 test('todo desfecho é detalhe que o registro do contexto aceita (senão ele o zeraria em silêncio)', () => {
