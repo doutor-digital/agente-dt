@@ -17,6 +17,7 @@ import type { Unit } from '@prisma/client';
 import { _semearParaTeste } from '../lib/automacoes-estado.js';
 import { AVISO_POR_FONTE } from '../lib/avisos-de-leitura.js';
 import { ColetorDoContexto } from '../lib/registro-do-contexto.js';
+import { logger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
 import { AxiosError } from 'axios';
 import { KommoClient, buildHttp } from '../services/kommo.service.js';
@@ -545,6 +546,29 @@ test('CUSTO: a nova tentativa que estourou o tempo termina DEPOIS e enche o cach
   assert.ok(TAG_ETAPA.test(p2.dynamic), 'o bloco da etapa voltou');
   assert.ok(!p2.dynamic.includes('leitura_que_falhou'), 'sem aviso: o dado está à mão (o freio não o esconde)');
   assert.equal(fonteDe(c2, 'etapa_do_cartao')?.situacao, 'usada');
+});
+
+test('log: cada falha vira UM WARN (o do leitor, com o desfecho); o `.catch` do compositor não repete a mesma falha, nem na volta seguinte da ferramenta. Sem a chave, o WARN de sempre.', async () => {
+  const avisos = (): string[] => (logger.warn as any).mock.calls.map((c: { arguments: unknown[] }) => String(c.arguments[1] ?? ''));
+  const memoria = (l: string[]) => l.filter((m) => /getLeadMemory falhou/.test(m));
+  const doLeitor = (l: string[]) => l.filter((m) => /falha-nao-e-silencio:.*(falhou_apos_nova_tentativa|falha_recente)/.test(m));
+  // chave ligada: duas montagens do mesmo cartão (a volta da ferramenta)
+  ligar();
+  const cartao = novoCartao();
+  instalar(roteiro({ memoria: ['erro'] }));
+  mock.method(logger, 'warn', () => undefined);
+  await composeSystemPromptPartsForUnit({ unit: unidade(), leadId: cartao, userMessage: 'oi', agora: AGORA });
+  await composeSystemPromptPartsForUnit({ unit: unidade(), leadId: cartao, userMessage: 'oi', agora: AGORA });
+  assert.equal(memoria(avisos()).length, 0, 'o `.catch` não repete o que o leitor já avisou');
+  assert.equal(doLeitor(avisos()).filter((m) => /falhou_apos_nova_tentativa/.test(m)).length, 1, 'o WARN da leitura que de fato falhou (1 só, na 1ª montagem)');
+  assert.equal(avisos().filter((m) => /memoria|conferida/.test(m)).length, 1, 'e nenhum outro WARN da memória na volta seguinte');
+  mock.restoreAll();
+  // chave desligada: o WARN de sempre, um por leitura
+  _semearParaTeste([]);
+  instalar(roteiro({ memoria: ['erro'] }));
+  mock.method(logger, 'warn', () => undefined);
+  await composeSystemPromptPartsForUnit({ unit: unidade(), leadId: novoCartao(), userMessage: 'oi', agora: AGORA });
+  assert.equal(memoria(avisos()).length, 1);
 });
 
 // ── busca pelo telefone (chave `consulta-pelo-telefone`) ──────────────────────────────────────────────

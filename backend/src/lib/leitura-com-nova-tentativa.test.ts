@@ -347,13 +347,20 @@ test('`registrarFalha` (a busca pelo telefone): marca a fonte para o aviso, põe
   assert.equal(fonteDe(coletor, 'paciente_na_franquia'), undefined);
 });
 
-test('`eFalhaDeLeitura`: reconhece a falha que o leitor lança (inclusive a recente) e nada mais', () => {
+test('`eFalhaDeLeitura`: reconhece a falha que o leitor lança (inclusive a recente), o erro que ele já registrou em WARN ao desistir, e nada mais', async () => {
   assert.equal(eFalhaDeLeitura(new FalhaDeLeitura('memoria_do_lead')), true);
   assert.equal(eFalhaDeLeitura(new FalhaRecente('etapa_do_cartao')), true);
   assert.equal(eFalhaDeLeitura(new Error('x')), false);
   assert.equal(eFalhaDeLeitura(new TempoEsgotado(10)), false);
   assert.equal(eFalhaDeLeitura(null), false);
   assert.equal(eFalhaDeLeitura('x'), false);
+  // o erro da própria leitura, depois que o leitor deu o WARN dele (é a mesma instância que sobe): o `.catch` de quem chamou não repete a linha
+  const erro = new Error('banco caiu');
+  assert.equal(eFalhaDeLeitura(erro), false, 'antes do leitor tocar nele, é um erro qualquer');
+  await assert.rejects(new LeituraComNovaTentativa({ ...RAPIDO }).ler('memoria_do_lead', async () => { throw erro; }), (e: unknown) => e === erro);
+  assert.equal(eFalhaDeLeitura(erro), true);
+  // um erro que o leitor nunca viu segue sendo de quem o chamou
+  assert.equal(eFalhaDeLeitura(new Error('banco caiu')), false);
 });
 
 test('todo desfecho é detalhe que o registro do contexto aceita (senão ele o zeraria em silêncio)', () => {

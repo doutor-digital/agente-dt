@@ -103,12 +103,16 @@ export class FalhaRecente extends FalhaDeLeitura {
   }
 }
 
+/** Erros que o leitor já registrou em WARN ao desistir da fonte (a mesma instância sobe para quem chamou): o `.catch` de quem chamou não repete a linha. */
+const JA_AVISADOS = new WeakSet<object>();
+
 /**
- * Quem tem um `.catch` que registra a falha em WARN pergunta antes: `FalhaDeLeitura` (e a `FalhaRecente`, que é uma delas) é a falha que a chave já registrou, com o WARN da
- * leitura real (ou sem WARN, se nenhuma leitura aconteceu). Repetir o WARN no `.catch` do compositor dobraria as linhas do log, a cada volta de ferramenta.
+ * Quem tem um `.catch` que registra a falha em WARN pergunta antes: este erro é a falha que a chave já registrou? Vale para a `FalhaDeLeitura` (e a `FalhaRecente`, que é uma delas)
+ * e para o erro da própria leitura que o leitor relançou depois de dar o WARN dele (com o desfecho e o erro). Repetir o WARN no `.catch` do compositor dobraria as linhas do
+ * log de cada falha e de cada volta de ferramenta.
  */
 export function eFalhaDeLeitura(err: unknown): boolean {
-  return err instanceof FalhaDeLeitura;
+  return err instanceof FalhaDeLeitura || (typeof err === 'object' && err !== null && JA_AVISADOS.has(err));
 }
 
 /** A 2ª tentativa passou do teto dela. */
@@ -208,7 +212,7 @@ export class LeituraComNovaTentativa {
         throw primeira;
       }
       if (gastou >= this.limiteMs || !this.valeTentarDeNovo(opcoes)) {
-        this.marcarFalha(nome, 'falhou_sem_nova_tentativa', gastou);
+        this.marcarFalha(nome, 'falhou_sem_nova_tentativa', gastou, primeira);
         this.lembrarDaFalha(chave);
         throw primeira;
       }
@@ -221,7 +225,7 @@ export class LeituraComNovaTentativa {
         this.avisarNoLog(nome, 'a 2ª leitura funcionou', Date.now() - inicio, 'info');
         return valor;
       } catch (segunda) {
-        this.marcarFalha(nome, segunda instanceof TempoEsgotado ? 'nova_tentativa_estourou_o_tempo' : 'falhou_apos_nova_tentativa', Date.now() - inicio);
+        this.marcarFalha(nome, segunda instanceof TempoEsgotado ? 'nova_tentativa_estourou_o_tempo' : 'falhou_apos_nova_tentativa', Date.now() - inicio, segunda);
         this.lembrarDaFalha(chave);
         throw segunda;
       }
@@ -265,17 +269,18 @@ export class LeituraComNovaTentativa {
     }
   }
 
-  private marcarFalha(nome: FonteLida, desfecho: DesfechoDaLeitura, ms: number): void {
+  private marcarFalha(nome: FonteLida, desfecho: DesfechoDaLeitura, ms: number, err?: unknown): void {
     this.desfechos.set(nome, desfecho);
     this.falhas.add(nome);
+    if (typeof err === 'object' && err !== null) JA_AVISADOS.add(err);
     // `falha_recente_nao_leu_de_novo` é só info: nenhuma leitura aconteceu, e o WARN da leitura que de fato falhou já foi gravado
-    this.avisarNoLog(nome, `a fonte não pôde ser conferida (${desfecho}); o prompt leva o aviso`, ms, desfecho === 'falha_recente_nao_leu_de_novo' ? 'info' : 'warn');
+    this.avisarNoLog(nome, `a fonte não pôde ser conferida (${desfecho}); o prompt leva o aviso`, ms, desfecho === 'falha_recente_nao_leu_de_novo' ? 'info' : 'warn', err);
     if (ANOTA_NO_REGISTRO.has(nome)) this.opcoes.coletor?.fonte(nome, { situacao: 'falhou', ms, detalhe: desfecho });
   }
 
-  private avisarNoLog(fonte: FonteLida, texto: string, ms: number, nivel: 'warn' | 'info' = 'warn'): void {
+  private avisarNoLog(fonte: FonteLida, texto: string, ms: number, nivel: 'warn' | 'info' = 'warn', err?: unknown): void {
     try {
-      logger[nivel]({ fonte, ms, unit: this.opcoes.slug, leadId: this.opcoes.leadId }, `${ID_FALHA_NAO_E_SILENCIO}: ${texto}`);
+      logger[nivel]({ fonte, ms, unit: this.opcoes.slug, leadId: this.opcoes.leadId, ...(err === undefined ? {} : { err }) }, `${ID_FALHA_NAO_E_SILENCIO}: ${texto}`);
     } catch {
       /* log nunca derruba o turno */
     }
