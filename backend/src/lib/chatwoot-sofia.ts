@@ -77,7 +77,12 @@ import type { SandboxAction, rodarTesteDaSofia } from '../controllers/playground
 export type { ConversaLida, PortaDoChatwoot };
 
 
-export type Fala = { role: 'user' | 'assistant'; content: string };
+export type Fala = {
+  role: 'user' | 'assistant';
+  content: string;
+  /** só quando a fala traz leitura de foto/PDF: o que ela seria SEM a leitura (o texto, ou `[anexo]` quando só havia a foto). É o que os reconhecedores que mudam estado leem (`soODigitado`). */
+  digitado?: string;
+};
 export type ModoDaSofia = 'seco' | 'ligado';
 
 // ── regras da conversa (puras) ─────────────────────────────────────────────────────────────────────

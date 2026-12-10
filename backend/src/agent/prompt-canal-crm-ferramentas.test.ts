@@ -93,7 +93,7 @@ function acoesDaUnidade(): UnitAction[] {
 }
 
 /** O prompt que o canal do CRM manda ao modelo: o do compositor (como `rodarTesteDaSofia` o monta: estável + resto) mais o preâmbulo do canal. */
-function promptDoCanalCrm(unit: Unit, o: { ferramentasDoCanal?: ReadonlySet<string> | null; chavesExtras?: string[]; primeiroTurno?: boolean; semRegrasNemLicoes?: boolean } = {}): string {
+function promptDoCanalCrm(unit: Unit, o: { ferramentasDoCanal?: ReadonlySet<string> | null; chavesExtras?: string[]; primeiroTurno?: boolean; semRegrasNemLicoes?: boolean; leituraDeAnexo?: boolean } = {}): string {
   semear(o.chavesExtras ?? []);
   const ferramentasDoCanal = o.ferramentasDoCanal === null ? undefined : (o.ferramentasDoCanal ?? FERRAMENTAS_DO_CHATWOOT);
   const p = composeSystemPromptEmPartes({
@@ -105,7 +105,7 @@ function promptDoCanalCrm(unit: Unit, o: { ferramentasDoCanal?: ReadonlySet<stri
     lessons: o.semRegrasNemLicoes ? [] : [{ id: 'l1', unitId: 'u-parau', content: 'Quando o paciente falar de febre com dor, a equipe liga na hora.', source: 'manual', enabled: true, createdAt: new Date(0), updatedAt: new Date(0) } as never],
     ...(ferramentasDoCanal ? { ferramentasDoCanal } : {}),
   });
-  const preambulo = preambuloDoChatwoot({ modo: 'ligado', unitNome: unit.name, telefone: '+5594999990000' });
+  const preambulo = preambuloDoChatwoot({ modo: 'ligado', unitNome: unit.name, telefone: '+5594999990000', ...(o.leituraDeAnexo ? { leituraDeAnexo: true } : {}) });
   return `${p.estavel}\n\n${[p.resto, preambulo].filter(Boolean).join('\n\n')}`;
 }
 
@@ -180,8 +180,10 @@ function foraDoCanal(): string[] {
 }
 
 /** A unidade como está + as variações em que outras unidades do CRM e as chaves de jeito de conversa (conversa-direta.ts) mudam o texto do prompt. */
-const VARIACOES_DA_UNIDADE: Array<{ over: Record<string, unknown>; chavesExtras?: string[] }> = [
+const VARIACOES_DA_UNIDADE: Array<{ over: Record<string, unknown>; chavesExtras?: string[]; leituraDeAnexo?: boolean }> = [
   { over: {} },
+  // a conversa traz leitura de foto/PDF: o preâmbulo ganha a linha de `AVISO_DA_LEITURA` (chatwoot-leitura-de-anexo.ts), que também não pode mandar chamar ferramenta que o canal não tem
+  { over: {}, leituraDeAnexo: true },
   { over: { sinalPixCentavos: 5000 } },
   { over: { collectNameEnabled: false } },
   { over: { collectSourceEnabled: true, qualificationEnabled: true } },

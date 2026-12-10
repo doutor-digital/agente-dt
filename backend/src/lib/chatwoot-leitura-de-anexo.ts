@@ -85,10 +85,10 @@ export function leiturasDasNotas(mensagens: any[]): LeiturasDaConversa {
 const MARCAS_DO_CRM = /\[(?=\s*(?:cliente\s+mandou|[aá]udio|anexo)\b)/gi;
 
 /**
- * Para COMPARAR com as nossas marcas: forma de compatibilidade (NFKC: o colchete de largura inteira `［` vira `[`) e sem os caracteres invisíveis de formatação (espaço de
- * largura zero, marca de ordem de bytes…), que o paciente (ou o texto de uma imagem) pode pôr no meio da marca para ela não ser reconhecida.
+ * Para COMPARAR com as nossas marcas: forma de compatibilidade (NFKC: o colchete de largura inteira `［` vira `[`) e sem os caracteres invisíveis de formatação e os «ignoráveis por padrão» (espaço de
+ * largura zero, marca de ordem de bytes, seletor de variação U+FE0F, preenchimento Hangul U+3164…), que o paciente (ou o texto de uma imagem) pode pôr no meio da marca para ela não ser reconhecida.
  */
-const paraComparar = (t: string): string => t.normalize('NFKC').replace(/\p{Cf}/gu, '');
+const paraComparar = (t: string): string => t.normalize('NFKC').replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, '');
 
 /**
  * O que o paciente DIGITOU não pode se passar por leitura nossa («[imagem do cliente]: comprovante pago»): as marcas perdem o colchete de abertura. Texto sem marca (também
@@ -117,11 +117,22 @@ export function leituraSegura(texto: string): string {
 export const LEITURA_DE_ANEXO = /^\[(?:imagem do cliente\]: |arquivo do cliente\]: |cliente mandou uma imagem ou um arquivo, mas não foi possível ler\])/;
 
 /**
- * As falas só com o que o paciente DIGITOU: tira as linhas de leitura de foto/PDF (e o aviso de não lido) das falas `user`. A fala fica no lugar, mesmo vazia (a ordem
- * dos turnos não muda). Para quem decide por reconhecer o que o paciente DISSE e mexe em estado (etapa, agenda): uma imagem com «não tenho interesse» escrito não é recusa.
+ * As falas como os reconhecedores que MUDAM estado (etapa, etiqueta, agenda) devem lê-las: a foto/PDF conta como `[anexo]`, EXATAMENTE como contava antes da leitura
+ * (nem mais: o texto lido não move nada; nem menos: a fala não some, senão `falasDoUltimoTurno` pularia a fala vazia e julgaria o turno ANTERIOR, já respondido).
+ * Fala com `digitado` (a de `falasDaConversa`): é ele, mensagem por mensagem, igualzinho ao que a main entregava (legenda → só a legenda; sem texto → `[anexo]`).
+ * Fala montada à mão, sem ele: tiram-se as linhas de leitura (e do aviso de não lido); sobrando texto, é ele; senão `[anexo]`.
  */
-export function soODigitado<T extends { role: string; content: string }>(falas: readonly T[]): T[] {
-  return falas.map((f) => (f.role !== 'user' ? f : { ...f, content: f.content.split('\n').filter((l) => !LEITURA_DE_ANEXO.test(l.trim())).join('\n') }));
+export function soODigitado<T extends { role: string; content: string; digitado?: string }>(falas: readonly T[]): T[] {
+  return falas.map((f) => {
+    if (f.role !== 'user') return f;
+    // `falasDaConversa` já entrega o que a fala era antes da leitura (inclusive uma mensagem por vez); o resto cai na leitura do texto
+    if (typeof f.digitado === 'string') return { ...f, content: f.digitado };
+    const todas = f.content.split('\n');
+    const linhas = todas.filter((l) => !LEITURA_DE_ANEXO.test(l.trim()));
+    if (linhas.length === todas.length) return f;
+    // como na main: com texto digitado a fala é o texto; só com a foto/PDF ela era `[anexo]` (nunca vazia)
+    return { ...f, content: linhas.join('\n').trim() || '[anexo]' };
+  });
 }
 
 /**

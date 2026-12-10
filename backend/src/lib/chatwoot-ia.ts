@@ -141,6 +141,7 @@ export function falasDaConversa(mensagens: any[], max = MAX_MENSAGENS_LIDAS): Fa
   // a marca de «não foi possível ler» só vale para o turno que a Sofia vai responder: depois da última saída pública da clínica
   const ultimaSaida = mensagens.reduce((acc: number, m, i) => (m?.private !== true && Number(m?.message_type) === 1 && !ehMensagemDeEspera(m) ? i : acc), -1);
   const falas: Fala[] = [];
+  const digitados: string[] = [];
   mensagens.forEach((m, i) => {
     const tipo = Number(m?.message_type);
     if (m?.private === true || (tipo !== 0 && tipo !== 1)) return;
@@ -152,13 +153,25 @@ export function falasDaConversa(mensagens: any[], max = MAX_MENSAGENS_LIDAS): Fa
     if (!texto && temAudio(m)) texto = transcricoes.get(i) ?? '[áudio]';
     // foto e PDF do PACIENTE: a leitura da nota (ou a marca de «não foi possível ler»); a da clínica nunca é lida
     const doAnexo = tipo === 0 ? falaDosAnexos(m, leituras, i > ultimaSaida) : '';
+    // o que a fala era ANTES da leitura (o que os reconhecedores que mudam estado leem: `Fala.digitado`): o texto, ou `[anexo]` quando só havia a foto
+    const temAnexo = Array.isArray(m?.attachments) && m.attachments.length > 0;
+    const digitado = texto || (temAnexo ? '[anexo]' : '');
     if (doAnexo) texto = texto ? `${texto}\n${doAnexo}` : doAnexo;
-    if (!texto && Array.isArray(m?.attachments) && m.attachments.length) texto = '[anexo]';
+    if (!texto && temAnexo) texto = '[anexo]';
     if (!texto) return;
     const role: Fala['role'] = tipo === 0 ? 'user' : 'assistant';
     const ultima = falas[falas.length - 1];
-    if (ultima && ultima.role === role) ultima.content += `\n${texto}`;
-    else falas.push({ role, content: texto });
+    if (ultima && ultima.role === role) {
+      ultima.content += `\n${texto}`;
+      digitados[digitados.length - 1] += `\n${digitado}`;
+    } else {
+      falas.push({ role, content: texto });
+      digitados.push(digitado);
+    }
+  });
+  // só as falas com leitura levam `digitado` (as outras: o `content` já é o que a main entregava)
+  falas.forEach((f, k) => {
+    if (digitados[k] !== f.content) f.digitado = digitados[k]!;
   });
   if (!falas.length || falas[falas.length - 1]!.role !== 'user') return null;
   // a Sofia começa sempre por uma fala do paciente
