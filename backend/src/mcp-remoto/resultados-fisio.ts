@@ -5,12 +5,15 @@
  * As regras (pedido da dona de Boituva, Cerquilho e Capivari, 30/11/2026; medidas em Boituva/nov):
  *  - AVALIAÇÃO = consulta da agenda, pela DATA DA CONSULTA, cuja categoria se chama «AVALIAÇÃO». O id da categoria muda de unidade para
  *    unidade, por isso o casamento é pelo NOME. «REAVALIAÇÃO» não conta (é outra categoria, com outro nome).
- *  - PROTOCOLO = tratamento CRIADO no mês, agrupado pelo `staffName`. Nos protocolos com avaliação no mês, o staffName é a fisio que avaliou;
- *    por isso a conta é direta, sem casar paciente.
+ *  - PROTOCOLO = tratamento CRIADO no mês, na conta de QUEM AVALIOU o paciente (regra da gestora, 10/12/2026: «sempre quem avalia é responsável pelo
+ *    fechamento»): a fisio da ÚLTIMA avaliação ATENDIDA do paciente com data <= o dia da criação do tratamento (pode ser de meses antes). Sem
+ *    avaliação atendida até lá, ou sem conseguir ler a ficha, vale o `staffName` do tratamento (em Capivari ele é quem FICA com as sessões, que
+ *    nem sempre é quem avaliou). Quem decide é `fisioDaAvaliacao`; a leitura das fichas é de `resultados.ts`; `origem` guarda de onde veio.
  *  - % DE FECHAMENTO = protocolos ÷ avaliações atendidas (não ÷ agendadas: quem faltou ou desmarcou não teve avaliação para fechar).
  *  - O nome vem diferente nas duas fontes («DR. WILIAN DIAS LEÃO» na agenda, «WILIAN LEÃO» no tratamento): tira o DR./DRA., ignora acento e
  *    caixa e casa pelo PRIMEIRO + ÚLTIMO nome. O que não casa aparece numa linha própria — nada some da conta.
  */
+import { paraLocal } from '../franquia-mcp/normalizar.js';
 import { compareceu, naoCompareceu, normalizarNome } from './funil.js';
 
 export interface AgendaDoMes {
@@ -24,11 +27,30 @@ export interface AgendaDoMes {
   idStatus?: number | null;
 }
 
+/** De onde veio a fisio do protocolo: da avaliação do paciente ou do cadastro do tratamento (`staffName`). */
+export type OrigemDoProtocolo = 'avaliacao' | 'cadastro';
+
 export interface TratamentoDoMes {
-  /** `staffName` do tratamento */
+  /** a fisio em cuja conta o protocolo cai (já resolvida por `resultados.ts`; sem resolver, é o `staffName`) */
   fisio: string | null;
   /** dia de criação no fuso da unidade, AAAA-MM-DD */
   criado: string;
+  /** `idClient` do paciente na franquia (para ler a ficha e achar a avaliação) */
+  idClient?: number | null;
+  /** `staffName` do tratamento, como está no cadastro */
+  fisioDoCadastro?: string | null;
+  /** de onde veio `fisio`; vazio = nunca resolvido (vale o cadastro) */
+  origem?: OrigemDoProtocolo;
+}
+
+/** Uma consulta da ficha do paciente, no que a regra precisa. */
+export interface ConsultaDaFicha {
+  fisio: string | null;
+  categoria: string;
+  /** data e hora local da unidade, AAAA-MM-DDTHH:mm:ss (para desempatar o mesmo dia) */
+  quando: string;
+  status: string;
+  idStatus?: number | null;
 }
 
 export interface Avaliacoes {
@@ -62,6 +84,8 @@ export interface ResultadoPorFisio {
   categoriasDeFora: Record<string, number>;
   /** linhas em que o primeiro+último nome juntou nomes que parecem ser de pessoas diferentes («ANA PAULA SILVA» e «ANA CLARA SILVA»): a tela avisa */
   linhasComNomeAmbiguo: string[];
+  /** quantos protocolos do mês vieram de cada fonte (a avaliação do paciente × o cadastro do tratamento): dá para conferir a regra */
+  protocolosPorOrigem: Record<OrigemDoProtocolo, number>;
 }
 
 const TITULOS = new Set(['dr', 'dra', 'dres', 'drs', 'doutor', 'doutora', 'fisio', 'fisioterapeuta', 'prof', 'profa']);
@@ -125,6 +149,44 @@ export function ehAvaliacao(categoria: string | null | undefined): boolean {
   return normalizarNome(categoria) === 'avaliacao';
 }
 
+/**
+ * A fisio da avaliação de um protocolo: quem fez a ÚLTIMA consulta de categoria «AVALIAÇÃO» ATENDIDA do paciente com data <= o dia da criação do
+ * tratamento (o mesmo dia conta; avaliação marcada, não atendida, desmarcada ou DEPOIS da criação é ignorada). `null` = não há quem diga (sem
+ * avaliação atendida até lá, ou a última veio sem o nome da fisio): quem chama usa o `staffName` do cadastro.
+ */
+export function fisioDaAvaliacao(consultas: ConsultaDaFicha[], criado: string): string | null {
+  let ultima: ConsultaDaFicha | null = null;
+  for (const c of consultas) {
+    if (!ehAvaliacao(c.categoria) || situacaoDaConsulta(c) !== 'atendida' || c.quando.slice(0, 10) > criado) continue;
+    if (!ultima || c.quando > ultima.quando) ultima = c;
+  }
+  const nome = String(ultima?.fisio ?? '').trim();
+  return nome || null;
+}
+
+/**
+ * As consultas da ficha do paciente (`GET /api/clients/:id` → `schedules`). Na ficha a categoria vem em `category` e a data em UTC
+ * (`dateAttendance`); a agenda do mês usa `categoryName`. Item sem data que se entenda fica de fora.
+ */
+export function consultasDaFicha(ficha: unknown, fuso: string): ConsultaDaFicha[] {
+  const lista = (ficha as { schedules?: unknown } | null | undefined)?.schedules;
+  if (!Array.isArray(lista)) return [];
+  const saida: ConsultaDaFicha[] = [];
+  for (const s of lista as Array<Record<string, unknown> | null>) {
+    if (!s || typeof s !== 'object') continue;
+    const quando = typeof s.dateAttendanceLocal === 'string' ? s.dateAttendanceLocal : paraLocal(s.dateAttendance, fuso);
+    if (!quando) continue;
+    saida.push({
+      fisio: typeof s.physicalTherapist === 'string' ? s.physicalTherapist : null,
+      categoria: String(s.category ?? s.categoryName ?? ''),
+      quando,
+      status: String(s.statusName ?? ''),
+      idStatus: typeof s.idStatus === 'number' ? s.idStatus : null,
+    });
+  }
+  return saida;
+}
+
 const pct = (a: number, b: number): number | null => (b > 0 ? Math.round((a / b) * 1000) / 10 : null);
 
 interface Grupo {
@@ -167,6 +229,7 @@ export function contarPorFisio(e: { agenda: AgendaDoMes[]; tratamentos: Tratamen
   }
 
   // nome de uma palavra só no tratamento («WILIAN»): vale para a única fisio da agenda que começa assim; se houver duas, fica à parte
+  const porOrigem: Record<OrigemDoProtocolo, number> = { avaliacao: 0, cadastro: 0 };
   const porPrimeiro = new Map<string, string[]>();
   for (const k of naAgenda) {
     const primeiro = k.split(' ')[0]!;
@@ -181,6 +244,7 @@ export function contarPorFisio(e: { agenda: AgendaDoMes[]; tratamentos: Tratamen
     }
     const g = grupoDe(chave, t.fisio);
     g.protocolos++;
+    porOrigem[t.origem ?? 'cadastro']++;
   }
 
   /** dois nomes que só casaram pela chave e têm palavras que um não tem do outro (nem um é a forma curta do outro) */
@@ -225,6 +289,7 @@ export function contarPorFisio(e: { agenda: AgendaDoMes[]; tratamentos: Tratamen
     categoriasContadas: [...contadas].sort(),
     categoriasDeFora: deFora,
     linhasComNomeAmbiguo,
+    protocolosPorOrigem: porOrigem,
   };
 }
 

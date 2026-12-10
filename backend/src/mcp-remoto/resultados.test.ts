@@ -11,7 +11,7 @@ import type { Unidade } from '../franquia-mcp/unidade.js';
 import { criarContextoKommo } from './kommo.js';
 import { fonteFalsa, leadFalso, unidadeKommo } from './kommo-falso.js';
 import type { DepsRelatorio } from './relatorio.js';
-import { calcularResultados, ErroIndisponivel, LeitorDeResultados, MSG_CARREGANDO, MSG_SEM_UNIDADE, type ResultadosDoMes } from './resultados.js';
+import { atribuirFisioPelaAvaliacao, calcularResultados, ErroIndisponivel, LeitorDeResultados, MSG_CARREGANDO, MSG_SEM_UNIDADE, type ResultadosDoMes } from './resultados.js';
 import { relatorioFunil } from './relatorio.js';
 import type { FonteKommo } from './kommo.js';
 
@@ -277,4 +277,96 @@ test('503 logo depois do deploy diz «carregando, tente em 1 minuto»; unidade q
   assert.match(MSG_CARREGANDO, /tente de novo em 1 minuto/);
   assert.doesNotMatch(MSG_CARREGANDO, /Doutor Digital/);
   await assert.rejects(calcularResultados(deps, 'nao-existe', '2026-11', AGORA), (e: unknown) => e instanceof ErroIndisponivel && (e as Error).message === MSG_SEM_UNIDADE);
+});
+
+// ───────────── Capivari/dez (10/12/2026): o protocolo conta para quem AVALIOU ─────────────
+
+const T_CAPIVARI = 'token-franquia-capivari-0123456789abcd';
+const sch = (idSchedule: number, category: string, dateAttendance: string, physicalTherapist: string, idStatus = 42, statusName = 'ATENDIDO') => ({ idSchedule, category, dateAttendance, physicalTherapist, idStatus, statusName });
+const na = (idSchedule: number, categoryName: string, dateAttendance: string, physicalTherapist: string, clientName: string) => ({ idSchedule, clientName, dateAttendance, idCategory: 1, categoryName, physicalTherapist, idStatus: 42, statusName: 'ATENDIDO' });
+
+async function capivari(opc: { pacientes: Array<Record<string, unknown>>; tratamentos: Array<Record<string, unknown>> }) {
+  const f = await subirFranquiaFalsa({
+    [T_CAPIVARI]: {
+      pacientes: opc.pacientes,
+      agendamentos: [
+        // a agenda de dezembro: a Maria Aparecida avaliou com a Isabele em 01/12; a Isabele e a Julia têm outras avaliações no mês
+        na(1, 'AVALIAÇÃO', '2026-12-01T13:00:00Z', 'ISABELE SANCHES', 'MARIA APARECIDA VIEIRA TAVARES'),
+        na(2, 'AVALIAÇÃO', '2026-12-02T13:00:00Z', 'JULIA CARAVITA', 'Outra Paciente'),
+        na(3, 'SESSÃO', '2026-12-08T13:00:00Z', 'ISABELE SANCHES', 'CARLOS ANGELO DO CARMO LONGHI'),
+      ],
+      tratamentos: opc.tratamentos,
+    },
+  });
+  try {
+    const d: DepsRelatorio = {
+      franquia: criarContexto(new Map<string, Unidade>([['doutor-hernia-capivari', { slug: 'doutor-hernia-capivari', nome: 'Capivari', token: T_CAPIVARI, fuso: 'America/Sao_Paulo', baseUrl: f.url }]]), { intervaloMs: 0, cliente: { log: () => {} } }),
+      kommo: criarContextoKommo(new Map([['doutor-hernia-capivari', unidadeKommo('doutor-hernia-capivari', fonteFalsa([]))]])),
+      telefonesDosLeads: async () => new Map(),
+      vinculosDosLeads: async () => new Map(),
+      agora: () => new Date('2026-12-10T15:00:00Z'),
+    };
+    return await calcularResultados(d, 'doutor-hernia-capivari', '2026-12', new Date('2026-12-10T15:00:00Z'));
+  } finally {
+    await f.fechar();
+  }
+}
+
+const CAPIVARI = {
+  // 325872 Marlene: avaliação 09/10 com a Isabele; 378495 Maria Aparecida: avaliação 01/12 com a Isabele; 373852 Carlos: avaliação 29/10 com a Julia e 1ª sessão 08/12 com a Isabele
+  pacientes: [
+    { idClient: 325872, name: 'MARLENE FERREIRA DA SILVA PORTUGAL', created: '2026-10-01T12:00:00Z', schedules: [sch(11, 'AVALIAÇÃO', '2026-10-09T13:00:00Z', 'ISABELE SANCHES')] },
+    { idClient: 378495, name: 'MARIA APARECIDA VIEIRA TAVARES', created: '2026-12-01T12:00:00Z', schedules: [sch(12, 'AVALIAÇÃO', '2026-12-01T13:00:00Z', 'ISABELE SANCHES')] },
+    { idClient: 373852, name: 'CARLOS ANGELO DO CARMO LONGHI', created: '2026-10-20T12:00:00Z', schedules: [sch(13, 'AVALIAÇÃO', '2026-10-29T13:00:00Z', 'JULIA CARAVITA'), sch(14, 'SESSÃO', '2026-12-08T13:00:00Z', 'ISABELE SANCHES')] },
+  ],
+  tratamentos: [
+    { idTreatment: 136613, idClient: 325872, clientName: 'MARLENE FERREIRA DA SILVA PORTUGAL', created: '2026-12-07T15:00:00Z', staffName: 'JULIA CARAVITA', price: '3500.00', statusName: 'EM ANDAMENTO' },
+    { idTreatment: 136235, idClient: 378495, clientName: 'MARIA APARECIDA VIEIRA TAVARES', created: '2026-12-02T15:00:00Z', staffName: 'ISABELE SANCHES', price: '3500.00', statusName: 'EM ANDAMENTO' },
+    { idTreatment: 136340, idClient: 373852, clientName: 'CARLOS ANGELO DO CARMO LONGHI', created: '2026-12-03T15:00:00Z', staffName: 'JULIA CARAVITA', price: '3500.00', statusName: 'EM ANDAMENTO' },
+  ],
+};
+
+test('Capivari/dez: o protocolo conta para quem AVALIOU (Marlene → Isabele, não Julia): Isabele 2, Julia 1', async () => {
+  const r = await capivari(CAPIVARI);
+  const linha = (nome: string) => r.fisios.linhas.find((l) => l.nome === nome)!;
+  assert.equal(linha('Isabele Sanches').protocolos, 2, 'Marlene (avaliada pela Isabele em outubro) + Maria Aparecida');
+  assert.equal(linha('Julia Caravita').protocolos, 1, 'Carlos: a avaliação foi da Julia; a 1ª sessão com a Isabele não é avaliação');
+  assert.equal(r.fisios.total.protocolos, 3);
+  assert.ok(!r.avisos.some((a) => /ficha/.test(a)), 'nenhuma ficha falhou');
+});
+
+test('Capivari/dez: ficha que não vem (paciente sem cadastro, ou a franquia fora do ar) NÃO derruba o painel: vale o cadastro do tratamento e a tela avisa', async () => {
+  // o 325872 (Marlene) some da franquia: a ficha dá «não encontrado» → o protocolo fica com a Julia, como no cadastro
+  const r = await capivari({ ...CAPIVARI, pacientes: CAPIVARI.pacientes.filter((p) => p.idClient !== 325872) });
+  assert.equal(r.fisios.linhas.find((l) => l.nome === 'Isabele Sanches')?.protocolos, 1);
+  assert.equal(r.fisios.linhas.find((l) => l.nome === 'Julia Caravita')?.protocolos, 2);
+  assert.equal(r.fisios.total.protocolos, 3);
+  assert.ok(r.avisos.some((a) => /ficha de 1 paciente/.test(a)), `faltou o aviso: ${JSON.stringify(r.avisos)}`);
+});
+
+test('atribuirFisioPelaAvaliacao: exceção ao ler, ficha vazia ou sem idClient → cadastro; cada paciente é lido uma vez só; a leitura respeita o limite de paralelismo', async () => {
+  const lidas: number[] = [];
+  let simultaneas = 0;
+  let maximo = 0;
+  const trat = (idClient: number | null, fisio: string, criado = '2026-12-07') => ({ idClient, fisio, criado });
+  const r = await atribuirFisioPelaAvaliacao(
+    [trat(1, 'JULIA CARAVITA'), trat(1, 'JULIA CARAVITA', '2026-12-09'), trat(2, 'JULIA CARAVITA'), trat(3, 'JULIA CARAVITA'), trat(null, 'JULIA CARAVITA'), trat(4, 'JULIA CARAVITA'), trat(5, 'JULIA CARAVITA')],
+    async (id) => {
+      lidas.push(id);
+      simultaneas++;
+      maximo = Math.max(maximo, simultaneas);
+      await new Promise((ok) => setTimeout(ok, 5));
+      simultaneas--;
+      if (id === 2) throw new Error('franquia caiu');
+      if (id === 3) return { schedules: [] };
+      return { schedules: [sch(1, 'AVALIAÇÃO', '2026-10-09T13:00:00Z', 'ISABELE SANCHES')] };
+    },
+    'America/Sao_Paulo',
+    2,
+  );
+  assert.deepEqual([...lidas].sort(), [1, 2, 3, 4, 5], 'o paciente 1 tem 2 protocolos e foi lido uma vez');
+  assert.ok(maximo <= 2, `no máximo 2 ao mesmo tempo, foram ${maximo}`);
+  assert.deepEqual(r.tratamentos.map((t) => [t.fisio, t.origem]), [['ISABELE SANCHES', 'avaliacao'], ['ISABELE SANCHES', 'avaliacao'], ['JULIA CARAVITA', 'cadastro'], ['JULIA CARAVITA', 'cadastro'], ['JULIA CARAVITA', 'cadastro'], ['ISABELE SANCHES', 'avaliacao'], ['ISABELE SANCHES', 'avaliacao']]);
+  assert.equal(r.tratamentos[0]?.fisioDoCadastro, 'JULIA CARAVITA');
+  assert.equal(r.fichasComFalha, 1, 'só a exceção conta como falha; ficha vazia é «sem avaliação»');
 });
