@@ -23,7 +23,7 @@ import { instrucaoParaEvitar } from '../agent/follow-up.js';
 import { addMessage } from '../services/conversations.service.js';
 import type { UnidadeDaRede } from '../agent/rede-doutor-hernia.js';
 
-const gravadas: Array<{ kommoLeadId: number; automacao: string; alvo: string; acao: string; valor: string | null; motivo: string | null }> = [];
+const gravadas: Array<{ kommoLeadId: number; automacao: string; alvo: string; acao: string; valor: string | null; noCartao: string | null; motivo: string | null }> = [];
 Object.defineProperty(prisma, 'automacaoSimulacao', {
   value: { upsert: async (a: { create: (typeof gravadas)[number] }) => void gravadas.push(a.create), deleteMany: async () => ({}) },
   configurable: true,
