@@ -21,7 +21,8 @@
  * a lista do Registro (`sofia_evento`, últimas 24 h, o último evento de cada conversa — `retomarDoRegistro`). O aviso que SAIU também é gravado no Registro
  * (`alerta-parou`), então a retomada não o repete. As janelas de «já avisada» e da unidade (2 h, 30 min) continuam em memória: um deploy dentro de 30 min de um aviso pode
  * mandar mais um aviso individual da unidade. Se a Evolution recusa o aviso que reservou a janela, a unidade libera a janela mas as conversas já seguradas esperam o próximo resumo. O destino é
- * `AVISO_CLINICA_AGENDAMENTO_DESTINOS` (JSON por unidade) e a instância é a do mesmo aviso; sem destino não manda e diz no log.
+ * `AVISO_CLINICA_AGENDAMENTO_DESTINOS` (JSON por unidade) e, quando a unidade não está nele, o grupo que já recebe os avisos de demora (`CRM_DEMORA_GRUPOS`, ver `destinoDoSofiaParou`);
+ * a instância é a do aviso de agendamento (`configDaEvolution`); sem destino em nenhum dos dois não manda e diz no log.
  */
 import type { Unit } from '@prisma/client';
 import { logger } from './logger.js';
@@ -35,6 +36,7 @@ import { motivoDeNaoResponder } from './chatwoot-sofia.js';
 import { foraDoHorarioDaIa } from './chatwoot-horario-da-ia.js';
 import { dentroDoHorario } from './sla-alert-worker.js';
 import { ehMensagemDeEspera } from './crm-demora/marca.js';
+import { grupoDaDemora } from './crm-demora/gerente.js';
 import type { ConversaLida } from './chatwoot-porta.js';
 
 export const ID_SOFIA_PAROU = 'chatwoot-sofia-parou';
@@ -150,6 +152,15 @@ const avisadas = new Map<string, number>();
 const avisadasPorUnidade = new Map<string, number>();
 const semDestinoAvisado = new Set<string>();
 
+/**
+ * Para onde vai o alerta desta unidade: o destino próprio (`AVISO_CLINICA_AGENDAMENTO_DESTINOS`) e, sem ele, o grupo que já
+ * recebe os avisos de demora (`CRM_DEMORA_GRUPOS`). Unidade que ligou o CRM depois do aviso de agendamento tinha a chave
+ * ligada e nenhum destino: o alerta ficava mudo. O destino próprio ganha quando existe; sem nenhum dos dois, `null`.
+ */
+export function destinoDoSofiaParou(slug: string, env: Partial<NodeJS.ProcessEnv>): string | null {
+  return destinoDoAvisoClinica(slug, env.AVISO_CLINICA_AGENDAMENTO_DESTINOS) ?? grupoDaDemora(slug, env as NodeJS.ProcessEnv);
+}
+
 /** O que ficou para o resumo: a conversa, por que parou, e as portas da conta dela (a varredura relê a conversa por elas). */
 interface Pendente {
   slug: string;
@@ -230,12 +241,12 @@ export async function conferirSofiaParou(m: { slug: string; conversa: number }, 
     const antes = avisadas.get(chave);
     if (antes !== undefined && deps.agora() - antes < ENTRE_AVISOS_MS) return 'ja-avisada';
 
-    const destino = destinoDoAvisoClinica(m.slug, env.AVISO_CLINICA_AGENDAMENTO_DESTINOS);
+    const destino = destinoDoSofiaParou(m.slug, env);
     if (estado !== 'seco') {
       if (!destino) {
         if (!semDestinoAvisado.has(m.slug)) {
           semDestinoAvisado.add(m.slug);
-          logger.warn({ unit: m.slug }, `${ID_SOFIA_PAROU}: ligado, mas a unidade não tem destino em AVISO_CLINICA_AGENDAMENTO_DESTINOS — não mando`);
+          logger.warn({ unit: m.slug }, `${ID_SOFIA_PAROU}: ligado, mas a unidade não tem destino em AVISO_CLINICA_AGENDAMENTO_DESTINOS nem grupo em CRM_DEMORA_GRUPOS — não mando`);
         }
         return 'sem-destino';
       }
@@ -293,7 +304,7 @@ async function enviarOuSimular(a: {
         acao: 'alertaria',
         alvo: 'sofia-parou',
         valor: a.texto,
-        motivo: a.destino ? `para ${a.destino}` : 'SEM destino configurado (AVISO_CLINICA_AGENDAMENTO_DESTINOS): ligado, não sairia',
+        motivo: a.destino ? `para ${a.destino}` : 'SEM destino configurado (AVISO_CLINICA_AGENDAMENTO_DESTINOS ou CRM_DEMORA_GRUPOS): ligado, não sairia',
       });
     }
     marcar(a.chaves, a.conversas, a.estado, a.slug, agora);
@@ -378,7 +389,7 @@ export async function descarregarPendentes(): Promise<number> {
           }
         }
         if (!aindaEsperam.length) continue;
-        const destino = destinoDoAvisoClinica(slug, env.AVISO_CLINICA_AGENDAMENTO_DESTINOS);
+        const destino = destinoDoSofiaParou(slug, env);
         if (estado !== 'seco' && (!destino || !configDaEvolution(env))) {
           if (!semDestinoAvisado.has(slug)) {
             semDestinoAvisado.add(slug);

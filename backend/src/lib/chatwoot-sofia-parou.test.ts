@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import type { Unit } from '@prisma/client';
 import type { Estado } from './automacoes-estado.js';
 import type { ConversaLida } from './chatwoot-porta.js';
-import { conferirSofiaParou, DESFECHOS_QUE_PARAM, descarregarPendentes, ENTRE_AVISOS_DA_UNIDADE_MS, ENTRE_LOTES_DA_RETOMADA_MS, LOTE_DA_RETOMADA, paradosDoRegistro, retomarDoRegistro, type EventoDoRegistro, ENTRE_AVISOS_MS, esquecerAvisosDoVigia, minutosDoAlerta, pendentesDoVigia, textoDoAviso, ultimaDoPacienteEm, type DepsDoVigia } from './chatwoot-sofia-parou.js';
+import { conferirSofiaParou, DESFECHOS_QUE_PARAM, descarregarPendentes, destinoDoSofiaParou, ENTRE_AVISOS_DA_UNIDADE_MS, ENTRE_LOTES_DA_RETOMADA_MS, LOTE_DA_RETOMADA, paradosDoRegistro, retomarDoRegistro, type EventoDoRegistro, ENTRE_AVISOS_MS, esquecerAvisosDoVigia, minutosDoAlerta, pendentesDoVigia, textoDoAviso, ultimaDoPacienteEm, type DepsDoVigia } from './chatwoot-sofia-parou.js';
 import { novaMemoriaDaIa, rodarSofia, type PortasDaIa } from './chatwoot-ia.js';
 import { textoDaEspera } from './crm-demora/marca.js';
 
@@ -216,6 +216,28 @@ test('chave desligada ou Sofia desligada: nada; SECO: só anota «alertaria» (n
   esquecerAvisosDoVigia();
   assert.equal(await conferirSofiaParou(M, 'falhou', deps({ env: {} }).d), 'sem-destino');
   assert.equal(await conferirSofiaParou(M, 'falhou', deps({ env: { AVISO_CLINICA_AGENDAMENTO_DESTINOS: ENV.AVISO_CLINICA_AGENDAMENTO_DESTINOS } }).d), 'sem-config');
+});
+
+test('destino: o próprio da unidade ganha; sem ele cai no grupo da demora (CRM_DEMORA_GRUPOS); sem nenhum dos dois, não manda', async () => {
+  const EVO = { AVISO_CLINICA_AGENDAMENTO_EVOLUTION_URL: ENV.AVISO_CLINICA_AGENDAMENTO_EVOLUTION_URL, AVISO_CLINICA_AGENDAMENTO_EVOLUTION_HEADER: ENV.AVISO_CLINICA_AGENDAMENTO_EVOLUTION_HEADER, AVISO_CLINICA_AGENDAMENTO_EVOLUTION_VALUE: ENV.AVISO_CLINICA_AGENDAMENTO_EVOLUTION_VALUE };
+  const DEMORA = '{"doutor-hernia-parauapebas":"777@g.us"}';
+  assert.equal(destinoDoSofiaParou(M.slug, {}), null);
+  assert.equal(destinoDoSofiaParou(M.slug, { CRM_DEMORA_GRUPOS: DEMORA }), '777@g.us');
+  assert.equal(destinoDoSofiaParou(M.slug, { ...ENV, CRM_DEMORA_GRUPOS: DEMORA }), '1203630@g.us', 'o destino próprio ganha do grupo da demora');
+  assert.equal(destinoDoSofiaParou('doutor-hernia-caxias', { ...ENV, CRM_DEMORA_GRUPOS: DEMORA }), null, 'grupo de uma unidade não serve a outra');
+  assert.equal(destinoDoSofiaParou(M.slug, { CRM_DEMORA_GRUPOS: '{"doutor-hernia-parauapebas":"5563999990000"}' }), null, 'só grupo (@g.us) vale como queda');
+  assert.equal(destinoDoSofiaParou(M.slug, { CRM_DEMORA_GRUPOS: 'não é json' }), null);
+
+  const soDemora = deps({ env: { ...EVO, CRM_DEMORA_GRUPOS: DEMORA } });
+  assert.equal(await conferirSofiaParou(M, 'falhou', soDemora.d), 'avisou');
+  assert.equal(soDemora.enviados.length, 1);
+  assert.equal(soDemora.enviados[0]!.numero, '777@g.us');
+  esquecerAvisosDoVigia();
+  const osDois = deps({ env: { ...ENV, CRM_DEMORA_GRUPOS: DEMORA } });
+  assert.equal(await conferirSofiaParou(M, 'falhou', osDois.d), 'avisou');
+  assert.equal(osDois.enviados[0]!.numero, '1203630@g.us');
+  esquecerAvisosDoVigia();
+  assert.equal(await conferirSofiaParou(M, 'falhou', deps({ env: EVO }).d), 'sem-destino');
 });
 
 test('peças: N minutos pelo env (padrão 15), tempo longo em horas, última fala do paciente, desfechos que contam', () => {
