@@ -250,10 +250,90 @@ rescue StandardError => e
   controle('empresas: preparar o teste', false, "#{e.class} #{e.message[0, 100]}")
 end
 
+# ── 5b. contato criado COM a caixa não é «órfão» de ninguém (sonda do sênior no PR 733) ──
+puts '== contato criado com a caixa'
+st, j = pedir(ag_tatui, :post, '/contacts', { name: 'Zeta Criado Em Tatui', phone_number: '+5515999000020', inbox_id: tatui.id })
+id_tatui = j.dig('payload', 'contact', 'id') || j.dig('payload', 'id')
+controle('agente de Tatui cria contato já com a caixa de Tatui (200)', st == 200 && id_tatui, "#{st} #{j.inspect[0, 120]}")
+st, = pedir(ag_tatui, :get, "/contacts/#{id_tatui}")
+controle('o próprio agente de Tatui abre o contato que criou (200)', st == 200, st)
+st, = pedir(ag_salto, :get, "/contacts/#{id_tatui}")
+protege('agente de Salto NÃO abre o contato recém-criado na caixa de Tatui (404, mesmo dentro dos 10 min)', st == 404, st)
+st, = pedir(ag_salto, :patch, "/contacts/#{id_tatui}", { name: 'Alterado Por Salto' })
+protege('agente de Salto NÃO edita o contato recém-criado na caixa de Tatui', st == 404 && Contact.find(id_tatui).name == 'Zeta Criado Em Tatui', "#{st} #{Contact.find(id_tatui).name}")
+st, = pedir(ag_salto, :post, '/conversations', { inbox_id: salto.id, contact_id: id_tatui })
+protege('agente de Salto NÃO abre conversa na caixa de Salto com o contato recém-criado em Tatui', st == 404 && Conversation.where(contact_id: id_tatui).count.zero?, "#{st} #{Conversation.where(contact_id: id_tatui).count}")
+def ids_da_busca(j)
+  Array(j.dig('payload', 'contacts')).map { |c| c['id'] }
+end
+st, j = pedir(ag_salto, :get, '/search/contacts?q=5515999000020')
+protege('...nem acha na busca (pelo telefone)', !ids_da_busca(j).include?(id_tatui), ids_da_busca(j).inspect)
+st, j = pedir(ag_tatui, :get, '/search/contacts?q=5515999000020')
+controle('...e o de Tatui acha (está ligado à caixa dele)', ids_da_busca(j) == [id_tatui], ids_da_busca(j).inspect)
+
+# ── 6. «só a unidade dona vê»: contato importado com o atributo `unidade` (decisão do João, 10/12) ──
+puts '== unidade dona'
+parau_a = Inbox.create!(account: conta, channel: Channel::Api.create!(account: conta), name: 'Parauapebas 2')
+parau_b = Inbox.create!(account: conta, channel: Channel::Api.create!(account: conta), name: 'Parauapebas 3')
+treino = Inbox.create!(account: conta, channel: Channel::Api.create!(account: conta), name: 'Treinamento')
+ag_parau = novo_usuario(conta, 'Atendente Parauapebas', :agent)
+ag_parau_b = novo_usuario(conta, 'Atendente Parauapebas Tres', :agent)
+ag_treino = novo_usuario(conta, 'Atendente Treinamento', :agent)
+InboxMember.create!(inbox: parau_a, user: ag_parau)
+InboxMember.create!(inbox: parau_b, user: ag_parau_b)
+InboxMember.create!(inbox: treino, user: ag_treino)
+c_import = Contact.create!(account: conta, name: 'Zeta Importado Do Kommo', phone_number: '+5594999000011', contact_type: :lead, created_at: 2.days.ago,
+                           custom_attributes: { 'unidade' => 'parauapebas', 'kommo_lead_id' => 123 })
+c_import_salto = Contact.create!(account: conta, name: 'Zeta Importado De Salto', phone_number: '+5515999000012', contact_type: :lead, created_at: 2.days.ago,
+                                 custom_attributes: { 'unidade' => 'salto', 'kommo_lead_id' => 124 })
+ENV.delete('CHATWOOT_UNIDADE_CAIXAS')
+st, j = pedir(ag_parau, :get, '/search/contacts?q=Importado+Do+Kommo')
+protege('SEM o mapa CHATWOOT_UNIDADE_CAIXAS o atributo `unidade` não abre nada (atendente de Parauapebas não acha o importado)', nomes_da_lista(j, 'payload', 'contacts').empty?, nomes_da_lista(j, 'payload', 'contacts').inspect)
+ENV['CHATWOOT_UNIDADE_CAIXAS'] = "parauapebas:#{parau_a.id},#{parau_b.id}"
+{ 'ag_parau' => ag_parau, 'ag_parau_b' => ag_parau_b }.each do |quem, usr|
+  st, j = pedir(usr, :get, '/search/contacts?q=Importado+Do+Kommo')
+  controle("com o mapa: #{quem} (atende uma caixa de Parauapebas) acha o importado pelo NOME", st == 200 && nomes_da_lista(j, 'payload', 'contacts') == ['Zeta Importado Do Kommo'], nomes_da_lista(j, 'payload', 'contacts').inspect)
+  st, j = pedir(usr, :get, '/search/contacts?q=5594999000011')
+  controle("com o mapa: #{quem} acha o importado pelo TELEFONE", nomes_da_lista(j, 'payload', 'contacts') == ['Zeta Importado Do Kommo'], nomes_da_lista(j, 'payload', 'contacts').inspect)
+  st, = pedir(usr, :get, "/contacts/#{c_import.id}")
+  controle("com o mapa: #{quem} abre o importado por id (200)", st == 200, st)
+  st, j = pedir(usr, :get, '/contacts/search?q=Importado+Do+Kommo')
+  controle("com o mapa: #{quem} acha o importado no autocompletar do «Novo contato»/«Nova conversa»", nomes_da_lista(j, 'payload') == ['Zeta Importado Do Kommo'], nomes_da_lista(j, 'payload').inspect)
+  st, j = pedir(usr, :get, '/search/contacts?q=Importado+De+Salto')
+  protege("com o mapa: #{quem} NÃO vê o importado de OUTRA unidade (unidade=salto)", nomes_da_lista(j, 'payload', 'contacts').empty?, nomes_da_lista(j, 'payload', 'contacts').inspect)
+end
+st, = pedir(ag_parau, :get, "/contacts/#{c_import_salto.id}")
+protege('com o mapa: atendente de Parauapebas NÃO abre por id o importado de Salto (404)', st == 404, st)
+st, j = pedir(ag_treino, :get, '/search/contacts?q=Importado')
+protege('com o mapa: o atendente SÓ da caixa de Treinamento não vê nenhum importado (busca por nome)', nomes_da_lista(j, 'payload', 'contacts').empty?, nomes_da_lista(j, 'payload', 'contacts').inspect)
+st, j = pedir(ag_treino, :get, '/search/contacts?q=5594999000011')
+protege('...nem pelo telefone', nomes_da_lista(j, 'payload', 'contacts').empty?, nomes_da_lista(j, 'payload', 'contacts').inspect)
+st, = pedir(ag_treino, :get, "/contacts/#{c_import.id}")
+protege('...nem abre por id (404)', st == 404, st)
+st, = pedir(ag_treino, :patch, "/contacts/#{c_import.id}", { name: 'Alterado Pelo Treino' })
+protege('...nem edita', st == 404 && Contact.find(c_import.id).name == 'Zeta Importado Do Kommo', "#{st} #{Contact.find(c_import.id).name}")
+st, j = pedir(ag_parau, :get, '/contacts')
+protege('com o mapa: /contacts do atendente de Parauapebas traz o importado e nenhum contato de Salto/Tatui', nomes_da_lista(j, 'payload') == ['Zeta Importado Do Kommo'], nomes_da_lista(j, 'payload').inspect)
+st, j = pedir(admin, :get, '/search/contacts?q=5594999000011')
+st2, j2 = pedir(admin, :get, '/search/contacts?q=5515999000012')
+controle('admin continua vendo os dois importados', ids_da_busca(j) == [c_import.id] && ids_da_busca(j2) == [c_import_salto.id], "#{ids_da_busca(j)} #{ids_da_busca(j2)}")
+ENV['CHATWOOT_UNIDADE_CAIXAS'] = 'parauapebas:abc,;;salto'
+st, j = pedir(ag_parau, :get, '/search/contacts?q=Importado+Do+Kommo')
+protege('mapa torto (ids que não são número): ignorado, nada abre', nomes_da_lista(j, 'payload', 'contacts').empty?, nomes_da_lista(j, 'payload', 'contacts').inspect)
+ENV.delete('CHATWOOT_UNIDADE_CAIXAS')
+
 # ── 7. o ambiente tem os ganchos que dizemos ──
 if COM_CONSERTO
   s = DoutorDigital::ContatosPorCaixa.status
   controle('o initializer aplicou os 8 ganchos', s[:aplicado].size == 8, s.inspect)
+  [['-1', 0], ['0', 0], ['abc', 10], ['7', 7]].each do |valor, esperado|
+    ENV['CHATWOOT_CONTATOS_ORFAO_MINUTOS'] = valor
+    controle("CHATWOOT_CONTATOS_ORFAO_MINUTOS=#{valor} vira #{esperado} min", DoutorDigital::ContatosPorCaixa.orfao_minutos == esperado, DoutorDigital::ContatosPorCaixa.orfao_minutos)
+  end
+  ENV.delete('CHATWOOT_CONTATOS_ORFAO_MINUTOS')
+  ENV['CHATWOOT_UNIDADE_CAIXAS'] = 'Parauapebas:2,3,7;salto:5;torto:x;:9'
+  controle('mapa de unidades: lê vários, minúsculo, e o torto cai fora', DoutorDigital::ContatosPorCaixa.mapa_unidades == { 'parauapebas' => [2, 3, 7], 'salto' => [5] }, DoutorDigital::ContatosPorCaixa.mapa_unidades.inspect)
+  ENV.delete('CHATWOOT_UNIDADE_CAIXAS')
   puts "STATUS #{s.inspect}"
 else
   controle('sem o initializer, o módulo nem existe (o teste está mesmo medindo o Chatwoot de fábrica)', !defined?(DoutorDigital::ContatosPorCaixa))
