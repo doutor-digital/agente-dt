@@ -354,7 +354,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     id: 'confirmacao-manha',
     chave: 'CONFIRMACAO_MANHA_SLUGS',
     nome: 'Confirmação na manhã da consulta',
-    resumo: 'No dia da consulta, de 5 h a 1h30 antes e com a clínica aberta, o paciente recebe «você consegue vir?» com botões.',
+    resumo: 'No dia da consulta, de 5 h a 1h30 antes, quem ainda não confirmou pode receber «você consegue vir?» com botões.',
     oQueFaz:
       'No próprio dia da consulta, de 5 h a 1 h 30 antes do horário (e só com a clínica atendendo, 8h–20h), manda UMA mensagem curta ("sua consulta é hoje, às 14:30. Você consegue vir?") com os botões Confirmo / Preciso remarcar. Confirmou: o mesmo tratador da véspera marca CONFIRMADO na franquia e no cartão. Pediu para remarcar: segue a chave «Oferecer 2 horários a quem não vai conseguir ir».',
     pegadinha:
@@ -670,7 +670,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     id: 'etiquetas-auto',
     chave: 'ETIQUETAS_AUTO_SLUGS',
     nome: 'Etiquetas ▶ automáticas',
-    resumo: 'As etiquetas Boas-vindas, Confirmar retorno e Reativação são postas sozinhas, e o robô manda a mensagem.',
+    resumo: 'As etiquetas Boas-vindas, Confirmar retorno e Reativação são postas sozinhas; a mensagem depende do robô do Kommo.',
     oQueFaz:
       'Põe sozinho as etiquetas que a SDR punha à mão: ▶ Boas-vindas quando o cartão entra em GANHO, ▶ Confirmar retorno 24 h antes do retorno (RETORNO PÓS-TRATAMENTO) e ▶ Reativação depois de 30 dias em PERDIDO sem conversa. A etiqueta aciona o bot do Kommo, que manda a mensagem.',
     pegadinha:
@@ -944,7 +944,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     id: 'sinal-confirmacao-paciente',
     chave: 'SINAL_CONFIRMACAO_PACIENTE_SLUGS',
     nome: 'Confirmação do sinal ao paciente (Sofia)',
-    resumo: 'Paciente que pagou o sinal recebe «Recebemos seu sinal», com o dia e a hora da consulta.',
+    resumo: 'Paciente que pagou o sinal e escreveu nas últimas 24 h recebe «Recebemos seu sinal», com o dia e a hora da consulta.',
     oQueFaz:
       'Quando o sinal de R$ 50 é pago (pelo Pix do Asaas ou pelo link da InfinitePay), a Sofia manda UMA mensagem curta pelo Kommo: «Recebemos seu sinal de R$ 50 ✅ Sua consulta está confirmada para <dia, data> às <hora> na Doutor Hérnia <cidade>. Até lá!». Sem a data da consulta, a frase sai sem essa parte.',
     pegadinha:
@@ -1267,7 +1267,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     id: 'perdido-responde-reabre',
     chave: 'PERDIDO_REABRE_SLUGS',
     nome: 'Paciente respondeu em PERDIDO: o cartão volta e a Sofia assume',
-    resumo: 'Paciente que responde em PERDIDO volta para EM QUALIFICAÇÃO e a Sofia responde a mensagem.',
+    resumo: 'Paciente que responde em PERDIDO pode voltar para EM QUALIFICAÇÃO e ter resposta da Sofia; depende do motivo da perda.',
     oQueFaz:
       'Quando o paciente responde num cartão em PERDIDO do funil COMERCIAL (por exemplo, toca num botão do robô de reativação), o cartão volta para EM QUALIFICAÇÃO, ganha uma nota («Cartão reaberto: o paciente respondeu em PERDIDO») e a Sofia responde essa mesma mensagem.',
     pegadinha:
@@ -2395,7 +2395,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     id: 'convenio-nota-parecer',
     chave: 'CONVENIO_NOTA_PARECER_SLUGS',
     nome: 'Convênio: citar nota fiscal e parecer já na primeira resposta',
-    resumo: 'Onde a clínica emite nota ou parecer, quem fala de convênio já recebe essa informação junto do valor.',
+    resumo: 'Se a clínica ensinou à Sofia que emite nota ou parecer, quem fala de convênio pode ouvir isso já junto do valor.',
     oQueFaz:
       'Quando o paciente fala de convênio e a ficha ou uma regra ensinada da unidade diz que ela emite nota fiscal e parecer, a Sofia cita SÓ os documentos que essa frase cita (os dois, ou só um) JUNTO do valor já na primeira resposta («R$ 200, com nota fiscal e parecer, para você pedir o reembolso ao seu plano, conforme as regras dele»), sem esperar o paciente perguntar de recibo. Medido numa unidade de piloto desde 04/12: 0 de 6 primeiras respostas sobre convênio citavam nota fiscal ou parecer.',
     pegadinha:
