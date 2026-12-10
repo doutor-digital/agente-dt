@@ -129,6 +129,16 @@ export function falhouNaFranquiaPeloTelefone(unitId: string, leadId: number): bo
 }
 
 /**
+ * O que a busca pelo telefone deste cartão tem GUARDADO agora (um acerto, ou um «não achei» com o índice fresco), com a idade em segundos; null = nada guardado
+ * (nunca buscou, venceu, falhou, ou o índice não estava pronto e a busca não provou nada). Só leitura: quem chama distingue o «não achei» provado do «não deu para saber».
+ */
+export function leituraEmCachePeloTelefone(unitId: string, leadId: number): { idadeS: number; paciente: PacienteNaFranquia | null } | null {
+  const hit = cache.get(`${unitId}:${leadId}:tel`);
+  if (!hit || Date.now() - hit.em >= TTL_MS) return null;
+  return { idadeS: Math.round((Date.now() - hit.em) / 1000), paciente: hit.valor };
+}
+
+/**
  * A busca pelo telefone estourou o tempo DESTE turno (teto curto = o que sobrou da busca por nome)? Esse estouro não grava a falha de 3 min (não prova franquia fora do ar),
  * então `falhouNaFranquiaPeloTelefone` não o vê; o registro do contexto precisa dele para não dizer «vazia» de uma busca que rodou e não terminou. Só leitura.
  */

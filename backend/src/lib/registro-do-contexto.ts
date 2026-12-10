@@ -47,6 +47,10 @@ export const FONTES = [
   'chatwoot_falas',
   'chatwoot_anexos_lidos',
   'contexto_do_paciente',
+  // Atende, chave `chatwoot-enxerga-paciente`: as páginas ANTIGAS da conversa lidas além da 1ª, quem falou em cada fala da clínica, e a franquia lida pelo TELEFONE da conversa
+  'chatwoot_historico_paginas',
+  'chatwoot_autoria_das_falas',
+  'franquia_pelo_telefone',
 ] as const;
 export type NomeDaFonte = (typeof FONTES)[number];
 
@@ -79,6 +83,12 @@ export const DETALHES = [
   'por_ferramenta',
   // a unidade usa prompt único (escrito à mão): o compositor não leva esta fonte
   'prompt_unico',
+  // Atende: o histórico passou do orçamento (quantidade ou caracteres) e as falas mais antigas ficaram de fora
+  'orcamento_do_historico',
+  // franquia pelo telefone: o telefone não é de paciente no índice (leitura boa, sem cadastro)
+  'sem_cadastro',
+  // franquia pelo telefone: o índice de telefones da unidade ainda não está pronto ou venceu — não prova que o telefone não é de paciente, e a Sofia recebe o aviso de «não conferi»
+  'indice_desatualizado',
 ] as const;
 export type DetalheDaFonte = (typeof DETALHES)[number];
 

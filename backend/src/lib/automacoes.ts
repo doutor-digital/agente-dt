@@ -2541,6 +2541,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     quandoVazio: 'desligado',
     arquivo: 'src/lib/registro-do-contexto.ts',
   },
+  {
+    id: 'chatwoot-enxerga-paciente',
+    chave: 'CHATWOOT_ENXERGA_PACIENTE_SLUGS',
+    nome: 'Sofia do CRM enxerga o paciente (histórico completo, quem falou e a agenda da franquia)',
+    resumo: 'No CRM, a Sofia lê a conversa toda sabendo quem falou e confere a consulta do paciente na franquia.',
+    oQueFaz:
+      'Antes de responder no CRM Atende, a Sofia recebe (1) o histórico da conversa além das últimas mensagens, até 60 falas e 16 mil caracteres (nunca menos do que recebia antes), (2) a marca de quem falou nas falas da clínica: «[Equipe da clínica]» para a recepção e o celular da unidade, «[Mensagem automática]» para modelos e avisos; as falas dela vão sem marca, e as marcas nunca aparecem na resposta ao paciente, e (3) o que a franquia da PRÓPRIA unidade sabe do telefone da conversa: agendamento de pé, última consulta atendida (últimos 90 dias) e tratamento em andamento. Ela deixa de tratar quem já tem consulta como lead novo e de repetir pergunta que a recepção já fez. Se a franquia não puder ser lida (erro, tempo de 3 s ou índice de telefones ainda não pronto), a Sofia recebe um aviso para não afirmar nem negar consulta e dizer que vai confirmar.',
+    pegadinha:
+      'NASCE DESLIGADA. Não tem «só no papel»: ligada, muda o que a Sofia lê e diz. Só LÊ (Chatwoot e franquia), nunca escreve; vale por unidade E pela lista de automações da caixa (caixa com lista precisa listar `chatwoot-enxerga-paciente`). Custo: até 4 leituras a mais do Chatwoot por resposta (só em conversa com 20 mensagens ou mais; passou de 3 s, segue com o que leu) e uma leitura da franquia (3 s no máximo); as duas rodam juntas. O telefone pode ser de uma família: o prompt manda confirmar em nome de quem está antes de dar data ou horário, e a franquia só vale como o cadastro ligado àquele número. A consulta atendida só aparece até 90 dias atrás (a janela do serviço da franquia). O índice de telefones da franquia precisa estar carregado na unidade: este pedido o carrega em segundo plano, e até ele ficar pronto a Sofia recebe o aviso de «não foi possível conferir». Esta chave NÃO substitui a `chatwoot-contexto-paciente` (que lê outras conversas do mesmo contato e o cadastro antigo do Kommo): as duas se somam. As mensagens de modelo aprovado da régua (tipo 3 do Chatwoot) continuam invisíveis para o modelo, como antes. Cada leitura entra no registro do contexto como histórico_paginas, autoria_das_falas e franquia_pelo_telefone.',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/chatwoot-enxerga-paciente.ts',
+  },
 ] as const;
 
 const PORCHAVE = new Map(AUTOMACOES.map((a) => [a.chave, a]));

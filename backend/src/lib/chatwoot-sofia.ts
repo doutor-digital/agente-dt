@@ -74,6 +74,7 @@ import { ID_PRECO_UNICO, textoDosValores, valoresForaDaConfiguracao } from './ch
 import { criarTravaDoHorario, estadoDaTravaDoHorario, type UltimaSaida } from './chatwoot-trava-horario.js';
 import type { SandboxAction, rodarTesteDaSofia } from '../controllers/playground.controller.js';
 import type { ColetorDoContexto } from './registro-do-contexto.js';
+import { semRotulosDaEquipe } from './chatwoot-rotulos-da-equipe.js';
 
 export type { ConversaLida, PortaDoChatwoot };
 
@@ -691,6 +692,11 @@ export interface PedidoDaSofia {
   ultimaSaida?: UltimaSaida | null;
   /** registro do contexto (chave `registro-do-contexto`): só anota o que entrou no prompt e liga as chamadas ao modelo ao registro; ausente = tudo como sempre */
   coletor?: ColetorDoContexto | null;
+  /**
+   * Chave `chatwoot-enxerga-paciente` (só ligada): as falas como o MODELO as lê — histórico fundo, com a marca de quem falou na saída da clínica. Só o modelo recebe isto; as travas e os
+   * reconhecedores seguem lendo `falas`. Presente = as marcas existem no que o modelo viu, então a resposta passa por `semRotulosDaEquipe`. Ausente = tudo como sempre.
+   */
+  falasDoModelo?: Fala[];
 }
 
 export interface ResultadoDaSofia {
@@ -755,7 +761,7 @@ export async function rodarSofiaDoChatwoot(p: PedidoDaSofia, deps: DepsDaRodada)
     agora: deps.agora ?? p.agora,
     simular: deps.simular,
   });
-  const r = await deps.rodarTeste(p.unit, p.falas, {
+  const r = await deps.rodarTeste(p.unit, p.falasDoModelo ?? p.falas, {
     ...(trava ? { travaDaResposta: trava } : {}),
     ferramentasDoCanal: FERRAMENTAS_DO_CHATWOOT,
     ferramentas: ({ onCall }) =>
@@ -800,7 +806,9 @@ export async function rodarSofiaDoChatwoot(p: PedidoDaSofia, deps: DepsDaRodada)
   const acoes = r.actions.map((a) => ({ tool: a.tool, args: a.args }));
 
   // a mesma limpeza da saída que o Kommo faz: sem botões (não há aqui) e com o guardrail de preço, tom e pronto-socorro
-  const semBotoes = extrairBotoes(r.reply).texto;
+  // as marcas `[Equipe da clínica]`/`[Mensagem automática]` só existem para o modelo ler (chave `chatwoot-enxerga-paciente`): este é o ÚNICO ponto por onde o texto dele vira a mensagem ao
+  // paciente (a segurada pelo preço único, a do guardrail e a enviada saem de `semBotoes`), e aqui elas são tiradas. Sem a chave (sem `falasDoModelo`) o texto passa como sempre.
+  const semBotoes = p.falasDoModelo ? semRotulosDaEquipe(extrairBotoes(r.reply).texto) : extrairBotoes(r.reply).texto;
   // PREÇO ÚNICO (chatwoot-preco-unico.ts): R$ na fala do MODELO que não é da unidade. Ligado: a mensagem é segurada (quem chama avisa a equipe);
   // «só no papel»: anota o que seguraria e a mensagem sai como sempre; desligado (o padrão): nada.
   let precoSegurado: ResultadoDaSofia['precoSegurado'] = null;

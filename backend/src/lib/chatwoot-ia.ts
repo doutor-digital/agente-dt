@@ -56,6 +56,7 @@ import type { CartaoNoKommo } from './chatwoot-cartao-kommo.js';
 import { portaDoChatwoot, type ConversaLida, type PortaDoChatwoot } from './chatwoot-porta.js';
 import { contextoDoPaciente, ID_CONTEXTO, portaDoContextoNoChatwoot, TAMANHO_DA_PAGINA } from './chatwoot-contexto-paciente.js';
 import { ColetorDoContexto, gravarSemEsperar, registrarLeituraDoChatwoot, registroDoContextoLigado, type EntradaDoColetor } from './registro-do-contexto.js';
+import { enxergarOPacienteNoChatwoot, FONTES_DO_ENXERGA, type ResultadoDoEnxerga } from './chatwoot-enxerga-paciente.js';
 import { combinadoPelaEquipe, consultaDosAtributos, consultasReaisDoPaciente, diaEHoraNoFuso, divergenciaDoCombinado, idsDaIntegracao, type ConsultaReal } from './chatwoot-horario-combinado.js';
 import { SpineService } from '../services/spine.service.js';
 import { avisarJoao } from './alerta-whatsapp.js';
@@ -163,8 +164,14 @@ export function contarAnexosDoTurno(mensagens: any[]): { total: number; lidos: n
   return { total, lidos };
 }
 
+/** Só a chave `chatwoot-enxerga-paciente`: o que muda na fala para o MODELO ler (a marca de quem falou na saída; o que o paciente digita sem marca igual à nossa). */
+export interface MarcasDoHistorico {
+  saida?: (m: any) => string | null;
+  entrada?: (texto: string) => string;
+}
+
 /** As mensagens públicas em falas, com o mesmo lado juntado, SEM teto e sem exigir que termine no paciente (é a 1ª metade de `falasDaConversa`; o registro do contexto conta daqui quantas falas havia). */
-export function juntarFalas(mensagens: any[]): Fala[] {
+export function juntarFalas(mensagens: any[], marcas?: MarcasDoHistorico): Fala[] {
   const transcricoes = transcricoesPorAudio(mensagens);
   const leituras = leiturasDasNotas(mensagens);
   // a marca de «não foi possível ler» só vale para o turno que a Sofia vai responder: depois da última saída pública da clínica
@@ -184,10 +191,23 @@ export function juntarFalas(mensagens: any[]): Fala[] {
     const doAnexo = tipo === 0 ? falaDosAnexos(m, leituras, i > ultimaSaida) : '';
     // o que a fala era ANTES da leitura (o que os reconhecedores que mudam estado leem: `Fala.digitado`): o texto, ou `[anexo]` quando só havia a foto
     const temAnexo = Array.isArray(m?.attachments) && m.attachments.length > 0;
-    const digitado = texto || (temAnexo ? '[anexo]' : '');
+    let digitado = texto || (temAnexo ? '[anexo]' : '');
     if (doAnexo) texto = texto ? `${texto}\n${doAnexo}` : doAnexo;
     if (!texto && temAnexo) texto = '[anexo]';
     if (!texto) return;
+    // só a chave `chatwoot-enxerga-paciente` passa `marcas` (sem elas, nada abaixo muda): a fala da equipe leva a marca de quem falou, e o que o paciente digitou perde marca igual à nossa
+    if (marcas) {
+      if (tipo === 1) {
+        const marca = marcas.saida?.(m);
+        if (marca) {
+          texto = `${marca} ${texto}`;
+          digitado = `${marca} ${digitado}`;
+        }
+      } else if (marcas.entrada) {
+        texto = marcas.entrada(texto);
+        digitado = marcas.entrada(digitado);
+      }
+    }
     const role: Fala['role'] = tipo === 0 ? 'user' : 'assistant';
     const ultima = falas[falas.length - 1];
     if (ultima && ultima.role === role) {
@@ -323,7 +343,7 @@ export interface PortasDaIa {
    * (`kommoNaoAtendeCaixa`) pede assim, porque lá o cartão não segura ninguém. Ausente: vale o da unidade (`kommoCortado`).
    */
   tratamentoNaFranquia?(unit: Unit, telefone: string, estrito?: boolean): Promise<string | null>;
-  sofia(unit: Unit, falas: Fala[], pedido: { conversa: number; modo: ModoDaSofia; lida: ConversaLida; continuacao?: string; contexto?: string | null; ultimaSaida?: UltimaSaida | null; /** registro do contexto (só com a chave ligada) */ coletor?: ColetorDoContexto }): Promise<ResultadoDaSofia | null>;
+  sofia(unit: Unit, falas: Fala[], pedido: { conversa: number; modo: ModoDaSofia; lida: ConversaLida; continuacao?: string; contexto?: string | null; ultimaSaida?: UltimaSaida | null; /** registro do contexto (só com a chave ligada) */ coletor?: ColetorDoContexto; /** chave `chatwoot-enxerga-paciente` (só ligada): as falas como o MODELO as lê (histórico fundo, com a marca de quem falou); as travas seguem lendo `falas` */ falasDoModelo?: Fala[] }): Promise<ResultadoDaSofia | null>;
   /**
    * O bloco «o que o sistema já sabe deste paciente» (cadastro antigo + outras conversas do MESMO contato/telefone), ou null. Só LÊ; nunca lança. Com a chave
    * `chatwoot-contexto-paciente` desligada devolve null sem chamar nada; em «só no papel» calcula e registra os números mas devolve null. Opcional: os testes
@@ -335,6 +355,11 @@ export interface PortasDaIa {
    * Opcional: os testes que não tratam disso não precisam.
    */
   coletorDoContexto?(e: EntradaDoColetor): ColetorDoContexto | null;
+  /**
+   * Chave `chatwoot-enxerga-paciente` (nasce desligada): o histórico fundo e com a marca de quem falou, e a franquia lida pelo telefone (ou o aviso de que não foi possível conferir). Só LÊ;
+   * nunca lança; devolve null (sem ler nada) com a chave desligada na unidade/caixa. Opcional: os testes que não tratam disso não precisam.
+   */
+  enxergarPaciente?(a: { unit: Unit; slug: string; caixa: number; conversa: number; lida: ConversaLida; mensagens: any[] }): Promise<ResultadoDoEnxerga | null>;
   /**
    * Em que estado está o contexto por paciente PARA ESTA CAIXA (síncrono, não lê nada): `desligado` = a rodada nem chama `contextoDoPaciente`; `seco` = a rodada
    * dispara o cálculo SEM esperar (o resultado é jogado fora; só números no log), para que o «só no papel» nunca atrase a resposta; `ligado` = a rodada espera o
@@ -523,6 +548,7 @@ export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string 
       return automacaoNaCaixa(a.caixa, ID_CONTEXTO) ? estadoDaAutomacao(a.slug, ID_CONTEXTO, process.env.CHATWOOT_CONTEXTO_PACIENTE_SLUGS) : 'desligado';
     },
     coletorDoContexto: (e) => (registroDoContextoLigado(e.slug, e.chatwoot?.caixa ?? null) ? new ColetorDoContexto(e) : null),
+    enxergarPaciente: (a) => enxergarOPacienteNoChatwoot(ctx, { ...a, telefone: a.lida.telefone }, juntarFalas),
     async contextoDoPaciente(a) {
       // caixa com lista de automações que não tem o contexto: nem lê o Chatwoot
       if (!automacaoNaCaixa(a.caixa, ID_CONTEXTO)) return null;
@@ -1060,10 +1086,25 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
   const feitas = mem.rodadas.get(chaveDia) ?? 0;
   if (feitas >= TETO_SOFIA_POR_DIA) return 'teto';
   mem.rodadas.set(chaveDia, feitas + 1);
+  // «O ATENDE ENXERGA O PACIENTE» (chave `chatwoot-enxerga-paciente`, por unidade e por caixa; nasce desligada): o histórico fundo com a marca de quem falou e a franquia pelo telefone
+  // (ou o aviso de que não foi possível conferir). Só LÊ e nunca lança; a porta devolve null com a chave desligada e então NADA abaixo muda (nem o prompt, nem o registro)
+  let enxergaFalhou = false;
+  const enxerga = p.enxergarPaciente
+    ? await p.enxergarPaciente({ unit, slug: m.slug, caixa: m.caixa, conversa: m.conversa, lida, mensagens }).catch((err: unknown) => {
+        enxergaFalhou = true;
+        logger.warn({ err: String(err), conversa: m.conversa }, `${ID_IA}: não consegui montar «o Atende enxerga o paciente» — a Sofia segue como na base`);
+        return null;
+      })
+    : null;
   // REGISTRO DO CONTEXTO (chave `registro-do-contexto`, por unidade e por caixa): só anota o que entrou no que a Sofia recebe; com a chave desligada o coletor é null e nada abaixo muda
   let coletor: ColetorDoContexto | null = null;
   try {
     coletor = p.coletorDoContexto?.({ unitId: unit.id, slug: m.slug, canal: 'chatwoot', chatwoot: { conta: contaDaCaixa(m.caixa) ?? null, caixa: m.caixa, conversa: m.conversa } }) ?? null;
+    // a PRIMEIRA anotação de cada fonte vale: as do «enxerga» (os números do que o modelo recebe de verdade) vêm antes das da base, que descreveriam só a 1ª página
+    if (coletor && p.enxergarPaciente) {
+      if (enxerga) for (const f of enxerga.fontes) coletor.fonte(f.nome, f.dados);
+      else for (const nome of FONTES_DO_ENXERGA) coletor.fonte(nome, { situacao: enxergaFalhou ? 'falhou' : 'desligada' });
+    }
     // `p.mensagens` lê `conversations/:id/messages` SEM parâmetro de página: o Chatwoot devolve a página dele (20), a mesma que o leitor do contexto do paciente mede (TAMANHO_DA_PAGINA)
     if (coletor) registrarLeituraDoChatwoot(coletor, { lidas: mensagens.length, juntas: juntarFalas(mensagens).length, enviadas: falas.length, teto: MAX_MENSAGENS_LIDAS, pagina: TAMANHO_DA_PAGINA, ms: msDaLeitura, anexos: contarAnexosDoTurno(mensagens) });
   } catch (err) {
@@ -1099,8 +1140,10 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
       coletor?.fonte('contexto_do_paciente', { situacao: 'desligada' });
     }
   } else coletor?.fonte('contexto_do_paciente', { situacao: 'desligada' });
+  // o bloco do «enxerga» soma-se ao do contexto do paciente (primeiro o dele, depois este)
+  if (enxerga?.bloco) contexto = contexto ? `${contexto}\n\n${enxerga.bloco}` : enxerga.bloco;
   const ultimaSaida = ultimaSaidaDaConversa(mensagens);
-  const r = await p.sofia(unit, falas, { conversa: m.conversa, modo, lida, ...(contexto ? { contexto } : {}), ...(ultimaSaida ? { ultimaSaida } : {}), ...(coletor ? { coletor } : {}) });
+  const r = await p.sofia(unit, falas, { conversa: m.conversa, modo, lida, ...(contexto ? { contexto } : {}), ...(ultimaSaida ? { ultimaSaida } : {}), ...(coletor ? { coletor } : {}), ...(enxerga?.falasDoModelo ? { falasDoModelo: enxerga.falasDoModelo } : {}) });
   // grava sem esperar: falha vira aviso no log e o turno segue (só rodada em que a Sofia devolveu resposta, inclusive no seco; sem resposta não grava)
   if (r) gravarSemEsperar(coletor);
   if (!r) {
