@@ -19,6 +19,9 @@ import {
   tamanhoDoRegistro,
   temAlerta,
   textoDaLigacao,
+  avisoDeQuantidade,
+  fontePorNome,
+  seloDoStatusDaChamada,
   tomDaSituacao,
 } from './registros.ts';
 
@@ -87,6 +90,57 @@ test('ligação indisponivel_sem_trace_id NUNCA vira «sem chamadas»', () => {
   assert.match(textoDaLigacao('trace_id', 0).titulo, /Nenhuma chamada ao modelo ligada/);
   assert.match(textoDaLigacao('contexto_registro_id', 2).titulo, /2 chamadas/);
   assert.match(textoDaLigacao('ligacao_nova', 1).texto, /ligacao_nova/);
+});
+
+test('o texto da ligação sai de `ligacao` e nunca fala em «janela de tempo»', () => {
+  const exata = textoDaLigacao('contexto_registro_id', 1);
+  assert.match(exata.texto, /Ligação exata/);
+  assert.match(exata.texto, /id deste registro/);
+  const porTrace = textoDaLigacao('trace_id', 3);
+  assert.match(porTrace.texto, /execução com o mesmo trace/);
+  assert.doesNotMatch(porTrace.texto, /exata/);
+  for (const l of ['contexto_registro_id', 'trace_id', 'indisponivel_sem_trace_id', 'ligacao_nova']) {
+    const t = textoDaLigacao(l, 1);
+    assert.doesNotMatch(`${t.titulo} ${t.texto}`, /janela/i);
+    assert.doesNotMatch(`${t.titulo} ${t.texto}`, /achadas pelo registro/i);
+  }
+});
+
+test('status da chamada: success é sucesso; qualquer outro valor aparece cru e NUNCA em verde', () => {
+  assert.deepEqual(seloDoStatusDaChamada('success'), { tom: 'bom', rotulo: 'Ok' });
+  assert.deepEqual(seloDoStatusDaChamada('error'), { tom: 'critico', rotulo: 'Erro' });
+  assert.deepEqual(seloDoStatusDaChamada('cancelled'), { tom: 'neutro', rotulo: 'Cancelada' });
+  // `ok` era o exemplo do contrato proposto; o banco grava `success`. O que a tela não conhece não ganha cor de sucesso.
+  assert.deepEqual(seloDoStatusDaChamada('ok'), { tom: 'info', rotulo: 'ok' });
+  assert.deepEqual(seloDoStatusDaChamada('timeout'), { tom: 'info', rotulo: 'timeout' });
+});
+
+test('a ordem de `fontes` muda de linha para linha: a tela procura pelo nome e ordena do seu jeito', () => {
+  const a = [fonte('licoes', 'usada'), fonte('memoria_do_lead', 'usada'), fonte('base_de_conhecimento', 'desligada'), fonte('historico_do_checkpoint', 'cortada')];
+  const b = [a[3]!, a[2]!, a[1]!, a[0]!];
+  assert.deepEqual(ordenarFontesPorGravidade(a).map((f) => f.fonte), ordenarFontesPorGravidade(b).map((f) => f.fonte));
+  assert.equal(fontePorNome(a, 'licoes')?.fonte, 'licoes');
+  assert.equal(fontePorNome(b, 'licoes')?.situacao, 'usada');
+  assert.equal(fontePorNome(b, 'nao_existe'), undefined);
+  // fontes desconhecidas no mesmo grupo: ordem por nome, igual nas duas permutações
+  const c = [fonte('zeta', 'usada'), fonte('alfa', 'usada')];
+  assert.deepEqual(ordenarFontesPorGravidade(c).map((f) => f.fonte), ['alfa', 'zeta']);
+  assert.deepEqual(ordenarFontesPorGravidade([...c].reverse()).map((f) => f.fonte), ['alfa', 'zeta']);
+  // a entrada não é alterada
+  assert.equal(a[0]!.fonte, 'licoes');
+});
+
+test('total_disponivel nulo com página cheia: mostra a quantidade e avisa que pode haver mais; nunca «N de N»', () => {
+  const f = { quantidade: 50, total_disponivel: null, detalhe: 'pode_haver_mais' } as const;
+  assert.equal(quantidadeDaFonte(f), '50');
+  assert.doesNotMatch(quantidadeDaFonte(f), / de /);
+  assert.match(avisoDeQuantidade(f) ?? '', /50/);
+  assert.match(avisoDeQuantidade(f) ?? '', /pode haver mais/);
+  assert.match(avisoDeQuantidade({ quantidade: 50, total_disponivel: null, detalhe: 'pagina_cheia' }) ?? '', /pode haver mais/);
+  assert.match(avisoDeQuantidade({ quantidade: null, total_disponivel: null, detalhe: 'pode_haver_mais' }) ?? '', /total não é conhecido/);
+  // total conhecido, ou nulo sem sinal de página cheia: sem aviso
+  assert.equal(avisoDeQuantidade({ quantidade: 3, total_disponivel: 3, detalhe: null }), null);
+  assert.equal(avisoDeQuantidade({ quantidade: 3, total_disponivel: null, detalhe: null }), null);
 });
 
 test('SEM CLÍNICA: não há pedido (a tela pede a clínica, não chama a API sem unitId)', () => {

@@ -194,11 +194,16 @@ export interface FonteComProblema {
   registros: number;
 }
 
-/** Fontes que mais falham ou são cortadas, do pior para o melhor; fonte sem nenhum problema fica de fora. */
+/**
+ * Fontes que mais falham ou são cortadas, do pior para o melhor; fonte sem nenhum problema fica de fora. `registros` é a base
+ * de cada fonte: só entram os registros em que a fonte EXISTE (`inexistente_no_canal` não conta: «paciente na franquia» não
+ * existe no CRM Atende, então os registros do Atende não entram na base dela).
+ */
 export function fontesComProblema(registros: RegistroDeContexto[]): FonteComProblema[] {
   const m = new Map<string, FonteComProblema>();
   for (const r of registros) {
     for (const f of r.fontes) {
+      if (f.situacao === 'inexistente_no_canal') continue;
       const x = m.get(f.fonte) ?? { fonte: f.fonte, falhou: 0, cortada: 0, registros: 0 };
       x.registros++;
       if (f.situacao === 'falhou') x.falhou++;

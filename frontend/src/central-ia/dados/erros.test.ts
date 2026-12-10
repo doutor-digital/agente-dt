@@ -38,6 +38,8 @@ test('404 do detalhe diz que o registro não existe; 404 genérico continua gen�
   assert.equal(explicarErro(http(404, 'registro_nao_encontrado')).titulo, 'Registro não encontrado');
   assert.equal(explicarErro(http(404)).titulo, 'Não encontrado');
   assert.equal(explicarErro(http(404)).tipo, 'nao_encontrado');
+  // o 404 genérico vale também para uma execução: não chama de «registro» o que pode ser outra coisa
+  assert.doesNotMatch(explicarErro(http(404)).detalhe, /registro/);
 });
 
 test('falha de rede, demora, servidor e erro solto', () => {

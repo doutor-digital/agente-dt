@@ -16,10 +16,12 @@ import {
   tamanhoDoRegistro,
   temAlerta,
   textoDaLigacao,
+  avisoDeQuantidade,
+  seloDoStatusDaChamada,
   textoDoErroDeLeitura,
   tomDaSituacao,
 } from '../registros';
-import { Selo, SeloDaChamada } from './Selo';
+import { Selo } from './Selo';
 import { useCentral } from '../contexto';
 
 export function SeloDaSituacaoDaFonte({ situacao }: { situacao: string }) {
@@ -88,7 +90,8 @@ export function PainelDaMontagem({ registro: r }: { registro: RegistroDeContexto
             {fontes.map((f, i) => {
               const grave = f.situacao === 'falhou';
               const corte = f.situacao === 'cortada';
-              const detalhe = rotuloDoDetalhe(f.detalhe);
+              const aviso = avisoDeQuantidade(f);
+              const detalhe = aviso ? null : rotuloDoDetalhe(f.detalhe);
               return (
                 <li
                   key={`${f.fonte}-${i}`}
@@ -115,6 +118,11 @@ export function PainelDaMontagem({ registro: r }: { registro: RegistroDeContexto
                       <dd className="font-mono text-foreground">{f.ms === null ? '—' : fmtMs(f.ms)}</dd>
                     </div>
                   </dl>
+                  {aviso && (
+                    <p className="mt-1 flex items-start gap-1.5 text-[12px] text-foreground">
+                      <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-st-atencao" aria-hidden /> {aviso}
+                    </p>
+                  )}
                   {detalhe && <p className="mt-1 text-[12px] text-foreground">Motivo registrado: {detalhe}</p>}
                 </li>
               );
@@ -169,7 +177,7 @@ function TamanhoDoContexto({ r, tamanho }: { r: RegistroDeContexto; tamanho: Ret
       {tamanho.tipo === 'sem_registro' && <p className="text-[12.5px] text-muted-foreground">Este registro não guardou o tamanho.</p>}
       {tamanho.tipo === 'so_total' && (
         <p className="text-[12.5px] text-muted-foreground">
-          <span className="font-mono text-foreground">{fmtNum(tamanho.total)}</span> caracteres no total. Este provedor monta o prompt numa string só, então não há divisão entre parte fixa e parte dinâmica.
+          <span className="font-mono text-foreground">{fmtNum(tamanho.total)}</span> caracteres no total. Este registro não separou a parte fixa da parte dinâmica (prefixo e dinâmico vieram vazios: o prompt foi montado numa string só), então só o total existe.
         </p>
       )}
       {tamanho.tipo === 'dividido' && (
@@ -264,6 +272,6 @@ export function ChamadasDoRegistro({ ligacao, chamadas }: { ligacao: LigacaoDasC
 
 /** O status vem da tabela de chamadas (`success`/`error`/`cancelled`); qualquer outro valor aparece cru. */
 function StatusDaChamadaDoRegistro({ status }: { status: string }) {
-  if (status === 'success' || status === 'error' || status === 'cancelled') return <SeloDaChamada status={status} />;
-  return <Selo tom="info">{status}</Selo>;
+  const s = seloDoStatusDaChamada(status);
+  return <Selo tom={s.tom}>{s.rotulo}</Selo>;
 }

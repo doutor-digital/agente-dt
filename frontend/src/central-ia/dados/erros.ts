@@ -43,7 +43,7 @@ export function explicarErro(e: unknown): ErroExplicado & { titulo: string; deta
   if (status === 404) {
     return codigo === 'registro_nao_encontrado'
       ? { tipo: 'nao_encontrado', titulo: 'Registro não encontrado', detalhe: 'Este registro de montagem não existe (ou foi apagado). Volte à lista e escolha outro.', codigo }
-      : { tipo: 'nao_encontrado', titulo: 'Não encontrado', detalhe: 'Este registro não existe mais ou foi apagado.', codigo };
+      : { tipo: 'nao_encontrado', titulo: 'Não encontrado', detalhe: 'O que você abriu não existe neste servidor (ou foi apagado). Volte e escolha outro.', codigo };
   }
   if (status && status >= 500) return { tipo: 'servidor', titulo: 'O servidor falhou', detalhe: `Resposta ${status}. Tente de novo em instantes; se repetir, olhe os logs do backend.` };
   if (anyE?.code === 'ECONNABORTED') return { tipo: 'demorou', titulo: 'A consulta demorou demais', detalhe: 'O servidor não respondeu a tempo. Tente de novo.' };

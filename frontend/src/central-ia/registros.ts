@@ -85,9 +85,49 @@ export function tomDaSituacao(s: string): TomDaSituacao {
 const GRAVIDADE: Record<string, number> = { falhou: 0, cortada: 1, vazia: 3, usada: 4, desligada: 5, inexistente_no_canal: 6 };
 const gravidade = (s: string): number => (Object.hasOwn(GRAVIDADE, s) ? GRAVIDADE[s]! : 2);
 
-/** Falhou e cortada primeiro; dentro do mesmo grupo mantém a ordem que a API mandou. */
+const ORDEM_DAS_FONTES: string[] = Object.keys(FONTES);
+const posicaoDaFonte = (nome: string): number => {
+  const i = ORDEM_DAS_FONTES.indexOf(nome);
+  return i === -1 ? ORDEM_DAS_FONTES.length : i;
+};
+
+/**
+ * Falhou e cortada primeiro. Dentro do mesmo grupo a ordem é a NOSSA (a da lista de rótulos; fonte desconhecida por último, por
+ * nome): a API manda `fontes` numa ordem que muda de uma linha para outra, e a tela não pode mudar de lugar a cada registro.
+ */
 export function ordenarFontesPorGravidade(fontes: FonteDoRegistro[]): FonteDoRegistro[] {
-  return fontes.map((f, i) => ({ f, i })).sort((a, b) => gravidade(a.f.situacao) - gravidade(b.f.situacao) || a.i - b.i).map((x) => x.f);
+  return [...fontes].sort(
+    (a, b) => gravidade(a.situacao) - gravidade(b.situacao) || posicaoDaFonte(a.fonte) - posicaoDaFonte(b.fonte) || a.fonte.localeCompare(b.fonte),
+  );
+}
+
+/** Acha a fonte PELO NOME, nunca pela posição em `fontes`. */
+export function fontePorNome(fontes: FonteDoRegistro[], nome: string): FonteDoRegistro | undefined {
+  return fontes.find((f) => f.fonte === nome);
+}
+
+/**
+ * `total_disponivel` nulo com página cheia (`pode_haver_mais`/`pagina_cheia`) NÃO é «tudo lido»: o total não é conhecido.
+ * Devolve o aviso, ou `null` quando não se aplica.
+ */
+export function avisoDeQuantidade(f: Pick<FonteDoRegistro, 'quantidade' | 'total_disponivel' | 'detalhe'>): string | null {
+  if (f.total_disponivel !== null) return null;
+  if (f.detalhe !== 'pode_haver_mais' && f.detalhe !== 'pagina_cheia') return null;
+  return f.quantidade === null
+    ? 'O total não é conhecido: pode haver mais além do que foi lido.'
+    : `Foram lidos ${f.quantidade.toLocaleString('pt-BR')}, mas o total não é conhecido: pode haver mais além disso.`;
+}
+
+export interface SeloDoStatusDaChamada {
+  tom: 'bom' | 'critico' | 'neutro' | 'info';
+  rotulo: string;
+}
+/** `success` é sucesso; `error` e `cancelled` têm rótulo; QUALQUER outro valor aparece cru em azul, nunca em verde. */
+export function seloDoStatusDaChamada(status: string): SeloDoStatusDaChamada {
+  if (status === 'success') return { tom: 'bom', rotulo: 'Ok' };
+  if (status === 'error') return { tom: 'critico', rotulo: 'Erro' };
+  if (status === 'cancelled') return { tom: 'neutro', rotulo: 'Cancelada' };
+  return { tom: 'info', rotulo: status };
 }
 
 export interface Alertas {
@@ -161,11 +201,16 @@ export function textoDaLigacao(ligacao: LigacaoDasChamadas | string, chamadas: n
       titulo: 'Não foi possível ligar este registro às chamadas ao modelo',
       texto: 'Esta linha do Kommo foi gravada sem o id da execução, então não há por onde achar as chamadas. Isso NÃO quer dizer que não houve chamada.',
     };
-  const como = ligacao === 'trace_id' ? 'pela execução (trace)' : ligacao === 'contexto_registro_id' ? 'pelo registro, numa janela de tempo (CRM Atende)' : `de um jeito que a tela não conhece («${ligacao}»)`;
+  const texto =
+    ligacao === 'contexto_registro_id'
+      ? 'Ligação exata: chamadas gravadas com o id deste registro (coluna própria da chamada).'
+      : ligacao === 'trace_id'
+        ? 'Chamadas da execução com o mesmo trace deste registro.'
+        : `Ligação de um tipo que a tela não conhece («${ligacao}»): as chamadas aparecem como a API as devolveu.`;
   return {
     tipo: 'ligado',
     titulo: chamadas === 0 ? 'Nenhuma chamada ao modelo ligada a este registro' : `${chamadas.toLocaleString('pt-BR')} ${chamadas === 1 ? 'chamada ao modelo' : 'chamadas ao modelo'}`,
-    texto: `Chamadas achadas ${como}.`,
+    texto,
   };
 }
 

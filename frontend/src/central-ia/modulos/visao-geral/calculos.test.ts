@@ -126,3 +126,13 @@ test('fontes com problema: só as que falharam ou foram cortadas, da pior para a
     { fonte: 'memoria_do_lead', falhou: 0, cortada: 2, registros: 3 },
   ]);
 });
+
+test('fontes com problema: «inexistente_no_canal» não entra na base (a fonte não existe naquele canal)', () => {
+  const f = fontesComProblema([
+    registro(1, 1, [['paciente_na_franquia', 'falhou']]), // Kommo
+    registro(1, 1, [['paciente_na_franquia', 'usada']]), // Kommo
+    registro(1, 1, [['paciente_na_franquia', 'inexistente_no_canal']]), // Atende
+    registro(1, 1, [['paciente_na_franquia', 'inexistente_no_canal']]), // Atende
+  ]);
+  assert.deepEqual(f, [{ fonte: 'paciente_na_franquia', falhou: 1, cortada: 0, registros: 2 }]);
+});
