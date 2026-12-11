@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { ehEncerramento, ehEncerramentoRepetido, JANELA_ENCERRAMENTO_MS } from './encerramento.js';
+import { conversaJaAcabou, ehEncerramento, ehEncerramentoRepetido, JANELA_ENCERRAMENTO_MS, semPerguntaMuletaNoFim, type FalaComHora } from './encerramento.js';
 
 const t0 = new Date('2026-09-04T04:32:00-03:00');
 const seg = (s: number) => new Date(t0.getTime() + s * 1000);
@@ -55,4 +55,136 @@ test('resposta a uma PERGUNTA da Sofia nunca é despedida (teste gravado da Aça
   ];
   assert.equal(ehEncerramentoRepetido('Sim', conversa, seg(63)), false);
   assert.equal(ehEncerramentoRepetido('não', conversa, seg(63)), false);
+});
+
+// ── conversaJaAcabou (CRM Atende, João 11/12/2026: «a IA parece que não sabe finalizar uma conversa») ──
+
+const h0 = new Date('2026-12-11T14:00:00-03:00');
+/** a conversa como [quem, texto] a cada minuto; `null` = o paciente mandou anexo */
+const conversa = (...falas: Array<['eu' | 'ele', string | null]>): FalaComHora[] =>
+  falas.map(([quem, texto], k) => ({ nossa: quem === 'eu', texto: texto ?? undefined, em: new Date(h0.getTime() + k * 60_000) }));
+const DESPEDIDA = 'Fico no aguardo então! Se precisar de algo antes de decidir, é só me chamar aqui 😊';
+/** a nossa fala de antes, sem pergunta nem proposta: o «ok obrigada» seguinte é o fim da conversa */
+const RECADO = 'Te mandei o endereço da clínica aqui em cima. Combinado?';
+
+test('conversaJaAcabou: o caso da caixa 10 — «Combinado?» → «Sim, obrigada» → despedida → «Tá bem» fica sem resposta', () => {
+  assert.equal(conversaJaAcabou(conversa(['ele', 'vou ver qual dia posso'], ['eu', 'Sem problema! Me avisa que eu vejo os horários. Combinado?'], ['ele', 'Sim\nObrigada'], ['eu', DESPEDIDA], ['ele', 'Tá bem'])), true);
+  // o resto do vocabulário de concordar, no turno atual
+  for (const dele of ['Ok', 'ok, obrigada!', '👍', 'Está bem', 'tá certo 🙏', 'Tá ótimo, valeu', 'Obrigada\nTá bem']) {
+    assert.equal(conversaJaAcabou(conversa(['eu', RECADO], ['ele', 'Ok obrigada'], ['eu', DESPEDIDA], ['ele', dele])), true, dele);
+  }
+  // o nosso bloco pode ter mais de uma fala (equipe + Sofia)
+  assert.equal(conversaJaAcabou(conversa(['eu', RECADO], ['ele', 'Obrigada'], ['eu', 'Por nada!'], ['eu', 'Qualquer coisa estou à disposição'], ['ele', 'Tá bem'])), true);
+});
+
+test('conversaJaAcabou: o turno de antes tinha conteúdo — a nossa fala respondeu a um pedido, o «ok» merece resposta (a regra do Kommo)', () => {
+  assert.equal(conversaJaAcabou(conversa(['ele', 'vou ver qual dia posso'], ['eu', DESPEDIDA], ['ele', 'Tá bem'])), false);
+  // os exemplos do sênior (11/12): oferta sem «?» depois de um pedido
+  assert.equal(conversaJaAcabou(conversa(['ele', 'quero marcar'], ['eu', 'Posso deixar reservado quinta às 10h pra você. Fico no aguardo 😊'], ['ele', 'Ok'])), false);
+  assert.equal(conversaJaAcabou(conversa(['ele', 'tem vaga essa semana'], ['eu', 'Separei quinta às 10h. Quando puder me avisa se fica bom 😊'], ['ele', 'Tá ótimo'])), false);
+  assert.equal(conversaJaAcabou(conversa(['ele', 'amanhã cedo dá'], ['eu', 'Consigo encaixar você amanhã às 9h. Fico à disposição'], ['ele', 'Beleza'])), false);
+});
+
+test('conversaJaAcabou: o «sim» de antes respondia a uma pergunta nossa — a fala seguinte é continuação, não despedida', () => {
+  assert.equal(conversaJaAcabou(conversa(['ele', 'oi'], ['eu', 'Quer que eu veja os horários pra você?'], ['ele', 'Sim'], ['eu', 'Posso deixar reservado pra você. Fico no aguardo'], ['ele', 'Ok'])), false);
+  // a muleta «Combinado?» no fim não conta como pergunta (é o caso da caixa 10), mas uma pergunta antes dela conta
+  assert.equal(conversaJaAcabou(conversa(['ele', 'oi'], ['eu', 'Quer quinta às 10h? Combinado?'], ['ele', 'Sim'], ['eu', DESPEDIDA], ['ele', 'Ok'])), false);
+});
+
+test('conversaJaAcabou: a nossa fala tinha pergunta ou oferecia horário — o «tá bem» é resposta', () => {
+  assert.equal(conversaJaAcabou(conversa(['eu', RECADO], ['ele', 'Obrigada'], ['eu', 'Fico no aguardo! Quer que eu já reserve sexta às 10h?'], ['ele', 'Tá bem'])), false);
+  assert.equal(conversaJaAcabou(conversa(['eu', RECADO], ['ele', 'Obrigada'], ['eu', 'Por nada! Tenho sexta às 10h livre também. Fico no aguardo'], ['ele', 'Tá bem'])), false);
+  // a pergunta pode estar em qualquer fala do nosso bloco
+  assert.equal(conversaJaAcabou(conversa(['eu', RECADO], ['ele', 'Obrigada'], ['eu', 'Consegue vir quinta?'], ['eu', 'Qualquer dúvida estou à disposição'], ['ele', 'Tá bem'])), false);
+});
+
+test('conversaJaAcabou: o turno atual não é só concordar — anexo, conteúdo, pergunta, cumprimento, «não», «sim»', () => {
+  for (const dele of [null, 'Tá bem, e quanto fica no cartão?', 'Bom dia', 'Oi', 'Não', 'Sim', 'isso', 'Tá bem, amanhã eu mando o comprovante']) {
+    assert.equal(conversaJaAcabou(conversa(['eu', RECADO], ['ele', 'Ok obrigada'], ['eu', DESPEDIDA], ['ele', dele])), false, String(dele));
+  }
+  // anexo no turno de antes também desliga
+  assert.equal(conversaJaAcabou(conversa(['ele', null], ['eu', DESPEDIDA], ['ele', 'Tá bem'])), false);
+});
+
+test('conversaJaAcabou: passou de 15 min da nossa despedida, ou faltam partes da conversa → responde', () => {
+  const c = conversa(['eu', RECADO], ['ele', 'Ok obrigada'], ['eu', DESPEDIDA], ['ele', 'Tá bem']);
+  c[3]!.em = new Date(c[2]!.em.getTime() + JANELA_ENCERRAMENTO_MS + 60_000);
+  assert.equal(conversaJaAcabou(c), false);
+  assert.equal(conversaJaAcabou(conversa(['eu', DESPEDIDA], ['ele', 'Tá bem'])), false, 'sem turno do paciente antes');
+  assert.equal(conversaJaAcabou(conversa(['ele', 'Ok obrigada'], ['eu', DESPEDIDA], ['ele', 'Tá bem'])), false, 'sem fala nossa antes do turno anterior: a conversa está começando');
+  assert.equal(conversaJaAcabou(conversa(['eu', RECADO], ['ele', 'Ok obrigada'], ['eu', DESPEDIDA])), false, 'a última é nossa');
+  assert.equal(conversaJaAcabou([]), false);
+});
+
+test('conversaJaAcabou: fala do paciente sem texto (visualização única, enquete, «só no celular») ou fala da equipe no nosso bloco → responde (sênior, 5ª revisão)', () => {
+  assert.equal(conversaJaAcabou(conversa(['eu', RECADO], ['ele', 'Ok obrigada'], ['eu', DESPEDIDA], ['ele', 'Tá bem'], ['ele', ''])), false);
+  const c = conversa(['eu', RECADO], ['ele', 'Ok obrigada'], ['eu', 'Vou pedir pra doutora te mandar as orientações e te aviso'], ['ele', 'Tá bem']);
+  assert.equal(conversaJaAcabou(c), true, 'da Sofia: cala');
+  c[2]!.daEquipe = true;
+  assert.equal(conversaJaAcabou(c), false, 'da equipe: responde');
+});
+
+test('conversaJaAcabou: fora de ordem no tempo, ordena antes', () => {
+  assert.equal(conversaJaAcabou(conversa(['eu', RECADO], ['ele', 'Ok obrigada'], ['eu', DESPEDIDA], ['ele', 'Tá bem']).reverse()), true);
+});
+
+test('«Tá bem», «está bem», «ótimo» NÃO entram no vocabulário global (vazariam para o «concordou» do grafo e para os alertas de sem resposta)', () => {
+  for (const t of ['Tá bem', 'Está bem', 'Ótimo']) assert.equal(ehEncerramento(t), false, t);
+});
+
+test('semPerguntaMuletaNoFim: só a muleta inteira no fim, depois de ponto/exclamação/quebra/emoji', () => {
+  assert.equal(semPerguntaMuletaNoFim('Sem problema! Me avisa que eu vejo os horários. Combinado?'), 'Sem problema! Me avisa que eu vejo os horários. Combinado!');
+  assert.equal(semPerguntaMuletaNoFim('Me avisa quando decidir 😊 Fechado? 🙏'), 'Me avisa quando decidir 😊 Fechado! 🙏');
+  assert.equal(semPerguntaMuletaNoFim('Fico no aguardo!\nBeleza?'), 'Fico no aguardo!\nBeleza!');
+  // fica como está
+  for (const t of [
+    'Te mando sexta os horários, ok?',
+    'Te mando o link do Pix amanhã cedo. Pode ser?',
+    'Fico no aguardo. Tudo bem?',
+    'Quer que eu reserve quinta às 10h?',
+    'Está tudo combinado?',
+    // «Certo?» e «Ok?» confirmam um dado (sênior, 11/12)
+    'Deixei anotado: Maria Silva. Certo?',
+    'Fico no aguardo!\nOk?',
+  ]) assert.equal(semPerguntaMuletaNoFim(t), t, t);
+});
+
+// sênior, 3ª revisão (11/12): travas de FORMA — a janela vale para a conversa encadeada, fala nossa sem texto e cumprimento desligam a regra
+test('conversaJaAcabou: a régua ou a equipe dias depois de uma despedida é conversa nova — o «tá bem» merece resposta', () => {
+  const dias = (c: FalaComHora[], k: number, d: number) => { for (let j = k; j < c.length; j++) c[j]!.em = new Date(c[j]!.em.getTime() + d * 86_400_000); return c; };
+  // a régua 4 dias depois oferece ver um horário, sem «?»
+  assert.equal(conversaJaAcabou(dias(conversa(['eu', RECADO], ['ele', 'Tá bom, obrigada'], ['eu', 'Por nada! Até mais'], ['eu', 'Oi! Passando para lembrar que posso ver um horário para você esta semana.'], ['ele', 'Tá bem']), 3, 4)), false);
+  // a equipe dias depois: «a doutora liberou um encaixe essa semana, posso te colocar»
+  assert.equal(conversaJaAcabou(dias(conversa(['eu', RECADO], ['ele', 'Obrigada'], ['eu', 'A doutora liberou um encaixe essa semana, posso te colocar'], ['ele', 'Tá bem']), 2, 3)), false);
+  // a nossa resposta veio muito depois do «obrigada» dele
+  assert.equal(conversaJaAcabou(dias(conversa(['eu', RECADO], ['ele', 'Obrigada'], ['eu', DESPEDIDA], ['ele', 'Tá bem']), 2, 1)), false);
+});
+
+test('conversaJaAcabou: fala nossa sem texto (áudio ou foto da equipe) pode ser proposta — a regra não vale', () => {
+  assert.equal(conversaJaAcabou(conversa(['eu', RECADO], ['ele', 'Obrigada'], ['eu', ''], ['ele', 'Tá bem'])), false);
+  assert.equal(conversaJaAcabou(conversa(['eu', RECADO], ['ele', 'Obrigada'], ['eu', null], ['ele', 'Tá bem'])), false);
+  assert.equal(conversaJaAcabou(conversa(['eu', ''], ['ele', 'Obrigada'], ['eu', DESPEDIDA], ['ele', 'Tá bem'])), false, 'no bloco de antes também');
+});
+
+test('conversaJaAcabou: cumprimento no turno de antes é começo de conversa, não fim', () => {
+  assert.equal(conversaJaAcabou(conversa(['eu', RECADO], ['ele', 'Bom dia'], ['eu', 'A avaliação custa R$ 150 e dura uma hora.'], ['ele', 'Tá bem'])), false);
+  assert.equal(conversaJaAcabou(conversa(['ele', 'Bom dia'], ['eu', 'A avaliação custa R$ 150 e dura uma hora.'], ['ele', 'Tá bem'])), false);
+});
+
+test('conversaJaAcabou: a fala de antes propunha horário (mesmo com a muleta «Combinado?») — o «sim, obrigada» foi aceite e o «ok» seguinte merece resposta', () => {
+  assert.equal(conversaJaAcabou(conversa(['eu', 'Posso deixar quinta às 10h com sinal de R$ 50. Combinado?'], ['ele', 'Sim, obrigada'], ['eu', 'Já já te mando a chave'], ['ele', 'Ok'])), false);
+  // limite: a proposta que o reconhecedor de oferta não enxerga («Quinta às 10h com sinal de R$ 50. Combinado?») ainda conta como recado
+});
+
+test('conversaJaAcabou: o nosso bloco tem número (hora por extenso, valor, data) — é proposta, o «ok» é resposta (sênior, 4ª revisão)', () => {
+  for (const nossa of ['Consegui! Separei quinta às 10 horas pra você', 'Tenho vaga às 9 da manhã', 'O sinal fica R$ 50. Fico no aguardo', 'Fica para o dia 18. Fico no aguardo']) {
+    assert.equal(conversaJaAcabou(conversa(['eu', 'O valor é R$ 350.'], ['ele', 'Ok'], ['eu', nossa], ['ele', 'Ok'])), false, nossa);
+  }
+});
+
+test('conversaJaAcabou: o nosso bloco fala de hora («Separei quinta às 10h…», «Te espero quinta às 10h») — o «tá bem» é resposta', () => {
+  assert.equal(conversaJaAcabou(conversa(['eu', RECADO], ['ele', 'Obrigada'], ['eu', 'Separei quinta às 10h. Fico no aguardo'], ['ele', 'Tá bem'])), false);
+  assert.equal(conversaJaAcabou(conversa(['eu', RECADO], ['ele', 'Obrigada'], ['eu', 'Por nada! Te espero quinta às 10h'], ['ele', 'Tá bem'])), false);
+  // a confirmação com hora no bloco de ANTES é o fecho normal: «obrigada» → despedida → «🙏» fica sem resposta
+  assert.equal(conversaJaAcabou(conversa(['eu', 'Consulta confirmada para quinta às 10h ✅'], ['ele', 'Obrigada'], ['eu', 'Por nada! Qualquer coisa é só me chamar'], ['ele', '🙏'])), true);
 });

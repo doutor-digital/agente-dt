@@ -59,6 +59,8 @@ import { ColetorDoContexto, gravarSemEsperar, registrarLeituraDoChatwoot, regist
 import { enxergarOPacienteNoChatwoot, FONTES_DO_ENXERGA, type ResultadoDoEnxerga } from './chatwoot-enxerga-paciente.js';
 import { combinadoPelaEquipe, consultaDosAtributos, consultasReaisDoPaciente, diaEHoraNoFuso, divergenciaDoCombinado, idsDaIntegracao, type ConsultaReal } from './chatwoot-horario-combinado.js';
 import { SpineService } from '../services/spine.service.js';
+import { conversaJaAcabou } from './encerramento.js';
+import { falaComHora, mensagensDaConversa } from './crm-demora/regras.js';
 import { avisarJoao } from './alerta-whatsapp.js';
 import { chaveDoAviso, textoDoAviso } from './aviso-de-agendamento.js';
 import { fusoDaUnidade } from './fuso.js';
@@ -884,7 +886,9 @@ export type Desfecho =
   | 'pausada-pela-unidade'
   | 'fora-do-horario'
   | 'preco-segurado'
-  | 'so-equipe';
+  | 'so-equipe'
+  // a Sofia já tinha se despedido e o paciente só concordou («tá bem», «ok, obrigada»): nada a dizer, sem modelo (lib/encerramento.ts)
+  | 'encerrada';
 
 /**
  * A «assinatura» das mensagens PÚBLICAS da conversa: quantas são e qual é a última (pelo id do Chatwoot; sem id, pelo texto).
@@ -921,7 +925,8 @@ export async function rodarSofia(m: MensagemDoPaciente, p: PortasDaIa, mem: Memo
     mem.emAndamento.delete(m.conversa);
     // robô ligado: a Sofia não respondeu o paciente nesta rodada → a equipe precisa ver a conversa em «Abertas». Vale também quando ela respondeu
     // PASSANDO a conversa (o recado da passagem saiu, desfecho «enviada»): quem atende dali em diante é a equipe, e a conversa não pode ficar em «Pendentes».
-    if (p.abrirParaEquipe && desfecho !== 'ocupada' && (desfecho !== 'enviada' || info.passouParaEquipe)) {
+    // `encerrada` também não abre: a conversa acabou bem (a Sofia se despediu e o paciente concordou), não há nada para a equipe responder
+    if (p.abrirParaEquipe && desfecho !== 'ocupada' && desfecho !== 'encerrada' && (desfecho !== 'enviada' || info.passouParaEquipe)) {
       await p.abrirParaEquipe(m.conversa).catch((err: unknown) => logger.warn({ err: String(err), conversa: m.conversa }, `${ID_IA}: não consegui abrir a conversa para a equipe`));
     }
     // a Sofia não vai mais responder nesta conversa (por ora): a etiqueta `sofia-atendendo` sai. Desfecho que ela vai tentar de novo
@@ -978,6 +983,8 @@ interface InfoDaRodada {
 }
 /** Desfechos que viram linha «não respondeu» no Registro (enviada já está em sofia_mensagem; ocupada é só uma nova tentativa). */
 export const DESFECHOS_DO_REGISTRO: ReadonlySet<Desfecho> = new Set<Desfecho>([
+  // a linha no Registro também é o que impede a «espera perdida» de achar a mensagem sem rodada e chamar a Sofia de novo
+  'encerrada',
   'nota',
   'sem-texto',
   'equipe-respondeu',
@@ -1056,6 +1063,19 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
     return 'sem-telefone';
   }
 
+  // A CONVERSA JÁ ACABOU (João, 11/12/2026: «a IA parece que não sabe finalizar uma conversa… sempre tem algo a falar»; caixa 10: «Sim, obrigada» → «Fico no aguardo então!» →
+  // «Tá bem» → «Combinado! Qualquer coisa…»): a regra do Kommo, pela forma da conversa (`conversaJaAcabou`, lib/encerramento.ts). A Sofia não responde — sem modelo, sem nota;
+  // a etiqueta `sofia-atendendo` fica (a próxima mensagem dele é atendida normalmente) e a conversa não abre para a equipe. Medido em 7 dias na conta 1: 3 casos, os 3
+  // respondidos de novo. As mensagens com hora e anexo vêm de `mensagensDaConversa` (a mesma leitura do alerta de demora): anexo de qualquer tipo no turno = a regra não vale.
+  // Os ids do conector vão junto (6ª revisão): numa conta em que a Sofia não é robô e fala por um usuário conector diferente do 2, sem eles a fala dela vira «equipe»
+  // (`daEquipe`) e a regra não vale aqui, mas vale no alerta e no Cérebro.
+  const integracao = new Set([...idsDaIntegracao(mensagens), ...mem.usuariosDaIntegracao]);
+  if (conversaJaAcabou(mensagensDaConversa(mensagens, integracao).filter((x) => x.papel !== 'passagem').map(falaComHora))) {
+    info.motivo = 'o paciente só concordou depois da despedida da Sofia';
+    logger.info({ conversa: m.conversa, unit: m.slug }, `${ID_IA}: a conversa já tinha acabado (o paciente só concordou) — a Sofia não responde`);
+    return 'encerrada';
+  }
+
   // cartão ATIVO no Kommo da unidade: quem atende é o Kommo (decisão 31). Se não deu para conferir, não responde (melhor calar que duplicar).
   // EXCEÇÃO por caixa (`CHATWOOT_KOMMO_NAO_ATENDE_CAIXAS`, nasce desligada): numa caixa que o Kommo não atende, o cartão aberto de lá não é «outra Sofia falando»
   // (a nota seria falsa e o lead de anúncio ficaria sem resposta); não consulta o cartão e a franquia vale no modo ESTRITO, como na unidade cortada.
@@ -1103,7 +1123,7 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
   }
 
   // a equipe já combinou horário na conversa e não bate com a agenda da franquia: a Sofia não afirma horário nenhum, passa para a equipe
-  const combinado = combinadoPelaEquipe(mensagens, new Set([...idsDaIntegracao(mensagens), ...mem.usuariosDaIntegracao]));
+  const combinado = combinadoPelaEquipe(mensagens, integracao);
   if (combinado) {
     const reais = await p.agendaReal(unit, lida).catch((err) => {
       logger.warn({ err: String(err), conversa: m.conversa }, `${ID_IA}: não consegui conferir a agenda para o horário combinado`);

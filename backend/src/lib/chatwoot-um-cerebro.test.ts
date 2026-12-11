@@ -230,6 +230,25 @@ test('linhasDaConversa: a Sofia (robô do CRM) e o conector são robôs; o eco d
   assert.deepEqual(linhasDaConversa(cruas, new Set([2]), false).map((l) => l.papel), ['paciente', 'sofia', 'robo', 'humano']);
 });
 
+// sênior, 4ª revisão da Sofia que sabe encerrar (11/12): o «Tá bem» que a Sofia deixou sem resposta (`encerrada`) não é «o paciente falou por último» — senão o Cérebro calaria
+// toda retomada da régua para sempre
+test('linhasDaConversa: o «Tá bem» depois da despedida da Sofia, com a conversa já acabada, conta como cortesia; com conteúdo, não', () => {
+  const t = (s: string) => Math.floor(new Date(s).getTime() / 1000);
+  const bot = { sender: { type: 'agent_bot', id: 1 } };
+  const conversa = (ultima: string) => [
+    { message_type: 1, private: false, created_at: t('2026-12-07T10:00:00Z'), content: 'Te mandei o endereço da clínica aqui em cima.', ...bot },
+    { message_type: 0, private: false, created_at: t('2026-12-07T10:01:00Z'), content: 'Ok obrigada' },
+    { message_type: 1, private: false, created_at: t('2026-12-07T10:02:00Z'), content: 'Fico no aguardo então! Qualquer coisa é só me chamar 😊', ...bot },
+    { message_type: 0, private: false, created_at: t('2026-12-07T10:03:00Z'), content: ultima },
+  ];
+  assert.equal(linhasDaConversa(conversa('Tá bem'), new Set(), false).at(-1)!.cortesia, true);
+  assert.equal(linhasDaConversa(conversa('Tá bem, e quanto fica no cartão?'), new Set(), false).at(-1)!.cortesia, undefined);
+  // a despedida foi da EQUIPE: o Cérebro concorda com o alerta de demora — não é cortesia (sênior, 5ª revisão)
+  const daEquipe = conversa('Tá bem');
+  daEquipe[2] = { ...daEquipe[2]!, sender: { type: 'user', id: 4 } } as (typeof daEquipe)[number];
+  assert.equal(linhasDaConversa(daEquipe, new Set([2]), false).at(-1)!.cortesia, undefined);
+});
+
 test('(d) divergência etapa × estado real: só registra, sem mexer em quem está em alta', () => {
   const agora = new Date('2026-12-07T15:00:00Z');
   const viva = [L('paciente', em(agora, -3 * H)), L('sofia', em(agora, -2 * H))];

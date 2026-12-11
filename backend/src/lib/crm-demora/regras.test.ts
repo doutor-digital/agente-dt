@@ -366,3 +366,30 @@ test('soEquipe: a espera ao paciente não aparece nem como «barrada» em prazo 
   assert.deepEqual(padrao.barrados.filter((b) => b.passo === 'espera'), [{ passo: 'espera', motivo: 'passou do prazo do aviso' }], 'sem soEquipe: barrada por prazo, como na main');
   assert.deepEqual(decisao([P(70)], 70, { soEquipe: false }), padrao);
 });
+
+// João, 11/12/2026: a Sofia agora fica calada quando a conversa já tinha acabado (`encerrada`, chatwoot-ia.ts; `conversaJaAcabou`, lib/encerramento.ts) — a equipe também não deve
+// resposta, senão o aviso «a Sofia travou» toca à toa
+test('esperaDaEquipe: «Ok obrigada» → despedida nossa → «Tá bem» não abre espera; com pedido antes, pergunta ou conteúdo, abre', () => {
+  const DESPEDIDA = (m: number) => ({ id: ++id, message_type: 1, private: false, content: 'Fico no aguardo então! Qualquer coisa é só me chamar aqui 😊', created_at: sec(m), sender: { id: 1, type: 'agent_bot', name: 'Sofia' } });
+  const RECADO = (m: number) => ({ id: ++id, message_type: 1, private: false, content: 'Te mandei o endereço da clínica aqui em cima.', created_at: sec(m), sender: { id: 1, type: 'agent_bot', name: 'Sofia' } });
+  assert.equal(espera([RECADO(45), P(40, 'Ok obrigada'), DESPEDIDA(30), P(25, 'Tá bem')]), null);
+  assert.equal(espera([RECADO(45), P(40, 'Sim\nObrigada'), DESPEDIDA(30), P(25, 'Tá bem'), P(24, '🙏')]), null, 'as duas do mesmo turno ficam sem espera');
+  // a regra do Kommo: antes da despedida ele pediu algo — a despedida respondeu a um pedido e o «tá bem» seguinte merece resposta
+  assert.equal(min(espera([P(40), DESPEDIDA(30), P(25, 'Tá bem')])?.desde), 25);
+  // «sim» é resposta: abre
+  assert.equal(min(espera([RECADO(45), P(40, 'Ok obrigada'), DESPEDIDA(30), P(25, 'Sim')])?.desde), 25);
+  // o BLOCO das nossas falas seguidas (como a Sofia lê): pergunta da equipe + despedida, e o «tá bem» é resposta à pergunta (sênior, 11/12)
+  const PERGUNTA_EQUIPE = (m: number) => ({ id: ++id, message_type: 1, private: false, content: 'Consegue vir quinta às 10h?', created_at: sec(m), sender: { id: 4, type: 'user', name: 'Cleia' } });
+  const DISPOSICAO = (m: number) => ({ id: ++id, message_type: 1, private: false, content: 'Qualquer dúvida estou à disposição', created_at: sec(m), sender: { id: 4, type: 'user', name: 'Cleia' } });
+  assert.equal(min(espera([RECADO(45), P(40, 'Ok obrigada'), PERGUNTA_EQUIPE(31), DISPOSICAO(30), P(25, 'Tá bem')])?.desde), 25);
+  // a despedida foi da EQUIPE: a regra não vale no alerta (a reclamação é sobre a IA) — a espera abre como sempre (sênior, 4ª revisão)
+  const EQUIPE_AVISA = (m: number) => ({ id: ++id, message_type: 1, private: false, content: 'Vou ver com a doutora e te aviso', created_at: sec(m), sender: { id: 4, type: 'user', name: 'Cleia' } });
+  const EQUIPE_RECADO = (m: number) => ({ id: ++id, message_type: 1, private: false, content: 'O exame fica pronto amanhã.', created_at: sec(m), sender: { id: 4, type: 'user', name: 'Cleia' } });
+  assert.equal(min(espera([EQUIPE_RECADO(45), P(40, 'Ok, obrigada'), EQUIPE_AVISA(30), P(25, 'Tá bem')])?.desde), 25);
+  // foto nossa com legenda: pode ser proposta, a regra não vale
+  const FOTO_LEGENDA = (m: number) => ({ id: ++id, message_type: 1, private: false, content: 'Fico no aguardo!', attachments: [{ id: 1, file_type: 'image' }], created_at: sec(m), sender: { id: 1, type: 'agent_bot', name: 'Sofia' } });
+  assert.equal(min(espera([RECADO(45), P(40, 'Ok obrigada'), FOTO_LEGENDA(30), P(25, 'Tá bem')])?.desde), 25);
+  // depois da despedida, conteúdo novo abre a espera (na mensagem com conteúdo)
+  assert.equal(min(espera([RECADO(45), P(40, 'Ok obrigada'), DESPEDIDA(30), P(25, 'Tá bem'), P(20, 'quanto custa no cartão?')])?.desde), 20);
+});
+

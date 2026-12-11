@@ -91,6 +91,7 @@ import {
   travaDoHorario,
 } from './horario-oferecido.js';
 import { empurraHorario, pacienteEncerrou, semEmpurrarHorario } from './paciente-encerrou.js';
+import { semPerguntaMuletaNoFim } from '../lib/encerramento.js';
 import { falaDoPacienteNoTurno, instrucaoSemObjecao, objecaoInventada, semASonda } from './objecao-inventada.js';
 import { aplicarConfirmacaoNaSaida, marcarConfirmacaoAplicada, mensagemPadronizadaDoTurno, modeloDaConfirmacao } from './confirmacao-padrao.js';
 import { adiouConfirmacao, confirmacaoAdiadaEstado, travarAgendamentoAdiado, type TurnoDaConfirmacao } from './confirmacao-adiada.js';
@@ -2190,6 +2191,17 @@ export async function buildAgentGraph(
         textoFinal = semEmpurrao;
         response.content = semEmpurrao;
         soltarDeclaracao();
+      }
+      // Ele encerrou: a resposta não termina com a muleta «Combinado?» — pede mais uma resposta e a conversa não acaba (vira «Combinado!»; «Pode ser?» e as outras perguntas ficam). lib/encerramento.ts
+      // Recado nosso (`respostaFixa`) não é reescrito.
+      if (encerrou && !respostaFixa && typeof textoFinal === 'string') {
+        const semMuleta = semPerguntaMuletaNoFim(textoFinal);
+        if (semMuleta !== textoFinal) {
+          await recorder.step({ kind: 'THINKING', title: '🤝 Paciente encerrou e a resposta terminava com «Combinado?» — virou afirmação', payload: { original: textoFinal, final: semMuleta } });
+          textoFinal = semMuleta;
+          response.content = semMuleta;
+          soltarDeclaracao();
+        }
       }
 
       // Chave `pix-depois-de-marcar` (chave Pix fixa): o aceite pelo que a Sofia ENVIA — a resposta final traz a chave Pix da unidade. Vale para o botão e

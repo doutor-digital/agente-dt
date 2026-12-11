@@ -1165,3 +1165,93 @@ test('aviso de agendamento em SECO: só o banco (uma linha em chatwoot_regua_dis
   // a gravação FALHOU de verdade: não devolve a linha como se tivesse gravado
   assert.equal(await registrarAvisoEmSeco({ slug: 'doutor-hernia-parauapebas', conversa: 12, data: '2026-11-18', hora: '09:00', caixa: null }, 'x', async () => { throw new Error('banco fora'); }), null);
 });
+
+// João, 11/12/2026: «a IA parece que não sabe finalizar uma conversa… sempre tem algo a falar» (caixa 10: «Sim, obrigada» → «Fico no aguardo então!» → «Tá bem» → «Combinado! Qualquer coisa…»)
+/** a conversa com hora (um minuto entre as mensagens): a regra lê a janela de 15 min pela hora das mensagens */
+const comHora = (...ms: Array<Record<string, unknown>>) => ms.map((x, k) => ({ ...x, created_at: 1_797_000_000 + k * 60 }));
+const BOT = { sender: { type: 'agent_bot', id: 9 } };
+const FICO_NO_AGUARDO = 'Fico no aguardo então! Se precisar de algo antes de decidir, é só me chamar aqui 😊';
+
+test('CONVERSA ACABOU: «Combinado?» → «Sim, obrigada» → despedida → «Tá bem»: não chama o modelo, não manda nada, não abre para a equipe, a etiqueta fica e o Registro anota', async () => {
+  const a = portas({
+    estado: 'ligado',
+    mensagens: comHora(
+      msg(0, 'vou ver qual dia posso'),
+      msg(1, 'Sem problema! Me avisa que eu vejo os horários. Combinado?', BOT),
+      msg(0, 'Sim\nObrigada'),
+      msg(1, FICO_NO_AGUARDO, BOT),
+      msg(0, 'Tá bem'),
+    ),
+  });
+  const abertas: number[] = [];
+  const eventos: Array<Record<string, unknown>> = [];
+  a.p.abrirParaEquipe = async (c) => void abertas.push(c);
+  a.p.registrarEvento = async (e) => void eventos.push(e as unknown as Record<string, unknown>);
+  assert.equal(await rodarSofia(M, a.p, novaMemoriaDaIa()), 'encerrada');
+  assert.equal(a.sofias.length, 0, 'o modelo não é chamado');
+  assert.equal(a.publicas.length, 0);
+  assert.equal(a.notas.length, 0);
+  assert.equal(a.kommo.length, 0, 'nem o Kommo é consultado');
+  assert.deepEqual(a.encerradas, [], 'a etiqueta sofia-atendendo fica');
+  assert.deepEqual(abertas, [], 'a conversa não abre para a equipe');
+  assert.ok(eventos.some((e) => e.tipo === 'decisao' && e.nome === 'encerrada'), 'uma linha no Registro (é ela que segura a «espera perdida»)');
+});
+
+test('CONVERSA ACABOU — a Sofia fala pelo usuário conector de outra conta (id ≠ 2, não é robô): conta como nossa, não como equipe, e a regra vale igual ao alerta (6ª revisão)', async () => {
+  const CONECTOR = { sender: { type: 'user', id: 37 } };
+  const mensagens = comHora(
+    msg(0, 'vou ver qual dia posso'),
+    msg(1, 'Sem problema! Me avisa que eu vejo os horários. Combinado?', CONECTOR),
+    msg(0, 'Sim\nObrigada'),
+    msg(1, FICO_NO_AGUARDO, CONECTOR),
+    msg(0, 'Tá bem'),
+  );
+  // achado pela nota privada da integração
+  const pelaNota = portas({ estado: 'ligado', mensagens: [{ message_type: 1, private: true, content: '🤖 Sofia respondeu', sender: { type: 'user', id: 37 }, created_at: 1_796_999_000 }, ...mensagens] });
+  assert.equal(await rodarSofia(M, pelaNota.p, novaMemoriaDaIa()), 'encerrada', 'id achado pela nota nossa');
+  assert.equal(pelaNota.sofias.length, 0);
+  // achado pela memória (envio anterior da integração)
+  const mem = novaMemoriaDaIa();
+  mem.usuariosDaIntegracao.add(37);
+  const pelaMemoria = portas({ estado: 'ligado', mensagens });
+  assert.equal(await rodarSofia(M, pelaMemoria.p, mem), 'encerrada', 'id achado pela memória');
+  // sem saber que 37 é a integração: é gente da equipe, a regra não vale e a Sofia lê (o recado da equipe pede resposta)
+  const desconhecido = portas({ estado: 'ligado', mensagens });
+  assert.notEqual(await rodarSofia(M, desconhecido.p, novaMemoriaDaIa()), 'encerrada', 'usuário desconhecido = equipe');
+});
+
+test('CONVERSA ACABOU — anexo no turno (foto, vídeo, documento ou figurinha com a legenda «Obrigada»): a regra não vale, a Sofia lê', async () => {
+  for (const file_type of ['image', 'video', 'file', 'sticker']) {
+    const anexo = msg(0, 'Obrigada', { attachments: [{ id: 1, file_type, data_url: 'https://exemplo.invalid/anexo' }] });
+    const a = portas({ estado: 'ligado', mensagens: comHora(msg(0, 'Ok obrigada'), msg(1, FICO_NO_AGUARDO, BOT), anexo) });
+    assert.notEqual(await rodarSofia(M, a.p, novaMemoriaDaIa()), 'encerrada', file_type);
+    assert.equal(a.sofias.length, 1, `a Sofia é chamada (${file_type})`);
+  }
+});
+
+test('CONVERSA ACABOU — contra-casos: o turno de antes tinha conteúdo, a nossa fala tinha pergunta ou horário, o paciente trouxe conteúdo/cumprimento/«não»/«sim» → a Sofia responde como sempre', async () => {
+  const casos: Array<[string, string, string]> = [
+    // a regra do Kommo: a nossa fala respondia a um pedido, não a uma despedida
+    ['Tá bom, vou ver com calma qual dia consigo', FICO_NO_AGUARDO, 'Tá bem'],
+    ['quero marcar', 'Posso deixar reservado quinta às 10h pra você. Fico no aguardo 😊', 'Ok'],
+    ['Obrigada', 'Fico no aguardo! Quer que eu já reserve sexta às 10h?', 'Tá bem'],
+    ['Obrigada', 'Por nada! Tenho sexta às 10h livre também. Fico no aguardo', 'Ótimo'],
+    ['Ok obrigada', FICO_NO_AGUARDO, 'Tá bem, e quanto fica no cartão?'],
+    ['Ok obrigada', FICO_NO_AGUARDO, 'Bom dia'],
+    ['Ok obrigada', FICO_NO_AGUARDO, 'Não'],
+    ['Ok obrigada', FICO_NO_AGUARDO, 'Sim'],
+  ];
+  for (const [antes, nossa, dele] of casos) {
+    const a = portas({ estado: 'ligado', mensagens: comHora(msg(0, antes), msg(1, nossa, BOT), msg(0, dele)) });
+    assert.equal(await rodarSofia(M, a.p, novaMemoriaDaIa()), 'enviada', `${antes} → ${nossa} → ${dele}`);
+    assert.equal(a.sofias.length, 1, `${antes} → ${nossa} → ${dele}`);
+  }
+});
+
+test('CONVERSA ACABOU — a despedida foi há mais de 15 min: o «tá bem» é conversa nova e a Sofia responde', async () => {
+  const ms = comHora(msg(0, 'Ok obrigada'), msg(1, FICO_NO_AGUARDO, BOT), msg(0, 'Tá bem'));
+  ms[2]!.created_at = (ms[1]!.created_at as number) + 16 * 60;
+  const a = portas({ estado: 'ligado', mensagens: ms });
+  assert.equal(await rodarSofia(M, a.p, novaMemoriaDaIa()), 'enviada');
+});
+

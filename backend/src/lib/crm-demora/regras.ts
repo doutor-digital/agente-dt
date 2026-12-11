@@ -18,6 +18,7 @@ import { ETIQUETA_HUMANO } from '../chatwoot-sofia.js';
 import { ETIQUETA_SOFIA_ATENDENDO, sofiaPodeAtender } from '../chatwoot-sofia-atendendo.js';
 import { ETIQUETA_SEM_FOLLOW_UP } from '../disparo/chatwoot/filtro.js';
 import { ehRespostaDeCortesia } from '../cortesia.js';
+import { conversaJaAcabou, type FalaComHora } from '../encerramento.js';
 import { dentroDaJanela, localParaUtc, type JanelaDeEnvio } from '../crm-tarefas/regras.js';
 import { partesNoFuso } from '../fuso.js';
 import type { ConversaLida } from '../chatwoot-porta.js';
@@ -49,6 +50,8 @@ export interface MensagemDaConversa {
   em: Date;
   /** só paciente: «ok, obrigada» sem anexo (não abre espera quando já houve resposta nossa antes) */
   cortesia?: boolean;
+  /** paciente (sem anexo) e as nossas falas públicas: o texto, só para conferir se a conversa já tinha acabado (`conversaJaAcabou`, lib/encerramento.ts); fica na memória, nunca é gravado */
+  texto?: string;
 }
 
 const atributos = (v: unknown): Record<string, unknown> => {
@@ -77,26 +80,31 @@ export function classificarMensagem(m: any, robos: ReadonlySet<number> = new Set
   if (tipo === 0) {
     const texto = typeof m?.content === 'string' ? m.content.trim() : '';
     const anexos = Array.isArray(m?.attachments) && m.attachments.length > 0;
-    return { papel: 'paciente', em, cortesia: !anexos && texto !== '' && ehRespostaDeCortesia(texto) };
+    return { papel: 'paciente', em, cortesia: !anexos && texto !== '' && ehRespostaDeCortesia(texto), ...(anexos ? {} : { texto }) };
   }
   if (tipo !== 1 && tipo !== 3) return null;
   if (ehMensagemDeEspera(m)) return null;
-  if (tipo === 3) return { papel: 'robo', em };
+  // foto/PDF nosso com legenda pode ser proposta: sem texto para a regra da conversa acabada (`conversaJaAcabou` não vale com fala nossa sem texto)
+  const nosso = typeof m?.content === 'string' && !(Array.isArray(m?.attachments) && m.attachments.length > 0) ? m.content : '';
+  if (tipo === 3) return { papel: 'robo', em, texto: nosso };
   const eco = atributos(m?.content_attributes).external_echo;
-  if (eco === true || eco === 'true') return { papel: 'humano', em };
+  if (eco === true || eco === 'true') return { papel: 'humano', em, texto: nosso };
   const tipoDoRemetente = String(m?.sender?.type ?? m?.sender_type ?? '').toLowerCase().replace(/[^a-z]/g, '');
-  if (tipoDoRemetente === 'agentbot') return { papel: 'sofia', em };
+  if (tipoDoRemetente === 'agentbot') return { papel: 'sofia', em, texto: nosso };
   const id = Number(m?.sender?.id ?? m?.sender_id);
   // o conector (régua, tarefas, disparos) é o usuário 2 na conta 1; numa clínica de conta própria é outro id (`robos` traz o da conta)
   if (tipoDoRemetente === 'user' && (id === USUARIO_ROBO || robos.has(id))) {
     // Sofia SEM o robô do CRM (sem CHATWOOT_SOFIA_COMO_BOT/token da conta) fala pelo MESMO usuário da régua: a fala em texto livre dele é da Sofia (resposta ao paciente);
     // só o modelo aprovado (template_params) é certamente da régua/tarefas
     const modelo = !!atributos(m?.additional_attributes).template_params;
-    return { papel: conectorEhSofia && !modelo ? 'sofia' : 'robo', em };
+    return { papel: conectorEhSofia && !modelo ? 'sofia' : 'robo', em, texto: nosso };
   }
   // usuário do CRM (inclusive o «📱 Celular da unidade» da caixa Evolution) ou remetente desconhecido: gente
-  return { papel: 'humano', em };
+  return { papel: 'humano', em, texto: nosso };
 }
+
+/** a mensagem classificada → a fala que `conversaJaAcabou` lê (a Sofia, o alerta de demora e o Cérebro usam esta mesma conversão) */
+export const falaComHora = (m: MensagemDaConversa): FalaComHora => ({ nossa: m.papel !== 'paciente', texto: m.texto, em: m.em, ...(m.papel === 'humano' ? { daEquipe: true } : {}) });
 
 export const mensagensDaConversa = (cruas: unknown[], robos: ReadonlySet<number> = new Set(), conectorEhSofia = false): MensagemDaConversa[] =>
   cruas.map((m) => classificarMensagem(m, robos, conectorEhSofia)).filter((m): m is MensagemDaConversa => m !== null);
@@ -131,6 +139,11 @@ export function esperaDaEquipe(mensagens: readonly MensagemDaConversa[], o: { es
     // «ok, obrigada» depois de uma resposta nossa (de gente, da Sofia ou da régua) não é o paciente esperando
     const jaRespondemos = ordem.some((m) => (m.papel === 'humano' || m.papel === 'sofia' || m.papel === 'robo') && m.em.getTime() < p.em.getTime());
     if (p.cortesia && jaRespondemos) continue;
+    // a conversa já tinha acabado e ele só concordou de novo («Sim, obrigada» → «Fico no aguardo!» → «Tá bem»): a Sofia não responde (`encerrada`, chatwoot-ia.ts) e a equipe
+    // não deve nada. A mesma regra da Sofia, sobre a conversa até esta mensagem (as do mesmo turno juntas, como ela lê). SÓ quando a despedida não teve fala da EQUIPE: a
+    // reclamação é sobre a IA; «Vou ver com a doutora e te aviso» → «Tá bem» continua abrindo espera, como sempre (sênior, 4ª revisão)
+    const ate = ordem.filter((m) => m.em.getTime() <= p.em.getTime() && m.papel !== 'passagem');
+    if (conversaJaAcabou(ate.map(falaComHora))) continue;
     return { desde: p.em, ultimaDoPaciente, pelaPassagem: false };
   }
   return null;
