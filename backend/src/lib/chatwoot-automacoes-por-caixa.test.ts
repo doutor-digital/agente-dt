@@ -181,7 +181,7 @@ test('anúncio/origem (referral do Kapso) na caixa 10 só com chatwoot-origem na
 
 // ── os workers que varrem caixas ───────────────────────────────────────────────────────────────
 
-test('o CAPI e a agenda varrem as caixas do mapa: a 10 (só Sofia) não é varrida; a 3 continua', async () => {
+test('o CAPI e a agenda varrem as caixas do mapa: a 10 (só Sofia) não é varrida; a 3 continua; a 10 entra na agenda quando a lista dela cita `chatwoot-agenda`', async () => {
   const { criarContextoChatwoot, contaChatwootDoAmbiente } = await import('../mcp-remoto/chatwoot.js');
   const { _semearParaTeste, _esquecerOBancoParaTeste } = await import('./automacoes-estado.js');
   const { varrerCapi } = await import('./chatwoot-capi.js');
@@ -208,6 +208,19 @@ test('o CAPI e a agenda varrem as caixas do mapa: a 10 (só Sofia) não é varri
     await varrerAgenda(ctx, (async (_c: unknown, caixa: number) => void caixasAgenda.push(caixa)) as never, { ...ENV, CHATWOOT_AGENDA_SLUGS: SLUG });
     assert.deepEqual(caixasCapi.sort((a, b) => a - b), [3, 10]);
     assert.deepEqual(caixasAgenda.sort((a, b) => a - b), [2, 3]);
+    // com a agenda listada (11/12/2026, o 0153: o cartão ficava sem data e hora da consulta marcada na franquia), a 10 entra na agenda — e o CAPI volta a não vê-la
+    aplicarConfigs([comLista([...SO_SOFIA, 'chatwoot-agenda'])]);
+    caixasCapi.length = 0;
+    caixasAgenda.length = 0;
+    await varrerCapi(ctx, { armazem: {} as never, meta: {} as never, tokens: new Map(), e: ENV, ciclo: (async (_d: unknown, caixa: number) => void caixasCapi.push(caixa)) as never });
+    await varrerAgenda(ctx, (async (_c: unknown, caixa: number) => void caixasAgenda.push(caixa)) as never, { ...ENV, CHATWOOT_AGENDA_SLUGS: SLUG });
+    assert.deepEqual(caixasCapi, [3]);
+    assert.deepEqual(caixasAgenda.sort((a, b) => a - b), [2, 3, 10]);
+    // a agenda desligada na unidade: nenhuma caixa, nem a que lista
+    caixasAgenda.length = 0;
+    _semearParaTeste([{ slug: SLUG, automacao: 'chatwoot-agenda', estado: 'desligado' }]);
+    await varrerAgenda(ctx, (async (_c: unknown, caixa: number) => void caixasAgenda.push(caixa)) as never, ENV);
+    assert.deepEqual(caixasAgenda, []);
   } finally {
     _esquecerOBancoParaTeste();
   }
@@ -224,7 +237,6 @@ const CONFERIDOS = [
   // fora da caixa com lista (os mapas não a trazem): workers e robôs
   'lib/caixa-vigia-envio.ts', // aviso de envio parado
   'lib/caixa-vigia.ts', // vigia
-  'lib/chatwoot-agenda.ts', // agenda
   'lib/chatwoot-capi.ts', // CAPI: CAIXAS_CAPI só traz a caixa com lista se `chatwoot-capi` está nela
   'lib/chatwoot-convite-whatsapp.ts', // convite ao WhatsApp / origem do texto pronto
   'lib/chatwoot-etiquetas.ts', // botão «Perdido»
@@ -248,6 +260,7 @@ const CONFERIDOS = [
   'controllers/tarefas.controller.ts',
   // pontos de entrada que PEDEM a lista (a Sofia e o que a acompanha)
   'lib/chatwoot-ia.ts', // caixasDaAutomacao / automacaoNaCaixa; o formulário segue nos mapas (não é a Sofia)
+  // (a agenda, lib/chatwoot-agenda.ts, saiu da lista em 11/12/2026: varre `caixasDaAutomacao('chatwoot-agenda')` e não lê mais os mapas)
   'lib/kapso-referral.ts', // o webhook passa caixasCloudDaAutomacao('chatwoot-origem')
   // scripts de manutenção rodados à mão
   'scripts/preencher-campos-crm.ts',
