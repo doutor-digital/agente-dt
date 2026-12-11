@@ -5,8 +5,9 @@
  *  2. ESQUELETO enquanto a tela carrega: blocos animados na lista vazia carregando e nas mensagens quando se troca de conversa (some em até 2,5 s ou assim que as mensagens chegam).
  *  3. JANELA DE 24 H, só no WhatsApp oficial: um selinho em cima da caixa de resposta («Janela aberta · fecha em 5 h», âmbar com menos de 4 h, vermelho «Janela fechada · só modelo aprovado»).
  *  4. TRILHA DA ETAPA: 5 tracinhos de 3 px EMBAIXO do botão «Etapa» (largura do botão menos 20 px); clicar abre o menu «Etapa». Perdido, Frio e Resgate apagam os tracinhos. Só com o botão «Etapa» à vista.
- *  5. DESFAZER: quando a etapa da conversa aberta muda e o modo ainda não mostrou o «Desfazer» (a barra única), ele aparece por 5 s e VOLTA A ETAPA DE ANTES de verdade, pelo caminho de desfazer do modo
- *     (`desfazerAtributos`: lê, troca, POST; sem etapa antes, APAGA a etapa em vez de inventar «Novo lead»). Só grava com o clique da pessoa. Quando a pessoa mudou a etapa pelo menu ou pelo guia a barra já está na tela: nada se repete;
+ *  5. DESFAZER: só para a mudança feita NESTA aba, por quem está na tela. O modo marca (`escritaNossa`: conversa, etapa nova e hora) no instante em que a escrita dá certo; sem marca, nada: a etapa que muda sozinha
+ *     (Sofia, agenda, robô, outro atendente) NUNCA oferece Desfazer, e o próprio desfazer também não (não passa pela marca). Quando a marca existe e o modo ainda não mostrou a barra única, o Desfazer aparece por 5 s e VOLTA A ETAPA DE ANTES de verdade, pelo caminho de desfazer do modo
+ *     (`desfazerAtributos`: lê, troca, POST; sem etapa antes, APAGA a etapa em vez de inventar «Novo lead»). Só grava com o clique da pessoa. Quando a pessoa mudou a etapa pelo menu a barra já está na tela: nada se repete;
  *     depois de um desfazer (do modo ou deste) a mesma troca não é oferecida de novo.
  *  6. ATALHOS: ↑ ↓ trocam de conversa, «/» abre a busca, «?» mostra a ajuda e Ctrl+K abre o menu rápido de ações (digitar filtra). Nada vale com a pessoa digitando, com menu ou janela aberta.
  *
@@ -103,10 +104,10 @@ export const LOGICA_EXTRAS_JS = String.raw`
 `;
 
 /**
- * A cola com o DOM. Entra no MESMO bloco do modo, por isso usa `loja()`, `conversa()`, `etapaAtual()`, `nomeDaEtapa()`, `etapaAberta()`, `mostrarDesfazer()`, `desfazerAtributos()` e as variáveis `desfBarra` e `desfeito`.
+ * A cola com o DOM. Entra no MESMO bloco do modo, por isso usa `loja()`, `conversa()`, `etapaAtual()`, `nomeDaEtapa()`, `etapaAberta()`, `mostrarDesfazer()`, `desfazerAtributos()` e as variáveis `desfBarra` e `escritaNossa` (a marca da última etapa gravada por esta aba).
  */
 export const GLUE_EXTRAS_JS = String.raw`
-  var exOuvindo = false, exMenu = null, exAjuda = null, exUlt = null, exMsgsT = 0, exRotaFim = null, exRotaTentou = false;
+  var exOuvindo = false, exMenu = null, exAjuda = null, exMsgsT = 0, exRotaFim = null, exRotaTentou = false;
   function exNo(tag, cls, txt){ var e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; }
   function exTira(e){ if (e && e.parentNode) e.parentNode.removeChild(e); }
   function exTiraTodos(sel){ var l = document.querySelectorAll(sel); for (var i = 0; i < l.length; i++) exTira(l[i]); }
@@ -191,15 +192,18 @@ export const GLUE_EXTRAS_JS = String.raw`
     var is = t.querySelectorAll('.p i'); for (i = 0; i < is.length; i++) is[i].className = st.fora ? '' : i < st.idx ? 'f' : i === st.idx ? 'a' : '';
     t.title = 'Etapa: ' + (e ? nomeDaEtapa(e) : 'Novo lead') + ' · clique para mudar'; t.setAttribute('aria-label', t.title);
   }
-  // 5) desfazer: a etapa mudou e a barra única do modo ainda não está na tela. Nunca oferece desfazer de um DESFAZER (o modo guarda em «desfeito» o que acabou de voltar),
-  // e quando não havia etapa antes o desfazer APAGA a etapa pelo mesmo caminho do modo (desfazerAtributos), em vez de inventar «Novo lead»
+  // 5) desfazer: SÓ a mudança que esta aba gravou. O modo guarda a marca na hora da escrita (conversa + etapa nova + horário); aqui só se confere se a marca bate com a tela.
+  // Etapa que muda sozinha (Sofia, agenda, robô, outro atendente) não tem marca: nunca oferece. O desfazer também não grava marca: nunca oferece outro desfazer.
+  // Quando não havia etapa antes o desfazer APAGA a etapa pelo mesmo caminho do modo (desfazerAtributos), em vez de inventar «Novo lead»
   function exDesfazer(){
-    var c = conversa(); if (!c || !c.id) { exUlt = null; return; }
-    var et = etapaAtual(c), antes = exUlt && exUlt.id === c.id && exUlt.et !== et ? exUlt.et : null;
-    exUlt = { id: c.id, et: et };
-    if (antes === null || (desfBarra && !desfBarra.hidden)) return;
-    if (desfeito && desfeito.id === c.id && Date.now() - desfeito.em < 30000 && desfeito.antes && Object.prototype.hasOwnProperty.call(desfeito.antes, 'etapa') && String(desfeito.antes.etapa || '') === et) { desfeito = null; return; }
-    var volta = {}; volta.etapa = antes === '' ? undefined : antes;
+    var c = conversa(); if (!c || !c.id) return;
+    var m = escritaNossa, et = etapaAtual(c);
+    if (!m || m.usada || m.id !== c.id) return;
+    if (Date.now() - m.em > 15000) { m.usada = true; return; } // marca velha: esquecida
+    if (m.etapa !== et) return; // a etapa já é outra (mudou de novo, ou voltou): não é mais a que a pessoa escolheu
+    m.usada = true; // cada escrita dá direito a UMA oferta, mesmo que a barra do modo esteja na tela agora
+    if (desfBarra && !desfBarra.hidden) return;
+    var volta = {}; volta.etapa = m.antes === '' ? undefined : m.antes;
     mostrarDesfazer('Etapa:', et ? nomeDaEtapa(et) : 'Sem etapa', function(){ desfazerAtributos(c.id, volta); }, 5);
   }
   // 6) atalhos de teclado e menu rápido (Ctrl+K)
@@ -268,7 +272,7 @@ export const GLUE_EXTRAS_JS = String.raw`
     if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); e.stopPropagation(); if (exMenu) exFecharMenu(); else exAbrirMenu(); return; }
     if (e.key === 'Escape' && exAjuda) { exAbrirAjuda(false); return; }
     if (exMenu || e.ctrlKey || e.metaKey || e.altKey || exDigitando(e.target)) return;
-    if (etapaAberta() || document.querySelector('#dd-anc-modal, #dd-org-pop, [data-fe-menu], [role=dialog][aria-modal=true]')) return;
+    if (etapaAberta() || document.querySelector('#dd-anc-modal, #dd-ln-pop, [data-fe-menu], [role=dialog][aria-modal=true]')) return;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); exAndar(e.key === 'ArrowDown' ? 1 : -1); }
     else if (e.key === '/') { e.preventDefault(); exBuscar(); }
     else if (e.key === '?') { e.preventDefault(); exAbrirAjuda(!exAjuda); }
@@ -285,7 +289,7 @@ export const GLUE_EXTRAS_JS = String.raw`
   }
   function exLimpar(){
     if (exOuvindo) document.removeEventListener('keydown', exTecla, true);
-    exOuvindo = false; exFecharMenu(); exAbrirAjuda(false); exEsqMsgs(false); exUlt = null;
+    exOuvindo = false; exFecharMenu(); exAbrirAjuda(false); exEsqMsgs(false);
     if (exRotaFim) { try { exRotaFim(); } catch (e) {} exRotaFim = null; } exRotaTentou = false;
     exTiraTodos('#dd-ex-esq-lista, .dd-ex-janela, .dd-ex-trilha');
     var l = document.querySelectorAll('[data-dd-ini]'); for (var i = 0; i < l.length; i++) l[i].removeAttribute('data-dd-ini');

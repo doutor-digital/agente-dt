@@ -4,7 +4,7 @@
  * Logo abaixo do cabeçalho da conversa (irmã de `.conversation-details-wrap > :first-child`): «Consulta hoje às 14:30 · categoria · [Confirmou] · em 2 h 10 min».
  * Só aparece quando `data_consulta` é hoje ou amanhã E a `situacao_consulta` NÃO é Atendido, Não compareceu, Desmarcado nem Remarcado.
  * Cores: verde = hoje; âmbar = a hora de hoje já passou. «Confirmou» / «Não confirmou» vem da situação. O tempo é recontado a cada passada (no máximo a cada 5 min de diferença).
- * Esconde o chip «📅 data» que o modo já põe embaixo do nome (`html:has(#dd-cs) [data-dd-wa-consulta]`), para a data não aparecer duas vezes.
+ * Esconde o chip «📅 data» que o modo já põe embaixo do nome (`html:has(#dd-cs) .conversation--header--actions [data-dd-wa-consulta]`, só o do cabeçalho), para a data não aparecer duas vezes.
  * Painel estreito (`html[data-dd-painel="estreito"]`, marca do PR 1): some a categoria e o tempo vira a forma curta («9h26»).
  *
  * Só LÊ os campos da conversa aberta (`chatComSobre`): nada é gravado, nenhuma rede. Uma faixa só: sobra de reaplicação é removida. Texto de dado só por `textContent`.
@@ -17,7 +17,7 @@ export const CSS_CONSULTA = `
 ${P} #dd-cs{flex:0 0 auto;display:flex;align-items:center;gap:10px;box-sizing:border-box;min-height:42px;padding:0 16px 0 46px;border-bottom:1px solid #e9edef;background:#fff ${ico('#54656f')} 18px center/18px no-repeat;color:#3b4a54;font-family:var(--dd-wa-fonte);font-size:13.5px;line-height:18px}
 ${P} #dd-cs[data-q="hoje"]{background-image:${ico('#00a884')};box-shadow:inset 3px 0 0 #00a884}
 ${P} #dd-cs[data-q="passou"]{background-image:${ico('#b7791f')};box-shadow:inset 3px 0 0 #e9a23b}
-${P}:has(#dd-cs) [data-dd-wa-consulta]{display:none!important}
+${P}:has(#dd-cs) .conversation--header--actions [data-dd-wa-consulta]{display:none!important}
 ${P} #dd-cs b{font-weight:600;color:#111b21}
 ${P} #dd-cs .cat{color:#667781}
 ${P} #dd-cs .sit{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:10px;background:#e7f8f2;color:#00664f;font-size:12px;font-weight:600}
@@ -37,14 +37,16 @@ ${P}[data-dd-painel="estreito"] #dd-cs .rel::after{content:attr(data-curto);font
  *  - classe(d): 'hoje' | 'passou' | 'amanha'; assinatura(id, d): muda quando é preciso refazer a faixa.
  */
 export const LOGICA_CONSULTA_JS = String.raw`
-  var FIM = ['Atendido', 'Não compareceu', 'Desmarcado', 'Remarcado'];
+  // compara sem acento e sem maiúscula: «não compareceu», «NAO COMPARECEU» e «Não compareceu» são a mesma coisa
+  function sem(t){ return String(t == null ? '' : t).toLowerCase().replace(/[áàâãä]/g, 'a').replace(/[éèêë]/g, 'e').replace(/[íìîï]/g, 'i').replace(/[óòôõö]/g, 'o').replace(/[úùûü]/g, 'u').replace(/ç/g, 'c').replace(/\s+/g, ' ').trim(); }
+  var FIM = ['Atendido', 'Não compareceu', 'Desmarcado', 'Remarcado'].map(sem);
   var SIT = { Confirmado: 'Confirmou', Agendado: 'Não confirmou' };
   function pad2(n){ return (n < 10 ? '0' : '') + n; }
   function iso(d){ return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
   function dados(a, agora, norm){
     a = a || {};
     var dc = String(a.data_consulta || '').slice(0, 10); if (!dc) return null;
-    if (FIM.indexOf(a.situacao_consulta) >= 0) return null;
+    if (FIM.indexOf(sem(a.situacao_consulta)) >= 0) return null;
     var hoje = new Date(agora), am = new Date(agora); am.setDate(am.getDate() + 1);
     var qd = dc === iso(hoje) ? 'hoje' : dc === iso(am) ? 'amanhã' : null; if (!qd) return null;
     var hr = norm ? norm(a.hora_consulta) : ''; // «9h», «9h30», «09:30» e «9:30» chegam aqui como HH:MM (a função do CRM enxuto)

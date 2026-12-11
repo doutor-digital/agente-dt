@@ -69,7 +69,7 @@ export const LOGICA_PREVIA_JS = String.raw`
  * A cola com o DOM. Entra no MESMO bloco do modo, por isso usa `cwApi()` e `loja()`. Só lê.
  */
 export const GLUE_PREVIA_JS = String.raw`
-  var pvOuvindo = false, pvTimer = 0, pvLinha = null, pvCaixa = null, pvCache = {}, pvQtd = 0;
+  var pvOuvindo = false, pvTimer = 0, pvLinha = null, pvCaixa = null, pvCache = {}, pvQtd = 0, pvVoo = {};
   function pvNo(tag, cls, txt){ var e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; }
   function pvEsconder(){
     if (pvTimer) clearTimeout(pvTimer);
@@ -78,12 +78,15 @@ export const GLUE_PREVIA_JS = String.raw`
   // as mensagens da conversa, guardadas por 60 s (no máximo 40 conversas na memória)
   function pvMensagens(id){
     var c = pvCache[id]; if (c && Date.now() - c.t < 60000) return Promise.resolve(c.m);
-    return cwApi('GET', 'conversations/' + id + '/messages').then(function(r){
+    if (pvVoo[id]) return pvVoo[id]; // o mesmo pedido já está no ar: todo mundo espera o MESMO GET (passar o mouse por cima da mesma linha não dispara outro)
+    var p = cwApi('GET', 'conversations/' + id + '/messages').then(function(r){
       var m = r && Array.isArray(r.payload) ? r.payload : [];
+      delete pvVoo[id];
       if (pvQtd >= 40) { pvCache = {}; pvQtd = 0; }
       if (!pvCache[id]) pvQtd++;
       pvCache[id] = { t: Date.now(), m: m }; return m;
-    });
+    }, function(e){ delete pvVoo[id]; throw e; });
+    pvVoo[id] = p; return p;
   }
   function pvMostrar(linha){
     var h = linha.querySelector('h4'); if (!h) return;
@@ -124,7 +127,7 @@ export const GLUE_PREVIA_JS = String.raw`
   }
   function pvLimpar(){
     if (pvOuvindo) { document.removeEventListener('mouseover', pvSobre, true); document.removeEventListener('scroll', pvEsconder, true); document.removeEventListener('mousedown', pvEsconder, true); }
-    pvOuvindo = false; pvEsconder(); pvCache = {}; pvQtd = 0;
+    pvOuvindo = false; pvEsconder(); pvCache = {}; pvQtd = 0; pvVoo = {};
   }
 `;
 

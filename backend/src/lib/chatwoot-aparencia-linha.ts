@@ -60,6 +60,7 @@ export const GLUE_LINHA_JS = String.raw`
   }
   function lnAbrirAbas(b){
     if (lnPop) { lnFecharPop(); return; }
+    if (etapaAberta()) fecharEtapa(false); // o menu «Etapa» e este não ficam abertos juntos: abrir um fecha o outro
     lnPop = lnNo('div'); lnPop.id = 'dd-ln-pop'; lnPop.setAttribute('role', 'dialog'); lnPop.setAttribute('aria-label', 'Mostrar conversas');
     document.addEventListener('mousedown', lnFora, true); document.addEventListener('keydown', lnTecla, true); lnPopOuv = true;
     lnPop.appendChild(lnNo('div', 't', 'Mostrar conversas'));
@@ -82,6 +83,7 @@ export const GLUE_LINHA_JS = String.raw`
   }
   function lnAtualizar(){
     var fl = document.querySelector('[data-fe-barra]'), i;
+    if (lnPop && etapaAberta()) lnFecharPop(); // abriram o menu «Etapa» com este aberto: este fecha
     // «Todos N ▾»: o primeiro item da fileira; só existe com as abas nativas na tela
     var ats = document.querySelectorAll('.dd-ln-at');
     for (i = 0; i < ats.length; i++) if (ats[i] !== lnAt || !fl) lnTira(ats[i]);

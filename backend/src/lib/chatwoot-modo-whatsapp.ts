@@ -1475,7 +1475,7 @@ const MODO_JS = String.raw`(function(){
   ETAPA_GRUPOS.forEach(function(g){ g.itens.forEach(function(x){ ETAPAS.push(x); }); });
   function nomeDaEtapa(v){ for (var i = 0; i < ETAPAS.length; i++) if (ETAPAS[i].grava === v) return ETAPAS[i].rot; return v; }
   var etapaRaiz = null, etapaVista = 'menu', etapaChat = null, salvando = false, defsCw = null, defsEm = 0, defsPend = null, defsErro = false, sobre = {};
-  var desfBarra = null, desfTempo = null, desfFn = null, avisoNo = null, avisoTempo = null, desfeito = null;
+  var desfBarra = null, desfTempo = null, desfFn = null, avisoNo = null, avisoTempo = null, escritaNossa = null; // escritaNossa: a última ETAPA que ESTA aba gravou (conversa, etapa nova, etapa de antes, hora): é o que dá direito ao «Desfazer» dos extras
 
   function sessaoCw(){
     var m = document.cookie && document.cookie.match(/(?:^|; )cw_d_session_info=([^;]*)/); if (!m) return null;
@@ -1565,6 +1565,7 @@ const MODO_JS = String.raw`(function(){
       for (k in mudancas) if (Object.prototype.hasOwnProperty.call(mudancas, k)) { antes[k] = Object.prototype.hasOwnProperty.call(atual, k) ? atual[k] : undefined; novo[k] = mudancas[k]; }
       return cwApi('POST', 'conversations/' + id + '/custom_attributes', { custom_attributes: novo }).then(function(){
         salvando = false;
+        if (Object.prototype.hasOwnProperty.call(mudancas, 'etapa')) escritaNossa = { id: id, etapa: String(mudancas.etapa || ''), antes: String(antes.etapa || ''), em: Date.now(), usada: false };
         try { marcarSobre(id, mudancas); atualizarEtapa(); mostrarDesfazer(rotulo, valor, function(){ desfazerAtributos(id, antes); }); } catch (e) {}
         return true;
       });
@@ -1575,7 +1576,7 @@ const MODO_JS = String.raw`(function(){
       var novo = copiaAtributos(c), k;
       for (k in antes) if (Object.prototype.hasOwnProperty.call(antes, k)) { if (antes[k] === undefined) delete novo[k]; else novo[k] = antes[k]; }
       return cwApi('POST', 'conversations/' + id + '/custom_attributes', { custom_attributes: novo });
-    }).then(function(){ try { desfeito = { id: id, em: Date.now(), antes: antes }; marcarSobre(id, antes); atualizarEtapa(); mostrarAviso('Desfeito.'); } catch (e) {} }, function(){ try { mostrarAviso('Não consegui desfazer agora. Escolha a etapa de novo pelo botão «Etapa».'); } catch (x) {} });
+    }).then(function(){ try { marcarSobre(id, antes); atualizarEtapa(); mostrarAviso('Desfeito.'); } catch (e) {} }, function(){ try { mostrarAviso('Não consegui desfazer agora. Escolha a etapa de novo pelo botão «Etapa».'); } catch (x) {} });
   }
 
   function etapaAberta(){ var m = etapaRaiz && etapaRaiz.lastChild; return !!(m && !m.hidden); }
