@@ -9,3 +9,6 @@
 cpf 529.982.247-25   # exemplo clássico de validadores
 cpf 111.444.777-35   # exemplo clássico de validadores
 cpf 123.456.789-09   # sequência didática
+
+# Contato comercial da empresa, já divulgado ao público
+telefone 556391039464   # WhatsApp comercial da Doutor Digital, link de suporte da tela de login, pedido do João 11/12
