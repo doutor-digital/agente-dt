@@ -64,6 +64,7 @@ import { falaComHora, mensagensDaConversa } from './crm-demora/regras.js';
 import { avisarJoao } from './alerta-whatsapp.js';
 import { chaveDoAviso, textoDoAviso } from './aviso-de-agendamento.js';
 import { fusoDaUnidade } from './fuso.js';
+import { notasDaRodada } from './chatwoot-notas-da-equipe.js';
 import { hojeDaUnidade, resumoDaPassagem } from './chatwoot-resumo-passagem.js';
 import { diaDoTetoDaSofia } from './chatwoot-sofia-responde.js';
 import { ETAPAS_PROTEGIDAS, gravarEtapaDoResgate, motivoDeNaoResponder, passarParaEquipeNoChatwoot, rodarSofiaDoChatwoot, type Fala, type ModoDaSofia, type ResultadoDaSofia } from './chatwoot-sofia.js';
@@ -1226,6 +1227,23 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
   let contexto = await contextoPronto;
   // o bloco do «enxerga» soma-se ao do contexto do paciente (primeiro o dele, depois este)
   if (enxerga?.bloco) contexto = contexto ? `${contexto}\n\n${enxerga.bloco}` : enxerga.bloco;
+  // AS NOTAS DA EQUIPE (chatwoot-notas-da-equipe.ts): a nota privada que GENTE da equipe deixou («Lig. 16:10 nao atendeu - Bianca»). Sem chave: vale em toda unidade em que a Sofia do CRM responde.
+  // Procura nas mensagens que a rodada já leu (as do «enxerga», se ligado, incluem as páginas antigas); nunca lança; sem nota de gente nada muda no que o modelo recebe
+  const lidasParaAsNotas = enxerga?.mensagens ?? mensagens;
+  const notas = await notasDaRodada({
+    mensagens: lidasParaAsNotas,
+    integracao: mem.usuariosDaIntegracao,
+    integracaoPorPrefixo: idsDaIntegracao(lidasParaAsNotas),
+    ...(p.donoDoToken ? { dono: () => p.donoDoToken!() } : {}),
+    fuso: fusoDaUnidade(unit),
+    agora: p.agora?.() ?? new Date(),
+  });
+  coletor?.fonte('notas_da_equipe', notas.fonte);
+  if (notas.bloco) {
+    contexto = contexto ? `${contexto}\n\n${notas.bloco}` : notas.bloco;
+    // só números no log: o texto da nota nunca vai para o log
+    logger.info({ conversa: m.conversa, unit: m.slug, notas: notas.entraram, elegiveis: notas.elegiveis }, `${ID_IA}: notas da equipe entregues à Sofia`);
+  }
   const ultimaSaida = ultimaSaidaDaConversa(mensagens);
   const r = await p.sofia(unit, falas, { conversa: m.conversa, modo, lida, ...(contexto ? { contexto } : {}), ...(ultimaSaida ? { ultimaSaida } : {}), ...(coletor ? { coletor } : {}), ...(enxerga?.falasDoModelo ? { falasDoModelo: enxerga.falasDoModelo } : {}) });
   // grava sem esperar: falha vira aviso no log e o turno segue (só rodada em que a Sofia devolveu resposta, inclusive no seco; sem resposta não grava)
