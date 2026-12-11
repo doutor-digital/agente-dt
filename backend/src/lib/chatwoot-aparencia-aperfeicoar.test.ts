@@ -172,7 +172,7 @@ test('APERFEIÇOAR CSS risquinhos: entregue (18x12) e lido/enviado (14x12) mais 
 
 test('APERFEIÇOAR CSS quem escreveu: o selo de cima do balão some e a 1ª linha do balão leva ícone data: + texto (Sofia roxo, Robô cinza, equipe verde com o nome do atributo)', () => {
   assert.ok(regra('[data-dd-rotulo]::before{content:none!important')[0], 'o contêiner não desenha mais a pílula');
-  const base = regra('[data-ap-autor]::before{')[0]!; assert.ok(base.includes('order:-1!important') && base.includes('flex:0 0 100%!important') && base.includes('font-size:12.5px!important') && base.includes('font-weight:600!important'));
+  const base = regra('[data-ap-autor]::before{')[0]!; assert.ok(base.includes('order:-1!important') && base.includes('flex:0 0 auto!important') && base.includes('width:100%!important') && base.includes('max-width:100%!important') && base.includes('box-sizing:border-box!important') && !base.includes('flex:0 0 100%') && base.includes('font-size:12.5px!important') && base.includes('font-weight:600!important'));
   const sofia = regra('[data-ap-autor="sofia"]::before')[0]!; assert.ok(sofia.includes('content:url("data:image/svg+xml,') && sofia.includes('") " Sofia"') && sofia.includes('color:#7c3aed'));
   assert.ok(regra('[data-ap-autor="robo"]::before')[0]!.includes('" Robô · modelo automático"') && regra('[data-ap-autor="auto"]::before')[0]!.includes('" Robô · mensagem automática"'));
   const gente = regra('[data-ap-autor="gente"]::before')[0]!; assert.ok(gente.includes('attr(data-ap-nome)') && gente.includes('color:#1f7a55'));
