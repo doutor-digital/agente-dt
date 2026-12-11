@@ -630,14 +630,18 @@ test('SIMPLES: atendente (papel agent) ganha data-dd-wa-simples (menu só «Conv
   assert.equal(fora.attrs.has('data-dd-wa-simples'), false, 'conta fora da lista: nada');
 });
 
-test('CSS SIMPLES: menu do atendente só com «Conversas» e «Sofia» (pela estrutura, não pelo texto); gaveta esconde o marcado (salvo «Mostrar tudo»), apagar e mesclar SÓ na fileira do contato; Macros fica', () => {
+test('CSS SIMPLES: menu do atendente só com «Conversas» e «Sofia» (pela estrutura, não pelo texto); gaveta esconde o marcado (salvo «Mostrar tudo»), apagar e mesclar SÓ na fileira do contato; Macros SAI (11/12)', () => {
   assert.ok(CSS_MODO_WHATSAPP.includes('html[data-dd-wa]:not([data-dd-wa-tudo]) aside:has(~main) nav>ul>li:not(:has(.i-lucide-message-circle)):not([data-ia-menu]):not(:has([data-ia-menu])):not([data-relatorios-menu]):not(:has([data-relatorios-menu])){display:none!important}'));
   assert.ok(!CSS_MODO_WHATSAPP.includes('data-dd-wa-nome="Conversas"'), 'o menu não depende do texto «Conversas»');
   assert.ok(CSS_MODO_WHATSAPP.includes('html[data-dd-wa]:not([data-dd-wa-tudo]) [data-dd-wa-extra]{display:none!important}'));
   assert.ok(CSS_MODO_WHATSAPP.includes('div:has(>button .i-ph-chat-circle-dots)>button:has(.i-ph-trash)') && CSS_MODO_WHATSAPP.includes('div:has(>button .i-ph-chat-circle-dots)>button:has(.i-ph-arrows-merge)'), 'apagar e mesclar só na fileira do contato');
   assert.ok(!/\.conversation-details-wrap~div button:has\(\.i-ph-trash\)/.test(CSS_MODO_WHATSAPP), 'a lixeira das notas e de limpar campo fica');
-  for (const t of ['Atributos do contato', 'Anexos', 'Participantes da conversa', 'Time atribuído', 'Prioridade', 'Funil', 'Etapa do tratamento']) assert.ok(JS.includes("'" + t + "'"), t);
-  for (const fica of ['Macros', 'Notas do contato', 'Conversas anteriores', 'Etiquetas']) assert.ok(!JS.includes("'" + fica + "'"), 'fica na gaveta: ' + fica);
+  for (const t of ['Atributos do contato', 'Anexos', 'Participantes da conversa', 'Macros', 'Time atribuído', 'Prioridade', 'Funil', 'Etapa do tratamento']) assert.ok(JS.includes("'" + t + "'"), t);
+  // «Macros» (decisão do João, 11/12/2026): a sanfona sai junto das outras seções extras da gaveta, só na tela (nada é apagado), e volta com «Mostrar tudo (gestão)»
+  const secoes = new Function('return ' + /var SECOES_EXTRA = (\[[^\]]*\]);/.exec(JS)![1]!)() as string[];
+  assert.ok(secoes.includes('Macros'), 'a sanfona «Macros» é marcada como extra'); assert.deepEqual(secoes.slice(0, 3), ['Atributos do contato', 'Anexos', 'Participantes da conversa'], 'as outras seções seguem');
+  assert.ok(!/Macros FICA|«Macros» do painel do contato FICA/.test(JS), 'o comentário velho («Macros FICA», 12/11) saiu');
+  for (const fica of ['Notas do contato', 'Conversas anteriores', 'Etiquetas']) assert.ok(!JS.includes("'" + fica + "'"), 'fica na gaveta: ' + fica);
   assert.ok(JS.includes('velhas[v].removeAttribute(EXTRA)'), 'as marcas da gaveta são refeitas a cada passada (linha reaproveitada pelo Vue)');
   assert.ok(JS.includes("document.querySelectorAll('[data-dd-wa-ligar],[data-dd-wa-tudo-btn]')"), 'sair do modo tira os botões nossos da gaveta');
 });
@@ -2232,6 +2236,16 @@ test('PRÓXIMO PASSO c): consulta amanhã → [Confirmar] só coloca o texto na 
   botoesDoPasso(sem)[0]!.click();
   assert.equal(sem.execucoes.length, 0);
   assert.ok(avisoNo(sem).textContent.startsWith('Não achei a caixa'));
+});
+
+test('PRÓXIMO PASSO: a faixa de passos leva o TIPO do passo em data-dd-passo (a faixa «Consulta amanhã» lê «confirmar» para trazer o botão para dentro dela); o texto e o botão do passo seguem como eram', () => {
+  const T = Math.round(Date.now() / 1000), amanha = dtLocal(1), ontem = dtLocal(-2);
+  const tipo = (o: { msgs?: Msg[]; atributos: Record<string, unknown> }) => { const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens: o.msgs ?? [], area: true, aviso: TEXTO_SOFIA, nomeContato: 'Maria Souza', atributos: o.atributos }); rodar(JS, n); return { n, tipo: passoNo(n).getAttribute('data-dd-passo') }; };
+  const conf = tipo({ atributos: { etapa: 'Agendado', data_consulta: isoDe(amanha), hora_consulta: '11:00' } });
+  assert.equal(conf.tipo, 'confirmar'); assert.equal(textoDoLado(conf.n), 'Confirmar a consulta de amanhã às 11h | Confirmar', 'a linha e o botão continuam na faixa de passos (quem os esconde é o CSS, só com a faixa da consulta)');
+  assert.equal(tipo({ msgs: [{ id: 1, created_at: T - 30 * 60, message_type: 0 }], atributos: {} }).tipo, 'responder');
+  assert.equal(tipo({ atributos: { etapa: 'Agendado', data_consulta: isoDe(ontem), hora_consulta: '11:00' } }).tipo, 'veio');
+  assert.equal(tipo({ atributos: {} }).tipo, 'nada');
 });
 
 test('PRÓXIMO PASSO c): contato sem nome (ou com o telefone no lugar do nome) → o texto da caixa começa só com «Olá!»', () => {

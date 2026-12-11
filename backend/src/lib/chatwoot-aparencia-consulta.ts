@@ -5,6 +5,8 @@
  * Só aparece quando `data_consulta` é hoje ou amanhã E a `situacao_consulta` NÃO é Atendido, Não compareceu, Desmarcado nem Remarcado.
  * Cores: verde = hoje; âmbar = a hora de hoje já passou. «Confirmou» / «Não confirmou» vem da situação. O tempo é recontado a cada passada (no máximo a cada 5 min de diferença).
  * Esconde o chip «📅 data» que o modo já põe embaixo do nome (`html:has(#dd-cs) .conversation--header--actions [data-dd-wa-consulta]`, só o do cabeçalho), para a data não aparecer duas vezes.
+ * Passo «confirmar» (consulta de amanhã): a faixa de passos do modo (`[data-dd-passo="confirmar"]`) mostraria a MESMA informação; então o botão «Confirmar» mora aqui, à direita, e a linha repetida some da faixa de passos
+ * (`html:has(#dd-cs .dd-cs-conf)`: some SÓ quando o botão existe de fato aqui, senão a faixa de passos segue como era). O botão não tem lógica própria: clica o botão «Confirmar» da faixa de passos (a mesma ação: texto na caixa, nunca envia).
  * Painel estreito (`html[data-dd-painel="estreito"]`, marca do PR 1): some a categoria e o tempo vira a forma curta («9h26»).
  *
  * Só LÊ os campos da conversa aberta (`chatComSobre`): nada é gravado, nenhuma rede. Uma faixa só: sobra de reaplicação é removida. Texto de dado só por `textContent`.
@@ -14,7 +16,7 @@ const CAL = "<rect x='3' y='4' width='18' height='18' rx='2'/><path d='M16 2v4M8
 const ico = (cor: string) => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='${cor}' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>${CAL}</svg>`)}")`;
 
 export const CSS_CONSULTA = `
-${P} #dd-cs{flex:0 0 auto;display:flex;align-items:center;gap:10px;box-sizing:border-box;min-height:42px;padding:0 16px 0 46px;border-bottom:1px solid #e9edef;background:#fff ${ico('#54656f')} 18px center/18px no-repeat;color:#3b4a54;font-family:var(--dd-wa-fonte);font-size:13.5px;line-height:18px}
+${P} #dd-cs{flex:0 0 auto;display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;box-sizing:border-box;min-height:42px;padding:6px 16px 6px 46px;border-bottom:1px solid #e9edef;background:#fff ${ico('#54656f')} 18px center/18px no-repeat;color:#3b4a54;font-family:var(--dd-wa-fonte);font-size:13.5px;line-height:18px}
 ${P} #dd-cs[data-q="hoje"]{background-image:${ico('#00a884')};box-shadow:inset 3px 0 0 #00a884}
 ${P} #dd-cs[data-q="passou"]{background-image:${ico('#b7791f')};box-shadow:inset 3px 0 0 #e9a23b}
 ${P}:has(#dd-cs) .conversation--header--actions [data-dd-wa-consulta]{display:none!important}
@@ -25,6 +27,11 @@ ${P} #dd-cs .sit[data-s="Agendado"]{background:#f0f2f5;color:#54656f}
 ${P} #dd-cs .rel{margin-left:auto;color:#667781;font-size:12.5px;white-space:nowrap;font-variant-numeric:tabular-nums}
 ${P} #dd-cs[data-q="hoje"] .rel{color:#006b57;font-weight:600}
 ${P} #dd-cs[data-q="passou"] .rel{color:#8a5200;font-weight:600}
+${P} #dd-cs .dd-cs-conf{flex:none;margin-inline-start:auto;height:26px;padding:0 12px;border:1px solid var(--dd-wa-verde-texto,#00664f);border-radius:9999px;background:transparent;color:var(--dd-wa-verde-texto,#00664f);font:600 12.5px/1 var(--dd-wa-fonte);cursor:pointer;white-space:nowrap;box-shadow:none}
+${P} #dd-cs .dd-cs-conf:hover:not(:disabled){background:var(--dd-wa-verde-claro,#e7f8f2)}
+${P} #dd-cs .dd-cs-conf:focus-visible{outline:2px solid var(--dd-wa-foco,#00a884);outline-offset:2px}
+${P}:has(#dd-cs .dd-cs-conf) [data-dd-passo="confirmar"] .lado{display:none}
+${P}:has(#dd-cs .dd-cs-conf) [data-dd-passo="confirmar"]{flex:1 1 auto;min-width:auto}
 ${P}[data-dd-painel="estreito"] #dd-cs .cat{display:none}
 ${P}[data-dd-painel="estreito"] #dd-cs .rel{font-size:0}
 ${P}[data-dd-painel="estreito"] #dd-cs .rel::after{content:attr(data-curto);font-size:12.5px}
@@ -75,7 +82,8 @@ export const GLUE_CONSULTA_JS = String.raw`
     var c = conversa(), d = c && c.id ? LCS.dados(chatComSobre(c).custom_attributes, Date.now(), LOGICA.horaNormal) : null;
     var wrap = document.querySelector('.conversation-details-wrap'), cab = wrap && wrap.firstElementChild;
     if (!d || !cab) { csTirar(); return; }
-    var ass = LCS.assinatura(c.id, d), todas = document.querySelectorAll('#dd-cs'), banda = todas[0] || null, i;
+    var pcf = document.querySelector('[data-dd-passo="confirmar"]'); // o modo marca a faixa de passos com o tipo do passo; «confirmar» = consulta de amanhã a confirmar
+    var ass = LCS.assinatura(c.id, d) + '|' + (pcf ? 'c' : ''), todas = document.querySelectorAll('#dd-cs'), banda = todas[0] || null, i;
     for (i = 1; i < todas.length; i++) if (todas[i].parentNode) todas[i].parentNode.removeChild(todas[i]); // sobra de reaplicação: nunca duas faixas
     if (banda && banda.previousElementSibling === cab && ass === csAssin) return;
     if (banda && banda.parentNode) banda.parentNode.removeChild(banda);
@@ -84,6 +92,11 @@ export const GLUE_CONSULTA_JS = String.raw`
     banda.appendChild(tx);
     if (LCS.SIT[d.sit]) { var s = csNo('span', 'sit', LCS.SIT[d.sit]); s.setAttribute('data-s', d.sit); banda.appendChild(s); }
     if (d.min != null && d.qd === 'hoje') { var rr = csNo('span', 'rel', LCS.relativo(d.min)); rr.setAttribute('data-curto', LCS.curto(d.min)); banda.appendChild(rr); }
+    if (pcf) {
+      var bc = csNo('button', 'dd-cs-conf', 'Confirmar'); bc.type = 'button'; bc.setAttribute('title', 'Põe o texto de confirmação na caixa de resposta. Nada é enviado.');
+      bc.addEventListener('click', function(){ var o = document.querySelector('[data-dd-passo="confirmar"] button.acao'); if (o && !o.disabled) o.click(); }); // a MESMA ação do passo (agirPasso('confirmar')), sem copiar a regra
+      banda.appendChild(bc);
+    }
     if (cab.parentNode) cab.parentNode.insertBefore(banda, cab.nextSibling);
   }
   function csLimpar(){ csTirar(); }
