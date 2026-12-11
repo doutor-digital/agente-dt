@@ -47,7 +47,7 @@ ${L}{--u:calc(min(100vw,140.35vh)/800);--azul:${AZUL_LOGIN};--azul-esc:#006fd0;-
 ${L} body,${L} #app>div{background:#fff!important}
 ${L} #app *{font-family:"Hind","Segoe UI",Helvetica,Arial,sans-serif!important}
 ${L} main{position:relative!important;width:min(100vw,140.35vh)!important;height:min(71.25vw,100vh)!important;min-height:0!important;margin:calc((100vh - min(71.25vw,100vh))/2) auto 0!important;padding:0!important;background:transparent!important;display:block!important}
-${L} main > section:not(.bg-white){display:none!important}
+${L} main > section:not(.bg-white):has(> img){display:none!important}
 ${L} .dd-formas{position:fixed;left:calc((100vw - min(100vw,140.35vh))/2);top:calc((100vh - min(71.25vw,100vh))/2);width:min(100vw,140.35vh);height:min(71.25vw,100vh);overflow:visible;pointer-events:none;z-index:0}
 ${L} .dd-formas .f{fill:var(--azul);filter:drop-shadow(0 0 calc(var(--u)*6) rgba(0,119,242,.45));transform-box:fill-box;transform-origin:center}
 ${L} .dd-formas .circ{animation:dd-entra .9s cubic-bezier(.2,.8,.2,1) both,dd-boia1 9s ease-in-out 1s infinite}
@@ -121,7 +121,7 @@ ${L} .dd-login-ajuda a:hover{text-decoration:underline}
 @media (max-width:760px),(max-aspect-ratio:1/1){
 ${L}{--u:calc(min(100vw,480px)/290)}
 ${L} .dd-ia-balao{left:50%;top:auto;bottom:calc(100% + 2px);translate:-50% 0;max-width:min(230px,calc(100vw - 32px));border-radius:14px;transform-origin:50% 100%}
-${L} main{width:100%!important;height:auto!important;min-height:100vh!important;margin:0!important;padding:16vh 16px 18vh!important}
+${L} main{width:100%!important;height:auto!important;min-height:100vh!important;margin:0!important;padding:max(16vh,150px) 16px 18vh!important}
 ${L} .dd-formas{left:0;top:0;width:100vw;height:71.25vw}
 ${L} .dd-formas .tri-dir,${L} .dd-formas text,${L} .dd-formas .selo{display:none}
 ${L} main > section.bg-white{position:relative!important;left:auto!important;top:auto!important;width:100%!important;max-width:420px!important;margin:0 auto!important;min-height:0}
@@ -178,7 +178,11 @@ const TELA_LOGIN_JS = String.raw`(function(){
   var estado = null; // só existe enquanto a tela de login está montada
 
   function naLogin(){ return /^\/app\/login\/?$/.test(location.pathname); }
-  function em(ms, f){ var e = estado; if (!e) return 0; var t = setTimeout(function(){ if (estado === e) f(); }, ms); e.timers.push(t); return t; }
+  function em(ms, f){
+    var e = estado; if (!e) return 0;
+    var t = setTimeout(function(){ var i = e.timers.indexOf(t); if (i >= 0) e.timers.splice(i, 1); if (estado === e) f(); }, ms);
+    e.timers.push(t); return t;
+  }
   function ouvir(ev, f){ document.addEventListener(ev, f, true); estado.ouvintes.push([ev, f]); }
   function novo(pai, antes, tag, classe){ var n = document.createElement(tag); n.className = classe; if (antes) pai.insertBefore(n, antes); else pai.appendChild(n); estado.criados.push(n); return n; }
   function filho(pai, tag){ var c = pai.children || []; for (var i = 0; i < c.length; i++) if (c[i].tagName === tag) return c[i]; return null; }
@@ -213,6 +217,7 @@ const TELA_LOGIN_JS = String.raw`(function(){
   function tapar(sim){ var ia = estado && estado.ia; if (!ia) return; if (sim) ia.classList.add('tapa'); else { ia.classList.remove('tapa'); ia.classList.remove('espia'); } }
   function piscar(){
     if (!estado || estado.parado) return;
+    estado.piscando = true;
     em(2600 + Math.random() * 2600, function(){
       var ia = estado.ia;
       if (ia && !ia.classList.contains('tapa') && !ia.classList.contains('feliz')) { ia.classList.add('pisca'); em(130, function(){ if (estado.ia) estado.ia.classList.remove('pisca'); }); }
@@ -263,19 +268,26 @@ const TELA_LOGIN_JS = String.raw`(function(){
     // lembrar o e-mail: SÓ o e-mail, e só com a caixinha marcada; nada da senha passa por aqui
     try {
       var caixa = form.querySelector('.dd-lembrar input'), email = campos(form).email;
-      if (caixa && caixa.checked && email && String(email.value).indexOf('@') > 0) { localStorage.setItem(CHAVE, String(email.value).replace(/^\s+|\s+$/g, '')); localStorage.removeItem(CHAVE_OFF); }
+      if (caixa && caixa.checked && email && emailValido(email.value)) { localStorage.setItem(CHAVE, String(email.value).replace(/^\s+|\s+$/g, '')); localStorage.removeItem(CHAVE_OFF); }
       else if (caixa && !caixa.checked) { localStorage.removeItem(CHAVE); localStorage.setItem(CHAVE_OFF, '1'); }
     } catch (e) {}
     tapar(false); olhar(0, -2); humor('feliz'); falar('entrando');
-    // a detecção de erro é por TEMPO: se a tela de login segue aí 3,5 s depois do envio, a IA fica triste (o desmonte cancela este timer se a rota mudar)
+    // a detecção de erro é por TEMPO + o estado da tela: 3,5 s depois do envio, se o login segue aí (mesma rota, os dois campos, e o botão «Entrar» livre
+    // de novo = o servidor já respondeu), a IA fica triste. Botão ainda travado = o servidor demora: espera mais (até ~12 s). O desmonte cancela tudo.
     clearTimeout(estado.esperaErro);
-    estado.esperaErro = em(3500, function(){ if (naLogin() && document.querySelector('main form')) { humor('triste'); falar('erro'); } });
+    estado.esperaErro = em(3500, function(){ conferirErro(0); });
+  }
+  function conferirErro(tentativa){
+    var form = naLogin() && document.querySelector('main form'), c = form && campos(form), botao = form && filho(form, 'BUTTON');
+    if (!form || !c.email || !c.senha) return; // a tela mudou (outro passo, outra rota): não é senha errada
+    if (botao && botao.disabled && tentativa < 6) { estado.esperaErro = em(1500, function(){ conferirErro(tentativa + 1); }); return; }
+    humor('triste'); falar('erro');
   }
 
   // ---------- montar / desmontar ----------
   function iniciar(){
     var raiz = document.documentElement;
-    estado = { criados: [], timers: [], ouvintes: [], css: null, fonte: null, ia: null, balao: null, ultimaFala: '', esperaErro: 0, link: null, preencheu: false, parado: false };
+    estado = { criados: [], timers: [], ouvintes: [], css: null, fonte: null, ia: null, balao: null, ultimaFala: '', esperaErro: 0, link: null, preencheu: false, piscando: false, parado: false };
     estado.parado = !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
     raiz.setAttribute(ATRIBUTO, '');
     var fonte = document.createElement('link'); fonte.rel = 'stylesheet'; fonte.href = FONTE; document.head.appendChild(fonte); estado.fonte = fonte;
@@ -310,7 +322,7 @@ const TELA_LOGIN_JS = String.raw`(function(){
       ia.innerHTML = IA_SVG + '<div class="dd-ia-balao some" role="status" aria-live="polite"></div>';
       estado.ia = ia; estado.balao = ia.querySelector('.dd-ia-balao'); estado.ultimaFala = '';
       em(estado.parado ? 0 : 900, function(){ falar('oi'); });
-      piscar();
+      if (!estado.piscando) piscar(); // um laço de piscar só, mesmo que o Vue refaça o cartão
     }
     // o texto do link: no PRÓPRIO nó de texto (o Vue segue dono dele); o original volta ao desmontar
     var link = form.querySelector('a.text-link'), no = link && link.firstChild;
@@ -349,12 +361,24 @@ const TELA_LOGIN_JS = String.raw`(function(){
     if (e.link && e.link.no.nodeValue === NOVO_TEXTO) e.link.no.nodeValue = e.link.orig;
     document.documentElement.removeAttribute(ATRIBUTO);
   }
-  // o vigia permanente e barato: o Chatwoot troca de rota sem recarregar; fora do login e sem nada montado, só compara o endereço
-  function ver(){ if (naLogin()) montar(); else if (estado) desmontar(); }
-  try { new MutationObserver(ver).observe(document.body || document.documentElement, { childList: true, subtree: true }); } catch (e) {}
+  // o vigia: o Chatwoot troca de rota sem recarregar. Onde o navegador tem a Navigation API, ela avisa de CADA troca (pushState incluso) e o observador do DOM
+  // só fica ligado enquanto a rota é /app/login (esperando o formulário aparecer): dentro do CRM não roda nada a cada mudança da tela. Sem a Navigation API,
+  // o observador fica sempre ligado e só compara o endereço. Se o bloco falhar (o Chatwoot mudou a tela), desmonta tudo e não tenta mais nesta página.
+  var quebrou = false, vigiando = false, temNavegacao = false, vigia = null;
+  function vigiar(sim){
+    if (!vigia || sim === vigiando) return; vigiando = sim;
+    if (sim) vigia.observe(document.body || document.documentElement, { childList: true, subtree: true }); else vigia.disconnect();
+  }
+  function ver(){
+    if (quebrou) return;
+    try {
+      if (naLogin()) montar(); else if (estado) desmontar();
+      vigiar(!temNavegacao || naLogin());
+    } catch (e) { quebrou = true; try { desmontar(); } catch (e2) {} try { vigiar(false); } catch (e3) {} }
+  }
+  try { vigia = new MutationObserver(ver); } catch (e) {}
   window.addEventListener('popstate', ver);
-  // pushState/replaceState não avisam ninguém; onde o navegador tem a Navigation API, ela avisa na hora (nos outros vale o observador, que a troca de rota do Vue sempre acorda)
-  try { if (window.navigation && window.navigation.addEventListener) window.navigation.addEventListener('currententrychange', ver); } catch (e) {}
+  try { if (window.navigation && window.navigation.addEventListener) { window.navigation.addEventListener('currententrychange', ver); temNavegacao = true; } } catch (e) {}
   ver();
 })();`;
 

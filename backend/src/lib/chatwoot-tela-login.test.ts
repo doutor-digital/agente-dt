@@ -30,6 +30,7 @@ class No {
   style: Record<string, string> = {};
   value = '';
   checked = false;
+  disabled = false;
   href = ''; target = ''; rel = ''; src = '';
   constructor(tag: string, public doc?: Doc) { this.tagName = tag.toUpperCase(); }
   get firstChild(): No | Texto | null { return this.children[0] ?? null; }
@@ -130,7 +131,7 @@ function pagina(doc: Doc, srcLogo = 'https://logo.exemplo.test/logo.png'): Pagin
   return { main, cartao, form, email, senha, olho, enviar, link, textoLink, vue: [...new Set(vue)], leiturasDaSenha };
 }
 
-type Opcoes = { caminho?: string; reduzido?: boolean; guardado?: Record<string, string>; comPagina?: boolean; srcLogo?: string; armazemQuebrado?: boolean };
+type Opcoes = { caminho?: string; reduzido?: boolean; guardado?: Record<string, string>; comPagina?: boolean; srcLogo?: string; armazemQuebrado?: boolean; semNavegacao?: boolean };
 function mundo(op: Opcoes = {}) {
   const doc = new Doc();
   const location = { pathname: op.caminho ?? '/app/login' };
@@ -145,27 +146,31 @@ function mundo(op: Opcoes = {}) {
     for (;;) { const prox = [...timers.entries()].filter(([, v]) => v.t <= alvo).sort((a, b) => a[1].t - b[1].t)[0]; if (!prox) break; agora = prox[1].t; timers.delete(prox[0]); prox[1].f(); }
     agora = alvo;
   };
-  const observadores: Array<{ cb: () => void; alvo: unknown }> = [];
-  class MO { constructor(public cb: () => void) {} observe(alvo: unknown) { observadores.push({ cb: this.cb, alvo }); } }
+  const observadores: Array<{ cb: () => void; alvo: unknown; ligado: boolean }> = [];
+  class MO { reg: { cb: () => void; alvo: unknown; ligado: boolean }; constructor(cb: () => void) { this.reg = { cb, alvo: null, ligado: false }; observadores.push(this.reg); } observe(alvo: unknown) { this.reg.alvo = alvo; this.reg.ligado = true; } disconnect() { this.reg.ligado = false; } }
   class Evento { target: unknown = null; constructor(public type: string, public init: unknown = {}) {} }
   const janela: Record<string, unknown> = {};
   const janelaOuvintes: Array<[string, unknown]> = [];
   const navegacao: Array<[string, unknown]> = [];
   Object.assign(janela, {
     top: janela, matchMedia: () => ({ matches: !!op.reduzido }),
-    addEventListener: (t: string, f: unknown) => janelaOuvintes.push([t, f]), navigation: { addEventListener: (t: string, f: unknown) => navegacao.push([t, f]) },
+    addEventListener: (t: string, f: unknown) => janelaOuvintes.push([t, f]),
   });
+  if (!op.semNavegacao) janela.navigation = { addEventListener: (t: string, f: unknown) => navegacao.push([t, f]) };
   const pag = op.comPagina === false ? null : pagina(doc, op.srcLogo);
   const cabecaAntes = doc.head.children.length;
   const quebrado = { getItem() { throw new Error('bloqueado'); }, setItem() { throw new Error('bloqueado'); }, removeItem() { throw new Error('bloqueado'); } };
-  const rodar = (js: string) => new Function('window', 'document', 'location', 'localStorage', 'setTimeout', 'clearTimeout', 'MutationObserver', 'Event', 'matchMedia', js)(
-    janela, doc, location, op.armazemQuebrado ? quebrado : localStorage, setTimeoutF, clearTimeoutF, MO, Evento, janela.matchMedia,
+  const semSorte = Object.create(Math, { random: { value: () => 0 } }) as Math; // o piscar do robô vira exato (2,6 s)
+  const rodar = (js: string) => new Function('window', 'document', 'location', 'localStorage', 'setTimeout', 'clearTimeout', 'MutationObserver', 'Event', 'matchMedia', 'Math', js)(
+    janela, doc, location, op.armazemQuebrado ? quebrado : localStorage, setTimeoutF, clearTimeoutF, MO, Evento, janela.matchMedia, semSorte,
   );
   return {
     doc, location, armazem, gravacoes, pag, cabecaAntes, avancar, rodar, janela, janelaOuvintes, navegacao, observadores,
     pendentes: () => timers.size,
     // o que a SPA faz ao trocar de rota: o endereço muda e o DOM muda (o observador acorda)
-    irPara(caminho: string) { location.pathname = caminho; for (const o of observadores) o.cb(); },
+    irPara(caminho: string) { location.pathname = caminho; for (const [, f] of navegacao) (f as () => void)(); for (const o of observadores) if (o.ligado) o.cb(); },
+    // o que o navegador faz quando o DOM muda: só acorda quem está observando
+    mutou() { for (const o of observadores) if (o.ligado) o.cb(); },
     // o que o navegador faz em history.pushState (sem DOM): só a Navigation API avisa
     pushState(caminho: string) { location.pathname = caminho; for (const [, f] of navegacao) (f as () => void)(); },
     nos: () => doc.querySelectorAll('.dd-formas,.dd-faixa,.dd-ia,.dd-login-cabeca,.dd-lembrar,.dd-login-ajuda'),
@@ -198,10 +203,10 @@ test('TELA LOGIN só monta quando acha main > section.bg-white > form (se o Chat
   const m = mundo({ comPagina: false }); m.rodar(JS);
   assert.equal(m.doc.documentElement.hasAttribute('data-dd-login'), false);
   const main = m.doc.createElement('main'); m.doc.body.appendChild(main); main.appendChild(m.doc.createElement('section'));
-  for (const o of m.observadores) o.cb();
+  m.mutou();
   assert.equal(m.doc.documentElement.hasAttribute('data-dd-login'), false, 'sem o cartão e o formulário: nada');
   const m2 = mundo({ comPagina: false }); m2.rodar(JS);
-  pagina(m2.doc); for (const o of m2.observadores) o.cb();
+  pagina(m2.doc); m2.mutou();
   assert.equal(m2.doc.documentElement.hasAttribute('data-dd-login'), true, 'o formulário apareceu: monta');
   assert.equal(m2.doc.querySelectorAll('.dd-ia').length, 1);
 });
@@ -217,7 +222,7 @@ test('TELA LOGIN o vigia: observa o <body> e a Navigation API/popstate; carregar
 
 test('TELA LOGIN o montar é idempotente: o observador acordar mil vezes não cria nó nem ouvinte a mais', () => {
   const m = montado(); const antes = m.nos().length, ouvintes = m.doc.total, filhos = m.pag!.form.children.length;
-  for (let i = 0; i < 1000; i++) for (const o of m.observadores) o.cb();
+  for (let i = 0; i < 1000; i++) m.mutou();
   assert.equal(m.nos().length, antes); assert.equal(m.doc.total, ouvintes); assert.equal(m.pag!.form.children.length, filhos);
   assert.equal(m.doc.head.children.length, m.cabecaAntes + 2, 'só o <link> da fonte e o <style>');
 });
@@ -285,6 +290,8 @@ test('TELA LOGIN CSS: TODO seletor de TODA regra (inclusive dentro de @media) co
   const regras = regrasDoCss(CSS_TELA_LOGIN);
   assert.ok(regras.length > 60, 'o visual inteiro está aqui: ' + regras.length);
   for (const r of regras) for (const s of r.seletores) assert.ok(s.startsWith('html[data-dd-login]'), `regra fora do escopo: ${s.slice(0, 100)}`);
+  assert.ok(CSS_TELA_LOGIN.includes('main > section:not(.bg-white):has(> img){display:none!important}'), 'esconde só a seção do logo, não qualquer irmã do cartão');
+  assert.ok(CSS_TELA_LOGIN.includes('padding:max(16vh,150px) 16px 18vh'), 'celular deitado: o robô e o balão cabem acima do cartão');
   assert.ok(regras.some((r) => r.pai.startsWith('@media (max-width:760px)')) && regras.some((r) => r.pai.startsWith('@media (prefers-reduced-motion')), 'celular e movimento reduzido existem');
   assert.ok(!/@import|@font-face|@charset|@supports/.test(CSS_TELA_LOGIN), 'só regras e keyframes');
   const urls = [...CSS_TELA_LOGIN.matchAll(/url\(([^)]*)\)/g)].map((m) => m[1]!);
@@ -365,11 +372,11 @@ test('TELA LOGIN lembrar o e-mail: preenche UMA vez por montagem, só o e-mail, 
   assert.equal(p.email.value, 'guardado@exemplo.test'); assert.equal(m.doc.activeElement, p.senha);
   assert.equal(p.leiturasDaSenha.length, 0, 'preencher não toca na senha');
   p.email.value = '';
-  for (let i = 0; i < 50; i++) for (const o of m.observadores) o.cb();
+  for (let i = 0; i < 50; i++) m.mutou();
   assert.equal(p.email.value, '', 'o vigia não preenche de novo');
   // o Vue refez o formulário (a caixinha nossa some e é recriada): também não preenche de novo o que a pessoa apagou
   const caixa = m.doc.querySelector('.dd-lembrar')!; caixa.parentNode!.removeChild(caixa);
-  for (const o of m.observadores) o.cb();
+  m.mutou();
   assert.ok(m.doc.querySelector('.dd-lembrar'), 'a caixinha foi recriada'); assert.equal(p.email.value, '', 'e o e-mail apagado segue apagado');
 });
 
@@ -412,6 +419,61 @@ test('TELA LOGIN movimento reduzido: sem piscar nem pontinhos, o balão troca o 
   const antes = m.pendentes(); m.avancar(20000); assert.equal(m.pendentes(), antes, 'nenhum laço de piscar rodando');
   teclar(m, m.pag!.email, 'focusin'); assert.equal(falaDaIA(m), 'Qual é o seu e-mail?', 'sem os 3 pontinhos');
   const normal = montado(); assert.ok(normal.pendentes() >= 2, 'o piscar do robô corre quando o movimento não é reduzido');
+});
+
+// ───────────── 6b. o vigia, a falha e o erro de verdade ─────────────
+test('TELA LOGIN o vigia só fica ligado na rota de login (com a Navigation API): dentro do CRM nenhuma mudança da tela acorda o bloco', () => {
+  const crm = montado({ caminho: '/app/accounts/1/dashboard' });
+  assert.equal(crm.observadores[0]!.ligado, false, 'começou no CRM: o observador nem liga');
+  crm.mutou(); assert.equal(crm.nos().length, 0);
+  const m = montado();
+  assert.equal(m.observadores[0]!.ligado, true, 'no login espera o formulário aparecer');
+  m.irPara('/app/accounts/1/dashboard'); assert.equal(m.observadores[0]!.ligado, false, 'saiu do login: desliga');
+  m.irPara('/app/login'); assert.equal(m.observadores[0]!.ligado, true); assert.equal(m.doc.querySelectorAll('.dd-ia').length, 1, 'e monta de novo');
+});
+
+test('TELA LOGIN sem a Navigation API o observador segue ligado e só compara o endereço (e desmonta quando a rota muda)', () => {
+  const m = montado({ semNavegacao: true });
+  assert.deepEqual(m.navegacao, []);
+  m.location.pathname = '/app/accounts/1/dashboard'; m.mutou();
+  assert.equal(m.doc.documentElement.hasAttribute('data-dd-login'), false); assert.equal(m.nos().length, 0);
+  assert.equal(m.observadores[0]!.ligado, true, 'sem como saber da próxima troca, fica de olho');
+  m.location.pathname = '/app/login'; m.mutou(); assert.equal(m.doc.documentElement.hasAttribute('data-dd-login'), true);
+});
+
+test('TELA LOGIN se o bloco falhar no meio (o Chatwoot mudou a tela), desmonta TUDO e não tenta mais nesta página: o CRM nunca fica meio estilizado', () => {
+  const m = montado(); const p = m.pag!;
+  assert.equal(m.doc.documentElement.hasAttribute('data-dd-login'), true);
+  const cab = m.doc.querySelector('.dd-login-cabeca')!; cab.parentNode!.removeChild(cab);
+  p.form.parentNode = null; // o formulário perdeu o pai: montar() vai lançar erro
+  assert.doesNotThrow(() => m.mutou());
+  assert.equal(m.doc.documentElement.hasAttribute('data-dd-login'), false); assert.equal(m.nos().length, 0); assert.equal(m.doc.head.children.length, m.cabecaAntes); assert.equal(m.doc.total, 0);
+  assert.equal(p.textoLink.nodeValue, 'Esqueceu-se da sua senha?'); assert.equal(m.observadores[0]!.ligado, false);
+  for (let i = 0; i < 20; i++) { m.mutou(); m.irPara('/app/login'); }
+  assert.equal(m.doc.documentElement.hasAttribute('data-dd-login'), false, 'não volta a montar (nada de piscar a cada mudança)');
+});
+
+test('TELA LOGIN o erro é lido pelo estado da tela: botão «Entrar» ainda travado = servidor demorando (espera); outro passo do login (sem os dois campos) não é senha errada', () => {
+  const m = montado(); const p = m.pag!; const ia = m.doc.querySelector('.dd-ia')!;
+  p.enviar.disabled = true; teclar(m, p.form, 'submit');
+  m.avancar(3600); assert.equal(ia.classList.contains('triste'), false, 'o servidor ainda não respondeu: não fica triste');
+  m.avancar(4000); assert.equal(ia.classList.contains('triste'), false, 'segue esperando');
+  p.enviar.disabled = false; m.avancar(1600);
+  assert.equal(ia.classList.contains('triste'), true, 'o botão liberou e a tela de login segue: aí sim'); m.avancar(1000); assert.match(falaDaIA(m), /não bateram/);
+  const lento = montado(); lento.pag!.enviar.disabled = true; teclar(lento, lento.pag!.form, 'submit'); lento.avancar(60000);
+  assert.equal(lento.doc.querySelector('.dd-ia')!.classList.contains('triste'), true, 'travado para sempre: depois de ~12 s desiste de esperar');
+  const mfa = montado(); teclar(mfa, mfa.pag!.form, 'submit');
+  const emailDoForm = mfa.pag!.email; emailDoForm.parentNode!.removeChild(emailDoForm); // o login pediu outro passo (código): sem o campo de e-mail
+  mfa.avancar(5000); assert.equal(mfa.doc.querySelector('.dd-ia')!.classList.contains('triste'), false, 'outro passo do login não é «senha errada»');
+});
+
+test('TELA LOGIN só guarda e-mail de verdade (a@b, sem ponto, não); o robô pisca num laço só mesmo que o Vue refaça o cartão', () => {
+  const m = montado(); m.pag!.email.value = 'a@b'; teclar(m, m.pag!.form, 'submit'); assert.deepEqual(m.gravacoes, []);
+  m.pag!.email.value = 'a@b.co'; teclar(m, m.pag!.form, 'submit'); assert.deepEqual(m.gravacoes, [['dd-login-email', 'a@b.co']]);
+  const r = montado(); r.avancar(2000);
+  const ia = r.doc.querySelector('.dd-ia')!; ia.parentNode!.removeChild(ia); r.mutou(); // o Vue refez o cartão: a IA é recriada
+  assert.equal(r.doc.querySelectorAll('.dd-ia').length, 1);
+  r.avancar(100); assert.equal(r.pendentes(), 2, 'o laço do piscar que já existia + a fala «Oi» da IA nova (um laço só)');
 });
 
 // ───────────── 7. textos, suporte, dado pessoal ─────────────
