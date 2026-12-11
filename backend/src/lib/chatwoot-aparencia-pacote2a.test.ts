@@ -406,19 +406,36 @@ test('EXTRAS atalhos: Ctrl+K abre UM menu rápido (busca sem acento, Esc fecha);
   c.doc.dispara('keydown', { key: 'k', ctrlKey: true }); assert.equal(contar(c.doc, '#dd-ex-menu'), 0, 'Ctrl+K de novo fecha'); c.doc.dispara('keydown', { key: 'k', ctrlKey: true }); assert.equal(contar(c.doc, '#dd-ex-menu'), 1);
   const inp = c.doc.querySelector('#dd-ex-menu input')!; inp.value = 'proxima'; inp.dispara('input'); assert.deepEqual([...c.doc.querySelectorAll('#dd-ex-menu li')].map((l) => l.querySelector('span')!.textContent), ['Próxima conversa']);
   inp.dispara('keydown', { key: 'Escape' }); assert.equal(contar(c.doc, '#dd-ex-menu'), 0);
+  c.doc.activeElement = null; // como no navegador: o campo saiu da tela com o menu, o foco volta ao corpo
   const campo = no(c.doc, 'textarea'); rb.appendChild(campo); const ev2 = campo.dispara('keydown', { key: '?' }); assert.equal(ev2.prevenido, false, 'digitando: o atalho não rouba a tecla'); assert.equal(contar(c.doc, '#dd-ex-ajuda'), 0);
   const ev3 = c.doc.body.dispara('keydown', { key: '?' }); assert.equal(ev3.prevenido, true); assert.equal(contar(c.doc, '#dd-ex-ajuda'), 1); c.doc.body.dispara('keydown', { key: 'Escape' }); assert.equal(contar(c.doc, '#dd-ex-ajuda'), 0);
   c.T.visual = false; await c.passar(); assert.equal((c.doc.ouvintes.keydown ?? []).length, 0); assert.equal(contar(c.doc, '#dd-ex-menu'), 0);
 });
 
-test('EXTRAS setas com janela, menu ou balão aberto (algoAberto do modo, ex.: .modal-mask do Chatwoot): não trocam de conversa; o «?» ainda fecha a ajuda', async () => {
+test('EXTRAS setas com janela, menu ou balão aberto (algoAberto do modo, ex.: .modal-mask do Chatwoot): não trocam de conversa; o «?» ainda fecha a ajuda; com a ajuda aberta as setas funcionam', async () => {
   const c = cena(); paraOsExtras(c); await c.passar();
   assert.equal(c.doc.body.dispara('keydown', { key: 'ArrowDown' }).prevenido, true, 'nada aberto: a seta é nossa');
   c.T.algoAberto = true;
   for (const k of ['ArrowDown', 'ArrowUp', '/']) assert.equal(c.doc.body.dispara('keydown', { key: k }).prevenido, false, k + ' com algo aberto: a tecla fica com quem está aberto');
   c.T.algoAberto = false; c.doc.body.dispara('keydown', { key: '?' }); assert.equal(contar(c.doc, '#dd-ex-ajuda'), 1);
-  c.T.algoAberto = true; // a própria ajuda é role=dialog: o algoAberto real a conta
-  assert.equal(c.doc.body.dispara('keydown', { key: '?' }).prevenido, true); assert.equal(contar(c.doc, '#dd-ex-ajuda'), 0, 'o «?» fecha a ajuda mesmo com ela contada como aberta');
+  assert.equal(c.doc.querySelector('#dd-ex-ajuda')!.getAttribute('role'), 'region', 'a ajuda não é dialog: o algoAberto real não a conta');
+  for (const k of ['ArrowDown', 'ArrowUp', '/']) assert.equal(c.doc.body.dispara('keydown', { key: k }).prevenido, true, k + ' com a ajuda aberta: a tecla que ela ensina funciona');
+  c.T.algoAberto = true;
+  assert.equal(c.doc.body.dispara('keydown', { key: '?' }).prevenido, true); assert.equal(contar(c.doc, '#dd-ex-ajuda'), 0, 'o «?» fecha a ajuda mesmo com outra coisa aberta');
+});
+
+test('EXTRAS setas e «/» só com o foco no corpo, na lista ou nas mensagens: foco num botão de painel SEM role (o «Editar contato» do 4.19.1) ou do painel do contato fica com a tecla', async () => {
+  const c = cena(); paraOsExtras(c); await c.passar();
+  const bt = no(c.doc, 'button', '', {}, [], 'Atualizar contato'); c.doc.body.appendChild(no(c.doc, 'div', 'fixed z-50', {}, [bt]));
+  bt.focus();
+  for (const k of ['ArrowDown', 'ArrowUp', '/', '?']) assert.equal(bt.dispara('keydown', { key: k }).prevenido, false, k + ' com o foco no botão do painel: a tecla é dele');
+  assert.equal(contar(c.doc, '#dd-ex-ajuda'), 0);
+  // foco dentro da lista de conversas ou das mensagens: as setas são nossas
+  const li = no(c.doc, 'button', 'conversation'); c.doc.body.appendChild(no(c.doc, 'div', 'conversations-list', {}, [li]));
+  li.focus(); assert.equal(li.dispara('keydown', { key: 'ArrowDown' }).prevenido, true, 'foco na lista: a seta anda');
+  const m = no(c.doc, 'div', 'message-bubble-container'); c.doc.body.appendChild(no(c.doc, 'ul', 'conversation-panel', {}, [m]));
+  m.focus(); assert.equal(m.dispara('keydown', { key: 'ArrowUp' }).prevenido, true, 'foco nas mensagens: a seta anda');
+  bt.blur(); c.doc.activeElement = c.doc.body; assert.equal(c.doc.body.dispara('keydown', { key: 'ArrowDown' }).prevenido, true, 'foco no corpo: a seta anda');
 });
 
 test('EXTRAS iniciais coloridas: só um atributo com o índice da cor, igual para o mesmo nome, e sai com «Atual»', async () => {

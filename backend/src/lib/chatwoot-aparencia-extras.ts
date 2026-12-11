@@ -67,7 +67,8 @@ ${P} .dd-ex-trilha .p i{transition:none}
 /**
  * Funções puras dos extras (testadas com `new Function`; no navegador entram no MESMO bloco do modo, como `LEX`). Nada aqui toca o DOM.
  *  - CORES: número de pares de cor; hash(texto): inteiro estável; corDe(nome): índice da cor;
- *  - janelaDe(chat, agora): { estado: 'ok'|'pouco'|'fechada', texto } contando pela última mensagem do PACIENTE (ou null, sem conversa);
+ *  - janelaDe(chat, agora): { estado: 'ok'|'pouco'|'fechada', texto } contando pela última mensagem do PACIENTE; null sem conversa, ou sem mensagem do paciente carregada
+ *    quando o Chatwoot não diz que a janela fechou (can_reply === false);
  *  - passoDaEtapa(etapa): { idx, fora, rot }: qual dos 5 tracinhos acende (idx -1 e `fora` em Perdido/Frio/Resgate);
  *  - semAcento(t), filtrarAcoes(nomes, q): índices das ações cujo nome contém a busca (sem acento, sem caixa).
  */
@@ -110,6 +111,9 @@ export const GLUE_EXTRAS_JS = String.raw`
   function exTira(e){ if (e && e.parentNode) e.parentNode.removeChild(e); }
   function exTiraTodos(sel){ var l = document.querySelectorAll(sel); for (var i = 0; i < l.length; i++) exTira(l[i]); }
   function exDigitando(t){ return !!(t && t.closest && t.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], .ProseMirror')); }
+  // setas, «/» e «?» só com o foco no corpo da página, na lista ou nas mensagens: com o foco num controle (o «Editar contato» do Chatwoot é um div.fixed SEM role,
+  // a janela «Mesclar» nasce no painel do contato, que o algoAberto pula de propósito) a tecla fica com ele
+  function exFocoLivre(){ var f = document.activeElement; return !f || f === document.body || f === document.documentElement || !!(f.closest && f.closest('.conversations-list, ul.conversation-panel')); }
   // 1) iniciais coloridas: só um atributo com o índice da cor, escrito quando muda
   function exMarcarIniciais(){
     var linhas = document.querySelectorAll('.conversations-list .conversation'), i, av, h, v;
@@ -247,7 +251,8 @@ export const GLUE_EXTRAS_JS = String.raw`
   function exAbrirAjuda(abrir){
     exTiraTodos('#dd-ex-ajuda'); exAjuda = null;
     if (!abrir) return;
-    var a = exNo('div'); a.id = 'dd-ex-ajuda'; a.setAttribute('role', 'dialog'); a.setAttribute('aria-label', 'Atalhos');
+    // role=region (e não dialog): a ajuda não é janela que segura as teclas; ela lista justamente as setas e o «/», e o algoAberto contaria um dialog
+    var a = exNo('div'); a.id = 'dd-ex-ajuda'; a.setAttribute('role', 'region'); a.setAttribute('aria-label', 'Atalhos');
     a.appendChild(exNo('h4', '', 'Atalhos do teclado'));
     [['Próxima / anterior conversa', '↓ ↑'], ['Buscar conversa', '/'], ['Menu rápido', 'Ctrl K'], ['Mostrar esta ajuda', '?'], ['Fechar', 'Esc']].forEach(function(p){ var d = exNo('div'); d.appendChild(exNo('span', '', p[0])); d.appendChild(exNo('kbd', '', p[1])); a.appendChild(d); });
     document.body.appendChild(a); exAjuda = a;
@@ -256,8 +261,9 @@ export const GLUE_EXTRAS_JS = String.raw`
     if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); e.stopPropagation(); if (exMenu) exFecharMenu(); else exAbrirMenu(); return; }
     if (e.key === 'Escape' && exAjuda) { exAbrirAjuda(false); return; }
     if (exMenu || e.ctrlKey || e.metaKey || e.altKey || exDigitando(e.target)) return;
-    // com a ajuda aberta, o «?» a fecha (a ajuda é role=dialog e o algoAberto a contaria)
+    // com a ajuda aberta, o «?» a fecha
     if (e.key === '?' && exAjuda) { e.preventDefault(); exAbrirAjuda(false); return; }
+    if (!exFocoLivre()) return;
     // janela, menu ou balão aberto (do Chatwoot, como .modal-mask, ou nosso): as teclas são dele, nada de trocar de conversa
     if (etapaAberta() || algoAberto() || document.querySelector('#dd-anc-modal, #dd-ln-pop, [data-fe-menu]')) return;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); exAndar(e.key === 'ArrowDown' ? 1 : -1); }
