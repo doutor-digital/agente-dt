@@ -1409,6 +1409,21 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/agent/responder-tool.ts',
   },
   {
+    id: 'ia-barata-na-frente',
+    chave: 'IA_BARATA_NA_FRENTE_SLUGS',
+    nome: 'IA mais barata na frente, IA de hoje na agenda (piloto Araguaína)',
+    resumo: 'Uma IA menor e mais barata conversa com o paciente; a IA de hoje assume quando é hora de agenda ou cadastro.',
+    oQueFaz:
+      'O Haiku 5.5 com raciocínio (irmã menor da IA de hoje, mesma chave da Anthropic) responde primeiro, com as mesmas ferramentas e regras e uma ferramenta a mais, `chamar_especialista`. Se ele pede qualquer ferramenta fora da lista do que pode fazer sozinho (responder, registrar campo, título, etiqueta, etapa, tarefa, resumo, valor, responsável, modelos) — ou seja agenda, cadastro, pausar/passar à equipe, fechar, mover de funil, marcar não paciente — ou pede ajuda, ou responde vazio, ou falha/demora mais de 15 s, a resposta dele é descartada antes de qualquer efeito e o modelo da unidade (Sonnet) refaz a volta e fica com o resto do turno. Cada turno deixa no histórico da execução «🪶 IA da frente respondeu» ou «⬆️ IA da frente passou o turno… — motivo», e o gasto de cada modelo fica separado em llm_calls.',
+    pegadinha:
+      'SÓ ARAGUAÍNA (lista fechada no código) e SEM «só no papel»: não dá para medir sem pagar as duas chamadas. Nasce DESLIGADA; desligada nada muda (nem ferramenta nem prompt). Ligada: o histórico da conversa passa a guardar o raciocínio do Haiku e, por isso, tudo que vai ao Sonnet nessa unidade sai sem esses blocos. As correções do código depois da resposta (refazer pergunta, reserva sem marcar, reescrita) continuam saindo pelo Sonnet. Medir em 3 dias: agendamentos, % de turnos que sobem, custo por conversa e reclamação da clínica.',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/agent/ia-barata-na-frente.ts',
+    soNasUnidades: ['doutor-hernia-araguaina'],
+  },
+  {
     id: 'etapa-no-estado',
     chave: 'ETAPA_NO_ESTADO_SLUGS',
     nome: 'A Sofia sabe em que etapa a conversa está (calculada pelo código) e não oferece horário vencido',
