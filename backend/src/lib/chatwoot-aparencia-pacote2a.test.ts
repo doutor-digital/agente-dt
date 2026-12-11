@@ -105,7 +105,10 @@ test('CONSULTA lógica: só hoje ou amanhã, some quando já resolvida, tempo em
 });
 
 // ══════════ 2) o que entra no menu.js ══════════
-const JS_P2 = logicaPacote2Js();
+const { logicaGuiaJs } = await import('./chatwoot-aparencia-guia.js');
+const { logicaOrganizarJs } = await import('./chatwoot-aparencia-organizar.js');
+// o pacote do 2a é o registro SEM as duas peças que escrevem (guia da etapa e rodapé Período/Copiar): essas têm o seu arquivo de teste (chatwoot-aparencia-pacote3.test.ts)
+const JS_P2 = logicaPacote2Js().replace(logicaGuiaJs(), '').replace(logicaOrganizarJs(), '');
 const CHAVE = 'CHATWOOT_MODO_WHATSAPP_CONTAS';
 const MODO = modoWhatsappJs({ [CHAVE]: '4,9' });
 const ESC = 'html[data-dd-wap][data-dd-wa]';
