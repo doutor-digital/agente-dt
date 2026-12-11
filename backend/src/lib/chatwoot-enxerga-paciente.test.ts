@@ -31,7 +31,7 @@ import { falasDaConversa, juntarFalas } from './chatwoot-ia.js';
 import { ROTULO_EQUIPE, ROTULO_PROPRIO, temRotuloDaEquipe } from './chatwoot-rotulos-da-equipe.js';
 import { falhouPorTempoPeloTelefone, leituraEmCachePeloTelefone, pacienteNaFranquiaPeloTelefone } from '../services/paciente-na-franquia.js';
 import { logger } from './logger.js';
-import { aplicarConfigs, automacaoNaCaixa, caixaListaAutomacao, SEMENTE_PARAUAPEBAS, type ConfigChatwootUnidade } from './chatwoot-unidades.js';
+import { aplicarConfigs, AUTOMACOES_POR_CAIXA, automacaoNaCaixa, caixaListaAutomacao, SEMENTE_PARAUAPEBAS, type ConfigChatwootUnidade } from './chatwoot-unidades.js';
 import { SPINE_STATUS, type SpineSchedule } from '../services/spine.service.js';
 import type { ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 
@@ -430,6 +430,10 @@ test('a chave: nasce desligada, vale por unidade e por caixa que a cita, sem «s
   assert.deepEqual(verificarCatalogo(AUTOMACOES), []);
 });
 
+test('a chave pode ser listada numa caixa: AUTOMACOES_POR_CAIXA a conhece (senão a lista da caixa não a liga)', () => {
+  assert.ok((AUTOMACOES_POR_CAIXA as readonly string[]).includes(ID_ENXERGA_PACIENTE), 'a lista por caixa a conhece');
+});
+
 test('chave DESLIGADA: a porta devolve null sem tocar no Chatwoot nem na franquia', async () => {
   _esquecerOBancoParaTeste();
   const antes = process.env.CHATWOOT_ENXERGA_PACIENTE_SLUGS;
@@ -447,6 +451,7 @@ test('chave DESLIGADA: a porta devolve null sem tocar no Chatwoot nem na franqui
   } finally {
     aplicarConfigs([SEMENTE_PARAUAPEBAS]);
     if (antes !== undefined) process.env.CHATWOOT_ENXERGA_PACIENTE_SLUGS = antes;
+    else delete process.env.CHATWOOT_ENXERGA_PACIENTE_SLUGS;
   }
 });
 

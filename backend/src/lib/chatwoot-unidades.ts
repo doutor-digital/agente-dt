@@ -46,9 +46,10 @@ export interface CaixaConfig {
 /**
  * As automações que PODEM ser listadas numa caixa: as que têm o ponto de entrada conferido e testado contra a lista (`automacaoNaCaixa`/`caixasDaAutomacao`).
  * A Sofia (`chatwoot-ia`, com o pause/reativar e o «Sofia atendendo» que a acompanham) e o contexto por paciente nascem juntos; as demais entram só se alguém listar.
+ * `chatwoot-enxerga-paciente` (a ficha do paciente) é a única que vale SÓ onde a lista a cita: caixa sem lista não a recebe (`caixaListaAutomacao`).
  * `chatwoot-demora-equipe` põe a caixa SÓ nos avisos de demora à EQUIPE (10 e 30 min: WhatsApp e nota com menção); a mensagem de espera ao paciente (5 min) não vale em caixa com lista.
  */
-export const AUTOMACOES_POR_CAIXA = ['chatwoot-ia', 'chatwoot-contexto-paciente', 'chatwoot-sofia-parou', 'chatwoot-sofia-retomada', 'chatwoot-aviso-agendamento', 'chatwoot-capi', 'chatwoot-origem', 'chatwoot-demora-equipe', 'registro-do-contexto'] as const;
+export const AUTOMACOES_POR_CAIXA = ['chatwoot-ia', 'chatwoot-contexto-paciente', 'chatwoot-sofia-parou', 'chatwoot-sofia-retomada', 'chatwoot-aviso-agendamento', 'chatwoot-capi', 'chatwoot-origem', 'chatwoot-demora-equipe', 'registro-do-contexto', 'chatwoot-enxerga-paciente'] as const;
 
 /** Os dados que entram NO TEXTO dos modelos do WhatsApp (ficam gravados no corpo aprovado na Meta). */
 export interface DadosDosModelos {
@@ -310,7 +311,7 @@ export function automacaoNaCaixa(caixa: number, id: string): boolean {
 
 /**
  * Esta caixa CITA esta automação na lista dela, explicitamente? Diferente de `automacaoNaCaixa`: caixa SEM lista devolve FALSE aqui (lá devolve true, «roda tudo»). Serve às chaves
- * que valem SÓ nas caixas que as pedem pelo nome (ex.: `chatwoot-enxerga-paciente`, só no 0153). Caixa de histórico ou de ninguém nunca tem lista carregada (`aplicarConfigs` só a guarda para caixa que fala com paciente): false.
+ * que valem SÓ nas caixas que as pedem pelo nome (ex.: `chatwoot-enxerga-paciente`; o alvo é o 0153, mas só vale onde a lista da caixa a cita). Caixa de histórico ou de ninguém nunca tem lista carregada (`aplicarConfigs` só a guarda para caixa que fala com paciente): false.
  */
 export function caixaListaAutomacao(caixa: number, id: string): boolean {
   return listaDaCaixa[caixa]?.has(id) === true;
