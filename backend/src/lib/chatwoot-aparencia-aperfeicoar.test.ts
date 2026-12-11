@@ -288,7 +288,7 @@ test('APERFEIÇOAR JS: sem as construções proibidas; só LÊ (GET) e só escre
   assert.equal((j.match(/document\.removeEventListener\(/g) ?? []).length, 2);
   // a onda: no máximo 2 leituras ao mesmo tempo e o cache é limitado
   assert.ok(j.includes('apOndaFila >= 2') && j.includes('apOndaOrdem.length > 60'));
-  // «Macros» fica (decisão de 12/11: os botões «Perdido», «Faltou» e «Assumir conversa» são usados)
+  // «Macros» SAI (decisão de 11/12/2026, no modo: SECOES_EXTRA); este módulo de aparência não esconde nem mexe nelas
   assert.ok(!j.includes("'Macros'") && !CSS_APERFEICOAR.includes('Macros'));
 });
 

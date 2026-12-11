@@ -868,8 +868,9 @@ const MODO_JS = String.raw`(function(){
   // ── SIMPLES para a secretária: menu só «Conversas» (papel agent), gaveta enxuta (marca data-dd-wa-extra), «Mostrar tudo» da administradora e «📞 Ligar» ──
   // só marca atributos e põe 2 botões nossos na gaveta (recriados se o Vue os tirar). Os textos são os do Chatwoot 4.19.1 em português: texto diferente = nada some (falha aberto).
   var SIMPLES = 'data-dd-wa-simples', EXTRA = 'data-dd-wa-extra', TUDO = 'data-dd-wa-tudo';
-  // «Macros» FICA: são os botões «Perdido: …», «Faltou», «Assumir conversa» da decisão de 12/11 (o senior achou 14 na conta 1)
-  var SECOES_EXTRA = ['Atributos do contato', 'Anexos', 'Participantes da conversa'];
+  // «Macros» SAI (decisão do João em 11/12/2026: «n precisa das meninas verem»; troca a de 12/11, que a mantinha por causa dos botões «Perdido: …», «Faltou» e «Assumir conversa»).
+  // É só visual: as macros seguem no Chatwoot, e a administradora as traz de volta com «Mostrar tudo (gestão)», como as outras seções
+  var SECOES_EXTRA = ['Atributos do contato', 'Anexos', 'Participantes da conversa', 'Macros'];
   var LINHAS_EXTRA = ['Time atribuído', 'Prioridade'];
   var CAMPOS_EXTRA = ['Funil', 'Etapa do tratamento'];
   function papel(){ var s = loja(), g = s && s.getters; return (g && g.getCurrentRole) || null; }
@@ -1764,6 +1765,7 @@ const MODO_JS = String.raw`(function(){
   function montarPasso(p, av, chat, passo, modo, detalhe){
     while (p.firstChild) p.removeChild(p.firstChild);
     var id = chat.id, lado = document.createElement('div'); lado.className = 'lado';
+    p.setAttribute(PASSO, passo.tipo); // o tipo do passo («confirmar»…): a faixa «Consulta amanhã» (#dd-cs) lê isto para trazer o botão «Confirmar» para dentro dela
     if (passo.tipo === 'responder') {
       var t = spanCom('txt', 'Responder '); var nm = document.createElement('strong'); nm.textContent = passo.nome; t.appendChild(nm); lado.appendChild(t);
       var e = document.createElement('span'); e.className = 'esp'; e.setAttribute('data-dd-cor', passo.cor);

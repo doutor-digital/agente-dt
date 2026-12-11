@@ -310,6 +310,34 @@ test('CONSULTA: a faixa entra logo abaixo do cabeçalho, uma só; verde hoje, â
   assert.deepEqual(c.T.chamadas.concat(c.T.gravou as never[]), [], 'a faixa só lê: nenhuma rede, nenhuma gravação');
 });
 
+test('CONSULTA + PASSO «confirmar»: o botão «Confirmar» mora DENTRO da faixa «Consulta amanhã» e clica o botão do passo (mesma ação); sem a faixa de passos, ou com outro passo, não há botão; nunca duplica', async () => {
+  const c = cena({ chat: chatBase({ etapa: 'Agendado', attrs: { data_consulta: '2026-12-12', hora_consulta: '09:30', categoria_consulta: 'Sessão', situacao_consulta: 'Agendado' } }) }); const { wrap } = paraAConversa(c);
+  const conf = () => c.doc.querySelectorAll('#dd-cs .dd-cs-conf');
+  await c.passar(); assert.equal(contar(c.doc, '#dd-cs'), 1); assert.equal(conf().length, 0, 'sem a faixa de passos: a faixa da consulta segue como era, sem botão');
+  const bPasso = no(c.doc, 'button', 'acao', {}, [], 'Confirmar'); const passo = no(c.doc, 'div', '', { 'data-dd-passo': 'responder' }, [no(c.doc, 'div', 'lado', {}, [bPasso])]); wrap.appendChild(passo);
+  await c.passar(); assert.equal(conf().length, 0, 'passo «responder» (ou «veio?») não traz botão para a faixa');
+  passo.setAttribute('data-dd-passo', 'confirmar'); await c.passar();
+  assert.equal(conf().length, 1, 'passo «confirmar»: o botão entra na faixa'); const b = conf()[0]!; assert.equal(b.textContent, 'Confirmar'); assert.equal((b as unknown as { type: string }).type, 'button'); assert.equal(b.parentNode, c.doc.querySelector('#dd-cs'));
+  for (let i = 0; i < 4; i++) await c.passar(); assert.equal(conf().length, 1, 'não duplica'); assert.equal(contar(c.doc, '#dd-cs'), 1);
+  b.click(); assert.equal(bPasso.clicks, 1, 'clicar na faixa = clicar o «Confirmar» do passo (a mesma ação: texto na caixa, nunca envia)');
+  bPasso.disabled = true; conf()[0]!.click(); assert.equal(bPasso.clicks, 1, 'botão do passo travado (gravando): a faixa também não age');
+  passo.setAttribute('data-dd-passo', 'nada'); await c.passar(); assert.equal(conf().length, 0, 'o passo mudou: o botão sai');
+  passo.setAttribute('data-dd-passo', 'confirmar'); await c.passar(); assert.equal(conf().length, 1); wrap.removeChild(passo); await c.passar(); assert.equal(conf().length, 0, 'sem a faixa de passos (outra unidade, Sofia desligada): sem botão');
+  assert.deepEqual(c.T.chamadas.concat(c.T.gravou as never[]), [], 'a faixa só lê: nenhuma rede, nenhuma gravação');
+});
+
+test('CONSULTA + PASSO «confirmar» (CSS): a linha repetida do passo some SÓ quando o botão existe na faixa (:has no botão, não só na faixa); o botão é pílula clara de borda verde; a faixa quebra linha no celular', () => {
+  const sel = seletoresDe(CSS_PACOTE2); const regras = CSS_PACOTE2.split('\n');
+  assert.ok(sel.includes(`${ESC}:has(#dd-cs .dd-cs-conf) [data-dd-passo="confirmar"] .lado`), 'esconde só a linha do passo «confirmar», e só com o botão na faixa');
+  assert.ok(regras.some((l) => l.startsWith(`${ESC}:has(#dd-cs .dd-cs-conf) [data-dd-passo="confirmar"] .lado{display:none}`)));
+  const b = regras.find((l) => l.startsWith(`${ESC} #dd-cs .dd-cs-conf{`))!; assert.ok(b, 'estilo do botão');
+  assert.ok(b.includes('background:transparent') && b.includes('border:1px solid var(--dd-wa-verde-texto') && b.includes('border-radius:9999px') && b.includes('margin-inline-start:auto') && b.includes('height:26px'), 'pílula clara, contorno verde, à direita');
+  assert.ok(!/background:var\(--dd-wa-verde-texto/.test(b), 'não é verde cheio');
+  assert.ok(regras.some((l) => l.startsWith(`${ESC}:has(#dd-cs .dd-cs-conf) [data-dd-passo="confirmar"]{flex:1 1 auto;`)), 'a parte da Sofia segue à direita (a faixa de passos cresce e não fica uma linha vazia de 300 px)');
+  assert.ok(regras.some((l) => l.startsWith(`${ESC} #dd-cs .dd-cs-conf:focus-visible{outline:`)), 'foco visível');
+  assert.ok(regras.find((l) => l.startsWith(`${ESC} #dd-cs{`))!.includes('flex-wrap:wrap'), 'no celular o botão desce em vez de empurrar a página');
+});
+
 function paraAPrevia(c: ReturnType<typeof cena>, nomes: string[]) {
   const { doc } = c; const lista = no(doc, 'div', 'conversations-list', {}, nomes.map((n) => no(doc, 'div', 'conversation', {}, [no(doc, 'h4', '', {}, [], n)]))); const wl = no(doc, 'div', 'conversations-list-wrap', {}, [lista]); doc.body.appendChild(wl); return { linhas: lista.children };
 }

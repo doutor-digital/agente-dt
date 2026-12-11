@@ -15,7 +15,7 @@
  *  - ícone ⚡ «Respostas rápidas» dentro do campo: lista (GET /api/v1/accounts/:conta/canned_responses pelo axios do próprio Chatwoot), procura e escreve a resposta no
  *    campo SEM enviar, já com o nome do paciente e do atendente no lugar das variáveis; só no computador (no celular os ícones novos ficam fora do campo);
  *  - botão redondo «próxima não lida» no canto da lista, com o número de conversas esperando;
- *  - «Macros» do painel do contato FICA: são os botões «Perdido», «Faltou» e «Assumir conversa» que a equipe usa (decisão de 12/11, ver o modo).
+ *  - «Macros» do painel do contato SAI da tela (decisão do João em 11/12/2026: «n precisa das meninas verem»; trocou a de 12/11, que as mantinha). Só visual, quem esconde é o modo (SECOES_EXTRA); nada é apagado no Chatwoot.
  * FICA DE FORA (outro PR, junto do servidor que marca de verdade na franquia): o ícone 📅 «Marcar consulta» e a gaveta dele.
  *
  * Cuidados: CSS sem barra invertida e só imagens `data:` embutidas; este bloco não cria observador nenhum (quem o chama é a passada do modo: o laço de 1 s e o ÚNICO MutationObserver do modo, que pede uma passada no quadro seguinte); nenhuma escrita no Chatwoot.
