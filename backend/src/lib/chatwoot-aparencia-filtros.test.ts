@@ -12,7 +12,7 @@ process.env.SESSION_JWT_SECRET ??= 'abcdefghijklmnopqrstuvwxyz0123456789ABCD';
 const { CSS_FILTROS, LOGICA_FILTROS_JS, GLUE_FILTROS_JS, logicaFiltrosJs } = await import('./chatwoot-aparencia-filtros.js');
 const { ETAPAS_VALORES } = await import('./chatwoot-etapas-molde.js');
 
-type Chip = { id: string; nome: string; q?: Array<[string, string[]]>; ou?: Array<[string, string[]]>; menu?: boolean };
+type Chip = { id: string; nome: string; dica?: string; agora?: () => Array<[string, string[], string?]>; q?: Array<[string, string[]]>; ou?: Array<[string, string[]]>; menu?: boolean };
 type LF = { FE_GRUPOS: Array<{ campo: string; valores: string[] }>; FE_CHIPS: Chip[]; consultaDe(q: Array<[string, string[]]>, ou?: Array<[string, string[]]> | null): { payload: Array<Record<string, unknown>> }; filtrosDaTela(q: Array<[string, string[]]>, ou?: Array<[string, string[]]> | null): Array<Record<string, unknown>>; ativoDoChip(c: Chip, a: string): boolean; rotuloChip(c: Chip, a: string, n: number): string; contagemDe(d: unknown): number | null };
 const L = new Function(LOGICA_FILTROS_JS)() as LF;
 
@@ -30,7 +30,7 @@ test('FILTROS lógica: a consulta sempre começa por «aberta», o último filtr
 });
 
 test('FILTROS lógica: rótulo do botão, contagem só quando maior que zero, e o menu mostra a escolha feita', () => {
-  const [tudo, esp, , , etapas] = L.FE_CHIPS as [Chip, Chip, Chip, Chip, Chip];
+  const [tudo, esp, , , , etapas] = L.FE_CHIPS as [Chip, Chip, Chip, Chip, Chip, Chip];
   assert.equal(L.rotuloChip(esp, 'tudo', 0), 'Esperando você');
   assert.equal(L.rotuloChip(esp, 'tudo', 7), 'Esperando você 7');
   assert.equal(L.rotuloChip(tudo, 'tudo', 0), 'Tudo');
@@ -65,6 +65,43 @@ test('FILTROS lógica: «Esperando você» = etapa «Esperando humano» OU etiqu
   assert.equal(t[1]!.attribute_model, 'additional');
   // sem `ou` nada muda (Agendados, Resgate e o menu seguem de um lado só)
   assert.deepEqual(L.consultaDe([['etapa', ['Resgate']]], null).payload.map((x) => x.attribute_key), ['status', 'etapa']);
+});
+
+test('FILTROS lógica: «Retomar hoje» fica entre Resgate e Etapas; o q é calculado na hora (retomar_em MENOR que amanhã, no relógio local) e o operador vai na consulta e na loja', () => {
+  assert.deepEqual(L.FE_CHIPS.map((c) => c.id), ['tudo', 'esp', 'ag', 'resg', 'ret', 'etapa']);
+  const ret = L.FE_CHIPS.find((c) => c.id === 'ret')!;
+  assert.equal(ret.nome, 'Retomar hoje'); assert.equal(ret.dica, 'Combinou de falar de novo hoje (ou já passou do dia)');
+  assert.equal(ret.q, undefined, 'o q não é fixo: muda a cada dia');
+  const g = L as unknown as { amanhaLocal(): string; qDoChip(c: Chip): Array<[string, string[], string?]> | null };
+  const RealDate = Date; const amanha = (iso: string) => { const base = new RealDate(iso); globalThis.Date = class extends RealDate { constructor(...a: unknown[]) { super(...((a.length ? a : [base.getTime()]) as [number])); } static override now() { return base.getTime(); } } as DateConstructor; try { return g.amanhaLocal(); } finally { globalThis.Date = RealDate; } };
+  assert.equal(amanha('2026-12-11T15:00:00'), '2026-12-12');
+  assert.equal(amanha('2026-12-31T23:30:00'), '2027-01-01', 'vira o mês e o ano');
+  assert.equal(amanha('2026-02-28T08:00:00'), '2026-03-01');
+  assert.match(g.amanhaLocal(), /^\d{4}-\d{2}-\d{2}$/);
+  const q = g.qDoChip(ret)!;
+  assert.deepEqual(JSON.parse(JSON.stringify(q)), [['retomar_em', [g.amanhaLocal()], 'is_less_than']]);
+  assert.equal(g.qDoChip(L.FE_CHIPS[0]!), null, 'Tudo e Etapas não têm q');
+  const c = L.consultaDe(q as unknown as Array<[string, string[]]>).payload;
+  assert.deepEqual(c.map((x) => x.attribute_key), ['status', 'retomar_em']);
+  assert.deepEqual(c.map((x) => x.filter_operator), ['equal_to', 'is_less_than'], 'o 3º elemento é o operador; sem ele vale equal_to');
+  assert.deepEqual(c[1]!.values, [g.amanhaLocal()]); assert.deepEqual(c.map((x) => x.query_operator), ['AND', null]);
+  const t = L.filtrosDaTela(q as unknown as Array<[string, string[]]>);
+  assert.equal(t[1]!.filter_operator, 'is_less_than'); assert.equal(t[1]!.values, g.amanhaLocal()); assert.equal(t[1]!.attribute_model, 'additional');
+  assert.equal(L.consultaDe([['etapa', ['Resgate']]]).payload[1]!.filter_operator, 'equal_to', 'o padrão não mudou');
+  assert.equal(L.rotuloChip(ret, 'tudo', 0), 'Retomar hoje', 'contagem 0 = sem número'); assert.equal(L.rotuloChip(ret, 'tudo', 3), 'Retomar hoje 3');
+});
+
+test('FILTROS DOM: «Retomar hoje» conta e filtra pela data de amanhã (is_less_than), com a dica no botão', async () => {
+  const c = cena(); c.rodar();
+  const consulta = c.posts.map((p) => (p.corpo as { payload: Array<Record<string, unknown>> }).payload).find((p) => p[1]!.attribute_key === 'retomar_em')!;
+  assert.equal(consulta[1]!.filter_operator, 'is_less_than'); assert.match(String((consulta[1]!.values as string[])[0]), /^\d{4}-\d{2}-\d{2}$/);
+  const botao = c.barra()!.querySelectorAll('button[data-id]').find((b) => b.getAttribute('data-id') === 'ret')!;
+  assert.equal((botao as unknown as { title: string }).title, 'Combinou de falar de novo hoje (ou já passou do dia)');
+  botao.dispara('click');
+  const busca = c.despachos.find((d) => d[0] === 'fetchFilteredConversations')![1] as { queryData: { payload: Array<Record<string, unknown>> } };
+  assert.equal(busca.queryData.payload[1]!.filter_operator, 'is_less_than');
+  assert.equal(botao.getAttribute('aria-pressed'), 'true');
+  await Promise.resolve();
 });
 
 test('FILTROS lógica: as etapas do menu vêm do MOLDE (única fonte, na ordem do funil) e todo chip de etapa usa valor que o molde conhece', () => {
@@ -157,12 +194,12 @@ function cena(opts: { limpar?: boolean; segurar?: boolean } = {}) {
   return { pai, lista, corpo, despachos, posts, soltar, docOuvintes, limpar, rodar, ctx, barra: () => pai.filhos.find((f) => f.hasAttribute('data-fe-barra')) ?? null };
 }
 
-test('FILTROS DOM: a fileira entra antes da lista e NÃO é refeita a cada passada; sai da tela = é montada de novo; 5 botões', async () => {
+test('FILTROS DOM: a fileira entra antes da lista e NÃO é refeita a cada passada; sai da tela = é montada de novo; 6 botões', async () => {
   const c = cena(); c.rodar();
   const b1 = c.barra()!; assert.ok(b1, 'montou');
   assert.equal(c.pai.filhos.indexOf(b1), 0, 'antes da lista');
-  assert.equal(b1.querySelectorAll('button[data-id]').length, 5);
-  assert.deepEqual(b1.querySelectorAll('button[data-id]').map((b) => b.getAttribute('data-id')), ['tudo', 'esp', 'ag', 'resg', 'etapa']);
+  assert.equal(b1.querySelectorAll('button[data-id]').length, 6);
+  assert.deepEqual(b1.querySelectorAll('button[data-id]').map((b) => b.getAttribute('data-id')), ['tudo', 'esp', 'ag', 'resg', 'ret', 'etapa']);
   c.rodar(); c.rodar(); assert.equal(c.barra(), b1, 'mesma fileira nas passadas seguintes');
   c.pai.removeChild(b1); c.rodar();
   assert.ok(c.barra() && c.barra() !== b1, 'o Vue a tirou: volta');
@@ -192,7 +229,7 @@ test('FILTROS DOM: o menu «Etapas» só escuta o documento enquanto aberto (abr
   const c = cena(); c.rodar();
   const etapas = c.barra()!.querySelectorAll('button[data-id]').find((b) => b.getAttribute('data-id') === 'etapa')!;
   assert.deepEqual(c.docOuvintes, [], 'fechado: nenhuma escuta no documento');
-  const antes = c.posts.length; // as contagens dos 3 botões já saíram
+  const antes = c.posts.length; // as contagens dos 4 botões já saíram
   etapas.dispara('click');
   const menu = c.corpo.filhos.find((f) => f.hasAttribute('data-fe-menu'))!; assert.ok(menu, 'abriu');
   assert.deepEqual(c.docOuvintes.filter((x) => x[0] === 'add').map((x) => x[1]).sort(), ['keydown', 'mousedown']);
@@ -216,6 +253,7 @@ test('FILTROS DOM: «Esperando você» consulta e filtra por etapa OU etiqueta (
   const consultas = c.posts.map((p) => (p.corpo as { payload: Array<{ attribute_key: string }> }).payload.map((x) => x.attribute_key).join(','));
   assert.ok(consultas.includes('status,etapa,status,labels'), 'a contagem do botão usa etapa OU etiqueta');
   assert.equal(consultas.filter((x) => x === 'status,etapa').length, 2, 'Agendados e Resgate seguem só pela etapa');
+  assert.equal(consultas.filter((x) => x === 'status,retomar_em').length, 1, 'Retomar hoje consulta a data');
   c.barra()!.querySelectorAll('button[data-id]').find((b) => b.getAttribute('data-id') === 'esp')!.dispara('click');
   const busca = c.despachos.find((d) => d[0] === 'fetchFilteredConversations')![1] as { queryData: { payload: Array<{ attribute_key: string; values: unknown; query_operator: string | null }> } };
   const p = JSON.parse(JSON.stringify(busca.queryData.payload)) as Array<{ attribute_key: string; values: unknown; query_operator: string | null }>;
@@ -229,7 +267,7 @@ test('FILTROS DOM: «Esperando você» consulta e filtra por etapa OU etiqueta (
 
 test('FILTROS DOM: a trava das contagens segura uma 2ª rodada enquanto a 1ª não voltou, e solta quando a última volta (antes ligava e desligava na mesma volta)', async () => {
   const c = cena({ segurar: true }); c.rodar();
-  const saiu = c.posts.length; assert.equal(saiu, 3, '3 botões com contagem');
+  const saiu = c.posts.length; assert.equal(saiu, 4, '4 botões com contagem');
   // a janela de 90 s foi zerada (outra volta da passada) com a rodada anterior ainda sem resposta, 10 s depois: não pede de novo
   const agoraReal = Date.now; let desloc = 10_000; Date.now = () => agoraReal() + desloc;
   try {
@@ -239,10 +277,10 @@ test('FILTROS DOM: a trava das contagens segura uma 2ª rodada enquanto a 1ª n�
     c.soltar.splice(0).forEach((f) => f()); await new Promise((r) => setImmediate(r));
     assert.equal(vm.runInContext('fePedindo', c.ctx), 0, 'a última que volta solta a trava');
     vm.runInContext('feContaEm = 0', c.ctx); c.rodar();
-    assert.equal(c.posts.length, saiu + 3, 'liberada: a próxima rodada sai');
+    assert.equal(c.posts.length, saiu + 4, 'liberada: a próxima rodada sai');
     // rede de segurança: se uma consulta nunca voltar, a trava solta sozinha depois de 20 s
     desloc += 30_000; vm.runInContext('feContaEm = 0', c.ctx); c.rodar();
-    assert.equal(c.posts.length, saiu + 6, 'passou de 20 s sem resposta: solta');
+    assert.equal(c.posts.length, saiu + 8, 'passou de 20 s sem resposta: solta');
   } finally { Date.now = agoraReal; }
 });
 
