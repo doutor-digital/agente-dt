@@ -14,7 +14,9 @@ import {
   decidirDaFrente,
   ferramentaPassarTurno,
   iaBarataNaFrenteEstado,
+  limparRaciocinioParaAUnidade,
   mensagensDaFrente,
+  modeloNaoPensa,
   semRaciocinioDaFrente,
   type FrenteDoTurno,
   type PassoDaFrente,
@@ -33,7 +35,7 @@ const comFerramenta = (name: string, args: Record<string, unknown> = {}) =>
 
 /** Roda uma volta e devolve o que aconteceu: quem respondeu, quantas vezes cada modelo foi chamado, o que a frente recebeu e os passos do rastro. */
 async function volta(frente: FrenteDoTurno | null, respostaDaFrente: AIMessage | Error) {
-  const r = { chamadasFrente: 0, chamadasPrincipal: 0, recebidoPelaFrente: null as BaseMessage[] | null, passos: [] as PassoDaFrente[] };
+  const r = { chamadasFrente: 0, chamadasPrincipal: 0, gastoMs: -1, recebidoPelaFrente: null as BaseMessage[] | null, passos: [] as PassoDaFrente[] };
   const daPrincipal = new AIMessage('resposta do modelo da unidade');
   const saiu = await atenderPelaFrente({
     frente,
@@ -46,8 +48,9 @@ async function volta(frente: FrenteDoTurno | null, respostaDaFrente: AIMessage |
       if (respostaDaFrente instanceof Error) throw respostaDaFrente;
       return respostaDaFrente;
     },
-    principal: async () => {
+    principal: async (gastoMs) => {
       r.chamadasPrincipal++;
+      r.gastoMs = gastoMs;
       return daPrincipal;
     },
   });
@@ -260,4 +263,64 @@ test('modelo da unidade no piloto: o raciocínio da frente sai do histórico ant
   assert.deepEqual((recebidas[2] as AIMessage).tool_calls?.map((c) => c.name), ['registrar_campo']);
   // o original continua com o raciocínio (o próprio Haiku precisa dele de volta no laço de ferramentas)
   assert.ok(JSON.stringify(daFrente.content).includes('assinatura-do-haiku'));
+});
+
+test('DESLIGADA: o modelo da unidade recebe o prazo inteiro (gasto da frente = 0)', async () => {
+  const r = await volta(null, new AIMessage('x'));
+  assert.equal(r.gastoMs, 0);
+});
+
+test('LIGADA e subiu: o modelo da unidade recebe o tempo que a frente gastou, para descontar do prazo', async () => {
+  const frente: FrenteDoTurno = { subiu: false };
+  const saiu = await atenderPelaFrente({
+    frente,
+    mensagens: historico(),
+    modeloDaUnidade: 'claude-sonnet-5',
+    registrar: async () => undefined,
+    invocarFrente: async () => {
+      await new Promise((ok) => setTimeout(ok, 30));
+      return comFerramenta('consultar_horarios');
+    },
+    principal: async (gastoMs) => gastoMs,
+  });
+  assert.ok((saiu as number) >= 25, `gasto ${String(saiu)}`);
+});
+
+test('LIGADA: chamada de ferramenta malformada → sobe', () => {
+  const m = new AIMessage({ content: 'Oi!', invalid_tool_calls: [{ id: 'x', name: 'agendar_consulta', args: '{quebrado', error: 'json', type: 'invalid_tool_call' }] });
+  assert.equal(decidirDaFrente(m).tipo, 'sobe');
+});
+
+test('LIGADA: resposta longa demais (o teto de tokens da frente é maior que o da unidade) → sobe', () => {
+  assert.equal(decidirDaFrente(new AIMessage('a'.repeat(1501))).tipo, 'sobe');
+  assert.equal(decidirDaFrente(new AIMessage('a'.repeat(1500))).tipo, 'responde');
+});
+
+test('LIGADA: falha ao gravar o rastro NÃO joga fora a resposta boa da frente', async () => {
+  const frente: FrenteDoTurno = { subiu: false };
+  const daFrente = new AIMessage('Oi! Onde é a sua dor?');
+  let principal = 0;
+  const saiu = await atenderPelaFrente({
+    frente,
+    mensagens: historico(),
+    modeloDaUnidade: 'claude-sonnet-5',
+    registrar: async () => {
+      throw new Error('banco do rastro fora');
+    },
+    invocarFrente: async () => daFrente,
+    principal: async () => ++principal,
+  });
+  assert.equal(saiu, daFrente);
+  assert.equal(principal, 0);
+  assert.equal(frente.subiu, false);
+});
+
+test('raciocínio: tirado do que vai ao modelo da unidade em Araguaína com a chave ligada OU desligada; nunca em outra unidade nem com modelo que pensa', () => {
+  assert.equal(modeloNaoPensa('claude-sonnet-5'), true);
+  assert.equal(modeloNaoPensa('claude-sonnet-5-5'), false);
+  assert.equal(modeloNaoPensa('claude-opus-5-5'), false);
+  assert.equal(limparRaciocinioParaAUnidade(ARAGUAINA, true, 'claude-sonnet-5'), true);
+  assert.equal(limparRaciocinioParaAUnidade(ARAGUAINA, true, 'claude-sonnet-5-5'), false);
+  assert.equal(limparRaciocinioParaAUnidade(ARAGUAINA, false, 'gpt-4o'), false);
+  assert.equal(limparRaciocinioParaAUnidade('doutor-hernia-imperatriz', true, 'claude-sonnet-5'), false);
 });

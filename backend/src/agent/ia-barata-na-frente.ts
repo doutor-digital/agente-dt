@@ -3,8 +3,9 @@
  *
  * O Haiku 5.5 COM raciocínio (a irmã menor da IA de hoje, mesma chave da Anthropic) atende o paciente: acolhe, explora a dor, responde o que
  * está nas regras e registra os campos. Quando o turno pede qualquer ferramenta fora da lista `PODE_SOZINHA` (agenda, cadastro, pausar ou
- * passar à equipe, fechar, mover de funil, marcar não paciente…) ou ele mesmo pede ajuda (`chamar_especialista`), a resposta dele é
- * DESCARTADA antes de qualquer efeito e o modelo da unidade (Sonnet) refaz a volta e segue até o fim do turno.
+ * passar à equipe, fechar, mover de funil, marcar não paciente…) ou ele mesmo pede ajuda (`chamar_especialista`), a resposta DAQUELA volta é
+ * DESCARTADA (nenhuma ferramenta dela roda) e o modelo da unidade (Sonnet) refaz a volta e segue até o fim do turno. O que a frente já fez em
+ * voltas ANTERIORES do mesmo turno com ferramenta da lista (campo, título, etiqueta, etapa, tarefa) já rodou e fica.
  * Medido em replay de 84 turnos reais (rodada 2, 11/12): 65% de acerto × 44% do Sonnet no mesmo juiz, subiu ao Sonnet em 10% dos turnos,
  * R$ 0,21 por conversa × R$ 0,94 hoje.
  *
@@ -16,13 +17,16 @@
  * `validar`) são dela. No turno seguinte a frente tenta de novo.
  *
  * Raciocínio: os blocos `thinking` do Haiku ficam no histórico (o próprio Haiku precisa deles de volta no laço de ferramentas), mas são ligados
- * ao modelo que os gerou — por isso, NAS UNIDADES DO PILOTO, tudo que vai ao modelo principal passa antes por `semRaciocinioParaPlanoB`.
+ * ao modelo que os gerou — por isso, NAS UNIDADES DO PILOTO e COM A CHAVE LIGADA OU DESLIGADA (o histórico fica depois de desligar), tudo que
+ * vai ao modelo da unidade passa antes por `semRaciocinioParaPlanoB`. A frente só liga se o modelo da unidade NÃO pensa (`modeloNaoPensa`): um
+ * modelo que pensa tem os próprios blocos, que não podem sair.
  */
 import { ChatAnthropic } from '@langchain/anthropic';
 import { DynamicStructuredTool } from '@langchain/core/tools';
 import { SystemMessage, type AIMessage, type BaseMessage } from '@langchain/core/messages';
 import { z } from 'zod';
 import { estadoDaAutomacao, type Estado } from '../lib/automacoes-estado.js';
+import { configurarRaciocinioAnthropic } from '../services/openai.service.js';
 import { semRaciocinioParaPlanoB } from './raciocinio-plano-b.js';
 
 export const ID_IA_BARATA_NA_FRENTE = 'ia-barata-na-frente';
@@ -54,6 +58,20 @@ export const PODE_SOZINHA: ReadonlySet<string> = new Set([
   'atribuir_responsavel',
   'consultar_modelos',
 ]);
+
+/** O modelo da unidade roda sem raciocínio (claude-sonnet-5, haiku-4-5…): nenhum bloco `thinking` do histórico é dele, todos podem sair. */
+export function modeloNaoPensa(modelo: string): boolean {
+  const r = configurarRaciocinioAnthropic(modelo, null);
+  return r.thinking.type === 'disabled' && !r.invocationKwargs;
+}
+
+/** Tirar o raciocínio (da frente) do que vai ao modelo da unidade: unidade do piloto, Anthropic e modelo que não pensa — chave ligada OU desligada. */
+export function limparRaciocinioParaAUnidade(slug: string, useAnthropic: boolean, modeloDaUnidade: string): boolean {
+  return useAnthropic && UNIDADES_DO_PILOTO_IA_BARATA.includes(slug) && modeloNaoPensa(modeloDaUnidade);
+}
+
+/** Resposta maior que isto sobe (o teto de tokens da frente é 4096 por causa do raciocínio; o da unidade, em Araguaína, é 400). */
+export const MAX_CARACTERES_DA_FRENTE = 1500;
 
 export function iaBarataNaFrenteEstado(slug: string, raw: string | undefined = process.env.IA_BARATA_NA_FRENTE_SLUGS): Estado {
   if (!UNIDADES_DO_PILOTO_IA_BARATA.includes(slug)) return 'desligado';
@@ -95,8 +113,9 @@ function textoDe(content: unknown): string {
 }
 
 /** Puro: a resposta da frente vale, ou o turno sobe? Sobe com qualquer ferramenta fora de `PODE_SOZINHA`, ou sem texto e sem ferramenta. */
-export function decidirDaFrente(resposta: Pick<AIMessage, 'tool_calls' | 'content'>): DecisaoDaFrente {
+export function decidirDaFrente(resposta: Pick<AIMessage, 'tool_calls' | 'content'> & { invalid_tool_calls?: AIMessage['invalid_tool_calls'] }): DecisaoDaFrente {
   const chamadas = resposta.tool_calls ?? [];
+  if (resposta.invalid_tool_calls?.length) return { tipo: 'sobe', ferramenta: resposta.invalid_tool_calls[0]?.name ?? null, motivo: 'chamada de ferramenta malformada' };
   const fora = chamadas.find((c) => !PODE_SOZINHA.has(c.name));
   if (fora) {
     const motivo =
@@ -105,7 +124,9 @@ export function decidirDaFrente(resposta: Pick<AIMessage, 'tool_calls' | 'conten
         : `pediu ${fora.name}`;
     return { tipo: 'sobe', ferramenta: fora.name, motivo };
   }
-  if (!chamadas.length && !textoDe(resposta.content).trim()) return { tipo: 'sobe', ferramenta: null, motivo: 'respondeu vazio' };
+  const texto = textoDe(resposta.content).trim();
+  if (!chamadas.length && !texto) return { tipo: 'sobe', ferramenta: null, motivo: 'respondeu vazio' };
+  if (texto.length > MAX_CARACTERES_DA_FRENTE) return { tipo: 'sobe', ferramenta: null, motivo: `resposta longa demais (${texto.length} caracteres)` };
   return { tipo: 'responde', ferramentas: chamadas.map((c) => c.name) };
 }
 
@@ -165,43 +186,48 @@ export async function atenderPelaFrente(args: {
   frente: FrenteDoTurno | null;
   mensagens: BaseMessage[];
   invocarFrente: (mensagens: BaseMessage[]) => Promise<AIMessage>;
-  principal: () => Promise<unknown>;
+  /** O caminho de sempre. `gastoMs` = o que a frente já gastou deste turno: o prazo do modelo da unidade desconta isso (frente + principal ≤ o prazo de hoje). */
+  principal: (gastoMs: number) => Promise<unknown>;
   registrar: (passo: PassoDaFrente) => Promise<unknown>;
   modeloDaUnidade: string;
 }): Promise<unknown> {
   const { frente, modeloDaUnidade } = args;
-  if (!frente || frente.subiu) return args.principal();
+  if (!frente || frente.subiu) return args.principal(0);
   const t0 = performance.now();
+  // o rastro nunca derruba a resposta: falha ao gravar o passo não troca a decisão
+  const registrar = (p: PassoDaFrente) => args.registrar(p).catch(() => undefined);
+  let r: AIMessage;
+  let decisao: DecisaoDaFrente;
   try {
-    const r = await args.invocarFrente(mensagensDaFrente(args.mensagens));
-    const decisao = decidirDaFrente(r);
-    const latencyMs = Math.round(performance.now() - t0);
-    if (decisao.tipo === 'responde') {
-      await args.registrar({
-        kind: 'THINKING',
-        title: `🪶 IA da frente (${MODELO_DA_FRENTE}) respondeu${decisao.ferramentas.length ? ` — ${decisao.ferramentas.join(', ')}` : ''}`,
-        payload: { piloto: ID_IA_BARATA_NA_FRENTE, modelo: MODELO_DA_FRENTE, respondeu: true, ferramentas: decisao.ferramentas },
-        latencyMs,
-      });
-      return r;
-    }
-    frente.subiu = true;
-    await args.registrar({
-      kind: 'THINKING',
-      title: `⬆️ IA da frente passou o turno ao modelo da unidade (${modeloDaUnidade}) — ${decisao.motivo}`,
-      payload: { piloto: ID_IA_BARATA_NA_FRENTE, modelo: MODELO_DA_FRENTE, respondeu: false, subiuPara: modeloDaUnidade, ferramenta: decisao.ferramenta, motivo: decisao.motivo },
-      latencyMs,
-    });
+    r = await args.invocarFrente(mensagensDaFrente(args.mensagens));
+    decisao = decidirDaFrente(r);
   } catch (err) {
     frente.subiu = true;
-    await args
-      .registrar({
-        kind: 'ERROR',
-        title: `⬆️ IA da frente falhou — o modelo da unidade (${modeloDaUnidade}) assume o turno`,
-        payload: { piloto: ID_IA_BARATA_NA_FRENTE, modelo: MODELO_DA_FRENTE, respondeu: false, subiuPara: modeloDaUnidade, erro: (err instanceof Error ? err.message : String(err)).slice(0, 300) },
-        latencyMs: Math.round(performance.now() - t0),
-      })
-      .catch(() => undefined);
+    const gasto = Math.round(performance.now() - t0);
+    await registrar({
+      kind: 'ERROR',
+      title: `⬆️ IA da frente falhou — o modelo da unidade (${modeloDaUnidade}) assume o turno`,
+      payload: { piloto: ID_IA_BARATA_NA_FRENTE, modelo: MODELO_DA_FRENTE, respondeu: false, subiuPara: modeloDaUnidade, erro: (err instanceof Error ? err.message : String(err)).slice(0, 300) },
+      latencyMs: gasto,
+    });
+    return args.principal(gasto);
   }
-  return args.principal();
+  const gasto = Math.round(performance.now() - t0);
+  if (decisao.tipo === 'responde') {
+    await registrar({
+      kind: 'THINKING',
+      title: `🪶 IA da frente (${MODELO_DA_FRENTE}) respondeu${decisao.ferramentas.length ? ` — ${decisao.ferramentas.join(', ')}` : ''}`,
+      payload: { piloto: ID_IA_BARATA_NA_FRENTE, modelo: MODELO_DA_FRENTE, respondeu: true, ferramentas: decisao.ferramentas },
+      latencyMs: gasto,
+    });
+    return r;
+  }
+  frente.subiu = true;
+  await registrar({
+    kind: 'THINKING',
+    title: `⬆️ IA da frente passou o turno ao modelo da unidade (${modeloDaUnidade}) — ${decisao.motivo}`,
+    payload: { piloto: ID_IA_BARATA_NA_FRENTE, modelo: MODELO_DA_FRENTE, respondeu: false, subiuPara: modeloDaUnidade, ferramenta: decisao.ferramenta, motivo: decisao.motivo },
+    latencyMs: gasto,
+  });
+  return args.principal(gasto);
 }

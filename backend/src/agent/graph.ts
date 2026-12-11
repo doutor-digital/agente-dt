@@ -105,7 +105,7 @@ function normalizarResposta(s: string): string {
 import { podarHistorico } from './history-window.js';
 import { caracteresDoSistema, type ColetorDoContexto } from '../lib/registro-do-contexto.js';
 import { mensagensParaPlanoB, semRaciocinioParaPlanoB } from './raciocinio-plano-b.js';
-import { MODELO_DA_FRENTE, TIMEOUT_DA_FRENTE_MS, atenderPelaFrente, criarModeloDaFrente, ferramentaPassarTurno, iaBarataNaFrenteEstado, semRaciocinioDaFrente } from './ia-barata-na-frente.js';
+import { MODELO_DA_FRENTE, TIMEOUT_DA_FRENTE_MS, atenderPelaFrente, criarModeloDaFrente, ferramentaPassarTurno, iaBarataNaFrenteEstado, limparRaciocinioParaAUnidade, semRaciocinioDaFrente } from './ia-barata-na-frente.js';
 import { alvoDoReescritor, podeRefazerNoPrincipal, type PlanoBEmUso } from './pos-processamento-plano-b.js';
 import { sanearHistorico, TEXTO_FERRAMENTA_INTERROMPIDA } from './historico-orfao.js';
 import { toolsParaOpenAI } from './tools-openai.js';
@@ -800,8 +800,11 @@ export async function buildAgentGraph(
       ? { cache_control: { type: 'ephemeral' as const } }
       : undefined;
   // Chave `ia-barata-na-frente` (piloto Araguaína, 11/12/2026; agent/ia-barata-na-frente.ts): o Haiku atende na frente e o modelo da unidade
-  // assume o turno que pede agenda/cadastro/equipe. Desligada (ou unidade fora da Anthropic): nada daqui roda e o modelo é montado como sempre.
-  const frenteLigada = useAnthropic && iaBarataNaFrenteEstado(unit.slug) === 'ligado';
+  // assume o turno que pede agenda/cadastro/equipe. Fora das unidades do piloto nada daqui roda e o modelo é montado como sempre.
+  // Na unidade do piloto, com a chave ligada OU desligada, o raciocínio do Haiku que ficou no histórico não vai ao modelo da unidade.
+  const limparRaciocinio = limparRaciocinioParaAUnidade(unit.slug, useAnthropic, modelName);
+  // a frente só liga se o modelo da unidade não pensa (os blocos dele não poderiam sair)
+  const frenteLigada = limparRaciocinio && iaBarataNaFrenteEstado(unit.slug) === 'ligado';
   // Uma função só pra montar o modelo: a chave reserva (chave-reserva.ts) precisa do MESMO modelo,
   // com os mesmos parâmetros e ferramentas — só a chave muda.
   const montarModelo = (u: Unit) => {
@@ -818,7 +821,7 @@ export async function buildAgentGraph(
         : baseModel
     ) as unknown as Parameters<typeof invokeChatModel>[0]['model'];
     // no piloto, o histórico pode ter raciocínio do Haiku: ele não vai ao modelo da unidade (assinatura de outro modelo)
-    return frenteLigada ? (semRaciocinioDaFrente(montado) as typeof montado) : montado;
+    return limparRaciocinio ? (semRaciocinioDaFrente(montado) as typeof montado) : montado;
   };
   const model = montarModelo(unit);
   // A frente do piloto: o Haiku com as MESMAS ferramentas + `chamar_especialista`, e o fim do prompt com a nota de quando passar o turno.
@@ -1264,7 +1267,8 @@ export async function buildAgentGraph(
         chamar: (chaveReserva) => {
           const modeloDaVez = chaveReserva ? montarModelo({ ...unit, anthropicApiKey: chaveReserva }) : model;
           if (chaveReserva) modeloReserva = modeloDaVez;
-          const principal = () =>
+          // `gastoMs`: o que a frente do piloto já gastou — frente + modelo da unidade cabem no prazo de hoje (sem a frente é sempre 0)
+          const principal = (gastoMs = 0) =>
             withTimeout(
               invokeChatModel({
                 model: modeloDaVez,
@@ -1276,7 +1280,7 @@ export async function buildAgentGraph(
                 tools,
                 conversaId: idDaConversa,
               }),
-              AGENT_NODE_TIMEOUT_MS,
+              AGENT_NODE_TIMEOUT_MS - gastoMs,
             );
           // piloto `ia-barata-na-frente`: a frente só na chave da unidade; com a chave reserva quem responde é o modelo da unidade
           return chaveReserva
@@ -1395,7 +1399,7 @@ export async function buildAgentGraph(
               return invokeChatModel({
                 model: modeloBComTools,
                 // Os blocos de raciocínio da Anthropic só valem no modelo que os gerou: o plano B de outro provedor não os recebe.
-                messages: mensagensParaPlanoB(passo.provider, frenteLigada ? semRaciocinioParaPlanoB(finalMessages) : finalMessages),
+                messages: mensagensParaPlanoB(passo.provider, limparRaciocinio ? semRaciocinioParaPlanoB(finalMessages) : finalMessages),
                 unitId: unit.id,
                 traceId: recorder.traceId,
                 modelName: passo.modelName,
