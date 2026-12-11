@@ -53,6 +53,7 @@ test('NOTAS CSS: toda nota privada é cartão creme com selo «Nota privada · o
   const base = regra(`${NOTA}{padding:8px 12px 6px`)[0]!;
   for (const v of ['border:1px solid #f3e2a6!important', 'border-radius:12px!important', 'background:#fff8e1!important']) assert.ok(base.includes(v), v);
   assert.ok(regra(`${NOTA}::after{display:none!important}`)[0], 'sem o rabinho');
+  assert.ok(regra('[class*="grid-area:bubble"]{max-width:100%!important;min-width:0!important}')[0], 'no celular (360 px) o cartão cabe na tela: a caixa do balão não passa da largura da conversa');
   assert.ok(regra(`${NOTA} .prose > p:first-child::before{content:none!important}`)[0], 'o 🔒 do modo sai');
   const selo = regra(`${NOTA}::before{content:url("data:image/svg+xml,`)[0]!;
   assert.ok(selo.includes('Nota privada · o paciente não vê') && selo.includes('lucide-lock'), 'selo com cadeado (Lucide embutido)');

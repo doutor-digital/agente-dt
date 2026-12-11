@@ -14,6 +14,7 @@ const D = `${P}[data-wap-escuro]`;
 const LINHAS_NOTA = [
   `${P} #app .conversation-panel .message-bubble-container .bg-n-solid-amber{display:block!important;max-width:560px!important}`,
   `${P} #app .conversation-panel .message-bubble-container .bg-n-solid-amber::after{display:none!important}`,
+  `${P} #app .conversation-panel .message-bubble-container:has(.bg-n-solid-amber) [class*="grid-area:bubble"]{max-width:100%!important;min-width:0!important}`,
   `${P} #app .conversation-panel .message-bubble-container .bg-n-solid-amber .prose > p:first-child::before{content:none!important}`,
   `${P} #app .conversation-panel .message-bubble-container .bg-n-solid-amber :is(.prose,.prose p,.prose li){color:inherit!important}`,
   `${P} #app .conversation-panel .message-bubble-container.dd-ap-anuncio .bg-n-solid-amber > .gap-3.flex.flex-col > .overflow-hidden{display:none!important}`,
