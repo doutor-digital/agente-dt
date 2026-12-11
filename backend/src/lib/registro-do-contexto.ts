@@ -51,6 +51,8 @@ export const FONTES = [
   'chatwoot_historico_paginas',
   'chatwoot_autoria_das_falas',
   'franquia_pelo_telefone',
+  // Atende: as notas PRIVADAS que a equipe escreveu na conversa (só as de gente; chatwoot-notas-da-equipe.ts): quantas entraram e quantas havia na janela
+  'notas_da_equipe',
 ] as const;
 export type NomeDaFonte = (typeof FONTES)[number];
 
@@ -108,6 +110,8 @@ export const DETALHES = [
   'numero_nao_confere',
   // franquia pelo telefone: o cadastro existe e o número bate, mas a decisão do dono é só dizer que existe (sem data nem tratamento)
   'so_existe_cadastro',
+  // notas da equipe: havia mais notas de gente na janela do que cabem (as mais antigas ficaram de fora)
+  'teto_de_notas',
 ] as const;
 export type DetalheDaFonte = (typeof DETALHES)[number];
 

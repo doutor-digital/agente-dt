@@ -302,12 +302,16 @@ export interface ResultadoDoEnxerga {
   bloco: string | null;
   /** o que o registro do contexto anota, já em ordem de «primeira anotação vale» */
   fontes: Array<{ nome: NomeDaFonte; dados: DadosDaFonte }>;
+  /** todas as mensagens que a leitura trouxe (a página nova e as antigas, sem repetir): as notas da equipe (chatwoot-notas-da-equipe.ts) as procuram aqui; ausente = só vale a 1ª página */
+  mensagens?: any[];
   /** só números, para o log */
   medida: { lidas: number; paginasAntigas: number; juntas: number; enviadas: number; caracteres: number; rotuladas: number; franquia: LeituraDaFranquia['tipo']; ms: number };
 }
 
 interface DoHistorico {
   falas: Fala[] | null;
+  /** as mensagens lidas (página nova + antigas); ausente quando o histórico falhou */
+  todas?: any[];
   fontes: ResultadoDoEnxerga['fontes'];
   lidas: number;
   paginasAntigas: number;
@@ -407,7 +411,7 @@ async function lerHistorico(deps: DepsDoEnxerga, e: EntradaDoEnxerga, orc: Orcam
   else fontes.push({ nome: 'chatwoot_historico_paginas', dados: { situacao: antigas.length ? 'usada' : 'vazia', quantidade: antigas.length, ms, detalhe: maisAntes ? 'pode_haver_mais' : null } });
   fontes.push({ nome: 'chatwoot_autoria_das_falas', dados: { situacao: rotuladas > 0 ? 'usada' : 'vazia', quantidade: rotuladas, total: rotuladasLidas } });
 
-  return { falas, fontes, lidas, paginasAntigas: paginas, juntas: juntas.length, caracteres: ok ? chars : 0, rotuladas };
+  return { falas, todas, fontes, lidas, paginasAntigas: paginas, juntas: juntas.length, caracteres: ok ? chars : 0, rotuladas };
 }
 
 /**
@@ -434,6 +438,7 @@ export async function enxergarOPaciente(deps: DepsDoEnxerga, e: EntradaDoEnxerga
   return {
     falasDoModelo: h.falas,
     bloco,
+    ...(h.todas ? { mensagens: h.todas } : {}),
     fontes: [...h.fontes, { nome: 'franquia_pelo_telefone', dados: fonteDaFranquia(f.leitura, blocoFranquia, f.ms) }],
     medida: { lidas: h.lidas, paginasAntigas: h.paginasAntigas, juntas: h.juntas, enviadas: h.falas?.length ?? 0, caracteres: h.caracteres, rotuladas: h.rotuladas, franquia: f.leitura.tipo, ms: Date.now() - inicio },
   };

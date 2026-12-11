@@ -193,7 +193,7 @@ export function pausouDesde(u: { pausaDesde: Date | null; pausaAte: Date | null 
  * Começo das notas privadas que o SISTEMA deixa, para quando NÃO se sabe quem é o dono do token (`/profile` falhou): as da integração, a origem do anúncio (📣), a agenda da franquia (📅), a pausa/reativação da IA, o
  * rodízio e o aviso do «demora» (🔔). Só o CAMINHO DE RESERVA: com o dono do token conhecido o prefixo não decide nada.
  */
-const PREFIXOS_DE_NOTAS_DO_SISTEMA = [...PREFIXOS_DAS_NOTAS_NOSSAS, '📣', '📅', '🔔', NOTA_PAUSA, NOTA_REATIVADA, NOTA_RODIZIO];
+export const PREFIXOS_DE_NOTAS_DO_SISTEMA = [...PREFIXOS_DAS_NOTAS_NOSSAS, '📣', '📅', '🔔', NOTA_PAUSA, NOTA_REATIVADA, NOTA_RODIZIO];
 
 /**
  * Nota PRIVADA de GENTE depois da mensagem do paciente (a equipe anotou algo, está cuidando): a retomada não responde por cima. Puro.
