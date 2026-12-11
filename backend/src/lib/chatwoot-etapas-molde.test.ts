@@ -41,6 +41,9 @@ test('ETAPAS CSS: escopo do modo, sem barra invertida, imagens só data:, sem mo
     for (const s of l.slice(0, l.indexOf('{')).split(',')) if (!s.trim().startsWith('html[data-dd-wa]')) fora.push(s.trim());
   }
   assert.deepEqual(fora, []);
+  // o 1º grupo vem logo depois do título (.tit), os dois são <div>: :first-of-type nunca casava e sobrava um traço no 1º grupo
+  assert.ok(!CSS_MENU_ETAPAS.includes('first-of-type'));
+  assert.ok(CSS_MENU_ETAPAS.includes('> .tit + .dd-etp-grupo{border-top:0;margin-top:0}'), 'sem traço no 1º grupo (o que vem colado ao título)');
   assert.ok(CSS_MENU_ETAPAS.includes('prefers-reduced-motion'));
   assert.ok(CSS_MENU_ETAPAS.includes('button[role=menuitem][data-on]{background:#f0faf7'));
   assert.ok(CSS_MENU_ETAPAS.includes('.dd-etp-ic{flex:0 0 32px;width:32px;height:32px'));

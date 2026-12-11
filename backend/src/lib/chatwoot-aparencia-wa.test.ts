@@ -103,13 +103,20 @@ test('APARÊNCIA CSS (armadilha 2): a grade do balão fica; só a coluna do avat
   assert.ok(!/display:\s*none/.test(corpo(avatar)));
 });
 
-test('APARÊNCIA CSS (armadilha 3): o margin-top do rótulo (24 px) e do separador de dia (44 px) é respeitado, inclusive os dois juntos', () => {
-  assert.ok(doSeletor('.message-bubble-container[data-dd-rotulo]{')[0]!.includes('margin-top:24px!important'));
+test('APARÊNCIA CSS (armadilha 3): o separador de dia (44 px) é respeitado, inclusive com o nome do autor; o vão de 24 px do rótulo NÃO existe mais (o nome mora dentro do balão)', () => {
   assert.ok(doSeletor('.message-bubble-container[data-dd-dia]{')[0]!.includes('margin-top:44px!important'));
-  assert.ok(doSeletor('[data-dd-dia][data-dd-rotulo]{')[0]!.includes('margin-top:64px!important'));
-  // o espaçamento do 1º balão da sequência não vence o rótulo nem o dia
+  assert.ok(!CSS_APARENCIA_WA.includes('margin-top:24px'), 'o vão de 24 px do rótulo saiu');
+  // o balão com autor tem o mesmo respiro do início de sequência (10 px) e vence os 22 px sem escopo do chatwoot-rotulo-robo: nada de vão vazio acima do 1º balão do autor
+  const rotulo = doSeletor('.message-bubble-container[data-dd-rotulo]:not([data-dd-dia]){');
+  assert.equal(rotulo.length, 1); assert.ok(rotulo[0]!.includes('margin-top:10px!important'));
+  assert.ok(!/\[data-dd-rotulo\]\{margin-top:24px/.test(CSS_APARENCIA_WA));
+  assert.ok(!CSS_APARENCIA_WA.includes('margin-top:64px'), 'dia + autor também volta a 44 px');
+  const diaRotulo = doSeletor('[data-dd-dia][data-dd-rotulo]{').join('\n');
+  assert.ok(diaRotulo.includes('margin-top:44px!important'), 'dia + autor: 44 px');
+  assert.ok(doSeletor('[data-dd-dia][data-dd-rotulo]::after')[0]!.includes('top:-34px!important'), 'a pílula do dia fica no mesmo lugar do dia sem autor');
+  // o espaçamento do 1º balão da sequência vale também para o balão com autor, e não vence o dia
   const inicio = doSeletor('[data-wap-inicio]')[0]!;
-  assert.ok(seletores(inicio).includes(':not([data-dd-rotulo]):not([data-dd-dia])'));
+  assert.ok(seletores(inicio).includes('[data-wap-inicio]:not([data-dd-dia])'));
 });
 
 test('APARÊNCIA CSS (armadilha 4): o trilho claro vence aside.bg-n-background.z-40.dark (o tema azul-marinho do menu do Chatwoot)', () => {

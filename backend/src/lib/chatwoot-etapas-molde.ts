@@ -162,7 +162,7 @@ ${M}{width:288px;min-width:288px;max-height:calc(100vh - 90px);overflow-y:auto;p
 ${M} > .tit{display:flex;align-items:baseline;justify-content:space-between;padding:8px 10px 6px;font-size:14px;font-weight:600;line-height:18px}
 ${M} > .tit .dd-etp-agora{font-size:11.5px;font-weight:500;color:var(--dd-wa-texto2)}
 ${M} .dd-etp-grupo{margin:4px 0 0;padding:8px 10px 4px;border-top:1px solid var(--dd-wa-linha);color:var(--dd-wa-texto2);font-size:10.5px;font-weight:600;line-height:14px;letter-spacing:.07em;text-transform:uppercase}
-${M} .dd-etp-grupo:first-of-type{border-top:0;margin-top:0}
+${M} > .tit + .dd-etp-grupo{border-top:0;margin-top:0}
 ${M} button[role=menuitem]{gap:12px;min-height:44px;padding:6px 10px;border-radius:10px;font-weight:400;transition:background-color .15s}
 ${M} button[role=menuitem] > span:not(.dd-etp-ic):not(.dd-etp-ok){display:flex;flex-direction:column;min-width:0;flex:1;order:1;font-size:14px;font-weight:500;line-height:18px}
 ${M} button[role=menuitem] small{font-size:12px;font-weight:400;line-height:15px;color:var(--dd-wa-texto2)}

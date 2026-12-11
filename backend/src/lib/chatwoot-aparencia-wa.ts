@@ -12,7 +12,7 @@
  * Cuidados que já custaram caro na prévia (cada um tem teste):
  *  - NÃO mexer no `font-size` dos filhos da hora (o modo esconde a data longa com isso);
  *  - NÃO trocar a grade do balão por `display:block` (o `max-width` vira 65 % de 200 px e o «!» de falha sai do lugar); só a coluna do avatar some;
- *  - respeitar o `margin-top` de `[data-dd-rotulo]` (24 px) e de `[data-dd-dia]` (44 px);
+ *  - respeitar o `margin-top` de `[data-dd-dia]` (44 px). O de `[data-dd-rotulo]` (24 px) saiu: o nome de quem escreveu agora é a 1ª linha DENTRO do balão e a pílula não existe mais, então o vão de 24 px (e os 22 px que o chatwoot-rotulo-robo põe sem escopo) ficava vazio em cima do 1º balão de cada autor: o balão com autor tem o mesmo respiro de início de sequência (10 px);
  *  - o trilho só fica claro vencendo `aside.bg-n-background.z-40.dark` (o tema azul-marinho do menu do Chatwoot);
  *  - a altura do editor vem de `.resizable-editor-split` (clamp em 7.5rem): os pais dentro de `.reply-box__top` soltam a altura;
  *  - NÃO restilizar os botões de `[data-dd-pausar]` (a etiqueta «Sofia respondendo» deforma);
@@ -100,10 +100,9 @@ ${P} [data-dd-pausar]{background:#fff!important;border:0!important;border-bottom
 ${P} :has(> ul.conversation-panel),${P} ul.conversation-panel{background-color:#e3eefb!important;background-image:linear-gradient(rgba(227,238,251,.66),rgba(227,238,251,.66)),${papel}!important;background-size:360px 360px!important;background-repeat:repeat!important}
 ${P} ul.conversation-panel{padding-left:6%!important;padding-right:6%!important}
 ${P} .message-bubble-container{margin-bottom:2px!important}
-${P} .message-bubble-container[data-wap-inicio]:not([data-dd-rotulo]):not([data-dd-dia]){margin-top:10px!important}
-${P} .message-bubble-container[data-dd-rotulo]{margin-top:24px!important}
-${P} .message-bubble-container[data-dd-dia]{margin-top:44px!important}
-${P} .message-bubble-container[data-dd-dia][data-dd-rotulo]{margin-top:64px!important}
+${P} .message-bubble-container[data-wap-inicio]:not([data-dd-dia]),${P} .message-bubble-container[data-dd-rotulo]:not([data-dd-dia]){margin-top:10px!important}
+${P} .message-bubble-container[data-dd-dia],${P} .message-bubble-container[data-dd-dia][data-dd-rotulo]{margin-top:44px!important}
+${P} .message-bubble-container[data-dd-dia][data-dd-rotulo]::after{top:-34px!important}
 /* o selo de quem escreveu (Sofia, Robô, equipe) deixou de ser uma pílula em cima do balão: virou a 1ª linha DENTRO do balão (ver chatwoot-aparencia-aperfeicoar.ts) */
 ${P} .message-bubble-container [class*="grid-area:avatar"]{visibility:hidden!important}
 ${P} .message-bubble-container > .grid[class*="grid-cols-[1fr_24px]"]{grid-template-columns:1fr 0!important;column-gap:0!important}
