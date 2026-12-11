@@ -8,7 +8,8 @@ process.env.OPENAI_API_KEY ??= 'sk-teste-1234567890';
 process.env.DATABASE_URL ??= 'postgresql://u:p@localhost:5432/x';
 process.env.SESSION_JWT_SECRET ??= 'abcdefghijklmnopqrstuvwxyz0123456789ABCD';
 
-const { CSS_ANIMA, LOGICA_ANIMA_JS, GLUE_ANIMA_JS } = await import('./chatwoot-aparencia-anima.js');
+const { CSS_ANIMA, LOGICA_ANIMA_JS, GLUE_ANIMA_JS, logicaAnimaJs } = await import('./chatwoot-aparencia-anima.js');
+const vm = await import('node:vm');
 
 type LN = { idDaConversa(c: unknown): number | null; entraConversa(p: unknown, d: unknown): boolean; ehNumero(t: unknown): boolean; sentidoDoNumero(a: unknown, b: unknown): string; quadrosDoNumero(s: string): Array<Record<string, unknown>>; ondaDe(c: { left: number; top: number; width: number; height: number }, x: number, y: number): { tamanho: number; left: number; top: number }; mudouEtapa(a: unknown, b: unknown, m: boolean): boolean };
 const L = new Function(LOGICA_ANIMA_JS)() as LN;
@@ -64,4 +65,39 @@ test('ANIMA JS: sem biblioteca nem observador próprio; WAAPI e classes no <html
   assert.ok(j.includes('window.__ddAnimaEncaixe'), 'ponto de encaixe, sem a biblioteca');
   assert.ok(j.includes('anReduz()'), 'respeita movimento reduzido');
   assert.ok(j.includes('}, 400);'), 'a classe da troca sai em 400 ms');
+});
+
+test('ANIMA etapa gravada: «gravando…» e botão travado não são etapa (null); o resto vale', () => {
+  const g = L as unknown as { etapaGravada(t: unknown, salvando: boolean): string | null };
+  assert.equal(g.etapaGravada(': gravando…', false), null);
+  assert.equal(g.etapaGravada(': Agendado', true), null, 'botão travado = salvando');
+  assert.equal(g.etapaGravada(': Agendado', false), 'Agendado');
+  assert.equal(g.etapaGravada('', false), '');
+});
+
+test('ANIMA «Etapa» pulsa UMA vez só: no clique (gravando…) não pulsa; ao gravar pulsa; se a gravação falha e volta ao valor de antes não pulsa de novo', () => {
+  const ab = { disabled: false, attrs: {} as Record<string, string>, pulsos: 0,
+    setAttribute(k: string, v: string) { this.attrs[k] = v; if (k === 'data-an-pulso') this.pulsos++; }, removeAttribute(k: string) { delete this.attrs[k]; },
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 10, height: 10 }), querySelector: (sel: string) => (sel === '.v' ? v : null) };
+  const v = { textContent: ': Agendado' };
+  const encaixes: unknown[] = [];
+  const ctx = vm.createContext({
+    document: { querySelector: (sel: string) => (sel === '[data-dd-wa-etapa] > button.abre' ? ab : null), documentElement: { style: {} } },
+    window: { __ddAnimaEncaixe: (...a: unknown[]) => encaixes.push(a) }, conversa: () => ({ id: 7 }), visualWap: () => true, setTimeout: () => 0, clearTimeout: () => {},
+    WeakMap, Date, String, Number, Math, JSON,
+  });
+  vm.runInContext(logicaAnimaJs(), ctx);
+  const passo = (texto: string, travado: boolean) => { v.textContent = texto; ab.disabled = travado; vm.runInContext('anPulso()', ctx); };
+  passo(': Agendado', false); assert.equal(ab.pulsos, 0, 'primeira leitura');
+  // clique em «Confirmado»: o botão lê «gravando…» e trava
+  passo(': gravando…', true); assert.equal(ab.pulsos, 0, 'o clique NÃO pulsa');
+  passo(': gravando…', true); assert.equal(ab.pulsos, 0);
+  // gravou: agora sim, uma vez
+  passo(': Confirmado', false); assert.equal(ab.pulsos, 1, 'gravou: pulsa uma vez'); assert.equal(encaixes.length, 1);
+  passo(': Confirmado', false); assert.equal(ab.pulsos, 1, 'sem nova mudança não pulsa');
+  // outra tentativa que FALHA: gravando… e volta ao valor de antes
+  passo(': gravando…', true); passo(': Confirmado', false);
+  assert.equal(ab.pulsos, 1, 'falhou e voltou ao mesmo valor: não pulsa de novo'); assert.equal(encaixes.length, 1);
+  // só o texto «gravando…» sem o botão travado também é ignorado
+  passo(': gravando…', false); passo(': Compareceu', false); assert.equal(ab.pulsos, 2, 'a mudança de verdade pulsa');
 });

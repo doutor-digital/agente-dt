@@ -41,7 +41,8 @@ ${P} [data-dd-wa-etapa] > button.abre[data-an-pulso]{animation:none}
  *  - sentidoDoNumero(antes, depois): 'sobe' (o novo entra por baixo) | 'desce' | '' (igual ou não numérico);
  *  - quadrosDoNumero(sentido): os 2 quadros da animação (WAAPI);
  *  - ondaDe(caixa, x, y): tamanho e posição da onda dentro do botão (o maior lado, centrada no toque);
- *  - mudouEtapa(antes, depois, mesmaConversa): o botão «Etapa» deve pulsar? (valor novo, não vazio, na MESMA conversa e já havia um valor antes).
+ *  - mudouEtapa(antes, depois, mesmaConversa): o botão «Etapa» deve pulsar? (valor novo, não vazio, na MESMA conversa e já havia um valor antes);
+ *  - etapaGravada(texto, salvando): o valor GRAVADO de fato, ou null enquanto está salvando («gravando…» ou botão travado): quem compara a etapa ignora a leitura.
  */
 export const LOGICA_ANIMA_JS = String.raw`
   function idDaConversa(caminho){ var m = /\/conversations\/(\d+)/.exec(String(caminho == null ? '' : caminho)); return m ? Number(m[1]) : null; }
@@ -55,7 +56,8 @@ export const LOGICA_ANIMA_JS = String.raw`
   function quadrosDoNumero(sentido){ return [{ transform: 'translateY(' + (sentido === 'sobe' ? '70%' : '-70%') + ')', opacity: 0 }, { transform: 'none', opacity: 1 }]; }
   function ondaDe(c, x, y){ var d = Math.max(c.width, c.height); return { tamanho: d, left: x - c.left - d / 2, top: y - c.top - d / 2 }; }
   function mudouEtapa(antes, depois, mesmaConversa){ return !!mesmaConversa && !!antes && !!depois && String(antes) !== String(depois); }
-  return { idDaConversa: idDaConversa, entraConversa: entraConversa, ehNumero: ehNumero, sentidoDoNumero: sentidoDoNumero, quadrosDoNumero: quadrosDoNumero, ondaDe: ondaDe, mudouEtapa: mudouEtapa };
+  function etapaGravada(texto, salvando){ var t = String(texto == null ? '' : texto).replace(/^[\s:]+|\s+$/g, ''); return salvando || /^gravando/i.test(t) ? null : t; }
+  return { idDaConversa: idDaConversa, entraConversa: entraConversa, ehNumero: ehNumero, sentidoDoNumero: sentidoDoNumero, quadrosDoNumero: quadrosDoNumero, ondaDe: ondaDe, mudouEtapa: mudouEtapa, etapaGravada: etapaGravada };
 `;
 
 /**
@@ -107,7 +109,8 @@ export const GLUE_ANIMA_JS = String.raw`
   function anPulso(){
     var ab = document.querySelector('[data-dd-wa-etapa] > button.abre'), vv = ab && ab.querySelector('.v'), c = conversa(), id = c ? c.id : null;
     if (!ab || !vv) return;
-    var v = String(vv.textContent || '').replace(/^[\s:]+|\s+$/g, '');
+    // enquanto salva o botão lê «gravando…» (e fica travado): isso não é etapa. Só vale o valor gravado de fato; se a gravação falhar o valor volta ao de antes e NÃO pulsa
+    var v = LAN.etapaGravada(vv.textContent, !!ab.disabled); if (v === null) return;
     if (LAN.mudouEtapa(anEtapa.v, v, id !== null && id === anEtapa.conv) && !anReduz()) {
       ab.setAttribute('data-an-pulso', ''); clearTimeout(anPulsoT); anPulsoT = setTimeout(function(){ ab.removeAttribute('data-an-pulso'); }, 800);
       try { if (typeof window.__ddAnimaEncaixe === 'function') { var r = ab.getBoundingClientRect(); window.__ddAnimaEncaixe('etapa', { de: anEtapa.v, para: v, x: r.left + r.width / 2, y: r.top + r.height / 2 }); } } catch (e) {}
