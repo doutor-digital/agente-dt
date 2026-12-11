@@ -828,11 +828,10 @@ export async function buildAgentGraph(
         const passar = ferramentaPassarTurno();
         if (strictToolsHabilitado()) aplicarStrictAnthropic([passar]);
         else limparSchemaDoModelo([passar]);
-        const toolsDaFrente = [...toolsParaModelo, passar];
         const base = criarModeloDaFrente(unit.anthropicApiKey as string) as unknown as { bindTools: (t: unknown[], kw?: object) => unknown };
         return {
-          modelo: base.bindTools(toolsDaFrente, convoCache) as unknown as Parameters<typeof invokeChatModel>[0]['model'],
-          tools: toolsDaFrente,
+          modelo: base.bindTools([...toolsParaModelo, passar], convoCache) as unknown as Parameters<typeof invokeChatModel>[0]['model'],
+          tools: [...tools, passar],
           subiu: false,
         };
       })()
