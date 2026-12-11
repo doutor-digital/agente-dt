@@ -10,16 +10,17 @@ process.env.DATABASE_URL ??= 'postgresql://u:p@localhost:5432/x';
 process.env.SESSION_JWT_SECRET ??= 'abcdefghijklmnopqrstuvwxyz0123456789ABCD';
 
 const { CSS_FILTROS, LOGICA_FILTROS_JS, GLUE_FILTROS_JS, logicaFiltrosJs } = await import('./chatwoot-aparencia-filtros.js');
+const { ETAPAS_VALORES } = await import('./chatwoot-etapas-molde.js');
 
-type Chip = { id: string; nome: string; q?: Array<[string, string[]]>; menu?: boolean };
-type LF = { FE_GRUPOS: Array<{ campo: string; valores: string[] }>; FE_CHIPS: Chip[]; consultaDe(q: Array<[string, string[]]>): { payload: Array<Record<string, unknown>> }; filtrosDaTela(q: Array<[string, string[]]>): Array<Record<string, unknown>>; ativoDoChip(c: Chip, a: string): boolean; rotuloChip(c: Chip, a: string, n: number): string; contagemDe(d: unknown): number | null };
+type Chip = { id: string; nome: string; q?: Array<[string, string[]]>; ou?: Array<[string, string[]]>; menu?: boolean };
+type LF = { FE_GRUPOS: Array<{ campo: string; valores: string[] }>; FE_CHIPS: Chip[]; consultaDe(q: Array<[string, string[]]>, ou?: Array<[string, string[]]> | null): { payload: Array<Record<string, unknown>> }; filtrosDaTela(q: Array<[string, string[]]>, ou?: Array<[string, string[]]> | null): Array<Record<string, unknown>>; ativoDoChip(c: Chip, a: string): boolean; rotuloChip(c: Chip, a: string, n: number): string; contagemDe(d: unknown): number | null };
 const L = new Function(LOGICA_FILTROS_JS)() as LF;
 
 test('FILTROS lógica: a consulta sempre começa por «aberta», o último filtro fecha a cadeia e a tela recebe o mesmo filtro no formato da loja', () => {
   const q: Array<[string, string[]]> = [['etapa', ['Agendado', 'Confirmado']], ['qualificacao', ['Quente']]];
   const c = L.consultaDe(q).payload;
   assert.deepEqual(c.map((x) => x.attribute_key), ['status', 'etapa', 'qualificacao']);
-  assert.deepEqual(c.map((x) => x.query_operator), ['and', 'and', null]);
+  assert.deepEqual(c.map((x) => x.query_operator), ['AND', 'AND', null]);
   assert.deepEqual(c[1]!.values, ['Agendado', 'Confirmado']);
   const t = L.filtrosDaTela([['etapa', ['Resgate']]]);
   assert.deepEqual(t[0]!.values, [{ id: 'open', name: 'Aberta' }]);
@@ -43,6 +44,34 @@ test('FILTROS lógica: rótulo do botão, contagem só quando maior que zero, e 
   assert.equal(L.contagemDe({ payload: [1, 2, 3] }), 3);
   assert.equal(L.contagemDe(null), null);
   assert.deepEqual(L.FE_GRUPOS.map((g) => g.campo), ['etapa', 'qualificacao', 'situacao_consulta', 'etapa_tratamento']);
+});
+
+test('FILTROS lógica: «Esperando você» = etapa «Esperando humano» OU etiqueta esperando-humano (labels com values em lista); o «aberta» é repetido nos dois lados porque o filtro do Chatwoot não tem parênteses', () => {
+  const esp = L.FE_CHIPS.find((c) => c.id === 'esp')!;
+  assert.deepEqual(esp.q, [['etapa', ['Esperando humano']]]);
+  assert.deepEqual(esp.ou, [['labels', ['esperando-humano']]]);
+  const c = L.consultaDe(esp.q!, esp.ou).payload;
+  assert.deepEqual(c.map((x) => x.attribute_key), ['status', 'etapa', 'status', 'labels']);
+  assert.deepEqual(c.map((x) => x.query_operator), ['AND', 'OR', 'AND', null], 'status E etapa OU status E etiqueta (o E pesa mais que o OU no SQL: conversa resolvida só com a etiqueta não entra)');
+  assert.deepEqual(c[3]!.values, ['esperando-humano'], 'labels com values em ARRAY');
+  assert.ok(Array.isArray(c[3]!.values) && c[3]!.filter_operator === 'equal_to');
+  assert.deepEqual(c[1]!.values, ['Esperando humano']);
+  assert.deepEqual(c[0]!.values, ['open']); assert.deepEqual(c[2]!.values, ['open']);
+  // o mesmo filtro no formato da loja (o que a lista usa para paginar): etiqueta é filtro padrão, etapa é atributo da conversa
+  const t = L.filtrosDaTela(esp.q!, esp.ou);
+  assert.deepEqual(t.map((x) => x.attribute_key), ['status', 'etapa', 'status', 'labels']);
+  assert.deepEqual(t.map((x) => x.query_operator), ['and', 'or', 'and', null]);
+  assert.equal(t[3]!.attribute_model, 'standard'); assert.deepEqual(t[3]!.values, [{ id: 'esperando-humano', name: 'esperando-humano' }]);
+  assert.equal(t[1]!.attribute_model, 'additional');
+  // sem `ou` nada muda (Agendados, Resgate e o menu seguem de um lado só)
+  assert.deepEqual(L.consultaDe([['etapa', ['Resgate']]], null).payload.map((x) => x.attribute_key), ['status', 'etapa']);
+});
+
+test('FILTROS lógica: as etapas do menu vêm do MOLDE (única fonte, na ordem do funil) e todo chip de etapa usa valor que o molde conhece', () => {
+  const etapas = L.FE_GRUPOS.find((g) => g.campo === 'etapa')!.valores;
+  assert.deepEqual(etapas, ETAPAS_VALORES);
+  for (const c of L.FE_CHIPS) for (const [campo, vs] of [...(c.q ?? []), ...(c.ou ?? [])]) if (campo === 'etapa') for (const v of vs) assert.ok(ETAPAS_VALORES.includes(v), 'o molde não tem a etapa ' + v);
+  assert.ok(!GLUE_FILTROS_JS.includes('Sofia qualifica') && !GLUE_FILTROS_JS.includes('Pós-consulta'), 'a lista de etapas não é copiada à mão na cola');
 });
 
 test('FILTROS CSS: tudo no escopo da aparência (nada vaza para o resto), sem barra invertida, imagens só data:', () => {
@@ -105,11 +134,11 @@ class El {
   }
 }
 
-function cena(opts: { limpar?: boolean } = {}) {
+function cena(opts: { limpar?: boolean; segurar?: boolean } = {}) {
   const raiz = new El('html', true); const corpo = new El('body'); raiz.appendChild(corpo);
   const pai = new El('div'); const lista = new El('div'); lista.className = 'conversations-list'; pai.appendChild(lista); corpo.appendChild(pai);
   const limpar = new El('button'); limpar.setAttribute('aria-label', 'Limpar filtros');
-  const despachos: Array<[string, unknown]> = []; const posts: Array<{ url: string; corpo: unknown }> = [];
+  const despachos: Array<[string, unknown]> = []; const posts: Array<{ url: string; corpo: unknown }> = []; const soltar: Array<() => void> = [];
   const docOuvintes: Array<['add' | 'rem', string]> = [];
   const doc = {
     hidden: false, body: corpo,
@@ -121,11 +150,11 @@ function cena(opts: { limpar?: boolean } = {}) {
   const ctx = vm.createContext({
     document: doc, location: { pathname: '/app/accounts/1/conversations' }, visualWap: () => true, Date, JSON, String, Array, Math, Number, setTimeout,
     loja: () => ({ dispatch: (a: string, p?: unknown) => despachos.push([a, p]), getters: {} }),
-    window: { innerWidth: 1366, axios: { post: (url: string, c: unknown) => { posts.push({ url, corpo: c }); return Promise.resolve({ data: { meta: { all_count: 4 } } }); } } },
+    window: { innerWidth: 1366, axios: { post: (url: string, c: unknown) => { posts.push({ url, corpo: c }); return opts.segurar ? new Promise((ok) => { soltar.push(() => ok({ data: { meta: { all_count: 4 } } })); }) : Promise.resolve({ data: { meta: { all_count: 4 } } }); } } },
   });
   vm.runInContext(logicaFiltrosJs(), ctx);
   const rodar = () => vm.runInContext('atualizarFiltrosEtapa()', ctx);
-  return { pai, lista, corpo, despachos, posts, docOuvintes, limpar, rodar, ctx, barra: () => pai.filhos.find((f) => f.hasAttribute('data-fe-barra')) ?? null };
+  return { pai, lista, corpo, despachos, posts, soltar, docOuvintes, limpar, rodar, ctx, barra: () => pai.filhos.find((f) => f.hasAttribute('data-fe-barra')) ?? null };
 }
 
 test('FILTROS DOM: a fileira entra antes da lista e NÃO é refeita a cada passada; sai da tela = é montada de novo; 5 botões', async () => {
@@ -180,6 +209,75 @@ test('FILTROS DOM: o menu «Etapas» só escuta o documento enquanto aberto (abr
   assert.equal(c.corpo.filhos.some((f) => f.hasAttribute('data-fe-menu')), false, 'aplicou e fechou');
   assert.ok(etapas.textContent.startsWith('Perdido'), 'o botão mostra a escolha');
   await Promise.resolve();
+});
+
+test('FILTROS DOM: «Esperando você» consulta e filtra por etapa OU etiqueta (a contagem e o clique usam a mesma consulta)', async () => {
+  const c = cena(); c.rodar();
+  const consultas = c.posts.map((p) => (p.corpo as { payload: Array<{ attribute_key: string }> }).payload.map((x) => x.attribute_key).join(','));
+  assert.ok(consultas.includes('status,etapa,status,labels'), 'a contagem do botão usa etapa OU etiqueta');
+  assert.equal(consultas.filter((x) => x === 'status,etapa').length, 2, 'Agendados e Resgate seguem só pela etapa');
+  c.barra()!.querySelectorAll('button[data-id]').find((b) => b.getAttribute('data-id') === 'esp')!.dispara('click');
+  const busca = c.despachos.find((d) => d[0] === 'fetchFilteredConversations')![1] as { queryData: { payload: Array<{ attribute_key: string; values: unknown; query_operator: string | null }> } };
+  const p = JSON.parse(JSON.stringify(busca.queryData.payload)) as Array<{ attribute_key: string; values: unknown; query_operator: string | null }>;
+  assert.deepEqual(p.map((x) => x.attribute_key), ['status', 'etapa', 'status', 'labels']);
+  assert.deepEqual(p.map((x) => x.query_operator), ['AND', 'OR', 'AND', null]);
+  assert.deepEqual(p[3]!.values, ['esperando-humano']);
+  const loja = JSON.parse(JSON.stringify(c.despachos.find((d) => d[0] === 'setConversationFilters')![1])) as Array<{ attribute_key: string }>;
+  assert.deepEqual(loja.map((x) => x.attribute_key), ['status', 'etapa', 'status', 'labels'], 'a loja guarda o mesmo filtro (a lista pagina com ele)');
+  await Promise.resolve();
+});
+
+test('FILTROS DOM: a trava das contagens segura uma 2ª rodada enquanto a 1ª não voltou, e solta quando a última volta (antes ligava e desligava na mesma volta)', async () => {
+  const c = cena({ segurar: true }); c.rodar();
+  const saiu = c.posts.length; assert.equal(saiu, 3, '3 botões com contagem');
+  // a janela de 90 s foi zerada (outra volta da passada) com a rodada anterior ainda sem resposta, 10 s depois: não pede de novo
+  const agoraReal = Date.now; let desloc = 10_000; Date.now = () => agoraReal() + desloc;
+  try {
+    vm.runInContext('feContaEm = 0', c.ctx); c.rodar();
+    assert.equal(c.posts.length, saiu, 'rodada em andamento: a trava segura');
+    // as 3 voltam: a trava solta
+    c.soltar.splice(0).forEach((f) => f()); await new Promise((r) => setImmediate(r));
+    assert.equal(vm.runInContext('fePedindo', c.ctx), 0, 'a última que volta solta a trava');
+    vm.runInContext('feContaEm = 0', c.ctx); c.rodar();
+    assert.equal(c.posts.length, saiu + 3, 'liberada: a próxima rodada sai');
+    // rede de segurança: se uma consulta nunca voltar, a trava solta sozinha depois de 20 s
+    desloc += 30_000; vm.runInContext('feContaEm = 0', c.ctx); c.rodar();
+    assert.equal(c.posts.length, saiu + 6, 'passou de 20 s sem resposta: solta');
+  } finally { Date.now = agoraReal; }
+});
+
+test('FILTROS CSS: com o filtro em zero a mensagem de vazio e a lista vão para a ordem 1 e a fileira (ordem 0) fica ACIMA delas', () => {
+  assert.ok(CSS_FILTROS.includes('html[data-dd-wap][data-dd-wa] .conversations-list-wrap > p{order:1!important}'));
+  assert.ok(CSS_FILTROS.includes('html[data-dd-wap][data-dd-wa] .conversations-list-wrap > .conversations-list{order:1!important}'));
+  assert.ok(!/\[data-fe-barra\]\{[^}]*order:/.test(CSS_FILTROS), 'a fileira fica na ordem 0 (a de todo mundo)');
+});
+
+test('FILTROS DOM: com a lista vazia (mensagem «sem conversas» antes dela) a fileira continua montada logo antes da lista, nunca depois da mensagem em ordem de CSS', () => {
+  const c = cena();
+  const vazio = new El('p'); c.pai.insertBefore(vazio, c.lista); // o Chatwoot põe a mensagem antes
+  c.rodar();
+  const b = c.barra()!; assert.ok(b);
+  assert.equal(c.pai.filhos.indexOf(b), c.pai.filhos.indexOf(c.lista) - 1, 'a fileira entra colada na lista (a ordem de tela é decidida pelo CSS: p e lista em order:1)');
+  c.rodar(); assert.equal(c.pai.filhos.filter((f) => f.hasAttribute('data-fe-barra')).length, 1);
+});
+
+test('FILTROS DOM: o chip que fica ativo e passa da borda da fileira é trazido para a vista (scrollBy suave); o que já está à vista não rola', () => {
+  const c = cena(); c.rodar();
+  const barra = c.barra()! as El & { scrollBy?: (o: { left: number; behavior: string }) => void; getBoundingClientRect: () => unknown };
+  const rolou: Array<{ left: number; behavior: string }> = [];
+  barra.scrollBy = (o) => { rolou.push(JSON.parse(JSON.stringify(o))); }; // cópia: o objeto nasce no outro «mundo» do vm
+  barra.getBoundingClientRect = () => ({ left: 0, right: 200, top: 0, bottom: 30, width: 200, height: 30 });
+  const chip = (id: string) => barra.querySelectorAll('button[data-id]').find((b) => b.getAttribute('data-id') === id)! as El & { getBoundingClientRect: () => unknown };
+  chip('esp').getBoundingClientRect = () => ({ left: 150, right: 400, top: 0, bottom: 30, width: 250, height: 30 });
+  chip('ag').getBoundingClientRect = () => ({ left: 20, right: 90, top: 0, bottom: 30, width: 70, height: 30 });
+  chip('resg').getBoundingClientRect = () => ({ left: -50, right: 20, top: 0, bottom: 30, width: 70, height: 30 });
+  chip('esp').dispara('click');
+  assert.deepEqual(rolou, [{ left: 400 - 200 + 8, behavior: 'smooth' }], 'passou da borda direita: rola até ele');
+  chip('ag').dispara('click');
+  assert.equal(rolou.length, 1, 'já à vista: não rola');
+  chip('resg').dispara('click');
+  assert.deepEqual(rolou.at(-1), { left: -50 - 0 - 8, behavior: 'smooth' }, 'passou da borda esquerda: rola para trás');
+  chip('resg').dispara('click'); assert.equal(rolou.length, 2, 'o chip já ativo não rola de novo');
 });
 
 test('FILTROS DOM: fora da aparência (visualWap falso) a fileira sai e nada mais é montado', () => {

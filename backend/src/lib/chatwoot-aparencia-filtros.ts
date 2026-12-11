@@ -5,18 +5,29 @@
  * Usa o FILTRO NATIVO do CRM, pela loja do Chatwoot (o mesmo do funil): `setConversationFilters` + `conversationPage/reset` + `emptyAllConversations` + `fetchFilteredConversations`.
  * «Tudo» clica em «Limpar filtros» do próprio Chatwoot. Não cria pasta, não grava nada.
  *
+
+ * As etapas do menu vêm do MOLDE (chatwoot-etapas-molde.ts, a única fonte): este arquivo não repete a lista à mão.
+ * «Esperando você» = etapa «Esperando humano» OU etiqueta `esperando-humano`: com consulta marcada a Sofia passa para a equipe só com a etiqueta e não muda a etapa (chatwoot-sofia.ts).
+ *
  * A contagem vem de `POST /conversations/filter` (consulta, não grava; `meta.all_count`) e só aparece quando é maior que 0. Os chips são recontados a cada 90 s (com a aba à vista);
  * os números do menu só são pedidos quando o menu abre (e valem 90 s): 24 consultas de uma vez, de tempos em tempos, só para quem abre o menu.
  * A fileira NÃO é recriada a cada passada: só se refaz quando sai da tela ou muda de pai (guarda `isConnected` + mesmo pai da lista). Sem animação de entrada (o João reclamou do pisca).
  *
+ * Ordem na coluna: a coluna da lista é flex; com o filtro em ZERO o Chatwoot põe a mensagem de vazio («> p») antes da fileira e ela descia para baixo dela. A mensagem e a lista vão para a ordem 1 e a fileira (ordem 0) fica sempre em cima.
+ * Quando o chip fica ativo e passa da borda de uma fileira que rola para o lado, a fileira rola até ele (`feVer`; fileira que quebra em linhas não tem o que rolar).
+ *
  * Cuidados: CSS sem barra invertida e escopado em `html[data-dd-wap][data-dd-wa]`; nenhum innerHTML; o ouvinte de teclado e de clique do documento só existe com o menu aberto.
  */
+import { ETAPAS_VALORES } from './chatwoot-etapas-molde.js';
+
 const P = 'html[data-dd-wap][data-dd-wa]';
 const D = `${P}[data-wap-escuro]`;
 
 export const CSS_FILTROS = `
 @keyframes ddFeMenu{from{opacity:0;transform:translateY(-4px) scale(.98)}to{opacity:1;transform:none}}
 ${P} [data-fe-barra]{display:flex!important;flex-wrap:wrap!important;gap:6px!important;padding:0 12px 10px!important}
+${P} .conversations-list-wrap > p{order:1!important}
+${P} .conversations-list-wrap > .conversations-list{order:1!important}
 ${P} [data-fe-barra] button{flex:0 0 auto!important;display:inline-flex!important;align-items:center!important;gap:5px!important;height:28px!important;padding:0 11px!important;border-radius:999px!important;border:0!important;background:var(--wa-cinza)!important;color:var(--wa-ic)!important;font:500 12.5px/1 var(--dd-wa-fonte)!important;cursor:pointer!important;white-space:nowrap!important;transition:background-color .18s,color .18s,transform .16s var(--dd-ap-mola)!important}
 ${P} [data-fe-barra] button:hover{background:#e4e8eb!important;color:var(--wa-txt)!important}
 ${P} [data-fe-barra] button:active{transform:scale(.94)!important}
@@ -42,34 +53,50 @@ ${P} [data-fe-barra] button{transition:none!important}
 
 /**
  * Funções puras dos filtros (testadas com `new Function`):
- *  - consultaDe(q): o corpo do POST de contagem e de busca ({ payload: [...] }), sempre com «status = aberta» na frente; q = [[campo, [valores]]];
- *  - filtrosDaTela(q): os mesmos filtros no formato que a loja do Chatwoot guarda (`setConversationFilters`);
+ *  - consultaDe(q, ou): o corpo do POST de contagem e de busca ({ payload: [...] }), sempre com «status = aberta» na frente; q = [[campo, [valores]]]. Com `ou` (outra lista no mesmo formato) a consulta é
+ *    «q OU ou», e o «status = aberta» é REPETIDO em cada lado: o filtro do Chatwoot não tem parênteses (E pesa mais que OU no SQL), então «status E etapa OU etiqueta» deixaria entrar conversa resolvida só com a etiqueta;
+ *  - filtrosDaTela(q, ou): os mesmos filtros no formato que a loja do Chatwoot guarda (`setConversationFilters`);
  *  - rotuloChip(c, ativo, n): o texto do botão. O chip do menu mostra a escolha feita; contagem só quando maior que 0;
  *  - ativoDoChip(c, ativo): o botão está marcado? (o do menu, quando a escolha veio dele);
  *  - contagemDe(dado): meta.all_count da resposta (ou o tamanho da lista), null quando não dá para saber.
  */
 export const LOGICA_FILTROS_JS = String.raw`
+  var FE_ETAPAS = ${JSON.stringify(ETAPAS_VALORES)};
   var FE_GRUPOS = [
-    { titulo: 'Etapa', campo: 'etapa', valores: ['Novo lead', 'Sofia qualifica', 'Esperando humano', 'Agendado', 'Confirmado', 'Compareceu', 'Fechou', 'Pós-consulta', 'Resgate', 'Perdido', 'Frio'] },
+    { titulo: 'Etapa', campo: 'etapa', valores: FE_ETAPAS },
     { titulo: 'Qualificação', campo: 'qualificacao', valores: ['Quente', 'Morno', 'Frio'] },
     { titulo: 'Consulta', campo: 'situacao_consulta', valores: ['Agendado', 'Confirmado', 'Atendido', 'Não compareceu', 'Remarcado', 'Desmarcado'] },
     { titulo: 'Tratamento', campo: 'etapa_tratamento', valores: ['Entrada', 'Em tratamento', 'Alta', 'Tratamento cancelado'] }
   ];
   var FE_CHIPS = [
     { id: 'tudo', nome: 'Tudo' },
-    { id: 'esp', nome: 'Esperando você', q: [['etapa', ['Esperando humano']]], dica: 'A Sofia passou para a equipe: responda primeiro' },
+    { id: 'esp', nome: 'Esperando você', q: [['etapa', ['Esperando humano']]], ou: [['labels', ['esperando-humano']]], dica: 'A Sofia passou para a equipe: responda primeiro' },
     { id: 'ag', nome: 'Agendados', q: [['etapa', ['Agendado', 'Confirmado']]], dica: 'Consulta marcada ou confirmada' },
     { id: 'resg', nome: 'Resgate', q: [['etapa', ['Resgate']]], dica: 'Pacientes na régua de resgate' },
     { id: 'etapa', nome: 'Etapas', menu: true }
   ];
-  function consultaDe(q){
-    var l = [{ attribute_key: 'status', filter_operator: 'equal_to', values: ['open'], query_operator: 'and' }], i;
-    for (i = 0; i < q.length; i++) l.push({ attribute_key: q[i][0], filter_operator: 'equal_to', values: q[i][1], query_operator: i === q.length - 1 ? null : 'and' });
+  function ramosDe(q, ou){ return ou && ou.length ? [q, ou] : [q]; }
+  function consultaDe(q, ou){
+    var ramos = ramosDe(q, ou), l = [], r, i, fim;
+    for (r = 0; r < ramos.length; r++) {
+      l.push({ attribute_key: 'status', filter_operator: 'equal_to', values: ['open'], query_operator: 'AND' });
+      for (i = 0; i < ramos[r].length; i++) {
+        fim = i === ramos[r].length - 1;
+        l.push({ attribute_key: ramos[r][i][0], filter_operator: 'equal_to', values: ramos[r][i][1], query_operator: !fim ? 'AND' : r < ramos.length - 1 ? 'OR' : null });
+      }
+    }
     return { payload: l };
   }
-  function filtrosDaTela(q){
-    var l = [{ attribute_key: 'status', filter_operator: 'equal_to', values: [{ id: 'open', name: 'Aberta' }], query_operator: 'and', attribute_model: 'standard' }], i;
-    for (i = 0; i < q.length; i++) l.push({ attribute_key: q[i][0], filter_operator: 'equal_to', values: q[i][1].length === 1 ? q[i][1][0] : q[i][1], query_operator: i === q.length - 1 ? null : 'and', attribute_model: 'additional', custom_attribute_type: 'conversation_attribute' });
+  function filtrosDaTela(q, ou){
+    var ramos = ramosDe(q, ou), l = [], r, i, fim, k, v;
+    for (r = 0; r < ramos.length; r++) {
+      l.push({ attribute_key: 'status', filter_operator: 'equal_to', values: [{ id: 'open', name: 'Aberta' }], query_operator: 'and', attribute_model: 'standard' });
+      for (i = 0; i < ramos[r].length; i++) {
+        fim = i === ramos[r].length - 1; k = ramos[r][i][0]; v = ramos[r][i][1];
+        if (k === 'labels') l.push({ attribute_key: k, filter_operator: 'equal_to', values: v.map(function(x){ return { id: x, name: x }; }), query_operator: !fim ? 'and' : r < ramos.length - 1 ? 'or' : null, attribute_model: 'standard' });
+        else l.push({ attribute_key: k, filter_operator: 'equal_to', values: v.length === 1 ? v[0] : v, query_operator: !fim ? 'and' : r < ramos.length - 1 ? 'or' : null, attribute_model: 'additional', custom_attribute_type: 'conversation_attribute' });
+      }
+    }
     return l;
   }
   function ativoDoChip(c, ativo){ return c.menu ? String(ativo).indexOf(':') >= 0 : ativo === c.id; }
@@ -94,22 +121,27 @@ export const GLUE_FILTROS_JS = String.raw`
   function feTira(e){ if (e && e.parentNode) e.parentNode.removeChild(e); }
   function feContaId(){ var m = String(location.pathname).match(/\/accounts\/(\d+)/); return m ? m[1] : null; }
   // a contagem é uma CONSULTA (POST /conversations/filter, o mesmo que o filtro nativo faz): não grava nada
-  function feContar(chave, q, pronto){
-    var ax = window.axios, conta = feContaId(); if (!ax || !ax.post || !conta) return;
-    ax.post('/api/v1/accounts/' + conta + '/conversations/filter?page=1', LFE.consultaDe(q), { timeout: 15000 }).then(function(r){ feConta[chave] = LFE.contagemDe(r && r.data); if (pronto) pronto(); }).catch(function(){ feConta[chave] = null; if (pronto) pronto(); });
+  // devolve true quando a consulta SAIU (e o «pronto» será chamado, com ou sem erro); false quando nem saiu (sem axios ou fora de uma conta)
+  function feContar(chave, q, pronto, ou){
+    var ax = window.axios, conta = feContaId(); if (!ax || !ax.post || !conta) return false;
+    ax.post('/api/v1/accounts/' + conta + '/conversations/filter?page=1', LFE.consultaDe(q, ou), { timeout: 15000 }).then(function(r){ feConta[chave] = LFE.contagemDe(r && r.data); if (pronto) pronto(); }).catch(function(){ feConta[chave] = null; if (pronto) pronto(); });
+    return true;
   }
+  // a TRAVA: fePedindo guarda a hora em que a rodada saiu e só zera quando a ÚLTIMA consulta volta (certa ou com erro). Antes ela ligava e desligava na mesma volta e não segurava nada.
+  // Se alguma consulta ficar sem volta, a trava solta sozinha depois de 20 s.
   function feContarChips(){
     var agora = Date.now(); if (document.hidden || (fePedindo && agora - fePedindo < 20000) || agora - feContaEm < 90000) return;
+    var falta = 0, i, c;
+    function volta(){ falta--; fePintar(); if (falta <= 0) fePedindo = 0; }
     feContaEm = agora; fePedindo = agora;
-    var i, c;
-    for (i = 0; i < LFE.FE_CHIPS.length; i++) { c = LFE.FE_CHIPS[i]; if (c.q) feContar(c.id, c.q, fePintar); }
-    fePedindo = 0;
+    for (i = 0; i < LFE.FE_CHIPS.length; i++) { c = LFE.FE_CHIPS[i]; if (c.q && feContar(c.id, c.q, volta, c.ou)) falta++; }
+    if (falta <= 0) fePedindo = 0;
   }
   function feContarMenu(){
     var agora = Date.now(); if (agora - feMenuEm < 90000) return; feMenuEm = agora;
     LFE.FE_GRUPOS.forEach(function(g){ g.valores.forEach(function(v){ feContar(g.campo + ':' + v, [[g.campo, [v]]], feMenuPintar); }); });
   }
-  function feAplicar(id, q){
+  function feAplicar(id, q, ou){
     var s = loja(); if (!s) return;
     feEscolha = id; feFecharMenu();
     if (!q) {
@@ -117,10 +149,10 @@ export const GLUE_FILTROS_JS = String.raw`
       if (limpar) limpar.click(); else s.dispatch('clearConversationFilters');
       fePintar(); return;
     }
-    s.dispatch('setConversationFilters', JSON.parse(JSON.stringify(LFE.filtrosDaTela(q))));
+    s.dispatch('setConversationFilters', JSON.parse(JSON.stringify(LFE.filtrosDaTela(q, ou))));
     s.dispatch('conversationPage/reset');
     s.dispatch('emptyAllConversations');
-    s.dispatch('fetchFilteredConversations', { queryData: LFE.consultaDe(q), page: 1 });
+    s.dispatch('fetchFilteredConversations', { queryData: LFE.consultaDe(q, ou), page: 1 });
     fePintar();
   }
   // o texto de cada botão só é reescrito quando muda
@@ -132,6 +164,15 @@ export const GLUE_FILTROS_JS = String.raw`
     if (n > 0) { var i = feNo('i', String(n)); b.appendChild(document.createTextNode(' ')); b.appendChild(i); }
     if (seta) { var sp = feNo('span', '▾'); sp.className = 'fe-seta'; sp.setAttribute('aria-hidden', 'true'); b.appendChild(document.createTextNode(' ')); b.appendChild(sp); }
   }
+  // o chip que acabou de ficar ativo passa da borda da fileira (quando ela rola para o lado)? rola até ele. Fileira que quebra em linhas não tem o que rolar: nada acontece
+  function feVer(b){
+    var f = feBarra; if (!f || !f.scrollBy || !b.getBoundingClientRect || !f.getBoundingClientRect) return;
+    var c = b.getBoundingClientRect(), r = f.getBoundingClientRect(), d = 0;
+    if (c.right > r.right) d = c.right - r.right + 8; else if (c.left < r.left) d = c.left - r.left - 8;
+    if (!d) return;
+    var calmo = false; try { calmo = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) {}
+    try { f.scrollBy({ left: d, behavior: calmo ? 'auto' : 'smooth' }); } catch (e) {}
+  }
   function fePintar(){
     if (!feBarra) return;
     var bs = feBarra.querySelectorAll('button[data-id]'), i;
@@ -139,8 +180,10 @@ export const GLUE_FILTROS_JS = String.raw`
       var c = null, k; for (k = 0; k < LFE.FE_CHIPS.length; k++) if (LFE.FE_CHIPS[k].id === bs[i].getAttribute('data-id')) c = LFE.FE_CHIPS[k];
       if (!c) continue;
       var on = LFE.ativoDoChip(c, feEscolha), rot = c.menu && on ? feEscolha.slice(feEscolha.indexOf(':') + 1) : c.nome;
-      if (bs[i].getAttribute('aria-pressed') !== String(on)) bs[i].setAttribute('aria-pressed', String(on));
+      var virou = bs[i].getAttribute('aria-pressed') !== String(on);
+      if (virou) bs[i].setAttribute('aria-pressed', String(on));
       feTexto(bs[i], rot, c.q ? feConta[c.id] : 0, !!c.menu);
+      if (virou && on) feVer(bs[i]);
     }
   }
   function feFecharMenu(){
@@ -191,7 +234,7 @@ export const GLUE_FILTROS_JS = String.raw`
       var c = null, k; for (k = 0; k < LFE.FE_CHIPS.length; k++) if (LFE.FE_CHIPS[k].id === b.getAttribute('data-id')) c = LFE.FE_CHIPS[k];
       if (!c) return;
       if (c.menu) { e.stopPropagation(); if (feMenu) feFecharMenu(); else feAbrirMenu(b); return; }
-      feAplicar(c.id, c.q || null);
+      feAplicar(c.id, c.q || null, c.ou || null);
     });
     var todas = pai.querySelector(':scope > [data-dd-filtros]');
     pai.insertBefore(f, todas || lista); feBarra = f; fePintar();
@@ -203,7 +246,7 @@ export const GLUE_FILTROS_JS = String.raw`
     if (Array.isArray(ap) && !ap.length) { feEscolha = 'tudo'; fePintar(); }
   }
   function limparFiltros(){
-    feFecharMenu(); feTira(feBarra); feBarra = null; feEscolha = 'tudo'; feConta = {}; feContaEm = 0; feMenuEm = 0;
+    feFecharMenu(); feTira(feBarra); feBarra = null; feEscolha = 'tudo'; feConta = {}; feContaEm = 0; feMenuEm = 0; fePedindo = 0;
     var bs = document.querySelectorAll('[data-fe-barra]'); for (var i = 0; i < bs.length; i++) feTira(bs[i]);
   }
   function atualizarFiltrosEtapa(){
