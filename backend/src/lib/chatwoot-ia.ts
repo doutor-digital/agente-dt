@@ -60,7 +60,7 @@ import { enxergarOPacienteNoChatwoot, FONTES_DO_ENXERGA, type ResultadoDoEnxerga
 import { combinadoPelaEquipe, consultaDosAtributos, consultasReaisDoPaciente, diaEHoraNoFuso, divergenciaDoCombinado, idsDaIntegracao, type ConsultaReal } from './chatwoot-horario-combinado.js';
 import { SpineService } from '../services/spine.service.js';
 import { conversaJaAcabou } from './encerramento.js';
-import { mensagensDaConversa } from './crm-demora/regras.js';
+import { falaComHora, mensagensDaConversa } from './crm-demora/regras.js';
 import { avisarJoao } from './alerta-whatsapp.js';
 import { chaveDoAviso, textoDoAviso } from './aviso-de-agendamento.js';
 import { fusoDaUnidade } from './fuso.js';
@@ -1067,7 +1067,7 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
   // «Tá bem» → «Combinado! Qualquer coisa…»): a regra do Kommo, pela forma da conversa (`conversaJaAcabou`, lib/encerramento.ts). A Sofia não responde — sem modelo, sem nota;
   // a etiqueta `sofia-atendendo` fica (a próxima mensagem dele é atendida normalmente) e a conversa não abre para a equipe. Medido em 7 dias na conta 1: 3 casos, os 3
   // respondidos de novo. As mensagens com hora e anexo vêm de `mensagensDaConversa` (a mesma leitura do alerta de demora): anexo de qualquer tipo no turno = a regra não vale.
-  if (conversaJaAcabou(mensagensDaConversa(mensagens).filter((x) => x.papel !== 'passagem').map((x) => ({ nossa: x.papel !== 'paciente', texto: x.texto, em: x.em })))) {
+  if (conversaJaAcabou(mensagensDaConversa(mensagens).filter((x) => x.papel !== 'passagem').map(falaComHora))) {
     info.motivo = 'o paciente só concordou depois da despedida da Sofia';
     logger.info({ conversa: m.conversa, unit: m.slug }, `${ID_IA}: a conversa já tinha acabado (o paciente só concordou) — a Sofia não responde`);
     return 'encerrada';

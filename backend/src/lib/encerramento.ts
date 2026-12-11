@@ -90,6 +90,8 @@ export interface FalaComHora {
   nossa: boolean;
   texto: string | undefined;
   em: Date;
+  /** fala nossa escrita por GENTE da equipe (não a Sofia nem o robô): no nosso bloco, a regra não vale (a reclamação é sobre a IA; a conversa da equipe fica como sempre) */
+  daEquipe?: boolean;
 }
 
 /** «Tá bem», «está certo», «tá ótimo»: concordar. Só vale DENTRO de `conversaJaAcabou`, para o turno atual: no vocabulário de `ehEncerramento` vazaria para o «concordou» do grafo e para os alertas de «sem resposta» (sênior, 11/12/2026). */
@@ -139,7 +141,7 @@ export function semPerguntaMuletaNoFim(resposta: string): string {
  *  - promessa nossa («Vou confirmar com a equipe e já te retorno!») → «Tá bem» também (nessa fala a Sofia costuma passar a conversa para a equipe);
  *  - no bloco de ANTES, horário sem palavra de oferta («Ficaria quinta às 10h» → «Certo» → «Perfeito!» → «Ok») conta como recado;
  *  - o alerta «sem resposta» da régua (chatwoot-regua.ts) só vê a última mensagem: depois de um «Tá bem» calado ele avisa a equipe à toa (barulho, não silêncio).
- * O alerta de demora (crm-demora/regras.ts) só usa a regra quando o nosso bloco não tem fala da EQUIPE: a reclamação é sobre a IA, e a conversa da equipe fica como antes.
+ * Nosso bloco com fala da EQUIPE (`daEquipe`) não vale para nenhum leitor (Sofia, alerta de demora, Cérebro): a reclamação é sobre a IA, e a conversa da equipe fica como antes.
  */
 export function conversaJaAcabou(falas: readonly FalaComHora[]): boolean {
   const ordem = [...falas].sort((a, b) => a.em.getTime() - b.em.getTime());
@@ -154,8 +156,8 @@ export function conversaJaAcabou(falas: readonly FalaComHora[]): boolean {
   const anterior = pegar(false);
   const antes = pegar(true);
   if (!turno.length || !nosso.length || !anterior.length || !antes.length) return false;
-  // 1. ele só concordou
-  if (turno.some((f) => f.texto === undefined)) return false;
+  // 1. ele só concordou — e toda fala do turno tem texto (foto de visualização única, enquete, «mensagem só no celular» chegam sem texto e sem anexo)
+  if (turno.some((f) => !f.texto?.trim())) return false;
   const linhas = turno.flatMap((f) => f.texto!.split(/\n+/)).map((l) => l.trim()).filter(Boolean);
   if (!linhas.length || !linhas.every(soConcorda)) return false;
   // 2. a nossa fala foi a despedida logo em seguida ao turno anterior, e ele concordou logo depois: tudo encadeado, sem buraco de mais de 15 min
@@ -164,7 +166,7 @@ export function conversaJaAcabou(falas: readonly FalaComHora[]): boolean {
   const temTexto = (b: FalaComHora[]) => b.every((f) => !!f.texto?.trim());
   const nossoTexto = nosso.map((f) => f.texto!).join('\n');
   // a nossa despedida não tem número nenhum: hora («às 10 horas», «9 da manhã»), valor e data são proposta, não despedida (sênior, 4ª revisão: reconhecer hora não pega todas as formas)
-  if (!temTexto(nosso) || nossoTexto.includes('?') || /\d/.test(nossoTexto)) return false;
+  if (nosso.some((f) => f.daEquipe) || !temTexto(nosso) || nossoTexto.includes('?') || /\d/.test(nossoTexto)) return false;
   // o dia só serve para dar data aos horários; aqui só importa SE há horário oferecido (a confirmação «quinta às 10h, confirmada» é o fecho normal e não conta)
   const oferece = (t: string) => horariosOferecidos(t, turno[0]!.em.toISOString()).length > 0;
   // 3. o turno antes dela também era encerramento — e não um cumprimento de começo de conversa

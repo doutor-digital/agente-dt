@@ -243,6 +243,10 @@ test('linhasDaConversa: o «Tá bem» depois da despedida da Sofia, com a conver
   ];
   assert.equal(linhasDaConversa(conversa('Tá bem'), new Set(), false).at(-1)!.cortesia, true);
   assert.equal(linhasDaConversa(conversa('Tá bem, e quanto fica no cartão?'), new Set(), false).at(-1)!.cortesia, undefined);
+  // a despedida foi da EQUIPE: o Cérebro concorda com o alerta de demora — não é cortesia (sênior, 5ª revisão)
+  const daEquipe = conversa('Tá bem');
+  daEquipe[2] = { ...daEquipe[2]!, sender: { type: 'user', id: 4 } } as (typeof daEquipe)[number];
+  assert.equal(linhasDaConversa(daEquipe, new Set([2]), false).at(-1)!.cortesia, undefined);
 });
 
 test('(d) divergência etapa × estado real: só registra, sem mexer em quem está em alta', () => {

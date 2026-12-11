@@ -116,6 +116,14 @@ test('conversaJaAcabou: passou de 15 min da nossa despedida, ou faltam partes da
   assert.equal(conversaJaAcabou([]), false);
 });
 
+test('conversaJaAcabou: fala do paciente sem texto (visualização única, enquete, «só no celular») ou fala da equipe no nosso bloco → responde (sênior, 5ª revisão)', () => {
+  assert.equal(conversaJaAcabou(conversa(['eu', RECADO], ['ele', 'Ok obrigada'], ['eu', DESPEDIDA], ['ele', 'Tá bem'], ['ele', ''])), false);
+  const c = conversa(['eu', RECADO], ['ele', 'Ok obrigada'], ['eu', 'Vou pedir pra doutora te mandar as orientações e te aviso'], ['ele', 'Tá bem']);
+  assert.equal(conversaJaAcabou(c), true, 'da Sofia: cala');
+  c[2]!.daEquipe = true;
+  assert.equal(conversaJaAcabou(c), false, 'da equipe: responde');
+});
+
 test('conversaJaAcabou: fora de ordem no tempo, ordena antes', () => {
   assert.equal(conversaJaAcabou(conversa(['eu', RECADO], ['ele', 'Ok obrigada'], ['eu', DESPEDIDA], ['ele', 'Tá bem']).reverse()), true);
 });

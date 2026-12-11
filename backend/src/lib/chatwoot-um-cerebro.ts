@@ -23,7 +23,7 @@
  * paciente não respondeu, dentro da janela de 24 h a Sofia escreve uma continuação que TRAZ data, hora e endereço (se não trouxer, vai o lembrete pronto); fora da
  * janela espera completar N h e vai o template aprovado; a menos de 2 h da consulta vai o pronto, sempre.
  */
-import { classificarMensagem, type MensagemDaConversa } from './crm-demora/regras.js';
+import { classificarMensagem, falaComHora, type MensagemDaConversa } from './crm-demora/regras.js';
 import { conversaJaAcabou } from './encerramento.js';
 import { ETIQUETA_PAUSA } from './chatwoot-pausa.js';
 import { ETIQUETA_SOFIA_ATENDENDO } from './chatwoot-sofia-atendendo.js';
@@ -152,9 +152,12 @@ export function linhasDaConversa(cruas: readonly unknown[], robos: ReadonlySet<n
   lidas.sort((a, b) => a.c.em.getTime() - b.c.em.getTime());
   // «Tá bem» depois da despedida da Sofia, quando a conversa já tinha acabado (`encerrada`, chatwoot-ia.ts): conta como cortesia. Senão o Cérebro leria «o paciente falou
   // por último» e calaria toda retomada da régua para sempre (sênior, 4ª revisão)
-  const falas = lidas.map(({ c }) => ({ nossa: c.papel !== 'paciente', texto: c.texto, em: c.em }));
+  const falas = lidas.map(({ c }) => falaComHora(c));
+  // só o último turno do paciente importa para «falou por último» (e assim a regra roda uma vez por mensagem do turno, não pela conversa inteira)
+  let inicioDoTurno = lidas.length;
+  while (inicioDoTurno > 0 && lidas[inicioDoTurno - 1]!.c.papel === 'paciente') inicioDoTurno--;
   return lidas.map(({ c, texto }, k) => {
-    const acabou = c.papel === 'paciente' && !c.cortesia && conversaJaAcabou(falas.slice(0, k + 1));
+    const acabou = k >= inicioDoTurno && !c.cortesia && conversaJaAcabou(falas.slice(0, k + 1));
     return { papel: c.papel, em: c.em, texto, ...(c.cortesia || acabou ? { cortesia: true } : {}) };
   });
 }

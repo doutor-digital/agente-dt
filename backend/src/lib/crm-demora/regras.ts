@@ -18,7 +18,7 @@ import { ETIQUETA_HUMANO } from '../chatwoot-sofia.js';
 import { ETIQUETA_SOFIA_ATENDENDO, sofiaPodeAtender } from '../chatwoot-sofia-atendendo.js';
 import { ETIQUETA_SEM_FOLLOW_UP } from '../disparo/chatwoot/filtro.js';
 import { ehRespostaDeCortesia } from '../cortesia.js';
-import { conversaJaAcabou } from '../encerramento.js';
+import { conversaJaAcabou, type FalaComHora } from '../encerramento.js';
 import { dentroDaJanela, localParaUtc, type JanelaDeEnvio } from '../crm-tarefas/regras.js';
 import { partesNoFuso } from '../fuso.js';
 import type { ConversaLida } from '../chatwoot-porta.js';
@@ -103,6 +103,9 @@ export function classificarMensagem(m: any, robos: ReadonlySet<number> = new Set
   return { papel: 'humano', em, texto: nosso };
 }
 
+/** a mensagem classificada → a fala que `conversaJaAcabou` lê (a Sofia, o alerta de demora e o Cérebro usam esta mesma conversão) */
+export const falaComHora = (m: MensagemDaConversa): FalaComHora => ({ nossa: m.papel !== 'paciente', texto: m.texto, em: m.em, ...(m.papel === 'humano' ? { daEquipe: true } : {}) });
+
 export const mensagensDaConversa = (cruas: unknown[], robos: ReadonlySet<number> = new Set(), conectorEhSofia = false): MensagemDaConversa[] =>
   cruas.map((m) => classificarMensagem(m, robos, conectorEhSofia)).filter((m): m is MensagemDaConversa => m !== null);
 
@@ -140,11 +143,7 @@ export function esperaDaEquipe(mensagens: readonly MensagemDaConversa[], o: { es
     // não deve nada. A mesma regra da Sofia, sobre a conversa até esta mensagem (as do mesmo turno juntas, como ela lê). SÓ quando a despedida não teve fala da EQUIPE: a
     // reclamação é sobre a IA; «Vou ver com a doutora e te aviso» → «Tá bem» continua abrindo espera, como sempre (sênior, 4ª revisão)
     const ate = ordem.filter((m) => m.em.getTime() <= p.em.getTime() && m.papel !== 'passagem');
-    let k = ate.length - 1;
-    while (k >= 0 && ate[k]!.papel === 'paciente') k--;
-    let daEquipe = false;
-    for (; k >= 0 && ate[k]!.papel !== 'paciente'; k--) if (ate[k]!.papel === 'humano') daEquipe = true;
-    if (!daEquipe && conversaJaAcabou(ate.map((m) => ({ nossa: m.papel !== 'paciente', texto: m.texto, em: m.em })))) continue;
+    if (conversaJaAcabou(ate.map(falaComHora))) continue;
     return { desde: p.em, ultimaDoPaciente, pelaPassagem: false };
   }
   return null;
