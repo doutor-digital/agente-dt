@@ -76,6 +76,10 @@ if (!LIGADO) {
     // credenciais de mentira: sem elas a produção desliga as ferramentas do Kommo; o simulador as troca pelo cartão de mentira de qualquer jeito
     await prisma.unit.update({ where: { slug: SLUG_DA_UNIDADE_DE_TESTE }, data: { kommoSubdomain: 'conta-que-nao-existe-e2e', kommoAccessToken: 'token-falso' } });
     const unit = await prisma.unit.findUniqueOrThrow({ where: { slug: SLUG_DA_UNIDADE_DE_TESTE } });
+    // Conta só os logs DESTE teste: o banco é o mesmo dos outros arquivos de simulação, e um deles (ia-barata-na-frente, o aquecedor
+    // fora da simulação) pode deixar uma linha de erro tardia — a gravação do LlmCall sai sem await e cai na FK depois que o after()
+    // apagou a unidade. Contar o total fazia este teste falhar ou passar conforme a ordem e o tempo dos arquivos.
+    const logsAntes = await prisma.systemLog.count();
 
     const { SpineService } = await import('../services/spine.service.js');
     const { rodarSimulacaoDaClinica } = await import('./turno.js');
@@ -154,7 +158,7 @@ if (!LIGADO) {
     // nenhuma linha do atendimento de verdade foi criada pelo cartão de teste
     assert.equal(await prisma.conversation.count(), 0);
     assert.equal(await prisma.executionTrace.count(), 0, 'o rastro do teste não vai para o banco');
-    assert.equal(await prisma.systemLog.count(), 0, 'nenhum WARN de dentro da simulação vira system_logs');
+    assert.equal(await prisma.systemLog.count(), logsAntes, 'nenhum WARN de dentro da simulação vira system_logs');
   });
 
   test('teto do mês estourado: o teste devolve o texto do teto SEM chamar o modelo e SEM pausar a conta', async () => {
