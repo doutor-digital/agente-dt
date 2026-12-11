@@ -24,6 +24,7 @@ const { CSS_FILTROS, logicaFiltrosJs } = await import('./chatwoot-aparencia-filt
 const { CSS_MENU_ETAPAS, ETAPAS_GRUPOS, ETAPAS_VALORES } = await import('./chatwoot-etapas-molde.js');
 const { CSS_ANIMA, logicaAnimaJs } = await import('./chatwoot-aparencia-anima.js');
 const { CSS_NOTAS, logicaNotasJs } = await import('./chatwoot-aparencia-notas.js');
+const { CSS_RESP, logicaRespJs } = await import('./chatwoot-aparencia-resp.js');
 
 const { modoWhatsappJs, caixasSemEnvio, modoWhatsappContas, modoWhatsappLigado, CSS_MODO_WHATSAPP } = await import('./chatwoot-modo-whatsapp.js');
 const { montarMenuJs } = await import('../controllers/funil.controller.js');
@@ -416,7 +417,7 @@ test('conta da lista: liga (atributo no <html> + um <style>); conta fora da list
   rodar(JS, dentro);
   assert.equal(dentro.attrs.get('data-dd-wa'), '1');
   assert.equal(dentro.estilos.length, 1);
-  assert.equal(dentro.estilos[0]!.textContent, CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA + '\n' + CSS_PC + '\n' + CSS_TEMA + '\n' + CSS_PESQUISA + '\n' + CSS_APERFEICOAR + '\n' + CSS_FILTROS + '\n' + CSS_ANIMA + '\n' + CSS_NOTAS + '\n' + CSS_MENU_ETAPAS, 'o <style> é o do modo + o da aparência + o do lote 3 + o da mídia + o da varredura do computador + o do tema escuro + o da pesquisa (inertes sem data-dd-wap)');
+  assert.equal(dentro.estilos[0]!.textContent, CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA + '\n' + CSS_PC + '\n' + CSS_TEMA + '\n' + CSS_PESQUISA + '\n' + CSS_APERFEICOAR + '\n' + CSS_FILTROS + '\n' + CSS_ANIMA + '\n' + CSS_NOTAS + '\n' + CSS_RESP + '\n' + CSS_MENU_ETAPAS, 'o <style> é o do modo + o da aparência + o do lote 3 + o da mídia + o da varredura do computador + o do tema escuro + o da pesquisa (inertes sem data-dd-wap)');
 
   const fora = navegador({ path: '/app/accounts/5/conversations/1' }); // 5 não está em «4,9» (nem 49/94: o id é comparado inteiro)
   rodar(JS, fora);
@@ -845,7 +846,7 @@ test('só LÊ o Chatwoot: sem requisição nem HTML injetado; as únicas escutas
   assert.ok(patches[0]!.includes("'custom_filters/' + p.id"), 'só em custom_filters/<id>');
   assert.ok(!/cwApi\('(PUT|DELETE)'/.test(JS) && !/toggle_status|assignments|\/messages|\/labels|\/contacts/.test(JS), 'nunca envia mensagem, resolve, atribui nem mexe em contato/etiqueta');
   // as escutas do documento dos blocos «aperfeiçoar» (⚡) e «filtros» (menu Etapas) só existem enquanto a lista/menu estão ABERTOS (entram e saem juntas): conferidas à parte
-  const semNovos = JS.split(logicaAperfeicoarJs()).join('').split(logicaFiltrosJs()).join('').split(logicaAnimaJs()).join('').split(logicaNotasJs()).join('');
+  const semNovos = JS.split(logicaAperfeicoarJs()).join('').split(logicaFiltrosJs()).join('').split(logicaAnimaJs()).join('').split(logicaNotasJs()).join('').split(logicaRespJs()).join('');
   assert.ok(semNovos.length < JS.length, 'os dois blocos novos estão no JS');
   for (const bloco of [logicaAperfeicoarJs(), logicaFiltrosJs()]) {
     assert.equal((bloco.match(/document\.addEventListener\(/g) ?? []).length, 2, 'só teclado e clique, num único lugar (ao abrir)');
@@ -1515,6 +1516,15 @@ test('CRM enxuto: a nota privada pega o token EXATO bg-n-solid-amber (nunca bg-n
   assert.ok(regra(n + ' .prose-bubble>p:first-child::before').some((l) => l.includes('content:"🔒 "')), 'o cadeado só no 1º parágrafo');
   assert.ok(!regra('p::before').some((l) => l.includes('🔒') && !l.includes('>p:first-child::before')), 'não em cada parágrafo');
   assert.ok(regra(n + '>div:last-child:not(:first-child)').some((l) => l.includes('display:none!important')), 'sem hora (e nunca esconde o texto se for o único filho)');
+});
+
+test('RESPONSIVO: o medidor do painel entra no JS do modo, roda na passada, sai junto com a aparência (dos dois caminhos) e o CSS dele vai no <style>', () => {
+  assert.ok(JS.includes(logicaRespJs()), 'o bloco do medidor está no JS');
+  assert.ok(!JS.includes('__RESP__'), 'o marcador foi trocado');
+  assert.equal((JS.match(/try \{ atualizarResp\(\); \} catch \(e\) \{\}/g) ?? []).length, 1, 'uma chamada por passada');
+  assert.equal((JS.split(logicaRespJs()).join('').match(/if \(rsAtivo\) \{ rsAtivo = false;/g) ?? []).length, 2, 'sai quando a aparência «WhatsApp Web» desliga e quando o modo todo desliga');
+  assert.ok(CSS_RESP.length > 200 && CSS_MODO_WHATSAPP.length > 0);
+  assert.doesNotThrow(() => new vm.Script(JS), 'continua sendo JS válido');
 });
 
 test('NOTA na aparência WhatsApp Web: o clique em foto/vídeo/áudio da nota NÃO abre o modal (é da galeria) — o filtro ntClique é chamado antes de ntAbrir; clique no texto abre o modal', () => {
