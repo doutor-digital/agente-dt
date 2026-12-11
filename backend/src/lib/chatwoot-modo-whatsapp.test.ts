@@ -411,7 +411,7 @@ function rodar(codigo: string, n: ReturnType<typeof navegador>) {
   vm.runInNewContext(codigo, n.ctx);
 }
 const JS = modoWhatsappJs({ [CHAVE]: '4,9' });
-// o pacote 2 (prévia, início, guia, organizar, extras, consulta) tem as regras dele em chatwoot-aparencia-pacote2.test.ts: as contas de «só lê / escutas / ouvintes» abaixo valem para o resto do modo
+// o pacote 2a (prévia, início, linha, extras, consulta) tem as regras dele em chatwoot-aparencia-pacote2a.test.ts: as contas de «só lê / escutas / ouvintes» abaixo valem para o resto do modo
 const JS_SEM_P2 = JS.split(logicaPacote2Js()).join('');
 const passar = (n: ReturnType<typeof navegador>) => n.intervalos.forEach((f) => f());
 

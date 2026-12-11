@@ -82,7 +82,9 @@ export const LOGICA_EXTRAS_JS = String.raw`
     var ult = 0, ms = ch.messages || [], i;
     for (i = 0; i < ms.length; i++) if (ms[i].message_type === 0 && ms[i].created_at > ult) ult = ms[i].created_at;
     var lnam = ch.last_non_activity_message; if (lnam && lnam.message_type === 0 && lnam.created_at > ult) ult = lnam.created_at;
-    var resta = ult ? ult + 86400 - agora / 1000 : -1;
+    // sem mensagem do paciente entre as carregadas, quem sabe é o Chatwoot: só «fechada» se ele disser que não dá para responder; senão, sem selo
+    if (!ult) return ch.can_reply === false ? { estado: 'fechada', texto: 'Janela fechada · só modelo aprovado' } : null;
+    var resta = ult + 86400 - agora / 1000;
     if (ch.can_reply === false || resta <= 0) return { estado: 'fechada', texto: 'Janela fechada · só modelo aprovado' };
     var h = Math.floor(resta / 3600), mi = Math.floor((resta % 3600) / 60), q = h >= 1 ? h + ' h' + (h < 4 && mi ? ' ' + mi + ' min' : '') : mi + ' min', estado = resta < 4 * 3600 ? 'pouco' : 'ok';
     return { estado: estado, texto: (estado === 'ok' ? 'Janela aberta · fecha em ' : 'Janela fecha em ') + q };
@@ -161,7 +163,7 @@ export const GLUE_EXTRAS_JS = String.raw`
     var velhos = document.querySelectorAll('.dd-ex-janela'), i, b = null;
     if (!rb || !ch || !ch.id || !ib || ib.channel_type !== 'Channel::Whatsapp') { for (i = 0; i < velhos.length; i++) exTira(velhos[i]); return; }
     for (i = 0; i < velhos.length; i++) { if (!b && velhos[i].parentNode === rb) b = velhos[i]; else exTira(velhos[i]); }
-    var j = LEX.janelaDe(ch, Date.now()); if (!j) return;
+    var j = LEX.janelaDe(ch, Date.now()); if (!j) { if (b) exTira(b); return; }
     if (!b) { b = exNo('div', 'dd-ex-janela'); b.setAttribute('role', 'status'); rb.appendChild(b); }
     if (b.getAttribute('data-e') !== j.estado) b.setAttribute('data-e', j.estado);
     if (b.textContent !== j.texto) b.textContent = j.texto;
@@ -254,7 +256,10 @@ export const GLUE_EXTRAS_JS = String.raw`
     if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); e.stopPropagation(); if (exMenu) exFecharMenu(); else exAbrirMenu(); return; }
     if (e.key === 'Escape' && exAjuda) { exAbrirAjuda(false); return; }
     if (exMenu || e.ctrlKey || e.metaKey || e.altKey || exDigitando(e.target)) return;
-    if (etapaAberta() || document.querySelector('#dd-anc-modal, #dd-ln-pop, [data-fe-menu], [role=dialog][aria-modal=true]')) return;
+    // com a ajuda aberta, o «?» a fecha (a ajuda é role=dialog e o algoAberto a contaria)
+    if (e.key === '?' && exAjuda) { e.preventDefault(); exAbrirAjuda(false); return; }
+    // janela, menu ou balão aberto (do Chatwoot, como .modal-mask, ou nosso): as teclas são dele, nada de trocar de conversa
+    if (etapaAberta() || algoAberto() || document.querySelector('#dd-anc-modal, #dd-ln-pop, [data-fe-menu]')) return;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); exAndar(e.key === 'ArrowDown' ? 1 : -1); }
     else if (e.key === '/') { e.preventDefault(); exBuscar(); }
     else if (e.key === '?') { e.preventDefault(); exAbrirAjuda(!exAjuda); }

@@ -1,5 +1,5 @@
 /**
- * DOM de mentira para os testes do pacote 2 (chatwoot-aparencia-pacote2.test.ts). Não existe jsdom no repositório, então este arquivo tem o mínimo que as peças do pacote usam:
+ * DOM de mentira para os testes do pacote 2 (chatwoot-aparencia-pacote2a.test.ts). Não existe jsdom no repositório, então este arquivo tem o mínimo que as peças do pacote usam:
  * nós com atributos, filhos e texto; buscador de seletores (tag, #id, .classe, [attr], [attr="v"], [attr*="v"], :not(...), vírgula, espaço e «>»); eventos com fase de captura e de bolha;
  * estilo com getPropertyValue; retângulos configuráveis. Nada de dado real: só nomes inventados.
  */

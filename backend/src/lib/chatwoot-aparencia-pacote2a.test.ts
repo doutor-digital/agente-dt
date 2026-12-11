@@ -70,7 +70,10 @@ test('EXTRAS lógica: cor estável por nome, janela de 24 h, passo da trilha e b
   assert.deepEqual(plain(L.janelaDe({ messages: [{ message_type: 0, created_at: seg - 3600 }] }, AGORA)), { estado: 'ok', texto: 'Janela aberta · fecha em 23 h' });
   assert.equal(L.janelaDe({ messages: [{ message_type: 0, created_at: seg - 22 * 3600 }] }, AGORA)!.estado, 'pouco');
   assert.equal(L.janelaDe({ messages: [{ message_type: 0, created_at: seg - 30 * 3600 }] }, AGORA)!.estado, 'fechada');
-  assert.equal(L.janelaDe({ messages: [], can_reply: true }, AGORA)!.estado, 'fechada', 'paciente nunca falou: fechada');
+  assert.equal(L.janelaDe({ messages: [], can_reply: true }, AGORA), null, 'sem mensagem do paciente carregada e o Chatwoot deixa responder: sem selo (não pisca «fechada»)');
+  assert.equal(L.janelaDe({ messages: [{ message_type: 1, created_at: seg - 60 }], can_reply: true }, AGORA), null, 'só a Sofia ou a equipe falou por último: sem selo enquanto o Chatwoot deixa responder');
+  assert.equal(L.janelaDe({ messages: [{ message_type: 1, created_at: seg - 60 }] }, AGORA), null, 'sem can_reply e sem mensagem do paciente: sem selo');
+  assert.equal(L.janelaDe({ messages: [], can_reply: false }, AGORA)!.estado, 'fechada', 'o Chatwoot diz que não dá: fechada');
   assert.equal(L.janelaDe(null, AGORA), null);
   assert.equal(L.PASSOS.length, 5, 'cinco tracinhos');
   assert.deepEqual(plain(L.passoDaEtapa('Agendado')), { idx: 2, fora: '', rot: 'Agendou' });
@@ -174,7 +177,7 @@ type Chamada = { m: string; c: string; b: unknown };
 type Teto = {
   visual: boolean; chat: Record<string, unknown> | null; defs: Record<string, unknown> | null; celular: boolean; chamadas: Chamada[]; gravou: Array<{ mud: Record<string, unknown>; rot: string; val: unknown; seg: unknown }>;
   desfez: Array<{ rot: string; val: unknown; volta: () => void; seg: unknown }>; avisos: string[]; timers: Array<{ id: number; f: () => void; ms: number }>; copiado: string[]; despachos: Array<{ a: string; p: unknown }>; api: (m: string, c: string, b: unknown) => Promise<unknown>;
-  loja: unknown; fechouEtapa: number; etapaAberta?: boolean; hover: boolean; sync: Record<string, unknown>; desfeitos: Array<{ id: number; antes: Record<string, unknown>; temEtapa: boolean; etapa: unknown }>; horaNormal: (h: unknown) => string;
+  loja: unknown; fechouEtapa: number; etapaAberta?: boolean; algoAberto?: boolean; hover: boolean; sync: Record<string, unknown>; desfeitos: Array<{ id: number; antes: Record<string, unknown>; temEtapa: boolean; etapa: unknown }>; horaNormal: (h: unknown) => string;
   segurar?: boolean; fixarChat?: boolean; soltar?: (ok?: boolean) => void; avanco: number;
 };
 const DEFS_CONVERSA = [
@@ -202,6 +205,7 @@ const PRELUDIO = `
   function porQueFalhou(){ return 'falhou'; }
   function fecharEtapa(){ __T.fechouEtapa++; }
   function etapaAberta(){ return !!__T.etapaAberta; }
+  function algoAberto(){ return !!__T.algoAberto; }
   function telaDeCelular(){ return __T.celular; }
   function atualizarEtapa(){}
 `;
@@ -405,6 +409,16 @@ test('EXTRAS atalhos: Ctrl+K abre UM menu rápido (busca sem acento, Esc fecha);
   const campo = no(c.doc, 'textarea'); rb.appendChild(campo); const ev2 = campo.dispara('keydown', { key: '?' }); assert.equal(ev2.prevenido, false, 'digitando: o atalho não rouba a tecla'); assert.equal(contar(c.doc, '#dd-ex-ajuda'), 0);
   const ev3 = c.doc.body.dispara('keydown', { key: '?' }); assert.equal(ev3.prevenido, true); assert.equal(contar(c.doc, '#dd-ex-ajuda'), 1); c.doc.body.dispara('keydown', { key: 'Escape' }); assert.equal(contar(c.doc, '#dd-ex-ajuda'), 0);
   c.T.visual = false; await c.passar(); assert.equal((c.doc.ouvintes.keydown ?? []).length, 0); assert.equal(contar(c.doc, '#dd-ex-menu'), 0);
+});
+
+test('EXTRAS setas com janela, menu ou balão aberto (algoAberto do modo, ex.: .modal-mask do Chatwoot): não trocam de conversa; o «?» ainda fecha a ajuda', async () => {
+  const c = cena(); paraOsExtras(c); await c.passar();
+  assert.equal(c.doc.body.dispara('keydown', { key: 'ArrowDown' }).prevenido, true, 'nada aberto: a seta é nossa');
+  c.T.algoAberto = true;
+  for (const k of ['ArrowDown', 'ArrowUp', '/']) assert.equal(c.doc.body.dispara('keydown', { key: k }).prevenido, false, k + ' com algo aberto: a tecla fica com quem está aberto');
+  c.T.algoAberto = false; c.doc.body.dispara('keydown', { key: '?' }); assert.equal(contar(c.doc, '#dd-ex-ajuda'), 1);
+  c.T.algoAberto = true; // a própria ajuda é role=dialog: o algoAberto real a conta
+  assert.equal(c.doc.body.dispara('keydown', { key: '?' }).prevenido, true); assert.equal(contar(c.doc, '#dd-ex-ajuda'), 0, 'o «?» fecha a ajuda mesmo com ela contada como aberta');
 });
 
 test('EXTRAS iniciais coloridas: só um atributo com o índice da cor, igual para o mesmo nome, e sai com «Atual»', async () => {
