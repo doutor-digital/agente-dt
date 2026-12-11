@@ -87,8 +87,9 @@ export function leitorDoCrmDoAmbiente(e: NodeJS.ProcessEnv = process.env): Leito
       return linhas.filter((l) => !!l.modelo && l.status !== null).map((l) => ({ dia: l.dia.toISOString().slice(0, 10), modelo: String(l.modelo), idioma: l.idioma ?? '', status: Number(l.status), saiu: l.saiu !== false, n: Number(l.n) }));
     },
     async modelosDoContato(conta, contato, corteCurto, corteLongo) {
+      // `created_at` do Chatwoot é UTC sem fuso: os cortes vão como instante (ISO com «Z») e viram UTC sem fuso AQUI, e não pelo fuso da sessão do usuário de leitura (um `::timestamp` direto deslocaria a borda)
       const linhas = await cliente.$queryRaw<Array<{ em_curto: number | bigint | null; em_longo: number | bigint | null }>>`
-        SELECT em_curto, em_longo FROM modelos_do_contato(${conta}::integer, ${contato}::integer, ${corteCurto}::timestamp, ${corteLongo}::timestamp)`;
+        SELECT em_curto, em_longo FROM modelos_do_contato(${conta}::integer, ${contato}::integer, (${corteCurto.toISOString()}::timestamptz AT TIME ZONE 'UTC'), (${corteLongo.toISOString()}::timestamptz AT TIME ZONE 'UTC'))`;
       const emCurto = Number(linhas[0]?.em_curto);
       const emLongo = Number(linhas[0]?.em_longo);
       if (linhas.length !== 1 || !Number.isInteger(emCurto) || !Number.isInteger(emLongo) || emCurto < 0 || emLongo < emCurto) throw new Error('modelos_do_contato devolveu uma resposta que não confere');

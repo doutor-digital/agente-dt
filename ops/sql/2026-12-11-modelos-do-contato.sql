@@ -15,8 +15,12 @@
 -- (`p_corte_curto` deve ser >= `p_corte_longo`), em TODAS as conversas dele na conta, de qualquer caixa e de qualquer origem (régua, tarefa, disparo, Sofia). Conta também o que falhou na
 -- entrega (na dúvida, conta). Nota privada e mensagem recebida nunca contam.
 --
+-- O QUE É «MODELO» AQUI: SÓ `message_type = 1` (saída) com `template_params` OBJETO em `additional_attributes` (é o que o Chatwoot 4.19.1 grava em `message_builder.rb:152` quando o agente
+-- manda `POST conversations/:id/messages` com `template_params`: régua, tarefas, disparo e a própria Sofia). O `message_type = 3` NÃO é modelo: no 4.19.1 é a mensagem AUTOMÁTICA do próprio
+-- Chatwoot (fora do expediente, saudação, pesquisa de satisfação, coleta de e-mail, resolução automática). Contá-lo barraria por 3 dias quem escreveu à noite, o público deste recurso.
+-- Limite conhecido: a campanha nativa do Chatwoot manda modelo sem gravar mensagem e não entra na conta (hoje não é usada).
+--
 -- FUSO: `created_at` do Chatwoot é UTC SEM fuso, e os dois cortes entram como UTC sem fuso (o agente manda `Date` em UTC).
--- Sem `additional_attributes` não há `template_params`: a mensagem do tipo «modelo» (message_type 3) conta mesmo assim.
 
 CREATE OR REPLACE FUNCTION public.modelos_do_contato(p_conta integer, p_contato integer, p_corte_curto timestamp, p_corte_longo timestamp)
  RETURNS TABLE(em_curto integer, em_longo integer)
@@ -32,10 +36,8 @@ AS $function$
      AND c.contact_id = p_contato
      AND m.created_at >= LEAST(p_corte_curto, p_corte_longo)
      AND m.private = false
-     AND m.message_type IN (1, 3)
-     AND (m.message_type = 3
-          OR jsonb_typeof(m.additional_attributes::jsonb -> 'template_params') = 'object'
-          OR jsonb_typeof(m.content_attributes::jsonb -> 'template_params') = 'object')
+     AND m.message_type = 1
+     AND jsonb_typeof(m.additional_attributes::jsonb -> 'template_params') = 'object'
 $function$;
 
 -- Só o usuário de leitura do agente chama (e o dono). Ninguém mais.
