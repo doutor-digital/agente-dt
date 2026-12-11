@@ -1076,11 +1076,15 @@ const MODO_JS = String.raw`(function(){
   var NUM_ICONE = { clinica: 'i-lucide-building-2', anuncios: 'i-lucide-megaphone', naooficial: 'i-lucide-smartphone' };
   var NAO_ENVIA = /desligad|antigo|treinamento|hist[oó]rico/i;
   function caixas(){ var s = loja(), g = s && s.getters, v = g && g['inboxes/getInboxes']; return Array.isArray(v) ? v : []; }
+  // «tem número de telefone»: o campo phone_number da caixa (10 a 15 dígitos) OU um telefone de verdade no nome (DDD + 8 ou 9 dígitos, com ou sem +55, parênteses, espaço ou traço, cercado por não-dígitos).
+  // Dígitos soltos (ano, código, id) NÃO valem: antes, qualquer caixa API com 8 ou mais dígitos no nome virava «Não oficial».
+  var TEL_NOME = /(^|\D)(\+?55[\s.-]?)?\(?\d{2}\)?[\s.-]?9?\d{4}[\s.-]?\d{4}(\D|$)/;
+  function ehTelefoneDaCaixa(cx){ return /^\+?\d{10,15}$/.test(String(cx.phone_number || '').replace(/[\s().-]/g, '')) || TEL_NOME.test(String(cx.name || '')); }
   function tipoDaCaixa(cx){
     var n = String(cx.name || '');
     if (SEM_ENVIO.indexOf(cx.id) >= 0 || NAO_ENVIA.test(n)) return null;
     if (cx.channel_type === 'Channel::Whatsapp') return /an[uú]ncio/i.test(n) ? 'anuncios' : 'clinica';
-    if (cx.channel_type === 'Channel::Api' && (/n[aã]o oficial/i.test(n) || n.replace(/\D/g, '').length >= 8)) return 'naooficial';
+    if (cx.channel_type === 'Channel::Api' && (/n[aã]o oficial/i.test(n) || ehTelefoneDaCaixa(cx))) return 'naooficial';
     return null;
   }
   function finalDoNumero(cx){ var d = String(cx.phone_number || cx.name || '').replace(/\D/g, ''); return d.length >= 4 ? d.slice(-4) : ''; }
@@ -1348,7 +1352,11 @@ const MODO_JS = String.raw`(function(){
       if (n) {
         if (t.closest('a,button')) return; // link e botão dentro da nota seguem o caminho deles
         var sel = window.getSelection ? String(window.getSelection()) : ''; if (sel) return; // arrastar para copiar o texto não abre nem fecha
-        if (visualWap() && ntAbrir(n)) return; // aparência «WhatsApp Web»: a nota abre o modal (a linha que abre e fecha fica para o modo sem ela)
+        if (visualWap()) {
+          // aparência «WhatsApp Web»: a nota abre o modal (a linha que abre e fecha fica para o modo sem ela). Clique em foto, vídeo, áudio ou campo da nota é da MÍDIA (galeria): não abre o modal junto
+          if (!ntClique(t)) return;
+          if (ntAbrir(n)) return;
+        }
         alternarNota(n); return;
       }
       if (t.closest('.conversation-details-wrap>div.border-b.h-10 li a')) { setTimeout(atualizarModal, 80); setTimeout(atualizarModal, 400); }
@@ -2087,6 +2095,9 @@ const MODO_JS = String.raw`(function(){
   }
   function trocarViaDoCelular(e, t){
     if (!telaDeCelular()) return false;
+    // com a aparência «WhatsApp Web» o «Enviar por» é de RÁDIOS (○ / ●, aperfeiçoar): tocar no número atual não faz nada e tocar em outro abre a conversa por ele (o clique próprio do botão).
+    // O desvio abaixo era da pílula ⇄ antiga (o toque no número atual clicava o PRÓXIMO e abria a «Nova conversa» sem a pessoa querer): fica desligado enquanto os rádios existem.
+    if (apAtivo) return false;
     var b = t.closest('button'); if (!b || b.getAttribute('aria-pressed') !== 'true') return false;
     var via = b.closest('[data-dd-via]'); if (!via) return false;
     var os = via.querySelectorAll('button');
@@ -2415,6 +2426,8 @@ const MODO_JS = String.raw`(function(){
   try { if (window.addEventListener) window.addEventListener('message', avisoDoPainel, false); } catch (e) {}
   try { if (window.addEventListener) { window.addEventListener('beforeinstallprompt', antesDeInstalar, false); window.addEventListener('appinstalled', depoisDeInstalar, false); } } catch (e) {}
   // uma checagem barata por segundo (endereço, um atributo e as marcas das mensagens): nada de observar o DOM inteiro do Chatwoot
+  // o estado do observador nasce ANTES da 1ª passada: o «var … obsRota = false» ficava depois dela e zerava a marca «o gancho da rota já entrou» (o afterEach era registrado 2 vezes)
+  var obsPendente = false, obsUltima = 0, obsMO = null, obsRota = false, OBS_JANELA = 100;
   setInterval(passar, 1000);
   passar();
   // REAGE NA HORA: o laço de 1 s sozinho deixava tudo o que o modo desenha (botões Ligar/Conversa do painel do contato, mídia, transcrição, etiquetas...) nascer até 1 s depois de o Vue
@@ -2422,7 +2435,6 @@ const MODO_JS = String.raw`(function(){
   // no próximo quadro (o requestAnimationFrame roda antes da pintura: as marcas entram antes de a pessoa ver a tela crua). O laço de 1 s continua sendo a rede de segurança.
   // Trava contra laço: (1) no máximo uma passada pendente; (2) se a última passada foi há menos de 100 ms, espera o fim da janela; (3) a passada termina descartando (takeRecords) as mudanças que
   // ela mesma fez, então ela nunca chama a si mesma; sem characterData e sem attributes (só childList + subtree).
-  var obsPendente = false, obsUltima = 0, obsMO = null, obsRota = false, OBS_JANELA = 100;
   function passadaDoQuadro(){ obsPendente = false; try { passar(); } catch (e) {} }
   function agendarPassada(){
     if (obsPendente) return; obsPendente = true;

@@ -373,15 +373,9 @@ export const LOGICA_APERFEICOAR_JS = String.raw`
   // linhas: [{ ativa, naoLida }] na ordem da tela
   function contarNaoLidas(linhas){ var n = 0, l = linhas || []; for (var i = 0; i < l.length; i++) if (l[i] && !l[i].ativa && l[i].naoLida) n++; return n; }
   function proximaNaoLida(linhas){ var l = linhas || []; for (var i = 0; i < l.length; i++) if (l[i] && !l[i].ativa && l[i].naoLida) return i; return -1; }
-  // o que vai depois do nome no «Enviar por». caixas: as do Chatwoot ({ name, channel_type }). Número de caixa API (ativa) com o mesmo final = API não oficial.
-  // «não oficial» no tipo já está escrito no nome («Não oficial · 1234»): nada se repete.
-  function rotuloVia(tipo, fim, caixas){
-    if (tipo === 'naooficial') return '';
-    var cs = caixas || [], i;
-    for (i = 0; i < cs.length; i++) {
-      var c = cs[i], n = String((c && c.name) || '');
-      if (c && c.channel_type === 'Channel::Api' && fim && !/desligad|antigo|treinamento|hist[oó]rico/i.test(n) && n.replace(/\D/g, '').slice(-fim.length) === fim) return 'não oficial';
-    }
+  // o que vai depois do nome no «Enviar por»: o rótulo vem do TIPO do número (o do canal da caixa), nunca de outra caixa com o mesmo final de 4 dígitos.
+  // Caixa de WhatsApp oficial = «oficial»; o número de canal API já se chama «Não oficial · 1234» no nome: nada se repete. (Antes, qualquer caixa API com o mesmo final fazia a OFICIAL virar «não oficial».)
+  function rotuloVia(tipo){
     return tipo === 'clinica' || tipo === 'anuncios' ? 'oficial' : '';
   }
   // nome legível da etiqueta (só na tela; a etiqueta continua igual no sistema): «sofia-atendendo» vira «Sofia atendendo», «anuncio» vira «Anúncio»
@@ -445,7 +439,8 @@ export const LOGICA_APERFEICOAR_JS = String.raw`
     return out;
   }
   // o nome da equipe já vem com «👤 » na frente (o selo antigo); o ícone agora é desenhado pelo CSS
-  function nomeDoAutor(n){ n = String(n == null ? '' : n); return n.indexOf('👤 ') === 0 ? n.slice(3) : n; }
+  // o nome que a produção entrega vem com um ícone colado («👤 Fulano», «📱 …»): o ícone do balão é o NOSSO (CSS), então tira do começo tudo que não é letra nem número
+  function nomeDoAutor(n){ return String(n == null ? '' : n).replace(/^[^\p{L}\p{N}]+/u, ''); }
   return { autoresDaSequencia: autoresDaSequencia, nomeDoAutor: nomeDoAutor, telBonito: telBonito, picosDoCanal: picosDoCanal, picosFalsos: picosFalsos, barrasDaOnda: barrasDaOnda, desenhoDaOnda: desenhoDaOnda, rotuloEtiqueta: rotuloEtiqueta, rotuloVia: rotuloVia, limparNome: limparNome, primeiroNome: primeiroNome, preencherVariaveis: preencherVariaveis, rotuloResposta: rotuloResposta, filtrarRespostas: filtrarRespostas, listaDeRespostas: listaDeRespostas, contarNaoLidas: contarNaoLidas, proximaNaoLida: proximaNaoLida };
 `;
 
@@ -564,7 +559,7 @@ export const GLUE_APERFEICOAR_JS = String.raw`
   function apAbrirLista(botao){
     apFecharLista(); apPedir();
     apLista = apNo('div'); apLista.setAttribute('data-ap-lista', ''); apLista.setAttribute('role', 'dialog'); apLista.setAttribute('aria-label', 'Respostas rápidas');
-    var inp = apNo('input'); inp.type = 'search'; inp.placeholder = 'Procurar resposta…'; inp.setAttribute('aria-label', 'Procurar resposta'), ul = apNo('ul');
+    var inp = apNo('input'); inp.type = 'search'; inp.placeholder = 'Procurar resposta…'; inp.setAttribute('aria-label', 'Procurar resposta'); var ul = apNo('ul');
     apLista.appendChild(inp); apLista.appendChild(ul);
     inp.addEventListener('input', apPintar);
     ul.addEventListener('click', function(e){
@@ -590,13 +585,13 @@ export const GLUE_APERFEICOAR_JS = String.raw`
   }
 
 
-  // ── «Enviar por»: depois do nome, «oficial» ou «não oficial» (pelo NÚMERO: se existe caixa de canal API ativa com o mesmo final, o número hoje roda na API não oficial) ──
+  // ── «Enviar por»: depois do nome, «oficial» (caixa de WhatsApp oficial); o número de canal API já se chama «Não oficial · …» ──
   function apVia(){
     var bs = document.querySelectorAll('[data-dd-via] > button[data-dd-via-caixa]'); if (!bs.length) return;
-    var s = loja(), g = s && s.getters, cxs = (g && g['inboxes/getInboxes']) || [], i;
+    var i;
     for (i = 0; i < bs.length; i++) {
-      var b = bs[i], tipo = b.getAttribute('data-dd-via-tipo'), fim = (String(b.getAttribute('data-dd-num-pintado') || '').match(/(\d{4})\s*$/) || [])[1] || '';
-      var tag = LAP.rotuloVia(tipo, fim, cxs), dica = b.getAttribute('aria-pressed') === 'true' ? 'Esta conversa está neste número' : 'Abrir conversa com o paciente por este número';
+      var b = bs[i], tipo = b.getAttribute('data-dd-via-tipo');
+      var tag = LAP.rotuloVia(tipo), dica = b.getAttribute('aria-pressed') === 'true' ? 'Esta conversa está neste número' : 'Abrir conversa com o paciente por este número';
       if (tag) { if (b.getAttribute('data-ap-via') !== tag) b.setAttribute('data-ap-via', tag); } else if (b.hasAttribute('data-ap-via')) b.removeAttribute('data-ap-via');
       if (b.title !== dica) b.title = dica;
     }

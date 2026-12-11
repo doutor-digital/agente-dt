@@ -17,7 +17,7 @@ type Resp = { short_code?: string; content?: string };
 type LA = {
   limparNome(s: unknown): string; primeiroNome(s: unknown): string; preencherVariaveis(t: unknown, p?: { nome?: string; tel?: string }, a?: { name?: string }): string;
   rotuloResposta(r: Resp): string; filtrarRespostas(l: Resp[], q: unknown): Resp[]; listaDeRespostas(d: unknown): Resp[];
-  contarNaoLidas(l: Linha[]): number; proximaNaoLida(l: Linha[]): number; rotuloVia(tipo: string, fim: string, cx: Array<{ name: string; channel_type: string }>): string;
+  contarNaoLidas(l: Linha[]): number; proximaNaoLida(l: Linha[]): number; rotuloVia(tipo: string, fim?: string, cx?: Array<{ name: string; channel_type: string }>): string;
   autoresDaSequencia(m: Array<{ saida?: boolean; tipo?: string; nome?: string; audio?: boolean }>): boolean[]; nomeDoAutor(n: unknown): string;
   rotuloEtiqueta(t: unknown): string; telBonito(t: unknown): string; barrasDaOnda(l: number): number; picosDoCanal(c: ArrayLike<number>): number[]; picosFalsos(s: string): number[]; desenhoDaOnda(p: number[], l: number): string;
 };
@@ -55,19 +55,19 @@ test('APERFEIÇOAR não lidas: conta fora a conversa aberta e aponta a primeira 
   assert.equal(L.contarNaoLidas([]), 0);
 });
 
-test('APERFEIÇOAR «Enviar por»: tag pelo NÚMERO (caixa API ativa com o mesmo final = não oficial); a «antigo/desligado» não conta; não oficial não repete', () => {
-  // nomes iguais aos da conta, números inventados
+test('APERFEIÇOAR «Enviar por»: o rótulo vem do TIPO (oficial só para caixa de WhatsApp oficial); a caixa oficial NUNCA vira «não oficial»; o número API não repete', () => {
+  // nomes iguais aos da conta, números inventados: a caixa oficial e a de API com o MESMO final de 4 dígitos
   const cx = [
     { name: 'WhatsApp da unidade · 94 0000-5555', channel_type: 'Channel::Api' },
-    { name: 'WhatsApp oficial (antigo) · 94 0000-5555', channel_type: 'Channel::Whatsapp' },
+    { name: 'WhatsApp oficial · 94 1111-5555', channel_type: 'Channel::Whatsapp' },
     { name: 'WhatsApp anúncios · 94 0000-0153', channel_type: 'Channel::Whatsapp' },
   ];
-  assert.equal(L.rotuloVia('clinica', '5555', cx), 'não oficial', 'o final 5555 tem caixa API ativa');
-  assert.equal(L.rotuloVia('anuncios', '0153', cx), 'oficial');
-  assert.equal(L.rotuloVia('naooficial', '5555', cx), '', 'o rótulo já diz «Não oficial»: nada se repete');
-  assert.equal(L.rotuloVia('clinica', '5555', [cx[1]!]), 'oficial', 'só a antiga: segue oficial');
-  assert.equal(L.rotuloVia('clinica', '5555', [{ name: 'Antigo (desligado) · 94 0000-5555', channel_type: 'Channel::Api' }]), 'oficial', 'API desligada não vale');
-  assert.equal(L.rotuloVia('outro', '1234', []), '');
+  const rot = (tipo: string, fim: string, c = cx) => L.rotuloVia(tipo, fim, c);
+  assert.equal(rot('clinica', '5555'), 'oficial', 'o mesmo final 5555 numa caixa API NÃO faz a oficial virar «não oficial»');
+  assert.equal(rot('anuncios', '0153'), 'oficial');
+  assert.equal(rot('naooficial', '5555'), '', 'o rótulo já diz «Não oficial»: nada se repete');
+  assert.equal(rot('clinica', '5555', []), 'oficial');
+  assert.equal(rot('outro', '1234', []), '');
 });
 
 test('APERFEIÇOAR etiquetas: nome legível só na tela (sofia-atendendo, anuncio, acentos)', () => {
@@ -128,7 +128,12 @@ test('APERFEIÇOAR «quem escreveu»: o nome só aparece no 1º balão de cada s
   assert.deepEqual(L.autoresDaSequencia([]), []);
   assert.deepEqual(L.autoresDaSequencia(null as unknown as []), []);
   assert.equal(L.nomeDoAutor('👤 Ana Paula'), 'Ana Paula', 'o ícone de pessoa agora é desenhado pelo CSS');
-  assert.equal(L.nomeDoAutor('📱 Celular da unidade'), '📱 Celular da unidade');
+  assert.equal(L.nomeDoAutor('👤 Fulano'), 'Fulano', 'um ícone só: o do balão é o nosso (contorno), não o emoji colado ao nome');
+  assert.equal(L.nomeDoAutor('👤 Atendente Treinamento'), 'Atendente Treinamento');
+  assert.equal(L.nomeDoAutor('📱 Celular da unidade'), 'Celular da unidade', 'qualquer símbolo no começo sai');
+  assert.equal(L.nomeDoAutor('  👤  Ana'), 'Ana', 'espaços e mais de um símbolo');
+  assert.equal(L.nomeDoAutor('Zé 3º'), 'Zé 3º', 'o resto do nome fica como está');
+  assert.equal(L.nomeDoAutor('7 Mares'), '7 Mares', 'número no começo é nome');
   assert.equal(L.nomeDoAutor(null), '');
 });
 

@@ -669,9 +669,9 @@ test('QUAL NÚMERO: etiqueta com ícone na lista e «Enviar por:» só com 2+ n�
   assert.ok(JS.includes('try { atualizarNumeros(); } catch (e) {}') && JS.includes('try { limparNumeros(); } catch (e) {}'), 'entra na passada e sai limpo');
   const abrir = JS.slice(JS.indexOf('function abrirNovaConversa'), JS.indexOf('function barraVia'));
   assert.ok(abrir.length > 100 && !/submit|Enviar/.test(abrir), 'abrir a Nova conversa nunca clica em enviar');
-  // o tipo de cada caixa (mesmas regras do JS): só WhatsApp oficial e canal API «não oficial» ganham número
-  const NAO = /desligad|antigo|treinamento|hist[oó]rico/i;
-  const tipo = (c: { name: string; channel_type: string }) => NAO.test(c.name) ? null : c.channel_type === 'Channel::Whatsapp' ? (/an[uú]ncio/i.test(c.name) ? 'anuncios' : 'clinica') : (c.channel_type === 'Channel::Api' && (/n[aã]o oficial/i.test(c.name) || c.name.replace(/\D/g, '').length >= 8) ? 'naooficial' : null);
+  // o tipo de cada caixa: roda a regra REAL extraída do JS (não uma cópia): só WhatsApp oficial e canal API «não oficial» (ou com telefone de verdade) ganham número
+  const trecho = JS.slice(JS.indexOf('var NAO_ENVIA'), JS.indexOf('function finalDoNumero'));
+  const tipo = vm.runInNewContext(`var SEM_ENVIO = [];\n${trecho}\ntipoDaCaixa`) as (c: { id?: number; name: string; channel_type: string; phone_number?: string }) => string | null;
   assert.equal(tipo({ name: 'WhatsApp oficial · 94 0000-5555', channel_type: 'Channel::Whatsapp' }), 'clinica');
   assert.equal(tipo({ name: 'WhatsApp anúncios · 94 0000-0153', channel_type: 'Channel::Whatsapp' }), 'anuncios');
   assert.equal(tipo({ name: 'Não oficial · 94 9999-0000', channel_type: 'Channel::Api' }), 'naooficial');
@@ -680,9 +680,18 @@ test('QUAL NÚMERO: etiqueta com ícone na lista e «Enviar por:» só com 2+ n�
   assert.equal(tipo({ name: 'perfil-instagram', channel_type: 'Channel::Instagram' }), null);
   // o caso real (nomes iguais aos da conta, números inventados): a caixa API ATIVA tem o número no nome e vale como «não oficial»; a oficial aposentada «(antigo)» não envia
   assert.equal(tipo({ name: 'WhatsApp da unidade · 94 0000-5555', channel_type: 'Channel::Api' }), 'naooficial', 'API ativa com número no nome envia como não oficial');
+  assert.equal(tipo({ name: 'WhatsApp da unidade (94) 90000-5555', channel_type: 'Channel::Api' }), 'naooficial', 'telefone com parênteses');
+  assert.equal(tipo({ name: 'WhatsApp da unidade +55 94 90000-5555', channel_type: 'Channel::Api' }), 'naooficial', 'telefone com +55');
+  assert.equal(tipo({ name: 'Caixa da unidade', channel_type: 'Channel::Api', phone_number: '+5594900005555' }), 'naooficial', 'o campo phone_number da caixa vale');
   assert.equal(tipo({ name: 'WhatsApp oficial (antigo) · 94 0000-5555', channel_type: 'Channel::Whatsapp' }), null, 'oficial aposentada não envia');
   assert.equal(tipo({ name: 'Atendimento interno', channel_type: 'Channel::Api' }), null, 'API sem número e sem «não oficial» fica de fora');
-  assert.ok(JS.includes('/desligad|antigo|treinamento|hist[oó]rico/i') && JS.includes('/an[uú]ncio/i') && JS.includes('/n[aã]o oficial/i') && JS.includes("n.replace(/\\D/g, '').length >= 8"), 'as regras testadas são as do JS');
+  // o conserto: 8 ou mais dígitos SOLTOS no nome (data, código, id) NÃO são telefone; antes toda caixa API assim virava «Não oficial»
+  assert.equal(tipo({ name: 'Importação 20251210', channel_type: 'Channel::Api' }), null, 'data colada');
+  assert.equal(tipo({ name: 'Integração 2025 12 10 v2', channel_type: 'Channel::Api' }), null, 'ano, mês e dia soltos');
+  assert.equal(tipo({ name: 'Robô 12345678', channel_type: 'Channel::Api' }), null, 'código de 8 dígitos');
+  assert.equal(tipo({ name: 'Relatório 2025-12-10 · lote 4455', channel_type: 'Channel::Api', phone_number: '' }), null, 'datas e lote');
+  assert.equal(tipo({ name: 'Caixa API', channel_type: 'Channel::Api', phone_number: '12345' }), null, 'phone_number curto não é telefone');
+  assert.ok(JS.includes('/desligad|antigo|treinamento|hist[oó]rico/i') && JS.includes('/an[uú]ncio/i') && JS.includes('/n[aã]o oficial/i') && !JS.includes("n.replace(/\\D/g, '').length >= 8"), 'dígitos soltos não decidem mais');
   // pontos do senior (07/12): etiqueta relê o texto (linha reaproveitada pelo Vue); a marca «Via» só no balão e refeita; o clique final só no balão
   assert.ok(JS.includes("var nosso = el.hasAttribute('data-dd-num-pintado') && t === el.getAttribute('data-dd-num-pintado');"), 'texto reescrito pelo Vue = nome novo');
   assert.ok(JS.includes('if (!n) { if (!nosso) tirarMarcasNumero(el); return; }'), 'caixa que não é número: marcas saem');
@@ -1506,6 +1515,16 @@ test('CRM enxuto: a nota privada pega o token EXATO bg-n-solid-amber (nunca bg-n
   assert.ok(regra(n + ' .prose-bubble>p:first-child::before').some((l) => l.includes('content:"🔒 "')), 'o cadeado só no 1º parágrafo');
   assert.ok(!regra('p::before').some((l) => l.includes('🔒') && !l.includes('>p:first-child::before')), 'não em cada parágrafo');
   assert.ok(regra(n + '>div:last-child:not(:first-child)').some((l) => l.includes('display:none!important')), 'sem hora (e nunca esconde o texto se for o único filho)');
+});
+
+test('NOTA na aparência WhatsApp Web: o clique em foto/vídeo/áudio da nota NÃO abre o modal (é da galeria) — o filtro ntClique é chamado antes de ntAbrir; clique no texto abre o modal', () => {
+  const clique = JS.slice(JS.indexOf('function cliqueEnxuto'), JS.indexOf('function tecladoEnxuto'));
+  const i1 = clique.indexOf('if (!ntClique(t)) return;'), i2 = clique.indexOf('if (ntAbrir(n)) return;'), i3 = clique.indexOf('alternarNota(n); return;');
+  assert.ok(i1 > 0 && i2 > i1 && i3 > i2, 'ntClique filtra ANTES de ntAbrir, e a linha que abre e fecha só vem depois');
+  assert.ok(clique.indexOf('if (visualWap()) {', clique.indexOf('var n = t.closest(NOTA)')) > 0 && clique.indexOf('if (visualWap()) {', clique.indexOf('var n = t.closest(NOTA)')) < i1, 'só na aparência nova (sem ela o modo antigo segue igual)');
+  // o filtro de fato: img/video/audio/campo/link/botão = true para «interativo» => não abre
+  const interativo = JS.slice(JS.indexOf('function ntClique'), JS.indexOf('function ntMontar'));
+  assert.ok(interativo.includes("closest('a, button, img, video, audio, input, textarea')"), 'imagem e vídeo contam como controle');
 });
 
 test('CRM enxuto: nota fechada mostra 2 linhas; clicar (ou Enter/Espaço) alterna data-dd-nota-aberta, com aria-expanded, sem pegar link nem botão', () => {
@@ -3201,7 +3220,7 @@ test('CELULAR: a barra de baixo (WhatsApp, Instagram, Facebook, Sofia) mostra as
   assert.equal(navDe(vazio.n), null);
 });
 
-test('CELULAR: o botão de enviar vazio é o microfone (toque clica o microfone original); com texto não; tocar na foto/nome abre os dados do contato; tocar no número troca o outro; no computador nada disso', () => {
+test('CELULAR: o botão de enviar vazio é o microfone (toque clica o microfone original); com texto não; tocar na foto/nome abre os dados do contato; tocar no número atual não faz nada (rádios); no computador nada disso', () => {
   const c = cenaCanais();
   const sub = Object.assign(dom('button', '', [], { type: 'submit' }), { disabled: true });
   const mic = dom('button', '', [dom('span', 'i-ph-microphone')]);
@@ -3224,15 +3243,15 @@ test('CELULAR: o botão de enviar vazio é o microfone (toque clica o microfone 
   assert.equal(ver.clicks, 1, 'o nome abre os dados do contato (o botão do painel)'); assert.equal(e.r.prevenido, 1); assert.equal(e.r.parou, 1, 'o toque original para aqui (o nome também alterna o painel no Chatwoot: sem parar, os dois cliques se anulam)');
   c.n.disparar('click', { target: foto, ...evt().ev }); assert.equal(ver.clicks, 2, 'a foto também');
   c.n.disparar('click', { target: resolver, ...evt().ev }); assert.equal(ver.clicks, 2, 'botão do cabeçalho segue o caminho dele');
+  // «Enviar por» são RÁDIOS (○ / ●): tocar no número ATUAL não faz nada (antes clicava o próximo e abria a «Nova conversa»); o desvio antigo da pílula ⇄ está desligado
   e = evt(); c.n.disparar('click', { target: b1, ...e.ev });
-  assert.deepEqual([b1.clicks, b2.clicks], [0, 1], 'o número escolhido troca para o outro'); assert.equal(e.r.parou, 1);
-  c.n.disparar('click', { target: b2, ...evt().ev }); assert.equal(b1.clicks, 0, 'só o chip do número escolhido troca');
-  // com 3 números o toque passa para o PRÓXIMO, em roda (o último volta ao primeiro): nenhum número fica inalcançável no celular
+  assert.deepEqual([b1.clicks, b2.clicks], [0, 0], 'o número escolhido NÃO passa para o outro'); assert.equal(e.r.prevenido, 0, 'o toque não é desviado'); assert.equal(e.r.parou, 0);
+  c.n.disparar('click', { target: b2, ...evt().ev }); assert.deepEqual([b1.clicks, b2.clicks], [0, 0], 'tocar no outro número só segue o clique do próprio botão');
+  // com 3 números também: tocar no atual (qualquer um) não clica nenhum outro
   const t1 = dom('button', '', [], { 'aria-pressed': 'false' }), t2 = dom('button', '', [], { 'aria-pressed': 'false' }), t3 = dom('button', '', [], { 'aria-pressed': 'true' });
   c.raiz.appendChild(dom('div', '', [t1, t2, t3], { 'data-dd-via': '' }));
-  c.n.disparar('click', { target: t3, ...evt().ev }); assert.deepEqual([t1.clicks, t2.clicks, t3.clicks], [1, 0, 0], 'o 3º volta ao 1º');
-  t3.setAttribute('aria-pressed', 'false'); t1.setAttribute('aria-pressed', 'true'); c.n.disparar('click', { target: t1, ...evt().ev }); assert.deepEqual([t1.clicks, t2.clicks, t3.clicks], [1, 1, 0], 'o 1º passa ao 2º');
-  t1.setAttribute('aria-pressed', 'false'); t2.setAttribute('aria-pressed', 'true'); c.n.disparar('click', { target: t2, ...evt().ev }); assert.deepEqual([t1.clicks, t2.clicks, t3.clicks], [1, 1, 1], 'o 2º passa ao 3º');
+  c.n.disparar('click', { target: t3, ...evt().ev }); assert.deepEqual([t1.clicks, t2.clicks, t3.clicks], [0, 0, 0], 'o 3º não passa ao 1º');
+  t3.setAttribute('aria-pressed', 'false'); t1.setAttribute('aria-pressed', 'true'); c.n.disparar('click', { target: t1, ...evt().ev }); assert.deepEqual([t1.clicks, t2.clicks, t3.clicks], [0, 0, 0], 'o 1º não passa ao 2º');
   // «Atual»: nada
   const a = cenaCanais({ storage: {} }); celular(a.n);
   const sub2 = Object.assign(dom('button', '', [], { type: 'submit' }), { disabled: true }), mic2 = dom('button', '', [dom('span', 'i-ph-microphone')]);
@@ -3489,6 +3508,9 @@ test('OBSERVADOR: só childList+subtree no body; uma passada por quadro; janela 
   // 4) o laço de 1 s também passa e também descarta
   n.intervalos[0]!();
   assert.equal(descartes, 4);
+  // o gancho continua UM só DEPOIS da 2ª, 3ª... passada (o `var obsRota = false` ficava depois da 1ª passada e a zerava: o 2º registro entrava)
+  n.intervalos[0]!(); n.intervalos[0]!();
+  assert.equal(guardas.length, 1, 'o afterEach do roteador entra uma vez só, mesmo depois de várias passadas');
   // 5) conta fora da lista: o observador não agenda nada
   const fora = navegador({ path: '/app/accounts/77/conversations/3', mensagens: [] });
   const q2: Array<() => void> = []; let mudou2: (() => void) | null = null;
