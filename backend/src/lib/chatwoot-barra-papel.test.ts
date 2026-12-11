@@ -34,9 +34,11 @@ const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 // e as 2 funções que o escondem (`permitido`, `semX`); sem a chave o item nunca aparece e o resto do arquivo é o mesmo.
 // Renovado de propósito (feat/crm-ux-2, 08/12): o atalho «Respostas prontas» da assistente (chatwoot-assistente-ui) ganhou o ícone do raio em SVG embutido no lugar do emoji ⚡ (+718 bytes); o resto do arquivo é o mesmo.
 // Renovado de propósito (feat/crm-ux-2, 08/12, 2ª rodada): o comentário «⚡ Mensagens prontas» virou «Respostas prontas» (−2 caracteres).
+// Renovado de propósito (fix/menu-objetivo, 11/12): Hoje (com o submenu), Funil, Tarefas, Robôs e Disparos ganharam `fora: true` e saíram do menu
+// da esquerda (pedido do João: o CRM objetivo); entrou `noMenu` e a trava do botão reserva do Funil (+754 caracteres); o resto do arquivo é o mesmo.
 const DE_MAIN: Array<[readonly number[], number, string]> = [
-  [[], 122503, '8d29783005423a8c5aaf3454bb32aaffd212291f84ac0f8ec3900d10850c0b3b'],
-  [[3, 7], 122509, 'da2302d7e26ca78eb5c51d9b893e4875527b3e1f2f4dc4e3026ac5618941a70a'],
+  [[], 123257, '2adde9914bbf334af0c92d587d14ca59731069639462239f82368c6ebec4c0af'],
+  [[3, 7], 123263, '0b0f82262a54ce0cf58e8887e565f69a1fdd2e77fd9ad2ee20028f6a03dd2e28'],
 ];
 const DOMINIOS = { 'x.exemplo.test': 5 };
 
