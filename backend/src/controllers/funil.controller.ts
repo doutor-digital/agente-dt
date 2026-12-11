@@ -61,6 +61,7 @@ import { contasDosRelatorios } from '../lib/relatorio-leads.js';
 import { seloSofiaJs } from '../lib/chatwoot-selo-sofia.js';
 import { barraPorPapelJs } from '../lib/chatwoot-barra-papel.js';
 import { modoWhatsappJs } from '../lib/chatwoot-modo-whatsapp.js';
+import { telaLoginJs } from '../lib/chatwoot-tela-login.js';
 import { secaoPacienteJs } from '../lib/chatwoot-secao-paciente-ui.js';
 import { dominioContaJs } from '../lib/chatwoot-dominio-conta.js';
 import { dominiosDasClinicas } from '../lib/chatwoot-unidades.js';
@@ -1817,7 +1818,9 @@ export function montarMenuJs(agente: string, contasDoGuiaSemAntecipado: readonly
   const secaoPaciente = secaoPacienteJs(origem);
   // o 📅 «Cadastrar e agendar» da caixa de texto (grava na franquia e no cartão): vazio sem nenhuma unidade com CHATWOOT_CADASTRAR_AGENDAR_SLUGS; o servidor ainda confere a unidade da conversa a cada abertura
   const cadastrarAgendar = cadastrarAgendarJs(origem, cadastrarAgendarLigado());
-  const opcionais = [guia, selo, dominio, rotulo, cartao, modelo, pausar, historico, dataSemFuso, barra, modoWhatsapp, secaoPaciente, cadastrarAgendar].map((b) => (b ? `;try{\n${b}\n}catch(e){}\n` : '')).join('');
+  // a tela de login nova (/app/login: palco azul, IA que espia, lembrar o e-mail): só visual, só existe na rota de login e desmonta tudo ao sair dela; ligada por padrão (CHATWOOT_TELA_LOGIN=0 desliga)
+  const telaLogin = telaLoginJs();
+  const opcionais = [guia, selo, dominio, rotulo, cartao, modelo, pausar, historico, dataSemFuso, telaLogin, barra, modoWhatsapp, secaoPaciente, cadastrarAgendar].map((b) => (b ? `;try{\n${b}\n}catch(e){}\n` : '')).join('');
   // «Relatórios» (08/12): as contas do CRM com a tela ligada (CHATWOOT_RELATORIOS_CONTAS; vazia = o item nunca aparece). Só ids inteiros: nada do ambiente além disto vai neste arquivo público
   const contasRel = JSON.stringify(contasDosRelatorios(process.env));
   return `${MENU_JS.split('__AGENTE__').join(origem).split('__CONTAS_REL__').join(contasRel)}\n;try{\n${assistenteJs().split('__AGENTE__').join(origem)}\n}catch(e){}\n${opcionais}`;
