@@ -31,7 +31,7 @@ import { falasDaConversa, juntarFalas } from './chatwoot-ia.js';
 import { ROTULO_EQUIPE, ROTULO_PROPRIO, temRotuloDaEquipe } from './chatwoot-rotulos-da-equipe.js';
 import { falhouPorTempoPeloTelefone, leituraEmCachePeloTelefone, pacienteNaFranquiaPeloTelefone } from '../services/paciente-na-franquia.js';
 import { logger } from './logger.js';
-import { aplicarConfigs, SEMENTE_PARAUAPEBAS, type ConfigChatwootUnidade } from './chatwoot-unidades.js';
+import { aplicarConfigs, AUTOMACOES_POR_CAIXA, automacaoNaCaixa, caixaListaAutomacao, SEMENTE_PARAUAPEBAS, type ConfigChatwootUnidade } from './chatwoot-unidades.js';
 import { SPINE_STATUS, type SpineSchedule } from '../services/spine.service.js';
 import type { ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 
@@ -410,18 +410,28 @@ test('o registro não guarda texto de conversa nem de paciente: as fontes são s
   assert.doesNotMatch(JSON.stringify(r.medida), /paciente \d|clínica \d/);
 });
 
-test('a chave: nasce desligada, vale por unidade e por caixa, sem «só no papel»; o catálogo segue sem problema', () => {
+test('a chave: nasce desligada, vale por unidade e por caixa que a cita, sem «só no papel»; o catálogo segue sem problema', () => {
   _esquecerOBancoParaTeste();
-  assert.equal(enxergaPacienteLigado('doutor-hernia-exemplo', 2, {} as NodeJS.ProcessEnv), false, 'nasce desligada');
-  assert.equal(enxergaPacienteLigado('doutor-hernia-exemplo', 2, { CHATWOOT_ENXERGA_PACIENTE_SLUGS: '*' } as NodeJS.ProcessEnv), true);
-  assert.equal(enxergaPacienteLigado('doutor-hernia-exemplo', 2, { CHATWOOT_ENXERGA_PACIENTE_SLUGS: 'outra-unidade' } as NodeJS.ProcessEnv), false);
-  _semearParaTeste([{ slug: 'doutor-hernia-exemplo', automacao: ID_ENXERGA_PACIENTE, estado: 'seco' }]);
-  assert.equal(enxergaPacienteLigado('doutor-hernia-exemplo', 2, { CHATWOOT_ENXERGA_PACIENTE_SLUGS: '*' } as NodeJS.ProcessEnv), false, 'seco gravado na tela vale desligado (não há modo seco)');
-  _esquecerOBancoParaTeste();
+  const slug = SEMENTE_PARAUAPEBAS.slug;
+  try {
+    aplicarConfigs([comLista([ID_ENXERGA_PACIENTE])]);
+    assert.equal(enxergaPacienteLigado(slug, 10, {} as NodeJS.ProcessEnv), false, 'nasce desligada');
+    assert.equal(enxergaPacienteLigado(slug, 10, { CHATWOOT_ENXERGA_PACIENTE_SLUGS: '*' } as NodeJS.ProcessEnv), true);
+    assert.equal(enxergaPacienteLigado(slug, 10, { CHATWOOT_ENXERGA_PACIENTE_SLUGS: 'outra-unidade' } as NodeJS.ProcessEnv), false);
+    _semearParaTeste([{ slug, automacao: ID_ENXERGA_PACIENTE, estado: 'seco' }]);
+    assert.equal(enxergaPacienteLigado(slug, 10, { CHATWOOT_ENXERGA_PACIENTE_SLUGS: '*' } as NodeJS.ProcessEnv), false, 'seco gravado na tela vale desligado (não há modo seco)');
+  } finally {
+    aplicarConfigs([SEMENTE_PARAUAPEBAS]);
+    _esquecerOBancoParaTeste();
+  }
   const a = automacaoPorId(ID_ENXERGA_PACIENTE)!;
   assert.equal(a.quandoVazio, 'desligado');
   assert.equal(a.temSeco, false);
   assert.deepEqual(verificarCatalogo(AUTOMACOES), []);
+});
+
+test('a chave pode ser listada numa caixa: AUTOMACOES_POR_CAIXA a conhece (senão a lista da caixa não a liga)', () => {
+  assert.ok((AUTOMACOES_POR_CAIXA as readonly string[]).includes(ID_ENXERGA_PACIENTE), 'a lista por caixa a conhece');
 });
 
 test('chave DESLIGADA: a porta devolve null sem tocar no Chatwoot nem na franquia', async () => {
@@ -431,11 +441,17 @@ test('chave DESLIGADA: a porta devolve null sem tocar no Chatwoot nem na franqui
   let chamadas = 0;
   const ctx = { conta: { url: 'https://exemplo.invalid', conta: 1, token: 't' }, fetch: async () => { chamadas++; throw new Error('não devia ser chamado'); } } as unknown as ContextoChatwoot;
   try {
-    const r = await enxergarOPacienteNoChatwoot(ctx, { unit: unidade(40), slug: 'doutor-hernia-exemplo', caixa: 2, conversa: 1, telefone: TEL, mensagens: conversaDe(30).slice(-20) }, () => { throw new Error('não devia ser chamado'); });
-    assert.equal(r, null);
+    // a caixa CITA a chave (então o que a segura é a unidade desligada), e depois a caixa antiga sem lista, com a unidade ligada: nos dois, null e nada lido
+    aplicarConfigs([comLista([ID_ENXERGA_PACIENTE])]);
+    const entrada = (caixa: number) => ({ unit: unidade(40), slug: SEMENTE_PARAUAPEBAS.slug, caixa, conversa: 1, telefone: TEL, mensagens: conversaDe(30).slice(-20) });
+    assert.equal(await enxergarOPacienteNoChatwoot(ctx, entrada(10), () => { throw new Error('não devia ser chamado'); }), null);
+    process.env.CHATWOOT_ENXERGA_PACIENTE_SLUGS = '*';
+    assert.equal(await enxergarOPacienteNoChatwoot(ctx, entrada(2), () => { throw new Error('não devia ser chamado'); }), null, 'caixa sem lista não recebe, nem com a unidade ligada');
     assert.equal(chamadas, 0);
   } finally {
+    aplicarConfigs([SEMENTE_PARAUAPEBAS]);
     if (antes !== undefined) process.env.CHATWOOT_ENXERGA_PACIENTE_SLUGS = antes;
+    else delete process.env.CHATWOOT_ENXERGA_PACIENTE_SLUGS;
   }
 });
 
@@ -544,18 +560,40 @@ const comLista = (automacoes: readonly string[] | null): ConfigChatwootUnidade =
   caixas: [...SEMENTE_PARAUAPEBAS.caixas, { id: 10, tipo: 'cloud', kapsoPhoneNumberId: '5550001112223334', wabaId: '7770001112223334', ...(automacoes ? { automacoes } : {}) }],
 });
 
-test('a trava POR CAIXA: caixa com lista própria que não cita a chave fica desligada mesmo com a unidade ligada; citando, liga; sem lista, liga; caixa de ninguém, não', () => {
+test('a trava POR CAIXA: só liga na caixa que CITA a chave; caixa sem lista, caixa com lista sem a chave, caixa de ninguém e sem caixa ficam desligadas; unidade desligada = todas desligadas', () => {
   _esquecerOBancoParaTeste();
-  const env = { CHATWOOT_ENXERGA_PACIENTE_SLUGS: '*' } as NodeJS.ProcessEnv;
+  const ligada = { CHATWOOT_ENXERGA_PACIENTE_SLUGS: '*' } as NodeJS.ProcessEnv;
+  const desligada = {} as NodeJS.ProcessEnv;
   const slug = SEMENTE_PARAUAPEBAS.slug;
   try {
     aplicarConfigs([comLista(['chatwoot-ia', 'chatwoot-contexto-paciente'])]);
-    assert.equal(enxergaPacienteLigado(slug, 10, env), false, 'a caixa 10 tem lista e não cita a chave');
-    assert.equal(enxergaPacienteLigado(slug, 2, env), true, 'as caixas sem lista seguem a unidade');
+    assert.equal(enxergaPacienteLigado(slug, 10, ligada), false, 'a caixa 10 tem lista e não cita a chave');
+    for (const cx of [2, 3]) assert.equal(enxergaPacienteLigado(slug, cx, ligada), false, `a caixa ${cx} não tem lista: não recebe, mesmo com a unidade ligada`);
+    assert.equal(enxergaPacienteLigado(slug, 4, ligada), false, 'a caixa 4 é histórico: não fala com paciente');
     aplicarConfigs([comLista(['chatwoot-ia', ID_ENXERGA_PACIENTE])]);
-    assert.equal(enxergaPacienteLigado(slug, 10, env), true, 'a caixa 10 cita a chave');
-    assert.equal(enxergaPacienteLigado(slug, 999, env), false, 'caixa de ninguém');
-    assert.equal(enxergaPacienteLigado(slug, 10, {} as NodeJS.ProcessEnv), false, 'a caixa citar não liga a unidade');
+    assert.equal(enxergaPacienteLigado(slug, 10, ligada), true, 'a caixa 10 cita a chave');
+    for (const cx of [2, 3, 4]) assert.equal(enxergaPacienteLigado(slug, cx, ligada), false, `a caixa ${cx} segue desligada com a 10 citando`);
+    assert.equal(enxergaPacienteLigado(slug, 999, ligada), false, 'caixa de ninguém');
+    assert.equal(enxergaPacienteLigado(slug, null, ligada), false, 'sem caixa não há lista para citar a chave');
+    // unidade desligada: nenhuma caixa liga, nem a que cita
+    for (const cx of [2, 3, 4, 10, 999]) assert.equal(enxergaPacienteLigado(slug, cx, desligada), false, `unidade desligada: caixa ${cx}`);
+    assert.equal(enxergaPacienteLigado(slug, 10, { CHATWOOT_ENXERGA_PACIENTE_SLUGS: 'outra-unidade' } as NodeJS.ProcessEnv), false, 'unidade fora da lista da chave');
+  } finally {
+    aplicarConfigs([SEMENTE_PARAUAPEBAS]);
+  }
+});
+
+test('caixaListaAutomacao: sim só para caixa viva que cita o id; sem lista, outro id, histórico e caixa de ninguém dão não — e automacaoNaCaixa segue igual', () => {
+  try {
+    aplicarConfigs([comLista(['chatwoot-ia'])]);
+    assert.equal(caixaListaAutomacao(10, 'chatwoot-ia'), true);
+    assert.equal(caixaListaAutomacao(10, ID_ENXERGA_PACIENTE), false);
+    for (const cx of [2, 3, 4, 999]) assert.equal(caixaListaAutomacao(cx, 'chatwoot-ia'), false, `caixa ${cx}`);
+    // o que as outras automações leem não mudou: sem lista = roda tudo; com lista, só as listadas; histórico e ninguém, não
+    assert.equal(automacaoNaCaixa(2, 'chatwoot-ia'), true);
+    assert.equal(automacaoNaCaixa(10, ID_ENXERGA_PACIENTE), false);
+    assert.equal(automacaoNaCaixa(4, 'chatwoot-ia'), false);
+    assert.equal(automacaoNaCaixa(999, 'chatwoot-ia'), false);
   } finally {
     aplicarConfigs([SEMENTE_PARAUAPEBAS]);
   }
@@ -627,6 +665,8 @@ test('o texto do catálogo diz o que a Sofia RECEBE, sem prometer resultado que 
   assert.doesNotMatch(a.oQueFaz, /deixa de tratar|deixa de repetir|nunca aparecem|nunca aparece/i);
   assert.match(a.oQueFaz, /^Ligada, a Sofia do CRM Atende recebe/);
   assert.match(a.oQueFaz, /Nada disto foi medido em produção/);
+  assert.match(a.oQueFaz, /Só vale na caixa que lista `chatwoot-enxerga-paciente`[^.]*caixa sem lista não recebe/);
+  assert.match(a.pegadinha ?? '', /SÓ na caixa que lista `chatwoot-enxerga-paciente`[^.]*caixa SEM lista NÃO recebe/);
   assert.match(a.pegadinha ?? '', /ANTES DE LIGAR NUMA UNIDADE CONFIRA/);
   for (const parte of [/índice de telefones da franquia dela está fresco/, /nome da IA da unidade/, /eco do celular na caixa do Kapso/, /Central da IA/, /um cérebro/]) assert.match(a.pegadinha ?? '', parte);
   assert.ok(a.resumo.length <= 120);

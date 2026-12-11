@@ -34,7 +34,13 @@ ${D} .conversations-list .leading-6,${D} .conversations-list .leading-6 *{color:
 ${D} [data-wap-busca],${D} .conversations-list-wrap input{background:#202c33!important;color:#e9edef!important}
 ${D} [data-wap-cab],${D} .conversation-details-wrap > div.border-b,${D} [data-wap-pesq]{background:#202c33!important;border-color:#222d34!important;color:#e9edef!important}
 ${D} [data-wap-cab] *{color:#e9edef}
-${D} [data-wap-cab] [data-wap-sofia] .st,${D} [data-wap-cab] .text-n-slate-11{color:#8696a0!important}
+${D} [data-wap-cab] .text-n-slate-11{color:#8696a0!important}
+/* o topo da conversa («Sofia atendendo» + botão «Pausar»): no escuro o botão branco vira cinza-escuro de borda roxa e o texto clareia */
+${D} [data-wap-sofia] .st{color:#c4b5fd!important}
+${D} [data-wap-sofia] .ic{background:#202c33!important;border-color:#4b3a7a!important;color:#c4b5fd!important}
+${D} [data-wap-sofia] .ic:hover{background:#2a2147!important}
+${D} [data-wap-sofia]:is([data-m=calada],[data-m=pausada]) .st{color:#fbbf24!important}
+${D} [data-wap-sofia]:is([data-m=calada],[data-m=pausada]) .ic{border-color:#2f6b47!important;color:#6fcf9f!important}
 ${D} :has(> ul.conversation-panel),${D} ul.conversation-panel{background-color:#0b141a!important;background-image:none!important}
 ${D} .left-bubble{background:#202c33!important;color:#e9edef!important}
 ${D} .right-bubble:not([class~="bg-n-solid-amber"]){background:#005c4b!important;color:#e9edef!important}

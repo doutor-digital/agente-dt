@@ -38,6 +38,12 @@ import { CSS_MIDIA, logicaMidiaJs } from './chatwoot-aparencia-midia.js';
 import { CSS_PC, logicaPcJs } from './chatwoot-aparencia-pc.js';
 import { CSS_TEMA, logicaTemaJs } from './chatwoot-aparencia-tema.js';
 import { CSS_PESQUISA, logicaPesquisaJs } from './chatwoot-aparencia-pesquisa.js';
+import { CSS_APERFEICOAR, logicaAperfeicoarJs } from './chatwoot-aparencia-aperfeicoar.js';
+import { CSS_FILTROS, logicaFiltrosJs } from './chatwoot-aparencia-filtros.js';
+import { CSS_ANIMA, logicaAnimaJs } from './chatwoot-aparencia-anima.js';
+import { CSS_RESP, logicaRespJs } from './chatwoot-aparencia-resp.js';
+import { CSS_NOTAS, logicaNotasJs } from './chatwoot-aparencia-notas.js';
+import { ETAPAS_GRUPOS, CSS_MENU_ETAPAS } from './chatwoot-etapas-molde.js';
 
 import { logicaCrmEnxutoJs } from './chatwoot-crm-enxuto-logica.js';
 import { CSS_APARENCIA_WA, logicaAparenciaJs } from './chatwoot-aparencia-wa.js';
@@ -562,6 +568,19 @@ const MODO_JS = String.raw`(function(){
 
   // ── PESQUISA NA CONVERSA da aparência «WhatsApp Web»: lupa, pílula e destaque. O código mora em chatwoot-aparencia-pesquisa.ts; só lê o texto já na tela ──
   __PESQUISA__
+
+  // ── APERFEIÇOAR da aparência «WhatsApp Web»: movimento, não lidas, ⚡ respostas rápidas, «próxima não lida». O código mora em chatwoot-aparencia-aperfeicoar.ts; só lê (um GET das respostas) e só escreve no campo ──
+  __APERF__
+
+  // ── FILTROS POR ETAPA da aparência «WhatsApp Web»: a fileira «Tudo · Esperando você · Agendados · Resgate · Etapas» acima da lista. O código mora em chatwoot-aparencia-filtros.ts; usa o filtro nativo do CRM ──
+  __FILTROS__
+
+  // ── ANIMAÇÕES PRÓPRIAS da aparência «WhatsApp Web» (lista que desliza, conversa que entra, número que rola, onda no toque, pulso da etapa). O código mora em chatwoot-aparencia-anima.ts; sem biblioteca.
+  __ANIMA__
+  // ── NOTA PRIVADA «Etiqueta» + modal (a nota inteira e o cartão «Veio do anúncio»). O código mora em chatwoot-aparencia-notas.ts; o clique e o teclado da nota (abaixo) chamam ntAbrir. ──
+  __NOTAS__
+  // ── RESPONSIVO por largura do painel da conversa (marcas data-dd-painel e data-dd-cab-apertado no <html>; o topo «Sofia atendendo» + Pausar encolhe). O código mora em chatwoot-aparencia-resp.ts; usa visualWap().
+  __RESP__
   function garantirEstilo(){
     if (document.querySelector('style[' + ESTILO + ']')) return;
     var st = document.createElement('style'); st.setAttribute(ESTILO, '1'); st.textContent = CSS;
@@ -1052,17 +1071,23 @@ const MODO_JS = String.raw`(function(){
   }
 
   // ── QUAL NÚMERO: etiqueta na lista + «Enviar por:» acima da caixa de resposta (caixas do Chatwoot, só LEITURA do estado) ──────────────────
-  // tipo pela caixa: WhatsApp oficial com «anúncio» no nome = anuncios; outro WhatsApp oficial = clinica; canal API com «não oficial» no nome = naooficial.
-  // O resto (Instagram, Facebook, Treinamento, Antigo, Histórico) não ganha etiqueta. Com menos de 2 números de envio nada aparece.
+  // tipo pela caixa: WhatsApp oficial com «anúncio» no nome = anuncios; outro WhatsApp oficial = clinica; canal API com «não oficial» no nome OU com um número de telefone no nome
+  // (o número que hoje roda na API não oficial, ex.: «WhatsApp da unidade · 94 0000-0000») = naooficial.
+  // O resto (Instagram, Facebook, Treinamento, Antigo, Desligado, Histórico) não ganha etiqueta. Com menos de 2 números de envio nada aparece.
+  // Quando o mesmo número aparece em duas caixas (a aposentada e a de hoje), vale a ativa: caixa com «antigo» ou «desligad» no nome nunca é número de envio.
   var NUM_ROTULO = { clinica: 'Clínica', anuncios: 'Anúncios', naooficial: 'Não oficial' };
   var NUM_ICONE = { clinica: 'i-lucide-building-2', anuncios: 'i-lucide-megaphone', naooficial: 'i-lucide-smartphone' };
-  var NAO_ENVIA = /desligad|treinamento|hist[oó]rico/i;
+  var NAO_ENVIA = /desligad|antigo|treinamento|hist[oó]rico/i;
   function caixas(){ var s = loja(), g = s && s.getters, v = g && g['inboxes/getInboxes']; return Array.isArray(v) ? v : []; }
+  // «tem número de telefone»: o campo phone_number da caixa (10 a 15 dígitos) OU um telefone de verdade no nome (DDD + 8 ou 9 dígitos, com ou sem +55, parênteses, espaço ou traço, cercado por não-dígitos).
+  // Dígitos soltos (ano, código, id) NÃO valem: antes, qualquer caixa API com 8 ou mais dígitos no nome virava «Não oficial».
+  var TEL_NOME = /(^|\D)(\+?55[\s.-]?)?\(?\d{2}\)?[\s.-]?9?\d{4}[\s.-]?\d{4}(\D|$)/;
+  function ehTelefoneDaCaixa(cx){ return /^\+?\d{10,15}$/.test(String(cx.phone_number || '').replace(/[\s().-]/g, '')) || TEL_NOME.test(String(cx.name || '')); }
   function tipoDaCaixa(cx){
     var n = String(cx.name || '');
     if (SEM_ENVIO.indexOf(cx.id) >= 0 || NAO_ENVIA.test(n)) return null;
     if (cx.channel_type === 'Channel::Whatsapp') return /an[uú]ncio/i.test(n) ? 'anuncios' : 'clinica';
-    if (cx.channel_type === 'Channel::Api' && /n[aã]o oficial/i.test(n)) return 'naooficial';
+    if (cx.channel_type === 'Channel::Api' && (/n[aã]o oficial/i.test(n) || ehTelefoneDaCaixa(cx))) return 'naooficial';
     return null;
   }
   function finalDoNumero(cx){ var d = String(cx.phone_number || cx.name || '').replace(/\D/g, ''); return d.length >= 4 ? d.slice(-4) : ''; }
@@ -1321,7 +1346,7 @@ const MODO_JS = String.raw`(function(){
         var tratado = false;
         try { tratado = gravarAudioDoEnviar(e, t); } catch (x) {}
         if (!tratado) try { tratado = abrirContatoDoCelular(e, t); } catch (x) {}
-        if (!tratado) try { tratado = trocarViaDoCelular(e, t); } catch (x) {}
+        // «Enviar por» no celular: são RÁDIOS (○ / ●, aperfeiçoar). Tocar no número atual não faz nada e tocar em outro segue o clique do próprio botão: o desvio da pílula ⇄ antiga saiu
         if (tratado) return;
       }
       if (t.id === 'dd-modal-fundo' || t.closest('#dd-modal-x')) { fecharModal(); return; }
@@ -1330,6 +1355,11 @@ const MODO_JS = String.raw`(function(){
       if (n) {
         if (t.closest('a,button')) return; // link e botão dentro da nota seguem o caminho deles
         var sel = window.getSelection ? String(window.getSelection()) : ''; if (sel) return; // arrastar para copiar o texto não abre nem fecha
+        if (visualWap()) {
+          // aparência «WhatsApp Web»: a nota abre o modal (a linha que abre e fecha fica para o modo sem ela). Clique em foto, vídeo, áudio ou campo da nota é da MÍDIA (galeria): não abre o modal junto
+          if (!ntClique(t)) return;
+          if (ntAbrir(n)) return;
+        }
         alternarNota(n); return;
       }
       if (t.closest('.conversation-details-wrap>div.border-b.h-10 li a')) { setTimeout(atualizarModal, 80); setTimeout(atualizarModal, 400); }
@@ -1344,7 +1374,7 @@ const MODO_JS = String.raw`(function(){
       if ((e.key === 'Enter' || e.key === ' ') && !e.ctrlKey && !e.altKey && !e.metaKey && e.target && e.target.hasAttribute && e.target.hasAttribute(BOLHA)) { var bc = e.target.closest('.message-bubble-container'), br = e.target.getBoundingClientRect(); if (bc) { e.preventDefault(); e.stopImmediatePropagation(); abrirNaoSaiu(bc, br.left, br.top); return; } }
       if (e.key === 'Escape' && etapaAberta()) { e.preventDefault(); e.stopImmediatePropagation(); fecharEtapa(true); return; }
       if (e.key === 'Escape' && modalAberto()) { e.preventDefault(); e.stopImmediatePropagation(); fecharModal(); return; }
-      if ((e.key === 'Enter' || e.key === ' ') && !e.ctrlKey && !e.altKey && !e.metaKey && e.target && e.target.matches && e.target.matches(NOTA)) { e.preventDefault(); e.stopImmediatePropagation(); alternarNota(e.target); }
+      if ((e.key === 'Enter' || e.key === ' ') && !e.ctrlKey && !e.altKey && !e.metaKey && e.target && e.target.matches && e.target.matches(NOTA)) { e.preventDefault(); e.stopImmediatePropagation(); if (!(visualWap() && ntAbrir(e.target))) alternarNota(e.target); }
     } catch (x) {}
   }
   function limparEnxuto(){
@@ -1436,12 +1466,11 @@ const MODO_JS = String.raw`(function(){
   // ── ETAPA: um botão só, à esquerda do «Tarefas»; grava no Chatwoot com a sessão da PRÓPRIA pessoa e sempre oferece DESFAZER por 8 s ──────────────────────────────────────────────────
   // As únicas escritas deste bloco: POST conversations/ID/custom_attributes (o Chatwoot TROCA o objeto inteiro, por isso lê a conversa de novo, junta e manda tudo) — na etapa, no motivo da perda e no «Não veio».
   // Nunca envia mensagem, nunca resolve nem atribui a conversa. Lê a etapa de custom_attributes.etapa; os motivos, das opções do atributo motivo_nao_agendamento no próprio CRM (nada inventado).
-  var ETAPAS = [
-    { ic: '📅', rot: 'Agendou', grava: 'Agendado', iguais: ['Agendado', 'Confirmado'], dica: 'marcou a avaliação' },
-    { ic: '✅', rot: 'Veio', grava: 'Compareceu', iguais: ['Compareceu'], dica: 'compareceu à avaliação' },
-    { ic: '💰', rot: 'Fechou', grava: 'Fechou', iguais: ['Fechou'], dica: 'fechou o tratamento' },
-    { ic: '✖', rot: 'Perdido', grava: 'Perdido', iguais: ['Perdido', 'Frio'], dica: 'pergunta só o motivo' }
-  ];
+  // as 11 etapas do molde (chatwoot-etapas-molde.ts, a ÚNICA fonte; «grava» é o valor exato de custom_attributes.etapa), em 4 grupos. o marcador abaixo vira o JSON dessa lista
+  var ETAPA_GRUPOS = __ETAPAS__;
+  var ETAPAS = [];
+  ETAPA_GRUPOS.forEach(function(g){ g.itens.forEach(function(x){ ETAPAS.push(x); }); });
+  function nomeDaEtapa(v){ for (var i = 0; i < ETAPAS.length; i++) if (ETAPAS[i].grava === v) return ETAPAS[i].rot; return v; }
   var etapaRaiz = null, etapaVista = 'menu', etapaChat = null, salvando = false, defsCw = null, defsEm = 0, defsPend = null, defsErro = false, sobre = {};
   var desfBarra = null, desfTempo = null, desfFn = null, avisoNo = null, avisoTempo = null;
 
@@ -1555,12 +1584,16 @@ const MODO_JS = String.raw`(function(){
   }
   function item(rotulo, dica, ic){
     var b = document.createElement('button'); b.type = 'button'; b.setAttribute('role', 'menuitem');
-    if (ic) { var i = document.createElement('span'); i.setAttribute('aria-hidden', 'true'); i.textContent = ic; b.appendChild(i); }
+    if (ic) { var i = document.createElement('span'); i.className = 'dd-etp-ic'; i.setAttribute('aria-hidden', 'true'); i.textContent = ic; b.appendChild(i); }
     var t = document.createElement('span'); t.appendChild(document.createTextNode(rotulo));
     if (dica) { var sm = document.createElement('small'); sm.textContent = dica; t.appendChild(sm); }
     b.appendChild(t); return b;
   }
-  function titulo(texto){ var d = document.createElement('div'); d.className = 'tit'; d.textContent = texto; return d; }
+  function titulo(texto, agora){
+    var d = document.createElement('div'); d.className = 'tit'; d.textContent = texto;
+    if (agora) { var a = document.createElement('span'); a.className = 'dd-etp-agora'; a.textContent = agora; d.appendChild(a); }
+    return d;
+  }
   function desenharMenu(){
     var m = etapaRaiz && etapaRaiz.lastChild; if (!m) return;
     while (m.firstChild) m.removeChild(m.firstChild);
@@ -1577,14 +1610,20 @@ const MODO_JS = String.raw`(function(){
       var v = item('← Voltar', '', ''); v.className = 'voltar'; v.addEventListener('click', function(){ etapaVista = 'menu'; desenharMenu(); }); m.appendChild(v);
       return;
     }
-    m.appendChild(titulo('Mudar a etapa'));
+    m.appendChild(titulo('Mudar a etapa', atual ? 'agora: ' + nomeDaEtapa(atual) : ''));
     var validas = opcoesDe('etapa'); // com as opções do CRM na mão, só aparece o que existe nele; sem elas (falha ao ler), aparecem todas
-    ETAPAS.forEach(function(x){
-      if (validas && validas.indexOf(x.grava) < 0) return;
-      var b = item(x.rot, x.dica, x.ic); b.setAttribute('data-grava', x.grava);
-      if (x.iguais.indexOf(atual) >= 0) b.setAttribute('data-on', '1');
-      if (salvando) b.disabled = true;
-      b.addEventListener('click', function(){ escolherEtapa(x.grava); }); m.appendChild(b);
+    ETAPA_GRUPOS.forEach(function(g){
+      var vis = g.itens.filter(function(x){ return !(validas && validas.indexOf(x.grava) < 0); });
+      if (!vis.length) return; // grupo sem nenhuma etapa que o CRM tenha: nem o título aparece
+      var h = document.createElement('div'); h.className = 'dd-etp-grupo'; h.textContent = g.tit; m.appendChild(h);
+      vis.forEach(function(x){
+        var b = item(x.rot, x.dica, x.ic); b.setAttribute('data-grava', x.grava); b.setAttribute('data-ico', x.ico);
+        // o ✓ da etapa atual fica ANTES do texto no HTML (o CSS o põe à direita) para o texto seguir sendo o último filho do botão
+        var ok = document.createElement('span'); ok.className = 'dd-etp-ok'; ok.setAttribute('aria-hidden', 'true'); b.insertBefore(ok, b.lastChild);
+        if (atual === x.grava) b.setAttribute('data-on', '1');
+        if (salvando) b.disabled = true;
+        b.addEventListener('click', function(){ escolherEtapa(x.grava); }); m.appendChild(b);
+      });
     });
   }
   function abrirEtapa(){
@@ -1658,9 +1697,9 @@ const MODO_JS = String.raw`(function(){
       var vs = { '--dd-wa-etapa-topo': Math.round(ra.top + (ra.height - 34) / 2) + 'px', '--dd-wa-etapa-dir': Math.round((window.innerWidth || 0) - ra.left) + 8 + 'px', '--dd-wa-etapa-esq': Math.round(ra.right) + 8 + 'px' };
       for (var k in vs) if (html.style.getPropertyValue(k) !== vs[k]) html.style.setProperty(k, vs[k]);
     }
-    var et = etapaAtual(chat), v = ab.childNodes[1], texto = salvando ? ': gravando…' : et ? ': ' + et : '';
+    var et = etapaAtual(chat), eNome = et ? nomeDaEtapa(et) : '', v = ab.childNodes[1], texto = salvando ? ': gravando…' : et ? ': ' + eNome : ''; // o botão diz o MESMO nome do menu («Veio», não «Compareceu»)
     if (v.textContent !== texto) v.textContent = texto;
-    var nome = 'Etapa' + (et ? ': ' + et : '') + '. Mudar a etapa';
+    var nome = 'Etapa' + (et ? ': ' + eNome : '') + '. Mudar a etapa';
     if (ab.getAttribute('aria-label') !== nome) { ab.setAttribute('aria-label', nome); ab.setAttribute('title', nome); }
     if (salvando) { if (!ab.disabled) ab.disabled = true; } else if (ab.disabled) ab.disabled = false;
     reservarCabecalho();
@@ -2057,16 +2096,6 @@ const MODO_JS = String.raw`(function(){
     for (var i = 0; i < is.length; i++) { var bt = is[i].closest ? is[i].closest('button') : null; if (bt && String(bt.className).indexOf('!rounded-full') >= 0) { if (e.preventDefault) e.preventDefault(); if (e.stopPropagation) e.stopPropagation(); /* o nome também abre/fecha o painel no Chatwoot: sem parar o toque, os dois cliques se anulam */ if (bt.click) bt.click(); return true; } }
     return false;
   }
-  function trocarViaDoCelular(e, t){
-    if (!telaDeCelular()) return false;
-    var b = t.closest('button'); if (!b || b.getAttribute('aria-pressed') !== 'true') return false;
-    var via = b.closest('[data-dd-via]'); if (!via) return false;
-    var os = via.querySelectorAll('button');
-    var at = -1; for (var i = 0; i < os.length; i++) if (os[i] === b) at = i;
-    var prox = os.length > 1 ? os[(at + 1) % os.length] : null; // em roda: com 3 números ou mais o toque passa para o próximo e, no último, volta ao primeiro
-    if (prox && prox !== b) { if (e.preventDefault) e.preventDefault(); if (e.stopPropagation) e.stopPropagation(); if (prox.click) prox.click(); return true; }
-    return false;
-  }
   // a tela «Dados do contato» do celular (o painel do contato em tela cheia): o botão «Tarefas» entre Ligar e Editar, a chave «Registros automáticos» e o telefone no jeito do Android.
   // O botão Tarefas fecha o painel e clica na aba Tarefas da conversa (o clique espera ~250 ms, contados por data, sem timer)
   var WAP_BT = 'data-wap-bt', WAP_CT = 'data-wap-ct', tarefasDesde = 0;
@@ -2223,6 +2252,11 @@ const MODO_JS = String.raw`(function(){
     if (mdAtivo) { mdAtivo = false; limparMidia(); }
     if (pcAtivo) { pcAtivo = false; limparPc(); }
     if (tmAtivo) { tmAtivo = false; limparTema(); }
+    if (apAtivo) { apAtivo = false; try { limparAperfeicoar(); } catch (e) {} }
+    if (feAtivo) { feAtivo = false; try { limparFiltros(); } catch (e) {} }
+    if (anAtivo) { anAtivo = false; try { limparAnima(); } catch (e) {} }
+    if (ntAtivo) { ntAtivo = false; try { limparNotas(); } catch (e) {} }
+    if (rsAtivo) { rsAtivo = false; try { limparResp(); } catch (e) {} }
     if (psAtivo) { psAtivo = false; limparPesquisa(); }
 
     var cs2 = document.querySelectorAll('[' + WAP_BT + '],[' + WAP_CT + ']'); for (var w = 0; w < cs2.length; w++) if (cs2[w].parentNode) cs2[w].parentNode.removeChild(cs2[w]);
@@ -2357,11 +2391,17 @@ const MODO_JS = String.raw`(function(){
       try { atualizarMidia(); } catch (e) {}
       try { atualizarPc(); } catch (e) {}
       try { atualizarTema(); } catch (e) {}
+      try { atualizarAperfeicoar(); } catch (e) {}
+      try { atualizarFiltrosEtapa(); } catch (e) {}
+      try { atualizarAnima(); } catch (e) {}
+      try { atualizarNotas(); } catch (e) {}
+      try { atualizarResp(); } catch (e) {}
       // a lupa e a medida da barra Etapa/Tarefas nascem aqui, DEPOIS de atualizarEtapa(): quando a medida muda (lupa nova, grupo Resolver/Arquivar mais largo ou mais estreito) o «Tarefas» se move, então a Etapa é refeita na mesma volta
       // (sem pintura no meio) em vez de ficar 1 s por cima do «Tarefas»
       try { if (atualizarPesquisa()) atualizarEtapa(); } catch (e) {}
-    } else if (html.hasAttribute(ATRIBUTO)) { html.removeAttribute(ATRIBUTO); html.removeAttribute('data-dd-wa-exp'); try { limparMarcas(); } catch (e) {} try { if (l3Ativo) { l3Ativo = false; limparLote3(); } } catch (e) {} try { if (mdAtivo) { mdAtivo = false; limparMidia(); } } catch (e) {} try { if (pcAtivo) { pcAtivo = false; limparPc(); } } catch (e) {} try { if (tmAtivo) { tmAtivo = false; limparTema(); } } catch (e) {} try { if (psAtivo) { psAtivo = false; limparPesquisa(); } } catch (e) {} }
+    } else if (html.hasAttribute(ATRIBUTO)) { html.removeAttribute(ATRIBUTO); html.removeAttribute('data-dd-wa-exp'); try { limparMarcas(); } catch (e) {} try { if (l3Ativo) { l3Ativo = false; limparLote3(); } } catch (e) {} try { if (mdAtivo) { mdAtivo = false; limparMidia(); } } catch (e) {} try { if (pcAtivo) { pcAtivo = false; limparPc(); } } catch (e) {} try { if (tmAtivo) { tmAtivo = false; limparTema(); } } catch (e) {} try { if (psAtivo) { psAtivo = false; limparPesquisa(); } } catch (e) {} try { if (apAtivo) { apAtivo = false; limparAperfeicoar(); } } catch (e) {} try { if (feAtivo) { feAtivo = false; limparFiltros(); } } catch (e) {} try { if (anAtivo) { anAtivo = false; limparAnima(); } } catch (e) {} try { if (ntAtivo) { ntAtivo = false; limparNotas(); } } catch (e) {} try { if (rsAtivo) { rsAtivo = false; limparResp(); } } catch (e) {} }
     estava = on;
+    fimDaPassada();
   }
   try {
     document.addEventListener('keydown', tecladoEnxuto, true); // antes do «teclado»: o Esc da janela de tarefas e o Enter da nota são dela
@@ -2378,8 +2418,39 @@ const MODO_JS = String.raw`(function(){
   try { if (window.addEventListener) window.addEventListener('message', avisoDoPainel, false); } catch (e) {}
   try { if (window.addEventListener) { window.addEventListener('beforeinstallprompt', antesDeInstalar, false); window.addEventListener('appinstalled', depoisDeInstalar, false); } } catch (e) {}
   // uma checagem barata por segundo (endereço, um atributo e as marcas das mensagens): nada de observar o DOM inteiro do Chatwoot
+  // o estado do observador nasce ANTES da 1ª passada: o «var … obsRota = false» ficava depois dela e zerava a marca «o gancho da rota já entrou» (o afterEach era registrado 2 vezes)
+  var obsPendente = false, obsUltima = 0, obsMO = null, obsRota = false, OBS_JANELA = 100;
   setInterval(passar, 1000);
   passar();
+  // REAGE NA HORA: o laço de 1 s sozinho deixava tudo o que o modo desenha (botões Ligar/Conversa do painel do contato, mídia, transcrição, etiquetas...) nascer até 1 s depois de o Vue
+  // desenhar, e a tela aparecia crua e «pulava» («às vezes demora para a injeção funcionar»; medido: 730 a 970 ms depois do clique no perfil). Agora um observador de entrada e saída de nós pede UMA passada
+  // no próximo quadro (o requestAnimationFrame roda antes da pintura: as marcas entram antes de a pessoa ver a tela crua). O laço de 1 s continua sendo a rede de segurança.
+  // Trava contra laço: (1) no máximo uma passada pendente; (2) se a última passada foi há menos de 100 ms, espera o fim da janela; (3) a passada termina descartando (takeRecords) as mudanças que
+  // ela mesma fez, então ela nunca chama a si mesma; sem characterData e sem attributes (só childList + subtree).
+  function passadaDoQuadro(){ obsPendente = false; try { passar(); } catch (e) {} }
+  function agendarPassada(){
+    if (obsPendente) return; obsPendente = true;
+    var espera = OBS_JANELA - (Date.now() - obsUltima);
+    var quadro = function(){ if (typeof requestAnimationFrame === 'function') requestAnimationFrame(passadaDoQuadro); else passadaDoQuadro(); };
+    if (espera > 0 && typeof setTimeout === 'function') setTimeout(quadro, espera); else quadro();
+  }
+  // o fim de toda passada (do laço ou do observador): marca a hora e joga fora o que a própria passada mexeu na tela; liga o gancho da troca de rota assim que o roteador existir
+  function fimDaPassada(){
+    obsUltima = Date.now();
+    try { if (obsMO) obsMO.takeRecords(); } catch (e) {}
+    if (!obsRota) {
+      try {
+        var app = document.getElementById('app'), vue = app && app.__vue_app__, rt = vue && vue.config && vue.config.globalProperties && vue.config.globalProperties.$router;
+        if (rt && rt.afterEach) { rt.afterEach(function(para, de){ try { anRota(para, de); } catch (e) {} agendarPassada(); }); obsRota = true; }
+      } catch (e) {}
+    }
+  }
+  try {
+    if (typeof MutationObserver === 'function' && document.body) {
+      obsMO = new MutationObserver(function(){ if (estava || ligado()) agendarPassada(); });
+      obsMO.observe(document.body, { childList: true, subtree: true });
+    }
+  } catch (e) {}
 })();`;
 
 /** O JavaScript do modo WhatsApp, pronto para ir no `menu.js`; VAZIO sem `CHATWOOT_MODO_WHATSAPP_CONTAS` (o menu.js então não muda um byte). */
@@ -2388,5 +2459,5 @@ export function modoWhatsappJs(env: NodeJS.ProcessEnv = process.env, agente = ''
   if (contas.length === 0) return '';
   // JSON dentro de <script>: «<» escapado para o CSS/ids nunca fecharem a tag por acidente
   const seguro = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c');
-  return MODO_JS.split('__CONTAS__').join(seguro(contas)).split('__CSS__').join(seguro(CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA + '\n' + CSS_PC + '\n' + CSS_TEMA + '\n' + CSS_PESQUISA)).split('__LOGICA__').join(logicaCrmEnxutoJs()).split('__APAR__').join(logicaAparenciaJs()).split('__LOTE3__').join(logicaLote3Js()).split('__MIDIA__').join(logicaMidiaJs()).split('__PC__').join(logicaPcJs()).split('__TEMA__').join(logicaTemaJs()).split('__PESQUISA__').join(logicaPesquisaJs()).split('__AGENTE__').join(seguro(agente)).split('__SEM_ENVIO__').join(seguro(caixasSemEnvio(env)));
+  return MODO_JS.split('__CONTAS__').join(seguro(contas)).split('__CSS__').join(seguro(CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA + '\n' + CSS_PC + '\n' + CSS_TEMA + '\n' + CSS_PESQUISA + '\n' + CSS_APERFEICOAR + '\n' + CSS_FILTROS + '\n' + CSS_ANIMA + '\n' + CSS_NOTAS + '\n' + CSS_RESP + '\n' + CSS_MENU_ETAPAS)).split('__LOGICA__').join(logicaCrmEnxutoJs()).split('__APAR__').join(logicaAparenciaJs()).split('__LOTE3__').join(logicaLote3Js()).split('__MIDIA__').join(logicaMidiaJs()).split('__PC__').join(logicaPcJs()).split('__TEMA__').join(logicaTemaJs()).split('__PESQUISA__').join(logicaPesquisaJs()).split('__APERF__').join(logicaAperfeicoarJs()).split('__FILTROS__').join(logicaFiltrosJs()).split('__ANIMA__').join(logicaAnimaJs()).split('__NOTAS__').join(logicaNotasJs()).split('__RESP__').join(logicaRespJs()).split('__ETAPAS__').join(JSON.stringify(ETAPAS_GRUPOS).replace(/</g, '\\u003c')).split('__AGENTE__').join(seguro(agente)).split('__SEM_ENVIO__').join(seguro(caixasSemEnvio(env)));
 }
