@@ -155,7 +155,7 @@ test('PACOTE 2 JS: parseia, sem nada proibido, sem os seletores das versões da 
   assert.ok(!/__[A-Z0-9_]+__/.test(JS_P2), 'nada que o modo troque por engano');
 });
 
-test('PACOTE 2a JS: só LÊ — a única chamada de rede é a leitura das mensagens (prévia); nenhuma ação da loja do filtro; a única escrita é o Desfazer, pelo desfazerAtributos do modo', () => {
+test('PACOTE 2a JS: só LÊ — a única chamada de rede é a leitura das mensagens (prévia); nenhuma ação da loja do filtro; nenhuma escrita (o Desfazer é a barra do modo)', () => {
   const chamadas = [...JS_P2.matchAll(/cwApi\('(\w+)',\s*'([^']*)'/g)].map((m) => `${m[1]} ${m[2]}`);
   assert.deepEqual([...new Set(chamadas)], ['GET conversations/'], 'só leitura de mensagens');
   assert.ok(!/cwApi\('(POST|PUT|PATCH|DELETE)'/.test(JS_P2), 'nenhuma escrita de rede');
@@ -163,14 +163,10 @@ test('PACOTE 2a JS: só LÊ — a única chamada de rede é a leitura das mensag
   for (const proibido of ['setConversationFilters', 'fetchFilteredConversations', 'clearConversationFilters', 'fetchAllConversations', 'conversationPage/reset', 'emptyAllConversations', 'getAppliedConversationFilters', 'gravarAtributos(']) assert.ok(!JS_P2.includes(proibido), `fora do 2a: ${proibido}`);
   assert.ok(!/toggle_status|assignments|\/labels|\/messages'\s*,\s*\{/.test(JS_P2), 'nunca envia mensagem, resolve, atribui nem mexe em etiqueta');
   assert.ok(!/updateUISettings/.test(JS_P2), 'não mexe nas preferências da pessoa');
-  assert.equal((JS_P2.match(/desfazerAtributos\(/g) ?? []).length, 1, 'o Desfazer dos extras: o único caminho que grava'); assert.ok(JS_P2.includes('desfazerAtributos(c.id, volta)'));
+  assert.ok(!/desfazerAtributos|gravarAtributos|mostrarDesfazer/.test(JS_P2), 'o pacote não grava nada: nenhum caminho de escrita do modo');
   // cada ouvinte do documento que entra, sai
   const add = [...JS_P2.matchAll(/document\.addEventListener\('(\w+)'/g)].map((m) => m[1]).sort(), rem = [...JS_P2.matchAll(/document\.removeEventListener\('(\w+)'/g)].map((m) => m[1]).sort();
   assert.deepEqual([...new Set(add)], [...new Set(rem)], 'todo ouvinte do documento tem a saída correspondente');
-  // o Desfazer dura 5 s
-  assert.ok(MODO.includes('function mostrarDesfazer(rotulo, valor, volta, seg)'), 'o modo aceita a duração do Desfazer; padrão segue 8 s');
-  assert.ok(MODO.includes("(seg || 8) + 's linear'") && MODO.includes('(seg || 8) * 1000'));
-  assert.equal((JS_P2.match(/mostrarDesfazer\(/g) ?? []).length, 1); assert.match(JS_P2, /mostrarDesfazer\('Etapa:'[\s\S]*?\}, 5\)/, 'o Desfazer do pacote dura 5 s');
 });
 
 // ══════════ 3) a cola com o DOM ══════════
@@ -192,8 +188,7 @@ const DEFS_CONTATO = [{ attribute_key: 'origem', attribute_display_type: 'list',
 const mapa = (l: Array<{ attribute_key: string }>) => Object.fromEntries(l.map((d) => [d.attribute_key, d]));
 
 const PRELUDIO = `
-  var defsCw = null, salvando = false, desfBarra = null, escritaNossa = null, LOGICA = { horaNormal: __T.horaNormal };
-  function desfazerAtributos(id, antes){ __T.desfeitos.push({ id: id, antes: JSON.parse(JSON.stringify(antes)), temEtapa: Object.prototype.hasOwnProperty.call(antes, 'etapa'), etapa: antes.etapa }); return Promise.resolve(); }
+  var defsCw = null, salvando = false, LOGICA = { horaNormal: __T.horaNormal };
   function visualWap(){ return __T.visual; }
   function loja(){ return __T.loja; }
   function conversa(){ return __T.chat; }
@@ -203,8 +198,6 @@ const PRELUDIO = `
   function carregarDefs(){ defsCw = __T.defs; return Promise.resolve(defsCw); }
   function copiaAtributos(c){ var o = {}, a = (c && c.custom_attributes) || {}; for (var k in a) if (Object.prototype.hasOwnProperty.call(a, k)) o[k] = a[k]; return o; }
   function cwApi(m, c, b){ __T.chamadas.push({ m: m, c: c, b: b === undefined ? undefined : JSON.parse(JSON.stringify(b)) }); return __T.api(m, c, b === undefined ? undefined : JSON.parse(JSON.stringify(b))); }
-  function gravarAtributos(chat, mud, rot, val, seg){ __T.gravou.push({ mud: JSON.parse(JSON.stringify(mud)), rot: rot, val: val, seg: seg }); if (__T.segurar) return new Promise(function(r){ __T.soltar = function(ok){ if (ok !== false) for (var k in mud) chat.custom_attributes[k] = mud[k]; r(ok !== false); }; }); if (__T.fixarChat) for (var k in mud) chat.custom_attributes[k] = mud[k]; return Promise.resolve(true); }
-  function mostrarDesfazer(rot, val, volta, seg){ __T.desfez.push({ rot: rot, val: val, volta: volta, seg: seg }); }
   function mostrarAviso(t){ __T.avisos.push(t); }
   function porQueFalhou(){ return 'falhou'; }
   function fecharEtapa(){ __T.fechouEtapa++; }
@@ -395,35 +388,12 @@ test('EXTRAS janela de 24 h: um aviso só dentro da caixa de resposta, só em ca
   (c.T.loja as { getters: Record<string, unknown> }).getters['inboxes/getInbox'] = () => ({ channel_type: 'Channel::Whatsapp' }); await c.passar(); c.T.visual = false; await c.passar(); assert.equal(contar(c.doc, '.dd-ex-janela'), 0);
 });
 
-// o que o modo faz quando a escrita desta aba dá certo (gravarAtributos): marca conversa, etapa nova, etapa de antes e hora
-const marcar = (c: ReturnType<typeof cena>, id: number, etapa: string, antes: string) => c.rodar(`escritaNossa = { id: ${id}, etapa: ${JSON.stringify(etapa)}, antes: ${JSON.stringify(antes)}, em: Date.now(), usada: false }`);
-test('EXTRAS desfazer: SÓ para a mudança feita NESTA aba (marca do modo). Etapa que muda sozinha (Sofia, agenda, robô, outro atendente) nunca oferece; o clique no menu oferece, com 5 s; o desfazer volta a etapa de antes pelo caminho do modo', async () => {
-  const c = cena({ chat: chatBase({ etapa: 'Sofia qualifica' }) }); await c.passar(); assert.equal(c.T.desfez.length, 0, 'primeira leitura: nada');
-  // a etapa muda sem clique (sem marca): nada, nem na passada seguinte
-  const at = c.T.chat!.custom_attributes as Record<string, unknown>; at.etapa = 'Agendado'; await c.passar(); await c.passar(); assert.equal(c.T.desfez.length, 0, 'mudou sozinha: sem Desfazer'); at.etapa = 'Confirmado'; await c.passar(); assert.equal(c.T.desfez.length, 0);
-  // o clique no menu «Etapa» grava (o modo marca) e a tela já mostra a etapa nova
-  marcar(c, 11, 'Compareceu', 'Confirmado'); at.etapa = 'Compareceu'; await c.passar(); assert.equal(c.T.desfez.length, 1, 'o clique no menu oferece'); assert.equal(c.T.desfez[0]!.seg, 5); assert.equal(c.T.desfez[0]!.rot, 'Etapa:'); assert.equal(c.T.desfez[0]!.val, 'Compareceu');
-  await c.passar(); await c.passar(); assert.equal(c.T.desfez.length, 1, 'uma oferta por escrita'); assert.equal(c.T.gravou.length, 0, 'oferecer não grava');
-  c.T.desfez[0]!.volta(); assert.equal(c.T.gravou.length, 0, 'o desfazer NÃO passa pelo gravarAtributos (não marca, então não oferece outro Desfazer)'); assert.deepEqual(c.T.desfeitos.map((d) => d.antes), [{ etapa: 'Confirmado' }]);
-  // o desfazer troca a etapa de volta, sem marca nova: nunca oferece um Desfazer do Desfazer
-  at.etapa = 'Confirmado'; await c.passar(); await c.passar(); assert.equal(c.T.desfez.length, 1, 'nada de «desfazer do desfazer»');
-  // marca de OUTRA conversa, ou etapa que já mudou de novo, ou marca velha: nada
-  const d = cena({ chat: chatBase({ etapa: 'Agendado' }) }); await d.passar(); marcar(d, 99, 'Confirmado', 'Agendado'); (d.T.chat!.custom_attributes as Record<string, unknown>).etapa = 'Confirmado'; await d.passar(); assert.equal(d.T.desfez.length, 0, 'marca de outra conversa');
-  const e = cena({ chat: chatBase({ etapa: 'Agendado' }) }); await e.passar(); marcar(e, 11, 'Confirmado', 'Agendado'); (e.T.chat!.custom_attributes as Record<string, unknown>).etapa = 'Compareceu'; await e.passar(); assert.equal(e.T.desfez.length, 0, 'a etapa já é outra (a Sofia mudou depois)');
-  const f = cena({ chat: chatBase({ etapa: 'Agendado' }) }); await f.passar(); marcar(f, 11, 'Confirmado', 'Agendado'); f.T.avanco += 20000; (f.T.chat!.custom_attributes as Record<string, unknown>).etapa = 'Confirmado'; await f.passar(); assert.equal(f.T.desfez.length, 0, 'marca velha (mais de 15 s)');
-  // a barra do modo já está na tela: não há duas, e a marca fica gasta (não reaparece quando a barra some)
-  const g = cena({ chat: chatBase({ etapa: 'Agendado' }) }); await g.passar(); marcar(g, 11, 'Confirmado', 'Agendado'); g.rodar('desfBarra = { hidden: false }'); (g.T.chat!.custom_attributes as Record<string, unknown>).etapa = 'Confirmado'; await g.passar(); assert.equal(g.T.desfez.length, 0, 'a barra do modo já está na tela');
-  g.rodar('desfBarra = { hidden: true }'); await g.passar(); assert.equal(g.T.desfez.length, 0, 'e a marca já foi usada');
-  // sem etapa antes: o Desfazer APAGA a etapa (a chave «etapa» vai vazia para o desfazer do modo), em vez de gravar «Novo lead»
-  const h = cena({ chat: chatBase({ etapa: '' }) }); await h.passar(); marcar(h, 11, 'Agendado', ''); (h.T.chat!.custom_attributes as Record<string, unknown>).etapa = 'Agendado'; await h.passar(); assert.equal(h.T.desfez.length, 1);
-  h.T.desfez[0]!.volta(); assert.equal(h.T.desfeitos.length, 1); assert.equal(h.T.desfeitos[0]!.temEtapa, true, 'a chave «etapa» vai para o desfazer do modo, que a APAGA'); assert.equal(h.T.desfeitos[0]!.etapa, undefined, 'e o valor é vazio (nada de «Novo lead»)'); assert.equal(h.T.gravou.length, 0);
-});
-
-test('EXTRAS desfazer — o modo grava a marca na hora da escrita (só com a etapa) e o desfazer do modo NÃO grava marca; a corrida do aviso do Chatwoot antes do POST não oferece nada', () => {
-  assert.ok(MODO.includes("if (Object.prototype.hasOwnProperty.call(mudancas, 'etapa')) escritaNossa = { id: id, etapa: String(mudancas.etapa || ''), antes: String(antes.etapa || ''), em: Date.now(), usada: false };"), 'a marca nasce dentro do .then do POST');
-  const i = MODO.indexOf('function gravarAtributos'), j = MODO.indexOf('function desfazerAtributos'), k = MODO.indexOf('function etapaAberta');
-  const pos = MODO.slice(i, j).indexOf("custom_attributes', { custom_attributes: novo })"), marca = MODO.slice(i, j).indexOf('escritaNossa = {'); assert.ok(pos > 0 && marca > pos, 'a marca só depois que o POST respondeu (nunca antes)');
-  assert.ok(!MODO.slice(j, k).includes('escritaNossa'), 'desfazerAtributos não marca: o desfazer nunca oferece outro Desfazer');
+test('EXTRAS: não há Desfazer próprio — a etapa que muda (por clique, pela Sofia ou pela agenda) não mostra barra nenhuma daqui; o Desfazer é só a barra de 8 s do modo (PR 1), e o modo segue como estava', async () => {
+  const c = cena({ chat: chatBase({ etapa: 'Sofia qualifica' }) }); await c.passar(); const at = c.T.chat!.custom_attributes as Record<string, unknown>;
+  at.etapa = 'Agendado'; await c.passar(); await c.passar(); at.etapa = 'Confirmado'; await c.passar(); assert.equal(c.T.desfez.length, 0, 'mudar a etapa não oferece nada pelos extras'); assert.equal(c.T.gravou.length, 0); assert.equal(c.T.desfeitos.length, 0);
+  assert.ok(!JS_P2.includes('mostrarDesfazer') && !JS_P2.includes('desfazerAtributos') && !JS_P2.includes('escritaNossa') && !JS_P2.includes('exDesfazer'), 'nenhum caminho de Desfazer no pacote');
+  assert.ok(!MODO.includes('escritaNossa') && !MODO.includes('desfeito'), 'o modo não ganhou marca nem variável nova para isso');
+  assert.ok(MODO.includes('function mostrarDesfazer(rotulo, valor, volta){') && MODO.includes("'width 8s linear'") && MODO.includes('desfTempo = setTimeout(esconderDesfazer, 8000)'), 'a barra do modo é a de 8 s do PR 1, sem parâmetro novo');
 });
 
 test('EXTRAS atalhos: Ctrl+K abre UM menu rápido (busca sem acento, Esc fecha); ↓/↑/«/»/? só fora de campo de texto; saem com «Atual»', async () => {

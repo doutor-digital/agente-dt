@@ -1475,7 +1475,7 @@ const MODO_JS = String.raw`(function(){
   ETAPA_GRUPOS.forEach(function(g){ g.itens.forEach(function(x){ ETAPAS.push(x); }); });
   function nomeDaEtapa(v){ for (var i = 0; i < ETAPAS.length; i++) if (ETAPAS[i].grava === v) return ETAPAS[i].rot; return v; }
   var etapaRaiz = null, etapaVista = 'menu', etapaChat = null, salvando = false, defsCw = null, defsEm = 0, defsPend = null, defsErro = false, sobre = {};
-  var desfBarra = null, desfTempo = null, desfFn = null, avisoNo = null, avisoTempo = null, escritaNossa = null; // escritaNossa: a última ETAPA que ESTA aba gravou (conversa, etapa nova, etapa de antes, hora): é o que dá direito ao «Desfazer» dos extras
+  var desfBarra = null, desfTempo = null, desfFn = null, avisoNo = null, avisoTempo = null;
 
   function sessaoCw(){
     var m = document.cookie && document.cookie.match(/(?:^|; )cw_d_session_info=([^;]*)/); if (!m) return null;
@@ -1536,7 +1536,7 @@ const MODO_JS = String.raw`(function(){
     desfTempo = null; desfFn = null;
   }
   // «Etapa: Agendado · Desfazer»: 8 s com uma barrinha que anda (sem animar para quem pede menos movimento); Desfazer volta o valor de antes pela API
-  function mostrarDesfazer(rotulo, valor, volta, seg){
+  function mostrarDesfazer(rotulo, valor, volta){
     if (!desfBarra) {
       var d = document.createElement('div'); d.setAttribute('data-dd-wa-desfazer', '1'); d.setAttribute('role', 'status'); d.setAttribute('aria-live', 'polite'); d.hidden = true;
       var t = document.createElement('span'); t.className = 't';
@@ -1551,8 +1551,8 @@ const MODO_JS = String.raw`(function(){
     desfFn = volta; desfBarra.hidden = false; posicionarDesfazer();
     var barra = desfBarra.lastChild, reduz = false;
     try { reduz = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) {}
-    if (barra.style) { barra.style.transition = 'none'; barra.style.width = '100%'; if (!reduz) { void barra.offsetWidth; barra.style.transition = 'width ' + (seg || 8) + 's linear'; barra.style.width = '0'; } }
-    if (typeof setTimeout === 'function') { if (desfTempo && typeof clearTimeout === 'function') clearTimeout(desfTempo); desfTempo = setTimeout(esconderDesfazer, (seg || 8) * 1000); }
+    if (barra.style) { barra.style.transition = 'none'; barra.style.width = '100%'; if (!reduz) { void barra.offsetWidth; barra.style.transition = 'width 8s linear'; barra.style.width = '0'; } }
+    if (typeof setTimeout === 'function') { if (desfTempo && typeof clearTimeout === 'function') clearTimeout(desfTempo); desfTempo = setTimeout(esconderDesfazer, 8000); }
   }
   function copiaAtributos(c){ var o = {}, a = (c && c.custom_attributes) || {}; for (var k in a) if (Object.prototype.hasOwnProperty.call(a, k)) o[k] = a[k]; return o; }
   function porQueFalhou(e){ return e && (e.status === 401 || e.status === 403) ? 'Você não tem permissão para mudar isso.' : 'Não consegui gravar agora. Nada foi mudado: tente de novo.'; }
@@ -1565,7 +1565,6 @@ const MODO_JS = String.raw`(function(){
       for (k in mudancas) if (Object.prototype.hasOwnProperty.call(mudancas, k)) { antes[k] = Object.prototype.hasOwnProperty.call(atual, k) ? atual[k] : undefined; novo[k] = mudancas[k]; }
       return cwApi('POST', 'conversations/' + id + '/custom_attributes', { custom_attributes: novo }).then(function(){
         salvando = false;
-        if (Object.prototype.hasOwnProperty.call(mudancas, 'etapa')) escritaNossa = { id: id, etapa: String(mudancas.etapa || ''), antes: String(antes.etapa || ''), em: Date.now(), usada: false };
         try { marcarSobre(id, mudancas); atualizarEtapa(); mostrarDesfazer(rotulo, valor, function(){ desfazerAtributos(id, antes); }); } catch (e) {}
         return true;
       });

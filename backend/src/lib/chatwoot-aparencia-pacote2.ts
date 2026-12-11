@@ -5,7 +5,7 @@
  *  - `limparPacote2()`: tira TUDO o que o pacote pôs na tela quando a aparência volta a «Atual».
  *
  * As peças (PACOTE 2a, a parte que NÃO lê nem escreve filtro da lista e NÃO grava atributo): prévia «Só a última» (chatwoot-aparencia-previa), início da conversa em linha e espaço dos avisos do sistema (…-inicio),
- * fileira de filtros em uma linha com «Todos ▾» (…-linha), extras (…-extras; o único que grava é o Desfazer, pelo `desfazerAtributos` do modo) e a faixa «Consulta hoje» (…-consulta).
+ * fileira de filtros em uma linha com «Todos ▾» (…-linha), extras (…-extras; só leem, nenhum grava) e a faixa «Consulta hoje» (…-consulta).
  * Ficam para o PR 3: o guia da etapa com a trava (…-guia) e o Período/Copiar lista do rodapé (…-organizar).
  * Nenhum seletor de versão (#dd-prov, #dd-org-v, #dd-x-bt) existe aqui. Tudo idempotente: o modo reaplica a cada passada e nada se duplica.
  */
