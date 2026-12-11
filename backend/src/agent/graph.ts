@@ -105,7 +105,7 @@ function normalizarResposta(s: string): string {
 import { podarHistorico } from './history-window.js';
 import { caracteresDoSistema, type ColetorDoContexto } from '../lib/registro-do-contexto.js';
 import { mensagensParaPlanoB, semRaciocinioParaPlanoB } from './raciocinio-plano-b.js';
-import { MODELO_DA_FRENTE, TIMEOUT_DA_FRENTE_MS, atenderPelaFrente, criarModeloDaFrente, ferramentaPassarTurno, iaBarataNaFrenteEstado, limparRaciocinioParaAUnidade, semRaciocinioDaFrente } from './ia-barata-na-frente.js';
+import { MAX_TOKENS_DO_AQUECIMENTO, MODELO_DA_FRENTE, TIMEOUT_DA_FRENTE_MS, atenderPelaFrente, criarModeloDaFrente, ferramentaPassarTurno, frenteLigadaNaUnidade, limparRaciocinioParaAUnidade, semRaciocinioDaFrente } from './ia-barata-na-frente.js';
 import { alvoDoReescritor, podeRefazerNoPrincipal, type PlanoBEmUso } from './pos-processamento-plano-b.js';
 import { sanearHistorico, TEXTO_FERRAMENTA_INTERROMPIDA } from './historico-orfao.js';
 import { toolsParaOpenAI } from './tools-openai.js';
@@ -606,6 +606,27 @@ async function entregarAoHumanoPorTetoMensal(
   }
 }
 
+/** O modelo Anthropic da unidade (o mesmo padrão no atendimento e no aquecedor do cache). */
+export function modeloAnthropicDaUnidade(unit: Pick<Unit, 'anthropicModel'>): string {
+  return unit.anthropicModel || 'claude-opus-4-8';
+}
+
+/**
+ * A frente do piloto `ia-barata-na-frente`: o Haiku com as MESMAS ferramentas do modelo da unidade (já preparadas) + `chamar_especialista`.
+ * Uma função só para o atendimento (`buildAgentGraph`) e para o aquecedor do cache (`montarPrefixoAnthropic`): o cache de 1 h do Haiku só serve
+ * à resposta se as ferramentas, o raciocínio e o esforço forem byte a byte os mesmos. Só `maxTokens` muda no aquecedor.
+ */
+function montarFrenteDoPiloto(apiKey: string, toolsParaModelo: unknown[], convoCache: object | undefined, maxTokens?: number) {
+  const passar = ferramentaPassarTurno();
+  if (strictToolsHabilitado()) aplicarStrictAnthropic([passar]);
+  else limparSchemaDoModelo([passar]);
+  const base = criarModeloDaFrente(apiKey, maxTokens) as unknown as { bindTools: (t: unknown[], kw?: object) => unknown };
+  return {
+    modelo: base.bindTools([...toolsParaModelo, passar], convoCache) as unknown as Parameters<typeof invokeChatModel>[0]['model'],
+    passar,
+  };
+}
+
 export async function montarPrefixoAnthropic(unit: Unit, recorder: TraceRecorder) {
   if (!(unit.llmProvider === 'anthropic' && unit.anthropicApiKey)) return null;
   const config = await getActiveConfig(unit.id);
@@ -645,7 +666,7 @@ export async function montarPrefixoAnthropic(unit: Unit, recorder: TraceRecorder
   tools.push(...(await ferramentasDosModelos(unit, undefined, turnoDosModelosVazio())));
   for (const t of tools) esconderLeadIdDoModelo(t);
   limparSchemaDoModelo(tools);
-  const modelName = unit.anthropicModel || 'claude-opus-4-8';
+  const modelName = modeloAnthropicDaUnidade(unit);
   const baseModel = createChatModel(unit, { model: modelName, temperature: config.temperature, maxTokens: 1 });
   if (strictToolsHabilitado()) aplicarStrictAnthropic(tools);
   const convoCache = convoCacheHabilitado(unit.slug)
@@ -670,7 +691,15 @@ export async function montarPrefixoAnthropic(unit: Unit, recorder: TraceRecorder
       ...(dynamic ? [{ type: 'text', text: dynamic }] : []),
     ],
   } as never);
-  return { model, systemMessage, modelName, tools };
+  // Chave `ia-barata-na-frente` (piloto): o prefixo da frente (Haiku) também, montado pelo MESMO código do atendimento e com `max_tokens: 0`.
+  // Sem a chave: `null` e nada muda.
+  const frente = frenteLigadaNaUnidade(unit.slug, true, modelName)
+    ? (() => {
+        const { modelo, passar } = montarFrenteDoPiloto(unit.anthropicApiKey as string, tools, convoCache, MAX_TOKENS_DO_AQUECIMENTO);
+        return { model: modelo, modelName: MODELO_DA_FRENTE, tools: [...tools, passar] };
+      })()
+    : null;
+  return { model, systemMessage, modelName, tools, frente };
 }
 
 /** Unidades que já tiveram o aviso de "taxa de reserva sem chave Pix ou sem valor" neste processo (um aviso por unidade, não por turno). */
@@ -804,7 +833,7 @@ export async function buildAgentGraph(
   // Na unidade do piloto, com a chave ligada OU desligada, o raciocínio do Haiku que ficou no histórico não vai ao modelo da unidade.
   const limparRaciocinio = limparRaciocinioParaAUnidade(unit.slug, useAnthropic, modelName);
   // a frente só liga se o modelo da unidade não pensa (os blocos dele não poderiam sair)
-  const frenteLigada = limparRaciocinio && iaBarataNaFrenteEstado(unit.slug) === 'ligado';
+  const frenteLigada = frenteLigadaNaUnidade(unit.slug, useAnthropic, modelName);
   // Uma função só pra montar o modelo: a chave reserva (chave-reserva.ts) precisa do MESMO modelo,
   // com os mesmos parâmetros e ferramentas — só a chave muda.
   const montarModelo = (u: Unit) => {
@@ -828,15 +857,8 @@ export async function buildAgentGraph(
   // `subiu` vale para o turno inteiro (o grafo nasce a cada turno): depois que o modelo da unidade assumiu, as voltas seguintes são dele.
   const frente = frenteLigada
     ? (() => {
-        const passar = ferramentaPassarTurno();
-        if (strictToolsHabilitado()) aplicarStrictAnthropic([passar]);
-        else limparSchemaDoModelo([passar]);
-        const base = criarModeloDaFrente(unit.anthropicApiKey as string) as unknown as { bindTools: (t: unknown[], kw?: object) => unknown };
-        return {
-          modelo: base.bindTools([...toolsParaModelo, passar], convoCache) as unknown as Parameters<typeof invokeChatModel>[0]['model'],
-          tools: [...tools, passar],
-          subiu: false,
-        };
+        const { modelo, passar } = montarFrenteDoPiloto(unit.anthropicApiKey as string, toolsParaModelo, convoCache);
+        return { modelo, tools: [...tools, passar], subiu: false };
       })()
     : null;
 
