@@ -20,9 +20,10 @@ import { estadoDaAutomacao, type Estado } from './automacoes-estado.js';
 import { isDeepStrictEqual } from 'node:util';
 import { paginasDaCaixa } from './chatwoot-caixa-lista.js';
 import { chamar, contaChatwootDoAmbiente, contextoDaCaixa, criarContextoChatwoot, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
-import { ATRIBUTO_OUTROS_HORARIOS, CAIXAS_REGUA, ehArquivo } from './chatwoot-regua.js';
+import { ATRIBUTO_OUTROS_HORARIOS, ehArquivo } from './chatwoot-regua.js';
 import { atributosParaGravar, etapasDoContexto, papeisDosAtributos } from './chatwoot-etapas.js';
 import { mesmoTelefone } from './chatwoot-lida.js';
+import { caixasDaAutomacao } from './chatwoot-unidades.js';
 import { MARCA_DO_RESGATE } from './chatwoot-porta.js';
 import { normalizar } from './franquia-sync.js';
 import { desfechoDaAgenda } from './franquia-calendario.js';
@@ -364,9 +365,11 @@ let rodando = false;
 /**
  * Um ciclo por caixa, no Chatwoot da CONTA da caixa (cada clínica tem a sua). Caixa de unidade sem conta válida é pulada, sem chamar o Chatwoot.
  * `ciclo` é injetável para o teste de identidade: com só Parauapebas, as chamadas são as de sempre — mesmas caixas, mesma ordem, o MESMO contexto.
+ * As caixas: as de sempre (sem lista de automações) e as que LISTAM `chatwoot-agenda` (`caixasDaAutomacao`; 11/12/2026, o 0153 de Parauapebas: o cartão ficava sem data e
+ * hora da consulta marcada na franquia).
  */
 export async function varrerAgenda(ctx: ContextoChatwoot, ciclo: typeof cicloDaAgenda = cicloDaAgenda, e: NodeJS.ProcessEnv = process.env): Promise<void> {
-  for (const [caixaTxt, slug] of Object.entries(CAIXAS_REGUA)) {
+  for (const [caixaTxt, slug] of Object.entries(caixasDaAutomacao(ID_AGENDA))) {
     const modo = estadoDaAutomacao(slug, ID_AGENDA, e.CHATWOOT_AGENDA_SLUGS);
     if (modo === 'desligado') continue;
     const c = contextoDaCaixa(ctx, Number(caixaTxt), e);
