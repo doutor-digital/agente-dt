@@ -14,6 +14,7 @@ import { juntarFalas } from './chatwoot-ia.js';
 import { ColetorDoContexto, type BancoDoRegistro } from './registro-do-contexto.js';
 import { ROTULO_EQUIPE } from './chatwoot-rotulos-da-equipe.js';
 import { candidatasDoRegistro } from './chatwoot-sofia-retomada.js';
+import { aplicarConfigs, SEMENTE_PARAUAPEBAS } from './chatwoot-unidades.js';
 
 const SLUG = 'doutor-hernia-parauapebas';
 const M = { conversa: 12, caixa: 2, slug: SLUG, audios: [] as string[] };
@@ -189,16 +190,19 @@ test('registro: a porta que LANÇA com a chave ligada anota «falhou» nas três
 test('defeito inesperado DENTRO da chave ligada: a falha não vira silêncio — a Sofia recebe o aviso de agenda não conferida (e nenhuma lista nova)', async () => {
   const antes = process.env.CHATWOOT_ENXERGA_PACIENTE_SLUGS;
   process.env.CHATWOOT_ENXERGA_PACIENTE_SLUGS = '*';
+  // a chave só vale na caixa que a CITA na lista (decisão do dono, 11/12/2026): uma caixa inventada com lista, como o 0153
+  aplicarConfigs([{ ...SEMENTE_PARAUAPEBAS, caixas: [...SEMENTE_PARAUAPEBAS.caixas, { id: 10, tipo: 'cloud', kapsoPhoneNumberId: '5550001112223334', wabaId: '7770001112223334', automacoes: ['chatwoot-ia', 'chatwoot-enxerga-paciente'] }] }]);
   try {
     const ctx = { conta: { url: 'https://exemplo.invalid', conta: 1, token: 't' }, fetch: async () => { throw new Error('sem rede'); } } as unknown as ContextoChatwoot;
     // o defeito: ler o telefone lança (nada disso acontece de verdade; é a prova de que o que sobrar dentro da chave ligada cai no aviso, e não no silêncio)
-    const entrada = { unit: { id: 'u-def', slug: SLUG } as unknown as Unit, slug: SLUG, caixa: 2, conversa: 12, mensagens: [] as any[], get telefone(): string | null { throw new Error('defeito inesperado'); } };
+    const entrada = { unit: { id: 'u-def', slug: SLUG } as unknown as Unit, slug: SLUG, caixa: 10, conversa: 12, mensagens: [] as any[], get telefone(): string | null { throw new Error('defeito inesperado'); } };
     const r = await enxergarOPacienteNoChatwoot(ctx, entrada, juntarFalas);
     assert.ok(r, 'a porta respondeu mesmo com o defeito');
     assert.equal(r!.bloco, AVISO_DA_FRANQUIA_NAO_CONFERIDA);
     assert.equal(r!.falasDoModelo, null);
     assert.equal(r!.fontes[0]!.dados.situacao, 'falhou');
   } finally {
+    aplicarConfigs([SEMENTE_PARAUAPEBAS]);
     if (antes === undefined) delete process.env.CHATWOOT_ENXERGA_PACIENTE_SLUGS;
     else process.env.CHATWOOT_ENXERGA_PACIENTE_SLUGS = antes;
   }

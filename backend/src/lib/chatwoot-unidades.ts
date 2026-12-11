@@ -308,6 +308,14 @@ export function automacaoNaCaixa(caixa: number, id: string): boolean {
   return !lista || lista.has(id);
 }
 
+/**
+ * Esta caixa CITA esta automação na lista dela, explicitamente? Diferente de `automacaoNaCaixa`: caixa SEM lista devolve FALSE aqui (lá devolve true, «roda tudo»). Serve às chaves
+ * que valem SÓ nas caixas que as pedem pelo nome (ex.: `chatwoot-enxerga-paciente`, só no 0153). Caixa de histórico ou de ninguém nunca tem lista carregada (`aplicarConfigs` só a guarda para caixa que fala com paciente): false.
+ */
+export function caixaListaAutomacao(caixa: number, id: string): boolean {
+  return listaDaCaixa[caixa]?.has(id) === true;
+}
+
 /** As caixas COM lista de automações e o que cada uma roda (ids em ordem): o que o servidor tem carregado agora. É o que o log de «caixas carregadas» e o `aplicar` do script conferem. */
 export function listasDasCaixas(): Record<number, string[]> {
   const o: Record<number, string[]> = {};
