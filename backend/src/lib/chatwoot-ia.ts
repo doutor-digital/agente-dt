@@ -1067,7 +1067,10 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
   // «Tá bem» → «Combinado! Qualquer coisa…»): a regra do Kommo, pela forma da conversa (`conversaJaAcabou`, lib/encerramento.ts). A Sofia não responde — sem modelo, sem nota;
   // a etiqueta `sofia-atendendo` fica (a próxima mensagem dele é atendida normalmente) e a conversa não abre para a equipe. Medido em 7 dias na conta 1: 3 casos, os 3
   // respondidos de novo. As mensagens com hora e anexo vêm de `mensagensDaConversa` (a mesma leitura do alerta de demora): anexo de qualquer tipo no turno = a regra não vale.
-  if (conversaJaAcabou(mensagensDaConversa(mensagens).filter((x) => x.papel !== 'passagem').map(falaComHora))) {
+  // Os ids do conector vão junto (6ª revisão): numa conta em que a Sofia não é robô e fala por um usuário conector diferente do 2, sem eles a fala dela vira «equipe»
+  // (`daEquipe`) e a regra não vale aqui, mas vale no alerta e no Cérebro.
+  const integracao = new Set([...idsDaIntegracao(mensagens), ...mem.usuariosDaIntegracao]);
+  if (conversaJaAcabou(mensagensDaConversa(mensagens, integracao).filter((x) => x.papel !== 'passagem').map(falaComHora))) {
     info.motivo = 'o paciente só concordou depois da despedida da Sofia';
     logger.info({ conversa: m.conversa, unit: m.slug }, `${ID_IA}: a conversa já tinha acabado (o paciente só concordou) — a Sofia não responde`);
     return 'encerrada';
@@ -1120,7 +1123,7 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
   }
 
   // a equipe já combinou horário na conversa e não bate com a agenda da franquia: a Sofia não afirma horário nenhum, passa para a equipe
-  const combinado = combinadoPelaEquipe(mensagens, new Set([...idsDaIntegracao(mensagens), ...mem.usuariosDaIntegracao]));
+  const combinado = combinadoPelaEquipe(mensagens, integracao);
   if (combinado) {
     const reais = await p.agendaReal(unit, lida).catch((err) => {
       logger.warn({ err: String(err), conversa: m.conversa }, `${ID_IA}: não consegui conferir a agenda para o horário combinado`);

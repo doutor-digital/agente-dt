@@ -1197,6 +1197,29 @@ test('CONVERSA ACABOU: «Combinado?» → «Sim, obrigada» → despedida → «
   assert.ok(eventos.some((e) => e.tipo === 'decisao' && e.nome === 'encerrada'), 'uma linha no Registro (é ela que segura a «espera perdida»)');
 });
 
+test('CONVERSA ACABOU — a Sofia fala pelo usuário conector de outra conta (id ≠ 2, não é robô): conta como nossa, não como equipe, e a regra vale igual ao alerta (6ª revisão)', async () => {
+  const CONECTOR = { sender: { type: 'user', id: 37 } };
+  const mensagens = comHora(
+    msg(0, 'vou ver qual dia posso'),
+    msg(1, 'Sem problema! Me avisa que eu vejo os horários. Combinado?', CONECTOR),
+    msg(0, 'Sim\nObrigada'),
+    msg(1, FICO_NO_AGUARDO, CONECTOR),
+    msg(0, 'Tá bem'),
+  );
+  // achado pela nota privada da integração
+  const pelaNota = portas({ estado: 'ligado', mensagens: [{ message_type: 1, private: true, content: '🤖 Sofia respondeu', sender: { type: 'user', id: 37 }, created_at: 1_796_999_000 }, ...mensagens] });
+  assert.equal(await rodarSofia(M, pelaNota.p, novaMemoriaDaIa()), 'encerrada', 'id achado pela nota nossa');
+  assert.equal(pelaNota.sofias.length, 0);
+  // achado pela memória (envio anterior da integração)
+  const mem = novaMemoriaDaIa();
+  mem.usuariosDaIntegracao.add(37);
+  const pelaMemoria = portas({ estado: 'ligado', mensagens });
+  assert.equal(await rodarSofia(M, pelaMemoria.p, mem), 'encerrada', 'id achado pela memória');
+  // sem saber que 37 é a integração: é gente da equipe, a regra não vale e a Sofia lê (o recado da equipe pede resposta)
+  const desconhecido = portas({ estado: 'ligado', mensagens });
+  assert.notEqual(await rodarSofia(M, desconhecido.p, novaMemoriaDaIa()), 'encerrada', 'usuário desconhecido = equipe');
+});
+
 test('CONVERSA ACABOU — anexo no turno (foto, vídeo, documento ou figurinha com a legenda «Obrigada»): a regra não vale, a Sofia lê', async () => {
   for (const file_type of ['image', 'video', 'file', 'sticker']) {
     const anexo = msg(0, 'Obrigada', { attachments: [{ id: 1, file_type, data_url: 'https://exemplo.invalid/anexo' }] });

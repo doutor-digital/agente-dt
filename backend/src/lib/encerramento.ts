@@ -85,7 +85,7 @@ export function ehEncerramentoRepetido(
 
 // ── a conversa já acabou (CRM Atende): a mesma regra do Kommo, com hora e anexo ─────────────────────
 
-/** Uma mensagem pública da conversa do CRM, na ordem do tempo: do paciente (`nossa: false`) ou nossa (Sofia, equipe, robô). `texto` sem valor = mensagem do paciente com anexo. */
+/** Uma mensagem pública da conversa do CRM, na ordem do tempo: do paciente (`nossa: false`) ou nossa (Sofia, equipe, robô). `texto` sem valor ou vazio = mensagem com anexo (ou sem texto): a regra não vale. */
 export interface FalaComHora {
   nossa: boolean;
   texto: string | undefined;
