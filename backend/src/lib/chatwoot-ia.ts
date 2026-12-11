@@ -1068,8 +1068,10 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
   {
     let i = falas.length - 1;
     const turno: string[] = [];
-    for (; i >= 0 && falas[i]!.role === 'user'; i--) turno.unshift(falas[i]!.digitado ?? falas[i]!.content);
-    if (soConcordouDepoisDaDespedida(turno, i >= 0 ? falas[i]!.content : null)) {
+    let comAnexo = false;
+    // anexo no turno (foto do comprovante com a legenda «Obrigada», PDF, áudio): a regra não vale — a Sofia lê o anexo. `digitado` só existe quando a fala traz leitura de anexo
+    for (; i >= 0 && falas[i]!.role === 'user'; i--) { if (falas[i]!.digitado !== undefined || /\[[^\]]*\]/.test(falas[i]!.content)) comAnexo = true; turno.unshift(falas[i]!.content); }
+    if (!comAnexo && soConcordouDepoisDaDespedida(turno, i >= 0 ? falas[i]!.content : null)) {
       info.motivo = 'o paciente só concordou depois da despedida da Sofia';
       logger.info({ conversa: m.conversa, unit: m.slug }, `${ID_IA}: a conversa já tinha acabado (o paciente só concordou) — a Sofia não responde`);
       return 'encerrada';

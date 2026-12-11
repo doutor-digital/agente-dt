@@ -163,12 +163,14 @@ test('chave encerramento-pergunta-motivo: quem adia sem consulta ganha UMA pergu
 // João, 11/12/2026: a Sofia fechava com «Combinado?» depois de o paciente dizer que ia ver o dia — a pergunta pede mais uma resposta e a conversa não acaba
 test('semPerguntaMuletaNoFim: «Combinado?» no fim vira «Combinado!»; outras perguntas ficam', () => {
   assert.equal(
-    semPerguntaMuletaNoFim('Perfeito, Lourrana! Sem pressa nenhuma 🙏 Quando você tiver uma ideia de dia, me avisa que eu já vejo os horários certinhos pra você. Combinado?'),
-    'Perfeito, Lourrana! Sem pressa nenhuma 🙏 Quando você tiver uma ideia de dia, me avisa que eu já vejo os horários certinhos pra você. Combinado!',
+    semPerguntaMuletaNoFim('Perfeito, Marina! Sem pressa 🙏 Quando tiver um dia em mente, me avisa que eu vejo os horários. Combinado?'),
+    'Perfeito, Marina! Sem pressa 🙏 Quando tiver um dia em mente, me avisa que eu vejo os horários. Combinado!',
   );
-  assert.equal(semPerguntaMuletaNoFim('Fico no aguardo. Pode ser? 😊'), 'Fico no aguardo. Pode ser! 😊');
   assert.equal(semPerguntaMuletaNoFim('Sem pressa 🙏 Combinado?'), 'Sem pressa 🙏 Combinado!');
-  for (const t of ['Quer que eu veja os horários?', 'Fica bom pra você, tudo bem?', 'Pode ser às 10h?', 'Combinado, Lourrana?', 'Combinado? E o seu nome completo?']) assert.equal(semPerguntaMuletaNoFim(t), t, t);
+  assert.equal(semPerguntaMuletaNoFim('Me avisa quando decidir, combinado? 👍🏽'), 'Me avisa quando decidir, combinado! 👍🏽', 'com vírgula e emoji com tom de pele');
+  assert.equal(semPerguntaMuletaNoFim('Fico no aguardo. Fechado?'), 'Fico no aguardo. Fechado!');
+  // «Pode ser?» e «Tudo bem?» pedem consentimento de verdade (sênior, 11/12): ficam
+  for (const t of ['Te mando o link do Pix amanhã cedo. Pode ser?', 'Fico no aguardo. Tudo bem?', 'Quer que eu veja os horários?', 'Fica bom pra você, tudo bem?', 'Pode ser às 10h?', 'Combinado, Marina?', 'Combinado? E o seu nome completo?']) assert.equal(semPerguntaMuletaNoFim(t), t, t);
 });
 
 test('pacienteEncerrou: «Tá bem» depois de «Fico no aguardo» é «concordou» (antes passava como mensagem nova)', () => {

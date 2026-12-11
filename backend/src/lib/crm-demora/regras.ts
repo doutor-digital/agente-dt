@@ -136,8 +136,13 @@ export function esperaDaEquipe(mensagens: readonly MensagemDaConversa[], o: { es
     const jaRespondemos = ordem.some((m) => (m.papel === 'humano' || m.papel === 'sofia' || m.papel === 'robo') && m.em.getTime() < p.em.getTime());
     if (p.cortesia && jaRespondemos) continue;
     // «tá bem» depois de uma despedida nossa sem pergunta («fico no aguardo», «qualquer coisa é só me chamar»): a conversa acabou, a Sofia não responde (`encerrada`) e a equipe não deve nada
-    const nossaAntes = ordem.filter((m) => (m.papel === 'humano' || m.papel === 'sofia' || m.papel === 'robo') && m.em.getTime() < p.em.getTime()).at(-1);
-    if (p.texto !== undefined && nossaAntes?.texto && soConcordouDepoisDaDespedida([p.texto], nossaAntes.texto)) continue;
+    // o bloco inteiro das nossas falas seguidas antes dele (equipe, Sofia e robô juntos, como `juntarFalas` monta para a Sofia): uma pergunta em qualquer uma delas = o «sim»/«tá bem» é resposta
+    if (p.texto !== undefined) {
+      const antes = ordem.filter((m) => m.em.getTime() < p.em.getTime() && m.papel !== 'passagem');
+      const bloco: string[] = [];
+      for (let k = antes.length - 1; k >= 0 && antes[k]!.papel !== 'paciente'; k--) bloco.unshift(antes[k]!.texto ?? '');
+      if (bloco.length && soConcordouDepoisDaDespedida([p.texto], bloco.join('\n'))) continue;
+    }
     return { desde: p.em, ultimaDoPaciente, pelaPassagem: false };
   }
   return null;

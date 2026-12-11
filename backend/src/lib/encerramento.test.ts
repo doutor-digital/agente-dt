@@ -67,10 +67,16 @@ test('soConcordouDepoisDaDespedida: despedida nossa sem pergunta + só concordâ
   const despedida = 'Fico no aguardo então! Se precisar de mais alguma coisa antes de decidir o dia, é só me chamar aqui 😊';
   assert.equal(soConcordouDepoisDaDespedida(['Tá bem'], despedida), true);
   assert.equal(soConcordouDepoisDaDespedida(['Ok', 'obrigada 🙏'], despedida), true);
-  assert.equal(soConcordouDepoisDaDespedida(['Sim\nObrigada'], 'Combinado! Qualquer coisa é só me chamar por aqui ☺'), true);
+  assert.equal(soConcordouDepoisDaDespedida(['Obrigada!'], 'Combinado! Qualquer coisa é só me chamar por aqui ☺'), true);
   assert.equal(soConcordouDepoisDaDespedida(['👍'], 'Sem pressa, fico à disposição.'), true);
   // a nossa fala pergunta: o «tá bem» é RESPOSTA
   assert.equal(soConcordouDepoisDaDespedida(['Tá bem'], 'Fico no aguardo! Posso já reservar sexta às 10h?'), false);
+  // «sim»/«isso»/«uhum» são RESPOSTA, nunca encerramento (sênior, 11/12)
+  for (const t of ['Sim', 'Sim\nObrigada', 'isso', 'uhum 👍']) assert.equal(soConcordouDepoisDaDespedida([t], despedida), false, t);
+  // a nossa fala pede uma ação («quando puder me confirma»): o «ok»/«👍» é a resposta (sênior, 11/12)
+  for (const nossa of ['Consigo deixar reservado amanhã às 9h. Quando puder me confirma 😊', 'Me manda o comprovante quando puder, fico no aguardo 🙏', 'Fico no aguardo! Responda SIM para confirmar.']) {
+    for (const t of ['Ok', '👍', 'Obrigada']) assert.equal(soConcordouDepoisDaDespedida([t], nossa), false, `${nossa} → ${t}`);
+  }
   // a nossa fala não é despedida (informa e segue a conversa)
   assert.equal(soConcordouDepoisDaDespedida(['Ok'], 'A consulta é R$ 350, ou R$ 250 no Pix antecipado.'), false);
   // o paciente traz conteúdo, pergunta, cumprimenta ou diz «não»

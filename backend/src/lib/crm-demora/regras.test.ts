@@ -371,7 +371,13 @@ test('soEquipe: a espera ao paciente não aparece nem como «barrada» em prazo 
 test('esperaDaEquipe: «tá bem» depois de uma despedida nossa sem pergunta não abre espera; depois de uma pergunta, abre', () => {
   const DESPEDIDA = (m: number) => ({ id: ++id, message_type: 1, private: false, content: 'Fico no aguardo então! Qualquer coisa é só me chamar aqui 😊', created_at: sec(m), sender: { id: 1, type: 'agent_bot', name: 'Sofia' } });
   assert.equal(espera([P(40), DESPEDIDA(30), P(20, 'Tá bem')]), null);
-  assert.equal(espera([P(40), DESPEDIDA(30), P(20, 'Sim\nObrigada')]), null);
+  assert.equal(espera([P(40), DESPEDIDA(30), P(20, 'Obrigada!')]), null);
+  // «sim» é resposta: abre
+  assert.equal(min(espera([P(40), DESPEDIDA(30), P(20, 'Sim')])?.desde), 20);
+  // o BLOCO das nossas falas seguidas (como a Sofia lê): pergunta da equipe + despedida, e o «sim»/«tá bem» é resposta à pergunta (sênior, 11/12)
+  const PERGUNTA_EQUIPE = (m: number) => ({ id: ++id, message_type: 1, private: false, content: 'Consegue vir quinta às 10h?', created_at: sec(m), sender: { id: 4, type: 'user', name: 'Cleia' } });
+  const DISPOSICAO = (m: number) => ({ id: ++id, message_type: 1, private: false, content: 'Qualquer dúvida estou à disposição', created_at: sec(m), sender: { id: 4, type: 'user', name: 'Cleia' } });
+  assert.equal(min(espera([P(40), PERGUNTA_EQUIPE(31), DISPOSICAO(30), P(20, 'Tá bem')])?.desde), 20);
   // a pergunta da Sofia (SOFIA = «Posso te ajudar com o valor?»): o «tá bem» é resposta e a espera abre nele
   assert.equal(min(espera([P(40), SOFIA(30), P(20, 'Tá bem')])?.desde), 20);
   // depois da despedida, conteúdo novo abre a espera

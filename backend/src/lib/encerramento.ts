@@ -65,18 +65,29 @@ export const CUMPRIMENTO = /(?<![\p{L}])(?:bom\s+dia|boa\s+tarde|boa\s+noite|ol[
 /** «Não» sozinho depois da despedida pode ser desistência: não é concordar. */
 const NEGA = /(?<![\p{L}])n[ãa]o(?![\p{L}])/iu;
 
+/** «Sim», «isso», «uhum» são RESPOSTA, nunca encerramento (a mesma regra de `RESPONDE_QUE_SIM` em paciente-encerrou.ts e de `PEDE_RESPOSTA` no sem-resposta-worker). */
+const RESPONDE_QUE_SIM = /(?<![\p{L}])(?:sim|isso|uhum|aham)(?![\p{L}])/iu;
+
+/**
+ * A nossa fala pede uma AÇÃO do paciente agora («quando puder me confirma», «me manda o comprovante», «responda SIM»): o «ok»/«👍» seguinte é a resposta, não despedida
+ * (sênior, 11/12/2026: «Consigo deixar reservado amanhã às 9h. Quando puder me confirma 😊» → «Ok» calaria a Sofia).
+ */
+const PEDE_ACAO =
+  /\bme\s+(?:confirm|mand|envi|pass|diz|diga|fal[ae]\s+(?:qual|se|o\s+seu|seu)|respond)|\bconfirm(?:a|e|ar|ando)\b|\bresponda|\bresponde\s+(?:com|aqui|sim)|\b(?:mande|envie|digite|clique|toque|escolha|informe)\b|\bpode\s+(?:confirmar|me\s+mandar|enviar|mandar)|\bposso\s+(?:confirmar|reservar|marcar|agendar)/i;
+
 /**
  * A conversa já estava fechada e o paciente só concordou: a nossa última fala era uma despedida SEM pergunta («Fico no aguardo então! Qualquer coisa é só me chamar»)
  * e o turno dele é só «tá bem», «ok, obrigada», «👍» (cada linha). Não há o que responder — responder vira mais uma despedida, e a próxima também
  * (João, 11/12/2026: «a IA parece que não sabe finalizar uma conversa… sempre tem algo a falar»).
  *
- * Fica de fora (responde normal): pergunta da nossa parte (o «sim» é RESPOSTA — Açailândia, 05/10/2026), qualquer frase com conteúdo, «?» do paciente, cumprimento e «não».
+ * Fica de fora (responde normal): pergunta da nossa parte (o «sim» é RESPOSTA — Açailândia, 05/10/2026), fala nossa que pede uma ação («me confirma», «me manda»), qualquer
+ * frase com conteúdo, «?» do paciente, cumprimento, «não» e «sim»/«isso»/«uhum» (sempre resposta).
  */
 export function soConcordouDepoisDaDespedida(turnoDoPaciente: readonly string[], ultimaNossa: string | null | undefined): boolean {
-  if (!ultimaNossa || ultimaNossa.includes('?') || !FECHO_DA_IA.test(ultimaNossa)) return false;
+  if (!ultimaNossa || ultimaNossa.includes('?') || !FECHO_DA_IA.test(ultimaNossa) || PEDE_ACAO.test(ultimaNossa)) return false;
   const linhas = turnoDoPaciente.flatMap((t) => String(t ?? '').split(/\n+/)).map((l) => l.trim()).filter(Boolean);
   if (linhas.length === 0) return false;
-  if (linhas.some((l) => CUMPRIMENTO.test(l) || NEGA.test(l))) return false;
+  if (linhas.some((l) => CUMPRIMENTO.test(l) || NEGA.test(l) || RESPONDE_QUE_SIM.test(l))) return false;
   return linhas.every((l) => ehEncerramento(l));
 }
 

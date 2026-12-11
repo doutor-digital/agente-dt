@@ -149,10 +149,11 @@ export function semEmpurrarHorario(resposta: string, agoraLocal: string, enc: Ex
 /**
  * A pergunta-muleta no fim da resposta («… me avisa que eu vejo os horários. Combinado?»): quando o paciente encerrou, ela pede mais uma resposta e a conversa não acaba
  * (conversa da caixa 10, 11/12/2026: «vou verificar qual dia posso» → «… Combinado?» → «Sim, obrigada» → «Fico no aguardo então!» → «Tá bem» → mais uma despedida). Só a ÚLTIMA
- * frase, e só quando ela é a muleta inteira (até duas palavras da lista + «?» + emoji): vira afirmação («Combinado!»). Qualquer outra pergunta fica como está.
+ * frase, e só quando ela é a muleta inteira («combinado», «certo», «fechado», «ok», «beleza» + «?» + emoji): vira afirmação («Combinado!»). «Pode ser?» e «Tudo bem?» pedem
+ * consentimento de verdade («Te mando o link do Pix amanhã cedo. Pode ser?») e ficam como estão, como qualquer outra pergunta.
  */
 const MULETA_NO_FIM =
-  /(^|[.!…\n]\s*|\p{Extended_Pictographic}\uFE0F?\s*)((?:combinado|pode\s+ser|tudo\s+bem|t[áa]\s+bom|t[áa]\s+bem|ok|certo|beleza|fechado|blz)\s*)\?+(\s*(?:[\p{Extended_Pictographic}\u{FE0F}\u{200D}]\s*)*)$/iu;
+  /(^|[.!…,\n]\s*|\p{Extended_Pictographic}\p{Emoji_Modifier}?\uFE0F?\s*)((?:combinado|certo|fechado|ok|beleza|blz)\s*)\?+(\s*(?:[\p{Extended_Pictographic}\p{Emoji_Modifier}\u{FE0F}\u{200D}]\s*)*)$/iu;
 
 export function semPerguntaMuletaNoFim(resposta: string): string {
   return resposta.replace(MULETA_NO_FIM, (_t, antes: string, muleta: string, emoji: string) => `${antes}${muleta.trimEnd()}!${emoji}`);

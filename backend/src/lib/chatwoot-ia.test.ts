@@ -1172,8 +1172,8 @@ test('CONVERSA ACABOU: a Sofia já se despediu sem pergunta e o paciente só con
   const a = portas({
     estado: 'ligado',
     mensagens: [
-      msg(0, 'Tá bem, vou verificar direitinho qual dia posso para poder marcar'),
-      msg(1, 'Fico no aguardo então! Se precisar de mais alguma coisa antes de decidir o dia, é só me chamar aqui 😊', bot),
+      msg(0, 'Tá bom, vou ver com calma qual dia consigo'),
+      msg(1, 'Fico no aguardo então! Se precisar de algo antes de decidir, é só me chamar aqui 😊', bot),
       msg(0, 'Tá bem'),
     ],
   });
@@ -1191,6 +1191,14 @@ test('CONVERSA ACABOU: a Sofia já se despediu sem pergunta e o paciente só con
   assert.ok(eventos.some((e) => e.tipo === 'decisao' && e.nome === 'encerrada'), 'uma linha no Registro (é ela que segura a «espera perdida»)');
 });
 
+test('CONVERSA ACABOU — anexo no turno (foto do comprovante com a legenda «Obrigada»): a regra não vale, a Sofia lê o anexo', async () => {
+  const bot = { sender: { type: 'agent_bot', id: 9 } };
+  const foto = msg(0, 'Obrigada', { attachments: [{ id: 1, file_type: 'image', data_url: 'https://exemplo.invalid/comprovante.jpg' }] });
+  const a = portas({ estado: 'ligado', mensagens: [msg(0, 'vou pagar o sinal'), msg(1, 'Perfeito! Fico no aguardo do comprovante 🙏', bot), foto] });
+  assert.notEqual(await rodarSofia(M, a.p, novaMemoriaDaIa()), 'encerrada');
+  assert.equal(a.sofias.length, 1, 'a Sofia é chamada');
+});
+
 test('CONVERSA ACABOU — contra-casos: a fala da Sofia tinha pergunta, ou o paciente trouxe conteúdo/cumprimento/«não» → a Sofia responde como sempre', async () => {
   const bot = { sender: { type: 'agent_bot', id: 9 } };
   const casos: Array<[string, string]> = [
@@ -1199,6 +1207,8 @@ test('CONVERSA ACABOU — contra-casos: a fala da Sofia tinha pergunta, ou o pac
     ['Fico no aguardo então! Qualquer coisa é só me chamar 😊', 'Bom dia'],
     ['Fico no aguardo então! Qualquer coisa é só me chamar 😊', 'Não'],
     ['A consulta é R$ 350, ou R$ 250 no Pix antecipado.', 'Ok'],
+    ['Fico no aguardo então! Qualquer coisa é só me chamar 😊', 'Sim'],
+    ['Consigo deixar reservado amanhã às 9h. Quando puder me confirma 😊', 'Ok'],
   ];
   for (const [nossa, dele] of casos) {
     const a = portas({ estado: 'ligado', mensagens: [msg(0, 'oi'), msg(1, nossa, bot), msg(0, dele)] });
