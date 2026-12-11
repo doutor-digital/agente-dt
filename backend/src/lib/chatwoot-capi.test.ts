@@ -9,7 +9,7 @@ import { logger } from './logger.js';
 import { automacaoPorId, verificarCatalogo } from './automacoes.js';
 import { CAIXAS_REGUA } from './chatwoot-regua.js';
 import { aplicarConfigs, SEMENTE_PARAUAPEBAS } from './chatwoot-unidades.js';
-import { criarContextoChatwoot } from '../mcp-remoto/chatwoot.js';
+import { contaChatwootDoAmbiente, criarContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import {
   _limparAvisosParaTeste,
   CAIXAS_CAPI,
@@ -24,6 +24,7 @@ import {
   metaDaGraph,
   montarEvento,
   sufixoDaUnidade,
+  varrerCapi,
   type ArmazemCapi,
   type CliqueDoAnuncio,
   type ConfigDaUnidade,
@@ -32,6 +33,7 @@ import {
   type PortaDaMeta,
   type ResultadoDaMeta,
 } from './chatwoot-capi.js';
+import type { RastreioDoCapi } from './chatwoot-capi-rastreio.js';
 
 const CAIXA = 3;
 const SLUG = 'doutor-hernia-parauapebas';
@@ -83,6 +85,8 @@ interface Cenario {
   resultados?: ResultadoDaMeta[]; // respostas em ordem; depois disso, ok
   config?: Partial<ConfigDaUnidade>;
   dataset?: string | null | Error;
+  /** o rastreio do n8n; ausente = sem clique extra e o Kommo nunca mandou nada; null = sem leitura do rastreio */
+  rastreio?: Partial<RastreioDoCapi> | null;
 }
 
 function montar(c: Cenario) {
@@ -116,6 +120,7 @@ function montar(c: Cenario) {
     },
     config: () => ({ token: 'TOKEN-SECRETO', datasetId: null, valorDoFechamento: 3500, ...estado.config }),
     pausa: async () => undefined,
+    rastreio: c.rastreio === null ? null : { jaMandadoPeloKommo: async () => null, cliqueDoTelefone: async () => null, ...c.rastreio },
   };
   const ciclo = (modo: 'seco' | 'ligado', quando: Date) => cicloDoCapi(deps, CAIXA, SLUG, WABA, modo, quando);
   return { deps, estado, linhas, enviados, datasets, buscasDeClique, ciclo };
@@ -788,4 +793,299 @@ test('DOIS ESCRITORES: a linha capi:Purchase que o botão da extensão reivindic
   assert.deepEqual(t.enviados.map((e) => e.evento.event_id), ['chatwoot-11-Purchase'], 'só a conversa 11 sai');
   await t.ciclo('ligado', min(20));
   assert.equal(t.enviados.length, 1);
+});
+
+// ── o 0153 de Parauapebas (caixa 10) sem o Kommo: clique do rastreio, dataset por caixa e trava contra evento em dobro ────────────────────
+
+const NUMERO_0153 = '7770001110001';
+const WABA_0153 = '7770001112223334';
+const CRIADA_EM = new Date(unix('2026-11-01T12:00:00Z') * 1000);
+const com0153 = async (corpo: () => Promise<void>) => {
+  aplicarConfigs([{ ...SEMENTE_PARAUAPEBAS, caixas: [...SEMENTE_PARAUAPEBAS.caixas, { id: 10, tipo: 'cloud', kapsoPhoneNumberId: NUMERO_0153, wabaId: WABA_0153, automacoes: ['chatwoot-capi'] }] }]);
+  try {
+    await corpo();
+  } finally {
+    aplicarConfigs([SEMENTE_PARAUAPEBAS]);
+  }
+};
+/** entra na caixa 10 e depois agenda: o ciclo 1 anota, o 2 manda */
+async function agendar(t: ReturnType<typeof montar>, modo: 'seco' | 'ligado' = 'ligado', etapa = 'Agendado') {
+  await cicloDoCapi(t.deps, 10, SLUG, WABA_0153, modo, T0);
+  t.estado.conversas = [bruta(10, { etapa })];
+  return cicloDoCapi(t.deps, 10, SLUG, WABA_0153, modo, min(10));
+}
+
+test('0153: o dataset da caixa vem de META_DATASET_ID_<UNIDADE>_CAIXA_<id> (o token do CRM não lê a WABA dela) e vence a descoberta pela WABA e o dataset da unidade', async () => {
+  const env = { META_ADS_TOKEN_PARAUAPEBAS: 't', META_DATASET_ID_PARAUAPEBAS: '111', META_DATASET_ID_PARAUAPEBAS_CAIXA_10: ' 222 ', META_DATASET_ID_PARAUAPEBAS_CAIXA_X: '9', META_DATASET_ID_PARAUAPEBAS_CAIXA_11: 'abc' } as unknown as NodeJS.ProcessEnv;
+  assert.deepEqual(configDaUnidade(SLUG, env).datasetsPorCaixa, { 10: '222' });
+  await com0153(async () => {
+    const t = montar({ conversas: [bruta(10, { etapa: 'Novo lead' })], cliques: { 10: CLIQUE }, config: { datasetId: '111', datasetsPorCaixa: { 10: '222' } }, dataset: new Error('a Meta não deixou ler a WABA') });
+    await agendar(t);
+    assert.deepEqual(t.datasets, [], 'nem pergunta à Meta qual é o dataset da WABA');
+    assert.equal(t.enviados.length, 1);
+    assert.equal(t.enviados[0]!.dataset, '222');
+    assert.equal(t.enviados[0]!.evento.user_data.whatsapp_business_account_id, WABA_0153);
+  });
+});
+
+test('0153: sem clique no Chatwoot nem no Kapso, o clique vem do rastreio do n8n — para o número da caixa e a conversa certos — e o evento sai com ele', async () => {
+  await com0153(async () => {
+    const pedidos: Array<Record<string, unknown>> = [];
+    const t = montar({
+      conversas: [bruta(10, { etapa: 'Novo lead' })],
+      rastreio: { cliqueDoTelefone: async (a) => (pedidos.push({ ...a }), { ctwaClid: 'clid-do-rastreio', anuncio: '555' }) },
+    });
+    const r = await agendar(t);
+    assert.equal(r.enviados, 1);
+    assert.equal(t.enviados[0]!.evento.user_data.ctwa_clid, 'clid-do-rastreio');
+    assert.deepEqual(pedidos, [{ telefone: '+5594999990000', numero: NUMERO_0153, conversaCriadaEm: CRIADA_EM, ate: min(10) }]);
+    const guardado = t.linhas.find((l) => l.regra === 'capi-clique')!;
+    assert.equal(guardado.modo, 'com-clique');
+    assert.deepEqual(JSON.parse(guardado.texto), { ctwaClid: 'clid-do-rastreio', anuncio: '555', fonte: 'rastreio' });
+  });
+});
+
+test('0153: o clique do Chatwoot/Kapso vale primeiro — o rastreio nem é perguntado', async () => {
+  await com0153(async () => {
+    let perguntou = 0;
+    const t = montar({ conversas: [bruta(10, { etapa: 'Novo lead' })], cliques: { 10: CLIQUE }, rastreio: { cliqueDoTelefone: async () => (perguntou++, { ctwaClid: 'outro', anuncio: null }) } });
+    await agendar(t);
+    assert.equal(perguntou, 0);
+    assert.equal(t.enviados[0]!.evento.user_data.ctwa_clid, CLIQUE.ctwaClid);
+  });
+});
+
+test('0153: nenhum clique em lugar nenhum (orgânico) = «sem clique», não manda — a regra de sempre', async () => {
+  await com0153(async () => {
+    const t = montar({ conversas: [bruta(10, { etapa: 'Novo lead' })] });
+    const r = await agendar(t);
+    assert.equal(r.semClique, 1);
+    assert.equal(t.enviados.length, 0);
+    assert.equal(t.linhas.find((l) => l.regra === 'capi:AddToCart')!.modo, 'sem-clique');
+  });
+});
+
+test('0153: «sem clique» gravado na conversa é conferido de novo no rastreio no evento seguinte — o clique que chegou lá depois vale para ele, e o evento que já foi «sem clique» não volta', async () => {
+  await com0153(async () => {
+    let tem = false;
+    const t = montar({ conversas: [bruta(10, { etapa: 'Novo lead' })], rastreio: { cliqueDoTelefone: async () => (tem ? { ctwaClid: 'tardio', anuncio: null } : null) } });
+    await agendar(t); // Agendado sem clique em lugar nenhum: AddToCart «sem clique», e o clique da conversa fica «sem clique»
+    assert.equal(t.linhas.find((l) => l.regra === 'capi-clique')!.modo, 'sem-clique');
+    tem = true;
+    t.estado.conversas = [bruta(10, { etapa: 'Compareceu' })];
+    const r = await cicloDoCapi(t.deps, 10, SLUG, WABA_0153, 'ligado', min(20));
+    assert.equal(r.enviados, 1);
+    assert.deepEqual(t.enviados.map((e) => [e.evento.event_name, e.evento.user_data.ctwa_clid]), [['InitiateCheckout', 'tardio']]);
+    assert.equal(t.linhas.find((l) => l.regra === 'capi:AddToCart')!.modo, 'sem-clique');
+  });
+});
+
+test('TRAVA: o Kommo já mandou o MESMO evento para a mesma pessoa — o CRM não manda, grava «ja-no-kommo» e não pergunta de novo nos ciclos seguintes', async () => {
+  await com0153(async () => {
+    const perguntas: Array<Record<string, any>> = [];
+    const t = montar({ conversas: [bruta(10, { etapa: 'Novo lead' })], cliques: { 10: CLIQUE }, rastreio: { jaMandadoPeloKommo: async (a) => (perguntas.push({ ...a }), a.evento === 'AddToCart' ? 'enviado' : null) } });
+    const r = await agendar(t);
+    assert.equal(r.duplicadosDoKommo, 1);
+    assert.equal(r.enviados, 0);
+    assert.equal(t.enviados.length, 0);
+    assert.equal(t.linhas.find((l) => l.regra === 'capi:AddToCart')!.modo, 'ja-no-kommo');
+    // a janela é de 30 dias para trás a partir de agora, e a pergunta leva o telefone, o clique e o evento
+    assert.equal(perguntas.length, 1);
+    assert.equal(perguntas[0]!.evento, 'AddToCart');
+    assert.equal(perguntas[0]!.telefone, '+5594999990000');
+    assert.equal(perguntas[0]!.ctwaClid, CLIQUE.ctwaClid);
+    assert.equal(perguntas[0]!.desde.getTime(), min(10).getTime() - 30 * 86_400_000);
+    assert.equal(perguntas[0]!.unidade, 'parauapebas', 'a chave da unidade no n8n, não o slug');
+    assert.equal(perguntas[0]!.agora.getTime(), min(10).getTime());
+    await cicloDoCapi(t.deps, 10, SLUG, WABA_0153, 'ligado', min(20));
+    await cicloDoCapi(t.deps, 10, SLUG, WABA_0153, 'ligado', min(30));
+    assert.equal(perguntas.length, 1, 'resolvido para sempre: não pergunta de novo');
+    // o evento SEGUINTE da mesma pessoa (Compareceu) que o Kommo não mandou, sai normalmente
+    t.estado.conversas = [bruta(10, { etapa: 'Compareceu' })];
+    await cicloDoCapi(t.deps, 10, SLUG, WABA_0153, 'ligado', min(40));
+    assert.deepEqual(t.enviados.map((e) => e.evento.event_name), ['InitiateCheckout']);
+  });
+});
+
+test('TRAVA: o prazo da trava é configurável (CHATWOOT_CAPI_TRAVA_KOMMO_DIAS) e o ciclo usa o que recebe', async () => {
+  const t = montar({ conversas: [bruta(10, { etapa: 'Novo lead' })], cliques: { 10: CLIQUE } });
+  const desdes: Date[] = [];
+  t.deps.rastreio = { jaMandadoPeloKommo: async (a) => (desdes.push(a.desde), null), cliqueDoTelefone: async () => null };
+  t.deps.diasDaTravaDoKommo = 7;
+  await t.ciclo('ligado', T0);
+  t.estado.conversas = [bruta(10, { etapa: 'Agendado' })];
+  await t.ciclo('ligado', min(10));
+  assert.equal(desdes[0]!.getTime(), min(10).getTime() - 7 * 86_400_000);
+});
+
+test('TRAVA: não consegui ler o rastreio — NADA vai à Meta e nenhuma trava é gravada; quando a leitura volta, o evento sai UMA vez', async () => {
+  await com0153(async () => {
+    let fora = true;
+    const t = montar({ conversas: [bruta(10, { etapa: 'Novo lead' })], cliques: { 10: CLIQUE }, rastreio: { jaMandadoPeloKommo: async () => { if (fora) throw new Error('banco do rastreio fora'); return null; } } });
+    const aviso = mock.method(logger, 'warn', () => undefined);
+    try {
+      const r = await agendar(t);
+      assert.equal(r.falhas, 1);
+      assert.equal(t.enviados.length, 0);
+      assert.equal(t.linhas.some((l) => l.regra === 'capi:AddToCart'), false, 'sem trava gravada: tenta de novo');
+      fora = false;
+      await cicloDoCapi(t.deps, 10, SLUG, WABA_0153, 'ligado', min(20));
+      await cicloDoCapi(t.deps, 10, SLUG, WABA_0153, 'ligado', min(30));
+      assert.deepEqual(t.enviados.map((e) => e.evento.event_id), ['chatwoot-10-AddToCart']);
+    } finally {
+      aviso.mock.restore();
+    }
+  });
+});
+
+test('TRAVA: sem RASTREIO_DATABASE_URL o ciclo LIGADO não manda (não dá para saber se é duplicado) e avisa UMA vez; o seco segue; com a leitura o evento sai', async () => {
+  _limparAvisosParaTeste();
+  await com0153(async () => {
+    const aviso = mock.method(logger, 'warn', () => undefined);
+    try {
+      const t = montar({ conversas: [bruta(10, { etapa: 'Novo lead' })], cliques: { 10: CLIQUE }, rastreio: null });
+      const r = await agendar(t);
+      await cicloDoCapi(t.deps, 10, SLUG, WABA_0153, 'ligado', min(20));
+      assert.equal(r.interrompido, 'sem rastreio');
+      assert.equal(t.enviados.length, 0);
+      assert.equal(t.linhas.some((l) => l.regra === 'capi:AddToCart'), false);
+      assert.equal(aviso.mock.calls.filter((c) => String(c.arguments[1]).includes('RASTREIO_DATABASE_URL')).length, 1);
+      // o seco não chama a Meta e segue registrando
+      const r2 = await cicloDoCapi(t.deps, 10, SLUG, WABA_0153, 'seco', min(30));
+      assert.equal(r2.seco, 1);
+      // a leitura voltou
+      t.deps.rastreio = { jaMandadoPeloKommo: async () => null, cliqueDoTelefone: async () => null };
+      await cicloDoCapi(t.deps, 10, SLUG, WABA_0153, 'ligado', min(40));
+      assert.equal(t.enviados.length, 1);
+    } finally {
+      aviso.mock.restore();
+    }
+  });
+});
+
+test('seco: o que já foi registrado como «enviaria» não repete a pergunta ao rastreio a cada ciclo', async () => {
+  await com0153(async () => {
+    let perguntas = 0;
+    const t = montar({ conversas: [bruta(10, { etapa: 'Novo lead' })], cliques: { 10: CLIQUE }, rastreio: { jaMandadoPeloKommo: async () => (perguntas++, null) } });
+    await agendar(t, 'seco');
+    await cicloDoCapi(t.deps, 10, SLUG, WABA_0153, 'seco', min(20));
+    await cicloDoCapi(t.deps, 10, SLUG, WABA_0153, 'seco', min(30));
+    assert.equal(perguntas, 1);
+  });
+});
+
+test('ciclo parado (sem token): não gasta pergunta ao rastreio por evento, e o evento sai depois, já conferido', async () => {
+  await com0153(async () => {
+    let perguntas = 0;
+    const t = montar({ conversas: [bruta(10, { etapa: 'Novo lead' }), bruta(11, { etapa: 'Novo lead' })], cliques: { 10: CLIQUE, 11: { ctwaClid: 'c11', anuncio: null } }, config: { token: null }, rastreio: { jaMandadoPeloKommo: async () => (perguntas++, null) } });
+    const aviso = mock.method(logger, 'warn', () => undefined);
+    try {
+      await cicloDoCapi(t.deps, 10, SLUG, WABA_0153, 'ligado', T0);
+      t.estado.conversas = [bruta(10, { etapa: 'Agendado' }), bruta(11, { etapa: 'Agendado' })];
+      await cicloDoCapi(t.deps, 10, SLUG, WABA_0153, 'ligado', min(10));
+      assert.equal(perguntas, 1, 'a 1ª conversa parou o ciclo; a 2ª nem perguntou');
+      t.deps.config = () => ({ token: 'TOKEN', datasetId: '9', valorDoFechamento: 3500 });
+      await cicloDoCapi(t.deps, 10, SLUG, WABA_0153, 'ligado', min(20));
+      assert.equal(t.enviados.length, 2);
+    } finally {
+      aviso.mock.restore();
+    }
+  });
+});
+
+test('seco também confere o Kommo: o que já foi não aparece como «enviaria»', async () => {
+  await com0153(async () => {
+    const t = montar({ conversas: [bruta(10, { etapa: 'Novo lead' })], cliques: { 10: CLIQUE }, rastreio: { jaMandadoPeloKommo: async () => 'enviado' } });
+    const r = await agendar(t, 'seco');
+    assert.equal(r.seco, 0);
+    assert.equal(r.duplicadosDoKommo, 1);
+    assert.equal(t.linhas.some((l) => l.regra === 'capi-seco:AddToCart'), false);
+  });
+});
+
+test('Purchase do 0153 segue a regra do João: só com «Fechou tratamento» marcado — a etapa Fechou sozinha não vira compra, e nada marca sozinho', async () => {
+  await com0153(async () => {
+    const t = montar({ conversas: [bruta(10, { etapa: 'Novo lead' })], cliques: { 10: CLIQUE } });
+    await agendar(t, 'ligado', 'Fechou');
+    assert.equal(t.enviados.some((e) => e.evento.event_name === 'Purchase'), false);
+    t.estado.conversas = [bruta(10, { etapa: 'Fechou', fechou_tratamento: 'sim' })];
+    await cicloDoCapi(t.deps, 10, SLUG, WABA_0153, 'ligado', min(20));
+    assert.deepEqual(t.enviados.filter((e) => e.evento.event_name === 'Purchase').map((e) => e.evento.event_id), ['chatwoot-10-Purchase']);
+  });
+});
+
+test('varrerCapi: sem RASTREIO_DATABASE_URL no ambiente passa rastreio null ao ciclo; com a porta injetada, passa a porta e o prazo da trava', async () => {
+  const antes = process.env.CHATWOOT_CAPI_SLUGS;
+  process.env.CHATWOOT_CAPI_SLUGS = SLUG;
+  try {
+    const vistos: Array<{ rastreio: unknown; dias: unknown }> = [];
+    const env = { CHATWOOT_API_TOKEN: 'tk', CHATWOOT_CONTA_ID: '1', CHATWOOT_URL: 'https://crm.exemplo.test', CHATWOOT_CAPI_TRAVA_KOMMO_DIAS: '14' } as unknown as NodeJS.ProcessEnv;
+    const ctx = criarContextoChatwoot(contaChatwootDoAmbiente(env)!);
+    const ciclo = (async (deps: DepsDoCapi) => void vistos.push({ rastreio: deps.rastreio, dias: deps.diasDaTravaDoKommo })) as never;
+    const porta = { jaMandadoPeloKommo: async () => null, cliqueDoTelefone: async () => null };
+    await varrerCapi(ctx, { armazem: {} as never, meta: {} as never, tokens: new Map(), e: env, ciclo });
+    await varrerCapi(ctx, { armazem: {} as never, meta: {} as never, tokens: new Map(), e: env, ciclo, rastreio: porta });
+    assert.deepEqual(vistos.map((v) => v.rastreio), [null, porta]);
+    assert.deepEqual(vistos.map((v) => v.dias), [14, 14]);
+  } finally {
+    if (antes === undefined) delete process.env.CHATWOOT_CAPI_SLUGS;
+    else process.env.CHATWOOT_CAPI_SLUGS = antes;
+  }
+});
+
+test('TRAVA: o n8n ainda vai mandar/refazer (falhou há pouco, ou reservado) — o CRM ESPERA sem gravar nada; se ele desistir, o CRM manda; se mandar, vira «ja-no-kommo»', async () => {
+  await com0153(async () => {
+    let situacao: 'enviado' | 'pendente' | null = 'pendente';
+    const t = montar({ conversas: [bruta(10, { etapa: 'Novo lead' })], cliques: { 10: CLIQUE }, rastreio: { jaMandadoPeloKommo: async () => situacao } });
+    const r = await agendar(t);
+    assert.equal(r.adiadosPeloKommo, 1);
+    assert.equal(t.enviados.length, 0);
+    assert.equal(t.linhas.some((l) => l.regra === 'capi:AddToCart'), false, 'nenhuma decisão gravada');
+    await cicloDoCapi(t.deps, 10, SLUG, WABA_0153, 'ligado', min(20));
+    assert.equal(t.enviados.length, 0);
+    situacao = null; // o n8n desistiu (passou das 24 h) ou a execução morreu
+    await cicloDoCapi(t.deps, 10, SLUG, WABA_0153, 'ligado', min(30));
+    assert.deepEqual(t.enviados.map((e) => e.evento.event_id), ['chatwoot-10-AddToCart']);
+    // e o caso em que o n8n manda de fato: fica resolvido para sempre
+    const u = montar({ conversas: [bruta(10, { etapa: 'Novo lead' })], cliques: { 10: CLIQUE }, rastreio: { jaMandadoPeloKommo: async () => situacao } });
+    situacao = 'pendente';
+    await agendar(u);
+    situacao = 'enviado';
+    const r2 = await cicloDoCapi(u.deps, 10, SLUG, WABA_0153, 'ligado', min(20));
+    assert.equal(r2.duplicadosDoKommo, 1);
+    assert.equal(u.linhas.find((l) => l.regra === 'capi:AddToCart')!.modo, 'ja-no-kommo');
+    assert.equal(u.enviados.length, 0);
+  });
+});
+
+test('0153: o clique achado depois, no «sem clique» guardado, SUBSTITUI o «sem clique»: a conversa passa a ter um clique só para todos os eventos', async () => {
+  await com0153(async () => {
+    let clid = 'primeiro';
+    const t = montar({ conversas: [bruta(10, { etapa: 'Novo lead' })], rastreio: { cliqueDoTelefone: async () => (clid ? { ctwaClid: clid, anuncio: null } : null) } });
+    clid = '';
+    await agendar(t); // AddToCart sem clique
+    clid = 'primeiro';
+    t.estado.conversas = [bruta(10, { etapa: 'Compareceu' })];
+    await cicloDoCapi(t.deps, 10, SLUG, WABA_0153, 'ligado', min(20));
+    clid = 'segundo'; // outro clique aparece depois no rastreio
+    t.estado.conversas = [bruta(10, { etapa: 'Fechou', fechou_tratamento: 'sim' })];
+    await cicloDoCapi(t.deps, 10, SLUG, WABA_0153, 'ligado', min(30));
+    assert.deepEqual(t.enviados.map((e) => [e.evento.event_name, e.evento.user_data.ctwa_clid]), [['InitiateCheckout', 'primeiro'], ['Purchase', 'primeiro']]);
+    assert.equal(t.linhas.filter((l) => l.regra === 'capi-clique').length, 1);
+    assert.equal(t.linhas.find((l) => l.regra === 'capi-clique')!.modo, 'com-clique');
+  });
+});
+
+test('o aviso de «sem dataset» da caixa de WABA própria diz qual variável por caixa usar', async () => {
+  await com0153(async () => {
+    _limparAvisosParaTeste();
+    const aviso = mock.method(logger, 'warn', () => undefined);
+    try {
+      const t = montar({ conversas: [bruta(10, { etapa: 'Novo lead' })], cliques: { 10: CLIQUE }, dataset: null });
+      await agendar(t);
+      assert.match(aviso.mock.calls.map((c) => String(c.arguments[1])).join('\n'), /META_DATASET_ID_PARAUAPEBAS_CAIXA_10/);
+    } finally {
+      aviso.mock.restore();
+    }
+  });
 });
