@@ -18,7 +18,7 @@ const { CSS_LINHA, GLUE_LINHA_JS } = await import('./chatwoot-aparencia-linha.js
 const { CSS_EXTRAS, LOGICA_EXTRAS_JS, GLUE_EXTRAS_JS } = await import('./chatwoot-aparencia-extras.js');
 const { CSS_CONSULTA, LOGICA_CONSULTA_JS, GLUE_CONSULTA_JS } = await import('./chatwoot-aparencia-consulta.js');
 const { CSS_PACOTE2, logicaPacote2Js } = await import('./chatwoot-aparencia-pacote2.js');
-const { modoWhatsappJs } = await import('./chatwoot-modo-whatsapp.js');
+const { modoWhatsappJs, CSS_MODO_WHATSAPP: CSS_MODO_WHATSAPP_P } = await import('./chatwoot-modo-whatsapp.js');
 const { logicaCrmEnxutoJs } = await import('./chatwoot-crm-enxuto-logica.js');
 const HORA_NORMAL = (new Function(`return ${logicaCrmEnxutoJs()}`)() as { horaNormal(h: unknown): string }).horaNormal; // a MESMA função que o menu.js usa (LOGICA.horaNormal)
 
@@ -329,16 +329,112 @@ test('CONSULTA + PASSO «confirmar»: o botão «Confirmar» mora DENTRO da faix
   assert.deepEqual(c.T.chamadas.concat(c.T.gravou as never[]), [], 'a faixa só lê: nenhuma rede, nenhuma gravação');
 });
 
-test('CONSULTA + PASSO «confirmar» (CSS): a linha repetida do passo some SÓ quando o botão existe na faixa (:has no botão, não só na faixa); o botão é pílula clara de borda verde; a faixa quebra linha no celular', () => {
+test('CONSULTA + PASSO «confirmar» (CSS): a linha repetida do passo some SÓ quando o botão existe na faixa (:has no botão, não só na faixa); o botão é só contorno verde; a faixa quebra linha no celular', () => {
   const sel = seletoresDe(CSS_PACOTE2); const regras = CSS_PACOTE2.split('\n');
   assert.ok(sel.includes(`${ESC}:has(#dd-cs .dd-cs-conf) [data-dd-passo="confirmar"] .lado`), 'esconde só a linha do passo «confirmar», e só com o botão na faixa');
   assert.ok(regras.some((l) => l.startsWith(`${ESC}:has(#dd-cs .dd-cs-conf) [data-dd-passo="confirmar"] .lado{display:none}`)));
   const b = regras.find((l) => l.startsWith(`${ESC} #dd-cs .dd-cs-conf{`))!; assert.ok(b, 'estilo do botão');
-  assert.ok(b.includes('background:transparent') && b.includes('border:1px solid var(--dd-wa-verde-texto') && b.includes('border-radius:9999px') && b.includes('margin-inline-start:auto') && b.includes('height:26px'), 'pílula clara, contorno verde, à direita');
+  assert.ok(b.includes('background:transparent') && b.includes('border:1px solid var(--dd-wa-verde-texto,#15603e)') && b.includes('border-radius:8px') && b.includes('margin-inline-start:auto') && b.includes('height:24px') && b.includes('font:600 12px/'), 'só contorno verde (igual ao «Pausar a Sofia»: 24 px, raio 8, 12 px peso 600), à direita');
+  assert.ok(regras.some((l) => l.startsWith(`${ESC} #dd-cs .dd-cs-conf:hover:not(:disabled){background:var(--dd-wa-verde-hover,#e7f3ec)}`)), 'hover claro (#e7f3ec no claro; a variável vira verde escuro no tema escuro)');
   assert.ok(!/background:var\(--dd-wa-verde-texto/.test(b), 'não é verde cheio');
   assert.ok(regras.some((l) => l.startsWith(`${ESC}:has(#dd-cs .dd-cs-conf) [data-dd-passo="confirmar"]{flex:1 1 auto;`)), 'a parte da Sofia segue à direita (a faixa de passos cresce e não fica uma linha vazia de 300 px)');
   assert.ok(regras.some((l) => l.startsWith(`${ESC} #dd-cs .dd-cs-conf:focus-visible{outline:`)), 'foco visível');
   assert.ok(regras.find((l) => l.startsWith(`${ESC} #dd-cs{`))!.includes('flex-wrap:wrap'), 'no celular o botão desce em vez de empurrar a página');
+});
+
+// ── LINHA ÚNICA (11/12/2026): faixa da consulta + linha da Sofia numa linha só ──
+type LCSU = { modoLinha(larg: number, esq: number, cheio: number, mini: number): string };
+test('LINHA ÚNICA lógica: cabe inteiro → «1»; só sem o rótulo da Sofia → «mini»; nem assim → vazio (duas linhas); sem largura medida → vazio', () => {
+  const L = pura<LCSU>(LOGICA_CONSULTA_JS);
+  assert.equal(L.modoLinha(900, 396, 260, 150), '1'); assert.equal(L.modoLinha(672, 396, 260, 150), '1', 'justo, com os 16 px de respiro');
+  assert.equal(L.modoLinha(671, 396, 260, 150), 'mini'); assert.equal(L.modoLinha(562, 396, 260, 150), 'mini'); assert.equal(L.modoLinha(561, 396, 260, 150), '', 'não cabe nem sem o rótulo: duas linhas');
+  assert.equal(L.modoLinha(0, 396, 260, 150), '', 'faixa sem largura (escondida): não decide'); assert.equal(L.modoLinha(NaN, 396, 260, 150), '');
+});
+
+test('LINHA ÚNICA (CSS): a linha da Sofia sobe sobre a faixa SÓ com a marca da faixa + botão na faixa + passo «confirmar» + sem detalhe aberto; só os botões recebem clique; o rótulo some no «mini»; tudo escopado', () => {
+  const regras = CSS_CONSULTA.split('\n');
+  const faixa = regras.find((l) => l.startsWith(`${ESC}:not([data-wap-escuro]):not([data-dd-wa-amplo]) #dd-cs[data-um]:has(.dd-cs-conf):has(+[data-dd-pausar][data-dd-passo-on]:not([data-dd-aberto]):not([data-wap-escondida]) [data-dd-passo="confirmar"]){`))!; assert.ok(faixa, 'regra da faixa');
+  assert.ok(faixa.includes('flex-wrap:nowrap') && faixa.includes('height:42px') && faixa.includes('padding-right:var(--dd-um-dir,0px)'), 'uma linha de 42 px; reserva o lado da Sofia');
+  const linha = regras.find((l) => l.startsWith(`${ESC}:not([data-wap-escuro]):not([data-dd-wa-amplo]) #dd-cs[data-um]:has(.dd-cs-conf)+[data-dd-pausar][data-dd-passo-on]:not([data-dd-aberto]):not([data-wap-escondida]):has([data-dd-passo="confirmar"]){`))!; assert.ok(linha, 'regra da linha da Sofia');
+  assert.ok(linha.includes('height:42px') && linha.includes('margin-top:-42px') && linha.includes('background:transparent!important') && linha.includes('border:0!important') && linha.includes('pointer-events:none') && linha.includes('z-index:2'), 'sobe exatamente a altura da faixa (42 px), sem fundo, sem pegar clique');
+  assert.ok(regras.some((l) => l.includes('+[data-dd-pausar]') && l.includes(' button{pointer-events:auto}')), 'os botões da Sofia seguem clicáveis');
+  assert.ok(regras.some((l) => l.includes('+[data-dd-pausar]') && l.includes('>.dd-bts{margin-inline-start:0;flex-wrap:nowrap}')), 'os botões da direita não quebram linha (a altura de 42 px não estoura)');
+  assert.ok(faixa.startsWith(`${ESC}:not([data-wap-escuro])`) && linha.startsWith(`${ESC}:not([data-wap-escuro])`), 'só no tema claro: a faixa da consulta não tem cores do tema escuro');
+  assert.ok(regras.some((l) => l.includes('>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}')), 'o texto da faixa corta com reticências, nunca sobrepõe');
+  assert.ok(regras.some((l) => l.includes('[data-um="mini"]') && l.includes('button.sofia .rot{display:none}')), '«mini»: some o rótulo, fica o ícone');
+  assert.ok(!regras.some((l) => l.includes('[data-um="mini"]') && l.includes('aria-label')), 'o title e o aria-label da Sofia não são tocados');
+  for (const sel of seletoresDe(CSS_CONSULTA)) assert.ok(sel.startsWith(ESC), 'escopo: ' + sel.slice(0, 80));
+});
+
+test('SEM VERDE CHEIO (CSS): o «Confirmar» da faixa e o botão do passo ficam só com contorno (24 px, raio 8, 12 px peso 600, hover claro); «Não veio» segue cinza', () => {
+  const acao = CSS_MODO_WHATSAPP_P.split('\n').find((l) => /\[data-dd-passo\] button\.acao\{flex:none/.test(l))!; assert.ok(acao, 'regra do botão do passo');
+  assert.ok(acao.includes('background:transparent') && acao.includes('border:1px solid var(--dd-wa-verde-texto)') && acao.includes('color:var(--dd-wa-verde-texto)') && acao.includes('height:24px') && acao.includes('min-height:0') && acao.includes('border-radius:8px') && acao.includes('font:600 12px/'), 'contorno verde igual ao «Pausar a Sofia»');
+  assert.ok(!/button\.acao\{[^}]*background:var\(--dd-wa-verde-texto/.test(CSS_MODO_WHATSAPP_P), 'nenhum fundo verde cheio no botão do passo');
+  assert.ok(CSS_MODO_WHATSAPP_P.includes('button.acao:hover:not(:disabled):not(.neutra){background:var(--dd-wa-verde-hover)}') && CSS_MODO_WHATSAPP_P.includes('--dd-wa-verde-hover:#e7f3ec;') && CSS_MODO_WHATSAPP_P.includes('--dd-wa-verde-hover:#103529;'), 'hover claro, com a cor vinda da variável (claro #e7f3ec, escuro verde escuro)');
+  assert.ok(/button\.acao\.neutra\{border-color:transparent;background:var\(--dd-wa-hover\)/.test(CSS_MODO_WHATSAPP_P), '«Não veio» (neutra) segue cinza');
+  const conf = CSS_CONSULTA.split('\n').find((l) => l.startsWith(`${ESC} #dd-cs .dd-cs-conf{`))!; assert.ok(!/background:(?!transparent)/.test(conf), 'o «Confirmar» da faixa não tem fundo cheio');
+});
+
+/** A faixa da Sofia como o botão-pausar a monta (já com o passo «confirmar»), logo depois do cabeçalho; larguras reais ficam por conta de `rectP` (o DOM de mentira não tem layout). */
+function comLinhaDaSofia(c: ReturnType<typeof cena>, W: number) {
+  const { cab, wrap } = paraAConversa(c);
+  const sof = no(c.doc, 'button', 'sofia', { 'aria-label': 'Sofia respondendo. Ver detalhes', title: 'Sofia respondendo' }, [no(c.doc, 'span', 'rot', {}, [], 'Sofia respondendo')]);
+  const acao = no(c.doc, 'button', 'acao', {}, [], 'Confirmar'); const passo = no(c.doc, 'div', '', { 'data-dd-passo': 'confirmar' }, [no(c.doc, 'div', 'lado', {}, [acao]), sof]);
+  const pausar = no(c.doc, 'button', '', {}, [], 'Pausar a Sofia'); const bts = no(c.doc, 'div', 'dd-bts', {}, [pausar]);
+  const pz = no(c.doc, 'div', '', { 'data-dd-pausar': 'ativa', 'data-dd-passo-on': '1' }, [passo, bts]); wrap.insertBefore(pz, cab.nextSibling);
+  let larguraSofia = 260; const leituras = { sofia: 0 };
+  Object.defineProperty(sof, 'rectP', { get: () => { leituras.sofia++; if (c.doc.documentElement.hasAttribute('data-dd-wa-amplo')) return rect(0, 0, 0, 0); const m = c.doc.querySelector('#dd-cs')!.getAttribute('data-um') === 'mini'; return rect(W - (m ? 150 : larguraSofia), 0, m ? 36 : 150, 24); } });
+  bts.rectP = rect(W - 100, 0, 92, 24); pz.rectP = rect(0, 0, W, 42);
+  const definirLargura = (w: number) => { W = w; pz.rectP = rect(0, 0, w, 42); bts.rectP = rect(w - 100, 0, 92, 24); const f = c.doc.querySelector('#dd-cs'); if (f) f.rectP = rect(0, 0, w, 42); };
+  return { wrap, pz, sof, passo, definirLargura, leituras, faixa: () => c.doc.querySelector('#dd-cs')!, prepararFaixa: () => { const f = c.doc.querySelector('#dd-cs')!; f.rectP = rect(0, 0, W, 42); const sit = f.querySelector('.sit')!; sit.rectP = rect(0, 0, 90, 20); f.querySelector('.dd-cs-conf')!.rectP = rect(0, 0, 70, 24); } };
+}
+const consultaAmanha = () => chatBase({ etapa: 'Agendado', attrs: { data_consulta: '2026-12-12', hora_consulta: '09:30', categoria_consulta: 'Avaliação', situacao_consulta: 'Agendado' } });
+
+test('LINHA ÚNICA (cola): cabe → data-um=«1» e a largura do lado da Sofia vai para a faixa; mais estreito → «mini»; não cabe → sem a marca (duas linhas); alargou → volta; nada é gravado nem enviado', async () => {
+  const c = cena({ chat: consultaAmanha() }); const t = comLinhaDaSofia(c, 800);
+  await c.passar(); t.prepararFaixa(); t.definirLargura(800); await c.passar();
+  assert.equal(t.faixa().getAttribute('data-um'), '1', 'cabe inteiro'); assert.equal(t.faixa().style.getPropertyValue('--dd-um-dir'), '260px', 'o lado da Sofia (a partir do começo do rótulo até a borda)');
+  t.definirLargura(600); await c.passar(); assert.equal(t.faixa().getAttribute('data-um'), 'mini', 'painel do contato aberto: só o ícone'); assert.equal(t.faixa().style.getPropertyValue('--dd-um-dir'), '150px', 'sem o rótulo o lado da Sofia é menor');
+  assert.equal(t.sof.getAttribute('aria-label'), 'Sofia respondendo. Ver detalhes', 'o aria-label segue'); assert.equal(t.sof.getAttribute('title'), 'Sofia respondendo', 'o title segue'); assert.ok(t.sof.querySelector('.rot'), 'o rótulo existe (só o CSS o esconde)');
+  t.definirLargura(500); await c.passar(); assert.equal(t.faixa().getAttribute('data-um'), null, 'não cabe nem sem o rótulo: duas linhas, como era'); assert.equal(t.faixa().style.getPropertyValue('--dd-um-dir'), '', 'sem reserva');
+  t.definirLargura(900); await c.passar(); assert.equal(t.faixa().getAttribute('data-um'), '1', 'alargou: volta à linha única');
+  assert.deepEqual(c.T.chamadas.concat(c.T.gravou as never[]), [], 'só lê e mede: nenhuma rede, nenhuma gravação'); assert.equal(contar(c.doc, '#dd-cs'), 1);
+});
+
+test('LINHA ÚNICA (cola): detalhe da Sofia aberto, pergunta/resultado/erro (some data-dd-passo-on), outro passo ou sem o botão na faixa → desliga; fechou → volta; mede uma vez, não a cada passada', async () => {
+  const c = cena({ chat: consultaAmanha() }); const t = comLinhaDaSofia(c, 800);
+  await c.passar(); t.prepararFaixa(); t.definirLargura(800); await c.passar(); assert.equal(t.faixa().getAttribute('data-um'), '1');
+  const lidas = t.leituras.sofia; for (let i = 0; i < 6; i++) await c.passar(); assert.equal(t.leituras.sofia, lidas, 'nada mudou: não mede de novo (nem laço de mutação)'); assert.equal(t.faixa().getAttribute('data-um'), '1');
+  t.pz.setAttribute('data-dd-aberto', '1'); await c.passar(); assert.equal(t.faixa().getAttribute('data-um'), null, 'detalhe da Sofia aberto: duas linhas (o texto precisa de espaço)'); t.pz.removeAttribute('data-dd-aberto'); await c.passar(); assert.equal(t.faixa().getAttribute('data-um'), '1', 'fechou: volta');
+  t.pz.removeAttribute('data-dd-passo-on'); await c.passar(); assert.equal(t.faixa().getAttribute('data-um'), null, '«Pausar?», resultado ou erro: a linha da Sofia volta ao que era'); t.pz.setAttribute('data-dd-passo-on', '1'); await c.passar(); assert.equal(t.faixa().getAttribute('data-um'), '1');
+  t.passo.setAttribute('data-dd-passo', 'responder'); await c.passar(); assert.equal(contar(c.doc, '#dd-cs .dd-cs-conf'), 0); assert.equal(t.faixa().getAttribute('data-um'), null, 'outro passo tem frase própria: sem linha única');
+  t.passo.setAttribute('data-dd-passo', 'confirmar'); await c.passar(); t.prepararFaixa(); t.definirLargura(800); await c.passar(); assert.equal(t.faixa().getAttribute('data-um'), '1');
+  t.wrap.removeChild(t.pz); await c.passar(); assert.equal(contar(c.doc, '#dd-cs .dd-cs-conf'), 0, 'sem a linha da Sofia: sem botão e sem marca'); assert.equal(c.doc.querySelector('#dd-cs')!.getAttribute('data-um'), null);
+});
+
+test('LINHA ÚNICA (cola): no tema escuro não junta (a faixa da consulta não tem cores escuras); voltou ao claro, junta de novo', async () => {
+  const c = cena({ chat: consultaAmanha() }); const t = comLinhaDaSofia(c, 800); await c.passar(); t.prepararFaixa(); t.definirLargura(800); await c.passar(); assert.equal(t.faixa().getAttribute('data-um'), '1');
+  c.doc.documentElement.setAttribute('data-wap-escuro', ''); await c.passar(); assert.equal(t.faixa().getAttribute('data-um'), null, 'tema escuro: duas linhas, como era');
+  c.doc.documentElement.removeAttribute('data-wap-escuro'); await c.passar(); assert.equal(t.faixa().getAttribute('data-um'), '1');
+});
+
+// sênior, 11/12: com o «⤢ Ampliar» a linha da Sofia some (display:none); se a faixa fosse refeita ali, a medida dava 0 e, ao sair do Ampliar, a reserva ficava em 0 px (o «Confirmar» caía sob o botão da Sofia)
+test('LINHA ÚNICA (cola): «Ampliar» ligado → faixa refeita → «Ampliar» desligado: mede de novo e reserva o lado da Sofia (nunca 0 px); o mesmo com a linha da Sofia escondida', async () => {
+  const c = cena({ chat: consultaAmanha() }); const t = comLinhaDaSofia(c, 800); await c.passar(); t.prepararFaixa(); t.definirLargura(800); await c.passar(); assert.equal(t.faixa().getAttribute('data-um'), '1');
+  const H = c.doc.documentElement; const bts = t.pz.querySelector('.dd-bts')!; const btsVisivel = bts.rectP;
+  H.setAttribute('data-dd-wa-amplo', ''); bts.rectP = rect(0, 0, 0, 0); await c.passar();
+  assert.equal(t.faixa().getAttribute('data-um'), null, 'Ampliar: sem linha única (a linha da Sofia não aparece)');
+  t.faixa().parentNode!.removeChild(t.faixa()); await c.passar(); t.prepararFaixa(); await c.passar(); // a faixa é refeita no meio do Ampliar (a cada 5 min ou ao redimensionar)
+  assert.equal(t.faixa().getAttribute('data-um'), null, 'faixa refeita no Ampliar: continua sem a marca');
+  H.removeAttribute('data-dd-wa-amplo'); bts.rectP = btsVisivel; await c.passar();
+  assert.equal(t.faixa().getAttribute('data-um'), '1', 'saiu do Ampliar: linha única de novo'); assert.equal(t.faixa().style.getPropertyValue('--dd-um-dir'), '260px', 'com a reserva do lado da Sofia, não 0 px');
+  t.pz.setAttribute('data-wap-escondida', ''); await c.passar(); assert.equal(t.faixa().getAttribute('data-um'), null, 'linha da Sofia escondida: duas linhas'); t.pz.removeAttribute('data-wap-escondida'); await c.passar(); assert.equal(t.faixa().getAttribute('data-um'), '1');
+});
+
+test('LINHA ÚNICA (cola): clicar em «Confirmar» da faixa continua clicando o botão do passo; o clique no painel da Sofia e no «Pausar» não é tocado', async () => {
+  const c = cena({ chat: consultaAmanha() }); const t = comLinhaDaSofia(c, 800); await c.passar(); t.prepararFaixa(); t.definirLargura(800); await c.passar();
+  const acao = t.passo.querySelector('button.acao')!; c.doc.querySelector('#dd-cs .dd-cs-conf')!.click(); assert.equal(acao.clicks, 1, 'Confirmar da faixa = Confirmar do passo');
+  assert.equal((t.sof.ouvintes.click ?? []).length, 0, 'o botão da Sofia não ganhou ouvinte nosso'); assert.equal((t.pz.querySelector('.dd-bts button')!.ouvintes.click ?? []).length, 0, 'nem o «Pausar a Sofia»');
 });
 
 function paraAPrevia(c: ReturnType<typeof cena>, nomes: string[]) {
