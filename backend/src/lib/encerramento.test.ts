@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { ehEncerramento, ehEncerramentoRepetido, JANELA_ENCERRAMENTO_MS } from './encerramento.js';
+import { ehEncerramento, ehEncerramentoRepetido, JANELA_ENCERRAMENTO_MS, soConcordouDepoisDaDespedida } from './encerramento.js';
 
 const t0 = new Date('2026-09-04T04:32:00-03:00');
 const seg = (s: number) => new Date(t0.getTime() + s * 1000);
@@ -56,3 +56,39 @@ test('resposta a uma PERGUNTA da Sofia nunca é despedida (teste gravado da Aça
   assert.equal(ehEncerramentoRepetido('Sim', conversa, seg(63)), false);
   assert.equal(ehEncerramentoRepetido('não', conversa, seg(63)), false);
 });
+
+// João, 11/12/2026: «a IA parece que não sabe finalizar uma conversa… sempre tem algo a falar» (caixa 10: «Fico no aguardo então!» → «Tá bem» → mais uma despedida)
+test('«tá bem», «está bem», «tá certo», «ótimo» são encerramento; «bem» sozinho e frase com conteúdo não', () => {
+  for (const t of ['Tá bem', 'tá bem!', 'Está bem', 'ta bem obrigada', 'Tá certo', 'tá ótimo', 'Ótimo', 'ok tá bem 👍']) assert.equal(ehEncerramento(t), true, t);
+  for (const t of ['bem', 'tá bem, e quanto custa', 'tá bem, vou ver com meu marido', 'estou bem melhor']) assert.equal(ehEncerramento(t), false, t);
+});
+
+test('soConcordouDepoisDaDespedida: despedida nossa sem pergunta + só concordância = conversa acabou', () => {
+  const despedida = 'Fico no aguardo então! Se precisar de mais alguma coisa antes de decidir o dia, é só me chamar aqui 😊';
+  assert.equal(soConcordouDepoisDaDespedida(['Tá bem'], despedida), true);
+  assert.equal(soConcordouDepoisDaDespedida(['Ok', 'obrigada 🙏'], despedida), true);
+  assert.equal(soConcordouDepoisDaDespedida(['Sim\nObrigada'], 'Combinado! Qualquer coisa é só me chamar por aqui ☺'), true);
+  assert.equal(soConcordouDepoisDaDespedida(['👍'], 'Sem pressa, fico à disposição.'), true);
+  // a nossa fala pergunta: o «tá bem» é RESPOSTA
+  assert.equal(soConcordouDepoisDaDespedida(['Tá bem'], 'Fico no aguardo! Posso já reservar sexta às 10h?'), false);
+  // a nossa fala não é despedida (informa e segue a conversa)
+  assert.equal(soConcordouDepoisDaDespedida(['Ok'], 'A consulta é R$ 350, ou R$ 250 no Pix antecipado.'), false);
+  // o paciente traz conteúdo, pergunta, cumprimenta ou diz «não»
+  for (const t of ['Tá bem, mas quanto custa?', 'quero marcar pra sexta', 'Bom dia', 'Oi', 'Não', 'não obrigada']) assert.equal(soConcordouDepoisDaDespedida([t], despedida), false, t);
+  // sem fala nossa antes ou turno vazio
+  assert.equal(soConcordouDepoisDaDespedida(['Tá bem'], null), false);
+  assert.equal(soConcordouDepoisDaDespedida([], despedida), false);
+});
+
+test('ehEncerramentoRepetido: depois de uma despedida nossa, o «tá bem» fica sem resposta mesmo que o turno anterior tivesse conteúdo', () => {
+  const agora = new Date('2026-12-11T14:00:00-03:00');
+  const h = (min: number, role: string, content: string) => ({ role, content, createdAt: new Date(agora.getTime() - min * 60_000) });
+  const hist = [h(3, 'user', 'Tá bem, vou verificar direitinho qual dia posso'), h(2, 'assistant', 'Fico no aguardo então! Qualquer coisa é só me chamar aqui 😊')];
+  assert.equal(ehEncerramentoRepetido('Tá bem', hist, agora), true);
+  // a fala nossa tinha pergunta: responde
+  const comPergunta = [hist[0]!, h(2, 'assistant', 'Fico no aguardo! Quer que eu já veja sexta?')];
+  assert.equal(ehEncerramentoRepetido('Tá bem', comPergunta, agora), false);
+  // fora da janela de 15 min (Kommo): conversa nova
+  assert.equal(ehEncerramentoRepetido('Tá bem', hist, new Date(agora.getTime() + JANELA_ENCERRAMENTO_MS)), false);
+});
+

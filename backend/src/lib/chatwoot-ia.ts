@@ -59,6 +59,7 @@ import { ColetorDoContexto, gravarSemEsperar, registrarLeituraDoChatwoot, regist
 import { enxergarOPacienteNoChatwoot, FONTES_DO_ENXERGA, type ResultadoDoEnxerga } from './chatwoot-enxerga-paciente.js';
 import { combinadoPelaEquipe, consultaDosAtributos, consultasReaisDoPaciente, diaEHoraNoFuso, divergenciaDoCombinado, idsDaIntegracao, type ConsultaReal } from './chatwoot-horario-combinado.js';
 import { SpineService } from '../services/spine.service.js';
+import { soConcordouDepoisDaDespedida } from './encerramento.js';
 import { avisarJoao } from './alerta-whatsapp.js';
 import { chaveDoAviso, textoDoAviso } from './aviso-de-agendamento.js';
 import { fusoDaUnidade } from './fuso.js';
@@ -884,7 +885,9 @@ export type Desfecho =
   | 'pausada-pela-unidade'
   | 'fora-do-horario'
   | 'preco-segurado'
-  | 'so-equipe';
+  | 'so-equipe'
+  // a Sofia já tinha se despedido e o paciente só concordou («tá bem», «ok, obrigada»): nada a dizer, sem modelo (lib/encerramento.ts)
+  | 'encerrada';
 
 /**
  * A «assinatura» das mensagens PÚBLICAS da conversa: quantas são e qual é a última (pelo id do Chatwoot; sem id, pelo texto).
@@ -921,7 +924,8 @@ export async function rodarSofia(m: MensagemDoPaciente, p: PortasDaIa, mem: Memo
     mem.emAndamento.delete(m.conversa);
     // robô ligado: a Sofia não respondeu o paciente nesta rodada → a equipe precisa ver a conversa em «Abertas». Vale também quando ela respondeu
     // PASSANDO a conversa (o recado da passagem saiu, desfecho «enviada»): quem atende dali em diante é a equipe, e a conversa não pode ficar em «Pendentes».
-    if (p.abrirParaEquipe && desfecho !== 'ocupada' && (desfecho !== 'enviada' || info.passouParaEquipe)) {
+    // `encerrada` também não abre: a conversa acabou bem (a Sofia se despediu e o paciente concordou), não há nada para a equipe responder
+    if (p.abrirParaEquipe && desfecho !== 'ocupada' && desfecho !== 'encerrada' && (desfecho !== 'enviada' || info.passouParaEquipe)) {
       await p.abrirParaEquipe(m.conversa).catch((err: unknown) => logger.warn({ err: String(err), conversa: m.conversa }, `${ID_IA}: não consegui abrir a conversa para a equipe`));
     }
     // a Sofia não vai mais responder nesta conversa (por ora): a etiqueta `sofia-atendendo` sai. Desfecho que ela vai tentar de novo
@@ -978,6 +982,8 @@ interface InfoDaRodada {
 }
 /** Desfechos que viram linha «não respondeu» no Registro (enviada já está em sofia_mensagem; ocupada é só uma nova tentativa). */
 export const DESFECHOS_DO_REGISTRO: ReadonlySet<Desfecho> = new Set<Desfecho>([
+  // a linha no Registro também é o que impede a «espera perdida» de achar a mensagem sem rodada e chamar a Sofia de novo
+  'encerrada',
   'nota',
   'sem-texto',
   'equipe-respondeu',
@@ -1054,6 +1060,20 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
   if (!lida.telefone) {
     logger.warn({ conversa: m.conversa }, `${ID_IA}: conversa sem telefone — a Sofia não responde`);
     return 'sem-telefone';
+  }
+
+  // A CONVERSA JÁ ACABOU (João, 11/12/2026: «a IA parece que não sabe finalizar uma conversa… sempre tem algo a falar»; caixa 10: «Fico no aguardo então!» → «Tá bem» →
+  // «Combinado! Qualquer coisa…»): a nossa última fala era uma despedida sem pergunta e o paciente só concordou. A Sofia não responde — sem modelo, sem nota; a etiqueta
+  // `sofia-atendendo` fica (a próxima mensagem dele é atendida normalmente) e a conversa não abre para a equipe. Medido em 7 dias na conta 1: 3 casos, os 3 respondidos de novo.
+  {
+    let i = falas.length - 1;
+    const turno: string[] = [];
+    for (; i >= 0 && falas[i]!.role === 'user'; i--) turno.unshift(falas[i]!.digitado ?? falas[i]!.content);
+    if (soConcordouDepoisDaDespedida(turno, i >= 0 ? falas[i]!.content : null)) {
+      info.motivo = 'o paciente só concordou depois da despedida da Sofia';
+      logger.info({ conversa: m.conversa, unit: m.slug }, `${ID_IA}: a conversa já tinha acabado (o paciente só concordou) — a Sofia não responde`);
+      return 'encerrada';
+    }
   }
 
   // cartão ATIVO no Kommo da unidade: quem atende é o Kommo (decisão 31). Se não deu para conferir, não responde (melhor calar que duplicar).

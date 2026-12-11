@@ -16,7 +16,7 @@
  * nova pergunta de horário — quem retoma é a régua de follow-up. Aqui fica a parte em código: reconhecer o
  * encerramento no histórico (para o prompt e para o juiz da pergunta final) e tirar da resposta pronta o empurrão.
  */
-import { ehEncerramento } from '../lib/encerramento.js';
+import { CUMPRIMENTO, ehEncerramento, FECHO_DA_IA } from '../lib/encerramento.js';
 import type { Fala } from './repeticao.js';
 import { horariosOferecidos, juntarFrases, perguntaTurnoSemHorario, quebrarEmFrases } from './horario-oferecido.js';
 
@@ -24,13 +24,11 @@ const AGRADECE_OU_DESPEDE =
   /obrigad|brigad|valeu|\bvlw\b|agrade[çc]|\btchau\b|at[ée]\s+(?:mais|logo|breve|amanh[ãa]|a\s+pr[óo]xima)|fica\s+com\s+deus|deus\s+(?:te\s+|lhe\s+)?aben[çc]o|abra[çc]o|\babs\b|bom\s+descanso/i;
 /** "Sim, obrigado" responde à pergunta: não é despedida. */
 const RESPONDE_QUE_SIM = /(?<![\p{L}])(?:sim|isso|uhum|aham)(?![\p{L}])/iu;
-/** Cumprimento sozinho ("bom dia") é retomada, não despedida — quem cuida dele é o bloco <so_um_cumprimento>. */
-const CUMPRIMENTO = /(?<![\p{L}])(?:bom\s+dia|boa\s+tarde|boa\s+noite|ol[áa]|oi+e?)(?![\p{L}])/iu;
+/** Cumprimento sozinho ("bom dia") é retomada, não despedida — quem cuida dele é o bloco <so_um_cumprimento> (`CUMPRIMENTO`, em lib/encerramento.ts). */
 const VAI_SE_ORGANIZAR =
   /\bvou\s+(?:me\s+)?organizar|\bvou\s+(?:ver|olhar|verificar)\s+(?:aqui\s+)?(?:e\s+(?:te\s+|lhe\s+)?(?:falo|aviso|retorno|chamo)|direitinho|com\s+calma)|\b(?:te|lhe)\s+(?:aviso|falo|chamo|retorno|procuro)\s+(?:depois|mais\s+tarde|amanh[ãa]|semana|quando|assim\s+que)|\bdepois\s+(?:eu\s+)?(?:te\s+|lhe\s+)?(?:aviso|falo|chamo|retorno)\b/i;
-/** A última fala da IA já estava fechando ("fico no aguardo", "qualquer coisa é só me chamar"). */
-const IA_JA_FECHAVA =
-  /fico\s+(?:no\s+)?aguard|fico\s+[àa]\s+(?:sua\s+)?disposi|qualquer\s+(?:coisa|d[úu]vida)|[ée]\s+s[óo]\s+(?:me\s+)?chamar|sem\s+pressa|quando\s+(?:puder|quiser|decidir|estiver)|te\s+espero|at[ée]\s+(?:mais|logo|breve)|bom\s+descanso/i;
+/** A última fala da IA já estava fechando ("fico no aguardo", "qualquer coisa é só me chamar"): `FECHO_DA_IA`, em lib/encerramento.ts. */
+const IA_JA_FECHAVA = FECHO_DA_IA;
 
 export type Encerramento = 'agradeceu' | 'concordou' | 'vai_se_organizar' | null;
 
@@ -147,3 +145,16 @@ export function semEmpurrarHorario(resposta: string, agoraLocal: string, enc: Ex
   if (!AINDA_E_DESPEDIDA.test(resto)) return enc === 'agradeceu' ? DESPEDIDA_CURTA : COMBINADO_CURTO;
   return resto;
 }
+
+/**
+ * A pergunta-muleta no fim da resposta («… me avisa que eu vejo os horários. Combinado?»): quando o paciente encerrou, ela pede mais uma resposta e a conversa não acaba
+ * (conversa da caixa 10, 11/12/2026: «vou verificar qual dia posso» → «… Combinado?» → «Sim, obrigada» → «Fico no aguardo então!» → «Tá bem» → mais uma despedida). Só a ÚLTIMA
+ * frase, e só quando ela é a muleta inteira (até duas palavras da lista + «?» + emoji): vira afirmação («Combinado!»). Qualquer outra pergunta fica como está.
+ */
+const MULETA_NO_FIM =
+  /(^|[.!…\n]\s*|\p{Extended_Pictographic}\uFE0F?\s*)((?:combinado|pode\s+ser|tudo\s+bem|t[áa]\s+bom|t[áa]\s+bem|ok|certo|beleza|fechado|blz)\s*)\?+(\s*(?:[\p{Extended_Pictographic}\u{FE0F}\u{200D}]\s*)*)$/iu;
+
+export function semPerguntaMuletaNoFim(resposta: string): string {
+  return resposta.replace(MULETA_NO_FIM, (_t, antes: string, muleta: string, emoji: string) => `${antes}${muleta.trimEnd()}!${emoji}`);
+}
+

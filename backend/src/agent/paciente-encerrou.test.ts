@@ -18,7 +18,7 @@ import { ehEncerramento } from '../lib/encerramento.js';
 import { avaliarChamadaFinal } from './cta-final.js';
 import { composeSystemPrompt } from './prompt-composer.js';
 import type { Fala } from './repeticao.js';
-import { COMBINADO_CURTO, DESPEDIDA_CURTA, empurraHorario, pacienteEncerrou, renderPacienteEncerrou, semEmpurrarHorario } from './paciente-encerrou.js';
+import { COMBINADO_CURTO, DESPEDIDA_CURTA, empurraHorario, pacienteEncerrou, renderPacienteEncerrou, semEmpurrarHorario, semPerguntaMuletaNoFim } from './paciente-encerrou.js';
 
 const p = (texto: string): Fala => ({ papel: 'paciente', texto });
 const ia = (texto: string): Fala => ({ papel: 'ia', texto });
@@ -159,3 +159,24 @@ test('chave encerramento-pergunta-motivo: quem adia sem consulta ganha UMA pergu
     else process.env.ENCERRAMENTO_PERGUNTA_MOTIVO_SLUGS = antes;
   }
 });
+
+// João, 11/12/2026: a Sofia fechava com «Combinado?» depois de o paciente dizer que ia ver o dia — a pergunta pede mais uma resposta e a conversa não acaba
+test('semPerguntaMuletaNoFim: «Combinado?» no fim vira «Combinado!»; outras perguntas ficam', () => {
+  assert.equal(
+    semPerguntaMuletaNoFim('Perfeito, Lourrana! Sem pressa nenhuma 🙏 Quando você tiver uma ideia de dia, me avisa que eu já vejo os horários certinhos pra você. Combinado?'),
+    'Perfeito, Lourrana! Sem pressa nenhuma 🙏 Quando você tiver uma ideia de dia, me avisa que eu já vejo os horários certinhos pra você. Combinado!',
+  );
+  assert.equal(semPerguntaMuletaNoFim('Fico no aguardo. Pode ser? 😊'), 'Fico no aguardo. Pode ser! 😊');
+  assert.equal(semPerguntaMuletaNoFim('Sem pressa 🙏 Combinado?'), 'Sem pressa 🙏 Combinado!');
+  for (const t of ['Quer que eu veja os horários?', 'Fica bom pra você, tudo bem?', 'Pode ser às 10h?', 'Combinado, Lourrana?', 'Combinado? E o seu nome completo?']) assert.equal(semPerguntaMuletaNoFim(t), t, t);
+});
+
+test('pacienteEncerrou: «Tá bem» depois de «Fico no aguardo» é «concordou» (antes passava como mensagem nova)', () => {
+  const falas: Fala[] = [
+    { papel: 'paciente', texto: 'Sim\nObrigada' },
+    { papel: 'ia', texto: 'Fico no aguardo então! Se precisar de mais alguma coisa antes de decidir o dia, é só me chamar aqui 😊' },
+    { papel: 'paciente', texto: 'Tá bem' },
+  ];
+  assert.equal(pacienteEncerrou(falas), 'concordou');
+});
+

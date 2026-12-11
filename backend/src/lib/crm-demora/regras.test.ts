@@ -366,3 +366,15 @@ test('soEquipe: a espera ao paciente não aparece nem como «barrada» em prazo 
   assert.deepEqual(padrao.barrados.filter((b) => b.passo === 'espera'), [{ passo: 'espera', motivo: 'passou do prazo do aviso' }], 'sem soEquipe: barrada por prazo, como na main');
   assert.deepEqual(decisao([P(70)], 70, { soEquipe: false }), padrao);
 });
+
+// João, 11/12/2026: a Sofia agora fica calada no «tá bem» depois da despedida dela (`encerrada`, chatwoot-ia.ts) — a equipe também não deve resposta, senão o aviso «a Sofia travou» toca à toa
+test('esperaDaEquipe: «tá bem» depois de uma despedida nossa sem pergunta não abre espera; depois de uma pergunta, abre', () => {
+  const DESPEDIDA = (m: number) => ({ id: ++id, message_type: 1, private: false, content: 'Fico no aguardo então! Qualquer coisa é só me chamar aqui 😊', created_at: sec(m), sender: { id: 1, type: 'agent_bot', name: 'Sofia' } });
+  assert.equal(espera([P(40), DESPEDIDA(30), P(20, 'Tá bem')]), null);
+  assert.equal(espera([P(40), DESPEDIDA(30), P(20, 'Sim\nObrigada')]), null);
+  // a pergunta da Sofia (SOFIA = «Posso te ajudar com o valor?»): o «tá bem» é resposta e a espera abre nele
+  assert.equal(min(espera([P(40), SOFIA(30), P(20, 'Tá bem')])?.desde), 20);
+  // depois da despedida, conteúdo novo abre a espera
+  assert.equal(min(espera([P(40), DESPEDIDA(30), P(20, 'Tá bem'), P(10, 'quanto custa no cartão?')])?.desde), 10);
+});
+

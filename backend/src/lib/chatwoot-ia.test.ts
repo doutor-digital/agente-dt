@@ -1165,3 +1165,45 @@ test('aviso de agendamento em SECO: só o banco (uma linha em chatwoot_regua_dis
   // a gravação FALHOU de verdade: não devolve a linha como se tivesse gravado
   assert.equal(await registrarAvisoEmSeco({ slug: 'doutor-hernia-parauapebas', conversa: 12, data: '2026-11-18', hora: '09:00', caixa: null }, 'x', async () => { throw new Error('banco fora'); }), null);
 });
+
+// João, 11/12/2026: «a IA parece que não sabe finalizar uma conversa… sempre tem algo a falar» (caixa 10: «Fico no aguardo então!» → «Tá bem» → «Combinado! Qualquer coisa…»)
+test('CONVERSA ACABOU: a Sofia já se despediu sem pergunta e o paciente só concordou → não chama o modelo, não manda nada, não abre para a equipe, a etiqueta fica e o Registro anota', async () => {
+  const bot = { sender: { type: 'agent_bot', id: 9 } };
+  const a = portas({
+    estado: 'ligado',
+    mensagens: [
+      msg(0, 'Tá bem, vou verificar direitinho qual dia posso para poder marcar'),
+      msg(1, 'Fico no aguardo então! Se precisar de mais alguma coisa antes de decidir o dia, é só me chamar aqui 😊', bot),
+      msg(0, 'Tá bem'),
+    ],
+  });
+  const abertas: number[] = [];
+  const eventos: Array<Record<string, unknown>> = [];
+  a.p.abrirParaEquipe = async (c) => void abertas.push(c);
+  a.p.registrarEvento = async (e) => void eventos.push(e as unknown as Record<string, unknown>);
+  assert.equal(await rodarSofia(M, a.p, novaMemoriaDaIa()), 'encerrada');
+  assert.equal(a.sofias.length, 0, 'o modelo não é chamado');
+  assert.equal(a.publicas.length, 0);
+  assert.equal(a.notas.length, 0);
+  assert.equal(a.kommo.length, 0, 'nem o Kommo é consultado');
+  assert.deepEqual(a.encerradas, [], 'a etiqueta sofia-atendendo fica');
+  assert.deepEqual(abertas, [], 'a conversa não abre para a equipe');
+  assert.ok(eventos.some((e) => e.tipo === 'decisao' && e.nome === 'encerrada'), 'uma linha no Registro (é ela que segura a «espera perdida»)');
+});
+
+test('CONVERSA ACABOU — contra-casos: a fala da Sofia tinha pergunta, ou o paciente trouxe conteúdo/cumprimento/«não» → a Sofia responde como sempre', async () => {
+  const bot = { sender: { type: 'agent_bot', id: 9 } };
+  const casos: Array<[string, string]> = [
+    ['Fico no aguardo! Quer que eu já reserve sexta às 10h?', 'Tá bem'],
+    ['Fico no aguardo então! Qualquer coisa é só me chamar 😊', 'Tá bem, e quanto fica no cartão?'],
+    ['Fico no aguardo então! Qualquer coisa é só me chamar 😊', 'Bom dia'],
+    ['Fico no aguardo então! Qualquer coisa é só me chamar 😊', 'Não'],
+    ['A consulta é R$ 350, ou R$ 250 no Pix antecipado.', 'Ok'],
+  ];
+  for (const [nossa, dele] of casos) {
+    const a = portas({ estado: 'ligado', mensagens: [msg(0, 'oi'), msg(1, nossa, bot), msg(0, dele)] });
+    assert.equal(await rodarSofia(M, a.p, novaMemoriaDaIa()), 'enviada', `${nossa} → ${dele}`);
+    assert.equal(a.sofias.length, 1, `${nossa} → ${dele}`);
+  }
+});
+
