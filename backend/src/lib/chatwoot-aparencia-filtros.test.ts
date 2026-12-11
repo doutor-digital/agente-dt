@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
+import { readFileSync } from 'node:fs';
 
 process.env.KOMMO_SUBDOMAIN ??= 'teste';
 process.env.KOMMO_ACCESS_TOKEN ??= 'token-de-teste-123';
@@ -11,6 +12,11 @@ process.env.SESSION_JWT_SECRET ??= 'abcdefghijklmnopqrstuvwxyz0123456789ABCD';
 
 const { CSS_FILTROS, LOGICA_FILTROS_JS, GLUE_FILTROS_JS, logicaFiltrosJs } = await import('./chatwoot-aparencia-filtros.js');
 const { ETAPAS_VALORES } = await import('./chatwoot-etapas-molde.js');
+const { PAPEIS_DO_TRATAMENTO, PAPEIS_COMERCIAIS } = await import('./chatwoot-etapas.js');
+// as duas fontes que puxam a régua e o agente inteiros (e não cabem importar num teste leve) são lidas do ARQUIVO: o valor vem de lá, não de uma cópia no teste
+const fonte = (arq: string) => readFileSync(new URL(arq, import.meta.url), 'utf8');
+const listaDoCrm = (nome: string): string[] => { const m = new RegExp(nome + ': \\[([^\\]]*)\\]').exec(fonte('./kommo-historico-crm.ts')); assert.ok(m, 'lista ' + nome + ' na fonte'); return [...m![1]!.matchAll(/'([^']+)'/g)].map((x) => x[1]!); };
+const ETIQUETA_HUMANO = /export const ETIQUETA_HUMANO = '([^']+)'/.exec(fonte('./chatwoot-sofia.ts'))![1]!;
 
 type Chip = { id: string; nome: string; dica?: string; agora?: () => Array<[string, string[], string?]>; q?: Array<[string, string[]]>; ou?: Array<[string, string[]]>; menu?: boolean };
 type LF = { FE_GRUPOS: Array<{ campo: string; valores: string[] }>; FE_CHIPS: Chip[]; consultaDe(q: Array<[string, string[]]>, ou?: Array<[string, string[]]> | null): { payload: Array<Record<string, unknown>> }; filtrosDaTela(q: Array<[string, string[]]>, ou?: Array<[string, string[]]> | null): Array<Record<string, unknown>>; ativoDoChip(c: Chip, a: string): boolean; rotuloChip(c: Chip, a: string, n: number): string; contagemDe(d: unknown): number | null };
@@ -109,6 +115,17 @@ test('FILTROS lógica: as etapas do menu vêm do MOLDE (única fonte, na ordem d
   assert.deepEqual(etapas, ETAPAS_VALORES);
   for (const c of L.FE_CHIPS) for (const [campo, vs] of [...(c.q ?? []), ...(c.ou ?? [])]) if (campo === 'etapa') for (const v of vs) assert.ok(ETAPAS_VALORES.includes(v), 'o molde não tem a etapa ' + v);
   assert.ok(!GLUE_FILTROS_JS.includes('Sofia qualifica') && !GLUE_FILTROS_JS.includes('Pós-consulta'), 'a lista de etapas não é copiada à mão na cola');
+});
+
+test('FILTROS fonte: os grupos do menu e os chips TRAVAM com as fontes (papéis, listas do CRM e a etiqueta que a Sofia grava); nada fica sem dono', () => {
+  const g = (campo: string) => L.FE_GRUPOS.find((x) => x.campo === campo)!.valores;
+  assert.deepEqual(g('etapa'), ETAPAS_VALORES, 'Etapa: o molde da tela, que vem de chatwoot-etapas.ts');
+  assert.deepEqual(g('etapa_tratamento'), [...PAPEIS_DO_TRATAMENTO], 'Tratamento: os papéis do tratamento');
+  assert.deepEqual(g('qualificacao'), listaDoCrm('qualificacao'), 'Qualificação: a lista do CRM');
+  assert.deepEqual(g('situacao_consulta'), listaDoCrm('situacao_consulta'), 'Consulta: a lista do CRM');
+  for (const c of L.FE_CHIPS) for (const [campo, vs] of [...(c.q ?? []), ...(c.ou ?? [])]) if (campo === 'etapa') for (const v of vs) assert.ok((PAPEIS_COMERCIAIS as readonly string[]).includes(v), 'papel desconhecido: ' + v);
+  const esp = L.FE_CHIPS.find((c) => c.id === 'esp')!;
+  assert.deepEqual(esp.ou, [['labels', [ETIQUETA_HUMANO]]], 'a etiqueta é a MESMA que a Sofia grava na passagem para a equipe');
 });
 
 test('FILTROS CSS: tudo no escopo da aparência (nada vaza para o resto), sem barra invertida, imagens só data:', () => {
@@ -316,6 +333,41 @@ test('FILTROS DOM: o chip que fica ativo e passa da borda da fileira é trazido 
   chip('resg').dispara('click');
   assert.deepEqual(rolou.at(-1), { left: -50 - 0 - 8, behavior: 'smooth' }, 'passou da borda esquerda: rola para trás');
   chip('resg').dispara('click'); assert.equal(rolou.length, 2, 'o chip já ativo não rola de novo');
+});
+
+test('FILTROS DOM: com o menu aberto as contagens que voltam só trocam o número: os botões são os MESMOS nós (clique e foco não se perdem)', async () => {
+  const c = cena({ segurar: true }); c.rodar();
+  const etapas = c.barra()!.querySelectorAll('button[data-id]').find((b) => b.getAttribute('data-id') === 'etapa')!;
+  etapas.dispara('click');
+  const menu = c.corpo.filhos.find((f) => f.hasAttribute('data-fe-menu'))!; assert.ok(menu, 'abriu');
+  const antes = menu.querySelectorAll('button[data-chave]'); assert.equal(antes.length, 11 + 3 + 6 + 4);
+  assert.ok(antes.every((b) => b.querySelector('i')!.textContent === ''), 'enquanto as contagens não voltam: sem número');
+  const perdido = antes.find((b) => b.getAttribute('data-chave') === 'etapa:Perdido')!; const spans = menu.querySelectorAll('i');
+  // volta uma a uma (as consultas do menu e as dos chips)
+  for (const f of c.soltar.splice(0)) { f(); await new Promise((r) => setImmediate(r)); const agora = menu.querySelectorAll('button[data-chave]'); assert.ok(agora.length === antes.length && agora.every((b, k) => b === antes[k]), 'cada contagem que volta NÃO recria os botões'); }
+  assert.ok(menu.querySelectorAll('i').every((n, k) => n === spans[k]), 'nem os números (nó <i>)');
+  assert.equal(perdido.querySelector('i')!.textContent, '4', 'o número entrou no mesmo botão');
+  assert.equal(menu.parentNode, c.corpo, 'o menu segue aberto, o mesmo');
+  // o clique no botão que já estava na mão ainda vale (o nó não foi trocado debaixo do dedo)
+  perdido.dispara('click'); assert.equal(c.despachos.at(-1)![0], 'fetchFilteredConversations');
+  assert.ok(c.corpo.filhos.every((f) => !f.hasAttribute('data-fe-menu')), 'aplicou e fechou');
+});
+
+test('FILTROS DOM: ao voltar para «Atual» o filtro nativo que um chip ligou é limpo; sem filtro ligado não se mexe em nada', () => {
+  const c = cena(); c.rodar();
+  c.barra()!.querySelectorAll('button[data-id]').find((b) => b.getAttribute('data-id') === 'ag')!.dispara('click');
+  c.despachos.length = 0;
+  vm.runInContext('visualWap = function(){ return false; }', c.ctx); c.rodar();
+  assert.deepEqual(c.despachos.map((d) => d[0]), ['clearConversationFilters'], 'a loja volta ao filtro limpo');
+  assert.equal(c.barra(), null);
+  // com o botão «Limpar filtros» do Chatwoot na tela, é ele que é clicado (refaz a lista)
+  const d = cena({ limpar: true }); d.rodar();
+  d.barra()!.querySelectorAll('button[data-id]').find((b) => b.getAttribute('data-id') === 'resg')!.dispara('click'); d.despachos.length = 0;
+  vm.runInContext('visualWap = function(){ return false; }', d.ctx); d.rodar();
+  assert.equal(d.limpar.clicks, 1); assert.equal(d.despachos.length, 0);
+  // «Tudo» (nada ligado): voltar para «Atual» não dispara nada
+  const e = cena(); e.rodar(); e.despachos.length = 0; vm.runInContext('visualWap = function(){ return false; }', e.ctx); e.rodar();
+  assert.equal(e.despachos.length, 0);
 });
 
 test('FILTROS DOM: fora da aparência (visualWap falso) a fileira sai e nada mais é montado', () => {

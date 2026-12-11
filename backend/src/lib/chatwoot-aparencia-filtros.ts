@@ -19,6 +19,12 @@
  * Cuidados: CSS sem barra invertida e escopado em `html[data-dd-wap][data-dd-wa]`; nenhum innerHTML; o ouvinte de teclado e de clique do documento só existe com o menu aberto.
  */
 import { ETAPAS_VALORES } from './chatwoot-etapas-molde.js';
+import { PAPEIS_DO_TRATAMENTO, type PapelComercial } from './chatwoot-etapas.js';
+
+// Nomes de etapa usados pelos botões: tipados pelo PAPEL da fonte (chatwoot-etapas.ts): se um papel mudar de nome, isto deixa de compilar. As listas de Qualificação e de Consulta (kommo-historico-crm.ts,
+// que puxa a régua inteira) não são importadas aqui: o teste trava a igualdade com `LISTAS_DO_CRM`.
+const etapa = (p: PapelComercial): string => p;
+const J = (v: unknown): string => JSON.stringify(v);
 
 const P = 'html[data-dd-wap][data-dd-wa]';
 const D = `${P}[data-wap-escuro]`;
@@ -68,13 +74,13 @@ export const LOGICA_FILTROS_JS = String.raw`
     { titulo: 'Etapa', campo: 'etapa', valores: FE_ETAPAS },
     { titulo: 'Qualificação', campo: 'qualificacao', valores: ['Quente', 'Morno', 'Frio'] },
     { titulo: 'Consulta', campo: 'situacao_consulta', valores: ['Agendado', 'Confirmado', 'Atendido', 'Não compareceu', 'Remarcado', 'Desmarcado'] },
-    { titulo: 'Tratamento', campo: 'etapa_tratamento', valores: ['Entrada', 'Em tratamento', 'Alta', 'Tratamento cancelado'] }
+    { titulo: 'Tratamento', campo: 'etapa_tratamento', valores: ${J(PAPEIS_DO_TRATAMENTO)} }
   ];
   var FE_CHIPS = [
     { id: 'tudo', nome: 'Tudo' },
-    { id: 'esp', nome: 'Esperando você', q: [['etapa', ['Esperando humano']]], ou: [['labels', ['esperando-humano']]], dica: 'A Sofia passou para a equipe: responda primeiro' },
-    { id: 'ag', nome: 'Agendados', q: [['etapa', ['Agendado', 'Confirmado']]], dica: 'Consulta marcada ou confirmada' },
-    { id: 'resg', nome: 'Resgate', q: [['etapa', ['Resgate']]], dica: 'Pacientes na régua de resgate' },
+    { id: 'esp', nome: 'Esperando você', q: [['etapa', [${J(etapa('Esperando humano'))}]]], ou: [['labels', ['esperando-humano']]], dica: 'A Sofia passou para a equipe: responda primeiro' },
+    { id: 'ag', nome: 'Agendados', q: [['etapa', [${J(etapa('Agendado'))}, ${J(etapa('Confirmado'))}]]], dica: 'Consulta marcada ou confirmada' },
+    { id: 'resg', nome: 'Resgate', q: [['etapa', [${J(etapa('Resgate'))}]]], dica: 'Pacientes na régua de resgate' },
     { id: 'ret', nome: 'Retomar hoje', agora: function(){ return [['retomar_em', [amanhaLocal()], 'is_less_than']]; }, dica: 'Combinou de falar de novo hoje (ou já passou do dia)' },
     { id: 'etapa', nome: 'Etapas', menu: true }
   ];
@@ -147,14 +153,15 @@ export const GLUE_FILTROS_JS = String.raw`
     var agora = Date.now(); if (agora - feMenuEm < 90000) return; feMenuEm = agora;
     LFE.FE_GRUPOS.forEach(function(g){ g.valores.forEach(function(v){ feContar(g.campo + ':' + v, [[g.campo, [v]]], feMenuPintar); }); });
   }
+  // tira o filtro NATIVO do Chatwoot: o botão «Limpar filtros» dele (que também refaz a lista) ou, sem o botão, a ação da loja
+  function feLimparNativo(s){
+    var limpar = document.querySelector('.conversations-list-wrap button[aria-label="Limpar filtros"]');
+    if (limpar) limpar.click(); else s.dispatch('clearConversationFilters');
+  }
   function feAplicar(id, q, ou){
     var s = loja(); if (!s) return;
     feEscolha = id; feFecharMenu();
-    if (!q) {
-      var limpar = document.querySelector('.conversations-list-wrap button[aria-label="Limpar filtros"]');
-      if (limpar) limpar.click(); else s.dispatch('clearConversationFilters');
-      fePintar(); return;
-    }
+    if (!q) { feLimparNativo(s); fePintar(); return; }
     s.dispatch('setConversationFilters', JSON.parse(JSON.stringify(LFE.filtrosDaTela(q, ou))));
     s.dispatch('conversationPage/reset');
     s.dispatch('emptyAllConversations');
@@ -199,18 +206,26 @@ export const GLUE_FILTROS_JS = String.raw`
   }
   function feAoClicar(e){ if (feMenu && !feMenu.contains(e.target) && !(e.target.closest && e.target.closest('[data-fe-barra]'))) feFecharMenu(); }
   function feAoTeclar(e){ if (e.key === 'Escape') feFecharMenu(); }
+  // o menu é desenhado UMA vez; as contagens que voltam (até 24, uma a uma) só trocam o número, a marca de «zero» e o aria-pressed de cada item: nunca recria botão (recriar com o menu aberto perdia o clique e o foco)
   function feMenuPintar(){
     if (!feMenu) return;
-    var scroll = feMenu.scrollTop; while (feMenu.firstChild) feMenu.removeChild(feMenu.firstChild);
-    LFE.FE_GRUPOS.forEach(function(g){
-      feMenu.appendChild(feNo('h4', g.titulo));
-      g.valores.forEach(function(v){
-        var chave = g.campo + ':' + v, n = feConta[chave], b = feNo('button'); b.type = 'button'; b.setAttribute('role', 'menuitem'); b.setAttribute('data-chave', chave);
-        b.setAttribute('aria-pressed', String(feEscolha === chave)); if (n === 0) b.setAttribute('data-zero', '');
-        b.appendChild(feNo('span', v)); b.appendChild(feNo('i', n > 0 ? String(n) : '')); feMenu.appendChild(b);
+    if (!feMenu.firstChild) {
+      LFE.FE_GRUPOS.forEach(function(g){
+        feMenu.appendChild(feNo('h4', g.titulo));
+        g.valores.forEach(function(v){
+          var b = feNo('button'); b.type = 'button'; b.setAttribute('role', 'menuitem'); b.setAttribute('data-chave', g.campo + ':' + v);
+          b.appendChild(feNo('span', v)); b.appendChild(feNo('i', '')); feMenu.appendChild(b);
+        });
       });
-    });
-    feMenu.scrollTop = scroll;
+    }
+    var bs = feMenu.querySelectorAll('button[data-chave]'), i, b2, ch, n, t, ie;
+    for (i = 0; i < bs.length; i++) {
+      b2 = bs[i]; ch = b2.getAttribute('data-chave'); n = feConta[ch]; t = String(feEscolha === ch);
+      if (b2.getAttribute('aria-pressed') !== t) b2.setAttribute('aria-pressed', t);
+      if ((n === 0) !== b2.hasAttribute('data-zero')) { if (n === 0) b2.setAttribute('data-zero', ''); else b2.removeAttribute('data-zero'); }
+      ie = b2.querySelector('i'); t = n > 0 ? String(n) : '';
+      if (ie && ie.textContent !== t) ie.textContent = t;
+    }
   }
   function feAbrirMenu(botao){
     feFecharMenu();
@@ -252,6 +267,8 @@ export const GLUE_FILTROS_JS = String.raw`
     if (Array.isArray(ap) && !ap.length) { feEscolha = 'tudo'; fePintar(); }
   }
   function limparFiltros(){
+    // voltou para «Atual»: o filtro que um chip ligou fica na lista do Chatwoot (sem a fileira ninguém consegue tirar); sai junto
+    if (feEscolha !== 'tudo') { try { var s = loja(); if (s) feLimparNativo(s); } catch (e) {} }
     feFecharMenu(); feTira(feBarra); feBarra = null; feEscolha = 'tudo'; feConta = {}; feContaEm = 0; feMenuEm = 0; fePedindo = 0;
     var bs = document.querySelectorAll('[data-fe-barra]'); for (var i = 0; i < bs.length; i++) feTira(bs[i]);
   }
