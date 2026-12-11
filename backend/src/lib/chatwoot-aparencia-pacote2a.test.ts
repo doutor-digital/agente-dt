@@ -350,9 +350,9 @@ test('LINHA ÚNICA lógica: cabe inteiro → «1»; só sem o rótulo da Sofia �
 
 test('LINHA ÚNICA (CSS): a linha da Sofia sobe sobre a faixa SÓ com a marca da faixa + botão na faixa + passo «confirmar» + sem detalhe aberto; só os botões recebem clique; o rótulo some no «mini»; tudo escopado', () => {
   const regras = CSS_CONSULTA.split('\n');
-  const faixa = regras.find((l) => l.startsWith(`${ESC}:not([data-wap-escuro]) #dd-cs[data-um]:has(.dd-cs-conf):has(+[data-dd-pausar][data-dd-passo-on]:not([data-dd-aberto]) [data-dd-passo="confirmar"]){`))!; assert.ok(faixa, 'regra da faixa');
+  const faixa = regras.find((l) => l.startsWith(`${ESC}:not([data-wap-escuro]):not([data-dd-wa-amplo]) #dd-cs[data-um]:has(.dd-cs-conf):has(+[data-dd-pausar][data-dd-passo-on]:not([data-dd-aberto]):not([data-wap-escondida]) [data-dd-passo="confirmar"]){`))!; assert.ok(faixa, 'regra da faixa');
   assert.ok(faixa.includes('flex-wrap:nowrap') && faixa.includes('height:42px') && faixa.includes('padding-right:var(--dd-um-dir,0px)'), 'uma linha de 42 px; reserva o lado da Sofia');
-  const linha = regras.find((l) => l.startsWith(`${ESC}:not([data-wap-escuro]) #dd-cs[data-um]:has(.dd-cs-conf)+[data-dd-pausar][data-dd-passo-on]:not([data-dd-aberto]):has([data-dd-passo="confirmar"]){`))!; assert.ok(linha, 'regra da linha da Sofia');
+  const linha = regras.find((l) => l.startsWith(`${ESC}:not([data-wap-escuro]):not([data-dd-wa-amplo]) #dd-cs[data-um]:has(.dd-cs-conf)+[data-dd-pausar][data-dd-passo-on]:not([data-dd-aberto]):not([data-wap-escondida]):has([data-dd-passo="confirmar"]){`))!; assert.ok(linha, 'regra da linha da Sofia');
   assert.ok(linha.includes('height:42px') && linha.includes('margin-top:-42px') && linha.includes('background:transparent!important') && linha.includes('border:0!important') && linha.includes('pointer-events:none') && linha.includes('z-index:2'), 'sobe exatamente a altura da faixa (42 px), sem fundo, sem pegar clique');
   assert.ok(regras.some((l) => l.includes('+[data-dd-pausar]') && l.includes(' button{pointer-events:auto}')), 'os botões da Sofia seguem clicáveis');
   assert.ok(regras.some((l) => l.includes('+[data-dd-pausar]') && l.includes('>.dd-bts{margin-inline-start:0;flex-wrap:nowrap}')), 'os botões da direita não quebram linha (a altura de 42 px não estoura)');
@@ -380,7 +380,7 @@ function comLinhaDaSofia(c: ReturnType<typeof cena>, W: number) {
   const pausar = no(c.doc, 'button', '', {}, [], 'Pausar a Sofia'); const bts = no(c.doc, 'div', 'dd-bts', {}, [pausar]);
   const pz = no(c.doc, 'div', '', { 'data-dd-pausar': 'ativa', 'data-dd-passo-on': '1' }, [passo, bts]); wrap.insertBefore(pz, cab.nextSibling);
   let larguraSofia = 260; const leituras = { sofia: 0 };
-  Object.defineProperty(sof, 'rectP', { get: () => { leituras.sofia++; const m = c.doc.querySelector('#dd-cs')!.getAttribute('data-um') === 'mini'; return rect(W - (m ? 150 : larguraSofia), 0, m ? 36 : 150, 24); } });
+  Object.defineProperty(sof, 'rectP', { get: () => { leituras.sofia++; if (c.doc.documentElement.hasAttribute('data-dd-wa-amplo')) return rect(0, 0, 0, 0); const m = c.doc.querySelector('#dd-cs')!.getAttribute('data-um') === 'mini'; return rect(W - (m ? 150 : larguraSofia), 0, m ? 36 : 150, 24); } });
   bts.rectP = rect(W - 100, 0, 92, 24); pz.rectP = rect(0, 0, W, 42);
   const definirLargura = (w: number) => { W = w; pz.rectP = rect(0, 0, w, 42); bts.rectP = rect(w - 100, 0, 92, 24); const f = c.doc.querySelector('#dd-cs'); if (f) f.rectP = rect(0, 0, w, 42); };
   return { wrap, pz, sof, passo, definirLargura, leituras, faixa: () => c.doc.querySelector('#dd-cs')!, prepararFaixa: () => { const f = c.doc.querySelector('#dd-cs')!; f.rectP = rect(0, 0, W, 42); const sit = f.querySelector('.sit')!; sit.rectP = rect(0, 0, 90, 20); f.querySelector('.dd-cs-conf')!.rectP = rect(0, 0, 70, 24); } };
@@ -413,6 +413,19 @@ test('LINHA ÚNICA (cola): no tema escuro não junta (a faixa da consulta não t
   const c = cena({ chat: consultaAmanha() }); const t = comLinhaDaSofia(c, 800); await c.passar(); t.prepararFaixa(); t.definirLargura(800); await c.passar(); assert.equal(t.faixa().getAttribute('data-um'), '1');
   c.doc.documentElement.setAttribute('data-wap-escuro', ''); await c.passar(); assert.equal(t.faixa().getAttribute('data-um'), null, 'tema escuro: duas linhas, como era');
   c.doc.documentElement.removeAttribute('data-wap-escuro'); await c.passar(); assert.equal(t.faixa().getAttribute('data-um'), '1');
+});
+
+// sênior, 11/12: com o «⤢ Ampliar» a linha da Sofia some (display:none); se a faixa fosse refeita ali, a medida dava 0 e, ao sair do Ampliar, a reserva ficava em 0 px (o «Confirmar» caía sob o botão da Sofia)
+test('LINHA ÚNICA (cola): «Ampliar» ligado → faixa refeita → «Ampliar» desligado: mede de novo e reserva o lado da Sofia (nunca 0 px); o mesmo com a linha da Sofia escondida', async () => {
+  const c = cena({ chat: consultaAmanha() }); const t = comLinhaDaSofia(c, 800); await c.passar(); t.prepararFaixa(); t.definirLargura(800); await c.passar(); assert.equal(t.faixa().getAttribute('data-um'), '1');
+  const H = c.doc.documentElement; const bts = t.pz.querySelector('.dd-bts')!; const btsVisivel = bts.rectP;
+  H.setAttribute('data-dd-wa-amplo', ''); bts.rectP = rect(0, 0, 0, 0); await c.passar();
+  assert.equal(t.faixa().getAttribute('data-um'), null, 'Ampliar: sem linha única (a linha da Sofia não aparece)');
+  t.faixa().parentNode!.removeChild(t.faixa()); await c.passar(); t.prepararFaixa(); await c.passar(); // a faixa é refeita no meio do Ampliar (a cada 5 min ou ao redimensionar)
+  assert.equal(t.faixa().getAttribute('data-um'), null, 'faixa refeita no Ampliar: continua sem a marca');
+  H.removeAttribute('data-dd-wa-amplo'); bts.rectP = btsVisivel; await c.passar();
+  assert.equal(t.faixa().getAttribute('data-um'), '1', 'saiu do Ampliar: linha única de novo'); assert.equal(t.faixa().style.getPropertyValue('--dd-um-dir'), '260px', 'com a reserva do lado da Sofia, não 0 px');
+  t.pz.setAttribute('data-wap-escondida', ''); await c.passar(); assert.equal(t.faixa().getAttribute('data-um'), null, 'linha da Sofia escondida: duas linhas'); t.pz.removeAttribute('data-wap-escondida'); await c.passar(); assert.equal(t.faixa().getAttribute('data-um'), '1');
 });
 
 test('LINHA ÚNICA (cola): clicar em «Confirmar» da faixa continua clicando o botão do passo; o clique no painel da Sofia e no «Pausar» não é tocado', async () => {

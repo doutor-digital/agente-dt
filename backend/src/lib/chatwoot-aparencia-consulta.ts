@@ -21,9 +21,10 @@ const ico = (cor: string) => `url("data:image/svg+xml,${encodeURIComponent(`<svg
 
 // A linha única só vale com TUDO isto junto (o CSS confere sozinho, mesmo antes da próxima passada do JS): a marca `data-um` na faixa, o botão «Confirmar» nela e, logo depois dela, a linha da Sofia com o passo «confirmar»,
 // sem pergunta/resultado/erro (`data-dd-passo-on`) e com o detalhe fechado. Faltou qualquer um: as duas linhas de sempre.
-const PC = `${P}:not([data-wap-escuro])`; // só no tema claro: a faixa da consulta não tem cores do tema escuro (texto claro da Sofia sobre fundo branco ficaria ilegível)
-const UM_FAIXA = `${PC} #dd-cs[data-um]:has(.dd-cs-conf):has(+[data-dd-pausar][data-dd-passo-on]:not([data-dd-aberto]) [data-dd-passo="confirmar"])`;
-const UM_LINHA = `${PC} #dd-cs[data-um]:has(.dd-cs-conf)+[data-dd-pausar][data-dd-passo-on]:not([data-dd-aberto]):has([data-dd-passo="confirmar"])`;
+// Também não com o «⤢ Ampliar» (`data-dd-wa-amplo`) nem com a linha da Sofia escondida (`data-wap-escondida`): ali a linha da Sofia não aparece, e a faixa sozinha não pode reservar o lado dela.
+const PC = `${P}:not([data-wap-escuro]):not([data-dd-wa-amplo])`; // só no tema claro: a faixa da consulta não tem cores do tema escuro (texto claro da Sofia sobre fundo branco ficaria ilegível)
+const UM_FAIXA = `${PC} #dd-cs[data-um]:has(.dd-cs-conf):has(+[data-dd-pausar][data-dd-passo-on]:not([data-dd-aberto]):not([data-wap-escondida]) [data-dd-passo="confirmar"])`;
+const UM_LINHA = `${PC} #dd-cs[data-um]:has(.dd-cs-conf)+[data-dd-pausar][data-dd-passo-on]:not([data-dd-aberto]):not([data-wap-escondida]):has([data-dd-passo="confirmar"])`;
 
 export const CSS_CONSULTA = `
 ${P} #dd-cs{flex:0 0 auto;display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;box-sizing:border-box;min-height:42px;padding:6px 16px 6px 46px;border-bottom:1px solid #e9edef;background:#fff ${ico('#54656f')} 18px center/18px no-repeat;color:#3b4a54;font-family:var(--dd-wa-fonte);font-size:13.5px;line-height:18px}
@@ -121,7 +122,9 @@ export const GLUE_CONSULTA_JS = String.raw`
   // nunca em laço, e o que ele grava (data-um na faixa) não reinicia a conta porque a chave é a mesma na passada seguinte. Sem o botão «Confirmar» na faixa, ou com o detalhe da Sofia aberto, pergunta/resultado/erro: desliga.
   function csAjustar(b){
     var pz = document.querySelector('.conversation-details-wrap>[data-dd-pausar]');
-    var ok = !!(b && b.querySelector('.dd-cs-conf') && pz && pz.previousElementSibling === b && pz.hasAttribute('data-dd-passo-on') && !pz.hasAttribute('data-dd-aberto') && pz.querySelector('[data-dd-passo="confirmar"]') && !document.documentElement.hasAttribute('data-wap-escuro'));
+    var ok = !!(b && b.querySelector('.dd-cs-conf') && pz && pz.previousElementSibling === b && pz.hasAttribute('data-dd-passo-on') && !pz.hasAttribute('data-dd-aberto') && pz.querySelector('[data-dd-passo="confirmar"]') && !document.documentElement.hasAttribute('data-wap-escuro')
+      && !document.documentElement.hasAttribute('data-dd-wa-amplo') && !pz.hasAttribute('data-wap-escondida'));
+    // «Ampliar» ou linha da Sofia escondida: ela não tem tamanho, a medida daria 0 e a reserva ficaria em 0 px ao voltar (o «Confirmar» cairia sob o botão da Sofia). Desliga e zera a chave: ao voltar, mede de novo
     if (!ok) { if (b) csUmDesligar(b); csUmChave = ''; return; }
     var larg = csRO && csLarg != null ? csLarg : b.getBoundingClientRect().width, sof = pz.querySelector('button.sofia'), bt = pz.querySelector('.dd-bts');
     var chave = [larg, document.documentElement.getAttribute('data-dd-painel') || '', pz.getAttribute('data-dd-pausar'), sof ? sof.getAttribute('aria-label') : '', bt ? bt.textContent : ''].join('|');
@@ -131,6 +134,7 @@ export const GLUE_CONSULTA_JS = String.raw`
     for (i = 0; i < b.children.length; i++) { f = b.children[i]; if (f !== tx) esq += f.getBoundingClientRect().width + 10; }
     b.setAttribute('data-um', 'mini'); var mini = csDir(pz);
     b.setAttribute('data-um', '1'); var cheio = csDir(pz);
+    if (cheio <= 0) { csUmDesligar(b); return; } // a linha da Sofia sem tamanho (por um motivo que não está acima): nunca reservar 0 px; a chave fica, então não mede a cada passada
     var m = LCS.modoLinha(larg, esq, cheio, mini);
     if (!m) { csUmDesligar(b); return; }
     if (b.getAttribute('data-um') !== m) b.setAttribute('data-um', m);
@@ -157,6 +161,7 @@ export const GLUE_CONSULTA_JS = String.raw`
     }
     if (cab.parentNode) cab.parentNode.insertBefore(banda, cab.nextSibling);
     csUmChave = ''; csLarg = null; if (csRO) { try { csRO.disconnect(); } catch (e) {} csRO = null; }
+    if (csRaf && typeof cancelAnimationFrame === 'function') { try { cancelAnimationFrame(csRaf); } catch (e) {} } csRaf = 0; // o ajuste pendente era da faixa velha
     // a largura mudou (janela, painel do contato): conta de novo. A largura vem do observador (a passada não força o layout) e o ajuste espera o próximo quadro: mudar a altura da faixa dentro do próprio observador dá «ResizeObserver loop»
     if (typeof ResizeObserver === 'function') {
       try {
