@@ -6,12 +6,14 @@
 import { prisma } from './prisma.js';
 import { logger } from './logger.js';
 import { aplicarEtapasDasContas, problemasDoMapa } from './chatwoot-etapas.js';
-import { aplicarConfigs, aplicarDominios, configDaLinha, listasDasCaixas, linhasInertasSemConflito, mesclarComSemente, type LinhaDoBanco } from './chatwoot-unidades.js';
+import { aplicarConfigs, aplicarDominios, caixasSoEquipeCarregadas, configDaLinha, listasDasCaixas, linhasInertasSemConflito, mesclarComSemente, type LinhaDoBanco } from './chatwoot-unidades.js';
 
 const avisados = new Set<string>();
 let carregando: Promise<void> | null = null;
 let ultimoErro: string | null = null;
 let ultimasListas: string | null = null;
+let ultimasSoEquipe: string | null = null;
+let ultimasSoEquipeLista: number[] = [];
 const RELEITURA_MS = 60_000;
 
 /** Relê o banco. Nunca lança: banco fora do ar mantém o que já estava carregado (a semente, no primeiro boot). */
@@ -37,6 +39,17 @@ export async function recarregarConfigChatwoot(): Promise<void> {
       if (assinatura !== ultimasListas) {
         ultimasListas = assinatura;
         logger.info({ caixasComLista: listas }, 'chatwoot-unidades: caixas com lista de automações carregadas');
+      }
+      // as caixas «Sofia só equipe» (a Sofia não responde paciente nelas): no log quando muda (e uma vez no boot), para provar que o servidor já carregou a marca. Só números de caixa.
+      const soEquipe = caixasSoEquipeCarregadas();
+      const assinaturaSoEquipe = JSON.stringify(soEquipe);
+      if (assinaturaSoEquipe !== ultimasSoEquipe) {
+        // a caixa que SAIU do conjunto (a marca desfeita de propósito, ou a linha da unidade descartada por conflito/erro e a semente de volta) devolve a caixa à Sofia: sobe como aviso
+        const saiu = ultimasSoEquipeLista.filter((c) => !soEquipe.includes(c));
+        if (saiu.length) logger.warn({ caixasQueSairam: saiu }, 'chatwoot-unidades: caixa só equipe deixou de estar carregada — a Sofia volta a responder nela (esperado só se a marca foi desfeita)');
+        ultimasSoEquipeLista = soEquipe;
+        ultimasSoEquipe = assinaturaSoEquipe;
+        logger.info({ caixasSoEquipe: soEquipe }, 'chatwoot-unidades: caixas só equipe (Sofia não responde paciente) carregadas');
       }
       // o ENDEREÇO da linha inerte (sem caixa) entra nas origens aceitas; não torna a config válida. Só as inertes SEM conflito: a linha que o próprio sistema
       // descartou acima (prefixo ou caixa repetidos, ou inválida por outro motivo) NÃO vira origem confiável

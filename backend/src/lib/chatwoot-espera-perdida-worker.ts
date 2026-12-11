@@ -7,7 +7,7 @@
  */
 import { logger } from './logger.js';
 import { prisma } from './prisma.js';
-import { caixasDaAutomacao, contaDaUnidade } from './chatwoot-unidades.js';
+import { caixasDaAutomacao, contaDaUnidade, sofiaSoEquipeNaCaixa } from './chatwoot-unidades.js';
 import { contaChatwootDoAmbiente } from '../mcp-remoto/chatwoot.js';
 import { estadoDoReceptor, ID_IA, rodarSofia } from './chatwoot-ia.js';
 import { souOLider } from './chatwoot-sofia-retomada-worker.js';
@@ -53,10 +53,10 @@ export async function marcarEspera(db: BancoDaEspera, m: { slug: string; convers
   });
 }
 
-/** Por unidade, as caixas em que a Sofia atende (`chatwoot-ia`). */
+/** Por unidade, as caixas em que a Sofia atende (`chatwoot-ia`); a caixa «só equipe» não entra (a Sofia não responde paciente nela). */
 export function unidadesDaEspera(): UnidadeDaEspera[] {
   const porSlug = new Map<string, Set<number>>();
-  for (const [caixa, slug] of Object.entries(caixasDaAutomacao(ID_IA))) porSlug.set(slug, (porSlug.get(slug) ?? new Set()).add(Number(caixa)));
+  for (const [caixa, slug] of Object.entries(caixasDaAutomacao(ID_IA))) if (!sofiaSoEquipeNaCaixa(Number(caixa))) porSlug.set(slug, (porSlug.get(slug) ?? new Set()).add(Number(caixa)));
   return [...porSlug].map(([slug, caixas]) => ({ slug, caixas }));
 }
 

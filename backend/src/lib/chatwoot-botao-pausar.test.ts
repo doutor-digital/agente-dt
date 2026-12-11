@@ -404,6 +404,13 @@ test('faixa CINZA por decisão GRAVADA (Kommo, franquia, teto) oferece «Pausar 
     assert.equal(faixa!.getAttribute('data-dd-pausar'), 'calada', motivo);
     assert.deepEqual(botoesDa(faixa!), [], `${motivo}: não há o que pausar`);
   }
+  // caixa «só equipe»: faixa cinza com o texto próprio, sem botão nenhum — nem «Pausar» nem «Devolver», mesmo com uma etiqueta de pausa antiga na conversa
+  for (const pausada of [false, true]) {
+    const faixa = await rodarFaixa(conversaAberta(), { pausada, por: pausada ? 'Maria' : undefined, sofia: true, calada: { motivo: 'so-equipe', ate: null } });
+    assert.equal(faixa!.getAttribute('data-dd-pausar'), 'calada', `pausada=${pausada}`);
+    assert.equal(faixa!.todos().find((n) => n.className === 'dd-tit')!.textContent, 'Neste número a Sofia não responde: a equipe atende.');
+    assert.deepEqual(botoesDa(faixa!), [], `pausada=${pausada}: neste número a Sofia nunca responde, não há o que pausar nem devolver`);
+  }
   // o clique abre a pergunta (não grava) e a pergunta NÃO some por a faixa ser cinza
   const tela = conversaAberta();
   const depois = await rodarFaixa(tela, { pausada: false, sofia: true, calada: { motivo: 'kommo', ate: null, desde } }, (faixa) => {

@@ -41,6 +41,11 @@ export interface CaixaConfig {
    * Só valem na lista os ids de `AUTOMACOES_POR_CAIXA` (as que têm o ponto de entrada ligado à lista); outro id não faz nada (nunca liga sozinho).
    */
   automacoes?: readonly string[] | null;
+  /**
+   * «SOFIA SÓ EQUIPE» (opcional; ausente/false = a caixa é como sempre foi). `true` = a Sofia NÃO responde paciente nesta caixa: não abre o atendimento, não põe `sofia-atendendo`, a rodada cala.
+   * É OUTRA coisa que `automacoes`: a caixa NÃO sai de nenhum mapa (régua, rotinas, vigia, demora, tarefas, avisos, agenda seguem), e a transcrição de áudio e a leitura de foto/PDF na chegada continuam.
+   */
+  soEquipe?: boolean;
 }
 
 /**
@@ -194,6 +199,8 @@ const proprioDaCaixa: Record<number, { numero: string | null; waba: string | nul
 const usuariosCelular: Set<number> = new Set();
 /** caixa → unidade dona (TODAS as caixas, inclusive as de histórico): quem diz de que conta é a caixa. */
 const donoDaCaixa: Record<number, string> = {};
+/** as caixas marcadas «Sofia só equipe» (só as que falam com paciente) */
+const caixasSoEquipe: Set<number> = new Set();
 
 /** caixa → slug da unidade (só caixas que falam com paciente: cloud e evolution). */
 export const CAIXAS_REGUA: Readonly<Record<number, string>> = caixasRegua;
@@ -232,6 +239,7 @@ export function aplicarConfigs(lista: readonly ConfigChatwootUnidade[]): void {
   caixasCloudTodas.clear();
   esvaziar(proprioDaCaixa);
   esvaziar(donoDaCaixa);
+  caixasSoEquipe.clear();
   caixasCloud.clear();
   caixasHistorico.clear();
   usuariosCelular.clear();
@@ -247,6 +255,7 @@ export function aplicarConfigs(lista: readonly ConfigChatwootUnidade[]): void {
         continue;
       }
       caixasTodas[cx.id] = c.slug;
+      if (cx.soEquipe === true) caixasSoEquipe.add(cx.id); // só marca: a caixa segue em TODOS os mapas abaixo (é o que a distingue de `automacoes`)
       if (cx.tipo === 'cloud') caixasCloudTodas.add(cx.id);
       // caixa COM LISTA de automações: fica FORA dos mapas que o resto do sistema lê (régua, rotinas, vigia, demora, tarefas, avisos, disparos, agenda…) — quem precisa
       // dela (a Sofia, o CAPI, a origem) a pede por `caixasDaAutomacao(<id>)`. Sem lista: tudo como sempre.
@@ -307,6 +316,19 @@ export function automacaoNaCaixa(caixa: number, id: string): boolean {
   if (!caixasTodas[caixa]) return false;
   const lista = listaDaCaixa[caixa];
   return !lista || lista.has(id);
+}
+
+/**
+ * A caixa está marcada «Sofia só equipe»? Sim = a Sofia não responde paciente nela (nem pelo timer, nem pela retomada, nem pela espera perdida); o resto da caixa (régua, demora, vigia, transcrição, leitura de
+ * anexo, sugestão ao atendente) segue como é. Caixa desconhecida, de histórico ou sem a marca: não.
+ */
+export function sofiaSoEquipeNaCaixa(caixa: number): boolean {
+  return caixasSoEquipe.has(caixa);
+}
+
+/** As caixas marcadas «Sofia só equipe» que o servidor tem carregadas agora (números, em ordem): é o que o log de «caixas só equipe carregadas» confere. */
+export function caixasSoEquipeCarregadas(): number[] {
+  return [...caixasSoEquipe].sort((a, b) => a - b);
 }
 
 /**
@@ -520,7 +542,7 @@ export type LinhaDoBanco = {
   dadosModelos: unknown;
   unit: { slug: string };
   /** `kapsoPhoneNumberId`/`wabaId`/`prefixoModelos`: colunas novas da caixa (linha lida antes delas existirem vem sem o campo) */
-  caixas: Array<{ caixaId: number; tipo: string; instanciaEvolution: string | null; kapsoPhoneNumberId?: string | null; wabaId?: string | null; prefixoModelos?: string | null; automacoes?: string[] | null }>;
+  caixas: Array<{ caixaId: number; tipo: string; instanciaEvolution: string | null; kapsoPhoneNumberId?: string | null; wabaId?: string | null; prefixoModelos?: string | null; automacoes?: string[] | null; sofiaSoEquipe?: boolean | null }>;
 };
 
 export function configDaLinha(l: LinhaDoBanco): ConfigChatwootUnidade {
@@ -559,6 +581,8 @@ export function configDaLinha(l: LinhaDoBanco): ConfigChatwootUnidade {
       ...(x.automacoes === null || x.automacoes === undefined
         ? {}
         : { automacoes: Array.isArray(x.automacoes) ? [...new Set(x.automacoes.map((a) => String(a).trim()).filter((a) => /^[a-z0-9][a-z0-9-]{1,58}$/.test(a)))] : [] }),
+      // «Sofia só equipe»: só o `true` de verdade entra (a coluna é boolean not null; null/ausente/qualquer outra coisa = a caixa como sempre foi, IDÊNTICA à de antes)
+      ...(x.sofiaSoEquipe === true ? { soEquipe: true as const } : {}),
     })),
   };
 }

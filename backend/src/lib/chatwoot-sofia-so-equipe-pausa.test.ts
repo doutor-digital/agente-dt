@@ -1,0 +1,145 @@
+/**
+ * Caixa «Sofia só equipe» × pausa da IA (chatwoot-pausa.ts): quando a equipe responde, a pausa SEGUE como em qualquer caixa (etiqueta `ia-pausada`, quem/quando, responsável) porque a régua, o rodízio,
+ * o convite ao WhatsApp e a demora leem isso; o que some é só a NOTA privada «IA pausada» / «IA reativada», que diria à equipe que a Sofia parou (ou voltou) numa caixa onde ela nunca responde.
+ * Números de caixa, de conversa, de usuário e de telefone abaixo são inventados.
+ */
+import { test, afterEach, mock } from 'node:test';
+import assert from 'node:assert/strict';
+
+process.env.KOMMO_SUBDOMAIN ??= 'teste';
+process.env.KOMMO_ACCESS_TOKEN ??= 'token-de-teste-123';
+process.env.OPENAI_API_KEY ??= 'sk-teste-1234567890';
+
+const IA = await import('./chatwoot-ia.js');
+const U = await import('./chatwoot-unidades.js');
+const P = await import('./chatwoot-pausa.js');
+import type { PortaDaPausa } from './chatwoot-pausa.js';
+
+const ENV = { CHATWOOT_API_TOKEN: 'tk-do-ambiente', CHATWOOT_CONTA_ID: '1', CHATWOOT_URL: 'https://crm.exemplo.test' } as NodeJS.ProcessEnv;
+const marcar = (soEquipe: boolean) => U.aplicarConfigs([{ ...U.SEMENTE_PARAUAPEBAS, caixas: U.SEMENTE_PARAUAPEBAS.caixas.map((c) => (c.id === 2 && soEquipe ? { ...c, soEquipe: true } : c)) }]);
+
+afterEach(() => {
+  U.aplicarConfigs([U.SEMENTE_PARAUAPEBAS]);
+  IA.esquecerEstadosDaIa();
+});
+
+// ── as peças: pausar / reativar / quem lê o aviso ───────────────────────────────────────────────────────────────
+
+function porta(c: { etiquetas: string[]; atendente: number | null; attrs: Record<string, unknown> }) {
+  const feitos: string[] = [];
+  const atual = { ...c, etiquetas: [...c.etiquetas], attrs: { ...c.attrs } };
+  const p: PortaDaPausa = {
+    conversa: async () => ({ ...atual, etiquetas: [...atual.etiquetas], attrs: { ...atual.attrs } }),
+    etiquetas: async (_id, l) => ((atual.etiquetas = l), void feitos.push('etiquetas')),
+    atribuir: async (_id, u) => ((atual.atendente = u), void feitos.push('atribuir')),
+    atributos: async (_id, a) => ((atual.attrs = a), void feitos.push('atributos')),
+    nota: async (_id, t) => void feitos.push(`nota ${t.slice(0, 12)}`),
+    agora: () => new Date('2026-12-10T18:00:00Z'),
+  };
+  return { p, feitos, atual };
+}
+
+test('pausar sem nota: a etiqueta, quem/quando e o responsável ficam como sempre; só a nota «IA pausada» não é escrita', async () => {
+  const { p, feitos, atual } = porta({ etiquetas: ['quente'], atendente: 4, attrs: { etapa: 'Novo lead' } });
+  assert.equal(await P.pausar(50, { tipo: 'pessoa', id: 6, nome: 'Atendente Inventada' }, p, { semNota: true }), 'pausou');
+  assert.deepEqual(atual.etiquetas, ['quente', P.ETIQUETA_PAUSA]);
+  assert.equal(atual.attrs.ia_pausada_por, 'Atendente Inventada');
+  assert.equal(atual.atendente, 6, 'o responsável continua sendo quem respondeu (a demora avisa por ele)');
+  assert.deepEqual(feitos, ['etiquetas', 'atributos', 'atribuir'], 'nenhuma nota');
+  // sem a opção, a nota continua saindo (as outras caixas ficam como estavam)
+  const outra = porta({ etiquetas: [], atendente: null, attrs: {} });
+  await P.pausar(50, { tipo: 'pessoa', id: 6, nome: 'Atendente Inventada' }, outra.p);
+  assert.ok(outra.feitos.some((f) => f.startsWith('nota ⏸ IA pausada')));
+});
+
+test('reativar sem nota: tira a etiqueta e quem/quando, mas não escreve «IA reativada» (a Sofia nem tinha parado ali)', async () => {
+  const { p, feitos, atual } = porta({ etiquetas: ['quente', P.ETIQUETA_PAUSA], atendente: 6, attrs: { etapa: 'Agendado', ia_pausada_por: 'Atendente Inventada', ia_pausada_em: 'x' } });
+  assert.equal(await P.reativar(50, null, p, { semNota: true }), 'reativou');
+  assert.deepEqual(atual.etiquetas, ['quente']);
+  assert.deepEqual(atual.attrs, { etapa: 'Agendado' });
+  assert.deepEqual(feitos, ['etiquetas', 'atributos'], 'nenhuma nota');
+  const outra = porta({ etiquetas: [P.ETIQUETA_PAUSA], atendente: 6, attrs: {} });
+  await P.reativar(50, null, outra.p);
+  assert.ok(outra.feitos.some((f) => f.startsWith('nota ▶ IA reativ')));
+});
+
+test('opcoesDaPausaDoAviso: só a caixa marcada pede «sem nota»; lê a caixa dos dois formatos de aviso (mensagem e conversa)', () => {
+  marcar(true);
+  assert.deepEqual(P.opcoesDaPausaDoAviso({ conversation: { id: 5, inbox_id: 2 } }), { semNota: true }, 'aviso de mensagem');
+  assert.deepEqual(P.opcoesDaPausaDoAviso({ id: 5, inbox_id: 2 }), { semNota: true }, 'aviso de conversa');
+  assert.deepEqual(P.opcoesDaPausaDoAviso({ conversation: { id: 5, inbox_id: 3 } }), {}, 'a caixa vizinha não herda');
+  assert.deepEqual(P.opcoesDaPausaDoAviso({ conversation: { id: 5 } }), {}, 'sem caixa no aviso');
+  assert.deepEqual(P.opcoesDaPausaDoAviso(null), {});
+  marcar(false);
+  assert.deepEqual(P.opcoesDaPausaDoAviso({ conversation: { id: 5, inbox_id: 2 } }), {}, 'sem a marca nada muda');
+});
+
+// ── o aviso de verdade, pelo handler do Chatwoot ────────────────────────────────────────────────────────────────
+
+/** Um Chatwoot de mentira: a conversa 5 (caixa 2) com o que cada teste pedir; anota as escritas. */
+function chatwootFalso(estado: { labels: string[]; status: string }, escritas: string[]) {
+  return (async (url: string, o: { method?: string; body?: string } = {}) => {
+    const u = new URL(url);
+    const metodo = o.method ?? 'GET';
+    const corpo = (j: unknown) => ({ ok: true, status: 200, text: async () => JSON.stringify(j) }) as Response;
+    if (metodo === 'GET' && /\/conversations\/5$/.test(u.pathname)) return corpo({ id: 5, inbox_id: 2, status: estado.status, labels: estado.labels, meta: { sender: { name: 'Maria', phone_number: '+5594999990000' }, assignee: { id: 4 } }, custom_attributes: {} });
+    if (metodo === 'GET') return corpo({ payload: [] });
+    const b = o.body ? JSON.parse(o.body) : {};
+    if (/\/labels$/.test(u.pathname)) escritas.push(`etiquetas ${(b.labels ?? []).join(',')}`);
+    else if (/\/assignments$/.test(u.pathname)) escritas.push(`atribuiu ${b.assignee_id}`);
+    else if (/\/custom_attributes$/.test(u.pathname)) escritas.push('atributos');
+    else if (/\/messages$/.test(u.pathname) && b.private) escritas.push(`nota ${String(b.content).slice(0, 14)}`);
+    else escritas.push(`${metodo} ${u.pathname}`);
+    return corpo({ id: 1 });
+  }) as unknown as typeof fetch;
+}
+
+async function dispararAviso(corpo: Record<string, unknown>, estado: { labels: string[]; status: string }) {
+  const salvo = { ...process.env };
+  Object.assign(process.env, ENV);
+  const escritas: string[] = [];
+  const f = mock.method(globalThis, 'fetch', chatwootFalso(estado, escritas) as never);
+  try {
+    const res = { json: () => undefined, status: () => ({ json: () => undefined }) } as never;
+    IA.eventoChatwootHandler({ query: { k: IA.chaveDoEvento(ENV.CHATWOOT_API_TOKEN!) }, body: { account: { id: 1 }, ...corpo } } as never, res);
+    // espera o trabalho em segundo plano acabar (nenhuma escrita nova por alguns ciclos)
+    let ultima = -1;
+    for (let i = 0; i < 200 && ultima !== escritas.length; i++) {
+      ultima = escritas.length;
+      await new Promise((r) => setTimeout(r, 15));
+    }
+  } finally {
+    f.mock.restore();
+    for (const k of Object.keys(ENV)) if (k in salvo) process.env[k] = salvo[k]; else delete process.env[k];
+  }
+  return escritas;
+}
+
+const RESPOSTA_DA_EQUIPE = { event: 'message_created', message_type: 'outgoing', private: false, content: 'Oi Maria, posso ajudar?', conversation: { id: 5, inbox_id: 2 }, sender: { id: 31, type: 'user', name: 'Atendente Inventada' }, content_attributes: {} };
+const RESOLVEU = { event: 'conversation_updated', status: 'resolved', id: 5, inbox_id: 2, labels: [P.ETIQUETA_PAUSA], changed_attributes: [{ status: { previous_value: 'open', current_value: 'resolved' } }] };
+
+test('handler: a equipe responde na caixa MARCADA → pausa e responsável como sempre, SEM a nota «IA pausada»; na caixa sem a marca a nota sai', async () => {
+  marcar(true);
+  const marcada = await dispararAviso(RESPOSTA_DA_EQUIPE, { labels: [], status: 'open' });
+  assert.ok(marcada.includes(`etiquetas ${P.ETIQUETA_PAUSA}`), `a etiqueta de pausa fica (a régua e o rodízio leem): ${marcada.join(' | ')}`);
+  assert.ok(marcada.includes('atribuiu 31'), 'o responsável é quem respondeu');
+  assert.ok(marcada.includes('atributos'));
+  assert.deepEqual(marcada.filter((e) => e.startsWith('nota')), [], 'nenhuma nota «IA pausada» para a equipe ler');
+
+  IA.esquecerEstadosDaIa();
+  marcar(false);
+  const normal = await dispararAviso(RESPOSTA_DA_EQUIPE, { labels: [], status: 'open' });
+  assert.ok(normal.some((e) => e.startsWith('nota ⏸ IA pausada')), `sem a marca a nota continua saindo: ${normal.join(' | ')}`);
+});
+
+test('handler: a conversa é resolvida na caixa MARCADA → a pausa cai, SEM a nota «IA reativada» (dizia que a Sofia voltou); na caixa sem a marca a nota sai', async () => {
+  marcar(true);
+  const marcada = await dispararAviso(RESOLVEU, { labels: [P.ETIQUETA_PAUSA], status: 'resolved' });
+  assert.ok(marcada.includes('etiquetas '), `a etiqueta de pausa saiu: ${marcada.join(' | ')}`);
+  assert.deepEqual(marcada.filter((e) => e.startsWith('nota')), [], 'nenhuma nota «IA reativada»');
+
+  IA.esquecerEstadosDaIa();
+  marcar(false);
+  const normal = await dispararAviso(RESOLVEU, { labels: [P.ETIQUETA_PAUSA], status: 'resolved' });
+  assert.ok(normal.some((e) => e.startsWith('nota ▶ IA reativ')), `sem a marca a nota continua saindo: ${normal.join(' | ')}`);
+});

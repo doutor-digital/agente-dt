@@ -15,7 +15,7 @@
  */
 import { logger } from './logger.js';
 import { chamar, type ContextoChatwoot, type SessaoDoChatwoot } from '../mcp-remoto/chatwoot.js';
-import { caixasDaAutomacao, ehUsuarioCelular } from './chatwoot-unidades.js';
+import { caixasDaAutomacao, ehUsuarioCelular, sofiaSoEquipeNaCaixa } from './chatwoot-unidades.js';
 import { ehMensagemDeEspera } from './crm-demora/marca.js';
 
 export const ETIQUETA_PAUSA = 'ia-pausada';
@@ -38,6 +38,21 @@ const numero = (v: unknown): number | null => {
   const n = Number(v);
   return Number.isInteger(n) && n > 0 ? n : null;
 };
+
+export interface OpcoesDaPausa {
+  /**
+   * Sem as notas privadas «IA pausada» / «IA reativada». É o que a caixa «Sofia só equipe» pede: ali a Sofia nunca responde, e a nota diria à equipe que ela parou (ou voltou) quando não há o que parar nem o que voltar.
+   * SÓ a nota some. A etiqueta `ia-pausada`, os atributos de quem/quando e a atribuição ficam como em qualquer caixa, porque OUTRAS automações leem isso: a régua não manda rotina a quem a equipe assumiu
+   * (`pausadaPelaEquipe`, chatwoot-regua.ts), o rodízio e o convite ao WhatsApp pulam conversa pausada, e a demora avisa o nome de quem é o responsável (`meta.assignee`).
+   */
+  semNota?: boolean;
+}
+
+/** O aviso do Chatwoot (mensagem da equipe ou conversa resolvida) é de uma caixa «Sofia só equipe»? Então a pausa/volta dele não escreve nota (`OpcoesDaPausa.semNota`). */
+export function opcoesDaPausaDoAviso(corpo: any): OpcoesDaPausa {
+  const caixa = numero(corpo?.conversation?.inbox_id ?? corpo?.inbox?.id ?? corpo?.inbox_id);
+  return caixa !== null && sofiaSoEquipeNaCaixa(caixa) ? { semNota: true } : {};
+}
 
 /** `message_created` de saída feita por gente (Chatwoot ou celular), pública, numa caixa do mapa → pausa; senão null. */
 // o pausar/reativar acompanha a SOFIA: vale nas caixas em que ela atende (`chatwoot-ia`), e nas outras nem se pausa o que ela nunca falou
@@ -153,7 +168,7 @@ const quemFoi = (a: AutorDaPausa) => (a.tipo === 'celular' ? 'respondeu pelo cel
  * Pausa a IA na conversa. Já pausada: só garante que a conversa fica com quem respondeu (se foi uma pessoa). Devolve o que fez.
  * Ordem: etiqueta primeiro (é ela que cala a Sofia), depois atributos, atribuição e nota — se algo depois falhar, a IA já está calada.
  */
-export async function pausar(conversa: number, autor: AutorDaPausa, p: PortaDaPausa): Promise<'pausou' | 'ja-pausada'> {
+export async function pausar(conversa: number, autor: AutorDaPausa, p: PortaDaPausa, o: OpcoesDaPausa = {}): Promise<'pausou' | 'ja-pausada'> {
   const c = await p.conversa(conversa);
   const jaPausada = c.etiquetas.includes(ETIQUETA_PAUSA);
   if (!jaPausada) {
@@ -164,7 +179,7 @@ export async function pausar(conversa: number, autor: AutorDaPausa, p: PortaDaPa
     );
   }
   if (autor.tipo === 'pessoa' && c.atendente !== autor.id) await p.atribuir(conversa, autor.id);
-  if (!jaPausada) await p.nota(conversa, `${NOTA_PAUSA} — ${quemFoi(autor)}. A Sofia não responde aqui até alguém reativar ou a conversa ser resolvida.`);
+  if (!jaPausada && !o.semNota) await p.nota(conversa, `${NOTA_PAUSA} — ${quemFoi(autor)}. A Sofia não responde aqui até alguém reativar ou a conversa ser resolvida.`);
   return jaPausada ? 'ja-pausada' : 'pausou';
 }
 
@@ -175,9 +190,9 @@ const reativando = new Map<number, Promise<unknown>>();
  * Tira a pausa. `quem` = nome de quem reativou (painel) ou null (conversa resolvida).
  * Uma de cada vez por conversa: a segunda chamada simultânea espera a primeira, relê a conversa, vê que não está mais pausada e não repete a nota.
  */
-export async function reativar(conversa: number, quem: string | null, p: PortaDaPausa): Promise<'reativou' | 'nao-estava-pausada'> {
+export async function reativar(conversa: number, quem: string | null, p: PortaDaPausa, o: OpcoesDaPausa = {}): Promise<'reativou' | 'nao-estava-pausada'> {
   const antes = reativando.get(conversa) ?? Promise.resolve();
-  const minha = antes.catch(() => undefined).then(() => reativarAgora(conversa, quem, p));
+  const minha = antes.catch(() => undefined).then(() => reativarAgora(conversa, quem, p, o));
   reativando.set(conversa, minha);
   try {
     return await minha;
@@ -186,12 +201,13 @@ export async function reativar(conversa: number, quem: string | null, p: PortaDa
   }
 }
 
-async function reativarAgora(conversa: number, quem: string | null, p: PortaDaPausa): Promise<'reativou' | 'nao-estava-pausada'> {
+async function reativarAgora(conversa: number, quem: string | null, p: PortaDaPausa, o: OpcoesDaPausa): Promise<'reativou' | 'nao-estava-pausada'> {
   const c = await p.conversa(conversa);
   if (!c.etiquetas.includes(ETIQUETA_PAUSA)) return 'nao-estava-pausada';
   await p.etiquetas(conversa, c.etiquetas.filter((e) => e !== ETIQUETA_PAUSA));
   const { ia_pausada_por: _por, ia_pausada_em: _em, ...resto } = c.attrs;
   await p.atributos(conversa, resto).catch(() => undefined);
+  if (o.semNota) return 'reativou';
   await p.nota(conversa, quem ? `${NOTA_REATIVADA} por ${quem}.` : `${NOTA_REATIVADA}: a conversa foi resolvida.`);
   return 'reativou';
 }

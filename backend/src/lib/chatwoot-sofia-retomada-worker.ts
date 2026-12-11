@@ -5,7 +5,7 @@
 import { logger } from './logger.js';
 import { prisma } from './prisma.js';
 import { estadoDaAutomacao } from './automacoes-estado.js';
-import { caixasDaAutomacao, contaDaUnidade } from './chatwoot-unidades.js';
+import { caixasDaAutomacao, contaDaUnidade, sofiaSoEquipeNaCaixa } from './chatwoot-unidades.js';
 import { contaChatwootDoAmbiente } from '../mcp-remoto/chatwoot.js';
 import { estadoDoReceptor, ID_IA, rodarSofia } from './chatwoot-ia.js';
 import { DONO, estadoDosWorkers, quemLidera } from './worker-lease.js';
@@ -73,13 +73,14 @@ export async function souOLider(): Promise<boolean> {
 /** A chave desta unidade (catálogo): desligada por padrão. */
 export const estadoDaRetomada = (slug: string, env: NodeJS.ProcessEnv = process.env) => estadoDaAutomacao(slug, ID_RETOMADA, env.CHATWOOT_SOFIA_RETOMADA_SLUGS);
 
-/** Por unidade, as caixas em que a Sofia atende E que listam a retomada (caixa com lista de automações sem ela fica de fora). */
+/** Por unidade, as caixas em que a Sofia atende E que listam a retomada (caixa com lista de automações sem ela fica de fora; caixa «só equipe» também: a Sofia não responde paciente nela). */
 export function unidadesDaRetomada(): UnidadeDaRetomada[] {
   const daSofia = caixasDaAutomacao(ID_IA);
   const daRetomada = caixasDaAutomacao(ID_RETOMADA);
   const porSlug = new Map<string, Set<number>>();
   for (const [caixa, slug] of Object.entries(daRetomada)) {
     if (daSofia[Number(caixa)] !== slug) continue;
+    if (sofiaSoEquipeNaCaixa(Number(caixa))) continue;
     porSlug.set(slug, (porSlug.get(slug) ?? new Set()).add(Number(caixa)));
   }
   return [...porSlug].map(([slug, caixas]) => ({ slug, caixas }));

@@ -455,6 +455,7 @@ async function conversaDaAtendente(req: Request, res: Response, idBruto: unknown
   let slug: string;
   let lida: ConversaLida;
   let bruta: unknown;
+  let caixa: number | null = null;
   const leitura = leituraComLogin(a.c, a.sessao);
   try {
     const lido = await leitura.conversa(conversa);
@@ -467,13 +468,14 @@ async function conversaDaAtendente(req: Request, res: Response, idBruto: unknown
     slug = daCaixa;
     lida = lido.lida;
     bruta = lido.bruta;
+    caixa = lido.caixa;
   } catch (e) {
     const status = (e as { status?: number })?.status;
     res.status(status === 401 || status === 403 || status === 404 ? 404 : 502).json({ error: 'não consegui abrir esta conversa' });
     return null;
   }
   // `lida` e `bruta` vêm da MESMA leitura que achou a caixa: o estado da pausa e o «a Sofia responde aqui?» não leem a conversa de novo
-  return { a, conversa, slug, lida, bruta, porta: portaDaPausaDoChatwoot(a.c, a.sessao) };
+  return { a, conversa, slug, lida, bruta, caixa, porta: portaDaPausaDoChatwoot(a.c, a.sessao) };
 }
 
 /** A Sofia (IA do CRM) está LIGADA para esta unidade? O botão «Pausar Sofia» da conversa só aparece com ela (o painel ignora o campo). «Só no papel» NÃO conta: ela não responde, então pausar não faz sentido (e reatribuiria a conversa à toa). */
@@ -507,7 +509,7 @@ export async function assistentePausaEstadoHandler(req: Request, res: Response):
     // a Sofia responderia este paciente AGORA? As mesmas peças da produção (chatwoot-sofia-responde.ts); a faixa verde só vale com `calada: null`
     const unit = await prisma.unit.findUnique({ where: { slug: r.slug } });
     // 1º as regras vivas (as mesmas funções da Sofia); se nenhuma cala, a decisão gravada (Kommo, franquia, teto) que ainda vale: a Sofia não respondeu nem passou pelo Kommo depois dela
-    const calada = porQueASofiaFicaCalada(unit, r.lida) ?? (await calouPelaUltimaDecisao(r));
+    const calada = porQueASofiaFicaCalada(unit, r.lida, new Date(), r.caixa) ?? (await calouPelaUltimaDecisao(r));
     res.json({ ...estadoDaPausa(c), resolvida: c.status === 'resolved', gestora: gestoraDaConta(r.a), sofia: sofiaDoCrmAtiva(r.slug), calada });
   } catch (e) {
     logger.warn({ err: String(e), conversa: r.conversa }, 'assistente: estado da pausa falhou');

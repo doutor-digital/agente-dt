@@ -60,6 +60,7 @@ globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
 const { assistentePausaEstadoHandler, assistentePausaAcaoHandler } = await import('./assistente.controller.js');
 const { prisma } = await import('../lib/prisma.js');
 const { _semearParaTeste, _esquecerOBancoParaTeste } = await import('../lib/automacoes-estado.js');
+const { aplicarConfigs, SEMENTE_PARAUAPEBAS } = await import('../lib/chatwoot-unidades.js');
 
 const unitOriginal = (prisma as any).unit.findUnique;
 const eventoOriginal = (prisma as any).sofiaEvento.findMany;
@@ -157,6 +158,30 @@ for (const [nome, c, u, motivo] of [
     }
   });
 }
+
+test('GET: caixa marcada «Sofia só equipe» → calada.motivo = so-equipe (sem a marca a faixa diria «A Sofia está respondendo»); a caixa vizinha sem a marca segue com calada: null', async () => {
+  try {
+    // a conversa é da caixa 2 (inbox_id 2); a marca só vale nela
+    aplicarConfigs([{ ...SEMENTE_PARAUAPEBAS, caixas: SEMENTE_PARAUAPEBAS.caixas.map((x) => (x.id === 2 ? { ...x, soEquipe: true } : x)) }]);
+    preparar(conversa());
+    const r = resp();
+    await assistentePausaEstadoHandler(req({ query: { conversa: '31' } }), asRes(r));
+    assert.equal(r.codigo, 200);
+    assert.equal(r.corpo.sofia, true);
+    assert.equal(r.corpo.calada?.motivo, 'so-equipe');
+    assert.equal(r.corpo.calada.desde, undefined, 'regra viva: não é decisão gravada (sem «Pausar a Sofia»)');
+    assert.equal(consultasDeDecisao, 0, 'a marca decide sozinha: nem lê o banco de decisões');
+    // sem a marca, a MESMA conversa volta ao normal
+    aplicarConfigs([SEMENTE_PARAUAPEBAS]);
+    preparar(conversa());
+    const s = resp();
+    await assistentePausaEstadoHandler(req({ query: { conversa: '31' } }), asRes(s));
+    assert.equal(s.corpo.calada, null);
+  } finally {
+    aplicarConfigs([SEMENTE_PARAUAPEBAS]);
+    terminar();
+  }
+});
 
 test('GET: conversa pausada à mão (ia-pausada) NÃO é «calada»: a faixa laranja cuida; com tratamento junto, o motivo que sobra aparece', async () => {
   preparar(conversa({ labels: ['ia-pausada'], attrs: { ia_pausada_por: 'Maria', ia_pausada_em: '2026-12-04T17:32:00.000Z' } }));
