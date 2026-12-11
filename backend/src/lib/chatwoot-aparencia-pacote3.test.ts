@@ -68,7 +68,7 @@ test('GUIA lógica: o que a etapa exige, o que falta, o POST único (campos + o 
 
 type LORG = {
   PER: Array<[string, string]>; faixa(p: string, de: string, ate: string, agora: number): Date[] | null; rotPer(p: string, de: string, ate: string, agora: number): string; ramos(a: unknown): Array<Array<{ attribute_key: string }>>; montar(ap: unknown, extras: unknown[], padrao?: unknown[]): Array<{ attribute_key: string; query_operator: string | null }>;
-  condPer(f: Date[] | null, agora: number): Array<Record<string, unknown>>; paraApi(l: unknown[]): Array<{ values: unknown; query_operator: string | null }>;
+  condPer(f: Date[] | null, agora: number, tz?: string): Array<Record<string, unknown>>; paraApi(l: unknown[]): Array<{ values: unknown; query_operator: string | null; timezone?: string }>;
   filtrarRelatorio(t: unknown[], f: Date[] | null, fora: number[]): Array<{ id: number }>; relatorioTexto(c: unknown[], ctx: unknown): string; iso(d: Date): string; dia(n: number, b: Date | null, agora: number): Date;
 };
 test('ORGANIZAR lógica: as 7 opções de período, as condições de data e o corpo da API com values SEMPRE em lista', () => {
@@ -79,9 +79,10 @@ test('ORGANIZAR lógica: as 7 opções de período, as condições de data e o c
   const sem = L.faixa('7d', '', '', AGORA)!; assert.equal(L.iso(sem[0]!), '2026-12-05');
   assert.equal(L.iso(L.faixa('1m', '', '', AGORA)![0]!), '2026-11-11'); assert.equal(L.iso(L.faixa('3m', '', '', AGORA)![0]!), '2026-09-11'); assert.equal(L.iso(L.faixa('1a', '', '', AGORA)![0]!), '2025-12-11');
   assert.equal(L.rotPer('esc', '2026-11-01', '2026-11-15', AGORA), '01/11 a 15/11'); assert.equal(L.rotPer('7d', '', '', AGORA), 'Última semana'); assert.equal(L.rotPer('qualquer', '', '', AGORA), '');
-  // até hoje: só «depois de» (não corta quem chegou à noite); até antes de hoje: também «antes de»
-  const c1 = L.condPer(hoje, AGORA); assert.equal(c1.length, 1); assert.equal(c1[0]!.filter_operator, 'is_greater_than'); assert.equal(c1[0]!.values, '2026-12-10');
-  const esc = L.condPer(L.faixa('esc', '2026-11-01', '2026-11-15', AGORA), AGORA); assert.equal(esc.length, 2); assert.equal(esc[1]!.filter_operator, 'is_less_than'); assert.equal(esc[1]!.values, '2026-11-16');
+  // até hoje: só «depois de»; até antes de hoje: também «antes de». Toda condição de data leva «timezone»: COM ele o servidor compara a meia-noite local («depois do dia 10» = a partir da meia-noite do dia 11),
+  // SEM ele compararia o dia em UTC e sumiria quem chegou das 21h às 23h59 de São Paulo (date_filter_helper.rb do 4.19.1)
+  const c1 = L.condPer(hoje, AGORA, 'America/Sao_Paulo'); assert.equal(c1.length, 1); assert.equal(c1[0]!.filter_operator, 'is_greater_than'); assert.equal(c1[0]!.values, '2026-12-10'); assert.equal(c1[0]!.timezone, 'America/Sao_Paulo');
+  const esc = L.condPer(L.faixa('esc', '2026-11-01', '2026-11-15', AGORA), AGORA, 'America/Sao_Paulo'); assert.equal(esc.length, 2); assert.equal(esc[1]!.filter_operator, 'is_less_than'); assert.equal(esc[1]!.values, '2026-11-16'); assert.equal(esc[1]!.timezone, 'America/Sao_Paulo');
   assert.deepEqual(L.condPer(null, AGORA), []);
   const ex = [{ attribute_key: 'created_at', filter_operator: 'is_greater_than', values: '2026-12-04' }];
   assert.deepEqual(L.ramos([{ attribute_key: 'etapa' }, { attribute_key: 'created_at' }]).map((r) => r.map((x) => x.attribute_key)), [['etapa']], 'a data de antes sai');
@@ -1021,3 +1022,142 @@ test('DIA DE SÃO PAULO — «Hoje» e o Copiar usam o dia de São Paulo (UTC-3)
   assert.deepEqual(L.filtrarRelatorio([dentro, amanha, cedo], h, []).map((x) => x.id), [1], '22h de 11/12 em São Paulo conta em «Hoje»; 00h30 de 12/12 e 23h30 de 10/12 não');
 });
 
+
+// ══════════ 4) consertos da reprovação do sênior (fuso do Período, status da lista, teto do «Copiar lista», guia) ══════════
+type LORG2 = LORG & {
+  statusDe(v: unknown): string; padraoDe(st: string): Array<{ values: Array<{ id: string }> }>; soAbertas(l: unknown[], st?: string): boolean; soEscopo(l: unknown[], e: unknown[], st?: string): boolean; fuso(): string;
+  condPer(f: Date[] | null, agora: number, tz?: string): Array<Record<string, unknown>>; paraApi(l: unknown[]): Array<Record<string, unknown>>;
+  lerPaginas(b: (p: number) => Promise<unknown>, max: number): Promise<{ tudo: unknown[]; total: number; cortado: boolean }>;
+};
+
+test('FUSO — toda condição de created_at leva «timezone» (sem ele o servidor compara o dia em UTC e some quem chegou das 21h às 23h59 de São Paulo); paraApi não o perde; o mesmo valor do filtro nativo', () => {
+  const L = pura<LORG2>(LOGICA_ORGANIZAR_JS);
+  const f = L.faixa('esc', '2026-11-01', '2026-11-15', AGORA);
+  const duas = L.condPer(f, AGORA, 'America/Sao_Paulo'); assert.equal(duas.length, 2);
+  assert.deepEqual(duas.map((x) => x.timezone), ['America/Sao_Paulo', 'America/Sao_Paulo'], 'as duas pontas levam o fuso');
+  assert.deepEqual(duas.map((x) => x.attribute_key), ['created_at', 'created_at']);
+  const hoje = L.condPer(L.faixa('hoje', '', '', AGORA), AGORA, 'America/Sao_Paulo'); assert.equal(hoje.length, 1); assert.equal(hoje[0]!.timezone, 'America/Sao_Paulo');
+  const api = L.paraApi([...duas, { attribute_key: 'etapa', filter_operator: 'equal_to', values: 'Agendado' }]);
+  assert.deepEqual(api.slice(0, 2).map((x) => x.timezone), ['America/Sao_Paulo', 'America/Sao_Paulo'], 'o fuso chega até o corpo da API');
+  assert.equal('timezone' in api[2]!, false, 'só a data leva fuso (o nativo também não põe nas outras)');
+  // sem o 3º argumento vale o fuso do navegador, como o filterQueryGenerator do Chatwoot (Intl...timeZone); sem Intl, São Paulo
+  assert.equal(L.condPer(f, AGORA)[0]!.timezone, Intl.DateTimeFormat().resolvedOptions().timeZone); assert.equal(L.fuso(), Intl.DateTimeFormat().resolvedOptions().timeZone);
+  assert.equal(new Function('Intl', `return (function(){${LOGICA_ORGANIZAR_JS}})().fuso()`)(undefined), 'America/Sao_Paulo');
+});
+
+test('FUSO — a busca da página 1, o filtro guardado na loja (que o Chatwoot usa da página 2 em diante) e o Copiar levam o MESMO fuso', async () => {
+  const c = cena({ api: async () => ({ payload: [], meta: { all_count: 0 } }) }); paraOrganizar(c); await c.passar(); await escolher(c, 2);
+  const guardado = c.T.despachos.find((d) => d.a === 'setConversationFilters')!.p as Array<{ attribute_key: string; timezone?: string }>;
+  const api = (buscas(c)[0]!.p as { queryData: { payload: Array<{ attribute_key: string; timezone?: string }> } }).queryData.payload;
+  const fusos = (l: Array<{ attribute_key: string; timezone?: string }>) => l.filter((x) => x.attribute_key === 'created_at').map((x) => x.timezone);
+  const NAVEGADOR = Intl.DateTimeFormat().resolvedOptions().timeZone; // o do navegador, como o nativo (o teste não depende do fuso desta máquina)
+  assert.deepEqual(fusos(api), [NAVEGADOR], 'página 1: a busca leva o fuso'); assert.deepEqual(fusos(guardado), fusos(api), 'o filtro guardado leva o mesmo (o Chatwoot o reaproveita na página 2)');
+  assert.deepEqual(fusos(api).concat(fusos(guardado)).filter((x, i, a) => a.indexOf(x) === i).length, 1, 'um fuso só');
+  botao(c.doc, 'dd-org-cp').click(); await esperar(12);
+  const post = c.T.chamadas.find((x) => x.m === 'POST')!.b as { payload: Array<{ attribute_key: string; timezone?: string }> }; assert.deepEqual(fusos(post.payload), [NAVEGADOR], 'o Copiar também');
+});
+
+test('STATUS — o Período respeita o status da lista (Resolvidas, Todas…) e o «Copiar lista» também; sem status na loja continua «aberta»', async () => {
+  const L = pura<LORG2>(LOGICA_ORGANIZAR_JS);
+  assert.deepEqual(['open', 'resolved', 'pending', 'snoozed', 'all', '', undefined, 'xx'].map((v) => L.statusDe(v)), ['open', 'resolved', 'pending', 'snoozed', 'all', 'open', 'open', 'open']);
+  assert.equal(L.padraoDe('resolved')[0]!.values[0]!.id, 'resolved'); assert.equal(L.padraoDe('xx')[0]!.values[0]!.id, 'open');
+  const st = (v: string) => [{ attribute_key: 'status', values: [{ id: v }] }];
+  assert.equal(L.soAbertas(st('resolved'), 'resolved'), true, 'só o status da tela = lista sem filtro'); assert.equal(L.soAbertas(st('open'), 'resolved'), false, 'aberta numa tela de resolvidas NÃO é a lista limpa'); assert.equal(L.soAbertas(st('open')), true, 'sem 2º argumento, «open»');
+  assert.equal(L.soEscopo(st('resolved'), [], 'resolved'), true);
+  for (const [status, esperado] of [['resolved', 'resolved'], ['all', 'all'], [undefined, 'open'], ['open', 'open']] as const) {
+    const a = montarOrg([]); (a.rota as Record<string, unknown>).status = status; await a.c.passar(); await escolher(a.c, 1);
+    const api = (buscas(a.c)[0]!.p as { queryData: { payload: Array<{ attribute_key: string; values: unknown[] }> } }).queryData.payload;
+    assert.deepEqual(api[0], { attribute_key: 'status', filter_operator: 'equal_to', values: [esperado], query_operator: 'AND', attribute_model: 'standard' }, `lista «${status}»: a busca do Período leva o status ${esperado}`);
+    assert.equal(api.filter((x) => x.attribute_key === 'status').length, 1, 'um status só');
+    const tela = a.c.T.despachos.find((d) => d.a === 'setConversationFilters')!.p as Array<{ attribute_key: string; values: Array<{ id: string }> }>; assert.equal(tela[0]!.values[0]!.id, esperado, 'e o filtro guardado também');
+  }
+  // trocar o período mantém o status; «Qualquer data» numa lista de resolvidas limpa (era só o status da tela)
+  const r = montarOrg([]); (r.rota as Record<string, unknown>).status = 'resolved'; await r.c.passar(); await escolher(r.c, 1); await escolher(r.c, 2); for (let i = 0; i < 4; i++) { await r.c.passar(); await r.c.timers(); }
+  assert.equal(buscas(r.c).length, 2); const p2 = (buscas(r.c)[1]!.p as { queryData: { payload: Array<{ attribute_key: string; values: unknown[] }> } }).queryData.payload; assert.deepEqual(p2.filter((x) => x.attribute_key === 'status').map((x) => x.values), [['resolved']]);
+  r.c.T.despachos.length = 0; await escolher(r.c, 0); assert.equal(r.o.barra.querySelector('[data-id="tudo"]')!.clicks, 1, '«Qualquer data» volta à lista sem filtro (o «Tudo» limpa), não deixa um filtro de status solto'); assert.ok(!acoes(r.c).includes('setConversationFilters'));
+  // o Copiar: com e sem Período, sem filtro nenhum na lista
+  for (const [status, per] of [['resolved', 0], ['resolved', 1], ['all', 0], [undefined, 0]] as const) {
+    const a = montarOrg([]); (a.rota as Record<string, unknown>).status = status; await a.c.passar(); if (per) await escolher(a.c, per); a.c.T.chamadas.length = 0; botao(a.c.doc, 'dd-org-cp').click(); await esperar(12);
+    const corpo = a.c.T.chamadas.find((x) => x.m === 'POST')!.b as { payload: Array<{ attribute_key: string; values: unknown[] }> }; const esperado = status ?? 'open';
+    assert.deepEqual(corpo.payload.filter((x) => x.attribute_key === 'status').map((x) => x.values), [[esperado]], `Copiar em «${status}» com período=${per}: o mesmo status da lista`);
+    assert.match(a.c.T.copiado[0]!, per ? /^\*Conversas · hoje/ : status === 'resolved' ? /^\*Conversas resolvidas/ : status === 'all' ? /^\*Conversas\*/ : /^\*Conversas abertas/);
+  }
+});
+
+test('TETO DO COPIAR — acima de 1.000 conversas o texto diz «N de TOTAL» e a tela avisa; abaixo do teto nada muda', async () => {
+  const L = pura<LORG2>(LOGICA_ORGANIZAR_JS);
+  const por25 = (p: number, total: number) => Promise.resolve({ payload: Array.from({ length: Math.max(0, Math.min(25, total - (p - 1) * 25)) }, (_, i) => ({ id: (p - 1) * 25 + i + 1 })), meta: { all_count: total } });
+  const grande = await L.lerPaginas((p) => por25(p, 1340), 40); assert.equal(grande.tudo.length, 1000); assert.equal(grande.total, 1340); assert.equal(grande.cortado, true);
+  const justo = await L.lerPaginas((p) => por25(p, 1000), 40); assert.equal(justo.tudo.length, 1000); assert.equal(justo.cortado, false, '1.000 de 1.000 está completo');
+  const pouco = await L.lerPaginas((p) => por25(p, 60), 40); assert.deepEqual([pouco.tudo.length, pouco.cortado], [60, false]);
+  const semTotal = await L.lerPaginas((p) => Promise.resolve({ payload: Array.from({ length: p < 3 ? 20 : p === 3 ? 7 : 0 }, (_, i) => ({ id: p * 100 + i })), meta: {} }), 40); assert.deepEqual([semTotal.tudo.length, semTotal.cortado], [47, false], 'sem total na resposta só a página vazia encerra (antes parava na 1ª; página curta não prova o fim)');
+  const semFim = await L.lerPaginas((p) => Promise.resolve({ payload: Array.from({ length: 25 }, (_, i) => ({ id: p * 100 + i })), meta: {} }), 40); assert.deepEqual([semFim.tudo.length, semFim.cortado, semFim.total], [1000, true, 0]);
+  const cs = [{ id: 1, meta: { sender: { name: 'Ana Teste' } }, custom_attributes: {} }];
+  const txt = L.relatorioTexto(cs, { nome: 'Conversas', aba: '', faixa: null, per: 'qualquer', rotulo: '', cortado: true, lidas: 1000, total: 1340 });
+  assert.match(txt, /⚠ Lista incompleta: só 1000 de 1340 conversas foram lidas\./); assert.match(txt, /Escolha um período menor/);
+  assert.match(L.relatorioTexto(cs, { nome: 'Conversas', aba: '', faixa: null, per: 'qualquer', rotulo: '', cortado: true, lidas: 1000, total: 0 }), /só 1000 conversas foram lidas \(o total não veio\)/);
+  assert.doesNotMatch(L.relatorioTexto(cs, { nome: 'Conversas', aba: '', faixa: null, per: 'qualquer', rotulo: '', cortado: false, lidas: 1, total: 1 }), /incompleta/);
+  // na cola: 1.340 conversas, 25 por página
+  const c = cena({ api: async (m, cam) => { const p = /filter\?page=(\d+)/.exec(cam); if (m === 'POST' && p) { const n = Number(p[1]); return { payload: Array.from({ length: Math.max(0, Math.min(25, 1340 - (n - 1) * 25)) }, (_, i) => conv((n - 1) * 25 + i + 1, 'Pessoa ' + ((n - 1) * 25 + i + 1), 1, 'Novo lead')), meta: { all_count: 1340 } }; } return {}; } });
+  paraOrganizar(c); await c.passar(); botao(c.doc, 'dd-org-cp').click(); await esperar(300);
+  assert.equal(c.T.chamadas.filter((x) => x.m === 'POST').length, 40, 'parou nas 40 páginas'); assert.equal(c.T.copiado.length, 1);
+  assert.match(c.T.copiado[0]!, /^\*Conversas abertas\*\n1000 conversas\n⚠ Lista incompleta: só 1000 de 1340 conversas foram lidas\./);
+  const aviso = c.doc.querySelector('#dd-org-toast')!.textContent; assert.match(aviso, /INCOMPLETA: só 1000 de 1340/); assert.doesNotMatch(aviso, /^Copiado: /);
+  assert.ok(c.T.timers.some((t) => t.ms === 8000), 'o aviso de lista incompleta fica mais tempo na tela');
+  // abaixo do teto: o aviso de sempre
+  const d = cena({ api: async () => ({ payload: [conv(1, 'Ana Teste', 1, 'Novo lead')], meta: { all_count: 1 } }) }); paraOrganizar(d); await d.passar(); botao(d.doc, 'dd-org-cp').click(); await esperar(12);
+  assert.equal(d.doc.querySelector('#dd-org-toast')!.textContent, 'Copiado: 1 conversa. É só colar no grupo.'); assert.doesNotMatch(d.T.copiado[0]!, /incompleta/);
+});
+
+test('GUIA — a Origem NÃO é obrigatória em «Novo lead» (o chatwoot-origem preenche sozinho): vira opcional e a pílula fica «pronto»', async () => {
+  const L = pura<LGU>(LOGICA_GUIA_JS);
+  assert.deepEqual(plain(L.GUIA['Novo lead']!.campos), [['origem', true]]);
+  const d = L.dadosGuia('Novo lead', null, () => '', () => true); assert.equal(d.total, 0, 'nada obrigatório'); assert.equal(d.falta, 0); assert.equal(L.pilula(d.falta), 'pronto');
+  const c = cena({ chat: chatBase({ etapa: 'Novo lead' }) }); (c.T.chat as { meta: { sender: { custom_attributes: Record<string, unknown> } } }).meta.sender.custom_attributes = {}; paraOGuia(c); await c.passar(); await esperar(); await c.passar();
+  assert.equal(c.doc.querySelector('#dd-gu .pill b')!.textContent, '✓', 'sem número laranja: nada falta'); assert.match(pilula(c.doc).textContent, /Novo lead · pronto/);
+  pilula(c.doc).click(); await c.passar(); assert.equal(campoDoGuia(c.doc, 'origem')!.querySelector('label em')!.textContent, 'opcional');
+});
+
+test('GUIA — «Veio» (Compareceu) avisa que também libera as mensagens de pós-consulta ao paciente; as outras etapas não ganham esse aviso', async () => {
+  const L = pura<LGU>(LOGICA_GUIA_JS);
+  assert.match(L.autoDaEtapa('Compareceu', () => true), /^Ao mudar, a situação da consulta vira «Atendido» sozinha\. Atenção: isso também libera as mensagens de pós-consulta ao paciente\.$/);
+  assert.doesNotMatch(L.autoDaEtapa('Confirmado', () => true), /pós-consulta/); assert.doesNotMatch(L.autoDaEtapa('Agendado', () => true), /pós-consulta/);
+  assert.equal(L.autoDaEtapa('Compareceu', () => false), '', 'sem a opção «Atendido» no CRM não há o que avisar');
+  const c = cena({ chat: chatBase({ etapa: 'Confirmado', attrs: { data_consulta: '2026-12-15', hora_consulta: '14:30' } }) }); paraOGuia(c); await c.passar(); await esperar(); await c.passar();
+  pilula(c.doc).click(); await c.passar(); c.doc.querySelector('#dd-gu .ir2')!.click(); await c.passar();
+  assert.equal(c.doc.querySelector('#dd-gu .et')!.textContent, 'Compareceu'); assert.match(c.doc.querySelector('#dd-gu .auto')!.textContent, /libera as mensagens de pós-consulta ao paciente/, 'o cartão do «Próximo: Veio» diz a consequência ANTES do botão «Mudar»');
+});
+
+test('GUIA — texto só com espaço NÃO é preenchido (nem na trava, nem na gravação); 0 e «Não» continuam valendo; o Desfazer fala em 8 s como a barra do modo', async () => {
+  const L = pura<LGU & { cheio(v: unknown): boolean; semValor(v: unknown): boolean }>(LOGICA_GUIA_JS);
+  assert.deepEqual(['', '   ', '\t \n', null, undefined, false].map((v) => L.cheio(v)), [false, false, false, false, false, false]); assert.deepEqual(['x', ' x ', 0, true, '0'].map((v) => L.cheio(v)), [true, true, true, true, true]);
+  assert.deepEqual(['', '  ', null, undefined].map((v) => L.semValor(v)), [true, true, true, true]); assert.deepEqual(['x', 0, false].map((v) => L.semValor(v)), [false, false, false]);
+  assert.deepEqual(L.faltaPara('Fechou', (k) => (k === 'programa' ? '   ' : 1), () => true), ['programa'], 'a trava não aceita o espaço');
+  const c = cena({ chat: chatBase({ etapa: 'Confirmado', attrs: { data_consulta: '2026-12-15', hora_consulta: '14:30', valor_fechado: 100 } }) }); await abrirTrava(c, 'Fechou');
+  assert.equal(c.doc.querySelector('#dd-gu .ir')!.disabled, true); const p = entrada(c.doc, 'programa'); p.focus(); p.value = '   '; p.dispara('input'); assert.equal(c.doc.querySelector('#dd-gu .ir')!.disabled, true, 'só espaço: continua travado');
+  p.value = '  Coluna  '; p.dispara('input'); assert.equal(c.doc.querySelector('#dd-gu .ir')!.disabled, false); c.doc.querySelector('#dd-gu .ir')!.click(); await esperar();
+  assert.equal(c.T.gravou[0]!.mud.programa, 'Coluna', 'grava sem os espaços das pontas');
+  const d = cena({ chat: chatBase({ etapa: 'Agendado' }) }); paraOGuia(d); await d.passar(); await esperar(); await d.passar(); pilula(d.doc).click(); await d.passar();
+  const q = entrada(d.doc, 'quem_agendou'); q.value = '    '; q.dispara('change'); await esperar(); assert.equal(d.T.gravou.length, 0, 'só espaço não vira gravação');
+  assert.ok(!/por 5 s/.test(logicaGuiaJs()) && /por 8 s/.test(logicaGuiaJs()), 'o comentário do Desfazer diz 8 s');
+});
+
+test('GUIA — o botão «Mudar» NÃO fica preso em «Mudando…» se já havia gravação no ar ou se a gravação da etapa quebra', async () => {
+  const mk = async () => { const c = cena({ chat: chatBase({ etapa: 'Agendado', attrs: { data_consulta: '2026-12-15' } }) }); await abrirTrava(c, 'Confirmado'); const h = entrada(c.doc, 'hora_consulta'); h.focus(); h.value = '14:30'; h.dispara('input'); return c; };
+  const c = await mk(); const ir = c.doc.querySelector('#dd-gu .ir')!; assert.equal(ir.disabled, false);
+  c.rodar('salvando = true'); ir.click(); await esperar(); // outra gravação entrou no ar depois de o botão ser desenhado
+  assert.equal(c.T.gravou.length, 0, 'nada gravou por cima da que está no ar'); assert.equal(c.doc.querySelector('#dd-gu .ir')!.textContent, 'Mudar para Confirmado', 'o texto não trocou para «Mudando…»'); assert.equal(c.doc.querySelector('#dd-gu .ir')!.disabled, true, 'e o botão espera a gravação');
+  c.rodar('salvando = false'); await c.passar(); await c.passar(); assert.equal(c.doc.querySelector('#dd-gu .ir')!.disabled, false, 'acabou a gravação: o botão volta a ligar'); assert.equal(c.doc.querySelector('#dd-gu .ir')!.textContent, 'Mudar para Confirmado');
+  // a gravação da etapa que REJEITA (e não só devolve falso): o cartão volta com o aviso e o botão
+  const d = await mk(); d.rodar('gravarAtributos = function(){ return Promise.reject(new Error("x")); }'); d.doc.querySelector('#dd-gu .ir')!.click(); await esperar(8);
+  assert.match(d.doc.querySelector('#dd-gu .msg')!.textContent, /Não deu para mudar a etapa agora/); assert.equal(d.doc.querySelector('#dd-gu .ir')!.textContent, 'Mudar para Confirmado', 'o botão voltou ao normal');
+});
+
+test('STATUS — trocar o status da lista com o Período ligado: o Chatwoot limpa e busca de novo; o Período volta com o status NOVO (nunca fica com o antigo)', async () => {
+  const a = montarOrg([]); await a.c.passar(); await escolher(a.c, 1);
+  const st = (n: number) => ((buscas(a.c)[n]!.p as { queryData: { payload: Array<{ attribute_key: string; values: unknown[] }> } }).queryData.payload.filter((x) => x.attribute_key === 'status').map((x) => x.values));
+  assert.deepEqual(st(0), [['open']]);
+  a.c.rodar('orgAplicando = 0'); (a.rota as Record<string, unknown>).status = 'resolved'; a.define([]); a.c.T.despachos.length = 0; // a pessoa escolheu «Resolvidas»: o nativo zerou o filtro
+  for (let i = 0; i < 4; i++) { await a.c.passar(); await a.c.timers(); }
+  assert.equal(buscas(a.c).length, 1, 'uma busca nova'); assert.deepEqual(st(0), [['resolved']], 'com o status novo');
+});

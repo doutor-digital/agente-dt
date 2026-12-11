@@ -5,7 +5,7 @@
  * o que fazer na etapa, os campos da etapa e o botão «Próximo: …». Fecha com o «–», com a pílula de novo ou com Esc. Trocar de conversa fecha o cartão (nunca se grava no paciente errado).
  *
  * GRAVA DE VERDADE, só com o clique/escolha da pessoa, pelo caminho do modo (`gravarAtributos`: lê a conversa, junta, POST `custom_attributes`; o contato, só a «Origem», GET + PUT mesclando).
- * Cada gravação oferece «Desfazer» por 5 s (a mesma barra única do modo: nunca há duas). Nada grava sozinho.
+ * Cada gravação oferece «Desfazer» por 8 s (a mesma barra única do modo: nunca há duas). Nada grava sozinho.
  *
  * TRAVA: no menu «Etapa», escolher uma etapa que exige campos (Agendou, Confirmou, Pós-consulta, Fechou, Frio) com campo GRAVADO faltando não passa: o cartão abre pedindo o que falta e o botão
  * «Mudar para …» só liga com tudo preenchido. Aí os campos e a etapa (e a situação da consulta que a etapa marca sozinha, só se o CRM tem essa opção) vão num POST SÓ: data solta não dispara a régua.
@@ -117,7 +117,7 @@ ${P} ${G} .tr i{transition:none}
  */
 export const LOGICA_GUIA_JS = String.raw`
   var GUIA = {
-    'Novo lead': { faz: 'Chegou agora. A Sofia dá as boas-vindas sozinha: acompanhe.', campos: [['origem', false]], prox: ['Sofia qualifica', 'quando a Sofia começar a conversar'] },
+    'Novo lead': { faz: 'Chegou agora. A Sofia dá as boas-vindas sozinha: acompanhe.', campos: [['origem', true]], prox: ['Sofia qualifica', 'quando a Sofia começar a conversar'] },
     'Sofia qualifica': { faz: 'A Sofia está conversando. Acompanhe e só entre se ela chamar a equipe.', campos: [['qualificacao', false]], prox: ['Agendado', 'quando o paciente marcar a avaliação'] },
     'Esperando humano': { faz: 'O paciente espera alguém de vocês. Responda agora e ofereça os horários.', campos: [['qualificacao', false]], prox: ['Agendado', 'quando o paciente marcar a avaliação'] },
     Agendado: { faz: 'Avaliação marcada. Com a data e a hora certas, os lembretes saem sozinhos.', campos: [['data_consulta', false], ['hora_consulta', false], ['categoria_consulta', false], ['quem_agendou', false], ['pagamento_antecipado', true]], prox: ['Confirmado', 'quando o paciente confirmar que vem'] },
@@ -133,11 +133,12 @@ export const LOGICA_GUIA_JS = String.raw`
   var AUTOV = {
     Agendado: { k: 'situacao_consulta', v: 'Agendado', txt: 'a situação da consulta vira «Agendado»' },
     Confirmado: { k: 'situacao_consulta', v: 'Confirmado', txt: 'a situação da consulta vira «Confirmado»' },
-    Compareceu: { k: 'situacao_consulta', v: 'Atendido', txt: 'a situação da consulta vira «Atendido»' }
+    Compareceu: { k: 'situacao_consulta', v: 'Atendido', txt: 'a situação da consulta vira «Atendido»', aviso: 'Atenção: isso também libera as mensagens de pós-consulta ao paciente.' }
   };
   var ONDE = { origem: 'p' };
   var NOME = { origem: 'Origem', qualificacao: 'Qualificação', data_consulta: 'Data da consulta', hora_consulta: 'Hora da consulta', categoria_consulta: 'Categoria', quem_agendou: 'Quem agendou', pagamento_antecipado: 'Pagou o sinal', motivo_nao_fechamento: 'Motivo de não fechar', retomar_em: 'Voltar a falar em', motivo_espera: 'Motivo da espera', valor_fechado: 'Valor fechado', programa: 'Programa', ligacoes: 'Ligações feitas', motivo_nao_agendamento: 'Motivo' };
-  function cheio(v){ return v !== undefined && v !== null && v !== '' && v !== false; }
+  // «preenchido» (✓, barra e trava): texto só com espaço NÃO conta, false («Não») também não (a trava pede um dado), 0 conta. Para saber se há um VALOR a gravar (false é valor) é semValor
+  function cheio(v){ return v !== undefined && v !== null && v !== false && (typeof v !== 'string' || v.trim() !== ''); }
   function mostraV(v){
     if (v === true) return 'Sim'; if (v === false) return 'Não';
     var s = String(v), d = /^(\d{4})-(\d{2})-(\d{2})/.exec(s); return d ? d[3] + '/' + d[2] + '/' + d[1] : s;
@@ -157,7 +158,7 @@ export const LOGICA_GUIA_JS = String.raw`
   // o dia de um valor gravado: «2026-12-05» ou o instante que o Chatwoot grava («2026-12-05T03:00:00.000Z») → «2026-12-05»; senão ''
   function dataDe(v){ var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(v == null ? '' : v)); return m ? m[0] : ''; }
   // nulo, indefinido e vazio são «sem valor»; false (o «Não» de um Sim/Não) é um valor
-  function semValor(v){ return v === undefined || v === null || v === ''; }
+  function semValor(v){ return v === undefined || v === null || (typeof v === 'string' && v.trim() === ''); }
   function guiaDa(etapa){ return GUIA[etapa] || GUIA['Novo lead']; }
   // a hora vira campo de hora só quando o valor gravado já é HH:MM (ou está vazio): «9h» ou «9h30» ficam num campo de texto, com o valor como está (nada se perde)
   function tipoDoCampo(k, def, valor){ if (k === 'hora_consulta') return valor && !/^\d{2}:\d{2}$/.test(String(valor)) ? 'text' : 'hora'; return (def && def.attribute_display_type) || 'text'; }
@@ -182,7 +183,7 @@ export const LOGICA_GUIA_JS = String.raw`
   }
   function autoDaEtapa(novo, valido){
     var a = AUTOV[novo]; if (!a || !valido(a.k, a.v)) return '';
-    return 'Ao mudar, ' + a.txt + ' sozinha.';
+    return 'Ao mudar, ' + a.txt + ' sozinha.' + (a.aviso ? ' ' + a.aviso : '');
   }
   function textoFalta(rotuloDaEtapa, nomes){ return 'Para mudar para ' + rotuloDaEtapa + ' falta' + (nomes.length > 1 ? 'm' : '') + ': ' + nomes.join(', ') + '.'; }
   function pilula(falta){ return falta ? 'falta' + (falta > 1 ? 'm' : '') + ' ' + falta : 'pronto'; }
@@ -239,7 +240,7 @@ export const GLUE_GUIA_JS = String.raw`
   function guEu(){ var s = loja(), u = s && s.getters && s.getters.getCurrentUser; return String((u && (u.available_name || u.name)) || '').trim(); }
   function guIsoDia(n){ var d = new Date(); d.setDate(d.getDate() + n); var m = d.getMonth() + 1, dd = d.getDate(); return d.getFullYear() + '-' + (m < 10 ? '0' : '') + m + '-' + (dd < 10 ? '0' : '') + dd; }
 
-  // ── gravação: a conversa pelo caminho do modo; o contato (só a Origem) no mesmo molde: lê, junta, grava, e oferece Desfazer por 5 s ──
+  // ── gravação: a conversa pelo caminho do modo; o contato (só a Origem) no mesmo molde: lê, junta, grava, e oferece Desfazer por 8 s ──
   function guGravarContato(c, k, v){
     var cid = c && c.meta && c.meta.sender && c.meta.sender.id;
     if (!cid || salvando) return Promise.resolve(false);
@@ -354,11 +355,13 @@ export const GLUE_GUIA_JS = String.raw`
   function guMudarEtapa(c){
     var novo = guAlvo; if (!novo || salvando) return;
     var mud = LGU.mudancaDaEtapa(novo, function(k){ return guValor(c, k); }, function(k){ return guReal(c, k); }, guTem, guValido);
-    gravarAtributos(c, mud, 'Etapa:', guRotulo(novo)).then(function(ok){
+    var fim = function(ok){
+      if (guParou) return;
       if (ok) { delete guSim[c.id]; guAlvo = null; guMsg = ''; guAberto = false; }
       else guMsg = 'Não deu para mudar a etapa agora. Tente de novo.';
-      guAssin = ''; guDesenhar(true); // quem clicou em «Mudar» espera o resultado: aqui o cartão refaz
-    });
+      guAssin = ''; guDesenhar(true); // quem clicou em «Mudar» espera o resultado: aqui o cartão refaz (e o botão volta, sem ficar em «Mudando…»)
+    };
+    gravarAtributos(c, mud, 'Etapa:', guRotulo(novo)).then(fim, function(){ fim(false); });
   }
   function guCancelarTrava(c){ if (c) delete guSim[c.id]; guAlvo = null; guMsg = ''; guAberto = guVolta; guVolta = false; guAssin = ''; guDesenhar(true); }
 
@@ -404,12 +407,12 @@ export const GLUE_GUIA_JS = String.raw`
       i.addEventListener('change', function(){
         // sem tecla antes = seletor nativo: grava depois de meio segundo (qualquer tecla ou sair do campo antes disso assume); digitando, só ao sair
         if (dh) { if (!digitando) { if (pend) clearTimeout(pend); pend = setTimeout(function(){ pend = null; gravaDH(); }, 500); } return; }
-        guFoco = ''; var t = String(i.value); guGuardar(c, k, i.type === 'number' ? (t === '' ? '' : Number(t)) : t, false);
+        guFoco = ''; var t = String(i.value); guGuardar(c, k, i.type === 'number' ? (t === '' ? '' : Number(t)) : t.trim(), false);
       });
       i.addEventListener('blur', function(){ if (dh) gravaDH(); });
       // na trava o «Mudar» liga assim que o último campo tem valor bom, sem esperar a pessoa sair dele (só valor completo e válido vira rascunho)
       i.addEventListener('input', function(){
-        if (!guAlvo) return; var t = String(i.value), x = dh ? (tipo === 'date' ? (LGU.dataValida(t) ? t : '') : LGU.horaGravavel(t)) : i.type === 'number' ? (t === '' || isNaN(Number(t)) ? '' : Number(t)) : t;
+        if (!guAlvo) return; var t = String(i.value), x = dh ? (tipo === 'date' ? (LGU.dataValida(t) ? t : '') : LGU.horaGravavel(t)) : i.type === 'number' ? (t === '' || isNaN(Number(t)) ? '' : Number(t)) : t.trim();
         var sm = guSim[c.id] || (guSim[c.id] = {});
         if (x === '' || x === undefined) delete sm[k]; else sm[k] = x; // vazio ou meio digitado: o rascunho antigo sai (nunca gravar um valor que não está na tela)
         guNoLugar(c);
@@ -486,7 +489,7 @@ export const GLUE_GUIA_JS = String.raw`
       var at = LGU.autoDaEtapa(guAlvo, guValido); if (at) card.appendChild(guNo('div', 'auto', at));
       var ac = guNo('div', 'acoes'), cn = guNo('button', 'cancel', 'Cancelar'); cn.type = 'button'; cn.addEventListener('click', function(){ guCancelarTrava(c); });
       var ir = guNo('button', 'ir', 'Mudar para ' + guRotulo(guAlvo)); ir.type = 'button'; ir.disabled = d.falta > 0 || salvando; if (d.falta) ir.title = 'Preencha os campos acima para liberar';
-      ir.addEventListener('click', function(){ if (ir.disabled) return; ir.disabled = true; ir.textContent = 'Mudando…'; guMudarEtapa(c); });
+      ir.addEventListener('click', function(){ if (ir.disabled) return; if (salvando) { guNoLugar(c); return; } ir.disabled = true; ir.textContent = 'Mudando…'; guMudarEtapa(c); }); // gravando outra coisa: não troca o texto (ficaria preso em «Mudando…» sem POST); o botão desliga e a passada seguinte o religa
       ac.appendChild(cn); ac.appendChild(ir); card.appendChild(ac);
     } else if (d.G.prox) {
       if (guValido('etapa', d.G.prox[0])) { // o próximo só aparece se a etapa existe no CRM desta conta (nunca grava uma etapa que não existe)

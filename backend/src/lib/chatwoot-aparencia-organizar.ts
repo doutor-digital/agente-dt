@@ -109,15 +109,24 @@ export const LOGICA_ORGANIZAR_JS = String.raw`
     }
     return out;
   }
-  // sobra só «aberta» (ou nada) depois de tirar o escopo da tela (caixa, etiqueta, time)? Então o filtro é o da própria tela e o certo é limpar
-  function soEscopo(l, escopo){ var r = l.filter(function(c){ return !escopo.some(function(e){ return igual(e, c); }); }); return !r.length || soAbertas(r); }
-  // a lista só com «aberta» é a lista sem filtro nenhum (o que o botão «Tudo» faz): não vale a pena (nem é igual) deixar um filtro de status solto
-  function soAbertas(l){ var v = l.length === 1 && l[0].attribute_key === 'status' ? l[0].values : null; return !!v && JSON.stringify(v).indexOf('open') >= 0; }
-  // o filtro do Chatwoot compara só o DIA (em UTC): o fim só entra quando é antes de hoje, para não cortar quem chegou à noite
-  function condPer(f, agora){
+  // sobra só o status da tela (ou nada) depois de tirar o escopo da tela (caixa, etiqueta, time)? Então o filtro é o da própria tela e o certo é limpar. st = o status que a lista mostra (padrão «open»)
+  function soEscopo(l, escopo, st){ var r = l.filter(function(c){ return !escopo.some(function(e){ return igual(e, c); }); }); return !r.length || soAbertas(r, st); }
+  // a lista só com o status da tela (aberta, resolvida…) é a lista sem filtro nenhum (o que o botão «Tudo» faz): não vale a pena (nem é igual) deixar um filtro de status solto
+  function soAbertas(l, st){ var v = l.length === 1 && l[0].attribute_key === 'status' ? valoresEmLista(l[0].values) : null; return !!v && v.length === 1 && String(v[0]) === (st || 'open'); }
+  // o status que a lista da tela mostra (conversationFilters.status do 4.19.1): só os cinco que o Chatwoot conhece; qualquer outra coisa vale «open»
+  var STATUS = { open: 'Aberta', resolved: 'Resolvida', pending: 'Pendente', snoozed: 'Adiada', all: 'Todas' };
+  function statusDe(v){ var s = String(v == null ? '' : v); return Object.prototype.hasOwnProperty.call(STATUS, s) ? s : 'open'; }
+  // o filtro de partida quando a lista não tem filtro nenhum: o status que a pessoa está vendo (o nativo faz o mesmo ao abrir o filtro avançado)
+  function padraoDe(st){ var k = statusDe(st); return [{ attribute_key: 'status', filter_operator: 'equal_to', values: [{ id: k, name: STATUS[k] }], attribute_model: 'standard' }]; }
+  // o fuso que o filtro nativo manda junto de created_at (filterQueryGenerator.js: o do navegador); sem Intl, São Paulo
+  function fuso(){ try { var z = Intl.DateTimeFormat().resolvedOptions().timeZone; if (z) return String(z); } catch (e) {} return 'America/Sao_Paulo'; }
+  // COM «timezone» o servidor compara a meia-noite LOCAL (date_filter_helper.rb): «depois do dia X» vira «a partir da meia-noite de X+1» e «antes do dia Y» vira «antes da meia-noite de Y».
+  // Sem ele compararia o dia em UTC e sumiria quem chegou das 21h às 23h59 de São Paulo. O fuso é o mesmo que o filtro nativo põe (é ele que monta a página 2 em diante), então as páginas concordam
+  function condPer(f, agora, tz){
     if (!f) return [];
-    var l = [{ attribute_key: 'created_at', filter_operator: 'is_greater_than', values: iso(dia(-1, f[0], agora)), attribute_model: 'standard', query_operator: 'and' }];
-    if (iso(f[1]) < iso(dia(0, null, agora))) l.push({ attribute_key: 'created_at', filter_operator: 'is_less_than', values: iso(dia(1, f[1], agora)), attribute_model: 'standard', query_operator: 'and' });
+    var z = tz || fuso();
+    var l = [{ attribute_key: 'created_at', filter_operator: 'is_greater_than', values: iso(dia(-1, f[0], agora)), attribute_model: 'standard', timezone: z, query_operator: 'and' }];
+    if (iso(f[1]) < iso(dia(0, null, agora))) l.push({ attribute_key: 'created_at', filter_operator: 'is_less_than', values: iso(dia(1, f[1], agora)), attribute_model: 'standard', timezone: z, query_operator: 'and' });
     return l;
   }
   function valoresEmLista(v){
@@ -126,13 +135,31 @@ export const LOGICA_ORGANIZAR_JS = String.raw`
     if (v === undefined || v === null || v === '') return [];
     return [v];
   }
+  // «timezone» (só nas condições de data) segue até a API: sem ele a data seria comparada em UTC
   function paraApi(l){
     return l.map(function(x, i){
       var o = { attribute_key: x.attribute_key, filter_operator: x.filter_operator, values: valoresEmLista(x.values), query_operator: i === l.length - 1 ? null : String(x.query_operator || 'and').toUpperCase() };
       if (x.attribute_model) o.attribute_model = x.attribute_model;
       if (x.custom_attribute_type) o.custom_attribute_type = x.custom_attribute_type;
+      if (x.timezone) o.timezone = x.timezone;
       return o;
     });
+  }
+  // lê as páginas da consulta de filtro (25 por página) até acabar ou até o teto de páginas (1.000 conversas com 40). buscar(p) devolve uma promessa de { payload, meta: { all_count } }.
+  // Resposta: { tudo, total (0 = o servidor não disse), cortado (parou no teto com conversa sobrando) }. NUNCA corta calado: quem chama escreve «N de TOTAL» no texto e avisa na tela
+  function lerPaginas(buscar, maxPag){
+    var tudo = [], total = 0;
+    function pagina(p){
+      return buscar(p).then(function(r){
+        var lote = r && Array.isArray(r.payload) ? r.payload : []; for (var i = 0; i < lote.length; i++) tudo.push(lote[i]);
+        var t = Number(r && r.meta && r.meta.all_count); if (t > 0) total = t;
+        if (!lote.length) return { tudo: tudo, total: total, cortado: false };
+        if (total && tudo.length >= total) return { tudo: tudo, total: total, cortado: false }; // sem total na resposta só uma página vazia encerra: página «curta» não prova que acabou
+        if (p >= maxPag) return { tudo: tudo, total: total, cortado: true };
+        return pagina(p + 1);
+      });
+    }
+    return pagina(1);
   }
   function ca(c){ return c.custom_attributes || {}; }
   function pessoa(c){ return String((c.meta && c.meta.sender && c.meta.sender.id) || 'c' + c.id); }
@@ -150,6 +177,7 @@ export const LOGICA_ORGANIZAR_JS = String.raw`
     var f = ctx.faixa, aba = ctx.aba || '', L = [];
     L.push('*' + ctx.nome + (aba && aba.indexOf('Todos') !== 0 ? ' · ' + aba.replace(/\s*\d+$/, '').toLowerCase() : '') + (f ? ' · ' + (ctx.per === 'esc' ? '' : ctx.rotulo.toLowerCase() + ' ') + '(' + curta(f[0]) + (iso(f[0]) !== iso(f[1]) ? ' a ' + curta(f[1]) : '') + ')' : '') + '*');
     L.push(cs.length + ' ' + (cs.length === 1 ? 'conversa' : 'conversas'));
+    if (ctx.cortado) L.push('⚠ Lista incompleta: só ' + ctx.lidas + (ctx.total ? ' de ' + ctx.total : '') + ' conversas foram lidas' + (ctx.total ? '' : ' (o total não veio)') + '. Escolha um período menor para ver todas.');
     if (cs.length) {
       var et = {}, i, k; for (i = 0; i < cs.length; i++) { k = String(ca(cs[i]).etapa || 'Novo lead'); et[k] = (et[k] || 0) + 1; }
       var ks = ORDEM.slice(), extra = Object.keys(et); for (i = 0; i < extra.length; i++) if (ks.indexOf(extra[i]) < 0) ks.push(extra[i]);
@@ -165,7 +193,7 @@ export const LOGICA_ORGANIZAR_JS = String.raw`
     }
     return L.join('\n');
   }
-  return { PER: PER, faixa: faixa, rotPer: rotPer, nomeDoPer: nomeDoPer, ramos: ramos, montar: montar, soAbertas: soAbertas, soEscopo: soEscopo, igual: igual, condPer: condPer, paraApi: paraApi, filtrarRelatorio: filtrarRelatorio, relatorioTexto: relatorioTexto, iso: iso, diaSP: diaSP, dia: dia, curta: curta };
+  return { PER: PER, STATUS: STATUS, statusDe: statusDe, padraoDe: padraoDe, fuso: fuso, lerPaginas: lerPaginas, faixa: faixa, rotPer: rotPer, nomeDoPer: nomeDoPer, ramos: ramos, montar: montar, soAbertas: soAbertas, soEscopo: soEscopo, igual: igual, condPer: condPer, paraApi: paraApi, filtrarRelatorio: filtrarRelatorio, relatorioTexto: relatorioTexto, iso: iso, diaSP: diaSP, dia: dia, curta: curta };
 `;
 
 /**
@@ -177,7 +205,11 @@ export const GLUE_ORGANIZAR_JS = String.raw`
   function orgTira(e){ if (e && e.parentNode) e.parentNode.removeChild(e); }
   function orgDatas(){ if (!orgDe) { orgDe = LORG.iso(LORG.dia(-30, null, Date.now())); orgAte = LORG.iso(LORG.dia(0, null, Date.now())); } }
   function orgFaixa(){ orgDatas(); return LORG.faixa(orgPer, orgDe, orgAte, Date.now()); }
-  var ORG_ABERTA = [{ attribute_key: 'status', filter_operator: 'equal_to', values: [{ id: 'open', name: 'Aberta' }], attribute_model: 'standard' }];
+  // o status que a lista da tela mostra («Abertas», «Resolvidas»…): vem de conversationFilters.status da loja (o mesmo que o nativo usa no ChatList.vue); sem ele, a loja guarda o último escolhido; sem nenhum, «open»
+  function orgStatus(){
+    var s = loja(), g = s && s.getters, f = g && g.getChatListFilters, v = f && typeof f === 'object' ? f.status : '';
+    return LORG.statusDe(v || (g && g.getChatStatusFilter) || 'open');
+  }
   // o Chatwoot 4.19.1 entrega o getter V2 em camelCase (attributeKey, filterOperator…): lê o filtro CRU (snake_case, o que a loja guardou) e, na falta dele, o V2 com as chaves trazidas de volta para snake_case
   function orgSnake(o){ var r = {}, k; for (k in o) if (Object.prototype.hasOwnProperty.call(o, k)) r[k.replace(/[A-Z]/g, function(m){ return '_' + m.toLowerCase(); })] = o[k]; return r; }
   function orgAplicados(){
@@ -213,9 +245,9 @@ export const GLUE_ORGANIZAR_JS = String.raw`
   function orgAplicar(){
     var s = loja(); if (!s) return;
     var esc = orgEscopo(), ap = orgAplicados(); if (!ap.length && esc.pasta) ap = esc.pasta; // na pasta a consulta dela é o filtro de partida
-    var l = LORG.montar(ap, esc.conds.concat(LORG.condPer(orgFaixa(), Date.now())), ORG_ABERTA);
+    var l = LORG.montar(ap, esc.conds.concat(LORG.condPer(orgFaixa(), Date.now())), LORG.padraoDe(orgStatus()));
     orgAplicando = Date.now(); orgSeq++; orgSig = esc.sig;
-    if (!l.length || LORG.soEscopo(l, esc.conds.concat(esc.pasta || []))) {
+    if (!l.length || LORG.soEscopo(l, esc.conds.concat(esc.pasta || []), orgStatus())) {
       orgLimparLista(s, esc.pastaQuery); orgPintar(); return;
     }
     s.dispatch('setConversationFilters', JSON.parse(JSON.stringify(l)));
@@ -253,36 +285,29 @@ export const GLUE_ORGANIZAR_JS = String.raw`
     if (!ap.length && esc.pasta) ap = esc.pasta; // na pasta a consulta dela é o filtro de partida
     if (abaTxt.indexOf('Minhas') === 0 && eu) extras.push({ attribute_key: 'assignee_id', filter_operator: 'equal_to', values: [eu] });
     if (abaTxt.indexOf('Não atribu') === 0) extras.push({ attribute_key: 'assignee_id', filter_operator: 'is_not_present', values: [] });
-    var base = LORG.ramos(ap), api = LORG.paraApi(LORG.montar(ap, extras, ORG_ABERTA));
-    if (!api.length) api = [{ attribute_key: 'status', filter_operator: 'equal_to', values: ['open'], query_operator: null }];
-    var tudo = [];
-    function pagina(p){
-      return cwApi('POST', 'conversations/filter?page=' + p, { payload: api }).then(function(r){
-        var lote = r && Array.isArray(r.payload) ? r.payload : []; for (var i = 0; i < lote.length; i++) tudo.push(lote[i]);
-        var total = (r && r.meta && r.meta.all_count) || 0;
-        if (!lote.length || tudo.length >= total || p >= 40) return tudo;
-        return pagina(p + 1);
-      });
-    }
-    return pagina(1).then(function(lista){
-      var cs = LORG.filtrarRelatorio(lista, f, orgTreino());
-      var nome = orgChipAtivo() || (base.length || per.length ? 'Conversas' : 'Conversas abertas');
-      return { txt: LORG.relatorioTexto(cs, { nome: nome, aba: abaTxt, faixa: f, per: orgPer, rotulo: LORG.rotPer(orgPer, orgDe, orgAte, Date.now()) }), n: cs.length };
+    var st = orgStatus(), base = LORG.ramos(ap), api = LORG.paraApi(LORG.montar(ap, extras, LORG.padraoDe(st)));
+    if (!api.length) api = LORG.paraApi(LORG.padraoDe(st)); // lista sem filtro nenhum: o status que a pessoa está vendo (resolvidas continuam resolvidas)
+    // até 40 páginas de 25 (1.000 conversas); se passar disso o relatório diz «N de TOTAL» e a tela avisa (nunca corta calado)
+    return LORG.lerPaginas(function(p){ return cwApi('POST', 'conversations/filter?page=' + p, { payload: api }); }, 40).then(function(lida){
+      var cs = LORG.filtrarRelatorio(lida.tudo, f, orgTreino());
+      var nome = orgChipAtivo() || (base.length || per.length ? 'Conversas' : st === 'open' ? 'Conversas abertas' : st === 'all' ? 'Conversas' : 'Conversas ' + (LORG.STATUS[st] || '').toLowerCase() + 's');
+      return { txt: LORG.relatorioTexto(cs, { nome: nome, aba: abaTxt, faixa: f, per: orgPer, rotulo: LORG.rotPer(orgPer, orgDe, orgAte, Date.now()), cortado: lida.cortado, lidas: lida.tudo.length, total: lida.total }), n: cs.length, cortado: lida.cortado, lidas: lida.tudo.length, total: lida.total };
     });
   }
-  function orgToast(alvo, t){
+  function orgToast(alvo, t, ms){
     if (orgToastT) clearTimeout(orgToastT); orgTira(orgToastEl);
     orgToastEl = orgNo('div', '', t); orgToastEl.id = 'dd-org-toast'; orgToastEl.setAttribute('role', 'status'); document.body.appendChild(orgToastEl);
     var r = alvo.getBoundingClientRect(), h = orgToastEl.offsetHeight || 0, w = orgToastEl.offsetWidth || 0, vh = window.innerHeight || 768, vw = window.innerWidth || 1024;
     orgToastEl.style.top = Math.round(r.bottom + 8 + h > vh - 8 ? r.top - 8 - h : r.bottom + 8) + 'px';
     orgToastEl.style.left = Math.round(Math.max(8, Math.min(r.left + r.width / 2 - w / 2, vw - w - 8))) + 'px';
-    orgToastT = setTimeout(function(){ orgTira(orgToastEl); orgToastEl = null; }, 2600);
+    orgToastT = setTimeout(function(){ orgTira(orgToastEl); orgToastEl = null; }, ms || 2600);
   }
   function orgCopiar(b){
     if (b.getAttribute('aria-busy') === 'true') return; b.setAttribute('aria-busy', 'true');
     orgRelatorio().then(function(r){
       return navigator.clipboard.writeText(r.txt).then(function(){
-        b.className += ' ok'; orgToast(b, 'Copiado: ' + r.n + ' ' + (r.n === 1 ? 'conversa' : 'conversas') + '. É só colar no grupo.');
+        b.className += ' ok';
+        orgToast(b, r.cortado ? 'Copiado, mas a lista está INCOMPLETA: só ' + r.lidas + (r.total ? ' de ' + r.total : '') + ' conversas foram lidas. Escolha um período menor.' : 'Copiado: ' + r.n + ' ' + (r.n === 1 ? 'conversa' : 'conversas') + '. É só colar no grupo.', r.cortado ? 8000 : 2600);
         setTimeout(function(){ b.className = String(b.className).replace(/\s*\bok\b/, ''); }, 2000);
       });
     }).then(function(){ b.removeAttribute('aria-busy'); }, function(){ orgToast(b, 'Não deu para copiar agora. Tente de novo.'); b.removeAttribute('aria-busy'); });
