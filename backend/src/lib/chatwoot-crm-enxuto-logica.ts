@@ -85,6 +85,12 @@ export const LOGICA_CRM_ENXUTO_JS = String.raw`(function(){
     var m = /^\s*(\d{1,2})\s*(?::|h)\s*(\d{2})?/.exec(String(h || '')); if (!m) return '';
     var hh = String(Number(m[1])); return m[2] && m[2] !== '00' ? hh + 'h' + m[2] : hh + 'h';
   }
+  // «9h», «9h30», «14H30», «09:30» e «9:30» → «09:30» (HH:MM, 24 h); incompleto («14:», «14:3») ou texto que não é hora → ''
+  function horaNormal(h){
+    var m = /^\s*(\d{1,2})\s*(?:(:)\s*(\d{2})|[hH]\s*(\d{2})?)\s*$/.exec(String(h || '')); if (!m) return '';
+    var hh = Number(m[1]), mm = m[3] || m[4] || '00'; if (hh > 23 || Number(mm) > 59) return '';
+    return (hh < 10 ? '0' : '') + hh + ':' + mm;
+  }
   function diaDaSemana(iso){ var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso); return m ? DIAS[new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getDay()] + ' ' + m[3] + '/' + m[2] : ''; }
   // «seg 07/12 às 19h»: da data_consulta (+hora_consulta) ou, sem ela, da proxima_sessao (+hora_sessao). Sem data, null (nada aparece)
   function consultaDe(attrs){
@@ -127,7 +133,7 @@ export const LOGICA_CRM_ENXUTO_JS = String.raw`(function(){
   }
 
   return { notaAutomatica: notaAutomatica, registroAutomatico: registroAutomatico, respostaAutomatica: respostaAutomatica, esperaDesde: esperaDesde, segundosEsperando: segundosEsperando,
-    textoEspera: textoEspera, corEspera: corEspera, consultaDe: consultaDe, horaCurta: horaCurta, proximoPasso: proximoPasso, textoDeConfirmacao: textoDeConfirmacao, gravarNaoVeio: gravarNaoVeio, primeiroNome: primeiroNome };
+    textoEspera: textoEspera, corEspera: corEspera, consultaDe: consultaDe, horaCurta: horaCurta, horaNormal: horaNormal, proximoPasso: proximoPasso, textoDeConfirmacao: textoDeConfirmacao, gravarNaoVeio: gravarNaoVeio, primeiroNome: primeiroNome };
 })()`;
 
 /** O JavaScript das regras, com a lista de prefixos já dentro (vai no `menu.js`; os testes executam este mesmo texto). */

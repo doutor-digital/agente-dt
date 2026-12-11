@@ -25,6 +25,7 @@ const { CSS_MENU_ETAPAS, ETAPAS_GRUPOS, ETAPAS_VALORES } = await import('./chatw
 const { CSS_ANIMA, logicaAnimaJs } = await import('./chatwoot-aparencia-anima.js');
 const { CSS_NOTAS, logicaNotasJs } = await import('./chatwoot-aparencia-notas.js');
 const { CSS_RESP, logicaRespJs } = await import('./chatwoot-aparencia-resp.js');
+const { CSS_PACOTE2, logicaPacote2Js } = await import('./chatwoot-aparencia-pacote2.js');
 
 const { modoWhatsappJs, caixasSemEnvio, modoWhatsappContas, modoWhatsappLigado, CSS_MODO_WHATSAPP } = await import('./chatwoot-modo-whatsapp.js');
 const { montarMenuJs } = await import('../controllers/funil.controller.js');
@@ -410,6 +411,8 @@ function rodar(codigo: string, n: ReturnType<typeof navegador>) {
   vm.runInNewContext(codigo, n.ctx);
 }
 const JS = modoWhatsappJs({ [CHAVE]: '4,9' });
+// o pacote 2a (prévia, início, linha, extras, consulta) tem as regras dele em chatwoot-aparencia-pacote2a.test.ts: as contas de «só lê / escutas / ouvintes» abaixo valem para o resto do modo
+const JS_SEM_P2 = JS.split(logicaPacote2Js()).join('');
 const passar = (n: ReturnType<typeof navegador>) => n.intervalos.forEach((f) => f());
 
 test('conta da lista: liga (atributo no <html> + um <style>); conta fora da lista e página sem conta: nada', () => {
@@ -417,7 +420,7 @@ test('conta da lista: liga (atributo no <html> + um <style>); conta fora da list
   rodar(JS, dentro);
   assert.equal(dentro.attrs.get('data-dd-wa'), '1');
   assert.equal(dentro.estilos.length, 1);
-  assert.equal(dentro.estilos[0]!.textContent, CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA + '\n' + CSS_PC + '\n' + CSS_TEMA + '\n' + CSS_PESQUISA + '\n' + CSS_APERFEICOAR + '\n' + CSS_FILTROS + '\n' + CSS_ANIMA + '\n' + CSS_NOTAS + '\n' + CSS_RESP + '\n' + CSS_MENU_ETAPAS, 'o <style> é o do modo + o da aparência + o do lote 3 + o da mídia + o da varredura do computador + o do tema escuro + o da pesquisa (inertes sem data-dd-wap)');
+  assert.equal(dentro.estilos[0]!.textContent, CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA + '\n' + CSS_PC + '\n' + CSS_TEMA + '\n' + CSS_PESQUISA + '\n' + CSS_APERFEICOAR + '\n' + CSS_FILTROS + '\n' + CSS_ANIMA + '\n' + CSS_NOTAS + '\n' + CSS_RESP + '\n' + CSS_MENU_ETAPAS + '\n' + CSS_PACOTE2, 'o <style> é o do modo + o da aparência + o do lote 3 + o da mídia + o da varredura do computador + o do tema escuro + o da pesquisa + o do pacote 2 (inertes sem data-dd-wap)');
 
   const fora = navegador({ path: '/app/accounts/5/conversations/1' }); // 5 não está em «4,9» (nem 49/94: o id é comparado inteiro)
   rodar(JS, fora);
@@ -829,25 +832,25 @@ test('Esc fecha a gaveta (se aberta); Ctrl+Alt+P abre e fecha; nada disso grava 
 });
 
 test('só LÊ o Chatwoot: sem requisição nem HTML injetado; as únicas escutas são teclado, clique, mouse/foco (dica) e rolagem; a única escrita é a gaveta (objeto COMPLETO); o Enter só clica o botão dele', () => {
-  assert.ok(!/XMLHttpRequest|sendBeacon|WebSocket|innerHTML|eval\(|document\.write|\.value\s*=/.test(JS));
+  assert.ok(!/XMLHttpRequest|sendBeacon|WebSocket|innerHTML|eval\(|document\.write|\.value\s*=/.test(JS_SEM_P2));
   // o único «escrever» na tela é o texto de confirmação NA CAIXA (execCommand insertText, uma vez, só com a caixa vazia); nunca clica em enviar por conta própria além do Enter da pessoa
-  assert.equal((JS.match(/execCommand\(/g) ?? []).length, 2, 'dois lugares, os dois só escrevem NO CAMPO: a confirmação e a resposta rápida (⚡) que a pessoa escolheu');
-  assert.ok(JS.includes("document.execCommand('insertText', false, texto)"));
+  assert.equal((JS_SEM_P2.match(/execCommand\(/g) ?? []).length, 2, 'dois lugares, os dois só escrevem NO CAMPO: a confirmação e a resposta rápida (⚡) que a pessoa escolheu');
+  assert.ok(JS_SEM_P2.includes("document.execCommand('insertText', false, texto)"));
   // a ÚNICA rede é o cwApi (API do próprio Chatwoot, mesmo endereço, sessão da pessoa) e as ÚNICAS escritas são custom_attributes da conversa (etapa, motivo, «não veio»)
-  assert.equal((JS.match(/fetch\(/g) ?? []).length, 2, 'dois pontos de rede: o cwApi e a leitura do arquivo do áudio (desenho da onda)');
-  assert.ok(JS.includes("return fetch('/api/v1/accounts/' + c + '/' + caminho,"));
-  assert.ok(JS.includes("fetch(src, { credentials: 'same-origin' })") && !/fetch\(src,\s*\{[^}]*method/.test(JS), 'o arquivo do áudio só é LIDO (GET), com a sessão da própria pessoa');
-  const posts = JS.match(/cwApi\('POST'[^;]*;/g) ?? [];
+  assert.equal((JS_SEM_P2.match(/fetch\(/g) ?? []).length, 2, 'dois pontos de rede: o cwApi e a leitura do arquivo do áudio (desenho da onda)');
+  assert.ok(JS_SEM_P2.includes("return fetch('/api/v1/accounts/' + c + '/' + caminho,"));
+  assert.ok(JS_SEM_P2.includes("fetch(src, { credentials: 'same-origin' })") && !/fetch\(src,\s*\{[^}]*method/.test(JS_SEM_P2), 'o arquivo do áudio só é LIDO (GET), com a sessão da própria pessoa');
+  const posts = JS_SEM_P2.match(/cwApi\('POST'[^;]*;/g) ?? [];
   const pastaPosts = posts.filter((x) => x.includes("'custom_filters'"));
   assert.equal(pastaPosts.length, 1, 'a única escrita nova: criar a pasta «WhatsApp» do canal (só a aparência WhatsApp Web, só se ela não existe)');
   assert.ok(posts.length >= 3 && posts.every((x) => x.includes("'/custom_attributes'") || x.includes("'custom_filters'") || x.includes("'conversations/filter?page=1'")), 'só POST em custom_attributes, na pasta e a consulta de leitura da pasta (conversations/filter, que não grava)');
-  const patches = JS.match(/cwApi\('PATCH'[^;]*;/g) ?? [];
+  const patches = JS_SEM_P2.match(/cwApi\('PATCH'[^;]*;/g) ?? [];
   assert.equal(patches.length, 1, 'a única alteração: tirar a caixa de Treinamento da pasta «WhatsApp» da própria pessoa');
   assert.ok(patches[0]!.includes("'custom_filters/' + p.id"), 'só em custom_filters/<id>');
-  assert.ok(!/cwApi\('(PUT|DELETE)'/.test(JS) && !/toggle_status|assignments|\/messages|\/labels|\/contacts/.test(JS), 'nunca envia mensagem, resolve, atribui nem mexe em contato/etiqueta');
+  assert.ok(!/cwApi\('(PUT|DELETE)'/.test(JS_SEM_P2) && !/toggle_status|assignments|\/messages|\/labels|\/contacts/.test(JS_SEM_P2), 'nunca envia mensagem, resolve, atribui nem mexe em contato/etiqueta');
   // as escutas do documento dos blocos «aperfeiçoar» (⚡) e «filtros» (menu Etapas) só existem enquanto a lista/menu estão ABERTOS (entram e saem juntas): conferidas à parte
-  const semNovos = JS.split(logicaAperfeicoarJs()).join('').split(logicaFiltrosJs()).join('').split(logicaAnimaJs()).join('').split(logicaNotasJs()).join('').split(logicaRespJs()).join('');
-  assert.ok(semNovos.length < JS.length, 'os dois blocos novos estão no JS');
+  const semNovos = JS_SEM_P2.split(logicaAperfeicoarJs()).join('').split(logicaFiltrosJs()).join('').split(logicaAnimaJs()).join('').split(logicaNotasJs()).join('').split(logicaRespJs()).join('');
+  assert.ok(semNovos.length < JS_SEM_P2.length, 'os dois blocos novos estão no JS');
   for (const bloco of [logicaAperfeicoarJs(), logicaFiltrosJs()]) {
     assert.equal((bloco.match(/document\.addEventListener\(/g) ?? []).length, 2, 'só teclado e clique, num único lugar (ao abrir)');
     assert.equal((bloco.match(/document\.removeEventListener\(/g) ?? []).length, 2, 'e saem ao fechar');
@@ -864,7 +867,7 @@ test('só LÊ o Chatwoot: sem requisição nem HTML injetado; as únicas escutas
   assert.equal(gaveta.length, 1);
   assert.ok(gaveta[0]!.includes('Object.assign({}, ui, { is_contact_sidebar_open: aberta })'), 'vai o objeto completo, só com a chave da gaveta mudada');
   assert.ok(escritas.some((x) => x.includes("'customViews/get', 'conversation'")), 'a outra só RELÊ as pastas (a ação de leitura do próprio Chatwoot)');
-  assert.ok(JS.includes('enviar.click()'), 'o envio é o clique no botão do Chatwoot');
+  assert.ok(JS_SEM_P2.includes('enviar.click()'), 'o envio é o clique no botão do Chatwoot');
 });
 
 // ── preferências da pessoa: o servidor do Chatwoot TROCA o ui_settings inteiro ──────────────────────────────────────────────────
@@ -1545,7 +1548,7 @@ test('CRM enxuto: nota fechada mostra 2 linhas; clicar (ou Enter/Espaço) altern
   for (const t of ['data-dd-nota-aberta', "setAttribute('role', 'button')", "setAttribute('tabindex', '0')", "'aria-expanded'", "t.closest('a,button')"]) assert.ok(JS.includes(t), t);
   assert.ok(JS.includes("(e.key === 'Enter' || e.key === ' ')"), 'Enter e Espaço no teclado');
   assert.ok(JS.includes('window.getSelection'), 'arrastar para copiar o texto não abre nem fecha');
-  assert.equal((JS.match(/document\.addEventListener\('click'/g) ?? []).length, 3, 'delegação: um único ouvinte de clique para todas as notas (não um por nota)');
+  assert.equal((JS_SEM_P2.match(/document\.addEventListener\('click'/g) ?? []).length, 3, 'delegação: um único ouvinte de clique para todas as notas (não um por nota)');
   // sair do modo devolve a nota como estava
   assert.ok(JS.includes("removeAttribute('role')") && JS.includes('limparEnxuto();'));
 });
@@ -3414,7 +3417,7 @@ test('CELULAR: o código novo não observa o DOM, não usa timer, não monta HTM
   assert.ok(JS.includes("window.addEventListener('beforeinstallprompt', antesDeInstalar, false)") && JS.includes("window.addEventListener('appinstalled', depoisDeInstalar, false)"));
   assert.ok(JS.includes('if (visualWap()) {') && JS.includes('tratado = gravarAudioDoEnviar(e, t)') && JS.includes('tratado = abrirContatoDoCelular(e, t)') && !JS.includes('trocarViaDoCelular'), 'os 2 toques entram (o desvio do «Enviar por» saiu) no cliqueEnxuto, só com a aparência ligada');
   assert.equal((JS.match(/try \{ tratado = (gravarAudioDoEnviar|abrirContatoDoCelular)\(e, t\); \} catch \(x\) \{\}/g) ?? []).length, 2, 'cada toque novo tem o próprio try: um erro num não derruba os outros nem o resto do clique');
-  assert.equal((JS.match(/document\.addEventListener\('click'/g) ?? []).length, 3, 'o número de ouvintes de clique do documento não mudou');
+  assert.equal((JS_SEM_P2.match(/document\.addEventListener\('click'/g) ?? []).length, 3, 'o número de ouvintes de clique do documento não mudou');
   assert.ok(JS.includes('if (contando || document.hidden || Date.now() - contouEm < 20000) return;'), 'aba escondida não consulta as conversas a cada 20 s');
 });
 
