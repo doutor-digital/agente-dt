@@ -1,6 +1,6 @@
 /**
- * Aparência «WhatsApp Web» — TEMA ESCURO (prévia aprovada pelo João em 08/12/2026: previa-lote4.js). Só vale com a escolha «WhatsApp Web» do menu do perfil;
- * em «Atual» nada muda. A chave «Tema: Claro | Escuro» entra no item «Aparência» do menu do perfil, a escolha fica neste navegador (localStorage `dd-wap-tema`)
+ * Aparência «WhatsApp Web» — TEMA ESCURO (prévia aprovada pelo João em 08/12/2026: previa-lote4.js). Só vale com o visual «WhatsApp Web» ligado (para todos desde 11/12;
+ * no tema escuro do próprio Chatwoot nada muda). A chave «Tema: Claro | Escuro» entra no item «Aparência» do menu do perfil, a escolha fica neste navegador (localStorage `dd-wap-tema`)
  * e as cores são as do WhatsApp escuro, no <html> (data-wap-escuro), nunca dependendo do body.
  *
  * O escuro cobre também a mídia/galeria e a pesquisa na conversa: essas regras ficam aqui, escopadas, e só passam a ter efeito quando essas telas entram.

@@ -1,8 +1,9 @@
 /**
  * Aparência «WhatsApp Web» do CRM (Chatwoot 4.19.1, conta com o modo WhatsApp ligado) — aprovada pelo João ao vivo em 08/12/2026 (prévia: previa-whatsapp-web.js).
  *
- * É OPCIONAL e por navegador: a chave «Aparência: Atual | WhatsApp Web» fica DENTRO do menu do perfil (o avatar embaixo à esquerda), logo depois de «Alterar Tema»,
- * e a escolha vai para o localStorage `dd-aparencia`. O PADRÃO é «Atual»: ninguém muda sem escolher. Nenhum botão novo na tela.
+ * Vale para TODOS nas contas do modo WhatsApp, sem volta (decisão do João em 11/12/2026: «novo para todos, sem volta»). Até 11/12 era opcional, por uma chave
+ * «Atual | WhatsApp Web» no menu do perfil e o localStorage `dd-aparencia`; a chave saiu e o valor guardado (inclusive «atual») não conta mais.
+ * O item «Aparência» do menu do perfil (logo depois de «Alterar Tema») ficou só como lugar da chave «Tema: Claro | Escuro» (chatwoot-aparencia-tema.ts) e do «Instalar no celular».
  *
  * Tudo aqui só vale com `html[data-dd-wap]` E `html[data-dd-wa]` (o modo WhatsApp): sem um dos dois a tela é a de hoje. O JS (dentro do bloco do modo WhatsApp, em
  * `chatwoot-modo-whatsapp.ts`) só liga/desliga o atributo, marca o cabeçalho, põe a busca em pílula e o «rabinho» do 1º balão de cada sequência. Nada é gravado no Chatwoot.
@@ -48,7 +49,7 @@ const icoLista = linha("<path d='M9 6h11'/><path d='M9 12h11'/><path d='M9 18h11
 const relogio = linha("<circle cx='12' cy='12' r='9'/><path d='M12 7v5l3 2'/>");
 
 const R = 'html[data-dd-wa]';
-/** Toda regra do visual começa aqui: sem `data-dd-wap` (a escolha «Atual») ou sem o modo WhatsApp, nada muda. */
+/** Toda regra do visual começa aqui: sem `data-dd-wap` (tema escuro do próprio Chatwoot) ou sem o modo WhatsApp, nada muda. */
 const P = 'html[data-dd-wap][data-dd-wa]';
 
 /** O CSS do visual «WhatsApp Web» (uma regra por linha). Os únicos `url(...)` são imagens EMBUTIDAS (data:). */
@@ -204,11 +205,9 @@ ${P} .conversations-list{padding-top:0!important;border-top:1px solid var(--wa-l
 ${P} .conversations-list .relative.flex.items-start{margin:0!important;border-radius:0!important}
 ${P} .conversations-list .relative.flex.items-start:not(:hover){background:#fff!important}
 ${P} .conversations-list .active .relative.flex.items-start,${P} .conversations-list .relative.flex.items-start.active{background:var(--wa-cinza)!important}
-/* item «Aparência» no menu do perfil */
+/* item «Aparência» no menu do perfil: só guarda a linha «Tema» (chatwoot-aparencia-tema.ts); vazio, enquanto ela não entra, não ocupa espaço */
+${R} [data-wap-menu]:empty{display:none!important}
 ${R} [data-wap-menu] .lin{display:flex;align-items:center;gap:12px;padding:8px;border-radius:8px;font-size:14px}
-${R} [data-wap-menu] .seg{margin-left:auto;display:inline-flex;background:rgba(127,127,127,.22);border-radius:14px;padding:2px}
-${R} [data-wap-menu] .seg button{border:0;background:transparent;color:inherit;font:500 12.5px inherit;padding:4px 10px;border-radius:12px;cursor:pointer}
-${R} [data-wap-menu] .seg button[data-on]{background:#1daa61;color:#fff}
 
 ${R} [data-wap-instalar] .lin{display:flex;align-items:center;gap:12px;width:100%;min-height:44px;padding:8px;border:0;border-radius:8px;background:transparent;color:inherit;font-size:14px;text-align:left;cursor:pointer}
 ${R} [data-wap-instalar] .lin:hover{background:rgba(127,127,127,.14)}
@@ -489,7 +488,6 @@ ${P} .reply-box > div:first-child > button:has(> div.absolute[style*="--translat
 
 /**
  * As regras puras da aparência (o JS que vai no `menu.js` e que os testes executam, o mesmo texto):
- *  - escolha(v): só o valor «wa» liga; qualquer outro (ausente, lixo, «atual») é «Atual»;
  *  - rabos(itens): quais itens recebem o «rabinho» (cantinho do 1º balão de cada sequência). itens = [{dir:'d'|'e'|'c', dia:boolean}]
  *    (d = direita/saída, e = esquerda/entrada, c = centro: aviso, data); o 1º de cada sequência do mesmo lado, ou o 1º do dia, ganha o rabo; item central nunca;
  *  - canal(tipo) / agrupar(caixas): a qual dos 3 ícones do trilho cada caixa pertence (Instagram → ig, Facebook → fb, o resto → zap); a caixa de Treinamento (pelo nome) não entra em nenhum;
@@ -504,7 +502,6 @@ ${P} .reply-box > div:first-child > button:has(> div.absolute[style*="--translat
  *  - ICONES: os desenhos (tag + atributos) dos 4 ícones do trilho: o JS os monta com createElementNS, sem HTML injetado.
  */
 export const LOGICA_APARENCIA_JS = String.raw`(function(){
-  function escolha(v){ return v === 'wa' ? 'wa' : 'atual'; }
   function rabos(itens){
     var out = [], prev = null;
     for (var i = 0; i < itens.length; i++) {
@@ -597,7 +594,7 @@ export const LOGICA_APARENCIA_JS = String.raw`(function(){
   };
   var NOMES = { zap: 'WhatsApp', ig: 'Instagram', fb: 'Facebook', ia: 'Sofia' };
   var DICAS = { zap: 'Conversas do WhatsApp', ig: 'Mensagens do Instagram', fb: 'Mensagens do Facebook', ia: 'Sofia, a IA da clínica' };
-  return { ehIos: ehIos, fonePt: fonePt, escolha: escolha, rabos: rabos, canal: canal, agrupar: agrupar, pastaSemTreinamento: pastaSemTreinamento, pasta: pasta, fechado: fechado, ativo: ativo, claroCss: claroCss, naoLidas: naoLidas, rotuloN: rotuloN, resumoNota: resumoNota, ehIA: ehIA, ICONES: ICONES, NOMES: NOMES, DICAS: DICAS };
+  return { ehIos: ehIos, fonePt: fonePt, rabos: rabos, canal: canal, agrupar: agrupar, pastaSemTreinamento: pastaSemTreinamento, pasta: pasta, fechado: fechado, ativo: ativo, claroCss: claroCss, naoLidas: naoLidas, rotuloN: rotuloN, resumoNota: resumoNota, ehIA: ehIA, ICONES: ICONES, NOMES: NOMES, DICAS: DICAS };
 })()`;
 
 export function logicaAparenciaJs(): string { return LOGICA_APARENCIA_JS; }

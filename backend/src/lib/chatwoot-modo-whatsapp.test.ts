@@ -411,6 +411,12 @@ function rodar(codigo: string, n: ReturnType<typeof navegador>) {
 }
 const JS = modoWhatsappJs({ [CHAVE]: '4,9' });
 const passar = (n: ReturnType<typeof navegador>) => n.intervalos.forEach((f) => f());
+// desde 11/12/2026 o visual «WhatsApp Web» vale para todos (João: «novo para todos, sem volta»): a única tela sem ele é a do tema escuro do próprio Chatwoot (body.dark)
+const semVisual = (n: { body: unknown }) => {
+  const b = n.body as { className: string; classList: unknown };
+  b.className = 'dark';
+  b.classList = { contains: (x: string) => String(b.className).split(' ').includes(x) };
+};
 
 test('conta da lista: liga (atributo no <html> + um <style>); conta fora da lista e página sem conta: nada', () => {
   const dentro = navegador({ path: '/app/accounts/9/conversations/1' });
@@ -1808,7 +1814,8 @@ const porGrava = (n: ReturnType<typeof navegador>, g: string) => itens(n).find((
 const rotuloDe = (x: No) => x.filhos[x.filhos.length - 1]!.filhos[0]!.textContent;
 function montarEtapa(atributos: Record<string, unknown>, extra: { falhar?: (c: Chamada) => number | null; larguraConversa?: number; larguraTela?: number; wap?: boolean } = {}) {
   const srv = servidor(atributos, extra.falhar);
-  const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens: [], area: true, aba: true, atributos, fetch: srv.fetchFalso, cookie: COOKIE_CW, timers: true, larguraConversa: extra.larguraConversa, larguraTela: extra.larguraTela, storage: extra.wap ? { 'dd-aparencia': 'wa' } : undefined });
+  const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens: [], area: true, aba: true, atributos, fetch: srv.fetchFalso, cookie: COOKIE_CW, timers: true, larguraConversa: extra.larguraConversa, larguraTela: extra.larguraTela });
+  if (!extra.wap) semVisual(n); // sem o visual («Atual» até 11/12; hoje só no tema escuro do Chatwoot)
   rodar(JS, n);
   return { n, srv };
 }
@@ -2579,7 +2586,7 @@ test('CITAÇÃO: texto citado menor e cinza (mira o .prose-bubble) e fundo por v
   assert.ok(CSS_MODO_WHATSAPP.includes('--dd-wa-citacao:rgba(11,20,26,.05)') && CSS_MODO_WHATSAPP.includes('--dd-wa-citacao:rgba(255,255,255,.08)'), 'um valor no claro e outro no escuro');
 });
 
-// ── APARÊNCIA «WhatsApp Web»: opcional, por navegador (localStorage dd-aparencia), padrão «Atual», a chave mora no menu do perfil ──────────────────────────────
+// ── APARÊNCIA «WhatsApp Web»: para TODOS desde 11/12 (sem a chave «Atual | WhatsApp Web»); o item «Aparência» do menu do perfil segue para o Tema ──────────────────────────────
 const dom = (tag: string, cls = '', filhos: NoDom[] = [], atributos: Record<string, string> = {}, texto = ''): NoDom => {
   const n = new NoDom(tag); n.className = cls; n.textContent = texto;
   (n as unknown as { style: unknown }).style = { setProperty() {}, removeProperty() {}, getPropertyValue: () => '' };
@@ -2612,37 +2619,11 @@ function cenaAparencia(extra: { storage?: Record<string, string>; path?: string;
 }
 const botoesDaChave = (menu: NoDom) => menu.acharTodos('[data-wap-menu] .seg button');
 
-test('APARÊNCIA: o padrão é «Atual»: nada de data-dd-wap, busca, marca ou rabinho; só a chave aparece no menu do perfil, logo DEPOIS de «Alterar Tema»', () => {
-  const c = cenaAparencia({ balaoLados: ['e', 'e', 'd'] });
-  rodar(JS, c.n);
-  assert.equal(c.n.attrs.get('data-dd-wa'), '1', 'o modo WhatsApp segue ligado');
-  assert.equal(c.n.attrs.has('data-dd-wap'), false, 'sem escolha, o visual WhatsApp Web NÃO liga');
-  assert.equal(c.cabLista.nextSibling, null, 'sem a busca em pílula');
-  assert.equal(c.lista.acharTodos('[data-wap-busca]').length, 0);
-  assert.equal(c.cab.hasAttribute('data-wap-cab'), false);
-  for (const b of c.bolhas) { assert.equal(b.hasAttribute('data-wap-inicio'), false); assert.equal(b.filhos[0]!.hasAttribute('data-wap-rabo'), false); }
-  // a chave: depois de «Alterar Tema» (e antes de «Sair»), com «Atual» marcado
-  assert.deepEqual(c.menu.filhos.map((f) => f.hasAttribute('data-wap-menu') ? 'chave' : f.textContent), ['Alterar Tema', 'chave', 'Sair']);
-  const bs = botoesDaChave(c.menu);
-  assert.deepEqual(bs.map((b) => b.textContent), ['Atual', 'WhatsApp Web']);
-  assert.deepEqual(bs.map((b) => b.hasAttribute('data-on')), [true, false]);
-  assert.deepEqual(bs.map((b) => b.getAttribute('aria-pressed')), ['true', 'false']);
-  assert.equal(c.outroMenu.filhos.some((f) => f.hasAttribute('data-wap-menu')), false, 'outro menu (sem «Alterar Tema») não ganha a chave');
-  assert.equal(c.n.storage['dd-aparencia'], undefined, 'nada é gravado só por abrir a tela');
-  // uma volta a mais não duplica a chave
-  passar(c.n);
-  assert.equal(c.menu.filhos.filter((f) => f.hasAttribute('data-wap-menu')).length, 1);
-});
-
-test('APARÊNCIA: escolher «WhatsApp Web» na chave grava dd-aparencia, liga o atributo, põe a busca em pílula, marca o cabeçalho e os rabinhos — e «Atual» desfaz tudo', () => {
+test('APARÊNCIA: vale para TODOS sem ninguém escolher (João, 11/12: «novo para todos, sem volta»): atributo, busca em pílula, cabeçalho e rabinhos; o item do menu entra DEPOIS de «Alterar Tema» e SEM a chave «Atual | WhatsApp Web»', () => {
   const c = cenaAparencia({ balaoLados: ['e', 'e', 'd', 'd', 'c', 'd'], diaNoTerceiro: false });
   rodar(JS, c.n);
-  const [atual, wa] = botoesDaChave(c.menu) as [NoDom, NoDom];
-  const parou: boolean[] = [];
-  wa.escutas.click!.forEach((f) => f({ stopPropagation: () => parou.push(true) }));
-  assert.deepEqual(parou, [true], 'o clique não fecha o menu do perfil');
-  assert.equal(c.n.storage['dd-aparencia'], 'wa');
-  assert.equal(c.n.attrs.get('data-dd-wap'), '1', 'liga na hora');
+  assert.equal(c.n.attrs.get('data-dd-wa'), '1', 'o modo WhatsApp segue ligado');
+  assert.equal(c.n.attrs.get('data-dd-wap'), '1', 'liga sem escolha nenhuma');
   const busca = c.cabLista.nextSibling!;
   assert.ok(busca && busca.hasAttribute('data-wap-busca'), 'a busca em pílula entra logo depois do título da lista');
   assert.equal(busca.getAttribute('role'), 'button');
@@ -2653,37 +2634,43 @@ test('APARÊNCIA: escolher «WhatsApp Web» na chave grava dd-aparencia, liga o 
   // rabinho: 1º de cada sequência do mesmo lado; item central nunca; depois do aviso central o próximo lado volta a ter
   assert.deepEqual(c.bolhas.map((b) => b.hasAttribute('data-wap-inicio')), [true, false, true, false, false, true]);
   assert.deepEqual(c.bolhas.map((b) => b.filhos[0]?.hasAttribute('data-wap-rabo') ?? false), [true, false, true, false, false, true]);
-  assert.deepEqual(botoesDaChave(c.menu).map((b) => b.getAttribute('aria-pressed')), ['false', 'true']);
-  // «Atual» desfaz: atributo, busca, marcas
-  atual.escutas.click!.forEach((f) => f({ stopPropagation: () => {} }));
-  assert.equal(c.n.storage['dd-aparencia'], 'atual');
+  // o item do menu: depois de «Alterar Tema» (e antes de «Sair»); a chave «Atual | WhatsApp Web» não existe mais
+  assert.deepEqual(c.menu.filhos.map((f) => f.hasAttribute('data-wap-menu') ? 'chave' : f.textContent), ['Alterar Tema', 'chave', 'Sair']);
+  assert.equal(c.menu.acharTodos('[data-wap-menu] .seg button').length, 0, 'sem os botões «Atual» e «WhatsApp Web»');
+  assert.equal(c.outroMenu.filhos.some((f) => f.hasAttribute('data-wap-menu')), false, 'outro menu (sem «Alterar Tema») não ganha o item');
+  assert.equal(c.n.storage['dd-aparencia'], undefined, 'nada é gravado');
+  // uma volta a mais não duplica o item
+  passar(c.n);
+  assert.equal(c.menu.filhos.filter((f) => f.hasAttribute('data-wap-menu')).length, 1);
+});
+
+test('APARÊNCIA: sem volta — o «dd-aparencia» guardado antes (inclusive «atual») não desliga; só o tema escuro do Chatwoot fica sem o visual claro (tira atributo, busca, marcas e o item do menu) e o claro liga de novo', () => {
+  for (const v of ['atual', '', 'WhatsApp Web', 'true', '1', 'wa']) {
+    const d = cenaAparencia({ storage: { 'dd-aparencia': v } });
+    rodar(JS, d.n);
+    assert.equal(d.n.attrs.get('data-dd-wap'), '1', `«${v}» guardado não desliga`);
+    assert.equal(d.n.storage['dd-aparencia'], v, 'o valor antigo não é mexido');
+  }
+  // escuro desde o começo: não liga nem põe o item no menu; de volta ao claro, liga
+  const e = cenaAparencia({});
+  semVisual(e.n);
+  rodar(JS, e.n);
+  assert.equal(e.n.attrs.has('data-dd-wap'), false, 'no escuro não liga');
+  assert.equal(e.menu.filhos.some((f) => f.hasAttribute('data-wap-menu')), false, 'nem o item do menu');
+  e.n.body.className = '';
+  passar(e.n);
+  assert.equal(e.n.attrs.get('data-dd-wap'), '1', 'tema claro de novo: liga');
+  // ligado e depois o escuro: atributo, busca, marcas e item saem; o modo WhatsApp (e a tela de hoje) segue
+  const c = cenaAparencia({ balaoLados: ['e', 'e', 'd'] });
+  rodar(JS, c.n);
+  assert.equal(c.n.attrs.get('data-dd-wap'), '1');
+  semVisual(c.n); passar(c.n);
   assert.equal(c.n.attrs.has('data-dd-wap'), false);
   assert.equal(c.cabLista.nextSibling, null, 'a busca sai');
   assert.equal(c.cab.hasAttribute('data-wap-cab'), false);
   for (const b of c.bolhas) { assert.equal(b.hasAttribute('data-wap-inicio'), false); assert.equal(b.filhos[0]?.hasAttribute('data-wap-rabo') ?? false, false); }
-  assert.equal(c.n.attrs.get('data-dd-wa'), '1', 'o modo WhatsApp (e a tela de hoje) segue');
-});
-
-test('APARÊNCIA: a escolha lembrada («wa») vale ao abrir a tela; lixo no localStorage é «Atual»; tema escuro do Chatwoot não recebe o visual claro', () => {
-  const c = cenaAparencia({ storage: { 'dd-aparencia': 'wa' }, balaoLados: ['e'] });
-  rodar(JS, c.n);
-  assert.equal(c.n.attrs.get('data-dd-wap'), '1');
-  assert.deepEqual(botoesDaChave(c.menu).map((b) => b.hasAttribute('data-on')), [false, true]);
-  for (const lixo of ['', 'WhatsApp Web', 'true', '1', 'atual']) {
-    const d = cenaAparencia({ storage: { 'dd-aparencia': lixo } });
-    rodar(JS, d.n);
-    assert.equal(d.n.attrs.has('data-dd-wap'), false, `«${lixo}» é «Atual»`);
-  }
-  // escuro: guarda a escolha mas não liga (o visual foi desenhado para fundo claro); ao voltar para o claro, liga
-  const e = cenaAparencia({ storage: { 'dd-aparencia': 'wa' } });
-  e.n.body.className = 'dark';
-  (e.n.body as unknown as { classList: unknown }).classList = { contains: (x: string) => e.n.body.className.split(' ').includes(x) };
-  rodar(JS, e.n);
-  assert.equal(e.n.attrs.has('data-dd-wap'), false, 'no escuro não liga');
-  assert.equal(e.n.storage['dd-aparencia'], 'wa', 'a escolha continua guardada');
-  e.n.body.className = '';
-  passar(e.n);
-  assert.equal(e.n.attrs.get('data-dd-wap'), '1', 'tema claro de novo: liga');
+  assert.equal(c.menu.filhos.some((f) => f.hasAttribute('data-wap-menu')), false, 'o item do menu sai');
+  assert.equal(c.n.attrs.get('data-dd-wa'), '1', 'o modo WhatsApp segue');
 });
 
 test('APARÊNCIA: só vale com o modo WhatsApp ligado (conta fora da lista e ?modo=padrao não ganham atributo, busca nem chave); sair do modo limpa tudo', () => {
@@ -2732,13 +2719,12 @@ test('APARÊNCIA: a busca em pílula abre a busca NATIVA (clique, Enter e Espaç
   assert.doesNotThrow(() => sem.n.disparar('click', { target: dom('div') }));
 });
 
-test('APARÊNCIA: o JS não observa o DOM, não usa timer novo nem HTML injetado, e só escreve o localStorage dd-aparencia (nada no Chatwoot)', () => {
+test('APARÊNCIA: o JS não observa o DOM, não usa timer novo nem HTML injetado, e não lê nem grava o localStorage (vale para todos; nada no Chatwoot)', () => {
   const a = JS.indexOf('// ── APARÊNCIA «WhatsApp Web»'), b = JS.indexOf('function passar(){');
   const bloco = JS.slice(a, b);
   assert.ok(a > 0 && b > a);
   assert.ok(!/MutationObserver|setTimeout|setInterval|innerHTML|insertAdjacentHTML|fetch\(|XMLHttpRequest|\.dispatch\(/.test(bloco));
-  assert.deepEqual([...bloco.matchAll(/localStorage\.(\w+)\(/g)].map((m) => m[1]).sort(), ['getItem', 'setItem']);
-  assert.ok(bloco.includes("var APAR_CHAVE = 'dd-aparencia'"));
+  assert.equal([...bloco.matchAll(/localStorage\.(\w+)\(/g)].length, 0, 'sem dd-aparencia: a escolha saiu');
   assert.ok(!bloco.includes('`'), 'sem crase dentro do String.raw');
 });
 
@@ -2826,8 +2812,8 @@ test('CANAIS no trilho: canal sem caixa não aparece (Instagram e Facebook pelo 
   rodar(JS, vazio.n);
   assert.equal(vazio.cx(), null, 'sem caixa nenhuma o menu nativo fica como está (o CSS só esconde o nativo COM os canais)');
   assert.equal(vazio.aside.hasAttribute('data-wap-fechado'), true);
-  const atual = cenaCanais({ storage: {}, linhas: ['Maria'], todas: [{ meta: { sender: { name: 'Maria' } }, last_non_activity_message: { private: true, content: 'Sofia respondeu' } }] });
-  rodar(JS, atual.n); passar(atual.n);
+  const atual = cenaCanais({ linhas: ['Maria'], todas: [{ meta: { sender: { name: 'Maria' } }, last_non_activity_message: { private: true, content: 'Sofia respondeu' } }] });
+  semVisual(atual.n); rodar(JS, atual.n); passar(atual.n);
   assert.equal(atual.cx(), null); assert.equal(atual.aside.hasAttribute('data-wap-fechado'), false);
   assert.equal(atual.n.estilos.filter((e) => e.attrs.has('data-wap-claro')).length, 0);
   assert.equal(atual.previas[0]!.pv.hasAttribute('data-wap-ult'), false);
@@ -3021,7 +3007,7 @@ test('MENU CLARO: as variáveis do tema claro (as que o Chatwoot redefine em «.
   passar(c.n); passar(c.n);
   assert.equal(c.n.estilos.filter((e) => e.attrs.has('data-wap-claro')).length, 1, 'uma vez só');
   // escolher «Atual» tira a regra, os canais e a marca de fechado
-  c.n.storage['dd-aparencia'] = 'atual'; passar(c.n);
+  semVisual(c.n); passar(c.n);
   assert.equal(c.n.estilos.filter((e) => e.attrs.has('data-wap-claro')).length, 0);
   assert.equal(c.cx(), null); assert.equal(c.aside.hasAttribute('data-wap-fechado'), false);
   // sem variável nenhuma (a folha não deixou ler) não cria regra vazia e tenta poucas vezes
@@ -3048,8 +3034,8 @@ test('FORA DAS 24 h: o clique em qualquer parte da pílula clica no botão de mo
   dentro.n.disparar('click', { target: dentro.campo });
   assert.equal(dentro.modelo.clicks, 0);
   // com «Atual» a tela é a de hoje: nada de clicar por ela
-  const atual = cenaCanais({ storage: {} });
-  rodar(JS, atual.n);
+  const atual = cenaCanais();
+  semVisual(atual.n); rodar(JS, atual.n);
   atual.n.disparar('click', { target: atual.campo });
   assert.equal(atual.modelo.clicks, 0);
 });
@@ -3083,7 +3069,7 @@ test('PRÉVIA DA LISTA: o resumo da IA («Sofia respondeu», «Sofia voltou a at
   assert.deepEqual(c.previas.map((x) => x.pv.getAttribute('data-wap-ult')), ['Sofia respondeu', 'Sofia voltou a atender', 'Mensagem automática', '🔒 Nota interna']);
   assert.deepEqual(c.previas.map((x) => x.pv.hasAttribute('data-wap-ultia')), [true, true, true, false]);
   // a escolha volta a «Atual»: some tudo, inclusive o selo
-  c.n.storage['dd-aparencia'] = 'atual'; passar(c.n);
+  semVisual(c.n); passar(c.n);
   assert.deepEqual(c.previas.map((x) => [x.pv.hasAttribute('data-wap-ult'), x.pv.hasAttribute('data-wap-ultia')]), [[false, false], [false, false], [false, false], [false, false]]);
 });
 
@@ -3190,13 +3176,13 @@ test('SOFIA NO CABEÇALHO: pendência, modo «confirmar», pergunta/resultado/er
   c.faixa.querySelector('[data-dd-passo]')!.setAttribute('data-dd-sig', '3|esperar|x'); passar(c.n);
   assert.equal(c.faixa.hasAttribute('data-wap-escondida'), false); assert.equal(pilulaDe(c), null, 'pilula 4');
   // «Atual» (a tela de hoje): nada
-  const atual = cenaCabecalho('ativa', { storage: {} });
-  rodar(JS, atual.n); passar(atual.n);
+  const atual = cenaCabecalho('ativa');
+  semVisual(atual.n); rodar(JS, atual.n); passar(atual.n);
   assert.equal(atual.faixa.hasAttribute('data-wap-escondida'), false); assert.equal(pilulaDe(atual), null, 'pilula 5');
   // ligado e depois «Atual»: tudo sai
   const volta = cenaCabecalho('ativa');
   rodar(JS, volta.n); assert.ok(pilulaDe(volta));
-  volta.n.storage['dd-aparencia'] = 'atual'; passar(volta.n);
+  semVisual(volta.n); passar(volta.n);
   assert.equal(pilulaDe(volta), null, 'pilula 6'); assert.equal(volta.cab.hasAttribute('data-wap-sm'), false); assert.equal(volta.faixa.hasAttribute('data-wap-escondida'), false); assert.equal(volta.cab.hasAttribute('data-wap-cab'), false);
 });
 
@@ -3224,7 +3210,7 @@ test('CELULAR: a barra de baixo (WhatsApp, Instagram, Facebook, Sofia) mostra as
   assert.equal(c.agente.clicks, 1, 'a Sofia clica o link nativo');
   assert.equal(c.raiz.acharTodos('[data-wap-canais]').length, 1, 'o trilho segue (o CSS esconde cada um no seu tamanho de tela)');
   // «Atual»: a barra sai
-  c.n.storage['dd-aparencia'] = 'atual'; passar(c.n);
+  semVisual(c.n); passar(c.n);
   assert.equal(navDe(c.n), null, '«Atual» tira a barra');
   // sem canal nenhum não há barra
   const vazio = cenaCanais({ caixas: [] }); celular(vazio.n); rodar(JS, vazio.n);
@@ -3264,7 +3250,7 @@ test('CELULAR: o botão de enviar vazio é o microfone (toque clica o microfone 
   c.n.disparar('click', { target: t3, ...evt().ev }); assert.deepEqual([t1.clicks, t2.clicks, t3.clicks], [0, 0, 0], 'o 3º não passa ao 1º');
   t3.setAttribute('aria-pressed', 'false'); t1.setAttribute('aria-pressed', 'true'); c.n.disparar('click', { target: t1, ...evt().ev }); assert.deepEqual([t1.clicks, t2.clicks, t3.clicks], [0, 0, 0], 'o 1º não passa ao 2º');
   // «Atual»: nada
-  const a = cenaCanais({ storage: {} }); celular(a.n);
+  const a = cenaCanais(); celular(a.n); semVisual(a.n);
   const sub2 = Object.assign(dom('button', '', [], { type: 'submit' }), { disabled: true }), mic2 = dom('button', '', [dom('span', 'i-ph-microphone')]);
   a.caixa.appendChild(dom('div', 'left-wrap', [mic2])); a.caixa.appendChild(dom('div', 'right-wrap', [sub2]));
   rodar(JS, a.n); a.n.disparar('click', { target: sub2, ...evt().ev });
@@ -3323,32 +3309,32 @@ test('CELULAR «Dados do contato»: ganha o botão Tarefas (entre Ligar e Editar
   const pc = cenaContato(); rodar(JS, pc.n); passar(pc.n);
   assert.equal(pc.acoes.acharTodos('[data-wap-bt]').length, 0); assert.equal(pc.painel.acharTodos('[data-wap-ct]').length, 0); assert.equal(pc.tn.nodeValue, '+551155550100');
   // «Atual»: o que entrou sai
-  c.n.storage['dd-aparencia'] = 'atual'; passar(c.n);
+  semVisual(c.n); passar(c.n);
   assert.equal(c.acoes.acharTodos('[data-wap-bt]').length, 0); assert.equal(c.painel.acharTodos('[data-wap-ct]').length, 0);
 });
 
 test('APP INSTALÁVEL: o link do manifesto troca para o do servidor (com a origem de quem pediu), entram o ícone e o título da Apple — uma vez só, nas contas do modo, e SEM o endereço do servidor nada muda', () => {
   const montar = () => {
-    const c = cenaAparencia({ storage: { 'dd-aparencia': 'atual' } });
+    const c = cenaAparencia({});
     const lk = dom('link', '', [], { rel: 'manifest', href: '/manifest.json' }), ic = dom('link', '', [], { rel: 'apple-touch-icon', href: '/a.png', sizes: '180x180' }), mt = dom('meta', '', [], { name: 'apple-mobile-web-app-title', content: 'Chatwoot' });
     const raiz = dom('div', '', [lk, ic, mt]); (c.n.ctx as Record<string, unknown>).__raiz = raiz;
     return { c, lk, ic, mt, raiz };
   };
   const JSA = modoWhatsappJs({ [CHAVE]: '4,9' }, 'https://agente.exemplo.test');
   const ap = (r: ReturnType<typeof montar>) => navegador({ path: '/app/accounts/4/conversations/3', mensagens: [], ap: { menu: [], lista: dom('div', 'conversations-list-wrap', [dom('div')]), bolhas: [], raiz: r.raiz, nativa: dom('a') } });
-  // «Atual» (o padrão): nada muda — manifesto, ícone da Apple e título ficam os do Chatwoot
-  const rA = montar(); const nA = ap(rA); rodar(JSA, nA); passar(nA); passar(nA);
+  // sem o visual (tema escuro do Chatwoot): nada muda — manifesto, ícone da Apple e título ficam os do Chatwoot
+  const rA = montar(); const nA = ap(rA); semVisual(nA); rodar(JSA, nA); passar(nA); passar(nA);
   assert.equal(rA.lk.getAttribute('href'), '/manifest.json'); assert.equal(rA.ic.getAttribute('href'), '/a.png'); assert.equal(rA.ic.getAttribute('sizes'), '180x180'); assert.equal(rA.mt.getAttribute('content'), 'Chatwoot');
-  // «WhatsApp Web»: aí sim
-  const r = montar(); const n = ap(r); n.storage['dd-aparencia'] = 'wa';
+  // com o visual (o padrão de todos desde 11/12): aí sim
+  const r = montar(); const n = ap(r);
   rodar(JSA, n); passar(n); passar(n);
   assert.equal(r.lk.getAttribute('href'), 'https://agente.exemplo.test/funil/app.webmanifest?o=' + encodeURIComponent('https://atendimento.exemplo.test'));
   assert.equal(r.lk.getAttribute('crossorigin'), 'anonymous');
   assert.equal(r.ic.getAttribute('href'), 'https://agente.exemplo.test/funil/app-icone/180.png'); assert.equal(r.ic.hasAttribute('sizes'), false);
   assert.equal(r.mt.getAttribute('content'), 'DD Atende');
   r.lk.setAttribute('href', 'x'); passar(n); assert.equal(r.lk.getAttribute('href'), 'x', 'só uma vez por carga');
-  // de volta para «Atual»: tudo volta ao que o Chatwoot tinha
-  n.storage['dd-aparencia'] = 'atual'; passar(n);
+  // o visual sai (tema escuro do Chatwoot): tudo volta ao que o Chatwoot tinha
+  semVisual(n); passar(n);
   assert.equal(r.lk.hasAttribute('crossorigin'), false); assert.equal(r.ic.getAttribute('href'), '/a.png'); assert.equal(r.ic.getAttribute('sizes'), '180x180'); assert.equal(r.mt.getAttribute('content'), 'Chatwoot');
   // sem o endereço do servidor (chamada antiga) e fora da conta do modo: nada
   const r2 = montar(); const n2 = ap(r2); rodar(modoWhatsappJs({ [CHAVE]: '4,9' }), n2); passar(n2);
@@ -3357,20 +3343,21 @@ test('APP INSTALÁVEL: o link do manifesto troca para o do servidor (com a orige
   assert.equal(r3.lk.getAttribute('href'), '/manifest.json'); assert.equal(r3.mt.getAttribute('content'), 'Chatwoot');
 });
 
-test('APP INSTALÁVEL: o item «Instalar no celular» entra no menu do perfil depois da chave Aparência — Android guarda o evento e abre o convite; iPhone mostra o aviso; já instalado ou sem suporte, não aparece', async () => {
+test('APP INSTALÁVEL: o item «Instalar no celular» entra no menu do perfil depois do item Aparência — Android guarda o evento e abre o convite; iPhone mostra o aviso; já instalado ou sem suporte, não aparece', async () => {
   const escutasWin: Record<string, (e: unknown) => void> = {};
-  const cena = (win: Record<string, unknown> = {}, escolha = 'wa') => {
-    const c = cenaAparencia({ storage: { 'dd-aparencia': escolha } });
+  const cena = (win: Record<string, unknown> = {}, escuro = false) => {
+    const c = cenaAparencia({});
     Object.assign(c.n.ctx.window as Record<string, unknown>, { addEventListener: (t: string, f: (e: unknown) => void) => { escutasWin[t] = f; } }, win);
+    if (escuro) semVisual(c.n);
     rodar(JS, c.n);
     return c;
   };
   const rotulos = (c: ReturnType<typeof cenaAparencia>) => c.menu.filhos.map((f) => f.hasAttribute('data-wap-menu') ? 'chave' : f.hasAttribute('data-wap-instalar') ? 'instalar' : f.textContent);
-  // «Atual»: o evento NÃO é guardado nem suprimido (o aviso do Chrome segue como sempre) e o item não entra, nem no iPhone
-  const atualN = cena({ navigator: { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1' } }, 'atual'); const ea = evt();
+  // sem o visual (tema escuro do Chatwoot): o evento NÃO é guardado nem suprimido (o aviso do Chrome segue como sempre) e o item não entra, nem no iPhone
+  const atualN = cena({ navigator: { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1' } }, true); const ea = evt();
   escutasWin.beforeinstallprompt!({ ...ea.ev, prompt: () => {}, userChoice: Promise.resolve({ outcome: 'dismissed' }) });
-  assert.equal(ea.r.prevenido, 0, 'em «Atual» o evento do Chrome não é mexido'); passar(atualN.n);
-  assert.deepEqual(rotulos(atualN), ['Alterar Tema', 'chave', 'Sair'], 'em «Atual» o item não aparece');
+  assert.equal(ea.r.prevenido, 0, 'sem o visual o evento do Chrome não é mexido'); passar(atualN.n);
+  assert.deepEqual(rotulos(atualN), ['Alterar Tema', 'Sair'], 'sem o visual nem o item Aparência nem o Instalar aparecem');
   // sem evento e fora do iPhone (ou sem suporte): o item não aparece
   const nada = cena(); passar(nada.n);
   assert.deepEqual(rotulos(nada), ['Alterar Tema', 'chave', 'Sair']);
@@ -3405,7 +3392,7 @@ test('APP INSTALÁVEL: o item «Instalar no celular» entra no menu do perfil de
 });
 
 test('CELULAR: o código novo não observa o DOM, não usa timer, não monta HTML em texto e não abre ouvinte de documento (os toques entram no ouvinte de clique que já existe)', () => {
-  const ini = JS.indexOf('// ── CELULAR («WhatsApp Web» ligado'), fim = JS.indexOf('// ── APARÊNCIA «WhatsApp Web» (opcional');
+  const ini = JS.indexOf('// ── CELULAR («WhatsApp Web» ligado'), fim = JS.indexOf('// ── APARÊNCIA «WhatsApp Web» (para todos');
   assert.ok(ini > 0 && fim > ini);
   const bloco = JS.slice(ini, fim);
   assert.ok(!/MutationObserver|setTimeout|setInterval|innerHTML|insertAdjacentHTML|XMLHttpRequest|eval\(|document\.addEventListener|fetch\(|localStorage|\.dispatch\(/.test(bloco), 'nenhuma dessas APIs no bloco novo');

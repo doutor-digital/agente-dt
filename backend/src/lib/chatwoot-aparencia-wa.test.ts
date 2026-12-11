@@ -30,7 +30,7 @@ const L = vmLogica();
 function vmLogica() {
   // eslint-disable-next-line @typescript-eslint/no-implied-eval
   return new Function('return ' + logicaAparenciaJs())() as {
-    escolha(v: unknown): string; rabos(i: Array<{ dir: string; dia?: boolean }>): boolean[];
+    rabos(i: Array<{ dir: string; dia?: boolean }>): boolean[];
     canal(t: unknown): string; agrupar(c: unknown): { zap: number[]; ig: number[]; fb: number[] }; pastaSemTreinamento(p: unknown, c: unknown, zap?: number[]): { custom_filter: { name: string; filter_type: string; query: { payload: Array<Record<string, unknown>> } } } | null; pasta(ids: number[]): { custom_filter: { name: string; filter_type: string; query: { payload: Array<Record<string, unknown>> } } };
     fonePt(t: unknown): string; ehIos(ua: unknown, plat: unknown, toques: unknown): boolean;
     fechado(l: unknown): boolean; naoLidas(l: unknown, g: unknown): { zap: number; ig: number; fb: number }; ehIA(r: unknown): boolean; rotuloN(n: number): string; resumoNota(t: unknown): string; ativo(c: string, caminho: string, pastaId: number | null, ids: number[]): boolean; claroCss(p: Array<[string, unknown]>): string;
@@ -179,9 +179,8 @@ test('APARÊNCIA CSS: o que o João aprovou — lista (título 20 px + respiro v
   assert.ok(doSeletor('aside .n-dropdown-body{')[0]!.includes('background:#fff!important'));
 });
 
-test('APARÊNCIA lógica: escolha() só liga com «wa»; rabos() dá o rabinho ao 1º de cada sequência (mesmo lado) e ao 1º do dia, nunca ao aviso central', () => {
-  assert.equal(L.escolha('wa'), 'wa');
-  for (const v of [null, undefined, '', 'atual', 'WA', 'WhatsApp Web', 1, {}]) assert.equal(L.escolha(v), 'atual', String(v));
+test('APARÊNCIA lógica: a escolha() saiu (visual para todos desde 11/12); rabos() dá o rabinho ao 1º de cada sequência (mesmo lado) e ao 1º do dia, nunca ao aviso central', () => {
+  assert.equal((L as unknown as Record<string, unknown>).escolha, undefined, 'sem escolha: o visual vale para todos (João, 11/12: «novo para todos, sem volta»)');
   const it = (...d: string[]) => d.map((x) => ({ dir: x[0]!, dia: x.endsWith('*') }));
   assert.deepEqual(L.rabos(it('e', 'e', 'd', 'd', 'e')), [true, false, true, false, true]);
   assert.deepEqual(L.rabos(it('e', 'e*', 'e')), [true, true, false], 'o 1º do dia ganha de novo');
