@@ -58,6 +58,8 @@ export const TEXTOS_PARAU: Readonly<Record<string, string>> = {
 export const MODELOS_AINDA_NAO_APROVADOS: ReadonlySet<string> = new Set([
   'parau_rotina_aniversario',
   'parau_rotina_aniversario_tratamento',
-  // da Sofia (10/12/2026): já criado na WABA do 0153 e PENDENTE; o kit de unidade nova não o manda ainda. A Sofia só o usa quando a caixa o lista APROVADO. Tire daqui quando a Meta aprovar.
+  // da Sofia (10/12/2026): criado na WABA do 0153 e PENDENTE de aprovação. FICA AQUI de propósito (o kit de unidade nova não o manda à Meta): o texto tem «Aqui é a Sofia» FIXO, e unidades como
+  // Salto usam outro nome para a IA (Aline); quem decide por unidade se ele serve é o texto da própria unidade. Quem segura o uso pela Sofia é `candidatosAprovados`
+  // (chatwoot-sofia-modelo.ts: só entra o que a caixa lista APROVADO na Meta), NÃO esta lista.
   'parau_lead_sem_resposta_desculpa',
 ]);

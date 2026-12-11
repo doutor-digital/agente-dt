@@ -7,6 +7,7 @@ import { logger } from './logger.js';
 import { prisma } from './prisma.js';
 import { estadoDaAutomacao } from './automacoes-estado.js';
 import { caixasCloudDaAutomacao, caixasDaAutomacao, contaDaUnidade } from './chatwoot-unidades.js';
+import { leitorDoCrmDoAmbiente } from './instagram-credencial.js';
 import { chamar, contaChatwootDoAmbiente, contextoDaCaixa, criarContextoChatwoot, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { estadoDoReceptor, ID_IA } from './chatwoot-ia.js';
 import { DONO, estadoDosWorkers, quemLidera } from './worker-lease.js';
@@ -25,7 +26,8 @@ import {
   TIPO_DO_REGISTRO,
   TIPO_DO_REGISTRO_SECO,
   modeloChegouNaMeta,
-  contarModelosDoContato,
+  DIAS_DO_MES_DO_PACIENTE,
+  DIAS_ENTRE_MODELOS_DO_PACIENTE,
   varrerModelo,
   type DepsDoModelo,
   type ResultadoDaReserva,
@@ -146,28 +148,19 @@ export function depsReais(e: NodeJS.ProcessEnv = process.env): DepsDoModelo {
       });
       return n > 0;
     },
-    // o limite do paciente: TODO modelo que saiu para o contato no Chatwoot (todas as conversas dele), de qualquer origem
-    modelosDoPaciente: async (caixa, contatoId, agora) => {
-      const ctx = contextoDaCaixaReal(caixa, e);
-      if (!ctx) throw new Error(`a caixa ${caixa} não tem conta do Chatwoot válida`);
-      return contarModelosDoContato(
-        {
-          conversas: async () => {
-            const r = (await chamar(ctx, 'GET', `contacts/${contatoId}/conversations`)) as { payload?: unknown[] } | null;
-            if (!Array.isArray(r?.payload)) throw new Error('o Chatwoot não devolveu as conversas do contato');
-            return (r.payload as Array<{ id?: unknown; last_activity_at?: unknown }>).map((c) => {
-              const t = Number(c?.last_activity_at) * 1000;
-              return { id: Number(c?.id), ultimaAtividade: Number.isFinite(t) && t > 0 ? t : null };
-            }).filter((c) => Number.isInteger(c.id) && c.id > 0);
-          },
-          pagina: async (conversa, antes) => {
-            const r = (await chamar(ctx, 'GET', `conversations/${conversa}/messages`, { query: antes ? { before: String(antes) } : {} })) as { payload?: unknown[] } | null;
-            if (!Array.isArray(r?.payload)) throw new Error(`o Chatwoot não devolveu as mensagens da conversa ${conversa}`);
-            return r.payload;
-          },
-        },
-        agora,
-      );
+    // o limite do paciente: TODO modelo que saiu para o contato, em qualquer conversa, caixa ou origem. Pelo BANCO do CRM (usuário só-leitura, função `modelos_do_contato`): a API do
+    // Chatwoot 4.19.1 não devolve o `additional_attributes` (onde mora o `template_params`), então contar por ela dava sempre zero. Sem leitura, sem função, sem conta ou com erro = LANÇA = não manda.
+    modelosDoPaciente: async (slug, contatoId, agora) => {
+      if (!Number.isInteger(contatoId) || contatoId <= 0) throw new Error('contato inválido');
+      const leitor = leitorDoCrmDoAmbiente(e);
+      if (!leitor?.modelosDoContato) throw new Error('a leitura do banco do CRM não está ligada (CHATWOOT_DB_LEITURA_URL): não dá para contar os modelos do paciente');
+      const daUnidade = contaDaUnidade(slug);
+      if (daUnidade === undefined) throw new Error(`a unidade ${slug} não tem conta do Chatwoot conhecida`);
+      const conta = daUnidade ?? contaChatwootDoAmbiente(e)?.conta;
+      if (!conta) throw new Error(`a unidade ${slug} não tem conta do Chatwoot`);
+      const r = await leitor.modelosDoContato(conta, contatoId, new Date(agora - DIAS_ENTRE_MODELOS_DO_PACIENTE * 86_400_000), new Date(agora - DIAS_DO_MES_DO_PACIENTE * 86_400_000));
+      if (!r || !Number.isInteger(r.emCurto) || !Number.isInteger(r.emLongo) || r.emCurto < 0 || r.emLongo < r.emCurto) throw new Error('a contagem do banco do CRM não confere');
+      return { em3dias: r.emCurto, em30dias: r.emLongo };
     },
     pediuSair: async (caixa, conversa, contatoId) => {
       const ctx = contextoDaCaixaReal(caixa, e);

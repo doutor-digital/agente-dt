@@ -41,18 +41,16 @@ import {
   TIPO_ENTREGA_FALHOU,
   TIPO_ENTREGA_OK,
   ultimoEntregueParaConferir,
-  contarModelosDoContato,
-  ehModeloEnviado,
   limiteDoPaciente,
   MAX_POR_PACIENTE_NO_MES,
-  type LeitorDoContato,
   type ModelosDoPaciente,
   varrerModelo,
   type AprovadosDaCaixa,
   type DepsDoModelo,
   type ResultadoDaReserva,
 } from './chatwoot-sofia-modelo.js';
-import { reservarComTrava, unidadesDoModelo, type BancoDaReserva } from './chatwoot-sofia-modelo-worker.js';
+import { depsReais, reservarComTrava, unidadesDoModelo, type BancoDaReserva } from './chatwoot-sofia-modelo-worker.js';
+import { _usarLeitorDoCrm, type LeitorDoCrm } from './instagram-credencial.js';
 
 const SLUG = 'doutor-hernia-parauapebas';
 /** quinta-feira, 12h em São Paulo — injetado em tudo */
@@ -68,6 +66,7 @@ const ESPERA_EXAMES = 'parau_espera_exames';
 
 afterEach(() => {
   esquecerDescartes();
+  _usarLeitorDoCrm(undefined);
   aplicarConfigs([SEMENTE_PARAUAPEBAS]);
 });
 
@@ -807,19 +806,6 @@ test('o modelo novo SÓ é usado depois que a Meta aprova: pendente (ou rejeitad
 
 // ── os limites de envio (decisão do João) ────────────────────────────────────────────────────────
 
-test('ehModeloEnviado: modelo que saiu para o paciente, de qualquer origem; nota privada, entrada e texto livre não contam', () => {
-  assert.equal(ehModeloEnviado({ message_type: 3 }), true, 'tipo «modelo» do Chatwoot');
-  assert.equal(ehModeloEnviado({ message_type: 1, additional_attributes: { template_params: { name: 'x' } } }), true, 'saída com template_params (régua, tarefa, disparo)');
-  assert.equal(ehModeloEnviado({ message_type: 1, content_attributes: { template_params: { name: 'x' } } }), true);
-  assert.equal(ehModeloEnviado({ message_type: 1, additional_attributes: JSON.stringify({ template_params: { name: 'x' } }) }), true, 'atributo que veio como texto JSON');
-  assert.equal(ehModeloEnviado({ message_type: 'outgoing', additional_attributes: { template_params: {} } }), true, 'o tipo vindo por extenso');
-  assert.equal(ehModeloEnviado({ message_type: 1, status: 'failed', additional_attributes: { template_params: {} } }), true, 'o que falhou na entrega conta: na dúvida, conta');
-  assert.equal(ehModeloEnviado({ message_type: 1, content: 'texto livre da Sofia' }), false);
-  assert.equal(ehModeloEnviado({ message_type: 0, additional_attributes: { template_params: {} } }), false, 'entrada');
-  assert.equal(ehModeloEnviado({ message_type: 3, private: true }), false, 'nota privada');
-  assert.equal(ehModeloEnviado(null), false);
-});
-
 test('limiteDoPaciente: 1 a cada 3 dias e no máximo 3 em 30 dias', () => {
   assert.equal(limiteDoPaciente({ em3dias: 0, em30dias: 0 }), null);
   assert.equal(limiteDoPaciente({ em3dias: 0, em30dias: MAX_POR_PACIENTE_NO_MES - 1 }), null);
@@ -828,51 +814,96 @@ test('limiteDoPaciente: 1 a cada 3 dias e no máximo 3 em 30 dias', () => {
   assert.equal(MAX_POR_PACIENTE_NO_MES, 3);
 });
 
-/** uma mensagem crua do Chatwoot: `h` horas atrás */
-const msg = (id: number, h: number, extra: object = {}) => ({ id, message_type: 1, content: 'x', created_at: Math.floor((AGORA - h * HORA) / 1000), ...extra });
-const modelo = (id: number, h: number, extra: object = {}) => msg(id, h, { additional_attributes: { template_params: { name: 'parau_x' } }, ...extra });
-const leitor = (conversas: Array<{ id: number; horasDesdeAtividade: number | null; paginas: unknown[][] }>, chamadas: string[] = []): LeitorDoContato => ({
-  conversas: async () => conversas.map((c) => ({ id: c.id, ultimaAtividade: c.horasDesdeAtividade === null ? null : AGORA - c.horasDesdeAtividade * HORA })),
-  pagina: async (conversa, antes) => {
-    chamadas.push(`${conversa}:${antes ?? 'novas'}`);
-    const c = conversas.find((x) => x.id === conversa)!;
-    const i = antes === null ? 0 : Number(chamadas.filter((k) => k.startsWith(`${conversa}:`)).length - 1);
-    return c.paginas[i] ?? [];
-  },
+// ── a contagem do paciente vem do BANCO do CRM (a API do Chatwoot não devolve o `template_params`) ──
+
+/** o ambiente do servidor para a conta do CRM (Parauapebas: conta 1) */
+const ENV_CRM = { CHATWOOT_API_TOKEN: 'token-falso', CHATWOOT_CONTA_ID: '1' } as NodeJS.ProcessEnv;
+
+/** O leitor falso do banco do CRM: guarda o que foi perguntado e devolve `resposta` (ou lança). */
+function bancoDoCrm(resposta: { emCurto: number; emLongo: number } | Error) {
+  const perguntas: Array<{ conta: number; contato: number; corteCurto: number; corteLongo: number }> = [];
+  const leitor: LeitorDoCrm = {
+    canaisDaConta: async () => [],
+    modelosDoContato: async (conta, contato, corteCurto, corteLongo) => {
+      perguntas.push({ conta, contato, corteCurto: corteCurto.getTime(), corteLongo: corteLongo.getTime() });
+      if (resposta instanceof Error) throw resposta;
+      return resposta;
+    },
+  };
+  return { leitor, perguntas };
+}
+
+test('modelosDoPaciente (o real): UMA pergunta ao banco do CRM por contato, com os cortes de 3 e de 30 dias; não usa a API do Chatwoot', async () => {
+  const b = bancoDoCrm({ emCurto: 1, emLongo: 2 });
+  _usarLeitorDoCrm(b.leitor);
+  const n = await depsReais(ENV_CRM).modelosDoPaciente(SLUG, 77, AGORA);
+  assert.deepEqual(n, { em3dias: 1, em30dias: 2 });
+  assert.equal(b.perguntas.length, 1);
+  assert.deepEqual(b.perguntas[0], { conta: b.perguntas[0]!.conta, contato: 77, corteCurto: AGORA - 3 * 24 * HORA, corteLongo: AGORA - 30 * 24 * HORA });
+  assert.equal(b.perguntas[0]!.conta, 1, 'a conta do CRM da unidade');
 });
 
-test('contarModelosDoContato: soma TODAS as conversas do contato e todas as origens; 3 dias dentro de 30; conversa parada há mais de 30 dias nem é lida', async () => {
-  const chamadas: string[] = [];
-  const n = await contarModelosDoContato(
-    leitor(
-      [
-        { id: 1, horasDesdeAtividade: 1, paginas: [[modelo(10, 24 * 40), modelo(11, 24 * 10), modelo(12, 24 * 1, { status: 'failed' }), msg(13, 1), modelo(14, 2, { private: true }), { id: 15, message_type: 0, content: 'oi', created_at: Math.floor(AGORA / 1000) }]] },
-        { id: 2, horasDesdeAtividade: 24 * 5, paginas: [[{ id: 20, message_type: 3, created_at: Math.floor((AGORA - 5 * 24 * HORA) / 1000) }]] },
-        { id: 3, horasDesdeAtividade: 24 * 45, paginas: [[modelo(30, 24 * 45)]] },
-      ],
-      chamadas,
-    ),
-    AGORA,
-  );
-  assert.deepEqual(n, { em3dias: 1, em30dias: 3 }, 'o de 40 dias, a nota privada e o texto livre não contam; o da conversa 2 conta só no mês');
-  assert.ok(!chamadas.some((c) => c.startsWith('3:')), 'a conversa parada há 45 dias não é lida');
+test('modelosDoPaciente (o real) FECHA: leitura do banco desligada, sem a função, banco que falha, resposta que não confere, contato ou unidade desconhecidos = lança (e quem chama não manda)', async () => {
+  const pergunta = () => depsReais(ENV_CRM).modelosDoPaciente(SLUG, 77, AGORA);
+  _usarLeitorDoCrm(null);
+  await assert.rejects(pergunta(), /leitura do banco do CRM não está ligada/);
+  _usarLeitorDoCrm({ canaisDaConta: async () => [] });
+  await assert.rejects(pergunta(), /leitura do banco do CRM não está ligada/, 'o leitor existe mas sem a função');
+  _usarLeitorDoCrm(bancoDoCrm(new Error('function modelos_do_contato does not exist')).leitor);
+  await assert.rejects(pergunta(), /does not exist/);
+  for (const ruim of [{ emCurto: -1, emLongo: 0 }, { emCurto: 2, emLongo: 1 }, { emCurto: 0.5, emLongo: 1 }, { emCurto: Number.NaN, emLongo: 1 }]) {
+    _usarLeitorDoCrm(bancoDoCrm(ruim).leitor);
+    await assert.rejects(pergunta(), /não confere/, JSON.stringify(ruim));
+  }
+  _usarLeitorDoCrm(bancoDoCrm({ emCurto: 0, emLongo: 0 }).leitor);
+  await assert.rejects(depsReais(ENV_CRM).modelosDoPaciente(SLUG, 0, AGORA), /contato inválido/);
+  await assert.rejects(depsReais(ENV_CRM).modelosDoPaciente('unidade-que-nao-existe', 77, AGORA), /conta do Chatwoot/);
 });
 
-test('contarModelosDoContato: lê as páginas anteriores enquanto estiver dentro dos 30 dias; para na primeira mais antiga que isso', async () => {
-  const cheia = Array.from({ length: 20 }, (_, i) => msg(100 + i, 5 + i * 0.1));
-  const chamadas: string[] = [];
-  const n = await contarModelosDoContato(leitor([{ id: 1, horasDesdeAtividade: 1, paginas: [cheia, [modelo(80, 24 * 20), msg(81, 24 * 40)]] }], chamadas), AGORA);
-  assert.deepEqual(n, { em3dias: 0, em30dias: 1 });
-  assert.deepEqual(chamadas, ['1:novas', '1:100'], 'a segunda página pede `before` = o id da mais antiga já lida');
+/** o mundo da varredura com a contagem REAL (a do worker), lendo do banco falso do CRM; as mensagens da API ficam como a API 4.19.1 as devolve: SEM `additional_attributes` */
+function mundoComBanco(banco: LeitorDoCrm | null, o: Opcoes = {}) {
+  const m = mundo(o);
+  m.deps.modelosDoPaciente = depsReais(ENV_CRM).modelosDoPaciente;
+  _usarLeitorDoCrm(banco);
+  return m;
+}
+/** a mensagem de modelo do jeito que a API REAL a devolve: só `content_attributes`, nunca `additional_attributes` */
+const modeloNaApiReal = (id: number, idade: number) => ({ id, message_type: 1, private: false, content: 'Olá, Maria. Como está a sua dor?', content_attributes: { dd_sofia: true }, created_at: Math.floor((AGORA - idade) / 1000) });
+
+test('formato REAL da API (mensagem de modelo sem `additional_attributes`): o limite NÃO depende dela; quem manda é a contagem do banco', async () => {
+  // o paciente recebeu um modelo há 1 dia, e a API só mostra `content_attributes`: a contagem pelo banco barra
+  const mensagens = [modeloNaApiReal(400, 24 * HORA), pac(501, 30 * HORA)];
+  const barrado = mundoComBanco(bancoDoCrm({ emCurto: 1, emLongo: 1 }).leitor, { mensagens });
+  const rb = await varrerModelo(barrado.deps);
+  assert.deepEqual([rb.enviados, rb.puladas['paciente-recebeu-em-3-dias'], barrado.w.pedidosIa.length, barrado.w.reservas.length], [0, 1, 0, 0]);
+  // e o inverso: a API até traz um `additional_attributes` com template_params, mas o banco diz 0 — vale o banco (a API não é fonte)
+  esquecerDescartes();
+  const livre = mundoComBanco(bancoDoCrm({ emCurto: 0, emLongo: 0 }).leitor, { mensagens: [{ ...modeloNaApiReal(400, 24 * HORA), additional_attributes: { template_params: { name: 'x' } } }, pac(501, 30 * HORA)] });
+  assert.equal((await varrerModelo(livre.deps)).enviados, 1);
 });
 
-test('contarModelosDoContato: se não dá para contar com certeza, LANÇA (e o chamador não manda)', async () => {
-  const cheia = (base: number) => Array.from({ length: 20 }, (_, i) => msg(base + i, 5));
-  await assert.rejects(contarModelosDoContato(leitor(Array.from({ length: 21 }, (_, i) => ({ id: i + 1, horasDesdeAtividade: 1, paginas: [[]] }))), AGORA), /21 conversas/);
-  await assert.rejects(contarModelosDoContato(leitor([{ id: 1, horasDesdeAtividade: 1, paginas: [cheia(100), cheia(200), cheia(300), cheia(400), cheia(500), cheia(600)] }]), AGORA), /mensagens demais/);
-  await assert.rejects(contarModelosDoContato(leitor([{ id: 1, horasDesdeAtividade: 1, paginas: [[{ id: 1, message_type: 3 }]] }]), AGORA), /sem data/);
-  await assert.rejects(contarModelosDoContato({ conversas: async () => Promise.reject(new Error('Chatwoot fora')), pagina: async () => [] }, AGORA), /Chatwoot fora/);
-  await assert.rejects(contarModelosDoContato({ conversas: async () => [{ id: 1, ultimaAtividade: null }], pagina: async () => Promise.reject(new Error('tempo')) }, AGORA), /tempo/);
+test('LIMITE 3 dias, pelo caminho do banco: 1 nos últimos 3 dias barra; 0 nos 3 dias e 2 no mês passa', async () => {
+  const a = mundoComBanco(bancoDoCrm({ emCurto: 1, emLongo: 1 }).leitor);
+  const ra = await varrerModelo(a.deps);
+  assert.deepEqual([ra.enviados, ra.puladas['paciente-recebeu-em-3-dias']], [0, 1]);
+  esquecerDescartes();
+  const b = mundoComBanco(bancoDoCrm({ emCurto: 0, emLongo: 2 }).leitor);
+  assert.equal((await varrerModelo(b.deps)).enviados, 1);
+});
+
+test('LIMITE 3 no mês, pelo caminho do banco: 3 em 30 dias (nenhum nos últimos 3) barra', async () => {
+  const a = mundoComBanco(bancoDoCrm({ emCurto: 0, emLongo: 3 }).leitor);
+  const ra = await varrerModelo(a.deps);
+  assert.deepEqual([ra.enviados, ra.puladas['paciente-recebeu-3-no-mes'], a.w.pedidosIa.length, a.w.reservas.length], [0, 1, 0, 0]);
+});
+
+test('banco do CRM FORA (desligado, sem a função ou falhando) = a Sofia NÃO manda, não gasta a IA e não deixa nota; tenta de novo depois', async () => {
+  for (const banco of [null, { canaisDaConta: async () => [] } as LeitorDoCrm, bancoDoCrm(new Error('ECONNREFUSED')).leitor]) {
+    esquecerDescartes();
+    const m = mundoComBanco(banco);
+    const r = await varrerModelo(m.deps);
+    assert.deepEqual([r.enviados, r.puladas['contagem-do-paciente-falhou'], m.w.pedidosIa.length, m.w.reservas.length, m.w.gravados.length, m.w.notas.length], [0, 1, 0, 0, 0, 0]);
+  }
 });
 
 test('LIMITE 1 modelo por paciente a cada 3 dias: quem recebeu modelo (de qualquer origem) nos últimos 3 dias não recebe; no SECO vale igual', async () => {
