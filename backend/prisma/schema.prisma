@@ -2091,6 +2091,9 @@ model UnitChatwootCaixa {
   /// AUTOMAÇÕES DESTA CAIXA (opcional, JSON: lista de ids do catálogo). NULL = todas as automações da unidade valem na caixa (as caixas de sempre). Lista = SÓ as listadas.
   /// É jsonb e não TEXT[] de propósito: o Prisma não distingue NULL de lista VAZIA numa lista escalar, e «vazia» e «sem restrição» são coisas opostas aqui.
   automacoes Json? @map("automacoes")
+  /// «SOFIA SÓ EQUIPE»: true = a Sofia NÃO responde paciente nesta caixa (não abre atendimento, não põe «sofia-atendendo», `rodarSofia` cala), mas a caixa NÃO sai de nenhum mapa
+  /// (régua, demora, rotinas, vigia seguem) e a transcrição de áudio e a leitura de foto/PDF continuam. Padrão false = a caixa é como sempre foi. Desfazer: UPDATE para false.
+  sofiaSoEquipe Boolean @default(false) @map("sofia_so_equipe")
 
   config UnitChatwoot @relation(fields: [unitId], references: [unitId], onDelete: Cascade)
 

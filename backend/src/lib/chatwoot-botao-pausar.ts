@@ -74,6 +74,7 @@ const PAUSAR_JS = String.raw`(function(){
   }
   function textoDaCalada(c){
     switch (c && c.motivo) {
+      case 'so-equipe': return 'Neste número a Sofia não responde: a equipe atende.';
       case 'em-tratamento': return 'A Sofia não responde este paciente: ele já está em tratamento — a equipe atende.';
       case 'esperando-humano': return 'A Sofia não responde este paciente: a conversa foi passada para a equipe — a equipe atende.';
       case 'pausa-da-clinica': return 'A Sofia está pausada na clínica toda' + (c.ate ? (new Date(c.ate).getTime() - Date.now() > 400 * 86400000 ? ' por tempo indeterminado' : ' até ' + quando(c.ate)) : '') + ' — a equipe atende.'; // pausa até 2099 (a clínica suspendeu) não vira «31/12»
@@ -198,7 +199,7 @@ const PAUSAR_JS = String.raw`(function(){
     } else if (est.calada) {
       // a Sofia não responderia de qualquer jeito: faixa neutra com o motivo. Motivo que a faixa vê ao vivo (tratamento, equipe, clínica pausada...): SEM «Pausar» (não há o que pausar). Se a conversa também foi pausada à mão, dá para devolver
       titulo = textoDaCalada(est.calada);
-      if (est.pausada) {
+      if (est.pausada && est.calada.motivo !== 'so-equipe') { // neste número a Sofia nunca responde: «Devolver para a Sofia» prometeria uma volta que não existe
         sub = detalhePausadaEmCalada();
         botoes = [botao('dd-verde', est.ocupado ? 'Aguarde…' : 'Devolver para a Sofia', 'Tira a pausa desta conversa; a Sofia só volta a responder quando o motivo acima acabar', function(){ executar(id, conta, 'reativar'); }, id, conta)];
       } else if (est.calada.desde) {

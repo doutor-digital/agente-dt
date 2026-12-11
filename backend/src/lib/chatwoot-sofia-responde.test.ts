@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import type { Unit } from '@prisma/client';
 import type { ConversaLida } from './chatwoot-porta.js';
 import type { ResultadoDaSofia } from './chatwoot-sofia.js';
+import { aplicarConfigs, SEMENTE_PARAUAPEBAS } from './chatwoot-unidades.js';
 import { decisaoQueVale, decisoesQueImportam, diaDoTetoDaSofia, motivoDaDecisao, porQueASofiaFicaCalada, type DecisaoGravada } from './chatwoot-sofia-responde.js';
 import { novaMemoriaDaIa, rodarSofia, type PortasDaIa } from './chatwoot-ia.js';
 
@@ -94,6 +95,20 @@ for (const c of CASOS) {
     assert.equal(await desfechoDaProducao(c.unit(), c.conversa, agora), c.producao, 'a rodada de verdade');
   });
 }
+
+test('caixa «só equipe»: a faixa diz so-equipe antes de qualquer outro motivo (a Sofia não responde paciente nesse número); sem caixa ou sem a marca, nada muda', () => {
+  try {
+    aplicarConfigs([{ ...SEMENTE_PARAUAPEBAS, caixas: SEMENTE_PARAUAPEBAS.caixas.map((x) => (x.id === 2 ? { ...x, soEquipe: true } : x)) }]);
+    assert.deepEqual(porQueASofiaFicaCalada(unidade(), lida(), QUARTA_10H, 2), { motivo: 'so-equipe', ate: null });
+    assert.equal(porQueASofiaFicaCalada(null, lida(), QUARTA_10H, 2)?.motivo, 'so-equipe', 'ganha até de «sem unidade»');
+    assert.equal(porQueASofiaFicaCalada(unidade({ pausaAte: pausadaAte }), lida({ attrs: { funil: 'Tratamento' } }), QUARTA_10H, 2)?.motivo, 'so-equipe', 'ganha da pausa da clínica e do tratamento');
+    assert.equal(porQueASofiaFicaCalada(unidade(), lida(), QUARTA_10H, 3), null, 'a caixa vizinha não herda');
+    assert.equal(porQueASofiaFicaCalada(unidade(), lida(), QUARTA_10H), null, 'sem caixa informada: como era');
+    assert.equal(porQueASofiaFicaCalada(unidade(), lida(), QUARTA_10H, null), null);
+  } finally {
+    aplicarConfigs([SEMENTE_PARAUAPEBAS]);
+  }
+});
 
 test('a pausa DESTA conversa (etiqueta ia-pausada) não entra: ela tem a faixa laranja própria; o que sobra é o que calaria a Sofia depois de devolvida', async () => {
   // só pausada à mão: a função diz «responderia» (a faixa laranja cuida disso) e a produção está calada pela pausa

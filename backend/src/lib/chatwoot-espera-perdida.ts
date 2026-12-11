@@ -41,6 +41,7 @@ import { logger } from './logger.js';
 import { ETIQUETA_SOFIA_ATENDENDO } from './chatwoot-sofia-atendendo.js';
 import { motivoDeNaoResponder } from './chatwoot-sofia.js';
 import { ultimaPublicaDoPaciente } from './chatwoot-sofia-parou.js';
+import { sofiaSoEquipeNaCaixa } from './chatwoot-unidades.js';
 import { ESPERA_SOFIA_MS, falasDaConversa, type Desfecho, type MemoriaDaIa, type MensagemDoPaciente, type PortasDaIa } from './chatwoot-ia.js';
 
 export const ID_ESPERA_PERDIDA = 'chatwoot-espera-perdida';
@@ -292,6 +293,11 @@ export async function varrerEsperaPerdida(deps: DepsDaEsperaPerdida): Promise<Re
         pular('sofia-nao-atende-aqui');
         continue;
       }
+      // a caixa foi marcada «só equipe» depois de a lista sair: nem grava a marca (a rodada calaria, e a conversa ficaria «atendida» sem ter sido)
+      if (sofiaSoEquipeNaCaixa(c.caixa)) {
+        pular('caixa-so-equipe');
+        continue;
+      }
       // só quem lidera os workers age (a varredura em andamento não sobrevive à perda do lease)
       if (!(await deps.lider().catch(() => false))) {
         pular('sem-lideranca');
@@ -319,6 +325,13 @@ export async function varrerEsperaPerdida(deps: DepsDaEsperaPerdida): Promise<Re
           r.atendidas--;
           pular('ocupada-depois-da-marca');
           logger.info({ unit: c.slug, conversa: c.conversa, idadeMin }, `${ID_ESPERA_PERDIDA}: a rodada normal pegou a conversa antes — nada a fazer aqui`);
+          continue;
+        }
+        // `so-equipe`: a caixa foi marcada «só equipe» entre a conferência acima e a rodada (a rodada calou sem responder): a conversa NÃO foi atendida, e contá-la como atendida esconderia um paciente sem resposta
+        if (desfecho === 'so-equipe') {
+          r.atendidas--;
+          pular('caixa-so-equipe');
+          logger.info({ unit: c.slug, conversa: c.conversa, idadeMin }, `${ID_ESPERA_PERDIDA}: a caixa virou «só equipe» antes da rodada — a Sofia não respondeu, a equipe atende`);
           continue;
         }
         r.desfechos.push(desfecho);

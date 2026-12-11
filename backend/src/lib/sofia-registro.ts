@@ -31,6 +31,7 @@ export const DESFECHOS: Readonly<Record<string, string>> = {
   'sem-texto': 'Não respondeu: o modelo não escreveu a resposta',
   nota: 'Só no papel: deixou a resposta como nota (não foi ao paciente)',
   'unidade-pausada': 'Não respondeu: a Sofia está desligada nesta unidade',
+  'caixa-so-equipe': 'Não respondeu: esta caixa é só da equipe (a Sofia não atende paciente aqui)',
   'pausada-pela-unidade': 'Não respondeu: a Sofia está pausada na clínica (pausa da recepção ou do painel)',
   'fora-do-horario': 'Não respondeu: fora do horário da Sofia nesta clínica (expediente, feriado ou janela de atendimento)',
   'preco-segurado': 'Passou para a equipe: a Sofia ia citar um valor fora da tabela da clínica (mensagem segurada)',
