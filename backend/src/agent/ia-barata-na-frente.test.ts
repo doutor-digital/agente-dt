@@ -296,6 +296,22 @@ test('LIGADA: resposta longa demais (o teto de tokens da frente é maior que o d
   assert.equal(decidirDaFrente(new AIMessage('a'.repeat(1500))).tipo, 'responde');
 });
 
+test('LIGADA: o teto de caracteres vale também para a mensagem dentro de `responder` (resposta estruturada)', () => {
+  const via = (mensagem: string) => new AIMessage({ content: '', tool_calls: [{ id: 't1', name: 'responder', args: { mensagem }, type: 'tool_call' }] });
+  const longa = decidirDaFrente(via('a'.repeat(2500)));
+  assert.equal(longa.tipo, 'sobe');
+  assert.match(longa.tipo === 'sobe' ? longa.motivo : '', /longa demais \(2500/);
+  assert.equal(decidirDaFrente(via('a'.repeat(1500))).tipo, 'responde');
+});
+
+test('LIGADA: resposta que parou no limite de tokens (cortada no meio) → sobe, mesmo curta', () => {
+  const cortada = new AIMessage({ content: 'Oi! A consulta custa', response_metadata: { stop_reason: 'max_tokens' } });
+  const d = decidirDaFrente(cortada);
+  assert.equal(d.tipo, 'sobe');
+  assert.match(d.tipo === 'sobe' ? d.motivo : '', /cortada no limite de tokens/);
+  assert.equal(decidirDaFrente(new AIMessage({ content: 'Oi! Onde é a sua dor?', response_metadata: { stop_reason: 'end_turn' } })).tipo, 'responde');
+});
+
 test('LIGADA: falha ao gravar o rastro NÃO joga fora a resposta boa da frente', async () => {
   const frente: FrenteDoTurno = { subiu: false };
   const daFrente = new AIMessage('Oi! Onde é a sua dor?');

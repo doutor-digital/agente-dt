@@ -37,7 +37,8 @@ export const ESFORCO_DA_FRENTE = 'medium' as const;
 /** O raciocínio conta dentro do `max_tokens`: com o teto da unidade (400 em Araguaína) a resposta sairia cortada. */
 export const MAX_TOKENS_DA_FRENTE = 4096;
 /** Mediana do replay ~5 s; passou disto, a principal assume (o turno não espera o tempo inteiro do nó). */
-export const TIMEOUT_DA_FRENTE_MS = Number(process.env.IA_BARATA_TIMEOUT_MS) || 15000;
+/** Teto de 20 s mesmo se a variável vier maior: o modelo da unidade recebe o prazo do nó (35 s) MENOS o que a frente gastou. */
+export const TIMEOUT_DA_FRENTE_MS = Math.min(Number(process.env.IA_BARATA_TIMEOUT_MS) || 15000, 20000);
 export const NOME_DA_FERRAMENTA_PASSAR = 'chamar_especialista';
 
 /**
@@ -113,8 +114,12 @@ function textoDe(content: unknown): string {
 }
 
 /** Puro: a resposta da frente vale, ou o turno sobe? Sobe com qualquer ferramenta fora de `PODE_SOZINHA`, ou sem texto e sem ferramenta. */
-export function decidirDaFrente(resposta: Pick<AIMessage, 'tool_calls' | 'content'> & { invalid_tool_calls?: AIMessage['invalid_tool_calls'] }): DecisaoDaFrente {
+export function decidirDaFrente(
+  resposta: Pick<AIMessage, 'tool_calls' | 'content'> & { invalid_tool_calls?: AIMessage['invalid_tool_calls']; response_metadata?: Record<string, unknown> },
+): DecisaoDaFrente {
   const chamadas = resposta.tool_calls ?? [];
+  // o raciocínio conta dentro do max_tokens: resposta que parou no limite está cortada no meio — não vai ao paciente
+  if (resposta.response_metadata?.stop_reason === 'max_tokens') return { tipo: 'sobe', ferramenta: null, motivo: 'resposta cortada no limite de tokens' };
   if (resposta.invalid_tool_calls?.length) return { tipo: 'sobe', ferramenta: resposta.invalid_tool_calls[0]?.name ?? null, motivo: 'chamada de ferramenta malformada' };
   const fora = chamadas.find((c) => !PODE_SOZINHA.has(c.name));
   if (fora) {
@@ -126,7 +131,9 @@ export function decidirDaFrente(resposta: Pick<AIMessage, 'tool_calls' | 'conten
   }
   const texto = textoDe(resposta.content).trim();
   if (!chamadas.length && !texto) return { tipo: 'sobe', ferramenta: null, motivo: 'respondeu vazio' };
-  if (texto.length > MAX_CARACTERES_DA_FRENTE) return { tipo: 'sobe', ferramenta: null, motivo: `resposta longa demais (${texto.length} caracteres)` };
+  // com `resposta-estruturada` ligada o texto ao paciente vai em `responder.mensagem`, não no texto solto: mede os dois
+  const tamanho = texto.length + chamadas.reduce((n, c) => n + (c.name === 'responder' && typeof c.args?.mensagem === 'string' ? c.args.mensagem.length : 0), 0);
+  if (tamanho > MAX_CARACTERES_DA_FRENTE) return { tipo: 'sobe', ferramenta: null, motivo: `resposta longa demais (${tamanho} caracteres)` };
   return { tipo: 'responde', ferramentas: chamadas.map((c) => c.name) };
 }
 
