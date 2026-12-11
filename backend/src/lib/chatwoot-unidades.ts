@@ -37,7 +37,7 @@ export interface CaixaConfig {
   /**
    * AUTOMAÇÕES DESTA CAIXA (opcional). Ausente/null = TODAS as automações da unidade valem na caixa (o comportamento de sempre: as caixas 2, 3 e 4 de
    * Parauapebas). Uma LISTA = só as automações listadas rodam nela (ids do catálogo, ex.: `chatwoot-ia`, `chatwoot-contexto-paciente`); o resto fica de FORA:
-   * a caixa não entra nos mapas que régua, rotinas, vigia, demora, tarefas, avisos, disparos e agenda leem (`CAIXAS_REGUA`, `CAIXAS_CLOUD`).
+   * a caixa não entra nos mapas que régua, rotinas, vigia, demora, tarefas, avisos e disparos leem (`CAIXAS_REGUA`, `CAIXAS_CLOUD`). A agenda entra se a lista a citar.
    * Só valem na lista os ids de `AUTOMACOES_POR_CAIXA` (as que têm o ponto de entrada ligado à lista); outro id não faz nada (nunca liga sozinho).
    */
   automacoes?: readonly string[] | null;
@@ -53,8 +53,9 @@ export interface CaixaConfig {
  * A Sofia (`chatwoot-ia`, com o pause/reativar e o «Sofia atendendo» que a acompanham) e o contexto por paciente nascem juntos; as demais entram só se alguém listar.
  * `chatwoot-enxerga-paciente` (a ficha do paciente) é a única que vale SÓ onde a lista a cita: caixa sem lista não a recebe (`caixaListaAutomacao`).
  * `chatwoot-demora-equipe` põe a caixa SÓ nos avisos de demora à EQUIPE (10 e 30 min: WhatsApp e nota com menção); a mensagem de espera ao paciente (5 min) não vale em caixa com lista.
+ * `chatwoot-agenda` (11/12/2026, o 0153): a agenda da franquia preenche data, hora, situação e categoria da consulta no cartão e move a etapa (`varrerAgenda` lê `caixasDaAutomacao`).
  */
-export const AUTOMACOES_POR_CAIXA = ['chatwoot-ia', 'chatwoot-contexto-paciente', 'chatwoot-sofia-parou', 'chatwoot-sofia-retomada', 'chatwoot-sofia-modelo', 'chatwoot-aviso-agendamento', 'chatwoot-capi', 'chatwoot-origem', 'chatwoot-demora-equipe', 'registro-do-contexto', 'chatwoot-enxerga-paciente'] as const;
+export const AUTOMACOES_POR_CAIXA = ['chatwoot-ia', 'chatwoot-contexto-paciente', 'chatwoot-sofia-parou', 'chatwoot-sofia-retomada', 'chatwoot-sofia-modelo', 'chatwoot-aviso-agendamento', 'chatwoot-capi', 'chatwoot-origem', 'chatwoot-demora-equipe', 'registro-do-contexto', 'chatwoot-enxerga-paciente', 'chatwoot-agenda'] as const;
 
 /** Os dados que entram NO TEXTO dos modelos do WhatsApp (ficam gravados no corpo aprovado na Meta). */
 export interface DadosDosModelos {
@@ -257,8 +258,8 @@ export function aplicarConfigs(lista: readonly ConfigChatwootUnidade[]): void {
       caixasTodas[cx.id] = c.slug;
       if (cx.soEquipe === true) caixasSoEquipe.add(cx.id); // só marca: a caixa segue em TODOS os mapas abaixo (é o que a distingue de `automacoes`)
       if (cx.tipo === 'cloud') caixasCloudTodas.add(cx.id);
-      // caixa COM LISTA de automações: fica FORA dos mapas que o resto do sistema lê (régua, rotinas, vigia, demora, tarefas, avisos, disparos, agenda…) — quem precisa
-      // dela (a Sofia, o CAPI, a origem) a pede por `caixasDaAutomacao(<id>)`. Sem lista: tudo como sempre.
+      // caixa COM LISTA de automações: fica FORA dos mapas que o resto do sistema lê (régua, rotinas, vigia, demora, tarefas, avisos, disparos…) — quem precisa
+      // dela (a Sofia, o CAPI, a origem, a agenda) a pede por `caixasDaAutomacao(<id>)`. Sem lista: tudo como sempre.
       const liberadas = Array.isArray(cx.automacoes) ? new Set(cx.automacoes.map(String)) : null;
       if (liberadas) listaDaCaixa[cx.id] = liberadas;
       else caixasRegua[cx.id] = c.slug;
