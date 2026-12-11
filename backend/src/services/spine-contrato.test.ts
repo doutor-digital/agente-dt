@@ -148,6 +148,9 @@ const ROTAS: Record<string, (c: Record<string, unknown>) => { status: number; co
   // §10.6 — Dados Gerais: GET sem parâmetros, `{ idSource, name }`
   'GET /api/general/sources': () => ({ status: 200, corpo: { success: true, data: [{ idSource: 20, name: 'WhatsApp' }, { idSource: 10002, name: 'IA SOFIA' }, { name: 'sem id' }] } }),
 
+  // Dados Gerais: os tipos de consulta da agenda (o nome do campo do id varia: idCategory / idScheduleCategory / id)
+  'GET /api/general/schedules/categories': () => ({ status: 200, corpo: { success: true, data: [{ idCategory: 1, name: 'Avaliação' }, { idScheduleCategory: 2, name: 'Reavaliação' }, { id: 5, categoryName: 'Sessão' }, { name: 'sem id' }, { idCategory: 9 }, { idCategory: 7, id: 8, name: 'Id em conflito' }, { idCategory: 6, id: 6, name: 'Id repetido igual' }] } }),
+
   'POST /api/bi/leads/sources': (c) => {
     const e = [
       ...(c.initialDate === undefined || c.endDate === undefined
@@ -463,6 +466,22 @@ test('listarOrigens: GET /api/general/sources, só leitura, devolve { idSource, 
   assert.equal(ultima().metodo, 'GET');
   assert.equal(ultima().rota, '/api/general/sources');
   assert.deepEqual(r.data?.origens, [{ idSource: 20, name: 'WhatsApp' }, { idSource: 10002, name: 'IA SOFIA' }]);
+});
+
+test('listarCategoriasDeAgenda: GET /api/general/schedules/categories, só leitura, lê os 3 nomes do id e ignora item sem id, sem nome ou com ids em conflito', async () => {
+  const r = await SpineService.listarCategoriasDeAgenda(unidade());
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(ultima().metodo, 'GET');
+  assert.equal(ultima().rota, '/api/general/schedules/categories');
+  assert.deepEqual(r.data?.categorias, [{ idCategory: 1, name: 'Avaliação' }, { idCategory: 2, name: 'Reavaliação' }, { idCategory: 5, name: 'Sessão' }, { idCategory: 6, name: 'Id repetido igual' }], 'item com dois ids diferentes é ignorado (o id errado marcaria o tipo errado)');
+});
+
+test('listarCategoriasDeAgenda: endereço ou permissão que falha vira erro, nunca lista vazia', async () => {
+  const r = await SpineService.listarCategoriasDeAgenda({ ...unidade(), spineBaseUrl: `${base}/nada` } as SpineUnit);
+  assert.equal(r.ok, false);
+  assert.equal(r.data, undefined);
+  const sem = await SpineService.listarCategoriasDeAgenda({ ...unidade(), spineToken: null } as SpineUnit);
+  assert.equal(sem.ok, false);
 });
 
 test('listarOrigens: token sem permissão em "Dados Gerais" (403) vira erro claro, não lista vazia', async () => {

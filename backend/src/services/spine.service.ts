@@ -1072,6 +1072,39 @@ export async function listarOrigens(unit: SpineUnit): Promise<SpineResult<{ orig
   }
 }
 
+/** Um tipo de consulta da agenda da franquia (`GET /api/general/schedules/categories`): Avaliação, Reavaliação, Retorno, Retorno com exames, Sessão… */
+export interface SpineCategoriaDeAgenda {
+  idCategory: number;
+  name: string;
+}
+
+/**
+ * Os tipos de consulta que ESTA franquia cadastrou na agenda (só leitura). O id é da franquia (a avaliação é o 1 em toda a rede, mas os demais variam), por isso o cartão
+ * «Cadastrar e agendar» do CRM lê a lista em vez de fixar no código. O nome do campo do id não é garantido pelo guia (`idCategory` na marcação, `id`/`idScheduleCategory` em
+ * listas): aceita os três; item sem id ou sem nome é ignorado, e lista que não vem no formato esperado é erro (nunca «lista vazia»).
+ */
+export async function listarCategoriasDeAgenda(unit: SpineUnit): Promise<SpineResult<{ categorias: SpineCategoriaDeAgenda[] }>> {
+  const http = client(unit);
+  if (!http) return { ok: false, error: 'unidade sem token da API Spine' };
+  try {
+    const { data } = await http.get<unknown>('/api/general/schedules/categories');
+    const bruto = data as { data?: unknown } | unknown[] | null | undefined;
+    const lista = Array.isArray(bruto) ? bruto : Array.isArray((bruto as { data?: unknown } | null | undefined)?.data) ? (bruto as { data: unknown[] }).data : null;
+    if (!lista) return { ok: false, error: 'a franquia devolveu a lista de tipos de consulta num formato inesperado' };
+    const categorias: SpineCategoriaDeAgenda[] = [];
+    for (const r of lista as Array<Record<string, unknown>>) {
+      // mais de um campo de id no mesmo item com valores diferentes: não se sabe qual vale, e o id errado marcaria o tipo errado na agenda; o item é ignorado
+      const ids = [...new Set([r?.idCategory, r?.idScheduleCategory, r?.id].filter((v) => v !== undefined && v !== null).map(Number))];
+      const id = ids.length === 1 ? ids[0]! : NaN;
+      const nome = typeof r?.name === 'string' ? r.name.trim() : typeof r?.categoryName === 'string' ? r.categoryName.trim() : '';
+      if (Number.isInteger(id) && id > 0 && nome) categorias.push({ idCategory: id, name: nome });
+    }
+    return { ok: true, data: { categorias } };
+  } catch (err) {
+    return { ok: false, ...describe(err) };
+  }
+}
+
 export const SpineService = {
   searchTreatments,
   createLead,
@@ -1088,6 +1121,7 @@ export const SpineService = {
   confirmSchedule,
   biLeadsSources,
   listarOrigens,
+  listarCategoriasDeAgenda,
   instanteNoFuso,
   localParaUtcIso,
   searchSchedules,
