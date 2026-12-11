@@ -209,30 +209,28 @@ export const GLUE_NOTAS_JS = String.raw`
   }
   // a nota comum: quem escreveu e a hora, a nota inteira (clone do texto, com os links), «Copiar texto» e «Fechar»
   function ntAbrirNota(b){
-    // nota SÓ com anexo (foto, áudio, arquivo) não tem texto: o modal mostra o conteúdo da bolha clonado e fica sem «Copiar texto»
-    var prose = b.querySelector('.prose'), alvo = prose || b.querySelector(':scope > .gap-3.flex.flex-col') || b;
+    var prose = b.querySelector('.prose'); if (!prose) return;
     var c = ntCaixa('Nota privada'), cx = c.cx;
     var bc = b.closest('.message-bubble-container'), av = bc && bc.querySelector('[class*="grid-area:avatar"] img');
     var quem = LNT.quemEscreveu(av ? av.getAttribute('alt') : '', ntHora(b));
     cx.appendChild(c.topo); if (quem) cx.appendChild(ntEl('div', 'dd-m-quem', quem));
-    var corpo = ntEl('div', 'dd-m-nota'), cl = alvo.cloneNode(true); cl.removeAttribute('class'); corpo.appendChild(cl); cx.appendChild(corpo);
+    var corpo = ntEl('div', 'dd-m-nota'), cl = prose.cloneNode(true); cl.removeAttribute('class'); corpo.appendChild(cl); cx.appendChild(corpo);
     var pe = ntEl('div', 'dd-m-pe');
-    if (prose) {
-      var copiar = ntEl('button', 'dd-m-btn', 'Copiar texto'); copiar.type = 'button';
-      copiar.addEventListener('click', function(){
-        var v = String(prose.innerText || prose.textContent || '').replace(/^\s+|\s+$/g, '');
-        try { if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(v).then(function(){ copiar.textContent = 'Copiado ✓'; setTimeout(function(){ copiar.textContent = 'Copiar texto'; }, 1600); }, function(){}); } catch (e) {}
-      });
-      pe.appendChild(copiar);
-    }
-    ntBotaoFechar(pe, ' dd-m-prim dd-m-sem-seta');
+    var copiar = ntEl('button', 'dd-m-btn', 'Copiar texto'); copiar.type = 'button';
+    copiar.addEventListener('click', function(){
+      var v = String(prose.innerText || prose.textContent || '').replace(/^\s+|\s+$/g, '');
+      try { if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(v).then(function(){ copiar.textContent = 'Copiado ✓'; setTimeout(function(){ copiar.textContent = 'Copiar texto'; }, 1600); }, function(){}); } catch (e) {}
+    });
+    pe.appendChild(copiar); ntBotaoFechar(pe, ' dd-m-prim dd-m-sem-seta');
     cx.appendChild(pe); ntMostrar(c);
   }
   // chamada pelo clique e pelo teclado do modo: true = a nota foi tratada aqui (modal); false = segue o caminho de antes (linha que abre e fecha)
   function ntAbrir(b){
     if (!b || !b.closest || !b.closest('.message-bubble-container')) return false;
-    var anc = b.querySelector('.dd-anc'); if (anc) ntAbrirAnuncio(b, anc); else ntAbrirNota(b);
-    return true;
+    var anc = b.querySelector('.dd-anc'); if (anc) { ntAbrirAnuncio(b, anc); return true; }
+    // nota SÓ com anexo (foto, áudio, arquivo) não tem texto: segue o caminho de antes, porque um player clonado no modal perde os ouvintes e não toca
+    if (!b.querySelector('.prose')) return false;
+    ntAbrirNota(b); return true;
   }
   function ntClique(alvo){
     var interativo = !!(alvo && alvo.closest && alvo.closest('a, button, img, video, audio, input, textarea'));

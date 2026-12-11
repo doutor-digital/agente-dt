@@ -91,7 +91,7 @@ test('NOTAS JS: só LÊ a tela (nada de rede nem gravação), nunca innerHTML (s
   for (const proibido of ['MutationObserver', 'setInterval', 'innerHTML', 'insertAdjacentHTML', 'outerHTML', 'eval(', 'fetch(', 'XMLHttpRequest', 'sendBeacon', 'localStorage', 'cwApi', 'dispatch(', 'execCommand', 'import(', '`', '${']) assert.ok(!j.includes(proibido), `proibido: ${proibido}`);
   assert.equal((j.match(/document\.addEventListener\(/g) ?? []).length, 1); assert.ok(j.includes("document.addEventListener('keydown', ntTecla, true)"));
   assert.equal((j.match(/document\.removeEventListener\(/g) ?? []).length, 1);
-  assert.ok(j.includes('alvo.cloneNode(true)') && j.includes("rel = 'noopener noreferrer'") && j.includes("a.target = '_blank'"));
+  assert.ok(j.includes('prose.cloneNode(true)') && j.includes("rel = 'noopener noreferrer'") && j.includes("a.target = '_blank'"));
   for (const t of ['Nota privada · o paciente não vê', 'Copiar texto', 'Copiado ✓', 'Abrir anúncio', 'Chegou às ', 'Veio do anúncio', 'Texto do anúncio']) assert.ok(j.includes(t), t);
 });
 
@@ -178,17 +178,13 @@ test('NOTAS modal da nota comum: selo, «Escrita por X às HH:MM», a nota clona
   assert.equal(doc.activeElement, botao, 'o foco volta para onde estava');
 });
 
-test('NOTAS nota só com anexo (sem texto): o clique abre o modal com o anexo clonado e sem «Copiar texto»', () => {
+test('NOTAS nota só com anexo (sem texto): o clique segue o caminho de antes e não abre modal (player clonado não toca)', () => {
   const { doc, api } = montar();
   const { b } = nota(doc, '', { autor: 'Ana Exemplo', hora: '10:32' });
   const anexo = new El('div', doc); const foto = new El('img', doc); foto.src = 'https://exemplo.invalid/anexo.jpg'; anexo.appendChild(foto);
   b.consultas['.prose'] = null; b.consultas[':scope > .gap-3.flex.flex-col'] = anexo;
-  assert.equal(api.ntAbrir(b), true);
-  const m = doc.getElementById('dd-anc-modal')!; assert.ok(m, 'o modal abriu mesmo sem texto');
-  const txt = m.textContent;
-  for (const k of ['Nota privada · o paciente não vê', 'Escrita por Ana Exemplo às 10:32', 'Fechar']) assert.ok(txt.includes(k), k);
-  assert.ok(!txt.includes('Copiar texto'), 'sem texto, sem botão de copiar');
-  assert.ok(m.todos().some((e) => e.tag === 'img' && e.src === 'https://exemplo.invalid/anexo.jpg'), 'o anexo aparece no modal');
+  assert.equal(api.ntAbrir(b), false, 'sem texto, o modo não trata o clique');
+  assert.equal(doc.getElementById('dd-anc-modal'), null, 'nenhum modal com cópia do anexo');
 });
 
 test('NOTAS modal fecha também pelo fundo, pelo ✕ e pelo botão «Fechar»; sem autor e sem hora não mostra a linha «Escrita»', () => {
