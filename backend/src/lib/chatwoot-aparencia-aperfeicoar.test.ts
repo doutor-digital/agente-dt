@@ -189,6 +189,17 @@ test('APERFEIÇOAR CSS cartão do anúncio («Etiqueta»): uma linha em pílula 
   assert.ok(!CSS_APERFEICOAR.includes('bg-n-solid-amber'), 'o cartão compacto da NOTA «Veio do anúncio» ainda não entrou (aguarda o João)');
 });
 
+test('APERFEIÇOAR CSS lista de conversas («Barra verde»): traço sob o texto transparente, linha clarinha de ponta a ponta, hover cinza, aberta com fundo verde-claro e barra de 3 px', () => {
+  const L = '.conversations-list .conversation';
+  assert.ok(regra(`${L} > .border-line{border-bottom-color:transparent!important}`)[0], 'traço sob o texto transparente');
+  assert.ok(regra(`${L}{isolation:isolate!important;box-shadow:inset 0 -1px 0 #f0f2f5!important}`)[0], 'linha clarinha de ponta a ponta');
+  assert.ok(regra(`${L}:hover{background:#f7f8f9!important}`)[0], 'hover');
+  assert.ok(regra(`${L}.active{background:#f0faf7!important}`)[0], 'aberta: fundo verde-claro');
+  const barra = regra(`${L}.active::before{`)[0]!;
+  for (const v of ['inset:12px auto 12px 0!important', 'width:3px!important', 'border-radius:0 3px 3px 0!important', 'background:#00a884!important', 'position:absolute!important']) assert.ok(barra.includes(v), v);
+  assert.ok(regra(`[data-wap-escuro] ${L}.active{background:#1f2c34!important}`)[0] || CSS_APERFEICOAR.includes('[data-wap-escuro] .conversations-list .conversation.active{'), 'escuro tem o seu par');
+});
+
 test('APERFEIÇOAR CSS Rascunho: o «Rascunho:» da lista é verde e em negrito (no lote 3)', () => {
   const r = CSS_LOTE3.split('\n').find((l) => l.includes('[data-wap-rasc]::before'))!;
   assert.ok(r && r.includes('color:#1daa61!important') && r.includes('font-weight:600!important'));
