@@ -41,6 +41,7 @@ import { CSS_PESQUISA, logicaPesquisaJs } from './chatwoot-aparencia-pesquisa.js
 import { CSS_APERFEICOAR, logicaAperfeicoarJs } from './chatwoot-aparencia-aperfeicoar.js';
 import { CSS_FILTROS, logicaFiltrosJs } from './chatwoot-aparencia-filtros.js';
 import { CSS_ANIMA, logicaAnimaJs } from './chatwoot-aparencia-anima.js';
+import { CSS_NOTAS, logicaNotasJs } from './chatwoot-aparencia-notas.js';
 import { ETAPAS_GRUPOS, CSS_MENU_ETAPAS } from './chatwoot-etapas-molde.js';
 
 import { logicaCrmEnxutoJs } from './chatwoot-crm-enxuto-logica.js';
@@ -575,6 +576,8 @@ const MODO_JS = String.raw`(function(){
 
   // ── ANIMAÇÕES PRÓPRIAS da aparência «WhatsApp Web» (lista que desliza, conversa que entra, número que rola, onda no toque, pulso da etapa). O código mora em chatwoot-aparencia-anima.ts; sem biblioteca.
   __ANIMA__
+  // ── NOTA PRIVADA «Etiqueta» + modal (a nota inteira e o cartão «Veio do anúncio»). O código mora em chatwoot-aparencia-notas.ts; o clique e o teclado da nota (abaixo) chamam ntAbrir. ──
+  __NOTAS__
   function garantirEstilo(){
     if (document.querySelector('style[' + ESTILO + ']')) return;
     var st = document.createElement('style'); st.setAttribute(ESTILO, '1'); st.textContent = CSS;
@@ -1345,6 +1348,7 @@ const MODO_JS = String.raw`(function(){
       if (n) {
         if (t.closest('a,button')) return; // link e botão dentro da nota seguem o caminho deles
         var sel = window.getSelection ? String(window.getSelection()) : ''; if (sel) return; // arrastar para copiar o texto não abre nem fecha
+        if (visualWap() && ntAbrir(n)) return; // aparência «WhatsApp Web»: a nota abre o modal (a linha que abre e fecha fica para o modo sem ela)
         alternarNota(n); return;
       }
       if (t.closest('.conversation-details-wrap>div.border-b.h-10 li a')) { setTimeout(atualizarModal, 80); setTimeout(atualizarModal, 400); }
@@ -1359,7 +1363,7 @@ const MODO_JS = String.raw`(function(){
       if ((e.key === 'Enter' || e.key === ' ') && !e.ctrlKey && !e.altKey && !e.metaKey && e.target && e.target.hasAttribute && e.target.hasAttribute(BOLHA)) { var bc = e.target.closest('.message-bubble-container'), br = e.target.getBoundingClientRect(); if (bc) { e.preventDefault(); e.stopImmediatePropagation(); abrirNaoSaiu(bc, br.left, br.top); return; } }
       if (e.key === 'Escape' && etapaAberta()) { e.preventDefault(); e.stopImmediatePropagation(); fecharEtapa(true); return; }
       if (e.key === 'Escape' && modalAberto()) { e.preventDefault(); e.stopImmediatePropagation(); fecharModal(); return; }
-      if ((e.key === 'Enter' || e.key === ' ') && !e.ctrlKey && !e.altKey && !e.metaKey && e.target && e.target.matches && e.target.matches(NOTA)) { e.preventDefault(); e.stopImmediatePropagation(); alternarNota(e.target); }
+      if ((e.key === 'Enter' || e.key === ' ') && !e.ctrlKey && !e.altKey && !e.metaKey && e.target && e.target.matches && e.target.matches(NOTA)) { e.preventDefault(); e.stopImmediatePropagation(); if (!(visualWap() && ntAbrir(e.target))) alternarNota(e.target); }
     } catch (x) {}
   }
   function limparEnxuto(){
@@ -2250,6 +2254,7 @@ const MODO_JS = String.raw`(function(){
     if (apAtivo) { apAtivo = false; try { limparAperfeicoar(); } catch (e) {} }
     if (feAtivo) { feAtivo = false; try { limparFiltros(); } catch (e) {} }
     if (anAtivo) { anAtivo = false; try { limparAnima(); } catch (e) {} }
+    if (ntAtivo) { ntAtivo = false; try { limparNotas(); } catch (e) {} }
     if (psAtivo) { psAtivo = false; limparPesquisa(); }
 
     var cs2 = document.querySelectorAll('[' + WAP_BT + '],[' + WAP_CT + ']'); for (var w = 0; w < cs2.length; w++) if (cs2[w].parentNode) cs2[w].parentNode.removeChild(cs2[w]);
@@ -2387,10 +2392,11 @@ const MODO_JS = String.raw`(function(){
       try { atualizarAperfeicoar(); } catch (e) {}
       try { atualizarFiltrosEtapa(); } catch (e) {}
       try { atualizarAnima(); } catch (e) {}
+      try { atualizarNotas(); } catch (e) {}
       // a lupa e a medida da barra Etapa/Tarefas nascem aqui, DEPOIS de atualizarEtapa(): quando a medida muda (lupa nova, grupo Resolver/Arquivar mais largo ou mais estreito) o «Tarefas» se move, então a Etapa é refeita na mesma volta
       // (sem pintura no meio) em vez de ficar 1 s por cima do «Tarefas»
       try { if (atualizarPesquisa()) atualizarEtapa(); } catch (e) {}
-    } else if (html.hasAttribute(ATRIBUTO)) { html.removeAttribute(ATRIBUTO); html.removeAttribute('data-dd-wa-exp'); try { limparMarcas(); } catch (e) {} try { if (l3Ativo) { l3Ativo = false; limparLote3(); } } catch (e) {} try { if (mdAtivo) { mdAtivo = false; limparMidia(); } } catch (e) {} try { if (pcAtivo) { pcAtivo = false; limparPc(); } } catch (e) {} try { if (tmAtivo) { tmAtivo = false; limparTema(); } } catch (e) {} try { if (psAtivo) { psAtivo = false; limparPesquisa(); } } catch (e) {} try { if (apAtivo) { apAtivo = false; limparAperfeicoar(); } } catch (e) {} try { if (feAtivo) { feAtivo = false; limparFiltros(); } } catch (e) {} try { if (anAtivo) { anAtivo = false; limparAnima(); } } catch (e) {} }
+    } else if (html.hasAttribute(ATRIBUTO)) { html.removeAttribute(ATRIBUTO); html.removeAttribute('data-dd-wa-exp'); try { limparMarcas(); } catch (e) {} try { if (l3Ativo) { l3Ativo = false; limparLote3(); } } catch (e) {} try { if (mdAtivo) { mdAtivo = false; limparMidia(); } } catch (e) {} try { if (pcAtivo) { pcAtivo = false; limparPc(); } } catch (e) {} try { if (tmAtivo) { tmAtivo = false; limparTema(); } } catch (e) {} try { if (psAtivo) { psAtivo = false; limparPesquisa(); } } catch (e) {} try { if (apAtivo) { apAtivo = false; limparAperfeicoar(); } } catch (e) {} try { if (feAtivo) { feAtivo = false; limparFiltros(); } } catch (e) {} try { if (anAtivo) { anAtivo = false; limparAnima(); } } catch (e) {} try { if (ntAtivo) { ntAtivo = false; limparNotas(); } } catch (e) {} }
     estava = on;
     fimDaPassada();
   }
@@ -2449,5 +2455,5 @@ export function modoWhatsappJs(env: NodeJS.ProcessEnv = process.env, agente = ''
   if (contas.length === 0) return '';
   // JSON dentro de <script>: «<» escapado para o CSS/ids nunca fecharem a tag por acidente
   const seguro = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c');
-  return MODO_JS.split('__CONTAS__').join(seguro(contas)).split('__CSS__').join(seguro(CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA + '\n' + CSS_PC + '\n' + CSS_TEMA + '\n' + CSS_PESQUISA + '\n' + CSS_APERFEICOAR + '\n' + CSS_FILTROS + '\n' + CSS_ANIMA + '\n' + CSS_MENU_ETAPAS)).split('__LOGICA__').join(logicaCrmEnxutoJs()).split('__APAR__').join(logicaAparenciaJs()).split('__LOTE3__').join(logicaLote3Js()).split('__MIDIA__').join(logicaMidiaJs()).split('__PC__').join(logicaPcJs()).split('__TEMA__').join(logicaTemaJs()).split('__PESQUISA__').join(logicaPesquisaJs()).split('__APERF__').join(logicaAperfeicoarJs()).split('__FILTROS__').join(logicaFiltrosJs()).split('__ANIMA__').join(logicaAnimaJs()).split('__ETAPAS__').join(JSON.stringify(ETAPAS_GRUPOS).replace(/</g, '\\u003c')).split('__AGENTE__').join(seguro(agente)).split('__SEM_ENVIO__').join(seguro(caixasSemEnvio(env)));
+  return MODO_JS.split('__CONTAS__').join(seguro(contas)).split('__CSS__').join(seguro(CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA + '\n' + CSS_PC + '\n' + CSS_TEMA + '\n' + CSS_PESQUISA + '\n' + CSS_APERFEICOAR + '\n' + CSS_FILTROS + '\n' + CSS_ANIMA + '\n' + CSS_NOTAS + '\n' + CSS_MENU_ETAPAS)).split('__LOGICA__').join(logicaCrmEnxutoJs()).split('__APAR__').join(logicaAparenciaJs()).split('__LOTE3__').join(logicaLote3Js()).split('__MIDIA__').join(logicaMidiaJs()).split('__PC__').join(logicaPcJs()).split('__TEMA__').join(logicaTemaJs()).split('__PESQUISA__').join(logicaPesquisaJs()).split('__APERF__').join(logicaAperfeicoarJs()).split('__FILTROS__').join(logicaFiltrosJs()).split('__ANIMA__').join(logicaAnimaJs()).split('__NOTAS__').join(logicaNotasJs()).split('__ETAPAS__').join(JSON.stringify(ETAPAS_GRUPOS).replace(/</g, '\\u003c')).split('__AGENTE__').join(seguro(agente)).split('__SEM_ENVIO__').join(seguro(caixasSemEnvio(env)));
 }

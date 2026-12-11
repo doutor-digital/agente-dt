@@ -182,15 +182,15 @@ ${P} [data-testid="whatsapp-referral"] > a > div.p-3 > div .i-lucide-external-li
 ${P} [data-testid="whatsapp-referral"] > a > div.p-3 > p.font-medium{margin:0!important;min-width:0!important;font-size:13.5px!important;font-weight:600!important;line-height:18px!important;color:var(--wa-txt,#111b21)!important;white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important}
 ${P} [data-testid="whatsapp-referral"] > a > div.p-3 > p.line-clamp-3{display:none!important}
 ${D} [data-testid="whatsapp-referral"] > a > div.p-3 > div{background:#16243d!important;color:#9ec1ff!important}
-/* lista de conversas, versão escolhida pelo João (Barra verde): sem o traço sob o texto, linha clarinha de ponta a ponta, conversa aberta com fundo verde-claro e barra verde à esquerda */
-${P} .conversations-list .conversation > .border-line{border-bottom-color:transparent!important}
-${P} .conversations-list .conversation{isolation:isolate!important;box-shadow:inset 0 -1px 0 #f0f2f5!important}
-${P} .conversations-list .conversation:hover{background:#f7f8f9!important}
-${P} .conversations-list .conversation.active{background:#f0faf7!important}
-${P} .conversations-list .conversation.active::before{content:""!important;position:absolute!important;inset:12px auto 12px 0!important;width:3px!important;height:auto!important;border-radius:0 3px 3px 0!important;background:#00a884!important;pointer-events:none!important}
-${D} .conversations-list .conversation{box-shadow:inset 0 -1px 0 #222d34!important}
-${D} .conversations-list .conversation:hover{background:#202c33!important}
-${D} .conversations-list .conversation.active{background:#1f2c34!important}
+/* o #app vence as regras da aparência (.relative.flex.items-start.active) sem repetir atributo. lista de conversas, versão escolhida pelo João (Barra verde): sem o traço sob o texto, linha clarinha de ponta a ponta, conversa aberta com fundo verde-claro e barra verde à esquerda */
+${P} #app .conversations-list .conversation > .border-line{border-bottom-color:transparent!important}
+${P} #app .conversations-list .conversation{isolation:isolate!important;box-shadow:inset 0 -1px 0 #f0f2f5!important}
+${P} #app .conversations-list .conversation:hover{background:#f7f8f9!important}
+${P} #app .conversations-list .conversation.active{background:#f0faf7!important}
+${P} #app .conversations-list .conversation.active::before{content:""!important;display:block!important;position:absolute!important;inset:12px auto 12px 0!important;width:3px!important;height:auto!important;border-radius:0 3px 3px 0!important;background:#00a884!important;pointer-events:none!important}
+${D} #app .conversations-list .conversation{box-shadow:inset 0 -1px 0 #222d34!important}
+${D} #app .conversations-list .conversation:hover{background:#202c33!important}
+${D} #app .conversations-list .conversation.active{background:#1f2c34!important}
 
 /* ---------- painel do contato no jeito do WhatsApp (computador; no celular a tela «Dados do contato» já tem desenho próprio) ---------- */
 @media (min-width:768px){
