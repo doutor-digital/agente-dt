@@ -18,7 +18,7 @@ import { ETIQUETA_HUMANO } from '../chatwoot-sofia.js';
 import { ETIQUETA_SOFIA_ATENDENDO, sofiaPodeAtender } from '../chatwoot-sofia-atendendo.js';
 import { ETIQUETA_SEM_FOLLOW_UP } from '../disparo/chatwoot/filtro.js';
 import { ehRespostaDeCortesia } from '../cortesia.js';
-import { soConcordouDepoisDaDespedida } from '../encerramento.js';
+import { conversaJaAcabou } from '../encerramento.js';
 import { dentroDaJanela, localParaUtc, type JanelaDeEnvio } from '../crm-tarefas/regras.js';
 import { partesNoFuso } from '../fuso.js';
 import type { ConversaLida } from '../chatwoot-porta.js';
@@ -50,7 +50,7 @@ export interface MensagemDaConversa {
   em: Date;
   /** só paciente: «ok, obrigada» sem anexo (não abre espera quando já houve resposta nossa antes) */
   cortesia?: boolean;
-  /** paciente (sem anexo) e as nossas falas públicas: o texto, só para conferir «a nossa despedida → ele só concordou» (`soConcordouDepoisDaDespedida`); fica na memória, nunca é gravado */
+  /** paciente (sem anexo) e as nossas falas públicas: o texto, só para conferir se a conversa já tinha acabado (`conversaJaAcabou`, lib/encerramento.ts); fica na memória, nunca é gravado */
   texto?: string;
 }
 
@@ -135,14 +135,10 @@ export function esperaDaEquipe(mensagens: readonly MensagemDaConversa[], o: { es
     // «ok, obrigada» depois de uma resposta nossa (de gente, da Sofia ou da régua) não é o paciente esperando
     const jaRespondemos = ordem.some((m) => (m.papel === 'humano' || m.papel === 'sofia' || m.papel === 'robo') && m.em.getTime() < p.em.getTime());
     if (p.cortesia && jaRespondemos) continue;
-    // «tá bem» depois de uma despedida nossa sem pergunta («fico no aguardo», «qualquer coisa é só me chamar»): a conversa acabou, a Sofia não responde (`encerrada`) e a equipe não deve nada
-    // o bloco inteiro das nossas falas seguidas antes dele (equipe, Sofia e robô juntos, como `juntarFalas` monta para a Sofia): uma pergunta em qualquer uma delas = o «sim»/«tá bem» é resposta
-    if (p.texto !== undefined) {
-      const antes = ordem.filter((m) => m.em.getTime() < p.em.getTime() && m.papel !== 'passagem');
-      const bloco: string[] = [];
-      for (let k = antes.length - 1; k >= 0 && antes[k]!.papel !== 'paciente'; k--) bloco.unshift(antes[k]!.texto ?? '');
-      if (bloco.length && soConcordouDepoisDaDespedida([p.texto], bloco.join('\n'))) continue;
-    }
+    // a conversa já tinha acabado e ele só concordou de novo («Sim, obrigada» → «Fico no aguardo!» → «Tá bem»): a Sofia não responde (`encerrada`, chatwoot-ia.ts) e a equipe
+    // não deve nada. A mesma regra da Sofia, sobre a conversa até esta mensagem (as do mesmo turno juntas, como ela lê)
+    const ate = ordem.filter((m) => m.em.getTime() <= p.em.getTime() && m.papel !== 'passagem');
+    if (conversaJaAcabou(ate.map((m) => ({ nossa: m.papel !== 'paciente', texto: m.texto, em: m.em })))) continue;
     return { desde: p.em, ultimaDoPaciente, pelaPassagem: false };
   }
   return null;

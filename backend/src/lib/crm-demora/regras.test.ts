@@ -367,20 +367,21 @@ test('soEquipe: a espera ao paciente não aparece nem como «barrada» em prazo 
   assert.deepEqual(decisao([P(70)], 70, { soEquipe: false }), padrao);
 });
 
-// João, 11/12/2026: a Sofia agora fica calada no «tá bem» depois da despedida dela (`encerrada`, chatwoot-ia.ts) — a equipe também não deve resposta, senão o aviso «a Sofia travou» toca à toa
-test('esperaDaEquipe: «tá bem» depois de uma despedida nossa sem pergunta não abre espera; depois de uma pergunta, abre', () => {
+// João, 11/12/2026: a Sofia agora fica calada quando a conversa já tinha acabado (`encerrada`, chatwoot-ia.ts; `conversaJaAcabou`, lib/encerramento.ts) — a equipe também não deve
+// resposta, senão o aviso «a Sofia travou» toca à toa
+test('esperaDaEquipe: «Ok obrigada» → despedida nossa → «Tá bem» não abre espera; com pedido antes, pergunta ou conteúdo, abre', () => {
   const DESPEDIDA = (m: number) => ({ id: ++id, message_type: 1, private: false, content: 'Fico no aguardo então! Qualquer coisa é só me chamar aqui 😊', created_at: sec(m), sender: { id: 1, type: 'agent_bot', name: 'Sofia' } });
-  assert.equal(espera([P(40), DESPEDIDA(30), P(20, 'Tá bem')]), null);
-  assert.equal(espera([P(40), DESPEDIDA(30), P(20, 'Obrigada!')]), null);
+  assert.equal(espera([P(40, 'Ok obrigada'), DESPEDIDA(30), P(25, 'Tá bem')]), null);
+  assert.equal(espera([P(40, 'Sim\nObrigada'), DESPEDIDA(30), P(25, 'Tá bem'), P(24, '🙏')]), null, 'as duas do mesmo turno ficam sem espera');
+  // a regra do Kommo: antes da despedida ele pediu algo — a despedida respondeu a um pedido e o «tá bem» seguinte merece resposta
+  assert.equal(min(espera([P(40), DESPEDIDA(30), P(25, 'Tá bem')])?.desde), 25);
   // «sim» é resposta: abre
-  assert.equal(min(espera([P(40), DESPEDIDA(30), P(20, 'Sim')])?.desde), 20);
-  // o BLOCO das nossas falas seguidas (como a Sofia lê): pergunta da equipe + despedida, e o «sim»/«tá bem» é resposta à pergunta (sênior, 11/12)
+  assert.equal(min(espera([P(40, 'Ok obrigada'), DESPEDIDA(30), P(25, 'Sim')])?.desde), 25);
+  // o BLOCO das nossas falas seguidas (como a Sofia lê): pergunta da equipe + despedida, e o «tá bem» é resposta à pergunta (sênior, 11/12)
   const PERGUNTA_EQUIPE = (m: number) => ({ id: ++id, message_type: 1, private: false, content: 'Consegue vir quinta às 10h?', created_at: sec(m), sender: { id: 4, type: 'user', name: 'Cleia' } });
   const DISPOSICAO = (m: number) => ({ id: ++id, message_type: 1, private: false, content: 'Qualquer dúvida estou à disposição', created_at: sec(m), sender: { id: 4, type: 'user', name: 'Cleia' } });
-  assert.equal(min(espera([P(40), PERGUNTA_EQUIPE(31), DISPOSICAO(30), P(20, 'Tá bem')])?.desde), 20);
-  // a pergunta da Sofia (SOFIA = «Posso te ajudar com o valor?»): o «tá bem» é resposta e a espera abre nele
-  assert.equal(min(espera([P(40), SOFIA(30), P(20, 'Tá bem')])?.desde), 20);
-  // depois da despedida, conteúdo novo abre a espera
-  assert.equal(min(espera([P(40), DESPEDIDA(30), P(20, 'Tá bem'), P(10, 'quanto custa no cartão?')])?.desde), 10);
+  assert.equal(min(espera([P(40, 'Ok obrigada'), PERGUNTA_EQUIPE(31), DISPOSICAO(30), P(25, 'Tá bem')])?.desde), 25);
+  // depois da despedida, conteúdo novo abre a espera (na mensagem com conteúdo)
+  assert.equal(min(espera([P(40, 'Ok obrigada'), DESPEDIDA(30), P(25, 'Tá bem'), P(20, 'quanto custa no cartão?')])?.desde), 20);
 });
 

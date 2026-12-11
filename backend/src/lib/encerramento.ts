@@ -12,6 +12,8 @@
  * Pergunta, pedido ou qualquer frase com conteúdo não é encerramento e segue normal.
  */
 
+import { horariosOferecidos } from '../agent/horario-oferecido.js';
+
 export interface MensagemHistorico {
   role: string; // 'user' | 'assistant' | ...
   content: string;
@@ -22,16 +24,14 @@ export interface MensagemHistorico {
 export const JANELA_ENCERRAMENTO_MS = 15 * 60_000;
 
 const RE_PALAVRAS =
-  /^(ok(ay|ei)?|okk+|blz|beleza|show|top|perfeito|certo|combinado|fechado|entendi|entendido|[óo]timo|obrigad[oa]s?|brigad[oa]|valeu|vlw|tks|thanks|thank you|grat[oa]|agrade[çc]o|de nada|por nada|tchau|at[ée] (mais|logo|breve|amanh[ãa])|bom dia|boa tarde|boa noite|boa semana|bom fim de semana|bom final de semana|abra[çc]os?|abs|fica com deus|deus aben[çc]oe|am[ée]m|sim|n[ãa]o|t[áa]|ta bom|t[áa] bom|tabom|tudo bem|isso|uhum|aham|👍|👍🏻|👍🏼|👍🏽|👍🏾|👍🏿|🙏|🙏🏻|🙏🏼|🙏🏽|🙏🏾|🙏🏿|❤️|❤|💙|💚|🤗|😊|☺️|☺|🙂|😉|😁|😄|✌️|👏|🫶)$/i;
+  /^(ok(ay|ei)?|okk+|blz|beleza|show|top|perfeito|certo|combinado|fechado|entendi|entendido|obrigad[oa]s?|brigad[oa]|valeu|vlw|tks|thanks|thank you|grat[oa]|agrade[çc]o|de nada|por nada|tchau|at[ée] (mais|logo|breve|amanh[ãa])|bom dia|boa tarde|boa noite|boa semana|bom fim de semana|bom final de semana|abra[çc]os?|abs|fica com deus|deus aben[çc]oe|am[ée]m|sim|n[ãa]o|t[áa]|ta bom|t[áa] bom|tabom|tudo bem|isso|uhum|aham|👍|👍🏻|👍🏼|👍🏽|👍🏾|👍🏿|🙏|🙏🏻|🙏🏼|🙏🏽|🙏🏾|🙏🏿|❤️|❤|💙|💚|🤗|😊|☺️|☺|🙂|😉|😁|😄|✌️|👏|🫶)$/i;
 
 /** Só emojis / pontuação / espaços (ex.: "🙏🙏", "👍!!"). */
 const RE_SO_SIMBOLOS = /^[\p{Extended_Pictographic}\p{Emoji_Presentation}️‍\s.!,;:…]+$/u;
 
 /** Expressões de 2–4 palavras que contam como uma só. */
 const FRASES = [
-  /\bt[áa] bom\b/g, /\btudo bem\b/g,
-  // «Tá bem» (conversa da caixa 10, 11/12/2026: «Fico no aguardo então!» → «Tá bem» → a Sofia respondeu de novo): «bem» sozinho não é encerramento, a frase é
-  /\b(?:t|est)[áa] (?:bem|certo|[óo]timo)\b/g, /\bde nada\b/g, /\bpor nada\b/g, /\bat[ée] (mais|logo|breve|amanh[ãa]|a pr[óo]xima)\b/g,
+  /\bt[áa] bom\b/g, /\btudo bem\b/g, /\bde nada\b/g, /\bpor nada\b/g, /\bat[ée] (mais|logo|breve|amanh[ãa]|a pr[óo]xima)\b/g,
   /\bbom dia\b/g, /\bboa tarde\b/g, /\bboa noite\b/g, /\bboa semana\b/g, /\bbom (fim|final) de semana\b/g,
   /\bfica com deus\b/g, /\bdeus aben[çc]oe\b/g, /\bthank you\b/g,
   // a frase mais longa antes: "muito obrigado" comido primeiro deixava "pelo atendimento" sobrando (Araguaína, 17/10/2026)
@@ -53,45 +53,6 @@ export function ehEncerramento(texto: string): boolean {
 }
 
 /**
- * A fala NOSSA já fechava a conversa: «fico no aguardo», «qualquer coisa é só me chamar», «sem pressa», «até logo»… (veio de paciente-encerrou.ts, onde é a
- * condição do «concordou»). Sozinha não basta: quem usa confere também que a fala não tem pergunta.
- */
-export const FECHO_DA_IA =
-  /fico\s+(?:no\s+)?aguard|fico\s+[àa]\s+(?:sua\s+)?disposi|qualquer\s+(?:coisa|d[úu]vida)|[ée]\s+s[óo]\s+(?:me\s+)?chamar|sem\s+pressa|quando\s+(?:puder|quiser|decidir|estiver)|te\s+espero|at[ée]\s+(?:mais|logo|breve)|bom\s+descanso/i;
-
-/** Cumprimento («bom dia», «oi») é o paciente voltando a falar, não concordando: a conversa reabre. */
-export const CUMPRIMENTO = /(?<![\p{L}])(?:bom\s+dia|boa\s+tarde|boa\s+noite|ol[áa]|oi+e?)(?![\p{L}])/iu;
-
-/** «Não» sozinho depois da despedida pode ser desistência: não é concordar. */
-const NEGA = /(?<![\p{L}])n[ãa]o(?![\p{L}])/iu;
-
-/** «Sim», «isso», «uhum» são RESPOSTA, nunca encerramento (a mesma regra de `RESPONDE_QUE_SIM` em paciente-encerrou.ts e de `PEDE_RESPOSTA` no sem-resposta-worker). */
-const RESPONDE_QUE_SIM = /(?<![\p{L}])(?:sim|isso|uhum|aham)(?![\p{L}])/iu;
-
-/**
- * A nossa fala pede uma AÇÃO do paciente agora («quando puder me confirma», «me manda o comprovante», «responda SIM»): o «ok»/«👍» seguinte é a resposta, não despedida
- * (sênior, 11/12/2026: «Consigo deixar reservado amanhã às 9h. Quando puder me confirma 😊» → «Ok» calaria a Sofia).
- */
-const PEDE_ACAO =
-  /\bme\s+(?:confirm|mand|envi|pass|diz|diga|fal[ae]\s+(?:qual|se|o\s+seu|seu)|respond)|\bconfirm(?:a|e|ar|ando)\b|\bresponda|\bresponde\s+(?:com|aqui|sim)|\b(?:mande|envie|digite|clique|toque|escolha|informe)\b|\bpode\s+(?:confirmar|me\s+mandar|enviar|mandar)|\bposso\s+(?:confirmar|reservar|marcar|agendar)/i;
-
-/**
- * A conversa já estava fechada e o paciente só concordou: a nossa última fala era uma despedida SEM pergunta («Fico no aguardo então! Qualquer coisa é só me chamar»)
- * e o turno dele é só «tá bem», «ok, obrigada», «👍» (cada linha). Não há o que responder — responder vira mais uma despedida, e a próxima também
- * (João, 11/12/2026: «a IA parece que não sabe finalizar uma conversa… sempre tem algo a falar»).
- *
- * Fica de fora (responde normal): pergunta da nossa parte (o «sim» é RESPOSTA — Açailândia, 05/10/2026), fala nossa que pede uma ação («me confirma», «me manda»), qualquer
- * frase com conteúdo, «?» do paciente, cumprimento, «não» e «sim»/«isso»/«uhum» (sempre resposta).
- */
-export function soConcordouDepoisDaDespedida(turnoDoPaciente: readonly string[], ultimaNossa: string | null | undefined): boolean {
-  if (!ultimaNossa || ultimaNossa.includes('?') || !FECHO_DA_IA.test(ultimaNossa) || PEDE_ACAO.test(ultimaNossa)) return false;
-  const linhas = turnoDoPaciente.flatMap((t) => String(t ?? '').split(/\n+/)).map((l) => l.trim()).filter(Boolean);
-  if (linhas.length === 0) return false;
-  if (linhas.some((l) => CUMPRIMENTO.test(l) || NEGA.test(l) || RESPONDE_QUE_SIM.test(l))) return false;
-  return linhas.every((l) => ehEncerramento(l));
-}
-
-/**
  * True quando a mensagem atual é um encerramento E a IA já respondeu a um
  * encerramento deste paciente há pouco: não responder de novo.
  *
@@ -110,8 +71,6 @@ export function ehEncerramentoRepetido(
   // A Sofia perguntou: "Sim"/"Não"/"Certo" é RESPOSTA, não despedida. Teste gravado na Açailândia
   // (05/10/2026): o 2º "Sim" confirmava o horário e foi engolido — a consulta não foi marcada.
   if (ultima.content.includes('?')) return false;
-  // a nossa última fala já era uma despedida («fico no aguardo», «qualquer coisa é só me chamar»): o «tá bem» seguinte fica sem resposta, mesmo que o turno antes dela tivesse conteúdo
-  if (soConcordouDepoisDaDespedida([mensagemAtual], ultima.content)) return true;
   // O TURNO do paciente logo antes da nossa última resposta (mensagens seguidas dele,
   // que o coalescer juntou num pedido só) também era só encerramento? Se uma delas
   // tinha conteúdo ("Irei verificar aí aviso vcs" + "Obrigado"), a resposta da IA
@@ -122,4 +81,80 @@ export function ehEncerramentoRepetido(
   while (i >= 0 && ordenado[i].role === 'user') turnoAnterior.push(ordenado[i--]);
   if (turnoAnterior.length === 0) return false;
   return turnoAnterior.every((m) => ehEncerramento(m.content));
+}
+
+// ── a conversa já acabou (CRM Atende): a mesma regra do Kommo, com hora e anexo ─────────────────────
+
+/** Uma mensagem pública da conversa do CRM, na ordem do tempo: do paciente (`nossa: false`) ou nossa (Sofia, equipe, robô). `texto` sem valor = mensagem do paciente com anexo. */
+export interface FalaComHora {
+  nossa: boolean;
+  texto: string | undefined;
+  em: Date;
+}
+
+/** «Tá bem», «está certo», «tá ótimo»: concordar. Só vale DENTRO de `conversaJaAcabou`, para o turno atual: no vocabulário de `ehEncerramento` vazaria para o «concordou» do grafo e para os alertas de «sem resposta» (sênior, 11/12/2026). */
+const CONCORDA = /(?<![\p{L}])(?:t|est)[áa]\s+(?:bem|certo|[óo]timo)(?![\p{L}])/giu;
+/** Cumprimento («bom dia», «oi») é o paciente voltando a falar; «não» pode ser desistência; «sim», «isso», «uhum» são RESPOSTA. Nos três a Sofia responde. */
+const NAO_E_SO_CONCORDAR = /(?<![\p{L}])(?:bom\s+dia|boa\s+tarde|boa\s+noite|ol[áa]|oi+e?|n[ãa]o|sim|isso|uhum|aham)(?![\p{L}])/iu;
+
+function soConcorda(linha: string): boolean {
+  if (NAO_E_SO_CONCORDAR.test(linha)) return false;
+  const resto = linha.toLowerCase().replace(CONCORDA, ' ');
+  if (!resto.replace(/[\s.!,;:…]+/g, '')) return true;
+  return ehEncerramento(resto);
+}
+
+/**
+ * A pergunta-muleta no fim da resposta («… me avisa que eu vejo os horários. Combinado?»): pede mais uma resposta e a conversa não acaba (caixa 10, 11/12/2026: «vou ver qual
+ * dia posso» → «… Combinado?» → «Sim, obrigada» → «Fico no aguardo então!» → «Tá bem» → mais uma despedida). Só a ÚLTIMA frase, e só quando ela é a muleta inteira («Combinado?»,
+ * «Certo?», «Fechado?», «Ok?», «Beleza?» + emoji), depois de ponto, exclamação ou quebra de linha. Depois de vírgula fica («… te mando sexta os horários, ok?» é pergunta de
+ * verdade), e «Pode ser?» / «Tudo bem?» também (pedem consentimento: «Te mando o link do Pix amanhã cedo. Pode ser?»).
+ */
+const MULETA_NO_FIM =
+  /(^|[.!…\n]\s*|\p{Extended_Pictographic}\p{Emoji_Modifier}?\u{FE0F}?\s*)((?:combinado|certo|fechado|ok|beleza|blz)\s*)\?+(\s*(?:[\p{Extended_Pictographic}\p{Emoji_Modifier}\u{FE0F}\u{200D}]\s*)*)$/iu;
+
+export function semPerguntaMuletaNoFim(resposta: string): string {
+  return resposta.replace(MULETA_NO_FIM, (_t, antes: string, muleta: string, emoji: string) => `${antes}${muleta.trimEnd()}!${emoji}`);
+}
+
+/**
+ * A conversa do CRM já acabou e o paciente só concordou de novo: a Sofia não responde e a equipe não deve resposta (João, 11/12/2026: «a IA parece que não sabe finalizar
+ * uma conversa… sempre tem algo a falar»; caixa 10: «Sim, obrigada» → «Fico no aguardo então! … é só me chamar» → «Tá bem» → mais uma despedida).
+ *
+ * É a regra do Kommo (`ehEncerramentoRepetido`): um «ok, obrigada» recebe UMA despedida; o próximo, em seguida, fica sem resposta. Sem lista de frases de despedida — só a
+ * forma da conversa, do fim para o começo:
+ *  1. o turno atual do paciente é só concordar («tá bem», «ok, obrigada», «👍»), sem anexo, sem «?», sem cumprimento, «não» ou «sim»;
+ *  2. o nosso bloco antes dele (Sofia, equipe e robô seguidos) não tem pergunta nem oferece horário, e acabou há no máximo 15 min;
+ *  3. o turno do paciente antes do nosso bloco também era só encerramento (`ehEncerramento`, o vocabulário do Kommo);
+ *  4. e esse turno não respondia a uma pergunta nossa (salvo a muleta «Combinado?» no fim): «Quer que eu veja os horários?» → «Sim» → «Posso reservar quinta às 10h…» → «Ok»
+ *     é aceite, não despedida.
+ *
+ * Limite declarado: uma oferta sem «?» e sem horário escrito depois de um «ok, obrigada» que não respondia pergunta («Posso deixar reservado pra você. Fico no aguardo» → «Ok»)
+ * fica sem resposta — como já fica no Kommo. O paciente que quer marcar escreve de novo e a Sofia atende.
+ */
+export function conversaJaAcabou(falas: readonly FalaComHora[]): boolean {
+  const ordem = [...falas].sort((a, b) => a.em.getTime() - b.em.getTime());
+  let i = ordem.length - 1;
+  const pegar = (nossa: boolean): FalaComHora[] => {
+    const bloco: FalaComHora[] = [];
+    while (i >= 0 && ordem[i]!.nossa === nossa) bloco.unshift(ordem[i--]!);
+    return bloco;
+  };
+  const turno = pegar(false);
+  const nosso = pegar(true);
+  const anterior = pegar(false);
+  const antes = pegar(true);
+  if (!turno.length || !nosso.length || !anterior.length) return false;
+  // 1. ele só concordou
+  if (turno.some((f) => f.texto === undefined)) return false;
+  const linhas = turno.flatMap((f) => f.texto!.split(/\n+/)).map((l) => l.trim()).filter(Boolean);
+  if (!linhas.length || !linhas.every(soConcorda)) return false;
+  // 2. a nossa fala era despedida: sem pergunta, sem horário oferecido, e há pouco
+  if (turno[0]!.em.getTime() - nosso.at(-1)!.em.getTime() > JANELA_ENCERRAMENTO_MS) return false;
+  const nossoTexto = nosso.map((f) => f.texto ?? '').join('\n');
+  if (nossoTexto.includes('?') || horariosOferecidos(nossoTexto, turno[0]!.em.toISOString()).length) return false;
+  // 3. o turno antes dela também era encerramento
+  if (anterior.some((f) => f.texto === undefined || !ehEncerramento(f.texto))) return false;
+  // 4. e não era resposta a uma pergunta nossa
+  return !semPerguntaMuletaNoFim(antes.map((f) => f.texto ?? '').join('\n').trim()).includes('?');
 }

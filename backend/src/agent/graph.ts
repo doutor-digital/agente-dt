@@ -90,7 +90,8 @@ import {
   semPerguntaDeTurno,
   travaDoHorario,
 } from './horario-oferecido.js';
-import { empurraHorario, pacienteEncerrou, semEmpurrarHorario, semPerguntaMuletaNoFim } from './paciente-encerrou.js';
+import { empurraHorario, pacienteEncerrou, semEmpurrarHorario } from './paciente-encerrou.js';
+import { semPerguntaMuletaNoFim } from '../lib/encerramento.js';
 import { falaDoPacienteNoTurno, instrucaoSemObjecao, objecaoInventada, semASonda } from './objecao-inventada.js';
 import { aplicarConfirmacaoNaSaida, marcarConfirmacaoAplicada, mensagemPadronizadaDoTurno, modeloDaConfirmacao } from './confirmacao-padrao.js';
 import { adiouConfirmacao, confirmacaoAdiadaEstado, travarAgendamentoAdiado, type TurnoDaConfirmacao } from './confirmacao-adiada.js';
@@ -2119,7 +2120,7 @@ export async function buildAgentGraph(
         response.content = semEmpurrao;
         soltarDeclaracao();
       }
-      // Ele encerrou: a resposta não termina com a muleta «Combinado?» / «Pode ser?» — pede mais uma resposta e a conversa não acaba (vira «Combinado!»; outras perguntas ficam).
+      // Ele encerrou: a resposta não termina com a muleta «Combinado?» — pede mais uma resposta e a conversa não acaba (vira «Combinado!»; «Pode ser?» e as outras perguntas ficam). lib/encerramento.ts
       if (encerrou && !midiaFixa && typeof textoFinal === 'string') {
         const semMuleta = semPerguntaMuletaNoFim(textoFinal);
         if (semMuleta !== textoFinal) {

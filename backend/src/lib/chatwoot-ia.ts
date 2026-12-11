@@ -59,7 +59,8 @@ import { ColetorDoContexto, gravarSemEsperar, registrarLeituraDoChatwoot, regist
 import { enxergarOPacienteNoChatwoot, FONTES_DO_ENXERGA, type ResultadoDoEnxerga } from './chatwoot-enxerga-paciente.js';
 import { combinadoPelaEquipe, consultaDosAtributos, consultasReaisDoPaciente, diaEHoraNoFuso, divergenciaDoCombinado, idsDaIntegracao, type ConsultaReal } from './chatwoot-horario-combinado.js';
 import { SpineService } from '../services/spine.service.js';
-import { soConcordouDepoisDaDespedida } from './encerramento.js';
+import { conversaJaAcabou } from './encerramento.js';
+import { mensagensDaConversa } from './crm-demora/regras.js';
 import { avisarJoao } from './alerta-whatsapp.js';
 import { chaveDoAviso, textoDoAviso } from './aviso-de-agendamento.js';
 import { fusoDaUnidade } from './fuso.js';
@@ -1062,20 +1063,14 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
     return 'sem-telefone';
   }
 
-  // A CONVERSA JÁ ACABOU (João, 11/12/2026: «a IA parece que não sabe finalizar uma conversa… sempre tem algo a falar»; caixa 10: «Fico no aguardo então!» → «Tá bem» →
-  // «Combinado! Qualquer coisa…»): a nossa última fala era uma despedida sem pergunta e o paciente só concordou. A Sofia não responde — sem modelo, sem nota; a etiqueta
-  // `sofia-atendendo` fica (a próxima mensagem dele é atendida normalmente) e a conversa não abre para a equipe. Medido em 7 dias na conta 1: 3 casos, os 3 respondidos de novo.
-  {
-    let i = falas.length - 1;
-    const turno: string[] = [];
-    let comAnexo = false;
-    // anexo no turno (foto do comprovante com a legenda «Obrigada», PDF, áudio): a regra não vale — a Sofia lê o anexo. `digitado` só existe quando a fala traz leitura de anexo
-    for (; i >= 0 && falas[i]!.role === 'user'; i--) { if (falas[i]!.digitado !== undefined || /\[[^\]]*\]/.test(falas[i]!.content)) comAnexo = true; turno.unshift(falas[i]!.content); }
-    if (!comAnexo && soConcordouDepoisDaDespedida(turno, i >= 0 ? falas[i]!.content : null)) {
-      info.motivo = 'o paciente só concordou depois da despedida da Sofia';
-      logger.info({ conversa: m.conversa, unit: m.slug }, `${ID_IA}: a conversa já tinha acabado (o paciente só concordou) — a Sofia não responde`);
-      return 'encerrada';
-    }
+  // A CONVERSA JÁ ACABOU (João, 11/12/2026: «a IA parece que não sabe finalizar uma conversa… sempre tem algo a falar»; caixa 10: «Sim, obrigada» → «Fico no aguardo então!» →
+  // «Tá bem» → «Combinado! Qualquer coisa…»): a regra do Kommo, pela forma da conversa (`conversaJaAcabou`, lib/encerramento.ts). A Sofia não responde — sem modelo, sem nota;
+  // a etiqueta `sofia-atendendo` fica (a próxima mensagem dele é atendida normalmente) e a conversa não abre para a equipe. Medido em 7 dias na conta 1: 3 casos, os 3
+  // respondidos de novo. As mensagens com hora e anexo vêm de `mensagensDaConversa` (a mesma leitura do alerta de demora): anexo de qualquer tipo no turno = a regra não vale.
+  if (conversaJaAcabou(mensagensDaConversa(mensagens).filter((x) => x.papel !== 'passagem').map((x) => ({ nossa: x.papel !== 'paciente', texto: x.texto, em: x.em })))) {
+    info.motivo = 'o paciente só concordou depois da despedida da Sofia';
+    logger.info({ conversa: m.conversa, unit: m.slug }, `${ID_IA}: a conversa já tinha acabado (o paciente só concordou) — a Sofia não responde`);
+    return 'encerrada';
   }
 
   // cartão ATIVO no Kommo da unidade: quem atende é o Kommo (decisão 31). Se não deu para conferir, não responde (melhor calar que duplicar).

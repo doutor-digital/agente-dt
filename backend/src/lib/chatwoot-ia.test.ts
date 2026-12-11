@@ -1166,16 +1166,22 @@ test('aviso de agendamento em SECO: só o banco (uma linha em chatwoot_regua_dis
   assert.equal(await registrarAvisoEmSeco({ slug: 'doutor-hernia-parauapebas', conversa: 12, data: '2026-11-18', hora: '09:00', caixa: null }, 'x', async () => { throw new Error('banco fora'); }), null);
 });
 
-// João, 11/12/2026: «a IA parece que não sabe finalizar uma conversa… sempre tem algo a falar» (caixa 10: «Fico no aguardo então!» → «Tá bem» → «Combinado! Qualquer coisa…»)
-test('CONVERSA ACABOU: a Sofia já se despediu sem pergunta e o paciente só concordou → não chama o modelo, não manda nada, não abre para a equipe, a etiqueta fica e o Registro anota', async () => {
-  const bot = { sender: { type: 'agent_bot', id: 9 } };
+// João, 11/12/2026: «a IA parece que não sabe finalizar uma conversa… sempre tem algo a falar» (caixa 10: «Sim, obrigada» → «Fico no aguardo então!» → «Tá bem» → «Combinado! Qualquer coisa…»)
+/** a conversa com hora (um minuto entre as mensagens): a regra lê a janela de 15 min pela hora das mensagens */
+const comHora = (...ms: Array<Record<string, unknown>>) => ms.map((x, k) => ({ ...x, created_at: 1_797_000_000 + k * 60 }));
+const BOT = { sender: { type: 'agent_bot', id: 9 } };
+const FICO_NO_AGUARDO = 'Fico no aguardo então! Se precisar de algo antes de decidir, é só me chamar aqui 😊';
+
+test('CONVERSA ACABOU: «Combinado?» → «Sim, obrigada» → despedida → «Tá bem»: não chama o modelo, não manda nada, não abre para a equipe, a etiqueta fica e o Registro anota', async () => {
   const a = portas({
     estado: 'ligado',
-    mensagens: [
-      msg(0, 'Tá bom, vou ver com calma qual dia consigo'),
-      msg(1, 'Fico no aguardo então! Se precisar de algo antes de decidir, é só me chamar aqui 😊', bot),
+    mensagens: comHora(
+      msg(0, 'vou ver qual dia posso'),
+      msg(1, 'Sem problema! Me avisa que eu vejo os horários. Combinado?', BOT),
+      msg(0, 'Sim\nObrigada'),
+      msg(1, FICO_NO_AGUARDO, BOT),
       msg(0, 'Tá bem'),
-    ],
+    ),
   });
   const abertas: number[] = [];
   const eventos: Array<Record<string, unknown>> = [];
@@ -1191,29 +1197,38 @@ test('CONVERSA ACABOU: a Sofia já se despediu sem pergunta e o paciente só con
   assert.ok(eventos.some((e) => e.tipo === 'decisao' && e.nome === 'encerrada'), 'uma linha no Registro (é ela que segura a «espera perdida»)');
 });
 
-test('CONVERSA ACABOU — anexo no turno (foto do comprovante com a legenda «Obrigada»): a regra não vale, a Sofia lê o anexo', async () => {
-  const bot = { sender: { type: 'agent_bot', id: 9 } };
-  const foto = msg(0, 'Obrigada', { attachments: [{ id: 1, file_type: 'image', data_url: 'https://exemplo.invalid/comprovante.jpg' }] });
-  const a = portas({ estado: 'ligado', mensagens: [msg(0, 'vou pagar o sinal'), msg(1, 'Perfeito! Fico no aguardo do comprovante 🙏', bot), foto] });
-  assert.notEqual(await rodarSofia(M, a.p, novaMemoriaDaIa()), 'encerrada');
-  assert.equal(a.sofias.length, 1, 'a Sofia é chamada');
+test('CONVERSA ACABOU — anexo no turno (foto, vídeo, documento ou figurinha com a legenda «Obrigada»): a regra não vale, a Sofia lê', async () => {
+  for (const file_type of ['image', 'video', 'file', 'sticker']) {
+    const anexo = msg(0, 'Obrigada', { attachments: [{ id: 1, file_type, data_url: 'https://exemplo.invalid/anexo' }] });
+    const a = portas({ estado: 'ligado', mensagens: comHora(msg(0, 'Ok obrigada'), msg(1, FICO_NO_AGUARDO, BOT), anexo) });
+    assert.notEqual(await rodarSofia(M, a.p, novaMemoriaDaIa()), 'encerrada', file_type);
+    assert.equal(a.sofias.length, 1, `a Sofia é chamada (${file_type})`);
+  }
 });
 
-test('CONVERSA ACABOU — contra-casos: a fala da Sofia tinha pergunta, ou o paciente trouxe conteúdo/cumprimento/«não» → a Sofia responde como sempre', async () => {
-  const bot = { sender: { type: 'agent_bot', id: 9 } };
-  const casos: Array<[string, string]> = [
-    ['Fico no aguardo! Quer que eu já reserve sexta às 10h?', 'Tá bem'],
-    ['Fico no aguardo então! Qualquer coisa é só me chamar 😊', 'Tá bem, e quanto fica no cartão?'],
-    ['Fico no aguardo então! Qualquer coisa é só me chamar 😊', 'Bom dia'],
-    ['Fico no aguardo então! Qualquer coisa é só me chamar 😊', 'Não'],
-    ['A consulta é R$ 350, ou R$ 250 no Pix antecipado.', 'Ok'],
-    ['Fico no aguardo então! Qualquer coisa é só me chamar 😊', 'Sim'],
-    ['Consigo deixar reservado amanhã às 9h. Quando puder me confirma 😊', 'Ok'],
+test('CONVERSA ACABOU — contra-casos: o turno de antes tinha conteúdo, a nossa fala tinha pergunta ou horário, o paciente trouxe conteúdo/cumprimento/«não»/«sim» → a Sofia responde como sempre', async () => {
+  const casos: Array<[string, string, string]> = [
+    // a regra do Kommo: a nossa fala respondia a um pedido, não a uma despedida
+    ['Tá bom, vou ver com calma qual dia consigo', FICO_NO_AGUARDO, 'Tá bem'],
+    ['quero marcar', 'Posso deixar reservado quinta às 10h pra você. Fico no aguardo 😊', 'Ok'],
+    ['Obrigada', 'Fico no aguardo! Quer que eu já reserve sexta às 10h?', 'Tá bem'],
+    ['Obrigada', 'Por nada! Tenho sexta às 10h livre também. Fico no aguardo', 'Ótimo'],
+    ['Ok obrigada', FICO_NO_AGUARDO, 'Tá bem, e quanto fica no cartão?'],
+    ['Ok obrigada', FICO_NO_AGUARDO, 'Bom dia'],
+    ['Ok obrigada', FICO_NO_AGUARDO, 'Não'],
+    ['Ok obrigada', FICO_NO_AGUARDO, 'Sim'],
   ];
-  for (const [nossa, dele] of casos) {
-    const a = portas({ estado: 'ligado', mensagens: [msg(0, 'oi'), msg(1, nossa, bot), msg(0, dele)] });
-    assert.equal(await rodarSofia(M, a.p, novaMemoriaDaIa()), 'enviada', `${nossa} → ${dele}`);
-    assert.equal(a.sofias.length, 1, `${nossa} → ${dele}`);
+  for (const [antes, nossa, dele] of casos) {
+    const a = portas({ estado: 'ligado', mensagens: comHora(msg(0, antes), msg(1, nossa, BOT), msg(0, dele)) });
+    assert.equal(await rodarSofia(M, a.p, novaMemoriaDaIa()), 'enviada', `${antes} → ${nossa} → ${dele}`);
+    assert.equal(a.sofias.length, 1, `${antes} → ${nossa} → ${dele}`);
   }
+});
+
+test('CONVERSA ACABOU — a despedida foi há mais de 15 min: o «tá bem» é conversa nova e a Sofia responde', async () => {
+  const ms = comHora(msg(0, 'Ok obrigada'), msg(1, FICO_NO_AGUARDO, BOT), msg(0, 'Tá bem'));
+  ms[2]!.created_at = (ms[1]!.created_at as number) + 16 * 60;
+  const a = portas({ estado: 'ligado', mensagens: ms });
+  assert.equal(await rodarSofia(M, a.p, novaMemoriaDaIa()), 'enviada');
 });
 
