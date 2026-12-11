@@ -382,6 +382,13 @@ test('esperaDaEquipe: «Ok obrigada» → despedida nossa → «Tá bem» não a
   const PERGUNTA_EQUIPE = (m: number) => ({ id: ++id, message_type: 1, private: false, content: 'Consegue vir quinta às 10h?', created_at: sec(m), sender: { id: 4, type: 'user', name: 'Cleia' } });
   const DISPOSICAO = (m: number) => ({ id: ++id, message_type: 1, private: false, content: 'Qualquer dúvida estou à disposição', created_at: sec(m), sender: { id: 4, type: 'user', name: 'Cleia' } });
   assert.equal(min(espera([RECADO(45), P(40, 'Ok obrigada'), PERGUNTA_EQUIPE(31), DISPOSICAO(30), P(25, 'Tá bem')])?.desde), 25);
+  // a despedida foi da EQUIPE: a regra não vale no alerta (a reclamação é sobre a IA) — a espera abre como sempre (sênior, 4ª revisão)
+  const EQUIPE_AVISA = (m: number) => ({ id: ++id, message_type: 1, private: false, content: 'Vou ver com a doutora e te aviso', created_at: sec(m), sender: { id: 4, type: 'user', name: 'Cleia' } });
+  const EQUIPE_RECADO = (m: number) => ({ id: ++id, message_type: 1, private: false, content: 'O exame fica pronto amanhã.', created_at: sec(m), sender: { id: 4, type: 'user', name: 'Cleia' } });
+  assert.equal(min(espera([EQUIPE_RECADO(45), P(40, 'Ok, obrigada'), EQUIPE_AVISA(30), P(25, 'Tá bem')])?.desde), 25);
+  // foto nossa com legenda: pode ser proposta, a regra não vale
+  const FOTO_LEGENDA = (m: number) => ({ id: ++id, message_type: 1, private: false, content: 'Fico no aguardo!', attachments: [{ id: 1, file_type: 'image' }], created_at: sec(m), sender: { id: 1, type: 'agent_bot', name: 'Sofia' } });
+  assert.equal(min(espera([RECADO(45), P(40, 'Ok obrigada'), FOTO_LEGENDA(30), P(25, 'Tá bem')])?.desde), 25);
   // depois da despedida, conteúdo novo abre a espera (na mensagem com conteúdo)
   assert.equal(min(espera([RECADO(45), P(40, 'Ok obrigada'), DESPEDIDA(30), P(25, 'Tá bem'), P(20, 'quanto custa no cartão?')])?.desde), 20);
 });

@@ -168,6 +168,12 @@ test('conversaJaAcabou: a fala de antes propunha horário (mesmo com a muleta «
   // limite: a proposta que o reconhecedor de oferta não enxerga («Quinta às 10h com sinal de R$ 50. Combinado?») ainda conta como recado
 });
 
+test('conversaJaAcabou: o nosso bloco tem número (hora por extenso, valor, data) — é proposta, o «ok» é resposta (sênior, 4ª revisão)', () => {
+  for (const nossa of ['Consegui! Separei quinta às 10 horas pra você', 'Tenho vaga às 9 da manhã', 'O sinal fica R$ 50. Fico no aguardo', 'Fica para o dia 18. Fico no aguardo']) {
+    assert.equal(conversaJaAcabou(conversa(['eu', 'O valor é R$ 350.'], ['ele', 'Ok'], ['eu', nossa], ['ele', 'Ok'])), false, nossa);
+  }
+});
+
 test('conversaJaAcabou: o nosso bloco fala de hora («Separei quinta às 10h…», «Te espero quinta às 10h») — o «tá bem» é resposta', () => {
   assert.equal(conversaJaAcabou(conversa(['eu', RECADO], ['ele', 'Obrigada'], ['eu', 'Separei quinta às 10h. Fico no aguardo'], ['ele', 'Tá bem'])), false);
   assert.equal(conversaJaAcabou(conversa(['eu', RECADO], ['ele', 'Obrigada'], ['eu', 'Por nada! Te espero quinta às 10h'], ['ele', 'Tá bem'])), false);

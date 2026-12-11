@@ -24,6 +24,7 @@
  * janela espera completar N h e vai o template aprovado; a menos de 2 h da consulta vai o pronto, sempre.
  */
 import { classificarMensagem, type MensagemDaConversa } from './crm-demora/regras.js';
+import { conversaJaAcabou } from './encerramento.js';
 import { ETIQUETA_PAUSA } from './chatwoot-pausa.js';
 import { ETIQUETA_SOFIA_ATENDENDO } from './chatwoot-sofia-atendendo.js';
 import { janelaDe24hAberta, lerData, lerHora, SITUACOES_DE_CONSULTA_DE_PE, diaEmBelem } from './chatwoot-regua.js';
@@ -141,14 +142,21 @@ export interface EstadoReal {
 
 /** Mensagens cruas do Chatwoot → linhas (a MESMA classificação do aviso de espera e da régua: o eco do celular é equipe; a Sofia e os robôs, não). */
 export function linhasDaConversa(cruas: readonly unknown[], robos: ReadonlySet<number>, conectorEhSofia: boolean): LinhaDaConversa[] {
-  const saida: LinhaDaConversa[] = [];
+  const lidas: Array<{ c: MensagemDaConversa; texto: string }> = [];
   for (const m of cruas) {
     const c = classificarMensagem(m, robos, conectorEhSofia);
     if (!c || c.papel === 'passagem') continue;
     const t = (m as { content?: unknown })?.content;
-    saida.push({ papel: c.papel, em: c.em, texto: typeof t === 'string' ? t.trim() : '', ...(c.cortesia ? { cortesia: true } : {}) });
+    lidas.push({ c, texto: typeof t === 'string' ? t.trim() : '' });
   }
-  return saida.sort((a, b) => a.em.getTime() - b.em.getTime());
+  lidas.sort((a, b) => a.c.em.getTime() - b.c.em.getTime());
+  // «Tá bem» depois da despedida da Sofia, quando a conversa já tinha acabado (`encerrada`, chatwoot-ia.ts): conta como cortesia. Senão o Cérebro leria «o paciente falou
+  // por último» e calaria toda retomada da régua para sempre (sênior, 4ª revisão)
+  const falas = lidas.map(({ c }) => ({ nossa: c.papel !== 'paciente', texto: c.texto, em: c.em }));
+  return lidas.map(({ c, texto }, k) => {
+    const acabou = c.papel === 'paciente' && !c.cortesia && conversaJaAcabou(falas.slice(0, k + 1));
+    return { papel: c.papel, em: c.em, texto, ...(c.cortesia || acabou ? { cortesia: true } : {}) };
+  });
 }
 
 const ultima = (e: EstadoReal, ...papeis: LinhaDaConversa['papel'][]): LinhaDaConversa | null => [...e.linhas].reverse().find((l) => papeis.includes(l.papel)) ?? null;

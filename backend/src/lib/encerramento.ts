@@ -12,7 +12,7 @@
  * Pergunta, pedido ou qualquer frase com conteúdo não é encerramento e segue normal.
  */
 
-import { horariosOferecidos, horasNaFrase } from '../agent/horario-oferecido.js';
+import { horariosOferecidos } from '../agent/horario-oferecido.js';
 
 export interface MensagemHistorico {
   role: string; // 'user' | 'assistant' | ...
@@ -128,14 +128,18 @@ export function semPerguntaMuletaNoFim(resposta: string): string {
  *  1. o turno atual do paciente é só concordar («tá bem», «ok, obrigada», «👍»), sem anexo, sem «?», sem cumprimento, «não» ou «sim»;
  *  2. o nosso bloco antes dele (Sofia, equipe e robô seguidos) foi a resposta IMEDIATA ao turno anterior: começou até 15 min depois dele, sem buraco de mais de 15 min por
  *     dentro, e o turno atual veio até 15 min depois (a régua ou a equipe dias depois de uma despedida é conversa nova — sênior, 11/12); toda fala do bloco tem texto (áudio
- *     ou foto nossa pode ser uma proposta), nenhuma tem «?», nenhuma fala de hora;
+ *     ou foto nossa pode ser uma proposta), nenhuma tem «?», nenhuma tem número (hora, valor, data);
  *  3. o turno do paciente antes do nosso bloco também era só encerramento (`ehEncerramento`, o vocabulário do Kommo), sem anexo e sem cumprimento («Bom dia» é o começo da
  *     conversa, não o fim);
  *  4. e esse turno respondia a uma fala nossa (sem ela, a conversa está começando) que tem texto, não oferecia horário e não perguntava nada (salvo a muleta «Combinado?» no
  *     fim): «Quer que eu veja os horários?» → «Sim» → «Posso reservar…» → «Ok» é aceite, não despedida.
  *
- * Limite declarado: uma oferta sem «?» e sem horário escrito, logo depois de um «ok, obrigada» que não respondia pergunta («Posso deixar reservado pra você. Fico no aguardo»
- * → «Ok»), fica sem resposta — como já fica no Kommo. O paciente que quer marcar escreve de novo e a Sofia atende.
+ * Limites declarados (sênior, 4ª revisão), todos depois de um «ok, obrigada» que não respondia pergunta — o paciente que quer algo escreve de novo e a Sofia atende:
+ *  - oferta sem «?» e sem número («Posso deixar reservado pra você. Fico no aguardo», «…ao meio-dia») → «Ok» fica sem resposta, como já fica no Kommo;
+ *  - promessa nossa («Vou confirmar com a equipe e já te retorno!») → «Tá bem» também (nessa fala a Sofia costuma passar a conversa para a equipe);
+ *  - no bloco de ANTES, horário sem palavra de oferta («Ficaria quinta às 10h» → «Certo» → «Perfeito!» → «Ok») conta como recado;
+ *  - o alerta «sem resposta» da régua (chatwoot-regua.ts) só vê a última mensagem: depois de um «Tá bem» calado ele avisa a equipe à toa (barulho, não silêncio).
+ * O alerta de demora (crm-demora/regras.ts) só usa a regra quando o nosso bloco não tem fala da EQUIPE: a reclamação é sobre a IA, e a conversa da equipe fica como antes.
  */
 export function conversaJaAcabou(falas: readonly FalaComHora[]): boolean {
   const ordem = [...falas].sort((a, b) => a.em.getTime() - b.em.getTime());
@@ -159,8 +163,8 @@ export function conversaJaAcabou(falas: readonly FalaComHora[]): boolean {
   for (let k = 1; k < encadeado.length; k++) if (encadeado[k]!.em.getTime() - encadeado[k - 1]!.em.getTime() > JANELA_ENCERRAMENTO_MS) return false;
   const temTexto = (b: FalaComHora[]) => b.every((f) => !!f.texto?.trim());
   const nossoTexto = nosso.map((f) => f.texto!).join('\n');
-  // a nossa despedida não fala de hora nenhuma: «Separei quinta às 10h…» não é despedida, e o reconhecedor de oferta (`horariosOferecidos`) não pega todas as formas
-  if (!temTexto(nosso) || nossoTexto.includes('?') || horasNaFrase(nossoTexto).length > 0) return false;
+  // a nossa despedida não tem número nenhum: hora («às 10 horas», «9 da manhã»), valor e data são proposta, não despedida (sênior, 4ª revisão: reconhecer hora não pega todas as formas)
+  if (!temTexto(nosso) || nossoTexto.includes('?') || /\d/.test(nossoTexto)) return false;
   // o dia só serve para dar data aos horários; aqui só importa SE há horário oferecido (a confirmação «quinta às 10h, confirmada» é o fecho normal e não conta)
   const oferece = (t: string) => horariosOferecidos(t, turno[0]!.em.toISOString()).length > 0;
   // 3. o turno antes dela também era encerramento — e não um cumprimento de começo de conversa
