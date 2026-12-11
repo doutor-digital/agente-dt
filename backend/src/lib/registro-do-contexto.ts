@@ -110,6 +110,8 @@ export const DETALHES = [
   'numero_nao_confere',
   // franquia pelo telefone: o cadastro existe e o número bate, mas a decisão do dono é só dizer que existe (sem data nem tratamento)
   'so_existe_cadastro',
+  // franquia pelo telefone: a franquia NÃO achou o paciente (índice sem ele, ou leitura que falhou), mas a conversa traz a consulta de pé que o robô da agenda gravou (data e hora): o prompt leva só ela
+  'pela_agenda_da_conversa',
   // notas da equipe: havia mais notas de gente na janela do que cabem (as mais antigas ficaram de fora)
   'teto_de_notas',
 ] as const;

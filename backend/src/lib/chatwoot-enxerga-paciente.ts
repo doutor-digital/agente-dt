@@ -31,7 +31,9 @@ import { estadoDaAutomacao } from './automacoes-estado.js';
 import { caixaListaAutomacao } from './chatwoot-unidades.js';
 import { TAMANHO_DA_PAGINA } from './chatwoot-contexto-paciente.js';
 import { comTimeout } from './com-timeout.js';
-import { dataPorExtenso } from './feriados.js';
+import { dataLocalISO, dataPorExtenso } from './feriados.js';
+import { fusoDaUnidade } from './fuso.js';
+import { consultaDosAtributos } from './chatwoot-horario-combinado.js';
 import { agendarIndice, chaveDoTelefone } from './franquia-indice-telefones.js';
 import { logger } from './logger.js';
 import { TIMEOUT_FRANQUIA_MS } from './paciente-em-tratamento.js';
@@ -246,6 +248,60 @@ export function fonteDaFranquia(l: LeituraDaFranquia, bloco: string | null, ms: 
   }
 }
 
+// ── a consulta que o robô da agenda gravou na conversa ─────────────────────────────────────────
+
+/** A consulta de pé que a conversa já traz (gravada pelo robô da agenda em `chatwoot-agenda.ts`): dia e hora no relógio da clínica, e o que se sabe de situação e categoria. */
+export interface ConsultaDaAgendaDaConversa {
+  /** AAAA-MM-DD */
+  dia: string;
+  /** HH:MM */
+  hora: string;
+  situacao: string | null;
+  categoria: string | null;
+}
+
+/** Situação e categoria vão ao prompt: só texto curto de lista (letras, números, espaço e hífen). Qualquer outra coisa é omitida (nada digitado livremente chega ao modelo). */
+const rotuloDeLista = (v: unknown): string | null => {
+  const t = String(v ?? '').trim();
+  return /^[\p{L}\p{N} -]{1,40}$/u.test(t) ? t : null;
+};
+
+/**
+ * A consulta de pé que os atributos da conversa dizem, ou null. Só vale com `data_consulta` (AAAA-MM-DD) E `hora_consulta`, com a data de HOJE ou futura no fuso da clínica (`hoje`, AAAA-MM-DD, já
+ * calculado nesse fuso: data passada nunca entra, e `hoje` inválido também não), e com situação que ainda deixa a consulta de pé (vazia, Agendado ou Confirmado: Atendido, Não compareceu,
+ * Desmarcado e Remarcado NÃO são «consulta marcada»). A decisão de data e hora é de `consultaDosAtributos` (a mesma que a Sofia usa para conferir o horário combinado).
+ */
+export function consultaDaAgendaDaConversa(attrs: Record<string, unknown> | null | undefined, hoje: string): ConsultaDaAgendaDaConversa | null {
+  if (!attrs || !/^\d{4}-\d{2}-\d{2}$/.test(hoje)) return null;
+  const c = consultaDosAtributos(attrs, hoje);
+  if (!c) return null;
+  const situacao = rotuloDeLista(attrs.situacao_consulta);
+  if (situacao === 'Remarcado') return null; // o robô da agenda diz que este horário NÃO vale mais
+  return { dia: c.dia, hora: c.hora, situacao, categoria: rotuloDeLista(attrs.categoria_consulta) };
+}
+
+const CABECALHO_DA_AGENDA_DA_CONVERSA = '# CONSULTA NA AGENDA DA CLÍNICA, GRAVADA NESTA CONVERSA';
+
+/**
+ * O bloco quando a franquia NÃO achou o paciente (o índice de telefones é recarregado de tempos em tempos: quem virou paciente depois da última carga não está nele) mas a agenda da clínica já
+ * gravou a consulta na conversa. Só a consulta: nada de nome, tratamento nem outras consultas, porque nada disso foi lido. Mesmas regras do bloco da franquia (a divergência e a confirmação de
+ * em nome de quem está), e a data com o dia da semana calculado aqui, nunca pelo modelo.
+ */
+export function blocoDaAgendaDaConversa(c: ConsultaDaAgendaDaConversa, o: { franquiaNaoConferida?: boolean } = {}): string {
+  const detalhes = [c.situacao ? `situação: ${c.situacao}` : null, c.categoria ? `categoria: ${c.categoria}` : null].filter((x): x is string => !!x);
+  return [
+    CABECALHO_DA_AGENDA_DA_CONVERSA,
+    `Há uma consulta marcada na agenda da clínica para ${quandoPorExtenso(`${c.dia}T${c.hora}`)}${detalhes.length ? ` (${detalhes.join('; ')})` : ''}. Isto foi gravado nesta conversa pela rotina da agenda da clínica; o resto do cadastro (nome, tratamento, outras consultas) não foi lido, então não afirme nada além disso. É por isso que quem tem consulta marcada não é lead novo: não recomece do zero nem ofereça avaliação a quem já tem. Mas se quem escreve quer uma consulta NOVA, para si ou para outra pessoa, siga o atendimento normal.`,
+    // a leitura da franquia FALHOU agora: o aviso de «não conferi» não vai junto (se contradiria), então a dúvida entra aqui
+    ...(o.franquiaNaoConferida ? ['Agora não foi possível conferir esta consulta no sistema da clínica: ela pode ter mudado depois de gravada. Confirme com o paciente antes de afirmar dia ou horário.'] : []),
+    REGRA_DA_DIVERGENCIA,
+    CONFIRMAR_O_NOME,
+  ].join('\n');
+}
+
+/** O registro quando o bloco da agenda da conversa entrou no lugar da franquia: distinguível de «a franquia achou» (esta tem `idadeS` e outros detalhes) pelo detalhe. */
+export const fonteDaAgendaDaConversa = (ms: number): DadosDaFonte => ({ situacao: 'usada', quantidade: 1, total: 1, ms, detalhe: 'pela_agenda_da_conversa' });
+
 // ── o histórico ─────────────────────────────────────────────────────────────────────────────────
 
 const COMO_LER_O_HISTORICO = `# COMO LER O HISTÓRICO DESTA CONVERSA
@@ -283,6 +339,8 @@ export interface DepsDoEnxerga {
   franquia?(unit: Unit, telefone: string | null): Promise<LeituraDaFranquia>;
   /** só o teste */
   orcamento?: Partial<OrcamentoDoHistorico>;
+  /** o relógio (só o teste; padrão: agora) */
+  agora?: () => Date;
 }
 
 export interface EntradaDoEnxerga {
@@ -293,6 +351,8 @@ export interface EntradaDoEnxerga {
   mensagens: any[];
   /** quanto a leitura dessa 1ª página levou (o registro soma as páginas antigas a isto) */
   msDaLeitura?: number;
+  /** os atributos da conversa que a rodada já leu (`lida.attrs`): nenhuma chamada nova. Deles sai a consulta que o robô da agenda gravou, quando a franquia não acha o paciente. */
+  atributos?: Record<string, unknown>;
 }
 
 export interface ResultadoDoEnxerga {
@@ -305,7 +365,7 @@ export interface ResultadoDoEnxerga {
   /** todas as mensagens que a leitura trouxe (a página nova e as antigas, sem repetir): as notas da equipe (chatwoot-notas-da-equipe.ts) as procuram aqui; ausente = só vale a 1ª página */
   mensagens?: any[];
   /** só números, para o log */
-  medida: { lidas: number; paginasAntigas: number; juntas: number; enviadas: number; caracteres: number; rotuladas: number; franquia: LeituraDaFranquia['tipo']; ms: number };
+  medida: { lidas: number; paginasAntigas: number; juntas: number; enviadas: number; caracteres: number; rotuladas: number; franquia: LeituraDaFranquia['tipo']; /** o bloco da consulta gravada na conversa entrou no lugar do da franquia */ pelaAgenda?: boolean; ms: number };
 }
 
 interface DoHistorico {
@@ -432,15 +492,17 @@ export async function enxergarOPaciente(deps: DepsDoEnxerga, e: EntradaDoEnxerga
       return { leitura, ms: Date.now() - t0 };
     })(),
   ]);
-  const blocoFranquia = blocoDaFranquia(f.leitura);
+  // a franquia não achou o paciente (ou não deu para ler) mas a conversa traz a consulta que o robô da agenda gravou: ela vale no lugar do «não achei» e do aviso. Franquia que ACHOU o paciente manda sozinha.
+  const daAgenda = f.leitura.tipo === 'sem_cadastro' || f.leitura.tipo === 'falhou' ? consultaDaAgendaDaConversa(e.atributos, dataLocalISO((deps.agora ?? (() => new Date()))(), fusoDaUnidade(e.unit))) : null;
+  const blocoFranquia = daAgenda ? blocoDaAgendaDaConversa(daAgenda, { franquiaNaoConferida: f.leitura.tipo === 'falhou' }) : blocoDaFranquia(f.leitura);
   const temMarca = !!h.falas?.some((x) => temRotuloDaEquipe(x.content));
   const bloco = [temMarca ? COMO_LER_O_HISTORICO : null, blocoFranquia].filter((x): x is string => !!x).join('\n\n') || null;
   return {
     falasDoModelo: h.falas,
     bloco,
     ...(h.todas ? { mensagens: h.todas } : {}),
-    fontes: [...h.fontes, { nome: 'franquia_pelo_telefone', dados: fonteDaFranquia(f.leitura, blocoFranquia, f.ms) }],
-    medida: { lidas: h.lidas, paginasAntigas: h.paginasAntigas, juntas: h.juntas, enviadas: h.falas?.length ?? 0, caracteres: h.caracteres, rotuladas: h.rotuladas, franquia: f.leitura.tipo, ms: Date.now() - inicio },
+    fontes: [...h.fontes, { nome: 'franquia_pelo_telefone', dados: daAgenda ? fonteDaAgendaDaConversa(f.ms) : fonteDaFranquia(f.leitura, blocoFranquia, f.ms) }],
+    medida: { lidas: h.lidas, paginasAntigas: h.paginasAntigas, juntas: h.juntas, enviadas: h.falas?.length ?? 0, caracteres: h.caracteres, rotuladas: h.rotuladas, franquia: f.leitura.tipo, pelaAgenda: !!daAgenda, ms: Date.now() - inicio },
   };
 }
 
@@ -452,12 +514,14 @@ export async function enxergarOPaciente(deps: DepsDoEnxerga, e: EntradaDoEnxerga
  */
 export async function enxergarOPacienteNoChatwoot(
   ctx: ContextoChatwoot,
-  a: { unit: Unit; slug: string; caixa: number; conversa: number; telefone: string | null; mensagens: any[]; msDaLeitura?: number },
+  a: { unit: Unit; slug: string; caixa: number; conversa: number; telefone: string | null; mensagens: any[]; msDaLeitura?: number; atributos?: Record<string, unknown> },
   juntarFalas: DepsDoEnxerga['juntarFalas'],
+  /** só o teste (a leitura da franquia e o relógio); o real não passa nada */
+  teste: Pick<DepsDoEnxerga, 'franquia' | 'agora'> = {},
 ): Promise<ResultadoDoEnxerga | null> {
   if (!enxergaPacienteLigado(a.slug, a.caixa)) return null;
   try {
-    const r = await enxergarOPaciente({ paginaAntes: (antes) => lerPaginaAntes(ctx, a.conversa, antes), juntarFalas }, { unit: a.unit, conversa: a.conversa, telefone: a.telefone, mensagens: a.mensagens, ...(a.msDaLeitura !== undefined ? { msDaLeitura: a.msDaLeitura } : {}) });
+    const r = await enxergarOPaciente({ paginaAntes: (antes) => lerPaginaAntes(ctx, a.conversa, antes), juntarFalas, ...teste }, { unit: a.unit, conversa: a.conversa, telefone: a.telefone, mensagens: a.mensagens, ...(a.msDaLeitura !== undefined ? { msDaLeitura: a.msDaLeitura } : {}), ...(a.atributos ? { atributos: a.atributos } : {}) });
     logger.info({ conversa: a.conversa, unit: a.slug, ...r.medida }, `${ID_ENXERGA_PACIENTE}: entregue à Sofia`);
     return r;
   } catch (err) {
@@ -471,7 +535,7 @@ export async function enxergarOPacienteNoChatwoot(
         { nome: 'chatwoot_autoria_das_falas', dados: { situacao: 'falhou' } },
         { nome: 'franquia_pelo_telefone', dados: { situacao: 'falhou' } },
       ],
-      medida: { lidas: a.mensagens?.length ?? 0, paginasAntigas: 0, juntas: 0, enviadas: 0, caracteres: 0, rotuladas: 0, franquia: 'falhou', ms: 0 },
+      medida: { lidas: a.mensagens?.length ?? 0, paginasAntigas: 0, juntas: 0, enviadas: 0, caracteres: 0, rotuladas: 0, franquia: 'falhou', pelaAgenda: false, ms: 0 },
     };
   }
 }
