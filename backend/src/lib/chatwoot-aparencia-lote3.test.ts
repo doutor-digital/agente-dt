@@ -141,6 +141,9 @@ class El {
   set textContent(v: string) { this._t = v; this.escritas++; }
   setAttribute(k: string, v: string) { this.attrs.set(k, String(v)); } getAttribute(k: string) { return this.attrs.get(k) ?? null; }
   hasAttribute(k: string) { return this.attrs.has(k); } removeAttribute(k: string) { this.attrs.delete(k); }
+  ouvintes = new Map<string, Array<(e: unknown) => void>>();
+  addEventListener(t: string, f: (e: unknown) => void) { const l = this.ouvintes.get(t) ?? []; l.push(f); this.ouvintes.set(t, l); }
+  dispara(t: string) { for (const f of this.ouvintes.get(t) ?? []) f({ target: this, stopPropagation() {}, preventDefault() {} }); }
   appendChild(e: El) { this.filhos.push(e); e.parentNode = this; return e; }
   removeChild(e: El) { this.filhos.splice(this.filhos.indexOf(e), 1); e.parentNode = null; return e; }
   desc(): El[] { return this.filhos.flatMap((f) => [f, ...f.desc()]); }

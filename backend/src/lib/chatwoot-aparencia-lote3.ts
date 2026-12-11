@@ -12,7 +12,7 @@
  * Cuidados: CSS sem barra invertida (o `\00a0` virou um espaço inseparável de verdade) e só imagens `data:` embutidas.
  */
 const P = 'html[data-dd-wap][data-dd-wa]';
-const F = '"Segoe UI","Helvetica Neue",Helvetica,Arial,sans-serif';
+const F = 'var(--dd-wa-fonte)';
 const LIN = '.conversations-list .relative.flex.items-start';
 const svg = (d: string, cor = '#54656f', w = 2) =>
   `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='${cor}' stroke-width='${w}' stroke-linecap='round' stroke-linejoin='round'>${d}</svg>`)}")`;
@@ -59,12 +59,17 @@ ${P} [data-bubble-name=audio] input[type=range]{-webkit-appearance:none!importan
 ${P} [data-bubble-name=audio] input[type=range]::-webkit-slider-runnable-track{height:26px;background:transparent}
 ${P} [data-bubble-name=audio] input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:13px;height:13px;border-radius:50%;background:#54656f;margin-top:6.5px;border:0}
 ${P} [data-bubble-name=audio] input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;background:#54656f;border:0}
-${P} [data-bubble-name=audio] > div.text-xs{order:10;margin:2px 0 0 auto!important}
+${P} [data-bubble-name=audio] > div.text-xs{order:11;margin:2px 0 0 auto!important}
 ${P} [data-bubble-name=audio]:not(:has([data-wap-tr])) > div.text-xs{position:absolute!important;right:8px;bottom:6px;margin:0!important}
-${P} [data-bubble-name=audio] > [data-dd-aval]{order:11}
-${P} [data-wap-tr]{order:9;width:100%;box-sizing:border-box;flex-basis:100%;margin:4px 4px 0;padding:0;background:none!important;font:400 15px/1.35 ${F};color:#111b21}
-${P} [data-wap-tr]::before{content:'"'}
-${P} [data-wap-tr]::after{content:'"'}
+${P} [data-bubble-name=audio] > [data-dd-aval]{order:12}
+${P} [data-wap-tr]{order:9;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;width:100%;box-sizing:border-box;flex-basis:100%;margin:8px 4px 0;padding:8px 0 0;border-top:1px solid rgba(11,20,26,.08);background:none!important;font:400 13.5px/1.45 ${F};color:#3b4a54;cursor:pointer}
+${P} [data-wap-tr]::before{content:"Transcrição · ";font-size:12px;font-weight:600;color:#8696a0}
+${P} [data-wap-tr]::after{content:none}
+${P} [data-wap-tr][data-wap-tr-aberta]{display:block;-webkit-line-clamp:unset;cursor:text}
+/* «Ver tudo» / «Ver menos»: no canto de baixo à esquerda, na linha da hora; só existe quando o texto corta */
+${P} [data-bubble-name=audio]:has(> [data-wap-tr-mais]){position:relative}
+${P} [data-wap-tr-mais]{position:absolute;left:12px;bottom:6px;z-index:1;margin:0;padding:0;border:0;background:none;color:#027eb5;font:600 12.5px/16px ${F};cursor:pointer;text-align:left}
+${P} [data-wap-tr-mais]:hover{text-decoration:underline}
 /* «Rascunho:» na lista */
 ${P} ${LIN} > div.py-3 > div.leading-6[data-wap-rasc]{display:flex!important;white-space:nowrap;overflow:hidden}
 ${P} ${LIN} > div.py-3 > div.leading-6[data-wap-rasc] > *{display:none!important}
@@ -150,7 +155,9 @@ export const LOGICA_LOTE3_JS = String.raw`
     var t = String(texto || '').replace(/^\s+|\s+$/g, '');
     return /^Resolver/.test(t) ? 'arq' : /^Reabrir/.test(t) ? 'des' : '';
   }
-  return { duracaoDe: duracaoDe, textoDaTranscricao: textoDaTranscricao, casarTranscricoes: casarTranscricoes, rascunhosDe: rascunhosDe, rotuloArquivar: rotuloArquivar };
+  // a transcrição corta quando o texto inteiro é mais alto que a caixa de 2 linhas (2 px de folga para o arredondamento)
+  function cortaTranscricao(alturaTotal, alturaCaixa){ return Number(alturaTotal) > Number(alturaCaixa) + 2; }
+  return { cortaTranscricao: cortaTranscricao, duracaoDe: duracaoDe, textoDaTranscricao: textoDaTranscricao, casarTranscricoes: casarTranscricoes, rascunhosDe: rascunhosDe, rotuloArquivar: rotuloArquivar };
 `;
 
 /**
@@ -212,7 +219,7 @@ export const GLUE_LOTE3_JS = String.raw`
       var c = cs[i], cid = c.getAttribute('data-message-id'), bolha = c.querySelector('.left-bubble') || c.querySelector('.right-bubble'), d = bolha && bolha.querySelector('[data-wap-tr]'), w = notaDe[cid];
       if (!bolha) continue;
       if (w && ehAudioMsg(info[cid] && info[cid].m)) {
-        if (!d) { d = document.createElement('div'); d.setAttribute('data-wap-tr', ''); d.textContent = w.texto; bolha.appendChild(d); }
+        if (!d) { d = document.createElement('div'); d.setAttribute('data-wap-tr', ''); d.textContent = w.texto; d.addEventListener('click', trAlternar); bolha.appendChild(d); }
         else if (d.textContent !== w.texto) d.textContent = w.texto;
         escondidas[w.nota] = true;
       } else if (d && d.parentNode) d.parentNode.removeChild(d);
@@ -220,6 +227,25 @@ export const GLUE_LOTE3_JS = String.raw`
     for (i = 0; i < cs.length; i++) {
       var tem = cs[i].hasAttribute('data-wap-tr-nota'), quer = !!escondidas[cs[i].getAttribute('data-message-id')];
       if (quer && !tem) cs[i].setAttribute('data-wap-tr-nota', ''); else if (!quer && tem) cs[i].removeAttribute('data-wap-tr-nota');
+    }
+  }
+  // transcrição longa: abre e fecha no clique (no texto ou no «Ver tudo» / «Ver menos»). O botão só existe quando o texto corta (ou já está aberto) e fica logo depois do texto, dentro do balão
+  function trAlternar(ev){
+    var alvo = ev && ev.currentTarget, tr = alvo && alvo.hasAttribute('data-wap-tr-mais') ? alvo.previousElementSibling : alvo;
+    if (!tr || !tr.hasAttribute('data-wap-tr')) return;
+    if (tr.hasAttribute('data-wap-tr-aberta')) tr.removeAttribute('data-wap-tr-aberta'); else tr.setAttribute('data-wap-tr-aberta', '');
+    trBotoes();
+  }
+  function trBotoes(){
+    var orfaos = document.querySelectorAll('[data-wap-tr-mais]');
+    for (var o = 0; o < orfaos.length; o++) { var ant = orfaos[o].previousElementSibling; if ((!ant || !ant.hasAttribute('data-wap-tr')) && orfaos[o].parentNode) orfaos[o].parentNode.removeChild(orfaos[o]); }
+    var ts = document.querySelectorAll('[data-wap-tr]');
+    for (var i = 0; i < ts.length; i++) {
+      var tr = ts[i], prox = tr.nextElementSibling, bt = prox && prox.hasAttribute('data-wap-tr-mais') ? prox : null, aberta = tr.hasAttribute('data-wap-tr-aberta');
+      var corta = aberta || L3.cortaTranscricao(tr.scrollHeight, tr.clientHeight);
+      if (corta && !bt) { bt = document.createElement('button'); bt.type = 'button'; bt.setAttribute('data-wap-tr-mais', ''); bt.addEventListener('click', trAlternar); tr.parentNode.insertBefore(bt, tr.nextSibling); }
+      else if (!corta && bt) { bt.parentNode.removeChild(bt); bt = null; }
+      if (bt) { var rot = aberta ? 'Ver menos' : 'Ver tudo'; if (bt.textContent !== rot) bt.textContent = rot; }
     }
   }
   // «Rascunho:» só na linha que tem CERTEZA de ser daquela conversa: dois contatos com o mesmo nome = nenhum dos dois recebe o rascunho do outro
@@ -260,6 +286,7 @@ export const GLUE_LOTE3_JS = String.raw`
     pillDF.setAttribute('data-on', ''); pillAte = Date.now() + 1300;
   }
   function limparLote3(){
+    var bs = document.querySelectorAll('[data-wap-tr-mais]'); for (var b = 0; b < bs.length; b++) if (bs[b].parentNode) bs[b].parentNode.removeChild(bs[b]);
     var ts = document.querySelectorAll('[data-wap-tr]'); for (var i = 0; i < ts.length; i++) if (ts[i].parentNode) ts[i].parentNode.removeChild(ts[i]);
     var as = document.querySelectorAll('[data-wap-tr-nota],[data-wap-rasc],[data-wap-arq],[data-wap-dur]');
     for (var k = 0; k < as.length; k++) { as[k].removeAttribute('data-wap-tr-nota'); as[k].removeAttribute('data-wap-rasc'); as[k].removeAttribute('data-wap-arq'); as[k].removeAttribute('data-wap-dur'); }
@@ -268,7 +295,7 @@ export const GLUE_LOTE3_JS = String.raw`
   function atualizarLote3(){
     if (!visualWap()) { if (l3Ativo) { l3Ativo = false; limparLote3(); } return; }
     l3Ativo = true;
-    duracaoAudios(); transcricaoNoBalao(); rascunhosNaLista(); rotuloResolver();
+    duracaoAudios(); transcricaoNoBalao(); trBotoes(); rascunhosNaLista(); rotuloResolver();
     if (pillDF && pillAte && Date.now() > pillAte) { pillDF.removeAttribute('data-on'); pillAte = 0; }
   }
 `;

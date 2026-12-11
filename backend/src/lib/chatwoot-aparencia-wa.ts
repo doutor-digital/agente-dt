@@ -32,8 +32,12 @@ const seloIA = `url("data:image/svg+xml,${encodeURIComponent("<svg xmlns='http:/
 
 /** Os ícones do botão redondo da Sofia no cabeçalho: pausa (lilás, enquanto ela atende) e «play» (âmbar, enquanto está pausada). */
 const svgUrl = (corpo: string): string => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'>${corpo}</svg>`)}")`;
-const pausaLilas = svgUrl("<path d='M9 5v14M15 5v14' fill='none' stroke='#6d28d9' stroke-width='3' stroke-linecap='round'/>");
-const play = svgUrl("<path fill='#a14b00' d='M7 4.5v15l12-7.5z'/>");
+/** Ícones Lucide (ISC) do topo da conversa (versão «Botão claro»): robô roxo ao lado de «Sofia atendendo», pausa roxa e play verde dentro do botão escrito, robô branco no selinho do rosto; a pausa branca é do selinho âmbar. */
+const ROBO_ROXO = `url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%236d28d9%22%20stroke-width%3D%222.2%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20%3E%3Cpath%20d%3D%22M12%208V4H8%22%20%2F%3E%3Crect%20width%3D%2216%22%20height%3D%2212%22%20x%3D%224%22%20y%3D%228%22%20rx%3D%222%22%20%2F%3E%3Cpath%20d%3D%22M2%2014h2%22%20%2F%3E%3Cpath%20d%3D%22M20%2014h2%22%20%2F%3E%3Cpath%20d%3D%22M15%2013v2%22%20%2F%3E%3Cpath%20d%3D%22M9%2013v2%22%20%2F%3E%3C%2Fsvg%3E")`;
+const PAUSA_BOTAO = `url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22%236d28d9%22%20stroke%3D%22%236d28d9%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20%3E%3Crect%20x%3D%2214%22%20y%3D%223%22%20width%3D%225%22%20height%3D%2218%22%20rx%3D%221%22%20%2F%3E%3Crect%20x%3D%225%22%20y%3D%223%22%20width%3D%225%22%20height%3D%2218%22%20rx%3D%221%22%20%2F%3E%3C%2Fsvg%3E")`;
+const PLAY_VERDE = `url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22%2315803d%22%20stroke%3D%22%2315803d%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20%3E%3Cpath%20d%3D%22M5%205a2%202%200%200%201%203.008-1.728l11.997%206.998a2%202%200%200%201%20.003%203.458l-12%207A2%202%200%200%201%205%2019z%22%20%2F%3E%3C%2Fsvg%3E")`;
+const ROBO_BRANCO = `url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%222.2%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20%3E%3Cpath%20d%3D%22M12%208V4H8%22%20%2F%3E%3Crect%20width%3D%2216%22%20height%3D%2212%22%20x%3D%224%22%20y%3D%228%22%20rx%3D%222%22%20%2F%3E%3Cpath%20d%3D%22M2%2014h2%22%20%2F%3E%3Cpath%20d%3D%22M20%2014h2%22%20%2F%3E%3Cpath%20d%3D%22M15%2013v2%22%20%2F%3E%3Cpath%20d%3D%22M9%2013v2%22%20%2F%3E%3C%2Fsvg%3E")`;
+const PAUSA_BRANCA = svgUrl("<g fill='#ffffff' stroke='#ffffff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><rect x='14' y='3' width='5' height='18' rx='1'/><rect x='5' y='3' width='5' height='18' rx='1'/></g>");
 
 /** Os ícones de linha da tela «Dados do contato» (celular): seta, telefone, lista de tarefas, lápis e relógio (máscaras/fundos embutidos, sem rede). */
 const linha = (d: string): string => svgUrl2(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='#111b21' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>${d}</svg>`);
@@ -48,8 +52,8 @@ const R = 'html[data-dd-wa]';
 const P = 'html[data-dd-wap][data-dd-wa]';
 
 /** O CSS do visual «WhatsApp Web» (uma regra por linha). Os únicos `url(...)` são imagens EMBUTIDAS (data:). */
-export const CSS_APARENCIA_WA = `${P}{--wa-verde:#1daa61;--wa-verde-esc:#008069;--wa-in:#fff;--wa-out:#d9fdd3;--wa-txt:#111b21;--wa-sub:#667781;--wa-ic:#54656f;--wa-cinza:#f0f2f5;--wa-linha:#e9edef;--wa-borda:#d1d7db}
-${P} body,${P} #app,${P} #app *{font-family:"Segoe UI","Helvetica Neue",Helvetica,"Lucida Grande",Arial,Ubuntu,Cantarell,"Fira Sans",sans-serif!important}
+export const CSS_APARENCIA_WA = `${P}{--dd-wa-fonte:"Inter","InterVariable","Segoe UI",Helvetica,Arial,sans-serif;--wa-verde:#1daa61;--wa-verde-esc:#008069;--wa-in:#fff;--wa-out:#d9fdd3;--wa-txt:#111b21;--wa-sub:#667781;--wa-ic:#54656f;--wa-cinza:#f0f2f5;--wa-linha:#e9edef;--wa-borda:#d1d7db}
+${P} body,${P} #app,${P} #app *{font-family:var(--dd-wa-fonte)!important}
 ${P} [class*="i-lucide"],${P} [class*="i-ph-"]{font-family:inherit}
 
 /* trilho da esquerda (como a barra de ícones do WhatsApp Web) */
@@ -93,15 +97,14 @@ ${P} [data-wap-cab] .resolve-actions > div{box-shadow:none!important}
 ${P} [data-dd-pausar]{background:#fff!important;border:0!important;border-bottom:1px solid var(--wa-linha)!important;box-shadow:none!important;color:var(--wa-ic)!important}
 
 /* fundo do chat: bege com desenhos */
-${P} :has(> ul.conversation-panel),${P} ul.conversation-panel{background-color:#e3eefb!important;background-image:${papel}!important;background-size:360px 360px!important;background-repeat:repeat!important}
+${P} :has(> ul.conversation-panel),${P} ul.conversation-panel{background-color:#e3eefb!important;background-image:linear-gradient(rgba(227,238,251,.66),rgba(227,238,251,.66)),${papel}!important;background-size:360px 360px!important;background-repeat:repeat!important}
 ${P} ul.conversation-panel{padding-left:6%!important;padding-right:6%!important}
 ${P} .message-bubble-container{margin-bottom:2px!important}
 ${P} .message-bubble-container[data-wap-inicio]:not([data-dd-rotulo]):not([data-dd-dia]){margin-top:10px!important}
 ${P} .message-bubble-container[data-dd-rotulo]{margin-top:24px!important}
 ${P} .message-bubble-container[data-dd-dia]{margin-top:44px!important}
 ${P} .message-bubble-container[data-dd-dia][data-dd-rotulo]{margin-top:64px!important}
-${P} .message-bubble-container[data-dd-rotulo]::before{background:rgba(255,255,255,.92)!important;border:0!important;box-shadow:0 1px .5px rgba(11,20,26,.13)!important;border-radius:6px!important;font-weight:500!important}
-${P} .message-bubble-container[data-dd-rotulo]:not([data-dd-rotulo=sofia])::before{color:var(--wa-ic)!important}
+/* o selo de quem escreveu (Sofia, Robô, equipe) deixou de ser uma pílula em cima do balão: virou a 1ª linha DENTRO do balão (ver chatwoot-aparencia-aperfeicoar.ts) */
 ${P} .message-bubble-container [class*="grid-area:avatar"]{visibility:hidden!important}
 ${P} .message-bubble-container > .grid[class*="grid-cols-[1fr_24px]"]{grid-template-columns:1fr 0!important;column-gap:0!important}
 
@@ -233,9 +236,9 @@ ${P} .reply-box__top .input:not(.cursor-not-allowed) .ProseMirror p.empty-node::
 ${P} .reply-box__top .ProseMirror p.empty-node::before{white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important;display:block;max-width:100%;color:#8696a0!important}
 ${P} .reply-box__top .ProseMirror{scrollbar-width:thin}
 /* fora das 24 h: botão claro «Escolher modelo» e a pílula inteira abre os modelos */
-${P} .reply-box:has(.reply-box__top .cursor-not-allowed) :is([data-dd-modelos],[data-dd-wa-modelo-nativo]){width:auto!important;height:36px!important;padding:0 14px!important;border-radius:18px!important;background:#d9fdd3!important;color:#008069!important;font:500 14px "Segoe UI","Helvetica Neue",Helvetica,Arial,sans-serif!important;gap:6px;display:inline-flex!important;align-items:center;white-space:nowrap;margin:0 4px 0 2px}
+${P} .reply-box:has(.reply-box__top .cursor-not-allowed) :is([data-dd-modelos],[data-dd-wa-modelo-nativo]){width:auto!important;height:36px!important;padding:0 14px!important;border-radius:18px!important;background:#d9fdd3!important;color:#008069!important;font:500 14px var(--dd-wa-fonte)!important;gap:6px;display:inline-flex!important;align-items:center;white-space:nowrap;margin:0 4px 0 2px}
 ${P} .reply-box:has(.reply-box__top .cursor-not-allowed) [data-dd-modelos] .r{display:none!important}
-${P} .reply-box:has(.reply-box__top .cursor-not-allowed) :is([data-dd-modelos],[data-dd-wa-modelo-nativo])::after{content:"Escolher modelo";color:#008069;font:500 14px "Segoe UI","Helvetica Neue",Helvetica,Arial,sans-serif}
+${P} .reply-box:has(.reply-box__top .cursor-not-allowed) :is([data-dd-modelos],[data-dd-wa-modelo-nativo])::after{content:"Escolher modelo";color:#008069;font:500 14px var(--dd-wa-fonte)}
 ${P} .reply-box:has(.reply-box__top .cursor-not-allowed) :is([data-dd-modelos],[data-dd-wa-modelo-nativo]):hover{background:#c6f5be!important}
 ${P} .reply-box:has(.reply-box__top .cursor-not-allowed) .reply-box__top{cursor:pointer!important}
 ${P} .reply-box:has(.reply-box__top .cursor-not-allowed) .right-wrap{display:none!important}
@@ -252,10 +255,10 @@ ${P} aside [data-wap-canais] a .t{width:52px;height:32px;border-radius:16px;disp
 ${P} aside [data-wap-canais] a:hover .t{background:rgba(11,20,26,.06)}
 ${P} aside [data-wap-canais] a[data-on] .t{background:var(--wapt);color:var(--wapc)!important}
 ${P} aside [data-wap-canais] a .t{position:relative}
-${P} aside [data-wap-canais] a .t[data-n]::after{content:attr(data-n);position:absolute;top:-3px;right:3px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:#25d366;color:#fff;font:600 11px/18px "Segoe UI","Helvetica Neue",Helvetica,Arial,sans-serif;text-align:center;box-shadow:0 0 0 2px var(--wa-cinza)}
+${P} aside [data-wap-canais] a .t[data-n]::after{content:attr(data-n);position:absolute;top:-3px;right:3px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:#25d366;color:#fff;font:600 11px/18px var(--dd-wa-fonte);text-align:center;box-shadow:0 0 0 2px var(--wa-cinza)}
 ${P} aside [data-wap-canais] a .t svg{width:22px!important;height:22px!important;flex:none;opacity:1!important;color:inherit!important}
 ${P} aside [data-wap-canais] a .t svg *{stroke:currentColor!important;fill:none!important}
-${P} aside [data-wap-canais] a b{font:400 11px/1.15 "Segoe UI","Helvetica Neue",Helvetica,Arial,sans-serif!important;color:#667781!important;white-space:nowrap;opacity:1!important}
+${P} aside [data-wap-canais] a b{font:400 11px/1.15 var(--dd-wa-fonte)!important;color:#667781!important;white-space:nowrap;opacity:1!important}
 ${P} aside [data-wap-canais] a[data-on] b{color:var(--wapc)!important;font-weight:600!important}
 ${P} aside [data-wap-canais] a:focus-visible{outline:2px solid var(--wa-verde-esc);outline-offset:2px;border-radius:12px!important}
 ${P} aside [data-wap-canais] a[data-c=ia]{margin-top:2px!important;padding-top:12px!important;border-top:1px solid var(--wa-borda)!important;width:40px!important;align-self:center}
@@ -274,13 +277,13 @@ ${P} .conversations-list .relative.flex.items-start > div.py-3 > div.leading-6{o
 ${P} .conversations-list .relative.flex.items-start > div.py-3 > div.leading-6 *{font-size:14px!important;color:inherit!important;font-weight:400!important}
 ${P} .conversations-list .relative.flex.items-start > div.py-3 > div:first-child{order:3;margin:1px 0 0!important}
 ${P} .conversations-list .relative.flex.items-start > div.py-3 > div:first-child,${P} .conversations-list .relative.flex.items-start > div.py-3 > div:first-child *{font-size:12px!important;line-height:16px!important;color:#8696a0!important;font-weight:400!important}
-${P} .conversations-list .relative.flex.items-start > div.py-3 > div.absolute{top:12px!important;right:15px!important;height:auto!important;gap:6px!important;align-items:flex-end!important}
+${P} .conversations-list .relative.flex.items-start > div.py-3 > div.absolute{top:15px!important;bottom:auto!important;right:15px!important;height:auto!important;gap:4px!important;align-items:flex-end!important;justify-content:flex-start!important}
 ${P} .conversations-list .relative.flex.items-start:hover > div.py-3,${P} .conversations-list .active .relative.flex.items-start > div.py-3{border-bottom-color:transparent!important}
 ${P} .conversations-list .relative.flex.items-start > div.py-3 > div.leading-6[data-wap-ult] > *{display:none!important}
 ${P} .conversations-list .relative.flex.items-start > div.py-3 > div.leading-6[data-wap-ult]::before{content:attr(data-wap-ult);display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* selo «Sofia atendendo»: pílula lilás no canto de baixo, sem cobrir o nome */
-${P} .conversations-list .conversation[data-dd-sofia]{padding-top:0!important;background-image:none!important;box-shadow:inset 3px 0 0 #7c3aed!important}
-${P} .conversations-list .conversation[data-dd-sofia]::after{top:auto!important;left:auto!important;content:"Sofia atendendo"!important;right:15px!important;bottom:15px!important;border-radius:9px!important;font:600 11px/18px "Segoe UI","Helvetica Neue",Helvetica,Arial,sans-serif!important;padding:0 8px!important;background:#ede9fe ${seloIA} no-repeat 5px center/20px 12px!important;padding-left:29px!important;color:#6d28d9!important}
+${P} .conversations-list .conversation[data-dd-sofia]{padding-top:0!important;background-image:none!important;box-shadow:none!important}
+${P} .conversations-list .conversation[data-dd-sofia]::after{top:auto!important;left:auto!important;content:"Sofia atendendo"!important;right:15px!important;bottom:15px!important;border-radius:9px!important;font:600 11px/18px var(--dd-wa-fonte)!important;padding:0 8px!important;background:#ede9fe ${seloIA} no-repeat 5px center/20px 12px!important;padding-left:29px!important;color:#6d28d9!important}
 /* IA na lista: o selo roxo «IA» antes do resumo (escolha do João) */
 ${P} .conversations-list .relative.flex.items-start > div.py-3 > div.leading-6[data-wap-ultia]::before{padding-left:25px;background:${seloIA} no-repeat 0 center/20px 12px;color:#6d28d9}
 /* topo da conversa limpo: só o cabeçalho */
@@ -295,26 +298,37 @@ ${P} [data-wap-cab] > div:first-child > div.flex-col > div:nth-child(2) > [data-
 ${P} [data-wap-cab] > div:first-child > div.flex-col > div:nth-child(2):not(:has(> [data-wap-sofia])):not(:has(> span + span:not([data-dd-wa-consulta]))) > button.truncate:first-of-type ~ [data-dd-wa-consulta]::before{display:none!important}
 /* 2+ caixas e adiado: o «•» que vem logo depois do nome da caixa (escondido) ficava solto na frente do «Adiado até…». Só o span SEM classe (o «•» do Chatwoot não tem; o texto do adiamento tem), nunca a pílula da Sofia nem o chip */
 ${P} [data-wap-cab] > div:first-child > div.flex-col > div:nth-child(2) > div:has(> span > [class*="i-woot"]) + span:not([class],[data-wap-sofia],[data-dd-wa-consulta]){display:none!important}
-${P} [data-wap-sofia]{display:inline-flex;align-items:center;gap:0;flex:none}
-${P} [data-wap-sofia] .st{display:inline-block!important;padding:0!important;background:none!important;color:#667781!important;font:400 13px/20px "Segoe UI","Helvetica Neue",Helvetica,Arial,sans-serif!important;white-space:nowrap;border:0!important;box-shadow:none!important}
-${P} [data-wap-sofia] .ic{width:24px!important;height:24px!important;margin-left:8px!important;padding:0!important;border-radius:50%!important;border:0!important;cursor:pointer!important;background:#ede9fe ${pausaLilas} no-repeat center/11px 11px!important}
+/* topo da conversa (versão escolhida pelo João, «Botão claro»): ícone de robô roxo + «Sofia atendendo» + botão «Pausar» escrito; pausada ou calada: robô âmbar e botão verde «Voltar a Sofia» */
+${P} [data-wap-sofia]{display:inline-flex;align-items:center;gap:8px;flex:none}
+${P} [data-wap-sofia]::before{content:"";flex:0 0 16px;width:16px;height:16px;background:${ROBO_ROXO} center/contain no-repeat}
+${P} [data-wap-sofia] .st{display:inline-block!important;padding:0!important;background:none!important;color:#6d28d9!important;font:600 13px/20px var(--dd-wa-fonte)!important;white-space:nowrap;border:0!important;box-shadow:none!important}
+${P} [data-wap-sofia] .ic{display:inline-flex!important;align-items:center;gap:5px;width:auto!important;height:24px!important;margin:0!important;padding:0 10px 0 8px!important;border-radius:8px!important;border:1px solid #d9c7fb!important;background:#fff!important;box-shadow:none!important;color:#6d28d9;font:600 12px/1 var(--dd-wa-fonte)!important;cursor:pointer!important;transition:background-color .15s}
+${P} [data-wap-sofia] .ic::before{content:"";width:10px;height:10px;background:${PAUSA_BOTAO} center/contain no-repeat}
+${P} [data-wap-sofia] .ic::after{content:"Pausar"}
+${P} [data-wap-sofia] .ic:hover{background:#f3edff!important;filter:none!important}
 ${P} [data-wap-sofia][data-fixo] .ic{display:none!important}
-${P} [data-wap-sofia]:is([data-m=calada],[data-m=pausada]) .ic{background:#fff1d6 ${play} no-repeat 55% center/11px 11px!important}
-${P} [data-wap-sofia] .ic:hover{filter:brightness(.96)!important}
+${P} [data-wap-sofia]:is([data-m=calada],[data-m=pausada])::before{filter:hue-rotate(150deg) saturate(1.4)}
+${P} [data-wap-sofia]:is([data-m=calada],[data-m=pausada]) .st{color:#b45309!important}
+${P} [data-wap-sofia]:is([data-m=calada],[data-m=pausada]) .ic{border-color:#bbe5c8!important;color:#15803d}
+${P} [data-wap-sofia]:is([data-m=calada],[data-m=pausada]) .ic::before{background:${PLAY_VERDE} center/contain no-repeat}
+${P} [data-wap-sofia]:is([data-m=calada],[data-m=pausada]) .ic::after{content:"Voltar a Sofia"}
 ${P} [data-wap-sofia][data-fixo]{flex:0 1 auto;min-width:0;max-width:100%}
 ${P} [data-wap-sofia][data-fixo] .st{min-width:0;overflow:hidden;text-overflow:ellipsis}
 ${P} [data-wap-sofia][data-fixo] ~ span:not([data-wap-sofia]){flex:0 20 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media (prefers-reduced-motion: reduce){
+${P} [data-wap-sofia] .ic{transition:none}
+}
 /* mensagem que não saiu: «Não enviada» em vermelho no lugar do reloginho (o «!» vermelho do lado já existe) */
 ${P} [data-dd-nao-saiu][data-dd-nao-saiu] :is(.left-bubble,.right-bubble) > div.text-xs [class*=i-lucide-clock]{display:none!important}
-${P} [data-dd-nao-saiu] :is(.left-bubble,.right-bubble) > div.text-xs::after{content:"Não enviada";color:#d92d20;font:600 12px/1 "Segoe UI","Helvetica Neue",Helvetica,Arial,sans-serif;margin-left:2px}
+${P} [data-dd-nao-saiu] :is(.left-bubble,.right-bubble) > div.text-xs::after{content:"Não enviada";color:#d92d20;font:600 12px/1 var(--dd-wa-fonte);margin-left:2px}
 ${P} [data-wap-sofia] .ic:focus-visible{outline:2px solid var(--wa-verde-esc);outline-offset:2px}
 ${P} [data-wap-cab] > div:first-child > div.flex-col > div:nth-child(2) > div:has(> span > [class*="i-woot"]){display:none!important}
 ${P} [data-wap-cab] > div:first-child > div.flex-col > div:nth-child(2) > [data-wap-sofia] ~ span:not([data-wap-sofia]){color:#667781!important;font-size:13px!important}
 ${P} [data-wap-cab] > div:first-child > div.flex-col > div:nth-child(2) > [data-wap-sofia] ~ span:not([data-wap-sofia])::before{content:"·";color:#8696a0;margin:0 7px}
 /* a bolinha no rosto: lilás = Sofia atendendo, âmbar = pausada */
 ${P} [data-wap-cab][data-wap-sm] [class*="group/avatar"]{position:relative}
-${P} [data-wap-cab][data-wap-sm] [class*="group/avatar"]::after{content:"";position:absolute;right:-1px;bottom:-1px;width:13px;height:13px;border-radius:50%;background:#7c3aed;box-shadow:0 0 0 2px #f0f2f5;z-index:3}
-${P} [data-wap-cab]:is([data-wap-sm=calada],[data-wap-sm=pausada]) [class*="group/avatar"]::after{background:#f59e0b}
+${P} [data-wap-cab][data-wap-sm] [class*="group/avatar"]::after{content:"";position:absolute;right:-3px;bottom:-3px;width:16px;height:16px;border-radius:50%;background:#7c3aed ${ROBO_BRANCO} no-repeat center/10px;box-shadow:0 0 0 2px #fff;z-index:3}
+${P} [data-wap-cab]:is([data-wap-sm=calada],[data-wap-sm=pausada]) [class*="group/avatar"]::after{background:#f59e0b ${PAUSA_BRANCA} no-repeat center/8px}
 /* enviar como no WhatsApp: vazio = microfone (grava áudio); com texto = enviar */
 ${P} .reply-box .left-wrap button:has(.i-ph-microphone),${P} .reply-box .left-wrap button:has(.i-ph-signature){display:none!important}
 ${P} :is([data-dd-enviar],.reply-box .right-wrap button[type=submit]):disabled{pointer-events:none!important;background:transparent!important;border-color:transparent!important}
@@ -374,10 +388,7 @@ ${P} .reply-box > div:first-child{height:40px!important;min-height:40px!importan
 ${P} .reply-box > div:first-child > button{font-size:12.5px!important;height:28px!important}
 ${P} .reply-box > div:first-child > button > div:nth-child(2){font-size:0!important}
 ${P} .reply-box > div:first-child > button > div:nth-child(2)::after{content:"Nota";font-size:12.5px}
-${P} body [data-dd-via][data-dd-via][role=group]{color:transparent!important;font-size:0!important;height:0!important;min-height:0!important;padding:0 12px 0 0!important;margin:0!important;border:0!important;position:relative!important;z-index:6!important;display:flex!important;justify-content:flex-end!important;align-items:flex-start!important;overflow:visible!important;background:transparent!important}
-${P} [data-dd-via] button{display:none!important}
-${P} [data-dd-via] button[aria-pressed=true]{display:inline-flex!important;align-items:center!important;gap:5px!important;margin-top:6px!important;height:28px!important;padding:0 10px!important;border-radius:14px!important;border:0!important;background:#d9fdd3!important;color:#0a5c36!important;font:600 12.5px/1 "Segoe UI","Helvetica Neue",Helvetica,Arial,sans-serif!important;box-shadow:none!important}
-${P} [data-dd-via] button[aria-pressed=true]::after{content:"⇄";font-weight:700;margin-left:2px;opacity:.7}
+/* «Enviar por»: a escolha simples (○ / ● antes do número, «oficial» ou «não oficial» depois do nome) mora em chatwoot-aparencia-aperfeicoar.ts */
 /* tela do contato = «Dados do contato» do Android */
 ${P} section > div.max-w-sm.fixed{max-width:none!important;width:100vw!important;background:#f0f2f5!important;box-shadow:none!important;border:0!important;z-index:70!important}
 ${P} section > div.max-w-sm.fixed .h-12.border-b{border:0!important;height:56px!important;background:#fff!important;padding:0 6px!important}
@@ -403,7 +414,7 @@ ${P} section > div.max-w-sm.fixed div.w-full:has(> span > button > .i-ph-chat-ci
 ${P} section > div.max-w-sm.fixed div.w-full:has(> span > button > .i-ph-chat-circle-dots) button,${P} section > div.max-w-sm.fixed div.w-full:has(> span > button > .i-ph-chat-circle-dots) [data-wap-bt]{position:relative!important;isolation:isolate;display:flex!important;flex-direction:column!important;align-items:center!important;justify-content:flex-start!important;width:84px!important;height:80px!important;padding:12px 0 0!important;margin:0!important;background:none!important;border:0!important;outline:0!important;box-shadow:none!important;color:#111b21!important;font-size:0!important;cursor:pointer}
 ${P} section > div.max-w-sm.fixed div.w-full:has(> span > button > .i-ph-chat-circle-dots) button::before,${P} section > div.max-w-sm.fixed div.w-full:has(> span > button > .i-ph-chat-circle-dots) [data-wap-bt]::before{content:"";position:absolute;top:0;left:10px;width:64px;height:48px;border-radius:24px;background:#f0f2f5 no-repeat center/24px;z-index:-1}
 ${P} section > div.max-w-sm.fixed div.w-full:has(> span > button > .i-ph-chat-circle-dots) button > span[class*=i-ph-]{width:24px!important;height:24px!important;color:#111b21!important}
-${P} section > div.max-w-sm.fixed div.w-full:has(> span > button > .i-ph-chat-circle-dots) button::after,${P} section > div.max-w-sm.fixed div.w-full:has(> span > button > .i-ph-chat-circle-dots) [data-wap-bt]::after{font:400 14px/1 "Segoe UI","Helvetica Neue",Helvetica,Arial,sans-serif;color:#111b21;margin-top:auto;padding-bottom:6px;white-space:nowrap}
+${P} section > div.max-w-sm.fixed div.w-full:has(> span > button > .i-ph-chat-circle-dots) button::after,${P} section > div.max-w-sm.fixed div.w-full:has(> span > button > .i-ph-chat-circle-dots) [data-wap-bt]::after{font:400 14px/1 var(--dd-wa-fonte);color:#111b21;margin-top:auto;padding-bottom:6px;white-space:nowrap}
 ${P} section > div.max-w-sm.fixed div.w-full:has(> span > button > .i-ph-chat-circle-dots) [data-dd-wa-ligar]::before{background-image:${fone}}
 ${P} section > div.max-w-sm.fixed div.w-full:has(> span > button > .i-ph-chat-circle-dots) [data-dd-wa-ligar]::after{content:"Ligar"}
 ${P} section > div.max-w-sm.fixed div.w-full:has(> span > button > .i-ph-chat-circle-dots) [data-wap-bt=tarefas]::before{background-image:${icoLista}}
@@ -411,7 +422,7 @@ ${P} section > div.max-w-sm.fixed div.w-full:has(> span > button > .i-ph-chat-ci
 ${P} section > div.max-w-sm.fixed div.w-full:has(> span > button > .i-ph-chat-circle-dots) button:has(.i-ph-pencil-simple)::after{content:"Editar"}
 ${P} section > div.max-w-sm.fixed div.w-full:has(> span > button > .i-ph-chat-circle-dots) button:has(.i-ph-chat-circle-dots),${P} section > div.max-w-sm.fixed div.w-full:has(> span > button > .i-ph-chat-circle-dots) button:has(.i-ph-arrows-merge),${P} section > div.max-w-sm.fixed div.w-full:has(> span > button > .i-ph-chat-circle-dots) button:has(.i-ph-trash),${P} section > div.max-w-sm.fixed div.w-full:has(> span > button > .i-ph-chat-circle-dots) button:has(.i-ph-clock-counter-clockwise){display:none!important}
 ${P} section > div.max-w-sm.fixed [data-wap-ct]{background:#fff;margin:8px 0 0;padding:4px 0}
-${P} section > div.max-w-sm.fixed [data-wap-ct] label{display:flex;align-items:center;gap:24px;padding:14px 24px;cursor:pointer;font:400 16px/1.3 "Segoe UI","Helvetica Neue",Helvetica,Arial,sans-serif;color:#111b21}
+${P} section > div.max-w-sm.fixed [data-wap-ct] label{display:flex;align-items:center;gap:24px;padding:14px 24px;cursor:pointer;font:400 16px/1.3 var(--dd-wa-fonte);color:#111b21}
 ${P} section > div.max-w-sm.fixed [data-wap-ct] label i{width:24px;height:24px;flex:none;background:${relogio} no-repeat center/24px;opacity:.65}
 ${P} section > div.max-w-sm.fixed [data-wap-ct] label small{display:block;font-size:13.5px;color:#667781;margin-top:2px}
 ${P} section > div.max-w-sm.fixed [data-wap-ct] label b{font-weight:400;flex:1}
@@ -440,9 +451,9 @@ ${P} [data-wap-nav] .t{position:relative;width:64px;height:32px;border-radius:16
 ${P} [data-wap-nav] .t svg{width:24px;height:24px}
 ${P} [data-wap-nav] .t svg *{stroke:currentColor}
 ${P} [data-wap-nav] a[data-on] .t{background:#d9fdd3;color:#111b21}
-${P} [data-wap-nav] b{font:500 12.5px/1.1 "Segoe UI","Helvetica Neue",Helvetica,Arial,sans-serif;color:#3b4a54}
+${P} [data-wap-nav] b{font:500 12.5px/1.1 var(--dd-wa-fonte);color:#3b4a54}
 ${P} [data-wap-nav] a[data-on] b{font-weight:700;color:#111b21}
-${P} [data-wap-nav] .t[data-n]::after{content:attr(data-n);position:absolute;top:-6px;left:36px;min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:#25d366;color:#fff;font:600 11.5px/20px "Segoe UI","Helvetica Neue",Helvetica,Arial,sans-serif;text-align:center;box-shadow:0 0 0 2px #fff}
+${P} [data-wap-nav] .t[data-n]::after{content:attr(data-n);position:absolute;top:-6px;left:36px;min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:#25d366;color:#fff;font:600 11.5px/20px var(--dd-wa-fonte);text-align:center;box-shadow:0 0 0 2px #fff}
 /* fotos no tamanho do WhatsApp */
 ${P} .left-bubble img,${P} .right-bubble img{max-width:330px!important;max-height:330px!important;width:auto!important;height:auto!important;border-radius:6px!important;object-fit:cover}
 ${P} :is(.left-bubble,.right-bubble):has(img){padding:3px 3px 6px!important}
@@ -454,7 +465,7 @@ ${P} :is(.left-bubble,.right-bubble):has(img){padding:3px 3px 6px!important}
 ${P} .conversations-list [class*="group/avatar"] > span:has(> span.select-none),${P} [data-wap-cab] [class*="group/avatar"] > span:has(> span.select-none){background:${boneco} center/cover no-repeat!important;outline:0!important}
 ${P} .conversations-list [class*="group/avatar"] span.select-none,${P} [data-wap-cab] [class*="group/avatar"] span.select-none{visibility:hidden!important}
 /* separador de dia sem negrito */
-${P} .message-bubble-container[data-dd-dia]::after{font:400 12.5px/16px "Segoe UI","Helvetica Neue",Helvetica,Arial,sans-serif!important;color:var(--wa-ic)!important;background:#fff!important;box-shadow:0 1px .5px rgba(11,20,26,.13)!important;border-radius:7.5px!important;padding:5px 12px 6px!important;text-transform:none!important}
+${P} .message-bubble-container[data-dd-dia]::after{font:400 12.5px/16px var(--dd-wa-fonte)!important;color:var(--wa-ic)!important;background:#fff!important;box-shadow:0 1px .5px rgba(11,20,26,.13)!important;border-radius:7.5px!important;padding:5px 12px 6px!important;text-transform:none!important}
 /* caixa de escrever: ícones DENTRO da pílula branca */
 ${P} .reply-box{column-gap:0!important;align-items:stretch!important}
 ${P} .reply-box .left-wrap{background:#fff!important;border-radius:24px 0 0 24px!important;padding:0 0 4px 6px!important;align-items:flex-end!important}
