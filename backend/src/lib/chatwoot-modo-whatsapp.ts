@@ -13,7 +13,7 @@
  *    No celular (< 768 px) segue o menu do próprio Chatwoot;
  *  - a lista (largura 40% até 1300 px, 30% acima, mínimo 346), cabeçalho de 64 px com título verde, abas em «chips», linhas de 72 px com foto redonda de 48 px;
  *  - a conversa: fundo liso, cabeçalho de 64 px, balões com cantinho reto, hora DENTRO do balão (HH:MM), separador por dia («Hoje», «Ontem», dia da semana, data);
- *  - a aparência «WhatsApp Web» é OPCIONAL (chave dentro do menu do perfil, localStorage `dd-aparencia`, padrão «Atual»): ver `chatwoot-aparencia-wa.ts`;
+ *  - a aparência «WhatsApp Web» vale para TODOS nas contas do modo, sem volta (João, 11/12/2026); só o tema escuro do próprio Chatwoot fica sem ela: ver `chatwoot-aparencia-wa.ts`;
  *  - claro e escuro (`body.dark`, a classe que o Chatwoot põe no <body>) pelas mesmas variáveis `--dd-wa-*`;
  *  - o painel do contato/campos (a 3ª coluna) vira uma GAVETA: fechado por padrão, abre por cima da conversa pelo ícone do próprio Chatwoot; na primeira vez
  *    em que a tela abre, se o Chatwoot lembrava a gaveta aberta, ela é fechada (uma única vez por carregamento);
@@ -2189,15 +2189,14 @@ const MODO_JS = String.raw`(function(){
     if (o.mt) { if (o.mtNovo) { if (o.mt.parentNode) o.mt.parentNode.removeChild(o.mt); } else if (o.mtTxt === null) o.mt.removeAttribute('content'); else o.mt.setAttribute('content', o.mtTxt); }
   }
 
-  // ── APARÊNCIA «WhatsApp Web» (opcional, por navegador; o CSS e as regras puras estão em chatwoot-aparencia-wa.ts) ───────────────────────────────────────────────
-  // A chave «Aparência: Atual | WhatsApp Web» entra DENTRO do menu do perfil (ul.n-dropdown-body), logo depois de «Alterar Tema»; guarda em localStorage «dd-aparencia» (padrão: Atual).
-  // «Atual» = nada é marcado nem inserido na tela. «WhatsApp Web» = o atributo data-dd-wap no <html>, a busca em pílula, o cabeçalho e o rabinho do 1º balão de cada sequência.
+  // ── APARÊNCIA «WhatsApp Web» (para todos desde 11/12; o CSS e as regras puras estão em chatwoot-aparencia-wa.ts) ───────────────────────────────────────────────
+  // Liga para TODOS nas contas do modo (João, 11/12/2026: «novo para todos, sem volta»): não há mais a chave «Atual | WhatsApp Web», e o «dd-aparencia» guardado
+  // por quem escolheu antes (inclusive «atual») não conta. Ligado = o atributo data-dd-wap no <html>, a busca em pílula, o cabeçalho e o rabinho do 1º balão de cada sequência.
+  // O item «Aparência» continua DENTRO do menu do perfil (ul.n-dropdown-body), logo depois de «Alterar Tema», só para guardar a chave «Tema: Claro | Escuro» e o «Instalar no celular».
   // Só marcas e 2 nós nossos (a busca e o item do menu); nada é gravado no Chatwoot. O tema escuro do Chatwoot (body.dark) não recebe o visual: ele foi desenhado para fundo claro.
-  var APAR_CHAVE = 'dd-aparencia', WAP = 'data-dd-wap', WAP_BUSCA = 'data-wap-busca', WAP_MENU = 'data-wap-menu', WAP_CAB = 'data-wap-cab', WAP_RABO = 'data-wap-rabo', WAP_INICIO = 'data-wap-inicio';
-  function aparenciaEscolhida(){ try { return APAR.escolha(localStorage.getItem(APAR_CHAVE)); } catch (e) { return 'atual'; } }
-  function guardarAparencia(v){ try { localStorage.setItem(APAR_CHAVE, APAR.escolha(v)); } catch (e) {} }
+  var WAP = 'data-dd-wap', WAP_BUSCA = 'data-wap-busca', WAP_MENU = 'data-wap-menu', WAP_CAB = 'data-wap-cab', WAP_RABO = 'data-wap-rabo', WAP_INICIO = 'data-wap-inicio';
   function temaEscuro(){ var b = document.body; return !!(b && b.classList && b.classList.contains('dark')); }
-  function aparenciaLigada(){ return aparenciaEscolhida() === 'wa' && !temaEscuro(); }
+  function aparenciaLigada(){ return !temaEscuro(); }
   function lupaWap(){
     var NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), p = document.createElementNS(NS, 'path');
     svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('width', '20'); svg.setAttribute('height', '20'); svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('focusable', 'false');
@@ -2265,29 +2264,10 @@ const MODO_JS = String.raw`(function(){
 
     var cs2 = document.querySelectorAll('[' + WAP_BT + '],[' + WAP_CT + ']'); for (var w = 0; w < cs2.length; w++) if (cs2[w].parentNode) cs2[w].parentNode.removeChild(cs2[w]);
   }
-  // o item «Aparência» do menu do perfil: [Atual | WhatsApp Web]; o clique grava a escolha e aplica na hora SEM fechar o menu
-  function marcarChave(item){
-    var v = aparenciaEscolhida(), bs = item.querySelectorAll ? item.querySelectorAll('.seg button') : [];
-    for (var i = 0; i < bs.length; i++) {
-      var on = bs[i].getAttribute('data-v') === v;
-      if (bs[i].hasAttribute('data-on') !== on) { if (on) bs[i].setAttribute('data-on', ''); else bs[i].removeAttribute('data-on'); }
-      bs[i].setAttribute('aria-pressed', on ? 'true' : 'false');
-    }
-  }
+  // o item «Aparência» do menu do perfil: um <li> vazio que a chave «Tema: Claro | Escuro» (chatwoot-aparencia-tema.ts) preenche; vazio, o CSS o esconde.
+  // A chave «Atual | WhatsApp Web» saiu em 11/12/2026 (João: «novo para todos, sem volta»).
   function criarChave(){
     var li = document.createElement('li'); li.setAttribute(WAP_MENU, '1'); li.className = 'n-dropdown-item'; li.style.listStyle = 'none';
-    var lin = document.createElement('div'); lin.className = 'lin';
-    var ic = document.createElement('span'); ic.className = 'i-ph-whatsapp-logo size-4 text-n-slate-11'; ic.setAttribute('aria-hidden', 'true');
-    var nome = document.createElement('span'); nome.textContent = 'Aparência';
-    var seg = document.createElement('span'); seg.className = 'seg'; seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', 'Aparência');
-    var par = [['atual', 'Atual'], ['wa', 'WhatsApp Web']];
-    par.forEach(function(x){
-      var b = document.createElement('button'); b.type = 'button'; b.setAttribute('data-v', x[0]); b.textContent = x[1];
-      b.addEventListener('click', function(ev){ if (ev && ev.stopPropagation) ev.stopPropagation(); guardarAparencia(x[0]); try { atualizarAparencia(); } catch (e) {} });
-      seg.appendChild(b);
-    });
-    lin.appendChild(ic); lin.appendChild(nome); lin.appendChild(seg); li.appendChild(lin);
-    marcarChave(li);
     return li;
   }
   // «Instalar no celular»: um item DENTRO do menu do perfil, logo depois da chave Aparência (nenhum botão novo na tela).
@@ -2329,13 +2309,14 @@ const MODO_JS = String.raw`(function(){
     if (it && !pode) { ul.removeChild(it); return; }
     if (!it && pode && ch) ul.insertBefore(criarItemInstalar(), ch.nextSibling || null);
   }
-  // devolve true quando o menu do perfil está na tela com a chave dentro
+  // devolve true quando o menu do perfil está na tela com o item dentro (sem o visual, como no tema escuro do Chatwoot, o item não entra)
   function menuAparencia(){
+    if (!aparenciaLigada()) return false;
     var uls = document.querySelectorAll('ul.n-dropdown-body'), achou = false;
     for (var i = 0; i < uls.length; i++) {
       var ul = uls[i], fs = ul.childNodes, tema = null, tem = false;
       for (var k = 0; k < fs.length; k++) { var f = fs[k]; if (f.hasAttribute && f.hasAttribute(WAP_MENU)) tem = true; else if (!tema && /Alterar Tema/.test(txt(f))) tema = f; }
-      if (tem) { achou = true; for (var q = 0; q < fs.length; q++) if (fs[q].hasAttribute && fs[q].hasAttribute(WAP_MENU)) marcarChave(fs[q]); marcarInstalar(ul); continue; }
+      if (tem) { achou = true; marcarInstalar(ul); continue; }
       if (!tema) continue; // outro menu (não é o do perfil)
       ul.insertBefore(criarChave(), tema.nextSibling || null); achou = true; marcarInstalar(ul);
     }
