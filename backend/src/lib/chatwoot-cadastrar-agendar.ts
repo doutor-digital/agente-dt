@@ -17,6 +17,7 @@
 import { categoriaDoChatwoot } from './chatwoot-agenda.js';
 import { nomeParaBusca, palavrasDoNome } from './chatwoot-secao-paciente.js';
 import { dataDaConfirmacao } from './feriados.js';
+import { mesmoNome } from './consulta-em-outro-cadastro.js';
 import { mesmoTelefoneCompleto } from './ponte-duplicados.js';
 import { SPINE_STATUS, type SpineSchedule } from '../services/spine.service.js';
 
@@ -281,6 +282,8 @@ export type Codigo =
   | 'tipo-invalido'
   | 'franquia-fora'
   | 'varios-cadastros'
+  | 'cadastro-parecido'
+  | 'nao-remarcavel'
   | 'ja-tem-consulta'
   | 'consulta-mudou'
   | 'horario-passou'
@@ -300,9 +303,9 @@ export type Resultado =
       consulta: { dia: string; hora: string; tipo: string };
       avisos: string[];
     }
-  | { ok: false; codigo: Codigo; erro: string; /** a franquia FEZ e só o cartão falhou: clicar de novo termina */ franquiaFez?: boolean; /** a consulta de pé que a tela deve oferecer remarcar */ existente?: ConsultaDePe | null };
+  | { ok: false; codigo: Codigo; erro: string; /** a franquia FEZ e só o cartão falhou: clicar de novo termina */ franquiaFez?: boolean; /** a consulta de pé que a tela deve oferecer remarcar */ existente?: ConsultaDePe | null; /** o nome do cadastro PARECIDO que a franquia tem neste telefone (só em `cadastro-parecido`) */ nomeNaFranquia?: string };
 
-const falha = (codigo: Codigo, erro: string, extra: { franquiaFez?: boolean; existente?: ConsultaDePe | null } = {}): Resultado => ({ ok: false, codigo, erro, ...extra });
+const falha = (codigo: Codigo, erro: string, extra: { franquiaFez?: boolean; existente?: ConsultaDePe | null; nomeNaFranquia?: string } = {}): Resultado => ({ ok: false, codigo, erro, ...extra });
 
 const PORQUE_DA_FRANQUIA = 'Não consegui falar com a agenda da clínica agora. Nada foi gravado. Tente de novo daqui a pouco.';
 
@@ -330,8 +333,8 @@ export function diaValido(d: string): boolean {
 export const TETO_DA_BUSCA_POR_NOME = 100;
 
 /**
- * Mesma pessoa pelo nome: o PRIMEIRO nome igual e ao menos duas palavras em comum (ou o cadastro da franquia ter uma palavra só, o primeiro nome igual). Uma palavra em comum não basta: mãe e filha
- * dividem o WhatsApp e o sobrenome («Maria Silva» × «Ana Silva» são duas pessoas).
+ * Nome PARECIDO (não igual): o primeiro nome igual e ao menos duas palavras em comum (ou o cadastro da franquia ter uma palavra só). Isto NUNCA prova que é a mesma pessoa («Maria Clara Silva» ×
+ * «Maria Silva» passam aqui e podem ser filha e mãe no mesmo WhatsApp): serve só para AVISAR de um possível duplicado. Quem é o paciente é decidido por `mesmoNome` (nome igual).
  */
 export function mesmaPessoaPeloNome(digitado: string | null | undefined, cadastrado: string | null | undefined): boolean {
   const a = palavrasDoNome(digitado);
@@ -342,30 +345,43 @@ export function mesmaPessoaPeloNome(digitado: string | null | undefined, cadastr
 }
 
 /**
- * O paciente desta conversa na franquia: telefone INTEIRO igual (DDI, DDD e número) E o mesmo nome (`mesmaPessoaPeloNome`). A busca é por nome, então só entra quem a franquia devolveu; o primeiro
- * resultado de uma busca ambígua nunca vira identidade: dois que casam = `varios`; lista cheia = `demais`; nenhum = `nenhum` (o cadastro nasce depois, com o nome que a atendente digitou).
+ * O paciente desta conversa na franquia = telefone INTEIRO igual E nome IDÊNTICO (a regra da casa de `consulta-em-outro-cadastro`: `mesmoNome`, a normalização da franquia). A busca é por nome,
+ * então só entra quem a franquia devolveu. O primeiro resultado de uma busca ambígua nunca vira identidade: dois idênticos = `varios`; lista cheia = `demais`. Telefone igual com nome só PARECIDO
+ * = `parecido` (possível duplicado, talvez mãe e filha): ninguém usa esse cadastro, a recepção resolve na franquia. Nenhum = `nenhum` (o cadastro nasce depois, com o nome digitado).
  */
 export async function acharPacienteDaConversa(
   f: Pick<PortaDaFranquiaParaAgendar, 'pacientesPorNome'>,
   nome: string,
   telefone: string,
-): Promise<{ tipo: 'achou'; idClient: number } | { tipo: 'nenhum' } | { tipo: 'varios' } | { tipo: 'demais' } | { tipo: 'fora' }> {
+): Promise<{ tipo: 'achou'; idClient: number } | { tipo: 'nenhum' } | { tipo: 'varios' } | { tipo: 'demais' } | { tipo: 'parecido'; nomeNaFranquia: string } | { tipo: 'fora' }> {
   try {
     const achados = await f.pacientesPorNome(nomeParaBusca(nome));
     if (achados === null) return { tipo: 'fora' };
-    const iguais = achados.filter((c) => c.idClient && mesmoTelefoneCompleto(telefone, c.whatsapp) && mesmaPessoaPeloNome(nome, c.nome));
+    const comTelefone = achados.filter((c) => c.idClient && mesmoTelefoneCompleto(telefone, c.whatsapp));
+    const iguais = comTelefone.filter((c) => mesmoNome(nome, c.nome));
     if (iguais.length > 1) return { tipo: 'varios' };
     if (iguais[0]) return { tipo: 'achou', idClient: iguais[0].idClient };
+    const parecidos = comTelefone.filter((c) => mesmaPessoaPeloNome(nome, c.nome));
+    if (parecidos.length > 0) return { tipo: 'parecido', nomeNaFranquia: [...new Set(parecidos.map((c) => String(c.nome ?? '').trim()).filter(Boolean))].slice(0, 2).join(' / ') };
     return achados.length >= TETO_DA_BUSCA_POR_NOME ? { tipo: 'demais' } : { tipo: 'nenhum' };
   } catch {
     return { tipo: 'fora' };
   }
 }
 
+/** O aviso do possível duplicado, com o nome que a franquia tem (a atendente vê os dois lado a lado). */
+export function avisoDeCadastroParecido(digitado: string, nomeNaFranquia: string): string {
+  return `A clínica já tem um cadastro neste telefone com nome parecido: «${nomeNaFranquia}» (você escreveu «${digitado.trim()}»). Pode ser a mesma pessoa ou outra (mãe e filha dividem o WhatsApp). Nada foi gravado: peça à recepção para conferir e resolver na franquia.`;
+}
+
+/** Só a AVALIAÇÃO (e a reavaliação) se remarca daqui: retorno, tratamento e consulta sem tipo ficam com a agenda da clínica. */
+export const ehAvaliacao = (tipo: string | null | undefined): boolean => categoriaDoChatwoot(tipo) === 'Avaliação';
+
 export async function agendarNoCartao(d: Dependencias, e: Entrada): Promise<Resultado> {
   const reg = d.registrar ?? (() => undefined);
   const f = d.franquia;
   if (!diaValido(e.dia) || !horarioValido(e.hora)) return falha('dados-invalidos', 'Escolha o dia e o horário.');
+  if (e.telefone.replace(/\D/g, '').length < 10) return falha('dados-invalidos', 'Esta conversa não tem um telefone completo (DDD e número): não dá para cadastrar nem agendar por ela.');
   const partes = e.nome.trim().split(/\s+/).filter((x) => x.length >= 2);
   if (partes.length < 2) return falha('dados-invalidos', 'Escreva o nome e o sobrenome do paciente.');
 
@@ -386,6 +402,7 @@ export async function agendarNoCartao(d: Dependencias, e: Entrada): Promise<Resu
   const achado = await acharPacienteDaConversa(f, e.nome, e.telefone);
   if (achado.tipo === 'fora') return falha('franquia-fora', PORQUE_DA_FRANQUIA);
   if (achado.tipo === 'varios') return falha('varios-cadastros', 'Este telefone está em mais de um cadastro parecido na clínica. Peça à recepção para conferir qual é o paciente.');
+  if (achado.tipo === 'parecido') return falha('cadastro-parecido', avisoDeCadastroParecido(e.nome, achado.nomeNaFranquia), { nomeNaFranquia: achado.nomeNaFranquia });
   if (achado.tipo === 'demais') return falha('varios-cadastros', 'Há cadastros demais com este nome na clínica para conferir daqui. Peça à recepção para conferir o paciente.');
   let idClient: number | null = achado.tipo === 'achou' ? achado.idClient : null;
 
@@ -407,18 +424,22 @@ export async function agendarNoCartao(d: Dependencias, e: Entrada): Promise<Resu
   const jaNoHorario = dePe.find((c) => c.quando === quando && (!c.tipo || sem(c.tipo) === sem(tipo.name))) ?? null;
   const comerciais = dePe.filter((c) => !ehSessao(c.tipo));
 
-  // a consulta antiga a desmarcar: só a que a atendente VIU (`remarcarDe`) e só se é consulta comercial (sessão de tratamento nunca é desmarcada daqui). No clique repetido, se a antiga
-  // ainda está de pé (a primeira tentativa não conseguiu desmarcar), tenta de novo; se já saiu, tudo certo.
+  // a consulta antiga a desmarcar: só a que a atendente VIU (`remarcarDe`) e só se é AVALIAÇÃO (sessão, retorno e consulta sem tipo nunca são desmarcados daqui, nem por um pedido montado à mão). No
+  // clique repetido, se a antiga ainda está de pé (a primeira tentativa não conseguiu desmarcar), tenta de novo; se já saiu, tudo certo.
+  const remarcaveis = comerciais.filter((c) => ehAvaliacao(c.tipo));
   let aRemarcar: ConsultaDePe | null = null;
   if (e.remarcarDe) {
     const alvo = comerciais.filter((c) => c.quando === e.remarcarDe && c.idSchedule !== jaNoHorario?.idSchedule);
-    if (alvo.length === 1) aRemarcar = alvo[0]!;
-    else if (!jaNoHorario) return falha('consulta-mudou', 'A consulta que você ia remarcar mudou na clínica. Confira o aviso no cartão e tente de novo.', { existente: comerciais[0] ?? null });
+    if (alvo.length === 1 && ehAvaliacao(alvo[0]!.tipo)) aRemarcar = alvo[0]!;
+    else if (alvo.length === 1 && !jaNoHorario) return falha('nao-remarcavel', 'A consulta marcada deste paciente não é uma avaliação: ela não se remarca por aqui. Use a agenda da clínica.');
+    else if (!jaNoHorario) return falha('consulta-mudou', 'A consulta que você ia remarcar mudou na clínica. Confira o aviso no cartão e tente de novo.', { existente: remarcaveis[0] ?? null });
   }
   if (!jaNoHorario) {
     if (!aRemarcar && !ehSessao(tipo.name) && comerciais.length > 0) {
       // «um paciente tem no máximo uma consulta»: marcar outra sem remarcar criaria duas
-      return falha('ja-tem-consulta', 'Este paciente já tem consulta marcada. Veja o aviso no cartão: para trocar o horário, use «Remarcar».', { existente: comerciais[0] });
+      return remarcaveis[0]
+        ? falha('ja-tem-consulta', 'Este paciente já tem consulta marcada. Veja o aviso no cartão: para trocar o horário, use «Remarcar».', { existente: remarcaveis[0] })
+        : falha('nao-remarcavel', 'Este paciente já tem uma consulta marcada que não é avaliação: ela não se remarca por aqui. Use a agenda da clínica.');
     }
 
     // 4. o horário: ainda vale e ainda está livre

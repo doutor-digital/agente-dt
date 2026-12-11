@@ -150,3 +150,9 @@ test('o catálogo de automações aceita a chave nova: nasce DESLIGADA, sem modo
   assert.equal(a!.risco, 'escreve-campo');
   assert.ok(a!.resumo.length <= 120);
 });
+
+test('a tela mostra o aviso do cadastro parecido (com o nome da franquia) e trata «não se remarca por aqui», sempre por textContent', () => {
+  assert.ok(js.includes("d.parecido) c.appendChild(el('p', 'aviso erro', d.parecido.aviso))"), 'o aviso do dados aparece no topo do cartão');
+  assert.ok(js.includes("j.codigo === 'nao-remarcavel'"), 'a recusa «não é avaliação» reabre o cartão sem oferecer Remarcar');
+  assert.doesNotMatch(js, /innerHTML\s*=\s*[^'"]*parecido/);
+});

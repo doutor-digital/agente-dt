@@ -30,6 +30,8 @@ import {
   ID_CADASTRAR_AGENDAR,
   PAGAMENTOS,
   acharPacienteDaConversa,
+  avisoDeCadastroParecido,
+  ehAvaliacao,
   agendarNoCartao,
   consultasDePe,
   diaValido,
@@ -195,11 +197,14 @@ export async function agendarDadosHandler(req: Request, res: Response): Promise<
     }
     // a consulta de pé, na franquia (só se o nome da conversa já é nome e sobrenome: sem ele não há como saber quem é)
     let consulta: ConsultaDePe | null = null;
+    let parecido: { nomeNaFranquia: string; aviso: string } | null = null;
     if (nomeUsavel(c.nome) && c.nome.trim().split(/\s+/).length >= 2) {
       const achado = await acharPacienteDaConversa(f, c.nome, c.telefone);
       if (achado.tipo === 'achou') {
         const todas = await f.consultasDe(achado.idClient).catch(() => null);
-        consulta = consultasDePe(todas ?? [], f.agoraLocal()).find((x) => !ehSessao(x.tipo)) ?? null;
+        consulta = consultasDePe(todas ?? [], f.agoraLocal()).find((x) => !ehSessao(x.tipo) && ehAvaliacao(x.tipo)) ?? null;
+      } else if (achado.tipo === 'parecido') {
+        parecido = { nomeNaFranquia: achado.nomeNaFranquia, aviso: avisoDeCadastroParecido(c.nome, achado.nomeNaFranquia) };
       }
     }
     const precos = precosDaConsulta(c.unit);
@@ -213,6 +218,7 @@ export async function agendarDadosHandler(req: Request, res: Response): Promise<
       hoje,
       dias: diasAbertos(c.unit, hoje),
       consulta,
+      parecido,
       valores: precos ? { antecipado: precos.antecipado, noDia: precos.noDia } : null,
       quemAgendou: primeiroNome(c.a.nome ?? ''),
     });
@@ -274,6 +280,8 @@ const STATUS: Record<Codigo, number> = {
   'tipo-invalido': 400,
   'franquia-fora': 502,
   'varios-cadastros': 409,
+  'cadastro-parecido': 409,
+  'nao-remarcavel': 409,
   'ja-tem-consulta': 409,
   'consulta-mudou': 409,
   'horario-passou': 409,

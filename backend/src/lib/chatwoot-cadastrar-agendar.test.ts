@@ -237,7 +237,7 @@ test('dois cadastros que casam telefone e nome: recusa sem escolher um (o primei
   const { d, s } = montar({
     pacientes: [
       { idClient: 55, nome: 'Maria Teste Souza', whatsapp: TEL },
-      { idClient: 56, nome: 'Maria Teste', whatsapp: TEL },
+      { idClient: 56, nome: 'MARIA  TESTE SOUZA', whatsapp: TEL },
     ],
   });
   const r = await agendarNoCartao(d, entrada());
@@ -511,4 +511,87 @@ test('a recusa da franquia vira português simples, sem código nem URL', () => 
     assert.doesNotMatch(t, /\b(409|403|401|HTTP|https?:)/);
     assert.ok(t.length > 20);
   }
+});
+
+// ── identidade do paciente: telefone igual E nome IDÊNTICO (a regra da casa); parecido é possível duplicado ──────────
+
+test('nome IDÊNTICO pela normalização da franquia (maiúsculas, acento, espaços): acha o paciente e usa o cadastro dele', async () => {
+  const { d, s } = montar({ pacientes: [{ idClient: 55, nome: 'MARÍA  TESTE   SOUZA', whatsapp: TEL }] });
+  const r = await agendarNoCartao(d, entrada());
+  assert.equal(r.ok, true);
+  assert.ok(r.ok && !r.cadastrouPaciente, 'não cadastrou de novo');
+  assert.equal(s.marcadas[0]!.idClient, 55);
+});
+
+for (const [digitado, naFranquia] of [['Maria Clara Silva', 'Maria Silva'], ['João Pedro Souza', 'João Souza']] as const) {
+  test(`«${digitado}» × «${naFranquia}» no mesmo telefone é POSSÍVEL DUPLICADO: Remarcar recusa, nada é desmarcado nem gravado, o aviso mostra o nome da franquia`, async () => {
+    const { d, s } = montar({ pacientes: [{ idClient: 55, nome: naFranquia, whatsapp: TEL }], consultas: [consulta({ dia: '2026-12-16', hora: '15:00', idSchedule: 800 })] });
+    const r = await agendarNoCartao(d, entrada({ nome: digitado, remarcarDe: '2026-12-16T15:00' }));
+    assert.equal(!r.ok && r.codigo, 'cadastro-parecido');
+    assert.equal(!r.ok && r.nomeNaFranquia, naFranquia);
+    assert.ok(!r.ok && r.erro.includes(`«${naFranquia}»`) && r.erro.includes(`«${digitado}»`), `o aviso mostra os dois nomes: ${!r.ok && r.erro}`);
+    assert.match(!r.ok ? r.erro : '', /recepção/);
+    assert.deepEqual(s.chamadas, [], 'nem cadastrou, nem marcou, nem desmarcou, nem tocou no cartão');
+    assert.deepEqual(s.gravacoes, []);
+    assert.deepEqual(s.etiquetas, []);
+    assert.deepEqual(s.notas, []);
+  });
+}
+
+test('cadastro PARECIDO e a atendente só quer cadastrar e agendar: também recusa (não grava no cadastro existente nem cria um duplicado)', async () => {
+  const { d, s } = montar({ pacientes: [{ idClient: 55, nome: 'Maria Silva', whatsapp: TEL }] });
+  const r = await agendarNoCartao(d, entrada({ nome: 'Maria Clara Silva' }));
+  assert.equal(!r.ok && r.codigo, 'cadastro-parecido');
+  assert.deepEqual(s.chamadas, []);
+  assert.deepEqual(s.marcadas, []);
+});
+
+test('um cadastro IDÊNTICO ao lado de um parecido: vale o idêntico (o parecido é outra pessoa)', async () => {
+  const { d, s } = montar({ pacientes: [{ idClient: 56, nome: 'Maria Teste', whatsapp: TEL }, { idClient: 55, nome: 'Maria Teste Souza', whatsapp: TEL }] });
+  const r = await agendarNoCartao(d, entrada());
+  assert.equal(r.ok, true);
+  assert.equal(s.marcadas[0]!.idClient, 55);
+});
+
+test('parecido em OUTRO telefone não é aviso: só vale o mesmo telefone inteiro', async () => {
+  const { d } = montar({ pacientes: [{ idClient: 55, nome: 'Maria Silva', whatsapp: '5500977776666' }] });
+  const r = await agendarNoCartao(d, entrada({ nome: 'Maria Clara Silva' }));
+  assert.equal(r.ok, true);
+});
+
+// ── só a AVALIAÇÃO se remarca daqui ──────────────────────────────────────────────────────────────
+
+for (const categoryName of ['Retorno após tratamento', 'Retorno com exames', null]) {
+  test(`remarcarDe apontando para consulta que não é avaliação (${categoryName ?? 'sem tipo'}): recusa e NADA é desmarcado, nem por pedido montado à mão`, async () => {
+    const { d, s } = montar({ pacientes: [{ idClient: 55, nome: 'Maria Teste Souza', whatsapp: TEL }], consultas: [consulta({ dia: '2026-12-16', hora: '15:00', idSchedule: 800, categoryName })] });
+    const r = await agendarNoCartao(d, entrada({ remarcarDe: '2026-12-16T15:00' }));
+    assert.equal(!r.ok && r.codigo, 'nao-remarcavel');
+    assert.equal(!r.ok && r.existente, undefined, 'a tela não recebe a consulta para oferecer «Remarcar»');
+    assert.deepEqual(s.chamadas, []);
+  });
+}
+
+test('paciente com «Retorno» de pé e uma avaliação nova sem remarcar: recusa dizendo que ela não se remarca por aqui (sem oferecer «Remarcar»)', async () => {
+  const { d, s } = montar({ pacientes: [{ idClient: 55, nome: 'Maria Teste Souza', whatsapp: TEL }], consultas: [consulta({ dia: '2026-12-16', hora: '15:00', idSchedule: 800, categoryName: 'Retorno' })] });
+  const r = await agendarNoCartao(d, entrada());
+  assert.equal(!r.ok && r.codigo, 'nao-remarcavel');
+  assert.deepEqual(s.chamadas, []);
+});
+
+test('«Reavaliação» é avaliação: remarca como a avaliação', async () => {
+  const { d, s } = montar({ pacientes: [{ idClient: 55, nome: 'Maria Teste Souza', whatsapp: TEL }], consultas: [consulta({ dia: '2026-12-16', hora: '15:00', idSchedule: 800, categoryName: 'Reavaliação' })] });
+  const r = await agendarNoCartao(d, entrada({ remarcarDe: '2026-12-16T15:00' }));
+  assert.equal(r.ok, true);
+  assert.deepEqual(s.chamadas, ['marcar', 'desmarcar', 'cartao']);
+});
+
+// ── telefone ─────────────────────────────────────────────────────────────────────────────────────
+
+test('telefone curto (menos de 10 dígitos): recusa antes de falar com a franquia', async () => {
+  const { d, s } = montar();
+  for (const telefone of ['', '12345', '+55 63 9999']) {
+    const r = await agendarNoCartao(d, entrada({ telefone }));
+    assert.equal(!r.ok && r.codigo, 'dados-invalidos', telefone);
+  }
+  assert.deepEqual(s.chamadas, []);
 });

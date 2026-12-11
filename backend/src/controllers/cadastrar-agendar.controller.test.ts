@@ -386,3 +386,58 @@ test('corpo malformado ou valor que não é número: 400 sem tocar na franquia n
   assert.deepEqual(fr.feito, []);
   assert.deepEqual(escritas(), []);
 });
+
+// ── identidade: nome parecido é possível duplicado ───────────────────────────────────────────────
+
+test('dados: telefone com cadastro de nome PARECIDO (mãe e filha) → a tela recebe o aviso com o nome da franquia e NÃO recebe a consulta da outra', async () => {
+  ligar();
+  conversaDoChatwoot = conversa({ meta: { channel: 'Channel::Whatsapp', sender: { id: 50, name: 'Maria Clara Silva', phone_number: TEL, custom_attributes: { origem: 'Meta Ads' } } } });
+  portas.franquia = () => franquiaFalsa({ pacientes: [{ idClient: 55, nome: 'Maria Silva', whatsapp: TEL }], consultas: [{ idSchedule: 800, idStatus: SPINE_STATUS.AGENDADO, dayLocal: '2026-12-16', timeLocal: '15:00:00', categoryName: 'Avaliação' }] }).porta;
+  portas.listas = listasFalsas as any;
+  const r = resp();
+  await agendarDadosHandler(pedido(), asRes(r));
+  assert.equal(r.corpo.consulta, null);
+  assert.equal(r.corpo.parecido.nomeNaFranquia, 'Maria Silva');
+  assert.match(r.corpo.parecido.aviso, /«Maria Silva»/);
+  assert.match(r.corpo.parecido.aviso, /«Maria Clara Silva»/);
+});
+
+test('agendar/remarcar com nome PARECIDO (a atendente digitou o nome da filha; a franquia devolve a mãe): 409, nada na franquia e nada no CRM', async () => {
+  ligar();
+  const fr = franquiaFalsa({ pacientes: [{ idClient: 55, nome: 'Maria Silva', whatsapp: TEL }], consultas: [{ idSchedule: 800, idStatus: SPINE_STATUS.AGENDADO, dayLocal: '2026-12-16', timeLocal: '15:00:00', categoryName: 'Avaliação' }] });
+  portas.franquia = () => fr.porta;
+  const r = resp();
+  await agendarGravarHandler(pedido({ body: corpoDoPedido({ nome: 'Maria Clara Silva', remarcarDe: '2026-12-16T15:00' }) }), asRes(r));
+  assert.equal(r.codigo, 409);
+  assert.equal(r.corpo.codigo, 'cadastro-parecido');
+  assert.match(r.corpo.error, /«Maria Silva»/);
+  assert.deepEqual(fr.feito, []);
+  assert.deepEqual(escritas(), []);
+});
+
+test('POST montado à mão com remarcarDe de uma consulta que não é avaliação: 409 e a franquia não desmarca', async () => {
+  ligar();
+  const fr = franquiaFalsa({ pacientes: [{ idClient: 55, nome: 'Maria Teste Souza', whatsapp: TEL }], consultas: [{ idSchedule: 800, idStatus: SPINE_STATUS.AGENDADO, dayLocal: '2026-12-16', timeLocal: '15:00:00', categoryName: 'Retorno após tratamento' }] });
+  portas.franquia = () => fr.porta;
+  const r = resp();
+  await agendarGravarHandler(pedido({ body: corpoDoPedido({ remarcarDe: '2026-12-16T15:00' }) }), asRes(r));
+  assert.equal(r.codigo, 409);
+  assert.equal(r.corpo.codigo, 'nao-remarcavel');
+  assert.deepEqual(fr.feito, []);
+  assert.deepEqual(escritas(), []);
+});
+
+test('telefone curto na conversa: dados e agendar recusam (409) sem tocar na franquia nem no CRM', async () => {
+  ligar();
+  conversaDoChatwoot = conversa({ meta: { channel: 'Channel::Whatsapp', sender: { id: 50, name: 'Maria Teste Souza', phone_number: '+55 63 9999' } } });
+  const fr = franquiaFalsa();
+  portas.franquia = () => fr.porta;
+  const d = resp();
+  await agendarDadosHandler(pedido(), asRes(d));
+  assert.equal(d.codigo, 409);
+  const g = resp();
+  await agendarGravarHandler(pedido({ body: corpoDoPedido() }), asRes(g));
+  assert.equal(g.codigo, 409);
+  assert.deepEqual(fr.feito, []);
+  assert.deepEqual(escritas(), []);
+});

@@ -253,6 +253,7 @@ const AGENDAR_JS = String.raw`(function(){
     var d = A.d, e = A.e, c = A.corpo; c.textContent = '';
     A.sub.textContent = (e.nome || 'Lead sem nome') + (d.telefone ? ' · ' + fone(d.telefone) : '');
     A.avisoTopo = el('div'); c.appendChild(A.avisoTopo);
+    if (d.parecido) c.appendChild(el('p', 'aviso erro', d.parecido.aviso));
     if (d.consulta) {
       var av = el('p', 'aviso'); av.appendChild(document.createTextNode('Já tem consulta em '));
       av.appendChild(el('b', null, rotDia(d.consulta.dia, d.hoje) + ' às ' + d.consulta.hora)); av.appendChild(document.createTextNode('. Escolher outro horário remarca: a consulta de ' + dmy(d.consulta.dia) + ' será desmarcada na clínica.')); c.appendChild(av);
@@ -340,6 +341,7 @@ const AGENDAR_JS = String.raw`(function(){
       // a clínica recusou: nada foi gravado no CRM. Horário ocupado: lê os livres de novo; a consulta de pé mudou: reabre os dados
       if (j.codigo === 'horario-ocupado' || j.codigo === 'horario-passou') { e.hora = ''; lerHoras(A, e.dia); }
       // a consulta de pé que a clínica tem (pode não ser a que o cartão mostrou): o cartão passa a oferecer «Remarcar» com ela
+      if (j.codigo === 'nao-remarcavel') { A.d.consulta = null; e.existente = null; e.hora = ''; montar(A); A.avisoTopo.appendChild(el('p', 'aviso erro', msg)); A.corpo.scrollTop = 0; return; }
       if (j.codigo === 'consulta-mudou' || j.codigo === 'ja-tem-consulta') { A.d.consulta = j.existente || null; e.existente = A.d.consulta; e.hora = ''; montar(A); A.avisoTopo.appendChild(el('p', 'aviso erro', msg)); A.corpo.scrollTop = 0; return; }
       desenharEstado(A);
     }).catch(function(){
