@@ -104,7 +104,8 @@ function normalizarResposta(s: string): string {
 }
 import { podarHistorico } from './history-window.js';
 import { caracteresDoSistema, type ColetorDoContexto } from '../lib/registro-do-contexto.js';
-import { mensagensParaPlanoB } from './raciocinio-plano-b.js';
+import { mensagensParaPlanoB, semRaciocinioParaPlanoB } from './raciocinio-plano-b.js';
+import { MODELO_DA_FRENTE, TIMEOUT_DA_FRENTE_MS, atenderPelaFrente, criarModeloDaFrente, ferramentaPassarTurno, iaBarataNaFrenteEstado, limparRaciocinioParaAUnidade, semRaciocinioDaFrente } from './ia-barata-na-frente.js';
 import { alvoDoReescritor, podeRefazerNoPrincipal, type PlanoBEmUso } from './pos-processamento-plano-b.js';
 import { sanearHistorico, TEXTO_FERRAMENTA_INTERROMPIDA } from './historico-orfao.js';
 import { toolsParaOpenAI } from './tools-openai.js';
@@ -798,6 +799,12 @@ export async function buildAgentGraph(
     useAnthropic && convoCacheHabilitado(unit.slug)
       ? { cache_control: { type: 'ephemeral' as const } }
       : undefined;
+  // Chave `ia-barata-na-frente` (piloto Araguaína, 11/12/2026; agent/ia-barata-na-frente.ts): o Haiku atende na frente e o modelo da unidade
+  // assume o turno que pede agenda/cadastro/equipe. Fora das unidades do piloto nada daqui roda e o modelo é montado como sempre.
+  // Na unidade do piloto, com a chave ligada OU desligada, o raciocínio do Haiku que ficou no histórico não vai ao modelo da unidade.
+  const limparRaciocinio = limparRaciocinioParaAUnidade(unit.slug, useAnthropic, modelName);
+  // a frente só liga se o modelo da unidade não pensa (os blocos dele não poderiam sair)
+  const frenteLigada = limparRaciocinio && iaBarataNaFrenteEstado(unit.slug) === 'ligado';
   // Uma função só pra montar o modelo: a chave reserva (chave-reserva.ts) precisa do MESMO modelo,
   // com os mesmos parâmetros e ferramentas — só a chave muda.
   const montarModelo = (u: Unit) => {
@@ -806,15 +813,32 @@ export async function buildAgentGraph(
       temperature: config.temperature,
       maxTokens: config.maxTokens,
     });
-    return (
+    const montado = (
       tools.length > 0
         ? (
             baseModel as unknown as { bindTools: (t: unknown[], kw?: object) => unknown }
           ).bindTools(toolsParaModelo, convoCache)
         : baseModel
     ) as unknown as Parameters<typeof invokeChatModel>[0]['model'];
+    // no piloto, o histórico pode ter raciocínio do Haiku: ele não vai ao modelo da unidade (assinatura de outro modelo)
+    return limparRaciocinio ? (semRaciocinioDaFrente(montado) as typeof montado) : montado;
   };
   const model = montarModelo(unit);
+  // A frente do piloto: o Haiku com as MESMAS ferramentas + `chamar_especialista`, e o fim do prompt com a nota de quando passar o turno.
+  // `subiu` vale para o turno inteiro (o grafo nasce a cada turno): depois que o modelo da unidade assumiu, as voltas seguintes são dele.
+  const frente = frenteLigada
+    ? (() => {
+        const passar = ferramentaPassarTurno();
+        if (strictToolsHabilitado()) aplicarStrictAnthropic([passar]);
+        else limparSchemaDoModelo([passar]);
+        const base = criarModeloDaFrente(unit.anthropicApiKey as string) as unknown as { bindTools: (t: unknown[], kw?: object) => unknown };
+        return {
+          modelo: base.bindTools([...toolsParaModelo, passar], convoCache) as unknown as Parameters<typeof invokeChatModel>[0]['model'],
+          tools: [...tools, passar],
+          subiu: false,
+        };
+      })()
+    : null;
 
   // A conversa é a unidade que o teto de gasto vigia — não a mensagem, não a
   // execução. É dentro de UMA conversa que o custo foge do controle.
@@ -1243,19 +1267,45 @@ export async function buildAgentGraph(
         chamar: (chaveReserva) => {
           const modeloDaVez = chaveReserva ? montarModelo({ ...unit, anthropicApiKey: chaveReserva }) : model;
           if (chaveReserva) modeloReserva = modeloDaVez;
-          return withTimeout(
-            invokeChatModel({
-              model: modeloDaVez,
-              messages: finalMessages,
-              unitId: unit.id,
-              traceId: recorder.traceId,
-              modelName,
-              provider: chaveReserva ? PROVEDOR_RESERVA : provider,
-              tools,
-              conversaId: idDaConversa,
-            }),
-            AGENT_NODE_TIMEOUT_MS,
-          );
+          // `gastoMs`: o que a frente do piloto já gastou — frente + modelo da unidade cabem no prazo de hoje (sem a frente é sempre 0)
+          const principal = (gastoMs = 0) =>
+            withTimeout(
+              invokeChatModel({
+                model: modeloDaVez,
+                messages: finalMessages,
+                unitId: unit.id,
+                traceId: recorder.traceId,
+                modelName,
+                provider: chaveReserva ? PROVEDOR_RESERVA : provider,
+                tools,
+                conversaId: idDaConversa,
+              }),
+              AGENT_NODE_TIMEOUT_MS - gastoMs,
+            );
+          // piloto `ia-barata-na-frente`: a frente só na chave da unidade; com a chave reserva quem responde é o modelo da unidade
+          return chaveReserva
+            ? principal()
+            : atenderPelaFrente({
+                frente,
+                mensagens: finalMessages,
+                principal,
+                modeloDaUnidade: modelName,
+                registrar: (passo) => recorder.step(passo),
+                invocarFrente: async (mensagens) =>
+                  (await withTimeout(
+                    invokeChatModel({
+                      model: frente!.modelo,
+                      messages: mensagens,
+                      unitId: unit.id,
+                      traceId: recorder.traceId,
+                      modelName: MODELO_DA_FRENTE,
+                      provider,
+                      tools: frente!.tools,
+                      conversaId: idDaConversa,
+                    }),
+                    TIMEOUT_DA_FRENTE_MS,
+                  )) as AIMessage,
+              });
         },
         aoUsarReserva: async (falha) => {
           registrarSucesso(CHAVE_SALDO_RESERVA_ANTHROPIC);
@@ -1349,7 +1399,7 @@ export async function buildAgentGraph(
               return invokeChatModel({
                 model: modeloBComTools,
                 // Os blocos de raciocínio da Anthropic só valem no modelo que os gerou: o plano B de outro provedor não os recebe.
-                messages: mensagensParaPlanoB(passo.provider, finalMessages),
+                messages: mensagensParaPlanoB(passo.provider, limparRaciocinio ? semRaciocinioParaPlanoB(finalMessages) : finalMessages),
                 unitId: unit.id,
                 traceId: recorder.traceId,
                 modelName: passo.modelName,
