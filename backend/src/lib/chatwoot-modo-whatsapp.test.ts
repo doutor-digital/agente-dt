@@ -630,8 +630,8 @@ test('SIMPLES: atendente (papel agent) ganha data-dd-wa-simples (menu só «Conv
   assert.equal(fora.attrs.has('data-dd-wa-simples'), false, 'conta fora da lista: nada');
 });
 
-test('CSS SIMPLES: menu do atendente só com «Conversas» e «Sofia» (pela estrutura, não pelo texto); gaveta esconde o marcado (salvo «Mostrar tudo»), apagar e mesclar SÓ na fileira do contato; Macros SAI (11/12)', () => {
-  assert.ok(CSS_MODO_WHATSAPP.includes('html[data-dd-wa]:not([data-dd-wa-tudo]) aside:has(~main) nav>ul>li:not(:has(.i-lucide-message-circle)):not([data-ia-menu]):not(:has([data-ia-menu])):not([data-relatorios-menu]):not(:has([data-relatorios-menu])){display:none!important}'));
+test('CSS SIMPLES: menu do atendente só com «Conversas», «Sofia» e «Contatos» (pela estrutura, não pelo texto); gaveta esconde o marcado (salvo «Mostrar tudo»), apagar e mesclar SÓ na fileira do contato; Macros SAI (11/12)', () => {
+  assert.ok(CSS_MODO_WHATSAPP.includes('html[data-dd-wa]:not([data-dd-wa-tudo]) aside:has(~main) nav>ul>li:not(:has(.i-lucide-message-circle)):not(:has(.i-lucide-contact)):not([data-ia-menu]):not(:has([data-ia-menu])):not([data-relatorios-menu]):not(:has([data-relatorios-menu])){display:none!important}'));
   assert.ok(!CSS_MODO_WHATSAPP.includes('data-dd-wa-nome="Conversas"'), 'o menu não depende do texto «Conversas»');
   assert.ok(CSS_MODO_WHATSAPP.includes('html[data-dd-wa]:not([data-dd-wa-tudo]) [data-dd-wa-extra]{display:none!important}'));
   assert.ok(CSS_MODO_WHATSAPP.includes('div:has(>button .i-ph-chat-circle-dots)>button:has(.i-ph-trash)') && CSS_MODO_WHATSAPP.includes('div:has(>button .i-ph-chat-circle-dots)>button:has(.i-ph-arrows-merge)'), 'apagar e mesclar só na fileira do contato');
@@ -3536,4 +3536,12 @@ test('OBSERVADOR: só childList+subtree no body; uma passada por quadro; janela 
   rodar(JS, fora);
   if (mudou2) (mudou2 as () => void)();
   assert.equal(q2.length, 0, 'fora do modo não agenda passada');
+});
+
+// João, 11/12: «deixe a aba Contato do lado esquerdo também para as SDRs» — o menu enxuto deixa passar o grupo de Contatos (pelo ícone, não pelo texto)
+test('menu enxuto: «Contatos» fica no menu da esquerda para todo mundo (atendente inclusive), sem precisar do «Mostrar tudo»', () => {
+  const regra = CSS_MODO_WHATSAPP.split('\n').find((l) => l.includes('nav>ul>li:not(:has(.i-lucide-message-circle))'));
+  assert.ok(regra, 'a regra do menu enxuto existe');
+  assert.ok(regra!.includes(':not(:has(.i-lucide-contact))'), 'o grupo de Contatos não é escondido');
+  assert.ok(!regra!.includes('data-dd-wa-simples'), 'vale para todos os papéis');
 });

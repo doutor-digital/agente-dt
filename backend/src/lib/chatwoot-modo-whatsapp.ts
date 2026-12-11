@@ -291,7 +291,8 @@ const REGRAS: string[] = [
   // escolha da Suzanne em 07/12 («Hoje» também sai); administradora vê tudo como antes. Pela ESTRUTURA (o ícone do grupo de conversas e a marca
   // `data-ia-menu` do menu.js), não pelo texto: Chatwoot noutro idioma não deixa o menu vazio
   // «Relatórios» (08/12) é a 3ª exceção: o menu.js só cria o item (`data-relatorios-menu`) para a ADMINISTRADORA das contas ligadas (CHATWOOT_RELATORIOS_CONTAS); a atendente nunca o tem no menu
-  `${R}:not([data-dd-wa-tudo]) ${BARRA} nav>ul>li:not(:has(.i-lucide-message-circle)):not([data-ia-menu]):not(:has([data-ia-menu])):not([data-relatorios-menu]):not(:has([data-relatorios-menu])){display:none!important}`,
+  // «Contatos» (11/12, João: «deixe a aba Contato do lado esquerdo também para as SDRs») é a 4ª exceção, pelo ícone do grupo (`i-lucide-contact`), para todo mundo
+  `${R}:not([data-dd-wa-tudo]) ${BARRA} nav>ul>li:not(:has(.i-lucide-message-circle)):not(:has(.i-lucide-contact)):not([data-ia-menu]):not(:has([data-ia-menu])):not([data-relatorios-menu]):not(:has([data-relatorios-menu])){display:none!important}`,
   // gaveta do contato ENXUTA para todo mundo: o JS marca `data-dd-wa-extra` em Atributos do contato, Anexos, Participantes, Time, Prioridade, Funil,
   // Etapa do tratamento, «Mostrar todos os campos» e nos «Indisponível»; apagar e mesclar contato também saem. Nada é apagado: só sai da tela.
   // A administradora tem «Mostrar tudo» no fim da gaveta (marca `data-dd-wa-tudo` no <html>, só neste carregamento da página)

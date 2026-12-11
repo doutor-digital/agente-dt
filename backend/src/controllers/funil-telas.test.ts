@@ -425,3 +425,24 @@ test('Oportunidades (resposta pronta de 45 s) também se refaz depois de uma esc
   await oportunidades();
   assert.ok(paginasLidas() > depoisDaNota, 'a tela refez a leitura depois da escrita');
 });
+
+// João, 11/12: «pode tirar esse Hoje, Funil também, Tarefas, Robôs, Disparos» — o CRM objetivo. As telas continuam (abrem pelo endereço),
+// só não têm mais item no menu da esquerda; o grupo Hoje sai inteiro, com o submenu.
+test('menu objetivo: Hoje (e o submenu), Funil, Tarefas, Robôs e Disparos ficam fora do menu; Sofia, Contatos e Relatórios ficam', async () => {
+  const { montarMenuJs } = await import('./funil.controller.js');
+  const js = montarMenuJs('https://agente.exemplo');
+  for (const id of ['hoje', 'oport', 'mkt', 'gestor', 'metricas', 'funil', 'tarefas', 'robos', 'disparos']) {
+    const linha = js.split('\n').find((l) => l.includes(`{ id: '${id}',`));
+    assert.ok(linha && linha.includes('fora: true'), `«${id}» devia estar fora do menu`);
+  }
+  for (const id of ['ia', 'relatorios']) {
+    const linha = js.split('\n').find((l) => l.includes(`{ id: '${id}',`));
+    assert.ok(linha && !linha.includes('fora: true'), `«${id}» devia continuar no menu`);
+  }
+  // o menu só põe o que está no menu, tira o que uma versão antiga tinha posto, e não cria o botão reserva do Funil
+  assert.ok(js.includes('function noMenu(t){ return permitido(t) && !t.fora; }'));
+  assert.ok(js.includes("if (!noMenu(t)) { if (ja) ja.remove(); return; }"));
+  assert.ok(js.includes("if (achar('funil').fora) return;"));
+  // a tela continua abrindo pelo endereço: o «#funil» segue na lista de telas
+  assert.ok(js.includes("hash: '#funil'") && js.includes("hash: '#disparos'"));
+});

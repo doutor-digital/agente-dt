@@ -1840,21 +1840,23 @@ const MENU_JS = String.raw`(function(){
   // aparecem para administrador da conta ou gestor da lista (e o servidor confere de novo a cada pedido de dados).
   // Oportunidades, Marketing e Gestor ficam DENTRO de Hoje, como submenu (pedido do João, 13/11); o Funil vem depois do grupo
   var TELAS = [
-    { id: 'hoje', marca: 'data-hoje-menu', nome: 'Hoje', hash: '#hoje', param: 'hoje' },
-    { id: 'oport', marca: 'data-oport-menu', nome: 'Oportunidades', hash: '#oportunidades', param: 'oport', pai: 'hoje' },
-    { id: 'mkt', marca: 'data-mkt-menu', nome: 'Marketing', hash: '#marketing', param: 'mkt', gestao: true, pai: 'hoje' },
-    { id: 'gestor', marca: 'data-gestor-menu', nome: 'Gestor', hash: '#gestor', param: 'gestor', gestao: true, pai: 'hoje' },
+    // fora: true = fora do menu da esquerda (João, 11/12: «pode tirar esse Hoje, Funil também, Tarefas, Robôs, Disparos» — o CRM objetivo).
+    // A tela continua existindo e abre pelo endereço (…#funil); só não tem mais item no menu. O grupo Hoje sai inteiro (submenu junto).
+    { id: 'hoje', marca: 'data-hoje-menu', nome: 'Hoje', hash: '#hoje', param: 'hoje', fora: true },
+    { id: 'oport', marca: 'data-oport-menu', nome: 'Oportunidades', hash: '#oportunidades', param: 'oport', pai: 'hoje', fora: true },
+    { id: 'mkt', marca: 'data-mkt-menu', nome: 'Marketing', hash: '#marketing', param: 'mkt', gestao: true, pai: 'hoje', fora: true },
+    { id: 'gestor', marca: 'data-gestor-menu', nome: 'Gestor', hash: '#gestor', param: 'gestor', gestao: true, pai: 'hoje', fora: true },
     // «Métricas» (02/12): custo do WhatsApp, modelos e situação das fontes da Meta. SÓ gestão (some do menu para agente comum; a API recusa com 403 de qualquer jeito)
-    { id: 'metricas', marca: 'data-metricas-menu', nome: 'Métricas', hash: '#metricas', param: '', url: '/funil/metricas', gestao: true, pai: 'hoje' },
-    { id: 'funil', marca: 'data-funil-menu', nome: 'Funil', hash: '#funil', param: '' },
+    { id: 'metricas', marca: 'data-metricas-menu', nome: 'Métricas', hash: '#metricas', param: '', url: '/funil/metricas', gestao: true, pai: 'hoje', fora: true },
+    { id: 'funil', marca: 'data-funil-menu', nome: 'Funil', hash: '#funil', param: '', fora: true },
     // «Tarefas» (18/11): mensagem agendada, ligação com lembrete e lembrete simples para as meninas (a mesma tela abre como aba dentro da conversa)
-    { id: 'tarefas', marca: 'data-tarefas-menu', nome: 'Tarefas', hash: '#tarefas', param: '', url: '/funil/tarefas' },
+    { id: 'tarefas', marca: 'data-tarefas-menu', nome: 'Tarefas', hash: '#tarefas', param: '', url: '/funil/tarefas', fora: true },
     // «Cuidar da Sofia» (antes «Agente», 04/12): a equipe cuida da própria Sofia (pausar e religar a clínica toda, avaliações, regras, teste, pausadas) e pede à Doutor Digital o que é de código (13/11). O nome diz o que a recepção faz ali; a marca data-ia-menu e o endereço não mudam
     { id: 'ia', marca: 'data-ia-menu', nome: 'Cuidar da Sofia', hash: '#agente', param: '', url: '/funil/agente' },
     // «Robôs» (14/11): os robôs da régua por unidade — ver, ligar/desligar, mudar tempo e modelo (só administrador) e o que foi enviado
-    { id: 'robos', marca: 'data-robos-menu', nome: 'Robôs', hash: '#robos', param: '', url: '/funil/robos' },
+    { id: 'robos', marca: 'data-robos-menu', nome: 'Robôs', hash: '#robos', param: '', url: '/funil/robos', fora: true },
     // «Disparos» (16/11): filtrar a lista, escolher um modelo aprovado do WhatsApp, prévia, envio em ondas e relatório — o «Broadcast» do CRM
-    { id: 'disparos', marca: 'data-disparos-menu', nome: 'Disparos', hash: '#disparos', param: '', url: '/funil/disparos' },
+    { id: 'disparos', marca: 'data-disparos-menu', nome: 'Disparos', hash: '#disparos', param: '', url: '/funil/disparos', fora: true },
     // «Relatórios» (08/12): leads novos, de onde vieram, agendaram/compareceram/fecharam. SÓ o ADMINISTRADOR da conta (admin: o gestor da lista NÃO), e só nas contas de CHATWOOT_RELATORIOS_CONTAS.
     // A tela tem o botão «Fechar» dela (semX: o «✕» do menu fica escondido). O servidor confere o papel de novo a cada pedido de dado (403).
     { id: 'relatorios', marca: 'data-relatorios-menu', nome: 'Relatórios', hash: '#relatorios', param: '', url: '/funil/relatorios', gestao: true, admin: true, semX: true }
@@ -2051,14 +2053,17 @@ const MENU_JS = String.raw`(function(){
   // «Relatórios» (admin): além da gestão, só o papel «administrator» (nunca o gestor da lista de e-mails) E só nas contas ligadas (CONTAS_REL; vazia = nunca)
   function permitido(t){ return visivel(t) && (!t.admin || (papel === 'administrator' && CONTAS_REL.indexOf(Number(contaDaUrlDoMenu())) >= 0)); }
   // Contatos → Hoje → (Oportunidades → Marketing → Gestor, submenu de Hoje; os dois últimos só gestão) → Funil
+  function noMenu(t){ return permitido(t) && !t.fora; }
   function por(){
-    if (!TELAS.some(function(t){ return permitido(t) && !document.querySelector('[' + t.marca + ']'); })) return true;
+    // item que fica fora do menu (fora: true) não entra; se uma versão antiga do menu.js o pôs, sai
+    TELAS.forEach(function(t){ if (t.fora) { var v = document.querySelector('[' + t.marca + ']'); if (v) v.remove(); } });
+    if (!TELAS.some(function(t){ return noMenu(t) && !document.querySelector('[' + t.marca + ']'); })) return true;
     var a = document.querySelector('aside a[href*="/contacts"], nav a[href*="/contacts"]');
     if (!a) return false;
     var base = a.closest('li') || a, anterior = base;
     TELAS.forEach(function(t){
       var ja = document.querySelector('[' + t.marca + ']');
-      if (!permitido(t)) { if (ja) ja.remove(); return; }
+      if (!noMenu(t)) { if (ja) ja.remove(); return; }
       anterior = ja || item(base, anterior, t);
     });
     var reserva = document.querySelector('[data-funil-botao]'); if (reserva) reserva.remove();
@@ -2068,6 +2073,7 @@ const MENU_JS = String.raw`(function(){
     return true;
   }
   function botao(){
+    if (achar('funil').fora) return; // o Funil saiu do menu: nada de botão reserva flutuando
     if (document.querySelector('[data-funil-menu], [data-funil-botao]')) return;
     var b = document.createElement('button'); b.type = 'button'; b.textContent = 'Funil'; b.setAttribute('data-funil-botao', '1');
     b.style.cssText = 'position:fixed;left:12px;bottom:70px;z-index:2147482999;padding:8px 14px;border-radius:18px;border:0;background:#1f93ff;color:#fff;font:600 13px system-ui,sans-serif;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.2)';
