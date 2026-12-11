@@ -103,13 +103,20 @@ test('APARÊNCIA CSS (armadilha 2): a grade do balão fica; só a coluna do avat
   assert.ok(!/display:\s*none/.test(corpo(avatar)));
 });
 
-test('APARÊNCIA CSS (armadilha 3): o margin-top do rótulo (24 px) e do separador de dia (44 px) é respeitado, inclusive os dois juntos', () => {
-  assert.ok(doSeletor('.message-bubble-container[data-dd-rotulo]{')[0]!.includes('margin-top:24px!important'));
+test('APARÊNCIA CSS (armadilha 3): o separador de dia (44 px) é respeitado, inclusive com o nome do autor; o vão de 24 px do rótulo NÃO existe mais (o nome mora dentro do balão)', () => {
   assert.ok(doSeletor('.message-bubble-container[data-dd-dia]{')[0]!.includes('margin-top:44px!important'));
-  assert.ok(doSeletor('[data-dd-dia][data-dd-rotulo]{')[0]!.includes('margin-top:64px!important'));
-  // o espaçamento do 1º balão da sequência não vence o rótulo nem o dia
+  assert.ok(!CSS_APARENCIA_WA.includes('margin-top:24px'), 'o vão de 24 px do rótulo saiu');
+  // o balão com autor tem o mesmo respiro do início de sequência (10 px) e vence os 22 px sem escopo do chatwoot-rotulo-robo: nada de vão vazio acima do 1º balão do autor
+  const rotulo = doSeletor('.message-bubble-container[data-dd-rotulo]:not([data-dd-dia]){');
+  assert.equal(rotulo.length, 1); assert.ok(rotulo[0]!.includes('margin-top:10px!important'));
+  assert.ok(!/\[data-dd-rotulo\]\{margin-top:24px/.test(CSS_APARENCIA_WA));
+  assert.ok(!CSS_APARENCIA_WA.includes('margin-top:64px'), 'dia + autor também volta a 44 px');
+  const diaRotulo = doSeletor('[data-dd-dia][data-dd-rotulo]{').join('\n');
+  assert.ok(diaRotulo.includes('margin-top:44px!important'), 'dia + autor: 44 px');
+  assert.ok(doSeletor('[data-dd-dia][data-dd-rotulo]::after')[0]!.includes('top:-34px!important'), 'a pílula do dia fica no mesmo lugar do dia sem autor');
+  // o espaçamento do 1º balão da sequência vale também para o balão com autor, e não vence o dia
   const inicio = doSeletor('[data-wap-inicio]')[0]!;
-  assert.ok(seletores(inicio).includes(':not([data-dd-rotulo]):not([data-dd-dia])'));
+  assert.ok(seletores(inicio).includes('[data-wap-inicio]:not([data-dd-dia])'));
 });
 
 test('APARÊNCIA CSS (armadilha 4): o trilho claro vence aside.bg-n-background.z-40.dark (o tema azul-marinho do menu do Chatwoot)', () => {
@@ -157,7 +164,7 @@ test('APARÊNCIA CSS: o que o João aprovou — lista (título 20 px + respiro v
   // balões #fff e #d9fdd3 com rabinho; sem negrito nas datas; etiqueta pequena branca em cima do balão
   assert.ok(doSeletor('.left-bubble{').some((l) => corpo(l).includes('background:var(--wa-in)!important')) && CSS_APARENCIA_WA.includes('--wa-in:#fff') && CSS_APARENCIA_WA.includes('--wa-out:#d9fdd3'));
   assert.ok(doSeletor('.left-bubble[data-wap-rabo]::after{').some((l) => corpo(l).includes('clip-path:polygon(0 0,100% 0,100% 100%)')) && doSeletor('.right-bubble[data-wap-rabo]::after{').some((l) => corpo(l).includes('clip-path:polygon(0 0,100% 0,0 100%)')), 'o rabinho dos dois lados');
-  assert.ok(doSeletor('[data-dd-rotulo]::before')[0]!.includes('rgba(255,255,255,.92)'), 'etiqueta branca');
+  assert.equal(doSeletor('[data-dd-rotulo]::before').length, 0, 'a pílula branca do selo saiu: o nome de quem escreveu agora fica DENTRO do balão (aperfeiçoar)');
   assert.ok(doSeletor('[data-dd-dia]::after')[0]!.includes('font:400'), 'data sem negrito');
   // rodapé: ícones dentro da pílula branca, «Digite uma mensagem», Enviar redondo verde
   assert.ok(doSeletor('.reply-box .left-wrap{').some((l) => corpo(l).includes('background:#fff!important')));
@@ -339,7 +346,7 @@ test('APARÊNCIA CSS (lista arejada): cartão de 90 px, nome 16 px, mensagem 14 
   assert.ok(corpo(doSeletor('> div.py-3 > h4{')[0]!).includes('font-size:16px!important'));
   assert.ok(corpo(doSeletor('> div.py-3 > div.leading-6{')[0]!).includes('font-size:14px!important'));
   assert.ok(regras.some((l) => seletores(l).includes('> div.py-3 > div:first-child *') && corpo(l).includes('font-size:12px!important') && corpo(l).includes('color:#8696a0!important')), 'caixa pequena embaixo');
-  assert.ok(corpo(doSeletor('> div.py-3 > div.absolute{')[0]!).includes('top:12px!important'), 'hora e cronômetro no topo à direita');
+  assert.ok(corpo(doSeletor('> div.py-3 > div.absolute{')[0]!).includes('top:15px!important'), 'hora e cronômetro no topo à direita');
   // a divisória some no hover/ativo: a regra do «ativo» TAMBÉM está no escopo (antes tinha «.active» fora do html[...])
   for (const l of regras) for (const s of separar(seletores(l))) if (s.includes('.active')) assert.ok(s.trim().startsWith(P), s);
   const ult = regras.filter((l) => seletores(l).includes('[data-wap-ult]'));
@@ -349,7 +356,7 @@ test('APARÊNCIA CSS (lista arejada): cartão de 90 px, nome 16 px, mensagem 14 
 
 test('APARÊNCIA CSS (selo da Sofia): pílula lilás no canto de baixo à direita, sem o robô, com o selo roxo «IA» como ícone; o cartão não ganha fundo roxo; as linhas de resumo da IA levam o mesmo selo', () => {
   const card = doSeletor('.conversation[data-dd-sofia]{')[0]!;
-  assert.ok(corpo(card).includes('padding-top:0!important') && corpo(card).includes('background-image:none!important') && corpo(card).includes('box-shadow:inset 3px 0 0 #7c3aed!important'));
+  assert.ok(corpo(card).includes('padding-top:0!important') && corpo(card).includes('background-image:none!important') && corpo(card).includes('box-shadow:none!important'), 'o marcador da Sofia agora é um tracinho curto (aperfeiçoar), não a faixa roxa contínua');
   const pilula = doSeletor('.conversation[data-dd-sofia]::after{')[0]!;
   for (const v of ['top:auto!important', 'left:auto!important', 'right:15px!important', 'bottom:15px!important', 'border-radius:9px!important', 'font:600 11px/18px', 'color:#6d28d9!important', 'padding-left:29px!important', 'content:"Sofia atendendo"!important']) assert.ok(corpo(pilula).includes(v), v);
   assert.ok(!corpo(pilula).includes('🤖'), 'sem o emoji');
@@ -405,19 +412,31 @@ test('APARÊNCIA CSS (topo da conversa limpo): a faixa roxa some; a faixa «Paus
   // a bolinha «•» some, mas o chip 📅 da consulta (data-dd-wa-consulta), que vem logo depois do «#id», fica
   const bolinha = regras.filter((l) => seletores(l).includes('button.truncate + span'));
   assert.ok(bolinha.length > 0 && bolinha.every((l) => seletores(l).includes('button.truncate + span:not([data-dd-wa-consulta])')), 'a regra do «#id •» não esconde o chip da consulta: ' + bolinha.map(seletores).join(' | '));
+  // topo da conversa (versão «Botão claro» escolhida pelo João): robô roxo + «Sofia atendendo» + botão de 24 px escrito «Pausar»; sem pílula, sem ponto que pulsa, sem botão redondo
+  const base = doSeletor('[data-wap-sofia]{')[0]!; assert.ok(corpo(base).includes('gap:8px') && !/background|border-radius|height/.test(corpo(base)), 'sem pílula: nada de fundo, raio nem altura');
+  const robo = doSeletor('[data-wap-sofia]::before{')[0]!; assert.ok(corpo(robo).includes('width:16px') && corpo(robo).includes('background:url("data:image/svg+xml,') && !/animation/.test(corpo(robo)), 'robô de 16 px, sem pulso');
+  assert.ok(!CSS_APARENCIA_WA.includes('ddApVivo'), 'o ponto que pulsa saiu');
   const st = doSeletor('[data-wap-sofia] .st{')[0]!;
-  for (const v of ['color:#667781!important', 'font:400 13px/20px', 'background:none!important', 'padding:0!important']) assert.ok(corpo(st).includes(v), v);
+  for (const v of ['color:#6d28d9!important', 'font:600 13px/20px', 'background:none!important', 'padding:0!important']) assert.ok(corpo(st).includes(v), v);
   const ic = doSeletor('[data-wap-sofia] .ic{')[0]!;
-  for (const v of ['width:24px!important', 'height:24px!important', 'border-radius:50%!important', 'background:#ede9fe url("data:image/svg+xml,', 'center/11px 11px!important', 'cursor:pointer!important']) assert.ok(corpo(ic).includes(v), v);
-  assert.ok(decodeURIComponent(/data:image\/svg\+xml,([^"]+)/.exec(corpo(ic))![1]!).includes("stroke='#6d28d9'"), 'pausa lilás');
+  for (const v of ['display:inline-flex!important', 'height:24px!important', 'border-radius:8px!important', 'border:1px solid #d9c7fb!important', 'background:#fff!important', 'cursor:pointer!important']) assert.ok(corpo(ic).includes(v), v);
+  assert.ok(decodeURIComponent(/data:image\/svg\+xml,([^"]+)/.exec(corpo(doSeletor('[data-wap-sofia] .ic::before{')[0]!))![1]!).includes('#6d28d9'), 'pausa roxa de 10 px dentro do botão');
+  assert.ok(corpo(doSeletor('[data-wap-sofia] .ic::after{')[0]!).includes('content:"Pausar"'));
+  assert.ok(corpo(doSeletor('[data-wap-sofia] .ic:hover{')[0]!).includes('background:#f3edff!important'));
+  assert.equal(corpo(doSeletor('[data-wap-sofia][data-fixo] .ic{')[0]!), 'display:none!important', 'sem botão original (a Sofia não atende este paciente): só o texto, sem o botão');
+  // calada/pausada: robô âmbar, texto âmbar, botão verde «Voltar a Sofia» com play
+  assert.ok(corpo(doSeletor('[data-wap-sofia]:is([data-m=calada],[data-m=pausada])::before{')[0]!).includes('hue-rotate(150deg)'));
+  assert.ok(corpo(doSeletor('[data-wap-sofia]:is([data-m=calada],[data-m=pausada]) .st{')[0]!).includes('color:#b45309!important'));
   const calada = doSeletor('[data-wap-sofia]:is([data-m=calada],[data-m=pausada]) .ic{')[0]!;
-  assert.equal(corpo(doSeletor('[data-wap-sofia][data-fixo] .ic{')[0]!), 'display:none!important', 'sem botão original (a Sofia não atende este paciente): só o texto, sem o botão redondo');
-  assert.ok(corpo(calada).includes('background:#fff1d6 url("data:image/svg+xml,') && corpo(calada).includes('55% center/11px 11px!important'));
-  assert.ok(decodeURIComponent(/data:image\/svg\+xml,([^"]+)/.exec(corpo(calada))![1]!).includes("fill='#a14b00'"), 'play âmbar');
+  assert.ok(corpo(calada).includes('border-color:#bbe5c8!important') && corpo(calada).includes('color:#15803d'));
+  assert.ok(corpo(doSeletor('[data-wap-sofia]:is([data-m=calada],[data-m=pausada]) .ic::after{')[0]!).includes('content:"Voltar a Sofia"'));
+  assert.ok(decodeURIComponent(/data:image\/svg\+xml,([^"]+)/.exec(corpo(doSeletor('[data-wap-sofia]:is([data-m=calada],[data-m=pausada]) .ic::before{')[0]!))![1]!).includes('#15803d'), 'play verde');
   assert.ok(doSeletor('[data-wap-sofia] .ic:focus-visible')[0]!.includes('outline:2px solid'), 'foco visível');
-  // a bolinha no rosto: lilás atendendo, âmbar pausada
-  assert.ok(regras.some((l) => seletores(l).includes('[data-wap-cab][data-wap-sm] [class*="group/avatar"]::after') && corpo(l).includes('background:#7c3aed') && corpo(l).includes('width:13px;height:13px')));
-  assert.ok(regras.some((l) => seletores(l).includes('[data-wap-sm=calada],[data-wap-sm=pausada]) [class*="group/avatar"]::after') && corpo(l) === 'background:#f59e0b'));
+  // o selinho no rosto: 16 px, anel branco de 2 px; roxo com o robô branco (atendendo), âmbar com pause branco (pausada)
+  const selo = regras.find((l) => seletores(l).includes('[data-wap-cab][data-wap-sm] [class*="group/avatar"]::after'))!;
+  for (const v of ['width:16px', 'height:16px', 'background:#7c3aed url("data:image/svg+xml,', 'box-shadow:0 0 0 2px #fff']) assert.ok(corpo(selo).includes(v), v);
+  const seloPausa = regras.find((l) => seletores(l).includes('[data-wap-sm=calada],[data-wap-sm=pausada]) [class*="group/avatar"]::after'))!;
+  assert.ok(corpo(seloPausa).includes('background:#f59e0b url("data:image/svg+xml,'));
   assert.ok(!CSS_APARENCIA_WA.includes('data-wap-v'), 'a escolha temporária de versões não vai para o produto');
   // armadilha 6 segue: os botões da faixa original não são restilizados
   assert.ok(!regras.some((l) => /\[data-dd-pausar\][^{]*(button|\.dd-bts)/.test(seletores(l))));
@@ -461,12 +480,11 @@ test('APARÊNCIA CSS (celular, até 767 px): topo numa linha, abas/etapa/registr
   assert.ok(r(`${P} .conversations-list-wrap h1`)!.includes('color:#1daa61!important;font-size:24px!important'));
   assert.ok(r(`${P} .conversation div:has(> div > div.label)`)!.includes('display:none!important'), 'etiquetas em cima do nome escondidas');
   assert.ok(r(`${P} .conversations-list`)!.includes('padding-bottom:84px!important'));
-  // o rodapé: Responder | Nota, e o número escolhido vira chip verde com ⇄
+  // o rodapé: Responder | Nota
   assert.ok(r(`${P} .reply-box > div:first-child > button > div:nth-child(2)`)!.includes('font-size:0!important'));
   assert.ok(r(`${P} .reply-box > div:first-child > button > div:nth-child(2)::after`)!.includes('content:"Nota";font-size:12.5px'), '«Mensagem Privada» vira «Nota» (senão o chip do número encosta no seletor em 360 px)');
-  assert.ok(r(`${P} body [data-dd-via][data-dd-via][role=group]`)!.includes('font-size:0!important') && r(`${P} body [data-dd-via][data-dd-via][role=group]`)!.includes('color:transparent!important'), '«Enviar por:» some (font-size 0 + transparente, seletor forte)');
-  assert.ok(r(`${P} [data-dd-via] button`)!.includes('display:none!important'));
-  assert.ok(r(`${P} [data-dd-via] button[aria-pressed=true]::after`)!.includes('content:"⇄"'));
+  // «Enviar por» não é mais um chip: a escolha simples ○/● mora no aperfeiçoar (a regra antiga do chip e do ⇄ saiu daqui)
+  assert.ok(!CSS_APARENCIA_WA.includes('[data-dd-via] button') && !CSS_APARENCIA_WA.includes('⇄'), 'o chip antigo do «Enviar por» não existe mais no visual base');
   // o composer em grade: 😊 | campo | 📎 | modelo | FAB verde de 48 px; placeholders do celular
   assert.ok(media.includes('grid-template-columns:auto minmax(0,1fr) auto auto auto!important'));
   assert.ok(media.includes('width:48px!important;height:48px!important;min-width:48px!important;background:#1daa61!important'));
@@ -543,7 +561,7 @@ test('APARÊNCIA caixa de escrever: a aba ativa «Responder | Nota» leva o fund
 const CHROME = ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find((c) => existsSync(c) && spawnSync(c, ['--version'], { timeout: 15000 }).status === 0 && !/snap/i.test(spawnSync(c, ['--version'], { encoding: 'utf8', timeout: 15000 }).stdout ?? ''));
 test('APARÊNCIA DOM (chip 📅): 8 arranjos da linha (caixa única, 2+ caixas, adiado, 2+ + adiado, cada um sem e com a Sofia): separador só quando há algo visível antes; reticências sempre', { skip: CHROME ? false : 'sem Chrome nesta máquina' }, () => {
   const btn = '<button type="button" class="truncate shrink-0">#938</button>', bol = '<span>•</span>';
-  const caixa = '<div title="WhatsApp 0153" class="flex items-center gap-0.5 min-w-0"><span class="inline-flex size-4"><span class="i-woot-whatsapp size-full"></span></span><span class="truncate">WhatsApp 0153</span></div>';
+  const caixa = '<div title="WhatsApp 5555" class="flex items-center gap-0.5 min-w-0"><span class="inline-flex size-4"><span class="i-woot-whatsapp size-full"></span></span><span class="truncate">WhatsApp 5555</span></div>';
   const adi = '<span class="min-w-0 truncate font-medium shrink-0">Adiado até amanhã</span>';
   const chip = '<span data-dd-wa-consulta="1" title="Consulta: qua 18/11 às 8h30">📅 qua 18/11 às 8h30 com um texto comprido para faltar espaço</span>';
   const sofia = '<span data-wap-sofia="1" data-m="ativa"><span class="st">Sofia atendendo</span><button type="button" class="ic"></button></span>';
@@ -577,8 +595,8 @@ test('APARÊNCIA DOM (chip 📅): 8 arranjos da linha (caixa única, 2+ caixas, 
       'A caixa única + Sofia': ['·', ['Sofia atendendo']], 'B 2+ caixas + Sofia': ['·', ['Sofia atendendo']],
       'C adiado + Sofia': ['·', ['Sofia atendendo', 'Adiado até amanhã']], 'D 2+ caixas + adiado + Sofia': ['·', ['Sofia atendendo', 'Adiado até amanhã']],
     };
-    // linha estreita com a Sofia fixa: o texto da Sofia não encolhe antes do chip (na main: 172 de 179 px; com o chip mais forte que a regra do #648: ~107 px)
-    assert.ok(res['E Sofia fixa @200px']!.sofiaW >= 165, 'Sofia fixa: o texto da Sofia fica com ' + res['E Sofia fixa @200px']!.sofiaW + ' px (mínimo 165)');
+    // linha estreita com a Sofia fixa: o texto da Sofia não encolhe antes do chip (na main: 172 de 179 px; com o chip mais forte que a regra do #648: ~107 px; com a pílula de 22 px — ponto de 7 px, 6 px de vão e 10 px de folga — sobram ~164 px)
+    assert.ok(res['E Sofia fixa @200px']!.sofiaW >= 160, 'Sofia fixa: o texto da Sofia fica com ' + res['E Sofia fixa @200px']!.sofiaW + ' px (mínimo 160)');
     assert.equal(res['E Sofia fixa @200px']!.reticencias, 'ellipsis');
     for (const [k, [sep, vis]] of Object.entries(quero)) {
       assert.equal(res[k]!.sep, sep, k + ': separador na frente do chip');

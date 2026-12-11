@@ -141,6 +141,9 @@ class El {
   set textContent(v: string) { this._t = v; this.escritas++; }
   setAttribute(k: string, v: string) { this.attrs.set(k, String(v)); } getAttribute(k: string) { return this.attrs.get(k) ?? null; }
   hasAttribute(k: string) { return this.attrs.has(k); } removeAttribute(k: string) { this.attrs.delete(k); }
+  ouvintes = new Map<string, Array<(e: unknown) => void>>();
+  addEventListener(t: string, f: (e: unknown) => void) { const l = this.ouvintes.get(t) ?? []; l.push(f); this.ouvintes.set(t, l); }
+  dispara(t: string) { for (const f of this.ouvintes.get(t) ?? []) f({ target: this, stopPropagation() {}, preventDefault() {} }); }
   appendChild(e: El) { this.filhos.push(e); e.parentNode = this; return e; }
   removeChild(e: El) { this.filhos.splice(this.filhos.indexOf(e), 1); e.parentNode = null; return e; }
   desc(): El[] { return this.filhos.flatMap((f) => [f, ...f.desc()]); }
@@ -343,4 +346,40 @@ test('LOTE 3 no modo: «Atual» limpa também o lote 3 (limparAparencia), a apar
   assert.ok(la.includes('limparLote3()'), 'voltar a «Atual» pela chave limpa o lote 3 na hora');
   const ps = js.slice(js.indexOf('function passar(){'));
   assert.ok(ps.indexOf('atualizarAparencia();') < ps.indexOf('instalarApp();'), 'o data-dd-wap vem antes do app (senão o manifesto atrasa 1 s)');
+});
+
+test('LOTE 3 CSS — transcrição: 2 linhas que ESMAECEM (máscara de gradiente, não reticências); cursor de mão e máscara só quando corta; aberta mostra tudo', () => {
+  const regra = (t: string) => CSS_LOTE3.split('\n').filter((l) => l.includes(t));
+  const base = regra('[data-wap-tr]{order:9')[0]!;
+  assert.ok(base.includes('max-height:2.9em') && base.includes('overflow:hidden') && base.includes('box-sizing:content-box'), '2 linhas de 1,45 = 2,9em');
+  assert.ok(!base.includes('line-clamp') && !base.includes('-webkit-box') && !base.includes('cursor'), 'sem reticências e sem mão na transcrição curta');
+  assert.ok(!CSS_LOTE3.includes('line-clamp'), 'nenhum corte com reticências em lugar nenhum do lote 3');
+  const corta = regra('[data-wap-tr][data-wap-tr-corta]{')[0]!;
+  assert.ok(corta.includes('cursor:pointer') && corta.includes('mask:linear-gradient(#000,#000) top/100% calc(100% - 1.45em) no-repeat,linear-gradient(90deg,#000 55%,transparent 96%) bottom/100% 1.45em no-repeat'), 'a última linha esmaece para a direita');
+  const aberta = regra('[data-wap-tr][data-wap-tr-aberta]{')[0]!;
+  assert.ok(aberta.includes('max-height:none') && aberta.includes('mask:none') && aberta.includes('cursor:text'));
+});
+
+test('LOTE 3 DOM — transcrição curta (cabe em 2 linhas): sem «Ver tudo», sem marca de mão e o clique não abre; longa: marca + «Ver tudo»/«Ver menos» que abre e fecha', () => {
+  const proto = El.prototype as unknown as Record<string, unknown>;
+  if (!Object.getOwnPropertyDescriptor(proto, 'nextElementSibling')) {
+    Object.defineProperty(proto, 'nextElementSibling', { get(this: El) { const f = this.parentNode?.filhos ?? []; return f[f.indexOf(this) + 1] ?? null; } });
+    Object.defineProperty(proto, 'previousElementSibling', { get(this: El) { const f = this.parentNode?.filhos ?? []; return f[f.indexOf(this) - 1] ?? null; } });
+    proto.insertBefore = function (this: El, e: El, ref: El | null) { const i = ref ? this.filhos.indexOf(ref) : -1; if (i < 0) this.filhos.push(e); else this.filhos.splice(i, 0, e); e.parentNode = this; return e; };
+  }
+  const c = cena([audio(1), nota(2, 'oi, tudo bem?'), audio(3), nota(4, 'um texto bem comprido '.repeat(20))]);
+  c.passar();
+  const curta = c.tr(1)! as El & { scrollHeight: number; clientHeight: number }, longa = c.tr(3)! as El & { scrollHeight: number; clientHeight: number };
+  curta.scrollHeight = 47; curta.clientHeight = 47; longa.scrollHeight = 120; longa.clientHeight = 47;
+  c.passar();
+  const botoes = (d: El) => d.parentNode!.filhos.filter((f) => f.hasAttribute('data-wap-tr-mais'));
+  const clicar = (d: El) => { for (const f of d.ouvintes.get('click') ?? []) f({ currentTarget: d, target: d }); }; // o navegador põe o currentTarget
+  assert.equal(curta.hasAttribute('data-wap-tr-corta'), false, 'curta: sem esmaecer nem cursor de mão');
+  assert.equal(botoes(curta).length, 0, 'curta: sem «Ver tudo»');
+  clicar(curta); assert.equal(curta.hasAttribute('data-wap-tr-aberta'), false, 'clicar na curta não abre nada');
+  assert.equal(longa.hasAttribute('data-wap-tr-corta'), true); assert.equal(botoes(longa).length, 1); assert.equal(botoes(longa)[0]!.textContent, 'Ver tudo');
+  clicar(botoes(longa)[0]!); assert.equal(longa.hasAttribute('data-wap-tr-aberta'), true); assert.equal(botoes(longa)[0]!.textContent, 'Ver menos');
+  clicar(longa); assert.equal(longa.hasAttribute('data-wap-tr-aberta'), false, 'o clique no texto fecha'); assert.equal(botoes(longa)[0]!.textContent, 'Ver tudo');
+  // a transcrição encolheu (outra largura): o botão e a marca saem
+  longa.scrollHeight = 47; c.passar(); assert.equal(botoes(longa).length, 0); assert.equal(longa.hasAttribute('data-wap-tr-corta'), false);
 });

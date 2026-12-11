@@ -28,7 +28,7 @@
 import type { Unit } from '@prisma/client';
 import { chamar, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { estadoDaAutomacao } from './automacoes-estado.js';
-import { automacaoNaCaixa } from './chatwoot-unidades.js';
+import { caixaListaAutomacao } from './chatwoot-unidades.js';
 import { TAMANHO_DA_PAGINA } from './chatwoot-contexto-paciente.js';
 import { comTimeout } from './com-timeout.js';
 import { dataPorExtenso } from './feriados.js';
@@ -66,9 +66,15 @@ export type OrcamentoDoHistorico = { -readonly [K in keyof typeof ORCAMENTO]: nu
 /** As fontes novas que esta chave anota (o registro as marca `desligada` quando a chave está desligada). */
 export const FONTES_DO_ENXERGA: readonly NomeDaFonte[] = ['chatwoot_historico_paginas', 'chatwoot_autoria_das_falas', 'franquia_pelo_telefone'];
 
-/** A chave está ligada para esta unidade E esta caixa? Não tem «só no papel»: seco gravado na tela vale desligado (o catálogo diz `temSeco: false`). */
+/**
+ * A chave está ligada para esta unidade E esta caixa? Não tem «só no papel»: seco gravado na tela vale desligado (o catálogo diz `temSeco: false`).
+ *
+ * REGRA DO DONO (11/12/2026): a ficha vale SÓ na caixa que CITA `chatwoot-enxerga-paciente` na lista de automações dela. Caixa SEM lista NÃO recebe (aqui, diferente
+ * das outras automações, «sem lista» não quer dizer «roda tudo»); caixa com lista que não cita a chave, também não. Pôr lista nas caixas antigas não serve: caixa com lista sai da régua,
+ * rotinas, vigia, avisos, disparos e agenda. Sem caixa (`null`): DESLIGADO — sem caixa não há lista para citar a chave, e na dúvida a Sofia segue como na base (nenhum chamador real passa `null`).
+ */
 export function enxergaPacienteLigado(slug: string, caixa: number | null, env: NodeJS.ProcessEnv = process.env): boolean {
-  if (caixa !== null && !automacaoNaCaixa(caixa, ID_ENXERGA_PACIENTE)) return false;
+  if (caixa === null || !caixaListaAutomacao(caixa, ID_ENXERGA_PACIENTE)) return false;
   return estadoDaAutomacao(slug, ID_ENXERGA_PACIENTE, env[VARIAVEL_ENXERGA_PACIENTE]) === 'ligado';
 }
 

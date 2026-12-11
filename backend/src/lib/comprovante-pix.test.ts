@@ -107,7 +107,10 @@ test('CPF/CNPJ do favorecido contra a chave Pix: só dígitos; mascarado vale pe
   assert.equal(compararDocumento('49.485.277/0001-41', CNPJ), 'diferente');
   assert.equal(compararDocumento('**.485.277/****-**', CNPJ), 'parcial');
   assert.equal(compararDocumento('**.485.278/****-**', CNPJ), 'diferente', 'dígito visível que não bate');
-  assert.equal(compararDocumento('***.123.456-**', CNPJ), 'ausente', 'CPF mascarado não se alinha a um CNPJ');
+  assert.equal(compararDocumento('***.123.456-**', CNPJ), 'ausente', 'máscara de CPF com dígitos que não são os do CNPJ: não afirma nada');
+  assert.equal(compararDocumento('***.852.770-**', CNPJ), 'parcial', 'CNPJ mascarado com a máscara de CPF (Boa Vista 30/11): 4º ao 9º dígito');
+  assert.equal(compararDocumento('***.655.500-**', '59.465.550/0001-29'), 'parcial', 'Caxias 08/12 (Itaú)');
+  assert.equal(compararDocumento('***.***.500-**', '59.465.550/0001-29'), 'ausente', 'poucos dígitos visíveis');
   assert.equal(compararDocumento('**.***.***/****-40', CNPJ), 'ausente', 'poucos dígitos visíveis');
   assert.equal(compararDocumento(null, CNPJ), 'ausente');
   assert.equal(compararDocumento('49.485.277/0001-40', 'financeiro@bensag.com.br'), 'ausente', 'chave que não é CPF/CNPJ não se compara');
@@ -407,4 +410,15 @@ test('o cancelamento feito NESTE turno invalida o comprovante de uma fala ANTERI
   assert.equal(a.aceito, undefined);
   assert.equal(a.temComprovante, false);
   assert.equal(a.deOutraNegociacao, 1);
+});
+
+test('Caxias 08/12 (Vania): CNPJ certo com máscara de CPF e nome fantasia → nunca diz ao paciente que pagou a outro; a equipe confere', () => {
+  const caxias: ContextoDaAvaliacao = { ...CTX, pixKey: '59.465.550/0001-29', pixHolder: 'L.V. Duque de Caxias Tratamento de Dor Ltda.' };
+  const r = motivoDe(avaliarComprovante(dados({ favorecidoDocumento: '***.655.500-**', favorecidoNome: 'DOUTOR HERNIA DUQUE DE CAXIAS' }), caxias));
+  assert.equal(r?.codigo, 'favorecido_diferente');
+  assert.equal(r?.destino, 'equipe');
+  // o mesmo recibo com o nome da razão social passa direto
+  assert.equal(avaliarComprovante(dados({ favorecidoDocumento: '***.655.500-**', favorecidoNome: 'L V DUQUE DE CAXIAS TRATAMENTO DE DOR LTDA' }), caxias).ok, true);
+  // máscara de CPF com dígitos de OUTRO documento e nome de outra pessoa continua pedindo o comprovante certo
+  assert.equal(motivoDe(avaliarComprovante(dados({ favorecidoDocumento: '***.123.456-**', favorecidoNome: 'Maria da Silva' }), caxias))?.destino, 'reenviar');
 });

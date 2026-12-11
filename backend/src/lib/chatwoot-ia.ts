@@ -1476,7 +1476,7 @@ export async function retomarVigiasDoRegistro(
     eventos:
       d.eventos ??
       (async (desde) => {
-        const r = await prisma.sofiaEvento.findMany({ where: { criadoEm: { gte: desde }, tipo: { notIn: ['ofereceu', 'retomada', 'retomada-seco', 'retomada-pausada', 'espera-perdida'] } }, orderBy: { criadoEm: 'desc' }, take: TETO, select: { unitSlug: true, conversa: true, tipo: true, nome: true, criadoEm: true } });
+        const r = await prisma.sofiaEvento.findMany({ where: { criadoEm: { gte: desde }, tipo: { notIn: ['ofereceu', 'retomada', 'retomada-seco', 'retomada-pausada', 'espera-perdida', 'modelo-janela', 'modelo-janela-seco', 'modelo-janela-ok', 'modelo-janela-falhou'] } }, orderBy: { criadoEm: 'desc' }, take: TETO, select: { unitSlug: true, conversa: true, tipo: true, nome: true, criadoEm: true } });
         if (r.length >= TETO) logger.warn({ teto: TETO }, `${ID_IA}: a retomada da vigia «Sofia parou» bateu o teto de eventos do Registro — os mais antigos ficaram de fora`);
         return r;
       }),

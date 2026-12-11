@@ -9,7 +9,7 @@
  * Cuidados: CSS sem barra invertida e escopado em `html[data-dd-wap][data-dd-wa]`; nenhuma escrita no Chatwoot (só lê o texto já na tela).
  */
 const P = 'html[data-dd-wap][data-dd-wa]';
-const F = '"Segoe UI","Helvetica Neue",Helvetica,Arial,sans-serif';
+const F = 'var(--dd-wa-fonte)';
 const svg = (d: string, cor = '#54656f', w = 2) =>
   `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='${cor}' stroke-width='${w}' stroke-linecap='round' stroke-linejoin='round'>${d}</svg>`)}")`;
 const VOLTA = (cor: string) => svg("<path d='M19 12H5'/><path d='m12 19-7-7 7-7'/>", cor);

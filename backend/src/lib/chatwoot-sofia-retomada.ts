@@ -118,7 +118,7 @@ export interface Candidata {
 }
 
 const TIPOS_QUE_AGEM = new Set(['marcou', 'equipe', 'pix']);
-const TIPOS_DA_RODADA = new Set(['decisao', ...TIPOS_QUE_AGEM]);
+export const TIPOS_DA_RODADA = new Set(['decisao', ...TIPOS_QUE_AGEM]);
 
 /**
  * As conversas cuja ÚLTIMA decisão/ação da Sofia é um silêncio retomável (de qualquer tipo de evento «da rodada»: uma rodada que marcou, passou para a equipe ou mandou o Pix depois do

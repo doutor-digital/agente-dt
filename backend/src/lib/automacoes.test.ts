@@ -196,7 +196,7 @@ test('as duas listas do calendário têm UMA definição (a tela e o worker usam
 });
 
 test('chaves da Sofia que mexem na fala ou mandam mensagem só ligam depois do «só no papel»', () => {
-  for (const id of ['convenio-nota-parecer', 'frase-repetida', 'explicar-consulta-ao-marcar', 'chatwoot-sofia-retomada']) {
+  for (const id of ['convenio-nota-parecer', 'frase-repetida', 'explicar-consulta-ao-marcar', 'chatwoot-sofia-retomada', 'chatwoot-sofia-modelo']) {
     const a = automacaoPorId(id);
     assert.ok(a, id);
     assert.equal(a.temSeco, true, id);
