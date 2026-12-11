@@ -31,9 +31,9 @@ import { estadoDaAutomacao } from './automacoes-estado.js';
 import { caixaListaAutomacao } from './chatwoot-unidades.js';
 import { TAMANHO_DA_PAGINA } from './chatwoot-contexto-paciente.js';
 import { comTimeout } from './com-timeout.js';
-import { dataLocalISO, dataPorExtenso } from './feriados.js';
+import { dataPorExtenso } from './feriados.js';
 import { fusoDaUnidade } from './fuso.js';
-import { consultaDosAtributos } from './chatwoot-horario-combinado.js';
+import { consultaDosAtributos, diaEHoraNoFuso } from './chatwoot-horario-combinado.js';
 import { agendarIndice, chaveDoTelefone } from './franquia-indice-telefones.js';
 import { logger } from './logger.js';
 import { TIMEOUT_FRANQUIA_MS } from './paciente-em-tratamento.js';
@@ -49,6 +49,7 @@ import {
   type PacienteNaFranquia,
 } from '../services/paciente-na-franquia.js';
 import type { MarcasDoHistorico } from './chatwoot-ia.js';
+import type { ConversaLida } from './chatwoot-porta.js';
 import type { Fala } from './chatwoot-sofia.js';
 import type { DadosDaFonte, NomeDaFonte } from './registro-do-contexto.js';
 
@@ -248,9 +249,9 @@ export function fonteDaFranquia(l: LeituraDaFranquia, bloco: string | null, ms: 
   }
 }
 
-// ── a consulta que o robô da agenda gravou na conversa ─────────────────────────────────────────
+// ── a consulta que os campos da conversa dizem ─────────────────────────────────────────
 
-/** A consulta de pé que a conversa já traz (gravada pelo robô da agenda em `chatwoot-agenda.ts`): dia e hora no relógio da clínica, e o que se sabe de situação e categoria. */
+/** A consulta de pé que os CAMPOS da conversa dizem (`data_consulta`, `hora_consulta`, `situacao_consulta`, `categoria_consulta`): dia e hora no relógio da clínica, e o que se sabe de situação e categoria. */
 export interface ConsultaDaAgendaDaConversa {
   /** AAAA-MM-DD */
   dia: string;
@@ -260,6 +261,12 @@ export interface ConsultaDaAgendaDaConversa {
   categoria: string | null;
 }
 
+/** O «agora» no relógio da clínica: o dia (AAAA-MM-DD) e a hora (HH:MM). */
+export interface AgoraNaClinica {
+  dia: string;
+  hora: string;
+}
+
 /** Situação e categoria vão ao prompt: só texto curto de lista (letras, números, espaço e hífen). Qualquer outra coisa é omitida (nada digitado livremente chega ao modelo). */
 const rotuloDeLista = (v: unknown): string | null => {
   const t = String(v ?? '').trim();
@@ -267,40 +274,55 @@ const rotuloDeLista = (v: unknown): string | null => {
 };
 
 /**
- * A consulta de pé que os atributos da conversa dizem, ou null. Só vale com `data_consulta` (AAAA-MM-DD) E `hora_consulta`, com a data de HOJE ou futura no fuso da clínica (`hoje`, AAAA-MM-DD, já
- * calculado nesse fuso: data passada nunca entra, e `hoje` inválido também não), e com situação que ainda deixa a consulta de pé (vazia, Agendado ou Confirmado: Atendido, Não compareceu,
- * Desmarcado e Remarcado NÃO são «consulta marcada»). A decisão de data e hora é de `consultaDosAtributos` (a mesma que a Sofia usa para conferir o horário combinado).
+ * A consulta de pé que os campos da conversa dizem, ou null. Só vale com `data_consulta` (AAAA-MM-DD) E `hora_consulta`, e só se AINDA NÃO PASSOU no relógio da clínica (`agora`): dia futuro, ou hoje com
+ * hora igual ou depois da de agora (como o bloco da franquia, que só mostra `quando >= agora`). Data passada, hoje com hora que já passou e `agora` inválido nunca entram. A situação tem de deixar a
+ * consulta de pé (vazia, Agendado ou Confirmado: Atendido, Não compareceu, Desmarcado e Remarcado NÃO são «consulta marcada»). Data e hora são lidas por `consultaDosAtributos` (a mesma leitura que a Sofia usa para conferir o horário combinado).
+ *
+ * DE QUEM SÃO ESTES CAMPOS NÃO SE SABE: o robô da agenda os grava, mas também a Sofia, o «Cadastrar e agendar», a importação do Kommo (inclusive com situação vazia) e a equipe, na barra lateral. Por isso o
+ * bloco não promete origem nem idade do dado.
+ *
+ * `Remarcado` fica de fora DE PROPÓSITO: o robô só grava Remarcado com dia de hoje ou passado (é o horário antigo); um Remarcado de data futura vem do Kommo ou da equipe e não diz qual é o horário que vale. Ficar sem bloco é o lado seguro.
  */
-export function consultaDaAgendaDaConversa(attrs: Record<string, unknown> | null | undefined, hoje: string): ConsultaDaAgendaDaConversa | null {
-  if (!attrs || !/^\d{4}-\d{2}-\d{2}$/.test(hoje)) return null;
-  const c = consultaDosAtributos(attrs, hoje);
+export function consultaDaAgendaDaConversa(attrs: Record<string, unknown> | null | undefined, agora: AgoraNaClinica | null | undefined): ConsultaDaAgendaDaConversa | null {
+  if (!attrs || !agora || !/^\d{4}-\d{2}-\d{2}$/.test(agora.dia) || !/^\d{2}:\d{2}$/.test(agora.hora)) return null;
+  const c = consultaDosAtributos(attrs, agora.dia);
   if (!c) return null;
+  if (c.dia === agora.dia && c.hora < agora.hora) return null; // hoje, mas a hora já passou
   const situacao = rotuloDeLista(attrs.situacao_consulta);
-  if (situacao === 'Remarcado') return null; // o robô da agenda diz que este horário NÃO vale mais
+  if (situacao === 'Remarcado') return null;
   return { dia: c.dia, hora: c.hora, situacao, categoria: rotuloDeLista(attrs.categoria_consulta) };
 }
 
-const CABECALHO_DA_AGENDA_DA_CONVERSA = '# CONSULTA NA AGENDA DA CLÍNICA, GRAVADA NESTA CONVERSA';
+const CABECALHO_DA_AGENDA_DA_CONVERSA = '# CONSULTA REGISTRADA NOS CAMPOS DESTA CONVERSA';
 
 /**
- * O bloco quando a franquia NÃO achou o paciente (o índice de telefones é recarregado de tempos em tempos: quem virou paciente depois da última carga não está nele) mas a agenda da clínica já
- * gravou a consulta na conversa. Só a consulta: nada de nome, tratamento nem outras consultas, porque nada disso foi lido. Mesmas regras do bloco da franquia (a divergência e a confirmação de
- * em nome de quem está), e a data com o dia da semana calculado aqui, nunca pelo modelo.
+ * A mesma condição do `CONFIRMAR_O_NOME`, dita para o que este bloco é: campos da conversa (nenhum cadastro foi lido), que podem ser de outra pessoa da família.
+ */
+export const CONFIRMAR_O_NOME_DA_CONVERSA =
+  'ATENÇÃO: o mesmo telefone pode ser de uma família (um WhatsApp, mais de uma pessoa), e estes campos da conversa podem ser de OUTRA pessoa. ANTES de citar data ou horário, pergunte e confirme em nome de quem está a consulta (buscar_paciente confere pelo nome). Se o nome não bater ou o paciente não confirmar, NÃO cite nada disto e siga o atendimento normal. Nunca cite o nome de outra pessoa.';
+
+/**
+ * O bloco quando a franquia NÃO achou o paciente (o índice de telefones é recarregado de tempos em tempos: quem virou paciente depois da última carga não está nele) mas os campos da conversa dizem que há
+ * consulta marcada. Só a consulta, e dita como o que é: um campo da conversa que NÃO foi conferido agora e pode estar desatualizado (nada de «agenda da clínica» nem de «rotina»: a origem é desconhecida).
+ * Nada de nome, tratamento nem outras consultas, porque nada disso foi lido. A divergência vale, e a data leva o dia da semana calculado aqui, nunca pelo modelo.
  */
 export function blocoDaAgendaDaConversa(c: ConsultaDaAgendaDaConversa, o: { franquiaNaoConferida?: boolean } = {}): string {
   const detalhes = [c.situacao ? `situação: ${c.situacao}` : null, c.categoria ? `categoria: ${c.categoria}` : null].filter((x): x is string => !!x);
   return [
     CABECALHO_DA_AGENDA_DA_CONVERSA,
-    `Há uma consulta marcada na agenda da clínica para ${quandoPorExtenso(`${c.dia}T${c.hora}`)}${detalhes.length ? ` (${detalhes.join('; ')})` : ''}. Isto foi gravado nesta conversa pela rotina da agenda da clínica; o resto do cadastro (nome, tratamento, outras consultas) não foi lido, então não afirme nada além disso. É por isso que quem tem consulta marcada não é lead novo: não recomece do zero nem ofereça avaliação a quem já tem. Mas se quem escreve quer uma consulta NOVA, para si ou para outra pessoa, siga o atendimento normal.`,
+    `Os campos desta conversa dizem que há consulta marcada para ${quandoPorExtenso(`${c.dia}T${c.hora}`)}${detalhes.length ? ` (${detalhes.join('; ')})` : ''}. Isto NÃO foi conferido agora no sistema da clínica e pode estar desatualizado; o resto do cadastro (nome, tratamento, outras consultas) não foi lido, então não afirme nada além disso. É por isso que quem tem consulta marcada não é lead novo: não recomece do zero nem ofereça avaliação a quem já tem. Mas se quem escreve quer uma consulta NOVA, para si ou para outra pessoa, siga o atendimento normal.`,
     // a leitura da franquia FALHOU agora: o aviso de «não conferi» não vai junto (se contradiria), então a dúvida entra aqui
-    ...(o.franquiaNaoConferida ? ['Agora não foi possível conferir esta consulta no sistema da clínica: ela pode ter mudado depois de gravada. Confirme com o paciente antes de afirmar dia ou horário.'] : []),
+    ...(o.franquiaNaoConferida ? ['A leitura do sistema da clínica falhou agora, então nada foi conferido: confirme com o paciente antes de afirmar dia ou horário.'] : []),
     REGRA_DA_DIVERGENCIA,
-    CONFIRMAR_O_NOME,
+    CONFIRMAR_O_NOME_DA_CONVERSA,
   ].join('\n');
 }
 
-/** O registro quando o bloco da agenda da conversa entrou no lugar da franquia: distinguível de «a franquia achou» (esta tem `idadeS` e outros detalhes) pelo detalhe. */
-export const fonteDaAgendaDaConversa = (ms: number): DadosDaFonte => ({ situacao: 'usada', quantidade: 1, total: 1, ms, detalhe: 'pela_agenda_da_conversa' });
+/**
+ * O registro quando o bloco dos campos da conversa entrou no lugar da franquia: distinguível de «a franquia achou» pelo detalhe. O que a franquia respondeu de verdade vai em `porque` (tempo, erro,
+ * índice desatualizado) ou `sem_cadastro`, e também na `medida` do log.
+ */
+export const fonteDaAgendaDaConversa = (ms: number, franquiaFalhou = false): DadosDaFonte => ({ situacao: 'usada', quantidade: 1, total: 1, ms, detalhe: franquiaFalhou ? 'pela_agenda_da_conversa_apos_falha' : 'pela_agenda_da_conversa' });
 
 // ── o histórico ─────────────────────────────────────────────────────────────────────────────────
 
@@ -351,7 +373,7 @@ export interface EntradaDoEnxerga {
   mensagens: any[];
   /** quanto a leitura dessa 1ª página levou (o registro soma as páginas antigas a isto) */
   msDaLeitura?: number;
-  /** os atributos da conversa que a rodada já leu (`lida.attrs`): nenhuma chamada nova. Deles sai a consulta que o robô da agenda gravou, quando a franquia não acha o paciente. */
+  /** os atributos da conversa que a rodada já leu (`lida.attrs`): nenhuma chamada nova. Deles sai a consulta que os campos dela dizem, quando a franquia não acha o paciente. */
   atributos?: Record<string, unknown>;
 }
 
@@ -365,7 +387,7 @@ export interface ResultadoDoEnxerga {
   /** todas as mensagens que a leitura trouxe (a página nova e as antigas, sem repetir): as notas da equipe (chatwoot-notas-da-equipe.ts) as procuram aqui; ausente = só vale a 1ª página */
   mensagens?: any[];
   /** só números, para o log */
-  medida: { lidas: number; paginasAntigas: number; juntas: number; enviadas: number; caracteres: number; rotuladas: number; franquia: LeituraDaFranquia['tipo']; /** o bloco da consulta gravada na conversa entrou no lugar do da franquia */ pelaAgenda?: boolean; ms: number };
+  medida: { lidas: number; paginasAntigas: number; juntas: number; enviadas: number; caracteres: number; rotuladas: number; franquia: LeituraDaFranquia['tipo']; /** o bloco da consulta gravada na conversa entrou no lugar do da franquia */ pelaAgenda?: boolean; /** só quando a franquia falhou: o motivo real (o registro, quando o bloco da conversa entra, só diz que ela falhou) */ franquiaPorque?: 'tempo' | 'erro' | 'indice_desatualizado'; ms: number };
 }
 
 interface DoHistorico {
@@ -492,8 +514,8 @@ export async function enxergarOPaciente(deps: DepsDoEnxerga, e: EntradaDoEnxerga
       return { leitura, ms: Date.now() - t0 };
     })(),
   ]);
-  // a franquia não achou o paciente (ou não deu para ler) mas a conversa traz a consulta que o robô da agenda gravou: ela vale no lugar do «não achei» e do aviso. Franquia que ACHOU o paciente manda sozinha.
-  const daAgenda = f.leitura.tipo === 'sem_cadastro' || f.leitura.tipo === 'falhou' ? consultaDaAgendaDaConversa(e.atributos, dataLocalISO((deps.agora ?? (() => new Date()))(), fusoDaUnidade(e.unit))) : null;
+  // a franquia não achou o paciente (ou não deu para ler) mas a conversa traz a consulta nos campos dela (origem desconhecida): ela vale no lugar do «não achei» e do aviso. Franquia que ACHOU o paciente manda sozinha.
+  const daAgenda = f.leitura.tipo === 'sem_cadastro' || f.leitura.tipo === 'falhou' ? consultaDaAgendaDaConversa(e.atributos, diaEHoraNoFuso((deps.agora ?? (() => new Date()))().toISOString(), fusoDaUnidade(e.unit))) : null;
   const blocoFranquia = daAgenda ? blocoDaAgendaDaConversa(daAgenda, { franquiaNaoConferida: f.leitura.tipo === 'falhou' }) : blocoDaFranquia(f.leitura);
   const temMarca = !!h.falas?.some((x) => temRotuloDaEquipe(x.content));
   const bloco = [temMarca ? COMO_LER_O_HISTORICO : null, blocoFranquia].filter((x): x is string => !!x).join('\n\n') || null;
@@ -501,12 +523,21 @@ export async function enxergarOPaciente(deps: DepsDoEnxerga, e: EntradaDoEnxerga
     falasDoModelo: h.falas,
     bloco,
     ...(h.todas ? { mensagens: h.todas } : {}),
-    fontes: [...h.fontes, { nome: 'franquia_pelo_telefone', dados: daAgenda ? fonteDaAgendaDaConversa(f.ms) : fonteDaFranquia(f.leitura, blocoFranquia, f.ms) }],
-    medida: { lidas: h.lidas, paginasAntigas: h.paginasAntigas, juntas: h.juntas, enviadas: h.falas?.length ?? 0, caracteres: h.caracteres, rotuladas: h.rotuladas, franquia: f.leitura.tipo, pelaAgenda: !!daAgenda, ms: Date.now() - inicio },
+    fontes: [...h.fontes, { nome: 'franquia_pelo_telefone', dados: daAgenda ? fonteDaAgendaDaConversa(f.ms, f.leitura.tipo === 'falhou') : fonteDaFranquia(f.leitura, blocoFranquia, f.ms) }],
+    medida: { lidas: h.lidas, paginasAntigas: h.paginasAntigas, juntas: h.juntas, enviadas: h.falas?.length ?? 0, caracteres: h.caracteres, rotuladas: h.rotuladas, franquia: f.leitura.tipo, pelaAgenda: !!daAgenda, ...(f.leitura.tipo === 'falhou' ? { franquiaPorque: f.leitura.porque } : {}), ms: Date.now() - inicio },
   };
 }
 
 // ── a porta real ────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * O que a porta do Atende (`PortasDaIa.enxergarPaciente`) entrega à leitura, a partir do que a rodada já tem: o telefone e os atributos da conversa lida (`lida.attrs`, sem chamada nova ao Chatwoot).
+ * Função própria para o teste provar, sem rede nem banco, que os atributos da conversa chegam até o bloco.
+ */
+export function argumentosDoEnxerga<T extends { lida: Pick<ConversaLida, 'telefone' | 'attrs'> }>(a: T): Omit<T, 'lida'> & { telefone: string | null; atributos: Record<string, unknown> } {
+  const { lida, ...resto } = a;
+  return { ...resto, telefone: lida.telefone, atributos: lida.attrs };
+}
 
 /**
  * A porta do Atende (`PortasDaIa.enxergarPaciente`): chave desligada na unidade/caixa = null, SEM ler nada (a rodada segue exatamente como na base). Ligada, lê e devolve.

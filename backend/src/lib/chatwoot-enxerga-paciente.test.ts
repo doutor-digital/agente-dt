@@ -11,7 +11,9 @@ import { dataPorExtenso } from './feriados.js';
 import {
   AVISO_DA_FRANQUIA_NAO_CONFERIDA,
   BLOCO_SO_EXISTE_CADASTRO,
+  argumentosDoEnxerga,
   blocoDaAgendaDaConversa,
+  CONFIRMAR_O_NOME_DA_CONVERSA,
   blocoDaFranquia,
   consultaDaAgendaDaConversa,
   CONFIRMAR_O_NOME,
@@ -29,7 +31,7 @@ import {
   type DepsDoEnxerga,
   type LeituraDaFranquia,
 } from './chatwoot-enxerga-paciente.js';
-import { falasDaConversa, juntarFalas, portasReais } from './chatwoot-ia.js';
+import { falasDaConversa, juntarFalas } from './chatwoot-ia.js';
 import { ROTULO_EQUIPE, ROTULO_PROPRIO, temRotuloDaEquipe } from './chatwoot-rotulos-da-equipe.js';
 import { falhouPorTempoPeloTelefone, leituraEmCachePeloTelefone, pacienteNaFranquiaPeloTelefone } from '../services/paciente-na-franquia.js';
 import { logger } from './logger.js';
@@ -724,10 +726,13 @@ test('A2 pela agenda: índice SEM o paciente + consulta futura gravada na conver
   const r = await rodarComAtributos(ATRIBUTOS_DA_AGENDA);
   const b = r.bloco!;
   assert.ok(b, 'o bloco entra');
-  assert.match(b, /^# CONSULTA NA AGENDA DA CLÍNICA, GRAVADA NESTA CONVERSA/);
-  assert.ok(b.includes(`consulta marcada na agenda da clínica para ${dataPorExtenso('2026-12-11')} às 14:30 (situação: Confirmado; categoria: Avaliação)`), b);
+  assert.match(b, /^# CONSULTA REGISTRADA NOS CAMPOS DESTA CONVERSA/);
+  assert.ok(b.includes(`Os campos desta conversa dizem que há consulta marcada para ${dataPorExtenso('2026-12-11')} às 14:30 (situação: Confirmado; categoria: Avaliação)`), b);
+  assert.match(b, /NÃO foi conferido agora no sistema da clínica e pode estar desatualizado/);
+  assert.doesNotMatch(b, /agenda da clínica|rotina|robô|15 min/i, 'o bloco não afirma uma origem que o código não sabe');
   assert.match(b, /divergir do que a equipe ou o paciente disseram nesta conversa[^.]*NÃO afirme data nem horário/, 'a REGRA_DA_DIVERGENCIA vale');
-  assert.ok(b.includes(CONFIRMAR_O_NOME), 'a confirmação de em nome de quem está também');
+  assert.ok(b.includes(CONFIRMAR_O_NOME_DA_CONVERSA) && !b.includes(CONFIRMAR_O_NOME), 'a confirmação de em nome de quem está, dita para campos da conversa (nenhum cadastro foi lido)');
+  assert.doesNotMatch(CONFIRMAR_O_NOME_DA_CONVERSA, /cadastro ligado/);
   assert.match(b, /não foi lido, então não afirme nada além disso/, 'não inventa nada além da consulta');
   assert.doesNotMatch(b, /O QUE A FRANQUIA SABE|NÃO FOI POSSÍVEL CONFERIR|Tratamento em andamento/);
   const f = fonte(r, 'franquia_pelo_telefone')!;
@@ -739,38 +744,57 @@ test('A2 pela agenda: índice SEM o paciente + consulta futura gravada na conver
 
 test('A2 pela agenda: o texto do bloco, com dados inventados (a prova do que a Sofia lê)', () => {
   const b = blocoDaAgendaDaConversa({ dia: '2026-12-11', hora: '14:30', situacao: 'Confirmado', categoria: 'Avaliação' });
-  assert.equal(b.split('\n')[0], '# CONSULTA NA AGENDA DA CLÍNICA, GRAVADA NESTA CONVERSA');
-  assert.match(b.split('\n')[1]!, /^Há uma consulta marcada na agenda da clínica para sexta-feira, 11\/12\/2026 às 14:30 \(situação: Confirmado; categoria: Avaliação\)\./);
+  assert.equal(b.split('\n')[0], '# CONSULTA REGISTRADA NOS CAMPOS DESTA CONVERSA');
+  assert.match(b.split('\n')[1]!, /^Os campos desta conversa dizem que há consulta marcada para sexta-feira, 11\/12\/2026 às 14:30 \(situação: Confirmado; categoria: Avaliação\)\. Isto NÃO foi conferido agora no sistema da clínica e pode estar desatualizado;/);
   // sem situação nem categoria: sem parênteses
-  assert.match(blocoDaAgendaDaConversa({ dia: '2026-12-11', hora: '09:00', situacao: null, categoria: null }), /para sexta-feira, 11\/12\/2026 às 09:00\. Isto foi gravado/);
+  assert.match(blocoDaAgendaDaConversa({ dia: '2026-12-11', hora: '09:00', situacao: null, categoria: null }), /para sexta-feira, 11\/12\/2026 às 09:00\. Isto NÃO foi conferido/);
 });
 
-test('A2 pela agenda: consulta de HOJE entra; data PASSADA não entra (nem bloco, nem registro de uso)', async () => {
-  const hoje = await rodarComAtributos({ ...ATRIBUTOS_DA_AGENDA, data_consulta: '2026-12-10' });
-  assert.match(hoje.bloco ?? '', /CONSULTA NA AGENDA DA CLÍNICA/);
+test('A2 pela agenda: consulta de HOJE com hora que ainda não passou entra; data PASSADA não entra (nem bloco, nem registro de uso)', async () => {
+  const hoje = await rodarComAtributos({ ...ATRIBUTOS_DA_AGENDA, data_consulta: '2026-12-10' }); // 14:30 contra 12:00 de agora
+  assert.match(hoje.bloco ?? '', /CONSULTA REGISTRADA NOS CAMPOS/);
   const passada = await rodarComAtributos({ ...ATRIBUTOS_DA_AGENDA, data_consulta: '2026-12-09' });
   assert.equal(passada.bloco, null);
   assert.deepEqual([fonte(passada, 'franquia_pelo_telefone')!.situacao, fonte(passada, 'franquia_pelo_telefone')!.detalhe], ['vazia', 'sem_cadastro']);
   assert.equal(passada.medida.pelaAgenda, false);
 });
 
+test('A2 pela agenda: HOJE com a hora que JÁ PASSOU não entra (08:00 contra 15:00 da clínica); a borda: hora futura no mesmo dia entra, e a hora de agora ainda conta (como `quando >= agora` da franquia)', async () => {
+  const c = chatwootDe(conversaDe(5));
+  const tarde = () => new Date('2026-12-10T18:00:00Z'); // 15:00 em Brasília
+  const roda = (hora: string) => enxergarOPaciente({ ...c.deps, franquia: nenhumaFranquia, agora: tarde }, { unit: unidade(proximaUnidade++), conversa: 1, telefone: TEL, mensagens: c.pagina1, atributos: { ...ATRIBUTOS_DA_AGENDA, data_consulta: '2026-12-10', hora_consulta: hora } });
+  const passou = await roda('08:00');
+  assert.equal(passou.bloco, null, '08:00 já passou às 15:00');
+  assert.equal(passou.medida.pelaAgenda, false);
+  assert.equal(fonte(passou, 'franquia_pelo_telefone')!.detalhe, 'sem_cadastro');
+  assert.equal((await roda('14:59')).bloco, null, 'um minuto antes de agora');
+  assert.match((await roda('15:00')).bloco ?? '', /às 15:00/, 'a hora de agora ainda conta');
+  assert.match((await roda('15:01')).bloco ?? '', /às 15:01/, 'um minuto depois de agora');
+  assert.match((await roda('19:30')).bloco ?? '', /às 19:30/);
+  // amanhã de manhã entra, mesmo com hora «menor» que a de agora
+  const amanha = await enxergarOPaciente({ ...c.deps, franquia: nenhumaFranquia, agora: tarde }, { unit: unidade(proximaUnidade++), conversa: 1, telefone: TEL, mensagens: c.pagina1, atributos: { ...ATRIBUTOS_DA_AGENDA, data_consulta: '2026-12-11', hora_consulta: '08:00' } });
+  assert.match(amanha.bloco ?? '', /às 08:00/);
+});
+
 test('A2 pela agenda: o «hoje» é o do fuso da CLÍNICA (23:30 em Brasília de 10/12 já é 11/12 em UTC: a consulta de 10/12 é de hoje, a de 09/12 é passada)', async () => {
   const c = chatwootDe(conversaDe(5));
   const tarde = () => new Date('2026-12-11T02:30:00Z'); // 23:30 de 10/12 em Brasília
-  const roda = (data: string) => enxergarOPaciente({ ...c.deps, franquia: nenhumaFranquia, agora: tarde }, { unit: unidade(proximaUnidade++), conversa: 1, telefone: TEL, mensagens: c.pagina1, atributos: { ...ATRIBUTOS_DA_AGENDA, data_consulta: data } });
-  assert.match((await roda('2026-12-10')).bloco ?? '', /CONSULTA NA AGENDA/, 'ainda é 10/12 na clínica');
+  const roda = (data: string) => enxergarOPaciente({ ...c.deps, franquia: nenhumaFranquia, agora: tarde }, { unit: unidade(proximaUnidade++), conversa: 1, telefone: TEL, mensagens: c.pagina1, atributos: { ...ATRIBUTOS_DA_AGENDA, data_consulta: data, hora_consulta: '23:45' } });
+  assert.match((await roda('2026-12-10')).bloco ?? '', /CONSULTA REGISTRADA NOS CAMPOS/, 'ainda é 10/12 na clínica');
   assert.equal((await roda('2026-12-09')).bloco, null);
 });
 
 test('A2 pela agenda: só vale consulta de pé, com data E hora: Atendido, Não compareceu, Desmarcado, Remarcado, sem hora, data torta ou sem atributos → nada', () => {
-  const hoje = '2026-12-10';
+  const hoje = { dia: '2026-12-10', hora: '12:00' };
   assert.deepEqual(consultaDaAgendaDaConversa(ATRIBUTOS_DA_AGENDA, hoje), { dia: '2026-12-11', hora: '14:30', situacao: 'Confirmado', categoria: 'Avaliação' });
   assert.deepEqual(consultaDaAgendaDaConversa({ data_consulta: '2026-12-11', hora_consulta: '9:05' }, hoje), { dia: '2026-12-11', hora: '09:05', situacao: null, categoria: null }, 'hora e data bastam: situação e categoria só se houver');
   for (const situacao of ['Atendido', 'Não compareceu', 'Desmarcado', 'Remarcado']) assert.equal(consultaDaAgendaDaConversa({ ...ATRIBUTOS_DA_AGENDA, situacao_consulta: situacao }, hoje), null, situacao);
   assert.equal(consultaDaAgendaDaConversa({ data_consulta: '2026-12-11' }, hoje), null, 'sem hora');
   assert.equal(consultaDaAgendaDaConversa({ hora_consulta: '14:30' }, hoje), null, 'sem data');
   assert.equal(consultaDaAgendaDaConversa({ ...ATRIBUTOS_DA_AGENDA, data_consulta: '11/12/2026' }, hoje), null, 'data fora do formato');
-  assert.equal(consultaDaAgendaDaConversa(ATRIBUTOS_DA_AGENDA, ''), null, 'sem «hoje» válido nunca se aceita (data passada não passaria)');
+  assert.equal(consultaDaAgendaDaConversa(ATRIBUTOS_DA_AGENDA, { dia: '', hora: '12:00' }), null, 'sem «hoje» válido nunca se aceita (data passada não passaria)');
+  assert.equal(consultaDaAgendaDaConversa(ATRIBUTOS_DA_AGENDA, { dia: '2026-12-10', hora: '' }), null, 'sem a hora de agora não dá para dizer que não passou');
+  assert.equal(consultaDaAgendaDaConversa(ATRIBUTOS_DA_AGENDA, null), null);
   assert.equal(consultaDaAgendaDaConversa(undefined, hoje), null);
   assert.equal(consultaDaAgendaDaConversa({}, hoje), null);
   // situação e categoria vão ao prompt: situação que não é de lista (digitada, com instrução) derruba a consulta; categoria fora do formato de lista é omitida
@@ -806,17 +830,20 @@ test('A2 pela agenda: SEM atributos (ou sem consulta neles) o resultado é o de 
 test('A2 pela agenda: leitura que FALHOU (índice desatualizado ou tempo) + consulta gravada → a consulta no lugar do aviso; falhou sem consulta → o aviso de sempre', async () => {
   const falhouNoIndice = (u: Unit, t: string | null) => lerFranquiaDoPaciente(u, t, { ...semIndice, busca: { indice: indiceCom(null, false), agora: AGORA } });
   const com = await rodarComAtributos(ATRIBUTOS_DA_AGENDA, falhouNoIndice);
-  assert.match(com.bloco!, /^# CONSULTA NA AGENDA DA CLÍNICA/);
+  assert.match(com.bloco!, /^# CONSULTA REGISTRADA NOS CAMPOS DESTA CONVERSA/);
   assert.doesNotMatch(com.bloco!, /NÃO FOI POSSÍVEL CONFERIR|Não afirme nem negue consulta/, 'o aviso e a consulta não se contradizem no mesmo prompt');
-  assert.match(com.bloco!, /Agora não foi possível conferir esta consulta no sistema da clínica: ela pode ter mudado[^.]*\. Confirme com o paciente antes de afirmar dia ou horário/, 'leitura que falhou: a dúvida entra no bloco');
+  assert.match(com.bloco!, /A leitura do sistema da clínica falhou agora, então nada foi conferido: confirme com o paciente antes de afirmar dia ou horário/, 'leitura que falhou: a dúvida entra no bloco');
   const ok = await rodarComAtributos(ATRIBUTOS_DA_AGENDA);
-  assert.doesNotMatch(ok.bloco!, /Agora não foi possível conferir/, 'índice fresco sem o paciente: sem a frase de dúvida');
-  assert.equal(fonte(com, 'franquia_pelo_telefone')!.detalhe, 'pela_agenda_da_conversa');
+  assert.doesNotMatch(ok.bloco!, /A leitura do sistema da clínica falhou/, 'índice fresco sem o paciente: sem a frase de dúvida');
+  assert.equal(fonte(com, 'franquia_pelo_telefone')!.detalhe, 'pela_agenda_da_conversa_apos_falha', 'o registro distingue «a franquia falhou» de «a franquia não tem o paciente»');
   assert.equal(com.medida.franquia, 'falhou');
+  assert.equal(com.medida.franquiaPorque, 'indice_desatualizado', 'o motivo real vai ao log');
+  assert.equal(ok.medida.franquiaPorque, undefined);
   const sem = await rodarComAtributos({ ...ATRIBUTOS_DA_AGENDA, data_consulta: '2026-12-01' }, falhouNoIndice);
   assert.equal(sem.bloco, AVISO_DA_FRANQUIA_NAO_CONFERIDA);
   const porTempo = await rodarComAtributos(ATRIBUTOS_DA_AGENDA, async () => ({ tipo: 'falhou', porque: 'tempo' }));
-  assert.match(porTempo.bloco!, /CONSULTA NA AGENDA DA CLÍNICA/);
+  assert.match(porTempo.bloco!, /CONSULTA REGISTRADA NOS CAMPOS/);
+  assert.equal(porTempo.medida.franquiaPorque, 'tempo');
 });
 
 test('A2 pela agenda: unidade sem franquia e telefone que não serve (Instagram) não ganham o bloco: nada a conferir, nada a dizer', async () => {
@@ -829,30 +856,37 @@ test('A2 pela agenda: unidade sem franquia e telefone que não serve (Instagram)
 test('A2 pela agenda: junto do «como ler o histórico», o bloco da agenda segue na mesma ordem do da franquia (como-ler primeiro)', async () => {
   const c = chatwootDe(conversaDe(5, { clinica: EQUIPE }));
   const r = await enxergarOPaciente({ ...c.deps, franquia: semCadastroNoIndice, agora: AGORA }, { unit: unidade(proximaUnidade++), conversa: 1, telefone: TEL, mensagens: c.pagina1, atributos: ATRIBUTOS_DA_AGENDA });
-  const i = r.bloco!.indexOf('# COMO LER O HISTÓRICO'), j = r.bloco!.indexOf('# CONSULTA NA AGENDA');
+  const i = r.bloco!.indexOf('# COMO LER O HISTÓRICO'), j = r.bloco!.indexOf('# CONSULTA REGISTRADA');
   assert.ok(i === 0 && j > i, r.bloco!.slice(0, 80));
 });
 
-test('A2 pela agenda, FIAÇÃO: a porta do Atende leva os atributos da conversa lida até o bloco, sem chamar o Chatwoot de novo; e a porta real (portasReais) os entrega de lida.attrs', async () => {
+test('A2 pela agenda, FIAÇÃO: a porta do Atende leva os atributos da conversa lida (lida.attrs) até o bloco, sem chamar o Chatwoot de novo', async () => {
   const antes = process.env.CHATWOOT_ENXERGA_PACIENTE_SLUGS;
   process.env.CHATWOOT_ENXERGA_PACIENTE_SLUGS = '*';
   let chamadas = 0;
   const ctx = { conta: { url: 'https://exemplo.invalid', conta: 1, token: 't' }, fetch: async () => { chamadas++; throw new Error('não devia ser chamado'); } } as unknown as ContextoChatwoot;
   try {
     aplicarConfigs([comLista([ID_ENXERGA_PACIENTE])]);
-    const entrada = (atributos?: Record<string, unknown>) => ({ unit: unidade(73), slug: SEMENTE_PARAUAPEBAS.slug, caixa: 10, conversa: 1, telefone: TEL, mensagens: conversaDe(3), ...(atributos ? { atributos } : {}) });
-    const comConsulta = await enxergarOPacienteNoChatwoot(ctx, entrada(ATRIBUTOS_DA_AGENDA), juntarFalas, { franquia: semCadastroNoIndice, agora: AGORA });
-    assert.match(comConsulta!.bloco ?? '', /CONSULTA NA AGENDA DA CLÍNICA/);
-    const semConsulta = await enxergarOPacienteNoChatwoot(ctx, entrada(), juntarFalas, { franquia: semCadastroNoIndice, agora: AGORA });
+    // o que a rodada entrega à porta (`PortasDaIa.enxergarPaciente`): a conversa lida, com o telefone e os atributos
+    const daRodada = (attrs: Record<string, unknown>) => ({ unit: unidade(proximaUnidade++), slug: SEMENTE_PARAUAPEBAS.slug, caixa: 10, conversa: 1, mensagens: conversaDe(3), lida: { id: 1, nome: 'Paciente Inventado', telefone: TEL, attrs, etiquetas: [], grupo: false, interno: false } });
+    const entrada = argumentosDoEnxerga(daRodada(ATRIBUTOS_DA_AGENDA));
+    assert.equal(entrada.telefone, TEL);
+    assert.deepEqual(entrada.atributos, ATRIBUTOS_DA_AGENDA);
+    assert.ok(!('lida' in entrada));
+    const comConsulta = await enxergarOPacienteNoChatwoot(ctx, entrada, juntarFalas, { franquia: semCadastroNoIndice, agora: AGORA });
+    assert.match(comConsulta!.bloco ?? '', /CONSULTA REGISTRADA NOS CAMPOS DESTA CONVERSA/);
+    const semConsulta = await enxergarOPacienteNoChatwoot(ctx, argumentosDoEnxerga(daRodada({})), juntarFalas, { franquia: semCadastroNoIndice, agora: AGORA });
     assert.equal(semConsulta!.bloco, null);
     assert.equal(chamadas, 0);
-    // a porta REAL (a que a rodada usa) entrega `lida.attrs` à de cima: sem isso o bloco nunca entra em produção, e nenhum teste de bloco perceberia
-    const fonteDaIa = (await import('node:fs')).readFileSync(new URL('./chatwoot-ia.ts', import.meta.url), 'utf8');
-    assert.match(fonteDaIa, /enxergarPaciente: \(a\) => enxergarOPacienteNoChatwoot\(ctx, \{ \.\.\.a, telefone: a\.lida\.telefone, atributos: a\.lida\.attrs \}/);
-    assert.equal(typeof portasReais(ctx).enxergarPaciente, 'function');
   } finally {
     aplicarConfigs([SEMENTE_PARAUAPEBAS]);
     if (antes !== undefined) process.env.CHATWOOT_ENXERGA_PACIENTE_SLUGS = antes;
     else delete process.env.CHATWOOT_ENXERGA_PACIENTE_SLUGS;
   }
+});
+
+test('A2 pela agenda, FIAÇÃO: a porta real (portasReais) monta a entrada com argumentosDoEnxerga, e não à mão (senão lida.attrs se perde)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const usa = /enxergarPaciente: \(a\) => enxergarOPacienteNoChatwoot\(ctx, argumentosDoEnxerga\(a\), juntarFalas\)/.test(readFileSync(new URL('./chatwoot-ia.ts', import.meta.url), 'utf8'));
+  assert.ok(usa, 'portasReais.enxergarPaciente deve chamar enxergarOPacienteNoChatwoot(ctx, argumentosDoEnxerga(a), juntarFalas)');
 });
