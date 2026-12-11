@@ -170,6 +170,7 @@ import {
   funilTarefaHandler,
 } from '../controllers/funil.controller.js';
 import { relatoriosLeadsHandler } from '../controllers/relatorios.controller.js';
+import { agendarDadosHandler, agendarEstadoHandler, agendarGravarHandler, agendarHorariosHandler } from '../controllers/cadastrar-agendar.controller.js';
 import { assistenteModeloPreenchidoHandler, assistenteAvaliarHandler, assistenteRespostasHandler, assistenteEstadoHandler, assistentePausaAcaoHandler, assistentePausaEstadoHandler, assistentePerguntarHandler, assistenteSugerirHandler } from '../controllers/assistente.controller.js';
 import { historicoConversaHandler } from '../controllers/historico-antigo.controller.js';
 import { secaoDaConversaHandler } from '../controllers/secao-paciente.controller.js';
@@ -520,6 +521,11 @@ apiRouter.post('/public/assistente/pausa', assistentePausaAcaoHandler);
 apiRouter.post('/public/assistente/avaliar', assistenteAvaliarHandler);
 apiRouter.get('/public/assistente/respostas', assistenteRespostasHandler);
 apiRouter.post('/public/assistente/modelo-preenchido', assistenteModeloPreenchidoHandler);
+// «Cadastrar e agendar» (📅 da caixa de texto do CRM): só com a chave da unidade ligada (CHATWOOT_CADASTRAR_AGENDAR_SLUGS); login de quem atende em cabeçalhos próprios
+apiRouter.get('/public/agendar/estado', agendarEstadoHandler);
+apiRouter.get('/public/agendar/dados', agendarDadosHandler);
+apiRouter.get('/public/agendar/horarios', agendarHorariosHandler);
+apiRouter.post('/public/agendar', agendarGravarHandler);
 // Tela «Relatórios» do CRM: SÓ a administradora da conta (papel conferido no servidor), só nas contas de CHATWOOT_RELATORIOS_CONTAS. Só leitura.
 apiRouter.get('/public/relatorios/leads', relatoriosLeadsHandler);
 // O histórico antigo do paciente (mensagens de antes do CRM novo) acima da conversa: só leitura, login do Chatwoot de quem abriu a conversa.

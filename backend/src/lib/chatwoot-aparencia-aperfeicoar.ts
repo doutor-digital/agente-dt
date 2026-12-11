@@ -31,7 +31,8 @@ const COL = `${ROW} > div.py-3 > div.absolute`;
 const svg = (d: string, cor = '#54656f', w = 2) =>
   `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='${cor}' stroke-width='${w}' stroke-linecap='round' stroke-linejoin='round'>${d}</svg>`)}")`;
 const ICO_CONVERSA = svg("<path d='M21 11.5a8.4 8.4 0 0 1-9 8.4 8.8 8.8 0 0 1-3.9-.9L3 20l1.1-4.4A8.4 8.4 0 1 1 21 11.5z'/><path d='M8.5 11.5h.01M12 11.5h.01M15.5 11.5h.01'/>", 'black', 1.6);
-const ICO_RAIO = svg("<path d='M13 2 4 14h7l-1 8 9-12h-7z'/>", 'black');
+// o ⚡ como o ícone nativo do campo: Phosphor «lightning» (grade de 256), traço fino (16 em 256 = cerca de 1 px a 14 px)
+const ICO_RAIO = `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256' fill='none' stroke='black' stroke-width='16' stroke-linecap='round' stroke-linejoin='round'><polygon points='160 16 144 96 208 120 96 240 112 160 48 136 160 16'/></svg>`)}")`;
 const ICO_SETA = svg("<path d='M12 5v14M6 13l6 6 6-6'/>", 'black', 2.2);
 
 /** Os blocos que NÃO levam `!important`: os quadros da animação e a variável com a imagem embutida. */
@@ -295,7 +296,9 @@ ${P} #app [data-ap-autor="auto"]::before{content:url("data:image/svg+xml,%3Csvg%
 ${P} #app [data-ap-autor="gente"]::before{content:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2213%22%20height%3D%2213%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%231f7a55%22%20stroke-width%3D%222.2%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20%3E%3Ccircle%20cx%3D%2212%22%20cy%3D%228%22%20r%3D%225%22%20%2F%3E%3Cpath%20d%3D%22M20%2021a8%208%200%200%200-16%200%22%20%2F%3E%3C%2Fsvg%3E") " " attr(data-ap-nome)!important;color:#1f7a55!important}
 /* ---------- ajudas: ⚡ respostas rápidas (no campo), próxima não lida (na lista) ---------- */
 ${P} [data-ap-resp]{position:relative;transition:color .18s,background-color .18s,transform .18s var(--dd-ap-mola)}
-${P} [data-ap-resp]::before{content:"";width:19px;height:19px;background:currentColor;-webkit-mask:var(--dd-ap-raio) center/contain no-repeat;mask:var(--dd-ap-raio) center/contain no-repeat}
+/* uns 10 px de folga entre a fila de ícones (😊 📎 ⚡ 📅) e o texto digitado */
+${P} .reply-box__top .ProseMirror{padding-left:10px}
+${P} [data-ap-resp]::before{content:"";width:14px;height:14px;background:currentColor;-webkit-mask:var(--dd-ap-raio) center/contain no-repeat;mask:var(--dd-ap-raio) center/contain no-repeat}
 /* o seletor é forte de propósito: o campo em grade (chatwoot-aparencia-wa.ts) põe display:flex em todo filho da .left-wrap */
 ${P} .reply-box:has(.reply-box__top .cursor-not-allowed) .left-wrap > [data-ap-resp][data-ap-resp]{display:none}
 ${P} [data-ap-prox]{position:absolute;right:16px;bottom:16px;z-index:20;width:42px;height:42px;border-radius:999px;border:0;padding:0;display:flex;align-items:center;justify-content:center;background:var(--wa-in);color:var(--wa-ic);cursor:pointer;box-shadow:0 2px 8px rgba(11,20,26,.18);transition:transform .2s var(--dd-ap-mola),box-shadow .2s,color .2s;animation:ddApSobe .35s backwards}

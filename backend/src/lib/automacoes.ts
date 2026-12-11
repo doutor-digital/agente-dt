@@ -2599,6 +2599,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     quandoVazio: 'desligado',
     arquivo: 'src/lib/chatwoot-enxerga-paciente.ts',
   },
+  {
+    id: 'chatwoot-cadastrar-agendar',
+    chave: 'CHATWOOT_CADASTRAR_AGENDAR_SLUGS',
+    nome: 'CRM: cadastrar o lead e agendar a consulta pelo cartão (📅 da caixa de texto)',
+    resumo: 'A atendente cadastra o paciente e marca a consulta na franquia pelo cartão do CRM, e o cartão se atualiza sozinho.',
+    oQueFaz:
+      'Ligada, aparece o ícone 📅 na caixa de texto das conversas da unidade. O cartão mostra só os horários LIVRES da agenda da franquia no dia escolhido (os mesmos que a Sofia oferece); a origem e o tipo de consulta vêm da franquia (a origem do anúncio já vem marcada quando dá). Em «Agendar»: cadastra o paciente na franquia se ainda não existe (só reaproveita cadastro com o mesmo telefone completo e nome parecido; na dúvida, recusa em vez de adivinhar), marca a consulta, e SÓ DEPOIS de a franquia aceitar grava no cartão do CRM: etapa Agendado, data, hora, tipo, situação, valor, quem agendou, pagamento antecipado (e a etiqueta «pagou-antecipado»), a origem da franquia no contato e, se a atendente escrever, a observação para o GAC. Se o paciente já tem consulta, escolher outro horário DESMARCA a antiga e marca a nova (marca a nova primeiro; se a antiga não desmarcar, avisa o João). A mensagem de confirmação aparece pronta na caixa de texto; ela NÃO é enviada sozinha. Se a franquia recusar, nada é gravado no CRM e o cartão diz o motivo em português simples.',
+    pegadinha:
+      'NASCE DESLIGADA e ESCREVE de verdade, na agenda da franquia e no cartão. Vale por UNIDADE, em todas as caixas dela que falam com paciente (a do 0153 também: a lista de automações da caixa não manda aqui); a caixa de histórico antigo nunca. Gravar a etapa Agendado com «pagamento antecipado» ativa a régua do template de pagamento antecipado (é o desenho). O 📅 lê as origens e os tipos da franquia da unidade (24 h de cache); o token da unidade precisa poder escrever na agenda e no cadastro. Os campos `valor_consulta` e `observacao_gac` precisam existir na conta do Chatwoot. Quem está em tratamento ou alta não muda de etapa (só os campos). A origem da franquia vai para o atributo novo do contato `origem_franquia`, que não mexe na origem dos robôs de rastreio. Não faz a sondagem da Sofia (marcar e desmarcar de teste): a franquia recusa na hora de marcar se o horário foi ocupado. Desligar: tirar a unidade da chave ou desligar na tela; o `menu.js` de quem já está com o CRM aberto some em até 5 minutos, e o servidor recusa na hora.',
+    risco: 'escreve-campo',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/chatwoot-cadastrar-agendar.ts',
+  },
 ] as const;
 
 const PORCHAVE = new Map(AUTOMACOES.map((a) => [a.chave, a]));

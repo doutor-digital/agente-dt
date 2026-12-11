@@ -50,6 +50,8 @@ import { instanteNoFuso, searchTreatments } from '../services/spine.service.js';
 import { arquivoComEtapa, CAIXAS_HISTORICO, CAIXAS_REGUA, CAMPO_PARTIDA, ehArquivo } from '../lib/chatwoot-regua.js';
 import { assistenteJs } from '../lib/chatwoot-assistente-ui.js';
 import { botaoPausarJs } from '../lib/chatwoot-botao-pausar.js';
+import { cadastrarAgendarJs } from '../lib/chatwoot-cadastrar-agendar-ui.js';
+import { algumaUnidadeLigada as cadastrarAgendarLigado } from './cadastrar-agendar.controller.js';
 import { historicoAntigoJs } from '../lib/chatwoot-historico-antigo-ui.js';
 import { FUNIL_FRESCO_MS, FUNIL_VELHO_MS, lerPaginasCruas, MemoriaDeLeitura, semArquivo, type Arquivo, type LeituraCrua } from '../lib/funil-leitura.js';
 import { guiaJs, guiaDaEtapaLigado } from '../lib/chatwoot-guia-etapas.js';
@@ -1813,7 +1815,9 @@ export function montarMenuJs(agente: string, contasDoGuiaSemAntecipado: readonly
   const modoWhatsapp = modoWhatsappJs(process.env, agente);
   // a seção «Paciente» nos dados do contato (franquia + Caixa, só leitura, só na aparência «WhatsApp Web»): vazia sem CHATWOOT_SECAO_PACIENTE_CONTAS
   const secaoPaciente = secaoPacienteJs(origem);
-  const opcionais = [guia, selo, dominio, rotulo, cartao, modelo, pausar, historico, dataSemFuso, barra, modoWhatsapp, secaoPaciente].map((b) => (b ? `;try{\n${b}\n}catch(e){}\n` : '')).join('');
+  // o 📅 «Cadastrar e agendar» da caixa de texto (grava na franquia e no cartão): vazio sem nenhuma unidade com CHATWOOT_CADASTRAR_AGENDAR_SLUGS; o servidor ainda confere a unidade da conversa a cada abertura
+  const cadastrarAgendar = cadastrarAgendarJs(origem, cadastrarAgendarLigado());
+  const opcionais = [guia, selo, dominio, rotulo, cartao, modelo, pausar, historico, dataSemFuso, barra, modoWhatsapp, secaoPaciente, cadastrarAgendar].map((b) => (b ? `;try{\n${b}\n}catch(e){}\n` : '')).join('');
   // «Relatórios» (08/12): as contas do CRM com a tela ligada (CHATWOOT_RELATORIOS_CONTAS; vazia = o item nunca aparece). Só ids inteiros: nada do ambiente além disto vai neste arquivo público
   const contasRel = JSON.stringify(contasDosRelatorios(process.env));
   return `${MENU_JS.split('__AGENTE__').join(origem).split('__CONTAS_REL__').join(contasRel)}\n;try{\n${assistenteJs().split('__AGENTE__').join(origem)}\n}catch(e){}\n${opcionais}`;

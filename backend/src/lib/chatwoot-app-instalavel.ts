@@ -65,7 +65,7 @@ export function iconeAppHandler(req: Request, res: Response): void {
 
 /** O CORS do manifesto e dos ícones: só as origens do Chatwoot (a principal e a de cada clínica); qualquer outra volta `null` e cai na regra geral do servidor. Sem cookie. */
 export function corsDoApp(path: string, origem: string, chatwoot: string | readonly string[] | undefined): { origin: true; credentials: false; methods: string[] } | null {
-  if (path !== '/funil/app.webmanifest' && !path.startsWith('/funil/app-icone/')) return null;
+  if (path !== '/funil/app.webmanifest' && path !== '/funil/fonte/dm-sans-v1.woff2' && !path.startsWith('/funil/app-icone/')) return null;
   const aceitas = (Array.isArray(chatwoot) ? chatwoot : chatwoot ? [chatwoot] : []).flatMap((u: string) => {
     try { return [new URL(u).origin]; } catch { return []; }
   });
