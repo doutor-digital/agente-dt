@@ -20,6 +20,7 @@ import { paginaRobosHandler } from './controllers/robos.controller.js';
 import { paginaDisparosHandler } from './controllers/disparos.controller.js';
 import { menuFunilHandler, paginaFunilHandler } from './controllers/funil.controller.js';
 import { corsDoAssistente, paginaAssistenteHandler } from './controllers/assistente.controller.js';
+import { fonteDmSansHandler } from './lib/fonte-dm-sans.js';
 import { corsDoApp, iconeAppHandler, manifestoAppHandler } from './lib/chatwoot-app-instalavel.js';
 import { origensDoChatwoot } from './lib/origens-do-chatwoot.js';
 import { paginaAltaHandler } from './controllers/alta.controller.js';
@@ -234,6 +235,8 @@ async function main(): Promise<void> {
   // O aplicativo instalável («Doutor Digital Atende», 08/12): o menu.js troca o manifesto do Chatwoot por este; público, com CORS aberto (ver lib/chatwoot-app-instalavel.ts).
   app.get('/funil/app.webmanifest', manifestoAppHandler);
   app.get('/funil/app-icone/:nome', iconeAppHandler);
+  // A fonte DM Sans dos cartões novos do CRM, hospedada aqui (nunca o Google Fonts); cache de 1 ano, nome com versão (ver lib/fonte-dm-sans.ts).
+  app.get('/funil/fonte/dm-sans-v1.woff2', fonteDmSansHandler);
   // "Agente" (menu do Chatwoot, 13/11): a equipe cuida da própria Sofia — avaliações, regras, teste, pausadas e pedidos à Doutor
   // Digital. Sob /funil para o menu entregar a sessão. /funil/testar-ia é o endereço antigo (menu.js em cache no navegador).
   app.get('/funil/agente', paginaAgenteHandler);

@@ -416,6 +416,11 @@ const ROTAS_DO_BOTAO: Readonly<Record<string, readonly string[]>> = {
   '/api/public/historico/conversa': ['GET'],
   // a seção «Paciente» dos dados do contato (franquia + Caixa, só leitura, com o login de quem abriu a conversa)
   '/api/public/paciente/conversa': ['GET'],
+  // «Cadastrar e agendar» (o 📅 da caixa de texto): estado, listas, horários livres e o agendamento, com o login de quem abriu a conversa
+  '/api/public/agendar/estado': ['GET'],
+  '/api/public/agendar/dados': ['GET'],
+  '/api/public/agendar/horarios': ['GET'],
+  '/api/public/agendar': ['POST'],
 };
 
 /**
