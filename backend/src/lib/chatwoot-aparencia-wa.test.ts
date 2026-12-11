@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CSS_APARENCIA_WA, LOGICA_APARENCIA_JS, LOGO_DD_BASE64, logicaAparenciaJs } from './chatwoot-aparencia-wa.js';
 import { CSS_MODO_WHATSAPP, modoWhatsappJs } from './chatwoot-modo-whatsapp.js';
+import { CSS_TEMA } from './chatwoot-aparencia-tema.js';
 import { CSS_PC } from './chatwoot-aparencia-pc.js';
 
 const P = 'html[data-dd-wap][data-dd-wa]';
@@ -607,7 +608,7 @@ test('APARÊNCIA DOM (chip 📅): 8 arranjos da linha (caixa única, 2+ caixas, 
 });
 
 test('APARÊNCIA CSS (trilho, 11/12): Contatos/Relatórios do Chatwoot no trilho fechado têm o desenho dos canais (pílula 52×32, ícone 22 px, nome embaixo) sem reexibir item escondido nem mexer nos canais', () => {
-  const A = `${P} aside[data-wap-fechado] nav>ul>li:not([data-wap-canais])>a[data-dd-wa-nome]`;
+  const A = `${P}:not([data-dd-wa-menu]) aside[data-wap-fechado] nav>ul>li:not([data-wap-canais])>a[data-dd-wa-nome]`;
   const deles = regras.filter((l) => separar(seletores(l)).some((s) => s.trim().startsWith(A)));
   assert.ok(deles.length >= 8, 'as regras dos itens nativos existem');
   // só no trilho FECHADO e nunca nos canais (que já têm o nome deles num <b>: o ::after duplicaria)
@@ -627,4 +628,19 @@ test('APARÊNCIA CSS (trilho, 11/12): Contatos/Relatórios do Chatwoot no trilho
   assert.doesNotMatch(corpo(doLink[0]!), /(^|;)display:/, 'o <a> não ganha display');
   // a regra de escondê-los continua
   assert.ok(CSS_APARENCIA_WA.includes(`${P} aside[data-wap-fechado]:has([data-wap-canais]) a[href$="/dashboard"]{display:none!important}`));
+
+  // TODA regra que desenha o item pelo nome gravado (claro e escuro) vale só no trilho FECHADO e com o ☰ fechado: o data-wap-fechado
+  // é recalculado a cada 1 s e, sem o :not([data-dd-wa-menu]), o menu aberto pegaria o desenho do trilho (sênior 11/12)
+  const todas = [...regras, ...CSS_TEMA.split('\n').filter((l) => l.includes('{') && !l.startsWith('/*'))].flatMap((l) => separar(seletores(l))).filter((s) => s.includes('a[data-dd-wa-nome]'));
+  assert.ok(todas.length >= 15, 'as regras do claro e do escuro');
+  for (const s of todas) {
+    assert.ok(s.includes('aside[data-wap-fechado]'), `só no trilho fechado: ${s}`);
+    assert.ok(s.includes(':not([data-dd-wa-menu]) aside'), `só com o ☰ fechado: ${s}`);
+  }
+  // «Conversas» com o contador vermelho: o ::after é do nome (sem a bolinha 12×12) e a bolinha vai para o ::before
+  const conta = `${P}:not([data-dd-wa-menu]) aside[data-wap-fechado] nav>ul>li:has(a[data-dd-conta])>a[data-dd-wa-nome]`;
+  const zera = regras.find((l) => seletores(l).trim() === `${conta}::after`);
+  assert.ok(zera && /position:static!important/.test(corpo(zera)) && /background:none!important/.test(corpo(zera)) && /width:auto!important/.test(corpo(zera)), 'o ::after do nome não herda a bolinha');
+  const bolinha = regras.find((l) => seletores(l).trim() === `${conta}::before`);
+  assert.ok(bolinha && /content:""/.test(corpo(bolinha)) && /background:#DC2626/.test(corpo(bolinha)), 'a bolinha vermelha no ::before');
 });
