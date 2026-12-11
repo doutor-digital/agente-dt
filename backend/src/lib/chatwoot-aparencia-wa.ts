@@ -260,6 +260,17 @@ ${P} aside [data-wap-canais] a b{font:400 11px/1.15 var(--dd-wa-fonte)!important
 ${P} aside [data-wap-canais] a[data-on] b{color:var(--wapc)!important;font-weight:600!important}
 ${P} aside [data-wap-canais] a:focus-visible{outline:2px solid var(--wa-verde-esc);outline-offset:2px;border-radius:12px!important}
 ${P} aside [data-wap-canais] a[data-c=ia]{margin-top:2px!important;padding-top:12px!important;border-top:1px solid var(--wa-borda)!important;width:40px!important;align-self:center}
+/* itens do próprio Chatwoot no trilho fechado (Contatos, Relatórios…): o mesmo desenho dos canais acima — pílula de 52×32, ícone de linha de 22 px cinza e o nome embaixo (o nome vem do data-dd-wa-nome que o modo WhatsApp grava); o ativo ganha a pílula cinza e o nome em negrito (João 11/12: «os de baixo estão diferentes»). Sem «display» aqui: itens que outras regras escondem (painel, #agente) continuam escondidos; os canais (li[data-wap-canais]) têm regra própria */
+${P} aside[data-wap-fechado] nav>ul>li:not([data-wap-canais])>a[data-dd-wa-nome]{flex-direction:column!important;align-items:center!important;gap:3px!important;width:100%!important;height:auto!important;min-height:0!important;margin:0!important;padding:0!important;border-radius:0!important;background:transparent!important;opacity:1!important;filter:none!important;box-shadow:none!important;outline:none!important}
+${P} aside[data-wap-fechado] nav>ul>li:not([data-wap-canais])>a[data-dd-wa-nome]>div:first-child{width:52px;height:32px;border-radius:16px;display:grid!important;place-items:center;background:transparent;color:#54656f!important;transition:background .15s ease,color .15s ease}
+${P} aside[data-wap-fechado] nav>ul>li:not([data-wap-canais])>a[data-dd-wa-nome]>div:first-child>:is(span,svg){width:22px!important;height:22px!important;color:inherit!important;opacity:1!important}
+${P} aside[data-wap-fechado] nav>ul>li:not([data-wap-canais])>a[data-dd-wa-nome]>div:first-child>svg *{stroke:currentColor!important}
+${P} aside[data-wap-fechado] nav>ul>li:not([data-wap-canais])>a[data-dd-wa-nome]>div:nth-child(2){display:none!important}
+${P} aside[data-wap-fechado] nav>ul>li:not([data-wap-canais])>a[data-dd-wa-nome]::after{content:attr(data-dd-wa-nome);font:400 11px/1.15 var(--dd-wa-fonte);color:#667781;white-space:nowrap}
+${P} aside[data-wap-fechado] nav>ul>li:not([data-wap-canais])>a[data-dd-wa-nome]:hover>div:first-child{background:rgba(11,20,26,.06)}
+${P} aside[data-wap-fechado] nav>ul>li:not([data-wap-canais])>a[data-dd-wa-nome]:is(.font-medium,[aria-current],.router-link-active)>div:first-child{background:#e9edef;color:#111b21!important}
+${P} aside[data-wap-fechado] nav>ul>li:not([data-wap-canais])>a[data-dd-wa-nome]:is(.font-medium,[aria-current],.router-link-active)::after{color:#111b21;font-weight:600}
+${P} aside[data-wap-fechado] nav>ul>li:not([data-wap-canais])>a[data-dd-wa-nome]:focus-visible{outline:2px solid var(--wa-verde-esc)!important;outline-offset:2px;border-radius:12px!important}
 ${P} aside[data-wap-fechado]:has([data-wap-canais]) a[href="#agente"]{display:none!important}
 ${P} .reply-box:has(.reply-box__top .cursor-not-allowed) .left-wrap{display:flex!important;align-items:center!important}
 ${P} aside[data-wap-fechado]:has([data-wap-canais]) a[href$="/dashboard"]{display:none!important}

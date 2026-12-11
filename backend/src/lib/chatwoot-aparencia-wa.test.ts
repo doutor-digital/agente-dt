@@ -605,3 +605,26 @@ test('APARÊNCIA DOM (chip 📅): 8 arranjos da linha (caixa única, 2+ caixas, 
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('APARÊNCIA CSS (trilho, 11/12): Contatos/Relatórios do Chatwoot no trilho fechado têm o desenho dos canais (pílula 52×32, ícone 22 px, nome embaixo) sem reexibir item escondido nem mexer nos canais', () => {
+  const A = `${P} aside[data-wap-fechado] nav>ul>li:not([data-wap-canais])>a[data-dd-wa-nome]`;
+  const deles = regras.filter((l) => separar(seletores(l)).some((s) => s.trim().startsWith(A)));
+  assert.ok(deles.length >= 8, 'as regras dos itens nativos existem');
+  // só no trilho FECHADO e nunca nos canais (que já têm o nome deles num <b>: o ::after duplicaria)
+  for (const l of deles) for (const s of separar(seletores(l))) {
+    assert.ok(s.includes('aside[data-wap-fechado]'), `só no trilho fechado: ${s}`);
+    assert.ok(s.includes('li:not([data-wap-canais])>a'), `fora dos canais: ${s}`);
+  }
+  // o nome embaixo vem do data-dd-wa-nome que o modo WhatsApp grava
+  assert.ok(deles.some((l) => seletores(l).endsWith('::after') && /content:attr\(data-dd-wa-nome\)/.test(corpo(l))), 'o nome embaixo do ícone');
+  // a pílula e o ícone com as medidas dos canais
+  const pilula = deles.find((l) => seletores(l).trim() === `${A}>div:first-child`);
+  assert.ok(pilula && /width:52px/.test(corpo(pilula)) && /height:32px/.test(corpo(pilula)) && /border-radius:16px/.test(corpo(pilula)));
+  assert.ok(deles.some((l) => /width:22px!important;height:22px!important/.test(corpo(l))), 'ícone de 22 px como os canais');
+  // armadilha: um display no <a> reexibe o que outras regras escondem (painel, #agente) — o espaço entre os ícones dobrou na prévia
+  const doLink = deles.filter((l) => seletores(l).trim() === A);
+  assert.equal(doLink.length, 1);
+  assert.doesNotMatch(corpo(doLink[0]!), /(^|;)display:/, 'o <a> não ganha display');
+  // a regra de escondê-los continua
+  assert.ok(CSS_APARENCIA_WA.includes(`${P} aside[data-wap-fechado]:has([data-wap-canais]) a[href$="/dashboard"]{display:none!important}`));
+});
