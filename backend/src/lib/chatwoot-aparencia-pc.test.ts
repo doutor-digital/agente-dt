@@ -91,6 +91,12 @@ test('PC CSS: cada conserto está no CSS (1 a 13 da varredura)', () => {
   // 6. nota interna
   tem('content:"Nota interna — só a equipe vê"!important', 'texto da nota interna');
   tem(`${P} .reply-box.is-private .reply-box__top`, 'fundo âmbar da nota');
+  // 6b (11/12, João «ficou esquisito»): a nota é UMA pílula âmbar. A metade esquerda (.left-wrap, branca no visual WA) fica âmbar inteira
+  // e os botões dela ficam transparentes; pintar cada botão sozinho deixava bloquinhos âmbar com branco em volta.
+  tem(`${P} .reply-box.is-private:not(:has(.reply-box__top .cursor-not-allowed)) .left-wrap{background:#fff3c4!important}`, 'metade esquerda âmbar inteira');
+  tem(`${P} .reply-box.is-private:not(:has(.reply-box__top .cursor-not-allowed)) .left-wrap > :not(.fixed){background:transparent!important}`, 'botões transparentes em cima da pílula');
+  tem(`${D} .reply-box.is-private .reply-box__top,${D} .reply-box.is-private:not(:has(.reply-box__top .cursor-not-allowed)) .left-wrap{background:#3b3419!important}`, 'pílula da nota no escuro');
+  assert.ok(!/\.left-wrap > \*\{background:#(fff3c4|3b3419)/.test(CSS_PC), 'nenhum botão pintado sozinho de âmbar');
   // 7 retirado (sênior): o aviso das 24 h nunca casava no Chatwoot 4.19.1 (pedia editor travado E botão desativado, que não acontecem juntos) e a pílula já avisa «Passou de 24 h…»
   assert.ok(!CSS_PC.includes('Mais de 24 h') && !/button\[disabled\] \+ div/.test(CSS_PC), 'a regra do aviso das 24 h saiu inteira');
   // 11 (sugestão do sênior): a regra da bolinha não esconde o chip 📅 da consulta (data-dd-wa-consulta)
