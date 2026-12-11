@@ -510,7 +510,8 @@ test('só roda na janela de cima (não dentro de iframe) e só uma vez por pági
   rodar(JS, n);
   rodar(JS, n);
   assert.equal(n.intervalos.length, 1, 'a segunda execução na mesma página não duplica a checagem');
-  assert.equal(n.escutasDoc.keydown?.length, 2, 'teclado: o da nota/janela de tarefas e o de sempre');
+  // desde 11/12 o visual vale para todos: os atalhos do pacote 2a (chatwoot-aparencia-extras.ts) também escutam o teclado, uma vez só
+  assert.equal(n.escutasDoc.keydown?.length, 3, 'teclado: o da nota/janela de tarefas, o de sempre e o dos atalhos');
 });
 
 // ── separador por dia e hora HH:MM ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -3484,7 +3485,8 @@ test('OBSERVADOR: só childList+subtree no body; uma passada por quadro; janela 
   assert.equal(alvo, doc.body, 'observa o body');
   assert.equal(descartes, 0, 'a passada de entrada roda antes do observador existir: nada a descartar ainda');
   assert.equal(n.intervalos.length, 1, 'o laço de 1 s continua como rede de segurança');
-  assert.equal(guardas.length, 1, 'o gancho da troca de rota entra uma vez só');
+  // 2 ganchos: o dos atalhos do pacote 2a (entra na 1ª passada, que roda antes do observador existir) e o do observador (o ÚLTIMO, o que este teste aciona)
+  assert.equal(guardas.length, 2, 'o gancho da troca de rota entra uma vez só (mais o dos atalhos)');
   // 1) rajada de 50 mudanças longe da última passada: UM quadro agendado, nenhuma espera
   agora += 500;
   for (let i = 0; i < 50; i++) aoMudar!();
@@ -3503,7 +3505,7 @@ test('OBSERVADOR: só childList+subtree no body; uma passada por quadro; janela 
   assert.equal(quadros.length, 1); quadros.shift()!();
   assert.equal(descartes, 2);
   // 3) troca de rota agenda a passada (e também não duplica)
-  agora += 500; guardas[0]!(); guardas[0]!();
+  agora += 500; const rotaDoObservador = guardas[guardas.length - 1]!; rotaDoObservador(); rotaDoObservador();
   assert.equal(quadros.length, 1, 'a rota agenda UMA passada'); quadros.shift()!();
   assert.equal(descartes, 3);
   // 4) o laço de 1 s também passa e também descarta
@@ -3511,7 +3513,7 @@ test('OBSERVADOR: só childList+subtree no body; uma passada por quadro; janela 
   assert.equal(descartes, 4);
   // o gancho continua UM só DEPOIS da 2ª, 3ª... passada (o `var obsRota = false` ficava depois da 1ª passada e a zerava: o 2º registro entrava)
   n.intervalos[0]!(); n.intervalos[0]!();
-  assert.equal(guardas.length, 1, 'o afterEach do roteador entra uma vez só, mesmo depois de várias passadas');
+  assert.equal(guardas.length, 2, 'o afterEach do roteador entra uma vez só (mais o dos atalhos), mesmo depois de várias passadas');
   // 5) conta fora da lista: o observador não agenda nada
   const fora = navegador({ path: '/app/accounts/77/conversations/3', mensagens: [] });
   const q2: Array<() => void> = []; let mudou2: (() => void) | null = null;
