@@ -191,6 +191,9 @@ ${D} #app .conversations-list .conversation{box-shadow:inset 0 -1px 0 #222d34!im
 ${D} #app .conversations-list .conversation:hover{background:#202c33!important}
 ${D} #app .conversations-list .conversation.active{background:#1f2c34!important}
 
+/* a linha crua «número@s.whatsapp.net» (identificador do contato da API não oficial) não aparece; o telefone formatado continua */
+${P} #app [data-ap-perfil] [data-ap-id]{display:none!important}
+
 /* ---------- painel do contato no jeito do WhatsApp (computador; no celular a tela «Dados do contato» já tem desenho próprio) ---------- */
 @media (min-width:768px){
 ${P} [data-ap-painel]{--ap-fundo:#f7f8fa;--ap-cartao:#fff;--ap-borda:#e9edef;--ap-txt:#111b21;--ap-sub:#667781;background:var(--ap-fundo)}
@@ -213,19 +216,23 @@ ${P} #app [data-ap-perfil] a[href^="tel:"]{align-items:center;height:22px}
 ${P} #app [data-ap-perfil] a[href^="tel:"] > svg{width:14px;height:14px;flex:0 0 14px}
 ${P} #app [data-ap-perfil] [class*="group/name"] + div{opacity:.55;transition:opacity .15s}
 ${P} #app [data-ap-perfil] [class*="group/name"] + div:hover{opacity:1}
-${P} [data-ap-acoes]{justify-content:center;gap:12px;margin-top:14px;flex-wrap:nowrap}
+/* a fileira cabe SEMPRE na largura do painel (280 a 480 px) com 4, 5 ou 6 botões: colunas iguais que encolhem juntas (no máximo 72 px cada), sem sair da borda nem rolar de lado */
+${P} [data-ap-acoes]{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,72px);justify-content:center;gap:8px;margin-top:14px;width:100%;max-width:100%;min-width:0;box-sizing:border-box}
 ${P} [data-ap-acoes] > span:not(:has(.i-ph-trash)){display:contents}
 ${P} [data-ap-acoes] > :has(> button > .i-ph-trash){display:none}
-${P} [data-ap-acoes] button{display:inline-flex;flex-direction:column;justify-content:center;align-items:center;gap:6px;width:64px;min-width:0;flex:0 0 64px;height:60px;padding:0;border-radius:14px;background:var(--ap-cartao);border:1px solid var(--ap-borda);outline:0;color:#008069;font-size:11.5px;font-weight:500;line-height:1;box-shadow:none;transition:background-color .18s,border-color .18s,transform .16s var(--dd-ap-mola)}
+${P} [data-ap-acoes] button{display:inline-flex;flex-direction:column;justify-content:center;align-items:center;gap:6px;width:100%;min-width:0;max-width:100%;overflow:hidden;box-sizing:border-box;height:60px;padding:0;border-radius:14px;background:var(--ap-cartao);border:1px solid var(--ap-borda);outline:0;color:#008069;font-size:11.5px;font-weight:500;line-height:1;box-shadow:none;transition:background-color .18s,border-color .18s,transform .16s var(--dd-ap-mola)}
+/* os botões «Tarefas» e «Pesquisar» que o modo põe nesta fileira no celular ficam escondidos no computador (a regra de display acima não pode trazê-los de volta como quadrados em branco) */
+${P} [data-ap-acoes] button[data-wap-bt]{display:none!important}
 ${P} [data-ap-acoes] button:hover{background:var(--wa-cinza);border-color:#d1d7db;transform:translateY(-2px)}
 ${P} [data-ap-acoes] button:active{transform:scale(.93)}
-${P} [data-ap-acoes] button > [class*="i-ph-"]{width:19px;height:19px}
+${P} [data-ap-acoes] button > [class*="i-ph-"]{width:19px;height:19px;flex:0 0 19px}
+${P} [data-ap-acoes] button::after{display:block;max-width:100%;box-sizing:border-box;padding:0 2px;font-size:10.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 ${P} [data-ap-acoes] button:has(> .i-ph-chat-circle-dots)::after{content:"Conversa"}
 ${P} [data-ap-acoes] button:has(> .i-ph-pencil-simple)::after{content:"Editar"}
 ${P} [data-ap-acoes] button:has(> .i-ph-arrows-merge)::after{content:"Mesclar"}
 ${P} [data-ap-acoes] button[data-dd-wa-ligar]{font-size:0;color:#008069}
 ${P} [data-ap-acoes] button[data-dd-wa-ligar]::before{content:"📞";font-size:17px;line-height:1}
-${P} [data-ap-acoes] button[data-dd-wa-ligar]::after{content:"Ligar";font-size:11.5px}
+${P} [data-ap-acoes] button[data-dd-wa-ligar]::after{content:"Ligar";font-size:10.5px}
 ${P} [data-ap-painel] [data-wap-midia]{border:0;border-radius:12px;margin:0 10px 8px;width:auto;max-width:calc(100% - 20px);box-shadow:0 1px 2px rgba(11,20,26,.06)}
 ${P} [data-ap-painel] .list-group > .flex.flex-col > div > .text-sm > button{background:var(--ap-cartao);outline:0;border-radius:12px;padding:12px 14px;box-shadow:0 1px 2px rgba(11,20,26,.06);transition:background-color .15s}
 ${P} [data-ap-painel] .list-group > .flex.flex-col > div > .text-sm > button:hover{background:var(--wa-cinza)}
@@ -387,6 +394,8 @@ export const LOGICA_APERFEICOAR_JS = String.raw`
     return r.charAt(0).toUpperCase() + r.slice(1);
   }
   // telefone legível (só na tela): +5594900005555 vira +55 94 90000-5555; número fora do padrão do Brasil não muda
+  // o identificador cru do WhatsApp (dígitos@s.whatsapp.net, @c.us ou @lid): só ele some da tela; qualquer outro identificador fica
+  function ehIdWhats(t){ return /^\d{5,}(?::\d+)?@(s\.whatsapp\.net|c\.us|lid)$/i.test(String(t == null ? '' : t).trim()); }
   function telBonito(t){
     var d = String(t == null ? '' : t).replace(/\D/g, ''), m = /^55(\d{2})(\d{4,5})(\d{4})$/.exec(d);
     return m ? '+55 ' + m[1] + ' ' + m[2] + '-' + m[3] : '';
@@ -443,7 +452,7 @@ export const LOGICA_APERFEICOAR_JS = String.raw`
   // o nome da equipe já vem com «👤 » na frente (o selo antigo); o ícone agora é desenhado pelo CSS
   // o nome que a produção entrega vem com um ícone colado («👤 Fulano», «📱 …»): o ícone do balão é o NOSSO (CSS), então tira do começo tudo que não é letra nem número
   function nomeDoAutor(n){ return String(n == null ? '' : n).replace(/^[^\p{L}\p{N}]+/u, ''); }
-  return { autoresDaSequencia: autoresDaSequencia, nomeDoAutor: nomeDoAutor, telBonito: telBonito, picosDoCanal: picosDoCanal, picosFalsos: picosFalsos, barrasDaOnda: barrasDaOnda, desenhoDaOnda: desenhoDaOnda, rotuloEtiqueta: rotuloEtiqueta, rotuloVia: rotuloVia, limparNome: limparNome, primeiroNome: primeiroNome, preencherVariaveis: preencherVariaveis, rotuloResposta: rotuloResposta, filtrarRespostas: filtrarRespostas, listaDeRespostas: listaDeRespostas, contarNaoLidas: contarNaoLidas, proximaNaoLida: proximaNaoLida };
+  return { autoresDaSequencia: autoresDaSequencia, nomeDoAutor: nomeDoAutor, telBonito: telBonito, ehIdWhats: ehIdWhats, picosDoCanal: picosDoCanal, picosFalsos: picosFalsos, barrasDaOnda: barrasDaOnda, desenhoDaOnda: desenhoDaOnda, rotuloEtiqueta: rotuloEtiqueta, rotuloVia: rotuloVia, limparNome: limparNome, primeiroNome: primeiroNome, preencherVariaveis: preencherVariaveis, rotuloResposta: rotuloResposta, filtrarRespostas: filtrarRespostas, listaDeRespostas: listaDeRespostas, contarNaoLidas: contarNaoLidas, proximaNaoLida: proximaNaoLida };
 `;
 
 /**
@@ -629,6 +638,13 @@ export const GLUE_APERFEICOAR_JS = String.raw`
       if (t && sp.getAttribute('data-ap-tel') !== t) sp.setAttribute('data-ap-tel', t);
     });
   }
+  // ── identificador cru do WhatsApp no perfil (só esconde a LINHA dele; o telefone formatado segue): marca a linha pelo texto, que é a única pista que o Chatwoot dá ──
+  function apIdentificador(){
+    apTodos('[data-ap-perfil] [class*="group/row"] span', function(sp){
+      if (sp.children.length || sp.hasAttribute('data-ap-tel')) return;
+      var linha = sp.closest('[class*="group/row"]'); if (linha) apMarca(linha, 'data-ap-id', LAP.ehIdWhats(sp.textContent));
+    });
+  }
   // ── áudio como no WhatsApp Web: o desenho das barras vem do PRÓPRIO áudio da conversa (um GET de leitura, no máximo 2 ao mesmo tempo, guardado por endereço) ──
   var apOndas = {}, apOndaOrdem = [], apOndaFila = 0;
   function apPicosDe(src){
@@ -713,7 +729,7 @@ export const GLUE_APERFEICOAR_JS = String.raw`
     apTodos('audio[data-ap-ouve]', function(e){ e.removeEventListener('timeupdate', apProgresso); e.removeAttribute('data-ap-ouve'); });
     apTodos('input[data-ap-ouve]', function(e){ e.removeEventListener('input', apProgresso); e.removeAttribute('data-ap-ouve'); });
     apTodos('[data-ap-onda],[data-ap-onda-src]', function(e){ e.removeAttribute('data-ap-onda'); e.removeAttribute('data-ap-onda-src'); e.style.removeProperty('--dd-ap-onda'); e.style.removeProperty('--dd-ap-p'); });
-    var marcas = ['data-ap-painel', 'data-ap-perfil', 'data-ap-acoes', 'data-ap-rot', 'data-ap-tel', 'data-ap-autor', 'data-ap-nome', 'data-ap-n', 'data-ap-conta', 'data-ap-ult', 'data-ap-nome', 'data-ap-nova', 'data-ap-vazio', 'data-ap-tela-vazia'];
+    var marcas = ['data-ap-painel', 'data-ap-perfil', 'data-ap-acoes', 'data-ap-id', 'data-ap-rot', 'data-ap-tel', 'data-ap-autor', 'data-ap-nome', 'data-ap-n', 'data-ap-conta', 'data-ap-ult', 'data-ap-nome', 'data-ap-nova', 'data-ap-vazio', 'data-ap-tela-vazia'];
     for (var i = 0; i < marcas.length; i++) apTodos('[' + marcas[i] + ']', function(e){ e.removeAttribute(marcas[i]); });
     document.documentElement.removeAttribute('data-ap-troca'); apConv = null; apTrocaEm = 0;
   }
@@ -728,6 +744,7 @@ export const GLUE_APERFEICOAR_JS = String.raw`
     try { apPainel(); } catch (e) {}
     try { apEtiquetas(); } catch (e) {}
     try { apTelefone(); } catch (e) {}
+    try { apIdentificador(); } catch (e) {}
     try { apOnda(); } catch (e) {}
     try { apAutores(); } catch (e) {}
   }

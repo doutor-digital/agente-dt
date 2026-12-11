@@ -19,7 +19,7 @@ type LA = {
   rotuloResposta(r: Resp): string; filtrarRespostas(l: Resp[], q: unknown): Resp[]; listaDeRespostas(d: unknown): Resp[];
   contarNaoLidas(l: Linha[]): number; proximaNaoLida(l: Linha[]): number; rotuloVia(tipo: string, fim?: string, cx?: Array<{ name: string; channel_type: string }>): string;
   autoresDaSequencia(m: Array<{ saida?: boolean; tipo?: string; nome?: string; audio?: boolean }>): boolean[]; nomeDoAutor(n: unknown): string;
-  rotuloEtiqueta(t: unknown): string; telBonito(t: unknown): string; barrasDaOnda(l: number): number; picosDoCanal(c: ArrayLike<number>): number[]; picosFalsos(s: string): number[]; desenhoDaOnda(p: number[], l: number): string;
+  rotuloEtiqueta(t: unknown): string; telBonito(t: unknown): string; ehIdWhats(t: unknown): boolean; barrasDaOnda(l: number): number; picosDoCanal(c: ArrayLike<number>): number[]; picosFalsos(s: string): number[]; desenhoDaOnda(p: number[], l: number): string;
 };
 const L = new Function(LOGICA_APERFEICOAR_JS)() as LA;
 
@@ -234,6 +234,42 @@ test('APERFEIÇOAR CSS etiquetas e painel: pílula de 26px na cor da bolinha, ×
   const painel = regras.filter((l) => l.includes('[data-ap-painel]') || l.includes('[data-ap-perfil]') || l.includes('[data-ap-acoes]'));
   assert.ok(painel.length > 5);
   assert.ok(regra('[data-ap-acoes] > :has(> button > .i-ph-trash){display:none')[0], 'Excluir fora da fileira dos 4 atalhos');
+});
+
+test('APERFEIÇOAR painel (identificador): só «dígitos@s.whatsapp.net», «@c.us» e «@lid» são o identificador cru; telefone, e-mail e outros identificadores ficam', () => {
+  for (const ok of ['550090000555@s.whatsapp.net', ' 550090000444@c.us ', '123456789012345@lid', '550090000444:12@s.whatsapp.net', '550090000444@S.WHATSAPP.NET']) assert.equal(L.ehIdWhats(ok), true, ok);
+  for (const no of ['', null, undefined, '+55 00 9000-0555', 'fulano@empresa.com', 'abc@s.whatsapp.net', '1234@lid', '550090000555', 'id-externo-998877', '550090000555@s.whatsapp.net.br', 'Indisponível']) assert.equal(L.ehIdWhats(no), false, String(no));
+});
+
+test('APERFEIÇOAR painel (identificador): a LINHA do identificador é marcada pelo texto e some só ela (o telefone e o «Indisponível» ficam); volta se o texto mudar; nada de texto novo no DOM', () => {
+  type Fe = { children: unknown[]; textContent: string; attrs: Record<string, string>; hasAttribute(a: string): boolean; setAttribute(a: string, v: string): void; removeAttribute(a: string): void; closest(sel: string): Fe | null; linha?: Fe };
+  const no = (t: string, tel = false): Fe => { const linha: Fe = { children: [], textContent: '', attrs: {}, hasAttribute(a) { return a in this.attrs; }, setAttribute(a, v) { this.attrs[a] = v; }, removeAttribute(a) { delete this.attrs[a]; }, closest() { return null; } };
+    const sp: Fe = { children: [], textContent: t, attrs: tel ? { 'data-ap-tel': '+55 00 9000-0555' } : {}, hasAttribute(a) { return a in this.attrs; }, setAttribute(a, v) { this.attrs[a] = v; }, removeAttribute(a) { delete this.attrs[a]; }, closest() { return linha; }, linha }; return sp; };
+  const tel = no('+550090000555', true), id = no('550090000555@s.whatsapp.net'), indis = no('Indisponível'), outro = no('id-externo-998877'), email = no('fulano@empresa.com');
+  const doc = { querySelectorAll: (sel: string) => (sel === '[data-ap-perfil] [class*="group/row"] span' ? [tel, id, indis, outro, email] : []) };
+  const fn = (nome: string) => { const m = new RegExp(`function ${nome}\\([^)]*\\)\\{[^\\n]*\\}|function ${nome}\\([^)]*\\)\\{[\\s\\S]*?\\n  \\}`).exec(GLUE_APERFEICOAR_JS); assert.ok(m, nome); return m![0]; };
+  const roda = new Function('document', 'LAP', `${fn('apTodos')}\n${fn('apMarca')}\n${fn('apIdentificador')}\nreturn apIdentificador;`)(doc, L) as () => void;
+  roda();
+  const marcada = (e: Fe) => e.linha!.hasAttribute('data-ap-id');
+  assert.equal(marcada(id), true, 'a linha do identificador cru é marcada'); assert.equal(marcada(tel), false, 'o telefone fica'); assert.equal(marcada(indis), false); assert.equal(marcada(outro), false, 'outro identificador fica'); assert.equal(marcada(email), false);
+  assert.equal(id.textContent, '550090000555@s.whatsapp.net', 'o texto não é tocado (a linha só some por CSS)');
+  id.textContent = 'id-externo-1'; roda(); assert.equal(marcada(id), false, 'texto que deixou de ser o identificador: a linha volta');
+  assert.ok(GLUE_APERFEICOAR_JS.includes("'data-ap-id'") && /marcas = \[[^\]]*'data-ap-id'/.test(GLUE_APERFEICOAR_JS), 'e o «Atual» tira a marca');
+});
+
+test('APERFEIÇOAR painel (fileira de ações): cabe SEMPRE na largura do painel — grade de colunas iguais que encolhem juntas (até 72 px), rótulo com reticências, sem largura fixa de 64 px, sem rolar de lado; os botões do celular (Tarefas, Pesquisar) não voltam como quadrados em branco; a linha crua do identificador some', () => {
+  const fileira = regra('[data-ap-acoes]{')[0]!;
+  assert.ok(fileira.includes('display:grid') && fileira.includes('grid-auto-flow:column') && fileira.includes('grid-auto-columns:minmax(0,72px)') && fileira.includes('justify-content:center'), 'colunas iguais que encolhem');
+  assert.ok(fileira.includes('max-width:100%') && fileira.includes('min-width:0') && fileira.includes('box-sizing:border-box') && !fileira.includes('nowrap'), 'nunca maior que o painel');
+  const botao = regra('[data-ap-acoes] button{')[0]!;
+  assert.ok(botao.includes('width:100%') && botao.includes('min-width:0') && botao.includes('max-width:100%') && botao.includes('overflow:hidden'), 'o botão acompanha a coluna');
+  assert.ok(!botao.includes('width:64px') && !botao.includes('flex:0 0 64px'), 'nada de 64 px fixos (cinco deles já passavam do painel)');
+  assert.ok(botao.includes('height:60px') && botao.includes('border-radius:14px') && botao.includes('var(--ap-borda)'), 'o visual dos quadradinhos aprovado segue');
+  const rot = regra('[data-ap-acoes] button::after{')[0]!; assert.ok(rot.includes('text-overflow:ellipsis') && rot.includes('overflow:hidden') && rot.includes('white-space:nowrap') && rot.includes('max-width:100%'), 'rótulo com reticências');
+  assert.ok(regra('[data-ap-acoes] button[data-wap-bt]{display:none')[0], 'Tarefas e Pesquisar (do celular) escondidos no computador');
+  const id = regra('[data-ap-id]{')[0]!; assert.ok(id.includes('[data-ap-perfil]') && id.includes('display:none'), 'a linha do identificador some');
+  // tudo escopado e sem barra invertida
+  for (const l of [fileira, botao, rot, id]) { assert.ok(l.startsWith('html[data-dd-wap][data-dd-wa]'), l.slice(0, 60)); assert.ok(!l.includes('\\')); }
 });
 
 // ── o JS gerado ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
