@@ -69,7 +69,7 @@ export const FONTES_DO_ENXERGA: readonly NomeDaFonte[] = ['chatwoot_historico_pa
 /**
  * A chave está ligada para esta unidade E esta caixa? Não tem «só no papel»: seco gravado na tela vale desligado (o catálogo diz `temSeco: false`).
  *
- * REGRA DO DONO (11/12/2026): a ficha vale SÓ na caixa que CITA `chatwoot-enxerga-paciente` na lista de automações dela (hoje, o 0153). Caixa SEM lista NÃO recebe (aqui, diferente
+ * REGRA DO DONO (11/12/2026): a ficha vale SÓ na caixa que CITA `chatwoot-enxerga-paciente` na lista de automações dela. Caixa SEM lista NÃO recebe (aqui, diferente
  * das outras automações, «sem lista» não quer dizer «roda tudo»); caixa com lista que não cita a chave, também não. Pôr lista nas caixas antigas não serve: caixa com lista sai da régua,
  * rotinas, vigia, avisos, disparos e agenda. Sem caixa (`null`): DESLIGADO — sem caixa não há lista para citar a chave, e na dúvida a Sofia segue como na base (nenhum chamador real passa `null`).
  */

@@ -21,7 +21,7 @@
 # equipe responde, reativa ao resolver) e chatwoot-contexto-paciente (memória por paciente). Régua, rotinas de ex-lead/esquecidos/aniversário, demora (menos a chatwoot-demora-equipe, abaixo), alertas,
 # tarefas, vigia, disparos e agenda NÃO rodam na caixa 10 e não há como listá-los aqui. Nomes que o `--com` aceita (e só eles):
 #   chatwoot-capi (conversões para a Meta pela WABA do 0153), chatwoot-origem (anúncio de origem do lead), chatwoot-sofia-parou (alerta «Sofia parou»),
-#   chatwoot-sofia-retomada (a Sofia retoma quem ficou sem resposta porque ela estava calada por um motivo que já não vale), chatwoot-aviso-agendamento (aviso de agendamento no cartão), chatwoot-demora-equipe (aviso de demora SÓ à equipe, 10 e 30 min; chave própria, nasce desligada), chatwoot-ia, chatwoot-contexto-paciente.
+#   chatwoot-sofia-retomada (a Sofia retoma quem ficou sem resposta porque ela estava calada por um motivo que já não vale), chatwoot-aviso-agendamento (aviso de agendamento no cartão), chatwoot-demora-equipe (aviso de demora SÓ à equipe, 10 e 30 min; chave própria, nasce desligada), chatwoot-ia, chatwoot-contexto-paciente, chatwoot-enxerga-paciente (a ficha do paciente chega à Sofia; só vale em caixa que a CITA nesta lista, e a chave da unidade nasce desligada).
 #   Cada automação listada só roda se a chave da UNIDADE também está ligada (o `medir` mostra os dois lados).
 #
 # ANTES de aplicar:
@@ -237,7 +237,7 @@ select 'migration das 4 colunas por caixa rodou?' as item,
 select 'número e WABA da UNIDADE (a caixa 3)' as item, kapso_phone_number_id, waba_id, prefixo_modelos from unit_chatwoot where unit_id = $SQL_UNIDADE;
 select 'caixas cadastradas' as item, to_jsonb(c) - 'unit_id' as linha from unit_chatwoot_caixa c where c.unit_id = $SQL_UNIDADE order by c.caixa_id;
 select 'chave do contexto por paciente' as item, coalesce((select estado from unit_automacoes where unit_id = $SQL_UNIDADE and automacao = 'chatwoot-contexto-paciente'), '(sem linha = desligada)') as estado;
-select 'automações chatwoot-* LIGADAS em Parauapebas (valeriam para a caixa 10 SE ela fosse cadastrada sem lista, como as caixas 2 e 3)' as item, count(*) as qtd
+select 'automações chatwoot-* LIGADAS em Parauapebas (valeriam para a caixa 10 SE ela fosse cadastrada sem lista, como as caixas 2 e 3; exceto chatwoot-enxerga-paciente, que só vale em caixa que a cita na lista)' as item, count(*) as qtd
   from unit_automacoes where unit_id = $SQL_UNIDADE and automacao like 'chatwoot-%' and estado = 'ligado';
 select automacao, estado from unit_automacoes where unit_id = $SQL_UNIDADE and automacao like 'chatwoot-%' and estado <> 'desligado' order by 1;
 " ro
