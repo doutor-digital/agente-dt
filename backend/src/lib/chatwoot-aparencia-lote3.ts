@@ -62,11 +62,12 @@ ${P} [data-bubble-name=audio] input[type=range]::-moz-range-thumb{width:13px;hei
 ${P} [data-bubble-name=audio] > div.text-xs{order:11;margin:2px 0 0 auto!important}
 ${P} [data-bubble-name=audio]:not(:has([data-wap-tr])) > div.text-xs{position:absolute!important;right:8px;bottom:6px;margin:0!important}
 ${P} [data-bubble-name=audio] > [data-dd-aval]{order:12}
-${P} [data-wap-tr]{order:9;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;width:100%;box-sizing:border-box;flex-basis:100%;margin:8px 4px 0;padding:8px 0 0;border-top:1px solid rgba(11,20,26,.08);background:none!important;font:400 13.5px/1.45 ${F};color:#3b4a54;cursor:pointer}
+${P} [data-wap-tr]{order:9;display:block;max-height:2.9em;overflow:hidden;width:100%;box-sizing:content-box;flex-basis:100%;margin:8px 4px 0;padding:8px 0 0;border-top:1px solid rgba(11,20,26,.08);background:none!important;font:400 13.5px/1.45 ${F};color:#3b4a54}
 ${P} [data-wap-tr]::before{content:"Transcrição · ";font-size:12px;font-weight:600;color:#8696a0}
 ${P} [data-wap-tr]::after{content:none}
-${P} [data-wap-tr][data-wap-tr-aberta]{display:block;-webkit-line-clamp:unset;cursor:text}
-/* «Ver tudo» / «Ver menos»: no canto de baixo à esquerda, na linha da hora; só existe quando o texto corta */
+${P} [data-wap-tr][data-wap-tr-corta]{cursor:pointer;-webkit-mask:linear-gradient(#000,#000) top/100% calc(100% - 1.45em) no-repeat,linear-gradient(90deg,#000 55%,transparent 96%) bottom/100% 1.45em no-repeat;mask:linear-gradient(#000,#000) top/100% calc(100% - 1.45em) no-repeat,linear-gradient(90deg,#000 55%,transparent 96%) bottom/100% 1.45em no-repeat}
+${P} [data-wap-tr][data-wap-tr-aberta]{max-height:none;-webkit-mask:none;mask:none;cursor:text}
+/* a transcrição mostra 2 linhas que ESMAECEM (máscara) e, só quando o texto é maior que isso, «Ver tudo» / «Ver menos» no canto de baixo à esquerda, na linha da hora; curta não tem botão nem cursor de mão */
 ${P} [data-bubble-name=audio]:has(> [data-wap-tr-mais]){position:relative}
 ${P} [data-wap-tr-mais]{position:absolute;left:12px;bottom:6px;z-index:1;margin:0;padding:0;border:0;background:none;color:#027eb5;font:600 12.5px/16px ${F};cursor:pointer;text-align:left}
 ${P} [data-wap-tr-mais]:hover{text-decoration:underline}
@@ -233,6 +234,7 @@ export const GLUE_LOTE3_JS = String.raw`
   function trAlternar(ev){
     var alvo = ev && ev.currentTarget, tr = alvo && alvo.hasAttribute('data-wap-tr-mais') ? alvo.previousElementSibling : alvo;
     if (!tr || !tr.hasAttribute('data-wap-tr')) return;
+    if (!tr.hasAttribute('data-wap-tr-corta') && !tr.hasAttribute('data-wap-tr-aberta')) return; // curta (cabe em 2 linhas): nada abre
     if (tr.hasAttribute('data-wap-tr-aberta')) tr.removeAttribute('data-wap-tr-aberta'); else tr.setAttribute('data-wap-tr-aberta', '');
     trBotoes();
   }
@@ -243,6 +245,7 @@ export const GLUE_LOTE3_JS = String.raw`
     for (var i = 0; i < ts.length; i++) {
       var tr = ts[i], prox = tr.nextElementSibling, bt = prox && prox.hasAttribute('data-wap-tr-mais') ? prox : null, aberta = tr.hasAttribute('data-wap-tr-aberta');
       var corta = aberta || L3.cortaTranscricao(tr.scrollHeight, tr.clientHeight);
+      if (corta !== tr.hasAttribute('data-wap-tr-corta')) { if (corta) tr.setAttribute('data-wap-tr-corta', ''); else tr.removeAttribute('data-wap-tr-corta'); } // a marca liga o esmaecer e o cursor de mão
       if (corta && !bt) { bt = document.createElement('button'); bt.type = 'button'; bt.setAttribute('data-wap-tr-mais', ''); bt.addEventListener('click', trAlternar); tr.parentNode.insertBefore(bt, tr.nextSibling); }
       else if (!corta && bt) { bt.parentNode.removeChild(bt); bt = null; }
       if (bt) { var rot = aberta ? 'Ver menos' : 'Ver tudo'; if (bt.textContent !== rot) bt.textContent = rot; }
