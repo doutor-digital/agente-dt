@@ -1,6 +1,6 @@
 /**
- * Aparência «WhatsApp Web» — APERFEIÇOAR (prévia aprovada pelo João em 11/12/2026: «Aprovo, vira PR»; as prévias eram aperfeicoar.js e sdr.js). Só vale com a escolha
- * «WhatsApp Web» do menu do perfil; em «Atual» nada muda. Sem o atributo `html[data-dd-wap]` o JS desfaz tudo o que marcou ou criou.
+ * Aparência «WhatsApp Web» — APERFEIÇOAR (prévia aprovada pelo João em 11/12/2026: «Aprovo, vira PR»; as prévias eram aperfeicoar.js e sdr.js). Só vale com o visual
+ * «WhatsApp Web» ligado (para todos desde 11/12; no tema escuro do próprio Chatwoot nada muda). Sem o atributo `html[data-dd-wap]` o JS desfaz tudo o que marcou ou criou.
  *
  * Parte visual (CSS):
  *  - movimento: a lista entra em escada, o balão entra pelo lado de quem fala, o topo desliza ao trocar de conversa, menus/janelas/painel/avisos entram suaves,

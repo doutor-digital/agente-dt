@@ -207,7 +207,7 @@ test('ASSISTENTE: o botão azul redondo e o painel só somem com o visual «What
 test('APARÊNCIA: a aparência entra no mesmo <style> e no mesmo bloco do modo WhatsApp; sem a chave do modo o menu.js não ganha nada; o arquivo gerado parseia', () => {
   assert.equal(modoWhatsappJs({} as NodeJS.ProcessEnv), '', 'sem CHATWOOT_MODO_WHATSAPP_CONTAS: nada, nem a aparência');
   const js = modoWhatsappJs({ CHATWOOT_MODO_WHATSAPP_CONTAS: '1' } as NodeJS.ProcessEnv);
-  assert.ok(js.includes('html[data-dd-wap][data-dd-wa]') && js.includes('dd-aparencia'));
+  assert.ok(js.includes('html[data-dd-wap][data-dd-wa]') && js.includes('function aparenciaLigada()'));
   assert.ok(!js.includes('__APAR__') && !js.includes('__CSS__') && !js.includes('__LOGICA__') && !js.includes('__CONTAS__'), 'nenhum marcador sobrou');
   assert.doesNotThrow(() => new Function(js));
 });
