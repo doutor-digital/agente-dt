@@ -2121,7 +2121,8 @@ export async function buildAgentGraph(
         soltarDeclaracao();
       }
       // Ele encerrou: a resposta não termina com a muleta «Combinado?» — pede mais uma resposta e a conversa não acaba (vira «Combinado!»; «Pode ser?» e as outras perguntas ficam). lib/encerramento.ts
-      if (encerrou && !midiaFixa && typeof textoFinal === 'string') {
+      // Recado nosso (`respostaFixa`) não é reescrito.
+      if (encerrou && !respostaFixa && typeof textoFinal === 'string') {
         const semMuleta = semPerguntaMuletaNoFim(textoFinal);
         if (semMuleta !== textoFinal) {
           await recorder.step({ kind: 'THINKING', title: '🤝 Paciente encerrou e a resposta terminava com «Combinado?» — virou afirmação', payload: { original: textoFinal, final: semMuleta } });

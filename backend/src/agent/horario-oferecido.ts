@@ -274,7 +274,7 @@ function datasNaFrase(frase: string, hoje: string, ehBotao: boolean, vistas: str
   return marcas.sort((a, b) => a.ini - b.ini);
 }
 
-function horasNaFrase(frase: string): Array<{ ini: number; hora: string }> {
+export function horasNaFrase(frase: string): Array<{ ini: number; hora: string }> {
   const limpa = frase.replace(FAIXA, (s) => ' '.repeat(s.length));
   const horas: Array<{ ini: number; hora: string }> = [];
   for (const m of limpa.matchAll(HORA)) {

@@ -371,17 +371,18 @@ test('soEquipe: a espera ao paciente não aparece nem como «barrada» em prazo 
 // resposta, senão o aviso «a Sofia travou» toca à toa
 test('esperaDaEquipe: «Ok obrigada» → despedida nossa → «Tá bem» não abre espera; com pedido antes, pergunta ou conteúdo, abre', () => {
   const DESPEDIDA = (m: number) => ({ id: ++id, message_type: 1, private: false, content: 'Fico no aguardo então! Qualquer coisa é só me chamar aqui 😊', created_at: sec(m), sender: { id: 1, type: 'agent_bot', name: 'Sofia' } });
-  assert.equal(espera([P(40, 'Ok obrigada'), DESPEDIDA(30), P(25, 'Tá bem')]), null);
-  assert.equal(espera([P(40, 'Sim\nObrigada'), DESPEDIDA(30), P(25, 'Tá bem'), P(24, '🙏')]), null, 'as duas do mesmo turno ficam sem espera');
+  const RECADO = (m: number) => ({ id: ++id, message_type: 1, private: false, content: 'Te mandei o endereço da clínica aqui em cima.', created_at: sec(m), sender: { id: 1, type: 'agent_bot', name: 'Sofia' } });
+  assert.equal(espera([RECADO(45), P(40, 'Ok obrigada'), DESPEDIDA(30), P(25, 'Tá bem')]), null);
+  assert.equal(espera([RECADO(45), P(40, 'Sim\nObrigada'), DESPEDIDA(30), P(25, 'Tá bem'), P(24, '🙏')]), null, 'as duas do mesmo turno ficam sem espera');
   // a regra do Kommo: antes da despedida ele pediu algo — a despedida respondeu a um pedido e o «tá bem» seguinte merece resposta
   assert.equal(min(espera([P(40), DESPEDIDA(30), P(25, 'Tá bem')])?.desde), 25);
   // «sim» é resposta: abre
-  assert.equal(min(espera([P(40, 'Ok obrigada'), DESPEDIDA(30), P(25, 'Sim')])?.desde), 25);
+  assert.equal(min(espera([RECADO(45), P(40, 'Ok obrigada'), DESPEDIDA(30), P(25, 'Sim')])?.desde), 25);
   // o BLOCO das nossas falas seguidas (como a Sofia lê): pergunta da equipe + despedida, e o «tá bem» é resposta à pergunta (sênior, 11/12)
   const PERGUNTA_EQUIPE = (m: number) => ({ id: ++id, message_type: 1, private: false, content: 'Consegue vir quinta às 10h?', created_at: sec(m), sender: { id: 4, type: 'user', name: 'Cleia' } });
   const DISPOSICAO = (m: number) => ({ id: ++id, message_type: 1, private: false, content: 'Qualquer dúvida estou à disposição', created_at: sec(m), sender: { id: 4, type: 'user', name: 'Cleia' } });
-  assert.equal(min(espera([P(40, 'Ok obrigada'), PERGUNTA_EQUIPE(31), DISPOSICAO(30), P(25, 'Tá bem')])?.desde), 25);
+  assert.equal(min(espera([RECADO(45), P(40, 'Ok obrigada'), PERGUNTA_EQUIPE(31), DISPOSICAO(30), P(25, 'Tá bem')])?.desde), 25);
   // depois da despedida, conteúdo novo abre a espera (na mensagem com conteúdo)
-  assert.equal(min(espera([P(40, 'Ok obrigada'), DESPEDIDA(30), P(25, 'Tá bem'), P(20, 'quanto custa no cartão?')])?.desde), 20);
+  assert.equal(min(espera([RECADO(45), P(40, 'Ok obrigada'), DESPEDIDA(30), P(25, 'Tá bem'), P(20, 'quanto custa no cartão?')])?.desde), 20);
 });
 

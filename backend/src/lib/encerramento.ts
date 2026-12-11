@@ -12,7 +12,7 @@
  * Pergunta, pedido ou qualquer frase com conteúdo não é encerramento e segue normal.
  */
 
-import { horariosOferecidos } from '../agent/horario-oferecido.js';
+import { horariosOferecidos, horasNaFrase } from '../agent/horario-oferecido.js';
 
 export interface MensagemHistorico {
   role: string; // 'user' | 'assistant' | ...
@@ -94,11 +94,13 @@ export interface FalaComHora {
 
 /** «Tá bem», «está certo», «tá ótimo»: concordar. Só vale DENTRO de `conversaJaAcabou`, para o turno atual: no vocabulário de `ehEncerramento` vazaria para o «concordou» do grafo e para os alertas de «sem resposta» (sênior, 11/12/2026). */
 const CONCORDA = /(?<![\p{L}])(?:t|est)[áa]\s+(?:bem|certo|[óo]timo)(?![\p{L}])/giu;
-/** Cumprimento («bom dia», «oi») é o paciente voltando a falar; «não» pode ser desistência; «sim», «isso», «uhum» são RESPOSTA. Nos três a Sofia responde. */
-const NAO_E_SO_CONCORDAR = /(?<![\p{L}])(?:bom\s+dia|boa\s+tarde|boa\s+noite|ol[áa]|oi+e?|n[ãa]o|sim|isso|uhum|aham)(?![\p{L}])/iu;
+/** Cumprimento («bom dia», «oi») é o paciente voltando a falar (ou começando): não é concordar. */
+const CUMPRIMENTO = /(?<![\p{L}])(?:bom\s+dia|boa\s+tarde|boa\s+noite|ol[áa]|oi+e?)(?![\p{L}])/iu;
+/** Além do cumprimento: «não» pode ser desistência; «sim», «isso», «uhum» são RESPOSTA. Nos três a Sofia responde. */
+const NAO_E_SO_CONCORDAR = /(?<![\p{L}])(?:n[ãa]o|sim|isso|uhum|aham)(?![\p{L}])/iu;
 
 function soConcorda(linha: string): boolean {
-  if (NAO_E_SO_CONCORDAR.test(linha)) return false;
+  if (CUMPRIMENTO.test(linha) || NAO_E_SO_CONCORDAR.test(linha)) return false;
   const resto = linha.toLowerCase().replace(CONCORDA, ' ');
   if (!resto.replace(/[\s.!,;:…]+/g, '')) return true;
   return ehEncerramento(resto);
@@ -107,11 +109,11 @@ function soConcorda(linha: string): boolean {
 /**
  * A pergunta-muleta no fim da resposta («… me avisa que eu vejo os horários. Combinado?»): pede mais uma resposta e a conversa não acaba (caixa 10, 11/12/2026: «vou ver qual
  * dia posso» → «… Combinado?» → «Sim, obrigada» → «Fico no aguardo então!» → «Tá bem» → mais uma despedida). Só a ÚLTIMA frase, e só quando ela é a muleta inteira («Combinado?»,
- * «Certo?», «Fechado?», «Ok?», «Beleza?» + emoji), depois de ponto, exclamação ou quebra de linha. Depois de vírgula fica («… te mando sexta os horários, ok?» é pergunta de
+ * «Fechado?», «Beleza?» + emoji), depois de ponto, exclamação ou quebra de linha. «Certo?» e «Ok?» ficam: confirmam um dado («Deixei anotado: Maria Silva. Certo?»). Depois de vírgula fica («… te mando sexta os horários, ok?» é pergunta de
  * verdade), e «Pode ser?» / «Tudo bem?» também (pedem consentimento: «Te mando o link do Pix amanhã cedo. Pode ser?»).
  */
 const MULETA_NO_FIM =
-  /(^|[.!…\n]\s*|\p{Extended_Pictographic}\p{Emoji_Modifier}?\u{FE0F}?\s*)((?:combinado|certo|fechado|ok|beleza|blz)\s*)\?+(\s*(?:[\p{Extended_Pictographic}\p{Emoji_Modifier}\u{FE0F}\u{200D}]\s*)*)$/iu;
+  /(^|[.!…\n]\s*|\p{Extended_Pictographic}\p{Emoji_Modifier}?\u{FE0F}?\s*)((?:combinado|fechado|beleza|blz)\s*)\?+(\s*(?:[\p{Extended_Pictographic}\p{Emoji_Modifier}\u{FE0F}\u{200D}]\s*)*)$/iu;
 
 export function semPerguntaMuletaNoFim(resposta: string): string {
   return resposta.replace(MULETA_NO_FIM, (_t, antes: string, muleta: string, emoji: string) => `${antes}${muleta.trimEnd()}!${emoji}`);
@@ -124,13 +126,16 @@ export function semPerguntaMuletaNoFim(resposta: string): string {
  * É a regra do Kommo (`ehEncerramentoRepetido`): um «ok, obrigada» recebe UMA despedida; o próximo, em seguida, fica sem resposta. Sem lista de frases de despedida — só a
  * forma da conversa, do fim para o começo:
  *  1. o turno atual do paciente é só concordar («tá bem», «ok, obrigada», «👍»), sem anexo, sem «?», sem cumprimento, «não» ou «sim»;
- *  2. o nosso bloco antes dele (Sofia, equipe e robô seguidos) não tem pergunta nem oferece horário, e acabou há no máximo 15 min;
- *  3. o turno do paciente antes do nosso bloco também era só encerramento (`ehEncerramento`, o vocabulário do Kommo);
- *  4. e esse turno não respondia a uma pergunta nossa (salvo a muleta «Combinado?» no fim): «Quer que eu veja os horários?» → «Sim» → «Posso reservar quinta às 10h…» → «Ok»
- *     é aceite, não despedida.
+ *  2. o nosso bloco antes dele (Sofia, equipe e robô seguidos) foi a resposta IMEDIATA ao turno anterior: começou até 15 min depois dele, sem buraco de mais de 15 min por
+ *     dentro, e o turno atual veio até 15 min depois (a régua ou a equipe dias depois de uma despedida é conversa nova — sênior, 11/12); toda fala do bloco tem texto (áudio
+ *     ou foto nossa pode ser uma proposta), nenhuma tem «?», nenhuma fala de hora;
+ *  3. o turno do paciente antes do nosso bloco também era só encerramento (`ehEncerramento`, o vocabulário do Kommo), sem anexo e sem cumprimento («Bom dia» é o começo da
+ *     conversa, não o fim);
+ *  4. e esse turno respondia a uma fala nossa (sem ela, a conversa está começando) que tem texto, não oferecia horário e não perguntava nada (salvo a muleta «Combinado?» no
+ *     fim): «Quer que eu veja os horários?» → «Sim» → «Posso reservar…» → «Ok» é aceite, não despedida.
  *
- * Limite declarado: uma oferta sem «?» e sem horário escrito depois de um «ok, obrigada» que não respondia pergunta («Posso deixar reservado pra você. Fico no aguardo» → «Ok»)
- * fica sem resposta — como já fica no Kommo. O paciente que quer marcar escreve de novo e a Sofia atende.
+ * Limite declarado: uma oferta sem «?» e sem horário escrito, logo depois de um «ok, obrigada» que não respondia pergunta («Posso deixar reservado pra você. Fico no aguardo»
+ * → «Ok»), fica sem resposta — como já fica no Kommo. O paciente que quer marcar escreve de novo e a Sofia atende.
  */
 export function conversaJaAcabou(falas: readonly FalaComHora[]): boolean {
   const ordem = [...falas].sort((a, b) => a.em.getTime() - b.em.getTime());
@@ -144,17 +149,23 @@ export function conversaJaAcabou(falas: readonly FalaComHora[]): boolean {
   const nosso = pegar(true);
   const anterior = pegar(false);
   const antes = pegar(true);
-  if (!turno.length || !nosso.length || !anterior.length) return false;
+  if (!turno.length || !nosso.length || !anterior.length || !antes.length) return false;
   // 1. ele só concordou
   if (turno.some((f) => f.texto === undefined)) return false;
   const linhas = turno.flatMap((f) => f.texto!.split(/\n+/)).map((l) => l.trim()).filter(Boolean);
   if (!linhas.length || !linhas.every(soConcorda)) return false;
-  // 2. a nossa fala era despedida: sem pergunta, sem horário oferecido, e há pouco
-  if (turno[0]!.em.getTime() - nosso.at(-1)!.em.getTime() > JANELA_ENCERRAMENTO_MS) return false;
-  const nossoTexto = nosso.map((f) => f.texto ?? '').join('\n');
-  if (nossoTexto.includes('?') || horariosOferecidos(nossoTexto, turno[0]!.em.toISOString()).length) return false;
-  // 3. o turno antes dela também era encerramento
-  if (anterior.some((f) => f.texto === undefined || !ehEncerramento(f.texto))) return false;
-  // 4. e não era resposta a uma pergunta nossa
-  return !semPerguntaMuletaNoFim(antes.map((f) => f.texto ?? '').join('\n').trim()).includes('?');
+  // 2. a nossa fala foi a despedida logo em seguida ao turno anterior, e ele concordou logo depois: tudo encadeado, sem buraco de mais de 15 min
+  const encadeado = [anterior.at(-1)!, ...nosso, turno[0]!];
+  for (let k = 1; k < encadeado.length; k++) if (encadeado[k]!.em.getTime() - encadeado[k - 1]!.em.getTime() > JANELA_ENCERRAMENTO_MS) return false;
+  const temTexto = (b: FalaComHora[]) => b.every((f) => !!f.texto?.trim());
+  const nossoTexto = nosso.map((f) => f.texto!).join('\n');
+  // a nossa despedida não fala de hora nenhuma: «Separei quinta às 10h…» não é despedida, e o reconhecedor de oferta (`horariosOferecidos`) não pega todas as formas
+  if (!temTexto(nosso) || nossoTexto.includes('?') || horasNaFrase(nossoTexto).length > 0) return false;
+  // o dia só serve para dar data aos horários; aqui só importa SE há horário oferecido (a confirmação «quinta às 10h, confirmada» é o fecho normal e não conta)
+  const oferece = (t: string) => horariosOferecidos(t, turno[0]!.em.toISOString()).length > 0;
+  // 3. o turno antes dela também era encerramento — e não um cumprimento de começo de conversa
+  if (anterior.some((f) => f.texto === undefined || !ehEncerramento(f.texto) || CUMPRIMENTO.test(f.texto))) return false;
+  // 4. e respondia a uma fala nossa que não perguntava nem propunha nada
+  const antesTexto = antes.map((f) => f.texto ?? '').join('\n').trim();
+  return temTexto(antes) && !oferece(antesTexto) && !semPerguntaMuletaNoFim(antesTexto).includes('?');
 }
