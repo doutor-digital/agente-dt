@@ -32,6 +32,19 @@ export const HORA_DA_CARGA = 7;
 /** Depois disto o dia perdeu a vez (servidor fora do ar o dia todo): a lista de hoje não sai, a de amanhã sai normal. */
 export const HORA_LIMITE_DA_CARGA = 12;
 export const MAXIMO_PADRAO = 150;
+/**
+ * Quem esteve na lista de uma unidade nos últimos tantos dias NÃO entra de novo (decisão do João, 10/12/2026: «põe o filtro na lista de resgate»).
+ * 30 e não 1 ou 7: o grupo de candidatos é quase fixo (de 9 listas seguidas, ~85% das pessoas ficam de um dia para o outro), então qualquer janela curta faz a lista alternar
+ * entre «quase vazia» e «a lista toda de volta» (com 1 dia: 123, 630, 201, 614…); com 30 dias a lista de cada dia fica só com gente nova e quem segue sem resposta volta uma vez por mês.
+ * TEM de caber nos dias em que o corpo das listas fica guardado (`DIAS_COM_O_CORPO`, no worker): o filtro lê esse corpo.
+ */
+export const JANELA_SEM_REPETIR_DIAS = 30;
+/**
+ * A chave do filtro. Resgate (A, B, C) é UMA classe só, pelo `k`: quem esteve como A e hoje é B é a mesma pessoa a recuperar (229 casos em 9 listas). CONF e FALTOU são classes À PARTE
+ * e levam a CONSULTA (`ag`) na chave: o fato é novo quando a consulta é outra. Quem foi lembrado do resgate e depois marcou (CONF), quem confirmou uma consulta e marcou OUTRA dentro da
+ * janela, quem foi CONF e faltou, e a 2ª falta (outro `ag`) entram de novo; só a MESMA consulta (mesmo `ag`) repetida fica de fora.
+ */
+export const chaveDaJanela = (k: string, g: string | null | undefined, ag?: string | null): string => (g === 'CONF' || g === 'FALTOU' ? `${g}:${k}:${ag ?? ''}` : `R:${k}`);
 /** Um corpo maior que isto não vai ao RH (o painel carrega a linha inteira): corta o fim da lista. */
 export const TAMANHO_MAXIMO_DO_CORPO = 60_000; // em bytes
 
@@ -112,6 +125,8 @@ export interface AuditoriaDaLista {
   bloqueadosNaLista: number;
   /** FALTOU de quem compareceu depois, ou remarcou (inclusive para antes) */
   faltouDeQuemVoltou: number;
+  /** gente que já esteve na lista dentro da janela e MESMO ASSIM saiu de novo (trava final do filtro) */
+  jaListadosNaLista: number;
 }
 
 export interface ContagensDaLista {
@@ -125,6 +140,8 @@ export interface ContagensDaLista {
   repetidos: number;
   /** passaram do teto da lista */
   cortados: number;
+  /** ficaram de fora por já terem estado na lista dentro da janela (`JANELA_SEM_REPETIR_DIAS`) */
+  jaListados: number;
   /** entraram dois ou mais com o MESMO telefone e nomes diferentes (família no mesmo número): ficam todos, só se conta */
   telefoneCompartilhado: number;
   /** quem as regras da Suzanne tiraram da lista, por motivo */
@@ -325,6 +342,8 @@ export interface EntradaDaMontagem {
   maximoConf?: number;
   /** o CONF só vai até hoje + isto (dias); mais longe é a mesma consulta, mas de outro dia: não é desta lista */
   confDias?: number;
+  /** `chaveDaJanela(k, g)` de quem esteve na lista desta unidade dentro de `JANELA_SEM_REPETIR_DIAS`: não entra de novo no mesmo tipo de lista (o filtro roda ANTES do teto, para a gente nova ocupar a vaga) */
+  jaListados?: ReadonlySet<string>;
 }
 
 const kValido = (k: string): boolean => K_KOMMO.test(k) || K_CRM.test(k);
@@ -353,6 +372,8 @@ export function montarLista(e: EntradaDaMontagem): { corpo: CorpoDaLista; contag
     if (!DATA.test(c.dt)) throw new Error(`data inválida na lista (${c.origem}): ${c.dt}`);
   }
   const descartes = Object.fromEntries(DESCARTES.map((d) => [d, 0])) as Record<Descarte, number>;
+  const jaListados = e.jaListados ?? new Set<string>();
+  let jaListadosFora = 0;
 
   // 1. as regras da franquia: só passa quem tem `ag` (e `df`) que a franquia confirma
   const preparados: Preparado[] = [];
@@ -362,13 +383,25 @@ export function montarLista(e: EntradaDaMontagem): { corpo: CorpoDaLista; contag
       continue;
     }
     const g = ORIGENS[c.origem].g;
+    // já esteve nesta lista, do mesmo tipo (resgate, CONF ou FALTOU) e, no CONF e no FALTOU, para a MESMA consulta, dentro da janela: fica de fora (antes do teto, para quem é novo ocupar a vaga)
     if (g !== 'CONF' && g !== 'FALTOU') {
+      if (jaListados.has(chaveDaJanela(c.k, g))) {
+        jaListadosFora++;
+        continue;
+      }
       preparados.push({ c });
       continue;
     }
     const d = decidirDaFranquia(c.origem, c.agenda, { agoraLocal, hojeLocal, confDias });
-    if (d.ok) preparados.push({ c, ag: d.ag, ...(d.df ? { df: d.df } : {}) });
-    else descartes[d.descarte]++;
+    if (!d.ok) {
+      descartes[d.descarte]++;
+      continue;
+    }
+    if (jaListados.has(chaveDaJanela(c.k, g, d.ag))) {
+      jaListadosFora++;
+      continue;
+    }
+    preparados.push({ c, ag: d.ag, ...(d.df ? { df: d.df } : {}) });
   }
 
   const ordenados = [...preparados].sort((a, b) => {
@@ -436,8 +469,8 @@ export function montarLista(e: EntradaDaMontagem): { corpo: CorpoDaLista; contag
   return {
     corpo,
     contagens: {
-      porOrigem, porGrupo, total: corpo.leads.length, comTelefone, semTelefone: corpo.leads.length - comTelefone, repetidos, cortados, telefoneCompartilhado,
-      descartes, bytes: bytesDe(), auditoria: auditar(itens, agoraLocal, hojeLocal),
+      porOrigem, porGrupo, total: corpo.leads.length, comTelefone, semTelefone: corpo.leads.length - comTelefone, repetidos, cortados, jaListados: jaListadosFora, telefoneCompartilhado,
+      descartes, bytes: bytesDe(), auditoria: auditar(itens, agoraLocal, hojeLocal, jaListados),
     },
   };
 }
@@ -446,8 +479,8 @@ export function montarLista(e: EntradaDaMontagem): { corpo: CorpoDaLista; contag
  * A conferência do que SAIU (não do que a coleta achou que fez): tudo aqui tem de dar zero. Se um dia der diferente de zero, é bug nas regras — e o seco,
  * que só tem totais, mostra sem que ninguém precise abrir nome nem telefone.
  */
-function auditar(itens: ReadonlyArray<{ lead: LeadDaLista; p: Preparado }>, agoraLocal: string, hojeLocal: string): AuditoriaDaLista {
-  const a: AuditoriaDaLista = { semAgDfDataValida: 0, agMaisDe120Dias: 0, confPassada: 0, repetidos: 0, bloqueadosNaLista: 0, faltouDeQuemVoltou: 0 };
+function auditar(itens: ReadonlyArray<{ lead: LeadDaLista; p: Preparado }>, agoraLocal: string, hojeLocal: string, jaListados: ReadonlySet<string>): AuditoriaDaLista {
+  const a: AuditoriaDaLista = { semAgDfDataValida: 0, agMaisDe120Dias: 0, confPassada: 0, repetidos: 0, bloqueadosNaLista: 0, faltouDeQuemVoltou: 0, jaListadosNaLista: 0 };
   const ks = new Set<string>();
   const pessoas = new Set<string>();
   for (const { lead: l, p } of itens) {
@@ -456,6 +489,7 @@ function auditar(itens: ReadonlyArray<{ lead: LeadDaLista; p: Preparado }>, agor
     if (agValido(l.ag) && Math.abs(diasEntre(hojeLocal, l.ag.slice(0, 10))) > AG_LIMITE_DIAS) a.agMaisDe120Dias++;
     if (l.g === 'CONF' && (!agValido(l.ag) || l.ag <= agoraLocal)) a.confPassada++;
     if (p.c.naoChamar) a.bloqueadosNaLista++;
+    if (jaListados.has(chaveDaJanela(l.k, l.g, l.ag))) a.jaListadosNaLista++;
     if (l.g === 'FALTOU' && l.ag && l.df && p.c.agenda && voltouDepoisDaFalta(p.c.agenda, { ...(ultimaFalta(p.c.agenda, agoraLocal).falta ?? { idSchedule: null, categoria: null }), ag: l.ag, df: l.df })) a.faltouDeQuemVoltou++;
     // a mesma régua da montagem: sem primeiro nome não há como dizer «mesma pessoa» (duas famílias sem nome no mesmo número não são repetição)
     const nome1 = primeiroNomeNormalizado(p.c.nome);
@@ -481,7 +515,7 @@ export function totaisDoSeco(c: ContagensDaLista, extras: { fora?: Readonly<Reco
     linhas: c.total, comTelefone: c.comTelefone, conf: c.porGrupo.CONF, faltou: c.porGrupo.FALTOU,
     semAgDfDataValida: c.auditoria.semAgDfDataValida, agMaisDe120Dias: c.auditoria.agMaisDe120Dias, confPassada: c.auditoria.confPassada,
     repetidos: c.auditoria.repetidos, bloqueadosNaLista: c.auditoria.bloqueadosNaLista, bloqueadosRetirados: bloqueiosRetirados(extras.fora),
-    faltouDeQuemVoltou: c.auditoria.faltouDeQuemVoltou, agendasLidas: extras.agendas?.tentados ?? 0, agendasComFalha: extras.agendas?.falhas ?? 0, bytes: c.bytes,
+    faltouDeQuemVoltou: c.auditoria.faltouDeQuemVoltou, jaListadosNaLista: c.auditoria.jaListadosNaLista, jaListadosFora: c.jaListados, agendasLidas: extras.agendas?.tentados ?? 0, agendasComFalha: extras.agendas?.falhas ?? 0, bytes: c.bytes,
   };
 }
 

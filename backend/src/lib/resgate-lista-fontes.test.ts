@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { carregarFunis } from './franquia-sync-worker.js';
 import { coletar, cartaoFechouTratamento, diaDaConsultaNoCartao, RITMO_KOMMO_MS, _zerarRitmo, type ClienteDaFranquia, type FranquiaDaLista, type KommoDaLista } from './resgate-lista-fontes.js';
-import { montarLista, variantesDoTelefone } from './resgate-lista.js';
+import { chaveDaJanela, montarLista, variantesDoTelefone } from './resgate-lista.js';
 import { SPINE_STATUS, type SpineSchedule, type SpineTreatment } from '../services/spine.service.js';
 import type { KommoLead } from '../services/kommo.service.js';
 
@@ -96,10 +96,10 @@ function montar(c: Cenario) {
   return { kommo, franquia, chamadas };
 }
 
-const rodar = (c: Cenario, o: { maximo?: number; confDias?: number; toleraFranquia?: boolean; toleraKommo?: boolean; timeoutFranquiaMs?: number; orcamentoFranquiaMs?: number; ritmoMs?: number } = {}) => {
+const rodar = (c: Cenario, o: { maximo?: number; confDias?: number; toleraFranquia?: boolean; toleraKommo?: boolean; timeoutFranquiaMs?: number; orcamentoFranquiaMs?: number; ritmoMs?: number; jaListados?: ReadonlySet<string> } = {}) => {
   const m = montar(c);
   const idClientChamadas = { n: 0 };
-  return coletar({ agora: AGORA, tz: 'America/Sao_Paulo', dias: 90, maximo: o.maximo ?? 150, funis, kommo: m.kommo, franquia: m.franquia, pausaMs: 0, confDias: o.confDias, toleraFranquia: o.toleraFranquia, toleraKommo: o.toleraKommo, timeoutFranquiaMs: o.timeoutFranquiaMs, ritmoMs: o.ritmoMs, orcamentoFranquiaMs: o.orcamentoFranquiaMs, idClientDoCartao: async (l) => { idClientChamadas.n++; if (c.idClientFalha) throw new Error('banco fora'); return c.idClients?.[l.id] ?? null; } }).then((coleta) => ({ coleta, idClientChamadas, ...m }));
+  return coletar({ agora: AGORA, tz: 'America/Sao_Paulo', dias: 90, maximo: o.maximo ?? 150, funis, kommo: m.kommo, franquia: m.franquia, pausaMs: 0, confDias: o.confDias, toleraFranquia: o.toleraFranquia, toleraKommo: o.toleraKommo, timeoutFranquiaMs: o.timeoutFranquiaMs, ritmoMs: o.ritmoMs, orcamentoFranquiaMs: o.orcamentoFranquiaMs, jaListados: o.jaListados, idClientDoCartao: async (l) => { idClientChamadas.n++; if (c.idClientFalha) throw new Error('banco fora'); return c.idClients?.[l.id] ?? null; } }).then((coleta) => ({ coleta, idClientChamadas, ...m }));
 };
 const porK = (coleta: Awaited<ReturnType<typeof rodar>>['coleta']) => Object.fromEntries(coleta.candidatos.map((x) => [x.k, x]));
 
@@ -856,4 +856,57 @@ test('disjuntor do idClient com o Kommo NÃO tolerado lança NA HORA (sem gastar
   let chamadas = 0;
   await assert.rejects(coletar({ agora: AGORA, tz: 'America/Sao_Paulo', dias: 90, maximo: 150, funis, kommo, franquia: m.franquia, pausaMs: 0, idClientDoCartao: async () => { chamadas++; throw new Error('banco fora'); } }), /^Error: kommo: não consegui ler o idClient de 5 de 5 cartões/);
   assert.deepEqual([chamadas, confs], [5, 0]);
+});
+
+test('FILTRO ANTES DO TETO: com mais candidatos que as vagas, quem já esteve na lista NÃO gasta vaga e a gente nova entra (sem o filtro as vagas iam para os velhos)', async () => {
+  // 100 leads da semana; maximo 20 → 27 vagas. Os 30 de maior prioridade (dt mais recente, id menor) já estiveram na lista: 27 vagas ficam para os 70 novos
+  const semana = Array.from({ length: 100 }, (_, i) => lead(2000 + i, ST.QUALIF));
+  const velhos = new Set(semana.slice(0, 30).map((l) => chaveDaJanela(String(l.id), 'B')));
+  const sem = await rodar({ semana }, { maximo: 20 });
+  const ks = (c: typeof sem) => c.coleta.candidatos.map((x) => Number(x.k));
+  assert.ok(ks(sem).includes(2000) && ks(sem).length === 27); // sem o filtro, os velhos ocupam a frente
+  const com = await rodar({ semana }, { maximo: 20, jaListados: velhos });
+  assert.equal(com.coleta.candidatos.length, 27);
+  assert.ok(com.coleta.candidatos.every((x) => !velhos.has(chaveDaJanela(x.k, 'B')))); // nenhum velho gastou vaga
+  assert.equal(com.coleta.fora['ja-esteve-na-lista'], 30);
+  assert.equal(com.coleta.fora['alem-do-teto'], 43); // 70 novos − 27 vagas
+});
+
+test('FILTRO ANTES DO TETO: quem já esteve na lista não gasta a leitura dos outros cartões no Kommo, e o outro cartão da MESMA pessoa não entra no lugar', async () => {
+  const semana = [doContato(300, 9300), doContato(301, 9301)];
+  const velhos = new Set([chaveDaJanela('300', 'A')]);
+  const cartoesDoContato = { 9300: [300], 9301: [301] };
+  // 302 é o OUTRO cartão (aberto agora) do contato 9300, que já esteve na lista como 300: a pessoa não volta pelo cartão novo
+  const comOutro = await rodar({ semana: [...semana, doContato(302, 9300)], cartoesDoContato }, { jaListados: velhos });
+  assert.deepEqual(comOutro.coleta.candidatos.map((c) => c.k), ['301']);
+  const leituras: number[] = [];
+  const m = montar({ semana, cartoesDoContato });
+  const original = m.kommo.leadsDoContato;
+  m.kommo.leadsDoContato = async (c) => { leituras.push(c); return original(c); };
+  await coletar({ agora: AGORA, tz: 'America/Sao_Paulo', dias: 90, maximo: 150, funis, kommo: m.kommo, franquia: m.franquia, pausaMs: 0, jaListados: velhos });
+  assert.deepEqual(leituras, [9301]); // o 9300 nem foi consultado
+});
+
+test('FILTRO ANTES DO TETO: «fechou e não iniciou» que já esteve na lista não gasta conferência (cadastro, Kommo) nem vaga', async () => {
+  const { coleta, chamadas } = await rodar({
+    tratamentos: [trat(9001, 'Dora Teste', 'Não iniciado', '2026-11-20'), trat(9005, 'Hugo Teste', 'Não iniciado', '2026-11-22')],
+    clientes: { 9001: { whatsapp: '+5563999990901' }, 9005: { whatsapp: '+5563999990905' } },
+  }, { jaListados: new Set([chaveDaJanela('crm:9001', 'A')]) });
+  assert.deepEqual(coleta.candidatos.map((c) => c.k), ['crm:9005']);
+  assert.deepEqual(chamadas.cliente, [9005]);
+  assert.equal(coleta.fora['ja-esteve-na-lista'], 1);
+});
+
+test('FILTRO ANTES DO TETO: CONF e FALTOU da MESMA consulta já listada não gastam vaga; consulta outra (ag diferente) entra', async () => {
+  const cenario = {
+    contatos: { 5501: { nome: 'A Teste', telefone: '63 99999-0501' } },
+    idClients: { 501: 7501 },
+    clientes: { 7501: clienteAgendado('63 99999-0501', '2026-12-03', '14:30') },
+    etapas: { [ST.AGENDADO]: [agendado(501, '2026-12-03')] },
+  };
+  const mesma = await rodar(cenario, { jaListados: new Set([chaveDaJanela('501', 'CONF', '2026-12-03T14:30')]) });
+  assert.deepEqual(mesma.coleta.candidatos, []);
+  assert.equal(mesma.coleta.fora['ja-esteve-na-lista'], 1);
+  const outra = await rodar(cenario, { jaListados: new Set([chaveDaJanela('501', 'CONF', '2026-12-02T09:00')]) });
+  assert.deepEqual(outra.coleta.candidatos.map((c) => c.k), ['501']);
 });

@@ -42,6 +42,8 @@ def novo_usuario(conta, nome, papel)
   u
 end
 
+# o padrão de CHATWOOT_CONTATOS_CONTAS é a conta 1: o teste precisa de uma instalação limpa (a conta principal = 1)
+controle('instalação limpa: a conta principal é a 1 (o padrão de CHATWOOT_CONTATOS_CONTAS)', conta.id == 1, conta.id)
 salto = Inbox.create!(account: conta, channel: Channel::Api.create!(account: conta), name: 'Salto')
 tatui = Inbox.create!(account: conta, channel: Channel::Api.create!(account: conta), name: 'Tatui')
 admin = novo_usuario(conta, 'Admin', :administrator)
@@ -322,10 +324,121 @@ st, j = pedir(ag_parau, :get, '/search/contacts?q=Importado+Do+Kommo')
 protege('mapa torto (ids que não são número): ignorado, nada abre', nomes_da_lista(j, 'payload', 'contacts').empty?, nomes_da_lista(j, 'payload', 'contacts').inspect)
 ENV.delete('CHATWOOT_UNIDADE_CAIXAS')
 
+# ── 6b. «Parauapebas» com maiúscula no atributo (478 contatos reais): o lower() cobre ──
+puts '== unidade com maiúscula'
+c_caps = Contact.create!(account: conta, name: 'Zeta Importado Maiusculo', phone_number: '+5594999000013', contact_type: :lead, created_at: 2.days.ago,
+                         custom_attributes: { 'unidade' => 'Parauapebas', 'kommo_lead_id' => 125 })
+ENV['CHATWOOT_UNIDADE_CAIXAS'] = "parauapebas:#{parau_a.id},#{parau_b.id}"
+st, j = pedir(ag_parau, :get, '/search/contacts?q=Importado+Maiusculo')
+controle('o atributo «Parauapebas» (maiúsculo) abre para a unidade dona (lower dos dois lados)', nomes_da_lista(j, 'payload', 'contacts') == ['Zeta Importado Maiusculo'], nomes_da_lista(j, 'payload', 'contacts').inspect)
+st, j = pedir(ag_treino, :get, '/search/contacts?q=Importado+Maiusculo')
+protege('...e não abre para o Treinamento', nomes_da_lista(j, 'payload', 'contacts').empty?, nomes_da_lista(j, 'payload', 'contacts').inspect)
+ENV.delete('CHATWOOT_UNIDADE_CAIXAS')
+
+# ── 6c. conta FORA da lista CHATWOOT_CONTATOS_CONTAS: segue como o Chatwoot de fábrica (ex.: conta 4 «Instituto Trauma», sem caixa) ──
+puts '== conta fora da lista'
+ag_b = novo_usuario(outra_conta, 'Atendente Da Outra Conta', :agent)
+c_b_velho = Contact.create!(account: outra_conta, name: 'Zeta Trauma Importado Sem Conversa', phone_number: '+5511999000031', contact_type: :lead, created_at: 3.days.ago)
+caixa_b = Inbox.create!(account: outra_conta, channel: Channel::Api.create!(account: outra_conta), name: 'Caixa da outra conta')
+c_b_conv = Contact.create!(account: outra_conta, name: 'Zeta Trauma Com Conversa', phone_number: '+5511999000032', contact_type: :lead)
+conversar(outra_conta, caixa_b, c_b_conv, 'conversa da outra conta')
+def na_conta(id)
+  anterior = $conta_id
+  $conta_id = id
+  yield
+ensure
+  $conta_id = anterior
+end
+nomes_b = ['Zeta Trauma Com Conversa', 'Zeta Trauma Importado Sem Conversa']
+na_conta(outra_conta.id) do
+  st, j = pedir(ag_b, :get, '/search/contacts?q=Zeta+Trauma')
+  controle('conta fora da lista (padrão: só a 1): o atendente vê TODOS os contatos da conta dele na busca', nomes_da_lista(j, 'payload', 'contacts') == nomes_b, nomes_da_lista(j, 'payload', 'contacts').inspect)
+  st, j = pedir(ag_b, :get, '/contacts?sort=name')
+  controle('...em /contacts (e o total bate)', st == 200 && nomes_da_lista(j, 'payload').include?('Zeta Trauma Importado Sem Conversa') && j.dig('meta', 'count') == Contact.where(account_id: outra_conta.id).count, "#{st} #{j['meta'].inspect}")
+  st, = pedir(ag_b, :get, "/contacts/#{c_b_velho.id}")
+  controle('...abre por id o importado sem conversa (200)', st == 200, st)
+  st, = pedir(ag_b, :get, "/contacts/#{c_salto.id}")
+  controle('...mas NÃO abre contato de OUTRA conta (404 pelo caminho da conta dele)', st == 404, st)
+end
+na_conta(conta.id) do
+  st, = pedir(ag_b, :get, "/contacts/#{c_salto.id}")
+  controle('...nem pelo caminho da outra conta (não é membro: 401/403/404)', [401, 403, 404].include?(st), st)
+end
+ENV['CHATWOOT_CONTATOS_CONTAS'] = "1,#{outra_conta.id}"
+na_conta(outra_conta.id) do
+  st, j = pedir(ag_b, :get, '/search/contacts?q=Zeta+Trauma')
+  protege('conta LISTADA em CHATWOOT_CONTATOS_CONTAS: o atendente só vê o que tem conversa na caixa dele (nenhuma)', nomes_da_lista(j, 'payload', 'contacts').empty?, nomes_da_lista(j, 'payload', 'contacts').inspect)
+  st, = pedir(ag_b, :get, "/contacts/#{c_b_velho.id}")
+  protege('...e não abre o importado por id', st == 404, st)
+end
+ENV['CHATWOOT_CONTATOS_CONTAS'] = 'abc,;'
+na_conta(outra_conta.id) do
+  st, j = pedir(ag_b, :get, '/search/contacts?q=Zeta+Trauma')
+  controle('lista torta volta ao padrão (só a 1): a conta 2 segue livre', nomes_da_lista(j, 'payload', 'contacts') == nomes_b, nomes_da_lista(j, 'payload', 'contacts').inspect)
+end
+ENV.delete('CHATWOOT_CONTATOS_CONTAS')
+
+# ── 6d. API PÚBLICA de cliente não liga contato existente à caixa do atendente (sonda do sênior no PR 740) ──
+puts '== API pública'
+def publico(metodo, caminho, corpo = nil)
+  cab = { 'Accept' => 'application/json' }
+  if corpo
+    $sessao.public_send(metodo, caminho, params: corpo.to_json, headers: cab.merge('Content-Type' => 'application/json'))
+  else
+    $sessao.public_send(metodo, caminho, headers: cab)
+  end
+  json = begin
+    JSON.parse($sessao.response.body)
+  rescue StandardError
+    {}
+  end
+  [$sessao.response.status, json]
+end
+st, j = pedir(ag_salto, :get, '/inboxes')
+ident = Array(j['payload']).find { |x| x['id'] == salto.id }&.dig('inbox_identifier')
+controle('o atendente de Salto lê o inbox_identifier da caixa dele pela API (o furo da sonda)', ident.present?, "#{st} #{Array(j['payload']).map { |x| x['id'] }.inspect}")
+raiz = "/public/api/v1/inboxes/#{ident}/contacts"
+c_alvo = Contact.create!(account: conta, name: 'Zeta Alvo Da Api Publica', phone_number: '+5515999000040', email: 'alvo.api@teste.invalid', identifier: 'ID-ALVO-API', contact_type: :lead)
+conversar(conta, tatui, c_alvo, 'conversa de Tatui do alvo')
+Note.create!(account: conta, contact: c_alvo, user: admin, content: 'nota privada do alvo')
+st, = pedir(ag_salto, :get, "/contacts/#{c_alvo.id}")
+protege('antes do ataque: o atendente de Salto NÃO abre o alvo de Tatui (404)', st == 404, st)
+st, j = publico(:post, raiz, { name: 'Paciente Novo (teste)' })
+source_novo = j['source_id']
+controle('API pública: criar contato NOVO só com nome segue funcionando (200 e source_id): é o uso dos scripts de treinamento', st == 200 && source_novo.present?, "#{st} #{j.inspect[0, 100]}")
+st, j2 = publico(:post, raiz, { source_id: source_novo, name: 'Paciente Novo (teste)' })
+controle('...reenviar o MESMO source_id devolve o mesmo contact_inbox (200, nada novo)', st == 200 && j2['source_id'] == source_novo, "#{st} #{j2.inspect[0, 100]}")
+{ 'telefone' => { phone_number: '+5515999000040' }, 'e-mail' => { email: 'ALVO.API@teste.invalid' }, 'identificador' => { identifier: 'ID-ALVO-API' } }.each do |como, corpo|
+  st, = publico(:post, raiz, corpo)
+  protege("API pública: criar contato com o #{como} de um paciente existente é recusado (422)", st == 422, st)
+  protege("...e não liga o alvo à caixa de Salto (#{como})", !ContactInbox.where(contact_id: c_alvo.id, inbox_id: salto.id).exists?, ContactInbox.where(contact_id: c_alvo.id, inbox_id: salto.id).count)
+end
+st, = pedir(ag_salto, :get, "/contacts/#{c_alvo.id}")
+protege('depois do ataque: o atendente de Salto continua SEM abrir o alvo por id (404)', st == 404, st)
+st, = pedir(ag_salto, :get, "/contacts/#{c_alvo.id}/notes")
+protege('...nem lê as notas privadas (404)', st == 404, st)
+st, j = pedir(ag_salto, :get, '/search/contacts?q=Alvo+Da+Api')
+protege('...nem acha na busca', nomes_da_lista(j, 'payload', 'contacts').empty?, nomes_da_lista(j, 'payload', 'contacts').inspect)
+# re-identificar um contato que JÁ está na própria caixa (mesmo telefone, outro source_id) não é recusado
+st, = publico(:post, raiz, { phone_number: c_salto.phone_number, source_id: 'outro-source-id-do-salto' })
+controle('API pública: re-identificar contato que JÁ está na própria caixa (mesmo telefone, source_id novo) segue 200', st == 200, st)
+st, = publico(:patch, "#{raiz}/#{source_novo}", { name: 'Paciente Novo Renomeado (teste)' })
+controle('API pública: atualizar o PRÓPRIO contato (só o nome) segue funcionando (200)', st == 200 && Contact.where(name: 'Paciente Novo Renomeado (teste)').exists?, st)
+quantos = Contact.where(account_id: conta.id).count
+st, = publico(:patch, "#{raiz}/#{source_novo}", { phone_number: '+5515999000040' })
+protege('API pública: atualizar o próprio contato com o telefone de um paciente existente (mesclagem) é recusado (422)', st == 422, st)
+protege('...e o alvo não ganhou a caixa de Salto nem o contato novo foi mesclado/apagado', !ContactInbox.where(contact_id: c_alvo.id, inbox_id: salto.id).exists? && Contact.where(account_id: conta.id).count == quantos, "#{Contact.where(account_id: conta.id).count} de #{quantos}")
+st, = pedir(ag_salto, :get, "/contacts/#{c_alvo.id}")
+protege('...e por id o alvo continua 404', st == 404, st)
+# a conta FORA da lista não é afetada: a API pública faz o que o Chatwoot de fábrica faz
+ident_b = caixa_b.channel.identifier
+st, = publico(:post, "/public/api/v1/inboxes/#{ident_b}/contacts", { phone_number: '+5511999000031' })
+controle('conta fora da lista: a API pública segue como o Chatwoot de fábrica (liga contato existente, 200)', st == 200, st)
+
 # ── 7. o ambiente tem os ganchos que dizemos ──
 if COM_CONSERTO
   s = DoutorDigital::ContatosPorCaixa.status
-  controle('o initializer aplicou os 8 ganchos', s[:aplicado].size == 8, s.inspect)
+  controle('o initializer aplicou os 9 ganchos', s[:aplicado].size == 9, s.inspect)
   [['-1', 10], ['0', 0], ['abc', 10], ['7', 7]].each do |valor, esperado|
     ENV['CHATWOOT_CONTATOS_ORFAO_MINUTOS'] = valor
     controle("CHATWOOT_CONTATOS_ORFAO_MINUTOS=#{valor} vira #{esperado} min", DoutorDigital::ContatosPorCaixa.orfao_minutos == esperado, DoutorDigital::ContatosPorCaixa.orfao_minutos)
@@ -334,6 +447,11 @@ if COM_CONSERTO
   ENV['CHATWOOT_UNIDADE_CAIXAS'] = 'Parauapebas:2,3,7;salto:5;torto:x;:9'
   controle('mapa de unidades: lê vários, minúsculo, e o torto cai fora', DoutorDigital::ContatosPorCaixa.mapa_unidades == { 'parauapebas' => [2, 3, 7], 'salto' => [5] }, DoutorDigital::ContatosPorCaixa.mapa_unidades.inspect)
   ENV.delete('CHATWOOT_UNIDADE_CAIXAS')
+  [[nil, [1]], ['', [1]], ['x,;', [1]], ['1, 2', [1, 2]], ['4', [4]]].each do |valor, esperado|
+    valor.nil? ? ENV.delete('CHATWOOT_CONTATOS_CONTAS') : ENV['CHATWOOT_CONTATOS_CONTAS'] = valor
+    controle("CHATWOOT_CONTATOS_CONTAS=#{valor.inspect} vira #{esperado}", DoutorDigital::ContatosPorCaixa.contas_protegidas == esperado, DoutorDigital::ContatosPorCaixa.contas_protegidas.inspect)
+  end
+  ENV.delete('CHATWOOT_CONTATOS_CONTAS')
   puts "STATUS #{s.inspect}"
 else
   controle('sem o initializer, o módulo nem existe (o teste está mesmo medindo o Chatwoot de fábrica)', !defined?(DoutorDigital::ContatosPorCaixa))

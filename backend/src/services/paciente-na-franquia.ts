@@ -106,10 +106,13 @@ export function nadaADizer(p: PacienteNaFranquia | null): boolean {
  */
 const TTL_MS = 10 * 60_000;
 const MAX_ENTRADAS = 2_000;
-const cache = new Map<string, { em: number; valor: PacienteNaFranquia | null }>();
+/** `whatsapp` = o número que a FICHA traz (só na busca pelo telefone; fica no cache, nunca no `PacienteNaFranquia` que o Kommo e os logs leem). */
+const cache = new Map<string, { em: number; valor: PacienteNaFranquia | null; whatsapp?: string | null }>();
 /** Falha (erro ou tempo estourado) NÃO entra no cache de acerto, mas ganha este: sem ele, franquia lenta faria cada mensagem esperar o teto de novo. */
 const TTL_FALHA_MS = 3 * 60_000;
 const falhas = new Map<string, number>();
+/** Das falhas de 3 min da busca pelo telefone, as que foram o TEMPO esgotado (o resto é erro): sem isto, depois de um estouro os 3 min seguintes saem como «erro». */
+const falhasPorTempo = new Map<string, number>();
 /** Dois turnos seguidos do mesmo lead esperam a MESMA busca, em vez de repetir as chamadas à franquia. */
 const emVoo = new Map<string, Promise<PacienteNaFranquia | null>>();
 /** Cada termo é uma chamada à franquia; quem decide é o telefone, e os primeiros termos já são os nomes inteiros. */
@@ -129,6 +132,22 @@ export function falhouNaFranquiaPeloTelefone(unitId: string, leadId: number): bo
 }
 
 /**
+ * O que a busca pelo telefone deste cartão tem GUARDADO agora (um acerto, ou um «não achei» com o índice fresco), com a idade em segundos; null = nada guardado
+ * (nunca buscou, venceu, falhou, ou o índice não estava pronto e a busca não provou nada). Só leitura: quem chama distingue o «não achei» provado do «não deu para saber».
+ */
+export function leituraEmCachePeloTelefone(unitId: string, leadId: number): { idadeS: number; paciente: PacienteNaFranquia | null; whatsapp: string | null } | null {
+  const hit = cache.get(`${unitId}:${leadId}:tel`);
+  if (!hit || Date.now() - hit.em >= TTL_MS) return null;
+  return { idadeS: Math.round((Date.now() - hit.em) / 1000), paciente: hit.valor, whatsapp: hit.whatsapp ?? null };
+}
+
+/** A falha de 3 min da busca pelo telefone foi o TEMPO esgotado (e não um erro)? Só leitura, para o registro do contexto. */
+export function falhouPorTempoPeloTelefone(unitId: string, leadId: number): boolean {
+  const quando = falhasPorTempo.get(`${unitId}:${leadId}:tel`);
+  return !!quando && Date.now() - quando < TTL_FALHA_MS;
+}
+
+/**
  * A busca pelo telefone estourou o tempo DESTE turno (teto curto = o que sobrou da busca por nome)? Esse estouro não grava a falha de 3 min (não prova franquia fora do ar),
  * então `falhouNaFranquiaPeloTelefone` não o vê; o registro do contexto precisa dele para não dizer «vazia» de uma busca que rodou e não terminou. Só leitura.
  */
@@ -140,6 +159,18 @@ function anotarEstouroPeloTelefone(k: string, err: unknown): void {
   if (!/timeout de \d+ ms/.test(String(err))) return;
   if (estouroDoTurnoPeloTelefone.size >= MAX_ENTRADAS) estouroDoTurnoPeloTelefone.clear();
   estouroDoTurnoPeloTelefone.set(k, Date.now());
+}
+
+/** A busca PELO TELEFONE deste cartão já tem resposta fresca em cache (inclusive «não achei»)? Só leitura. A resposta que chega depois do teto de um turno enche este cache: com ela à mão não há falha a avisar. */
+export function buscaPeloTelefoneEmCache(unitId: string, leadId: number): boolean {
+  const hit = cache.get(`${unitId}:${leadId}:tel`);
+  return !!hit && Date.now() - hit.em < TTL_MS;
+}
+
+/** Há resposta fresca da busca por NOME em cache para este cartão (só leitura: não pergunta nada)? Serve à chave `falha-nao-e-silencio`: com resposta em cache não há falha a lembrar. */
+export function franquiaEmCache(unitId: string, leadId: number): boolean {
+  const hit = cache.get(`${unitId}:${leadId}`);
+  return !!hit && Date.now() - hit.em < TTL_MS;
 }
 
 /** Erro da franquia: não é "não é paciente" — fica sem o bloco e NÃO entra no cache. */
@@ -223,7 +254,7 @@ export async function pacienteNaFranquiaPeloTelefone(
   telefone: string | null | undefined,
   deps: {
     indice?: typeof consultarIndice;
-    ficha?: (idClient: number) => Promise<Pick<SpineClientDetail, 'schedules' | 'treatments'> | null>;
+    ficha?: (idClient: number) => Promise<(Pick<SpineClientDetail, 'schedules' | 'treatments'> & Partial<Pick<SpineClientDetail, 'whatsapp'>>) | null>;
     agora?: () => Date;
     /** O teto DESTA chamada (a sobra do teto da busca por nome, por exemplo). Padrão: o teto cheio. */
     timeoutMs?: number;
@@ -246,9 +277,10 @@ export async function pacienteNaFranquiaPeloTelefone(
   const teto = deps.timeoutMs ?? tetoCheio;
   if (voando) return comTimeout(voando, teto).catch((err) => { anotarEstouroPeloTelefone(k, err); return null; });
   // O acerto entra no cache de DENTRO da busca: se a franquia responder depois do teto, o resultado tardio não se perde (o próximo turno o usa).
-  const guardar = (valor: PacienteNaFranquia | null): PacienteNaFranquia | null => {
+  const guardar = (valor: PacienteNaFranquia | null, whatsapp: string | null = null): PacienteNaFranquia | null => {
     if (cache.size >= MAX_ENTRADAS) cache.clear();
-    cache.set(k, { em: Date.now(), valor });
+    cache.set(k, { em: Date.now(), valor, whatsapp });
+    falhasPorTempo.delete(k);
     return valor;
   };
   const busca = comTimeout((async (): Promise<PacienteNaFranquia | null> => {
@@ -256,7 +288,7 @@ export async function pacienteNaFranquiaPeloTelefone(
     const idClient = resposta.entradas.find((e) => e.origem === 'paciente' && e.id)?.id ?? null;
     // «não achei» só fica em cache com o índice FRESCO: índice ainda carregando (chave recém-ligada) ou vencido não prova que o telefone não é de paciente.
     if (!idClient) return resposta.fresco ? guardar(null) : null;
-    let ficha: Pick<SpineClientDetail, 'schedules' | 'treatments'> | null;
+    let ficha: (Pick<SpineClientDetail, 'schedules' | 'treatments'> & Partial<Pick<SpineClientDetail, 'whatsapp'>>) | null;
     if (deps.ficha) ficha = await deps.ficha(idClient);
     else {
       const r = await SpineService.getClient(unit, idClient);
@@ -265,10 +297,12 @@ export async function pacienteNaFranquiaPeloTelefone(
     }
     if (!ficha) return guardar(null);
     const agora = instanteNoFuso((deps.agora ?? (() => new Date()))(), fusoDaUnidade(unit));
-    return guardar(resumirPaciente(idClient, ficha.schedules, ficha.treatments, agora));
+    return guardar(resumirPaciente(idClient, ficha.schedules, ficha.treatments, agora), ficha.whatsapp ?? null);
   })(), teto)
     .catch((err) => {
-      logger.warn({ err: String(err), unit: unit.slug, leadId }, 'paciente-na-franquia: busca pelo telefone falhou ou estourou o tempo — sem bloco');
+      // o `leadId` NEGATIVO é o cartão do Atende e carrega os 8 últimos dígitos do telefone do paciente: não vai ao log (no máximo os 4 finais, como o resto da casa)
+      const quem = leadId >= 0 ? { leadId } : { final: String(-leadId - 1).padStart(8, '0').slice(-4) };
+      logger.warn({ err: String(err), unit: unit.slug, ...quem }, 'paciente-na-franquia: busca pelo telefone falhou ou estourou o tempo — sem bloco');
       // O teto CURTO de um turno (sobra do teto da busca por nome) estourar não é prova de franquia fora do ar: só grava a falha de 3 min quando o teto CHEIO estoura
       // (ou a franquia/o banco erra de verdade). Senão uma mensagem apertada de tempo apagaria o bloco das próximas.
       const soTetoCurto = teto < tetoCheio && /timeout de \d+ ms/.test(String(err));
@@ -276,6 +310,11 @@ export async function pacienteNaFranquiaPeloTelefone(
       if (!soTetoCurto) {
         if (falhas.size >= MAX_ENTRADAS) falhas.clear();
         falhas.set(k, Date.now());
+        if (/timeout de \d+ ms/.test(String(err))) {
+          if (falhasPorTempo.size >= MAX_ENTRADAS) falhasPorTempo.clear();
+          falhasPorTempo.set(k, Date.now());
+        }
+        else falhasPorTempo.delete(k);
       }
       return null;
     })

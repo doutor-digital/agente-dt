@@ -47,6 +47,10 @@ export const FONTES = [
   'chatwoot_falas',
   'chatwoot_anexos_lidos',
   'contexto_do_paciente',
+  // Atende, chave `chatwoot-enxerga-paciente`: as páginas ANTIGAS da conversa lidas além da 1ª, quem falou em cada fala da clínica, e a franquia lida pelo TELEFONE da conversa
+  'chatwoot_historico_paginas',
+  'chatwoot_autoria_das_falas',
+  'franquia_pelo_telefone',
 ] as const;
 export type NomeDaFonte = (typeof FONTES)[number];
 
@@ -79,6 +83,31 @@ export const DETALHES = [
   'por_ferramenta',
   // a unidade usa prompt único (escrito à mão): o compositor não leva esta fonte
   'prompt_unico',
+  // chave `falha-nao-e-silencio`: a 1ª leitura falhou e a 2ª funcionou (a fonte entrou normalmente, sem aviso)
+  'nova_tentativa_deu_certo',
+  // as duas leituras falharam: a fonte ficou de fora e o prompt leva o aviso «não foi possível conferir» (idem nas duas linhas seguintes)
+  'falhou_apos_nova_tentativa',
+  // a 2ª leitura passou do teto dela
+  'nova_tentativa_estourou_o_tempo',
+  // não se tentou de novo: a 1ª falha foi lenta (fonte pendurada), ou o Kommo está freando a conta
+  'falhou_sem_nova_tentativa',
+  // a fonte tinha acabado de falhar neste cartão (há menos de 10 s): nem foi lida de novo, o aviso segue
+  'falha_recente_nao_leu_de_novo',
+  // chave `consulta-pelo-telefone`: a busca pelo telefone falhou (ou estourou o teto dela) e o prompt leva o aviso; essa busca não tem nova tentativa (o teto já foi gasto)
+  'busca_pelo_telefone_falhou',
+  'busca_pelo_telefone_estourou_o_tempo',
+  // Atende: o histórico passou do orçamento (quantidade ou caracteres) e as falas mais antigas ficaram de fora
+  'orcamento_do_historico',
+  // franquia pelo telefone: o telefone não é de paciente no índice (leitura boa, sem cadastro)
+  'sem_cadastro',
+  // franquia pelo telefone: o índice de telefones da unidade ainda não está pronto ou venceu — não prova que o telefone não é de paciente, e a Sofia recebe o aviso de «não conferi»
+  'indice_desatualizado',
+  // franquia pelo telefone: a conversa não tem telefone que sirva (Instagram, chat do site, número curto); não é falha, não há o que conferir
+  'sem_telefone',
+  // franquia pelo telefone: o cadastro existe, mas o número COMPLETO da conversa (DDD e número) não é o dele; a Sofia só sabe que existe cadastro (sem data nem tratamento)
+  'numero_nao_confere',
+  // franquia pelo telefone: o cadastro existe e o número bate, mas a decisão do dono é só dizer que existe (sem data nem tratamento)
+  'so_existe_cadastro',
 ] as const;
 export type DetalheDaFonte = (typeof DETALHES)[number];
 
@@ -229,13 +258,14 @@ export class ColetorDoContexto {
       if (entrou) {
         f.situacao = 'usada';
         f.quantidade = f.quantidade && f.quantidade > 0 ? f.quantidade : 1;
-        f.detalhe = opcoes.detalheSeUsada ?? f.detalhe;
+        // `nova_tentativa_deu_certo` é a única prova de que a chave agiu: o detalhe de origem da confirmação não a apaga (a contagem em produção sairia baixa)
+        f.detalhe = f.detalhe === 'nova_tentativa_deu_certo' ? f.detalhe : (opcoes.detalheSeUsada ?? f.detalhe);
       } else if (f.situacao === 'usada') {
         // a leitura TROUXE e o render não usou: é o único caso de «nada a dizer» (fonte que já veio vazia da leitura continua como veio)
         f.total_disponivel = f.total_disponivel ?? f.quantidade;
         f.situacao = 'vazia';
         f.quantidade = 0;
-        f.detalhe = f.detalhe === 'herdada_de_unidade_irma' ? f.detalhe : (opcoes.detalheSeVazia ?? 'nada_a_dizer');
+        f.detalhe = f.detalhe === 'herdada_de_unidade_irma' || f.detalhe === 'nova_tentativa_deu_certo' ? f.detalhe : (opcoes.detalheSeVazia ?? 'nada_a_dizer');
       }
     } catch {
       /* idem */

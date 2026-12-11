@@ -197,6 +197,18 @@ export function compararDocumento(doRecibo: string | null | undefined, chavePix:
   const limpo = String(doRecibo ?? '').replace(/[.\-/\s]/g, '');
   if (limpo === '' || !/^[\d*•xX#]+$/.test(limpo)) return 'ausente';
   if (/^\d+$/.test(limpo)) return limpo === alvo ? 'igual' : 'diferente';
+  // Banco que mascara o CNPJ com a máscara de CPF ("***.655.500-**" para 59.465.550/0001-29; Itaú, Caxias 08/12 e Boa Vista 30/11):
+  // os 6 dígitos visíveis são os do CNPJ na MESMA posição (4º ao 9º). Bate → `parcial`; não bate → `ausente` (pode ser outra máscara,
+  // não dá para afirmar que é outro destinatário).
+  if (limpo.length === 11 && alvo.length === 14) {
+    let vistos = 0;
+    for (let i = 0; i < limpo.length; i++) {
+      if (!/\d/.test(limpo[i])) continue;
+      vistos++;
+      if (limpo[i] !== alvo[i]) return 'ausente';
+    }
+    return vistos >= 6 ? 'parcial' : 'ausente';
+  }
   if (limpo.length !== alvo.length) return 'ausente';
   let visiveis = 0;
   for (let i = 0; i < limpo.length; i++) {
@@ -308,10 +320,15 @@ export function avaliarComprovante(dados: DadosDoComprovante | null, ctx: Contex
     if (nomeConfere(dados.favorecidoNome, ctx.pixHolder)) {
       return rejeita('equipe', 'favorecido_diferente', `favorecido «${dados.favorecidoNome}» começa igual ao da unidade («${ctx.pixHolder}») mas não é igual, e o recibo não traz CPF/CNPJ que confirme`);
     }
+    // Documento mascarado CONFERE nos dígitos visíveis e só o nome é outro (nome fantasia × razão social: «DOUTOR HERNIA DUQUE DE CAXIAS»
+    // × «L.V. Duque de Caxias Tratamento de Dor Ltda.»): não dá para dizer ao paciente que ele pagou a outra pessoa. A equipe confere.
+    if (doc === 'parcial') {
+      return rejeita('equipe', 'favorecido_diferente', `favorecido «${dados.favorecidoNome ?? '?'}» não é o nome cadastrado («${ctx.pixHolder}»), mas o documento mascarado confere com a chave Pix`);
+    }
     return rejeita(
       'reenviar',
       'favorecido_diferente',
-      `favorecido «${dados.favorecidoNome ?? '?'}» não é o da unidade («${ctx.pixHolder}»)` + (doc === 'parcial' ? ' (documento mascarado confere, nome não)' : ''),
+      `favorecido «${dados.favorecidoNome ?? '?'}» não é o da unidade («${ctx.pixHolder}»)`,
     );
   }
 
