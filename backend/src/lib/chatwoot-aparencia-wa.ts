@@ -387,7 +387,7 @@ ${P} .reply-box > div:first-child{height:40px!important;min-height:40px!importan
 ${P} .reply-box > div:first-child > button{font-size:12.5px!important;height:28px!important}
 ${P} .reply-box > div:first-child > button > div:nth-child(2){font-size:0!important}
 ${P} .reply-box > div:first-child > button > div:nth-child(2)::after{content:"Nota";font-size:12.5px}
-/* «Enviar por»: a escolha simples (○ / ● antes do número, «oficial» ou «não oficial» depois do nome) mora em chatwoot-aparencia-aperfeicoar.ts */
+/* «Enviar por»: a escolha simples (○ / ● antes do número, «oficial» depois do nome) mora em chatwoot-aparencia-aperfeicoar.ts */
 /* tela do contato = «Dados do contato» do Android */
 ${P} section > div.max-w-sm.fixed{max-width:none!important;width:100vw!important;background:#f0f2f5!important;box-shadow:none!important;border:0!important;z-index:70!important}
 ${P} section > div.max-w-sm.fixed .h-12.border-b{border:0!important;height:56px!important;background:#fff!important;padding:0 6px!important}

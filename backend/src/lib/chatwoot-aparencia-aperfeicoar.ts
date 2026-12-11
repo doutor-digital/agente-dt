@@ -18,7 +18,7 @@
  *  - «Macros» do painel do contato FICA: são os botões «Perdido», «Faltou» e «Assumir conversa» que a equipe usa (decisão de 12/11, ver o modo).
  * FICA DE FORA (outro PR, junto do servidor que marca de verdade na franquia): o ícone 📅 «Marcar consulta» e a gaveta dele.
  *
- * Cuidados: CSS sem barra invertida e só imagens `data:` embutidas; nada de MutationObserver (o laço de 1 s do modo faz tudo); nenhuma escrita no Chatwoot.
+ * Cuidados: CSS sem barra invertida e só imagens `data:` embutidas; este bloco não cria observador nenhum (quem o chama é a passada do modo: o laço de 1 s e o ÚNICO MutationObserver do modo, que pede uma passada no quadro seguinte); nenhuma escrita no Chatwoot.
  */
 const P = 'html[data-dd-wap][data-dd-wa]';
 const D = `${P}[data-wap-escuro]`;
@@ -150,12 +150,13 @@ ${P} aside a:hover svg,${P} aside a:hover [class*="i-"]{transform:scale(1.12)}
 ${P} aside a svg,${P} aside a [class*="i-"]{transition:transform .25s var(--dd-ap-mola)}
 
 /* ---------- menus, janelas, painel do contato, avisos ---------- */
-${P} .v-popper__popper--shown .v-popper__wrapper,${P} [role="menu"],${P} .dropdown-pane{animation:ddApMenu .16s var(--dd-ap-suave) backwards;transform-origin:top center}
-${P} .modal-container,${P} [role="dialog"] > div{animation:ddApModal .24s var(--dd-ap-mola) backwards}
+/* só os menus e janelas do Chatwoot: o menu «Etapa», o menu dos filtros e o modal da nota têm animação própria (entrada e saída) e ficam FORA desta regra */
+${P} .v-popper__popper--shown .v-popper__wrapper,${P} [role="menu"]:not([data-fe-menu]):not([data-dd-wa-etapa] > .menu),${P} .dropdown-pane{animation:ddApMenu .16s var(--dd-ap-suave) backwards;transform-origin:top center}
+${P} .modal-container,${P} [role="dialog"]:not(#dd-anc-modal) > div{animation:ddApModal .24s var(--dd-ap-mola) backwards}
 ${P} section > div.max-w-sm{animation:ddApPainel .32s var(--dd-ap-suave) backwards}
 ${P} .ui-notification-container > *,${P} [class*="snackbar"]{animation:ddApToast .3s var(--dd-ap-mola) backwards}
 
-/* ---------- «Enviar por»: escolha simples. ○ antes do número, ● verde no número desta conversa; «oficial» / «não oficial» miúdo depois do nome ---------- */
+/* ---------- «Enviar por»: escolha simples. ○ antes do número, ● verde no número desta conversa; «oficial» miúdo depois do nome (o número de API já se chama «Não oficial · …») ---------- */
 ${P} body [data-dd-via][data-dd-via][role=group]{display:flex;align-items:center;gap:2px;flex-wrap:wrap;height:auto;min-height:0;padding:6px 12px 2px;margin:0;border:0;position:static;background:transparent;font-size:12px;color:var(--wa-sub);font-weight:500;justify-content:flex-start}
 ${P} body [data-dd-via][data-dd-via][hidden]{display:none}
 ${P} [data-dd-via] > button{display:inline-flex;align-items:center;gap:6px;height:28px;min-height:28px;margin:0;padding:0 10px 0 8px;border:0;border-radius:8px;background:transparent;color:var(--wa-sub);font-size:13px;font-weight:500;cursor:pointer;box-shadow:none;transition:background-color .18s,color .18s}
@@ -165,9 +166,7 @@ ${P} [data-dd-via] > button[aria-pressed="true"]{background:transparent;color:va
 ${P} [data-dd-via] > button[aria-pressed="true"]::before{border-color:#00a884;box-shadow:inset 0 0 0 2px var(--wa-in),inset 0 0 0 7px #00a884}
 ${P} [data-dd-via] > button[aria-pressed="true"]::after{content:none}
 ${P} [data-dd-via] > button[data-ap-via]::after{content:attr(data-ap-via);order:5;margin:0;font-size:11.5px;font-weight:400;color:var(--wa-sub);background:none;padding:0;opacity:1}
-${P} [data-dd-via] > button[data-ap-via="não oficial"]::after{color:#c2410c}
 ${P} [data-dd-via] > button[data-ap-via][aria-pressed="true"]::after{content:attr(data-ap-via)}
-${D} [data-dd-via] > button[data-ap-via="não oficial"]::after{color:#fb923c}
 
 /* cartão do anúncio, versão escolhida pelo João (Etiqueta): uma linha, foto redonda pequena + selo «Anúncio» + título; o cartão inteiro abre o anúncio */
 ${P} [data-testid="whatsapp-referral"]{width:auto!important;max-width:360px!important;padding:4px 14px 4px 4px!important;border:0!important;border-radius:999px!important;background:var(--wa-in,#fff)!important;box-shadow:0 1px .5px rgba(11,20,26,.13)!important;overflow:hidden!important}
@@ -428,11 +427,14 @@ export const LOGICA_APERFEICOAR_JS = String.raw`
     return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + vb.toFixed(1) + ' ' + ONDA_ALTA + '" preserveAspectRatio="none">' + r + '</svg>';
   }
   // «quem escreveu» dentro do balão (como num grupo do WhatsApp): só no 1º balão de cada sequência do MESMO autor, do lado de SAÍDA. msgs na ordem da tela:
-  // [{ saida, tipo, nome, audio }] (tipo = a marca do rótulo: sofia, robo, auto, gente; vazio = sem autor). Entrada ou centro zera a sequência; áudio não leva o nome.
+  // [{ saida, tipo, nome, audio }] (tipo = a marca do rótulo: sofia, robo, auto, gente; vazio = sem autor). Entrada ou centro zera a sequência.
+  // ÁUDIO não mostra o nome (o balão do áudio não tem lugar para a 1ª linha) e NÃO conta como «já dito»: a mensagem de texto que vem depois do mesmo autor leva o nome, uma vez só.
+  // Um áudio de OUTRO autor interrompe a sequência (quem lê não sabe mais de quem era a anterior).
   function autoresDaSequencia(msgs){
     var antes = null, out = [], l = msgs || [], i;
     for (i = 0; i < l.length; i++) {
       var m = l[i] || {}, quem = m.saida && m.tipo ? m.tipo + '|' + (m.nome || '') : null;
+      if (m.audio && quem) { out.push(false); if (quem !== antes) antes = null; continue; }
       out.push(!!(m.tipo && m.saida && quem !== antes && !m.audio));
       antes = m.saida ? quem : null;
     }

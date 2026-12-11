@@ -60,14 +60,15 @@ test('APERFEIÇOAR «Enviar por»: o rótulo vem do TIPO (oficial só para caixa
   const cx = [
     { name: 'WhatsApp da unidade · 94 0000-5555', channel_type: 'Channel::Api' },
     { name: 'WhatsApp oficial · 94 1111-5555', channel_type: 'Channel::Whatsapp' },
-    { name: 'WhatsApp anúncios · 94 0000-0153', channel_type: 'Channel::Whatsapp' },
+    { name: 'WhatsApp anúncios · 94 0000-5555', channel_type: 'Channel::Whatsapp' },
   ];
   const rot = (tipo: string, fim: string, c = cx) => L.rotuloVia(tipo, fim, c);
   assert.equal(rot('clinica', '5555'), 'oficial', 'o mesmo final 5555 numa caixa API NÃO faz a oficial virar «não oficial»');
-  assert.equal(rot('anuncios', '0153'), 'oficial');
+  assert.equal(rot('anuncios', '5555'), 'oficial');
   assert.equal(rot('naooficial', '5555'), '', 'o rótulo já diz «Não oficial»: nada se repete');
   assert.equal(rot('clinica', '5555', []), 'oficial');
   assert.equal(rot('outro', '1234', []), '');
+  assert.ok(!CSS_APERFEICOAR.includes('data-ap-via="não oficial"'), 'o CSS do rótulo «não oficial» (que nunca mais é gerado) saiu');
 });
 
 test('APERFEIÇOAR etiquetas: nome legível só na tela (sofia-atendendo, anuncio, acentos)', () => {
@@ -115,14 +116,21 @@ test('APERFEIÇOAR onda do áudio: número de barras pela largura, desenho com e
   assert.ok(L.picosFalsos('x').every((v) => v >= 0.25 && v <= 1.01));
 });
 
-test('APERFEIÇOAR «quem escreveu»: o nome só aparece no 1º balão de cada sequência do MESMO autor; entrada ou centro zera; áudio não leva; outro autor ou outro nome recomeça', () => {
+test('APERFEIÇOAR «quem escreveu»: o nome só aparece no 1º balão de cada sequência do MESMO autor; entrada ou centro zera; áudio não leva nem conta como já dito; outro autor ou outro nome recomeça', () => {
   const S = (tipo: string, nome = '') => ({ saida: true, tipo, nome });
   const E = { saida: false, tipo: '', nome: '' };
   assert.deepEqual(L.autoresDaSequencia([S('sofia'), S('sofia'), S('sofia')]), [true, false, false], 'a Sofia falando 3 vezes: só a 1ª');
   assert.deepEqual(L.autoresDaSequencia([S('sofia'), E, S('sofia')]), [true, false, true], 'mensagem de entrada zera a sequência');
   assert.deepEqual(L.autoresDaSequencia([S('sofia'), { saida: false, tipo: '' }, { saida: false, tipo: '' }, S('sofia')]), [true, false, false, true], 'centro/entrada seguidas');
   assert.deepEqual(L.autoresDaSequencia([S('sofia'), S('robo'), S('robo'), S('gente', 'Ana'), S('gente', 'Ana'), S('gente', 'Bia')]), [true, true, false, true, false, true], 'autor ou nome diferente recomeça');
-  assert.deepEqual(L.autoresDaSequencia([{ ...S('sofia'), audio: true }, S('sofia')]), [false, false], 'o áudio não leva o nome, mas conta como já dito (a seguinte não repete)');
+  const A = (tipo: string, nome = '') => ({ ...S(tipo, nome), audio: true });
+  assert.deepEqual(L.autoresDaSequencia([A('sofia'), S('sofia')]), [false, true], 'sequência que começa com ÁUDIO: o áudio não leva o nome e NÃO conta como já dito, então o texto seguinte do mesmo autor mostra o nome (uma vez)');
+  assert.deepEqual(L.autoresDaSequencia([A('sofia'), S('sofia'), S('sofia')]), [false, true, false], 'áudio + texto + texto: o nome aparece uma vez só');
+  assert.deepEqual(L.autoresDaSequencia([A('sofia'), A('sofia'), S('sofia')]), [false, false, true], 'áudio, áudio, texto');
+  assert.deepEqual(L.autoresDaSequencia([S('sofia'), A('sofia'), S('sofia')]), [true, false, false], 'texto, áudio, texto do mesmo autor: o nome já apareceu');
+  assert.deepEqual(L.autoresDaSequencia([S('sofia'), A('gente', 'Ana'), S('sofia')]), [true, false, true], 'o áudio de OUTRO autor interrompe a sequência: a Sofia volta com o nome');
+  assert.deepEqual(L.autoresDaSequencia([A('gente', 'Ana'), S('gente', 'Ana'), S('gente', 'Bia')]), [false, true, true]);
+  assert.deepEqual(L.autoresDaSequencia([E, A('sofia'), S('sofia')]), [false, false, true], 'áudio depois de entrada');
   assert.deepEqual(L.autoresDaSequencia([S(''), S('sofia'), S('sofia')]), [false, true, false], 'saída sem autor identificável não leva nada e não atrapalha');
   assert.deepEqual(L.autoresDaSequencia([S('sofia'), S(''), S('sofia')]), [true, false, true], 'uma saída sem autor no meio quebra a sequência (quem lê não sabe quem escreveu)');
   assert.deepEqual(L.autoresDaSequencia([]), []);
@@ -246,4 +254,13 @@ test('APERFEIÇOAR JS: sem as construções proibidas; só LÊ (GET) e só escre
   assert.ok(j.includes('apOndaFila >= 2') && j.includes('apOndaOrdem.length > 60'));
   // «Macros» fica (decisão de 12/11: os botões «Perdido», «Faltou» e «Assumir conversa» são usados)
   assert.ok(!j.includes("'Macros'") && !CSS_APERFEICOAR.includes('Macros'));
+});
+
+test('APERFEIÇOAR CSS menus e janelas: a animação genérica NÃO pega as peças nossas (menu «Etapa», menu dos filtros, modal da nota), que têm entrada e saída próprias', () => {
+  const menu = regra('.v-popper__popper--shown .v-popper__wrapper')[0]!, janela = regra('.modal-container')[0]!;
+  assert.ok(menu.includes('[role="menu"]:not([data-fe-menu]):not([data-dd-wa-etapa] > .menu)'), 'o menu Etapa (.menu dentro de [data-dd-wa-etapa]) e o dos filtros ficam de fora');
+  assert.ok(janela.includes('[role="dialog"]:not(#dd-anc-modal) > div'), 'o modal da nota fica de fora (o fundo não entra com zoom e a saída tem a dela)');
+  assert.ok(!/\[role="menu"\],|\[role="dialog"\] > div/.test(CSS_APERFEICOAR), 'nenhuma regra genérica sobrou sem as exceções');
+  assert.ok(menu.includes('.dropdown-pane') && menu.includes('.v-popper__popper--shown'), 'os menus do Chatwoot seguem animados');
+  assert.ok(janela.includes('.modal-container'), 'as janelas do Chatwoot seguem animadas');
 });

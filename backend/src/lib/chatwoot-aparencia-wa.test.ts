@@ -561,7 +561,7 @@ test('APARÊNCIA caixa de escrever: a aba ativa «Responder | Nota» leva o fund
 const CHROME = ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find((c) => existsSync(c) && spawnSync(c, ['--version'], { timeout: 15000 }).status === 0 && !/snap/i.test(spawnSync(c, ['--version'], { encoding: 'utf8', timeout: 15000 }).stdout ?? ''));
 test('APARÊNCIA DOM (chip 📅): 8 arranjos da linha (caixa única, 2+ caixas, adiado, 2+ + adiado, cada um sem e com a Sofia): separador só quando há algo visível antes; reticências sempre', { skip: CHROME ? false : 'sem Chrome nesta máquina' }, () => {
   const btn = '<button type="button" class="truncate shrink-0">#938</button>', bol = '<span>•</span>';
-  const caixa = '<div title="WhatsApp 0153" class="flex items-center gap-0.5 min-w-0"><span class="inline-flex size-4"><span class="i-woot-whatsapp size-full"></span></span><span class="truncate">WhatsApp 0153</span></div>';
+  const caixa = '<div title="WhatsApp 5555" class="flex items-center gap-0.5 min-w-0"><span class="inline-flex size-4"><span class="i-woot-whatsapp size-full"></span></span><span class="truncate">WhatsApp 5555</span></div>';
   const adi = '<span class="min-w-0 truncate font-medium shrink-0">Adiado até amanhã</span>';
   const chip = '<span data-dd-wa-consulta="1" title="Consulta: qua 18/11 às 8h30">📅 qua 18/11 às 8h30 com um texto comprido para faltar espaço</span>';
   const sofia = '<span data-wap-sofia="1" data-m="ativa"><span class="st">Sofia atendendo</span><button type="button" class="ic"></button></span>';
