@@ -44,6 +44,7 @@ import { CSS_ANIMA, logicaAnimaJs } from './chatwoot-aparencia-anima.js';
 import { CSS_RESP, logicaRespJs } from './chatwoot-aparencia-resp.js';
 import { CSS_NOTAS, logicaNotasJs } from './chatwoot-aparencia-notas.js';
 import { ETAPAS_GRUPOS, CSS_MENU_ETAPAS } from './chatwoot-etapas-molde.js';
+import { CSS_PACOTE2, logicaPacote2Js } from './chatwoot-aparencia-pacote2.js';
 
 import { logicaCrmEnxutoJs } from './chatwoot-crm-enxuto-logica.js';
 import { CSS_APARENCIA_WA, logicaAparenciaJs } from './chatwoot-aparencia-wa.js';
@@ -581,6 +582,8 @@ const MODO_JS = String.raw`(function(){
   __NOTAS__
   // ── RESPONSIVO por largura do painel da conversa (marcas data-dd-painel e data-dd-cab-apertado no <html>; o topo «Sofia atendendo» + Pausar encolhe). O código mora em chatwoot-aparencia-resp.ts; usa visualWap().
   __RESP__
+  // ── PACOTE 2 da aparência «WhatsApp Web»: prévia «Só a última», início em linha, fileira de filtros em uma linha, extras e a faixa «Consulta hoje» (o guia da etapa e o Período/Copiar ficam para um PR à parte). O código mora em chatwoot-aparencia-pacote2.ts (e nos módulos dele) ──
+  __PACOTE2__
   function garantirEstilo(){
     if (document.querySelector('style[' + ESTILO + ']')) return;
     var st = document.createElement('style'); st.setAttribute(ESTILO, '1'); st.textContent = CSS;
@@ -1472,7 +1475,7 @@ const MODO_JS = String.raw`(function(){
   ETAPA_GRUPOS.forEach(function(g){ g.itens.forEach(function(x){ ETAPAS.push(x); }); });
   function nomeDaEtapa(v){ for (var i = 0; i < ETAPAS.length; i++) if (ETAPAS[i].grava === v) return ETAPAS[i].rot; return v; }
   var etapaRaiz = null, etapaVista = 'menu', etapaChat = null, salvando = false, defsCw = null, defsEm = 0, defsPend = null, defsErro = false, sobre = {};
-  var desfBarra = null, desfTempo = null, desfFn = null, avisoNo = null, avisoTempo = null;
+  var desfBarra = null, desfTempo = null, desfFn = null, avisoNo = null, avisoTempo = null, desfeito = null;
 
   function sessaoCw(){
     var m = document.cookie && document.cookie.match(/(?:^|; )cw_d_session_info=([^;]*)/); if (!m) return null;
@@ -1533,7 +1536,7 @@ const MODO_JS = String.raw`(function(){
     desfTempo = null; desfFn = null;
   }
   // «Etapa: Agendado · Desfazer»: 8 s com uma barrinha que anda (sem animar para quem pede menos movimento); Desfazer volta o valor de antes pela API
-  function mostrarDesfazer(rotulo, valor, volta){
+  function mostrarDesfazer(rotulo, valor, volta, seg){
     if (!desfBarra) {
       var d = document.createElement('div'); d.setAttribute('data-dd-wa-desfazer', '1'); d.setAttribute('role', 'status'); d.setAttribute('aria-live', 'polite'); d.hidden = true;
       var t = document.createElement('span'); t.className = 't';
@@ -1548,8 +1551,8 @@ const MODO_JS = String.raw`(function(){
     desfFn = volta; desfBarra.hidden = false; posicionarDesfazer();
     var barra = desfBarra.lastChild, reduz = false;
     try { reduz = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) {}
-    if (barra.style) { barra.style.transition = 'none'; barra.style.width = '100%'; if (!reduz) { void barra.offsetWidth; barra.style.transition = 'width 8s linear'; barra.style.width = '0'; } }
-    if (typeof setTimeout === 'function') { if (desfTempo && typeof clearTimeout === 'function') clearTimeout(desfTempo); desfTempo = setTimeout(esconderDesfazer, 8000); }
+    if (barra.style) { barra.style.transition = 'none'; barra.style.width = '100%'; if (!reduz) { void barra.offsetWidth; barra.style.transition = 'width ' + (seg || 8) + 's linear'; barra.style.width = '0'; } }
+    if (typeof setTimeout === 'function') { if (desfTempo && typeof clearTimeout === 'function') clearTimeout(desfTempo); desfTempo = setTimeout(esconderDesfazer, (seg || 8) * 1000); }
   }
   function copiaAtributos(c){ var o = {}, a = (c && c.custom_attributes) || {}; for (var k in a) if (Object.prototype.hasOwnProperty.call(a, k)) o[k] = a[k]; return o; }
   function porQueFalhou(e){ return e && (e.status === 401 || e.status === 403) ? 'Você não tem permissão para mudar isso.' : 'Não consegui gravar agora. Nada foi mudado: tente de novo.'; }
@@ -1572,7 +1575,7 @@ const MODO_JS = String.raw`(function(){
       var novo = copiaAtributos(c), k;
       for (k in antes) if (Object.prototype.hasOwnProperty.call(antes, k)) { if (antes[k] === undefined) delete novo[k]; else novo[k] = antes[k]; }
       return cwApi('POST', 'conversations/' + id + '/custom_attributes', { custom_attributes: novo });
-    }).then(function(){ try { marcarSobre(id, antes); atualizarEtapa(); mostrarAviso('Desfeito.'); } catch (e) {} }, function(){ try { mostrarAviso('Não consegui desfazer agora. Escolha a etapa de novo pelo botão «Etapa».'); } catch (x) {} });
+    }).then(function(){ try { desfeito = { id: id, em: Date.now(), antes: antes }; marcarSobre(id, antes); atualizarEtapa(); mostrarAviso('Desfeito.'); } catch (e) {} }, function(){ try { mostrarAviso('Não consegui desfazer agora. Escolha a etapa de novo pelo botão «Etapa».'); } catch (x) {} });
   }
 
   function etapaAberta(){ var m = etapaRaiz && etapaRaiz.lastChild; return !!(m && !m.hidden); }
@@ -2257,6 +2260,7 @@ const MODO_JS = String.raw`(function(){
     if (anAtivo) { anAtivo = false; try { limparAnima(); } catch (e) {} }
     if (ntAtivo) { ntAtivo = false; try { limparNotas(); } catch (e) {} }
     if (rsAtivo) { rsAtivo = false; try { limparResp(); } catch (e) {} }
+    if (p2Ativo) { p2Ativo = false; try { limparPacote2(); } catch (e) {} }
     if (psAtivo) { psAtivo = false; limparPesquisa(); }
 
     var cs2 = document.querySelectorAll('[' + WAP_BT + '],[' + WAP_CT + ']'); for (var w = 0; w < cs2.length; w++) if (cs2[w].parentNode) cs2[w].parentNode.removeChild(cs2[w]);
@@ -2396,10 +2400,11 @@ const MODO_JS = String.raw`(function(){
       try { atualizarAnima(); } catch (e) {}
       try { atualizarNotas(); } catch (e) {}
       try { atualizarResp(); } catch (e) {}
+      try { atualizarPacote2(); } catch (e) {}
       // a lupa e a medida da barra Etapa/Tarefas nascem aqui, DEPOIS de atualizarEtapa(): quando a medida muda (lupa nova, grupo Resolver/Arquivar mais largo ou mais estreito) o «Tarefas» se move, então a Etapa é refeita na mesma volta
       // (sem pintura no meio) em vez de ficar 1 s por cima do «Tarefas»
       try { if (atualizarPesquisa()) atualizarEtapa(); } catch (e) {}
-    } else if (html.hasAttribute(ATRIBUTO)) { html.removeAttribute(ATRIBUTO); html.removeAttribute('data-dd-wa-exp'); try { limparMarcas(); } catch (e) {} try { if (l3Ativo) { l3Ativo = false; limparLote3(); } } catch (e) {} try { if (mdAtivo) { mdAtivo = false; limparMidia(); } } catch (e) {} try { if (pcAtivo) { pcAtivo = false; limparPc(); } } catch (e) {} try { if (tmAtivo) { tmAtivo = false; limparTema(); } } catch (e) {} try { if (psAtivo) { psAtivo = false; limparPesquisa(); } } catch (e) {} try { if (apAtivo) { apAtivo = false; limparAperfeicoar(); } } catch (e) {} try { if (feAtivo) { feAtivo = false; limparFiltros(); } } catch (e) {} try { if (anAtivo) { anAtivo = false; limparAnima(); } } catch (e) {} try { if (ntAtivo) { ntAtivo = false; limparNotas(); } } catch (e) {} try { if (rsAtivo) { rsAtivo = false; limparResp(); } } catch (e) {} }
+    } else if (html.hasAttribute(ATRIBUTO)) { html.removeAttribute(ATRIBUTO); html.removeAttribute('data-dd-wa-exp'); try { limparMarcas(); } catch (e) {} try { if (l3Ativo) { l3Ativo = false; limparLote3(); } } catch (e) {} try { if (mdAtivo) { mdAtivo = false; limparMidia(); } } catch (e) {} try { if (pcAtivo) { pcAtivo = false; limparPc(); } } catch (e) {} try { if (tmAtivo) { tmAtivo = false; limparTema(); } } catch (e) {} try { if (psAtivo) { psAtivo = false; limparPesquisa(); } } catch (e) {} try { if (apAtivo) { apAtivo = false; limparAperfeicoar(); } } catch (e) {} try { if (feAtivo) { feAtivo = false; limparFiltros(); } } catch (e) {} try { if (anAtivo) { anAtivo = false; limparAnima(); } } catch (e) {} try { if (ntAtivo) { ntAtivo = false; limparNotas(); } } catch (e) {} try { if (rsAtivo) { rsAtivo = false; limparResp(); } } catch (e) {} try { if (p2Ativo) { p2Ativo = false; limparPacote2(); } } catch (e) {} }
     estava = on;
     fimDaPassada();
   }
@@ -2459,5 +2464,5 @@ export function modoWhatsappJs(env: NodeJS.ProcessEnv = process.env, agente = ''
   if (contas.length === 0) return '';
   // JSON dentro de <script>: «<» escapado para o CSS/ids nunca fecharem a tag por acidente
   const seguro = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c');
-  return MODO_JS.split('__CONTAS__').join(seguro(contas)).split('__CSS__').join(seguro(CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA + '\n' + CSS_PC + '\n' + CSS_TEMA + '\n' + CSS_PESQUISA + '\n' + CSS_APERFEICOAR + '\n' + CSS_FILTROS + '\n' + CSS_ANIMA + '\n' + CSS_NOTAS + '\n' + CSS_RESP + '\n' + CSS_MENU_ETAPAS)).split('__LOGICA__').join(logicaCrmEnxutoJs()).split('__APAR__').join(logicaAparenciaJs()).split('__LOTE3__').join(logicaLote3Js()).split('__MIDIA__').join(logicaMidiaJs()).split('__PC__').join(logicaPcJs()).split('__TEMA__').join(logicaTemaJs()).split('__PESQUISA__').join(logicaPesquisaJs()).split('__APERF__').join(logicaAperfeicoarJs()).split('__FILTROS__').join(logicaFiltrosJs()).split('__ANIMA__').join(logicaAnimaJs()).split('__NOTAS__').join(logicaNotasJs()).split('__RESP__').join(logicaRespJs()).split('__ETAPAS__').join(JSON.stringify(ETAPAS_GRUPOS).replace(/</g, '\\u003c')).split('__AGENTE__').join(seguro(agente)).split('__SEM_ENVIO__').join(seguro(caixasSemEnvio(env)));
+  return MODO_JS.split('__CONTAS__').join(seguro(contas)).split('__CSS__').join(seguro(CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA + '\n' + CSS_PC + '\n' + CSS_TEMA + '\n' + CSS_PESQUISA + '\n' + CSS_APERFEICOAR + '\n' + CSS_FILTROS + '\n' + CSS_ANIMA + '\n' + CSS_NOTAS + '\n' + CSS_RESP + '\n' + CSS_MENU_ETAPAS + '\n' + CSS_PACOTE2)).split('__LOGICA__').join(logicaCrmEnxutoJs()).split('__APAR__').join(logicaAparenciaJs()).split('__LOTE3__').join(logicaLote3Js()).split('__MIDIA__').join(logicaMidiaJs()).split('__PC__').join(logicaPcJs()).split('__TEMA__').join(logicaTemaJs()).split('__PESQUISA__').join(logicaPesquisaJs()).split('__APERF__').join(logicaAperfeicoarJs()).split('__FILTROS__').join(logicaFiltrosJs()).split('__ANIMA__').join(logicaAnimaJs()).split('__NOTAS__').join(logicaNotasJs()).split('__RESP__').join(logicaRespJs()).split('__PACOTE2__').join(logicaPacote2Js()).split('__ETAPAS__').join(JSON.stringify(ETAPAS_GRUPOS).replace(/</g, '\\u003c')).split('__AGENTE__').join(seguro(agente)).split('__SEM_ENVIO__').join(seguro(caixasSemEnvio(env)));
 }
