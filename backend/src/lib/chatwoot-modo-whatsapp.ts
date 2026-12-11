@@ -1346,7 +1346,7 @@ const MODO_JS = String.raw`(function(){
         var tratado = false;
         try { tratado = gravarAudioDoEnviar(e, t); } catch (x) {}
         if (!tratado) try { tratado = abrirContatoDoCelular(e, t); } catch (x) {}
-        if (!tratado) try { tratado = trocarViaDoCelular(e, t); } catch (x) {}
+        // «Enviar por» no celular: são RÁDIOS (○ / ●, aperfeiçoar). Tocar no número atual não faz nada e tocar em outro segue o clique do próprio botão: o desvio da pílula ⇄ antiga saiu
         if (tratado) return;
       }
       if (t.id === 'dd-modal-fundo' || t.closest('#dd-modal-x')) { fecharModal(); return; }
@@ -1697,9 +1697,9 @@ const MODO_JS = String.raw`(function(){
       var vs = { '--dd-wa-etapa-topo': Math.round(ra.top + (ra.height - 34) / 2) + 'px', '--dd-wa-etapa-dir': Math.round((window.innerWidth || 0) - ra.left) + 8 + 'px', '--dd-wa-etapa-esq': Math.round(ra.right) + 8 + 'px' };
       for (var k in vs) if (html.style.getPropertyValue(k) !== vs[k]) html.style.setProperty(k, vs[k]);
     }
-    var et = etapaAtual(chat), v = ab.childNodes[1], texto = salvando ? ': gravando…' : et ? ': ' + et : '';
+    var et = etapaAtual(chat), eNome = et ? nomeDaEtapa(et) : '', v = ab.childNodes[1], texto = salvando ? ': gravando…' : et ? ': ' + eNome : ''; // o botão diz o MESMO nome do menu («Veio», não «Compareceu»)
     if (v.textContent !== texto) v.textContent = texto;
-    var nome = 'Etapa' + (et ? ': ' + et : '') + '. Mudar a etapa';
+    var nome = 'Etapa' + (et ? ': ' + eNome : '') + '. Mudar a etapa';
     if (ab.getAttribute('aria-label') !== nome) { ab.setAttribute('aria-label', nome); ab.setAttribute('title', nome); }
     if (salvando) { if (!ab.disabled) ab.disabled = true; } else if (ab.disabled) ab.disabled = false;
     reservarCabecalho();
@@ -2094,19 +2094,6 @@ const MODO_JS = String.raw`(function(){
     if (t.closest('button, a, [' + WAP_SOFIA + ']')) return false;
     var is = document.querySelectorAll('.i-ph-user-bold');
     for (var i = 0; i < is.length; i++) { var bt = is[i].closest ? is[i].closest('button') : null; if (bt && String(bt.className).indexOf('!rounded-full') >= 0) { if (e.preventDefault) e.preventDefault(); if (e.stopPropagation) e.stopPropagation(); /* o nome também abre/fecha o painel no Chatwoot: sem parar o toque, os dois cliques se anulam */ if (bt.click) bt.click(); return true; } }
-    return false;
-  }
-  function trocarViaDoCelular(e, t){
-    if (!telaDeCelular()) return false;
-    // com a aparência «WhatsApp Web» o «Enviar por» é de RÁDIOS (○ / ●, aperfeiçoar): tocar no número atual não faz nada e tocar em outro abre a conversa por ele (o clique próprio do botão).
-    // O desvio abaixo era da pílula ⇄ antiga (o toque no número atual clicava o PRÓXIMO e abria a «Nova conversa» sem a pessoa querer): fica desligado enquanto os rádios existem.
-    if (apAtivo) return false;
-    var b = t.closest('button'); if (!b || b.getAttribute('aria-pressed') !== 'true') return false;
-    var via = b.closest('[data-dd-via]'); if (!via) return false;
-    var os = via.querySelectorAll('button');
-    var at = -1; for (var i = 0; i < os.length; i++) if (os[i] === b) at = i;
-    var prox = os.length > 1 ? os[(at + 1) % os.length] : null; // em roda: com 3 números ou mais o toque passa para o próximo e, no último, volta ao primeiro
-    if (prox && prox !== b) { if (e.preventDefault) e.preventDefault(); if (e.stopPropagation) e.stopPropagation(); if (prox.click) prox.click(); return true; }
     return false;
   }
   // a tela «Dados do contato» do celular (o painel do contato em tela cheia): o botão «Tarefas» entre Ligar e Editar, a chave «Registros automáticos» e o telefone no jeito do Android.

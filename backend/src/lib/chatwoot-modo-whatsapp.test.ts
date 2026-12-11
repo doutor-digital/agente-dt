@@ -674,7 +674,7 @@ test('QUAL NÚMERO: etiqueta com ícone na lista e «Enviar por:» só com 2+ n�
   const trecho = JS.slice(JS.indexOf('var NAO_ENVIA'), JS.indexOf('function finalDoNumero'));
   const tipo = vm.runInNewContext(`var SEM_ENVIO = [];\n${trecho}\ntipoDaCaixa`) as (c: { id?: number; name: string; channel_type: string; phone_number?: string }) => string | null;
   assert.equal(tipo({ name: 'WhatsApp oficial · 94 0000-5555', channel_type: 'Channel::Whatsapp' }), 'clinica');
-  assert.equal(tipo({ name: 'WhatsApp anúncios · 94 0000-0153', channel_type: 'Channel::Whatsapp' }), 'anuncios');
+  assert.equal(tipo({ name: 'WhatsApp anúncios · 94 0000-5555', channel_type: 'Channel::Whatsapp' }), 'anuncios');
   assert.equal(tipo({ name: 'Não oficial · 94 9999-0000', channel_type: 'Channel::Api' }), 'naooficial');
   assert.equal(tipo({ name: 'Antigo (desligado) · 94 0000-5555', channel_type: 'Channel::Api' }), null);
   assert.equal(tipo({ name: '🎬 Treinamento (vídeos — não é paciente)', channel_type: 'Channel::Api' }), null);
@@ -1820,10 +1820,10 @@ test('ETAPA: o botão «Etapa: Agendado ▾» fica à esquerda do «Tarefas» (o
   assert.equal(r.hidden, false);
   const ab = r.firstChild!;
   assert.equal(ab.filhos[0]!.textContent, 'Etapa');
-  assert.equal(ab.filhos[1]!.textContent, ': Agendado');
+  assert.equal(ab.filhos[1]!.textContent, ': Agendou', 'o mesmo nome do menu');
   assert.equal(ab.getAttribute('aria-haspopup'), 'menu');
   assert.equal(ab.getAttribute('aria-expanded'), 'false');
-  assert.ok(ab.getAttribute('aria-label')!.startsWith('Etapa: Agendado'));
+  assert.ok(ab.getAttribute('aria-label')!.startsWith('Etapa: Agendou'));
   assert.equal(n.vars.get('--dd-wa-etapa-topo'), '100px', 'alinhado ao «Tarefas» (34 px)');
   assert.equal(n.vars.get('--dd-wa-etapa-dir'), String(1440 - 1100 + 8) + 'px', 'à esquerda do «Tarefas», 8 px de folga');
   assert.equal(n.vars.get('--dd-wa-etapa-esq'), '1208px', 'celular: à direita do «Tarefas»');
@@ -1906,7 +1906,8 @@ test('ETAPA: «Veio» grava só custom_attributes.etapa = Compareceu pela API, c
   assert.equal(srv.chamadas.length, 3, 'nada além de definições, leitura e uma gravação');
   assert.deepEqual(srv.estado.atributos, { etapa: 'Compareceu', data_consulta: '2026-12-08', hora_consulta: '11:00' });
   // o botão já mostra o valor novo, e a barra de desfazer aparece
-  assert.equal(etapaNo(n).firstChild!.filhos[1]!.textContent, ': Compareceu');
+  assert.equal(etapaNo(n).firstChild!.filhos[1]!.textContent, ': Veio', 'o botão diz o MESMO nome do menu («Veio»), não o valor gravado');
+  assert.ok(etapaNo(n).firstChild!.getAttribute('aria-label')!.startsWith('Etapa: Veio'));
   const d = desfazerNo(n);
   assert.equal(d.hidden, false);
   assert.equal(d.firstChild!.filhos[0]!.textContent, 'Etapa: ', 'rótulo');
@@ -1969,7 +1970,7 @@ test('DESFAZER: volta o valor de ANTES pela API (lendo a conversa de novo, para 
   await esperar();
   assert.deepEqual(srv.estado.atributos, { etapa: 'Agendado', qualificacao: 'quente', etapa_extra: 'mudou no meio' });
   assert.equal(avisoNo(n).textContent, 'Desfeito.');
-  assert.equal(etapaNo(n).firstChild!.filhos[1]!.textContent, ': Agendado');
+  assert.equal(etapaNo(n).firstChild!.filhos[1]!.textContent, ': Agendou');
 });
 
 test('PERDIDO: pergunta SÓ o motivo, com as opções do próprio CRM; grava etapa + motivo juntos; Desfazer remove o motivo que não existia', async () => {
@@ -2016,7 +2017,7 @@ test('ETAPA com erro: servidor recusa → nada muda, aparece o aviso que ensina 
   assert.equal(avisoNo(n).hidden, false);
   assert.equal(avisoNo(n).getAttribute('role'), 'status');
   assert.equal(desfazerNo(n), undefined, 'nada a desfazer');
-  assert.equal(etapaNo(n).firstChild!.filhos[1]!.textContent, ': Agendado', 'o botão segue com o valor que vale');
+  assert.equal(etapaNo(n).firstChild!.filhos[1]!.textContent, ': Agendou', 'o botão segue com o valor que vale');
   assert.equal(etapaNo(n).firstChild!.disabled, false, 'e volta a funcionar');
   assert.equal(srv.estado.atributos.etapa, 'Agendado');
   const p = montarEtapa({ etapa: 'Agendado' }, { falhar: (c) => (c.metodo === 'POST' ? 403 : null) });
@@ -3411,8 +3412,8 @@ test('CELULAR: o código novo não observa o DOM, não usa timer, não monta HTM
   assert.ok(!bloco.includes('`'), 'sem crase dentro do String.raw');
   assert.equal((bloco.match(/window\.addEventListener\(/g) ?? []).length, 0, 'os ouvintes da janela ficam na linha dos ouvintes do modo');
   assert.ok(JS.includes("window.addEventListener('beforeinstallprompt', antesDeInstalar, false)") && JS.includes("window.addEventListener('appinstalled', depoisDeInstalar, false)"));
-  assert.ok(JS.includes('if (visualWap()) {') && JS.includes('tratado = gravarAudioDoEnviar(e, t)') && JS.includes('tratado = abrirContatoDoCelular(e, t)') && JS.includes('tratado = trocarViaDoCelular(e, t)'), 'os 3 toques entram no cliqueEnxuto, só com a aparência ligada');
-  assert.equal((JS.match(/try \{ tratado = (gravarAudioDoEnviar|abrirContatoDoCelular|trocarViaDoCelular)\(e, t\); \} catch \(x\) \{\}/g) ?? []).length, 3, 'cada toque novo tem o próprio try: um erro num não derruba os outros nem o resto do clique');
+  assert.ok(JS.includes('if (visualWap()) {') && JS.includes('tratado = gravarAudioDoEnviar(e, t)') && JS.includes('tratado = abrirContatoDoCelular(e, t)') && !JS.includes('trocarViaDoCelular'), 'os 2 toques entram (o desvio do «Enviar por» saiu) no cliqueEnxuto, só com a aparência ligada');
+  assert.equal((JS.match(/try \{ tratado = (gravarAudioDoEnviar|abrirContatoDoCelular)\(e, t\); \} catch \(x\) \{\}/g) ?? []).length, 2, 'cada toque novo tem o próprio try: um erro num não derruba os outros nem o resto do clique');
   assert.equal((JS.match(/document\.addEventListener\('click'/g) ?? []).length, 3, 'o número de ouvintes de clique do documento não mudou');
   assert.ok(JS.includes('if (contando || document.hidden || Date.now() - contouEm < 20000) return;'), 'aba escondida não consulta as conversas a cada 20 s');
 });

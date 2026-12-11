@@ -1,132 +1,51 @@
 /**
  * O MOLDE das etapas do CRM no menu «Mudar a etapa» (botão «Etapa» da conversa): 11 etapas em 4 grupos, na ordem do funil.
- * É a ÚNICA fonte: o JS do modo (chatwoot-modo-whatsapp.ts) recebe esta lista e o CSS dos ícones sai dela. `grava` é o valor EXATO que vai para
+ * É a ÚNICA fonte da TELA (os VALORES vêm de chatwoot-etapas.ts): o JS do modo (chatwoot-modo-whatsapp.ts) recebe esta lista e o CSS dos ícones sai dela. `grava` é o valor EXATO que vai para
  * `custom_attributes.etapa` (o mesmo texto das opções do atributo no CRM); `rot` é só o que a pessoa lê na tela. Os ícones são do Lucide (licença ISC), como máscara SVG data:.
  * Nada aqui cria efeito novo no servidor: Agendado/Confirmado → AddToCart, Compareceu → InitiateCheckout, Purchase só com fechou_tratamento; as outras etapas não disparam CAPI.
  */
+import { PAPEIS_COMERCIAIS } from './chatwoot-etapas.js';
+
 export type EtapaMolde = { grava: string; rot: string; dica: string; ic: string; ico: string; cor: string; fundo: string };
 export type GrupoMolde = { tit: string; itens: EtapaMolde[] };
 
+// Os 11 valores NÃO são redigitados: vêm do molde da rede (`PAPEIS_COMERCIAIS`, as 11 primeiras posições = `ETAPAS_DO_MOLDE.comercial`, em chatwoot-etapas.ts, a fonte). Aqui só mora o que a TELA tem a mais
+// (grupo, texto, dica, ícone, cor), em ordem de funil. O teste trava a igualdade com a fonte (o conjunto e o texto de cada uma).
+const [NOVO_LEAD, SOFIA_QUALIFICA, ESPERANDO_HUMANO, AGENDADO, CONFIRMADO, COMPARECEU, FECHOU, POS_CONSULTA, RESGATE, PERDIDO, FRIO] = PAPEIS_COMERCIAIS;
+const etapa = (grava: string, rot: string, dica: string, ic: string, ico: string, cor: string, fundo: string): EtapaMolde => ({ grava, rot, dica, ic, ico, cor, fundo });
+
 export const ETAPAS_GRUPOS: GrupoMolde[] = [
   {
-    "tit": "Antes da consulta",
-    "itens": [
-      {
-        "grava": "Novo lead",
-        "rot": "Novo lead",
-        "dica": "chegou agora",
-        "ic": "🆕",
-        "ico": "user-plus",
-        "cor": "#4f46e5",
-        "fundo": "#eef0ff"
-      },
-      {
-        "grava": "Sofia qualifica",
-        "rot": "Sofia qualifica",
-        "dica": "a Sofia está conversando",
-        "ic": "🤖",
-        "ico": "bot",
-        "cor": "#7c3aed",
-        "fundo": "#f3edff"
-      },
-      {
-        "grava": "Esperando humano",
-        "rot": "Esperando a equipe",
-        "dica": "precisa de alguém de vocês",
-        "ic": "✋",
-        "ico": "hand",
-        "cor": "#d97706",
-        "fundo": "#fff4e0"
-      }
-    ]
+    tit: "Antes da consulta",
+    itens: [
+      etapa(NOVO_LEAD, "Novo lead", "chegou agora", "🆕", "user-plus", "#4f46e5", "#eef0ff"),
+      etapa(SOFIA_QUALIFICA, "Sofia qualifica", "a Sofia está conversando", "🤖", "bot", "#7c3aed", "#f3edff"),
+      etapa(ESPERANDO_HUMANO, "Esperando a equipe", "precisa de alguém de vocês", "✋", "hand", "#d97706", "#fff4e0"),
+    ],
   },
   {
-    "tit": "Consulta",
-    "itens": [
-      {
-        "grava": "Agendado",
-        "rot": "Agendou",
-        "dica": "marcou a avaliação",
-        "ic": "📅",
-        "ico": "calendar-check",
-        "cor": "#0284c7",
-        "fundo": "#e6f4fc"
-      },
-      {
-        "grava": "Confirmado",
-        "rot": "Confirmou",
-        "dica": "confirmou que vem",
-        "ic": "📞",
-        "ico": "phone-call",
-        "cor": "#0891b2",
-        "fundo": "#e3f6f9"
-      },
-      {
-        "grava": "Compareceu",
-        "rot": "Veio",
-        "dica": "compareceu à avaliação",
-        "ic": "✅",
-        "ico": "user-check",
-        "cor": "#059669",
-        "fundo": "#e3f7ef"
-      }
-    ]
+    tit: "Consulta",
+    itens: [
+      etapa(AGENDADO, "Agendou", "marcou a avaliação", "📅", "calendar-check", "#0284c7", "#e6f4fc"),
+      etapa(CONFIRMADO, "Confirmou", "confirmou que vem", "📞", "phone-call", "#0891b2", "#e3f6f9"),
+      etapa(COMPARECEU, "Veio", "compareceu à avaliação", "✅", "user-check", "#059669", "#e3f7ef"),
+    ],
   },
   {
-    "tit": "Depois da consulta",
-    "itens": [
-      {
-        "grava": "Pós-consulta",
-        "rot": "Pós-consulta",
-        "dica": "avaliou e está decidindo",
-        "ic": "🩺",
-        "ico": "stethoscope",
-        "cor": "#9333ea",
-        "fundo": "#f5ecfe"
-      },
-      {
-        "grava": "Fechou",
-        "rot": "Fechou",
-        "dica": "fechou o tratamento",
-        "ic": "💰",
-        "ico": "handshake",
-        "cor": "#15803d",
-        "fundo": "#e4f6e9"
-      },
-      {
-        "grava": "Resgate",
-        "rot": "Resgate",
-        "dica": "voltar a chamar",
-        "ic": "🔄",
-        "ico": "refresh-ccw",
-        "cor": "#ea580c",
-        "fundo": "#fff0e6"
-      }
-    ]
+    tit: "Depois da consulta",
+    itens: [
+      etapa(POS_CONSULTA, "Pós-consulta", "avaliou e está decidindo", "🩺", "stethoscope", "#9333ea", "#f5ecfe"),
+      etapa(FECHOU, "Fechou", "fechou o tratamento", "💰", "handshake", "#15803d", "#e4f6e9"),
+      etapa(RESGATE, "Resgate", "voltar a chamar", "🔄", "refresh-ccw", "#ea580c", "#fff0e6"),
+    ],
   },
   {
-    "tit": "Saída",
-    "itens": [
-      {
-        "grava": "Frio",
-        "rot": "Frio",
-        "dica": "sem interesse agora",
-        "ic": "❄️",
-        "ico": "snowflake",
-        "cor": "#64748b",
-        "fundo": "#eef1f5"
-      },
-      {
-        "grava": "Perdido",
-        "rot": "Perdido",
-        "dica": "pergunta só o motivo",
-        "ic": "✖",
-        "ico": "circle-x",
-        "cor": "#dc2626",
-        "fundo": "#fdecec"
-      }
-    ]
-  }
+    tit: "Saída",
+    itens: [
+      etapa(FRIO, "Frio", "sem interesse agora", "❄️", "snowflake", "#64748b", "#eef1f5"),
+      etapa(PERDIDO, "Perdido", "pergunta só o motivo", "✖", "circle-x", "#dc2626", "#fdecec"),
+    ],
+  },
 ];
 
 /** Os 11 valores que o menu grava, na ordem da tela. */

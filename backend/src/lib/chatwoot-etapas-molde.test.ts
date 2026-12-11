@@ -9,10 +9,14 @@ process.env.DATABASE_URL ??= 'postgresql://u:p@localhost:5432/x';
 process.env.SESSION_JWT_SECRET ??= 'abcdefghijklmnopqrstuvwxyz0123456789ABCD';
 
 const { ETAPAS_GRUPOS, ETAPAS_VALORES, ICONES_ETAPA, CSS_MENU_ETAPAS } = await import('./chatwoot-etapas-molde.js');
+const { ETAPAS_DO_MOLDE, PAPEIS_COMERCIAIS } = await import('./chatwoot-etapas.js');
 
 test('ETAPAS molde: as 11 opções gravam exatamente os valores do CRM, em 4 grupos, na ordem do funil', () => {
-  assert.deepEqual(ETAPAS_VALORES, ['Novo lead', 'Sofia qualifica', 'Esperando humano', 'Agendado', 'Confirmado', 'Compareceu', 'Pós-consulta', 'Fechou', 'Resgate', 'Frio', 'Perdido']);
-  assert.equal(new Set(ETAPAS_VALORES).size, 11, 'sem repetição');
+  // TRAVA com a fonte (chatwoot-etapas.ts): o molde da tela não é cópia nem terceira lista; é o MESMO conjunto do molde da rede, e cada valor vem de lá
+  const daFonte = ETAPAS_DO_MOLDE.comercial.map((e) => e.nome);
+  assert.equal(ETAPAS_VALORES.length, 11); assert.equal(new Set(ETAPAS_VALORES).size, 11, 'sem repetição');
+  assert.deepEqual([...ETAPAS_VALORES].sort(), [...daFonte].sort(), 'o conjunto é exatamente o do molde da rede');
+  assert.deepEqual(daFonte, PAPEIS_COMERCIAIS.slice(0, 11), 'e o molde da rede são as 11 primeiras posições dos papéis');
   assert.deepEqual(ETAPAS_GRUPOS.map((g) => [g.tit, g.itens.length]), [['Antes da consulta', 3], ['Consulta', 3], ['Depois da consulta', 3], ['Saída', 2]]);
 });
 
