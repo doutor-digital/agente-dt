@@ -71,6 +71,18 @@ export function limparRaciocinioParaAUnidade(slug: string, useAnthropic: boolean
   return useAnthropic && UNIDADES_DO_PILOTO_IA_BARATA.includes(slug) && modeloNaoPensa(modeloDaUnidade);
 }
 
+/** A frente atende nesta unidade agora: a chave ligada E as condições de `limparRaciocinioParaAUnidade` (o atendimento e o aquecedor perguntam aqui). */
+export function frenteLigadaNaUnidade(slug: string, useAnthropic: boolean, modeloDaUnidade: string): boolean {
+  return limparRaciocinioParaAUnidade(slug, useAnthropic, modeloDaUnidade) && iaBarataNaFrenteEstado(slug) === 'ligado';
+}
+
+/**
+ * O aquecedor do cache (lib/cache-keepalive-worker.ts) chama a frente com `max_tokens: 0`: a Anthropic só lê o prefixo (ferramentas + prompt
+ * fixo), renova o cache de 1 h e devolve sem escrever nada. É o pré-aquecimento documentado e aceita o raciocínio adaptativo (o `1` do modelo
+ * da unidade, que não pensa, não serve aqui).
+ */
+export const MAX_TOKENS_DO_AQUECIMENTO = 0;
+
 /** Resposta maior que isto sobe (o teto de tokens da frente é 4096 por causa do raciocínio; o da unidade, em Araguaína, é 400). */
 export const MAX_CARACTERES_DA_FRENTE = 1500;
 
@@ -137,12 +149,16 @@ export function decidirDaFrente(
   return { tipo: 'responde', ferramentas: chamadas.map((c) => c.name) };
 }
 
-/** O modelo da frente: Haiku 5.5 com raciocínio adaptativo, com a chave Anthropic da unidade. Sem nova tentativa: falhou, a principal assume. */
-export function criarModeloDaFrente(apiKey: string): ChatAnthropic {
+/**
+ * O modelo da frente: Haiku 5.5 com raciocínio adaptativo, com a chave Anthropic da unidade. Sem nova tentativa: falhou, a principal assume.
+ * `maxTokens` só muda no aquecedor do cache (`MAX_TOKENS_DO_AQUECIMENTO`): raciocínio e esforço ficam IGUAIS aos da resposta, porque entram no
+ * prefixo em cache — com outros valores o aquecimento gravaria uma entrada que a resposta nunca lê.
+ */
+export function criarModeloDaFrente(apiKey: string, maxTokens: number = MAX_TOKENS_DA_FRENTE): ChatAnthropic {
   return new ChatAnthropic({
     apiKey,
     model: MODELO_DA_FRENTE,
-    maxTokens: MAX_TOKENS_DA_FRENTE,
+    maxTokens,
     maxRetries: 0,
     clientOptions: { timeout: TIMEOUT_DA_FRENTE_MS },
     thinking: { type: 'adaptive' },

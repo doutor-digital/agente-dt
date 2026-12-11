@@ -5,6 +5,7 @@ import { AIMessage, HumanMessage, SystemMessage, ToolMessage, type BaseMessage }
 import {
   ID_IA_BARATA_NA_FRENTE,
   MAX_TOKENS_DA_FRENTE,
+  MAX_TOKENS_DO_AQUECIMENTO,
   MODELO_DA_FRENTE,
   NOME_DA_FERRAMENTA_PASSAR,
   NOTA_DA_FRENTE,
@@ -13,6 +14,7 @@ import {
   criarModeloDaFrente,
   decidirDaFrente,
   ferramentaPassarTurno,
+  frenteLigadaNaUnidade,
   iaBarataNaFrenteEstado,
   limparRaciocinioParaAUnidade,
   mensagensDaFrente,
@@ -237,6 +239,34 @@ test('modelo da frente: Haiku 5.5 com raciocínio adaptativo (esforço médio), 
   assert.equal(m.model, MODELO_DA_FRENTE);
   assert.equal(m.maxTokens, MAX_TOKENS_DA_FRENTE);
   assert.deepEqual(m.thinking, { type: 'adaptive' });
+});
+
+test('modelo da frente no AQUECEDOR do cache: só o teto de tokens muda (0); modelo, raciocínio e esforço iguais aos da resposta', () => {
+  type Campos = { model: string; maxTokens: number; maxRetries?: number; thinking: unknown; outputConfig?: unknown; apiKey?: string };
+  const resposta = criarModeloDaFrente('sk-ant-teste') as unknown as Campos;
+  const aquecimento = criarModeloDaFrente('sk-ant-teste', MAX_TOKENS_DO_AQUECIMENTO) as unknown as Campos;
+  assert.equal(MAX_TOKENS_DO_AQUECIMENTO, 0, 'pré-aquecimento da Anthropic: lê o prefixo e não escreve nada');
+  assert.equal(aquecimento.maxTokens, 0, 'o 0 tem de chegar ao pedido (não pode cair no padrão do modelo)');
+  assert.equal(aquecimento.model, resposta.model);
+  // raciocínio e esforço entram no prefixo em cache: diferentes = o aquecimento gravaria uma entrada que a resposta nunca lê
+  assert.deepEqual(aquecimento.thinking, resposta.thinking);
+  assert.deepEqual(aquecimento.outputConfig, resposta.outputConfig);
+  assert.equal(aquecimento.maxRetries, resposta.maxRetries);
+});
+
+test('frenteLigadaNaUnidade: chave ligada E unidade do piloto E modelo da unidade que não pensa', () => {
+  const antes = process.env.IA_BARATA_NA_FRENTE_SLUGS;
+  try {
+    process.env.IA_BARATA_NA_FRENTE_SLUGS = ARAGUAINA;
+    assert.equal(frenteLigadaNaUnidade(ARAGUAINA, true, 'claude-sonnet-5'), true);
+    assert.equal(frenteLigadaNaUnidade(ARAGUAINA, false, 'claude-sonnet-5'), false, 'sem Anthropic, sem frente');
+    assert.equal(frenteLigadaNaUnidade('doutor-hernia-imperatriz', true, 'claude-sonnet-5'), false, 'fora do piloto');
+    process.env.IA_BARATA_NA_FRENTE_SLUGS = '';
+    assert.equal(frenteLigadaNaUnidade(ARAGUAINA, true, 'claude-sonnet-5'), false, 'chave desligada');
+  } finally {
+    if (antes === undefined) delete process.env.IA_BARATA_NA_FRENTE_SLUGS;
+    else process.env.IA_BARATA_NA_FRENTE_SLUGS = antes;
+  }
 });
 
 test('ferramenta de passar o turno: nome e motivo', () => {

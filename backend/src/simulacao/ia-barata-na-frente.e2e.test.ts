@@ -16,7 +16,7 @@ const ARAGUAINA = 'doutor-hernia-araguaina';
 const FRENTE = 'claude-haiku-5-5';
 const UNIDADE = 'claude-sonnet-5';
 
-type Pedido = { model: string; stream?: boolean; system?: unknown; messages: Array<{ role: string; content: unknown }>; tools?: Array<{ name: string }> };
+type Pedido = { model: string; stream?: boolean; system?: unknown; messages: Array<{ role: string; content: unknown }>; tools?: Array<{ name: string }>; thinking?: unknown; output_config?: unknown; max_tokens?: number; cache_control?: unknown };
 const pedidos: Pedido[] = [];
 /** O que a «Anthropic» local devolve para a frente neste teste (blocos de conteúdo). */
 let roteiroDaFrente: () => unknown[] = () => [{ type: 'text', text: 'RESPOSTA DA FRENTE: onde é a sua dor?' }];
@@ -148,5 +148,67 @@ if (!LIGADO) {
     const enviado = JSON.stringify(agente.map((p) => p.messages));
     assert.ok(enviado.includes('Onde é a sua dor?'), 'a fala da frente continua no histórico');
     assert.ok(!enviado.includes('ASSINATURA-DO-HAIKU') && !enviado.includes('RACIOCINIO-DA-FRENTE'), 'o raciocínio da frente não chega ao modelo da unidade');
+  });
+
+  /**
+   * O AQUECEDOR do cache (lib/cache-keepalive-worker.ts) com a chave ligada aquece a frente com o MESMO prefixo da resposta: modelo, ferramentas,
+   * bloco fixo do prompt (o que leva o cache de 1 h), raciocínio e esforço iguais ao pedido real da frente — senão grava um cache que ninguém lê.
+   * Sem a chave: só o modelo da unidade, como antes.
+   */
+  async function aquecerAgora(unit: import('@prisma/client').Unit) {
+    const { aquecerUnidade } = await import('../lib/cache-keepalive-worker.js');
+    const { montarPrefixoAnthropic } = await import('../agent/graph.js');
+    const { invokeChatModel } = await import('../services/openai.service.js');
+    const meioDia = Date.UTC(2026, 11, 11, 15, 0, 0); // 12h em São Paulo: dentro da janela do dia, a qualquer hora que o CI rode
+    const recorderMudo = { step: async () => undefined } as never;
+    return aquecerUnidade(unit, {
+      ultimaChamada: async () => new Date(meioDia - 50 * 60_000), // 50 min de ócio nos dois modelos (no simulador o custo é gravado como «simulador:»)
+      cortarSeEstourou: async () => false,
+      montarPrefixo: (u) => montarPrefixoAnthropic(u, recorderMudo),
+      invocar: invokeChatModel,
+      agora: () => meioDia,
+    });
+  }
+
+  test('aquecedor com a chave LIGADA: aquece a frente com o prefixo byte a byte igual ao da resposta real da frente', async () => {
+    const { unit, buildAgentGraph, rodarSimulacaoDaClinica } = await preparar();
+    process.env.IA_BARATA_NA_FRENTE_SLUGS = ARAGUAINA;
+    roteiroDaFrente = () => [{ type: 'text', text: 'RESPOSTA DA FRENTE: onde é a sua dor?' }];
+    const antes = pedidos.length;
+    const r = await rodarSimulacaoDaClinica(unit, fala('oi, tenho dor no pescoço'), {}, { construirGrafo: buildAgentGraph, agora: () => Date.now() });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    const real = pedidos.slice(antes).find((p) => p.model === FRENTE);
+    assert.ok(real, 'a frente respondeu o turno');
+
+    const antesDoAquecimento = pedidos.length;
+    const aquecidos = await aquecerAgora(unit);
+    assert.deepEqual(aquecidos, [UNIDADE, FRENTE]);
+    const doAquecedor = pedidos.slice(antesDoAquecimento);
+    assert.deepEqual(doAquecedor.map((p) => p.model), [UNIDADE, FRENTE]);
+    const aquecimento = doAquecedor[1]!;
+    assert.equal(aquecimento.max_tokens, 0, 'pré-aquecimento: lê o prefixo e não escreve nada');
+    assert.notEqual(real.max_tokens, 0);
+    // o prefixo em cache: ferramentas (a ordem conta) + o bloco fixo do prompt com o cache de 1 h; raciocínio e esforço também entram nele
+    assert.deepEqual(aquecimento.tools, real.tools, 'as ferramentas da frente, na mesma ordem, com a de passar o turno no fim');
+    assert.ok(aquecimento.tools!.some((t) => t.name === 'chamar_especialista'));
+    const fixo = (p: Pedido) => (p.system as Array<{ text: string; cache_control?: unknown }>)[0];
+    assert.deepEqual(fixo(aquecimento), fixo(real), 'o bloco fixo do prompt (com o cache de 1 h) é o mesmo');
+    assert.deepEqual(fixo(aquecimento).cache_control, { type: 'ephemeral', ttl: '1h' });
+    assert.deepEqual(aquecimento.thinking, real.thinking);
+    assert.deepEqual(aquecimento.output_config, real.output_config);
+    assert.deepEqual(aquecimento.cache_control, real.cache_control);
+    assert.ok(JSON.stringify(aquecimento.system).includes('Encaminhamento interno'), 'a nota da frente vai depois do bloco fixo, como na resposta');
+  });
+
+  test('aquecedor com a chave DESLIGADA: só o modelo da unidade, sem a frente — como antes', async () => {
+    const { unit } = await preparar();
+    process.env.IA_BARATA_NA_FRENTE_SLUGS = '';
+    const antes = pedidos.length;
+    const aquecidos = await aquecerAgora(unit);
+    assert.deepEqual(aquecidos, [UNIDADE]);
+    const doAquecedor = pedidos.slice(antes);
+    assert.deepEqual(doAquecedor.map((p) => p.model), [UNIDADE]);
+    assert.equal(doAquecedor[0]!.max_tokens, 1, 'o modelo da unidade segue com o teto de sempre');
+    assert.ok(!(doAquecedor[0]!.tools ?? []).some((t) => t.name === 'chamar_especialista'));
   });
 }
