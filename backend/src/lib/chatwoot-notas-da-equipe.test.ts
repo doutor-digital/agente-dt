@@ -214,6 +214,16 @@ test('o caminho de reserva cobre TODOS os prefixos que a retomada já usa (nenhu
   assert.ok(PREFIXOS_DE_RESERVA.length >= PREFIXOS_DE_NOTAS_DO_SISTEMA.length);
 });
 
+test('a avaliação «👎» da resposta da Sofia sai com o login de quem avaliou e NÃO é nota de gente, com o dono do token conhecido (o caminho normal) e sem ele (sênior, 11/12)', () => {
+  const avaliacao = nota('👎 Resposta da Sofia avaliada como ruim por Maria: falou o preço errado', { id: 4 });
+  assert.equal(ehNotaDeGente(avaliacao, GENTE), false, 'dono conhecido');
+  assert.equal(ehNotaDeGente(avaliacao, { dono: null, integracao: new Set() }), false, 'dono desconhecido');
+  // com o seletor U+FE0F também
+  assert.equal(ehNotaDeGente(nota('👎\uFE0F Resposta da Sofia avaliada como ruim por Maria: x', { id: 4 }), GENTE), false, 'com o seletor');
+  // a nota de gente ao lado continua entrando
+  assert.equal(ehNotaDeGente(nota('Lig. 16:10 nao atendeu - Bianca', { id: 4 }), GENTE), true);
+});
+
 test('o seletor de emoji U+FE0F não engana: «⏸️ IA pausada…» (com o seletor) e «🎙️ Transcrição» continuam sendo do sistema', () => {
   assert.equal(ehNotaDeGente(nota('⏸\uFE0F IA pausada nesta conversa — Maria.', { id: 4 }), GENTE), false);
   assert.equal(ehNotaDeGente(nota('▶\uFE0F IA reativada nesta conversa por Maria.', { id: 4 }), GENTE), false);

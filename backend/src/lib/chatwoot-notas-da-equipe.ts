@@ -49,6 +49,7 @@ const TEXTOS_DO_SISTEMA: readonly string[] = [
   '📋 Etapa', // mudança de etapa pelo funil (funil-chatwoot.ts), com o login de quem moveu
   NOTA_PAUSA,
   NOTA_REATIVADA,
+  '👎', // avaliação da resposta da Sofia («👎 Resposta da Sofia avaliada como ruim por …»): sai com o login de quem avaliou (assistente.controller.ts); é crítica interna, não recado ao paciente
 ];
 
 /**
