@@ -15,6 +15,10 @@
  *    worker viu a conversa assim (varredura de 10 min). Passou de 7 dias sem ir (ex.: ficou em «só no papel» muito tempo): não vai.
  *  - O `ctwa_clid` vem da 1ª mensagem recebida que traz `content_attributes.referral` (lida uma vez e guardada). Sem ele (lead
  *    orgânico, ou anúncio em Status, que a Meta não identifica): não manda nada.
+ *  - Sem clique na conversa nem no Kapso, o clique vem do rastreio do n8n (`ctwa_eventos`, mesmo número, mesma pessoa, o clique mais recente nos 7 dias que antecedem o evento (teto de idade contado do evento, não do nascimento da conversa)): ver
+ *    `chatwoot-capi-rastreio.ts`. Sem isso: «sem clique», não manda.
+ *  - ENQUANTO O KOMMO AINDA RODA: se `capi_envios` (o n8n do Kommo) já mandou o MESMO evento para a mesma pessoa/clique nos últimos 30 dias, não manda
+ *    (linha `capi:<Evento>` fica «ja-no-kommo»). Sem como ler `capi_envios`, o ciclo LIGADO não manda nada (não dá para saber se é duplicado).
  *  - NUNCA REPETE: a linha `capi:<Evento>` de `chatwoot_regua_disparo` (UNIQUE conversa+regra+chave, sem migration) é gravada ANTES
  *    de chamar a Meta; duas cópias do servidor não mandam em dobro. A Meta NÃO deduplica este caminho (doc), então a nossa trava é a
  *    única. Resposta com erro da Meta desfaz a linha e tenta no próximo ciclo (até `MAX_TENTATIVAS`); tempo esgotado SEM resposta pode
@@ -34,8 +38,10 @@ import { paginasDaCaixa } from './chatwoot-caixa-lista.js';
 import { chamar, contaChatwootDoAmbiente, contextoDaCaixa, criarContextoChatwoot, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { conversaDoChatwoot, ehArquivo, ehSim, type ConversaRegua } from './chatwoot-regua.js';
 import { referraisGuardados } from './kapso-referral.js';
-import { CAIXAS_CAPI, sufixoEnvDaUnidade } from './chatwoot-unidades.js';
+import { CAIXAS_CAPI, numeroDaCaixa, sufixoEnvDaUnidade } from './chatwoot-unidades.js';
 import { etapasDaCaixa } from './chatwoot-etapas.js';
+import { DIAS_DA_TRAVA_DO_KOMMO, diasDaTravaDoKommo, rastreioDoAmbiente, type RastreioDoCapi } from './chatwoot-capi-rastreio.js';
+import { chaveDaUnidade } from '../mcp-remoto/meta-eventos.js';
 
 export const ID_CAPI = 'chatwoot-capi';
 
@@ -90,6 +96,8 @@ export interface CliqueDoAnuncio {
   ctwaClid: string;
   /** id do anúncio (`referral.source_id`) */
   anuncio: string | null;
+  /** de onde veio, quando NÃO é o Chatwoot/Kapso: `rastreio` = `ctwa_eventos` do n8n (só para conferência no banco) */
+  fonte?: 'rastreio';
 }
 
 /** A 1ª mensagem RECEBIDA com referral entre as mensagens cruas do Chatwoot (qualquer ordem). */
@@ -158,6 +166,8 @@ export interface ConfigDaUnidade {
   token: string | null;
   /** dataset fixo (env); sem ele, descobre pela WABA */
   datasetId: string | null;
+  /** dataset por CAIXA (`META_DATASET_ID_<UNIDADE>_CAIXA_<id>`): a caixa de WABA própria (o 0153) cuja WABA o token do CRM não consegue ler; vence `datasetId` e a descoberta pela WABA */
+  datasetsPorCaixa?: Readonly<Record<number, string>>;
   valorDoFechamento: number;
 }
 
@@ -166,13 +176,26 @@ export function sufixoDaUnidade(slug: string): string {
   return sufixoEnvDaUnidade(slug); // a configuração da unidade manda; sem ela, a regra de sempre
 }
 
+/** `META_DATASET_ID_<SUFIXO>_CAIXA_10=1234…` → {10: '1234…'} (só id numérico). */
+function datasetsPorCaixa(sufixo: string, env: NodeJS.ProcessEnv): Record<number, string> {
+  const o: Record<number, string> = {};
+  const prefixo = `META_DATASET_ID_${sufixo}_CAIXA_`;
+  for (const [k, v] of Object.entries(env)) {
+    if (!k.startsWith(prefixo) || !/^\d+$/.test(k.slice(prefixo.length)) || !/^\d+$/.test(v?.trim() ?? '')) continue;
+    o[Number(k.slice(prefixo.length))] = v!.trim();
+  }
+  return o;
+}
+
 export function configDaUnidade(slug: string, env: NodeJS.ProcessEnv = process.env, tokenDaUnidade: string | null = null): ConfigDaUnidade {
   const s = sufixoDaUnidade(slug);
   const valor = Number(env.CHATWOOT_CAPI_VALOR_FECHAMENTO);
+  const porCaixa = datasetsPorCaixa(s, env);
   return {
     // env primeiro; sem env, o token de anúncios da unidade no banco (units.meta_access_token — de onde o rastreio copia para o n8n)
     token: env[`META_CAPI_TOKEN_${s}`]?.trim() || env[`META_ADS_TOKEN_${s}`]?.trim() || tokenDaUnidade?.trim() || null,
     datasetId: /^\d+$/.test(env[`META_DATASET_ID_${s}`]?.trim() ?? '') ? env[`META_DATASET_ID_${s}`]!.trim() : null,
+    ...(Object.keys(porCaixa).length ? { datasetsPorCaixa: porCaixa } : {}),
     valorDoFechamento: Number.isFinite(valor) && valor > 0 ? valor : VALOR_PADRAO_DO_FECHAMENTO,
   };
 }
@@ -221,6 +244,10 @@ export interface DepsDoCapi {
   meta: PortaDaMeta;
   config: (slug: string) => ConfigDaUnidade;
   pausa: (ms: number) => Promise<void>;
+  /** o rastreio do n8n (só leitura): clique de anúncio e «o Kommo já mandou?». null = sem leitura: o ciclo LIGADO não manda (seco segue) */
+  rastreio: RastreioDoCapi | null;
+  /** quantos dias vale a trava do Kommo (padrão 30) */
+  diasDaTravaDoKommo?: number;
 }
 
 // ── implementações de verdade ──────────────────────────────────────────────────────────────────────
@@ -360,6 +387,10 @@ export interface ResumoDoCapi {
   /** viraram «sem clique de anúncio» (lead orgânico) */
   semClique: number;
   expirados: number;
+  /** o Kommo já tinha mandado o mesmo evento para a mesma pessoa/clique: não repetido */
+  duplicadosDoKommo: number;
+  /** o n8n do Kommo ainda vai mandar ou refazer o evento (falhou há menos de 24 h, ou reservado): este ciclo espera, sem decidir */
+  adiadosPeloKommo: number;
   falhas: number;
   desistiu: number;
   incertos: number;
@@ -437,12 +468,12 @@ export async function cicloDoCapi(deps: DepsDoCapi, caixa: number, slug: string,
     porConversa.set(l.conversationId, m);
   }
   const primeiraVez = !porConversa.get(idDaPartida(caixa))?.has(chaveDe(REGRA_PARTIDA, 'v1'));
-  const resumo: ResumoDoCapi = { conversas: conversas.length, seco: 0, enviados: 0, semClique: 0, expirados: 0, falhas: 0, desistiu: 0, incertos: 0, interrompido: null, primeiraVez };
+  const resumo: ResumoDoCapi = { conversas: conversas.length, seco: 0, enviados: 0, semClique: 0, expirados: 0, duplicadosDoKommo: 0, adiadosPeloKommo: 0, falhas: 0, desistiu: 0, incertos: 0, interrompido: null, primeiraVez };
 
   const cfg = deps.config(slug);
   const avisoToken = `${slug}|sem-token`;
   // a caixa de WABA PRÓPRIA (o 0153) não usa o dataset que a unidade guarda no ambiente: esse é o da WABA do 5883 — o dela vem da Meta, pela WABA dela
-  let datasetId = CAIXAS_CAPI[caixa]?.propria ? null : cfg.datasetId;
+  let datasetId = cfg.datasetsPorCaixa?.[caixa] ?? (CAIXAS_CAPI[caixa]?.propria ? null : cfg.datasetId);
   const avisoDataset = `${slug}|dataset|${caixa}`; // por CAIXA: o aviso de uma WABA não é apagado pelo sucesso da outra
   let buscas = 0;
   let envios = 0;
@@ -451,6 +482,13 @@ export async function cicloDoCapi(deps: DepsDoCapi, caixa: number, slug: string,
 
   const gravar = (conversationId: number, regra: string, chave: string, modoDaLinha: string, texto = '') =>
     armazem.registrar({ caixa, conversationId, regra, chave, modo: modoDaLinha, texto, criadoEm: agora });
+
+  const diasDeTrava = deps.diasDaTravaDoKommo ?? DIAS_DA_TRAVA_DO_KOMMO;
+  const unidadeDoRastreio = chaveDaUnidade(slug); // a chave de `capi_envios.unidade` no n8n (`doutor-hernia-parauapebas` → `parauapebas`)
+  const numeroDaCaixaCapi = numeroDaCaixa(caixa);
+  /** o clique desta conversa no rastreio do n8n; sem leitura, sem número da caixa ou sem telefone: null */
+  const cliqueDoRastreio = async (c: ConversaRegua, ate: Date): Promise<CliqueDoAnuncio | null> =>
+    deps.rastreio && numeroDaCaixaCapi && c.telefone ? deps.rastreio.cliqueDoTelefone({ telefone: c.telefone, numero: numeroDaCaixaCapi, conversaCriadaEm: c.criadaEm, ate }) : null;
 
   for (const c of conversas) {
     const eventos = eventosAlcancados(c.attrs);
@@ -473,20 +511,34 @@ export async function cicloDoCapi(deps: DepsDoCapi, caixa: number, slug: string,
         }
         if (visto.modo === 'inicial') continue; // já era assim antes de o worker passar a olhar
 
-        // 2) o clique de anúncio (lido uma vez por conversa e guardado)
+        // 2) o clique de anúncio (lido uma vez por conversa e guardado). Ordem: mensagens do Chatwoot → o que o Kapso guardou → o rastreio do n8n (`ctwa_eventos`)
         if (clique === undefined) {
           const guardado = minhas.get(chaveDe(REGRA_CLIQUE, 'v1'));
           if (guardado) {
             clique = cliqueGuardado(guardado.texto);
-            // «sem clique» gravado antes de o servidor guardar o referral do Kapso (o Chatwoot o perde): confere a linha do Kapso
             if (!clique) {
+              // «sem clique» gravado antes de o servidor guardar o referral do Kapso (o Chatwoot o perde), ou antes de o clique chegar ao rastreio: confere de novo. Se achar, GUARDA no lugar do
+              // «sem clique»: a conversa passa a ter UM clique só para todos os seus eventos
               const doKapso = (await referraisGuardados(c.id, caixa)).find((r) => r.ctwaClid);
               if (doKapso) clique = { ctwaClid: doKapso.ctwaClid!, anuncio: doKapso.anuncio };
+              else {
+                const doRastreio = await cliqueDoRastreio(c, visto.criadoEm); // erro de leitura lança e a conversa tenta no próximo ciclo
+                if (doRastreio) clique = { ...doRastreio, fonte: 'rastreio' };
+              }
+              if (clique) {
+                const texto = JSON.stringify(clique);
+                await armazem.desfazer(c.id, REGRA_CLIQUE, 'v1', caixa);
+                if (await gravar(c.id, REGRA_CLIQUE, 'v1', 'com-clique', texto)) minhas.set(chaveDe(REGRA_CLIQUE, 'v1'), { conversationId: c.id, regra: REGRA_CLIQUE, chave: 'v1', modo: 'com-clique', texto, criadoEm: agora });
+              }
             }
           } else {
             if (buscas >= MAX_BUSCAS_DE_CLIQUE_POR_CICLO) break; // o resto fica para o próximo ciclo
             buscas++;
             clique = await deps.chat.clique(c.id, caixa);
+            if (!clique) {
+              const doRastreio = await cliqueDoRastreio(c, visto.criadoEm);
+              if (doRastreio) clique = { ...doRastreio, fonte: 'rastreio' };
+            }
             const texto = clique ? JSON.stringify(clique) : '';
             if (await gravar(c.id, REGRA_CLIQUE, 'v1', clique ? 'com-clique' : 'sem-clique', texto)) minhas.set(chaveDe(REGRA_CLIQUE, 'v1'), { conversationId: c.id, regra: REGRA_CLIQUE, chave: 'v1', modo: '', texto, criadoEm: agora });
             await deps.pausa(PAUSA_ENTRE_CHAMADAS_MS);
@@ -495,6 +547,29 @@ export async function cicloDoCapi(deps: DepsDoCapi, caixa: number, slug: string,
         if (!clique?.ctwaClid) {
           if (await gravar(c.id, `capi:${evento}`, 'v1', 'sem-clique')) resumo.semClique++;
           continue;
+        }
+
+        // 2b) o Kommo ainda roda: se o n8n dele já mandou ESTE evento para esta pessoa (ou este clique), mandar de novo seria contar duas vezes (a Meta não deduplica este caminho).
+        // Sem leitura do rastreio: o seco segue (não chama a Meta); o ligado para antes de gravar qualquer trava. Não pergunta de novo o que o seco já registrou nem quando o ciclo já parou.
+        const jaVistoNoSeco = modo === 'seco' && minhas.has(chaveDe(`capi-seco:${evento}`, 'v1'));
+        if (!jaVistoNoSeco && !(modo === 'ligado' && parado)) {
+          if (deps.rastreio) {
+            const noKommo = await deps.rastreio.jaMandadoPeloKommo({ telefone: c.telefone, ctwaClid: clique.ctwaClid, evento, unidade: unidadeDoRastreio, desde: new Date(agora.getTime() - diasDeTrava * 86_400_000), agora });
+            if (noKommo === 'enviado') {
+              if (await gravar(c.id, `capi:${evento}`, 'v1', 'ja-no-kommo', JSON.stringify({ anuncio: clique.anuncio }))) resumo.duplicadosDoKommo++;
+              logger.info({ slug, caixa, conversa: c.id, evento }, `${ID_CAPI}: o Kommo já mandou ${evento} para esta pessoa nos últimos ${diasDeTrava} dias — não repito (conversa ${c.id})`);
+              continue;
+            }
+            if (noKommo === 'pendente') {
+              // o n8n ainda vai mandar ou refazer (falhou há menos de 24 h / reservado há menos de 1 h): espera, sem gravar nada — se ele desistir, o próximo ciclo manda; se mandar, vira «ja-no-kommo»
+              resumo.adiadosPeloKommo++;
+              continue;
+            }
+          } else if (modo === 'ligado') {
+            avisarUmaVez(`${slug}|sem-rastreio`, { slug, caixa }, `${ID_CAPI}: ligado, mas sem RASTREIO_DATABASE_URL — não sei se o Kommo já mandou o evento, então não mando nada`);
+            parado = resumo.interrompido = 'sem rastreio';
+            continue;
+          }
         }
 
         // 3) seco: só registra e loga
@@ -528,7 +603,7 @@ export async function cicloDoCapi(deps: DepsDoCapi, caixa: number, slug: string,
             continue;
           }
           if (!datasetId) {
-            avisarUmaVez(avisoDataset, { slug, caixa }, `${ID_CAPI}: a WABA ${waba} não tem dataset (crie com POST /{WABA}/dataset${CAIXAS_CAPI[caixa]?.propria ? '' : ` ou ponha META_DATASET_ID_${sufixoDaUnidade(slug)}`}) — não mando nada`);
+            avisarUmaVez(avisoDataset, { slug, caixa }, `${ID_CAPI}: a WABA ${waba} não tem dataset (crie com POST /{WABA}/dataset ou ponha META_DATASET_ID_${sufixoDaUnidade(slug)}${CAIXAS_CAPI[caixa]?.propria ? `_CAIXA_${caixa}` : ''}) — não mando nada`);
             parado = resumo.interrompido = 'sem dataset';
             continue;
           }
@@ -615,7 +690,7 @@ let metaDoWorker: PortaDaMeta | null = null;
  */
 export async function varrerCapi(
   ctx: ContextoChatwoot,
-  o: { armazem?: ArmazemCapi; meta?: PortaDaMeta; tokens?: ReadonlyMap<string, string | null>; ciclo?: typeof cicloDoCapi; e?: NodeJS.ProcessEnv } = {},
+  o: { armazem?: ArmazemCapi; meta?: PortaDaMeta; tokens?: ReadonlyMap<string, string | null>; ciclo?: typeof cicloDoCapi; e?: NodeJS.ProcessEnv; rastreio?: RastreioDoCapi | null } = {},
 ): Promise<void> {
   const e = o.e ?? process.env;
   const slugs = [...new Set(Object.values(CAIXAS_CAPI).map((c) => c.slug))];
@@ -627,6 +702,8 @@ export async function varrerCapi(
     meta: o.meta ?? (metaDoWorker ??= metaDaGraph()),
     config: (slug: string) => configDaUnidade(slug, e, tokens.get(slug) ?? null),
     pausa: (ms: number) => new Promise<void>((r) => setTimeout(r, ms)),
+    rastreio: o.rastreio === undefined ? rastreioDoAmbiente(e) : o.rastreio,
+    diasDaTravaDoKommo: diasDaTravaDoKommo(e),
   };
   for (const [caixaTxt, { slug, waba }] of Object.entries(CAIXAS_CAPI)) {
     const modo = estadoDoCapi(slug);

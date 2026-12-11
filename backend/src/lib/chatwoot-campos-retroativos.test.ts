@@ -324,6 +324,7 @@ function capiFalso(c: ConversaRegua, linhasIniciais: LinhaCapi[]) {
     chat: { pagina: async (_x, pagina) => (pagina === 1 ? [bruta] : []), clique: async () => ({ ctwaClid: 'AfdAnuncio', anuncio: '120253955239410514' }) },
     config: () => ({ token: 'TOKEN', datasetId: null, valorDoFechamento: 3500 }),
     pausa: async () => undefined,
+    rastreio: { jaMandadoPeloKommo: async () => null, cliqueDoTelefone: async () => null },
   };
   return { deps, enviados, linhas };
 }

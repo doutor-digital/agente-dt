@@ -331,8 +331,9 @@ export async function registrarSinal(deps: DepsDoSinal, p: { slug: string; caixa
       reclamouACrm = await deps.armazem.registrar(caixa, conversa, regraDoCrm, 'botao', JSON.stringify({ por: 'botao', tipo, event_id: corpo.event_id }), agora);
       if (!reclamouACrm) {
         const modoDoCrm = await deps.armazem.modoDaLinha(caixa, conversa, regraDoCrm);
-        // mandado (ou incerto) pelo ciclo do CRM: o botão não manda o segundo. Linha que sumiu no meio: corrida, tenta de novo.
-        if (modoDoCrm === null || modoDoCrm === 'enviado' || modoDoCrm === 'incerto' || modoDoCrm === 'botao') {
+        // mandado (ou incerto) pelo ciclo do CRM: o botão não manda o segundo. «ja-no-kommo» = o n8n do Kommo já mandou este evento para esta pessoa: vale como «enviado» (mandar de novo contaria duas vezes).
+        // Linha que sumiu no meio: corrida, tenta de novo.
+        if (modoDoCrm === null || modoDoCrm === 'enviado' || modoDoCrm === 'incerto' || modoDoCrm === 'botao' || modoDoCrm === 'ja-no-kommo') {
           await deps.armazem.desfazer(caixa, conversa, regra).catch((err) => logger.error({ slug, caixa, conversa, regra, err: String(err) }, `${ID_CAPI_WHATSAPP}: não consegui soltar a trava do botão (${regra}) — apagar a linha de chatwoot_regua_disparo`));
           return modoDoCrm === null ? { tipo: 'falhou', detalhe: 'corrida' } : modoDoCrm === 'incerto' ? { tipo: 'incerto' } : { tipo: 'ja_enviado' };
         }
