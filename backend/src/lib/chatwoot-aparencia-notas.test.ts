@@ -91,7 +91,7 @@ test('NOTAS JS: só LÊ a tela (nada de rede nem gravação), nunca innerHTML (s
   for (const proibido of ['MutationObserver', 'setInterval', 'innerHTML', 'insertAdjacentHTML', 'outerHTML', 'eval(', 'fetch(', 'XMLHttpRequest', 'sendBeacon', 'localStorage', 'cwApi', 'dispatch(', 'execCommand', 'import(', '`', '${']) assert.ok(!j.includes(proibido), `proibido: ${proibido}`);
   assert.equal((j.match(/document\.addEventListener\(/g) ?? []).length, 1); assert.ok(j.includes("document.addEventListener('keydown', ntTecla, true)"));
   assert.equal((j.match(/document\.removeEventListener\(/g) ?? []).length, 1);
-  assert.ok(j.includes('prose.cloneNode(true)') && j.includes("rel = 'noopener noreferrer'") && j.includes("a.target = '_blank'"));
+  assert.ok(j.includes('alvo.cloneNode(true)') && j.includes("rel = 'noopener noreferrer'") && j.includes("a.target = '_blank'"));
   for (const t of ['Nota privada · o paciente não vê', 'Copiar texto', 'Copiado ✓', 'Abrir anúncio', 'Chegou às ', 'Veio do anúncio', 'Texto do anúncio']) assert.ok(j.includes(t), t);
 });
 
@@ -116,7 +116,7 @@ class El {
   querySelector(s: string) { const r = this.consultas[s]; return Array.isArray(r) ? (r[0] ?? null) : (r ?? null); }
   querySelectorAll(s: string) { const r = this.consultas[s]; return Array.isArray(r) ? r : r ? [r] : []; }
   closest(s: string) { return s in this.ancestral ? this.ancestral[s]! : null; }
-  cloneNode() { const c = new El(this.tag, this.doc); c.className = this.className; c.atrs = { ...this.atrs }; c.filhos = this.filhos.map((f) => f.cloneNode()); c._t = this._t; return c; }
+  cloneNode() { const c = new El(this.tag, this.doc); c.src = this.src; c.className = this.className; c.atrs = { ...this.atrs }; c.filhos = this.filhos.map((f) => f.cloneNode()); c._t = this._t; return c; }
   achar(cls: string): El | null { if (this.className.split(' ').includes(cls)) return this; for (const f of this.filhos) { const r = f.achar(cls); if (r) return r; } return null; }
   todos(): El[] { return [this, ...this.filhos.flatMap((f) => f.todos())]; }
 }
@@ -176,6 +176,19 @@ test('NOTAS modal da nota comum: selo, «Escrita por X às HH:MM», a nota clona
   assert.equal(doc.ouvintes.keydown?.length, 0, 'o Esc sai junto com o modal');
   timers.shift()!(); assert.equal(doc.getElementById('dd-anc-modal'), null, 'depois da saída o modal some');
   assert.equal(doc.activeElement, botao, 'o foco volta para onde estava');
+});
+
+test('NOTAS nota só com anexo (sem texto): o clique abre o modal com o anexo clonado e sem «Copiar texto»', () => {
+  const { doc, api } = montar();
+  const { b } = nota(doc, '', { autor: 'Ana Exemplo', hora: '10:32' });
+  const anexo = new El('div', doc); const foto = new El('img', doc); foto.src = 'https://exemplo.invalid/anexo.jpg'; anexo.appendChild(foto);
+  b.consultas['.prose'] = null; b.consultas[':scope > .gap-3.flex.flex-col'] = anexo;
+  assert.equal(api.ntAbrir(b), true);
+  const m = doc.getElementById('dd-anc-modal')!; assert.ok(m, 'o modal abriu mesmo sem texto');
+  const txt = m.textContent;
+  for (const k of ['Nota privada · o paciente não vê', 'Escrita por Ana Exemplo às 10:32', 'Fechar']) assert.ok(txt.includes(k), k);
+  assert.ok(!txt.includes('Copiar texto'), 'sem texto, sem botão de copiar');
+  assert.ok(m.todos().some((e) => e.tag === 'img' && e.src === 'https://exemplo.invalid/anexo.jpg'), 'o anexo aparece no modal');
 });
 
 test('NOTAS modal fecha também pelo fundo, pelo ✕ e pelo botão «Fechar»; sem autor e sem hora não mostra a linha «Escrita»', () => {

@@ -209,19 +209,23 @@ export const GLUE_NOTAS_JS = String.raw`
   }
   // a nota comum: quem escreveu e a hora, a nota inteira (clone do texto, com os links), «Copiar texto» e «Fechar»
   function ntAbrirNota(b){
-    var prose = b.querySelector('.prose'); if (!prose) return;
+    // nota SÓ com anexo (foto, áudio, arquivo) não tem texto: o modal mostra o conteúdo da bolha clonado e fica sem «Copiar texto»
+    var prose = b.querySelector('.prose'), alvo = prose || b.querySelector(':scope > .gap-3.flex.flex-col') || b;
     var c = ntCaixa('Nota privada'), cx = c.cx;
     var bc = b.closest('.message-bubble-container'), av = bc && bc.querySelector('[class*="grid-area:avatar"] img');
     var quem = LNT.quemEscreveu(av ? av.getAttribute('alt') : '', ntHora(b));
     cx.appendChild(c.topo); if (quem) cx.appendChild(ntEl('div', 'dd-m-quem', quem));
-    var corpo = ntEl('div', 'dd-m-nota'), cl = prose.cloneNode(true); cl.removeAttribute('class'); corpo.appendChild(cl); cx.appendChild(corpo);
+    var corpo = ntEl('div', 'dd-m-nota'), cl = alvo.cloneNode(true); cl.removeAttribute('class'); corpo.appendChild(cl); cx.appendChild(corpo);
     var pe = ntEl('div', 'dd-m-pe');
-    var copiar = ntEl('button', 'dd-m-btn', 'Copiar texto'); copiar.type = 'button';
-    copiar.addEventListener('click', function(){
-      var v = String(prose.innerText || prose.textContent || '').replace(/^\s+|\s+$/g, '');
-      try { if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(v).then(function(){ copiar.textContent = 'Copiado ✓'; setTimeout(function(){ copiar.textContent = 'Copiar texto'; }, 1600); }, function(){}); } catch (e) {}
-    });
-    pe.appendChild(copiar); ntBotaoFechar(pe, ' dd-m-prim dd-m-sem-seta');
+    if (prose) {
+      var copiar = ntEl('button', 'dd-m-btn', 'Copiar texto'); copiar.type = 'button';
+      copiar.addEventListener('click', function(){
+        var v = String(prose.innerText || prose.textContent || '').replace(/^\s+|\s+$/g, '');
+        try { if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(v).then(function(){ copiar.textContent = 'Copiado ✓'; setTimeout(function(){ copiar.textContent = 'Copiar texto'; }, 1600); }, function(){}); } catch (e) {}
+      });
+      pe.appendChild(copiar);
+    }
+    ntBotaoFechar(pe, ' dd-m-prim dd-m-sem-seta');
     cx.appendChild(pe); ntMostrar(c);
   }
   // chamada pelo clique e pelo teclado do modo: true = a nota foi tratada aqui (modal); false = segue o caminho de antes (linha que abre e fecha)
