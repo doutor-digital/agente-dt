@@ -65,6 +65,14 @@ ${P} .conversation-details-wrap .relative.group > div.absolute.z-50 button{white
 ${P} .reply-box.is-private .reply-box__top,${P} .reply-box.is-private:not(:has(.reply-box__top .cursor-not-allowed)) .left-wrap > *{background:#fff3c4!important}
 ${P} .reply-box.is-private .reply-box__top .input:not(.cursor-not-allowed) .ProseMirror p.empty-node::before{content:"Nota interna — só a equipe vê"!important;color:#6b5a13!important}
 ${D} .reply-box.is-private .reply-box__top,${D} .reply-box.is-private:not(:has(.reply-box__top .cursor-not-allowed)) .left-wrap > *{background:#3b3419!important}
+/* COMPUTADOR (≥ 768 px): a nota é UMA pílula âmbar, como a branca do «Responder». A metade da esquerda é a própria .left-wrap (branca com raio no visual WA) e os botões ficam transparentes em cima dela (11/12, João: cada botão pintado sozinho virava um bloquinho âmbar com branco em volta). A área de soltar arquivo (.fixed) fica como é. */
+/* No CELULAR a .left-wrap é display:contents (aparencia-wa, @media max-width:767px) e não desenha fundo: lá quem pinta a pílula são os filhos, e vale a regra de cima (sênior, 11/12: sem o media os botões viravam buracos transparentes). */
+@media (min-width:768px){
+${P} .reply-box.is-private:not(:has(.reply-box__top .cursor-not-allowed)) .left-wrap{background:#fff3c4!important}
+${P} .reply-box.is-private:not(:has(.reply-box__top .cursor-not-allowed)) .left-wrap > :not(.fixed){background:transparent!important}
+${D} .reply-box.is-private:not(:has(.reply-box__top .cursor-not-allowed)) .left-wrap{background:#3b3419!important}
+${D} .reply-box.is-private:not(:has(.reply-box__top .cursor-not-allowed)) .left-wrap > :not(.fixed){background:transparent!important}
+}
 ${D} .reply-box.is-private .reply-box__top .input:not(.cursor-not-allowed) .ProseMirror p.empty-node::before{color:#d9c77a!important}
 
 /* 8. seletor de emoji dentro da coluna da conversa: no Chatwoot 4.19.1 ele é filho direto de .reply-box__top (não de .left-wrap) e nasce com left:-20rem / bottom:-2.5rem e sem largura. .reply-box__top começa ~102 px DENTRO da pílula (depois dos botões de emoji e de anexo) e é quem o ancora: com left:0 a janela nascia 102 px à direita da borda e o max-width:100% a espremia (medido em produção: 151 px a 768 px, 123 px a 1100 px com painel, emojis sobrepostos). Agora, só enquanto a janela está aberta, .reply-box__top deixa de ser a referência (position:static) e quem ancora é a própria .reply-box: left:0 = borda esquerda da pílula, ACIMA dela, largura = a MENOR entre 22 rem e a pílula, sem piso: onde a pílula é estreita a janela a acompanha (medido: 319 px a 768 px e 291 px a 1100 px com painel, 10 colunas sem sobreposição). O min-width:min(17rem,100%) é só cinto e nunca age (a largura já é pelo menos isso), não é um piso. Computador, a partir de 768 px: no celular o do Chatwoot já cabe (208 px dentro da tela) e ali não se mexe */

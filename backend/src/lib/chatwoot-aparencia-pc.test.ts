@@ -91,6 +91,20 @@ test('PC CSS: cada conserto está no CSS (1 a 13 da varredura)', () => {
   // 6. nota interna
   tem('content:"Nota interna — só a equipe vê"!important', 'texto da nota interna');
   tem(`${P} .reply-box.is-private .reply-box__top`, 'fundo âmbar da nota');
+  // 6b (11/12, João «ficou esquisito»): no COMPUTADOR a nota é UMA pílula âmbar. A metade esquerda (.left-wrap, branca no visual WA) fica âmbar inteira
+  // e os botões dela ficam transparentes; pintar cada botão sozinho deixava bloquinhos âmbar com branco em volta. No CELULAR a .left-wrap é display:contents
+  // (não desenha fundo): lá os botões continuam âmbar, senão viram buracos transparentes (sênior, 11/12).
+  const ESQ = '.reply-box.is-private:not(:has(.reply-box__top .cursor-not-allowed)) .left-wrap';
+  const ini = CSS_PC.indexOf(`@media (min-width:768px){\n${P} ${ESQ}{background:#fff3c4!important}`);
+  assert.ok(ini >= 0, 'a pílula âmbar inteira mora num @media de computador');
+  const bloco = CSS_PC.slice(ini, CSS_PC.indexOf('\n}', ini));
+  for (const [pre, cor] of [[P, '#fff3c4'], [D, '#3b3419']] as const) {
+    assert.ok(bloco.includes(`${pre} ${ESQ}{background:${cor}!important}`), `metade esquerda inteira (${cor}) no computador`);
+    assert.ok(bloco.includes(`${pre} ${ESQ} > :not(.fixed){background:transparent!important}`), `botões transparentes no computador (${cor})`);
+    // fora do @media (vale no celular): os filhos continuam âmbar
+    assert.ok(CSS_PC.slice(0, ini).includes(`${pre} ${ESQ} > *{background:${cor}!important}`), `celular: os botões continuam pintados (${cor})`);
+  }
+  assert.equal(CSS_PC.split(`${ESQ} > :not(.fixed){background:transparent`).length - 1, 2, 'a regra transparente só existe dentro do @media do computador');
   // 7 retirado (sênior): o aviso das 24 h nunca casava no Chatwoot 4.19.1 (pedia editor travado E botão desativado, que não acontecem juntos) e a pílula já avisa «Passou de 24 h…»
   assert.ok(!CSS_PC.includes('Mais de 24 h') && !/button\[disabled\] \+ div/.test(CSS_PC), 'a regra do aviso das 24 h saiu inteira');
   // 11 (sugestão do sênior): a regra da bolinha não esconde o chip 📅 da consulta (data-dd-wa-consulta)
