@@ -777,7 +777,7 @@ describe('DOIS ESCRITORES do mesmo evento: o chatwoot-capi já manda AddToCart/I
   };
 
   it('convivendo: se o ciclo do chatwoot-capi JÁ mandou (ou ficou incerto) o Purchase desta conversa, o botão não manda o segundo e solta a própria trava', async () => {
-    for (const [modo, esperado] of [['enviado', { tipo: 'ja_enviado' }], ['incerto', { tipo: 'incerto' }], ['botao', { tipo: 'ja_enviado' }]] as const) {
+    for (const [modo, esperado] of [['enviado', { tipo: 'ja_enviado' }], ['incerto', { tipo: 'incerto' }], ['botao', { tipo: 'ja_enviado' }], ['ja-no-kommo', { tipo: 'ja_enviado' }]] as const) {
       const m = comCrm(modo);
       assert.deepEqual(await clicar(m, 'agendou'), esperado, modo);
       assert.equal(m.enviados.length, 0, `${modo}: nada à Meta`);

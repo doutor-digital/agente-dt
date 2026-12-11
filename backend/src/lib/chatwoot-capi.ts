@@ -15,7 +15,7 @@
  *    worker viu a conversa assim (varredura de 10 min). Passou de 7 dias sem ir (ex.: ficou em «só no papel» muito tempo): não vai.
  *  - O `ctwa_clid` vem da 1ª mensagem recebida que traz `content_attributes.referral` (lida uma vez e guardada). Sem ele (lead
  *    orgânico, ou anúncio em Status, que a Meta não identifica): não manda nada.
- *  - Sem clique na conversa nem no Kapso, o clique vem do rastreio do n8n (`ctwa_eventos`, mesmo número, mesma pessoa, o clique mais recente entre 7 dias antes da conversa e a hora do evento): ver
+ *  - Sem clique na conversa nem no Kapso, o clique vem do rastreio do n8n (`ctwa_eventos`, mesmo número, mesma pessoa, o clique mais recente nos 7 dias que antecedem o evento (teto de idade contado do evento, não do nascimento da conversa)): ver
  *    `chatwoot-capi-rastreio.ts`. Sem isso: «sem clique», não manda.
  *  - ENQUANTO O KOMMO AINDA RODA: se `capi_envios` (o n8n do Kommo) já mandou o MESMO evento para a mesma pessoa/clique nos últimos 30 dias, não manda
  *    (linha `capi:<Evento>` fica «ja-no-kommo»). Sem como ler `capi_envios`, o ciclo LIGADO não manda nada (não dá para saber se é duplicado).
@@ -176,7 +176,7 @@ export function sufixoDaUnidade(slug: string): string {
   return sufixoEnvDaUnidade(slug); // a configuração da unidade manda; sem ela, a regra de sempre
 }
 
-/** `META_DATASET_ID_<SUFIXO>_CAIXA_10=1490…` → {10: '1490…'} (só id numérico). */
+/** `META_DATASET_ID_<SUFIXO>_CAIXA_10=1234…` → {10: '1234…'} (só id numérico). */
 function datasetsPorCaixa(sufixo: string, env: NodeJS.ProcessEnv): Record<number, string> {
   const o: Record<number, string> = {};
   const prefixo = `META_DATASET_ID_${sufixo}_CAIXA_`;

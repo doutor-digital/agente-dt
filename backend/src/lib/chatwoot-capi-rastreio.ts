@@ -12,8 +12,10 @@
  *     cartão do Kommo andar depois, o n8n manda o mesmo evento. Some quando o Kommo deixar de mexer nos cartões do 0153.
  *  2. QUAL FOI O CLIQUE DO ANÚNCIO DESTA PESSOA NESTE NÚMERO? O Chatwoot e o Kapso já trazem o `ctwa_clid` na maioria das conversas do 0153 (74 de 131),
  *     mas o n8n guarda o clique de TODA mensagem de anúncio em `ctwa_eventos`. Só vale quando o casamento é seguro: mesmo número da caixa
- *     (`phone_number_id`), mesma pessoa e o clique MAIS RECENTE entre 7 dias antes de a conversa nascer e a hora do evento (+1 h: relógios diferentes): pega quem clicou
- *     dias antes de escrever e quem volta por um anúncio novo numa conversa velha. Nada de pegar «o primeiro resultado»: clique mais velho que a janela não casa.
+ *     (`phone_number_id`), mesma pessoa e o clique MAIS RECENTE nos 7 dias que antecedem o EVENTO (até 1 h depois dele: relógios diferentes). O teto de idade conta do EVENTO, não do nascimento
+ *     da conversa: a caixa 10 tem `lock_to_single_conversation` (uma conversa por paciente, para sempre), então quem clicou ao nascer e volta meses depois SEM clique novo não pode mandar
+ *     o evento com o clique velho (e esse clique ficaria guardado para os eventos seguintes). Pega quem clicou dias antes de escrever e quem volta por um anúncio novo numa conversa velha.
+ *     Nada de pegar «o primeiro resultado»: clique mais velho que a janela não casa.
  *
  * Telefone: o mesmo número aparece com 12 e com 13 dígitos (com e sem o 9 de celular, com e sem o 55) conforme a fonte. A chave de comparação é
  * DDD + os 8 últimos dígitos.
@@ -25,7 +27,7 @@ import type { CliqueDoAnuncio, EventoCapi } from './chatwoot-capi.js';
 
 /** Quantos dias para trás vale «o Kommo já mandou este evento para esta pessoa». */
 export const DIAS_DA_TRAVA_DO_KOMMO = 30;
-/** O clique do rastreio vale se foi até 7 dias antes de a conversa nascer (a janela de atribuição da Meta)… e até a hora do evento (ver `escolherCliqueDoRastreio`). */
+/** Idade máxima do clique na hora do EVENTO: 7 dias (a janela de atribuição da Meta). Contada do evento, não do nascimento da conversa (ver `escolherCliqueDoRastreio`). */
 export const JANELA_DO_CLIQUE_DO_RASTREIO_MS = 7 * 24 * 3600_000;
 /** Folga de 1 hora para o fim da janela (o relógio do webhook do clique e o da conversa não são o mesmo). */
 export const TOLERANCIA_DO_CLIQUE_MS = 3600_000;
@@ -68,9 +70,9 @@ export interface LinhaDeClique {
 }
 
 /**
- * O clique desta pessoa para esta conversa: o MAIS RECENTE entre 7 dias antes de a conversa nascer e 1 h depois do momento do evento (`ate`, o instante em que o worker viu a
- * conversa entrar no estado; sem ele, o nascimento da conversa). A ponta de cá cobre quem volta por um anúncio NOVO dentro de uma conversa velha; a de lá, a pessoa que clicou dias antes
- * de escrever. Sem telefone comparável, sem `ctwa_clid` ou fora da janela: null (sem clique — a regra de sempre do CAPI).
+ * O clique desta pessoa para esta conversa: o MAIS RECENTE entre 7 dias antes do momento do evento (`ate`, o instante em que o worker viu a conversa entrar no estado; sem ele, o
+ * nascimento da conversa) e 1 h depois dele. A ponta de lá cobre a pessoa que clicou dias antes de escrever; a de cá é o TETO DE IDADE: clique com mais de 7 dias na hora do evento
+ * não casa (quem voltou meses depois numa conversa velha sem clique novo fica «sem clique»), e um anúncio NOVO dentro da conversa velha vale. Sem telefone comparável, sem `ctwa_clid` ou fora da janela: null (sem clique — a regra de sempre do CAPI).
  */
 export function escolherCliqueDoRastreio(linhas: readonly LinhaDeClique[], telefone: unknown, conversaCriadaEm: Date, ate: Date = conversaCriadaEm): CliqueDoAnuncio | null {
   const chave = chaveDoTelefone(telefone);
@@ -81,7 +83,7 @@ export function escolherCliqueDoRastreio(linhas: readonly LinhaDeClique[], telef
   for (const l of linhas) {
     if (!l.ctwaClid?.trim() || chaveDoTelefone(l.telefone) !== chave) continue;
     const t = l.quando.getTime();
-    if (!Number.isFinite(t) || t > tFim + TOLERANCIA_DO_CLIQUE_MS || t < t0 - JANELA_DO_CLIQUE_DO_RASTREIO_MS) continue;
+    if (!Number.isFinite(t) || t > tFim + TOLERANCIA_DO_CLIQUE_MS || t < tFim - JANELA_DO_CLIQUE_DO_RASTREIO_MS) continue;
     if (!melhor || t > melhor.quando.getTime()) melhor = l;
   }
   return melhor ? { ctwaClid: melhor.ctwaClid!.trim(), anuncio: melhor.anuncio?.trim() || null } : null;
@@ -119,6 +121,7 @@ export function rastreioDoCapi(fonte: FonteDoRastreio): RastreioDoCapi {
                  or (status = 'falhou' and reservado_em > $6::timestamptz)
                  or (status = 'reservado' and reservado_em > $7::timestamptz))
             and (ctwa_clid = $4 or (unidade = $5 and right(regexp_replace(coalesce(telefone, ''), '\\D', '', 'g'), 8) = $3))
+          order by (status = 'enviado') desc, coalesce(enviado_em, reservado_em) desc
           limit 50`,
         evento,
         desde,
@@ -136,8 +139,9 @@ export function rastreioDoCapi(fonte: FonteDoRastreio): RastreioDoCapi {
     async cliqueDoTelefone({ telefone, numero, conversaCriadaEm, ate: atePedido }) {
       const final = finalDoTelefone(telefone);
       if (!final) return null;
-      const de = new Date(conversaCriadaEm.getTime() - JANELA_DO_CLIQUE_DO_RASTREIO_MS);
-      const ate = new Date(Math.max(conversaCriadaEm.getTime(), atePedido?.getTime() ?? 0) + TOLERANCIA_DO_CLIQUE_MS);
+      const fimDoEvento = Math.max(conversaCriadaEm.getTime(), atePedido?.getTime() ?? 0);
+      const de = new Date(fimDoEvento - JANELA_DO_CLIQUE_DO_RASTREIO_MS); // o mesmo teto de idade do `escolherCliqueDoRastreio`
+      const ate = new Date(fimDoEvento + TOLERANCIA_DO_CLIQUE_MS);
       const linhas = await fonte.consultar<{ telefone: string | null; ctwa_clid: string | null; ad_id: string | null; quando: Date }>(
         `select coalesce(telefone_digits, telefone) as telefone, ctwa_clid, ad_id, coalesce(primeiro_contato_em, recebido_em) as quando
            from ctwa_eventos
@@ -160,13 +164,28 @@ export function rastreioDoCapi(fonte: FonteDoRastreio): RastreioDoCapi {
   };
 }
 
+/**
+ * A URL do banco do rastreio com `connection_limit=2` (como o leitor do CRM em `instagram-credencial.ts`: o padrão do Prisma abriria núcleos×2+1 conexões num banco que não é nosso).
+ * Respeita um `connection_limit` que já venha na URL. URL que o `URL` não entende segue como veio (a consulta falha, lança, e o ciclo não manda — como antes).
+ */
+export function comNoMaximoDuasConexoes(url: string): string {
+  try {
+    const u = new URL(url);
+    if (!u.searchParams.has('connection_limit')) u.searchParams.set('connection_limit', '2');
+    return u.toString();
+  } catch {
+    return url;
+  }
+}
+
 let doAmbiente: RastreioDoCapi | null | undefined;
 /** O rastreio de verdade (uma conexão só, preguiçosa); null = `RASTREIO_DATABASE_URL` não está neste servidor. */
 export function rastreioDoAmbiente(env: NodeJS.ProcessEnv = process.env): RastreioDoCapi | null {
   const url = env.RASTREIO_DATABASE_URL?.trim();
   if (!url) return null;
   if (doAmbiente) return doAmbiente;
-  const cliente = new PrismaClient({ datasourceUrl: url });
+  const datasourceUrl = comNoMaximoDuasConexoes(url);
+  const cliente = new PrismaClient({ datasourceUrl });
   doAmbiente = rastreioDoCapi({ consultar: (sql, ...params) => cliente.$queryRawUnsafe(sql, ...params) });
   return doAmbiente;
 }

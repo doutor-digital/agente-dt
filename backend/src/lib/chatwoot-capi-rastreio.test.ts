@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   chaveDoTelefone,
+  comNoMaximoDuasConexoes,
   DIAS_DA_TRAVA_DO_KOMMO,
   diasDaTravaDoKommo,
   ehDaMesmaPessoa,
@@ -53,6 +54,18 @@ test('clique do rastreio: fora da janela NÃO casa — mais de 7 dias antes (pes
   assert.deepEqual(escolherCliqueDoRastreio([clique({ quando: antes(24 * 7 - 1) })], FONE, NASCEU)?.ctwaClid, 'clid-1');
   assert.equal(escolherCliqueDoRastreio([clique({ quando: new Date(NASCEU.getTime() + 61 * 60_000) })], FONE, NASCEU), null);
   assert.deepEqual(escolherCliqueDoRastreio([clique({ quando: new Date(NASCEU.getTime() + 30 * 60_000) })], FONE, NASCEU)?.ctwaClid, 'clid-1', 'relógios diferentes: até 1 h depois vale');
+});
+
+test('clique do rastreio: TETO DE IDADE contado a partir do EVENTO — conversa nascida há 60 dias (uma conversa por paciente) com um único clique, o do nascimento, NÃO casa; clique de 3 dias antes do evento casa', () => {
+  const dia = 24 * 3600_000;
+  const evento = new Date(NASCEU.getTime() + 60 * dia); // o paciente volta 60 dias depois, sem clique novo
+  assert.equal(escolherCliqueDoRastreio([clique({ ctwaClid: 'do-nascimento', quando: antes(1) })], FONE, NASCEU, evento), null, 'clique de 60 dias atrás não vale');
+  assert.equal(escolherCliqueDoRastreio([clique({ ctwaClid: 'do-nascimento', quando: new Date(NASCEU.getTime() + 1 * dia) })], FONE, NASCEU, evento), null, 'nem o do dia seguinte ao nascimento: o que conta é a idade na hora do evento');
+  assert.equal(escolherCliqueDoRastreio([clique({ ctwaClid: 'de-3-dias', quando: new Date(evento.getTime() - 3 * dia) })], FONE, NASCEU, evento)?.ctwaClid, 'de-3-dias');
+  assert.equal(escolherCliqueDoRastreio([clique({ quando: new Date(evento.getTime() - 7 * dia - 60_000) })], FONE, NASCEU, evento), null, 'um minuto além dos 7 dias');
+  assert.equal(escolherCliqueDoRastreio([clique({ quando: new Date(evento.getTime() - 7 * dia + 60_000) })], FONE, NASCEU, evento)?.ctwaClid, 'clid-1', 'um minuto aquém dos 7 dias');
+  // o clique velho não esconde um novo: vale o de 3 dias, mesmo com o do nascimento na lista
+  assert.equal(escolherCliqueDoRastreio([clique({ ctwaClid: 'do-nascimento', quando: antes(1) }), clique({ ctwaClid: 'de-3-dias', quando: new Date(evento.getTime() - 3 * dia) })], FONE, NASCEU, evento)?.ctwaClid, 'de-3-dias');
 });
 
 test('clique do rastreio: outra pessoa, sem ctwa_clid ou sem telefone comparável = null (nunca «o primeiro resultado»)', () => {
@@ -110,6 +123,7 @@ test('«o Kommo já mandou?»: o SQL segue o critério do n8n — enviado sempre
   assert.match(sql, /status = 'falhou' and reservado_em > \$6::timestamptz/);
   assert.match(sql, /status = 'reservado' and reservado_em > \$7::timestamptz/);
   assert.match(sql, /ctwa_clid = \$4 or \(unidade = \$5 and right\(/);
+  assert.match(sql, /order by \(status = 'enviado'\) desc.*limit 50/, 'o limit 50 não pode cortar o «enviado»: ele vem primeiro');
   assert.doesNotMatch(sql, /'simulado'/, 'ensaio seco do n8n nunca chegou à Meta: não conta');
 });
 
@@ -122,7 +136,7 @@ test('«o Kommo já mandou?»: sem telefone nem clique não há o que comparar (
   await assert.rejects(() => rastreioDoCapi(quebrada).cliqueDoTelefone({ telefone: FONE, numero: '1', conversaCriadaEm: NASCEU }), /banco fora/);
 });
 
-test('clique pelo rastreio: consulta o NÚMERO da caixa e a janela [conversa − 7 dias, conversa + 1 h], e escolhe pelo casamento inteiro', async () => {
+test('clique pelo rastreio: consulta o NÚMERO da caixa e a janela [evento − 7 dias, evento + 1 h] (sem a hora do evento, o nascimento da conversa), e escolhe pelo casamento inteiro', async () => {
   const { fonte, pedidos } = fonteFalsa([
     { telefone: '5591900000001', ctwa_clid: 'outra-pessoa-mesmo-final', ad_id: '1', quando: antes(1) },
     { telefone: FONE_12, ctwa_clid: 'certo', ad_id: '2', quando: antes(3) },
@@ -136,6 +150,8 @@ test('clique pelo rastreio: consulta o NÚMERO da caixa e a janela [conversa −
   const ate = new Date(NASCEU.getTime() + 5 * 24 * 3600_000);
   await rastreioDoCapi(fonte).cliqueDoTelefone({ telefone: FONE, numero: '1143000000001', conversaCriadaEm: NASCEU, ate });
   assert.deepEqual(pedidos[1]!.params[2], new Date(ate.getTime() + 3600_000));
+  assert.deepEqual(pedidos[1]!.params[1], new Date(ate.getTime() - 7 * 24 * 3600_000), 'o começo da janela também anda com o evento (teto de idade de 7 dias)');
+  assert.match(pedidos[0]!.sql.replace(/\s+/g, ' '), /order by 4 desc limit 50/);
   // telefone que não dá para comparar: nem consulta
   const nada = fonteFalsa([]);
   assert.equal(await rastreioDoCapi(nada.fonte).cliqueDoTelefone({ telefone: '', numero: '1', conversaCriadaEm: NASCEU }), null);
@@ -149,4 +165,17 @@ test('o rastreio do ambiente: sem RASTREIO_DATABASE_URL é null; o prazo da trav
   assert.equal(diasDaTravaDoKommo({} as NodeJS.ProcessEnv), 30);
   assert.equal(diasDaTravaDoKommo({ CHATWOOT_CAPI_TRAVA_KOMMO_DIAS: '14' } as unknown as NodeJS.ProcessEnv), 14);
   for (const ruim of ['0', '-3', '400', 'abc', '2.5', '']) assert.equal(diasDaTravaDoKommo({ CHATWOOT_CAPI_TRAVA_KOMMO_DIAS: ruim } as unknown as NodeJS.ProcessEnv), 30, ruim);
+});
+
+test('banco do rastreio: connection_limit=2 entra na URL (e só se ela não trouxer um), sem mexer na senha nem no resto; URL que não dá para ler segue como veio', () => {
+  const base = 'postgresql://leitor:s%40nha%2Fcom%23simbolos@127.0.0.1:5432/falso';
+  const com = new URL(comNoMaximoDuasConexoes(base));
+  assert.equal(com.searchParams.get('connection_limit'), '2');
+  assert.equal(com.password, 's%40nha%2Fcom%23simbolos', 'a senha com símbolos continua igual');
+  assert.equal(com.username, 'leitor');
+  assert.equal(com.host, '127.0.0.1:5432');
+  assert.equal(com.pathname, '/falso');
+  assert.equal(new URL(comNoMaximoDuasConexoes(`${base}?sslmode=require`)).searchParams.get('sslmode'), 'require');
+  assert.equal(new URL(comNoMaximoDuasConexoes(`${base}?connection_limit=5`)).searchParams.get('connection_limit'), '5', 'quem já escolheu um limite fica com o dele');
+  assert.equal(comNoMaximoDuasConexoes('isto não é uma url'), 'isto não é uma url');
 });
