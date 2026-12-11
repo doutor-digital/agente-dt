@@ -1040,9 +1040,10 @@ test('FUSO — toda condição de created_at leva «timezone» (sem ele o servid
   const api = L.paraApi([...duas, { attribute_key: 'etapa', filter_operator: 'equal_to', values: 'Agendado' }]);
   assert.deepEqual(api.slice(0, 2).map((x) => x.timezone), ['America/Sao_Paulo', 'America/Sao_Paulo'], 'o fuso chega até o corpo da API');
   assert.equal('timezone' in api[2]!, false, 'só a data leva fuso (o nativo também não põe nas outras)');
-  // sem o 3º argumento vale o fuso do navegador, como o filterQueryGenerator do Chatwoot (Intl...timeZone); sem Intl, São Paulo
-  assert.equal(L.condPer(f, AGORA)[0]!.timezone, Intl.DateTimeFormat().resolvedOptions().timeZone); assert.equal(L.fuso(), Intl.DateTimeFormat().resolvedOptions().timeZone);
+  // sem o 3º argumento vale SEMPRE São Paulo (o dia do rótulo «Hoje»), qualquer que seja o fuso do navegador, com ou sem Intl
+  assert.equal(L.condPer(f, AGORA)[0]!.timezone, 'America/Sao_Paulo'); assert.equal(L.fuso(), 'America/Sao_Paulo');
   assert.equal(new Function('Intl', `return (function(){${LOGICA_ORGANIZAR_JS}})().fuso()`)(undefined), 'America/Sao_Paulo');
+  assert.equal(new Function('Intl', `return (function(){${LOGICA_ORGANIZAR_JS}})().fuso()`)({ DateTimeFormat: () => ({ resolvedOptions: () => ({ timeZone: 'America/Manaus' }) }) }), 'America/Sao_Paulo', 'navegador em Manaus: continua São Paulo');
 });
 
 test('FUSO — a busca da página 1, o filtro guardado na loja (que o Chatwoot usa da página 2 em diante) e o Copiar levam o MESMO fuso', async () => {
@@ -1050,7 +1051,7 @@ test('FUSO — a busca da página 1, o filtro guardado na loja (que o Chatwoot u
   const guardado = c.T.despachos.find((d) => d.a === 'setConversationFilters')!.p as Array<{ attribute_key: string; timezone?: string }>;
   const api = (buscas(c)[0]!.p as { queryData: { payload: Array<{ attribute_key: string; timezone?: string }> } }).queryData.payload;
   const fusos = (l: Array<{ attribute_key: string; timezone?: string }>) => l.filter((x) => x.attribute_key === 'created_at').map((x) => x.timezone);
-  const NAVEGADOR = Intl.DateTimeFormat().resolvedOptions().timeZone; // o do navegador, como o nativo (o teste não depende do fuso desta máquina)
+  const NAVEGADOR = 'America/Sao_Paulo'; // sempre São Paulo, o mesmo dia do rótulo «Hoje» (o teste não depende do fuso desta máquina)
   assert.deepEqual(fusos(api), [NAVEGADOR], 'página 1: a busca leva o fuso'); assert.deepEqual(fusos(guardado), fusos(api), 'o filtro guardado leva o mesmo (o Chatwoot o reaproveita na página 2)');
   assert.deepEqual(fusos(api).concat(fusos(guardado)).filter((x, i, a) => a.indexOf(x) === i).length, 1, 'um fuso só');
   botao(c.doc, 'dd-org-cp').click(); await esperar(12);

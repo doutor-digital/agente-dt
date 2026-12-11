@@ -118,8 +118,9 @@ export const LOGICA_ORGANIZAR_JS = String.raw`
   function statusDe(v){ var s = String(v == null ? '' : v); return Object.prototype.hasOwnProperty.call(STATUS, s) ? s : 'open'; }
   // o filtro de partida quando a lista não tem filtro nenhum: o status que a pessoa está vendo (o nativo faz o mesmo ao abrir o filtro avançado)
   function padraoDe(st){ var k = statusDe(st); return [{ attribute_key: 'status', filter_operator: 'equal_to', values: [{ id: k, name: STATUS[k] }], attribute_model: 'standard' }]; }
-  // o fuso que o filtro nativo manda junto de created_at (filterQueryGenerator.js: o do navegador); sem Intl, São Paulo
-  function fuso(){ try { var z = Intl.DateTimeFormat().resolvedOptions().timeZone; if (z) return String(z); } catch (e) {} return 'America/Sao_Paulo'; }
+  // o fuso do Período é SEMPRE São Paulo (decisão 11/12): o rótulo «Hoje» e o recorte do «Copiar» contam o dia de São Paulo, então o servidor tem de contar o mesmo dia,
+  // ainda que o navegador esteja em outro fuso (Manaus, Cuiabá, PC em UTC). O Chatwoot só completa o fuso do navegador onde falta «timezone», então a página 2 em diante herda este
+  function fuso(){ return 'America/Sao_Paulo'; }
   // COM «timezone» o servidor compara a meia-noite LOCAL (date_filter_helper.rb): «depois do dia X» vira «a partir da meia-noite de X+1» e «antes do dia Y» vira «antes da meia-noite de Y».
   // Sem ele compararia o dia em UTC e sumiria quem chegou das 21h às 23h59 de São Paulo. O fuso é o mesmo que o filtro nativo põe (é ele que monta a página 2 em diante), então as páginas concordam
   function condPer(f, agora, tz){
