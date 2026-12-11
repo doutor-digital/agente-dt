@@ -35,6 +35,12 @@ export interface LeitorDoCrm {
   canaisDaConta(conta: number): Promise<CanalInstagram[]>;
   /** Os modelos enviados pelo CRM da conta entre `desde` (inclusive) e `ate` (exclusive), em UTC: pela função `metricas_modelos_dia` (só agregados, nunca texto nem telefone). */
   modelosDaConta?(conta: number, desde: Date, ate: Date): Promise<LinhaDeModeloDoCrm[]>;
+  /**
+   * Quantos modelos (mensagens de modelo aprovado) o CRM mandou a um CONTATO da conta, em TODAS as conversas dele, de qualquer caixa e origem, desde `corteCurto` e desde `corteLongo`
+   * (UTC): pela função `modelos_do_contato` (só dois números). A API do Chatwoot não devolve o `additional_attributes` onde mora o `template_params`, então só o banco enxerga isto.
+   * LANÇA se o banco não respondeu ou a função não existe: quem chama não pode tratar falha como «zero».
+   */
+  modelosDoContato?(conta: number, contato: number, corteCurto: Date, corteLongo: Date): Promise<{ emCurto: number; emLongo: number }>;
   /** Tela «Relatórios»: as conversas que nasceram entre os DIAS `de` e `ate` (inclusive, dia de Belém, `YYYY-MM-DD`), pela função `relatorio_leads` (SÓ leitura; mais velha que 20.001 linhas é cortada). */
   leadsDaConta?(conta: number, de: string, ate: string): Promise<LinhaBruta[]>;
   /** O dia (Belém, `YYYY-MM-DD`) da conversa mais antiga das caixas que contam; `null` = a conta não tem conversa. Pela função `relatorio_leads_inicio`. */
@@ -79,6 +85,15 @@ export function leitorDoCrmDoAmbiente(e: NodeJS.ProcessEnv = process.env): Leito
       const linhas = await cliente.$queryRaw<Array<{ dia: Date; modelo: string | null; idioma: string | null; status: number | null; saiu: boolean | null; n: bigint | number }>>`
         SELECT dia, modelo, idioma, status, saiu, n FROM metricas_modelos_dia(${conta}::integer, ${desde}::timestamp, ${ate}::timestamp)`;
       return linhas.filter((l) => !!l.modelo && l.status !== null).map((l) => ({ dia: l.dia.toISOString().slice(0, 10), modelo: String(l.modelo), idioma: l.idioma ?? '', status: Number(l.status), saiu: l.saiu !== false, n: Number(l.n) }));
+    },
+    async modelosDoContato(conta, contato, corteCurto, corteLongo) {
+      // `created_at` do Chatwoot é UTC sem fuso: os cortes vão como instante (ISO com «Z») e viram UTC sem fuso AQUI, e não pelo fuso da sessão do usuário de leitura (um `::timestamp` direto deslocaria a borda)
+      const linhas = await cliente.$queryRaw<Array<{ em_curto: number | bigint | null; em_longo: number | bigint | null }>>`
+        SELECT em_curto, em_longo FROM modelos_do_contato(${conta}::integer, ${contato}::integer, (${corteCurto.toISOString()}::timestamptz AT TIME ZONE 'UTC'), (${corteLongo.toISOString()}::timestamptz AT TIME ZONE 'UTC'))`;
+      const emCurto = Number(linhas[0]?.em_curto);
+      const emLongo = Number(linhas[0]?.em_longo);
+      if (linhas.length !== 1 || !Number.isInteger(emCurto) || !Number.isInteger(emLongo) || emCurto < 0 || emLongo < emCurto) throw new Error('modelos_do_contato devolveu uma resposta que não confere');
+      return { emCurto, emLongo };
     },
     async leadsDaConta(conta, de, ate) {
       const linhas = await cliente.$queryRaw<

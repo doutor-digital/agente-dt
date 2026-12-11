@@ -106,13 +106,15 @@ jobs:
           DATABASE_URL: postgresql://postgres:teste@127.0.0.1:5432/postgres
           JOAOOF_TESTE_PG: "1"
           # a tela «Relatórios»: as funções de leitura (fuso nas bordas do dia, canais, conta, novo×retorno) contra Postgres de verdade; o teste cria e apaga o próprio banco
+          # «Sofia escolhe o modelo» (#731): `modelos_do_contato` conta só o modelo de verdade (tipo 1 + template_params), não a mensagem automática do Chatwoot (tipo 3)
           RELATORIO_TESTE_PG: "1"
         run: |
           # `migrate deploy`, não `db push`: estes testes leem as unidades que a MIGRATION semeia (joaoof_base). Efeito colateral útil:
           # prova que as migrations aplicam num banco vazio. Elas NÃO reconstroem o schema inteiro (faltam 4 tabelas e 2 colunas, medido
           # em 02/12/2026 com `prisma migrate diff`) — por isso os demais testes com banco criam o próprio com `db push`.
           pnpm exec prisma migrate deploy
-          pnpm exec tsx --test src/joaoof/repo-prisma.pg.test.ts src/joaoof/entrada.pg.test.ts src/lib/relatorio-leads.pg.test.ts
+          # um arquivo de cada vez (`--test-concurrency=1`): os dois `.pg.test.ts` da leitura do CRM criam e apagam o MESMO papel `agente_metricas_leitura` (papel é do cluster inteiro)
+          pnpm exec tsx --test --test-concurrency=1 src/joaoof/repo-prisma.pg.test.ts src/joaoof/entrada.pg.test.ts src/lib/relatorio-leads.pg.test.ts src/lib/modelos-do-contato.pg.test.ts
 
       - name: Simulador da clínica de ponta a ponta (grafo real, banco descartável, modelo local de roteiro)
         working-directory: backend

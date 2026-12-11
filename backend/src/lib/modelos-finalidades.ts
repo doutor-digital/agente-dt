@@ -9,10 +9,23 @@
  *    e do texto aprovado — nada foi inventado: a régua manda cada um sozinha, no momento do nome. Nunca se escreve de volta na Meta.
  */
 
+/**
+ * O uso de um modelo quando a janela de 24 h FECHOU e o paciente ficou sem resposta («Sofia escolhe o modelo», `chatwoot-sofia-modelo.ts`). Estar aqui é o que põe o modelo na lista
+ * que a IA vê: o catálogo é UM SÓ (este), e aquela automação deriva dele — modelo novo marcado aqui aparece lá, e só sai se estiver APROVADO na Meta da caixa.
+ */
+export interface UsoNaJanelaFechada {
+  /** o que a IA lê: quando este modelo serve (escrito para o caso «o paciente escreveu, ninguém respondeu e a janela fechou») */
+  serveQuando: string;
+  /** o modelo afirma algo que o paciente teria dito («você comentou que ia fazer o exame»): a IA tem de trazer a frase DELE, e o código confere que ela existe na fala */
+  exigeProva?: true;
+}
+
 export interface Finalidade {
   finalidade: string;
   quandoUsar: string;
   quandoNaoUsar: string | null;
+  /** presente = a Sofia pode escolher este modelo quando a janela de 24 h fechou */
+  janelaFechada?: UsoNaJanelaFechada;
 }
 
 const semAcento = (s: string): string => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -21,14 +34,28 @@ export const chaveDoNome = semAcento;
 
 const NAO_REPETIR = 'A régua já envia este modelo sozinha no momento certo: não use se ele já foi enviado nesta conversa, nem fora do assunto dele.';
 
-type Linha = readonly [finalidade: string, quandoUsar: string, quandoNaoUsar?: string];
-const f = ([finalidade, quandoUsar, quandoNaoUsar]: Linha): Finalidade => ({ finalidade, quandoUsar, quandoNaoUsar: quandoNaoUsar ?? NAO_REPETIR });
+type Linha = readonly [finalidade: string, quandoUsar: string, quandoNaoUsar?: string, janelaFechada?: UsoNaJanelaFechada];
+const f = ([finalidade, quandoUsar, quandoNaoUsar, janelaFechada]: Linha): Finalidade => ({ finalidade, quandoUsar, quandoNaoUsar: quandoNaoUsar ?? NAO_REPETIR, ...(janelaFechada ? { janelaFechada } : {}) });
+const prova = (serveQuando: string): UsoNaJanelaFechada => ({ serveQuando, exigeProva: true });
 
 /** Os modelos da régua / da Meta, pelo NOME BASE (`parau_…`, sem o prefixo da unidade). */
 export const FINALIDADE_DA_REGUA: Readonly<Record<string, Finalidade>> = Object.fromEntries(
   Object.entries<Linha>({
     parau_lead_reengajamento_48h: ['Retomar o contato com quem parou de responder há cerca de 2 dias, perguntando como está a dor.', 'Lead que sumiu depois de começar a conversa, fora da janela de 24 h.'],
-    parau_lead_metodo_convite_96h: ['Explicar o método (sem cirurgia) e convidar para a consulta presencial, 4 dias depois do último contato.', 'Lead frio que ainda não marcou a consulta.'],
+    parau_lead_metodo_convite_96h: [
+      'Explicar o método (sem cirurgia) e convidar para a consulta presencial, 4 dias depois do último contato.',
+      'Lead frio que ainda não marcou a consulta.',
+      undefined,
+      { serveQuando: 'o paciente pediu informação sobre o tratamento, o método ou a consulta e ainda não marcou: explica o método e convida para a consulta presencial.' },
+    ],
+    // O modelo da Sofia (10/12/2026): criado na WABA do 0153 (id 1881893229830827), PENDENTE de aprovação na Meta; a Sofia só o escolhe depois que a caixa o listar como APROVADO.
+    // Não é da régua: nenhuma regra o manda sozinha.
+    parau_lead_sem_resposta_desculpa: [
+      'Pedir desculpa a quem mandou mensagem e ficou sem resposta, e perguntar se ainda pode ajudar.',
+      'A última mensagem é do paciente e a janela de 24 h fechou sem resposta da clínica.',
+      'A clínica já respondeu a última mensagem do paciente; o paciente pediu para parar; há consulta marcada.',
+      { serveQuando: 'caso geral, quando nada mais específico couber: o paciente escreveu e ficou sem resposta; o modelo pede desculpa pela demora e pergunta se ainda pode ajudar.' },
+    ],
     parau_lead_encerramento_120h: ['Avisar que o atendimento será encerrado por falta de retorno e deixar a porta aberta.', 'Último passo da escada de lead sem resposta (5 dias).'],
     parau_consulta_prepagamento: ['Pedir o pagamento antecipado para reservar a consulta pré-agendada.', 'Consulta pré-agendada em unidade com pagamento antecipado, antes da data.'],
     parau_consulta_prepagamento_pendente: ['Avisar que o horário segue reservado mas o pagamento não foi identificado.', 'Consulta pré-agendada com pagamento antecipado não identificado.'],
@@ -45,10 +72,10 @@ export const FINALIDADE_DA_REGUA: Readonly<Record<string, Finalidade>> = Object.
     parau_decisao_retomada_4d: ['Retomar com quem fez a consulta e ainda não iniciou o tratamento (dúvida no plano, agendar retorno).', '4 dias depois da consulta, sem decisão do paciente.'],
     parau_decisao_encerramento_7d: ['Avisar que o acompanhamento será encerrado por falta de retorno sobre o plano.', '7 dias depois da consulta, sem decisão do paciente.'],
     parau_decisao_reengajamento_30d: ['Retomar, cerca de um mês depois, perguntando como está a dor.', '30 dias depois da consulta, sem decisão do paciente.'],
-    parau_espera_exames: ['Perguntar se o paciente já fez o exame que disse que faria antes de marcar.', 'Paciente em espera por exame.'],
-    parau_espera_viagem: ['Perguntar se o paciente já voltou da viagem para marcar a consulta.', 'Paciente em espera por viagem.'],
-    parau_espera_decisao: ['Perguntar, sem insistir, se ficou dúvida para o paciente que ia pensar.', 'Paciente em espera para decidir.'],
-    parau_espera_financeiro: ['Perguntar se a situação financeira melhorou para ver um horário.', 'Paciente em espera por motivo financeiro.'],
+    parau_espera_exames: ['Perguntar se o paciente já fez o exame que disse que faria antes de marcar.', 'Paciente em espera por exame.', undefined, prova('o paciente disse que ia fazer um exame antes de marcar a consulta.')],
+    parau_espera_viagem: ['Perguntar se o paciente já voltou da viagem para marcar a consulta.', 'Paciente em espera por viagem.', undefined, prova('o paciente disse que estava viajando e que falariam depois.')],
+    parau_espera_decisao: ['Perguntar, sem insistir, se ficou dúvida para o paciente que ia pensar.', 'Paciente em espera para decidir.', undefined, prova('o paciente disse que ia pensar com calma sobre a consulta.')],
+    parau_espera_financeiro: ['Perguntar se a situação financeira melhorou para ver um horário.', 'Paciente em espera por motivo financeiro.', undefined, prova('o paciente disse que o mês estava apertado e que veriam depois.')],
     parau_espera_retomada2: ['Segunda e última passada para quem está em espera.', 'Paciente em espera que já recebeu uma retomada.'],
     parau_sdr_confirmacao_retorno: ['Confirmar a presença no retorno agendado.', 'Retorno agendado, atendente comercial.'],
     parau_sdr_retomada_pos_ligacao: ['Avisar que a atendente tentou ligar e perguntar se pode continuar por mensagem.', 'Depois de uma ligação não atendida.'],
