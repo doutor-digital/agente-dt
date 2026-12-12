@@ -8,7 +8,8 @@
  *  - «Lembrar meu e-mail neste computador»: o localStorage guarda SÓ o e-mail, e só com a caixinha marcada. A SENHA NUNCA é lida nem guardada;
  *  - «Problema para entrar? Fale com o suporte» → o WhatsApp comercial da Doutor Digital, com o texto pronto;
  *  - uma IA (robozinho nas cores do logo, SEM nome) espia por cima do cartão e fala num balão: os olhos seguem o e-mail, tapa os olhos na senha,
- *    espia se a senha ficar à mostra, comenta o «Esqueci» e o suporte, comemora o envio e fica triste se a tela de login continuar 3,5 s depois do envio.
+ *    espia se a senha ficar à mostra, comenta o «Esqueci» e o suporte, comemora o envio e fica triste SÓ quando o Chatwoot marca o erro no cartão
+ *    (classe `animate-wiggle`, ligada por `loginApi.hasErrored`): login certo em internet lenta não vira «senha errada».
  *
  * O Chatwoot é uma SPA: depois do login a rota vira `/app/accounts/…` SEM recarregar a página. Por isso o bloco tem um vigia permanente e BARATO
  * (um MutationObserver que só compara o endereço) e, ao sair de `/app/login`, DESMONTA tudo: o atributo `data-dd-login` do <html>, o <style>, o <link>
@@ -19,6 +20,8 @@
  *  - não troca nem move nó que o Vue controla: só CSS, nós NOVOS e o texto do link (no próprio nó de texto, que o Vue continua dono);
  *  - os ouvintes só LÊEM (e-mail, nome e tipo dos campos); a senha nunca tem o `.value` lido;
  *  - respeita `prefers-reduced-motion`; no celular (≤ 760 px ou retrato) o cartão fica no meio, sem palco.
+ *  - o cartão é SEMPRE claro (`background:#fff!important`, `color-scheme:light`): com o sistema no tema escuro o Chatwoot põe `dark` no <html> e o
+ *    cartão ficava escuro com o nosso texto escuro em cima (ilegível; sênior, PR #770).
  *
  * Fonte: «Baloo 2» e «Hind» vêm do Google Fonts SÓ nesta tela (se não carregar, entram as fontes do sistema).
  * Chave: `CHATWOOT_TELA_LOGIN=0` tira o bloco do `menu.js` (vale em até 5 min, o cache do navegador). Padrão: ligado (vale para todas as clínicas: o login é um só).
@@ -63,7 +66,7 @@ ${L} .dd-faixa{position:fixed;left:0;right:0;bottom:0;height:calc(min(71.25vw,10
 @keyframes dd-sobe{from{opacity:0;transform:translateY(calc(var(--u)*6))}to{opacity:1;transform:none}}
 @keyframes dd-faixa{from{transform:translateY(100%)}to{transform:none}}
 @keyframes dd-cartao{from{opacity:0;transform:translateY(calc(var(--u)*14))}to{opacity:1;transform:none}}
-${L} main > section.bg-white{position:absolute!important;z-index:1;left:16%!important;top:16.7%!important;width:35.9%!important;min-height:59.3%;margin:0!important;max-width:none!important;border-radius:calc(var(--u)*4)!important;box-shadow:0 calc(var(--u)*2) calc(var(--u)*14) rgba(16,42,84,.16)!important;padding:calc(var(--u)*44) calc(var(--u)*24) calc(var(--u)*18)!important;display:flex!important;flex-direction:column;justify-content:center;overflow:visible!important;animation:dd-cartao .8s cubic-bezier(.2,.8,.2,1) .25s both;border:0!important;outline:none!important}
+${L} main > section.bg-white{position:absolute!important;z-index:1;left:16%!important;top:16.7%!important;width:35.9%!important;min-height:59.3%;margin:0!important;max-width:none!important;border-radius:calc(var(--u)*4)!important;box-shadow:0 calc(var(--u)*2) calc(var(--u)*14) rgba(16,42,84,.16)!important;padding:calc(var(--u)*44) calc(var(--u)*24) calc(var(--u)*18)!important;display:flex!important;flex-direction:column;justify-content:center;overflow:visible!important;animation:dd-cartao .8s cubic-bezier(.2,.8,.2,1) .25s both;border:0!important;outline:none!important;background:#fff!important;color:#333!important;color-scheme:light}
 ${L} main > section.bg-white > div{padding:0!important}
 ${L} .dd-login-cabeca{text-align:center}
 ${L} .dd-ia{position:absolute;left:50%;top:0;width:max(104px,calc(var(--u)*70));transform:translate(-50%,-60%);z-index:3;pointer-events:none}
@@ -272,16 +275,18 @@ const TELA_LOGIN_JS = String.raw`(function(){
       else if (caixa && !caixa.checked) { localStorage.removeItem(CHAVE); localStorage.setItem(CHAVE_OFF, '1'); }
     } catch (e) {}
     tapar(false); olhar(0, -2); humor('feliz'); falar('entrando');
-    // a detecção de erro é por TEMPO + o estado da tela: 3,5 s depois do envio, se o login segue aí (mesma rota, os dois campos, e o botão «Entrar» livre
-    // de novo = o servidor já respondeu), a IA fica triste. Botão ainda travado = o servidor demora: espera mais (até ~12 s). O desmonte cancela tudo.
+    // a detecção de erro lê o SINAL do próprio Chatwoot: o cartão ganha «animate-wiggle» só quando «loginApi.hasErrored» liga (senha errada, conta
+    // travada). Tempo NÃO decide: no login CERTO o Chatwoot manda a página para o painel e libera o botão, mas a rota segue em /app/login até o painel
+    // carregar; com internet lenta, «3,5 s e ainda no login» acusava senha errada num login que deu certo (sênior, PR #770). Confere a cada 0,6 s por
+    // até ~12 s; sem o sinal, não diz nada. O desmonte cancela tudo.
     clearTimeout(estado.esperaErro);
-    estado.esperaErro = em(3500, function(){ conferirErro(0); });
+    estado.esperaErro = em(600, function(){ conferirErro(0); });
   }
   function conferirErro(tentativa){
-    var form = naLogin() && document.querySelector('main form'), c = form && campos(form), botao = form && filho(form, 'BUTTON');
+    var form = naLogin() && document.querySelector('main form'), c = form && campos(form), cartao = form && form.closest && form.closest('section.bg-white');
     if (!form || !c.email || !c.senha) return; // a tela mudou (outro passo, outra rota): não é senha errada
-    if (botao && botao.disabled && tentativa < 6) { estado.esperaErro = em(1500, function(){ conferirErro(tentativa + 1); }); return; }
-    humor('triste'); falar('erro');
+    if (cartao && cartao.classList && cartao.classList.contains('animate-wiggle')) { humor('triste'); falar('erro'); return; }
+    if (tentativa < 20) estado.esperaErro = em(600, function(){ conferirErro(tentativa + 1); });
   }
 
   // ---------- montar / desmontar ----------
