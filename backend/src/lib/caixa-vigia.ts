@@ -36,7 +36,7 @@ import { varrerEnvioParado } from './caixa-vigia-envio.js';
 export const ID_VIGIA = 'chatwoot-vigia';
 export const REGRA_VIGIA = 'vigia-caixa';
 
-const HORA_MS = 3_600_000;
+export const HORA_MS = 3_600_000;
 /** Quantas semanas de histórico: cada dia da semana é comparado com o MESMO dia da semana (sábado com sábados), nunca com a média dos dias úteis. */
 export const HISTORICO_SEMANAS = 6;
 /** Menos semanas comparáveis que isto (mesmo dia da semana, comercial, com dado): a média não vale e o silêncio não avisa. */
@@ -213,6 +213,8 @@ export interface NumeroDoKapso {
   id: string;
   status: string | null;
   recebimentoLigado: boolean | null;
+  /** o número como o Kapso mostra (`display_phone_number`); só para a tela «Números» */
+  telefone?: string | null;
 }
 
 export interface PortaDoKapso {
@@ -253,7 +255,7 @@ export function kapsoReal(chave: string, buscar: typeof fetch = fetch): PortaDoK
         const j = await ler('/whatsapp/phone_numbers?per_page=100');
         for (const p of Array.isArray(j?.data) ? j.data : []) {
           const id = String(p?.phone_number_id ?? p?.id ?? ''); // o id da Meta (o mesmo que a unidade guarda); na lista do Kapso `id` e `phone_number_id` são iguais (conferido)
-          if (id) m.set(id, { id, status: typeof p.status === 'string' ? p.status : null, recebimentoLigado: typeof p.inbound_processing_enabled === 'boolean' ? p.inbound_processing_enabled : null });
+          if (id) m.set(id, { id, status: typeof p.status === 'string' ? p.status : null, recebimentoLigado: typeof p.inbound_processing_enabled === 'boolean' ? p.inbound_processing_enabled : null, telefone: typeof p.display_phone_number === 'string' ? p.display_phone_number : null });
         }
       } catch (err) {
         logger.warn({ err: mascara(err) }, `${ID_VIGIA}: não consegui listar os números do Kapso`);
