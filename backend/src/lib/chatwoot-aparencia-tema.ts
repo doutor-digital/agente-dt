@@ -24,6 +24,12 @@ ${D}{--wa-in:#202c33;--wa-out:#005c4b;--wa-txt:#e9edef;--wa-sub:#8696a0;--wa-cin
 ${D} body,${D} #app,${D} .conversations-list-wrap,${D} .conversations-list,${D} .conversation-details-wrap,${D} section > div.max-w-sm.fixed,${D} section > div.max-w-sm.fixed .list-group,${D} [data-wap-nav]{background:#111b21!important;color:#e9edef!important}
 ${D} aside:has(~ main),${D} [data-wap-canais]{background:#202c33!important;border-color:#222d34!important}
 ${D} [data-wap-canais] *{color:#aebac1!important}
+/* Contatos/Relatórios no trilho fechado (o desenho dos canais, chatwoot-aparencia-wa.ts): ícone e nome claros; o ativo, a pílula cinza-escura */
+${D}:not([data-dd-wa-menu]) aside[data-wap-fechado] nav>ul>li:not([data-wap-canais])>a[data-dd-wa-nome]>div:first-child{color:#aebac1!important}
+${D}:not([data-dd-wa-menu]) aside[data-wap-fechado] nav>ul>li:not([data-wap-canais])>a[data-dd-wa-nome]::after{color:#8696a0}
+${D}:not([data-dd-wa-menu]) aside[data-wap-fechado] nav>ul>li:not([data-wap-canais])>a[data-dd-wa-nome]:hover>div:first-child{background:rgba(233,237,239,.08)}
+${D}:not([data-dd-wa-menu]) aside[data-wap-fechado] nav>ul>li:not([data-wap-canais])>a[data-dd-wa-nome]:is(.font-medium,[aria-current],.router-link-active)>div:first-child{background:#2a3942!important;color:#e9edef!important}
+${D}:not([data-dd-wa-menu]) aside[data-wap-fechado] nav>ul>li:not([data-wap-canais])>a[data-dd-wa-nome]:is(.font-medium,[aria-current],.router-link-active)::after{color:#e9edef}
 ${D} .conversations-list-wrap > div,${D} .conversations-list-wrap h1{background:#111b21!important;border-color:#222d34!important}
 ${D} .conversations-list-wrap h1{color:#e9edef!important}
 ${D} ${LIN}{background-color:transparent!important;border-color:#222d34!important}
