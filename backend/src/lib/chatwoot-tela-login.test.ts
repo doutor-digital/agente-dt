@@ -404,11 +404,12 @@ test('TELA LOGIN a IA: olhos seguem o e-mail, tapa os olhos na senha, espia com 
   p.senha.attrs.type = 'password'; teclar(m, p.email, 'focusin'); assert.equal(ia.classList.contains('tapa'), false, 'volta ao e-mail: abre os olhos');
 });
 
-test('TELA LOGIN a IA comemora no envio e fica triste só se a tela de login continuar 3,5 s depois; sai da tela = não fica triste', () => {
+test('TELA LOGIN a IA comemora no envio e fica triste SÓ com o sinal de erro do Chatwoot (`animate-wiggle` no cartão); sai da tela = não fica triste', () => {
   const m = montado(); const p = m.pag!; const ia = m.doc.querySelector('.dd-ia')!;
   teclar(m, p.form, 'submit'); assert.equal(ia.classList.contains('feliz'), true, 'comemora'); m.avancar(1000); assert.equal(falaDaIA(m), 'Entrando… ✨');
-  m.avancar(2400); assert.equal(ia.classList.contains('triste'), false, 'antes de 3,5 s ainda não');
-  m.avancar(200); assert.equal(ia.classList.contains('triste'), true, '3,5 s depois ainda no login: triste'); m.avancar(1000); assert.match(falaDaIA(m), /não bateram/);
+  m.avancar(5000); assert.equal(ia.classList.contains('triste'), false, 'sem o sinal de erro, o tempo sozinho não acusa senha errada');
+  p.cartao.classList.add('animate-wiggle'); // o Chatwoot respondeu 401: loginApi.hasErrored liga a classe no cartão
+  m.avancar(700); assert.equal(ia.classList.contains('triste'), true, 'com o sinal: triste'); m.avancar(1000); assert.match(falaDaIA(m), /não bateram/);
   const m2 = montado(); teclar(m2, m2.pag!.form, 'submit'); m2.avancar(3000); m2.irPara('/app/accounts/1/dashboard'); m2.avancar(5000);
   assert.equal(m2.doc.querySelector('.dd-ia'), null, 'entrou: a IA nem existe mais');
 });
@@ -453,18 +454,28 @@ test('TELA LOGIN se o bloco falhar no meio (o Chatwoot mudou a tela), desmonta T
   assert.equal(m.doc.documentElement.hasAttribute('data-dd-login'), false, 'não volta a montar (nada de piscar a cada mudança)');
 });
 
-test('TELA LOGIN o erro é lido pelo estado da tela: botão «Entrar» ainda travado = servidor demorando (espera); outro passo do login (sem os dois campos) não é senha errada', () => {
+test('TELA LOGIN login CERTO em internet lenta (botão liberado, rota ainda em /app/login enquanto o painel carrega) NÃO vira «senha errada»; outro passo do login também não', () => {
+  // sênior, PR #770: no login certo o Chatwoot faz `window.location = …` e chama showAlertMessage(SUCCESS), que libera o botão; a rota segue em /app/login
   const m = montado(); const p = m.pag!; const ia = m.doc.querySelector('.dd-ia')!;
-  p.enviar.disabled = true; teclar(m, p.form, 'submit');
-  m.avancar(3600); assert.equal(ia.classList.contains('triste'), false, 'o servidor ainda não respondeu: não fica triste');
-  m.avancar(4000); assert.equal(ia.classList.contains('triste'), false, 'segue esperando');
-  p.enviar.disabled = false; m.avancar(1600);
-  assert.equal(ia.classList.contains('triste'), true, 'o botão liberou e a tela de login segue: aí sim'); m.avancar(1000); assert.match(falaDaIA(m), /não bateram/);
-  const lento = montado(); lento.pag!.enviar.disabled = true; teclar(lento, lento.pag!.form, 'submit'); lento.avancar(60000);
-  assert.equal(lento.doc.querySelector('.dd-ia')!.classList.contains('triste'), true, 'travado para sempre: depois de ~12 s desiste de esperar');
+  p.enviar.disabled = true; teclar(m, p.form, 'submit'); m.avancar(2000);
+  p.enviar.disabled = false; m.avancar(60000); // sucesso: botão livre, sem `animate-wiggle`, a página ainda não trocou
+  assert.equal(ia.classList.contains('triste'), false, 'sem o sinal de erro do Chatwoot, nunca acusa senha errada');
+  assert.doesNotMatch(falaDaIA(m), /não bateram/);
+  const tarde = montado(); teclar(tarde, tarde.pag!.form, 'submit'); tarde.avancar(9000);
+  tarde.pag!.cartao.classList.add('animate-wiggle'); tarde.avancar(700); // erro que chega devagar (servidor lento): ainda dentro dos ~12 s
+  assert.equal(tarde.doc.querySelector('.dd-ia')!.classList.contains('triste'), true, 'erro lento ainda é lido');
   const mfa = montado(); teclar(mfa, mfa.pag!.form, 'submit');
   const emailDoForm = mfa.pag!.email; emailDoForm.parentNode!.removeChild(emailDoForm); // o login pediu outro passo (código): sem o campo de e-mail
+  mfa.pag!.cartao.classList.add('animate-wiggle');
   mfa.avancar(5000); assert.equal(mfa.doc.querySelector('.dd-ia')!.classList.contains('triste'), false, 'outro passo do login não é «senha errada»');
+});
+
+test('TELA LOGIN tema escuro: o cartão é SEMPRE claro (fundo branco forçado), senão o texto escuro some no cartão escuro do Chatwoot', () => {
+  const regra = CSS_TELA_LOGIN.split('\n').find((l) => l.includes('main > section.bg-white{position:absolute!important'));
+  assert.ok(regra, 'a regra do cartão existe');
+  assert.ok(regra!.includes('background:#fff!important'), 'fundo branco com !important (o tema escuro do Chatwoot pinta o cartão)');
+  assert.ok(regra!.includes('color-scheme:light'), 'controles nativos (caixinha, autofill) no tema claro');
+  for (const l of CSS_TELA_LOGIN.split('\n')) if (l.includes('main > section.bg-white{')) assert.doesNotMatch(l, /background:(?!#fff!important)/, `nenhuma outra regra do cartão troca o fundo: ${l.slice(0, 80)}`);
 });
 
 test('TELA LOGIN só guarda e-mail de verdade (a@b, sem ponto, não); o robô pisca num laço só mesmo que o Vue refaça o cartão', () => {
