@@ -305,6 +305,11 @@ export function contaDaUnidade(slug: string): number | null | undefined {
 }
 
 /** A unidade dona da caixa (qualquer tipo, inclusive histórico), ou `undefined`. */
+/** A caixa fala com paciente de alguma unidade (cloud/evolution), COM ou sem lista de automações? Devolve o slug. (CAIXAS_REGUA só tem as caixas SEM lista: a de anúncios fica de fora dela.) */
+export function unidadeDaCaixaDePaciente(caixa: number): string | undefined {
+  return caixasTodas[caixa];
+}
+
 export function unidadeDaCaixa(caixa: number): string | undefined {
   return donoDaCaixa[caixa];
 }
