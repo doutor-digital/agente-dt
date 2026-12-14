@@ -602,6 +602,43 @@ test('trava do horário: DESLIGADA o laço não recebe o gancho (o resultado é 
   assert.equal('travaDaResposta' in fora.vistas[0], false, 'sem agenda conectada: sem gancho');
 });
 
+test('IA barata na frente no CRM: DESLIGADA a opção nem chega ao laço; ligada em Parauapebas chega (e o passo vai ao rastro); a continuação do «um cérebro», o modo seco e outra unidade nunca recebem', async () => {
+  const pedido = (extra: { unit?: Unit; continuacao?: string } = {}) => ({ unit: unidade(), falas: [{ role: 'user' as const, content: 'quero marcar' }], conversa: CONVERSA, modo: 'ligado' as const, lida: lida(), chat: chatFalso().chat, ...extra });
+  const captura = () => {
+    const vistas: Array<Record<string, unknown>> = [];
+    const rodarTeste = (async (_u: Unit, _f: unknown, opts: Record<string, unknown>) => {
+      vistas.push(opts);
+      return { ok: true as const, reply: 'Oi! Me conta o que você sente?', actions: [], timeline: [], meta: { base: 'vivo' as const, model: 'x', iterations: 1, totalLatencyMs: 1, tokens: null, costUsd: null } };
+    }) as never;
+    return { vistas, rodarTeste };
+  };
+  const antes = process.env.IA_BARATA_NA_FRENTE_SLUGS;
+  try {
+    delete process.env.IA_BARATA_NA_FRENTE_SLUGS;
+    const desligada = captura();
+    await rodarSofiaDoChatwoot(pedido(), { rodarTeste: desligada.rodarTeste });
+    assert.equal('registrarDaFrente' in desligada.vistas[0], false, 'chave desligada: o laço é o de sempre');
+    process.env.IA_BARATA_NA_FRENTE_SLUGS = '*';
+    const ligada = captura();
+    await rodarSofiaDoChatwoot(pedido(), { rodarTeste: ligada.rodarTeste });
+    assert.equal(typeof ligada.vistas[0].registrarDaFrente, 'function', 'ligada em Parauapebas: o laço recebe o registro dos passos');
+    const cont = captura();
+    await rodarSofiaDoChatwoot(pedido({ continuacao: 'lembre a consulta' }), { rodarTeste: cont.rodarTeste });
+    assert.equal('registrarDaFrente' in cont.vistas[0], false, 'a continuação do portão não usa a frente');
+    const seco = captura();
+    await rodarSofiaDoChatwoot({ ...pedido(), modo: 'seco' as const }, { rodarTeste: seco.rodarTeste });
+    assert.equal('registrarDaFrente' in seco.vistas[0], false, 'modo de observação (seco): a frente não roda — pagaria a Haiku por resposta que ninguém lê');
+    const outra = captura();
+    await rodarSofiaDoChatwoot(pedido({ unit: unidade({ slug: 'doutor-hernia-araguaina' }) }), { rodarTeste: outra.rodarTeste });
+    assert.equal('registrarDaFrente' in outra.vistas[0], false, 'Araguaína segue só no Kommo, mesmo com «*»');
+    // o registro nunca derruba a rodada
+    await assert.doesNotReject((ligada.vistas[0].registrarDaFrente as (p: unknown) => Promise<unknown>)({ kind: 'THINKING', title: '🪶 IA da frente (claude-haiku-5-5) respondeu', payload: { respondeu: true, ferramentas: [] }, latencyMs: 5 }));
+  } finally {
+    if (antes === undefined) delete process.env.IA_BARATA_NA_FRENTE_SLUGS;
+    else process.env.IA_BARATA_NA_FRENTE_SLUGS = antes;
+  }
+});
+
 test('trava do horário: a fiação entrega as falas, a última saída da clínica e o relógio à trava (o gancho decide como a trava decide)', async () => {
   const AGORA = new Date('2026-12-09T13:00:00Z'); // 10:00 em Belém
   const OFERTA = 'Tenho quinta-feira, 10/12, às 8h ou às 15h. Qual fica melhor?';

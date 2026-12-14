@@ -75,10 +75,10 @@ test('chave: ligada em Araguaína pela variável; qualquer outra unidade é SEMP
   }
 });
 
-test('chave: está no catálogo da tela, só para Araguaína, sem «só no papel» e nascendo desligada', () => {
+test('chave: está no catálogo da tela (Araguaína no Kommo, Parauapebas no CRM; a trava de verdade é a do código, por caminho), sem «só no papel» e nascendo desligada', () => {
   const a = AUTOMACOES.find((x) => x.id === ID_IA_BARATA_NA_FRENTE);
   assert.ok(a);
-  assert.deepEqual(a.soNasUnidades, [ARAGUAINA]);
+  assert.deepEqual(a.soNasUnidades, [ARAGUAINA, 'doutor-hernia-parauapebas']);
   assert.equal(a.temSeco, false);
   assert.equal(a.quandoVazio, 'desligado');
   assert.equal(a.chave, 'IA_BARATA_NA_FRENTE_SLUGS');

@@ -15,11 +15,13 @@ import { leadFieldRuleDescription, leadFieldRuleSchema } from '../agent/tools.js
 import { listEnabledLeadFieldRules } from '../services/lead-field-rules.service.js';
 import type { LeadFieldRule, Unit } from '@prisma/client';
 import {
+  PRAZO_TOTAL_DO_MODELO_MS,
   calculateCost,
   createChatModel,
   invokeChatModel,
   resolveOpenAIApiKey,
 } from '../services/openai.service.js';
+import { MODELO_DA_FRENTE, criarInvocadorDoCrm, frenteLigadaNoCrm, montarFrenteDoCrm, type PassoDaFrente } from '../agent/ia-barata-na-frente.js';
 import { logger } from '../lib/logger.js';
 import { fusoDaUnidade } from '../lib/fuso.js';
 import { rodarLacoDoModelo } from '../agent/laco-do-modelo.js';
@@ -404,6 +406,12 @@ export async function rodarTesteDaSofia(
     contextoDoPrompt?: { userMessage?: string; isFirstTurn?: boolean };
     /** Registro da montagem de contexto (só o Chatwoot, com a chave `registro-do-contexto` ligada): anota o que entrou no prompt e liga as chamadas ao modelo ao registro. */
     coletor?: ColetorDoContexto;
+    /**
+     * Chave `ia-barata-na-frente` NO CRM (agent/ia-barata-na-frente.ts): só a Sofia que responde o paciente no Chatwoot passa isto (o playground, a prévia dos aprendizados e a
+     * assistente da atendente NÃO). É o registro dos passos «🪶 respondeu» / «⬆️ passou o turno». Ausente = a frente nunca liga, qualquer que seja a chave. Presente, a frente só
+     * liga se a chave da unidade estiver ligada (e a unidade for do piloto do CRM): desligada, o laço é o de sempre.
+     */
+    registrarDaFrente?: (passo: PassoDaFrente) => Promise<unknown>;
   } = {},
 ): Promise<ResultadoDoTeste> {
   const promptDeTeste = opts.promptDeTeste;
@@ -484,6 +492,10 @@ operador revisar.`;
   const model = (
     baseModel as unknown as { bindTools: (t: unknown[]) => unknown }
   ).bindTools(tools) as unknown as Parameters<typeof invokeChatModel>[0]['model'];
+  // A frente (Haiku) só no CRM da Sofia que atende o paciente, com a chave ligada: `null` = nada muda, nem ferramenta, nem chamada, nem sinal.
+  const frenteDoCrm = opts.registrarDaFrente && frenteLigadaNoCrm(unit.slug, useAnthropic, modelName) ? montarFrenteDoCrm(unit.anthropicApiKey as string, tools) : null;
+  // o modelo de cada volta (a frente responde algumas): o custo e a linha do tempo contam pelo modelo que respondeu
+  let modeloDaVolta = modelName;
 
   // Cache de 1 h só para o prompt que se repete (o do Chatwoot). Prompt de teste e prévia com regras extras (`aprendizadosExtras` entram
   // nos aprendizados, dentro do estável) são um prefixo novo a cada chamada: a gravação de 1 h custa o dobro e ninguém a lê.
@@ -511,17 +523,30 @@ operador revisar.`;
       maxVoltas: MAX_ITERS,
       unitId: unit.id,
       travaDaResposta: opts.travaDaResposta,
-      invocar: async (historico) =>
-        (await invokeChatModel({
-          model,
-          messages: historico,
-          unitId: unit.id,
-          traceId: null,
-          // sem trace de banco no Atende: a chamada carrega o id do registro do contexto do turno (nulo = como sempre)
-          ...(opts.coletor ? { contextoRegistroId: opts.coletor.id } : {}),
-          modelName,
-          tools,
-        })) as AIMessage,
+      invocar: criarInvocadorDoCrm({
+        frente: frenteDoCrm,
+        modeloDaUnidade: model,
+        nomeDoModeloDaUnidade: modelName,
+        tools,
+        prazoDoModeloMs: PRAZO_TOTAL_DO_MODELO_MS,
+        registrar: async (passo) => {
+          modeloDaVolta = passo.payload.respondeu === true ? MODELO_DA_FRENTE : modelName;
+          return opts.registrarDaFrente?.(passo);
+        },
+        // sem provider: as chamadas deste caminho (Sonnet e Haiku) ficam rotuladas igual em llm_calls, e o aquecedor do cache (provider = 'anthropic') não as lê
+        chamar: async (a) =>
+          await invokeChatModel({
+            model: a.model,
+            messages: a.messages,
+            unitId: unit.id,
+            traceId: null,
+            // sem trace de banco no Atende: a chamada carrega o id do registro do contexto do turno (nulo = como sempre)
+            ...(opts.coletor ? { contextoRegistroId: opts.coletor.id } : {}),
+            modelName: a.modelName,
+            tools: a.tools as typeof tools,
+            ...(a.signal ? { signal: a.signal } : {}),
+          }),
+      }),
       aoVoltaDoModelo: (resposta, volta, iterMs) => {
         const ai = resposta as AIMessage & AIMessageLike;
         const usage = extractUsage(ai);
@@ -530,7 +555,7 @@ operador revisar.`;
         const gravado = detalheDoCache?.cache_creation ?? 0;
         const costUsd = usage
           ? calculateCost(
-              modelName,
+              modeloDaVolta,
               usage.prompt,
               usage.completion,
               detalheDoCache?.cache_read ?? 0,
@@ -548,7 +573,7 @@ operador revisar.`;
           kind: 'thinking',
           ts: Date.now(),
           durationMs: iterMs,
-          model: modelName,
+          model: modeloDaVolta,
           iteration: volta + 1,
           tokens: usage ?? undefined,
           costUsd,

@@ -20,17 +20,26 @@
  * ao modelo que os gerou — por isso, NAS UNIDADES DO PILOTO e COM A CHAVE LIGADA OU DESLIGADA (o histórico fica depois de desligar), tudo que
  * vai ao modelo da unidade passa antes por `semRaciocinioParaPlanoB`. A frente só liga se o modelo da unidade NÃO pensa (`modeloNaoPensa`): um
  * modelo que pensa tem os próprios blocos, que não podem sair.
+ *
+ * NO CRM (Atende/Chatwoot, 12/12/2026, João: «jogar a IA barata também em Parauapebas no CRM novo»): a MESMA frente, a MESMA chave, no laço do
+ * `rodarTesteDaSofia` (controllers/playground.controller.ts). Lista própria de unidades (`UNIDADES_DO_PILOTO_IA_BARATA_NO_CRM`): a chave de
+ * Parauapebas liga SÓ o CRM e a de Araguaína segue SÓ no Kommo (o piloto de Araguaína mede até 18/12 e nada do caminho dele mudou). No CRM as
+ * ferramentas agem de verdade (agenda, Pix, cadastro): a decisão da frente vem ANTES de o laço executar qualquer ferramenta, então a chamada
+ * da frente que não vale nunca roda.
  */
 import { ChatAnthropic } from '@langchain/anthropic';
 import { DynamicStructuredTool } from '@langchain/core/tools';
 import { SystemMessage, type AIMessage, type BaseMessage } from '@langchain/core/messages';
 import { z } from 'zod';
 import { estadoDaAutomacao, type Estado } from '../lib/automacoes-estado.js';
-import { configurarRaciocinioAnthropic } from '../services/openai.service.js';
+import { LLM_TIMEOUT_MS, configurarRaciocinioAnthropic, type invokeChatModel } from '../services/openai.service.js';
+import { withTimeout } from './llm-policy.js';
 import { semRaciocinioParaPlanoB } from './raciocinio-plano-b.js';
 
 export const ID_IA_BARATA_NA_FRENTE = 'ia-barata-na-frente';
 export const UNIDADES_DO_PILOTO_IA_BARATA: readonly string[] = ['doutor-hernia-araguaina'];
+/** As unidades em que a frente atende no CRM (Chatwoot). Lista FECHADA e separada da do Kommo: a mesma chave `ia-barata-na-frente` liga cada caminho só na sua lista. */
+export const UNIDADES_DO_PILOTO_IA_BARATA_NO_CRM: readonly string[] = ['doutor-hernia-parauapebas'];
 export const MODELO_DA_FRENTE = 'claude-haiku-5-5';
 /** O raciocínio do replay (EFFORT=medium). Sem raciocínio o Haiku caiu de 58% para 54% de acerto e de 53% para 29% de registro no CRM. */
 export const ESFORCO_DA_FRENTE = 'medium' as const;
@@ -59,6 +68,27 @@ export const PODE_SOZINHA: ReadonlySet<string> = new Set([
   'atribuir_responsavel',
   'consultar_modelos',
 ]);
+
+/**
+ * A lista do CRM (Chatwoot): a de cima MAIS `registrar_qualificacao`. É REGISTRO, como `registrar_campo`: grava Quente/Morno/Frio num atributo da conversa
+ * (valor que a conta aceita, senão a própria ferramenta recusa), não mexe em agenda, em dinheiro nem em quem atende. Fica numa lista à parte de propósito:
+ * `PODE_SOZINHA` é a do Kommo e não muda enquanto o piloto de Araguaína mede. Daqui seguem FORA (sobem ao modelo da unidade): `consultar_horarios`,
+ * `agendar_consulta`, `remarcar_consulta`, `cancelar_consulta`, `buscar_paciente`, `cadastrar_paciente`, `gerar_sinal_pix` e `pausar_ia`.
+ */
+export const PODE_SOZINHA_NO_CRM: ReadonlySet<string> = new Set([...PODE_SOZINHA, 'registrar_qualificacao']);
+
+/**
+ * Argumentos que a frente PODE usar nas ferramentas da lista do CRM: ferramenta da lista com argumento fora disto SOBE. Só `mover_etapa`: no CRM ela aceita «Perdido» (em
+ * Parauapebas isso dispara os 3 modelos pagos da régua de resgate; no Kommo a Haiku nunca marcou perdido: lá o `mover_etapa` recusa o status e manda usar `fechar_lead`, que está
+ * fora da lista) e «Frio» (tira a conversa do funil sem o modelo da unidade: a agenda deixa de sincronizá-la, sem «Agendado» nem lembretes de véspera/dia/preparo, sai da retomada e
+ * da reativação e o gestor a conta como encerrada — tudo sem erro no log). A frente só move para «Sofia qualifica». Lista de PERMITIDAS, comparação EXATA (o `mover_etapa` do CRM é um `z.enum`, sem normalização: «perdido», «PERDIDO», «Perdido » nem passam nele): o que não é
+ * exatamente uma etapa segura sobe. O teste confere esta lista contra `ETAPAS_DA_SOFIA` (uma etapa nova do CRM sobe até alguém decidir).
+ */
+export const ETAPAS_QUE_A_FRENTE_PODE_MOVER_NO_CRM: ReadonlySet<string> = new Set(['Sofia qualifica']);
+export type ArgumentosPermitidos = Readonly<Record<string, (args: Record<string, unknown> | undefined) => boolean>>;
+export const ARGUMENTOS_PERMITIDOS_NO_CRM: ArgumentosPermitidos = {
+  mover_etapa: (args) => typeof args?.etapa === 'string' && ETAPAS_QUE_A_FRENTE_PODE_MOVER_NO_CRM.has(args.etapa),
+};
 
 /** O modelo da unidade roda sem raciocínio (claude-sonnet-5, haiku-4-5…): nenhum bloco `thinking` do histórico é dele, todos podem sair. */
 export function modeloNaoPensa(modelo: string): boolean {
@@ -90,6 +120,20 @@ export function iaBarataNaFrenteEstado(slug: string, raw: string | undefined = p
   if (!UNIDADES_DO_PILOTO_IA_BARATA.includes(slug)) return 'desligado';
   // sem modo seco: qualquer coisa que não seja «ligado» é desligado
   return estadoDaAutomacao(slug, ID_IA_BARATA_NA_FRENTE, raw) === 'ligado' ? 'ligado' : 'desligado';
+}
+
+/** A chave no CRM: mesma `ia-barata-na-frente`, mas só vale nas unidades de `UNIDADES_DO_PILOTO_IA_BARATA_NO_CRM` (fora delas é SEMPRE desligada, mesmo com `*` ou linha gravada). */
+export function iaBarataNoCrmEstado(slug: string, raw: string | undefined = process.env.IA_BARATA_NA_FRENTE_SLUGS): Estado {
+  if (!UNIDADES_DO_PILOTO_IA_BARATA_NO_CRM.includes(slug)) return 'desligado';
+  return estadoDaAutomacao(slug, ID_IA_BARATA_NA_FRENTE, raw) === 'ligado' ? 'ligado' : 'desligado';
+}
+
+/**
+ * A frente atende o CRM desta unidade agora: chave ligada, unidade do piloto do CRM, Anthropic e modelo da unidade que não pensa (o raciocínio do Haiku
+ * sai antes de ir ao modelo da unidade, e um modelo que pensa tem blocos próprios que não poderiam sair).
+ */
+export function frenteLigadaNoCrm(slug: string, useAnthropic: boolean, modeloDaUnidade: string): boolean {
+  return useAnthropic && modeloNaoPensa(modeloDaUnidade) && iaBarataNoCrmEstado(slug) === 'ligado';
 }
 
 /** O texto acrescentado no FIM do prompt só da frente (o prefixo em cache fica igual). É o mesmo do replay da rodada 2. */
@@ -125,20 +169,25 @@ function textoDe(content: unknown): string {
     .join('');
 }
 
-/** Puro: a resposta da frente vale, ou o turno sobe? Sobe com qualquer ferramenta fora de `PODE_SOZINHA`, ou sem texto e sem ferramenta. */
+/** Puro: a resposta da frente vale, ou o turno sobe? Sobe com qualquer ferramenta fora da lista (`PODE_SOZINHA`; no CRM, `PODE_SOZINHA_NO_CRM`), ou sem texto e sem ferramenta. */
 export function decidirDaFrente(
   resposta: Pick<AIMessage, 'tool_calls' | 'content'> & { invalid_tool_calls?: AIMessage['invalid_tool_calls']; response_metadata?: Record<string, unknown> },
+  pode: ReadonlySet<string> = PODE_SOZINHA,
+  /** só o CRM passa: ferramenta da lista com argumento fora do permitido também sobe. Ausente (o Kommo) = como sempre. */
+  argumentosPermitidos?: ArgumentosPermitidos,
 ): DecisaoDaFrente {
   const chamadas = resposta.tool_calls ?? [];
   // o raciocínio conta dentro do max_tokens: resposta que parou no limite está cortada no meio — não vai ao paciente
   if (resposta.response_metadata?.stop_reason === 'max_tokens') return { tipo: 'sobe', ferramenta: null, motivo: 'resposta cortada no limite de tokens' };
   if (resposta.invalid_tool_calls?.length) return { tipo: 'sobe', ferramenta: resposta.invalid_tool_calls[0]?.name ?? null, motivo: 'chamada de ferramenta malformada' };
-  const fora = chamadas.find((c) => !PODE_SOZINHA.has(c.name));
+  const fora = chamadas.find((c) => !pode.has(c.name) || (argumentosPermitidos?.[c.name] ? !argumentosPermitidos[c.name]!(c.args) : false));
   if (fora) {
     const motivo =
       fora.name === NOME_DA_FERRAMENTA_PASSAR
         ? `pediu a principal${typeof fora.args?.motivo === 'string' && fora.args.motivo.trim() ? `: ${fora.args.motivo.trim().slice(0, 200)}` : ''}`
-        : `pediu ${fora.name}`;
+        : pode.has(fora.name)
+          ? `pediu ${fora.name} com argumento que a frente não pode usar`
+          : `pediu ${fora.name}`;
     return { tipo: 'sobe', ferramenta: fora.name, motivo };
   }
   const texto = textoDe(resposta.content).trim();
@@ -213,6 +262,10 @@ export async function atenderPelaFrente(args: {
   principal: (gastoMs: number) => Promise<unknown>;
   registrar: (passo: PassoDaFrente) => Promise<unknown>;
   modeloDaUnidade: string;
+  /** O que a frente pode fazer sozinha neste canal. Ausente = `PODE_SOZINHA` (o Kommo, byte a byte como antes). */
+  pode?: ReadonlySet<string>;
+  /** Só o CRM: argumentos que a frente pode usar nas ferramentas da lista. Ausente = o Kommo, byte a byte como antes. */
+  argumentosPermitidos?: ArgumentosPermitidos;
 }): Promise<unknown> {
   const { frente, modeloDaUnidade } = args;
   if (!frente || frente.subiu) return args.principal(0);
@@ -223,7 +276,7 @@ export async function atenderPelaFrente(args: {
   let decisao: DecisaoDaFrente;
   try {
     r = await args.invocarFrente(mensagensDaFrente(args.mensagens));
-    decisao = decidirDaFrente(r);
+    decisao = decidirDaFrente(r, args.pode, args.argumentosPermitidos);
   } catch (err) {
     frente.subiu = true;
     const gasto = Math.round(performance.now() - t0);
@@ -253,4 +306,97 @@ export async function atenderPelaFrente(args: {
     latencyMs: gasto,
   });
   return args.principal(gasto);
+}
+
+// ——— o CRM (Atende/Chatwoot) ———
+
+type ModeloDoLaco = Parameters<typeof invokeChatModel>[0]['model'];
+
+/** A frente no CRM: o Haiku com as MESMAS ferramentas da conversa + `chamar_especialista`. `subiu` vale para o turno inteiro (um por chamada de `rodarTesteDaSofia`). */
+export interface FrenteDoCrm extends FrenteDoTurno {
+  modelo: ModeloDoLaco;
+  tools: Array<{ name: string }>;
+}
+
+/** Monta a frente do CRM com as ferramentas já montadas da conversa (as mesmas que o modelo da unidade recebe: só assim o Haiku sabe o que existe). */
+export function montarFrenteDoCrm(apiKey: string, tools: DynamicStructuredTool[]): FrenteDoCrm {
+  const passar = ferramentaPassarTurno();
+  const base = criarModeloDaFrente(apiKey) as unknown as { bindTools: (t: unknown[]) => unknown };
+  return { modelo: base.bindTools([...tools, passar]) as ModeloDoLaco, tools: [...tools, passar], subiu: false };
+}
+
+/** Uma chamada ao modelo no CRM: quem chama põe o que é da conversa (unidade, registro do contexto) e o `invokeChatModel`. */
+export type ChamarModeloDoCrm = (a: { model: ModeloDoLaco; modelName: string; messages: BaseMessage[]; tools: Array<{ name: string }>; signal?: AbortSignal }) => Promise<unknown>;
+
+/**
+ * O passo como vai ao rastro e ao log do CRM, SEM texto livre: o `motivo` de `chamar_especialista` é escrito pelo modelo e pode ter nome, queixa ou telefone; a mensagem de erro do
+ * provedor também (ela já fica em `llm_calls.error_message`). Ficam o nome da ferramenta e a categoria. O Kommo não passa por aqui.
+ */
+export function semTextoLivre(passo: PassoDaFrente): PassoDaFrente {
+  const { erro: _erro, ...payload } = passo.payload;
+  const motivo = typeof payload.motivo === 'string' && payload.ferramenta === NOME_DA_FERRAMENTA_PASSAR ? 'pediu a principal' : payload.motivo;
+  return { ...passo, title: passo.title.replace(/(pediu a principal): .*$/s, '$1'), payload: { ...payload, ...(motivo !== undefined ? { motivo } : {}), ...(passo.kind === 'ERROR' ? { categoria: 'falhou' } : {}) } };
+}
+
+/**
+ * A volta do modelo no laço do CRM (`invocar` do `rodarLacoDoModelo`). Sem frente (chave desligada, unidade fora do piloto, modelo que pensa) é UMA chamada ao
+ * modelo da unidade, com os mesmos argumentos de sempre: nenhum sinal, nenhum passo. Com frente: o Haiku responde ANTES de o laço executar qualquer ferramenta; só
+ * a resposta que `decidirDaFrente` aceita (texto, ou ferramenta de `PODE_SOZINHA_NO_CRM`) chega ao laço — o resto é descartado e o modelo da unidade refaz a volta
+ * (e as seguintes do turno). O raciocínio do Haiku nunca vai ao modelo da unidade e o prazo dele desconta o que a frente gastou.
+ */
+export function criarInvocadorDoCrm(a: {
+  frente: FrenteDoCrm | null;
+  modeloDaUnidade: ModeloDoLaco;
+  nomeDoModeloDaUnidade: string;
+  tools: Array<{ name: string }>;
+  chamar: ChamarModeloDoCrm;
+  registrar: (passo: PassoDaFrente) => Promise<unknown>;
+  /** o prazo REAL de uma chamada ao modelo da unidade hoje: o de cada tentativa vezes a 1ª mais as novas tentativas (`PRAZO_TOTAL_DO_MODELO_MS`); a frente gasta dele */
+  prazoDoModeloMs: number;
+}): (historico: BaseMessage[]) => Promise<AIMessage> {
+  // com a frente ligada, o histórico do turno pode ter blocos de raciocínio do Haiku: eles não vão ao modelo da unidade (assinatura de outro modelo → erro 400)
+  const modeloDaUnidade = a.frente ? (semRaciocinioDaFrente(a.modeloDaUnidade as unknown as Invocavel) as unknown as ModeloDoLaco) : a.modeloDaUnidade;
+  return async (historico) => {
+    const principal = (gastoMs: number) =>
+      a.chamar({
+        model: modeloDaUnidade,
+        modelName: a.nomeDoModeloDaUnidade,
+        messages: historico,
+        tools: a.tools,
+        // sem frente (gasto 0) nenhum sinal: a chamada é a de sempre. Com a frente, ela e o modelo da unidade cabem no prazo de hoje, mas o modelo da unidade nunca fica com menos que
+        // UMA tentativa inteira (`LLM_TIMEOUT_MS`): com `OPENAI_MAX_RETRIES=0` o prazo de hoje é só essa tentativa e descontar a frente a deixaria com ~15 s (paciente sem resposta onde a main responderia).
+        ...(gastoMs > 0 ? { signal: AbortSignal.timeout(Math.max(LLM_TIMEOUT_MS, a.prazoDoModeloMs - gastoMs)) } : {}),
+      });
+    const frente = a.frente;
+    // Uma ferramenta fora da lista já no histórico do turno, com a frente ainda de pé, só pode ter sido posta pelo laço (a trava do horário troca a resposta reprovada por uma
+    // consulta à agenda): essa chamada não tem o raciocínio do Haiku e a Anthropic pode recusar o histórico dele. É turno de agenda: «subiu, fica».
+    if (frente && !frente.subiu) {
+      const fora = historico.flatMap((m) => (m.getType() === 'ai' ? ((m as AIMessage).tool_calls ?? []) : [])).find((c) => !PODE_SOZINHA_NO_CRM.has(c.name));
+      if (fora) {
+        frente.subiu = true;
+        await a
+          .registrar({
+            kind: 'THINKING',
+            title: `⬆️ IA da frente passou o turno ao modelo da unidade (${a.nomeDoModeloDaUnidade}) — o turno já tem ${fora.name} (posto pelo laço)`,
+            payload: { piloto: ID_IA_BARATA_NA_FRENTE, modelo: MODELO_DA_FRENTE, respondeu: false, subiuPara: a.nomeDoModeloDaUnidade, ferramenta: fora.name, motivo: `o turno já tem ${fora.name}` },
+            latencyMs: 0,
+          })
+          .catch(() => undefined);
+      }
+    }
+    return (await atenderPelaFrente({
+      frente,
+      mensagens: historico,
+      modeloDaUnidade: a.nomeDoModeloDaUnidade,
+      pode: PODE_SOZINHA_NO_CRM,
+      argumentosPermitidos: ARGUMENTOS_PERMITIDOS_NO_CRM,
+      registrar: (passo) => a.registrar(semTextoLivre(passo)),
+      principal,
+      invocarFrente: async (mensagens) =>
+        (await withTimeout(
+          a.chamar({ model: frente!.modelo, modelName: MODELO_DA_FRENTE, messages: mensagens, tools: frente!.tools, signal: AbortSignal.timeout(TIMEOUT_DA_FRENTE_MS) }),
+          TIMEOUT_DA_FRENTE_MS,
+        )) as AIMessage,
+    })) as AIMessage;
+  };
 }

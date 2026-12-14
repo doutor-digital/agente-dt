@@ -152,10 +152,12 @@ const OPENAI_TIMEOUT_MS = Number(process.env.OPENAI_TIMEOUT_MS) || 15000;
  * servir mais para ninguém. Um pouco maior que o do OpenAI porque Anthropic e
  * Google costumam demorar mais com prompt grande.
  */
-const LLM_TIMEOUT_MS = Number(process.env.LLM_TIMEOUT_MS) || 30000;
+export const LLM_TIMEOUT_MS = Number(process.env.LLM_TIMEOUT_MS) || 30000;
 const OPENAI_MAX_RETRIES = Number.isFinite(Number(process.env.OPENAI_MAX_RETRIES))
   ? Number(process.env.OPENAI_MAX_RETRIES)
   : 1;
+/** O prazo real de UMA chamada ao modelo de hoje: o prazo de cada tentativa vezes a primeira mais as novas tentativas (o cliente da Anthropic refaz sozinho). */
+export const PRAZO_TOTAL_DO_MODELO_MS = LLM_TIMEOUT_MS * (1 + OPENAI_MAX_RETRIES);
 
 export function createChatOpenAI(
   unit: Pick<
