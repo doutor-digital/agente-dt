@@ -63,7 +63,9 @@ const MODEL_PRICES: Record<string, ModelPrice> = {
 // chamada normal, então o custo medido saía ~10 % acima do real.
 const CACHE_MULTIPLIERS: Record<string, { read: number; write5m: number; write1h: number }> = {
   anthropic: { read: 0.1, write5m: 1.25, write1h: 2 },
-  openai: { read: 0.5, write5m: 0, write1h: 0 },
+  // OpenAI não cobra a mais para gravar no cache, mas o token gravado é ENTRADA paga a preço cheio. A Responses API (Luna, 14/12/2026) informa
+  // `cache_write_tokens`, que chega aqui como gravação: com 0 aqui a 1ª chamada de cada conversa sairia quase de graça no custo.
+  openai: { read: 0.5, write5m: 1, write1h: 1 },
   google: { read: 0.25, write5m: 0, write1h: 0 },
 };
 
@@ -443,6 +445,33 @@ export function detectarRecusa(response: unknown): { categoria: string | null } 
   return { categoria };
 }
 
+/**
+ * O uso da chamada no formato da Anthropic (`llmOutput.usage`: `input_tokens` SEM o cache, `output_tokens`, `cache_read_input_tokens`,
+ * `cache_creation_input_tokens`) — é dali que o gráfico de custo (custo-ia.service) e o relatório do mês leem entrada e cache. A Anthropic já
+ * traz o bloco e passa intacta. OpenAI/OpenRouter não trazem (a Responses API da Luna devolve só `estimatedTokenUsage`): sem isto o cache lido
+ * da Luna sairia ZERO no gráfico. Sem contagem do provedor (`promptTokens` ausente) não inventa nada.
+ */
+export function usoNoFormatoDaAnthropic(
+  raw: unknown,
+  u: { promptTokens?: number | undefined; completionTokens?: number | undefined; cacheReadTokens: number; cacheWriteTokens: number },
+): unknown {
+  if (!raw || typeof raw !== 'object' || u.promptTokens == null) return raw;
+  const r = raw as { llmOutput?: Record<string, unknown> | null };
+  if (r.llmOutput?.usage) return raw;
+  return {
+    ...r,
+    llmOutput: {
+      ...(r.llmOutput ?? {}),
+      usage: {
+        input_tokens: Math.max(0, u.promptTokens - u.cacheReadTokens - u.cacheWriteTokens),
+        output_tokens: u.completionTokens ?? 0,
+        cache_read_input_tokens: u.cacheReadTokens,
+        cache_creation_input_tokens: u.cacheWriteTokens,
+      },
+    },
+  };
+}
+
 /** O canário de truncamento: só avisa quando o corte não foi pedido. */
 export function avisarCorte(stopReason: string | undefined, corteEsperado = false): boolean {
   return stopReason === 'max_tokens' && !corteEsperado;
@@ -559,7 +588,9 @@ export async function invokeChatModel(args: InvokeChatModelArgs): Promise<unknow
           content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
         })),
       }),
-      responseBody: mascararPiiProfundo(rawResponse),
+      responseBody: mascararPiiProfundo(
+        usoNoFormatoDaAnthropic(rawResponse, { promptTokens, completionTokens, cacheReadTokens, cacheWriteTokens: cacheWrite5mTokens + cacheWrite1hTokens }),
+      ),
     });
 
     // Depois de gravar o gasto (a recusa também consome token): resposta recusada não segue para o paciente.

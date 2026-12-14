@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { AIMessage, HumanMessage, SystemMessage, ToolMessage, type BaseMessage } from '@langchain/core/messages';
 import { DynamicStructuredTool } from '@langchain/core/tools';
+import { ChatOpenAICompletions } from '@langchain/openai';
 import { z } from 'zod';
 
 const llmCallGravadas: Array<Record<string, unknown>> = [];
@@ -37,7 +38,7 @@ const {
   modeloDaFrenteDaUnidade,
 } = await import('./ia-barata-na-frente.js');
 const { decidirDaFrente } = await import('./ia-barata-na-frente.js');
-const { calculateCost, invokeChatModel } = await import('../services/openai.service.js');
+const { calculateCost, invokeChatModel, usoNoFormatoDaAnthropic } = await import('../services/openai.service.js');
 const { AUTOMACOES } = await import('../lib/automacoes.js');
 
 const IMPERATRIZ = 'doutor-hernia-imperatriz';
@@ -145,52 +146,109 @@ const ferramentaStrict = (): DynamicStructuredTool => {
   return t;
 };
 
-function fetchFalso(corpos: Array<{ url: string; body: Record<string, unknown> }>, falhar = false): typeof fetch {
+/**
+ * Imita a OpenAI/OpenRouter: Chat Completions com `reasoning_effort` E ferramentas = 400, como a OpenAI responde à família gpt-5.6 (o defeito de
+ * Imperatriz, 14/12/2026: 100% das chamadas da Luna); Responses API = 200 no formato dela (raciocínio + texto, cache lido em `input_tokens_details`).
+ * `ferramenta` = a Responses devolve uma chamada de ferramenta em vez de texto.
+ */
+function fetchFalso(corpos: Array<{ url: string; body: Record<string, unknown> }>, falhar = false, ferramenta?: { name: string; args: Record<string, unknown> }): typeof fetch {
   return (async (url: string | URL | Request, init?: RequestInit) => {
-    corpos.push({ url: String(url), body: JSON.parse(String(init?.body ?? '{}')) });
-    if (falhar) return new Response(JSON.stringify({ error: { message: 'servidor fora', type: 'server_error' } }), { status: 500, headers: { 'content-type': 'application/json' } });
-    return new Response(
-      JSON.stringify({
-        id: 'chatcmpl-1',
-        object: 'chat.completion',
-        created: 1,
+    const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+    corpos.push({ url: String(url), body });
+    const json = (status: number, o: unknown) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json' } });
+    if (falhar) return json(500, { error: { message: 'servidor fora', type: 'server_error' } });
+    if (String(url).endsWith('/responses')) {
+      const saida = ferramenta
+        ? { type: 'function_call', id: 'fc_0abc', call_id: 'call_Luna1', name: ferramenta.name, arguments: JSON.stringify(ferramenta.args), status: 'completed' }
+        : { type: 'message', id: 'msg_0abc', role: 'assistant', status: 'completed', phase: 'final_answer', content: [{ type: 'output_text', text: 'A consulta custa R$ 150.', annotations: [] }] };
+      return json(200, {
+        id: 'resp_1',
+        object: 'response',
+        created_at: 1,
+        status: 'completed',
         model: 'gpt-5.6-luna',
-        choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 'A consulta custa R$ 150.' } }],
-        usage: { prompt_tokens: 2000, completion_tokens: 50, total_tokens: 2050, prompt_tokens_details: { cached_tokens: 1500 } },
-      }),
-      { status: 200, headers: { 'content-type': 'application/json' } },
-    );
+        output: [{ type: 'reasoning', id: 'rs_0abc', summary: [] }, saida],
+        usage: { input_tokens: 2000, input_tokens_details: { cached_tokens: 1500 }, output_tokens: 50, output_tokens_details: { reasoning_tokens: 10 }, total_tokens: 2050 },
+      });
+    }
+    if (body.reasoning_effort !== undefined && Array.isArray(body.tools) && body.tools.length > 0) {
+      return json(400, { error: { message: "Function tools with reasoning_effort are not supported for gpt-5.6-luna in /v1/chat/completions. Please use /v1/responses instead.", type: 'invalid_request_error', param: 'reasoning_effort' } });
+    }
+    return json(200, {
+      id: 'chatcmpl-1',
+      object: 'chat.completion',
+      created: 1,
+      model: String(body.model),
+      choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 'A consulta custa R$ 150.' } }],
+      usage: { prompt_tokens: 2000, completion_tokens: 50, total_tokens: 2050, prompt_tokens_details: { cached_tokens: 1500 } },
+    });
   }) as typeof fetch;
 }
 
-function montar(espec: (typeof MODELOS_DA_FRENTE)['luna'], corpos: Array<{ url: string; body: Record<string, unknown> }>, falhar = false) {
-  const base = criarModeloDaFrenteForaDaAnthropic(espec, CHAVES, IMPERATRIZ, fetchFalso(corpos, falhar));
+function montar(espec: (typeof MODELOS_DA_FRENTE)['luna'], corpos: Array<{ url: string; body: Record<string, unknown> }>, falhar = false, ferramenta?: { name: string; args: Record<string, unknown> }) {
+  const base = criarModeloDaFrenteForaDaAnthropic(espec, CHAVES, IMPERATRIZ, fetchFalso(corpos, falhar, ferramenta));
   return comMensagensParaOpenAI(base.bindTools(ferramentasParaOpenAI([ferramentaStrict(), ferramentaPassarTurno()])) as never);
 }
 
-test('Luna: modelo, raciocínio baixo, chave de cache da unidade; sem cache_control, sem raciocínio da Anthropic, ferramentas no formato da OpenAI', async () => {
+test('Luna: Responses API com raciocínio baixo E ferramentas (200), chave e retenção do cache da unidade, store false; sem cache_control nem raciocínio da Anthropic', async () => {
   const corpos: Array<{ url: string; body: Record<string, unknown> }> = [];
   const r = (await montar(MODELOS_DA_FRENTE.luna, corpos).invoke(historicoDaAnthropic())) as AIMessage;
-  assert.equal(r.content, 'A consulta custa R$ 150.');
+  assert.equal(r.content, 'A consulta custa R$ 150.', 'o texto chega corrido (sem os blocos da Responses API)');
   assert.equal(corpos.length, 1);
   const { url, body } = corpos[0]!;
-  assert.match(url, /api\.openai\.com/);
+  assert.equal(url, 'https://api.openai.com/v1/responses', 'a Luna vai pela Responses API (o Chat Completions recusa raciocínio com ferramentas)');
   assert.equal(body.model, 'gpt-5.6-luna');
-  assert.equal(body.reasoning_effort, 'low');
-  assert.equal(body.prompt_cache_key, `frente:${IMPERATRIZ}`);
+  assert.deepEqual(body.reasoning, { effort: 'low' });
+  assert.equal(body.reasoning_effort, undefined);
+  assert.equal(body.prompt_cache_key, `sofia-frente-${IMPERATRIZ}`);
+  assert.equal(body.prompt_cache_retention, '24h');
+  assert.equal(body.store, false, 'a OpenAI não guarda a resposta');
+  assert.equal(body.max_output_tokens, 4096);
   const texto = JSON.stringify(body);
   for (const proibido of ['cache_control', 'thinking', 'assinatura-da-anthropic', 'tool_use', 'input_schema', 'providerToolDefinition']) {
     assert.ok(!texto.includes(proibido), `não pode ir à OpenAI: ${proibido}`);
   }
-  const msgs = body.messages as Array<{ role: string; content: unknown; tool_calls?: Array<{ id: string; function: { name: string } }>; tool_call_id?: string }>;
-  assert.equal(msgs[0]!.content, 'REGRAS FIXAS\n\ndinâmico', 'o sistema vira texto corrido');
-  assert.equal(msgs[2]!.tool_calls?.[0]?.id, 'toolu_01');
-  assert.equal(msgs[2]!.tool_calls?.[0]?.function.name, 'registrar_campo');
-  assert.equal(msgs[3]!.tool_call_id, 'toolu_01');
-  assert.equal(msgs[3]!.content, 'ok');
-  const tools = body.tools as Array<{ type: string; function: { name: string } }>;
-  assert.deepEqual(tools.map((t) => [t.type, t.function.name]), [['function', 'registrar_campo'], ['function', 'chamar_especialista']]);
+  const input = body.input as Array<{ type?: string; role?: string; content?: unknown; call_id?: string; id?: string; name?: string; output?: unknown }>;
+  // o prefixo estável primeiro: as regras fixas abrem o sistema, a parte dinâmica vem depois
+  assert.equal(input[0]!.content, 'REGRAS FIXAS\n\ndinâmico', 'o sistema vira texto corrido, com as regras fixas na frente');
+  assert.ok(['system', 'developer'].includes(String(input[0]!.role)));
+  const chamada = input.find((x) => x.type === 'function_call')!;
+  assert.equal(chamada.call_id, 'toolu_01');
+  assert.equal(chamada.name, 'registrar_campo');
+  assert.equal(chamada.id, undefined, 'sem id fc_* (exigiria o raciocínio junto)');
+  const saida = input.find((x) => x.type === 'function_call_output')!;
+  assert.equal(saida.call_id, 'toolu_01');
+  assert.equal(saida.output, 'ok');
+  const tools = body.tools as Array<{ type: string; name: string }>;
+  assert.deepEqual(tools.map((t) => [t.type, t.name]), [['function', 'registrar_campo'], ['function', 'chamar_especialista']]);
   assert.equal(body.provider, undefined, 'o corpo da OpenAI não leva o provider do OpenRouter');
+});
+
+test('Luna no formato antigo (Chat Completions com reasoning_effort + ferramentas) = 400 — o defeito de Imperatriz; no formato novo a mesma chamada passa', async () => {
+  const corpos: Array<{ url: string; body: Record<string, unknown> }> = [];
+  const antigo = new ChatOpenAICompletions({
+    model: 'gpt-5.6-luna',
+    apiKey: CHAVES.openai,
+    maxRetries: 0,
+    reasoning: { effort: 'low' },
+    configuration: { fetch: fetchFalso(corpos) },
+  }).bindTools(ferramentasParaOpenAI([ferramentaStrict(), ferramentaPassarTurno()]));
+  await assert.rejects(antigo.invoke(mensagensParaOpenAI(historicoDaAnthropic())), /reasoning_effort|400/);
+  assert.match(corpos[0]!.url, /\/chat\/completions$/);
+  const novo = (await montar(MODELOS_DA_FRENTE.luna, corpos).invoke(historicoDaAnthropic())) as AIMessage;
+  assert.equal(novo.content, 'A consulta custa R$ 150.');
+});
+
+test('Luna chama ferramenta: vira tool_call com o call_id; a resposta limpa não leva raciocínio, saída crua nem ids fc_* ao histórico', async () => {
+  const corpos: Array<{ url: string; body: Record<string, unknown> }> = [];
+  const r = (await montar(MODELOS_DA_FRENTE.luna, corpos, false, { name: 'registrar_campo', args: { campo: 'queixa' } }).invoke(historicoDaAnthropic())) as AIMessage;
+  assert.deepEqual(r.tool_calls?.map((c) => [c.id, c.name, c.args]), [['call_Luna1', 'registrar_campo', { campo: 'queixa' }]]);
+  assert.equal(r.content, '');
+  assert.deepEqual(r.additional_kwargs, {});
+  const meta = JSON.stringify(r.response_metadata);
+  for (const proibido of ['rs_0abc', 'fc_0abc', '"output"']) assert.ok(!meta.includes(proibido), `não fica no histórico: ${proibido}`);
+  assert.equal(r.usage_metadata?.input_token_details?.cache_read, 1500);
+  assert.equal(decidirDaFrente(r).tipo, 'responde', 'registrar_campo está na lista da frente');
 });
 
 test('DeepSeek: OpenRouter com provider {zdr: true, data_collection: deny} em TODA chamada', async () => {
@@ -233,10 +291,23 @@ test('llm_calls: modelo e provedor de quem respondeu, com o cache lido da OpenAI
   assert.equal(g.model, 'gpt-5.6-luna');
   assert.equal(g.provider, 'openai');
   assert.equal(g.promptTokens, 2000);
+  // o cache lido da Responses API (`input_tokens_details.cached_tokens`) vai ao bloco que o gráfico de custo lê, no formato da Anthropic
+  const uso = (g.responseBody as { llmOutput?: { usage?: Record<string, number> } }).llmOutput?.usage;
+  assert.deepEqual(uso, { input_tokens: 500, output_tokens: 50, cache_read_input_tokens: 1500, cache_creation_input_tokens: 0 });
   // 500 sem cache × 0,20 + 1500 lidos × 0,02 + 50 de saída × 1,20 (US$ por milhão)
   assert.equal(Number(g.costUsd), 0.00019);
   assert.equal(calculateCost('gpt-5.6-luna', 2000, 50, 1500), 0.00019);
+  // a 1ª chamada da conversa (prova real de Imperatriz, 14/12): 36.732 de entrada, 36.729 gravados no cache, nada lido — o gravado paga entrada cheia
+  assert.equal(calculateCost('gpt-5.6-luna', 36732, 181, 0, 0, 36729), Math.round((36732 * 0.2 + 181 * 1.2) / 1e6 * 1e6) / 1e6);
   assert.ok(Math.abs(calculateCost('deepseek/deepseek-v4.1-flash-1017', 2000, 100, 1000) - (1000 * 0.045 + 1000 * 0.0025 + 100 * 0.25) / 1e6) <= 1e-6);
+});
+
+test('usoNoFormatoDaAnthropic: Anthropic passa intacta; sem contagem do provedor não inventa', () => {
+  const anthropic = { llmOutput: { usage: { input_tokens: 10, cache_read_input_tokens: 90 } } };
+  assert.equal(usoNoFormatoDaAnthropic(anthropic, { promptTokens: 100, completionTokens: 5, cacheReadTokens: 90, cacheWriteTokens: 0 }), anthropic);
+  const semContagem = { llmOutput: { id: 'resp_1' } };
+  assert.equal(usoNoFormatoDaAnthropic(semContagem, { promptTokens: undefined, completionTokens: undefined, cacheReadTokens: 0, cacheWriteTokens: 0 }), semContagem);
+  assert.equal(usoNoFormatoDaAnthropic(null, { promptTokens: 1, completionTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 }), null);
 });
 
 test('erro do provedor da frente = o modelo da unidade responde o turno (sem silêncio ao paciente), passo com o modelo da frente', async () => {
@@ -277,9 +348,11 @@ test('a Luna respondeu: o passo leva o nome dela (o gráfico conta por modelo)',
   assert.match(passos[0]!.title, /^🪶 IA da frente \(gpt-5\.6-luna\) respondeu/);
 });
 
-test('resposta da OpenAI cortada no limite (finish_reason length) sobe', () => {
+test('resposta da OpenAI cortada no limite (finish_reason length; na Responses API, status incomplete) sobe', () => {
   const d = decidirDaFrente({ content: 'meia frase', tool_calls: [], response_metadata: { finish_reason: 'length' } });
   assert.equal(d.tipo, 'sobe');
+  assert.equal(decidirDaFrente({ content: 'meia frase', tool_calls: [], response_metadata: { status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' } } }).tipo, 'sobe');
+  assert.equal(decidirDaFrente({ content: 'frase inteira', tool_calls: [], response_metadata: { status: 'completed' } }).tipo, 'responde');
   assert.equal(decidirDaFrente({ content: 'frase inteira', tool_calls: [], response_metadata: { finish_reason: 'stop' } }).tipo, 'responde');
 });
 
