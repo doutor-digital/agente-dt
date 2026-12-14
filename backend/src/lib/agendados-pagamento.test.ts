@@ -23,9 +23,19 @@ test('agendados: com, sem e sem informação; vazio conta como «sem» e aparece
   assert.deepEqual(r, { total: 5, com: 2, sem: 3, semInformacao: 2, pagaram: 1 });
 });
 
-test('agendados: «combinou pagar» não é «pagou»: a etiqueta sozinha, sem o atributo, não vira «com»', () => {
+test('agendados: quem já tem a etiqueta pagou-antecipado é «com» e «já pagou», mesmo com o atributo vazio (quem pagou, combinou)', () => {
   const r = agendadosPorPagamento([conv(1, '+5500000000001', {}, ['pagou-antecipado'])], new Set([1]), false)!;
-  assert.deepEqual(r, { total: 1, com: 0, sem: 1, semInformacao: 1, pagaram: 0 });
+  assert.deepEqual(r, { total: 1, com: 1, sem: 0, semInformacao: 0, pagaram: 1 });
+});
+
+test('agendados: o atributo costuma ser BOOLEANO — false é «Não» preenchido (sem, mas COM informação) e true é «com»', () => {
+  const r = agendadosPorPagamento([conv(1, '+5500000000001', { pagamento_antecipado: false }), conv(2, '+5500000000002', { pagamento_antecipado: true }), conv(3, '+5500000000003', {})], new Set([1, 2, 3]), false)!;
+  assert.deepEqual(r, { total: 3, com: 1, sem: 2, semInformacao: 1, pagaram: 0 });
+});
+
+test('agendados: mesmos 8 últimos dígitos com DDD diferente são pessoas DIFERENTES; com e sem o 9 é a mesma', () => {
+  const cs = [conv(1, '+55 11 98765-4321', {}), conv(2, '+55 21 98765-4321', {}), conv(3, '+55 11 8765-4321', {}, [], 99)];
+  assert.equal(agendadosPorPagamento(cs, new Set([1, 2, 3]), false)!.total, 2);
 });
 
 test('agendados: conta por PESSOA — a mesma pessoa em 2 caixas (mesmo telefone) entra uma vez; vale o «sim» de qualquer uma', () => {
