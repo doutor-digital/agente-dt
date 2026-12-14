@@ -74,11 +74,7 @@ ${P} [data-wap-tr-mais]:hover{text-decoration:underline}
 /* FOTO DO PACIENTE no áudio que ele manda (13/12, João: «cadê a foto do paciente?»): o JS põe a foto do contato da conversa aberta numa variável no <html> (data-dd-foto-pac) */
 /* sem foto (ou foto que não carrega: o boneco fica por baixo), fica o boneco. Só no balão da esquerda (o que o paciente manda); o microfone continua por cima, no canto */
 ${P}[data-dd-foto-pac] .left-bubble[data-bubble-name=audio] .skip-context-menu > div::before{background:${MIC} right -1px bottom -1px/20px no-repeat,var(--dd-foto-pac) center/cover no-repeat,${PESSOA} center 62%/34px no-repeat,#dfe5e7}
-/* hora NA LINHA da transcrição (como no WhatsApp): um espaço invisível no fim do texto guarda o lugar e a hora fica no canto de baixo */
-/* transcrição cortada (com «Ler mais») segue com a hora na linha de baixo (o botão ocupa o canto esquerdo). O espaço existe SEMPRE, com ou sem botão: se dependesse do botão, a medida do «cortada» mudava com ele e o botão entrava e saía a cada passada (sênior, 14/12). Texto com 3 px de folga */
-${P} [data-bubble-name=audio]:has(> [data-wap-tr]):not(:has(> [data-wap-tr-mais])) > div.text-xs{position:absolute!important;right:9px;bottom:7px;margin:0!important}
-${P} [data-bubble-name=audio] > [data-wap-tr]::after{content:"";display:inline-block;width:46px;height:1px}
-${P} .right-bubble[data-bubble-name=audio] > [data-wap-tr]::after{width:64px}
+/* texto da transcrição com 3 px de folga das bordas (13/12) */
 ${P} [data-bubble-name=audio] > [data-wap-tr]{padding-left:3px!important;padding-right:3px!important}
 /* «Rascunho:» na lista */
 ${P} ${LIN} > div.py-3 > div.leading-6[data-wap-rasc]{display:flex!important;white-space:nowrap;overflow:hidden}

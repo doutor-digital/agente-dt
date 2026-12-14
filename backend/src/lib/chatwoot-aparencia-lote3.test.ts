@@ -238,17 +238,6 @@ test('LOTE 3 FOTO DO PACIENTE no áudio: a foto do contato da conversa aberta vi
   assert.ok(!CSS_LOTE3.includes('[data-dd-foto-pac] .right-bubble'), 'áudio que a clínica manda não ganha a foto do paciente');
 });
 
-test('LOTE 3 hora NA LINHA da transcrição: só quando a transcrição não está cortada (sem «Ler mais»); o espaço invisível guarda o lugar da hora', () => {
-  const linhas = CSS_LOTE3.split('\n');
-  const hora = linhas.find((l) => l.includes('[data-bubble-name=audio]:has(> [data-wap-tr]):not(:has(> [data-wap-tr-mais])) > div.text-xs{'));
-  assert.ok(hora && hora.includes('position:absolute!important') && hora.includes('right:9px') && hora.includes('bottom:7px'));
-  assert.ok(linhas.some((l) => l.includes('[data-bubble-name=audio] > [data-wap-tr]::after{content:"";display:inline-block;width:46px')));
-  assert.ok(linhas.some((l) => l.includes('.right-bubble[data-bubble-name=audio] > [data-wap-tr]::after{width:64px}')), 'a hora da clínica tem os tiques: lugar maior');
-  // o espaço NÃO depende do botão «Ver tudo»: se dependesse, a medida do «cortada» mudava com o botão e ele entrava e saía a cada passada (pisca medido pelo sênior em 14/12)
-  for (const l of linhas.filter((x) => x.includes('[data-wap-tr]::after'))) assert.ok(!l.includes('wap-tr-mais'), l.slice(0, 120));
-  assert.ok(linhas.some((l) => l.includes('[data-bubble-name=audio] > div.text-xs{order:11;margin:2px 0 0 auto!important}')), 'cortada: a hora segue na linha de baixo');
-});
-
 test('LOTE 3 DOM — transcrição NOVA (com o id do áudio): fora de ordem, cada texto vai para o SEU áudio e as notas somem', () => {
   // áudio A, áudio B, nota B, nota A: cada webhook transcreve sozinho
   const c = cena([audio(1), audio(2), nota(3, 'texto do segundo', 2), nota(4, 'texto do primeiro', 1)]);
