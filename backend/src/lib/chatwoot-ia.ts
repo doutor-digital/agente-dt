@@ -35,6 +35,8 @@ import { aplicarReferralDoKapso, mensagemParaConsultar, type ReferralDoKapso } f
 import { etiquetarAnuncio, falaParaFormulario, portasDaOrigem, portasDoFormulario, preencherFormulario, preencherOrigem, type PortasDaOrigem, type PortasDoFormulario } from './chatwoot-origem.js';
 import { noConviteDoCrm } from './chatwoot-convite-whatsapp.js';
 import { noAvisoDeConteudo } from './crm-avisos-conteudo/gancho.js';
+import { contextoDaContaDoEvento } from './crm-avisos-conteudo/portas.js';
+import { estadoDaTravaDeEtapa, naGuardaDeEtapa } from './chatwoot-etapa-guarda.js';
 import { anexosDaMensagem } from './crm-avisos-conteudo/regras.js';
 import { notaDoAnuncio, portasDaNota, type PortasDaNota } from './chatwoot-anuncio.js';
 import { transcribeAudio } from '../services/transcription.service.js';
@@ -1722,10 +1724,12 @@ export function eventoChatwootHandler(req: Request, res: Response): void {
         if (resol?.acao) await passo('chatwoot-resolver', resol.conversa, () => aplicarResolucao(resol, e.resolver));
         if (reativa) await passo('chatwoot-pausa (reativar)', reativa.conversa, () => reativar(reativa.conversa, null, e.pausa, opcoesDaPausaDoAviso(req.body)));
         if (atend && e.portas.conferirAtendimento) await passo(`${ID_IA} (etiqueta sofia-atendendo)`, atend.conversa, () => e.portas.conferirAtendimento!(atend.conversa));
-        if (etq) await passo('chatwoot-etiquetas', etq.conversa, () => aplicarEtiqueta(etq, e.ponte, e.trava));
+        if (etq) await passo('chatwoot-etiquetas', etq.conversa, () => aplicarEtiqueta(etq, e.ponte, e.trava, estadoDaTravaDeEtapa(etq.slug, etq.caixa)));
       })();
     }
   }
+  // GUARDA DA ETAPA (chave `chatwoot-trava-etapa`, nasce desligada): a equipe mudou a etapa por um caminho sem a trava da tela e faltam os dados dela → volta a etapa e deixa a nota (em «só no papel» só o log). Nunca lança.
+  void naGuardaDeEtapa(req.body, conta, { contexto: contextoDaContaDoEvento });
   if (etq) return;
   // o código do anúncio: o referral que o Chatwoot já traz na mensagem, ou (sem ele) o que o Kapso diz — guarda e aplica (kapso-referral.ts)
   const consultar = mensagemParaConsultar(req.body, caixasCloudDaAutomacao('chatwoot-origem'));

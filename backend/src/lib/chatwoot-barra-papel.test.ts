@@ -38,9 +38,10 @@ const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 // da esquerda (pedido do João: o CRM objetivo); entrou `noMenu` e a trava do botão reserva do Funil (+754 caracteres); o resto do arquivo é o mesmo.
 // Renovado de propósito (feat/tela-numeros, 11/12): entrou o item «Números» (só gestão: administradora ou gestor da lista) na lista de telas do menu e o ícone dele (+649 caracteres); o resto do arquivo é o mesmo.
 // Renovado de propósito (feat/crm-resgate-lateral, 14/12): entrou o item «Resgate» (todos os papéis, só nas contas de CONTAS_RES = unidades com a chave chatwoot-resgate-tela LIGADA; vazia = nunca aparece), o ícone dele e a condição em `permitido` (+984 caracteres); tirando só essas 4 inserções o arquivo sai idêntico ao de main (mesmos 123906 caracteres e o mesmo SHA-256).
+// Renovado de propósito (feat/trava-etapa-guarda, 14/12): a janela «Antes de resolver» (que vai dentro do menu.js) aplica a exigência da etapa escolhida, com a regra da fonte única, e mostra/esconde os campos extras ao trocar o motivo (+7.565 caracteres, os mesmos do teste da janela em chatwoot-resolver.test.ts); o resto do arquivo é o de main.
 const DE_MAIN: Array<[readonly number[], number, string]> = [
-  [[], 124890, '009bee5b8c1e241166b7870a0293dada63b7d550e6754fa114ff5b4bed8f4cdf'],
-  [[3, 7], 124896, 'e8adaa3a1793d4fa184954f19b69bd051e0d00a71956eced221b5b30e370b3de'],
+  [[], 132455, 'ac19f3e06bbebee42104fbfa493c976778f6d1ee3f56b59543762c157a5ee70c'],
+  [[3, 7], 132461, 'f87a8405eb41e9f4a5ee7534e1a1bfecb8a013701955f0e7e33209ee46e43dfe'],
 ];
 const DOMINIOS = { 'x.exemplo.test': 5 };
 

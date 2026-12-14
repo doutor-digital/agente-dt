@@ -7,10 +7,11 @@
  * que no funil: o botão (na página do Chatwoot) lê o cookie da sessão e entrega por `postMessage`, com checagem de origem dos
  * dois lados. O iframe nunca fala com o Chatwoot; só pede ao botão duas coisas: a sessão e "colocar este texto no campo".
  *
- * Os dois textos usam `String.raw`: o que está aqui é o JavaScript que o navegador recebe, sem crase nem interpolação.
+ * Os dois textos usam `String.raw`: o que está aqui é o JavaScript que o navegador recebe, sem crase. A ÚNICA interpolação é a regra «o que cada etapa exige» (`LOGICA_EXIGE_JS`, chatwoot-etapa-exige.ts, a fonte única).
  */
 
 import { comContaNaPagina } from './conta-no-navegador.js';
+import { LOGICA_EXIGE_JS } from './chatwoot-etapa-exige.js';
 
 const BOTAO_JS = String.raw`(function(){
   if (window.top !== window || window.__assistenteDD) return; window.__assistenteDD = 1;
@@ -394,6 +395,18 @@ const BOTAO_JS = String.raw`(function(){
     if (etapa === 'Fechou' && !(Number(a.valor_fechado) > 0)) f.push('valor_fechado');
     return f;
   }
+  // a regra «o que cada etapa exige para entrar» (a MESMA do cartão da tela e do servidor): aqui só vale quando a janela MUDA a etapa (resolver sem mudar a etapa não é «entrar» em etapa nenhuma)
+  var LEX = (function(){ ${LOGICA_EXIGE_JS} return { exigidos: exigidos, faltam: faltam, NOME: NOME, cheio: cheio }; })();
+  function faltandoDaEtapa(atual, novos, defs){
+    if (!novos.etapa || novos.etapa === String((atual && atual.etapa) || '')) return [];
+    var m = Object.assign({}, atual, novos);
+    return LEX.faltam(novos.etapa, function(k){ return m[k]; }, function(k){ return !!(defs && defs[k]); });
+  }
+  // os campos extras que a etapa ESCOLHIDA pede agora, além do motivo e do valor (que a janela já tem): depende do que está escolhido na janela (o motivo de «sem quem ligar» tira as ligações)
+  function extrasDaEtapa(atual, etapaEscolhida, motivoEscolhido, defs){
+    if (!etapaEscolhida || etapaEscolhida === String((atual && atual.etapa) || '')) return [];
+    return LEX.exigidos(etapaEscolhida, function(k){ return k === 'motivo_nao_agendamento' && motivoEscolhido ? motivoEscolhido : atual[k]; }, function(k){ return !!(defs && defs[k]); }).filter(function(k){ return k !== 'motivo_nao_agendamento' && k !== 'valor_fechado'; });
+  }
   function botaoResolver(){
     var achado = null;
     Array.prototype.forEach.call(document.querySelectorAll('.resolve-actions button'), function(b){ if (!achado && ROTULO_RESOLVER.test((b.innerText || '').trim())) achado = b; });
@@ -434,8 +447,23 @@ const BOTAO_JS = String.raw`(function(){
     var lEtapa = linha('Etapa', etapa), lMotivo = linha('Motivo do não agendamento', motivo), lValor = linha('Valor fechado (R$)', valor);
     cx.appendChild(lEtapa); cx.appendChild(lMotivo); cx.appendChild(lValor);
     var erro = document.createElement('div'); erro.setAttribute('role', 'alert'); erro.style.cssText = 'color:#c53030;font-size:12.5px;min-height:16px;margin-bottom:6px'; cx.appendChild(erro);
-    function mostrar(){ lMotivo.style.display = etapa.value === 'Perdido' ? 'block' : 'none'; lValor.style.display = etapa.value === 'Fechou' ? 'block' : 'none'; }
-    etapa.onchange = mostrar; mostrar();
+    // os campos que a etapa NOVA exige além do motivo e do valor (data, hora, programa, ligações…): aparecem quando a janela muda a etapa
+    var extras = {}, rotulosExtras = {}, caixaExtras = document.createElement('div'); cx.appendChild(caixaExtras);
+    function campoExtra(k){
+      var d = defs[k] || {}, t = d.attribute_display_type, el;
+      if (t === 'list' && Array.isArray(d.attribute_values)) { el = document.createElement('select'); var o0 = document.createElement('option'); o0.value = ''; o0.textContent = 'Escolha…'; el.appendChild(o0); d.attribute_values.forEach(function(v){ var o = document.createElement('option'); o.value = String(v); o.textContent = String(v); el.appendChild(o); }); }
+      else { el = document.createElement('input'); el.type = t === 'date' ? 'date' : (t === 'number' || t === 'currency') ? 'number' : 'text'; }
+      if (LEX.cheio(atual[k])) el.value = t === 'date' ? String(atual[k]).slice(0, 10) : String(atual[k]);
+      return el;
+    }
+    // mostra/esconde NA HORA (ao abrir, ao trocar a etapa e ao trocar o motivo): campo que continua pedido fica como está (com o que a pessoa já digitou); o que deixou de ser pedido sai
+    function mostrar(){
+      lMotivo.style.display = etapa.value === 'Perdido' ? 'block' : 'none'; lValor.style.display = etapa.value === 'Fechou' ? 'block' : 'none';
+      var ks = extrasDaEtapa(atual, etapa.value, etapa.value === 'Perdido' ? motivo.value : '', defs);
+      Object.keys(extras).forEach(function(k){ if (ks.indexOf(k) < 0) { caixaExtras.removeChild(rotulosExtras[k]); delete extras[k]; delete rotulosExtras[k]; } });
+      ks.forEach(function(k){ if (!extras[k]) { var el = campoExtra(k); extras[k] = el; rotulosExtras[k] = linha(LEX.NOME[k] || k, el); caixaExtras.appendChild(rotulosExtras[k]); } });
+    }
+    etapa.onchange = mostrar; motivo.onchange = mostrar; mostrar();
     var bs = document.createElement('div'); bs.style.cssText = 'display:flex;__LEMBRETE_WRAP__justify-content:flex-end;gap:8px;margin-top:4px';
     var cancelar = document.createElement('button'); cancelar.type = 'button'; cancelar.textContent = 'Cancelar';
     var ok = document.createElement('button'); ok.type = 'button'; ok.textContent = 'Salvar e resolver';
@@ -449,7 +477,10 @@ const BOTAO_JS = String.raw`(function(){
       var novos = { etapa: etapa.value };
       if (etapa.value === 'Perdido') novos.motivo_nao_agendamento = motivo.value;
       if (etapa.value === 'Fechou') novos.valor_fechado = Number(valor.value);
+      Object.keys(extras).forEach(function(k){ var v = extras[k].value; if (v !== '') novos[k] = extras[k].type === 'number' ? Number(v) : v; });
       var falta = faltandoAoResolver(Object.assign({}, atual, novos));
+      var daEtapa = falta.length ? [] : faltandoDaEtapa(atual, novos, defs);
+      if (daEtapa.length) { erro.textContent = 'Para mudar para ' + novos.etapa + ' preencha: ' + daEtapa.map(function(k){ return LEX.NOME[k] || k; }).join(', ') + '.'; return; }
       if (falta.length) { erro.textContent = falta[0] === 'etapa' ? 'Escolha a etapa.' : falta[0] === 'valor_fechado' ? 'Informe o valor fechado.' : 'Escolha o motivo.'; return; }
       ok.disabled = true;__LEMBRETE_SALVANDO__ ok.textContent = 'Salvando…'; erro.textContent = '';
       // o Chatwoot TROCA o conjunto inteiro de atributos: relê a conversa agora e manda tudo junto

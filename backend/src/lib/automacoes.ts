@@ -2025,6 +2025,36 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/chatwoot-ja-respondido.ts',
   },
   {
+    id: 'chatwoot-trava-etapa',
+    chave: 'CHATWOOT_TRAVA_ETAPA_SLUGS',
+    nome: 'Trava de etapa no servidor (a equipe só muda a etapa com os dados)',
+    resumo: 'Se a equipe muda a etapa do paciente sem preencher o que ela pede, a etapa volta e a conversa ganha uma nota.',
+    oQueFaz:
+      'O menu «Etapa» do CRM já não deixa mudar sem os campos da etapa. Esta chave cobre os OUTROS caminhos (a lista de atributos da conversa no Chatwoot, o quadro do funil, o conector): quando a EQUIPE muda a etapa e a etapa nova pede um dado que não está gravado, o servidor devolve a etapa de antes em poucos segundos e deixa uma NOTA PRIVADA «Etapa mantida em X. Para mudar para Y, preencha: …». O que cada etapa pede: Agendado (data, hora, categoria, quem agendou), Confirmado (data, hora), Pós-consulta (motivo de não fechar, voltar a falar em), Fechou (valor, programa), Frio (motivo), Resgate (voltar a falar em), Esperando humano (qualificação), Perdido (motivo e 3 ligações; os motivos Não perturbar, Currículo, Fornecedor/propaganda, Clicou por engano, Informação para terceiro, Caso enviado para a franquia e Cancelamento de tratamento passam só com o motivo). A lista mora em um arquivo só (chatwoot-etapa-exige.ts), o mesmo do cartão da tela. «Só no papel» decide tudo e só escreve no log «voltaria…», sem mexer na conversa.',
+    pegadinha:
+      'NASCE DESLIGADA e vale por caixa (a caixa com lista de automações precisa citar `chatwoot-trava-etapa`). Vale SÓ para a equipe. Tudo que passa pelo nosso servidor (Sofia, agenda, régua, parados, scripts de importação e o conector do Claude) conta como SISTEMA: a guarda não mexe no que eles fazem. Cada gravação de etapa deles leva, no mesmo envio, um atributo oculto `etapa_origem` (valor único: «sistema», quem, hora em milissegundos e um sufixo; sem definição no CRM, não aparece na lista lateral nem no filtro). A guarda olha o mesmo aviso do Chatwoot: se a etapa e a `etapa_origem` mudaram juntas, é sistema; se mudou só a etapa, é a equipe (tela do Chatwoot, quadro do funil, ou outro programa que escreva direto no Chatwoot sem passar pelo nosso servidor). O tempo conta da hora em que o Chatwoot gravou (2 min); sem essa hora no aviso, 10 min. Nada depende de memória do servidor (no deploy sobem 2 contêineres). Nos primeiros 60 s depois de subir o servidor a guarda não age. O botão «Perdido: motivo» da equipe também vale a regra: sem as 3 ligações a etapa NÃO muda, o comando sai e fica uma nota (em «só no papel» o log diz «recusaria»). A janela «Antes de resolver» aplica a mesma exigência quando muda a etapa. Duas mudanças seguidas (Frio → Agendado → Fechou) voltam para a etapa de ANTES DA PRIMEIRA mudança sem dados (Frio). O quadro do funil do CRM também conta como equipe. Se a conversa NÃO tinha etapa antes, não desfaz (voltar para vazio apagaria a etapa): só registra no log «sem-anterior». Antes de agir relê a conversa: se a etapa já mudou de novo, ou se o dado já foi preenchido, não faz nada. Sem as definições dos campos lidas, não segura nada. Campo que a conta não tem não é exigido. LIMITE: o aviso de entrada na etapa já pode ter disparado outra automação que olha a etapa (rastreio de «Agendado»); a volta não desfaz isso. A volta grava os atributos inteiros lidos naquele instante: um campo preenchido por outra pessoa no mesmo segundo pode ser desfeito. NÃO volta quando a PESSOA apagou dado que a etapa de antes tinha: se algum campo que a etapa de antes exige estava preenchido antes da mudança (o `previous_value` do aviso; o do PRIMEIRO aviso numa sequência) e está vazio agora, é o «Desfazer» do menu ou uma limpeza de propósito, e o log diz «não voltaria» (em «só no papel» também). Se a etapa de antes já estava incompleta antes da mudança (a Sofia passou para «Esperando humano» sem qualificação, por exemplo), volta normalmente: é devolver o que lá estava. Aviso sem `previous_value` e etapa de antes incompleta agora: não volta e o log diz o motivo. FREIO: no máximo 3 voltas por conversa e 20 por conta a cada 10 minutos; depois disso não volta mais e o log diz «FREADO» (alguém, ou outro sistema, está brigando com a guarda). ATENÇÃO com IMPORTAÇÃO EM MASSA: script que passa pelo nosso servidor leva a marca e não é desfeito; mas programa que grave a etapa direto no Chatwoot (sem passar por aqui) não leva marca e conta como equipe. O freio da conta limita o estrago; nesse caso o certo é DESLIGAR a chave (ou deixar em «só no papel») durante a importação. MEDIR no seco: quantas linhas «trava-etapa: voltaria» por dia, em que etapas e se alguma é do sistema (deveria sair «ignorado (a etapa foi gravada pelo nosso código)»); mais de uma linha «voltaria» da MESMA conversa em poucos segundos é sinal de dois escritores brigando.',
+    risco: 'move-cartao',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/chatwoot-etapa-guarda.ts',
+  },
+  {
+    id: 'chatwoot-lista-faltam-dados',
+    chave: 'CHATWOOT_LISTA_FALTAM_DADOS_SLUGS',
+    nome: 'Lista diária «faltam dados» no grupo da clínica',
+    resumo: 'De manhã, o grupo da clínica recebe a lista dos pacientes que estão numa etapa mas sem os dados que ela pede.',
+    oQueFaz:
+      'Uma vez por dia (segunda a sábado, entre 8h30 e 11h no horário da clínica) o grupo de WhatsApp da clínica recebe «Bom dia! Estes pacientes estão numa etapa, mas ainda faltam dados para preencher», agrupados por etapa, só com o PRIMEIRO nome do paciente, o que falta em palavras simples (a data da consulta, o valor fechado, as ligações…) e o link da conversa. Até 12 pacientes por mensagem (o resto vira «e mais N»). Só conversas abertas. A regra do que cada etapa pede é a mesma do cartão da tela e da trava no servidor (chatwoot-etapa-exige.ts). «Só no papel» não manda nada: anota na marca do dia e escreve no log «mandaria a lista» com a CONTAGEM de pacientes.',
+    pegadinha:
+      'NASCE DESLIGADA em toda unidade e MANDA MENSAGEM: só a Doutor Digital liga, primeiro em «só no papel». Vale por caixa (a caixa com lista de automações precisa citar `chatwoot-lista-faltam-dados`). Usa o grupo do aviso de demora (CRM_DEMORA_GRUPOS) e o canal dos avisos (EVOLUTION_ALERT_*): sem grupo ou sem canal não manda (só o log). Sem ninguém para listar não manda nada. A marca do dia é uma linha em `chatwoot_regua_disparo` (regra «faltam-dados-lista», conversa 0, chave «unidade|dia»): reinício ou dois processos nunca mandam duas vezes; se o envio NÃO saiu a marca some e tenta de novo no ciclo seguinte (a cada 10 min, dentro da janela); se ficou INCERTO a marca fica (nunca em dobro). Nome completo, telefone e fala do paciente nunca vão ao grupo. Em conta com nomes próprios de etapa, a lista usa os nomes da conta.',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/chatwoot-faltam-dados-lista.ts',
+  },
+  {
     id: 'chatwoot-sofia-parou',
     chave: 'CHATWOOT_SOFIA_PAROU_SLUGS',
     nome: 'Alerta «Sofia parou» no WhatsApp da recepção',
