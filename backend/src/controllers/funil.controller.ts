@@ -1728,7 +1728,7 @@ body{background:#f4f6f9}
         c.title='Entraram em Agendado hoje. Meta: '+h.meta+' por dia';
       }
       if (x[0]==='Agendaram hoje' && h.agendadosPagamento && h.agendadosPagamento.total){
-        var ap=h.agendadosPagamento, tx='Com pagamento antecipado: '+ap.com+(ap.com?' ('+ap.pagaram+' já pagaram)':'')+' · Sem: '+ap.sem+(ap.semInformacao?' ('+ap.semInformacao+' sem a informação, entram em «sem»)':'');
+        var ap=h.agendadosPagamento, tx='Com pagamento antecipado: '+ap.com+(ap.com?' ('+ap.pagaram+' já pagaram)':'')+' · Sem: '+ap.sem+' · Sem a informação: '+ap.semInformacao;
         c.appendChild(el('small','hj-meta-txt',tx));
       }
       nums.appendChild(c); });

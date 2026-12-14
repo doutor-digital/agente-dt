@@ -355,14 +355,14 @@ export const TELAS_JS = String.raw`
   // ── Marketing ─────────────────────────────────────────────────────────────
   var QUAL=[['quente','Quente','var(--tg-q)'],['morno','Morno','var(--tg-m)'],['frio','Frio','var(--tg-f)'],['semQualificacao','Sem qualificação','var(--tg-n)']];
   // Agendados do período com e sem pagamento antecipado (por pessoa). «Combinou pagar» não é «pagou»: os que já pagaram vêm à parte. Vazio conta como «sem» e a tela diz quantos estão sem a informação.
-  function secaoPagamento(p){
-    var s=el('section','tg-sec'), h=el('h3',null,'Agendados e pagamento antecipado'); h.appendChild(el('span','c',nbr(p.total)+(p.total===1?' pessoa':' pessoas'))); s.appendChild(h);
-    if(!p.total){ s.appendChild(tgVazio('Ninguém agendou neste período.','Quando alguém agendar, a divisão aparece aqui.')); return s; }
+  function secaoPagamento(p,titulo,vazio){
+    var s=el('section','tg-sec'), h=el('h3',null,titulo); h.appendChild(el('span','c',nbr(p.total)+(p.total===1?' pessoa':' pessoas'))); s.appendChild(h);
+    if(!p.total){ s.appendChild(tgVazio(vazio,'Quando alguém agendar, a divisão aparece aqui.')); return s; }
     var ul=el('ul','tg-lista');
     function linha(rot,n){ var li=el('li'); li.appendChild(el('span',null,rot)); li.appendChild(el('span',null,nbr(n))); ul.appendChild(li); }
-    linha('Agendado COM pagamento antecipado',p.com); linha('↳ dos quais já pagaram',p.pagaram); linha('Agendado SEM pagamento antecipado',p.sem);
+    linha('Agendado COM pagamento antecipado',p.com); linha('↳ dos quais já pagaram',p.pagaram); linha('Agendado SEM pagamento antecipado',p.sem); linha('Sem a informação de pagamento antecipado',p.semInformacao);
     s.appendChild(ul);
-    if(p.semInformacao) s.appendChild(el('p','tg-nota',nbr(p.semInformacao)+(p.semInformacao===1?' agendado está':' agendados estão')+' sem a informação de pagamento antecipado: entram em «sem».'));
+    if(p.semInformacao) s.appendChild(el('p','tg-nota','«Sem a informação» é quem nunca teve o campo preenchido (conversa antiga ou agendada sem marcar): não quer dizer que não vai pagar.'));
     s.appendChild(el('p','tg-nota','«Com» é quem combinou pagar o sinal; «já pagaram» é quem tem a etiqueta pagou-antecipado. Conta por pessoa.'));
     return s;
   }
@@ -377,7 +377,8 @@ export const TELAS_JS = String.raw`
     k.appendChild(tgKpi('Agendaram',nbr(c.agendaram),'Conversas que entraram em Agendado dentro do período.',an?variacao(c.agendaram,an.agendaram,'subir',rot):null));
     k.appendChild(tgKpi('Pagaram antecipado',nbr(c.pagaramAntecipado),'Conversas com a etiqueta pagou-antecipado e atividade dentro do período.'));
     qd.appendChild(k);
-    if(d.agendadosPagamento) qd.appendChild(secaoPagamento(d.agendadosPagamento));
+    if(d.agendadosPagamento) qd.appendChild(secaoPagamento(d.agendadosPagamento,'Agendados no período e pagamento antecipado','Ninguém agendou neste período.'));
+    if(d.agendadosAgora) qd.appendChild(secaoPagamento(d.agendadosAgora,'Agendados agora e pagamento antecipado','Ninguém está em Agendado ou Confirmado agora.'));
     if(d.meta) qd.appendChild(secaoMeta(d.meta,rot));
 
     var q=d.qualificacao, tq=q.quente+q.morno+q.frio+q.semQualificacao, sq=el('section','tg-sec'), hq=el('h3',null,'Qualificação'); hq.appendChild(el('span','c',nbr(tq)+' leads')); sq.appendChild(hq);

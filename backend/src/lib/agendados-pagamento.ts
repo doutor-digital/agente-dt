@@ -2,7 +2,7 @@
  * Agendados COM e SEM pagamento antecipado (relatório do CRM: tela Marketing e tela Hoje).
  *
  * A fonte é o atributo da conversa `pagamento_antecipado` (gravado por chatwoot-cadastrar-agendar e por kommo-historico-crm), lido com o MESMO `ehSim`
- * da régua. Vazio (ou «não») conta como «SEM pagamento antecipado» e a tela diz quantos estão sem a informação: «sem informação» é quem nunca teve o campo.
+ * da régua. «Não» (campo preenchido) é «SEM pagamento antecipado»; campo vazio/ausente é «SEM A INFORMAÇÃO», em linha própria (não vira «sem»: a Suzanne não pode ler «ninguém quer pagar» onde é só campo em branco).
  * «Combinou pagar» não é «pagou»: o pagamento confirmado é a etiqueta `pagou-antecipado` (a régua a põe), e a divisão mostra quantos dos «com» já pagaram.
  * Conta por PESSOA, não por conversa: a mesma pessoa em duas caixas (cartão único) entra uma vez só. A chave é o telefone (DDD + os 8 últimos dígitos: serve com ou sem o 9), senão o id do contato, senão a conversa;
  * a pessoa é «com» se QUALQUER conversa dela diz que sim (ou já tem a etiqueta de pago: quem pagou, combinou), e «pagou» se qualquer uma tem a etiqueta.
@@ -18,9 +18,9 @@ export interface AgendadosPorPagamento {
   total: number;
   /** o atributo diz que sim */
   com: number;
-  /** o atributo diz que não OU está vazio */
+  /** o atributo diz que NÃO (preenchido, inclui `false`) */
   sem: number;
-  /** dos «sem», os que nunca tiveram o atributo (a tela avisa) */
+  /** o atributo nunca foi preenchido (nem etiqueta de pago): fora de «sem», em linha própria */
   semInformacao: number;
   /** dos «com», os que já pagaram (etiqueta `pagou-antecipado`) */
   pagaram: number;
@@ -37,6 +37,16 @@ function chaveDaPessoa(c: any): string {
   if (tel.length >= 8) return `t:${tel.slice(-8)}`;
   const id = texto(c?.meta?.sender?.id);
   return id ? `s:${id}` : `c:${texto(c?.id)}`;
+}
+
+/** Quem ESTÁ agora em Agendado ou Confirmado (a etapa de hoje, não a do período): o conjunto de ids para a mesma divisão. */
+export function idsAgendadosAgora(conversas: readonly any[]): Set<number> {
+  const ids = new Set<number>();
+  for (const c of conversas) {
+    const e = texto(c?.custom_attributes?.etapa);
+    if (e === 'Agendado' || e === 'Confirmado') ids.add(Number(c.id));
+  }
+  return ids;
 }
 
 export function agendadosPorPagamento(conversas: readonly any[], agendados: ReadonlySet<number>, semAntecipado: boolean): AgendadosPorPagamento | null {
@@ -57,10 +67,8 @@ export function agendadosPorPagamento(conversas: readonly any[], agendados: Read
     if (p.sim || p.pagou) {
       r.com++;
       if (p.pagou) r.pagaram++;
-    } else {
-      r.sem++;
-      if (!p.informado) r.semInformacao++;
-    }
+    } else if (p.informado) r.sem++;
+    else r.semInformacao++;
   }
   return r;
 }
