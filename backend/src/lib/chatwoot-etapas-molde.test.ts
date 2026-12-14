@@ -8,7 +8,7 @@ process.env.OPENAI_API_KEY ??= 'sk-teste-1234567890';
 process.env.DATABASE_URL ??= 'postgresql://u:p@localhost:5432/x';
 process.env.SESSION_JWT_SECRET ??= 'abcdefghijklmnopqrstuvwxyz0123456789ABCD';
 
-const { ETAPAS_GRUPOS, ETAPAS_VALORES, ICONES_ETAPA, CSS_MENU_ETAPAS } = await import('./chatwoot-etapas-molde.js');
+const { ETAPAS_GRUPOS, ETAPAS_TRATAMENTO_GRUPO, ETAPAS_VALORES, ICONES_ETAPA, CSS_MENU_ETAPAS } = await import('./chatwoot-etapas-molde.js');
 const { ETAPAS_DO_MOLDE, PAPEIS_COMERCIAIS } = await import('./chatwoot-etapas.js');
 
 test('ETAPAS molde: as 11 opções gravam exatamente os valores do CRM, em 4 grupos, na ordem do funil', () => {
@@ -53,4 +53,14 @@ test('ETAPAS CSS: escopo do modo, sem barra invertida, imagens só data:, sem mo
   assert.ok(CSS_MENU_ETAPAS.includes('.dd-etp-ic{flex:0 0 32px;width:32px;height:32px'));
   assert.ok(CSS_MENU_ETAPAS.includes('button[role=menuitem][data-on] .dd-etp-ok{display:block}'));
   for (const x of ETAPAS_GRUPOS.flatMap((g) => g.itens)) assert.ok(CSS_MENU_ETAPAS.includes(`button[data-ico="${x.ico}"]{--dd-etp-cor:${x.cor}`), 'cor de ' + x.ico);
+});
+
+test('TRATAMENTO: o 2º grupo tem as 4 etapas do funil Tratamento (valores de chatwoot-etapas), só Alta e cancelado pedem confirmação, e NADA disso entra nas 11 etapas comerciais', () => {
+  assert.deepEqual(ETAPAS_TRATAMENTO_GRUPO.itens.map((x) => x.grava), ['Entrada', 'Em tratamento', 'Alta', 'Tratamento cancelado']);
+  assert.deepEqual(ETAPAS_TRATAMENTO_GRUPO.itens.filter((x) => x.confirma).map((x) => x.grava), ['Alta', 'Tratamento cancelado']);
+  assert.equal(ETAPAS_VALORES.length, 11);
+  for (const x of ETAPAS_TRATAMENTO_GRUPO.itens) {
+    assert.ok(ICONES_ETAPA[x.ico]?.startsWith('url("data:image/svg+xml,'), 'ícone de ' + x.grava);
+    assert.ok(CSS_MENU_ETAPAS.includes(`button[data-ico="${x.ico}"]{--dd-etp-cor:${x.cor}`), 'cor de ' + x.ico);
+  }
 });

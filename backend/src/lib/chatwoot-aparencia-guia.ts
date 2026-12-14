@@ -354,6 +354,8 @@ export const GLUE_GUIA_JS = String.raw`
   function guMudarEtapa(c){
     var novo = guAlvo; if (!novo || salvando) return;
     var mud = LGU.mudancaDaEtapa(novo, function(k){ return guValor(c, k); }, function(k){ return guReal(c, k); }, guTem, guValido);
+    // conversa do Tratamento indo para etapa COMERCIAL (menu, trava ou botão «Próximo»: qualquer caminho do cartão): grava junto a saída do Tratamento (funil volta a Comercial, etapa_tratamento sai), num POST só; o Desfazer devolve todos os campos
+    if (emTratamento(c)) mud = Object.assign(mud, mudancasDeSaida());
     var fim = function(ok){
       if (guParou) return;
       if (ok) { delete guSim[c.id]; guAlvo = null; guMsg = ''; guAberto = false; }
@@ -479,7 +481,9 @@ export const GLUE_GUIA_JS = String.raw`
     var mn = guNo('button', 'min', guAlvo ? '×' : '–'); mn.type = 'button'; mn.title = guAlvo ? 'Cancelar' : 'Recolher o guia'; mn.setAttribute('aria-label', mn.title);
     mn.addEventListener('click', function(){ guFechar(true); });
     cab.appendChild(guNo('i', 'ic')); cab.appendChild(tt); cab.appendChild(mn); card.appendChild(cab);
-    if (guMsg) { var mg = guNo('div', 'msg', guMsg); mg.setAttribute('role', 'alert'); card.appendChild(mg); }
+    // conversa do Tratamento: o aviso vale para QUALQUER caminho que abre o cartão com um destino comercial (menu, trava, «Próximo»)
+    var msgTxt = (guAlvo && emTratamento(c) ? 'Esta conversa está no funil Tratamento: ao mudar, ela volta para o Comercial. ' : '') + guMsg;
+    if (msgTxt.trim()) { var mg = guNo('div', 'msg', msgTxt.trim()); mg.setAttribute('role', 'alert'); card.appendChild(mg); }
     var bar = guNo('div', 'bar'), tr = guNo('div', 'tr'), fi = guNo('i'); fi.style.width = LGU.percentual(d.total, d.feitos) + '%'; tr.appendChild(fi);
     bar.appendChild(tr); bar.appendChild(guNo('span', '', LGU.rotuloBarra(d.total, d.feitos))); card.appendChild(bar);
     if (!guMsg) card.appendChild(guNo('div', 'faz', guAlvo ? 'Preencha e clique em mudar: os campos e a etapa gravam juntos.' : d.G.faz));
