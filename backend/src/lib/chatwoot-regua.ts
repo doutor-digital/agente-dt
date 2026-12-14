@@ -18,7 +18,8 @@ import { TEXTOS_PARAU } from './chatwoot-regua-textos.js';
 import { detectarPromessa } from './prometeu-sem-marcar.js';
 import { pediuParaSair } from './campanha/metricas.js';
 import { ehEncerramento } from './encerramento.js';
-import { camposDeCopia, datasDaCopia, origensDaCopia } from './chatwoot-cartao-unico-copia.js';
+import { camposDeCopia, origensDaCopia } from './chatwoot-cartao-unico-copia.js';
+import { datasDaCopia } from './chatwoot-cartao-unico-copia.js';
 import { SEMENTE_PARAUAPEBAS, ehUsuarioCelular } from './chatwoot-unidades.js';
 // Caixa→unidade, caixas de nuvem/histórico, gerente: agora vêm da configuração por unidade (`chatwoot-unidades.ts`, tabela
 // `unit_chatwoot`); os nomes e o formato antigos continuam aqui para quem já importava deles daqui.
