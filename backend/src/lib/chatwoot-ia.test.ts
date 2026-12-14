@@ -611,7 +611,7 @@ test('conversa já passada à equipe, paciente em tratamento, grupo e sem telefo
 });
 
 test('quem JÁ É paciente (ficha em tratamento, «Fechou», «Compareceu») e escreve: a Sofia não responde e a conversa vai DIRETO para a equipe — conversa 2842', async () => {
-  const casos: Array<Partial<ConversaLida>> = [{ fichaEmTratamento: true }, { attrs: { etapa: 'Fechou' } }, { attrs: { etapa: 'Compareceu' } }, { attrs: { funil: 'Tratamento' } }];
+  const casos: Array<Partial<ConversaLida>> = [{ fichaEmTratamento: true }, { attrs: { etapa: 'Fechou' } }, { attrs: { etapa: 'Compareceu' } }];
   for (const lida of casos) {
     const a = portas({ estado: 'ligado', lida });
     assert.equal(await rodarSofia(M, a.p, novaMemoriaDaIa()), 'calada', JSON.stringify(lida));
@@ -619,6 +619,10 @@ test('quem JÁ É paciente (ficha em tratamento, «Fechou», «Compareceu») e e
     assert.equal(a.equipe.length, 1, 'passou para a equipe');
     assert.match(a.equipe[0]!.motivo, /já é paciente/);
   }
+  // conversa no funil de tratamento (a regra de sempre): calada, sem passagem — não enche «Esperando humano» com quem a equipe já atende
+  const funil = portas({ estado: 'ligado', lida: { attrs: { funil: 'Tratamento' }, fichaEmTratamento: true } });
+  assert.equal(await rodarSofia(M, funil.p, novaMemoriaDaIa()), 'calada');
+  assert.equal(funil.equipe.length + funil.publicas.length, 0);
   // já com a equipe (pausa ou passagem anterior): cala sem passar de novo
   const ja = portas({ estado: 'ligado', lida: { fichaEmTratamento: true, etiquetas: ['esperando-humano'] } });
   assert.equal(await rodarSofia(M, ja.p, novaMemoriaDaIa()), 'calada');

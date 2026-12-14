@@ -26,7 +26,7 @@ export const ATRIBUTO_PAUSADA_POR = 'ia_pausada_por';
 export const USUARIO_ROBO = 2;
 export const NOTA_PAUSA = '⏸ IA pausada nesta conversa';
 export const NOTA_REATIVADA = '▶ IA reativada nesta conversa';
-export const NOTA_SEGUE_PAUSADA = '⏸ A conversa foi resolvida, mas a IA segue pausada: este contato já é paciente (tratamento/avaliação) — a equipe segue com ele. Para devolver à Sofia, use «Devolver para a Sofia».';
+export const NOTA_SEGUE_PAUSADA = '⏸ A conversa foi resolvida, mas a IA segue pausada: este contato já é paciente (tratamento/avaliação) — a equipe segue com ele.';
 
 export type AutorDaPausa = { tipo: 'pessoa'; id: number; nome: string } | { tipo: 'celular' };
 

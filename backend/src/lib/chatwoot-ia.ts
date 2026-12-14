@@ -1076,7 +1076,10 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
   if (calar) {
     logger.info({ conversa: m.conversa, motivo: calar }, `${ID_IA}: a Sofia fica calada`);
     info.motivo = calar;
-    if (calar === 'em-tratamento' || calar === 'ja-compareceu') {
+    // só os casos NOVOS (ficha do contato, «Fechou», «Compareceu»): a conversa no funil de tratamento já é da equipe e segue como sempre (calada, sem passagem),
+    // senão cada mensagem de paciente em tratamento iria para «Esperando humano» e encheria a fila comercial
+    const doFunil = String(lida.attrs.funil ?? '').trim() === 'Tratamento' || !!String(lida.attrs.etapa_tratamento ?? '').trim();
+    if ((calar === 'em-tratamento' || calar === 'ja-compareceu') && !doFunil) {
       await paraAEquipe(calar === 'em-tratamento' ? 'paciente em tratamento na clínica — a Sofia não atende quem já é paciente' : 'paciente que já passou pela avaliação — a Sofia não atende quem já é paciente');
     }
     return 'calada';
