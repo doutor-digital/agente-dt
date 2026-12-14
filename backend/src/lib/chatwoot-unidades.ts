@@ -55,7 +55,7 @@ export interface CaixaConfig {
  * `chatwoot-demora-equipe` põe a caixa SÓ nos avisos de demora à EQUIPE (10 e 30 min: WhatsApp e nota com menção); a mensagem de espera ao paciente (5 min) não vale em caixa com lista.
  * `chatwoot-agenda` (11/12/2026, o 0153): a agenda da franquia preenche data, hora, situação e categoria da consulta no cartão e move a etapa (`varrerAgenda` lê `caixasDaAutomacao`).
  */
-export const AUTOMACOES_POR_CAIXA = ['chatwoot-ia', 'chatwoot-contexto-paciente', 'chatwoot-sofia-parou', 'chatwoot-sofia-retomada', 'chatwoot-sofia-modelo', 'chatwoot-aviso-agendamento', 'chatwoot-capi', 'chatwoot-origem', 'chatwoot-demora-equipe', 'registro-do-contexto', 'chatwoot-enxerga-paciente', 'chatwoot-agenda', 'chatwoot-ja-respondido'] as const;
+export const AUTOMACOES_POR_CAIXA = ['chatwoot-ia', 'chatwoot-contexto-paciente', 'chatwoot-sofia-parou', 'chatwoot-sofia-retomada', 'chatwoot-sofia-modelo', 'chatwoot-aviso-agendamento', 'chatwoot-capi', 'chatwoot-origem', 'chatwoot-demora-equipe', 'registro-do-contexto', 'chatwoot-enxerga-paciente', 'chatwoot-agenda', 'chatwoot-ja-respondido', 'chatwoot-cartao-unico'] as const;
 
 /** Os dados que entram NO TEXTO dos modelos do WhatsApp (ficam gravados no corpo aprovado na Meta). */
 export interface DadosDosModelos {

@@ -34,6 +34,20 @@ test('primeira junção (sem carimbo): união, a conversa mais recente ganha o c
   assert.equal(p.gravar.length, 2);
 });
 
+test('conversa NOVA com a etapa padrão não derruba o cartão adiantado de quem já foi junto', () => {
+  const cartao = { etapa: 'Agendado', data_consulta: '2026-12-20' };
+  const p = planoDaPessoa([m(1, 3, 100, { ...cartao, [ATRIBUTO_CARIMBO]: carimbo(cartao) }), m(2, 10, 300, { etapa: 'Novo lead' })])!;
+  assert.deepEqual(p.cartao, cartao);
+  assert.deepEqual(p.gravar, [{ id: 2, motivo: 'cartao' }]);
+});
+
+test('conversa antiga resolvida na MESMA caixa não entra: só a mais recente de cada caixa conta', () => {
+  const p = planoDaPessoa([m(1, 3, 10, { etapa: 'Perdido', retomar_em: '2026-01-01' }), m(2, 3, 500, { etapa: 'Agendado' }), m(3, 10, 400, {})])!;
+  assert.deepEqual(p.cartao, { etapa: 'Agendado' });
+  assert.ok(!p.gravar.some((g) => g.id === 1));
+  assert.equal(planoDaPessoa([m(1, 3, 10, { etapa: 'Perdido' }), m(2, 3, 500, {})]), null);
+});
+
 test('conversa nova e vazia que chega: recebe o cartão da outra, sem tirar nada da que já tinha', () => {
   const cartao = { etapa: 'Agendado', data_consulta: '2026-12-20' };
   const p = planoDaPessoa([m(1, 2, 100, { ...cartao, [ATRIBUTO_CARIMBO]: carimbo(cartao) }), m(2, 10, 300, {})])!;
@@ -121,6 +135,18 @@ test('ciclo ligado: junta, e o 2º ciclo não grava NADA (ponto fixo: sem regrav
   assert.equal((await cicloCartaoUnico(p, [2, 10], 'ligado')).gravadas, 0);
 });
 
+test('a dona é gravada por ÚLTIMO, e se uma conversa mudou no caminho NINGUÉM do grupo é gravado', async () => {
+  const convs = [conv(1, 7, 2, 100, { etapa: 'Agendado' }), conv(2, 7, 10, 200, { etapa: 'Perdido' })];
+  const { p, gravacoes } = chatwootDeMentira(convs);
+  await cicloCartaoUnico(p, [2, 10], 'ligado');
+  assert.equal(gravacoes[gravacoes.length - 1]!.id, 2);
+  const c2 = [conv(1, 7, 2, 100, { etapa: 'Agendado' }), conv(2, 7, 10, 200)];
+  const b = chatwootDeMentira(c2);
+  b.mudarAntesDeGravar.add(2);
+  await cicloCartaoUnico(b.p, [2, 10], 'ligado');
+  assert.equal(b.gravacoes.length, 0);
+});
+
 test('só no papel: decide e conta, mas NÃO grava', async () => {
   const convs = [conv(1, 7, 2, 100, { etapa: 'Agendado' }), conv(2, 7, 10, 200)];
   const { p, gravacoes } = chatwootDeMentira(convs);
@@ -145,8 +171,11 @@ test('teto de gravações por ciclo; o resto fica para o próximo', async () => 
   for (let i = 0; i < MAX_GRAVACOES_POR_CICLO + 5; i++) convs.push(conv(100 + i * 2, 1000 + i, 2, 10, { etapa: 'Agendado' }), conv(101 + i * 2, 1000 + i, 10, 20));
   const { p } = chatwootDeMentira(convs);
   const r = await cicloCartaoUnico(p, [2, 10], 'ligado');
-  assert.equal(r.gravadas, MAX_GRAVACOES_POR_CICLO);
-  assert.ok(r.puladas >= 5);
+  assert.equal(r.gravadas, MAX_GRAVACOES_POR_CICLO); // 10 pessoas inteiras (2 gravações cada)
+  assert.ok(r.puladas >= 30);
+  const porPessoa = new Map<number, number>();
+  for (const c of convs) if (c.attrs[ATRIBUTO_CARIMBO]) porPessoa.set(c.contato, (porPessoa.get(c.contato) ?? 0) + 1);
+  assert.ok([...porPessoa.values()].every((n) => n === 2), 'o teto nunca corta uma pessoa no meio');
 });
 
 test('duas conversas na MESMA caixa não são o caso (uma caixa só = nada a fazer)', async () => {
