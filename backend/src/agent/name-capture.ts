@@ -187,7 +187,7 @@ const NAO_E_SOBRENOME_APOS_CONECTOR = new Set([
  * Lugares que já viraram «nome» («Meu nome é Goiânia»). Só nome de lugar que NÃO é também nome de gente — Vitória, Natal, Santos, Campos,
  * Serra, Cristina, Salvador (nome e cidade) ficam de fora.
  */
-const LUGARES = new Set([
+export const LUGARES = new Set([
   'goiania', 'brasilia', 'manaus', 'belem', 'recife', 'curitiba', 'palmas', 'cuiaba', 'teresina', 'maceio', 'aracaju', 'florianopolis',
   'fortaleza', 'joinville', 'uberlandia', 'campinas', 'guarulhos', 'osasco', 'sorocaba', 'londrina', 'maringa', 'anapolis', 'araguari',
   'parauapebas', 'maraba', 'imperatriz', 'araguaina', 'acailandia', 'balsas', 'bebedouro', 'taubate', 'olimpia', 'mossoro', 'timbo',

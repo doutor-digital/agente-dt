@@ -18,7 +18,7 @@
  * DESLIGADA; «só no papel» anota o que gravaria. Como a rede roda a cada turno, se algo de fora (o Evolution, com o pushName) trocar o nome bom por
  * um provisório, o turno seguinte o grava de novo; nome com letra que alguém ponha por cima nunca é tocado.
  */
-import { askedForName, detectNameDisclosure, looksLikeName, nomeCorroborado, titleCaseName } from '../agent/name-capture.js';
+import { detectNameDisclosure, looksLikeName, LUGARES, nomeCorroborado, titleCaseName } from '../agent/name-capture.js';
 
 export const ID_NOME_NO_CONTATO = 'chatwoot-nome-no-contato';
 
@@ -44,7 +44,7 @@ const ANTES = '(?<![\\p{L}\\p{N}_])';
 const DEPOIS = '(?![\\p{L}\\p{N}_])';
 const fr = (corpo: string): string => `${ANTES}(?:${corpo})${DEPOIS}`;
 const PARENTES =
-  'm[ãa]e|m[ãa]ezinha|pai|painho|m[ãa]inha|esposa|esposo|mulher|marido|companheir[oa]|filh[oa]|av[óo]|av[ôo]|v[óo]|v[ôo]|irm[ãa]o?|tia|tio|sogr[oa]|genro|nora|namorad[oa]|noiv[oa]|amig[oa]|cunhad[oa]|prim[oa]|neto|neta|sobrinh[oa]|padrinho|madrinha|padrasto|madrasta|entead[oa]|patr[ãa]o|patroa|chefe|vizinh[oa]|colega|cuidador[a]?|acompanhante|conhecid[oa]|parente';
+  'm[ãa]e|m[ãa]ezinha|pai|painho|m[ãa]inha|esposa|esposo|mulher|marido|companheir[oa]|filh[oa]|av[óo]|av[ôo]|v[óo]|v[ôo]|irm[ãa]o?|tia|tio|sogr[oa]|genro|nora|namorad[oa]|noiv[oa]|amig[oa]|cunhad[oa]|prim[oa]|neto|neta|sobrinh[oa]|papai|mam[ãa]e|mainha|vov[óo]|vov[ôo]|titia|titio|padrinho|madrinha|padrasto|madrasta|entead[oa]|patr[ãa]o|patroa|chefe|vizinh[oa]|colega|cuidador[a]?|acompanhante|conhecid[oa]|parente';
 
 /** A fala fala de OUTRA pessoa («é para a minha mãe», «meu esposo, João», «o nome dela é…») ou nega a identidade («não sou eu»): o nome que vier junto não é o do paciente. */
 const OUTRA_PESSOA = new RegExp(
@@ -55,6 +55,10 @@ const OUTRA_PESSOA = new RegExp(
     fr('n[ãa]o\\s+[ée]\\s+(?:o\\s+)?meu\\s+nome'),
     fr('(?:[ée]|seria|ser[áa]|vai\\s+ser)\\s+(?:para|pra|pro)\\s+(?:a|o|minha|meu|uma|um|ele|ela|eles|elas|outra|outro)'),
     fr('(?:para|pra|pro)\\s+(?:ele|ela|eles|elas)'),
+    // «pra uma amiga», «pro papai», «para o seu José», «pra dona Maria», «consulta pra mãe»: com ou sem artigo, sem exigir «é» nem «minha/meu»
+    fr(`(?:para|pra|pro)\\s+(?:(?:a|o|as|os|uma|um|minha|meu|sua|seu|dona)\\s+)?(?:${PARENTES})`),
+    fr('(?:para|pra|pro)\\s+(?:o\\s+|a\\s+)?(?:seu|sua|dona|dom)\\s+\\p{L}+'),
+    fr('esse\\s+[ée]\\s+o\\s+nome\\s+d[aeo]'),
     fr('nome\\s+d(?:ela|ele|a\\s+paciente|o\\s+paciente|a\\s+pessoa)'),
     fr('(?:ela|ele)\\s+(?:se\\s+chama|chama)'),
     fr('filh[oa]\\s+d[aeo]s?'),
@@ -81,14 +85,52 @@ const NEGACAO = new RegExp(
 const FORTE = new RegExp(`${fr('me\\s+chamo')}|${fr('meu\\s+nome(?:\\s+completo)?\\s+(?:é|eh|e)')}`, 'iu');
 
 /** A pergunta da clínica é sobre o nome DE QUEM ESTÁ CONVERSANDO? «Nome dela», «do paciente», «de quem vai se consultar» não são. */
-const PERGUNTA_DE_TERCEIRO = new RegExp(fr('dela|dele|d[oa]\\s+paciente|paciente|quem\\s+vai|quem\\s+ir[áa]|d[ao]\\s+pessoa|desta\\s+pessoa|do\\s+seu\\s+(?:familiar|filho|marido|pai)|da\\s+sua\\s+(?:familiar|filha|esposa|m[ãa]e)'), 'iu');
+const PERGUNTA_DE_TERCEIRO = new RegExp(fr('de\\s+quem|dela|dele|d[oa]\\s+paciente|paciente|pessoa\\s+que|ser[áa]\\s+atendid|atendid[oa]|quem\\s+vai|quem\\s+ir[áa]|d[ao]\\s+pessoa|desta\\s+pessoa|do\\s+seu\\s+(?:familiar|filho|marido|pai)|da\\s+sua\\s+(?:familiar|filha|esposa|m[ãa]e)'), 'iu');
 
 const sem = (s: string): string => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 const primeiro = (nome: string): string => sem(nome.split(/\s+/)[0] ?? '');
 
 /** A pergunta da clínica é pelo nome do PRÓPRIO contato («como posso te chamar?», «seu nome»), e não «dela», «do paciente», «de quem vai se consultar»? */
+const PERGUNTA_DO_CONTATO = new RegExp(
+  [
+    fr('como\\s+(?:posso|devo|eu\\s+posso|vou)\\s+te\\s+chamar'),
+    fr('como\\s+(?:voc[êe]|vc|o\\s+senhor|a\\s+senhora)\\s+(?:se\\s+)?chama'),
+    fr('com\\s+quem\\s+(?:eu\\s+)?(?:falo|estou\\s+falando|to\\s+falando)'),
+    fr('(?:qual\\s+(?:[ée]\\s+)?)?(?:o\\s+)?seu\\s+(?:primeiro\\s+)?nome(?!\\s+completo)'),
+  ].join('|'),
+  'iu',
+);
 function perguntaDoNomeDoContato(fala: string): boolean {
-  return askedForName(fala) && !PERGUNTA_DE_TERCEIRO.test(fala);
+  // «nome completo?» sozinho NÃO conta: costuma ser o do paciente da consulta
+  return PERGUNTA_DO_CONTATO.test(fala) && !PERGUNTA_DE_TERCEIRO.test(fala);
+}
+
+/** Palavras que NÃO são nome de gente (no ramo «só o nome» do segundo caminho): lugar, convênio, rede social, doença, serviço, profissão, tempo e apelido. */
+const NAO_E_NOME = new Set(
+  (
+    'unimed hapvida bradesco amil sulamerica cassi particular plano planos convenio convenios sus ' +
+    'instagram facebook whatsapp zap tiktok youtube google anuncio anuncios ' +
+    'escoliose artrose hernia ciatico ciatica fibromialgia tendinite osteoporose lombalgia cervicalgia protrusao reumatismo dor dores ' +
+    'pilates fisioterapia rpg acupuntura massagem consulta tratamento exame exames ressonancia informacao informacoes valor valores preco precos horario horarios endereco agendamento agenda atendimento urgente urgencia orcamento duvida pagamento pix boleto cartao ' +
+    'fisioterapeuta medico medica doutor doutora dr dra enfermeiro enfermeira professor professora advogado advogada motorista pedreiro ' +
+    'amanha cedo cedinho hoje manha tarde noite segunda terca quarta quinta sexta sabado domingo ' +
+    'gordinho gordinha nega neguinho neguinha baixinho baixinha magrinho magrinha careca mano mana amor querido querida bebe princesa lindo linda moreno morena loiro loira tio tia vo vovo chefe patrao ' +
+    'obrigado obrigada ok sim nao'
+  ).split(' '),
+);
+const SUFIXO_DE_COISA = /(?:cao|coes|mento|mentos|dade|dades|logia|algia|ismo)$/;
+function palavraDeCoisa(nome: string): boolean {
+  return sem(nome)
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+    .some((w) => NAO_E_NOME.has(w) || LUGARES.has(w) || SUFIXO_DE_COISA.test(w));
+}
+
+/** A resposta da clínica trata a pessoa DIRETAMENTE pelo nome («Prazer, X», «Oi, X», «Olá, X», «Obrigada, X», «Bem-vindo, X»…)? «X,» solto no começo, «A Dra. X…» e «o X atende» não. */
+function tratouPeloNome(resposta: string, primeiroNome: string): boolean {
+  const r = sem(resposta).replace(/^[^a-z]+/, '').slice(0, 140);
+  const saudacao = '(?:oii*|ola|prazer(?:\\s+em\\s+(?:te\\s+)?conhecer)?|muito\\s+prazer|obrigad[oa]|bem[- ]vind[oa]|certo|perfeito|otimo|anotado|beleza|show|legal|boa\\s+(?:tarde|noite)|bom\\s+dia|tudo\\s+bem)';
+  return new RegExp(`^${saudacao}[\\s,!.:…-]{1,4}${primeiroNome}(?![a-z0-9])`).test(r);
 }
 
 /**
@@ -103,16 +145,16 @@ function nomePeloTrio(texto: string, respostaSeguinte: string | null): string | 
   if (!nome) {
     // «só o nome»: nada além de 1 a 4 palavras de letras (emoji e pontuação final saem)
     if (texto.includes('?') || /\d/.test(texto)) return null;
+    if (/\p{L}\s+(?:e|ou)\s+\p{L}/iu.test(texto)) return null; // «Ana e Pedro»: duas pessoas
     const limpo = texto.replace(/[^\p{L}\p{M}'\-\s]/gu, ' ').replace(/\s+/g, ' ').trim();
     const palavras = limpo.split(' ');
     if (!limpo || palavras.length > 4 || !palavras.every((w) => /^\p{L}[\p{L}\p{M}'\-]*$/u.test(w))) return null;
     nome = limpo;
   }
-  if (!nome || !looksLikeName(nome, true)) return null;
-  // (3) a clínica tratou a pessoa por esse nome (o primeiro nome, palavra inteira, no começo da resposta)
-  const primeiroNome = primeiro(nome);
-  const inicio = sem(respostaSeguinte).slice(0, 120);
-  if (!new RegExp(`(?<![a-z0-9])${primeiroNome.replace(/[^a-z0-9]/g, '')}(?![a-z0-9])`).test(inicio) || primeiroNome.length < 3) return null;
+  if (!nome || !looksLikeName(nome, true) || palavraDeCoisa(nome)) return null;
+  // (3) a clínica tratou a pessoa DIRETAMENTE por esse nome (o primeiro nome, palavra inteira, logo depois de uma saudação)
+  const primeiroNome = primeiro(nome).replace(/[^a-z0-9]/g, '');
+  if (primeiroNome.length < 3 || !tratouPeloNome(respostaSeguinte, primeiroNome)) return null;
   return titleCaseName(nome);
 }
 
@@ -138,6 +180,8 @@ export function nomeQueOPacienteDisse(falas: readonly FalaDaConversa[]): string 
       continue;
     }
     const forte = FORTE.test(texto);
+    // «Ana e Pedro» como resposta: duas pessoas, não grava nenhuma
+    if (!forte && /\p{L}\s+(?:e|ou|&)\s+\p{Lu}/u.test(texto)) continue;
     // a última fala da clínica ANTES desta e a primeira DEPOIS dela (para o segundo caminho de prova)
     let antes: string | null = null;
     for (let j = i - 1; j >= 0; j--) {
@@ -152,7 +196,7 @@ export function nomeQueOPacienteDisse(falas: readonly FalaDaConversa[]): string 
       // a pergunta é a última fala da clínica ANTES desta
       for (let j = i - 1; j >= 0; j--) {
         if (falas[j]!.role === 'assistant') {
-          perguntou = askedForName(falas[j]!.content) && !PERGUNTA_DE_TERCEIRO.test(falas[j]!.content);
+          perguntou = perguntaDoNomeDoContato(falas[j]!.content);
           break;
         }
       }

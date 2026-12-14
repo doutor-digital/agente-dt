@@ -126,7 +126,7 @@ test('trio completo: pergunta do contato + «me chamo X»/só o nome + «Prazer,
   assert.equal(nomeQueOPacienteDisse([Q, u('Me chamo Belarmino Quintela'), a('Prazer, Belarmino! Em que posso ajudar?')]), 'Belarmino Quintela');
   assert.equal(nomeQueOPacienteDisse([Q, u('meu nome é Zeferina'), a('Prazer, Zeferina! Como posso ajudar?')]), 'Zeferina');
   assert.equal(nomeQueOPacienteDisse([Q, u('Anastácio'), a('Prazer, Anastácio! Me conta o que está sentindo.')]), 'Anastácio');
-  assert.equal(nomeQueOPacienteDisse([a('Qual o seu nome completo?'), u('Orlinda da Silva'), a('Obrigada, Orlinda! Já te ajudo.')]), 'Orlinda Da Silva');
+  assert.equal(nomeQueOPacienteDisse([a('Qual o seu nome? Como posso te chamar?'), u('Orlinda da Silva'), a('Obrigada, Orlinda! Já te ajudo.')]), 'Orlinda Da Silva');
   assert.deepEqual(decidirNomeDoContato({ nomeAtual: '.', telefone: TEL, contatoId: 9, falas: [Q, u('Anastácio')], respostaAtual: 'Prazer, Anastácio!' }), { grava: true, nome: 'Anastácio' });
 });
 
