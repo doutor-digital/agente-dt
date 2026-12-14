@@ -482,9 +482,15 @@ const REGRAS: string[] = [
   // embaixo, à direita, DENTRO do balão. Balão só de texto não tem <audio>/<video>/<img> e não muda. Versão FINAL (prévia aprovada em 07/12): no áudio sai a moldura `div.p-2` do player
   // (borda e fundo próprios que cobriam a hora) e a hora fica ABAIXO do player, sem sobrepor.
   `${R} :is(.left-bubble,.right-bubble):has(audio,video,img){display:flex!important;flex-direction:column!important;align-items:stretch!important}`,
-  `${R} :is(.left-bubble,.right-bubble):has(audio)>div.p-2{border:0!important;background:transparent!important;box-shadow:none!important;padding:4px 6px 0!important}`,
+  `${R} :is(.left-bubble,.right-bubble):has(audio)>div.p-2:where(:not(.cursor-pointer)){border:0!important;background:transparent!important;box-shadow:none!important;padding:4px 6px 0!important}`,
   `${R} :is(.left-bubble,.right-bubble):has(audio,video,img)>div.text-xs{align-self:flex-end!important;height:14px!important;min-height:0!important;line-height:14px!important;font-size:11px!important;margin:0 12px 6px 0!important;position:static!important;float:none!important}`,
   `${R} :is(.left-bubble,.right-bubble):has(audio,video,img)>div.text-xs *{line-height:14px!important}`,
+  // RESPOSTA COM CITAÇÃO num balão de áudio, vídeo ou imagem (13/12, «front quebrado»): o balão é coluna e a quebra fica ligada pela regra da citação; com a citação em «flex:0 0 100%»
+  // (feito para o balão em linha), ela tomava a ALTURA inteira e o player, a transcrição e a hora iam para uma 2ª coluna, fora do balão. Aqui a coluna não quebra e a citação tem a altura dela.
+  // align-self:stretch: o visual «WhatsApp Web» alinha os filhos do balão à direita (align-items:flex-end) e a citação curta ficava estreita, colada à direita.
+  // A moldura do player acima (div.p-2) também pegava a citação (o Chatwoot põe p-2 nas duas) e apagava a barra verde: por isso o «:where(:not(.cursor-pointer))» (o :where não muda a força da regra: a bolha sem citação fica igual, medido).
+  `${R} :is(.left-bubble,.right-bubble):has(audio,video,img):has(>div.cursor-pointer.rounded-lg:first-child){flex-wrap:nowrap!important}`,
+  `${R} :is(.left-bubble,.right-bubble):has(audio,video,img)>div.cursor-pointer.rounded-lg:first-child{flex:none!important;align-self:stretch!important}`,
   // 2) «Atribuído a…»: pílula verde; as outras linhas de sistema não mudam
   `${R} [data-bubble-name="activity"][content^="Atribuído a"]{background:var(--dd-wa-verde-claro)!important;color:var(--dd-wa-verde-texto)!important;font-weight:600;border:1px solid rgba(29,170,97,.35);padding:5px 14px!important;box-shadow:0 1px .5px rgba(11,20,26,.08)}`,
   `${R} [data-bubble-name="activity"][content^="Atribuído a"]>span::before{content:"👤 ";font-weight:400}`,
@@ -1067,6 +1073,8 @@ const MODO_JS = String.raw`(function(){
     var t = String(n > 99 ? '99+' : n); if (b.textContent !== t) b.textContent = t;
   }
   function atualizarFiltros(){
+    // visual «WhatsApp Web»: só a fileira de cima, que rola para o lado (chatwoot-aparencia-filtros.ts). Esta, de botões grandes, sai (pedido do João, 13/12); volta no visual «Atual»
+    if (visualWap()) { var velhas = document.querySelectorAll('[data-dd-filtros]'); for (var v = 0; v < velhas.length; v++) if (velhas[v].parentNode) velhas[v].parentNode.removeChild(velhas[v]); filtrosAssin = null; return; }
     var wrap = document.querySelector('.conversations-list-wrap'), lista = wrap && wrap.querySelector(':scope>.conversations-list'), conta = contaDaUrl();
     if (!wrap || !lista || conta === null) return;
     var vs = pastas(), assin = conta + '|' + vs.map(function(v){ return v.id + ':' + v.name; }).join(',');
