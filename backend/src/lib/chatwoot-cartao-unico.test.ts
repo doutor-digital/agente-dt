@@ -8,7 +8,7 @@ import { automacaoPorId, verificarCatalogo } from './automacoes.js';
 import { aplicarConfigs, SEMENTE_PARAUAPEBAS } from './chatwoot-unidades.js';
 import { criarContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import {
-  ATRIBUTO_CARIMBO, ATRIBUTO_COPIOU, ATRIBUTO_DE, camposDeCopia, datasDaCopia, lerCopiados, origensDaCopia, atributosDepois, bloqueioDoCartaoUnico, portasDoChatwoot, varrerCartaoUnico, camposDoCartao, carimbo, CAMPOS_DO_CARTAO, cicloCartaoUnico, MAX_GRAVACOES_POR_CICLO, planoDaPessoa,
+  caixasDoCartaoUnico, hojeEmBelem, ATRIBUTO_CARIMBO, ATRIBUTO_COPIOU, ATRIBUTO_DE, camposDeCopia, datasDaCopia, lerCopiados, origensDaCopia, atributosDepois, bloqueioDoCartaoUnico, portasDoChatwoot, varrerCartaoUnico, camposDoCartao, carimbo, CAMPOS_DO_CARTAO, cicloCartaoUnico, MAX_GRAVACOES_POR_CICLO, planoDaPessoa,
   type ConversaCrua, type Membro, type PortasCartaoUnico,
 } from './chatwoot-cartao-unico.js';
 
@@ -138,11 +138,11 @@ test('ciclo ligado: junta, e o 2º ciclo não grava NADA (ponto fixo: sem regrav
   assert.equal((await cicloCartaoUnico(p, [2, 10], 'ligado')).gravadas, 0);
 });
 
-test('a dona é gravada por ÚLTIMO, e se uma conversa mudou no caminho NINGUÉM do grupo é gravado', async () => {
+test('quem só leva o carimbo é gravado por ÚLTIMO, e se uma conversa mudou no caminho NINGUÉM do grupo é gravado', async () => {
   const convs = [conv(1, 7, 2, 100, { etapa: 'Agendado' }), conv(2, 7, 10, 200, { etapa: 'Perdido' })];
   const { p, gravacoes } = chatwootDeMentira(convs);
   await cicloCartaoUnico(p, [2, 10], 'ligado');
-  assert.equal(gravacoes[gravacoes.length - 1]!.id, 2);
+  assert.deepEqual(gravacoes.map((g) => g.id), [2, 1], 'a 2 recebe o Agendado (o vivo ganha do Perdido) e a 1 só leva o carimbo, por último');
   const c2 = [conv(1, 7, 2, 100, { etapa: 'Agendado' }), conv(2, 7, 10, 200)];
   const b = chatwootDeMentira(c2);
   b.mudarAntesDeGravar.add(2);
@@ -327,7 +327,7 @@ test('varredura LIGADA com CAPI/régua ligados roda em «só no papel»: decide,
   try {
     const lote = chatDoLote([conv(1, 7, 2, 100, { etapa: 'Agendado' }), conv(2, 7, 10, 200)]);
     const ctx = criarContextoChatwoot({ url: 'https://chat.exemplo', conta: 1, token: 't' }, { fetch: (async () => new Response('{}')) as unknown as typeof fetch });
-    const e = { CHATWOOT_CARTAO_UNICO_SLUGS: SLUG, CHATWOOT_REGUA_SLUGS: SLUG, CHATWOOT_API_TOKEN: 't', CHATWOOT_CONTA_ID: '1' } as unknown as NodeJS.ProcessEnv;
+    const e = { CHATWOOT_CARTAO_UNICO_SLUGS: SLUG, CHATWOOT_CARTAO_UNICO_CAIXAS: `${SLUG}:2+10`, CHATWOOT_REGUA_SLUGS: SLUG, CHATWOOT_API_TOKEN: 't', CHATWOOT_CONTA_ID: '1' } as unknown as NodeJS.ProcessEnv;
     await varrerCartaoUnico(ctx, e, () => lote.p);
     assert.ok(!lote.chamadas.some((c) => c.startsWith('grava:')), 'travado: nenhuma gravação');
     // régua liberada pela variável: grava
@@ -416,4 +416,93 @@ test('Agendado e Confirmado são a MESMA consulta: o campo segue como cópia; ou
   assert.deepEqual(camposDeCopia({ etapa: 'confirmado ', ...marca }), ['etapa']);
   assert.deepEqual(camposDeCopia({ etapa: 'Compareceu', ...marca }), []);
   assert.deepEqual(camposDeCopia({ etapa: 'Perdido', ...marca }), []);
+});
+
+// ── 1ª JUNÇÃO (decisão de 14/12): regra única e simples ─────────────────────────────────────────────────────────
+
+const HOJE = '2026-12-14';
+const VIVO = { etapa: 'Agendado', data_consulta: '2026-12-16', hora_consulta: '09:00', situacao_consulta: 'Agendado' };
+
+test('1ª junção, as duas SEM carimbo: a consulta de hoje em diante ganha do Perdido velho (o caso comum), qualquer que seja a mais recente', () => {
+  const reaberta = { etapa: 'Perdido', motivo_nao_agendamento: 'Sem interesse', data_consulta: '2026-11-03' };
+  for (const [a, b] of [[300, 100], [100, 300]] as const) {
+    const p = planoDaPessoa([m(10, 3, a, VIVO), m(2, 10, b, reaberta)], HOJE)!;
+    assert.deepEqual(p.cartao, VIVO, 'o Agendado 16/12 vive; o Perdido 03/11 não apaga');
+    assert.ok(p.conflitos.includes('etapa'), 'o desencontro vai no log');
+    assert.deepEqual(p.gravar.map((g) => g.id).sort((x, y) => x - y), [2, 10]);
+  }
+});
+
+test('1ª junção: consulta futura ganha de consulta PASSADA e de vazio; encerrada (Perdido/Frio) só PREENCHE o que falta', () => {
+  const passada = { etapa: 'Pós-consulta', data_consulta: '2026-11-20', hora_consulta: '15:00', situacao_consulta: 'Atendido' };
+  const p = planoDaPessoa([m(1, 3, 300, passada), m(2, 10, 100, { data_consulta: '2026-12-18', hora_consulta: '10:00' })], HOJE)!;
+  assert.equal(p.cartao.data_consulta, '2026-12-18');
+  assert.equal(p.cartao.hora_consulta, '10:00');
+  assert.ok(!('situacao_consulta' in p.cartao), 'a situação «Atendido» da consulta passada não gruda na consulta nova (bloco inteiro de uma só)');
+  // a encerrada só preenche: o que o vivo não tem (a qualificação) vem dela
+  const q = planoDaPessoa([m(1, 3, 100, { etapa: 'Agendado' }), m(2, 10, 300, { etapa: 'Perdido', qualificacao: 'Morno' })], HOJE)!;
+  assert.deepEqual(q.cartao, { etapa: 'Agendado', qualificacao: 'Morno' });
+});
+
+test('1ª junção: conversa NOVA da caixa 2 marcada «Agendado» antes da 1ª passada NÃO perde (nem para o Perdido velho, nem para consulta passada)', () => {
+  const nova = { etapa: 'Agendado' };
+  assert.deepEqual(planoDaPessoa([m(1, 2, 500, nova), m(2, 10, 100, { etapa: 'Perdido', motivo_nao_agendamento: 'Sem interesse' })], HOJE)!.cartao, nova);
+  assert.deepEqual(planoDaPessoa([m(2, 10, 100, { etapa: 'Perdido' }), m(1, 2, 500, nova)], HOJE)!.cartao, nova);
+  const passada = { etapa: 'Pós-consulta', data_consulta: '2026-10-01', situacao_consulta: 'Atendido' };
+  assert.equal(planoDaPessoa([m(1, 2, 500, nova), m(2, 10, 900, passada)], HOJE)!.cartao.etapa, 'Agendado');
+});
+
+test('1ª junção: DUAS consultas futuras diferentes = conflito real: NÃO copia nada, deixa como está nas duas e conta o conflito no log', async () => {
+  const a = { etapa: 'Agendado', data_consulta: '2026-12-16', hora_consulta: '09:00' };
+  const b = { etapa: 'Agendado', data_consulta: '2026-12-18', hora_consulta: '14:00' };
+  const p = planoDaPessoa([m(1, 3, 100, a), m(2, 10, 200, b)], HOJE)!;
+  assert.equal(p.origem, 'conflito');
+  assert.deepEqual(p.gravar, []);
+  assert.ok(p.conflitos.length > 0);
+  // a mesma data com hora diferente também é conflito; a MESMA consulta nas duas não é
+  assert.equal(planoDaPessoa([m(1, 3, 100, a), m(2, 10, 200, { ...a, hora_consulta: '10:00' })], HOJE)!.origem, 'conflito');
+  assert.notEqual(planoDaPessoa([m(1, 3, 100, a), m(2, 10, 200, { ...a })], HOJE)!.origem, 'conflito');
+  // no ciclo: nada é gravado e o resumo conta
+  const convs = [conv(1, 7, 2, 100, a), conv(2, 7, 10, 200, b)];
+  const { p: portas, gravacoes } = chatwootDeMentira(convs);
+  const r = await cicloCartaoUnico(portas, [2, 10], 'ligado');
+  assert.equal(gravacoes.length, 0);
+  assert.equal(r.conflitosReais, 1);
+  assert.deepEqual(convs.map((c) => c.attrs.data_consulta), ['2026-12-16', '2026-12-18'], 'cada uma como estava');
+});
+
+test('hojeEmBelem: UTC−3', () => {
+  assert.equal(hojeEmBelem(new Date('2026-12-15T02:30:00Z')), '2026-12-14');
+  assert.equal(hojeEmBelem(new Date('2026-12-15T03:30:00Z')), '2026-12-15');
+});
+
+test('as caixas do cartão único vêm de LISTA EXPLÍCITA por unidade: a caixa 3 fica de fora; sem a lista não junta nada', () => {
+  aplicarConfigs([{ ...SEMENTE_PARAUAPEBAS, caixas: [{ id: 2, tipo: 'cloud' }, { id: 3, tipo: 'cloud' }, { id: 4, tipo: 'historico' }, { id: 10, tipo: 'cloud' }] }]);
+  try {
+    const e = (v: string | undefined) => ({ CHATWOOT_CARTAO_UNICO_CAIXAS: v }) as unknown as NodeJS.ProcessEnv;
+    assert.deepEqual(caixasDoCartaoUnico('doutor-hernia-parauapebas', e('doutor-hernia-parauapebas:2+10')), [2, 10]);
+    assert.deepEqual(caixasDoCartaoUnico('doutor-hernia-parauapebas', e(undefined)), [], 'sem lista: nada');
+    assert.deepEqual(caixasDoCartaoUnico('doutor-hernia-parauapebas', e('outra:2+10')), [], 'lista de outra unidade');
+    assert.deepEqual(caixasDoCartaoUnico('doutor-hernia-parauapebas', e('doutor-hernia-parauapebas:2')), [], 'menos de 2 caixas: nada');
+    assert.deepEqual(caixasDoCartaoUnico('doutor-hernia-parauapebas', e('doutor-hernia-parauapebas:2+4+10')), [2, 10], 'histórico nunca entra');
+    assert.deepEqual(caixasDoCartaoUnico('doutor-hernia-parauapebas', e('doutor-hernia-parauapebas:2+99')), [2], 'caixa que não é da unidade não conta (e com menos de 2 o ciclo não roda)');
+  } finally {
+    aplicarConfigs([SEMENTE_PARAUAPEBAS]);
+  }
+});
+
+test('conversa NOVA/REABERTA que recebe a cópia SEM carimbo próprio nunca leva data: o «Fechou» antigo da caixa 2 não vira Purchase de hoje, nem o «Agendado» um AddToCart (pessoa já junta, anúncio 60 dias depois)', async () => {
+  for (const antigo of [{ etapa: 'Pós-consulta', fechou_tratamento: 'sim' }, { etapa: 'Agendado' }]) {
+    const carimbada = { ...antigo, [ATRIBUTO_CARIMBO]: carimbo(antigo) }; // a conversa da caixa 2 já foi junta há tempos
+    const convs = [conv(1, 7, 2, 100, carimbada), conv(2, 7, 10, 900)]; // a conversa NOVA da caixa 10 (sem carimbo) acabou de abrir
+    const { p } = chatDoLote(convs);
+    await cicloCartaoUnico(p, [2, 10], 'ligado');
+    assert.deepEqual(lerCopiados(convs[1]!.attrs), antigo, 'recebeu o cartão por cópia');
+    assert.deepEqual(datasDaCopia(convs[1]!.attrs), {}, '…mas SEM data: nunca gera evento');
+    assert.ok(typeof convs[1]!.attrs[ATRIBUTO_CARIMBO] === 'string', 'agora tem carimbo');
+    // depois (já com carimbo), a mudança REAL na origem leva a data
+    convs[0]!.attrs = { ...convs[0]!.attrs, etapa: 'Compareceu' };
+    await cicloCartaoUnico(p, [2, 10], 'ligado');
+    assert.deepEqual(Object.keys(datasDaCopia(convs[1]!.attrs)), ['etapa']);
+  }
 });

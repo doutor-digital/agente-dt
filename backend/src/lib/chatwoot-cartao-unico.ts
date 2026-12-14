@@ -32,7 +32,8 @@ import { createHash } from 'node:crypto';
 import { logger } from './logger.js';
 import { algumaUnidadeForaDeDesligado, estadoDaAutomacao, type Estado } from './automacoes-estado.js';
 import { chamar, contaChatwootDoAmbiente, contextoDaUnidade, criarContextoChatwoot, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
-import { CAIXAS_CAPI, CAIXAS_REGUA, automacaoNaCaixa, configDaUnidade, unidadeDaCaixa, unidadesConfiguradas } from './chatwoot-unidades.js';
+import { CAIXAS_CAPI, CAIXAS_REGUA, configDaUnidade, unidadeDaCaixa, unidadesConfiguradas } from './chatwoot-unidades.js';
+import { caixasDoCartaoUnicoNaLista } from './chatwoot-cartao-unico-caixas.js';
 import { paginasDaCaixa } from './chatwoot-caixa-lista.js';
 import { ehArquivo } from './chatwoot-regua.js';
 import { ATRIBUTO_COPIOU, ATRIBUTO_DE, ATRIBUTO_EM, camposDeCopia, datasDaCopia, lerCopiados, origensDaCopia } from './chatwoot-cartao-unico-copia.js';
@@ -78,7 +79,7 @@ const ordenar = (c: Campos): Campos => Object.fromEntries(Object.keys(c).sort().
 export const carimbo = (c: Campos): string => createHash('sha1').update(JSON.stringify(ordenar(c))).digest('hex').slice(0, 12);
 const iguais = (a: Campos, b: Campos): boolean => carimbo(a) === carimbo(b);
 
-export type Origem = 'ja-igual' | 'so-carimbo' | 'copia-da-que-mudou' | 'uniao';
+export type Origem = 'ja-igual' | 'so-carimbo' | 'copia-da-que-mudou' | 'uniao' | 'conflito';
 export interface Plano {
   dona: number;
   origem: Origem;
@@ -108,8 +109,13 @@ export const BLOCOS_DO_CARTAO: ReadonlyArray<readonly string[]> = [
 ];
 const BLOCO_DO_CAMPO: ReadonlyMap<string, readonly string[]> = new Map(BLOCOS_DO_CARTAO.flatMap((b) => b.map((f) => [f, b] as const)));
 
+const semAcento = (v: unknown): string => String(v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+/** «Hoje» em Belém (UTC−3, sem horário de verão), AAAA-MM-DD. */
+export const hojeEmBelem = (agora: Date = new Date()): string => new Date(agora.getTime() - 3 * 3_600_000).toISOString().slice(0, 10);
+const consultaDeHojeEmDiante = (c: Campos, hoje: string): boolean => /^\d{4}-\d{2}-\d{2}/.test(String(c.data_consulta ?? '')) && String(c.data_consulta).slice(0, 10) >= hoje;
+
 /** A decisão para UMA pessoa. Pura. Grupo com menos de 2 conversas: nada a fazer. */
-export function planoDaPessoa(todos: readonly Membro[]): Plano | null {
+export function planoDaPessoa(todos: readonly Membro[], hoje: string = hojeEmBelem()): Plano | null {
   // UMA conversa por caixa: a mais recente. As antigas (resolvidas há meses, de outra rodada) têm cartão velho que não pode voltar para a conversa viva.
   const porCaixa = new Map<number, Membro>();
   for (const x of [...todos].sort(maisRecentePrimeiro)) if (!porCaixa.has(x.caixa)) porCaixa.set(x.caixa, x);
@@ -150,8 +156,20 @@ export function planoDaPessoa(todos: readonly Membro[]): Plano | null {
     cartao = mudadas[0]!.campos; // a única que mudou e tinha carimbo: a cópia dela vale inteira (inclusive campo esvaziado)
     for (const k of Object.keys(cartao)) origens[k] = mudadas[0]!.m.id;
     origem = 'copia-da-que-mudou';
+  } else if (!grupoJaJunto) {
+    // 1ª JUNÇÃO (nenhuma conversa carimbada): regra única e simples, nada de «a mais recente ganha».
+    //  a) a consulta de HOJE em diante (e quem está Agendado/Confirmado) ganha de consulta passada, de Perdido/Frio e de vazio;
+    //  b) conversa encerrada (Perdido/Frio sem consulta de pé, ex.: uma resolvida velha que reabriu) só PREENCHE o que falta;
+    //  c) duas consultas futuras DIFERENTES (ou a mesma consulta com hora diferente) = conflito real: NÃO copia nada, deixa como está nas duas e conta como conflito para a equipe resolver.
+    const futuras = info.filter((i) => consultaDeHojeEmDiante(i.campos, hoje));
+    const distintas = new Set(futuras.map((i) => `${String(i.campos.data_consulta).slice(0, 10)}|${String(i.campos.hora_consulta ?? '')}`));
+    if (distintas.size > 1) return { dona: dona.id, origem: 'conflito', cartao: {}, gravar: [], conflitos: ['data_consulta', 'hora_consulta'], origens: {}, primeira: true };
+    const viva = (i: (typeof info)[number]): boolean => consultaDeHojeEmDiante(i.campos, hoje) || ['agendado', 'confirmado'].includes(semAcento(i.campos.etapa));
+    const encerrada = (i: (typeof info)[number]): boolean => !viva(i) && ['perdido', 'frio'].includes(semAcento(i.campos.etapa));
+    cartao = uniao([...info.filter(viva), ...info.filter((i) => !viva(i) && !encerrada(i)), ...info.filter(encerrada)]);
+    origem = 'uniao';
   } else {
-    // nenhuma mudou, ou a mudada é conversa nova (sem carimbo), ou várias mudaram: união; quem mudou vem primeiro, e dentro disso a mais recente
+    // nenhuma mudou, ou a mudada é conversa nova/reaberta (sem carimbo), ou várias mudaram: união; quem mudou vem primeiro, e dentro disso a mais recente
     const ordemUniao = [...info.filter((i) => i.mudou), ...info.filter((i) => !i.mudou && i.ref !== null), ...info.filter((i) => !i.mudou && i.ref === null)];
     cartao = uniao(ordemUniao);
     origem = 'uniao';
@@ -176,7 +194,7 @@ export function planoDaPessoa(todos: readonly Membro[]): Plano | null {
 
 /** Os atributos que a conversa deve ter depois: o que ela tinha FORA do cartão, mais o cartão certo e o carimbo. */
 /**
- * `quando` = o instante em que o cartão único VIU a mudança na origem; `null` na PRIMEIRA junção da pessoa (estado antigo): o campo copiado não leva data e nunca gera evento no CAPI.
+ * `quando` = o instante em que o cartão único VIU a mudança na origem; `null` (estado ANTIGO) na PRIMEIRA junção da pessoa E em toda conversa que recebe a cópia SEM ter carimbo próprio (nova ou reaberta: o cartão velho da outra conversa não nasce hoje): o campo copiado não leva data e nunca gera evento no CAPI.
  */
 export function atributosDepois(atuais: Record<string, unknown>, cartao: Campos, comoCopia = false, origens: Record<string, number> = {}, quando: string | null = null): Record<string, unknown> {
   const fora: Record<string, unknown> = {};
@@ -289,6 +307,8 @@ export interface Resumo {
   copias: number;
   carimbos: number;
   conflitos: number;
+  /** pessoas em CONFLITO REAL na 1ª junção (duas consultas futuras diferentes): nada foi copiado */
+  conflitosReais: number;
   /** o que o «só no papel» (ou o bloqueio) GRAVARIA: nunca se confunde com o que foi gravado */
   copiasPlanejadas: number;
   carimbosPlanejados: number;
@@ -297,7 +317,7 @@ export interface Resumo {
   puladas: number;
   falhas: number;
 }
-const novoResumo = (): Resumo => ({ pessoas: 0, conversas: 0, comTrabalho: 0, copias: 0, carimbos: 0, conflitos: 0, copiasPlanejadas: 0, carimbosPlanejados: 0, conflitosPlanejados: 0, gravadas: 0, puladas: 0, falhas: 0 });
+const novoResumo = (): Resumo => ({ pessoas: 0, conversas: 0, comTrabalho: 0, copias: 0, carimbos: 0, conflitos: 0, conflitosReais: 0, copiasPlanejadas: 0, carimbosPlanejados: 0, conflitosPlanejados: 0, gravadas: 0, puladas: 0, falhas: 0 });
 
 /** O que o «só no papel» já contou (por dona): o mesmo plano não é logado de novo a cada 2 min. */
 const assinaturasDoSeco = new Map<number, string>();
@@ -339,7 +359,7 @@ async function aplicar(p: PortasCartaoUnico, membros: readonly ConversaCrua[], p
         r.puladas += ordem.length - gravadasDaPessoa; // mudou depois da leitura do ciclo: para por aqui, o próximo ciclo decide de novo
         break;
       }
-      await p.gravar(g.id, atributosDepois(viva.attrs, plano.cartao, g.motivo === 'cartao', plano.origens, plano.primeira ? null : new Date().toISOString()));
+      await p.gravar(g.id, atributosDepois(viva.attrs, plano.cartao, g.motivo === 'cartao', plano.origens, plano.primeira || typeof viva.attrs[ATRIBUTO_CARIMBO] !== 'string' ? null : new Date().toISOString()));
       orcamento.restante--;
       gravadasDaPessoa++;
       if (g.motivo === 'cartao') copias++;
@@ -373,6 +393,16 @@ export async function cicloCartaoUnico(p: PortasCartaoUnico, caixas: readonly nu
     if (!plano) continue;
     r.pessoas++;
     r.conversas += membros.length;
+    if (plano.origem === 'conflito') {
+      // conflito real da 1ª junção: nada é copiado; vai para o log (uma vez por situação) para a equipe resolver
+      r.conflitosReais++;
+      const assinatura = `conflito|${membros.map((m) => m.id).sort().join(',')}`;
+      if (assinaturasDoSeco.get(plano.dona) !== assinatura) {
+        assinaturasDoSeco.set(plano.dona, assinatura);
+        logger.warn({ slug, conversas: membros.map((m) => m.id) }, `${ID_CARTAO_UNICO}: CONFLITO na 1ª junção — duas consultas futuras diferentes; não copiei nada, a equipe resolve`);
+      }
+      continue;
+    }
     if (!plano.gravar.length) continue;
     const contato = membros[0]!.contato;
     if (emAndamento.has(contato)) { r.puladas += plano.gravar.length; continue; }
@@ -402,9 +432,10 @@ export async function sincronizarPessoa(p: PortasCartaoUnico, contato: number, c
 
 // ── estado, caixas e worker ──────────────────────────────────────────────────────────────────────
 
-/** As caixas da unidade em que o cartão é unificado: as que falam com paciente (a de histórico fica de fora). */
-export function caixasDoCartaoUnico(slug: string): number[] {
-  return (configDaUnidade(slug)?.caixas ?? []).filter((c) => c.tipo !== 'historico' && automacaoNaCaixa(c.id, ID_CARTAO_UNICO)).map((c) => c.id);
+/** As caixas da unidade em que o cartão é unificado: SÓ as da lista explícita da unidade (`CHATWOOT_CARTAO_UNICO_CAIXAS`) que falam com paciente (a de histórico fica de fora). */
+export function caixasDoCartaoUnico(slug: string, env: NodeJS.ProcessEnv = process.env): number[] {
+  const daUnidade = new Set((configDaUnidade(slug)?.caixas ?? []).filter((c) => c.tipo !== 'historico').map((c) => c.id));
+  return caixasDoCartaoUnicoNaLista(slug, env.CHATWOOT_CARTAO_UNICO_CAIXAS).filter((id) => daUnidade.has(id));
 }
 
 export const estadoCartaoUnico = (slug: string, e: NodeJS.ProcessEnv = process.env): Estado => estadoDaAutomacao(slug, ID_CARTAO_UNICO, e.CHATWOOT_CARTAO_UNICO_SLUGS);
@@ -457,7 +488,7 @@ export async function varrerCartaoUnico(ctx: ContextoChatwoot, e: NodeJS.Process
     for (const u of unidadesConfiguradas()) {
       let modo = estadoCartaoUnico(u.slug, e);
       if (modo === 'desligado') continue;
-      const caixas = caixasDoCartaoUnico(u.slug);
+      const caixas = caixasDoCartaoUnico(u.slug, e);
       if (caixas.length < 2) continue;
       const bloqueio = modo === 'ligado' ? bloqueioDoCartaoUnico(u.slug, caixas, e) : null;
       if (bloqueio) {
