@@ -90,8 +90,10 @@ export const LOGICA_EXTRAS_JS = String.raw`
     var h = Math.floor(resta / 3600), mi = Math.floor((resta % 3600) / 60), q = h >= 1 ? h + ' h' + (h < 4 && mi ? ' ' + mi + ' min' : '') : mi + ' min', estado = resta < 4 * 3600 ? 'pouco' : 'ok';
     return { estado: estado, texto: (estado === 'ok' ? 'Janela aberta · fecha em ' : 'Janela fecha em ') + q };
   }
-  function passoDaEtapa(e){
+  // trat = a conversa é do funil Tratamento: quem chegou lá já fechou, então os 5 tracinhos acendem inteiros e o rótulo diz a etapa do tratamento («Em tratamento»); cancelado fica fora, como Perdido
+  function passoDaEtapa(e, trat){
     e = String(e || '').trim();
+    if (trat) return e === 'Tratamento cancelado' ? { idx: -1, fora: e, rot: e } : { idx: PASSOS.length - 1, fora: '', rot: e || 'Entrada' };
     if (FORA[e]) return { idx: -1, fora: e, rot: e };
     var idx = -1; for (var i = 0; i < PASSOS.length; i++) if (PASSOS[i][1].indexOf(e) >= 0) idx = i;
     if (idx < 0) idx = 0;
@@ -188,11 +190,11 @@ export const GLUE_EXTRAS_JS = String.raw`
     var re = et.getBoundingClientRect(), zi = window.getComputedStyle ? getComputedStyle(et).zIndex : 'auto';
     var pos = { left: Math.round(re.left + 10) + 'px', top: Math.round(re.bottom - 3) + 'px', width: Math.max(40, Math.round(re.width - 20)) + 'px', zIndex: !zi || zi === 'auto' ? '30' : zi };
     for (var k in pos) if (Object.prototype.hasOwnProperty.call(pos, k) && t.style[k] !== pos[k]) t.style[k] = pos[k];
-    var e = etapaAtual(ch), st = LEX.passoDaEtapa(e), chave = st.idx + '|' + st.fora + '|' + st.rot;
+    var tr = emTratamento(ch), e = tr ? etapaDoTrat(ch) : etapaAtual(ch), st = LEX.passoDaEtapa(e, tr), chave = st.idx + '|' + st.fora + '|' + st.rot;
     if (t.getAttribute('data-k') === chave) return; t.setAttribute('data-k', chave);
     if (st.fora) t.setAttribute('data-fora', st.fora); else t.removeAttribute('data-fora');
     var is = t.querySelectorAll('.p i'); for (i = 0; i < is.length; i++) is[i].className = st.fora ? '' : i < st.idx ? 'f' : i === st.idx ? 'a' : '';
-    t.title = 'Etapa: ' + (e ? nomeDaEtapa(e) : 'Novo lead') + ' · clique para mudar'; t.setAttribute('aria-label', t.title);
+    t.title = 'Etapa: ' + (e ? (tr ? nomeDoTrat(e) : nomeDaEtapa(e)) : 'Novo lead') + ' · clique para mudar'; t.setAttribute('aria-label', t.title);
   }
   // 5) atalhos de teclado e menu rápido (Ctrl+K)
   function exLinhas(){ var l = document.querySelectorAll('.conversations-list .conversation'), r = [], i; for (i = 0; i < l.length; i++) r.push(l[i]); return r.sort(function(a, b){ return a.getBoundingClientRect().top - b.getBoundingClientRect().top; }); }

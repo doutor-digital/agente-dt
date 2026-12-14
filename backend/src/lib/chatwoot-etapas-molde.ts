@@ -4,9 +4,9 @@
  * `custom_attributes.etapa` (o mesmo texto das opções do atributo no CRM); `rot` é só o que a pessoa lê na tela. Os ícones são do Lucide (licença ISC), como máscara SVG data:.
  * Nada aqui cria efeito novo no servidor: Agendado/Confirmado → AddToCart, Compareceu → InitiateCheckout, Purchase só com fechou_tratamento; as outras etapas não disparam CAPI.
  */
-import { PAPEIS_COMERCIAIS } from './chatwoot-etapas.js';
+import { PAPEIS_COMERCIAIS, PAPEIS_DO_TRATAMENTO } from './chatwoot-etapas.js';
 
-export type EtapaMolde = { grava: string; rot: string; dica: string; ic: string; ico: string; cor: string; fundo: string };
+export type EtapaMolde = { grava: string; rot: string; dica: string; ic: string; ico: string; cor: string; fundo: string; confirma?: boolean };
 export type GrupoMolde = { tit: string; itens: EtapaMolde[] };
 
 // Os 11 valores NÃO são redigitados: vêm do molde da rede (`PAPEIS_COMERCIAIS`, as 11 primeiras posições = `ETAPAS_DO_MOLDE.comercial`, em chatwoot-etapas.ts, a fonte). Aqui só mora o que a TELA tem a mais
@@ -48,6 +48,22 @@ export const ETAPAS_GRUPOS: GrupoMolde[] = [
   },
 ];
 
+/**
+ * O 2º grupo do menu: o funil TRATAMENTO (atributo `etapa_tratamento`: Entrada, Em tratamento, Alta, Tratamento cancelado). Escolher uma grava `funil` = Tratamento + `etapa_tratamento`, o mesmo efeito do
+ * funilMoverHandler (funil.controller.ts); NÃO cria valor em `etapa`. `confirma`: a RÉGUA observa Alta e Tratamento cancelado e manda mensagem ao paciente, então o menu pergunta antes (como o /funil, que exige `confirmar`).
+ * Os 4 valores vêm de `PAPEIS_DO_TRATAMENTO` (chatwoot-etapas.ts); aqui só mora o que a tela tem a mais. Os ícones reaproveitam os do Lucide já acima (chaves `trat-*`).
+ */
+const [ENTRADA, EM_TRATAMENTO, ALTA, CANCELADO] = PAPEIS_DO_TRATAMENTO;
+export const ETAPAS_TRATAMENTO_GRUPO: GrupoMolde = {
+  tit: "Tratamento",
+  itens: [
+    etapa(ENTRADA, "Entrada", "fechou, vai começar", "🚪", "trat-entrada", "#4f46e5", "#eef0ff"),
+    etapa(EM_TRATAMENTO, "Em tratamento", "fazendo as sessões", "🩹", "trat-em", "#059669", "#e3f7ef"),
+    { ...etapa(ALTA, "Alta", "terminou o tratamento", "🎓", "trat-alta", "#15803d", "#e4f6e9"), confirma: true },
+    { ...etapa(CANCELADO, "Tratamento cancelado", "parou e não volta", "⛔", "trat-cancelado", "#dc2626", "#fdecec"), confirma: true },
+  ],
+};
+
 /** Os 11 valores que o menu grava, na ordem da tela. */
 export const ETAPAS_VALORES: string[] = ETAPAS_GRUPOS.flatMap((g) => g.itens.map((x) => x.grava));
 
@@ -66,12 +82,17 @@ export const ICONES_ETAPA: Record<string, string> = {
   "circle-x": "url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%23000%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20%3E%3Ccircle%20cx%3D%2212%22%20cy%3D%2212%22%20r%3D%2210%22%20%2F%3E%3Cpath%20d%3D%22m15%209-6%206%22%20%2F%3E%3Cpath%20d%3D%22m9%209%206%206%22%20%2F%3E%3C%2Fsvg%3E\")",
   "check": "url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%23000%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20%3E%3Cpath%20d%3D%22M20%206%209%2017l-5-5%22%20%2F%3E%3C%2Fsvg%3E\")"
 };
+// os ícones do grupo TRATAMENTO reaproveitam os já desenhados (outro nome só para ter a própria cor no CSS)
+ICONES_ETAPA['trat-entrada'] = ICONES_ETAPA['user-plus']!;
+ICONES_ETAPA['trat-em'] = ICONES_ETAPA['stethoscope']!;
+ICONES_ETAPA['trat-alta'] = ICONES_ETAPA['user-check']!;
+ICONES_ETAPA['trat-cancelado'] = ICONES_ETAPA['circle-x']!;
 
 const P = 'html[data-dd-wa]';
 const M = `${P} [data-dd-wa-etapa]>.menu`;
 const CHECK = ICONES_ETAPA['check'];
 
-const porIcone = ETAPAS_GRUPOS.flatMap((g) => g.itens).map((x) =>
+const porIcone = [...ETAPAS_GRUPOS, ETAPAS_TRATAMENTO_GRUPO].flatMap((g) => g.itens).map((x) =>
   `${M} button[data-ico="${x.ico}"]{--dd-etp-cor:${x.cor};--dd-etp-fundo:${x.fundo}}\n${M} button[data-ico="${x.ico}"] .dd-etp-ic::after{-webkit-mask:${ICONES_ETAPA[x.ico]} center/contain no-repeat;mask:${ICONES_ETAPA[x.ico]} center/contain no-repeat}`).join('\n');
 
 /** O CSS do menu (entra no CSS do modo, escopo `html[data-dd-wa]`). Sem barra invertida; imagens só data:. */
