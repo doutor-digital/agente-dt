@@ -8,7 +8,7 @@ import { automacaoPorId, verificarCatalogo } from './automacoes.js';
 import { aplicarConfigs, SEMENTE_PARAUAPEBAS } from './chatwoot-unidades.js';
 import { criarContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import {
-  ATRIBUTO_CARIMBO, atributosDepois, bloqueioDoCartaoUnico, portasDoChatwoot, varrerCartaoUnico, ETAPAS_DE_PARTIDA, camposDoCartao, carimbo, CAMPOS_DO_CARTAO, cicloCartaoUnico, MAX_GRAVACOES_POR_CICLO, planoDaPessoa,
+  ATRIBUTO_CARIMBO, ATRIBUTO_COPIOU, camposDeCopia, lerCopiados, atributosDepois, bloqueioDoCartaoUnico, portasDoChatwoot, varrerCartaoUnico, ETAPAS_DE_PARTIDA, camposDoCartao, carimbo, CAMPOS_DO_CARTAO, cicloCartaoUnico, MAX_GRAVACOES_POR_CICLO, planoDaPessoa,
   type ConversaCrua, type Membro, type PortasCartaoUnico,
 } from './chatwoot-cartao-unico.js';
 
@@ -319,4 +319,33 @@ test('Sofia: juntarCartao é chamado UMA vez por turno, ANTES da 1ª leitura (fo
   assert.match(fonte, /conversa: \(id\) => chat\.conversa\(id\),\s*\r?\n\s*\/\/ cartão único[^\n]*\r?\n\s*juntarCartao: \(conversa\) => juntarCartaoAntesDeLer\(ctx, conversa\)/);
   assert.equal(fonte.split('p.juntarCartao?.(m.conversa)').length - 1, 1, 'uma chamada só, em rodarSofia');
   assert.ok(fonte.indexOf('p.juntarCartao?.(m.conversa)') < fonte.indexOf('const lida = await p.conversa(m.conversa);'));
+});
+
+// ── a marca de quais campos vieram por cópia (contrato com o CAPI, #783) ─────────────────────────────
+
+test('copiou: só quem RECEBE leva a marca, só com os campos que a cópia MUDOU; quem só leva o carimbo não leva', async () => {
+  const convs = [conv(1, 7, 2, 300, { etapa: 'Agendado', data_consulta: '2026-12-20', qualificacao: 'Quente', [ATRIBUTO_CARIMBO]: 'velho0000000' }), conv(2, 7, 10, 200, { qualificacao: 'Quente' })];
+  const { p } = chatDoLote(convs);
+  await cicloCartaoUnico(p, [2, 10], 'ligado');
+  assert.deepEqual(lerCopiados(convs[1]!.attrs), { etapa: 'Agendado', data_consulta: '2026-12-20' }, 'a qualificação já era dela: não é cópia');
+  assert.equal(convs[0]!.attrs[ATRIBUTO_COPIOU], undefined, 'a de origem não leva');
+  assert.deepEqual(camposDeCopia(convs[1]!.attrs).sort(), ['data_consulta', 'etapa']);
+});
+
+test('copiou: o que a menina mudou DEPOIS deixa de valer como cópia (volta a ser de origem); os outros seguem cópia', () => {
+  const attrs = { etapa: 'Agendado', data_consulta: '2026-12-20', [ATRIBUTO_COPIOU]: JSON.stringify({ etapa: 'Agendado', data_consulta: '2026-12-20' }) };
+  assert.deepEqual(camposDeCopia(attrs).sort(), ['data_consulta', 'etapa']);
+  assert.deepEqual(camposDeCopia({ ...attrs, etapa: 'Compareceu' }), ['data_consulta']);
+  assert.deepEqual(camposDeCopia({ ...attrs, etapa: '' }), ['data_consulta']);
+  assert.deepEqual(camposDeCopia({ [ATRIBUTO_COPIOU]: 'não é json' }), []);
+  assert.deepEqual(camposDeCopia({ [ATRIBUTO_COPIOU]: '[1,2]' }), []);
+  assert.deepEqual(camposDeCopia({ etapa: 'Agendado', [ATRIBUTO_COPIOU]: JSON.stringify({ campo_inventado: 'x' }) }), [], 'só campo do cartão');
+});
+
+test('copiou: uma 2ª cópia soma ao que já era cópia (e não apaga a marca do que não mudou)', () => {
+  const antes = { etapa: 'Agendado', [ATRIBUTO_COPIOU]: JSON.stringify({ etapa: 'Agendado' }) };
+  const depois = atributosDepois(antes, { etapa: 'Agendado', fechou_tratamento: 'sim' }, true);
+  assert.deepEqual(lerCopiados(depois), { etapa: 'Agendado', fechou_tratamento: 'sim' });
+  const semMarca = atributosDepois({ etapa: 'Agendado' }, { etapa: 'Agendado' }, true);
+  assert.equal(semMarca[ATRIBUTO_COPIOU], undefined, 'nada mudou por cópia: nenhuma marca');
 });
