@@ -33,7 +33,7 @@
  * mesmas; fora da Anthropic o histórico passa por `mensagensParaOpenAI` e as ferramentas por `ferramentasParaOpenAI`; o aquecedor só aquece a frente Haiku.
  */
 import { ChatAnthropic } from '@langchain/anthropic';
-import { ChatOpenAICompletions } from '@langchain/openai';
+import { ChatOpenAI, ChatOpenAICompletions } from '@langchain/openai';
 import { DynamicStructuredTool } from '@langchain/core/tools';
 import { convertToOpenAITool } from '@langchain/core/utils/function_calling';
 import { AIMessage as MensagemDaIA, HumanMessage, SystemMessage, ToolMessage, type AIMessage, type BaseMessage } from '@langchain/core/messages';
@@ -187,8 +187,9 @@ export function decidirDaFrente(
 ): DecisaoDaFrente {
   const chamadas = resposta.tool_calls ?? [];
   // o raciocínio conta dentro do max_tokens: resposta que parou no limite está cortada no meio — não vai ao paciente
-  // (a OpenAI/OpenRouter da frente por unidade avisa o corte em `finish_reason: 'length'`)
-  if (resposta.response_metadata?.stop_reason === 'max_tokens' || resposta.response_metadata?.finish_reason === 'length')
+  // (o OpenRouter da frente por unidade avisa o corte em `finish_reason: 'length'`; a Responses API da Luna, em `status: 'incomplete'`)
+  const rm = resposta.response_metadata;
+  if (rm?.stop_reason === 'max_tokens' || rm?.finish_reason === 'length' || rm?.status === 'incomplete')
     return { tipo: 'sobe', ferramenta: null, motivo: 'resposta cortada no limite de tokens' };
   if (resposta.invalid_tool_calls?.length) return { tipo: 'sobe', ferramenta: resposta.invalid_tool_calls[0]?.name ?? null, motivo: 'chamada de ferramenta malformada' };
   const fora = chamadas.find((c) => !pode.has(c.name) || (argumentosPermitidos?.[c.name] ? !argumentosPermitidos[c.name]!(c.args) : false));
@@ -242,7 +243,7 @@ export interface ModeloDaFrente {
 }
 export const MODELOS_DA_FRENTE: Readonly<Record<IdDaFrente, ModeloDaFrente>> = {
   haiku: { id: 'haiku', modelo: MODELO_DA_FRENTE, provedor: 'anthropic' },
-  // a âncora das rodadas 2 e 3 do replay (raciocínio baixo, Chat Completions): 61% de acerto, 5% inventou, R$ 48/mês nas 3 clínicas
+  // a âncora das rodadas 2 e 3 do replay (raciocínio baixo, pela Responses API — a `ChatOpenAI` da bancada): 61% de acerto, 5% inventou, R$ 48/mês nas 3 clínicas
   luna: { id: 'luna', modelo: 'gpt-5.6-luna', provedor: 'openai' },
   // pronto, SEM ligar (grupos 4 e 5 esperam o João): fornecedor chinês, só pelo OpenRouter com retenção zero — ver `PROVEDOR_OPENROUTER`
   deepseek: { id: 'deepseek', modelo: 'deepseek/deepseek-v4.1-flash-1017', provedor: 'openrouter' },
@@ -251,6 +252,13 @@ export const ID_FRENTE_LUNA = 'ia-barata-frente-luna';
 export const ID_FRENTE_DEEPSEEK = 'ia-barata-frente-deepseek';
 /** O raciocínio da Luna e do DeepSeek no replay (rodadas 2 e 3): baixo. */
 export const ESFORCO_DA_FRENTE_FORA_DA_ANTHROPIC = 'low' as const;
+/**
+ * A chave do cache de prompt da OpenAI por unidade: as chamadas da mesma clínica caem na mesma máquina e reaproveitam o prefixo (ferramentas + regras
+ * da unidade, que vêm primeiro; a parte do dia e a nota da frente vêm por último). O cache em si é automático (prefixo idêntico ≥ 1024 tokens).
+ */
+export const chaveDoCacheDaFrente = (slug: string): string => `sofia-frente-${slug}`;
+/** Retenção estendida do cache da OpenAI (a Luna aceita: sonda de 14/12/2026 → 200). Sem ela o prefixo cai depois de alguns minutos parado. */
+export const RETENCAO_DO_CACHE_DA_OPENAI = '24h' as const;
 export const URL_DO_OPENROUTER = 'https://openrouter.ai/api/v1';
 /**
  * Vai no corpo de TODA chamada ao OpenRouter (decisão do João: texto de paciente só em endpoint com retenção zero e sem uso para treino). O mesmo
@@ -323,8 +331,7 @@ export function criarModeloDaFrenteForaDaAnthropic(
   chaves: ChavesDaFrente,
   slug: string,
   fetchDeTeste?: typeof fetch,
-): ChatOpenAICompletions {
-  // Chat Completions FIXO, como na bancada: a `ChatOpenAI` 1.8 manda todo `gpt-5.6*` para a Responses API sozinha (outro formato de histórico)
+): ChatOpenAI | ChatOpenAICompletions {
   const base = {
     model: espec.modelo,
     maxTokens: MAX_TOKENS_DA_FRENTE,
@@ -332,12 +339,17 @@ export function criarModeloDaFrenteForaDaAnthropic(
     timeout: TIMEOUT_DA_FRENTE_MS,
   };
   if (espec.provedor === 'openai') {
-    return new ChatOpenAICompletions({
+    // Responses API (/v1/responses), como a bancada que mediu a Luna (`ChatOpenAI` 1.8 com raciocínio): o Chat Completions RECUSA raciocínio
+    // junto com ferramentas na família gpt-5.6 (400 em 100% das chamadas em Imperatriz, 14/12/2026). `zdrEnabled` = `store: false` (a OpenAI não
+    // guarda a resposta; nada encadeia por `previous_response_id`) e sem os ids `fc_*` no histórico (que exigiriam o raciocínio junto).
+    return new ChatOpenAI({
       ...base,
       apiKey: chaves.openai,
+      useResponsesApi: true,
+      zdrEnabled: true,
       reasoning: { effort: ESFORCO_DA_FRENTE_FORA_DA_ANTHROPIC },
-      // o cache da OpenAI é automático (prefixo ≥ 1024 tokens); a chave por unidade junta as chamadas da mesma clínica na mesma máquina
-      promptCacheKey: `frente:${slug}`,
+      promptCacheKey: chaveDoCacheDaFrente(slug),
+      promptCacheRetention: RETENCAO_DO_CACHE_DA_OPENAI,
       ...(fetchDeTeste ? { configuration: { fetch: fetchDeTeste } } : {}),
     });
   }
@@ -398,9 +410,30 @@ interface Invocavel {
   invoke: (messages: BaseMessage[], options?: { callbacks?: unknown[]; signal?: AbortSignal }) => Promise<unknown>;
 }
 
-/** A frente fora da Anthropic: o histórico passa por `mensagensParaOpenAI` antes de cada chamada (nos testes e no grafo, o mesmo caminho). */
+/**
+ * A resposta da frente de fora da Anthropic como entra no histórico. A Responses API devolve o texto em blocos (`annotations`, `phase`) e põe no
+ * `additional_kwargs`/`response_metadata` o raciocínio, a saída crua e os ids `fc_*` — nada disso serve ao modelo da unidade (Sonnet), ao Haiku do
+ * turno seguinte nem ao rastro. Fica: o texto corrido, as chamadas de ferramenta (com o id), o uso (`usage_metadata`, com o cache lido) e o fim da
+ * resposta. Mensagem que não é da IA passa igual.
+ */
+export function respostaLimpaDaFrente(resposta: unknown): unknown {
+  if (!MensagemDaIA.isInstance(resposta)) return resposta;
+  const rm = (resposta.response_metadata ?? {}) as Record<string, unknown>;
+  const meta: Record<string, unknown> = {};
+  for (const k of ['model_name', 'model_provider', 'finish_reason', 'status', 'incomplete_details', 'id']) if (rm[k] != null) meta[k] = rm[k];
+  return new MensagemDaIA({
+    content: textoDe(resposta.content),
+    tool_calls: resposta.tool_calls ?? [],
+    invalid_tool_calls: resposta.invalid_tool_calls ?? [],
+    ...(resposta.usage_metadata ? { usage_metadata: resposta.usage_metadata } : {}),
+    ...(resposta.id ? { id: resposta.id } : {}),
+    response_metadata: meta,
+  });
+}
+
+/** A frente fora da Anthropic: o histórico passa por `mensagensParaOpenAI` antes de cada chamada e a resposta por `respostaLimpaDaFrente` (nos testes e no grafo, o mesmo caminho). */
 export function comMensagensParaOpenAI<M extends Invocavel>(modelo: M): Invocavel {
-  return { invoke: (messages, options) => modelo.invoke(mensagensParaOpenAI(messages), options) };
+  return { invoke: async (messages, options) => respostaLimpaDaFrente(await modelo.invoke(mensagensParaOpenAI(messages), options)) };
 }
 
 /** O modelo principal numa unidade do piloto: os blocos de raciocínio (da frente) saem de toda chamada a ele. Não altera as mensagens recebidas. */
