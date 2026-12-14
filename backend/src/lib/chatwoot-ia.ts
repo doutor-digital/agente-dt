@@ -1144,7 +1144,9 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
         mem.avisosDoKommo.add(aviso);
         await p.nota(m.conversa, `${modo === 'seco' ? '🧪 [SECO] ' : '⏸ '}Sofia NÃO responde aqui: ${tratamento}. Quem atende é a equipe; nada foi enviado.`);
         // e a conversa vai para a equipe (a nota sozinha deixava a conversa em «Pendentes» do robô, sem ninguém avisado). No seco a nota acima já basta.
-        if (modo !== 'seco') await paraAEquipe(tratamento);
+        // só quando a franquia DISSE que é paciente (`motivoDoPaciente`, kommo-cortado.ts): franquia que falhou («não consegui conferir») só cala esta mensagem,
+        // como antes — passar à equipe aí tiraria a Sofia da conversa de vez por uma falha passageira (revisão do sênior, #773)
+        if (modo !== 'seco' && tratamento.startsWith('paciente da franquia')) await paraAEquipe(tratamento);
       }
       return 'calada';
     }
