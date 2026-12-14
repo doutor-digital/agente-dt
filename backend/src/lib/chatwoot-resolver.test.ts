@@ -153,6 +153,8 @@ test('JANELA «Antes de resolver»: aplica a exigência da etapa ESCOLHIDA pela 
   assert.deepEqual(fn({ etapa: 'Resgate' }, { etapa: 'Agendado' }, {}), [], 'campo que a conta não tem não é exigido');
   for (const [at, no] of [[{ etapa: 'Resgate' }, { etapa: 'Agendado' }], [{ etapa: 'Resgate' }, { etapa: 'Perdido', motivo_nao_agendamento: 'Sem interesse', ligacoes: 2 }]] as const) assert.deepEqual(fn(at, no, defs), camposQueFaltam(no.etapa, { ...at, ...no }, () => true), 'janela = servidor');
   assert.ok(js.includes('LEX.exigidos(etapa.value'), 'os campos que a etapa nova pede aparecem na janela');
+  assert.ok(js.includes('var daEtapa = falta.length ? [] : faltandoDaEtapa(atual, novos, defs);') && js.includes("if (daEtapa.length) { erro.textContent = 'Para mudar para ' + novos.etapa + ' preencha: '"), 'o botão «Salvar e resolver» barra quando a etapa nova exige o que falta');
+  assert.ok(js.includes("Object.keys(extras).forEach(function(k){ var v = extras[k].value;"), 'os campos extras entram no que é gravado (no mesmo POST)');
   const novo = js.slice(js.indexOf('var LEX'), js.indexOf('function botaoResolver')) + js.slice(js.indexOf('var extras'), js.indexOf('var bs = document.createElement'));
   assert.equal((novo.match(/innerHTML/g) ?? []).length, 0, 'o código novo da janela não usa innerHTML');
 });

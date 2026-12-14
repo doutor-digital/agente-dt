@@ -355,3 +355,12 @@ test('CARÊNCIA DE BOOT: nos primeiros 60 s depois de subir a guarda não age (n
   assert.equal(await G.naGuardaDeEtapa(aviso(), 1, d(1_000_000 + 61_000)), 'desfeito');
   assert.equal(G.CARENCIA_DO_BOOT_MS, 60_000);
 });
+
+test('OBJETO INTEIRO: a gravação do código que leva o objeto todo com a etapa que JÁ estava lá muda só a `etapa_origem` (o aviso não é mudança de etapa) e NÃO faz a próxima mudança da equipe virar «sistema»', () => {
+  // régua/ligar gravam o objeto inteiro com a etapa de sempre: o aviso traz só a etapa_origem mudando
+  assert.equal(G.mudancaDeEtapaDoAviso(aviso({ de: { etapa: 'Agendado', ligacoes: 1, etapa_origem: origem(EPOCH - 3600) }, para: { etapa: 'Agendado', ligacoes: 2, etapa_origem: origem(EPOCH - 1, 'ligar') } }), CAIXAS, AGORA), null, 'etapa igual: a guarda nem olha');
+  // 5 s depois a PESSOA muda a etapa pela lista lateral: a tela devolve o objeto inteiro com a marca que está lá (a do código), SEM mudá-la
+  const marca = origem(EPOCH - 5, 'ligar');
+  const equipe = G.mudancaDeEtapaDoAviso(aviso({ de: { etapa: 'Agendado', etapa_origem: marca }, para: { etapa: 'Perdido', etapa_origem: marca } }), CAIXAS, AGORA)!;
+  assert.equal(equipe.doSistema, false, 'a marca recente continua lá, mas NÃO mudou neste aviso: é a equipe');
+});
