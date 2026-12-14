@@ -103,6 +103,11 @@ export function camposDoEvento(evento: EventoCapi, attrs: Record<string, unknown
   if (evento === 'InitiateCheckout') return [...(etapa === 'compareceu' ? ['etapa'] : []), ...(situacao === 'atendido' ? ['situacao_consulta'] : [])];
   return ehSim(attrs.fechou_tratamento) ? ['fechou_tratamento'] : [];
 }
+/** A conversa de ORIGEM de um evento de cópia: só se TODOS os campos que o geraram vieram da MESMA conversa (senão null: sem prova, não sai). */
+export function origemDaCopia(evento: EventoCapi, c: Pick<ConversaRegua, 'attrs' | 'origemDaCopiaDoCartaoUnico'>): number | null {
+  const origens = camposDoEvento(evento, c.attrs).map((f) => c.origemDaCopiaDoCartaoUnico?.[f]);
+  return origens.length > 0 && origens.every((o) => typeof o === 'number' && o === origens[0]) ? (origens[0] as number) : null;
+}
 export function eventoDeCopia(evento: EventoCapi, c: Pick<ConversaRegua, 'attrs' | 'camposDeCopiaDoCartaoUnico'>): boolean {
   const campos = camposDoEvento(evento, c.attrs);
   const copiados = c.camposDeCopiaDoCartaoUnico ?? [];
@@ -238,6 +243,10 @@ export interface ArmazemCapi {
    * Quem não tem esta porta não faz esta conferência.
    */
   contabilizadoEm?(conversas: readonly number[], evento: EventoCapi, o: { caixas: readonly number[] }): Promise<boolean>;
+  /** O que o ciclo do CAPI já decidiu sobre o `evento` de UMA conversa: a linha `capi:<evento>` (enviado, sem-clique, botao…) e a linha `capi-visto:<evento>` (novo, inicial); null = nenhuma. */
+  situacaoDoEvento?(conversa: number, evento: EventoCapi, o: { caixas: readonly number[] }): Promise<{ evento: string | null; visto: string | null }>;
+  /** ALGUMA destas conversas já MANDOU `evento` à Meta POR CÓPIA da conversa `origem` (linha enviada/incerta com `porCopiaDe` no texto)? É o que faz o evento sair uma vez só por fechamento. */
+  enviadoPorCopiaDe?(conversas: readonly number[], evento: EventoCapi, origem: number, o: { caixas: readonly number[] }): Promise<boolean>;
   /** false = já existia */
   registrar(l: LinhaCapi & { caixa: number }): Promise<boolean>;
   desfazer(conversationId: number, regra: string, chave: string, caixa: number): Promise<void>;
@@ -250,7 +259,7 @@ export interface ChatDoCapi {
   /** a caixa inteira (as páginas não vazias até `max`), dividida com a régua e a agenda; opcional: sem ela lê página a página com `pagina` (o mesmo resultado) */
   paginas?(caixa: number, max: number): Promise<{ paginas: unknown[][] }>;
   /** os ids de TODAS as conversas da pessoa (contato), em qualquer caixa; lança se não conseguir ler (quem chama não manda na dúvida) */
-  conversasDaPessoa?(contato: number): Promise<number[]>;
+  conversasDaPessoa?(contato: number): Promise<Array<{ id: number; caixa: number }>>;
   /** o clique de anúncio da conversa (lê as mensagens até a primeira); null = não veio de anúncio */
   clique(conversationId: number, caixa: number): Promise<CliqueDoAnuncio | null>;
 }
@@ -298,6 +307,21 @@ export function armazemDoBanco(): ArmazemCapi {
       });
       return n > 0;
     },
+    async situacaoDoEvento(conversa, evento, o) {
+      if (!o.caixas.length) return { evento: null, visto: null };
+      const linhas = await prisma.chatwootReguaDisparo.findMany({
+        where: { caixa: { in: [...o.caixas] }, conversationId: conversa, chave: 'v1', regra: { in: [`capi:${evento}`, `capi-visto:${evento}`] } },
+        select: { regra: true, modo: true },
+      });
+      return { evento: linhas.find((l) => l.regra === `capi:${evento}`)?.modo ?? null, visto: linhas.find((l) => l.regra === `capi-visto:${evento}`)?.modo ?? null };
+    },
+    async enviadoPorCopiaDe(conversas, evento, origem, o) {
+      if (!conversas.length || !o.caixas.length) return false;
+      const n = await prisma.chatwootReguaDisparo.count({
+        where: { caixa: { in: [...o.caixas] }, conversationId: { in: [...conversas] }, regra: `capi:${evento}`, chave: 'v1', modo: { in: ['enviado', 'incerto'] }, texto: { contains: `"porCopiaDe":${origem}}` } },
+      });
+      return n > 0;
+    },
     async registrar(l) {
       try {
         await prisma.chatwootReguaDisparo.create({ data: l });
@@ -333,7 +357,7 @@ export function chatDoCapi(ctx: ContextoChatwoot): ChatDoCapi {
     async conversasDaPessoa(contato) {
       const r = (await chamar(ctx, 'GET', `contacts/${contato}/conversations`, { baixa: true, origem: 'capi' })) as { payload?: any[] } | null;
       if (!r || !Array.isArray(r.payload)) throw new Error(`não consegui ler as conversas do contato ${contato}`);
-      return r.payload.map((x) => Number(x?.id)).filter((id) => Number.isInteger(id) && id > 0);
+      return r.payload.map((x) => ({ id: Number(x?.id), caixa: Number(x?.inbox_id) })).filter((x) => Number.isInteger(x.id) && x.id > 0 && Number.isInteger(x.caixa) && x.caixa > 0);
     },
     async clique(conversationId, caixa) {
       const todas: unknown[] = [];
@@ -436,6 +460,10 @@ export interface ResumoDoCapi {
   duplicadosDaPessoa: number;
   /** eventos que nasceram de campo copiado do cartão único (não enviados, com qualquer idade) */
   deCopia: number;
+  /** evento de campo copiado que espera a conversa de ORIGEM ser processada (se ela não tiver clique, ele sai por esta) */
+  aguardandoOrigem: number;
+  /** evento de campo copiado que SAIU pela conversa com clique porque a de origem nunca poderia mandar */
+  porCopia: number;
   /** o n8n do Kommo ainda vai mandar ou refazer o evento (falhou há menos de 24 h, ou reservado): este ciclo espera, sem decidir */
   adiadosPeloKommo: number;
   falhas: number;
@@ -515,7 +543,7 @@ export async function cicloDoCapi(deps: DepsDoCapi, caixa: number, slug: string,
     porConversa.set(l.conversationId, m);
   }
   const primeiraVez = !porConversa.get(idDaPartida(caixa))?.has(chaveDe(REGRA_PARTIDA, 'v1'));
-  const resumo: ResumoDoCapi = { conversas: conversas.length, seco: 0, enviados: 0, semClique: 0, expirados: 0, duplicadosDoKommo: 0, duplicadosDaPessoa: 0, deCopia: 0, adiadosPeloKommo: 0, falhas: 0, desistiu: 0, incertos: 0, interrompido: null, primeiraVez };
+  const resumo: ResumoDoCapi = { conversas: conversas.length, seco: 0, enviados: 0, semClique: 0, expirados: 0, duplicadosDoKommo: 0, duplicadosDaPessoa: 0, deCopia: 0, aguardandoOrigem: 0, porCopia: 0, adiadosPeloKommo: 0, falhas: 0, desistiu: 0, incertos: 0, interrompido: null, primeiraVez };
 
   const cfg = deps.config(slug);
   const avisoToken = `${slug}|sem-token`;
@@ -564,9 +592,38 @@ export async function cicloDoCapi(deps: DepsDoCapi, caixa: number, slug: string,
 
         // 1b) o evento nasceu de campo que veio POR CÓPIA do cartão único (a outra conversa da pessoa já o viveu, com a idade que for): NUNCA é enviado. Não grava linha: se alguém mudar o campo depois
         // (menina, Sofia, agenda), ele deixa de ser cópia e o evento passa a valer como de origem no ciclo seguinte.
+        // EXCEÇÃO (14/12, decisão do João): sai por ESTA conversa (a que tem o clique) se a conversa de ORIGEM do campo é a que não tem clique e por isso nunca poderá mandar — senão a venda de quem veio
+        // do anúncio e fechou pelo outro número se perde. Uma vez só por fechamento: a origem tem de já ter sido processada («sem-clique»: ela nunca mais manda, mesmo que ganhe clique depois), ninguém
+        // pode ter mandado por cópia da mesma origem (3 conversas) e `inicial` nunca sai. Qualquer dúvida = não manda.
+        let porCopiaDe: number | null = null;
         if (eventoDeCopia(evento, c)) {
-          resumo.deCopia++;
-          continue;
+          const origem = origemDaCopia(evento, c);
+          if (!origem || !dedupPorPessoa || !c.contatoId) {
+            resumo.deCopia++;
+            continue;
+          }
+          const irmasDaPessoa = await deps.chat.conversasDaPessoa!(c.contatoId);
+          const daOrigem = irmasDaPessoa.find((x) => x.id === origem);
+          if (!daOrigem) {
+            resumo.deCopia++;
+            continue;
+          }
+          const sit = await armazem.situacaoDoEvento!(origem, evento, { caixas: caixasDaUnidade });
+          if (sit.visto === 'inicial') {
+            resumo.deCopia++; // o estado já era assim quando o worker passou a olhar a origem: nunca vai, nem por cópia
+            continue;
+          }
+          const origemNuncaManda = sit.evento === 'sem-clique' || (sit.evento === null && !caixasDaUnidade.includes(daOrigem.caixa));
+          if (!origemNuncaManda) {
+            if (sit.evento === null) resumo.aguardandoOrigem++; // a origem ainda não foi processada: espera
+            else resumo.deCopia++; // a origem mandou (enviado, botão, incerto, Kommo…) ou desistiu: o evento já foi vivido lá
+            continue;
+          }
+          if (await armazem.enviadoPorCopiaDe!(irmasDaPessoa.filter((x) => x.id !== c.id).map((x) => x.id), evento, origem, { caixas: caixasDaUnidade })) {
+            resumo.deCopia++; // outra cópia da mesma origem já mandou: uma vez só por fechamento
+            continue;
+          }
+          porCopiaDe = origem;
         }
 
         // 2) o clique de anúncio (lido uma vez por conversa e guardado). Ordem: mensagens do Chatwoot → o que o Kapso guardou → o rastreio do n8n (`ctwa_eventos`)
@@ -634,7 +691,7 @@ export async function cicloDoCapi(deps: DepsDoCapi, caixa: number, slug: string,
         // Não conseguir ler as conversas da pessoa = não manda neste ciclo (cai no catch e tenta no próximo). O que o ciclo já MANDOU numa conversa irmã não entra aqui (fechamento novo é outra
         // conversão); a repetição do MESMO evento por cópia do cartão é barrada acima (2a), pela marca do cartão único.
         if (dedupPorPessoa && c.contatoId && !jaVistoNoSeco && !(modo === 'ligado' && parado)) {
-          const irmas = (await deps.chat.conversasDaPessoa!(c.contatoId)).filter((id) => id !== c.id);
+          const irmas = (await deps.chat.conversasDaPessoa!(c.contatoId)).map((x) => x.id).filter((id) => id !== c.id);
           if (irmas.length && (await armazem.contabilizadoEm!(irmas, evento, { caixas: caixasDaUnidade }))) {
             if (await gravar(c.id, modo === 'seco' ? `capi-seco:${evento}` : `capi:${evento}`, 'v1', 'ja-pela-pessoa', JSON.stringify({ anuncio: clique.anuncio }))) resumo.duplicadosDaPessoa++;
             logger.info({ slug, caixa, conversa: c.id, evento }, `${ID_CAPI}: este evento já foi contabilizado em outra conversa desta pessoa (botão do CRM ou já era assim) — não repito (conversa ${c.id})`);
@@ -694,7 +751,7 @@ export async function cicloDoCapi(deps: DepsDoCapi, caixa: number, slug: string,
           nome: c.nome,
           valorDoFechamento: cfg.valorDoFechamento,
         });
-        if (!(await gravar(c.id, `capi:${evento}`, 'v1', 'enviado', JSON.stringify({ event_id: corpo.event_id, anuncio: clique.anuncio })))) continue;
+        if (!(await gravar(c.id, `capi:${evento}`, 'v1', 'enviado', JSON.stringify({ event_id: corpo.event_id, anuncio: clique.anuncio, ...(porCopiaDe ? { porCopiaDe } : {}) })))) continue;
         envios++;
         const r = await deps.meta.enviar(datasetId, cfg.token, corpo);
         await deps.pausa(PAUSA_ENTRE_CHAMADAS_MS);
@@ -702,6 +759,7 @@ export async function cicloDoCapi(deps: DepsDoCapi, caixa: number, slug: string,
           limparAviso(`${slug}|config`);
           limparAviso(`${slug}|transitorio`);
           resumo.enviados++;
+          if (porCopiaDe) resumo.porCopia++;
           logger.info({ slug, caixa, conversa: c.id, evento, anuncio: clique.anuncio }, `${ID_CAPI}: evento ${evento} enviado à Meta (conversa ${c.id}, anúncio ${clique.anuncio ?? 'sem id'})`);
           continue;
         }
