@@ -117,14 +117,18 @@ export type Resultado = 'ignorado' | 'em-regra' | 'seco' | 'desfeito' | 'sem-ant
 /** Freio (Nygard): no máximo 3 voltas por conversa a cada 10 min. Mais que isso é alguém (pessoa teimosa ou outro sistema que escreve no Chatwoot por fora) brigando com a guarda: para de voltar e avisa no log. */
 export const MAXIMO_DE_VOLTAS = 3;
 export const JANELA_DAS_VOLTAS_MS = 10 * 60_000;
+/** E um freio por CONTA: mais que isto em 10 min não é equipe, é uma importação em massa (script avulso roda em outro processo e o servidor não vê que a etapa foi gravada por ele): para e avisa. */
+export const MAXIMO_DE_VOLTAS_POR_CONTA = 20;
 
 export interface MemoriaDaGuarda {
   ocupadas: Set<string>;
   pendentes: Map<string, MudancaDeEtapa>;
   /** instantes das últimas voltas, por conversa (para o freio) */
   voltas: Map<string, number[]>;
+  /** instantes das últimas voltas, por conta */
+  voltasPorConta: Map<number, number[]>;
 }
-export const novaMemoriaDaGuarda = (): MemoriaDaGuarda => ({ ocupadas: new Set(), pendentes: new Map(), voltas: new Map() });
+export const novaMemoriaDaGuarda = (): MemoriaDaGuarda => ({ ocupadas: new Set(), pendentes: new Map(), voltas: new Map(), voltasPorConta: new Map() });
 
 /**
  * Aplica a guarda a UMA mudança de etapa. `estado` nunca é `desligado` aqui (quem chama já filtrou). Nunca lança. Uma conversa por vez; o aviso que chega com a conversa ocupada fica
@@ -198,10 +202,17 @@ async function conferir(m: MudancaDeEtapa, estado: 'seco' | 'ligado', p: PortasD
     logger.warn({ ...id, falta: d.falta, voltas: recentes.length }, 'trava-etapa: FREADO, a conversa já voltou várias vezes em 10 min; não volta mais (alguém ou outro sistema está brigando com a guarda)');
     return 'freado';
   }
+  const daConta = (mem.voltasPorConta.get(p.conta) ?? []).filter((x) => t - x < JANELA_DAS_VOLTAS_MS);
+  if (daConta.length >= MAXIMO_DE_VOLTAS_POR_CONTA) {
+    mem.voltasPorConta.set(p.conta, daConta);
+    logger.warn({ ...id, falta: d.falta, voltasNaConta: daConta.length }, 'trava-etapa: FREADO NA CONTA, muitas voltas em 10 min (importação em massa ou outro sistema gravando etapa por fora?); não volta mais por enquanto');
+    return 'freado';
+  }
   // 4b) ligado: volta a etapa (o objeto inteiro lido agora) e deixa a nota. A volta passa por `chamar`, que a anota como gravação nossa: o eco dela não é tratado de novo
   await p.gravarAtributos(m.conversa, { ...atributos, etapa: d.voltarPara });
   if (mem.voltas.size > 5000) mem.voltas.clear();
   mem.voltas.set(k, [...recentes, t]);
+  mem.voltasPorConta.set(p.conta, [...daConta, t]);
   try {
     await p.nota(m.conversa, d.nota);
   } catch (err) {

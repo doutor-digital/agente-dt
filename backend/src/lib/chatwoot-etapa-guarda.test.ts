@@ -280,3 +280,16 @@ test('FREIO: depois de 3 voltas na mesma conversa em 10 min a guarda para de vol
   const s = G.novaMemoriaDaGuarda(); const cs = portas({ agora: () => agora });
   for (let i = 0; i < 6; i++) assert.equal(await G.aplicarGuarda(mud(), 'seco', cs.p, s), 'seco');
 });
+
+test('FREIO DA CONTA: 20 voltas em 10 min na conta (importação em massa) e a guarda para, mesmo em conversas diferentes; outra conta e o seco não contam', async () => {
+  const mem = G.novaMemoriaDaGuarda(); let agora = 9_000_000;
+  const c = portas({ agora: () => agora });
+  for (let i = 0; i < G.MAXIMO_DE_VOLTAS_POR_CONTA; i++) { c.troca({ etapa: 'Agendado' }); assert.equal(await G.aplicarGuarda(mud({ conversa: 1000 + i }), 'ligado', c.p, mem), 'desfeito', `volta ${i + 1}`); agora += 100; }
+  c.troca({ etapa: 'Agendado' });
+  assert.equal(await G.aplicarGuarda(mud({ conversa: 2000 }), 'ligado', c.p, mem), 'freado', 'a 21ª, em outra conversa, não volta');
+  assert.equal(c.gravou.length, G.MAXIMO_DE_VOLTAS_POR_CONTA);
+  const outra = { ...portas({ agora: () => agora }).p, conta: 2 };
+  assert.equal(await G.aplicarGuarda(mud({ conversa: 2000 }), 'ligado', outra, mem), 'desfeito', 'outra conta segue');
+  agora += G.JANELA_DAS_VOLTAS_MS + 1;
+  assert.equal(await G.aplicarGuarda(mud({ conversa: 2001 }), 'ligado', c.p, mem), 'desfeito', 'passada a janela volta a valer');
+});
