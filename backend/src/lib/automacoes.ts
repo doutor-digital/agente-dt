@@ -1435,7 +1435,37 @@ export const AUTOMACOES: readonly Automacao[] = [
     temSeco: false,
     quandoVazio: 'desligado',
     arquivo: 'src/agent/ia-barata-na-frente.ts',
-    soNasUnidades: ['doutor-hernia-araguaina', 'doutor-hernia-parauapebas'],
+    soNasUnidades: ['doutor-hernia-araguaina', 'doutor-hernia-imperatriz', 'doutor-hernia-parauapebas'],
+  },
+  {
+    id: 'ia-barata-frente-luna',
+    chave: 'IA_BARATA_FRENTE_LUNA_SLUGS',
+    nome: 'IA da frente = Luna, da OpenAI (teste de 2 semanas, no lugar do Haiku)',
+    resumo: 'Na unidade com a IA mais barata na frente, quem conversa primeiro é a Luna, da OpenAI, em vez do Haiku.',
+    oQueFaz:
+      'Só muda QUAL modelo atende na frente (chave `ia-barata-na-frente`, caminho do Kommo): gpt-5.6-luna, com raciocínio baixo, pela chave OPENAI_API_KEY do serviço. Tudo o mais é igual ao Haiku: as mesmas ferramentas, a mesma nota, a mesma lista do que pode fazer sozinha e as mesmas regras de subir ao modelo da unidade (agenda, cadastro, passar à equipe, erro, demora > 15 s, resposta vazia/longa/cortada). O histórico vai à OpenAI sem os blocos que só a Anthropic entende (cache_control, tool_use, raciocínio), e as ferramentas sem o formato «strict» da Anthropic. Cada chamada fica em llm_calls com provider `openai` e model `gpt-5.6-luna`, custo pelo preço da Luna (leitura de cache 0,1×). Os passos «🪶/⬆️ IA da frente (gpt-5.6-luna)» ficam no histórico da execução.',
+    pegadinha:
+      'Só vale com `ia-barata-na-frente` LIGADA e nas unidades do piloto do Kommo (Araguaína, Imperatriz); o CRM segue no Haiku. Sem OPENAI_API_KEY no serviço, ou ligada junto com `ia-barata-frente-deepseek`, a frente fica no Haiku e o log avisa uma vez. O aquecedor do cache não aquece a Luna (o cache da OpenAI é automático, por prefixo, com chave por unidade); a unidade segue aquecida como sempre. Desligar = volta ao Haiku na hora (até 30 s), sem mexer na frente. Teste de 2 semanas pedido pelo João em 14/12/2026 (Imperatriz).',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/agent/ia-barata-na-frente.ts',
+    soNasUnidades: ['doutor-hernia-araguaina', 'doutor-hernia-imperatriz'],
+  },
+  {
+    id: 'ia-barata-frente-deepseek',
+    chave: 'IA_BARATA_FRENTE_DEEPSEEK_SLUGS',
+    nome: 'IA da frente = DeepSeek, pelo OpenRouter com retenção zero (pronta, NÃO ligar sem o João)',
+    resumo: 'Na unidade com a IA mais barata na frente, quem conversa primeiro é a DeepSeek em vez do Haiku (só o João liga).',
+    oQueFaz:
+      'Só muda QUAL modelo atende na frente (chave `ia-barata-na-frente`, caminho do Kommo): deepseek/deepseek-v4.1-flash-1017 pelo OpenRouter, com raciocínio baixo. TODA chamada leva no corpo provider {zdr: true, data_collection: «deny»} (só servidores com retenção zero e sem uso para treino). O resto é igual ao Haiku (ferramentas, nota, lista do que pode sozinha, regras de subir). llm_calls com provider `openrouter`, custo pelo preço do DeepSeek.',
+    pegadinha:
+      'DECISÃO DO JOÃO PENDENTE: fornecedor chinês e dado de saúde — não ligar sem o sim dele. Precisa de OPENROUTER_API_KEY no serviço: sem ela a frente fica no Haiku e o log avisa uma vez. Ligada junto com `ia-barata-frente-luna` = Haiku. Só nas unidades do piloto do Kommo.',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/agent/ia-barata-na-frente.ts',
+    soNasUnidades: ['doutor-hernia-araguaina', 'doutor-hernia-imperatriz'],
   },
   {
     id: 'etapa-no-estado',

@@ -107,7 +107,7 @@ test('keepalive SEM a chave da frente: só o modelo da unidade, ócio de qualque
 
 test('keepalive com a chave LIGADA mas fora das unidades do piloto: igual a sem a chave', async () => {
   const f = depsFalsas(() => haMin(50));
-  const aquecidos = await comChave('*', () => aquecerUnidade(unidade('doutor-hernia-imperatriz'), f.deps));
+  const aquecidos = await comChave('*', () => aquecerUnidade(unidade('doutor-hernia-salto'), f.deps));
   assert.deepEqual(aquecidos, [SONNET]);
   assert.deepEqual(f.perguntas, [null]);
 });

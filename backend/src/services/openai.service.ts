@@ -49,6 +49,10 @@ const MODEL_PRICES: Record<string, ModelPrice> = {
     outputPer1M: 0.5,
     contextoLongo: { acimaDeTokens: 100_000, inputPer1M: 0.5, outputPer1M: 2.5 },
   },
+  // IA da frente, teste de 2 semanas (14/12/2026). Preços da bancada (developers.openai.com/api/docs/pricing e openrouter.ai, 11/12):
+  // Luna 0,20 / leitura de cache 0,02 / 1,20; DeepSeek v4.1 flash pelo OpenRouter 0,045 / 0,0025 / 0,25.
+  'gpt-5.6-luna': { inputPer1M: 0.2, outputPer1M: 1.2, cacheReadMult: 0.1 },
+  'deepseek/deepseek-v4.1-flash-1017': { inputPer1M: 0.045, outputPer1M: 0.25, cacheReadMult: 0.0025 / 0.045 },
   'gemini-2.5-flash': { inputPer1M: 0.3, outputPer1M: 2.5 },
   'gemini-2.5-pro': { inputPer1M: 1.25, outputPer1M: 10 },
   'gemini-2.0-flash': { inputPer1M: 0.1, outputPer1M: 0.4 },
@@ -494,6 +498,8 @@ export async function invokeChatModel(args: InvokeChatModelArgs): Promise<unknow
     let cacheWrite5mTokens = 0;
     let cacheWrite1hTokens = 0;
     const um = (response as { usage_metadata?: AnthropicUsageMetadata }).usage_metadata;
+    // OpenAI/OpenRouter: os tokens vêm em `tokenUsage`, mas o cache lido só vem no `usage_metadata` (sem isto o cache lido seria cobrado como entrada cheia)
+    if (promptTokens != null && um?.input_token_details?.cache_read) cacheReadTokens = um.input_token_details.cache_read;
     if (promptTokens == null && um) {
       promptTokens = um.input_tokens;
       completionTokens = um.output_tokens;
