@@ -188,7 +188,7 @@ class El {
   }
 }
 
-type Defs = Record<string, { attribute_values?: string[] }>;
+type Defs = Record<string, { attribute_values?: string[]; attribute_display_type?: string }>;
 function cena(opts: { limpar?: boolean; segurar?: boolean; defs?: Defs | null } = {}) {
   const raiz = new El('html', true); const corpo = new El('body'); raiz.appendChild(corpo);
   const pai = new El('div'); const lista = new El('div'); lista.className = 'conversations-list'; pai.appendChild(lista); corpo.appendChild(pai);
@@ -509,4 +509,14 @@ test('FALTAM DADOS DOM: sem as definições lidas o botão não consulta, pede a
   assert.equal(c.posts.filter((p) => JSON.stringify(p.corpo).includes('is_not_present')).length, 1);
   botao.dispara('click'); assert.ok(c.despachos.some((d) => d[0] === 'fetchFilteredConversations'));
   await Promise.resolve();
+});
+
+test('FALTAM DADOS DOM: campo de MOEDA (valor_fechado) fica fora do pedido ao Chatwoot (ele responde 500), e o resto do filtro segue; a regra de entrada não muda', () => {
+  const d = defsCom(TODOS); d.valor_fechado = { attribute_display_type: 'currency' };
+  const c = cena({ defs: d }); c.rodar();
+  const dele = c.posts.map((p) => (p.corpo as { payload: Array<Record<string, unknown>> }).payload).filter((p) => p.some((x) => x.filter_operator === 'is_not_present'));
+  assert.equal(dele.length, 1);
+  assert.ok(!dele[0]!.some((x) => x.attribute_key === 'valor_fechado'), 'sem ramo de moeda');
+  assert.ok(dele[0]!.some((x) => x.attribute_key === 'programa' && x.filter_operator === 'is_not_present'), 'o outro campo de Fechou segue');
+  assert.ok(dele[0]!.some((x) => x.attribute_key === 'data_consulta'));
 });

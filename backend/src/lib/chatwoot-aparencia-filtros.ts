@@ -98,7 +98,7 @@ export const LOGICA_FILTROS_JS = String.raw`
   function qDoChip(c){ return typeof c.agora === 'function' ? c.agora() : (c.q || null); }
   // «ou» pode ser UMA lista (o ramo de «Esperando você») ou {ramos: [...]} (vários ramos, o «Faltam dados»): cada ramo é uma lista E, os ramos se ligam por OU
   function ramosDe(q, ou){ return ou && ou.ramos ? [q].concat(ou.ramos) : ou && ou.length ? [q, ou] : [q]; }
-  function ramosFaltamDados(tem, motivos){ return ramosFaltam(tem, motivos); }
+  function ramosFaltamDados(tem, motivos, tipoDe){ return ramosFaltam(tem, motivos, tipoDe); }
   function consultaDe(q, ou, st){
     var ramos = ramosDe(q, ou), l = [], r, i, fim;
     for (r = 0; r < ramos.length; r++) {
@@ -161,7 +161,7 @@ export const GLUE_FILTROS_JS = String.raw`
   function feConsultaDe(c){
     if (c.faltam) {
       if (!defsCw) { feGarantirDefs(); return null; }
-      var r = LFE.ramosFaltamDados(function(k){ return !!defsCw[k]; }, opcoesDe('motivo_nao_agendamento') || []);
+      var r = LFE.ramosFaltamDados(function(k){ return !!defsCw[k]; }, opcoesDe('motivo_nao_agendamento') || [], function(k){ return defsCw[k] && defsCw[k].attribute_display_type; });
       return r.length ? { q: r[0], ou: { ramos: r.slice(1) } } : null;
     }
     var q = LFE.qDoChip(c); return q ? { q: q, ou: c.ou || null } : null;

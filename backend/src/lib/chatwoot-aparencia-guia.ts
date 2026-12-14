@@ -517,8 +517,8 @@ export const GLUE_GUIA_JS = String.raw`
     if (!falta.length && novo !== 'Perdido') return;
     ev.stopImmediatePropagation(); ev.preventDefault();
     fecharEtapa(false);
-    guVolta = guAberto; guAlvo = novo; guChat = c.id; guAberto = true; guFoco = falta[0]; // «Cancelar» devolve o cartão ao que era: fechado, se foi o menu que o abriu
-    guMsg = LGU.textoFalta(guRotulo(novo), falta.map(function(k){ return LGU.NOME[k] || k; }));
+    guVolta = guAberto; guAlvo = novo; guChat = c.id; guAberto = true; guFoco = falta[0] || ''; // «Cancelar» devolve o cartão ao que era: fechado, se foi o menu que o abriu
+    guMsg = falta.length ? LGU.textoFalta(guRotulo(novo), falta.map(function(k){ return LGU.NOME[k] || k; })) : ''; // Perdido com tudo já gravado abre o cartão sem aviso (antes dizia «falta: .»)
     guAssin = ''; guDesenhar();
   }
   // as definições da conta: o modo guarda 10 min quando LEEM; quando a leitura FALHA ele tentaria de novo a cada passada (1 GET por segundo). Aqui, depois de uma falha: espera 60 s, dobrando até 10 min

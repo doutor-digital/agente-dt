@@ -1211,6 +1211,8 @@ test('TRAVA TODAS — Perdido pede o motivo E 3 ligações; motivo de exceção 
   // tudo já gravado: o cartão ainda abre (o submenu antigo de motivo não conferia as ligações), com o «Mudar» ligado
   const c = cenaComExtras(chatBase({ etapa: 'Resgate', attrs: { motivo_nao_agendamento: 'Sem interesse', ligacoes: 3 } })); const t = await abrirTrava(c, 'Perdido');
   assert.equal(t.ev.prevenido, true, 'Perdido sempre passa pelo cartão'); assert.equal(c.doc.querySelector('#dd-gu .ir')!.disabled, false);
+  assert.equal(c.doc.querySelector('#dd-gu .msg'), null, 'com tudo gravado não há aviso (antes dizia «Para mudar para Perdido falta: .»)');
+  assert.ok(!/falta/.test(c.doc.querySelector('#dd-gu')!.textContent), 'nenhum texto de falta no cartão');
   // conta sem o campo «ligacoes»: só o motivo
   const d = cena({ chat: chatBase({ etapa: 'Resgate' }) }); Object.assign(d.T.defs as Record<string, unknown>, mapa(DEFS_EXTRAS.filter((x) => x.attribute_key !== 'ligacoes'))); await abrirTrava(d, 'Perdido');
   assert.deepEqual(camposDoCartao(d.doc), ['motivo_nao_agendamento'], 'campo que a conta não tem não é pedido');

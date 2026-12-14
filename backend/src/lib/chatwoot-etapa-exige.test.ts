@@ -9,7 +9,7 @@ process.env.OPENAI_API_KEY ??= 'sk-teste-1234567890';
 process.env.DATABASE_URL ??= 'postgresql://u:p@localhost:5432/x';
 process.env.SESSION_JWT_SECRET ??= 'abcdefghijklmnopqrstuvwxyz0123456789ABCD';
 
-const { EXIGE_POR_ETAPA, MOTIVOS_SEM_LIGACOES, MINIMO_DE_LIGACOES, NOME_DOS_CAMPOS, LOGICA_EXIGE_JS, camposQueFaltam, etapaExige, nomeDoCampo, textoDeFalta, ramosDeFaltamDados, PAPEIS_QUE_EXIGEM } = await import('./chatwoot-etapa-exige.js');
+const { EXIGE_POR_ETAPA, MOTIVOS_SEM_LIGACOES, MINIMO_DE_LIGACOES, NOME_DOS_CAMPOS, LOGICA_EXIGE_JS, camposQueFaltam, etapaExige, nomeDoCampo, TIPOS_SEM_FILTRO, textoDeFalta, ramosDeFaltamDados, PAPEIS_QUE_EXIGEM } = await import('./chatwoot-etapa-exige.js');
 const { PAPEIS_COMERCIAIS, PAPEIS_DO_TRATAMENTO } = await import('./chatwoot-etapas.js');
 const { LOGICA_GUIA_JS } = await import('./chatwoot-aparencia-guia.js');
 const { LOGICA_FILTROS_JS } = await import('./chatwoot-aparencia-filtros.js');
@@ -132,4 +132,17 @@ test('o filtro «Faltam dados» usa a tabela da fonte: um ramo por etapa e campo
   assert.ok(lig.every((r) => !['Não perturbar', 'Currículo'].includes((r.find((c) => c[0] === 'motivo_nao_agendamento')![1] as string[])[0]!)));
   assert.deepEqual(lig.map((r) => r.at(-1)![2]), ['is_not_present', 'is_less_than', 'is_not_present', 'is_less_than']);
   assert.deepEqual(lig[1]!.at(-1), ['ligacoes', ['3'], 'is_less_than']);
+});
+
+test('MOEDA fora do filtro: o Chatwoot responde 500 a «está vazio» em campo de moeda, então o filtro não monta ramo para ele; a trava e o cartão continuam exigindo o campo', () => {
+  const tipoDe = (k: string) => (k === 'valor_fechado' ? 'currency' : k === 'ligacoes' ? 'number' : k === 'data_consulta' ? 'date' : 'text');
+  const ramos = ramosDeFaltamDados(tudo, ['Não interagiu'], tipoDe);
+  assert.ok(!ramos.some((r) => r.some((c) => c[0] === 'valor_fechado')), 'nenhum ramo para o campo de moeda');
+  assert.ok(ramos.some((r) => r[0]![1][0] === 'Fechou' && r[1]![0] === 'programa'), 'o outro campo de Fechou segue no filtro');
+  assert.ok(ramos.some((r) => r.some((c) => c[0] === 'ligacoes')) && ramos.some((r) => r.some((c) => c[0] === 'data_consulta')), 'número e data seguem no filtro');
+  assert.ok(ramosDeFaltamDados(tudo, ['Não interagiu']).some((r) => r.some((c) => c[0] === 'valor_fechado')), 'sem informar o tipo nada some (compatível)');
+  assert.deepEqual([...TIPOS_SEM_FILTRO], ['currency']);
+  // a regra de entrada NÃO muda: Fechou sem o valor continua faltando
+  assert.deepEqual(camposQueFaltam('Fechou', {}, tudo), ['valor_fechado', 'programa']);
+  assert.deepEqual(camposQueFaltam('Fechou', { programa: 'x' }, tudo), ['valor_fechado']);
 });

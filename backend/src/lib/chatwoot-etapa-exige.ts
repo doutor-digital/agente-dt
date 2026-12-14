@@ -29,6 +29,12 @@ export const EXIGE_POR_ETAPA: Readonly<Record<string, readonly string[]>> = {
 /** Motivos de Perdido que passam sem as 3 ligações (escritos como estão na lista de `motivo_nao_agendamento`). */
 export const MOTIVOS_SEM_LIGACOES: readonly string[] = ['Não perturbar', 'Currículo', 'Fornecedor/propaganda', 'Clicou por engano', 'Informação para terceiro', 'Caso enviado para a franquia', 'Cancelamento de tratamento'];
 
+/**
+ * Tipos de campo que o filtro do Chatwoot NÃO aguenta: `is_present`/`is_not_present` num atributo de MOEDA dá HTTP 500 (medido pelo sênior no Chatwoot real, 14/12/2026: só o ramo de `valor_fechado`, tipo `currency`, quebrava).
+ * O filtro «Faltam dados» não monta ramo para esses campos; a trava e o guia CONTINUAM exigindo o campo (só o filtro deixa de olhá-lo).
+ */
+export const TIPOS_SEM_FILTRO: readonly string[] = ['currency'];
+
 /** Quantas ligações «Perdido» pede (sem a exceção do motivo). */
 export const MINIMO_DE_LIGACOES = 3;
 
@@ -57,13 +63,15 @@ const J = (v: unknown): string => JSON.stringify(v);
  * Cuidados do JS injetado: sem crase, sem `${`, sem innerHTML. Tudo aqui é puro: não toca a tela, a rede nem o relógio.
  *  - exigidos(etapa, valorDe, tem): as chaves que a etapa exige AGORA (campo que a conta não tem e campo dispensado pelo motivo ficam de fora);
  *  - faltam(etapa, valorDe, tem): dessas, as que não estão satisfeitas (`satisfeito`: preenchido; `ligacoes`, pelo menos o mínimo);
- *  - ramosFaltam(tem, motivos): os ramos do filtro «Faltam dados» (cada ramo = etapa E campo vazio; ramos se ligam por OU), no formato [campo, valores, operador] do filtro do CRM.
+ *  - ramosFaltam(tem, motivos, tipoDe): os ramos do filtro «Faltam dados» (cada ramo = etapa E campo vazio; ramos se ligam por OU), no formato [campo, valores, operador] do filtro do CRM.
+ *    `tipoDe(chave)` diz o tipo do campo na conta (attribute_display_type); campo de tipo em SEM_FILTRO (moeda) não ganha ramo: o Chatwoot responde 500 a «está vazio» nele.
  */
 export const LOGICA_EXIGE_JS = String.raw`
   var EXIGE = ${J(EXIGE_POR_ETAPA)};
   var DISPENSA = { Perdido: { ligacoes: { se: 'motivo_nao_agendamento', em: ${J(MOTIVOS_SEM_LIGACOES)} } } };
   var MINIMO = { ligacoes: ${MINIMO_DE_LIGACOES} };
   var NOME = ${J(NOME_DOS_CAMPOS)};
+  var SEM_FILTRO = ${J(TIPOS_SEM_FILTRO)};
   // «preenchido» (✓, barra e trava): texto só com espaço NÃO conta, false («Não») também não (a trava pede um dado), 0 conta. Para saber se há um VALOR a gravar (false é valor) é semValor
   function cheio(v){ return v !== undefined && v !== null && v !== false && (typeof v !== 'string' || v.trim() !== ''); }
   function semAcento(t){ return String(t == null ? '' : t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim(); }
@@ -91,11 +99,12 @@ export const LOGICA_EXIGE_JS = String.raw`
     for (i = 0; i < ex.length; i++) if (!satisfeito(ex[i], valorDe(ex[i]))) f.push(ex[i]);
     return f;
   }
-  function ramosFaltam(tem, motivos){
+  function ramosFaltam(tem, motivos, tipoDe){
     var out = [], etapas = Object.keys(EXIGE), e, i, j, k, d, lista, base;
     for (e = 0; e < etapas.length; e++) {
       for (i = 0; i < EXIGE[etapas[e]].length; i++) {
         k = EXIGE[etapas[e]][i]; if (!tem(k)) continue;
+        if (tipoDe && SEM_FILTRO.indexOf(tipoDe(k)) >= 0) continue; // moeda: o filtro do CRM quebra (HTTP 500)
         if (!temMinimo(k)) { out.push([['etapa', [etapas[e]]], [k, [], 'is_not_present']]); continue; }
         // campo com mínimo (ligações): vazio ou abaixo do mínimo; os motivos dispensados ficam de fora listando os motivos que SOBRAM (o filtro do CRM não tem «diferente de» confiável em atributo)
         d = DISPENSA[etapas[e]] && DISPENSA[etapas[e]][k]; lista = [null];
@@ -119,7 +128,7 @@ interface ApiDaLogica {
   exigidos(etapa: string, valorDe: (k: string) => unknown, tem: (k: string) => boolean): string[];
   faltam(etapa: string, valorDe: (k: string) => unknown, tem: (k: string) => boolean): string[];
   satisfeito(k: string, v: unknown): boolean;
-  ramosFaltam(tem: (k: string) => boolean, motivos?: string[]): Array<Array<[string, string[], string?]>>;
+  ramosFaltam(tem: (k: string) => boolean, motivos?: string[], tipoDe?: (k: string) => string | undefined): Array<Array<[string, string[], string?]>>;
 }
 
 // O mesmo texto que o navegador recebe, rodando aqui (constante deste arquivo: nenhum dado de fora entra no `new Function`).
@@ -141,7 +150,7 @@ export function camposQueFaltam(papel: string, valores: Record<string, unknown> 
 }
 
 /** A lista de «Faltam dados» no formato do filtro do CRM (usada no teste que confere a regra entre tela e servidor). */
-export const ramosDeFaltamDados = (tem: (k: string) => boolean, motivos?: string[]) => L.ramosFaltam(tem, motivos);
+export const ramosDeFaltamDados = (tem: (k: string) => boolean, motivos?: string[], tipoDe?: (k: string) => string | undefined) => L.ramosFaltam(tem, motivos, tipoDe);
 
 /** Como a pessoa lê o campo. */
 export const nomeDoCampo = (chave: string): string => NOME_DOS_CAMPOS[chave] ?? chave;
