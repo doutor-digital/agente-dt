@@ -80,7 +80,18 @@ test('chave: ligada em Araguaína (e Imperatriz, teste de 2 semanas) pela variá
 test('chave: está no catálogo da tela (Araguaína no Kommo, Parauapebas no CRM; a trava de verdade é a do código, por caminho), sem «só no papel» e nascendo desligada', () => {
   const a = AUTOMACOES.find((x) => x.id === ID_IA_BARATA_NA_FRENTE);
   assert.ok(a);
-  assert.deepEqual(a.soNasUnidades, [ARAGUAINA, 'doutor-hernia-imperatriz', 'doutor-hernia-parauapebas']);
+  assert.deepEqual(a.soNasUnidades, [
+    ARAGUAINA,
+    'doutor-hernia-imperatriz',
+    'doutor-hernia-parauapebas',
+    // as 6 da Suzanne (14/12 17:07, teste até 01/01/2027)
+    'doutor-hernia-maraba',
+    'doutor-hernia-acailandia',
+    'doutor-hernia-rioverde',
+    'doutor-hernia-balsas',
+    'doutor-hernia-canaa',
+    'doutor-hernia-porto',
+  ]);
   assert.equal(a.temSeco, false);
   assert.equal(a.quandoVazio, 'desligado');
   assert.equal(a.chave, 'IA_BARATA_NA_FRENTE_SLUGS');

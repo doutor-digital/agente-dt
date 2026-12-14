@@ -32,6 +32,7 @@ const {
   ferramentaPassarTurno,
   ferramentasParaOpenAI,
   frenteHaikuLigadaNaUnidade,
+  iaBarataNaFrenteEstado,
   mensagensParaOpenAI,
   modeloDaFrenteDaUnidade,
 } = await import('./ia-barata-na-frente.js');
@@ -40,6 +41,7 @@ const { calculateCost, invokeChatModel } = await import('../services/openai.serv
 const { AUTOMACOES } = await import('../lib/automacoes.js');
 
 const IMPERATRIZ = 'doutor-hernia-imperatriz';
+const SEIS_DE_14_12 = ['doutor-hernia-maraba', 'doutor-hernia-acailandia', 'doutor-hernia-rioverde', 'doutor-hernia-balsas', 'doutor-hernia-canaa', 'doutor-hernia-porto'];
 const ARAGUAINA = 'doutor-hernia-araguaina';
 const CHAVES = { openai: 'sk-teste-openai', openrouter: 'sk-or-teste' };
 
@@ -67,7 +69,25 @@ test('fora do piloto do Kommo a chave de modelo não vale (Salto, Parauapebas = 
   for (const slug of ['doutor-hernia-salto', 'doutor-hernia-parauapebas']) {
     assert.equal(modeloDaFrenteDaUnidade(slug, CHAVES, { luna: '*', deepseek: '' }).id, 'haiku');
   }
-  assert.deepEqual([...UNIDADES_DO_PILOTO_IA_BARATA], [ARAGUAINA, IMPERATRIZ]);
+  assert.deepEqual([...UNIDADES_DO_PILOTO_IA_BARATA], [ARAGUAINA, IMPERATRIZ, ...SEIS_DE_14_12]);
+});
+
+// 14/12 17:07 (João: «Pode ligar até janeiro»): as 6 unidades entram na lista; estar na lista NÃO liga nada — só a linha da unidade liga.
+test('as 6 unidades novas: sem linha = frente desligada e Sonnet só; com a linha = frente ligada e o modelo escolhido', () => {
+  for (const slug of SEIS_DE_14_12) {
+    assert.equal(iaBarataNaFrenteEstado(slug, undefined), 'desligado', `${slug} sem nada`);
+    assert.equal(iaBarataNaFrenteEstado(slug, ''), 'desligado', `${slug} vazio`);
+    assert.equal(iaBarataNaFrenteEstado(slug, IMPERATRIZ), 'desligado', `${slug} com a linha de outra unidade`);
+    assert.equal(iaBarataNaFrenteEstado(slug, slug), 'ligado', `${slug} com a sua linha`);
+    assert.deepEqual(modeloDaFrenteDaUnidade(slug, CHAVES, {}), MODELOS_DA_FRENTE.haiku, `${slug} sem chave de modelo = Haiku`);
+    assert.equal(modeloDaFrenteDaUnidade(slug, CHAVES, { luna: slug }).id, 'luna', `${slug} com a Luna`);
+    assert.equal(modeloDaFrenteDaUnidade(slug, CHAVES, { luna: IMPERATRIZ }).id, 'haiku', `${slug}: a Luna de Imperatriz não vaza`);
+  }
+  // quem não entrou segue de fora, mesmo com a linha gravada
+  for (const fora of ['doutor-hernia-salto', 'doutor-hernia-tatui', 'doutor-hernia-caxias', 'doutor-hernia-parauapebas']) {
+    assert.equal(iaBarataNaFrenteEstado(fora, fora), 'desligado', fora);
+    assert.equal(iaBarataNaFrenteEstado(fora, '*'), 'desligado', fora);
+  }
 });
 
 test('o aquecedor só aquece a frente Haiku (com a Luna a unidade aquece como sempre)', () => {
