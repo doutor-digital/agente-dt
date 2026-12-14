@@ -18,7 +18,7 @@ import { TEXTOS_PARAU } from './chatwoot-regua-textos.js';
 import { detectarPromessa } from './prometeu-sem-marcar.js';
 import { pediuParaSair } from './campanha/metricas.js';
 import { ehEncerramento } from './encerramento.js';
-import { camposDeCopia } from './chatwoot-cartao-unico-copia.js';
+import { camposDeCopia, origensDaCopia } from './chatwoot-cartao-unico-copia.js';
 import { SEMENTE_PARAUAPEBAS, ehUsuarioCelular } from './chatwoot-unidades.js';
 // Caixa→unidade, caixas de nuvem/histórico, gerente: agora vêm da configuração por unidade (`chatwoot-unidades.ts`, tabela
 // `unit_chatwoot`); os nomes e o formato antigos continuam aqui para quem já importava deles daqui.
@@ -229,6 +229,8 @@ export interface ConversaRegua {
    * deles (o evento já nasceu na outra conversa da pessoa) e, com `chatwoot-regua-por-pessoa` ligada, a régua não trata a mudança deles como «entrou na etapa». Ausente = nenhum.
    */
   camposDeCopiaDoCartaoUnico?: string[];
+  /** de QUAL conversa da pessoa veio cada um desses campos (`cartao_unico_de`): o CAPI usa na exceção «a origem nunca vai poder mandar» */
+  origemDaCopiaDoCartaoUnico?: Record<string, number>;
 }
 
 /** A 1ª vez que o worker viu a conversa com este valor neste campo. */
@@ -1459,7 +1461,7 @@ export function conversaDoChatwoot(raw: any, mapa?: MapaDeEtapas | null): Conver
     ...(typeof raw?.priority === 'string' && raw.priority ? { prioridade: raw.priority } : {}),
     // só uma marca lida do que o Chatwoot tem; quem a USA (e só com `chatwoot-regua-por-pessoa` ligada) é o worker
     // lido dos atributos COMO O CHATWOOT OS TEM (nomes da conta), nunca em papel: o valor copiado foi gravado assim
-    ...(camposDeCopia(raw?.custom_attributes).length ? { camposDeCopiaDoCartaoUnico: camposDeCopia(raw?.custom_attributes) } : {}),
+    ...(camposDeCopia(raw?.custom_attributes).length ? { camposDeCopiaDoCartaoUnico: camposDeCopia(raw?.custom_attributes), origemDaCopiaDoCartaoUnico: origensDaCopia(raw?.custom_attributes) } : {}),
     ...(importadaDaKommo(raw) && Array.isArray(raw.additional_attributes[KOMMO_CAPI_INICIAL]) ? { kommoCapiInicial: raw.additional_attributes[KOMMO_CAPI_INICIAL].map(String) } : {}),
   };
   // o mapa de etapas da conta vai junto, MAS fora do que se enumera (JSON, spread, deepEqual): `atualizarVistos` o usa para ler a memória em PAPEL. Sem mapa, a conversa é a de sempre.
