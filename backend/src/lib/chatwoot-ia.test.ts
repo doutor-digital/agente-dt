@@ -412,6 +412,8 @@ test('unidade que SAIU da Kommo: paciente EM TRATAMENTO na franquia cala a Sofia
       assert.equal(a.notas.length, 1);
       assert.match(a.notas[0]!.texto, /Sofia NÃO responde aqui: paciente da franquia \(idClient 42\) com tratamento ativo/);
       assert.equal(perguntas.length, 2);
+      // paciente confirmado pela franquia: no modo ligado a conversa passa à equipe uma vez; no seco nada é gravado
+      assert.equal(a.equipe.length, estado === 'ligado' ? 1 : 0);
     }
     // franquia diz que não está em tratamento (ou não respondeu): a Sofia roda
     const b = portas({ estado: 'seco', unidade: { slug: 'doutor-hernia-timbo' } });
@@ -534,6 +536,8 @@ test('caixa LISTADA + franquia NÃO conferiu (ficha que não veio, erro): a Sofi
     assert.equal(a.sofias.length, 0);
     assert.equal(a.publicas.length, 0);
     assert.match(a.notas[0]!.texto, /^⏸ Sofia NÃO responde aqui: não consegui conferir na franquia .*Quem atende é a equipe; nada foi enviado\.$/);
+    // falha passageira da franquia NÃO passa a conversa à equipe de vez: só cala esta mensagem
+    assert.equal(a.equipe.length, 0);
   });
 });
 
