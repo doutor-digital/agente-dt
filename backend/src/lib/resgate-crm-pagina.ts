@@ -67,6 +67,7 @@ h1,h2,p{margin:0}
 .hist{margin:10px 0 0;font-size:12.5px}.hist div{padding:5px 0;border-top:1px dotted #d5dbe3;overflow-wrap:anywhere}.hist em{color:#667781;font-style:normal}
 .vazio{background:#fff;border-radius:12px;padding:28px 20px;color:#667781;text-align:center}
 .mais{display:block;margin:6px auto 20px}
+.aviso{background:#fff4d6;color:#7a5200;border-radius:10px;padding:10px 12px;margin:0 0 12px;font-size:13.5px}
 .rod{padding:6px 2px 0;font-size:12.5px;color:#8696a0}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 @media (max-width:900px){.k{grid-template-columns:repeat(2,minmax(0,1fr))}.k div:last-child{grid-column:1/-1}}
@@ -84,7 +85,7 @@ h1,h2,p{margin:0}
   var RT = {}; RES.forEach(function(r){ RT[r[0]] = r[1]; });
   var MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
   var S = null, ABERTA = false, D = null, ERRO = null, CARREGANDO = true, GERACAO = 0, SESSAO_RUIM = null, SEM_SESSAO = false, SALVANDO = false;
-  var V = { f: 'todos', q: '', per: 'tudo', tel: false, lim: PAG, abre: {}, novo: false, aviso: '' };
+  var V = { f: 'todos', q: '', per: 'tudo', tel: false, lim: PAG, abre: {}, novo: false, aviso: '', rasc: {}, rascNovo: null };
   var CORPO = document.getElementById('corpo');
   var topoEl = null, listaEl = null;
 
@@ -134,7 +135,7 @@ h1,h2,p{margin:0}
       if (!x.r) { ERRO = textoDoErro(0, null); }
       else if (!x.r.ok) { if (x.r.status === 401) SESSAO_RUIM = S ? S.token : null; ERRO = textoDoErro(x.r.status, x.j); if (x.r.status === 404 || x.r.status === 409) D = null; }
       else if (!x.j || !Array.isArray(x.j.leads)) { ERRO = textoDoErro(502, null); }
-      else { D = x.j; ERRO = null; D.leads.forEach(function(l, i){ l.pos = i + 1; }); }
+      else { D = x.j; ERRO = null; }
       desenhaTudo();
     });
   }
@@ -174,13 +175,13 @@ h1,h2,p{margin:0}
       CORPO.appendChild(el('div', 'vazio', msg));
       return;
     }
+    if (ERRO) { var av0 = el('p', 'aviso', 'Não consegui atualizar agora: ' + ERRO + ' (a lista abaixo é a da última vez que carregou)'); av0.setAttribute('role', 'alert'); CORPO.appendChild(av0); }
     CORPO.appendChild(el('p', 'sub', 'Só a lista da sua unidade (' + D.unidade + '). Ligue de cima para baixo: faltaram, confirmar agenda, quentes, mornos, frios. A cada ligação, registre o resultado e escreva o que o paciente disse: fica tudo no mesmo histórico do Painel CEO.'));
     var fixo = el('div'); fixo.id = 'fixo'; CORPO.appendChild(fixo);
     desenhaFiltros(fixo);
     topoEl = el('div'); CORPO.appendChild(topoEl);
     listaEl = el('div'); CORPO.appendChild(listaEl);
     desenhaLista();
-    if (ERRO) CORPO.appendChild(el('p', 'rod', 'Não consegui atualizar agora: ' + ERRO));
   }
   function desenhaFiltros(c){
     var f = el('div', 'filtros');
@@ -227,7 +228,7 @@ h1,h2,p{margin:0}
     var g = GR[l.g] || GR.C, s = l.s, w = dig(l.t), kn = /^\d+$/.test(l.k) ? l.k : '';
     var c = el('div', 'c'); c.style.borderLeftColor = g[1]; c.setAttribute('data-k', l.k);
     var h = el('div', 'h');
-    var n = el('span', 'n', l.novo ? 'novo' : String(l.pos)); n.style.background = g[1]; h.appendChild(n);
+    var n = el('span', 'n', l.novo ? 'novo' : (l.o > 0 ? String(l.o) : '·')); n.style.background = g[1]; h.appendChild(n);
     h.appendChild(el('span', 'nm', l.n));
     if (w) {
       var a = el('a', 'tel', '📞 ' + fone(l.t)); a.setAttribute('href', 'tel:+' + w); h.appendChild(a);
@@ -281,6 +282,9 @@ h1,h2,p{margin:0}
     var r = el('div', 'w'); var sv = el('button', 'b bp', 'Salvar'); sv.type = 'button'; sv.setAttribute('data-salva', l.k); r.appendChild(sv);
     r.appendChild(document.createTextNode(' ')); var cn = el('button', 'b bs', 'Cancelar'); cn.type = 'button'; cn.setAttribute('data-cancela', l.k); r.appendChild(cn);
     var m = el('span', 'msg'); m.setAttribute('role', 'status'); r.appendChild(m); f.appendChild(r);
+    // o que a atendente já digitou (rascunho) volta ao redesenhar a tela: Atualizar, filtrar e «Conferir» nunca apagam o texto
+    var d = V.rasc[l.k];
+    if (d) { sel.value = d.res || sel.value; ag.value = d.ag || ''; rt.value = d.ret || ''; ob.value = d.obs || ''; la.style.display = sel.value === 'agendou' ? '' : 'none'; lr.style.display = (sel.value === 'retornar' || sel.value === 'atendeu') ? '' : 'none'; }
     return f;
   }
   function formNovo(){
@@ -293,6 +297,8 @@ h1,h2,p{margin:0}
     var r = el('div', 'w'); var sv = el('button', 'b bp', 'Salvar lead'); sv.type = 'button'; sv.setAttribute('data-nsalva', '1'); r.appendChild(sv);
     r.appendChild(document.createTextNode(' ')); var cn = el('button', 'b bs', 'Cancelar'); cn.type = 'button'; cn.setAttribute('data-ncancela', '1'); r.appendChild(cn);
     var m = el('span', 'msg'); m.setAttribute('role', 'status'); r.appendChild(m); f.appendChild(r); c.appendChild(f);
+    var dn = V.rascNovo;
+    if (dn) { n.value = dn.n || ''; t.value = dn.t || ''; g.value = dn.g || 'C'; d.value = dn.d || ''; }
     return c;
   }
 
@@ -307,16 +313,26 @@ h1,h2,p{margin:0}
       bt.disabled = false;
       if (x.r && x.r.status === 401) SESSAO_RUIM = S ? S.token : null;
       var inc = x.j && x.j.incerto;
-      falha(m, !x.r ? 'Não sei se salvou (a conexão caiu). Atualize a lista e confira antes de registrar de novo.' : 'Não salvou: ' + textoDoErro(x.r.status, x.j));
+      falha(m, !x.r ? 'Não sei se salvou (a conexão caiu). Atualize a lista e confira antes de registrar de novo.' : inc ? textoDoErro(x.r.status, x.j) : 'Não salvou: ' + textoDoErro(x.r.status, x.j));
       // não sei se salvou: o botão deixa de ser «Salvar» (repetir pode gravar em dobro) e passa a só atualizar a lista, para a atendente conferir
       if (inc || !x.r) { bt.textContent = 'Conferir na lista'; bt.removeAttribute('data-salva'); bt.removeAttribute('data-nsalva'); bt.setAttribute('data-atualizar', '1'); }
     });
   }
+  // guarda o rascunho do formulário aberto (por lead) a cada tecla ou escolha
+  function guardaRascunho(t){
+    if (!t || !t.classList) return;
+    var f = t.closest ? t.closest('.f') : null; if (!f) return;
+    var k = f.getAttribute('data-form');
+    if (k) { var q = function(c){ var e = f.querySelector(c); return e ? e.value : ''; }; V.rasc[k] = { res: q('.f_res'), ag: q('.f_ag'), ret: q('.f_ret'), obs: q('.f_obs') }; return; }
+    if (f.hasAttribute('data-formnovo')) { var u = function(c){ var e = f.querySelector(c); return e ? e.value : ''; }; V.rascNovo = { n: u('.n_n'), t: u('.n_t'), g: u('.n_g'), d: u('.n_d') }; }
+  }
   document.addEventListener('input', function(ev){
+    guardaRascunho(ev.target);
     if (ev.target && ev.target.getAttribute && ev.target.getAttribute('data-q')) { V.q = ev.target.value; V.lim = PAG; clearTimeout(V.tq); V.tq = setTimeout(function(){ if (D) desenhaLista(); }, 250); }
   });
   document.addEventListener('change', function(ev){
     var t = ev.target; if (!t || !t.getAttribute) return;
+    guardaRascunho(t);
     if (t.getAttribute('data-per')) { V.per = t.value; V.lim = PAG; if (D) desenhaLista(); return; }
     if (t.getAttribute('data-tel')) { V.tel = t.checked; V.lim = PAG; if (D) desenhaLista(); return; }
     if (t.classList.contains('f_res')) {
@@ -336,15 +352,15 @@ h1,h2,p{margin:0}
     if (bt.getAttribute('data-f')) { V.f = bt.getAttribute('data-f'); V.lim = PAG; desenhaLista(); return; }
     if (bt.hasAttribute('data-mais')) { V.lim += PAG; desenhaLista(); return; }
     if (bt.hasAttribute('data-novo')) { V.novo = !V.novo; V.aviso = ''; desenhaLista(); var ni = document.querySelector('.n_n'); if (ni) ni.focus(); return; }
-    if (bt.hasAttribute('data-ncancela')) { V.novo = false; desenhaLista(); return; }
+    if (bt.hasAttribute('data-ncancela')) { V.novo = false; V.rascNovo = null; desenhaLista(); return; }
     k = bt.getAttribute('data-reg'); if (k) { V.abre[k] = V.abre[k] === 'form' ? null : 'form'; V.aviso = ''; desenhaLista(); return; }
     k = bt.getAttribute('data-his'); if (k) { V.abre[k] = V.abre[k] === 'hist' ? null : 'hist'; desenhaLista(); return; }
-    k = bt.getAttribute('data-cancela'); if (k) { V.abre[k] = null; desenhaLista(); return; }
+    k = bt.getAttribute('data-cancela'); if (k) { V.abre[k] = null; delete V.rasc[k]; desenhaLista(); return; }
     if (bt.hasAttribute('data-nsalva')) {
       var fn = bt.closest('.f'), mn = fn.querySelector('.msg'), nome = fn.querySelector('.n_n').value.trim();
       if (!nome) { falha(mn, 'Escreva o nome.'); return; }
       enviar('/api/public/funil/resgate/lead', { nome: nome, telefone: fn.querySelector('.n_t').value.trim(), g: fn.querySelector('.n_g').value, descricao: fn.querySelector('.n_d').value.trim() }, bt, mn, function(ja){
-        V.novo = false; V.f = 'todos'; V.aviso = ja ? 'Esse lead já estava registrado.' : 'Lead salvo.'; carregar();
+        V.novo = false; V.rascNovo = null; V.f = 'todos'; V.aviso = ja ? 'Esse lead já estava registrado.' : 'Lead salvo.'; carregar();
       });
       return;
     }
@@ -356,7 +372,7 @@ h1,h2,p{margin:0}
       var agD = ag ? new Date(ag) : null;
       if (agD && isNaN(agD.getTime())) { falha(m, 'Data da consulta inválida.'); return; }
       enviar('/api/public/funil/resgate/acao', { k: k, resultado: res, observacao: obs, agendaEm: agD ? agD.toISOString() : null, retornoEm: rt || null }, bt, m, function(ja){
-        V.abre[k] = null; V.aviso = ja ? 'Esse registro já estava salvo.' : 'Registro salvo.'; carregar();
+        V.abre[k] = null; delete V.rasc[k]; V.aviso = ja ? 'Esse registro já estava salvo.' : 'Registro salvo.'; carregar();
       });
     }
   });

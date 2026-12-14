@@ -392,3 +392,30 @@ test('pedido ruim ou RH fora do ar NÃO gastam a cota de 30 por minuto; a conta 
   console.log('duas unidades aceitas na conta:', duas);
   aplicarConfigs([SEMENTE_PARAUAPEBAS]);
 });
+
+// ── ajustes do senior (14/12) ───────────────────────────────────────────────────────────────
+
+test('estado «incerto»: a mensagem NÃO leva o prefixo «Não salvou:» (só o texto «não sei se salvou…»); erro comum e queda de rede seguem como antes', () => {
+  const js = scriptDaPagina();
+  const expr = /falha\(m, (!x\.r \? [^\n]+?)\);\n/.exec(js)?.[1];
+  assert.ok(expr, 'a linha da mensagem existe');
+  const msg = new Function('x', 'inc', 'textoDoErro', `return ${expr}`) as (x: unknown, inc: unknown, t: (s: number, j: any) => string) => string;
+  const texto = (s: number, j: any): string => (j && j.error) || 'x';
+  const incerto = { r: { status: 502 }, j: { incerto: true, error: 'não sei se salvou (o RH não respondeu direito). Recarregue a lista e confira antes de registrar de novo.' } };
+  assert.equal(msg(incerto, true, texto), incerto.j.error);
+  assert.ok(!/Não salvou/.test(msg(incerto, true, texto)));
+  assert.equal(msg({ r: { status: 400 }, j: { error: 'escreva o nome' } }, undefined, texto), 'Não salvou: escreva o nome');
+  assert.match(msg({ r: null, j: null }, undefined, texto), /^Não sei se salvou \(a conexão caiu\)/);
+});
+
+test('a tela: número do cartão é o da p35 (`o` da lista), aviso de RH fora do ar no TOPO, e o texto digitado sobrevive a Atualizar, filtro e «Conferir»', () => {
+  const js = scriptDaPagina();
+  assert.ok(js.includes("(l.o > 0 ? String(l.o) : '·')") && !js.includes('l.pos'), 'número = l.o, o mesmo da p35');
+  const corpo = js.slice(js.indexOf('function desenhaTudo()'));
+  assert.ok(corpo.indexOf("el('p', 'aviso'") > 0 && corpo.indexOf("el('p', 'aviso'") < corpo.indexOf("el('p', 'sub'"), 'o aviso vem antes da lista');
+  assert.ok(!/el\('p', 'rod', 'Não consegui atualizar/.test(js), 'nada de aviso no rodapé');
+  // rascunhos: guardados a cada tecla/escolha, devolvidos ao redesenhar, apagados só ao salvar ou cancelar
+  assert.ok(js.includes('function guardaRascunho(') && js.includes('guardaRascunho(ev.target);') && js.includes('guardaRascunho(t);'));
+  assert.ok(js.includes('var d = V.rasc[l.k];') && js.includes('var dn = V.rascNovo;'));
+  assert.ok(js.includes('delete V.rasc[k]; V.aviso') && js.includes('V.rascNovo = null; V.f'));
+});
