@@ -6,6 +6,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   avisoDaEntrega,
+  avisosDaEntrega,
+  contarStatus,
   avisoDaLeitura,
   mensagensParaEntregar,
   novaMemoriaDaEntrega,
@@ -133,10 +135,10 @@ test('entrega: só DELIVERY_ACK de mensagem NOSSA, com telefone; leva o keyId', 
 
 const msg = (id: number, o: Partial<MensagemDaConversa> = {}): MensagemDaConversa => ({ id, tipo: 1, privada: false, status: 'sent', sourceId: null, ...o });
 
-test('quais marcar: só nossa, pública, ainda "sent"; casa o WAID do aviso ou quem não tem source_id; nunca lida/entregue/falha', () => {
+test('quais marcar: a confirmada e as sem id ANTES dela; nunca a criada depois, nem lida/entregue/falha, nem de outro id, nem privada', () => {
   const msgs = [
     msg(1, { status: 'read' }),
-    msg(2, { status: 'delivered', sourceId: 'WAID:3EB0AAAA1111' }),
+    msg(2, { status: 'delivered', sourceId: 'WAID:3EB0CCCC3333' }),
     msg(3, { status: 'failed' }),
     msg(4, { sourceId: 'WAID:3EB0AAAA1111' }),
     msg(5, { sourceId: 'WAID:OUTRO0000' }),
@@ -144,8 +146,17 @@ test('quais marcar: só nossa, pública, ainda "sent"; casa o WAID do aviso ou q
     msg(7, { tipo: 0 }),
     msg(8, { privada: true }),
   ];
-  assert.deepEqual(mensagensParaEntregar(msgs, '3EB0AAAA1111'), [4, 6]);
-  assert.deepEqual(mensagensParaEntregar(msgs, null), [6]);
+  // a 6 (sem id) nasceu DEPOIS da confirmada (4): não é marcada
+  assert.deepEqual(mensagensParaEntregar(msgs, '3EB0AAAA1111'), [4]);
+  // sem id antes da confirmada: marcada junto
+  assert.deepEqual(mensagensParaEntregar([msg(1), msg(2, { status: 'read' }), msg(3, { sourceId: 'WAID:3EB0BBBB2222' }), msg(4)], '3EB0BBBB2222'), [1, 3]);
+  // caso do senior: 4 confirmada, 5 posterior sem id
+  assert.deepEqual(mensagensParaEntregar([msg(4, { sourceId: 'WAID:3EB0AAAA1111' }), msg(5)], '3EB0AAAA1111'), [4]);
+  // keyId que não está na conversa, ou nulo: sem âncora, nada é marcado (nem as sem id)
+  assert.deepEqual(mensagensParaEntregar([msg(5), msg(6, { sourceId: 'WAID:3EB0AAAA1111' })], 'ZZZZZZZZ'), []);
+  assert.deepEqual(mensagensParaEntregar([msg(5), msg(6, { sourceId: 'WAID:3EB0AAAA1111' })], null), []);
+  // a confirmada já entregue/lida serve de âncora para as sem id de antes (o WhatsApp entrega na ordem), mas ela mesma não é mexida
+  assert.deepEqual(mensagensParaEntregar([msg(1), msg(2, { status: 'read', sourceId: 'WAID:3EB0AAAA1111' })], '3EB0AAAA1111'), [1]);
 });
 
 function portaDeEntrega(msgs: MensagemDaConversa[]) {
@@ -164,12 +175,12 @@ function portaDeEntrega(msgs: MensagemDaConversa[]) {
 }
 
 test('processar entrega: marca as "sent" casadas; lida nunca é rebaixada; o mesmo keyId repetido não refaz', async () => {
-  const { porta, entregues, chamadas } = portaDeEntrega([msg(10, { status: 'read' }), msg(11, { sourceId: 'WAID:3EB0AAAA1111' }), msg(12)]);
+  const { porta, entregues, chamadas } = portaDeEntrega([msg(10, { status: 'read' }), msg(9), msg(11, { sourceId: 'WAID:3EB0AAAA1111' }), msg(12)]);
   const mem = novaMemoriaDaLida();
   const vistos = novaMemoriaDaEntrega();
   const aviso = { instancia: 'parauapebas-unidade', telefone: '559499745062', keyId: '3EB0AAAA1111' };
   assert.equal(await processarEntrega(aviso, porta, mem, vistos, 1_000), 'entregue');
-  assert.deepEqual(entregues, [11, 12]);
+  assert.deepEqual(entregues, [9, 11], 'a 12 nasceu depois: fica');
   assert.equal(await processarEntrega(aviso, porta, mem, vistos, 2_000), 'repetida');
   assert.equal(entregues.length, 2);
   assert.equal(chamadas.marcar.length, 0, 'entrega NÃO marca a conversa como vista');
@@ -185,4 +196,28 @@ test('processar entrega: sem nada em "sent" não chama o Chatwoot; instância fo
   b.porta.alvo = async () => null;
   assert.equal(await processarEntrega(aviso, b.porta, novaMemoriaDaLida(), novaMemoriaDaEntrega(), 0), 'sem-conversa');
   assert.deepEqual(b.entregues, []);
+});
+
+test('entrega: o keyId só é lembrado DEPOIS de o Chatwoot responder bem (falhou = o aviso repetido tenta de novo)', async () => {
+  const aviso = { instancia: 'parauapebas-unidade', telefone: '559499745062', keyId: '3EB0AAAA1111' };
+  const t = portaDeEntrega([msg(1, { sourceId: 'WAID:3EB0AAAA1111' })]);
+  let falha = true;
+  const porta: PortaDaEntrega = { ...t.porta, async entregar(c, m) { if (falha) throw new Error('Chatwoot 500'); await t.porta.entregar(c, m); } };
+  const mem = novaMemoriaDaLida();
+  const vistos = novaMemoriaDaEntrega();
+  await assert.rejects(() => processarEntrega(aviso, porta, mem, vistos, 1_000));
+  assert.equal(vistos.size, 0);
+  falha = false;
+  assert.equal(await processarEntrega(aviso, porta, mem, vistos, 2_000), 'entregue');
+  assert.deepEqual(t.entregues, [1]);
+  assert.equal(await processarEntrega(aviso, porta, mem, vistos, 3_000), 'repetida');
+});
+
+test('aviso em lista com READ e DELIVERY_ACK juntos: os dois são lidos; a contagem do log separa um do outro', () => {
+  const it = (status: string, id: string) => ({ status, keyId: id, fromMe: true, remoteJid: '5594988887777@s.whatsapp.net' });
+  const corpo = { event: 'messages.update', instance: 'parauapebas-unidade', data: [it('READ', 'AAAAAA1'), it('DELIVERY_ACK', 'AAAAAA2'), it('DELIVERY_ACK', 'AAAAAA3')] };
+  assert.equal(avisoDaLeitura(corpo)?.telefone, '5594988887777');
+  assert.deepEqual(avisosDaEntrega(corpo).map((a) => a.keyId), ['AAAAAA2', 'AAAAAA3']);
+  assert.deepEqual(contarStatus(corpo), { entregas: 2, leituras: 1 });
+  assert.deepEqual(contarStatus({ event: 'messages.upsert', data: {} }), { entregas: 0, leituras: 0 });
 });
