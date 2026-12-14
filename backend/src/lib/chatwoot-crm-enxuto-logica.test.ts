@@ -17,6 +17,7 @@ interface Logica {
   textoEspera(s: number): string;
   corEspera(s: number): string;
   consultaDe(a: Record<string, unknown>): string | null;
+  situacaoPerdidaDe(a: Record<string, unknown> | null | undefined): { texto: string; tom: string } | null;
   horaCurta(h: string): string;
   proximoPasso(c: Chat, agoraMs: number): Record<string, unknown>;
   textoDeConfirmacao(p: Record<string, unknown>): string;
@@ -127,6 +128,14 @@ test('ESPERA: texto («6 min», «4h50», «2d») e cor (verde ≤ 15 min, amare
   assert.equal(L.textoEspera(26 * 3600), '1d');
   assert.equal(L.textoEspera(3 * 86400 + 5), '3d');
   assert.deepEqual([60, 900, 901, 3600, 3601, 86400].map(L.corEspera), ['verde', 'verde', 'amarelo', 'amarelo', 'vermelho', 'vermelho']);
+});
+
+test('CONSULTA PERDIDA: só «Não compareceu», «Desmarcado» e «Remarcado» viram aviso («Faltou», «Desmarcou», «Remarcou»); o resto é null', () => {
+  assert.deepEqual({ ...L.situacaoPerdidaDe({ situacao_consulta: 'Não compareceu' })! }, { texto: 'Faltou', tom: 'vermelho' });
+  assert.deepEqual({ ...L.situacaoPerdidaDe({ situacao_consulta: 'Desmarcado' })! }, { texto: 'Desmarcou', tom: 'vermelho' });
+  assert.deepEqual({ ...L.situacaoPerdidaDe({ situacao_consulta: ' Remarcado ' })! }, { texto: 'Remarcou', tom: 'ambar' }, 'espaço nas pontas não atrapalha');
+  for (const s of ['Agendado', 'Confirmado', 'Atendido', '', 'desmarcado', 'toString', '__proto__', 'constructor']) assert.equal(L.situacaoPerdidaDe({ situacao_consulta: s }), null, `«${s}»`);
+  assert.equal(L.situacaoPerdidaDe({}), null); assert.equal(L.situacaoPerdidaDe(null), null); assert.equal(L.situacaoPerdidaDe(undefined), null);
 });
 
 test('CONSULTA: «seg 07/12 às 19h» da data_consulta; sem ela, da proxima_sessao; sem data, nada', () => {

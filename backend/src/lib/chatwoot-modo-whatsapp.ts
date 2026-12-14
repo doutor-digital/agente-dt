@@ -373,6 +373,12 @@ const REGRAS: string[] = [
   // «📅 seg 07/12 às 19h» na linha de baixo do nome (a mesma de «#47 • WhatsApp oficial…»): nunca encolhe, o número da caixa é quem corta
   `${R} [data-dd-wa-consulta]{flex:none;display:inline-flex;align-items:center;gap:4px;color:var(--dd-wa-verde-texto);font-weight:600;white-space:nowrap}`,
   `${R} [data-dd-wa-consulta]::before{content:"•";margin-inline-end:4px;color:var(--dd-wa-texto2);font-weight:400}`,
+  // consulta PERDIDA (aprovado pelo João em 14/12): ao lado da data, a pílula «Faltou» / «Desmarcou» (vermelha) ou «Remarcou» (âmbar) e a data riscada. A pílula é um <b>, não um span: as regras da Sofia/do cabeçalho
+  // mandam em «span depois do nome» (cor cinza com !important) e o <b> escapa delas sem briga de especificidade; a cor leva !important para vencer a cor do container
+  `${R} [data-dd-wa-consulta][data-dd-wa-sit]{text-decoration:line-through;text-decoration-color:rgba(102,119,129,.6)}`,
+  `${R} [data-dd-wa-sit-pilula]{flex:0 0 auto;margin-left:6px;padding:1px 8px;border-radius:10px;font-size:12px;line-height:18px;font-weight:700;white-space:nowrap}`,
+  `${R} [data-dd-wa-sit-pilula][data-tom="vermelho"]{background:#fdecea;color:#b42318!important}`,
+  `${R} [data-dd-wa-sit-pilula][data-tom="ambar"]{background:#fff4e0;color:#9a5b00!important}`,
   // a faixa da Sofia vira UMA linha: à esquerda o próximo passo, à direita o estado da Sofia (✋/🤖) e o botão (contorno). O título e a ajuda da Sofia só aparecem com «Pausar?», resultado, erro ou o detalhe aberto
   // (o JS só põe `data-dd-passo-on` quando NÃO há pergunta/resultado/erro: aqueles nunca ficam escondidos). A faixa é um «container»: o que cabe decide, não a janela
   `${R} [data-dd-pausar]{container:dd-aviso/inline-size}`,
@@ -1789,13 +1795,29 @@ const MODO_JS = String.raw`(function(){
   function marcarConsulta(){
     var chat = conversa(), linha = document.querySelector('.conversation-details-wrap .conversation--header--actions'), chip = document.querySelector('[' + CONSULTA + ']');
     var texto = chat ? LOGICA.consultaDe(chatComSobre(chat).custom_attributes) : null;
-    if (!texto || !linha) { if (chip && chip.parentNode) chip.parentNode.removeChild(chip); return; }
+    if (!texto || !linha) {
+      var ps = document.querySelectorAll('[data-dd-wa-sit-pilula]'), j; // sem data nada de consulta fica: nem a pílula (nem uma que o chip deixou para trás)
+      for (j = 0; j < ps.length; j++) if (ps[j].parentNode) ps[j].parentNode.removeChild(ps[j]);
+      if (chip && chip.parentNode) chip.parentNode.removeChild(chip);
+      return;
+    }
     if (!chip || chip.parentNode !== linha) {
       if (chip && chip.parentNode) chip.parentNode.removeChild(chip);
       chip = document.createElement('span'); chip.setAttribute(CONSULTA, '1'); linha.appendChild(chip);
     }
     var t = '📅 ' + texto;
     if (chip.textContent !== t) { chip.textContent = t; chip.setAttribute('title', 'Consulta: ' + texto); }
+    marcarSituacaoPerdida(chip, chat);
+  }
+  // consulta perdida: a pílula logo depois da data (UMA só, refeita só quando o texto muda) e a data riscada pelo atributo (o CSS risca). Outra situação: nada disso fica
+  function marcarSituacaoPerdida(chip, chat){
+    var sit = chat ? LOGICA.situacaoPerdidaDe(chatComSobre(chat).custom_attributes) : null, pil = chip.nextSibling && chip.nextSibling.hasAttribute && chip.nextSibling.hasAttribute('data-dd-wa-sit-pilula') ? chip.nextSibling : null, velhas = document.querySelectorAll('[data-dd-wa-sit-pilula]'), i;
+    for (i = 0; i < velhas.length; i++) if (velhas[i] !== pil && velhas[i].parentNode) velhas[i].parentNode.removeChild(velhas[i]); // nunca sobra uma de outra conversa
+    if (!sit) { if (pil && pil.parentNode) pil.parentNode.removeChild(pil); if (chip.hasAttribute('data-dd-wa-sit')) chip.removeAttribute('data-dd-wa-sit'); return; }
+    if (chip.getAttribute('data-dd-wa-sit') !== sit.texto) chip.setAttribute('data-dd-wa-sit', sit.texto);
+    if (!pil) { pil = document.createElement('b'); pil.setAttribute('data-dd-wa-sit-pilula', ''); if (chip.nextSibling) chip.parentNode.insertBefore(pil, chip.nextSibling); else chip.parentNode.appendChild(pil); }
+    if (pil.textContent !== sit.texto) { pil.textContent = sit.texto; pil.setAttribute('title', 'Consulta ' + sit.texto.toLowerCase()); }
+    if (pil.getAttribute('data-tom') !== sit.tom) pil.setAttribute('data-tom', sit.tom);
   }
 
   // Confirmar a consulta de amanhã: o texto só vai para a CAIXA de escrever (a atendente revisa e envia). Nunca envia; caixa com texto ou em nota privada não é mexida

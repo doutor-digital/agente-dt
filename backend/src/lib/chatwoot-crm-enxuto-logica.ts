@@ -101,6 +101,14 @@ export const LOGICA_CRM_ENXUTO_JS = String.raw`(function(){
     return diaDaSemana(d) + (hc ? ' às ' + hc : '');
   }
 
+  // a consulta foi PERDIDA? («Não compareceu» → Faltou, «Desmarcado» → Desmarcou, «Remarcado» → Remarcou): o texto da pílula do topo e se ela é vermelha (faltou/desmarcou) ou âmbar (remarcou).
+  // Qualquer outra situação (Agendado, Confirmado, Atendido, vazia): null, e o chip fica como sempre foi
+  var SITUACAO_PERDIDA = { 'Não compareceu': ['Faltou', 'vermelho'], 'Desmarcado': ['Desmarcou', 'vermelho'], 'Remarcado': ['Remarcou', 'ambar'] };
+  function situacaoPerdidaDe(attrs){
+    var s = String((attrs && attrs.situacao_consulta) || '').trim();
+    return Object.prototype.hasOwnProperty.call(SITUACAO_PERDIDA, s) ? { texto: SITUACAO_PERDIDA[s][0], tom: SITUACAO_PERDIDA[s][1] } : null;
+  }
+
   // ── próximo passo ─────────────────────────────────────────────────────────────────────────────────────────────────────
   function primeiroNome(chat){
     var n = String((chat && chat.meta && chat.meta.sender && chat.meta.sender.name) || '').trim().split(/\s+/)[0] || '';
@@ -133,7 +141,7 @@ export const LOGICA_CRM_ENXUTO_JS = String.raw`(function(){
   }
 
   return { notaAutomatica: notaAutomatica, registroAutomatico: registroAutomatico, respostaAutomatica: respostaAutomatica, esperaDesde: esperaDesde, segundosEsperando: segundosEsperando,
-    textoEspera: textoEspera, corEspera: corEspera, consultaDe: consultaDe, horaCurta: horaCurta, horaNormal: horaNormal, proximoPasso: proximoPasso, textoDeConfirmacao: textoDeConfirmacao, gravarNaoVeio: gravarNaoVeio, primeiroNome: primeiroNome };
+    textoEspera: textoEspera, corEspera: corEspera, consultaDe: consultaDe, situacaoPerdidaDe: situacaoPerdidaDe, horaCurta: horaCurta, horaNormal: horaNormal, proximoPasso: proximoPasso, textoDeConfirmacao: textoDeConfirmacao, gravarNaoVeio: gravarNaoVeio, primeiroNome: primeiroNome };
 })()`;
 
 /** O JavaScript das regras, com a lista de prefixos já dentro (vai no `menu.js`; os testes executam este mesmo texto). */
