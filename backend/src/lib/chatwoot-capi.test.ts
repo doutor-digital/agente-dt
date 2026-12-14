@@ -43,13 +43,13 @@ const min = (n: number) => new Date(T0.getTime() + n * 60_000);
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 
 const unix = (s: string) => Math.floor(new Date(s).getTime() / 1000);
-function bruta(id: number, attrs: Record<string, unknown>, o: { nome?: string; fone?: string } = {}) {
+function bruta(id: number, attrs: Record<string, unknown>, o: { nome?: string; fone?: string; contato?: number } = {}) {
   return {
     id,
     created_at: unix('2026-11-01T12:00:00Z'),
     labels: [],
     custom_attributes: attrs,
-    meta: { sender: { name: o.nome ?? 'Maria da Silva', phone_number: o.fone ?? '+5594999990000' } },
+    meta: { sender: { ...(o.contato ? { id: o.contato } : {}), name: o.nome ?? 'Maria da Silva', phone_number: o.fone ?? '+5594999990000' } },
     last_non_activity_message: null,
   };
 }
@@ -59,6 +59,9 @@ function armazemFalso() {
   const armazem: ArmazemCapi = {
     async linhas() {
       return linhas.map((l) => ({ ...l }));
+    },
+    async enviadoEm(conversas, evento) {
+      return linhas.some((x) => conversas.includes(x.conversationId) && x.regra === `capi:${evento}` && x.chave === 'v1' && (x.modo === 'enviado' || x.modo === 'incerto'));
     },
     async registrar(l) {
       if (linhas.some((x) => x.conversationId === l.conversationId && x.regra === l.regra && x.chave === l.chave)) return false;
@@ -87,6 +90,8 @@ interface Cenario {
   dataset?: string | null | Error;
   /** o rastreio do n8n; ausente = sem clique extra e o Kommo nunca mandou nada; null = sem leitura do rastreio */
   rastreio?: Partial<RastreioDoCapi> | null;
+  /** contato → ids das conversas dele (as duas caixas); ausente = a porta não existe */
+  pessoas?: Record<number, number[] | Error>;
 }
 
 function montar(c: Cenario) {
@@ -113,6 +118,15 @@ function montar(c: Cenario) {
       async pagina(_caixa, pagina) {
         return estado.conversas.slice((pagina - 1) * 25, pagina * 25);
       },
+      ...(c.pessoas
+        ? {
+            async conversasDaPessoa(contato: number) {
+              const r = c.pessoas![contato];
+              if (r instanceof Error) throw r;
+              return r ?? [];
+            },
+          }
+        : {}),
       async clique(id) {
         buscasDeClique.push(id);
         return estado.cliques[id] ?? null;
@@ -1088,4 +1102,84 @@ test('o aviso de «sem dataset» da caixa de WABA própria diz qual variável po
       aviso.mock.restore();
     }
   });
+});
+
+// ── a MESMA PESSOA em duas caixas (cartão único): o evento sai uma vez só ───────────────────────────
+
+const OUTRA_CAIXA = 10;
+async function doisNumeros(c: { pessoas?: Record<number, number[] | Error>; modo?: 'ligado' | 'seco' } = {}) {
+  const t = montar({ conversas: [], cliques: { 10: CLIQUE, 20: { ctwaClid: 'ARAk-clid-2', anuncio: '120210000000002' } }, pessoas: c.pessoas ?? { 500: [10, 20] } });
+  const modo = c.modo ?? 'ligado';
+  const ciclo = (caixa: number, quando: Date) => cicloDoCapi(t.deps, caixa, SLUG, WABA, modo, quando);
+  // 1ª varredura das duas caixas: as conversas nascem sem evento (nada é «inicial»)
+  t.estado.conversas = [bruta(10, { etapa: 'Novo lead' }, { contato: 500 })];
+  await ciclo(CAIXA, T0);
+  t.estado.conversas = [bruta(20, { etapa: 'Novo lead' }, { contato: 500 })];
+  await ciclo(OUTRA_CAIXA, T0);
+  return { t, ciclo };
+}
+
+test('pessoa em 2 caixas: o mesmo evento nas 2 conversas = 1 envio (a 2ª fica «ja-pela-pessoa»), e o event_id é da PESSOA', async () => {
+  const { t, ciclo } = await doisNumeros();
+  t.estado.conversas = [bruta(10, { etapa: 'Agendado' }, { contato: 500 })];
+  const r1 = await ciclo(CAIXA, min(10));
+  assert.equal(r1.enviados, 1);
+  assert.equal(t.enviados[0]!.evento.event_id, 'chatwoot-p500-AddToCart');
+  // o cartão único copia a etapa para a conversa da outra caixa, que tem clique de anúncio
+  t.estado.conversas = [bruta(20, { etapa: 'Agendado' }, { contato: 500 })];
+  const r2 = await ciclo(OUTRA_CAIXA, min(12));
+  assert.equal(r2.enviados, 0);
+  assert.equal(r2.duplicadosDaPessoa, 1);
+  assert.equal(t.enviados.length, 1, 'a Meta recebeu UM evento');
+  assert.ok(t.linhas.some((l) => l.conversationId === 20 && l.regra === 'capi:AddToCart' && l.modo === 'ja-pela-pessoa'));
+  // e não volta a perguntar nem a mandar em ciclos seguintes
+  await ciclo(OUTRA_CAIXA, min(30));
+  assert.equal(t.enviados.length, 1);
+});
+
+test('pessoa em 2 caixas: Purchase também (o caso de R$ 3.500 em dobro)', async () => {
+  const { t, ciclo } = await doisNumeros();
+  t.estado.conversas = [bruta(20, { etapa: 'Pós-consulta', fechou_tratamento: 'sim' }, { contato: 500 })];
+  assert.equal((await ciclo(OUTRA_CAIXA, min(10))).enviados, 1);
+  t.estado.conversas = [bruta(10, { etapa: 'Pós-consulta', fechou_tratamento: 'sim' }, { contato: 500 })];
+  assert.equal((await ciclo(CAIXA, min(12))).duplicadosDaPessoa, 1);
+  assert.equal(t.enviados.filter((e) => e.evento.event_name === 'Purchase').length, 1);
+});
+
+test('evento DIFERENTE da mesma pessoa não é bloqueado (AddToCart enviado; InitiateCheckout da outra conversa sai)', async () => {
+  const { t, ciclo } = await doisNumeros();
+  t.estado.conversas = [bruta(10, { etapa: 'Agendado' }, { contato: 500 })];
+  await ciclo(CAIXA, min(10));
+  t.estado.conversas = [bruta(20, { etapa: 'Compareceu' }, { contato: 500 })];
+  const r = await ciclo(OUTRA_CAIXA, min(12));
+  assert.equal(r.enviados, 1);
+  assert.equal(t.enviados[1]!.evento.event_name, 'InitiateCheckout');
+});
+
+test('não conseguir ler as conversas da pessoa = NÃO manda e não grava nada (tenta no próximo ciclo)', async () => {
+  const { t, ciclo } = await doisNumeros({ pessoas: { 500: new Error('Chatwoot fora') } });
+  t.estado.conversas = [bruta(10, { etapa: 'Agendado' }, { contato: 500 })];
+  const r = await ciclo(CAIXA, min(10));
+  assert.equal(r.enviados, 0);
+  assert.equal(r.falhas, 1);
+  assert.equal(t.enviados.length, 0);
+  assert.ok(!t.linhas.some((l) => l.regra === 'capi:AddToCart'), 'nada gravado: o próximo ciclo decide de novo');
+});
+
+test('seco: pessoa que já mandou pela outra conversa vira «ja-pela-pessoa», sem «enviaria»', async () => {
+  const { t, ciclo } = await doisNumeros({ modo: 'seco' });
+  t.linhas.push({ caixa: CAIXA, conversationId: 10, regra: 'capi:AddToCart', chave: 'v1', modo: 'enviado', texto: '', criadoEm: T0 });
+  t.estado.conversas = [bruta(20, { etapa: 'Agendado' }, { contato: 500 })];
+  const r = await ciclo(OUTRA_CAIXA, min(10));
+  assert.equal(r.seco, 0);
+  assert.equal(r.duplicadosDaPessoa, 1);
+  assert.equal(t.enviados.length, 0);
+});
+
+test('sem o contato na conversa (o Chatwoot não disse): comportamento de sempre, event_id por conversa', async () => {
+  const t = montar({ conversas: [bruta(10, { etapa: 'Novo lead' })], cliques: { 10: CLIQUE }, pessoas: {} });
+  await t.ciclo('ligado', T0);
+  t.estado.conversas = [bruta(10, { etapa: 'Agendado' })];
+  await t.ciclo('ligado', min(10));
+  assert.equal(t.enviados[0]!.evento.event_id, 'chatwoot-10-AddToCart');
 });

@@ -133,6 +133,8 @@ export interface EntradaDoEvento {
   telefone?: string;
   nome?: string;
   valorDoFechamento: number;
+  /** o contato (pessoa) dono da conversa: o `event_id` passa a ser POR PESSOA, para a Meta também não contar duas vezes o mesmo evento vindo de duas conversas dela (duas caixas) */
+  pessoaId?: number | null;
 }
 
 /** O evento no formato da Conversions API for Business Messaging (ctwa_clid e WABA sem hash; contato com sha256). */
@@ -151,7 +153,7 @@ export function montarEvento(e: EntradaDoEvento): Record<string, unknown> {
   const evento: Record<string, unknown> = {
     event_name: e.evento,
     event_time: e.eventTime,
-    event_id: `chatwoot-${e.conversationId}-${e.evento}`,
+    event_id: e.pessoaId ? `chatwoot-p${e.pessoaId}-${e.evento}` : `chatwoot-${e.conversationId}-${e.evento}`,
     action_source: 'business_messaging',
     messaging_channel: 'whatsapp',
     user_data: user,
@@ -214,6 +216,8 @@ export interface LinhaCapi {
 export interface ArmazemCapi {
   /** todas as linhas `capi*` da caixa */
   linhas(caixa: number): Promise<LinhaCapi[]>;
+  /** ALGUMA destas conversas (de qualquer caixa) já mandou `evento` à Meta (linha `capi:<evento>` enviada ou incerta)? Quem não tem esta porta não deduplica por pessoa. */
+  enviadoEm?(conversas: readonly number[], evento: EventoCapi): Promise<boolean>;
   /** false = já existia */
   registrar(l: LinhaCapi & { caixa: number }): Promise<boolean>;
   desfazer(conversationId: number, regra: string, chave: string, caixa: number): Promise<void>;
@@ -225,6 +229,8 @@ export interface ChatDoCapi {
   pagina(caixa: number, pagina: number): Promise<unknown[]>;
   /** a caixa inteira (as páginas não vazias até `max`), dividida com a régua e a agenda; opcional: sem ela lê página a página com `pagina` (o mesmo resultado) */
   paginas?(caixa: number, max: number): Promise<{ paginas: unknown[][] }>;
+  /** os ids de TODAS as conversas da pessoa (contato), em qualquer caixa; lança se não conseguir ler (quem chama não manda na dúvida) */
+  conversasDaPessoa?(contato: number): Promise<number[]>;
   /** o clique de anúncio da conversa (lê as mensagens até a primeira); null = não veio de anúncio */
   clique(conversationId: number, caixa: number): Promise<CliqueDoAnuncio | null>;
 }
@@ -260,6 +266,11 @@ export function armazemDoBanco(): ArmazemCapi {
         select: { conversationId: true, regra: true, chave: true, modo: true, texto: true, criadoEm: true },
       });
     },
+    async enviadoEm(conversas, evento) {
+      if (!conversas.length) return false;
+      const n = await prisma.chatwootReguaDisparo.count({ where: { conversationId: { in: [...conversas] }, regra: `capi:${evento}`, chave: 'v1', modo: { in: ['enviado', 'incerto'] } } });
+      return n > 0;
+    },
     async registrar(l) {
       try {
         await prisma.chatwootReguaDisparo.create({ data: l });
@@ -291,6 +302,11 @@ export function chatDoCapi(ctx: ContextoChatwoot): ChatDoCapi {
     },
     async paginas(caixa, max) {
       return { paginas: (await paginasDaCaixa(ctx, caixa, { maxPaginas: max, validadeMs: VALIDADE_DA_LISTA_DO_CAPI_MS, origem: 'capi' })).paginas };
+    },
+    async conversasDaPessoa(contato) {
+      const r = (await chamar(ctx, 'GET', `contacts/${contato}/conversations`, { baixa: true, origem: 'capi' })) as { payload?: any[] } | null;
+      if (!r || !Array.isArray(r.payload)) throw new Error(`não consegui ler as conversas do contato ${contato}`);
+      return r.payload.map((x) => Number(x?.id)).filter((id) => Number.isInteger(id) && id > 0);
     },
     async clique(conversationId, caixa) {
       const todas: unknown[] = [];
@@ -389,6 +405,8 @@ export interface ResumoDoCapi {
   expirados: number;
   /** o Kommo já tinha mandado o mesmo evento para a mesma pessoa/clique: não repetido */
   duplicadosDoKommo: number;
+  /** outra conversa DA MESMA PESSOA (outra caixa) já mandou este evento: não repetido */
+  duplicadosDaPessoa: number;
   /** o n8n do Kommo ainda vai mandar ou refazer o evento (falhou há menos de 24 h, ou reservado): este ciclo espera, sem decidir */
   adiadosPeloKommo: number;
   falhas: number;
@@ -468,7 +486,7 @@ export async function cicloDoCapi(deps: DepsDoCapi, caixa: number, slug: string,
     porConversa.set(l.conversationId, m);
   }
   const primeiraVez = !porConversa.get(idDaPartida(caixa))?.has(chaveDe(REGRA_PARTIDA, 'v1'));
-  const resumo: ResumoDoCapi = { conversas: conversas.length, seco: 0, enviados: 0, semClique: 0, expirados: 0, duplicadosDoKommo: 0, adiadosPeloKommo: 0, falhas: 0, desistiu: 0, incertos: 0, interrompido: null, primeiraVez };
+  const resumo: ResumoDoCapi = { conversas: conversas.length, seco: 0, enviados: 0, semClique: 0, expirados: 0, duplicadosDoKommo: 0, duplicadosDaPessoa: 0, adiadosPeloKommo: 0, falhas: 0, desistiu: 0, incertos: 0, interrompido: null, primeiraVez };
 
   const cfg = deps.config(slug);
   const avisoToken = `${slug}|sem-token`;
@@ -572,6 +590,17 @@ export async function cicloDoCapi(deps: DepsDoCapi, caixa: number, slug: string,
           }
         }
 
+        // 2c) a MESMA PESSOA em outra conversa (outra caixa): o cartão único copia etapa e «fechou tratamento» entre elas, e a conversa irmã pode ter clique de anúncio. Se QUALQUER conversa da pessoa já mandou
+        // este evento, esta não manda (nem no seco: conta e anota). Não conseguir ler as conversas da pessoa = não manda neste ciclo (cai no catch e tenta no próximo).
+        if (c.contatoId && deps.chat.conversasDaPessoa && armazem.enviadoEm && !(modo === 'ligado' && parado)) {
+          const irmas = (await deps.chat.conversasDaPessoa(c.contatoId)).filter((id) => id !== c.id);
+          if (irmas.length && (await armazem.enviadoEm(irmas, evento))) {
+            if (await gravar(c.id, modo === 'seco' ? `capi-seco:${evento}` : `capi:${evento}`, 'v1', 'ja-pela-pessoa', JSON.stringify({ anuncio: clique.anuncio }))) resumo.duplicadosDaPessoa++;
+            logger.info({ slug, caixa, conversa: c.id, evento }, `${ID_CAPI}: outra conversa desta pessoa já mandou ${evento} — não repito (conversa ${c.id})`);
+            continue;
+          }
+        }
+
         // 3) seco: só registra e loga
         if (modo === 'seco') {
           if (minhas.has(chaveDe(`capi-seco:${evento}`, 'v1'))) continue;
@@ -623,6 +652,7 @@ export async function cicloDoCapi(deps: DepsDoCapi, caixa: number, slug: string,
           telefone: c.telefone,
           nome: c.nome,
           valorDoFechamento: cfg.valorDoFechamento,
+          pessoaId: c.contatoId ?? null,
         });
         if (!(await gravar(c.id, `capi:${evento}`, 'v1', 'enviado', JSON.stringify({ event_id: corpo.event_id, anuncio: clique.anuncio })))) continue;
         envios++;
