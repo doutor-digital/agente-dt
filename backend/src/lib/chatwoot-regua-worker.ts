@@ -197,7 +197,12 @@ export interface Chat {
    * As conversas da MESMA PESSOA (contato), em qualquer caixa: só a régua por pessoa (`chatwoot-regua-por-pessoa`) usa. Lança se não deu para ler (quem chama não decide na dúvida).
    * Opcional: sem ela (testes, unidade sem cartão único) a régua é a de sempre.
    */
-  conversasDaPessoa?(contato: number): Promise<Array<{ id: number; caixa: number }>>;
+  conversasDaPessoa?(contato: number): Promise<Array<{ id: number; caixa: number; junta: boolean }>>;
+  /**
+   * O envio desta conversa CHEGA ao WhatsApp? A última mensagem pública nossa tem o id do WhatsApp (`source_id`) ou está entregue/lida. Caixa que registra «enviado» sem entregar nada (número fora
+   * do ar) devolve false: o registro dela não cala a conversa irmã. Lança se não deu para ler.
+   */
+  envioSaudavel?(conversationId: number): Promise<boolean>;
 }
 
 /** Cartão ativo no Kommo da unidade para este telefone (null = nenhum). Lança se não deu para consultar. */
@@ -549,7 +554,16 @@ export function chatDoChatwoot(ctx: ContextoChatwoot): Chat {
     async conversasDaPessoa(contato) {
       const r = (await chamar(ctx, 'GET', `contacts/${contato}/conversations`, { baixa: true, origem: 'regua-pessoa' })) as { payload?: any[] } | null;
       if (!r || !Array.isArray(r.payload)) throw new Error(`não consegui ler as conversas do contato ${contato}`);
-      return r.payload.map((x) => ({ id: Number(x?.id), caixa: Number(x?.inbox_id) })).filter((x) => Number.isInteger(x.id) && x.id > 0 && Number.isInteger(x.caixa) && x.caixa > 0);
+      return r.payload
+        .map((x) => ({ id: Number(x?.id), caixa: Number(x?.inbox_id), junta: typeof x?.custom_attributes?.cartao_unico_ref === 'string' && x.custom_attributes.cartao_unico_ref !== '' }))
+        .filter((x) => Number.isInteger(x.id) && x.id > 0 && Number.isInteger(x.caixa) && x.caixa > 0);
+    },
+    async envioSaudavel(conversationId) {
+      const r = (await chamar(ctx, 'GET', `conversations/${conversationId}/messages`, { baixa: true, origem: 'regua-pessoa' })) as { payload?: any[] } | null;
+      if (!r || !Array.isArray(r.payload)) throw new Error(`não consegui ler as mensagens da conversa ${conversationId}`);
+      const nossas = r.payload.filter((m) => m?.message_type === 1 && m?.private !== true && !m?.content_attributes?.external_echo).sort((a, b) => Number(b?.created_at) - Number(a?.created_at));
+      const ultima = nossas[0];
+      return !!ultima && (!!String(ultima.source_id ?? '').trim() || ['delivered', 'read'].includes(String(ultima.status ?? '')));
     },
     async templatesAprovados(caixa) {
       const r = (await chamar(ctx, 'GET', `inboxes/${caixa}/message_templates`)) as { payload?: unknown[] } | null;
@@ -875,12 +889,25 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
   const aprovados = () => (aprovadosDoCiclo ??= deps.chat.templatesAprovados(caixa));
   /** Quando o paciente escreveu por último: a própria última mensagem da listagem, se for dele; senão o histórico (uma busca por conversa por ciclo). */
   const historicoDoPaciente = new Map<number, Promise<Date | null>>();
+  /** A última mensagem pública DESTA conversa (antes de a régua por pessoa trocar `c.ultima` pela mais recente da PESSOA): é ela que diz se a janela de 24 h DESTE número está aberta. */
+  const ultimaPropria = new Map<number, MensagemResumo | null>();
   const ultimaDoPaciente = async (c: ConversaRegua): Promise<Date | null> => {
-    if (c.ultima && !c.ultima.saida && !c.ultima.privada) return c.ultima.criadaEm;
+    const propria = ultimaPropria.has(c.id) ? ultimaPropria.get(c.id)! : c.ultima;
+    if (propria && !propria.saida && !propria.privada) return propria.criadaEm;
     let p = historicoDoPaciente.get(c.id);
     if (!p) {
       p = deps.chat.ultimaDoPaciente(c.id, atividades.get(c.id));
       historicoDoPaciente.set(c.id, p);
+    }
+    return p;
+  };
+  /** O envio dessa conversa chega ao WhatsApp? (uma leitura por conversa por ciclo) */
+  const envioSaudavelCache = new Map<number, Promise<boolean>>();
+  const envioSaudavelDe = (id: number): Promise<boolean> => {
+    let p = envioSaudavelCache.get(id);
+    if (!p) {
+      p = deps.chat.envioSaudavel!(id);
+      envioSaudavelCache.set(id, p);
     }
     return p;
   };
@@ -921,23 +948,7 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
       // atribuição — qualquer escrita conta como atividade no Chatwoot e faria a irmã velha virar «a que fala»
       if (!fala) continue;
       if (precisaUltimaPublica(c)) c.ultima = await chat.ultimaPublica(c.id, atividades.get(c.id));
-      // ── RÉGUA POR PESSOA: as outras conversas desta pessoa (só quem o cartão único já juntou tem irmã) ──
-      let irmasDaPessoa: number[] = [];
-      if (estadoPessoa !== 'desligado' && ehConversaJunta(c.attrs) && c.contatoId && chat.conversasDaPessoa) {
-        try {
-          irmasDaPessoa = (await chat.conversasDaPessoa(c.contatoId)).filter((x) => x.id !== c.id && caixasDaPessoa.has(x.caixa)).map((x) => x.id);
-        } catch (err) {
-          logger.warn({ err: String(err), caixa, conversa: c.id }, `${ID_REGUA}: não consegui ler as conversas da pessoa — esta conversa espera o próximo ciclo`);
-          continue;
-        }
-        if (estadoPessoa === 'seco') {
-          // só no papel: diz o que tratar como a mesma pessoa mudaria (ids e contagens, nunca nome nem telefone); a régua segue como sempre
-          if (irmasDaPessoa.length && notarCandidato(`${slug}|pessoa|${c.id}|${irmasDaPessoa.join(',')}`)) logger.info({ caixa, slug, conversa: c.id, irmas: irmasDaPessoa, deCopia: (c.camposDeCopiaDoCartaoUnico ?? []).length > 0 }, `${ID_REGUA}: [SECO] trataria estas conversas como a mesma pessoa`);
-          irmasDaPessoa = [];
-        }
-        // a ÚLTIMA mensagem pública da PESSOA: a mais recente das conversas dela (resposta do paciente por qualquer número zera a espera; nota privada nunca conta)
-        for (const id of irmasDaPessoa) c.ultima = ultimaDaPessoa(c.ultima, await chat.ultimaPublica(id));
-      }
+      ultimaPropria.set(c.id, c.ultima); // «a última DESTA conversa»: a janela de 24 h é do número por onde a mensagem sai, nunca da pessoa
       // quando o PACIENTE escreveu por último (âncora do ex-lead; «ele respondeu» encerra as escadas): só para quem pode cair numa rotina que fala com ele.
       // Se a leitura falhar, as rotinas desta conversa esperam o próximo ciclo (nunca contar a partir de um chute).
       let sabeOPaciente = true;
@@ -954,18 +965,6 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
           logger.warn({ err: String(err), caixa, conversa: c.id }, `${ID_REGUA}: não consegui ler quando o paciente escreveu por último — as rotinas desta conversa esperam o próximo ciclo`);
         }
       }
-      // régua por pessoa: o paciente escreveu / a equipe falou na outra conversa — vale a mais recente das duas (só onde o worker já leu a da própria conversa)
-      if (irmasDaPessoa.length && (c.pacienteEscreveuEm !== undefined || c.equipeFalouEm !== undefined)) {
-        try {
-          for (const id of irmasDaPessoa) {
-            if (c.pacienteEscreveuEm !== undefined) c.pacienteEscreveuEm = maisTarde(c.pacienteEscreveuEm, await chat.ultimaDoPaciente(id, atividades.get(id))) ?? null;
-            if (c.equipeFalouEm !== undefined && chat.ultimaDaEquipe) c.equipeFalouEm = maisTarde(c.equipeFalouEm, await chat.ultimaDaEquipe(id, atividades.get(id))) ?? null;
-          }
-        } catch (err) {
-          sabeOPaciente = false;
-          logger.warn({ err: String(err), caixa, conversa: c.id }, `${ID_REGUA}: não consegui ler as mensagens da outra conversa da pessoa — as rotinas desta conversa esperam o próximo ciclo`);
-        }
-      }
       // a que fala junta o que TODAS as conversas do mesmo telefone já mandaram (mesma regra|chave): conversa nova não repete a véspera
       const feitosDaConversa = new Set<string>(feitosPorConversa.get(c.id) ?? []);
       for (const id of irmas) for (const f of feitosPorConversa.get(id) ?? []) feitosDaConversa.add(f);
@@ -973,21 +972,56 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
       for (const id of irmas) for (const [k, t] of feitosEmPorConversa.get(id) ?? []) feitosEm.set(k, t);
       const mandados = new Set<string>(mandadosPorConversa.get(c.id) ?? []);
       for (const id of irmas) for (const f of mandadosPorConversa.get(id) ?? []) mandados.add(f);
-      // régua por pessoa: cada mensagem sai UMA vez por pessoa — o que qualquer conversa dela já registrou (nesta caixa ou nas outras da régua) vale para esta
-      if (irmasDaPessoa.length) {
-        const outras = await lerFeitosDasOutras();
-        if (!outras) continue; // sem saber o que a outra caixa já mandou, não manda (tenta no próximo ciclo)
-        for (const id of irmasDaPessoa) {
-          for (const f of feitosPorConversa.get(id) ?? []) feitosDaConversa.add(f);
-          for (const f of outras.feitos.get(id) ?? []) feitosDaConversa.add(f);
-          for (const [k, t] of feitosEmPorConversa.get(id) ?? []) feitosEm.set(k, t);
-          for (const [k, t] of outras.em.get(id) ?? []) feitosEm.set(k, t);
-          for (const f of mandadosPorConversa.get(id) ?? []) mandados.add(f);
-          for (const f of outras.mandados.get(id) ?? []) mandados.add(f);
+      const vida = [c.id, ...irmas].reduce((n, id) => n + (reativacoesDaVida?.get(id) ?? 0), 0);
+      const memoriaDaConversa = { vistos, feitos: feitosDaConversa, reativacoes: vida, mandados, feitosEm };
+      let decisao = decidirRegua(c, memoriaDaConversa, agora, unidade, ajustesDoCiclo);
+      // ── RÉGUA POR PESSOA (só quando algo vai SAIR: a decisão de sempre não gasta nenhuma leitura a mais) ──
+      // Em TODA conversa cuja pessoa tenha alguma junta pelo cartão único, não só nas juntas (a conversa da caixa antiga não tem o carimbo e manda em dobro). As irmãs valem em três coisas:
+      // (1) a ÚLTIMA mensagem da pessoa (resposta do paciente por qualquer número zera a espera; a janela de 24 h NÃO muda: é DESTE número); (2) cada mensagem sai UMA vez por pessoa;
+      // (3) só cala esta conversa o registro de uma irmã cujo ENVIO chegou ao WhatsApp (id da mensagem): envio sem entrega, ou por caixa fora do ar, não cala a outra.
+      if (estadoPessoa !== 'desligado' && decisao.disparos.length && c.contatoId && chat.conversasDaPessoa) {
+        let irmasDaPessoa: Array<{ id: number; caixa: number; junta: boolean }>;
+        try {
+          irmasDaPessoa = (await chat.conversasDaPessoa(c.contatoId)).filter((x) => x.id !== c.id && caixasDaPessoa.has(x.caixa));
+        } catch (err) {
+          logger.warn({ err: String(err), caixa, conversa: c.id }, `${ID_REGUA}: não consegui ler as conversas da pessoa — esta conversa espera o próximo ciclo`);
+          continue;
+        }
+        if (irmasDaPessoa.length && (ehConversaJunta(c.attrs) || irmasDaPessoa.some((x) => x.junta))) {
+          if (estadoPessoa === 'seco') {
+            // só no papel: diz o que tratar como a mesma pessoa mudaria (ids e contagens, nunca nome nem telefone); a régua segue como sempre
+            if (notarCandidato(`${slug}|pessoa|${c.id}|${irmasDaPessoa.map((x) => x.id).join(',')}`)) logger.info({ caixa, slug, conversa: c.id, irmas: irmasDaPessoa.map((x) => x.id), deCopia: (c.camposDeCopiaDoCartaoUnico ?? []).length > 0 }, `${ID_REGUA}: [SECO] trataria estas conversas como a mesma pessoa`);
+          } else {
+            const ids = irmasDaPessoa.map((x) => x.id);
+            try {
+              for (const id of ids) c.ultima = ultimaDaPessoa(c.ultima, await chat.ultimaPublica(id));
+              if (c.pacienteEscreveuEm !== undefined || c.equipeFalouEm !== undefined) {
+                for (const id of ids) {
+                  if (c.pacienteEscreveuEm !== undefined) c.pacienteEscreveuEm = maisTarde(c.pacienteEscreveuEm, await chat.ultimaDoPaciente(id, atividades.get(id))) ?? null;
+                  if (c.equipeFalouEm !== undefined && chat.ultimaDaEquipe) c.equipeFalouEm = maisTarde(c.equipeFalouEm, await chat.ultimaDaEquipe(id, atividades.get(id))) ?? null;
+                }
+              }
+            } catch (err) {
+              logger.warn({ err: String(err), caixa, conversa: c.id }, `${ID_REGUA}: não consegui ler as mensagens da outra conversa da pessoa — esta conversa espera o próximo ciclo`);
+              continue;
+            }
+            const outras = await lerFeitosDasOutras();
+            if (!outras) continue; // sem saber o que a outra caixa já mandou, não manda (tenta no próximo ciclo)
+            for (const id of ids) {
+              // o registro da irmã só vale se o envio dela chegou ao WhatsApp; sem a porta (ou sem como conferir) vale como sempre valeu
+              if (chat.envioSaudavel && !(await envioSaudavelDe(id))) continue;
+              for (const f of feitosPorConversa.get(id) ?? []) feitosDaConversa.add(f);
+              for (const f of outras.feitos.get(id) ?? []) feitosDaConversa.add(f);
+              for (const [k, t] of feitosEmPorConversa.get(id) ?? []) feitosEm.set(k, t);
+              for (const [k, t] of outras.em.get(id) ?? []) feitosEm.set(k, t);
+              for (const f of mandadosPorConversa.get(id) ?? []) mandados.add(f);
+              for (const f of outras.mandados.get(id) ?? []) mandados.add(f);
+            }
+            decisao = decidirRegua(c, memoriaDaConversa, agora, unidade, ajustesDoCiclo);
+          }
         }
       }
-      const vida = [c.id, ...irmas].reduce((n, id) => n + (reativacoesDaVida?.get(id) ?? 0), 0);
-      const { disparos, perdidas, seguradas, candidato } = decidirRegua(c, { vistos, feitos: feitosDaConversa, reativacoes: vida, mandados, feitosEm }, agora, unidade, ajustesDoCiclo);
+      const { disparos, perdidas, seguradas, candidato } = decisao;
       for (const r of perdidas) resumo.perdidas[r] = (resumo.perdidas[r] ?? 0) + 1;
       // retomada de lead que não saiu porque a conversa tem consulta de pé ou avaliou há pouco: fica no log (quem pôs a etiqueta pergunta por que não saiu)
       if (seguradas) logger.debug({ caixa, conversa: c.id, regras: seguradas }, `${ID_REGUA}: retomada de lead segurada — a conversa tem consulta de pé ou avaliou há pouco`);
