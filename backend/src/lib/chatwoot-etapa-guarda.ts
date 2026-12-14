@@ -74,11 +74,18 @@ const ehObjeto = (v: unknown): v is Record<string, unknown> => !!v && typeof v =
  * Conversa do histórico (etiqueta `historico` intacta) fica de fora, como no resolver.
  */
 /** `sistema:<quem>:<epoch em segundos>` e recente (até 2 min antes, 1 min de folga para o relógio). */
-export function origemEhDoSistema(v: unknown, agora: number): boolean {
+const epochDaOrigem = (v: unknown): number | null => {
   const m = typeof v === 'string' ? /^sistema:[a-z0-9-]*:(\d{9,11})$/.exec(v) : null;
-  if (!m) return false;
-  const d = agora - Number(m[1]) * 1000;
-  return d < VALIDADE_DA_ORIGEM_MS && d > -60_000;
+  return m ? Number(m[1]) : null;
+};
+/** `anterior` = a `etapa_origem` de ANTES neste aviso: a nova tem de ser MAIS NOVA (uma tela desatualizada que devolve uma marca velha, ainda que dentro de 2 min, não é gravação do sistema). */
+export function origemEhDoSistema(v: unknown, agora: number, anterior?: unknown): boolean {
+  const e = epochDaOrigem(v);
+  if (e === null) return false;
+  const d = agora - e * 1000;
+  if (!(d < VALIDADE_DA_ORIGEM_MS && d > -60_000)) return false;
+  const a = epochDaOrigem(anterior);
+  return a === null || e > a;
 }
 
 export function mudancaDeEtapaDoAviso(corpo: any, caixas: Readonly<Record<number, string>> = caixasDaAutomacao(ID_TRAVA_ETAPA), agoraMs: number = Date.now()): MudancaDeEtapa | null {
@@ -96,7 +103,7 @@ export function mudancaDeEtapaDoAviso(corpo: any, caixas: Readonly<Record<number
   const de = typeof antes.etapa === 'string' ? antes.etapa.trim() : '';
   if (!agora_ || !para || semAcento(de) === semAcento(para)) return null;
   if (historicoSilencia(corpo)) return null;
-  const doSistema = origemEhDoSistema(agora_[ATRIBUTO_ETAPA_ORIGEM], agoraMs) && agora_[ATRIBUTO_ETAPA_ORIGEM] !== antes[ATRIBUTO_ETAPA_ORIGEM];
+  const doSistema = origemEhDoSistema(agora_[ATRIBUTO_ETAPA_ORIGEM], agoraMs, antes[ATRIBUTO_ETAPA_ORIGEM]);
   return { conversa, caixa, slug, de, para, atributos: agora_, doSistema };
 }
 

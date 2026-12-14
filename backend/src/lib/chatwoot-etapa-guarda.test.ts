@@ -176,6 +176,8 @@ test('ORIGEM: sistema = a `etapa_origem` mudou junto com a etapa NO MESMO aviso,
   assert.equal(av({ etapa: 'Frio', etapa_origem: origem(EPOCH - 3600) }, { etapa: 'Agendado', etapa_origem: origem(EPOCH - 3600) }).doSistema, false, 'a tela da pessoa devolve a marca velha, igual: equipe');
   assert.equal(av({ etapa: 'Frio', etapa_origem: origem(EPOCH - 10) }, { etapa: 'Agendado', etapa_origem: origem(EPOCH - 3600) }).doSistema, false, 'tela desatualizada que troca a marca por uma VELHA: equipe');
   assert.equal(av({ etapa: 'Frio' }, { etapa: 'Agendado', etapa_origem: origem(EPOCH - 600) }).doSistema, false, 'marca com mais de 2 min: não é de agora');
+  assert.equal(av({ etapa: 'Frio', etapa_origem: origem(EPOCH - 5) }, { etapa: 'Agendado', etapa_origem: origem(EPOCH - 40) }).doSistema, false, 'tela desatualizada devolve uma marca de 40 s atrás, MAIS VELHA que a de antes: equipe (mesmo dentro dos 2 min)');
+  assert.equal(av({ etapa: 'Frio', etapa_origem: origem(EPOCH - 40) }, { etapa: 'Agendado', etapa_origem: origem(EPOCH - 5) }).doSistema, true, 'a marca nova é mais nova que a de antes: sistema');
   assert.equal(av({ etapa: 'Frio' }, { etapa: 'Agendado', etapa_origem: origem(EPOCH + 600) }).doSistema, false, 'marca do futuro: não vale');
   assert.equal(av({ etapa: 'Frio' }, { etapa: 'Agendado', etapa_origem: 'sistema:sofia' }).doSistema, false);
   assert.equal(av({ etapa: 'Frio' }, { etapa: 'Agendado', etapa_origem: 'pessoa:ana:' + EPOCH }).doSistema, false, 'só «sistema:» conta');
