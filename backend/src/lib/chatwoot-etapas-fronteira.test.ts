@@ -115,7 +115,7 @@ test('porta (Sofia): lê o PAPEL, grava o NOME da conta, e não regrava a etapa 
   // grava só um campo comum: a etapa que a conversa tem NÃO muda de nome nem some
   await porta.gravarAtributos(5, { qualificacao: 'Quente' });
   // (toda gravação do código que leva `etapa` leva também a marca `etapa_origem`, 14/12: a guarda de etapa a usa; o resto do corpo é o de sempre)
-  assert.match(gravado.at(-1)!.corpo.custom_attributes.etapa_origem, /^sistema:codigo:\d+$/);
+  assert.match(gravado.at(-1)!.corpo.custom_attributes.etapa_origem, /^sistema:codigo:\d{13}-[0-9a-f]{6}$/);
   assert.deepEqual({ ...gravado.at(-1)!.corpo.custom_attributes, etapa_origem: undefined }, { etapa: 'EM QUALIFICAÇÃO', queixa: 'x', etapa_tratamento: 'EM TRATAMENTO', qualificacao: 'Quente', etapa_origem: undefined });
   // grava a etapa por papel: sai o nome da conta
   await porta.gravarAtributos(5, { etapa: 'Perdido', motivo_nao_agendamento: 'Achou caro' });
