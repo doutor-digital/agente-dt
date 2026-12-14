@@ -8,7 +8,7 @@ import { automacaoPorId, verificarCatalogo } from './automacoes.js';
 import { aplicarConfigs, SEMENTE_PARAUAPEBAS } from './chatwoot-unidades.js';
 import { criarContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import {
-  ATRIBUTO_CARIMBO, ATRIBUTO_COPIOU, camposDeCopia, lerCopiados, atributosDepois, bloqueioDoCartaoUnico, portasDoChatwoot, varrerCartaoUnico, ETAPAS_DE_PARTIDA, camposDoCartao, carimbo, CAMPOS_DO_CARTAO, cicloCartaoUnico, MAX_GRAVACOES_POR_CICLO, planoDaPessoa,
+  ATRIBUTO_CARIMBO, ATRIBUTO_COPIOU, ATRIBUTO_DE, camposDeCopia, lerCopiados, origensDaCopia, atributosDepois, bloqueioDoCartaoUnico, portasDoChatwoot, varrerCartaoUnico, ETAPAS_DE_PARTIDA, camposDoCartao, carimbo, CAMPOS_DO_CARTAO, cicloCartaoUnico, MAX_GRAVACOES_POR_CICLO, planoDaPessoa,
   type ConversaCrua, type Membro, type PortasCartaoUnico,
 } from './chatwoot-cartao-unico.js';
 
@@ -348,4 +348,19 @@ test('copiou: uma 2ª cópia soma ao que já era cópia (e não apaga a marca do
   assert.deepEqual(lerCopiados(depois), { etapa: 'Agendado', fechou_tratamento: 'sim' });
   const semMarca = atributosDepois({ etapa: 'Agendado' }, { etapa: 'Agendado' }, true);
   assert.equal(semMarca[ATRIBUTO_COPIOU], undefined, 'nada mudou por cópia: nenhuma marca');
+});
+
+test('de: a marca diz de QUAL conversa veio cada campo copiado (só em quem recebe); campo mudado depois perde a origem', async () => {
+  const convs = [conv(1, 7, 2, 300, { etapa: 'Agendado', fechou_tratamento: 'sim', [ATRIBUTO_CARIMBO]: 'velho0000000' }), conv(2, 7, 10, 200)];
+  const { p } = chatDoLote(convs);
+  await cicloCartaoUnico(p, [2, 10], 'ligado');
+  assert.deepEqual(origensDaCopia(convs[1]!.attrs), { etapa: 1, fechou_tratamento: 1 });
+  assert.equal(convs[0]!.attrs[ATRIBUTO_DE], undefined, 'a origem não leva');
+  assert.deepEqual(origensDaCopia({ ...convs[1]!.attrs, etapa: 'Perdido' }), { fechou_tratamento: 1 });
+  assert.deepEqual(origensDaCopia({ [ATRIBUTO_DE]: 'lixo' }), {});
+});
+
+test('de: na união cada campo leva a conversa que o tinha (a 2 mudou e tem a data; a 1 tem a etapa)', () => {
+  const p = planoDaPessoa([m(1, 2, 100, { etapa: 'Agendado' }), m(2, 10, 200, { data_consulta: '2026-12-20' })])!;
+  assert.deepEqual(p.origens, { data_consulta: 2, etapa: 1 });
 });

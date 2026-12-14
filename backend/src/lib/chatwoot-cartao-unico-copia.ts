@@ -23,3 +23,24 @@ export function lerCopiados(attrs: Record<string, unknown> | null | undefined): 
 export function camposDeCopia(attrs: Record<string, unknown> | null | undefined): string[] {
   return Object.entries(lerCopiados(attrs)).filter(([k, v]) => String(attrs?.[k] ?? '') === v).map(([k]) => k);
 }
+
+/**
+ * DE QUAL CONVERSA cada campo copiado veio (`cartao_unico_de`, JSON `{campo: id da conversa de origem}`). Só quem RECEBE a cópia leva. O CAPI usa isto na exceção «a origem nunca vai poder mandar»:
+ * o evento de um campo copiado sai pela conversa com clique de anúncio quando a conversa de ORIGEM é a que não tem clique.
+ */
+export const ATRIBUTO_DE = 'cartao_unico_de';
+
+/** A origem de cada campo que AINDA vale como cópia (campo mudado depois não tem mais origem); lixo = vazio. */
+export function origensDaCopia(attrs: Record<string, unknown> | null | undefined): Record<string, number> {
+  const bruto = attrs?.[ATRIBUTO_DE];
+  if (typeof bruto !== 'string' || !bruto) return {};
+  let o: unknown;
+  try {
+    o = JSON.parse(bruto);
+  } catch {
+    return {};
+  }
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return {};
+  const validos = new Set(camposDeCopia(attrs));
+  return Object.fromEntries(Object.entries(o as Record<string, unknown>).filter(([k, v]) => validos.has(k) && Number.isInteger(v) && (v as number) > 0).map(([k, v]) => [k, v as number]));
+}
