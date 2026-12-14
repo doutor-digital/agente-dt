@@ -18,7 +18,7 @@
  * DESLIGADA; «só no papel» anota o que gravaria. Como a rede roda a cada turno, se algo de fora (o Evolution, com o pushName) trocar o nome bom por
  * um provisório, o turno seguinte o grava de novo; nome com letra que alguém ponha por cima nunca é tocado.
  */
-import { askedForName, detectNameDisclosure, nomeCorroborado, titleCaseName } from '../agent/name-capture.js';
+import { askedForName, detectNameDisclosure, looksLikeName, nomeCorroborado, titleCaseName } from '../agent/name-capture.js';
 
 export const ID_NOME_NO_CONTATO = 'chatwoot-nome-no-contato';
 
@@ -86,6 +86,36 @@ const PERGUNTA_DE_TERCEIRO = new RegExp(fr('dela|dele|d[oa]\\s+paciente|paciente
 const sem = (s: string): string => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 const primeiro = (nome: string): string => sem(nome.split(/\s+/)[0] ?? '');
 
+/** A pergunta da clínica é pelo nome do PRÓPRIO contato («como posso te chamar?», «seu nome»), e não «dela», «do paciente», «de quem vai se consultar»? */
+function perguntaDoNomeDoContato(fala: string): boolean {
+  return askedForName(fala) && !PERGUNTA_DE_TERCEIRO.test(fala);
+}
+
+/**
+ * SEGUNDO CAMINHO DE PROVA (nome fora da lista de primeiros nomes — nome brasileiro incomum é regra, não exceção): só vale quando as TRÊS coisas
+ * acontecem juntas — (1) a clínica perguntou o nome do próprio contato, (2) a fala seguinte do paciente é «me chamo X» / «meu nome é X» ou SÓ o nome
+ * (1 a 4 palavras, só letras, passando na lista de bloqueio do name-capture), sem negação, parente nem terceira pessoa (quem chama já filtrou), e
+ * (3) a PRÓPRIA clínica, na resposta seguinte, tratou a pessoa por esse nome («Prazer, X!»): ela não diria «Prazer, Complicado». Devolve o nome ou null.
+ */
+function nomePeloTrio(texto: string, respostaSeguinte: string | null): string | null {
+  if (!respostaSeguinte) return null;
+  let nome: string | null = FORTE.test(texto) ? detectNameDisclosure(texto, { nameWasAsked: true, rigido: true }) : null;
+  if (!nome) {
+    // «só o nome»: nada além de 1 a 4 palavras de letras (emoji e pontuação final saem)
+    if (texto.includes('?') || /\d/.test(texto)) return null;
+    const limpo = texto.replace(/[^\p{L}\p{M}'\-\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+    const palavras = limpo.split(' ');
+    if (!limpo || palavras.length > 4 || !palavras.every((w) => /^\p{L}[\p{L}\p{M}'\-]*$/u.test(w))) return null;
+    nome = limpo;
+  }
+  if (!nome || !looksLikeName(nome, true)) return null;
+  // (3) a clínica tratou a pessoa por esse nome (o primeiro nome, palavra inteira, no começo da resposta)
+  const primeiroNome = primeiro(nome);
+  const inicio = sem(respostaSeguinte).slice(0, 120);
+  if (!new RegExp(`(?<![a-z0-9])${primeiroNome.replace(/[^a-z0-9]/g, '')}(?![a-z0-9])`).test(inicio) || primeiroNome.length < 3) return null;
+  return titleCaseName(nome);
+}
+
 /**
  * O nome que o PACIENTE disse nas falas dele, ou null. Lê só as falas `user`.
  *  - Vale: «me chamo X» / «meu nome é X» (sempre), ou a resposta curta a uma pergunta da clínica pelo nome DELE (não «dela», «do paciente», «de quem vai»).
@@ -108,6 +138,15 @@ export function nomeQueOPacienteDisse(falas: readonly FalaDaConversa[]): string 
       continue;
     }
     const forte = FORTE.test(texto);
+    // a última fala da clínica ANTES desta e a primeira DEPOIS dela (para o segundo caminho de prova)
+    let antes: string | null = null;
+    for (let j = i - 1; j >= 0; j--) {
+      if (falas[j]!.role === 'assistant') {
+        antes = falas[j]!.content;
+        break;
+      }
+    }
+    const depois = falas.slice(i + 1).find((x) => x.role === 'assistant')?.content ?? null;
     let perguntou = false;
     if (!citouOutraPessoa && !forte) {
       // a pergunta é a última fala da clínica ANTES desta
@@ -118,9 +157,16 @@ export function nomeQueOPacienteDisse(falas: readonly FalaDaConversa[]): string 
         }
       }
     }
-    if (!forte && !perguntou) continue;
-    const nome = detectNameDisclosure(texto, { nameWasAsked: perguntou, rigido: true });
-    if (nome && nomeCorroborado(nome)) achados.push(titleCaseName(nome));
+    const nome = !forte && !perguntou ? null : detectNameDisclosure(texto, { nameWasAsked: perguntou, rigido: true });
+    if (nome && nomeCorroborado(nome)) {
+      achados.push(titleCaseName(nome));
+      continue;
+    }
+    // nome fora da lista: só pelo trio (pergunta do contato + «me chamo X»/o nome + a clínica o chamou por ele). Depois de citar outra pessoa só «me chamo»/«meu nome é».
+    if (antes && perguntaDoNomeDoContato(antes) && (forte || !citouOutraPessoa)) {
+      const pelo = nomePeloTrio(texto, depois);
+      if (pelo) achados.push(pelo);
+    }
   }
   if (achados.length === 0) return null;
   const primeiros = new Set(achados.map(primeiro));
@@ -131,10 +177,11 @@ export function nomeQueOPacienteDisse(falas: readonly FalaDaConversa[]): string 
 export type DecisaoDoNome = { grava: true; nome: string } | { grava: false; motivo: 'nome-bom' | 'sem-contato' | 'sem-prova' };
 
 /** A decisão toda, pura: o que a conversa pede para o contato de agora. */
-export function decidirNomeDoContato(a: { nomeAtual: string | null | undefined; telefone?: string | null; contatoId?: number | null; falas: readonly FalaDaConversa[] }): DecisaoDoNome {
+export function decidirNomeDoContato(a: { nomeAtual: string | null | undefined; telefone?: string | null; contatoId?: number | null; falas: readonly FalaDaConversa[]; /** o que a clínica acabou de responder neste turno (ainda não está em `falas`): é a 3ª prova do segundo caminho */ respostaAtual?: string | null }): DecisaoDoNome {
   if (!nomeProvisorio(a.nomeAtual, a.telefone)) return { grava: false, motivo: 'nome-bom' };
   if (!a.contatoId || a.contatoId <= 0) return { grava: false, motivo: 'sem-contato' };
-  const nome = nomeQueOPacienteDisse(a.falas);
+  const falas = a.respostaAtual?.trim() ? [...a.falas, { role: 'assistant' as const, content: a.respostaAtual }] : a.falas;
+  const nome = nomeQueOPacienteDisse(falas);
   return nome ? { grava: true, nome } : { grava: false, motivo: 'sem-prova' };
 }
 

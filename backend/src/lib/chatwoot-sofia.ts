@@ -752,14 +752,14 @@ export interface DepsDaRodada {
 const controleDoNome = novoControleDoNome();
 
 /** A rede de segurança do nome (ver o cabeçalho de `chatwoot-nome-do-paciente.ts`). Nunca lança: o nome é complemento, a resposta ao paciente não pode depender dele. */
-async function salvarNomeDoContato(p: PedidoDaSofia, deps: DepsDaRodada): Promise<void> {
+async function salvarNomeDoContato(p: PedidoDaSofia, deps: DepsDaRodada, respostaAtual: string | null): Promise<void> {
   if (p.continuacao) return; // a continuação pedida pelo sistema não é fala nova do paciente
   try {
     const chave: Estado = deps.nomeNoContato ?? estadoDaAutomacao(p.unit.slug, ID_NOME_NO_CONTATO, process.env.CHATWOOT_NOME_NO_CONTATO_SLUGS);
     if (chave === 'desligado') return;
     // caixa com lista de automações que não tem esta: desligado, como as outras chaves do CRM
     if (p.caixa !== undefined && !automacaoNaCaixa(p.caixa, ID_NOME_NO_CONTATO)) return;
-    const d = decidirNomeDoContato({ nomeAtual: p.lida.nome, telefone: p.lida.telefone, contatoId: p.lida.contatoId, falas: p.falas });
+    const d = decidirNomeDoContato({ nomeAtual: p.lida.nome, telefone: p.lida.telefone, contatoId: p.lida.contatoId, falas: p.falas, respostaAtual });
     if (!d.grava) return;
     if (chave === 'seco' || p.modo !== 'ligado' || !p.chat.salvarNomeDoContato) {
       (deps.simular ?? registrarSimulacao)(p.unit, ID_NOME_NO_CONTATO, { leadId: leadDaConversaChatwoot(p.conversa), acao: 'gravaria', alvo: 'contato.nome', valor: d.nome, noCartao: p.lida.nome, motivo: 'o paciente disse o nome e o contato está com nome provisório' });
@@ -959,7 +959,7 @@ export async function rodarSofiaDoChatwoot(p: PedidoDaSofia, deps: DepsDaRodada)
 
   // NOME NO CONTATO (chatwoot-nome-do-paciente.ts): o paciente disse o nome e o contato segue «.»/emoji/telefone. Desligada (o padrão): nada; «só no papel»: anota o que gravaria.
   // Roda em TODA rodada (também quando a conversa foi passada à equipe): se o Evolution trocar o nome salvo pelo do perfil, a rodada seguinte o grava de novo.
-  await salvarNomeDoContato(p, deps);
+  await salvarNomeDoContato(p, deps, precoSegurado || soMarca || mensagemPadrao ? null : resposta);
 
   const ligado = p.modo === 'ligado';
   return {

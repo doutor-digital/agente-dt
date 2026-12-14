@@ -111,3 +111,52 @@ test('controle: no máximo 2 gravações do mesmo nome na mesma conversa; só a 
   assert.equal(podeGravarONome(c, 5, 'Carlos Souza'), false);
   assert.equal(podeGravarONome(c, 6, 'Carlos Souza'), true, 'outra conversa');
 });
+
+// ── segundo caminho de prova: nome FORA da lista de primeiros nomes, só com o trio (pergunta + fala + a clínica o chamou pelo nome) ──
+const FORA = ['Belarmino', 'Zeferina', 'Anastácio', 'Orlinda'];
+
+test('trio: os nomes de teste NÃO estão na lista de primeiros nomes (sem o trio nenhum grava)', () => {
+  for (const n of FORA) {
+    assert.equal(nomeQueOPacienteDisse([Q, u(`Me chamo ${n}`)]), null, n);
+    assert.equal(nomeQueOPacienteDisse([Q, u(n)]), null, n);
+  }
+});
+
+test('trio completo: pergunta do contato + «me chamo X»/só o nome + «Prazer, X!» → grava, com nome fora da lista', () => {
+  assert.equal(nomeQueOPacienteDisse([Q, u('Me chamo Belarmino Quintela'), a('Prazer, Belarmino! Em que posso ajudar?')]), 'Belarmino Quintela');
+  assert.equal(nomeQueOPacienteDisse([Q, u('meu nome é Zeferina'), a('Prazer, Zeferina! Como posso ajudar?')]), 'Zeferina');
+  assert.equal(nomeQueOPacienteDisse([Q, u('Anastácio'), a('Prazer, Anastácio! Me conta o que está sentindo.')]), 'Anastácio');
+  assert.equal(nomeQueOPacienteDisse([a('Qual o seu nome completo?'), u('Orlinda da Silva'), a('Obrigada, Orlinda! Já te ajudo.')]), 'Orlinda Da Silva');
+  assert.deepEqual(decidirNomeDoContato({ nomeAtual: '.', telefone: TEL, contatoId: 9, falas: [Q, u('Anastácio')], respostaAtual: 'Prazer, Anastácio!' }), { grava: true, nome: 'Anastácio' });
+});
+
+test('trio: faltando qualquer uma das três, NÃO grava', () => {
+  // 1) a clínica não perguntou o nome do contato
+  assert.equal(nomeQueOPacienteDisse([a('Oi! Em que posso ajudar?'), u('Anastácio'), a('Prazer, Anastácio!')]), null);
+  assert.equal(nomeQueOPacienteDisse([a('Qual o nome dela?'), u('Anastácio'), a('Prazer, Anastácio!')]), null, 'pergunta sobre «dela»');
+  assert.equal(nomeQueOPacienteDisse([a('Qual o nome completo de quem vai se consultar?'), u('Anastácio'), a('Prazer, Anastácio!')]), null, '«quem vai»');
+  // 2) a fala não é um nome (frase, pergunta, número) ou traz negação / parente / terceira pessoa
+  assert.equal(nomeQueOPacienteDisse([Q, u('quero saber o valor da consulta'), a('Prazer, quero! O valor é…')]), null);
+  assert.equal(nomeQueOPacienteDisse([Q, u('Anastácio, minha irmã'), a('Prazer, Anastácio!')]), null);
+  assert.equal(nomeQueOPacienteDisse([Q, u('não me chamo Anastácio'), a('Prazer, Anastácio!')]), null);
+  assert.equal(nomeQueOPacienteDisse([Q, u('Anastácio?'), a('Prazer, Anastácio!')]), null);
+  // 3) a clínica NÃO tratou a pessoa por esse nome (ou ainda não respondeu)
+  assert.equal(nomeQueOPacienteDisse([Q, u('Anastácio'), a('Claro! Em que posso ajudar?')]), null);
+  assert.equal(nomeQueOPacienteDisse([Q, u('Anastácio')]), null);
+  assert.deepEqual(decidirNomeDoContato({ nomeAtual: '.', telefone: TEL, contatoId: 9, falas: [Q, u('Anastácio')], respostaAtual: 'Claro! Em que posso ajudar?' }), { grava: false, motivo: 'sem-prova' });
+});
+
+test('trio: palavra comum da lista de bloqueio nunca grava, mesmo se a clínica a repetir', () => {
+  assert.equal(nomeQueOPacienteDisse([Q, u('Obrigada'), a('Prazer, Obrigada!')]), null);
+  assert.equal(nomeQueOPacienteDisse([Q, u('Segunda'), a('Prazer, Segunda!')]), null);
+  assert.equal(nomeQueOPacienteDisse([Q, u('Sim'), a('Prazer, Sim!')]), null);
+  assert.equal(nomeQueOPacienteDisse([Q, u('dor nas costas'), a('Prazer, dor!')]), null);
+});
+
+test('trio + outra pessoa: depois de citar a mãe só vale «me chamo/meu nome é»; a tabela do senior segue null', () => {
+  assert.equal(nomeQueOPacienteDisse([u('é para a minha mãe'), a('Qual o nome dela?'), u('Zeferina Quintela'), a('Prazer, Zeferina!')]), null);
+  assert.equal(nomeQueOPacienteDisse([u('quero marcar pra minha mãe'), a('Me passa o nome completo da paciente?'), u('Zeferina Quintela'), a('Prazer, Zeferina!')]), null);
+  assert.equal(nomeQueOPacienteDisse([u('é para a minha esposa'), Q, u('Belarmino'), a('Prazer, Belarmino!')]), null, 'resposta curta depois de citar outra pessoa');
+  assert.equal(nomeQueOPacienteDisse([u('é para a minha esposa'), Q, u('Meu nome é Belarmino'), a('Prazer, Belarmino!')]), 'Belarmino');
+  assert.equal(nomeQueOPacienteDisse([u('é para a minha mãe'), a('Qual o nome dela?'), u('Maria Souza')]), null);
+});

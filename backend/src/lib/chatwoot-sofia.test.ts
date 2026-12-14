@@ -914,3 +914,20 @@ test('nome no contato: respeita a lista de automações da caixa (caixa desconhe
   const fora = await rodarComNome('ligado', { conversa: 9108, caixa: 987654 });
   assert.deepEqual([fora.c.gravados, fora.c.notas], [[], []]);
 });
+
+test('nome no contato (nome fora da lista): grava só se a resposta da Sofia no mesmo turno o tratou pelo nome; sem isso, não', async () => {
+  const falas = [{ role: 'assistant' as const, content: 'Como posso te chamar?' }, { role: 'user' as const, content: 'Me chamo Belarmino Quintela' }];
+  const rodar = async (resposta: string, conversa: number) => {
+    const c = chatComContato('.');
+    await rodarSofiaDoChatwoot(
+      { unit: unidade(), falas, conversa, modo: 'ligado', lida: lida({ nome: '.', contatoId: 41, attrs: { etapa: 'Sofia qualifica' } }), chat: c.chat },
+      { ...depsDaRodada([], resposta, ferramentasFalsas()), nomeNoContato: 'ligado' },
+    );
+    return c;
+  };
+  const com = await rodar('Prazer, Belarmino! Em que posso ajudar?', 9201);
+  assert.deepEqual(com.gravados, [{ contato: 41, nome: 'Belarmino Quintela' }]);
+  assert.deepEqual(com.notas, ['👤 Nome salvo: Belarmino Quintela (o paciente disse)']);
+  const sem = await rodar('Claro! Em que posso ajudar?', 9202);
+  assert.deepEqual([sem.gravados, sem.notas], [[], []]);
+});
