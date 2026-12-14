@@ -66,7 +66,7 @@ import { cartaoUnicoVisualJs } from '../lib/chatwoot-cartao-unico-visual.js';
 import { telaLoginJs } from '../lib/chatwoot-tela-login.js';
 import { secaoPacienteJs } from '../lib/chatwoot-secao-paciente-ui.js';
 import { dominioContaJs } from '../lib/chatwoot-dominio-conta.js';
-import { dominiosDasClinicas } from '../lib/chatwoot-unidades.js';
+import { dominiosDasClinicas, unidadeDaCaixaDePaciente } from '../lib/chatwoot-unidades.js';
 import { rotuloRoboJs } from '../lib/chatwoot-rotulo-robo.js';
 import { dataSemFusoJs } from '../lib/chatwoot-data-sem-fuso.js';
 import { cartaoEnxutoJs } from '../lib/chatwoot-cartao-enxuto.js';
@@ -298,10 +298,10 @@ const leituraDoFunil = new MemoriaDeLeitura<LeituraCrua>(FUNIL_FRESCO_MS, FUNIL_
 export const _esquecerLeituraDoFunil = (): void => { leituraDoFunil.esquecerTudo(); definicoesGuardadas.clear(); prontas.clear(); };
 
 /** As caixas (e as páginas de cada uma) que a pessoa lê; `cortou` = alguma caixa tinha mais conversas que o teto de páginas. */
-async function lerCaixas(a: Acesso, caixa: number, maxPaginas: number, soDeUnidades = false, lote = 1, arquivo: Arquivo = 'fora'): Promise<{ paginas: unknown[]; cortou: boolean }> {
+async function lerCaixas(a: Acesso, caixa: number, maxPaginas: number, soDeUnidades: boolean | 'pacientes' = false, lote = 1, arquivo: Arquivo = 'fora'): Promise<{ paginas: unknown[]; cortou: boolean }> {
   const t0 = Date.now();
   const conta = a.c.conta!.conta;
-  const vale = (id: number) => Number.isInteger(id) && !CAIXAS_HISTORICO.has(id) && (!soDeUnidades || !!CAIXAS_REGUA[id]);
+  const vale = (id: number) => Number.isInteger(id) && !CAIXAS_HISTORICO.has(id) && (!soDeUnidades || (soDeUnidades === 'pacientes' ? !!unidadeDaCaixaDePaciente(id) : !!CAIXAS_REGUA[id]));
   // quais caixas a pessoa enxerga: por pessoa, 45 s. É o que decide quem pode compartilhar a leitura guardada — inclusive com `?caixa=N`:
   // a leitura guardada NÃO passa pelo Chatwoot com o login de quem pede, então a caixa pedida precisa estar entre as DELA (antes, o Chatwoot
   // recusava com o login da pessoa; agora recusamos aqui, devolvendo vazio)
@@ -515,6 +515,16 @@ export async function conversasDasUnidades(a: Acesso, caixa: number): Promise<{ 
   return { conversas, slugs: [...new Set(conversas.map(slugDaCaixa).filter((s): s is string => !!s))], cortou };
 }
 
+/**
+ * As conversas de TODAS as caixas de paciente das unidades (régua E caixa de anúncios), para a divisão dos agendados por pagamento antecipado. As outras contas do Marketing e do Gestor
+ * seguem lendo `conversasDasUnidades` (só as caixas da régua): esta leitura não muda nenhum outro número.
+ */
+export async function conversasDePacientes(a: Acesso, caixa: number): Promise<any[]> {
+  const { paginas } = await lerCaixas(a, caixa, 24, 'pacientes', 4);
+  const mapa = etapasDoContexto(a.c);
+  return conversasDasPaginas(paginas).filter((c) => unidadeDaCaixaDePaciente(Number(c?.inbox_id))).map((c) => conversaCrua(mapa, c));
+}
+
 /** As conversas criadas na janela, as mais novas primeiro (é a ordem em que a campanha é lida). */
 export const doPeriodoDe = (conversas: any[], j: JanelaDoPeriodo) =>
   conversas.filter((c) => criadaNaJanela(c, j)).sort((x, y) => Number(y.created_at) - Number(x.created_at));
@@ -685,6 +695,9 @@ export async function funilMarketingHandler(req: Request, res: Response): Promis
     const v = await memo(`mk|${a.c.conta!.conta}|${a.logadoId ?? a.logado}|${periodo.chave}|${caixa}|sa${semAntecipado ? 1 : 0}`, VALE_TELA_MS, async () => {
       const { conversas, slugs, cortou } = await conversasDasUnidades(a, caixa);
       const ids = conversas.map((c) => Number(c.id));
+      // a divisão dos agendados por pagamento lê TAMBÉM a caixa de anúncios (que a leitura acima não traz); só ela usa estas conversas
+      const dePacientes = await conversasDePacientes(a, caixa).catch(() => conversas);
+      const agendadasPacientes = await agendadasNaJanela(a, dePacientes.map((c) => Number(c.id)), periodo).catch(() => null);
       const [agendadas, agendadasAntes, partida, lidos, gastos, gastosAntes, destinos, numeros] = await Promise.all([
         agendadasNaJanela(a, ids, periodo),
         agendadasNaJanela(a, ids, periodo.anterior),
@@ -700,6 +713,8 @@ export async function funilMarketingHandler(req: Request, res: Response): Promis
       const rel = montarMarketing(
         {
           semAntecipado,
+          conversasDePacientes: dePacientes,
+          agendaramPacientes: agendadasPacientes ?? undefined,
           conversas,
           referrals: lidos.mapa,
           anuncios: new Map<string, LinhaAnuncio>(gastos.linhas.map((l) => [l.anuncioId, l])),
@@ -1729,7 +1744,7 @@ body{background:#f4f6f9}
         c.title='Entraram em Agendado hoje. Meta: '+h.meta+' por dia';
       }
       if (x[0]==='Agendaram hoje' && h.agendadosPagamento && h.agendadosPagamento.total){
-        var ap=h.agendadosPagamento, tx='Com pagamento antecipado: '+ap.com+(ap.com?' ('+ap.pagaram+' já pagaram)':'')+' · Sem: '+ap.sem+(ap.semInformacao?' ('+ap.semInformacao+' sem a informação, entram em «sem»)':'');
+        var ap=h.agendadosPagamento, tx='Com pagamento antecipado: '+ap.com+(ap.com?' ('+ap.pagaram+' já pagaram)':'')+' · Sem: '+ap.sem+' · Sem a informação: '+ap.semInformacao;
         c.appendChild(el('small','hj-meta-txt',tx));
       }
       nums.appendChild(c); });

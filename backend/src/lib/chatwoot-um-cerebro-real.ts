@@ -99,7 +99,7 @@ export function portaDoCerebro(p: PortaReal): PortaDoCerebro {
       // (quem manda o texto ao paciente é a régua, no ligado, depois de conferir o portão)
       const falas = falasDaConversa([...cruas, { message_type: 0, private: false, content: FALA_DO_SISTEMA }]);
       if (!falas) return null;
-      const r = await portas.sofia(unit, falas, { conversa, modo: 'seco', lida, continuacao: pedido });
+      const r = await portas.sofia(unit, falas, { caixa: p.caixa, conversa, modo: 'seco', lida, continuacao: pedido });
       return textoUtilDaContinuacao(r);
     },
     gravar: gravarDecisaoDoCerebro,

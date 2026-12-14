@@ -15,6 +15,7 @@
  *  - Campo faltando no texto → não manda; o seco deixa UMA nota dizendo o que falta (por chave).
  */
 import { TEXTOS_PARAU } from './chatwoot-regua-textos.js';
+import { datasDaCopia } from './chatwoot-cartao-unico-copia.js';
 import { detectarPromessa } from './prometeu-sem-marcar.js';
 import { pediuParaSair } from './campanha/metricas.js';
 import { ehEncerramento } from './encerramento.js';
@@ -197,6 +198,8 @@ export interface ConversaRegua {
   criadaEm: Date;
   /** nome do agente atribuído à conversa (assignee), se houver */
   atendente: string | null;
+  /** QUANDO cada campo copiado mudou na origem (`cartao_unico_em`, ISO): sem data = estado antigo da 1ª junção, que nunca gera evento no CAPI */
+  quandoDaCopiaDoCartaoUnico?: Record<string, string>;
   ultima: MensagemResumo | null;
   /** telefone do contato (`+55…`), para conferir cartão ativo no Kommo antes de falar com o paciente */
   telefone?: string;
@@ -1455,6 +1458,7 @@ export function conversaDoChatwoot(raw: any, mapa?: MapaDeEtapas | null): Conver
     attrs: raw?.custom_attributes && typeof raw.custom_attributes === 'object' ? papeisDosAtributos(mapa, raw.custom_attributes) : {},
     criadaEm: new Date(Number(raw?.created_at) * 1000 || 0),
     atendente: str(raw?.meta?.assignee?.name) || null,
+    ...(Object.keys(datasDaCopia(raw?.custom_attributes)).length ? { quandoDaCopiaDoCartaoUnico: datasDaCopia(raw?.custom_attributes) } : {}),
     ultima,
     telefone: str(sender.phone_number),
     ...(Number.isInteger(Number(sender.id)) && Number(sender.id) > 0 ? { contatoId: Number(sender.id) } : {}),

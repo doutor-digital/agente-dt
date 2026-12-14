@@ -75,6 +75,7 @@ import { startRotinaEtapasWorker, stopRotinaEtapasWorker } from './lib/rotina-et
 import { startNaoLidasWorker, stopNaoLidasWorker } from './lib/nao-lidas-worker.js';
 import { startRotinaAniversarioWorker, stopRotinaAniversarioWorker } from './lib/rotina-aniversario-worker.js';
 import { startCutucadaAposEquipeWorker, stopCutucadaAposEquipeWorker } from './lib/cutucada-apos-equipe-worker.js';
+import { startFiguraLeadMudoWorker, stopFiguraLeadMudoWorker } from './lib/figura-lead-mudo.js';
 import { startCampanhaWorker, stopCampanhaWorker } from './lib/campanha-worker.js';
 import { startResumoDiarioIaWorker, stopResumoDiarioIaWorker } from './lib/resumo-diario-ia-worker.js';
 import { startSuporteLembreteWorker, stopSuporteLembreteWorker } from './lib/suporte-lembrete-worker.js';
@@ -373,6 +374,7 @@ async function main(): Promise<void> {
       startNaoLidasWorker();
       startRotinaAniversarioWorker();
       startCutucadaAposEquipeWorker();
+      startFiguraLeadMudoWorker();
       startCampanhaWorker();
       startResumoDiarioIaWorker();
       startSuporteLembreteWorker();
@@ -422,6 +424,7 @@ async function main(): Promise<void> {
       stopNaoLidasWorker();
       stopRotinaAniversarioWorker();
       stopCutucadaAposEquipeWorker();
+      stopFiguraLeadMudoWorker();
       stopCampanhaWorker();
       stopResumoDiarioIaWorker();
       stopSuporteLembreteWorker();

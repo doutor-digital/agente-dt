@@ -264,6 +264,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/cutucada-apos-equipe-worker.ts',
   },
   {
+    id: 'figura-lead-mudo',
+    chave: 'FIGURA_LEAD_MUDO_SLUGS',
+    nome: 'Figura ao paciente que não respondeu a saudação',
+    resumo: 'Quem escreveu uma vez e ficou 30 min calado depois da saudação recebe a figura da clínica, uma única vez.',
+    oQueFaz:
+      'A cada 5 minutos, nas conversas do Kommo com fala do paciente nas últimas 24 h, lê a conversa oficial do Kommo. Quando ela é só um bloco do paciente, depois a saudação da Sofia (ou de robô) e 30 minutos de silêncio do paciente desde a última fala da saudação, dispara o robô da unidade que manda SÓ a figura (POST /api/v4/bots/<id>/run; Tatuí 23517, Salto 24927, em CONFIG_PADRAO de figura-lead-mudo.ts ou FIGURA_LEAD_MUDO_CONFIG). Uma vez por cartão, para sempre (marca em execution_traces, id figura-lead-mudo-<unidade>-<cartão>, gravada antes do disparo). Grava no nosso histórico uma fala «[Imagem enviada pela clínica: …]» para a Sofia entender a resposta. Pedido da Dra. Luana (Salto e Tatuí), 14/12/2026.',
+    pegadinha:
+      'NASCE DESLIGADA; unidade sem robô configurado não dispara mesmo ligada (diz no log). Não dispara: unidade em pausa, pausa com data no cartão, caixinha Pausar IA, cartão fora da etapa configurada (EM QUALIFICAÇÃO: ganho, perdido e tratamento ficam de fora), paciente que respondeu, conversa em que a equipe falou, que começou por nós (disparo/modelo), que já tem imagem ou arquivo nosso, ou com a última fala do paciente há mais de 23 h (janela do WhatsApp); número interno, não-paciente e paciente da franquia (a mesma conferência da cutucada, que na dúvida não manda). Sem retroativo: só fala do paciente das últimas 24 h e saudação de até 3 h (ligar a chave não manda para quem foi saudado de manhã). NÃO depende da régua nem de anúncio (opção soAnuncio na config, padrão desligada). No máximo 10 disparos por unidade a cada 5 min. Kommo que recusou (4xx) solta a marca e tenta de novo, até 3 vezes; 5xx ou disparo sem resposta mantém a marca (pode ter saído). Usa o cliente do Kommo SEM o freio global. Em «só no papel» registra «mandaria» e não toca no paciente.',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/figura-lead-mudo.ts',
+  },
+  {
     id: 'ja-e-paciente',
     chave: 'JA_E_PACIENTE_SLUGS',
     nome: 'Quem já é paciente não recebe mensagem de lead',
@@ -1939,6 +1953,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/chatwoot-preco-unico.ts',
   },
   {
+    id: 'chatwoot-nome-no-contato',
+    chave: 'CHATWOOT_NOME_NO_CONTATO_SLUGS',
+    nome: 'Sofia do CRM salva o nome que o paciente disse no contato',
+    resumo: 'No CRM, quando o paciente diz o nome e o contato está com «.», emoji ou o telefone, a Sofia grava o nome no contato.',
+    oQueFaz:
+      'Depois de cada rodada da Sofia do CRM, se o nome do contato é provisório (vazio, sem nenhuma letra como «.» ou emoji, ou o próprio telefone) e o paciente DISSE o nome nas falas dele («me chamo…», «meu nome é…», ou a resposta curta a «como posso te chamar?», com a mesma prova que o Kommo usa), o nome vai para o CONTATO do Chatwoot e fica uma nota privada «👤 Nome salvo: X (o paciente disse)».',
+    pegadinha:
+      'NASCE DESLIGADA. Em «só no papel» anota na tela o nome que gravaria, sem gravar. Nunca sobrescreve nome com letra (o de perfil ou o que a equipe digitou); nome dito junto de outra pessoa («é para a minha mãe, Maria»), identidade negada («não sou eu») ou dois nomes diferentes na conversa: não grava. Reconfere o contato na hora de gravar. Roda a cada rodada: se algo de fora (o Evolution, com o nome do perfil) trocar o nome salvo por um provisório, a rodada seguinte o grava de novo. Só vale na Sofia do CRM (Chatwoot).',
+    risco: 'comportamento',
+    temSeco: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/chatwoot-nome-do-paciente.ts',
+  },
+  {
     id: 'chatwoot-contexto-paciente',
     chave: 'CHATWOOT_CONTEXTO_PACIENTE_SLUGS',
     nome: 'Sofia do CRM lembra do paciente (cadastro antigo e outras conversas)',
@@ -2164,7 +2192,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     oQueFaz:
       'A cada 10 min olha as conversas da caixa de WhatsApp oficial da unidade no CRM e, quando uma conversa que veio de anúncio «Clique para o WhatsApp» ENTRA em Agendado/Confirmado, Compareceu (ou consulta Atendida) ou Fechou (ou «Fechou tratamento»), manda UM evento para a Meta (AddToCart, InitiateCheckout, Purchase — os mesmos nomes do rastreio do Kommo), para o algoritmo buscar paciente que agenda, comparece e fecha. «Só no papel» não chama a Meta: registra e loga «enviaria evento X para a conversa Y (anúncio Z)».',
     pegadinha:
-      'Hoje só a caixa 3 da Parauapebas (WhatsApp oficial via Kapso). Sem clique de anúncio (lead orgânico, ou anúncio em Status, que não traz ctwa_clid) não manda nada. Só conta a ENTRADA no estado: o que já estava assim na 1ª varredura é ignorado, e evento com mais de 7 dias não vai (a Meta recusa). NUNCA repete a mesma conversa + evento, e a Meta não deduplica este caminho: erro de tempo esgotado sem resposta fica «incerto» e não repete. Precisa de META_ADS_TOKEN_PARAUAPEBAS no servidor do agente (o mesmo token do rastreio no n8n) e do dataset da WABA (descobre sozinho, ou META_DATASET_ID_PARAUAPEBAS); sem eles não chama a Meta e avisa no log uma vez. Se o paciente também tem cartão no Kommo da unidade, o n8n pode mandar o mesmo evento: a Meta soma os dois.',
+      'Hoje só a caixa 3 da Parauapebas (WhatsApp oficial via Kapso). Sem clique de anúncio (lead orgânico, ou anúncio em Status, que não traz ctwa_clid) não manda nada. Só conta a ENTRADA no estado: o que já estava assim na 1ª varredura é ignorado, e evento com mais de 7 dias não vai (a Meta recusa). NUNCA repete a mesma conversa + evento, e a Meta não deduplica este caminho: erro de tempo esgotado sem resposta fica «incerto» e não repete. Precisa de META_ADS_TOKEN_PARAUAPEBAS no servidor do agente (o mesmo token do rastreio no n8n) e do dataset da WABA (descobre sozinho, ou META_DATASET_ID_PARAUAPEBAS); sem eles não chama a Meta e avisa no log uma vez. Se o paciente também tem cartão no Kommo da unidade, o n8n pode mandar o mesmo evento: a Meta soma os dois. PESSOA EM DUAS CAIXAS (cartão único): evento nascido de campo que veio por CÓPIA do cartão único (marca cartao_unico_copiou) nunca sai pela conversa que recebeu a cópia; a EXCEÇÃO é a conversa de origem não ter clique e já ter sido processada como «sem clique»: então sai pela conversa com clique, uma vez só por fechamento. Evento já contabilizado pelo botão do CRM (modo botao) ou «inicial» na conversa irmã não sai de novo; o sinal do botão não tem data, então um fechamento novo marcado por pessoa fica barrado se o botão já mandou a Purchase do 1º tratamento na irmã (o botão não está configurado em produção).',
     risco: 'manda-dado-externo',
     temSeco: true,
     exigeSecoAntes: true,

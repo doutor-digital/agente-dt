@@ -892,11 +892,14 @@ test('só LÊ o Chatwoot: sem requisição nem HTML injetado; as únicas escutas
   const posts = JS_SEM_P2.match(/cwApi\('POST'[^;]*;/g) ?? [];
   const pastaPosts = posts.filter((x) => x.includes("'custom_filters'"));
   assert.equal(pastaPosts.length, 1, 'a única escrita nova: criar a pasta «WhatsApp» do canal (só a aparência WhatsApp Web, só se ela não existe)');
-  assert.ok(posts.length >= 3 && posts.every((x) => x.includes("'/custom_attributes'") || x.includes("'custom_filters'") || x.includes("'conversations/filter?page=1'")), 'só POST em custom_attributes, na pasta e a consulta de leitura da pasta (conversations/filter, que não grava)');
+  assert.ok(posts.length >= 3 && posts.every((x) => x.includes("'/custom_attributes'") || x.includes("'custom_filters'") || x.includes("'conversations/filter?page=1'") || x.includes("/messages'")), 'só POST em custom_attributes, na pasta, a consulta de leitura da pasta (conversations/filter, que não grava) e a NOTA INTERNA do tratamento (private: true, nunca vai ao paciente)');
+  const msgs = posts.filter((x) => x.includes("/messages'"));
+  assert.equal(msgs.length, 1, 'a única mensagem: a nota interna da mudança de etapa do tratamento');
+  assert.ok(msgs[0]!.includes('private: true'), 'e ela é PRIVADA');
   const patches = JS_SEM_P2.match(/cwApi\('PATCH'[^;]*;/g) ?? [];
   assert.equal(patches.length, 1, 'a única alteração: tirar a caixa de Treinamento da pasta «WhatsApp» da própria pessoa');
   assert.ok(patches[0]!.includes("'custom_filters/' + p.id"), 'só em custom_filters/<id>');
-  assert.ok(!/cwApi\('(PUT|DELETE)'/.test(JS_SEM_P2) && !/toggle_status|assignments|\/messages|\/labels|\/contacts/.test(JS_SEM_P2), 'nunca envia mensagem, resolve, atribui nem mexe em contato/etiqueta');
+  assert.ok(!/cwApi\('(PUT|DELETE)'/.test(JS_SEM_P2) && !/toggle_status|assignments|\/labels|\/contacts/.test(JS_SEM_P2) && (JS_SEM_P2.match(/\/messages/g) ?? []).length === 1, 'nunca envia mensagem ao paciente (a única /messages é a nota PRIVADA do tratamento), resolve, atribui nem mexe em contato/etiqueta');
   // as escutas do documento dos blocos «aperfeiçoar» (⚡) e «filtros» (menu Etapas) só existem enquanto a lista/menu estão ABERTOS (entram e saem juntas): conferidas à parte
   const semNovos = JS_SEM_P2.split(logicaAperfeicoarJs()).join('').split(logicaFiltrosJs()).join('').split(logicaAnimaJs()).join('').split(logicaNotasJs()).join('').split(logicaRespJs()).join('');
   assert.ok(semNovos.length < JS_SEM_P2.length, 'os dois blocos novos estão no JS');
@@ -3660,3 +3663,83 @@ test('menu enxuto: «Contatos» fica no menu da esquerda para todo mundo (atende
   assert.ok(regra!.includes(':not(:has(.i-lucide-contact))'), 'o grupo de Contatos não é escondido');
   assert.ok(!regra!.includes('data-dd-wa-simples'), 'vale para todos os papéis');
 });
+
+// ── ETAPA, 2º grupo «TRATAMENTO» (funil Tratamento: funil + etapa_tratamento, o mesmo efeito do funilMoverHandler) ─────────────────────────────
+async function comDefsDeTratamento<T>(f: () => Promise<T>): Promise<T> {
+  const antes = DEFS.length;
+  DEFS.push({ attribute_key: 'etapa_tratamento', attribute_values: ['Entrada', 'Em tratamento', 'Alta', 'Tratamento cancelado'] }, { attribute_key: 'funil', attribute_values: ['Comercial', 'Tratamento'] });
+  try { return await f(); } finally { DEFS.length = antes; }
+}
+const nomeDoGrupo = (n: ReturnType<typeof navegador>) => etapaNo(n).lastChild!.filhos.filter((x) => x.className === 'dd-etp-grupo').map((x) => x.textContent);
+const notas = (srv: ReturnType<typeof servidor>) => srv.chamadas.filter((c) => c.metodo === 'POST' && c.url.endsWith('/messages'));
+
+test('TRATAMENTO no menu Etapa: 2º grupo com as 4 etapas; «Em tratamento» grava funil + etapa_tratamento, NÃO mexe em «etapa» e deixa a nota do /funil', () =>
+  comDefsDeTratamento(async () => {
+    const { n, srv } = montarEtapa({ etapa: 'Compareceu', data_consulta: '2026-12-08' });
+    etapaNo(n).firstChild!.click(); await esperar();
+    assert.deepEqual(nomeDoGrupo(n).slice(-1), ['Tratamento']);
+    assert.deepEqual(itens(n).filter((x) => x.getAttribute('data-funil') === 'tratamento').map((x) => x.getAttribute('data-grava')), ['Entrada', 'Em tratamento', 'Alta', 'Tratamento cancelado']);
+    porGrava(n, 'Em tratamento').click(); await esperar();
+    assert.deepEqual(srv.estado.atributos, { etapa: 'Compareceu', data_consulta: '2026-12-08', etapa_tratamento: 'Em tratamento', funil: 'Tratamento' }, 'etapa comercial intacta, resto preservado');
+    const nt = notas(srv);
+    assert.equal(nt.length, 1);
+    assert.deepEqual(nt[0]!.corpo, { content: '📋 Etapa do tratamento: Entrada → Em tratamento — pelo funil', private: true, message_type: 'outgoing' }, 'a MESMA nota do funilMoverHandler (sem nome: o teste não tem usuário logado)');
+    assert.equal(etapaNo(n).firstChild!.filhos[1]!.textContent, ': Em tratamento', 'o botão do cabeçalho diz a etapa do tratamento');
+    assert.equal(desfazerNo(n).firstChild!.filhos[0]!.textContent, 'Etapa do tratamento: ');
+  }));
+
+test('TRATAMENTO: Alta e Tratamento cancelado pedem confirmação (a régua manda mensagem ao paciente) e Voltar não grava nada', () =>
+  comDefsDeTratamento(async () => {
+    const { n, srv } = montarEtapa({ etapa: 'Fechou', funil: 'Tratamento', etapa_tratamento: 'Em tratamento' });
+    etapaNo(n).firstChild!.click(); await esperar();
+    assert.equal(porGrava(n, 'Em tratamento').hasAttribute('data-on'), true, 'a atual do tratamento vem marcada');
+    assert.equal(porGrava(n, 'Fechou').hasAttribute('data-on'), false, 'e a comercial não acende junto');
+    assert.equal(etapaNo(n).lastChild!.filhos[0]!.filhos[0]!.textContent, 'agora: Em tratamento');
+    porGrava(n, 'Alta').click(); await esperar();
+    assert.equal(srv.chamadas.filter((c) => c.metodo === 'POST').length, 0, 'ainda não gravou');
+    assert.equal(etapaNo(n).lastChild!.filhos[0]!.textContent, 'Mover para «Alta»?');
+    itens(n).find((x) => x.className === 'voltar')!.click();
+    assert.ok(etapaNo(n).lastChild!.filhos[0]!.textContent.startsWith('Mudar a etapa'));
+    assert.equal(srv.chamadas.filter((c) => c.metodo === 'POST').length, 0);
+    porGrava(n, 'Tratamento cancelado').click(); await esperar();
+    itens(n).find((x) => x.getAttribute('data-confirma') === '1')!.click(); await esperar();
+    assert.equal(srv.estado.atributos.etapa_tratamento, 'Tratamento cancelado');
+    assert.equal(srv.estado.atributos.etapa, 'Fechou', 'a etapa comercial segue como estava');
+    assert.equal(notas(srv)[0]!.corpo && (notas(srv)[0]!.corpo as { content: string }).content, '📋 Etapa do tratamento: Em tratamento → Tratamento cancelado — pelo funil');
+  }));
+
+test('TRATAMENTO: escolher a etapa em que já está não grava; conta sem o atributo etapa_tratamento não ganha o grupo; sem «Tratamento» na lista de funil só grava a etapa', async () => {
+  const { n, srv } = montarEtapa({ etapa: 'Agendado' });
+  etapaNo(n).firstChild!.click(); await esperar();
+  assert.deepEqual(nomeDoGrupo(n), ['Antes da consulta', 'Consulta', 'Depois da consulta', 'Saída'], 'DEFS sem etapa_tratamento: nada novo no menu');
+  assert.equal(itens(n).some((x) => x.getAttribute('data-funil')), false);
+  assert.equal(srv.chamadas.some((c) => c.metodo === 'POST'), false);
+  await comDefsDeTratamento(async () => {
+    const igual = montarEtapa({ funil: 'Tratamento', etapa_tratamento: 'Em tratamento' });
+    etapaNo(igual.n).firstChild!.click(); await esperar();
+    porGrava(igual.n, 'Em tratamento').click(); await esperar();
+    assert.equal(igual.srv.chamadas.some((c) => c.metodo === 'POST'), false, 'já está lá: nada gravado');
+    assert.equal(avisoNo(igual.n).textContent, 'Já está em «Em tratamento».');
+    const f = DEFS.find((d) => d.attribute_key === 'funil')!;
+    f.attribute_values = ['Comercial'];
+    const semOpcao = montarEtapa({ etapa: 'Fechou' });
+    etapaNo(semOpcao.n).firstChild!.click(); await esperar();
+    porGrava(semOpcao.n, 'Entrada').click(); await esperar();
+    assert.deepEqual(semOpcao.srv.estado.atributos, { etapa: 'Fechou', etapa_tratamento: 'Entrada' }, 'sem a opção «Tratamento» no atributo funil, só a etapa do tratamento');
+  });
+});
+
+test('TRATAMENTO: conversa do Tratamento que escolhe etapa COMERCIAL pergunta e, ao confirmar, volta ao funil Comercial (funil = Comercial, etapa_tratamento sai) e o Desfazer devolve os dois', () =>
+  comDefsDeTratamento(async () => {
+    DEFS.find((d) => d.attribute_key === 'funil')!.attribute_values = ['Comercial', 'Tratamento'];
+    const { n, srv } = montarEtapa({ etapa: 'Fechou', funil: 'Tratamento', etapa_tratamento: 'Em tratamento' });
+    etapaNo(n).firstChild!.click(); await esperar();
+    porGrava(n, 'Agendado').click(); await esperar();
+    assert.equal(srv.chamadas.filter((c) => c.metodo === 'POST').length, 0, 'ainda não gravou: pergunta antes');
+    assert.equal(etapaNo(n).lastChild!.filhos[0]!.textContent, 'Mover para «Agendou»?');
+    itens(n).find((x) => x.getAttribute('data-confirma') === '1')!.click(); await esperar();
+    assert.deepEqual(srv.estado.atributos, { etapa: 'Agendado', funil: 'Comercial' }, 'etapa comercial gravada, funil Comercial e a etapa do tratamento sai');
+    assert.equal(etapaNo(n).firstChild!.filhos[1]!.textContent, ': Agendou', 'o botão volta a dizer a etapa comercial');
+    desfazerNo(n).filhos[1]!.click(); await esperar();
+    assert.deepEqual(srv.estado.atributos, { etapa: 'Fechou', funil: 'Tratamento', etapa_tratamento: 'Em tratamento' });
+  }));

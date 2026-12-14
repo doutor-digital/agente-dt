@@ -43,7 +43,7 @@ import { CSS_FILTROS, logicaFiltrosJs } from './chatwoot-aparencia-filtros.js';
 import { CSS_ANIMA, logicaAnimaJs } from './chatwoot-aparencia-anima.js';
 import { CSS_RESP, logicaRespJs } from './chatwoot-aparencia-resp.js';
 import { CSS_NOTAS, logicaNotasJs } from './chatwoot-aparencia-notas.js';
-import { ETAPAS_GRUPOS, CSS_MENU_ETAPAS } from './chatwoot-etapas-molde.js';
+import { ETAPAS_GRUPOS, ETAPAS_TRATAMENTO_GRUPO, CSS_MENU_ETAPAS } from './chatwoot-etapas-molde.js';
 import { CSS_PACOTE2, logicaPacote2Js } from './chatwoot-aparencia-pacote2.js';
 
 import { logicaCrmEnxutoJs } from './chatwoot-crm-enxuto-logica.js';
@@ -1493,7 +1493,10 @@ const MODO_JS = String.raw`(function(){
   var ETAPAS = [];
   ETAPA_GRUPOS.forEach(function(g){ g.itens.forEach(function(x){ ETAPAS.push(x); }); });
   function nomeDaEtapa(v){ for (var i = 0; i < ETAPAS.length; i++) if (ETAPAS[i].grava === v) return ETAPAS[i].rot; return v; }
-  var etapaRaiz = null, etapaVista = 'menu', etapaChat = null, salvando = false, defsCw = null, defsEm = 0, defsPend = null, defsErro = false, sobre = {};
+  // o 2º grupo do menu: o funil TRATAMENTO (etapa_tratamento). Escolher uma grava funil = Tratamento + etapa_tratamento (o efeito do funilMoverHandler); nunca cria valor em «etapa»
+  var TRAT_GRUPO = __ETAPAS_TRAT__;
+  function nomeDoTrat(v){ for (var i = 0; i < TRAT_GRUPO.itens.length; i++) if (TRAT_GRUPO.itens[i].grava === v) return TRAT_GRUPO.itens[i].rot; return v; }
+  var etapaRaiz = null, etapaPend = null, saiDoTrat = false, etapaVista = 'menu', etapaChat = null, salvando = false, defsCw = null, defsEm = 0, defsPend = null, defsErro = false, sobre = {};
   var desfBarra = null, desfTempo = null, desfFn = null, avisoNo = null, avisoTempo = null;
 
   function sessaoCw(){
@@ -1532,6 +1535,13 @@ const MODO_JS = String.raw`(function(){
     c.custom_attributes = at; return c;
   }
   function etapaAtual(chat){ var c = chatComSobre(chat); return String((c && c.custom_attributes && c.custom_attributes.etapa) || ''); }
+  // do Tratamento = a MESMA regra da régua, da Sofia e do /funil (funilDaConversa): funil = Tratamento OU etapa_tratamento preenchida. Etapa vazia no Tratamento vale a 1ª («Entrada»), como o /funil
+  function emTratamento(chat){
+    var c = chatComSobre(chat), a = (c && c.custom_attributes) || {};
+    return String(a.funil || '').trim().toLowerCase() === 'tratamento' || !!String(a.etapa_tratamento || '').trim();
+  }
+  function etapaDoTrat(chat){ var c = chatComSobre(chat), a = (c && c.custom_attributes) || {}; return String(a.etapa_tratamento || '').trim() || TRAT_GRUPO.itens[0].grava; }
+  function nomeLogado(){ var s = loja(), u = s && s.getters && s.getters.getCurrentUser; return u && u.name ? String(u.name).trim() : ''; }
 
   function mostrarAviso(texto){
     if (!avisoNo) {
@@ -1602,7 +1612,7 @@ const MODO_JS = String.raw`(function(){
     if (!etapaRaiz) return;
     var m = etapaRaiz.lastChild, ab = etapaRaiz.firstChild; if (m) m.hidden = true;
     if (ab) { ab.setAttribute('aria-expanded', 'false'); if (foco && ab.focus) ab.focus(); }
-    etapaVista = 'menu';
+    etapaVista = 'menu'; etapaPend = null; saiDoTrat = false;
   }
   function item(rotulo, dica, ic){
     var b = document.createElement('button'); b.type = 'button'; b.setAttribute('role', 'menuitem');
@@ -1619,7 +1629,20 @@ const MODO_JS = String.raw`(function(){
   function desenharMenu(){
     var m = etapaRaiz && etapaRaiz.lastChild; if (!m) return;
     while (m.firstChild) m.removeChild(m.firstChild);
-    var chat = conversa(), atual = chat ? etapaAtual(chat) : '';
+    var chat = conversa(), atual = chat ? etapaAtual(chat) : '', trat = !!(chat && emTratamento(chat)), atualTrat = trat ? etapaDoTrat(chat) : '';
+    if (etapaVista === 'confirma' && etapaPend) {
+      m.appendChild(titulo('Mover para «' + etapaPend.rot + '»?'));
+      var av = document.createElement('div'); av.className = 'tit'; av.textContent = etapaPend.comercial ? 'Esta conversa está no funil Tratamento. Ela volta para o funil Comercial.' : 'O CRM pode mandar uma mensagem ao paciente quando ele entra nesta etapa. Depois de enviada, o Desfazer não recolhe a mensagem.'; m.appendChild(av);
+      var sim = item('Sim, mover', '', ''); sim.setAttribute('data-confirma', '1');
+      sim.addEventListener('click', function(){
+        var x = etapaPend, ch = conversa(); etapaPend = null; // relê a conversa: o objeto do Chatwoot é trocado por inteiro e a etapa pode ter mudado com o menu aberto
+        if (!x || !ch || ch.id !== etapaChat) { fecharEtapa(false); return; }
+        if (x.comercial) { saiDoTrat = true; etapaVista = 'menu'; escolherEtapa(x.comercial); return; }
+        fecharEtapa(true); gravarTrat(ch, x);
+      }); m.appendChild(sim);
+      var nao = item('← Voltar', '', ''); nao.className = 'voltar'; nao.addEventListener('click', function(){ etapaPend = null; etapaVista = 'menu'; desenharMenu(); }); m.appendChild(nao);
+      return;
+    }
     if (etapaVista === 'motivo') {
       var lista = opcoesDe('motivo_nao_agendamento'), at = chat && chat.custom_attributes ? chat.custom_attributes.motivo_nao_agendamento : '';
       var semLista = !lista && (defsErro || !!defsCw); // leu as definições e o atributo não existe, ou não conseguiu ler: não fica «carregando» para sempre
@@ -1629,10 +1652,10 @@ const MODO_JS = String.raw`(function(){
         b.addEventListener('click', function(){ confirmarPerdido(String(op)); }); m.appendChild(b);
       });
       else if (semLista) { var e1 = document.createElement('div'); e1.className = 'tit'; e1.textContent = 'Use o botão «Perdido: …» na ficha do contato.'; m.appendChild(e1); }
-      var v = item('← Voltar', '', ''); v.className = 'voltar'; v.addEventListener('click', function(){ etapaVista = 'menu'; desenharMenu(); }); m.appendChild(v);
+      var v = item('← Voltar', '', ''); v.className = 'voltar'; v.addEventListener('click', function(){ etapaVista = 'menu'; saiDoTrat = false; desenharMenu(); }); m.appendChild(v);
       return;
     }
-    m.appendChild(titulo('Mudar a etapa', atual ? 'agora: ' + nomeDaEtapa(atual) : ''));
+    m.appendChild(titulo('Mudar a etapa', trat ? 'agora: ' + nomeDoTrat(atualTrat) : atual ? 'agora: ' + nomeDaEtapa(atual) : ''));
     var validas = opcoesDe('etapa'); // com as opções do CRM na mão, só aparece o que existe nele; sem elas (falha ao ler), aparecem todas
     ETAPA_GRUPOS.forEach(function(g){
       var vis = g.itens.filter(function(x){ return !(validas && validas.indexOf(x.grava) < 0); });
@@ -1642,11 +1665,24 @@ const MODO_JS = String.raw`(function(){
         var b = item(x.rot, x.dica, x.ic); b.setAttribute('data-grava', x.grava); b.setAttribute('data-ico', x.ico);
         // o ✓ da etapa atual fica ANTES do texto no HTML (o CSS o põe à direita) para o texto seguir sendo o último filho do botão
         var ok = document.createElement('span'); ok.className = 'dd-etp-ok'; ok.setAttribute('aria-hidden', 'true'); b.insertBefore(ok, b.lastChild);
-        if (atual === x.grava) b.setAttribute('data-on', '1');
+        if (!trat && atual === x.grava) b.setAttribute('data-on', '1');
         if (salvando) b.disabled = true;
         b.addEventListener('click', function(){ escolherEtapa(x.grava); }); m.appendChild(b);
       });
     });
+    // TRATAMENTO: só com as opções de etapa_tratamento lidas do CRM (conta sem o atributo não vê o grupo; ainda não leu = não mostra, o menu se refaz quando as definições chegam)
+    var vt = opcoesDe('etapa_tratamento');
+    var visT = vt ? TRAT_GRUPO.itens.filter(function(x){ return vt.indexOf(x.grava) >= 0; }) : [];
+    if (visT.length) {
+      var ht = document.createElement('div'); ht.className = 'dd-etp-grupo'; ht.textContent = TRAT_GRUPO.tit; m.appendChild(ht);
+      visT.forEach(function(x){
+        var b = item(x.rot, x.dica, x.ic); b.setAttribute('data-grava', x.grava); b.setAttribute('data-ico', x.ico); b.setAttribute('data-funil', 'tratamento');
+        var ok = document.createElement('span'); ok.className = 'dd-etp-ok'; ok.setAttribute('aria-hidden', 'true'); b.insertBefore(ok, b.lastChild);
+        if (trat && atualTrat === x.grava) b.setAttribute('data-on', '1');
+        if (salvando) b.disabled = true;
+        b.addEventListener('click', function(){ escolherTrat(x); }); m.appendChild(b);
+      });
+    }
   }
   function abrirEtapa(){
     var chat = conversa(); if (!chat || !etapaRaiz || salvando) return;
@@ -1657,19 +1693,47 @@ const MODO_JS = String.raw`(function(){
   }
   function escolherEtapa(valor){
     var chat = conversa(); if (!chat || chat.id !== etapaChat) { fecharEtapa(false); return; }
+    // conversa do Tratamento escolhendo etapa COMERCIAL: sem isto o clique não mudaria nada na tela (o botão segue dizendo a etapa do tratamento). Pergunta, e a conversa volta ao funil Comercial
+    if (emTratamento(chat) && !saiDoTrat) { etapaPend = { rot: nomeDaEtapa(valor), comercial: valor }; etapaVista = 'confirma'; desenharMenu(); return; }
     if (valor === 'Perdido') {
       // a perda pergunta SÓ o motivo (obrigatório no CRM), com as opções que o próprio CRM tem
       etapaVista = 'motivo'; desenharMenu();
       carregarDefs().then(function(){ if (etapaAberta() && etapaVista === 'motivo') desenharMenu(); }, function(){ if (etapaAberta() && etapaVista === 'motivo') desenharMenu(); });
       return;
     }
+    var saiu = saiDoTrat; fecharEtapa(true);
+    gravarAtributos(chat, Object.assign({ etapa: valor }, saiu ? mudancasDeSaida() : {}), 'Etapa:', valor);
+  }
+  // sair do Tratamento: o funil volta a «Comercial» (a grafia que o CRM tem na lista; sem ela, o atributo sai) e a etapa_tratamento sai (undefined = a chave some, e o Desfazer devolve os dois)
+  function mudancasDeSaida(){
+    var fl = opcoesDe('funil'), fv, i; if (fl) for (i = 0; i < fl.length; i++) if (String(fl[i]).toLowerCase() === 'comercial') fv = String(fl[i]);
+    return { funil: fv, etapa_tratamento: undefined };
+  }
+  // grava funil = Tratamento + etapa_tratamento (o que o funilMoverHandler grava) e deixa a MESMA nota interna do /funil («📋 Etapa do tratamento: de → para (por …) — pelo funil»: o prefixo é o que o histórico lê)
+  function escolherTrat(x){
+    var chat = conversa(); if (!chat || chat.id !== etapaChat) { fecharEtapa(false); return; }
+    if (x.confirma && !(emTratamento(chat) && etapaDoTrat(chat) === x.grava)) { etapaPend = x; etapaVista = 'confirma'; desenharMenu(); return; }
     fecharEtapa(true);
-    gravarAtributos(chat, { etapa: valor }, 'Etapa:', valor);
+    gravarTrat(chat, x);
+  }
+  function gravarTrat(chat, x){
+    // quem ainda não estava no Tratamento sai de «Entrada» (a 1ª etapa, como o /funil); escolher a própria «Entrada» não vira nota «Entrada → Entrada»
+    var de = emTratamento(chat) ? etapaDoTrat(chat) : x.grava === TRAT_GRUPO.itens[0].grava ? '(fora do tratamento)' : TRAT_GRUPO.itens[0].grava;
+    if (emTratamento(chat) && de === x.grava) { mostrarAviso('Já está em «' + x.rot + '».'); return Promise.resolve(false); }
+    var mudar = { etapa_tratamento: x.grava }, fl = opcoesDe('funil'), fv = null;
+    // «Tratamento» com a grafia que o CRM tem na lista do atributo funil; sem a opção na lista, só a etapa do tratamento é gravada (como o /funil)
+    if (fl) for (var i = 0; i < fl.length; i++) if (String(fl[i]).toLowerCase() === 'tratamento') fv = String(fl[i]);
+    if (fv) mudar.funil = fv;
+    var quem = nomeLogado();
+    return gravarAtributos(chat, mudar, 'Etapa do tratamento:', x.rot).then(function(ok){
+      if (ok) cwApi('POST', 'conversations/' + chat.id + '/messages', { content: '📋 Etapa do tratamento: ' + de + ' → ' + x.grava + (quem ? ' (por ' + quem + ')' : '') + ' — pelo funil', private: true, message_type: 'outgoing' }).catch(function(){});
+      return ok;
+    });
   }
   function confirmarPerdido(motivo){
     var chat = conversa(); if (!chat || chat.id !== etapaChat) { fecharEtapa(false); return; }
-    fecharEtapa(true);
-    gravarAtributos(chat, { etapa: 'Perdido', motivo_nao_agendamento: motivo }, 'Etapa:', 'Perdido');
+    var saiu = saiDoTrat; fecharEtapa(true);
+    gravarAtributos(chat, Object.assign({ etapa: 'Perdido', motivo_nao_agendamento: motivo }, saiu ? mudancasDeSaida() : {}), 'Etapa:', 'Perdido');
   }
   function criarEtapa(){
     var r = document.createElement('div'); r.setAttribute('data-dd-wa-etapa', '1'); r.hidden = true;
@@ -1719,7 +1783,7 @@ const MODO_JS = String.raw`(function(){
       var vs = { '--dd-wa-etapa-topo': Math.round(ra.top + (ra.height - 34) / 2) + 'px', '--dd-wa-etapa-dir': Math.round((window.innerWidth || 0) - ra.left) + 8 + 'px', '--dd-wa-etapa-esq': Math.round(ra.right) + 8 + 'px' };
       for (var k in vs) if (html.style.getPropertyValue(k) !== vs[k]) html.style.setProperty(k, vs[k]);
     }
-    var et = etapaAtual(chat), eNome = et ? nomeDaEtapa(et) : '', v = ab.childNodes[1], texto = salvando ? ': gravando…' : et ? ': ' + eNome : ''; // o botão diz o MESMO nome do menu («Veio», não «Compareceu»)
+    var tr = emTratamento(chat), et = tr ? etapaDoTrat(chat) : etapaAtual(chat), eNome = et ? (tr ? nomeDoTrat(et) : nomeDaEtapa(et)) : '', v = ab.childNodes[1], texto = salvando ? ': gravando…' : et ? ': ' + eNome : ''; // o botão diz o MESMO nome do menu («Veio», não «Compareceu»)
     if (v.textContent !== texto) v.textContent = texto;
     var nome = 'Etapa' + (et ? ': ' + eNome : '') + '. Mudar a etapa';
     if (ab.getAttribute('aria-label') !== nome) { ab.setAttribute('aria-label', nome); ab.setAttribute('title', nome); }
@@ -2481,5 +2545,5 @@ export function modoWhatsappJs(env: NodeJS.ProcessEnv = process.env, agente = ''
   if (contas.length === 0) return '';
   // JSON dentro de <script>: «<» escapado para o CSS/ids nunca fecharem a tag por acidente
   const seguro = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c');
-  return MODO_JS.split('__CONTAS__').join(seguro(contas)).split('__CSS__').join(seguro(CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA + '\n' + CSS_PC + '\n' + CSS_TEMA + '\n' + CSS_PESQUISA + '\n' + CSS_APERFEICOAR + '\n' + CSS_FILTROS + '\n' + CSS_ANIMA + '\n' + CSS_NOTAS + '\n' + CSS_RESP + '\n' + CSS_MENU_ETAPAS + '\n' + CSS_PACOTE2)).split('__LOGICA__').join(logicaCrmEnxutoJs()).split('__APAR__').join(logicaAparenciaJs()).split('__LOTE3__').join(logicaLote3Js()).split('__MIDIA__').join(logicaMidiaJs()).split('__PC__').join(logicaPcJs()).split('__TEMA__').join(logicaTemaJs()).split('__PESQUISA__').join(logicaPesquisaJs()).split('__APERF__').join(logicaAperfeicoarJs()).split('__FILTROS__').join(logicaFiltrosJs()).split('__ANIMA__').join(logicaAnimaJs()).split('__NOTAS__').join(logicaNotasJs()).split('__RESP__').join(logicaRespJs()).split('__PACOTE2__').join(logicaPacote2Js()).split('__ETAPAS__').join(JSON.stringify(ETAPAS_GRUPOS).replace(/</g, '\\u003c')).split('__AGENTE__').join(seguro(agente)).split('__SEM_ENVIO__').join(seguro(caixasSemEnvio(env)));
+  return MODO_JS.split('__CONTAS__').join(seguro(contas)).split('__CSS__').join(seguro(CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA + '\n' + CSS_PC + '\n' + CSS_TEMA + '\n' + CSS_PESQUISA + '\n' + CSS_APERFEICOAR + '\n' + CSS_FILTROS + '\n' + CSS_ANIMA + '\n' + CSS_NOTAS + '\n' + CSS_RESP + '\n' + CSS_MENU_ETAPAS + '\n' + CSS_PACOTE2)).split('__LOGICA__').join(logicaCrmEnxutoJs()).split('__APAR__').join(logicaAparenciaJs()).split('__LOTE3__').join(logicaLote3Js()).split('__MIDIA__').join(logicaMidiaJs()).split('__PC__').join(logicaPcJs()).split('__TEMA__').join(logicaTemaJs()).split('__PESQUISA__').join(logicaPesquisaJs()).split('__APERF__').join(logicaAperfeicoarJs()).split('__FILTROS__').join(logicaFiltrosJs()).split('__ANIMA__').join(logicaAnimaJs()).split('__NOTAS__').join(logicaNotasJs()).split('__RESP__').join(logicaRespJs()).split('__PACOTE2__').join(logicaPacote2Js()).split('__ETAPAS_TRAT__').join(JSON.stringify(ETAPAS_TRATAMENTO_GRUPO).replace(/</g, '\\u003c')).split('__ETAPAS__').join(JSON.stringify(ETAPAS_GRUPOS).replace(/</g, '\\u003c')).split('__AGENTE__').join(seguro(agente)).split('__SEM_ENVIO__').join(seguro(caixasSemEnvio(env)));
 }

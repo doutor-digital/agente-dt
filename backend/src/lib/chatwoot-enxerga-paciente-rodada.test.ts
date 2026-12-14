@@ -235,7 +235,7 @@ test('a resposta ao paciente NUNCA leva a marca da equipe: o modelo que a copia 
   const falasDoModelo: Fala[] = [{ role: 'user', content: 'oi' }, { role: 'assistant', content: `${ROTULO_EQUIPE} Já vou te ajudar com a dúvida.` }, { role: 'user', content: 'ok, obrigado' }];
   for (const texto of [`${ROTULO_EQUIPE} Combinado, fico à disposição!`, `Combinado!\n[Equipe da clínica]: fico à disposição.`, 'Combinado, [Mensagem automática] fico à disposição!']) {
     const m = modeloQueEscreve(texto);
-    const r = await rodarSofiaDoChatwoot({ unit: unidade, falas, falasDoModelo, conversa: 12, modo: 'seco', lida: lida(), chat }, { rodarTeste: m.rodarTeste });
+    const r = await rodarSofiaDoChatwoot({ caixa: 2, unit: unidade, falas, falasDoModelo, conversa: 12, modo: 'seco', lida: lida(), chat }, { rodarTeste: m.rodarTeste });
     assert.ok(r, 'a Sofia respondeu');
     assert.doesNotMatch(r!.resposta, /\[(Equipe da cl[ií]nica|Mensagem autom[aá]tica)\]/i, `saiu marca: ${r!.resposta}`);
     assert.match(r!.resposta, /Combinado/);
@@ -246,12 +246,12 @@ test('a resposta ao paciente NUNCA leva a marca da equipe: o modelo que a copia 
 test('chave DESLIGADA (sem falasDoModelo): o modelo recebe a MESMA lista de falas (a mesma referência) e o texto dele passa pelo caminho de sempre, sem nada tirado', async () => {
   const falas: Fala[] = [{ role: 'user', content: 'ok, obrigado' }];
   const m = modeloQueEscreve('Combinado [Equipe da clínica] fico à disposição.');
-  const r = await rodarSofiaDoChatwoot({ unit: unidade, falas, conversa: 12, modo: 'seco', lida: lida(), chat }, { rodarTeste: m.rodarTeste });
+  const r = await rodarSofiaDoChatwoot({ caixa: 2, unit: unidade, falas, conversa: 12, modo: 'seco', lida: lida(), chat }, { rodarTeste: m.rodarTeste });
   assert.equal(m.recebidos[0], falas, 'a mesma lista, não uma cópia');
   // sem a chave nenhuma marca existe no que o modelo leu, então nada é tirado: um texto com colchetes segue para o guardrail de sempre (que o troca pela frase de reserva,
   // a mesma de qualquer outra lacuna «[…]»), idêntico ao que a base faz
   const igual = modeloQueEscreve('Combinado [chave do pix] fico à disposição.');
-  const base = await rodarSofiaDoChatwoot({ unit: unidade, falas, conversa: 12, modo: 'seco', lida: lida(), chat }, { rodarTeste: igual.rodarTeste });
+  const base = await rodarSofiaDoChatwoot({ caixa: 2, unit: unidade, falas, conversa: 12, modo: 'seco', lida: lida(), chat }, { rodarTeste: igual.rodarTeste });
   assert.equal(r!.resposta, base!.resposta);
   assert.doesNotMatch(r!.resposta, /Combinado/);
 });
@@ -260,7 +260,7 @@ test('com a chave ligada, a marca que o modelo copiou sai ANTES do guardrail: a 
   const falas: Fala[] = [{ role: 'user', content: 'ok, obrigado' }];
   const falasDoModelo: Fala[] = [{ role: 'user', content: 'ok, obrigado' }];
   const m = modeloQueEscreve('Combinado [Equipe da clínica] fico à disposição.');
-  const r = await rodarSofiaDoChatwoot({ unit: unidade, falas, falasDoModelo, conversa: 12, modo: 'seco', lida: lida(), chat }, { rodarTeste: m.rodarTeste });
+  const r = await rodarSofiaDoChatwoot({ caixa: 2, unit: unidade, falas, falasDoModelo, conversa: 12, modo: 'seco', lida: lida(), chat }, { rodarTeste: m.rodarTeste });
   assert.equal(r!.resposta, 'Combinado fico à disposição.');
 });
 
@@ -271,17 +271,17 @@ test('a resposta do modelo que era SÓ a marca (ou a marca com enfeite) vira vaz
   const falasDoModelo: Fala[] = [{ role: 'user', content: 'ok, obrigado' }];
   for (const texto of [`${ROTULO_EQUIPE}`, `**${ROTULO_EQUIPE}**`, `${ROTULO_EQUIPE}: `]) {
     const m = modeloQueEscreve(texto);
-    const r = await rodarSofiaDoChatwoot({ unit: unidade, falas, falasDoModelo, conversa: 12, modo: 'seco', lida: lida(), chat }, { rodarTeste: m.rodarTeste });
+    const r = await rodarSofiaDoChatwoot({ caixa: 2, unit: unidade, falas, falasDoModelo, conversa: 12, modo: 'seco', lida: lida(), chat }, { rodarTeste: m.rodarTeste });
     assert.equal(r!.resposta, '', `«${texto}» não deixa nem «****» nem a frase de reserva`);
     assert.equal(r!.soMarca, true);
   }
   const normal = modeloQueEscreve(`${ROTULO_EQUIPE} Combinado!`);
-  const r = await rodarSofiaDoChatwoot({ unit: unidade, falas, falasDoModelo, conversa: 12, modo: 'seco', lida: lida(), chat }, { rodarTeste: normal.rodarTeste });
+  const r = await rodarSofiaDoChatwoot({ caixa: 2, unit: unidade, falas, falasDoModelo, conversa: 12, modo: 'seco', lida: lida(), chat }, { rodarTeste: normal.rodarTeste });
   assert.equal(r!.resposta, 'Combinado!');
   assert.equal(r!.soMarca, undefined);
   // sem a chave (sem falasDoModelo) o modelo não vê marca: nada é tirado e nada vira «soMarca»
   const base = modeloQueEscreve('Combinado!');
-  const b = await rodarSofiaDoChatwoot({ unit: unidade, falas, conversa: 12, modo: 'seco', lida: lida(), chat }, { rodarTeste: base.rodarTeste });
+  const b = await rodarSofiaDoChatwoot({ caixa: 2, unit: unidade, falas, conversa: 12, modo: 'seco', lida: lida(), chat }, { rodarTeste: base.rodarTeste });
   assert.equal(b!.soMarca, undefined);
 });
 
