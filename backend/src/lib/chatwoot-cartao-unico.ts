@@ -32,6 +32,7 @@ import { createHash } from 'node:crypto';
 import { logger } from './logger.js';
 import { algumaUnidadeForaDeDesligado, estadoDaAutomacao, type Estado } from './automacoes-estado.js';
 import { chamar, contaChatwootDoAmbiente, contextoDaUnidade, criarContextoChatwoot, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
+import { reguaPorPessoa } from './chatwoot-regua-pessoa.js';
 import { CAIXAS_CAPI, CAIXAS_REGUA, automacaoNaCaixa, configDaUnidade, unidadeDaCaixa, unidadesConfiguradas } from './chatwoot-unidades.js';
 import { paginasDaCaixa } from './chatwoot-caixa-lista.js';
 import { ehArquivo } from './chatwoot-regua.js';
@@ -379,7 +380,8 @@ export const estadoCartaoUnico = (slug: string, e: NodeJS.ProcessEnv = process.e
  */
 export function bloqueioDoCartaoUnico(slug: string, caixas: readonly number[], e: NodeJS.ProcessEnv = process.env): 'capi-ligado' | 'regua-ligada' | null {
   if (e.CHATWOOT_CARTAO_UNICO_COM_CAPI !== '1' && estadoDaAutomacao(slug, 'chatwoot-capi', e.CHATWOOT_CAPI_SLUGS) === 'ligado' && caixas.some((c) => CAIXAS_CAPI[c])) return 'capi-ligado';
-  if (e.CHATWOOT_CARTAO_UNICO_COM_REGUA !== '1' && estadoDaAutomacao(slug, 'chatwoot-regua', e.CHATWOOT_REGUA_SLUGS) === 'ligado' && caixas.some((c) => CAIXAS_REGUA[c])) return 'regua-ligada';
+  // a trava da régua LIBERA SOZINHA quando a régua por pessoa está ativa na unidade (ligada): ela já trata as duas conversas como uma pessoa (cópia não dispara, mensagem uma vez só, última mensagem da pessoa)
+  if (e.CHATWOOT_CARTAO_UNICO_COM_REGUA !== '1' && reguaPorPessoa(slug, e) !== 'ligado' && estadoDaAutomacao(slug, 'chatwoot-regua', e.CHATWOOT_REGUA_SLUGS) === 'ligado' && caixas.some((c) => CAIXAS_REGUA[c])) return 'regua-ligada';
   return null;
 }
 const bloqueiosAvisados = new Set<string>();

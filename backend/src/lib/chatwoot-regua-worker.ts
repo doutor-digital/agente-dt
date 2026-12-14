@@ -79,6 +79,7 @@ import {
   type Visto,
 } from './chatwoot-regua.js';
 import { configDaUnidade, nomeDoModeloNaMeta, prefixoDaCaixa } from './chatwoot-unidades.js';
+import { ehConversaJunta, maisTarde, reguaPorPessoa, ultimaDaPessoa } from './chatwoot-regua-pessoa.js';
 import { ultimoPedidoDeSaidaDoContato } from './disparo/chatwoot/mensagens.js';
 import { classificarMensagem } from './crm-demora/regras.js';
 import { USUARIO_ROBO } from './chatwoot-pausa.js';
@@ -192,6 +193,11 @@ export interface Chat {
    * última vez, nenhuma mensagem nasceu desde então e a resposta guardada vale (não pede de novo ao Chatwoot).
    */
   ultimaPublica(conversationId: number, atividade?: number): Promise<MensagemResumo | null>;
+  /**
+   * As conversas da MESMA PESSOA (contato), em qualquer caixa: só a régua por pessoa (`chatwoot-regua-por-pessoa`) usa. Lança se não deu para ler (quem chama não decide na dúvida).
+   * Opcional: sem ela (testes, unidade sem cartão único) a régua é a de sempre.
+   */
+  conversasDaPessoa?(contato: number): Promise<Array<{ id: number; caixa: number }>>;
 }
 
 /** Cartão ativo no Kommo da unidade para este telefone (null = nenhum). Lança se não deu para consultar. */
@@ -231,6 +237,8 @@ export interface DepsDoCiclo {
    * Sem ele (ou desligado), o envio é o de sempre. No seco só registra a decisão; no ligado aplica.
    */
   cerebro?: PortaDoCerebro;
+  /** o estado EFETIVO da régua por pessoa na unidade (`chatwoot-regua-por-pessoa`); sem ela vale `reguaPorPessoa(slug)` (cartão único desligado = desligada) */
+  estadoDaPessoa?: (slug: string) => Estado;
 }
 
 /**
@@ -333,7 +341,7 @@ export function armazemDoBanco(): Armazem {
         await prisma.$transaction(
           resto.slice(i, i + 100).map((m) =>
             m.tipo === 'atualizar'
-              ? prisma.chatwootReguaVisto.updateMany({ where: { caixa, conversationId: m.conversationId, campo: m.campo }, data: { valor: m.valor, desde: m.desde, inicial: false } })
+              ? prisma.chatwootReguaVisto.updateMany({ where: { caixa, conversationId: m.conversationId, campo: m.campo }, data: { valor: m.valor, desde: m.desde, inicial: m.inicial === true } })
               : prisma.chatwootReguaVisto.deleteMany({ where: { caixa, conversationId: m.conversationId, campo: m.campo } }),
           ),
         );
@@ -538,6 +546,11 @@ export function chatDoChatwoot(ctx: ContextoChatwoot): Chat {
     ultimaDoPaciente: (conversationId, atividade) => porAtividade(ctx, 'paciente', conversationId, atividade, () => lerUltimaDoPaciente(ctx, conversationId, atividade !== undefined)),
     ultimaDaEquipe: (conversationId, atividade) => porAtividade(ctx, 'equipe', conversationId, atividade, () => lerUltimaDaEquipe(ctx, conversationId, atividade !== undefined)),
     ultimaPublica: (conversationId, atividade) => porAtividade(ctx, 'publica', conversationId, atividade, () => lerUltimaPublica(ctx, conversationId, atividade !== undefined)),
+    async conversasDaPessoa(contato) {
+      const r = (await chamar(ctx, 'GET', `contacts/${contato}/conversations`, { baixa: true, origem: 'regua-pessoa' })) as { payload?: any[] } | null;
+      if (!r || !Array.isArray(r.payload)) throw new Error(`não consegui ler as conversas do contato ${contato}`);
+      return r.payload.map((x) => ({ id: Number(x?.id), caixa: Number(x?.inbox_id) })).filter((x) => Number.isInteger(x.id) && x.id > 0 && Number.isInteger(x.caixa) && x.caixa > 0);
+    },
     async templatesAprovados(caixa) {
       const r = (await chamar(ctx, 'GET', `inboxes/${caixa}/message_templates`)) as { payload?: unknown[] } | null;
       const lista = Array.isArray(r?.payload) ? (r.payload as Array<{ name?: string; language?: string; status?: string; components?: Array<{ type?: string; text?: string }> }>) : [];
@@ -766,6 +779,10 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
   const estadoDaRotina = (id: string): Estado => (deps.estadoDaRotina ? deps.estadoDaRotina(slug, id) : modoDaCaixa);
   const precisa = (...ids: string[]) => ids.some((id) => estadoDaRotina(id) !== 'desligado');
   const caixasDaUnidade = Object.entries(CAIXAS_REGUA).filter(([, s]) => s === slug).map(([c]) => Number(c));
+  // RÉGUA POR PESSOA (`chatwoot-regua-por-pessoa`): desligada (ou com o cartão único desligado) a régua é EXATAMENTE a de sempre — nenhuma leitura a mais, nenhuma marca lida
+  const estadoPessoa: Estado = deps.estadoDaPessoa ? deps.estadoDaPessoa(slug) : reguaPorPessoa(slug);
+  const pessoaLigada = estadoPessoa === 'ligado';
+  const caixasDaPessoa = new Set((configDaUnidade(slug)?.caixas ?? []).filter((x) => x.tipo !== 'historico').map((x) => x.id));
   const feitosLinhas = await armazem.feitos(caixa, new Date(agora.getTime() - DIAS_DE_FEITOS * 86_400_000));
   const feitosPorConversa = new Map<number, Set<string>>();
   const mandadosPorConversa = new Map<number, Set<string>>(); // só o que saiu de verdade (modo ligado)
@@ -797,6 +814,25 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
     feitosPorConversa.set(f.conversationId, s);
   }
 
+  // o que as OUTRAS caixas da régua da unidade já registraram (só se a régua por pessoa está ligada e a conversa tem irmã): uma leitura por ciclo, lazy
+  type FeitosDasOutras = { feitos: Map<number, Set<string>>; em: Map<number, Map<string, Date>>; mandados: Map<number, Set<string>> };
+  let feitosDasOutras: Promise<FeitosDasOutras | null> | null = null;
+  const lerFeitosDasOutras = (): Promise<FeitosDasOutras | null> =>
+    (feitosDasOutras ??= (async () => {
+      const o: FeitosDasOutras = { feitos: new Map(), em: new Map(), mandados: new Map() };
+      for (const outra of caixasDaUnidade.filter((x) => x !== caixa)) {
+        for (const f of await armazem.feitos(outra, desdeDosFeitos)) {
+          const k = `${f.regra}|${f.chave}`;
+          (o.feitos.get(f.conversationId) ?? o.feitos.set(f.conversationId, new Set()).get(f.conversationId)!).add(k);
+          if (f.modo !== 'seco') (o.mandados.get(f.conversationId) ?? o.mandados.set(f.conversationId, new Set()).get(f.conversationId)!).add(k);
+          if (f.criadoEm) (o.em.get(f.conversationId) ?? o.em.set(f.conversationId, new Map()).get(f.conversationId)!).set(k, f.criadoEm);
+        }
+      }
+      return o;
+    })().catch((err) => {
+      logger.warn({ err: String(err), caixa }, `${ID_REGUA}: não consegui ler o que as outras caixas da régua já mandaram — as conversas com irmã esperam o próximo ciclo`);
+      return null;
+    }));
   // quantas reativações do ex-lead cada conversa já recebeu na vida (null = não deu para ler: a reativação espera o próximo ciclo)
   let reativacoesDaVida: Map<number, number> | null = new Map();
   if (armazem.reativacoesDasConversas && precisa('chatwoot-rotina-exlead')) {
@@ -810,7 +846,8 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
   if (primeiraVez) mudancas.push({ conversationId: 0, tipo: 'criar', campo: CAMPO_PARTIDA, valor: '1', desde: agora, inicial: true });
   const pendentes: Array<{ c: ConversaRegua; vistos: ReadonlyMap<string, Visto> }> = [];
   for (const c of conversas) {
-    const r = atualizarVistos(c, porConversa.get(c.id) ?? new Map(), agora, partida);
+    // régua por pessoa LIGADA: o que a conversa mostra por CÓPIA do cartão único entra na memória como «inicial» (nunca dispara); só mudança de origem dispara
+    const r = atualizarVistos(c, porConversa.get(c.id) ?? new Map(), agora, partida, { camposDeCopia: pessoaLigada ? (c.camposDeCopiaDoCartaoUnico ?? []) : [] });
     for (const m of r.mudancas) mudancas.push({ ...m, conversationId: c.id });
     pendentes.push({ c, vistos: r.vistos });
   }
@@ -884,6 +921,23 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
       // atribuição — qualquer escrita conta como atividade no Chatwoot e faria a irmã velha virar «a que fala»
       if (!fala) continue;
       if (precisaUltimaPublica(c)) c.ultima = await chat.ultimaPublica(c.id, atividades.get(c.id));
+      // ── RÉGUA POR PESSOA: as outras conversas desta pessoa (só quem o cartão único já juntou tem irmã) ──
+      let irmasDaPessoa: number[] = [];
+      if (estadoPessoa !== 'desligado' && ehConversaJunta(c.attrs) && c.contatoId && chat.conversasDaPessoa) {
+        try {
+          irmasDaPessoa = (await chat.conversasDaPessoa(c.contatoId)).filter((x) => x.id !== c.id && caixasDaPessoa.has(x.caixa)).map((x) => x.id);
+        } catch (err) {
+          logger.warn({ err: String(err), caixa, conversa: c.id }, `${ID_REGUA}: não consegui ler as conversas da pessoa — esta conversa espera o próximo ciclo`);
+          continue;
+        }
+        if (estadoPessoa === 'seco') {
+          // só no papel: diz o que tratar como a mesma pessoa mudaria (ids e contagens, nunca nome nem telefone); a régua segue como sempre
+          if (irmasDaPessoa.length && notarCandidato(`${slug}|pessoa|${c.id}|${irmasDaPessoa.join(',')}`)) logger.info({ caixa, slug, conversa: c.id, irmas: irmasDaPessoa, deCopia: (c.camposDeCopiaDoCartaoUnico ?? []).length > 0 }, `${ID_REGUA}: [SECO] trataria estas conversas como a mesma pessoa`);
+          irmasDaPessoa = [];
+        }
+        // a ÚLTIMA mensagem pública da PESSOA: a mais recente das conversas dela (resposta do paciente por qualquer número zera a espera; nota privada nunca conta)
+        for (const id of irmasDaPessoa) c.ultima = ultimaDaPessoa(c.ultima, await chat.ultimaPublica(id));
+      }
       // quando o PACIENTE escreveu por último (âncora do ex-lead; «ele respondeu» encerra as escadas): só para quem pode cair numa rotina que fala com ele.
       // Se a leitura falhar, as rotinas desta conversa esperam o próximo ciclo (nunca contar a partir de um chute).
       let sabeOPaciente = true;
@@ -900,6 +954,18 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
           logger.warn({ err: String(err), caixa, conversa: c.id }, `${ID_REGUA}: não consegui ler quando o paciente escreveu por último — as rotinas desta conversa esperam o próximo ciclo`);
         }
       }
+      // régua por pessoa: o paciente escreveu / a equipe falou na outra conversa — vale a mais recente das duas (só onde o worker já leu a da própria conversa)
+      if (irmasDaPessoa.length && (c.pacienteEscreveuEm !== undefined || c.equipeFalouEm !== undefined)) {
+        try {
+          for (const id of irmasDaPessoa) {
+            if (c.pacienteEscreveuEm !== undefined) c.pacienteEscreveuEm = maisTarde(c.pacienteEscreveuEm, await chat.ultimaDoPaciente(id, atividades.get(id))) ?? null;
+            if (c.equipeFalouEm !== undefined && chat.ultimaDaEquipe) c.equipeFalouEm = maisTarde(c.equipeFalouEm, await chat.ultimaDaEquipe(id, atividades.get(id))) ?? null;
+          }
+        } catch (err) {
+          sabeOPaciente = false;
+          logger.warn({ err: String(err), caixa, conversa: c.id }, `${ID_REGUA}: não consegui ler as mensagens da outra conversa da pessoa — as rotinas desta conversa esperam o próximo ciclo`);
+        }
+      }
       // a que fala junta o que TODAS as conversas do mesmo telefone já mandaram (mesma regra|chave): conversa nova não repete a véspera
       const feitosDaConversa = new Set<string>(feitosPorConversa.get(c.id) ?? []);
       for (const id of irmas) for (const f of feitosPorConversa.get(id) ?? []) feitosDaConversa.add(f);
@@ -907,6 +973,19 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
       for (const id of irmas) for (const [k, t] of feitosEmPorConversa.get(id) ?? []) feitosEm.set(k, t);
       const mandados = new Set<string>(mandadosPorConversa.get(c.id) ?? []);
       for (const id of irmas) for (const f of mandadosPorConversa.get(id) ?? []) mandados.add(f);
+      // régua por pessoa: cada mensagem sai UMA vez por pessoa — o que qualquer conversa dela já registrou (nesta caixa ou nas outras da régua) vale para esta
+      if (irmasDaPessoa.length) {
+        const outras = await lerFeitosDasOutras();
+        if (!outras) continue; // sem saber o que a outra caixa já mandou, não manda (tenta no próximo ciclo)
+        for (const id of irmasDaPessoa) {
+          for (const f of feitosPorConversa.get(id) ?? []) feitosDaConversa.add(f);
+          for (const f of outras.feitos.get(id) ?? []) feitosDaConversa.add(f);
+          for (const [k, t] of feitosEmPorConversa.get(id) ?? []) feitosEm.set(k, t);
+          for (const [k, t] of outras.em.get(id) ?? []) feitosEm.set(k, t);
+          for (const f of mandadosPorConversa.get(id) ?? []) mandados.add(f);
+          for (const f of outras.mandados.get(id) ?? []) mandados.add(f);
+        }
+      }
       const vida = [c.id, ...irmas].reduce((n, id) => n + (reativacoesDaVida?.get(id) ?? 0), 0);
       const { disparos, perdidas, seguradas, candidato } = decidirRegua(c, { vistos, feitos: feitosDaConversa, reativacoes: vida, mandados, feitosEm }, agora, unidade, ajustesDoCiclo);
       for (const r of perdidas) resumo.perdidas[r] = (resumo.perdidas[r] ?? 0) + 1;
