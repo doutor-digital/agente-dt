@@ -54,7 +54,7 @@ import { dataPorExtenso } from './feriados.js';
 import { conferirSofiaParou, DESFECHOS_QUE_PARAM, estadoDoAlerta, minutosDoAlerta, retomarDoRegistro, type EventoDoRegistro } from './chatwoot-sofia-parou.js';
 import type { CartaoNoKommo } from './chatwoot-cartao-kommo.js';
 import { portaDoChatwoot, type ConversaLida, type PortaDoChatwoot } from './chatwoot-porta.js';
-import { estadoDoJaRespondido, ID_JA_RESPONDIDO, jaRespondidoDaConversa } from './chatwoot-ja-respondido.js';
+import { estadoDoJaRespondido, ID_JA_RESPONDIDO, jaRespondidoDaConversa, TOTAL_DE_TEMAS } from './chatwoot-ja-respondido.js';
 import { contextoDoPaciente, ID_CONTEXTO, portaDoContextoNoChatwoot, TAMANHO_DA_PAGINA } from './chatwoot-contexto-paciente.js';
 import { ColetorDoContexto, gravarSemEsperar, registrarLeituraDoChatwoot, registroDoContextoLigado, type EntradaDoColetor } from './registro-do-contexto.js';
 import { argumentosDoEnxerga, enxergarOPacienteNoChatwoot, FONTES_DO_ENXERGA, type ResultadoDoEnxerga } from './chatwoot-enxerga-paciente.js';
@@ -1262,9 +1262,9 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
         const ja = jaRespondidoDaConversa(falas);
         if (estadoJa === 'ligado') {
           jaRespondido = ja.bloco;
-          coletor?.fonte('ja_respondido', { situacao: ja.bloco ? 'usada' : 'vazia', quantidade: ja.temas, total: 3 });
+          coletor?.fonte('ja_respondido', { situacao: ja.bloco ? 'usada' : 'vazia', quantidade: ja.temas, total: TOTAL_DE_TEMAS });
           if (ja.bloco) logger.info({ conversa: m.conversa, unit: m.slug, temas: ja.temas }, `${ID_JA_RESPONDIDO}: entregue à Sofia`);
-        } else coletor?.fonte('ja_respondido', { situacao: 'desligada', detalhe: 'so_no_papel', quantidade: ja.temas, total: 3 });
+        } else coletor?.fonte('ja_respondido', { situacao: 'desligada', detalhe: 'so_no_papel', quantidade: ja.temas, total: TOTAL_DE_TEMAS });
       } catch (err) {
         logger.warn({ err: String(err), conversa: m.conversa }, `${ID_JA_RESPONDIDO}: o cálculo falhou (a Sofia segue sem o bloco)`);
         coletor?.fonte('ja_respondido', { situacao: 'falhou' });

@@ -11,7 +11,7 @@ import { preambuloDoChatwoot, type ResultadoDaSofia } from './chatwoot-sofia.js'
 import { ColetorDoContexto, type BancoDoRegistro } from './registro-do-contexto.js';
 import { aplicarConfigs, AUTOMACOES_POR_CAIXA, SEMENTE_PARAUAPEBAS, type ConfigChatwootUnidade } from './chatwoot-unidades.js';
 import { _esquecerOBancoParaTeste, _semearParaTeste } from './automacoes-estado.js';
-import { estadoDoJaRespondido, ID_JA_RESPONDIDO, jaRespondidoDaConversa } from './chatwoot-ja-respondido.js';
+import { estadoDoJaRespondido, ID_JA_RESPONDIDO, jaRespondidoDaConversa, TOTAL_DE_TEMAS } from './chatwoot-ja-respondido.js';
 
 const SLUG = 'doutor-hernia-parauapebas';
 const M = { conversa: 12, caixa: 10, slug: SLUG, audios: [] as string[] };
@@ -187,4 +187,19 @@ test('a chave pode ser listada numa caixa e não vem ligada de fábrica em unida
 test('só a conversa conta: a fala da Sofia não vira «já respondido» e o bloco nunca leva o cartão', () => {
   const r = jaRespondidoDaConversa([{ role: 'assistant', content: 'Há quanto tempo você sente essa dor?' }, { role: 'user', content: 'oi, quero marcar' }]);
   assert.deepEqual(r, { bloco: null, temas: 0 });
+});
+
+test('o texto lido de foto/PDF não vale como resposta: só o que o paciente DIGITOU conta (laudo com «há 2 anos» não é o tempo de dor dele)', () => {
+  const laudo = 'Laudo lido da foto: hérnia de disco L4-L5, diagnóstico há 2 anos';
+  assert.deepEqual(jaRespondidoDaConversa([{ role: 'user', content: laudo, digitado: '[anexo]' }]), { bloco: null, temas: 0 });
+  assert.equal(jaRespondidoDaConversa([{ role: 'user', content: laudo }]).temas, 1, 'sem a marca de leitura, o texto é dele (a fala digitada)');
+  assert.equal(jaRespondidoDaConversa([{ role: 'user', content: `${TEMPO_1}\n${laudo}`, digitado: TEMPO_1 }]).temas, 1, 'digitou e mandou foto: vale o que digitou');
+});
+
+test('o «total» do registro é o número de temas que a regra conhece (uma conversa com os três responde TOTAL_DE_TEMAS)', () => {
+  const r = jaRespondidoDaConversa([
+    { role: 'assistant', content: 'Como posso ajudar?' },
+    { role: 'user', content: 'Tenho dor lombar há três anos. Moro em Parauapebas. A dor atrapalha meu trabalho e não consigo dormir.' },
+  ]);
+  assert.equal(r.temas, TOTAL_DE_TEMAS);
 });
