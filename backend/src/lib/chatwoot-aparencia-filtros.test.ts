@@ -1,4 +1,4 @@
-// Filtros da lista («Tudo · Esperando você · Agendados · Resgate · Retomar hoje · Etapas · Arquivados»): funções puras, CSS escopado e a cola com o DOM (fileira que não se refaz, «Tudo» limpa, menu só escuta enquanto aberto).
+// Filtros da lista («Tudo · Esperando você · Agendados · Resgate · Retomar hoje · Faltam dados · Etapas · Arquivados»): funções puras, CSS escopado e a cola com o DOM (fileira que não se refaz, «Tudo» limpa, menu só escuta enquanto aberto).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
@@ -18,7 +18,7 @@ const fonte = (arq: string) => readFileSync(new URL(arq, import.meta.url), 'utf8
 const listaDoCrm = (nome: string): string[] => { const m = new RegExp(nome + ': \\[([^\\]]*)\\]').exec(fonte('./kommo-historico-crm.ts')); assert.ok(m, 'lista ' + nome + ' na fonte'); return [...m![1]!.matchAll(/'([^']+)'/g)].map((x) => x[1]!); };
 const ETIQUETA_HUMANO = /export const ETIQUETA_HUMANO = '([^']+)'/.exec(fonte('./chatwoot-sofia.ts'))![1]!;
 
-type Chip = { id: string; nome: string; dica?: string; agora?: () => Array<[string, string[], string?]>; q?: Array<[string, string[]]>; ou?: Array<[string, string[]]>; menu?: boolean; status?: string; semConta?: boolean };
+type Chip = { id: string; nome: string; faltam?: boolean; dica?: string; agora?: () => Array<[string, string[], string?]>; q?: Array<[string, string[]]>; ou?: Array<[string, string[]]>; menu?: boolean; status?: string; semConta?: boolean };
 type LF = { FE_GRUPOS: Array<{ campo: string; valores: string[] }>; FE_CHIPS: Chip[]; consultaDe(q: Array<[string, string[]]>, ou?: Array<[string, string[]]> | null, st?: string | null): { payload: Array<Record<string, unknown>> }; filtrosDaTela(q: Array<[string, string[]]>, ou?: Array<[string, string[]]> | null, st?: string | null): Array<Record<string, unknown>>; ativoDoChip(c: Chip, a: string): boolean; rotuloChip(c: Chip, a: string, n: number): string; contagemDe(d: unknown): number | null };
 const L = new Function(LOGICA_FILTROS_JS)() as LF;
 
@@ -36,7 +36,7 @@ test('FILTROS lógica: a consulta sempre começa por «aberta», o último filtr
 });
 
 test('FILTROS lógica: rótulo do botão, contagem só quando maior que zero, e o menu mostra a escolha feita', () => {
-  const [tudo, esp, , , , etapas] = L.FE_CHIPS as [Chip, Chip, Chip, Chip, Chip, Chip];
+  const [tudo, esp, , , , , etapas] = L.FE_CHIPS as [Chip, Chip, Chip, Chip, Chip, Chip, Chip];
   assert.equal(L.rotuloChip(esp, 'tudo', 0), 'Esperando você');
   assert.equal(L.rotuloChip(esp, 'tudo', 7), 'Esperando você 7');
   assert.equal(L.rotuloChip(tudo, 'tudo', 0), 'Tudo');
@@ -73,8 +73,8 @@ test('FILTROS lógica: «Esperando você» = etapa «Esperando humano» OU etiqu
   assert.deepEqual(L.consultaDe([['etapa', ['Resgate']]], null).payload.map((x) => x.attribute_key), ['status', 'etapa']);
 });
 
-test('FILTROS lógica: «Retomar hoje» fica entre Resgate e Etapas; o q é calculado na hora (retomar_em MENOR que amanhã, no relógio local) e o operador vai na consulta e na loja', () => {
-  assert.deepEqual(L.FE_CHIPS.map((c) => c.id), ['tudo', 'esp', 'ag', 'resg', 'ret', 'etapa', 'arq']);
+test('FILTROS lógica: «Retomar hoje» fica entre Resgate e «Faltam dados»; o q é calculado na hora (retomar_em MENOR que amanhã, no relógio local) e o operador vai na consulta e na loja', () => {
+  assert.deepEqual(L.FE_CHIPS.map((c) => c.id), ['tudo', 'esp', 'ag', 'resg', 'ret', 'falta', 'etapa', 'arq']);
   const ret = L.FE_CHIPS.find((c) => c.id === 'ret')!;
   assert.equal(ret.nome, 'Retomar hoje'); assert.equal(ret.dica, 'Combinou de falar de novo hoje (ou já passou do dia)');
   assert.equal(ret.q, undefined, 'o q não é fixo: muda a cada dia');
@@ -188,7 +188,8 @@ class El {
   }
 }
 
-function cena(opts: { limpar?: boolean; segurar?: boolean } = {}) {
+type Defs = Record<string, { attribute_values?: string[]; attribute_display_type?: string }>;
+function cena(opts: { limpar?: boolean; segurar?: boolean; defs?: Defs | null } = {}) {
   const raiz = new El('html', true); const corpo = new El('body'); raiz.appendChild(corpo);
   const pai = new El('div'); const lista = new El('div'); lista.className = 'conversations-list'; pai.appendChild(lista); corpo.appendChild(pai);
   const limpar = new El('button'); limpar.setAttribute('aria-label', 'Limpar filtros');
@@ -201,22 +202,25 @@ function cena(opts: { limpar?: boolean; segurar?: boolean } = {}) {
     querySelector: (sel: string) => sel === '.conversations-list-wrap .conversations-list' ? (lista.isConnected ? lista : null) : sel === '.conversations-list-wrap button[aria-label="Limpar filtros"]' ? (opts.limpar ? limpar : null) : null,
     addEventListener: (t: string) => docOuvintes.push(['add', t]), removeEventListener: (t: string) => docOuvintes.push(['rem', t]),
   };
+  const avisos: string[] = []; let leituraDeDefs = 0;
   const ctx = vm.createContext({
+    defsCw: opts.defs ?? null, opcoesDe: (k: string) => { const d = (ctx as { defsCw: Defs | null }).defsCw?.[k]; return d?.attribute_values ?? null; }, mostrarAviso: (t: string) => avisos.push(t),
+    carregarDefs: () => { leituraDeDefs++; return Promise.resolve(); },
     document: doc, location: { pathname: '/app/accounts/1/conversations' }, visualWap: () => true, Date, JSON, String, Array, Math, Number, setTimeout,
     loja: () => ({ dispatch: (a: string, p?: unknown) => despachos.push([a, p]), getters: {} }),
     window: { innerWidth: 1366, axios: { post: (url: string, c: unknown) => { posts.push({ url, corpo: c }); return opts.segurar ? new Promise((ok) => { soltar.push(() => ok({ data: { meta: { all_count: 4 } } })); }) : Promise.resolve({ data: { meta: { all_count: 4 } } }); } } },
   });
   vm.runInContext(logicaFiltrosJs(), ctx);
   const rodar = () => vm.runInContext('atualizarFiltrosEtapa()', ctx);
-  return { pai, lista, corpo, despachos, posts, soltar, docOuvintes, limpar, rodar, ctx, barra: () => pai.filhos.find((f) => f.hasAttribute('data-fe-barra')) ?? null };
+  return { pai, lista, corpo, despachos, posts, soltar, docOuvintes, limpar, rodar, ctx, avisos, leituras: () => leituraDeDefs, barra: () => pai.filhos.find((f) => f.hasAttribute('data-fe-barra')) ?? null };
 }
 
-test('FILTROS DOM: a fileira entra antes da lista e NÃO é refeita a cada passada; sai da tela = é montada de novo; 7 botões', async () => {
+test('FILTROS DOM: a fileira entra antes da lista e NÃO é refeita a cada passada; sai da tela = é montada de novo; 8 botões', async () => {
   const c = cena(); c.rodar();
   const b1 = c.barra()!; assert.ok(b1, 'montou');
   assert.equal(c.pai.filhos.indexOf(b1), 0, 'antes da lista');
-  assert.equal(b1.querySelectorAll('button[data-id]').length, 7);
-  assert.deepEqual(b1.querySelectorAll('button[data-id]').map((b) => b.getAttribute('data-id')), ['tudo', 'esp', 'ag', 'resg', 'ret', 'etapa', 'arq']);
+  assert.equal(b1.querySelectorAll('button[data-id]').length, 8);
+  assert.deepEqual(b1.querySelectorAll('button[data-id]').map((b) => b.getAttribute('data-id')), ['tudo', 'esp', 'ag', 'resg', 'ret', 'falta', 'etapa', 'arq']);
   c.rodar(); c.rodar(); assert.equal(c.barra(), b1, 'mesma fileira nas passadas seguintes');
   c.pai.removeChild(b1); c.rodar();
   assert.ok(c.barra() && c.barra() !== b1, 'o Vue a tirou: volta');
@@ -414,4 +418,105 @@ test('FILTROS DOM: «Arquivados» aplica o filtro nativo com status resolvida, N
   c.despachos.length = 0; btn('tudo').dispara('click');
   assert.deepEqual(c.despachos.map((d) => d[0]), ['clearConversationFilters'], '«Tudo» tira o filtro: a lista volta às abertas');
   assert.equal(btn('arq').getAttribute('aria-pressed'), 'false');
+});
+
+// ── «Faltam dados» (14/12/2026): a regra vem de chatwoot-etapa-exige.ts, a mesma do cartão e do servidor ───────────────────────────────────────────────────
+const { EXIGE_POR_ETAPA, MOTIVOS_SEM_LIGACOES } = await import('./chatwoot-etapa-exige.js');
+type Ramo = Array<[string, string[], string?]>;
+type LFaltam = LF & { ramosFaltamDados(tem: (k: string) => boolean, motivos?: string[]): Ramo[] };
+const LFd = L as unknown as LFaltam;
+const MOTIVOS_DA_CONTA = ['Não interagiu', 'Não deu continuidade', 'Clicou por engano', 'Sem interesse', 'Outra cidade', 'Informação para terceiro', 'Currículo', 'Fornecedor/propaganda', 'Caso enviado para a franquia', 'Não perturbar', 'Cancelamento de tratamento', 'Plano de saúde'];
+const TODOS = new Set(Object.values(EXIGE_POR_ETAPA).flat());
+const defsCom = (chaves: Iterable<string>, motivos: string[] = MOTIVOS_DA_CONTA): Defs => { const d: Defs = {}; for (const k of chaves) d[k] = k === 'motivo_nao_agendamento' ? { attribute_values: motivos } : {}; return d; };
+
+test('FALTAM DADOS lógica: um ramo por etapa e campo exigido (etapa E campo vazio); campo que a conta não tem fica de fora', () => {
+  const ramos = LFd.ramosFaltamDados((k) => TODOS.has(k) && k !== 'ligacoes', MOTIVOS_DA_CONTA);
+  const simples = ramos.filter((r) => r.length === 2);
+  const esperados = Object.entries(EXIGE_POR_ETAPA).flatMap(([e, ks]) => ks.filter((k) => k !== 'ligacoes').map((k) => `${e}|${k}`));
+  assert.deepEqual(simples.map((r) => `${r[0]![1][0]}|${r[1]![0]}`).sort(), esperados.sort());
+  for (const r of simples) { assert.equal(r[0]![0], 'etapa'); assert.equal(r[1]![2], 'is_not_present'); assert.deepEqual(r[1]![1], []); }
+  assert.equal(ramos.length, simples.length, 'sem o campo «ligacoes» na conta, Perdido só pede o motivo');
+  const semQualificacao = LFd.ramosFaltamDados((k) => TODOS.has(k) && k !== 'qualificacao' && k !== 'ligacoes', MOTIVOS_DA_CONTA);
+  assert.ok(!semQualificacao.some((r) => r[1]![0] === 'qualificacao'), 'a conta sem «qualificacao» não exige para Esperando humano');
+  assert.deepEqual(LFd.ramosFaltamDados(() => false, MOTIVOS_DA_CONTA), [], 'sem nenhum campo definido não há o que filtrar');
+});
+
+test('FALTAM DADOS lógica: Perdido pede as ligações SÓ nos motivos que não são exceção (um ramo por motivo que sobra: sem número e com número menor que 3)', () => {
+  const ramos = LFd.ramosFaltamDados((k) => TODOS.has(k), MOTIVOS_DA_CONTA);
+  const lig = ramos.filter((r) => r.some((c) => c[0] === 'ligacoes'));
+  const motivosUsados = [...new Set(lig.map((r) => r.find((c) => c[0] === 'motivo_nao_agendamento')![1][0]))].sort();
+  const sobram = MOTIVOS_DA_CONTA.filter((m) => !MOTIVOS_SEM_LIGACOES.includes(m)).sort();
+  assert.deepEqual(motivosUsados, sobram, 'os 7 motivos de exceção nunca aparecem');
+  assert.equal(lig.length, sobram.length * 2);
+  for (const m of sobram) {
+    const dele = lig.filter((r) => r.find((c) => c[0] === 'motivo_nao_agendamento')![1][0] === m);
+    assert.deepEqual(dele.map((r) => r.at(-1)), [['ligacoes', [], 'is_not_present'], ['ligacoes', ['3'], 'is_less_than']]);
+    assert.deepEqual(dele[0]![0], ['etapa', ['Perdido']]);
+  }
+  // sem a lista de motivos (definição sem opções) não dá para excluir exceção: um par de ramos só, sem o motivo
+  const semLista = LFd.ramosFaltamDados((k) => TODOS.has(k), []).filter((r) => r.some((c) => c[0] === 'ligacoes'));
+  assert.equal(semLista.length, 2); assert.ok(semLista.every((r) => r.length === 3 - 1));
+});
+
+test('FALTAM DADOS lógica: vários ramos viram «status E etapa E campo» ligados por OU, o status se repete em cada ramo e o último filtro fecha a cadeia', () => {
+  const ramos = LFd.ramosFaltamDados((k) => TODOS.has(k), MOTIVOS_DA_CONTA);
+  const c = L.consultaDe(ramos[0] as unknown as Array<[string, string[]]>, { ramos: ramos.slice(1) } as unknown as Array<[string, string[]]>).payload;
+  assert.equal(c.filter((x) => x.attribute_key === 'status').length, ramos.length, 'um «aberta» por ramo');
+  assert.equal(c.at(-1)!.query_operator, null);
+  assert.equal(c.filter((x) => x.query_operator === 'OR').length, ramos.length - 1);
+  assert.equal(c[0]!.attribute_key, 'status'); assert.equal(c[1]!.attribute_key, 'etapa'); assert.deepEqual(c[2], { attribute_key: ramos[0]![1]![0], filter_operator: 'is_not_present', values: [], query_operator: 'OR' });
+  for (const x of c) assert.ok(x.query_operator === 'AND' || x.query_operator === 'OR' || x.query_operator === null);
+  // a loja guarda o mesmo filtro (a lista pagina com ele)
+  const t = L.filtrosDaTela(ramos[0] as unknown as Array<[string, string[]]>, { ramos: ramos.slice(1) } as unknown as Array<[string, string[]]>);
+  assert.equal(t.length, c.length); assert.equal(t.at(-1)!.query_operator, null);
+  assert.deepEqual(t.map((x) => x.query_operator), c.map((x) => x.query_operator === null ? null : String(x.query_operator).toLowerCase()));
+  // «ou» como UMA lista (Esperando você) segue igual
+  assert.deepEqual(L.consultaDe([['etapa', ['Esperando humano']]], [['labels', ['esperando-humano']]]).payload.map((x) => x.query_operator), ['AND', 'OR', 'AND', null]);
+});
+
+test('FALTAM DADOS DOM: com as definições lidas o botão conta e o clique filtra pela mesma consulta; o número só aparece quando maior que zero', async () => {
+  const c = cena({ defs: defsCom(TODOS) }); c.rodar();
+  const consultas = c.posts.map((p) => (p.corpo as { payload: Array<Record<string, unknown>> }).payload);
+  const dele = consultas.filter((p) => p.some((x) => x.filter_operator === 'is_not_present'));
+  assert.equal(dele.length, 1, 'uma consulta de contagem para o botão novo');
+  assert.ok(dele[0]!.some((x) => x.attribute_key === 'ligacoes' && x.filter_operator === 'is_less_than'));
+  await new Promise((r) => setImmediate(r));
+  const botao = c.barra()!.querySelectorAll('button[data-id]').find((b) => b.getAttribute('data-id') === 'falta')!;
+  assert.equal(botao.textContent, 'Faltam dados 4', 'a contagem de mentira volta 4');
+  assert.equal((botao as unknown as { title: string }).title, 'Está numa etapa, mas falta preencher algo que ela pede');
+  botao.dispara('click');
+  const busca = c.despachos.find((d) => d[0] === 'fetchFilteredConversations')![1] as { queryData: { payload: Array<Record<string, unknown>> } };
+  assert.deepEqual(JSON.parse(JSON.stringify(busca.queryData.payload)), JSON.parse(JSON.stringify(dele[0])), 'o clique usa a MESMA consulta da contagem');
+  const loja = JSON.parse(JSON.stringify(c.despachos.find((d) => d[0] === 'setConversationFilters')![1])) as Array<{ attribute_key: string; filter_operator: string; values: unknown; attribute_model: string }>;
+  assert.ok(loja.some((x) => x.attribute_key === 'data_consulta' && x.filter_operator === 'is_not_present' && Array.isArray(x.values) && x.values.length === 0 && x.attribute_model === 'additional'));
+  assert.equal(botao.getAttribute('aria-pressed'), 'true');
+});
+
+test('FALTAM DADOS DOM: sem as definições lidas o botão não consulta, pede a leitura (no máximo 1 por minuto) e o clique só avisa; quando elas chegam, conta de novo', async () => {
+  const c = cena(); c.rodar();
+  assert.equal(c.posts.filter((p) => JSON.stringify(p.corpo).includes('is_not_present')).length, 0, 'sem definições: nenhuma consulta do botão novo');
+  assert.equal(c.leituras(), 1, 'pediu a leitura das definições');
+  c.rodar(); c.rodar(); assert.equal(c.leituras(), 1, 'não pede de novo dentro de 1 minuto');
+  const botao = c.barra()!.querySelectorAll('button[data-id]').find((b) => b.getAttribute('data-id') === 'falta')!;
+  botao.dispara('click');
+  assert.equal(c.despachos.length, 0, 'não filtra nada (nem limpa o filtro que já estava)');
+  assert.equal(c.avisos.length, 1); assert.match(c.avisos[0]!, /carregando/i);
+  assert.equal(botao.getAttribute('aria-pressed'), 'false');
+  // as definições chegaram: a próxima passada conta e o clique funciona
+  await new Promise((r) => setImmediate(r)); // a rodada anterior termina
+  (c.ctx as unknown as { defsCw: Defs }).defsCw = defsCom(TODOS);
+  vm.runInContext('feContaEm = 0', c.ctx); c.rodar();
+  assert.equal(c.posts.filter((p) => JSON.stringify(p.corpo).includes('is_not_present')).length, 1);
+  botao.dispara('click'); assert.ok(c.despachos.some((d) => d[0] === 'fetchFilteredConversations'));
+  await Promise.resolve();
+});
+
+test('FALTAM DADOS DOM: campo de MOEDA (valor_fechado) fica fora do pedido ao Chatwoot (ele responde 500), e o resto do filtro segue; a regra de entrada não muda', () => {
+  const d = defsCom(TODOS); d.valor_fechado = { attribute_display_type: 'currency' };
+  const c = cena({ defs: d }); c.rodar();
+  const dele = c.posts.map((p) => (p.corpo as { payload: Array<Record<string, unknown>> }).payload).filter((p) => p.some((x) => x.filter_operator === 'is_not_present'));
+  assert.equal(dele.length, 1);
+  assert.ok(!dele[0]!.some((x) => x.attribute_key === 'valor_fechado'), 'sem ramo de moeda');
+  assert.ok(dele[0]!.some((x) => x.attribute_key === 'programa' && x.filter_operator === 'is_not_present'), 'o outro campo de Fechou segue');
+  assert.ok(dele[0]!.some((x) => x.attribute_key === 'data_consulta'));
 });

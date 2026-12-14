@@ -89,6 +89,10 @@ ${P} .conversation-details-wrap{background:#e3eefb!important}
 ${P} [data-wap-cab]{background:var(--wa-cinza)!important;min-height:60px;border-bottom:1px solid var(--wa-linha)!important;border-left:1px solid var(--wa-borda)!important}
 ${P} [data-wap-cab] span.text-sm.font-medium.truncate{font-size:16px!important;font-weight:500!important;color:var(--wa-txt)!important}
 ${P} [data-wap-cab] .conversation--header--actions,${P} [data-wap-cab] .conversation--header--actions *{font-size:13px!important;color:var(--wa-sub)!important}
+/* pílula da consulta perdida («Faltou», «Desmarcou», «Remarcou»; aprovada em 14/12): a regra de cima pinta TODO filho da linha de cinza com !important; estas têm um seletor a mais (o atributo da pílula e o do tom) e vencem. O tamanho do texto é o da pílula (12 px) */
+${P} [data-wap-cab] .conversation--header--actions [data-dd-wa-sit-pilula][data-tom]{font-size:12px!important}
+${P} [data-wap-cab] .conversation--header--actions [data-dd-wa-sit-pilula][data-tom="vermelho"]{color:#b42318!important}
+${P} [data-wap-cab] .conversation--header--actions [data-dd-wa-sit-pilula][data-tom="ambar"]{color:#9a5b00!important}
 ${P} [data-wap-cab] [class*="group/avatar"] > span{width:40px!important;height:40px!important;border-radius:50%!important}
 ${P} [data-wap-cab] button{background:transparent!important;border-color:transparent!important;box-shadow:none!important;color:var(--wa-ic)!important;border-radius:20px!important}
 ${P} [data-wap-cab] button:hover{background:rgba(11,20,26,.08)!important}
