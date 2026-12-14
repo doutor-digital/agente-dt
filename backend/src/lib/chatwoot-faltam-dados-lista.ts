@@ -152,7 +152,33 @@ export interface LeituraDaLista {
   linkDe: (conversa: number) => string | null;
 }
 
+/** O teto de conversas da lista: conta SÓ as da caixa/unidade certa (as de outras caixas da mesma conta não gastam o teto). */
+export const TETO_DE_CONVERSAS = 200;
+/** Páginas de 25 que se pede no máximo (rede de segurança: uma conta cheia de outras caixas não faz o laço rodar sem fim). */
+export const PAGINAS_NO_MAXIMO = 40;
+
+/**
+ * Lê as páginas do CRM até acabar ou até `TETO_DE_CONVERSAS` conversas DA UNIDADE: `aceita(bruta)` devolve a conversa da unidade (ou null para as de outra caixa, do histórico…).
+ * Página com menos de 25 é a última. Devolve também se bateu no teto.
+ */
+export async function lerPaginasDaUnidade(buscar: (pagina: number) => Promise<unknown[]>, aceita: (bruta: any) => ConversaDaLista | null): Promise<{ conversas: ConversaDaLista[]; noTeto: boolean }> {
+  const conversas: ConversaDaLista[] = [];
+  for (let pagina = 1; pagina <= PAGINAS_NO_MAXIMO; pagina++) {
+    const lote = await buscar(pagina);
+    for (const bruta of lote) {
+      const c = aceita(bruta);
+      if (!c) continue;
+      conversas.push(c);
+      if (conversas.length >= TETO_DE_CONVERSAS) return { conversas, noTeto: true };
+    }
+    if (lote.length < 25) break;
+  }
+  return { conversas, noTeto: false };
+}
+
 export interface PortasDaLista {
+  /** a marca do dia já existe (a lista deste dia já foi mandada, ou anotada em seco)? Perguntado ANTES de ler o CRM: depois de enviar, nada mais é lido naquele dia */
+  jaFeita(chave: string, modo: 'seco' | 'ligado'): Promise<boolean>;
   /** as conversas abertas das etapas que exigem algo + as definições da conta; null = não deu para ler (nada é mandado) */
   ler(): Promise<LeituraDaLista | null>;
   /** o grupo de WhatsApp da clínica; null = não configurado */
@@ -173,6 +199,7 @@ export async function cicloDaLista(slug: string, estado: 'seco' | 'ligado', part
   if (!h.vale) return 'fora-da-janela';
   const chave = `${slug}|${h.dia}`;
   try {
+    if (await p.jaFeita(chave, estado)) return 'ja-feita'; // a marca do dia vem ANTES da leitura do CRM
     const leitura = await p.ler();
     if (!leitura) return 'sem-leitura';
     const itens = itensDaLista(leitura.conversas, leitura);

@@ -13,12 +13,10 @@ import { chamar, contaChatwootDoAmbiente, contextoDaCaixa, contextoDoAmbiente } 
 import { caixasDaAutomacao } from './chatwoot-unidades.js';
 import { etapasDaConta } from './chatwoot-etapas.js';
 import { grupoDaDemora } from './crm-demora/gerente.js';
-import { cicloDaLista, consultaDasEtapas, etapasParaPedir, ID_LISTA_FALTAM_DADOS, REGRA_DA_LISTA, type ConversaDaLista, type PortasDaLista } from './chatwoot-faltam-dados-lista.js';
+import { cicloDaLista, consultaDasEtapas, etapasParaPedir, ID_LISTA_FALTAM_DADOS, lerPaginasDaUnidade, REGRA_DA_LISTA, TETO_DE_CONVERSAS, type PortasDaLista } from './chatwoot-faltam-dados-lista.js';
 
 const CICLO_MS = Number(process.env.CHATWOOT_LISTA_FALTAM_DADOS_CICLO_MS) || 10 * 60_000;
 const PRIMEIRO_CICLO_MS = 150_000;
-/** 25 conversas por página; 8 páginas = 200 conversas abertas nas etapas que exigem algo (uma clínica não chega perto; se chegar, a lista fica com as primeiras e o log avisa). */
-const MAX_PAGINAS = 8;
 
 export function portasReaisDaLista(slug: string): PortasDaLista | null {
   const caixas = Object.entries(caixasDaAutomacao(ID_LISTA_FALTAM_DADOS)).filter(([, s]) => s === slug).map(([c]) => Number(c));
@@ -34,20 +32,23 @@ export function portasReaisDaLista(slug: string): PortasDaLista | null {
       if (!chaves.size) return null; // sem as definições a lista não sabe o que a conta exige
       const mapa = etapasDaConta(conta);
       const corpo = consultaDasEtapas(etapasParaPedir(mapa));
-      const conversas: ConversaDaLista[] = [];
-      for (let pagina = 1; pagina <= MAX_PAGINAS; pagina++) {
-        const r = (await chamar(ctx, 'POST', 'conversations/filter', { query: { page: String(pagina) }, corpo, baixa: true, origem: 'lista-faltam-dados' })) as { payload?: any[] } | null;
-        const lote = Array.isArray(r?.payload) ? r!.payload! : [];
-        for (const c of lote) {
+      const { conversas, noTeto } = await lerPaginasDaUnidade(
+        async (pagina) => {
+          const r = (await chamar(ctx, 'POST', 'conversations/filter', { query: { page: String(pagina) }, corpo, baixa: true, origem: 'lista-faltam-dados' })) as { payload?: unknown[] } | null;
+          return Array.isArray(r?.payload) ? r!.payload! : [];
+        },
+        (c) => {
           const id = Number(c?.id);
-          if (!Number.isInteger(id) || id <= 0 || !caixas.includes(Number(c?.inbox_id))) continue;
-          if (Array.isArray(c?.labels) && c.labels.some((l: unknown) => String(l) === 'historico')) continue;
-          conversas.push({ id, nome: String(c?.meta?.sender?.name ?? ''), etapa: String(c?.custom_attributes?.etapa ?? ''), atributos: c?.custom_attributes && typeof c.custom_attributes === 'object' ? c.custom_attributes : {} });
-        }
-        if (lote.length < 25) break;
-        if (pagina === MAX_PAGINAS) logger.warn({ unit: slug }, 'lista-faltam-dados: mais de 200 conversas; a lista usa as 200 primeiras');
-      }
+          if (!Number.isInteger(id) || id <= 0 || !caixas.includes(Number(c?.inbox_id))) return null; // de outra caixa: não conta para o teto
+          if (Array.isArray(c?.labels) && c.labels.some((l: unknown) => String(l) === 'historico')) return null;
+          return { id, nome: String(c?.meta?.sender?.name ?? ''), etapa: String(c?.custom_attributes?.etapa ?? ''), atributos: c?.custom_attributes && typeof c.custom_attributes === 'object' ? c.custom_attributes : {} };
+        },
+      );
+      if (noTeto) logger.warn({ unit: slug }, `lista-faltam-dados: ${TETO_DE_CONVERSAS} conversas da unidade; a lista usa as primeiras`);
       return { conversas, mapa, tem: (k) => chaves.has(k), linkDe: (id) => `${ctx.conta!.url}/app/accounts/${conta}/conversations/${id}` };
+    },
+    async jaFeita(chave, modo) {
+      return !!(await prisma.chatwootReguaDisparo.findFirst({ where: { caixa: caixas[0]!, conversationId: 0, regra: regra(modo), chave }, select: { id: true } }));
     },
     grupo: () => grupoDaDemora(slug),
     async reivindicar(chave, modo, resumo) {

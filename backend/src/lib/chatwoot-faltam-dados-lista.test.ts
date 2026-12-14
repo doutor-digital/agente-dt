@@ -145,6 +145,7 @@ function portas(o: { leitura?: 'nada' | 'normal' | 'falha'; grupo?: string | nul
       if (o.leitura === 'falha') return null;
       return { conversas: o.leitura === 'nada' ? [conv(1, 'Ana', 'Compareceu')] : [conv(1, 'Ana Souza', 'Agendado')], mapa: ETAPAS_DO_MOLDE, tem, linkDe: (id) => `https://crm.exemplo.com.br/c/${id}` };
     },
+    async jaFeita(chave, modo) { registro.push('jaFeita'); return marcas.has(`${modo}|${chave}`); },
     grupo: () => (o.grupo === undefined ? '120363000000000000@g.us' : o.grupo),
     async reivindicar(chave, modo) { registro.push(`reivindicar:${modo}`); const k = `${modo}|${chave}`; if (marcas.has(k)) return false; marcas.add(k); return true; },
     async desfazer(chave, modo) { registro.push('desfazer'); marcas.delete(`${modo}|${chave}`); },
@@ -158,15 +159,15 @@ test('CICLO: fora da janela não lê nada; sem leitura, sem ninguém para listar
   assert.equal(await L.cicloDaLista('clinica-exemplo', 'ligado', { ...SEGUNDA_9H, hora: 7 }, a.p), 'fora-da-janela'); assert.deepEqual(a.registro, [], 'nenhuma leitura de rede fora da janela');
   assert.equal(await L.cicloDaLista('clinica-exemplo', 'ligado', SEGUNDA_9H, portas({ leitura: 'falha' }).p), 'sem-leitura');
   const n = portas({ leitura: 'nada' });
-  assert.equal(await L.cicloDaLista('clinica-exemplo', 'ligado', SEGUNDA_9H, n.p), 'nada-a-listar'); assert.deepEqual(n.registro, ['ler'], 'sem ninguém não marca nem manda');
+  assert.equal(await L.cicloDaLista('clinica-exemplo', 'ligado', SEGUNDA_9H, n.p), 'nada-a-listar'); assert.deepEqual(n.registro, ['jaFeita', 'ler'], 'sem ninguém não marca nem manda');
   const g = portas({ grupo: null });
-  assert.equal(await L.cicloDaLista('clinica-exemplo', 'ligado', SEGUNDA_9H, g.p), 'sem-grupo'); assert.deepEqual(g.registro, ['ler'], 'sem grupo não marca (quando configurarem, sai no mesmo dia)');
+  assert.equal(await L.cicloDaLista('clinica-exemplo', 'ligado', SEGUNDA_9H, g.p), 'sem-grupo'); assert.deepEqual(g.registro, ['jaFeita', 'ler'], 'sem grupo não marca (quando configurarem, sai no mesmo dia)');
 });
 
 test('CICLO: SECO nunca envia (nem com grupo e canal): anota a marca «seco» e o log leva só a contagem', async () => {
   const c = portas(); const avisos: Array<[string, Record<string, unknown>]> = [];
   assert.equal(await L.cicloDaLista('clinica-exemplo', 'seco', SEGUNDA_9H, c.p, (m, d) => avisos.push([m, d])), 'seco');
-  assert.deepEqual(c.registro, ['ler', 'reivindicar:seco']); assert.deepEqual(c.enviados, []);
+  assert.deepEqual(c.registro, ['jaFeita', 'ler', 'reivindicar:seco']); assert.deepEqual(c.enviados, []);
   assert.deepEqual(avisos.map((a) => a[1]), [{ unit: 'clinica-exemplo', pacientes: 1, temGrupo: true, caracteres: avisos[0]![1].caracteres }]);
   assert.ok(!JSON.stringify(avisos).includes('Ana'), 'nome de paciente não vai para o log');
   assert.equal(await L.cicloDaLista('clinica-exemplo', 'seco', SEGUNDA_9H, c.p), 'ja-feita', 'uma vez por dia também no seco');
@@ -204,4 +205,39 @@ test('WORKER: sem caixa com a chave a volta não faz nada (nem banco, nem rede);
   await W.varrerAsListas(new Date('2026-12-14T12:00:00Z'));
   assert.equal(W.portasReaisDaLista('unidade-que-nao-existe'), null);
   W.stopListaFaltamDadosWorker();
+});
+
+test('CICLO: a marca do dia é conferida ANTES de ler o CRM: depois de enviar (ou anotar em seco) nada mais é lido naquele dia', async () => {
+  const c = portas();
+  assert.equal(await L.cicloDaLista('clinica-exemplo', 'ligado', SEGUNDA_9H, c.p), 'enviada');
+  const lidas = () => c.registro.filter((x) => x === 'ler').length;
+  assert.equal(lidas(), 1);
+  for (const min of [10, 20, 30]) assert.equal(await L.cicloDaLista('clinica-exemplo', 'ligado', { ...SEGUNDA_9H, min }, c.p), 'ja-feita');
+  assert.equal(lidas(), 1, 'os ciclos seguintes do mesmo dia não leem o CRM');
+  const s = portas();
+  assert.equal(await L.cicloDaLista('clinica-exemplo', 'seco', SEGUNDA_9H, s.p), 'seco');
+  assert.equal(await L.cicloDaLista('clinica-exemplo', 'seco', { ...SEGUNDA_9H, min: 10 }, s.p), 'ja-feita'); assert.equal(s.registro.filter((x) => x === 'ler').length, 1, 'também no seco');
+  // envio que não saiu desfaz a marca: no ciclo seguinte lê e tenta de novo
+  const n = portas({ envio: 'nao_saiu' });
+  await L.cicloDaLista('clinica-exemplo', 'ligado', SEGUNDA_9H, n.p); await L.cicloDaLista('clinica-exemplo', 'ligado', { ...SEGUNDA_9H, min: 10 }, n.p);
+  assert.equal(n.registro.filter((x) => x === 'ler').length, 2);
+});
+
+test('TETO: as 200 conversas contadas são só as da unidade (as de outra caixa da mesma conta não gastam o teto); página com menos de 25 é a última; há um limite de páginas', async () => {
+  const bruta = (id: number, inbox: number) => ({ id, inbox_id: inbox });
+  const aceita = (b: any) => (b.inbox_id === 7 ? conv(b.id, 'Ana', 'Agendado') : null);
+  // 3 páginas cheias: 20 da unidade + 5 de outra caixa em cada; termina na página curta
+  const paginas = [0, 1, 2].map((p) => Array.from({ length: 25 }, (_, i) => bruta(p * 100 + i, i < 20 ? 7 : 9))).concat([[bruta(900, 7)]]);
+  let pedidas = 0;
+  const r = await L.lerPaginasDaUnidade(async (n) => { pedidas++; return paginas[n - 1] ?? []; }, aceita);
+  assert.equal(r.conversas.length, 61); assert.equal(r.noTeto, false); assert.equal(pedidas, 4);
+  // a unidade tem mais que o teto: para em 200 e avisa; as de outra caixa NÃO entram na conta
+  const muitas = (n: number) => Array.from({ length: 25 }, (_, i) => bruta(n * 100 + i, i < 24 ? 7 : 9));
+  const t = await L.lerPaginasDaUnidade(async (n) => muitas(n), aceita);
+  assert.equal(t.conversas.length, L.TETO_DE_CONVERSAS); assert.equal(t.noTeto, true);
+  assert.ok(t.conversas.every((c) => c.id % 100 !== 24), 'nenhuma de outra caixa');
+  // conta cheia de OUTRAS caixas: o laço pára no limite de páginas
+  let n3 = 0; const so = await L.lerPaginasDaUnidade(async () => { n3++; return Array.from({ length: 25 }, (_, i) => bruta(i, 9)); }, aceita);
+  assert.equal(so.conversas.length, 0); assert.equal(n3, L.PAGINAS_NO_MAXIMO);
+  // antes (teto de 8 páginas = 200 conversas BRUTAS) a unidade acima ficaria com ~190; agora são 200 da unidade
 });
