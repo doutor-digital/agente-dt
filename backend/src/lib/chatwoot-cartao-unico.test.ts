@@ -8,7 +8,7 @@ import { automacaoPorId, verificarCatalogo } from './automacoes.js';
 import { aplicarConfigs, SEMENTE_PARAUAPEBAS } from './chatwoot-unidades.js';
 import { criarContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import {
-  ATRIBUTO_CARIMBO, ATRIBUTO_COPIOU, ATRIBUTO_DE, camposDeCopia, lerCopiados, origensDaCopia, atributosDepois, bloqueioDoCartaoUnico, portasDoChatwoot, varrerCartaoUnico, ETAPAS_DE_PARTIDA, camposDoCartao, carimbo, CAMPOS_DO_CARTAO, cicloCartaoUnico, MAX_GRAVACOES_POR_CICLO, planoDaPessoa,
+  ATRIBUTO_CARIMBO, ATRIBUTO_COPIOU, ATRIBUTO_DE, camposDeCopia, datasDaCopia, lerCopiados, origensDaCopia, atributosDepois, bloqueioDoCartaoUnico, portasDoChatwoot, varrerCartaoUnico, camposDoCartao, carimbo, CAMPOS_DO_CARTAO, cicloCartaoUnico, MAX_GRAVACOES_POR_CICLO, planoDaPessoa,
   type ConversaCrua, type Membro, type PortasCartaoUnico,
 } from './chatwoot-cartao-unico.js';
 
@@ -191,13 +191,38 @@ test('duas conversas na MESMA caixa não são o caso (uma caixa só = nada a faz
 
 // ── senior 14/12: travas em código, conversa resolvida, releitura por conversa, ordem, conversa nova, contagem depois de gravar ──
 
-test('conversa NOVA com «Agendado» (ou data de consulta) JUNTA ao cartão e ganha; só a etapa de partida «Novo lead» não conta', () => {
-  assert.deepEqual(ETAPAS_DE_PARTIDA, ['novo lead']);
-  const velho = { etapa: 'Em qualificação', qualificacao: 'Quente' };
-  const p = planoDaPessoa([m(1, 3, 100, { ...velho, [ATRIBUTO_CARIMBO]: carimbo(velho) }), m(2, 10, 300, { etapa: 'Agendado', data_consulta: '2026-12-20' })])!;
-  assert.deepEqual(p.cartao, { etapa: 'Agendado', data_consulta: '2026-12-20', qualificacao: 'Quente' }, 'junta: o Agendado novo ganha e a qualificação velha fica');
-  const p2 = planoDaPessoa([m(1, 3, 100, { ...velho, [ATRIBUTO_CARIMBO]: carimbo(velho) }), m(2, 10, 300, { etapa: 'Novo lead' })])!;
-  assert.deepEqual(p2.cartao, velho, 'a etapa de partida não derruba o cartão');
+test('conversa REABERTA ou nova (sem carimbo) só PREENCHE: o «Agendado 16/12» vivo NÃO vira o «Perdido 03/11» da reaberta, e o desencontro vai no log como CONFLITO', () => {
+  const vivo = { etapa: 'Agendado', data_consulta: '2026-12-16', hora_consulta: '09:00', situacao_consulta: 'Agendado' };
+  const p = planoDaPessoa([m(10, 3, 100, { ...vivo, [ATRIBUTO_CARIMBO]: carimbo(vivo) }), m(2, 10, 300, { etapa: 'Perdido', motivo_nao_agendamento: 'Sem interesse', data_consulta: '2026-11-03' })])!;
+  assert.deepEqual(p.cartao, vivo, 'o cartão vivo ganha, inteiro: nenhum campo da reaberta (nem a data velha) entra no bloco');
+  assert.deepEqual(p.conflitos.sort(), ['data_consulta', 'etapa']);
+  assert.deepEqual(p.gravar, [{ id: 2, motivo: 'cartao' }]);
+  // só PREENCHE o que falta (bloco inteiro que o cartão vivo não tem)
+  const p2 = planoDaPessoa([m(10, 3, 100, { etapa: 'Agendado', [ATRIBUTO_CARIMBO]: carimbo({ etapa: 'Agendado' }) }), m(2, 10, 300, { qualificacao: 'Quente' })])!;
+  assert.deepEqual(p2.cartao, { etapa: 'Agendado', qualificacao: 'Quente' });
+  assert.deepEqual(p2.conflitos, []);
+  // a etapa de partida da conversa nova também não derruba nada
+  const p3 = planoDaPessoa([m(1, 3, 100, { ...vivo, [ATRIBUTO_CARIMBO]: carimbo(vivo) }), m(2, 10, 300, { etapa: 'Novo lead' })])!;
+  assert.deepEqual(p3.cartao, vivo);
+});
+
+test('BLOCOS: data+hora+situação+categoria andam juntas da MESMA conversa — nunca «16/12 às 15:00, Atendido» (data de uma, hora e situação de outra)', () => {
+  const nova = { data_consulta: '2026-12-16', hora_consulta: '09:00', situacao_consulta: 'Agendado', categoria_consulta: 'Consulta' };
+  const velha = { data_consulta: '2026-11-10', hora_consulta: '15:00', situacao_consulta: 'Atendido', categoria_consulta: 'Sessão' };
+  const p = planoDaPessoa([m(1, 3, 300, nova), m(2, 10, 200, velha)])!;
+  assert.deepEqual(p.cartao, nova, 'o bloco da conversa que ganha, inteiro');
+  // a vencedora só tem a data: a hora e a situação da outra NÃO entram
+  const p2 = planoDaPessoa([m(1, 3, 300, { data_consulta: '2026-12-16' }), m(2, 10, 200, velha)])!;
+  assert.deepEqual(p2.cartao, { data_consulta: '2026-12-16' });
+  assert.equal(p2.origens.data_consulta, 1);
+  // próxima sessão + hora; etapa + motivo
+  const p3 = planoDaPessoa([m(1, 3, 300, { proxima_sessao: '2026-12-20' }), m(2, 10, 200, { proxima_sessao: '2026-12-01', hora_sessao: '10:00' })])!;
+  assert.deepEqual(p3.cartao, { proxima_sessao: '2026-12-20' });
+  const p4 = planoDaPessoa([m(1, 3, 300, { etapa: 'Agendado' }), m(2, 10, 200, { etapa: 'Perdido', motivo_nao_agendamento: 'Sem interesse' })])!;
+  assert.deepEqual(p4.cartao, { etapa: 'Agendado' }, 'o motivo de perda da outra não gruda na etapa Agendado');
+  // campos de blocos DIFERENTES e fora de bloco vêm de quem os tem
+  const p5 = planoDaPessoa([m(1, 3, 300, { etapa: 'Agendado' }), m(2, 10, 200, { data_consulta: '2026-12-16', hora_consulta: '09:00', qualificacao: 'Quente' })])!;
+  assert.deepEqual(p5.cartao, { etapa: 'Agendado', data_consulta: '2026-12-16', hora_consulta: '09:00', qualificacao: 'Quente' });
 });
 
 function chatDoLote(convs: ConversaCrua[], aoGravar?: (id: number) => void) {
@@ -363,4 +388,32 @@ test('de: a marca diz de QUAL conversa veio cada campo copiado (só em quem rece
 test('de: na união cada campo leva a conversa que o tinha (a 2 mudou e tem a data; a 1 tem a etapa)', () => {
   const p = planoDaPessoa([m(1, 2, 100, { etapa: 'Agendado' }), m(2, 10, 200, { data_consulta: '2026-12-20' })])!;
   assert.deepEqual(p.origens, { data_consulta: 2, etapa: 1 });
+});
+
+// ── senior 14/12 (CAPI): a PRIMEIRA junção é estado antigo (sem data); as seguintes levam a data; Agendado ≡ Confirmado ───────────────────────
+
+test('em: na PRIMEIRA junção da pessoa o que se copia é estado ANTIGO (sem data); nas junções seguintes o campo leva a data da mudança na origem', async () => {
+  const convs = [conv(1, 7, 2, 300, { etapa: 'Agendado', fechou_tratamento: 'sim' }), conv(2, 7, 10, 200)];
+  const { p } = chatDoLote(convs);
+  await cicloCartaoUnico(p, [2, 10], 'ligado');
+  assert.deepEqual(lerCopiados(convs[1]!.attrs), { etapa: 'Agendado', fechou_tratamento: 'sim' });
+  assert.deepEqual(datasDaCopia(convs[1]!.attrs), {}, 'primeira junção: nenhum campo leva data (nunca gera evento)');
+  assert.deepEqual(origensDaCopia(convs[1]!.attrs), { etapa: 1, fechou_tratamento: 1 });
+  // agora a conversa de origem muda (já é um grupo JUNTO): a cópia leva a data
+  const antes = Date.now();
+  convs[0]!.attrs = { ...convs[0]!.attrs, etapa: 'Compareceu' };
+  await cicloCartaoUnico(p, [2, 10], 'ligado');
+  const datas = datasDaCopia(convs[1]!.attrs);
+  assert.deepEqual(Object.keys(datas), ['etapa'], 'só o campo que mudou leva data; o antigo segue sem data');
+  assert.ok(Date.parse(datas.etapa!) >= antes - 1000 && Date.parse(datas.etapa!) <= Date.now() + 1000);
+  assert.deepEqual(origensDaCopia(convs[1]!.attrs), { etapa: 1, fechou_tratamento: 1 });
+});
+
+test('Agendado e Confirmado são a MESMA consulta: o campo segue como cópia; outra etapa deixa de ser cópia', () => {
+  const marca = { [ATRIBUTO_COPIOU]: JSON.stringify({ etapa: 'Agendado' }) };
+  assert.deepEqual(camposDeCopia({ etapa: 'Agendado', ...marca }), ['etapa']);
+  assert.deepEqual(camposDeCopia({ etapa: 'Confirmado', ...marca }), ['etapa']);
+  assert.deepEqual(camposDeCopia({ etapa: 'confirmado ', ...marca }), ['etapa']);
+  assert.deepEqual(camposDeCopia({ etapa: 'Compareceu', ...marca }), []);
+  assert.deepEqual(camposDeCopia({ etapa: 'Perdido', ...marca }), []);
 });
