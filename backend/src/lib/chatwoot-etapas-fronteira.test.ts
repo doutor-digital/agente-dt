@@ -114,7 +114,9 @@ test('porta (Sofia): lê o PAPEL, grava o NOME da conta, e não regrava a etapa 
   assert.equal(lida!.attrs.etapa_tratamento, 'Em tratamento');
   // grava só um campo comum: a etapa que a conversa tem NÃO muda de nome nem some
   await porta.gravarAtributos(5, { qualificacao: 'Quente' });
-  assert.deepEqual(gravado.at(-1)!.corpo.custom_attributes, { etapa: 'EM QUALIFICAÇÃO', queixa: 'x', etapa_tratamento: 'EM TRATAMENTO', qualificacao: 'Quente' });
+  // (toda gravação do código que leva `etapa` leva também a marca `etapa_origem`, 14/12: a guarda de etapa a usa; o resto do corpo é o de sempre)
+  assert.match(gravado.at(-1)!.corpo.custom_attributes.etapa_origem, /^sistema:codigo:\d+$/);
+  assert.deepEqual({ ...gravado.at(-1)!.corpo.custom_attributes, etapa_origem: undefined }, { etapa: 'EM QUALIFICAÇÃO', queixa: 'x', etapa_tratamento: 'EM TRATAMENTO', qualificacao: 'Quente', etapa_origem: undefined });
   // grava a etapa por papel: sai o nome da conta
   await porta.gravarAtributos(5, { etapa: 'Perdido', motivo_nao_agendamento: 'Achou caro' });
   assert.equal(gravado.at(-1)!.corpo.custom_attributes.etapa, 'PERDIDO');
@@ -143,7 +145,7 @@ test('porta SEM mapa (Parauapebas): nada traduzido, a gravação é a de sempre'
   assert.equal(etapasDoContexto(ctx), etapasDaConta(1));
   assert.equal((await porta.conversa(5))!.attrs.etapa, 'Sofia qualifica');
   await porta.gravarAtributos(5, { etapa: 'Frio', qualificacao: 'Quente' });
-  assert.deepEqual(gravado.at(-1)!.corpo.custom_attributes, { etapa: 'Frio', queixa: 'x', qualificacao: 'Quente' });
+  assert.deepEqual({ ...gravado.at(-1)!.corpo.custom_attributes, etapa_origem: undefined }, { etapa: 'Frio', queixa: 'x', qualificacao: 'Quente', etapa_origem: undefined }, 'o corpo é o de sempre (a marca `etapa_origem` é a única a mais)');
   // sem mapa a lista do atributo passa como o Chatwoot a entrega (aqui a de mentira tem nomes quaisquer: nenhum é traduzido)
   assert.deepEqual(await porta.valoresDoAtributo('etapa'), ['Leads de entrada', 'EM QUALIFICAÇÃO', 'AGENDADO', 'PERDIDO']);
 });
