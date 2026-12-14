@@ -53,6 +53,8 @@ export const FONTES = [
   'franquia_pelo_telefone',
   // Atende: as notas PRIVADAS que a equipe escreveu na conversa (só as de gente; chatwoot-notas-da-equipe.ts): quantas entraram e quantas havia na janela
   'notas_da_equipe',
+  // Atende, chave `chatwoot-ja-respondido`: quantos dos 3 temas («tempo de dor», «cidade», «impacto na rotina») o paciente já respondeu na conversa; nunca o texto dele
+  'ja_respondido',
 ] as const;
 export type NomeDaFonte = (typeof FONTES)[number];
 

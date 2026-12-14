@@ -54,6 +54,7 @@ import { dataPorExtenso } from './feriados.js';
 import { conferirSofiaParou, DESFECHOS_QUE_PARAM, estadoDoAlerta, minutosDoAlerta, retomarDoRegistro, type EventoDoRegistro } from './chatwoot-sofia-parou.js';
 import type { CartaoNoKommo } from './chatwoot-cartao-kommo.js';
 import { portaDoChatwoot, type ConversaLida, type PortaDoChatwoot } from './chatwoot-porta.js';
+import { estadoDoJaRespondido, ID_JA_RESPONDIDO, jaRespondidoDaConversa, TOTAL_DE_TEMAS } from './chatwoot-ja-respondido.js';
 import { contextoDoPaciente, ID_CONTEXTO, portaDoContextoNoChatwoot, TAMANHO_DA_PAGINA } from './chatwoot-contexto-paciente.js';
 import { ColetorDoContexto, gravarSemEsperar, registrarLeituraDoChatwoot, registroDoContextoLigado, type EntradaDoColetor } from './registro-do-contexto.js';
 import { argumentosDoEnxerga, enxergarOPacienteNoChatwoot, FONTES_DO_ENXERGA, type ResultadoDoEnxerga } from './chatwoot-enxerga-paciente.js';
@@ -360,7 +361,7 @@ export interface PortasDaIa {
    * (`kommoNaoAtendeCaixa`) pede assim, porque lá o cartão não segura ninguém. Ausente: vale o da unidade (`kommoCortado`).
    */
   tratamentoNaFranquia?(unit: Unit, telefone: string, estrito?: boolean): Promise<string | null>;
-  sofia(unit: Unit, falas: Fala[], pedido: { conversa: number; modo: ModoDaSofia; lida: ConversaLida; continuacao?: string; contexto?: string | null; ultimaSaida?: UltimaSaida | null; /** registro do contexto (só com a chave ligada) */ coletor?: ColetorDoContexto; /** chave `chatwoot-enxerga-paciente` (só ligada): as falas como o MODELO as lê (histórico fundo, com a marca de quem falou); as travas seguem lendo `falas` */ falasDoModelo?: Fala[] }): Promise<ResultadoDaSofia | null>;
+  sofia(unit: Unit, falas: Fala[], pedido: { conversa: number; modo: ModoDaSofia; lida: ConversaLida; continuacao?: string; contexto?: string | null; /** chave `chatwoot-ja-respondido` (só ligada): o bloco `<ja_respondido>` do preâmbulo */ jaRespondido?: string | null; ultimaSaida?: UltimaSaida | null; /** registro do contexto (só com a chave ligada) */ coletor?: ColetorDoContexto; /** chave `chatwoot-enxerga-paciente` (só ligada): as falas como o MODELO as lê (histórico fundo, com a marca de quem falou); as travas seguem lendo `falas` */ falasDoModelo?: Fala[] }): Promise<ResultadoDaSofia | null>;
   /**
    * O bloco «o que o sistema já sabe deste paciente» (cadastro antigo + outras conversas do MESMO contato/telefone), ou null. Só LÊ; nunca lança. Com a chave
    * `chatwoot-contexto-paciente` desligada devolve null sem chamar nada; em «só no papel» calcula e registra os números mas devolve null. Opcional: os testes
@@ -383,6 +384,11 @@ export interface PortasDaIa {
    * bloco (teto de 8 s dentro do próprio cálculo). Ausente: vale `ligado` (as portas de teste que só trazem `contextoDoPaciente`).
    */
   estadoDoContexto?(a: { slug: string; caixa: number }): 'desligado' | 'seco' | 'ligado';
+  /**
+   * Chave `chatwoot-ja-respondido` PARA ESTA CAIXA (síncrono, não lê nada): `ligado` = o bloco `<ja_respondido>` entra no preâmbulo; `seco` = calcula e só anota no registro do contexto;
+   * `desligado` = nada. Ausente: `desligado` (os testes que não tratam disso).
+   */
+  estadoDoJaRespondido?(a: { slug: string; caixa: number }): 'desligado' | 'seco' | 'ligado';
   agendar(fn: () => void, ms: number): unknown;
   cancelar(t: unknown): void;
   hoje(): string;
@@ -564,6 +570,7 @@ export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string 
       // caixa com lista de automações que não tem o contexto: desligado (nem lê o Chatwoot)
       return automacaoNaCaixa(a.caixa, ID_CONTEXTO) ? estadoDaAutomacao(a.slug, ID_CONTEXTO, process.env.CHATWOOT_CONTEXTO_PACIENTE_SLUGS) : 'desligado';
     },
+    estadoDoJaRespondido: (a) => estadoDoJaRespondido(a.slug, a.caixa),
     coletorDoContexto: (e) => (registroDoContextoLigado(e.slug, e.chatwoot?.caixa ?? null) ? new ColetorDoContexto(e) : null),
     enxergarPaciente: (a) => enxergarOPacienteNoChatwoot(ctx, argumentosDoEnxerga(a), juntarFalas),
     async contextoDoPaciente(a) {
@@ -1244,8 +1251,28 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
     // só números no log: o texto da nota nunca vai para o log
     logger.info({ conversa: m.conversa, unit: m.slug, notas: notas.entraram, elegiveis: notas.elegiveis }, `${ID_IA}: notas da equipe entregues à Sofia`);
   }
+  // O QUE ELE JÁ RESPONDEU (chave `chatwoot-ja-respondido`, por unidade e por caixa): a camada 1 da regra `pergunta-ja-respondida`, que no Atende não agia (o prompt sai sem histórico). Pura e sem leitura de rede;
+  // nunca lança; só LIGADA o bloco entra no preâmbulo; em «só no papel» só o registro anota; o registro guarda a quantidade de temas, nunca o texto do paciente
+  let jaRespondido: string | null = null;
+  if (p.estadoDoJaRespondido) {
+    const estadoJa = p.estadoDoJaRespondido({ slug: m.slug, caixa: m.caixa });
+    if (estadoJa === 'desligado') coletor?.fonte('ja_respondido', { situacao: 'desligada' });
+    else {
+      try {
+        const ja = jaRespondidoDaConversa(falas);
+        if (estadoJa === 'ligado') {
+          jaRespondido = ja.bloco;
+          coletor?.fonte('ja_respondido', { situacao: ja.bloco ? 'usada' : 'vazia', quantidade: ja.temas, total: TOTAL_DE_TEMAS });
+          if (ja.bloco) logger.info({ conversa: m.conversa, unit: m.slug, temas: ja.temas }, `${ID_JA_RESPONDIDO}: entregue à Sofia`);
+        } else coletor?.fonte('ja_respondido', { situacao: 'desligada', detalhe: 'so_no_papel', quantidade: ja.temas, total: TOTAL_DE_TEMAS });
+      } catch (err) {
+        logger.warn({ err: String(err), conversa: m.conversa }, `${ID_JA_RESPONDIDO}: o cálculo falhou (a Sofia segue sem o bloco)`);
+        coletor?.fonte('ja_respondido', { situacao: 'falhou' });
+      }
+    }
+  }
   const ultimaSaida = ultimaSaidaDaConversa(mensagens);
-  const r = await p.sofia(unit, falas, { conversa: m.conversa, modo, lida, ...(contexto ? { contexto } : {}), ...(ultimaSaida ? { ultimaSaida } : {}), ...(coletor ? { coletor } : {}), ...(enxerga?.falasDoModelo ? { falasDoModelo: enxerga.falasDoModelo } : {}) });
+  const r = await p.sofia(unit, falas, { conversa: m.conversa, modo, lida, ...(contexto ? { contexto } : {}), ...(jaRespondido ? { jaRespondido } : {}), ...(ultimaSaida ? { ultimaSaida } : {}), ...(coletor ? { coletor } : {}), ...(enxerga?.falasDoModelo ? { falasDoModelo: enxerga.falasDoModelo } : {}) });
   // grava sem esperar: falha vira aviso no log e o turno segue (só rodada em que a Sofia devolveu resposta, inclusive no seco; sem resposta não grava)
   if (r) gravarSemEsperar(coletor);
   if (!r) {

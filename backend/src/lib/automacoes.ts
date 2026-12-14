@@ -1953,6 +1953,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/chatwoot-contexto-paciente.ts',
   },
   {
+    id: 'chatwoot-ja-respondido',
+    chave: 'CHATWOOT_JA_RESPONDIDO_SLUGS',
+    nome: 'Sofia do CRM não pergunta de novo o que o paciente já respondeu',
+    resumo: 'No CRM, a Sofia sabe o que o paciente já disse (tempo de dor, cidade, rotina) e não pergunta de novo.',
+    oQueFaz:
+      'Antes de responder, a Sofia do CRM recebe uma lista curta do que o paciente JÁ disse nesta conversa, em três temas: há quanto tempo dói, em que cidade ele mora e como a dor atrapalha a rotina. Para cada tema respondido o bloco diz a ela para usar a resposta (em meia frase, se couber) e seguir para o próximo passo, em vez de perguntar de novo. É a mesma regra da automação «pergunta-ja-respondida», que já vale na Sofia do Kommo; no CRM ela não agia porque a Sofia daqui recebe o prompt sem o histórico da conversa.',
+    pegadinha:
+      'NASCE DESLIGADA e vale por caixa: precisa da linha da unidade ligada E da chave `chatwoot-ja-respondido` na lista de automações da caixa (caixa sem lista, ou com lista que não a cita, não recebe). Só LÊ as falas que a rodada já tem: não faz leitura nova do Chatwoot nem da franquia. «Só no papel» calcula e anota no Registro do contexto (fonte «ja_respondido»: quantos dos 3 temas, nunca o texto do paciente), mas NÃO muda o que a Sofia lê. SÓ A CAMADA 1: a Sofia é avisada no prompt, mas NÃO existe a segunda trava do Kommo que refaz a resposta quando ela repete a pergunta mesmo assim (medida em 10/12, ela agiu 2 vezes; quem faz o trabalho é o aviso). Só estes 3 temas, só pelo que o paciente escreveu na conversa (o cartão do Kommo não entra). O aviso reduz as repetições, não as zera: a medida de 10/12 no Kommo cobriu cerca de 1 repetição em 4. Esta chave NÃO é a `pergunta-ja-respondida` (a do Kommo, já ligada em Parauapebas): ligar uma não liga a outra.',
+    risco: 'comportamento',
+    temSeco: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/chatwoot-ja-respondido.ts',
+  },
+  {
     id: 'chatwoot-sofia-parou',
     chave: 'CHATWOOT_SOFIA_PAROU_SLUGS',
     nome: 'Alerta «Sofia parou» no WhatsApp da recepção',
