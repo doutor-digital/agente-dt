@@ -1435,7 +1435,37 @@ export const AUTOMACOES: readonly Automacao[] = [
     temSeco: false,
     quandoVazio: 'desligado',
     arquivo: 'src/agent/ia-barata-na-frente.ts',
-    soNasUnidades: ['doutor-hernia-araguaina', 'doutor-hernia-parauapebas'],
+    soNasUnidades: ['doutor-hernia-araguaina', 'doutor-hernia-imperatriz', 'doutor-hernia-parauapebas'],
+  },
+  {
+    id: 'ia-barata-frente-luna',
+    chave: 'IA_BARATA_FRENTE_LUNA_SLUGS',
+    nome: 'IA da frente = Luna, da OpenAI (teste de 2 semanas, no lugar do Haiku)',
+    resumo: 'Na unidade com a IA mais barata na frente, quem conversa primeiro é a Luna, da OpenAI, em vez do Haiku.',
+    oQueFaz:
+      'Só muda QUAL modelo atende na frente (chave `ia-barata-na-frente`, caminho do Kommo): gpt-5.6-luna, com raciocínio baixo, pela chave OPENAI_API_KEY do serviço. Tudo o mais é igual ao Haiku: as mesmas ferramentas, a mesma nota, a mesma lista do que pode fazer sozinha e as mesmas regras de subir ao modelo da unidade (agenda, cadastro, passar à equipe, erro, demora > 15 s, resposta vazia/longa/cortada). O histórico vai à OpenAI sem os blocos que só a Anthropic entende (cache_control, tool_use, raciocínio), e as ferramentas sem o formato «strict» da Anthropic. Cada chamada fica em llm_calls com provider `openai` e model `gpt-5.6-luna`, custo pelo preço da Luna (leitura de cache 0,1×). Os passos «🪶/⬆️ IA da frente (gpt-5.6-luna)» ficam no histórico da execução.',
+    pegadinha:
+      'Só vale com `ia-barata-na-frente` LIGADA e nas unidades do piloto do Kommo (Araguaína, Imperatriz); o CRM segue no Haiku. Sem OPENAI_API_KEY no serviço, ou ligada junto com `ia-barata-frente-deepseek`, a frente fica no Haiku e o log avisa uma vez. O aquecedor do cache não aquece a Luna (o cache da OpenAI é automático, por prefixo, com chave por unidade); a unidade segue aquecida como sempre. Desligar = volta ao Haiku na hora (até 30 s), sem mexer na frente. Teste de 2 semanas pedido pelo João em 14/12/2026 (Imperatriz).',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/agent/ia-barata-na-frente.ts',
+    soNasUnidades: ['doutor-hernia-araguaina', 'doutor-hernia-imperatriz'],
+  },
+  {
+    id: 'ia-barata-frente-deepseek',
+    chave: 'IA_BARATA_FRENTE_DEEPSEEK_SLUGS',
+    nome: 'IA da frente = DeepSeek, pelo OpenRouter com retenção zero (pronta, NÃO ligar sem o João)',
+    resumo: 'Na unidade com a IA mais barata na frente, quem conversa primeiro é a DeepSeek em vez do Haiku (só o João liga).',
+    oQueFaz:
+      'Só muda QUAL modelo atende na frente (chave `ia-barata-na-frente`, caminho do Kommo): deepseek/deepseek-v4.1-flash-1017 pelo OpenRouter, com raciocínio baixo. TODA chamada leva no corpo provider {zdr: true, data_collection: «deny»} (só servidores com retenção zero e sem uso para treino). O resto é igual ao Haiku (ferramentas, nota, lista do que pode sozinha, regras de subir). llm_calls com provider `openrouter`, custo pelo preço do DeepSeek.',
+    pegadinha:
+      'DECISÃO DO JOÃO PENDENTE: fornecedor chinês e dado de saúde — não ligar sem o sim dele. Precisa de OPENROUTER_API_KEY no serviço: sem ela a frente fica no Haiku e o log avisa uma vez. Ligada junto com `ia-barata-frente-luna` = Haiku. Só nas unidades do piloto do Kommo.',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/agent/ia-barata-na-frente.ts',
+    soNasUnidades: ['doutor-hernia-araguaina', 'doutor-hernia-imperatriz'],
   },
   {
     id: 'etapa-no-estado',
@@ -2112,6 +2142,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/chatwoot-regua-pessoa.ts',
   },
   {
+    id: 'chatwoot-resgate-tela',
+    chave: 'CHATWOOT_RESGATE_TELA_SLUGS',
+    nome: 'CRM: tela «Resgate» no menu lateral',
+    resumo: 'A recepção vê no menu do CRM a lista de resgate da própria clínica e registra cada ligação nela.',
+    oQueFaz:
+      'Ligada, aparece o item «Resgate» no menu lateral do CRM, só para as contas das unidades ligadas. A tela mostra a lista de resgate da UNIDADE da conta (a que o Painel CEO já tem: faltaram, confirmar agenda, quentes, mornos, frios, não fecharam) e deixa registrar a ligação (liguei, atendeu, mensagem, agendou, confirmou), o resultado, a data de retorno e as observações, e cadastrar um lead novo. Lê e grava nas MESMAS linhas de `pac_contato` do banco RH (`resgate_lista`, `resgate_lead`, `resgate_acao` com `ref=rl:<lead>`): o que se registra no CRM aparece no Painel CEO e o contrário. Quem fez fica gravado pelo usuário do Chatwoot.',
+    pegadinha:
+      'NASCE DESLIGADA e ESCREVE de verdade no banco RH (só acrescenta linhas; nada é apagado nem editado). A unidade vem do login e da conta no servidor, nunca do navegador; a conta precisa ter UMA só unidade ligada. A tela NUNCA manda mensagem nem liga sozinha: o telefone e o WhatsApp são links que a atendente clica. Duplo clique ou nova tentativa não gravam duas vezes (a mesma ação nos últimos 20 segundos vale como já gravada). Usa a conta do RH do painel de integrações, a mesma da lista diária: sem ela a tela responde que o RH está indisponível.',
+    risco: 'escreve-campo',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/controllers/resgate-crm.controller.ts',
+  },
+  {
     id: 'chatwoot-rodizio',
     chave: 'CHATWOOT_RODIZIO_SLUGS',
     nome: 'Rodízio de conversas pelo turno (CRM)',
@@ -2168,6 +2212,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     exigeSecoAntes: true,
     quandoVazio: 'desligado',
     arquivo: 'src/lib/caixa-vigia-envio.ts',
+  },
+  {
+    id: 'chatwoot-regua-detecta-caixa-parada',
+    chave: 'CHATWOOT_REGUA_DETECTA_CAIXA_PARADA_SLUGS',
+    nome: 'Régua descobre sozinha o WhatsApp oficial que parou de entregar',
+    resumo: 'A régua para de mandar lembrete por um WhatsApp oficial que o WhatsApp não aceita mais.',
+    oQueFaz:
+      'Na caixa de WhatsApp oficial, a régua olha as últimas saídas: 5 ou mais seguidas sem o id do WhatsApp, a mais antiga com 6 h ou mais e nada entregue depois, e dá a caixa por parada. Parada, a régua não manda nem registra «mandei» por ela; o lembrete de consulta de quem não tem outra conversa ativa deixa uma nota privada dizendo por qual número chamar. Fica parada até uma saída com id ou uma mensagem de paciente aparecer.',
+    pegadinha:
+      'NASCE LIGADA (vazio = ligada em toda unidade; desligar é pela tela, sem reverter código). Desligada, só vale a lista fixa CRM_CAIXAS_SEM_ENVIO do servidor. Só lê o CRM; a única escrita é o registro do episódio em chatwoot_regua_disparo (conversa 0) e a nota privada.',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'todas',
+    arquivo: 'src/lib/chatwoot-regua-caixa-parada.ts',
   },
   {
     id: 'chatwoot-aviso-mencao',

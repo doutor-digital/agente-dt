@@ -4,7 +4,7 @@ import { prisma } from './prisma.js';
 import { logger } from './logger.js';
 import { fusoDaUnidade } from './fuso.js';
 import { modeloAnthropicDaUnidade, montarPrefixoAnthropic } from '../agent/graph.js';
-import { MODELO_DA_FRENTE, frenteLigadaNaUnidade, mensagensDaFrente } from '../agent/ia-barata-na-frente.js';
+import { MODELO_DA_FRENTE, frenteHaikuLigadaNaUnidade, mensagensDaFrente } from '../agent/ia-barata-na-frente.js';
 import { emPausa } from './pausa-unidade.js';
 import { cortarSeEstourou } from '../agent/teto-mensal.js';
 import { invokeChatModel } from '../services/openai.service.js';
@@ -73,7 +73,8 @@ export async function aquecerUnidade(unit: Unit, deps: DepsDoAquecimento = depsR
   // quente é jogar dinheiro.
   if (emPausa(unit)) return [];
   const modeloDaUnidade = modeloAnthropicDaUnidade(unit);
-  const comFrente = frenteLigadaNaUnidade(unit.slug, true, modeloDaUnidade);
+  // só a frente Haiku: com a Luna/DeepSeek na frente (teste de 2 semanas) o cache delas é do provedor, sem pré-aquecimento, e a unidade aquece como sempre
+  const comFrente = frenteHaikuLigadaNaUnidade(unit.slug, true, modeloDaUnidade);
   const agora = deps.agora();
   const hora = horaLocal(agora, fusoDaUnidade(unit));
   const vencendo: { modelo: string | null; ociosoMin: number }[] = [];

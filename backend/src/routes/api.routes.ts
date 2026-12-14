@@ -171,6 +171,7 @@ import {
 } from '../controllers/funil.controller.js';
 import { relatoriosLeadsHandler } from '../controllers/relatorios.controller.js';
 import { numerosHandler } from '../controllers/numeros.controller.js';
+import { resgateAcaoHandler, resgateLeadHandler, resgateLerHandler } from '../controllers/resgate-crm.controller.js';
 import { agendarDadosHandler, agendarEstadoHandler, agendarGravarHandler, agendarHorariosHandler } from '../controllers/cadastrar-agendar.controller.js';
 import { assistenteModeloPreenchidoHandler, assistenteAvaliarHandler, assistenteRespostasHandler, assistenteEstadoHandler, assistentePausaAcaoHandler, assistentePausaEstadoHandler, assistentePerguntarHandler, assistenteSugerirHandler } from '../controllers/assistente.controller.js';
 import { historicoConversaHandler } from '../controllers/historico-antigo.controller.js';
@@ -531,6 +532,10 @@ apiRouter.post('/public/agendar', agendarGravarHandler);
 apiRouter.get('/public/relatorios/leads', relatoriosLeadsHandler);
 // «Números» (11/12): só leitura, só gestão (403 para os demais)
 apiRouter.get('/public/funil/numeros', numerosHandler);
+// «Resgate» (14/12): a lista de resgate da unidade da conta, com o login do Chatwoot; lê e acrescenta linhas no RH. Chave por unidade (nasce desligada): 404 «desligado» enquanto não for ligada
+apiRouter.get('/public/funil/resgate', resgateLerHandler);
+apiRouter.post('/public/funil/resgate/acao', resgateAcaoHandler);
+apiRouter.post('/public/funil/resgate/lead', resgateLeadHandler);
 // O histórico antigo do paciente (mensagens de antes do CRM novo) acima da conversa: só leitura, login do Chatwoot de quem abriu a conversa.
 apiRouter.get('/public/historico/conversa', historicoConversaHandler);
 apiRouter.get('/public/paciente/conversa', secaoDaConversaHandler);

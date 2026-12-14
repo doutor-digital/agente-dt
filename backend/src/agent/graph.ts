@@ -106,7 +106,7 @@ function normalizarResposta(s: string): string {
 import { podarHistorico } from './history-window.js';
 import { caracteresDoSistema, type ColetorDoContexto } from '../lib/registro-do-contexto.js';
 import { mensagensParaPlanoB, semRaciocinioParaPlanoB } from './raciocinio-plano-b.js';
-import { MAX_TOKENS_DO_AQUECIMENTO, MODELO_DA_FRENTE, TIMEOUT_DA_FRENTE_MS, atenderPelaFrente, criarModeloDaFrente, ferramentaPassarTurno, frenteLigadaNaUnidade, limparRaciocinioParaAUnidade, semRaciocinioDaFrente } from './ia-barata-na-frente.js';
+import { MAX_TOKENS_DO_AQUECIMENTO, MODELOS_DA_FRENTE, TIMEOUT_DA_FRENTE_MS, atenderPelaFrente, comMensagensParaOpenAI, criarModeloDaFrente, criarModeloDaFrenteForaDaAnthropic, ferramentaPassarTurno, ferramentasParaOpenAI, frenteHaikuLigadaNaUnidade, frenteLigadaNaUnidade, limparRaciocinioParaAUnidade, modeloDaFrenteDaUnidade, semRaciocinioDaFrente, type ModeloDaFrente } from './ia-barata-na-frente.js';
 import { alvoDoReescritor, podeRefazerNoPrincipal, type PlanoBEmUso } from './pos-processamento-plano-b.js';
 import { sanearHistorico, TEXTO_FERRAMENTA_INTERROMPIDA } from './historico-orfao.js';
 import { toolsParaOpenAI } from './tools-openai.js';
@@ -617,11 +617,27 @@ export function modeloAnthropicDaUnidade(unit: Pick<Unit, 'anthropicModel'>): st
  * Uma função só para o atendimento (`buildAgentGraph`) e para o aquecedor do cache (`montarPrefixoAnthropic`): o cache de 1 h do Haiku só serve
  * à resposta se as ferramentas, o raciocínio e o esforço forem byte a byte os mesmos. Só `maxTokens` muda no aquecedor.
  */
-function montarFrenteDoPiloto(apiKey: string, toolsParaModelo: unknown[], convoCache: object | undefined, maxTokens?: number) {
+function montarFrenteDoPiloto(
+  unit: Pick<Unit, 'slug' | 'anthropicApiKey'>,
+  espec: ModeloDaFrente,
+  toolsParaModelo: unknown[],
+  convoCache: object | undefined,
+  maxTokens?: number,
+) {
   const passar = ferramentaPassarTurno();
+  // Fora da Anthropic (teste de 2 semanas: Luna/DeepSeek por unidade): as ferramentas vão no formato da OpenAI (sem o `strict` da Anthropic nem o
+  // `cache_control`, que a OpenAI recusaria) e o histórico passa por `mensagensParaOpenAI`. O cache de prompt dela é automático.
+  if (espec.provedor !== 'anthropic') {
+    limparSchemaDoModelo([passar]);
+    const base = criarModeloDaFrenteForaDaAnthropic(espec, { openai: process.env.OPENAI_API_KEY, openrouter: process.env.OPENROUTER_API_KEY }, unit.slug);
+    return {
+      modelo: comMensagensParaOpenAI(base.bindTools(ferramentasParaOpenAI([...toolsParaModelo, passar])) as never) as unknown as Parameters<typeof invokeChatModel>[0]['model'],
+      passar,
+    };
+  }
   if (strictToolsHabilitado()) aplicarStrictAnthropic([passar]);
   else limparSchemaDoModelo([passar]);
-  const base = criarModeloDaFrente(apiKey, maxTokens) as unknown as { bindTools: (t: unknown[], kw?: object) => unknown };
+  const base = criarModeloDaFrente(unit.anthropicApiKey as string, maxTokens) as unknown as { bindTools: (t: unknown[], kw?: object) => unknown };
   return {
     modelo: base.bindTools([...toolsParaModelo, passar], convoCache) as unknown as Parameters<typeof invokeChatModel>[0]['model'],
     passar,
@@ -694,10 +710,11 @@ export async function montarPrefixoAnthropic(unit: Unit, recorder: TraceRecorder
   } as never);
   // Chave `ia-barata-na-frente` (piloto): o prefixo da frente (Haiku) também, montado pelo MESMO código do atendimento e com `max_tokens: 0`.
   // Sem a chave: `null` e nada muda.
-  const frente = frenteLigadaNaUnidade(unit.slug, true, modelName)
+  // Só a frente HAIKU é aquecida: Luna e DeepSeek (teste de 2 semanas) fazem o cache sozinhas, sem pré-aquecimento.
+  const frente = frenteHaikuLigadaNaUnidade(unit.slug, true, modelName)
     ? (() => {
-        const { modelo, passar } = montarFrenteDoPiloto(unit.anthropicApiKey as string, tools, convoCache, MAX_TOKENS_DO_AQUECIMENTO);
-        return { model: modelo, modelName: MODELO_DA_FRENTE, tools: [...tools, passar] };
+        const { modelo, passar } = montarFrenteDoPiloto(unit, MODELOS_DA_FRENTE.haiku, tools, convoCache, MAX_TOKENS_DO_AQUECIMENTO);
+        return { model: modelo, modelName: MODELOS_DA_FRENTE.haiku.modelo, tools: [...tools, passar] };
       })()
     : null;
   return { model, systemMessage, modelName, tools, frente };
@@ -856,10 +873,12 @@ export async function buildAgentGraph(
   const model = montarModelo(unit);
   // A frente do piloto: o Haiku com as MESMAS ferramentas + `chamar_especialista`, e o fim do prompt com a nota de quando passar o turno.
   // `subiu` vale para o turno inteiro (o grafo nasce a cada turno): depois que o modelo da unidade assumiu, as voltas seguintes são dele.
+  // Teste de 2 semanas (14/12/2026): o MODELO da frente é por unidade (`modeloDaFrenteDaUnidade`; sem chave de modelo = Haiku, como até hoje).
   const frente = frenteLigada
     ? (() => {
-        const { modelo, passar } = montarFrenteDoPiloto(unit.anthropicApiKey as string, toolsParaModelo, convoCache);
-        return { modelo, tools: [...tools, passar], subiu: false };
+        const espec = modeloDaFrenteDaUnidade(unit.slug);
+        const { modelo, passar } = montarFrenteDoPiloto(unit, espec, toolsParaModelo, convoCache);
+        return { modelo, tools: [...tools, passar], subiu: false, espec };
       })()
     : null;
 
@@ -1313,6 +1332,7 @@ export async function buildAgentGraph(
                 mensagens: finalMessages,
                 principal,
                 modeloDaUnidade: modelName,
+                ...(frente ? { modeloDaFrente: frente.espec.modelo } : {}),
                 registrar: (passo) => recorder.step(passo),
                 invocarFrente: async (mensagens) =>
                   (await withTimeout(
@@ -1321,8 +1341,9 @@ export async function buildAgentGraph(
                       messages: mensagens,
                       unitId: unit.id,
                       traceId: recorder.traceId,
-                      modelName: MODELO_DA_FRENTE,
-                      provider,
+                      // llm_calls com o modelo e o provedor DE QUEM respondeu (o preço sai do nome do modelo)
+                      modelName: frente!.espec.modelo,
+                      provider: frente!.espec.provedor === 'anthropic' ? provider : frente!.espec.provedor,
                       tools: frente!.tools,
                       conversaId: idDaConversa,
                     }),
