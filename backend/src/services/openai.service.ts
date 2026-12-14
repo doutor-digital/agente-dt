@@ -152,7 +152,7 @@ const OPENAI_TIMEOUT_MS = Number(process.env.OPENAI_TIMEOUT_MS) || 15000;
  * servir mais para ninguém. Um pouco maior que o do OpenAI porque Anthropic e
  * Google costumam demorar mais com prompt grande.
  */
-const LLM_TIMEOUT_MS = Number(process.env.LLM_TIMEOUT_MS) || 30000;
+export const LLM_TIMEOUT_MS = Number(process.env.LLM_TIMEOUT_MS) || 30000;
 const OPENAI_MAX_RETRIES = Number.isFinite(Number(process.env.OPENAI_MAX_RETRIES))
   ? Number(process.env.OPENAI_MAX_RETRIES)
   : 1;
