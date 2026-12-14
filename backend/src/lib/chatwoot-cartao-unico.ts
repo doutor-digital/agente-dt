@@ -35,12 +35,12 @@ import { chamar, contaChatwootDoAmbiente, contextoDaUnidade, criarContextoChatwo
 import { CAIXAS_CAPI, CAIXAS_REGUA, automacaoNaCaixa, configDaUnidade, unidadeDaCaixa, unidadesConfiguradas } from './chatwoot-unidades.js';
 import { paginasDaCaixa } from './chatwoot-caixa-lista.js';
 import { ehArquivo } from './chatwoot-regua.js';
-import { ATRIBUTO_COPIOU, ATRIBUTO_DE, camposDeCopia, lerCopiados, origensDaCopia } from './chatwoot-cartao-unico-copia.js';
+import { ATRIBUTO_COPIOU, ATRIBUTO_DE, ATRIBUTO_EM, camposDeCopia, datasDaCopia, lerCopiados, origensDaCopia } from './chatwoot-cartao-unico-copia.js';
 
 export const ID_CARTAO_UNICO = 'chatwoot-cartao-unico';
 export const ATRIBUTO_CARIMBO = 'cartao_unico_ref';
 // a marca dos campos que vieram por cópia (contrato com o CAPI, #783): ver chatwoot-cartao-unico-copia.ts
-export { ATRIBUTO_COPIOU, ATRIBUTO_DE, camposDeCopia, lerCopiados, origensDaCopia };
+export { ATRIBUTO_COPIOU, ATRIBUTO_DE, ATRIBUTO_EM, camposDeCopia, datasDaCopia, lerCopiados, origensDaCopia };
 export const MAX_GRAVACOES_POR_CICLO = 20;
 const MAX_PAGINAS = 60;
 const SWEEP_MS = 2 * 60_000;
@@ -90,6 +90,8 @@ export interface Plano {
   conflitos: string[];
   /** de QUAL conversa veio cada campo do cartão certo (a que o tinha no plano): vai na marca das conversas que o recebem */
   origens: Record<string, number>;
+  /** a PRIMEIRA junção desta pessoa (nenhuma conversa tinha o carimbo): o que se copia é estado ANTIGO e a marca não leva data (nunca gera evento) */
+  primeira: boolean;
 }
 
 /** Ordem de prioridade: mais recente primeiro (empate: id maior). */
@@ -158,28 +160,38 @@ export function planoDaPessoa(todos: readonly Membro[]): Plano | null {
   }
   const todasIguaisAntes = info.every((i) => carimbo(i.campos) === alvo);
   const jaCarimbadas = info.every((i) => i.ref === alvo);
-  return { dona: dona.id, origem: gravar.length === 0 ? 'ja-igual' : todasIguaisAntes && !jaCarimbadas ? 'so-carimbo' : origem, cartao, gravar, conflitos: [...conflitos].sort(), origens };
+  return { dona: dona.id, origem: gravar.length === 0 ? 'ja-igual' : todasIguaisAntes && !jaCarimbadas ? 'so-carimbo' : origem, cartao, gravar, conflitos: [...conflitos].sort(), origens, primeira: !grupoJaJunto };
 }
 
 /** Os atributos que a conversa deve ter depois: o que ela tinha FORA do cartão, mais o cartão certo e o carimbo. */
-export function atributosDepois(atuais: Record<string, unknown>, cartao: Campos, comoCopia = false, origens: Record<string, number> = {}): Record<string, unknown> {
+/**
+ * `quando` = o instante em que o cartão único VIU a mudança na origem; `null` na PRIMEIRA junção da pessoa (estado antigo): o campo copiado não leva data e nunca gera evento no CAPI.
+ */
+export function atributosDepois(atuais: Record<string, unknown>, cartao: Campos, comoCopia = false, origens: Record<string, number> = {}, quando: string | null = null): Record<string, unknown> {
   const fora: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(atuais ?? {})) if (!CAMPOS_DO_CARTAO.includes(k) && k !== ATRIBUTO_CARIMBO && (comoCopia ? k !== ATRIBUTO_COPIOU && k !== ATRIBUTO_DE : true)) fora[k] = v;
+  for (const [k, v] of Object.entries(atuais ?? {})) if (!CAMPOS_DO_CARTAO.includes(k) && k !== ATRIBUTO_CARIMBO && (comoCopia ? k !== ATRIBUTO_COPIOU && k !== ATRIBUTO_DE && k !== ATRIBUTO_EM : true)) fora[k] = v;
   // quem RECEBE o cartão leva a marca dos campos que vieram por cópia; quem só leva o carimbo não mexe nela
   const copiados = comoCopia ? copiadosDepois(atuais, cartao) : {};
   // de qual conversa veio cada campo copiado: a desta cópia, ou a que já valia (campo que seguiu igual)
   const de: Record<string, number> = {};
+  const em: Record<string, string> = {};
   if (comoCopia) {
     const antes = origensDaCopia(atuais);
+    const datasAntes = datasDaCopia(atuais);
+    const anterior = lerCopiados(atuais);
     for (const k of Object.keys(copiados)) {
-      const o = origens[k] ?? antes[k];
+      const novo = anterior[k] !== copiados[k] || String(atuais?.[k] ?? '') !== copiados[k]; // este campo foi mudado por ESTA cópia
+      const o = (novo ? origens[k] : undefined) ?? antes[k] ?? origens[k];
       if (o) de[k] = o;
+      const d = novo ? quando : (datasAntes[k] ?? null);
+      if (d) em[k] = d;
     }
   }
   return {
     ...fora, ...cartao, [ATRIBUTO_CARIMBO]: carimbo(cartao),
     ...(Object.keys(copiados).length ? { [ATRIBUTO_COPIOU]: JSON.stringify(copiados) } : {}),
     ...(Object.keys(de).length ? { [ATRIBUTO_DE]: JSON.stringify(de) } : {}),
+    ...(Object.keys(em).length ? { [ATRIBUTO_EM]: JSON.stringify(em) } : {}),
   };
 }
 
@@ -316,7 +328,7 @@ async function aplicar(p: PortasCartaoUnico, membros: readonly ConversaCrua[], p
         r.puladas += ordem.length - gravadasDaPessoa; // mudou depois da leitura do ciclo: para por aqui, o próximo ciclo decide de novo
         break;
       }
-      await p.gravar(g.id, atributosDepois(viva.attrs, plano.cartao, g.motivo === 'cartao', plano.origens));
+      await p.gravar(g.id, atributosDepois(viva.attrs, plano.cartao, g.motivo === 'cartao', plano.origens, plano.primeira ? null : new Date().toISOString()));
       orcamento.restante--;
       gravadasDaPessoa++;
       if (g.motivo === 'cartao') copias++;
