@@ -1732,7 +1732,12 @@ const MODO_JS = String.raw`(function(){
   function marcarConsulta(){
     var chat = conversa(), linha = document.querySelector('.conversation-details-wrap .conversation--header--actions'), chip = document.querySelector('[' + CONSULTA + ']');
     var texto = chat ? LOGICA.consultaDe(chatComSobre(chat).custom_attributes) : null;
-    if (!texto || !linha) { if (chip && chip.parentNode) { if (chip.nextSibling && chip.nextSibling.hasAttribute && chip.nextSibling.hasAttribute('data-dd-wa-sit-pilula')) chip.parentNode.removeChild(chip.nextSibling); chip.parentNode.removeChild(chip); } return; }
+    if (!texto || !linha) {
+      var ps = document.querySelectorAll('[data-dd-wa-sit-pilula]'), j; // sem data nada de consulta fica: nem a pílula (nem uma que o chip deixou para trás)
+      for (j = 0; j < ps.length; j++) if (ps[j].parentNode) ps[j].parentNode.removeChild(ps[j]);
+      if (chip && chip.parentNode) chip.parentNode.removeChild(chip);
+      return;
+    }
     if (!chip || chip.parentNode !== linha) {
       if (chip && chip.parentNode) chip.parentNode.removeChild(chip);
       chip = document.createElement('span'); chip.setAttribute(CONSULTA, '1'); linha.appendChild(chip);
