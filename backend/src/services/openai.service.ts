@@ -445,33 +445,6 @@ export function detectarRecusa(response: unknown): { categoria: string | null } 
   return { categoria };
 }
 
-/**
- * O uso da chamada no formato da Anthropic (`llmOutput.usage`: `input_tokens` SEM o cache, `output_tokens`, `cache_read_input_tokens`,
- * `cache_creation_input_tokens`) — é dali que o gráfico de custo (custo-ia.service) e o relatório do mês leem entrada e cache. A Anthropic já
- * traz o bloco e passa intacta. OpenAI/OpenRouter não trazem (a Responses API da Luna devolve só `estimatedTokenUsage`): sem isto o cache lido
- * da Luna sairia ZERO no gráfico. Sem contagem do provedor (`promptTokens` ausente) não inventa nada.
- */
-export function usoNoFormatoDaAnthropic(
-  raw: unknown,
-  u: { promptTokens?: number | undefined; completionTokens?: number | undefined; cacheReadTokens: number; cacheWriteTokens: number },
-): unknown {
-  if (!raw || typeof raw !== 'object' || u.promptTokens == null) return raw;
-  const r = raw as { llmOutput?: Record<string, unknown> | null };
-  if (r.llmOutput?.usage) return raw;
-  return {
-    ...r,
-    llmOutput: {
-      ...(r.llmOutput ?? {}),
-      usage: {
-        input_tokens: Math.max(0, u.promptTokens - u.cacheReadTokens - u.cacheWriteTokens),
-        output_tokens: u.completionTokens ?? 0,
-        cache_read_input_tokens: u.cacheReadTokens,
-        cache_creation_input_tokens: u.cacheWriteTokens,
-      },
-    },
-  };
-}
-
 /** O canário de truncamento: só avisa quando o corte não foi pedido. */
 export function avisarCorte(stopReason: string | undefined, corteEsperado = false): boolean {
   return stopReason === 'max_tokens' && !corteEsperado;
@@ -588,9 +561,7 @@ export async function invokeChatModel(args: InvokeChatModelArgs): Promise<unknow
           content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
         })),
       }),
-      responseBody: mascararPiiProfundo(
-        usoNoFormatoDaAnthropic(rawResponse, { promptTokens, completionTokens, cacheReadTokens, cacheWriteTokens: cacheWrite5mTokens + cacheWrite1hTokens }),
-      ),
+      responseBody: mascararPiiProfundo(rawResponse),
     });
 
     // Depois de gravar o gasto (a recusa também consome token): resposta recusada não segue para o paciente.
