@@ -2198,6 +2198,9 @@ test('CONSULTA PERDIDA: «Não compareceu» → pílula «Faltou», «Desmarcado
     assert.equal(chip().getAttribute('data-dd-wa-sit'), texto, 'a data leva a marca que o CSS risca');
     assert.equal(chip().textContent, '📅 sáb 12/12 às 11h', 'o texto da data não muda');
   }
+  n.chat.custom_attributes = { ...base, situacao_consulta: 'Não compareceu' }; passar(n);
+  const mesma = pilulas()[0]!; passar(n); passar(n);
+  assert.equal(pilulas()[0], mesma, 'a pílula não é refeita a cada passada (o mesmo nó)');
   for (const situacao of ['Agendado', 'Confirmado', 'Atendido', '', undefined]) {
     n.chat.custom_attributes = { ...base, situacao_consulta: situacao };
     passar(n);
