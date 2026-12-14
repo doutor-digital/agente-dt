@@ -202,7 +202,7 @@ export const LOGICA_GUIA_JS = String.raw`
  * `mostrarDesfazer()`, `mostrarAviso()`, `salvando`, `fecharEtapa()`, `telaDeCelular()`. As ÚNICAS escritas: `gravarAtributos` (conversa) e o PUT do contato (só a Origem), sempre depois de um clique.
  */
 export const GLUE_GUIA_JS = String.raw`
-  var guEl = null, guAssin = '', guAberto = false, guAlvo = null, guChat = 0, guMsg = '', guFoco = '', guSim = {}, guEstado = {}, guDefsC = null, guDefsCEm = 0, guDefsCPend = false, guSobreC = {}, guOuvindo = false, guVolta = false, guSujo = false, guDe = 0, guOtim = {}, guFila = [], guVoo = null, guFilaT = 0, guTent = 0, guParou = false, guDefsLendo = false, guDefsEsp = 0, guDefsProx = 0;
+  var guEl = null, guAssin = '', guAberto = false, guAlvo = null, guSai = false, guChat = 0, guMsg = '', guFoco = '', guSim = {}, guEstado = {}, guDefsC = null, guDefsCEm = 0, guDefsCPend = false, guSobreC = {}, guOuvindo = false, guVolta = false, guSujo = false, guDe = 0, guOtim = {}, guFila = [], guVoo = null, guFilaT = 0, guTent = 0, guParou = false, guDefsLendo = false, guDefsEsp = 0, guDefsProx = 0;
   // estado de gravação e valor otimista são POR CONVERSA e campo (a chave junta os dois): o que está no ar para A nunca aparece em B nem se confunde com o mesmo campo de B
   function guKk(c, k){ return (c && c.id) + '|' + k; }
   function guEstadoDe(c){ var r = {}, p = c.id + '|', k; for (k in guEstado) if (Object.prototype.hasOwnProperty.call(guEstado, k) && k.indexOf(p) === 0) r[k] = guEstado[k]; return r; }
@@ -354,15 +354,17 @@ export const GLUE_GUIA_JS = String.raw`
   function guMudarEtapa(c){
     var novo = guAlvo; if (!novo || salvando) return;
     var mud = LGU.mudancaDaEtapa(novo, function(k){ return guValor(c, k); }, function(k){ return guReal(c, k); }, guTem, guValido);
+    // conversa do Tratamento indo para etapa COMERCIAL: grava junto a saída do Tratamento (funil volta a Comercial, etapa_tratamento sai), num POST só; o Desfazer devolve todos os campos
+    if (guSai && emTratamento(c)) mud = Object.assign(mud, mudancasDeSaida());
     var fim = function(ok){
       if (guParou) return;
-      if (ok) { delete guSim[c.id]; guAlvo = null; guMsg = ''; guAberto = false; }
+      if (ok) { delete guSim[c.id]; guAlvo = null; guSai = false; guMsg = ''; guAberto = false; }
       else guMsg = 'Não deu para mudar a etapa agora. Tente de novo.';
       guAssin = ''; guDesenhar(true); // quem clicou em «Mudar» espera o resultado: aqui o cartão refaz (e o botão volta, sem ficar em «Mudando…»)
     };
     gravarAtributos(c, mud, 'Etapa:', guRotulo(novo)).then(fim, function(){ fim(false); });
   }
-  function guCancelarTrava(c){ if (c) delete guSim[c.id]; guAlvo = null; guMsg = ''; guAberto = guVolta; guVolta = false; guAssin = ''; guDesenhar(true); }
+  function guCancelarTrava(c){ if (c) delete guSim[c.id]; guAlvo = null; guSai = false; guMsg = ''; guAberto = guVolta; guVolta = false; guAssin = ''; guDesenhar(true); }
 
   // ── um campo de verdade, dentro do guia ──
   function guCampo(c, k, op){
@@ -447,7 +449,7 @@ export const GLUE_GUIA_JS = String.raw`
     var cd = guEl.querySelector('.card'); if (cd) { var mh = Math.max(240, (window.innerHeight || 768) - anc.top - 24 - 42) + 'px'; if (cd.style.maxHeight !== mh) cd.style.maxHeight = mh; }
   }
   function guFechar(foco){
-    if (guAlvo) { var c = conversa(); if (c) delete guSim[c.id]; guAlvo = null; guMsg = ''; }
+    if (guAlvo) { var c = conversa(); if (c) delete guSim[c.id]; guAlvo = null; guSai = false; guMsg = ''; }
     guAberto = false; guAssin = ''; guDesenhar(true);
     if (foco && guEl) { var p = guEl.querySelector('.pill'); if (p && p.focus) p.focus(); }
   }
@@ -455,7 +457,7 @@ export const GLUE_GUIA_JS = String.raw`
   function guDesenhar(forcar){
     var c = conversa(), anc = guAncora(), cel = telaDeCelular();
     if (guParou || !visualWap() || !c || !c.id || !anc || !defsCw || (cel && document.querySelector('section > div.max-w-sm.fixed'))) { guTirar(); return; }
-    if (guChat !== c.id) { guChat = c.id; guAlvo = null; guMsg = ''; guAberto = false; guSim = {}; } // outro paciente: nada do anterior (rascunho) vem junto; selos e valores no ar são por conversa e não vazam
+    if (guChat !== c.id) { guChat = c.id; guAlvo = null; guSai = false; guMsg = ''; guAberto = false; guSim = {}; } // outro paciente: nada do anterior (rascunho) vem junto; selos e valores no ar são por conversa e não vazam
     var etapa = etapaAtual(c) || 'Novo lead', d = LGU.dadosGuia(etapa, guAlvo, function(k){ return guValor(c, k); }, guTem);
     var ass = [c.id, etapa, guAberto, guAlvo, guMsg, JSON.stringify(guSim[c.id] || {}), JSON.stringify(guEstadoDe(c)), JSON.stringify(chatComSobre(c).custom_attributes || {}), JSON.stringify(guAtributosContato(c)), !!guDefsC, salvando].join('|');
     var existentes = document.querySelectorAll('#dd-gu'), i;
@@ -515,10 +517,13 @@ export const GLUE_GUIA_JS = String.raw`
     var falta = LGU.faltaPara(novo, function(k){ return guReal(c, k); }, guTem);
     // Perdido passa SEMPRE pelo cartão: o motivo escolhido no submenu antigo não conferia as ligações (com o motivo e as 3 ligações já gravados o cartão só pede o «Mudar»)
     if (!falta.length && novo !== 'Perdido') return;
+    // etapa comercial numa conversa do Tratamento: o cartão avisa que ela volta ao funil Comercial e o «Mudar» grava a saída junto
+    var sai = emTratamento(c);
     ev.stopImmediatePropagation(); ev.preventDefault();
     fecharEtapa(false);
-    guVolta = guAberto; guAlvo = novo; guChat = c.id; guAberto = true; guFoco = falta[0] || ''; // «Cancelar» devolve o cartão ao que era: fechado, se foi o menu que o abriu
-    guMsg = falta.length ? LGU.textoFalta(guRotulo(novo), falta.map(function(k){ return LGU.NOME[k] || k; })) : ''; // Perdido com tudo já gravado abre o cartão sem aviso (antes dizia «falta: .»)
+    guSai = sai; guVolta = guAberto; guAlvo = novo; guChat = c.id; guAberto = true; guFoco = falta[0] || ''; // «Cancelar» devolve o cartão ao que era: fechado, se foi o menu que o abriu
+    guMsg = falta.length ? LGU.textoFalta(guRotulo(novo), falta.map(function(k){ return LGU.NOME[k] || k; })) : '';
+    if (sai) guMsg = ('Esta conversa está no funil Tratamento: ao mudar, ela volta para o Comercial. ' + guMsg).trim(); // Perdido com tudo já gravado abre o cartão sem aviso (antes dizia «falta: .»)
     guAssin = ''; guDesenhar();
   }
   // as definições da conta: o modo guarda 10 min quando LEEM; quando a leitura FALHA ele tentaria de novo a cada passada (1 GET por segundo). Aqui, depois de uma falha: espera 60 s, dobrando até 10 min
@@ -543,7 +548,7 @@ export const GLUE_GUIA_JS = String.raw`
   }
   function guLimpar(){
     if (guOuvindo) document.removeEventListener('click', guTrava, true);
-    guOuvindo = false; guTirar(); guAberto = false; guAlvo = null; guMsg = ''; guSim = {}; guEstado = {}; guOtim = {}; guChat = 0; guSujo = false; guDe = 0;
+    guOuvindo = false; guTirar(); guAberto = false; guAlvo = null; guSai = false; guMsg = ''; guSim = {}; guEstado = {}; guOtim = {}; guChat = 0; guSujo = false; guDe = 0;
     guParou = true; guFila = []; guTent = 0; if (guFilaT) { clearTimeout(guFilaT); guFilaT = 0; } // zera a fila e o temporizador; a gravação já no ar (guVoo) termina sem redesenhar
   }
 `;

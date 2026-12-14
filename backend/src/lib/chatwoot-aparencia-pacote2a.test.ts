@@ -206,6 +206,7 @@ const PRELUDIO = `
   function emTratamento(c){ var a = (c && c.custom_attributes) || {}; return String(a.funil || '').trim().toLowerCase() === 'tratamento' || !!String(a.etapa_tratamento || '').trim(); }
   function etapaDoTrat(c){ var a = (c && c.custom_attributes) || {}; return String(a.etapa_tratamento || '').trim() || 'Entrada'; }
   function nomeDoTrat(g){ return g ? String(g) : ''; }
+  function mudancasDeSaida(){ return { funil: 'Comercial', etapa_tratamento: '' }; }
   function carregarDefs(){ defsCw = __T.defs; return Promise.resolve(defsCw); }
   function copiaAtributos(c){ var o = {}, a = (c && c.custom_attributes) || {}; for (var k in a) if (Object.prototype.hasOwnProperty.call(a, k)) o[k] = a[k]; return o; }
   function cwApi(m, c, b){ __T.chamadas.push({ m: m, c: c, b: b === undefined ? undefined : JSON.parse(JSON.stringify(b)) }); return __T.api(m, c, b === undefined ? undefined : JSON.parse(JSON.stringify(b))); }

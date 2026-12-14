@@ -1632,7 +1632,7 @@ const MODO_JS = String.raw`(function(){
     var chat = conversa(), atual = chat ? etapaAtual(chat) : '', trat = !!(chat && emTratamento(chat)), atualTrat = trat ? etapaDoTrat(chat) : '';
     if (etapaVista === 'confirma' && etapaPend) {
       m.appendChild(titulo('Mover para «' + etapaPend.rot + '»?'));
-      var av = document.createElement('div'); av.className = 'tit'; av.textContent = etapaPend.comercial ? 'Esta conversa está no funil Tratamento. Ela volta para o funil Comercial.' : 'O CRM pode mandar uma mensagem ao paciente quando ele entra nesta etapa.'; m.appendChild(av);
+      var av = document.createElement('div'); av.className = 'tit'; av.textContent = etapaPend.comercial ? 'Esta conversa está no funil Tratamento. Ela volta para o funil Comercial.' : 'O CRM pode mandar uma mensagem ao paciente quando ele entra nesta etapa. Depois de enviada, o Desfazer não recolhe a mensagem.'; m.appendChild(av);
       var sim = item('Sim, mover', '', ''); sim.setAttribute('data-confirma', '1');
       sim.addEventListener('click', function(){
         var x = etapaPend, ch = conversa(); etapaPend = null; // relê a conversa: o objeto do Chatwoot é trocado por inteiro e a etapa pode ter mudado com o menu aberto
@@ -1652,7 +1652,7 @@ const MODO_JS = String.raw`(function(){
         b.addEventListener('click', function(){ confirmarPerdido(String(op)); }); m.appendChild(b);
       });
       else if (semLista) { var e1 = document.createElement('div'); e1.className = 'tit'; e1.textContent = 'Use o botão «Perdido: …» na ficha do contato.'; m.appendChild(e1); }
-      var v = item('← Voltar', '', ''); v.className = 'voltar'; v.addEventListener('click', function(){ etapaVista = 'menu'; desenharMenu(); }); m.appendChild(v);
+      var v = item('← Voltar', '', ''); v.className = 'voltar'; v.addEventListener('click', function(){ etapaVista = 'menu'; saiDoTrat = false; desenharMenu(); }); m.appendChild(v);
       return;
     }
     m.appendChild(titulo('Mudar a etapa', trat ? 'agora: ' + nomeDoTrat(atualTrat) : atual ? 'agora: ' + nomeDaEtapa(atual) : ''));
@@ -1717,7 +1717,8 @@ const MODO_JS = String.raw`(function(){
     gravarTrat(chat, x);
   }
   function gravarTrat(chat, x){
-    var de = emTratamento(chat) ? etapaDoTrat(chat) : TRAT_GRUPO.itens[0].grava;
+    // quem ainda não estava no Tratamento sai de «Entrada» (a 1ª etapa, como o /funil); escolher a própria «Entrada» não vira nota «Entrada → Entrada»
+    var de = emTratamento(chat) ? etapaDoTrat(chat) : x.grava === TRAT_GRUPO.itens[0].grava ? '(fora do tratamento)' : TRAT_GRUPO.itens[0].grava;
     if (emTratamento(chat) && de === x.grava) { mostrarAviso('Já está em «' + x.rot + '».'); return Promise.resolve(false); }
     var mudar = { etapa_tratamento: x.grava }, fl = opcoesDe('funil'), fv = null;
     // «Tratamento» com a grafia que o CRM tem na lista do atributo funil; sem a opção na lista, só a etapa do tratamento é gravada (como o /funil)
