@@ -126,7 +126,7 @@ test('JANELA: segunda a sábado, das 8h30 às 11h (hora da unidade); domingo e f
 });
 
 test('PEDIDO ao CRM: conversas ABERTAS, uma linha por etapa ligadas por OU (o «aberta» se repete), último filtro fecha a cadeia; é o MESMO formato do filtro da tela', () => {
-  const c = L.consultaDasEtapas(['Agendado', 'Fechou', 'Perdido']).payload;
+  const c = L.consultaDasEtapas(['Agendado', 'Fechou', 'Perdido'])!.payload;
   assert.deepEqual(c.map((x) => x.attribute_key), ['status', 'etapa', 'status', 'etapa', 'status', 'etapa']);
   assert.deepEqual(c.map((x) => x.query_operator), ['AND', 'OR', 'AND', 'OR', 'AND', null]);
   assert.deepEqual(c.map((x) => x.values), [['open'], ['Agendado'], ['open'], ['Fechou'], ['open'], ['Perdido']]);
@@ -137,7 +137,7 @@ test('PEDIDO ao CRM: conversas ABERTAS, uma linha por etapa ligadas por OU (o «
 
 // ── o ciclo ─────────────────────────────────────────────────────────────────────────────────────────
 const SEGUNDA_9H = { ano: 2026, mes: 12, dia: 14, hora: 9, min: 0 };
-function portas(o: { leitura?: 'nada' | 'normal' | 'falha'; grupo?: string | null; envio?: 'ok' | 'nao_saiu' | 'incerto' | 'recusado' } = {}) {
+function portas(o: { leitura?: 'nada' | 'normal' | 'falha'; grupo?: string | null; envio?: 'ok' | 'nao_saiu' | 'incerto' | 'recusado'; canal?: boolean } = {}) {
   const marcas = new Set<string>(); const registro: string[] = []; const enviados: Array<{ grupo: string; texto: string }> = [];
   const p: import('./chatwoot-faltam-dados-lista.js').PortasDaLista = {
     async ler() {
@@ -145,6 +145,7 @@ function portas(o: { leitura?: 'nada' | 'normal' | 'falha'; grupo?: string | nul
       if (o.leitura === 'falha') return null;
       return { conversas: o.leitura === 'nada' ? [conv(1, 'Ana', 'Compareceu')] : [conv(1, 'Ana Souza', 'Agendado')], mapa: ETAPAS_DO_MOLDE, tem, linkDe: (id) => `https://crm.exemplo.com.br/c/${id}` };
     },
+    canalPronto: () => o.canal !== false,
     async jaFeita(chave, modo) { registro.push('jaFeita'); return marcas.has(`${modo}|${chave}`); },
     grupo: () => (o.grupo === undefined ? '120363000000000000@g.us' : o.grupo),
     async reivindicar(chave, modo) { registro.push(`reivindicar:${modo}`); const k = `${modo}|${chave}`; if (marcas.has(k)) return false; marcas.add(k); return true; },
@@ -161,7 +162,7 @@ test('CICLO: fora da janela não lê nada; sem leitura, sem ninguém para listar
   const n = portas({ leitura: 'nada' });
   assert.equal(await L.cicloDaLista('clinica-exemplo', 'ligado', SEGUNDA_9H, n.p), 'nada-a-listar'); assert.deepEqual(n.registro, ['jaFeita', 'ler'], 'sem ninguém não marca nem manda');
   const g = portas({ grupo: null });
-  assert.equal(await L.cicloDaLista('clinica-exemplo', 'ligado', SEGUNDA_9H, g.p), 'sem-grupo'); assert.deepEqual(g.registro, ['jaFeita', 'ler'], 'sem grupo não marca (quando configurarem, sai no mesmo dia)');
+  assert.equal(await L.cicloDaLista('clinica-exemplo', 'ligado', SEGUNDA_9H, g.p), 'sem-grupo'); assert.deepEqual(g.registro, ['jaFeita', 'reivindicar:ligado'], 'sem grupo: anota o dia e pára, sem ler o CRM');
 });
 
 test('CICLO: SECO nunca envia (nem com grupo e canal): anota a marca «seco» e o log leva só a contagem', async () => {
@@ -240,4 +241,26 @@ test('TETO: as 200 conversas contadas são só as da unidade (as de outra caixa 
   let n3 = 0; const so = await L.lerPaginasDaUnidade(async () => { n3++; return Array.from({ length: 25 }, (_, i) => bruta(i, 9)); }, aceita);
   assert.equal(so.conversas.length, 0); assert.equal(n3, L.PAGINAS_NO_MAXIMO);
   // antes (teto de 8 páginas = 200 conversas BRUTAS) a unidade acima ficaria com ~190; agora são 200 da unidade
+});
+
+test('SEM DESTINO: ligada, sem o canal dos avisos (Evolution) ou sem grupo, registra UMA vez no dia e pára: os ciclos seguintes não leem o CRM; no dia seguinte tenta de novo; em seco não importa', async () => {
+  for (const [opcao, esperado] of [[{ canal: false }, 'sem-canal'], [{ grupo: null }, 'sem-grupo']] as const) {
+    const c = portas(opcao); const avisos: string[] = [];
+    assert.equal(await L.cicloDaLista('clinica-exemplo', 'ligado', SEGUNDA_9H, c.p, (m) => avisos.push(m)), esperado);
+    for (const min of [10, 20, 30, 40]) assert.equal(await L.cicloDaLista('clinica-exemplo', 'ligado', { ...SEGUNDA_9H, min }, c.p, (m) => avisos.push(m)), 'ja-feita', 'os ciclos seguintes do dia caem na marca');
+    assert.equal(c.registro.filter((x) => x === 'ler').length, 0, 'o CRM não é lido nenhuma vez');
+    assert.equal(avisos.length, 1, 'avisa no log UMA vez no dia'); assert.equal(c.enviados.length, 0);
+    assert.equal(await L.cicloDaLista('clinica-exemplo', 'ligado', { ...SEGUNDA_9H, dia: 15 }, c.p), esperado, 'no dia seguinte tenta de novo');
+  }
+  const s = portas({ canal: false });
+  assert.equal(await L.cicloDaLista('clinica-exemplo', 'seco', SEGUNDA_9H, s.p), 'seco', 'em seco o canal não é conferido (nada é enviado de qualquer jeito)');
+});
+
+test('SEM ETAPA QUE EXIJA: conta sem nenhuma etapa exigente não monta filtro vazio (o CRM o recusaria): não há o que consultar', async () => {
+  const { etapasParaPedir } = L;
+  const semExigencia = { comercial: [{ papel: 'Novo lead', nome: 'Entrada' }, { papel: 'Sofia qualifica', nome: 'Qualificando' }], tratamento: [] } as unknown as import('./chatwoot-etapas.js').MapaDeEtapas;
+  assert.deepEqual(etapasParaPedir(semExigencia), []);
+  assert.equal(L.consultaDasEtapas(etapasParaPedir(semExigencia)), null, 'nenhum pedido ao CRM');
+  assert.equal(L.consultaDasEtapas([]), null);
+  assert.ok(L.consultaDasEtapas(['Agendado']), 'com etapa, o pedido sai');
 });

@@ -27,11 +27,13 @@ export function portasReaisDaLista(slug: string): PortasDaLista | null {
   const regra = (modo: 'seco' | 'ligado') => (modo === 'seco' ? `${REGRA_DA_LISTA}~seco` : REGRA_DA_LISTA);
   return {
     async ler() {
+      const mapa = etapasDaConta(conta);
+      const corpo = consultaDasEtapas(etapasParaPedir(mapa));
+      // conta sem nenhuma etapa que exija algo: não há o que consultar (nem as definições): «nada a listar»
+      if (!corpo) return { conversas: [], mapa, tem: () => false, linkDe: () => null };
       const defs = (await chamar(ctx, 'GET', 'custom_attribute_definitions', { query: { attribute_model: 'conversation_attribute' }, baixa: true, origem: 'lista-faltam-dados' })) as unknown;
       const chaves = new Set((Array.isArray(defs) ? defs : []).map((d: any) => (typeof d?.attribute_key === 'string' ? d.attribute_key : '')).filter(Boolean));
       if (!chaves.size) return null; // sem as definições a lista não sabe o que a conta exige
-      const mapa = etapasDaConta(conta);
-      const corpo = consultaDasEtapas(etapasParaPedir(mapa));
       const { conversas, noTeto } = await lerPaginasDaUnidade(
         async (pagina) => {
           const r = (await chamar(ctx, 'POST', 'conversations/filter', { query: { page: String(pagina) }, corpo, baixa: true, origem: 'lista-faltam-dados' })) as { payload?: unknown[] } | null;
@@ -50,6 +52,7 @@ export function portasReaisDaLista(slug: string): PortasDaLista | null {
     async jaFeita(chave, modo) {
       return !!(await prisma.chatwootReguaDisparo.findFirst({ where: { caixa: caixas[0]!, conversationId: 0, regra: regra(modo), chave }, select: { id: true } }));
     },
+    canalPronto: () => !!(process.env.EVOLUTION_ALERT_URL && process.env.EVOLUTION_ALERT_HEADER && process.env.EVOLUTION_ALERT_VALUE),
     grupo: () => grupoDaDemora(slug),
     async reivindicar(chave, modo, resumo) {
       try {

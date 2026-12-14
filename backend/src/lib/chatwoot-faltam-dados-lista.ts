@@ -132,8 +132,12 @@ export function etapasParaPedir(mapa: MapaDeEtapas): string[] {
   return [...new Set(nomes.filter((x): x is string => !!x))];
 }
 
-/** O corpo do `POST conversations/filter`: conversas ABERTAS (status E etapa, uma linha por etapa ligadas por OU; o filtro do Chatwoot não tem parênteses). */
-export function consultaDasEtapas(nomesDeEtapa: readonly string[]): { payload: Array<Record<string, unknown>> } {
+/**
+ * O corpo do `POST conversations/filter`: conversas ABERTAS (status E etapa, uma linha por etapa ligadas por OU; o filtro do Chatwoot não tem parênteses).
+ * Conta sem NENHUMA etapa que exija algo: null (o filtro vazio seria recusado pelo CRM; não há o que consultar, a lista é «nada a listar»).
+ */
+export function consultaDasEtapas(nomesDeEtapa: readonly string[]): { payload: Array<Record<string, unknown>> } | null {
+  if (!nomesDeEtapa.length) return null;
   const l: Array<Record<string, unknown>> = [];
   nomesDeEtapa.forEach((nome, i) => {
     const fim = i === nomesDeEtapa.length - 1;
@@ -177,6 +181,8 @@ export async function lerPaginasDaUnidade(buscar: (pagina: number) => Promise<un
 }
 
 export interface PortasDaLista {
+  /** o canal dos avisos (Evolution) está configurado neste servidor? Sem ele, ligada, a lista não tem como sair: anota o dia e pára (nada de reler o CRM a cada ciclo) */
+  canalPronto(): boolean;
   /** a marca do dia já existe (a lista deste dia já foi mandada, ou anotada em seco)? Perguntado ANTES de ler o CRM: depois de enviar, nada mais é lido naquele dia */
   jaFeita(chave: string, modo: 'seco' | 'ligado'): Promise<boolean>;
   /** as conversas abertas das etapas que exigem algo + as definições da conta; null = não deu para ler (nada é mandado) */
@@ -189,7 +195,7 @@ export interface PortasDaLista {
   enviar(grupo: string, texto: string): Promise<'ok' | 'nao_saiu' | 'incerto' | 'recusado'>;
 }
 
-export type DesfechoDaLista = 'fora-da-janela' | 'sem-leitura' | 'nada-a-listar' | 'sem-grupo' | 'ja-feita' | 'seco' | 'enviada' | 'nao-saiu' | 'incerto';
+export type DesfechoDaLista = 'fora-da-janela' | 'sem-leitura' | 'nada-a-listar' | 'sem-grupo' | 'sem-canal' | 'ja-feita' | 'seco' | 'enviada' | 'nao-saiu' | 'incerto';
 
 /**
  * Um ciclo da lista para UMA unidade (`estado` nunca é `desligado` aqui). Nunca lança. Em seco decide, anota a marca (`~seco`) e escreve no log o que mandaria (a contagem, nunca os nomes).
@@ -200,16 +206,19 @@ export async function cicloDaLista(slug: string, estado: 'seco' | 'ligado', part
   const chave = `${slug}|${h.dia}`;
   try {
     if (await p.jaFeita(chave, estado)) return 'ja-feita'; // a marca do dia vem ANTES da leitura do CRM
+    // ligada e SEM para onde mandar (canal dos avisos ou grupo não configurado): registra UMA vez no dia e pára; os ciclos seguintes do dia caem na marca e não leem o CRM. Configurar depois vale a partir do dia seguinte
+    if (estado === 'ligado' && (!p.canalPronto() || !p.grupo())) {
+      const semCanal = !p.canalPronto();
+      if (!(await p.reivindicar(chave, estado, semCanal ? 'canal dos avisos não configurado: nada enviado' : 'grupo da clínica não configurado: nada enviado'))) return 'ja-feita';
+      aviso(`lista-faltam-dados: ${semCanal ? 'o canal dos avisos (Evolution) não está configurado' : 'sem grupo configurado para a unidade'}; nada será mandado hoje`, { unit: slug });
+      return semCanal ? 'sem-canal' : 'sem-grupo';
+    }
     const leitura = await p.ler();
     if (!leitura) return 'sem-leitura';
     const itens = itensDaLista(leitura.conversas, leitura);
     const texto = textoDaLista(itens, { rotuloDaEtapa: (papel) => rotuloDaEtapaNaLista(leitura.mapa, papel), linkDe: leitura.linkDe });
     if (!texto) return 'nada-a-listar';
     const grupo = p.grupo();
-    if (!grupo && estado === 'ligado') {
-      aviso('lista-faltam-dados: sem grupo configurado para a unidade; nada foi mandado', { unit: slug, pacientes: itens.length });
-      return 'sem-grupo';
-    }
     if (!(await p.reivindicar(chave, estado, `${estado === 'seco' ? 'mandaria' : 'mandou'} a lista de ${itens.length} paciente(s)`))) return 'ja-feita';
     if (estado === 'seco') {
       aviso('lista-faltam-dados: mandaria a lista (só no papel, nada foi enviado)', { unit: slug, pacientes: itens.length, temGrupo: !!grupo, caracteres: texto.length });
