@@ -14,6 +14,10 @@
 import { logger } from './logger.js';
 import { prisma } from './prisma.js';
 import { caixasSemEnvio } from './chatwoot-modo-whatsapp.js';
+import { conversaDoChatwoot, type ConversaRegua } from './chatwoot-regua.js';
+import { chaveDoTelefone } from './chatwoot-lida.js';
+import { configDaUnidade } from './chatwoot-unidades.js';
+import { paginasDaCaixa } from './chatwoot-caixa-lista.js';
 import { saidasDaCaixa, type SaidaLida } from './caixa-vigia-envio.js';
 import { chamar, contextoDaCaixa, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 
@@ -108,6 +112,8 @@ export function memoriaNoBanco(): MemoriaDoEpisodio {
 
 export interface OpcoesDoVeredito {
   env?: NodeJS.ProcessEnv;
+  /** o detector (as saídas sem id) está ligado? Falso: só vale a lista `CRM_CAIXAS_SEM_ENVIO`. Padrão: sim */
+  detector?: boolean;
   agora?: number;
   /** a leitura das saídas (a do vigia de envio parado; o teste troca) */
   saidas?: (caixa: number, desdeMs: number) => Promise<SaidaLida[]>;
@@ -131,7 +137,7 @@ export async function entrouMensagemDepois(ctx: ContextoChatwoot, caixa: number,
  */
 export async function caixaSemEntrega(ctx: ContextoChatwoot, caixa: number, oficial: boolean, o: OpcoesDoVeredito = {}): Promise<CaixaSemEntrega> {
   if (caixasSemEnvio(o.env ?? process.env).includes(caixa)) return { parada: true, motivo: 'configurada', n: 0, desde: null };
-  if (!oficial) return NAO_PARADA;
+  if (!oficial || o.detector === false) return NAO_PARADA;
   const agora = o.agora ?? Date.now();
   const chave = `${ctx.conta?.url ?? ''}|${ctx.conta?.conta ?? ''}|${caixa}`;
   const guardado = veredictos.get(chave);
@@ -163,4 +169,67 @@ export async function caixaSemEntrega(ctx: ContextoChatwoot, caixa: number, ofic
     // com episódio aberto a caixa SEGUE parada (a leitura falhar não é prova de que voltou); sem episódio, não bloqueia
     return aberto ? { parada: true, motivo: 'sem-id', n: 0, desde: aberto.desde } : NAO_PARADA;
   }
+}
+
+// ── a nota para a equipe ─────────────────────────────────────────────────────────────────────────
+
+/** Conversa de outra caixa só conta como «ativa» (o paciente recebe o mesmo lembrete por ela) se mexeram nela há menos que isto. */
+export const ATIVA_ATE_MS = 30 * 24 * HORA;
+
+export interface PortasDaNota {
+  /** a pessoa (mesmo contato ou telefone) tem conversa ATIVA em outra caixa da unidade? Lança se não deu para ler: quem chama NÃO deixa nota. */
+  outraCaixaAtiva(c: Pick<ConversaRegua, 'contatoId' | 'telefone'>, agora: number): Promise<boolean>;
+  /** o nome do número que entrega, lido do cadastro do CRM («WhatsApp da unidade · Não oficial · 5883»); null = não achei */
+  nomeDoNumero(): Promise<string | null>;
+}
+
+/**
+ * As leituras da nota: as outras caixas da unidade (menos a parada e as de histórico) lidas UMA vez por ciclo, e o nome do número da caixa Evolution (GET inboxes).
+ * Só lê quando há um lembrete a segurar; nada é escrito.
+ */
+export function portasDaNota(ctx: ContextoChatwoot, slug: string, parada: number): PortasDaNota {
+  const cfg = configDaUnidade(slug);
+  const outras = (cfg?.caixas ?? []).filter((x) => x.tipo !== 'historico' && x.id !== parada).map((x) => x.id);
+  const entrega = cfg?.caixas.find((x) => x.tipo === 'evolution' && x.id !== parada)?.id;
+  type Item = { atividade: number };
+  let indice: Promise<{ tel: Map<string, Item[]>; contato: Map<number, Item[]> }> | null = null;
+  const ler = () =>
+    (indice ??= (async () => {
+      const tel = new Map<string, Item[]>();
+      const contato = new Map<number, Item[]>();
+      for (const caixa of outras) {
+        const cx = contextoDaCaixa(ctx, caixa);
+        if (!cx) throw new Error(`a caixa ${caixa} não tem conta do CRM válida`);
+        const lida = await paginasDaCaixa(cx, caixa, { maxPaginas: 200, validadeMs: 0, origem: 'regua' });
+        if (lida.truncada) throw new Error(`a caixa ${caixa} tem páginas demais para conferir`);
+        for (const pagina of lida.paginas) {
+          for (const raw of pagina) {
+            const c = conversaDoChatwoot(raw);
+            if (!c) continue;
+            const item = { atividade: Number((raw as { last_activity_at?: unknown })?.last_activity_at) || 0 };
+            const k = chaveDoTelefone(c.telefone);
+            if (k) tel.set(k, [...(tel.get(k) ?? []), item]);
+            if (c.contatoId) contato.set(c.contatoId, [...(contato.get(c.contatoId) ?? []), item]);
+          }
+        }
+      }
+      return { tel, contato };
+    })());
+  let nome: Promise<string | null> | null = null;
+  return {
+    async outraCaixaAtiva(c, agora) {
+      const { tel, contato } = await ler();
+      const k = chaveDoTelefone(c.telefone);
+      const todas = [...(contato.get(c.contatoId ?? -1) ?? []), ...((k && tel.get(k)) || [])];
+      return todas.some((i) => agora - i.atividade * 1000 <= ATIVA_ATE_MS);
+    },
+    nomeDoNumero() {
+      return (nome ??= (async () => {
+        if (!entrega) return null;
+        const r = (await chamar(ctx, 'GET', 'inboxes', { baixa: true, origem: 'regua' }).catch(() => null)) as { payload?: Array<{ id?: unknown; name?: unknown }> } | null;
+        const n = r?.payload?.find((i) => Number(i?.id) === entrega)?.name;
+        return typeof n === 'string' && n.trim() ? n.trim().slice(0, 80) : null;
+      })());
+    },
+  };
 }
