@@ -80,6 +80,7 @@ import {
 } from './chatwoot-regua.js';
 import { configDaUnidade, nomeDoModeloNaMeta, prefixoDaCaixa } from './chatwoot-unidades.js';
 import { ehConversaJunta, maisTarde, reguaPorPessoa, ultimaDaPessoa } from './chatwoot-regua-pessoa.js';
+import { caixasDoCartaoUnicoNaLista } from './chatwoot-cartao-unico-caixas.js';
 import { ultimoPedidoDeSaidaDoContato } from './disparo/chatwoot/mensagens.js';
 import { classificarMensagem } from './crm-demora/regras.js';
 import { USUARIO_ROBO } from './chatwoot-pausa.js';
@@ -199,10 +200,10 @@ export interface Chat {
    */
   conversasDaPessoa?(contato: number): Promise<Array<{ id: number; caixa: number; junta: boolean }>>;
   /**
-   * O envio desta conversa CHEGA ao WhatsApp? A última mensagem pública nossa tem o id do WhatsApp (`source_id`) ou está entregue/lida. Caixa que registra «enviado» sem entregar nada (número fora
-   * do ar) devolve false: o registro dela não cala a conversa irmã. Lança se não deu para ler.
+   * O envio desta conversa FALHOU de forma EXPLÍCITA (a última mensagem pública nossa tem `status: failed`)? Só isto libera o registro da irmã: «enviado, sem id, há 1 min» CALA (11 de 12 envios saem sem id e o status
+   * demora minutos). Erro na chamada de envio já desfaz o registro (o ciclo apaga a linha). Lança se não deu para ler.
    */
-  envioSaudavel?(conversationId: number): Promise<boolean>;
+  envioFalhou?(conversationId: number): Promise<boolean>;
 }
 
 /** Cartão ativo no Kommo da unidade para este telefone (null = nenhum). Lança se não deu para consultar. */
@@ -244,6 +245,8 @@ export interface DepsDoCiclo {
   cerebro?: PortaDoCerebro;
   /** o estado EFETIVO da régua por pessoa na unidade (`chatwoot-regua-por-pessoa`); sem ela vale `reguaPorPessoa(slug)` (cartão único desligado = desligada) */
   estadoDaPessoa?: (slug: string) => Estado;
+  /** as caixas do GRUPO do cartão único da unidade (sem ela vale `CHATWOOT_CARTAO_UNICO_CAIXAS`) */
+  caixasDoGrupo?: (slug: string) => readonly number[];
 }
 
 /**
@@ -558,12 +561,11 @@ export function chatDoChatwoot(ctx: ContextoChatwoot): Chat {
         .map((x) => ({ id: Number(x?.id), caixa: Number(x?.inbox_id), junta: typeof x?.custom_attributes?.cartao_unico_ref === 'string' && x.custom_attributes.cartao_unico_ref !== '' }))
         .filter((x) => Number.isInteger(x.id) && x.id > 0 && Number.isInteger(x.caixa) && x.caixa > 0);
     },
-    async envioSaudavel(conversationId) {
+    async envioFalhou(conversationId) {
       const r = (await chamar(ctx, 'GET', `conversations/${conversationId}/messages`, { baixa: true, origem: 'regua-pessoa' })) as { payload?: any[] } | null;
       if (!r || !Array.isArray(r.payload)) throw new Error(`não consegui ler as mensagens da conversa ${conversationId}`);
-      const nossas = r.payload.filter((m) => m?.message_type === 1 && m?.private !== true && !m?.content_attributes?.external_echo).sort((a, b) => Number(b?.created_at) - Number(a?.created_at));
-      const ultima = nossas[0];
-      return !!ultima && (!!String(ultima.source_id ?? '').trim() || ['delivered', 'read'].includes(String(ultima.status ?? '')));
+      const ultima = r.payload.filter((m) => m?.message_type === 1 && m?.private !== true && !m?.content_attributes?.external_echo).sort((a, b) => Number(b?.created_at) - Number(a?.created_at))[0];
+      return String(ultima?.status ?? '') === 'failed';
     },
     async templatesAprovados(caixa) {
       const r = (await chamar(ctx, 'GET', `inboxes/${caixa}/message_templates`)) as { payload?: unknown[] } | null;
@@ -796,7 +798,8 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
   // RÉGUA POR PESSOA (`chatwoot-regua-por-pessoa`): desligada (ou com o cartão único desligado) a régua é EXATAMENTE a de sempre — nenhuma leitura a mais, nenhuma marca lida
   const estadoPessoa: Estado = deps.estadoDaPessoa ? deps.estadoDaPessoa(slug) : reguaPorPessoa(slug);
   const pessoaLigada = estadoPessoa === 'ligado';
-  const caixasDaPessoa = new Set((configDaUnidade(slug)?.caixas ?? []).filter((x) => x.tipo !== 'historico').map((x) => x.id));
+  // as caixas do GRUPO do cartão único: lista explícita por unidade (a caixa 3, o 5883 antigo, fica de fora); a régua por pessoa só age entre elas
+  const caixasDaPessoa = new Set<number>(deps.caixasDoGrupo ? deps.caixasDoGrupo(slug) : caixasDoCartaoUnicoNaLista(slug));
   const feitosLinhas = await armazem.feitos(caixa, new Date(agora.getTime() - DIAS_DE_FEITOS * 86_400_000));
   const feitosPorConversa = new Map<number, Set<string>>();
   const mandadosPorConversa = new Map<number, Set<string>>(); // só o que saiu de verdade (modo ligado)
@@ -834,7 +837,7 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
   const lerFeitosDasOutras = (): Promise<FeitosDasOutras | null> =>
     (feitosDasOutras ??= (async () => {
       const o: FeitosDasOutras = { feitos: new Map(), em: new Map(), mandados: new Map() };
-      for (const outra of caixasDaUnidade.filter((x) => x !== caixa)) {
+      for (const outra of [...caixasDaPessoa].filter((x) => x !== caixa)) {
         for (const f of await armazem.feitos(outra, desdeDosFeitos)) {
           const k = `${f.regra}|${f.chave}`;
           (o.feitos.get(f.conversationId) ?? o.feitos.set(f.conversationId, new Set()).get(f.conversationId)!).add(k);
@@ -901,13 +904,13 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
     }
     return p;
   };
-  /** O envio dessa conversa chega ao WhatsApp? (uma leitura por conversa por ciclo) */
-  const envioSaudavelCache = new Map<number, Promise<boolean>>();
-  const envioSaudavelDe = (id: number): Promise<boolean> => {
-    let p = envioSaudavelCache.get(id);
+  /** O envio dessa conversa falhou de forma explícita? (uma leitura por conversa por ciclo) */
+  const envioFalhouCache = new Map<number, Promise<boolean>>();
+  const envioFalhouDe = (id: number): Promise<boolean> => {
+    let p = envioFalhouCache.get(id);
     if (!p) {
-      p = deps.chat.envioSaudavel!(id);
-      envioSaudavelCache.set(id, p);
+      p = deps.chat.envioFalhou!(id);
+      envioFalhouCache.set(id, p);
     }
     return p;
   };
@@ -978,8 +981,8 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
       // ── RÉGUA POR PESSOA (só quando algo vai SAIR: a decisão de sempre não gasta nenhuma leitura a mais) ──
       // Em TODA conversa cuja pessoa tenha alguma junta pelo cartão único, não só nas juntas (a conversa da caixa antiga não tem o carimbo e manda em dobro). As irmãs valem em três coisas:
       // (1) a ÚLTIMA mensagem da pessoa (resposta do paciente por qualquer número zera a espera; a janela de 24 h NÃO muda: é DESTE número); (2) cada mensagem sai UMA vez por pessoa;
-      // (3) só cala esta conversa o registro de uma irmã cujo ENVIO chegou ao WhatsApp (id da mensagem): envio sem entrega, ou por caixa fora do ar, não cala a outra.
-      if (estadoPessoa !== 'desligado' && decisao.disparos.length && c.contatoId && chat.conversasDaPessoa) {
+      // (3) o registro de envio de uma irmã cala esta conversa para a mesma mensagem e chave, com ou sem id do WhatsApp; só falha EXPLÍCITA (status failed) libera.
+      if (estadoPessoa !== 'desligado' && caixasDaPessoa.has(caixa) && decisao.disparos.length && c.contatoId && chat.conversasDaPessoa) {
         let irmasDaPessoa: Array<{ id: number; caixa: number; junta: boolean }>;
         try {
           irmasDaPessoa = (await chat.conversasDaPessoa(c.contatoId)).filter((x) => x.id !== c.id && caixasDaPessoa.has(x.caixa));
@@ -1008,8 +1011,8 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
             const outras = await lerFeitosDasOutras();
             if (!outras) continue; // sem saber o que a outra caixa já mandou, não manda (tenta no próximo ciclo)
             for (const id of ids) {
-              // o registro da irmã só vale se o envio dela chegou ao WhatsApp; sem a porta (ou sem como conferir) vale como sempre valeu
-              if (chat.envioSaudavel && !(await envioSaudavelDe(id))) continue;
+              // o registro da irmã CALA esta conversa; só uma falha EXPLÍCITA do envio dela (status failed) o libera
+              if (chat.envioFalhou && (await envioFalhouDe(id))) continue;
               for (const f of feitosPorConversa.get(id) ?? []) feitosDaConversa.add(f);
               for (const f of outras.feitos.get(id) ?? []) feitosDaConversa.add(f);
               for (const [k, t] of feitosEmPorConversa.get(id) ?? []) feitosEm.set(k, t);

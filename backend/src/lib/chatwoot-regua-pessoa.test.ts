@@ -73,8 +73,8 @@ function chatFalso(
   o: {
     irmas?: Array<{ id: number; caixa: number; junta: boolean }>;
     ultimaPublica?: (id: number) => MensagemResumo | null;
-    /** o envio da irmã chega ao WhatsApp? (ausente = a porta não existe) */
-    saudavel?: Record<number, boolean>;
+    /** o envio da irmã FALHOU de forma explícita (status failed)? (ausente = a porta não existe) */
+    falhou?: Record<number, boolean>;
     ultimaDoPaciente?: (id: number) => Date | null;
     aprovados?: string[];
   } = {},
@@ -91,12 +91,13 @@ function chatFalso(
     async templatesAprovados() { return new Map<string, number | null>((o.aprovados ?? []).map((n) => [n, null] as const)); },
     async etiquetas() {}, async mudarEtiquetas() {},
     ...(o.irmas ? { async conversasDaPessoa(contato: number) { leiturasDaPessoa.push(contato); return o.irmas!; } } : {}),
-    ...(o.saudavel ? { async envioSaudavel(id: number) { return o.saudavel![id] ?? false; } } : {}),
+    ...(o.falhou ? { async envioFalhou(id: number) { return o.falhou![id] ?? false; } } : {}),
   };
   return { chat, mensagens, leiturasDaPessoa, buscasDaUltima };
 }
 
-const comPessoa = (armazem: Armazem, chat: Chat, estado: 'ligado' | 'seco' | 'desligado'): DepsDoCiclo => ({ armazem, chat, pausa: async () => undefined, estadoDaPessoa: () => estado });
+/** o GRUPO do cartão único é só a caixa 2 e a 10 (a 3, o 5883 antigo, fica de fora) */
+const comPessoa = (armazem: Armazem, chat: Chat, estado: 'ligado' | 'seco' | 'desligado'): DepsDoCiclo => ({ armazem, chat, pausa: async () => undefined, estadoDaPessoa: () => estado, caixasDoGrupo: () => [2, 10] });
 /** caixa 2 (régua) e caixa 10 (outro número) na unidade; ambas com régua, como a caixa 3 antiga e a 2 */
 async function comCaixas(corpo: () => Promise<void>, caixas: CaixaConfig[] = [{ id: 2, tipo: 'cloud' }, { id: 10, tipo: 'cloud' }]) {
   aplicarConfigs([{ ...SEMENTE_PARAUAPEBAS, caixas }]);
@@ -323,38 +324,53 @@ test('só age quando a PESSOA tem alguma conversa JUNTA pelo cartão único: nen
   });
 });
 
-test('a pessoa tem alguma conversa junta, a conversa da caixa 3 (sem carimbo) é conferida também: a véspera não sai em dobro', async () => {
+const COM_TRES = [{ id: 2, tipo: 'cloud' as const }, { id: 3, tipo: 'cloud' as const }, { id: 10, tipo: 'cloud' as const }];
+
+test('«enviado, sem id, há 1 min» CALA: o registro de envio de uma conversa da pessoa (nas caixas do grupo) cala a outra para a mesma mensagem e chave', async () => {
   await comCaixas(async () => {
     const { armazem } = armazemFalso();
-    const irmas = [{ id: 1, caixa: 2, junta: true }, { id: 3, caixa: 3, junta: false }, { id: 2, caixa: 10, junta: true }];
-    const n2 = chatFalso(() => [bruta(1, CONSULTA)], { irmas });
-    const n3 = chatFalso(() => [bruta(3, CONSULTA, { junta: false })], { irmas });
-    await cicloDaCaixa(comPessoa(armazem, n2.chat, 'ligado'), 2, SLUG, 'seco', U, ANTES_DA_VESPERA);
-    await cicloDaCaixa(comPessoa(armazem, n3.chat, 'ligado'), 3, SLUG, 'seco', U, ANTES_DA_VESPERA);
-    await cicloDaCaixa(comPessoa(armazem, n2.chat, 'ligado'), 2, SLUG, 'seco', U, VESPERA);
-    await cicloDaCaixa(comPessoa(armazem, n3.chat, 'ligado'), 3, SLUG, 'seco', U, VESPERA);
-    assert.equal(n2.mensagens.length + n3.mensagens.length, 1);
-  }, [{ id: 2, tipo: 'cloud' }, { id: 3, tipo: 'cloud' }, { id: 10, tipo: 'cloud', automacoes: ['chatwoot-ia', 'chatwoot-cartao-unico'] }]);
+    const irmas = [{ id: 1, caixa: 2, junta: true }, { id: 2, caixa: 10, junta: true }];
+    const n10 = chatFalso(() => [bruta(2, CONSULTA)], { irmas, falhou: {} }); // a porta existe e ninguém falhou: só o registro conta (sem id do WhatsApp, sem status)
+    const n2 = chatFalso(() => [bruta(1, CONSULTA)], { irmas, falhou: {} });
+    await cicloDaCaixa(comPessoa(armazem, n10.chat, 'ligado'), 10, SLUG, 'ligado', U, ANTES_DA_VESPERA);
+    await cicloDaCaixa(comPessoa(armazem, n10.chat, 'ligado'), 10, SLUG, 'ligado', U, VESPERA);
+    await cicloDaCaixa(comPessoa(armazem, n2.chat, 'ligado'), 2, SLUG, 'ligado', U, new Date(VESPERA.getTime() + 60_000)); // 1 min depois
+    assert.equal(n10.mensagens.filter((m) => /consulta-vespera|vespera/i.test(m.texto) || !m.privada).length >= 1, true);
+    assert.equal(n2.mensagens.length, 0, 'a 2 não repete: o registro da 10 cala, mesmo sem confirmação de entrega');
+  });
 });
 
-test('caixa 3 MUDA (o registro dela é «enviado» sem id do WhatsApp): o registro NÃO cala a caixa 2, que manda o lembrete; com a entrega provada, cala', async () => {
-  const caixas = [{ id: 2, tipo: 'cloud' as const }, { id: 3, tipo: 'cloud' as const }, { id: 10, tipo: 'cloud' as const, automacoes: ['chatwoot-ia', 'chatwoot-cartao-unico'] }];
-  const irmas = [{ id: 1, caixa: 2, junta: true }, { id: 3, caixa: 3, junta: false }, { id: 2, caixa: 10, junta: true }];
-  async function cenario(envioDaTresChega: boolean) {
-    const { armazem } = armazemFalso();
-    const n3 = chatFalso(() => [bruta(3, CONSULTA, { junta: false })], { irmas, saudavel: { 1: true, 2: true } });
-    const n2 = chatFalso(() => [bruta(1, CONSULTA)], { irmas, saudavel: { 3: envioDaTresChega, 2: true } });
-    // a caixa 3 (resolvida/muda) registra a véspera como enviada
+test('só falha EXPLÍCITA libera: se o último envio da irmã tem status failed, a outra manda', async () => {
+  await comCaixas(async () => {
+    for (const [falhou, esperado] of [[false, 0], [true, 1]] as const) {
+      const { armazem } = armazemFalso();
+      const irmas = [{ id: 1, caixa: 2, junta: true }, { id: 2, caixa: 10, junta: true }];
+      const n10 = chatFalso(() => [bruta(2, CONSULTA)], { irmas, falhou: { 2: falhou, 1: false } });
+      const n2 = chatFalso(() => [bruta(1, CONSULTA)], { irmas, falhou: { 2: falhou, 1: false } });
+      await cicloDaCaixa(comPessoa(armazem, n10.chat, 'ligado'), 10, SLUG, 'seco', U, ANTES_DA_VESPERA);
+      await cicloDaCaixa(comPessoa(armazem, n10.chat, 'ligado'), 10, SLUG, 'seco', U, VESPERA);
+      await cicloDaCaixa(comPessoa(armazem, n2.chat, 'ligado'), 2, SLUG, 'seco', U, ANTES_DA_VESPERA);
+      await cicloDaCaixa(comPessoa(armazem, n2.chat, 'ligado'), 2, SLUG, 'seco', U, new Date(VESPERA.getTime() + 60_000));
+      assert.equal(n2.mensagens.filter((m) => /consulta-vespera/.test(m.texto)).length, esperado, `falhou=${falhou}`);
+    }
+  });
+});
+
+test('caixa 3 FORA do grupo: o registro dela não cala a 2, a conversa dela não é conferida e a régua dela é a de sempre (ela sai da régua em outro PR)', async () => {
+  await comCaixas(async () => {
+    const { armazem, disparos } = armazemFalso();
+    const irmas = [{ id: 1, caixa: 2, junta: true }, { id: 3, caixa: 3, junta: false }, { id: 2, caixa: 10, junta: true }];
+    const n3 = chatFalso(() => [bruta(3, CONSULTA, { junta: false })], { irmas });
+    const n2 = chatFalso(() => [bruta(1, CONSULTA)], { irmas });
     await cicloDaCaixa(comPessoa(armazem, n3.chat, 'ligado'), 3, SLUG, 'seco', U, ANTES_DA_VESPERA);
     await cicloDaCaixa(comPessoa(armazem, n3.chat, 'ligado'), 3, SLUG, 'seco', U, VESPERA);
+    assert.equal(n3.leiturasDaPessoa.length, 0, 'a 3 não está no grupo: nenhuma leitura da pessoa');
+    assert.equal(n3.mensagens.length, 1, 'a régua da 3 é a de sempre');
     await cicloDaCaixa(comPessoa(armazem, n2.chat, 'ligado'), 2, SLUG, 'seco', U, ANTES_DA_VESPERA);
     await cicloDaCaixa(comPessoa(armazem, n2.chat, 'ligado'), 2, SLUG, 'seco', U, VESPERA);
-    return { daTres: n3.mensagens.filter((m) => /consulta-vespera/.test(m.texto)).length, daDois: n2.mensagens.filter((m) => /consulta-vespera/.test(m.texto)).length };
-  }
-  await comCaixas(async () => {
-    assert.deepEqual(await cenario(false), { daTres: 1, daDois: 1 }, 'a 3 não entrega: o registro dela não cala a 2 (nem fica sem lembrete)');
-    assert.deepEqual(await cenario(true), { daTres: 1, daDois: 0 }, 'a 3 entrega: a 2 não repete (uma vez por pessoa)');
-  }, caixas);
+    assert.equal(n2.mensagens.filter((m) => /consulta-vespera/.test(m.texto)).length, 1, 'o registro da caixa 3 (fora do grupo) não cala a 2');
+    assert.ok(disparos.some((d) => d.caixa === 3) && disparos.some((d) => d.caixa === 2));
+  }, COM_TRES);
 });
 
 test('a janela de 24 h é DESTE número: o paciente que escreveu há minutos pelo OUTRO número não abre a janela da caixa 2 (vai o TEMPLATE)', async () => {
