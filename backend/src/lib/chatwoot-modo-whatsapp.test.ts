@@ -2212,6 +2212,11 @@ test('CONSULTA PERDIDA: «Não compareceu» → pílula «Faltou», «Desmarcado
   assert.equal(pilulas().length, 1);
   n.chat.custom_attributes = { situacao_consulta: 'Desmarcado' }; passar(n);
   assert.equal(pilulas().length, 0, 'sem data não sobra pílula solta'); assert.equal(n.linhaNo!.filhos.filter((f) => f.hasAttribute('data-dd-wa-consulta')).length, 0);
+  // o chip foi tirado por outro caminho e deixou a pílula para trás: a passada seguinte a limpa
+  n.chat.custom_attributes = { ...base, situacao_consulta: 'Desmarcado' }; passar(n);
+  n.linhaNo!.removeChild(chip()); assert.equal(pilulas().length, 1, 'ficou órfã');
+  n.chat.custom_attributes = {}; passar(n);
+  assert.equal(pilulas().length, 0, 'sem data e sem chip, a pílula órfã sai');
 });
 
 test('CONSULTA PERDIDA CSS: as cores aprovadas (vermelha #b42318 sobre #fdecea; âmbar #9a5b00 sobre #fff4e0), a cor com !important, a data riscada, e a faixa da consulta (#dd-cs) esconde a pílula junto com a data', () => {
