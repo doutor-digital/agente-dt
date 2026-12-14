@@ -13,6 +13,7 @@
  * Volta sozinha quando a conversa é RESOLVIDA — o status virando «resolvida», não a conversa já resolvida que ganhou a pausa (a próxima conversa do paciente começa com a IA ativa).
  * Nada vai ao paciente: só etiqueta, atribuição, atributos e uma nota privada.
  */
+import { fichaEmTratamento, motivoDePaciente } from './chatwoot-paciente-em-tratamento.js';
 import { logger } from './logger.js';
 import { chamar, type ContextoChatwoot, type SessaoDoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { caixasDaAutomacao, ehUsuarioCelular, sofiaSoEquipeNaCaixa } from './chatwoot-unidades.js';
@@ -25,6 +26,7 @@ export const ATRIBUTO_PAUSADA_POR = 'ia_pausada_por';
 export const USUARIO_ROBO = 2;
 export const NOTA_PAUSA = '⏸ IA pausada nesta conversa';
 export const NOTA_REATIVADA = '▶ IA reativada nesta conversa';
+export const NOTA_SEGUE_PAUSADA = '⏸ A conversa foi resolvida, mas a IA segue pausada: este contato já é paciente (tratamento/avaliação) — a equipe segue com ele. Para devolver à Sofia, use «Devolver para a Sofia».';
 
 export type AutorDaPausa = { tipo: 'pessoa'; id: number; nome: string } | { tipo: 'celular' };
 
@@ -116,6 +118,11 @@ export interface ConversaDaPausa {
   attrs: Record<string, unknown>;
   /** status da conversa no Chatwoot (`open`, `resolved`…): a volta sozinha da pausa só acontece quando ele MUDA para `resolved` */
   status?: string | null;
+  /**
+   * Já é paciente (funil de tratamento, «Fechou»/«Compareceu» ou a ficha do contato em tratamento — chatwoot-paciente-em-tratamento.ts): resolver a conversa
+   * NÃO devolve à Sofia (incidente da conversa 2842, 13/12/2026).
+   */
+  emTratamento?: boolean;
 }
 
 export interface PortaDaPausa {
@@ -136,6 +143,7 @@ export function conversaDaPausaDeRaw(raw: any): ConversaDaPausa {
     atendente: numero(raw?.meta?.assignee?.id),
     attrs: raw.custom_attributes && typeof raw.custom_attributes === 'object' ? { ...raw.custom_attributes } : {},
     status: typeof raw.status === 'string' ? raw.status : null,
+    ...(motivoDePaciente(raw.custom_attributes && typeof raw.custom_attributes === 'object' ? raw.custom_attributes : {}, fichaEmTratamento(raw?.meta?.sender?.custom_attributes)) ? { emTratamento: true } : {}),
   };
 }
 
@@ -190,7 +198,7 @@ const reativando = new Map<number, Promise<unknown>>();
  * Tira a pausa. `quem` = nome de quem reativou (painel) ou null (conversa resolvida).
  * Uma de cada vez por conversa: a segunda chamada simultânea espera a primeira, relê a conversa, vê que não está mais pausada e não repete a nota.
  */
-export async function reativar(conversa: number, quem: string | null, p: PortaDaPausa, o: OpcoesDaPausa = {}): Promise<'reativou' | 'nao-estava-pausada'> {
+export async function reativar(conversa: number, quem: string | null, p: PortaDaPausa, o: OpcoesDaPausa = {}): Promise<'reativou' | 'nao-estava-pausada' | 'segue-pausada'> {
   const antes = reativando.get(conversa) ?? Promise.resolve();
   const minha = antes.catch(() => undefined).then(() => reativarAgora(conversa, quem, p, o));
   reativando.set(conversa, minha);
@@ -201,9 +209,24 @@ export async function reativar(conversa: number, quem: string | null, p: PortaDa
   }
 }
 
-async function reativarAgora(conversa: number, quem: string | null, p: PortaDaPausa, o: OpcoesDaPausa): Promise<'reativou' | 'nao-estava-pausada'> {
+/** conversa → quando a nota «segue pausada» saiu (o mesmo fim de conversa chega em dois avisos: a nota sai uma vez) */
+const avisosSeguePausada = new Map<number, number>();
+const NOTA_SEGUE_PAUSADA_MS = 10 * 60_000;
+
+async function reativarAgora(conversa: number, quem: string | null, p: PortaDaPausa, o: OpcoesDaPausa): Promise<'reativou' | 'nao-estava-pausada' | 'segue-pausada'> {
   const c = await p.conversa(conversa);
   if (!c.etiquetas.includes(ETIQUETA_PAUSA)) return 'nao-estava-pausada';
+  // conversa RESOLVIDA de quem já é paciente: a pausa fica (a equipe segue com ele). Só a pessoa que clica em «Devolver para a Sofia» (`quem`) tira.
+  if (!quem && c.emTratamento) {
+    const antes = avisosSeguePausada.get(conversa) ?? 0;
+    const agora = p.agora().getTime();
+    if (!o.semNota && agora - antes >= NOTA_SEGUE_PAUSADA_MS) {
+      avisosSeguePausada.set(conversa, agora);
+      if (avisosSeguePausada.size > 5000) avisosSeguePausada.clear();
+      await p.nota(conversa, NOTA_SEGUE_PAUSADA).catch(() => undefined);
+    }
+    return 'segue-pausada';
+  }
   await p.etiquetas(conversa, c.etiquetas.filter((e) => e !== ETIQUETA_PAUSA));
   const { ia_pausada_por: _por, ia_pausada_em: _em, ...resto } = c.attrs;
   await p.atributos(conversa, resto).catch(() => undefined);

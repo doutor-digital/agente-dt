@@ -610,6 +610,26 @@ test('conversa já passada à equipe, paciente em tratamento, grupo e sem telefo
   assert.equal(await rodarSofia(M, portas({ lida: null }).p, novaMemoriaDaIa()), 'falhou');
 });
 
+test('quem JÁ É paciente (ficha em tratamento, «Fechou», «Compareceu») e escreve: a Sofia não responde e a conversa vai DIRETO para a equipe — conversa 2842', async () => {
+  const casos: Array<Partial<ConversaLida>> = [{ fichaEmTratamento: true }, { attrs: { etapa: 'Fechou' } }, { attrs: { etapa: 'Compareceu' } }, { attrs: { funil: 'Tratamento' } }];
+  for (const lida of casos) {
+    const a = portas({ estado: 'ligado', lida });
+    assert.equal(await rodarSofia(M, a.p, novaMemoriaDaIa()), 'calada', JSON.stringify(lida));
+    assert.equal(a.sofias.length + a.publicas.length, 0, 'nada ao paciente');
+    assert.equal(a.equipe.length, 1, 'passou para a equipe');
+    assert.match(a.equipe[0]!.motivo, /já é paciente/);
+  }
+  // já com a equipe (pausa ou passagem anterior): cala sem passar de novo
+  const ja = portas({ estado: 'ligado', lida: { fichaEmTratamento: true, etiquetas: ['esperando-humano'] } });
+  assert.equal(await rodarSofia(M, ja.p, novaMemoriaDaIa()), 'calada');
+  assert.equal(ja.equipe.length, 0);
+  // seco: só uma nota, nada passa
+  const seco = portas({ estado: 'seco', lida: { fichaEmTratamento: true } });
+  assert.equal(await rodarSofia(M, seco.p, novaMemoriaDaIa()), 'calada');
+  assert.equal(seco.equipe.length + seco.publicas.length, 0);
+  assert.ok(seco.notas.some((n) => /SECO.*passaria esta conversa para a equipe.*já é paciente/.test(n.texto)));
+});
+
 test('contato INTERNO (a equipe falando com o número da unidade — «libera», «acabando»): a Sofia não responde, nem nota', async () => {
   for (const estado of ['seco', 'ligado'] as const) {
     const a = portas({ estado, lida: { interno: true }, mensagens: [msg(0, 'Acabando'), msg(0, 'libera')] });
