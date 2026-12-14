@@ -2056,6 +2056,21 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/chatwoot-duplicados.ts',
   },
   {
+    id: 'chatwoot-cartao-unico',
+    chave: 'CHATWOOT_CARTAO_UNICO_SLUGS',
+    nome: 'Um cartão por pessoa nas duas caixas (CRM)',
+    resumo: 'Quem fala pelos dois números tem o MESMO cartão (etapa e campos) nas duas conversas.',
+    oQueFaz:
+      'A cada 2 min olha as pessoas que têm conversa em 2 caixas da unidade (ex.: o número da unidade e o de anúncios) e deixa o cartão igual nas duas: se só uma foi mudada desde a última junção, a cópia dela vale inteira; se as duas mudaram, ou uma é conversa nova, junta os campos e a conversa MAIS RECENTE ganha o conflito. Cada conversa leva um carimbo (cartao_unico_ref) para o ciclo seguinte saber quem mudou. A Sofia junta a pessoa na hora, antes de ler o cartão. «Só no papel» não grava nada: loga quantas pessoas, quantas cópias e quantos conflitos (ids, nunca nomes).',
+    pegadinha:
+      'Só copia campos de cartão (etapa, funil, consulta, motivos, tratamento); a PAUSA da IA segue por conversa, os atributos do CONTATO (os da importação do Kommo) não são tocados, grupo, arquivo do histórico e caixa de histórico ficam de fora. No máximo 20 conversas gravadas por ciclo; relê a conversa ao vivo antes de gravar e pula se ela mudou no caminho. Nunca apaga nem resolve conversa, nunca mexe em etiqueta. Gravar o cartão numa conversa pode fazer a régua, o CAPI e a agenda daquela caixa enxergarem a etapa nova no ciclo deles.',
+    risco: 'escreve-campo',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/chatwoot-cartao-unico.ts',
+  },
+  {
     id: 'chatwoot-rodizio',
     chave: 'CHATWOOT_RODIZIO_SLUGS',
     nome: 'Rodízio de conversas pelo turno (CRM)',

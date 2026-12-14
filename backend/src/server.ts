@@ -113,6 +113,7 @@ import { startChatwootSofiaRetomadaWorker, stopChatwootSofiaRetomadaWorker } fro
 import { startChatwootSofiaModeloWorker, stopChatwootSofiaModeloWorker } from './lib/chatwoot-sofia-modelo-worker.js';
 import { startChatwootEsperaPerdidaWorker, stopChatwootEsperaPerdidaWorker } from './lib/chatwoot-espera-perdida-worker.js';
 import { startChatwootDuplicadosWorker, stopChatwootDuplicadosWorker } from './lib/chatwoot-duplicados.js';
+import { startChatwootCartaoUnicoWorker, stopChatwootCartaoUnicoWorker } from './lib/chatwoot-cartao-unico.js';
 import { startChatwootRodizioWorker, stopChatwootRodizioWorker } from './lib/chatwoot-rodizio.js';
 import { startChatwootPresencaWorker, stopChatwootPresencaWorker } from './lib/chatwoot-presenca.js';
 import { startChatwootCapiWorker, stopChatwootCapiWorker } from './lib/chatwoot-capi.js';
@@ -394,6 +395,7 @@ async function main(): Promise<void> {
       startChatwootSofiaModeloWorker(); // a Sofia escolhe o modelo aprovado quando a janela de 24 h fechou: chave por unidade, nasce DESLIGADA
       startChatwootEsperaPerdidaWorker(); // a mensagem cuja espera de 60 s se perdeu num deploy volta para a rodada normal da Sofia (sem chave: vale onde a Sofia está ligada; freio CHATWOOT_ESPERA_PERDIDA=0)
       startChatwootDuplicadosWorker();
+      startChatwootCartaoUnicoWorker(); // um cartão por pessoa que fala pelos dois números: chave por unidade, nasce DESLIGADA
       startChatwootPresencaWorker(); // relógio de presença: usa a configuração do rodízio; destino em CRM_PRESENCA_DESTINO
       startChatwootRodizioWorker(); // rodízio pelo turno: só roda com CHATWOOT_RODIZIO_CONFIG; estado por unidade na tela de automações
       startChatwootCapiWorker();
@@ -435,6 +437,7 @@ async function main(): Promise<void> {
       stopCrmTarefasWorker();
       stopCrmDemoraWorker();
       stopChatwootDuplicadosWorker();
+      stopChatwootCartaoUnicoWorker();
       stopChatwootRodizioWorker();
       stopChatwootPresencaWorker();
       stopChatwootCapiWorker();

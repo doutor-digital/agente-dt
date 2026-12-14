@@ -57,6 +57,7 @@ export const DO_CATALOGO: Readonly<Record<string, GrupoDaAutomacao>> = {
   'chatwoot-prometeu-sem-marcar': 'avisos',
   'chatwoot-agendamento-perdido': 'avisos',
   // `chatwoot-um-cerebro` (portão único das mensagens automáticas, só Parauapebas: calar ou trocar o texto de uma mensagem a paciente) NÃO aparece na tela da clínica: só a Doutor Digital liga
+  // `chatwoot-cartao-unico` (copia o cartão entre as conversas da mesma pessoa nas duas caixas: escreve campo; a Doutor Digital liga depois de ler o «só no papel») NÃO aparece na tela da clínica
   // `chatwoot-trava-horario` (a trava do horário na Sofia do CRM, só Parauapebas: muda o que a Sofia diz; a Doutor Digital liga depois de ler o «só no papel») NÃO aparece na tela da clínica
   // `chatwoot-regua-sem-candidato` (a régua deixa de mandar retomada de lead a candidato a vaga, só Parauapebas: cala mensagem a paciente se a etiqueta estiver errada; a Doutor Digital liga depois de ler o «só no papel») NÃO aparece na tela da clínica
   // `chatwoot-sinais-de-erro` (revisão diária e sinais do paciente, só Parauapebas, só lê; o resumo ao WhatsApp do João tem chave à parte) NÃO aparece na tela da clínica: só a Doutor Digital liga

@@ -53,6 +53,7 @@ import { AVISO_DE_PRECO_SEGURADO, textoDosValores } from './chatwoot-preco-unico
 import { dataPorExtenso } from './feriados.js';
 import { conferirSofiaParou, DESFECHOS_QUE_PARAM, estadoDoAlerta, minutosDoAlerta, retomarDoRegistro, type EventoDoRegistro } from './chatwoot-sofia-parou.js';
 import type { CartaoNoKommo } from './chatwoot-cartao-kommo.js';
+import { juntarCartaoAntesDeLer } from './chatwoot-cartao-unico.js';
 import { portaDoChatwoot, type ConversaLida, type PortaDoChatwoot } from './chatwoot-porta.js';
 import { estadoDoJaRespondido, ID_JA_RESPONDIDO, jaRespondidoDaConversa, TOTAL_DE_TEMAS } from './chatwoot-ja-respondido.js';
 import { contextoDoPaciente, ID_CONTEXTO, portaDoContextoNoChatwoot, TAMANHO_DA_PAGINA } from './chatwoot-contexto-paciente.js';
@@ -668,7 +669,11 @@ export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string 
       return (await transcribeAudio(unit, url)).text;
     },
     lerAnexo: lerPelaVisao,
-    conversa: (id) => chat.conversa(id),
+    // cartão único (chave por unidade, nasce desligada): antes de ler o cartão, junta o da pessoa que fala pelos dois números; desligada = nenhuma chamada a mais
+    conversa: async (id) => {
+      await juntarCartaoAntesDeLer(ctx, id);
+      return chat.conversa(id);
+    },
     async leituraDaConversa(conversa) {
       const raw = (await chamar(ctx, 'GET', `conversations/${conversa}`)) as { inbox_id?: unknown; status?: unknown } | null;
       if (!raw) return null;
