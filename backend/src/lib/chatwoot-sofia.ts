@@ -76,6 +76,7 @@ import { criarTravaDoHorario, estadoDaTravaDoHorario, type UltimaSaida } from '.
 import type { SandboxAction, rodarTesteDaSofia } from '../controllers/playground.controller.js';
 import { iaBarataNoCrmEstado, type PassoDaFrente } from '../agent/ia-barata-na-frente.js';
 import type { ColetorDoContexto } from './registro-do-contexto.js';
+import { ID_NOME_NO_CONTATO, NOTA_DO_NOME, decidirNomeDoContato, nomeProvisorio } from './chatwoot-nome-do-paciente.js';
 import { contarRotulos, semRotulosDaEquipe, temConteudo } from './chatwoot-rotulos-da-equipe.js';
 
 export type { ConversaLida, PortaDoChatwoot };
@@ -741,6 +742,28 @@ export interface DepsDaRodada {
   simular?: typeof registrarSimulacao;
   /** só o teste: a chave `chatwoot-trava-horario` desta unidade (ausente = pergunta ao catálogo) */
   travaHorario?: Estado;
+  /** só o teste: a chave `chatwoot-nome-no-contato` desta unidade */
+  nomeNoContato?: Estado;
+}
+
+/** A rede de segurança do nome (ver o cabeçalho de `chatwoot-nome-do-paciente.ts`). Nunca lança: o nome é complemento, a resposta ao paciente não pode depender dele. */
+async function salvarNomeDoContato(p: PedidoDaSofia, deps: DepsDaRodada): Promise<void> {
+  if (p.continuacao) return; // a continuação pedida pelo sistema não é fala nova do paciente
+  try {
+    const chave: Estado = deps.nomeNoContato ?? estadoDaAutomacao(p.unit.slug, ID_NOME_NO_CONTATO, process.env.CHATWOOT_NOME_NO_CONTATO_SLUGS);
+    if (chave === 'desligado') return;
+    const d = decidirNomeDoContato({ nomeAtual: p.lida.nome, telefone: p.lida.telefone, contatoId: p.lida.contatoId, falas: p.falas });
+    if (!d.grava) return;
+    if (chave === 'seco' || p.modo !== 'ligado' || !p.chat.salvarNomeDoContato) {
+      (deps.simular ?? registrarSimulacao)(p.unit, ID_NOME_NO_CONTATO, { leadId: leadDaConversaChatwoot(p.conversa), acao: 'gravaria', alvo: 'contato.nome', valor: d.nome, noCartao: p.lida.nome, motivo: 'o paciente disse o nome e o contato está com nome provisório' });
+      return;
+    }
+    const r = await p.chat.salvarNomeDoContato(p.lida.contatoId!, d.nome, (atual) => nomeProvisorio(atual, p.lida.telefone));
+    if (r !== 'gravado') return;
+    await p.chat.nota(p.conversa, NOTA_DO_NOME(d.nome)).catch((err: unknown) => logger.warn({ err: String(err), conversa: p.conversa }, 'chatwoot-sofia: nome salvo, mas não consegui deixar a nota'));
+  } catch (err) {
+    logger.warn({ err: String(err), conversa: p.conversa }, 'chatwoot-sofia: não consegui salvar o nome no contato');
+  }
 }
 
 export async function rodarSofiaDoChatwoot(p: PedidoDaSofia, deps: DepsDaRodada): Promise<ResultadoDaSofia | null> {
@@ -919,6 +942,10 @@ export async function rodarSofiaDoChatwoot(p: PedidoDaSofia, deps: DepsDaRodada)
       logger.warn({ err: String(err), conversa: p.conversa }, 'chatwoot-sofia: não consegui conferir a etapa «Resgate» na conta');
     }
   }
+
+  // NOME NO CONTATO (chatwoot-nome-do-paciente.ts): o paciente disse o nome e o contato segue «.»/emoji/telefone. Desligada (o padrão): nada; «só no papel»: anota o que gravaria.
+  // Roda em TODA rodada (também quando a conversa foi passada à equipe): se o Evolution trocar o nome salvo pelo do perfil, a rodada seguinte o grava de novo.
+  await salvarNomeDoContato(p, deps);
 
   const ligado = p.modo === 'ligado';
   return {

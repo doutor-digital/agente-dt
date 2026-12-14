@@ -822,3 +822,84 @@ test('a rodada entrega ao compositor do prompt a lista de ferramentas do canal (
   assert.equal(recebida, FERRAMENTAS_DO_CHATWOOT);
   assert.equal(FERRAMENTAS_DO_CHATWOOT.has('atualizar_titulo_lead'), false);
 });
+
+// ── nome no contato (chatwoot-nome-do-paciente.ts) ─────────────────────────────────────────────────
+
+function chatComContato(nomeNoChatwoot: string) {
+  const base = chatFalso();
+  const gravados: Array<{ contato: number; nome: string }> = [];
+  let nomeAgora = nomeNoChatwoot;
+  const chat: PortaDoChatwoot = {
+    ...base.chat,
+    salvarNomeDoContato: async (contato, nome, provisorio) => {
+      if (!provisorio(nomeAgora)) return 'ja-tem-nome';
+      gravados.push({ contato, nome });
+      nomeAgora = nome;
+      return 'gravado';
+    },
+  };
+  return { chat, gravados, notas: base.notas, mudaPara: (n: string) => (nomeAgora = n) };
+}
+
+const FALAS_COM_NOME: Array<{ role: 'user' | 'assistant'; content: string }> = [{ role: 'assistant', content: 'Como posso te chamar?' }, { role: 'user', content: 'Me chamo Carlos Souza' }];
+
+async function rodarComNome(estado: 'desligado' | 'seco' | 'ligado', o: { nome?: string; modo?: ModoDaSofia; falas?: typeof FALAS_COM_NOME; simular?: (...a: any[]) => void } = {}) {
+  const c = chatComContato(o.nome ?? '.');
+  const simulacoes: Array<Record<string, unknown>> = [];
+  const r = await rodarSofiaDoChatwoot(
+    { unit: unidade(), falas: o.falas ?? FALAS_COM_NOME, conversa: CONVERSA, modo: o.modo ?? 'ligado', lida: lida({ nome: o.nome ?? '.', contatoId: 41, attrs: { etapa: 'Sofia qualifica' } }), chat: c.chat },
+    { ...depsDaRodada([], 'Prazer, Carlos!', ferramentasFalsas()), nomeNoContato: estado, simular: ((_u: unknown, _id: string, s: Record<string, unknown>) => simulacoes.push(s)) as never },
+  );
+  return { r, c, simulacoes };
+}
+
+test('nome no contato: LIGADO grava no contato com a nota; contato «.» vira o nome que o paciente disse', async () => {
+  const { r, c } = await rodarComNome('ligado');
+  assert.deepEqual(c.gravados, [{ contato: 41, nome: 'Carlos Souza' }]);
+  assert.deepEqual(c.notas, ['👤 Nome salvo: Carlos Souza (o paciente disse)']);
+  assert.deepEqual(r!.acoes, [], 'não vira ação da Sofia: a nota do nome é à parte e o resto do fluxo não muda');
+  assert.equal(r!.resposta, 'Prazer, Carlos!');
+});
+
+test('nome no contato: DESLIGADA (o padrão) não faz nada; SECO só anota o que gravaria; modo de observação também não grava', async () => {
+  const d = await rodarComNome('desligado');
+  assert.deepEqual([d.c.gravados, d.c.notas, d.simulacoes], [[], [], []]);
+  const s = await rodarComNome('seco');
+  assert.deepEqual([s.c.gravados, s.c.notas], [[], []]);
+  assert.equal(s.simulacoes.length, 1);
+  assert.equal(s.simulacoes[0]!.acao, 'gravaria');
+  assert.equal(s.simulacoes[0]!.alvo, 'contato.nome');
+  const o = await rodarComNome('ligado', { modo: 'seco' });
+  assert.deepEqual([o.c.gravados, o.c.notas], [[], []]);
+});
+
+test('nome no contato: nome da equipe nunca é sobrescrito; o contato relido na hora de gravar também vale; paciente que nega não grava', async () => {
+  const eq = await rodarComNome('ligado', { nome: 'Ana (recepção)' });
+  assert.deepEqual([eq.c.gravados, eq.c.notas], [[], []]);
+  // a equipe digitou o nome ENTRE a leitura da conversa e a gravação
+  const c = chatComContato('.');
+  c.mudaPara('Nome da equipe');
+  await rodarSofiaDoChatwoot(
+    { unit: unidade(), falas: FALAS_COM_NOME, conversa: CONVERSA, modo: 'ligado', lida: lida({ nome: '.', contatoId: 41, attrs: { etapa: 'Sofia qualifica' } }), chat: c.chat },
+    { ...depsDaRodada([], 'Oi!', ferramentasFalsas()), nomeNoContato: 'ligado' },
+  );
+  assert.deepEqual([c.gravados, c.notas], [[], []]);
+  const n = await rodarComNome('ligado', { falas: [{ role: 'user', content: 'Me chamo Carlos' }, { role: 'user', content: 'não sou eu, é minha mãe' }] });
+  assert.deepEqual([n.c.gravados, n.c.notas], [[], []]);
+});
+
+test('nome no contato: se o Evolution trocar o nome salvo por «.» de novo, a rodada seguinte regrava; erro do Chatwoot não derruba a resposta', async () => {
+  const c = chatComContato('.');
+  const pedido = () => ({ unit: unidade(), falas: FALAS_COM_NOME, conversa: CONVERSA, modo: 'ligado' as const, lida: lida({ nome: '.', contatoId: 41, attrs: { etapa: 'Sofia qualifica' } }), chat: c.chat });
+  await rodarSofiaDoChatwoot(pedido(), { ...depsDaRodada([], 'Oi!', ferramentasFalsas()), nomeNoContato: 'ligado' });
+  c.mudaPara('.');
+  await rodarSofiaDoChatwoot(pedido(), { ...depsDaRodada([], 'Oi!', ferramentasFalsas()), nomeNoContato: 'ligado' });
+  assert.equal(c.gravados.length, 2);
+  const quebrada: PortaDoChatwoot = { ...chatFalso().chat, salvarNomeDoContato: async () => { throw new Error('chatwoot fora'); } };
+  const r = await rodarSofiaDoChatwoot({ ...pedido(), chat: quebrada }, { ...depsDaRodada([], 'Oi!', ferramentasFalsas()), nomeNoContato: 'ligado' });
+  assert.equal(r!.resposta, 'Oi!');
+});
+
+test('nome no contato: a ferramenta NÃO entra no canal (o prompt segue sem citar nada novo)', () => {
+  assert.equal(FERRAMENTAS_DO_CHATWOOT.has('salvar_nome'), false);
+});

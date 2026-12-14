@@ -63,6 +63,11 @@ export interface PortaDoChatwoot {
   adicionarEtiquetas(id: number, etiquetas: string[]): Promise<void>;
   /** Tira etiquetas (e só elas) da lista que a conversa tem AGORA; sem a etiqueta, não grava nada. */
   removerEtiquetas?(id: number, etiquetas: string[]): Promise<void>;
+  /**
+   * Grava o NOME do contato, relendo-o antes: só grava se o nome de AGORA ainda é provisório (`provisorio`); 'ja-tem-nome' = alguém pôs um nome bom
+   * no meio do turno e nada foi gravado. Opcional: portas que não sabem não gravam.
+   */
+  salvarNomeDoContato?(contatoId: number, nome: string, provisorio: (nomeAtual: string) => boolean): Promise<'gravado' | 'ja-tem-nome'>;
   /** Nota PRIVADA. `marca` vai em content_attributes (ex.: a transcrição leva o id do áudio a que pertence). */
   nota(id: number, texto: string, marca?: Record<string, unknown>): Promise<void>;
   /** Mensagem PÚBLICA: chega ao paciente. Devolve o usuário do Chatwoot que a enviou (o da integração) e o id da mensagem, se a resposta disser. */
@@ -133,6 +138,13 @@ export function portaDoChatwoot(ctx: ContextoChatwoot): PortaDoChatwoot {
       const mudouDeEtapa = typeof gravar.etapa === 'string' && gravar.etapa !== texto(atual.attrs.etapa);
       const limpaMarca = mudouDeEtapa && !(MARCA_DO_RESGATE in parcial) && texto(atual.attrs[MARCA_DO_RESGATE]) === 'sim' ? { [MARCA_DO_RESGATE]: 'nao' } : {};
       await chamar(ctx, 'POST', `conversations/${id}/custom_attributes`, { corpo: { custom_attributes: { ...atual.attrs, ...gravar, ...limpaMarca } } });
+    },
+    async salvarNomeDoContato(contatoId, nome, provisorio) {
+      const r = (await chamar(ctx, 'GET', `contacts/${contatoId}`)) as { payload?: { name?: unknown }; name?: unknown } | null;
+      const atual = texto(r?.payload?.name ?? r?.name);
+      if (!provisorio(atual)) return 'ja-tem-nome';
+      await chamar(ctx, 'PUT', `contacts/${contatoId}`, { corpo: { name: nome } });
+      return 'gravado';
     },
     adicionarEtiquetas: (id, etiquetas) => mudarEtiquetas(ctx, id, etiquetas),
     removerEtiquetas: (id, etiquetas) => mudarEtiquetas(ctx, id, [], etiquetas),

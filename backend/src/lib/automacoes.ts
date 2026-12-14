@@ -1939,6 +1939,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/chatwoot-preco-unico.ts',
   },
   {
+    id: 'chatwoot-nome-no-contato',
+    chave: 'CHATWOOT_NOME_NO_CONTATO_SLUGS',
+    nome: 'Sofia do CRM salva o nome que o paciente disse no contato',
+    resumo: 'No CRM, quando o paciente diz o nome e o contato está com «.», emoji ou o telefone, a Sofia grava o nome no contato.',
+    oQueFaz:
+      'Depois de cada rodada da Sofia do CRM, se o nome do contato é provisório (vazio, sem nenhuma letra como «.» ou emoji, ou o próprio telefone) e o paciente DISSE o nome nas falas dele («me chamo…», «meu nome é…», ou a resposta curta a «como posso te chamar?», com a mesma prova que o Kommo usa), o nome vai para o CONTATO do Chatwoot e fica uma nota privada «👤 Nome salvo: X (o paciente disse)».',
+    pegadinha:
+      'NASCE DESLIGADA. Em «só no papel» anota na tela o nome que gravaria, sem gravar. Nunca sobrescreve nome com letra (o de perfil ou o que a equipe digitou); nome dito junto de outra pessoa («é para a minha mãe, Maria»), identidade negada («não sou eu») ou dois nomes diferentes na conversa: não grava. Reconfere o contato na hora de gravar. Roda a cada rodada: se algo de fora (o Evolution, com o nome do perfil) trocar o nome salvo por um provisório, a rodada seguinte o grava de novo. Só vale na Sofia do CRM (Chatwoot).',
+    risco: 'comportamento',
+    temSeco: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/chatwoot-nome-do-paciente.ts',
+  },
+  {
     id: 'chatwoot-contexto-paciente',
     chave: 'CHATWOOT_CONTEXTO_PACIENTE_SLUGS',
     nome: 'Sofia do CRM lembra do paciente (cadastro antigo e outras conversas)',
