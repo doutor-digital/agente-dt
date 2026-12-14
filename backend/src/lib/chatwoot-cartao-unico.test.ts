@@ -12,12 +12,13 @@ import {
 
 const m = (id: number, caixa: number, atividade: number, attrs: Record<string, unknown>): Membro => ({ id, caixa, atividade, attrs });
 
-test('catálogo: a automação existe, nasce desligada, tem seco e exige o seco antes', () => {
+test('catálogo: a automação existe, nasce desligada, tem seco e NÃO exige o seco antes (decisão da Suzanne, 14/12)', () => {
   assert.deepEqual(verificarCatalogo(), []);
   const a = automacaoPorId('chatwoot-cartao-unico')!;
   assert.equal(a.quandoVazio, 'desligado');
   assert.equal(a.temSeco, true);
-  assert.equal(a.exigeSecoAntes, true);
+  assert.notEqual(a.exigeSecoAntes, true);
+  assert.match(a.pegadinha, /Decisão da Suzanne \(14\/12\): pode ser ligada direto em Parauapebas, sem passar pelo Só no papel/);
 });
 
 test('o cartão não inclui a pausa da IA nem o carimbo; a pausa segue por conversa', () => {
