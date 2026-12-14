@@ -1,4 +1,4 @@
-// Filtros da lista («Tudo · Esperando você · Agendados · Resgate · Etapas»): funções puras, CSS escopado e a cola com o DOM (fileira que não se refaz, «Tudo» limpa, menu só escuta enquanto aberto).
+// Filtros da lista («Tudo · Esperando você · Agendados · Resgate · Retomar hoje · Etapas · Arquivados»): funções puras, CSS escopado e a cola com o DOM (fileira que não se refaz, «Tudo» limpa, menu só escuta enquanto aberto).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
@@ -18,8 +18,8 @@ const fonte = (arq: string) => readFileSync(new URL(arq, import.meta.url), 'utf8
 const listaDoCrm = (nome: string): string[] => { const m = new RegExp(nome + ': \\[([^\\]]*)\\]').exec(fonte('./kommo-historico-crm.ts')); assert.ok(m, 'lista ' + nome + ' na fonte'); return [...m![1]!.matchAll(/'([^']+)'/g)].map((x) => x[1]!); };
 const ETIQUETA_HUMANO = /export const ETIQUETA_HUMANO = '([^']+)'/.exec(fonte('./chatwoot-sofia.ts'))![1]!;
 
-type Chip = { id: string; nome: string; dica?: string; agora?: () => Array<[string, string[], string?]>; q?: Array<[string, string[]]>; ou?: Array<[string, string[]]>; menu?: boolean };
-type LF = { FE_GRUPOS: Array<{ campo: string; valores: string[] }>; FE_CHIPS: Chip[]; consultaDe(q: Array<[string, string[]]>, ou?: Array<[string, string[]]> | null): { payload: Array<Record<string, unknown>> }; filtrosDaTela(q: Array<[string, string[]]>, ou?: Array<[string, string[]]> | null): Array<Record<string, unknown>>; ativoDoChip(c: Chip, a: string): boolean; rotuloChip(c: Chip, a: string, n: number): string; contagemDe(d: unknown): number | null };
+type Chip = { id: string; nome: string; dica?: string; agora?: () => Array<[string, string[], string?]>; q?: Array<[string, string[]]>; ou?: Array<[string, string[]]>; menu?: boolean; status?: string; semConta?: boolean };
+type LF = { FE_GRUPOS: Array<{ campo: string; valores: string[] }>; FE_CHIPS: Chip[]; consultaDe(q: Array<[string, string[]]>, ou?: Array<[string, string[]]> | null, st?: string | null): { payload: Array<Record<string, unknown>> }; filtrosDaTela(q: Array<[string, string[]]>, ou?: Array<[string, string[]]> | null, st?: string | null): Array<Record<string, unknown>>; ativoDoChip(c: Chip, a: string): boolean; rotuloChip(c: Chip, a: string, n: number): string; contagemDe(d: unknown): number | null };
 const L = new Function(LOGICA_FILTROS_JS)() as LF;
 
 test('FILTROS lógica: a consulta sempre começa por «aberta», o último filtro fecha a cadeia e a tela recebe o mesmo filtro no formato da loja', () => {
@@ -74,7 +74,7 @@ test('FILTROS lógica: «Esperando você» = etapa «Esperando humano» OU etiqu
 });
 
 test('FILTROS lógica: «Retomar hoje» fica entre Resgate e Etapas; o q é calculado na hora (retomar_em MENOR que amanhã, no relógio local) e o operador vai na consulta e na loja', () => {
-  assert.deepEqual(L.FE_CHIPS.map((c) => c.id), ['tudo', 'esp', 'ag', 'resg', 'ret', 'etapa']);
+  assert.deepEqual(L.FE_CHIPS.map((c) => c.id), ['tudo', 'esp', 'ag', 'resg', 'ret', 'etapa', 'arq']);
   const ret = L.FE_CHIPS.find((c) => c.id === 'ret')!;
   assert.equal(ret.nome, 'Retomar hoje'); assert.equal(ret.dica, 'Combinou de falar de novo hoje (ou já passou do dia)');
   assert.equal(ret.q, undefined, 'o q não é fixo: muda a cada dia');
@@ -211,12 +211,12 @@ function cena(opts: { limpar?: boolean; segurar?: boolean } = {}) {
   return { pai, lista, corpo, despachos, posts, soltar, docOuvintes, limpar, rodar, ctx, barra: () => pai.filhos.find((f) => f.hasAttribute('data-fe-barra')) ?? null };
 }
 
-test('FILTROS DOM: a fileira entra antes da lista e NÃO é refeita a cada passada; sai da tela = é montada de novo; 6 botões', async () => {
+test('FILTROS DOM: a fileira entra antes da lista e NÃO é refeita a cada passada; sai da tela = é montada de novo; 7 botões', async () => {
   const c = cena(); c.rodar();
   const b1 = c.barra()!; assert.ok(b1, 'montou');
   assert.equal(c.pai.filhos.indexOf(b1), 0, 'antes da lista');
-  assert.equal(b1.querySelectorAll('button[data-id]').length, 6);
-  assert.deepEqual(b1.querySelectorAll('button[data-id]').map((b) => b.getAttribute('data-id')), ['tudo', 'esp', 'ag', 'resg', 'ret', 'etapa']);
+  assert.equal(b1.querySelectorAll('button[data-id]').length, 7);
+  assert.deepEqual(b1.querySelectorAll('button[data-id]').map((b) => b.getAttribute('data-id')), ['tudo', 'esp', 'ag', 'resg', 'ret', 'etapa', 'arq']);
   c.rodar(); c.rodar(); assert.equal(c.barra(), b1, 'mesma fileira nas passadas seguintes');
   c.pai.removeChild(b1); c.rodar();
   assert.ok(c.barra() && c.barra() !== b1, 'o Vue a tirou: volta');
@@ -375,4 +375,43 @@ test('FILTROS DOM: fora da aparência (visualWap falso) a fileira sai e nada mai
   vm.runInContext('visualWap = function(){ return false; }', c.ctx); c.rodar();
   assert.equal(c.barra(), null, 'saiu');
   c.rodar(); assert.equal(c.barra(), null);
+});
+
+test('FILTROS lógica: «Arquivados» (padrão em todas as clínicas) filtra SÓ pelo status «resolvida», fecha a cadeia na linha do status e os outros botões seguem com «aberta»', () => {
+  const arq = L.FE_CHIPS.find((c) => c.id === 'arq')!;
+  assert.equal(arq.nome, 'Arquivados'); assert.equal(arq.status, 'resolved'); assert.equal(arq.semConta, true);
+  assert.deepEqual(arq.q, [], 'sem etapa nem etiqueta: todas as arquivadas');
+  assert.ok(arq.dica && /volta sozinha/.test(arq.dica), 'a dica explica que a conversa volta quando o paciente escreve');
+  assert.equal(L.FE_CHIPS.at(-1)!.id, 'arq', 'fica no fim da fileira');
+  const c = L.consultaDe(arq.q!, null, arq.status).payload;
+  assert.deepEqual(JSON.parse(JSON.stringify(c)), [{ attribute_key: 'status', filter_operator: 'equal_to', values: ['resolved'], query_operator: null }]);
+  const t = L.filtrosDaTela(arq.q!, null, arq.status);
+  assert.deepEqual(JSON.parse(JSON.stringify(t)), [{ attribute_key: 'status', filter_operator: 'equal_to', values: [{ id: 'resolved', name: 'Arquivada' }], query_operator: null, attribute_model: 'standard' }]);
+  // sem status: igual a antes (aberta), inclusive com etapa OU etiqueta
+  assert.deepEqual(L.consultaDe([['etapa', ['Resgate']]]).payload.map((x) => [x.values, x.query_operator]), [[['open'], 'AND'], [['Resgate'], null]]);
+  const esp = L.FE_CHIPS.find((c2) => c2.id === 'esp')!;
+  assert.deepEqual(L.consultaDe(esp.q!, esp.ou).payload.filter((x) => x.attribute_key === 'status').map((x) => x.values), [['open'], ['open']]);
+  assert.deepEqual(L.filtrosDaTela([['etapa', ['Resgate']]])[0]!.values, [{ id: 'open', name: 'Aberta' }]);
+  for (const outro of L.FE_CHIPS) if (outro.id !== 'arq') assert.equal(outro.status, undefined, 'só «Arquivados» troca o status: ' + outro.id);
+});
+
+test('FILTROS DOM: «Arquivados» aplica o filtro nativo com status resolvida, NÃO conta (sem número no botão) e «Tudo» volta às abertas', () => {
+  const c = cena(); c.rodar();
+  const btn = (id: string) => c.barra()!.querySelectorAll('button[data-id]').find((b) => b.getAttribute('data-id') === id)!;
+  const statusDe = (p: { corpo: unknown }) => ((p.corpo as { payload: Array<{ attribute_key: string; values: unknown[] }> }).payload.find((x) => x.attribute_key === 'status') ?? { values: [] }).values[0];
+  assert.ok(c.posts.length > 0, 'as contagens dos outros botões saíram');
+  assert.equal(c.posts.filter((p) => statusDe(p) === 'resolved').length, 0, 'nenhuma contagem das arquivadas');
+  assert.equal(btn('arq').textContent, 'Arquivados', 'sem número');
+  btn('arq').dispara('click');
+  assert.deepEqual(c.despachos.map((d) => d[0]), ['setConversationFilters', 'conversationPage/reset', 'emptyAllConversations', 'fetchFilteredConversations']);
+  const filtros = JSON.parse(JSON.stringify(c.despachos[0]![1])) as Array<{ attribute_key: string; values: Array<{ id: string }> }>;
+  assert.deepEqual(filtros.map((f) => [f.attribute_key, f.values[0]!.id]), [['status', 'resolved']]);
+  const busca = c.despachos[3]![1] as { queryData: { payload: Array<{ attribute_key: string; values: string[]; query_operator: string | null }> }; page: number };
+  assert.deepEqual(JSON.parse(JSON.stringify(busca.queryData.payload)), [{ attribute_key: 'status', filter_operator: 'equal_to', values: ['resolved'], query_operator: null }]);
+  assert.equal(busca.page, 1);
+  assert.equal(btn('arq').getAttribute('aria-pressed'), 'true'); assert.equal(btn('tudo').getAttribute('aria-pressed'), 'false');
+  assert.equal(c.posts.filter((p) => statusDe(p) === 'resolved').length, 0, 'o clique filtra pela loja, não conta');
+  c.despachos.length = 0; btn('tudo').dispara('click');
+  assert.deepEqual(c.despachos.map((d) => d[0]), ['clearConversationFilters'], '«Tudo» tira o filtro: a lista volta às abertas');
+  assert.equal(btn('arq').getAttribute('aria-pressed'), 'false');
 });

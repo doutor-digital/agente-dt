@@ -1,7 +1,7 @@
 /**
  * Aparência «WhatsApp Web» — FILTROS POR ETAPA (prévia aprovada pelo João em 11/12/2026: filtros.js). Só vale com a escolha «WhatsApp Web» do menu do perfil; em «Atual» nada muda.
  *
- * Uma fileira curta acima da lista de conversas: «Tudo · Esperando você · Agendados · Resgate · Retomar hoje · Etapas ▾». O menu «Etapas» tem 4 grupos (Etapa, Qualificação, Consulta, Tratamento).
+ * Uma fileira curta acima da lista de conversas: «Tudo · Esperando você · Agendados · Resgate · Retomar hoje · Etapas ▾ · Arquivados» (Arquivados = conversas resolvidas, padrão em todas as clínicas). O menu «Etapas» tem 4 grupos (Etapa, Qualificação, Consulta, Tratamento).
  * Usa o FILTRO NATIVO do CRM, pela loja do Chatwoot (o mesmo do funil): `setConversationFilters` + `conversationPage/reset` + `emptyAllConversations` + `fetchFilteredConversations`.
  * «Tudo» clica em «Limpar filtros» do próprio Chatwoot. Não cria pasta, não grava nada.
  *
@@ -61,9 +61,10 @@ ${P} [data-fe-barra] button{transition:none!important}
  * Funções puras dos filtros (testadas com `new Function`):
  *  - cada filtro de q é [campo, valores] ou [campo, valores, operador] (padrão `equal_to`; «Retomar hoje» usa `is_less_than` numa data);
  *  - amanhaLocal(): a data de AMANHÃ no relógio do navegador (AAAA-MM-DD). «Retomar hoje» = retomar_em menor que amanhã (hoje ou já passou do dia): o q do chip é calculado na hora (qDoChip), nunca guardado;
- *  - consultaDe(q, ou): o corpo do POST de contagem e de busca ({ payload: [...] }), sempre com «status = aberta» na frente; q = [[campo, [valores]]]. Com `ou` (outra lista no mesmo formato) a consulta é
- *    «q OU ou», e o «status = aberta» é REPETIDO em cada lado: o filtro do Chatwoot não tem parênteses (E pesa mais que OU no SQL), então «status E etapa OU etiqueta» deixaria entrar conversa resolvida só com a etiqueta;
- *  - filtrosDaTela(q, ou): os mesmos filtros no formato que a loja do Chatwoot guarda (`setConversationFilters`);
+ *  - consultaDe(q, ou, st): o corpo do POST de contagem e de busca ({ payload: [...] }), sempre com «status = aberta» na frente (ou o status `st` do chip: «Arquivados» usa `resolved`); q = [[campo, [valores]]].
+ *    Com `ou` (outra lista no mesmo formato) a consulta é «q OU ou», e o status é REPETIDO em cada lado: o filtro do Chatwoot não tem parênteses (E pesa mais que OU no SQL), então «status E etapa OU etiqueta»
+ *    deixaria entrar conversa resolvida só com a etiqueta. Com q vazio («Arquivados»: só o status) a linha do status fecha a cadeia (operador null);
+ *  - filtrosDaTela(q, ou, st): os mesmos filtros no formato que a loja do Chatwoot guarda (`setConversationFilters`);
  *  - rotuloChip(c, ativo, n): o texto do botão. O chip do menu mostra a escolha feita; contagem só quando maior que 0;
  *  - ativoDoChip(c, ativo): o botão está marcado? (o do menu, quando a escolha veio dele);
  *  - contagemDe(dado): meta.all_count da resposta (ou o tamanho da lista), null quando não dá para saber.
@@ -82,16 +83,19 @@ export const LOGICA_FILTROS_JS = String.raw`
     { id: 'ag', nome: 'Agendados', q: [['etapa', [${J(etapa('Agendado'))}, ${J(etapa('Confirmado'))}]]], dica: 'Consulta marcada ou confirmada' },
     { id: 'resg', nome: 'Resgate', q: [['etapa', [${J(etapa('Resgate'))}]]], dica: 'Pacientes na régua de resgate' },
     { id: 'ret', nome: 'Retomar hoje', agora: function(){ return [['retomar_em', [amanhaLocal()], 'is_less_than']]; }, dica: 'Combinou de falar de novo hoje (ou já passou do dia)' },
-    { id: 'etapa', nome: 'Etapas', menu: true }
+    { id: 'etapa', nome: 'Etapas', menu: true },
+    // «Arquivados» (pedido do João, 14/12: padrão em todas as clínicas do CRM): as conversas resolvidas (o botão «Arquivar» é o «Resolver» do Chatwoot). Sem número no botão: a conta de todas as arquivadas não diz nada
+    { id: 'arq', nome: 'Arquivados', q: [], status: 'resolved', semConta: true, dica: 'Conversas arquivadas. Se o paciente escrever de novo, a conversa volta sozinha para as abertas' }
   ];
+  var FE_NOME_STATUS = { open: 'Aberta', resolved: 'Arquivada' };
   function dois(n){ return (n < 10 ? '0' : '') + n; }
   function amanhaLocal(){ var d = new Date(); d.setDate(d.getDate() + 1); return d.getFullYear() + '-' + dois(d.getMonth() + 1) + '-' + dois(d.getDate()); }
   function qDoChip(c){ return typeof c.agora === 'function' ? c.agora() : (c.q || null); }
   function ramosDe(q, ou){ return ou && ou.length ? [q, ou] : [q]; }
-  function consultaDe(q, ou){
+  function consultaDe(q, ou, st){
     var ramos = ramosDe(q, ou), l = [], r, i, fim;
     for (r = 0; r < ramos.length; r++) {
-      l.push({ attribute_key: 'status', filter_operator: 'equal_to', values: ['open'], query_operator: 'AND' });
+      l.push({ attribute_key: 'status', filter_operator: 'equal_to', values: [st || 'open'], query_operator: ramos[r].length ? 'AND' : r < ramos.length - 1 ? 'OR' : null });
       for (i = 0; i < ramos[r].length; i++) {
         fim = i === ramos[r].length - 1;
         l.push({ attribute_key: ramos[r][i][0], filter_operator: ramos[r][i][2] || 'equal_to', values: ramos[r][i][1], query_operator: !fim ? 'AND' : r < ramos.length - 1 ? 'OR' : null });
@@ -99,10 +103,10 @@ export const LOGICA_FILTROS_JS = String.raw`
     }
     return { payload: l };
   }
-  function filtrosDaTela(q, ou){
-    var ramos = ramosDe(q, ou), l = [], r, i, fim, k, v;
+  function filtrosDaTela(q, ou, st){
+    var ramos = ramosDe(q, ou), l = [], r, i, fim, k, v, s = st || 'open';
     for (r = 0; r < ramos.length; r++) {
-      l.push({ attribute_key: 'status', filter_operator: 'equal_to', values: [{ id: 'open', name: 'Aberta' }], query_operator: 'and', attribute_model: 'standard' });
+      l.push({ attribute_key: 'status', filter_operator: 'equal_to', values: [{ id: s, name: FE_NOME_STATUS[s] || s }], query_operator: ramos[r].length ? 'and' : r < ramos.length - 1 ? 'or' : null, attribute_model: 'standard' });
       for (i = 0; i < ramos[r].length; i++) {
         fim = i === ramos[r].length - 1; k = ramos[r][i][0]; v = ramos[r][i][1];
         if (k === 'labels') l.push({ attribute_key: k, filter_operator: ramos[r][i][2] || 'equal_to', values: v.map(function(x){ return { id: x, name: x }; }), query_operator: !fim ? 'and' : r < ramos.length - 1 ? 'or' : null, attribute_model: 'standard' });
@@ -146,7 +150,7 @@ export const GLUE_FILTROS_JS = String.raw`
     var falta = 0, i, c, q;
     function volta(){ falta--; fePintar(); if (falta <= 0) fePedindo = 0; }
     feContaEm = agora; fePedindo = agora;
-    for (i = 0; i < LFE.FE_CHIPS.length; i++) { c = LFE.FE_CHIPS[i]; q = LFE.qDoChip(c); if (q && feContar(c.id, q, volta, c.ou)) falta++; }
+    for (i = 0; i < LFE.FE_CHIPS.length; i++) { c = LFE.FE_CHIPS[i]; q = LFE.qDoChip(c); if (q && !c.semConta && feContar(c.id, q, volta, c.ou)) falta++; }
     if (falta <= 0) fePedindo = 0;
   }
   function feContarMenu(){
@@ -158,14 +162,14 @@ export const GLUE_FILTROS_JS = String.raw`
     var limpar = document.querySelector('.conversations-list-wrap button[aria-label="Limpar filtros"]');
     if (limpar) limpar.click(); else s.dispatch('clearConversationFilters');
   }
-  function feAplicar(id, q, ou){
+  function feAplicar(id, q, ou, st){
     var s = loja(); if (!s) return;
     feEscolha = id; feFecharMenu();
     if (!q) { feLimparNativo(s); fePintar(); return; }
-    s.dispatch('setConversationFilters', JSON.parse(JSON.stringify(LFE.filtrosDaTela(q, ou))));
+    s.dispatch('setConversationFilters', JSON.parse(JSON.stringify(LFE.filtrosDaTela(q, ou, st))));
     s.dispatch('conversationPage/reset');
     s.dispatch('emptyAllConversations');
-    s.dispatch('fetchFilteredConversations', { queryData: LFE.consultaDe(q, ou), page: 1 });
+    s.dispatch('fetchFilteredConversations', { queryData: LFE.consultaDe(q, ou, st), page: 1 });
     fePintar();
   }
   // o texto de cada botão só é reescrito quando muda
@@ -195,7 +199,7 @@ export const GLUE_FILTROS_JS = String.raw`
       var on = LFE.ativoDoChip(c, feEscolha), rot = c.menu && on ? feEscolha.slice(feEscolha.indexOf(':') + 1) : c.nome;
       var virou = bs[i].getAttribute('aria-pressed') !== String(on);
       if (virou) bs[i].setAttribute('aria-pressed', String(on));
-      feTexto(bs[i], rot, c.q || c.agora ? feConta[c.id] : 0, !!c.menu);
+      feTexto(bs[i], rot, (c.q || c.agora) && !c.semConta ? feConta[c.id] : 0, !!c.menu);
       if (virou && on) feVer(bs[i]);
     }
   }
@@ -255,7 +259,7 @@ export const GLUE_FILTROS_JS = String.raw`
       var c = null, k; for (k = 0; k < LFE.FE_CHIPS.length; k++) if (LFE.FE_CHIPS[k].id === b.getAttribute('data-id')) c = LFE.FE_CHIPS[k];
       if (!c) return;
       if (c.menu) { e.stopPropagation(); if (feMenu) feFecharMenu(); else feAbrirMenu(b); return; }
-      feAplicar(c.id, LFE.qDoChip(c), c.ou || null);
+      feAplicar(c.id, LFE.qDoChip(c), c.ou || null, c.status || null);
     });
     var todas = pai.querySelector(':scope > [data-dd-filtros]');
     pai.insertBefore(f, todas || lista); feBarra = f; fePintar();
