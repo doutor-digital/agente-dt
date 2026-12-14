@@ -1260,3 +1260,16 @@ test('TRAVA + TRATAMENTO: Tratamento → Perdido passa pelo cartão e grava a sa
   const e = cena({ chat: chatBase({ etapa: 'Fechou', attrs: EM_TRATAMENTO }) }); await abrirTrava(e, 'Perdido'); e.doc.querySelector('#dd-gu .cancel')!.click(); await e.passar();
   assert.doesNotMatch(e.doc.querySelector('#dd-gu')!.textContent, /volta para o Comercial/, 'Cancelar solta o aviso');
 });
+
+test('TRATAMENTO no botão «Próximo: …» do guia: conversa do Tratamento mostra o aviso e o «Mudar» grava a saída junto; conversa comum não tem aviso nem saída', async () => {
+  const attrs = { ...EM_TRATAMENTO, data_consulta: '2026-12-15', hora_consulta: '10:00' };
+  const c = cena({ chat: chatBase({ etapa: 'Agendado', attrs }) }); paraOGuia(c); await c.passar(); pilula(c.doc).click(); await c.passar();
+  c.doc.querySelector('#dd-gu .ir2')!.click(); await c.passar();
+  assert.match(c.doc.querySelector('#dd-gu')!.textContent, /volta para o Comercial/, 'o aviso vale também por este caminho');
+  c.doc.querySelector('#dd-gu .ir')!.click(); await esperar();
+  assert.equal(c.T.gravou.length, 1); assert.equal(c.T.gravou[0]!.mud.etapa, 'Confirmado'); assert.equal(c.T.gravou[0]!.mud.funil, 'Comercial'); assert.ok('etapa_tratamento' in c.T.gravou[0]!.mud);
+  const d = cena({ chat: chatBase({ etapa: 'Agendado', attrs: { data_consulta: '2026-12-15', hora_consulta: '10:00' } }) }); paraOGuia(d); await d.passar(); pilula(d.doc).click(); await d.passar();
+  d.doc.querySelector('#dd-gu .ir2')!.click(); await d.passar();
+  assert.doesNotMatch(d.doc.querySelector('#dd-gu')!.textContent, /volta para o Comercial/); d.doc.querySelector('#dd-gu .ir')!.click(); await esperar();
+  assert.equal('funil' in d.T.gravou[0]!.mud, false);
+});
