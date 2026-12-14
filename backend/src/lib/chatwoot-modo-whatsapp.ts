@@ -487,9 +487,10 @@ const REGRAS: string[] = [
   `${R} :is(.left-bubble,.right-bubble):has(audio,video,img)>div.text-xs *{line-height:14px!important}`,
   // RESPOSTA COM CITAÇÃO num balão de áudio, vídeo ou imagem (13/12, «front quebrado»): o balão é coluna e a quebra fica ligada pela regra da citação; com a citação em «flex:0 0 100%»
   // (feito para o balão em linha), ela tomava a ALTURA inteira e o player, a transcrição e a hora iam para uma 2ª coluna, fora do balão. Aqui a coluna não quebra e a citação tem a altura dela.
+  // align-self:stretch: o visual «WhatsApp Web» alinha os filhos do balão à direita (align-items:flex-end) e a citação curta ficava estreita, colada à direita.
   // A moldura do player acima (div.p-2) também pegava a citação (o Chatwoot põe p-2 nas duas) e apagava a barra verde: por isso o «:where(:not(.cursor-pointer))» (o :where não muda a força da regra: a bolha sem citação fica igual, medido).
   `${R} :is(.left-bubble,.right-bubble):has(audio,video,img):has(>div.cursor-pointer.rounded-lg:first-child){flex-wrap:nowrap!important}`,
-  `${R} :is(.left-bubble,.right-bubble):has(audio,video,img)>div.cursor-pointer.rounded-lg:first-child{flex:none!important}`,
+  `${R} :is(.left-bubble,.right-bubble):has(audio,video,img)>div.cursor-pointer.rounded-lg:first-child{flex:none!important;align-self:stretch!important}`,
   // 2) «Atribuído a…»: pílula verde; as outras linhas de sistema não mudam
   `${R} [data-bubble-name="activity"][content^="Atribuído a"]{background:var(--dd-wa-verde-claro)!important;color:var(--dd-wa-verde-texto)!important;font-weight:600;border:1px solid rgba(29,170,97,.35);padding:5px 14px!important;box-shadow:0 1px .5px rgba(11,20,26,.08)}`,
   `${R} [data-bubble-name="activity"][content^="Atribuído a"]>span::before{content:"👤 ";font-weight:400}`,

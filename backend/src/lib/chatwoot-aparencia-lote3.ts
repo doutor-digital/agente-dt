@@ -71,6 +71,15 @@ ${P} [data-wap-tr][data-wap-tr-aberta]{max-height:none;-webkit-mask:none;mask:no
 ${P} [data-bubble-name=audio]:has(> [data-wap-tr-mais]){position:relative}
 ${P} [data-wap-tr-mais]{position:absolute;left:12px;bottom:6px;z-index:1;margin:0;padding:0;border:0;background:none;color:#027eb5;font:600 12.5px/16px ${F};cursor:pointer;text-align:left}
 ${P} [data-wap-tr-mais]:hover{text-decoration:underline}
+/* FOTO DO PACIENTE no áudio que ele manda (13/12, João: «cadê a foto do paciente?»): o JS põe a foto do contato da conversa aberta numa variável no <html> (data-dd-foto-pac) */
+/* sem foto, fica o boneco. Só no balão da esquerda (o que o paciente manda); o microfone continua por cima, no canto */
+${P}[data-dd-foto-pac] .left-bubble[data-bubble-name=audio] .skip-context-menu > div::before{background:${MIC} right -1px bottom -1px/20px no-repeat,var(--dd-foto-pac) center/cover no-repeat,#dfe5e7}
+/* hora NA LINHA da transcrição (como no WhatsApp): um espaço invisível no fim do texto guarda o lugar e a hora fica no canto de baixo */
+/* transcrição cortada (com «Ler mais») segue com a hora na linha de baixo: o botão ocupa o canto esquerdo e o texto escondido não guarda lugar. Texto com 3 px de folga das bordas */
+${P} [data-bubble-name=audio]:has(> [data-wap-tr]):not(:has(> [data-wap-tr-mais])) > div.text-xs{position:absolute!important;right:9px;bottom:7px;margin:0!important}
+${P} [data-bubble-name=audio]:not(:has(> [data-wap-tr-mais])) > [data-wap-tr]::after{content:"";display:inline-block;width:46px;height:1px}
+${P} .right-bubble[data-bubble-name=audio]:not(:has(> [data-wap-tr-mais])) > [data-wap-tr]::after{width:64px}
+${P} [data-bubble-name=audio] > [data-wap-tr]{padding-left:3px!important;padding-right:3px!important}
 /* «Rascunho:» na lista */
 ${P} ${LIN} > div.py-3 > div.leading-6[data-wap-rasc]{display:flex!important;white-space:nowrap;overflow:hidden}
 ${P} ${LIN} > div.py-3 > div.leading-6[data-wap-rasc] > *{display:none!important}
@@ -288,17 +297,29 @@ export const GLUE_LOTE3_JS = String.raw`
     if (pillDF.style.top !== topo) pillDF.style.top = topo;
     pillDF.setAttribute('data-on', ''); pillAte = Date.now() + 1300;
   }
+  // FOTO DO PACIENTE no áudio (13/12): a foto do contato da conversa aberta, a mesma do topo (loja do Chatwoot: meta.sender.thumbnail), vira a variável --dd-foto-pac no <html>.
+  // Só endereço http(s); aspas, barra invertida e espaço são codificados (a variável vai dentro de url("...")). Sem foto (ou contato sem foto), sai a marca e fica o boneco. Só leitura.
+  var fotoPac = '';
+  function fotoDoPaciente(){
+    var c = conversa(), snd = c && c.meta && c.meta.sender, u = snd && typeof snd.thumbnail === 'string' ? snd.thumbnail : '', h = document.documentElement;
+    if (!/^https?:\/\//i.test(u)) u = '';
+    if (u === fotoPac) return;
+    fotoPac = u;
+    if (u) { h.style.setProperty('--dd-foto-pac', 'url("' + u.replace(/["\\\s]/g, function(x){ return encodeURIComponent(x); }) + '")'); h.setAttribute('data-dd-foto-pac', ''); }
+    else { h.style.removeProperty('--dd-foto-pac'); h.removeAttribute('data-dd-foto-pac'); }
+  }
   function limparLote3(){
     var bs = document.querySelectorAll('[data-wap-tr-mais]'); for (var b = 0; b < bs.length; b++) if (bs[b].parentNode) bs[b].parentNode.removeChild(bs[b]);
     var ts = document.querySelectorAll('[data-wap-tr]'); for (var i = 0; i < ts.length; i++) if (ts[i].parentNode) ts[i].parentNode.removeChild(ts[i]);
     var as = document.querySelectorAll('[data-wap-tr-nota],[data-wap-rasc],[data-wap-arq],[data-wap-dur]');
     for (var k = 0; k < as.length; k++) { as[k].removeAttribute('data-wap-tr-nota'); as[k].removeAttribute('data-wap-rasc'); as[k].removeAttribute('data-wap-arq'); as[k].removeAttribute('data-wap-dur'); }
     if (pillDF && pillDF.parentNode) pillDF.parentNode.removeChild(pillDF); pillDF = null; pillAte = 0;
+    if (fotoPac) { fotoPac = ''; document.documentElement.style.removeProperty('--dd-foto-pac'); document.documentElement.removeAttribute('data-dd-foto-pac'); }
   }
   function atualizarLote3(){
     if (!visualWap()) { if (l3Ativo) { l3Ativo = false; limparLote3(); } return; }
     l3Ativo = true;
-    duracaoAudios(); transcricaoNoBalao(); trBotoes(); rascunhosNaLista(); rotuloResolver();
+    duracaoAudios(); transcricaoNoBalao(); trBotoes(); rascunhosNaLista(); rotuloResolver(); fotoDoPaciente();
     if (pillDF && pillAte && Date.now() > pillAte) { pillDF.removeAttribute('data-on'); pillAte = 0; }
   }
 `;

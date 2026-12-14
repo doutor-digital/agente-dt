@@ -209,6 +209,41 @@ function cena(msgs: M[], opts: { conversas?: Array<{ id: number; nome: string }>
   return { ctx, raiz, painel, cont, store, linhas, passar, tr, escondida, montar, liga: (v: boolean) => { ctx.LIGADO = v; } };
 }
 
+test('LOTE 3 FOTO DO PACIENTE no áudio: a foto do contato da conversa aberta vira --dd-foto-pac no <html>; sem foto, endereço estranho ou visual «Atual», fica o boneco', () => {
+  const c = cena([audio(1)]);
+  const html = c.ctx.document as { documentElement: El };
+  const h = html.documentElement;
+  const vars: Record<string, string> = {};
+  (h as unknown as { style: unknown }).style = { setProperty: (k: string, v: string) => { vars[k] = v; }, removeProperty: (k: string) => { delete vars[k]; } };
+  const chat = c.ctx.CHAT as { id: number; meta?: { sender: { thumbnail?: unknown } } };
+  const foto = (u: unknown) => { chat.meta = { sender: { thumbnail: u } }; c.passar(); };
+  foto('https://cdn.exemplo.test/fotos/a.jpg');
+  assert.ok(h.hasAttribute('data-dd-foto-pac'));
+  assert.equal(vars['--dd-foto-pac'], 'url("https://cdn.exemplo.test/fotos/a.jpg")');
+  foto('https://cdn.exemplo.test/b c".jpg');
+  assert.equal(vars['--dd-foto-pac'], 'url("https://cdn.exemplo.test/b%20c%22.jpg")', 'aspas e espaço não fecham o url(...)');
+  foto('javascript:alert(1)');
+  assert.ok(!h.hasAttribute('data-dd-foto-pac') && !('--dd-foto-pac' in vars), 'só http(s)');
+  foto('');
+  assert.ok(!h.hasAttribute('data-dd-foto-pac'), 'contato sem foto: boneco');
+  foto('https://cdn.exemplo.test/fotos/a.jpg');
+  c.liga(false); c.passar();
+  assert.ok(!h.hasAttribute('data-dd-foto-pac') && !('--dd-foto-pac' in vars), 'visual «Atual»: limpa');
+  // o CSS só troca o boneco no balão da ESQUERDA (o paciente) e mantém o microfone por cima
+  const regraFoto = CSS_LOTE3.split('\n').find((l) => l.includes('[data-dd-foto-pac] .left-bubble[data-bubble-name=audio] .skip-context-menu > div::before{'));
+  assert.ok(regraFoto && regraFoto.includes('var(--dd-foto-pac) center/cover no-repeat') && regraFoto.indexOf('data:image/svg+xml') < regraFoto.indexOf('var(--dd-foto-pac)'));
+  assert.ok(!CSS_LOTE3.includes('[data-dd-foto-pac] .right-bubble'), 'áudio que a clínica manda não ganha a foto do paciente');
+});
+
+test('LOTE 3 hora NA LINHA da transcrição: só quando a transcrição não está cortada (sem «Ler mais»); o espaço invisível guarda o lugar da hora', () => {
+  const linhas = CSS_LOTE3.split('\n');
+  const hora = linhas.find((l) => l.includes('[data-bubble-name=audio]:has(> [data-wap-tr]):not(:has(> [data-wap-tr-mais])) > div.text-xs{'));
+  assert.ok(hora && hora.includes('position:absolute!important') && hora.includes('right:9px') && hora.includes('bottom:7px'));
+  assert.ok(linhas.some((l) => l.includes('[data-bubble-name=audio]:not(:has(> [data-wap-tr-mais])) > [data-wap-tr]::after{content:"";display:inline-block;width:46px')));
+  assert.ok(linhas.some((l) => l.includes('.right-bubble[data-bubble-name=audio]:not(:has(> [data-wap-tr-mais])) > [data-wap-tr]::after{width:64px}')), 'a hora da clínica tem os tiques: lugar maior');
+  assert.ok(linhas.some((l) => l.includes('[data-bubble-name=audio] > div.text-xs{order:11;margin:2px 0 0 auto!important}')), 'cortada: a hora segue na linha de baixo');
+});
+
 test('LOTE 3 DOM — transcrição NOVA (com o id do áudio): fora de ordem, cada texto vai para o SEU áudio e as notas somem', () => {
   // áudio A, áudio B, nota B, nota A: cada webhook transcreve sozinho
   const c = cena([audio(1), audio(2), nota(3, 'texto do segundo', 2), nota(4, 'texto do primeiro', 1)]);

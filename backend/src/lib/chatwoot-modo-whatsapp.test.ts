@@ -1695,7 +1695,7 @@ test('CRM enxuto: áudio/vídeo/imagem RESPONDENDO a uma mensagem: a citação f
   const CIT = '>div.cursor-pointer.rounded-lg:first-child';
   // a coluna do balão de mídia não quebra quando há citação (com quebra, a citação de «flex:0 0 100%» tomava a altura e o resto ia para uma 2ª coluna, fora do balão)
   assert.equal(regra(B + ':has(' + CIT + '){flex-wrap:nowrap!important}').length, 1);
-  assert.equal(regra(B + CIT + '{flex:none!important}').length, 1);
+  assert.equal(regra(B + CIT + '{flex:none!important;align-self:stretch!important}').length, 1, 'a citação curta estica na largura do balão (o visual «WhatsApp Web» alinha os filhos à direita)');
   // força da regra (a,b,c) sem :is/:has/:where escondidos: as duas ganham das regras que ligam a quebra e o «100%»
   const forca = (sel: string): number[] => {
     let s = sel.replace(/:where\([^)]*\)/g, '');
