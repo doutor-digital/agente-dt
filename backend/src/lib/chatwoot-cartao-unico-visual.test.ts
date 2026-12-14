@@ -11,7 +11,7 @@ interface Logica {
   rotuloDaCaixa(i: unknown): { icone: string; nome: string; quatro: string; semIcone: string; texto: string };
   grupoDaPessoa(c: any[]): any[];
   gruposDaLista(c: any[]): any[][];
-  casarLinha(t: string, c: any[], cx: Record<number, any>): any | null;
+  casarLinha(l: { nome: string; texto: string }, c: any[], cx: Record<number, any>, todas?: any[]): any | null;
   decidirLista(g: any[], p: Record<number, boolean>): { mostrar: number; esconder: number[]; outra: any } | null;
   mensagensPublicas(p: any[]): Array<{ id: number; entrada: boolean; texto: string; anexo: boolean; citada: boolean; quando: number }>;
   textoVer(n: number, r: any): string;
@@ -19,7 +19,7 @@ interface Logica {
   tituloDoBloco(r: any): string;
   textoSelo(r: any): string;
   textoAnexo(r: any): string;
-  resolvidasAEsconder(l: Array<{ chave: number; texto: string }>, c: any[], cx: Record<number, any>): number[];
+  resolvidasAEsconder(l: Array<{ chave: number | string; nome: string; texto: string }>, c: any[], cx: Record<number, any>, todas?: any[]): Array<number | string>;
   nomeRepetidoNaCaixa(c: any[], n: string, cx: number): number;
 }
 const L = new Function(LOGICA_CARTAO_UNICO_VISUAL_JS)() as Logica;
@@ -27,8 +27,8 @@ const L = new Function(LOGICA_CARTAO_UNICO_VISUAL_JS)() as Logica;
 const NAO_OFICIAL = { id: 2, name: 'WhatsApp da unidade · 5883', channel_type: 'Channel::Api' };
 const ANUNCIOS = { id: 10, name: 'WhatsApp anúncios · 0153', channel_type: 'Channel::Whatsapp' };
 const CAIXAS = { 2: L.rotuloDaCaixa(NAO_OFICIAL), 10: L.rotuloDaCaixa(ANUNCIOS) };
-const conv = (id: number, caixa: number, atividade: number, o: { status?: string; pessoa?: number; nome?: string; previa?: string } = {}) => ({
-  id, inbox_id: caixa, status: o.status ?? 'open', last_activity_at: atividade,
+const conv = (id: number, caixa: number, atividade: number, o: { status?: string; pessoa?: number; nome?: string; previa?: string; naoLidas?: number } = {}) => ({
+  id, inbox_id: caixa, status: o.status ?? 'open', last_activity_at: atividade, unread_count: o.naoLidas ?? 0,
   meta: { sender: { id: o.pessoa ?? 500, name: o.nome ?? 'Maria Teste' } },
   ...(o.previa ? { last_non_activity_message: { content: o.previa } } : {}),
 });
@@ -92,16 +92,61 @@ test('lista: fica a linha da conversa MAIS RECENTE; a outra só some se a mais r
   assert.deepEqual(L.decidirLista(g, { 2: true })!.esconder, []);
 });
 
-test('casar linha ↔ conversa: nome + final do número; ambígua = null (a linha fica como está); prévia desempata', () => {
+const L1 = (nome: string, texto: string) => ({ nome, texto });
+
+test('casar linha ↔ conversa: nome EXATO + final do número + prévia obrigatória; ambígua = null (a linha fica como está)', () => {
   const a = conv(1, 2, 100, { previa: 'Boa tarde, queria marcar' });
-  const b = conv(2, 10, 300);
-  assert.equal(L.casarLinha('Maria Teste Não oficial · 5883 Boa tarde', [a, b], CAIXAS)!.id, 1);
-  assert.equal(L.casarLinha('Maria Teste Anúncios · 0153', [a, b], CAIXAS)!.id, 2);
-  assert.equal(L.casarLinha('Outra Pessoa Anúncios · 0153', [a, b], CAIXAS), null, 'nome diferente');
-  // duas conversas da mesma pessoa na MESMA caixa (uma resolvida): só a prévia diz qual é
-  const velha = conv(3, 2, 10, { status: 'resolved', previa: 'Obrigada, até a próxima consulta' });
-  assert.equal(L.casarLinha('Maria Teste 5883 Boa tarde, queria marcar', [a, velha], CAIXAS)!.id, 1);
-  assert.equal(L.casarLinha('Maria Teste 5883 sem prévia conhecida', [a, velha], CAIXAS), null);
+  const b = conv(2, 10, 300, { previa: 'Quero saber o preço' });
+  assert.equal(L.casarLinha(L1('Maria Teste', 'Maria Teste Não oficial · 5883 Boa tarde, queria marcar'), [a, b], CAIXAS)!.id, 1);
+  assert.equal(L.casarLinha(L1('Maria Teste', 'Maria Teste Anúncios · 0153 Quero saber o preço'), [a, b], CAIXAS)!.id, 2);
+  assert.equal(L.casarLinha(L1('Outra Pessoa', 'Outra Pessoa Anúncios · 0153 Quero saber o preço'), [a, b], CAIXAS), null, 'nome diferente');
+  assert.equal(L.casarLinha(L1('Maria Teste', 'Maria Teste Não oficial · 5883 outra coisa qualquer'), [a, b], CAIXAS), null, 'sem a prévia na linha não casa');
+  const semPrevia = conv(3, 2, 100);
+  assert.equal(L.casarLinha(L1('Maria Teste', 'Maria Teste Não oficial · 5883 Imagem'), [semPrevia], CAIXAS), null, 'prévia vazia nunca casa');
+  const curta = conv(4, 2, 100, { previa: 'oi' });
+  assert.equal(L.casarLinha(L1('Maria Teste', 'Maria Teste Não oficial · 5883 oi'), [curta], CAIXAS), null, 'prévia curta nunca casa');
+});
+
+test('CASO 1 do senior: «Maria» nas duas caixas + «Maria Silva» na 5883 — a Maria Silva NÃO some', () => {
+  const convs = [
+    conv(1, 10, 50, { pessoa: 100, nome: 'Maria', previa: 'ola quero saber' }),
+    conv(2, 2, 10, { pessoa: 100, nome: 'Maria', previa: 'bom dia, tudo bem' }),
+    conv(3, 2, 40, { pessoa: 200, nome: 'Maria Silva', previa: 'estou com muita dor' }),
+  ];
+  const caixas = { 2: L.rotuloDaCaixa({ name: 'WhatsApp da unidade · 94 8432-5883', channel_type: 'Channel::Api' }), 10: L.rotuloDaCaixa({ name: 'Anúncios 0153', channel_type: 'Channel::Whatsapp' }) };
+  const linhas = [L1('Maria', 'Maria Anúncios · 0153 ola quero saber'), L1('Maria Silva', 'Maria Silva Não oficial · 5883 estou com muita dor'), L1('Maria', 'Maria Não oficial · 5883 bom dia, tudo bem')];
+  const g = L.gruposDaLista(convs)[0]!;
+  assert.deepEqual(g.map((c) => c.id), [1, 2]);
+  const achada: Record<number, boolean> = {};
+  const de: Record<number, string> = {};
+  for (const l of linhas) { const z = L.casarLinha(l, g, caixas, convs); if (z) { achada[z.id] = true; de[z.id] = l.texto; } }
+  assert.equal(achada[3], undefined, 'a linha da Maria Silva não casa com ninguém do grupo');
+  const d = L.decidirLista(g, achada)!;
+  assert.deepEqual(d.esconder.map((i) => de[i]), ['Maria Não oficial · 5883 bom dia, tudo bem'], 'só some a linha da Maria da 5883, nunca a Maria Silva');
+  // se a linha da Maria Silva por acaso tivesse a mesma prévia, outra conversa da loja casando segura tudo
+  const gemea = [...convs, conv(9, 2, 5, { pessoa: 300, nome: 'Maria', previa: 'bom dia, tudo bem' })];
+  assert.equal(L.casarLinha(L1('Maria', 'Maria Não oficial · 5883 bom dia, tudo bem'), g, caixas, gemea), null, 'outra Maria na loja com a mesma linha = dúvida = mostra');
+});
+
+test('CASO 2 do senior: conversa com mensagem NÃO LIDA nunca é escondida da lista', () => {
+  const g = L.grupoDaPessoa([conv(1, 10, 50, { previa: 'lembrete automático' }), conv(2, 2, 49, { previa: 'preciso de ajuda', naoLidas: 3 })]);
+  assert.deepEqual(L.decidirLista(g, { 1: true, 2: true })!.esconder, []);
+  const g2 = L.grupoDaPessoa([conv(1, 10, 50), conv(2, 2, 49, { naoLidas: 0 })]);
+  assert.deepEqual(L.decidirLista(g2, { 1: true, 2: true })!.esconder, [2], 'sem não lida, esconde como antes');
+});
+
+test('CASO 3 do senior: tela do contato — conversa aberta só com anexo (prévia vazia) NÃO some, nunca esconde aberta; resolvida com prévia boa sai', () => {
+  const aberta = conv(5, 2, 90, { pessoa: 9, nome: 'Loide' }); // só anexo: sem prévia
+  const velha = conv(4, 2, 10, { pessoa: 9, nome: 'Loide', status: 'resolved', previa: 'Obrigada, até a próxima' });
+  const linhas = [
+    { chave: 'linha-da-aberta', nome: 'Loide', texto: 'Loide Não oficial · 5883 Imagem' },
+    { chave: 'linha-da-velha', nome: 'Loide', texto: 'Loide Não oficial · 5883 Obrigada, até a próxima' },
+  ];
+  assert.deepEqual(L.resolvidasAEsconder(linhas, [aberta, velha], CAIXAS, [aberta, velha]), ['linha-da-velha']);
+  const curta = conv(6, 2, 10, { pessoa: 9, nome: 'Loide', status: 'resolved', previa: 'oi' });
+  assert.deepEqual(L.resolvidasAEsconder([{ chave: 'x', nome: 'Loide', texto: 'Loide Não oficial · 5883 oi' }], [aberta, curta], CAIXAS, [aberta, curta]), [], 'prévia curta: não decide');
+  const abertaComPrevia = conv(7, 2, 90, { pessoa: 9, nome: 'Loide', previa: 'Obrigada, até a próxima' });
+  assert.deepEqual(L.resolvidasAEsconder([linhas[1]!], [abertaComPrevia, velha], CAIXAS, [abertaComPrevia, velha]), [], 'a mesma prévia numa ABERTA: ambígua, nada some');
 });
 
 test('mesmo nome, outra pessoa, na mesma caixa: o contador avisa (a linha nunca é escondida)', () => {
@@ -127,11 +172,15 @@ test('mensagens da outra conversa: SÓ públicas de entrada e saída; nota priva
   assert.equal(l[3]!.citada, true);
 });
 
-test('tela do contato: só as RESOLVIDAS saem, nunca as abertas; linha ambígua fica', () => {
+test('tela do contato: só as RESOLVIDAS saem, nunca as abertas; linha de outra pessoa fica', () => {
   const aberta = conv(1, 2, 100, { previa: 'Sigo aguardando' });
-  const resolvida = conv(2, 10, 50, { status: 'resolved' });
-  const linhas = [{ chave: 0, texto: 'Maria Teste Não oficial · 5883 Sigo aguardando' }, { chave: 1, texto: 'Maria Teste Anúncios · 0153' }, { chave: 2, texto: 'Fulano Anúncios · 0153' }];
-  assert.deepEqual(L.resolvidasAEsconder(linhas, [aberta, resolvida], CAIXAS), [1]);
+  const resolvida = conv(2, 10, 50, { status: 'resolved', previa: 'Tratamento encerrado' });
+  const linhas = [
+    { chave: 0, nome: 'Maria Teste', texto: 'Maria Teste Não oficial · 5883 Sigo aguardando' },
+    { chave: 1, nome: 'Maria Teste', texto: 'Maria Teste Anúncios · 0153 Tratamento encerrado' },
+    { chave: 2, nome: 'Fulano', texto: 'Fulano Anúncios · 0153 Tratamento encerrado' },
+  ];
+  assert.deepEqual(L.resolvidasAEsconder(linhas, [aberta, resolvida], CAIXAS, [aberta, resolvida]), [1]);
 });
 
 // ── o navegador de mentira: a conversa abre com o botão, e o clique abre/fecha o bloco ─────────────────────────

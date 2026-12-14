@@ -63,22 +63,24 @@ export const LOGICA_CARTAO_UNICO_VISUAL_JS = String.raw`
     return saida;
   }
   function limpar(t){ return String(t == null ? '' : t).replace(/\s+/g, ' ').trim().toLowerCase(); }
+  var PREVIA_MIN = 6; // prévia curta («oi», «ok», «Imagem») não identifica conversa nenhuma
   function previa(c){ var m = c && c.last_non_activity_message; return limpar(m && m.content).slice(0, 24); }
-  // A LINHA da lista não tem o id da conversa: casa por NOME + final do número da caixa + prévia da última mensagem. Só devolve a conversa se for UMA só; na dúvida, null (a linha fica como está).
-  function casarLinha(texto, candidatas, caixas){
-    var t = limpar(texto), achadas = [], i, c, cx, nome;
-    for (i = 0; i < (candidatas || []).length; i++) {
-      c = candidatas[i]; cx = caixas && caixas[c.inbox_id]; nome = limpar(c && c.meta && c.meta.sender && c.meta.sender.name);
-      if (!cx || !cx.quatro || !nome || t.indexOf(nome) < 0 || t.indexOf(cx.quatro) < 0) continue;
-      achadas.push(c);
-    }
-    if (achadas.length > 1) {
-      var com = achadas.filter(function(x){ var p = previa(x); return p && t.indexOf(p) >= 0; });
-      achadas = com;
-    }
-    return achadas.length === 1 ? achadas[0] : null;
+  // A LINHA da lista não tem o id da conversa. Ela só casa com UMA conversa se: o NOME no elemento do nome é EXATAMENTE o da pessoa, o final do número da caixa está na linha e a
+  // PRÉVIA da última mensagem (obrigatória, com pelo menos PREVIA_MIN letras) está na linha. linha = { nome: texto do elemento do nome, texto: texto da linha inteira }.
+  function casa(linha, c, caixas){
+    var cx = caixas && caixas[c && c.inbox_id], nome = c && c.meta && c.meta.sender && c.meta.sender.name, p = previa(c), t = limpar(linha && linha.texto), n = limpar(linha && linha.nome);
+    return !!cx && !!cx.quatro && p.length >= PREVIA_MIN && !!n && n === limpar(nome) && t.indexOf(cx.quatro) >= 0 && t.indexOf(p) >= 0;
   }
-  // quantas PESSOAS (contatos) diferentes da lista têm este nome nesta caixa: mais de uma = a linha pode ser de OUTRA pessoa com o mesmo nome (nunca esconde)
+  // Devolve a conversa de \`candidatas\` que a linha mostra, ou null. NENHUMA outra conversa da loja inteira (\`todas\`, de qualquer pessoa) pode casar com a mesma linha; na dúvida, null (a linha fica).
+  function casarLinha(linha, candidatas, caixas, todas){
+    var pool = [], vistas = {}, i, c, achadas = [];
+    var lista = (todas || []).concat(candidatas || []);
+    for (i = 0; i < lista.length; i++) { c = lista[i]; if (!c || vistas[c.id]) continue; vistas[c.id] = 1; pool.push(c); }
+    for (i = 0; i < pool.length; i++) if (casa(linha, pool[i], caixas)) achadas.push(pool[i]);
+    if (achadas.length !== 1) return null;
+    return (candidatas || []).some(function(x){ return x.id === achadas[0].id; }) ? achadas[0] : null;
+  }
+  // quantas PESSOAS (contatos) diferentes da lista têm este nome (exato) nesta caixa: mais de uma = a linha pode ser de OUTRA pessoa com o mesmo nome (nunca esconde)
   function nomeRepetidoNaCaixa(convs, nome, caixa){
     var ids = {}, n = 0, i, c, id, alvo = limpar(nome);
     for (i = 0; i < (convs || []).length; i++) {
@@ -87,13 +89,14 @@ export const LOGICA_CARTAO_UNICO_VISUAL_JS = String.raw`
     }
     return n;
   }
-  // linhasPresentes: { [id da conversa]: true } das linhas que a tela mostra agora. Só esconde a mais antiga se a MAIS RECENTE também está lá.
+  // linhasPresentes: { [id da conversa]: true } das linhas que a tela mostra agora. Só esconde a mais antiga se a MAIS RECENTE também está lá, e NUNCA uma conversa com mensagem
+  // não lida (unread_count > 0): quem tem recado esperando fica à vista.
   function decidirLista(grupo, linhasPresentes){
     if (!grupo || grupo.length < 2) return null;
     var dona = grupo[0];
     if (!linhasPresentes[dona.id]) return null;
     var esconder = [], i;
-    for (i = 1; i < grupo.length; i++) if (linhasPresentes[grupo[i].id]) esconder.push(grupo[i].id);
+    for (i = 1; i < grupo.length; i++) if (linhasPresentes[grupo[i].id] && !(Number(grupo[i].unread_count) > 0)) esconder.push(grupo[i].id);
     return { mostrar: dona.id, esconder: esconder, outra: grupo[1] };
   }
   function mensagensPublicas(payload){
@@ -120,10 +123,11 @@ export const LOGICA_CARTAO_UNICO_VISUAL_JS = String.raw`
   function textoSelo(rot){ return '🔗 Também fala pelo ' + rot.semIcone; }
   function textoAnexo(rot){ return '📎 anexo — abrir na conversa do ' + rot.semIcone; }
   // tela de conversas do contato: SÓ as resolvidas (que casam com UMA conversa resolvida) saem; aberta nunca
-  function resolvidasAEsconder(linhas, convsDoContato, caixas){
+  // tela do contato: SÓ as resolvidas saem, nunca as abertas; prévia vazia ou curta = não decide (a linha fica). todas = as conversas da loja (a linha não pode casar com outra além da resolvida)
+  function resolvidasAEsconder(linhas, convsDoContato, caixas, todas){
     var saida = [], i, c;
     for (i = 0; i < linhas.length; i++) {
-      c = casarLinha(linhas[i].texto, convsDoContato, caixas);
+      c = casarLinha(linhas[i], convsDoContato, caixas, todas);
       if (c && c.status === 'resolved') saida.push(linhas[i].chave);
     }
     return saida;
@@ -259,12 +263,13 @@ const VISUAL_JS = String.raw`(function(){
   // ── LISTA: uma linha por pessoa + selo; tela do contato: só as resolvidas saem ──
   function linhasDaTela(){
     var rs = document.querySelectorAll('.conversations-list .conversation'), l = [];
-    for (var i = 0; i < rs.length; i++) l.push({ no: rs[i], texto: String(rs[i].innerText || rs[i].textContent || '') });
+    for (var i = 0; i < rs.length; i++) { var nm = rs[i].querySelector('.conversation--user'); l.push({ no: rs[i], texto: String(rs[i].innerText || rs[i].textContent || ''), nome: nm ? String(nm.textContent || '') : '' }); }
     return l;
   }
   // só desfaz o que ESTE bloco escondeu (a marca no próprio nó); a linha da conversa aberta na tela nunca é escondida
   function esconder(no){ if (no.classList.contains('active')) return; no.setAttribute(MARCA + '-oculta', '1'); no.style.setProperty('display', 'none', 'important'); }
   function restaurar(no){ if (no.hasAttribute(MARCA + '-oculta')) { no.removeAttribute(MARCA + '-oculta'); no.style.removeProperty('display'); } }
+  function convsDaLoja(st){ try { return st.getters.getAllConversations || []; } catch (e) { return []; } }
   function cuidarDaLista(st, caixas){
     var convs = [];
     try { convs = st.getters.getAllConversations || []; } catch (e) {}
@@ -278,7 +283,7 @@ const VISUAL_JS = String.raw`(function(){
       }
       if (!achada) continue;
       for (k = 0; k < linhas.length; k++) {
-        var cz = L.casarLinha(linhas[k].texto, g, caixas);
+        var cz = L.casarLinha(linhas[k], g, caixas, convs);
         if (cz) { achada[cz.id] = true; linhaDe[cz.id] = linhas[k]; }
       }
       var d = L.decidirLista(g, achada); if (!d) continue;
@@ -290,12 +295,12 @@ const VISUAL_JS = String.raw`(function(){
       }
     }
   }
-  function cuidarDoContato(caixas){
+  function cuidarDoContato(caixas, todasDaLoja){
     var m = location.pathname.match(/\/contacts?\/(\d+)/); if (!m) return Promise.resolve();
     return conversasDoContato(m[1]).then(function(convs){
       var linhas = linhasDaTela(), itens = [], i;
-      for (i = 0; i < linhas.length; i++) itens.push({ chave: i, texto: linhas[i].texto });
-      var sai = L.resolvidasAEsconder(itens, convs, caixas);
+      for (i = 0; i < linhas.length; i++) itens.push({ chave: i, texto: linhas[i].texto, nome: linhas[i].nome });
+      var sai = L.resolvidasAEsconder(itens, convs, caixas, todasDaLoja);
       for (i = 0; i < sai.length; i++) esconder(linhas[sai[i]].no);
     });
   }
@@ -306,7 +311,7 @@ const VISUAL_JS = String.raw`(function(){
     ocupado = true; garantirEstilo();
     var caixas = caixasDaLoja(st);
     try { cuidarDaLista(st, caixas); } catch (e) {}
-    Promise.resolve().then(function(){ return cuidarDaConversa(st, caixas); }).then(function(){ return cuidarDoContato(caixas); }).catch(function(){}).then(function(){ ocupado = false; });
+    Promise.resolve().then(function(){ return cuidarDaConversa(st, caixas); }).then(function(){ return cuidarDoContato(caixas, convsDaLoja(st)); }).catch(function(){}).then(function(){ ocupado = false; });
   }
   setInterval(passada, 1500);
   passada();
