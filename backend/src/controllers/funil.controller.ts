@@ -61,6 +61,7 @@ import { contasDosRelatorios } from '../lib/relatorio-leads.js';
 import { seloSofiaJs } from '../lib/chatwoot-selo-sofia.js';
 import { barraPorPapelJs } from '../lib/chatwoot-barra-papel.js';
 import { modoWhatsappJs } from '../lib/chatwoot-modo-whatsapp.js';
+import { cartaoUnicoVisualJs } from '../lib/chatwoot-cartao-unico-visual.js';
 import { telaLoginJs } from '../lib/chatwoot-tela-login.js';
 import { secaoPacienteJs } from '../lib/chatwoot-secao-paciente-ui.js';
 import { dominioContaJs } from '../lib/chatwoot-dominio-conta.js';
@@ -1820,7 +1821,9 @@ export function montarMenuJs(agente: string, contasDoGuiaSemAntecipado: readonly
   const cadastrarAgendar = cadastrarAgendarJs(origem, cadastrarAgendarLigado());
   // a tela de login nova (/app/login: palco azul, IA que espia, lembrar o e-mail): só visual, só existe na rota de login e desmonta tudo ao sair dela; ligada por padrão (CHATWOOT_TELA_LOGIN=0 desliga)
   const telaLogin = telaLoginJs();
-  const opcionais = [guia, selo, dominio, rotulo, cartao, modelo, pausar, historico, dataSemFuso, telaLogin, barra, modoWhatsapp, secaoPaciente, cadastrarAgendar].map((b) => (b ? `;try{\n${b}\n}catch(e){}\n` : '')).join('');
+  // um cartão por pessoa, a TELA (uma linha por pessoa na lista + «Ver N mensagens pelo <número>» na conversa): só visual, só lê; vazia sem CHATWOOT_CARTAO_UNICO_VISUAL_CONTAS
+  const cartaoUnicoVisual = cartaoUnicoVisualJs(process.env);
+  const opcionais = [guia, selo, dominio, rotulo, cartao, modelo, pausar, historico, dataSemFuso, telaLogin, barra, modoWhatsapp, secaoPaciente, cadastrarAgendar, cartaoUnicoVisual].map((b) => (b ? `;try{\n${b}\n}catch(e){}\n` : '')).join('');
   // «Relatórios» (08/12): as contas do CRM com a tela ligada (CHATWOOT_RELATORIOS_CONTAS; vazia = o item nunca aparece). Só ids inteiros: nada do ambiente além disto vai neste arquivo público
   const contasRel = JSON.stringify(contasDosRelatorios(process.env));
   return `${MENU_JS.split('__AGENTE__').join(origem).split('__CONTAS_REL__').join(contasRel)}\n;try{\n${assistenteJs().split('__AGENTE__').join(origem)}\n}catch(e){}\n${opcionais}`;
