@@ -134,3 +134,9 @@ test('o dia da clínica é o de Brasília (23h30 de Brasília ainda é «hoje»,
   assert.equal(autorDoCrm(''), 'CRM');
   assert.equal(autorDoCrm('x'.repeat(200)).length, 80);
 });
+
+test('telefone do lead novo precisa de pelo menos 10 dígitos (só pontuação não passa)', () => {
+  assert.throws(() => lerPedidoDeLead({ nome: 'Fulana', telefone: '--------' }), /telefone/);
+  assert.throws(() => lerPedidoDeLead({ nome: 'Fulana', telefone: '(  )  -  12' }), /telefone/);
+  assert.equal(lerPedidoDeLead({ nome: 'Fulana', telefone: '94 99999-0000' }).telefone, '94 99999-0000');
+});

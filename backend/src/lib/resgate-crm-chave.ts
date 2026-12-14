@@ -11,12 +11,13 @@ export const resgateLigadoNaUnidade = (slug: string, env: NodeJS.ProcessEnv = pr
 
 /** A conta do CRM (id inteiro) de cada unidade configurada que tem a chave LIGADA. `contaDoAmbiente` = a conta das unidades sem conta própria (Parauapebas). Ids únicos, em ordem. */
 export function contasDoResgate(contaDoAmbiente: number | null, env: NodeJS.ProcessEnv = process.env): number[] {
-  const contas = new Set<number>();
+  const porConta = new Map<number, number>();
   for (const c of unidadesConfiguradas()) {
     if (!resgateLigadoNaUnidade(c.slug, env)) continue;
     const conta = contaDaUnidade(c.slug);
     const id = conta === null ? contaDoAmbiente : conta;
-    if (typeof id === 'number' && Number.isInteger(id) && id > 0) contas.add(id);
+    if (typeof id === 'number' && Number.isInteger(id) && id > 0) porConta.set(id, (porConta.get(id) ?? 0) + 1);
   }
-  return [...contas].sort((a, b) => a - b);
+  // a mesma regra da rota: conta com MAIS DE UMA unidade ligada seria recusada (409) a cada clique, então o item nem aparece
+  return [...porConta].filter(([, n]) => n === 1).map(([id]) => id).sort((a, b) => a - b);
 }

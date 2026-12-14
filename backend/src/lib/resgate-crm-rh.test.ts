@@ -40,7 +40,7 @@ function servidorFalso(inicial: Array<Record<string, unknown>> = [], o: Opcoes =
       const recente = /interval/.test(sql);
       const tipos = [...sql.matchAll(/'(resgate_[a-z]+)'/g)].map((x) => x[1]);
       let linhas = tabela.filter((l) => l.unidade === un && tipos.includes(String(l.tipo)));
-      if (recente) linhas = linhas.filter((l) => Date.now() - Number(new Date(String(l.criado_em))) < 120_000);
+      if (recente) linhas = linhas.filter((l) => Date.now() - Number(new Date(String(l.criado_em))) < 20_000);
       const lim = Number(sql.match(/limit (\d+)/)?.[1] ?? 1000);
       const off = Number(sql.match(/offset (\d+)/)?.[1] ?? 0);
       return json({ linhas: linhas.slice(off, off + lim), cortado: o.cortar === true });
@@ -113,7 +113,7 @@ test('DUPLO CLIQUE: duas gravações iguais ao mesmo tempo gravam UMA linha', as
   assert.deepEqual([a, b].sort(), ['gravado', 'ja-gravado']);
 });
 
-test('NOVA TENTATIVA logo depois: a mesma ação nos últimos 2 minutos vale como já gravada e não escreve; ação diferente grava', async () => {
+test('NOVA TENTATIVA logo depois: a mesma ação nos últimos 20 segundos vale como já gravada e não escreve; ação diferente grava', async () => {
   const f = servidorFalso();
   const rh = rhDoServidor(CFG, f.fetcher);
   await rh.gravar(acao());
@@ -163,4 +163,12 @@ test('ehAMesma: compara só o que identifica a ação (data da consulta em insta
   assert.equal(ehAMesma(nova, { ...nova, retorno_em: '2026-12-22T14:00:00.000Z' }), false);
   assert.equal(ehAMesma(acao({ proximo_contato: '2026-12-30' }), { ...acao(), proximo_contato: '2026-12-30' }), true);
   assert.equal(ehAMesma(acao({ proximo_contato: '2026-12-30' }), { ...acao(), proximo_contato: '2026-12-31' }), false);
+});
+
+test('DUPLO CLIQUE com a 1ª gravação FALHANDO: a 2ª não diz «já gravado» (esperava a 1ª e falha junto); nada é gravado', async () => {
+  const f = servidorFalso([], { confirmarFalha: '400' });
+  const rh = rhDoServidor(CFG, f.fetcher);
+  const r = await Promise.allSettled([rh.gravar(acao()), rh.gravar(acao())]);
+  assert.equal(r.filter((x) => x.status === 'fulfilled').length, 0, 'nenhuma das duas pode devolver sucesso');
+  assert.equal(f.tabela.length, 0);
 });

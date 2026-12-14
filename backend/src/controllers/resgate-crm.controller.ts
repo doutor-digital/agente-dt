@@ -181,14 +181,15 @@ async function gravar(req: Request, res: Response, fazer: (c: Ctx, autor: string
   const c = await abrir(req, res);
   if (!c) return;
   const autor = autorDoCrm(c.a.nome);
-  if (passouDoTeto(`${c.a.c.conta?.conta ?? 0}|${c.a.id ?? autor}`)) {
-    res.status(429).json({ error: 'muitos registros seguidos — espere um instante' });
-    return;
-  }
   try {
     const r = await fazer(c, autor);
     if ('recusa' in r) {
       res.status(r.status).json({ error: r.recusa });
+      return;
+    }
+    // o teto conta só o que está VÁLIDO e vai ao RH (pedido ruim ou RH fora do ar não gastam a cota da atendente)
+    if (passouDoTeto(`${c.a.c.conta?.conta ?? 0}|${c.a.id ?? autor}`)) {
+      res.status(429).json({ error: 'muitos registros seguidos — espere um instante' });
       return;
     }
     const resultado = await c.rh.gravar(r.linha);
@@ -203,8 +204,10 @@ async function gravar(req: Request, res: Response, fazer: (c: Ctx, autor: string
 export function resgateAcaoHandler(req: Request, res: Response): Promise<void> {
   return gravar(req, res, async (c, autor) => {
     const p = lerPedidoDeAcao(req.body);
-    // o lead é o que está GRAVADO (leitura fresca): nome e telefone nunca vêm do corpo, e um `k` inventado não grava nada
-    const l = (await lerDaUnidade(c, true)).leads.find((x) => x.k === p.k);
+    // o lead é o que está GRAVADO: nome e telefone nunca vêm do corpo, e um `k` inventado não grava nada. Acha primeiro na leitura guardada (≤10 s: não relê o histórico a cada clique);
+    // só se não achar lê de novo (lead recém-cadastrado)
+    let l = (await lerDaUnidade(c, false)).leads.find((x) => x.k === p.k);
+    if (!l) l = (await lerDaUnidade(c, true)).leads.find((x) => x.k === p.k);
     if (!l) return { recusa: 'esse lead não está na lista da sua unidade: recarregue a página', status: 404 };
     return { linha: linhaDaAcao(c.unidade, l, p, autor) };
   });

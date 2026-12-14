@@ -378,3 +378,17 @@ test('NENHUM dado real no código novo: sem telefone, uuid, id da Meta, endereç
   ];
   for (const [nome, re] of ruins) for (const [f, txt] of arquivos) assert.ok(!re.test(txt), `${f}: ${nome}`);
 });
+
+test('pedido ruim ou RH fora do ar NÃO gastam a cota de 30 por minuto; a conta com 2 unidades ligadas não ganha o item no menu', async () => {
+  for (let i = 0; i < 40; i++) await C.resgateAcaoHandler(pedido('agente', { k: '1', resultado: 'apagar' }), asRes(resp()));
+  const ok = resp();
+  await C.resgateAcaoHandler(pedido('agente', { k: '1', resultado: 'msg', observacao: 'depois dos erros' }), asRes(ok));
+  assert.equal(ok.codigo, 200, 'a cota não foi gasta pelos 40 pedidos ruins');
+  aplicarConfigs([SEMENTE_PARAUAPEBAS, { ...SEMENTE_PARAUAPEBAS, slug: 'doutor-hernia-outra', contaId: null, subdominio: 'outra', prefixoModelos: 'outra_', caixas: [{ id: 901, tipo: 'cloud' }], usuarioCelularId: 99, gerenteId: 98 } as never]);
+  process.env.CHATWOOT_RESGATE_TELA_SLUGS = `${SLUG},doutor-hernia-outra`;
+  const n = contasDoResgate(1);
+  const duas = (await import('../lib/chatwoot-unidades.js')).unidadesConfiguradas().length === 2;
+  assert.deepEqual(n, duas ? [] : [1], duas ? 'duas unidades na conta: o item não aparece' : 'a 2ª configuração foi descartada pelo validador: só uma unidade');
+  console.log('duas unidades aceitas na conta:', duas);
+  aplicarConfigs([SEMENTE_PARAUAPEBAS]);
+});

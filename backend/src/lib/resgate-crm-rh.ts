@@ -7,9 +7,9 @@
  * (parâmetros do servidor) e a conferência de duplicata lê as linhas recentes e compara aqui, em código.
  *
  * NÃO GRAVA DUAS VEZES (duplo clique, nova tentativa, resposta perdida): (1) uma gravação por vez por conteúdo neste processo; (2) antes de gravar, confere nos últimos
- * minutos se a MESMA linha (mesma unidade, mesmo lead, mesmo resultado, mesmas observações, mesma data, mesmo autor) já existe e, se existe, devolve «já gravado» sem escrever;
+ * segundos (20) se a MESMA linha (mesma unidade, mesmo lead, mesmo resultado, mesmas observações, mesma data, mesmo autor) já existe e, se existe, devolve «já gravado» sem escrever;
  * (3) depois de QUALQUER erro na gravação confere de novo: apareceu = «já gravado»; não apareceu e o erro foi do servidor/rede = «incerto» (a tela manda recarregar e olhar antes de repetir).
- * Duas ações iguais DE PROPÓSITO no mesmo minuto não existem na rotina de ligação; a janela é curta (2 min) de propósito.
+ * Duas ações iguais DE PROPÓSITO em 20 segundos não existem na rotina de ligação (ligar, esperar, registrar); a janela é curta de propósito para uma 2ª ligação real nunca ser tomada por repetição.
  */
 import { createHash } from 'node:crypto';
 import { contasComChave } from './integracoes/chaves.js';
@@ -34,7 +34,7 @@ export interface RhDoResgate {
 }
 
 const PAGINA = 300;
-const JANELA_DUPLICATA_MIN = 2;
+const JANELA_DUPLICATA_S = 20;
 const COLUNAS = 'id::text as id, criado_em, unidade, paciente, ref, tipo, resultado, observacao, retorno_em, proximo_contato::text as proximo_contato, telefone, autor';
 
 function slugValido(u: string): string {
@@ -92,7 +92,7 @@ export function ehAMesma(nova: LinhaParaGravar, a: Record<string, unknown>): boo
   }
 }
 
-const emAndamento = new Set<string>();
+const emAndamento = new Map<string, Promise<ResultadoDaGravacao>>();
 const chaveDaGravacao = (l: LinhaParaGravar): string => createHash('sha256').update(JSON.stringify([l.unidade, l.tipo, l.ref ?? '', l.resultado ?? '', l.observacao ?? '', l.retorno_em ?? '', l.proximo_contato ?? '', l.paciente, l.telefone ?? '', l.autor])).digest('hex');
 
 export function rhDoServidor(cfg: ConfigSistemas, fetcher?: Fetcher): RhDoResgate {
@@ -102,13 +102,13 @@ export function rhDoServidor(cfg: ConfigSistemas, fetcher?: Fetcher): RhDoResgat
     return { linhas: Array.isArray(r.linhas) ? (r.linhas as Array<Record<string, unknown>>) : [], cortado: r.cortado === true };
   };
   const recentes = async (unidade: string, tipo: string): Promise<Array<Record<string, unknown>>> => {
-    const r = await consultar(`select ${COLUNAS} from pac_contato where unidade = '${slugValido(unidade)}' and tipo = '${tipo === TIPO_LEAD ? TIPO_LEAD : TIPO_ACAO}' and criado_em > now() - interval '${JANELA_DUPLICATA_MIN} minutes' order by criado_em desc limit 50`);
+    const r = await consultar(`select ${COLUNAS} from pac_contato where unidade = '${slugValido(unidade)}' and tipo = '${tipo === TIPO_LEAD ? TIPO_LEAD : TIPO_ACAO}' and criado_em > now() - interval '${JANELA_DUPLICATA_S} seconds' order by criado_em desc limit 50`);
     if (r.cortado) throw new LeituraIncompleta('a conferência de duplicata veio cortada');
     return r.linhas;
   };
   const jaGravada = async (l: LinhaParaGravar): Promise<boolean> => (await recentes(l.unidade, l.tipo)).some((a) => ehAMesma(l, a));
 
-  return {
+  const api: RhDoResgate = {
     async unidadeDoCaixa(slugDoCrm) {
       if (!/^[a-z0-9][a-z0-9-]{1,59}$/.test(slugDoCrm)) return null;
       const r = await consultar(`select slug, ativo from caixa_unidades where crm_slug = '${slugDoCrm}'`);
@@ -135,34 +135,45 @@ export function rhDoServidor(cfg: ConfigSistemas, fetcher?: Fetcher): RhDoResgat
       if (linha.tipo !== TIPO_ACAO && linha.tipo !== TIPO_LEAD) throw new Error('tipo de linha não permitido');
       slugValido(linha.unidade);
       const chave = chaveDaGravacao(linha);
-      if (emAndamento.has(chave)) return 'ja-gravado'; // o duplo clique que chegou junto: a primeira chamada cuida
-      emAndamento.add(chave);
+      // o duplo clique que chegou junto: espera a primeira terminar e devolve o resultado DELA (se ela falhou, esta também falha: nunca diz «já gravado» sem estar)
+      const andando = emAndamento.get(chave);
+      if (andando) {
+        await andando;
+        return 'ja-gravado';
+      }
+      const feita = gravarUma(linha);
+      emAndamento.set(chave, feita);
       try {
-        if (await jaGravada(linha)) return 'ja-gravado';
-        const dados: Record<string, unknown> = { ...linha };
-        for (const k of Object.keys(dados)) if (dados[k] === undefined) delete dados[k];
-        try {
-          const prev = (await chamar('/admin/v1/preparar', { op: 'inserir', tabela: 'pac_contato', dados, quem: linha.autor })) as { id?: unknown };
-          if (typeof prev.id !== 'string' || !prev.id) throw new Error('o servidor não devolveu o código da prévia: nada foi gravado');
-          await chamar('/admin/v1/confirmar', { id: prev.id, quem: linha.autor }, 60_000);
-          return 'gravado';
-        } catch (err) {
-          let existe: boolean | null;
-          try {
-            existe = await jaGravada(linha);
-          } catch {
-            existe = null;
-          }
-          if (existe === true) return 'ja-gravado';
-          const semResposta = err instanceof ErroSistemas && (err.status === null || err.status >= 500);
-          if (existe === null || semResposta) throw new GravacaoIncerta(err instanceof Error ? err.message : 'sem resposta do RH');
-          throw err;
-        }
+        return await feita;
       } finally {
         emAndamento.delete(chave);
       }
     },
   };
+
+  async function gravarUma(linha: LinhaParaGravar): Promise<ResultadoDaGravacao> {
+    if (await jaGravada(linha)) return 'ja-gravado';
+    const dados: Record<string, unknown> = { ...linha };
+    for (const k of Object.keys(dados)) if (dados[k] === undefined) delete dados[k];
+    try {
+      const prev = (await chamar('/admin/v1/preparar', { op: 'inserir', tabela: 'pac_contato', dados, quem: linha.autor })) as { id?: unknown };
+      if (typeof prev.id !== 'string' || !prev.id) throw new Error('o servidor não devolveu o código da prévia: nada foi gravado');
+      await chamar('/admin/v1/confirmar', { id: prev.id, quem: linha.autor }, 60_000);
+      return 'gravado';
+    } catch (err) {
+      let existe: boolean | null;
+      try {
+        existe = await jaGravada(linha);
+      } catch {
+        existe = null;
+      }
+      if (existe === true) return 'ja-gravado';
+      const semResposta = err instanceof ErroSistemas && (err.status === null || err.status >= 500);
+      if (existe === null || semResposta) throw new GravacaoIncerta(err instanceof Error ? err.message : 'sem resposta do RH');
+      throw err;
+    }
+  }
+  return api;
 }
 
 /** A conta do RH no painel de integrações (a mesma da lista diária). Sem ela, null. */

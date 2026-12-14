@@ -326,7 +326,7 @@ export function lerPedidoDeLead(corpo: unknown): PedidoDeLead {
   const nome = limpaTexto(o.nome, 120, 'nome');
   if (!nome) throw new ErroDeEntrada('escreva o nome');
   const telefone = limpaTexto(o.telefone, 30, 'telefone');
-  if (telefone && !/^[0-9+()\s.-]{8,30}$/.test(telefone)) throw new ErroDeEntrada('telefone inválido: use só números e DDD');
+  if (telefone && (!/^[0-9+()\s.-]{8,30}$/.test(telefone) || telefone.replace(/\D/g, '').length < 10)) throw new ErroDeEntrada('telefone inválido: use só números e DDD');
   const g = o.g === 'A' || o.g === 'B' || o.g === 'C' ? o.g : 'C';
   const descricao = limpaTexto(o.descricao, 2000, 'o que o paciente falou');
   return { nome, telefone, g, descricao };
