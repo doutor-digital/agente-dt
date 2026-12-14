@@ -113,7 +113,10 @@ const BLOCO_DO_CAMPO: ReadonlyMap<string, readonly string[]> = new Map(BLOCOS_DO
 const semAcento = (v: unknown): string => String(v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
 /** «Hoje» em Belém (UTC−3, sem horário de verão), AAAA-MM-DD. */
 export const hojeEmBelem = (agora: Date = new Date()): string => new Date(agora.getTime() - 3 * 3_600_000).toISOString().slice(0, 10);
-const consultaDeHojeEmDiante = (c: Campos, hoje: string): boolean => /^\d{4}-\d{2}-\d{2}/.test(String(c.data_consulta ?? '')) && String(c.data_consulta).slice(0, 10) >= hoje;
+/** Situações em que a data que sobrou no cartão NÃO é consulta de pé (vocabulário de chatwoot-agenda.ts: «Desmarcado», «Não compareceu»; «cancelada» por garantia). */
+const consultaSemPe = (c: Campos): boolean => /^(desmarcad|nao compareceu|cancelad)/.test(semAcento(c.situacao_consulta));
+/** Consulta DE PÉ: de hoje em diante e não desmarcada/cancelada/faltada. */
+const consultaDeHojeEmDiante = (c: Campos, hoje: string): boolean => /^\d{4}-\d{2}-\d{2}/.test(String(c.data_consulta ?? '')) && String(c.data_consulta).slice(0, 10) >= hoje && !consultaSemPe(c);
 
 /** A decisão para UMA pessoa. Pura. Grupo com menos de 2 conversas: nada a fazer. */
 export function planoDaPessoa(todos: readonly Membro[], hoje: string = hojeEmBelem()): Plano | null {
@@ -137,6 +140,7 @@ export function planoDaPessoa(todos: readonly Membro[], hoje: string = hojeEmBel
   const mudadas = info.filter((i) => i.mudou);
   const origens: Record<string, number> = {};
   // Havendo consulta de HOJE em diante em ALGUMA conversa, o «Perdido/Frio» de outra NÃO entra no cartão (nem com a etapa da viva vazia: a Sessão de 16/12 não vira «Perdido»): vai como CONFLITO no log.
+  // A barreira vale só para o Perdido/Frio de conversa SEM carimbo (velha ou reaberta): o de conversa carimbada foi decisão de alguém e vale.
   const existeFutura = info.some((i) => consultaDeHojeEmDiante(i.campos, hoje));
   const encerradaNaEtapa = (i: (typeof info)[number]): boolean => ['perdido', 'frio'].includes(semAcento(i.campos.etapa));
   const conflitosDeEtapa = new Set<string>();
@@ -149,7 +153,7 @@ export function planoDaPessoa(todos: readonly Membro[], hoje: string = hojeEmBel
         if (!(k in i.campos)) continue;
         const bloco = BLOCO_DO_CAMPO.get(k) ?? [k];
         if (feitos.has(bloco[0]!)) continue;
-        if (existeFutura && bloco[0] === 'etapa' && encerradaNaEtapa(i)) {
+        if (existeFutura && bloco[0] === 'etapa' && i.ref === null && encerradaNaEtapa(i)) {
           conflitosDeEtapa.add('etapa');
           continue; // o bloco da etapa fica para quem não está encerrada (ou sem etapa)
         }
@@ -161,7 +165,11 @@ export function planoDaPessoa(todos: readonly Membro[], hoje: string = hojeEmBel
   };
   let cartao: Campos;
   let origem: Origem;
-  if (mudadas.length === 1 && mudadas[0]!.ref !== null) {
+  const tudoQuieto = info.every((i) => i.ref !== null && !i.mudou && i.ref === info[0]!.ref);
+  if (tudoQuieto) {
+    cartao = info[0]!.campos; // todas carimbadas, iguais e nada mudou desde a última junção: não decide de novo (0 gravações)
+    origem = 'ja-igual';
+  } else if (mudadas.length === 1 && mudadas[0]!.ref !== null) {
     cartao = mudadas[0]!.campos; // a única que mudou e tinha carimbo: a cópia dela vale inteira (inclusive campo esvaziado)
     for (const k of Object.keys(cartao)) origens[k] = mudadas[0]!.m.id;
     origem = 'copia-da-que-mudou';

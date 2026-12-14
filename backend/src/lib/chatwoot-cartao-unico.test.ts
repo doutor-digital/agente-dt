@@ -543,3 +543,36 @@ test('sem data também quando a ORIGEM do campo não tem carimbo (o «Fechou» a
   await cicloCartaoUnico(p, [2, 10], 'ligado');
   assert.deepEqual(Object.keys(datasDaCopia(convs[0]!.attrs)), ['etapa']);
 });
+
+// ── senior 14/12 (3): Perdido de conversa CARIMBADA vale; consulta desmarcada não é «de pé»; tudo quieto = 0 gravações ─────────────────────────
+
+test('pessoa JÁ junta: a equipe marca Perdido + Desmarcado (data futura fica no cartão): Perdido e motivo ficam nas duas e os ciclos 2 e 3 gravam 0', async () => {
+  const junto = { etapa: 'Agendado', data_consulta: '2099-01-10', hora_consulta: '09:00', situacao_consulta: 'Agendado' };
+  const convs = [conv(1, 7, 2, 100, { ...junto, [ATRIBUTO_CARIMBO]: carimbo(junto) }), conv(2, 7, 10, 200, { ...junto, [ATRIBUTO_CARIMBO]: carimbo(junto) })];
+  const { p } = chatDoLote(convs);
+  convs[0]!.attrs = { ...convs[0]!.attrs, etapa: 'Perdido', motivo_nao_agendamento: 'Sem interesse', situacao_consulta: 'Desmarcado' };
+  const c1 = await cicloCartaoUnico(p, [2, 10], 'ligado');
+  assert.ok(c1.gravadas > 0, 'o ciclo 1 copia o Perdido');
+  for (let ciclo = 2; ciclo <= 3; ciclo++) {
+    const r = await cicloCartaoUnico(p, [2, 10], 'ligado');
+    assert.equal(r.gravadas, 0, `ciclo ${ciclo}: 0 gravações`);
+  }
+  for (const c of convs) {
+    assert.equal(c.attrs.etapa, 'Perdido');
+    assert.equal(c.attrs.motivo_nao_agendamento, 'Sem interesse');
+    assert.equal(c.attrs.situacao_consulta, 'Desmarcado');
+  }
+});
+
+test('Perdido de conversa CARIMBADA vale mesmo com consulta futura de pé na outra (só o de conversa sem carimbo é barrado)', () => {
+  const agendado = { etapa: 'Agendado', data_consulta: '2099-01-10', situacao_consulta: 'Agendado' };
+  const perdido = { etapa: 'Perdido', motivo_nao_agendamento: 'Sem interesse' };
+  const p = planoDaPessoa([m(1, 2, 100, { ...agendado, [ATRIBUTO_CARIMBO]: carimbo(agendado) }), m(2, 10, 300, { ...perdido, [ATRIBUTO_CARIMBO]: carimbo(perdido) })], HOJE)!;
+  assert.equal(p.cartao.etapa, 'Perdido');
+});
+
+test('consulta Desmarcada não é «de pé»: não barra o Perdido da conversa sem carimbo', () => {
+  const desm = { data_consulta: '2099-01-10', situacao_consulta: 'Desmarcado' };
+  const p = planoDaPessoa([m(1, 2, 300, { ...desm, [ATRIBUTO_CARIMBO]: carimbo(desm) }), m(2, 10, 100, { etapa: 'Perdido', motivo_nao_agendamento: 'Sem interesse' })], HOJE)!;
+  assert.equal(p.cartao.etapa, 'Perdido');
+});
