@@ -362,7 +362,8 @@ export async function funilHojeHandler(req: Request, res: Response): Promise<voi
           select: { conversationId: true },
         })
       : [];
-    res.json({ ...montarHoje(conversas, agora, new Set(agendadas.map((x) => x.conversationId)), mapa), eu: a.logado, chatwoot: a.c.conta!.url, conta: a.c.conta!.conta });
+    const semAntecipado = (await contasSemAntecipado().catch(() => [] as number[])).includes(a.c.conta!.conta);
+    res.json({ ...montarHoje(conversas, agora, new Set(agendadas.map((x) => x.conversationId)), mapa, semAntecipado), eu: a.logado, chatwoot: a.c.conta!.url, conta: a.c.conta!.conta });
   } catch (e) {
     falhou(res, e, 'hoje');
   }
@@ -686,8 +687,10 @@ export async function funilMarketingHandler(req: Request, res: Response): Promis
         destinosDasUnidades(slugs),
         numerosDasCaixas(a),
       ]);
+      const semAntecipado = (await contasSemAntecipado().catch(() => [] as number[])).includes(a.c.conta!.conta);
       const rel = montarMarketing(
         {
+          semAntecipado,
           conversas,
           referrals: lidos.mapa,
           anuncios: new Map<string, LinhaAnuncio>(gastos.linhas.map((l) => [l.anuncioId, l])),
@@ -1715,6 +1718,10 @@ body{background:#f4f6f9}
         var barra=el('div','hj-meta-barra'), enche=el('i'); enche.style.width=pct+'%'; barra.appendChild(enche); c.appendChild(barra);
         c.appendChild(el('small','hj-meta-txt',feito>=h.meta?'Meta do dia batida!':'Meta: '+h.meta+' por dia · faltam '+(h.meta-feito)));
         c.title='Entraram em Agendado hoje. Meta: '+h.meta+' por dia';
+      }
+      if (x[0]==='Agendaram hoje' && h.agendadosPagamento && h.agendadosPagamento.total){
+        var ap=h.agendadosPagamento, tx='Com pagamento antecipado: '+ap.com+(ap.com?' ('+ap.pagaram+' já pagaram)':'')+' · Sem: '+ap.sem+(ap.semInformacao?' ('+ap.semInformacao+' sem a informação)':'');
+        c.appendChild(el('small','hj-meta-txt',tx));
       }
       nums.appendChild(c); });
     qd.appendChild(nums);
