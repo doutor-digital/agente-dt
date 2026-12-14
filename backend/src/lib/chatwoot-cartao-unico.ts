@@ -32,7 +32,7 @@ import { createHash } from 'node:crypto';
 import { logger } from './logger.js';
 import { algumaUnidadeForaDeDesligado, estadoDaAutomacao, type Estado } from './automacoes-estado.js';
 import { chamar, contaChatwootDoAmbiente, contextoDaUnidade, criarContextoChatwoot, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
-import { automacaoNaCaixa, configDaUnidade, unidadeDaCaixa, unidadesConfiguradas } from './chatwoot-unidades.js';
+import { CAIXAS_CAPI, CAIXAS_REGUA, automacaoNaCaixa, configDaUnidade, unidadeDaCaixa, unidadesConfiguradas } from './chatwoot-unidades.js';
 import { paginasDaCaixa } from './chatwoot-caixa-lista.js';
 import { ehArquivo } from './chatwoot-regua.js';
 
@@ -90,6 +90,14 @@ export interface Plano {
 /** Ordem de prioridade: mais recente primeiro (empate: id maior). */
 const maisRecentePrimeiro = (a: Membro, b: Membro): number => b.atividade - a.atividade || b.id - a.id;
 
+const semAcento = (s: string): string => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+/** As etapas em que toda conversa NASCE (o valor de partida, não uma decisão de alguém). */
+export const ETAPAS_DE_PARTIDA: readonly string[] = ['novo lead'];
+function semEtapaDePartida(campos: Campos): Campos {
+  const { etapa, ...resto } = campos;
+  return typeof etapa === 'string' && ETAPAS_DE_PARTIDA.includes(semAcento(etapa)) ? resto : campos;
+}
+
 /** A decisão para UMA pessoa. Pura. Grupo com menos de 2 conversas: nada a fazer. */
 export function planoDaPessoa(todos: readonly Membro[]): Plano | null {
   // UMA conversa por caixa: a mais recente. As antigas (resolvidas há meses, de outra rodada) têm cartão velho que não pode voltar para a conversa viva.
@@ -105,7 +113,10 @@ export function planoDaPessoa(todos: readonly Membro[]): Plano | null {
   const info = ordem.map((m) => {
     const campos = camposDoCartao(m.attrs);
     const ref = typeof m.attrs[ATRIBUTO_CARIMBO] === 'string' ? (m.attrs[ATRIBUTO_CARIMBO] as string) : null;
-    const mudou = ref !== null ? carimbo(campos) !== ref : grupoJaJunto ? false : Object.keys(campos).length > 0;
+    // conversa NOVA (sem carimbo) num grupo que já foi junto: só conta como «mudou» o que ela tem além da etapa de partida («Novo lead»). Um «Agendado» ou uma data de consulta dela JUNTAM ao
+    // cartão (e, sendo a mais recente, ganham o conflito); a etapa de partida nunca derruba um cartão adiantado.
+    const efetivos = ref === null && grupoJaJunto ? semEtapaDePartida(campos) : campos;
+    const mudou = ref !== null ? carimbo(campos) !== ref : Object.keys(efetivos).length > 0;
     return { m, campos, ref, mudou };
   });
   const mudadas = info.filter((i) => i.mudou);
@@ -177,6 +188,8 @@ function lerCrua(raw: any): ConversaCrua | null {
   if (!Number.isInteger(id) || id <= 0 || !Number.isInteger(contato) || contato <= 0 || !Number.isInteger(caixa) || caixa <= 0) return null;
   if (/@g\.us$/i.test(String(raw?.meta?.sender?.identifier ?? '')) || raw?.additional_attributes?.type === 'group' || raw?.additional_attributes?.group === true) return null;
   if (ehArquivo(raw)) return null;
+  // conversa RESOLVIDA (a listagem é `status=all`) não entra: o cartão dela é história, e uma resolvida velha não pode devolver campo para a conversa viva
+  if (String(raw?.status ?? '') === 'resolved') return null;
   const attrs = raw?.custom_attributes && typeof raw.custom_attributes === 'object' && !Array.isArray(raw.custom_attributes) ? { ...raw.custom_attributes } : {};
   return { id, caixa, contato, atividade: Number(raw?.last_activity_at) || 0, attrs };
 }
@@ -220,57 +233,70 @@ export interface Resumo {
   copias: number;
   carimbos: number;
   conflitos: number;
+  /** o que o «só no papel» (ou o bloqueio) GRAVARIA: nunca se confunde com o que foi gravado */
+  copiasPlanejadas: number;
+  carimbosPlanejados: number;
+  conflitosPlanejados: number;
   gravadas: number;
   puladas: number;
   falhas: number;
 }
-const novoResumo = (): Resumo => ({ pessoas: 0, conversas: 0, comTrabalho: 0, copias: 0, carimbos: 0, conflitos: 0, gravadas: 0, puladas: 0, falhas: 0 });
+const novoResumo = (): Resumo => ({ pessoas: 0, conversas: 0, comTrabalho: 0, copias: 0, carimbos: 0, conflitos: 0, copiasPlanejadas: 0, carimbosPlanejados: 0, conflitosPlanejados: 0, gravadas: 0, puladas: 0, falhas: 0 });
 
 /** O que o «só no papel» já contou (por dona): o mesmo plano não é logado de novo a cada 2 min. */
 const assinaturasDoSeco = new Map<number, string>();
 /** Pessoas (contato) em andamento: o ciclo e a pré-leitura da Sofia nunca gravam a mesma pessoa ao mesmo tempo. */
 const emAndamento = new Set<number>();
 
-/** Aplica o plano de UMA pessoa. `vivaDe` relê ao vivo; o cartão que mudou no caminho faz a conversa ser pulada neste ciclo. */
+/**
+ * Aplica o plano de UMA pessoa. Só no papel: conta o que gravaria (campos `*Planejad*`) e loga ids. Ligado, cada conversa é RELIDA logo antes da gravação DELA e o cartão é mesclado sobre essa leitura
+ * (uma pausa ou outro campo que a equipe gravou no intervalo não é apagado). As que RECEBEM o cartão vão primeiro, as que só levam o carimbo por último (se algo falhar no meio, o ciclo seguinte decide igual).
+ * Cópias, carimbos e conflitos só são contados DEPOIS de gravados.
+ */
 async function aplicar(p: PortasCartaoUnico, membros: readonly ConversaCrua[], plano: Plano, modo: 'seco' | 'ligado', r: Resumo, orcamento: { restante: number }, slug: string): Promise<void> {
   r.comTrabalho++;
-  r.conflitos += plano.conflitos.length ? 1 : 0;
-  for (const g of plano.gravar) {
-    if (g.motivo === 'cartao') r.copias++;
-    else r.carimbos++;
-  }
   if (modo === 'seco') {
+    for (const g of plano.gravar) {
+      if (g.motivo === 'cartao') r.copiasPlanejadas++;
+      else r.carimbosPlanejados++;
+    }
+    r.conflitosPlanejados += plano.conflitos.length ? 1 : 0;
     // só contagens e ids — nunca nome nem telefone
-    const assinatura = `${plano.dona}|${plano.origem}|${plano.gravar.map((g) => `${g.id}${g.motivo}`).join(",")}|${carimbo(plano.cartao)}`;
+    const assinatura = `${plano.dona}|${plano.origem}|${plano.gravar.map((g) => `${g.id}${g.motivo}`).join(',')}|${carimbo(plano.cartao)}`;
     if (assinaturasDoSeco.get(plano.dona) === assinatura) return;
     assinaturasDoSeco.set(plano.dona, assinatura);
     if (assinaturasDoSeco.size > 5000) assinaturasDoSeco.clear();
     logger.info({ slug, dona: plano.dona, origem: plano.origem, conversas: plano.gravar.map((g) => `${g.id}:${g.motivo}`), campos: Object.keys(plano.cartao).length, conflitos: plano.conflitos }, `${ID_CARTAO_UNICO}: [SECO] gravaria`);
     return;
   }
-  // o grupo da pessoa é gravado INTEIRO ou nada: o teto não corta uma pessoa no meio (a metade gravada inverteria quem ganha no ciclo seguinte)
+  // o grupo da pessoa é gravado INTEIRO ou nada: o teto não corta uma pessoa no meio
   if (orcamento.restante < plano.gravar.length) { r.puladas += plano.gravar.length; return; }
+  const ordem = [...plano.gravar].sort((x, y) => Number(x.motivo === 'carimbo') - Number(y.motivo === 'carimbo') || Number(x.id === plano.dona) - Number(y.id === plano.dona));
+  let copias = 0;
+  let carimbos = 0;
+  let gravadasDaPessoa = 0;
   try {
-    const vivas = new Map<number, ConversaCrua>();
-    for (const g of plano.gravar) {
+    for (const g of ordem) {
       const antes = membros.find((m) => m.id === g.id)!;
-      const viva = await p.viva(g.id);
+      const viva = await p.viva(g.id); // a leitura logo antes DESTA gravação
       if (!viva || carimbo(camposDoCartao(viva.attrs)) !== carimbo(camposDoCartao(antes.attrs)) || viva.attrs[ATRIBUTO_CARIMBO] !== antes.attrs[ATRIBUTO_CARIMBO]) {
-        r.puladas += plano.gravar.length; // mudou entre a leitura e a gravação: ninguém é gravado, o próximo ciclo decide de novo
-        return;
+        r.puladas += ordem.length - gravadasDaPessoa; // mudou depois da leitura do ciclo: para por aqui, o próximo ciclo decide de novo
+        break;
       }
-      vivas.set(g.id, viva);
-    }
-    // a dona por ÚLTIMO: se uma gravação falhar no meio, a dona ainda tem o cartão antigo e o ciclo seguinte decide igual
-    for (const g of [...plano.gravar].sort((x, y) => Number(x.id === plano.dona) - Number(y.id === plano.dona))) {
-      await p.gravar(g.id, atributosDepois(vivas.get(g.id)!.attrs, plano.cartao));
+      await p.gravar(g.id, atributosDepois(viva.attrs, plano.cartao));
       orcamento.restante--;
-      r.gravadas++;
+      gravadasDaPessoa++;
+      if (g.motivo === 'cartao') copias++;
+      else carimbos++;
     }
   } catch (err) {
     r.falhas++;
     logger.warn({ err: String(err), slug }, `${ID_CARTAO_UNICO}: falhou numa pessoa`);
   }
+  r.gravadas += gravadasDaPessoa;
+  r.copias += copias;
+  r.carimbos += carimbos;
+  if (gravadasDaPessoa === ordem.length && plano.conflitos.length) r.conflitos++;
 }
 
 /** Um ciclo da unidade inteira. */
@@ -325,7 +351,22 @@ export function caixasDoCartaoUnico(slug: string): number[] {
   return (configDaUnidade(slug)?.caixas ?? []).filter((c) => c.tipo !== 'historico' && automacaoNaCaixa(c.id, ID_CARTAO_UNICO)).map((c) => c.id);
 }
 
-export const estadoCartaoUnico = (slug: string): Estado => estadoDaAutomacao(slug, ID_CARTAO_UNICO, process.env.CHATWOOT_CARTAO_UNICO_SLUGS);
+export const estadoCartaoUnico = (slug: string, e: NodeJS.ProcessEnv = process.env): Estado => estadoDaAutomacao(slug, ID_CARTAO_UNICO, e.CHATWOOT_CARTAO_UNICO_SLUGS);
+
+/**
+ * TRAVAS EM CÓDIGO (senior, 14/12): copiar o cartão entre as caixas faria OUTRAS automações agirem de novo.
+ *  - `chatwoot-capi` LIGADO na unidade com alguma caixa do grupo no CAPI: a etapa/«fechou tratamento» copiada pode repetir Purchase/AddToCart (event_id é por conversa, até o PR #783 estar no ar).
+ *    Quem liberar depois do #783 em produção põe `CHATWOOT_CARTAO_UNICO_COM_CAPI=1`.
+ *  - `chatwoot-regua` LIGADA com alguma caixa do grupo na régua: a etapa copiada da caixa sem régua para a caixa com régua dispara a régua dela (qualificação, perdido, parabéns da alta, NPS), e o «sem resposta →
+ *    Perdido» da régua subiria para a outra caixa. Enquanto a régua não souber que as duas conversas são a mesma pessoa, não grava. `CHATWOOT_CARTAO_UNICO_COM_REGUA=1` libera (decisão de quem leu o seco).
+ * Bloqueado = o ciclo roda em «só no papel» (decide e conta o que gravaria, não grava) e a pré-leitura da Sofia não grava. Devolve o motivo, ou null.
+ */
+export function bloqueioDoCartaoUnico(slug: string, caixas: readonly number[], e: NodeJS.ProcessEnv = process.env): 'capi-ligado' | 'regua-ligada' | null {
+  if (e.CHATWOOT_CARTAO_UNICO_COM_CAPI !== '1' && estadoDaAutomacao(slug, 'chatwoot-capi', e.CHATWOOT_CAPI_SLUGS) === 'ligado' && caixas.some((c) => CAIXAS_CAPI[c])) return 'capi-ligado';
+  if (e.CHATWOOT_CARTAO_UNICO_COM_REGUA !== '1' && estadoDaAutomacao(slug, 'chatwoot-regua', e.CHATWOOT_REGUA_SLUGS) === 'ligado' && caixas.some((c) => CAIXAS_REGUA[c])) return 'regua-ligada';
+  return null;
+}
+const bloqueiosAvisados = new Set<string>();
 
 /**
  * A Sofia pergunta antes de ler a conversa: a pessoa tem outra conversa em outra caixa? Só com a unidade LIGADA (no «só no papel» não muda nada para ninguém) e,
@@ -341,6 +382,7 @@ export async function juntarCartaoAntesDeLer(ctx: ContextoChatwoot, conversa: nu
     if (!slug || !Number.isInteger(contato) || contato <= 0 || estadoCartaoUnico(slug) !== 'ligado') return false;
     const caixas = caixasDoCartaoUnico(slug);
     if (!caixas.includes(caixa) || caixas.length < 2) return false;
+    if (bloqueioDoCartaoUnico(slug, caixas)) return false; // travado (CAPI/régua ligados): a Sofia lê a conversa como está
     return await sincronizarPessoa(portasDoChatwoot(ctx), contato, caixas);
   } catch (err) {
     logger.warn({ err: String(err), conversa }, `${ID_CARTAO_UNICO}: não consegui juntar o cartão antes de ler`);
@@ -352,19 +394,24 @@ let timer: NodeJS.Timeout | null = null;
 let primeira: NodeJS.Timeout | null = null;
 let rodando = false;
 
-export async function varrerCartaoUnico(ctx: ContextoChatwoot, e: NodeJS.ProcessEnv = process.env): Promise<void> {
+export async function varrerCartaoUnico(ctx: ContextoChatwoot, e: NodeJS.ProcessEnv = process.env, portas: (c: ContextoChatwoot) => PortasCartaoUnico = portasDoChatwoot): Promise<void> {
   if (rodando) return;
   rodando = true;
   try {
     for (const u of unidadesConfiguradas()) {
-      const modo = estadoCartaoUnico(u.slug);
+      let modo = estadoCartaoUnico(u.slug, e);
       if (modo === 'desligado') continue;
       const caixas = caixasDoCartaoUnico(u.slug);
       if (caixas.length < 2) continue;
+      const bloqueio = modo === 'ligado' ? bloqueioDoCartaoUnico(u.slug, caixas, e) : null;
+      if (bloqueio) {
+        modo = 'seco'; // ligado, mas travado: decide e conta o que gravaria, não grava
+        if (!bloqueiosAvisados.has(`${u.slug}|${bloqueio}`)) { bloqueiosAvisados.add(`${u.slug}|${bloqueio}`); logger.warn({ slug: u.slug, bloqueio }, `${ID_CARTAO_UNICO}: ligado, mas TRAVADO (${bloqueio}) — rodo em «só no papel» e não gravo nada`); }
+      }
       const c = contextoDaUnidade(ctx, u.slug, e);
       if (!c) { logger.warn({ slug: u.slug }, `${ID_CARTAO_UNICO}: sem token/URL válidos — pulo`); continue; }
       try {
-        await cicloCartaoUnico(portasDoChatwoot(c), caixas, modo, u.slug);
+        await cicloCartaoUnico(portas(c), caixas, modo, u.slug);
       } catch (err) {
         logger.warn({ err: String(err), slug: u.slug }, `${ID_CARTAO_UNICO}: ciclo falhou — tento no próximo`);
       }

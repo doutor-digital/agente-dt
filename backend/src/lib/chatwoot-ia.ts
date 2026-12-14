@@ -344,6 +344,8 @@ export interface PortasDaIa {
   lerAnexo?(unit: Unit, url: string): Promise<LeituraDeAnexo>;
   /** a conversa como está agora (atributos, etiquetas, telefone) */
   conversa(conversa: number): Promise<ConversaLida | null>;
+  /** o cartão único (`chatwoot-cartao-unico`): junta o cartão da pessoa nas duas caixas ANTES da 1ª leitura do turno; opcional (a porta de teste não precisa) */
+  juntarCartao?(conversa: number): Promise<unknown>;
   /** a caixa (inbox) e o status (`open`, `pending`, `resolved`, `snoozed`) da conversa, numa leitura só; null = o Chatwoot não disse. Só a retomada (chatwoot-sofia-retomada.ts) pergunta; opcional: os testes que não tratam disso não precisam. */
   leituraDaConversa?(conversa: number): Promise<{ caixa: number | null; status: string | null } | null>;
   /**
@@ -669,11 +671,9 @@ export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string 
       return (await transcribeAudio(unit, url)).text;
     },
     lerAnexo: lerPelaVisao,
-    // cartão único (chave por unidade, nasce desligada): antes de ler o cartão, junta o da pessoa que fala pelos dois números; desligada = nenhuma chamada a mais
-    conversa: async (id) => {
-      await juntarCartaoAntesDeLer(ctx, id);
-      return chat.conversa(id);
-    },
+    conversa: (id) => chat.conversa(id),
+    // cartão único (chave por unidade): UMA vez por turno, antes da 1ª leitura do cartão, junta o da pessoa que fala pelos dois números; desligada = nenhuma chamada a mais
+    juntarCartao: (conversa) => juntarCartaoAntesDeLer(ctx, conversa),
     async leituraDaConversa(conversa) {
       const raw = (await chamar(ctx, 'GET', `conversations/${conversa}`)) as { inbox_id?: unknown; status?: unknown } | null;
       if (!raw) return null;
@@ -1063,6 +1063,7 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
   }
 
   // a conversa como está agora: já passada à equipe, em tratamento, grupo → calada; sem telefone não dá para conferir o Kommo nem a agenda
+  await p.juntarCartao?.(m.conversa).catch(() => undefined); // nunca derruba a Sofia
   const lida = await p.conversa(m.conversa);
   if (!lida) return 'falhou';
   // quem JÁ É paciente e escreveu (inclusive pelo anúncio): a Sofia não responde e a conversa vai DIRETO para a equipe — etiqueta e nota com menção; com o robô,

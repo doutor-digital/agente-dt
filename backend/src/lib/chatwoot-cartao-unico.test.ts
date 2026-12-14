@@ -5,8 +5,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { automacaoPorId, verificarCatalogo } from './automacoes.js';
+import { aplicarConfigs, SEMENTE_PARAUAPEBAS } from './chatwoot-unidades.js';
+import { criarContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import {
-  ATRIBUTO_CARIMBO, atributosDepois, camposDoCartao, carimbo, CAMPOS_DO_CARTAO, cicloCartaoUnico, MAX_GRAVACOES_POR_CICLO, planoDaPessoa,
+  ATRIBUTO_CARIMBO, atributosDepois, bloqueioDoCartaoUnico, portasDoChatwoot, varrerCartaoUnico, ETAPAS_DE_PARTIDA, camposDoCartao, carimbo, CAMPOS_DO_CARTAO, cicloCartaoUnico, MAX_GRAVACOES_POR_CICLO, planoDaPessoa,
   type ConversaCrua, type Membro, type PortasCartaoUnico,
 } from './chatwoot-cartao-unico.js';
 
@@ -18,7 +20,7 @@ test('catálogo: a automação existe, nasce desligada, tem seco e NÃO exige o 
   assert.equal(a.quandoVazio, 'desligado');
   assert.equal(a.temSeco, true);
   assert.notEqual(a.exigeSecoAntes, true);
-  assert.match(a.pegadinha, /Decisão da Suzanne \(14\/12\): pode ser ligada direto em Parauapebas, sem passar pelo Só no papel/);
+  assert.match(a.pegadinha ?? "", /Decisão da Suzanne \(14\/12\): pode ser ligada direto em Parauapebas, sem passar pelo Só no papel/);
 });
 
 test('o cartão não inclui a pausa da IA nem o carimbo; a pausa segue por conversa', () => {
@@ -153,7 +155,8 @@ test('só no papel: decide e conta, mas NÃO grava', async () => {
   const { p, gravacoes } = chatwootDeMentira(convs);
   const r = await cicloCartaoUnico(p, [2, 10], 'seco');
   assert.equal(r.comTrabalho, 1);
-  assert.equal(r.copias, 1);
+  assert.equal(r.copiasPlanejadas, 1);
+  assert.equal(r.copias, 0);
   assert.equal(r.gravadas, 0);
   assert.equal(gravacoes.length, 0);
 });
@@ -184,4 +187,136 @@ test('duas conversas na MESMA caixa não são o caso (uma caixa só = nada a faz
   const r = await cicloCartaoUnico(p, [2, 10], 'ligado');
   assert.equal(r.pessoas, 0);
   assert.equal(gravacoes.length, 0);
+});
+
+// ── senior 14/12: travas em código, conversa resolvida, releitura por conversa, ordem, conversa nova, contagem depois de gravar ──
+
+test('conversa NOVA com «Agendado» (ou data de consulta) JUNTA ao cartão e ganha; só a etapa de partida «Novo lead» não conta', () => {
+  assert.deepEqual(ETAPAS_DE_PARTIDA, ['novo lead']);
+  const velho = { etapa: 'Em qualificação', qualificacao: 'Quente' };
+  const p = planoDaPessoa([m(1, 3, 100, { ...velho, [ATRIBUTO_CARIMBO]: carimbo(velho) }), m(2, 10, 300, { etapa: 'Agendado', data_consulta: '2026-12-20' })])!;
+  assert.deepEqual(p.cartao, { etapa: 'Agendado', data_consulta: '2026-12-20', qualificacao: 'Quente' }, 'junta: o Agendado novo ganha e a qualificação velha fica');
+  const p2 = planoDaPessoa([m(1, 3, 100, { ...velho, [ATRIBUTO_CARIMBO]: carimbo(velho) }), m(2, 10, 300, { etapa: 'Novo lead' })])!;
+  assert.deepEqual(p2.cartao, velho, 'a etapa de partida não derruba o cartão');
+});
+
+function chatDoLote(convs: ConversaCrua[], aoGravar?: (id: number) => void) {
+  const chamadas: string[] = [];
+  const p: PortasCartaoUnico = {
+    listar: async () => convs.map((c) => ({ ...c, attrs: { ...c.attrs } })),
+    daPessoa: async () => [],
+    viva: async (id) => { chamadas.push('viva:' + id); const c = convs.find((x) => x.id === id)!; return { ...c, attrs: { ...c.attrs } }; },
+    gravar: async (id, atributos) => { chamadas.push('grava:' + id); convs.find((x) => x.id === id)!.attrs = atributos; aoGravar?.(id); },
+  };
+  return { p, chamadas, convs };
+}
+
+test('RELÊ cada conversa logo antes da gravação DELA e mescla sobre essa leitura: a pausa que a equipe pôs no intervalo não é apagada', async () => {
+  const convs = [conv(1, 7, 2, 100, { etapa: 'Agendado' }), conv(2, 7, 10, 200)];
+  const { p, chamadas } = chatDoLote(convs);
+  // a equipe pausa a IA na conversa 2 DEPOIS da leitura do ciclo e ANTES da gravação dela
+  const gravaOriginal = p.gravar;
+  p.viva = async (id) => { chamadas.push('viva:' + id); const c = convs.find((x) => x.id === id)!; if (id === 2) c.attrs = { ...c.attrs, ia_pausada_por: 'equipe' }; return { ...c, attrs: { ...c.attrs } }; };
+  void gravaOriginal;
+  await cicloCartaoUnico(p, [2, 10], 'ligado');
+  assert.equal(convs[1]!.attrs.ia_pausada_por, 'equipe');
+  assert.equal(convs[1]!.attrs.etapa, 'Agendado');
+  // cada gravação é precedida da leitura DESSA conversa
+  for (const id of [1, 2]) assert.ok(chamadas.indexOf('viva:' + id) < chamadas.indexOf('grava:' + id));
+  assert.ok(chamadas.indexOf('grava:2') > chamadas.indexOf('viva:2'));
+});
+
+test('ordem: as conversas que RECEBEM o cartão são gravadas primeiro, as que só levam o carimbo por último', async () => {
+  const cartao = { etapa: 'Agendado' };
+  const convs = [conv(1, 7, 2, 300, { ...cartao, [ATRIBUTO_CARIMBO]: 'velho0000000' }), conv(2, 7, 10, 200)];
+  const { p, chamadas } = chatDoLote(convs);
+  await cicloCartaoUnico(p, [2, 10], 'ligado');
+  const g = chamadas.filter((c) => c.startsWith('grava:'));
+  assert.deepEqual(g, ['grava:2', 'grava:1'], 'a 2 recebe o cartão; a 1 (a dona) só leva o carimbo, por último');
+});
+
+test('log: cópias, carimbos e conflitos só contam DEPOIS de gravar; no papel vão para os campos «planejados»', async () => {
+  const a = chatDoLote([conv(1, 7, 2, 100, { etapa: 'Agendado' }), conv(2, 7, 10, 200, { etapa: 'Perdido' })]);
+  const seco = await cicloCartaoUnico(a.p, [2, 10], 'seco');
+  assert.deepEqual([seco.copias, seco.carimbos, seco.conflitos, seco.gravadas], [0, 0, 0, 0]);
+  assert.deepEqual([seco.copiasPlanejadas, seco.carimbosPlanejados, seco.conflitosPlanejados], [1, 1, 1]);
+  const b = chatDoLote([conv(1, 7, 2, 100, { etapa: 'Agendado' }), conv(2, 7, 10, 200, { etapa: 'Perdido' })]);
+  const lig = await cicloCartaoUnico(b.p, [2, 10], 'ligado');
+  assert.deepEqual([lig.copias, lig.carimbos, lig.conflitos, lig.gravadas], [1, 1, 1, 2]);
+  // a conversa mudou no meio: nada foi gravado, nada é contado
+  const c = chatDoLote([conv(1, 7, 2, 100, { etapa: 'Agendado' }), conv(2, 7, 10, 200)]);
+  const viva = c.p.viva;
+  c.p.viva = async (id) => { const r = await viva(id); if (r) r.attrs = { ...r.attrs, etapa: 'Mudou' }; return r; };
+  const pulou = await cicloCartaoUnico(c.p, [2, 10], 'ligado');
+  assert.deepEqual([pulou.copias, pulou.carimbos, pulou.conflitos, pulou.gravadas], [0, 0, 0, 0]);
+});
+
+function ctxDeMentira(lista: unknown[]) {
+  const pedidos: string[] = [];
+  const ctx = criarContextoChatwoot({ url: 'https://chat.exemplo', conta: 1, token: 't' }, {
+    fetch: (async (url: string) => {
+      pedidos.push(String(url));
+      const pagina = Number(new URL(String(url)).searchParams.get('page') ?? '1');
+      return new Response(JSON.stringify({ data: { payload: pagina === 1 ? lista : [] } }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }) as unknown as typeof fetch,
+  });
+  return { ctx, pedidos };
+}
+const bruta = (id: number, caixa: number, status: string, attrs: Record<string, unknown>) => ({ id, inbox_id: caixa, status, last_activity_at: 1_800_000_000 + id, custom_attributes: attrs, meta: { sender: { id: 7, name: 'x', identifier: '', phone_number: '+5594999990000' } }, labels: [] });
+
+test('conversa RESOLVIDA (a listagem é status=all) não entra na junção', async () => {
+  const { ctx } = ctxDeMentira([bruta(1, 2, 'open', { etapa: 'Agendado' }), bruta(2, 10, 'resolved', { etapa: 'Perdido' }), bruta(3, 10, 'open', {})]);
+  const lidas = await portasDoChatwoot(ctx).listar([2]);
+  assert.deepEqual(lidas.map((c) => c.id).sort(), [1, 3]);
+});
+
+test('TRAVA DO CAPI em código: CAPI ligado na unidade com caixa do grupo no CAPI = bloqueado; liberado só com a variável (depois do PR #783 no ar)', () => {
+  const SLUG = 'doutor-hernia-parauapebas';
+  const comCaixa10 = { ...SEMENTE_PARAUAPEBAS, caixas: [...SEMENTE_PARAUAPEBAS.caixas, { id: 10, tipo: 'cloud' as const, wabaId: '7770001112223334' }] };
+  aplicarConfigs([comCaixa10]);
+  try {
+    assert.equal(bloqueioDoCartaoUnico(SLUG, [3, 10], { CHATWOOT_CAPI_SLUGS: SLUG } as NodeJS.ProcessEnv), 'capi-ligado');
+    assert.equal(bloqueioDoCartaoUnico(SLUG, [3, 10], { CHATWOOT_CAPI_SLUGS: SLUG, CHATWOOT_CARTAO_UNICO_COM_CAPI: '1', CHATWOOT_REGUA_SLUGS: '' } as NodeJS.ProcessEnv), null);
+    assert.equal(bloqueioDoCartaoUnico(SLUG, [3, 10], {} as NodeJS.ProcessEnv), null, 'CAPI desligado: sem trava');
+  } finally {
+    aplicarConfigs([SEMENTE_PARAUAPEBAS]);
+  }
+});
+
+test('TRAVA DA RÉGUA: caixa 2 com régua e caixa 10 com lista = bloqueado (a etapa copiada dispararia a régua da 2)', () => {
+  const SLUG = 'doutor-hernia-parauapebas';
+  aplicarConfigs([{ ...SEMENTE_PARAUAPEBAS, caixas: [{ id: 2, tipo: 'cloud' }, { id: 10, tipo: 'cloud', automacoes: ['chatwoot-ia', 'chatwoot-cartao-unico'] }] }]);
+  try {
+    assert.equal(bloqueioDoCartaoUnico(SLUG, [2, 10], { CHATWOOT_REGUA_SLUGS: SLUG } as NodeJS.ProcessEnv), 'regua-ligada');
+    assert.equal(bloqueioDoCartaoUnico(SLUG, [2, 10], { CHATWOOT_REGUA_SLUGS: SLUG, CHATWOOT_CARTAO_UNICO_COM_REGUA: '1' } as NodeJS.ProcessEnv), null);
+    assert.equal(bloqueioDoCartaoUnico(SLUG, [10], { CHATWOOT_REGUA_SLUGS: SLUG } as NodeJS.ProcessEnv), null, 'só a caixa da lista (fora do mapa da régua): nada a travar');
+    assert.equal(bloqueioDoCartaoUnico(SLUG, [2, 10], {} as NodeJS.ProcessEnv), null, 'régua desligada: sem trava');
+  } finally {
+    aplicarConfigs([SEMENTE_PARAUAPEBAS]);
+  }
+});
+
+test('varredura LIGADA com CAPI/régua ligados roda em «só no papel»: decide, mas NÃO grava', async () => {
+  const SLUG = 'doutor-hernia-parauapebas';
+  aplicarConfigs([{ ...SEMENTE_PARAUAPEBAS, caixas: [{ id: 2, tipo: 'cloud' }, { id: 10, tipo: 'cloud', automacoes: ['chatwoot-ia', 'chatwoot-cartao-unico'] }] }]);
+  try {
+    const lote = chatDoLote([conv(1, 7, 2, 100, { etapa: 'Agendado' }), conv(2, 7, 10, 200)]);
+    const ctx = criarContextoChatwoot({ url: 'https://chat.exemplo', conta: 1, token: 't' }, { fetch: (async () => new Response('{}')) as unknown as typeof fetch });
+    const e = { CHATWOOT_CARTAO_UNICO_SLUGS: SLUG, CHATWOOT_REGUA_SLUGS: SLUG, CHATWOOT_API_TOKEN: 't', CHATWOOT_CONTA_ID: '1' } as unknown as NodeJS.ProcessEnv;
+    await varrerCartaoUnico(ctx, e, () => lote.p);
+    assert.ok(!lote.chamadas.some((c) => c.startsWith('grava:')), 'travado: nenhuma gravação');
+    // régua liberada pela variável: grava
+    const lote2 = chatDoLote([conv(1, 7, 2, 100, { etapa: 'Agendado' }), conv(2, 7, 10, 200)]);
+    await varrerCartaoUnico(ctx, { ...e, CHATWOOT_CARTAO_UNICO_COM_REGUA: '1' } as NodeJS.ProcessEnv, () => lote2.p);
+    assert.ok(lote2.chamadas.some((c) => c.startsWith('grava:')));
+  } finally {
+    aplicarConfigs([SEMENTE_PARAUAPEBAS]);
+  }
+});
+
+test('Sofia: juntarCartao é chamado UMA vez por turno, ANTES da 1ª leitura (fora do conversa() genérico)', async () => {
+  const fonte = (await import('node:fs')).readFileSync(new URL('./chatwoot-ia.ts', import.meta.url), 'utf8');
+  assert.match(fonte, /conversa: \(id\) => chat\.conversa\(id\),\s*\r?\n\s*\/\/ cartão único[^\n]*\r?\n\s*juntarCartao: \(conversa\) => juntarCartaoAntesDeLer\(ctx, conversa\)/);
+  assert.equal(fonte.split('p.juntarCartao?.(m.conversa)').length - 1, 1, 'uma chamada só, em rodarSofia');
+  assert.ok(fonte.indexOf('p.juntarCartao?.(m.conversa)') < fonte.indexOf('const lida = await p.conversa(m.conversa);'));
 });

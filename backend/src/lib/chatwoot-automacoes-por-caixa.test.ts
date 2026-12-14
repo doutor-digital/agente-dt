@@ -238,6 +238,7 @@ const CONFERIDOS = [
   'lib/caixa-vigia-envio.ts', // aviso de envio parado
   'lib/caixa-vigia.ts', // vigia
   'lib/chatwoot-capi.ts', // CAPI: CAIXAS_CAPI só traz a caixa com lista se `chatwoot-capi` está nela
+  'lib/chatwoot-cartao-unico.ts', // cartão único: só as TRAVAS leem CAIXAS_CAPI/CAIXAS_REGUA (a unidade com CAPI ou régua ligados numa caixa do grupo roda só no papel); as caixas do grupo vêm de `automacaoNaCaixa`
   'lib/chatwoot-convite-whatsapp.ts', // convite ao WhatsApp / origem do texto pronto
   'lib/chatwoot-etiquetas.ts', // botão «Perdido»
   'lib/chatwoot-regua-worker.ts', // régua, rotinas, alertas internos
