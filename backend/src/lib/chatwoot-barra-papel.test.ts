@@ -36,9 +36,10 @@ const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 // Renovado de propósito (feat/crm-ux-2, 08/12, 2ª rodada): o comentário «⚡ Mensagens prontas» virou «Respostas prontas» (−2 caracteres).
 // Renovado de propósito (fix/menu-objetivo, 11/12): Hoje (com o submenu), Funil, Tarefas, Robôs e Disparos ganharam `fora: true` e saíram do menu
 // da esquerda (pedido do João: o CRM objetivo); entrou `noMenu` e a trava do botão reserva do Funil (+754 caracteres); o resto do arquivo é o mesmo.
+// Renovado de propósito (feat/tela-numeros, 11/12): entrou o item «Números» (só gestão: administradora ou gestor da lista) na lista de telas do menu e o ícone dele (+649 caracteres); o resto do arquivo é o mesmo.
 const DE_MAIN: Array<[readonly number[], number, string]> = [
-  [[], 123257, '2adde9914bbf334af0c92d587d14ca59731069639462239f82368c6ebec4c0af'],
-  [[3, 7], 123263, '0b0f82262a54ce0cf58e8887e565f69a1fdd2e77fd9ad2ee20028f6a03dd2e28'],
+  [[], 123906, 'ceadd81895190ab9476cfbd725c43b73c1b984793e306624bf9a68a3b7b53384'],
+  [[3, 7], 123912, '02d6ea721c285a83c8895c9541c837a3b4f19bbe069d93d9836401dfe61ac07a'],
 ];
 const DOMINIOS = { 'x.exemplo.test': 5 };
 

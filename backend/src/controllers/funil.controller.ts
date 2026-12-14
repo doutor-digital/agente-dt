@@ -1866,7 +1866,10 @@ const MENU_JS = String.raw`(function(){
     { id: 'disparos', marca: 'data-disparos-menu', nome: 'Disparos', hash: '#disparos', param: '', url: '/funil/disparos', fora: true },
     // «Relatórios» (08/12): leads novos, de onde vieram, agendaram/compareceram/fecharam. SÓ o ADMINISTRADOR da conta (admin: o gestor da lista NÃO), e só nas contas de CHATWOOT_RELATORIOS_CONTAS.
     // A tela tem o botão «Fechar» dela (semX: o «✕» do menu fica escondido). O servidor confere o papel de novo a cada pedido de dado (403).
-    { id: 'relatorios', marca: 'data-relatorios-menu', nome: 'Relatórios', hash: '#relatorios', param: '', url: '/funil/relatorios', gestao: true, admin: true, semX: true }
+    { id: 'relatorios', marca: 'data-relatorios-menu', nome: 'Relatórios', hash: '#relatorios', param: '', url: '/funil/relatorios', gestao: true, admin: true, semX: true },
+    // «Números» (11/12): os números de WhatsApp da conta, oficial × não oficial, conectado e a última mensagem de paciente; o clique abre o Kapso ou a Evolution. SÓ gestão (administradora ou gestor da lista), como Relatórios; a tela só mostra.
+    // Tem o botão «Fechar» dela (semX). O servidor confere a gestão de novo a cada pedido de dado (403).
+    { id: 'numeros', marca: 'data-numeros-menu', nome: 'Números', hash: '#numeros', param: '', url: '/funil/numeros', gestao: true, semX: true }
   ];
   // o grupo Hoje aberto/fechado fica lembrado neste navegador (padrão: aberto)
   var GRUPO_HOJE = 'menu:hoje-fechado';
@@ -2012,6 +2015,8 @@ const MENU_JS = String.raw`(function(){
   ICONES.tarefas = '<path d="m9 11 3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>';
   // Relatórios: o eixo com três barras (a mesma família do Marketing)
   ICONES.relatorios = '<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>';
+  // Números: o celular (a lista de aparelhos conectados)
+  ICONES.numeros = '<rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/>';
   ICONES.ia = '<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>';
   var SEL_ICONE = 'svg, [class^="i-"], [class*=" i-"]';
   function trocarIcone(base, novo, qual){

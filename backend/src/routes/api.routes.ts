@@ -170,6 +170,7 @@ import {
   funilTarefaHandler,
 } from '../controllers/funil.controller.js';
 import { relatoriosLeadsHandler } from '../controllers/relatorios.controller.js';
+import { numerosHandler } from '../controllers/numeros.controller.js';
 import { agendarDadosHandler, agendarEstadoHandler, agendarGravarHandler, agendarHorariosHandler } from '../controllers/cadastrar-agendar.controller.js';
 import { assistenteModeloPreenchidoHandler, assistenteAvaliarHandler, assistenteRespostasHandler, assistenteEstadoHandler, assistentePausaAcaoHandler, assistentePausaEstadoHandler, assistentePerguntarHandler, assistenteSugerirHandler } from '../controllers/assistente.controller.js';
 import { historicoConversaHandler } from '../controllers/historico-antigo.controller.js';
@@ -528,6 +529,8 @@ apiRouter.get('/public/agendar/horarios', agendarHorariosHandler);
 apiRouter.post('/public/agendar', agendarGravarHandler);
 // Tela «Relatórios» do CRM: SÓ a administradora da conta (papel conferido no servidor), só nas contas de CHATWOOT_RELATORIOS_CONTAS. Só leitura.
 apiRouter.get('/public/relatorios/leads', relatoriosLeadsHandler);
+// «Números» (11/12): só leitura, só gestão (403 para os demais)
+apiRouter.get('/public/funil/numeros', numerosHandler);
 // O histórico antigo do paciente (mensagens de antes do CRM novo) acima da conversa: só leitura, login do Chatwoot de quem abriu a conversa.
 apiRouter.get('/public/historico/conversa', historicoConversaHandler);
 apiRouter.get('/public/paciente/conversa', secaoDaConversaHandler);
