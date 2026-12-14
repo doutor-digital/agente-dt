@@ -226,7 +226,7 @@ export interface ConversaRegua {
   kommoCapiInicial?: string[];
   /**
    * Os campos do cartão que esta conversa RECEBEU por cópia do cartão único (`chatwoot-cartao-unico`) e que ainda têm o valor copiado (`cartao_unico_copiou`). O CAPI não manda evento nascido
-   * deles (o evento já nasceu na outra conversa da pessoa) e, com `chatwoot-regua-por-pessoa` ligada, a régua não trata a mudança deles como «entrou na etapa». Ausente = nenhum.
+   * deles (o evento já nasceu na outra conversa da pessoa). Ausente = nenhum.
    */
   camposDeCopiaDoCartaoUnico?: string[];
   /** de QUAL conversa da pessoa veio cada um desses campos (`cartao_unico_de`): o CAPI usa na exceção «a origem nunca vai poder mandar» */
@@ -1459,7 +1459,6 @@ export function conversaDoChatwoot(raw: any, mapa?: MapaDeEtapas | null): Conver
     telefone: str(sender.phone_number),
     ...(Number.isInteger(Number(sender.id)) && Number(sender.id) > 0 ? { contatoId: Number(sender.id) } : {}),
     ...(typeof raw?.priority === 'string' && raw.priority ? { prioridade: raw.priority } : {}),
-    // só uma marca lida do que o Chatwoot tem; quem a USA (e só com `chatwoot-regua-por-pessoa` ligada) é o worker
     // lido dos atributos COMO O CHATWOOT OS TEM (nomes da conta), nunca em papel: o valor copiado foi gravado assim
     ...(camposDeCopia(raw?.custom_attributes).length ? { camposDeCopiaDoCartaoUnico: camposDeCopia(raw?.custom_attributes), origemDaCopiaDoCartaoUnico: origensDaCopia(raw?.custom_attributes) } : {}),
     ...(importadaDaKommo(raw) && Array.isArray(raw.additional_attributes[KOMMO_CAPI_INICIAL]) ? { kommoCapiInicial: raw.additional_attributes[KOMMO_CAPI_INICIAL].map(String) } : {}),
