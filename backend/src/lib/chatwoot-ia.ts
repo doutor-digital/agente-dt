@@ -361,7 +361,7 @@ export interface PortasDaIa {
    * (`kommoNaoAtendeCaixa`) pede assim, porque lá o cartão não segura ninguém. Ausente: vale o da unidade (`kommoCortado`).
    */
   tratamentoNaFranquia?(unit: Unit, telefone: string, estrito?: boolean): Promise<string | null>;
-  sofia(unit: Unit, falas: Fala[], pedido: { conversa: number; modo: ModoDaSofia; lida: ConversaLida; continuacao?: string; contexto?: string | null; /** chave `chatwoot-ja-respondido` (só ligada): o bloco `<ja_respondido>` do preâmbulo */ jaRespondido?: string | null; ultimaSaida?: UltimaSaida | null; /** registro do contexto (só com a chave ligada) */ coletor?: ColetorDoContexto; /** chave `chatwoot-enxerga-paciente` (só ligada): as falas como o MODELO as lê (histórico fundo, com a marca de quem falou); as travas seguem lendo `falas` */ falasDoModelo?: Fala[] }): Promise<ResultadoDaSofia | null>;
+  sofia(unit: Unit, falas: Fala[], pedido: { conversa: number; caixa: number; modo: ModoDaSofia; lida: ConversaLida; continuacao?: string; contexto?: string | null; /** chave `chatwoot-ja-respondido` (só ligada): o bloco `<ja_respondido>` do preâmbulo */ jaRespondido?: string | null; ultimaSaida?: UltimaSaida | null; /** registro do contexto (só com a chave ligada) */ coletor?: ColetorDoContexto; /** chave `chatwoot-enxerga-paciente` (só ligada): as falas como o MODELO as lê (histórico fundo, com a marca de quem falou); as travas seguem lendo `falas` */ falasDoModelo?: Fala[] }): Promise<ResultadoDaSofia | null>;
   /**
    * O bloco «o que o sistema já sabe deste paciente» (cadastro antigo + outras conversas do MESMO contato/telefone), ou null. Só LÊ; nunca lança. Com a chave
    * `chatwoot-contexto-paciente` desligada devolve null sem chamar nada; em «só no papel» calcula e registra os números mas devolve null. Opcional: os testes
@@ -1301,7 +1301,7 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
     }
   }
   const ultimaSaida = ultimaSaidaDaConversa(mensagens);
-  const r = await p.sofia(unit, falas, { conversa: m.conversa, modo, lida, ...(contexto ? { contexto } : {}), ...(jaRespondido ? { jaRespondido } : {}), ...(ultimaSaida ? { ultimaSaida } : {}), ...(coletor ? { coletor } : {}), ...(enxerga?.falasDoModelo ? { falasDoModelo: enxerga.falasDoModelo } : {}) });
+  const r = await p.sofia(unit, falas, { conversa: m.conversa, caixa: m.caixa, modo, lida, ...(contexto ? { contexto } : {}), ...(jaRespondido ? { jaRespondido } : {}), ...(ultimaSaida ? { ultimaSaida } : {}), ...(coletor ? { coletor } : {}), ...(enxerga?.falasDoModelo ? { falasDoModelo: enxerga.falasDoModelo } : {}) });
   // grava sem esperar: falha vira aviso no log e o turno segue (só rodada em que a Sofia devolveu resposta, inclusive no seco; sem resposta não grava)
   if (r) gravarSemEsperar(coletor);
   if (!r) {

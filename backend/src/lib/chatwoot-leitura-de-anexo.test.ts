@@ -502,7 +502,7 @@ test('a rodada real manda o aviso no preâmbulo só quando as falas trazem leitu
     }) as never,
   };
   const chat = { conversa: async () => null, gravarAtributos: async () => {}, adicionarEtiquetas: async () => {}, nota: async () => {}, publica: async () => ({ usuario: null }), valoresDoAtributo: async () => [], etiquetasDaConta: async () => [] } as never;
-  for (const content of ['[imagem do cliente]: exame', 'oi']) await rodarSofiaReal({ unit: unidade, falas: [{ role: 'user', content }], conversa: 5, modo: 'seco', lida, chat }, deps);
+  for (const content of ['[imagem do cliente]: exame', 'oi']) await rodarSofiaReal({ caixa: 2, unit: unidade, falas: [{ role: 'user', content }], conversa: 5, modo: 'seco', lida, chat }, deps);
   assert.ok(preambulos[0]!.includes(AVISO_DA_LEITURA));
   assert.ok(!preambulos[1]!.includes(AVISO_DA_LEITURA));
 });

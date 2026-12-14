@@ -574,7 +574,7 @@ const lidaComConsulta = (consulta: string): ConversaLida => ({ ...lida, attrs: {
 async function sofiaDoCrmNovo(slug: string, reply: string, quando: Date = DIA_02_12, consulta = '2026-12-09') {
   const simuladas: Array<{ automacao: string; s: Simulacao }> = [];
   const r = await rodarSofiaDoChatwoot(
-    { unit: unidade(slug), falas: [{ role: 'user', content: 'oi' }], conversa: 12, modo: 'ligado', lida: lidaComConsulta(consulta), chat, agora: () => quando },
+    { caixa: 2, unit: unidade(slug), falas: [{ role: 'user', content: 'oi' }], conversa: 12, modo: 'ligado', lida: lidaComConsulta(consulta), chat, agora: () => quando },
     { rodarTeste: modelo(reply), simular: ((_u: unknown, automacao: string, s: Simulacao) => void simuladas.push({ automacao, s })) as never },
   );
   return { resposta: r!.resposta, simuladas: simuladas.filter((x) => x.automacao === ID_AUTOMACAO_DIA_DA_SEMANA) };
@@ -671,7 +671,7 @@ test('CRM novo: mensagem SEGURADA pelo preço único não anota o dia (ela não 
   const rodar = async (reply: string) => {
     const simuladas: Array<{ automacao: string; s: Simulacao }> = [];
     const r = await rodarSofiaDoChatwoot(
-      { unit: u, falas: [{ role: 'user', content: 'oi' }], conversa: 12, modo: 'ligado', lida: lidaComConsulta('2026-12-09'), chat, agora: () => DIA_02_12 },
+      { caixa: 2, unit: u, falas: [{ role: 'user', content: 'oi' }], conversa: 12, modo: 'ligado', lida: lidaComConsulta('2026-12-09'), chat, agora: () => DIA_02_12 },
       { rodarTeste: modelo(reply), precoUnico: 'ligado', simular: ((_x: unknown, automacao: string, s: Simulacao) => void simuladas.push({ automacao, s })) as never },
     );
     return { r, dia: simuladas.filter((x) => x.automacao === ID_AUTOMACAO_DIA_DA_SEMANA) };
@@ -688,7 +688,7 @@ test('CRM novo em modo de observação (a mensagem não chega ao paciente): com 
   _semearParaTeste([{ slug: 'crm-obs', automacao: ID_AUTOMACAO_DIA_DA_SEMANA, estado: 'ligado' }]);
   const simuladas: Array<{ automacao: string; s: Simulacao }> = [];
   await rodarSofiaDoChatwoot(
-    { unit: unidade('crm-obs'), falas: [{ role: 'user', content: 'oi' }], conversa: 12, modo: 'seco', lida: lidaComConsulta('2026-12-09'), chat, agora: () => DIA_02_12 },
+    { caixa: 2, unit: unidade('crm-obs'), falas: [{ role: 'user', content: 'oi' }], conversa: 12, modo: 'seco', lida: lidaComConsulta('2026-12-09'), chat, agora: () => DIA_02_12 },
     { rodarTeste: modelo(TEXTO), simular: ((_u: unknown, automacao: string, s: Simulacao) => void simuladas.push({ automacao, s })) as never },
   );
   const s = simuladas.filter((x) => x.automacao === ID_AUTOMACAO_DIA_DA_SEMANA);
@@ -882,7 +882,7 @@ async function sofiaComLastro(slug: string, reply: string, extra: { actions?: Ar
   const simuladas: Array<{ automacao: string; s: Simulacao }> = [];
   const rodarTeste = (async () => ({ ok: true as const, reply, actions: extra.actions ?? [], timeline: [], meta: { base: 'vivo' as const, model: 'x', iterations: 1, totalLatencyMs: 1, tokens: null, costUsd: null } })) as never;
   const r = await rodarSofiaDoChatwoot(
-    { unit: unidade(slug), falas: [{ role: 'user', content: 'oi' }], conversa: 12, modo: 'ligado', lida: { ...lida, attrs: extra.attrs ?? {} }, chat, agora: () => DIA_02_12 },
+    { caixa: 2, unit: unidade(slug), falas: [{ role: 'user', content: 'oi' }], conversa: 12, modo: 'ligado', lida: { ...lida, attrs: extra.attrs ?? {} }, chat, agora: () => DIA_02_12 },
     { rodarTeste, simular: ((_u: unknown, automacao: string, s: Simulacao) => void simuladas.push({ automacao, s })) as never },
   );
   return { resposta: r!.resposta, simuladas: simuladas.filter((x) => x.automacao === ID_AUTOMACAO_DIA_DA_SEMANA) };
