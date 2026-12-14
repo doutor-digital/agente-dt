@@ -843,18 +843,18 @@ function chatComContato(nomeNoChatwoot: string) {
 
 const FALAS_COM_NOME: Array<{ role: 'user' | 'assistant'; content: string }> = [{ role: 'assistant', content: 'Como posso te chamar?' }, { role: 'user', content: 'Me chamo Carlos Souza' }];
 
-async function rodarComNome(estado: 'desligado' | 'seco' | 'ligado', o: { nome?: string; modo?: ModoDaSofia; falas?: typeof FALAS_COM_NOME; simular?: (...a: any[]) => void } = {}) {
+async function rodarComNome(estado: 'desligado' | 'seco' | 'ligado', o: { conversa?: number; caixa?: number; nome?: string; modo?: ModoDaSofia; falas?: typeof FALAS_COM_NOME; simular?: (...a: any[]) => void } = {}) {
   const c = chatComContato(o.nome ?? '.');
   const simulacoes: Array<Record<string, unknown>> = [];
   const r = await rodarSofiaDoChatwoot(
-    { unit: unidade(), falas: o.falas ?? FALAS_COM_NOME, conversa: CONVERSA, modo: o.modo ?? 'ligado', lida: lida({ nome: o.nome ?? '.', contatoId: 41, attrs: { etapa: 'Sofia qualifica' } }), chat: c.chat },
+    { unit: unidade(), ...(o.caixa !== undefined ? { caixa: o.caixa } : {}), falas: o.falas ?? FALAS_COM_NOME, conversa: o.conversa ?? CONVERSA, modo: o.modo ?? 'ligado', lida: lida({ nome: o.nome ?? '.', contatoId: 41, attrs: { etapa: 'Sofia qualifica' } }), chat: c.chat },
     { ...depsDaRodada([], 'Prazer, Carlos!', ferramentasFalsas()), nomeNoContato: estado, simular: ((_u: unknown, _id: string, s: Record<string, unknown>) => simulacoes.push(s)) as never },
   );
   return { r, c, simulacoes };
 }
 
 test('nome no contato: LIGADO grava no contato com a nota; contato «.» vira o nome que o paciente disse', async () => {
-  const { r, c } = await rodarComNome('ligado');
+  const { r, c } = await rodarComNome('ligado', { conversa: 9101 });
   assert.deepEqual(c.gravados, [{ contato: 41, nome: 'Carlos Souza' }]);
   assert.deepEqual(c.notas, ['👤 Nome salvo: Carlos Souza (o paciente disse)']);
   assert.deepEqual(r!.acoes, [], 'não vira ação da Sofia: a nota do nome é à parte e o resto do fluxo não muda');
@@ -864,17 +864,17 @@ test('nome no contato: LIGADO grava no contato com a nota; contato «.» vira o 
 test('nome no contato: DESLIGADA (o padrão) não faz nada; SECO só anota o que gravaria; modo de observação também não grava', async () => {
   const d = await rodarComNome('desligado');
   assert.deepEqual([d.c.gravados, d.c.notas, d.simulacoes], [[], [], []]);
-  const s = await rodarComNome('seco');
+  const s = await rodarComNome('seco', { conversa: 9102 });
   assert.deepEqual([s.c.gravados, s.c.notas], [[], []]);
   assert.equal(s.simulacoes.length, 1);
   assert.equal(s.simulacoes[0]!.acao, 'gravaria');
   assert.equal(s.simulacoes[0]!.alvo, 'contato.nome');
-  const o = await rodarComNome('ligado', { modo: 'seco' });
+  const o = await rodarComNome('ligado', { modo: 'seco', conversa: 9103 });
   assert.deepEqual([o.c.gravados, o.c.notas], [[], []]);
 });
 
 test('nome no contato: nome da equipe nunca é sobrescrito; o contato relido na hora de gravar também vale; paciente que nega não grava', async () => {
-  const eq = await rodarComNome('ligado', { nome: 'Ana (recepção)' });
+  const eq = await rodarComNome('ligado', { nome: 'Ana (recepção)', conversa: 9104 });
   assert.deepEqual([eq.c.gravados, eq.c.notas], [[], []]);
   // a equipe digitou o nome ENTRE a leitura da conversa e a gravação
   const c = chatComContato('.');
@@ -884,22 +884,33 @@ test('nome no contato: nome da equipe nunca é sobrescrito; o contato relido na 
     { ...depsDaRodada([], 'Oi!', ferramentasFalsas()), nomeNoContato: 'ligado' },
   );
   assert.deepEqual([c.gravados, c.notas], [[], []]);
-  const n = await rodarComNome('ligado', { falas: [{ role: 'user', content: 'Me chamo Carlos' }, { role: 'user', content: 'não sou eu, é minha mãe' }] });
+  const n = await rodarComNome('ligado', { conversa: 9105, falas: [{ role: 'user', content: 'Me chamo Carlos' }, { role: 'user', content: 'não sou eu, é minha mãe' }] });
   assert.deepEqual([n.c.gravados, n.c.notas], [[], []]);
 });
 
 test('nome no contato: se o Evolution trocar o nome salvo por «.» de novo, a rodada seguinte regrava; erro do Chatwoot não derruba a resposta', async () => {
   const c = chatComContato('.');
-  const pedido = () => ({ unit: unidade(), falas: FALAS_COM_NOME, conversa: CONVERSA, modo: 'ligado' as const, lida: lida({ nome: '.', contatoId: 41, attrs: { etapa: 'Sofia qualifica' } }), chat: c.chat });
+  const pedido = () => ({ unit: unidade(), falas: FALAS_COM_NOME, conversa: 9106, modo: 'ligado' as const, lida: lida({ nome: '.', contatoId: 41, attrs: { etapa: 'Sofia qualifica' } }), chat: c.chat });
   await rodarSofiaDoChatwoot(pedido(), { ...depsDaRodada([], 'Oi!', ferramentasFalsas()), nomeNoContato: 'ligado' });
   c.mudaPara('.');
   await rodarSofiaDoChatwoot(pedido(), { ...depsDaRodada([], 'Oi!', ferramentasFalsas()), nomeNoContato: 'ligado' });
   assert.equal(c.gravados.length, 2);
+  assert.equal(c.notas.length, 1, 'a nota sai UMA vez por conversa e nome');
+  // a terceira vez: algo de fora segue trocando o nome → a rede PARA (no máximo 2 gravações por conversa e nome)
+  c.mudaPara('.');
+  await rodarSofiaDoChatwoot(pedido(), { ...depsDaRodada([], 'Oi!', ferramentasFalsas()), nomeNoContato: 'ligado' });
+  assert.equal(c.gravados.length, 2);
+  assert.equal(c.notas.length, 1);
   const quebrada: PortaDoChatwoot = { ...chatFalso().chat, salvarNomeDoContato: async () => { throw new Error('chatwoot fora'); } };
-  const r = await rodarSofiaDoChatwoot({ ...pedido(), chat: quebrada }, { ...depsDaRodada([], 'Oi!', ferramentasFalsas()), nomeNoContato: 'ligado' });
+  const r = await rodarSofiaDoChatwoot({ ...pedido(), conversa: 9107, chat: quebrada }, { ...depsDaRodada([], 'Oi!', ferramentasFalsas()), nomeNoContato: 'ligado' });
   assert.equal(r!.resposta, 'Oi!');
 });
 
 test('nome no contato: a ferramenta NÃO entra no canal (o prompt segue sem citar nada novo)', () => {
   assert.equal(FERRAMENTAS_DO_CHATWOOT.has('salvar_nome'), false);
+});
+
+test('nome no contato: respeita a lista de automações da caixa (caixa desconhecida/sem a chave: não grava); sem caixa no pedido (só o teste) segue', async () => {
+  const fora = await rodarComNome('ligado', { conversa: 9108, caixa: 987654 });
+  assert.deepEqual([fora.c.gravados, fora.c.notas], [[], []]);
 });

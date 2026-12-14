@@ -7,8 +7,8 @@
  * que reaproveita a mesma prova do `name-capture.ts` (modo rígido). O modelo não decide nada e o prompt não muda.
  *
  * Só grava quando TODAS valem:
- *  - o nome de agora é PROVISÓRIO (`nomeProvisorio`): vazio, sem nenhuma letra («.», emoji, pontuação), o próprio telefone ou só números.
- *    Qualquer nome com letra é tratado como nome bom (de perfil ou digitado pela equipe) e NUNCA é sobrescrito;
+ *  - o nome de agora é PROVISÓRIO (`nomeProvisorio`): vazio ou sem nenhuma LETRA («.», emoji, pontuação, o telefone, só números).
+ *    Qualquer nome com letra é tratado como nome bom (de perfil ou digitado pela equipe, mesmo com telefone junto) e NUNCA é sobrescrito;
  *  - o paciente DISSE o nome nas falas dele (`nomeQueOPacienteDisse`): padrão «me chamo / meu nome é / pode me chamar de» ou resposta curta a
  *    «como posso te chamar?», com primeiro nome conhecido. Nome citado junto de outra pessoa («é para a minha mãe, Maria»), identidade negada
  *    («não sou eu») ou dois nomes diferentes na mesma conversa: não grava (o erro cai sempre para o lado de não gravar);
@@ -18,7 +18,7 @@
  * DESLIGADA; «só no papel» anota o que gravaria. Como a rede roda a cada turno, se algo de fora (o Evolution, com o pushName) trocar o nome bom por
  * um provisório, o turno seguinte o grava de novo; nome com letra que alguém ponha por cima nunca é tocado.
  */
-import { askedForName, detectNameDisclosure, titleCaseName } from '../agent/name-capture.js';
+import { askedForName, detectNameDisclosure, nomeCorroborado, titleCaseName } from '../agent/name-capture.js';
 
 export const ID_NOME_NO_CONTATO = 'chatwoot-nome-no-contato';
 
@@ -30,57 +30,97 @@ interface FalaDaConversa {
 }
 
 /**
- * O nome de agora do contato ainda é um «nome de enfeite» (de perfil) que a Sofia pode trocar? Vazio, sem nenhuma LETRA (`.`, `-`, emoji,
- * pontuação, só números) ou o próprio telefone. «Maria», «🙂 Ana», «Dr. José» (nome com letra) NÃO são provisórios: pode ser a equipe que digitou.
+ * O nome de agora do contato ainda é um «nome de enfeite» (de perfil) que a Sofia pode trocar? SÓ quando está vazio ou NÃO tem nenhuma LETRA
+ * (`.`, `-`, emoji, pontuação, o telefone, só números). Qualquer nome com letra — «Maria», «🙂 Ana», «Dr. José», «Maria 9499…» — é nome bom
+ * (pode ser a equipe que digitou) e NUNCA é sobrescrito. O segundo parâmetro fica só por compatibilidade: telefone com letra junto não é provisório.
  */
-export function nomeProvisorio(nome: string | null | undefined, telefone?: string | null): boolean {
+export function nomeProvisorio(nome: string | null | undefined, _telefone?: string | null): boolean {
   const n = (nome ?? '').trim();
-  if (!n) return true;
-  if (!/\p{L}/u.test(n)) return true;
-  const digitos = n.replace(/\D/g, '');
-  if (telefone) {
-    const t = telefone.replace(/\D/g, '');
-    if (t.length >= 8 && digitos.length >= 8 && (digitos === t || t.endsWith(digitos) || digitos.endsWith(t))) return true;
-  }
-  return false;
+  return !n || !/\p{L}/u.test(n);
 }
 
-/** A fala fala de OUTRA pessoa («é para a minha mãe», «meu marido, João») ou nega a identidade («não sou eu»): o nome dela não é o do paciente. */
-const OUTRA_PESSOA =
-  /\b(?:minha|meu)\s+(?:m[ãa]e|m[ãa]ezinha|pai|esposa|mulher|marido|filh[oa]|av[óo]|av[ôo]|irm[ãa]o?|tia|tio|sogr[oa]|namorad[oa]|noiv[oa]|amig[oa]|cunhad[oa]|prim[oa]|neto|neta|patr[ãa]o|chefe|vizinh[oa])\b|\bn[ãa]o\s+(?:sou|[ée])\s+(?:eu|ele|ela|o\s+paciente|a\s+paciente)\b|\bn[ãa]o\s+sou\b|\bn[ãa]o\s+[ée]\s+(?:meu|o\s+meu)\s+nome\b|\b(?:[ée]|seria|ser[áa])\s+(?:para|pra|pro)\s+(?:a|o|minha|meu|uma|um|ele|ela)\b|\bfilh[oa]\s+d[aeo]s?\b|\bpara\s+(?:a\s+)?minha\b|\bsou\s+(?:a\s+|o\s+)?(?:filh[oa]|espos[ao]|marido|neto|neta|sobrinh[oa]|irm[ãa]o?|cuidador|cuidadora|acompanhante)\b/i;
+// `\b` não separa letra acentuada em JS («irmã», «avó»): fronteira própria, com a flag u.
+const ANTES = '(?<![\\p{L}\\p{N}_])';
+const DEPOIS = '(?![\\p{L}\\p{N}_])';
+const fr = (corpo: string): string => `${ANTES}(?:${corpo})${DEPOIS}`;
+const PARENTES =
+  'm[ãa]e|m[ãa]ezinha|pai|painho|m[ãa]inha|esposa|esposo|mulher|marido|companheir[oa]|filh[oa]|av[óo]|av[ôo]|v[óo]|v[ôo]|irm[ãa]o?|tia|tio|sogr[oa]|genro|nora|namorad[oa]|noiv[oa]|amig[oa]|cunhad[oa]|prim[oa]|neto|neta|sobrinh[oa]|padrinho|madrinha|padrasto|madrasta|entead[oa]|patr[ãa]o|patroa|chefe|vizinh[oa]|colega|cuidador[a]?|acompanhante|conhecid[oa]|parente';
 
-/** Quem negou a identidade depois («não era esse o nome», «errei», «nome errado»). */
-const CORRECAO = /\b(?:nome\s+errado|errei\s+o\s+nome|n[ãa]o\s+era\s+(?:esse|este)\s+(?:o\s+)?nome|n[ãa]o\s+[ée]\s+esse\s+(?:o\s+)?nome)\b/i;
+/** A fala fala de OUTRA pessoa («é para a minha mãe», «meu esposo, João», «o nome dela é…») ou nega a identidade («não sou eu»): o nome que vier junto não é o do paciente. */
+const OUTRA_PESSOA = new RegExp(
+  [
+    fr(`(?:minha|meu|minhas|meus)\\s+(?:${PARENTES})`),
+    fr('n[ãa]o\\s+(?:sou|[ée])\\s+(?:eu|ele|ela|o\\s+paciente|a\\s+paciente)'),
+    fr('n[ãa]o\\s+sou'),
+    fr('n[ãa]o\\s+[ée]\\s+(?:o\\s+)?meu\\s+nome'),
+    fr('(?:[ée]|seria|ser[áa]|vai\\s+ser)\\s+(?:para|pra|pro)\\s+(?:a|o|minha|meu|uma|um|ele|ela|eles|elas|outra|outro)'),
+    fr('(?:para|pra|pro)\\s+(?:ele|ela|eles|elas)'),
+    fr('nome\\s+d(?:ela|ele|a\\s+paciente|o\\s+paciente|a\\s+pessoa)'),
+    fr('(?:ela|ele)\\s+(?:se\\s+chama|chama)'),
+    fr('filh[oa]\\s+d[aeo]s?'),
+    fr(`sou\\s+(?:a\\s+|o\\s+)?(?:${PARENTES})`),
+  ].join('|'),
+  'iu',
+);
+
+/** Quem negou ou corrigiu o nome («não me chamo Maria», «meu nome não é Carlos», «errei o nome», «o que me chamo atenção»). */
+const NEGACAO = new RegExp(
+  [
+    fr('n[ãa]o\\s+me\\s+chamo'),
+    fr('meu\\s+nome\\s+n[ãa]o'),
+    fr('n[ãa]o\\s+[ée]\\s+(?:o\\s+)?(?:meu\\s+)?nome'),
+    fr('nome\\s+errado'),
+    fr('errei\\s+o\\s+nome'),
+    fr('n[ãa]o\\s+era\\s+(?:esse|este)\\s+(?:o\\s+)?nome'),
+    fr('chamo\\s+aten[çc]'),
+  ].join('|'),
+  'iu',
+);
+
+/** Só estes padrões FORTES valem sem a pergunta do nome: «me chamo X», «meu nome é X», «meu nome completo é X». («pode me chamar de», «sou X», «aqui é X»: apelido ou ambíguo — não.) */
+const FORTE = new RegExp(`${fr('me\\s+chamo')}|${fr('meu\\s+nome(?:\\s+completo)?\\s+(?:é|eh|e)')}`, 'iu');
+
+/** A pergunta da clínica é sobre o nome DE QUEM ESTÁ CONVERSANDO? «Nome dela», «do paciente», «de quem vai se consultar» não são. */
+const PERGUNTA_DE_TERCEIRO = new RegExp(fr('dela|dele|d[oa]\\s+paciente|paciente|quem\\s+vai|quem\\s+ir[áa]|d[ao]\\s+pessoa|desta\\s+pessoa|do\\s+seu\\s+(?:familiar|filho|marido|pai)|da\\s+sua\\s+(?:familiar|filha|esposa|m[ãa]e)'), 'iu');
 
 const sem = (s: string): string => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 const primeiro = (nome: string): string => sem(nome.split(/\s+/)[0] ?? '');
 
 /**
- * O nome que o PACIENTE disse nas falas dele, ou null. Lê só as falas `user`; a pergunta «como posso te chamar?» é a fala `assistant` logo antes.
- * Fala de outra pessoa/negação/correção invalida (ela e tudo o que veio antes dela na leitura: o nome dito antes de «não sou eu» não vale).
- * Dois primeiros nomes diferentes = ambíguo = null. Várias vezes o mesmo primeiro nome: vale o mais completo.
+ * O nome que o PACIENTE disse nas falas dele, ou null. Lê só as falas `user`.
+ *  - Vale: «me chamo X» / «meu nome é X» (sempre), ou a resposta curta a uma pergunta da clínica pelo nome DELE (não «dela», «do paciente», «de quem vai»).
+ *  - O nome precisa de PROVA (`nomeCorroborado`: primeiro nome conhecido), também nos padrões fortes: «meu nome é complicado», «me chamo filho de Deus» não passam.
+ *  - Negação («não me chamo», «meu nome não é», «errei o nome») e fala de outra pessoa invalidam a fala e tudo o que veio antes dela.
+ *  - Depois que o paciente citou OUTRA pessoa, só vale o que ele disser depois com «me chamo» / «meu nome é»: resposta curta não conta mais.
+ *  - Dois primeiros nomes diferentes = ambíguo = null. Na dúvida, não grava.
  */
 export function nomeQueOPacienteDisse(falas: readonly FalaDaConversa[]): string | null {
   const achados: string[] = [];
+  let citouOutraPessoa = false;
   for (let i = 0; i < falas.length; i++) {
     const f = falas[i]!;
     if (f.role !== 'user') continue;
     const texto = (f.digitado ?? f.content ?? '').trim();
     if (!texto) continue;
-    if (OUTRA_PESSOA.test(texto) || CORRECAO.test(texto)) {
+    if (OUTRA_PESSOA.test(texto) || NEGACAO.test(texto)) {
       achados.length = 0; // «não sou eu, é minha mãe»: nada do que veio antes é do paciente
+      citouOutraPessoa = true;
       continue;
     }
-    // a pergunta é a última fala da clínica ANTES desta
-    let pergunta: string | null = null;
-    for (let j = i - 1; j >= 0; j--) {
-      if (falas[j]!.role === 'assistant') {
-        pergunta = falas[j]!.content;
-        break;
+    const forte = FORTE.test(texto);
+    let perguntou = false;
+    if (!citouOutraPessoa && !forte) {
+      // a pergunta é a última fala da clínica ANTES desta
+      for (let j = i - 1; j >= 0; j--) {
+        if (falas[j]!.role === 'assistant') {
+          perguntou = askedForName(falas[j]!.content) && !PERGUNTA_DE_TERCEIRO.test(falas[j]!.content);
+          break;
+        }
       }
     }
-    const nome = detectNameDisclosure(texto, { nameWasAsked: askedForName(pergunta), rigido: true });
-    if (nome) achados.push(titleCaseName(nome));
+    if (!forte && !perguntou) continue;
+    const nome = detectNameDisclosure(texto, { nameWasAsked: perguntou, rigido: true });
+    if (nome && nomeCorroborado(nome)) achados.push(titleCaseName(nome));
   }
   if (achados.length === 0) return null;
   const primeiros = new Set(achados.map(primeiro));
@@ -99,3 +139,25 @@ export function decidirNomeDoContato(a: { nomeAtual: string | null | undefined; 
 }
 
 export const NOTA_DO_NOME = (nome: string): string => `👤 Nome salvo: ${nome} (o paciente disse)`;
+
+/**
+ * Controle de regravação (a conversa e o nome): a nota sai UMA vez por conversa e nome, e depois de 2 gravações do mesmo nome na mesma conversa a rede PARA
+ * (algo de fora está trocando o nome: o Evolution com o pushName, ou a equipe). Em memória, por processo: o pior caso de um reinício é gravar mais uma vez.
+ */
+export const LIMITE_DE_GRAVACOES = 2;
+export interface ControleDoNome {
+  gravacoes: Map<string, number>;
+}
+export const novoControleDoNome = (): ControleDoNome => ({ gravacoes: new Map() });
+const chaveDoControle = (conversa: number, nome: string): string => `${conversa}:${sem(nome)}`;
+export function podeGravarONome(c: ControleDoNome, conversa: number, nome: string): boolean {
+  return (c.gravacoes.get(chaveDoControle(conversa, nome)) ?? 0) < LIMITE_DE_GRAVACOES;
+}
+/** Anota uma gravação; devolve se é a PRIMEIRA (só ela deixa nota privada). */
+export function anotarGravacaoDoNome(c: ControleDoNome, conversa: number, nome: string): boolean {
+  const k = chaveDoControle(conversa, nome);
+  const n = (c.gravacoes.get(k) ?? 0) + 1;
+  c.gravacoes.set(k, n);
+  if (c.gravacoes.size > 20_000) c.gravacoes.delete(c.gravacoes.keys().next().value as string);
+  return n === 1;
+}
