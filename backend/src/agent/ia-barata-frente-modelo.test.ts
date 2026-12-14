@@ -262,3 +262,35 @@ test('resposta da OpenAI cortada no limite (finish_reason length) sobe', () => {
   assert.equal(d.tipo, 'sobe');
   assert.equal(decidirDaFrente({ content: 'frase inteira', tool_calls: [], response_metadata: { finish_reason: 'stop' } }).tipo, 'responde');
 });
+
+test('volta: a resposta da Luna (id call_*, texto vazio com ferramenta) segue para o Sonnet no turno seguinte sem erro', async () => {
+  const { ChatAnthropic } = await import('@langchain/anthropic');
+  const corpos: Array<Record<string, unknown>> = [];
+  const fetchAnthropic = (async (_url: string | URL | Request, init?: RequestInit) => {
+    corpos.push(JSON.parse(String(init?.body ?? '{}')));
+    return new Response(
+      JSON.stringify({ id: 'msg_1', type: 'message', role: 'assistant', model: 'claude-sonnet-5', content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 2 } }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    );
+  }) as typeof fetch;
+  const sonnet = new ChatAnthropic({ apiKey: 'sk-ant-teste', model: 'claude-sonnet-5', maxRetries: 0, clientOptions: { fetch: fetchAnthropic } });
+  // como a ChatOpenAICompletions devolve uma volta com ferramenta: texto vazio, id call_*, extras da OpenAI
+  const daLuna = new AIMessage({
+    content: '',
+    tool_calls: [{ id: 'call_AbC123', name: 'registrar_campo', args: { campo: 'queixa' }, type: 'tool_call' }],
+    additional_kwargs: { tool_calls: [{ id: 'call_AbC123', type: 'function', function: { name: 'registrar_campo', arguments: '{"campo":"queixa"}' } }] },
+    response_metadata: { finish_reason: 'tool_calls', model_name: 'gpt-5.6-luna' },
+  });
+  const r = (await sonnet.invoke([
+    new SystemMessage('regras'),
+    new HumanMessage('dor nas costas'),
+    daLuna,
+    new ToolMessage({ content: 'ok', tool_call_id: 'call_AbC123' }),
+    new HumanMessage('e agora?'),
+  ])) as AIMessage;
+  assert.equal(r.content, 'ok');
+  const msgs = corpos[0]!.messages as Array<{ role: string; content: Array<{ type: string; id?: string; tool_use_id?: string }> }>;
+  const ia = msgs.find((m) => m.role === 'assistant')!;
+  assert.deepEqual(ia.content.map((b) => [b.type, b.id]), [['tool_use', 'call_AbC123']], 'texto vazio não vira bloco; o id da OpenAI vai como tool_use');
+  assert.equal(msgs.flatMap((m) => m.content).find((b) => b.type === 'tool_result')?.tool_use_id, 'call_AbC123');
+});
