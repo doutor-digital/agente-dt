@@ -61,6 +61,35 @@ export function avisoDaLeitura(corpo: any): AvisoDeLeitura | null {
   return null;
 }
 
+export interface AvisoDeEntrega extends AvisoDeLeitura {
+  /** id da mensagem no WhatsApp (o que o Chatwoot guarda como `WAID:<id>` em `source_id`); null = o aviso não trouxe */
+  keyId: string | null;
+}
+
+/** Corpo do webhook do Evolution → aviso de ENTREGA (DELIVERY_ACK) de mensagem nossa, ou null. Mesma leitura de telefone do aviso de leitura. */
+export function avisoDaEntrega(corpo: any): AvisoDeEntrega | null {
+  const evento = String(corpo?.event ?? '').toLowerCase().replace(/_/g, '.');
+  if (evento !== 'messages.update') return null;
+  const instancia = String(corpo?.instance ?? '').trim();
+  if (!instancia) return null;
+  const itens: any[] = Array.isArray(corpo?.data) ? corpo.data : [corpo?.data];
+  for (const d of itens) {
+    const status = String(d?.status ?? d?.update?.status ?? '').toUpperCase();
+    if (status !== 'DELIVERY_ACK') continue;
+    if (d?.fromMe !== true && d?.key?.fromMe !== true) continue;
+    const jid = [d?.remoteJid, d?.remoteJidAlt, d?.key?.remoteJid, d?.key?.remoteJidAlt].find(
+      (j): j is string => typeof j === 'string' && /@s\.whatsapp\.net$/.test(j),
+    );
+    if (!jid) continue;
+    const telefone = jid.split('@')[0]!.replace(/\D/g, '');
+    if (telefone.length < 10) continue;
+    const bruto = d?.keyId ?? d?.key?.id;
+    const keyId = typeof bruto === 'string' && /^[A-Za-z0-9]{6,64}$/.test(bruto) ? bruto : null;
+    return { instancia, telefone, keyId };
+  }
+  return null;
+}
+
 /** Mesmo número? Compara DDI+DDD e os 8 últimos dígitos (o Brasil tem o mesmo celular com e sem o 9). */
 export function mesmoTelefone(a: string, b: string): boolean {
   const x = a.replace(/\D/g, '');
@@ -162,10 +191,102 @@ export async function processarLeitura(aviso: AvisoDeLeitura, porta: PortaDaLida
   return 'marcada';
 }
 
+// ── "entregue" (✓✓ cinza) ───────────────────────────────────────────────────────────────────────────
+//
+// O Evolution manda `messages.update` com status DELIVERY_ACK para cada mensagem nossa que chegou ao aparelho, mas o agente-dt só
+// repassava o "lida" (via update_last_seen): na caixa do número da unidade (Channel::Api) a mensagem ia de "enviada" direto a "lida".
+// Aqui o aviso vira `PATCH conversations/<id>/messages/<id> {status: delivered}`. O Chatwoot (StatusUpdateService) só aceita avançar,
+// mas não dependemos só dele: só mexemos em quem ainda está "sent".
+
+export interface MensagemDaConversa {
+  id: number;
+  /** 1 = nossa (outgoing) */
+  tipo: number;
+  privada: boolean;
+  /** 'sent' | 'delivered' | 'read' | 'failed' | 'progress' (o número do enum também é tolerado) */
+  status: string;
+  sourceId: string | null;
+}
+
+export interface PortaDaEntrega extends PortaDaLida {
+  mensagens(conversa: number): Promise<MensagemDaConversa[]>;
+  entregar(conversa: number, mensagem: number): Promise<void>;
+}
+
+const STATUS_POR_NUMERO = ['sent', 'delivered', 'read', 'failed'];
+const normalizaStatus = (s: unknown): string => (typeof s === 'number' ? (STATUS_POR_NUMERO[s] ?? 'desconhecido') : String(s ?? '').toLowerCase());
+
+export function portaDaEntregaDoChatwoot(ctx: ContextoChatwoot): PortaDaEntrega {
+  return {
+    ...portaDoChatwoot(ctx),
+    async mensagens(conversa) {
+      const r = (await chamar(ctx, 'GET', `conversations/${conversa}/messages`)) as { payload?: any[] } | null;
+      return (r?.payload ?? []).map((m) => ({
+        id: Number(m?.id),
+        tipo: Number(m?.message_type),
+        privada: m?.private === true,
+        status: normalizaStatus(m?.status),
+        sourceId: typeof m?.source_id === 'string' && m.source_id ? m.source_id : null,
+      }));
+    },
+    async entregar(conversa, mensagem) {
+      await chamar(ctx, 'PATCH', `conversations/${conversa}/messages/${mensagem}`, { corpo: { status: 'delivered' } });
+    },
+  };
+}
+
+/**
+ * Quais mensagens da conversa o aviso de entrega marca: nossas, não privadas, AINDA em "sent" (lida nunca volta para entregue) e
+ * - a que tem o `WAID:<keyId>` do aviso; ou
+ * - as que não têm `source_id` (a Sofia e parte das da equipe: o Evolution não grava o id nelas, então não dá para casar uma a uma;
+ *   uma entrega nova vale para o que ficou parado antes, porque o WhatsApp entrega na ordem).
+ * Quem tem OUTRO `source_id` espera o aviso dele.
+ */
+export function mensagensParaEntregar(msgs: MensagemDaConversa[], keyId: string | null): number[] {
+  const alvo = keyId ? `WAID:${keyId}` : null;
+  return msgs
+    .filter((m) => m.tipo === 1 && !m.privada && m.status === 'sent' && Number.isFinite(m.id) && (m.sourceId === null || m.sourceId === alvo))
+    .map((m) => m.id);
+}
+
+export type ResultadoDaEntrega = 'entregue' | 'ignorada' | 'repetida' | 'sem-conversa' | 'nada-a-marcar';
+
+/** Estado em memória: o mesmo `keyId` repetido pelo Evolution não é refeito por 60 s. */
+export const novaMemoriaDaEntrega = (): Map<string, number> => new Map();
+const VALIDADE_DO_KEYID_MS = 60_000;
+
+export async function processarEntrega(
+  aviso: AvisoDeEntrega,
+  porta: PortaDaEntrega,
+  mem: MemoriaDaLida,
+  vistos: Map<string, number>,
+  agora: number,
+): Promise<ResultadoDaEntrega> {
+  const caixa = INSTANCIA_CAIXA[aviso.instancia];
+  if (!caixa) return 'ignorada';
+  if (aviso.keyId) {
+    for (const [k, quando] of vistos) if (agora - quando > VALIDADE_DO_KEYID_MS) vistos.delete(k);
+    if (vistos.has(`${caixa}:${aviso.keyId}`)) return 'repetida';
+    vistos.set(`${caixa}:${aviso.keyId}`, agora);
+  }
+  const chave = `${caixa}:${aviso.telefone}`;
+  const guardado = mem.alvos.get(chave);
+  let alvo = guardado && guardado.ate > agora ? guardado.alvo : null;
+  if (!alvo) {
+    alvo = await porta.alvo(caixa, aviso.telefone);
+    if (!alvo) return 'sem-conversa';
+    mem.alvos.set(chave, { alvo, ate: agora + VALIDADE_DO_ALVO_MS });
+  }
+  const ids = mensagensParaEntregar(await porta.mensagens(alvo.conversa), aviso.keyId);
+  for (const id of ids) await porta.entregar(alvo.conversa, id);
+  return ids.length ? 'entregue' : 'nada-a-marcar';
+}
+
 // ── a rota ─────────────────────────────────────────────────────────────────────────────────────────
 
 /** A memória é uma só (as chaves já levam a caixa, que é única na instalação); a PORTA é uma por conta do Chatwoot. */
 const memoriaDaLida = novaMemoriaDaLida();
+const keyIdsDaEntrega = novaMemoriaDaEntrega();
 const portasDaLida = new Map<number, { assinatura: string; porta: PortaDaLida }>();
 
 /** Só para os testes. */
@@ -206,6 +327,19 @@ export function lidaEvolutionHandler(req: Request, res: Response): void {
     return;
   }
   res.json({ ok: true });
+  const entrega = avisoDaEntrega(req.body);
+  if (entrega && caixa) {
+    const base = contextoDoAmbiente(process.env);
+    const ctx = base ? contextoDaCaixa(base, caixa, process.env) : null;
+    if (!ctx?.conta) {
+      logger.warn({ instancia: entrega.instancia, caixa }, 'evolution-entrega: a caixa não tem conta do Chatwoot válida — ignorado, sem chamar o Chatwoot');
+      return;
+    }
+    processarEntrega(entrega, portaDaEntregaDoChatwoot(ctx), memoriaDaLida, keyIdsDaEntrega, Date.now())
+      .then((r) => logger.info({ instancia: entrega.instancia, caixa, final: entrega.telefone.slice(-4), r }, 'evolution-entrega'))
+      .catch((err) => logger.warn({ err: String(err), instancia: entrega.instancia, final: entrega.telefone.slice(-4) }, 'evolution-entrega: não consegui marcar como entregue'));
+    return;
+  }
   if (!aviso || !caixa) return; // instância que nenhuma unidade tem: ignorada, como sempre
   const porta = portaDaLidaDaCaixa(caixa);
   if (!porta) {

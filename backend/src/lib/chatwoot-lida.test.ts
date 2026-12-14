@@ -5,7 +5,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  avisoDaEntrega,
   avisoDaLeitura,
+  mensagensParaEntregar,
+  novaMemoriaDaEntrega,
+  processarEntrega,
   chaveDaLida,
   chaveDaLidaConfere,
   INTERVALO_MESMO_TELEFONE_MS,
@@ -13,6 +17,8 @@ import {
   novaMemoriaDaLida,
   processarLeitura,
   type Alvo,
+  type MensagemDaConversa,
+  type PortaDaEntrega,
   type PortaDaLida,
 } from './chatwoot-lida.js';
 
@@ -107,4 +113,76 @@ test('processar: alvo guardado falhou (conversa trocou) → acha de novo e marca
   assert.equal(await processarLeitura(AVISO, porta, mem, 0), 'marcada');
   assert.deepEqual(chamadas.marcar.map((m) => m.alvo.conversa), [20]);
   assert.equal(mem.alvos.get('2:559499745062')!.alvo.conversa, 20);
+});
+
+// ── entregue (✓✓ cinza) ────────────────────────────────────────────────────────────────────────────
+
+const entregaCorpo = (o: Record<string, unknown> = {}) => lido({ status: 'DELIVERY_ACK', keyId: '3EB0AAAA1111', ...o });
+
+test('entrega: só DELIVERY_ACK de mensagem NOSSA, com telefone; leva o keyId', () => {
+  assert.deepEqual(avisoDaEntrega(entregaCorpo()), { instancia: 'parauapebas-unidade', telefone: '559499745062', keyId: '3EB0AAAA1111' });
+  assert.equal(avisoDaEntrega(lido()), null, 'READ não é entrega');
+  assert.equal(avisoDaEntrega(entregaCorpo({ fromMe: false })), null);
+  assert.equal(avisoDaEntrega(entregaCorpo({ remoteJid: '1203630@g.us' })), null);
+  assert.equal(avisoDaEntrega({ ...entregaCorpo(), event: 'messages.upsert' }), null);
+  assert.equal(avisoDaEntrega(null), null);
+  assert.equal(avisoDaEntrega(entregaCorpo({ keyId: undefined }))?.keyId, null);
+  assert.equal(avisoDaEntrega(entregaCorpo({ keyId: 'a b;c' }))?.keyId, null, 'id esquisito não vira chave');
+  assert.equal(avisoDaEntrega({ event: 'MESSAGES_UPDATE', instance: 'x', data: [{ key: { id: 'ABCDEF123', remoteJid: '5594988887777@s.whatsapp.net', fromMe: true }, status: 'DELIVERY_ACK' }] })?.keyId, 'ABCDEF123');
+});
+
+const msg = (id: number, o: Partial<MensagemDaConversa> = {}): MensagemDaConversa => ({ id, tipo: 1, privada: false, status: 'sent', sourceId: null, ...o });
+
+test('quais marcar: só nossa, pública, ainda "sent"; casa o WAID do aviso ou quem não tem source_id; nunca lida/entregue/falha', () => {
+  const msgs = [
+    msg(1, { status: 'read' }),
+    msg(2, { status: 'delivered', sourceId: 'WAID:3EB0AAAA1111' }),
+    msg(3, { status: 'failed' }),
+    msg(4, { sourceId: 'WAID:3EB0AAAA1111' }),
+    msg(5, { sourceId: 'WAID:OUTRO0000' }),
+    msg(6),
+    msg(7, { tipo: 0 }),
+    msg(8, { privada: true }),
+  ];
+  assert.deepEqual(mensagensParaEntregar(msgs, '3EB0AAAA1111'), [4, 6]);
+  assert.deepEqual(mensagensParaEntregar(msgs, null), [6]);
+});
+
+function portaDeEntrega(msgs: MensagemDaConversa[]) {
+  const entregues: number[] = [];
+  const base = portaFalsa();
+  const porta: PortaDaEntrega = {
+    ...base.porta,
+    async mensagens() {
+      return msgs;
+    },
+    async entregar(_c, m) {
+      entregues.push(m);
+    },
+  };
+  return { porta, entregues, chamadas: base.chamadas };
+}
+
+test('processar entrega: marca as "sent" casadas; lida nunca é rebaixada; o mesmo keyId repetido não refaz', async () => {
+  const { porta, entregues, chamadas } = portaDeEntrega([msg(10, { status: 'read' }), msg(11, { sourceId: 'WAID:3EB0AAAA1111' }), msg(12)]);
+  const mem = novaMemoriaDaLida();
+  const vistos = novaMemoriaDaEntrega();
+  const aviso = { instancia: 'parauapebas-unidade', telefone: '559499745062', keyId: '3EB0AAAA1111' };
+  assert.equal(await processarEntrega(aviso, porta, mem, vistos, 1_000), 'entregue');
+  assert.deepEqual(entregues, [11, 12]);
+  assert.equal(await processarEntrega(aviso, porta, mem, vistos, 2_000), 'repetida');
+  assert.equal(entregues.length, 2);
+  assert.equal(chamadas.marcar.length, 0, 'entrega NÃO marca a conversa como vista');
+});
+
+test('processar entrega: sem nada em "sent" não chama o Chatwoot; instância fora do mapa e contato sem conversa são ignorados', async () => {
+  const a = portaDeEntrega([msg(1, { status: 'read' }), msg(2, { status: 'delivered' })]);
+  const aviso = { instancia: 'parauapebas-unidade', telefone: '559499745062', keyId: null };
+  assert.equal(await processarEntrega(aviso, a.porta, novaMemoriaDaLida(), novaMemoriaDaEntrega(), 0), 'nada-a-marcar');
+  assert.deepEqual(a.entregues, []);
+  assert.equal(await processarEntrega({ ...aviso, instancia: 'analista-dt' }, a.porta, novaMemoriaDaLida(), novaMemoriaDaEntrega(), 0), 'ignorada');
+  const b = portaDeEntrega([msg(1)]);
+  b.porta.alvo = async () => null;
+  assert.equal(await processarEntrega(aviso, b.porta, novaMemoriaDaLida(), novaMemoriaDaEntrega(), 0), 'sem-conversa');
+  assert.deepEqual(b.entregues, []);
 });
