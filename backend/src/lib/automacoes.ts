@@ -2186,6 +2186,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/caixa-vigia-envio.ts',
   },
   {
+    id: 'chatwoot-regua-detecta-caixa-parada',
+    chave: 'CHATWOOT_REGUA_DETECTA_CAIXA_PARADA_SLUGS',
+    nome: 'Régua descobre sozinha o WhatsApp oficial que parou de entregar',
+    resumo: 'A régua para de mandar lembrete por um WhatsApp oficial que o WhatsApp não aceita mais.',
+    oQueFaz:
+      'Na caixa de WhatsApp oficial, a régua olha as últimas saídas: 5 ou mais seguidas sem o id do WhatsApp, a mais antiga com 6 h ou mais e nada entregue depois, e dá a caixa por parada. Parada, a régua não manda nem registra «mandei» por ela; o lembrete de consulta de quem não tem outra conversa ativa deixa uma nota privada dizendo por qual número chamar. Fica parada até uma saída com id ou uma mensagem de paciente aparecer.',
+    pegadinha:
+      'NASCE LIGADA (vazio = ligada em toda unidade; desligar é pela tela, sem reverter código). Desligada, só vale a lista fixa CRM_CAIXAS_SEM_ENVIO do servidor. Só lê o CRM; a única escrita é o registro do episódio em chatwoot_regua_disparo (conversa 0) e a nota privada.',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'todas',
+    arquivo: 'src/lib/chatwoot-regua-caixa-parada.ts',
+  },
+  {
     id: 'chatwoot-aviso-mencao',
     chave: 'CHATWOOT_AVISO_MENCAO_SLUGS',
     nome: 'Menção esquecida: «você foi marcada há 1 h e não respondeu»',

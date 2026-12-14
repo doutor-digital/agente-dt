@@ -41,7 +41,7 @@ import { mudarEtiquetas } from './chatwoot-porta.js';
 import { ETIQUETA_SOFIA_ATENDENDO } from './chatwoot-sofia-atendendo.js';
 import { chamar, contaChatwootDoAmbiente, contextoDaCaixa, criarContextoChatwoot, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { paginasDaCaixa } from './chatwoot-caixa-lista.js';
-import { caixaSemEntrega, memoriaNoBanco } from './chatwoot-regua-caixa-parada.js';
+import { caixaSemEntrega, memoriaNoBanco, portasDaNota, type PortasDaNota } from './chatwoot-regua-caixa-parada.js';
 import {
   atualizarVistos,
   CAIXAS_CLOUD,
@@ -236,7 +236,7 @@ export interface DepsDoCiclo {
    * Esta caixa NÃO entrega (`chatwoot-regua-caixa-parada.ts`): no ligado, nada que fale com o paciente sai nem é registrado como «mandado» POR ELA. O lembrete de consulta deixa uma
    * nota privada, uma vez (regra `<regra>!parada`), dizendo que NÃO saiu e por onde chamar (`chamarPor`: o texto do outro WhatsApp da unidade). Sem isto, a caixa é a de sempre.
    */
-  caixaParada?: { motivo: 'configurada' | 'sem-id'; chamarPor: string };
+  caixaParada?: { motivo: 'configurada' | 'sem-id'; nota: PortasDaNota };
 }
 
 /**
@@ -985,8 +985,18 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
           resumo.semEntrega++;
           if (categoriaDaRegra(d.regra, d.texto) === 'lembrete') {
             const regraNota = `${d.regra}!parada`;
-            const nota = `🛑 Régua «${d.regra}» — NÃO enviei: a caixa ${caixa} não está entregando mensagens (${deps.caixaParada.motivo === 'configurada' ? 'desativada pelo servidor' : 'o WhatsApp não aceita as mensagens dela'}). Este lembrete NÃO chegou ao paciente: ${deps.caixaParada.chamarPor}`;
-            if (!feitosDaConversa.has(`${regraNota}|${d.chave}`) && (await armazem.registrar({ caixa, conversationId: c.id, regra: regraNota, chave: d.chave, modo: 'ligado', texto: nota }))) {
+            // a nota só vale (e só é verdade) se a pessoa NÃO tem conversa ativa em outra caixa da unidade: lá ela recebe o mesmo lembrete. Não deu para conferir = sem nota.
+            let semOutraCaixa = false;
+            if (!feitosDaConversa.has(`${regraNota}|${d.chave}`)) {
+              try {
+                semOutraCaixa = !(await deps.caixaParada.nota.outraCaixaAtiva(c, agora.getTime()));
+              } catch (err) {
+                logger.warn({ err: String(err).slice(0, 200), caixa, conversa: c.id }, `${ID_REGUA}: não consegui conferir as outras caixas do paciente — sem nota de «caixa parada» agora`);
+              }
+            }
+            const numero = semOutraCaixa ? await deps.caixaParada.nota.nomeDoNumero() : null;
+            const nota = `🛑 Lembrete «${d.regra}» NÃO saiu: este número (WhatsApp oficial antigo) não entrega mensagens. O paciente não recebeu e não tem outra conversa ativa. ${numero ? `Chame pelo «${numero}».` : 'Chame pelo outro WhatsApp da unidade.'}`;
+            if (semOutraCaixa && (await armazem.registrar({ caixa, conversationId: c.id, regra: regraNota, chave: d.chave, modo: 'ligado', texto: nota }))) {
               try {
                 await deps.chat.mensagem(c.id, nota, true);
               } catch (err) {
@@ -1307,10 +1317,9 @@ async function varrer(ctx: ContextoChatwoot): Promise<void> {
         const ctxDaCaixa = contextoDaCaixa(ctx, Number(caixaTxt));
         const pediuSair = ctxDaCaixa ? (cv: ConversaRegua) => ultimoPedidoDeSaidaDoContato(ctxDaCaixa, cv.id, cv.contatoId ?? null, 3) : undefined;
         // a caixa NÃO entrega (CRM_CAIXAS_SEM_ENVIO, ou o detector «N saídas seguidas sem id do WhatsApp»)? Só no ligado: no papel a régua só deixa nota.
-        const semEntrega = modo === 'ligado' && ctxDaCaixa ? await caixaSemEntrega(ctxDaCaixa, Number(caixaTxt), CAIXAS_CLOUD.has(Number(caixaTxt)), { memoria: memoriaNoBanco() }) : null;
-        const entregaDaUnidade = configDaUnidade(slug)?.caixas.find((x) => x.tipo === 'evolution' && x.id !== Number(caixaTxt));
+        const semEntrega = modo === 'ligado' && ctxDaCaixa ? await caixaSemEntrega(ctxDaCaixa, Number(caixaTxt), CAIXAS_CLOUD.has(Number(caixaTxt)), { memoria: memoriaNoBanco(), detector: estadoDaAutomacao(slug, 'chatwoot-regua-detecta-caixa-parada', process.env.CHATWOOT_REGUA_DETECTA_CAIXA_PARADA_SLUGS) !== 'desligado' }) : null;
         const caixaParada: DepsDoCiclo['caixaParada'] = semEntrega?.parada
-          ? { motivo: semEntrega.motivo ?? 'sem-id', chamarPor: entregaDaUnidade ? `chame pelo WhatsApp da unidade (caixa ${entregaDaUnidade.id}).` : 'chame pelo outro WhatsApp da unidade.' }
+          ? { motivo: semEntrega.motivo ?? 'sem-id', nota: portasDaNota(ctx, slug, Number(caixaTxt)) }
           : undefined;
         if (semEntrega?.parada) {
           logger.warn({ slug, caixa: Number(caixaTxt), motivo: semEntrega.motivo, saidasSemId: semEntrega.n, desde: semEntrega.desde ? new Date(semEntrega.desde).toISOString() : null }, `${ID_REGUA}: a caixa ${caixaTxt} NÃO entrega mensagem — a régua não fala por ela`);

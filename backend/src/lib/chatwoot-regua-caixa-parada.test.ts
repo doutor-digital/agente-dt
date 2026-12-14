@@ -9,9 +9,9 @@ import { automacaoPorId, verificarCatalogo } from './automacoes.js';
 import { cicloDaCaixa, type Armazem, type Chat, type DepsDoCiclo } from './chatwoot-regua-worker.js';
 import { type DadosDaUnidade } from './chatwoot-regua.js';
 import { saidaDeMensagem, avaliarEnvio, type SaidaLida } from './caixa-vigia-envio.js';
-import { _esquecerVeredictos, caixaSemEntrega, semIdDoWhatsApp, type MemoriaDoEpisodio } from './chatwoot-regua-caixa-parada.js';
+import { _esquecerVeredictos, caixaSemEntrega, semIdDoWhatsApp, type MemoriaDoEpisodio, type PortasDaNota, portasDaNota } from './chatwoot-regua-caixa-parada.js';
 import { caixasSemEnvio } from './chatwoot-modo-whatsapp.js';
-import type { ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
+import { criarContextoChatwoot, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 
 const HORA = 3_600_000;
 const U: DadosDaUnidade = { nome: 'Doutor Hérnia Parauapebas', pixKey: 'pix@parau.com', valorAntecipado: 250 };
@@ -225,7 +225,16 @@ test('o episódio fecha também com uma saída COM id depois do começo dele', a
   assert.equal(aberto, null);
 });
 
-const PARADA_CFG = { motivo: 'sem-id' as const, chamarPor: 'chame pelo WhatsApp da unidade (caixa 2).' };
+const notaCom = (o: { outra?: boolean; falha?: boolean; nome?: string | null } = {}): PortasDaNota => ({
+  async outraCaixaAtiva() {
+    if (o.falha) throw new Error('CRM fora do ar');
+    return o.outra ?? false;
+  },
+  async nomeDoNumero() {
+    return o.nome === undefined ? 'WhatsApp da unidade · Não oficial · 5883' : o.nome;
+  },
+});
+const PARADA_CFG = { motivo: 'sem-id' as const, nota: notaCom() };
 
 test('REGRESSÃO do defeito: caixa parada — o lembrete NÃO sai ao paciente, NÃO é registrado como mandado e fica UMA nota privada dizendo por onde chamar', async () => {
   const cx = armazemComum();
@@ -234,7 +243,8 @@ test('REGRESSÃO do defeito: caixa parada — o lembrete NÃO sai ao paciente, N
   assert.equal(escritas.filter((e) => !e.privada).length, 0);
   assert.equal(escritas.length, 1);
   assert.equal(escritas[0]!.privada, true);
-  assert.match(escritas[0]!.texto, /NÃO enviei.*caixa 3.*NÃO chegou ao paciente.*caixa 2/s);
+  assert.match(escritas[0]!.texto, /NÃO saiu.*não tem outra conversa ativa.*Chame pelo «WhatsApp da unidade · Não oficial · 5883»/s);
+  assert.doesNotMatch(escritas[0]!.texto, /caixa \d|servidor/); // nada fixo no código: o nome do número vem do cadastro
   assert.deepEqual(cx.linhas.map((l) => l.regra), ['consulta-vespera!parada']); // nenhuma linha «consulta-vespera» (mandado)
   assert.equal(r.semEntrega, 1);
   assert.equal(r.disparos, 0);
@@ -259,6 +269,61 @@ test('caixa parada: a nota que falha desfaz o registro (tenta no ciclo seguinte)
   for (const dias of [3, 5, 6]) await cicloDaCaixa(deps, PARADA, SLUG, 'ligado', U, new Date(new Date('2026-11-16T10:00:00Z').getTime() + dias * 86_400_000));
   assert.deepEqual(c2.escritas, []);
   assert.deepEqual(cx2.linhas.filter((l) => l.modo === 'ligado'), []);
+});
+
+test('caixa parada: a pessoa que tem conversa ATIVA em outra caixa (2 ou 10) NÃO recebe a nota — lá ela recebe o lembrete; nada é registrado nem escrito', async () => {
+  const cx = armazemComum();
+  const { chat, escritas } = chatComum({ [PARADA]: [bruta(1)] });
+  const r = await ciclos(cx, chat(PARADA), { motivo: 'sem-id', nota: notaCom({ outra: true }) });
+  assert.deepEqual(escritas, []);
+  assert.deepEqual(cx.linhas, []);
+  assert.equal(r.semEntrega, 1);
+});
+
+test('caixa parada: se não deu para conferir as outras caixas, NÃO deixa nota (não afirma o que não sabe) e tenta no próximo ciclo; sem o nome do número, o texto é genérico', async () => {
+  const cx = armazemComum();
+  const { chat, escritas } = chatComum({ [PARADA]: [bruta(1)] });
+  await ciclos(cx, chat(PARADA), { motivo: 'sem-id', nota: notaCom({ falha: true }) });
+  assert.deepEqual(escritas, []);
+  assert.deepEqual(cx.linhas, []);
+  const c2 = chatComum({ [PARADA]: [bruta(1)] });
+  await ciclos(armazemComum(), c2.chat(PARADA), { motivo: 'sem-id', nota: notaCom({ nome: null }) });
+  assert.match(c2.escritas[0]!.texto, /Chame pelo outro WhatsApp da unidade\./);
+});
+
+test('portasDaNota de verdade: acha conversa ativa em outra caixa por telefone ou contato (velha não conta) e lê o nome do número no cadastro', async () => {
+  const agoraS = Math.floor(Date.now() / 1000);
+  const conv = (id: number, fone: string, quando: number) => ({ id, created_at: 1, labels: [], custom_attributes: {}, last_activity_at: quando, meta: { sender: { id: id * 10, phone_number: fone } }, last_non_activity_message: null });
+  const fakeFetch = (async (url: string) => {
+    const u = String(url);
+    const corpo = /inboxes$/.test(u.split('?')[0]!) ? { payload: [{ id: 2, name: 'WhatsApp da unidade · Não oficial · 5883' }] } : /inbox_id=2/.test(u) && /page=1/.test(u) ? { data: { payload: [conv(50, '+5594911110000', agoraS - 3600), conv(51, '+5594922220000', agoraS - 90 * 86_400)] } } : { data: { payload: [] } };
+    return new Response(JSON.stringify(corpo), { status: 200 });
+  }) as unknown as typeof fetch;
+  const chaves = ['CHATWOOT_URL', 'CHATWOOT_API_TOKEN', 'CHATWOOT_CONTA_ID'] as const;
+  const antes = chaves.map((k) => process.env[k]);
+  process.env.CHATWOOT_URL = 'https://crm.exemplo';
+  process.env.CHATWOOT_API_TOKEN = 'token-falso';
+  process.env.CHATWOOT_CONTA_ID = '1';
+  try {
+    const p = portasDaNota(criarContextoChatwoot({ url: 'https://crm.exemplo', conta: 1, token: 'token-falso' }, { fetch: fakeFetch }), SLUG, PARADA);
+    const agora = Date.now();
+    assert.equal(await p.outraCaixaAtiva({ contatoId: 1, telefone: '+5594911110000' }, agora), true);
+    assert.equal(await p.outraCaixaAtiva({ contatoId: 2, telefone: '+5594922220000' }, agora), false); // a conversa dele na outra caixa é de 90 dias atrás
+    assert.equal(await p.outraCaixaAtiva({ contatoId: 3, telefone: '+5594933330000' }, agora), false);
+    assert.equal(await p.nomeDoNumero(), 'WhatsApp da unidade · Não oficial · 5883');
+  } finally {
+    chaves.forEach((k, i) => (antes[i] === undefined ? delete process.env[k] : (process.env[k] = antes[i])));
+  }
+});
+
+test('a chave do detector: desligada, a caixa oficial com saídas sem id NÃO é dada como parada; a lista fixa do servidor continua valendo', async () => {
+  _esquecerVeredictos();
+  const prova = [sem(1, 40 * HORA), sem(2, 30 * HORA), sem(3, 20 * HORA), sem(4, 10 * HORA), sem(5, 7 * HORA)];
+  assert.equal((await caixaSemEntrega(ctxFalso, 3, true, { env: {}, agora: AGORA, saidas: async () => prova, detector: false })).parada, false);
+  assert.equal((await caixaSemEntrega(ctxFalso, 3, true, { env: { CRM_CAIXAS_SEM_ENVIO: '3' } as NodeJS.ProcessEnv, agora: AGORA, saidas: async () => prova, detector: false })).motivo, 'configurada');
+  assert.equal((await caixaSemEntrega(ctxFalso, 3, true, { env: {}, agora: AGORA, saidas: async () => prova })).parada, true);
+  assert.equal(automacaoPorId('chatwoot-regua-detecta-caixa-parada')?.quandoVazio, 'todas');
+  assert.deepEqual(verificarCatalogo(), []);
 });
 
 test('caixa que ENTREGA não muda nada: sem caixaParada o lembrete sai pela própria caixa, como sempre', async () => {
