@@ -107,6 +107,7 @@ import { startCrmDemoraWorker, stopCrmDemoraWorker } from './lib/crm-demora-work
 import { paginaTarefasHandler } from './controllers/tarefas.controller.js';
 import { paginaMetricasHandler } from './controllers/metricas-v1.controller.js';
 import { paginaNumerosHandler } from './controllers/numeros.controller.js';
+import { paginaResgateHandler } from './controllers/resgate-crm.controller.js';
 import { paginaRelatoriosHandler } from './controllers/relatorios.controller.js';
 import { startChatwootAgendaWorker } from './lib/chatwoot-agenda.js';
 import { retomarVigiasDoRegistro } from './lib/chatwoot-ia.js';
@@ -255,6 +256,7 @@ async function main(): Promise<void> {
   app.get('/funil/relatorios', paginaRelatoriosHandler);
   // «Números» (11/12): os números de WhatsApp da conta (oficial × não oficial, conectado, última mensagem). SÓ gestão; a página é só a moldura (a API confere o papel).
   app.get('/funil/numeros', paginaNumerosHandler);
+  app.get('/funil/resgate', paginaResgateHandler);
   // Assistente da atendente: a página do painel (iframe do botão que entra pelo menu.js).
   app.get('/assistente', paginaAssistenteHandler);
 
