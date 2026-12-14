@@ -76,6 +76,7 @@ const PAUSAR_JS = String.raw`(function(){
     switch (c && c.motivo) {
       case 'so-equipe': return 'Neste número a Sofia não responde: a equipe atende.';
       case 'em-tratamento': return 'A Sofia não responde este paciente: ele já está em tratamento — a equipe atende.';
+      case 'ja-compareceu': return 'A Sofia não responde este paciente: ele já passou pela avaliação na clínica — a equipe atende.';
       case 'esperando-humano': return 'A Sofia não responde este paciente: a conversa foi passada para a equipe — a equipe atende.';
       case 'pausa-da-clinica': return 'A Sofia está pausada na clínica toda' + (c.ate ? (new Date(c.ate).getTime() - Date.now() > 400 * 86400000 ? ' por tempo indeterminado' : ' até ' + quando(c.ate)) : '') + ' — a equipe atende.'; // pausa até 2099 (a clínica suspendeu) não vira «31/12»
       case 'kommo': return 'A Sofia não responde este paciente: ele está sendo atendido pelo Kommo — a equipe precisa responder.';

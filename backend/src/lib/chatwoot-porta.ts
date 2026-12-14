@@ -5,6 +5,7 @@
  */
 import { chamar, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { GERENTE_DA_CAIXA } from './chatwoot-unidades.js';
+import { fichaEmTratamento } from './chatwoot-paciente-em-tratamento.js';
 import { atributosParaGravar, etapasDoContexto, papeisDaLista, papeisDoTratamentoDaLista, papeisDosAtributos, type MapaDeEtapas } from './chatwoot-etapas.js';
 
 export interface ConversaLida {
@@ -22,6 +23,8 @@ export interface ConversaLida {
   interno: boolean;
   /** o contato do Chatwoot (id) dono da conversa: o contexto do paciente parte dele. Ausente = o Chatwoot não disse. */
   contatoId?: number;
+  /** a FICHA do contato diz que ele está no funil de tratamento (`kommo_funil`=TRATAMENTO, sem alta): a Sofia não atende (chatwoot-paciente-em-tratamento.ts) */
+  fichaEmTratamento?: boolean;
 }
 
 // ── etiquetas: UMA gravação por vez por conversa ───────────────────────────────────────────────────────────────────
@@ -105,6 +108,7 @@ export function conversaLidaDoChatwoot(raw: any, mapa?: MapaDeEtapas | null): Co
     grupo,
     interno: etiquetas.some((e) => e.trim().toLowerCase() === 'interno') || ehSim(sender.custom_attributes?.interno),
     ...(Number.isInteger(Number(sender.id)) && Number(sender.id) > 0 ? { contatoId: Number(sender.id) } : {}),
+    ...(fichaEmTratamento(sender.custom_attributes) ? { fichaEmTratamento: true } : {}),
   };
 }
 

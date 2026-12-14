@@ -540,7 +540,7 @@ export async function assistentePausaAcaoHandler(req: Request, res: Response): P
     res.status(409).json({ error: 'a Sofia não está ligada nesta clínica: não há o que pausar', sofia: false });
     return;
   }
-  let feito: 'pausou' | 'ja-pausada' | 'reativou' | 'nao-estava-pausada';
+  let feito: 'pausou' | 'ja-pausada' | 'reativou' | 'nao-estava-pausada' | 'segue-pausada'; // «segue-pausada» só na conversa resolvida (sem quem): aqui nunca
   try {
     feito =
       acao === 'pausar'

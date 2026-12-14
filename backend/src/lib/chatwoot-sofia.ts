@@ -22,6 +22,7 @@
 import { categoriaDoMotivo, type CodigoDoMotivo, type OrigemDaPassagem } from './motivo-da-passagem.js';
 import { notaComMencao } from './crm-tarefas/regras.js';
 import { ETIQUETA_PAUSA } from './chatwoot-pausa.js';
+import { motivoDePaciente } from './chatwoot-paciente-em-tratamento.js';
 import { MOTIVOS_MORTOS } from './motivos-mortos.js';
 import { classificarFala, falasDoUltimoTurno } from './sofia-fecha-quente-morno.js';
 import { z } from 'zod';
@@ -117,8 +118,8 @@ export function motivoDeNaoResponder(c: ConversaLida, o: { semAPassagem?: boolea
   if (!o.semAPassagem && (texto(c.attrs.etapa) === 'Esperando humano' || c.etiquetas.includes(ETIQUETA_HUMANO))) return 'esperando-humano';
   // pausa da IA nesta conversa (uma pessoa assumiu, ou respondeu pelo celular): fica calada até reativar ou resolver
   if (c.etiquetas.includes(ETIQUETA_PAUSA)) return 'ia-pausada';
-  if (texto(c.attrs.funil) === 'Tratamento' || texto(c.attrs.etapa_tratamento)) return 'em-tratamento';
-  return null;
+  // quem JÁ É paciente (funil de tratamento, «Fechou»/«Compareceu», ou a FICHA do contato em tratamento): é da equipe — incidente da conversa 2842
+  return motivoDePaciente(c.attrs, !!c.fichaEmTratamento);
 }
 
 /**

@@ -35,6 +35,7 @@ export type MotivoDaSofiaCalada =
   | 'interno'
   | 'esperando-humano'
   | 'em-tratamento'
+  | 'ja-compareceu'
   | 'sem-telefone'
   // da ÚLTIMA DECISÃO gravada (só o Kommo e a franquia sabem; a faixa nunca os consulta): ver `decisaoQueVale`
   | 'kommo'
@@ -56,6 +57,7 @@ const DO_MOTIVO_DA_CONVERSA: Readonly<Record<string, MotivoDaSofiaCalada>> = {
   interno: 'interno',
   'esperando-humano': 'esperando-humano',
   'em-tratamento': 'em-tratamento',
+  'ja-compareceu': 'ja-compareceu',
 };
 
 /**
@@ -91,7 +93,7 @@ const DO_DESFECHO: Readonly<Partial<Record<Desfecho, MotivoDaSofiaCalada>>> = {
 };
 // `calada` também grava aqui os motivos que a faixa JÁ calcula ao vivo (grupo, interno, Esperando humano, pausa da conversa, em tratamento): esses não contam como decisão velha;
 // sobra o `calada` da franquia («paciente da franquia ... com tratamento ativo»), que só a franquia sabe
-const CODIGOS_DA_CONVERSA: ReadonlySet<string> = new Set(['grupo', 'interno', 'esperando-humano', 'ia-pausada', 'em-tratamento']);
+const CODIGOS_DA_CONVERSA: ReadonlySet<string> = new Set(['grupo', 'interno', 'esperando-humano', 'ia-pausada', 'em-tratamento', 'ja-compareceu']);
 
 /**
  * Desfechos que só existem DEPOIS de a rodada ter consultado o Kommo (e a franquia) e passado: o cartão não estava ativo e não havia tratamento. Uma decisão destas, mais nova

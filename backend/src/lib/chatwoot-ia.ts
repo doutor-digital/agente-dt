@@ -1060,10 +1060,35 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
   // a conversa como está agora: já passada à equipe, em tratamento, grupo → calada; sem telefone não dá para conferir o Kommo nem a agenda
   const lida = await p.conversa(m.conversa);
   if (!lida) return 'falhou';
+  // quem JÁ É paciente e escreveu (inclusive pelo anúncio): a Sofia não responde e a conversa vai DIRETO para a equipe — etiqueta e nota com menção; com o robô,
+  // sai de «Pendentes». Incidente da conversa 2842 (13/12/2026): paciente em tratamento clicou num anúncio no domingo e a Sofia o atendeu como lead novo.
+  // Uma vez: depois da passagem a conversa fica com `esperando-humano` e a próxima mensagem cala por esse motivo. Seco: só uma nota. Falhar aqui não faz a Sofia responder.
+  const paraAEquipe = async (motivo: string): Promise<void> => {
+    if (modo === 'seco') {
+      const aviso = `${m.conversa}|paciente`;
+      if (!mem.avisosDoKommo.has(aviso)) {
+        mem.avisosDoKommo.add(aviso);
+        await p.nota(m.conversa, `🧪 [SECO] Sofia passaria esta conversa para a equipe e não responderia: ${motivo}`).catch(() => undefined);
+      }
+      return;
+    }
+    try {
+      await p.passarParaEquipe(m.conversa, lida, motivo, falas, unit);
+      await evento('equipe', { detalhe: 'ja-e-paciente' }).catch(() => undefined);
+    } catch (err) {
+      logger.error({ err: String(err), conversa: m.conversa }, `${ID_IA}: paciente da clínica calado, mas não consegui passar para a equipe`);
+    }
+  };
   const calar = motivoDeNaoResponder(lida);
   if (calar) {
     logger.info({ conversa: m.conversa, motivo: calar }, `${ID_IA}: a Sofia fica calada`);
     info.motivo = calar;
+    // só os casos NOVOS (ficha do contato, «Fechou», «Compareceu»): a conversa no funil de tratamento já é da equipe e segue como sempre (calada, sem passagem),
+    // senão cada mensagem de paciente em tratamento iria para «Esperando humano» e encheria a fila comercial
+    const doFunil = String(lida.attrs.funil ?? '').trim() === 'Tratamento' || !!String(lida.attrs.etapa_tratamento ?? '').trim();
+    if ((calar === 'em-tratamento' || calar === 'ja-compareceu') && !doFunil) {
+      await paraAEquipe(calar === 'em-tratamento' ? 'paciente em tratamento na clínica — a Sofia não atende quem já é paciente' : 'paciente que já passou pela avaliação — a Sofia não atende quem já é paciente');
+    }
     return 'calada';
   }
   if (!lida.telefone) {
@@ -1125,6 +1150,10 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
       if (!mem.avisosDoKommo.has(aviso)) {
         mem.avisosDoKommo.add(aviso);
         await p.nota(m.conversa, `${modo === 'seco' ? '🧪 [SECO] ' : '⏸ '}Sofia NÃO responde aqui: ${tratamento}. Quem atende é a equipe; nada foi enviado.`);
+        // e a conversa vai para a equipe (a nota sozinha deixava a conversa em «Pendentes» do robô, sem ninguém avisado). No seco a nota acima já basta.
+        // só quando a franquia DISSE que é paciente (`motivoDoPaciente`, kommo-cortado.ts): franquia que falhou («não consegui conferir») só cala esta mensagem,
+        // como antes — passar à equipe aí tiraria a Sofia da conversa de vez por uma falha passageira (revisão do sênior, #773)
+        if (modo !== 'seco' && tratamento.startsWith('paciente da franquia')) await paraAEquipe(tratamento);
       }
       return 'calada';
     }
