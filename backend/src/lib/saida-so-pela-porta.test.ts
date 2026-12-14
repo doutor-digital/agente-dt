@@ -66,6 +66,7 @@ const ENTREGA_DO_TEXTO_VERIFICADO: Record<string, string> = { 'controllers/widge
 const TEXTO_FIXO = [
   'lib/chatwoot-convite-whatsapp.ts', // convite fixo
   'lib/crm-demora-worker.ts', // mensagem de espera fixa por regra
+  'lib/figura-lead-mudo.ts', // só dispara o robô do Kommo que manda a figura fixa da clínica (sem texto de modelo)
   'lib/cartao-de-chegada.ts',
   'lib/confirmacao-d1.ts',
   'lib/convite-whatsapp.ts',
