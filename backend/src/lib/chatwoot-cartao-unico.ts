@@ -97,13 +97,16 @@ export interface Plano {
 /** Ordem de prioridade: mais recente primeiro (empate: id maior). */
 const maisRecentePrimeiro = (a: Membro, b: Membro): number => b.atividade - a.atividade || b.id - a.id;
 
-const semAcento = (s: string): string => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
-/** As etapas em que toda conversa NASCE (o valor de partida, não uma decisão de alguém). */
-export const ETAPAS_DE_PARTIDA: readonly string[] = ['novo lead'];
-function semEtapaDePartida(campos: Campos): Campos {
-  const { etapa, ...resto } = campos;
-  return typeof etapa === 'string' && ETAPAS_DE_PARTIDA.includes(semAcento(etapa)) ? resto : campos;
-}
+/**
+ * Os campos que ANDAM EM BLOCO: vêm da MESMA conversa, nunca misturados (data de uma consulta com a hora de outra, «Atendido» de uma com a data de outra). O bloco inteiro vai da conversa que ganha;
+ * campo que ela não tem fica sem. Campo fora destes blocos anda sozinho.
+ */
+export const BLOCOS_DO_CARTAO: ReadonlyArray<readonly string[]> = [
+  ['data_consulta', 'hora_consulta', 'situacao_consulta', 'categoria_consulta', 'outros_horarios_do_dia'],
+  ['proxima_sessao', 'hora_sessao'],
+  ['etapa', 'motivo_nao_agendamento', 'motivo_espera', 'motivo_nao_fechamento', 'retomar_em'],
+];
+const BLOCO_DO_CAMPO: ReadonlyMap<string, readonly string[]> = new Map(BLOCOS_DO_CARTAO.flatMap((b) => b.map((f) => [f, b] as const)));
 
 /** A decisão para UMA pessoa. Pura. Grupo com menos de 2 conversas: nada a fazer. */
 export function planoDaPessoa(todos: readonly Membro[]): Plano | null {
@@ -114,31 +117,33 @@ export function planoDaPessoa(todos: readonly Membro[]): Plano | null {
   if (membros.length < 2) return null;
   const ordem = [...membros].sort(maisRecentePrimeiro);
   const dona = ordem[0]!;
-  // grupo que JÁ foi junto (alguma conversa carimbada): a conversa sem carimbo é NOVA, nasceu depois, e o valor de partida dela (a etapa padrão) não derruba o cartão adiantado
-  // da pessoa: ela só preenche o que falta. Grupo que nunca foi junto (nenhuma carimbada): a mais recente ganha, como em qualquer primeira junção.
+  // grupo que JÁ foi junto (alguma conversa carimbada): a conversa SEM carimbo é nova ou REABERTA (uma resolvida velha que voltou) e só PREENCHE o que falta — nunca apaga o cartão vivo da pessoa
+  // (o «Agendado 16/12» da outra conversa não pode virar o «Perdido 03/11» da reaberta). Ela só passa a ganhar o que mudar DEPOIS de receber o carimbo. Grupo que nunca foi junto (nenhuma
+  // carimbada): a mais recente ganha, como em qualquer primeira junção. Todo desencontro entre uma sem carimbo e o resultado é CONFLITO e vai no log.
   const grupoJaJunto = ordem.some((m) => typeof m.attrs[ATRIBUTO_CARIMBO] === 'string');
   const info = ordem.map((m) => {
     const campos = camposDoCartao(m.attrs);
     const ref = typeof m.attrs[ATRIBUTO_CARIMBO] === 'string' ? (m.attrs[ATRIBUTO_CARIMBO] as string) : null;
-    // conversa NOVA (sem carimbo) num grupo que já foi junto: só conta como «mudou» o que ela tem além da etapa de partida («Novo lead»). Um «Agendado» ou uma data de consulta dela JUNTAM ao
-    // cartão (e, sendo a mais recente, ganham o conflito); a etapa de partida nunca derruba um cartão adiantado.
-    const efetivos = ref === null && grupoJaJunto ? semEtapaDePartida(campos) : campos;
-    const mudou = ref !== null ? carimbo(campos) !== ref : Object.keys(efetivos).length > 0;
+    const mudou = ref !== null ? carimbo(campos) !== ref : !grupoJaJunto && Object.keys(campos).length > 0;
     return { m, campos, ref, mudou };
   });
   const mudadas = info.filter((i) => i.mudou);
   const origens: Record<string, number> = {};
+  // a união por BLOCO: a primeira conversa (na ordem de prioridade) que tem QUALQUER campo do bloco leva o bloco inteiro, e as outras não mexem nele
   const uniao = (prioridade: typeof info): Campos => {
     const o: Campos = {};
-    for (const i of prioridade) for (const [k, v] of Object.entries(i.campos)) if (!(k in o)) { o[k] = v; origens[k] = i.m.id; }
+    const feitos = new Set<string>();
+    for (const i of prioridade) {
+      for (const k of CAMPOS_DO_CARTAO) {
+        if (!(k in i.campos)) continue;
+        const bloco = BLOCO_DO_CAMPO.get(k) ?? [k];
+        if (feitos.has(bloco[0]!)) continue;
+        feitos.add(bloco[0]!);
+        for (const f of bloco) if (f in i.campos) { o[f] = i.campos[f]; origens[f] = i.m.id; }
+      }
+    }
     return o;
   };
-  const conflitos = new Set<string>();
-  for (let x = 0; x < mudadas.length; x++) {
-    for (let y = x + 1; y < mudadas.length; y++) {
-      for (const k of Object.keys(mudadas[x]!.campos)) if (k in mudadas[y]!.campos && JSON.stringify(mudadas[x]!.campos[k]) !== JSON.stringify(mudadas[y]!.campos[k])) conflitos.add(k);
-    }
-  }
   let cartao: Campos;
   let origem: Origem;
   if (mudadas.length === 1 && mudadas[0]!.ref !== null) {
@@ -150,6 +155,12 @@ export function planoDaPessoa(todos: readonly Membro[]): Plano | null {
     const ordemUniao = [...info.filter((i) => i.mudou), ...info.filter((i) => !i.mudou && i.ref !== null), ...info.filter((i) => !i.mudou && i.ref === null)];
     cartao = uniao(ordemUniao);
     origem = 'uniao';
+  }
+  // CONFLITO = uma conversa que decidiu por si (mudou depois do carimbo, ou está sem carimbo: nova, reaberta, 1ª junção) discorda do cartão que ficou, em campo que as duas têm
+  const conflitos = new Set<string>();
+  for (const i of info) {
+    if (!i.mudou && i.ref !== null) continue;
+    for (const [k, v] of Object.entries(i.campos)) if (k in cartao && JSON.stringify(cartao[k]) !== JSON.stringify(v)) conflitos.add(k);
   }
   const alvo = carimbo(cartao);
   const gravar: Plano['gravar'] = [];
