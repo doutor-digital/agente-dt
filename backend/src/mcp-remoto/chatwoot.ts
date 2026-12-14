@@ -21,6 +21,7 @@ import { ErroDeEntrada } from '../franquia-mcp/travas.js';
 import { ocultarSegredos, temValorOculto } from './chatwoot-segredos.js';
 import { executar } from './ferramenta.js';
 import { limitadorDoChatwoot } from '../lib/chatwoot-limite.js';
+import { marcarEtapaDoSistema } from '../lib/chatwoot-etapa-marca.js';
 
 export interface ContaChatwoot {
   url: string;
@@ -232,6 +233,21 @@ export interface SessaoDoChatwoot {
   uid: string;
 }
 
+/**
+ * Gravação de etapa feita pelo NOSSO código (qualquer `POST conversations/ID/custom_attributes` com `etapa` que não vem da sessão de uma PESSOA nem do funil do CRM): anota para a guarda
+ * de etapa (chatwoot-etapa-guarda.ts) não tratar o eco do aviso como mudança da equipe. Antes da chamada: o aviso do Chatwoot pode chegar antes da resposta. Nunca lança.
+ */
+function anotarEtapaDoSistema(conta: number, metodo: Metodo, caminho: string, o: { corpo?: unknown; sessao?: SessaoDoChatwoot | null; origem?: string }): void {
+  try {
+    if (metodo !== 'POST' || o.sessao || o.origem === 'funil') return;
+    const m = /^conversations\/(\d+)\/custom_attributes$/.exec(caminho);
+    const etapa = (o.corpo as { custom_attributes?: { etapa?: unknown } } | null | undefined)?.custom_attributes?.etapa;
+    if (m && typeof etapa === 'string') marcarEtapaDoSistema(conta, Number(m[1]), etapa);
+  } catch {
+    /* a anotação nunca atrapalha a chamada */
+  }
+}
+
 export async function chamar(
   ctx: ContextoChatwoot,
   metodo: Metodo,
@@ -251,6 +267,7 @@ export async function chamar(
   const caminho = caminhoSeguro(caminhoBruto);
   const qs = o.query && Object.keys(o.query).length ? `?${new URLSearchParams(o.query)}` : '';
   const url = `${conta.url}/api/v1/accounts/${conta.conta}${caminho ? `/${caminho}` : ''}${qs}`;
+  anotarEtapaDoSistema(conta.conta, metodo, caminho, o);
   const r = await limitadorDoChatwoot.executar(conta.url, o.origem ?? (o.sessao ? 'sessao' : 'conector'), o.baixa === true, () =>
     ctx.fetch(url, {
       method: metodo,

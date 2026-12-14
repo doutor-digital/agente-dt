@@ -1967,6 +1967,21 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/chatwoot-ja-respondido.ts',
   },
   {
+    id: 'chatwoot-trava-etapa',
+    chave: 'CHATWOOT_TRAVA_ETAPA_SLUGS',
+    nome: 'Trava de etapa no servidor (a equipe só muda a etapa com os dados)',
+    resumo: 'Se a equipe muda a etapa do paciente sem preencher o que ela pede, a etapa volta e a conversa ganha uma nota.',
+    oQueFaz:
+      'O menu «Etapa» do CRM já não deixa mudar sem os campos da etapa. Esta chave cobre os OUTROS caminhos (a lista de atributos da conversa no Chatwoot, o quadro do funil, o conector): quando a EQUIPE muda a etapa e a etapa nova pede um dado que não está gravado, o servidor devolve a etapa de antes em poucos segundos e deixa uma NOTA PRIVADA «Etapa mantida em X. Para mudar para Y, preencha: …». O que cada etapa pede: Agendado (data, hora, categoria, quem agendou), Confirmado (data, hora), Pós-consulta (motivo de não fechar, voltar a falar em), Fechou (valor, programa), Frio (motivo), Resgate (voltar a falar em), Esperando humano (qualificação), Perdido (motivo e 3 ligações; os motivos Não perturbar, Currículo, Fornecedor/propaganda, Clicou por engano, Informação para terceiro, Caso enviado para a franquia e Cancelamento de tratamento passam só com o motivo). A lista mora em um arquivo só (chatwoot-etapa-exige.ts), o mesmo do cartão da tela. «Só no papel» decide tudo e só escreve no log «voltaria…», sem mexer na conversa.',
+    pegadinha:
+      'NASCE DESLIGADA e vale por caixa (a caixa com lista de automações precisa citar `chatwoot-trava-etapa`). Vale SÓ para a equipe: a Sofia e tudo que o nosso código grava (agenda, régua, «Perdido: motivo», parados, conector) é anotado antes de sair e o eco é ignorado; mudança que o servidor não conhece (outro sistema escrevendo no Chatwoot sem passar por aqui) conta como equipe. O quadro do funil do CRM também conta como equipe. Se a conversa NÃO tinha etapa antes, não desfaz (voltar para vazio apagaria a etapa): só registra no log «sem-anterior». Antes de agir relê a conversa: se a etapa já mudou de novo, ou se o dado já foi preenchido, não faz nada. Sem as definições dos campos lidas, não segura nada. Campo que a conta não tem não é exigido. LIMITE: o aviso de entrada na etapa já pode ter disparado outra automação que olha a etapa (rastreio de «Agendado»); a volta não desfaz isso. A volta grava os atributos inteiros lidos naquele instante: um campo preenchido por outra pessoa no mesmo segundo pode ser desfeito. FREIO: no máximo 3 voltas por conversa a cada 10 minutos; depois disso não volta mais e o log diz «FREADO» (alguém, ou outro sistema, está brigando com a guarda). MEDIR no seco: quantas linhas «trava-etapa: voltaria» por dia, em que etapas e se alguma é do sistema (deveria sair «ignorado (a etapa foi gravada pelo nosso código)»); mais de uma linha «voltaria» da MESMA conversa em poucos segundos é sinal de dois escritores brigando.',
+    risco: 'move-cartao',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/chatwoot-etapa-guarda.ts',
+  },
+  {
     id: 'chatwoot-sofia-parou',
     chave: 'CHATWOOT_SOFIA_PAROU_SLUGS',
     nome: 'Alerta «Sofia parou» no WhatsApp da recepção',
