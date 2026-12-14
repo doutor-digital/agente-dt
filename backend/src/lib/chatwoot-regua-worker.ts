@@ -41,6 +41,7 @@ import { mudarEtiquetas } from './chatwoot-porta.js';
 import { ETIQUETA_SOFIA_ATENDENDO } from './chatwoot-sofia-atendendo.js';
 import { chamar, contaChatwootDoAmbiente, contextoDaCaixa, criarContextoChatwoot, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { paginasDaCaixa } from './chatwoot-caixa-lista.js';
+import { caixaSemEntrega, memoriaNoBanco } from './chatwoot-regua-caixa-parada.js';
 import {
   atualizarVistos,
   CAIXAS_CLOUD,
@@ -231,6 +232,11 @@ export interface DepsDoCiclo {
    * Sem ele (ou desligado), o envio é o de sempre. No seco só registra a decisão; no ligado aplica.
    */
   cerebro?: PortaDoCerebro;
+  /**
+   * Esta caixa NÃO entrega (`chatwoot-regua-caixa-parada.ts`): no ligado, nada que fale com o paciente sai nem é registrado como «mandado» POR ELA. O lembrete de consulta deixa uma
+   * nota privada, uma vez (regra `<regra>!parada`), dizendo que NÃO saiu e por onde chamar (`chamarPor`: o texto do outro WhatsApp da unidade). Sem isto, a caixa é a de sempre.
+   */
+  caixaParada?: { motivo: 'configurada' | 'sem-id'; chamarPor: string };
 }
 
 /**
@@ -595,6 +601,8 @@ export interface ResumoDoCiclo {
   candidatoCalado: number;
   /** retomadas de lead que a chave CALARIA (modo «só no papel»: saíram como sempre) */
   candidatoCalaria: number;
+  /** mensagens ao paciente que NÃO saíram (nem foram registradas como mandadas) porque a caixa não entrega */
+  semEntrega: number;
 }
 
 /**
@@ -805,7 +813,7 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
       return null;
     });
   }
-  const resumo: ResumoDoCiclo = { conversas: conversas.length, truncada, disparos: 0, faltando: 0, perdidas: {}, etiquetas: 0, falhas: 0, primeiraVez, noKommo: 0, comTemplate: 0, semTemplate: 0, desligados: 0, noTeto: 0, candidatoCalado: 0, candidatoCalaria: 0, cerebroCalou: 0, cerebroAdaptou: 0 };
+  const resumo: ResumoDoCiclo = { conversas: conversas.length, truncada, disparos: 0, faltando: 0, perdidas: {}, etiquetas: 0, falhas: 0, primeiraVez, noKommo: 0, comTemplate: 0, semTemplate: 0, desligados: 0, noTeto: 0, candidatoCalado: 0, candidatoCalaria: 0, cerebroCalou: 0, cerebroAdaptou: 0, semEntrega: 0 };
   const mudancas: Array<Mudanca & { conversationId: number }> = [];
   if (primeiraVez) mudancas.push({ conversationId: 0, tipo: 'criar', campo: CAMPO_PARTIDA, valor: '1', desde: agora, inicial: true });
   const pendentes: Array<{ c: ConversaRegua; vistos: ReadonlyMap<string, Visto> }> = [];
@@ -972,6 +980,24 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
         let regra = faltou ? `${d.regra}${SUFIXO_FALTA}` : d.regra;
         // faltou campo: só o seco avisa (uma vez por chave); ligado não manda nem anota
         if (faltou && modo === 'ligado') continue;
+        // CAIXA QUE NÃO ENTREGA: nada que fale com o paciente sai nem fica registrado como «mandado» por ela. O lembrete de consulta deixa UMA nota privada para a equipe ver.
+        if (deps.caixaParada && modo === 'ligado' && !d.interna) {
+          resumo.semEntrega++;
+          if (categoriaDaRegra(d.regra, d.texto) === 'lembrete') {
+            const regraNota = `${d.regra}!parada`;
+            const nota = `🛑 Régua «${d.regra}» — NÃO enviei: a caixa ${caixa} não está entregando mensagens (${deps.caixaParada.motivo === 'configurada' ? 'desativada pelo servidor' : 'o WhatsApp não aceita as mensagens dela'}). Este lembrete NÃO chegou ao paciente: ${deps.caixaParada.chamarPor}`;
+            if (!feitosDaConversa.has(`${regraNota}|${d.chave}`) && (await armazem.registrar({ caixa, conversationId: c.id, regra: regraNota, chave: d.chave, modo: 'ligado', texto: nota }))) {
+              try {
+                await deps.chat.mensagem(c.id, nota, true);
+              } catch (err) {
+                await armazem.desfazer(c.id, regraNota, d.chave, caixa).catch(() => undefined);
+                resumo.falhas++;
+                logger.warn({ err: String(err).slice(0, 200), caixa, conversa: c.id, regra: d.regra }, `${ID_REGUA}: não consegui deixar a nota «caixa parada» — tento no próximo ciclo`);
+              }
+            }
+          }
+          continue;
+        }
         let nota = notaDoSeco(d);
         let avisos = '';
         // regra interna nunca fala com o paciente: no ligado também é nota privada (mais a ação)
@@ -1280,7 +1306,16 @@ async function varrer(ctx: ContextoChatwoot): Promise<void> {
         const aniversariantes = unit.spineEnabled && unit.spineToken ? (s: string, conversas: ConversaRegua[], agora: Date) => aniversariantesDaFranquia(depsDaFranquia(unit), s, conversas, agora) : undefined;
         const ctxDaCaixa = contextoDaCaixa(ctx, Number(caixaTxt));
         const pediuSair = ctxDaCaixa ? (cv: ConversaRegua) => ultimoPedidoDeSaidaDoContato(ctxDaCaixa, cv.id, cv.contatoId ?? null, 3) : undefined;
-        await cicloDaCaixa({ ...deps, chat, kommo, aniversariantes, pediuSair, cerebro: ctxDaCaixa ? portaDoCerebro({ slug, caixa: Number(caixaTxt), ctx: ctxDaCaixa, robos: () => robosDaContaDaRegua(ctxDaCaixa), valores: [unidade.valorAntecipado, unidade.valorNoDia].filter((v): v is number => typeof v === 'number') }) : undefined, avisarGerente: avisoDaGerente(slug) ?? avisoDaGerenteDoBanco(slug, Number(caixaTxt), conta) }, Number(caixaTxt), slug, modo, unidade, new Date());
+        // a caixa NÃO entrega (CRM_CAIXAS_SEM_ENVIO, ou o detector «N saídas seguidas sem id do WhatsApp»)? Só no ligado: no papel a régua só deixa nota.
+        const semEntrega = modo === 'ligado' && ctxDaCaixa ? await caixaSemEntrega(ctxDaCaixa, Number(caixaTxt), CAIXAS_CLOUD.has(Number(caixaTxt)), { memoria: memoriaNoBanco() }) : null;
+        const entregaDaUnidade = configDaUnidade(slug)?.caixas.find((x) => x.tipo === 'evolution' && x.id !== Number(caixaTxt));
+        const caixaParada: DepsDoCiclo['caixaParada'] = semEntrega?.parada
+          ? { motivo: semEntrega.motivo ?? 'sem-id', chamarPor: entregaDaUnidade ? `chame pelo WhatsApp da unidade (caixa ${entregaDaUnidade.id}).` : 'chame pelo outro WhatsApp da unidade.' }
+          : undefined;
+        if (semEntrega?.parada) {
+          logger.warn({ slug, caixa: Number(caixaTxt), motivo: semEntrega.motivo, saidasSemId: semEntrega.n, desde: semEntrega.desde ? new Date(semEntrega.desde).toISOString() : null }, `${ID_REGUA}: a caixa ${caixaTxt} NÃO entrega mensagem — a régua não fala por ela`);
+        }
+        await cicloDaCaixa({ ...deps, caixaParada, chat, kommo, aniversariantes, pediuSair, cerebro: ctxDaCaixa ? portaDoCerebro({ slug, caixa: Number(caixaTxt), ctx: ctxDaCaixa, robos: () => robosDaContaDaRegua(ctxDaCaixa), valores: [unidade.valorAntecipado, unidade.valorNoDia].filter((v): v is number => typeof v === 'number') }) : undefined, avisarGerente: avisoDaGerente(slug) ?? avisoDaGerenteDoBanco(slug, Number(caixaTxt), conta) }, Number(caixaTxt), slug, modo, unidade, new Date());
       } catch (err) {
         logger.warn({ err: String(err), slug }, `${ID_REGUA}: ciclo falhou — tento no próximo`);
       }
