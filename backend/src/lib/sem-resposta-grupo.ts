@@ -30,6 +30,12 @@
  * (nunca vira «teto vazio»); (3) o aviso único do teto não é gravado: depois de um reinício, no máximo mais um.
  * Em «só no papel» o mesmo teto vale e o que passaria dele fica registrado como o aviso do teto.
  *
+ * PACIENTE EM TRATAMENTO NÃO GERA AVISO (pedido da Dra. Luana, Salto/Tatuí, 14/12/2026: «não quero que fique mandando quando o paciente já estiver em
+ * tratamento»): na HORA da varredura, cartão em funil cujo nome contém «TRATAMENTO» (sem acento/caixa; o id muda de conta para conta) — menos a etapa
+ * 143 (tratamento cancelado: volta a ser lead) — ou na etapa 142 (ganho) de QUALQUER funil não manda. NÃO grava marca (saiu do tratamento, volta a valer)
+ * e relê o cartão só depois de 5 min. Falha ao ler o cartão ou os funis no Kommo = manda como antes (nunca cala por erro).
+ * «Sem resposta há 64h51» é esperado: a janela de ~75 min vale para a ÚLTIMA fala do paciente; o tempo do texto conta da PRIMEIRA fala sem resposta.
+ *
  * CONTEÚDO: primeiro nome, minutos de espera e link do cartão. NUNCA telefone nem a fala do paciente (o Telegram do João leva a última mensagem; o grupo não),
  * e nada que admita falha técnica (o teste confere a constante).
  *
@@ -46,7 +52,7 @@ import { registrarSimulacao, type Simulacao } from './so-no-papel.js';
 import { marcadoEm, marcarAviso } from './aviso-dedupe.js';
 import { configDaEvolution, destinoDoAvisoClinica, linkDoCartao, marcadorNoBanco, nomeDeGente, primeiroNome, type Marcador } from './aviso-clinica-agendamento.js';
 import { dentroDoHorario, humanizarEspera } from './sla-alert-worker.js';
-import { createKommoClient } from '../services/kommo.service.js';
+import { createKommoClient, createKommoClientSemFreio } from '../services/kommo.service.js';
 import { mensagensOficiais, type MensagemOficial } from '../services/kommo-talks.service.js';
 import {
   JANELA_MS,
@@ -117,6 +123,8 @@ export interface DepsSemRespostaGrupo {
   alertasDaHora: (unit: Unit, agora: Date) => Promise<Date[] | null>;
   /** O alerta de passagem calada (#708) já tocou o grupo por este cartão desde `desde`? Erro na leitura = não (melhor um aviso a mais). */
   passagemCaladaJaAvisou: (unit: Unit, leadId: number, desde: Date, agora: Date) => Promise<boolean>;
+  /** O cartão está AGORA em tratamento (`cartaoEmTratamento`)? Erro na leitura = não (manda como antes). */
+  emTratamento: (unit: Unit, leadId: number) => Promise<boolean>;
   enviar: (a: { url: string; header: string; valor: string; numero: string; texto: string }) => Promise<ResultadoDoEnvio>;
   simular: (unit: Pick<Unit, 'id' | 'slug'>, automacao: string, s: Simulacao) => void;
   env: Partial<NodeJS.ProcessEnv>;
@@ -161,6 +169,46 @@ export async function passagemCaladaJaAvisouNoBanco(
   }
 }
 
+const GANHO = 142;
+const PERDIDO = 143;
+const semAcentoMaiusculo = (s: string): string => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+
+/** PURA: funil cujo nome contém «TRATAMENTO» (menos a etapa 143, tratamento cancelado) ou etapa 142 (ganho) de qualquer funil. */
+export function cartaoEmTratamento(
+  lead: { pipeline_id?: number | null; status_id?: number | null },
+  funis: ReadonlyArray<{ id: number; name: string }>,
+): boolean {
+  if (lead.status_id === GANHO) return true;
+  if (lead.status_id === PERDIDO || lead.pipeline_id == null) return false;
+  const funil = funis.find((f) => f.id === lead.pipeline_id);
+  return !!funil && semAcentoMaiusculo(funil.name).includes('TRATAMENTO');
+}
+
+/** O mínimo do cliente do Kommo que a leitura usa (separado para o teste exercitar a leitura de verdade com um dublê). */
+export interface LeitorDoCartao {
+  getLead: (leadId: number) => Promise<{ pipeline_id?: number | null; status_id?: number | null }>;
+  listPipelines: () => Promise<Array<{ id: number; name: string }>>;
+}
+const funisDaUnidade = new Map<string, { em: number; funis: Array<{ id: number; name: string }> }>();
+const FUNIS_VALEM_MS = 10 * 60_000;
+
+/** Lê o cartão e os funis (cache de 10 min por unidade). Qualquer erro = false: na dúvida o aviso sai como antes. */
+export async function emTratamentoNoKommo(unit: Pick<Unit, 'id' | 'slug'>, leadId: number, kommo: LeitorDoCartao, agora = Date.now()): Promise<boolean> {
+  try {
+    const lead = await kommo.getLead(leadId);
+    if (lead.status_id === GANHO) return true;
+    let c = funisDaUnidade.get(unit.id);
+    if (!c || agora - c.em >= FUNIS_VALEM_MS) {
+      c = { em: agora, funis: await kommo.listPipelines() };
+      funisDaUnidade.set(unit.id, c);
+    }
+    return cartaoEmTratamento(lead, c.funis);
+  } catch (err) {
+    logger.warn({ unit: unit.slug, leadId, err: (err as Error)?.message }, `${AUTOMACAO_SEM_RESPOSTA_GRUPO}: não li o cartão/funis no Kommo — sigo como antes (manda)`);
+    return false;
+  }
+}
+
 export const DEPS_SEM_RESPOSTA_GRUPO_PADRAO: DepsSemRespostaGrupo = {
   agora: () => new Date(),
   dentroDoHorario: (unit, agora) => dentroDoHorario(unit, agora),
@@ -170,6 +218,8 @@ export const DEPS_SEM_RESPOSTA_GRUPO_PADRAO: DepsSemRespostaGrupo = {
   marcarAlertado: (unit, leadId, quando) => marcarAviso(unit.id, leadId, REGRA_SEM_RESPOSTA_GRUPO, quando),
   alertasDaHora: (unit, agora) => alertasDaHoraNoBanco(unit, agora),
   passagemCaladaJaAvisou: (unit, leadId, desde, agora) => passagemCaladaJaAvisouNoBanco(unit, leadId, desde, agora),
+  // sem freio: um 429/403 aqui não pode segurar o Kommo da rede inteira (mesmo motivo das leituras listTalks acima)
+  emTratamento: (unit, leadId) => emTratamentoNoKommo(unit, leadId, createKommoClientSemFreio(unit)),
   enviar: (a) => enviarPelaEvolutionComResultado(a),
   simular: registrarSimulacao,
   env: process.env,
@@ -222,6 +272,7 @@ export function _esquecerSemRespostaGrupo(): void {
   alertadoNaMemoria.clear();
   lerDepoisDe.clear();
   jaDisseNoLog.clear();
+  funisDaUnidade.clear();
   esquecerOLimite();
 }
 
@@ -253,6 +304,8 @@ export interface ResumoSemRespostaGrupo {
   noTeto: number;
   /** já cobertos pelo alerta de passagem calada */
   cobertosPelaPassagem: number;
+  /** cartão em tratamento (funil TRATAMENTO ou ganho): não avisa, sem marca */
+  emTratamento: number;
   avisosDoTeto: number;
   respondidas: number;
   /** a leitura das marcas da última hora falhou: a unidade não mandou nada nesta varredura (tenta de novo na seguinte) */
@@ -265,7 +318,7 @@ export async function verificarUnidadeSemRespostaNoGrupo(
   estado: Estado,
   deps: DepsSemRespostaGrupo = DEPS_SEM_RESPOSTA_GRUPO_PADRAO,
 ): Promise<ResumoSemRespostaGrupo> {
-  const resumo: ResumoSemRespostaGrupo = { candidatas: 0, enviados: 0, simulados: 0, noTeto: 0, cobertosPelaPassagem: 0, avisosDoTeto: 0, respondidas: 0, tetoDesconhecido: false };
+  const resumo: ResumoSemRespostaGrupo = { candidatas: 0, enviados: 0, simulados: 0, noTeto: 0, cobertosPelaPassagem: 0, emTratamento: 0, avisosDoTeto: 0, respondidas: 0, tetoDesconhecido: false };
   if (estado === 'desligado') return resumo;
   const agora0 = deps.agora();
   if (!deps.dentroDoHorario(unit, agora0)) return resumo;
@@ -351,6 +404,15 @@ export async function verificarUnidadeSemRespostaNoGrupo(
       if (await deps.passagemCaladaJaAvisou(unit, c.leadId, espera.desde, agora)) {
         resumo.cobertosPelaPassagem++;
         conferida();
+        continue;
+      }
+
+      // Paciente em tratamento (Dra. Luana, 14/12): não avisa e NÃO marca — se sair do tratamento volta a valer; relê só depois de 5 min.
+      if (await deps.emTratamento(unit, c.leadId)) {
+        resumo.emTratamento++;
+        logger.info({ unit: unit.slug, leadId: c.leadId, estado }, `${AUTOMACAO_SEM_RESPOSTA_GRUPO}: não avisa — paciente em tratamento (funil TRATAMENTO ou ganho)`);
+        lerDepoisDe.set(chaveConferida, agora.getTime() + RECUO_DA_LEITURA_MS);
+        aparar(lerDepoisDe, (t) => t > agora.getTime());
         continue;
       }
 

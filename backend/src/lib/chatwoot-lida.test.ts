@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   avisoDaEntrega,
+  descartesDaEntrega,
   avisosDaEntrega,
   contarStatus,
   avisoDaLeitura,
@@ -167,6 +168,9 @@ function portaDeEntrega(msgs: MensagemDaConversa[]) {
     async mensagens() {
       return msgs;
     },
+    async recentes() {
+      return [14];
+    },
     async entregar(_c, m) {
       entregues.push(m);
     },
@@ -220,4 +224,51 @@ test('aviso em lista com READ e DELIVERY_ACK juntos: os dois são lidos; a conta
   assert.deepEqual(avisosDaEntrega(corpo).map((a) => a.keyId), ['AAAAAA2', 'AAAAAA3']);
   assert.deepEqual(contarStatus(corpo), { entregas: 2, leituras: 1 });
   assert.deepEqual(contarStatus({ event: 'messages.upsert', data: {} }), { entregas: 0, leituras: 0 });
+});
+
+// ── os formatos do DELIVERY_ACK (o do telefone, o do @lid, o de mensagem do paciente) ────────────────
+const ack = (o: Record<string, unknown>) => ({ event: 'messages.update', instance: 'parauapebas-unidade', data: { status: 'DELIVERY_ACK', ...o } });
+
+test('formatos: @s.whatsapp.net nosso vale; @lid COM keyId vale sem telefone; @lid com número alternativo usa o número', () => {
+  assert.deepEqual(avisosDaEntrega(ack({ keyId: '3EB0AAAA1111', fromMe: true, remoteJid: '5594988887777@s.whatsapp.net' })), [{ instancia: 'parauapebas-unidade', telefone: '5594988887777', keyId: '3EB0AAAA1111' }]);
+  assert.deepEqual(avisosDaEntrega(ack({ keyId: '3EB0AAAA1111', fromMe: true, remoteJid: '1234567890@lid' })), [{ instancia: 'parauapebas-unidade', telefone: null, keyId: '3EB0AAAA1111' }]);
+  assert.equal(avisosDaEntrega(ack({ keyId: '3EB0AAAA1111', fromMe: true, remoteJid: '1234567890@lid', remoteJidAlt: '5594988887777@s.whatsapp.net' }))[0]!.telefone, '5594988887777');
+  assert.equal(avisosDaEntrega(ack({ key: { id: '3EB0AAAA1111', fromMe: true, remoteJid: '1234567890@lid' } }))[0]!.keyId, '3EB0AAAA1111');
+});
+
+test('formatos: entrega de mensagem do PACIENTE (fromMe=false) é ignorada de propósito; @lid sem keyId e telefone curto sem keyId também', () => {
+  assert.deepEqual(avisosDaEntrega(ack({ keyId: '3EB0AAAA1111', fromMe: false, remoteJid: '5594988887777@s.whatsapp.net' })), []);
+  assert.deepEqual(avisosDaEntrega(ack({ fromMe: true, remoteJid: '1234567890@lid' })), []);
+  assert.deepEqual(avisosDaEntrega(ack({ fromMe: true, remoteJid: '12345@s.whatsapp.net' })), []);
+  assert.deepEqual(avisosDaEntrega(ack({ fromMe: true })), []);
+  assert.deepEqual(avisosDaEntrega(ack({ keyId: '3EB0AAAA1111', fromMe: true, remoteJid: '1203630@g.us' })), [], 'grupo fica de fora, mesmo com keyId');
+});
+
+test('descartes: só contagem por motivo (sem jid, telefone nem id)', () => {
+  const corpo = {
+    event: 'messages.update',
+    instance: 'parauapebas-unidade',
+    data: [
+      { status: 'DELIVERY_ACK', fromMe: false, keyId: '3EB0AAAA1111', remoteJid: '5594988887777@s.whatsapp.net' },
+      { status: 'DELIVERY_ACK', fromMe: true, remoteJid: '1234567890@lid' },
+      { status: 'DELIVERY_ACK', fromMe: true, remoteJid: '12345@s.whatsapp.net' },
+      { status: 'DELIVERY_ACK', fromMe: true },
+      { status: 'DELIVERY_ACK', fromMe: true, keyId: '3EB0BBBB2222', remoteJid: '1234567890@lid' },
+      { status: 'DELIVERY_ACK', fromMe: true, keyId: '3EB0CCCC3333', remoteJid: '5594988887777@s.whatsapp.net' },
+      { status: 'READ', fromMe: true, remoteJid: '5594988887777@s.whatsapp.net' },
+    ],
+  };
+  assert.deepEqual(descartesDaEntrega(corpo), { naoNossa: 1, grupo: 0, soLid: 1, semJid: 1, telefoneCurto: 1, validos: 2, soPeloKeyId: 1 });
+});
+
+test('@lid: acha a conversa pelo WAID entre as recentes da caixa e marca só até a confirmada; sem achar, não marca', async () => {
+  const aviso = { instancia: 'parauapebas-unidade', telefone: null, keyId: '3EB0AAAA1111' };
+  const t = portaDeEntrega([msg(1), msg(2, { sourceId: 'WAID:3EB0AAAA1111' }), msg(3)]);
+  assert.equal(await processarEntrega(aviso, t.porta, novaMemoriaDaLida(), novaMemoriaDaEntrega(), 1_000), 'entregue');
+  assert.deepEqual(t.entregues, [1, 2], 'a 3 nasceu depois da confirmada');
+  assert.equal(t.chamadas.alvo, 0, 'sem telefone não procura contato');
+  const n = portaDeEntrega([msg(1), msg(2, { sourceId: 'WAID:OUTRO0000' })]);
+  assert.equal(await processarEntrega(aviso, n.porta, novaMemoriaDaLida(), novaMemoriaDaEntrega(), 1_000), 'sem-conversa');
+  assert.deepEqual(n.entregues, []);
+  assert.equal(await processarEntrega({ ...aviso, keyId: null }, n.porta, novaMemoriaDaLida(), novaMemoriaDaEntrega(), 1_000), 'sem-conversa');
 });
