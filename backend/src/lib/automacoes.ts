@@ -1435,7 +1435,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     temSeco: false,
     quandoVazio: 'desligado',
     arquivo: 'src/agent/ia-barata-na-frente.ts',
-    soNasUnidades: ['doutor-hernia-araguaina', 'doutor-hernia-imperatriz', 'doutor-hernia-parauapebas'],
+    soNasUnidades: ['doutor-hernia-araguaina', 'doutor-hernia-imperatriz', 'doutor-hernia-parauapebas', 'doutor-hernia-maraba', 'doutor-hernia-acailandia', 'doutor-hernia-rioverde', 'doutor-hernia-balsas', 'doutor-hernia-canaa', 'doutor-hernia-porto'],
   },
   {
     id: 'ia-barata-frente-luna',
@@ -1450,7 +1450,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     temSeco: false,
     quandoVazio: 'desligado',
     arquivo: 'src/agent/ia-barata-na-frente.ts',
-    soNasUnidades: ['doutor-hernia-araguaina', 'doutor-hernia-imperatriz'],
+    soNasUnidades: ['doutor-hernia-araguaina', 'doutor-hernia-imperatriz', 'doutor-hernia-maraba', 'doutor-hernia-acailandia', 'doutor-hernia-rioverde', 'doutor-hernia-balsas', 'doutor-hernia-canaa', 'doutor-hernia-porto'],
   },
   {
     id: 'ia-barata-frente-deepseek',
@@ -1465,7 +1465,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     temSeco: false,
     quandoVazio: 'desligado',
     arquivo: 'src/agent/ia-barata-na-frente.ts',
-    soNasUnidades: ['doutor-hernia-araguaina', 'doutor-hernia-imperatriz'],
+    soNasUnidades: ['doutor-hernia-araguaina', 'doutor-hernia-imperatriz', 'doutor-hernia-maraba', 'doutor-hernia-acailandia', 'doutor-hernia-rioverde', 'doutor-hernia-balsas', 'doutor-hernia-canaa', 'doutor-hernia-porto'],
   },
   {
     id: 'etapa-no-estado',

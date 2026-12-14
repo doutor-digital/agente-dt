@@ -45,8 +45,21 @@ import { withTimeout } from './llm-policy.js';
 import { semRaciocinioParaPlanoB } from './raciocinio-plano-b.js';
 
 export const ID_IA_BARATA_NA_FRENTE = 'ia-barata-na-frente';
-/** Kommo. Imperatriz entrou em 14/12 (teste de 2 semanas, João: «Aprovo teste 2 semanas com 5»), com a Luna na frente (`ia-barata-frente-luna`). */
-export const UNIDADES_DO_PILOTO_IA_BARATA: readonly string[] = ['doutor-hernia-araguaina', 'doutor-hernia-imperatriz'];
+/**
+ * Kommo. Imperatriz entrou em 14/12 (teste de 2 semanas, João: «Aprovo teste 2 semanas com 5»), com a Luna na frente (`ia-barata-frente-luna`).
+ * Marabá, Açailândia, Rio Verde, Balsas, Canaã e Porto entraram em 14/12 17:07 (João: «Pode ligar até janeiro»; teste até 01/01/2027).
+ * Estar na lista NÃO liga nada: a frente só atende com a linha `ia-barata-na-frente` ligada da unidade em `unit_automacoes`.
+ */
+export const UNIDADES_DO_PILOTO_IA_BARATA: readonly string[] = [
+  'doutor-hernia-araguaina',
+  'doutor-hernia-imperatriz',
+  'doutor-hernia-maraba',
+  'doutor-hernia-acailandia',
+  'doutor-hernia-rioverde',
+  'doutor-hernia-balsas',
+  'doutor-hernia-canaa',
+  'doutor-hernia-porto',
+];
 /** As unidades em que a frente atende no CRM (Chatwoot). Lista FECHADA e separada da do Kommo: a mesma chave `ia-barata-na-frente` liga cada caminho só na sua lista. */
 export const UNIDADES_DO_PILOTO_IA_BARATA_NO_CRM: readonly string[] = ['doutor-hernia-parauapebas'];
 export const MODELO_DA_FRENTE = 'claude-haiku-5-5';
