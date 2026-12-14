@@ -112,7 +112,7 @@ test('ponta a ponta: o pausar_ia da rodada deixa a nota com o resumo do que a So
   const nada = (nome: string) => new DynamicStructuredTool({ name: nome, description: nome, schema: z.object({ leadId: z.number().optional() }), func: async () => 'ok' });
   const a = chat({ qualificacao: 'Morno' });
   const r = await rodarSofiaDoChatwoot(
-    {
+    { caixa: 2,
       unit: { id: 'u', slug: 'x', name: 'Clínica', category: 'saude', sourceProdutos: '', systemPrompt: '' } as never,
       falas: [u('tenho dor na lombar há 2 meses'), s('Entendi'), u('quanto custa? quero falar com uma pessoa')],
       conversa: 9,
@@ -154,7 +154,7 @@ async function notaDepoisDe(rodada: (tools: Map<string, (x: unknown) => Promise<
   const nada = (nome: string) => ferr(nome);
   const a = chat({ data_consulta: '2026-12-01', hora_consulta: '09:30', situacao_consulta: 'Agendado' });
   await rodarSofiaDoChatwoot(
-    {
+    { caixa: 2,
       unit: { id: 'u', slug: 'x', name: 'Clínica', category: 'saude', sourceProdutos: '', systemPrompt: '', businessHoursTimezone: 'America/Sao_Paulo' } as never,
       falas: [u('quero remarcar, mas antes quero falar com uma pessoa')],
       conversa: 9,

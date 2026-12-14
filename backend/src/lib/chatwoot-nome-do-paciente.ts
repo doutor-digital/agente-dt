@@ -1,5 +1,5 @@
 /**
- * «Nome no contato» — a Sofia do CRM passa a gravar no CONTATO do Chatwoot o nome que o paciente disse (reclamação da Suzanne, 14/12/2026:
+ * «Nome no contato» — a Sofia do CRM passa a gravar no CONTATO do Chatwoot o nome que o paciente disse (reclamação da gestão, 14/12/2026:
  * o paciente escreveu «me chamo …», a Sofia respondeu «Prazer, …!» e o contato continuou «.», o nome do perfil do WhatsApp).
  *
  * No Kommo quem grava é `atualizar_titulo_lead` + a rede de segurança do graph; no canal do CRM essa ferramenta não existe (de propósito,
@@ -44,7 +44,7 @@ const ANTES = '(?<![\\p{L}\\p{N}_])';
 const DEPOIS = '(?![\\p{L}\\p{N}_])';
 const fr = (corpo: string): string => `${ANTES}(?:${corpo})${DEPOIS}`;
 const PARENTES =
-  'm[ãa]e|m[ãa]ezinha|pai|painho|m[ãa]inha|esposa|esposo|mulher|marido|companheir[oa]|filh[oa]|av[óo]|av[ôo]|v[óo]|v[ôo]|irm[ãa]o?|tia|tio|sogr[oa]|genro|nora|namorad[oa]|noiv[oa]|amig[oa]|cunhad[oa]|prim[oa]|neto|neta|sobrinh[oa]|papai|mam[ãa]e|mainha|vov[óo]|vov[ôo]|titia|titio|padrinho|madrinha|padrasto|madrasta|entead[oa]|patr[ãa]o|patroa|chefe|vizinh[oa]|colega|cuidador[a]?|acompanhante|conhecid[oa]|parente';
+  'm[ãa]e|m[ãa]ezinha|pai|painho|m[ãa]inha|esposa|esposo|mulher|marido|companheir[oa]|filh[oa]|av[óo]|av[ôo]|v[óo]|v[ôo]|irm[ãa]o?|tia|tio|sogr[oa]|genro|nora|namorad[oa]|noiv[oa]|amig[oa]|cunhad[oa]|prim[oa]|neto|neta|sobrinh[oa]|bisav[óo]|bisav[ôo]|bisneto|bisneta|papai|mam[ãa]e|mainha|vov[óo]|vov[ôo]|titia|titio|padrinho|madrinha|padrasto|madrasta|entead[oa]|patr[ãa]o|patroa|chefe|vizinh[oa]|colega|cuidador[a]?|acompanhante|conhecid[oa]|parente';
 
 /** A fala fala de OUTRA pessoa («é para a minha mãe», «meu esposo, João», «o nome dela é…») ou nega a identidade («não sou eu»): o nome que vier junto não é o do paciente. */
 const OUTRA_PESSOA = new RegExp(
@@ -53,11 +53,11 @@ const OUTRA_PESSOA = new RegExp(
     fr('n[ãa]o\\s+(?:sou|[ée])\\s+(?:eu|ele|ela|o\\s+paciente|a\\s+paciente)'),
     fr('n[ãa]o\\s+sou'),
     fr('n[ãa]o\\s+[ée]\\s+(?:o\\s+)?meu\\s+nome'),
-    fr('(?:[ée]|seria|ser[áa]|vai\\s+ser)\\s+(?:para|pra|pro)\\s+(?:a|o|minha|meu|uma|um|ele|ela|eles|elas|outra|outro)'),
-    fr('(?:para|pra|pro)\\s+(?:ele|ela|eles|elas)'),
+    fr('(?:[ée]|seria|ser[áa]|vai\\s+ser)\\s+(?:para|pra|pro|p\\/)\\s+(?:a|o|minha|meu|uma|um|ele|ela|eles|elas|outra|outro)'),
+    fr('(?:para|pra|pro|p\\/)\\s+(?:ele|ela|eles|elas)'),
     // «pra uma amiga», «pro papai», «para o seu José», «pra dona Maria», «consulta pra mãe»: com ou sem artigo, sem exigir «é» nem «minha/meu»
-    fr(`(?:para|pra|pro)\\s+(?:(?:a|o|as|os|uma|um|minha|meu|sua|seu|dona)\\s+)?(?:${PARENTES})`),
-    fr('(?:para|pra|pro)\\s+(?:o\\s+|a\\s+)?(?:seu|sua|dona|dom)\\s+\\p{L}+'),
+    fr(`(?:para|pra|pro|p\\/)\\s+(?:(?:a|o|as|os|uma|um|minha|meu|sua|seu|dona)\\s+)?(?:${PARENTES})`),
+    fr('(?:para|pra|pro|p\\/)\\s+(?:o\\s+|a\\s+)?(?:seu|sua|dona|dom)\\s+\\p{L}+'),
     fr('esse\\s+[ée]\\s+o\\s+nome\\s+d[aeo]'),
     fr('nome\\s+d(?:ela|ele|a\\s+paciente|o\\s+paciente|a\\s+pessoa)'),
     fr('(?:ela|ele)\\s+(?:se\\s+chama|chama)'),
@@ -129,7 +129,7 @@ function palavraDeCoisa(nome: string): boolean {
 /** A resposta da clínica trata a pessoa DIRETAMENTE pelo nome («Prazer, X», «Oi, X», «Olá, X», «Obrigada, X», «Bem-vindo, X»…)? «X,» solto no começo, «A Dra. X…» e «o X atende» não. */
 function tratouPeloNome(resposta: string, primeiroNome: string): boolean {
   const r = sem(resposta).replace(/^[^a-z]+/, '').slice(0, 140);
-  const saudacao = '(?:oii*|ola|prazer(?:\\s+em\\s+(?:te\\s+)?conhecer)?|muito\\s+prazer|obrigad[oa]|bem[- ]vind[oa]|certo|perfeito|otimo|anotado|beleza|show|legal|boa\\s+(?:tarde|noite)|bom\\s+dia|tudo\\s+bem)';
+  const saudacao = '(?:oii*|ola|prazer(?:\\s+em\\s+(?:te\\s+)?conhecer)?|muito\\s+prazer|obrigad[oa]|bem[- ]vind[oa])';
   return new RegExp(`^${saudacao}[\\s,!.:…-]{1,4}${primeiroNome}(?![a-z0-9])`).test(r);
 }
 

@@ -680,8 +680,8 @@ ${a.leituraDeAnexo ? `${AVISO_DA_LEITURA}\n` : ''}${a.resgate ? `- RESGATE: esta
 }
 
 export interface PedidoDaSofia {
-  /** a caixa do Chatwoot da conversa: a chave `chatwoot-nome-no-contato` respeita a lista de automações da caixa (ausente = só o teste) */
-  caixa?: number;
+  /** a caixa do Chatwoot da conversa: a chave `chatwoot-nome-no-contato` respeita a lista de automações da caixa */
+  caixa: number;
   unit: Unit;
   falas: Fala[];
   conversa: number;
@@ -745,6 +745,8 @@ export interface DepsDaRodada {
   simular?: typeof registrarSimulacao;
   /** só o teste: a chave `chatwoot-trava-horario` desta unidade (ausente = pergunta ao catálogo) */
   travaHorario?: Estado;
+  /** só o teste: a lista de automações da caixa (padrão: `automacaoNaCaixa`, que lê a configuração carregada) */
+  nomeNaCaixa?: (caixa: number, id: string) => boolean;
   /** só o teste: a chave `chatwoot-nome-no-contato` desta unidade */
   nomeNoContato?: Estado;
 }
@@ -758,7 +760,7 @@ async function salvarNomeDoContato(p: PedidoDaSofia, deps: DepsDaRodada, respost
     const chave: Estado = deps.nomeNoContato ?? estadoDaAutomacao(p.unit.slug, ID_NOME_NO_CONTATO, process.env.CHATWOOT_NOME_NO_CONTATO_SLUGS);
     if (chave === 'desligado') return;
     // caixa com lista de automações que não tem esta: desligado, como as outras chaves do CRM
-    if (p.caixa !== undefined && !automacaoNaCaixa(p.caixa, ID_NOME_NO_CONTATO)) return;
+    if (!(deps.nomeNaCaixa ?? automacaoNaCaixa)(p.caixa, ID_NOME_NO_CONTATO)) return;
     const d = decidirNomeDoContato({ nomeAtual: p.lida.nome, telefone: p.lida.telefone, contatoId: p.lida.contatoId, falas: p.falas, respostaAtual });
     if (!d.grava) return;
     if (chave === 'seco' || p.modo !== 'ligado' || !p.chat.salvarNomeDoContato) {

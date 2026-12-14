@@ -41,6 +41,11 @@ const L: Linha[] = [
   ['filho da…, depois só o nome raro', null, [Q, u('sou filho da Deuzuíta'), a('Como posso te chamar?'), u('Deuzuíta'), a('Prazer, Deuzuíta!')]],
   ['parente DEPOIS do nome (decisão: na dúvida não grava)', null, [Q, u('Carlos'), a('Prazer, Carlos!'), u('é pra minha mãe')]],
   ['«esse é o nome da minha mãe»', null, [Q, u('Deuzuíta'), a('Prazer, Deuzuíta!'), u('esse é o nome da minha mãe')]],
+  ['«p/ mãe»', null, [u('consulta p/ mãe'), QG, u('Maria Souza'), a('Prazer, Maria!')]],
+  ['«do meu bisavô»', null, [u('o nome do meu bisavô é Belarmino'), a('Como posso te chamar?'), u('Belarmino'), a('Prazer, Belarmino!')]],
+  ['«Certo, X» não é tratamento direto', null, [Q, u('Wanderklebson'), a('Certo, Wanderklebson! Onde dói?')]],
+  ['«Perfeito, X» não é tratamento direto', null, [Q, u('Wanderklebson'), a('Perfeito, Wanderklebson!')]],
+  ['«Show, X» não é tratamento direto', null, [Q, u('Wanderklebson'), a('Show, Wanderklebson!')]],
   // duas pessoas
   ['dois nomes', null, [Q, u('Ana'), a('Prazer, Ana!'), u('meu nome é Carlos')]],
   ['Ana e Pedro', null, [Q, u('Ana e Pedro'), a('Prazer, Ana e Pedro!')]],

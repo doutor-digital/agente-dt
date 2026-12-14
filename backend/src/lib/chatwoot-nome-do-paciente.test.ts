@@ -160,3 +160,34 @@ test('trio + outra pessoa: depois de citar a mãe só vale «me chamo/meu nome �
   assert.equal(nomeQueOPacienteDisse([u('é para a minha esposa'), Q, u('Meu nome é Belarmino'), a('Prazer, Belarmino!')]), 'Belarmino');
   assert.equal(nomeQueOPacienteDisse([u('é para a minha mãe'), a('Qual o nome dela?'), u('Maria Souza')]), null);
 });
+
+// ── a porta: GET do contato sem o campo `name` não grava ─────────────────────────────────────────────
+import { criarContextoChatwoot } from '../mcp-remoto/chatwoot.js';
+import { portaDoChatwoot } from './chatwoot-porta.js';
+
+function chatwootDoContato(resposta: unknown) {
+  const puts: Array<{ caminho: string; corpo: any }> = [];
+  const fetchFalso = (async (url: string, o: { method: string; body?: string }) => {
+    const caminho = url.split('/accounts/3/')[1] ?? '';
+    if (o.method === 'PUT') puts.push({ caminho, corpo: JSON.parse(o.body ?? '{}') });
+    return { ok: true, status: 200, text: async () => JSON.stringify(o.method === 'GET' ? resposta : { ok: true }) };
+  }) as unknown as typeof fetch;
+  const ctx = criarContextoChatwoot({ url: 'https://crm.exemplo', conta: 3, token: 'segredo-de-teste' }, { fetch: fetchFalso });
+  return { porta: portaDoChatwoot(ctx), puts };
+}
+
+test('porta: contato com nome provisório grava; GET sem o campo `name` (resposta torta) NÃO grava; nome com letra não grava', async () => {
+  const prov = (n: string) => nomeProvisorio(n);
+  const a1 = chatwootDoContato({ payload: { id: 41, name: '.' } });
+  assert.equal(await a1.porta.salvarNomeDoContato!(41, 'Belarmino Quintela', prov), 'gravado');
+  assert.deepEqual(a1.puts, [{ caminho: 'contacts/41', corpo: { name: 'Belarmino Quintela' } }]);
+  const a2 = chatwootDoContato({ payload: { id: 41 } });
+  assert.equal(await a2.porta.salvarNomeDoContato!(41, 'Belarmino Quintela', prov), 'ja-tem-nome');
+  assert.deepEqual(a2.puts, []);
+  const a3 = chatwootDoContato({});
+  assert.equal(await a3.porta.salvarNomeDoContato!(41, 'Belarmino Quintela', prov), 'ja-tem-nome');
+  assert.deepEqual(a3.puts, []);
+  const a4 = chatwootDoContato({ payload: { id: 41, name: 'Maria 94999990000' } });
+  assert.equal(await a4.porta.salvarNomeDoContato!(41, 'Belarmino Quintela', prov), 'ja-tem-nome');
+  assert.deepEqual(a4.puts, []);
+});

@@ -488,7 +488,7 @@ test('a rodada: tira a linha de botões, passa pelo guardrail e, no LIGADO, devo
     ['gerar_sinal_pix', {}],
   ];
   const r = await rodarSofiaDoChatwoot(
-    { unit: unidade(), falas: [{ role: 'user', content: 'quero marcar' }], conversa: CONVERSA, modo: 'ligado', lida: lida({ attrs: { etapa: 'Novo lead' } }), chat: chat.chat },
+    { caixa: 2, unit: unidade(), falas: [{ role: 'user', content: 'quero marcar' }], conversa: CONVERSA, modo: 'ligado', lida: lida({ attrs: { etapa: 'Novo lead' } }), chat: chat.chat },
     depsDaRodada(roteiro, 'Marcado! A consulta fica R$ 250 com o sinal de R$ 50.\n[[botoes: Sim | Não]]', ferramentasFalsas()),
   );
   assert.ok(r);
@@ -505,7 +505,7 @@ test('a rodada: tira a linha de botões, passa pelo guardrail e, no LIGADO, devo
 test('a rodada no SECO: nada de Pix nem endereço para enviar, nada escrito; só o que ela faria nas ações', async () => {
   const chat = chatFalso();
   const r = await rodarSofiaDoChatwoot(
-    { unit: unidade(), falas: [{ role: 'user', content: 'oi' }], conversa: CONVERSA, modo: 'seco', lida: lida(), chat: chat.chat },
+    { caixa: 2, unit: unidade(), falas: [{ role: 'user', content: 'oi' }], conversa: CONVERSA, modo: 'seco', lida: lida(), chat: chat.chat },
     depsDaRodada([], 'Oi! Em que posso ajudar?', ferramentasFalsas()),
   );
   assert.equal(r!.pix, null);
@@ -517,13 +517,13 @@ test('a rodada no SECO: nada de Pix nem endereço para enviar, nada escrito; só
 
 test('a primeira resposta põe a conversa em «Sofia qualifica» no LIGADO; quem já está em outra etapa fica; quem foi passado à equipe também', async () => {
   const a = chatFalso();
-  await rodarSofiaDoChatwoot({ unit: unidade(), falas: [{ role: 'user', content: 'oi' }], conversa: CONVERSA, modo: 'ligado', lida: lida({ attrs: {} }), chat: a.chat }, depsDaRodada([], 'Oi!', ferramentasFalsas()));
+  await rodarSofiaDoChatwoot({ caixa: 2, unit: unidade(), falas: [{ role: 'user', content: 'oi' }], conversa: CONVERSA, modo: 'ligado', lida: lida({ attrs: {} }), chat: a.chat }, depsDaRodada([], 'Oi!', ferramentasFalsas()));
   assert.deepEqual(a.gravados, [{ etapa: 'Sofia qualifica' }]);
   const b = chatFalso();
-  await rodarSofiaDoChatwoot({ unit: unidade(), falas: [{ role: 'user', content: 'oi' }], conversa: CONVERSA, modo: 'ligado', lida: lida({ attrs: { etapa: 'Frio' } }), chat: b.chat }, depsDaRodada([], 'Oi!', ferramentasFalsas()));
+  await rodarSofiaDoChatwoot({ caixa: 2, unit: unidade(), falas: [{ role: 'user', content: 'oi' }], conversa: CONVERSA, modo: 'ligado', lida: lida({ attrs: { etapa: 'Frio' } }), chat: b.chat }, depsDaRodada([], 'Oi!', ferramentasFalsas()));
   assert.equal(b.gravados.length, 0);
   const c = chatFalso();
-  const r = await rodarSofiaDoChatwoot({ unit: unidade(), falas: [{ role: 'user', content: 'quero um humano' }], conversa: CONVERSA, modo: 'ligado', lida: lida({ attrs: { etapa: 'Novo lead' } }), chat: c.chat }, depsDaRodada([['pausar_ia', { motivo: 'pediu humano' }]], 'Já chamo a equipe!', ferramentasFalsas()));
+  const r = await rodarSofiaDoChatwoot({ caixa: 2, unit: unidade(), falas: [{ role: 'user', content: 'quero um humano' }], conversa: CONVERSA, modo: 'ligado', lida: lida({ attrs: { etapa: 'Novo lead' } }), chat: c.chat }, depsDaRodada([['pausar_ia', { motivo: 'pediu humano' }]], 'Já chamo a equipe!', ferramentasFalsas()));
   assert.equal(r!.passouParaEquipe, true);
   assert.deepEqual(c.gravados, [{ etapa: 'Esperando humano' }]);
 });
@@ -531,7 +531,7 @@ test('a primeira resposta põe a conversa em «Sofia qualifica» no LIGADO; quem
 test('seco: depois de «agendar» a rodada não mostra «Sofia qualifica» (o ligado gravaria «Agendado»); ligado com a gravação falhando também não puxa a etapa de volta', async () => {
   const seco = chatFalso();
   const rs = await rodarSofiaDoChatwoot(
-    { unit: unidade(), falas: [{ role: 'user', content: 'quero marcar' }], conversa: CONVERSA, modo: 'seco', lida: lida({ attrs: { etapa: 'Novo lead' } }), chat: seco.chat },
+    { caixa: 2, unit: unidade(), falas: [{ role: 'user', content: 'quero marcar' }], conversa: CONVERSA, modo: 'seco', lida: lida({ attrs: { etapa: 'Novo lead' } }), chat: seco.chat },
     depsDaRodada([['agendar_consulta', AGENDAR]], 'Marcado!', ferramentasFalsas()),
   );
   assert.deepEqual(rs!.acoes.map((a) => a.tool), ['agendar_consulta', 'gravar_no_chatwoot']);
@@ -540,7 +540,7 @@ test('seco: depois de «agendar» a rodada não mostra «Sofia qualifica» (o li
     throw new Error('Chatwoot 500');
   };
   const rl = await rodarSofiaDoChatwoot(
-    { unit: unidade(), falas: [{ role: 'user', content: 'quero marcar' }], conversa: CONVERSA, modo: 'ligado', lida: lida({ attrs: { etapa: 'Novo lead' } }), chat: ligado.chat },
+    { caixa: 2, unit: unidade(), falas: [{ role: 'user', content: 'quero marcar' }], conversa: CONVERSA, modo: 'ligado', lida: lida({ attrs: { etapa: 'Novo lead' } }), chat: ligado.chat },
     depsDaRodada([['agendar_consulta', AGENDAR]], 'Marcado!', ferramentasFalsas()),
   );
   assert.equal(rl!.acoes.some((a) => a.tool === 'mover_etapa'), false);
@@ -548,7 +548,7 @@ test('seco: depois de «agendar» a rodada não mostra «Sofia qualifica» (o li
 
 test('o modelo falha DEPOIS de as ferramentas gravarem: devolve as ações com «semResposta» (quem chama avisa a equipe), nunca texto de depuração', async () => {
   const r = await rodarSofiaDoChatwoot(
-    { unit: unidade(), falas: [{ role: 'user', content: 'quero marcar' }], conversa: CONVERSA, modo: 'ligado', lida: lida(), chat: chatFalso().chat },
+    { caixa: 2, unit: unidade(), falas: [{ role: 'user', content: 'quero marcar' }], conversa: CONVERSA, modo: 'ligado', lida: lida(), chat: chatFalso().chat },
     {
       ferramentas: ferramentasFalsas(),
       rodarTeste: (async (_u: Unit, _f: unknown, opts: any) => {
@@ -565,14 +565,14 @@ test('o modelo falha DEPOIS de as ferramentas gravarem: devolve as ações com �
 
 test('o modelo que falha devolve null (nada é enviado por quem chama)', async () => {
   const r = await rodarSofiaDoChatwoot(
-    { unit: unidade(), falas: [{ role: 'user', content: 'oi' }], conversa: CONVERSA, modo: 'ligado', lida: lida(), chat: chatFalso().chat },
+    { caixa: 2, unit: unidade(), falas: [{ role: 'user', content: 'oi' }], conversa: CONVERSA, modo: 'ligado', lida: lida(), chat: chatFalso().chat },
     { rodarTeste: (async () => ({ ok: false as const, status: 500, error: 'x' })) as never },
   );
   assert.equal(r, null);
 });
 
 test('trava do horário: DESLIGADA o laço não recebe o gancho (o resultado é o de sempre); ligada recebe; a continuação do «um cérebro» nunca recebe', async () => {
-  const pedido = (extra: { unit?: Unit; continuacao?: string } = {}) => ({ unit: unidade(), falas: [{ role: 'user' as const, content: 'quero marcar' }], conversa: CONVERSA, modo: 'ligado' as const, lida: lida(), chat: chatFalso().chat, ...extra });
+  const pedido = (extra: { unit?: Unit; continuacao?: string } = {}) => ({ unit: unidade(), falas: [{ role: 'user' as const, content: 'quero marcar' }], conversa: CONVERSA, modo: 'ligado' as const, lida: lida(), caixa: 2, chat: chatFalso().chat, ...extra });
   const captura = () => {
     const vistas: Array<Record<string, unknown>> = [];
     const rodarTeste = (async (_u: Unit, _f: unknown, opts: Record<string, unknown>) => {
@@ -603,7 +603,7 @@ test('trava do horário: DESLIGADA o laço não recebe o gancho (o resultado é 
 });
 
 test('IA barata na frente no CRM: DESLIGADA a opção nem chega ao laço; ligada em Parauapebas chega (e o passo vai ao rastro); a continuação do «um cérebro», o modo seco e outra unidade nunca recebem', async () => {
-  const pedido = (extra: { unit?: Unit; continuacao?: string } = {}) => ({ unit: unidade(), falas: [{ role: 'user' as const, content: 'quero marcar' }], conversa: CONVERSA, modo: 'ligado' as const, lida: lida(), chat: chatFalso().chat, ...extra });
+  const pedido = (extra: { unit?: Unit; continuacao?: string } = {}) => ({ unit: unidade(), falas: [{ role: 'user' as const, content: 'quero marcar' }], conversa: CONVERSA, modo: 'ligado' as const, lida: lida(), caixa: 2, chat: chatFalso().chat, ...extra });
   const captura = () => {
     const vistas: Array<Record<string, unknown>> = [];
     const rodarTeste = (async (_u: Unit, _f: unknown, opts: Record<string, unknown>) => {
@@ -650,6 +650,7 @@ test('trava do horário: a fiação entrega as falas, a última saída da clíni
   }) as never;
   const pedido = (extra: { falas?: Array<{ role: 'user' | 'assistant'; content: string }>; ultimaSaida?: { deSofia: boolean; texto: string; emMs: number } } = {}) => ({
     unit: unidade(),
+    caixa: 2,
     falas: extra.falas ?? [{ role: 'user' as const, content: 'quero marcar' }, { role: 'assistant' as const, content: OFERTA }, { role: 'user' as const, content: 'pode ser 8h' }],
     conversa: CONVERSA,
     modo: 'ligado' as const,
@@ -818,7 +819,7 @@ test('a rodada entrega ao compositor do prompt a lista de ferramentas do canal (
     for (const t of tools) assert.ok(FERRAMENTAS_DO_CHATWOOT.has(t.name), `${t.name} montada mas fora da lista do canal`);
     return { ok: true as const, reply: 'Oi!', actions: [], timeline: [], meta: { base: 'vivo' as const, model: 'x', iterations: 1, totalLatencyMs: 1, tokens: null, costUsd: null } };
   };
-  await rodarSofiaDoChatwoot({ unit: unidade(), falas: [{ role: 'user', content: 'Luiz' }], conversa: CONVERSA, modo: 'ligado', lida: lida({ attrs: {} }), chat: chatFalso().chat }, { rodarTeste: rodarTeste as never, ferramentas: ferramentasFalsas() });
+  await rodarSofiaDoChatwoot({ caixa: 2, unit: unidade(), falas: [{ role: 'user', content: 'Luiz' }], conversa: CONVERSA, modo: 'ligado', lida: lida({ attrs: {} }), chat: chatFalso().chat }, { rodarTeste: rodarTeste as never, ferramentas: ferramentasFalsas() });
   assert.equal(recebida, FERRAMENTAS_DO_CHATWOOT);
   assert.equal(FERRAMENTAS_DO_CHATWOOT.has('atualizar_titulo_lead'), false);
 });
@@ -843,12 +844,12 @@ function chatComContato(nomeNoChatwoot: string) {
 
 const FALAS_COM_NOME: Array<{ role: 'user' | 'assistant'; content: string }> = [{ role: 'assistant', content: 'Como posso te chamar?' }, { role: 'user', content: 'Me chamo Carlos Souza' }];
 
-async function rodarComNome(estado: 'desligado' | 'seco' | 'ligado', o: { conversa?: number; caixa?: number; nome?: string; modo?: ModoDaSofia; falas?: typeof FALAS_COM_NOME; simular?: (...a: any[]) => void } = {}) {
+async function rodarComNome(estado: 'desligado' | 'seco' | 'ligado', o: { conversa?: number; caixaDoPedido?: number; nome?: string; modo?: ModoDaSofia; falas?: typeof FALAS_COM_NOME; simular?: (...a: any[]) => void } = {}) {
   const c = chatComContato(o.nome ?? '.');
   const simulacoes: Array<Record<string, unknown>> = [];
   const r = await rodarSofiaDoChatwoot(
-    { unit: unidade(), ...(o.caixa !== undefined ? { caixa: o.caixa } : {}), falas: o.falas ?? FALAS_COM_NOME, conversa: o.conversa ?? CONVERSA, modo: o.modo ?? 'ligado', lida: lida({ nome: o.nome ?? '.', contatoId: 41, attrs: { etapa: 'Sofia qualifica' } }), chat: c.chat },
-    { ...depsDaRodada([], 'Prazer, Carlos!', ferramentasFalsas()), nomeNoContato: estado, simular: ((_u: unknown, _id: string, s: Record<string, unknown>) => simulacoes.push(s)) as never },
+    { unit: unidade(), caixa: o.caixaDoPedido ?? 2, falas: o.falas ?? FALAS_COM_NOME, conversa: o.conversa ?? CONVERSA, modo: o.modo ?? 'ligado', lida: lida({ nome: o.nome ?? '.', contatoId: 41, attrs: { etapa: 'Sofia qualifica' } }), chat: c.chat },
+    { ...depsDaRodada([], 'Prazer, Carlos!', ferramentasFalsas()), nomeNoContato: estado, nomeNaCaixa: (c: number) => c !== 987654, simular: ((_u: unknown, _id: string, s: Record<string, unknown>) => simulacoes.push(s)) as never },
   );
   return { r, c, simulacoes };
 }
@@ -880,8 +881,8 @@ test('nome no contato: nome da equipe nunca é sobrescrito; o contato relido na 
   const c = chatComContato('.');
   c.mudaPara('Nome da equipe');
   await rodarSofiaDoChatwoot(
-    { unit: unidade(), falas: FALAS_COM_NOME, conversa: CONVERSA, modo: 'ligado', lida: lida({ nome: '.', contatoId: 41, attrs: { etapa: 'Sofia qualifica' } }), chat: c.chat },
-    { ...depsDaRodada([], 'Oi!', ferramentasFalsas()), nomeNoContato: 'ligado' },
+    { caixa: 2, unit: unidade(), falas: FALAS_COM_NOME, conversa: CONVERSA, modo: 'ligado', lida: lida({ nome: '.', contatoId: 41, attrs: { etapa: 'Sofia qualifica' } }), chat: c.chat },
+    { ...depsDaRodada([], 'Oi!', ferramentasFalsas()), nomeNoContato: 'ligado', nomeNaCaixa: () => true },
   );
   assert.deepEqual([c.gravados, c.notas], [[], []]);
   const n = await rodarComNome('ligado', { conversa: 9105, falas: [{ role: 'user', content: 'Me chamo Carlos' }, { role: 'user', content: 'não sou eu, é minha mãe' }] });
@@ -890,19 +891,19 @@ test('nome no contato: nome da equipe nunca é sobrescrito; o contato relido na 
 
 test('nome no contato: se o Evolution trocar o nome salvo por «.» de novo, a rodada seguinte regrava; erro do Chatwoot não derruba a resposta', async () => {
   const c = chatComContato('.');
-  const pedido = () => ({ unit: unidade(), falas: FALAS_COM_NOME, conversa: 9106, modo: 'ligado' as const, lida: lida({ nome: '.', contatoId: 41, attrs: { etapa: 'Sofia qualifica' } }), chat: c.chat });
-  await rodarSofiaDoChatwoot(pedido(), { ...depsDaRodada([], 'Oi!', ferramentasFalsas()), nomeNoContato: 'ligado' });
+  const pedido = () => ({ unit: unidade(), falas: FALAS_COM_NOME, caixa: 2, conversa: 9106, modo: 'ligado' as const, lida: lida({ nome: '.', contatoId: 41, attrs: { etapa: 'Sofia qualifica' } }), chat: c.chat });
+  await rodarSofiaDoChatwoot(pedido(), { ...depsDaRodada([], 'Oi!', ferramentasFalsas()), nomeNoContato: 'ligado', nomeNaCaixa: () => true });
   c.mudaPara('.');
-  await rodarSofiaDoChatwoot(pedido(), { ...depsDaRodada([], 'Oi!', ferramentasFalsas()), nomeNoContato: 'ligado' });
+  await rodarSofiaDoChatwoot(pedido(), { ...depsDaRodada([], 'Oi!', ferramentasFalsas()), nomeNoContato: 'ligado', nomeNaCaixa: () => true });
   assert.equal(c.gravados.length, 2);
   assert.equal(c.notas.length, 1, 'a nota sai UMA vez por conversa e nome');
   // a terceira vez: algo de fora segue trocando o nome → a rede PARA (no máximo 2 gravações por conversa e nome)
   c.mudaPara('.');
-  await rodarSofiaDoChatwoot(pedido(), { ...depsDaRodada([], 'Oi!', ferramentasFalsas()), nomeNoContato: 'ligado' });
+  await rodarSofiaDoChatwoot(pedido(), { ...depsDaRodada([], 'Oi!', ferramentasFalsas()), nomeNoContato: 'ligado', nomeNaCaixa: () => true });
   assert.equal(c.gravados.length, 2);
   assert.equal(c.notas.length, 1);
   const quebrada: PortaDoChatwoot = { ...chatFalso().chat, salvarNomeDoContato: async () => { throw new Error('chatwoot fora'); } };
-  const r = await rodarSofiaDoChatwoot({ ...pedido(), conversa: 9107, chat: quebrada }, { ...depsDaRodada([], 'Oi!', ferramentasFalsas()), nomeNoContato: 'ligado' });
+  const r = await rodarSofiaDoChatwoot({ ...pedido(), conversa: 9107, chat: quebrada }, { ...depsDaRodada([], 'Oi!', ferramentasFalsas()), nomeNoContato: 'ligado', nomeNaCaixa: () => true });
   assert.equal(r!.resposta, 'Oi!');
 });
 
@@ -911,7 +912,7 @@ test('nome no contato: a ferramenta NÃO entra no canal (o prompt segue sem cita
 });
 
 test('nome no contato: respeita a lista de automações da caixa (caixa desconhecida/sem a chave: não grava); sem caixa no pedido (só o teste) segue', async () => {
-  const fora = await rodarComNome('ligado', { conversa: 9108, caixa: 987654 });
+  const fora = await rodarComNome('ligado', { conversa: 9108, caixaDoPedido: 987654 });
   assert.deepEqual([fora.c.gravados, fora.c.notas], [[], []]);
 });
 
@@ -920,8 +921,8 @@ test('nome no contato (nome fora da lista): grava só se a resposta da Sofia no 
   const rodar = async (resposta: string, conversa: number) => {
     const c = chatComContato('.');
     await rodarSofiaDoChatwoot(
-      { unit: unidade(), falas, conversa, modo: 'ligado', lida: lida({ nome: '.', contatoId: 41, attrs: { etapa: 'Sofia qualifica' } }), chat: c.chat },
-      { ...depsDaRodada([], resposta, ferramentasFalsas()), nomeNoContato: 'ligado' },
+      { caixa: 2, unit: unidade(), falas, conversa, modo: 'ligado', lida: lida({ nome: '.', contatoId: 41, attrs: { etapa: 'Sofia qualifica' } }), chat: c.chat },
+      { ...depsDaRodada([], resposta, ferramentasFalsas()), nomeNoContato: 'ligado', nomeNaCaixa: () => true },
     );
     return c;
   };

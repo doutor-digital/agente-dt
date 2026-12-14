@@ -141,7 +141,10 @@ export function portaDoChatwoot(ctx: ContextoChatwoot): PortaDoChatwoot {
     },
     async salvarNomeDoContato(contatoId, nome, provisorio) {
       const r = (await chamar(ctx, 'GET', `contacts/${contatoId}`)) as { payload?: { name?: unknown }; name?: unknown } | null;
-      const atual = texto(r?.payload?.name ?? r?.name);
+      const bruto = r?.payload?.name ?? r?.name;
+      // a leitura veio sem o campo `name` (resposta torta): não dá para saber se o nome é provisório, então não grava
+      if (typeof bruto !== 'string') return 'ja-tem-nome';
+      const atual = texto(bruto);
       if (!provisorio(atual)) return 'ja-tem-nome';
       await chamar(ctx, 'PUT', `contacts/${contatoId}`, { corpo: { name: nome } });
       return 'gravado';

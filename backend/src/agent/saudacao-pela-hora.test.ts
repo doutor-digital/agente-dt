@@ -459,7 +459,7 @@ const modelo = (reply: string) =>
 async function sofiaDoCrmNovo(slug: string, reply: string, quando: Date = TARDE) {
   const simuladas: Array<{ automacao: string; s: Simulacao }> = [];
   const r = await rodarSofiaDoChatwoot(
-    { unit: unidade(slug), falas: [{ role: 'user', content: 'oi' }], conversa: 12, modo: 'ligado', lida, chat, agora: () => quando },
+    { caixa: 2, unit: unidade(slug), falas: [{ role: 'user', content: 'oi' }], conversa: 12, modo: 'ligado', lida, chat, agora: () => quando },
     { rodarTeste: modelo(reply), simular: ((_u: unknown, automacao: string, s: Simulacao) => void simuladas.push({ automacao, s })) as never },
   );
   return { resposta: r!.resposta, simuladas: simuladas.filter((x) => x.automacao === ID_AUTOMACAO_SAUDACAO) };
@@ -529,7 +529,7 @@ test('CRM novo: mensagem SEGURADA pelo preço único não anota a saudação (el
   const rodar = async (reply: string) => {
     const simuladas: Array<{ automacao: string; s: Simulacao }> = [];
     const r = await rodarSofiaDoChatwoot(
-      { unit: u, falas: [{ role: 'user', content: 'oi' }], conversa: 12, modo: 'ligado', lida, chat, agora: () => TARDE },
+      { caixa: 2, unit: u, falas: [{ role: 'user', content: 'oi' }], conversa: 12, modo: 'ligado', lida, chat, agora: () => TARDE },
       { rodarTeste: modelo(reply), precoUnico: 'ligado', simular: ((_x: unknown, automacao: string, s: Simulacao) => void simuladas.push({ automacao, s })) as never },
     );
     return { r, saudacao: simuladas.filter((x) => x.automacao === ID_AUTOMACAO_SAUDACAO) };
@@ -546,7 +546,7 @@ test('CRM novo em modo de observação (a mensagem não chega ao paciente): com 
   _semearParaTeste([{ slug: 'crm-obs', automacao: ID_AUTOMACAO_SAUDACAO, estado: 'ligado' }]);
   const simuladas: Array<{ automacao: string; s: Simulacao }> = [];
   await rodarSofiaDoChatwoot(
-    { unit: unidade('crm-obs'), falas: [{ role: 'user', content: 'oi' }], conversa: 12, modo: 'seco', lida, chat, agora: () => TARDE },
+    { caixa: 2, unit: unidade('crm-obs'), falas: [{ role: 'user', content: 'oi' }], conversa: 12, modo: 'seco', lida, chat, agora: () => TARDE },
     { rodarTeste: modelo(TEXTO), simular: ((_u: unknown, automacao: string, s: Simulacao) => void simuladas.push({ automacao, s })) as never },
   );
   const s = simuladas.filter((x) => x.automacao === ID_AUTOMACAO_SAUDACAO);
