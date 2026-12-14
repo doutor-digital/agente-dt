@@ -137,12 +137,14 @@ test('CASO 2 do senior: conversa com mensagem NÃO LIDA nunca é escondida da li
 
 test('CASO 3 do senior: tela do contato — conversa aberta só com anexo (prévia vazia) NÃO some, nunca esconde aberta; resolvida com prévia boa sai', () => {
   const aberta = conv(5, 2, 90, { pessoa: 9, nome: 'Loide' }); // só anexo: sem prévia
-  const velha = conv(4, 2, 10, { pessoa: 9, nome: 'Loide', status: 'resolved', previa: 'Obrigada, até a próxima' });
+  const velha = conv(4, 2, 10, { pessoa: 9, nome: 'Loide', status: 'resolved', previa: 'Obrigada, até a próxima', naoLidas: 0 });
   const linhas = [
     { chave: 'linha-da-aberta', nome: 'Loide', texto: 'Loide Não oficial · 5883 Imagem' },
     { chave: 'linha-da-velha', nome: 'Loide', texto: 'Loide Não oficial · 5883 Obrigada, até a próxima' },
   ];
-  assert.deepEqual(L.resolvidasAEsconder(linhas, [aberta, velha], CAIXAS, [aberta, velha]), ['linha-da-velha']);
+  assert.deepEqual(L.resolvidasAEsconder(linhas, [aberta, velha], CAIXAS, [aberta, velha]), [], 'a aberta só com anexo pode ser a dona da linha da resolvida (mesma pessoa, mesma caixa, sem prévia): na dúvida nada some');
+  const outraCaixa = conv(8, 10, 95, { pessoa: 9, nome: 'Loide' });
+  assert.deepEqual(L.resolvidasAEsconder(linhas, [outraCaixa, velha], CAIXAS, [outraCaixa, velha]), ['linha-da-velha'], 'a sem prévia está em OUTRA caixa: a linha da resolvida é dela');
   const curta = conv(6, 2, 10, { pessoa: 9, nome: 'Loide', status: 'resolved', previa: 'oi' });
   assert.deepEqual(L.resolvidasAEsconder([{ chave: 'x', nome: 'Loide', texto: 'Loide Não oficial · 5883 oi' }], [aberta, curta], CAIXAS, [aberta, curta]), [], 'prévia curta: não decide');
   const abertaComPrevia = conv(7, 2, 90, { pessoa: 9, nome: 'Loide', previa: 'Obrigada, até a próxima' });
@@ -174,7 +176,7 @@ test('mensagens da outra conversa: SÓ públicas de entrada e saída; nota priva
 
 test('tela do contato: só as RESOLVIDAS saem, nunca as abertas; linha de outra pessoa fica', () => {
   const aberta = conv(1, 2, 100, { previa: 'Sigo aguardando' });
-  const resolvida = conv(2, 10, 50, { status: 'resolved', previa: 'Tratamento encerrado' });
+  const resolvida = conv(2, 10, 50, { status: 'resolved', previa: 'Tratamento encerrado', naoLidas: 0 });
   const linhas = [
     { chave: 0, nome: 'Maria Teste', texto: 'Maria Teste Não oficial · 5883 Sigo aguardando' },
     { chave: 1, nome: 'Maria Teste', texto: 'Maria Teste Anúncios · 0153 Tratamento encerrado' },
@@ -333,4 +335,21 @@ test('o bloco é independente no menu.js: sem a chave o menu não muda, com ela 
     if (antes === undefined) delete process.env.CHATWOOT_CARTAO_UNICO_VISUAL_CONTAS;
     else process.env.CHATWOOT_CARTAO_UNICO_VISUAL_CONTAS = antes;
   }
+});
+
+test('CASO 3b do senior: resolvida COM mensagem não lida NUNCA some na tela do contato; sem o número de não lidas também não se decide', () => {
+  const linha = [{ chave: 'a', nome: 'Loide', texto: 'Loide Não oficial · 5883 preciso remarcar' }];
+  const resolvida = (extra: object) => ({ ...conv(4, 2, 10, { pessoa: 9, nome: 'Loide', status: 'resolved', previa: 'preciso remarcar' }), ...extra });
+  assert.deepEqual(L.resolvidasAEsconder(linha, [resolvida({ unread_count: 2 })], CAIXAS, [resolvida({ unread_count: 2 })]), []);
+  assert.deepEqual(L.resolvidasAEsconder(linha, [resolvida({ unread_count: 0 })], CAIXAS, [resolvida({ unread_count: 0 })]), ['a'], 'lida: sai');
+  const sem = resolvida({});
+  delete (sem as any).unread_count;
+  assert.deepEqual(L.resolvidasAEsconder(linha, [sem], CAIXAS, [sem]), [], 'sem o número de não lidas na resposta: não decide');
+});
+
+test('prévia de 6 letras («imagem») não identifica nada; 7 já pode', () => {
+  const seis = conv(1, 2, 100, { previa: 'imagem' });
+  assert.equal(L.casarLinha(L1('Maria Teste', 'Maria Teste Não oficial · 5883 imagem'), [seis], CAIXAS), null);
+  const sete = conv(2, 2, 100, { previa: 'imagem!' });
+  assert.equal(L.casarLinha(L1('Maria Teste', 'Maria Teste Não oficial · 5883 imagem!'), [sete], CAIXAS)!.id, 2);
 });

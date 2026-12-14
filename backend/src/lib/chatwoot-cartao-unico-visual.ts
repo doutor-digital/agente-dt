@@ -63,7 +63,7 @@ export const LOGICA_CARTAO_UNICO_VISUAL_JS = String.raw`
     return saida;
   }
   function limpar(t){ return String(t == null ? '' : t).replace(/\s+/g, ' ').trim().toLowerCase(); }
-  var PREVIA_MIN = 6; // prévia curta («oi», «ok», «Imagem») não identifica conversa nenhuma
+  var PREVIA_MIN = 7; // prévia curta («oi», «ok», «imagem») não identifica conversa nenhuma
   function previa(c){ var m = c && c.last_non_activity_message; return limpar(m && m.content).slice(0, 24); }
   // A LINHA da lista não tem o id da conversa. Ela só casa com UMA conversa se: o NOME no elemento do nome é EXATAMENTE o da pessoa, o final do número da caixa está na linha e a
   // PRÉVIA da última mensagem (obrigatória, com pelo menos PREVIA_MIN letras) está na linha. linha = { nome: texto do elemento do nome, texto: texto da linha inteira }.
@@ -78,6 +78,12 @@ export const LOGICA_CARTAO_UNICO_VISUAL_JS = String.raw`
     for (i = 0; i < lista.length; i++) { c = lista[i]; if (!c || vistas[c.id]) continue; vistas[c.id] = 1; pool.push(c); }
     for (i = 0; i < pool.length; i++) if (casa(linha, pool[i], caixas)) achadas.push(pool[i]);
     if (achadas.length !== 1) return null;
+    // outra conversa da MESMA pessoa na MESMA caixa sem prévia que sirva (só anexo, «oi»…): a linha pode ser dela, não dá para excluir — na dúvida, nada
+    var m = achadas[0], nomeM = limpar(m.meta && m.meta.sender && m.meta.sender.name);
+    for (i = 0; i < pool.length; i++) {
+      c = pool[i];
+      if (c.id !== m.id && c.inbox_id === m.inbox_id && limpar(c.meta && c.meta.sender && c.meta.sender.name) === nomeM && previa(c).length < PREVIA_MIN) return null;
+    }
     return (candidatas || []).some(function(x){ return x.id === achadas[0].id; }) ? achadas[0] : null;
   }
   // quantas PESSOAS (contatos) diferentes da lista têm este nome (exato) nesta caixa: mais de uma = a linha pode ser de OUTRA pessoa com o mesmo nome (nunca esconde)
@@ -128,7 +134,8 @@ export const LOGICA_CARTAO_UNICO_VISUAL_JS = String.raw`
     var saida = [], i, c;
     for (i = 0; i < linhas.length; i++) {
       c = casarLinha(linhas[i], convsDoContato, caixas, todas);
-      if (c && c.status === 'resolved') saida.push(linhas[i].chave);
+      // só a RESOLVIDA e SEM mensagem não lida: o paciente que escreveu e ainda não foi visto nunca some (e sem o número de não lidas explícito, não se decide)
+      if (c && c.status === 'resolved' && Number(c.unread_count) === 0) saida.push(linhas[i].chave);
     }
     return saida;
   }
@@ -195,9 +202,9 @@ const VISUAL_JS = String.raw`(function(){
   function el(tag, classe, texto){ var e = document.createElement(tag); if (classe) e.className = classe; if (texto != null) e.textContent = texto; return e; }
 
   // ── conversas do contato (API) e mensagens públicas da outra conversa (API, até 5 páginas) ──
-  function conversasDoContato(cid){
+  function conversasDoContato(cid, idadeMax){
     var c = cacheContato[cid], agora = Date.now();
-    if (c && agora - c.em < 60000) return c.p;
+    if (c && agora - c.em < (idadeMax == null ? 60000 : idadeMax)) return c.p;
     var p = api('contacts/' + cid + '/conversations').then(function(r){ return Array.isArray(r && r.payload) ? r.payload : []; });
     cacheContato[cid] = { em: agora, p: p };
     p.catch(function(){ delete cacheContato[cid]; });
@@ -297,7 +304,7 @@ const VISUAL_JS = String.raw`(function(){
   }
   function cuidarDoContato(caixas, todasDaLoja){
     var m = location.pathname.match(/\/contacts?\/(\d+)/); if (!m) return Promise.resolve();
-    return conversasDoContato(m[1]).then(function(convs){
+    return conversasDoContato(m[1], 5000).then(function(convs){ // aqui só vale leitura de poucos segundos: quem esconde linha precisa do estado de agora
       var linhas = linhasDaTela(), itens = [], i;
       for (i = 0; i < linhas.length; i++) itens.push({ chave: i, texto: linhas[i].texto, nome: linhas[i].nome });
       var sai = L.resolvidasAEsconder(itens, convs, caixas, todasDaLoja);
