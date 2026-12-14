@@ -732,6 +732,23 @@ export const AUTOMACAO_DA_REGRA: Readonly<Record<string, string>> = {
 export const AUTOMACOES_DAS_ROTINAS: readonly string[] = [...new Set(Object.values(AUTOMACAO_DA_REGRA))];
 
 /** As automações que MANDAM mensagem ao paciente (os alertas só deixam nota e avisam a equipe): são as que têm teto por dia. */
+/** Etiquetas que, relidas NA HORA do envio, seguram a mensagem ao paciente (a equipe assumiu, pediram para não insistir). */
+export const ETIQUETAS_QUE_SEGURAM_NO_ENVIO: readonly string[] = ['ia-pausada', 'sem-follow-up', 'nao-perturbar', 'não-perturbar'];
+
+/**
+ * Fase 2a do follow-up (14/12/2026): o ÚLTIMO portão da régua do CRM antes de mandar ao paciente. A decisão é tomada na listagem da caixa (início do ciclo) e
+ * o portão da Sofia pode levar segundos escrevendo; aqui se confere o que foi RELIDO agora. Devolve o motivo para segurar (não manda neste ciclo) ou null.
+ * `limite`: a mensagem mais nova que a decisão conhecia (a última da listagem; sem ela, o início do ciclo) — fala do paciente depois disso é resposta nova.
+ */
+export function motivoParaSegurarNoEnvio(r: { limite: Date; pacienteAgora: Date | null; sairEm: Date | null; etiquetas: readonly string[]; ligada: boolean }): string | null {
+  if (r.sairEm) return 'o paciente pediu SAIR';
+  const etiqueta = r.etiquetas.find((e) => ETIQUETAS_QUE_SEGURAM_NO_ENVIO.includes(e.toLowerCase()));
+  if (etiqueta) return `etiqueta «${etiqueta}»`;
+  if (r.pacienteAgora && r.pacienteAgora > r.limite) return 'o paciente escreveu depois da decisão';
+  if (!r.ligada) return 'a automação foi desligada';
+  return null;
+}
+
 export const AUTOMACOES_COM_TETO: ReadonlySet<string> = new Set(['chatwoot-rotina-esquecidos', 'chatwoot-rotina-exlead', 'chatwoot-rotina-aniversario']);
 export const TETO_ROTINA_POR_DIA = 50;
 /**
@@ -913,10 +930,26 @@ export function candidatos(c: ConversaRegua, vistos: Vistos, ajustes?: AjustesDa
   const vistaDaConversa = vistos.get(CAMPO_VISTO_CONVERSA);
   const consultaAnteriorAVista = (m: Momento): boolean => !!vistaDaConversa?.inicial && m.data.iso < diaEmBelem(vistaDaConversa.desde);
 
+  // (lido ANTES das retomadas: fase 2a do follow-up, 14/12 — a retomada de Perdido, a falta 48 h e a decisão 4/7 d também param no SAIR, na pausa da equipe e no «não perturbar»: `semRetomada`)
+  const publicaUlt = c.ultima && !c.ultima.privada ? c.ultima : null;
+  const doPaciente = publicaUlt && !publicaUlt.saida ? publicaUlt : null;
+  // quando o paciente escreveu por último: o histórico lido pelo worker (a régua não conta); sem ele, a última pública da listagem se for dele
+  const pacienteEm: Date | null = c.pacienteEscreveuEm !== undefined ? c.pacienteEscreveuEm : (doPaciente?.criadaEm ?? null);
+  // a EQUIPE humana (não a própria régua) falou por último: o histórico lido pelo worker; sem ele, a última pública da listagem se for de uma pessoa
+  const equipeUlt = publicaUlt?.saida && ((publicaUlt.autorTipo === 'user' && !publicaUlt.daRegua) || publicaUlt.eco) ? publicaUlt : null;
+  const equipeEm: Date | null = c.equipeFalouEm !== undefined ? c.equipeFalouEm : (equipeUlt?.criadaEm ?? null);
+  // o paciente pediu SAIR na última mensagem; o histórico inteiro (todas as conversas do contato) é conferido pelo worker antes de mandar
+  const pediuSair = !!doPaciente && pediuParaSair(doPaciente.texto);
+  const pausadaPelaEquipe = c.etiquetas.includes('ia-pausada');
+  const semContato =
+    pediuSair || semFollowUp || pausadaPelaEquipe || MOTIVOS_DE_PERDA_ENCERRADA.has(str(a.motivo_nao_agendamento).toLowerCase()) || c.etiquetas.some((e) => ETIQUETAS_QUE_ENCERRAM_O_CONTATO.includes(e.toLowerCase()));
+  /** retomada de lead (Perdido 48/96/120 h, falta 48 h, decisão 4/7 d): para no SAIR da última fala, na pausa da equipe e no «não perturbar» (fase 2a, 14/12).
+   *  Candidato a vaga NÃO entra aqui: tem a chave própria (`curriculo`), com seco/ligado. */
+  const semRetomada = semFollowUp || pediuSair || pausadaPelaEquipe || c.etiquetas.some((e) => ['nao-perturbar', 'não-perturbar'].includes(e.toLowerCase()));
   if (!tratamento) {
     // follow-up: perdido há 48/96/120 h (no Kommo o de 96 h está com atraso 0 — defeito; aqui 96 h)
     const perdido = etapa === 'Perdido' ? novo('etapa', 'Perdido') : null;
-    if (perdido && !semFollowUp) {
+    if (perdido && !semRetomada) {
       const chave = `perdido@${perdido.desde.toISOString()}`;
       for (const [regra, modelo] of [
         ['followup-48h', 'parau_lead_reengajamento_48h'],
@@ -960,7 +993,7 @@ export function candidatos(c: ConversaRegua, vistos: Vistos, ajustes?: AjustesDa
     if (faltou && consulta && consulta.data.iso === diaEmBelem(faltou.desde)) {
       saida.push({ regra: 'falta-mesmo-dia', modelo: 'parau_consulta_falta_mesmo_dia', chave: `faltou@${consulta.chave}`, kind: 'depois', alvo: faltou.desde });
     }
-    if (naConsulta && !ehSessao && situ === 'Não compareceu' && consulta && !semFollowUp && !consultaAnteriorAVista(consulta)) {
+    if (naConsulta && !ehSessao && situ === 'Não compareceu' && consulta && !semRetomada && !consultaAnteriorAVista(consulta)) {
       saida.push({ regra: 'falta-48h', modelo: 'parau_consulta_falta_48h', chave: consulta.chave, kind: 'depois', alvo: new Date(instante(consulta, HORA_PADRAO_DEPOIS).getTime() + tempo('falta-48h')) });
     }
     // depois do atendimento (no Kommo os de 4 e 30 dias estão "antes" da consulta — defeito; aqui DEPOIS)
@@ -968,7 +1001,7 @@ export function candidatos(c: ConversaRegua, vistos: Vistos, ajustes?: AjustesDa
       const base = instante(consulta, HORA_PADRAO_DEPOIS).getTime();
       const posConsulta = etapa === 'Compareceu' || etapa === 'Pós-consulta';
       if (etapa === 'Compareceu') saida.push({ regra: 'pos-atendimento', modelo: 'parau_consulta_pos_atendimento', chave: consulta.chave, kind: 'depois', alvo: new Date(base + tempo('pos-atendimento')) });
-      if (!semFollowUp) {
+      if (!semRetomada) {
         if (posConsulta) {
           saida.push({ regra: 'decisao-4d', modelo: 'parau_decisao_retomada_4d', chave: consulta.chave, kind: 'depois', alvo: new Date(base + tempo('decisao-4d')) });
           saida.push({ regra: 'decisao-7d', modelo: 'parau_decisao_encerramento_7d', chave: consulta.chave, kind: 'depois', alvo: new Date(base + tempo('decisao-7d')) });
@@ -1035,18 +1068,6 @@ export function candidatos(c: ConversaRegua, vistos: Vistos, ajustes?: AjustesDa
   }
 
   // ── ROTINAS E ALERTAS TRAZIDOS DA KOMMO (14/11/2026): cada uma tem a automação própria (`AUTOMACAO_DA_REGRA`), que nasce «só no papel» ──
-  const publicaUlt = c.ultima && !c.ultima.privada ? c.ultima : null;
-  const doPaciente = publicaUlt && !publicaUlt.saida ? publicaUlt : null;
-  // quando o paciente escreveu por último: o histórico lido pelo worker (a régua não conta); sem ele, a última pública da listagem se for dele
-  const pacienteEm: Date | null = c.pacienteEscreveuEm !== undefined ? c.pacienteEscreveuEm : (doPaciente?.criadaEm ?? null);
-  // a EQUIPE humana (não a própria régua) falou por último: o histórico lido pelo worker; sem ele, a última pública da listagem se for de uma pessoa
-  const equipeUlt = publicaUlt?.saida && ((publicaUlt.autorTipo === 'user' && !publicaUlt.daRegua) || publicaUlt.eco) ? publicaUlt : null;
-  const equipeEm: Date | null = c.equipeFalouEm !== undefined ? c.equipeFalouEm : (equipeUlt?.criadaEm ?? null);
-  // o paciente pediu SAIR na última mensagem; o histórico inteiro (todas as conversas do contato) é conferido pelo worker antes de mandar
-  const pediuSair = !!doPaciente && pediuParaSair(doPaciente.texto);
-  const pausadaPelaEquipe = c.etiquetas.includes('ia-pausada');
-  const semContato =
-    pediuSair || semFollowUp || pausadaPelaEquipe || MOTIVOS_DE_PERDA_ENCERRADA.has(str(a.motivo_nao_agendamento).toLowerCase()) || c.etiquetas.some((e) => ETIQUETAS_QUE_ENCERRAM_O_CONTATO.includes(e.toLowerCase()));
   const retomarFuturo = (quando: Date) => {
     const r = lerData(a.retomar_em);
     return !!r && r.iso >= diaEmBelem(quando);

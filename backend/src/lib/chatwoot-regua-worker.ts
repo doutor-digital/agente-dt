@@ -67,6 +67,7 @@ import {
   notaDoSeco,
   AUTOMACAO_DA_REGRA,
   AUTOMACOES_COM_TETO,
+  motivoParaSegurarNoEnvio,
   REGRAS_DA_REATIVACAO,
   REGRAS_SO_COM_MODELO_APROVADO,
   diaEmBelem,
@@ -176,6 +177,8 @@ export interface Chat {
    */
   templatesAprovados(caixa: number): Promise<ReadonlyMap<string, number | null>>;
   etiquetas(conversationId: number, etiquetas: string[]): Promise<void>;
+  /** As etiquetas da conversa relidas AGORA (o último portão antes de mandar ao paciente). Opcional: sem ela (testes) não se relê. */
+  etiquetasDe?(conversationId: number): Promise<string[]>;
   /**
    * Soma e/ou tira etiquetas relendo a lista na fila de gravações da conversa (o mesmo caminho da Sofia, do anúncio e do formulário): não regrava uma lista
    * velha, então não desfaz o que outro acabou de pôr. Opcional: sem ela (testes) vale `etiquetas` com a lista inteira.
@@ -560,6 +563,10 @@ export function chatDoChatwoot(ctx: ContextoChatwoot): Chat {
       await chamar(ctx, 'POST', `conversations/${conversationId}/labels`, { corpo: { labels: etiquetas } });
     },
     mudarEtiquetas: (conversationId, somar, tirar) => mudarEtiquetas(ctx, conversationId, somar, tirar),
+    async etiquetasDe(conversationId) {
+      const r = (await chamar(ctx, 'GET', `conversations/${conversationId}/labels`)) as { payload?: unknown[] } | null;
+      return Array.isArray(r?.payload) ? r.payload.map(String) : [];
+    },
     async atributos(conversationId, attrs) {
       // `attrs` é a conversa INTEIRA com `etapa` em papel (conversaDoChatwoot): volta para o nome da conta, e o que a conta não conhece fica como veio
       await chamar(ctx, 'POST', `conversations/${conversationId}/custom_attributes`, { corpo: { custom_attributes: atributosParaGravar(etapasDoContexto(ctx), attrs, true) } });
@@ -959,8 +966,12 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
           }
           continue;
         }
-        // e nunca para quem pediu SAIR (em qualquer conversa do contato, de qualquer data). Conferido DEPOIS do teto: o que o teto segura não gasta leitura do Chatwoot
-        if (falaComOPaciente && modo === 'ligado' && deps.pediuSair) {
+        // e nunca para quem pediu SAIR (em qualquer conversa do contato, de qualquer data). Conferido DEPOIS do teto: o que o teto segura não gasta leitura do Chatwoot.
+        // Fase 2a (14/12): vale para TODA mensagem ao paciente que não é lembrete de consulta (retomada de Perdido 48/96/120 h, falta 48 h, decisão 4/7 d, cobrança),
+        // não só para as rotinas — inclusive o «SAIR» respondido a uma onda de disparo. O lembrete da consulta marcada segue (é serviço, não cobrança).
+        // (só retomada/encerramento: Pix do sinal, pós-atendimento, alta e retorno são serviço do que o paciente marcou — revisão do sênior, #801)
+        const retomadaAoPaciente = !d.interna && d.texto !== null && ['retomada', 'encerramento'].includes(categoriaDaRegra(d.regra, d.texto));
+        if ((falaComOPaciente || retomadaAoPaciente) && modo === 'ligado' && deps.pediuSair) {
           let sair = pedidosDeSair.get(c.id);
           if (!sair) {
             sair = deps.pediuSair(c);
@@ -973,7 +984,12 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
             logger.warn({ err: String(err), caixa, conversa: c.id, regra: d.regra }, `${ID_REGUA}: não consegui conferir o pedido de SAIR do contato — não mando agora`);
             continue;
           }
-          if (quando) continue;
+          if (quando) {
+            if (notarCandidato(`sair|${slug}|${caixa}|${c.id}|${d.regra}|${d.chave}`)) {
+              logger.info({ caixa, slug, conversa: c.id, regra: d.regra, sairEm: quando }, `${ID_REGUA}: degrau barrado — o paciente pediu SAIR`);
+            }
+            continue;
+          }
         }
         if (mensagens >= MAX_MENSAGENS_POR_CICLO) break;
         const faltou = d.texto === null;
@@ -1151,6 +1167,30 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
               resumo.cerebroAdaptou++;
               coberturaDoReengajamento = true; // gravada DEPOIS que o envio der certo
             }
+          }
+        }
+        // ÚLTIMO PORTÃO (fase 2a, 14/12): a decisão é da listagem do início do ciclo e o portão da Sofia pode ter levado segundos escrevendo. Antes de mandar ao
+        // paciente (não lembrete de consulta), relê AGORA: o paciente escreveu? pediu SAIR? a equipe pausou / pôs «não perturbar»? a automação foi desligada?
+        // Não deu para reler = não manda neste ciclo (a regra expira só horas depois).
+        if (modo === 'ligado' && !privada && !ehLembrete) {
+          let segurar: string | null;
+          try {
+            const [pacienteAgora, sairEm, etiquetasAgora] = await Promise.all([
+              deps.chat.ultimaDoPaciente(c.id),
+              // o SAIR do histórico já foi lido neste ciclo (acima): reaproveita; um SAIR que chegou agora cai em «o paciente escreveu depois da decisão»
+              pedidosDeSair.get(c.id) ?? (deps.pediuSair ? deps.pediuSair(c) : Promise.resolve(null)),
+              deps.chat.etiquetasDe ? deps.chat.etiquetasDe(c.id) : Promise.resolve(c.etiquetas),
+            ]);
+            const ligada = (idAutomacao ? estadoDaRotina(idAutomacao) : modoDaCaixa) === 'ligado';
+            // etiqueta (ia-pausada entra sozinha quando a equipe fala) só segura retomada/encerramento: o Pix do sinal da consulta que a atendente marcou tem de sair
+            const etiquetasQueContam = retomadaAoPaciente ? etiquetasAgora : [];
+            segurar = motivoParaSegurarNoEnvio({ limite: c.ultima?.criadaEm ?? agora, pacienteAgora, sairEm: retomadaAoPaciente ? sairEm : null, etiquetas: etiquetasQueContam, ligada });
+          } catch (err) {
+            segurar = `não consegui reler a conversa (${String(err).slice(0, 120)})`;
+          }
+          if (segurar) {
+            logger.info({ caixa, slug, conversa: c.id, regra: d.regra, motivo: segurar }, `${ID_REGUA}: degrau segurado na hora do envio — ${segurar}`);
+            continue;
           }
         }
         const novo = await armazem.registrar({ caixa, conversationId: c.id, regra, chave: d.chave, modo, texto: template ? `[template ${template.nome}] ${texto}` : textoDoCerebro ? `[${ID_UM_CEREBRO}] ${texto}` : texto });
