@@ -2073,7 +2073,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     id: 'chatwoot-regua-por-pessoa',
     chave: 'CHATWOOT_REGUA_POR_PESSOA_SLUGS',
     nome: 'Régua sabe que as duas conversas são a mesma pessoa (CRM)',
-    resumo: 'A régua trata as conversas da mesma pessoa nos dois números como UMA: nada dispara por cópia do cartão, nada sai duas vezes, e a resposta por qualquer número zera a espera.',
+    resumo: 'A régua trata as conversas da mesma pessoa nos dois números como uma só: sem repetir mensagem nem perder resposta.',
     oQueFaz:
       'Só age em conversa que o cartão único já juntou (chatwoot-cartao-unico) e só com o cartão único ligado ou no papel na unidade. Ligada: (1) a etapa e os campos que chegaram por CÓPIA do cartão único nunca disparam sequência da régua, só mudança de origem (a menina, a Sofia, a agenda); (2) cada mensagem da régua sai uma vez por pessoa, nunca pelos dois números; (3) qualquer mensagem do paciente (ou da equipe) em qualquer das duas caixas conta como a última da pessoa: o «sem resposta → Perdido» e as escadas olham as duas conversas. «Só no papel» só loga quais conversas trataria como a mesma pessoa (ids e contagens); a régua segue como sempre.',
     pegadinha:

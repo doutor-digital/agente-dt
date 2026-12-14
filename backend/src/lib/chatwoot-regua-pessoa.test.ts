@@ -9,7 +9,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { automacaoPorId, verificarCatalogo } from './automacoes.js';
-import { aplicarConfigs, SEMENTE_PARAUAPEBAS } from './chatwoot-unidades.js';
+import { aplicarConfigs, SEMENTE_PARAUAPEBAS, type CaixaConfig } from './chatwoot-unidades.js';
 import { ATRIBUTO_CARIMBO, ATRIBUTO_COPIOU, atributosDepois, bloqueioDoCartaoUnico, cicloCartaoUnico, ID_CARTAO_UNICO, lerCopiados, type ConversaCrua, type PortasCartaoUnico } from './chatwoot-cartao-unico.js';
 import { camposDeCopia } from './chatwoot-cartao-unico-copia.js';
 import { ATRIBUTO_CARIMBO_DA_JUNCAO, ehConversaJunta, ID_REGUA_POR_PESSOA, maisTarde, reguaPorPessoa, ultimaDaPessoa } from './chatwoot-regua-pessoa.js';
@@ -87,7 +87,7 @@ function chatFalso(conversas: () => unknown[], o: { irmas?: Array<{ id: number; 
 
 const comPessoa = (armazem: Armazem, chat: Chat, estado: 'ligado' | 'seco' | 'desligado'): DepsDoCiclo => ({ armazem, chat, pausa: async () => undefined, estadoDaPessoa: () => estado });
 /** caixa 2 (régua) e caixa 10 (outro número) na unidade; ambas com régua, como a caixa 3 antiga e a 2 */
-async function comCaixas(corpo: () => Promise<void>, caixas = [{ id: 2, tipo: 'cloud' as const }, { id: 10, tipo: 'cloud' as const }]) {
+async function comCaixas(corpo: () => Promise<void>, caixas: CaixaConfig[] = [{ id: 2, tipo: 'cloud' }, { id: 10, tipo: 'cloud' }]) {
   aplicarConfigs([{ ...SEMENTE_PARAUAPEBAS, caixas }]);
   try { await corpo(); } finally { aplicarConfigs([SEMENTE_PARAUAPEBAS]); }
 }
