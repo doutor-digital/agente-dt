@@ -264,6 +264,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/cutucada-apos-equipe-worker.ts',
   },
   {
+    id: 'figura-lead-mudo',
+    chave: 'FIGURA_LEAD_MUDO_SLUGS',
+    nome: 'Figura ao paciente que não respondeu a saudação',
+    resumo: 'Quem escreveu uma vez e ficou 30 min calado depois da saudação recebe a figura da clínica, uma única vez.',
+    oQueFaz:
+      'A cada 5 minutos, nas conversas do Kommo com fala do paciente nas últimas 24 h, lê a conversa oficial do Kommo. Quando ela é só um bloco do paciente, depois a saudação da Sofia (ou de robô) e 30 minutos de silêncio do paciente desde a última fala da saudação, dispara o robô da unidade que manda SÓ a figura (POST /api/v4/bots/<id>/run; Tatuí 23517, Salto 24927, em CONFIG_PADRAO de figura-lead-mudo.ts ou FIGURA_LEAD_MUDO_CONFIG). Uma vez por cartão, para sempre (marca em execution_traces, id figura-lead-mudo-<unidade>-<cartão>, gravada antes do disparo). Grava no nosso histórico uma fala «[Imagem enviada pela clínica: …]» para a Sofia entender a resposta. Pedido da Dra. Luana (Salto e Tatuí), 14/12/2026.',
+    pegadinha:
+      'NASCE DESLIGADA; unidade sem robô configurado não dispara mesmo ligada (diz no log). Não dispara: unidade em pausa, pausa com data no cartão, caixinha Pausar IA, cartão fora da etapa configurada (EM QUALIFICAÇÃO: ganho, perdido e tratamento ficam de fora), paciente que respondeu, conversa em que a equipe falou, que começou por nós (disparo/modelo), que já tem imagem ou arquivo nosso, ou com a última fala do paciente há mais de 23 h (janela do WhatsApp); número interno, não-paciente e paciente da franquia (a mesma conferência da cutucada, que na dúvida não manda). Sem retroativo: só fala do paciente das últimas 24 h. NÃO depende da régua nem de anúncio (opção soAnuncio na config, padrão desligada). No máximo 10 disparos por unidade a cada 5 min. Kommo que recusou (respondeu com código) solta a marca e tenta de novo, até 3 vezes; disparo sem resposta mantém a marca (pode ter saído). Usa o cliente do Kommo SEM o freio global. Em «só no papel» registra «mandaria» e não toca no paciente.',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/figura-lead-mudo.ts',
+  },
+  {
     id: 'ja-e-paciente',
     chave: 'JA_E_PACIENTE_SLUGS',
     nome: 'Quem já é paciente não recebe mensagem de lead',
