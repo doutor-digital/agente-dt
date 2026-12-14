@@ -73,8 +73,13 @@ test('nunca: já recebeu imagem nossa (a figura manual de Tatuí)', () => {
 });
 
 test('nunca: fora da janela de 24 h do WhatsApp (23 h com folga)', () => {
-  assert.equal(decidirPelaConversa([pac(23 * 60 + 1), sofia(23 * 60)], AGORA, 30).tipo, 'nunca');
-  assert.equal(decidirPelaConversa([pac(22 * 60), sofia(22 * 60 - 1)], AGORA, 30).tipo, 'disparar');
+  assert.equal(decidirPelaConversa([pac(23 * 60 + 1), sofia(30)], AGORA, 30).tipo, 'nunca');
+  assert.equal(decidirPelaConversa([pac(22 * 60), sofia(40)], AGORA, 30).tipo, 'disparar');
+});
+
+test('nunca: saudação com mais de 3 h (ligar a chave não manda para quem foi saudado de manhã)', () => {
+  assert.equal(decidirPelaConversa([pac(182), sofia(181)], AGORA, 30).tipo, 'nunca');
+  assert.equal(decidirPelaConversa([pac(179), sofia(178)], AGORA, 30).tipo, 'disparar');
 });
 
 // ─── configuração e chave ───────────────────────────────────────────────────────────────────────
@@ -111,6 +116,10 @@ test('resultado do disparo: com código = recusado (solta a marca); «?» = sem 
   assert.deepEqual(resultadoDoTrigger({ ok: true }), { ok: true });
   assert.equal((resultadoDoTrigger({ ok: false, error: '400: Bad Request' }) as { recusado: boolean }).recusado, true);
   assert.equal((resultadoDoTrigger({ ok: false, error: '?: timeout of 15000ms exceeded' }) as { recusado: boolean }).recusado, false);
+  // 5xx (504 depois de o robô já ter rodado) NÃO é recusa: soltar a marca mandaria a figura duas vezes
+  for (const e of ['500: Internal', '502: Bad Gateway', '504: Gateway Timeout']) {
+    assert.equal((resultadoDoTrigger({ ok: false, error: e }) as { recusado: boolean }).recusado, false, e);
+  }
 });
 
 test('marca: um id por unidade e cartão (chave primária = uma vez para sempre)', () => {
@@ -275,6 +284,13 @@ test('erro do Kommo num cartão: loga e segue para o próximo', async () => {
   const r = await varrerFigura(UNIT, 'ligado', CFG, m.deps);
   assert.equal(r.erros, 1);
   assert.deepEqual(m.disparos, [{ robo: 24927, leadId: 102 }]);
+});
+
+test('teto conta também o disparo que falhou (Kommo fora não vira 30 tentativas por varredura)', async () => {
+  const leads = Array.from({ length: MAX_DISPAROS + 3 }, (_, i) => 300 + i);
+  const m = mundo({ leads, disparo: () => ({ ok: false, recusado: true, erro: '429: Too Many Requests' }) });
+  await varrerFigura(UNIT, 'ligado', CFG, m.deps);
+  assert.equal(m.disparos.length, MAX_DISPAROS);
 });
 
 test('teto de disparos por varredura: ligar a chave não solta rajada', async () => {

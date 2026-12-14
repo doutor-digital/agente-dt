@@ -18,11 +18,11 @@
  * nós (disparo/modelo), que já tem imagem ou arquivo nosso (a figura manual de Tatuí), com mais de um bloco do paciente, ou cuja última fala do
  * paciente passou de 23 h (a janela de 24 h do WhatsApp, com folga); número interno, não-paciente marcado, ou paciente da franquia (tratamento em
  * andamento, consulta futura, já é paciente) — a mesma conferência da cutucada (`porQueAFranquiaSeguraComDeps`), que NA DÚVIDA não manda.
- * SEM RETROATIVO: só olha fala do paciente das últimas 24 h, então ligar não dispara para a conversa de ontem.
+ * SEM RETROATIVO: só olha fala do paciente das últimas 24 h e saudação de até 3 h (`SAUDACAO_MAX_MS`): ligar a chave não dispara para quem foi saudado de manhã.
  * NÃO depende da régua (`follow_up_enabled`, desligada em Salto e Tatuí) nem de o cartão ter vindo de anúncio (a Luana pediu para todos).
  *
  * ERRO DO KOMMO = LOGA E SEGUE. Todas as chamadas usam o cliente SEM o freio global (lição do #778: um 403/429 aqui não pode calar a rede
- * por 30 s). Kommo que RECUSOU o disparo (respondeu com código) solta a marca e tenta de novo na varredura seguinte, até 3 vezes; disparo sem
+ * por 30 s). Kommo que RECUSOU o disparo (4xx) solta a marca e tenta de novo na varredura seguinte, até 3 vezes; 5xx ou disparo sem
  * resposta (pode ter saído) mantém a marca e não repete — duas figuras ao paciente é pior que uma perdida.
  *
  * Cada disparo grava no histórico da conversa no nosso banco (quando ela existe) uma fala da Sofia «[Imagem enviada pela clínica: …]», para a
@@ -90,6 +90,11 @@ export const estadoDaFigura = (slug: string, raw: string | undefined = process.e
 export const IDADE_MAXIMA_MS = 24 * 3_600_000;
 /** A janela de 24 h do WhatsApp, com 1 h de folga: depois disso o robô não entregaria texto livre/imagem. */
 export const JANELA_WHATSAPP_MS = 23 * 3_600_000;
+/**
+ * Saudação mais velha que isto não ganha a figura: o pedido é «30 min depois», não «20 h depois, de madrugada» — ligar a chave (ou voltar de
+ * uma queda do worker) não manda para quem foi saudado de manhã. Folga para um deploy ou uma varredura atrasada.
+ */
+export const SAUDACAO_MAX_MS = 3 * 3_600_000;
 /** Anexo nosso que já é «a figura» (ou outro material): a conversa não é mais a de quem só recebeu a saudação. */
 const ANEXOS_DE_MATERIAL = /^(picture|image|photo|file|document|video)$/i;
 
@@ -117,6 +122,7 @@ export function decidirPelaConversa(msgs: ReadonlyArray<Pick<MensagemOficial, 'd
   const pacienteEm = bloco[bloco.length - 1].em;
   if (agora.getTime() - pacienteEm.getTime() >= JANELA_WHATSAPP_MS) return { tipo: 'nunca', motivo: 'fora da janela de 24 h do WhatsApp' };
   const saudacaoEm = depois[depois.length - 1].em;
+  if (agora.getTime() - saudacaoEm.getTime() > SAUDACAO_MAX_MS) return { tipo: 'nunca', motivo: 'a saudação já passou de 3 h (sem retroativo)' };
   const libera = saudacaoEm.getTime() + minutos * 60_000;
   if (agora.getTime() < libera) return { tipo: 'esperar', ate: new Date(libera), motivo: `ainda não deu ${minutos} min da saudação` };
   return { tipo: 'disparar', saudacaoEm, pacienteEm };
@@ -198,6 +204,8 @@ export async function varrerFigura(unit: Unit, estado: Exclude<Estado, 'desligad
   resumo.candidatos = cands.length;
   if (!cands.length) return resumo;
   const ja = await deps.jaDisparados(unit.id, cands.map((c) => c.leadId));
+  /** disparos TENTADOS nesta varredura (o teto conta também os que falharam) */
+  let tentados = 0;
 
   for (const cand of cands) {
     const leadId = cand.leadId;
@@ -261,7 +269,7 @@ export async function varrerFigura(unit: Unit, estado: Exclude<Estado, 'desligad
         lembrar(chave, cand, agora.getTime() + 2 * RELER_APOS_MS);
         continue;
       }
-      if (resumo.disparados >= MAX_DISPAROS) { conta(resumo.pulados, 'teto de disparos da varredura'); continue; }
+      if (tentados >= MAX_DISPAROS) { conta(resumo.pulados, 'teto de disparos da varredura'); continue; }
       if (!(await deps.chaveLigadaAgora(unit))) return resumo;
       const marca = await deps.gravarMarca(unit, leadId, {
         robo: cfg.robo,
@@ -271,6 +279,7 @@ export async function varrerFigura(unit: Unit, estado: Exclude<Estado, 'desligad
       });
       if (marca === 'ja_existia') { conta(resumo.pulados, 'já recebeu'); continue; }
       if (marca === 'erro') { resumo.erros++; continue; }
+      tentados++;
       const r = await deps.disparar(unit, cfg.robo, leadId);
       if (r.ok) {
         resumo.disparados++;
@@ -368,14 +377,15 @@ async function soltarMarcaNoBanco(unit: Unit, leadId: number): Promise<void> {
   await prisma.executionTrace.deleteMany({ where: { id } });
 }
 
-/** Status HTTP no começo do erro de `triggerSalesbot` («400: …»); «?» = sem resposta (pode ter saído). */
+/** Status HTTP no começo do erro de `triggerSalesbot` («400: …»). Só 4xx é recusa; 5xx e «?» (sem resposta) contam como «pode ter saído». */
 export function resultadoDoTrigger(r: { ok: true } | { ok: false; error: string }): ResultadoDoDisparo {
   if (r.ok) return { ok: true };
-  return { ok: false, recusado: /^\d{3}:/.test(r.error), erro: r.error.slice(0, 300) };
+  // só 4xx prova que nada saiu; 5xx (502/504 depois de o robô rodar) e sem resposta podem ter saído: a marca fica
+  return { ok: false, recusado: /^4\d\d:/.test(r.error), erro: r.error.slice(0, 300) };
 }
 
 async function gravarNaConversaDoBanco(unit: Unit, leadId: number): Promise<void> {
-  const conversa = await prisma.conversation.findFirst({ where: { unitId: unit.id, leadId: String(leadId) }, orderBy: { lastMessageAt: 'desc' }, select: { id: true } });
+  const conversa = await prisma.conversation.findFirst({ where: { unitId: unit.id, leadId: String(leadId), channel: 'kommo_chat' }, orderBy: { lastMessageAt: 'desc' }, select: { id: true } });
   if (!conversa) return;
   await prisma.message.create({ data: { conversationId: conversa.id, role: 'assistant', content: FALA_DA_FIGURA_NO_HISTORICO, meta: { via: 'salesbot-robo', origem: ID_FIGURA } } });
 }
