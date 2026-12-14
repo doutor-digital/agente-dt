@@ -417,5 +417,85 @@ test('a tela: número do cartão é o da p35 (`o` da lista), aviso de RH fora do
   // rascunhos: guardados a cada tecla/escolha, devolvidos ao redesenhar, apagados só ao salvar ou cancelar
   assert.ok(js.includes('function guardaRascunho(') && js.includes('guardaRascunho(ev.target);') && js.includes('guardaRascunho(t);'));
   assert.ok(js.includes('var d = V.rasc[l.k];') && js.includes('var dn = V.rascNovo;'));
-  assert.ok(js.includes('delete V.rasc[k]; V.aviso') && js.includes('V.rascNovo = null; V.f'));
+  assert.ok(js.includes('delete V.rasc[k]; delete V.pendA[k]; V.aviso') && js.includes('V.rascNovo = null; V.pendN = null; V.f'));
+});
+
+// ── seguimento: depois de um «incerto» ──────────────────────────────────────────────────────
+
+/** Roda o bloco de conferência da página (entre RESOLVE_INI e RESOLVE_FIM) com o estado D/V que o teste manda. */
+function conferidor(D: any, V: any) {
+  const js = scriptDaPagina();
+  const bloco = js.slice(js.indexOf('/*RESOLVE_INI*/'), js.indexOf('/*RESOLVE_FIM*/'));
+  assert.ok(bloco.length > 200, 'o bloco existe');
+  return new Function('D', 'V', `${bloco}; return { resolvePend: resolvePend, AVISO_INCERTO: AVISO_INCERTO };`)(D, V) as { resolvePend: () => void; AVISO_INCERTO: string };
+}
+const estadoV = () => ({ abre: {} as Record<string, string | null>, rasc: {} as Record<string, unknown>, rascNovo: null as unknown, pendA: {} as Record<string, any>, pendN: null as any, aviso: '', avisoInc: '', novo: false });
+
+test('depois de um «incerto», se a lista nova JÁ traz a mesma ação do mesmo autor: fecha o formulário, apaga o rascunho e diz «Esse registro já estava salvo» (nada de Salvar ativo para repetir)', () => {
+  const agora = Date.now();
+  const D = { eu: 'Bia Atendente', leads: [{ k: '1', ac: [{ resultado: 'agendou', autor: 'Bia  Atendente', observacao: 'vem quarta', retorno_em: '2026-12-22T13:00:00.000Z', proximo_contato: null, criado_em: new Date(agora + 1000).toISOString() }] }] };
+  const V = estadoV();
+  V.abre['1'] = 'form';
+  V.rasc['1'] = { res: 'agendou', obs: 'vem quarta' };
+  V.pendA['1'] = { k: '1', res: 'agendou', obs: 'vem quarta', ag: '2026-12-22T13:00:00.000Z', ret: '', t: agora };
+  V.avisoInc = 'antigo';
+  const c = conferidor(D, V);
+  c.resolvePend();
+  assert.equal(V.abre['1'], null, 'formulário fechado');
+  assert.equal(V.rasc['1'], undefined, 'rascunho apagado');
+  assert.deepEqual(V.pendA, {});
+  assert.equal(V.aviso, 'Esse registro já estava salvo.');
+  assert.equal(V.avisoInc, '', 'nada mais a conferir');
+});
+
+test('ainda NÃO apareceu na lista (outra ação, outro autor, ação antiga ou outro lead): o formulário continua com o rascunho e o AVISO de incerteza fica no topo', () => {
+  const agora = Date.now();
+  const base = { resultado: 'msg', autor: 'Bia Atendente', observacao: 'x', retorno_em: null, proximo_contato: null, criado_em: new Date(agora + 500).toISOString() };
+  const casos: Array<[string, any]> = [
+    ['outro autor', { ...base, autor: 'Carla' }],
+    ['outro resultado', { ...base, resultado: 'caixa' }],
+    ['outra observação', { ...base, observacao: 'y' }],
+    ['ação de ANTES do envio', { ...base, criado_em: new Date(agora - 10 * 60_000).toISOString() }],
+  ];
+  for (const [nome, acao] of casos) {
+    const V = estadoV();
+    V.abre['1'] = 'form';
+    V.pendA['1'] = { k: '1', res: 'msg', obs: 'x', ag: null, ret: '', t: agora };
+    const c = conferidor({ eu: 'Bia Atendente', leads: [{ k: '1', ac: [acao] }] }, V);
+    c.resolvePend();
+    assert.equal(V.abre['1'], 'form', nome + ': o formulário segue aberto');
+    assert.ok(V.pendA['1'], nome + ': segue pendente');
+    assert.equal(V.avisoInc, c.AVISO_INCERTO, nome + ': aviso mantido');
+    assert.equal(V.aviso, '');
+  }
+  const V2 = estadoV();
+  V2.pendA['9'] = { k: '9', res: 'msg', obs: '', ag: null, ret: '', t: agora };
+  const c2 = conferidor({ eu: 'Bia', leads: [{ k: '1', ac: [] }] }, V2);
+  c2.resolvePend();
+  assert.equal(V2.avisoInc, c2.AVISO_INCERTO, 'lead que nem está na lista: segue incerto');
+});
+
+test('lead novo: depois do «incerto», se a lista já traz o MESMO lead (nome, telefone, descrição, temperatura) o formulário fecha; se não, fica com o aviso', () => {
+  const pend = { nome: 'Lead Inventado', tel: '(94) 98888-0000', g: 'A', d: 'dor na lombar', t: Date.now() };
+  const V = estadoV();
+  V.novo = true; V.rascNovo = { n: 'Lead Inventado' }; V.pendN = pend;
+  const c = conferidor({ eu: 'Bia', leads: [{ k: 'n:1', novo: true, n: 'Lead  Inventado', t: '94988880000', d: 'dor na lombar', g: 'A', ac: [] }] }, V);
+  c.resolvePend();
+  assert.equal(V.novo, false);
+  assert.equal(V.rascNovo, null);
+  assert.equal(V.pendN, null);
+  assert.equal(V.aviso, 'Esse registro já estava salvo.');
+  const V2 = estadoV();
+  V2.novo = true; V2.pendN = { ...pend };
+  const c2 = conferidor({ eu: 'Bia', leads: [{ k: 'n:1', novo: true, n: 'Outra Pessoa', t: '94988880000', d: 'dor na lombar', g: 'A', ac: [] }] }, V2);
+  c2.resolvePend();
+  assert.equal(V2.novo, true);
+  assert.equal(V2.avisoInc, c2.AVISO_INCERTO);
+});
+
+test('a página guarda o pendente ao receber «incerto»/queda de rede, confere a cada lista nova e mostra o aviso fixo no topo da lista', () => {
+  const js = scriptDaPagina();
+  assert.ok(js.includes('resolvePend(); }') || js.includes('ERRO = null; resolvePend();'), 'confere a cada carga');
+  assert.ok(js.includes('V.pendA[pend.k] = pend') && js.includes('pend.t = Date.now()'));
+  assert.ok(js.includes('if (V.avisoInc) { var ai = el(') && js.indexOf('if (V.avisoInc)') < js.indexOf('if (V.aviso) {'), 'aviso de incerteza no topo, antes do aviso de sucesso');
 });

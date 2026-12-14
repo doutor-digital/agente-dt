@@ -85,7 +85,7 @@ h1,h2,p{margin:0}
   var RT = {}; RES.forEach(function(r){ RT[r[0]] = r[1]; });
   var MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
   var S = null, ABERTA = false, D = null, ERRO = null, CARREGANDO = true, GERACAO = 0, SESSAO_RUIM = null, SEM_SESSAO = false, SALVANDO = false;
-  var V = { f: 'todos', q: '', per: 'tudo', tel: false, lim: PAG, abre: {}, novo: false, aviso: '', rasc: {}, rascNovo: null };
+  var V = { f: 'todos', q: '', per: 'tudo', tel: false, lim: PAG, abre: {}, novo: false, aviso: '', rasc: {}, rascNovo: null, pendA: {}, pendN: null, avisoInc: '' };
   var CORPO = document.getElementById('corpo');
   var topoEl = null, listaEl = null;
 
@@ -135,7 +135,7 @@ h1,h2,p{margin:0}
       if (!x.r) { ERRO = textoDoErro(0, null); }
       else if (!x.r.ok) { if (x.r.status === 401) SESSAO_RUIM = S ? S.token : null; ERRO = textoDoErro(x.r.status, x.j); if (x.r.status === 404 || x.r.status === 409) D = null; }
       else if (!x.j || !Array.isArray(x.j.leads)) { ERRO = textoDoErro(502, null); }
-      else { D = x.j; ERRO = null; }
+      else { D = x.j; ERRO = null; resolvePend(); }
       desenhaTudo();
     });
   }
@@ -215,6 +215,7 @@ h1,h2,p{margin:0}
     });
     var nv = el('button', 'novo', '+ Novo lead'); nv.type = 'button'; nv.setAttribute('data-novo', '1'); abas.appendChild(nv);
     topoEl.appendChild(abas);
+    if (V.avisoInc) { var ai = el('p', 'aviso', V.avisoInc); ai.setAttribute('role', 'alert'); topoEl.appendChild(ai); }
     if (V.aviso) { var av = el('p', 'msg ok', V.aviso); av.setAttribute('role', 'status'); topoEl.appendChild(av); }
     if (V.novo) topoEl.appendChild(formNovo());
     while (listaEl.firstChild) listaEl.removeChild(listaEl.firstChild);
@@ -304,7 +305,35 @@ h1,h2,p{margin:0}
 
   // ── gravar (um clique = um pedido; o botão fica travado até a resposta; o servidor ainda confere duplicata) ──
   function falha(m, txt){ m.className = 'msg er'; m.textContent = txt; }
-  function enviar(caminho, corpo, bt, m, depois){
+  // ── «não sei se salvou»: lembra o que foi mandado e, na próxima lista, confere se o registro apareceu (mesma ação do mesmo autor / mesmo lead novo) ──
+  /*RESOLVE_INI*/
+  var AVISO_INCERTO = 'Não sei se o último registro foi salvo. Confira na lista abaixo antes de registrar de novo.';
+  function limpo(s){ return String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); }
+  function mesmaAcao(a, p){
+    if (a.resultado !== p.res || limpo(a.autor) !== limpo(D.eu) || limpo(a.observacao) !== limpo(p.obs)) return false;
+    if (String(a.proximo_contato || '').slice(0, 10) !== String(p.ret || '').slice(0, 10)) return false;
+    var x = a.retorno_em ? Date.parse(a.retorno_em) : null, y = p.ag ? Date.parse(p.ag) : null;
+    if (x !== y) return false;
+    return Date.parse(a.criado_em) >= p.t - 120000;
+  }
+  function resolvePend(){
+    if (!D) return;
+    var achou = false, aindaPend = false, k;
+    for (k in V.pendA) {
+      var p = V.pendA[k], l = null, i;
+      for (i = 0; i < D.leads.length; i++) if (D.leads[i].k === k) { l = D.leads[i]; break; }
+      if (l && l.ac.some(function(a){ return mesmaAcao(a, p); })) { delete V.pendA[k]; V.abre[k] = null; delete V.rasc[k]; achou = true; } else aindaPend = true;
+    }
+    if (V.pendN) {
+      var n = V.pendN, dig10 = String(n.tel || '').replace(/\D/g, '');
+      var ok = D.leads.some(function(l){ return l.novo && limpo(l.n) === limpo(n.nome) && String(l.t || '') === dig10 && limpo(l.d) === limpo(n.d || '(sem descrição)') && l.g === n.g; });
+      if (ok) { V.pendN = null; V.novo = false; V.rascNovo = null; achou = true; } else aindaPend = true;
+    }
+    if (achou) V.aviso = 'Esse registro já estava salvo.';
+    V.avisoInc = aindaPend ? AVISO_INCERTO : '';
+  }
+  /*RESOLVE_FIM*/
+  function enviar(caminho, corpo, bt, m, depois, pend){
     if (SALVANDO) return;
     SALVANDO = true; bt.disabled = true; m.className = 'msg'; m.textContent = 'Salvando…';
     chamar('POST', caminho, corpo).then(function(x){
@@ -315,7 +344,7 @@ h1,h2,p{margin:0}
       var inc = x.j && x.j.incerto;
       falha(m, !x.r ? 'Não sei se salvou (a conexão caiu). Atualize a lista e confira antes de registrar de novo.' : inc ? textoDoErro(x.r.status, x.j) : 'Não salvou: ' + textoDoErro(x.r.status, x.j));
       // não sei se salvou: o botão deixa de ser «Salvar» (repetir pode gravar em dobro) e passa a só atualizar a lista, para a atendente conferir
-      if (inc || !x.r) { bt.textContent = 'Conferir na lista'; bt.removeAttribute('data-salva'); bt.removeAttribute('data-nsalva'); bt.setAttribute('data-atualizar', '1'); }
+      if (inc || !x.r) { if (pend) { pend.t = Date.now(); if (pend.k) V.pendA[pend.k] = pend; else V.pendN = pend; V.avisoInc = AVISO_INCERTO; } bt.textContent = 'Conferir na lista'; bt.removeAttribute('data-salva'); bt.removeAttribute('data-nsalva'); bt.setAttribute('data-atualizar', '1'); }
     });
   }
   // guarda o rascunho do formulário aberto (por lead) a cada tecla ou escolha
@@ -352,16 +381,16 @@ h1,h2,p{margin:0}
     if (bt.getAttribute('data-f')) { V.f = bt.getAttribute('data-f'); V.lim = PAG; desenhaLista(); return; }
     if (bt.hasAttribute('data-mais')) { V.lim += PAG; desenhaLista(); return; }
     if (bt.hasAttribute('data-novo')) { V.novo = !V.novo; V.aviso = ''; desenhaLista(); var ni = document.querySelector('.n_n'); if (ni) ni.focus(); return; }
-    if (bt.hasAttribute('data-ncancela')) { V.novo = false; V.rascNovo = null; desenhaLista(); return; }
+    if (bt.hasAttribute('data-ncancela')) { V.novo = false; V.rascNovo = null; V.pendN = null; resolvePend(); desenhaLista(); return; }
     k = bt.getAttribute('data-reg'); if (k) { V.abre[k] = V.abre[k] === 'form' ? null : 'form'; V.aviso = ''; desenhaLista(); return; }
     k = bt.getAttribute('data-his'); if (k) { V.abre[k] = V.abre[k] === 'hist' ? null : 'hist'; desenhaLista(); return; }
-    k = bt.getAttribute('data-cancela'); if (k) { V.abre[k] = null; delete V.rasc[k]; desenhaLista(); return; }
+    k = bt.getAttribute('data-cancela'); if (k) { V.abre[k] = null; delete V.rasc[k]; delete V.pendA[k]; resolvePend(); desenhaLista(); return; }
     if (bt.hasAttribute('data-nsalva')) {
       var fn = bt.closest('.f'), mn = fn.querySelector('.msg'), nome = fn.querySelector('.n_n').value.trim();
       if (!nome) { falha(mn, 'Escreva o nome.'); return; }
       enviar('/api/public/funil/resgate/lead', { nome: nome, telefone: fn.querySelector('.n_t').value.trim(), g: fn.querySelector('.n_g').value, descricao: fn.querySelector('.n_d').value.trim() }, bt, mn, function(ja){
-        V.novo = false; V.rascNovo = null; V.f = 'todos'; V.aviso = ja ? 'Esse lead já estava registrado.' : 'Lead salvo.'; carregar();
-      });
+        V.novo = false; V.rascNovo = null; V.pendN = null; V.f = 'todos'; V.aviso = ja ? 'Esse lead já estava registrado.' : 'Lead salvo.'; carregar();
+      }, { nome: nome, tel: fn.querySelector('.n_t').value.trim(), g: fn.querySelector('.n_g').value, d: fn.querySelector('.n_d').value.trim() });
       return;
     }
     k = bt.getAttribute('data-salva');
@@ -372,8 +401,8 @@ h1,h2,p{margin:0}
       var agD = ag ? new Date(ag) : null;
       if (agD && isNaN(agD.getTime())) { falha(m, 'Data da consulta inválida.'); return; }
       enviar('/api/public/funil/resgate/acao', { k: k, resultado: res, observacao: obs, agendaEm: agD ? agD.toISOString() : null, retornoEm: rt || null }, bt, m, function(ja){
-        V.abre[k] = null; delete V.rasc[k]; V.aviso = ja ? 'Esse registro já estava salvo.' : 'Registro salvo.'; carregar();
-      });
+        V.abre[k] = null; delete V.rasc[k]; delete V.pendA[k]; V.aviso = ja ? 'Esse registro já estava salvo.' : 'Registro salvo.'; carregar();
+      }, { k: k, res: res, obs: obs, ag: agD ? agD.toISOString() : null, ret: rt || '' });
     }
   });
   document.addEventListener('keydown', function(ev){ if (ev.key === 'Escape') fechar(); });
