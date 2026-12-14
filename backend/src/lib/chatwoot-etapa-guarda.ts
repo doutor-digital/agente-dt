@@ -68,6 +68,8 @@ export interface MudancaDeEtapa {
   para: string;
   /** os atributos da conversa NA HORA do aviso */
   atributos: Record<string, unknown>;
+  /** os atributos da conversa ANTES da mudança (o `previous_value` do aviso; da PRIMEIRA mudança, numa cadeia); null = o aviso não trouxe */
+  atributosAntes: Record<string, unknown> | null;
   /** o nosso código gravou esta etapa (a `etapa_origem` mudou junto, no mesmo aviso, para um valor diferente, não mais velho e escrito há pouco) */
   doSistema: boolean;
 }
@@ -121,7 +123,7 @@ export function mudancaDeEtapaDoAviso(corpo: any, caixas: Readonly<Record<number
   if (!agora_ || !para || semAcento(de) === semAcento(para)) return null;
   if (historicoSilencia(corpo)) return null;
   const doSistema = origemEhDoSistema(agora_[ATRIBUTO_ETAPA_ORIGEM], { agora: agoraMs, escritaEm: escritaDoAviso(corpo) }, antes[ATRIBUTO_ETAPA_ORIGEM]);
-  return { conversa, caixa, slug, de, para, atributos: agora_, doSistema };
+  return { conversa, caixa, slug, de, para, atributos: agora_, atributosAntes: ehObjeto(mudou.previous_value) ? mudou.previous_value : null, doSistema };
 }
 
 export type Decisao =
@@ -183,7 +185,7 @@ export interface MemoriaDaGuarda {
   /** os avisos que chegaram com a conversa ocupada, EM ORDEM (no máximo 10 por conversa) */
   pendentes: Map<string, MudancaDeEtapa[]>;
   /** a primeira mudança NÃO tratada de uma sequência (Frio → Agendado → Fechou): para onde voltar se a última também faltar dados */
-  cadeia: Map<string, { de: string; para: string; ate: number }>;
+  cadeia: Map<string, { de: string; para: string; ate: number; atributosAntes: Record<string, unknown> | null }>;
   /** instantes das últimas voltas, por conversa (para o freio) */
   voltas: Map<string, number[]>;
   /** instantes das últimas voltas, por conta */
@@ -231,7 +233,7 @@ async function conferir(m0: MudancaDeEtapa, estadoDaGuarda: EstadoDaGuarda, p: P
   // a cadeia: esta mudança parte da etapa em que a anterior (não tratada) parou? Então a «etapa de antes» que vale é a de ANTES DA PRIMEIRA
   const cad = mem.cadeia.get(k);
   mem.cadeia.delete(k);
-  const m: MudancaDeEtapa = cad && cad.ate > t0 && !m0.doSistema && semAcento(cad.para) === semAcento(m0.de) ? { ...m0, de: cad.de } : m0;
+  const m: MudancaDeEtapa = cad && cad.ate > t0 && !m0.doSistema && semAcento(cad.para) === semAcento(m0.de) ? { ...m0, de: cad.de, atributosAntes: cad.atributosAntes } : m0;
   const id = { unit: m.slug, conta: p.conta, conversa: m.conversa, de: m.de || null, para: m.para };
   // 1) o que não precisa de rede: gravação do nosso código e etapa que não exige nada
   const antes = decidir(m, { mapa: p.mapa, tem: () => true, doSistema: m.doSistema, atributos: m.atributos });
@@ -252,7 +254,7 @@ async function conferir(m0: MudancaDeEtapa, estadoDaGuarda: EstadoDaGuarda, p: P
     logger.info({ ...id, agora: typeof atributos.etapa === 'string' ? atributos.etapa : null }, 'trava-etapa: a etapa já mudou de novo, nada a fazer neste aviso');
     // esta mudança estava sem os dados (pelos atributos DO AVISO)? Então é a primeira não tratada: a volta da próxima aponta para o `de` dela
     const d1 = decidir(m, { mapa: p.mapa, tem: (c) => defs.has(c), doSistema: m.doSistema, atributos: m.atributos });
-    if (d1.acao === 'desfazer' || d1.acao === 'sem-anterior') mem.cadeia.set(k, { de: m.de, para: m.para, ate: t0 + VALIDADE_DA_CADEIA_MS });
+    if (d1.acao === 'desfazer' || d1.acao === 'sem-anterior') mem.cadeia.set(k, { de: m.de, para: m.para, ate: t0 + VALIDADE_DA_CADEIA_MS, atributosAntes: m.atributosAntes });
     return 'mudou-de-novo';
   }
   const d = decidir(m, { mapa: p.mapa, tem: (c) => defs.has(c), doSistema: m.doSistema, atributos });
@@ -264,13 +266,25 @@ async function conferir(m0: MudancaDeEtapa, estadoDaGuarda: EstadoDaGuarda, p: P
     logger.info({ ...id, falta: d.falta, estado }, 'trava-etapa: a conversa não tinha etapa antes; não desfaz (só registra)');
     return 'sem-anterior';
   }
-  // 2b) a guarda NUNCA escreve uma etapa sem os dados: a etapa para a qual voltaria (a de antes) também está incompleta com os atributos de AGORA? Então não volta, nem em seco nem ligada.
-  // É o caso do «Desfazer» do menu (grava do navegador, sem marca): Frio sem motivo → Agendado com os 4 campos → «Desfazer» devolve Frio e limpa os campos; voltar para Agendado produziria um Agendado vazio.
+  // 2b) o «Desfazer» do menu e a limpeza de campos de propósito: NÃO se volta para a etapa de antes quando a PESSOA apagou dado que ela tinha.
+  // O «Desfazer» grava do navegador, sem marca: devolve a etapa de antes e limpa os campos novos. Frio sem motivo → o menu põe Agendado com os 4 campos → «Desfazer» devolve Frio sem os campos; voltar para Agendado produziria
+  // um Agendado vazio. A regra (só ela): algum campo que a etapa de ANTES exige estava preenchido ANTES da mudança (o `previous_value` do aviso; o da PRIMEIRA mudança, numa cadeia) e está vazio AGORA → `nao-volta`.
+  // Se a etapa de antes já estava incompleta antes da mudança (Sofia → Esperando humano sem qualificação, por exemplo), voltar é só devolver o que lá estava, sem inventar nada: volta como sempre.
+  // Sem `previous_value` no aviso não dá para saber o que a pessoa apagou: onde a etapa de antes está incompleta com os atributos de agora, não volta (e diz o motivo).
   const papelDeAntes = papelDaEtapa(p.mapa, d.voltarPara);
-  const faltaDeAntes = camposQueFaltam(papelDeAntes, atributos, (c) => defs.has(c));
-  if (faltaDeAntes.length) {
-    logger.info({ ...id, faltaDeAntes, estado }, 'trava-etapa: não voltaria (etapa de antes também incompleta)');
-    return 'nao-volta';
+  const temNaConta = (c: string): boolean => defs.has(c); // as definições da CONTA: campo que ela não tem não conta como apagado
+  const faltaDeAgora = camposQueFaltam(papelDeAntes, atributos, temNaConta);
+  if (faltaDeAgora.length) {
+    if (!m.atributosAntes) {
+      logger.info({ ...id, faltaDeAgora, estado }, 'trava-etapa: não voltaria (o aviso veio sem previous_value e a etapa de antes está incompleta; não dá para saber o que foi apagado)');
+      return 'nao-volta';
+    }
+    const faltavaAntes = camposQueFaltam(papelDeAntes, m.atributosAntes, temNaConta);
+    const apagados = faltaDeAgora.filter((c) => !faltavaAntes.includes(c));
+    if (apagados.length) {
+      logger.info({ ...id, apagados, estado }, 'trava-etapa: não voltaria (a pessoa apagou dado que a etapa de antes tinha: «Desfazer» ou limpeza de propósito)');
+      return 'nao-volta';
+    }
   }
   // 3) só no papel: decide e anota, não mexe na conversa
   if (estado === 'seco') {
