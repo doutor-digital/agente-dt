@@ -1982,6 +1982,21 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/chatwoot-etapa-guarda.ts',
   },
   {
+    id: 'chatwoot-lista-faltam-dados',
+    chave: 'CHATWOOT_LISTA_FALTAM_DADOS_SLUGS',
+    nome: 'Lista diária «faltam dados» no grupo da clínica',
+    resumo: 'De manhã, o grupo da clínica recebe a lista dos pacientes que estão numa etapa mas sem os dados que ela pede.',
+    oQueFaz:
+      'Uma vez por dia (segunda a sábado, entre 8h30 e 11h no horário da clínica) o grupo de WhatsApp da clínica recebe «Bom dia! Estes pacientes estão numa etapa, mas ainda faltam dados para preencher», agrupados por etapa, só com o PRIMEIRO nome do paciente, o que falta em palavras simples (a data da consulta, o valor fechado, as ligações…) e o link da conversa. Até 12 pacientes por mensagem (o resto vira «e mais N»). Só conversas abertas. A regra do que cada etapa pede é a mesma do cartão da tela e da trava no servidor (chatwoot-etapa-exige.ts). «Só no papel» não manda nada: anota na marca do dia e escreve no log «mandaria a lista» com a CONTAGEM de pacientes.',
+    pegadinha:
+      'NASCE DESLIGADA em toda unidade e MANDA MENSAGEM: só a Doutor Digital liga, primeiro em «só no papel». Vale por caixa (a caixa com lista de automações precisa citar `chatwoot-lista-faltam-dados`). Usa o grupo do aviso de demora (CRM_DEMORA_GRUPOS) e o canal dos avisos (EVOLUTION_ALERT_*): sem grupo ou sem canal não manda (só o log). Sem ninguém para listar não manda nada. A marca do dia é uma linha em `chatwoot_regua_disparo` (regra «faltam-dados-lista», conversa 0, chave «unidade|dia»): reinício ou dois processos nunca mandam duas vezes; se o envio NÃO saiu a marca some e tenta de novo no ciclo seguinte (a cada 10 min, dentro da janela); se ficou INCERTO a marca fica (nunca em dobro). Nome completo, telefone e fala do paciente nunca vão ao grupo. Em conta com nomes próprios de etapa, a lista usa os nomes da conta.',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/chatwoot-faltam-dados-lista.ts',
+  },
+  {
     id: 'chatwoot-sofia-parou',
     chave: 'CHATWOOT_SOFIA_PAROU_SLUGS',
     nome: 'Alerta «Sofia parou» no WhatsApp da recepção',
