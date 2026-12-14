@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 process.env.SESSION_JWT_SECRET ??= 'abcdefghijklmnopqrstuvwxyz0123456789ABCD';
-const { agendadosPorPagamento, idsAgendadosAgora } = await import('./agendados-pagamento.js');
+const { agendadosPorPagamento, agendadosAgoraEPassou } = await import('./agendados-pagamento.js');
 const { montarMarketing } = await import('./chatwoot-gestor.js');
 
 // dados FICTÍCIOS (telefone de exemplo, sem relação com paciente real)
@@ -69,19 +69,29 @@ test('«sem a informação» fica em linha própria: só `false`/«não» preenc
   assert.deepEqual(agendadosPorPagamento(cs, new Set([1, 2, 3]), false), { total: 3, com: 0, sem: 1, semInformacao: 2, pagaram: 0 });
 });
 
-test('Agendados AGORA: quem está hoje em Agendado ou Confirmado (não só quem entrou no período), com a mesma regra de contagem', () => {
+test('Agendados AGORA: quem está hoje em Agendado/Confirmado por pessoa; consulta que já passou vai à parte; sem data conta como agora', () => {
   const cs = [
-    conv(1, '+5500000000001', { etapa: 'Agendado', pagamento_antecipado: true }, ['pagou-antecipado']),
-    conv(2, '+5500000000002', { etapa: 'Confirmado' }),
-    conv(3, '+5500000000003', { etapa: 'Compareceu', pagamento_antecipado: true }),
-    conv(4, '+5500000000004', { etapa: 'Agendado', pagamento_antecipado: false }),
-    conv(5, '+5500000000001', { etapa: 'Agendado' }, [], 77), // a mesma pessoa do 1 em outra caixa: uma vez só
+    conv(1, '+5500000000001', { etapa: 'Agendado', data_consulta: '2026-12-20', pagamento_antecipado: true }, ['pagou-antecipado']),
+    conv(2, '+5500000000002', { etapa: 'Confirmado', data_consulta: '2026-12-14' }), // hoje: ainda é agora
+    conv(3, '+5500000000003', { etapa: 'Compareceu', data_consulta: '2026-12-20', pagamento_antecipado: true }), // outra etapa: fora
+    conv(4, '+5500000000004', { etapa: 'Agendado', data_consulta: '2026-12-10', pagamento_antecipado: false }), // já passou
+    conv(5, '+5500000000001', { etapa: 'Agendado', data_consulta: '2026-12-01' }, [], 77), // a mesma pessoa do 1, outra caixa, data velha: ela segue AGORA (uma consulta futura)
+    conv(6, '+5500000000006', { etapa: 'Agendado' }), // sem data: agora
+    conv(7, '+5500000000007', { etapa: 'Agendado', data_consulta: '2026-12-01' }), // já passou, sem informação
   ];
-  assert.deepEqual([...idsAgendadosAgora(cs)].sort(), [1, 2, 4, 5]);
-  assert.deepEqual(agendadosPorPagamento(cs, idsAgendadosAgora(cs), false), { total: 3, com: 1, sem: 1, semInformacao: 1, pagaram: 1 });
+  const r = agendadosAgoraEPassou(cs, '2026-12-14', false)!;
+  assert.deepEqual(r.agora, { total: 3, com: 1, sem: 0, semInformacao: 2, pagaram: 1 });
+  assert.deepEqual(r.jaPassou, { total: 2, com: 0, sem: 1, semInformacao: 1, pagaram: 0 });
+  assert.equal(agendadosAgoraEPassou(cs, '2026-12-14', true), null, 'conta sem antecipado: sem divisão');
+});
+
+test('Marketing: «agora» e «já passou» vêm das conversas de TODAS as caixas de paciente (inclui a de anúncios); o «no período» usa o que a régua viu; os outros números seguem das conversas da régua', () => {
   const periodo = { chave: 'mes', de: '2026-12-01', ate: '2026-12-14', inicioMs: 0, fimMs: Date.now(), rotulo: 'Mês', rotuloAnterior: 'mês passado', anterior: { inicioMs: 0, fimMs: 0, de: '', ate: '' } } as never;
-  const r = montarMarketing({ conversas: cs, referrals: new Map(), periodo, agendaramNoPeriodo: new Set([2]) }, Date.now());
-  assert.equal(r.agendadosPagamento!.total, 1, 'o período mostra só quem entrou nele');
-  assert.equal(r.agendadosAgora!.total, 3, 'agora mostra todos os que estão em Agendado/Confirmado');
-  assert.equal(montarMarketing({ conversas: cs, referrals: new Map(), periodo, agendaramNoPeriodo: new Set(), semAntecipado: true }, Date.now()).agendadosAgora, null);
+  const regua = [conv(1, '+5500000000001', { etapa: 'Agendado', data_consulta: '2099-01-01' })];
+  const anuncios = [conv(2, '+5500000000002', { etapa: 'Agendado', data_consulta: '2099-01-01', pagamento_antecipado: true })];
+  const r = montarMarketing({ conversas: regua, conversasDePacientes: [...regua, ...anuncios], referrals: new Map(), periodo, agendaramNoPeriodo: new Set([1]), agendaramPacientes: new Set([1]) }, Date.now());
+  assert.equal(r.agendadosAgora!.agora.total, 2, 'a caixa de anúncios entra em «agora»');
+  assert.equal(r.agendadosPagamento!.total, 1, 'no período só o que a régua viu');
+  assert.equal(r.cartoes.amanheceram, 0, 'os cartões do Marketing seguem lendo só as conversas da régua');
+  assert.equal(montarMarketing({ conversas: regua, referrals: new Map(), periodo, agendaramNoPeriodo: new Set(), semAntecipado: true }, Date.now()).agendadosAgora, null);
 });

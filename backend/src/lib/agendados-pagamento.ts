@@ -39,31 +39,19 @@ function chaveDaPessoa(c: any): string {
   return id ? `s:${id}` : `c:${texto(c?.id)}`;
 }
 
-/** Quem ESTÁ agora em Agendado ou Confirmado (a etapa de hoje, não a do período): o conjunto de ids para a mesma divisão. */
-export function idsAgendadosAgora(conversas: readonly any[]): Set<number> {
-  const ids = new Set<number>();
-  for (const c of conversas) {
-    const e = texto(c?.custom_attributes?.etapa);
-    if (e === 'Agendado' || e === 'Confirmado') ids.add(Number(c.id));
-  }
-  return ids;
+type Pessoa = { sim: boolean; informado: boolean; pagou: boolean; naoPassou: boolean };
+
+function somar(p: Pessoa, c: any): void {
+  const a = c?.custom_attributes && typeof c.custom_attributes === 'object' ? (c.custom_attributes as Record<string, unknown>) : {};
+  const etiquetas: string[] = Array.isArray(c?.labels) ? c.labels.map(String) : [];
+  if (ehSim(a.pagamento_antecipado)) p.sim = true;
+  if (preenchido(a.pagamento_antecipado)) p.informado = true;
+  if (etiquetas.includes(ETIQUETA_PAGOU_ANTECIPADO)) p.pagou = true;
 }
 
-export function agendadosPorPagamento(conversas: readonly any[], agendados: ReadonlySet<number>, semAntecipado: boolean): AgendadosPorPagamento | null {
-  if (semAntecipado) return null;
-  const pessoas = new Map<string, { sim: boolean; informado: boolean; pagou: boolean }>();
-  for (const c of conversas) {
-    if (!agendados.has(Number(c?.id))) continue;
-    const a = c?.custom_attributes && typeof c.custom_attributes === 'object' ? (c.custom_attributes as Record<string, unknown>) : {};
-    const etiquetas: string[] = Array.isArray(c?.labels) ? c.labels.map(String) : [];
-    const p = pessoas.get(chaveDaPessoa(c)) ?? { sim: false, informado: false, pagou: false };
-    if (ehSim(a.pagamento_antecipado)) p.sim = true;
-    if (preenchido(a.pagamento_antecipado)) p.informado = true;
-    if (etiquetas.includes(ETIQUETA_PAGOU_ANTECIPADO)) p.pagou = true;
-    pessoas.set(chaveDaPessoa(c), p);
-  }
-  const r: AgendadosPorPagamento = { total: pessoas.size, com: 0, sem: 0, semInformacao: 0, pagaram: 0 };
-  for (const p of pessoas.values()) {
+function contar(pessoas: Iterable<Pessoa>, total: number): AgendadosPorPagamento {
+  const r: AgendadosPorPagamento = { total, com: 0, sem: 0, semInformacao: 0, pagaram: 0 };
+  for (const p of pessoas) {
     if (p.sim || p.pagou) {
       r.com++;
       if (p.pagou) r.pagaram++;
@@ -71,4 +59,39 @@ export function agendadosPorPagamento(conversas: readonly any[], agendados: Read
     else r.semInformacao++;
   }
   return r;
+}
+
+export function agendadosPorPagamento(conversas: readonly any[], agendados: ReadonlySet<number>, semAntecipado: boolean): AgendadosPorPagamento | null {
+  if (semAntecipado) return null;
+  const pessoas = new Map<string, Pessoa>();
+  for (const c of conversas) {
+    if (!agendados.has(Number(c?.id))) continue;
+    const p = pessoas.get(chaveDaPessoa(c)) ?? { sim: false, informado: false, pagou: false, naoPassou: true };
+    somar(p, c);
+    pessoas.set(chaveDaPessoa(c), p);
+  }
+  return contar(pessoas.values(), pessoas.size);
+}
+
+/**
+ * «Agendados AGORA»: quem ESTÁ hoje em Agendado ou Confirmado (a etapa de hoje, não a do período), por pessoa. A pessoa cuja consulta já PASSOU (todas as conversas dela
+ * em Agendado/Confirmado têm data_consulta antes de `hoje`, YYYY-MM-DD) não é «agendada agora»: vai à parte em `jaPassou` («atualizar o cartão»). Sem data ou com data de hoje em diante: agora.
+ */
+export function agendadosAgoraEPassou(conversas: readonly any[], hoje: string, semAntecipado: boolean): { agora: AgendadosPorPagamento; jaPassou: AgendadosPorPagamento } | null {
+  if (semAntecipado) return null;
+  const pessoas = new Map<string, Pessoa>();
+  for (const c of conversas) {
+    const e = texto(c?.custom_attributes?.etapa);
+    if (e !== 'Agendado' && e !== 'Confirmado') continue;
+    const d = texto(c?.custom_attributes?.data_consulta).slice(0, 10);
+    const passada = /^\d{4}-\d{2}-\d{2}$/.test(d) && d < hoje;
+    const k = chaveDaPessoa(c);
+    const p = pessoas.get(k) ?? { sim: false, informado: false, pagou: false, naoPassou: false };
+    somar(p, c);
+    if (!passada) p.naoPassou = true;
+    pessoas.set(k, p);
+  }
+  const todas = [...pessoas.values()];
+  const agora = todas.filter((p) => p.naoPassou), passou = todas.filter((p) => !p.naoPassou);
+  return { agora: contar(agora, agora.length), jaPassou: contar(passou, passou.length) };
 }
