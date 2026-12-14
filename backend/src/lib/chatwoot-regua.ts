@@ -18,6 +18,7 @@ import { TEXTOS_PARAU } from './chatwoot-regua-textos.js';
 import { detectarPromessa } from './prometeu-sem-marcar.js';
 import { pediuParaSair } from './campanha/metricas.js';
 import { ehEncerramento } from './encerramento.js';
+import { camposDeCopia } from './chatwoot-cartao-unico-copia.js';
 import { SEMENTE_PARAUAPEBAS, ehUsuarioCelular } from './chatwoot-unidades.js';
 // Caixa→unidade, caixas de nuvem/histórico, gerente: agora vêm da configuração por unidade (`chatwoot-unidades.ts`, tabela
 // `unit_chatwoot`); os nomes e o formato antigos continuam aqui para quem já importava deles daqui.
@@ -223,6 +224,11 @@ export interface ConversaRegua {
    * Ausente = conversa que não é da Kommo (ou importada sem a lista): vale a regra de sempre (etiqueta `historico`).
    */
   kommoCapiInicial?: string[];
+  /**
+   * Os campos do cartão que esta conversa RECEBEU por cópia do cartão único (`chatwoot-cartao-unico`) e que ainda têm o valor copiado (`cartao_unico_copiou`). O CAPI não manda evento nascido
+   * deles (o evento já nasceu na outra conversa da pessoa). Ausente = nenhum.
+   */
+  camposDeCopiaDoCartaoUnico?: string[];
 }
 
 /** A 1ª vez que o worker viu a conversa com este valor neste campo. */
@@ -1448,6 +1454,8 @@ export function conversaDoChatwoot(raw: any, mapa?: MapaDeEtapas | null): Conver
     telefone: str(sender.phone_number),
     ...(Number.isInteger(Number(sender.id)) && Number(sender.id) > 0 ? { contatoId: Number(sender.id) } : {}),
     ...(typeof raw?.priority === 'string' && raw.priority ? { prioridade: raw.priority } : {}),
+    // lido dos atributos COMO O CHATWOOT OS TEM (nomes da conta), nunca em papel: o valor copiado foi gravado assim
+    ...(camposDeCopia(raw?.custom_attributes).length ? { camposDeCopiaDoCartaoUnico: camposDeCopia(raw?.custom_attributes) } : {}),
     ...(importadaDaKommo(raw) && Array.isArray(raw.additional_attributes[KOMMO_CAPI_INICIAL]) ? { kommoCapiInicial: raw.additional_attributes[KOMMO_CAPI_INICIAL].map(String) } : {}),
   };
   // o mapa de etapas da conta vai junto, MAS fora do que se enumera (JSON, spread, deepEqual): `atualizarVistos` o usa para ler a memória em PAPEL. Sem mapa, a conversa é a de sempre.
