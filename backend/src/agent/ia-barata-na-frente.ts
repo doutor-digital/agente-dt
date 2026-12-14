@@ -26,18 +26,27 @@
  * Parauapebas liga SÓ o CRM e a de Araguaína segue SÓ no Kommo (o piloto de Araguaína mede até 18/12 e nada do caminho dele mudou). No CRM as
  * ferramentas agem de verdade (agenda, Pix, cadastro): a decisão da frente vem ANTES de o laço executar qualquer ferramenta, então a chamada
  * da frente que não vale nunca roda.
+ *
+ * MODELO POR UNIDADE (teste de 2 semanas, João 14/12/2026 16:05: «Aprovo teste 2 semanas com 5»; só no Kommo): `modeloDaFrenteDaUnidade` escolhe
+ * quem atende na frente por chave própria em `unit_automacoes` — `ia-barata-frente-luna` (gpt-5.6-luna pela OpenAI) ou `ia-barata-frente-deepseek`
+ * (DeepSeek pelo OpenRouter, retenção zero em toda chamada; pronta e NÃO ligada). Sem chave = Haiku (Araguaína não muda). As regras de subir são as
+ * mesmas; fora da Anthropic o histórico passa por `mensagensParaOpenAI` e as ferramentas por `ferramentasParaOpenAI`; o aquecedor só aquece a frente Haiku.
  */
 import { ChatAnthropic } from '@langchain/anthropic';
+import { ChatOpenAICompletions } from '@langchain/openai';
 import { DynamicStructuredTool } from '@langchain/core/tools';
-import { SystemMessage, type AIMessage, type BaseMessage } from '@langchain/core/messages';
+import { convertToOpenAITool } from '@langchain/core/utils/function_calling';
+import { AIMessage as MensagemDaIA, HumanMessage, SystemMessage, ToolMessage, type AIMessage, type BaseMessage } from '@langchain/core/messages';
 import { z } from 'zod';
 import { estadoDaAutomacao, type Estado } from '../lib/automacoes-estado.js';
+import { logger } from '../lib/logger.js';
 import { LLM_TIMEOUT_MS, configurarRaciocinioAnthropic, type invokeChatModel } from '../services/openai.service.js';
 import { withTimeout } from './llm-policy.js';
 import { semRaciocinioParaPlanoB } from './raciocinio-plano-b.js';
 
 export const ID_IA_BARATA_NA_FRENTE = 'ia-barata-na-frente';
-export const UNIDADES_DO_PILOTO_IA_BARATA: readonly string[] = ['doutor-hernia-araguaina'];
+/** Kommo. Imperatriz entrou em 14/12 (teste de 2 semanas, João: «Aprovo teste 2 semanas com 5»), com a Luna na frente (`ia-barata-frente-luna`). */
+export const UNIDADES_DO_PILOTO_IA_BARATA: readonly string[] = ['doutor-hernia-araguaina', 'doutor-hernia-imperatriz'];
 /** As unidades em que a frente atende no CRM (Chatwoot). Lista FECHADA e separada da do Kommo: a mesma chave `ia-barata-na-frente` liga cada caminho só na sua lista. */
 export const UNIDADES_DO_PILOTO_IA_BARATA_NO_CRM: readonly string[] = ['doutor-hernia-parauapebas'];
 export const MODELO_DA_FRENTE = 'claude-haiku-5-5';
@@ -178,7 +187,9 @@ export function decidirDaFrente(
 ): DecisaoDaFrente {
   const chamadas = resposta.tool_calls ?? [];
   // o raciocínio conta dentro do max_tokens: resposta que parou no limite está cortada no meio — não vai ao paciente
-  if (resposta.response_metadata?.stop_reason === 'max_tokens') return { tipo: 'sobe', ferramenta: null, motivo: 'resposta cortada no limite de tokens' };
+  // (a OpenAI/OpenRouter da frente por unidade avisa o corte em `finish_reason: 'length'`)
+  if (resposta.response_metadata?.stop_reason === 'max_tokens' || resposta.response_metadata?.finish_reason === 'length')
+    return { tipo: 'sobe', ferramenta: null, motivo: 'resposta cortada no limite de tokens' };
   if (resposta.invalid_tool_calls?.length) return { tipo: 'sobe', ferramenta: resposta.invalid_tool_calls[0]?.name ?? null, motivo: 'chamada de ferramenta malformada' };
   const fora = chamadas.find((c) => !pode.has(c.name) || (argumentosPermitidos?.[c.name] ? !argumentosPermitidos[c.name]!(c.args) : false));
   if (fora) {
@@ -215,8 +226,181 @@ export function criarModeloDaFrente(apiKey: string, maxTokens: number = MAX_TOKE
   });
 }
 
+// ——— QUAL modelo atende na frente, POR UNIDADE (teste de 2 semanas, João 14/12/2026 16:05: «Aprovo teste 2 semanas com 5») ———
+//
+// Só no caminho do Kommo (`buildAgentGraph`); o CRM segue com o Haiku. Cada unidade do piloto escolhe o modelo por uma chave PRÓPRIA em
+// `unit_automacoes` (a mesma tela/tabela das outras chaves). Sem chave = Haiku (Araguaína não muda). As regras de subir ao modelo da unidade, a lista
+// `PODE_SOZINHA`, a nota e o «subiu, fica» são as MESMAS para qualquer modelo: só troca quem responde a volta.
+
+export type IdDaFrente = 'haiku' | 'luna' | 'deepseek';
+export interface ModeloDaFrente {
+  id: IdDaFrente;
+  /** O nome que vai à API e a `llm_calls.model` (o preço sai da tabela `MODEL_PRICES` por este nome). */
+  modelo: string;
+  /** O que vai em `llm_calls.provider`. */
+  provedor: 'anthropic' | 'openai' | 'openrouter';
+}
+export const MODELOS_DA_FRENTE: Readonly<Record<IdDaFrente, ModeloDaFrente>> = {
+  haiku: { id: 'haiku', modelo: MODELO_DA_FRENTE, provedor: 'anthropic' },
+  // a âncora das rodadas 2 e 3 do replay (raciocínio baixo, Chat Completions): 61% de acerto, 5% inventou, R$ 48/mês nas 3 clínicas
+  luna: { id: 'luna', modelo: 'gpt-5.6-luna', provedor: 'openai' },
+  // pronto, SEM ligar (grupos 4 e 5 esperam o João): fornecedor chinês, só pelo OpenRouter com retenção zero — ver `PROVEDOR_OPENROUTER`
+  deepseek: { id: 'deepseek', modelo: 'deepseek/deepseek-v4.1-flash-1017', provedor: 'openrouter' },
+};
+export const ID_FRENTE_LUNA = 'ia-barata-frente-luna';
+export const ID_FRENTE_DEEPSEEK = 'ia-barata-frente-deepseek';
+/** O raciocínio da Luna e do DeepSeek no replay (rodadas 2 e 3): baixo. */
+export const ESFORCO_DA_FRENTE_FORA_DA_ANTHROPIC = 'low' as const;
+export const URL_DO_OPENROUTER = 'https://openrouter.ai/api/v1';
+/**
+ * Vai no corpo de TODA chamada ao OpenRouter (decisão do João: texto de paciente só em endpoint com retenção zero e sem uso para treino). O mesmo
+ * da bancada: `quantizations` evita servidor que roda o modelo comprimido (a nota da bancada saiu com estas).
+ */
+export const PROVEDOR_OPENROUTER = {
+  zdr: true,
+  data_collection: 'deny',
+  allow_fallbacks: true,
+  quantizations: ['bf16', 'fp16', 'fp8', 'unknown'],
+} as const;
+
+export interface ChavesDaFrente {
+  openai?: string | undefined;
+  openrouter?: string | undefined;
+}
+const chavesDoAmbiente = (): ChavesDaFrente => ({ openai: process.env.OPENAI_API_KEY, openrouter: process.env.OPENROUTER_API_KEY });
+const avisosDaFrente = new Set<string>();
+function avisarUmaVez(slug: string, motivo: string): void {
+  const k = `${slug}:${motivo}`;
+  if (avisosDaFrente.has(k)) return;
+  avisosDaFrente.add(k);
+  logger.warn({ unit: slug, piloto: ID_IA_BARATA_NA_FRENTE }, `IA da frente: ${motivo} — a frente fica no Haiku`);
+}
+
+/**
+ * O modelo da frente desta unidade. Haiku quando: a unidade não é do piloto do Kommo, nenhuma chave de modelo ligada, as DUAS ligadas (escolha
+ * ambígua), ou falta a chave de API do provedor no serviço (DeepSeek sem `OPENROUTER_API_KEY`, Luna sem `OPENAI_API_KEY`) — nos dois últimos casos
+ * loga uma vez por processo. Só decide o modelo: quem liga a frente continua sendo `ia-barata-na-frente`.
+ */
+export function modeloDaFrenteDaUnidade(
+  slug: string,
+  chaves: ChavesDaFrente = chavesDoAmbiente(),
+  raw: { luna?: string | undefined; deepseek?: string | undefined } = {
+    luna: process.env.IA_BARATA_FRENTE_LUNA_SLUGS,
+    deepseek: process.env.IA_BARATA_FRENTE_DEEPSEEK_SLUGS,
+  },
+): ModeloDaFrente {
+  if (!UNIDADES_DO_PILOTO_IA_BARATA.includes(slug)) return MODELOS_DA_FRENTE.haiku;
+  const luna = estadoDaAutomacao(slug, ID_FRENTE_LUNA, raw.luna) === 'ligado';
+  const deepseek = estadoDaAutomacao(slug, ID_FRENTE_DEEPSEEK, raw.deepseek) === 'ligado';
+  if (luna && deepseek) {
+    avisarUmaVez(slug, `${ID_FRENTE_LUNA} e ${ID_FRENTE_DEEPSEEK} ligadas juntas (escolha ambígua)`);
+    return MODELOS_DA_FRENTE.haiku;
+  }
+  if (deepseek) {
+    if (chaves.openrouter) return MODELOS_DA_FRENTE.deepseek;
+    avisarUmaVez(slug, `${ID_FRENTE_DEEPSEEK} ligada sem OPENROUTER_API_KEY no serviço`);
+    return MODELOS_DA_FRENTE.haiku;
+  }
+  if (luna) {
+    if (chaves.openai) return MODELOS_DA_FRENTE.luna;
+    avisarUmaVez(slug, `${ID_FRENTE_LUNA} ligada sem OPENAI_API_KEY no serviço`);
+    return MODELOS_DA_FRENTE.haiku;
+  }
+  return MODELOS_DA_FRENTE.haiku;
+}
+
+/** A frente (Haiku) atende nesta unidade agora: só ela é aquecida pelo aquecedor do cache — a OpenAI e o OpenRouter fazem o cache sozinhos (não há pré-aquecimento). */
+export function frenteHaikuLigadaNaUnidade(slug: string, useAnthropic: boolean, modeloDaUnidade: string): boolean {
+  return frenteLigadaNaUnidade(slug, useAnthropic, modeloDaUnidade) && modeloDaFrenteDaUnidade(slug).provedor === 'anthropic';
+}
+
+/**
+ * O modelo da frente fora da Anthropic (Luna pela OpenAI; DeepSeek pelo OpenRouter). Sem nova tentativa: falhou, o modelo da unidade assume.
+ * `fetch` só nos testes (o corpo da requisição é conferido sem chamar a rede).
+ */
+export function criarModeloDaFrenteForaDaAnthropic(
+  espec: ModeloDaFrente,
+  chaves: ChavesDaFrente,
+  slug: string,
+  fetchDeTeste?: typeof fetch,
+): ChatOpenAICompletions {
+  // Chat Completions FIXO, como na bancada: a `ChatOpenAI` 1.8 manda todo `gpt-5.6*` para a Responses API sozinha (outro formato de histórico)
+  const base = {
+    model: espec.modelo,
+    maxTokens: MAX_TOKENS_DA_FRENTE,
+    maxRetries: 0,
+    timeout: TIMEOUT_DA_FRENTE_MS,
+  };
+  if (espec.provedor === 'openai') {
+    return new ChatOpenAICompletions({
+      ...base,
+      apiKey: chaves.openai,
+      reasoning: { effort: ESFORCO_DA_FRENTE_FORA_DA_ANTHROPIC },
+      // o cache da OpenAI é automático (prefixo ≥ 1024 tokens); a chave por unidade junta as chamadas da mesma clínica na mesma máquina
+      promptCacheKey: `frente:${slug}`,
+      ...(fetchDeTeste ? { configuration: { fetch: fetchDeTeste } } : {}),
+    });
+  }
+  if (espec.provedor === 'openrouter') {
+    return new ChatOpenAICompletions({
+      ...base,
+      apiKey: chaves.openrouter,
+      // em TODA chamada (vai no corpo): retenção zero + sem coleta; `usage` traz o custo e o cache lido
+      modelKwargs: { provider: PROVEDOR_OPENROUTER, usage: { include: true }, reasoning: { effort: ESFORCO_DA_FRENTE_FORA_DA_ANTHROPIC } },
+      configuration: { baseURL: URL_DO_OPENROUTER, ...(fetchDeTeste ? { fetch: fetchDeTeste } : {}) },
+    });
+  }
+  throw new Error(`modelo da frente ${espec.id} não é de fora da Anthropic`);
+}
+
+/**
+ * As ferramentas no formato da OpenAI. As da unidade podem vir com `extras.providerToolDefinition` (o `strict` da Anthropic): a `ChatOpenAI` mandaria
+ * esse formato da Anthropic tal e qual e a OpenAI recusaria. Aqui vai só nome, descrição e parâmetros.
+ */
+export function ferramentasParaOpenAI(tools: unknown[]): ReturnType<typeof convertToOpenAITool>[] {
+  return tools.map((t) => convertToOpenAITool(t as Parameters<typeof convertToOpenAITool>[0]));
+}
+
+/**
+ * O histórico como a OpenAI aceita. O histórico do Kommo é montado para a Anthropic: o prompt do sistema vem em blocos com `cache_control` (a
+ * `ChatOpenAI` repassaria o campo e a OpenAI recusaria), as respostas do Sonnet trazem blocos `tool_use` e as do Haiku, `thinking`. Fica: o texto
+ * (sistema, respostas e resultados de ferramenta viram texto corrido), as chamadas de ferramenta (com o id) e, na mensagem do paciente, os blocos que
+ * não são texto (imagem). Não altera as mensagens recebidas.
+ */
+export function mensagensParaOpenAI(mensagens: BaseMessage[]): BaseMessage[] {
+  return mensagens.map((m) => {
+    const tipo = m.getType();
+    if (tipo === 'system') {
+      if (typeof m.content === 'string') return m;
+      // os blocos do sistema (prefixo em cache + parte dinâmica + nota da frente) separados por linha em branco, como texto corrido
+      const partes = m.content.map((b) => textoDe([b])).filter((t) => t.length > 0);
+      return new SystemMessage(partes.join('\n\n'));
+    }
+    if (tipo === 'ai') {
+      const ia = m as AIMessage;
+      return new MensagemDaIA({ content: textoDe(ia.content), tool_calls: ia.tool_calls ?? [] });
+    }
+    if (tipo === 'tool') {
+      const t = m as ToolMessage;
+      return typeof t.content === 'string' ? t : new ToolMessage({ content: textoDe(t.content), tool_call_id: t.tool_call_id, ...(t.name ? { name: t.name } : {}) });
+    }
+    if (tipo === 'human' && Array.isArray(m.content)) {
+      const blocos = m.content.map((b) =>
+        b && typeof b === 'object' && (b as { type?: string }).type === 'text' ? { type: 'text' as const, text: String((b as { text?: unknown }).text ?? '') } : b,
+      );
+      return new HumanMessage({ content: blocos as never, ...(m.name ? { name: m.name } : {}) });
+    }
+    return m;
+  });
+}
+
 interface Invocavel {
   invoke: (messages: BaseMessage[], options?: { callbacks?: unknown[]; signal?: AbortSignal }) => Promise<unknown>;
+}
+
+/** A frente fora da Anthropic: o histórico passa por `mensagensParaOpenAI` antes de cada chamada (nos testes e no grafo, o mesmo caminho). */
+export function comMensagensParaOpenAI<M extends Invocavel>(modelo: M): Invocavel {
+  return { invoke: (messages, options) => modelo.invoke(mensagensParaOpenAI(messages), options) };
 }
 
 /** O modelo principal numa unidade do piloto: os blocos de raciocínio (da frente) saem de toda chamada a ele. Não altera as mensagens recebidas. */
@@ -266,8 +450,11 @@ export async function atenderPelaFrente(args: {
   pode?: ReadonlySet<string>;
   /** Só o CRM: argumentos que a frente pode usar nas ferramentas da lista. Ausente = o Kommo, byte a byte como antes. */
   argumentosPermitidos?: ArgumentosPermitidos;
+  /** O modelo que atende na frente (rastro). Ausente = `MODELO_DA_FRENTE` (o Haiku). */
+  modeloDaFrente?: string;
 }): Promise<unknown> {
   const { frente, modeloDaUnidade } = args;
+  const modeloDaFrente = args.modeloDaFrente ?? MODELO_DA_FRENTE;
   if (!frente || frente.subiu) return args.principal(0);
   const t0 = performance.now();
   // o rastro nunca derruba a resposta: falha ao gravar o passo não troca a decisão
@@ -283,7 +470,7 @@ export async function atenderPelaFrente(args: {
     await registrar({
       kind: 'ERROR',
       title: `⬆️ IA da frente falhou — o modelo da unidade (${modeloDaUnidade}) assume o turno`,
-      payload: { piloto: ID_IA_BARATA_NA_FRENTE, modelo: MODELO_DA_FRENTE, respondeu: false, subiuPara: modeloDaUnidade, erro: (err instanceof Error ? err.message : String(err)).slice(0, 300) },
+      payload: { piloto: ID_IA_BARATA_NA_FRENTE, modelo: modeloDaFrente, respondeu: false, subiuPara: modeloDaUnidade, erro: (err instanceof Error ? err.message : String(err)).slice(0, 300) },
       latencyMs: gasto,
     });
     return args.principal(gasto);
@@ -292,8 +479,8 @@ export async function atenderPelaFrente(args: {
   if (decisao.tipo === 'responde') {
     await registrar({
       kind: 'THINKING',
-      title: `🪶 IA da frente (${MODELO_DA_FRENTE}) respondeu${decisao.ferramentas.length ? ` — ${decisao.ferramentas.join(', ')}` : ''}`,
-      payload: { piloto: ID_IA_BARATA_NA_FRENTE, modelo: MODELO_DA_FRENTE, respondeu: true, ferramentas: decisao.ferramentas },
+      title: `🪶 IA da frente (${modeloDaFrente}) respondeu${decisao.ferramentas.length ? ` — ${decisao.ferramentas.join(', ')}` : ''}`,
+      payload: { piloto: ID_IA_BARATA_NA_FRENTE, modelo: modeloDaFrente, respondeu: true, ferramentas: decisao.ferramentas },
       latencyMs: gasto,
     });
     return r;
@@ -302,7 +489,7 @@ export async function atenderPelaFrente(args: {
   await registrar({
     kind: 'THINKING',
     title: `⬆️ IA da frente passou o turno ao modelo da unidade (${modeloDaUnidade}) — ${decisao.motivo}`,
-    payload: { piloto: ID_IA_BARATA_NA_FRENTE, modelo: MODELO_DA_FRENTE, respondeu: false, subiuPara: modeloDaUnidade, ferramenta: decisao.ferramenta, motivo: decisao.motivo },
+    payload: { piloto: ID_IA_BARATA_NA_FRENTE, modelo: modeloDaFrente, respondeu: false, subiuPara: modeloDaUnidade, ferramenta: decisao.ferramenta, motivo: decisao.motivo },
     latencyMs: gasto,
   });
   return args.principal(gasto);
