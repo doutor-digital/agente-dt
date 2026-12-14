@@ -3,6 +3,8 @@ import { notifyDashboard } from '../lib/dashboard-webhook.js';
 import { prisma } from '../lib/prisma.js';
 import { logger } from '../lib/logger.js';
 import { pediuParaParar } from '../lib/pediu-para-parar.js';
+import { pediuParaSair } from '../lib/campanha/metricas.js';
+import { MOTIVO_PEDIU_PARA_SAIR } from '../lib/follow-up-trava-final.js';
 import { esquecerRecusasDaConversa } from '../lib/follow-up-um-cerebro-recusas.js';
 
 /** Motivo gravado quando o paciente pede para não ser mais procurado. */
@@ -65,6 +67,9 @@ export async function addMessage(p: AddMessageParams): Promise<Message> {
   // portas de entrada (salesbot, meta, widget): trava pendurada num controller só é como o
   // problema volta, e foi exatamente o que aconteceu com a leitura da conversa oficial.
   const pedido = p.role === 'user' ? pediuParaParar(p.content) : null;
+  // «SAIR», «Não quero receber», «me tira dessa lista» (o MESMO reconhecedor do disparo): a régua para de vez, como na irritação.
+  // Vale também para a resposta a uma onda — o rodapé da onda diz «responda SAIR». Salto, 19/11–03/12: 12 pacientes pediram e tomaram 21 degraus.
+  const pediuSair = p.role === 'user' && pediuParaSair(p.content);
 
   const message = await prisma.message.create({ data: dadosDaMensagem(p, pedido) });
   await prisma.conversation.update({
@@ -75,11 +80,12 @@ export async function addMessage(p: AddMessageParams): Promise<Message> {
       // Irritação cala a régua para sempre: é gente a um toque de bloquear o número — uma
       // paciente escreveu "insistência chata. Bloqueando em 3,2,1". Nada re-arma isso
       // sozinho depois; quem reabre é uma pessoa, de propósito.
-      ...(pedido === 'irritacao' ? { followUpStoppedReason: MOTIVO_PEDIU_PARA_PARAR } : {}),
+      ...(pediuSair ? { followUpStoppedReason: MOTIVO_PEDIU_PARA_SAIR } : pedido === 'irritacao' ? { followUpStoppedReason: MOTIVO_PEDIU_PARA_PARAR } : {}),
     },
   });
   // o paciente escreveu: a escada recomeça do degrau 0, e o que o portão `follow-up-um-cerebro` recusou na anterior não vale mais
   if (p.role === 'user') esquecerRecusasDaConversa(p.conversationId);
+  if (pediuSair) logger.info({ conversationId: p.conversationId }, 'régua calada: paciente pediu para sair');
   if (pedido) {
     logger.info(
       { conversationId: p.conversationId, pedido },
