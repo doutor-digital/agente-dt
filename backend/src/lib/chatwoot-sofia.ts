@@ -793,14 +793,14 @@ export async function rodarSofiaDoChatwoot(p: PedidoDaSofia, deps: DepsDaRodada)
     maxVoltas: 8,
     ...(p.coletor ? { coletor: p.coletor } : {}),
     // chave `ia-barata-na-frente` no CRM (agent/ia-barata-na-frente.ts): com a chave da unidade LIGADA a Sofia que responde o paciente pede a frente (o laço ainda confere unidade, Anthropic e
-    // modelo). Desligada (o padrão) a opção nem existe e o laço é o de sempre. A continuação pedida pelo sistema (`chatwoot-um-cerebro`) fica de fora: não é fala do paciente e não foi medida
+    // modelo). Desligada (o padrão) a opção nem existe e o laço é o de sempre. Em modo de observação (`seco`: a mensagem não chega ao paciente e as ferramentas são simuladas) a frente NÃO roda: pagaria a Haiku por resposta que ninguém lê e sujaria a contagem por modelo de `llm_calls`. A continuação pedida pelo sistema (`chatwoot-um-cerebro`) fica de fora: não é fala do paciente e não foi medida
     // com a frente. Aqui não há trace de banco: o passo vai ao rastro em memória e, em nível info, ao log (só o que é preciso para contar: unidade, conversa, quem respondeu, por que
     // subiu e quanto demorou); as chamadas de cada modelo ficam em llm_calls.
-    ...(!p.continuacao && iaBarataNoCrmEstado(p.unit.slug) === 'ligado'
+    ...(!p.continuacao && p.modo === 'ligado' && iaBarataNoCrmEstado(p.unit.slug) === 'ligado'
       ? {
           registrarDaFrente: async (passo: PassoDaFrente) => {
             await recorder.step(passo);
-            logger.info({ unit: p.unit.slug, conversa: p.conversa, respondeu: passo.payload.respondeu, ferramentas: passo.payload.ferramentas, ferramenta: passo.payload.ferramenta, categoria: passo.payload.categoria ?? passo.payload.motivo, ms: passo.latencyMs }, `chatwoot-sofia: ${passo.title}`);
+            logger.info({ unit: p.unit.slug, conversa: p.conversa, modo: p.modo, respondeu: passo.payload.respondeu, ferramentas: passo.payload.ferramentas, ferramenta: passo.payload.ferramenta, categoria: passo.payload.categoria ?? passo.payload.motivo, ms: passo.latencyMs }, `chatwoot-sofia: ${passo.title}`);
           },
         }
       : {}),

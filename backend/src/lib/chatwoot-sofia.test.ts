@@ -602,7 +602,7 @@ test('trava do horário: DESLIGADA o laço não recebe o gancho (o resultado é 
   assert.equal('travaDaResposta' in fora.vistas[0], false, 'sem agenda conectada: sem gancho');
 });
 
-test('IA barata na frente no CRM: DESLIGADA a opção nem chega ao laço; ligada em Parauapebas chega (e o passo vai ao rastro); a continuação do «um cérebro» e outra unidade nunca recebem', async () => {
+test('IA barata na frente no CRM: DESLIGADA a opção nem chega ao laço; ligada em Parauapebas chega (e o passo vai ao rastro); a continuação do «um cérebro», o modo seco e outra unidade nunca recebem', async () => {
   const pedido = (extra: { unit?: Unit; continuacao?: string } = {}) => ({ unit: unidade(), falas: [{ role: 'user' as const, content: 'quero marcar' }], conversa: CONVERSA, modo: 'ligado' as const, lida: lida(), chat: chatFalso().chat, ...extra });
   const captura = () => {
     const vistas: Array<Record<string, unknown>> = [];
@@ -625,6 +625,9 @@ test('IA barata na frente no CRM: DESLIGADA a opção nem chega ao laço; ligada
     const cont = captura();
     await rodarSofiaDoChatwoot(pedido({ continuacao: 'lembre a consulta' }), { rodarTeste: cont.rodarTeste });
     assert.equal('registrarDaFrente' in cont.vistas[0], false, 'a continuação do portão não usa a frente');
+    const seco = captura();
+    await rodarSofiaDoChatwoot({ ...pedido(), modo: 'seco' as const }, { rodarTeste: seco.rodarTeste });
+    assert.equal('registrarDaFrente' in seco.vistas[0], false, 'modo de observação (seco): a frente não roda — pagaria a Haiku por resposta que ninguém lê');
     const outra = captura();
     await rodarSofiaDoChatwoot(pedido({ unit: unidade({ slug: 'doutor-hernia-araguaina' }) }), { rodarTeste: outra.rodarTeste });
     assert.equal('registrarDaFrente' in outra.vistas[0], false, 'Araguaína segue só no Kommo, mesmo com «*»');

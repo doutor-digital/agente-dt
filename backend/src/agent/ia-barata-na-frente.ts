@@ -32,7 +32,7 @@ import { DynamicStructuredTool } from '@langchain/core/tools';
 import { SystemMessage, type AIMessage, type BaseMessage } from '@langchain/core/messages';
 import { z } from 'zod';
 import { estadoDaAutomacao, type Estado } from '../lib/automacoes-estado.js';
-import { configurarRaciocinioAnthropic, type invokeChatModel } from '../services/openai.service.js';
+import { LLM_TIMEOUT_MS, configurarRaciocinioAnthropic, type invokeChatModel } from '../services/openai.service.js';
 import { withTimeout } from './llm-policy.js';
 import { semRaciocinioParaPlanoB } from './raciocinio-plano-b.js';
 
@@ -78,12 +78,13 @@ export const PODE_SOZINHA: ReadonlySet<string> = new Set([
 export const PODE_SOZINHA_NO_CRM: ReadonlySet<string> = new Set([...PODE_SOZINHA, 'registrar_qualificacao']);
 
 /**
- * Argumentos que a frente PODE usar nas ferramentas da lista do CRM: ferramenta da lista com argumento fora disto SOBE. Só `mover_etapa`: no CRM ela aceita «Perdido» e em
- * Parauapebas isso dispara os 3 modelos pagos da régua de resgate (no Kommo a Haiku nunca marcou perdido: lá o `mover_etapa` recusa o status e manda usar `fechar_lead`, que
- * está fora da lista). Lista de PERMITIDAS, comparação EXATA (o `mover_etapa` do CRM é um `z.enum`, sem normalização: «perdido», «PERDIDO», «Perdido » nem passam nele): o que não é
+ * Argumentos que a frente PODE usar nas ferramentas da lista do CRM: ferramenta da lista com argumento fora disto SOBE. Só `mover_etapa`: no CRM ela aceita «Perdido» (em
+ * Parauapebas isso dispara os 3 modelos pagos da régua de resgate; no Kommo a Haiku nunca marcou perdido: lá o `mover_etapa` recusa o status e manda usar `fechar_lead`, que está
+ * fora da lista) e «Frio» (tira a conversa do funil sem o modelo da unidade: a agenda deixa de sincronizá-la, sem «Agendado» nem lembretes de véspera/dia/preparo, sai da retomada e
+ * da reativação e o gestor a conta como encerrada — tudo sem erro no log). A frente só move para «Sofia qualifica». Lista de PERMITIDAS, comparação EXATA (o `mover_etapa` do CRM é um `z.enum`, sem normalização: «perdido», «PERDIDO», «Perdido » nem passam nele): o que não é
  * exatamente uma etapa segura sobe. O teste confere esta lista contra `ETAPAS_DA_SOFIA` (uma etapa nova do CRM sobe até alguém decidir).
  */
-export const ETAPAS_QUE_A_FRENTE_PODE_MOVER_NO_CRM: ReadonlySet<string> = new Set(['Sofia qualifica', 'Frio']);
+export const ETAPAS_QUE_A_FRENTE_PODE_MOVER_NO_CRM: ReadonlySet<string> = new Set(['Sofia qualifica']);
 export type ArgumentosPermitidos = Readonly<Record<string, (args: Record<string, unknown> | undefined) => boolean>>;
 export const ARGUMENTOS_PERMITIDOS_NO_CRM: ArgumentosPermitidos = {
   mover_etapa: (args) => typeof args?.etapa === 'string' && ETAPAS_QUE_A_FRENTE_PODE_MOVER_NO_CRM.has(args.etapa),
@@ -362,8 +363,9 @@ export function criarInvocadorDoCrm(a: {
         modelName: a.nomeDoModeloDaUnidade,
         messages: historico,
         tools: a.tools,
-        // sem frente (gasto 0) nenhum sinal: a chamada é a de sempre. Com a frente, ela e o modelo da unidade cabem no prazo de hoje.
-        ...(gastoMs > 0 ? { signal: AbortSignal.timeout(Math.max(1000, a.prazoDoModeloMs - gastoMs)) } : {}),
+        // sem frente (gasto 0) nenhum sinal: a chamada é a de sempre. Com a frente, ela e o modelo da unidade cabem no prazo de hoje, mas o modelo da unidade nunca fica com menos que
+        // UMA tentativa inteira (`LLM_TIMEOUT_MS`): com `OPENAI_MAX_RETRIES=0` o prazo de hoje é só essa tentativa e descontar a frente a deixaria com ~15 s (paciente sem resposta onde a main responderia).
+        ...(gastoMs > 0 ? { signal: AbortSignal.timeout(Math.max(LLM_TIMEOUT_MS, a.prazoDoModeloMs - gastoMs)) } : {}),
       });
     const frente = a.frente;
     // Uma ferramenta fora da lista já no histórico do turno, com a frente ainda de pé, só pode ter sido posta pelo laço (a trava do horário troca a resposta reprovada por uma

@@ -179,7 +179,7 @@ async function rodar(roteiro: Roteiro, opcoes: { comFrente: boolean; haikuDemora
     tools,
     chamar,
     registrar: async (p) => void passos.push(p),
-    prazoDoModeloMs: 30000,
+    prazoDoModeloMs: 60000,
   });
   const historico: BaseMessage[] = [new SystemMessage('PROMPT'), new HumanMessage('quero marcar a consulta')];
   const laco = await rodarLacoDoModelo({ historico, tools, maxVoltas: 8, invocar });
@@ -280,22 +280,28 @@ test('a trava do horário põe uma consulta de agenda no lugar da resposta da fr
 
 const moverEtapa = (etapa: unknown) => new AIMessage({ content: '', tool_calls: [{ id: 'm', name: 'mover_etapa', args: etapa === undefined ? {} : { etapa }, type: 'tool_call' }] });
 
-test('mover_etapa no CRM: «Sofia qualifica» e «Frio» ficam com a frente', () => {
-  for (const etapa of ['Sofia qualifica', 'Frio']) {
-    assert.deepEqual(decidirDaFrente(moverEtapa(etapa), PODE_SOZINHA_NO_CRM, ARGUMENTOS_PERMITIDOS_NO_CRM), { tipo: 'responde', ferramentas: ['mover_etapa'] }, etapa);
-  }
+test('mover_etapa no CRM: só «Sofia qualifica» fica com a frente', () => {
+  assert.deepEqual(decidirDaFrente(moverEtapa('Sofia qualifica'), PODE_SOZINHA_NO_CRM, ARGUMENTOS_PERMITIDOS_NO_CRM), { tipo: 'responde', ferramentas: ['mover_etapa'] });
+});
+
+test('mover_etapa no CRM: «Frio» SOBE (tira a conversa do funil sem o modelo da unidade: a agenda deixa de sincronizá-la, sai da retomada/reativação e o gestor a conta como encerrada)', () => {
+  const d = decidirDaFrente(moverEtapa('Frio'), PODE_SOZINHA_NO_CRM, ARGUMENTOS_PERMITIDOS_NO_CRM);
+  assert.equal(d.tipo, 'sobe');
+  assert.match(d.tipo === 'sobe' ? d.motivo : '', /mover_etapa com argumento que a frente não pode usar/);
+  assert.equal(ETAPAS_QUE_A_FRENTE_PODE_MOVER_NO_CRM.has('Frio'), false);
 });
 
 test('mover_etapa no CRM: «Perdido» SOBE, em qualquer grafia/caixa/espaço (o mover_etapa do CRM é um z.enum exato: a frente só fica com o que é exatamente uma etapa segura)', () => {
-  for (const etapa of ['Perdido', 'perdido', 'PERDIDO', ' Perdido', 'Perdido ', 'Pérdido', 'Perdido\n', 'Resgate', 'Agendado', '', 123, null, undefined]) {
+  for (const etapa of ['Perdido', 'frio', 'FRIO', 'Frio ', 'perdido', 'PERDIDO', ' Perdido', 'Perdido ', 'Pérdido', 'Perdido\n', 'Resgate', 'Agendado', '', 123, null, undefined]) {
     const d = decidirDaFrente(moverEtapa(etapa), PODE_SOZINHA_NO_CRM, ARGUMENTOS_PERMITIDOS_NO_CRM);
     assert.equal(d.tipo, 'sobe', JSON.stringify(etapa));
     assert.match(d.tipo === 'sobe' ? d.motivo : '', /mover_etapa com argumento que a frente não pode usar/);
   }
 });
 
-test('a lista de etapas seguras é exatamente as etapas do mover_etapa do CRM MENOS «Perdido» (etapa nova no CRM sobe até alguém decidir)', () => {
-  assert.deepEqual([...ETAPAS_QUE_A_FRENTE_PODE_MOVER_NO_CRM].sort(), ETAPAS_DA_SOFIA.filter((e) => e !== 'Perdido').sort());
+test('a lista de etapas seguras é só «Sofia qualifica», dentro das etapas do mover_etapa do CRM; «Frio» e «Perdido» ficam de fora (etapa nova no CRM sobe até alguém decidir)', () => {
+  assert.deepEqual([...ETAPAS_QUE_A_FRENTE_PODE_MOVER_NO_CRM], ['Sofia qualifica']);
+  assert.deepEqual(ETAPAS_DA_SOFIA.filter((e) => !ETAPAS_QUE_A_FRENTE_PODE_MOVER_NO_CRM.has(e)).sort(), ['Frio', 'Perdido']);
 });
 
 test('o Kommo não muda: sem as regras de argumento, mover_etapa continua na lista (a Haiku do Kommo nunca marcou perdido porque a própria ferramenta de lá recusa)', () => {
@@ -303,14 +309,18 @@ test('o Kommo não muda: sem as regras de argumento, mover_etapa continua na lis
   assert.equal(decidirDaFrente(moverEtapa('Perdido'), PODE_SOZINHA).tipo, 'responde');
 });
 
-test('no laço do CRM: a frente pede mover_etapa «Perdido» → a ferramenta NÃO roda e o modelo da unidade decide; «Frio» roda', async () => {
+test('no laço do CRM: a frente pede mover_etapa «Perdido» ou «Frio» → a ferramenta NÃO roda e o modelo da unidade decide; «Sofia qualifica» roda', async () => {
   const perdido = await rodar({ haiku: [moverEtapa('Perdido')], sonnet: [new AIMessage('Sem problema, fico à disposição.')] });
   assert.deepEqual(perdido.rodou, []);
   assert.equal(perdido.laco.resposta, 'Sem problema, fico à disposição.');
   assert.match(perdido.passos[0]!.title, /⬆️ .* pediu mover_etapa com argumento que a frente não pode usar/);
-  const frio = await rodar({ haiku: [moverEtapa('Frio'), new AIMessage('Combinado!')], sonnet: [] });
-  assert.deepEqual(frio.rodou, ['mover_etapa']);
-  assert.deepEqual(frio.chamadas.map((c) => c.modelName), [MODELO_DA_FRENTE, MODELO_DA_FRENTE]);
+  const frio = await rodar({ haiku: [moverEtapa('Frio')], sonnet: [new AIMessage('Sigo por aqui.')] });
+  assert.deepEqual(frio.rodou, [], '«Frio» não roda na frente');
+  assert.equal(frio.laco.resposta, 'Sigo por aqui.');
+  assert.deepEqual(frio.chamadas.map((c) => c.modelName), [MODELO_DA_FRENTE, UNIDADE]);
+  const qualifica = await rodar({ haiku: [moverEtapa('Sofia qualifica'), new AIMessage('Combinado!')], sonnet: [] });
+  assert.deepEqual(qualifica.rodou, ['mover_etapa']);
+  assert.deepEqual(qualifica.chamadas.map((c) => c.modelName), [MODELO_DA_FRENTE, MODELO_DA_FRENTE]);
 });
 
 // ——— o prazo do modelo da unidade depois que a frente estourou ———
@@ -342,6 +352,30 @@ test('PRAZO: o prazo de hoje é cada tentativa × (1 + novas tentativas); o mode
   const doModeloDaUnidade = prazos.at(-1)!;
   assert.ok(doModeloDaUnidade >= PRAZO_TOTAL_DO_MODELO_MS - TIMEOUT_DA_FRENTE_MS - 100, `prazo do modelo da unidade ${doModeloDaUnidade}`);
   assert.ok(doModeloDaUnidade > LLM_TIMEOUT_MS, 'sobra mais que uma tentativa inteira: a nova tentativa cabe');
+});
+
+test('PISO: com OPENAI_MAX_RETRIES=0 o prazo de hoje é uma tentativa só; depois de a frente gastar 15 s o modelo da unidade ainda tem UMA tentativa INTEIRA (LLM_TIMEOUT_MS), nunca ~15 s', async (t) => {
+  const prazos: number[] = [];
+  const original = AbortSignal.timeout.bind(AbortSignal);
+  t.mock.method(AbortSignal, 'timeout', (ms: number) => (prazos.push(ms), original(ms)));
+  const relogio = [0, TIMEOUT_DA_FRENTE_MS];
+  t.mock.method(performance, 'now', () => relogio.shift() ?? TIMEOUT_DA_FRENTE_MS);
+  const { tools } = ferramentasDeMentira();
+  const invocar = criarInvocadorDoCrm({
+    frente: { subiu: false, modelo: 'h' as never, tools },
+    modeloDaUnidade: 'u' as never,
+    nomeDoModeloDaUnidade: UNIDADE,
+    tools,
+    chamar: async (a) => {
+      if (a.modelName === MODELO_DA_FRENTE) throw new Error('LLM timeout');
+      return new AIMessage('Principal.');
+    },
+    registrar: async () => undefined,
+    prazoDoModeloMs: LLM_TIMEOUT_MS * (1 + 0), // OPENAI_MAX_RETRIES = 0
+  });
+  const r = await invocar([new SystemMessage('P'), new HumanMessage('oi')]);
+  assert.equal(r.content, 'Principal.');
+  assert.equal(prazos.at(-1), LLM_TIMEOUT_MS, `o modelo da unidade ficou com ${prazos.at(-1)} ms`);
 });
 
 // ——— o rastro não leva texto livre ———
@@ -432,7 +466,7 @@ test('PRAZO: o modelo da unidade que assume recebe um sinal que vence no prazo d
   assert.ok(daUnidade.signal, 'com a frente que subiu, o modelo da unidade ganha prazo');
   const [daFrente, restante] = prazos;
   assert.equal(daFrente, TIMEOUT_DA_FRENTE_MS);
-  assert.ok(restante! <= 30000 - 290 && restante! >= 30000 - 1500, `o prazo do modelo da unidade desconta a frente (${restante})`);
+  assert.ok(restante! <= 60000 - 290 && restante! >= 60000 - 1500, `o prazo do modelo da unidade desconta a frente (${restante})`);
 });
 
 // ——— a «Anthropic» local: o que o servidor recebe ———
