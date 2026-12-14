@@ -56,6 +56,8 @@ const PAUSA_ENTRE_CHAMADAS_MS = 150;
 export const JANELA_DA_META_MS = 7 * 24 * 3600_000 - 3600_000;
 export const MAX_TENTATIVAS = 8;
 export const MAX_ENVIOS_POR_CICLO = 30;
+/** a trava por pessoa vale 30 dias: quem volta meses depois por um anúncio novo é outra conversão */
+export const DIAS_DA_TRAVA_DA_PESSOA = 30;
 export const MAX_BUSCAS_DE_CLIQUE_POR_CICLO = 40;
 /** Páginas de 20 mensagens: 15 páginas = 300 mensagens para achar a primeira da conversa. */
 const MAX_PAGINAS_DE_MENSAGENS = 15;
@@ -216,8 +218,8 @@ export interface LinhaCapi {
 export interface ArmazemCapi {
   /** todas as linhas `capi*` da caixa */
   linhas(caixa: number): Promise<LinhaCapi[]>;
-  /** ALGUMA destas conversas (de qualquer caixa) já mandou `evento` à Meta (linha `capi:<evento>` enviada ou incerta)? Quem não tem esta porta não deduplica por pessoa. */
-  enviadoEm?(conversas: readonly number[], evento: EventoCapi): Promise<boolean>;
+  /** ALGUMA destas conversas, nas `caixas` dadas (o id da conversa é por conta do Chatwoot) e de `desde` em diante, já mandou `evento` à Meta (linha `capi:<evento>` enviada ou incerta)? Quem não tem esta porta não deduplica por pessoa. */
+  enviadoEm?(conversas: readonly number[], evento: EventoCapi, o: { caixas: readonly number[]; desde: Date }): Promise<boolean>;
   /** false = já existia */
   registrar(l: LinhaCapi & { caixa: number }): Promise<boolean>;
   desfazer(conversationId: number, regra: string, chave: string, caixa: number): Promise<void>;
@@ -266,9 +268,9 @@ export function armazemDoBanco(): ArmazemCapi {
         select: { conversationId: true, regra: true, chave: true, modo: true, texto: true, criadoEm: true },
       });
     },
-    async enviadoEm(conversas, evento) {
-      if (!conversas.length) return false;
-      const n = await prisma.chatwootReguaDisparo.count({ where: { conversationId: { in: [...conversas] }, regra: `capi:${evento}`, chave: 'v1', modo: { in: ['enviado', 'incerto'] } } });
+    async enviadoEm(conversas, evento, o) {
+      if (!conversas.length || !o.caixas.length) return false;
+      const n = await prisma.chatwootReguaDisparo.count({ where: { caixa: { in: [...o.caixas] }, criadoEm: { gte: o.desde }, conversationId: { in: [...conversas] }, regra: `capi:${evento}`, chave: 'v1', modo: { in: ['enviado', 'incerto'] } } });
       return n > 0;
     },
     async registrar(l) {
@@ -502,6 +504,10 @@ export async function cicloDoCapi(deps: DepsDoCapi, caixa: number, slug: string,
     armazem.registrar({ caixa, conversationId, regra, chave, modo: modoDaLinha, texto, criadoEm: agora });
 
   const diasDeTrava = deps.diasDaTravaDoKommo ?? DIAS_DA_TRAVA_DO_KOMMO;
+  /** a trava por pessoa só existe com as duas portas (ler as conversas dela e conferir o que já saiu); sem elas, tudo como era (event_id por conversa) */
+  const dedupPorPessoa = !!deps.chat.conversasDaPessoa && !!armazem.enviadoEm;
+  /** as caixas desta unidade: o id da conversa é por conta, então a conferência nunca olha linha de outra */
+  const caixasDaUnidade = Object.entries(CAIXAS_CAPI).filter(([, v]) => v.slug === slug).map(([k]) => Number(k));
   const unidadeDoRastreio = chaveDaUnidade(slug); // a chave de `capi_envios.unidade` no n8n (`doutor-hernia-parauapebas` → `parauapebas`)
   const numeroDaCaixaCapi = numeroDaCaixa(caixa);
   /** o clique desta conversa no rastreio do n8n; sem leitura, sem número da caixa ou sem telefone: null */
@@ -592,9 +598,9 @@ export async function cicloDoCapi(deps: DepsDoCapi, caixa: number, slug: string,
 
         // 2c) a MESMA PESSOA em outra conversa (outra caixa): o cartão único copia etapa e «fechou tratamento» entre elas, e a conversa irmã pode ter clique de anúncio. Se QUALQUER conversa da pessoa já mandou
         // este evento, esta não manda (nem no seco: conta e anota). Não conseguir ler as conversas da pessoa = não manda neste ciclo (cai no catch e tenta no próximo).
-        if (c.contatoId && deps.chat.conversasDaPessoa && armazem.enviadoEm && !(modo === 'ligado' && parado)) {
-          const irmas = (await deps.chat.conversasDaPessoa(c.contatoId)).filter((id) => id !== c.id);
-          if (irmas.length && (await armazem.enviadoEm(irmas, evento))) {
+        if (dedupPorPessoa && c.contatoId && !jaVistoNoSeco && !(modo === 'ligado' && parado)) {
+          const irmas = (await deps.chat.conversasDaPessoa!(c.contatoId)).filter((id) => id !== c.id);
+          if (irmas.length && (await armazem.enviadoEm!(irmas, evento, { caixas: caixasDaUnidade, desde: new Date(agora.getTime() - DIAS_DA_TRAVA_DA_PESSOA * 86_400_000) }))) {
             if (await gravar(c.id, modo === 'seco' ? `capi-seco:${evento}` : `capi:${evento}`, 'v1', 'ja-pela-pessoa', JSON.stringify({ anuncio: clique.anuncio }))) resumo.duplicadosDaPessoa++;
             logger.info({ slug, caixa, conversa: c.id, evento }, `${ID_CAPI}: outra conversa desta pessoa já mandou ${evento} — não repito (conversa ${c.id})`);
             continue;
@@ -652,7 +658,7 @@ export async function cicloDoCapi(deps: DepsDoCapi, caixa: number, slug: string,
           telefone: c.telefone,
           nome: c.nome,
           valorDoFechamento: cfg.valorDoFechamento,
-          pessoaId: c.contatoId ?? null,
+          pessoaId: dedupPorPessoa ? (c.contatoId ?? null) : null,
         });
         if (!(await gravar(c.id, `capi:${evento}`, 'v1', 'enviado', JSON.stringify({ event_id: corpo.event_id, anuncio: clique.anuncio })))) continue;
         envios++;
