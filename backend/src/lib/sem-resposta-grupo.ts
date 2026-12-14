@@ -52,7 +52,7 @@ import { registrarSimulacao, type Simulacao } from './so-no-papel.js';
 import { marcadoEm, marcarAviso } from './aviso-dedupe.js';
 import { configDaEvolution, destinoDoAvisoClinica, linkDoCartao, marcadorNoBanco, nomeDeGente, primeiroNome, type Marcador } from './aviso-clinica-agendamento.js';
 import { dentroDoHorario, humanizarEspera } from './sla-alert-worker.js';
-import { createKommoClient } from '../services/kommo.service.js';
+import { createKommoClient, createKommoClientSemFreio } from '../services/kommo.service.js';
 import { mensagensOficiais, type MensagemOficial } from '../services/kommo-talks.service.js';
 import {
   JANELA_MS,
@@ -218,7 +218,8 @@ export const DEPS_SEM_RESPOSTA_GRUPO_PADRAO: DepsSemRespostaGrupo = {
   marcarAlertado: (unit, leadId, quando) => marcarAviso(unit.id, leadId, REGRA_SEM_RESPOSTA_GRUPO, quando),
   alertasDaHora: (unit, agora) => alertasDaHoraNoBanco(unit, agora),
   passagemCaladaJaAvisou: (unit, leadId, desde, agora) => passagemCaladaJaAvisouNoBanco(unit, leadId, desde, agora),
-  emTratamento: (unit, leadId) => emTratamentoNoKommo(unit, leadId, createKommoClient(unit)),
+  // sem freio: um 429/403 aqui não pode segurar o Kommo da rede inteira (mesmo motivo das leituras listTalks acima)
+  emTratamento: (unit, leadId) => emTratamentoNoKommo(unit, leadId, createKommoClientSemFreio(unit)),
   enviar: (a) => enviarPelaEvolutionComResultado(a),
   simular: registrarSimulacao,
   env: process.env,
