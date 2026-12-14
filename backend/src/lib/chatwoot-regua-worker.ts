@@ -969,7 +969,8 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
         // e nunca para quem pediu SAIR (em qualquer conversa do contato, de qualquer data). Conferido DEPOIS do teto: o que o teto segura não gasta leitura do Chatwoot.
         // Fase 2a (14/12): vale para TODA mensagem ao paciente que não é lembrete de consulta (retomada de Perdido 48/96/120 h, falta 48 h, decisão 4/7 d, cobrança),
         // não só para as rotinas — inclusive o «SAIR» respondido a uma onda de disparo. O lembrete da consulta marcada segue (é serviço, não cobrança).
-        const retomadaAoPaciente = !d.interna && d.texto !== null && categoriaDaRegra(d.regra, d.texto) !== 'lembrete';
+        // (só retomada/encerramento: Pix do sinal, pós-atendimento, alta e retorno são serviço do que o paciente marcou — revisão do sênior, #801)
+        const retomadaAoPaciente = !d.interna && d.texto !== null && ['retomada', 'encerramento'].includes(categoriaDaRegra(d.regra, d.texto));
         if ((falaComOPaciente || retomadaAoPaciente) && modo === 'ligado' && deps.pediuSair) {
           let sair = pedidosDeSair.get(c.id);
           if (!sair) {
@@ -1181,7 +1182,9 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
               deps.chat.etiquetasDe ? deps.chat.etiquetasDe(c.id) : Promise.resolve(c.etiquetas),
             ]);
             const ligada = (idAutomacao ? estadoDaRotina(idAutomacao) : modoDaCaixa) === 'ligado';
-            segurar = motivoParaSegurarNoEnvio({ limite: c.ultima?.criadaEm ?? agora, pacienteAgora, sairEm, etiquetas: etiquetasAgora, ligada });
+            // etiqueta (ia-pausada entra sozinha quando a equipe fala) só segura retomada/encerramento: o Pix do sinal da consulta que a atendente marcou tem de sair
+            const etiquetasQueContam = retomadaAoPaciente ? etiquetasAgora : [];
+            segurar = motivoParaSegurarNoEnvio({ limite: c.ultima?.criadaEm ?? agora, pacienteAgora, sairEm: retomadaAoPaciente ? sairEm : null, etiquetas: etiquetasQueContam, ligada });
           } catch (err) {
             segurar = `não consegui reler a conversa (${String(err).slice(0, 120)})`;
           }

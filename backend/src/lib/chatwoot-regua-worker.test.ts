@@ -1460,3 +1460,16 @@ test('fase 2a: lembrete de consulta marcada segue saindo para quem um dia pediu 
   await cicloDaCaixa(d, 2, 'x', 'ligado', U, VESPERA);
   assert.ok(mensagens.length >= 1);
 });
+
+test('fase 2a (revisão do sênior): o Pix do sinal (prepagamento) SAI mesmo com «ia-pausada» — a etiqueta entra sozinha quando a atendente marca pelo chat', async () => {
+  const { armazem } = armazemFalso();
+  let etapa = '';
+  const AG = { situacao_consulta: 'Agendado', pagamento_antecipado: 'Sim', data_consulta: '2026-11-20', hora_consulta: '14:30' };
+  const c = chatFalso(() => [bruta(1, { attrs: etapa ? { etapa, ...AG } : AG })]);
+  const chat: Chat = { ...c.chat, etiquetasDe: async () => ['ia-pausada'] };
+  const d: DepsDoCiclo = { ...deps(armazem, chat), pediuSair: async () => null };
+  await cicloDaCaixa(d, 2, 'x', 'ligado', U, new Date('2026-11-16T12:00:00Z'));
+  etapa = 'Agendado';
+  await cicloDaCaixa(d, 2, 'x', 'ligado', U, new Date('2026-11-16T12:10:00Z'));
+  assert.ok(c.mensagens.some((m) => !m.privada), 'o Pix do sinal saiu');
+});
