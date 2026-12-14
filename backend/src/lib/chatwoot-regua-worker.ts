@@ -41,6 +41,7 @@ import { mudarEtiquetas } from './chatwoot-porta.js';
 import { ETIQUETA_SOFIA_ATENDENDO } from './chatwoot-sofia-atendendo.js';
 import { chamar, contaChatwootDoAmbiente, contextoDaCaixa, criarContextoChatwoot, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { paginasDaCaixa } from './chatwoot-caixa-lista.js';
+import { caixaSemEntrega, decidirDesvio, desvioDaCaixa, estadoDoDesvio, memoriaNoBanco, type PortasDoDesvio } from './chatwoot-regua-caixa-parada.js';
 import {
   atualizarVistos,
   CAIXAS_CLOUD,
@@ -231,6 +232,11 @@ export interface DepsDoCiclo {
    * Sem ele (ou desligado), o envio é o de sempre. No seco só registra a decisão; no ligado aplica.
    */
   cerebro?: PortaDoCerebro;
+  /**
+   * Esta caixa NÃO entrega (`chatwoot-regua-caixa-parada.ts`): no ligado, nada que fale com o paciente sai nem é registrado POR ELA. Só o lembrete de consulta de quem não tem outra
+   * conversa viva pode ir pela caixa que entrega (`portas`), e só com a automação `chatwoot-regua-desvio` (`desvio`) ligada; no papel só loga. Sem isto, a caixa é a de sempre.
+   */
+  caixaParada?: { motivo: 'configurada' | 'sem-id'; desvio: Estado; portas: PortasDoDesvio | null };
 }
 
 /**
@@ -595,6 +601,14 @@ export interface ResumoDoCiclo {
   candidatoCalado: number;
   /** retomadas de lead que a chave CALARIA (modo «só no papel»: saíram como sempre) */
   candidatoCalaria: number;
+  /** mensagens ao paciente que NÃO saíram (nem foram registradas) porque a caixa não entrega */
+  semEntrega: number;
+  /** lembretes mandados pela caixa que entrega no lugar da parada */
+  desviados: number;
+  /** lembretes que NÃO foram desviados para não ir em dobro (a pessoa tem outra conversa viva, já recebeu ou a conversa viva decide sozinha) */
+  desvioSegurado: number;
+  /** lembretes que o desvio mandaria («só no papel»: nada foi escrito) */
+  desvioNoPapel: number;
 }
 
 /**
@@ -805,7 +819,7 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
       return null;
     });
   }
-  const resumo: ResumoDoCiclo = { conversas: conversas.length, truncada, disparos: 0, faltando: 0, perdidas: {}, etiquetas: 0, falhas: 0, primeiraVez, noKommo: 0, comTemplate: 0, semTemplate: 0, desligados: 0, noTeto: 0, candidatoCalado: 0, candidatoCalaria: 0, cerebroCalou: 0, cerebroAdaptou: 0 };
+  const resumo: ResumoDoCiclo = { conversas: conversas.length, truncada, disparos: 0, faltando: 0, perdidas: {}, etiquetas: 0, falhas: 0, primeiraVez, noKommo: 0, comTemplate: 0, semTemplate: 0, desligados: 0, noTeto: 0, candidatoCalado: 0, candidatoCalaria: 0, cerebroCalou: 0, cerebroAdaptou: 0, semEntrega: 0, desviados: 0, desvioSegurado: 0, desvioNoPapel: 0 };
   const mudancas: Array<Mudanca & { conversationId: number }> = [];
   if (primeiraVez) mudancas.push({ conversationId: 0, tipo: 'criar', campo: CAMPO_PARTIDA, valor: '1', desde: agora, inicial: true });
   const pendentes: Array<{ c: ConversaRegua; vistos: ReadonlyMap<string, Visto> }> = [];
@@ -833,7 +847,7 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
     return p;
   };
   // caixa de WhatsApp Cloud: janela de 24 h e templates (uma leitura da lista de templates por ciclo, só se precisar)
-  const cloud = CAIXAS_CLOUD.has(caixa);
+  const cloud = CAIXAS_CLOUD.has(caixa) && !deps.caixaParada; // caixa parada não manda nem template: o que sai vai pela caixa que entrega (texto livre)
   let aprovadosDoCiclo: Promise<ReadonlyMap<string, number | null>> | null = null;
   const aprovados = () => (aprovadosDoCiclo ??= deps.chat.templatesAprovados(caixa));
   /** Quando o paciente escreveu por último: a própria última mensagem da listagem, se for dele; senão o histórico (uma busca por conversa por ciclo). */
@@ -877,6 +891,15 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
     });
     for (const { c } of pendentes) c.aniversarioEm = aniv.get(c.id) ?? null;
   }
+  // o que a caixa que entrega já mandou (só lido quando há lembrete a desviar): conversa → `regra|chave`
+  let feitosDaEntrega: Promise<Map<number, Set<string>>> | null = null;
+  const lerFeitosDaEntrega = (entrega: number) =>
+    (feitosDaEntrega ??= armazem.feitos(entrega, desdeDosFeitos).then((ls) => {
+      const m = new Map<number, Set<string>>();
+      // sem as linhas de SECO (a nota do papel não mandou nada): o ciclo normal também as ignora para «já mandado»
+      for (const f of ls) if (f.modo !== 'seco') m.set(f.conversationId, (m.get(f.conversationId) ?? new Set<string>()).add(`${f.regra}|${f.chave}`));
+      return m;
+    }));
   for (const { c, vistos } of pendentes) {
     try {
       const { fala, irmas } = quemFala.get(c.id) ?? { fala: true, irmas: [] };
@@ -972,6 +995,43 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
         let regra = faltou ? `${d.regra}${SUFIXO_FALTA}` : d.regra;
         // faltou campo: só o seco avisa (uma vez por chave); ligado não manda nem anota
         if (faltou && modo === 'ligado') continue;
+        // CAIXA QUE NÃO ENTREGA: nada que fale com o paciente sai nem fica registrado como «mandado» por ela. O lembrete de consulta de quem não tem outra conversa viva
+        // pode ir UMA vez pela caixa que entrega (decidirDesvio: nunca em dobro); o resto espera (o que expirar, expira — não sai atrasado).
+        let alvoDoDesvio: { conversa: number | null } | null = null;
+        const parada = deps.caixaParada;
+        if (parada && modo === 'ligado' && !d.interna) {
+          const portas = parada.portas;
+          if (!portas || parada.desvio === 'desligado' || categoriaDaRegra(d.regra, d.texto) !== 'lembrete') {
+            resumo.semEntrega++;
+            continue;
+          }
+          let decisao: ReturnType<typeof decidirDesvio>;
+          try {
+            decisao = decidirDesvio(c, `${d.regra}|${d.chave}`, await portas.irmas(c), portas.entrega, await lerFeitosDaEntrega(portas.entrega), agora.getTime());
+          } catch (err) {
+            logger.warn({ err: String(err).slice(0, 200), caixa, conversa: c.id, regra: d.regra }, `${ID_REGUA}: não consegui conferir as outras conversas do paciente — o lembrete não sai agora (sem risco de ir em dobro)`);
+            resumo.semEntrega++;
+            continue;
+          }
+          if (decisao.tipo === 'segurar') {
+            resumo.desvioSegurado++;
+            logger.debug({ caixa, conversa: c.id, regra: d.regra, motivo: decisao.motivo }, `${ID_REGUA}: lembrete não desviado — a caixa ${caixa} não entrega, mas ele não vai em dobro`);
+            continue;
+          }
+          if (parada.desvio === 'seco') {
+            // a medição tem de ser a do envio real: quem tem cartão ativo no Kommo seria segurado (os robôs de lá falam), então não conta como «mandaria»
+            const noKommoAgora = await cartaoAtivo(c).then((x) => !!x, () => false);
+            if (noKommoAgora) {
+              resumo.desvioSegurado++;
+              if (notarCandidato(`desvio-kommo|${slug}|${caixa}|${c.id}|${d.regra}|${d.chave}`)) logger.info({ caixa, conversa: c.id, regra: d.regra, chave: d.chave }, `${ID_REGUA}: [SECO] o lembrete NÃO sairia pela caixa ${portas.entrega}: o paciente tem cartão ativo no Kommo`);
+              continue;
+            }
+            resumo.desvioNoPapel++;
+            if (notarCandidato(`desvio|${slug}|${caixa}|${c.id}|${d.regra}|${d.chave}`)) logger.info({ caixa, entrega: portas.entrega, conversa: c.id, regra: d.regra, chave: d.chave, conversaDeEntrega: decisao.conversa }, `${ID_REGUA}: [SECO] mandaria o lembrete pela caixa ${portas.entrega} (a ${caixa} não entrega); nada foi escrito`);
+            continue;
+          }
+          alvoDoDesvio = { conversa: decisao.conversa };
+        }
         let nota = notaDoSeco(d);
         let avisos = '';
         // regra interna nunca fala com o paciente: no ligado também é nota privada (mais a ação)
@@ -1137,8 +1197,28 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
         // e por isso também não gastam o teto de escritas do ciclo (os lembretes de consulta, de prazo curto, não esperam por elas)
         const soRegistro = modo === 'seco' && !!idAutomacao;
         if (!soRegistro) mensagens++;
+        let desvioNaoEnviou = false;
+        let coberturaDoDesvio: { conversa: number; caixa: number } | null = null;
         try {
-          if (!soRegistro) await deps.chat.mensagem(c.id, texto, privada, template);
+          if (!soRegistro && alvoDoDesvio && !privada && parada?.portas) {
+            // desvio: a conversa na caixa que entrega (criada só agora, para ESTE lembrete) recebe o «coberto» ANTES do texto, para a caixa dela não repetir o mesmo lembrete
+            try {
+              const alvo = alvoDoDesvio.conversa ?? (await parada.portas.criarConversa(c));
+              coberturaDoDesvio = { conversa: alvo, caixa: parada.portas.entrega };
+              if (!(await armazem.registrar({ caixa: coberturaDoDesvio.caixa, conversationId: alvo, regra, chave: d.chave, modo: 'coberto', texto: `desviado da caixa ${caixa} (conversa ${c.id}), que não entrega` }))) {
+                coberturaDoDesvio = null; // já era dela (outra cópia do servidor): não é nosso para desfazer
+                await armazem.desfazer(c.id, regra, d.chave, caixa).catch(() => undefined);
+                resumo.desvioSegurado++;
+                continue;
+              }
+              const feitosDaCaixaQueEntrega = await lerFeitosDaEntrega(parada.portas.entrega);
+              feitosDaCaixaQueEntrega.set(alvo, (feitosDaCaixaQueEntrega.get(alvo) ?? new Set<string>()).add(`${regra}|${d.chave}`)); // o próximo lembrete do ciclo enxerga este
+            } catch (err) {
+              desvioNaoEnviou = true;
+              throw err;
+            }
+            await deps.chat.mensagem(coberturaDoDesvio.conversa, texto, false);
+          } else if (!soRegistro) await deps.chat.mensagem(c.id, texto, privada, template);
           // o reengajamento saiu no lugar do encerramento: a regra dele não manda o mesmo recado de novo (só depois de o envio dar certo)
           if (coberturaDoReengajamento) await armazem.registrar({ caixa, conversationId: c.id, regra: 'followup-48h', chave: d.chave, modo: 'coberto', texto: `coberto pelo reengajamento mandado no lugar de ${d.regra}` }).catch(() => false);
           if (faltou) resumo.faltando++;
@@ -1146,6 +1226,7 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
           else if (semTemplate) resumo.semTemplate++;
           else {
             resumo.disparos++;
+            if (coberturaDoDesvio) resumo.desviados++;
             if (template) resumo.comTemplate++;
           }
           if (!soRegistro) await deps.pausa(PAUSA_ENTRE_ESCRITAS_MS);
@@ -1153,8 +1234,9 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
           resumo.falhas++;
           const status = statusDoErro(err);
           // seco e nota: tenta de novo no próximo ciclo. Ligado: só desfaz se o Chatwoot RECUSOU (4xx); sem resposta pode ter ido.
-          if (modo === 'seco' || semTemplate || (status !== undefined && status >= 400 && status < 500)) {
+          if (modo === 'seco' || semTemplate || desvioNaoEnviou || (status !== undefined && status >= 400 && status < 500)) {
             await armazem.desfazer(c.id, regra, d.chave, caixa).catch(() => undefined);
+            if (coberturaDoDesvio) await armazem.desfazer(coberturaDoDesvio.conversa, regra, d.chave, coberturaDoDesvio.caixa).catch(() => undefined);
             for (const ch of cobertas) await armazem.desfazer(c.id, regra, ch, caixa).catch(() => undefined);
           }
           // reengajamento mandado no lugar do encerramento e o envio ficou SEM RESPOSTA (5xx/timeout: pode ter ido): a cobertura vale mesmo assim, senão o paciente recebe os dois
@@ -1280,7 +1362,13 @@ async function varrer(ctx: ContextoChatwoot): Promise<void> {
         const aniversariantes = unit.spineEnabled && unit.spineToken ? (s: string, conversas: ConversaRegua[], agora: Date) => aniversariantesDaFranquia(depsDaFranquia(unit), s, conversas, agora) : undefined;
         const ctxDaCaixa = contextoDaCaixa(ctx, Number(caixaTxt));
         const pediuSair = ctxDaCaixa ? (cv: ConversaRegua) => ultimoPedidoDeSaidaDoContato(ctxDaCaixa, cv.id, cv.contatoId ?? null, 3) : undefined;
-        await cicloDaCaixa({ ...deps, chat, kommo, aniversariantes, pediuSair, cerebro: ctxDaCaixa ? portaDoCerebro({ slug, caixa: Number(caixaTxt), ctx: ctxDaCaixa, robos: () => robosDaContaDaRegua(ctxDaCaixa), valores: [unidade.valorAntecipado, unidade.valorNoDia].filter((v): v is number => typeof v === 'number') }) : undefined, avisarGerente: avisoDaGerente(slug) ?? avisoDaGerenteDoBanco(slug, Number(caixaTxt), conta) }, Number(caixaTxt), slug, modo, unidade, new Date());
+        // a caixa NÃO entrega (configurada em CAIXAS_SEM_ENVIO, ou o detector «N saídas seguidas sem id do WhatsApp»)? Só no ligado: no papel a régua só deixa nota.
+        const semEntrega = modo === 'ligado' && ctxDaCaixa ? await caixaSemEntrega(ctxDaCaixa, Number(caixaTxt), CAIXAS_CLOUD.has(Number(caixaTxt)), { memoria: memoriaNoBanco() }) : null;
+        const caixaParada: DepsDoCiclo['caixaParada'] = semEntrega?.parada ? { motivo: semEntrega.motivo ?? 'sem-id', desvio: estadoDoDesvio(slug), portas: desvioDaCaixa(ctx, slug, Number(caixaTxt)) } : undefined;
+        if (semEntrega?.parada) {
+          logger.warn({ slug, caixa: Number(caixaTxt), motivo: semEntrega.motivo, saidasSemId: semEntrega.n, desde: semEntrega.desde ? new Date(semEntrega.desde).toISOString() : null, desvio: caixaParada?.desvio }, `${ID_REGUA}: a caixa ${caixaTxt} NÃO entrega mensagem — a régua não fala por ela (só o lembrete de consulta, pelo desvio, se ligado)`);
+        }
+        await cicloDaCaixa({ ...deps, caixaParada, chat, kommo, aniversariantes, pediuSair, cerebro: ctxDaCaixa ? portaDoCerebro({ slug, caixa: Number(caixaTxt), ctx: ctxDaCaixa, robos: () => robosDaContaDaRegua(ctxDaCaixa), valores: [unidade.valorAntecipado, unidade.valorNoDia].filter((v): v is number => typeof v === 'number') }) : undefined, avisarGerente: avisoDaGerente(slug) ?? avisoDaGerenteDoBanco(slug, Number(caixaTxt), conta) }, Number(caixaTxt), slug, modo, unidade, new Date());
       } catch (err) {
         logger.warn({ err: String(err), slug }, `${ID_REGUA}: ciclo falhou — tento no próximo`);
       }

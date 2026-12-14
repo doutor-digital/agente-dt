@@ -2114,6 +2114,21 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/caixa-vigia-envio.ts',
   },
   {
+    id: 'chatwoot-regua-desvio',
+    chave: 'CHATWOOT_REGUA_DESVIO_SLUGS',
+    nome: 'Lembrete de consulta pela caixa que entrega, quando a caixa do paciente está parada',
+    resumo: 'Se o WhatsApp oficial parar de entregar, o lembrete de consulta sai pelo outro WhatsApp da clínica.',
+    oQueFaz:
+      'Quando a caixa de WhatsApp oficial da unidade NÃO entrega (o CRM aceita a mensagem mas o WhatsApp nunca devolve o id: 5 ou mais saídas seguidas sem id, a mais antiga com 6 h ou mais; ou a caixa listada em CRM_CAIXAS_SEM_ENVIO), a régua para de falar com o paciente por ela e NÃO registra mais «mandei». O LEMBRETE de consulta (véspera, dia, preparo, sessão) de quem só tem conversa nessa caixa sai UMA vez pela caixa que entrega (a Evolution, sem janela de 24 h), numa conversa criada na hora para esse lembrete. Os outros recados (retomada, ex-lead, reativação) esperam e não saem atrasados.',
+    pegadinha:
+      'NASCE DESLIGADA. Em «só no papel» decide e loga «[SECO] mandaria o lembrete pela caixa N» e NÃO cria conversa nem escreve nada. Nunca em dobro: quem tem conversa em OUTRA caixa viva (a dos anúncios) não é desviado; quem já tem conversa na caixa que entrega só é desviado se ela NÃO decide o mesmo lembrete (mesma data e hora) e ainda não o mandou; ao desviar, a conversa que recebe é marcada «coberta» para a régua dela não repetir. Cartão ativo no Kommo continua segurando (os robôs de lá falam). Só vale com a régua do Chatwoot LIGADA e só em caixa que a régua cobre. A conversa criada na caixa que entrega NÃO tem os campos do cartão (data, etapa): o cartão de verdade segue na conversa da caixa parada. Não enche a caixa de conversas: cria uma só quando um lembrete de verdade está para sair.',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/chatwoot-regua-caixa-parada.ts',
+  },
+  {
     id: 'chatwoot-aviso-mencao',
     chave: 'CHATWOOT_AVISO_MENCAO_SLUGS',
     nome: 'Menção esquecida: «você foi marcada há 1 h e não respondeu»',

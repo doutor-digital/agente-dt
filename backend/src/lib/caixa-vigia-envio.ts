@@ -54,6 +54,11 @@ export interface SaidaLida {
   status: string;
   erro: string | null;
   modelo: boolean;
+  /**
+   * `true` = o CRM guardou a mensagem SEM o id do WhatsApp (`source_id`): o provedor nunca a aceitou. Numa caixa oficial que funciona, TODA saída tem id (mesmo a que o
+   * celular do paciente não recebe); saída sem id em fila é o canal quebrado (número que saiu do Kapso, webhook da Meta). Ausente = não deu para saber (vale como «tem id»).
+   */
+  semId?: boolean;
 }
 
 /** O erro devolvido fala de saldo, crédito ou pagamento (Kapso/Meta: 131042 = problema de pagamento da conta). */
@@ -72,7 +77,9 @@ export function saidaDeMensagem(m: any, conversaId: number): SaidaLida | null {
   if (eco === true || eco === 'true') return null; // eco do celular da equipe: já saiu pelo aparelho
   if (!l.status || !Number.isFinite(l.criadaEm.getTime()) || l.criadaEm.getTime() <= 0) return null;
   const modelo = l.tipo === 3 || !!m?.additional_attributes?.template_params || !!m?.content_attributes?.template_params;
-  return { conversaId, em: l.criadaEm.getTime(), status: l.status, erro: l.erro, modelo };
+  const idDoZap = m?.source_id;
+  const semId = idDoZap === undefined ? undefined : idDoZap === null || String(idDoZap).trim() === '';
+  return { conversaId, em: l.criadaEm.getTime(), status: l.status, erro: l.erro, modelo, ...(semId !== undefined ? { semId } : {}) };
 }
 
 export interface Veredito {
@@ -100,7 +107,8 @@ export function avaliarEnvio(saidas: readonly SaidaLida[], agora: number, o: { g
   const comSaldo = paradas.find((s) => s.status === 'failed' && s.erro && ERRO_DE_SALDO.test(s.erro));
   const comErro = paradas.find((s) => s.status === 'failed' && s.erro);
   const parado = paradas.length >= minimo || !!comSaldo;
-  const motivo = comSaldo ? 'saldo' : comErro?.erro ? limpaErro(comErro.erro) || null : null;
+  const todasSemId = paradas.length > 0 && paradas.every((s) => s.semId === true);
+  const motivo = comSaldo ? 'saldo' : comErro?.erro ? limpaErro(comErro.erro) || null : todasSemId ? 'o WhatsApp não devolveu o id de nenhuma mensagem (o canal não está aceitando)' : null;
   return {
     parado,
     n: paradas.length,
