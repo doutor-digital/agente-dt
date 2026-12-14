@@ -800,7 +800,7 @@ export async function rodarSofiaDoChatwoot(p: PedidoDaSofia, deps: DepsDaRodada)
       ? {
           registrarDaFrente: async (passo: PassoDaFrente) => {
             await recorder.step(passo);
-            logger.info({ unit: p.unit.slug, conversa: p.conversa, respondeu: passo.payload.respondeu, ferramentas: passo.payload.ferramentas, motivo: passo.payload.motivo ?? passo.payload.erro, ms: passo.latencyMs }, `chatwoot-sofia: ${passo.title}`);
+            logger.info({ unit: p.unit.slug, conversa: p.conversa, respondeu: passo.payload.respondeu, ferramentas: passo.payload.ferramentas, ferramenta: passo.payload.ferramenta, categoria: passo.payload.categoria ?? passo.payload.motivo, ms: passo.latencyMs }, `chatwoot-sofia: ${passo.title}`);
           },
         }
       : {}),

@@ -17,6 +17,8 @@ import { AIMessage, HumanMessage, SystemMessage, type BaseMessage } from '@langc
 import { DynamicStructuredTool } from '@langchain/core/tools';
 import type { Unit } from '@prisma/client';
 import {
+  ARGUMENTOS_PERMITIDOS_NO_CRM,
+  ETAPAS_QUE_A_FRENTE_PODE_MOVER_NO_CRM,
   MODELO_DA_FRENTE,
   NOME_DA_FERRAMENTA_PASSAR,
   PODE_SOZINHA,
@@ -31,12 +33,14 @@ import {
   iaBarataNaFrenteEstado,
   iaBarataNoCrmEstado,
   montarFrenteDoCrm,
+  semTextoLivre,
   type ChamarModeloDoCrm,
   type FrenteDoCrm,
   type PassoDaFrente,
 } from './ia-barata-na-frente.js';
 import { rodarLacoDoModelo } from './laco-do-modelo.js';
-import { createChatModel, invokeChatModel } from '../services/openai.service.js';
+import { LLM_TIMEOUT_MS, PRAZO_TOTAL_DO_MODELO_MS, createChatModel, invokeChatModel } from '../services/openai.service.js';
+import { ETAPAS_DA_SOFIA } from '../lib/chatwoot-sofia.js';
 import { AUTOMACOES } from '../lib/automacoes.js';
 
 const PARAUAPEBAS = 'doutor-hernia-parauapebas';
@@ -137,6 +141,7 @@ function ferramentasDeMentira() {
       tool('gerar_sinal_pix'),
       tool('pausar_ia', z.object({ motivo: z.string().optional() })),
       tool('aplicar_tag', z.object({ tag: z.string().optional() })),
+      tool('mover_etapa', z.object({ etapa: z.string().optional() })),
       tool('registrar_qualificacao', z.object({ qualificacao: z.string().optional() })),
     ],
   };
@@ -270,6 +275,88 @@ test('a trava do horário põe uma consulta de agenda no lugar da resposta da fr
   void rodou;
 });
 
+
+// ——— «Perdido» não é da frente (o CRM dispara a régua de resgate com 3 modelos pagos) ———
+
+const moverEtapa = (etapa: unknown) => new AIMessage({ content: '', tool_calls: [{ id: 'm', name: 'mover_etapa', args: etapa === undefined ? {} : { etapa }, type: 'tool_call' }] });
+
+test('mover_etapa no CRM: «Sofia qualifica» e «Frio» ficam com a frente', () => {
+  for (const etapa of ['Sofia qualifica', 'Frio']) {
+    assert.deepEqual(decidirDaFrente(moverEtapa(etapa), PODE_SOZINHA_NO_CRM, ARGUMENTOS_PERMITIDOS_NO_CRM), { tipo: 'responde', ferramentas: ['mover_etapa'] }, etapa);
+  }
+});
+
+test('mover_etapa no CRM: «Perdido» SOBE, em qualquer grafia/caixa/espaço (o mover_etapa do CRM é um z.enum exato: a frente só fica com o que é exatamente uma etapa segura)', () => {
+  for (const etapa of ['Perdido', 'perdido', 'PERDIDO', ' Perdido', 'Perdido ', 'Pérdido', 'Perdido\n', 'Resgate', 'Agendado', '', 123, null, undefined]) {
+    const d = decidirDaFrente(moverEtapa(etapa), PODE_SOZINHA_NO_CRM, ARGUMENTOS_PERMITIDOS_NO_CRM);
+    assert.equal(d.tipo, 'sobe', JSON.stringify(etapa));
+    assert.match(d.tipo === 'sobe' ? d.motivo : '', /mover_etapa com argumento que a frente não pode usar/);
+  }
+});
+
+test('a lista de etapas seguras é exatamente as etapas do mover_etapa do CRM MENOS «Perdido» (etapa nova no CRM sobe até alguém decidir)', () => {
+  assert.deepEqual([...ETAPAS_QUE_A_FRENTE_PODE_MOVER_NO_CRM].sort(), ETAPAS_DA_SOFIA.filter((e) => e !== 'Perdido').sort());
+});
+
+test('o Kommo não muda: sem as regras de argumento, mover_etapa continua na lista (a Haiku do Kommo nunca marcou perdido porque a própria ferramenta de lá recusa)', () => {
+  assert.equal(decidirDaFrente(moverEtapa('Perdido')).tipo, 'responde');
+  assert.equal(decidirDaFrente(moverEtapa('Perdido'), PODE_SOZINHA).tipo, 'responde');
+});
+
+test('no laço do CRM: a frente pede mover_etapa «Perdido» → a ferramenta NÃO roda e o modelo da unidade decide; «Frio» roda', async () => {
+  const perdido = await rodar({ haiku: [moverEtapa('Perdido')], sonnet: [new AIMessage('Sem problema, fico à disposição.')] });
+  assert.deepEqual(perdido.rodou, []);
+  assert.equal(perdido.laco.resposta, 'Sem problema, fico à disposição.');
+  assert.match(perdido.passos[0]!.title, /⬆️ .* pediu mover_etapa com argumento que a frente não pode usar/);
+  const frio = await rodar({ haiku: [moverEtapa('Frio'), new AIMessage('Combinado!')], sonnet: [] });
+  assert.deepEqual(frio.rodou, ['mover_etapa']);
+  assert.deepEqual(frio.chamadas.map((c) => c.modelName), [MODELO_DA_FRENTE, MODELO_DA_FRENTE]);
+});
+
+// ——— o prazo do modelo da unidade depois que a frente estourou ———
+
+test('PRAZO: o prazo de hoje é cada tentativa × (1 + novas tentativas); o modelo da unidade que assume depois de a frente estourar 15 s ainda tem esse prazo MENOS os 15 s — mais que uma tentativa inteira', async (t) => {
+  assert.equal(PRAZO_TOTAL_DO_MODELO_MS, LLM_TIMEOUT_MS * (1 + Number(process.env.OPENAI_MAX_RETRIES ?? 1)));
+  assert.ok(PRAZO_TOTAL_DO_MODELO_MS > LLM_TIMEOUT_MS, 'há ao menos uma nova tentativa no prazo de hoje');
+  const prazos: number[] = [];
+  const original = AbortSignal.timeout.bind(AbortSignal);
+  t.mock.method(AbortSignal, 'timeout', (ms: number) => (prazos.push(ms), original(ms)));
+  // o relógio da frente: a chamada dela «demora» 15 s (estourou) e falha
+  const relogio = [0, TIMEOUT_DA_FRENTE_MS];
+  t.mock.method(performance, 'now', () => relogio.shift() ?? TIMEOUT_DA_FRENTE_MS);
+  const { tools } = ferramentasDeMentira();
+  const invocar = criarInvocadorDoCrm({
+    frente: { subiu: false, modelo: 'h' as never, tools },
+    modeloDaUnidade: 'u' as never,
+    nomeDoModeloDaUnidade: UNIDADE,
+    tools,
+    chamar: async (a) => {
+      if (a.modelName === MODELO_DA_FRENTE) throw new Error('LLM timeout');
+      return new AIMessage('Principal.');
+    },
+    registrar: async () => undefined,
+    prazoDoModeloMs: PRAZO_TOTAL_DO_MODELO_MS,
+  });
+  const r = await invocar([new SystemMessage('P'), new HumanMessage('oi')]);
+  assert.equal(r.content, 'Principal.');
+  const doModeloDaUnidade = prazos.at(-1)!;
+  assert.ok(doModeloDaUnidade >= PRAZO_TOTAL_DO_MODELO_MS - TIMEOUT_DA_FRENTE_MS - 100, `prazo do modelo da unidade ${doModeloDaUnidade}`);
+  assert.ok(doModeloDaUnidade > LLM_TIMEOUT_MS, 'sobra mais que uma tentativa inteira: a nova tentativa cabe');
+});
+
+// ——— o rastro não leva texto livre ———
+
+test('rastro e log do CRM: o motivo escrito pelo modelo em chamar_especialista e a mensagem de erro NÃO vão; ficam o nome da ferramenta e a categoria', async () => {
+  const r = await rodar({ haiku: [pede(NOME_DA_FERRAMENTA_PASSAR, { motivo: 'Maria Souza, 63 99999-0000, dor nas costas' })], sonnet: [new AIMessage('Ok.')] });
+  const visto = JSON.stringify(r.passos);
+  assert.equal(/Maria|99999|dor nas costas/.test(visto), false, visto);
+  assert.equal(r.passos[0]!.payload.ferramenta, NOME_DA_FERRAMENTA_PASSAR);
+  assert.match(r.passos[0]!.title, /pediu a principal$/);
+  const erro = semTextoLivre({ kind: 'ERROR', title: '⬆️ IA da frente falhou', payload: { erro: 'Maria 63 99999-0000 rejeitada', respondeu: false }, latencyMs: 1 });
+  assert.equal(JSON.stringify(erro).includes('99999'), false);
+  assert.equal(erro.payload.categoria, 'falhou');
+});
+
 test('a frente falha ou demora demais → o modelo da unidade assume e o rastro registra o erro', async () => {
   const { tools } = ferramentasDeMentira();
   const passos: PassoDaFrente[] = [];
@@ -363,6 +450,11 @@ before(async () => {
       const p = JSON.parse(corpo || '{}') as Pedido;
       recebidos.push(p);
       const content = respostas[p.model]?.shift() ?? [{ type: 'text', text: `SEM ROTEIRO PARA ${p.model}` }];
+      if (content.length === 1 && (content[0] as { erroHttp?: number }).erroHttp) {
+        res.writeHead((content[0] as { erroHttp: number }).erroHttp, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ type: 'error', error: { type: 'api_error', message: 'erro de mentira' } }));
+        return;
+      }
       const temFerramenta = content.some((b) => (b as { type?: string }).type === 'tool_use');
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ id: `msg_${recebidos.length}`, type: 'message', role: 'assistant', model: p.model, content, stop_reason: temFerramenta ? 'tool_use' : 'end_turn', stop_sequence: null, usage: { input_tokens: 100, output_tokens: 10 } }));
@@ -450,4 +542,30 @@ test('com o modelo REAL e a chave desligada: só o modelo da unidade é chamado,
   assert.deepEqual(recebidos.map((p) => p.model), [UNIDADE]);
   assert.ok(!recebidos[0]!.tools!.some((t) => t.name === NOME_DA_FERRAMENTA_PASSAR));
   assert.equal(JSON.stringify(recebidos[0]).includes('Encaminhamento interno'), false);
+});
+
+test('com o modelo REAL: a frente falha (500) e o modelo da unidade que assume tem a nova tentativa — o 1º erro 500 dele é refeito dentro do prazo e a resposta sai', async () => {
+  recebidos.length = 0;
+  respostas = {
+    'claude-haiku-5-5': [[{ erroHttp: 500 }]],
+    [UNIDADE]: [[{ erroHttp: 500 }], [{ type: 'text', text: 'Posso ajudar! Qual o seu nome?' }]],
+  };
+  const { tools } = ferramentasDeMentira();
+  const unit = { llmProvider: 'anthropic', anthropicApiKey: 'sk-ant-falsa-de-teste', anthropicModel: UNIDADE, openaiMaxTokens: 400 } as unknown as Unit;
+  const base = createChatModel(unit, { model: UNIDADE, maxTokens: 400 });
+  const model = (base as unknown as { bindTools: (t: unknown[]) => unknown }).bindTools(tools) as Parameters<typeof invokeChatModel>[0]['model'];
+  const passos: PassoDaFrente[] = [];
+  const invocar = criarInvocadorDoCrm({
+    frente: montarFrenteDoCrm('sk-ant-falsa-de-teste', tools),
+    modeloDaUnidade: model,
+    nomeDoModeloDaUnidade: UNIDADE,
+    tools,
+    prazoDoModeloMs: PRAZO_TOTAL_DO_MODELO_MS,
+    registrar: async (p) => void passos.push(p),
+    chamar: (a) => invokeChatModel({ model: a.model, messages: a.messages, unitId: 'u-teste', traceId: null, modelName: a.modelName, tools: a.tools as typeof tools, ...(a.signal ? { signal: a.signal } : {}) }),
+  });
+  const laco = await rodarLacoDoModelo({ historico: [new SystemMessage('PROMPT'), new HumanMessage('oi')], tools, maxVoltas: 8, invocar });
+  assert.equal(laco.resposta, 'Posso ajudar! Qual o seu nome?');
+  assert.deepEqual(recebidos.map((p) => p.model), ['claude-haiku-5-5', UNIDADE, UNIDADE], 'a frente falhou uma vez; o modelo da unidade tentou, falhou e REFEZ');
+  assert.equal(passos[0]!.kind, 'ERROR');
 });

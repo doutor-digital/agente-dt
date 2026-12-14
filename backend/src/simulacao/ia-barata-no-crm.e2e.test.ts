@@ -19,6 +19,7 @@ const UNIDADE = 'claude-sonnet-5';
 
 type Pedido = { model: string; system?: unknown; messages: Array<{ role: string; content: unknown }>; tools?: Array<{ name: string }>; thinking?: unknown };
 const pedidos: Pedido[] = [];
+let frenteFalha = false;
 let roteiroDaFrente: () => unknown[] = () => [{ type: 'text', text: 'RESPOSTA DA FRENTE: onde é a sua dor?' }];
 
 if (!LIGADO) {
@@ -31,6 +32,12 @@ if (!LIGADO) {
       req.on('data', (d) => (corpo += d));
       req.on('end', () => {
         const p = JSON.parse(corpo || '{}') as Pedido;
+        if (p.model === FRENTE && frenteFalha) {
+          pedidos.push(p);
+          res.writeHead(500, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ type: 'error', error: { type: 'api_error', message: 'erro de mentira' } }));
+          return;
+        }
         res.writeHead(200, { 'content-type': 'application/json' });
         if (req.url?.includes('/chat/completions')) {
           res.end(JSON.stringify({ id: 'c', object: 'chat.completion', created: 1, model: p.model, choices: [{ index: 0, message: { role: 'assistant', content: '{}' }, finish_reason: 'stop' }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }));
@@ -149,6 +156,28 @@ if (!LIGADO) {
     const r = await rodarTesteDaSofia(unit, fala('oi'), { ferramentas: fazer, registrarDaFrente });
     assert.equal(r.ok, true, JSON.stringify(r));
     assert.deepEqual(pedidos.slice(antes).map((p) => p.model), [UNIDADE]);
+  });
+
+
+  test('a frente falha: o modelo da unidade que assume recebe o prazo de HOJE (cada tentativa × (1 + novas tentativas)) menos o que a frente gastou, mais que uma tentativa inteira', async (t) => {
+    const { unit, rodarTesteDaSofia } = await preparar(PARAUAPEBAS);
+    const { LLM_TIMEOUT_MS, PRAZO_TOTAL_DO_MODELO_MS } = await import('../services/openai.service.js');
+    process.env.IA_BARATA_NA_FRENTE_SLUGS = PARAUAPEBAS;
+    frenteFalha = true;
+    const prazos: number[] = [];
+    const original = AbortSignal.timeout.bind(AbortSignal);
+    t.mock.method(AbortSignal, 'timeout', (ms: number) => (prazos.push(ms), original(ms)));
+    const { fazer } = await ferramentas();
+    const antes = pedidos.length;
+    try {
+      const r = await rodarTesteDaSofia(unit, fala('oi'), { ferramentas: fazer, registrarDaFrente });
+      assert.equal(r.ok, true, JSON.stringify(r));
+    } finally {
+      frenteFalha = false;
+    }
+    assert.deepEqual(pedidos.slice(antes).map((p) => p.model), [FRENTE, UNIDADE]);
+    const doModeloDaUnidade = prazos.at(-1)!;
+    assert.ok(doModeloDaUnidade > LLM_TIMEOUT_MS && doModeloDaUnidade <= PRAZO_TOTAL_DO_MODELO_MS, `prazo do modelo da unidade ${doModeloDaUnidade}`);
   });
 
   test('llm_calls: cada chamada do CRM fica registrada com o modelo que respondeu (a medição por modelo)', async () => {

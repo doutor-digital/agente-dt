@@ -15,7 +15,7 @@ import { leadFieldRuleDescription, leadFieldRuleSchema } from '../agent/tools.js
 import { listEnabledLeadFieldRules } from '../services/lead-field-rules.service.js';
 import type { LeadFieldRule, Unit } from '@prisma/client';
 import {
-  LLM_TIMEOUT_MS,
+  PRAZO_TOTAL_DO_MODELO_MS,
   calculateCost,
   createChatModel,
   invokeChatModel,
@@ -528,7 +528,7 @@ operador revisar.`;
         modeloDaUnidade: model,
         nomeDoModeloDaUnidade: modelName,
         tools,
-        prazoDoModeloMs: LLM_TIMEOUT_MS,
+        prazoDoModeloMs: PRAZO_TOTAL_DO_MODELO_MS,
         registrar: async (passo) => {
           modeloDaVolta = passo.payload.respondeu === true ? MODELO_DA_FRENTE : modelName;
           return opts.registrarDaFrente?.(passo);
