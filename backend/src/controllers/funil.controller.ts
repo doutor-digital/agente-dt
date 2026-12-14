@@ -56,6 +56,7 @@ import { historicoAntigoJs } from '../lib/chatwoot-historico-antigo-ui.js';
 import { FUNIL_FRESCO_MS, FUNIL_VELHO_MS, lerPaginasCruas, MemoriaDeLeitura, semArquivo, type Arquivo, type LeituraCrua } from '../lib/funil-leitura.js';
 import { guiaJs, guiaDaEtapaLigado } from '../lib/chatwoot-guia-etapas.js';
 import { contasSemAntecipado } from '../lib/guia-sem-antecipado.js';
+import { mapaDoCartao } from '../lib/chatwoot-cartao-enxuto.js';
 import { servirMenuJs } from '../lib/menu-js-servir.js';
 import { contasDosRelatorios } from '../lib/relatorio-leads.js';
 import { seloSofiaJs } from '../lib/chatwoot-selo-sofia.js';
@@ -362,7 +363,8 @@ export async function funilHojeHandler(req: Request, res: Response): Promise<voi
           select: { conversationId: true },
         })
       : [];
-    res.json({ ...montarHoje(conversas, agora, new Set(agendadas.map((x) => x.conversationId)), mapa), eu: a.logado, chatwoot: a.c.conta!.url, conta: a.c.conta!.conta });
+    const semAntecipado = await contaSemAntecipado(a.c.conta!.conta);
+    res.json({ ...montarHoje(conversas, agora, new Set(agendadas.map((x) => x.conversationId)), mapa, semAntecipado), eu: a.logado, chatwoot: a.c.conta!.url, conta: a.c.conta!.conta });
   } catch (e) {
     falhou(res, e, 'hoje');
   }
@@ -665,13 +667,21 @@ async function agendadasNaJanela(a: Acesso, ids: number[], j: JanelaDoPeriodo): 
   return achadas;
 }
 
+/** A conta NÃO aceita pagamento antecipado? A mesma união que o cartão e o menu usam: units.accepts_advance_payment + CHATWOOT_CARTAO_SEM_ANTECIPADO. */
+async function contaSemAntecipado(conta: number): Promise<boolean> {
+  const doBanco = await contasSemAntecipado().catch(() => [] as number[]);
+  return mapaDoCartao(process.env, doBanco).semAntecipado.includes(conta);
+}
+
 export async function funilMarketingHandler(req: Request, res: Response): Promise<void> {
   const a = await autorizadoGestao(req, res);
   if (!a) return;
   try {
     const periodo = periodoDe(req);
     const caixa = caixaDe(req);
-    const v = await memo(`mk|${a.c.conta!.conta}|${a.logadoId ?? a.logado}|${periodo.chave}|${caixa}`, VALE_TELA_MS, async () => {
+    // a lista de contas sem antecipado pode vir vazia por prazo ou erro: o resultado dessa leitura vai na chave do cache, para uma leitura ruim não ficar valendo depois que ela se recupera
+    const semAntecipado = await contaSemAntecipado(a.c.conta!.conta);
+    const v = await memo(`mk|${a.c.conta!.conta}|${a.logadoId ?? a.logado}|${periodo.chave}|${caixa}|sa${semAntecipado ? 1 : 0}`, VALE_TELA_MS, async () => {
       const { conversas, slugs, cortou } = await conversasDasUnidades(a, caixa);
       const ids = conversas.map((c) => Number(c.id));
       const [agendadas, agendadasAntes, partida, lidos, gastos, gastosAntes, destinos, numeros] = await Promise.all([
@@ -688,6 +698,7 @@ export async function funilMarketingHandler(req: Request, res: Response): Promis
       ]);
       const rel = montarMarketing(
         {
+          semAntecipado,
           conversas,
           referrals: lidos.mapa,
           anuncios: new Map<string, LinhaAnuncio>(gastos.linhas.map((l) => [l.anuncioId, l])),
@@ -1715,6 +1726,10 @@ body{background:#f4f6f9}
         var barra=el('div','hj-meta-barra'), enche=el('i'); enche.style.width=pct+'%'; barra.appendChild(enche); c.appendChild(barra);
         c.appendChild(el('small','hj-meta-txt',feito>=h.meta?'Meta do dia batida!':'Meta: '+h.meta+' por dia · faltam '+(h.meta-feito)));
         c.title='Entraram em Agendado hoje. Meta: '+h.meta+' por dia';
+      }
+      if (x[0]==='Agendaram hoje' && h.agendadosPagamento && h.agendadosPagamento.total){
+        var ap=h.agendadosPagamento, tx='Com pagamento antecipado: '+ap.com+(ap.com?' ('+ap.pagaram+' já pagaram)':'')+' · Sem: '+ap.sem+(ap.semInformacao?' ('+ap.semInformacao+' sem a informação, entram em «sem»)':'');
+        c.appendChild(el('small','hj-meta-txt',tx));
       }
       nums.appendChild(c); });
     qd.appendChild(nums);

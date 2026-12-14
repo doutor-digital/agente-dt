@@ -15,6 +15,7 @@
 import { META_AGENDAMENTOS_POR_CAIXA } from './chatwoot-unidades.js';
 import { ehMensagemDeEspera } from './crm-demora/marca.js';
 import { nomeParaGravar, type MapaDeEtapas } from './chatwoot-etapas.js';
+import { agendadosPorPagamento, type AgendadosPorPagamento } from './agendados-pagamento.js';
 
 const DIA = 86_400_000;
 export const DIA_MS = DIA;
@@ -38,6 +39,8 @@ export interface Hoje {
   separou: { naoFecharam: ItemDoDia[]; retorno60: ItemDoDia[]; verDepois: ItemDoDia[]; faltaram: ItemDoDia[] };
   facaAgora: Array<ItemDoDia & { quente: boolean; esperandoMin: number }>;
   porUsuario: Array<{ nome: string; conversas: number; esperando: number; responderamHoje: number; agendaram: number }>;
+  /** os agendados de hoje com e sem pagamento antecipado, por pessoa; null = conta sem pagamento antecipado (a tela não mostra a divisão) */
+  agendadosPagamento: AgendadosPorPagamento | null;
 }
 
 /** "2026-11-12" em Belém para um instante. */
@@ -90,7 +93,7 @@ export function semInteracao(c: any, agora: number): boolean {
   return etiquetas.includes('sem-resposta') || (ETAPAS_QUALIFICACAO.has(etapa) && !!ultimaNossa && agora - ultimaEm > DIA);
 }
 
-export function montarHoje(conversas: any[], agora: number, agendadasHoje: ReadonlySet<number>, mapa?: MapaDeEtapas | null): Hoje {
+export function montarHoje(conversas: any[], agora: number, agendadasHoje: ReadonlySet<number>, mapa?: MapaDeEtapas | null, semAntecipado = false): Hoje {
   // `conversas` chegam com a etapa em PAPEL; na tela vai o nome que a conta usa
   const nomeDaEtapa = (papel: string): string => nomeParaGravar(mapa, papel) ?? papel;
   const dia = diaEmBelem(agora);
@@ -159,5 +162,6 @@ export function montarHoje(conversas: any[], agora: number, agendadasHoje: Reado
     separou,
     facaAgora: facaAgora.slice(0, MAX_FACA_AGORA),
     porUsuario: [...porUsuario.values()].sort((x, y) => y.conversas - x.conversas),
+    agendadosPagamento: agendadosPorPagamento(conversas, agendadasHoje, semAntecipado),
   };
 }
