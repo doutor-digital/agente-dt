@@ -170,6 +170,7 @@ class No {
   children: No[] = [];
   parentNode: No | null = null;
   nextElementSibling: { tagName: string } | null = null;
+  get nextSibling(): No | null { const i = this.parentNode ? this.parentNode.filhos.indexOf(this) : -1; return i >= 0 ? this.parentNode!.filhos[i + 1] ?? null : null; }
   constructor(public tag = 'div', public props: Record<string, unknown> = {}) {}
   focus() { this.focos++; }
   getBoundingClientRect() { return { right: 64, top: 200, height: 40 }; }
@@ -349,6 +350,7 @@ function navegador(opts: {
         if (sel === '[data-wap-bt],[data-wap-ct]') return [...(opts.ap.raiz?.acharTodos('[data-wap-bt]') ?? []), ...(opts.ap.raiz?.acharTodos('[data-wap-ct]') ?? [])];
         if (opts.ap.raiz && sel !== '.conversation-panel') { const r = opts.ap.raiz.acharTodos(sel); if (r.length) return r; }
       }
+      if (sel === '[data-dd-wa-sit-pilula]') return linhaNo?.filhos.filter((f) => f.hasAttribute('data-dd-wa-sit-pilula')) ?? [];
       if (sel === '.message-bubble-container[data-message-id]') return containers;
       if (sel.startsWith('[role="listbox"],[role="dialog"],[role="menu"],[aria-modal="true"],dialog[open]')) {
         const vis = { getClientRects: () => [1], closest: () => null };
@@ -2176,6 +2178,56 @@ test('CONSULTA: «📅 seg 07/12 às 19h» na linha de baixo do nome, da data_co
   assert.ok(css.includes('flex:none') && css.includes('color:var(--dd-wa-verde-texto)'));
 });
 
+test('CONSULTA PERDIDA: «Não compareceu» → pílula «Faltou», «Desmarcado» → «Desmarcou» (vermelhas), «Remarcado» → «Remarcou» (âmbar) logo depois da data, que fica riscada; outras situações não mudam nada; nunca duas pílulas', () => {
+  const base = { data_consulta: '2026-12-12', hora_consulta: '11:00' };
+  const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens: [], area: true, cabecalho: true, atributos: { ...base } });
+  rodar(JS, n);
+  const chip = () => n.linhaNo!.filhos.find((f) => f.hasAttribute('data-dd-wa-consulta'))!;
+  const pilulas = () => n.linhaNo!.filhos.filter((f) => f.hasAttribute('data-dd-wa-sit-pilula'));
+  assert.equal(pilulas().length, 0, 'sem situação perdida: nenhuma pílula');
+  assert.equal(chip().hasAttribute('data-dd-wa-sit'), false, 'e a data não é riscada');
+  for (const [situacao, texto, tom] of [['Não compareceu', 'Faltou', 'vermelho'], ['Desmarcado', 'Desmarcou', 'vermelho'], ['Remarcado', 'Remarcou', 'ambar']] as const) {
+    n.chat.custom_attributes = { ...base, situacao_consulta: situacao };
+    passar(n); passar(n);
+    assert.equal(pilulas().length, 1, `${situacao}: UMA pílula`);
+    assert.equal(pilulas()[0]!.textContent, texto);
+    assert.equal(pilulas()[0]!.getAttribute('data-tom'), tom);
+    assert.equal(pilulas()[0]!.getAttribute('title'), 'Consulta ' + texto.toLowerCase());
+    assert.equal(pilulas()[0]!.tag, 'b', 'é um <b>: as regras de «span depois do nome» (cinza com !important) não o alcançam');
+    assert.equal(n.linhaNo!.filhos.indexOf(pilulas()[0]!), n.linhaNo!.filhos.indexOf(chip()) + 1, 'logo depois da data');
+    assert.equal(chip().getAttribute('data-dd-wa-sit'), texto, 'a data leva a marca que o CSS risca');
+    assert.equal(chip().textContent, '📅 sáb 12/12 às 11h', 'o texto da data não muda');
+  }
+  n.chat.custom_attributes = { ...base, situacao_consulta: 'Não compareceu' }; passar(n);
+  const mesma = pilulas()[0]!; passar(n); passar(n);
+  assert.equal(pilulas()[0], mesma, 'a pílula não é refeita a cada passada (o mesmo nó)');
+  for (const situacao of ['Agendado', 'Confirmado', 'Atendido', '', undefined]) {
+    n.chat.custom_attributes = { ...base, situacao_consulta: situacao };
+    passar(n);
+    assert.equal(pilulas().length, 0, `«${String(situacao)}»: sem pílula`);
+    assert.equal(chip().hasAttribute('data-dd-wa-sit'), false, `«${String(situacao)}»: sem risco`);
+  }
+  // some a data (a conversa trocou): a pílula vai junto
+  n.chat.custom_attributes = { ...base, situacao_consulta: 'Desmarcado' }; passar(n);
+  assert.equal(pilulas().length, 1);
+  n.chat.custom_attributes = { situacao_consulta: 'Desmarcado' }; passar(n);
+  assert.equal(pilulas().length, 0, 'sem data não sobra pílula solta'); assert.equal(n.linhaNo!.filhos.filter((f) => f.hasAttribute('data-dd-wa-consulta')).length, 0);
+  // o chip foi tirado por outro caminho e deixou a pílula para trás: a passada seguinte a limpa
+  n.chat.custom_attributes = { ...base, situacao_consulta: 'Desmarcado' }; passar(n);
+  n.linhaNo!.removeChild(chip()); assert.equal(pilulas().length, 1, 'ficou órfã');
+  n.chat.custom_attributes = {}; passar(n);
+  assert.equal(pilulas().length, 0, 'sem data e sem chip, a pílula órfã sai');
+});
+
+test('CONSULTA PERDIDA CSS: as cores aprovadas (vermelha #b42318 sobre #fdecea; âmbar #9a5b00 sobre #fff4e0), a cor com !important, a data riscada, e a faixa da consulta (#dd-cs) esconde a pílula junto com a data', () => {
+  const css = (sel: string) => regra(sel)[0]!;
+  assert.ok(css('html[data-dd-wa] [data-dd-wa-sit-pilula][data-tom="vermelho"]{').includes('background:#fdecea;color:#b42318!important'));
+  assert.ok(css('html[data-dd-wa] [data-dd-wa-sit-pilula][data-tom="ambar"]{').includes('background:#fff4e0;color:#9a5b00!important'));
+  const base = css('html[data-dd-wa] [data-dd-wa-sit-pilula]{');
+  for (const p of ['flex:0 0 auto', 'margin-left:6px', 'padding:1px 8px', 'border-radius:10px', 'font-size:12px', 'line-height:18px', 'font-weight:700']) assert.ok(base.includes(p), p);
+  assert.ok(css('html[data-dd-wa] [data-dd-wa-consulta][data-dd-wa-sit]{').includes('text-decoration:line-through;text-decoration-color:rgba(102,119,129,.6)'));
+});
+
 test('PRÓXIMO PASSO a): paciente esperando → «Responder Maria · esperando há 4h50 [Responder]» com a cor da espera; o botão só põe o cursor na caixa; nada é enviado nem gravado', () => {
   const T = Math.round(Date.now() / 1000);
   const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens: [{ id: 1, created_at: T - 290 * 60, message_type: 0, content: 'oi' }], area: true, aviso: TEXTO_SOFIA, caixa: {}, nomeContato: 'MARIA da Silva', atributos: {} });
@@ -3068,7 +3120,8 @@ test('CANAIS: a bolinha verde conta CONVERSAS não lidas por canal (1 leitura a 
   // menu aberto: não lê
   const aberto = cenaCanais({ largura: 288 });
   rodar(JS, aberto.n); await esperar(); passar(aberto.n);
-  assert.equal(aberto.chamadas.length, 0);
+  // (a leitura das DEFINIÇÕES dos campos é do botão «Faltam dados» da fileira de filtros: outra coisa, guardada por 10 min; aqui o que não pode ler é a contagem de não lidas)
+  assert.deepEqual(aberto.chamadas.filter((x) => !x.url.includes('custom_attribute_definitions')), []);
   // falha da rede não quebra nem trava: tenta de novo no próximo ciclo
   const ruim = cenaCanais({ fetch: () => Promise.reject(new Error('x')) });
   rodar(JS, ruim.n); await esperar(); assert.doesNotThrow(() => passar(ruim.n));
