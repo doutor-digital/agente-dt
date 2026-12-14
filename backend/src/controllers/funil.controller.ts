@@ -59,6 +59,7 @@ import { contasSemAntecipado } from '../lib/guia-sem-antecipado.js';
 import { mapaDoCartao } from '../lib/chatwoot-cartao-enxuto.js';
 import { servirMenuJs } from '../lib/menu-js-servir.js';
 import { contasDosRelatorios } from '../lib/relatorio-leads.js';
+import { contasDoResgate } from '../lib/resgate-crm-chave.js';
 import { seloSofiaJs } from '../lib/chatwoot-selo-sofia.js';
 import { barraPorPapelJs } from '../lib/chatwoot-barra-papel.js';
 import { modoWhatsappJs } from '../lib/chatwoot-modo-whatsapp.js';
@@ -1809,7 +1810,7 @@ export async function menuFunilHandler(req: Request, res: Response): Promise<voi
     /* fica o padrão */
   }
   // o endereço de cada clínica abre a conta DELA: só o mapa subdomínio → conta (em memória, relido do banco a cada minuto: o menu nunca espera o banco)
-  const conteudo = montarMenuJs(agente, await contasSemAntecipado().catch(() => []), dominiosDasClinicas(contaChatwootDoAmbiente()?.conta ?? null));
+  const conteudo = montarMenuJs(agente, await contasSemAntecipado().catch(() => []), dominiosDasClinicas(contaChatwootDoAmbiente()?.conta ?? null), contasDoResgate(contaChatwootDoAmbiente()?.conta ?? null));
   // os bytes saem comprimidos, com ETag forte e 304 (lib/menu-js-servir.ts); o CONTEÚDO é o de sempre
   await servirMenuJs(req, res, conteudo);
 }
@@ -1819,7 +1820,7 @@ export async function menuFunilHandler(req: Request, res: Response): Promise<voi
  * independentes no MESMO arquivo, porque o DASHBOARD_SCRIPTS da produção carrega só este endereço. Erro de EXECUÇÃO do botão
  * não derruba o menu (o `try`); erro de SINTAXE derrubaria o arquivo todo, por isso o teste `menu.js … PARSEIAM` é obrigatório.
  */
-export function montarMenuJs(agente: string, contasDoGuiaSemAntecipado: readonly number[] = [], dominios: Readonly<Record<string, number>> = {}): string {
+export function montarMenuJs(agente: string, contasDoGuiaSemAntecipado: readonly number[] = [], dominios: Readonly<Record<string, number>> = {}, contasResgate: readonly number[] = []): string {
   const origem = JSON.stringify(agente);
   // o guia da etapa («O que fazer agora») é um terceiro bloco independente: se falhar ao executar, o menu e a assistente seguem
   const guia = guiaJs(origem, process.env, contasDoGuiaSemAntecipado);
@@ -1856,13 +1857,13 @@ export function montarMenuJs(agente: string, contasDoGuiaSemAntecipado: readonly
   const opcionais = [guia, selo, dominio, rotulo, cartao, modelo, pausar, historico, dataSemFuso, telaLogin, barra, modoWhatsapp, secaoPaciente, cadastrarAgendar, cartaoUnicoVisual].map((b) => (b ? `;try{\n${b}\n}catch(e){}\n` : '')).join('');
   // «Relatórios» (08/12): as contas do CRM com a tela ligada (CHATWOOT_RELATORIOS_CONTAS; vazia = o item nunca aparece). Só ids inteiros: nada do ambiente além disto vai neste arquivo público
   const contasRel = JSON.stringify(contasDosRelatorios(process.env));
-  return `${MENU_JS.split('__AGENTE__').join(origem).split('__CONTAS_REL__').join(contasRel)}\n;try{\n${assistenteJs().split('__AGENTE__').join(origem)}\n}catch(e){}\n${opcionais}`;
+  return `${MENU_JS.split('__AGENTE__').join(origem).split('__CONTAS_REL__').join(contasRel).split('__CONTAS_RES__').join(JSON.stringify(contasResgate.filter((c) => Number.isInteger(c) && c > 0)))}\n;try{\n${assistenteJs().split('__AGENTE__').join(origem)}\n}catch(e){}\n${opcionais}`;
 }
 
 // String.raw: o que está aqui é o JavaScript que o navegador recebe (as barras das expressões regulares ficam como estão).
 const MENU_JS = String.raw`(function(){
   if (window.__funilMenu) return; window.__funilMenu = 1;
-  var AGENTE = __AGENTE__, cam = null, fr = null, CONTAS_REL = __CONTAS_REL__;
+  var AGENTE = __AGENTE__, cam = null, fr = null, CONTAS_REL = __CONTAS_REL__, CONTAS_RES = __CONTAS_RES__;
   function sessao(){
     var m = document.cookie.match(/(?:^|; )cw_d_session_info=([^;]*)/); if (!m) return null;
     try { var j = JSON.parse(decodeURIComponent(m[1])); return j['access-token'] && j.client && j.uid ? { token: j['access-token'], client: j.client, uid: j.uid } : null; } catch (e) { return null; }
@@ -1893,6 +1894,8 @@ const MENU_JS = String.raw`(function(){
     { id: 'tarefas', marca: 'data-tarefas-menu', nome: 'Tarefas', hash: '#tarefas', param: '', url: '/funil/tarefas', fora: true },
     // «Cuidar da Sofia» (antes «Agente», 04/12): a equipe cuida da própria Sofia (pausar e religar a clínica toda, avaliações, regras, teste, pausadas) e pede à Doutor Digital o que é de código (13/11). O nome diz o que a recepção faz ali; a marca data-ia-menu e o endereço não mudam
     { id: 'ia', marca: 'data-ia-menu', nome: 'Cuidar da Sofia', hash: '#agente', param: '', url: '/funil/agente' },
+    // «Resgate» (14/12): a lista de resgate da UNIDADE da conta (ligar, registrar, retornar), no mesmo histórico do Painel CEO. Todos os papéis da conta (as atendentes), mas só nas contas cuja unidade tem a chave ligada (CONTAS_RES; vazia = o item nunca aparece). A tela tem o botão «Fechar» dela (semX). O servidor confere a chave, a conta e o login de novo a cada pedido.
+    { id: 'resgate', marca: 'data-resgate-menu', nome: 'Resgate', hash: '#resgate', param: '', url: '/funil/resgate', resgate: true, semX: true },
     // «Robôs» (14/11): os robôs da régua por unidade — ver, ligar/desligar, mudar tempo e modelo (só administrador) e o que foi enviado
     { id: 'robos', marca: 'data-robos-menu', nome: 'Robôs', hash: '#robos', param: '', url: '/funil/robos', fora: true },
     // «Disparos» (16/11): filtrar a lista, escolher um modelo aprovado do WhatsApp, prévia, envio em ondas e relatório — o «Broadcast» do CRM
@@ -2050,6 +2053,8 @@ const MENU_JS = String.raw`(function(){
   ICONES.relatorios = '<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>';
   // Números: o celular (a lista de aparelhos conectados)
   ICONES.numeros = '<rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/>';
+  // Resgate: o telefone (a lista de ligações do dia)
+  ICONES.resgate = '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>';
   ICONES.ia = '<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>';
   var SEL_ICONE = 'svg, [class^="i-"], [class*=" i-"]';
   function trocarIcone(base, novo, qual){
@@ -2096,7 +2101,7 @@ const MENU_JS = String.raw`(function(){
   }
   function visivel(t){ return !t.gestao || gestao === true; }
   // «Relatórios» (admin): além da gestão, só o papel «administrator» (nunca o gestor da lista de e-mails) E só nas contas ligadas (CONTAS_REL; vazia = nunca)
-  function permitido(t){ return visivel(t) && (!t.admin || (papel === 'administrator' && CONTAS_REL.indexOf(Number(contaDaUrlDoMenu())) >= 0)); }
+  function permitido(t){ return visivel(t) && (!t.admin || (papel === 'administrator' && CONTAS_REL.indexOf(Number(contaDaUrlDoMenu())) >= 0)) && (!t.resgate || CONTAS_RES.indexOf(Number(contaDaUrlDoMenu())) >= 0); }
   // Contatos → Hoje → (Oportunidades → Marketing → Gestor, submenu de Hoje; os dois últimos só gestão) → Funil
   function noMenu(t){ return permitido(t) && !t.fora; }
   function por(){

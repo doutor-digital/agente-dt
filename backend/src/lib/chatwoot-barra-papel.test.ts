@@ -37,9 +37,10 @@ const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 // Renovado de propósito (fix/menu-objetivo, 11/12): Hoje (com o submenu), Funil, Tarefas, Robôs e Disparos ganharam `fora: true` e saíram do menu
 // da esquerda (pedido do João: o CRM objetivo); entrou `noMenu` e a trava do botão reserva do Funil (+754 caracteres); o resto do arquivo é o mesmo.
 // Renovado de propósito (feat/tela-numeros, 11/12): entrou o item «Números» (só gestão: administradora ou gestor da lista) na lista de telas do menu e o ícone dele (+649 caracteres); o resto do arquivo é o mesmo.
+// Renovado de propósito (feat/crm-resgate-lateral, 14/12): entrou o item «Resgate» (todos os papéis, só nas contas de CONTAS_RES = unidades com a chave chatwoot-resgate-tela LIGADA; vazia = nunca aparece), o ícone dele e a condição em `permitido` (+984 caracteres); tirando só essas 4 inserções o arquivo sai idêntico ao de main (mesmos 123906 caracteres e o mesmo SHA-256).
 const DE_MAIN: Array<[readonly number[], number, string]> = [
-  [[], 123906, 'ceadd81895190ab9476cfbd725c43b73c1b984793e306624bf9a68a3b7b53384'],
-  [[3, 7], 123912, '02d6ea721c285a83c8895c9541c837a3b4f19bbe069d93d9836401dfe61ac07a'],
+  [[], 124890, '009bee5b8c1e241166b7870a0293dada63b7d550e6754fa114ff5b4bed8f4cdf'],
+  [[3, 7], 124896, 'e8adaa3a1793d4fa184954f19b69bd051e0d00a71956eced221b5b30e370b3de'],
 ];
 const DOMINIOS = { 'x.exemplo.test': 5 };
 

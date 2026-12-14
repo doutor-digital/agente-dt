@@ -14,11 +14,12 @@ import { AGORA_UTC } from './sql-tempo.js';
  *  - worker-lease.ts: `expires_at` e `updated_at` são gravados pelo PRÓPRIO `now()` do banco e lidos contra `now()`:
  *    os dois lados estão em hora local, se compensam (e a linha vive 90 s).
  *  - meta-eventos.ts: consulta o banco do rastreio (capi_descartes), não o agente_dt, e a janela é de 90 dias.
+ *  - resgate-crm-rh.ts: consulta o banco RH (sistemas-dd), não o agente_dt; `pac_contato.criado_em` é `timestamptz` (o instante é o mesmo em qualquer fuso da sessão), então `criado_em > now() - interval '20 seconds'` está CERTO. Trocar por AGORA_UTC faria a conferência de duplicata (o "já gravado" do duplo clique) deixar de achar a linha, em silêncio.
  * (`sistemas-estrutura.ts` e `estrutura-campos.ts` tinham exceção na 1ª versão; só citam `now()` em texto de ajuda e em DDL de `timestamptz`, e o regex
  * atual já não os acusa, então a exceção saiu.)
  */
 const RAIZ = fileURLToPath(new URL('..', import.meta.url));
-const EXCECOES = new Set(['lib/worker-lease.ts', 'mcp-remoto/meta-eventos.ts']);
+const EXCECOES = new Set(['lib/worker-lease.ts', 'mcp-remoto/meta-eventos.ts', 'lib/resgate-crm-rh.ts']);
 // Relógio do banco (now(), current_timestamp, localtimestamp, current_date) em aritmética de janela (+/-) ou comparação, de qualquer
 // lado: `created_at > now() - ...`, `now() > col`, `col <= CURRENT_TIMESTAMP`, `$1::timestamptz - ...`. `now() at time zone 'utc'` passa, e atribuição (`SET col = now()`) não é comparação: os escritores de hora local estão
 // documentados em docs/fuso-agente-dt.md, seção 4.

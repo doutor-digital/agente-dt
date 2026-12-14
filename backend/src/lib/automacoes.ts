@@ -2084,6 +2084,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/chatwoot-duplicados.ts',
   },
   {
+    id: 'chatwoot-resgate-tela',
+    chave: 'CHATWOOT_RESGATE_TELA_SLUGS',
+    nome: 'CRM: tela «Resgate» no menu lateral',
+    resumo: 'A recepção vê no menu do CRM a lista de resgate da própria clínica e registra cada ligação nela.',
+    oQueFaz:
+      'Ligada, aparece o item «Resgate» no menu lateral do CRM, só para as contas das unidades ligadas. A tela mostra a lista de resgate da UNIDADE da conta (a que o Painel CEO já tem: faltaram, confirmar agenda, quentes, mornos, frios, não fecharam) e deixa registrar a ligação (liguei, atendeu, mensagem, agendou, confirmou), o resultado, a data de retorno e as observações, e cadastrar um lead novo. Lê e grava nas MESMAS linhas de `pac_contato` do banco RH (`resgate_lista`, `resgate_lead`, `resgate_acao` com `ref=rl:<lead>`): o que se registra no CRM aparece no Painel CEO e o contrário. Quem fez fica gravado pelo usuário do Chatwoot.',
+    pegadinha:
+      'NASCE DESLIGADA e ESCREVE de verdade no banco RH (só acrescenta linhas; nada é apagado nem editado). A unidade vem do login e da conta no servidor, nunca do navegador; a conta precisa ter UMA só unidade ligada. A tela NUNCA manda mensagem nem liga sozinha: o telefone e o WhatsApp são links que a atendente clica. Duplo clique ou nova tentativa não gravam duas vezes (a mesma ação nos últimos 20 segundos vale como já gravada). Usa a conta do RH do painel de integrações, a mesma da lista diária: sem ela a tela responde que o RH está indisponível.',
+    risco: 'escreve-campo',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/controllers/resgate-crm.controller.ts',
+  },
+  {
     id: 'chatwoot-rodizio',
     chave: 'CHATWOOT_RODIZIO_SLUGS',
     nome: 'Rodízio de conversas pelo turno (CRM)',
