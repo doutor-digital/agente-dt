@@ -15,6 +15,8 @@ import {
   textoDoAvisoDoTeto,
   verificarUnidadeSemRespostaNoGrupo,
   type DepsSemRespostaGrupo,
+  cartaoEmTratamento,
+  emTratamentoNoKommo,
 } from './sem-resposta-grupo.js';
 import { ESPERA_MS, deveAlertar } from './sem-resposta-worker.js';
 import type { MensagemOficial } from '../services/kommo-talks.service.js';
@@ -75,7 +77,10 @@ function cenario(o: {
   semGravar?: boolean;
   /** a leitura das marcas da última hora falha (o banco não responde) */
   leituraDoTetoFalha?: boolean;
+  /** cartões em tratamento AGORA (funil TRATAMENTO ou ganho) */
+  tratamento?: number[];
 }) {
+  const tratamento = new Set(o.tratamento ?? []);
   const enviados: Array<{ numero: string; texto: string; url: string }> = [];
   const simulacoes: Array<{ automacao: string; s: Simulacao }> = [];
   const marcas = new Map<number, Date>();
@@ -110,6 +115,7 @@ function cenario(o: {
       return leituraDoTetoFalha ? null : [...marcas.values()].filter((d) => agora.getTime() - d.getTime() < 60 * MIN);
     },
     passagemCaladaJaAvisou: async (_u, leadId) => (o.passagem ?? []).includes(leadId),
+    emTratamento: async (_u, leadId) => tratamento.has(leadId),
     enviar: async (a) => {
       enviados.push({ numero: a.numero, texto: a.texto, url: a.url });
       if (envio === 'lanca') throw new Error('rede');
@@ -126,6 +132,7 @@ function cenario(o: {
     leituras,
     leiturasDoTeto: () => leiturasDoTeto,
     leituraDoTetoVolta: () => void (leituraDoTetoFalha = false),
+    sairDoTratamento: (leadId: number) => void tratamento.delete(leadId),
     varrer: (estado: 'ligado' | 'seco' = o.estado ?? 'ligado') => verificarUnidadeSemRespostaNoGrupo(unit, estado, deps),
     avancar: (min: number) => void (agora = new Date(agora.getTime() + min * MIN)),
     adicionar: (c: Cartao) => void cartoes.push(comEm(c)),
@@ -766,4 +773,75 @@ test('catálogo: chave nova por unidade, nasce desligada, tem «só no papel», 
   assert.equal(antiga.chave, 'ALERTA_SEM_RESPOSTA_SLUGS');
   assert.equal(antiga.quandoVazio, 'desligado');
   assert.equal(antiga.exigeSecoAntes, undefined, 'a antiga segue como era');
+});
+
+// ── paciente em tratamento (Dra. Luana, 14/12/2026) ────────────────────────────────────────────────
+
+const FUNIS = [
+  { id: 14650675, name: 'COMERCIAL' },
+  { id: 14675783, name: 'TRATAMENTO' },
+  { id: 900, name: 'Funil de Tratamento Fisioterápico' },
+];
+
+test('cartaoEmTratamento: funil TRATAMENTO (qualquer etapa menos 143) e ganho 142 de qualquer funil = em tratamento', () => {
+  assert.equal(cartaoEmTratamento({ pipeline_id: 14675783, status_id: 113393407 }, FUNIS), true, 'EM TRATAMENTO');
+  assert.equal(cartaoEmTratamento({ pipeline_id: 14675783, status_id: 113393403 }, FUNIS), true, 'Incoming leads do funil TRATAMENTO');
+  assert.equal(cartaoEmTratamento({ pipeline_id: 14675783, status_id: 142 }, FUNIS), true, 'ALTA');
+  assert.equal(cartaoEmTratamento({ pipeline_id: 14650675, status_id: 142 }, FUNIS), true, 'COMERCIAL / GANHO (cartão 2837026)');
+  assert.equal(cartaoEmTratamento({ pipeline_id: 900, status_id: 5 }, FUNIS), true, 'nome com «Tratamento» em caixa baixa e acento por perto');
+  assert.equal(cartaoEmTratamento({ pipeline_id: 14675783, status_id: 143 }, FUNIS), false, 'TRATAMENTO CANCELADO volta a ser lead');
+  assert.equal(cartaoEmTratamento({ pipeline_id: 14650675, status_id: 143 }, FUNIS), false, 'PERDIDO');
+  assert.equal(cartaoEmTratamento({ pipeline_id: 14650675, status_id: 7777 }, FUNIS), false, 'em qualificação');
+  assert.equal(cartaoEmTratamento({ pipeline_id: 123, status_id: 7777 }, FUNIS), false, 'funil desconhecido');
+  assert.equal(cartaoEmTratamento({ pipeline_id: null, status_id: null }, FUNIS), false);
+});
+
+test('emTratamentoNoKommo: falha ao ler o cartão ou os funis = false (manda como antes); funis em cache por unidade', async () => {
+  _esquecerSemRespostaGrupo();
+  const u = { id: 'u-trat', slug: 'doutor-hernia-salto' };
+  let leiturasDeFunil = 0;
+  const kommo = (lead: { pipeline_id: number; status_id: number } | 'lanca', funis: 'lanca' | typeof FUNIS = FUNIS) => ({
+    getLead: async () => {
+      if (lead === 'lanca') throw new Error('kommo fora');
+      return lead;
+    },
+    listPipelines: async () => {
+      leiturasDeFunil++;
+      if (funis === 'lanca') throw new Error('403');
+      return funis;
+    },
+  });
+  assert.equal(await emTratamentoNoKommo(u, 1, kommo('lanca')), false, 'cartão ilegível: manda');
+  assert.equal(await emTratamentoNoKommo(u, 1, kommo({ pipeline_id: 14675783, status_id: 113393407 }, 'lanca')), false, 'funis ilegíveis: manda');
+  leiturasDeFunil = 0;
+  assert.equal(await emTratamentoNoKommo(u, 1, kommo({ pipeline_id: 14675783, status_id: 113393407 })), true);
+  assert.equal(await emTratamentoNoKommo(u, 2, kommo({ pipeline_id: 14650675, status_id: 7777 })), false);
+  assert.equal(leiturasDeFunil, 1, 'os funis são lidos uma vez e ficam em cache');
+  assert.equal(await emTratamentoNoKommo(u, 3, kommo({ pipeline_id: 14650675, status_id: 142 }, 'lanca')), true, 'ganho nem precisa dos funis');
+});
+
+test('varredura: em tratamento NÃO manda nem marca; os outros mandam; saiu do tratamento volta a valer (depois de 5 min)', async () => {
+  const c = cenario({ cartoes: [{ leadId: 10, esperaMin: 20 }, { leadId: 11, esperaMin: 21 }], tratamento: [10] });
+  const r = await c.varrer();
+  assert.equal(r.emTratamento, 1);
+  assert.equal(r.enviados, 1);
+  assert.equal(c.enviados.length, 1, 'só o cartão fora do tratamento');
+  assert.ok(!c.marcas.has(10), 'em tratamento não grava marca');
+  assert.ok(c.marcas.has(11));
+  c.sairDoTratamento(10);
+  c.avancar(1);
+  await c.varrer();
+  assert.equal(c.enviados.length, 1, 'antes de 5 min não relê');
+  c.avancar(5);
+  await c.varrer();
+  assert.equal(c.enviados.length, 2, 'saiu do tratamento: o aviso sai');
+  assert.ok(c.marcas.has(10));
+});
+
+test('varredura «só no papel»: em tratamento também não vira «mandaria»', async () => {
+  const c = cenario({ cartoes: [{ leadId: 10, esperaMin: 20 }], tratamento: [10], estado: 'seco' });
+  const r = await c.varrer();
+  assert.equal(r.emTratamento, 1);
+  assert.equal(c.simulacoes.length, 0);
+  assert.equal(c.enviados.length, 0);
 });

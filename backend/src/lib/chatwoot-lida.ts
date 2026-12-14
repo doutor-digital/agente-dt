@@ -61,34 +61,71 @@ export function avisoDaLeitura(corpo: any): AvisoDeLeitura | null {
   return null;
 }
 
-export interface AvisoDeEntrega extends AvisoDeLeitura {
+export interface AvisoDeEntrega {
+  instancia: string;
+  /** só dígitos, com o 55; null = o aviso veio sem telefone usável (ex.: só `@lid`) e a conversa é achada pelo `keyId` */
+  telefone: string | null;
   /** id da mensagem no WhatsApp (o que o Chatwoot guarda como `WAID:<id>` em `source_id`); null = o aviso não trouxe */
   keyId: string | null;
 }
 
 /** Corpo do webhook do Evolution → aviso de ENTREGA (DELIVERY_ACK) de mensagem nossa, ou null. Mesma leitura de telefone do aviso de leitura. */
-export function avisosDaEntrega(corpo: any): AvisoDeEntrega[] {
+export type MotivoDeDescarte = 'naoNossa' | 'grupo' | 'soLid' | 'semJid' | 'telefoneCurto';
+
+type LeituraDaEntrega = { descarte: MotivoDeDescarte } | { telefone: string | null; keyId: string | null };
+
+/**
+ * Um item DELIVERY_ACK do Evolution: é entrega de mensagem NOSSA (`fromMe`)? Tem telefone usável (`@s.whatsapp.net` com 10+ dígitos)? Sem telefone mas com o
+ * `keyId` (o caso do `@lid`, o id interno do WhatsApp que não é o telefone) o aviso vale: a conversa é achada pelo `WAID:<keyId>`. Sem nenhum dos dois, descarta
+ * e diz por quê. `fromMe=false` é entrega de mensagem do PACIENTE: ignorar está certo.
+ */
+function lerEntrega(d: any): LeituraDaEntrega {
+  if (d?.fromMe !== true && d?.key?.fromMe !== true) return { descarte: 'naoNossa' };
+  const bruto = d?.keyId ?? d?.key?.id;
+  const keyId = typeof bruto === 'string' && /^[A-Za-z0-9]{6,64}$/.test(bruto) ? bruto : null;
+  const jids = [d?.remoteJid, d?.remoteJidAlt, d?.key?.remoteJid, d?.key?.remoteJidAlt].filter((j): j is string => typeof j === 'string');
+  // grupo e lista de transmissão ficam de fora, como no «lida»
+  if (jids.some((j) => /@(?:g\.us|broadcast)$/.test(j))) return { descarte: 'grupo' };
+  const jid = jids.find((j) => /@s\.whatsapp\.net$/.test(j));
+  if (jid) {
+    const telefone = jid.split('@')[0]!.replace(/\D/g, '');
+    if (telefone.length >= 10) return { telefone, keyId };
+    return keyId ? { telefone: null, keyId } : { descarte: 'telefoneCurto' };
+  }
+  if (keyId) return { telefone: null, keyId };
+  return { descarte: jids.some((j) => /@lid$/.test(j)) ? 'soLid' : 'semJid' };
+}
+
+function itensDeStatus(corpo: any, status: string): any[] {
   const evento = String(corpo?.event ?? '').toLowerCase().replace(/_/g, '.');
   if (evento !== 'messages.update') return [];
+  const itens: any[] = Array.isArray(corpo?.data) ? corpo.data : [corpo?.data];
+  return itens.filter((d) => String(d?.status ?? d?.update?.status ?? '').toUpperCase() === status);
+}
+
+export function avisosDaEntrega(corpo: any): AvisoDeEntrega[] {
   const instancia = String(corpo?.instance ?? '').trim();
   if (!instancia) return [];
-  const itens: any[] = Array.isArray(corpo?.data) ? corpo.data : [corpo?.data];
   const avisos: AvisoDeEntrega[] = [];
-  for (const d of itens) {
-    const status = String(d?.status ?? d?.update?.status ?? '').toUpperCase();
-    if (status !== 'DELIVERY_ACK') continue;
-    if (d?.fromMe !== true && d?.key?.fromMe !== true) continue;
-    const jid = [d?.remoteJid, d?.remoteJidAlt, d?.key?.remoteJid, d?.key?.remoteJidAlt].find(
-      (j): j is string => typeof j === 'string' && /@s\.whatsapp\.net$/.test(j),
-    );
-    if (!jid) continue;
-    const telefone = jid.split('@')[0]!.replace(/\D/g, '');
-    if (telefone.length < 10) continue;
-    const bruto = d?.keyId ?? d?.key?.id;
-    const keyId = typeof bruto === 'string' && /^[A-Za-z0-9]{6,64}$/.test(bruto) ? bruto : null;
-    avisos.push({ instancia, telefone, keyId });
+  for (const d of itensDeStatus(corpo, 'DELIVERY_ACK')) {
+    const l = lerEntrega(d);
+    if (!('descarte' in l)) avisos.push({ instancia, telefone: l.telefone, keyId: l.keyId });
   }
   return avisos;
+}
+
+/** Só contagem (para o log; nunca jid, telefone nem id): por que os DELIVERY_ACK do corpo foram descartados, quantos valem e quantos valem sem telefone (só pelo keyId). */
+export function descartesDaEntrega(corpo: any): Record<MotivoDeDescarte | 'validos' | 'soPeloKeyId', number> {
+  const c = { naoNossa: 0, grupo: 0, soLid: 0, semJid: 0, telefoneCurto: 0, validos: 0, soPeloKeyId: 0 };
+  for (const d of itensDeStatus(corpo, 'DELIVERY_ACK')) {
+    const l = lerEntrega(d);
+    if ('descarte' in l) c[l.descarte]++;
+    else {
+      c.validos++;
+      if (!l.telefone) c.soPeloKeyId++;
+    }
+  }
+  return c;
 }
 
 /** O primeiro aviso de entrega do corpo, ou null. */
@@ -230,6 +267,8 @@ export interface MensagemDaConversa {
 export interface PortaDaEntrega extends PortaDaLida {
   mensagens(conversa: number): Promise<MensagemDaConversa[]>;
   entregar(conversa: number, mensagem: number): Promise<void>;
+  /** as conversas da caixa com atividade mais recente (a primeira página da lista, da mais nova para a mais velha) */
+  recentes(caixa: number): Promise<number[]>;
 }
 
 const STATUS_POR_NUMERO = ['sent', 'delivered', 'read', 'failed'];
@@ -247,6 +286,10 @@ export function portaDaEntregaDoChatwoot(ctx: ContextoChatwoot): PortaDaEntrega 
         status: normalizaStatus(m?.status),
         sourceId: typeof m?.source_id === 'string' && m.source_id ? m.source_id : null,
       }));
+    },
+    async recentes(caixa) {
+      const r = (await chamar(ctx, 'GET', 'conversations', { query: { inbox_id: String(caixa), status: 'all', assignee_type: 'all', page: '1' } })) as { data?: { payload?: any[] }; payload?: any[] } | null;
+      return (r?.data?.payload ?? r?.payload ?? []).map((c) => Number(c?.id)).filter((n) => Number.isInteger(n) && n > 0);
     },
     async entregar(conversa, mensagem) {
       await chamar(ctx, 'PATCH', `conversations/${conversa}/messages/${mensagem}`, { corpo: { status: 'delivered' } });
@@ -276,6 +319,8 @@ export type ResultadoDaEntrega = 'entregue' | 'ignorada' | 'repetida' | 'sem-con
 /** Estado em memória: o mesmo `keyId` repetido pelo Evolution não é refeito por 60 s. */
 export const novaMemoriaDaEntrega = (): Map<string, number> => new Map();
 const VALIDADE_DO_KEYID_MS = 60_000;
+/** quantas conversas recentes da caixa são olhadas para achar o `WAID` quando o aviso não traz telefone */
+const CONVERSAS_RECENTES_NO_LID = 6;
 
 export async function processarEntrega(
   aviso: AvisoDeEntrega,
@@ -290,16 +335,37 @@ export async function processarEntrega(
     for (const [k, quando] of vistos) if (agora - quando > VALIDADE_DO_KEYID_MS) vistos.delete(k);
     if (vistos.has(`${caixa}:${aviso.keyId}`)) return 'repetida';
   }
-  const chave = `${caixa}:${aviso.telefone}`;
-  const guardado = mem.alvos.get(chave);
-  let alvo = guardado && guardado.ate > agora ? guardado.alvo : null;
-  if (!alvo) {
-    alvo = await porta.alvo(caixa, aviso.telefone);
-    if (!alvo) return 'sem-conversa';
-    mem.alvos.set(chave, { alvo, ate: agora + VALIDADE_DO_ALVO_MS });
+  let conversa: number;
+  let msgs: MensagemDaConversa[];
+  if (aviso.telefone) {
+    const chave = `${caixa}:${aviso.telefone}`;
+    const guardado = mem.alvos.get(chave);
+    let alvo = guardado && guardado.ate > agora ? guardado.alvo : null;
+    if (!alvo) {
+      alvo = await porta.alvo(caixa, aviso.telefone);
+      if (!alvo) return 'sem-conversa';
+      mem.alvos.set(chave, { alvo, ate: agora + VALIDADE_DO_ALVO_MS });
+    }
+    conversa = alvo.conversa;
+    msgs = await porta.mensagens(conversa);
+  } else {
+    // sem telefone (só `@lid`): acha a conversa pelo `WAID:<keyId>`, só entre as mais recentes DESTA caixa (a entrega chega logo depois do envio). Sem achar, não marca.
+    if (!aviso.keyId) return 'sem-conversa';
+    const alvoId = `WAID:${aviso.keyId}`;
+    let achada: { conversa: number; msgs: MensagemDaConversa[] } | null = null;
+    for (const c of (await porta.recentes(caixa)).slice(0, CONVERSAS_RECENTES_NO_LID)) {
+      const m = await porta.mensagens(c);
+      if (m.some((x) => x.tipo === 1 && !x.privada && x.sourceId === alvoId)) {
+        achada = { conversa: c, msgs: m };
+        break;
+      }
+    }
+    if (!achada) return 'sem-conversa';
+    conversa = achada.conversa;
+    msgs = achada.msgs;
   }
-  const ids = mensagensParaEntregar(await porta.mensagens(alvo.conversa), aviso.keyId);
-  for (const id of ids) await porta.entregar(alvo.conversa, id);
+  const ids = mensagensParaEntregar(msgs, aviso.keyId);
+  for (const id of ids) await porta.entregar(conversa, id);
   // o keyId só é lembrado DEPOIS de o Chatwoot responder bem: se algo falhou, o aviso repetido pelo Evolution tenta de novo
   if (ids.length && aviso.keyId) vistos.set(`${caixa}:${aviso.keyId}`, agora);
   return ids.length ? 'entregue' : 'nada-a-marcar';
@@ -352,7 +418,7 @@ export function lidaEvolutionHandler(req: Request, res: Response): void {
   res.json({ ok: true });
   if (caixa) {
     const { entregas, leituras } = contarStatus(req.body);
-    if (entregas || leituras) logger.info({ instancia, caixa, entregas, leituras }, 'evolution-status');
+    if (entregas || leituras) logger.info({ instancia, caixa, entregas, leituras, ...(entregas ? { descartes: descartesDaEntrega(req.body) } : {}) }, 'evolution-status');
   }
   // um aviso em lista pode trazer entrega E leitura: os dois são processados (um não esconde o outro)
   const entregasDoAviso = caixa ? avisosDaEntrega(req.body) : [];
@@ -367,9 +433,9 @@ export function lidaEvolutionHandler(req: Request, res: Response): void {
         for (const entrega of entregasDoAviso) {
           try {
             const r = await processarEntrega(entrega, portaE, memoriaDaLida, keyIdsDaEntrega, Date.now());
-            logger.info({ instancia, caixa, final: entrega.telefone.slice(-4), r }, 'evolution-entrega');
+            logger.info({ instancia, caixa, final: entrega.telefone?.slice(-4) ?? null, r }, 'evolution-entrega');
           } catch (err) {
-            logger.warn({ err: String(err), instancia, final: entrega.telefone.slice(-4) }, 'evolution-entrega: não consegui marcar como entregue');
+            logger.warn({ err: String(err), instancia, final: entrega.telefone?.slice(-4) ?? null }, 'evolution-entrega: não consegui marcar como entregue');
           }
         }
       })();
