@@ -27,7 +27,7 @@ export interface EventoDeEtiqueta {
   conversa: number;
   slug: string;
   /** a caixa (para saber o estado da chave `chatwoot-trava-etapa` NELA) */
-  caixa?: number;
+  caixa: number;
 }
 
 /** Corpo do webhook → conversa de caixa do mapa que tem etiqueta de Perdido, ou null. */

@@ -59,7 +59,7 @@ function portas(conv: any) {
 
 test('aplicar: grava atributos e depois etiquetas', async () => {
   const { p, chamadas } = portas({ labels: ['perdido-sem-interesse', 'quente'], custom_attributes: { etapa: 'Novo lead' } });
-  assert.equal(await aplicarEtiqueta({ conversa: 5, slug: 's' }, p, new Set()), 'gravou');
+  assert.equal(await aplicarEtiqueta({ conversa: 5, slug: 's', caixa: 2 }, p, new Set()), 'gravou');
   assert.deepEqual(chamadas, [
     'attrs 5 {"etapa":"Perdido","motivo_nao_agendamento":"Sem interesse"}',
     'labels 5 quente',
@@ -68,13 +68,13 @@ test('aplicar: grava atributos e depois etiquetas', async () => {
 
 test('aplicar: leitura fresca sem a etiqueta → nada gravado', async () => {
   const { p, chamadas } = portas({ labels: [], custom_attributes: { etapa: 'Perdido' } });
-  assert.equal(await aplicarEtiqueta({ conversa: 5, slug: 's' }, p, new Set()), 'nada');
+  assert.equal(await aplicarEtiqueta({ conversa: 5, slug: 's', caixa: 2 }, p, new Set()), 'nada');
   assert.deepEqual(chamadas, []);
 });
 
 test('aplicar: mesma conversa em andamento → ocupado, sem gravar', async () => {
   const { p, chamadas } = portas({ labels: ['perdido-sem-interesse'], custom_attributes: {} });
-  assert.equal(await aplicarEtiqueta({ conversa: 5, slug: 's' }, p, new Set([5])), 'ocupado');
+  assert.equal(await aplicarEtiqueta({ conversa: 5, slug: 's', caixa: 2 }, p, new Set([5])), 'ocupado');
   assert.deepEqual(chamadas, []);
 });
 
@@ -100,23 +100,23 @@ test('motivoNaLista: lista desconhecida, vazia ou sem nada parecido = o valor de
 test('aplicar com a lista da conta: grava o nome da lista; se ler a lista falhar, grava o valor de sempre (o botão não deixa de funcionar)', async () => {
   const chamadas: string[] = [];
   const base = { conversa: async () => ({ labels: ['perdido-plano-de-saude'], custom_attributes: {} }), gravarAtributos: async (id: number, a: Record<string, unknown>) => { chamadas.push(`attrs ${id} ${a.motivo_nao_agendamento}`); }, gravarEtiquetas: async () => {} };
-  assert.equal(await aplicarEtiqueta({ conversa: 5, slug: 's' }, { ...base, opcoesDoMotivo: async () => LISTA_DO_KOMMO }, new Set()), 'gravou');
-  assert.equal(await aplicarEtiqueta({ conversa: 6, slug: 's' }, { ...base, opcoesDoMotivo: async () => { throw new Error('Chatwoot fora'); } }, new Set()), 'gravou');
+  assert.equal(await aplicarEtiqueta({ conversa: 5, slug: 's', caixa: 2 }, { ...base, opcoesDoMotivo: async () => LISTA_DO_KOMMO }, new Set()), 'gravou');
+  assert.equal(await aplicarEtiqueta({ conversa: 6, slug: 's', caixa: 2 }, { ...base, opcoesDoMotivo: async () => { throw new Error('Chatwoot fora'); } }, new Set()), 'gravou');
   assert.deepEqual(chamadas, ['attrs 5 Plano de Saúde', 'attrs 6 Plano de saúde']);
 });
 
 test('aplicar: porta que LANÇA (síncrono ou rejeitando) ao ler a lista de motivos não impede o botão de gravar', async () => {
   const chamadas: string[] = [];
   const base = { conversa: async () => ({ labels: ['perdido-sem-interesse'], custom_attributes: {} }), gravarAtributos: async (id: number, a: Record<string, unknown>) => { chamadas.push(`attrs ${id} ${a.motivo_nao_agendamento}`); }, gravarEtiquetas: async () => {} };
-  assert.equal(await aplicarEtiqueta({ conversa: 7, slug: 's' }, { ...base, opcoesDoMotivo: () => { throw new Error('síncrono'); } }, new Set()), 'gravou');
-  assert.equal(await aplicarEtiqueta({ conversa: 8, slug: 's' }, { ...base, opcoesDoMotivo: async () => { throw new Error('rejeita'); } }, new Set()), 'gravou');
+  assert.equal(await aplicarEtiqueta({ conversa: 7, slug: 's', caixa: 2 }, { ...base, opcoesDoMotivo: () => { throw new Error('síncrono'); } }, new Set()), 'gravou');
+  assert.equal(await aplicarEtiqueta({ conversa: 8, slug: 's', caixa: 2 }, { ...base, opcoesDoMotivo: async () => { throw new Error('rejeita'); } }, new Set()), 'gravou');
   assert.deepEqual(chamadas, ['attrs 7 Sem interesse', 'attrs 8 Sem interesse']);
 });
 
 test('aplicar: sem etiqueta de Perdido na conversa NÃO lê a lista de motivos (nada a gravar, nada a perguntar ao Chatwoot)', async () => {
   let leu = 0;
   const p = { conversa: async () => ({ labels: ['quente'], custom_attributes: {} }), gravarAtributos: async () => {}, gravarEtiquetas: async () => {}, opcoesDoMotivo: async () => (leu++, []) };
-  assert.equal(await aplicarEtiqueta({ conversa: 9, slug: 's' }, p, new Set()), 'nada');
+  assert.equal(await aplicarEtiqueta({ conversa: 9, slug: 's', caixa: 2 }, p, new Set()), 'nada');
   assert.equal(leu, 0);
 });
 

@@ -1724,7 +1724,7 @@ export function eventoChatwootHandler(req: Request, res: Response): void {
         if (resol?.acao) await passo('chatwoot-resolver', resol.conversa, () => aplicarResolucao(resol, e.resolver));
         if (reativa) await passo('chatwoot-pausa (reativar)', reativa.conversa, () => reativar(reativa.conversa, null, e.pausa, opcoesDaPausaDoAviso(req.body)));
         if (atend && e.portas.conferirAtendimento) await passo(`${ID_IA} (etiqueta sofia-atendendo)`, atend.conversa, () => e.portas.conferirAtendimento!(atend.conversa));
-        if (etq) await passo('chatwoot-etiquetas', etq.conversa, () => aplicarEtiqueta(etq, e.ponte, e.trava, estadoDaTravaDeEtapa(etq.slug, etq.caixa ?? 0)));
+        if (etq) await passo('chatwoot-etiquetas', etq.conversa, () => aplicarEtiqueta(etq, e.ponte, e.trava, estadoDaTravaDeEtapa(etq.slug, etq.caixa)));
       })();
     }
   }

@@ -273,7 +273,7 @@ export async function chamar(
   const caminho = caminhoSeguro(caminhoBruto);
   const qs = o.query && Object.keys(o.query).length ? `?${new URLSearchParams(o.query)}` : '';
   const url = `${conta.url}/api/v1/accounts/${conta.conta}${caminho ? `/${caminho}` : ''}${qs}`;
-  const corpoFinal = corpoComOrigemDaEtapa(o.corpo, metodo, caminho, o, ctx.agora());
+  const corpoFinal = corpoComOrigemDaEtapa(o.corpo, metodo, caminho, o, typeof ctx.agora === 'function' ? ctx.agora() : Date.now()); // (contexto montado à mão, sem relógio, vale o relógio do sistema)
   const r = await limitadorDoChatwoot.executar(conta.url, o.origem ?? (o.sessao ? 'sessao' : 'conector'), o.baixa === true, () =>
     ctx.fetch(url, {
       method: metodo,
