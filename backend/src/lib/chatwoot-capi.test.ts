@@ -12,6 +12,7 @@ import { aplicarConfigs, SEMENTE_PARAUAPEBAS } from './chatwoot-unidades.js';
 import { contaChatwootDoAmbiente, criarContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import {
   _limparAvisosParaTeste,
+  _esquecerCopiasDecididas,
   CAIXAS_CAPI,
   chatDoCapi,
   cicloDoCapi,
@@ -73,7 +74,7 @@ function armazemFalso() {
       return linhas.some((x) => o.caixas.includes(x.caixa) && conversas.includes(x.conversationId) && x.regra === `capi:${evento}` && (x.modo === 'enviado' || x.modo === 'incerto') && x.texto.includes(`"porCopiaDe":${origem}}`));
     },
     async contabilizadoEm(conversas, evento, o) {
-      return linhas.some((x) => o.caixas.includes(x.caixa) && conversas.includes(x.conversationId) && x.chave === 'v1' && ((x.regra === `capi:${evento}` && x.modo === 'botao') || (x.regra === `capi-visto:${evento}` && x.modo === 'inicial')));
+      return linhas.some((x) => o.caixas.includes(x.caixa) && conversas.includes(x.conversationId) && x.chave === 'v1' && x.regra === `capi:${evento}` && x.modo === 'botao');
     },
     async registrar(l) {
       if (linhas.some((x) => x.conversationId === l.conversationId && x.regra === l.regra && x.chave === l.chave)) return false;
@@ -1118,11 +1119,12 @@ test('o aviso de «sem dataset» da caixa de WABA própria diz qual variável po
 
 // ── a MESMA PESSOA em duas caixas (cartão único): o evento sai UMA vez, pela IDENTIDADE do fechamento (a marca da cópia), não por janela de tempo ──────────
 
-import { ATRIBUTO_COPIOU, ATRIBUTO_DE } from './chatwoot-cartao-unico-copia.js';
+import { ATRIBUTO_COPIOU, ATRIBUTO_DE, ATRIBUTO_EM } from './chatwoot-cartao-unico-copia.js';
 const OUTRA_CAIXA = 10;
 /** a caixa 10 (o 0153) entra na configuração da unidade durante o teste, como em produção */
 function comDuasCaixas(corpo: () => Promise<void>): () => Promise<void> {
   return async () => {
+    _esquecerCopiasDecididas(); // a memória de decisões definitivas é do processo: cada teste começa limpo
     aplicarConfigs([{ ...SEMENTE_PARAUAPEBAS, caixas: [...SEMENTE_PARAUAPEBAS.caixas, { id: OUTRA_CAIXA, tipo: 'cloud', wabaId: '7770001112223334' }, { id: 11, tipo: 'cloud', wabaId: '7770001112223335' }] }]);
     try {
       await corpo();
@@ -1135,7 +1137,11 @@ const dia = (n: number) => new Date(T0.getTime() + n * 86_400_000);
 /** a conversa recebeu estes campos por cópia do cartão único (a marca `cartao_unico_copiou`) */
 const copiou = (campos: Record<string, string>) => ({ [ATRIBUTO_COPIOU]: JSON.stringify(campos) });
 /** … e de QUAL conversa cada campo veio (cartao_unico_de) */
-const copiouDe = (campos: Record<string, string>, de: number) => ({ ...copiou(campos), [ATRIBUTO_DE]: JSON.stringify(Object.fromEntries(Object.keys(campos).map((k) => [k, de]))) });
+const copiouDe = (campos: Record<string, string>, de: number, em?: Date) => ({
+  ...copiou(campos),
+  [ATRIBUTO_DE]: JSON.stringify(Object.fromEntries(Object.keys(campos).map((k) => [k, de]))),
+  ...(em ? { [ATRIBUTO_EM]: JSON.stringify(Object.fromEntries(Object.keys(campos).map((k) => [k, em.toISOString()]))) } : {}),
+});
 const FECHOU = { etapa: 'Pós-consulta', fechou_tratamento: 'sim' };
 const compras = (t: { enviados: Array<{ evento: Record<string, any> }> }) => t.enviados.filter((e) => e.evento.event_name === 'Purchase').map((e) => e.evento.event_id);
 
@@ -1192,13 +1198,20 @@ test('SENIOR C — o botão do CRM já mandou a Purchase na 1ª conversa: a 2ª 
   }
 }));
 
-test('SENIOR D — a 1ª conversa era INICIAL (o estado já existia quando o worker passou a olhar; nunca deve ir): a cópia para a 2ª também não vai', comDuasCaixas(async () => {
-  for (const marca of [{}, copiou({ fechou_tratamento: 'sim' })]) {
+test('SENIOR D — a irmã era INICIAL: SEM marca o comportamento é o de hoje (a conversa agenda de verdade e o AddToCart sai); a cópia (com marca, sem data) nunca sai', comDuasCaixas(async () => {
+  {
+    const { t, ciclo } = await doisNumeros();
+    t.linhas.push({ caixa: CAIXA, conversationId: 10, regra: 'capi-visto:AddToCart', chave: 'v1', modo: 'inicial', texto: '', criadoEm: T0 });
+    t.estado.conversas = [bruta(20, { etapa: 'Agendado' }, { contato: 500 })];
+    await ciclo(OUTRA_CAIXA, dia(20));
+    assert.deepEqual(t.enviados.map((e) => e.evento.event_id), ['chatwoot-20-AddToCart'], 'a irmã inicial não apaga o AddToCart real (igual a hoje)');
+  }
+  {
     const { t, ciclo } = await doisNumeros();
     t.linhas.push({ caixa: CAIXA, conversationId: 10, regra: 'capi-visto:Purchase', chave: 'v1', modo: 'inicial', texto: '', criadoEm: T0 });
-    t.estado.conversas = [bruta(20, { ...FECHOU, ...marca }, { contato: 500 })];
+    t.estado.conversas = [bruta(20, { ...FECHOU, ...copiouDe({ fechou_tratamento: 'sim' }, 10) }, { contato: 500 })];
     await ciclo(OUTRA_CAIXA, dia(5));
-    assert.deepEqual(compras(t), [], JSON.stringify(marca));
+    assert.deepEqual(compras(t), [], 'cópia da 1ª junção (sem data) nunca sai');
   }
 }));
 
@@ -1231,14 +1244,14 @@ test('o campo copiado que a menina MUDOU depois deixa de ser cópia: o evento va
   assert.deepEqual(t.enviados.map((e) => e.evento.event_name), ['InitiateCheckout']);
 }));
 
-test('campos do evento: de onde cada evento nasce; só é «de cópia» se TODOS os campos vieram por cópia', () => {
+test('campos do evento: de onde cada evento nasce; é «de cópia» se ALGUM campo que o gera veio por cópia (compara o EVENTO, não o valor)', () => {
   assert.deepEqual(camposDoEvento('AddToCart', { etapa: 'Confirmado' }), ['etapa']);
   assert.deepEqual(camposDoEvento('InitiateCheckout', { etapa: 'Compareceu', situacao_consulta: 'Atendido' }), ['etapa', 'situacao_consulta']);
   assert.deepEqual(camposDoEvento('Purchase', { fechou_tratamento: 'sim' }), ['fechou_tratamento']);
   assert.deepEqual(camposDoEvento('Purchase', { fechou_tratamento: 'não' }), []);
   const attrs = { etapa: 'Compareceu', situacao_consulta: 'Atendido' };
-  assert.equal(eventoDeCopia('InitiateCheckout', { attrs, camposDeCopiaDoCartaoUnico: ['etapa'] }), false, 'a situação é de origem');
-  assert.equal(eventoDeCopia('InitiateCheckout', { attrs, camposDeCopiaDoCartaoUnico: ['etapa', 'situacao_consulta'] }), true);
+  assert.equal(eventoDeCopia('InitiateCheckout', { attrs, camposDeCopiaDoCartaoUnico: ['etapa'] }), true, 'a etapa copiada já gerou o InitiateCheckout; a situação Atendido é o mesmo atendimento');
+  assert.equal(eventoDeCopia('InitiateCheckout', { attrs, camposDeCopiaDoCartaoUnico: [] }), false);
   assert.equal(eventoDeCopia('Purchase', { attrs: {}, camposDeCopiaDoCartaoUnico: ['etapa'] }), false);
 });
 
@@ -1281,7 +1294,8 @@ test('conversa sem contato e sem as portas da pessoa: tudo como era', async () =
 
 // ── EXCEÇÃO (decisão do João, 14/12): a origem do campo copiado não tem clique e nunca poderá mandar → o evento sai pela conversa COM clique, uma vez só por fechamento ──────────────────
 
-const FECHOU_POR_COPIA = (de: number) => ({ ...FECHOU, ...copiouDe({ etapa: 'Pós-consulta', fechou_tratamento: 'sim' }, de) });
+/** a cópia chegou no dia 1 (a data em que o cartão único VIU a mudança na origem) */
+const FECHOU_POR_COPIA = (de: number, em: Date | null = dia(1)) => ({ ...FECHOU, ...copiouDe({ etapa: 'Pós-consulta', fechou_tratamento: 'sim' }, de, em ?? undefined) });
 /** conversa 10 (caixa 3) é a ORIGEM e não tem clique (o 5883); 20 (caixa 10) e 30 (caixa 11) têm clique de anúncio */
 async function trio() {
   const t = montar({ conversas: [], cliques: { 20: { ctwaClid: 'ARAk-clid-2', anuncio: '120210000000002' }, 30: { ctwaClid: 'ARAk-clid-3', anuncio: '120210000000003' } }, pessoas: { 500: [10, 20, 30] } });
@@ -1381,4 +1395,110 @@ test('EXCEÇÃO — a origem fica numa caixa FORA do CAPI da unidade (nunca ter�
   // marca antiga, sem o campo de origem: nunca sai
   t.estado.conversas = [bruta(20, { etapa: 'Agendado', ...copiou({ etapa: 'Agendado' }) }, { contato: 500 })];
   assert.equal((await ciclo(OUTRA_CAIXA, dia(3))).enviados, 0);
+}));
+
+// ── REPROVAÇÃO 14/12 (senior): data da cópia, mesma consulta ≡ mesmo evento, sem capi-visto para cópia, sem consulta eterna ───────────────────────────────────
+
+const AGENDADO = { etapa: 'Agendado' };
+const mkCopia = (attrs: Record<string, unknown>, de: number, campos: string[], em?: Date) => ({ ...attrs, ...copiouDe(Object.fromEntries(campos.map((k) => [k, String(attrs[k])])), de, em) });
+
+test('SEM DATA não manda: o estado antigo copiado na 1ª junção (o fechamento antigo da caixa 2) nunca vira Purchase de agora, nem pela exceção', comDuasCaixas(async () => {
+  const { t, ciclo } = await trio();
+  t.estado.conversas = [bruta(10, FECHOU, { contato: 500 })];
+  await ciclo(CAIXA, dia(1)); // a origem ficou «sem clique»
+  t.estado.conversas = [bruta(20, FECHOU_POR_COPIA(10, null), { contato: 500 })]; // marca sem data
+  const r = await ciclo(OUTRA_CAIXA, dia(2));
+  assert.deepEqual(compras(t), []);
+  assert.equal(r.deCopia, 1);
+}));
+
+test('data da cópia velha demais (fora da janela de 7 dias da Meta): não manda', comDuasCaixas(async () => {
+  const { t, ciclo } = await trio();
+  t.estado.conversas = [bruta(10, FECHOU, { contato: 500 })];
+  await ciclo(CAIXA, dia(1));
+  t.estado.conversas = [bruta(20, FECHOU_POR_COPIA(10, dia(1)), { contato: 500 })];
+  await ciclo(OUTRA_CAIXA, dia(12));
+  assert.deepEqual(compras(t), []);
+}));
+
+test('a exceção manda com a DATA da mudança na origem (event_time), não a de quando o worker viu', comDuasCaixas(async () => {
+  const { t, ciclo } = await trio();
+  t.estado.conversas = [bruta(10, FECHOU, { contato: 500 })];
+  await ciclo(CAIXA, dia(2));
+  t.estado.conversas = [bruta(20, FECHOU_POR_COPIA(10, dia(2)), { contato: 500 })];
+  await ciclo(OUTRA_CAIXA, dia(3));
+  assert.equal(t.enviados.length, 1);
+  assert.equal(t.enviados[0]!.evento.event_time, Math.floor(dia(2).getTime() / 1000));
+}));
+
+test('SENIOR F — copiou Agendado e a menina pôs Confirmado: é a MESMA consulta, não é outro AddToCart (A mandou: sai 1)', comDuasCaixas(async () => {
+  const { t, ciclo } = await doisNumeros();
+  t.estado.conversas = [bruta(10, AGENDADO, { contato: 500 })];
+  await ciclo(CAIXA, dia(1));
+  const copiado = mkCopia(AGENDADO, 10, ['etapa'], dia(1));
+  t.estado.conversas = [bruta(20, copiado, { contato: 500 })];
+  await ciclo(OUTRA_CAIXA, dia(1));
+  t.estado.conversas = [bruta(20, { ...copiado, etapa: 'Confirmado' }, { contato: 500 })];
+  await ciclo(OUTRA_CAIXA, dia(2));
+  assert.equal(t.enviados.filter((e) => e.evento.event_name === 'AddToCart').length, 1);
+}));
+
+test('SENIOR G — copiou a etapa Compareceu e a agenda escreveu Atendido na própria conversa: é o MESMO atendimento (A mandou: sai 1)', comDuasCaixas(async () => {
+  const { t, ciclo } = await doisNumeros();
+  t.estado.conversas = [bruta(10, { etapa: 'Compareceu' }, { contato: 500 })];
+  await ciclo(CAIXA, dia(1));
+  t.estado.conversas = [bruta(20, { ...mkCopia({ etapa: 'Compareceu' }, 10, ['etapa'], dia(1)), situacao_consulta: 'Atendido' }, { contato: 500 })];
+  await ciclo(OUTRA_CAIXA, dia(1));
+  assert.equal(t.enviados.filter((e) => e.evento.event_name === 'InitiateCheckout').length, 1);
+}));
+
+test('SENIOR H — recebeu a cópia (Agendado) no dia 1 e teve uma consulta NOVA de origem no dia 20: o AddToCart da consulta nova SAI (a cópia não queimou o evento: sem capi-visto para cópia)', comDuasCaixas(async () => {
+  const { t, ciclo } = await doisNumeros();
+  t.estado.conversas = [bruta(10, AGENDADO, { contato: 500 })];
+  await ciclo(CAIXA, dia(1));
+  t.estado.conversas = [bruta(20, mkCopia(AGENDADO, 10, ['etapa'], dia(1)), { contato: 500 })];
+  await ciclo(OUTRA_CAIXA, dia(1));
+  assert.ok(!t.linhas.some((l) => l.conversationId === 20 && l.regra === 'capi-visto:AddToCart'), 'evento de cópia não grava capi-visto');
+  t.estado.conversas = [bruta(20, { etapa: 'Perdido' }, { contato: 500 })];
+  await ciclo(OUTRA_CAIXA, dia(5));
+  t.estado.conversas = [bruta(20, AGENDADO, { contato: 500 })]; // consulta NOVA, sem marca: de origem
+  await ciclo(OUTRA_CAIXA, dia(20));
+  assert.deepEqual(t.enviados.filter((e) => e.evento.event_name === 'AddToCart').map((e) => e.evento.event_id), ['chatwoot-10-AddToCart', 'chatwoot-20-AddToCart']);
+}));
+
+test('campo copiado que a menina MUDOU: mesma consulta (Agendado → Confirmado) segue cópia e não manda; consulta NOVA (outro evento) volta a valer e manda', comDuasCaixas(async () => {
+  const { t, ciclo } = await doisNumeros();
+  t.estado.conversas = [bruta(10, AGENDADO, { contato: 500 })];
+  await ciclo(CAIXA, dia(1));
+  const copiado = mkCopia(AGENDADO, 10, ['etapa'], dia(1));
+  t.estado.conversas = [bruta(20, { ...copiado, etapa: 'Confirmado' }, { contato: 500 })];
+  await ciclo(OUTRA_CAIXA, dia(2));
+  assert.equal(t.enviados.filter((e) => e.evento.event_name === 'AddToCart').length, 1, 'mesma consulta: só o AddToCart da origem');
+  t.estado.conversas = [bruta(20, { ...copiado, etapa: 'Compareceu' }, { contato: 500 })];
+  await ciclo(OUTRA_CAIXA, dia(3));
+  assert.deepEqual(t.enviados.map((e) => e.evento.event_name), ['AddToCart', 'InitiateCheckout'], 'foi outra etapa: o evento novo vale como de origem');
+}));
+
+test('HOJE sem marcas: a irmã inicial NÃO apaga o evento real; sem a marca do cartão único o CAPI é o de hoje', comDuasCaixas(async () => {
+  const { t, ciclo } = await doisNumeros();
+  t.linhas.push({ caixa: CAIXA, conversationId: 10, regra: 'capi-visto:AddToCart', chave: 'v1', modo: 'inicial', texto: '', criadoEm: T0 });
+  t.estado.conversas = [bruta(20, AGENDADO, { contato: 500 })];
+  assert.equal((await ciclo(OUTRA_CAIXA, dia(20))).enviados, 1);
+}));
+
+test('evento de cópia bloqueado para sempre NÃO consulta o Chatwoot de novo a cada ciclo', comDuasCaixas(async () => {
+  const { t, ciclo } = await trio();
+  t.estado.cliques[10] = { ctwaClid: 'ARAk-clid-1', anuncio: '120210000000001' }; // a origem TEM clique: ela manda, e a cópia é definitivamente bloqueada
+  t.estado.conversas = [bruta(10, FECHOU, { contato: 500 })];
+  await ciclo(CAIXA, dia(1));
+  let leituras = 0;
+  const original = t.deps.chat.conversasDaPessoa!;
+  t.deps.chat.conversasDaPessoa = async (c) => {
+    leituras++;
+    return original(c);
+  };
+  t.estado.conversas = [bruta(20, FECHOU_POR_COPIA(10), { contato: 500 })];
+  for (let i = 0; i < 6; i++) await ciclo(OUTRA_CAIXA, dia(2 + i * 0.01));
+  assert.equal(leituras, 1, 'uma consulta só; as outras decisões vêm da memória');
+  assert.deepEqual(compras(t), ['chatwoot-10-Purchase']);
 }));
