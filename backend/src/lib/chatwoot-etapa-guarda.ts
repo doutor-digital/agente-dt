@@ -2,13 +2,14 @@
  * GUARDA DA ETAPA NO SERVIDOR (automação `chatwoot-trava-etapa`, decisão do João em 14/12/2026): «antes do lead ser movimentado pra qualquer etapa, é obrigatório ter os campos preenchidos».
  *
  * O menu «Etapa» do CRM já trava a mudança na própria tela (chatwoot-aparencia-guia.ts). Mas a pessoa também muda a etapa por OUTROS caminhos (a lista de atributos da conversa do Chatwoot,
- * o quadro do funil, o conector), que passam por fora. Esta é a segunda camada: o Chatwoot manda `conversation_updated` com `changed_attributes` (`[{custom_attributes:{previous_value,current_value}}]`);
+ * o quadro do funil), que passam por fora. Esta é a segunda camada: o Chatwoot manda `conversation_updated` com `changed_attributes` (`[{custom_attributes:{previous_value,current_value}}]`);
  * se a etapa mudou, a mudança NÃO foi do nosso código e a etapa nova exige dado que não está gravado, o servidor DESFAZ (volta a etapa anterior, em segundos) e deixa uma NOTA PRIVADA dizendo o que falta.
  *
  * O QUE EXIGE (a única fonte): chatwoot-etapa-exige.ts. As etapas são PAPÉIS (`papelDaEtapa(mapa, nome)`): a conta pode chamar a etapa de outro nome. Campo que a conta não define não é exigido.
  *
  * QUEM VALE: SÓ a equipe. A Sofia e as automações do nosso código mudam a etapa como sempre mudaram. O aviso não diz quem mudou, então TODA gravação de etapa do nosso código leva, no MESMO POST, o atributo
- * `etapa_origem = sistema:<quem>:<epoch>` (`chamar`, mcp-remoto/chatwoot.ts). A guarda olha o `changed_attributes` do MESMO aviso: etapa E etapa_origem mudaram juntos (e o valor novo é recente) = sistema;
+ * `etapa_origem = sistema:<quem>:<epoch em ms>-<6 hex>` (único por gravação; `chamar`, mcp-remoto/chatwoot.ts). Scripts e o conector também passam por `chamar`: contam como SISTEMA. A guarda olha o
+ * `changed_attributes` do MESMO aviso: etapa E etapa_origem mudaram juntos (para um valor DIFERENTE do de antes, não mais velho que ele e escrito há pouco, contado do instante da ESCRITA) = sistema;
  * mudou só a etapa = equipe. É DURÁVEL: a decisão vem do próprio aviso, não de memória do processo (a marca em memória foi reprovada: no deploy sobem 2 contêineres e o aviso cai no que não gravou).
  * A chave `etapa_origem` não tem definição no CRM: não aparece na lista lateral (o Chatwoot lista só as definições) nem entra no filtro; já há chaves assim em produção (`ia_pausada_por`…). A volta da guarda também é
  * gravação nossa e leva a marca: o eco dela é sistema (nunca há laço).
@@ -17,7 +18,7 @@
  *  - SECO PRIMEIRO. A chave nasce desligada; «só no papel» (seco) decide tudo e só escreve no log «voltaria…», sem mexer na conversa. Só depois de medir se liga.
  *  - A leitura é FRESCA: antes de agir o servidor relê a conversa. Se a etapa que está lá agora já não é a do aviso (outra mudança veio depois, aviso fora de ordem), não faz nada; se o dado já foi preenchido
  *    nesse meio tempo, não desfaz. A decisão é sempre sobre o ESTADO de agora, nunca sobre o aviso.
- *  - Duas mudanças seguidas na mesma conversa (Frio → Agendado → Fechou): uma de cada vez por conversa; o aviso que chega com a conversa ocupada fica guardado (só o último). Se a conferência da primeira não pôde
+ *  - Duas mudanças seguidas na mesma conversa (Frio → Agendado → Fechou): uma de cada vez por conversa; os avisos que chegam com a conversa ocupada ficam numa fila, EM ORDEM (até 10), e cada um é conferido com o estado atual da chave. Se a conferência da primeira não pôde
  *    agir porque a etapa já mudou de novo e a primeira ESTAVA sem os dados, a cadeia lembra o `de` dela: a volta vai para a etapa de ANTES DA PRIMEIRA mudança não tratada (Frio), nunca para a do meio (Agendado vazio).
  *  - Nos primeiros 60 s depois de subir a guarda não age (rede de segurança de deploy).
  *  - SEM ETAPA ANTERIOR (a conversa não tinha etapa e a equipe pôs uma sem os dados): NÃO desfaz e não escreve nota. Voltar «para vazio» apagaria a etapa da conversa (ela sairia do quadro, sem Desfazer
@@ -39,8 +40,12 @@ import { historicoSilencia } from './chatwoot-regua.js';
 export const ID_TRAVA_ETAPA = 'chatwoot-trava-etapa';
 /** Depois de subir, a guarda espera isto antes de agir. */
 export const CARENCIA_DO_BOOT_MS = 60_000;
-/** A marca de sistema só vale se o epoch dela é de agora (um valor velho carregado por uma tela desatualizada não é marca nova). */
+/**
+ * A marca de sistema só vale se foi escrita há pouco. O tempo conta do instante da ESCRITA: o epoch DENTRO da marca contra o `updated_at` do aviso (a hora em que o Chatwoot gravou; o aviso
+ * pode chegar depois, com a fila do Sidekiq cheia). Sem `updated_at` confiável no aviso não há como saber a hora da escrita: aí a conta é contra a hora em que o aviso CHEGOU, com folga maior (10 min).
+ */
 export const VALIDADE_DA_ORIGEM_MS = 120_000;
+export const VALIDADE_DA_ORIGEM_SEM_HORA_MS = 600_000;
 /** Quanto tempo uma mudança não tratada continua «a primeira» da cadeia. */
 const VALIDADE_DA_CADEIA_MS = 2 * 60_000;
 const SUBIU_EM = Date.now();
@@ -63,7 +68,7 @@ export interface MudancaDeEtapa {
   para: string;
   /** os atributos da conversa NA HORA do aviso */
   atributos: Record<string, unknown>;
-  /** o nosso código gravou esta etapa (a `etapa_origem` mudou junto, no mesmo aviso, para um valor recente) */
+  /** o nosso código gravou esta etapa (a `etapa_origem` mudou junto, no mesmo aviso, para um valor diferente, não mais velho e escrito há pouco) */
   doSistema: boolean;
 }
 
@@ -73,20 +78,32 @@ const ehObjeto = (v: unknown): v is Record<string, unknown> => !!v && typeof v =
  * O aviso `conversation_updated` diz que a ETAPA da conversa mudou? Só então devolve a mudança; qualquer outro aviso (mensagem, etiqueta, outro campo, aviso sem `changed_attributes`) é null.
  * Conversa do histórico (etiqueta `historico` intacta) fica de fora, como no resolver.
  */
-/** `sistema:<quem>:<epoch em segundos>` e recente (até 2 min antes, 1 min de folga para o relógio). */
 const epochDaOrigem = (v: unknown): number | null => {
-  const m = typeof v === 'string' ? /^sistema:[a-z0-9-]*:(\d{9,11})$/.exec(v) : null;
+  const m = typeof v === 'string' ? /^sistema:[a-z0-9-]*:(\d{12,14})-[0-9a-f]{6}$/.exec(v) : null;
   return m ? Number(m[1]) : null;
 };
-/** `anterior` = a `etapa_origem` de ANTES neste aviso: a nova tem de ser MAIS NOVA (uma tela desatualizada que devolve uma marca velha, ainda que dentro de 2 min, não é gravação do sistema). */
-export function origemEhDoSistema(v: unknown, agora: number, anterior?: unknown): boolean {
+
+/**
+ * A `etapa_origem` NOVA deste aviso é gravação do sistema? Sim quando: tem o formato `sistema:<quem>:<ms>-<6 hex>`; é DIFERENTE da de antes (se for igual, ninguém a mexeu: a tela da pessoa devolve a que estava lá);
+ * não é mais VELHA que a de antes (uma tela desatualizada que devolve uma marca anterior); e foi escrita há pouco. Não exige «um segundo maior»: duas gravações do sistema no mesmo segundo (ou no mesmo
+ * milissegundo, com sufixos diferentes) são as duas sistema. `escritaEm` = a hora da escrita pelo aviso (`updated_at`), quando o aviso a traz.
+ */
+export function origemEhDoSistema(v: unknown, ref: { agora: number; escritaEm?: number }, anterior?: unknown): boolean {
   const e = epochDaOrigem(v);
-  if (e === null) return false;
-  const d = agora - e * 1000;
-  if (!(d < VALIDADE_DA_ORIGEM_MS && d > -60_000)) return false;
+  if (e === null || v === anterior) return false;
   const a = epochDaOrigem(anterior);
-  return a === null || e > a;
+  if (a !== null && e < a) return false;
+  const quando = ref.escritaEm ?? ref.agora;
+  const janela = ref.escritaEm === undefined ? VALIDADE_DA_ORIGEM_SEM_HORA_MS : VALIDADE_DA_ORIGEM_MS;
+  const d = quando - e;
+  return d <= janela && d >= -60_000;
 }
+
+/** O `updated_at` do aviso (segundos com fração, como o Chatwoot manda) em ms, ou undefined quando não é um instante confiável. */
+const escritaDoAviso = (corpo: any): number | undefined => {
+  const t = Number(corpo?.updated_at);
+  return Number.isFinite(t) && t > 1_000_000_000 && t < 100_000_000_000 ? Math.round(t * 1000) : undefined;
+};
 
 export function mudancaDeEtapaDoAviso(corpo: any, caixas: Readonly<Record<number, string>> = caixasDaAutomacao(ID_TRAVA_ETAPA), agoraMs: number = Date.now()): MudancaDeEtapa | null {
   if (corpo?.event !== 'conversation_updated') return null;
@@ -103,7 +120,7 @@ export function mudancaDeEtapaDoAviso(corpo: any, caixas: Readonly<Record<number
   const de = typeof antes.etapa === 'string' ? antes.etapa.trim() : '';
   if (!agora_ || !para || semAcento(de) === semAcento(para)) return null;
   if (historicoSilencia(corpo)) return null;
-  const doSistema = origemEhDoSistema(agora_[ATRIBUTO_ETAPA_ORIGEM], agoraMs, antes[ATRIBUTO_ETAPA_ORIGEM]);
+  const doSistema = origemEhDoSistema(agora_[ATRIBUTO_ETAPA_ORIGEM], { agora: agoraMs, escritaEm: escritaDoAviso(corpo) }, antes[ATRIBUTO_ETAPA_ORIGEM]);
   return { conversa, caixa, slug, de, para, atributos: agora_, doSistema };
 }
 

@@ -37,10 +37,10 @@ const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 // Renovado de propósito (fix/menu-objetivo, 11/12): Hoje (com o submenu), Funil, Tarefas, Robôs e Disparos ganharam `fora: true` e saíram do menu
 // da esquerda (pedido do João: o CRM objetivo); entrou `noMenu` e a trava do botão reserva do Funil (+754 caracteres); o resto do arquivo é o mesmo.
 // Renovado de propósito (feat/tela-numeros, 11/12): entrou o item «Números» (só gestão: administradora ou gestor da lista) na lista de telas do menu e o ícone dele (+649 caracteres); o resto do arquivo é o mesmo.
-// Renovado de propósito (feat/trava-etapa-guarda, 14/12): a janela «Antes de resolver» (que vai dentro do menu.js) passou a aplicar a exigência da etapa escolhida, com a regra da fonte única (+6.695 caracteres, os mesmos do teste da janela em chatwoot-resolver.test.ts); o resto do arquivo é o mesmo.
+// Renovado de propósito (feat/trava-etapa-guarda, 14/12): a janela «Antes de resolver» (que vai dentro do menu.js) passou a aplicar a exigência da etapa escolhida, com a regra da fonte única (+7.565 caracteres, os mesmos do teste da janela em chatwoot-resolver.test.ts); o resto do arquivo é o mesmo.
 const DE_MAIN: Array<[readonly number[], number, string]> = [
-  [[], 130601, '8a678eb9909595a1eb9997886853b040179260c7189e0739998d702d32d60c92'],
-  [[3, 7], 130607, 'b02735ef99d655903aa077367cab08d73ff3165237d11cc9cf6b4095abc0ba48'],
+  [[], 131471, '5a8590b163aaae44c9834eb26a802280fc986387dd0c41a89b94f84560815a68'],
+  [[3, 7], 131477, '86f984ff40bfb71433a9b7123e6681d54d760ff0b0211e0c6e59985693b63130'],
 ];
 const DOMINIOS = { 'x.exemplo.test': 5 };
 

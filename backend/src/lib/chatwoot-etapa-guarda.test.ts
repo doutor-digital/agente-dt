@@ -19,9 +19,10 @@ const TODAS = new Set(['etapa', 'data_consulta', 'hora_consulta', 'categoria_con
 beforeEach(() => { G.esquecerAsDefinicoes(); _semearParaTeste([]); });
 
 /** O aviso `conversation_updated` como o Chatwoot manda (changed_attributes = lista de {chave: {previous_value, current_value}}). */
-function aviso(o: { id?: number; inbox?: number; de?: Record<string, unknown> | null; para?: Record<string, unknown>; event?: string; labels?: string[]; changed?: unknown } = {}) {
+function aviso(o: { id?: number; inbox?: number; de?: Record<string, unknown> | null; para?: Record<string, unknown>; event?: string; labels?: string[]; changed?: unknown; updatedAt?: number } = {}) {
   const para = o.para ?? { etapa: 'Agendado' };
   return {
+    ...(o.updatedAt !== undefined ? { updated_at: o.updatedAt } : {}),
     event: o.event ?? 'conversation_updated', id: o.id ?? 500, inbox_id: o.inbox ?? 7, labels: o.labels ?? [], custom_attributes: para,
     changed_attributes: o.changed !== undefined ? o.changed : [{ custom_attributes: { previous_value: o.de === undefined ? { etapa: 'Sofia qualifica' } : o.de, current_value: para } }],
   };
@@ -166,7 +167,7 @@ test('CONCORRÊNCIA: erro dentro da conferência solta a trava (a conversa não 
 
 // ── quem gravou: a marca DURÁVEL no mesmo POST (`etapa_origem`) e o gancho em `chamar` ────────────────
 const AGORA = 1_800_000_000_000; const EPOCH = Math.floor(AGORA / 1000);
-const origem = (segundos: number, quem = 'sofia') => `sistema:${quem}:${segundos}`;
+const origem = (segundos: number, quem = 'sofia', sufixo = 'a1b2c3') => `sistema:${quem}:${segundos * 1000}-${sufixo}`;
 
 test('ORIGEM: sistema = a `etapa_origem` mudou junto com a etapa NO MESMO aviso, para um valor recente; mudou só a etapa = equipe; valor velho, igual ao de antes ou em outro formato = equipe', () => {
   const av = (de: Record<string, unknown>, para: Record<string, unknown>) => G.mudancaDeEtapaDoAviso(aviso({ de, para }), CAIXAS, AGORA)!;
@@ -175,13 +176,14 @@ test('ORIGEM: sistema = a `etapa_origem` mudou junto com a etapa NO MESMO aviso,
   assert.equal(av({ etapa: 'Frio' }, { etapa: 'Agendado' }).doSistema, false, 'só a etapa mudou: equipe');
   assert.equal(av({ etapa: 'Frio', etapa_origem: origem(EPOCH - 3600) }, { etapa: 'Agendado', etapa_origem: origem(EPOCH - 3600) }).doSistema, false, 'a tela da pessoa devolve a marca velha, igual: equipe');
   assert.equal(av({ etapa: 'Frio', etapa_origem: origem(EPOCH - 10) }, { etapa: 'Agendado', etapa_origem: origem(EPOCH - 3600) }).doSistema, false, 'tela desatualizada que troca a marca por uma VELHA: equipe');
-  assert.equal(av({ etapa: 'Frio' }, { etapa: 'Agendado', etapa_origem: origem(EPOCH - 600) }).doSistema, false, 'marca com mais de 2 min: não é de agora');
+  assert.equal(av({ etapa: 'Frio' }, { etapa: 'Agendado', etapa_origem: origem(EPOCH - 700) }).doSistema, false, 'sem a hora da escrita no aviso a janela é de 10 min: 700 s atrás não vale');
   assert.equal(av({ etapa: 'Frio', etapa_origem: origem(EPOCH - 5) }, { etapa: 'Agendado', etapa_origem: origem(EPOCH - 40) }).doSistema, false, 'tela desatualizada devolve uma marca de 40 s atrás, MAIS VELHA que a de antes: equipe (mesmo dentro dos 2 min)');
   assert.equal(av({ etapa: 'Frio', etapa_origem: origem(EPOCH - 40) }, { etapa: 'Agendado', etapa_origem: origem(EPOCH - 5) }).doSistema, true, 'a marca nova é mais nova que a de antes: sistema');
   assert.equal(av({ etapa: 'Frio' }, { etapa: 'Agendado', etapa_origem: origem(EPOCH + 600) }).doSistema, false, 'marca do futuro: não vale');
   assert.equal(av({ etapa: 'Frio' }, { etapa: 'Agendado', etapa_origem: 'sistema:sofia' }).doSistema, false);
   assert.equal(av({ etapa: 'Frio' }, { etapa: 'Agendado', etapa_origem: 'pessoa:ana:' + EPOCH }).doSistema, false, 'só «sistema:» conta');
-  assert.equal(G.origemEhDoSistema(origem(EPOCH, 'regua'), AGORA), true); assert.equal(G.origemEhDoSistema(42, AGORA), false); assert.equal(G.origemEhDoSistema(undefined, AGORA), false);
+  assert.equal(G.origemEhDoSistema(origem(EPOCH, 'regua'), { agora: AGORA }), true); assert.equal(G.origemEhDoSistema(42, { agora: AGORA }), false); assert.equal(G.origemEhDoSistema(undefined, { agora: AGORA }), false);
+  assert.equal(G.origemEhDoSistema(`sistema:sofia:${EPOCH}`, { agora: AGORA }), false, 'o formato antigo (segundos, sem sufixo) não vale');
 });
 
 test('ORIGEM: a marca vem do próprio aviso, não de memória do processo: dois contêineres, ou um que acabou de subir, decidem igual', async () => {
@@ -199,15 +201,15 @@ function contexto(chamadas: Array<{ metodo: string; url: string; corpo: unknown 
   });
 }
 
-test('GANCHO em chamar: toda gravação de etapa do nosso código leva `etapa_origem` NO MESMO POST (sistema:<quem>:<epoch>); a de uma PESSOA (sessão) ou do quadro do funil não; leitura, outros campos e outros caminhos não', async () => {
+test('GANCHO em chamar: toda gravação de etapa do nosso código leva `etapa_origem` NO MESMO POST (sistema:<quem>:<ms>-<sufixo>); a de uma PESSOA (sessão) ou do quadro do funil não; leitura, outros campos e outros caminhos não', async () => {
   const feitas: Array<{ metodo: string; url: string; corpo: any }> = []; const ctx = contexto(feitas);
   const grava = (corpo: unknown, o: Record<string, unknown> = {}, caminho = 'conversations/500/custom_attributes', metodo: 'POST' | 'GET' = 'POST') => chamar(ctx, metodo, caminho, { corpo, ...o });
   const pedido = { custom_attributes: { etapa: 'Agendado', data_consulta: '2026-12-20' } };
   await grava(pedido, { origem: 'Regua Worker!' });
-  assert.match(feitas[0]!.corpo.custom_attributes.etapa_origem, /^sistema:regua-worker-:\d{10}$/, 'quem = a origem da chamada, só com letras, números e hífen');
+  assert.match(feitas[0]!.corpo.custom_attributes.etapa_origem, /^sistema:regua-worker-:\d{13}-[0-9a-f]{6}$/, 'quem = a origem da chamada, só com letras, números e hífen');
   assert.deepEqual({ ...feitas[0]!.corpo.custom_attributes, etapa_origem: undefined }, { etapa: 'Agendado', data_consulta: '2026-12-20', etapa_origem: undefined }, 'o resto do corpo é o mesmo');
   assert.equal('etapa_origem' in pedido.custom_attributes, false, 'o objeto de quem chamou não é alterado');
-  await grava(pedido); assert.match(feitas[1]!.corpo.custom_attributes.etapa_origem, /^sistema:codigo:\d{10}$/);
+  await grava(pedido); assert.match(feitas[1]!.corpo.custom_attributes.etapa_origem, /^sistema:codigo:\d{13}-[0-9a-f]{6}$/);
   const n = feitas.length;
   await grava({ custom_attributes: { etapa: 'Fechou' } }, { sessao: { token: 't', client: 'c', uid: 'u' } });
   await grava({ custom_attributes: { etapa: 'Fechou' } }, { origem: 'funil' });
@@ -239,7 +241,7 @@ test('SEM LAÇO: a volta da guarda leva a marca de sistema; o aviso que ela mesm
   assert.equal(atuais.etapa, 'Sofia qualifica', 'a etapa voltou');
   const posts = feitas.filter((f) => f.metodo === 'POST');
   assert.equal(posts.length, 2, 'uma volta e uma nota');
-  assert.match(String((posts[0]!.corpo.custom_attributes as Record<string, unknown>).etapa_origem), /^sistema:trava-etapa:\d{10}$/, 'a volta leva a marca de sistema');
+  assert.match(String((posts[0]!.corpo.custom_attributes as Record<string, unknown>).etapa_origem), /^sistema:trava-etapa:\d{13}-[0-9a-f]{6}$/, 'a volta leva a marca de sistema');
   // o eco: o aviso que o Chatwoot manda por causa da volta (previous = antes, current = o que a guarda gravou), para uma etapa que EXIGE dado que não está lá
   const eco = aviso({ de: { etapa: 'Agendado', data_consulta: '2026-12-20' }, para: { ...posts[0]!.corpo.custom_attributes, etapa: 'Resgate' } });
   const antes = feitas.length;
@@ -363,4 +365,52 @@ test('OBJETO INTEIRO: a gravação do código que leva o objeto todo com a etapa
   const marca = origem(EPOCH - 5, 'ligar');
   const equipe = G.mudancaDeEtapaDoAviso(aviso({ de: { etapa: 'Agendado', etapa_origem: marca }, para: { etapa: 'Perdido', etapa_origem: marca } }), CAIXAS, AGORA)!;
   assert.equal(equipe.doSistema, false, 'a marca recente continua lá, mas NÃO mudou neste aviso: é a equipe');
+});
+
+test('ORIGEM 3: o valor é ÚNICO por gravação (ms + sufixo): duas gravações do sistema no MESMO segundo (ou no mesmo ms) são as duas sistema e nenhuma é desfeita', async () => {
+  const av = (de: Record<string, unknown>, para: Record<string, unknown>) => G.mudancaDeEtapaDoAviso(aviso({ de, para }), CAIXAS, AGORA)!;
+  // mesmo segundo, ms diferentes: a 2ª marca é mais nova que a 1ª no milissegundo
+  const m1 = `sistema:sofia:${AGORA - 5000}-a1b2c3`, m2 = `sistema:regua:${AGORA - 4300}-0f0f0f`, m3 = `sistema:regua:${AGORA - 4300}-d4d4d4`;
+  assert.equal(av({ etapa: 'Frio', etapa_origem: m1 }, { etapa: 'Agendado', etapa_origem: m2 }).doSistema, true, 'duas gravações no mesmo segundo, a 2ª 700 ms depois');
+  assert.equal(av({ etapa: 'Frio', etapa_origem: m2 }, { etapa: 'Agendado', etapa_origem: m3 }).doSistema, true, 'no MESMO milissegundo: o sufixo faz o valor mudar e conta como sistema');
+  assert.equal(av({ etapa: 'Frio', etapa_origem: m3 }, { etapa: 'Agendado', etapa_origem: m3 }).doSistema, false, 'o mesmo valor: ninguém o mexeu (a pessoa devolveu o que estava lá)');
+  // o valor que o `chamar` gera NUNCA repete, nem com o relógio parado (mesmo milissegundo): 200 gravações, 200 valores
+  const feitas: Array<{ metodo: string; url: string; corpo: any }> = [];
+  const ctx = criarContextoChatwoot({ url: 'https://crm.exemplo.test', conta: 1, token: 'token-falso' }, { agora: () => AGORA, fetch: (async (url: string, init?: RequestInit) => { feitas.push({ metodo: String(init?.method), url: String(url), corpo: JSON.parse(String(init?.body)) }); return new Response('{}', { status: 200 }); }) as unknown as typeof fetch });
+  for (let i = 0; i < 200; i++) await chamar(ctx, 'POST', 'conversations/500/custom_attributes', { corpo: { custom_attributes: { etapa: 'Agendado' } } });
+  const marcas = feitas.map((f) => f.corpo.custom_attributes.etapa_origem as string);
+  assert.equal(new Set(marcas).size, 200, 'valores únicos mesmo com o relógio parado');
+  assert.ok(marcas.every((x) => x.startsWith(`sistema:codigo:${AGORA}-`)));
+});
+
+test('ORIGEM 3: o tempo conta do instante da ESCRITA (updated_at do aviso), não da chegada: aviso atrasado pela fila continua sistema; marca de 3 min atrás = pessoa; sem updated_at a janela é de 10 min', () => {
+  const m = (segAtras: number) => origem(EPOCH - segAtras);
+  const av = (segAtras: number, updatedAtSeg: number | undefined, chegouSegDepois = 0) => G.mudancaDeEtapaDoAviso(aviso({ de: { etapa: 'Frio' }, para: { etapa: 'Agendado', etapa_origem: m(segAtras) }, updatedAt: updatedAtSeg }), CAIXAS, AGORA + chegouSegDepois * 1000)!;
+  // o sistema escreveu em EPOCH-100; o Chatwoot gravou em EPOCH-99,5 (updated_at); o aviso só chegou 5 min depois (fila): é sistema
+  assert.equal(av(100, EPOCH - 99.5, 300).doSistema, true, 'aviso atrasado 5 min: o que vale é a hora da escrita');
+  // sem updated_at, o mesmo atraso de 5 min conta da chegada: 100 s + 300 s = 400 s < 10 min: ainda sistema (janela larga)
+  assert.equal(av(100, undefined, 300).doSistema, true);
+  // a marca é de 3 min ANTES da gravação do Chatwoot (a pessoa mudou a etapa 3 min depois de uma gravação do sistema, e a tela devolveu... uma marca nova só pode ser do sistema; aqui ela é velha demais)
+  assert.equal(av(180, EPOCH, 0).doSistema, false, 'escrita há 180 s do updated_at: passou dos 2 min');
+  assert.equal(av(100, EPOCH, 0).doSistema, true, 'escrita há 100 s do updated_at: dentro dos 2 min');
+  assert.equal(av(700, undefined, 0).doSistema, false, 'sem updated_at: 700 s passa dos 10 min');
+  assert.equal(av(500, undefined, 0).doSistema, true, 'sem updated_at: 500 s está dentro dos 10 min');
+  // updated_at que não é um instante confiável vira «sem hora»
+  for (const ruim of [0, -5, Number.NaN, 5, 1e15]) assert.equal(av(500, ruim as number, 0).doSistema, true, `updated_at ${ruim}: cai na janela de 10 min`);
+  assert.equal(G.VALIDADE_DA_ORIGEM_MS, 120_000); assert.equal(G.VALIDADE_DA_ORIGEM_SEM_HORA_MS, 600_000);
+});
+
+test('PESSOA × SISTEMA (3 min depois): a pessoa muda a etapa 3 min depois de uma gravação do sistema, a tela devolve o objeto com a marca que estava lá (igual): é EQUIPE e a guarda age; marca mais velha que a de antes: equipe', async () => {
+  const marcaDoSistema = origem(EPOCH - 180, 'ligar');
+  const daPessoa = G.mudancaDeEtapaDoAviso(aviso({ de: { etapa: 'Agendado', etapa_origem: marcaDoSistema }, para: { etapa: 'Perdido', motivo_nao_agendamento: 'Sem interesse', ligacoes: 1, etapa_origem: marcaDoSistema }, updatedAt: EPOCH }), CAIXAS, AGORA)!;
+  assert.equal(daPessoa.doSistema, false);
+  const c = portas({ atributos: { etapa: 'Perdido', motivo_nao_agendamento: 'Sem interesse', ligacoes: 1, etapa_origem: marcaDoSistema } });
+  assert.equal(await G.aplicarGuarda(daPessoa, 'ligado', c.p, G.novaMemoriaDaGuarda()), 'desfeito', 'a pessoa que mexeu depois do sistema é desfeita');
+  // a marca nova é MAIS VELHA que a de antes (tela desatualizada): pessoa
+  const velha = G.mudancaDeEtapaDoAviso(aviso({ de: { etapa: 'Agendado', etapa_origem: origem(EPOCH - 10) }, para: { etapa: 'Perdido', etapa_origem: origem(EPOCH - 60) }, updatedAt: EPOCH }), CAIXAS, AGORA)!;
+  assert.equal(velha.doSistema, false);
+  // duas gravações do sistema no mesmo segundo NÃO são desfeitas
+  const dupla = G.mudancaDeEtapaDoAviso(aviso({ de: { etapa: 'Resgate', etapa_origem: `sistema:sofia:${AGORA - 900}-a1b2c3` }, para: { etapa: 'Perdido', motivo_nao_agendamento: 'Sem interesse', etapa_origem: `sistema:regua:${AGORA - 400}-0f0f0f` }, updatedAt: EPOCH }), CAIXAS, AGORA)!;
+  const d = portas({ atributos: { etapa: 'Perdido', motivo_nao_agendamento: 'Sem interesse' } });
+  assert.equal(await G.aplicarGuarda(dupla, 'ligado', d.p, G.novaMemoriaDaGuarda()), 'ignorado'); assert.deepEqual(d.gravou, []);
 });

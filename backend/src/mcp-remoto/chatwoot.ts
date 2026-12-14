@@ -237,7 +237,7 @@ export const ATRIBUTO_ETAPA_ORIGEM = 'etapa_origem';
 
 /**
  * Gravação de etapa feita pelo NOSSO código (qualquer `POST conversations/ID/custom_attributes` com `etapa` que não vem da sessão de uma PESSOA nem do quadro do funil): o MESMO POST leva
- * `etapa_origem = sistema:<quem>:<epoch>` (decisão de 14/12/2026, depois da reprovação da marca em memória: no deploy sobem 2 contêineres e o aviso cai no que não gravou).
+ * `etapa_origem = sistema:<quem>:<epoch em ms>-<6 hex>` (única por gravação: duas gravações no mesmo segundo, ou no mesmo milissegundo, nunca repetem o valor) (decisão de 14/12/2026, depois da reprovação da marca em memória: no deploy sobem 2 contêineres e o aviso cai no que não gravou).
  * A guarda de etapa (chatwoot-etapa-guarda.ts) olha o `changed_attributes` do MESMO aviso: etapa E etapa_origem mudaram juntos = sistema; só a etapa = equipe. Sem memória, sem banco, sem migration.
  * A gravação que leva o objeto inteiro com a etapa que já estava lá muda só `etapa_origem` (o aviso não traz mudança de etapa): a guarda não olha. Nunca lança.
  */
@@ -248,7 +248,7 @@ function corpoComOrigemDaEtapa(corpo: unknown, metodo: Metodo, caminho: string, 
     const attrs = (corpo as { custom_attributes?: unknown } | null | undefined)?.custom_attributes;
     if (!attrs || typeof attrs !== 'object' || Array.isArray(attrs) || typeof (attrs as Record<string, unknown>).etapa !== 'string') return corpo;
     const quem = String(o.origem ?? 'codigo').toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 24) || 'codigo';
-    return { ...(corpo as object), custom_attributes: { ...(attrs as object), [ATRIBUTO_ETAPA_ORIGEM]: `sistema:${quem}:${Math.floor(agora / 1000)}` } };
+    return { ...(corpo as object), custom_attributes: { ...(attrs as object), [ATRIBUTO_ETAPA_ORIGEM]: `sistema:${quem}:${Math.floor(agora)}-${randomBytes(3).toString('hex')}` } };
   } catch {
     return corpo;
   }

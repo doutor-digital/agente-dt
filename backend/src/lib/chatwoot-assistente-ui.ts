@@ -402,6 +402,11 @@ const BOTAO_JS = String.raw`(function(){
     var m = Object.assign({}, atual, novos);
     return LEX.faltam(novos.etapa, function(k){ return m[k]; }, function(k){ return !!(defs && defs[k]); });
   }
+  // os campos extras que a etapa ESCOLHIDA pede agora, além do motivo e do valor (que a janela já tem): depende do que está escolhido na janela (o motivo de «sem quem ligar» tira as ligações)
+  function extrasDaEtapa(atual, etapaEscolhida, motivoEscolhido, defs){
+    if (!etapaEscolhida || etapaEscolhida === String((atual && atual.etapa) || '')) return [];
+    return LEX.exigidos(etapaEscolhida, function(k){ return k === 'motivo_nao_agendamento' && motivoEscolhido ? motivoEscolhido : atual[k]; }, function(k){ return !!(defs && defs[k]); }).filter(function(k){ return k !== 'motivo_nao_agendamento' && k !== 'valor_fechado'; });
+  }
   function botaoResolver(){
     var achado = null;
     Array.prototype.forEach.call(document.querySelectorAll('.resolve-actions button'), function(b){ if (!achado && ROTULO_RESOLVER.test((b.innerText || '').trim())) achado = b; });
@@ -443,7 +448,7 @@ const BOTAO_JS = String.raw`(function(){
     cx.appendChild(lEtapa); cx.appendChild(lMotivo); cx.appendChild(lValor);
     var erro = document.createElement('div'); erro.setAttribute('role', 'alert'); erro.style.cssText = 'color:#c53030;font-size:12.5px;min-height:16px;margin-bottom:6px'; cx.appendChild(erro);
     // os campos que a etapa NOVA exige além do motivo e do valor (data, hora, programa, ligações…): aparecem quando a janela muda a etapa
-    var extras = {}, caixaExtras = document.createElement('div'); cx.appendChild(caixaExtras);
+    var extras = {}, rotulosExtras = {}, caixaExtras = document.createElement('div'); cx.appendChild(caixaExtras);
     function campoExtra(k){
       var d = defs[k] || {}, t = d.attribute_display_type, el;
       if (t === 'list' && Array.isArray(d.attribute_values)) { el = document.createElement('select'); var o0 = document.createElement('option'); o0.value = ''; o0.textContent = 'Escolha…'; el.appendChild(o0); d.attribute_values.forEach(function(v){ var o = document.createElement('option'); o.value = String(v); o.textContent = String(v); el.appendChild(o); }); }
@@ -451,15 +456,14 @@ const BOTAO_JS = String.raw`(function(){
       if (LEX.cheio(atual[k])) el.value = t === 'date' ? String(atual[k]).slice(0, 10) : String(atual[k]);
       return el;
     }
+    // mostra/esconde NA HORA (ao abrir, ao trocar a etapa e ao trocar o motivo): campo que continua pedido fica como está (com o que a pessoa já digitou); o que deixou de ser pedido sai
     function mostrar(){
       lMotivo.style.display = etapa.value === 'Perdido' ? 'block' : 'none'; lValor.style.display = etapa.value === 'Fechou' ? 'block' : 'none';
-      while (caixaExtras.firstChild) caixaExtras.removeChild(caixaExtras.firstChild); extras = {};
-      if (etapa.value !== String(atual.etapa || '')) LEX.exigidos(etapa.value, function(k){ return atual[k]; }, function(k){ return !!defs[k]; }).forEach(function(k){
-        if (k === 'motivo_nao_agendamento' || k === 'valor_fechado') return;
-        var el = campoExtra(k); extras[k] = el; caixaExtras.appendChild(linha(LEX.NOME[k] || k, el));
-      });
+      var ks = extrasDaEtapa(atual, etapa.value, etapa.value === 'Perdido' ? motivo.value : '', defs);
+      Object.keys(extras).forEach(function(k){ if (ks.indexOf(k) < 0) { caixaExtras.removeChild(rotulosExtras[k]); delete extras[k]; delete rotulosExtras[k]; } });
+      ks.forEach(function(k){ if (!extras[k]) { var el = campoExtra(k); extras[k] = el; rotulosExtras[k] = linha(LEX.NOME[k] || k, el); caixaExtras.appendChild(rotulosExtras[k]); } });
     }
-    etapa.onchange = mostrar; mostrar();
+    etapa.onchange = mostrar; motivo.onchange = mostrar; mostrar();
     var bs = document.createElement('div'); bs.style.cssText = 'display:flex;__LEMBRETE_WRAP__justify-content:flex-end;gap:8px;margin-top:4px';
     var cancelar = document.createElement('button'); cancelar.type = 'button'; cancelar.textContent = 'Cancelar';
     var ok = document.createElement('button'); ok.type = 'button'; ok.textContent = 'Salvar e resolver';
