@@ -1,7 +1,7 @@
 /**
  * Aparência «WhatsApp Web» — FILTROS POR ETAPA (prévia aprovada pelo João em 11/12/2026: filtros.js). Só vale com a escolha «WhatsApp Web» do menu do perfil; em «Atual» nada muda.
  *
- * Uma fileira curta acima da lista de conversas: «Tudo · Esperando você · Agendados · Resgate · Retomar hoje · Etapas ▾ · Arquivados» (Arquivados = conversas resolvidas, padrão em todas as clínicas). O menu «Etapas» tem 4 grupos (Etapa, Qualificação, Consulta, Tratamento).
+ * Uma fileira curta acima da lista de conversas: «Tudo · Esperando você · Agendados · Resgate · Retomar hoje · Faltam dados · Etapas ▾ · Arquivados» (Arquivados = conversas resolvidas, padrão em todas as clínicas). O menu «Etapas» tem 4 grupos (Etapa, Qualificação, Consulta, Tratamento).
  * Usa o FILTRO NATIVO do CRM, pela loja do Chatwoot (o mesmo do funil): `setConversationFilters` + `conversationPage/reset` + `emptyAllConversations` + `fetchFilteredConversations`.
  * «Tudo» clica em «Limpar filtros» do próprio Chatwoot. Não cria pasta, não grava nada.
  *
@@ -20,6 +20,7 @@
  */
 import { ETAPAS_VALORES } from './chatwoot-etapas-molde.js';
 import { PAPEIS_DO_TRATAMENTO, type PapelComercial } from './chatwoot-etapas.js';
+import { LOGICA_EXIGE_JS } from './chatwoot-etapa-exige.js';
 
 // Nomes de etapa usados pelos botões: tipados pelo PAPEL da fonte (chatwoot-etapas.ts): se um papel mudar de nome, isto deixa de compilar. As listas de Qualificação e de Consulta (kommo-historico-crm.ts,
 // que puxa a régua inteira) não são importadas aqui: o teste trava a igualdade com `LISTAS_DO_CRM`.
@@ -70,6 +71,7 @@ ${P} [data-fe-barra] button{transition:none!important}
  *  - contagemDe(dado): meta.all_count da resposta (ou o tamanho da lista), null quando não dá para saber.
  */
 export const LOGICA_FILTROS_JS = String.raw`
+  ${LOGICA_EXIGE_JS}
   var FE_ETAPAS = ${JSON.stringify(ETAPAS_VALORES)};
   var FE_GRUPOS = [
     { titulo: 'Etapa', campo: 'etapa', valores: FE_ETAPAS },
@@ -83,6 +85,9 @@ export const LOGICA_FILTROS_JS = String.raw`
     { id: 'ag', nome: 'Agendados', q: [['etapa', [${J(etapa('Agendado'))}, ${J(etapa('Confirmado'))}]]], dica: 'Consulta marcada ou confirmada' },
     { id: 'resg', nome: 'Resgate', q: [['etapa', [${J(etapa('Resgate'))}]]], dica: 'Pacientes na régua de resgate' },
     { id: 'ret', nome: 'Retomar hoje', agora: function(){ return [['retomar_em', [amanhaLocal()], 'is_less_than']]; }, dica: 'Combinou de falar de novo hoje (ou já passou do dia)' },
+    // «Faltam dados» (pedido do João, 14/12): as conversas abertas que estão numa etapa e sem o que ela exige (a regra é a de chatwoot-etapa-exige.ts, a mesma do cartão e do servidor). Os ramos dependem dos campos que a CONTA tem
+    // (faltam: true; a cola os monta com as definições lidas)
+    { id: 'falta', nome: 'Faltam dados', faltam: true, dica: 'Está numa etapa, mas falta preencher algo que ela pede' },
     { id: 'etapa', nome: 'Etapas', menu: true },
     // «Arquivados» (pedido do João, 14/12: padrão em todas as clínicas do CRM): as conversas resolvidas (o botão «Arquivar» é o «Resolver» do Chatwoot). Sem número no botão: a conta de todas as arquivadas não diz nada
     { id: 'arq', nome: 'Arquivados', q: [], status: 'resolved', semConta: true, dica: 'Conversas arquivadas. Se o paciente escrever de novo, a conversa volta sozinha para as abertas' }
@@ -91,7 +96,9 @@ export const LOGICA_FILTROS_JS = String.raw`
   function dois(n){ return (n < 10 ? '0' : '') + n; }
   function amanhaLocal(){ var d = new Date(); d.setDate(d.getDate() + 1); return d.getFullYear() + '-' + dois(d.getMonth() + 1) + '-' + dois(d.getDate()); }
   function qDoChip(c){ return typeof c.agora === 'function' ? c.agora() : (c.q || null); }
-  function ramosDe(q, ou){ return ou && ou.length ? [q, ou] : [q]; }
+  // «ou» pode ser UMA lista (o ramo de «Esperando você») ou {ramos: [...]} (vários ramos, o «Faltam dados»): cada ramo é uma lista E, os ramos se ligam por OU
+  function ramosDe(q, ou){ return ou && ou.ramos ? [q].concat(ou.ramos) : ou && ou.length ? [q, ou] : [q]; }
+  function ramosFaltamDados(tem, motivos){ return ramosFaltam(tem, motivos); }
   function consultaDe(q, ou, st){
     var ramos = ramosDe(q, ou), l = [], r, i, fim;
     for (r = 0; r < ramos.length; r++) {
@@ -125,14 +132,14 @@ export const LOGICA_FILTROS_JS = String.raw`
     if (typeof m === 'number') return m;
     return d && Array.isArray(d.payload) ? d.payload.length : null;
   }
-  return { FE_GRUPOS: FE_GRUPOS, FE_CHIPS: FE_CHIPS, consultaDe: consultaDe, filtrosDaTela: filtrosDaTela, amanhaLocal: amanhaLocal, qDoChip: qDoChip, ativoDoChip: ativoDoChip, rotuloChip: rotuloChip, contagemDe: contagemDe };
+  return { FE_GRUPOS: FE_GRUPOS, FE_CHIPS: FE_CHIPS, ramosFaltamDados: ramosFaltamDados, consultaDe: consultaDe, filtrosDaTela: filtrosDaTela, amanhaLocal: amanhaLocal, qDoChip: qDoChip, ativoDoChip: ativoDoChip, rotuloChip: rotuloChip, contagemDe: contagemDe };
 `;
 
 /**
  * A cola com o DOM. Entra no MESMO bloco do modo (`__FILTROS__`), por isso usa `visualWap()` e `loja()`. Só lê; o que escreve é o filtro nativo da loja (a tela da lista).
  */
 export const GLUE_FILTROS_JS = String.raw`
-  var feAtivo = false, feEscolha = 'tudo', feMenu = null, feBarra = null, feConta = {}, feContaEm = 0, feMenuEm = 0, fePedindo = 0;
+  var feDefsProx = 0, feAtivo = false, feEscolha = 'tudo', feMenu = null, feBarra = null, feConta = {}, feContaEm = 0, feMenuEm = 0, fePedindo = 0;
   function feNo(tag, texto){ var e = document.createElement(tag); if (texto != null) e.textContent = texto; return e; }
   function feTira(e){ if (e && e.parentNode) e.parentNode.removeChild(e); }
   function feContaId(){ var m = String(location.pathname).match(/\/accounts\/(\d+)/); return m ? m[1] : null; }
@@ -145,12 +152,26 @@ export const GLUE_FILTROS_JS = String.raw`
   }
   // a TRAVA: fePedindo guarda a hora em que a rodada saiu e só zera quando a ÚLTIMA consulta volta (certa ou com erro). Antes ela ligava e desligava na mesma volta e não segurava nada.
   // Se alguma consulta ficar sem volta, a trava solta sozinha depois de 20 s.
+  // a consulta de um chip: {q, ou} ou null. O «Faltam dados» depende dos campos que a conta tem: sem as definições lidas ainda, é null (e pede a leitura, no máximo 1 vez por minuto)
+  function feGarantirDefs(){
+    if (defsCw || Date.now() < feDefsProx) return;
+    feDefsProx = Date.now() + 60000;
+    carregarDefs().then(function(){ feContaEm = 0; }, function(){});
+  }
+  function feConsultaDe(c){
+    if (c.faltam) {
+      if (!defsCw) { feGarantirDefs(); return null; }
+      var r = LFE.ramosFaltamDados(function(k){ return !!defsCw[k]; }, opcoesDe('motivo_nao_agendamento') || []);
+      return r.length ? { q: r[0], ou: { ramos: r.slice(1) } } : null;
+    }
+    var q = LFE.qDoChip(c); return q ? { q: q, ou: c.ou || null } : null;
+  }
   function feContarChips(){
     var agora = Date.now(); if (document.hidden || (fePedindo && agora - fePedindo < 20000) || agora - feContaEm < 90000) return;
     var falta = 0, i, c, q;
     function volta(){ falta--; fePintar(); if (falta <= 0) fePedindo = 0; }
     feContaEm = agora; fePedindo = agora;
-    for (i = 0; i < LFE.FE_CHIPS.length; i++) { c = LFE.FE_CHIPS[i]; q = LFE.qDoChip(c); if (q && !c.semConta && feContar(c.id, q, volta, c.ou)) falta++; }
+    for (i = 0; i < LFE.FE_CHIPS.length; i++) { c = LFE.FE_CHIPS[i]; q = feConsultaDe(c); if (q && !c.semConta && feContar(c.id, q.q, volta, q.ou)) falta++; }
     if (falta <= 0) fePedindo = 0;
   }
   function feContarMenu(){
@@ -199,7 +220,7 @@ export const GLUE_FILTROS_JS = String.raw`
       var on = LFE.ativoDoChip(c, feEscolha), rot = c.menu && on ? feEscolha.slice(feEscolha.indexOf(':') + 1) : c.nome;
       var virou = bs[i].getAttribute('aria-pressed') !== String(on);
       if (virou) bs[i].setAttribute('aria-pressed', String(on));
-      feTexto(bs[i], rot, (c.q || c.agora) && !c.semConta ? feConta[c.id] : 0, !!c.menu);
+      feTexto(bs[i], rot, (c.q || c.agora || c.faltam) && !c.semConta ? feConta[c.id] : 0, !!c.menu);
       if (virou && on) feVer(bs[i]);
     }
   }
@@ -259,7 +280,9 @@ export const GLUE_FILTROS_JS = String.raw`
       var c = null, k; for (k = 0; k < LFE.FE_CHIPS.length; k++) if (LFE.FE_CHIPS[k].id === b.getAttribute('data-id')) c = LFE.FE_CHIPS[k];
       if (!c) return;
       if (c.menu) { e.stopPropagation(); if (feMenu) feFecharMenu(); else feAbrirMenu(b); return; }
-      feAplicar(c.id, LFE.qDoChip(c), c.ou || null, c.status || null);
+      var cq = feConsultaDe(c);
+      if (c.faltam && !cq) { mostrarAviso('Ainda carregando os campos do CRM. Tente de novo em instantes.'); return; }
+      feAplicar(c.id, cq ? cq.q : null, cq ? cq.ou : null, c.status || null);
     });
     var todas = pai.querySelector(':scope > [data-dd-filtros]');
     pai.insertBefore(f, todas || lista); feBarra = f; fePintar();
@@ -273,7 +296,7 @@ export const GLUE_FILTROS_JS = String.raw`
   function limparFiltros(){
     // voltou para «Atual»: o filtro que um chip ligou fica na lista do Chatwoot (sem a fileira ninguém consegue tirar); sai junto
     if (feEscolha !== 'tudo') { try { var s = loja(); if (s) feLimparNativo(s); } catch (e) {} }
-    feFecharMenu(); feTira(feBarra); feBarra = null; feEscolha = 'tudo'; feConta = {}; feContaEm = 0; feMenuEm = 0; fePedindo = 0;
+    feFecharMenu(); feTira(feBarra); feBarra = null; feEscolha = 'tudo'; feConta = {}; feContaEm = 0; feMenuEm = 0; fePedindo = 0; feDefsProx = 0;
     var bs = document.querySelectorAll('[data-fe-barra]'); for (var i = 0; i < bs.length; i++) feTira(bs[i]);
   }
   function atualizarFiltrosEtapa(){

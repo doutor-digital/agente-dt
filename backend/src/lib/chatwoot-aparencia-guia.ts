@@ -7,13 +7,15 @@
  * GRAVA DE VERDADE, só com o clique/escolha da pessoa, pelo caminho do modo (`gravarAtributos`: lê a conversa, junta, POST `custom_attributes`; o contato, só a «Origem», GET + PUT mesclando).
  * Cada gravação oferece «Desfazer» por 8 s (a mesma barra única do modo: nunca há duas). Nada grava sozinho.
  *
- * TRAVA: no menu «Etapa», escolher uma etapa que exige campos (Agendou, Confirmou, Pós-consulta, Fechou, Frio) com campo GRAVADO faltando não passa: o cartão abre pedindo o que falta e o botão
+ * TRAVA: no menu «Etapa», escolher uma etapa que exige campos (Agendou, Confirmou, Pós-consulta, Fechou, Frio, Resgate, Esperando a equipe, Perdido; a lista está em chatwoot-etapa-exige.ts, a única fonte) com campo GRAVADO faltando não passa: o cartão abre pedindo o que falta e o botão
  * «Mudar para …» só liga com tudo preenchido. Aí os campos e a etapa (e a situação da consulta que a etapa marca sozinha, só se o CRM tem essa opção) vão num POST SÓ: data solta não dispara a régua.
  * «Fechou» NÃO marca «Fechou tratamento» sozinha: isso viraria Purchase na Meta pela CAPI e compra falsa não tem desfazer (decisão da coordenação em 11/12; o João decide de manhã).
  * Sem as definições dos atributos lidas (falha de rede) a trava NÃO segura nada: o menu segue como sempre foi. Campo que o CRM da conta não tem não é exigido.
  *
  * Cuidados: texto só por `textContent`; sem `.value =` (o valor inicial do campo vai por atributo); CSS escopado em `html[data-dd-wap][data-dd-wa]`, sem barra invertida, imagens só `data:`.
  */
+import { LOGICA_EXIGE_JS } from './chatwoot-etapa-exige.js';
+
 const P = 'html[data-dd-wap][data-dd-wa]';
 const ico = (corpo: string, cor: string, larg = 2) => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='${cor}' stroke-width='${larg}' stroke-linecap='round' stroke-linejoin='round'>${corpo}</svg>`)}")`;
 const LISTA = "<path d='M13 5h8'/><path d='M13 12h8'/><path d='M13 19h8'/><path d='m3 17 2 2 4-4'/><path d='m3 7 2 2 4-4'/>";
@@ -116,29 +118,29 @@ ${P} ${G} .tr i{transition:none}
  *  - textoFalta, pilula, percentual, mostraV, cheio, tipoDoCampo, juntar.
  */
 export const LOGICA_GUIA_JS = String.raw`
+  ${LOGICA_EXIGE_JS}
+  // campos: [chave, opcional]. Os OBRIGATÓRIOS de cada etapa não são escritos aqui: vêm de EXIGE (chatwoot-etapa-exige.ts, a única fonte) e entram na frente; aqui só ficam os opcionais (extras)
   var GUIA = {
-    'Novo lead': { faz: 'Chegou agora. A Sofia dá as boas-vindas sozinha: acompanhe.', campos: [['origem', true]], prox: ['Sofia qualifica', 'quando a Sofia começar a conversar'] },
-    'Sofia qualifica': { faz: 'A Sofia está conversando. Acompanhe e só entre se ela chamar a equipe.', campos: [['qualificacao', false]], prox: ['Agendado', 'quando o paciente marcar a avaliação'] },
-    'Esperando humano': { faz: 'O paciente espera alguém de vocês. Responda agora e ofereça os horários.', campos: [['qualificacao', false]], prox: ['Agendado', 'quando o paciente marcar a avaliação'] },
-    Agendado: { faz: 'Avaliação marcada. Com a data e a hora certas, os lembretes saem sozinhos.', campos: [['data_consulta', false], ['hora_consulta', false], ['categoria_consulta', false], ['quem_agendou', false], ['pagamento_antecipado', true]], prox: ['Confirmado', 'quando o paciente confirmar que vem'] },
-    Confirmado: { faz: 'Confirmou que vem. Confira a data e a hora.', campos: [['data_consulta', false], ['hora_consulta', false]], prox: ['Compareceu', 'quando o paciente chegar'] },
-    Compareceu: { faz: 'Veio à avaliação. Agora é a decisão do tratamento.', campos: [], prox: ['Pós-consulta', 'se ainda está decidindo'] },
-    'Pós-consulta': { faz: 'Avaliou e está decidindo. Anote o motivo e o dia de voltar a falar.', campos: [['motivo_nao_fechamento', false], ['retomar_em', false], ['motivo_espera', true]], prox: ['Fechou', 'quando fechar o tratamento'] },
-    Fechou: { faz: 'Fechou o tratamento. O programa vai na mensagem de boas-vindas.', campos: [['valor_fechado', false], ['programa', false]], prox: null },
-    Resgate: { faz: 'Voltar a chamar: até 3 ligações, em dias diferentes, antes de Perdido.', campos: [['ligacoes', false], ['retomar_em', false], ['motivo_espera', true]], prox: ['Agendado', 'se o paciente marcar'] },
-    Frio: { faz: 'Sem interesse agora. Anote o motivo e quando voltar a falar.', campos: [['motivo_nao_agendamento', false], ['retomar_em', true]], prox: ['Resgate', 'no dia de voltar a falar'] },
-    Perdido: { faz: 'Perdido. O motivo é obrigatório.', campos: [['motivo_nao_agendamento', false]], prox: null }
+    'Novo lead': { faz: 'Chegou agora. A Sofia dá as boas-vindas sozinha: acompanhe.', extras: [['origem', true]], prox: ['Sofia qualifica', 'quando a Sofia começar a conversar'] },
+    'Sofia qualifica': { faz: 'A Sofia está conversando. Acompanhe e só entre se ela chamar a equipe.', extras: [['qualificacao', true]], prox: ['Agendado', 'quando o paciente marcar a avaliação'] },
+    'Esperando humano': { faz: 'O paciente espera alguém de vocês. Responda agora e ofereça os horários.', extras: [], prox: ['Agendado', 'quando o paciente marcar a avaliação'] },
+    Agendado: { faz: 'Avaliação marcada. Com a data e a hora certas, os lembretes saem sozinhos.', extras: [['pagamento_antecipado', true]], prox: ['Confirmado', 'quando o paciente confirmar que vem'] },
+    Confirmado: { faz: 'Confirmou que vem. Confira a data e a hora.', extras: [], prox: ['Compareceu', 'quando o paciente chegar'] },
+    Compareceu: { faz: 'Veio à avaliação. Agora é a decisão do tratamento.', extras: [], prox: ['Pós-consulta', 'se ainda está decidindo'] },
+    'Pós-consulta': { faz: 'Avaliou e está decidindo. Anote o motivo e o dia de voltar a falar.', extras: [['motivo_espera', true]], prox: ['Fechou', 'quando fechar o tratamento'] },
+    Fechou: { faz: 'Fechou o tratamento. O programa vai na mensagem de boas-vindas.', extras: [], prox: null },
+    Resgate: { faz: 'Voltar a chamar: até 3 ligações, em dias diferentes, antes de Perdido.', extras: [['ligacoes', true], ['motivo_espera', true]], prox: ['Agendado', 'se o paciente marcar'] },
+    Frio: { faz: 'Sem interesse agora. Anote o motivo e quando voltar a falar.', extras: [['retomar_em', true]], prox: ['Resgate', 'no dia de voltar a falar'] },
+    Perdido: { faz: 'Perdido. Anote o motivo e as ligações (3, salvo os motivos em que não há quem ligar).', extras: [], prox: null }
   };
-  var REQ = { Agendado: ['data_consulta', 'hora_consulta', 'categoria_consulta', 'quem_agendou'], Confirmado: ['data_consulta', 'hora_consulta'], 'Pós-consulta': ['motivo_nao_fechamento', 'retomar_em'], Fechou: ['valor_fechado', 'programa'], Frio: ['motivo_nao_agendamento'] };
+  (function(){ for (var e in GUIA) if (Object.prototype.hasOwnProperty.call(GUIA, e)) { var rq = Object.prototype.hasOwnProperty.call(EXIGE, e) ? EXIGE[e] : [], c = [], i; for (i = 0; i < rq.length; i++) c.push([rq[i], false]); GUIA[e].campos = c.concat(GUIA[e].extras || []); } })();
+  var REQ = EXIGE;
   var AUTOV = {
     Agendado: { k: 'situacao_consulta', v: 'Agendado', txt: 'a situação da consulta vira «Agendado»' },
     Confirmado: { k: 'situacao_consulta', v: 'Confirmado', txt: 'a situação da consulta vira «Confirmado»' },
     Compareceu: { k: 'situacao_consulta', v: 'Atendido', txt: 'a situação da consulta vira «Atendido»', aviso: 'Atenção: isso também libera as mensagens de pós-consulta ao paciente.' }
   };
   var ONDE = { origem: 'p' };
-  var NOME = { origem: 'Origem', qualificacao: 'Qualificação', data_consulta: 'Data da consulta', hora_consulta: 'Hora da consulta', categoria_consulta: 'Categoria', quem_agendou: 'Quem agendou', pagamento_antecipado: 'Pagou o sinal', motivo_nao_fechamento: 'Motivo de não fechar', retomar_em: 'Voltar a falar em', motivo_espera: 'Motivo da espera', valor_fechado: 'Valor fechado', programa: 'Programa', ligacoes: 'Ligações feitas', motivo_nao_agendamento: 'Motivo' };
-  // «preenchido» (✓, barra e trava): texto só com espaço NÃO conta, false («Não») também não (a trava pede um dado), 0 conta. Para saber se há um VALOR a gravar (false é valor) é semValor
-  function cheio(v){ return v !== undefined && v !== null && v !== false && (typeof v !== 'string' || v.trim() !== ''); }
   function mostraV(v){
     if (v === true) return 'Sim'; if (v === false) return 'Não';
     var s = String(v), d = /^(\d{4})-(\d{2})-(\d{2})/.exec(s); return d ? d[3] + '/' + d[2] + '/' + d[1] : s;
@@ -162,21 +164,18 @@ export const LOGICA_GUIA_JS = String.raw`
   function guiaDa(etapa){ return GUIA[etapa] || GUIA['Novo lead']; }
   // a hora vira campo de hora só quando o valor gravado já é HH:MM (ou está vazio): «9h» ou «9h30» ficam num campo de texto, com o valor como está (nada se perde)
   function tipoDoCampo(k, def, valor){ if (k === 'hora_consulta') return valor && !/^\d{2}:\d{2}$/.test(String(valor)) ? 'text' : 'hora'; return (def && def.attribute_display_type) || 'text'; }
+  // alvo = a etapa para a qual a trava pede os campos (só os EXIGIDOS agora); sem alvo, os campos da etapa atual. Campo que o motivo dispensa (Perdido: ligações) não conta como falta
   function dadosGuia(etapa, alvo, valorDe, tem){
     var G = guiaDa(etapa), lista = [], i;
-    if (alvo) { var rq = REQ[alvo] || []; for (i = 0; i < rq.length; i++) if (tem(rq[i])) lista.push([rq[i], false]); }
+    if (alvo) { var rq = exigidos(alvo, valorDe, tem); for (i = 0; i < rq.length; i++) lista.push([rq[i], false]); }
     else for (i = 0; i < G.campos.length; i++) if (tem(G.campos[i][0])) lista.push(G.campos[i]);
     var total = 0, feitos = 0;
-    for (i = 0; i < lista.length; i++) if (!lista[i][1]) { total++; if (cheio(valorDe(lista[i][0]))) feitos++; }
+    for (i = 0; i < lista.length; i++) if (!lista[i][1] && (alvo || !dispensado(etapa, lista[i][0], valorDe))) { total++; if (satisfeito(lista[i][0], valorDe(lista[i][0]))) feitos++; }
     return { G: G, lista: lista, total: total, feitos: feitos, falta: total - feitos };
   }
-  function faltaPara(novo, realDe, tem){
-    var rq = REQ[novo] || [], f = [];
-    for (var i = 0; i < rq.length; i++) if (tem(rq[i]) && !cheio(realDe(rq[i]))) f.push(rq[i]);
-    return f;
-  }
+  function faltaPara(novo, realDe, tem){ return faltam(novo, realDe, tem); }
   function mudancaDaEtapa(novo, valorDe, realDe, tem, valido){
-    var mud = {}, rq = REQ[novo] || [], i;
+    var mud = {}, rq = Object.prototype.hasOwnProperty.call(REQ, novo) ? REQ[novo] : [], i;
     for (i = 0; i < rq.length; i++) if (tem(rq[i])) { var v = valorDe(rq[i]); if (v !== realDe(rq[i])) mud[rq[i]] = v; }
     var a = AUTOV[novo]; if (a && valido(a.k, a.v)) mud[a.k] = a.v;
     mud.etapa = novo; return mud;
@@ -195,7 +194,7 @@ export const LOGICA_GUIA_JS = String.raw`
     for (k in mud) if (Object.prototype.hasOwnProperty.call(mud, k)) { antes[k] = Object.prototype.hasOwnProperty.call(atual, k) ? atual[k] : undefined; novo[k] = mud[k]; }
     return { antes: antes, novo: novo };
   }
-  return { GUIA: GUIA, REQ: REQ, AUTOV: AUTOV, ONDE: ONDE, NOME: NOME, cheio: cheio, mostraV: mostraV, guiaDa: guiaDa, tipoDoCampo: tipoDoCampo, horaGravavel: horaGravavel, dataValida: dataValida, dataDe: dataDe, semValor: semValor, dadosGuia: dadosGuia, faltaPara: faltaPara, mudancaDaEtapa: mudancaDaEtapa, autoDaEtapa: autoDaEtapa, textoFalta: textoFalta, pilula: pilula, percentual: percentual, rotuloBarra: rotuloBarra, juntar: juntar };
+  return { GUIA: GUIA, REQ: REQ, EXIGE: EXIGE, satisfeito: satisfeito, dispensado: dispensado, exigidos: exigidos, faltam: faltam, ramosFaltam: ramosFaltam, AUTOV: AUTOV, ONDE: ONDE, NOME: NOME, cheio: cheio, mostraV: mostraV, guiaDa: guiaDa, tipoDoCampo: tipoDoCampo, horaGravavel: horaGravavel, dataValida: dataValida, dataDe: dataDe, semValor: semValor, dadosGuia: dadosGuia, faltaPara: faltaPara, mudancaDaEtapa: mudancaDaEtapa, autoDaEtapa: autoDaEtapa, textoFalta: textoFalta, pilula: pilula, percentual: percentual, rotuloBarra: rotuloBarra, juntar: juntar };
 `;
 
 /**
@@ -342,7 +341,7 @@ export const GLUE_GUIA_JS = String.raw`
     var pl = guEl.querySelector('.pill'); if (pl) pl.setAttribute('aria-label', 'Guia da etapa: ' + rotP);
     var fs = guEl.querySelectorAll('.fd[data-k]');
     for (i = 0; i < fs.length; i++) {
-      var k = fs[i].getAttribute('data-k'), v = guValor(c, k), df = guDef(k) || {}, cheio = LGU.tipoDoCampo(k, df, v) === 'date' ? !!LGU.dataDe(v) : LGU.cheio(v);
+      var k = fs[i].getAttribute('data-k'), v = guValor(c, k), df = guDef(k) || {}, cheio = LGU.tipoDoCampo(k, df, v) === 'date' ? !!LGU.dataDe(v) : LGU.satisfeito(k, v);
       fs[i].className = String(fs[i].className).replace(/\s*\bok\b/g, '') + (cheio ? ' ok' : '');
     }
     guSelos();
@@ -367,7 +366,7 @@ export const GLUE_GUIA_JS = String.raw`
 
   // ── um campo de verdade, dentro do guia ──
   function guCampo(c, k, op){
-    var def = guDef(k) || {}, v = guValor(c, k), tipo = LGU.tipoDoCampo(k, def, v), ok = tipo === 'date' ? !!LGU.dataDe(v) : LGU.cheio(v), rasc = guAlvo && guSim[c.id] && Object.prototype.hasOwnProperty.call(guSim[c.id], k) && guSim[c.id][k] !== guReal(c, k);
+    var def = guDef(k) || {}, v = guValor(c, k), tipo = LGU.tipoDoCampo(k, def, v), ok = tipo === 'date' ? !!LGU.dataDe(v) : LGU.satisfeito(k, v), rasc = guAlvo && guSim[c.id] && Object.prototype.hasOwnProperty.call(guSim[c.id], k) && guSim[c.id][k] !== guReal(c, k);
     var w = guNo('div', 'fd' + (ok ? ' ok' : '') + (op ? ' op' : '') + (k === 'data_consulta' || k === 'hora_consulta' ? ' meia' : '')); w.setAttribute('data-k', k);
     var id = 'dd-gu-' + k, lb = guNo('label'); lb.setAttribute('for', id); lb.appendChild(guNo('span', '', LGU.NOME[k] || k));
     var selo = guSeloDe(k);
@@ -514,7 +513,8 @@ export const GLUE_GUIA_JS = String.raw`
     var novo = b.getAttribute('data-grava'), c = conversa();
     if (!c || !LGU.REQ[novo] || !defsCw || !guDefsC) return; // sem as definições lidas a trava não segura nada
     var falta = LGU.faltaPara(novo, function(k){ return guReal(c, k); }, guTem);
-    if (!falta.length) return;
+    // Perdido passa SEMPRE pelo cartão: o motivo escolhido no submenu antigo não conferia as ligações (com o motivo e as 3 ligações já gravados o cartão só pede o «Mudar»)
+    if (!falta.length && novo !== 'Perdido') return;
     ev.stopImmediatePropagation(); ev.preventDefault();
     fecharEtapa(false);
     guVolta = guAberto; guAlvo = novo; guChat = c.id; guAberto = true; guFoco = falta[0]; // «Cancelar» devolve o cartão ao que era: fechado, se foi o menu que o abriu

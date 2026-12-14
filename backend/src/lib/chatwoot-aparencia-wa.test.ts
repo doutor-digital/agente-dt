@@ -644,3 +644,14 @@ test('APARÊNCIA CSS (trilho, 11/12): Contatos/Relatórios do Chatwoot no trilho
   const bolinha = regras.find((l) => seletores(l).trim() === `${conta}::before`);
   assert.ok(bolinha && /content:""/.test(corpo(bolinha)) && /background:#DC2626/.test(corpo(bolinha)), 'a bolinha vermelha no ::before');
 });
+
+test('PÍLULA DA CONSULTA PERDIDA: a cor vence a regra que pinta todo filho da linha do cabeçalho de cinza com !important (seletor mais específico, e a cor é a aprovada)', () => {
+  const geral = regras.find((l) => separar(seletores(l)).some((s) => s.trim() === `${P} [data-wap-cab] .conversation--header--actions *`))!;
+  assert.ok(geral && corpo(geral).includes('color:var(--wa-sub)!important'), 'a regra geral existe e usa !important');
+  const da = (tom: string) => regras.find((l) => seletores(l).trim() === `${P} [data-wap-cab] .conversation--header--actions [data-dd-wa-sit-pilula][data-tom="${tom}"]`)!;
+  assert.equal(corpo(da('vermelho')), 'color:#b42318!important'); assert.equal(corpo(da('ambar')), 'color:#9a5b00!important');
+  // especificidade (ids, classes+atributos+pseudo, tipos): o seletor da pílula tem MAIS classes/atributos que o do «*», com o mesmo !important
+  const peso = (sel: string) => ({ attrs: (sel.match(/\[[^\]]+\]|\.[\w-]+/g) ?? []).length, tipos: (sel.replace(/\[[^\]]+\]|\.[\w-]+/g, ' ').match(/(^|[\s>+~])[a-z][\w-]*/gi) ?? []).length });
+  const g = peso(`${P} [data-wap-cab] .conversation--header--actions *`), v = peso(seletores(da('vermelho')).trim());
+  assert.ok(v.attrs > g.attrs, `a pílula (${v.attrs} atributos/classes) pesa mais que a regra geral (${g.attrs})`);
+});
