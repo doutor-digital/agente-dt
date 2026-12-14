@@ -338,6 +338,22 @@ export function criarInvocadorDoCrm(a: {
         ...(gastoMs > 0 ? { signal: AbortSignal.timeout(Math.max(1000, a.prazoDoModeloMs - gastoMs)) } : {}),
       });
     const frente = a.frente;
+    // Uma ferramenta fora da lista já no histórico do turno, com a frente ainda de pé, só pode ter sido posta pelo laço (a trava do horário troca a resposta reprovada por uma
+    // consulta à agenda): essa chamada não tem o raciocínio do Haiku e a Anthropic pode recusar o histórico dele. É turno de agenda: «subiu, fica».
+    if (frente && !frente.subiu) {
+      const fora = historico.flatMap((m) => (m.getType() === 'ai' ? ((m as AIMessage).tool_calls ?? []) : [])).find((c) => !PODE_SOZINHA_NO_CRM.has(c.name));
+      if (fora) {
+        frente.subiu = true;
+        await a
+          .registrar({
+            kind: 'THINKING',
+            title: `⬆️ IA da frente passou o turno ao modelo da unidade (${a.nomeDoModeloDaUnidade}) — o turno já tem ${fora.name} (posto pelo laço)`,
+            payload: { piloto: ID_IA_BARATA_NA_FRENTE, modelo: MODELO_DA_FRENTE, respondeu: false, subiuPara: a.nomeDoModeloDaUnidade, ferramenta: fora.name, motivo: `o turno já tem ${fora.name}` },
+            latencyMs: 0,
+          })
+          .catch(() => undefined);
+      }
+    }
     return (await atenderPelaFrente({
       frente,
       mensagens: historico,

@@ -244,6 +244,32 @@ test('«subiu, fica»: depois de uma ferramenta da lista a frente pede agenda �
   assert.deepEqual(r.chamadas.map((c) => c.modelName), [MODELO_DA_FRENTE, MODELO_DA_FRENTE, UNIDADE, UNIDADE]);
 });
 
+test('a trava do horário põe uma consulta de agenda no lugar da resposta da frente → a frente não é chamada de novo (o histórico não tem o raciocínio dela); o modelo da unidade segue', async () => {
+  // a 1ª volta: a frente responde com um horário; o laço (via trava) troca a resposta por consultar_horarios; a 2ª volta já NÃO vai à frente
+  const { rodou, tools } = ferramentasDeMentira();
+  const chamadas: string[] = [];
+  const passos: PassoDaFrente[] = [];
+  const invocar = criarInvocadorDoCrm({
+    frente: { subiu: false, modelo: 'h' as never, tools },
+    modeloDaUnidade: 'u' as never,
+    nomeDoModeloDaUnidade: UNIDADE,
+    tools,
+    chamar: async (a) => (chamadas.push(a.modelName), a.modelName === MODELO_DA_FRENTE ? new AIMessage('Tenho segunda às 10h.') : new AIMessage('Principal.')),
+    registrar: async (p) => void passos.push(p),
+    prazoDoModeloMs: 30000,
+  });
+  const historico: BaseMessage[] = [new SystemMessage('P'), new HumanMessage('quero marcar')];
+  const daFrente = await invocar(historico);
+  assert.equal(daFrente.content, 'Tenho segunda às 10h.');
+  // o que `passoDaRespostaPronta` faz: tira a resposta reprovada e põe a consulta no lugar
+  historico.push(pede('consultar_horarios'));
+  const seguinte = await invocar(historico);
+  assert.equal(seguinte.content, 'Principal.');
+  assert.deepEqual(chamadas, [MODELO_DA_FRENTE, UNIDADE]);
+  assert.match(passos.at(-1)!.title, /⬆️ .* o turno já tem consultar_horarios/);
+  void rodou;
+});
+
 test('a frente falha ou demora demais → o modelo da unidade assume e o rastro registra o erro', async () => {
   const { tools } = ferramentasDeMentira();
   const passos: PassoDaFrente[] = [];
