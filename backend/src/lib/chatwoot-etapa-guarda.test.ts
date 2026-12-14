@@ -188,7 +188,7 @@ test('ORIGEM: sistema = a `etapa_origem` mudou junto com a etapa NO MESMO aviso,
 
 test('ORIGEM: a marca vem do próprio aviso, não de memória do processo: dois contêineres, ou um que acabou de subir, decidem igual', async () => {
   // o contêiner A gravou; o aviso cai no B (memória nova, nada anotado): B enxerga a marca no aviso e ignora
-  const B = G.novaMemoriaDaGuarda(); const c = portas({ atributos: { etapa: 'Perdido', motivo_nao_agendamento: 'Sem interesse', ligacoes: 1 } });
+  const B = G.novaMemoriaDaGuarda(); const c = portas({ atributos: { etapa: 'Perdido', motivo_nao_agendamento: 'Sem interesse', ligacoes: 1, retomar_em: '2026-12-22' } });
   const doSofia = G.mudancaDeEtapaDoAviso(aviso({ de: { etapa: 'Resgate' }, para: { etapa: 'Perdido', motivo_nao_agendamento: 'Sem interesse', ligacoes: 1, etapa_origem: origem(EPOCH - 1) } }), CAIXAS, AGORA)!;
   assert.equal(await G.aplicarGuarda(doSofia, 'ligado', c.p, B), 'ignorado'); assert.deepEqual(c.gravou, [], 'o movimento da Sofia não é desfeito');
   const daEquipe = G.mudancaDeEtapaDoAviso(aviso({ de: { etapa: 'Resgate' }, para: { etapa: 'Perdido', motivo_nao_agendamento: 'Sem interesse', ligacoes: 1 } }), CAIXAS, AGORA)!;
@@ -300,10 +300,13 @@ test('FREIO DA CONTA: 20 voltas em 10 min na conta (importação em massa) e a g
   assert.equal(await G.aplicarGuarda(mud({ conversa: 2001 }), 'ligado', c.p, mem), 'desfeito', 'passada a janela volta a valer');
 });
 
+// A guarda só volta para uma etapa que tem os dados (regra: nunca escreve etapa incompleta): nestes testes a conversa já tem os campos das etapas para onde se volta (Frio, Agendado, Perdido por «Não perturbar», Resgate)
+const COM_OS_DADOS_DE_ANTES = { motivo_nao_agendamento: 'Não perturbar', data_consulta: '2026-12-20', hora_consulta: '14:30', categoria_consulta: 'Avaliação', quem_agendou: 'Ana', retomar_em: '2026-12-22' };
+
 test('SEQUÊNCIA (a reprovação do sênior): Frio → Agendado → Fechou, os dois sem dados, termina em FRIO e não em «Agendado» vazio (avisos em fila)', async () => {
   const mem = G.novaMemoriaDaGuarda(); let soltar!: () => void; const porta = new Promise<void>((ok) => { soltar = ok; });
-  const c = portas({ segurar: porta, atributos: { etapa: 'Fechou' } });
-  const a1 = mud({ de: 'Frio', para: 'Agendado', atributos: { etapa: 'Agendado' } }); const a2 = mud({ de: 'Agendado', para: 'Fechou', atributos: { etapa: 'Fechou' } });
+  const c = portas({ segurar: porta, atributos: { etapa: 'Fechou', ...COM_OS_DADOS_DE_ANTES } });
+  const a1 = mud({ de: 'Frio', para: 'Agendado', atributos: { etapa: 'Agendado' } }); const a2 = mud({ de: 'Agendado', para: 'Fechou', atributos: { etapa: 'Fechou', ...COM_OS_DADOS_DE_ANTES } });
   const primeira = G.aplicarGuarda(a1, 'ligado', c.p, mem); await new Promise((r) => setImmediate(r));
   assert.equal(await G.aplicarGuarda(a2, 'ligado', c.p, mem), 'ocupado');
   soltar(); assert.equal(await primeira, 'desfeito');
@@ -313,38 +316,38 @@ test('SEQUÊNCIA (a reprovação do sênior): Frio → Agendado → Fechou, os d
 
 test('SEQUÊNCIA: o mesmo, com o 2º aviso chegando DEPOIS de a 1ª conferência acabar (sem fila); a cadeia dura 2 min; um aviso do sistema ou uma mudança que estava em regra quebra a cadeia', async () => {
   const cheio = { etapa: 'Agendado', data_consulta: '2026-12-20', hora_consulta: '14:30', categoria_consulta: 'Avaliação', quem_agendou: 'Ana' };
-  const mem = G.novaMemoriaDaGuarda(); let agora = 7_000_000; const c = portas({ atributos: { etapa: 'Fechou' }, agora: () => agora });
+  const mem = G.novaMemoriaDaGuarda(); let agora = 7_000_000; const c = portas({ atributos: { etapa: 'Fechou', ...COM_OS_DADOS_DE_ANTES }, agora: () => agora });
   assert.equal(await G.aplicarGuarda(mud({ de: 'Frio', para: 'Agendado', atributos: { etapa: 'Agendado' } }), 'ligado', c.p, mem), 'mudou-de-novo');
-  assert.equal(await G.aplicarGuarda(mud({ de: 'Agendado', para: 'Fechou', atributos: { etapa: 'Fechou' } }), 'ligado', c.p, mem), 'desfeito');
+  assert.equal(await G.aplicarGuarda(mud({ de: 'Agendado', para: 'Fechou', atributos: { etapa: 'Fechou', ...COM_OS_DADOS_DE_ANTES } }), 'ligado', c.p, mem), 'desfeito');
   assert.deepEqual(c.gravou.map((g) => g.etapa), ['Frio']);
   // passou de 2 min entre os dois avisos: já não são a mesma sequência (volta para o «de» do 2º)
-  const m2 = G.novaMemoriaDaGuarda(); const d = portas({ atributos: { etapa: 'Fechou' }, agora: () => agora });
+  const m2 = G.novaMemoriaDaGuarda(); const d = portas({ atributos: { etapa: 'Fechou', ...COM_OS_DADOS_DE_ANTES }, agora: () => agora });
   await G.aplicarGuarda(mud({ de: 'Frio', para: 'Agendado', atributos: { etapa: 'Agendado' } }), 'ligado', d.p, m2); agora += 3 * 60_000;
-  await G.aplicarGuarda(mud({ de: 'Agendado', para: 'Fechou', atributos: { etapa: 'Fechou' } }), 'ligado', d.p, m2);
+  await G.aplicarGuarda(mud({ de: 'Agendado', para: 'Fechou', atributos: { etapa: 'Fechou', ...COM_OS_DADOS_DE_ANTES } }), 'ligado', d.p, m2);
   assert.deepEqual(d.gravou.map((g) => g.etapa), ['Agendado'], 'cadeia vencida: vale o «de» do próprio aviso');
   // a 1ª mudança ESTAVA em regra (dados completos no aviso dela): não é «não tratada», a volta é para ela (Agendado)
-  const m3 = G.novaMemoriaDaGuarda(); const e = portas({ atributos: { etapa: 'Fechou' }, agora: () => agora });
+  const m3 = G.novaMemoriaDaGuarda(); const e = portas({ atributos: { etapa: 'Fechou', ...COM_OS_DADOS_DE_ANTES }, agora: () => agora });
   await G.aplicarGuarda(mud({ de: 'Frio', para: 'Agendado', atributos: cheio }), 'ligado', e.p, m3);
-  await G.aplicarGuarda(mud({ de: 'Agendado', para: 'Fechou', atributos: { etapa: 'Fechou' } }), 'ligado', e.p, m3);
+  await G.aplicarGuarda(mud({ de: 'Agendado', para: 'Fechou', atributos: { etapa: 'Fechou', ...COM_OS_DADOS_DE_ANTES } }), 'ligado', e.p, m3);
   assert.deepEqual(e.gravou.map((g) => g.etapa), ['Agendado'], 'a etapa do meio estava legítima: é para ela que se volta');
   // a mudança do meio foi do sistema (Sofia): quebra a cadeia
-  const m4 = G.novaMemoriaDaGuarda(); const f = portas({ atributos: { etapa: 'Fechou' }, agora: () => agora });
+  const m4 = G.novaMemoriaDaGuarda(); const f = portas({ atributos: { etapa: 'Fechou', ...COM_OS_DADOS_DE_ANTES }, agora: () => agora });
   await G.aplicarGuarda(mud({ de: 'Frio', para: 'Agendado', atributos: { etapa: 'Agendado' } }), 'ligado', f.p, m4);
   await G.aplicarGuarda(mud({ de: 'Agendado', para: 'Perdido', atributos: { etapa: 'Perdido' }, doSistema: true }), 'ligado', f.p, m4);
-  await G.aplicarGuarda(mud({ de: 'Perdido', para: 'Fechou', atributos: { etapa: 'Fechou' } }), 'ligado', f.p, m4);
+  await G.aplicarGuarda(mud({ de: 'Perdido', para: 'Fechou', atributos: { etapa: 'Fechou', ...COM_OS_DADOS_DE_ANTES } }), 'ligado', f.p, m4);
   assert.deepEqual(f.gravou.map((g) => g.etapa), ['Perdido'], 'depois do movimento do sistema a cadeia recomeça');
 });
 
 test('ESTADO ATUAL: o aviso guardado para depois usa o estado da chave de AGORA (desligada no meio do caminho: não age; seco: só registra)', async () => {
   let estado: 'ligado' | 'seco' | 'desligado' = 'ligado'; let soltar!: () => void; const porta = new Promise<void>((ok) => { soltar = ok; });
-  const mem = G.novaMemoriaDaGuarda(); const c = portas({ segurar: porta, atributos: { etapa: 'Fechou' } });
+  const mem = G.novaMemoriaDaGuarda(); const c = portas({ segurar: porta, atributos: { etapa: 'Fechou', ...COM_OS_DADOS_DE_ANTES } });
   const primeira = G.aplicarGuarda(mud({ de: 'Frio', para: 'Agendado', atributos: { etapa: 'Agendado' } }), () => estado, c.p, mem); await new Promise((r) => setImmediate(r));
-  await G.aplicarGuarda(mud({ de: 'Agendado', para: 'Fechou', atributos: { etapa: 'Fechou' } }), () => estado, c.p, mem);
+  await G.aplicarGuarda(mud({ de: 'Agendado', para: 'Fechou', atributos: { etapa: 'Fechou', ...COM_OS_DADOS_DE_ANTES } }), () => estado, c.p, mem);
   estado = 'seco'; soltar();
   assert.equal(await primeira, 'seco', 'o guardado já viu a chave em seco: não grava'); assert.deepEqual(c.gravou, []);
-  const m2 = G.novaMemoriaDaGuarda(); let soltar2!: () => void; const p2 = new Promise<void>((ok) => { soltar2 = ok; }); const d = portas({ segurar: p2, atributos: { etapa: 'Fechou' } }); estado = 'ligado';
+  const m2 = G.novaMemoriaDaGuarda(); let soltar2!: () => void; const p2 = new Promise<void>((ok) => { soltar2 = ok; }); const d = portas({ segurar: p2, atributos: { etapa: 'Fechou', ...COM_OS_DADOS_DE_ANTES } }); estado = 'ligado';
   const prim2 = G.aplicarGuarda(mud({ de: 'Frio', para: 'Agendado', atributos: { etapa: 'Agendado' } }), () => estado, d.p, m2); await new Promise((r) => setImmediate(r));
-  await G.aplicarGuarda(mud({ de: 'Agendado', para: 'Fechou', atributos: { etapa: 'Fechou' } }), () => estado, d.p, m2);
+  await G.aplicarGuarda(mud({ de: 'Agendado', para: 'Fechou', atributos: { etapa: 'Fechou', ...COM_OS_DADOS_DE_ANTES } }), () => estado, d.p, m2);
   estado = 'desligado'; soltar2();
   assert.equal(await prim2, 'ignorado', 'chave desligada: nada é feito'); assert.deepEqual(d.gravou, []);
 });
@@ -404,7 +407,7 @@ test('PESSOA × SISTEMA (3 min depois): a pessoa muda a etapa 3 min depois de um
   const marcaDoSistema = origem(EPOCH - 180, 'ligar');
   const daPessoa = G.mudancaDeEtapaDoAviso(aviso({ de: { etapa: 'Agendado', etapa_origem: marcaDoSistema }, para: { etapa: 'Perdido', motivo_nao_agendamento: 'Sem interesse', ligacoes: 1, etapa_origem: marcaDoSistema }, updatedAt: EPOCH }), CAIXAS, AGORA)!;
   assert.equal(daPessoa.doSistema, false);
-  const c = portas({ atributos: { etapa: 'Perdido', motivo_nao_agendamento: 'Sem interesse', ligacoes: 1, etapa_origem: marcaDoSistema } });
+  const c = portas({ atributos: { etapa: 'Perdido', motivo_nao_agendamento: 'Sem interesse', ligacoes: 1, etapa_origem: marcaDoSistema, data_consulta: '2026-12-20', hora_consulta: '14:30', categoria_consulta: 'Avaliação', quem_agendou: 'Ana' } });
   assert.equal(await G.aplicarGuarda(daPessoa, 'ligado', c.p, G.novaMemoriaDaGuarda()), 'desfeito', 'a pessoa que mexeu depois do sistema é desfeita');
   // a marca nova é MAIS VELHA que a de antes (tela desatualizada): pessoa
   const velha = G.mudancaDeEtapaDoAviso(aviso({ de: { etapa: 'Agendado', etapa_origem: origem(EPOCH - 10) }, para: { etapa: 'Perdido', etapa_origem: origem(EPOCH - 60) }, updatedAt: EPOCH }), CAIXAS, AGORA)!;
@@ -413,4 +416,45 @@ test('PESSOA × SISTEMA (3 min depois): a pessoa muda a etapa 3 min depois de um
   const dupla = G.mudancaDeEtapaDoAviso(aviso({ de: { etapa: 'Resgate', etapa_origem: `sistema:sofia:${AGORA - 900}-a1b2c3` }, para: { etapa: 'Perdido', motivo_nao_agendamento: 'Sem interesse', etapa_origem: `sistema:regua:${AGORA - 400}-0f0f0f` }, updatedAt: EPOCH }), CAIXAS, AGORA)!;
   const d = portas({ atributos: { etapa: 'Perdido', motivo_nao_agendamento: 'Sem interesse' } });
   assert.equal(await G.aplicarGuarda(dupla, 'ligado', d.p, G.novaMemoriaDaGuarda()), 'ignorado'); assert.deepEqual(d.gravou, []);
+});
+
+test('«DESFAZER» do menu: etapa de antes TAMBÉM incompleta → a guarda NÃO escreve nada (nem em seco nem ligada); etapa de antes completa → volta como sempre', async () => {
+  // Frio sem motivo → o menu põe Agendado com os 4 campos → «Desfazer» (grava do navegador, SEM marca) devolve Frio e limpa os campos
+  const depoisDoDesfazer = { etapa: 'Frio' };
+  const aviso1 = mud({ de: 'Agendado', para: 'Frio', atributos: depoisDoDesfazer });
+  for (const estado of ['ligado', 'seco'] as const) {
+    const c = portas({ atributos: depoisDoDesfazer });
+    assert.equal(await G.aplicarGuarda(aviso1, estado, c.p, G.novaMemoriaDaGuarda()), 'nao-volta', estado);
+    assert.deepEqual(c.gravou, [], 'nenhum Agendado vazio'); assert.deepEqual(c.notas, [], 'nenhuma nota «Etapa mantida em Agendado»');
+  }
+  // o oposto: a etapa de antes está COMPLETA (os campos dela estão lá) e o salto foi para uma etapa incompleta → a regra original: volta
+  const completo = { etapa: 'Perdido', data_consulta: '2026-12-20', hora_consulta: '14:30', categoria_consulta: 'Avaliação', quem_agendou: 'Ana' };
+  const c = portas({ atributos: completo });
+  assert.equal(await G.aplicarGuarda(mud({ de: 'Agendado', para: 'Perdido', atributos: completo }), 'ligado', c.p, G.novaMemoriaDaGuarda()), 'desfeito');
+  assert.deepEqual(c.gravou.map((g) => g.etapa), ['Agendado']); assert.equal(c.notas.length, 1);
+  // etapa de antes que não exige nada (Sofia qualifica) também volta
+  const d = portas({ atributos: { etapa: 'Agendado' } });
+  assert.equal(await G.aplicarGuarda(mud({ de: 'Sofia qualifica', para: 'Agendado' }), 'ligado', d.p, G.novaMemoriaDaGuarda()), 'desfeito');
+  // Perdido de antes completo por motivo de exceção (sem ligações) também conta como completo
+  const e = portas({ atributos: { etapa: 'Agendado', motivo_nao_agendamento: 'Não perturbar' } });
+  assert.equal(await G.aplicarGuarda(mud({ de: 'Perdido', para: 'Agendado', atributos: { etapa: 'Agendado' } }), 'ligado', e.p, G.novaMemoriaDaGuarda()), 'desfeito', 'Perdido por «Não perturbar» está completo: pode voltar a ele');
+});
+
+test('FREIO: passou do teto, saem só os mais antigos (10%), nunca o mapa inteiro', () => {
+  const m = new Map<number, number[]>();
+  for (let i = 1; i <= G.TETO_DO_FREIO + 1; i++) m.set(i, [i]);
+  G.aparaOsMaisAntigos(m, G.TETO_DO_FREIO);
+  assert.equal(m.size, G.TETO_DO_FREIO + 1 - G.TETO_DO_FREIO / 10, 'saiu 10% do teto');
+  assert.equal(m.has(1), false); assert.equal(m.has(G.TETO_DO_FREIO / 10), false); assert.equal(m.has(G.TETO_DO_FREIO / 10 + 1), true, 'os mais novos ficam (o freio deles continua)');
+  assert.equal(m.has(G.TETO_DO_FREIO + 1), true);
+  const pequeno = new Map([[1, 1], [2, 2]]); G.aparaOsMaisAntigos(pequeno, 5000); assert.equal(pequeno.size, 2, 'abaixo do teto nada sai');
+  // a guarda usa isso: o freio de uma conversa recente sobrevive ao estouro do teto
+  const mem = G.novaMemoriaDaGuarda();
+  for (let i = 1; i <= G.TETO_DO_FREIO; i++) mem.voltas.set(`1:${i}`, [Date.now()]);
+  return (async () => {
+    const c = portas(); c.troca({ etapa: 'Agendado' });
+    await G.aplicarGuarda(mud({ conversa: 999999 }), 'ligado', c.p, mem);
+    assert.ok(mem.voltas.size > G.TETO_DO_FREIO / 2, 'o mapa não foi zerado');
+    assert.ok(mem.voltas.has(`1:${G.TETO_DO_FREIO}`), 'o freio das conversas recentes continua');
+  })();
 });

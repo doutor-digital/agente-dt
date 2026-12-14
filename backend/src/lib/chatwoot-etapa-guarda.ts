@@ -158,13 +158,25 @@ export interface PortasDaGuarda {
   agora?(): number;
 }
 
-export type Resultado = 'ignorado' | 'em-regra' | 'seco' | 'desfeito' | 'sem-anterior' | 'mudou-de-novo' | 'ocupado' | 'freado' | 'falhou';
+export type Resultado = 'ignorado' | 'em-regra' | 'seco' | 'desfeito' | 'sem-anterior' | 'mudou-de-novo' | 'ocupado' | 'freado' | 'nao-volta' | 'falhou';
 
 /** Freio (Nygard): no máximo 3 voltas por conversa a cada 10 min. Mais que isso é alguém (pessoa teimosa ou outro sistema que escreve no Chatwoot por fora) brigando com a guarda: para de voltar e avisa no log. */
 export const MAXIMO_DE_VOLTAS = 3;
 export const JANELA_DAS_VOLTAS_MS = 10 * 60_000;
 /** E um freio por CONTA: mais que isto em 10 min não é equipe, é uma importação em massa (script avulso roda em outro processo e o servidor não vê que a etapa foi gravada por ele): para e avisa. */
 export const MAXIMO_DE_VOLTAS_POR_CONTA = 20;
+
+/** Quantas conversas o freio lembra. Passou disso, saem só as mais antigas (10%), nunca o mapa inteiro (zerar o freio de todo mundo de uma vez). */
+export const TETO_DO_FREIO = 5000;
+/** Tira do começo do mapa (a ordem de inserção) os mais antigos, 10% do teto, quando ele passa do teto. */
+export function aparaOsMaisAntigos<K, V>(mapa: Map<K, V>, teto: number): void {
+  if (mapa.size <= teto) return;
+  let tirar = Math.max(Math.floor(teto / 10), mapa.size - teto);
+  for (const k of mapa.keys()) {
+    if (tirar-- <= 0) break;
+    mapa.delete(k);
+  }
+}
 
 export interface MemoriaDaGuarda {
   ocupadas: Set<string>;
@@ -252,6 +264,14 @@ async function conferir(m0: MudancaDeEtapa, estadoDaGuarda: EstadoDaGuarda, p: P
     logger.info({ ...id, falta: d.falta, estado }, 'trava-etapa: a conversa não tinha etapa antes; não desfaz (só registra)');
     return 'sem-anterior';
   }
+  // 2b) a guarda NUNCA escreve uma etapa sem os dados: a etapa para a qual voltaria (a de antes) também está incompleta com os atributos de AGORA? Então não volta, nem em seco nem ligada.
+  // É o caso do «Desfazer» do menu (grava do navegador, sem marca): Frio sem motivo → Agendado com os 4 campos → «Desfazer» devolve Frio e limpa os campos; voltar para Agendado produziria um Agendado vazio.
+  const papelDeAntes = papelDaEtapa(p.mapa, d.voltarPara);
+  const faltaDeAntes = camposQueFaltam(papelDeAntes, atributos, (c) => defs.has(c));
+  if (faltaDeAntes.length) {
+    logger.info({ ...id, faltaDeAntes, estado }, 'trava-etapa: não voltaria (etapa de antes também incompleta)');
+    return 'nao-volta';
+  }
   // 3) só no papel: decide e anota, não mexe na conversa
   if (estado === 'seco') {
     logger.info({ ...id, falta: d.falta }, 'trava-etapa: voltaria (só no papel, nada foi gravado)');
@@ -273,7 +293,7 @@ async function conferir(m0: MudancaDeEtapa, estadoDaGuarda: EstadoDaGuarda, p: P
   }
   // 4b) ligado: volta a etapa (o objeto inteiro lido agora) e deixa a nota. A volta passa por `chamar`, que a marca como gravação nossa (`etapa_origem`): o eco dela não é tratado de novo
   await p.gravarAtributos(m.conversa, { ...atributos, etapa: d.voltarPara });
-  if (mem.voltas.size > 5000) mem.voltas.clear();
+  aparaOsMaisAntigos(mem.voltas, TETO_DO_FREIO);
   mem.voltas.set(k, [...recentes, t]);
   mem.voltasPorConta.set(p.conta, [...daConta, t]);
   try {
