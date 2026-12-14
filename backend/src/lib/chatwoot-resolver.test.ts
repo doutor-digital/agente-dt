@@ -84,10 +84,11 @@ test('janela do menu: parseia, mesma regra, só o botão «Resolver», deixa res
 // estes números mudam junto (o teste diz qual).
 // Renovado de propósito (feat/crm-pausar-clinica, 04/12): «Vai para Agente › Para revisar» virou «Vai para Cuidar da Sofia › Para revisar» e «Aparece em Agente › Para revisar» virou «Aparece em Cuidar da Sofia › Para revisar» (o item do menu mudou de nome); só esses dois textos mudaram (+9 bytes cada).
 // Renovado de propósito (feat/crm-ux-2, 08/12): o comentário «⚡ Mensagens prontas» virou «Respostas prontas» (−2 caracteres); o resto do arquivo é o mesmo.
+// Renovado de propósito (feat/trava-etapa-guarda, 14/12): a janela «Antes de resolver» passou a aplicar a exigência da etapa escolhida (chatwoot-etapa-exige.ts, a fonte única: a regra entra no JS e a janela ganha os campos que a etapa nova pede). Só isso mudou.
 const DE_MAIN: Array<[Record<string, string>, number, string]> = [
-  [{}, 37775, 'ae878c9ca63431bfc0a4c97587c1f184d9cddefffe5e6f934bf9519fbc0b81d5'],
-  [{ CHATWOOT_RESOLVER_OBRIGATORIO: '0' }, 37776, '9def53f29765727b602c7e57db95c70d9fe30a4c73cbc7035f1f18ee2d50dfad'],
-  [{ CHATWOOT_ATALHOS: '0' }, 37776, 'e741a51a8e67ffe73cf035cd0bf5e1498150a63eb033de6195b870d088c9e371'],
+  [{}, 44470, 'e5ba1efdc0b40d89344b7fbe26ac391fdf4b0f19c191a91bc65cb1fcb494abb0'],
+  [{ CHATWOOT_RESOLVER_OBRIGATORIO: '0' }, 44471, '0241d027589275d6038d3393746597a8bb21fedf92a0a1088bfa6df3ef63d4b0'],
+  [{ CHATWOOT_ATALHOS: '0' }, 44471, '616176fe1a9341aaac8e5550ad4b7b8eef640db9fc585c703bb4d98fb43811fe'],
 ];
 
 test('SEM «lembrete» o JS da janela sai BYTE A BYTE igual ao de main (tamanho e SHA-256); «1» e variável ausente idênticos', async () => {
@@ -133,4 +134,25 @@ test('modo lembrete: o servidor continua pondo a etiqueta falta-etapa (é o lemb
   const p = { etiquetas: async (c: number, l: string[]) => { chamadas.push([c, l]); } };
   assert.equal(await aplicarResolucao(eventoDeResolucao(conv(), CAIXAS)!, p, { CHATWOOT_RESOLVER_OBRIGATORIO: 'lembrete' }), 'pos');
   assert.deepEqual(chamadas[0], [500, [ETIQUETA_FALTA]]);
+});
+
+test('JANELA «Antes de resolver»: aplica a exigência da etapa ESCOLHIDA pela fonte única (só quando a janela muda a etapa) e mostra os campos que a etapa nova pede', async () => {
+  const { LOGICA_EXIGE_JS, camposQueFaltam } = await import('./chatwoot-etapa-exige.js');
+  const js = assistenteJs({}).split('__AGENTE__').join(JSON.stringify('https://agente.exemplo.test'));
+  assert.ok(js.includes(LOGICA_EXIGE_JS), 'a regra é a da fonte, inteira, sem cópia');
+  assert.doesNotThrow(() => new Function(js));
+  // a função da janela, executada de verdade com a regra injetada
+  const f = /function faltandoDaEtapa\(atual, novos, defs\)\{[\s\S]*?\n  \}/.exec(js)![0];
+  const fn = new Function(`var LEX = (function(){ ${LOGICA_EXIGE_JS} return { faltam: faltam }; })(); ${f}; return faltandoDaEtapa;`)() as (a: unknown, n: unknown, d: unknown) => string[];
+  const defs = Object.fromEntries(['data_consulta', 'hora_consulta', 'categoria_consulta', 'quem_agendou', 'motivo_nao_agendamento', 'ligacoes', 'valor_fechado', 'programa'].map((k) => [k, {}]));
+  assert.deepEqual(fn({ etapa: 'Resgate' }, { etapa: 'Agendado' }, defs), ['data_consulta', 'hora_consulta', 'categoria_consulta', 'quem_agendou'], 'Agendado pede os 4 campos, não só motivo/valor');
+  assert.deepEqual(fn({ etapa: 'Resgate' }, { etapa: 'Perdido', motivo_nao_agendamento: 'Sem interesse' }, defs), ['ligacoes']);
+  assert.deepEqual(fn({ etapa: 'Resgate' }, { etapa: 'Perdido', motivo_nao_agendamento: 'Não perturbar' }, defs), [], 'motivo de exceção dispensa as ligações');
+  assert.deepEqual(fn({ etapa: 'Resgate' }, { etapa: 'Fechou', valor_fechado: 900 }, defs), ['programa']);
+  assert.deepEqual(fn({ etapa: 'Agendado' }, { etapa: 'Agendado' }, defs), [], 'resolver sem mudar a etapa não é entrar em etapa nenhuma');
+  assert.deepEqual(fn({ etapa: 'Resgate' }, { etapa: 'Agendado' }, {}), [], 'campo que a conta não tem não é exigido');
+  for (const [at, no] of [[{ etapa: 'Resgate' }, { etapa: 'Agendado' }], [{ etapa: 'Resgate' }, { etapa: 'Perdido', motivo_nao_agendamento: 'Sem interesse', ligacoes: 2 }]] as const) assert.deepEqual(fn(at, no, defs), camposQueFaltam(no.etapa, { ...at, ...no }, () => true), 'janela = servidor');
+  assert.ok(js.includes('LEX.exigidos(etapa.value'), 'os campos que a etapa nova pede aparecem na janela');
+  const novo = js.slice(js.indexOf('var LEX'), js.indexOf('function botaoResolver')) + js.slice(js.indexOf('var extras'), js.indexOf('var bs = document.createElement'));
+  assert.equal((novo.match(/innerHTML/g) ?? []).length, 0, 'o código novo da janela não usa innerHTML');
 });

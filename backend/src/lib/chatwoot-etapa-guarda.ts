@@ -7,14 +7,19 @@
  *
  * O QUE EXIGE (a única fonte): chatwoot-etapa-exige.ts. As etapas são PAPÉIS (`papelDaEtapa(mapa, nome)`): a conta pode chamar a etapa de outro nome. Campo que a conta não define não é exigido.
  *
- * QUEM VALE: SÓ a equipe. A Sofia e as automações do nosso código mudam a etapa como sempre mudaram. Como o aviso não diz quem mudou, TODA gravação de etapa do nosso código é anotada antes de sair
- * (chatwoot-etapa-marca.ts, ligada em `chamar`) e o eco dela é ignorado; a própria volta da guarda é uma gravação nossa, então o eco dela também é ignorado (nunca há laço).
+ * QUEM VALE: SÓ a equipe. A Sofia e as automações do nosso código mudam a etapa como sempre mudaram. O aviso não diz quem mudou, então TODA gravação de etapa do nosso código leva, no MESMO POST, o atributo
+ * `etapa_origem = sistema:<quem>:<epoch>` (`chamar`, mcp-remoto/chatwoot.ts). A guarda olha o `changed_attributes` do MESMO aviso: etapa E etapa_origem mudaram juntos (e o valor novo é recente) = sistema;
+ * mudou só a etapa = equipe. É DURÁVEL: a decisão vem do próprio aviso, não de memória do processo (a marca em memória foi reprovada: no deploy sobem 2 contêineres e o aviso cai no que não gravou).
+ * A chave `etapa_origem` não tem definição no CRM: não aparece na lista lateral (o Chatwoot lista só as definições) nem entra no filtro; já há chaves assim em produção (`ia_pausada_por`…). A volta da guarda também é
+ * gravação nossa e leva a marca: o eco dela é sistema (nunca há laço).
  *
  * DECISÕES (e por quê):
  *  - SECO PRIMEIRO. A chave nasce desligada; «só no papel» (seco) decide tudo e só escreve no log «voltaria…», sem mexer na conversa. Só depois de medir se liga.
  *  - A leitura é FRESCA: antes de agir o servidor relê a conversa. Se a etapa que está lá agora já não é a do aviso (outra mudança veio depois, aviso fora de ordem), não faz nada; se o dado já foi preenchido
  *    nesse meio tempo, não desfaz. A decisão é sempre sobre o ESTADO de agora, nunca sobre o aviso.
- *  - Duas mudanças seguidas na mesma conversa: uma de cada vez por conversa; o aviso que chega com a conversa ocupada fica guardado (só o último) e é conferido quando a primeira acaba.
+ *  - Duas mudanças seguidas na mesma conversa (Frio → Agendado → Fechou): uma de cada vez por conversa; o aviso que chega com a conversa ocupada fica guardado (só o último). Se a conferência da primeira não pôde
+ *    agir porque a etapa já mudou de novo e a primeira ESTAVA sem os dados, a cadeia lembra o `de` dela: a volta vai para a etapa de ANTES DA PRIMEIRA mudança não tratada (Frio), nunca para a do meio (Agendado vazio).
+ *  - Nos primeiros 60 s depois de subir a guarda não age (rede de segurança de deploy).
  *  - SEM ETAPA ANTERIOR (a conversa não tinha etapa e a equipe pôs uma sem os dados): NÃO desfaz e não escreve nota. Voltar «para vazio» apagaria a etapa da conversa (ela sairia do quadro, sem Desfazer
  *    e sem ninguém ver); é pior do que deixar passar. Fica no log («sem-anterior») e o aviso laranja do guia e o filtro «Faltam dados» mostram quem ficou sem dado.
  *  - Sem as definições dos campos lidas (rede), a guarda NÃO segura nada (mesma regra do menu).
@@ -24,15 +29,21 @@
  * automação fez nesse intervalo.
  */
 import { logger } from './logger.js';
-import { chamar, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
+import { ATRIBUTO_ETAPA_ORIGEM, chamar, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { camposQueFaltam, etapaExige, textoDeFalta } from './chatwoot-etapa-exige.js';
-import { etapaFoiDoSistema } from './chatwoot-etapa-marca.js';
 import { etapasDaConta, papelDaEtapa, type MapaDeEtapas } from './chatwoot-etapas.js';
 import { estadoDaAutomacao, type Estado } from './automacoes-estado.js';
 import { caixasDaAutomacao } from './chatwoot-unidades.js';
 import { historicoSilencia } from './chatwoot-regua.js';
 
 export const ID_TRAVA_ETAPA = 'chatwoot-trava-etapa';
+/** Depois de subir, a guarda espera isto antes de agir. */
+export const CARENCIA_DO_BOOT_MS = 60_000;
+/** A marca de sistema só vale se o epoch dela é de agora (um valor velho carregado por uma tela desatualizada não é marca nova). */
+export const VALIDADE_DA_ORIGEM_MS = 120_000;
+/** Quanto tempo uma mudança não tratada continua «a primeira» da cadeia. */
+const VALIDADE_DA_CADEIA_MS = 2 * 60_000;
+const SUBIU_EM = Date.now();
 
 const semAcento = (t: string): string => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 
@@ -52,6 +63,8 @@ export interface MudancaDeEtapa {
   para: string;
   /** os atributos da conversa NA HORA do aviso */
   atributos: Record<string, unknown>;
+  /** o nosso código gravou esta etapa (a `etapa_origem` mudou junto, no mesmo aviso, para um valor recente) */
+  doSistema: boolean;
 }
 
 const ehObjeto = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -60,7 +73,15 @@ const ehObjeto = (v: unknown): v is Record<string, unknown> => !!v && typeof v =
  * O aviso `conversation_updated` diz que a ETAPA da conversa mudou? Só então devolve a mudança; qualquer outro aviso (mensagem, etiqueta, outro campo, aviso sem `changed_attributes`) é null.
  * Conversa do histórico (etiqueta `historico` intacta) fica de fora, como no resolver.
  */
-export function mudancaDeEtapaDoAviso(corpo: any, caixas: Readonly<Record<number, string>> = caixasDaAutomacao(ID_TRAVA_ETAPA)): MudancaDeEtapa | null {
+/** `sistema:<quem>:<epoch em segundos>` e recente (até 2 min antes, 1 min de folga para o relógio). */
+export function origemEhDoSistema(v: unknown, agora: number): boolean {
+  const m = typeof v === 'string' ? /^sistema:[a-z0-9-]*:(\d{9,11})$/.exec(v) : null;
+  if (!m) return false;
+  const d = agora - Number(m[1]) * 1000;
+  return d < VALIDADE_DA_ORIGEM_MS && d > -60_000;
+}
+
+export function mudancaDeEtapaDoAviso(corpo: any, caixas: Readonly<Record<number, string>> = caixasDaAutomacao(ID_TRAVA_ETAPA), agoraMs: number = Date.now()): MudancaDeEtapa | null {
   if (corpo?.event !== 'conversation_updated') return null;
   const conversa = Number(corpo?.id);
   const caixa = Number(corpo?.inbox_id);
@@ -70,12 +91,13 @@ export function mudancaDeEtapaDoAviso(corpo: any, caixas: Readonly<Record<number
   const mudou = cruas.map((m) => (ehObjeto(m) ? m.custom_attributes : undefined)).find(ehObjeto);
   if (!mudou) return null;
   const antes = ehObjeto(mudou.previous_value) ? mudou.previous_value : {};
-  const agora = ehObjeto(mudou.current_value) ? mudou.current_value : null;
-  const para = typeof agora?.etapa === 'string' ? agora.etapa.trim() : '';
+  const agora_ = ehObjeto(mudou.current_value) ? mudou.current_value : null;
+  const para = typeof agora_?.etapa === 'string' ? agora_.etapa.trim() : '';
   const de = typeof antes.etapa === 'string' ? antes.etapa.trim() : '';
-  if (!agora || !para || semAcento(de) === semAcento(para)) return null;
+  if (!agora_ || !para || semAcento(de) === semAcento(para)) return null;
   if (historicoSilencia(corpo)) return null;
-  return { conversa, caixa, slug, de, para, atributos: agora };
+  const doSistema = origemEhDoSistema(agora_[ATRIBUTO_ETAPA_ORIGEM], agoraMs) && agora_[ATRIBUTO_ETAPA_ORIGEM] !== antes[ATRIBUTO_ETAPA_ORIGEM];
+  return { conversa, caixa, slug, de, para, atributos: agora_, doSistema };
 }
 
 export type Decisao =
@@ -122,22 +144,31 @@ export const MAXIMO_DE_VOLTAS_POR_CONTA = 20;
 
 export interface MemoriaDaGuarda {
   ocupadas: Set<string>;
-  pendentes: Map<string, MudancaDeEtapa>;
+  /** os avisos que chegaram com a conversa ocupada, EM ORDEM (no máximo 10 por conversa) */
+  pendentes: Map<string, MudancaDeEtapa[]>;
+  /** a primeira mudança NÃO tratada de uma sequência (Frio → Agendado → Fechou): para onde voltar se a última também faltar dados */
+  cadeia: Map<string, { de: string; para: string; ate: number }>;
   /** instantes das últimas voltas, por conversa (para o freio) */
   voltas: Map<string, number[]>;
   /** instantes das últimas voltas, por conta */
   voltasPorConta: Map<number, number[]>;
 }
-export const novaMemoriaDaGuarda = (): MemoriaDaGuarda => ({ ocupadas: new Set(), pendentes: new Map(), voltas: new Map(), voltasPorConta: new Map() });
+export const novaMemoriaDaGuarda = (): MemoriaDaGuarda => ({ ocupadas: new Set(), pendentes: new Map(), cadeia: new Map(), voltas: new Map(), voltasPorConta: new Map() });
+
+/** O estado da chave (a guarda é sempre `seco` ou `ligado`; `desligado` só aparece quando a chave foi desligada com um aviso esperando). Função = o estado de AGORA, relido a cada conferência. */
+export type EstadoDaGuarda = Estado | (() => Estado);
 
 /**
- * Aplica a guarda a UMA mudança de etapa. `estado` nunca é `desligado` aqui (quem chama já filtrou). Nunca lança. Uma conversa por vez; o aviso que chega com a conversa ocupada fica
- * guardado (só o último) e é conferido quando a conferência em andamento termina.
+ * Aplica a guarda a UMA mudança de etapa. Nunca lança. Uma conversa por vez; os avisos que chegam com a conversa ocupada ficam guardados, em ordem, e são conferidos quando a conferência em andamento
+ * termina (cada um com o estado ATUAL da chave: desligada no meio do caminho, não age).
  */
-export async function aplicarGuarda(m: MudancaDeEtapa, estado: 'seco' | 'ligado', p: PortasDaGuarda, mem: MemoriaDaGuarda = memoriaPadrao): Promise<Resultado> {
+export async function aplicarGuarda(m: MudancaDeEtapa, estado: EstadoDaGuarda, p: PortasDaGuarda, mem: MemoriaDaGuarda = memoriaPadrao): Promise<Resultado> {
   const k = `${p.conta}:${m.conversa}`;
   if (mem.ocupadas.has(k)) {
-    mem.pendentes.set(k, m);
+    const fila = mem.pendentes.get(k) ?? [];
+    fila.push(m);
+    if (fila.length > 10) fila.shift();
+    mem.pendentes.set(k, fila);
     return 'ocupado';
   }
   mem.ocupadas.add(k);
@@ -150,19 +181,24 @@ export async function aplicarGuarda(m: MudancaDeEtapa, estado: 'seco' | 'ligado'
   } finally {
     mem.ocupadas.delete(k);
   }
-  const pend = mem.pendentes.get(k);
-  if (pend) {
-    mem.pendentes.delete(k);
-    return aplicarGuarda(pend, estado, p, mem); // o estado lido de novo manda: se nada mais vale, não faz nada
-  }
+  const fila = mem.pendentes.get(k);
+  const prox = fila?.shift();
+  if (fila && !fila.length) mem.pendentes.delete(k);
+  if (prox) return aplicarGuarda(prox, estado, p, mem); // o estado lido de novo manda: se nada mais vale, não faz nada
   return r;
 }
 
-async function conferir(m: MudancaDeEtapa, estado: 'seco' | 'ligado', p: PortasDaGuarda, mem: MemoriaDaGuarda, k: string): Promise<Resultado> {
-  const agora = p.agora?.() ?? Date.now();
+async function conferir(m0: MudancaDeEtapa, estadoDaGuarda: EstadoDaGuarda, p: PortasDaGuarda, mem: MemoriaDaGuarda, k: string): Promise<Resultado> {
+  const estado = typeof estadoDaGuarda === 'function' ? estadoDaGuarda() : estadoDaGuarda;
+  if (estado === 'desligado') return 'ignorado'; // a chave foi desligada enquanto o aviso esperava
+  const t0 = p.agora?.() ?? Date.now();
+  // a cadeia: esta mudança parte da etapa em que a anterior (não tratada) parou? Então a «etapa de antes» que vale é a de ANTES DA PRIMEIRA
+  const cad = mem.cadeia.get(k);
+  mem.cadeia.delete(k);
+  const m: MudancaDeEtapa = cad && cad.ate > t0 && !m0.doSistema && semAcento(cad.para) === semAcento(m0.de) ? { ...m0, de: cad.de } : m0;
   const id = { unit: m.slug, conta: p.conta, conversa: m.conversa, de: m.de || null, para: m.para };
   // 1) o que não precisa de rede: gravação do nosso código e etapa que não exige nada
-  const antes = decidir(m, { mapa: p.mapa, tem: () => true, doSistema: etapaFoiDoSistema(p.conta, m.conversa, m.para, agora), atributos: m.atributos });
+  const antes = decidir(m, { mapa: p.mapa, tem: () => true, doSistema: m.doSistema, atributos: m.atributos });
   if (antes.acao === 'ignorar' && (antes.motivo === 'do-sistema' || antes.motivo === 'sem-exigencia')) {
     if (antes.motivo === 'do-sistema') logger.info({ ...id }, 'trava-etapa: ignorado (a etapa foi gravada pelo nosso código)');
     return 'ignorado';
@@ -177,10 +213,13 @@ async function conferir(m: MudancaDeEtapa, estado: 'seco' | 'ligado', p: PortasD
   const atributos = ehObjeto(fresca?.custom_attributes) ? fresca!.custom_attributes! : null;
   if (!atributos) return 'falhou';
   if (typeof atributos.etapa !== 'string' || semAcento(atributos.etapa) !== semAcento(m.para)) {
-    logger.info({ ...id, agora: typeof atributos.etapa === 'string' ? atributos.etapa : null }, 'trava-etapa: a etapa já mudou de novo, nada a fazer');
+    logger.info({ ...id, agora: typeof atributos.etapa === 'string' ? atributos.etapa : null }, 'trava-etapa: a etapa já mudou de novo, nada a fazer neste aviso');
+    // esta mudança estava sem os dados (pelos atributos DO AVISO)? Então é a primeira não tratada: a volta da próxima aponta para o `de` dela
+    const d1 = decidir(m, { mapa: p.mapa, tem: (c) => defs.has(c), doSistema: m.doSistema, atributos: m.atributos });
+    if (d1.acao === 'desfazer' || d1.acao === 'sem-anterior') mem.cadeia.set(k, { de: m.de, para: m.para, ate: t0 + VALIDADE_DA_CADEIA_MS });
     return 'mudou-de-novo';
   }
-  const d = decidir(m, { mapa: p.mapa, tem: (c) => defs.has(c), doSistema: etapaFoiDoSistema(p.conta, m.conversa, m.para, p.agora?.() ?? Date.now()), atributos });
+  const d = decidir(m, { mapa: p.mapa, tem: (c) => defs.has(c), doSistema: m.doSistema, atributos });
   if (d.acao === 'ignorar') {
     if (d.motivo === 'em-regra') logger.info({ ...id }, 'trava-etapa: a mudança já tem os dados');
     return d.motivo === 'em-regra' ? 'em-regra' : 'ignorado';
@@ -208,7 +247,7 @@ async function conferir(m: MudancaDeEtapa, estado: 'seco' | 'ligado', p: PortasD
     logger.warn({ ...id, falta: d.falta, voltasNaConta: daConta.length }, 'trava-etapa: FREADO NA CONTA, muitas voltas em 10 min (importação em massa ou outro sistema gravando etapa por fora?); não volta mais por enquanto');
     return 'freado';
   }
-  // 4b) ligado: volta a etapa (o objeto inteiro lido agora) e deixa a nota. A volta passa por `chamar`, que a anota como gravação nossa: o eco dela não é tratado de novo
+  // 4b) ligado: volta a etapa (o objeto inteiro lido agora) e deixa a nota. A volta passa por `chamar`, que a marca como gravação nossa (`etapa_origem`): o eco dela não é tratado de novo
   await p.gravarAtributos(m.conversa, { ...atributos, etapa: d.voltarPara });
   if (mem.voltas.size > 5000) mem.voltas.clear();
   mem.voltas.set(k, [...recentes, t]);
@@ -268,19 +307,24 @@ export const esquecerAsDefinicoes = (): void => definicoesGuardadas.clear();
  * O que o receptor de eventos do Chatwoot (`chatwoot-ia.ts`) chama a cada `conversation_updated`. Aviso que não é mudança de etapa de caixa com a chave ligada ou em seco volta na hora, sem rede.
  * Nunca lança.
  */
-export async function naGuardaDeEtapa(corpo: any, conta: number, d: { portas?: PortasDaGuarda; mem?: MemoriaDaGuarda; /** as caixas em que a chave vale (caixa → unidade); sem isto, as da configuração carregada */ caixas?: Readonly<Record<number, string>>; /** o Chatwoot DA CONTA do evento (a do ambiente ou a da clínica de conta própria) */ contexto?: (conta: number) => ContextoChatwoot | null } = {}): Promise<Resultado | null> {
+export async function naGuardaDeEtapa(corpo: any, conta: number, d: { portas?: PortasDaGuarda; mem?: MemoriaDaGuarda; /** as caixas em que a chave vale (caixa → unidade); sem isto, as da configuração carregada */ caixas?: Readonly<Record<number, string>>; /** o Chatwoot DA CONTA do evento (a do ambiente ou a da clínica de conta própria) */ contexto?: (conta: number) => ContextoChatwoot | null; /** só para teste */ agora?: number; subiuEm?: number } = {}): Promise<Resultado | null> {
   try {
-    const m = mudancaDeEtapaDoAviso(corpo, d.caixas);
+    const agora = d.agora ?? Date.now();
+    const m = mudancaDeEtapaDoAviso(corpo, d.caixas, agora);
     if (!m) return null;
-    const estado = estadoDaTravaDeEtapa(m.slug, m.caixa, d.caixas);
-    if (estado === 'desligado') return null;
+    if (estadoDaTravaDeEtapa(m.slug, m.caixa, d.caixas) === 'desligado') return null;
+    // rede de segurança de deploy: nos primeiros 60 s depois de subir a guarda não age
+    if (agora - (d.subiuEm ?? SUBIU_EM) < CARENCIA_DO_BOOT_MS) {
+      logger.info({ unit: m.slug, conta, conversa: m.conversa }, 'trava-etapa: o servidor acabou de subir, não confere este aviso');
+      return null;
+    }
     let portas = d.portas;
     if (!portas) {
       const ctx = d.contexto?.(conta) ?? null;
       if (!ctx) return null;
       portas = portasReaisDaGuarda(ctx, conta);
     }
-    return await aplicarGuarda(m, estado, portas, d.mem);
+    return await aplicarGuarda(m, () => estadoDaTravaDeEtapa(m.slug, m.caixa, d.caixas), portas, d.mem);
   } catch (err) {
     logger.warn({ err: String(err), conta }, 'trava-etapa: falha inesperada (ignorada)');
     return null;

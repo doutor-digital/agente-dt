@@ -36,7 +36,7 @@ import { etiquetarAnuncio, falaParaFormulario, portasDaOrigem, portasDoFormulari
 import { noConviteDoCrm } from './chatwoot-convite-whatsapp.js';
 import { noAvisoDeConteudo } from './crm-avisos-conteudo/gancho.js';
 import { contextoDaContaDoEvento } from './crm-avisos-conteudo/portas.js';
-import { naGuardaDeEtapa } from './chatwoot-etapa-guarda.js';
+import { estadoDaTravaDeEtapa, naGuardaDeEtapa } from './chatwoot-etapa-guarda.js';
 import { anexosDaMensagem } from './crm-avisos-conteudo/regras.js';
 import { notaDoAnuncio, portasDaNota, type PortasDaNota } from './chatwoot-anuncio.js';
 import { transcribeAudio } from '../services/transcription.service.js';
@@ -1724,7 +1724,7 @@ export function eventoChatwootHandler(req: Request, res: Response): void {
         if (resol?.acao) await passo('chatwoot-resolver', resol.conversa, () => aplicarResolucao(resol, e.resolver));
         if (reativa) await passo('chatwoot-pausa (reativar)', reativa.conversa, () => reativar(reativa.conversa, null, e.pausa, opcoesDaPausaDoAviso(req.body)));
         if (atend && e.portas.conferirAtendimento) await passo(`${ID_IA} (etiqueta sofia-atendendo)`, atend.conversa, () => e.portas.conferirAtendimento!(atend.conversa));
-        if (etq) await passo('chatwoot-etiquetas', etq.conversa, () => aplicarEtiqueta(etq, e.ponte, e.trava));
+        if (etq) await passo('chatwoot-etiquetas', etq.conversa, () => aplicarEtiqueta(etq, e.ponte, e.trava, estadoDaTravaDeEtapa(etq.slug, etq.caixa ?? 0)));
       })();
     }
   }

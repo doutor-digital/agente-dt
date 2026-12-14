@@ -9,7 +9,6 @@ process.env.DATABASE_URL ??= 'postgresql://u:p@localhost:5432/x';
 process.env.SESSION_JWT_SECRET ??= 'abcdefghijklmnopqrstuvwxyz0123456789ABCD';
 
 const G = await import('./chatwoot-etapa-guarda.js');
-const M = await import('./chatwoot-etapa-marca.js');
 const { chamar, criarContextoChatwoot } = await import('../mcp-remoto/chatwoot.js');
 const { ETAPAS_DO_MOLDE, mapaDaColuna } = await import('./chatwoot-etapas.js');
 const { _semearParaTeste } = await import('./automacoes-estado.js');
@@ -17,7 +16,7 @@ const { _semearParaTeste } = await import('./automacoes-estado.js');
 const CAIXAS = { 7: 'clinica-exemplo' } as const;
 const TODAS = new Set(['etapa', 'data_consulta', 'hora_consulta', 'categoria_consulta', 'quem_agendou', 'qualificacao', 'retomar_em', 'ligacoes', 'motivo_nao_agendamento', 'motivo_nao_fechamento', 'valor_fechado', 'programa']);
 
-beforeEach(() => { M.esquecerAsMarcas(); G.esquecerAsDefinicoes(); _semearParaTeste([]); });
+beforeEach(() => { G.esquecerAsDefinicoes(); _semearParaTeste([]); });
 
 /** O aviso `conversation_updated` como o Chatwoot manda (changed_attributes = lista de {chave: {previous_value, current_value}}). */
 function aviso(o: { id?: number; inbox?: number; de?: Record<string, unknown> | null; para?: Record<string, unknown>; event?: string; labels?: string[]; changed?: unknown } = {}) {
@@ -30,7 +29,7 @@ function aviso(o: { id?: number; inbox?: number; de?: Record<string, unknown> | 
 
 test('AVISO: etapa que mudou vira uma mudança (de, para, atributos de agora); qualquer outro aviso é null', () => {
   const m = G.mudancaDeEtapaDoAviso(aviso({ de: { etapa: 'Sofia qualifica', origem: 'x' }, para: { etapa: 'Agendado', data_consulta: '2026-12-20' } }), CAIXAS)!;
-  assert.deepEqual({ ...m, atributos: { ...m.atributos } }, { conversa: 500, caixa: 7, slug: 'clinica-exemplo', de: 'Sofia qualifica', para: 'Agendado', atributos: { etapa: 'Agendado', data_consulta: '2026-12-20' } });
+  assert.deepEqual({ ...m, atributos: { ...m.atributos } }, { conversa: 500, caixa: 7, slug: 'clinica-exemplo', de: 'Sofia qualifica', para: 'Agendado', atributos: { etapa: 'Agendado', data_consulta: '2026-12-20' }, doSistema: false });
   // o formato em objeto (não lista) também vale
   assert.equal(G.mudancaDeEtapaDoAviso(aviso({ changed: { custom_attributes: { previous_value: { etapa: 'Frio' }, current_value: { etapa: 'Resgate' } } }, para: { etapa: 'Resgate' } }), CAIXAS)!.de, 'Frio');
   // sem etapa antes (nunca teve)
@@ -95,7 +94,7 @@ function portas(o: { atributos?: Record<string, unknown>; defs?: ReadonlySet<str
   };
   return { p, chamadas, gravou, notas, troca: (a: Record<string, unknown>) => { atuais = a; } };
 }
-const mud = (o: Partial<import('./chatwoot-etapa-guarda.js').MudancaDeEtapa> = {}): import('./chatwoot-etapa-guarda.js').MudancaDeEtapa => ({ conversa: 500, caixa: 7, slug: 'clinica-exemplo', de: 'Sofia qualifica', para: 'Agendado', atributos: { etapa: 'Agendado' }, ...o });
+const mud = (o: Partial<import('./chatwoot-etapa-guarda.js').MudancaDeEtapa> = {}): import('./chatwoot-etapa-guarda.js').MudancaDeEtapa => ({ conversa: 500, caixa: 7, slug: 'clinica-exemplo', de: 'Sofia qualifica', para: 'Agendado', atributos: { etapa: 'Agendado' }, doSistema: false, ...o });
 
 test('SECO: decide e só registra; não grava a etapa nem a nota (mas lê a conversa e as definições)', async () => {
   const c = portas({ atributos: { etapa: 'Agendado', data_consulta: '2026-12-20' } });
@@ -124,10 +123,8 @@ test('NÃO MEXE: dado completo, etapa que não exige, gravada pelo sistema, sem 
   assert.equal(await G.aplicarGuarda(mud({ atributos: completo }), 'ligado', em.p, G.novaMemoriaDaGuarda()), 'em-regra'); assert.deepEqual(em.gravou, []);
   const sem = portas({ atributos: { etapa: 'Compareceu' } });
   assert.equal(await G.aplicarGuarda(mud({ para: 'Compareceu' }), 'ligado', sem.p, G.novaMemoriaDaGuarda()), 'ignorado'); assert.deepEqual(sem.chamadas, [], 'etapa sem exigência: nenhuma leitura de rede');
-  M.marcarEtapaDoSistema(1, 500, 'Agendado');
   const sis = portas();
-  assert.equal(await G.aplicarGuarda(mud(), 'ligado', sis.p, G.novaMemoriaDaGuarda()), 'ignorado'); assert.deepEqual(sis.chamadas, [], 'gravada pelo nosso código: nenhuma leitura de rede');
-  M.esquecerAsMarcas();
+  assert.equal(await G.aplicarGuarda(mud({ doSistema: true }), 'ligado', sis.p, G.novaMemoriaDaGuarda()), 'ignorado'); assert.deepEqual(sis.chamadas, [], 'gravada pelo nosso código: nenhuma leitura de rede');
   const nd = portas({ defs: null });
   assert.equal(await G.aplicarGuarda(mud(), 'ligado', nd.p, G.novaMemoriaDaGuarda()), 'ignorado'); assert.deepEqual(nd.gravou, []);
   const sa = portas();
@@ -140,23 +137,23 @@ test('NÃO MEXE: dado completo, etapa que não exige, gravada pelo sistema, sem 
   assert.equal(await G.aplicarGuarda(mud(), 'ligado', sc.p, G.novaMemoriaDaGuarda()), 'falhou', 'conversa que não veio: não decide'); assert.deepEqual(sc.gravou, []);
 });
 
-test('CONCORRÊNCIA: uma conversa por vez; o aviso que chega com a conversa ocupada fica guardado (só o último) e é conferido depois; outra conversa não espera', async () => {
+test('CONCORRÊNCIA: uma conversa por vez; os avisos que chegam com a conversa ocupada ficam guardados EM ORDEM e são conferidos depois; outra conversa não espera', async () => {
   let soltar!: () => void; const porta = new Promise<void>((ok) => { soltar = ok; });
   const c = portas({ segurar: porta, atributos: { etapa: 'Agendado' } });
   const mem = G.novaMemoriaDaGuarda();
   const primeira = G.aplicarGuarda(mud(), 'ligado', c.p, mem);
   await new Promise((r) => setImmediate(r));
   assert.equal(await G.aplicarGuarda(mud({ para: 'Confirmado', de: 'Agendado' }), 'ligado', c.p, mem), 'ocupado');
-  assert.equal(await G.aplicarGuarda(mud({ para: 'Fechou', de: 'Confirmado' }), 'ligado', c.p, mem), 'ocupado', 'só o último fica guardado');
-  assert.equal(mem.pendentes.size, 1);
+  assert.equal(await G.aplicarGuarda(mud({ para: 'Fechou', de: 'Confirmado' }), 'ligado', c.p, mem), 'ocupado');
+  assert.equal(mem.pendentes.get('1:500')!.length, 2, 'os dois ficam na fila, em ordem');
   // outra conversa na mesma memória segue sem esperar
   const outra = portas({ atributos: { etapa: 'Agendado' } });
   assert.equal(await G.aplicarGuarda(mud({ conversa: 501 }), 'seco', outra.p, mem), 'seco');
   c.troca({ etapa: 'Fechou' }); soltar();
   const r = await primeira;
-  // a 1ª conferência lê a conversa já em Fechou (o aviso dela era velho: não faz nada); a guardada, do último aviso, vê Fechou sem valor nem programa e volta para a etapa de antes DELA
+  // as duas primeiras leem a conversa já em Fechou (avisos velhos, os dois sem os dados: a cadeia guarda o «de» da PRIMEIRA); a última vê Fechou sem valor nem programa e volta para a etapa de antes da primeira
   assert.equal(r, 'desfeito', 'o resultado final é o da última conferência');
-  assert.deepEqual(c.gravou.map((g) => g.etapa), ['Confirmado']);
+  assert.deepEqual(c.gravou.map((g) => g.etapa), ['Sofia qualifica'], 'volta para antes da PRIMEIRA mudança, nunca para a do meio');
   assert.equal(mem.pendentes.size, 0); assert.equal(mem.ocupadas.size, 0, 'a trava solta');
 });
 
@@ -167,25 +164,31 @@ test('CONCORRÊNCIA: erro dentro da conferência solta a trava (a conversa não 
   assert.equal(await G.aplicarGuarda(mud(), 'seco', portas().p, mem), 'seco', 'depois do erro a conversa volta a ser conferida');
 });
 
-// ── quem gravou: o registro e o gancho em `chamar` ───────────────────────────────────────────────
-test('MARCA: a etapa gravada pelo nosso código vale 3 min (sem ligar para acento e caixa); uma lista por conversa; outra conversa e outra conta não herdam', () => {
-  const t0 = 1_000_000;
-  M.marcarEtapaDoSistema(1, 500, 'Pós-consulta', t0);
-  assert.equal(M.etapaFoiDoSistema(1, 500, 'POS-CONSULTA', t0 + 1000), true);
-  assert.equal(M.etapaFoiDoSistema(1, 500, 'Agendado', t0 + 1000), false, 'outra etapa');
-  assert.equal(M.etapaFoiDoSistema(1, 501, 'Pós-consulta', t0 + 1000), false, 'outra conversa');
-  assert.equal(M.etapaFoiDoSistema(2, 500, 'Pós-consulta', t0 + 1000), false, 'outra conta (o id da conversa é por conta)');
-  assert.equal(M.etapaFoiDoSistema(1, 500, 'Pós-consulta', t0 + M.VALIDADE_MS + 1), false, 'depois de 3 min vale a pessoa');
-  M.marcarEtapaDoSistema(1, 500, 'Agendado', t0 + 10); M.marcarEtapaDoSistema(1, 500, 'Fechou', t0 + 20);
-  assert.ok(M.etapaFoiDoSistema(1, 500, 'Agendado', t0 + 100) && M.etapaFoiDoSistema(1, 500, 'Fechou', t0 + 100) && M.etapaFoiDoSistema(1, 500, 'Pós-consulta', t0 + 100), 'duas gravações seguidas: o eco da primeira, que chega depois, também é do sistema');
-  M.marcarEtapaDoSistema(1, 600, '   ', t0); assert.equal(M.etapaFoiDoSistema(1, 600, '', t0), false, 'etapa vazia não marca');
+// ── quem gravou: a marca DURÁVEL no mesmo POST (`etapa_origem`) e o gancho em `chamar` ────────────────
+const AGORA = 1_800_000_000_000; const EPOCH = Math.floor(AGORA / 1000);
+const origem = (segundos: number, quem = 'sofia') => `sistema:${quem}:${segundos}`;
+
+test('ORIGEM: sistema = a `etapa_origem` mudou junto com a etapa NO MESMO aviso, para um valor recente; mudou só a etapa = equipe; valor velho, igual ao de antes ou em outro formato = equipe', () => {
+  const av = (de: Record<string, unknown>, para: Record<string, unknown>) => G.mudancaDeEtapaDoAviso(aviso({ de, para }), CAIXAS, AGORA)!;
+  assert.equal(av({ etapa: 'Frio' }, { etapa: 'Agendado', etapa_origem: origem(EPOCH - 3) }).doSistema, true, 'gravação do código');
+  assert.equal(av({ etapa: 'Frio', etapa_origem: origem(EPOCH - 3600) }, { etapa: 'Agendado', etapa_origem: origem(EPOCH - 2) }).doSistema, true, 'a marca nova troca a velha');
+  assert.equal(av({ etapa: 'Frio' }, { etapa: 'Agendado' }).doSistema, false, 'só a etapa mudou: equipe');
+  assert.equal(av({ etapa: 'Frio', etapa_origem: origem(EPOCH - 3600) }, { etapa: 'Agendado', etapa_origem: origem(EPOCH - 3600) }).doSistema, false, 'a tela da pessoa devolve a marca velha, igual: equipe');
+  assert.equal(av({ etapa: 'Frio', etapa_origem: origem(EPOCH - 10) }, { etapa: 'Agendado', etapa_origem: origem(EPOCH - 3600) }).doSistema, false, 'tela desatualizada que troca a marca por uma VELHA: equipe');
+  assert.equal(av({ etapa: 'Frio' }, { etapa: 'Agendado', etapa_origem: origem(EPOCH - 600) }).doSistema, false, 'marca com mais de 2 min: não é de agora');
+  assert.equal(av({ etapa: 'Frio' }, { etapa: 'Agendado', etapa_origem: origem(EPOCH + 600) }).doSistema, false, 'marca do futuro: não vale');
+  assert.equal(av({ etapa: 'Frio' }, { etapa: 'Agendado', etapa_origem: 'sistema:sofia' }).doSistema, false);
+  assert.equal(av({ etapa: 'Frio' }, { etapa: 'Agendado', etapa_origem: 'pessoa:ana:' + EPOCH }).doSistema, false, 'só «sistema:» conta');
+  assert.equal(G.origemEhDoSistema(origem(EPOCH, 'regua'), AGORA), true); assert.equal(G.origemEhDoSistema(42, AGORA), false); assert.equal(G.origemEhDoSistema(undefined, AGORA), false);
 });
 
-test('MARCA: o registro não cresce sem fim', () => {
-  M.esquecerAsMarcas();
-  for (let i = 1; i <= 6000; i++) M.marcarEtapaDoSistema(1, i, 'Agendado', 5);
-  assert.ok(M.quantasMarcas() <= 5000, `ficou com ${M.quantasMarcas()}`);
-  M.marcarEtapaDoSistema(1, 7000, 'Agendado', 5); assert.ok(M.etapaFoiDoSistema(1, 7000, 'Agendado', 6), 'a gravação nova sempre fica');
+test('ORIGEM: a marca vem do próprio aviso, não de memória do processo: dois contêineres, ou um que acabou de subir, decidem igual', async () => {
+  // o contêiner A gravou; o aviso cai no B (memória nova, nada anotado): B enxerga a marca no aviso e ignora
+  const B = G.novaMemoriaDaGuarda(); const c = portas({ atributos: { etapa: 'Perdido', motivo_nao_agendamento: 'Sem interesse', ligacoes: 1 } });
+  const doSofia = G.mudancaDeEtapaDoAviso(aviso({ de: { etapa: 'Resgate' }, para: { etapa: 'Perdido', motivo_nao_agendamento: 'Sem interesse', ligacoes: 1, etapa_origem: origem(EPOCH - 1) } }), CAIXAS, AGORA)!;
+  assert.equal(await G.aplicarGuarda(doSofia, 'ligado', c.p, B), 'ignorado'); assert.deepEqual(c.gravou, [], 'o movimento da Sofia não é desfeito');
+  const daEquipe = G.mudancaDeEtapaDoAviso(aviso({ de: { etapa: 'Resgate' }, para: { etapa: 'Perdido', motivo_nao_agendamento: 'Sem interesse', ligacoes: 1 } }), CAIXAS, AGORA)!;
+  assert.equal(await G.aplicarGuarda(daEquipe, 'ligado', c.p, B), 'desfeito', 'o mesmo movimento SEM a marca é da equipe e volta');
 });
 
 function contexto(chamadas: Array<{ metodo: string; url: string; corpo: unknown }>) {
@@ -194,30 +197,32 @@ function contexto(chamadas: Array<{ metodo: string; url: string; corpo: unknown 
   });
 }
 
-test('GANCHO em chamar: toda gravação de etapa do nosso código é anotada ANTES de sair; a de uma PESSOA (sessão) ou do quadro do funil não; leitura e outros campos não', async () => {
-  const feitas: Array<{ metodo: string; url: string; corpo: unknown }> = []; const ctx = contexto(feitas);
+test('GANCHO em chamar: toda gravação de etapa do nosso código leva `etapa_origem` NO MESMO POST (sistema:<quem>:<epoch>); a de uma PESSOA (sessão) ou do quadro do funil não; leitura, outros campos e outros caminhos não', async () => {
+  const feitas: Array<{ metodo: string; url: string; corpo: any }> = []; const ctx = contexto(feitas);
   const grava = (corpo: unknown, o: Record<string, unknown> = {}, caminho = 'conversations/500/custom_attributes', metodo: 'POST' | 'GET' = 'POST') => chamar(ctx, metodo, caminho, { corpo, ...o });
-  await grava({ custom_attributes: { etapa: 'Agendado' } });
-  assert.equal(M.etapaFoiDoSistema(1, 500, 'Agendado'), true, 'o código gravou: é do sistema');
-  M.esquecerAsMarcas();
+  const pedido = { custom_attributes: { etapa: 'Agendado', data_consulta: '2026-12-20' } };
+  await grava(pedido, { origem: 'Regua Worker!' });
+  assert.match(feitas[0]!.corpo.custom_attributes.etapa_origem, /^sistema:regua-worker-:\d{10}$/, 'quem = a origem da chamada, só com letras, números e hífen');
+  assert.deepEqual({ ...feitas[0]!.corpo.custom_attributes, etapa_origem: undefined }, { etapa: 'Agendado', data_consulta: '2026-12-20', etapa_origem: undefined }, 'o resto do corpo é o mesmo');
+  assert.equal('etapa_origem' in pedido.custom_attributes, false, 'o objeto de quem chamou não é alterado');
+  await grava(pedido); assert.match(feitas[1]!.corpo.custom_attributes.etapa_origem, /^sistema:codigo:\d{10}$/);
+  const n = feitas.length;
   await grava({ custom_attributes: { etapa: 'Fechou' } }, { sessao: { token: 't', client: 'c', uid: 'u' } });
   await grava({ custom_attributes: { etapa: 'Fechou' } }, { origem: 'funil' });
   await grava({ custom_attributes: { programa: 'x' } });
   await grava({ custom_attributes: { etapa: 'Fechou' } }, {}, 'conversations/500/custom_attributes', 'GET');
   await grava({ custom_attributes: { etapa: 'Fechou' } }, {}, 'conversations/500/labels');
   await grava({ custom_attributes: { etapa: 'Fechou' } }, {}, 'contacts/500/custom_attributes');
-  assert.equal(M.quantasMarcas(), 0, 'nada disso é anotado');
-  // a conta vem do contexto, não do corpo
-  const ctx2 = criarContextoChatwoot({ url: 'https://crm.exemplo.test', conta: 4, token: 'token-falso' }, { fetch: (async () => new Response('{}', { status: 200 })) as unknown as typeof fetch });
-  await chamar(ctx2, 'POST', 'conversations/500/custom_attributes', { corpo: { custom_attributes: { etapa: 'Agendado' } } });
-  assert.ok(M.etapaFoiDoSistema(4, 500, 'Agendado') && !M.etapaFoiDoSistema(1, 500, 'Agendado'));
+  await grava({ custom_attributes: { etapa: 1 } });
+  assert.ok(feitas.slice(n).every((f) => !JSON.stringify(f.corpo ?? {}).includes('etapa_origem')), 'nada disso leva a marca');
 });
 
-test('SEM LAÇO: a volta da guarda é uma gravação nossa; o aviso que ela mesma provoca é ignorado e não gera outra volta nem outra nota', async () => {
+test('SEM LAÇO: a volta da guarda leva a marca de sistema; o aviso que ela mesma provoca (montado do POST de verdade) é ignorado e não gera outra volta nem outra nota', async () => {
   _semearParaTeste([{ slug: 'clinica-exemplo', automacao: G.ID_TRAVA_ETAPA, estado: 'ligado' }]);
-  const feitas: Array<{ metodo: string; url: string; corpo: unknown }> = [];
+  const feitas: Array<{ metodo: string; url: string; corpo: any }> = [];
   let atuais: Record<string, unknown> = { etapa: 'Agendado', data_consulta: '2026-12-20' };
   const ctx = criarContextoChatwoot({ url: 'https://crm.exemplo.test', conta: 1, token: 'token-falso' }, {
+    agora: () => AGORA,
     fetch: (async (url: string, init?: RequestInit) => {
       const corpo = init?.body ? JSON.parse(String(init.body)) : undefined; feitas.push({ metodo: String(init?.method), url: String(url), corpo });
       const u = String(url);
@@ -226,21 +231,18 @@ test('SEM LAÇO: a volta da guarda é uma gravação nossa; o aviso que ela mesm
       return new Response(JSON.stringify(u.includes('/conversations/500') && init?.method === 'GET' ? { custom_attributes: atuais } : {}), { status: 200 });
     }) as unknown as typeof fetch,
   });
-  const d = { caixas: CAIXAS, contexto: () => ctx, mem: G.novaMemoriaDaGuarda() };
+  const d = { caixas: CAIXAS, contexto: () => ctx, mem: G.novaMemoriaDaGuarda(), agora: AGORA, subiuEm: 0 };
   const equipe = aviso({ de: { etapa: 'Sofia qualifica' }, para: { etapa: 'Agendado', data_consulta: '2026-12-20' } });
   assert.equal(await G.naGuardaDeEtapa(equipe, 1, d), 'desfeito');
   assert.equal(atuais.etapa, 'Sofia qualifica', 'a etapa voltou');
-  const escritas = () => feitas.filter((f) => f.metodo === 'POST').length;
-  assert.equal(escritas(), 2, 'uma volta e uma nota');
-  // o eco da volta: Agendado → Sofia qualifica (nada exige) — e, ainda que exigisse, é nosso
-  assert.equal(await G.naGuardaDeEtapa(aviso({ de: { etapa: 'Agendado' }, para: { etapa: 'Sofia qualifica' } }), 1, d), 'ignorado');
-  // e o eco da volta para uma etapa que EXIGE (Resgate → Perdido na hora): a própria volta é nossa, não da equipe
-  M.esquecerAsMarcas(); atuais = { etapa: 'Resgate' };
-  const volta = aviso({ de: { etapa: 'Perdido' }, para: { etapa: 'Resgate' } });
-  await chamar(ctx, 'POST', 'conversations/500/custom_attributes', { corpo: { custom_attributes: { etapa: 'Resgate' } } }); // o que a guarda grava ao voltar para Resgate
-  const antes = escritas();
-  assert.equal(await G.naGuardaDeEtapa(volta, 1, d), 'ignorado', 'o eco da volta para uma etapa que exige é ignorado');
-  assert.equal(escritas(), antes, 'nenhuma escrita nova');
+  const posts = feitas.filter((f) => f.metodo === 'POST');
+  assert.equal(posts.length, 2, 'uma volta e uma nota');
+  assert.match(String((posts[0]!.corpo.custom_attributes as Record<string, unknown>).etapa_origem), /^sistema:trava-etapa:\d{10}$/, 'a volta leva a marca de sistema');
+  // o eco: o aviso que o Chatwoot manda por causa da volta (previous = antes, current = o que a guarda gravou), para uma etapa que EXIGE dado que não está lá
+  const eco = aviso({ de: { etapa: 'Agendado', data_consulta: '2026-12-20' }, para: { ...posts[0]!.corpo.custom_attributes, etapa: 'Resgate' } });
+  const antes = feitas.length;
+  assert.equal(await G.naGuardaDeEtapa(eco, 1, d), 'ignorado', 'o eco da volta é nosso');
+  assert.equal(feitas.length, antes, 'nenhuma chamada nova (nem leitura)');
 });
 
 test('CHAVE: desligada não faz nada (nem rede); seco decide sem gravar; ligado desfaz; caixa fora da lista da chave não vale; sem contexto da conta não faz nada', async () => {
@@ -253,7 +255,7 @@ test('CHAVE: desligada não faz nada (nem rede); seco decide sem gravar; ligado 
       return new Response(JSON.stringify(u.includes('custom_attribute_definitions') ? [...TODAS].map((attribute_key) => ({ attribute_key })) : init?.method === 'GET' ? { custom_attributes: atuais } : {}), { status: 200 });
     }) as unknown as typeof fetch,
   });
-  const d = () => ({ caixas: CAIXAS, contexto: () => ctx, mem: G.novaMemoriaDaGuarda() });
+  const d = () => ({ caixas: CAIXAS, contexto: () => ctx, mem: G.novaMemoriaDaGuarda(), subiuEm: 0 });
   const av = aviso();
   assert.equal(await G.naGuardaDeEtapa(av, 1, d()), null, 'sem linha na tela: desligada'); assert.equal(feitas.length, 0, 'nenhuma chamada de rede');
   _semearParaTeste([{ slug: 'clinica-exemplo', automacao: G.ID_TRAVA_ETAPA, estado: 'seco' }]); G.esquecerAsDefinicoes();
@@ -261,7 +263,7 @@ test('CHAVE: desligada não faz nada (nem rede); seco decide sem gravar; ligado 
   _semearParaTeste([{ slug: 'clinica-exemplo', automacao: G.ID_TRAVA_ETAPA, estado: 'ligado' }]);
   assert.equal(await G.naGuardaDeEtapa(av, 1, d()), 'desfeito'); assert.equal(feitas.filter((f) => f.metodo === 'POST').length, 2);
   assert.equal(await G.naGuardaDeEtapa(aviso({ inbox: 99 }), 1, d()), null, 'caixa que a chave não cobre');
-  assert.equal(await G.naGuardaDeEtapa(av, 1, { caixas: CAIXAS, contexto: () => null }), null, 'sem contexto da conta');
+  assert.equal(await G.naGuardaDeEtapa(av, 1, { caixas: CAIXAS, contexto: () => null, subiuEm: 0 }), null, 'sem contexto da conta');
   assert.equal(await G.naGuardaDeEtapa({ lixo: true }, 1, d()), null);
   assert.equal(G.estadoDaTravaDeEtapa('clinica-exemplo', 99, CAIXAS), 'desligado');
 });
@@ -292,4 +294,62 @@ test('FREIO DA CONTA: 20 voltas em 10 min na conta (importação em massa) e a g
   assert.equal(await G.aplicarGuarda(mud({ conversa: 2000 }), 'ligado', outra, mem), 'desfeito', 'outra conta segue');
   agora += G.JANELA_DAS_VOLTAS_MS + 1;
   assert.equal(await G.aplicarGuarda(mud({ conversa: 2001 }), 'ligado', c.p, mem), 'desfeito', 'passada a janela volta a valer');
+});
+
+test('SEQUÊNCIA (a reprovação do sênior): Frio → Agendado → Fechou, os dois sem dados, termina em FRIO e não em «Agendado» vazio (avisos em fila)', async () => {
+  const mem = G.novaMemoriaDaGuarda(); let soltar!: () => void; const porta = new Promise<void>((ok) => { soltar = ok; });
+  const c = portas({ segurar: porta, atributos: { etapa: 'Fechou' } });
+  const a1 = mud({ de: 'Frio', para: 'Agendado', atributos: { etapa: 'Agendado' } }); const a2 = mud({ de: 'Agendado', para: 'Fechou', atributos: { etapa: 'Fechou' } });
+  const primeira = G.aplicarGuarda(a1, 'ligado', c.p, mem); await new Promise((r) => setImmediate(r));
+  assert.equal(await G.aplicarGuarda(a2, 'ligado', c.p, mem), 'ocupado');
+  soltar(); assert.equal(await primeira, 'desfeito');
+  assert.deepEqual(c.gravou.map((g) => g.etapa), ['Frio'], 'volta para a etapa de ANTES da primeira mudança');
+  assert.equal(c.notas.length, 1); assert.match(c.notas[0]!, /^Etapa mantida em Frio\. Para mudar para Fechou, preencha: Valor fechado, Programa\.$/);
+});
+
+test('SEQUÊNCIA: o mesmo, com o 2º aviso chegando DEPOIS de a 1ª conferência acabar (sem fila); a cadeia dura 2 min; um aviso do sistema ou uma mudança que estava em regra quebra a cadeia', async () => {
+  const cheio = { etapa: 'Agendado', data_consulta: '2026-12-20', hora_consulta: '14:30', categoria_consulta: 'Avaliação', quem_agendou: 'Ana' };
+  const mem = G.novaMemoriaDaGuarda(); let agora = 7_000_000; const c = portas({ atributos: { etapa: 'Fechou' }, agora: () => agora });
+  assert.equal(await G.aplicarGuarda(mud({ de: 'Frio', para: 'Agendado', atributos: { etapa: 'Agendado' } }), 'ligado', c.p, mem), 'mudou-de-novo');
+  assert.equal(await G.aplicarGuarda(mud({ de: 'Agendado', para: 'Fechou', atributos: { etapa: 'Fechou' } }), 'ligado', c.p, mem), 'desfeito');
+  assert.deepEqual(c.gravou.map((g) => g.etapa), ['Frio']);
+  // passou de 2 min entre os dois avisos: já não são a mesma sequência (volta para o «de» do 2º)
+  const m2 = G.novaMemoriaDaGuarda(); const d = portas({ atributos: { etapa: 'Fechou' }, agora: () => agora });
+  await G.aplicarGuarda(mud({ de: 'Frio', para: 'Agendado', atributos: { etapa: 'Agendado' } }), 'ligado', d.p, m2); agora += 3 * 60_000;
+  await G.aplicarGuarda(mud({ de: 'Agendado', para: 'Fechou', atributos: { etapa: 'Fechou' } }), 'ligado', d.p, m2);
+  assert.deepEqual(d.gravou.map((g) => g.etapa), ['Agendado'], 'cadeia vencida: vale o «de» do próprio aviso');
+  // a 1ª mudança ESTAVA em regra (dados completos no aviso dela): não é «não tratada», a volta é para ela (Agendado)
+  const m3 = G.novaMemoriaDaGuarda(); const e = portas({ atributos: { etapa: 'Fechou' }, agora: () => agora });
+  await G.aplicarGuarda(mud({ de: 'Frio', para: 'Agendado', atributos: cheio }), 'ligado', e.p, m3);
+  await G.aplicarGuarda(mud({ de: 'Agendado', para: 'Fechou', atributos: { etapa: 'Fechou' } }), 'ligado', e.p, m3);
+  assert.deepEqual(e.gravou.map((g) => g.etapa), ['Agendado'], 'a etapa do meio estava legítima: é para ela que se volta');
+  // a mudança do meio foi do sistema (Sofia): quebra a cadeia
+  const m4 = G.novaMemoriaDaGuarda(); const f = portas({ atributos: { etapa: 'Fechou' }, agora: () => agora });
+  await G.aplicarGuarda(mud({ de: 'Frio', para: 'Agendado', atributos: { etapa: 'Agendado' } }), 'ligado', f.p, m4);
+  await G.aplicarGuarda(mud({ de: 'Agendado', para: 'Perdido', atributos: { etapa: 'Perdido' }, doSistema: true }), 'ligado', f.p, m4);
+  await G.aplicarGuarda(mud({ de: 'Perdido', para: 'Fechou', atributos: { etapa: 'Fechou' } }), 'ligado', f.p, m4);
+  assert.deepEqual(f.gravou.map((g) => g.etapa), ['Perdido'], 'depois do movimento do sistema a cadeia recomeça');
+});
+
+test('ESTADO ATUAL: o aviso guardado para depois usa o estado da chave de AGORA (desligada no meio do caminho: não age; seco: só registra)', async () => {
+  let estado: 'ligado' | 'seco' | 'desligado' = 'ligado'; let soltar!: () => void; const porta = new Promise<void>((ok) => { soltar = ok; });
+  const mem = G.novaMemoriaDaGuarda(); const c = portas({ segurar: porta, atributos: { etapa: 'Fechou' } });
+  const primeira = G.aplicarGuarda(mud({ de: 'Frio', para: 'Agendado', atributos: { etapa: 'Agendado' } }), () => estado, c.p, mem); await new Promise((r) => setImmediate(r));
+  await G.aplicarGuarda(mud({ de: 'Agendado', para: 'Fechou', atributos: { etapa: 'Fechou' } }), () => estado, c.p, mem);
+  estado = 'seco'; soltar();
+  assert.equal(await primeira, 'seco', 'o guardado já viu a chave em seco: não grava'); assert.deepEqual(c.gravou, []);
+  const m2 = G.novaMemoriaDaGuarda(); let soltar2!: () => void; const p2 = new Promise<void>((ok) => { soltar2 = ok; }); const d = portas({ segurar: p2, atributos: { etapa: 'Fechou' } }); estado = 'ligado';
+  const prim2 = G.aplicarGuarda(mud({ de: 'Frio', para: 'Agendado', atributos: { etapa: 'Agendado' } }), () => estado, d.p, m2); await new Promise((r) => setImmediate(r));
+  await G.aplicarGuarda(mud({ de: 'Agendado', para: 'Fechou', atributos: { etapa: 'Fechou' } }), () => estado, d.p, m2);
+  estado = 'desligado'; soltar2();
+  assert.equal(await prim2, 'ignorado', 'chave desligada: nada é feito'); assert.deepEqual(d.gravou, []);
+});
+
+test('CARÊNCIA DE BOOT: nos primeiros 60 s depois de subir a guarda não age (nem lê a rede); passado isso, age', async () => {
+  _semearParaTeste([{ slug: 'clinica-exemplo', automacao: G.ID_TRAVA_ETAPA, estado: 'ligado' }]);
+  const c = portas({ atributos: { etapa: 'Agendado' } });
+  const d = (agora: number) => ({ caixas: CAIXAS, portas: c.p, mem: G.novaMemoriaDaGuarda(), subiuEm: 1_000_000, agora });
+  assert.equal(await G.naGuardaDeEtapa(aviso(), 1, d(1_000_000 + 59_000)), null); assert.deepEqual(c.chamadas, [], 'nenhuma leitura de rede');
+  assert.equal(await G.naGuardaDeEtapa(aviso(), 1, d(1_000_000 + 61_000)), 'desfeito');
+  assert.equal(G.CARENCIA_DO_BOOT_MS, 60_000);
 });

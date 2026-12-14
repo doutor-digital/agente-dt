@@ -21,7 +21,6 @@ import { ErroDeEntrada } from '../franquia-mcp/travas.js';
 import { ocultarSegredos, temValorOculto } from './chatwoot-segredos.js';
 import { executar } from './ferramenta.js';
 import { limitadorDoChatwoot } from '../lib/chatwoot-limite.js';
-import { marcarEtapaDoSistema } from '../lib/chatwoot-etapa-marca.js';
 
 export interface ContaChatwoot {
   url: string;
@@ -233,18 +232,25 @@ export interface SessaoDoChatwoot {
   uid: string;
 }
 
+/** O atributo (sem definição no CRM: não aparece na lista lateral nem no filtro) que diz QUEM mudou a etapa neste mesmo POST. */
+export const ATRIBUTO_ETAPA_ORIGEM = 'etapa_origem';
+
 /**
- * Gravação de etapa feita pelo NOSSO código (qualquer `POST conversations/ID/custom_attributes` com `etapa` que não vem da sessão de uma PESSOA nem do funil do CRM): anota para a guarda
- * de etapa (chatwoot-etapa-guarda.ts) não tratar o eco do aviso como mudança da equipe. Antes da chamada: o aviso do Chatwoot pode chegar antes da resposta. Nunca lança.
+ * Gravação de etapa feita pelo NOSSO código (qualquer `POST conversations/ID/custom_attributes` com `etapa` que não vem da sessão de uma PESSOA nem do quadro do funil): o MESMO POST leva
+ * `etapa_origem = sistema:<quem>:<epoch>` (decisão de 14/12/2026, depois da reprovação da marca em memória: no deploy sobem 2 contêineres e o aviso cai no que não gravou).
+ * A guarda de etapa (chatwoot-etapa-guarda.ts) olha o `changed_attributes` do MESMO aviso: etapa E etapa_origem mudaram juntos = sistema; só a etapa = equipe. Sem memória, sem banco, sem migration.
+ * A gravação que leva o objeto inteiro com a etapa que já estava lá muda só `etapa_origem` (o aviso não traz mudança de etapa): a guarda não olha. Nunca lança.
  */
-function anotarEtapaDoSistema(conta: number, metodo: Metodo, caminho: string, o: { corpo?: unknown; sessao?: SessaoDoChatwoot | null; origem?: string }): void {
+function corpoComOrigemDaEtapa(corpo: unknown, metodo: Metodo, caminho: string, o: { sessao?: SessaoDoChatwoot | null; origem?: string }, agora: number): unknown {
   try {
-    if (metodo !== 'POST' || o.sessao || o.origem === 'funil') return;
-    const m = /^conversations\/(\d+)\/custom_attributes$/.exec(caminho);
-    const etapa = (o.corpo as { custom_attributes?: { etapa?: unknown } } | null | undefined)?.custom_attributes?.etapa;
-    if (m && typeof etapa === 'string') marcarEtapaDoSistema(conta, Number(m[1]), etapa);
+    if (metodo !== 'POST' || o.sessao || o.origem === 'funil') return corpo;
+    if (!/^conversations\/\d+\/custom_attributes$/.test(caminho)) return corpo;
+    const attrs = (corpo as { custom_attributes?: unknown } | null | undefined)?.custom_attributes;
+    if (!attrs || typeof attrs !== 'object' || Array.isArray(attrs) || typeof (attrs as Record<string, unknown>).etapa !== 'string') return corpo;
+    const quem = String(o.origem ?? 'codigo').toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 24) || 'codigo';
+    return { ...(corpo as object), custom_attributes: { ...(attrs as object), [ATRIBUTO_ETAPA_ORIGEM]: `sistema:${quem}:${Math.floor(agora / 1000)}` } };
   } catch {
-    /* a anotação nunca atrapalha a chamada */
+    return corpo;
   }
 }
 
@@ -267,14 +273,14 @@ export async function chamar(
   const caminho = caminhoSeguro(caminhoBruto);
   const qs = o.query && Object.keys(o.query).length ? `?${new URLSearchParams(o.query)}` : '';
   const url = `${conta.url}/api/v1/accounts/${conta.conta}${caminho ? `/${caminho}` : ''}${qs}`;
-  anotarEtapaDoSistema(conta.conta, metodo, caminho, o);
+  const corpoFinal = corpoComOrigemDaEtapa(o.corpo, metodo, caminho, o, ctx.agora());
   const r = await limitadorDoChatwoot.executar(conta.url, o.origem ?? (o.sessao ? 'sessao' : 'conector'), o.baixa === true, () =>
     ctx.fetch(url, {
       method: metodo,
       headers: o.sessao
         ? { 'access-token': o.sessao.token, client: o.sessao.client, uid: o.sessao.uid, 'token-type': 'Bearer', 'Content-Type': 'application/json', Accept: 'application/json' }
         : { api_access_token: conta.token, 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: metodo === 'GET' || metodo === 'DELETE' ? undefined : JSON.stringify(o.corpo ?? {}),
+      body: metodo === 'GET' || metodo === 'DELETE' ? undefined : JSON.stringify(corpoFinal ?? {}),
       signal: AbortSignal.timeout(60_000), // conta do tempo DEPOIS da espera do freio
     }),
   );
