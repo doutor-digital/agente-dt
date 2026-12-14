@@ -506,3 +506,40 @@ test('conversa NOVA/REABERTA que recebe a cópia SEM carimbo próprio nunca leva
     assert.deepEqual(Object.keys(datasDaCopia(convs[1]!.attrs)), ['etapa']);
   }
 });
+
+// ── senior 14/12 (2): «Perdido» não entra quando há consulta futura; sem data quando a ORIGEM não tem carimbo ────────────────────────────────
+
+const SESSAO = { data_consulta: '2026-12-16', hora_consulta: '09:00', situacao_consulta: 'Agendado', categoria_consulta: 'Sessão' }; // consulta futura SEM etapa (as 17 de hoje são todas Sessão)
+
+test('1ª junção: conversa viva com Sessão 16/12 SEM etapa + reaberta «Perdido»: o Perdido NÃO entra, a véspera da sessão não cai, e o desencontro conta como conflito', () => {
+  const reaberta = { etapa: 'Perdido', motivo_nao_agendamento: 'Sem interesse' };
+  for (const [a, b] of [[300, 100], [100, 300]] as const) {
+    const p = planoDaPessoa([m(10, 3, a, SESSAO), m(2, 10, b, reaberta)], HOJE)!;
+    assert.deepEqual(p.cartao, SESSAO, 'sem etapa e sem motivo de perda: o Perdido da reaberta não entra');
+    assert.deepEqual(p.conflitos, ['etapa']);
+  }
+  // sem consulta futura em lugar nenhum, o Perdido segue valendo (a regra é só contra o Perdido que apaga uma consulta viva)
+  assert.equal(planoDaPessoa([m(10, 3, 300, { qualificacao: 'Quente' }), m(2, 10, 100, reaberta)], HOJE)!.cartao.etapa, 'Perdido');
+});
+
+test('grupo JÁ junto: viva carimbada com Sessão 16/12 sem etapa + reaberta «Perdido» sem carimbo: o Perdido NÃO entra e vai como conflito', () => {
+  const p = planoDaPessoa([m(10, 3, 100, { ...SESSAO, [ATRIBUTO_CARIMBO]: carimbo(SESSAO) }), m(2, 10, 300, { etapa: 'Perdido', motivo_nao_agendamento: 'Sem interesse' })], HOJE)!;
+  assert.deepEqual(p.cartao, SESSAO);
+  assert.deepEqual(p.conflitos, ['etapa']);
+  assert.deepEqual(p.gravar, [{ id: 2, motivo: 'cartao' }]);
+});
+
+test('sem data também quando a ORIGEM do campo não tem carimbo (o «Fechou» antigo de uma conversa nova/reaberta não vira Purchase de hoje)', async () => {
+  const joint = { etapa: 'Agendado' };
+  // R (caixa 2) já é junta; N (caixa 10) é nova, SEM carimbo, com um fechamento antigo que R não tem: R PREENCHE com ele, e o campo não leva data
+  const convs = [conv(1, 7, 2, 100, { ...joint, [ATRIBUTO_CARIMBO]: carimbo(joint) }), conv(2, 7, 10, 900, { fechou_tratamento: 'sim' })];
+  const { p } = chatDoLote(convs);
+  await cicloCartaoUnico(p, [2, 10], 'ligado');
+  assert.equal(convs[0]!.attrs.fechou_tratamento, 'sim', 'a junta preencheu o que faltava');
+  assert.deepEqual(lerCopiados(convs[0]!.attrs), { fechou_tratamento: 'sim' });
+  assert.deepEqual(datasDaCopia(convs[0]!.attrs), {}, 'origem sem carimbo: estado antigo, sem data');
+  // controle: origem COM carimbo que muda depois leva a data
+  convs[1]!.attrs = { ...convs[1]!.attrs, etapa: 'Compareceu' };
+  await cicloCartaoUnico(p, [2, 10], 'ligado');
+  assert.deepEqual(Object.keys(datasDaCopia(convs[0]!.attrs)), ['etapa']);
+});

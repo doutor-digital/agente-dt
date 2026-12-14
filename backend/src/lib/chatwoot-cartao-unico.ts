@@ -135,6 +135,10 @@ export function planoDaPessoa(todos: readonly Membro[], hoje: string = hojeEmBel
   });
   const mudadas = info.filter((i) => i.mudou);
   const origens: Record<string, number> = {};
+  // Havendo consulta de HOJE em diante em ALGUMA conversa, o «Perdido/Frio» de outra NÃO entra no cartão (nem com a etapa da viva vazia: a Sessão de 16/12 não vira «Perdido»): vai como CONFLITO no log.
+  const existeFutura = info.some((i) => consultaDeHojeEmDiante(i.campos, hoje));
+  const encerradaNaEtapa = (i: (typeof info)[number]): boolean => ['perdido', 'frio'].includes(semAcento(i.campos.etapa));
+  const conflitosDeEtapa = new Set<string>();
   // a união por BLOCO: a primeira conversa (na ordem de prioridade) que tem QUALQUER campo do bloco leva o bloco inteiro, e as outras não mexem nele
   const uniao = (prioridade: typeof info): Campos => {
     const o: Campos = {};
@@ -144,6 +148,10 @@ export function planoDaPessoa(todos: readonly Membro[], hoje: string = hojeEmBel
         if (!(k in i.campos)) continue;
         const bloco = BLOCO_DO_CAMPO.get(k) ?? [k];
         if (feitos.has(bloco[0]!)) continue;
+        if (existeFutura && bloco[0] === 'etapa' && encerradaNaEtapa(i)) {
+          conflitosDeEtapa.add('etapa');
+          continue; // o bloco da etapa fica para quem não está encerrada (ou sem etapa)
+        }
         feitos.add(bloco[0]!);
         for (const f of bloco) if (f in i.campos) { o[f] = i.campos[f]; origens[f] = i.m.id; }
       }
@@ -175,7 +183,7 @@ export function planoDaPessoa(todos: readonly Membro[], hoje: string = hojeEmBel
     origem = 'uniao';
   }
   // CONFLITO = uma conversa que decidiu por si (mudou depois do carimbo, ou está sem carimbo: nova, reaberta, 1ª junção) discorda do cartão que ficou, em campo que as duas têm
-  const conflitos = new Set<string>();
+  const conflitos = new Set<string>(conflitosDeEtapa);
   for (const i of info) {
     if (!i.mudou && i.ref !== null) continue;
     for (const [k, v] of Object.entries(i.campos)) if (k in cartao && JSON.stringify(cartao[k]) !== JSON.stringify(v)) conflitos.add(k);
@@ -196,7 +204,7 @@ export function planoDaPessoa(todos: readonly Membro[], hoje: string = hojeEmBel
 /**
  * `quando` = o instante em que o cartão único VIU a mudança na origem; `null` (estado ANTIGO) na PRIMEIRA junção da pessoa E em toda conversa que recebe a cópia SEM ter carimbo próprio (nova ou reaberta: o cartão velho da outra conversa não nasce hoje): o campo copiado não leva data e nunca gera evento no CAPI.
  */
-export function atributosDepois(atuais: Record<string, unknown>, cartao: Campos, comoCopia = false, origens: Record<string, number> = {}, quando: string | null = null): Record<string, unknown> {
+export function atributosDepois(atuais: Record<string, unknown>, cartao: Campos, comoCopia = false, origens: Record<string, number> = {}, quando: string | null = null, origensComCarimbo?: ReadonlySet<number>): Record<string, unknown> {
   const fora: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(atuais ?? {})) if (!CAMPOS_DO_CARTAO.includes(k) && k !== ATRIBUTO_CARIMBO && (comoCopia ? k !== ATRIBUTO_COPIOU && k !== ATRIBUTO_DE && k !== ATRIBUTO_EM : true)) fora[k] = v;
   // quem RECEBE o cartão leva a marca dos campos que vieram por cópia; quem só leva o carimbo não mexe nela
@@ -212,7 +220,8 @@ export function atributosDepois(atuais: Record<string, unknown>, cartao: Campos,
       const novo = anterior[k] !== copiados[k] || String(atuais?.[k] ?? '') !== copiados[k]; // este campo foi mudado por ESTA cópia
       const o = (novo ? origens[k] : undefined) ?? antes[k] ?? origens[k];
       if (o) de[k] = o;
-      const d = novo ? quando : (datasAntes[k] ?? null);
+      // data só se a conversa de ORIGEM do campo já tem carimbo próprio: origem nova/reaberta (sem carimbo) traz estado ANTIGO, que nunca é «de agora»
+      const d = novo ? (!origensComCarimbo || (origens[k] !== undefined && origensComCarimbo.has(origens[k]!)) ? quando : null) : (datasAntes[k] ?? null);
       if (d) em[k] = d;
     }
   }
@@ -359,7 +368,7 @@ async function aplicar(p: PortasCartaoUnico, membros: readonly ConversaCrua[], p
         r.puladas += ordem.length - gravadasDaPessoa; // mudou depois da leitura do ciclo: para por aqui, o próximo ciclo decide de novo
         break;
       }
-      await p.gravar(g.id, atributosDepois(viva.attrs, plano.cartao, g.motivo === 'cartao', plano.origens, plano.primeira || typeof viva.attrs[ATRIBUTO_CARIMBO] !== 'string' ? null : new Date().toISOString()));
+      await p.gravar(g.id, atributosDepois(viva.attrs, plano.cartao, g.motivo === 'cartao', plano.origens, plano.primeira || typeof viva.attrs[ATRIBUTO_CARIMBO] !== 'string' ? null : new Date().toISOString(), new Set(membros.filter((x) => typeof x.attrs[ATRIBUTO_CARIMBO] === 'string').map((x) => x.id))));
       orcamento.restante--;
       gravadasDaPessoa++;
       if (g.motivo === 'cartao') copias++;
