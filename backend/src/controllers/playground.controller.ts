@@ -535,7 +535,7 @@ operador revisar.`;
         },
         // sem provider: as chamadas deste caminho (Sonnet e Haiku) ficam rotuladas igual em llm_calls, e o aquecedor do cache (provider = 'anthropic') não as lê
         chamar: async (a) =>
-          invokeChatModel({
+          await invokeChatModel({
             model: a.model,
             messages: a.messages,
             unitId: unit.id,
