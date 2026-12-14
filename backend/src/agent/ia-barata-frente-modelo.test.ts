@@ -38,7 +38,7 @@ const {
   modeloDaFrenteDaUnidade,
 } = await import('./ia-barata-na-frente.js');
 const { decidirDaFrente } = await import('./ia-barata-na-frente.js');
-const { calculateCost, invokeChatModel, usoNoFormatoDaAnthropic } = await import('../services/openai.service.js');
+const { calculateCost, invokeChatModel } = await import('../services/openai.service.js');
 const { AUTOMACOES } = await import('../lib/automacoes.js');
 
 const IMPERATRIZ = 'doutor-hernia-imperatriz';
@@ -291,23 +291,15 @@ test('llm_calls: modelo e provedor de quem respondeu, com o cache lido da OpenAI
   assert.equal(g.model, 'gpt-5.6-luna');
   assert.equal(g.provider, 'openai');
   assert.equal(g.promptTokens, 2000);
-  // o cache lido da Responses API (`input_tokens_details.cached_tokens`) vai ao bloco que o gráfico de custo lê, no formato da Anthropic
-  const uso = (g.responseBody as { llmOutput?: { usage?: Record<string, number> } }).llmOutput?.usage;
-  assert.deepEqual(uso, { input_tokens: 500, output_tokens: 50, cache_read_input_tokens: 1500, cache_creation_input_tokens: 0 });
+  // o cache lido da Responses API (`input_tokens_details.cached_tokens`) fica no `usage_metadata` gravado em response_body (é ele que baixa o custo)
+  const gen = (g.responseBody as { generations?: Array<Array<{ message?: { kwargs?: { usage_metadata?: { input_token_details?: { cache_read?: number } } }; usage_metadata?: { input_token_details?: { cache_read?: number } } } }>> }).generations;
+  assert.match(JSON.stringify(gen), /"cache_read":1500/);
   // 500 sem cache × 0,20 + 1500 lidos × 0,02 + 50 de saída × 1,20 (US$ por milhão)
   assert.equal(Number(g.costUsd), 0.00019);
   assert.equal(calculateCost('gpt-5.6-luna', 2000, 50, 1500), 0.00019);
   // a 1ª chamada da conversa (prova real de Imperatriz, 14/12): 36.732 de entrada, 36.729 gravados no cache, nada lido — o gravado paga entrada cheia
   assert.equal(calculateCost('gpt-5.6-luna', 36732, 181, 0, 0, 36729), Math.round((36732 * 0.2 + 181 * 1.2) / 1e6 * 1e6) / 1e6);
   assert.ok(Math.abs(calculateCost('deepseek/deepseek-v4.1-flash-1017', 2000, 100, 1000) - (1000 * 0.045 + 1000 * 0.0025 + 100 * 0.25) / 1e6) <= 1e-6);
-});
-
-test('usoNoFormatoDaAnthropic: Anthropic passa intacta; sem contagem do provedor não inventa', () => {
-  const anthropic = { llmOutput: { usage: { input_tokens: 10, cache_read_input_tokens: 90 } } };
-  assert.equal(usoNoFormatoDaAnthropic(anthropic, { promptTokens: 100, completionTokens: 5, cacheReadTokens: 90, cacheWriteTokens: 0 }), anthropic);
-  const semContagem = { llmOutput: { id: 'resp_1' } };
-  assert.equal(usoNoFormatoDaAnthropic(semContagem, { promptTokens: undefined, completionTokens: undefined, cacheReadTokens: 0, cacheWriteTokens: 0 }), semContagem);
-  assert.equal(usoNoFormatoDaAnthropic(null, { promptTokens: 1, completionTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 }), null);
 });
 
 test('erro do provedor da frente = o modelo da unidade responde o turno (sem silêncio ao paciente), passo com o modelo da frente', async () => {

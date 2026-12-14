@@ -270,7 +270,7 @@ export const ESFORCO_DA_FRENTE_FORA_DA_ANTHROPIC = 'low' as const;
  * da unidade, que vêm primeiro; a parte do dia e a nota da frente vêm por último). O cache em si é automático (prefixo idêntico ≥ 1024 tokens).
  */
 export const chaveDoCacheDaFrente = (slug: string): string => `sofia-frente-${slug}`;
-/** Retenção estendida do cache da OpenAI (a Luna aceita: sonda de 14/12/2026 → 200). Sem ela o prefixo cai depois de alguns minutos parado. */
+/** Retenção estendida do cache da OpenAI (a Luna aceita: sonda de 14/12/2026 → 200; na prova o gravado ainda saiu como `ttl_30m` — efeito a medir). */
 export const RETENCAO_DO_CACHE_DA_OPENAI = '24h' as const;
 export const URL_DO_OPENROUTER = 'https://openrouter.ai/api/v1';
 /**
