@@ -3675,3 +3675,18 @@ test('TRATAMENTO: escolher a etapa em que já está não grava; conta sem o atri
     assert.deepEqual(semOpcao.srv.estado.atributos, { etapa: 'Fechou', etapa_tratamento: 'Entrada' }, 'sem a opção «Tratamento» no atributo funil, só a etapa do tratamento');
   });
 });
+
+test('TRATAMENTO: conversa do Tratamento que escolhe etapa COMERCIAL pergunta e, ao confirmar, volta ao funil Comercial (funil = Comercial, etapa_tratamento sai) e o Desfazer devolve os dois', () =>
+  comDefsDeTratamento(async () => {
+    DEFS.find((d) => d.attribute_key === 'funil')!.attribute_values = ['Comercial', 'Tratamento'];
+    const { n, srv } = montarEtapa({ etapa: 'Fechou', funil: 'Tratamento', etapa_tratamento: 'Em tratamento' });
+    etapaNo(n).firstChild!.click(); await esperar();
+    porGrava(n, 'Agendado').click(); await esperar();
+    assert.equal(srv.chamadas.filter((c) => c.metodo === 'POST').length, 0, 'ainda não gravou: pergunta antes');
+    assert.equal(etapaNo(n).lastChild!.filhos[0]!.textContent, 'Mover para «Agendou»?');
+    itens(n).find((x) => x.getAttribute('data-confirma') === '1')!.click(); await esperar();
+    assert.deepEqual(srv.estado.atributos, { etapa: 'Agendado', funil: 'Comercial' }, 'etapa comercial gravada, funil Comercial e a etapa do tratamento sai');
+    assert.equal(etapaNo(n).firstChild!.filhos[1]!.textContent, ': Agendou', 'o botão volta a dizer a etapa comercial');
+    desfazerNo(n).filhos[1]!.click(); await esperar();
+    assert.deepEqual(srv.estado.atributos, { etapa: 'Fechou', funil: 'Tratamento', etapa_tratamento: 'Em tratamento' });
+  }));
