@@ -677,6 +677,42 @@ test('FILTROS: botões grandes acima da lista (Todas, Responder, Novos, Quentes,
   assert.ok(JS.includes('[^A-Za-zÀ-ÿ]+'), 'a regex testada é a do JS');
 });
 
+test('FILTROS: no visual «WhatsApp Web» a fileira de botões grandes sai e não é montada (fica só a de cima, que rola); no visual «Atual» ela é montada como antes', () => {
+  const ini = JS.indexOf('function atualizarFiltros(){');
+  const trecho = JS.slice(ini, JS.indexOf('// ── QUAL NÚMERO', ini));
+  const fnWap = JS.slice(JS.indexOf('function visualWap(){'), JS.indexOf('\n', JS.indexOf('function visualWap(){')));
+  assert.ok(ini > 0 && trecho.length > 200 && fnWap.includes("getAttribute(WAP) === '1'"), 'roda o código REAL extraído do menu.js');
+  const rodar = (wap: boolean) => {
+    const saiu: string[] = [];
+    let montou = 0;
+    const lista = {};
+    const velha = { parentNode: { removeChild: () => saiu.push('velha') } };
+    const wrap = { querySelector: (s: string) => (s === ':scope>.conversations-list' ? lista : null), insertBefore: () => {} };
+    const ctx = vm.createContext({
+      WAP: 'data-dd-wap',
+      filtrosAssin: '1|9:Quentes',
+      document: {
+        documentElement: { getAttribute: (a: string) => (a === 'data-dd-wap' && wap ? '1' : null) },
+        querySelectorAll: (s: string) => (s === '[data-dd-filtros]' ? [velha] : []),
+        querySelector: (s: string) => (s === '.conversations-list-wrap' ? wrap : null),
+      },
+      contaDaUrl: () => 1,
+      pastas: () => [],
+      montarFiltros: () => { montou++; return { nextElementSibling: lista }; },
+      marcarFiltroAtivo: () => {},
+    });
+    vm.runInContext(`${fnWap}\n${trecho}\natualizarFiltros();`, ctx);
+    return { saiu, montou, assin: ctx.filtrosAssin };
+  };
+  const wa = rodar(true);
+  assert.deepEqual(wa.saiu, ['velha'], 'a fileira que já estava na tela sai');
+  assert.equal(wa.montou, 0, 'e não é montada de novo');
+  assert.equal(wa.assin, null, 'ao voltar para «Atual» ela é montada do zero');
+  const atual = rodar(false);
+  assert.deepEqual(atual.saiu, [], '«Atual» não tira nada');
+  assert.equal(atual.montou, 1, '«Atual» monta a fileira');
+});
+
 test('QUAL NÚMERO: etiqueta com ícone na lista e «Enviar por:» só com 2+ números de envio; abre a Nova conversa do Chatwoot (nada é enviado sozinho); Treinamento/Antigo fora da lista «Via» da atendente', () => {
   for (const r of ['[data-dd-num="clinica"]{background:#d9fdd3', '[data-dd-num="anuncios"]{background:#dbeafe', '[data-dd-num="naooficial"]{background:#ffedd5', 'html[data-dd-wa][data-dd-wa-simples] [data-dd-via-oculta]{display:none!important}', 'html[data-dd-wa][data-dd-wa-amplo] [data-dd-via]{display:none!important}', 'html[data-dd-wa] [data-dd-via][hidden]{display:none}']) assert.ok(CSS_MODO_WHATSAPP.includes(r), r);
   for (const ic of ['i-lucide-building-2', 'i-lucide-megaphone', 'i-lucide-smartphone']) assert.ok(JS.includes("'" + ic + "'"), ic);
@@ -1645,13 +1681,39 @@ test('CRM enxuto: a hora fica DENTRO do balão de áudio/vídeo/imagem (coluna, 
   assert.ok(regra(B + '{').some((l) => l.includes('flex-direction:column!important') && l.includes('align-items:stretch!important')));
   assert.ok(regra(B + '>div.text-xs{').some((l) => l.includes('align-self:flex-end!important') && l.includes('margin:0 12px 6px 0!important') && l.includes('float:none!important')));
   // versão final da prévia: no ÁUDIO sai a moldura `div.p-2` (borda/fundo próprios), e a hora fica abaixo do player sem sobrepor
-  const moldura = regra('html[data-dd-wa] :is(.left-bubble,.right-bubble):has(audio)>div.p-2{');
+  const moldura = regra('html[data-dd-wa] :is(.left-bubble,.right-bubble):has(audio)>div.p-2:where(:not(.cursor-pointer)){');
   assert.equal(moldura.length, 1);
   assert.ok(moldura[0]!.includes('border:0!important') && moldura[0]!.includes('background:transparent!important') && moldura[0]!.includes('box-shadow:none!important') && moldura[0]!.includes('padding:4px 6px 0!important'));
   assert.ok(regra(B + '>div.text-xs *{').length === 1);
   // toda regra da hora exige mídia no balão (o balão de texto continua o flex em linha de antes)
   for (const l of linhasCss.filter((x) => x.includes('div.text-xs'))) assert.ok(l.includes(':has(audio,video,img)'), l.slice(0, 100));
   assert.ok(regra('{display:flex;flex-wrap:nowrap;align-items:flex-end;column-gap:4px').length === 1, 'o balão de texto segue como era');
+});
+
+test('CRM enxuto: áudio/vídeo/imagem RESPONDENDO a uma mensagem: a citação fica em cima com a barra verde e o player, a transcrição e a hora ficam DENTRO do balão (13/12, «front quebrado»)', () => {
+  const B = 'html[data-dd-wa] :is(.left-bubble,.right-bubble):has(audio,video,img)';
+  const CIT = '>div.cursor-pointer.rounded-lg:first-child';
+  // a coluna do balão de mídia não quebra quando há citação (com quebra, a citação de «flex:0 0 100%» tomava a altura e o resto ia para uma 2ª coluna, fora do balão)
+  assert.equal(regra(B + ':has(' + CIT + '){flex-wrap:nowrap!important}').length, 1);
+  assert.equal(regra(B + CIT + '{flex:none!important}').length, 1);
+  // força da regra (a,b,c) sem :is/:has/:where escondidos: as duas ganham das regras que ligam a quebra e o «100%»
+  const forca = (sel: string): number[] => {
+    let s = sel.replace(/:where\([^)]*\)/g, '');
+    const conta = (re: RegExp) => (s.match(re) || []).length;
+    s = s.replace(/:is\(([^)]*)\)/g, (_m, a: string) => a.split(',')[0]!).replace(/:has\(([^)]*)\)/g, (_m, a: string) => ' ' + a.split(',')[0]!.replace(/^>/, ''));
+    return [conta(/#[\w-]+/g), conta(/\.[\w-]+|\[[^\]]+\]|:(?!:)[\w-]+/g), conta(/(^|[\s>+~])[a-z][\w-]*/gi)];
+  };
+  const maior = (a: number[], b: number[]) => a[0]! !== b[0]! ? a[0]! > b[0]! : a[1]! !== b[1]! ? a[1]! > b[1]! : a[2]! > b[2]!;
+  const quebraCitacao = 'html[data-dd-wa] :is(.left-bubble,.right-bubble):has(>div.cursor-pointer.rounded-lg:first-child)';
+  assert.ok(regra(quebraCitacao + '{flex-wrap:wrap!important}').length === 1, 'a regra da citação em balão de TEXTO continua');
+  assert.ok(maior(forca(B + ':has(' + CIT + ')'), forca(quebraCitacao)), 'nowrap ganha da quebra da citação');
+  assert.ok(maior(forca(B + ':has(' + CIT + ')'), forca('html[data-dd-wap][data-dd-wa] :is(.left-bubble,.right-bubble)')), 'nowrap ganha da quebra do visual «WhatsApp Web»');
+  assert.ok(maior(forca(B + CIT), forca('html[data-dd-wa] :is(.left-bubble,.right-bubble)' + CIT)), 'flex:none ganha do «flex:0 0 100%»');
+  // a moldura do player (div.p-2) não pega a citação (o Chatwoot põe p-2 nas duas), senão a barra verde some; e com :where a força dela não muda (a bolha sem citação fica igual)
+  const moldura = 'html[data-dd-wa] :is(.left-bubble,.right-bubble):has(audio)>div.p-2:where(:not(.cursor-pointer))';
+  assert.equal(regra(moldura + '{border:0!important').length, 1);
+  assert.deepEqual(forca(moldura), forca('html[data-dd-wa] :is(.left-bubble,.right-bubble):has(audio)>div.p-2'));
+  assert.ok(!linhasCss.some((l) => l.includes(':has(audio)>div.p-2{')), 'nenhuma moldura sem a exceção da citação');
 });
 
 test('CRM enxuto: a janela das tarefas fica acima das mensagens e abaixo do menu.js (z-index 59/60/61)', () => {
