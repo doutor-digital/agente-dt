@@ -2201,6 +2201,20 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/controllers/resgate-crm.controller.ts',
   },
   {
+    id: 'chatwoot-grupos',
+    chave: 'CHATWOOT_GRUPOS_SLUGS',
+    nome: 'CRM: aba «Grupos» do WhatsApp não oficial',
+    resumo: 'A equipe lê e responde, pelo CRM, os grupos de WhatsApp que a gerente escolher.',
+    oQueFaz:
+      'Ligada, aparece o item «Grupos» no menu lateral do CRM (com a bolinha de mensagens novas, separada dos pacientes). A tela lista SÓ os grupos que a gestão da clínica marcar em «Escolher grupos» (liga/desliga por grupo), com foto do grupo, foto e nome de quem escreveu, e deixa TODA a equipe da conta ler e responder — a resposta sai pelo número NÃO OFICIAL da unidade (Evolution), para o grupo. Grupo escolhido entra com os últimos 7 dias de mensagens (uma vez; religar só completa o que faltou). As mensagens novas chegam pelo MESMO webhook da Evolution que já traz leitura e presença (`/api/public/evolution/lida`), com o evento `messages.upsert` na lista de eventos da instância (ajuste feito à mão: `ops/crm-grupos-evolution-joao.sh`).',
+    pegadinha:
+      'NASCE DESLIGADA, e ligada NENHUM grupo entra sozinho. Nada disto passa pelo Chatwoot: grupo não vira contato, conversa nem caixa de lá, então a Sofia, a régua, os avisos e todo robô NÃO enxergam grupo (a integração Evolution→Chatwoot segue ignorando `@g.us`). Só a resposta da equipe SAI (uma pessoa logada, num grupo escolhido, com teto de 20 por minuto por pessoa); nenhum robô chama a rota. Desligar um grupo NÃO apaga as mensagens: ele só some da tela e para de receber. A foto de quem escreve vem de um processo de fundo devagar (uma consulta a cada 4 s, teto de 120 por hora), nunca do pedido da tela. A conta precisa ter UMA só unidade ligada, a unidade precisa de caixa `evolution` e de chave da instância em `CHATWOOT_GRUPOS_EVO_CHAVES` (ou `CHATWOOT_FOTOS_EVO_CHAVES`). Arquivo (imagem, áudio, documento) é baixado da Evolution na 1ª vez que alguém abre, até 16 MB; maior que isso a tela manda abrir no celular. Só texto sai pelo CRM (anexo e áudio, ainda não).',
+    risco: 'manda-mensagem',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/controllers/crm-grupos.controller.ts',
+  },
+  {
     id: 'chatwoot-rodizio',
     chave: 'CHATWOOT_RODIZIO_SLUGS',
     nome: 'Rodízio de conversas pelo turno (CRM)',

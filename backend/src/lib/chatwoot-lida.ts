@@ -18,6 +18,8 @@ import { INSTANCIA_CAIXA, contaDaCaixa } from './chatwoot-unidades.js';
 import { chamar, contextoDaCaixa, contextoDoAmbiente, tokenParaChaveDaConta, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 // (import circular de propósito: `chatwoot-wa-presenca` usa `portaDaLidaDaCaixa` daqui, e nenhum dos dois usa o outro na carga do módulo, só dentro de funções)
 import { registrarPresencaDoWebhook } from './chatwoot-wa-presenca.js';
+import { registrarGrupoDoWebhook, depsPadraoDaEntrada } from './crm-grupos-entrada.js';
+import { pedirFotoDoGrupo } from './crm-grupos-fotos.js';
 
 /** instância do Evolution → caixa do Chatwoot */
 export { INSTANCIA_CAIXA };
@@ -423,6 +425,8 @@ export function lidaEvolutionHandler(req: Request, res: Response): void {
   res.json({ ok: true });
   // `PRESENCE_UPDATE` (digitando/online): só as contas de CHATWOOT_WA_PRESENCA_CONTAS; vazio = ignora sem tocar em nada. Nunca lança.
   if (caixa) void registrarPresencaDoWebhook(req.body);
+  // `MESSAGES_UPSERT` de GRUPO escolhido na aba «Grupos» (chave `chatwoot-grupos`, desligada por padrão: sai na hora). Só grava na tabela dos grupos; nada vai ao Chatwoot nem ao paciente. Nunca lança.
+  if (caixa) void registrarGrupoDoWebhook(req.body, { ...depsPadraoDaEntrada(), pedirFoto: pedirFotoDoGrupo });
   if (caixa) {
     const { entregas, leituras } = contarStatus(req.body);
     if (entregas || leituras) logger.info({ instancia, caixa, entregas, leituras, ...(entregas ? { descartes: descartesDaEntrega(req.body) } : {}) }, 'evolution-status');
