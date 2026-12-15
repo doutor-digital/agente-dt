@@ -121,16 +121,45 @@ export function semPerguntaMuletaNoFim(resposta: string): string {
   return resposta.replace(MULETA_NO_FIM, (_t, antes: string, muleta: string, emoji: string) => `${antes}${muleta.trimEnd()}!${emoji}`);
 }
 
+/** Link não é fala: o «?» de uma URL («…/maps/search/?api=1&query=…») não é pergunta. Só para procurar «?» em `conversaJaAcabou`. */
+const semLinks = (texto: string): string => texto.replace(/https?:\/\/\S+/gi, ' ');
+
 /**
- * A mesma muleta (as MESMAS quatro palavras de `MULETA_NO_FIM`, nenhuma nova) no MEIO da despedida, só para o teste «a nossa despedida não tem pergunta» de `conversaJaAcabou`: «Por nada! Qualquer coisa
- * antes de segunda é só me chamar, combinado? Melhoras, viu! 💙» (caixa 10, conversa 3799, 12/12/2026: «Muito obrigado» → essa despedida → «Obrigada» → a Sofia respondeu de novo, porque o «?» da muleta
- * fazia a regra recusar). Aqui vale depois de vírgula também (no fim de resposta não: lá «…, ok?» pede resposta). A palavra tem de ser a frase inteira entre pontuação («O consultório está fechado?» fica),
- * e «Certo?», «Ok?», «Pode ser?», «Tudo bem?», «Tá bom?», «Tá?» seguem sendo pergunta de verdade (pedem dado ou consentimento). O texto devolvido só serve para procurar «?», nunca é enviado.
+ * «Pergunta» de cortesia: a muleta («combinado?») que não espera resposta, só para procurar «?» em `conversaJaAcabou`. O texto devolvido nunca é enviado.
+ *
+ * Caso real (caixa 10, conversa 3799, 12/12/2026): «Muito obrigado» → «Por nada! … Qualquer coisa antes de segunda é só me chamar, combinado? Melhoras, viu! 💙» → «Obrigada» → a Sofia respondeu
+ * de novo, porque o «?» da muleta fazia a regra 2 recusar a despedida.
+ *
+ * Posições (lista fechada, nenhuma palavra nova além das quatro de `MULETA_NO_FIM`):
+ *  - NO MEIO, com mais texto depois («…é só me chamar, combinado? Melhoras!»): vale também depois de vírgula, porque a pergunta não é a última coisa que a Sofia disse;
+ *  - NO FIM, como `MULETA_NO_FIM`: só depois de ponto, exclamação, interrogação, reticências, quebra de linha ou emoji — «…me manda seu CPF, combinado?» (vírgula + fim) continua sendo pergunta.
+ * A palavra é a frase inteira entre pontuação («O consultório está fechado?» fica). «Ok?», «Certo?», «Pode ser?», «Tudo bem?», «Tá bom?» e «Tá?» continuam sendo pergunta aqui.
  */
-const MULETA_NO_MEIO = /((?:^|[,.!…\n])\s*|\p{Extended_Pictographic}\p{Emoji_Modifier}?\u{FE0F}?\s*)((?:combinado|fechado|beleza|blz))\s*\?+/giu;
+const FIM_DO_TEXTO = String.raw`(?=\s*(?:[\p{Extended_Pictographic}\p{Emoji_Modifier}\u{FE0F}\u{200D}]\s*)*$)`;
+const SO_EMOJI_ANTES = String.raw`\p{Extended_Pictographic}\p{Emoji_Modifier}?\u{FE0F}?\s*`;
+
+/** tira o «?» das palavras dadas (sem vírgula antes se estiver no fim do texto; com vírgula ou não se vier mais texto depois) */
+function tirarPerguntaDeCortesia(texto: string, palavras: string): string {
+  const palavra = `(${palavras})\\s*\\?+`;
+  const noFim = new RegExp(String.raw`(?<=(?:^|[.!…?\n])\s*|${SO_EMOJI_ANTES})${palavra}${FIM_DO_TEXTO}`, 'giu');
+  const noMeio = new RegExp(String.raw`(?<=(?:^|[,.!…?\n])\s*|${SO_EMOJI_ANTES})${palavra}(?=\s*(?:[\p{Extended_Pictographic}\p{Emoji_Modifier}\u{FE0F}\u{200D}]\s*)*\p{L})`, 'giu');
+  return texto.replace(noFim, '$1').replace(noMeio, '$1');
+}
+
+const MULETAS = 'combinado|fechado|beleza|blz';
 
 export function semMuletaParaProcurarPergunta(texto: string): string {
-  return texto.replace(MULETA_NO_MEIO, (_t, antes: string, muleta: string) => `${antes}${muleta}`);
+  return tirarPerguntaDeCortesia(texto, MULETAS);
+}
+
+/**
+ * Só para a regra 4 e só quando o paciente SÓ agradeceu: o «tá?» / «né?» / «viu?» / «certo?» / «ok?» / «tudo certo?» da nossa fala de antes é cortesia («Chega uns 15 minutos antes, tá?»),
+ * em qualquer posição, inclusive depois de vírgula no fim. Pergunta que pede dado («Qual o seu nome completo?», «Seu CPF?») ou consentimento («Pode ser?», «Tá bom?») continua valendo.
+ */
+const CORTESIAS_DA_REGRA_4 = `${MULETAS}|t[áa]|n[ée]|viu|certo|ok|tudo certo`;
+function semCortesiaParaProcurarPergunta(texto: string): string {
+  const cortesia = new RegExp(String.raw`(?<=(?:^|[,.!…?\n])\s*|${SO_EMOJI_ANTES})(${CORTESIAS_DA_REGRA_4})\s*\?+`, 'giu');
+  return texto.replace(cortesia, '$1');
 }
 
 /** O agradecimento puro: só estas palavras (e emoji/pontuação), pelo menos uma de agradecer. «Ok obrigada», «Sim, obrigada», «Obrigada, e o endereço?» ficam de fora. */
@@ -155,7 +184,9 @@ function soAgradeceu(turno: readonly FalaComHora[]): boolean {
  *  3. o turno do paciente antes do nosso bloco também era só encerramento (`ehEncerramento`, o vocabulário do Kommo), sem anexo e sem cumprimento («Bom dia» é o começo da
  *     conversa, não o fim);
  *  4. e esse turno respondia a uma fala nossa (sem ela, a conversa está começando) que tem texto, não oferecia horário e não perguntava nada (salvo a muleta «Combinado?» no
- *     fim): «Quer que eu veja os horários?» → «Sim» → «Posso reservar…» → «Ok» é aceite, não despedida. Se o turno de antes SÓ agradeceu («Muito obrigado»), o «?» dessa fala nossa não conta (`soAgradeceu`), a oferta de horário sim.
+ *     fim): «Quer que eu veja os horários?» → «Sim» → «Posso reservar…» → «Ok» é aceite, não despedida. Se o turno de antes SÓ agradeceu («Muito obrigado»), o «?» de cortesia dessa fala nossa («…, tá?», «né?», «viu?», «certo?», «ok?», `semCortesiaParaProcurarPergunta`) não conta; pergunta de verdade e oferta de horário sim.
+ *
+ * O «?» de um link («…/maps/search/?api=1…») não conta como pergunta (`semLinks`), nas regras 2 e 4: a confirmação do agendamento leva o mapa e fazia a regra 4 recusar.
  *
  * Limites declarados (sênior, 4ª revisão), todos depois de um «ok, obrigada» que não respondia pergunta — o paciente que quer algo escreve de novo e a Sofia atende:
  *  - oferta sem «?» e sem número («Posso deixar reservado pra você. Fico no aguardo», «…ao meio-dia») → «Ok» fica sem resposta, como já fica no Kommo;
@@ -187,14 +218,17 @@ export function conversaJaAcabou(falas: readonly FalaComHora[]): boolean {
   const temTexto = (b: FalaComHora[]) => b.every((f) => !!f.texto?.trim());
   const nossoTexto = nosso.map((f) => f.texto!).join('\n');
   // a nossa despedida não tem número nenhum: hora («às 10 horas», «9 da manhã»), valor e data são proposta, não despedida (sênior, 4ª revisão: reconhecer hora não pega todas as formas)
-  if (nosso.some((f) => f.daEquipe) || !temTexto(nosso) || semMuletaParaProcurarPergunta(nossoTexto).includes('?') || /\d/.test(nossoTexto)) return false;
+  if (nosso.some((f) => f.daEquipe) || !temTexto(nosso) || semMuletaParaProcurarPergunta(semLinks(nossoTexto)).includes('?') || /\d/.test(nossoTexto)) return false;
   // o dia só serve para dar data aos horários; aqui só importa SE há horário oferecido (a confirmação «quinta às 10h, confirmada» é o fecho normal e não conta)
   const oferece = (t: string) => horariosOferecidos(t, turno[0]!.em.toISOString()).length > 0;
   // 3. o turno antes dela também era encerramento — e não um cumprimento de começo de conversa
   if (anterior.some((f) => f.texto === undefined || !ehEncerramento(f.texto) || CUMPRIMENTO.test(f.texto))) return false;
   // 4. e respondia a uma fala nossa que não perguntava nem propunha nada
   const antesTexto = antes.map((f) => f.texto ?? '').join('\n').trim();
-  // …a não ser que o paciente SÓ agradeceu («Muito obrigado»): agradecer não aceita pergunta nem oferta nenhuma, então um «?» da nossa fala de antes («Chega uns 15 minutos antes, tá?»)
-  // não deixa nada em aberto. Horário oferecido continua valendo (conversa 3799, 12/12/2026). «Ok obrigada», «Sim, obrigada» não são só agradecimento: aqui o «?» conta.
-  return temTexto(antes) && !oferece(antesTexto) && (soAgradeceu(anterior) || !semPerguntaMuletaNoFim(antesTexto).includes('?'));
+  // …a não ser que o paciente SÓ agradeceu («Muito obrigado») e o «?» seja cortesia («Chega uns 15 minutos antes, tá?»): agradecer não aceita oferta nem responde pergunta de dado, então a cortesia
+  // não deixa nada em aberto (conversa 3799, 12/12/2026). Horário oferecido e pergunta de verdade continuam valendo; «Ok obrigada», «Sim, obrigada» não são só agradecimento: aqui o «?» conta.
+  // `soAgradeceu` depende de `ehEncerramento` (regra 3) já ter barrado «?» e número no turno: a ordem das regras importa.
+  const antesSemLinks = semLinks(antesTexto);
+  const semPergunta = !semPerguntaMuletaNoFim(antesSemLinks).includes('?');
+  return temTexto(antes) && !oferece(antesTexto) && (semPergunta || (soAgradeceu(anterior) && !semCortesiaParaProcurarPergunta(antesSemLinks).includes('?')));
 }

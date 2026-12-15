@@ -209,6 +209,10 @@ test('conversaJaAcabou: a muleta no meio só destrava a despedida — o resto da
     'Por nada! Quer que eu veja outro dia, combinado? Qual dia fica melhor pra você?',
     'Por nada! O consultório está fechado? Melhoras!',
     'Por nada! Você está combinado? Melhoras!',
+    // muleta como ÚLTIMA coisa depois de vírgula é pergunta de verdade (review): o pedido fica sem resposta se calar
+    'Por nada! Me manda seu CPF aqui, combinado?',
+    'Por nada! Te mando sexta os horários, combinado?',
+    'Por nada! Posso te ligar amanhã, beleza? 🙏',
   ]) assert.equal(com(nossa), false, nossa);
   // número continua proposta; fala da equipe e conteúdo do paciente também
   assert.equal(com('Por nada! Te espero segunda às 8h, combinado? Melhoras!'), false);
@@ -222,21 +226,24 @@ test('conversaJaAcabou: a muleta no meio só destrava a despedida — o resto da
   tarde[3]!.em = new Date(tarde[2]!.em.getTime() + JANELA_ENCERRAMENTO_MS + 1000);
   assert.equal(conversaJaAcabou(tarde), false, 'passou de 15 min');
   // mais de uma muleta, ou muleta com emoji/quebra de linha, também libera
-  assert.equal(com('Por nada!\nFechado? 💙 Qualquer coisa me chama, beleza? 🙏'), true);
+  assert.equal(com('Por nada!\nFechado? 💙 Qualquer coisa me chama. Beleza? 🙏'), true);
+  assert.equal(com('Por nada! Combinado? Beleza?'), true, 'duas muletas seguidas');
+  assert.equal(com('Por nada! Qualquer coisa me chama. Combinado? 💙'), true, 'muleta no fim depois de ponto, como na regra do envio');
   // sem a muleta, a despedida de sempre continua valendo
   assert.equal(com('Por nada, Claudenir! 😊 Qualquer coisa é só me chamar. Melhoras, viu! 💙'), true);
 });
 
 test('semMuletaParaProcurarPergunta: tira só as quatro palavras da muleta, a frase inteira entre pontuação', () => {
   assert.equal(semMuletaParaProcurarPergunta(DESPEDIDA_3799).includes('?'), false);
-  assert.equal(semMuletaParaProcurarPergunta('Me avisa, beleza? 🙏 E o Pix, blz?'), 'Me avisa, beleza 🙏 E o Pix, blz');
+  assert.equal(semMuletaParaProcurarPergunta('Me avisa, beleza? 🙏 E o Pix, blz?'), 'Me avisa, beleza 🙏 E o Pix, blz?', 'a última, depois de vírgula, é pergunta');
+  assert.equal(semMuletaParaProcurarPergunta('Me avisa. Combinado? 🙏'), 'Me avisa. Combinado 🙏');
   for (const t of ['Pode ser?', 'Tá bom?', 'Tudo bem?', 'Ok?', 'Certo?', 'Tá?', 'Está tudo combinado?', 'O consultório está fechado?', 'Você gostou da beleza?', 'Qual fechado?']) {
     assert.equal(semMuletaParaProcurarPergunta(t), t, t);
   }
   // o conjunto de palavras é o MESMO de semPerguntaMuletaNoFim (nenhuma palavra nova)
   for (const w of ['Combinado', 'Fechado', 'Beleza', 'Blz']) {
     assert.notEqual(semPerguntaMuletaNoFim(`Me avisa. ${w}?`), `Me avisa. ${w}?`, w);
-    assert.equal(semMuletaParaProcurarPergunta(`Me avisa, ${w}?`).includes('?'), false, w);
+    assert.equal(semMuletaParaProcurarPergunta(`Me avisa, ${w}? Melhoras!`).includes('?'), false, w);
   }
 });
 
@@ -248,6 +255,10 @@ test('conversaJaAcabou: o paciente SÓ agradeceu — o «?» da nossa fala de an
   assert.equal(com(tag, 'Valeu 🙏'), true);
   // junto do agradecimento há resposta/aceite → o «?» da fala de antes vale (a regra do Kommo, igual à main)
   for (const p1 of ['Ok obrigado', 'Sim, obrigada', 'Tá bom, obrigada', 'Beleza, valeu', 'Obrigada, e o endereço?', 'Obrigada, não', '🙏', 'Ok']) assert.equal(com(tag, p1), false, p1);
+  // pergunta que pede dado ou consentimento NÃO é cortesia, mesmo com «Muito obrigado» (review)
+  for (const antes of ['Qual o seu nome completo?', 'Me passa seu nome completo, por favor? Qual?', 'Seu CPF?', 'Posso reservar o horário pra você, pode ser?', 'Tá bom? Me manda o nome completo, por favor. Qual o seu telefone?']) assert.equal(com(antes, 'Muito obrigado'), false, antes);
+  // cortesia no fim, depois de vírgula, ou várias
+  for (const antes of ['Chega uns 15 minutos antes, tá?', 'Te esperamos, viu?', 'Qualquer dúvida é só chamar, né?', 'Deixei anotado: Maria Silva. Certo?', 'Tudo certo? Até segunda!']) assert.equal(com(antes, 'Muito obrigado'), true, antes);
   // oferta de horário na fala de antes continua valendo, mesmo com «Muito obrigado»
   assert.equal(com('Tenho quinta às 10h livre. Quer? Tá?', 'Muito obrigado'), false);
   assert.equal(com('Posso reservar quinta às 10h pra você, tá?', 'Obrigado'), false);
@@ -255,4 +266,18 @@ test('conversaJaAcabou: o paciente SÓ agradeceu — o «?» da nossa fala de an
   assert.equal(com('Agendamento confirmado! Até segunda.', 'Muito obrigado'), true);
   assert.equal(com(tag, 'Muito obrigado', 'Obrigada, posso levar meu irmão?'), false);
   assert.equal(conversaJaAcabou(conversa(['eu', tag], ['ele', 'Muito obrigado'], ['eu', 'Por nada! Quer que eu veja os horários de outro dia?'], ['ele', 'Obrigada'])), false);
+});
+
+test('conversaJaAcabou: o «?» de um link (mapa da confirmação) não é pergunta — nas regras 2 e 4', () => {
+  const mapa = 'Como chegar: https://www.google.com/maps/search/?api=1&query=Rua+C%2C+455-A';
+  // regra 4: a confirmação do agendamento traz o mapa; o paciente só agradeceu e a Sofia só se despediu
+  assert.equal(conversaJaAcabou(conversa(['eu', `Agendamento confirmado, Claudenir! ${mapa}\nChega uns 15 minutos antes, tá? Te esperamos! 💙`], ['ele', 'Muito obrigado'], ['eu', DESPEDIDA_3799], ['ele', 'Obrigada'])), true);
+  assert.equal(conversaJaAcabou(conversa(['eu', `Seu endereço: ${mapa}`], ['ele', 'Ok obrigada'], ['eu', DESPEDIDA], ['ele', 'Tá bem'])), true);
+  // regra 2: a nossa despedida com o link
+  // (link com número, como quase todo link, continua barrando pela regra do número: não mexi nela)
+  assert.equal(conversaJaAcabou(conversa(['eu', RECADO], ['ele', 'Ok obrigada'], ['eu', 'Por nada! Qualquer coisa é só chamar. https://maps.example.com/search/?api=abc&query=Rua'], ['ele', 'Tá bem'])), true);
+  assert.equal(conversaJaAcabou(conversa(['eu', RECADO], ['ele', 'Ok obrigada'], ['eu', `Por nada! Qualquer coisa é só chamar. ${mapa}`], ['ele', 'Tá bem'])), false, 'número no link: igual à main');
+  // pergunta de verdade junto do link continua pergunta
+  assert.equal(conversaJaAcabou(conversa(['eu', RECADO], ['ele', 'Ok obrigada'], ['eu', `Por nada! ${mapa} Qual o seu nome?`], ['ele', 'Tá bem'])), false);
+  assert.equal(conversaJaAcabou(conversa(['eu', `Seu endereço: ${mapa} Qual o seu nome?`], ['ele', 'Muito obrigado'], ['eu', DESPEDIDA_3799], ['ele', 'Obrigada'])), false);
 });
