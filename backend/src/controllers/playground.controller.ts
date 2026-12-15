@@ -412,6 +412,11 @@ export async function rodarTesteDaSofia(
      * liga se a chave da unidade estiver ligada (e a unidade for do piloto do CRM): desligada, o laço é o de sempre.
      */
     registrarDaFrente?: (passo: PassoDaFrente) => Promise<unknown>;
+    /**
+     * O trace do banco do turno (só a Sofia do Chatwoot, `chatwoot-rastro-do-turno.ts`): as chamadas ao modelo gravam `llm_calls.trace_id` com ele. Ausente (o padrão, e a conversa de
+     * teste, o playground e a prévia dos aprendizados, que NUNCA o passam: ver a cerca em `rastro-so-no-crm.test.ts`) = `trace_id` nulo, como sempre.
+     */
+    traceIdDoRastro?: string;
   } = {},
 ): Promise<ResultadoDoTeste> {
   const promptDeTeste = opts.promptDeTeste;
@@ -540,6 +545,8 @@ operador revisar.`;
             messages: a.messages,
             unitId: unit.id,
             traceId: null,
+            // só a Sofia do Chatwoot põe o trace do rastro do turno; o sandbox segue sem trace (a cerca de `aprendizados-conversa.test.ts` exige o `traceId: null` acima)
+            ...(opts.traceIdDoRastro ? { traceId: opts.traceIdDoRastro } : {}),
             // sem trace de banco no Atende: a chamada carrega o id do registro do contexto do turno (nulo = como sempre)
             ...(opts.coletor ? { contextoRegistroId: opts.coletor.id } : {}),
             modelName: a.modelName,
