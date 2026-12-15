@@ -2130,7 +2130,7 @@ const MODO_JS = String.raw`(function(){
     for (var j = 0; j < cs.length; j++) { var m = cs[j] && cs[j].meta, sn = 'n:' + String((m && m.sender && m.sender.name) || '').trim().toLowerCase(); if (sn !== 'n:') por[sn] = por[sn] ? 'dup' : cs[j]; }
     for (var i = 0; i < linhas.length; i++) {
       var h = linhas[i].querySelector('h4'), pv = linhas[i].querySelector('div.leading-6'); if (!h || !pv) continue;
-      var c = por['n:' + txt(h).toLowerCase()], l = c && c !== 'dup' ? c.last_non_activity_message : null;
+      var c = por['n:' + txt(h).toLowerCase()], l = c && c !== 'dup' ? APAR.ultimaMsg(c) : null; // a mais nova (a da lista OU a que chegou pelo websocket): senão a linha fica presa em «🔒 Nota interna»
       var v = l && l.private ? APAR.resumoNota(l.content) : null;
       var ia = !!v && APAR.ehIA(v);
       if (v) { if (pv.getAttribute(WAP_ULT) !== v) pv.setAttribute(WAP_ULT, v); }

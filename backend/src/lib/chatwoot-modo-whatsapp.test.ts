@@ -3221,12 +3221,15 @@ test('QUEM MANDOU na lista: a nossa ganha data-wap-quem (Sofia / 1º nome / Celu
     conv('Hugo', [m(1, { type: 'user', id: 2, name: '🤖 Robô automático' }, { content_attributes: { dd_sofia: true }, status: 'failed' })]),
     // só mensagens velhas carregadas; a da lista (mais nova) é do paciente — vale ela, como no Chatwoot
     conv('Ivo', [m(1, { type: 'agent_bot', name: 'Sofia' }, { created_at: 100 })], { last_non_activity_message: m(0, { type: 'contact', name: 'Ivo' }, { created_at: 200 }) }),
+    // a da lista era uma NOTA; depois chegou (pelo websocket, só em messages) a resposta da Sofia: a linha sai do «🔒 Nota interna» e mostra «✓✓ Sofia:»
+    conv('Juca', [m(1, { type: 'user', name: 'Bia' }, { private: true, content: 'qualquer nota', created_at: 300 }), m(1, { type: 'agent_bot', name: 'Sofia' }, { created_at: 400 })], { last_non_activity_message: m(1, { type: 'user', name: 'Bia' }, { private: true, content: 'qualquer nota', created_at: 300 }) }),
   ];
-  const c = cenaCanais({ linhas: ['Ana', 'Beto', 'Carla', 'Duda', 'Eva', 'Fabi', 'Gabi', 'Hugo', 'Ivo'], todas });
+  const c = cenaCanais({ linhas: ['Ana', 'Beto', 'Carla', 'Duda', 'Eva', 'Fabi', 'Gabi', 'Hugo', 'Ivo', 'Juca'], todas });
   rodar(JS, c.n);
-  assert.deepEqual(c.previas.map((x) => x.pv.getAttribute('data-wap-quem')), [null, 'Sofia', 'Maria', 'Celular', null, null, 'Robô', 'Sofia', null]);
-  assert.deepEqual(c.previas.map((x) => x.pv.getAttribute('data-wap-quem-st')), [null, null, null, null, null, null, null, 'falhou', null]);
-  assert.deepEqual(c.previas.map((x) => x.pv.hasAttribute('data-wap-pac')), [true, false, false, false, false, false, false, false, true]);
+  assert.deepEqual(c.previas.map((x) => x.pv.getAttribute('data-wap-quem')), [null, 'Sofia', 'Maria', 'Celular', null, null, 'Robô', 'Sofia', null, 'Sofia']);
+  assert.deepEqual(c.previas.map((x) => x.pv.getAttribute('data-wap-quem-st')), [null, null, null, null, null, null, null, 'falhou', null, null]);
+  assert.deepEqual(c.previas.map((x) => x.pv.hasAttribute('data-wap-pac')), [true, false, false, false, false, false, false, false, true, false]);
+  assert.equal(c.previas[9]!.pv.hasAttribute('data-wap-ult'), false, 'a nota deixou de ser a última: sem resumo de nota');
   assert.equal(c.previas[5]!.pv.getAttribute('data-wap-ult'), '🔒 Nota interna', 'a nota segue com o resumo dela');
   assert.equal(c.chamadas.filter((x) => x.url.includes('/messages')).length, 0, 'nunca busca mensagem');
   // a equipe respondeu a Ana: na passada seguinte a linha vira nossa

@@ -624,7 +624,7 @@ export const LOGICA_APARENCIA_JS = String.raw`(function(){
     if (!api) return loja;
     return Number(loja.created_at || 0) >= Number(api.created_at || 0) ? loja : api;
   }
-  // o nome curto da equipe: o 1º nome («Maria Souza» → «Maria»), o título fica («Dra. Bárbara Lima» → «Dra. Bárbara»), o celular da unidade → «Celular»;
+  // o nome curto da equipe: o 1º nome («Maria Souza» → «Maria»), o título fica («Dra. Fulana Souza» → «Dra. Fulana»), o celular da unidade → «Celular»;
   // o usuário conector sem marca («🤖 Robô automático», «Conector <unidade>» do kit) → «Robô» (é o robô, nunca uma pessoa)
   function nomeCurto(n){
     var cru = String(n || '').trim();
