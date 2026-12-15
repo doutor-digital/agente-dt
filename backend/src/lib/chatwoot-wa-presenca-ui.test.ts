@@ -60,7 +60,7 @@ test('só lê e só escreve texto: nada de innerHTML, nem método de escrita no 
 
 // ── num «navegador» de mentira ──────────────────────────────────────────────────────────────────
 
-function navegador(o: { caminho: string; wap?: boolean; contas?: number[]; mapa?: Record<string, string>; status?: number; conversas: Array<{ id: number; nome: string }>; linhas: string[]; topo?: string }) {
+function navegador(o: { hrefs?: number[]; caminho: string; wap?: boolean; contas?: number[]; mapa?: Record<string, string>; status?: number; conversas: Array<{ id: number; nome: string }>; linhas: string[]; topo?: string }) {
   const marcas = new Map<any, Record<string, string>>();
   const mk = (extra: Record<string, unknown> = {}): any => {
     const e: any = { attrs: {} as Record<string, string>, textContent: '', id: '', className: '', parentElement: null, previousElementSibling: null, ...extra };
@@ -72,7 +72,7 @@ function navegador(o: { caminho: string; wap?: boolean; contas?: number[]; mapa?
     return e;
   };
   const previas = o.linhas.map(() => mk());
-  const linhas = o.linhas.map((nome, i) => mk({ querySelector: (s: string) => (s === 'h4' ? mk({ textContent: nome }) : s === 'div.leading-6' ? previas[i] : null) }));
+  const linhas = o.linhas.map((nome, i) => mk({ querySelector: (s: string) => (s === 'h4' ? mk({ textContent: nome }) : s === 'div.leading-6' ? previas[i] : s.startsWith('a[href') && o.hrefs ? Object.assign(mk(), { getAttribute: () => `/app/accounts/1/conversations/${o.hrefs![i]}` }) : null) }));
   const nomeTopo = mk({ textContent: o.topo ?? '' });
   let status: any = null;
   nomeTopo.insertAdjacentElement = (_pos: string, el: any) => { status = el; el.previousElementSibling = nomeTopo; };
@@ -167,6 +167,25 @@ test('tela: nome repetido na lista não marca ninguém (nunca o paciente errado)
   await esperar();
   outro.agendados[1]!();
   assert.equal(outro.status(), null);
+});
+
+test('tela: com o link da conversa na linha, liga pelo ENDEREÇO (mesmo nome em duas conversas não atrapalha)', async () => {
+  const n = navegador({ caminho: '/app/accounts/1/conversations/99', hrefs: [100, 101], mapa: { 101: 'digitando' }, conversas: [{ id: 100, nome: 'Bia Souza' }, { id: 101, nome: 'Bia Souza' }], linhas: ['Bia Souza', 'Bia Souza'] });
+  n.agendados[0]!();
+  await esperar();
+  n.agendados[1]!();
+  assert.deepEqual(n.previas.map((p) => p.getAttribute('data-dd-pres-dig')), [null, 'd']);
+});
+
+test('tela: 401, 403 e erro do servidor RECUAM (não insistem a cada 4 s: cada pedido recusado gasta a conferência do login do CRM inteiro)', async () => {
+  for (const status of [401, 403, 429, 502]) {
+    const n = navegador({ caminho: '/app/accounts/1/conversations/12', status, conversas: [], linhas: [] });
+    n.agendados[0]!();
+    await esperar();
+    n.agendados[0]!();
+    await esperar();
+    assert.equal(n.pedidos.length, 1, String(status));
+  }
 });
 
 test('tela: fora da aparência «WhatsApp Web» ou em conta fora da chave não pede nada ao servidor nem desenha', async () => {

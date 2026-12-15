@@ -119,10 +119,13 @@ test('achar: guarda o resultado (e o «sem conversa» por menos tempo), junta pe
   assert.equal(chamadas, 1, 'dois avisos juntos, uma busca');
   await P.acharConversa(porta, mem, 21, '5511999990001', 2000);
   assert.equal(chamadas, 1, 'guardado');
+  await P.acharConversa(porta, mem, 21, '5511999990001', 1000 + 4 * 60_000);
+  assert.equal(chamadas, 2, 'passados 3 min a conversa é buscada de novo (o paciente pode ter aberto outra)');
+  chamadas = 1; // o resto do teste conta a partir daqui
   assert.equal(await P.acharConversa(porta, mem, 21, '5511999990002', 3000), null);
-  assert.equal(await P.acharConversa(porta, mem, 21, '5511999990002', 3000 + 4 * 60_000), null);
-  assert.equal(chamadas, 2, 'o «sem conversa» fica 5 min');
-  await P.acharConversa(porta, mem, 21, '5511999990002', 3000 + 6 * 60_000);
+  assert.equal(await P.acharConversa(porta, mem, 21, '5511999990002', 3000 + 60_000), null);
+  assert.equal(chamadas, 2, 'o «sem conversa» fica 2 min');
+  await P.acharConversa(porta, mem, 21, '5511999990002', 3000 + 3 * 60_000);
   assert.equal(chamadas, 3);
   const cheia = P.novaMemoriaDaPresenca();
   let n = 0;

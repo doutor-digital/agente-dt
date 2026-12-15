@@ -20,8 +20,8 @@ import { contasDaPresencaWa } from './chatwoot-wa-presenca.js';
 const PRESENCA_JS = String.raw`(function(){
   if (window.top !== window || window.__waPresencaDD) return; window.__waPresencaDD = 1;
   var AGENTE = __AGENTE__, CONTAS = __CONTAS__, ESTILO = 'data-dd-pres-estilo', MARCA_LINHA = 'data-dd-pres-dig', ID_TOPO = 'dd-pres-status';
-  var PEDIR_MS = 4000, PASSAR_MS = 1500, VALE_MS = 15000, DESLIGADO_MS = 300000;
-  var ultima = { conta: null, em: 0, mapa: {} }, pedindo = false, calarAte = 0;
+  var PEDIR_MS = 4000, PASSAR_MS = 1500, VALE_MS = 15000, DESLIGADO_MS = 300000, RECUO_MS = 60000;
+  var ultima = { conta: null, em: 0, mapa: {} }, pedindo = false, calarAte = 0, seq = 0, aplicada = 0;
 
   function sessao(){
     var m = document.cookie.match(/(?:^|; )cw_d_session_info=([^;]*)/); if (!m) return null;
@@ -65,7 +65,11 @@ const PRESENCA_JS = String.raw`(function(){
     var m = vale ? porNome() : {}, linhas = document.querySelectorAll('.conversations-list .relative.flex.items-start'), aberta = idDaUrl();
     for (var i = 0; i < linhas.length; i++) {
       var h = linhas[i].querySelector('h4'), pv = linhas[i].querySelector('div.leading-6'); if (!pv) continue;
-      var c = h ? m['n:' + String(h.textContent || '').trim().toLowerCase()] : null; if (c === 'dup') c = null;
+      // a linha pelo ENDEREÇO da conversa, quando ela tem o link; senão pelo nome (e nome repetido não marca ninguém)
+      var a = linhas[i].querySelector('a[href*="/conversations/"]'), idl = a && /\/conversations\/(\d+)/.exec(String(a.getAttribute('href') || '')), c = null;
+      if (idl) { var cs = conversas(); for (var k = 0; k < cs.length; k++) if (cs[k].id === Number(idl[1])) { c = cs[k]; break; } }
+      else { c = h ? m['n:' + String(h.textContent || '').trim().toLowerCase()] : null; if (c === 'dup') c = null; }
+      if (!vale) c = null;
       var e = c && c.id !== aberta ? estadoDe(c.id) : null;
       marca(pv, MARCA_LINHA, e === 'digitando' ? 'd' : e === 'gravando' ? 'g' : null);
     }
@@ -99,9 +103,16 @@ const PRESENCA_JS = String.raw`(function(){
     var s = sessao(), conta = contaDaUrl(); if (!s || !conta) return;
     pedindo = true;
     var teto = setTimeout(function(){ pedindo = false; }, 12000);
-    fetch(AGENTE + '/api/public/wa/presenca?conta=' + conta, { headers: { 'X-CW-Token': s.token, 'X-CW-Client': s.client, 'X-CW-Uid': s.uid } })
-      .then(function(r){ if (r.status === 404) { calarAte = Date.now() + DESLIGADO_MS; return null; } if (!r.ok) throw new Error('presenca ' + r.status); return r.json(); })
-      .then(function(j){ if (j && j.conversas && typeof j.conversas === 'object') { ultima = { conta: conta, em: Date.now(), mapa: j.conversas }; passar(); } })
+    var meu = ++seq, init = { headers: { 'X-CW-Token': s.token, 'X-CW-Client': s.client, 'X-CW-Uid': s.uid } };
+    if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) init.signal = AbortSignal.timeout(12000);
+    fetch(AGENTE + '/api/public/wa/presenca?conta=' + conta, init)
+      .then(function(r){
+        // desligado: 5 min sem pedir; login vencido, conta errada, excesso ou servidor ruim: recua (nunca insiste a cada 4 s: cada pedido recusado gasta a conferência do login do CRM inteiro)
+        if (r.status === 404 || r.status === 401 || r.status === 403) { calarAte = Date.now() + DESLIGADO_MS; return null; }
+        if (!r.ok) { calarAte = Date.now() + RECUO_MS; return null; }
+        return r.json();
+      })
+      .then(function(j){ if (j && j.conversas && typeof j.conversas === 'object' && meu > aplicada) { aplicada = meu; ultima = { conta: conta, em: Date.now(), mapa: j.conversas }; passar(); } })
       .catch(function(){})
       .then(function(){ clearTimeout(teto); pedindo = false; });
   }

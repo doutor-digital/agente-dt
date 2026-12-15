@@ -10,7 +10,7 @@
  *  - NASCE DESLIGADO: só vale nas contas de `CHATWOOT_WA_PRESENCA_CONTAS` (ids separados por vírgula). Fora delas o aviso é ignorado sem tocar no Chatwoot.
  *  - Só a instância de uma caixa conhecida; a conta e a conversa saem da CAIXA (nunca de outra unidade). Grupo e `@lid` (sem telefone) ficam de fora, só contados.
  *  - O estado tem VALIDADE (digitando/gravando 12 s, online 90 s) e expira sozinho: um aviso perdido nunca deixa «digitando…» preso. `offline` apaga na hora.
- *  - Achar a conversa gasta 3 leituras no Chatwoot: o resultado fica guardado (30 min; «sem conversa» 5 min) e há um teto de buscas novas por minuto.
+ *  - Achar a conversa gasta 3 leituras no Chatwoot: o resultado fica guardado (3 min; «sem conversa» 2 min) e há um teto de buscas novas por minuto.
  *  - Só contagem no log (nunca telefone, nome nem texto): `evolution-presenca: resumo` a cada 5 min com atividade — é com ele que se prova se a Evolution entrega o «digitando» sem pedido de inscrição.
  */
 import { logger } from './logger.js';
@@ -26,8 +26,9 @@ export function contasDaPresencaWa(env: NodeJS.ProcessEnv = process.env): number
 }
 
 export const VALIDADE_MS: Readonly<Record<Exclude<EstadoDePresenca, 'offline'>, number>> = { digitando: 12_000, gravando: 12_000, online: 90_000 };
-const ALVO_VALE_MS = 30 * 60_000;
-const SEM_CONVERSA_VALE_MS = 5 * 60_000;
+// curtos de propósito: o paciente que volta abre OUTRA conversa na mesma caixa, e o alvo guardado seria o da velha (a busca nova custa 3 leituras, e há teto por minuto)
+const ALVO_VALE_MS = 3 * 60_000;
+const SEM_CONVERSA_VALE_MS = 2 * 60_000;
 const BUSCAS_NOVAS_POR_MINUTO = 8;
 
 // ── o aviso da Evolution (puro) ───────────────────────────────────────────────────────────────
@@ -213,8 +214,9 @@ function contaDaCaixaDaPresenca(caixa: number, env: NodeJS.ProcessEnv): number |
  * Trata o corpo de um webhook da Evolution. Nunca lança. Devolve quantos estados guardou (para o teste).
  * Chamado DEPOIS de a chave do webhook já ter sido conferida (`lidaEvolutionHandler`); responde nada: o Evolution já recebeu o 200.
  */
-export async function registrarPresencaDoWebhook(corpo: unknown, d: DepsDaPresenca = depsPadrao()): Promise<number> {
+export async function registrarPresencaDoWebhook(corpo: unknown, deps?: DepsDaPresenca): Promise<number> {
   try {
+    const d = deps ?? depsPadrao();
     if (!contasDaPresencaWa(d.env).length) return 0; // desligado (padrão): nem lê o corpo
     const leitura = avisosDePresenca(corpo);
     const { avisos, descartes } = leitura;
@@ -240,7 +242,7 @@ export async function registrarPresencaDoWebhook(corpo: unknown, d: DepsDaPresen
         if (alvo === 'limite') contadores.limite++;
         else if (!alvo) contadores.semConversa++;
         else {
-          d.loja.registrar(conta, alvo.conversa, a.estado, agora);
+          d.loja.registrar(conta, alvo.conversa, a.estado, d.agora()); // o relógio de DEPOIS da busca (ela pode ter levado segundos): a validade conta daqui
           contadores.guardados++;
           guardados++;
         }
