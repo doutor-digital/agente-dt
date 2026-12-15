@@ -124,8 +124,8 @@ test('leitura da caixa: para no corte, não repete contato (nem entre caixas) e 
 
 const fila = (n: number): Candidato[] => Array.from({ length: n }, (_, i) => ({ contatoId: 100 + i, telefone: `55119999${String(i).padStart(5, '0')}`, atividade: AGORA - i }));
 
-function mundo(o: { respostas?: Array<ResultadoDaBusca | Error>; padrao?: ResultadoDaBusca; tentados?: number[]; ultimas24h?: number; recusaAvatar?: Set<number> } = {}) {
-  const ev = { buscas: [] as string[], dormiu: [] as number[], registros: [] as Array<[number, string]>, avatares: [] as number[] };
+function mundo(o: { respostas?: Array<ResultadoDaBusca | Error>; padrao?: ResultadoDaBusca; tentados?: number[]; ultimas24h?: number; recusaAvatar?: Set<number>; jaTemFoto?: Set<number> } = {}) {
+  const ev = { buscas: [] as string[], dormiu: [] as number[], registros: [] as Array<[number, string]>, avatares: [] as number[], falhasAnotadas: 0 };
   const respostas = [...(o.respostas ?? [])];
   const portas: PortasDasFotos = {
     agora: () => AGORA * 1000,
@@ -139,6 +139,8 @@ function mundo(o: { respostas?: Array<ResultadoDaBusca | Error>; padrao?: Result
       if (r instanceof Error) throw r;
       return r;
     },
+    semFotoAinda: async (id) => !o.jaTemFoto?.has(id),
+    anotarFalha: () => void ev.falhasAnotadas++,
     gravarAvatar: async (id) => {
       if (o.recusaAvatar?.has(id)) throw new Error('Chatwoot 422');
       ev.avatares.push(id);
@@ -254,6 +256,25 @@ test('volta ligada: contato já tentado na janela não é consultado de novo', a
   assert.equal(ev.buscas.length, 1);
 });
 
+test('volta ligada: contato que ganhou foto enquanto esperava na fila NÃO é sobrescrito (e não gasta lembrança)', async () => {
+  const { portas, ev } = mundo({ respostas: [FOTO, FOTO], jaTemFoto: new Set([100]) });
+  const r = await voltaDasFotos(ALVO, fila(2), CFG, portas);
+  assert.deepEqual(ev.avatares, [101]);
+  assert.deepEqual(ev.registros, [[101, 'achou']]);
+  assert.equal(r.resumo.achou, 1);
+});
+
+test('volta ligada: a falha também gasta do teto diário (e é anotada para as próximas voltas)', async () => {
+  const f: ResultadoDaBusca = { tipo: 'falha', fatal: false };
+  const { portas, ev } = mundo({ respostas: [f, f, f], ultimas24h: 0 });
+  await voltaDasFotos(ALVO, fila(6), { ...CFG, tetoPorDia: 3 }, portas);
+  assert.equal(ev.falhasAnotadas, 3);
+  const apertado = mundo({ respostas: [f, f, f, f], ultimas24h: 0 });
+  const r = await voltaDasFotos(ALVO, fila(6), { ...CFG, tetoPorDia: 2 }, apertado.portas);
+  assert.equal(apertado.ev.buscas.length, 2, 'duas falhas esgotam o teto de 2: não há terceira consulta');
+  assert.equal(r.resumo.motivo, 'teto');
+});
+
 // ── a Evolution ─────────────────────────────────────────────────────────────────────────────────
 
 const resp = (status: number, corpo?: unknown): Response => new Response(corpo === undefined ? null : JSON.stringify(corpo), { status, headers: { 'Content-Type': 'application/json' } });
@@ -274,6 +295,13 @@ test('Evolution: sem foto (url nula ou ausente) é «sem-foto»', async () => {
   assert.deepEqual(await buscarFotoNaEvolution(O, (async () => resp(200, {})) as unknown as typeof fetch), { tipo: 'sem-foto' });
 });
 
+test('Evolution: sem o wuid (ou com um que não é de telefone) a foto não vale: na dúvida, sem foto', async () => {
+  const url = 'https://pps.exemplo.test/f.jpg';
+  for (const corpo of [{ profilePictureUrl: url }, { wuid: '', profilePictureUrl: url }, { wuid: '12345@lid', profilePictureUrl: url }]) {
+    assert.deepEqual(await buscarFotoNaEvolution(O, (async () => resp(200, corpo)) as unknown as typeof fetch), { tipo: 'sem-foto' }, JSON.stringify(corpo));
+  }
+});
+
 test('Evolution: a foto de OUTRO telefone nunca vale (o 9 a mais ou a menos é o mesmo telefone)', async () => {
   const outro = await buscarFotoNaEvolution(O, (async () => resp(200, { wuid: '5511888880002@s.whatsapp.net', profilePictureUrl: 'https://pps.exemplo.test/f.jpg' })) as unknown as typeof fetch);
   assert.deepEqual(outro, { tipo: 'sem-foto' });
@@ -282,13 +310,15 @@ test('Evolution: a foto de OUTRO telefone nunca vale (o 9 a mais ou a menos é o
 });
 
 test('Evolution: endereço que não é https não vale', async () => {
-  assert.deepEqual(await buscarFotoNaEvolution(O, (async () => resp(200, { profilePictureUrl: 'http://pps.exemplo.test/f.jpg' })) as unknown as typeof fetch), { tipo: 'sem-foto' });
+  assert.deepEqual(await buscarFotoNaEvolution(O, (async () => resp(200, { wuid: '5511999990001@s.whatsapp.net', profilePictureUrl: 'http://pps.exemplo.test/f.jpg' })) as unknown as typeof fetch), { tipo: 'sem-foto' });
   assert.equal(urlDaFotoValida('javascript:alert(1)'), null);
   assert.equal(urlDaFotoValida('lixo'), null);
 });
 
-test('Evolution: 401/403/404/429 são fatais; 400, 5xx e erro de rede só falham (a volta tenta depois)', async () => {
-  for (const s of [401, 403, 404, 429]) assert.deepEqual(await buscarFotoNaEvolution(O, (async () => resp(s)) as unknown as typeof fetch), { tipo: 'falha', fatal: true }, String(s));
+test('Evolution: 401/403/429 e «instância não existe» (404) param a volta; 404 de um número, 400, 5xx e erro de rede só dizem respeito àquele contato', async () => {
+  for (const s of [401, 403, 429]) assert.deepEqual(await buscarFotoNaEvolution(O, (async () => resp(s)) as unknown as typeof fetch), { tipo: 'falha', fatal: true }, String(s));
+  assert.deepEqual(await buscarFotoNaEvolution(O, (async () => resp(404, { response: { message: ['The "inst-a" instance does not exist'] } })) as unknown as typeof fetch), { tipo: 'falha', fatal: true });
+  assert.deepEqual(await buscarFotoNaEvolution(O, (async () => resp(404, { response: { message: ['Not found'] } })) as unknown as typeof fetch), { tipo: 'sem-foto' }, 'um 404 de número não derruba a unidade inteira');
   for (const s of [400, 500, 502]) assert.deepEqual(await buscarFotoNaEvolution(O, (async () => resp(s)) as unknown as typeof fetch), { tipo: 'falha', fatal: false }, String(s));
   assert.deepEqual(await buscarFotoNaEvolution(O, (async () => { throw new Error('rede'); }) as unknown as typeof fetch), { tipo: 'falha', fatal: false });
 });

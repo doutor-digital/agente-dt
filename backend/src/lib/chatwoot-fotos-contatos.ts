@@ -159,7 +159,11 @@ export interface PortasDasFotos {
   jaTentados(caixa: number, desdeMs: number): Promise<Set<number>>;
   registrar(caixa: number, contatoId: number, resultado: 'achou' | 'sem-foto'): Promise<void>;
   buscarFoto(telefone: string): Promise<ResultadoDaBusca>;
+  /** o contato ainda está sem foto? (a lista pode ter horas: alguém pode ter posto uma foto, e a do WhatsApp não a sobrescreve) */
+  semFotoAinda(contatoId: number): Promise<boolean>;
   gravarAvatar(contatoId: number, url: string): Promise<void>;
+  /** uma consulta à Evolution que falhou também gasta do teto diário */
+  anotarFalha(caixa: number): void;
 }
 
 export type MotivoDoFim = 'fim' | 'teto' | 'lote' | 'falhas' | 'fatal' | 'seco' | 'sem-candidato';
@@ -196,6 +200,8 @@ export async function voltaDasFotos(
   /** quem falhou volta ao fim da fila (não é lembrado no banco), mas só até `MAX_FALHAS_POR_CONTATO`: um número que sempre dá erro não trava a fila para sempre */
   const falhados: Candidato[] = [];
   const falhou = (c: Candidato) => {
+    portas.anotarFalha(alvo.caixaEvolution);
+    restante--;
     resumo.falhas++;
     seguidas++;
     const n = (c.falhas ?? 0) + 1;
@@ -239,6 +245,10 @@ export async function voltaDasFotos(
       continue;
     }
     try {
+      if (!(await portas.semFotoAinda(c.contatoId))) {
+        seguidas = 0;
+        continue; // já ganhou foto (da equipe, de outra volta): não se sobrescreve
+      }
       await portas.gravarAvatar(c.contatoId, r.url);
     } catch {
       falhou(c); // o Chatwoot recusou: não fica lembrado como «achou»
@@ -284,17 +294,25 @@ export async function buscarFotoNaEvolution(
   } catch {
     return { tipo: 'falha', fatal: false };
   }
-  // recusa de chave, instância que não existe e freio da Evolution: parar a volta (insistir só piora)
-  if (r.status === 401 || r.status === 403 || r.status === 404 || r.status === 429) return { tipo: 'falha', fatal: true };
+  // recusa de chave e freio da Evolution: parar a volta (insistir só piora)
+  if (r.status === 401 || r.status === 403 || r.status === 429) return { tipo: 'falha', fatal: true };
+  if (r.status === 404) {
+    // 404 de «a instância não existe» para a volta; 404 de um número sem WhatsApp/sem foto é só aquele contato
+    const texto = await r.text().catch(() => '');
+    return /instance/i.test(texto) ? { tipo: 'falha', fatal: true } : { tipo: 'sem-foto' };
+  }
   if (!r.ok) return { tipo: 'falha', fatal: false };
   const j = (await r.json().catch(() => null)) as { wuid?: unknown; profilePictureUrl?: unknown } | null;
   const url = urlDaFotoValida(j?.profilePictureUrl);
   if (!url) return { tipo: 'sem-foto' };
-  // a resposta tem de ser do telefone perguntado: um número diferente (jid de outra pessoa) nunca vira foto deste contato
+  // a resposta tem de ser do telefone perguntado: sem o `wuid`, ou com o de outro número, nunca vira foto deste contato (na dúvida, sem foto)
   const wuid = typeof j?.wuid === 'string' ? j.wuid : '';
-  if (/@s\.whatsapp\.net$/.test(wuid) && !mesmoTelefone(wuid.split('@')[0]!, o.telefone)) return { tipo: 'sem-foto' };
+  if (!/@s\.whatsapp\.net$/.test(wuid) || !mesmoTelefone(wuid.split('@')[0]!, o.telefone)) return { tipo: 'sem-foto' };
   return { tipo: 'foto', url };
 }
+
+/** as consultas que falharam nas últimas 24 h, por caixa (só em memória: gastam do teto diário como as que deram certo) */
+const falhasEmMemoria = new Map<number, number[]>();
 
 function portasReais(alvo: AlvoDaUnidade, cfg: ConfigDasFotos, ctx: ContextoChatwoot, chave: string): PortasDasFotos {
   const dormir = (ms: number) => new Promise<void>((ok) => setTimeout(ok, ms));
@@ -302,7 +320,17 @@ function portasReais(alvo: AlvoDaUnidade, cfg: ConfigDasFotos, ctx: ContextoChat
     agora: () => Date.now(),
     dormir,
     async tentativasDesde(caixa, desdeMs) {
-      return prisma.chatwootReguaDisparo.count({ where: { caixa, conversationId: 0, regra: REGRA_DA_FOTO, criadoEm: { gte: new Date(desdeMs) } } });
+      const noBanco = await prisma.chatwootReguaDisparo.count({ where: { caixa, conversationId: 0, regra: REGRA_DA_FOTO, criadoEm: { gte: new Date(desdeMs) } } });
+      return noBanco + (falhasEmMemoria.get(caixa) ?? []).filter((t) => t >= desdeMs).length;
+    },
+    anotarFalha(caixa) {
+      const agora = Date.now();
+      falhasEmMemoria.set(caixa, [...(falhasEmMemoria.get(caixa) ?? []).filter((t) => t >= agora - DIA_MS), agora]);
+    },
+    async semFotoAinda(contatoId) {
+      const r = (await chamar(ctx, 'GET', `contacts/${contatoId}`, { baixa: true, origem: 'fotos-contatos' })) as { payload?: { thumbnail?: unknown }; thumbnail?: unknown } | null;
+      const t = r?.payload?.thumbnail ?? r?.thumbnail;
+      return !(typeof t === 'string' && t.trim());
     },
     async jaTentados(caixa, desdeMs) {
       const linhas = await prisma.chatwootReguaDisparo.findMany({ where: { caixa, conversationId: 0, regra: REGRA_DA_FOTO, criadoEm: { gte: new Date(desdeMs) } }, select: { chave: true } });
@@ -373,7 +401,7 @@ export async function varrerAsFotos(env: NodeJS.ProcessEnv = process.env): Promi
           if (!ctx?.conta) continue;
           const agora = Date.now();
           let estado = filas.get(alvo.slug);
-          if (!estado || (!estado.fila.length && agora - estado.listadoEm > LISTA_VALE_MS)) {
+          if (!estado || (!estado.fila.length && agora - estado.listadoEm > LISTA_VALE_MS) || agora - estado.listadoEm > DIA_MS) {
             const l = await listarCandidatos(ctx, alvo, cfg.dias, agora);
             estado = { fila: l.candidatos, listadoEm: agora };
             filas.set(alvo.slug, estado);
@@ -383,7 +411,8 @@ export async function varrerAsFotos(env: NodeJS.ProcessEnv = process.env): Promi
           estado.fila = sobra;
           logger.info({ unit: alvo.slug, modo: cfg.modo, ...resumo, naFila: sobra.length }, 'fotos-contatos: volta');
         } catch (err) {
-          logger.warn({ err: String(err), unit: alvo.slug }, 'fotos-contatos: a volta falhou (ignorado)');
+          // só a classe e o status: a mensagem do erro do Chatwoot pode trazer o corpo da resposta (nome, endereço da foto)
+          logger.warn({ status: (err as { status?: number })?.status ?? null, erro: (err as Error)?.name ?? 'Error', unit: alvo.slug }, 'fotos-contatos: a volta falhou (ignorado)');
         }
       }
     }
@@ -413,4 +442,5 @@ export function stopFotosContatosWorker(): void {
 /** Só para teste. */
 export function _esquecerAsFilas(): void {
   filas.clear();
+  falhasEmMemoria.clear();
 }
