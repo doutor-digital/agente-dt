@@ -104,6 +104,8 @@ import { startAgendadosSemPixWorker, stopAgendadosSemPixWorker } from './lib/age
 import { contaChatwootDoAmbiente, criarContextoChatwoot } from './mcp-remoto/chatwoot.js';
 import { startCrmTarefasWorker, stopCrmTarefasWorker } from './lib/crm-tarefas-worker.js';
 import { startCrmDemoraWorker, stopCrmDemoraWorker } from './lib/crm-demora-worker.js';
+import { startListaFaltamDadosWorker, stopListaFaltamDadosWorker } from './lib/chatwoot-faltam-dados-worker.js';
+import { startFotosContatosWorker, stopFotosContatosWorker } from './lib/chatwoot-fotos-contatos.js';
 import { paginaTarefasHandler } from './controllers/tarefas.controller.js';
 import { paginaMetricasHandler } from './controllers/metricas-v1.controller.js';
 import { paginaNumerosHandler } from './controllers/numeros.controller.js';
@@ -391,6 +393,8 @@ async function main(): Promise<void> {
       startAgendadosSemPixWorker(); // lista da manhã «agendados sem Pix» (chave por unidade; nasce em seco; sem PLUGGY_ITENS não faz nada)
       startCrmTarefasWorker();
       startCrmDemoraWorker();
+      startFotosContatosWorker(); // fotos dos contatos (WhatsApp) pela Evolution da unidade: nasce desligado (CHATWOOT_FOTOS_CONTATOS_CONTAS vazia); com a conta e sem MODO=ligado só conta (seco)
+      startListaFaltamDadosWorker(); // lista diária «Faltam dados» no grupo da clínica: nasce desligada (chave por unidade), manda WhatsApp só ligada
       startChatwootAgendaWorker();
       // o alerta «Sofia parou» guarda os pendentes em memória e um deploy os apaga: 90 s depois de subir, reconstrói do Registro (sofia_evento, 24 h)
       retomadaDaVigia = setTimeout(() => void retomarVigiasDoRegistro(), 90_000);
@@ -441,6 +445,8 @@ async function main(): Promise<void> {
       stopAgendadosSemPixWorker();
       stopCrmTarefasWorker();
       stopCrmDemoraWorker();
+      stopListaFaltamDadosWorker();
+      stopFotosContatosWorker();
       stopChatwootDuplicadosWorker();
       stopChatwootCartaoUnicoWorker();
       stopChatwootRodizioWorker();

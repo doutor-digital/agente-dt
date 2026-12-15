@@ -156,7 +156,7 @@ test('o CSS: toda regra é escopada em html[data-dd-wa] (sem o atributo nada mud
 
 // ── o JavaScript, executado num navegador de mentira ────────────────────────────────────────────────────────────────────────────
 type Despacho = { acao: string; dados: unknown };
-type Msg = { id: number; created_at: number; message_type: number; private?: boolean; status?: string | number; source_id?: string | null; content?: string; sender?: { type: string } };
+type Msg = { id: number; created_at: number; message_type: number; private?: boolean; status?: string | number; source_id?: string | null; content?: string; sender?: { type: string }; content_attributes?: Record<string, unknown>; attachments?: unknown[] };
 class No {
   attrs = new Map<string, string>();
   filhos: No[] = [];
@@ -230,7 +230,7 @@ class NoDom extends No {
 }
 function navegador(opts: {
   replyDesc?: No[]; viaBotoes?: No[]; path: string; search?: string; abertaNoChatwoot?: boolean; semStore?: boolean; storage?: Record<string, string>; top?: boolean;
-  mensagens?: Msg[]; caixaTopo?: number; ap?: { menu?: NoDom[]; lista?: NoDom; bolhas?: NoDom[]; wrap?: NoDom; nativa?: NoDom; raf?: Array<() => void>; raiz?: NoDom; achar?: Record<string, NoDom>; folhas?: Array<{ cssRules: Array<{ selectorText?: string; style: string[] }> }>; cores?: Record<string, string> }; pastasCw?: Array<{ id: number; name: string; query?: unknown }>; layout?: string; uiExtra?: Record<string, unknown>; semUi?: boolean; semUsuario?: boolean; botaoEnviar?: string; painel?: { scrollHeight: number; scrollTop: number; clientHeight: number }; larguraTela?: number; area?: boolean; aba?: boolean; atributos?: Record<string, unknown>; fetch?: (url: string, init: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<unknown>; cookie?: string; timers?: boolean; larguraConversa?: number; aviso?: { modo: string; tit?: string; sub?: string; feedback?: boolean }; cabecalho?: boolean; caixa?: { texto?: string; privada?: boolean; semEditor?: boolean }; todas?: unknown[]; spans?: Array<{ texto: string; cartao: string }>; nomeContato?: string; waiting_since?: number; listaAberta?: boolean; janelaAberta?: boolean; balaoAberto?: boolean; barra?: boolean; itens?: No[]; foco?: unknown; papel?: string; caixas?: Array<{ id: number; name: string; channel_type: string }>;
+  mensagens?: Msg[]; caixaTopo?: number; ap?: { ids?: Record<string, NoDom>; menu?: NoDom[]; lista?: NoDom; bolhas?: NoDom[]; wrap?: NoDom; nativa?: NoDom; raf?: Array<() => void>; raiz?: NoDom; achar?: Record<string, NoDom>; folhas?: Array<{ cssRules: Array<{ selectorText?: string; style: string[] }> }>; cores?: Record<string, string> }; pastasCw?: Array<{ id: number; name: string; query?: unknown }>; layout?: string; uiExtra?: Record<string, unknown>; semUi?: boolean; semUsuario?: boolean; botaoEnviar?: string; painel?: { scrollHeight: number; scrollTop: number; clientHeight: number }; larguraTela?: number; area?: boolean; aba?: boolean; atributos?: Record<string, unknown>; fetch?: (url: string, init: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<unknown>; cookie?: string; timers?: boolean; larguraConversa?: number; aviso?: { modo: string; tit?: string; sub?: string; feedback?: boolean }; cabecalho?: boolean; caixa?: { texto?: string; privada?: boolean; semEditor?: boolean }; todas?: unknown[]; spans?: Array<{ texto: string; cartao: string }>; nomeContato?: string; waiting_since?: number; listaAberta?: boolean; janelaAberta?: boolean; balaoAberto?: boolean; barra?: boolean; itens?: No[]; foco?: unknown; papel?: string; caixas?: Array<{ id: number; name: string; channel_type: string }>;
 }) {
   const attrs = new Map<string, string>();
   const estilos: Array<{ textContent: string; attrs: Map<string, string> }> = [];
@@ -270,8 +270,8 @@ function navegador(opts: {
   };
   // uma <div class="message-bubble-container"> por mensagem, com seu <time>
   const containers = (opts.mensagens ?? []).map((m) => {
-    const c = new No('div'); c.setAttribute('data-message-id', String(m.id));
-    c.props['time'] = new No('time'); return c;
+    const c = new No('div'); c.setAttribute('data-message-id', String(m.id)); Object.assign(c, { id: 'message' + m.id });
+    c.props['time'] = new No('time'); c.props['[data-bubble-name]'] = new No('div'); return c;
   });
   const painel = opts.painel ? Object.assign(new No('ul'), { ...opts.painel, getBoundingClientRect: () => ({ right: 900, bottom: 560 }), scrollTo: (o: { top: number }) => { painelScrollTo.push(o.top); } }) : null;
   const painelScrollTo: number[] = [];
@@ -362,6 +362,7 @@ function navegador(opts: {
       if (sel === '[data-dd-esp]') return spansNo.filter((x) => x.hasAttribute('data-dd-esp'));
       if (sel === '[data-dd-passo-on]') return avisoNo && avisoNo.hasAttribute('data-dd-passo-on') ? [avisoNo] : [];
       if (sel === '[data-dd-auto]') return containers.filter((c) => c.hasAttribute('data-dd-auto'));
+      if (sel === '[data-wap-rx-oculta]') return containers.filter((c) => c.hasAttribute('data-wap-rx-oculta'));
       if (sel === '.reply-box *') return opts.replyDesc ?? [];
       if (sel === '[data-popover-content] button') return opts.viaBotoes ?? []; // a lista «Via» do balão «Nova conversa»
       if (sel === '[data-dd-via-oculta]') return (opts.viaBotoes ?? []).filter((e) => e.hasAttribute('data-dd-via-oculta'));
@@ -371,7 +372,7 @@ function navegador(opts: {
       if (sel === '[data-dd-dia],[data-dd-hora],[data-dd-enviar],[data-dd-m]') return [...containers, ...containers.map((c) => c.props['time'] as No), ...(enviar ? [enviar] : [])].filter((e) => e.hasAttribute('data-dd-dia') || e.hasAttribute('data-dd-hora') || e.hasAttribute('data-dd-enviar') || e.hasAttribute('data-dd-m'));
       return [];
     },
-    getElementById: (id: string) => (id === 'app' && !opts.semStore ? { __vue_app__: { config: { globalProperties: { $store: store, $router: { push: (c: string) => void rotas.push(c) } } } } } : null),
+    getElementById: (id: string) => (id === 'app' && !opts.semStore ? { __vue_app__: { config: { globalProperties: { $store: store, $router: { push: (c: string) => void rotas.push(c) } } } } } : (opts.ap?.ids ? (opts.ap.ids[id] ?? null) : (containers.find((c) => (c as unknown as { id: string }).id === id) ?? null))),
     styleSheets: opts.ap?.folhas ?? [],
     addEventListener: (t: string, f: (e: unknown) => void) => void (escutasDoc[t] ??= []).push(f),
     activeElement: opts.foco ?? null,
@@ -999,7 +1000,10 @@ test('nota privada também envia com Enter, pelo MESMO botão do Chatwoot (que d
   n.apertar({ key: 'Enter', target: e.alvo });
   assert.equal(e.enviar.clicks, 1);
   assert.equal(n.enviar!.getAttribute('data-dd-enviar'), 'Adicionar nota (↵)');
-  assert.ok(!/\/api\/|\.send\(|submit\(\)|requestSubmit|dispatchEvent|new KeyboardEvent/.test(JS.split("'/api/v1/accounts/'").join('')), 'só o clique no botão; nenhum envio próprio nem tecla sintética (a única rota é a API de atributos da etapa)');
+  // a ÚNICA exceção ao «nenhum evento sintético» é a setinha do balão (abrirMenuDoBalao), que só abre o menu nativo com um «contextmenu»; o teste da setinha confere isso
+  const semSeta = JS.slice(0, JS.indexOf('function abrirMenuDoBalao')) + JS.slice(JS.indexOf('function marcarSeta'));
+  assert.ok(JS.includes('function abrirMenuDoBalao') && JS.slice(JS.indexOf('function abrirMenuDoBalao'), JS.indexOf('function marcarSeta')).match(/\.dispatchEvent\(/g)!.length === 1);
+  assert.ok(!/\/api\/|\.send\(|submit\(\)|requestSubmit|dispatchEvent|new KeyboardEvent/.test(semSeta.split("'/api/v1/accounts/'").join('')), 'só o clique no botão; nenhum envio próprio nem tecla sintética (a única rota é a API de atributos da etapa)');
 });
 
 test('foco no campo de busca da lista aberta (respostas prontas, menção, variável) ou em botão (emoji): o Enter não é do modo', () => {
@@ -2872,7 +2876,7 @@ const attr = (n: No, c: string) => n.getAttribute(c);
 // uma tela de mentira com o menu lateral (Conversas + Sofia), a caixa de escrever e a lista com linhas; o estado do Chatwoot (caixas, pastas, conversas) vem por parâmetro
 function cenaCanais(extra: {
   path?: string; storage?: Record<string, string>; caixas?: typeof CX_CAIXAS; pastas?: Array<{ id: number; name: string; query?: unknown }>; largura?: number; semAgente?: boolean; fetch?: ReturnType<typeof servidor>['fetchFalso'];
-  linhas?: string[]; todas?: unknown[]; folhas?: Array<{ cssRules: Array<{ selectorText?: string; style: string[] }> }>; cores?: Record<string, string>; foraDas24?: boolean; semCookie?: boolean;
+  linhas?: string[]; todas?: unknown[]; mensagens?: Msg[]; ids?: Record<string, NoDom>; bolhas?: NoDom[]; folhas?: Array<{ cssRules: Array<{ selectorText?: string; style: string[] }> }>; cores?: Record<string, string>; foraDas24?: boolean; semCookie?: boolean;
 } = {}) {
   const dash = dom('a', '', [], { href: '/app/accounts/4/dashboard' }), agente = dom('a', '', [], { href: '#agente' });
   const ul = dom('ul', '', [dom('li', '', [dash]), ...(extra.semAgente ? [] : [dom('li', '', [agente])])]);
@@ -2897,9 +2901,9 @@ function cenaCanais(extra: {
     return srv.fetchFalso(url, init);
   });
   const n = navegador({
-    path: extra.path ?? '/app/accounts/4/conversations/3', storage: extra.storage ?? { 'dd-aparencia': 'wa' }, ...(extra.caixas && !extra.caixas.length ? {} : { mensagens: [] }), caixas: extra.caixas ?? CX_CAIXAS, pastasCw: extra.pastas, todas: extra.todas,
+    path: extra.path ?? '/app/accounts/4/conversations/3', storage: extra.storage ?? { 'dd-aparencia': 'wa' }, ...(extra.caixas && !extra.caixas.length ? {} : { mensagens: extra.mensagens ?? [] }), caixas: extra.caixas ?? CX_CAIXAS, pastasCw: extra.pastas, todas: extra.todas,
     fetch: fetchFalso as never, cookie: extra.semCookie ? '' : COOKIE_CW,
-    ap: { menu: [], lista, bolhas: [], raiz, nativa: dom('a'), folhas: extra.folhas, cores: extra.cores },
+    ap: { menu: [], lista, bolhas: extra.bolhas ?? [], ids: extra.ids, raiz, nativa: dom('a'), folhas: extra.folhas, cores: extra.cores },
   });
   const rotulos = () => (attr(raiz.querySelector('[data-wap-canais]') as NoDom, 'data-assin') ?? '').split(',');
   const canal = (c: string) => raiz.acharTodos('[data-wap-canais] a').find((a) => a.getAttribute('data-c') === c)!;
@@ -3207,6 +3211,39 @@ test('PRÉVIA DA LISTA: o resumo da IA («Sofia respondeu», «Sofia voltou a at
   // a escolha volta a «Atual»: some tudo, inclusive o selo
   semVisual(c.n); passar(c.n);
   assert.deepEqual(c.previas.map((x) => [x.pv.hasAttribute('data-wap-ult'), x.pv.hasAttribute('data-wap-ultia')]), [[false, false], [false, false], [false, false], [false, false]]);
+});
+
+test('QUEM MANDOU na lista: a nossa ganha data-wap-quem (Sofia / 1º nome / Celular / Robô, pela regra do rótulo do balão), a do paciente data-wap-pac; a que falhou ganha data-wap-quem-st; nota e nome repetido ficam sem; muda na hora e some ao voltar a «Atual»', () => {
+  const m = (message_type: number, sender?: unknown, extra: object = {}) => ({ message_type, ...(sender ? { sender } : {}), ...extra });
+  const conv = (nome: string, msgs: unknown[], extra: object = {}) => ({ meta: { sender: { name: nome } }, messages: msgs, ...extra });
+  const todas = [
+    conv('Ana', [m(0)]), conv('Beto', [m(1, { type: 'agent_bot', name: 'Sofia' })]), conv('Carla', [m(1, { type: 'user', name: 'Maria Teste' })]),
+    conv('Duda', [m(1, null, { content_attributes: { external_echo: true } })]), conv('Eva', [m(0)]), conv('Eva', [m(1, { type: 'user', name: 'Bia' })]),
+    conv('Fabi', [m(1, { type: 'user', name: 'Bia' }, { private: true, content: 'qualquer nota' })], { last_non_activity_message: { private: true, content: 'qualquer nota' } }),
+    conv('Gabi', [m(2)], { last_non_activity_message: m(1, { type: 'user', name: '🤖 Robô automático' }) }),
+    // a Sofia publicada pelo conector (com a marca) e que FALHOU: «Sofia», sem ✓✓
+    conv('Hugo', [m(1, { type: 'user', id: 2, name: '🤖 Robô automático' }, { content_attributes: { dd_sofia: true }, status: 'failed' })]),
+    // só mensagens velhas carregadas; a da lista (mais nova) é do paciente — vale ela, como no Chatwoot
+    conv('Ivo', [m(1, { type: 'agent_bot', name: 'Sofia' }, { created_at: 100 })], { last_non_activity_message: m(0, { type: 'contact', name: 'Ivo' }, { created_at: 200 }) }),
+    // a da lista era uma NOTA; depois chegou (pelo websocket, só em messages) a resposta da Sofia: a linha sai do «🔒 Nota interna» e mostra «✓✓ Sofia:»
+    conv('Juca', [m(1, { type: 'user', name: 'Bia' }, { private: true, content: 'qualquer nota', created_at: 300 }), m(1, { type: 'agent_bot', name: 'Sofia' }, { created_at: 400 })], { last_non_activity_message: m(1, { type: 'user', name: 'Bia' }, { private: true, content: 'qualquer nota', created_at: 300 }) }),
+  ];
+  const c = cenaCanais({ linhas: ['Ana', 'Beto', 'Carla', 'Duda', 'Eva', 'Fabi', 'Gabi', 'Hugo', 'Ivo', 'Juca'], todas });
+  rodar(JS, c.n);
+  assert.deepEqual(c.previas.map((x) => x.pv.getAttribute('data-wap-quem')), [null, 'Sofia', 'Maria', 'Celular', null, null, 'Robô', 'Sofia', null, 'Sofia']);
+  assert.deepEqual(c.previas.map((x) => x.pv.getAttribute('data-wap-quem-st')), [null, null, null, null, null, null, null, 'falhou', null, null]);
+  assert.deepEqual(c.previas.map((x) => x.pv.hasAttribute('data-wap-pac')), [true, false, false, false, false, false, false, false, true, false]);
+  assert.equal(c.previas[9]!.pv.hasAttribute('data-wap-ult'), false, 'a nota deixou de ser a última: sem resumo de nota');
+  assert.equal(c.previas[5]!.pv.getAttribute('data-wap-ult'), '🔒 Nota interna', 'a nota segue com o resumo dela');
+  assert.equal(c.chamadas.filter((x) => x.url.includes('/messages')).length, 0, 'nunca busca mensagem');
+  // a equipe respondeu a Ana: na passada seguinte a linha vira nossa
+  (todas[0]!.messages as unknown[]).push(m(1, { type: 'user', name: 'Fulana Teste' }));
+  passar(c.n);
+  assert.equal(c.previas[0]!.pv.getAttribute('data-wap-quem'), 'Fulana');
+  assert.equal(c.previas[0]!.pv.hasAttribute('data-wap-pac'), false);
+  // volta a «Atual»: some tudo
+  semVisual(c.n); passar(c.n);
+  assert.ok(c.previas.every((x) => !x.pv.hasAttribute('data-wap-quem') && !x.pv.hasAttribute('data-wap-quem-st') && !x.pv.hasAttribute('data-wap-pac')));
 });
 
 test('CANAIS + MENU CLARO + PRÉVIA: o código novo só lê o estado do Chatwoot, não observa o DOM, não usa timer nem HTML injetado; as únicas escritas são criar a pasta «WhatsApp», tirar a Treinamento dela e relê-las', () => {
@@ -3743,3 +3780,204 @@ test('TRATAMENTO: conversa do Tratamento que escolhe etapa COMERCIAL pergunta e,
     desfazerNo(n).filhos[1]!.click(); await esperar();
     assert.deepEqual(srv.estado.atributos, { etapa: 'Fechou', funil: 'Tratamento', etapa_tratamento: 'Em tratamento' });
   }));
+
+test('VISTO na lista (15/12): lido = data-wap-tk=read, entregue = delivered, só saiu = sent; a do paciente, a nota, a que falhou e o nome repetido ficam sem; muda na hora e some ao voltar a «Atual»', () => {
+  const m = (message_type: number, status: string, sender?: unknown, extra: object = {}) => ({ message_type, status, ...(sender ? { sender } : {}), ...extra });
+  const conv = (nome: string, msgs: unknown[], extra: object = {}) => ({ meta: { sender: { name: nome } }, messages: msgs, ...extra });
+  const maria = { type: 'user', name: 'Maria Teste' };
+  const todas = [
+    conv('Ana', [m(1, 'read', maria)]), conv('Beto', [m(1, 'delivered', maria)]), conv('Carla', [m(1, 'sent', { type: 'agent_bot', name: 'Sofia' })]),
+    conv('Duda', [m(1, 'failed', maria)]), conv('Eva', [m(0, 'read')]),
+    conv('Fabi', [m(1, 'read', maria, { private: true, content: 'qualquer nota' })], { last_non_activity_message: { private: true, content: 'qualquer nota' } }),
+    conv('Gabi', [m(1, 'read', maria)]), conv('Gabi', [m(1, 'read', maria)]),
+  ];
+  const c = cenaCanais({ linhas: ['Ana', 'Beto', 'Carla', 'Duda', 'Eva', 'Fabi', 'Gabi'], todas });
+  rodar(JS, c.n);
+  assert.deepEqual(c.previas.map((x) => x.pv.getAttribute('data-wap-tk')), ['read', 'delivered', 'sent', null, null, null, null]);
+  assert.deepEqual(c.previas.map((x) => x.pv.getAttribute('data-wap-quem')), ['Maria', 'Maria', 'Sofia', 'Maria', null, null, null], 'o prefixo de quem mandou convive com o visto');
+  // o paciente leu: a linha vira azul na passada seguinte
+  (todas[1]!.messages as Array<{ status: string }>)[0]!.status = 'read';
+  (todas[2]!.messages as Array<{ status: string }>)[0]!.status = 'delivered';
+  passar(c.n);
+  assert.deepEqual(c.previas.map((x) => x.pv.getAttribute('data-wap-tk')).slice(0, 3), ['read', 'read', 'delivered']);
+  semVisual(c.n); passar(c.n);
+  assert.ok(c.previas.every((x) => !x.pv.hasAttribute('data-wap-tk')), 'voltou a «Atual»: some tudo');
+});
+
+test('VISTO na lista: autor que não se sabe (sem prefixo) também ganha o visto no lugar da flecha', () => {
+  const todas = [{ meta: { sender: { name: 'Ana' } }, messages: [{ message_type: 1, status: 'read' }] }];
+  const c = cenaCanais({ linhas: ['Ana'], todas });
+  rodar(JS, c.n);
+  assert.equal(c.previas[0]!.pv.getAttribute('data-wap-quem'), null, 'sem autor conhecido não se inventa o nome');
+  assert.equal(c.previas[0]!.pv.getAttribute('data-wap-tk'), 'read');
+});
+
+test('NÃO LIDAS (15/12): a bolinha é a NATIVA do Chatwoot (span.bg-n-teal-9, que só escreve «9+»): acima de 9 ganha data-wap-nl com o número («99+» no máximo); até 9 e nome repetido ficam como o Chatwoot faz; nenhuma bolinha nova', () => {
+  const conv = (nome: string, n: number) => ({ meta: { sender: { name: nome } }, messages: [], unread_count: n });
+  const c = cenaCanais({ linhas: ['Ana', 'Beto', 'Carla', 'Duda', 'Duda'], todas: [conv('Ana', 25), conv('Beto', 150), conv('Carla', 4), conv('Duda', 30), conv('Duda', 30)] });
+  const bolinhas = c.previas.map((x) => { const b = dom('span', 'bg-n-teal-9'); x.no.appendChild(b); return b; });
+  rodar(JS, c.n);
+  assert.deepEqual(bolinhas.map((b) => b.getAttribute('data-wap-nl')), ['25', '99+', null, null, null]);
+  assert.equal(c.previas.every((x) => x.no.filhos.filter((f) => f.tag === 'span').length === 1), true, 'uma bolinha só por linha (a nativa)');
+  // a equipe leu a da Ana (sobraram 3 não lidas): o atributo sai na passada seguinte
+  const todas = (c.n.ctx.document as { getElementById: (i: string) => { __vue_app__: { config: { globalProperties: { $store: { getters: { getAllConversations: Array<{ unread_count: number }> } } } } } } }).getElementById('app').__vue_app__.config.globalProperties.$store.getters.getAllConversations;
+  todas[0]!.unread_count = 3; passar(c.n);
+  assert.deepEqual(bolinhas.map((b) => b.getAttribute('data-wap-nl')), [null, '99+', null, null, null]);
+  semVisual(c.n); passar(c.n);
+  assert.ok(bolinhas.every((b) => !b.hasAttribute('data-wap-nl')), 'voltou a «Atual»: some');
+});
+
+test('REAÇÕES (15/12): o emoji que responde a uma mensagem vira o selo no balão-alvo (data-wap-rx); o balão solto só some (data-wap-rx-oculta) com o alvo NA TELA; alvo que não carregou = a reação continua visível; alvo saiu da tela = o emoji volta', () => {
+  const bal = (lado: string) => dom('div', lado, [], { 'data-bubble-name': 'text' });
+  const cont = (id: number, b: NoDom) => Object.assign(dom('div', 'message-bubble-container', [b]), { id: 'message' + id });
+  const b10 = bal('right-bubble'), c10 = cont(10, b10), b11 = bal('left-bubble'), c11 = cont(11, b11), b12 = bal('left-bubble'), c12 = cont(12, b12), b13 = bal('left-bubble'), c13 = cont(13, b13);
+  const b15 = bal('right-bubble'), c15 = cont(15, b15);
+  const ids: Record<string, NoDom> = { message10: c10, message11: c11, message12: c12, message13: c13, message15: c15 };
+  const msg = (id: number, message_type: number, content: string, extra: object = {}) => ({ id, created_at: 100 + id, message_type, content, ...extra });
+  const c = cenaCanais({
+    ids, bolhas: [c10, c11, c12, c13, c15], caixas: [CX_CAIXAS[1]!, CX_CAIXAS[0]!], // a 1ª caixa (a da conversa aberta) é a da API (Evolution)
+    mensagens: [
+      msg(10, 1, 'Bom dia, tudo bem?'),
+      msg(11, 0, '👍', { content_attributes: { in_reply_to: 10 } }),   // reação ao 10 (na tela)
+      msg(12, 0, '❤️', { content_attributes: { in_reply_to: 99 } }),  // reação a uma mensagem que NÃO carregou
+      msg(13, 0, '👍', { content_attributes: {} }),                   // emoji solto, sem alvo: é mensagem comum
+      msg(15, 1, '👍', { content_attributes: { in_reply_to: 10 } }),  // a EQUIPE respondeu «👍» citando pelo Atende: é resposta, não reação
+    ],
+  });
+  rodar(JS, c.n);
+  assert.equal(b10.getAttribute('data-wap-rx'), '👍', 'o selo vai no balão-alvo');
+  assert.equal(c11.hasAttribute('data-wap-rx-oculta'), true, 'o emoji solto some: o alvo está na tela');
+  assert.equal(c12.hasAttribute('data-wap-rx-oculta'), false, 'alvo fora da tela: a reação continua visível como antes');
+  assert.equal(c13.hasAttribute('data-wap-rx-oculta') || b13.hasAttribute('data-wap-rx'), false, 'emoji sem alvo é mensagem comum');
+  assert.equal(b11.hasAttribute('data-wap-rx') || b12.hasAttribute('data-wap-rx'), false);
+  assert.equal(c15.hasAttribute('data-wap-rx-oculta'), false, 'a resposta da equipe com o mesmo emoji continua com o balão');
+  // o eco do celular da clínica também reage ao mesmo alvo: as duas aparecem no selo
+  const store = (c.n.ctx.document as { getElementById: (i: string) => { __vue_app__: { config: { globalProperties: { $store: { getters: { getSelectedChat: { messages: unknown[] } } } } } } } }).getElementById('app');
+  store.__vue_app__.config.globalProperties.$store.getters.getSelectedChat.messages.push(msg(14, 1, '😂', { content_attributes: { in_reply_to: 10, external_echo: true } }));
+  passar(c.n);
+  assert.equal(b10.getAttribute('data-wap-rx'), '👍😂');
+  // o alvo saiu da tela (a lista virtualiza): o selo some e o emoji solto VOLTA
+  delete ids.message10;
+  passar(c.n);
+  assert.equal(b10.hasAttribute('data-wap-rx'), false);
+  assert.equal(c11.hasAttribute('data-wap-rx-oculta'), false, 'sem o alvo na tela a reação não pode sumir');
+});
+
+test('SETINHA ⌄: o único evento sintético do modo é o «contextmenu» (abre o menu nativo); nenhum clique, tecla ou envio sintético', () => {
+  const f = JS.slice(JS.indexOf('function abrirMenuDoBalao'), JS.indexOf('function marcarSeta'));
+  assert.deepEqual([...f.matchAll(/new (\w+Event)\(\s*'(\w+)'/g)].map((m) => `${m[1]}:${m[2]}`), ['MouseEvent:contextmenu']);
+  assert.ok(!/\.click\(|KeyboardEvent|submit|\/api\//.test(f));
+});
+
+test('SETINHA ⌄ (15/12): só o balão com TEXTO (.prose) ganha o botão; áudio/imagem sem texto ficam sem (lá o menu do Chatwoot não abriria); o clique dispara o «contextmenu» NO TEXTO, na posição do botão; some ao voltar a «Atual»', () => {
+  const citado = dom('div', 'prose', [dom('p', '', [], {}, 'Mensagem citada')]);
+  const texto = dom('div', 'prose', [dom('p', '', [], {}, 'Olá')]);
+  const comTexto = dom('div', 'left-bubble', [citado, texto], { 'data-bubble-name': 'text' });
+  const audio = dom('div', 'left-bubble', [dom('div', 'skip-context-menu')], { 'data-bubble-name': 'audio' });
+  const cont50 = Object.assign(dom('div', 'message-bubble-container', [comTexto]), { id: 'message50' });
+  const mensagens: Array<{ id: number; created_at: number; message_type: number; content_attributes?: Record<string, unknown> }> = [];
+  // a NOTA PRIVADA (balão amarelo) fica sem setinha: o botão viraria o último filho do balão e a regra do modo que esconde a linha «10:00 🔒» (>div:last-child:not(:first-child)) deixaria de valer
+  const hora = dom('div', 'text-xs', [], {}, '10:00');
+  const nota = dom('div', 'right-bubble bg-n-solid-amber', [dom('div', 'prose', [dom('p', '', [], {}, 'Nota interna')]), hora], { 'data-bubble-name': 'text' });
+  const c = cenaCanais({ ids: { message50: cont50 }, mensagens });
+  c.raiz.appendChild(cont50); c.raiz.appendChild(dom('div', 'message-bubble-container', [nota])); c.raiz.appendChild(dom('div', 'message-bubble-container', [audio]));
+  const disparos: Array<{ tipo: string; x: number; y: number; bolhas: boolean }> = [];
+  const p = texto.filhos[0]!, pCitado = citado.filhos[0]!;
+  Object.assign(pCitado, { dispatchEvent: () => { disparos.push({ tipo: 'ERRADO-citado', x: 0, y: 0, bolhas: false }); return true; } });
+  Object.assign(p, { dispatchEvent: (e: { type: string; clientX: number; clientY: number; bubbles: boolean }) => { disparos.push({ tipo: e.type, x: e.clientX, y: e.clientY, bolhas: e.bubbles }); return true; } });
+  Object.assign(c.n.ctx, { MouseEvent: class { constructor(public type: string, init: Record<string, unknown>) { Object.assign(this, init); } } });
+  rodar(JS, c.n);
+  const setas = (b: NoDom) => b.filhos.filter((f) => f.hasAttribute('data-wap-seta'));
+  assert.equal(setas(comTexto).length, 1, 'o balão de texto ganha o botão');
+  assert.equal(setas(audio).length, 0, 'áudio sem texto: sem setinha');
+  assert.equal(setas(nota).length, 0, 'nota privada: sem setinha');
+  assert.equal(nota.filhos[nota.filhos.length - 1], hora, 'a linha da hora segue sendo o ÚLTIMO filho do balão da nota (a regra que a esconde depende disso)');
+  const s = setas(comTexto)[0]!;
+  assert.equal(s.tag, 'button'); assert.equal((s as unknown as { type: string }).type, 'button'); assert.equal(s.getAttribute('aria-label'), 'Mais opções da mensagem');
+  passar(c.n);
+  assert.equal(setas(comTexto).length, 1, 'uma passada não duplica o botão');
+  // o clique abre o menu nativo: contextmenu no TEXTO (não no balão), na posição de baixo do botão
+  Object.assign(s, { getBoundingClientRect: () => ({ left: 300, bottom: 140 }) });
+  let parou = 0; s.escutas.click!.forEach((f) => f({ preventDefault: () => {}, stopPropagation: () => { parou++; }, currentTarget: s }));
+  assert.deepEqual(disparos, [{ tipo: 'contextmenu', x: 300, y: 140, bolhas: true }], 'o menu abre no texto da PRÓPRIA mensagem, não no da citação que vem antes');
+  assert.equal(parou, 1, 'o clique não segue para o balão');
+  // o texto some do balão (mensagem apagada, imagem trocada): a setinha sai junto
+  comTexto.filhos.splice(comTexto.filhos.indexOf(texto), 1); comTexto.filhos.splice(comTexto.filhos.indexOf(citado), 1);
+  passar(c.n);
+  assert.equal(setas(comTexto).length, 0);
+  // mensagem apagada não tem Responder/Copiar: a setinha sai (e não volta enquanto estiver apagada)
+  comTexto.appendChild(texto); passar(c.n); assert.equal(setas(comTexto).length, 1, 'o texto voltou: a setinha volta');
+  mensagens.push({ id: 50, created_at: 1, message_type: 0, content_attributes: { deleted: true } }); passar(c.n);
+  assert.equal(setas(comTexto).length, 0, 'apagada: sem setinha');
+  mensagens.length = 0; passar(c.n); assert.equal(setas(comTexto).length, 1, 'deixou de estar apagada: a setinha volta');
+  // com «Atual» as setinhas saem
+  semVisual(c.n); passar(c.n);
+  assert.equal(setas(comTexto).length, 0, 'voltou a «Atual»: some tudo');
+});
+
+test('MENSAGEM APAGADA (15/12): content_attributes.deleted marca o contêiner (eu = a nossa, ele = a que chegou); a que não está apagada, a que não está na tela e o «Atual» ficam sem; a marca sai quando a mensagem deixa de estar apagada', () => {
+  const cont = (id: number) => Object.assign(dom('div', 'message-bubble-container', [dom('div', 'left-bubble', [], { 'data-bubble-name': 'text' })]), { id: 'message' + id });
+  const c10 = cont(10), c11 = cont(11), c12 = cont(12), c13 = cont(13);
+  const ids: Record<string, NoDom> = { message10: c10, message11: c11, message12: c12 };
+  const msg = (id: number, message_type: number, deleted?: boolean) => ({ id, created_at: 100 + id, message_type, content: 'Esta mensagem foi excluída', ...(deleted ? { content_attributes: { deleted: true } } : {}) });
+  const mensagens = [msg(10, 0, true), msg(11, 1, true), msg(12, 0), msg(13, 1, true)];
+  const c = cenaCanais({ ids, bolhas: [c10, c11, c12, c13], mensagens });
+  c.raiz.appendChild(c10); c.raiz.appendChild(c11); c.raiz.appendChild(c12);
+  rodar(JS, c.n);
+  assert.equal(c10.getAttribute('data-wap-apagada'), 'ele', 'a que chegou');
+  assert.equal(c11.getAttribute('data-wap-apagada'), 'eu', 'a nossa');
+  assert.equal(c12.hasAttribute('data-wap-apagada'), false, 'mensagem normal');
+  assert.equal(c13.hasAttribute('data-wap-apagada'), false, 'fora da tela (sem contêiner): nada a marcar');
+  // o paciente apagou outra: entra na passada seguinte; a nossa deixou de estar apagada: a marca sai
+  mensagens[2]!.content_attributes = { deleted: true }; delete mensagens[1]!.content_attributes;
+  passar(c.n);
+  assert.equal(c12.getAttribute('data-wap-apagada'), 'ele'); assert.equal(c11.hasAttribute('data-wap-apagada'), false);
+  // voltou a «Atual»: some tudo
+  semVisual(c.n); passar(c.n);
+  assert.ok([c10, c12].every((x) => !x.hasAttribute('data-wap-apagada')));
+});
+
+test('PÍLULA DO DIA (15/12): a reação ESCONDIDA não leva o rótulo do dia: se ela é a 1ª do dia, o «Hoje» vai para a 1ª mensagem que aparece', () => {
+  const mensagens: Msg[] = [
+    { id: 1, created_at: meioDia(1), message_type: 1, content: 'Bom dia' },
+    { id: 2, created_at: meioDia(0), message_type: 0, content: '👍', content_attributes: { in_reply_to: 1 } }, // reação do paciente, 1ª do dia
+    { id: 3, created_at: meioDia(0) + 60, message_type: 1, content: 'Posso ajudar?' },
+  ];
+  const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens, caixas: [CX_CAIXAS[1]!] }); // caixa da API (Evolution)
+  rodar(JS, n);
+  passar(n); passar(n);
+  assert.equal(n.containers[1]!.hasAttribute('data-wap-rx-oculta'), true, 'a reação (alvo na tela) está escondida');
+  assert.equal(n.containers[1]!.hasAttribute('data-dd-dia'), false, 'a escondida não carrega a pílula');
+  assert.equal(n.containers[2]!.getAttribute('data-dd-dia'), 'Hoje', 'a pílula vai para a 1ª que aparece');
+  assert.equal(n.containers[0]!.getAttribute('data-dd-dia'), 'Ontem');
+  // o alvo saiu da tela: a reação volta a aparecer e leva a pílula de novo
+  n.containers[0]!.setAttribute('data-message-id', '999'); n.containers.splice(0, 1);
+  passar(n); passar(n);
+  assert.equal(n.containers[0]!.hasAttribute('data-wap-rx-oculta'), false);
+  assert.equal(n.containers[0]!.getAttribute('data-dd-dia'), 'Hoje');
+  assert.equal(n.containers[1]!.hasAttribute('data-dd-dia'), false);
+});
+
+test('REAÇÕES só nas caixas da API (Evolution): no WhatsApp oficial (a reação chega sem texto; emoji com in_reply_to é resposta de verdade), no Instagram e sem caixa conhecida nada é marcado nem escondido', () => {
+  const bal = () => dom('div', 'left-bubble', [], { 'data-bubble-name': 'text' });
+  const cena = (caixas: typeof CX_CAIXAS) => {
+    const b10 = bal(), c10 = Object.assign(dom('div', 'message-bubble-container', [b10]), { id: 'message10' }), c11 = Object.assign(dom('div', 'message-bubble-container', [bal()]), { id: 'message11' });
+    const n = cenaCanais({ ids: { message10: c10, message11: c11 }, bolhas: [c10, c11], caixas, mensagens: [
+      { id: 10, created_at: 110, message_type: 1, content: 'Bom dia' }, { id: 11, created_at: 111, message_type: 0, content: '🙏', content_attributes: { in_reply_to: 10 } },
+    ] });
+    rodar(JS, n.n);
+    return { b10, c11, n };
+  };
+  const api = cena([CX_CAIXAS[1]!]);
+  assert.equal(api.b10.getAttribute('data-wap-rx'), '🙏'); assert.equal(api.c11.hasAttribute('data-wap-rx-oculta'), true);
+  for (const outra of [CX_CAIXAS[0]!, CX_CAIXAS[2]!, CX_CAIXAS[3]!]) {
+    const c = cena([outra]);
+    assert.equal(c.b10.hasAttribute('data-wap-rx'), false, outra.channel_type + ': sem selo');
+    assert.equal(c.c11.hasAttribute('data-wap-rx-oculta'), false, outra.channel_type + ': o emoji segue como mensagem');
+  }
+  // a conversa passou da caixa API para a oficial (abriu outra): as marcas saem
+  const trocar = cena([CX_CAIXAS[1]!]);
+  (trocar.n.n.ctx.document as { getElementById: (i: string) => { __vue_app__: { config: { globalProperties: { $store: { getters: Record<string, unknown> } } } } } }).getElementById('app').__vue_app__.config.globalProperties.$store.getters['inboxes/getInboxes'] = [{ ...CX_CAIXAS[1]!, channel_type: 'Channel::Whatsapp' }];
+  passar(trocar.n.n);
+  assert.equal(trocar.b10.hasAttribute('data-wap-rx'), false); assert.equal(trocar.c11.hasAttribute('data-wap-rx-oculta'), false);
+});

@@ -18,6 +18,8 @@ import { sinalDaUnidade } from '../agent/prompt-composer.js';
 import { decisaoDaTrava, estadoDoJaEPaciente, pacienteNoCartao, type MotivoDePaciente } from './ja-e-paciente.js';
 import { registrarSimulacao } from './so-no-papel.js';
 import { desfechoImpossivel, motivoParaEvitar, passarPeloPortaoDoDegrau } from './follow-up-um-cerebro.js';
+import { optOut } from './etiquetas-auto.js';
+import { conversaPediuParaSair, MOTIVO_OPT_OUT_NO_CARTAO, MOTIVO_PEDIU_PARA_SAIR, vereditoNaHoraDoEnvio } from './follow-up-trava-final.js';
 
 const SWEEP_MS = 60_000;
 
@@ -75,6 +77,8 @@ interface EstadoDoLead {
   titulo: string | null;
   /** O cartão diz que a consulta já foi feita ou o tratamento fechado: já é paciente, não é lead parado (chave `ja-e-paciente`). */
   paciente: MotivoDePaciente | null;
+  /** O cartão diz «não contatar» (etiqueta NAO_PERTURBAR/NO_FOLLOW_UP/… ou «✓ Opt-out WhatsApp» = Sim): a régua para de vez. */
+  naoContatar: boolean;
 }
 
 /**
@@ -190,6 +194,7 @@ async function etapasDosLeads(unit: {
         pagouAntecipado: pagouOAntecipado(l.custom_fields_values),
         titulo: l.name ?? null,
         paciente: pacienteNoCartao(l, Math.floor(Date.now() / 1000)),
+        naoContatar: optOut(l),
       });
     }
     cacheEtapas.set(unit.id, { em: Date.now(), mapa });
@@ -373,6 +378,12 @@ async function varrer(): Promise<void> {
         // Pausa por janela do widget (com data de volta): vale mesmo que a caixinha não tenha sido marcada.
         if (estado.pausada || (await leadPausadoPorJanela(unit.id, Number(conv.leadId)))) continue;
 
+        // Opt-out no cartão (etiqueta NAO_PERTURBAR e afins, «✓ Opt-out WhatsApp»): a régua não lia (só a recuperação-agenda). Para de vez.
+        if (estado.naoContatar) {
+          await pararPorSaida(unit.slug, conv, MOTIVO_OPT_OUT_NO_CARTAO, 'decisao');
+          continue;
+        }
+
         if (ehIntocavel(estado.lossReasonId)) {
           await prisma.conversation
             .update({
@@ -463,6 +474,13 @@ async function varrer(): Promise<void> {
         });
         if (!ultima || ultima.role !== 'assistant') continue;
 
+        // «SAIR», «Não quero receber», «me tira dessa lista» em QUALQUER fala do paciente desta conversa (inclusive a resposta a uma onda de disparo):
+        // nunca mais degrau. `addMessage` já para a escada quando a frase chega; isto cobre quem pediu antes da trava existir (Salto: 12 pacientes, 21 degraus).
+        if (conversaPediuParaSair(await textosDoPaciente(conv.id))) {
+          await pararPorSaida(unit.slug, conv, MOTIVO_PEDIU_PARA_SAIR, 'decisao');
+          continue;
+        }
+
         // Chave `ja-e-paciente`: quem já fez a consulta ou fechou o tratamento não é lead parado — nem a escada de Pix lhe serve (Acailândia 26/11:
         // «valor promocional de R$250» ao paciente que tinha acabado de ser atendido; Tatuí 02/12: Pix antecipado a quem já estava EM TRATAMENTO).
         // Só olha o cartão (já lido) e só roda quando o degrau SAIRIA agora (passou pelos filtros acima): ligada, para a escada desta conversa
@@ -529,13 +547,14 @@ async function varrer(): Promise<void> {
         // janela de deploy) viam os dois o degrau 0 e mandavam os dois — Lucilene,
         // Araguaína, 05/09/2026, duas cobranças com 3 s de diferença. Com a reserva
         // atômica, o segundo encontra o passo já avançado e não faz nada.
+        const reservadoEm = new Date();
         const reserva = await prisma.conversation.updateMany({
           where: { id: conv.id, followUpStep: conv.followUpStep, followUpStoppedReason: null },
-          data: { followUpStep: alvo + 1, followUpLastAt: new Date() },
+          data: { followUpStep: alvo + 1, followUpLastAt: reservadoEm },
         });
         if (reserva.count !== 1) continue;
 
-        await enviarDegrau(unit, conv, proximo, alvo, ESCADA_DA_REGRA.length, estado.titulo, estado.statusId);
+        await enviarDegrau(unit, conv, proximo, alvo, ESCADA_DA_REGRA.length, estado.titulo, estado.statusId, reservadoEm);
       }
     }
   } catch (err) {
@@ -543,6 +562,57 @@ async function varrer(): Promise<void> {
   } finally {
     rodando = false;
   }
+}
+
+/** As falas do paciente desta conversa (as 200 mais novas): é nelas que se procura o pedido de saída. */
+async function textosDoPaciente(conversationId: string): Promise<string[]> {
+  const msgs = await prisma.message.findMany({
+    where: { conversationId, role: 'user' },
+    orderBy: { createdAt: 'desc' },
+    take: 200,
+    select: { content: true },
+  });
+  return msgs.map((m) => m.content);
+}
+
+/** Para a escada desta conversa de vez (pedido de saída / opt-out). O log é a prova em produção: «degrau barrado». */
+async function pararPorSaida(slug: string, conv: { id: string; leadId: string }, motivo: string, quando: 'decisao' | 'envio'): Promise<void> {
+  await prisma.conversation.update({ where: { id: conv.id }, data: { followUpStoppedReason: motivo } }).catch(() => undefined);
+  logger.info({ unit: slug, conversationId: conv.id, leadId: conv.leadId, motivo, quando }, 'follow-up: degrau barrado — paciente pediu para sair ou tem opt-out');
+}
+
+/** Relê tudo o que pode ter mudado enquanto a IA escrevia o degrau e devolve o veredito (`follow-up-trava-final.ts`). */
+async function vereditoAgora(
+  unit: Parameters<typeof emPausa>[0] & { id: string; followUpEnabled: boolean; kommoPausedFieldId: number | null },
+  conversationId: string,
+  leadId: number,
+  passoReservado: number,
+  reservadoEm: Date,
+  kommo: ReturnType<typeof createKommoClient>,
+) {
+  const [conversa, ultima, textos, pausadaPorJanela] = await Promise.all([
+    prisma.conversation.findUnique({ where: { id: conversationId }, select: { followUpStoppedReason: true, followUpStep: true } }),
+    prisma.message.findFirst({ where: { conversationId }, orderBy: { createdAt: 'desc' }, select: { role: true, createdAt: true } }),
+    textosDoPaciente(conversationId),
+    leadPausadoPorJanela(unit.id, leadId),
+  ]);
+  let cartao: { pausada: boolean; naoContatar: boolean } | null = null;
+  try {
+    const lead = await kommo.getLead(leadId);
+    const campoPausa = unit.kommoPausedFieldId ? lead.custom_fields_values?.find((f) => f.field_id === unit.kommoPausedFieldId) : undefined;
+    cartao = { pausada: campoMarcado(campoPausa?.values?.[0]?.value) || pausadaPorJanela, naoContatar: optOut(lead) };
+  } catch (err) {
+    logger.warn({ err: String(err), leadId }, 'follow-up: não consegui reler o cartão antes de enviar');
+  }
+  return vereditoNaHoraDoEnvio({
+    conversa,
+    passoReservado,
+    ultima,
+    reservadoEm,
+    textosDoPaciente: textos,
+    unidade: { followUpEnabled: unit.followUpEnabled, emPausa: emPausa(unit) },
+    cartao,
+  });
 }
 
 /**
@@ -558,6 +628,7 @@ async function enviarDegrau(
   totalDegraus: number,
   tituloDoCartao: string | null,
   statusId: number | null,
+  reservadoEm: Date,
 ): Promise<void> {
   const leadId = Number(conv.leadId);
   const devolver = () =>
@@ -618,6 +689,18 @@ async function enviarDegrau(
     }
 
     const kommo = createKommoClient(unitCompleta);
+    // ÚLTIMO PORTÃO: a IA levou segundos escrevendo. Relê a conversa, a unidade e o cartão AGORA (paciente respondeu? pediu para sair? a equipe pausou?
+    // a clínica desligou?). Medido: 20 degraus em 30 d saíram 0–8 s depois de o paciente escrever.
+    const veredito = await vereditoAgora(unitCompleta, conv.id, leadId, indice + 1, reservadoEm, kommo);
+    if (veredito.tipo === 'parar') {
+      await pararPorSaida(unit.slug, conv, veredito.motivo, 'envio');
+      return;
+    }
+    if (veredito.tipo === 'esperar') {
+      logger.info({ unit: unit.slug, conversationId: conv.id, leadId, degrau: indice + 1, motivo: veredito.motivo }, 'follow-up: degrau segurado na hora do envio');
+      if (veredito.devolverPasso) await devolver();
+      return;
+    }
     await kommo.sendChatReply({ leadId, text: texto, chatId: null, talkId: null, contactId: null });
 
     if (indice + 1 >= totalDegraus) {

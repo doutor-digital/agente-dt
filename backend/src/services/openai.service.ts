@@ -63,7 +63,9 @@ const MODEL_PRICES: Record<string, ModelPrice> = {
 // chamada normal, então o custo medido saía ~10 % acima do real.
 const CACHE_MULTIPLIERS: Record<string, { read: number; write5m: number; write1h: number }> = {
   anthropic: { read: 0.1, write5m: 1.25, write1h: 2 },
-  openai: { read: 0.5, write5m: 0, write1h: 0 },
+  // OpenAI não cobra a mais para gravar no cache, mas o token gravado é ENTRADA paga a preço cheio. A Responses API (Luna, 14/12/2026) informa
+  // `cache_write_tokens`, que chega aqui como gravação: com 0 aqui a 1ª chamada de cada conversa sairia quase de graça no custo.
+  openai: { read: 0.5, write5m: 1, write1h: 1 },
   google: { read: 0.25, write5m: 0, write1h: 0 },
 };
 

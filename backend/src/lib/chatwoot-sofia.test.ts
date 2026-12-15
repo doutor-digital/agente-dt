@@ -932,3 +932,96 @@ test('nome no contato (nome fora da lista): grava só se a resposta da Sofia no 
   const sem = await rodar('Claro! Em que posso ajudar?', 9202);
   assert.deepEqual([sem.gravados, sem.notas], [[], []]);
 });
+
+test('rastro do turno no banco: a frente respondeu → o trace leva o passo da frente e o id vai às chamadas ao modelo; quem pede a frente NÃO muda', async () => {
+  const pedido = { unit: unidade(), falas: [{ role: 'user' as const, content: 'quero marcar' }], conversa: CONVERSA, modo: 'ligado' as const, lida: lida(), caixa: 2, chat: chatFalso().chat };
+  const gravado: { abertos: string[]; passos: Array<{ title: string; payload: unknown }>; fechos: Array<Record<string, unknown>> } = { abertos: [], passos: [], fechos: [] };
+  const abrirRastro = async (a: { traceId: string }) => {
+    gravado.abertos.push(a.traceId);
+    return {
+      traceId: a.traceId,
+      passo: (p: { title: string; payload: unknown }) => void gravado.passos.push(p),
+      meta: () => undefined,
+      fechar: async (f: Record<string, unknown>) => void gravado.fechos.push(f),
+    };
+  };
+  const vistas: Array<Record<string, unknown>> = [];
+  const rodarTeste = (async (_u: Unit, _f: unknown, opts: Record<string, any>) => {
+    vistas.push(opts);
+    await opts.registrarDaFrente?.({ kind: 'THINKING', title: '🪶 IA da frente (claude-haiku-5-5) respondeu', payload: { respondeu: true, modelo: 'claude-haiku-5-5', ferramentas: [] }, latencyMs: 5 });
+    return { ok: true as const, reply: 'Oi! Me conta o que você sente?', actions: [], timeline: [], meta: { base: 'vivo' as const, model: 'x', iterations: 1, totalLatencyMs: 1, tokens: null, costUsd: null } };
+  }) as never;
+  const antes = process.env.IA_BARATA_NA_FRENTE_SLUGS;
+  try {
+    process.env.IA_BARATA_NA_FRENTE_SLUGS = '*';
+    const r = await rodarSofiaDoChatwoot(pedido, { rodarTeste, abrirRastro: abrirRastro as never });
+    assert.ok(r, 'a Sofia respondeu como sempre');
+    assert.equal(gravado.abertos.length, 1);
+    assert.equal(vistas[0].traceIdDoRastro, gravado.abertos[0], 'as chamadas ao modelo gravam llm_calls.trace_id com o id do rastro');
+    assert.equal(gravado.passos.length, 1);
+    assert.match(gravado.passos[0].title, /IA da frente/);
+    assert.equal(gravado.fechos.length, 1);
+    assert.equal((gravado.fechos[0].resultado as { resposta: string }).resposta, r!.resposta);
+    // sem o rastro (testes, chave de emergência): o laço não recebe `traceId` e nada muda
+    const sem = [] as Array<Record<string, unknown>>;
+    const rodarSem = (async (_u: Unit, _f: unknown, opts: Record<string, unknown>) => {
+      sem.push(opts);
+      return { ok: true as const, reply: 'Oi! Me conta o que você sente?', actions: [], timeline: [], meta: { base: 'vivo' as const, model: 'x', iterations: 1, totalLatencyMs: 1, tokens: null, costUsd: null } };
+    }) as never;
+    const r2 = await rodarSofiaDoChatwoot(pedido, { rodarTeste: rodarSem });
+    assert.equal('traceIdDoRastro' in sem[0], false);
+    assert.equal(r2?.resposta, r?.resposta, 'a resposta é a mesma com e sem o rastro');
+  } finally {
+    if (antes === undefined) delete process.env.IA_BARATA_NA_FRENTE_SLUGS;
+    else process.env.IA_BARATA_NA_FRENTE_SLUGS = antes;
+  }
+});
+
+test('rastro do turno no banco: abrir ou fechar que LANÇAM não derrubam a resposta; erro do modelo fecha o rastro e segue lançando como antes', async () => {
+  const pedido = { unit: unidade(), falas: [{ role: 'user' as const, content: 'quero marcar' }], conversa: CONVERSA, modo: 'ligado' as const, lida: lida(), caixa: 2, chat: chatFalso().chat };
+  const ok = (async () => ({ ok: true as const, reply: 'Oi! Me conta o que você sente?', actions: [], timeline: [], meta: { base: 'vivo' as const, model: 'x', iterations: 1, totalLatencyMs: 1, tokens: null, costUsd: null } })) as never;
+  const r1 = await rodarSofiaDoChatwoot(pedido, { rodarTeste: ok, abrirRastro: (async () => { throw new Error('banco fora'); }) as never });
+  assert.ok(r1?.resposta, 'abrir lançou: a resposta sai igual');
+  const r2 = await rodarSofiaDoChatwoot(pedido, { rodarTeste: ok, abrirRastro: (async () => ({ traceId: 'x', passo: () => undefined, meta: () => undefined, fechar: async () => { throw new Error('banco fora'); } })) as never });
+  assert.ok(r2?.resposta, 'fechar lançou: a resposta sai igual');
+  const fechos: Array<Record<string, unknown>> = [];
+  const quebra = (async () => { throw new Error('modelo caiu'); }) as never;
+  await assert.rejects(
+    rodarSofiaDoChatwoot(pedido, { rodarTeste: quebra, abrirRastro: (async () => ({ traceId: 'x', passo: () => undefined, meta: () => undefined, fechar: async (f: Record<string, unknown>) => void fechos.push(f) })) as never }),
+    /modelo caiu/,
+  );
+  assert.equal(fechos.length, 1, 'o rastro foi fechado com o erro');
+  assert.ok(fechos[0].erro);
+});
+
+test('rastro do turno no banco: um fechamento que PENDURA não atrasa a resposta ao paciente', async () => {
+  const pedido = { unit: unidade(), falas: [{ role: 'user' as const, content: 'quero marcar' }], conversa: CONVERSA, modo: 'ligado' as const, lida: lida(), caixa: 2, chat: chatFalso().chat };
+  const ok = (async () => ({ ok: true as const, reply: 'Oi! Me conta o que você sente?', actions: [], timeline: [], meta: { base: 'vivo' as const, model: 'x', iterations: 1, totalLatencyMs: 1, tokens: null, costUsd: null } })) as never;
+  const penduraFecho = (async () => ({ traceId: 'x', passo: () => undefined, meta: () => undefined, fechar: () => new Promise(() => undefined) })) as never;
+  const r = await Promise.race([rodarSofiaDoChatwoot(pedido, { rodarTeste: ok, abrirRastro: penduraFecho }), new Promise<'preso'>((res) => setTimeout(() => res('preso'), 3000))]);
+  assert.notEqual(r, 'preso', 'a resposta não espera o banco fechar o rastro');
+});
+
+test('rastro do turno no banco: a continuação do portão «um cérebro» (rascunho, modo seco) NÃO abre rastro', async () => {
+  const pedido = { unit: unidade(), falas: [{ role: 'user' as const, content: 'quero marcar' }], conversa: CONVERSA, modo: 'seco' as const, lida: lida(), caixa: 2, chat: chatFalso().chat };
+  let abertos = 0;
+  const vistas: Array<Record<string, unknown>> = [];
+  const rodarTeste = (async (_u: Unit, _f: unknown, opts: Record<string, unknown>) => {
+    vistas.push(opts);
+    return { ok: true as const, reply: 'Oi! Me conta o que você sente?', actions: [], timeline: [], meta: { base: 'vivo' as const, model: 'x', iterations: 1, totalLatencyMs: 1, tokens: null, costUsd: null } };
+  }) as never;
+  const abrirRastro = (async () => { abertos++; return { traceId: 'x', passo: () => undefined, meta: () => undefined, fechar: async () => undefined }; }) as never;
+  await rodarSofiaDoChatwoot({ ...pedido, continuacao: 'lembre a consulta' }, { rodarTeste, abrirRastro });
+  assert.equal(abertos, 0, 'continuação = só rascunho: não é turno respondido nem entra na medida');
+  assert.equal('traceIdDoRastro' in vistas[0], false);
+  await rodarSofiaDoChatwoot(pedido, { rodarTeste, abrirRastro });
+  assert.equal(abertos, 1, 'a rodada normal em modo seco segue com rastro (e o modo vai no passo final)');
+});
+
+test('rastro do turno no banco: o id do trace leva a conta e a conversa', async () => {
+  const ids: string[] = [];
+  const abrirRastro = (async (a: { traceId: string }) => { ids.push(a.traceId); return { traceId: null, passo: () => undefined, meta: () => undefined, fechar: async () => undefined }; }) as never;
+  const ok = (async () => ({ ok: true as const, reply: 'Oi!', actions: [], timeline: [], meta: { base: 'vivo' as const, model: 'x', iterations: 1, totalLatencyMs: 1, tokens: null, costUsd: null } })) as never;
+  await rodarSofiaDoChatwoot({ unit: unidade(), falas: [{ role: 'user' as const, content: 'oi' }], conversa: CONVERSA, modo: 'ligado' as const, lida: lida(), caixa: 2, chat: chatFalso().chat }, { rodarTeste: ok, abrirRastro });
+  assert.match(ids[0], new RegExp(`^cw-[^-]+-${CONVERSA}-\\d+$`));
+});

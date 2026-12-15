@@ -76,7 +76,17 @@ test('a chave no CRM: só Parauapebas; desligada por padrão; fora da lista é S
 
 test('o Kommo ficou IGUAL: a lista de unidades e a lista de ferramentas do Kommo são as de antes, e Parauapebas continua DESLIGADA no caminho do Kommo mesmo com a chave ligada', async () => {
   // Imperatriz entrou no Kommo em 14/12 (teste de 2 semanas); Parauapebas segue FORA do Kommo
-  assert.deepEqual([...UNIDADES_DO_PILOTO_IA_BARATA], [ARAGUAINA, 'doutor-hernia-imperatriz']);
+  // as 6 da Suzanne entraram no Kommo em 14/12 17:07 (teste até 01/01/2027)
+  assert.deepEqual([...UNIDADES_DO_PILOTO_IA_BARATA], [
+    ARAGUAINA,
+    'doutor-hernia-imperatriz',
+    'doutor-hernia-maraba',
+    'doutor-hernia-acailandia',
+    'doutor-hernia-rioverde',
+    'doutor-hernia-balsas',
+    'doutor-hernia-canaa',
+    'doutor-hernia-porto',
+  ]);
   assert.deepEqual(
     [...PODE_SOZINHA].sort(),
     ['aplicar_tag', 'atribuir_responsavel', 'atualizar_titulo_lead', 'consultar_modelos', 'criar_tarefa', 'definir_valor_lead', 'mover_etapa', 'registrar_campo', 'remover_tag', 'responder', 'resumir_lead_para_sdr'],
@@ -105,7 +115,17 @@ test('frenteLigadaNoCrm: chave ligada E Anthropic E modelo da unidade que não p
 test('catálogo da tela: a chave existe para as duas unidades (a trava de verdade é a do código, por caminho)', () => {
   const a = AUTOMACOES.find((x) => x.id === 'ia-barata-na-frente');
   assert.ok(a);
-  assert.deepEqual(a.soNasUnidades, [ARAGUAINA, 'doutor-hernia-imperatriz', PARAUAPEBAS]);
+  assert.deepEqual(a.soNasUnidades, [
+    ARAGUAINA,
+    'doutor-hernia-imperatriz',
+    PARAUAPEBAS,
+    'doutor-hernia-maraba',
+    'doutor-hernia-acailandia',
+    'doutor-hernia-rioverde',
+    'doutor-hernia-balsas',
+    'doutor-hernia-canaa',
+    'doutor-hernia-porto',
+  ]);
   assert.equal(a.temSeco, false);
   assert.equal(a.quandoVazio, 'desligado');
 });
