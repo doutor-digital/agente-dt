@@ -283,6 +283,11 @@ test('conversaJaAcabou: o «?» de um link (mapa da confirmação) não é pergu
   // (link com número, como quase todo link, continua barrando pela regra do número: não mexi nela)
   assert.equal(conversaJaAcabou(conversa(['eu', RECADO], ['ele', 'Ok obrigada'], ['eu', 'Por nada! Qualquer coisa é só chamar. https://maps.example.com/search/?api=abc&query=Rua'], ['ele', 'Tá bem'])), true);
   assert.equal(conversaJaAcabou(conversa(['eu', RECADO], ['ele', 'Ok obrigada'], ['eu', `Por nada! Qualquer coisa é só chamar. ${mapa}`], ['ele', 'Tá bem'])), false, 'número no link: igual à main');
+  // a pergunta colada no link (com emoji, aspas) continua pergunta, na regra 2 e na 4
+  for (const fim of ['https://dr.com.br/agendar?', 'https://dr.com.br/agendar?💙', '("https://dr.com.br/agendar?")']) {
+    assert.equal(conversaJaAcabou(conversa(['eu', RECADO], ['ele', 'Ok obrigada'], ['eu', `Por nada! Conseguiu abrir ${fim}`], ['ele', 'Tá bem'])), false, fim);
+    assert.equal(conversaJaAcabou(conversa(['eu', `Conseguiu abrir ${fim}`], ['ele', 'Ok obrigada'], ['eu', DESPEDIDA], ['ele', 'Tá bem'])), false, fim);
+  }
   // pergunta de verdade junto do link continua pergunta
   assert.equal(conversaJaAcabou(conversa(['eu', RECADO], ['ele', 'Ok obrigada'], ['eu', `Por nada! ${mapa} Qual o seu nome?`], ['ele', 'Tá bem'])), false);
   assert.equal(conversaJaAcabou(conversa(['eu', `Seu endereço: ${mapa} Qual o seu nome?`], ['ele', 'Muito obrigado'], ['eu', DESPEDIDA_3799], ['ele', 'Obrigada'])), false);

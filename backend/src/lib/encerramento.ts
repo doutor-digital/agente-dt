@@ -122,7 +122,7 @@ export function semPerguntaMuletaNoFim(resposta: string): string {
 }
 
 /** Link não é fala: o «?» de uma URL («…/maps/search/?api=1&query=…») não é pergunta. Só para procurar «?» em `conversaJaAcabou`. A pontuação colada no fim («…abrir https://x.com/y?») fica: é a pergunta. */
-const semLinks = (texto: string): string => texto.replace(/https?:\/\/\S+/gi, (url) => ` ${/[.,;:!?)\]]+$/.exec(url)?.[0] ?? ''}`);
+const semLinks = (texto: string): string => texto.replace(/https?:\/\/\S+/gi, (url) => ` ${/[.,;:!?)\]»"'”’\p{Extended_Pictographic}\u{FE0F}]+$/u.exec(url)?.[0] ?? ''}`);
 
 /**
  * «Pergunta» de cortesia: a muleta («combinado?») que não espera resposta, só para procurar «?» em `conversaJaAcabou`. O texto devolvido nunca é enviado.
@@ -184,7 +184,7 @@ function soAgradeceu(turno: readonly FalaComHora[]): boolean {
  *  3. o turno do paciente antes do nosso bloco também era só encerramento (`ehEncerramento`, o vocabulário do Kommo), sem anexo e sem cumprimento («Bom dia» é o começo da
  *     conversa, não o fim);
  *  4. e esse turno respondia a uma fala nossa (sem ela, a conversa está começando) que tem texto, não oferecia horário e não perguntava nada (salvo a muleta «Combinado?» no
- *     fim): «Quer que eu veja os horários?» → «Sim» → «Posso reservar…» → «Ok» é aceite, não despedida. Se o turno de antes SÓ agradeceu («Muito obrigado»), o «?» de cortesia dessa fala nossa («…, tá?», «né?», «viu?», «certo?», «ok?», `semCortesiaParaProcurarPergunta`) não conta; pergunta de verdade e oferta de horário sim.
+ *     fim): «Quer que eu veja os horários?» → «Sim» → «Posso reservar…» → «Ok» é aceite, não despedida. Se o turno de antes SÓ agradeceu («Muito obrigado»), o «?» de cortesia dessa fala nossa não conta: lista fechada «tá?», «né?», «viu?» com MAIS TEXTO depois («Chega 15 min antes, tá? Te esperamos!») e as muletas («combinado?»…); «ok?», «certo?», «…pra você, tá?» no fim, pergunta de dado e oferta de horário contam (`semCortesiaParaProcurarPergunta`).
  *
  * O «?» de um link («…/maps/search/?api=1…») não conta como pergunta (`semLinks`), nas regras 2 e 4: a confirmação do agendamento leva o mapa e fazia a regra 4 recusar.
  *
