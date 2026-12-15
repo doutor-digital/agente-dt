@@ -101,6 +101,18 @@ test('UMA nota gigante (a mais nova) entra cortada em 1 200 e nada mais cabe; so
   assert.equal(r.elegiveis, 2);
 });
 
+test('nota mais antiga e CURTA que cabe no que sobra entra, mesmo depois de uma mais nova que não coube nem cortada (a ordem curta da equipe não se perde)', () => {
+  // 1 170 da mais nova; sobram 30: a do meio (500) não cabe e 30 é menos que o mínimo para cortar, então pula; a mais antiga tem 9 e cabe
+  const r = escolherRecado([
+    nota('IA: não ligar', { id: 1, created_at: seg('2026-12-15T08:00:00Z') }),
+    nota(`IA: ${'m'.repeat(500)}`, { id: 2, created_at: seg('2026-12-15T09:00:00Z') }),
+    nota(`IA: ${'n'.repeat(1170)}`, { id: 3, created_at: seg('2026-12-15T10:00:00Z') }),
+  ], SEM_INTEGRACAO);
+  assert.deepEqual(r.notas.map((n) => [...n.texto].length), [9, 1170], 'a curta («não ligar») e a gigante; a do meio ficou de fora');
+  assert.equal(r.notas[0]!.texto, 'não ligar');
+  assert.equal(r.cortadaNoTexto, false);
+});
+
 test('«IA:» sozinho (sem texto) não conta; nota sem data válida entra sem data; sem nota marcada o bloco é null', () => {
   const r = escolherRecado([nota('IA:'), nota('IA:   '), nota('IA: sem data', { created_at: undefined, id: 3 })], SEM_INTEGRACAO);
   assert.equal(r.elegiveis, 1);

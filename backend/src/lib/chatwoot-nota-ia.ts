@@ -118,14 +118,13 @@ export function escolherRecado(mensagens: readonly any[], integracao: ReadonlySe
     if (tamanho <= sobra) {
       dentro.push(n);
       sobra -= tamanho;
-    } else {
-      // a nota que estoura o que sobra: entra cortada, desde que dê para ler (a mais nova sempre dá: o orçamento está inteiro); depois dela nada mais cabe
-      if (sobra >= MINIMO_DE_TEXTO_CORTADO) {
-        dentro.push({ ...n, texto: cortar(n.texto, sobra) });
-        cortadaNoTexto = true;
-      }
+    } else if (sobra >= MINIMO_DE_TEXTO_CORTADO) {
+      // a nota que estoura o que sobra entra CORTADA (se der para ler) e fecha o orçamento
+      dentro.push({ ...n, texto: cortar(n.texto, sobra) });
+      cortadaNoTexto = true;
       break;
     }
+    // sobra menor que o mínimo legível e a nota não cabe: pula ESTA e tenta as mais antigas, que podem ser curtas («IA: não ligar») e caber
   }
   return { notas: dentro.reverse(), elegiveis: todas.length, cortadaNoTexto };
 }

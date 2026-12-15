@@ -240,7 +240,7 @@ select 'migration das 4 colunas por caixa rodou?' as item,
 select 'número e WABA da UNIDADE (a caixa 3)' as item, kapso_phone_number_id, waba_id, prefixo_modelos from unit_chatwoot where unit_id = $SQL_UNIDADE;
 select 'caixas cadastradas' as item, to_jsonb(c) - 'unit_id' as linha from unit_chatwoot_caixa c where c.unit_id = $SQL_UNIDADE order by c.caixa_id;
 select 'chave do contexto por paciente' as item, coalesce((select estado from unit_automacoes where unit_id = $SQL_UNIDADE and automacao = 'chatwoot-contexto-paciente'), '(sem linha = desligada)') as estado;
-select 'automações chatwoot-* LIGADAS em Parauapebas (valeriam para a caixa 10 SE ela fosse cadastrada sem lista, como as caixas 2 e 3; exceto chatwoot-enxerga-paciente, que só vale em caixa que a cita na lista)' as item, count(*) as qtd
+select 'automações chatwoot-* LIGADAS em Parauapebas (valeriam para a caixa 10 SE ela fosse cadastrada sem lista, como as caixas 2 e 3; desde 15/12/2026 isso vale também para chatwoot-enxerga-paciente: caixa sem lista recebe, caixa com lista só se a citar)' as item, count(*) as qtd
   from unit_automacoes where unit_id = $SQL_UNIDADE and automacao like 'chatwoot-%' and estado = 'ligado';
 select automacao, estado from unit_automacoes where unit_id = $SQL_UNIDADE and automacao like 'chatwoot-%' and estado <> 'desligado' order by 1;
 " ro
