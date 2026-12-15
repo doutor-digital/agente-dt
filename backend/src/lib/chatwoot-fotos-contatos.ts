@@ -9,9 +9,12 @@
  *  - Só contato SEM avatar, com conversa nos últimos N dias (`CHATWOOT_FOTOS_CONTATOS_DIAS`, padrão 30) numa caixa que fala com paciente (oficial ou Evolution) da unidade.
  *  - A instância é a da MESMA unidade (a caixa `evolution` dela em `unit_chatwoot_caixa`); unidade sem instância fica de fora. Nome de instância, número e chave nunca moram no código.
  *    A chave da instância vem de `CHATWOOT_FOTOS_EVO_CHAVES` (`slug=chave;slug2=chave2`); a URL, de `CHATWOOT_FOTOS_EVO_URL` (ou `HISTORICO_EVO_URL`, ou o endereço de sempre).
- *  - DEVAGAR: no máximo 1 consulta a cada 3 s (o piso não se muda por variável) e um teto por 24 h (`CHATWOOT_FOTOS_CONTATOS_TETO_DIA`, padrão 150). Lote por volta limitado.
+ *  - DEVAGAR: no máximo 1 consulta a cada 3 s e uma volta a cada 20 min, no mínimo (os dois pisos não se mudam por variável, só se alongam), e um teto por 24 h
+ *    (`CHATWOOT_FOTOS_CONTATOS_TETO_DIA`: padrão 30 na 1ª semana; a variável sobe até a TRAVA de 150, nunca mais). Lote por volta limitado.
+ *  - SÓ LIGA COM A INSTÂNCIA CONECTADA: antes de cada volta pergunta `GET /instance/connectionState`; se não vier `open`, a volta é pulada sem gravar nada (uma instância desconectada ou freada
+ *    responde 200 com foto nula, e isso virava «sem foto» por 30 dias). E se TODAS as 30 primeiras consultas da volta vierem sem foto, a volta para sem gravar nada (com log).
  *  - LEMBRA quem já foi tentado (achou ou não): uma linha em `chatwoot_regua_disparo` (regra `foto-contato`, conversa 0, `texto` = achou|sem-foto) e só tenta de novo depois de
- *    `CHATWOOT_FOTOS_CONTATOS_REPETIR_DIAS` (padrão 30). Falha de rede ou da Evolution NÃO é lembrada (tenta na próxima volta); 3 falhas seguidas ou resposta de recusa (401/403/404/429) paravam a volta.
+ *    `CHATWOOT_FOTOS_CONTATOS_REPETIR_DIAS` (padrão 30). Falha de rede ou da Evolution NÃO é lembrada (tenta na próxima volta); 3 falhas seguidas ou resposta 401/403/404/429 (QUALQUER 404: a Evolution não responde 404 por número) param a volta.
  *  - A foto só vale se a resposta é do MESMO telefone consultado (o `wuid` confere); resposta de outro número é descartada.
  *  - Nunca imprime telefone, nome, endereço da foto nem chave: o log só tem contagem.
  */
@@ -25,8 +28,13 @@ import { chamar, contaChatwootDoAmbiente, contextoDaCaixa, contextoDoAmbiente, t
 export const REGRA_DA_FOTO = 'foto-contato';
 /** o piso entre duas consultas à Evolution: a variável pode ENCOMPRIDAR o intervalo, nunca encurtar */
 export const INTERVALO_MINIMO_MS = 3_000;
-const TETO_PADRAO = 150;
-const TETO_MAXIMO = 2_000;
+/** o teto diário: PADRÃO de 30 por dia (1ª semana); a variável pode baixar ou subir, mas NUNCA acima da TRAVA de 150 */
+export const TETO_PADRAO = 30;
+export const TETO_TRAVA = 150;
+/** as primeiras consultas de uma volta que decidem o «só null»: se TODAS vierem sem foto, a volta para sem gravar nada (instância freada/desconectada responde 200 com foto nula) */
+export const AMOSTRA_DO_SO_NULL = 30;
+/** o piso entre duas voltas: a variável pode ALONGAR o ciclo, nunca encurtar */
+export const CICLO_MINIMO_MS = 20 * 60_000;
 const DIAS_PADRAO = 30;
 const REPETIR_PADRAO = 30;
 /** quantos contatos uma volta consulta no máximo (a volta dura ~lote × intervalo) */
@@ -48,9 +56,16 @@ export interface ConfigDasFotos {
   chaves: Readonly<Record<string, string>>;
 }
 
+/** Inteiro entre `min` e `max`; fora disso (ou lixo) vale o padrão. A TRAVA do teto não é «padrão»: ver `inteiroComTrava`. */
 function inteiro(v: string | undefined, padrao: number, min: number, max: number): number {
   const n = Number(String(v ?? '').trim());
   return Number.isInteger(n) && n >= min && n <= max ? n : padrao;
+}
+
+/** O ciclo entre voltas: o da variável, mas nunca menor que 20 min. Lixo = 20 min. */
+export function cicloDasFotosMs(e: NodeJS.ProcessEnv = process.env): number {
+  const n = Number(String(e.CHATWOOT_FOTOS_CONTATOS_CICLO_MS ?? '').trim());
+  return Number.isFinite(n) && n > 0 ? Math.max(CICLO_MINIMO_MS, n) : CICLO_MINIMO_MS;
 }
 
 export function configDasFotos(e: NodeJS.ProcessEnv = process.env): ConfigDasFotos {
@@ -66,7 +81,7 @@ export function configDasFotos(e: NodeJS.ProcessEnv = process.env): ConfigDasFot
   return {
     contas,
     modo: String(e.CHATWOOT_FOTOS_CONTATOS_MODO ?? '').trim().toLowerCase() === 'ligado' ? 'ligado' : 'seco',
-    tetoPorDia: inteiro(e.CHATWOOT_FOTOS_CONTATOS_TETO_DIA, TETO_PADRAO, 1, TETO_MAXIMO),
+    tetoPorDia: Math.min(TETO_TRAVA, inteiro(e.CHATWOOT_FOTOS_CONTATOS_TETO_DIA, TETO_PADRAO, 1, Number.MAX_SAFE_INTEGER)), // acima da TRAVA vale a TRAVA
     intervaloMs: Math.max(INTERVALO_MINIMO_MS, inteiro(e.CHATWOOT_FOTOS_CONTATOS_INTERVALO_MS, INTERVALO_MINIMO_MS, 0, 600_000)),
     dias: inteiro(e.CHATWOOT_FOTOS_CONTATOS_DIAS, DIAS_PADRAO, 1, 365),
     repetirDias: inteiro(e.CHATWOOT_FOTOS_CONTATOS_REPETIR_DIAS, REPETIR_PADRAO, 1, 365),
@@ -157,7 +172,10 @@ export interface PortasDasFotos {
   tentativasDesde(caixa: number, desdeMs: number): Promise<number>;
   /** os contatos consultados desde `desdeMs` (não se consulta de novo antes de a janela passar) */
   jaTentados(caixa: number, desdeMs: number): Promise<Set<number>>;
-  registrar(caixa: number, contatoId: number, resultado: 'achou' | 'sem-foto'): Promise<void>;
+  /** `ja-tinha`: a Evolution achou a foto, mas o contato já tinha ganhado uma (consulta feita e gasta do teto) */
+  registrar(caixa: number, contatoId: number, resultado: 'achou' | 'sem-foto' | 'ja-tinha'): Promise<void>;
+  /** a instância da unidade está conectada (`open`)? Qualquer outra resposta, ou erro, vale «não» */
+  instanciaAberta(): Promise<boolean>;
   buscarFoto(telefone: string): Promise<ResultadoDaBusca>;
   /** o contato ainda está sem foto? (a lista pode ter horas: alguém pode ter posto uma foto, e a do WhatsApp não a sobrescreve) */
   semFotoAinda(contatoId: number): Promise<boolean>;
@@ -166,7 +184,7 @@ export interface PortasDasFotos {
   anotarFalha(caixa: number): void;
 }
 
-export type MotivoDoFim = 'fim' | 'teto' | 'lote' | 'falhas' | 'fatal' | 'seco' | 'sem-candidato';
+export type MotivoDoFim = 'fim' | 'teto' | 'lote' | 'falhas' | 'fatal' | 'seco' | 'sem-candidato' | 'desconectada' | 'so-null';
 
 export interface ResumoDaVolta {
   motivo: MotivoDoFim;
@@ -174,6 +192,7 @@ export interface ResumoDaVolta {
   consultados: number;
   achou: number;
   semFoto: number;
+  jaTinha: number;
   falhas: number;
 }
 
@@ -187,14 +206,26 @@ export async function voltaDasFotos(
   cfg: Pick<ConfigDasFotos, 'modo' | 'tetoPorDia' | 'intervaloMs' | 'repetirDias'>,
   portas: PortasDasFotos,
 ): Promise<{ resumo: ResumoDaVolta; sobra: Candidato[] }> {
-  const resumo: ResumoDaVolta = { motivo: 'fim', candidatos: 0, consultados: 0, achou: 0, semFoto: 0, falhas: 0 };
+  const resumo: ResumoDaVolta = { motivo: 'fim', candidatos: 0, consultados: 0, achou: 0, semFoto: 0, jaTinha: 0, falhas: 0 };
   const agora = portas.agora();
   const tentados = await portas.jaTentados(alvo.caixaEvolution, agora - cfg.repetirDias * DIA_MS);
   const pendentes = fila.filter((c) => !tentados.has(c.contatoId));
   resumo.candidatos = pendentes.length;
   if (cfg.modo !== 'ligado') return { resumo: { ...resumo, motivo: 'seco' }, sobra: pendentes };
   if (!pendentes.length) return { resumo: { ...resumo, motivo: 'sem-candidato' }, sobra: [] };
+  // instância desconectada ou freada: a Evolution responde 200 com foto nula; nada disso pode virar «sem foto» por 30 dias
+  if (!(await portas.instanciaAberta().catch(() => false))) return { resumo: { ...resumo, motivo: 'desconectada' }, sobra: pendentes };
   let restante = cfg.tetoPorDia - (await portas.tentativasDesde(alvo.caixaEvolution, agora - DIA_MS));
+  const amostra = Math.min(AMOSTRA_DO_SO_NULL, cfg.tetoPorDia);
+  // a volta só roda com folga para a amostra inteira: sem ela o «só null» nunca seria julgado (o teto de 24 h devolve as vagas aos poucos)
+  if (restante < amostra) return { resumo: { ...resumo, motivo: 'teto' }, sobra: pendentes };
+  /** os «sem foto» das primeiras consultas só são lembrados depois de a amostra provar que a instância devolve foto (ao menos uma) */
+  let seguraSemFoto: Candidato[] | null = [];
+  const soltar = async () => {
+    const lote = seguraSemFoto ?? [];
+    seguraSemFoto = null;
+    for (const x of lote) await portas.registrar(alvo.caixaEvolution, x.contatoId, 'sem-foto');
+  };
   let seguidas = 0;
   let proximo = 0;
   /** quem falhou volta ao fim da fila (não é lembrado no banco), mas só até `MAX_FALHAS_POR_CONTATO`: um número que sempre dá erro não trava a fila para sempre */
@@ -241,13 +272,30 @@ export async function voltaDasFotos(
       seguidas = 0;
       restante--;
       resumo.semFoto++;
-      await portas.registrar(alvo.caixaEvolution, c.contatoId, 'sem-foto');
+      if (seguraSemFoto) {
+        seguraSemFoto.push(c);
+        if (resumo.consultados >= amostra && resumo.achou === 0 && resumo.jaTinha === 0 && resumo.falhas === 0 && resumo.semFoto === resumo.consultados) {
+          // 100% null nas primeiras consultas: instância freada ou sem acesso. Nada é lembrado; as consultas gastam do teto e os contatos voltam ao fim da fila
+          for (let i = 0; i < seguraSemFoto.length; i++) portas.anotarFalha(alvo.caixaEvolution);
+          falhados.push(...seguraSemFoto);
+          seguraSemFoto = null;
+          resumo.motivo = 'so-null';
+          break;
+        }
+      } else {
+        await portas.registrar(alvo.caixaEvolution, c.contatoId, 'sem-foto');
+      }
+      if (seguraSemFoto && resumo.consultados >= amostra) await soltar(); // a amostra fechou com ao menos uma foto/falha: quem ficou segurado vale
       continue;
     }
     try {
       if (!(await portas.semFotoAinda(c.contatoId))) {
+        // já ganhou foto (da equipe, de outra volta): não se sobrescreve. A consulta à Evolution foi feita: gasta do teto e fica anotada
         seguidas = 0;
-        continue; // já ganhou foto (da equipe, de outra volta): não se sobrescreve
+        restante--;
+        resumo.jaTinha++;
+        await portas.registrar(alvo.caixaEvolution, c.contatoId, 'ja-tinha');
+        continue;
       }
       await portas.gravarAvatar(c.contatoId, r.url);
     } catch {
@@ -262,7 +310,9 @@ export async function voltaDasFotos(
     restante--;
     resumo.achou++;
     await portas.registrar(alvo.caixaEvolution, c.contatoId, 'achou');
+    if (seguraSemFoto) await soltar(); // houve foto: a instância responde de verdade, os «sem foto» segurados valem
   }
+  if (seguraSemFoto) await soltar(); // a volta acabou antes de fechar a amostra (poucos candidatos ou teto): não há o que julgar
   return { resumo, sobra: [...pendentes.slice(proximo), ...falhados] };
 }
 
@@ -276,6 +326,18 @@ export function urlDaFotoValida(u: unknown): string | null {
     return x.protocol === 'https:' ? x.toString() : null;
   } catch {
     return null;
+  }
+}
+
+/** `GET /instance/connectionState/<instância>` → está `open`? Erro, recusa ou qualquer outro estado = não. */
+export async function instanciaEstaAberta(o: { url: string; instancia: string; chave: string }, buscar: typeof fetch = fetch): Promise<boolean> {
+  try {
+    const r = await buscar(`${o.url}/instance/connectionState/${encodeURIComponent(o.instancia)}`, { headers: { apikey: o.chave }, signal: AbortSignal.timeout(15_000) });
+    if (!r.ok) return false;
+    const j = (await r.json().catch(() => null)) as { instance?: { state?: unknown }; state?: unknown } | null;
+    return String(j?.instance?.state ?? j?.state ?? '').toLowerCase() === 'open';
+  } catch {
+    return false;
   }
 }
 
@@ -294,13 +356,8 @@ export async function buscarFotoNaEvolution(
   } catch {
     return { tipo: 'falha', fatal: false };
   }
-  // recusa de chave e freio da Evolution: parar a volta (insistir só piora)
-  if (r.status === 401 || r.status === 403 || r.status === 429) return { tipo: 'falha', fatal: true };
-  if (r.status === 404) {
-    // 404 de «a instância não existe» para a volta; 404 de um número sem WhatsApp/sem foto é só aquele contato
-    const texto = await r.text().catch(() => '');
-    return /instance/i.test(texto) ? { tipo: 'falha', fatal: true } : { tipo: 'sem-foto' };
-  }
+  // recusa de chave, instância que não existe (QUALQUER 404: a Evolution não responde 404 por número) e freio: parar a volta, sem gravar nada (insistir só piora)
+  if (r.status === 401 || r.status === 403 || r.status === 404 || r.status === 429) return { tipo: 'falha', fatal: true };
   if (!r.ok) return { tipo: 'falha', fatal: false };
   const j = (await r.json().catch(() => null)) as { wuid?: unknown; profilePictureUrl?: unknown } | null;
   const url = urlDaFotoValida(j?.profilePictureUrl);
@@ -344,6 +401,7 @@ function portasReais(alvo: AlvoDaUnidade, cfg: ConfigDasFotos, ctx: ContextoChat
         if ((err as { code?: string })?.code !== 'P2002') throw err;
       }
     },
+    instanciaAberta: () => instanciaEstaAberta({ url: cfg.url, instancia: alvo.instancia, chave }),
     buscarFoto: (telefone) => buscarFotoNaEvolution({ url: cfg.url, instancia: alvo.instancia, chave, telefone }),
     async gravarAvatar(contatoId, url) {
       await chamar(ctx, 'PATCH', `contacts/${contatoId}`, { corpo: { avatar_url: url }, baixa: true, origem: 'fotos-contatos' });
@@ -371,7 +429,7 @@ async function listarCandidatos(ctx: ContextoChatwoot, alvo: AlvoDaUnidade, dias
 
 // ── o worker ──────────────────────────────────────────────────────────────────────────────────────
 
-const CICLO_MS = Number(process.env.CHATWOOT_FOTOS_CONTATOS_CICLO_MS) || 20 * 60_000;
+const CICLO_MS = cicloDasFotosMs();
 const PRIMEIRO_CICLO_MS = 4 * 60_000;
 let timer: NodeJS.Timeout | null = null;
 let primeira: NodeJS.Timeout | null = null;
@@ -409,7 +467,9 @@ export async function varrerAsFotos(env: NodeJS.ProcessEnv = process.env): Promi
           }
           const { resumo, sobra } = await voltaDasFotos(alvo, estado.fila, cfg, portasReais(alvo, cfg, ctx, chave ?? ''));
           estado.fila = sobra;
-          logger.info({ unit: alvo.slug, modo: cfg.modo, ...resumo, naFila: sobra.length }, 'fotos-contatos: volta');
+          // volta que parou por motivo anormal vai como AVISO (nada foi lembrado nela): instância fora, freada (só null), recusada ou com falhas
+          const anormal = ['desconectada', 'so-null', 'fatal', 'falhas'].includes(resumo.motivo);
+          (anormal ? logger.warn : logger.info).call(logger, { unit: alvo.slug, modo: cfg.modo, ...resumo, naFila: sobra.length }, anormal ? `fotos-contatos: volta pulada ou parada (${resumo.motivo})` : 'fotos-contatos: volta');
         } catch (err) {
           // só a classe e o status: a mensagem do erro do Chatwoot pode trazer o corpo da resposta (nome, endereço da foto)
           logger.warn({ status: (err as { status?: number })?.status ?? null, erro: (err as Error)?.name ?? 'Error', unit: alvo.slug }, 'fotos-contatos: a volta falhou (ignorado)');
