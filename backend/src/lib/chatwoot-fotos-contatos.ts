@@ -18,6 +18,8 @@
  *    Resposta sem foto grava `so-null`. Se a volta achar ao menos UMA foto de verdade (a instância responde), as `so-null` DESTA volta são PROMOVIDAS a `sem-foto` (UPDATE da mesma linha).
  *    Se as 30 primeiras consultas da volta vierem todas sem foto, a volta para; elas ficam `so-null` (1 dia) e não há nada a desfazer.
  *  - Quando 401/403/404/429 (QUALQUER 404: a Evolution não responde 404 por número) param a volta, NADA é gravado no contato: a culpa não é dele. 3 falhas seguidas também param a volta.
+ *  - Volta que para por recusa OU por «só null» PAUSA a unidade por 3 h; a pausa é uma linha no banco (`foto-contato-pausa`), então sobrevive a deploy e reinício.
+ *  - O contato é conferido no Chatwoot ANTES de consultar a Evolution (já tem foto = pula, sem consulta, sem linha, sem gastar teto).
  *  - A foto só vale se a resposta é do MESMO telefone consultado (o `wuid` confere); resposta de outro número é descartada.
  *  - Nunca imprime telefone, nome, endereço da foto nem chave: o log só tem contagem.
  */
@@ -265,15 +267,30 @@ export async function voltaDasFotos(
       resumo.motivo = 'lote';
       break;
     }
+    const c = pendentes[proximo++]!;
+    // ANTES de gastar a consulta à Evolution (e o teto): o contato pode ter ganhado foto (da equipe, de outra volta) desde que a lista foi lida. Sem consulta não há linha nem espera
+    try {
+      if (!(await portas.semFotoAinda(c.contatoId))) {
+        resumo.jaTinha++;
+        continue;
+      }
+    } catch {
+      resumo.falhas++; // o Chatwoot falhou: não é consulta à Evolution (nada gravado, não gasta teto); 3 seguidas param a volta
+      if (++seguidas >= FALHAS_SEGUIDAS_PARA_PARAR) {
+        resumo.motivo = 'falhas';
+        break;
+      }
+      continue;
+    }
     if (resumo.consultados > 0) {
       await portas.dormir(cfg.intervaloMs);
       // a instância pode cair no meio da volta: reconfere de tempos em tempos
       if (resumo.consultados % CONFERIR_INSTANCIA_A_CADA === 0 && !(await portas.instanciaAberta().catch(() => false))) {
         resumo.motivo = 'desconectada';
+        proximo--; // este contato nem foi consultado: segue na fila
         break;
       }
     }
-    const c = pendentes[proximo++]!;
     resumo.consultados++;
     let r: ResultadoDaBusca;
     try {
@@ -475,9 +492,27 @@ let primeira: NodeJS.Timeout | null = null;
 let rodando = false;
 /** a fila de cada unidade (em memória; o banco é quem lembra quem já foi tentado, então um reinício só refaz a leitura) */
 const filas = new Map<string, { fila: Candidato[]; listadoEm: number }>();
-/** unidade que levou recusa da Evolution (chave errada, instância inexistente, freio): não é tentada de novo antes disto (nada é gravado nos contatos, então o teto não protegeria) */
-const pararAte = new Map<string, number>();
-export const PAUSA_DEPOIS_DE_RECUSA_MS = 3 * 60 * 60_000;
+/**
+ * PAUSA da unidade, GRAVADA NO BANCO (sobrevive a deploy e reinício): uma linha `foto-contato-pausa` (conversa 0, caixa Evolution da unidade). Pausam a volta por 3 h:
+ * `fatal` (chave errada, instância inexistente, freio: nada é gravado nos contatos, então o teto não protegeria) e `so-null` (instância freada ou sem acesso: o teto até protegeria, mas
+ * a volta repetiria a mesma amostra a cada 20 min). Linha própria (regra diferente de `foto-contato`): não entra na conta do teto.
+ */
+export const REGRA_DA_PAUSA = 'foto-contato-pausa';
+export const PAUSA_MS = 3 * 60 * 60_000;
+export const MOTIVOS_QUE_PAUSAM: readonly string[] = ['fatal', 'so-null'];
+
+export async function unidadePausada(caixa: number, agora = Date.now()): Promise<boolean> {
+  const l = await prisma.chatwootReguaDisparo.findFirst({ where: { caixa, conversationId: 0, regra: REGRA_DA_PAUSA, criadoEm: { gte: new Date(agora - PAUSA_MS) } }, select: { id: true } });
+  return !!l;
+}
+
+export async function pausarUnidade(caixa: number, motivo: string, agora = Date.now()): Promise<void> {
+  try {
+    await prisma.chatwootReguaDisparo.create({ data: { caixa, conversationId: 0, regra: REGRA_DA_PAUSA, chave: String(agora), modo: 'ligado', texto: motivo } });
+  } catch (err) {
+    if ((err as { code?: string })?.code !== 'P2002') throw err;
+  }
+}
 /** o motivo da última volta de cada unidade (só para o log não repetir o mesmo aviso a cada 20 min) */
 const motivoAnterior = new Map<string, string>();
 
@@ -494,7 +529,7 @@ export async function varrerAsFotos(env: NodeJS.ProcessEnv = process.env): Promi
     for (const conta of cfg.contas) {
       for (const alvo of alvosDaConta(conta, contaAmbiente)) {
         try {
-          if ((pararAte.get(alvo.slug) ?? 0) > Date.now()) continue;
+          if (await unidadePausada(alvo.caixaEvolution)) continue; // recusa ou só-null nas últimas 3 h (gravado no banco)
           const chave = cfg.chaves[alvo.slug];
           if (cfg.modo === 'ligado' && !chave) {
             logger.warn({ unit: alvo.slug }, 'fotos-contatos: sem a chave da instância (CHATWOOT_FOTOS_EVO_CHAVES) — a unidade não roda');
@@ -516,7 +551,7 @@ export async function varrerAsFotos(env: NodeJS.ProcessEnv = process.env): Promi
           const anormal = ['so-null', 'fatal', 'falhas'].includes(resumo.motivo);
           const mudou = motivoAnterior.get(alvo.slug) !== resumo.motivo;
           motivoAnterior.set(alvo.slug, resumo.motivo);
-          if (resumo.motivo === 'fatal') pararAte.set(alvo.slug, Date.now() + PAUSA_DEPOIS_DE_RECUSA_MS); // recusa: 3 h sem insistir
+          if (MOTIVOS_QUE_PAUSAM.includes(resumo.motivo)) await pausarUnidade(alvo.caixaEvolution, resumo.motivo); // recusa ou só-null: 3 h sem insistir
           const nivel = anormal || (resumo.motivo === 'desconectada' && mudou) ? logger.warn : resumo.consultados > 0 || mudou ? logger.info : logger.debug;
           nivel.call(logger, { unit: alvo.slug, modo: cfg.modo, ...resumo, naFila: sobra.length }, anormal || resumo.motivo === 'desconectada' ? `fotos-contatos: volta parada ou pulada (${resumo.motivo})` : 'fotos-contatos: volta');
         } catch (err) {
@@ -552,5 +587,4 @@ export function stopFotosContatosWorker(): void {
 export function _esquecerAsFilas(): void {
   filas.clear();
   motivoAnterior.clear();
-  pararAte.clear();
 }
