@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   CANAL_DO_CRM,
-  PRAZO_DO_INSERT_TARDIO_MS,
+  PRAZO_DE_ABRIR_MS,
   categoriaDoErro,
   RASTRO_NULO,
   criarAbridorDoBanco,
@@ -199,7 +199,9 @@ test('cerca: só a Sofia do Chatwoot passa o trace do rastro ao núcleo; a conve
       const caminho = `${dir}/${e.name}`;
       if (e.isDirectory()) andar(caminho);
       else if (e.name.endsWith('.ts') && !e.name.endsWith('.test.ts')) {
-        const n = readFileSync(caminho, 'utf8').match(/traceIdDoRastro/g)?.length ?? 0;
+        // só USO em código: comentário (de bloco e de linha) que cite o nome não conta (documentar a opção não é passá-la). Um `//` dentro de texto só faz contar MENOS, e então a cerca falha alto.
+        const codigo = readFileSync(caminho, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+        const n = codigo.match(/traceIdDoRastro/g)?.length ?? 0;
         if (n) achados[caminho.replace(raiz, '').replace(/^\//, '')] = n;
       }
     }
@@ -210,14 +212,24 @@ test('cerca: só a Sofia do Chatwoot passa o trace do rastro ao núcleo; a conve
   assert.ok(/traceId: null/.test(readFileSync(new URL('../controllers/playground.controller.ts', import.meta.url), 'utf8')), 'o `traceId: null` literal do sandbox continua lá');
 });
 
-test('INSERT atrasado que NUNCA entra: o fechamento desiste no teto, não fecha nada e não pendura', async () => {
-  const fechados: string[] = [];
-  const nuncaEntra: BancoDoRastro = { criarTrace: () => new Promise<void>(() => undefined), gravarPassos: async () => undefined, fecharTrace: async (id) => void fechados.push(id) };
-  const rastro = await criarAbridorDoBanco(nuncaEntra)(PEDIDO);
-  const t0 = Date.now();
-  await rastro.fechar({ resultado: RESULTADO });
-  assert.ok(Date.now() - t0 < PRAZO_DO_INSERT_TARDIO_MS + 2000, 'esperou só até o teto');
-  assert.deepEqual(fechados, []);
+test('INSERT que entra MUITO depois do prazo de abrir (6,5 s): o trace termina FECHADO com o desfecho real, não «RUNNING» para sempre', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const eventos: string[] = [];
+  const banco: BancoDoRastro = {
+    criarTrace: () => new Promise<void>((r) => setTimeout(() => { eventos.push('insert'); r(); }, 6500)),
+    gravarPassos: async () => void eventos.push('passos'),
+    fecharTrace: async (_id, d) => void eventos.push(`fechou ${d.status} ${d.iaDecision}`),
+  };
+  const vaiAbrir = criarAbridorDoBanco(banco)(PEDIDO);
+  t.mock.timers.tick(PRAZO_DE_ABRIR_MS); // o prazo de abrir estoura: o turno segue sem ligar o custo ao trace
+  const rastro = await vaiAbrir;
+  assert.equal(rastro.traceId, null);
+  const fim = rastro.fechar({ resultado: null }); // o turno terminou antes de o INSERT entrar
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(eventos, [], 'o INSERT ainda não entrou: nada gravado');
+  t.mock.timers.tick(6500 - PRAZO_DE_ABRIR_MS); // o INSERT entra
+  await fim;
+  assert.deepEqual(eventos, ['insert', 'passos', 'fechou FAILED __crm_rodada_falhou__']);
 });
 
 test('a latência gravada é a do TURNO: o tempo de espera do banco não entra', async () => {

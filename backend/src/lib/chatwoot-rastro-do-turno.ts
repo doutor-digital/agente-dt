@@ -34,8 +34,6 @@ export const CANAL_DO_CRM = 'chatwoot';
 export const PRAZO_DE_ABRIR_MS = 800;
 /** Tempo máximo que o fechamento do rastro é esperado antes de só avisar no log (ele segue por baixo; quem chama NÃO espera por ele). */
 export const PRAZO_DE_FECHAR_MS = 4000;
-/** Teto da espera pelo INSERT do trace que entrou depois do prazo de abrir (passou disso, o rastro não fecha nada e só avisa no log). */
-export const PRAZO_DO_INSERT_TARDIO_MS = 5000;
 
 /**
  * O que o turno decidiu, em CÓDIGO (vai em `execution_traces.ia_decision`). Nunca o texto.
@@ -163,8 +161,9 @@ export function criarAbridorDoBanco(banco: BancoDoRastro = bancoDoRastro): Abrir
         });
       const aberto = await comPrazo(criacao, PRAZO_DE_ABRIR_MS);
       if (aberto === 'prazo') {
-        // o INSERT segue por baixo e pode entrar depois. O turno NÃO espera nem liga as chamadas ao modelo ao trace (`traceId` nulo: a chave estrangeira poderia falhar), mas o rastro
-        // continua valendo: no fim ele espera o INSERT entrar e fecha o trace com o desfecho REAL do turno (nunca um «sucesso» inventado, nunca «RUNNING» para sempre).
+        // o INSERT segue por baixo e pode entrar depois. O turno NÃO espera por ele nem liga as chamadas ao modelo ao trace (`traceId` nulo: a chave estrangeira poderia falhar), mas o rastro
+        // continua valendo: `fechar` fica ENCADEADO na promessa do INSERT, sem teto de espera. Quando ele entrar, fecha o trace com o desfecho REAL do turno (nunca um «sucesso» inventado,
+        // nunca «RUNNING» para sempre, por mais que o banco demore). Quem envia a resposta não espera o fechamento; se o INSERT nunca entrar não há trace a fechar e a promessa só fica pendente.
         logger.warn({ unit: pedido.unit.slug, conversa: pedido.conversa }, 'chatwoot-rastro: o banco demorou para abrir o rastro do turno; o turno segue sem ligar o custo ao trace');
         return rastroAberto(pedido, banco, criacao);
       }
@@ -198,13 +197,10 @@ function rastroAberto(pedido: PedidoDoRastro, banco: BancoDoRastro, criacaoTardi
       try {
         // a duração é a do TURNO (do rastro aberto até aqui), medida ANTES de esperar o banco: o tempo de gravar não entra
         const duracaoDoTurnoMs = Date.now() - inicio;
-        if (criacaoTardia) {
-          // o INSERT atrasado tem teto: banco que nunca responde não deixa este fechamento pendurado para sempre (e não fecha nada)
-          const entrou = await comPrazo(criacaoTardia.then(() => true, () => false), PRAZO_DO_INSERT_TARDIO_MS);
-          if (entrou !== true) {
-            logger.warn({ unit: pedido.unit.slug, conversa: pedido.conversa, entrou }, 'chatwoot-rastro: o INSERT do trace não entrou a tempo (ou falhou); o trace não foi fechado');
-            return;
-          }
+        // o INSERT atrasado: espera ELE entrar, sem teto (teto aqui deixaria o trace «RUNNING» para sempre quando o INSERT entrasse depois). Falhou: não há trace a fechar.
+        if (criacaoTardia && !(await criacaoTardia.then(() => true, () => false))) {
+          logger.warn({ traceId: pedido.traceId, unit: pedido.unit.slug, conversa: pedido.conversa, motivo: 'o INSERT do trace falhou' }, 'chatwoot-rastro: o INSERT atrasado do trace falhou; o trace não foi fechado');
+          return;
         }
         const quem = quemRespondeuNoTurno(passos);
         const decisao: DecisaoDoTurno = erro ? '__crm_rodada_falhou__' : decisaoDoTurno(resultado);
