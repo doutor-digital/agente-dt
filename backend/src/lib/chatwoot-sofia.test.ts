@@ -993,3 +993,11 @@ test('rastro do turno no banco: abrir ou fechar que LANÇAM não derrubam a resp
   assert.equal(fechos.length, 1, 'o rastro foi fechado com o erro');
   assert.ok(fechos[0].erro);
 });
+
+test('rastro do turno no banco: um fechamento que PENDURA não atrasa a resposta ao paciente', async () => {
+  const pedido = { unit: unidade(), falas: [{ role: 'user' as const, content: 'quero marcar' }], conversa: CONVERSA, modo: 'ligado' as const, lida: lida(), caixa: 2, chat: chatFalso().chat };
+  const ok = (async () => ({ ok: true as const, reply: 'Oi! Me conta o que você sente?', actions: [], timeline: [], meta: { base: 'vivo' as const, model: 'x', iterations: 1, totalLatencyMs: 1, tokens: null, costUsd: null } })) as never;
+  const penduraFecho = (async () => ({ traceId: 'x', passo: () => undefined, meta: () => undefined, fechar: () => new Promise(() => undefined) })) as never;
+  const r = await Promise.race([rodarSofiaDoChatwoot(pedido, { rodarTeste: ok, abrirRastro: penduraFecho }), new Promise<'preso'>((res) => setTimeout(() => res('preso'), 3000))]);
+  assert.notEqual(r, 'preso', 'a resposta não espera o banco fechar o rastro');
+});

@@ -145,3 +145,28 @@ test('a chave de emergência: ligado por padrão; «desligado» apaga', () => {
   assert.equal(rastroDoTurnoLigado('desligado'), false);
   assert.equal(rastroDoTurnoLigado(' OFF '), false);
 });
+
+test('banco LENTO que entra depois do prazo: o trace é fechado como «sem rastro» (não fica RUNNING para sempre)', async () => {
+  const fechados: Array<{ id: string; iaDecision: string; status: string }> = [];
+  let entrar: () => void = () => undefined;
+  const lento: BancoDoRastro = {
+    criarTrace: () => new Promise<void>((r) => (entrar = r)),
+    gravarPassos: async () => undefined,
+    fecharTrace: async (id, d) => void fechados.push({ id, iaDecision: d.iaDecision, status: d.status }),
+  };
+  const rastro = await criarAbridorDoBanco(lento)(PEDIDO);
+  assert.equal(rastro, RASTRO_NULO);
+  entrar(); // o INSERT chega tarde
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(fechados, [{ id: PEDIDO.traceId, iaDecision: '__crm_sem_rastro__', status: 'SUCCESS' }]);
+});
+
+test('o modo (seco/ligado) vai no passo final; o texto cru de erro do provedor nunca vai no passo da frente', async () => {
+  const b = bancoFalso();
+  const rastro = await criarAbridorDoBanco(b.banco)({ ...PEDIDO, modo: 'seco' });
+  rastro.passo({ kind: 'ERROR', title: '⬆️ IA da frente falhou — o modelo da unidade (claude-sonnet-5) assume o turno', payload: { modelo: 'claude-haiku-5-5', respondeu: false, erro: 'o paciente Fulano de Tal disse ...' }, latencyMs: 1 });
+  await rastro.fechar({ resultado: RESULTADO });
+  assert.equal((b.passos[b.passos.length - 1].payload as Record<string, unknown>).modo, 'seco');
+  assert.ok(!JSON.stringify(b.passos).includes('Fulano'));
+});

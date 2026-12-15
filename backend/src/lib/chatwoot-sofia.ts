@@ -270,7 +270,7 @@ export function atributosDoAgendamento(
 
 // ── o rastro em memória ────────────────────────────────────────────────────────────────────────────
 
-/** As ferramentas reais contam o que fizeram a um `TraceRecorder`. Aqui não há trace de banco: o passo vai para o log. */
+/** As ferramentas reais contam o que fizeram a um `TraceRecorder`. Este fica em memória (o passo vai para o log): o que vai ao banco é o `RastroDoTurno` (`chatwoot-rastro-do-turno.ts`), que NÃO leva os passos das ferramentas (título e payload têm nome de paciente e id de cadastro). */
 export class RastroEmMemoria extends TraceRecorder {
   readonly passos: Array<{ kind: string; title: string }> = [];
   override async step(args: { kind: string; title: string; payload?: unknown; latencyMs?: number }): Promise<void> {
@@ -803,10 +803,11 @@ export async function rodarSofiaDoChatwoot(p: PedidoDaSofia, deps: DepsDaRodada)
   try {
     resultado = await rodarSofiaDoChatwootNoTurno(p, deps, traceId, rastro);
   } catch (err) {
-    await rastro.fechar({ erro: err }).catch(() => undefined);
+    // quem envia a resposta NÃO espera pelo banco: o rastro fecha por baixo (e nunca lança)
+    void rastro.fechar({ erro: err }).catch(() => undefined);
     throw err;
   }
-  await rastro.fechar({ resultado }).catch(() => undefined);
+  void rastro.fechar({ resultado }).catch(() => undefined);
   return resultado;
 }
 
@@ -863,8 +864,8 @@ async function rodarSofiaDoChatwootNoTurno(p: PedidoDaSofia, deps: DepsDaRodada,
     ...(rastro.traceId ? { traceId: rastro.traceId } : {}),
     // chave `ia-barata-na-frente` no CRM (agent/ia-barata-na-frente.ts): com a chave da unidade LIGADA a Sofia que responde o paciente pede a frente (o laço ainda confere unidade, Anthropic e
     // modelo). Desligada (o padrão) a opção nem existe e o laço é o de sempre. Em modo de observação (`seco`: a mensagem não chega ao paciente e as ferramentas são simuladas) a frente NÃO roda: pagaria a Haiku por resposta que ninguém lê e sujaria a contagem por modelo de `llm_calls`. A continuação pedida pelo sistema (`chatwoot-um-cerebro`) fica de fora: não é fala do paciente e não foi medida
-    // com a frente. Aqui não há trace de banco: o passo vai ao rastro em memória e, em nível info, ao log (só o que é preciso para contar: unidade, conversa, quem respondeu, por que
-    // subiu e quanto demorou); as chamadas de cada modelo ficam em llm_calls.
+    // com a frente. O passo vai ao rastro do turno no banco (`rastro.passo`: execution_steps, o que a conta da IA barata lê), ao rastro em memória e, em nível info, ao log (só o que é preciso para contar: unidade, conversa, quem respondeu, por que
+    // subiu e quanto demorou); as chamadas de cada modelo ficam em llm_calls, ligadas ao trace.
     ...(!p.continuacao && p.modo === 'ligado' && iaBarataNoCrmEstado(p.unit.slug) === 'ligado'
       ? {
           registrarDaFrente: async (passo: PassoDaFrente) => {

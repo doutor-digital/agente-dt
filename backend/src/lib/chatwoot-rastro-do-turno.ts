@@ -17,8 +17,10 @@
  *    cadastro: NÃO são gravados aqui (o Kommo os grava, o CRM não grava texto de paciente onde hoje não há).
  *  - `llm_calls.trace_id` aponta para o trace: o custo por modelo do turno fica ligado ao turno.
  *
- * Os leitores do Kommo que olham `execution_traces` filtram `channel = 'kommo_chat'` (recuperação de turno perdido, radar de erros, vigia de canais);
- * o canal novo `chatwoot` e o `lead_id` fora da faixa do Kommo fazem o CRM não entrar neles por engano.
+ * Os leitores do Kommo que MEXEM em turno (recuperação de turno perdido, radar de erros, vigia de canais) filtram `channel = 'kommo_chat'`: o canal novo `chatwoot` e o
+ * `lead_id` fora da faixa do Kommo fazem o CRM não entrar neles por engano. Os que só CONTAM por unidade sem filtrar canal (o painel «Funcionamento» e as estatísticas da
+ * unidade) passam a contar também os turnos do CRM: é de propósito (são turnos da IA), e as decisões `__crm_*` não casam com nenhum marcador do Kommo.
+ * Quem gravar RÁPIDO demais não atrasa a resposta: abrir espera no máximo `PRAZO_DE_ABRIR_MS`; fechar NÃO é esperado por quem envia a resposta.
  */
 import type { Prisma, Unit } from '@prisma/client';
 import { prisma } from './prisma.js';
@@ -29,8 +31,8 @@ import type { PassoDaFrente } from '../agent/ia-barata-na-frente.js';
 
 export const CANAL_DO_CRM = 'chatwoot';
 /** Tempo máximo que o turno espera pelo banco para ABRIR o rastro (depois disso segue sem). */
-export const PRAZO_DE_ABRIR_MS = 1500;
-/** Tempo máximo para FECHAR o rastro (quem chama espera; o turno já tem a resposta pronta). */
+export const PRAZO_DE_ABRIR_MS = 800;
+/** Tempo máximo que o fechamento do rastro é esperado antes de só avisar no log (ele segue por baixo; quem chama NÃO espera por ele). */
 export const PRAZO_DE_FECHAR_MS = 4000;
 
 /** O que o turno decidiu, em CÓDIGO (vai em `execution_traces.ia_decision`). Nunca o texto. */
@@ -142,8 +144,7 @@ export function criarAbridorDoBanco(banco: BancoDoRastro = bancoDoRastro): Abrir
       const conta = contaDaCaixa(pedido.caixa);
       const threadId = `cw-${conta ?? 'amb'}-${pedido.conversa}`;
       const leadId = String(leadDaConversaChatwoot(pedido.conversa));
-      const aberto = await comPrazo(
-        banco.criarTrace({
+      const criacao = banco.criarTrace({
           id: pedido.traceId,
           unitId: pedido.unit.id,
           threadId,
@@ -151,10 +152,14 @@ export function criarAbridorDoBanco(banco: BancoDoRastro = bancoDoRastro): Abrir
           channel: CANAL_DO_CRM,
           // só códigos e números: nenhum texto de paciente
           input: { origem: CANAL_DO_CRM, unidade: pedido.unit.slug, conta: conta ?? null, caixa: pedido.caixa, conversa: pedido.conversa, modo: pedido.modo, continuacao: pedido.continuacao },
-        }),
-        PRAZO_DE_ABRIR_MS,
-      );
+        });
+      const aberto = await comPrazo(criacao, PRAZO_DE_ABRIR_MS);
       if (aberto === 'prazo') {
+        // o INSERT segue por baixo e pode entrar depois: sem dono, ficaria «RUNNING» para sempre (e o painel de turno preso o contaria). Quando entrar, fecha como «sem rastro».
+        void criacao.then(
+          () => banco.fecharTrace(pedido.traceId, { status: 'SUCCESS', latencyMs: 0, iaDecision: '__crm_sem_rastro__' }).catch(() => undefined),
+          () => undefined,
+        );
         logger.warn({ unit: pedido.unit.slug, conversa: pedido.conversa }, 'chatwoot-rastro: o banco demorou para abrir o rastro do turno; o turno segue sem rastro');
         return RASTRO_NULO;
       }
@@ -174,7 +179,9 @@ function rastroAberto(pedido: PedidoDoRastro, banco: BancoDoRastro): RastroDoTur
   return {
     traceId: pedido.traceId,
     passo: (p) => {
-      passos.push(p);
+      // a mensagem crua do provedor (`erro`) já fica em llm_calls.error_message; aqui nunca (mesmo que quem chama esqueça de tirá-la)
+      const { erro: _erro, ...payload } = p.payload;
+      passos.push({ ...p, payload });
     },
     meta: (m) => {
       meta = m;
@@ -201,7 +208,7 @@ function rastroAberto(pedido: PedidoDoRastro, banco: BancoDoRastro): RastroDoTur
           sequence: linhas.length + 1,
           kind: falhou ? 'ERROR' : 'COMPLETED',
           title: `Turno do CRM — ${quem === 'frente' ? 'a frente respondeu' : quem === 'subiu' ? 'a frente subiu o turno' : 'o modelo da unidade respondeu'}`,
-          payload: { quem, modeloDaFrente, modeloDaUnidade: meta?.model ?? null, voltas: meta?.iterations ?? null, ferramentas, custoUsd: meta?.costUsd ?? null, decisao } as unknown as Prisma.InputJsonValue,
+          payload: { quem, modeloDaFrente, modeloDaUnidade: meta?.model ?? null, voltas: meta?.iterations ?? null, ferramentas, custoUsd: meta?.costUsd ?? null, decisao, modo: pedido.modo } as unknown as Prisma.InputJsonValue,
           latencyMs: meta?.totalLatencyMs ?? 0,
         });
         const gravou = await comPrazo(
