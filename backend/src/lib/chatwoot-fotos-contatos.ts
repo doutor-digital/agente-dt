@@ -50,6 +50,8 @@ export const LOTE_POR_VOLTA = 40;
 const MAX_PAGINAS_POR_CAIXA = 40;
 const FALHAS_SEGUIDAS_PARA_PARAR = 3;
 const CONFERIR_INSTANCIA_A_CADA = 5;
+/** espera depois de cada contato que já tinha foto (conferência sem consulta à Evolution): evita rajada de leituras no Chatwoot */
+export const PAUSA_ENTRE_CONFERENCIAS_MS = 500;
 const LISTA_VALE_MS = 6 * 60 * 60_000;
 const DIA_MS = 24 * 60 * 60_000;
 
@@ -219,6 +221,8 @@ export interface ResumoDaVolta {
  * SECO: nada além de contar (não consulta, não grava, não lembra).
  *
  * Portões, nesta ordem (nada é gravado antes de passar por eles): folga no teto de 24 h para a amostra inteira → instância `open` (reconferida a cada 5 consultas).
+ * Por contato: PRIMEIRO a conferência do avatar no Chatwoot (já tem foto = pula, sem consulta, sem linha, sem gastar teto, com 0,5 s de espera; Chatwoot fora = o contato volta ao fim da fila),
+ * DEPOIS a espera do intervalo e a consulta à Evolution.
  * Cada consulta vira UMA linha NA HORA: sem foto = `so-null` (1 dia); depois da primeira foto de verdade da volta, as `so-null` desta volta são promovidas a `sem-foto` (30 dias)
  * e as próximas já nascem `sem-foto`. Se a amostra (30) fecha sem foto nenhuma, a volta para e as `so-null` ficam como estão.
  */
@@ -242,7 +246,11 @@ export async function voltaDasFotos(
   if (restante < amostra) return { resumo: { ...resumo, motivo: 'teto' }, sobra: pendentes };
   if (!(await portas.instanciaAberta().catch(() => false))) return { resumo: { ...resumo, motivo: 'desconectada' }, sobra: pendentes };
   let seguidas = 0;
+  /** falhas SEGUIDAS do Chatwoot na conferência do avatar (separadas das da Evolution) */
+  let foraChatwoot = 0;
   let proximo = 0;
+  /** quem o Chatwoot não deixou conferir volta ao fim da fila */
+  const adiados: Candidato[] = [];
   /** os contatos desta volta gravados como `so-null`, à espera de uma foto de verdade que os confirme */
   let duvidosos: number[] = [];
   let confirmada = false;
@@ -272,11 +280,16 @@ export async function voltaDasFotos(
     try {
       if (!(await portas.semFotoAinda(c.contatoId))) {
         resumo.jaTinha++;
+        foraChatwoot = 0;
+        await portas.dormir(PAUSA_ENTRE_CONFERENCIAS_MS); // sem linha no banco, uma lista velha repetiria isto: nada de rajada de leituras seguidas no Chatwoot
         continue;
       }
+      foraChatwoot = 0;
     } catch {
-      resumo.falhas++; // o Chatwoot falhou: não é consulta à Evolution (nada gravado, não gasta teto); 3 seguidas param a volta
-      if (++seguidas >= FALHAS_SEGUIDAS_PARA_PARAR) {
+      // o Chatwoot falhou: não é consulta à Evolution (nada gravado, não gasta teto). O contato NÃO se perde: volta ao fim da fila; 3 seguidas param a volta
+      resumo.falhas++;
+      adiados.push(c);
+      if (++foraChatwoot >= FALHAS_SEGUIDAS_PARA_PARAR) {
         resumo.motivo = 'falhas';
         break;
       }
@@ -353,7 +366,7 @@ export async function voltaDasFotos(
     await portas.registrar(caixa, c.contatoId, 'achou');
     await confirmar(); // houve foto: a instância responde de verdade, as `so-null` desta volta viram `sem-foto`
   }
-  return { resumo, sobra: pendentes.slice(proximo) };
+  return { resumo, sobra: [...pendentes.slice(proximo), ...adiados] };
 }
 
 // ── as portas de verdade ──────────────────────────────────────────────────────────────────────────
@@ -513,6 +526,18 @@ export async function pausarUnidade(caixa: number, motivo: string, agora = Date.
     if ((err as { code?: string })?.code !== 'P2002') throw err;
   }
 }
+/** O que se faz quando a volta termina: recusa ou «só null» pausa a unidade por 3 h. Nunca lança (se o banco falhar, o log diz e a volta seguinte tenta de novo). Devolve se pausou. */
+export async function aoFimDaVolta(caixa: number, motivo: string, pausar: typeof pausarUnidade = pausarUnidade): Promise<boolean> {
+  if (!MOTIVOS_QUE_PAUSAM.includes(motivo)) return false;
+  try {
+    await pausar(caixa, motivo);
+    return true;
+  } catch (err) {
+    logger.warn({ erro: (err as Error)?.name ?? 'Error', motivo }, 'fotos-contatos: não consegui gravar a pausa da unidade (a próxima volta tenta de novo)');
+    return false;
+  }
+}
+
 /** o motivo da última volta de cada unidade (só para o log não repetir o mesmo aviso a cada 20 min) */
 const motivoAnterior = new Map<string, string>();
 
@@ -551,7 +576,7 @@ export async function varrerAsFotos(env: NodeJS.ProcessEnv = process.env): Promi
           const anormal = ['so-null', 'fatal', 'falhas'].includes(resumo.motivo);
           const mudou = motivoAnterior.get(alvo.slug) !== resumo.motivo;
           motivoAnterior.set(alvo.slug, resumo.motivo);
-          if (MOTIVOS_QUE_PAUSAM.includes(resumo.motivo)) await pausarUnidade(alvo.caixaEvolution, resumo.motivo); // recusa ou só-null: 3 h sem insistir
+          await aoFimDaVolta(alvo.caixaEvolution, resumo.motivo); // recusa ou só-null: 3 h sem insistir (gravado no banco)
           const nivel = anormal || (resumo.motivo === 'desconectada' && mudou) ? logger.warn : resumo.consultados > 0 || mudou ? logger.info : logger.debug;
           nivel.call(logger, { unit: alvo.slug, modo: cfg.modo, ...resumo, naFila: sobra.length }, anormal || resumo.motivo === 'desconectada' ? `fotos-contatos: volta parada ou pulada (${resumo.motivo})` : 'fotos-contatos: volta');
         } catch (err) {
