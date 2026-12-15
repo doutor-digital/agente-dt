@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   CANAL_DO_CRM,
+  PRAZO_DO_INSERT_TARDIO_MS,
   categoriaDoErro,
   RASTRO_NULO,
   criarAbridorDoBanco,
@@ -191,15 +192,42 @@ test('cerca: só a Sofia do Chatwoot passa o trace do rastro ao núcleo; a conve
   const { readFileSync, readdirSync } = await import('node:fs');
   const { fileURLToPath } = await import('node:url');
   const raiz = fileURLToPath(new URL('..', import.meta.url));
-  const achados: string[] = [];
+  // arquivo → quantas vezes fala em `traceIdDoRastro`. Contar (e não só listar os arquivos) fecha o furo de alguém pôr a opção DENTRO do arquivo permitido, no handler do playground.
+  const achados: Record<string, number> = {};
   const andar = (dir: string): void => {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
       const caminho = `${dir}/${e.name}`;
       if (e.isDirectory()) andar(caminho);
-      else if (e.name.endsWith('.ts') && !e.name.endsWith('.test.ts') && /traceIdDoRastro/.test(readFileSync(caminho, 'utf8'))) achados.push(caminho.replace(raiz, '').replace(/^\//, ''));
+      else if (e.name.endsWith('.ts') && !e.name.endsWith('.test.ts')) {
+        const n = readFileSync(caminho, 'utf8').match(/traceIdDoRastro/g)?.length ?? 0;
+        if (n) achados[caminho.replace(raiz, '').replace(/^\//, '')] = n;
+      }
     }
   };
   andar(raiz);
-  assert.deepEqual(achados.sort(), ['controllers/playground.controller.ts', 'lib/chatwoot-sofia.ts'], 'quem mais fala em traceIdDoRastro?');
+  // playground.controller.ts: a declaração da opção (1) e o uso dentro de `rodarTesteDaSofia` (2: o teste e o valor). chatwoot-sofia.ts: o ÚNICO chamador que passa (1).
+  assert.deepEqual(achados, { 'controllers/playground.controller.ts': 3, 'lib/chatwoot-sofia.ts': 1 }, 'quem mais fala em traceIdDoRastro, ou quantas vezes?');
   assert.ok(/traceId: null/.test(readFileSync(new URL('../controllers/playground.controller.ts', import.meta.url), 'utf8')), 'o `traceId: null` literal do sandbox continua lá');
+});
+
+test('INSERT atrasado que NUNCA entra: o fechamento desiste no teto, não fecha nada e não pendura', async () => {
+  const fechados: string[] = [];
+  const nuncaEntra: BancoDoRastro = { criarTrace: () => new Promise<void>(() => undefined), gravarPassos: async () => undefined, fecharTrace: async (id) => void fechados.push(id) };
+  const rastro = await criarAbridorDoBanco(nuncaEntra)(PEDIDO);
+  const t0 = Date.now();
+  await rastro.fechar({ resultado: RESULTADO });
+  assert.ok(Date.now() - t0 < PRAZO_DO_INSERT_TARDIO_MS + 2000, 'esperou só até o teto');
+  assert.deepEqual(fechados, []);
+});
+
+test('a latência gravada é a do TURNO: o tempo de espera do banco não entra', async () => {
+  const lat: number[] = [];
+  const banco: BancoDoRastro = {
+    criarTrace: async () => undefined,
+    gravarPassos: async () => new Promise((r) => setTimeout(r, 300)), // banco lento para gravar os passos
+    fecharTrace: async (_id, d) => void lat.push(d.latencyMs),
+  };
+  const rastro = await criarAbridorDoBanco(banco)(PEDIDO);
+  await rastro.fechar({ resultado: RESULTADO });
+  assert.ok(lat[0] < 250, `latência ${lat[0]} ms inclui a espera do banco`);
 });
