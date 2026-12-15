@@ -24,6 +24,7 @@ import {
   telefoneValido,
   urlDaFotoValida,
   voltaDasFotos,
+  statusGoneDoChatwoot,
   MOTIVOS_QUE_PAUSAM,
   PAUSA_ENTRE_CONFERENCIAS_MS,
   PAUSA_MS,
@@ -164,7 +165,7 @@ test('leitura da caixa: para no corte, não repete contato (nem entre caixas) e 
 const fila = (n: number): Candidato[] => Array.from({ length: n }, (_, i) => ({ contatoId: 100 + i, telefone: `55119999${String(i).padStart(5, '0')}`, atividade: AGORA - i }));
 
 /** O banco de mentira guarda UMA linha por consulta (`ev.linhas`: contato → resultado); `promover` muda a MESMA linha. */
-function mundo(o: { respostas?: Array<ResultadoDaBusca | Error>; padrao?: ResultadoDaBusca; tentados?: number[]; ultimas24h?: number; recusaAvatar?: Set<number>; jaTemFoto?: Set<number>; ganhaNoMeio?: Set<number>; chatwootFora?: Set<number>; fechada?: boolean } = {}) {
+function mundo(o: { respostas?: Array<ResultadoDaBusca | Error>; padrao?: ResultadoDaBusca; tentados?: number[]; ultimas24h?: number; recusaAvatar?: Set<number>; jaTemFoto?: Set<number>; ganhaNoMeio?: Set<number>; chatwootFora?: Set<number>; chatwootStatus?: number; fechada?: boolean } = {}) {
   const ev = { buscas: [] as string[], dormiu: [] as number[], linhas: [] as Array<[number, string]>, avatares: [] as number[], promocoes: 0, checagens: [] as number[] };
   const respostas = [...(o.respostas ?? [])];
   const portas: PortasDasFotos = {
@@ -188,7 +189,7 @@ function mundo(o: { respostas?: Array<ResultadoDaBusca | Error>; padrao?: Result
       return r;
     },
     semFotoAinda: async (id) => {
-      if (o.chatwootFora?.has(id)) throw new Error('Chatwoot 500');
+      if (o.chatwootFora?.has(id)) throw Object.assign(new Error(`Chatwoot ${o.chatwootStatus ?? 500}`), { status: o.chatwootStatus ?? 500 });
       ev.checagens.push(id);
       if (o.ganhaNoMeio?.has(id)) return ev.checagens.filter((x) => x === id).length === 1; // sem foto na 1ª conferência, com foto na 2ª (depois da Evolution)
       return !o.jaTemFoto?.has(id);
@@ -370,6 +371,42 @@ test('volta: o Chatwoot falhar na conferência não é consulta (nada gravado, n
   assert.equal(r.resumo.motivo, 'falhas');
   assert.deepEqual([ev.buscas, ev.linhas], [[], []]);
   assert.deepEqual(r.sobra.map((c) => c.contatoId).sort(), [100, 101, 102, 103, 104, 105], 'os 3 que o Chatwoot não deixou conferir seguem na fila');
+});
+
+test('volta: 404/410 na conferência (contato apagado ou mesclado) DESCARTA o contato: não volta à fila, não conta como Chatwoot fora e não grava linha', async () => {
+  for (const status of [404, 410]) {
+    const { portas, ev } = mundo({ chatwootFora: new Set([100, 101, 102, 103]), chatwootStatus: status, padrao: SEM });
+    const r = await voltaDasFotos(ALVO, fila(6), CFG, portas);
+    assert.equal(r.resumo.motivo, 'fim', `${status}: 4 descartados seguidos NÃO viram «falhas»`);
+    assert.equal(r.resumo.descartados, 4);
+    assert.equal(r.resumo.falhas, 0);
+    assert.deepEqual(ev.linhas.map(([id]) => id), [104, 105], 'só os dois que existem foram à Evolution');
+    assert.deepEqual(r.sobra, [], `${status}: a fila esvazia (nenhum dos 4 volta)`);
+  }
+});
+
+test('volta: erro passageiro (500) na conferência volta ao fim da fila e conta como Chatwoot fora; 404 no meio não zera nem soma essa contagem', async () => {
+  const { portas } = mundo({ chatwootFora: new Set([100, 102]), chatwootStatus: 500, padrao: SEM });
+  const r = await voltaDasFotos(ALVO, fila(4), CFG, portas);
+  assert.equal(r.resumo.falhas, 2);
+  assert.deepEqual(r.sobra.map((c) => c.contatoId), [100, 102]);
+  const misto = mundo({ chatwootFora: new Set([100, 101, 102, 103]), padrao: SEM });
+  misto.portas.semFotoAinda = async (id) => {
+    if (id === 101) throw Object.assign(new Error('Chatwoot 404'), { status: 404 });
+    if (id <= 103) throw Object.assign(new Error('Chatwoot 500'), { status: 500 });
+    return true;
+  };
+  const r2 = await voltaDasFotos(ALVO, fila(5), CFG, misto.portas);
+  assert.equal(r2.resumo.descartados, 1);
+  assert.equal(r2.resumo.falhas, 3, 'os 3 erros 500 contam; o 404 no meio não os separa nem os adia');
+  assert.equal(r2.resumo.motivo, 'falhas');
+  assert.ok(!r2.sobra.some((c) => c.contatoId === 101), 'o 404 saiu da fila');
+});
+
+test('status: só 404 e 410 são «o contato não existe mais»', () => {
+  assert.equal(statusGoneDoChatwoot(Object.assign(new Error('x'), { status: 404 })), true);
+  assert.equal(statusGoneDoChatwoot(Object.assign(new Error('x'), { status: 410 })), true);
+  for (const e of [Object.assign(new Error('Chatwoot 404 no texto'), { status: 500 }), new Error('Chatwoot 404 em GET contacts/1'), null, undefined, 'x', { status: '404' }]) assert.equal(statusGoneDoChatwoot(e), false);
 });
 
 test('volta: falhas do Chatwoot que NÃO são seguidas (há conferência boa no meio) não param a volta', async () => {

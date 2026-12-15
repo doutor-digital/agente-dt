@@ -204,6 +204,12 @@ export interface PortasDasFotos {
   gravarAvatar(contatoId: number, url: string): Promise<void>;
 }
 
+/** O erro lançado por `chamar` (mcp-remoto/chatwoot.ts) leva o `status` HTTP: 404/410 = o recurso não existe mais. */
+export function statusGoneDoChatwoot(err: unknown): boolean {
+  const st = (err as { status?: unknown } | null)?.status;
+  return st === 404 || st === 410;
+}
+
 export type MotivoDoFim = 'fim' | 'teto' | 'lote' | 'falhas' | 'fatal' | 'seco' | 'sem-candidato' | 'desconectada' | 'so-null';
 
 export interface ResumoDaVolta {
@@ -213,6 +219,8 @@ export interface ResumoDaVolta {
   achou: number;
   semFoto: number;
   jaTinha: number;
+  /** contatos que o Chatwoot já não tem (404/410: apagado ou mesclado) e saíram da fila */
+  descartados: number;
   falhas: number;
 }
 
@@ -232,7 +240,7 @@ export async function voltaDasFotos(
   cfg: Pick<ConfigDasFotos, 'modo' | 'tetoPorDia' | 'intervaloMs' | 'repetirDias'> & { amostra?: number },
   portas: PortasDasFotos,
 ): Promise<{ resumo: ResumoDaVolta; sobra: Candidato[] }> {
-  const resumo: ResumoDaVolta = { motivo: 'fim', candidatos: 0, consultados: 0, achou: 0, semFoto: 0, jaTinha: 0, falhas: 0 };
+  const resumo: ResumoDaVolta = { motivo: 'fim', candidatos: 0, consultados: 0, achou: 0, semFoto: 0, jaTinha: 0, descartados: 0, falhas: 0 };
   const caixa = alvo.caixaEvolution;
   const agora = portas.agora();
   const tentados = await portas.jaTentados(caixa, agora - cfg.repetirDias * DIA_MS, agora - DIA_MS);
@@ -285,8 +293,13 @@ export async function voltaDasFotos(
         continue;
       }
       foraChatwoot = 0;
-    } catch {
-      // o Chatwoot falhou: não é consulta à Evolution (nada gravado, não gasta teto). O contato NÃO se perde: volta ao fim da fila; 3 seguidas param a volta
+    } catch (err) {
+      // 404/410 (o `chamar` põe o status no erro lançado): o contato foi apagado ou mesclado no Chatwoot. DESCARTADO: sem linha no banco, sem voltar à fila, sem contar como Chatwoot fora do ar
+      if (statusGoneDoChatwoot(err)) {
+        resumo.descartados++;
+        continue;
+      }
+      // erro passageiro (5xx, rede, 429): não é consulta à Evolution (nada gravado, não gasta teto). O contato NÃO se perde: volta ao fim da fila; 3 seguidas param a volta
       resumo.falhas++;
       adiados.push(c);
       if (++foraChatwoot >= FALHAS_SEGUIDAS_PARA_PARAR) {
