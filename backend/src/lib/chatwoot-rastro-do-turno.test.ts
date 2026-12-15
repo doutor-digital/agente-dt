@@ -1,0 +1,147 @@
+/**
+ * O rastro do turno da Sofia no CRM (`chatwoot-rastro-do-turno.ts`): o banco é falso (nada de rede). Dados inventados.
+ * O que prova: o turno grava o trace e os passos do jeito que o Kommo grava (a conta da IA barata lê «IA da frente» em `execution_steps.title`),
+ * sem texto de paciente, e QUALQUER falha de gravação deixa o turno como estava.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  CANAL_DO_CRM,
+  RASTRO_NULO,
+  criarAbridorDoBanco,
+  decisaoDoTurno,
+  quemRespondeuNoTurno,
+  rastroDoTurnoLigado,
+  type BancoDoRastro,
+} from './chatwoot-rastro-do-turno.js';
+import type { PassoDaFrente } from '../agent/ia-barata-na-frente.js';
+
+type Passo = Parameters<BancoDoRastro['gravarPassos']>[0][number];
+function bancoFalso(falha: Partial<Record<'criar' | 'passos' | 'fechar', boolean>> = {}) {
+  const criados: Array<Parameters<BancoDoRastro['criarTrace']>[0]> = [];
+  const passos: Passo[] = [];
+  const fechados: Array<{ id: string; d: Parameters<BancoDoRastro['fecharTrace']>[1] }> = [];
+  const banco: BancoDoRastro = {
+    async criarTrace(d) {
+      if (falha.criar) throw new Error('banco fora');
+      criados.push(d);
+    },
+    async gravarPassos(p) {
+      if (falha.passos) throw new Error('banco fora');
+      passos.push(...p);
+    },
+    async fecharTrace(id, d) {
+      if (falha.fechar) throw new Error('banco fora');
+      fechados.push({ id, d });
+    },
+  };
+  return { banco, criados, passos, fechados };
+}
+
+const PEDIDO = { traceId: 'cw-123-1700000000000', unit: { id: 'u-1', slug: 'doutor-hernia-teste' }, conversa: 123, caixa: 2, modo: 'ligado', continuacao: false };
+const respondeu: PassoDaFrente = { kind: 'THINKING', title: '🪶 IA da frente (claude-haiku-5-5) respondeu', payload: { piloto: 'ia-barata-na-frente', modelo: 'claude-haiku-5-5', respondeu: true, ferramentas: [] }, latencyMs: 900 };
+const subiu: PassoDaFrente = { kind: 'THINKING', title: '⬆️ IA da frente passou o turno ao modelo da unidade (claude-sonnet-5) — pediu agenda', payload: { piloto: 'ia-barata-na-frente', modelo: 'claude-haiku-5-5', respondeu: false, subiuPara: 'claude-sonnet-5', ferramenta: 'consultar_horarios', motivo: 'pediu agenda' }, latencyMs: 700 };
+const RESULTADO = { resposta: 'Oi, tudo bem?', acoes: [{ tool: 'registrar_campo' }, { tool: 'registrar_campo' }, { tool: 'mover_etapa' }], passouParaEquipe: false };
+
+test('abre o trace do canal «chatwoot», com a conversa e a conta, e a entrada SEM texto', async () => {
+  const b = bancoFalso();
+  const rastro = await criarAbridorDoBanco(b.banco)(PEDIDO);
+  assert.equal(rastro.traceId, PEDIDO.traceId);
+  assert.equal(b.criados.length, 1);
+  const t = b.criados[0];
+  assert.equal(t.id, PEDIDO.traceId);
+  assert.equal(t.unitId, 'u-1');
+  assert.equal(t.channel, CANAL_DO_CRM);
+  assert.match(t.threadId, /^cw-[^-]+-123$/, 'conta + conversa');
+  assert.ok(Number(t.leadId) >= 2_000_000_000, 'a chave sintética da conversa, fora da faixa do Kommo');
+  assert.deepEqual(Object.keys(t.input as object).sort(), ['caixa', 'conta', 'continuacao', 'conversa', 'modo', 'origem', 'unidade']);
+});
+
+test('frente respondeu: grava o passo «🪶 IA da frente» como o Kommo e fecha com SUCCESS e a decisão em código', async () => {
+  const b = bancoFalso();
+  const rastro = await criarAbridorDoBanco(b.banco)(PEDIDO);
+  rastro.passo(respondeu);
+  rastro.meta({ model: 'claude-sonnet-5', iterations: 2, costUsd: 0.0123, totalLatencyMs: 2500 });
+  await rastro.fechar({ resultado: RESULTADO });
+  assert.equal(b.passos[0].title, respondeu.title, 'a conta da IA barata lê «IA da frente» no título');
+  assert.equal((b.passos[0].payload as Record<string, unknown>).modelo, 'claude-haiku-5-5');
+  assert.equal(b.passos[0].sequence, 1);
+  const fim = b.passos[b.passos.length - 1];
+  assert.equal(fim.kind, 'COMPLETED');
+  const p = fim.payload as Record<string, unknown>;
+  assert.equal(p.quem, 'frente');
+  assert.equal(p.modeloDaFrente, 'claude-haiku-5-5');
+  assert.equal(p.modeloDaUnidade, 'claude-sonnet-5');
+  assert.deepEqual(p.ferramentas, ['registrar_campo', 'mover_etapa'], 'só os NOMES, sem repetir');
+  assert.equal(b.fechados[0].d.status, 'SUCCESS');
+  assert.equal(b.fechados[0].d.iaDecision, '__crm_respondeu__', 'a decisão é um código, nunca o texto da resposta');
+  assert.ok(!JSON.stringify([b.passos, b.fechados]).includes('Oi, tudo bem'), 'o texto da resposta não vai ao banco');
+});
+
+test('frente subiu para o Sonnet: o passo «⬆️» com o motivo fica, e o resumo diz «subiu»', async () => {
+  const b = bancoFalso();
+  const rastro = await criarAbridorDoBanco(b.banco)(PEDIDO);
+  rastro.passo(subiu);
+  await rastro.fechar({ resultado: RESULTADO });
+  assert.equal(b.passos[0].title, subiu.title);
+  assert.equal((b.passos[0].payload as Record<string, unknown>).motivo, 'pediu agenda');
+  assert.equal((b.passos[b.passos.length - 1].payload as Record<string, unknown>).quem, 'subiu');
+});
+
+test('sem frente (só o modelo da unidade): o resumo diz «unidade» e nenhum passo «IA da frente» é gravado', async () => {
+  const b = bancoFalso();
+  const rastro = await criarAbridorDoBanco(b.banco)(PEDIDO);
+  await rastro.fechar({ resultado: RESULTADO });
+  assert.equal(b.passos.length, 1);
+  assert.ok(!b.passos.some((p) => p.title.includes('IA da frente')));
+  assert.equal((b.passos[0].payload as Record<string, unknown>).quem, 'unidade');
+});
+
+test('erro e rodada sem resposta: FAILED, com a categoria (a mensagem do provedor não vai ao trace)', async () => {
+  const b = bancoFalso();
+  const r1 = await criarAbridorDoBanco(b.banco)(PEDIDO);
+  await r1.fechar({ erro: new TypeError('nome Maria Silva telefone 5594999990000') });
+  assert.equal(b.fechados[0].d.status, 'FAILED');
+  assert.equal(b.fechados[0].d.errorMessage, 'TypeError');
+  assert.ok(!JSON.stringify(b.fechados).includes('Maria'));
+  const r2 = await criarAbridorDoBanco(b.banco)({ ...PEDIDO, traceId: 'cw-123-2' });
+  await r2.fechar({ resultado: null });
+  assert.equal(b.fechados[1].d.status, 'FAILED');
+  assert.equal(b.fechados[1].d.iaDecision, '__crm_rodada_falhou__');
+  assert.equal(b.passos[b.passos.length - 1].kind, 'ERROR');
+});
+
+test('as decisões em código', () => {
+  assert.equal(decisaoDoTurno(RESULTADO), '__crm_respondeu__');
+  assert.equal(decisaoDoTurno({ ...RESULTADO, passouParaEquipe: true }), '__crm_passou_para_equipe__');
+  assert.equal(decisaoDoTurno({ ...RESULTADO, precoSegurado: { valores: [1], texto: 'x' } }), '__crm_segurada__');
+  assert.equal(decisaoDoTurno({ ...RESULTADO, semResposta: true }), '__crm_sem_resposta__');
+  assert.equal(decisaoDoTurno(null), '__crm_rodada_falhou__');
+  assert.equal(quemRespondeuNoTurno([respondeu, subiu]), 'subiu', 'uma volta que subiu e o turno é do modelo da unidade');
+});
+
+test('o banco falhando NUNCA derruba o turno: abrir devolve o rastro nulo; passos e fechar não lançam', async () => {
+  const aberto = await criarAbridorDoBanco(bancoFalso({ criar: true }).banco)(PEDIDO);
+  assert.equal(aberto, RASTRO_NULO);
+  assert.equal(aberto.traceId, null, 'sem trace: llm_calls fica como sempre, sem trace_id');
+  const b = bancoFalso({ passos: true, fechar: true });
+  const rastro = await criarAbridorDoBanco(b.banco)(PEDIDO);
+  rastro.passo(respondeu);
+  await assert.doesNotReject(rastro.fechar({ resultado: RESULTADO }));
+  await assert.doesNotReject(rastro.fechar({ erro: new Error('x') }), 'fechar duas vezes também não lança');
+});
+
+test('banco que PENDURA: abrir desiste no prazo e o turno segue sem rastro', async () => {
+  const pendurado: BancoDoRastro = { criarTrace: () => new Promise(() => undefined), gravarPassos: async () => undefined, fecharTrace: async () => undefined };
+  const t0 = Date.now();
+  const rastro = await criarAbridorDoBanco(pendurado)(PEDIDO);
+  assert.equal(rastro, RASTRO_NULO);
+  assert.ok(Date.now() - t0 < 5000);
+});
+
+test('a chave de emergência: ligado por padrão; «desligado» apaga', () => {
+  assert.equal(rastroDoTurnoLigado(undefined), true);
+  assert.equal(rastroDoTurnoLigado(''), true);
+  assert.equal(rastroDoTurnoLigado('desligado'), false);
+  assert.equal(rastroDoTurnoLigado(' OFF '), false);
+});

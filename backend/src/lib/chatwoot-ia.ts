@@ -71,6 +71,10 @@ import { notasDaRodada } from './chatwoot-notas-da-equipe.js';
 import { hojeDaUnidade, resumoDaPassagem } from './chatwoot-resumo-passagem.js';
 import { diaDoTetoDaSofia } from './chatwoot-sofia-responde.js';
 import { ETAPAS_PROTEGIDAS, gravarEtapaDoResgate, motivoDeNaoResponder, passarParaEquipeNoChatwoot, rodarSofiaDoChatwoot, type Fala, type ModoDaSofia, type ResultadoDaSofia } from './chatwoot-sofia.js';
+import { criarAbridorDoBanco, rastroDoTurnoLigado } from './chatwoot-rastro-do-turno.js';
+
+/** O rastro do turno da Sofia no banco (execution_traces + passos + llm_calls.trace_id); só registra. */
+const abridorDoRastro = criarAbridorDoBanco();
 
 export type { Fala };
 
@@ -702,7 +706,7 @@ export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string 
     donoDoToken: () => donoDoTokenDaConta(ctx),
     cartaoNoKommo: (unit, telefone) => cartaoNoKommoDaIa(unit, telefone),
     tratamentoNaFranquia: (unit, telefone, estrito) => perguntarTratamentoNaFranquia(unit, telefone, {}, estrito),
-    sofia: (unit, falas, pedido) => rodarSofiaDoChatwoot({ unit, falas, ...pedido, chat }, { rodarTeste: rodarTesteDaSofia }),
+    sofia: (unit, falas, pedido) => rodarSofiaDoChatwoot({ unit, falas, ...pedido, chat }, { rodarTeste: rodarTesteDaSofia, ...(rastroDoTurnoLigado() ? { abrirRastro: abridorDoRastro } : {}) }),
     agendar: (fn, ms) => setTimeout(fn, ms),
     cancelar: (t) => clearTimeout(t as NodeJS.Timeout),
     hoje: () => diaDoTetoDaSofia(new Date()), // a mesma conta que a faixa do CRM usa para saber se o `teto` gravado ainda vale (chatwoot-sofia-responde.ts)

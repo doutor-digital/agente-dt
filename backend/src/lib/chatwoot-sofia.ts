@@ -75,6 +75,7 @@ import { ID_PRECO_UNICO, textoDosValores, valoresForaDaConfiguracao } from './ch
 import { criarTravaDoHorario, estadoDaTravaDoHorario, type UltimaSaida } from './chatwoot-trava-horario.js';
 import type { SandboxAction, rodarTesteDaSofia } from '../controllers/playground.controller.js';
 import { iaBarataNoCrmEstado, type PassoDaFrente } from '../agent/ia-barata-na-frente.js';
+import { RASTRO_NULO, type AbrirRastro, type RastroDoTurno } from './chatwoot-rastro-do-turno.js';
 import type { ColetorDoContexto } from './registro-do-contexto.js';
 import { ID_NOME_NO_CONTATO, LIMITE_DE_GRAVACOES, NOTA_DO_NOME, anotarGravacaoDoNome, decidirNomeDoContato, nomeProvisorio, novoControleDoNome, podeGravarONome } from './chatwoot-nome-do-paciente.js';
 import { automacaoNaCaixa } from './chatwoot-unidades.js';
@@ -749,6 +750,11 @@ export interface DepsDaRodada {
   nomeNaCaixa?: (caixa: number, id: string) => boolean;
   /** só o teste: a chave `chatwoot-nome-no-contato` desta unidade */
   nomeNoContato?: Estado;
+  /**
+   * O rastro do turno NO BANCO (`chatwoot-rastro-do-turno.ts`): `execution_traces` + passos + `llm_calls.trace_id`, como o Kommo grava. Só registra: ausente (os testes) ou
+   * falhando, o turno é o de sempre.
+   */
+  abrirRastro?: AbrirRastro;
 }
 
 const controleDoNome = novoControleDoNome();
@@ -783,7 +789,29 @@ async function salvarNomeDoContato(p: PedidoDaSofia, deps: DepsDaRodada, respost
 }
 
 export async function rodarSofiaDoChatwoot(p: PedidoDaSofia, deps: DepsDaRodada): Promise<ResultadoDaSofia | null> {
-  const recorder = new RastroEmMemoria(`cw-${p.conversa}-${Date.now()}`, p.unit.id);
+  const traceId = `cw-${p.conversa}-${Date.now()}`;
+  // o rastro no banco só registra: abrir nunca lança e, se não der, `RASTRO_NULO` deixa o turno exatamente como era
+  let rastro: RastroDoTurno = RASTRO_NULO;
+  if (deps.abrirRastro) {
+    try {
+      rastro = await deps.abrirRastro({ traceId, unit: p.unit, conversa: p.conversa, caixa: p.caixa, modo: p.modo, continuacao: !!p.continuacao });
+    } catch (err) {
+      logger.warn({ err: String(err), conversa: p.conversa }, 'chatwoot-sofia: não consegui abrir o rastro do turno no banco; o turno segue sem ele');
+    }
+  }
+  let resultado: ResultadoDaSofia | null;
+  try {
+    resultado = await rodarSofiaDoChatwootNoTurno(p, deps, traceId, rastro);
+  } catch (err) {
+    await rastro.fechar({ erro: err }).catch(() => undefined);
+    throw err;
+  }
+  await rastro.fechar({ resultado }).catch(() => undefined);
+  return resultado;
+}
+
+async function rodarSofiaDoChatwootNoTurno(p: PedidoDaSofia, deps: DepsDaRodada, traceId: string, rastro: RastroDoTurno): Promise<ResultadoDaSofia | null> {
+  const recorder = new RastroEmMemoria(traceId, p.unit.id);
   const estado: EstadoDaRodada = { etapa: texto(p.lida.attrs.etapa), agendou: null, passouParaEquipe: false, motivoDaPassagem: null };
   const feitas: SandboxAction[] = [];
   // a chave da unidade: desligada = nada (como antes do resgate); «só no papel» = só anota o que faria (sem prompt novo, sem mexer em etapa); ligada = resgate de verdade
@@ -831,6 +859,8 @@ export async function rodarSofiaDoChatwoot(p: PedidoDaSofia, deps: DepsDaRodada)
     preambulo: preambuloDoChatwoot({ modo: p.modo, unitNome: p.unit.name, telefone: p.lida.telefone, resgate: valendo && resgate?.mover ? resgate : null, continuacao: p.continuacao, contexto: p.contexto, jaRespondido: p.jaRespondido, leituraDeAnexo: temLeituraDeAnexo(p.falas) }),
     maxVoltas: 8,
     ...(p.coletor ? { coletor: p.coletor } : {}),
+    // o trace do banco (só quando o rastro abriu): as chamadas ao modelo ficam em llm_calls ligadas ao turno; ausente = `trace_id` nulo, como sempre
+    ...(rastro.traceId ? { traceId: rastro.traceId } : {}),
     // chave `ia-barata-na-frente` no CRM (agent/ia-barata-na-frente.ts): com a chave da unidade LIGADA a Sofia que responde o paciente pede a frente (o laço ainda confere unidade, Anthropic e
     // modelo). Desligada (o padrão) a opção nem existe e o laço é o de sempre. Em modo de observação (`seco`: a mensagem não chega ao paciente e as ferramentas são simuladas) a frente NÃO roda: pagaria a Haiku por resposta que ninguém lê e sujaria a contagem por modelo de `llm_calls`. A continuação pedida pelo sistema (`chatwoot-um-cerebro`) fica de fora: não é fala do paciente e não foi medida
     // com a frente. Aqui não há trace de banco: o passo vai ao rastro em memória e, em nível info, ao log (só o que é preciso para contar: unidade, conversa, quem respondeu, por que
@@ -838,6 +868,7 @@ export async function rodarSofiaDoChatwoot(p: PedidoDaSofia, deps: DepsDaRodada)
     ...(!p.continuacao && p.modo === 'ligado' && iaBarataNoCrmEstado(p.unit.slug) === 'ligado'
       ? {
           registrarDaFrente: async (passo: PassoDaFrente) => {
+            rastro.passo(passo);
             await recorder.step(passo);
             logger.info({ unit: p.unit.slug, conversa: p.conversa, modo: p.modo, respondeu: passo.payload.respondeu, ferramentas: passo.payload.ferramentas, ferramenta: passo.payload.ferramenta, categoria: passo.payload.categoria ?? passo.payload.motivo, ms: passo.latencyMs }, `chatwoot-sofia: ${passo.title}`);
           },
@@ -860,6 +891,7 @@ export async function rodarSofiaDoChatwoot(p: PedidoDaSofia, deps: DepsDaRodada)
       semResposta: true,
     };
   }
+  rastro.meta({ model: r.meta.model, iterations: r.meta.iterations, costUsd: r.meta.costUsd, totalLatencyMs: r.meta.totalLatencyMs });
   const acoes = r.actions.map((a) => ({ tool: a.tool, args: a.args }));
 
   // a mesma limpeza da saída que o Kommo faz: sem botões (não há aqui) e com o guardrail de preço, tom e pronto-socorro
