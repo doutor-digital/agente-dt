@@ -279,9 +279,7 @@ test('conversaJaAcabou: o «?» de um link (mapa da confirmação) não é pergu
   // regra 4: a confirmação do agendamento traz o mapa; o paciente só agradeceu e a Sofia só se despediu
   assert.equal(conversaJaAcabou(conversa(['eu', `Agendamento confirmado, Claudenir! ${mapa}\nChega uns 15 minutos antes, tá? Te esperamos! 💙`], ['ele', 'Muito obrigado'], ['eu', DESPEDIDA_3799], ['ele', 'Obrigada'])), true);
   assert.equal(conversaJaAcabou(conversa(['eu', `Seu endereço: ${mapa}`], ['ele', 'Ok obrigada'], ['eu', DESPEDIDA], ['ele', 'Tá bem'])), true);
-  // regra 2: a nossa despedida com o link
-  // (link com número, como quase todo link, continua barrando pela regra do número: não mexi nela)
-  assert.equal(conversaJaAcabou(conversa(['eu', RECADO], ['ele', 'Ok obrigada'], ['eu', 'Por nada! Qualquer coisa é só chamar. https://maps.example.com/search/?api=abc&query=Rua'], ['ele', 'Tá bem'])), true);
+  assert.equal(conversaJaAcabou(conversa(['eu', RECADO], ['ele', 'Ok obrigada'], ['eu', 'Por nada! Qualquer coisa é só chamar. https://maps.example.com/search/?api=abc&query=Rua'], ['ele', 'Tá bem'])), false, 'regra 2: link com «?» na nossa despedida segue barrando, como na main');
   assert.equal(conversaJaAcabou(conversa(['eu', RECADO], ['ele', 'Ok obrigada'], ['eu', `Por nada! Qualquer coisa é só chamar. ${mapa}`], ['ele', 'Tá bem'])), false, 'número no link: igual à main');
   // a pergunta colada no link (com emoji, aspas) continua pergunta, na regra 2 e na 4
   for (const fim of ['https://dr.com.br/agendar?', 'https://dr.com.br/agendar?💙', '("https://dr.com.br/agendar?")']) {
@@ -291,4 +289,30 @@ test('conversaJaAcabou: o «?» de um link (mapa da confirmação) não é pergu
   // pergunta de verdade junto do link continua pergunta
   assert.equal(conversaJaAcabou(conversa(['eu', RECADO], ['ele', 'Ok obrigada'], ['eu', `Por nada! ${mapa} Qual o seu nome?`], ['ele', 'Tá bem'])), false);
   assert.equal(conversaJaAcabou(conversa(['eu', `Seu endereço: ${mapa} Qual o seu nome?`], ['ele', 'Muito obrigado'], ['eu', DESPEDIDA_3799], ['ele', 'Obrigada'])), false);
+});
+
+// sênior, 12/12 (1ª reprovação do #812): sondas com texto inventado — o ramo calava paciente que ainda precisava de algo
+test('conversaJaAcabou: o «?» se procura MENSAGEM POR MENSAGEM — duas mensagens nossas seguidas não viram «mais texto depois»', () => {
+  const F = (nossa: boolean, texto: string, min: number) => ({ nossa, texto, em: new Date(h0.getTime() + min * 60_000) });
+  // regra 2: pedido com muleta na 1ª mensagem, «Melhoras!» na 2ª
+  assert.equal(conversaJaAcabou([F(true, 'Tudo certo por aqui.', 0), F(false, 'Muito obrigado', 1), F(true, 'Por nada! Me manda seu CPF aqui, combinado?', 2), F(true, 'Melhoras! 💙', 2.1), F(false, 'Tá bem', 3)]), false);
+  // regra 4: «tá?» no fim da 1ª mensagem, «Te esperamos!» na 2ª
+  assert.equal(conversaJaAcabou([F(true, 'Posso reservar essa vaga pra você, tá?', 0), F(true, 'Te esperamos!', 0.1), F(false, 'Muito obrigado', 1), F(true, 'Por nada! Até mais 💙', 2), F(false, 'Obrigada', 3)]), false);
+  // a conversa 3799 (muleta e cortesia DENTRO da mesma mensagem) continua calando, mesmo em duas mensagens
+  assert.equal(conversaJaAcabou([F(true, 'Agendado! Chega uns 15 minutos antes, tá? Te esperamos! 💙', 0), F(true, 'Como chegar: https://x.com/maps/?api=1', 0.1), F(false, 'Muito obrigado', 1), F(true, DESPEDIDA_3799, 2), F(false, 'Obrigada', 3)]), true);
+});
+
+test('conversaJaAcabou: a muleta da regra 2 só vale depois de um agradecimento PURO — «Sim»/«Ok obrigada» antes aceitou uma proposta e o «Ok» seguinte merece resposta', () => {
+  const c = (p1: string, nossa: string, turno = 'Ok') => conversaJaAcabou(conversa(['eu', 'Consegui encaixar você.'], ['ele', p1], ['eu', nossa], ['ele', turno]));
+  for (const p1 of ['Sim', 'Ok', 'Ok obrigada', 'Sim, obrigada', 'Beleza, valeu']) assert.equal(c(p1, 'Posso confirmar então, combinado? Assim garanto a vaga.'), false, p1);
+  assert.equal(c('Muito obrigado', 'Por nada! Qualquer coisa é só chamar, combinado? Melhoras 💙', 'Obrigada'), true);
+  // sem muleta, a regra 2 de sempre (a main)
+  assert.equal(c('Ok obrigada', 'Por nada! Qualquer coisa é só chamar 💙'), true);
+});
+
+test('conversaJaAcabou: «tá/né/viu» é cortesia só DEPOIS DE VÍRGULA — no começo de frase é pergunta', () => {
+  const c = (antes: string) => conversaJaAcabou(conversa(['eu', antes], ['ele', 'Muito obrigado'], ['eu', 'Por nada! Até mais 💙'], ['ele', 'Obrigada']));
+  for (const antes of ['Oi! Viu? Te mandei o orçamento acima', 'Tá? Me confirma o nome depois', 'Né? Te mando amanhã']) assert.equal(c(antes), false, antes);
+  assert.equal(c('Chega uns 15 minutos antes, tá? Te esperamos! 💙'), true);
+  assert.equal(c('Te esperamos, viu? Até segunda!'), true);
 });
