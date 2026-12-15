@@ -1142,6 +1142,8 @@ const MODO_JS = String.raw`(function(){
   // as buscas ficam SÓ dentro do balão. Trocou de conversa no meio, a sequência para; toque repetido enquanto abre é ignorado.
   var abrindoVia = false, BALAO = '[data-popover-content]';
   function abrirNovaConversa(cx){
+    // cartão único (chatwoot-cartao-unico-visual.ts): a pessoa que já tem conversa ABERTA no outro número troca de conversa por baixo, sem cartão novo; sem a chave o gancho não existe
+    try { if (window.__ddCartaoUnico && window.__ddCartaoUnico.trocar(cx.id)) return; } catch (e) {}
     if (abrindoVia) return; abrindoVia = true;
     var chat0 = conversa(), id0 = chat0 ? chat0.id : null;
     var fim = function(){ abrindoVia = false; };

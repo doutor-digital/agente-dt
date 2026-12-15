@@ -12,3 +12,18 @@ export function caixasDoCartaoUnicoNaLista(slug: string, bruto: string | undefin
   }
   return [];
 }
+
+/**
+ * TODOS os grupos de caixas da lista, sem o slug (a TELA do cartão único não sabe a unidade: o id da caixa é único no Chatwoot e a conta já é filtrada por outra chave).
+ * Mesma regra de `caixasDoCartaoUnicoNaLista`: entrada com menos de 2 caixas válidas não conta; lixo é ignorado.
+ */
+export function paresDoCartaoUnicoNaLista(bruto: string | undefined = process.env.CHATWOOT_CARTAO_UNICO_CAIXAS): number[][] {
+  const pares: number[][] = [];
+  for (const par of String(bruto ?? '').split(',')) {
+    const slug = par.split(':')[0]?.trim();
+    if (!slug) continue;
+    const ids = caixasDoCartaoUnicoNaLista(slug, par);
+    if (ids.length >= 2) pares.push(ids);
+  }
+  return pares;
+}

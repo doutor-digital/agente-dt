@@ -1,323 +1,293 @@
 /**
- * Cartão único, a TELA: o script parseia, só entra com a chave, só age na aparência «WhatsApp Web», só lê e escreve texto por `textContent`; a lógica pura
- * (rótulos dos números, quem fica na lista, casar linha com conversa, mensagens públicas, textos aprovados) e um navegador de mentira para a conversa e a lista.
+ * Cartão único, a TELA (visual aprovado em 15/12): o script parseia, só entra com as duas chaves, só age na aparência «WhatsApp Web», só escreve a leitura da OUTRA conversa (nunca mensagem),
+ * escreve texto por `textContent`; a lógica pura (rótulos pelo tipo do canal, quem fica na lista, não lidas somadas, número padrão, ordem da mistura, janela da outra conversa, dias).
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import { cartaoUnicoVisualJs, contasDoCartaoUnicoVisual, LOGICA_CARTAO_UNICO_VISUAL_JS, _cartaoUnicoVisualJsSemChave } from './chatwoot-cartao-unico-visual.js';
+import { cartaoUnicoVisualJs, contasDoCartaoUnicoVisual, paresDoCartaoUnicoVisual, LOGICA_CARTAO_UNICO_VISUAL_JS, _cartaoUnicoVisualJsSemChave } from './chatwoot-cartao-unico-visual.js';
+import { paresDoCartaoUnicoNaLista } from './chatwoot-cartao-unico-caixas.js';
+import { CSS_FILTROS } from './chatwoot-aparencia-filtros.js';
 
+interface Rotulo { tipo: string; nome: string; quatro: string; texto: string; ponto: string }
+interface Msg { id: number; entrada: boolean; nota: boolean; texto: string; anexos: Array<{ tipo: string; url: string; thumb: string; nome: string }>; quando: number; nome: string }
 interface Logica {
-  rotuloDaCaixa(i: unknown): { icone: string; nome: string; quatro: string; semIcone: string; texto: string };
-  grupoDaPessoa(c: any[]): any[];
-  gruposDaLista(c: any[]): any[][];
+  rotuloDaCaixa(i: unknown): Rotulo;
+  parDaCaixa(p: number[][], c: number): number[] | null;
+  grupoDaPessoa(c: any[], par: number[] | null): any[];
+  gruposDaLista(c: any[], pares: number[][]): any[][];
+  decidirLista(g: any[], presentes?: Record<number, boolean>): { mostrar: number; esconder: number[]; naoLidas: number } | null;
+  classeDoBadge(): string;
+  planoDaBolinha(soma: number, temNativa: boolean): string;
+  passoDaSelecao(est: { sel: number | null; pessoa: number | null; trocaPara: number | null }, rota: number | null, sel: { id: number; pessoa: number } | null): { acao: string; entrouNovo?: boolean };
+  tirarAtiva(idDaLinha: number, selId: number | null): boolean;
+  intervaloDeLeitura(temGrupo: boolean, agora: number, mudouEm: number): number;
+  rotuloDaLinha(g: any[], cx: Record<number, Rotulo>): string;
+  numeroPadrao(i: Array<{ id: number; entrada: number; atividade: number }>): number | null;
+  mensagensDaOutra(p: any[]): Msg[];
+  visiveisDaOutra(l: Msg[], maisAntiga: number, toda: boolean): Msg[];
+  precisaMais(o: any, maisAntiga: number, toda: boolean): boolean;
+  ancoras(nativos: number[], outras: Array<{ quando: number }>): number[];
+  planoDosDias(i: Array<{ ts: number; visivel: boolean }>): boolean[];
+  rotuloDoDia(ts: number, agoraMs: number, idioma: string): string;
+  iniciais(n: string): string;
+  urlSegura(u: string): boolean;
   casarLinha(l: { nome: string; texto: string }, c: any[], cx: Record<number, any>, todas?: any[]): any | null;
-  decidirLista(g: any[], p: Record<number, boolean>): { mostrar: number; esconder: number[]; outra: any } | null;
-  mensagensPublicas(p: any[]): Array<{ id: number; entrada: boolean; texto: string; anexo: boolean; citada: boolean; quando: number }>;
-  textoVer(n: number, r: any): string;
-  textoEsconder(r: any): string;
-  tituloDoBloco(r: any): string;
-  textoSelo(r: any): string;
-  textoAnexo(r: any): string;
   resolvidasAEsconder(l: Array<{ chave: number | string; nome: string; texto: string }>, c: any[], cx: Record<number, any>, todas?: any[]): Array<number | string>;
-  nomeRepetidoNaCaixa(c: any[], n: string, cx: number): number;
 }
 const L = new Function(LOGICA_CARTAO_UNICO_VISUAL_JS)() as Logica;
 
-const NAO_OFICIAL = { id: 2, name: 'WhatsApp da unidade · 5883', channel_type: 'Channel::Api' };
-const ANUNCIOS = { id: 10, name: 'WhatsApp anúncios · 0153', channel_type: 'Channel::Whatsapp' };
-const CAIXAS = { 2: L.rotuloDaCaixa(NAO_OFICIAL), 10: L.rotuloDaCaixa(ANUNCIOS) };
+const NAO_OFICIAL = { id: 2, name: 'WhatsApp da unidade · 94 8432-5883', channel_type: 'Channel::Api' };
+const OFICIAL = { id: 10, name: 'WhatsApp anúncios · 94 8442-0153', channel_type: 'Channel::Whatsapp', phone_number: '+559484420153' };
+const CAIXAS = { 2: L.rotuloDaCaixa(NAO_OFICIAL), 10: L.rotuloDaCaixa(OFICIAL) };
+const PARES = [[2, 10]];
 const conv = (id: number, caixa: number, atividade: number, o: { status?: string; pessoa?: number; nome?: string; previa?: string; naoLidas?: number } = {}) => ({
   id, inbox_id: caixa, status: o.status ?? 'open', last_activity_at: atividade, unread_count: o.naoLidas ?? 0,
   meta: { sender: { id: o.pessoa ?? 500, name: o.nome ?? 'Maria Teste' } },
   ...(o.previa ? { last_non_activity_message: { content: o.previa } } : {}),
 });
 
-test('sem a chave o bloco NÃO existe (o menu.js não muda um byte); com conta na chave, existe; lixo é ignorado', () => {
-  assert.equal(cartaoUnicoVisualJs({} as NodeJS.ProcessEnv), '');
-  assert.equal(cartaoUnicoVisualJs({ CHATWOOT_CARTAO_UNICO_VISUAL_CONTAS: '' } as NodeJS.ProcessEnv), '');
-  assert.equal(cartaoUnicoVisualJs({ CHATWOOT_CARTAO_UNICO_VISUAL_CONTAS: 'abc, 0, -2' } as NodeJS.ProcessEnv), '');
-  assert.ok(cartaoUnicoVisualJs({ CHATWOOT_CARTAO_UNICO_VISUAL_CONTAS: '1' } as NodeJS.ProcessEnv).length > 1000);
-  assert.deepEqual(contasDoCartaoUnicoVisual({ CHATWOOT_CARTAO_UNICO_VISUAL_CONTAS: '1, 7,x,7' } as NodeJS.ProcessEnv), [1, 7]);
-  assert.match(cartaoUnicoVisualJs({ CHATWOOT_CARTAO_UNICO_VISUAL_CONTAS: '1, 7' } as NodeJS.ProcessEnv), /CONTAS = \[1,7\]/);
+test('sem as duas chaves o bloco NÃO existe (o menu.js não muda um byte); com conta E par, existe; lixo é ignorado', () => {
+  const e = (o: Record<string, string>) => o as unknown as NodeJS.ProcessEnv;
+  assert.equal(cartaoUnicoVisualJs(e({})), '');
+  assert.equal(cartaoUnicoVisualJs(e({ CHATWOOT_CARTAO_UNICO_VISUAL_CONTAS: '1' })), '', 'conta sem par de caixas: nada');
+  assert.equal(cartaoUnicoVisualJs(e({ CHATWOOT_CARTAO_UNICO_CAIXAS: 'doutor-hernia-parauapebas:2+10' })), '', 'par sem conta: nada');
+  assert.equal(cartaoUnicoVisualJs(e({ CHATWOOT_CARTAO_UNICO_VISUAL_CONTAS: 'abc, 0, -2', CHATWOOT_CARTAO_UNICO_CAIXAS: 'x:2+10' })), '');
+  assert.equal(cartaoUnicoVisualJs(e({ CHATWOOT_CARTAO_UNICO_VISUAL_CONTAS: '1', CHATWOOT_CARTAO_UNICO_CAIXAS: 'x:2' })), '', 'menos de 2 caixas válidas não unem nada');
+  const js = cartaoUnicoVisualJs(e({ CHATWOOT_CARTAO_UNICO_VISUAL_CONTAS: '1, 7', CHATWOOT_CARTAO_UNICO_CAIXAS: 'doutor-hernia-parauapebas:2+10' }));
+  assert.ok(js.length > 1000);
+  assert.match(js, /CONTAS = \[1,7\], PARES = \[\[2,10\]\]/);
+  assert.deepEqual(contasDoCartaoUnicoVisual(e({ CHATWOOT_CARTAO_UNICO_VISUAL_CONTAS: '1, 7,x,7' })), [1, 7]);
+  assert.deepEqual(paresDoCartaoUnicoVisual(e({ CHATWOOT_CARTAO_UNICO_CAIXAS: 'a:2+10, b:5+6+7 ,c:9, :3+4, d:2+2' })), [[2, 10], [5, 6, 7]]);
+  assert.deepEqual(paresDoCartaoUnicoNaLista(undefined), []);
 });
 
-test('o JavaScript PARSEIA, sem sobra de marcador, só age na aparência «WhatsApp Web», só lê (GET) e nunca usa innerHTML', () => {
-  const js = _cartaoUnicoVisualJsSemChave([1]);
+test('o JavaScript PARSEIA, sem sobra de marcador, só age na aparência «WhatsApp Web», nunca usa innerHTML e a única escrita é marcar a OUTRA conversa como lida', () => {
+  const js = _cartaoUnicoVisualJsSemChave([1], PARES);
   assert.doesNotThrow(() => new vm.Script(js));
-  assert.ok(!js.includes('__CONTAS__') && !js.includes('__LOGICA__'));
-  assert.ok(js.includes("hasAttribute('data-dd-wap')") && js.includes('CONTAS.indexOf(Number(c)) >= 0'));
-  assert.ok(!js.includes('innerHTML'), 'texto da outra conversa só por textContent / createTextNode');
-  assert.ok(!/method:\s*'(POST|PUT|PATCH|DELETE)'/i.test(js), 'nada é gravado no Chatwoot');
-  // nota privada nunca é lida para a tela: o filtro está na lógica
-  assert.ok(js.includes('m.private === true'));
+  assert.ok(!js.includes('__CONTAS__') && !js.includes('__PARES__') && !js.includes('__LOGICA__'));
+  assert.ok(js.includes("hasAttribute('data-dd-wap')") && js.includes('CONTAS.indexOf(Number(c)) >= 0') && js.includes('PARES.length > 0'));
+  assert.ok(!js.includes('innerHTML') && !js.includes('insertAdjacentHTML'), 'texto da outra conversa só por textContent / createTextNode');
+  const posts = js.match(/method:\s*'[A-Z]+'/g) ?? [];
+  assert.deepEqual(posts, ["method: 'POST'"], 'só um método de escrita');
+  assert.ok(js.includes("'/update_last_seen'"), 'e é o update_last_seen');
+  assert.ok(!/\/messages'\s*,\s*\{[^}]*method/.test(js) && !js.includes('send_message'), 'nunca envia mensagem');
 });
 
-test('rótulos dos números: os que já existem («Não oficial · 5883», «Anúncios · 0153»)', () => {
-  assert.equal(CAIXAS[2].texto, '📱 Não oficial · 5883');
-  assert.equal(CAIXAS[10].texto, '📢 Anúncios · 0153');
-  assert.equal(CAIXAS[10].semIcone, 'Anúncios · 0153');
-  assert.equal(L.rotuloDaCaixa({ name: 'WhatsApp da unidade · 5883', channel_type: 'Channel::Whatsapp' }).texto, '📱 Oficial · 5883');
+test('rótulos pelo TIPO do canal: Channel::Whatsapp = API oficial, Channel::Api = API não oficial, com os 4 últimos dígitos', () => {
+  assert.equal(CAIXAS[2].tipo, 'no');
+  assert.equal(CAIXAS[2].texto, 'API não oficial 5883');
+  assert.equal(CAIXAS[2].ponto, 'API não oficial · 5883');
+  assert.equal(CAIXAS[10].tipo, 'of');
+  assert.equal(CAIXAS[10].texto, 'API oficial 0153');
+  assert.equal(CAIXAS[10].ponto, 'API oficial · 0153');
+  // o nome da caixa não decide: um canal API com «oficial» no nome continua sendo a API não oficial
+  assert.equal(L.rotuloDaCaixa({ name: 'WhatsApp oficial · 5883', channel_type: 'Channel::Api' }).tipo, 'no');
+  assert.equal(L.rotuloDaCaixa({ name: 'sem número', channel_type: 'Channel::Whatsapp' }).texto, 'API oficial');
+  assert.equal(L.rotuloDaCaixa({ name: 'Instagram', channel_type: 'Channel::Instagram' }).tipo, '', 'Instagram não é número de WhatsApp');
 });
 
-test('textos aprovados pela Suzanne (versão 3), exatamente', () => {
-  assert.equal(L.textoVer(12, CAIXAS[10]), '📢 Ver 12 mensagens pelo Anúncios · 0153');
-  assert.equal(L.textoVer(1, CAIXAS[2]), '📱 Ver 1 mensagem pelo Não oficial · 5883');
-  assert.equal(L.textoEsconder(CAIXAS[10]), 'Esconder as mensagens do Anúncios · 0153');
-  assert.equal(L.tituloDoBloco(CAIXAS[10]), 'Mensagens pelo 📢 Anúncios · 0153');
-  assert.equal(L.textoSelo(CAIXAS[2]), '🔗 Também fala pelo Não oficial · 5883');
-  assert.equal(L.textoAnexo(CAIXAS[10]), '📎 anexo — abrir na conversa do Anúncios · 0153');
+test('pares: só caixas do mesmo par se unem; caixa fora do par (a 3, o 5883 antigo) fica de fora', () => {
+  assert.deepEqual(L.parDaCaixa(PARES, 10), [2, 10]);
+  assert.equal(L.parDaCaixa(PARES, 3), null);
+  const antiga = conv(7, 3, 400, { pessoa: 500 });
+  assert.deepEqual(L.grupoDaPessoa([conv(1, 2, 100), conv(2, 10, 200), antiga], [2, 10]).map((c) => c.id), [2, 1], 'a conversa da caixa 3 não entra');
+  assert.deepEqual(L.grupoDaPessoa([conv(1, 2, 100), antiga], [2, 10]), [], 'sem 2 caixas do par não há o que unir');
+  assert.deepEqual(L.grupoDaPessoa([conv(1, 2, 100), conv(2, 10, 200)], null), []);
 });
 
 test('grupo da pessoa: só abertas, a mais recente de cada caixa, da mais recente para a mais antiga; menos de 2 caixas = nada', () => {
-  const g = L.grupoDaPessoa([conv(1, 2, 100), conv(2, 10, 300), conv(3, 2, 50), conv(4, 10, 999, { status: 'resolved' })]);
-  assert.deepEqual(g.map((c) => c.id), [2, 1]);
-  assert.deepEqual(L.grupoDaPessoa([conv(1, 2, 100), conv(3, 2, 200)]), []);
-  assert.deepEqual(L.grupoDaPessoa([conv(1, 2, 100), conv(4, 10, 999, { status: 'resolved' })]), [], 'resolvida não conta');
-  // grupo de WhatsApp nunca entra
-  const grupo = { ...conv(5, 10, 400), meta: { sender: { id: 500, name: 'G', identifier: '123@g.us' } } };
-  assert.deepEqual(L.grupoDaPessoa([conv(1, 2, 100), grupo]), []);
+  const g = L.grupoDaPessoa([conv(1, 2, 100), conv(2, 10, 300), conv(3, 2, 200), conv(4, 10, 50, { status: 'resolved' })], [2, 10]);
+  assert.deepEqual(g.map((c) => c.id), [2, 3]);
+  assert.deepEqual(L.grupoDaPessoa([conv(1, 2, 100), conv(2, 10, 300, { status: 'resolved' })], [2, 10]), []);
+  const grupo = { ...conv(8, 10, 100), additional_attributes: { type: 'group' } };
+  assert.deepEqual(L.grupoDaPessoa([conv(1, 2, 100), grupo], [2, 10]), [], 'grupo de WhatsApp nunca une');
+  // empate de atividade: a de id maior
+  assert.deepEqual(L.grupoDaPessoa([conv(5, 2, 100), conv(6, 10, 100)], [2, 10]).map((c) => c.id), [6, 5]);
 });
 
-test('lista: só pessoa com 2 caixas abertas vira grupo; duas pessoas não se misturam', () => {
-  const gs = L.gruposDaLista([conv(1, 2, 100, { pessoa: 1 }), conv(2, 10, 200, { pessoa: 1 }), conv(3, 2, 100, { pessoa: 2 }), conv(4, 2, 300, { pessoa: 3 })]);
+test('lista: só pessoa com 2 caixas do par abertas vira grupo; duas pessoas não se misturam', () => {
+  const convs = [conv(1, 2, 100, { pessoa: 1 }), conv(2, 10, 200, { pessoa: 1 }), conv(3, 2, 150, { pessoa: 2 }), conv(4, 10, 160, { pessoa: 3 })];
+  const gs = L.gruposDaLista(convs, PARES);
   assert.equal(gs.length, 1);
   assert.deepEqual(gs[0]!.map((c) => c.id), [2, 1]);
 });
 
-test('lista: fica a linha da conversa MAIS RECENTE; a outra só some se a mais recente também está na tela', () => {
-  const g = L.grupoDaPessoa([conv(1, 2, 100), conv(2, 10, 300)]);
-  assert.deepEqual(L.decidirLista(g, { 1: true, 2: true }), { mostrar: 2, esconder: [1], outra: g[1] });
-  assert.equal(L.decidirLista(g, { 1: true }), null, 'a recente não está na tela (filtro): NÃO esconde a única que aparece');
-  assert.deepEqual(L.decidirLista(g, { 2: true })!.esconder, []);
+test('lista: UMA linha por pessoa — fica a da conversa MAIS RECENTE e soma as não lidas das duas (quem escreveu no outro número nunca some)', () => {
+  const g = L.grupoDaPessoa([conv(1, 2, 100, { naoLidas: 3 }), conv(2, 10, 300, { naoLidas: 1 })], [2, 10]);
+  assert.deepEqual(L.decidirLista(g, { 1: true, 2: true }), { mostrar: 2, esconder: [1], naoLidas: 4 });
+  const so = L.grupoDaPessoa([conv(1, 2, 400, { naoLidas: 2 }), conv(2, 10, 300, { naoLidas: 0 })], [2, 10]);
+  assert.deepEqual(L.decidirLista(so, { 1: true, 2: true }), { mostrar: 1, esconder: [2], naoLidas: 2 });
+  assert.equal(L.decidirLista([conv(1, 2, 1)], { 1: true }), null);
+  assert.equal(L.decidirLista([], {}), null);
+  // não lida ausente, negativa ou lixo vale zero
+  const lixo = [{ ...conv(1, 2, 100), unread_count: undefined }, { ...conv(2, 10, 300), unread_count: -4 }];
+  assert.equal(L.decidirLista(lixo, { 1: true, 2: true })!.naoLidas, 0);
 });
 
-const L1 = (nome: string, texto: string) => ({ nome, texto });
+test('lista: o texto sob o nome — «API oficial 0153 · API não oficial 5883», a oficial primeiro, uma vez por caixa', () => {
+  const g = L.grupoDaPessoa([conv(1, 2, 400), conv(2, 10, 300)], [2, 10]);
+  assert.equal(L.rotuloDaLinha(g, CAIXAS), 'API oficial 0153 · API não oficial 5883');
+  assert.equal(L.rotuloDaLinha([conv(1, 2, 1), conv(3, 2, 2)], CAIXAS), 'API não oficial 5883');
+  assert.equal(L.rotuloDaLinha(g, {}), '');
+});
 
-test('casar linha ↔ conversa: nome EXATO + final do número + prévia obrigatória; ambígua = null (a linha fica como está)', () => {
+test('número que já vem escolhido = o ÚLTIMO que o paciente usou; ninguém escreveu = a conversa mais recente', () => {
+  assert.equal(L.numeroPadrao([{ id: 1, entrada: 100, atividade: 500 }, { id: 2, entrada: 300, atividade: 301 }]), 2, 'o paciente escreveu por último na 2, mesmo a 1 tendo mais atividade da equipe');
+  assert.equal(L.numeroPadrao([{ id: 1, entrada: 300, atividade: 500 }, { id: 2, entrada: 300, atividade: 301 }]), 1, 'empate: a de mais atividade');
+  assert.equal(L.numeroPadrao([{ id: 1, entrada: 0, atividade: 500 }, { id: 2, entrada: 0, atividade: 800 }]), 2, 'nunca escreveu: a mais recente');
+  assert.equal(L.numeroPadrao([{ id: 1, entrada: 0, atividade: 500 }, { id: 2, entrada: 40, atividade: 10 }]), 2, 'quem já escreveu ganha de quem nunca escreveu');
+  assert.equal(L.numeroPadrao([]), null);
+});
+
+const msg = (id: number, tipo: number, t: number, o: Record<string, unknown> = {}) => ({ id, message_type: tipo, created_at: t, content: 'oi', private: false, ...o });
+
+test('mensagens da outra conversa: públicas e notas de gente; atividade, nota de robô, apagada, vazia e reação solta nunca; mídia vira anexo; em ordem', () => {
+  const l = L.mensagensDaOutra([
+    msg(5, 1, 50, { content: 'resposta' }),
+    msg(2, 0, 10, { content: 'paciente' }),
+    msg(3, 2, 20), // atividade
+    msg(4, 1, 30, { private: true, sender: { type: 'user', name: '🤖 Robô automático' } }),
+    msg(6, 1, 60, { private: true, content: 'nota da equipe', sender: { type: 'user', name: 'Cleia' } }),
+    msg(13, 1, 65, { private: true, content: 'nota de conector' }), // sem autor
+    msg(14, 1, 66, { private: true, content: 'nota de bot', sender: { type: 'agent_bot', name: 'Sofia' } }),
+    msg(7, 0, 70, { content: 'apagada', content_attributes: { deleted: true } }),
+    msg(8, 0, 80, { content: '   ' }),
+    msg(9, 0, 90, { content: '👍', content_attributes: { in_reply_to: 5 } }),
+    msg(10, 0, 100, { content: '', attachments: [{ file_type: 'image', data_url: 'https://x/a.png', thumb_url: 'https://x/t.png', extension: 'png' }] }),
+    msg(11, 0, 110, { content: '', attachments: [{ file_type: 'audio', data_url: 'https://x/a.ogg' }, { file_type: 'file', data_url: 'https://x/a.pdf', extension: 'pdf' }] }),
+    msg(12, 0, 120, { content: '', attachments: [{ file_type: 'image', data_url: 'javascript:alert(1)' }] }),
+  ]);
+  assert.deepEqual(l.map((m) => m.id), [2, 5, 6, 10, 11]);
+  assert.equal(l[0]!.entrada, true);
+  assert.equal(l[1]!.entrada, false);
+  assert.equal(l[2]!.nota, true);
+  assert.equal(l[3]!.anexos[0]!.tipo, 'image');
+  assert.equal(l[3]!.anexos[0]!.thumb, 'https://x/t.png');
+  assert.deepEqual(l[4]!.anexos.map((a) => a.tipo), ['audio', 'file']);
+  assert.equal(l[4]!.anexos[1]!.nome, 'arquivo.pdf');
+  assert.equal(L.urlSegura('javascript:alert(1)'), false);
+  assert.equal(L.urlSegura('data:text/html,x'), false);
+  assert.equal(L.urlSegura('//cdn/x'), true);
+  assert.equal(L.urlSegura('/rails/blob'), true);
+});
+
+test('mistura: da outra conversa só entra o que está dentro do trecho que a nativa já carregou; nativa toda carregada = tudo', () => {
+  const lista = [{ quando: 10 }, { quando: 50 }, { quando: 90 }] as Msg[];
+  assert.deepEqual(L.visiveisDaOutra(lista, 40, false).map((m) => m.quando), [50, 90]);
+  assert.deepEqual(L.visiveisDaOutra(lista, 40, true).map((m) => m.quando), [10, 50, 90]);
+  assert.deepEqual(L.visiveisDaOutra(lista, 0, false), [], 'sem nenhuma nativa carregada, nada');
+  assert.deepEqual(L.visiveisDaOutra(lista, 0, true).length, 3);
+});
+
+test('mistura: quanto ler da outra — a 1ª página sempre; depois até cobrir o início do trecho nativo (teto 10 páginas); acabou, para', () => {
+  assert.equal(L.precisaMais({ paginas: 0 }, 100, false), true);
+  assert.equal(L.precisaMais({ paginas: 0 }, 0, true), true);
+  assert.equal(L.precisaMais({ paginas: 1, maisAntiga: 500 }, 100, false), true, 'a outra só chegou até 500 e a nativa começa em 100');
+  assert.equal(L.precisaMais({ paginas: 1, maisAntiga: 50 }, 100, false), false, 'já cobre');
+  assert.equal(L.precisaMais({ paginas: 1, maisAntiga: 500 }, 100, true), false, 'nativa toda carregada: o resto vem ao rolar para cima');
+  assert.equal(L.precisaMais({ paginas: 10, maisAntiga: 500 }, 100, false), false, 'teto');
+  assert.equal(L.precisaMais({ paginas: 2, maisAntiga: 500, fim: true }, 100, false), false, 'a conversa acabou');
+  assert.equal(L.precisaMais(null, 100, false), false);
+});
+
+test('mistura: cada mensagem da outra entra ANTES da 1ª nativa mais nova; empate vai depois; nenhuma mais nova = no fim', () => {
+  assert.deepEqual(L.ancoras([10, 20, 30], [{ quando: 5 }, { quando: 15 }, { quando: 20 }, { quando: 99 }]), [0, 1, 2, 3]);
+  assert.deepEqual(L.ancoras([], [{ quando: 5 }]), [0]);
+  assert.deepEqual(L.ancoras([10, 10, 10], [{ quando: 10 }]), [3]);
+});
+
+test('dias: o rótulo vai para a 1ª mensagem VISÍVEL de cada dia; escondida não leva', () => {
+  const d = (dia: number, h: number) => new Date(2026, 11, dia, h, 0, 0).getTime() / 1000;
+  assert.deepEqual(L.planoDosDias([{ ts: d(14, 9), visivel: true }, { ts: d(14, 10), visivel: true }, { ts: d(15, 8), visivel: false }, { ts: d(15, 9), visivel: true }, { ts: 0, visivel: true }]), [true, false, false, true, false]);
+  const agora = new Date(2026, 11, 15, 12, 0, 0).getTime();
+  assert.equal(L.rotuloDoDia(d(15, 8), agora, 'pt-BR'), 'Hoje');
+  assert.equal(L.rotuloDoDia(d(14, 8), agora, 'pt-BR'), 'Ontem');
+  assert.equal(L.rotuloDoDia(d(1, 8), agora, 'pt-BR'), '01/12/2026');
+});
+
+test('iniciais do avatar da mensagem da equipe', () => {
+  assert.equal(L.iniciais('Cleia Rodrigues da Costa'), 'CC');
+  assert.equal(L.iniciais('Sofia'), 'S');
+  assert.equal(L.iniciais(''), '');
+});
+
+// ── tela do contato (mantida do #784): só as RESOLVIDAS saem, nunca as abertas ──
+const L1 = (nome: string, texto: string) => ({ nome, texto });
+test('casar linha ↔ conversa na tela do contato: nome EXATO + final do número + prévia obrigatória; ambígua = null', () => {
   const a = conv(1, 2, 100, { previa: 'Boa tarde, queria marcar' });
   const b = conv(2, 10, 300, { previa: 'Quero saber o preço' });
   assert.equal(L.casarLinha(L1('Maria Teste', 'Maria Teste Não oficial · 5883 Boa tarde, queria marcar'), [a, b], CAIXAS)!.id, 1);
-  assert.equal(L.casarLinha(L1('Maria Teste', 'Maria Teste Anúncios · 0153 Quero saber o preço'), [a, b], CAIXAS)!.id, 2);
-  assert.equal(L.casarLinha(L1('Outra Pessoa', 'Outra Pessoa Anúncios · 0153 Quero saber o preço'), [a, b], CAIXAS), null, 'nome diferente');
+  assert.equal(L.casarLinha(L1('Outra Pessoa', 'Outra Pessoa API oficial 0153 Quero saber o preço'), [a, b], CAIXAS), null, 'nome diferente');
   assert.equal(L.casarLinha(L1('Maria Teste', 'Maria Teste Não oficial · 5883 outra coisa qualquer'), [a, b], CAIXAS), null, 'sem a prévia na linha não casa');
-  const semPrevia = conv(3, 2, 100);
-  assert.equal(L.casarLinha(L1('Maria Teste', 'Maria Teste Não oficial · 5883 Imagem'), [semPrevia], CAIXAS), null, 'prévia vazia nunca casa');
-  const curta = conv(4, 2, 100, { previa: 'oi' });
-  assert.equal(L.casarLinha(L1('Maria Teste', 'Maria Teste Não oficial · 5883 oi'), [curta], CAIXAS), null, 'prévia curta nunca casa');
+  assert.equal(L.casarLinha(L1('Maria Teste', 'Maria Teste Não oficial · 5883 oi'), [conv(4, 2, 100, { previa: 'oi' })], CAIXAS), null, 'prévia curta nunca casa');
 });
 
-test('CASO 1 do senior: «Maria» nas duas caixas + «Maria Silva» na 5883 — a Maria Silva NÃO some', () => {
-  const convs = [
-    conv(1, 10, 50, { pessoa: 100, nome: 'Maria', previa: 'ola quero saber' }),
-    conv(2, 2, 10, { pessoa: 100, nome: 'Maria', previa: 'bom dia, tudo bem' }),
-    conv(3, 2, 40, { pessoa: 200, nome: 'Maria Silva', previa: 'estou com muita dor' }),
-  ];
-  const caixas = { 2: L.rotuloDaCaixa({ name: 'WhatsApp da unidade · 94 8432-5883', channel_type: 'Channel::Api' }), 10: L.rotuloDaCaixa({ name: 'Anúncios 0153', channel_type: 'Channel::Whatsapp' }) };
-  const linhas = [L1('Maria', 'Maria Anúncios · 0153 ola quero saber'), L1('Maria Silva', 'Maria Silva Não oficial · 5883 estou com muita dor'), L1('Maria', 'Maria Não oficial · 5883 bom dia, tudo bem')];
-  const g = L.gruposDaLista(convs)[0]!;
-  assert.deepEqual(g.map((c) => c.id), [1, 2]);
-  const achada: Record<number, boolean> = {};
-  const de: Record<number, string> = {};
-  for (const l of linhas) { const z = L.casarLinha(l, g, caixas, convs); if (z) { achada[z.id] = true; de[z.id] = l.texto; } }
-  assert.equal(achada[3], undefined, 'a linha da Maria Silva não casa com ninguém do grupo');
-  const d = L.decidirLista(g, achada)!;
-  assert.deepEqual(d.esconder.map((i) => de[i]), ['Maria Não oficial · 5883 bom dia, tudo bem'], 'só some a linha da Maria da 5883, nunca a Maria Silva');
-  // se a linha da Maria Silva por acaso tivesse a mesma prévia, outra conversa da loja casando segura tudo
-  const gemea = [...convs, conv(9, 2, 5, { pessoa: 300, nome: 'Maria', previa: 'bom dia, tudo bem' })];
-  assert.equal(L.casarLinha(L1('Maria', 'Maria Não oficial · 5883 bom dia, tudo bem'), g, caixas, gemea), null, 'outra Maria na loja com a mesma linha = dúvida = mostra');
-});
-
-test('CASO 2 do senior: conversa com mensagem NÃO LIDA nunca é escondida da lista', () => {
-  const g = L.grupoDaPessoa([conv(1, 10, 50, { previa: 'lembrete automático' }), conv(2, 2, 49, { previa: 'preciso de ajuda', naoLidas: 3 })]);
-  assert.deepEqual(L.decidirLista(g, { 1: true, 2: true })!.esconder, []);
-  const g2 = L.grupoDaPessoa([conv(1, 10, 50), conv(2, 2, 49, { naoLidas: 0 })]);
-  assert.deepEqual(L.decidirLista(g2, { 1: true, 2: true })!.esconder, [2], 'sem não lida, esconde como antes');
-});
-
-test('CASO 3 do senior: tela do contato — conversa aberta só com anexo (prévia vazia) NÃO some, nunca esconde aberta; resolvida com prévia boa sai', () => {
-  const aberta = conv(5, 2, 90, { pessoa: 9, nome: 'Loide' }); // só anexo: sem prévia
+test('tela do contato: conversa aberta só com anexo NÃO some, nunca esconde aberta; resolvida com prévia boa e SEM não lida sai', () => {
+  const aberta = conv(5, 2, 90, { pessoa: 9, nome: 'Loide' });
   const velha = conv(4, 2, 10, { pessoa: 9, nome: 'Loide', status: 'resolved', previa: 'Obrigada, até a próxima', naoLidas: 0 });
-  const linhas = [
-    { chave: 'linha-da-aberta', nome: 'Loide', texto: 'Loide Não oficial · 5883 Imagem' },
-    { chave: 'linha-da-velha', nome: 'Loide', texto: 'Loide Não oficial · 5883 Obrigada, até a próxima' },
-  ];
-  assert.deepEqual(L.resolvidasAEsconder(linhas, [aberta, velha], CAIXAS, [aberta, velha]), [], 'a aberta só com anexo pode ser a dona da linha da resolvida (mesma pessoa, mesma caixa, sem prévia): na dúvida nada some');
+  const linhas = [{ chave: 'da-aberta', nome: 'Loide', texto: 'Loide Não oficial · 5883 Imagem' }, { chave: 'da-velha', nome: 'Loide', texto: 'Loide Não oficial · 5883 Obrigada, até a próxima' }];
+  assert.deepEqual(L.resolvidasAEsconder(linhas, [aberta, velha], CAIXAS, [aberta, velha]), [], 'na dúvida nada some');
   const outraCaixa = conv(8, 10, 95, { pessoa: 9, nome: 'Loide' });
-  assert.deepEqual(L.resolvidasAEsconder(linhas, [outraCaixa, velha], CAIXAS, [outraCaixa, velha]), ['linha-da-velha'], 'a sem prévia está em OUTRA caixa: a linha da resolvida é dela');
-  const curta = conv(6, 2, 10, { pessoa: 9, nome: 'Loide', status: 'resolved', previa: 'oi' });
-  assert.deepEqual(L.resolvidasAEsconder([{ chave: 'x', nome: 'Loide', texto: 'Loide Não oficial · 5883 oi' }], [aberta, curta], CAIXAS, [aberta, curta]), [], 'prévia curta: não decide');
-  const abertaComPrevia = conv(7, 2, 90, { pessoa: 9, nome: 'Loide', previa: 'Obrigada, até a próxima' });
-  assert.deepEqual(L.resolvidasAEsconder([linhas[1]!], [abertaComPrevia, velha], CAIXAS, [abertaComPrevia, velha]), [], 'a mesma prévia numa ABERTA: ambígua, nada some');
+  assert.deepEqual(L.resolvidasAEsconder(linhas, [outraCaixa, velha], CAIXAS, [outraCaixa, velha]), ['da-velha']);
+  const naoLida = { ...velha, unread_count: 2 };
+  assert.deepEqual(L.resolvidasAEsconder(linhas, [naoLida], CAIXAS, [naoLida]), [], 'resolvida com não lida nunca some');
 });
 
-test('mesmo nome, outra pessoa, na mesma caixa: o contador avisa (a linha nunca é escondida)', () => {
-  const todas = [conv(1, 2, 1, { pessoa: 1, nome: 'Ana Souza' }), conv(2, 2, 2, { pessoa: 9, nome: 'Ana Souza' }), conv(3, 10, 3, { pessoa: 1, nome: 'Ana Souza' })];
-  assert.equal(L.nomeRepetidoNaCaixa(todas, 'Ana Souza', 2), 2);
-  assert.equal(L.nomeRepetidoNaCaixa(todas, 'Ana Souza', 10), 1);
-});
-
-test('mensagens da outra conversa: SÓ públicas de entrada e saída; nota privada, atividade e vazias nunca; mídia vira anexo; em ordem', () => {
-  const l = L.mensagensPublicas([
-    { id: 3, message_type: 1, content: 'Oi!', created_at: 300, private: false },
-    { id: 1, message_type: 0, content: 'Quero marcar', created_at: 100 },
-    { id: 2, message_type: 1, content: 'NOTA INTERNA', created_at: 200, private: true },
-    { id: 4, message_type: 2, content: 'Conversa resolvida', created_at: 250 },
-    { id: 5, message_type: 0, content: '', created_at: 260, attachments: [{ file_type: 'image' }] },
-    { id: 6, message_type: 0, content: '   ', created_at: 270 },
-    { id: 7, message_type: 1, content: 'Resposta', created_at: 400, content_attributes: { in_reply_to: 1 } },
-  ]);
-  assert.deepEqual(l.map((m) => m.id), [1, 5, 3, 7]);
-  assert.ok(!l.some((m) => m.texto.includes('NOTA INTERNA')));
-  assert.deepEqual(l.map((m) => m.entrada), [true, true, false, false]);
-  assert.equal(l[1]!.anexo, true);
-  assert.equal(l[3]!.citada, true);
-});
-
-test('tela do contato: só as RESOLVIDAS saem, nunca as abertas; linha de outra pessoa fica', () => {
-  const aberta = conv(1, 2, 100, { previa: 'Sigo aguardando' });
-  const resolvida = conv(2, 10, 50, { status: 'resolved', previa: 'Tratamento encerrado', naoLidas: 0 });
-  const linhas = [
-    { chave: 0, nome: 'Maria Teste', texto: 'Maria Teste Não oficial · 5883 Sigo aguardando' },
-    { chave: 1, nome: 'Maria Teste', texto: 'Maria Teste Anúncios · 0153 Tratamento encerrado' },
-    { chave: 2, nome: 'Fulano', texto: 'Fulano Anúncios · 0153 Tratamento encerrado' },
-  ];
-  assert.deepEqual(L.resolvidasAEsconder(linhas, [aberta, resolvida], CAIXAS, [aberta, resolvida]), [1]);
-});
-
-// ── o navegador de mentira: a conversa abre com o botão, e o clique abre/fecha o bloco ─────────────────────────
-
-function navegadorDeMentira(o: { selecionada: any; contato: any[]; mensagens: Record<number, any[]>; todas?: any[]; caminho?: string }) {
-  const pedidos: string[] = [];
-  const mk = (tag = 'div'): any => {
-    const e: any = { tag, filhos: [] as any[], attrs: {} as Record<string, string>, className: '', textContent: '', style: { props: {} as Record<string, string>, setProperty(k: string, v: string) { this.props[k] = v; }, removeProperty(k: string) { delete this.props[k]; } }, listeners: {} as Record<string, () => void>, parentElement: null };
-    e.classList = {
-      contains: (c: string) => e.className.split(/\s+/).includes(c),
-      add: (c: string) => { if (!e.classList.contains(c)) e.className = (e.className + ' ' + c).trim(); },
-      toggle: (c: string) => { if (e.classList.contains(c)) e.className = e.className.split(/\s+/).filter((x: string) => x !== c).join(' '); else e.classList.add(c); },
-    };
-    e.setAttribute = (k: string, v: string) => { e.attrs[k] = v; };
-    e.getAttribute = (k: string) => (k in e.attrs ? e.attrs[k] : null);
-    e.hasAttribute = (k: string) => k in e.attrs;
-    e.removeAttribute = (k: string) => { delete e.attrs[k]; };
-    e.appendChild = (f: any) => { e.filhos.push(f); f.parentElement = e; return f; };
-    e.insertBefore = (f: any) => { e.filhos.unshift(f); f.parentElement = e; return f; };
-    e.addEventListener = (n: string, fn: () => void) => { e.listeners[n] = fn; };
-    e.remove = () => { if (e.parentElement) e.parentElement.filhos = e.parentElement.filhos.filter((x: any) => x !== e); e.parentElement = null; };
-    e.querySelectorAll = (sel: string) => {
-      const m = /^li\[(data-dd-cu)\]$/.exec(sel);
-      return m ? e.filhos.filter((f: any) => f.tag === 'li' && f.hasAttribute('data-dd-cu')) : [];
-    };
-    e.querySelector = (sel: string) => {
-      const m = /^li\[data-dd-cu(?:="(\d+)")?\]$/.exec(sel);
-      if (m) return e.filhos.find((f: any) => f.tag === 'li' && f.hasAttribute('data-dd-cu') && (!m[1] || f.attrs['data-dd-cu'] === m[1])) ?? null;
-      return sel === 'li.list-none' ? null : null;
-    };
-    Object.defineProperty(e, 'firstElementChild', { get: () => e.filhos[0] ?? null });
-    return e;
-  };
-  const painel = mk('div');
-  const cabecalho = mk('div');
-  painel.appendChild(cabecalho);
-  const head = mk('head');
-  const agendados: Array<() => void> = [];
-  const documento: any = {
-    cookie: 'cw_d_session_info=' + encodeURIComponent(JSON.stringify({ 'access-token': 't', client: 'c', uid: 'u' })),
-    visibilityState: 'visible',
-    head,
-    documentElement: Object.assign(mk('html'), { hasAttribute: (n: string) => n === 'data-dd-wap' }),
-    createElement: (t: string) => mk(t),
-    createTextNode: (t: string) => ({ tag: '#text', textContent: t }),
-    getElementById: () => ({ __vue_app__: { config: { globalProperties: { $store: { getters: { getSelectedChat: o.selecionada, getAllConversations: o.todas ?? [], 'inboxes/getInboxes': [NAO_OFICIAL, ANUNCIOS] } } } } } }),
-    querySelector: (sel: string) => (sel === '.conversation-panel' ? painel : sel.startsWith('style[') ? head.filhos.find((f: any) => f.tag === 'style') ?? null : null),
-    querySelectorAll: () => [],
-  };
+// ── o script inteiro, num navegador de mentira mínimo ──
+function rodarScript(env: { conta?: string; wap?: boolean } = {}) {
   const janela: any = {};
   janela.top = janela;
-  const resposta = (url: string) => {
-    pedidos.push(url);
-    const m = /conversations\/(\d+)\/messages/.exec(url);
-    if (m) return { payload: o.mensagens[Number(m[1])] ?? [] };
-    if (/contacts\/\d+\/conversations/.test(url)) return { payload: o.contato };
-    return {};
+  const agendados: Array<() => void> = [];
+  const documento: any = {
+    cookie: '', visibilityState: 'visible',
+    documentElement: { hasAttribute: (n: string) => n === 'data-dd-wap' && env.wap !== false, lang: 'pt-BR' },
+    getElementById: () => null, querySelector: () => null, querySelectorAll: () => [],
+    createElement: () => ({ setAttribute() {}, appendChild() {}, style: {} }),
+    head: { appendChild() {} },
   };
+  const pedidos: string[] = [];
   const contexto: any = {
-    window: janela,
-    document: documento,
-    location: { pathname: o.caminho ?? '/app/accounts/1/conversations/' + o.selecionada.id },
-    fetch: async (url: string, init?: any) => { if (init?.method && init.method !== 'GET') throw new Error('só leitura'); return { ok: true, json: async () => resposta(url) }; },
-    setInterval: (fn: () => void) => { agendados.push(fn); return 1; },
-    setTimeout: (fn: () => void) => { agendados.push(fn); return 1; },
-    console,
-    Promise, Date, JSON, Math, Number, String, Array, Object, RegExp, isFinite, isNaN, encodeURIComponent, decodeURIComponent, Error,
+    window: janela, document: documento, location: { pathname: `/app/accounts/${env.conta ?? '1'}/conversations/5` },
+    fetch: async (u: string) => { pedidos.push(u); return { ok: true, json: async () => ({}) }; },
+    setInterval: (fn: () => void) => { agendados.push(fn); return 1; }, setTimeout: (fn: () => void) => { agendados.push(fn); return 1; },
+    console, Promise, Date, JSON, Math, Number, String, Array, Object, RegExp, isFinite, isNaN, encodeURIComponent, decodeURIComponent, Error, Intl,
   };
   vm.createContext(contexto);
-  return { contexto, painel, pedidos, rodar: (js: string) => vm.runInContext(js, contexto), depois: () => new Promise((r) => setTimeout(r, 30)), passada: () => agendados[0]?.() };
+  vm.runInContext(_cartaoUnicoVisualJsSemChave([1], PARES), contexto);
+  return { janela, pedidos, passada: () => agendados[0]?.() };
 }
 
-test('conversa: só as mensagens do número atual; o botão «Ver N mensagens pelo <número>» mostra as PÚBLICAS da outra, e o clique abre e fecha', async () => {
-  const sel = { ...conv(2, 10, 300), id: 2 };
-  const outra = conv(1, 2, 100);
-  const nav = navegadorDeMentira({
-    selecionada: sel,
-    contato: [sel, outra],
-    mensagens: { 1: [
-      { id: 1, message_type: 0, content: 'Quero marcar', created_at: 1_800_000_000 },
-      { id: 2, message_type: 1, content: 'SEGREDO DA NOTA', created_at: 1_800_000_100, private: true },
-      { id: 3, message_type: 1, content: 'Tenho horário amanhã', created_at: 1_800_000_200 },
-      { id: 4, message_type: 0, content: '', created_at: 1_800_000_300, attachments: [{ file_type: 'audio' }] },
-    ] },
-  });
-  nav.rodar(_cartaoUnicoVisualJsSemChave([1]));
-  await nav.depois();
-  const bloco = nav.painel.filhos.find((f: any) => f.tag === 'li');
-  assert.ok(bloco, 'o bloco entrou no painel');
-  assert.equal(bloco.attrs['data-dd-cu'], '1');
-  const botao = bloco.filhos[0];
-  assert.equal(botao.textContent, '📱 Ver 3 mensagens pelo Não oficial · 5883', 'a nota privada não conta');
-  const caixa = bloco.filhos[1];
-  const juntar = (n: any): string => [n.textContent ?? '', n.attrs?.href ?? '', n.href ?? '', ...(n.filhos ?? []).map(juntar)].join(' | ');
-  const textos = juntar(caixa);
-  assert.ok(textos.includes('Quero marcar') && textos.includes('Tenho horário amanhã'));
-  assert.ok(!textos.includes('SEGREDO DA NOTA'), 'nota privada nunca vai para a tela');
-  assert.ok(textos.includes('📎 anexo — abrir na conversa do Não oficial · 5883'));
-  assert.ok(textos.includes('/app/accounts/1/conversations/1'));
-  assert.ok(!bloco.classList.contains('dd-cu-aberto'), 'começa fechado');
-  botao.listeners.click();
-  assert.ok(bloco.classList.contains('dd-cu-aberto'));
-  assert.equal(botao.textContent, 'Esconder as mensagens do Não oficial · 5883');
-  botao.listeners.click();
-  assert.ok(!bloco.classList.contains('dd-cu-aberto'));
-  assert.equal(botao.textContent, '📱 Ver 3 mensagens pelo Não oficial · 5883');
-  assert.ok(nav.pedidos.every((u) => !/messages.*private/.test(u)));
-  // não repete o bloco a cada passada
-  nav.passada();
-  await nav.depois();
-  assert.equal(nav.painel.filhos.filter((f: any) => f.tag === 'li').length, 1);
+test('o gancho do «Enviar por»: sem conversa aberta na tela, trocar() devolve false (cai no «Nova conversa» de hoje) e nada é pedido ao Chatwoot', () => {
+  const r = rodarScript();
+  assert.equal(typeof r.janela.__ddCartaoUnico.trocar, 'function');
+  assert.equal(r.janela.__ddCartaoUnico.trocar(10), false);
+  r.passada();
+  assert.equal(r.pedidos.length, 0);
 });
 
-test('pessoa com UMA caixa só (ou a outra conversa resolvida): nenhum botão, nenhuma mensagem pedida', async () => {
-  const sel = { ...conv(2, 10, 300), id: 2 };
-  const nav = navegadorDeMentira({ selecionada: sel, contato: [sel, conv(1, 2, 100, { status: 'resolved' })], mensagens: {} });
-  nav.rodar(_cartaoUnicoVisualJsSemChave([1]));
-  await nav.depois();
-  assert.equal(nav.painel.filhos.filter((f: any) => f.tag === 'li').length, 0);
-  assert.ok(!nav.pedidos.some((u) => /\/messages/.test(u)));
+test('conta fora da chave: o gancho devolve false e nada é pedido', () => {
+  const r = rodarScript({ conta: '7' });
+  assert.equal(r.janela.__ddCartaoUnico.trocar(10), false);
+  r.passada();
+  assert.equal(r.pedidos.length, 0);
 });
 
-test('conta fora da chave: não pede nada ao Chatwoot e não desenha nada', async () => {
-  const sel = { ...conv(2, 10, 300), id: 2 };
-  const nav = navegadorDeMentira({ selecionada: sel, contato: [sel, conv(1, 2, 100)], mensagens: { 1: [{ id: 1, message_type: 0, content: 'x', created_at: 1 }] } });
-  nav.rodar(_cartaoUnicoVisualJsSemChave([7]));
-  await nav.depois();
-  assert.equal(nav.pedidos.length, 0);
-  assert.equal(nav.painel.filhos.filter((f: any) => f.tag === 'li').length, 0);
+test('o gancho está na PRIMEIRA linha de abrirNovaConversa (modo WhatsApp): sem o gancho a função segue exatamente como hoje', async () => {
+  const { modoWhatsappJs } = await import('./chatwoot-modo-whatsapp.js');
+  const js = modoWhatsappJs({ CHATWOOT_MODO_WHATSAPP_CONTAS: '1' } as unknown as NodeJS.ProcessEnv, 'https://agente.exemplo.test');
+  const i = js.indexOf('function abrirNovaConversa(cx){');
+  assert.ok(i > 0);
+  const corpo = js.slice(i, i + 700);
+  assert.ok(corpo.indexOf('window.__ddCartaoUnico.trocar(cx.id)') > 0 && corpo.indexOf('window.__ddCartaoUnico.trocar(cx.id)') < corpo.indexOf('if (abrindoVia) return'), 'o gancho vem antes de tudo');
+  assert.ok(/try \{ if \(window\.__ddCartaoUnico && window\.__ddCartaoUnico\.trocar\(cx\.id\)\) return; \} catch \(e\) \{\}/.test(corpo), 'protegido por try/catch e só age com o bloco presente');
 });
 
-test('o bloco é independente no menu.js: sem a chave o menu não muda, com ela entra dentro de try/catch', async () => {
-  const antes = process.env.CHATWOOT_CARTAO_UNICO_VISUAL_CONTAS;
+test('o bloco é independente no menu.js: sem as chaves o menu não muda, com elas entra dentro de try/catch e o menu inteiro parseia', async () => {
+  const antes = { c: process.env.CHATWOOT_CARTAO_UNICO_VISUAL_CONTAS, p: process.env.CHATWOOT_CARTAO_UNICO_CAIXAS };
   try {
     delete process.env.CHATWOOT_CARTAO_UNICO_VISUAL_CONTAS;
+    delete process.env.CHATWOOT_CARTAO_UNICO_CAIXAS;
     process.env.DATABASE_URL ??= 'postgresql://falso:falso@127.0.0.1:1/falso';
     process.env.KOMMO_SUBDOMAIN ??= 'teste';
     process.env.KOMMO_ACCESS_TOKEN ??= 'token-falso-de-teste';
@@ -327,29 +297,233 @@ test('o bloco é independente no menu.js: sem a chave o menu não muda, com ela 
     const sem = montarMenuJs('https://agente.exemplo.test');
     assert.ok(!sem.includes('__cartaoUnicoVisualDD'));
     process.env.CHATWOOT_CARTAO_UNICO_VISUAL_CONTAS = '1';
+    assert.ok(!montarMenuJs('https://agente.exemplo.test').includes('__cartaoUnicoVisualDD'), 'só a conta, sem par: nada');
+    process.env.CHATWOOT_CARTAO_UNICO_CAIXAS = 'doutor-hernia-parauapebas:2+10';
     const com = montarMenuJs('https://agente.exemplo.test');
     assert.ok(com.includes('__cartaoUnicoVisualDD'));
     assert.doesNotThrow(() => new vm.Script(com), 'o menu.js inteiro parseia com o bloco novo');
     assert.ok(com.startsWith(sem.slice(0, 200)));
   } finally {
-    if (antes === undefined) delete process.env.CHATWOOT_CARTAO_UNICO_VISUAL_CONTAS;
-    else process.env.CHATWOOT_CARTAO_UNICO_VISUAL_CONTAS = antes;
+    if (antes.c === undefined) delete process.env.CHATWOOT_CARTAO_UNICO_VISUAL_CONTAS; else process.env.CHATWOOT_CARTAO_UNICO_VISUAL_CONTAS = antes.c;
+    if (antes.p === undefined) delete process.env.CHATWOOT_CARTAO_UNICO_CAIXAS; else process.env.CHATWOOT_CARTAO_UNICO_CAIXAS = antes.p;
   }
 });
 
-test('CASO 3b do senior: resolvida COM mensagem não lida NUNCA some na tela do contato; sem o número de não lidas também não se decide', () => {
-  const linha = [{ chave: 'a', nome: 'Loide', texto: 'Loide Não oficial · 5883 preciso remarcar' }];
-  const resolvida = (extra: object) => ({ ...conv(4, 2, 10, { pessoa: 9, nome: 'Loide', status: 'resolved', previa: 'preciso remarcar' }), ...extra });
-  assert.deepEqual(L.resolvidasAEsconder(linha, [resolvida({ unread_count: 2 })], CAIXAS, [resolvida({ unread_count: 2 })]), []);
-  assert.deepEqual(L.resolvidasAEsconder(linha, [resolvida({ unread_count: 0 })], CAIXAS, [resolvida({ unread_count: 0 })]), ['a'], 'lida: sai');
-  const sem = resolvida({});
-  delete (sem as any).unread_count;
-  assert.deepEqual(L.resolvidasAEsconder(linha, [sem], CAIXAS, [sem]), [], 'sem o número de não lidas na resposta: não decide');
+// ════════════════ #816, revisão do sênior ════════════════
+
+test('BLOQUEIO 1 (puro): a outra linha só some se a mais recente TAMBÉM está na tela; sem ela, as duas ficam', () => {
+  const g = L.grupoDaPessoa([conv(1, 2, 100, { naoLidas: 2 }), conv(2, 10, 300)], [2, 10]);
+  assert.equal(L.decidirLista(g, { 1: true }), null, 'lista filtrada: só a antiga está desenhada, a que ficaria não está: nada some');
+  assert.equal(L.decidirLista(g, {}), null);
+  assert.equal(L.decidirLista(g, undefined), null);
+  assert.deepEqual(L.decidirLista(g, { 2: true }), { mostrar: 2, esconder: [], naoLidas: 2 }, 'a que fica está na tela e a antiga não: nada a esconder, mas a bolinha soma as duas');
+  assert.deepEqual(L.decidirLista(g, { 1: true, 2: true }), { mostrar: 2, esconder: [1], naoLidas: 2 });
 });
 
-test('prévia de 6 letras («imagem») não identifica nada; 7 já pode', () => {
-  const seis = conv(1, 2, 100, { previa: 'imagem' });
-  assert.equal(L.casarLinha(L1('Maria Teste', 'Maria Teste Não oficial · 5883 imagem'), [seis], CAIXAS), null);
-  const sete = conv(2, 2, 100, { previa: 'imagem!' });
-  assert.equal(L.casarLinha(L1('Maria Teste', 'Maria Teste Não oficial · 5883 imagem!'), [sete], CAIXAS)!.id, 2);
+test('BLOQUEIO 2 (os dois blocos juntos): a bolinha que criamos leva a MESMA classe que o chip «Não lidas» procura, então a pessoa com recado no outro número não some nele', () => {
+  // o que o chip escreve: toda linha sem span.bg-n-teal-9 é escondida
+  const regra = CSS_FILTROS.split('\n').find((l) => l.includes('[data-fe-nl-on]') && l.includes(':not(:has('))!;
+  assert.ok(regra, 'a regra do chip existe');
+  const exigidas = [...regra.matchAll(/:has\(span\.([\w-]+)\)/g)].map((m) => m[1]);
+  assert.ok(exigidas.includes('bg-n-teal-9'));
+  const nossas = L.classeDoBadge().split(/\s+/);
+  for (const c of exigidas) assert.ok(nossas.includes(c), `a bolinha nossa tem a classe ${c} do chip`);
+  assert.equal(L.planoDaBolinha(3, false), 'nossa', 'sem bolinha nativa na linha que fica: criamos a nossa');
+  assert.equal(L.planoDaBolinha(3, true), 'nativa');
+  assert.equal(L.planoDaBolinha(0, false), 'nenhuma');
+});
+
+// ── navegador de mentira que DIRIGE o script (loja, rota, roteador, linhas da lista, fetch) ──
+type Linha = ReturnType<typeof linhaDeMentira>;
+function linhaDeMentira(id: number, comAbsolute = false) {
+  const attrs: Record<string, string> = {};
+  const cls = new Set<string>(['conversation']);
+  const filhos: any[] = [];
+  const ab = comAbsolute ? { filhos, querySelector: () => null, appendChild(f: any) { filhos.push(f); return f; } } : null;
+  const no: any = {
+    id, nodeType: 1, attrs, cls, ab,
+    classList: { contains: (c: string) => cls.has(c), add: (c: string) => { cls.add(c); }, remove: (c: string) => { cls.delete(c); } },
+    closest: () => ({}),
+    hasAttribute: (k: string) => k in attrs, getAttribute: (k: string) => (k in attrs ? attrs[k]! : null), setAttribute: (k: string, v: string) => { attrs[k] = String(v); }, removeAttribute: (k: string) => { delete attrs[k]; },
+    querySelectorAll: () => [],
+    querySelector: (sel: string) => {
+      if (sel === 'div.absolute') return ab;
+      if (sel === '[data-dd-cu-badge]') return ab?.filhos.find((f: any) => f.attrs?.['data-dd-cu-badge']) ?? null;
+      return null;
+    },
+    style: { setProperty() { throw new Error('style.display é proibido: use o atributo nosso'); }, removeProperty() { throw new Error('style.display é proibido'); }, getPropertyValue: () => '' },
+  };
+  return no;
+}
+function mundoDeMentira(o: { pares?: number[][]; conta?: string } = {}) {
+  const mundo: any = {
+    rota: '/app/accounts/1/conversations/1', sel: null as any, convs: [] as any[], contato: [] as any[], msgs: {} as Record<number, any[]>, linhas: [] as Linha[],
+    atrasoRespostas: {} as Record<string, number>, posts: [] as string[], falham: new Set<number>(), replaces: [] as string[], pushes: [] as string[], agora: 1_800_000_000_000,
+  };
+  const intervalos: Array<() => void> = [];
+  const head: any = { appendChild() {} };
+  const criar = () => { const e: any = { attrs: {}, filhos: [], className: '', textContent: '', style: {}, setAttribute(k: string, v: string) { e.attrs[k] = String(v); }, appendChild(f: any) { e.filhos.push(f); return f; } }; return e; };
+  const roteador = { push: async (p: string) => { mundo.pushes.push(p); }, replace: async (p: string) => { mundo.replaces.push(p); } };
+  const store: any = { getters: { get getSelectedChat() { return mundo.sel; }, get getAllConversations() { return mundo.convs; }, 'inboxes/getInboxes': [NAO_OFICIAL, OFICIAL, { id: 11, name: 'Outra · 7777', channel_type: 'Channel::Whatsapp' }] } };
+  const doc: any = {
+    cookie: 'cw_d_session_info=' + encodeURIComponent(JSON.stringify({ 'access-token': 't', client: 'c', uid: 'u' })), visibilityState: 'visible', head,
+    documentElement: { hasAttribute: (n: string) => n === 'data-dd-wap', lang: 'pt-BR' },
+    getElementById: () => ({ __vue_app__: { config: { globalProperties: { $store: store, $router: roteador } } }, _vnode: { children: mundo.linhas.map((l: any) => ({ component: { props: { chat: { id: l.id } }, subTree: null }, el: l })) } }),
+    querySelector: (sel: string) => (sel.startsWith('[data-dd-cu-m="') ? {} : sel.startsWith('[data-dd-cu-oculta]') ? (mundo.linhas.some((l: any) => Object.keys(l.attrs).some((k) => k.startsWith('data-dd-cu'))) ? {} : null) : null),
+    querySelectorAll: () => [], createElement: criar, createTextNode: (t: string) => ({ textContent: t }),
+  };
+  class DataFalsa extends Date { static override now() { return mundo.agora; } }
+  const janela: any = {}; janela.top = janela;
+  const contexto: any = {
+    window: janela, document: doc,
+    location: { get pathname() { return mundo.rota; }, search: '' },
+    fetch: async (url: string, init?: any) => {
+      if (init?.method === 'POST') { mundo.posts.push(url); const id = Number(/conversations\/(\d+)\/update_last_seen/.exec(url)![1]); return { ok: !mundo.falham.has(id), status: mundo.falham.has(id) ? 500 : 200, json: async () => ({}) }; }
+      let m = /contacts\/(\d+)\/conversations/.exec(url);
+      if (m) return { ok: true, json: async () => ({ payload: mundo.contato }) };
+      m = /conversations\/(\d+)\/messages/.exec(url);
+      if (m) return { ok: true, json: async () => ({ payload: mundo.msgs[Number(m[1])] ?? [] }) };
+      return { ok: true, json: async () => ({}) };
+    },
+    setInterval: (fn: () => void) => { intervalos.push(fn); return 1; }, setTimeout: () => 0, clearTimeout: () => {}, AbortController,
+    console, Promise, Date: DataFalsa, JSON, Math, Number, String, Array, Object, RegExp, isFinite, isNaN, encodeURIComponent, decodeURIComponent, Error, Intl,
+  };
+  vm.createContext(contexto);
+  vm.runInContext(_cartaoUnicoVisualJsSemChave([1], o.pares ?? PARES), contexto);
+  const solta = () => new Promise((r) => setImmediate(r));
+  return { mundo, janela, passada: async () => { for (let i = 0; i < 12; i++) await solta(); intervalos[0]!(); for (let i = 0; i < 12; i++) await solta(); } };
+}
+const chat = (id: number, caixa: number, pessoa = 500, extra: Record<string, unknown> = {}) => ({ id, inbox_id: caixa, status: 'open', meta: { sender: { id: pessoa, name: 'Maria' } }, messages: [], allMessagesLoaded: true, last_activity_at: 100, unread_count: 0, ...extra });
+const entrada = (id: number, t: number) => ({ id, message_type: 0, private: false, content: 'oi', created_at: t });
+
+test('BLOQUEIO 1 (script): lista filtrada — a linha antiga NÃO some quando a que ficaria não está na tela; aparece a recente, aí some; a recente sai, a antiga volta', async () => {
+  const w = mundoDeMentira();
+  const m = w.mundo;
+  m.rota = '/app/accounts/1/conversations/99'; // nenhuma conversa do par aberta
+  m.convs = [{ ...chat(1, 2, 500), last_activity_at: 100 }, { ...chat(2, 10, 500), last_activity_at: 300 }];
+  const l1 = linhaDeMentira(1), l2 = linhaDeMentira(2);
+  m.linhas = [l1];
+  await w.passada();
+  assert.equal(l1.hasAttribute('data-dd-cu-oculta'), false, 'a que ficaria (2) não está desenhada: a linha 1 fica visível');
+  m.linhas = [l1, l2];
+  await w.passada();
+  assert.equal(l1.hasAttribute('data-dd-cu-oculta'), true, 'as duas desenhadas: a antiga some (por atributo nosso)');
+  assert.equal(l2.hasAttribute('data-dd-cu-oculta'), false);
+  m.linhas = [l1]; // a lista filtrou: a recente saiu da tela
+  await w.passada();
+  assert.equal(l1.hasAttribute('data-dd-cu-oculta'), false, 'a linha volta sozinha');
+});
+
+test('BLOQUEIO 2 (script): a bolinha com a não lida do outro número entra na linha que fica, com a classe do chip', async () => {
+  const w = mundoDeMentira();
+  const m = w.mundo;
+  m.rota = '/app/accounts/1/conversations/99';
+  m.convs = [{ ...chat(1, 2, 500), last_activity_at: 100, unread_count: 2 }, { ...chat(2, 10, 500), last_activity_at: 300, unread_count: 0 }];
+  const l1 = linhaDeMentira(1), l2 = linhaDeMentira(2, true);
+  m.linhas = [l1, l2];
+  await w.passada();
+  assert.equal(l1.hasAttribute('data-dd-cu-oculta'), true, 'a linha com o recado é a escondida…');
+  const bolinha = l2.ab.filhos.find((f: any) => f.attrs['data-dd-cu-badge']);
+  assert.ok(bolinha, '…e a que fica ganha a bolinha');
+  assert.equal(bolinha.textContent, '2');
+  assert.ok(String(bolinha.className).split(/\s+/).includes('bg-n-teal-9'), 'com a classe que o chip «Não lidas» procura');
+});
+
+test('BLOQUEIO 5 (puro): o «active» só é tirado da linha que NÃO é a seleção de verdade', () => {
+  assert.equal(L.tirarAtiva(2, 1), true, 'a seleção é a outra linha: o active era nosso');
+  assert.equal(L.tirarAtiva(2, 2), false, 'a linha virou a seleção: o active agora é do Vue');
+  assert.equal(L.tirarAtiva(2, null), true);
+});
+
+test('BLOQUEIO 5 (script): a conversa aberta era a da linha escondida; ao abrir a da linha que fica, o «active» do Vue permanece', async () => {
+  const w = mundoDeMentira();
+  const m = w.mundo;
+  m.convs = [{ ...chat(1, 2, 500), last_activity_at: 100 }, { ...chat(2, 10, 500), last_activity_at: 300 }];
+  m.contato = m.convs;
+  const l1 = linhaDeMentira(1), l2 = linhaDeMentira(2);
+  m.linhas = [l1, l2];
+  m.rota = '/app/accounts/1/conversations/1'; m.sel = m.convs[0];
+  await w.passada();
+  assert.equal(l2.cls.has('active') && l2.hasAttribute('data-dd-cu-ativa'), true, 'a linha que fica aparece como a aberta');
+  m.rota = '/app/accounts/1/conversations/2'; m.sel = m.convs[1]; // agora a seleção real é a 2; o Vue pôs o active nela
+  await w.passada();
+  assert.equal(l2.hasAttribute('data-dd-cu-ativa'), false, 'a marca nossa saiu');
+  assert.equal(l2.cls.has('active'), true, 'o active do Vue ficou');
+});
+
+test('BLOQUEIO 3 (puro): rota mudou e a loja ainda não = ESPERAR (não zera pessoa nem trocaPara); sair de toda conversa zera', () => {
+  const est = { sel: 1, pessoa: 500, trocaPara: 2 };
+  assert.deepEqual(L.passoDaSelecao(est, 2, { id: 1, pessoa: 500 }), { acao: 'esperar' });
+  assert.deepEqual(L.passoDaSelecao(est, 2, null), { acao: 'esperar' });
+  assert.deepEqual(L.passoDaSelecao(est, 2, { id: 2, pessoa: 500 }), { acao: 'entrar', entrouNovo: false }, 'quem trocou de propósito (trocaPara) ou a mesma pessoa não é «nova»');
+  assert.deepEqual(L.passoDaSelecao({ sel: 1, pessoa: 500, trocaPara: null }, 3, { id: 3, pessoa: 777 }), { acao: 'entrar', entrouNovo: true });
+  assert.deepEqual(L.passoDaSelecao(est, null, null), { acao: 'sair' });
+  assert.deepEqual(L.passoDaSelecao({ sel: null, pessoa: null, trocaPara: null }, null, null), { acao: 'nada' });
+  assert.deepEqual(L.passoDaSelecao(est, 1, { id: 1, pessoa: 500 }), { acao: 'igual' });
+});
+
+test('BLOQUEIO 3 (script): trocou de número de propósito — no ciclo em que a rota já mudou e a loja não, a tela NÃO volta ao último número do paciente', async () => {
+  const w = mundoDeMentira();
+  const m = w.mundo;
+  const A = { ...chat(2, 10, 500), last_activity_at: 300 }, B = { ...chat(1, 2, 500), last_activity_at: 250 };
+  m.convs = [A, B]; m.contato = [A, B];
+  m.msgs = { 1: [entrada(11, 200)], 2: [entrada(21, 100)] }; // o paciente escreveu por último no 5883 (conversa 1)
+  m.rota = '/app/accounts/1/conversations/2'; m.sel = A;
+  await w.passada();
+  assert.deepEqual(m.replaces, ['/app/accounts/1/conversations/1'], 'entrando no cartão pelo 0153, vai para o 5883 (último número do paciente)');
+  m.rota = '/app/accounts/1/conversations/1'; m.sel = B; // chegou lá
+  await w.passada();
+  // a atendente escolhe o 0153 no «Enviar por»
+  assert.equal(w.janela.__ddCartaoUnico.trocar(10), true);
+  assert.deepEqual(m.pushes, ['/app/accounts/1/conversations/2']);
+  m.rota = '/app/accounts/1/conversations/2'; // a rota mudou…
+  await w.passada(); // …e a loja ainda está na conversa 1: ciclo do meio
+  m.sel = A; // a loja alcançou
+  await w.passada();
+  await w.passada();
+  assert.deepEqual(m.replaces, ['/app/accounts/1/conversations/1'], 'nenhum replace novo: ela não é puxada de volta ao 5883');
+});
+
+test('BLOQUEIO 4 (script): a leitura que FALHOU apaga a marca da conversa certa — a que deu certo não é relida', async () => {
+  const w = mundoDeMentira({ pares: [[2, 10, 11]] });
+  const m = w.mundo;
+  const sel = { ...chat(1, 2, 500), last_activity_at: 100 }, x = { ...chat(2, 10, 500), last_activity_at: 200, unread_count: 3 }, y = { ...chat(3, 11, 500), last_activity_at: 210, unread_count: 1 };
+  m.convs = [sel, x, y]; m.contato = [sel, x, y];
+  m.msgs = { 1: [entrada(11, 50)], 2: [entrada(21, 190)], 3: [entrada(31, 200)] };
+  m.falham = new Set([2]); // a leitura da conversa 2 (a PRIMEIRA do grupo) falha; a da 3 dá certo
+  m.rota = '/app/accounts/1/conversations/1'; m.sel = sel;
+  await w.passada();
+  m.agora += 3000; // passou o tempo de espera de 2,5 s
+  await w.passada();
+  m.agora += 100;
+  await w.passada();
+  const por = (id: number) => m.posts.filter((u: string) => u.includes(`/conversations/${id}/update_last_seen`)).length;
+  assert.equal(por(3), 1, 'a que deu certo é marcada UMA vez e não é relida');
+  assert.equal(por(2), 2, 'a que falhou volta a ser tentada');
+});
+
+test('PROVÁVEL (script): a tela do contato e a lista escrevem em atributos DIFERENTES — a lista nunca desfaz o que a tela do contato escondeu', async () => {
+  const w = mundoDeMentira();
+  const m = w.mundo;
+  m.rota = '/app/accounts/1/conversations/99';
+  m.convs = [{ ...chat(1, 2, 500), last_activity_at: 100 }, { ...chat(2, 10, 500), last_activity_at: 300 }, chat(9, 2, 900)];
+  const l1 = linhaDeMentira(1), l2 = linhaDeMentira(2), l9 = linhaDeMentira(9);
+  l9.setAttribute('data-dd-cu-oculta-c', '1'); // a tela do contato escondeu esta linha
+  m.linhas = [l1, l2, l9];
+  await w.passada(); await w.passada();
+  assert.equal(l9.hasAttribute('data-dd-cu-oculta-c'), true, 'a passada da lista não a desfez (nada de piscar)');
+  assert.equal(l1.hasAttribute('data-dd-cu-oculta'), true);
+});
+
+test('nits: só engole o clique para número do mesmo par; pessoa com 1 caixa só relê a cada 60 s; leitura tem prazo; rota da conta; data com try; rótulo do dia devolvido', () => {
+  assert.equal(L.intervaloDeLeitura(false, 1000, 1000), 60000);
+  assert.equal(L.intervaloDeLeitura(true, 1000, 1000), 7000);
+  assert.equal(L.intervaloDeLeitura(true, 1_000_000, 1000), 20000);
+  const js = _cartaoUnicoVisualJsSemChave([1], PARES);
+  assert.ok(js.includes('par.indexOf(Number(caixa)) < 0') && js.includes('return false; // número fora do par'));
+  assert.ok(js.includes('AbortController') && js.includes('}, 15000)'), 'fetch com prazo de 15 s');
+  assert.ok(js.includes("'/app/accounts/' + contaDaUrl() + '/conversations/' + id"), 'irPara usa a rota da conta, não a do filtro da caixa');
+  assert.ok(/try \{ tx = d\.toLocaleString\(idioma\(\)/.test(js), 'toLocaleString protegido');
+  assert.ok(js.includes("data-dd-cu-dia-orig', c.getAttribute('data-dd-dia') || ''"), 'o rótulo de dia que o balão nativo não tinha também é guardado para devolver');
+  assert.ok(!js.includes('style.setProperty') && !js.includes('removeProperty') && !/style\.display/.test(js), 'nunca style.display: só atributo nosso + CSS');
 });
