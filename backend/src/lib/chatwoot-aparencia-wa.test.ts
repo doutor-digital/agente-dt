@@ -35,6 +35,7 @@ function vmLogica() {
     rabos(i: Array<{ dir: string; dia?: boolean }>): boolean[];
     canal(t: unknown): string; agrupar(c: unknown): { zap: number[]; ig: number[]; fb: number[] }; pastaSemTreinamento(p: unknown, c: unknown, zap?: number[]): { custom_filter: { name: string; filter_type: string; query: { payload: Array<Record<string, unknown>> } } } | null; pasta(ids: number[]): { custom_filter: { name: string; filter_type: string; query: { payload: Array<Record<string, unknown>> } } };
     fonePt(t: unknown): string; ehIos(ua: unknown, plat: unknown, toques: unknown): boolean;
+    visto(m: unknown): string; reacoes(ms: unknown): { alvos: Record<string, string>; soltas: Record<string, number> }; rotuloN(n: number): string;
     fechado(l: unknown): boolean; naoLidas(l: unknown, g: unknown): { zap: number; ig: number; fb: number }; ehIA(r: unknown): boolean; ultimaMsg(c: unknown): unknown; nomeCurto(n: unknown): string; quemMandou(m: unknown, tipo?: unknown): { lado: string; nome: string; st?: string } | null; rotuloN(n: number): string; resumoNota(t: unknown): string; ativo(c: string, caminho: string, pastaId: number | null, ids: number[]): boolean; claroCss(p: Array<[string, unknown]>): string;
     ICONES: Record<string, Array<[string, Record<string, string>]>>; NOMES: Record<string, string>; DICAS: Record<string, string>;
   };
@@ -704,4 +705,66 @@ test('QUEM MANDOU (CSS): a nossa leva «✓✓ nome:» desenhado do atributo; a 
   assert.ok(st && st.includes('background:none') && st.includes('padding-left:0'), 'falhou/enviando: sem o ✓✓');
   const falhou = regras.find((l) => l.startsWith(`${R}[data-wap-quem][data-wap-quem-st="falhou"]:not([data-wap-ult])::before{`));
   assert.ok(falhou && falhou.includes('content:"⚠ " attr(data-wap-quem) ":"'), 'a que falhou ganha o ⚠');
+});
+
+test('VISTO (regra pura): só a mensagem que SAIU tem visto (read / delivered / sent); entrada, nota interna, falha e «enviando» não', () => {
+  const m = (message_type: number, status: string, extra: object = {}) => ({ message_type, status, ...extra });
+  assert.equal(L.visto(m(1, 'read')), 'read');
+  assert.equal(L.visto(m(1, 'delivered')), 'delivered');
+  assert.equal(L.visto(m(1, 'sent')), 'sent');
+  assert.equal(L.visto(m(3, 'read')), 'read', 'o modelo (template) também saiu');
+  assert.equal(L.visto(m(0, 'read')), '', 'a do paciente não tem visto');
+  assert.equal(L.visto(m(1, 'read', { private: true })), '', 'nota interna não tem visto');
+  assert.equal(L.visto(m(1, 'failed')), '');
+  assert.equal(L.visto(m(1, 'progress')), '');
+  assert.equal(L.visto(m(2, 'read')), '', 'atividade');
+  assert.equal(L.visto(null), '');
+  assert.equal(L.visto(undefined), '');
+});
+
+test('REAÇÕES (regra pura): 1–2 emojis respondendo a outra mensagem, sem anexo; texto com mais que emoji, nota interna e emoji sem alvo não contam; vários emojis no mesmo alvo se juntam (sem repetir)', () => {
+  const r = (id: number, content: unknown, alvo: unknown, extra: object = {}) => ({ id, content, content_attributes: alvo === undefined ? {} : { in_reply_to: alvo }, ...extra });
+  const x = L.reacoes([
+    r(11, '👍', 10), r(12, '❤️', 10), r(13, '👍', 10), // 3 reações no alvo 10; a repetida entra uma vez só
+    r(14, '👍🏽', 20), r(15, '👨‍👩‍👧', 20),               // tom de pele e família (ZWJ) são 1 emoji cada
+    r(16, 'ok 👍', 30),                                 // texto: não é reação
+    r(17, '👍', undefined),                             // sem alvo: é só um emoji solto
+    r(18, '👍', 40, { private: true }),                 // nota interna
+    r(19, '👍', 50, { attachments: [{ id: 1 }] }),      // com anexo
+    r(20, '👍👍👍', 60),                                 // 3 emojis: não é reação
+    r(21, '', 70), r(22, null, 70),
+  ]);
+  assert.deepEqual(x.alvos, { 10: '👍❤️', 20: '👍🏽👨‍👩‍👧' });
+  assert.deepEqual(x.soltas, { 11: 10, 12: 10, 13: 10, 14: 20, 15: 20 });
+  assert.deepEqual(L.reacoes(undefined), { alvos: {}, soltas: {} });
+  assert.deepEqual(L.reacoes([null, 1]), { alvos: {}, soltas: {} }, 'lixo na lista não derruba');
+});
+
+test('VISTO + ÁUDIO + REAÇÃO + BOLINHA (CSS do modo WhatsApp): azul #53bdeb só no lido; ✓ cinza no que só saiu; bolinha nativa #25d366; selo da reação no ::before do balão (o ::after é do rabinho) e só sob o prefixo do modo', () => {
+  const PV = `${P} .conversations-list .relative.flex.items-start > div.py-3 > div.leading-6`;
+  const acha = (sel: string) => regras.find((l) => seletores(l) === sel);
+  const azul = acha(`${PV}[data-wap-quem][data-wap-tk="read"]:not([data-wap-ult]):not([data-wap-quem-st])::before`);
+  const um = acha(`${PV}[data-wap-quem][data-wap-tk="sent"]:not([data-wap-ult]):not([data-wap-quem-st])::before`);
+  assert.ok(azul && decodeURIComponent(corpo(azul)).includes('#53bdeb') && decodeURIComponent(corpo(azul)).includes('M11.07.65') && decodeURIComponent(corpo(azul)).includes('m3.9 0'), 'lido: ✓✓ azul (os dois tracinhos)');
+  assert.ok(um && decodeURIComponent(corpo(um)).includes('#8696a0') && !decodeURIComponent(corpo(um)).includes('m3.9 0'), 'só saiu: ✓ cinza, um tracinho');
+  // entregue = o ✓✓ cinza de sempre (nenhuma regra nova para «delivered» com nome)
+  assert.ok(!regras.some((l) => seletores(l).includes('[data-wap-tk="delivered"]')), 'entregue fica com o ✓✓ cinza que já existia');
+  // sem nome: só o visto no lugar da flecha nativa
+  assert.ok(acha(`${PV}[data-wap-tk]:not([data-wap-quem]):not([data-wap-ult]) > svg`)!.includes('display:none!important'));
+  assert.ok(acha(`${PV}[data-wap-tk="read"]:not([data-wap-quem]):not([data-wap-ult])::before`)!.length > 0);
+  assert.ok(acha(`${PV}[data-wap-tk="sent"]:not([data-wap-quem]):not([data-wap-ult])::before`)!.length > 0);
+  // a bolinha de não lidas é a nativa (span.bg-n-teal-9), reestilizada; nada de bolinha nova
+  const B = `${P} .conversations-list .relative.flex.items-start span.bg-n-teal-9`;
+  assert.ok(corpo(acha(B)!).includes('background:#25d366!important') && corpo(acha(B)!).includes('color:#fff!important'));
+  assert.ok(corpo(acha(`${B}[data-wap-nl]`)!).includes('font-size:0!important'));
+  assert.ok(corpo(acha(`${B}[data-wap-nl]::after`)!).includes('content:attr(data-wap-nl)'));
+  // reação: o selo mora no ::before do balão; o ::after é do rabinho e o do contêiner é a pílula do dia
+  const sel = acha(`${P} [data-bubble-name][data-wap-rx]::before`)!;
+  assert.ok(corpo(sel).includes('content:attr(data-wap-rx)') && corpo(sel).includes('background:#fff') && corpo(sel).includes('box-shadow'));
+  assert.ok(corpo(acha(`${P} .left-bubble[data-wap-rx]::before`)!).includes('left:10px') && corpo(acha(`${P} .right-bubble[data-wap-rx]::before`)!).includes('right:10px'), 'canto esquerdo no que chega, direito no que sai');
+  assert.ok(corpo(acha(`${P} [data-wap-rx-oculta]`)!).includes('display:none!important'));
+  assert.ok(!regras.some((l) => /data-wap-rx\]::after/.test(seletores(l))), 'o ::after do balão é do rabinho: o selo não o usa');
+  // o visto do BALÃO (Chatwoot pinta o lido de #7EB6FF): vira o azul do WhatsApp; o resto fica cinza
+  assert.ok(corpo(acha(`${P} .right-bubble .i-lucide-check-check[class*="7EB6FF"]`)!).includes('color:#53bdeb!important'));
+  assert.ok(corpo(acha(`${P} .right-bubble .i-lucide-check-check:not([class*="7EB6FF"]),${P} .right-bubble .i-lucide-check:not([class*="7EB6FF"])`)!).includes('color:#8696a0!important'));
 });

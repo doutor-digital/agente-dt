@@ -412,3 +412,18 @@ test('LOTE 3 DOM — transcrição curta (cabe em 2 linhas): sem «Ver tudo», s
   // a transcrição encolheu (outra largura): o botão e a marca saem
   longa.scrollHeight = 47; c.passar(); assert.equal(botoes(longa).length, 0); assert.equal(longa.hasAttribute('data-wap-tr-corta'), false);
 });
+
+test('ÁUDIO: o botão de velocidade nativo (1x / 1.5x / 2x) só aparece ENQUANTO TOCA (o ▶ virou ⏸), no lugar da foto; parado, os botões extras seguem escondidos e a foto volta', () => {
+  const linhas = CSS_LOTE3.split('\n');
+  const toca = 'html[data-dd-wap][data-dd-wa] [data-bubble-name=audio] .skip-context-menu > div:has(> button:first-child [class*=pause])';
+  const velo = linhas.find((l) => l.startsWith(`${toca} > button.w-10{`))!;
+  assert.ok(velo, 'a regra da pílula de velocidade existe');
+  assert.ok(velo.includes('display:grid!important') && velo.includes('grid-column:1') && velo.includes('background:#54656f!important') && velo.includes('border-radius:14px!important'), 'pílula cinza #54656f sobre a bolinha da foto');
+  assert.ok(linhas.find((l) => l.startsWith(`${toca} > button.w-10 span{`))!.includes('color:#fff!important'), 'texto branco');
+  assert.ok(linhas.find((l) => l.startsWith(`${toca}::before{`))!.includes('opacity:0'), 'a foto some enquanto toca');
+  // parado: o esconder dos botões extras (velocidade, mudo, baixar) continua valendo e vem ANTES da regra de tocar
+  const esconde = linhas.findIndex((l) => l.includes('.skip-context-menu > div > button:not(:first-child){display:none!important}'));
+  assert.ok(esconde >= 0 && esconde < linhas.indexOf(velo));
+  // o mudo e o baixar NÃO ganham a mesma regra: só o botão de velocidade (button.w-10)
+  assert.ok(!linhas.some((l) => l.startsWith(toca) && !/button\.w-10|::before/.test(l.slice(0, l.indexOf('{')))));
+});

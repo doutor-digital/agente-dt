@@ -156,7 +156,7 @@ test('o CSS: toda regra é escopada em html[data-dd-wa] (sem o atributo nada mud
 
 // ── o JavaScript, executado num navegador de mentira ────────────────────────────────────────────────────────────────────────────
 type Despacho = { acao: string; dados: unknown };
-type Msg = { id: number; created_at: number; message_type: number; private?: boolean; status?: string | number; source_id?: string | null; content?: string; sender?: { type: string } };
+type Msg = { id: number; created_at: number; message_type: number; private?: boolean; status?: string | number; source_id?: string | null; content?: string; sender?: { type: string }; content_attributes?: Record<string, unknown>; attachments?: unknown[] };
 class No {
   attrs = new Map<string, string>();
   filhos: No[] = [];
@@ -230,7 +230,7 @@ class NoDom extends No {
 }
 function navegador(opts: {
   replyDesc?: No[]; viaBotoes?: No[]; path: string; search?: string; abertaNoChatwoot?: boolean; semStore?: boolean; storage?: Record<string, string>; top?: boolean;
-  mensagens?: Msg[]; caixaTopo?: number; ap?: { menu?: NoDom[]; lista?: NoDom; bolhas?: NoDom[]; wrap?: NoDom; nativa?: NoDom; raf?: Array<() => void>; raiz?: NoDom; achar?: Record<string, NoDom>; folhas?: Array<{ cssRules: Array<{ selectorText?: string; style: string[] }> }>; cores?: Record<string, string> }; pastasCw?: Array<{ id: number; name: string; query?: unknown }>; layout?: string; uiExtra?: Record<string, unknown>; semUi?: boolean; semUsuario?: boolean; botaoEnviar?: string; painel?: { scrollHeight: number; scrollTop: number; clientHeight: number }; larguraTela?: number; area?: boolean; aba?: boolean; atributos?: Record<string, unknown>; fetch?: (url: string, init: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<unknown>; cookie?: string; timers?: boolean; larguraConversa?: number; aviso?: { modo: string; tit?: string; sub?: string; feedback?: boolean }; cabecalho?: boolean; caixa?: { texto?: string; privada?: boolean; semEditor?: boolean }; todas?: unknown[]; spans?: Array<{ texto: string; cartao: string }>; nomeContato?: string; waiting_since?: number; listaAberta?: boolean; janelaAberta?: boolean; balaoAberto?: boolean; barra?: boolean; itens?: No[]; foco?: unknown; papel?: string; caixas?: Array<{ id: number; name: string; channel_type: string }>;
+  mensagens?: Msg[]; caixaTopo?: number; ap?: { ids?: Record<string, NoDom>; menu?: NoDom[]; lista?: NoDom; bolhas?: NoDom[]; wrap?: NoDom; nativa?: NoDom; raf?: Array<() => void>; raiz?: NoDom; achar?: Record<string, NoDom>; folhas?: Array<{ cssRules: Array<{ selectorText?: string; style: string[] }> }>; cores?: Record<string, string> }; pastasCw?: Array<{ id: number; name: string; query?: unknown }>; layout?: string; uiExtra?: Record<string, unknown>; semUi?: boolean; semUsuario?: boolean; botaoEnviar?: string; painel?: { scrollHeight: number; scrollTop: number; clientHeight: number }; larguraTela?: number; area?: boolean; aba?: boolean; atributos?: Record<string, unknown>; fetch?: (url: string, init: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<unknown>; cookie?: string; timers?: boolean; larguraConversa?: number; aviso?: { modo: string; tit?: string; sub?: string; feedback?: boolean }; cabecalho?: boolean; caixa?: { texto?: string; privada?: boolean; semEditor?: boolean }; todas?: unknown[]; spans?: Array<{ texto: string; cartao: string }>; nomeContato?: string; waiting_since?: number; listaAberta?: boolean; janelaAberta?: boolean; balaoAberto?: boolean; barra?: boolean; itens?: No[]; foco?: unknown; papel?: string; caixas?: Array<{ id: number; name: string; channel_type: string }>;
 }) {
   const attrs = new Map<string, string>();
   const estilos: Array<{ textContent: string; attrs: Map<string, string> }> = [];
@@ -371,7 +371,7 @@ function navegador(opts: {
       if (sel === '[data-dd-dia],[data-dd-hora],[data-dd-enviar],[data-dd-m]') return [...containers, ...containers.map((c) => c.props['time'] as No), ...(enviar ? [enviar] : [])].filter((e) => e.hasAttribute('data-dd-dia') || e.hasAttribute('data-dd-hora') || e.hasAttribute('data-dd-enviar') || e.hasAttribute('data-dd-m'));
       return [];
     },
-    getElementById: (id: string) => (id === 'app' && !opts.semStore ? { __vue_app__: { config: { globalProperties: { $store: store, $router: { push: (c: string) => void rotas.push(c) } } } } } : null),
+    getElementById: (id: string) => (id === 'app' && !opts.semStore ? { __vue_app__: { config: { globalProperties: { $store: store, $router: { push: (c: string) => void rotas.push(c) } } } } } : (opts.ap?.ids?.[id] ?? null)),
     styleSheets: opts.ap?.folhas ?? [],
     addEventListener: (t: string, f: (e: unknown) => void) => void (escutasDoc[t] ??= []).push(f),
     activeElement: opts.foco ?? null,
@@ -2872,7 +2872,7 @@ const attr = (n: No, c: string) => n.getAttribute(c);
 // uma tela de mentira com o menu lateral (Conversas + Sofia), a caixa de escrever e a lista com linhas; o estado do Chatwoot (caixas, pastas, conversas) vem por parâmetro
 function cenaCanais(extra: {
   path?: string; storage?: Record<string, string>; caixas?: typeof CX_CAIXAS; pastas?: Array<{ id: number; name: string; query?: unknown }>; largura?: number; semAgente?: boolean; fetch?: ReturnType<typeof servidor>['fetchFalso'];
-  linhas?: string[]; todas?: unknown[]; folhas?: Array<{ cssRules: Array<{ selectorText?: string; style: string[] }> }>; cores?: Record<string, string>; foraDas24?: boolean; semCookie?: boolean;
+  linhas?: string[]; todas?: unknown[]; mensagens?: Msg[]; ids?: Record<string, NoDom>; bolhas?: NoDom[]; folhas?: Array<{ cssRules: Array<{ selectorText?: string; style: string[] }> }>; cores?: Record<string, string>; foraDas24?: boolean; semCookie?: boolean;
 } = {}) {
   const dash = dom('a', '', [], { href: '/app/accounts/4/dashboard' }), agente = dom('a', '', [], { href: '#agente' });
   const ul = dom('ul', '', [dom('li', '', [dash]), ...(extra.semAgente ? [] : [dom('li', '', [agente])])]);
@@ -2897,9 +2897,9 @@ function cenaCanais(extra: {
     return srv.fetchFalso(url, init);
   });
   const n = navegador({
-    path: extra.path ?? '/app/accounts/4/conversations/3', storage: extra.storage ?? { 'dd-aparencia': 'wa' }, ...(extra.caixas && !extra.caixas.length ? {} : { mensagens: [] }), caixas: extra.caixas ?? CX_CAIXAS, pastasCw: extra.pastas, todas: extra.todas,
+    path: extra.path ?? '/app/accounts/4/conversations/3', storage: extra.storage ?? { 'dd-aparencia': 'wa' }, ...(extra.caixas && !extra.caixas.length ? {} : { mensagens: extra.mensagens ?? [] }), caixas: extra.caixas ?? CX_CAIXAS, pastasCw: extra.pastas, todas: extra.todas,
     fetch: fetchFalso as never, cookie: extra.semCookie ? '' : COOKIE_CW,
-    ap: { menu: [], lista, bolhas: [], raiz, nativa: dom('a'), folhas: extra.folhas, cores: extra.cores },
+    ap: { menu: [], lista, bolhas: extra.bolhas ?? [], ids: extra.ids, raiz, nativa: dom('a'), folhas: extra.folhas, cores: extra.cores },
   });
   const rotulos = () => (attr(raiz.querySelector('[data-wap-canais]') as NoDom, 'data-assin') ?? '').split(',');
   const canal = (c: string) => raiz.acharTodos('[data-wap-canais] a').find((a) => a.getAttribute('data-c') === c)!;
@@ -3776,3 +3776,82 @@ test('TRATAMENTO: conversa do Tratamento que escolhe etapa COMERCIAL pergunta e,
     desfazerNo(n).filhos[1]!.click(); await esperar();
     assert.deepEqual(srv.estado.atributos, { etapa: 'Fechou', funil: 'Tratamento', etapa_tratamento: 'Em tratamento' });
   }));
+
+test('VISTO na lista (15/12): lido = data-wap-tk=read, entregue = delivered, só saiu = sent; a do paciente, a nota, a que falhou e o nome repetido ficam sem; muda na hora e some ao voltar a «Atual»', () => {
+  const m = (message_type: number, status: string, sender?: unknown, extra: object = {}) => ({ message_type, status, ...(sender ? { sender } : {}), ...extra });
+  const conv = (nome: string, msgs: unknown[], extra: object = {}) => ({ meta: { sender: { name: nome } }, messages: msgs, ...extra });
+  const maria = { type: 'user', name: 'Maria Teste' };
+  const todas = [
+    conv('Ana', [m(1, 'read', maria)]), conv('Beto', [m(1, 'delivered', maria)]), conv('Carla', [m(1, 'sent', { type: 'agent_bot', name: 'Sofia' })]),
+    conv('Duda', [m(1, 'failed', maria)]), conv('Eva', [m(0, 'read')]),
+    conv('Fabi', [m(1, 'read', maria, { private: true, content: 'qualquer nota' })], { last_non_activity_message: { private: true, content: 'qualquer nota' } }),
+    conv('Gabi', [m(1, 'read', maria)]), conv('Gabi', [m(1, 'read', maria)]),
+  ];
+  const c = cenaCanais({ linhas: ['Ana', 'Beto', 'Carla', 'Duda', 'Eva', 'Fabi', 'Gabi'], todas });
+  rodar(JS, c.n);
+  assert.deepEqual(c.previas.map((x) => x.pv.getAttribute('data-wap-tk')), ['read', 'delivered', 'sent', null, null, null, null]);
+  assert.deepEqual(c.previas.map((x) => x.pv.getAttribute('data-wap-quem')), ['Maria', 'Maria', 'Sofia', 'Maria', null, null, null], 'o prefixo de quem mandou convive com o visto');
+  // o paciente leu: a linha vira azul na passada seguinte
+  (todas[1]!.messages as Array<{ status: string }>)[0]!.status = 'read';
+  (todas[2]!.messages as Array<{ status: string }>)[0]!.status = 'delivered';
+  passar(c.n);
+  assert.deepEqual(c.previas.map((x) => x.pv.getAttribute('data-wap-tk')).slice(0, 3), ['read', 'read', 'delivered']);
+  semVisual(c.n); passar(c.n);
+  assert.ok(c.previas.every((x) => !x.pv.hasAttribute('data-wap-tk')), 'voltou a «Atual»: some tudo');
+});
+
+test('VISTO na lista: autor que não se sabe (sem prefixo) também ganha o visto no lugar da flecha', () => {
+  const todas = [{ meta: { sender: { name: 'Ana' } }, messages: [{ message_type: 1, status: 'read' }] }];
+  const c = cenaCanais({ linhas: ['Ana'], todas });
+  rodar(JS, c.n);
+  assert.equal(c.previas[0]!.pv.getAttribute('data-wap-quem'), null, 'sem autor conhecido não se inventa o nome');
+  assert.equal(c.previas[0]!.pv.getAttribute('data-wap-tk'), 'read');
+});
+
+test('NÃO LIDAS (15/12): a bolinha é a NATIVA do Chatwoot (span.bg-n-teal-9, que só escreve «9+»): acima de 9 ganha data-wap-nl com o número («99+» no máximo); até 9 e nome repetido ficam como o Chatwoot faz; nenhuma bolinha nova', () => {
+  const conv = (nome: string, n: number) => ({ meta: { sender: { name: nome } }, messages: [], unread_count: n });
+  const c = cenaCanais({ linhas: ['Ana', 'Beto', 'Carla', 'Duda', 'Duda'], todas: [conv('Ana', 25), conv('Beto', 150), conv('Carla', 4), conv('Duda', 30), conv('Duda', 30)] });
+  const bolinhas = c.previas.map((x) => { const b = dom('span', 'bg-n-teal-9'); x.no.appendChild(b); return b; });
+  rodar(JS, c.n);
+  assert.deepEqual(bolinhas.map((b) => b.getAttribute('data-wap-nl')), ['25', '99+', null, null, null]);
+  assert.equal(c.previas.every((x) => x.no.filhos.filter((f) => f.tag === 'span').length === 1), true, 'uma bolinha só por linha (a nativa)');
+  // a equipe leu a da Ana (sobraram 3 não lidas): o atributo sai na passada seguinte
+  const todas = (c.n.ctx.document as { getElementById: (i: string) => { __vue_app__: { config: { globalProperties: { $store: { getters: { getAllConversations: Array<{ unread_count: number }> } } } } } } }).getElementById('app').__vue_app__.config.globalProperties.$store.getters.getAllConversations;
+  todas[0]!.unread_count = 3; passar(c.n);
+  assert.deepEqual(bolinhas.map((b) => b.getAttribute('data-wap-nl')), [null, '99+', null, null, null]);
+  semVisual(c.n); passar(c.n);
+  assert.ok(bolinhas.every((b) => !b.hasAttribute('data-wap-nl')), 'voltou a «Atual»: some');
+});
+
+test('REAÇÕES (15/12): o emoji que responde a uma mensagem vira o selo no balão-alvo (data-wap-rx); o balão solto só some (data-wap-rx-oculta) com o alvo NA TELA; alvo que não carregou = a reação continua visível; alvo saiu da tela = o emoji volta', () => {
+  const bal = (lado: string) => dom('div', lado, [], { 'data-bubble-name': 'text' });
+  const cont = (id: number, b: NoDom) => Object.assign(dom('div', 'message-bubble-container', [b]), { id: 'message' + id });
+  const b10 = bal('right-bubble'), c10 = cont(10, b10), b11 = bal('left-bubble'), c11 = cont(11, b11), b12 = bal('left-bubble'), c12 = cont(12, b12), b13 = bal('left-bubble'), c13 = cont(13, b13);
+  const ids: Record<string, NoDom> = { message10: c10, message11: c11, message12: c12, message13: c13 };
+  const msg = (id: number, message_type: number, content: string, extra: object = {}) => ({ id, created_at: 100 + id, message_type, content, ...extra });
+  const c = cenaCanais({
+    ids, bolhas: [c10, c11, c12, c13],
+    mensagens: [
+      msg(10, 1, 'Bom dia, tudo bem?'),
+      msg(11, 0, '👍', { content_attributes: { in_reply_to: 10 } }),   // reação ao 10 (na tela)
+      msg(12, 0, '❤️', { content_attributes: { in_reply_to: 99 } }),  // reação a uma mensagem que NÃO carregou
+      msg(13, 0, '👍', { content_attributes: {} }),                   // emoji solto, sem alvo: é mensagem comum
+    ],
+  });
+  rodar(JS, c.n);
+  assert.equal(b10.getAttribute('data-wap-rx'), '👍', 'o selo vai no balão-alvo');
+  assert.equal(c11.hasAttribute('data-wap-rx-oculta'), true, 'o emoji solto some: o alvo está na tela');
+  assert.equal(c12.hasAttribute('data-wap-rx-oculta'), false, 'alvo fora da tela: a reação continua visível como antes');
+  assert.equal(c13.hasAttribute('data-wap-rx-oculta') || b13.hasAttribute('data-wap-rx'), false, 'emoji sem alvo é mensagem comum');
+  assert.equal(b11.hasAttribute('data-wap-rx') || b12.hasAttribute('data-wap-rx'), false);
+  // uma 2ª reação ao mesmo alvo se junta ao selo
+  const store = (c.n.ctx.document as { getElementById: (i: string) => { __vue_app__: { config: { globalProperties: { $store: { getters: { getSelectedChat: { messages: unknown[] } } } } } } } }).getElementById('app');
+  store.__vue_app__.config.globalProperties.$store.getters.getSelectedChat.messages.push(msg(14, 1, '😂', { content_attributes: { in_reply_to: 10 } }));
+  passar(c.n);
+  assert.equal(b10.getAttribute('data-wap-rx'), '👍😂');
+  // o alvo saiu da tela (a lista virtualiza): o selo some e o emoji solto VOLTA
+  delete ids.message10;
+  passar(c.n);
+  assert.equal(b10.hasAttribute('data-wap-rx'), false);
+  assert.equal(c11.hasAttribute('data-wap-rx-oculta'), false, 'sem o alvo na tela a reação não pode sumir');
+});

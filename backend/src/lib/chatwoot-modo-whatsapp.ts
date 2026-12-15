@@ -1979,7 +1979,7 @@ const MODO_JS = String.raw`(function(){
   // Menu fechado = o trilho com 3 ícones e o nome embaixo: WhatsApp, Instagram, Facebook (+ Sofia). A caixa de entrada decide o ícone (Instagram e Facebook pelo tipo; o resto é WhatsApp); canal sem caixa não aparece.
   // Instagram e Facebook vão para a caixa deles. WhatsApp abre a pasta «WhatsApp» da pessoa (filtro: caixas de WhatsApp); se não existir, ela é CRIADA na hora (POST custom_filters, o único novo ponto
   // de escrita) e a lista de pastas do Chatwoot é relida. As caixas e as pastas vêm do estado do próprio Chatwoot (nenhuma leitura nova de rede).
-  var WAP_CANAIS = 'data-wap-canais', WAP_NAV = 'data-wap-nav', WAP_FECHADO = 'data-wap-fechado', WAP_CLARO = 'data-wap-claro', WAP_ULT = 'data-wap-ult', WAP_ULT_IA = 'data-wap-ultia', WAP_QUEM = 'data-wap-quem', WAP_QUEM_ST = 'data-wap-quem-st', WAP_PAC = 'data-wap-pac', WAP_SOFIA = 'data-wap-sofia', WAP_ESC = 'data-wap-escondida', WAP_SM = 'data-wap-sm', criandoPasta = false, claroTentou = 0, claroOk = false;
+  var WAP_CANAIS = 'data-wap-canais', WAP_NAV = 'data-wap-nav', WAP_FECHADO = 'data-wap-fechado', WAP_CLARO = 'data-wap-claro', WAP_ULT = 'data-wap-ult', WAP_ULT_IA = 'data-wap-ultia', WAP_QUEM = 'data-wap-quem', WAP_QUEM_ST = 'data-wap-quem-st', WAP_VIS = 'data-wap-tk', WAP_NL = 'data-wap-nl', WAP_RX = 'data-wap-rx', WAP_RX_OCULTA = 'data-wap-rx-oculta', WAP_PAC = 'data-wap-pac', WAP_SOFIA = 'data-wap-sofia', WAP_ESC = 'data-wap-escondida', WAP_SM = 'data-wap-sm', criandoPasta = false, claroTentou = 0, claroOk = false;
   var naoLidasCanal = { zap: 0, ig: 0, fb: 0 }, contouEm = 0, contando = false;
   function pastaZap(){ var vs = pastas(), p = null; for (var i = 0; i < vs.length; i++) if (nomePasta(vs[i].name) === 'WhatsApp') p = vs[i]; return p; }
   function irRota(caminho){
@@ -2117,7 +2117,7 @@ const MODO_JS = String.raw`(function(){
     var es = document.querySelectorAll('[' + WAP_ESC + ']'); for (var z = 0; z < es.length; z++) es[z].removeAttribute(WAP_ESC);
     var sm = document.querySelectorAll('[' + WAP_SM + ']'); for (var y = 0; y < sm.length; y++) sm[y].removeAttribute(WAP_SM);
     var us = document.querySelectorAll('[' + WAP_ULT + ']'); for (var q = 0; q < us.length; q++) { us[q].removeAttribute(WAP_ULT); us[q].removeAttribute(WAP_ULT_IA); }
-    var qs = document.querySelectorAll('[' + WAP_QUEM + '],[' + WAP_QUEM_ST + '],[' + WAP_PAC + ']'); for (var x = 0; x < qs.length; x++) { qs[x].removeAttribute(WAP_QUEM); qs[x].removeAttribute(WAP_QUEM_ST); qs[x].removeAttribute(WAP_PAC); }
+    var qs = document.querySelectorAll('[' + WAP_QUEM + '],[' + WAP_QUEM_ST + '],[' + WAP_PAC + '],[' + WAP_VIS + '],[' + WAP_NL + '],[' + WAP_RX + '],[' + WAP_RX_OCULTA + ']'); for (var x = 0; x < qs.length; x++) { qs[x].removeAttribute(WAP_QUEM); qs[x].removeAttribute(WAP_QUEM_ST); qs[x].removeAttribute(WAP_PAC); qs[x].removeAttribute(WAP_VIS); qs[x].removeAttribute(WAP_NL); qs[x].removeAttribute(WAP_RX); qs[x].removeAttribute(WAP_RX_OCULTA); }
     naoLidasCanal = { zap: 0, ig: 0, fb: 0 }; contouEm = 0;
     claroOk = false; claroTentou = 0;
   }
@@ -2143,7 +2143,29 @@ const MODO_JS = String.raw`(function(){
       if (qst) { if (pv.getAttribute(WAP_QUEM_ST) !== qst) pv.setAttribute(WAP_QUEM_ST, qst); }
       else if (pv.hasAttribute(WAP_QUEM_ST)) pv.removeAttribute(WAP_QUEM_ST);
       if (pv.hasAttribute(WAP_PAC) !== pac) { if (pac) pv.setAttribute(WAP_PAC, ''); else pv.removeAttribute(WAP_PAC); }
+      // o visto da última que SAIU (lido ✓✓ azul / entregue ✓✓ cinza / só saiu ✓ cinza): a nota interna e a entrada ficam sem
+      var vis = c && c !== 'dup' && !v ? APAR.visto(l) : '';
+      if (vis) { if (pv.getAttribute(WAP_VIS) !== vis) pv.setAttribute(WAP_VIS, vis); }
+      else if (pv.hasAttribute(WAP_VIS)) pv.removeAttribute(WAP_VIS);
+      // a bolinha de não lidas é a NATIVA (span.bg-n-teal-9): o Chatwoot só escreve «9+» acima de 9; aqui o número vai até «99+» (o CSS troca o texto por este atributo)
+      var bol = linhas[i].querySelector('span.bg-n-teal-9'), nao = bol && c && c !== 'dup' && c.unread_count > 9 ? APAR.rotuloN(c.unread_count) : '';
+      if (bol) { if (nao) { if (bol.getAttribute(WAP_NL) !== nao) bol.setAttribute(WAP_NL, nao); } else if (bol.hasAttribute(WAP_NL)) bol.removeAttribute(WAP_NL); }
     }
+  }
+  // REAÇÕES com emoji: o selinho no balão-alvo (data-wap-rx) e, SÓ quando o alvo está na tela, o balão solto do emoji some (data-wap-rx-oculta); alvo que não carregou = a reação segue visível como antes.
+  // A conversa aberta vem do estado do Chatwoot (nada é buscado); idempotente: só escreve o que mudou
+  function marcarReacoes(){
+    var chat = conversa(), r = APAR.reacoes(chat && chat.messages), desejo = {}, id;
+    for (id in r.alvos) {
+      var cont = document.getElementById('message' + id), bal = cont && cont.querySelector ? cont.querySelector('[data-bubble-name]') : null;
+      if (bal) { desejo[id] = true; if (bal.getAttribute(WAP_RX) !== r.alvos[id]) bal.setAttribute(WAP_RX, r.alvos[id]); }
+    }
+    var marcados = document.querySelectorAll('[' + WAP_RX + ']');
+    for (var i = 0; i < marcados.length; i++) { var ct = marcados[i].closest ? marcados[i].closest('.message-bubble-container') : null, cid = ct && ct.id ? ct.id.replace('message', '') : ''; if (!desejo[cid]) marcados[i].removeAttribute(WAP_RX); }
+    var soltas = {}; for (id in r.soltas) if (desejo[r.soltas[id]]) soltas[id] = true;
+    var ocultos = document.querySelectorAll('[' + WAP_RX_OCULTA + ']');
+    for (var j = 0; j < ocultos.length; j++) if (!soltas[ocultos[j].id ? ocultos[j].id.replace('message', '') : '']) ocultos[j].removeAttribute(WAP_RX_OCULTA);
+    for (id in soltas) { var e = document.getElementById('message' + id); if (e && !e.hasAttribute(WAP_RX_OCULTA)) e.setAttribute(WAP_RX_OCULTA, ''); }
   }
   // a Sofia no CABEÇALHO, como o «online» do WhatsApp: o texto «Sofia atendendo» (ou «Sofia pausada») e um botão redondo de 24 px (pausa lilás / play âmbar) entram na linha de baixo do nome, e uma bolinha no rosto (lilás / âmbar) mostra o estado de longe.
   // A faixa «Pausar a Sofia» (chatwoot-botao-pausar) NÃO é movida nem copiada: quando está tudo em ordem (modo ativa/calada, sem pendência, sem pergunta nem aviso) só fica escondida, e o botão novo CLICA no botão original dela.
@@ -2335,6 +2357,7 @@ const MODO_JS = String.raw`(function(){
     try { marcarCanais(); } catch (e) {}
     try { garantirClaro(); } catch (e) {}
     try { marcarPrevias(); } catch (e) {}
+    try { marcarReacoes(); } catch (e) {}
     try { marcarSofiaCabecalho(); } catch (e) {}
     try { marcarContato(); } catch (e) {}
     // rabinho no 1º balão de cada sequência (do mesmo lado) e no 1º do dia
