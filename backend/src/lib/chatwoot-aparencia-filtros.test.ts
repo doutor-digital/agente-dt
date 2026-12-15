@@ -19,6 +19,7 @@ const listaDoCrm = (nome: string): string[] => { const m = new RegExp(nome + ': 
 const ETIQUETA_HUMANO = /export const ETIQUETA_HUMANO = '([^']+)'/.exec(fonte('./chatwoot-sofia.ts'))![1]!;
 
 type Chip = { id: string; nome: string; faltam?: boolean; dica?: string; agora?: () => Array<[string, string[], string?]>; q?: Array<[string, string[]]>; ou?: Array<[string, string[]]>; menu?: boolean; status?: string; semConta?: boolean };
+type LFN = { naoLidasDe(cs: unknown): number; tituloComN(t: unknown, n: number): string };
 type LF = { FE_GRUPOS: Array<{ campo: string; valores: string[] }>; FE_CHIPS: Chip[]; consultaDe(q: Array<[string, string[]]>, ou?: Array<[string, string[]]> | null, st?: string | null): { payload: Array<Record<string, unknown>> }; filtrosDaTela(q: Array<[string, string[]]>, ou?: Array<[string, string[]]> | null, st?: string | null): Array<Record<string, unknown>>; ativoDoChip(c: Chip, a: string): boolean; rotuloChip(c: Chip, a: string, n: number): string; contagemDe(d: unknown): number | null };
 const L = new Function(LOGICA_FILTROS_JS)() as LF;
 
@@ -36,7 +37,7 @@ test('FILTROS lógica: a consulta sempre começa por «aberta», o último filtr
 });
 
 test('FILTROS lógica: rótulo do botão, contagem só quando maior que zero, e o menu mostra a escolha feita', () => {
-  const [tudo, esp, , , , , etapas] = L.FE_CHIPS as [Chip, Chip, Chip, Chip, Chip, Chip, Chip];
+  const [tudo, , esp, , , , , etapas] = L.FE_CHIPS as [Chip, Chip, Chip, Chip, Chip, Chip, Chip, Chip];
   assert.equal(L.rotuloChip(esp, 'tudo', 0), 'Esperando você');
   assert.equal(L.rotuloChip(esp, 'tudo', 7), 'Esperando você 7');
   assert.equal(L.rotuloChip(tudo, 'tudo', 0), 'Tudo');
@@ -74,7 +75,7 @@ test('FILTROS lógica: «Esperando você» = etapa «Esperando humano» OU etiqu
 });
 
 test('FILTROS lógica: «Retomar hoje» fica entre Resgate e «Faltam dados»; o q é calculado na hora (retomar_em MENOR que amanhã, no relógio local) e o operador vai na consulta e na loja', () => {
-  assert.deepEqual(L.FE_CHIPS.map((c) => c.id), ['tudo', 'esp', 'ag', 'resg', 'ret', 'falta', 'etapa', 'arq']);
+  assert.deepEqual(L.FE_CHIPS.map((c) => c.id), ['tudo', 'nl', 'esp', 'ag', 'resg', 'ret', 'falta', 'etapa', 'arq']);
   const ret = L.FE_CHIPS.find((c) => c.id === 'ret')!;
   assert.equal(ret.nome, 'Retomar hoje'); assert.equal(ret.dica, 'Combinou de falar de novo hoje (ou já passou do dia)');
   assert.equal(ret.q, undefined, 'o q não é fixo: muda a cada dia');
@@ -189,14 +190,14 @@ class El {
 }
 
 type Defs = Record<string, { attribute_values?: string[]; attribute_display_type?: string }>;
-function cena(opts: { limpar?: boolean; segurar?: boolean; defs?: Defs | null } = {}) {
+function cena(opts: { limpar?: boolean; segurar?: boolean; defs?: Defs | null; conversas?: unknown[]; titulo?: string } = {}) {
   const raiz = new El('html', true); const corpo = new El('body'); raiz.appendChild(corpo);
   const pai = new El('div'); const lista = new El('div'); lista.className = 'conversations-list'; pai.appendChild(lista); corpo.appendChild(pai);
   const limpar = new El('button'); limpar.setAttribute('aria-label', 'Limpar filtros');
   const despachos: Array<[string, unknown]> = []; const posts: Array<{ url: string; corpo: unknown }> = []; const soltar: Array<() => void> = [];
   const docOuvintes: Array<['add' | 'rem', string]> = [];
   const doc = {
-    hidden: false, body: corpo,
+    hidden: false, body: corpo, documentElement: raiz, title: opts.titulo ?? 'Conversas | Clínica Teste',
     createElement: (t: string) => new El(t), createTextNode: (t: string) => { const e = new El('#text'); e.textContent = t; return e; },
     querySelectorAll: (sel: string) => corpo.querySelectorAll(sel),
     querySelector: (sel: string) => sel === '.conversations-list-wrap .conversations-list' ? (lista.isConnected ? lista : null) : sel === '.conversations-list-wrap button[aria-label="Limpar filtros"]' ? (opts.limpar ? limpar : null) : null,
@@ -207,7 +208,7 @@ function cena(opts: { limpar?: boolean; segurar?: boolean; defs?: Defs | null } 
     defsCw: opts.defs ?? null, opcoesDe: (k: string) => { const d = (ctx as { defsCw: Defs | null }).defsCw?.[k]; return d?.attribute_values ?? null; }, mostrarAviso: (t: string) => avisos.push(t),
     carregarDefs: () => { leituraDeDefs++; return Promise.resolve(); },
     document: doc, location: { pathname: '/app/accounts/1/conversations' }, visualWap: () => true, Date, JSON, String, Array, Math, Number, setTimeout,
-    loja: () => ({ dispatch: (a: string, p?: unknown) => despachos.push([a, p]), getters: {} }),
+    loja: () => ({ dispatch: (a: string, p?: unknown) => despachos.push([a, p]), getters: { getAllConversations: opts.conversas ?? [] } }),
     window: { innerWidth: 1366, axios: { post: (url: string, c: unknown) => { posts.push({ url, corpo: c }); return opts.segurar ? new Promise((ok) => { soltar.push(() => ok({ data: { meta: { all_count: 4 } } })); }) : Promise.resolve({ data: { meta: { all_count: 4 } } }); } } },
   });
   vm.runInContext(logicaFiltrosJs(), ctx);
@@ -215,12 +216,12 @@ function cena(opts: { limpar?: boolean; segurar?: boolean; defs?: Defs | null } 
   return { pai, lista, corpo, despachos, posts, soltar, docOuvintes, limpar, rodar, ctx, avisos, leituras: () => leituraDeDefs, barra: () => pai.filhos.find((f) => f.hasAttribute('data-fe-barra')) ?? null };
 }
 
-test('FILTROS DOM: a fileira entra antes da lista e NÃO é refeita a cada passada; sai da tela = é montada de novo; 8 botões', async () => {
+test('FILTROS DOM: a fileira entra antes da lista e NÃO é refeita a cada passada; sai da tela = é montada de novo; 9 botões', async () => {
   const c = cena(); c.rodar();
   const b1 = c.barra()!; assert.ok(b1, 'montou');
   assert.equal(c.pai.filhos.indexOf(b1), 0, 'antes da lista');
-  assert.equal(b1.querySelectorAll('button[data-id]').length, 8);
-  assert.deepEqual(b1.querySelectorAll('button[data-id]').map((b) => b.getAttribute('data-id')), ['tudo', 'esp', 'ag', 'resg', 'ret', 'falta', 'etapa', 'arq']);
+  assert.equal(b1.querySelectorAll('button[data-id]').length, 9);
+  assert.deepEqual(b1.querySelectorAll('button[data-id]').map((b) => b.getAttribute('data-id')), ['tudo', 'nl', 'esp', 'ag', 'resg', 'ret', 'falta', 'etapa', 'arq']);
   c.rodar(); c.rodar(); assert.equal(c.barra(), b1, 'mesma fileira nas passadas seguintes');
   c.pai.removeChild(b1); c.rodar();
   assert.ok(c.barra() && c.barra() !== b1, 'o Vue a tirou: volta');
@@ -519,4 +520,82 @@ test('FALTAM DADOS DOM: campo de MOEDA (valor_fechado) fica fora do pedido ao Ch
   assert.ok(!dele[0]!.some((x) => x.attribute_key === 'valor_fechado'), 'sem ramo de moeda');
   assert.ok(dele[0]!.some((x) => x.attribute_key === 'programa' && x.filter_operator === 'is_not_present'), 'o outro campo de Fechou segue');
   assert.ok(dele[0]!.some((x) => x.attribute_key === 'data_consulta'));
+});
+
+test('NÃO LIDAS lógica: conta as conversas ABERTAS já carregadas com mensagem por ler (arquivada e sem não lidas ficam de fora); o título ganha «(N) » sem acumular e sem prefixo quando N = 0', () => {
+  const Ln = L as unknown as LFN;
+  assert.equal(Ln.naoLidasDe([{ unread_count: 3, status: 'open' }, { unread_count: 1 }, { unread_count: 0, status: 'open' }, { unread_count: 5, status: 'resolved' }, null]), 2);
+  assert.equal(Ln.naoLidasDe(undefined), 0);
+  assert.equal(Ln.tituloComN('Conversas | Clínica Teste', 3), '(3) Conversas | Clínica Teste');
+  assert.equal(Ln.tituloComN('(3) Conversas | Clínica Teste', 5), '(5) Conversas | Clínica Teste', 'troca o prefixo, não acumula');
+  assert.equal(Ln.tituloComN('(5) Conversas | Clínica Teste', 0), 'Conversas | Clínica Teste');
+  assert.equal(Ln.tituloComN('Conversas (2) | Clínica Teste', 0), 'Conversas (2) | Clínica Teste', 'só o prefixo do começo');
+  assert.equal(Ln.tituloComN(undefined, 2), '(2) ');
+  // «Não lidas» é o 2º chip (logo depois de «Tudo»), local: não tem consulta ao servidor
+  const nl = L.FE_CHIPS[1]!;
+  assert.equal(nl.id, 'nl'); assert.equal(nl.nome, 'Não lidas');
+  assert.equal((L as unknown as { qDoChip(c: unknown): unknown }).qDoChip(nl), null, 'sem consulta: não conta no servidor');
+});
+
+test('NÃO LIDAS DOM: o botão vem logo depois de «Tudo» com o número; o clique liga (aria-pressed + marca no <html>), o 2º clique volta a «Tudo»; outro chip desliga; nenhuma consulta nem filtro nativo é feito por ele', () => {
+  const conversas = [{ unread_count: 3, status: 'open' }, { unread_count: 2, status: 'open' }, { unread_count: 0, status: 'open' }];
+  const c = cena({ conversas }); c.rodar();
+  const bs = () => c.barra()!.querySelectorAll('button[data-id]');
+  const btn = (id: string) => bs().find((b) => b.getAttribute('data-id') === id)!;
+  assert.deepEqual(bs().slice(0, 3).map((b) => b.getAttribute('data-id')), ['tudo', 'nl', 'esp']);
+  assert.equal(btn('nl').textContent, 'Não lidas 2');
+  assert.equal(btn('nl').title, 'Só as conversas com mensagem por ler');
+  assert.equal(btn('nl').getAttribute('aria-pressed'), 'false');
+  assert.equal(c.ctx.document.documentElement.hasAttribute('data-fe-nl-on'), false);
+  c.despachos.length = 0;
+  btn('nl').dispara('click');
+  assert.equal(btn('nl').getAttribute('aria-pressed'), 'true'); assert.equal(btn('tudo').getAttribute('aria-pressed'), 'false');
+  assert.equal(c.ctx.document.documentElement.hasAttribute('data-fe-nl-on'), true, 'o CSS esconde as linhas sem bolinha');
+  assert.deepEqual(c.despachos, [], 'sem filtro nativo nem busca: a escolha é só local');
+  // as passadas seguintes NÃO desfazem a escolha (a loja não tem filtro aplicado, e isso é o esperado aqui)
+  c.rodar(); c.rodar();
+  assert.equal(btn('nl').getAttribute('aria-pressed'), 'true');
+  // o 2º clique volta a «Tudo»
+  btn('nl').dispara('click');
+  assert.equal(btn('nl').getAttribute('aria-pressed'), 'false'); assert.equal(btn('tudo').getAttribute('aria-pressed'), 'true');
+  assert.equal(c.ctx.document.documentElement.hasAttribute('data-fe-nl-on'), false);
+  // ligada e depois outro chip: a marca sai e o filtro do chip vale
+  btn('nl').dispara('click'); c.despachos.length = 0;
+  btn('ag').dispara('click');
+  assert.equal(c.ctx.document.documentElement.hasAttribute('data-fe-nl-on'), false);
+  assert.equal(btn('nl').getAttribute('aria-pressed'), 'false');
+  assert.deepEqual(c.despachos.map((d) => d[0]), ['setConversationFilters', 'conversationPage/reset', 'emptyAllConversations', 'fetchFilteredConversations']);
+  // com um filtro de etapa ligado, «Não lidas» tira o filtro nativo antes (as duas escolhas não se misturam)
+  c.despachos.length = 0; btn('nl').dispara('click');
+  assert.deepEqual(c.despachos.map((d) => d[0]), ['clearConversationFilters']);
+  assert.equal(c.ctx.document.documentElement.hasAttribute('data-fe-nl-on'), true);
+});
+
+test('NÃO LIDAS DOM: o número do botão e o «(N) » do título seguem a loja, sem acumular; zero tira o prefixo; ao voltar a «Atual» o título e a marca saem', () => {
+  const conversas: Array<{ unread_count: number; status: string }> = [{ unread_count: 3, status: 'open' }];
+  const c = cena({ conversas, titulo: 'Conversas | Clínica Teste' }); c.rodar();
+  const doc = c.ctx.document as { title: string; documentElement: { hasAttribute(a: string): boolean } };
+  const nl = () => c.barra()!.querySelectorAll('button[data-id]').find((b) => b.getAttribute('data-id') === 'nl')!;
+  assert.equal(doc.title, '(1) Conversas | Clínica Teste');
+  c.rodar(); c.rodar(); assert.equal(doc.title, '(1) Conversas | Clínica Teste', 'passadas repetidas não acumulam');
+  conversas.push({ unread_count: 4, status: 'open' }, { unread_count: 9, status: 'resolved' }); c.rodar();
+  assert.equal(doc.title, '(2) Conversas | Clínica Teste'); assert.equal(nl().textContent, 'Não lidas 2');
+  // o Chatwoot troca o título ao mudar de tela: o prefixo entra no título novo
+  doc.title = 'Contatos | Clínica Teste'; c.rodar();
+  assert.equal(doc.title, '(2) Contatos | Clínica Teste');
+  conversas.length = 0; c.rodar();
+  assert.equal(doc.title, 'Contatos | Clínica Teste', 'zero não lidas: sem prefixo'); assert.equal(nl().textContent, 'Não lidas');
+  // volta a «Atual» (visualWap falso) com «Não lidas» ligada: some o prefixo e a marca
+  conversas.push({ unread_count: 1, status: 'open' }); c.rodar();
+  nl().dispara('click'); assert.equal(doc.title, '(1) Contatos | Clínica Teste'); assert.equal(doc.documentElement.hasAttribute('data-fe-nl-on'), true);
+  c.despachos.length = 0;
+  vm.runInContext('visualWap = function(){ return false; }', c.ctx); c.rodar();
+  assert.equal(doc.title, 'Contatos | Clínica Teste'); assert.equal(doc.documentElement.hasAttribute('data-fe-nl-on'), false);
+  assert.deepEqual(c.despachos, [], 'escolha local: não há filtro nativo a limpar');
+});
+
+test('NÃO LIDAS CSS: só com a escolha ligada, e esconde a linha SEM a bolinha nativa de não lidas (span.bg-n-teal-9); tudo sob o escopo da aparência', () => {
+  const regra = CSS_FILTROS.split('\n').find((l) => l.includes('[data-fe-nl-on]'))!;
+  assert.ok(regra.startsWith('html[data-dd-wap][data-dd-wa][data-fe-nl-on] .conversations-list .conversation:not(:has(span.bg-n-teal-9)){'));
+  assert.ok(regra.includes('display:none!important'));
 });
