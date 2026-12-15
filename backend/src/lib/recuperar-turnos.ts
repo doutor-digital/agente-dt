@@ -582,7 +582,7 @@ export function depsDeProducao(
     enviosDaIa: (unit, leadId, desde) => enviosDaSofiaNoBanco(unit, Number(leadId), desde, { soRespostaDeTurno: true }),
     async lerConversa(unit, leadId) {
       const msgs = await mensagensOficiaisDaUnidade(unit, createKommoClient(unit), Number(leadId), 40);
-      const l = await conferirEquipe(unit, Number(leadId), undefined, msgs, { regraDaClinica: true });
+      const l = await conferirEquipe(unit, Number(leadId), undefined, msgs);
       return { msgs, equipeComAPalavra: !!l.fala, naoConferi: l.motivo === 'nao_conferi' };
     },
     async iaPausada(unit, leadId) {

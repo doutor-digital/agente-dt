@@ -267,7 +267,7 @@ test('porta: fora da regra «fica» o clique novo nem é consultado (como era an
   assert.equal(chamadas, 0);
 });
 
-test('quem só pergunta «a equipe está na conversa?» para OUTRA decisão (reabrir «Perdido») NÃO herda a regra: janela de 24 h e sem clique, mesmo no padrão «fica»', async () => {
+test('quem só pergunta «a equipe está na conversa?» para OUTRA decisão (reabrir «Perdido», recuperar turnos) NÃO herda a regra: janela de 24 h e sem clique, mesmo no padrão «fica»', async () => {
   const msgs = [falaDaEquipe(dia('07 12:21'))];
   let chamadas = 0;
   const deps = depsDaPorta(dia('10 08:53'), { mensagens: async () => msgs, cliqueNovoDepois: async () => (chamadas++, true) });

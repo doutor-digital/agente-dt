@@ -63,13 +63,13 @@ export function unidadeDoRastreio(slug: string): string {
     .replace(/[^a-z]/g, '');
 }
 
-/** Os cliques de anúncio deste cartão depois de `desde`, do mais novo para o mais velho (no máximo 5). Lança se o rastreio não respondeu. */
+/** Os cliques de anúncio deste cartão depois de `desde`, do mais ANTIGO para o mais novo (no máximo 5: o primeiro é o primeiro clique depois do corte). Lança se o rastreio não respondeu. */
 export async function cliquesDoCartao(fonte: FonteDoRastreio, slug: string, leadId: number, desde: Date): Promise<Date[]> {
   const linhas = await fonte.consultar<{ criado_em: Date | string }>(
     `select criado_em from ctwa_logs
       where unidade = $1 and kommo_lead_id = $2::bigint and etapa = 'kommo' and status = 'sucesso'
         and payload->>'pago' = 'true' and criado_em > $3::timestamptz
-      order by criado_em desc limit 5`,
+      order by criado_em asc limit 5`,
     unidadeDoRastreio(slug),
     leadId,
     desde,
@@ -272,7 +272,7 @@ export async function liberarPorCliqueNovo(
     const limite = dona.corte.getTime() + FOLGA_DO_ATRASO_DO_N8N_MS;
     /** O clique novo MAIS ANTIGO (o primeiro depois do corte): é dele que se conta «a equipe falou depois». */
     const clique = async (): Promise<Date | null> => {
-      const novos = (await cliquesDoCartao(fonte, unit.slug, leadId, piso)).filter((c) => c.getTime() > limite);
+      const novos = (await cliquesDoCartao(fonte, unit.slug, leadId, new Date(Math.max(piso.getTime(), limite)))).filter((c) => c.getTime() > limite);
       return novos.length ? novos.reduce((a, b) => (b.getTime() < a.getTime() ? b : a)) : null;
     };
     let achou = await clique();

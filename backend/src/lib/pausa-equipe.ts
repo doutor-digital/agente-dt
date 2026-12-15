@@ -308,8 +308,8 @@ export async function conferirEquipe(
   opcoes: {
     /**
      * Vale a regra DA CLÍNICA (`regraDaEquipe`, equipe-entrou.ts): a porta e a trava de antes de enviar passam `true`. Quem só pergunta «a equipe está na conversa?» para OUTRA
-     * decisão (reabrir «Perdido») segue com a janela de sempre — a regra é sobre quando a SOFIA volta a falar, não sobre quando um cartão perdido reabre. A recuperação de turnos perdidos
-     * (recuperar-turnos.ts) PASSA `true`: ela decide se a Sofia ainda deve responder aquele turno.
+     * decisão (reabrir «Perdido», recuperar turnos perdidos) segue com a janela de sempre (24 h) — a regra é sobre quando a SOFIA volta a falar numa conversa pausada, e essas decisões
+     * rodam também onde `pausa-equipe` está em «só no papel» ou desligada, onde alongar a janela mudaria o que elas fazem sem a pausa existir.
      */
     regraDaClinica?: boolean;
     /** A PORTA espera o rastreio (o clique chega até ~20 s depois da mensagem); a trava de antes de enviar e os demais não esperam. */
