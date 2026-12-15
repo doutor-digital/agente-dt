@@ -255,10 +255,16 @@ test('conversaJaAcabou: o paciente SÓ agradeceu — o «?» da nossa fala de an
   assert.equal(com(tag, 'Valeu 🙏'), true);
   // junto do agradecimento há resposta/aceite → o «?» da fala de antes vale (a regra do Kommo, igual à main)
   for (const p1 of ['Ok obrigado', 'Sim, obrigada', 'Tá bom, obrigada', 'Beleza, valeu', 'Obrigada, e o endereço?', 'Obrigada, não', '🙏', 'Ok']) assert.equal(com(tag, p1), false, p1);
-  // pergunta que pede dado ou consentimento NÃO é cortesia, mesmo com «Muito obrigado» (review)
-  for (const antes of ['Qual o seu nome completo?', 'Me passa seu nome completo, por favor? Qual?', 'Seu CPF?', 'Posso reservar o horário pra você, pode ser?', 'Tá bom? Me manda o nome completo, por favor. Qual o seu telefone?']) assert.equal(com(antes, 'Muito obrigado'), false, antes);
-  // cortesia no fim, depois de vírgula, ou várias
-  for (const antes of ['Chega uns 15 minutos antes, tá?', 'Te esperamos, viu?', 'Qualquer dúvida é só chamar, né?', 'Deixei anotado: Maria Silva. Certo?', 'Tudo certo? Até segunda!']) assert.equal(com(antes, 'Muito obrigado'), true, antes);
+  // pergunta que pede dado, confirma dado, pede consentimento ou fecha a fala NÃO é cortesia, mesmo com «Muito obrigado» (review, 2 rodadas)
+  for (const antes of [
+    'Qual o seu nome completo?', 'Me passa seu nome completo, por favor? Qual?', 'Seu CPF?', 'Posso reservar o horário pra você, pode ser?', 'Tá bom? Me manda o nome completo, por favor. Qual o seu telefone?',
+    'Me manda seu CPF, ok?', 'Posso reservar essa vaga pra você, tá?', 'Posso te enviar o orçamento por aqui, tá?', 'Deixei anotado: Maria Silva. Certo?', 'Tudo certo? Me confirma o nome?', 'Qualquer dúvida é só chamar, né?',
+    'Te esperamos, viu?', 'Você conseguiu abrir o link https://dr.com.br/agendar?',
+  ]) assert.equal(com(antes, 'Muito obrigado'), false, antes);
+  // cortesia com MAIS TEXTO depois (a de 3799): tá? / né? / viu? e as muletas
+  for (const antes of ['Chega uns 15 minutos antes, tá? Te esperamos! 💙', 'Te esperamos, viu? Até segunda!', 'Qualquer dúvida é só chamar, né? Estamos aqui 💙', 'Qualquer coisa é só chamar, combinado? Até segunda!']) assert.equal(com(antes, 'Muito obrigado'), true, antes);
+  assert.equal(com('Chega uns 15 minutos antes, tá? Te esperamos! 💙', 'Grato'), true);
+  assert.equal(com('Chega uns 15 minutos antes, tá? Te esperamos! 💙', 'Agradeço'), true);
   // oferta de horário na fala de antes continua valendo, mesmo com «Muito obrigado»
   assert.equal(com('Tenho quinta às 10h livre. Quer? Tá?', 'Muito obrigado'), false);
   assert.equal(com('Posso reservar quinta às 10h pra você, tá?', 'Obrigado'), false);

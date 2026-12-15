@@ -121,8 +121,8 @@ export function semPerguntaMuletaNoFim(resposta: string): string {
   return resposta.replace(MULETA_NO_FIM, (_t, antes: string, muleta: string, emoji: string) => `${antes}${muleta.trimEnd()}!${emoji}`);
 }
 
-/** Link não é fala: o «?» de uma URL («…/maps/search/?api=1&query=…») não é pergunta. Só para procurar «?» em `conversaJaAcabou`. */
-const semLinks = (texto: string): string => texto.replace(/https?:\/\/\S+/gi, ' ');
+/** Link não é fala: o «?» de uma URL («…/maps/search/?api=1&query=…») não é pergunta. Só para procurar «?» em `conversaJaAcabou`. A pontuação colada no fim («…abrir https://x.com/y?») fica: é a pergunta. */
+const semLinks = (texto: string): string => texto.replace(/https?:\/\/\S+/gi, (url) => ` ${/[.,;:!?)\]]+$/.exec(url)?.[0] ?? ''}`);
 
 /**
  * «Pergunta» de cortesia: a muleta («combinado?») que não espera resposta, só para procurar «?» em `conversaJaAcabou`. O texto devolvido nunca é enviado.
@@ -138,12 +138,12 @@ const semLinks = (texto: string): string => texto.replace(/https?:\/\/\S+/gi, ' 
 const FIM_DO_TEXTO = String.raw`(?=\s*(?:[\p{Extended_Pictographic}\p{Emoji_Modifier}\u{FE0F}\u{200D}]\s*)*$)`;
 const SO_EMOJI_ANTES = String.raw`\p{Extended_Pictographic}\p{Emoji_Modifier}?\u{FE0F}?\s*`;
 
-/** tira o «?» das palavras dadas (sem vírgula antes se estiver no fim do texto; com vírgula ou não se vier mais texto depois) */
-function tirarPerguntaDeCortesia(texto: string, palavras: string): string {
+/** tira o «?» das palavras dadas: no meio (mais texto depois), depois de vírgula ou não; no fim do texto (`soNoMeio` falso), só depois de ponto/!/…/?/quebra/emoji, nunca depois de vírgula */
+function tirarPerguntaDeCortesia(texto: string, palavras: string, soNoMeio = false): string {
   const palavra = `(${palavras})\\s*\\?+`;
   const noFim = new RegExp(String.raw`(?<=(?:^|[.!…?\n])\s*|${SO_EMOJI_ANTES})${palavra}${FIM_DO_TEXTO}`, 'giu');
   const noMeio = new RegExp(String.raw`(?<=(?:^|[,.!…?\n])\s*|${SO_EMOJI_ANTES})${palavra}(?=\s*(?:[\p{Extended_Pictographic}\p{Emoji_Modifier}\u{FE0F}\u{200D}]\s*)*\p{L})`, 'giu');
-  return texto.replace(noFim, '$1').replace(noMeio, '$1');
+  return (soNoMeio ? texto : texto.replace(noFim, '$1')).replace(noMeio, '$1');
 }
 
 const MULETAS = 'combinado|fechado|beleza|blz';
@@ -153,17 +153,17 @@ export function semMuletaParaProcurarPergunta(texto: string): string {
 }
 
 /**
- * Só para a regra 4 e só quando o paciente SÓ agradeceu: o «tá?» / «né?» / «viu?» / «certo?» / «ok?» / «tudo certo?» da nossa fala de antes é cortesia («Chega uns 15 minutos antes, tá?»),
- * em qualquer posição, inclusive depois de vírgula no fim. Pergunta que pede dado («Qual o seu nome completo?», «Seu CPF?») ou consentimento («Pode ser?», «Tá bom?») continua valendo.
+ * Só para a regra 4 e só quando o paciente SÓ agradeceu: o «tá?» / «né?» / «viu?» da nossa fala de antes, quando vem MAIS TEXTO depois («Chega uns 15 minutos antes, tá? Te esperamos! 💙»), é cortesia.
+ * Lista fechada de propósito (sênior, lição de 09/12: reconhecedor de fala não converge por remendo): «ok?» e «certo?» (confirmam um dado), «pode ser?» e «tá bom?» (pedem consentimento) e qualquer
+ * pergunta de dado («Qual o seu nome completo?») continuam valendo, e a cortesia como ÚLTIMA coisa da fala («…pra você, tá?») também. Limite declarado: «Me manda o CPF, tá? Assim eu confirmo hoje.»
+ * (pedido + cortesia + mais texto) passa por cortesia; só acontece depois de «Muito obrigado» puro e de uma despedida nossa sem «?», e a Sofia já teve a chance de repetir o pedido nessa despedida.
  */
-const CORTESIAS_DA_REGRA_4 = `${MULETAS}|t[áa]|n[ée]|viu|certo|ok|tudo certo`;
 function semCortesiaParaProcurarPergunta(texto: string): string {
-  const cortesia = new RegExp(String.raw`(?<=(?:^|[,.!…?\n])\s*|${SO_EMOJI_ANTES})(${CORTESIAS_DA_REGRA_4})\s*\?+`, 'giu');
-  return texto.replace(cortesia, '$1');
+  return tirarPerguntaDeCortesia(semMuletaParaProcurarPergunta(texto), 't[áa]|n[ée]|viu', true);
 }
 
 /** O agradecimento puro: só estas palavras (e emoji/pontuação), pelo menos uma de agradecer. «Ok obrigada», «Sim, obrigada», «Obrigada, e o endereço?» ficam de fora. */
-const PALAVRAS_DE_AGRADECER = /^(?:obrigad[oa]s?|brigad[oa]|valeu|vlw|tks|thanks|thank)$/;
+const PALAVRAS_DE_AGRADECER = /^(?:obrigad[oa]s?|brigad[oa]|valeu|vlw|tks|thanks|thank|grat[oa]|agrade[çc]o)$/;
 const PALAVRAS_QUE_ACOMPANHAM = /^(?:muito|you|pelo|pela|atendimento|aten[çc][ãa]o)$/;
 
 function soAgradeceu(turno: readonly FalaComHora[]): boolean {
