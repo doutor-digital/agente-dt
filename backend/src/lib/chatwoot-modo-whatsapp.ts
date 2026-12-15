@@ -1992,6 +1992,7 @@ const MODO_JS = String.raw`(function(){
     var conta = contaDaUrl(); if (conta === null) return;
     var base = '/app/accounts/' + conta;
     if (c === 'ia') { var sofia = document.querySelector('aside a[href="#agente"]'); if (sofia && sofia.click) sofia.click(); return; }
+    if (c === 'gr') { var gr = document.querySelector('aside a[href="#grupos"]'); if (gr && gr.click) gr.click(); return; }
     var g = APAR.agrupar(caixas());
     if (c !== 'zap') { if (g[c] && g[c].length) irRota(base + '/inbox/' + g[c][0]); return; }
     var p = pastaZap();
@@ -2057,6 +2058,8 @@ const MODO_JS = String.raw`(function(){
     if (as.hasAttribute(WAP_FECHADO) !== fechado) { if (fechado) as.setAttribute(WAP_FECHADO, ''); else as.removeAttribute(WAP_FECHADO); }
     var g = APAR.agrupar(caixas()), ordem = ['zap', 'ig', 'fb'].filter(function(c){ return g[c].length > 0; });
     var temCanal = ordem.length > 0; if (temCanal && as.querySelector('a[href="#agente"]')) ordem.push('ia');
+    // «Grupos» (15/12): a tela dos grupos do WhatsApp não oficial entra no trilho logo depois do WhatsApp (só existe quando o item do menu existe: conta com a chave ligada)
+    if (temCanal && as.querySelector('a[href="#grupos"]')) { var iz = ordem.indexOf('zap'); ordem.splice(iz < 0 ? 0 : iz + 1, 0, 'gr'); }
     var cx = as.querySelector('[' + WAP_CANAIS + ']'), dash = as.querySelector('a[href$="/dashboard"]');
     if (cx && (!temCanal || cx.getAttribute('data-assin') !== ordem.join(','))) { if (cx.parentNode) cx.parentNode.removeChild(cx); cx = null; }
     if (!cx && temCanal && dash) {
@@ -2073,6 +2076,8 @@ const MODO_JS = String.raw`(function(){
     var p = pastaZap(), pid = p ? p.id : null, as2 = cx.querySelectorAll('a');
     for (var i = 0; i < as2.length; i++) {
       var c = as2[i].getAttribute('data-c'), on = APAR.ativo(c, location.pathname, pid, g[c]), n = naoLidasCanal[c] || 0, bola = as2[i].querySelector('.t');
+      // «Grupos»: a bolinha vem do total de mensagens novas de grupo (window.__ddGruposN, posto pelo bloco dos Grupos), não das conversas do Chatwoot; fica «ligado» enquanto a tela dos grupos está aberta
+      if (c === 'gr') { n = Number(window.__ddGruposN) > 0 ? Math.floor(Number(window.__ddGruposN)) : 0; on = !!document.querySelector('aside a[href="#grupos"][data-dd-ativo]'); }
       if (bola) { var rot = n ? APAR.rotuloN(n) : null; if (bola.getAttribute('data-n') !== rot) { if (rot) bola.setAttribute('data-n', rot); else bola.removeAttribute('data-n'); as2[i].setAttribute('aria-label', APAR.NOMES[c] + (n ? ', ' + n + (n === 1 ? ' conversa não lida' : ' conversas não lidas') : '')); } }
       if (as2[i].hasAttribute('data-on') !== on) { if (on) as2[i].setAttribute('data-on', ''); else as2[i].removeAttribute('data-on'); }
     }

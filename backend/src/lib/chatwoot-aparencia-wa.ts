@@ -289,10 +289,12 @@ ${P}:not([data-dd-wa-menu]) aside[data-wap-fechado] nav>ul>li:not([data-wap-cana
 ${P}:not([data-dd-wa-menu]) aside[data-wap-fechado] nav>ul>li:not([data-wap-canais])>a[data-dd-wa-nome]:is(.font-medium,[aria-current],.router-link-active)::after{color:#111b21;font-weight:600}
 ${P}:not([data-dd-wa-menu]) aside[data-wap-fechado] nav>ul>li:not([data-wap-canais])>a[data-dd-wa-nome]:focus-visible{outline:2px solid var(--wa-verde-esc)!important;outline-offset:2px;border-radius:12px!important}
 ${P} aside[data-wap-fechado]:has([data-wap-canais]) a[href="#agente"]{display:none!important}
+${P} aside[data-wap-fechado]:has([data-wap-canais]) a[href="#grupos"]{display:none!important}
 ${P} .reply-box:has(.reply-box__top .cursor-not-allowed) .left-wrap{display:flex!important;align-items:center!important}
 ${P} aside[data-wap-fechado]:has([data-wap-canais]) a[href$="/dashboard"]{display:none!important}
 ${P} .conversations-list-wrap > :first-child button:has(.i-lucide-pen-line),${P} .conversations-list-wrap > :first-child button:has(.i-lucide-trash-2){display:none!important}
 ${P} aside a[href="#agente"],${P} aside a[href="#agente"] *{color:#54656f!important}
+${P} aside a[href="#grupos"],${P} aside a[href="#grupos"] *{color:#54656f!important}
 /* lista arejada como no WhatsApp Web: nome, mensagem e, pequenina, a caixa */
 ${P} .conversations-list .relative.flex.items-start{min-height:90px!important;border-bottom:0!important}
 ${P} .conversations-list .relative.flex.items-start > .relative{align-self:center;height:auto!important}
@@ -720,10 +722,11 @@ export const LOGICA_APARENCIA_JS = String.raw`(function(){
     zap: [['path', { d: 'M3.4 20.6l1.25-4.1a8.7 8.7 0 1 1 3.05 3z' }], ['path', { d: 'M9.1 8.6c.2-.5.5-.6.8-.6h.4c.2 0 .4.1.5.4l.6 1.5c.1.2 0 .4-.1.6l-.5.6c.6 1.2 1.5 2.1 2.7 2.7l.6-.5c.2-.1.4-.2.6-.1l1.5.6c.3.1.4.3.4.5v.4c0 .3-.1.6-.6.8-.6.3-1.4.4-2.3.1-2.2-.7-4-2.5-4.7-4.7-.3-.9-.2-1.7.1-2.3z' }]],
     ig: [['rect', { width: '18', height: '18', x: '3', y: '3', rx: '5' }], ['circle', { cx: '12', cy: '12', r: '3.8' }], ['path', { d: 'M17.2 6.8h.01' }]],
     fb: [['path', { d: 'M17 3h-2.6A4.4 4.4 0 0 0 10 7.4V10H7.5v3.6H10V21h3.6v-7.4h2.7l.7-3.6h-3.4V7.6c0-.6.4-1 1-1H17z' }]],
+    gr: [['path', { d: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2' }], ['circle', { cx: '9', cy: '7', r: '4' }], ['path', { d: 'M22 21v-2a4 4 0 0 0-3-3.87' }], ['path', { d: 'M16 3.13a4 4 0 0 1 0 7.75' }]],
     ia: [['path', { d: 'M10 4.5l1.3 3.7a3 3 0 0 0 1.9 1.9L17 11.4l-3.8 1.3a3 3 0 0 0-1.9 1.9L10 18.3l-1.3-3.7a3 3 0 0 0-1.9-1.9L3 11.4l3.8-1.3a3 3 0 0 0 1.9-1.9z' }], ['path', { d: 'M18 3v4M20 5h-4M19 16v3M20.5 17.5h-3' }]]
   };
-  var NOMES = { zap: 'WhatsApp', ig: 'Instagram', fb: 'Facebook', ia: 'Sofia' };
-  var DICAS = { zap: 'Conversas do WhatsApp', ig: 'Mensagens do Instagram', fb: 'Mensagens do Facebook', ia: 'Sofia, a IA da clínica' };
+  var NOMES = { zap: 'WhatsApp', gr: 'Grupos', ig: 'Instagram', fb: 'Facebook', ia: 'Sofia' };
+  var DICAS = { zap: 'Conversas do WhatsApp', gr: 'Grupos do WhatsApp da clínica', ig: 'Mensagens do Instagram', fb: 'Mensagens do Facebook', ia: 'Sofia, a IA da clínica' };
   return { ehIos: ehIos, fonePt: fonePt, rabos: rabos, canal: canal, agrupar: agrupar, pastaSemTreinamento: pastaSemTreinamento, pasta: pasta, fechado: fechado, ativo: ativo, claroCss: claroCss, naoLidas: naoLidas, rotuloN: rotuloN, visto: visto, reacoes: reacoes, resumoNota: resumoNota, ehIA: ehIA, ultimaMsg: ultimaMsg, nomeCurto: nomeCurto, quemMandou: quemMandou, ICONES: ICONES, NOMES: NOMES, DICAS: DICAS };
 })()`;
 

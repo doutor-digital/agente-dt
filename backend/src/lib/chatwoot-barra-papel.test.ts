@@ -41,9 +41,11 @@ const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 // Renovado de propósito (feat/trava-etapa-guarda, 14/12): a janela «Antes de resolver» (que vai dentro do menu.js) aplica a exigência da etapa escolhida, com a regra da fonte única, e mostra/esconde os campos extras ao trocar o motivo (+7.565 caracteres, os mesmos do teste da janela em chatwoot-resolver.test.ts); o resto do arquivo é o de main.
 // Renovado de propósito (fix/lista-quem-regra-unica, 15/12): a prévia da lista usa a MESMA regra do rótulo do balão (tipoDaMensagem, levada ao modo WhatsApp
 // como TIPO_MSG) e marca a mensagem que falhou (data-wap-quem-st); só o bloco do modo WhatsApp mudou (+390 caracteres), o resto do arquivo é o mesmo.
+// Renovado de propósito (feat/crm-grupos-tela, 15/12): entrou o item «Grupos» (todos os papéis, só nas contas de CONTAS_GRU = unidades com a chave chatwoot-grupos LIGADA; vazia = nunca aparece), o ícone dele e a
+// condição em `permitido` (+941 caracteres); o bloco da bolinha NÃO entra no arquivo sem conta ligada (teste próprio em crm-grupos-tela.test.ts); o resto do arquivo é o mesmo.
 const DE_MAIN: Array<[readonly number[], number, string]> = [
-  [[], 132845, '9a500771dad652d9472abbae1038535c7ada51750b31b3a36a369868b4210315'],
-  [[3, 7], 132851, 'feec88cb01624563c1c65d460a9de6d6b3d8fbd9d480c1ce79103d91f5d27836'],
+  [[], 133786, 'f6d1946e39a3375309d3fe817b05d01c871385340f8fb7ab71108ec97285e00d'],
+  [[3, 7], 133792, '4f573692493d9fd63e8f8cdc114ee7138aeec8425052317f87430ad67ad2b820'],
 ];
 const DOMINIOS = { 'x.exemplo.test': 5 };
 
