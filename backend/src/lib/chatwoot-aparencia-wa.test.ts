@@ -327,16 +327,16 @@ test('APARÊNCIA lógica (trilho): fechado = menos de 100 px; o canal ativo é o
   assert.equal(L.ativo('zap', '/app/accounts/1/dashboard', 5, [1]), false);
 });
 
-test('APARÊNCIA lógica (menu claro e ícones): as variáveis do tema claro viram UMA regra no escopo do visual; os 4 ícones e nomes estão completos', () => {
+test('APARÊNCIA lógica (menu claro e ícones): as variáveis do tema claro viram UMA regra no escopo do visual; os 5 ícones e nomes estão completos (com «Grupos»)', () => {
   const r = L.claroCss([['--slate-1', ' 252 252 253 '], ['--vazia', ''], ['--nula', null], ['--slate-12', '32 32 32']]);
   assert.equal(r, 'html[data-dd-wap][data-dd-wa] aside.bg-n-background.z-40.dark{--slate-1:252 252 253;--slate-12:32 32 32}');
   assert.equal(L.claroCss([]), '', 'sem variáveis: nenhuma regra');
   assert.equal(L.claroCss([['--x', '']]), '');
   assert.ok(r.startsWith(P + ' '), 'escopo do visual: «Atual» não é tocado');
-  assert.deepEqual(Object.keys(L.ICONES).sort(), ['fb', 'ia', 'ig', 'zap']);
+  assert.deepEqual(Object.keys(L.ICONES).sort(), ['fb', 'gr', 'ia', 'ig', 'zap']);
   for (const [c, ds] of Object.entries(L.ICONES)) { assert.ok(ds.length > 0, c); for (const d of ds) assert.ok(['path', 'rect', 'circle'].includes(d[0]) && Object.keys(d[1]).length > 0, c); }
-  assert.deepEqual(L.NOMES, { zap: 'WhatsApp', ig: 'Instagram', fb: 'Facebook', ia: 'Sofia' });
-  assert.deepEqual(Object.keys(L.DICAS).sort(), ['fb', 'ia', 'ig', 'zap']);
+  assert.deepEqual(L.NOMES, { zap: 'WhatsApp', gr: 'Grupos', ig: 'Instagram', fb: 'Facebook', ia: 'Sofia' });
+  assert.deepEqual(Object.keys(L.DICAS).sort(), ['fb', 'gr', 'ia', 'ig', 'zap']);
   assert.ok(!LOGICA_APARENCIA_JS.includes('`') && !LOGICA_APARENCIA_JS.includes('${'), 'sem crase nem interpolação: o texto vai dentro de outro String.raw');
 });
 
