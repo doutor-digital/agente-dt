@@ -10,7 +10,10 @@
  *  - o n8n grava a linha até ~20 s DEPOIS da mensagem (medido em 15/12/2026: mediana 2 s, p90 19 s); por isso quem pode esperar (o webhook e a porta, que rodam depois de
  *    responder 200 ao Kommo) tenta de novo uma vez, `ESPERA_DO_CLIQUE_MS` depois; o que ainda assim escapar é pego na MENSAGEM SEGUINTE do paciente;
  *  - clínica sem rastreio no n8n (Tatuí e Boa Vista não têm linhas hoje) nunca vê clique novo; `RASTREIO_DATABASE_URL` ausente ou banco fora = sem clique novo;
- *  - sem a hora em que a caixinha foi marcada (o Kommo não respondeu, ou o evento é mais velho que `JANELA_DAS_MARCAS_DIAS`) = não libera.
+ *  - sem a hora em que a caixinha foi marcada (o Kommo não respondeu, ou o evento é mais velho que `JANELA_DAS_MARCAS_DIAS`) = não libera;
+ *  - LIMITE CONHECIDO: se a caixinha for marcada nos ~20 s entre a mensagem do clique e a linha do n8n (a Sofia passando à equipe logo na 1ª mensagem, ou uma pessoa), esse mesmo clique, gravado
+ *    atrasado, aparece como «depois da marcação» e a conversa volta à Sofia na mensagem seguinte. Quando a pausa é da automação da equipe isto não acontece (o corte é a FALA, `corteDoCliqueNovo`).
+ *  - a leitura da hora da marcação (Kommo) e do rastreio roda a cada mensagem do paciente de um cartão pausado (a hora fica guardada 1 min); a 2ª leitura espera 10 s dentro do turno do webhook.
  * Só LÊ o rastreio (SELECT). Nunca lança: falha vira «segue com a equipe».
  */
 import type { Unit } from '@prisma/client';
@@ -28,7 +31,7 @@ export const JANELA_DOS_CLIQUES_DIAS = 90;
 /** Até onde olhar para trás atrás da hora em que a caixinha foi marcada. */
 export const JANELA_DAS_MARCAS_DIAS = 120;
 /** A hora da marcação de um cartão não muda enquanto ele fica marcado: guarda por este tempo para não perguntar ao Kommo a cada mensagem. */
-const VALIDADE_DA_MARCA_MS = 5 * 60_000;
+const VALIDADE_DA_MARCA_MS = 60_000;
 
 /** A chave de `ctwa_logs.unidade` (o n8n): `doutor-hernia-boa-vista` → `boavista`. A mesma conta de `chaveDaUnidade` (mcp-remoto/meta-eventos.ts, que um teste confere). */
 export function unidadeDoRastreio(slug: string): string {
@@ -138,7 +141,7 @@ export function corteDoCliqueNovo(marcou: Date, registro: { pausadoEm: Date; fal
   return registro.falaEm.getTime() < marcou.getTime() ? registro.falaEm : marcou;
 }
 
-const marcas = new Map<string, { quando: Date | null; ate: number }>();
+const marcas = new Map<string, { quando: Date; ate: number }>();
 
 export const DEPS_DO_PORTAO_PADRAO: DepsDoPortao = {
   ...DEPS_DO_CLIQUE_PADRAO,
@@ -150,8 +153,11 @@ export const DEPS_DO_PORTAO_PADRAO: DepsDoPortao = {
     const desde = Math.floor(Date.now() / 1000) - JANELA_DAS_MARCAS_DIAS * 86_400;
     const t = await createKommoClient(unit).ultimaMudancaDoCampo(leadId, unit.kommoPausedFieldId, desde);
     const quando = t ? new Date(t * 1000) : null;
-    if (marcas.size > 5000) marcas.clear();
-    marcas.set(chave, { quando, ate: Date.now() + VALIDADE_DA_MARCA_MS });
+    // só guarda a hora que o Kommo CONFIRMOU: «não sei» (null) não pode ficar guardado — o evento pode só não ter sido indexado ainda
+    if (quando) {
+      if (marcas.size > 5000) marcas.clear();
+      marcas.set(chave, { quando, ate: Date.now() + VALIDADE_DA_MARCA_MS });
+    }
     return quando;
   },
   pausaDaEquipeAberta: async (unit, leadId) => {

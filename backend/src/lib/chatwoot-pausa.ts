@@ -50,6 +50,8 @@ export interface OpcoesDaPausa {
    * (`pausadaPelaEquipe`, chatwoot-regua.ts), o rodízio e o convite ao WhatsApp pulam conversa pausada, e a demora avisa o nome de quem é o responsável (`meta.assignee`).
    */
   semNota?: boolean;
+  /** A clínica está na regra «a equipe entrou: a Sofia fica desligada»: resolver a conversa NÃO devolve; a nota da pausa diz como devolver (botão ou anúncio novo). */
+  ficaAteDevolver?: boolean;
   /** Por que a IA volta quando NÃO é a conversa resolvida (ex.: «o paciente chegou por um anúncio novo»): vai na nota e muda o aviso de quem segue pausado. */
   motivo?: string;
 }
@@ -191,7 +193,12 @@ export async function pausar(conversa: number, autor: AutorDaPausa, p: PortaDaPa
     );
   }
   if (autor.tipo === 'pessoa' && c.atendente !== autor.id) await p.atribuir(conversa, autor.id);
-  if (!jaPausada && !o.semNota) await p.nota(conversa, `${NOTA_PAUSA} — ${quemFoi(autor)}. A Sofia não responde aqui até alguém reativar ou a conversa ser resolvida.`);
+  if (!jaPausada && !o.semNota) {
+    const comoVolta = o.ficaAteDevolver
+      ? 'A Sofia não responde aqui até alguém clicar em «Devolver para a Sofia» ou o paciente chegar por um anúncio novo (resolver a conversa não devolve).'
+      : 'A Sofia não responde aqui até alguém reativar ou a conversa ser resolvida.';
+    await p.nota(conversa, `${NOTA_PAUSA} — ${quemFoi(autor)}. ${comoVolta}`);
+  }
   return jaPausada ? 'ja-pausada' : 'pausou';
 }
 
@@ -237,6 +244,27 @@ async function reativarAgora(conversa: number, quem: string | null, p: PortaDaPa
   if (o.semNota) return 'reativou';
   await p.nota(conversa, quem ? `${NOTA_REATIVADA} por ${quem}.` : o.motivo ? `${NOTA_REATIVADA}: ${o.motivo}.` : `${NOTA_REATIVADA}: a conversa foi resolvida.`);
   return 'reativou';
+}
+
+/**
+ * Junta o `aoAchar` do referral (etiqueta `anuncio`, nota, origem) com a volta à Sofia por anúncio novo: a volta roda SÓ na 1ª vez da mensagem (`novo`) e roda MESMO se o `aoAchar`
+ * falhar (uma nota que o Chatwoot recusou não pode deixar o paciente do anúncio sem resposta) — e o erro dele segue para quem chamou, como antes.
+ */
+export function comVoltaPorAnuncio<M, R, Ref>(
+  aoAchar: (m: M, ref: Ref, novo: boolean) => Promise<R>,
+  devolver: (m: M, ref: Ref) => Promise<unknown>,
+): (m: M, ref: Ref, novo: boolean) => Promise<R> {
+  return async (m, ref, novo) => {
+    let resultado: { ok: true; valor: R } | { ok: false; erro: unknown };
+    try {
+      resultado = { ok: true, valor: await aoAchar(m, ref, novo) };
+    } catch (erro) {
+      resultado = { ok: false, erro };
+    }
+    if (novo) await devolver(m, ref).catch(() => undefined);
+    if (!resultado.ok) throw resultado.erro;
+    return resultado.valor;
+  };
 }
 
 /**

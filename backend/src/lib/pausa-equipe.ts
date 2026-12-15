@@ -222,7 +222,7 @@ export interface DepsPausaEquipe {
   /** Conversa oficial do lead (todas as talks), com a sessão "Doutor Digital" já separada. Lança se não leu. */
   mensagens: (unit: Unit, leadId: number) => Promise<MensagemOficial[]>;
   /** Última mensagem que o agente mandou para o lead (qualquer unidade da mesma conta), ou null. */
-  ultimaFalaDaIa: (unit: Unit, leadId: number, desde: Date) => Promise<Date | null>;
+  ultimaFalaDaIa: (unit: Unit, leadId: number, desde: Date, opcoes?: { soRespostaDeTurno?: boolean }) => Promise<Date | null>;
   /** Última cutucada depois da equipe (a Sofia retomando o assunto da SDR). NÃO é fala da IA para esta decisão; opcional. */
   ultimaCutucada?: (unit: Unit, leadId: number, desde: Date) => Promise<Date | null>;
   /** Alguém mexeu na caixinha "Pausar IA" desde `desde`? Lança se não deu para perguntar. */
@@ -277,7 +277,7 @@ async function marcarPausaPadrao(unit: Unit, leadId: number, fala?: Pick<Mensage
 export const DEPS_PAUSA_EQUIPE_PADRAO: DepsPausaEquipe = {
   agora: () => new Date(),
   mensagens: (unit, leadId) => mensagensOficiaisDaUnidade(unit, createKommoClient(unit), leadId, MENSAGENS_LIDAS),
-  ultimaFalaDaIa: async (unit, leadId, desde) => (await enviosDaSofia(unit, leadId, desde))[0] ?? null,
+  ultimaFalaDaIa: async (unit, leadId, desde, opcoes) => (await enviosDaSofia(unit, leadId, desde, opcoes))[0] ?? null,
   ultimaCutucada: ultimaCutucadaDoLead,
   pausaMexidaDesde: async (unit, leadId, desde) =>
     unit.kommoPausedFieldId
@@ -321,7 +321,9 @@ export async function conferirEquipe(
   const regra = opcoes.regraDaClinica ? regraDaEquipe(unit.slug) : 'hoje';
   const janelaMs = regra === 'fica' ? JANELA_DA_EQUIPE_QUE_FICA_MS : JANELA_DA_EQUIPE_MS;
   const janelaDoLiteMs = (regra === 'fica' ? janelaMs / 60_000 : regra === 'volta-24h' ? VOLTA_24H_MIN : minutosDaVolta()) * 60_000;
-  const ultimaIa = await deps.ultimaFalaDaIa(unit, leadId, new Date(agora.getTime() - janelaMs - 3600_000));
+  // Na regra `fica` a janela é de meses: só a Sofia CONVERSANDO (resposta de turno) devolve a conversa a ela. Follow-up, lembrete, confirmação de véspera, boas-vindas e reativação são
+  // robôs que falam sozinhos e NÃO provam que a equipe largou o paciente (antes, a janela de 24 h escondia isso).
+  const ultimaIa = await deps.ultimaFalaDaIa(unit, leadId, new Date(agora.getTime() - janelaMs - 3600_000), regra === 'fica' ? { soRespostaDeTurno: true } : undefined);
   const ultimaCutucada = deps.ultimaCutucada ? await deps.ultimaCutucada(unit, leadId, new Date(agora.getTime() - janelaMs - 3600_000)).catch(() => null) : null;
   const d = equipeComAPalavra(msgs, ultimaIa, agora, ultimaCutucada, janelaDoLiteMs, janelaMs);
   if (!d.fala) return { msgs, fala: null, motivo: d.motivo };

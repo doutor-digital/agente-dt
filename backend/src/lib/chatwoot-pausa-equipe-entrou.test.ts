@@ -4,7 +4,7 @@
  */
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { ETIQUETA_PAUSA, reativarPorAnuncioNovo, resolverFicaComAEquipe, type ConversaDaPausa, type PortaDaPausa } from './chatwoot-pausa.js';
+import { ETIQUETA_PAUSA, comVoltaPorAnuncio, pausar, reativarPorAnuncioNovo, resolverFicaComAEquipe, type ConversaDaPausa, type PortaDaPausa } from './chatwoot-pausa.js';
 import { AUTOMACAO_EQUIPE_FICA, AUTOMACAO_EQUIPE_VOLTA_24H } from './equipe-entrou.js';
 import { _semearParaTeste } from './automacoes-estado.js';
 
@@ -83,4 +83,39 @@ test('anúncio novo numa conversa que não está pausada: não faz nada (a Sofia
   const { p, feitos } = porta({ etiquetas: ['quente'], attrs: {} });
   assert.equal(await reativarPorAnuncioNovo({ conversa: 50, slug: SLUG, tipoDoReferral: 'ad' }, p), 'nao-estava-pausada');
   assert.deepEqual(feitos, []);
+});
+
+test('a volta por anúncio roda só na 1ª vez da mensagem e MESMO se a nota/etiqueta do anúncio falhar (o erro dela segue para quem chamou)', async () => {
+  const feitos: string[] = [];
+  const bom = comVoltaPorAnuncio(async (m: string) => (feitos.push(`aoAchar ${m}`), 'detalhe'), async (m: string) => void feitos.push(`devolver ${m}`));
+  assert.equal(await bom('c1', null, true), 'detalhe');
+  assert.deepEqual(feitos, ['aoAchar c1', 'devolver c1']);
+  feitos.length = 0;
+  await bom('c1', null, false);
+  assert.deepEqual(feitos, ['aoAchar c1'], 'mensagem repetida (não é nova): não devolve de novo');
+
+  feitos.length = 0;
+  const quebrado = comVoltaPorAnuncio(async (m: string) => { feitos.push('aoAchar'); throw new Error(`nota recusada ${m}`); }, async () => void feitos.push('devolver'));
+  await assert.rejects(quebrado('c2', null, true), /nota recusada c2/);
+  assert.deepEqual(feitos, ['aoAchar', 'devolver'], 'a volta rodou apesar da falha');
+
+  const devolverQuebra = comVoltaPorAnuncio(async () => 'ok', async () => { throw new Error('chatwoot fora'); });
+  assert.equal(await devolverQuebra('c3', null, true), 'ok', 'falha da volta não derruba o resto');
+});
+
+test('a nota da pausa diz como devolver: na regra «fica» o botão ou o anúncio novo (resolver NÃO devolve); nas demais, como sempre', async () => {
+  const dela = porta({ etiquetas: [], attrs: {} });
+  await pausar(50, { tipo: 'celular' }, dela.p, { ficaAteDevolver: true });
+  const nota = dela.feitos.find((f) => f.startsWith('nota'))!;
+  assert.match(nota, /nota ⏸ IA pausada/);
+  const outra = porta({ etiquetas: [], attrs: {} });
+  const textos: string[] = [];
+  outra.p.nota = async (_id, t) => void textos.push(t);
+  await pausar(50, { tipo: 'celular' }, outra.p, { ficaAteDevolver: true });
+  assert.match(textos[0]!, /Devolver para a Sofia.*anúncio novo.*resolver a conversa não devolve/);
+  const antes = porta({ etiquetas: [], attrs: {} });
+  const textos2: string[] = [];
+  antes.p.nota = async (_id, t) => void textos2.push(t);
+  await pausar(50, { tipo: 'celular' }, antes.p, {});
+  assert.match(textos2[0]!, /até alguém reativar ou a conversa ser resolvida/);
 });

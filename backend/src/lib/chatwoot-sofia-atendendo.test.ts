@@ -439,6 +439,7 @@ test('1ª MENSAGEM espera o anúncio gravar a etiqueta dele (as duas regravam a 
 
 test('UM evento, VÁRIOS escritores de etiqueta (resolvida + pausada + sem etapa + sofia-atendendo): rodam em fila e nenhuma desfaz a outra', async () => {
   Object.assign(process.env, ENV);
+  process.env.EQUIPE_ENTROU_FICA_SLUGS = 'nenhuma-clinica'; // como era antes: resolver devolve à Sofia (a regra «a equipe entrou» é testada em chatwoot-sofia-so-equipe-pausa.test.ts)
   const w = chatwootVivo({ status: 'resolved', labels: [ETIQUETA_PAUSA, ETQ, 'quente'], attrs: {} });
   const f = mock.method(globalThis, 'fetch', w.f as never);
   try {
@@ -446,5 +447,6 @@ test('UM evento, VÁRIOS escritores de etiqueta (resolvida + pausada + sem etapa
     assert.deepEqual([...w.conv.labels].sort(), ['falta-etapa', 'quente'], w.log.join('\n'));
   } finally {
     f.mock.restore();
+    delete process.env.EQUIPE_ENTROU_FICA_SLUGS;
   }
 });

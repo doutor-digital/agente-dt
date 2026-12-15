@@ -289,6 +289,21 @@ test('porta, regra «fica»: se a Sofia já falou depois da equipe (por clique n
   assert.equal(chamadas, 0);
 });
 
+test('porta, regra «fica»: follow-up, lembrete e confirmação de véspera (robôs que falam sozinhos) NÃO devolvem a conversa à Sofia — só resposta de turno; «como era antes» segue contando tudo', async () => {
+  const msgs = [falaDaEquipe(dia('09 16:01')), entrada(dia('10 10:00'))];
+  const pedidos: Array<{ soRespostaDeTurno?: boolean } | undefined> = [];
+  // a Sofia mandou a confirmação de véspera no dia 10 (não é resposta de turno); resposta de turno: nenhuma
+  const ultimaFalaDaIa: DepsPausaEquipe['ultimaFalaDaIa'] = async (_u, _l, _d, o) => (pedidos.push(o), o?.soRespostaDeTurno ? null : dia('10 09:00'));
+  const fica = await conferirEquipe(unidade, LEAD, depsDaPorta(dia('10 10:00'), { mensagens: async () => msgs, ultimaFalaDaIa }), undefined, REGRA);
+  assert.ok(fica.fala, 'a equipe segue com a palavra');
+  assert.deepEqual(pedidos[0], { soRespostaDeTurno: true });
+  _semearParaTeste([{ slug: SLUG, automacao: AUTOMACAO_EQUIPE_FICA, estado: 'desligado' }]);
+  pedidos.length = 0;
+  const antes = await conferirEquipe(unidade, LEAD, depsDaPorta(dia('10 10:00'), { mensagens: async () => msgs, ultimaFalaDaIa }), undefined, REGRA);
+  assert.equal(antes.motivo, 'ia_falou_depois');
+  assert.equal(pedidos[0], undefined);
+});
+
 test('porta, regra «fica»: alguém DESMARCOU a caixinha depois da fala = devolvida à Sofia (o «até alguém desmarcar» da regra)', async () => {
   const msgs = [falaDaEquipe(dia('09 16:01'))];
   const r = await conferirEquipe(unidade, LEAD, depsDaPorta(dia('10 09:00'), { mensagens: async () => msgs, pausaMexidaDesde: async () => true, pausaMarcadaAgora: async () => false }), undefined, REGRA);

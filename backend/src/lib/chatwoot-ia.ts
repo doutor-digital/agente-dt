@@ -29,7 +29,8 @@ import { CAIXAS_REGUA } from './chatwoot-regua.js';
 import { FERRAMENTAS_QUE_GRAVAM } from './chatwoot-um-cerebro.js';
 import { ultimaSaidaDaConversa, type UltimaSaida } from './chatwoot-trava-horario.js';
 import { aplicarEtiqueta, eventoDeEtiqueta, portasDaPonte, type PortasDaPonte } from './chatwoot-etiquetas.js';
-import { ETIQUETA_PAUSA, eventoDePausa, eventoDeReativacao, opcoesDaPausaDoAviso, pausar, portaDaPausaDoChatwoot, reativar, reativarPorAnuncioNovo, resolverFicaComAEquipe, type PortaDaPausa } from './chatwoot-pausa.js';
+import { regraDaEquipe } from './equipe-entrou.js';
+import { ETIQUETA_PAUSA, eventoDePausa, eventoDeReativacao, opcoesDaPausaDoAviso, pausar, portaDaPausaDoChatwoot, reativar, comVoltaPorAnuncio, reativarPorAnuncioNovo, resolverFicaComAEquipe, type PortaDaPausa } from './chatwoot-pausa.js';
 import { aplicarResolucao, eventoDeResolucao, portasDoResolver, type PortasDoResolver } from './chatwoot-resolver.js';
 import { aplicarReferralDoKapso, mensagemParaConsultar, type ReferralDoKapso } from './kapso-referral.js';
 import { etiquetarAnuncio, falaParaFormulario, portasDaOrigem, portasDoFormulario, preencherFormulario, preencherOrigem, type PortasDaOrigem, type PortasDoFormulario } from './chatwoot-origem.js';
@@ -1694,7 +1695,7 @@ export function eventoChatwootHandler(req: Request, res: Response): void {
     if (e) {
       void (async () => {
         const falhou = (o: string) => (err: unknown) => logger.warn({ err: String(err), conversa: pausa.conversa }, `chatwoot-pausa: não consegui ${o}`);
-        await pausar(pausa.conversa, pausa.autor, e.pausa, opcoesDaPausaDoAviso(req.body)).catch(falhou('pausar'));
+        await pausar(pausa.conversa, pausa.autor, e.pausa, { ...opcoesDaPausaDoAviso(req.body), ficaAteDevolver: regraDaEquipe(pausa.slug) === 'fica' }).catch(falhou('pausar'));
         // cada passo é independente: pausar falhar (atribuição, nota) não deixa a conversa em «Pendentes» nem com «Sofia atendendo»
         // robô ligado: quem respondeu (inclusive pelo celular) está atendendo — a conversa sai de «Pendentes»
         await e.portas.abrirParaEquipe?.(pausa.conversa).catch(falhou('abrir a conversa'));
@@ -1745,16 +1746,13 @@ export function eventoChatwootHandler(req: Request, res: Response): void {
     const r = estadoDoReceptor(conta);
     const aoAchar = aoAcharReferral(r);
     anuncioPronto = aplicarReferralDoKapso(consultar, {
-      aoAchar: async (m2, ref, novo) => {
-        const detalhe = await aoAchar(m2, ref, novo);
-        // regra «a equipe entrou: a Sofia fica desligada»: anúncio NOVO numa conversa pausada devolve à Sofia (só no webhook ao vivo, na 1ª vez desta mensagem)
-        if (novo && r) {
-          await reativarPorAnuncioNovo({ conversa: m2.conversa, slug: caixasDaAutomacao('chatwoot-ia')[m2.caixa], tipoDoReferral: ref.tipo }, r.pausa, opcoesDaPausaDoAviso(req.body)).catch((err) =>
-            logger.warn({ err: String(err), conversa: m2.conversa }, 'chatwoot-pausa: não consegui devolver à Sofia pelo anúncio novo (a pausa fica)'),
-          );
-        }
-        return detalhe;
-      },
+      // regra «a equipe entrou: a Sofia fica desligada»: anúncio NOVO numa conversa pausada devolve à Sofia (só no webhook ao vivo, na 1ª vez desta mensagem)
+      aoAchar: comVoltaPorAnuncio(aoAchar, async (m2, ref) => {
+        if (!r) return;
+        await reativarPorAnuncioNovo({ conversa: m2.conversa, slug: caixasDaAutomacao('chatwoot-ia')[m2.caixa], tipoDoReferral: ref.tipo }, r.pausa, opcoesDaPausaDoAviso(req.body)).catch((err) =>
+          logger.warn({ err: String(err), conversa: m2.conversa }, 'chatwoot-pausa: não consegui devolver à Sofia pelo anúncio novo (a pausa fica)'),
+        );
+      }),
     }).catch(() => undefined);
   }
   // ROBÔ «CONVITE AO WHATSAPP» (chave `convite-whatsapp`, chatwoot-convite-whatsapp.ts): lead que escreve numa caixa de Instagram/Facebook recebe UM convite
