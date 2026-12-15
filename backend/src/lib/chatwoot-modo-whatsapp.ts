@@ -2360,8 +2360,8 @@ const MODO_JS = String.raw`(function(){
     try { garantirClaro(); } catch (e) {}
     try { marcarPrevias(); } catch (e) {}
     try { marcarReacoes(); } catch (e) {}
-    try { marcarSeta(); } catch (e) {}
     try { marcarApagadas(); } catch (e) {}
+    try { marcarSeta(); } catch (e) {}
     try { marcarSofiaCabecalho(); } catch (e) {}
     try { marcarContato(); } catch (e) {}
     // rabinho no 1º balão de cada sequência (do mesmo lado) e no 1º do dia
@@ -2392,7 +2392,12 @@ const MODO_JS = String.raw`(function(){
   }
   // SETINHA ⌄ no balão (15/12): um <button> nosso, filho do balão, que no clique dispara o «contextmenu» do próprio Chatwoot no TEXTO do balão (o Chatwoot ignora o evento no balão em si, em <a>, <img> e no que tem skip-context-menu; no texto abre
   // o menu nativo: Responder, Copiar, Traduzir…). Só nasce onde há texto (.prose): áudio, imagem e anexo sem texto ficam sem setinha, porque lá o menu não abriria. Não escreve nada no Chatwoot além de abrir o menu dele
-  function textoDoBalao(b){ return b && b.querySelector ? b.querySelector('.prose p, span.prose, .prose') : null; }
+  // o ÚLTIMO texto do balão (a citação da mensagem respondida vem antes do texto da própria mensagem: o menu tem de abrir para esta, não para a citada)
+  function textoDoBalao(b){
+    if (!b || !b.querySelector) return null;
+    var l = b.querySelectorAll ? b.querySelectorAll('.prose p, span.prose') : [];
+    return l.length ? l[l.length - 1] : b.querySelector('.prose');
+  }
   function abrirMenuDoBalao(ev){
     if (ev && ev.preventDefault) ev.preventDefault(); if (ev && ev.stopPropagation) ev.stopPropagation();
     var seta = ev && ev.currentTarget, alvo = textoDoBalao(seta && seta.parentNode); if (!alvo || !alvo.dispatchEvent || typeof MouseEvent !== 'function') return;
@@ -2404,7 +2409,8 @@ const MODO_JS = String.raw`(function(){
   function marcarSeta(){
     var bs = document.querySelectorAll('.message-bubble-container [data-bubble-name]');
     for (var i = 0; i < bs.length; i++) {
-      var b = bs[i], s = null, fs = filhosEl(b), tem = !!textoDoBalao(b);
+      // mensagem apagada não tem Responder/Copiar: sem setinha
+      var b = bs[i], s = null, fs = filhosEl(b), tem = !!textoDoBalao(b) && !(b.closest && b.closest('[' + WAP_APAGADA + ']'));
       for (var k = 0; k < fs.length; k++) if (fs[k].hasAttribute(WAP_SETA)) { s = fs[k]; break; }
       if (tem && !s) {
         s = document.createElement('button'); s.type = 'button'; s.setAttribute(WAP_SETA, ''); s.setAttribute('aria-label', 'Mais opções da mensagem'); s.title = 'Mais opções';

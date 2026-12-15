@@ -637,19 +637,21 @@ export const LOGICA_APARENCIA_JS = String.raw`(function(){
     return m.status === 'read' || m.status === 'delivered' || m.status === 'sent' ? m.status : '';
   }
   // REAÇÕES com emoji: no banco elas NÃO vêm marcadas; chegam como mensagem curta só de 1–2 emojis, sem anexo, respondendo (content_attributes.in_reply_to) à mensagem alvo.
-  // Devolve { alvos: { idDoAlvo: '👍❤️' }, soltas: { idDaMensagemDoEmoji: idDoAlvo } }; nota interna, texto com mais que emoji e mensagem com anexo não contam
+  // Só contam as do PACIENTE (entrada) e o eco do celular da clínica (saída com external_echo): a equipe que responde «👍» citando pelo Atende está RESPONDENDO, e essa mensagem continua com o balão dela.
+  // Cada lado tem UMA reação por alvo (a última troca a anterior: «👍» e depois «❤️» é só «❤️»). Devolve { alvos: { idDoAlvo: '👍❤️' }, soltas: { idDaMensagemDoEmoji: idDoAlvo } };
+  // nota interna, texto com mais que emoji, símbolo comum (© ® ™ ‼) e mensagem com anexo não contam
   var EMOJI_REACAO = /^(?:\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}\uFE0F?)*){1,2}$/u;
   function reacoes(msgs){
-    var alvos = {}, soltas = {}, l = Array.isArray(msgs) ? msgs : [];
+    var por = {}, alvos = {}, soltas = {}, l = Array.isArray(msgs) ? msgs : [];
     for (var i = 0; i < l.length; i++) {
       var m = l[i]; if (!m || m.private || (m.attachments && m.attachments.length)) continue;
       var ca = m.content_attributes, alvo = ca && ca.in_reply_to, t = String(m.content === undefined || m.content === null ? '' : m.content).trim();
-      if (!alvo || !t || t.length > 12 || !EMOJI_REACAO.test(t)) continue;
-      var atual = alvos[alvo] || [];
-      if (atual.indexOf(t) < 0 && atual.length < 3) atual.push(t);
-      alvos[alvo] = atual; soltas[m.id] = alvo;
+      if (!alvo || !t || t.length > 12 || !EMOJI_REACAO.test(t) || /[\u00A9\u00AE\u203C\u2049\u2122]/.test(t)) continue;
+      var mt = Number(m.message_type), lado = mt === 0 ? 'p' : (mt === 1 && ca.external_echo ? 'e' : '');
+      if (!lado) continue;
+      (por[alvo] = por[alvo] || {})[lado] = t; soltas[m.id] = alvo;
     }
-    for (var k in alvos) alvos[k] = alvos[k].join('');
+    for (var k in por) alvos[k] = (por[k].p || '') + (por[k].e || '');
     return { alvos: alvos, soltas: soltas };
   }
   // o resumo rápido da última NOTA INTERNA na lista (a atendente leiga não precisa ler o texto técnico); nunca busca mensagem nenhuma

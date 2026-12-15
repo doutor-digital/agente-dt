@@ -596,6 +596,22 @@ test('NÃO LIDAS DOM: o número do botão e o «(N) » do título seguem a loja,
 
 test('NÃO LIDAS CSS: só com a escolha ligada, e esconde a linha SEM a bolinha nativa de não lidas (span.bg-n-teal-9); tudo sob o escopo da aparência', () => {
   const regra = CSS_FILTROS.split('\n').find((l) => l.includes('[data-fe-nl-on]'))!;
-  assert.ok(regra.startsWith('html[data-dd-wap][data-dd-wa][data-fe-nl-on] .conversations-list .conversation:not(:has(span.bg-n-teal-9)){'));
+  assert.ok(regra.startsWith('html[data-dd-wap][data-dd-wa][data-fe-nl-on] .conversations-list .conversation:not(.active):not(:has(span.bg-n-teal-9)){'), 'a conversa ABERTA (.active) não some: o Chatwoot zera as não lidas ao abri-la');
   assert.ok(regra.includes('display:none!important'));
+});
+
+test('NÃO LIDAS DOM: com um filtro de etapa ligado a loja só tem as conversas dele: o número do botão e o «(N)» do título guardam o último valor da lista sem filtro (não mudam a cada chip)', () => {
+  const conversas: Array<{ unread_count: number; status: string }> = [{ unread_count: 3, status: 'open' }, { unread_count: 1, status: 'open' }, { unread_count: 2, status: 'open' }];
+  const c = cena({ conversas, titulo: 'Conversas | Clínica Teste' }); c.rodar();
+  const doc = c.ctx.document as { title: string };
+  const btn = (id: string) => c.barra()!.querySelectorAll('button[data-id]').find((b) => b.getAttribute('data-id') === id)!;
+  assert.equal(doc.title, '(3) Conversas | Clínica Teste');
+  btn('ag').dispara('click');
+  conversas.splice(1); // o filtro de etapa trouxe só 1 conversa, com não lidas
+  c.rodar(); c.rodar();
+  assert.equal(doc.title, '(3) Conversas | Clínica Teste', 'com o filtro ligado o título não vira «(1)»');
+  assert.equal(btn('nl').textContent, 'Não lidas 3');
+  btn('tudo').dispara('click'); // voltou a «Tudo» (a loja recarrega a lista sem filtro)
+  conversas.length = 0; conversas.push({ unread_count: 4, status: 'open' }, { unread_count: 5, status: 'open' }); c.rodar();
+  assert.equal(doc.title, '(2) Conversas | Clínica Teste', 'sem filtro volta a seguir a loja');
 });

@@ -722,20 +722,19 @@ test('VISTO (regra pura): só a mensagem que SAIU tem visto (read / delivered / 
   assert.equal(L.visto(undefined), '');
 });
 
-test('REAÇÕES (regra pura): 1–2 emojis respondendo a outra mensagem, sem anexo; texto com mais que emoji, nota interna e emoji sem alvo não contam; vários emojis no mesmo alvo se juntam (sem repetir)', () => {
-  const r = (id: number, content: unknown, alvo: unknown, extra: object = {}) => ({ id, content, content_attributes: alvo === undefined ? {} : { in_reply_to: alvo }, ...extra });
+test('REAÇÕES (regra pura): só o PACIENTE (entrada) e o eco do celular da clínica reagem; 1–2 emojis respondendo a outra mensagem, sem anexo; a última de cada lado troca a anterior; resposta da equipe pelo Atende, texto, símbolo comum, nota e emoji sem alvo não contam', () => {
+  const r = (id: number, content: unknown, alvo: unknown, extra: Record<string, unknown> = {}) => ({ id, message_type: 0, content, content_attributes: alvo === undefined ? {} : { in_reply_to: alvo }, ...extra });
   const x = L.reacoes([
-    r(11, '👍', 10), r(12, '❤️', 10), r(13, '👍', 10), // 3 reações no alvo 10; a repetida entra uma vez só
-    r(14, '👍🏽', 20), r(15, '👨‍👩‍👧', 20),               // tom de pele e família (ZWJ) são 1 emoji cada
-    r(16, 'ok 👍', 30),                                 // texto: não é reação
-    r(17, '👍', undefined),                             // sem alvo: é só um emoji solto
-    r(18, '👍', 40, { private: true }),                 // nota interna
-    r(19, '👍', 50, { attachments: [{ id: 1 }] }),      // com anexo
-    r(20, '👍👍👍', 60),                                 // 3 emojis: não é reação
-    r(21, '', 70), r(22, null, 70),
+    r(11, '👍', 10), r(12, '❤️', 10), r(13, '😂', 10),               // o paciente reagiu 3 vezes ao 10: vale só a última
+    r(14, '👍🏽', 20), r(15, '👨‍👩‍👧', 30),                             // tom de pele e família (ZWJ) são 1 emoji cada
+    r(16, '🙏', 40, { message_type: 1, content_attributes: { in_reply_to: 40, external_echo: true } }), // eco do celular da clínica: reação da equipe
+    r(17, '👍', 40),                                                    // e o paciente também reagiu ao 40: aparecem as duas
+    r(18, '👍', 50, { message_type: 1 }),                               // a equipe RESPONDE «👍» citando pelo Atende: é mensagem, não reação
+    r(19, 'ok 👍', 60), r(20, '👍', undefined), r(21, '👍', 70, { private: true }), r(22, '👍', 80, { attachments: [{ id: 1 }] }),
+    r(23, '👍👍👍', 90), r(24, '©', 100), r(25, '™️', 100), r(26, '', 110), r(27, null, 110),
   ]);
-  assert.deepEqual(x.alvos, { 10: '👍❤️', 20: '👍🏽👨‍👩‍👧' });
-  assert.deepEqual(x.soltas, { 11: 10, 12: 10, 13: 10, 14: 20, 15: 20 });
+  assert.deepEqual(x.alvos, { 10: '😂', 20: '👍🏽', 30: '👨‍👩‍👧', 40: '👍🙏' });
+  assert.deepEqual(x.soltas, { 11: 10, 12: 10, 13: 10, 14: 20, 15: 30, 16: 40, 17: 40 }, 'as reações trocadas também somem do balão (o selo mostra só a última)');
   assert.deepEqual(L.reacoes(undefined), { alvos: {}, soltas: {} });
   assert.deepEqual(L.reacoes([null, 1]), { alvos: {}, soltas: {} }, 'lixo na lista não derruba');
 });

@@ -7,7 +7,7 @@
  *
 
  * «Não lidas» (15/12) é o único chip LOCAL: o Chatwoot não tem filtro de não lidas no servidor (unread_count sai da última leitura de cada atendente), então ele só esconde, por CSS, as linhas da lista que não têm a bolinha de não lidas
- * (a nativa, span.bg-n-teal-9) e a conta vem das conversas JÁ carregadas na loja (não faz consulta nenhuma). O título da aba do navegador ganha «(N) » na frente enquanto N > 0, como o WhatsApp Web.
+ * (a nativa, span.bg-n-teal-9; a conversa ABERTA fica, porque o Chatwoot zera as não lidas ao abri-la) e a conta vem das conversas JÁ carregadas na loja (não faz consulta nenhuma): só as que a lista sem filtro carregou (a 1ª página e as que o scroll já buscou). O título da aba do navegador ganha «(N) » na frente enquanto N > 0, como o WhatsApp Web.
  * As etapas do menu vêm do MOLDE (chatwoot-etapas-molde.ts, a única fonte): este arquivo não repete a lista à mão.
  * «Esperando você» = etapa «Esperando humano» OU etiqueta `esperando-humano`: com consulta marcada a Sofia passa para a equipe só com a etiqueta e não muda a etapa (chatwoot-sofia.ts).
  *
@@ -43,7 +43,7 @@ ${P} [data-fe-barra] button:active{transform:scale(.94)!important}
 ${P} [data-fe-barra] button:focus-visible{outline:2px solid #00a884!important;outline-offset:2px!important}
 ${P} [data-fe-barra] button[aria-pressed="true"]{background:#d9fdd3!important;color:#008069!important;font-weight:600!important}
 ${P} [data-fe-barra] button i{font-style:normal!important;font-size:11.5px!important;color:var(--wa-sub)!important;font-variant-numeric:tabular-nums!important}
-${P}[data-fe-nl-on] .conversations-list .conversation:not(:has(span.bg-n-teal-9)){display:none!important}
+${P}[data-fe-nl-on] .conversations-list .conversation:not(.active):not(:has(span.bg-n-teal-9)){display:none!important}
 ${P} [data-fe-barra] button[aria-pressed="true"] i{color:#008069!important}
 ${P} [data-fe-barra] button .fe-seta{font-size:10px!important;opacity:.7!important}
 ${P} [data-fe-menu]{position:fixed!important;z-index:9999!important;width:240px!important;max-height:min(60vh,440px)!important;overflow-y:auto!important;scrollbar-width:thin!important;background:var(--wa-in)!important;color:var(--wa-txt)!important;border-radius:12px!important;padding:6px 0!important;box-shadow:0 10px 30px rgba(11,20,26,.18),0 2px 6px rgba(11,20,26,.08)!important;animation:ddFeMenu .16s var(--dd-ap-suave)!important;font:400 14px/1.3 var(--dd-wa-fonte)!important}
@@ -156,7 +156,7 @@ export const LOGICA_FILTROS_JS = String.raw`
  * A cola com o DOM. Entra no MESMO bloco do modo (`__FILTROS__`), por isso usa `visualWap()` e `loja()`. Só lê; o que escreve é o filtro nativo da loja (a tela da lista).
  */
 export const GLUE_FILTROS_JS = String.raw`
-  var feDefsProx = 0, feAtivo = false, feEscolha = 'tudo', feMenu = null, feBarra = null, feConta = {}, feContaEm = 0, feMenuEm = 0, fePedindo = 0;
+  var feUltimoN = null, feDefsProx = 0, feAtivo = false, feEscolha = 'tudo', feMenu = null, feBarra = null, feConta = {}, feContaEm = 0, feMenuEm = 0, fePedindo = 0;
   function feNo(tag, texto){ var e = document.createElement(tag); if (texto != null) e.textContent = texto; return e; }
   function feTira(e){ if (e && e.parentNode) e.parentNode.removeChild(e); }
   function feContaId(){ var m = String(location.pathname).match(/\/accounts\/(\d+)/); return m ? m[1] : null; }
@@ -214,8 +214,10 @@ export const GLUE_FILTROS_JS = String.raw`
     if (h.hasAttribute('data-fe-nl-on') !== on) { if (on) h.setAttribute('data-fe-nl-on', ''); else h.removeAttribute('data-fe-nl-on'); }
   }
   // o número do chip e o título da aba vêm da loja (conversas já carregadas); o título só é reescrito quando muda
+  // com um filtro de etapa ligado a loja só tem as conversas DELE (o número mudaria a cada chip): o número e o título guardam o último valor da lista sem filtro
   function feNaoLidas(){
-    var s = loja(), cs = s && s.getters && s.getters.getAllConversations, n = LFE.naoLidasDe(cs);
+    var s = loja(), cs = s && s.getters && s.getters.getAllConversations, n;
+    if (feEscolha === 'tudo' || feEscolha === 'nl' || feUltimoN === null) { n = LFE.naoLidasDe(cs); feUltimoN = n; } else n = feUltimoN;
     if (feConta.nl !== n) { feConta.nl = n; fePintar(); }
     var t = LFE.tituloComN(document.title, n); if (document.title !== t) document.title = t;
   }
@@ -335,7 +337,7 @@ export const GLUE_FILTROS_JS = String.raw`
     // voltou para «Atual»: o filtro que um chip ligou fica na lista do Chatwoot (sem a fileira ninguém consegue tirar); sai junto
     if (feEscolha !== 'tudo' && feEscolha !== 'nl') { try { var s = loja(); if (s) feLimparNativo(s); } catch (e) {} }
     feEscolha = 'tudo'; feMarcarNl(); document.title = LFE.tituloComN(document.title, 0);
-    feFecharMenu(); feTira(feBarra); feBarra = null; feConta = {}; feContaEm = 0; feMenuEm = 0; fePedindo = 0; feDefsProx = 0;
+    feFecharMenu(); feTira(feBarra); feBarra = null; feConta = {}; feContaEm = 0; feMenuEm = 0; fePedindo = 0; feDefsProx = 0; feUltimoN = null;
     var bs = document.querySelectorAll('[data-fe-barra]'); for (var i = 0; i < bs.length; i++) feTira(bs[i]);
   }
   function atualizarFiltrosEtapa(){

@@ -3830,15 +3830,17 @@ test('REAÇÕES (15/12): o emoji que responde a uma mensagem vira o selo no bal�
   const bal = (lado: string) => dom('div', lado, [], { 'data-bubble-name': 'text' });
   const cont = (id: number, b: NoDom) => Object.assign(dom('div', 'message-bubble-container', [b]), { id: 'message' + id });
   const b10 = bal('right-bubble'), c10 = cont(10, b10), b11 = bal('left-bubble'), c11 = cont(11, b11), b12 = bal('left-bubble'), c12 = cont(12, b12), b13 = bal('left-bubble'), c13 = cont(13, b13);
-  const ids: Record<string, NoDom> = { message10: c10, message11: c11, message12: c12, message13: c13 };
+  const b15 = bal('right-bubble'), c15 = cont(15, b15);
+  const ids: Record<string, NoDom> = { message10: c10, message11: c11, message12: c12, message13: c13, message15: c15 };
   const msg = (id: number, message_type: number, content: string, extra: object = {}) => ({ id, created_at: 100 + id, message_type, content, ...extra });
   const c = cenaCanais({
-    ids, bolhas: [c10, c11, c12, c13],
+    ids, bolhas: [c10, c11, c12, c13, c15],
     mensagens: [
       msg(10, 1, 'Bom dia, tudo bem?'),
       msg(11, 0, '👍', { content_attributes: { in_reply_to: 10 } }),   // reação ao 10 (na tela)
       msg(12, 0, '❤️', { content_attributes: { in_reply_to: 99 } }),  // reação a uma mensagem que NÃO carregou
       msg(13, 0, '👍', { content_attributes: {} }),                   // emoji solto, sem alvo: é mensagem comum
+      msg(15, 1, '👍', { content_attributes: { in_reply_to: 10 } }),  // a EQUIPE respondeu «👍» citando pelo Atende: é resposta, não reação
     ],
   });
   rodar(JS, c.n);
@@ -3847,9 +3849,10 @@ test('REAÇÕES (15/12): o emoji que responde a uma mensagem vira o selo no bal�
   assert.equal(c12.hasAttribute('data-wap-rx-oculta'), false, 'alvo fora da tela: a reação continua visível como antes');
   assert.equal(c13.hasAttribute('data-wap-rx-oculta') || b13.hasAttribute('data-wap-rx'), false, 'emoji sem alvo é mensagem comum');
   assert.equal(b11.hasAttribute('data-wap-rx') || b12.hasAttribute('data-wap-rx'), false);
-  // uma 2ª reação ao mesmo alvo se junta ao selo
+  assert.equal(c15.hasAttribute('data-wap-rx-oculta'), false, 'a resposta da equipe com o mesmo emoji continua com o balão');
+  // o eco do celular da clínica também reage ao mesmo alvo: as duas aparecem no selo
   const store = (c.n.ctx.document as { getElementById: (i: string) => { __vue_app__: { config: { globalProperties: { $store: { getters: { getSelectedChat: { messages: unknown[] } } } } } } } }).getElementById('app');
-  store.__vue_app__.config.globalProperties.$store.getters.getSelectedChat.messages.push(msg(14, 1, '😂', { content_attributes: { in_reply_to: 10 } }));
+  store.__vue_app__.config.globalProperties.$store.getters.getSelectedChat.messages.push(msg(14, 1, '😂', { content_attributes: { in_reply_to: 10, external_echo: true } }));
   passar(c.n);
   assert.equal(b10.getAttribute('data-wap-rx'), '👍😂');
   // o alvo saiu da tela (a lista virtualiza): o selo some e o emoji solto VOLTA
@@ -3866,13 +3869,17 @@ test('SETINHA ⌄: o único evento sintético do modo é o «contextmenu» (abre
 });
 
 test('SETINHA ⌄ (15/12): só o balão com TEXTO (.prose) ganha o botão; áudio/imagem sem texto ficam sem (lá o menu do Chatwoot não abriria); o clique dispara o «contextmenu» NO TEXTO, na posição do botão; some ao voltar a «Atual»', () => {
+  const citado = dom('div', 'prose', [dom('p', '', [], {}, 'Mensagem citada')]);
   const texto = dom('div', 'prose', [dom('p', '', [], {}, 'Olá')]);
-  const comTexto = dom('div', 'left-bubble', [texto], { 'data-bubble-name': 'text' });
+  const comTexto = dom('div', 'left-bubble', [citado, texto], { 'data-bubble-name': 'text' });
   const audio = dom('div', 'left-bubble', [dom('div', 'skip-context-menu')], { 'data-bubble-name': 'audio' });
-  const c = cenaCanais();
-  c.raiz.appendChild(dom('div', 'message-bubble-container', [comTexto])); c.raiz.appendChild(dom('div', 'message-bubble-container', [audio]));
+  const cont50 = Object.assign(dom('div', 'message-bubble-container', [comTexto]), { id: 'message50' });
+  const mensagens: Array<{ id: number; created_at: number; message_type: number; content_attributes?: Record<string, unknown> }> = [];
+  const c = cenaCanais({ ids: { message50: cont50 }, mensagens });
+  c.raiz.appendChild(cont50); c.raiz.appendChild(dom('div', 'message-bubble-container', [audio]));
   const disparos: Array<{ tipo: string; x: number; y: number; bolhas: boolean }> = [];
-  const p = texto.filhos[0]!;
+  const p = texto.filhos[0]!, pCitado = citado.filhos[0]!;
+  Object.assign(pCitado, { dispatchEvent: () => { disparos.push({ tipo: 'ERRADO-citado', x: 0, y: 0, bolhas: false }); return true; } });
   Object.assign(p, { dispatchEvent: (e: { type: string; clientX: number; clientY: number; bubbles: boolean }) => { disparos.push({ tipo: e.type, x: e.clientX, y: e.clientY, bolhas: e.bubbles }); return true; } });
   Object.assign(c.n.ctx, { MouseEvent: class { constructor(public type: string, init: Record<string, unknown>) { Object.assign(this, init); } } });
   rodar(JS, c.n);
@@ -3886,14 +3893,18 @@ test('SETINHA ⌄ (15/12): só o balão com TEXTO (.prose) ganha o botão; áudi
   // o clique abre o menu nativo: contextmenu no TEXTO (não no balão), na posição de baixo do botão
   Object.assign(s, { getBoundingClientRect: () => ({ left: 300, bottom: 140 }) });
   let parou = 0; s.escutas.click!.forEach((f) => f({ preventDefault: () => {}, stopPropagation: () => { parou++; }, currentTarget: s }));
-  assert.deepEqual(disparos, [{ tipo: 'contextmenu', x: 300, y: 140, bolhas: true }]);
+  assert.deepEqual(disparos, [{ tipo: 'contextmenu', x: 300, y: 140, bolhas: true }], 'o menu abre no texto da PRÓPRIA mensagem, não no da citação que vem antes');
   assert.equal(parou, 1, 'o clique não segue para o balão');
   // o texto some do balão (mensagem apagada, imagem trocada): a setinha sai junto
-  comTexto.filhos.splice(comTexto.filhos.indexOf(texto), 1);
+  comTexto.filhos.splice(comTexto.filhos.indexOf(texto), 1); comTexto.filhos.splice(comTexto.filhos.indexOf(citado), 1);
   passar(c.n);
   assert.equal(setas(comTexto).length, 0);
+  // mensagem apagada não tem Responder/Copiar: a setinha sai (e não volta enquanto estiver apagada)
+  comTexto.appendChild(texto); passar(c.n); assert.equal(setas(comTexto).length, 1, 'o texto voltou: a setinha volta');
+  mensagens.push({ id: 50, created_at: 1, message_type: 0, content_attributes: { deleted: true } }); passar(c.n);
+  assert.equal(setas(comTexto).length, 0, 'apagada: sem setinha');
+  mensagens.length = 0; passar(c.n); assert.equal(setas(comTexto).length, 1, 'deixou de estar apagada: a setinha volta');
   // com «Atual» as setinhas saem
-  comTexto.appendChild(texto); passar(c.n); assert.equal(setas(comTexto).length, 1);
   semVisual(c.n); passar(c.n);
   assert.equal(setas(comTexto).length, 0, 'voltou a «Atual»: some tudo');
 });
