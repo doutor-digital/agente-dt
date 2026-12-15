@@ -42,6 +42,7 @@ derruba o velho — não tem janela sem atendimento.
 **Sintoma:** a recepção diz que o paciente escreveu e a Sofia não respondeu, numa conversa em que a equipe já tinha falado (cartão com «Pausar IA» marcado no Kommo).
 **Confirmar:** console → Automações → a clínica → «A equipe entrou: a Sofia fica desligada» (ligada = padrão). No log: `IA voltou: o paciente chegou por um anúncio novo`.
 **Voltar ao comportamento de antes** (volta em 1 h), SEM deploy, por clínica: console → desligar «A equipe entrou: a Sofia fica desligada» (vale em ~30 s). Para a volta em 24 h: ligar «A equipe entrou: a Sofia volta em 24 h». Para a rede toda de uma vez: `EQUIPE_ENTROU_FICA_SLUGS=nenhuma` no `.env` (vale só onde a tela nunca gravou nada).
+**Atenção:** ao desligar a regra numa clínica, as pausas de «equipe entrou» dos últimos 14 dias voltam na varredura seguinte (até 5 min) — a Sofia volta a responder essas conversas quando o paciente escrever.
 **Caxias e Petrópolis** ficam fora (o código recusa). A reativação de 30 min do handoff (`reactivation_enabled`) não é desta regra.
 **Cartão que ficou parado:** desmarcar «Pausar IA» no cartão devolve à Sofia na hora.
 

@@ -379,15 +379,18 @@ test('cliqueNovoDoRastreio: o corte de busca nunca passa de 90 dias para trás',
 
 /** Por padrão a caixinha foi marcada por uma PESSOA (`created_by` > 0) em 09/12 16:02; `sistema: true` = marcada pelo sistema (API/Salesbot, `created_by` 0). */
 const PESSOA = 15352839;
+/** Como o Kommo devolve o evento da caixinha: marcar traz `text: '1'`; desmarcar vem sem texto (conferido em Tatuí/Balsas/Canaã, 15/12). */
+const MARCOU = [{ custom_field_value: { field_id: 510495, text: '1' } }];
+const DESMARCOU = [{ custom_field_value: { field_id: 510495, text: null } }];
 function portaoFalso(over: { sistema?: boolean; cartao?: string | null; equipeDepois?: boolean | 'lanca'; cliques?: Array<Array<{ criado_em: Date }>>; marcadaEm?: Date | null | 'lanca'; desmarcarFalha?: boolean; rastreio?: boolean; temRastreio?: boolean; registro?: { pausadoEm: Date; falaEm: Date } | null } = {}) {
   const fonte = fonteFalsa(over.cliques ?? [[{ criado_em: dia('09 21:29') }]]);
-  const r = { desmarcados: [] as number[], notas: [] as string[], encerradas: 0, esperas: [] as number[], marcadaChamadas: 0, passos: [] as string[] };
+  const r = { desmarcados: [] as number[], notas: [] as string[], encerradas: 0, esperas: [] as number[], marcadaChamadas: 0, passos: [] as string[], equipeDesde: [] as Date[] };
   const deps: DepsDoPortao = {
     fonte: () => (over.rastreio === false ? null : fonte.fonte),
     agora: () => dia('09 21:29'),
     esperar: async (ms) => void r.esperas.push(ms),
     unidadeTemRastreio: async () => over.temRastreio !== false,
-    equipeFalouDepois: async () => (over.equipeDepois === 'lanca' ? Promise.reject(new Error('kommo fora')) : over.equipeDepois === true),
+    equipeFalouDepois: async (_u, _l, desde) => (r.equipeDesde.push(desde), over.equipeDepois === 'lanca' ? Promise.reject(new Error('kommo fora')) : over.equipeDepois === true),
     pausaDaEquipeAberta: async () => over.registro ?? null,
     marcadaEm: async () => {
       r.marcadaChamadas++;
@@ -427,10 +430,11 @@ test('PORTÃO: o clique que CRIOU o cartão (anterior à marcação) NÃO conta 
   assert.deepEqual(p.r.esperas, [ESPERA_DO_CLIQUE_MS], 'tentou de novo uma vez (o n8n atrasa), e não achou');
 });
 
-test('PORTÃO: sem nenhum clique no rastreio (Tatuí hoje) a conversa fica com a equipe e o Kommo nem é perguntado', async () => {
+test('PORTÃO: pausa que é de «equipe entrou» mas sem nenhum clique no rastreio: a conversa fica com a equipe (espera uma vez, não solta nada)', async () => {
   const p = portaoFalso({ cliques: [[]] });
   assert.equal(await liberarPorCliqueNovo({ unit: unidade, leadId: LEAD }, p.deps), false);
-  assert.equal(p.r.marcadaChamadas, 0);
+  assert.equal(p.r.marcadaChamadas, 1);
+  assert.deepEqual(p.r.esperas, [ESPERA_DO_CLIQUE_MS]);
   assert.deepEqual(p.r.desmarcados, []);
 });
 
@@ -506,9 +510,11 @@ test('PORTÃO: fora da regra «fica» não lê nada nem escreve nada (como era a
   }
 });
 
-test('PORTÃO: pausa do SISTEMA sem registro da equipe (passagem da Sofia, alerta, exame, tratamento) NUNCA é solta por anúncio — nem lê o cartão, nem escreve', async () => {
+test('PORTÃO: pausa do SISTEMA sem registro da equipe (passagem da Sofia, alerta, exame, tratamento) NUNCA é solta por anúncio — nem lê o rastreio, nem espera os 10 s, nem escreve', async () => {
   const p = portaoFalso({ sistema: true });
   assert.equal(await liberarPorCliqueNovo({ unit: unidade, leadId: LEAD }, p.deps), false);
+  assert.equal(p.fonte.consultas.length, 0, 'o rastreio nem foi lido');
+  assert.deepEqual(p.r.esperas, [], 'e não dormiu 10 s à toa');
   assert.deepEqual(p.r.desmarcados, []);
   assert.deepEqual(p.r.notas, []);
   assert.equal(p.r.encerradas, 0);
@@ -541,6 +547,15 @@ test('PORTÃO, atraso do n8n: a Sofia passa à equipe na 1ª mensagem do anúnci
   assert.equal(await liberarPorCliqueNovo({ unit: unidade, leadId: LEAD }, limite.deps), false, 'exatamente 30 s depois ainda não conta');
   const novo = portaoFalso({ cliques: [[{ criado_em: new Date(marcou.getTime() + FOLGA_DO_ATRASO_DO_N8N_MS + 1_000) }]], marcadaEm: marcou });
   assert.equal(await liberarPorCliqueNovo({ unit: unidade, leadId: LEAD }, novo.deps), true);
+});
+
+test('PORTÃO: «a equipe falou depois do clique» conta desde 30 s ANTES da linha do n8n, e do clique novo MAIS ANTIGO (a resposta dada entre a mensagem e a gravação da linha também segura)', async () => {
+  const marcou = dia('09 16:02');
+  const c1 = new Date(marcou.getTime() + 120_000);
+  const c2 = new Date(marcou.getTime() + 600_000);
+  const p = portaoFalso({ cliques: [[{ criado_em: c2 }, { criado_em: c1 }]], marcadaEm: marcou });
+  assert.equal(await liberarPorCliqueNovo({ unit: unidade, leadId: LEAD }, p.deps), true);
+  assert.deepEqual(p.r.equipeDesde.map((d) => d.getTime()), [c1.getTime() - FOLGA_DO_ATRASO_DO_N8N_MS]);
 });
 
 test('PORTÃO, atraso do n8n: a secretária responde em 20 s ao 1º clique e a linha chega aos 40 s — não conta como clique depois da fala; aos 51 s conta', async () => {
@@ -606,25 +621,25 @@ test('a nota da volta por anúncio diz o dia e a hora do clique no fuso da clín
   assert.equal(notaDoCliqueNovo(new Date('2026-12-10T00:29:00Z'), 'America/Sao_Paulo'), 'IA voltou: o paciente chegou por um anúncio novo (clique em 09/12, 21:29). «Pausar IA» foi desmarcado e a Sofia responde a esta mensagem.');
 });
 
-test('Kommo: `ultimaMudancaDoCampo` devolve a MAIOR hora entre os eventos do campo (ordem do Kommo não importa), null sem evento e lança se o Kommo falhar', async () => {
+test('Kommo: `ultimaMudancaDoCampo` devolve a MAIOR hora entre os eventos que MARCARAM a caixinha (ordem do Kommo não importa; desmarcar não conta), null sem evento e lança se o Kommo falhar', async () => {
   const kommo = createKommoClient({ ...unidade, kommoAccessToken: 'ficticio' } as Unit);
   const pedidos: Array<Record<string, unknown>> = [];
   const http = (resposta: () => unknown) => ({ get: async (_url: string, cfg: { params: Record<string, unknown> }) => (pedidos.push(cfg.params), { data: resposta() }) });
-  (kommo as unknown as { http: unknown }).http = http(() => ({ _embedded: { events: [{ created_at: 1000, created_by: 0 }, { created_at: 3000 }, { created_at: 2000, created_by: 77 }] } }));
+  (kommo as unknown as { http: unknown }).http = http(() => ({ _embedded: { events: [{ created_at: 1000, created_by: 0, value_after: MARCOU }, { created_at: 3000, value_after: MARCOU }, { created_at: 2000, created_by: 77, value_after: MARCOU }, { created_at: 4000, value_after: DESMARCOU }] } }));
   assert.deepEqual(await kommo.ultimaMudancaDoCampo(LEAD, 510495, 500), { em: 3000, porUsuario: 0 });
   assert.equal(pedidos[0]!['filter[type][]'], 'custom_field_510495_value_changed');
   assert.equal(pedidos[0]!['filter[entity_id][]'], LEAD);
   (kommo as unknown as { http: unknown }).http = http(() => '');
   assert.equal(await kommo.ultimaMudancaDoCampo(LEAD, 510495, 500), null);
-  (kommo as unknown as { http: unknown }).http = http(() => ({ _embedded: { events: [{ created_at: 100 }] } }));
+  (kommo as unknown as { http: unknown }).http = http(() => ({ _embedded: { events: [{ created_at: 100, value_after: MARCOU }] } }));
   assert.equal(await kommo.ultimaMudancaDoCampo(LEAD, 510495, 500), null, 'evento anterior à janela não conta');
   (kommo as unknown as { http: unknown }).http = { get: async () => Promise.reject(new Error('timeout')) };
   await assert.rejects(kommo.ultimaMudancaDoCampo(LEAD, 510495, 500));
 });
 
-test('Kommo: `ultimaMudancaDoCampo` diz QUEM mexeu na última vez (0 = sistema, > 0 = pessoa)', async () => {
+test('Kommo: `ultimaMudancaDoCampo` diz QUEM marcou a última vez (0 = sistema, > 0 = pessoa), mesmo que depois alguém tenha desmarcado', async () => {
   const kommo = createKommoClient({ ...unidade, kommoAccessToken: 'ficticio' } as Unit);
-  (kommo as unknown as { http: unknown }).http = { get: async () => ({ data: { _embedded: { events: [{ created_at: 1000, created_by: 0 }, { created_at: 2000, created_by: PESSOA }] } } }) };
+  (kommo as unknown as { http: unknown }).http = { get: async () => ({ data: { _embedded: { events: [{ created_at: 1000, created_by: 0, value_after: MARCOU }, { created_at: 2000, created_by: PESSOA, value_after: MARCOU }, { created_at: 2500, created_by: 0, value_after: DESMARCOU }] } } }) };
   assert.deepEqual(await kommo.ultimaMudancaDoCampo(LEAD, 510495, 500), { em: 2000, porUsuario: PESSOA });
 });
 

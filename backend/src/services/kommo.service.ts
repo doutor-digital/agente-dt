@@ -2223,7 +2223,7 @@ export class KommoClient {
    */
   async ultimaMudancaDoCampo(leadId: number, fieldId: number, desdeUnix: number): Promise<{ em: number; porUsuario: number } | null> {
     try {
-      const { data } = await this.http.get<{ _embedded?: { events?: Array<{ created_at?: number; created_by?: number }> } } | ''>('/events', {
+      const { data } = await this.http.get<{ _embedded?: { events?: Array<{ created_at?: number; created_by?: number; value_after?: Array<{ custom_field_value?: { text?: unknown } }> }> } } | ''>('/events', {
         params: {
           'filter[entity]': 'lead',
           'filter[entity_id][]': leadId,
@@ -2232,7 +2232,8 @@ export class KommoClient {
           limit: 100,
         },
       });
-      const eventos = ((data && data._embedded?.events) || []).filter((e) => Number(e.created_at ?? 0) >= desdeUnix);
+      // só os eventos que MARCARAM a caixinha (`value_after` com texto; desmarcar vem sem texto): é a hora em que a pausa de agora começou, e quem a pôs
+      const eventos = ((data && data._embedded?.events) || []).filter((e) => Number(e.created_at ?? 0) >= desdeUnix && e.value_after?.[0]?.custom_field_value?.text);
       if (!eventos.length) return null;
       const ultimo = eventos.reduce((a, b) => (Number(b.created_at ?? 0) > Number(a.created_at ?? 0) ? b : a));
       // `created_by` 0 = o sistema (API do agente, Salesbot); > 0 = uma PESSOA mexendo no cartão (medido 15/12: Salto/Tatuí/Canaã/Balsas, as marcas do sistema são todas 0)

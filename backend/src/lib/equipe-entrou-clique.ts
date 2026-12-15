@@ -264,17 +264,16 @@ export async function liberarPorCliqueNovo(
     const fonte = deps.fonte();
     if (!fonte || !(await deps.unidadeTemRastreio(unit.slug, fonte))) return false;
     const piso = new Date(deps.agora().getTime() - JANELA_DOS_CLIQUES_DIAS * 86_400_000);
-    let dona: ReturnType<typeof corteDoCliqueNovo> | undefined;
+    // PRIMEIRO de quem é a pausa (1 leitura do Kommo, guardada 1 min): pausa que não é de «equipe entrou» (alerta, exame, tratamento, passagem da Sofia) nunca é solta — sai aqui, sem
+    // ler o rastreio e sem a espera de 10 s (que não mudaria nada).
+    const marcou = await deps.marcadaEm(unit, leadId);
+    const dona = marcou ? corteDoCliqueNovo(marcou, await deps.pausaDaEquipeAberta(unit, leadId).catch(() => null)) : null;
+    if (!dona) return false;
+    const limite = dona.corte.getTime() + FOLGA_DO_ATRASO_DO_N8N_MS;
+    /** O clique novo MAIS ANTIGO (o primeiro depois do corte): é dele que se conta «a equipe falou depois». */
     const clique = async (): Promise<Date | null> => {
-      const cliques = await cliquesDoCartao(fonte, unit.slug, leadId, piso);
-      if (!cliques.length) return null;
-      if (dona === undefined) {
-        const marcou = await deps.marcadaEm(unit, leadId);
-        dona = marcou ? corteDoCliqueNovo(marcou, await deps.pausaDaEquipeAberta(unit, leadId).catch(() => null)) : null;
-      }
-      if (!dona) return null; // pausa que não é de «equipe entrou» (alerta, exame, tratamento, passagem da Sofia): clique nunca solta
-      const limite = dona.corte.getTime() + FOLGA_DO_ATRASO_DO_N8N_MS;
-      return cliques.find((c) => c.getTime() > limite) ?? null;
+      const novos = (await cliquesDoCartao(fonte, unit.slug, leadId, piso)).filter((c) => c.getTime() > limite);
+      return novos.length ? novos.reduce((a, b) => (b.getTime() < a.getTime() ? b : a)) : null;
     };
     let achou = await clique();
     if (!achou && args.esperar !== false) {
@@ -283,7 +282,8 @@ export async function liberarPorCliqueNovo(
     }
     if (!achou) return false;
     // A equipe voltou a falar DEPOIS do clique (a caixinha já estava marcada e nada registrou essa fala): quem está com a conversa é ela, a Sofia não entra por cima.
-    if (await deps.equipeFalouDepois(unit, leadId, achou)) {
+    // `criado_em` é a hora em que a LINHA foi gravada (até ~20 s depois da mensagem): a fala conta desde 30 s ANTES dele, senão uma resposta dada entre a mensagem e a linha passaria.
+    if (await deps.equipeFalouDepois(unit, leadId, new Date(achou.getTime() - FOLGA_DO_ATRASO_DO_N8N_MS))) {
       logger.info({ unit: unit.slug, leadId }, 'equipe-entrou: houve clique novo, mas a equipe falou depois dele — a conversa segue com a equipe');
       return false;
     }
