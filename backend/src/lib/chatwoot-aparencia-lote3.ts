@@ -55,6 +55,10 @@ ${P} [data-bubble-name=audio] .skip-context-menu > div > .tabular-nums{grid-row:
 ${P} [data-bubble-name=audio] .skip-context-menu > div > .tabular-nums::after{content:attr(data-wap-dur);font:400 12px/1 ${F};color:#667781}
 ${P} [data-bubble-name=audio] .skip-context-menu > div > .flex-1{grid-row:1;grid-column:3;padding:0 2px 0 0!important}
 ${P} [data-bubble-name=audio] .skip-context-menu > div > button:not(:first-child){display:none!important}
+/* VELOCIDADE igual ao WhatsApp (15/12): enquanto o áudio TOCA (o ▶ vira ⏸), a bolinha da foto dá lugar à pílula cinza com «1x / 1.5x / 2x», que é o botão nativo de velocidade do Chatwoot (o clique troca); parado, volta a foto */
+${P} [data-bubble-name=audio] .skip-context-menu > div:has(> button:first-child [class*=pause]) > button.w-10{display:grid!important;grid-row:1/3;grid-column:1;justify-self:center;align-self:center;place-content:center;width:46px!important;height:28px!important;border-radius:14px!important;background:#54656f!important;z-index:2;position:relative}
+${P} [data-bubble-name=audio] .skip-context-menu > div:has(> button:first-child [class*=pause]) > button.w-10 span{color:#fff!important;font:600 13px/1 ${F}!important}
+${P} [data-bubble-name=audio] .skip-context-menu > div:has(> button:first-child [class*=pause])::before{opacity:0}
 ${P} [data-bubble-name=audio] input[type=range]{-webkit-appearance:none!important;appearance:none!important;width:100%!important;height:26px!important;margin:0!important;background:${ONDA} left center/100% 24px no-repeat!important;cursor:pointer}
 ${P} [data-bubble-name=audio] input[type=range]::-webkit-slider-runnable-track{height:26px;background:transparent}
 ${P} [data-bubble-name=audio] input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:13px;height:13px;border-radius:50%;background:#54656f;margin-top:6.5px;border:0}
