@@ -11,7 +11,7 @@
  *    A chave da instância vem de `CHATWOOT_FOTOS_EVO_CHAVES` (`slug=chave;slug2=chave2`); a URL, de `CHATWOOT_FOTOS_EVO_URL` (ou `HISTORICO_EVO_URL`, ou o endereço de sempre).
  *  - DEVAGAR (pisos e tetos que a variável nunca fura, só ajusta DENTRO deles): consulta a cada 3 s a 10 min; volta a cada 20 min a 24 h; teto por 24 h de 30 a 150, PADRÃO 60.
  *    Lote por volta limitado (40).
- *  - SÓ COM A INSTÂNCIA CONECTADA: antes de cada volta (e a cada 5 consultas) `GET /instance/connectionState`; se não vier `open`, a volta é pulada, com aviso no log. Uma instância
+ *  - SÓ COM A INSTÂNCIA CONECTADA: antes de cada volta (e a cada 5 consultas) `GET /instance/connectionState`; se não vier `open`, a volta é pulada (aviso no log quando a situação muda; a repetição vai para debug). Uma instância
  *    desconectada ou freada responde 200 com foto nula, e isso não pode virar «sem foto» por 30 dias.
  *  - UMA CONSULTA = UMA LINHA em `chatwoot_regua_disparo` (regra `foto-contato`, conversa 0), gravada NA HORA: o teto de 24 h conta essas linhas e vale entre voltas, deploys e reinícios.
  *    `texto`: `achou` | `ja-tinha` | `sem-foto` valem `CHATWOOT_FOTOS_CONTATOS_REPETIR_DIAS` (30 dias); `so-null` e `falha` valem 1 dia.
@@ -75,9 +75,10 @@ function travado(v: string | undefined, padrao: number, min: number, max: number
   return texto !== '' && Number.isFinite(n) ? Math.min(max, Math.max(min, Math.floor(n))) : padrao;
 }
 
-/** O teto das 24 h: lixo = 60; abaixo de 30 vale 30; acima da TRAVA vale a TRAVA (qualquer número, até «1e20»). */
+/** O teto das 24 h: lixo, zero e negativo = 60; de 1 a 29 vale 30; acima da TRAVA vale a TRAVA (qualquer número, até «1e20»). */
 export function tetoDoDia(v: string | undefined): number {
-  return travado(v, TETO_PADRAO, TETO_MINIMO, TETO_TRAVA);
+  const n = Number(String(v ?? '').trim());
+  return Number.isFinite(n) && n >= 1 ? travado(v, TETO_PADRAO, TETO_MINIMO, TETO_TRAVA) : TETO_PADRAO;
 }
 
 /** O ciclo entre voltas: de 20 min a 24 h. Lixo = 20 min. */
@@ -394,6 +395,8 @@ const RESULTADOS_LEMBRADOS = ['achou', 'sem-foto', 'ja-tinha'];
 const RESULTADOS_EM_DUVIDA = ['so-null', 'falha'];
 
 function portasReais(alvo: AlvoDaUnidade, cfg: ConfigDasFotos, ctx: ContextoChatwoot, chave: string): PortasDasFotos {
+  // o dia da chave é o do INÍCIO da volta: `registrar` e `promover` usam sempre o mesmo, mesmo que a volta cruze a meia-noite UTC
+  const dia = Math.floor(Date.now() / DIA_MS);
   const dormir = (ms: number) => new Promise<void>((ok) => setTimeout(ok, ms));
   return {
     agora: () => Date.now(),
@@ -425,7 +428,7 @@ function portasReais(alvo: AlvoDaUnidade, cfg: ConfigDasFotos, ctx: ContextoChat
     async registrar(caixa, contatoId, resultado) {
       try {
         // a chave leva o dia: passada a janela de repetição, o mesmo contato pode ganhar outra linha (a UNIQUE nunca bloqueia a nova tentativa)
-        await prisma.chatwootReguaDisparo.create({ data: { caixa, conversationId: 0, regra: REGRA_DA_FOTO, chave: `${contatoId}:${Math.floor(Date.now() / DIA_MS)}`, modo: 'ligado', texto: resultado } });
+        await prisma.chatwootReguaDisparo.create({ data: { caixa, conversationId: 0, regra: REGRA_DA_FOTO, chave: `${contatoId}:${dia}`, modo: 'ligado', texto: resultado } });
       } catch (err) {
         if ((err as { code?: string })?.code !== 'P2002') throw err;
       }
@@ -433,7 +436,7 @@ function portasReais(alvo: AlvoDaUnidade, cfg: ConfigDasFotos, ctx: ContextoChat
     async promover(caixa, contatoId) {
       // a MESMA linha (uma consulta = uma linha no teto): só `so-null` de hoje sobe para `sem-foto`; outra coisa ou linha que não existe mais não muda nada
       await prisma.chatwootReguaDisparo.updateMany({
-        where: { caixa, conversationId: 0, regra: REGRA_DA_FOTO, chave: `${contatoId}:${Math.floor(Date.now() / DIA_MS)}`, texto: 'so-null' },
+        where: { caixa, conversationId: 0, regra: REGRA_DA_FOTO, chave: `${contatoId}:${dia}`, texto: 'so-null' },
         data: { texto: 'sem-foto' },
       });
     },
@@ -472,6 +475,9 @@ let primeira: NodeJS.Timeout | null = null;
 let rodando = false;
 /** a fila de cada unidade (em memória; o banco é quem lembra quem já foi tentado, então um reinício só refaz a leitura) */
 const filas = new Map<string, { fila: Candidato[]; listadoEm: number }>();
+/** unidade que levou recusa da Evolution (chave errada, instância inexistente, freio): não é tentada de novo antes disto (nada é gravado nos contatos, então o teto não protegeria) */
+const pararAte = new Map<string, number>();
+export const PAUSA_DEPOIS_DE_RECUSA_MS = 3 * 60 * 60_000;
 /** o motivo da última volta de cada unidade (só para o log não repetir o mesmo aviso a cada 20 min) */
 const motivoAnterior = new Map<string, string>();
 
@@ -488,6 +494,7 @@ export async function varrerAsFotos(env: NodeJS.ProcessEnv = process.env): Promi
     for (const conta of cfg.contas) {
       for (const alvo of alvosDaConta(conta, contaAmbiente)) {
         try {
+          if ((pararAte.get(alvo.slug) ?? 0) > Date.now()) continue;
           const chave = cfg.chaves[alvo.slug];
           if (cfg.modo === 'ligado' && !chave) {
             logger.warn({ unit: alvo.slug }, 'fotos-contatos: sem a chave da instância (CHATWOOT_FOTOS_EVO_CHAVES) — a unidade não roda');
@@ -509,6 +516,7 @@ export async function varrerAsFotos(env: NodeJS.ProcessEnv = process.env): Promi
           const anormal = ['so-null', 'fatal', 'falhas'].includes(resumo.motivo);
           const mudou = motivoAnterior.get(alvo.slug) !== resumo.motivo;
           motivoAnterior.set(alvo.slug, resumo.motivo);
+          if (resumo.motivo === 'fatal') pararAte.set(alvo.slug, Date.now() + PAUSA_DEPOIS_DE_RECUSA_MS); // recusa: 3 h sem insistir
           const nivel = anormal || (resumo.motivo === 'desconectada' && mudou) ? logger.warn : resumo.consultados > 0 || mudou ? logger.info : logger.debug;
           nivel.call(logger, { unit: alvo.slug, modo: cfg.modo, ...resumo, naFila: sobra.length }, anormal || resumo.motivo === 'desconectada' ? `fotos-contatos: volta parada ou pulada (${resumo.motivo})` : 'fotos-contatos: volta');
         } catch (err) {
@@ -544,4 +552,5 @@ export function stopFotosContatosWorker(): void {
 export function _esquecerAsFilas(): void {
   filas.clear();
   motivoAnterior.clear();
+  pararAte.clear();
 }
