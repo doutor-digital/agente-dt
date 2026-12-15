@@ -36,7 +36,7 @@ export const portaDaInscricao: { deps: () => DepsDaInscricao } = { deps: depsPad
  * `POST /api/public/wa/presenca/inscrever?conta=<id>&conversa=<n>` — quando a equipe ABRE a conversa de um paciente da caixa não oficial, o servidor manda ao WhatsApp dele um «parou de digitar»
  * (invisível para o paciente) que INSCREVE o número na presença dele (`lib/chatwoot-wa-inscrever.ts`: o que a Evolution faz, o freio e a chave `wa-presenca-inscrever`, desligada por padrão).
  * Acesso igual ao da leitura (`GET /wa/presenca`): login do Chatwoot de quem está na tela, membro da conta da chave. A conversa é lida COM O LOGIN DELA (se o Chatwoot não a mostra, 404);
- * o telefone vem da conversa, nunca do pedido. Falha nunca derruba a tela: a resposta é só `{ estado }`.
+ * o telefone vem da conversa, nunca do pedido. Falha nunca derruba a tela: a resposta é só `{ estado }`. O ÚNICO 404 é «recurso desligado para a conta» (como a rota irmã); o resto é 200 com o estado.
  */
 export async function waInscreverHandler(req: Request, res: Response): Promise<void> {
   res.setHeader('Cache-Control', 'private, no-store');
@@ -67,15 +67,16 @@ export async function waInscreverHandler(req: Request, res: Response): Promise<v
     bruta = (await chamar(a.c, 'GET', `conversations/${conversa}`, { sessao: a.sessao, origem: 'wa-inscrever' })) as typeof bruta;
   } catch (e) {
     const status = (e as { status?: number })?.status;
-    res.status(status === 401 || status === 403 || status === 404 ? 404 : 502).json({ error: 'não consegui abrir esta conversa' });
+    // conversa que o Chatwoot não mostra para ela (apagada, movida, de outra pessoa): 200 «conversa» — NUNCA 404, que a tela leria como «recurso desligado» e calaria todas as conversas
+    if (status === 401 || status === 403 || status === 404) {
+      res.json({ estado: 'conversa' });
+      return;
+    }
+    res.status(502).json({ error: 'não consegui abrir esta conversa' });
     return;
   }
   const caixa = Number(bruta?.inbox_id);
   const estado = await inscreverNaPresenca({ conta, conversa, caixa: Number.isInteger(caixa) ? caixa : 0, sender: bruta?.meta?.sender }, deps);
-  // desligada (chave `wa-presenca-inscrever`): 404 «desligado», como a rota irmã — a tela para de pedir por um tempo
-  if (estado === 'desligado') {
-    res.status(404).json({ error: 'desligado' });
-    return;
-  }
+  // chave `wa-presenca-inscrever` desligada NESTA unidade: 200 «desligado» (a chave é por unidade e a tela é da conta inteira: um 404 calaria também as unidades ligadas)
   res.json({ estado });
 }

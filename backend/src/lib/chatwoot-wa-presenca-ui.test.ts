@@ -62,7 +62,7 @@ test('só lê e só escreve texto: nada de innerHTML, nem método de escrita no 
 
 // ── num «navegador» de mentira ──────────────────────────────────────────────────────────────────
 
-function navegador(o: { statusInscrever?: number; rede?: boolean; hrefs?: number[]; caminho: string; wap?: boolean; contas?: number[]; mapa?: Record<string, string>; status?: number; conversas: Array<{ id: number; nome: string }>; linhas: string[]; topo?: string }) {
+function navegador(o: { estadoInscrever?: string; statusInscrever?: number; rede?: boolean; hrefs?: number[]; caminho: string; wap?: boolean; contas?: number[]; mapa?: Record<string, string>; status?: number; conversas: Array<{ id: number; nome: string }>; linhas: string[]; topo?: string }) {
   const marcas = new Map<any, Record<string, string>>();
   const mk = (extra: Record<string, unknown> = {}): any => {
     const e: any = { attrs: {} as Record<string, string>, textContent: '', id: '', className: '', parentElement: null, previousElementSibling: null, ...extra };
@@ -104,7 +104,7 @@ function navegador(o: { statusInscrever?: number; rede?: boolean; hrefs?: number
     fetch: async (url: string, init: { method?: string; headers: Record<string, string> }) => {
       if (url.includes('/presenca/inscrever')) {
         inscricoes.push({ url, method: init.method, headers: init.headers });
-        return { ok: (o.statusInscrever ?? 200) < 400, status: o.statusInscrever ?? 200, json: async () => ({ estado: 'inscrito' }) };
+        return { ok: (o.statusInscrever ?? 200) < 400, status: o.statusInscrever ?? 200, json: async () => ({ estado: o.estadoInscrever ?? 'inscrito' }) };
       }
       pedidos.push({ url, headers: init.headers });
       if (o.rede) throw new Error('rede');
@@ -286,4 +286,36 @@ test('fase B: fora da lista (sem «WhatsApp Web», conta fora da chave, aba esco
     await esperar();
     assert.equal(n.inscricoes.length, 1, `${statusInscrever}: recua, não tenta a conversa seguinte`);
   }
+});
+
+test('fase B: o servidor responde 200 «falha»/«limite»/«sem-chave» (não inscreveu): a conversa tenta de novo em 1 min, não em 10; «recente» e «caixa» não', async () => {
+  for (const estadoInscrever of ['falha', 'limite', 'sem-chave']) {
+    const n = navegador({ caminho: '/app/accounts/1/conversations/12', estadoInscrever, conversas: [], linhas: [] });
+    n.agendados[1]!();
+    await esperar();
+    n.agendados[1]!();
+    await esperar();
+    assert.equal(n.inscricoes.length, 1, `${estadoInscrever}: logo depois não repete`);
+    const realNow = Date.now;
+    Date.now = () => realNow() + 61_000;
+    try {
+      n.agendados[1]!();
+      await esperar();
+    } finally {
+      Date.now = realNow;
+    }
+    assert.equal(n.inscricoes.length, 2, `${estadoInscrever}: depois de 1 min tenta de novo`);
+  }
+  const caixa = navegador({ caminho: '/app/accounts/1/conversations/12', estadoInscrever: 'caixa', conversas: [], linhas: [] });
+  caixa.agendados[1]!();
+  await esperar();
+  const realNow = Date.now;
+  Date.now = () => realNow() + 61_000;
+  try {
+    caixa.agendados[1]!();
+    await esperar();
+  } finally {
+    Date.now = realNow;
+  }
+  assert.equal(caixa.inscricoes.length, 1, '«caixa» (não é Evolution) segue valendo os 10 min');
 });

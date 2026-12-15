@@ -103,7 +103,13 @@ const PRESENCA_JS = String.raw`(function(){
     var init = { method: 'POST', headers: { 'X-CW-Token': s.token, 'X-CW-Client': s.client, 'X-CW-Uid': s.uid } };
     if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) init.signal = AbortSignal.timeout(15000);
     fetch(AGENTE + '/api/public/wa/presenca/inscrever?conta=' + conta + '&conversa=' + id, init)
-      .then(function(r){ if (r.status === 404 || r.status === 401 || r.status === 403) calarInscreverAte = Date.now() + DESLIGADO_MS; else if (!r.ok) calarInscreverAte = Date.now() + RECUO_MS; })
+      .then(function(r){
+        if (r.status === 404 || r.status === 401 || r.status === 403) { calarInscreverAte = Date.now() + DESLIGADO_MS; return null; }
+        if (!r.ok) { calarInscreverAte = Date.now() + RECUO_MS; return null; }
+        return r.json();
+      })
+      // o servidor responde 200 também quando NÃO inscreveu (falha, teto por minuto, sem chave): a conversa tenta de novo em 1 min, não em 10
+      .then(function(j){ if (j && (j.estado === 'falha' || j.estado === 'limite' || j.estado === 'sem-chave')) inscritas[k] = Date.now() - INSCREVER_MS + 60000; })
       .catch(function(){ calarInscreverAte = Date.now() + RECUO_REDE_MS; });
   }
 

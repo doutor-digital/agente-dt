@@ -267,7 +267,11 @@ test('rota: conversa lixo = 400; conversa que o Chatwoot não mostra = 404 e nad
   falsoChatwoot(404);
   const nao = resp();
   await waInscreverHandler(req({ conta: '2', conversa: '77' }, BOM), nao as unknown as Response);
-  assert.equal(nao.codigo, 404);
+  assert.deepEqual([nao.codigo, nao.corpo], [200, { estado: 'conversa' }], 'nunca 404: a tela leria «recurso desligado» e calaria todas as conversas');
+  falsoChatwoot(500);
+  const ruim = resp();
+  await waInscreverHandler(req({ conta: '2', conversa: '77' }, BOM), ruim as unknown as Response);
+  assert.equal(ruim.codigo, 502);
   assert.deepEqual(e.chamadas, []);
 });
 
@@ -288,14 +292,14 @@ test('rota: ligada, inscreve pelo telefone DA CONVERSA (nunca do pedido) e a mes
   assert.equal(e.chamadas.length, 1);
 });
 
-test('rota: chave desligada = 404 «desligado» (a tela para de pedir) e nada é chamado; conversa de caixa oficial = 200 «caixa»', async () => {
+test('rota: chave desligada NESTA unidade = 200 «desligado» (não 404: a tela é da conta inteira) e nada é chamado; conversa de caixa oficial = 200 «caixa»', async () => {
   preparar(null);
   falsoChatwoot();
   const e = deps();
   portaDaInscricao.deps = () => e.d;
   const r = resp();
   await waInscreverHandler(req({ conta: '2', conversa: '77' }, BOM), r as unknown as Response);
-  assert.deepEqual([r.codigo, r.corpo], [404, { error: 'desligado' }]);
+  assert.deepEqual([r.codigo, r.corpo], [200, { estado: 'desligado' }]);
   preparar();
   falsoChatwoot({ id: 78, inbox_id: 20, meta: { sender: SENDER } });
   const e2 = deps();
@@ -304,4 +308,32 @@ test('rota: chave desligada = 404 «desligado» (a tela para de pedir) e nada é
   await waInscreverHandler(req({ conta: '2', conversa: '78' }, BOM), o as unknown as Response);
   assert.deepEqual([o.codigo, o.corpo], [200, { estado: 'caixa' }]);
   assert.deepEqual(e2.chamadas, []);
+});
+
+test('freio por paciente vale ANTES da chamada: dois pedidos juntos do mesmo telefone mandam UMA inscrição', async () => {
+  preparar();
+  const { d, chamadas, mem } = deps();
+  let solta!: () => void;
+  const trava = new Promise<void>((ok) => (solta = ok));
+  d.enviar = async (o) => (chamadas.push(o), await trava, true);
+  const a = I.inscreverNaPresenca(pedido(), d);
+  const b = I.inscreverNaPresenca(pedido({ conversa: 78 }), { ...d, mem });
+  solta();
+  assert.deepEqual((await Promise.all([a, b])).sort(), ['inscrito', 'recente']);
+  assert.equal(chamadas.length, 1);
+});
+
+test('conversa guardada por prazo curto também quando desligado, sem chave, no teto ou sem telefone; caixa 0 (corpo torto) nunca é guardada', async () => {
+  preparar(null);
+  const off = deps();
+  assert.equal(await I.inscreverNaPresenca(pedido(), off.d), 'desligado');
+  assert.equal(I.conversaJaTratada(off.mem, 2, 77, 1_000_000 + 60_000), true);
+  assert.equal(I.conversaJaTratada(off.mem, 2, 77, 1_000_000 + 6 * 60_000), false);
+  preparar();
+  const torto = deps();
+  assert.equal(await I.inscreverNaPresenca(pedido({ caixa: 0 }), torto.d), 'caixa');
+  assert.equal(I.conversaJaTratada(torto.mem, 2, 77, 1_000_000 + 1000), false, 'caixa 0 não envenena a conversa');
+  const sem = deps();
+  assert.equal(await I.inscreverNaPresenca(pedido({ sender: { phone_number: null } }), sem.d), 'sem-telefone');
+  assert.equal(I.conversaJaTratada(sem.mem, 2, 77, 1_000_000 + 6 * 60_000), false, 'o telefone pode chegar logo: só 5 min');
 });

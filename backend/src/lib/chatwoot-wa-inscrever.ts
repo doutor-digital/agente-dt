@@ -164,29 +164,31 @@ export async function inscreverNaPresenca(p: PedidoDeInscricao, d: DepsDaInscric
     const contaDaCaixaPedida = contaDaCaixa(p.caixa);
     const contaCerta = typeof contaDaCaixaPedida === 'number' ? contaDaCaixaPedida : contaDaCaixaPedida === null ? contaChatwootDoAmbiente(d.env)?.conta : undefined;
     // caixa que não é Evolution, ou conta que não bate: nada a fazer, e nem se olha de novo por um bom tempo
-    if (!instancia || contaCerta !== p.conta) return fim('caixa', 30 * 60_000);
+    // (caixa 0 = a conversa veio sem `inbox_id`: não se guarda, para um corpo torto não envenenar a conversa)
+    if (!instancia || contaCerta !== p.conta) return fim('caixa', p.caixa > 0 ? 30 * 60_000 : 0);
     const slug = unidadeDaCaixa(p.caixa);
     const estado: Estado = slug ? estadoDaAutomacao(slug, ID_INSCREVER, d.env.CHATWOOT_WA_PRESENCA_INSCREVER) : 'desligado';
-    if (!slug || estado === 'desligado') return fim('desligado');
+    if (!slug || estado === 'desligado') return fim('desligado', 5 * 60_000); // a chave é por unidade: a conversa de uma unidade desligada não é relida por 5 min
     const telefone = telefoneDaInscricao(p.sender);
-    if (!telefone) return fim('sem-telefone', 30 * 60_000);
+    if (!telefone) return fim('sem-telefone', 5 * 60_000); // curto: o contato pode ganhar o telefone logo depois
     const chavePaciente = `${p.caixa}:${chaveDoTelefone(telefone) ?? telefone}`;
     const ate = d.mem.pacientes.get(chavePaciente) ?? 0;
     if (ate > agora) return fim('recente', ate - agora); // a conversa fica quieta só até o fim do prazo DO PACIENTE (não ganha prazo novo)
     if (estado === 'seco') return fim('seco', minMs); // só no papel: conta, não chama a Evolution
     const cfg = configDasFotos(d.env);
     const chave = cfg.chaves[slug];
-    if (!chave) return fim('sem-chave');
+    if (!chave) return fim('sem-chave', 5 * 60_000);
     d.mem.minuto = d.mem.minuto.filter((t) => agora - t < 60_000);
-    if (d.mem.minuto.length >= TETO_POR_MINUTO) return fim('limite');
+    if (d.mem.minuto.length >= TETO_POR_MINUTO) return fim('limite', 30_000);
     d.mem.minuto.push(agora);
-    const ok = await d.enviar({ url: cfg.url, instancia, chave, telefone });
+    // o prazo do paciente vale ANTES da chamada (que pode levar segundos): duas abas ou duas conversas do mesmo telefone não passam juntas; falhou, encurta para 1 min
     limpar(d.mem.pacientes, agora);
+    d.mem.pacientes.set(chavePaciente, agora + minMs);
+    const ok = await d.enviar({ url: cfg.url, instancia, chave, telefone });
     if (!ok) {
       d.mem.pacientes.set(chavePaciente, agora + ESPERA_DEPOIS_DE_FALHA_MS); // falha: espera 1 min, nunca martela
       return fim('falha', ESPERA_DEPOIS_DE_FALHA_MS);
     }
-    d.mem.pacientes.set(chavePaciente, agora + minMs);
     return fim('inscrito', minMs);
   } catch (err) {
     logger.warn({ erro: (err as Error)?.name ?? 'Error' }, 'wa-inscrever: falhou (ignorado)');
