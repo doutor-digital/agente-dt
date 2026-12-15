@@ -141,8 +141,10 @@ test('mensagens da outra conversa: públicas e notas de gente; atividade, nota d
     msg(5, 1, 50, { content: 'resposta' }),
     msg(2, 0, 10, { content: 'paciente' }),
     msg(3, 2, 20), // atividade
-    msg(4, 1, 30, { private: true, sender: { name: '🤖 Robô automático' } }),
-    msg(6, 1, 60, { private: true, content: 'nota da equipe', sender: { name: 'Cleia' } }),
+    msg(4, 1, 30, { private: true, sender: { type: 'user', name: '🤖 Robô automático' } }),
+    msg(6, 1, 60, { private: true, content: 'nota da equipe', sender: { type: 'user', name: 'Cleia' } }),
+    msg(13, 1, 65, { private: true, content: 'nota de conector' }), // sem autor
+    msg(14, 1, 66, { private: true, content: 'nota de bot', sender: { type: 'agent_bot', name: 'Sofia' } }),
     msg(7, 0, 70, { content: 'apagada', content_attributes: { deleted: true } }),
     msg(8, 0, 80, { content: '   ' }),
     msg(9, 0, 90, { content: '👍', content_attributes: { in_reply_to: 5 } }),

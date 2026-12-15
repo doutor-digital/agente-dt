@@ -116,7 +116,7 @@ export const LOGICA_CARTAO_UNICO_VISUAL_JS = String.raw`
       m = payload[i]; if (!m || (m.message_type !== 0 && m.message_type !== 1)) continue;
       ca = m.content_attributes || {}; if (ca.deleted) continue;
       priv = m.private === true; quem = String((m.sender && m.sender.name) || '');
-      if (priv && /rob[oô] autom/i.test(quem)) continue;
+      if (priv && (!m.sender || m.sender.type !== 'user' || /rob[oô] autom/i.test(quem))) continue; // nota privada só de gente da equipe (nunca de robô, conector ou sem autor)
       texto = String(m.content == null ? '' : m.content);
       anexos = [];
       for (j = 0; j < (m.attachments || []).length; j++) {
@@ -236,7 +236,7 @@ const VISUAL_JS = String.raw`(function(){
   // a ÚNICA escrita: marcar a OUTRA conversa como lida (o que o Chatwoot faz ao abrir uma). Nunca envia mensagem.
   function marcarLida(id){
     var s = sessao(), c = contaDaUrl(); if (!s || !c) return Promise.reject(new Error('sem sessão'));
-    return fetch('/api/v1/accounts/' + c + '/conversations/' + id + '/update_last_seen', { method: 'POST', headers: s });
+    return fetch('/api/v1/accounts/' + c + '/conversations/' + id + '/update_last_seen', { method: 'POST', headers: s }).then(function(r){ if (!r.ok) throw new Error('http ' + r.status); });
   }
   function app(){ var a = document.getElementById('app'); return a && a.__vue_app__; }
   function loja(){ try { var v = app(); return v && v.config && v.config.globalProperties && v.config.globalProperties.$store; } catch (e) { return null; } }
@@ -279,6 +279,7 @@ const VISUAL_JS = String.raw`(function(){
       + P + '.dd-cu-anexos audio{display:block;max-width:100%;width:260px;min-width:0}'
       + P + '.dd-cu-anexos video{display:block;max-width:min(260px,100%);max-height:240px;border-radius:12px}'
       + P + '.dd-cu-anexos a.dd-cu-arq{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:8px;background:rgba(0,0,0,.06);font-size:13px;font-weight:600;color:inherit;text-decoration:underline}'
+      + P + '[data-dd-cu-m] [data-wap-seta]{display:none!important}'
       + P + '[data-dd-cu-m] .prose p{margin:0 0 .6em;white-space:pre-wrap;overflow-wrap:anywhere}'
       + P + '[data-dd-cu-m] .prose p:last-child{margin-bottom:0}'
       + P + '[data-dd-cu-m] .prose a{text-decoration:underline}';
@@ -409,7 +410,7 @@ const VISUAL_JS = String.raw`(function(){
     l = document.querySelectorAll('[data-dd-cu-m]'); for (i = 0; i < l.length; i++) l[i].remove();
     l = document.querySelectorAll('[data-dd-cu-via]'); for (i = 0; i < l.length; i++) l[i].removeAttribute('data-dd-cu-via');
     l = document.querySelectorAll('[data-dd-cu-dia-orig]'); for (i = 0; i < l.length; i++) { l[i].setAttribute('data-dd-dia', l[i].getAttribute('data-dd-cu-dia-orig')); l[i].removeAttribute('data-dd-cu-dia-orig'); }
-    S.sig = ''; if (p) p.removeAttribute('data-dd-cu-sc-ok');
+    S.sig = '';
     limparBarra();
   }
   function marcarDias(p, nat){
@@ -442,7 +443,8 @@ const VISUAL_JS = String.raw`(function(){
     }
     desejadas.sort(function(a, b){ return a.m.quando - b.m.quando || a.m.id - b.m.id; });
     var ids = {}; for (i = 0; i < desejadas.length; i++) ids[desejadas[i].m.id] = 1;
-    var perto = p.scrollHeight - p.scrollTop - p.clientHeight < 140, antes = p.scrollHeight, mexeu = false;
+    var perto = p.scrollHeight - p.scrollTop - p.clientHeight < 140, mexeu = false, topo = p.getBoundingClientRect().top, ref = null, refTop = 0;
+    for (i = 0; i < cs.length; i++) { var rc = cs[i].getBoundingClientRect(); if (rc.bottom > topo + 4) { ref = cs[i]; refTop = rc.top; break; } } // a 1ª nativa à vista: fica onde está
     var existentes = {}, velhos = nosDaMistura(p);
     for (i = 0; i < velhos.length; i++) { var id0 = velhos[i].getAttribute('data-dd-cu-m'); if (!ids[id0]) { velhos[i].remove(); mexeu = true; } else existentes[id0] = velhos[i]; }
     // carimbos das nativas na ordem da tela (a que não está no estado herda a anterior)
@@ -472,7 +474,7 @@ const VISUAL_JS = String.raw`(function(){
     }
     marcarDias(p, nat);
     if (mexeu && perto) p.scrollTop = p.scrollHeight;
-    else if (mexeu && p.scrollTop < 40) p.scrollTop += p.scrollHeight - antes; // entrou coisa em cima: a tela não pula
+    else if (mexeu && ref && ref.isConnected) p.scrollTop += ref.getBoundingClientRect().top - refTop; // entrou coisa acima: a tela não pula
     ligarRolagem(p);
   }
   // rolou até o topo: carrega mais da outra conversa (before); a tela não pula
@@ -484,8 +486,8 @@ const VISUAL_JS = String.raw`(function(){
       var o = null, k; for (k in S.outras) if (Object.prototype.hasOwnProperty.call(S.outras, k) && Number(k) !== S.sel) o = S.outras[k];
       if (!o || o.fim || o.carregando || !(o.menorId > 0)) return;
       livre = false;
-      var alt = p.scrollHeight, sel = S.sel;
-      paginaDaOutra(o, o.menorId).then(function(){ if (S.sel === sel) { var st = loja(); if (st) pintarMistura(st.getters.getSelectedChat, caixasDaLoja(st)); p.scrollTop += p.scrollHeight - alt; } }).catch(function(){}).then(function(){ setTimeout(function(){ livre = true; }, 400); });
+      var sel = S.sel;
+      paginaDaOutra(o, o.menorId).then(function(){ if (S.sel === sel) { var st = loja(); if (st) pintarMistura(st.getters.getSelectedChat, caixasDaLoja(st)); } }).catch(function(){}).then(function(){ setTimeout(function(){ livre = true; }, 400); });
     }, { passive: true });
   }
 
@@ -556,7 +558,7 @@ const VISUAL_JS = String.raw`(function(){
       var rec = convs.filter(function(c){ return c.id === g.id; })[0] || g, ativ = Number(rec.last_activity_at) || 0;
       if (!(Number(rec.unread_count) > 0) || (S.lidoLocal[g.id] && S.lidoLocal[g.id] >= ativ)) continue;
       if (!document.querySelector('[data-dd-cu-m="' + (S.outras[g.id] && S.outras[g.id].lista.length ? S.outras[g.id].lista[S.outras[g.id].lista.length - 1].id : '0') + '"]')) continue;
-      S.lidoLocal[g.id] = ativ; marcarLida(g.id).catch(function(){});
+      S.lidoLocal[g.id] = ativ; marcarLida(g.id).catch(function(){ delete S.lidoLocal[g.id]; });
     }
   }
   function cuidarDaConversa(st, caixas){
@@ -593,7 +595,7 @@ const VISUAL_JS = String.raw`(function(){
         var atual = null; try { atual = st.getters.getSelectedChat; } catch (e) {}
         if (!atual || atual.id !== sel.id) return;
         decidirPadrao(atual);
-        if (S.sel === sel.id && S.trocaPara !== sel.id) { pintarMistura(atual, caixas); cuidarDaBarra(caixas); cuidarDaOutraLida(atual, st); }
+        if (S.sel === sel.id && S.trocaPara == null) { pintarMistura(atual, caixas); cuidarDaBarra(caixas); cuidarDaOutraLida(atual, st); }
       });
     });
   }
@@ -690,22 +692,32 @@ const VISUAL_JS = String.raw`(function(){
       if (!ligado() || !S.sel) return false;
       var st = loja(), sel = st && st.getters && st.getters.getSelectedChat;
       if (!sel || sel.id !== S.sel || !L.parDaCaixa(PARES, sel.inbox_id)) return false;
-      if (!S.carregado) return true; // ainda lendo a pessoa: engole o clique em vez de abrir um cartão novo
+      if (!S.carregado) return Date.now() - S.entrouEm < 6000; // ainda lendo a pessoa: engole o clique em vez de abrir um cartão novo; a leitura falhou há mais de 6 s: Nova conversa, como hoje
       var alvo = null; for (var i = 0; i < S.grupo.length; i++) if (S.grupo[i].inbox_id === Number(caixa) && S.grupo[i].id !== sel.id) alvo = S.grupo[i];
       if (!alvo) return false; // sem conversa ABERTA da pessoa nesse número: Nova conversa, como hoje
       S.trocaPara = alvo.id; return irPara(alvo.id, false);
     }
   };
 
+  // trocou para a aparência clássica (ou saiu da conta ligada) sem recarregar: devolve a tela ao que o Chatwoot desenha
+  var montado = false;
+  function desmontar(){
+    if (!montado) return; montado = false;
+    limparMistura(); S.sel = null; S.pessoa = null; S.grupo = []; S.outras = {};
+    var ls = document.querySelectorAll('.conversations-list .conversation'); for (var i = 0; i < ls.length; i++) limparLinha(ls[i]);
+    var e = document.querySelector('style[' + ESTILO + ']'); if (e) e.remove();
+  }
   function passada(){
-    if (ocupado || !ligado() || document.visibilityState !== 'visible') return;
+    if (!ligado()) { desmontar(); return; }
+    if (ocupado || document.visibilityState !== 'visible') return;
+    montado = true;
     var st = loja(); if (!st) return;
     ocupado = true; garantirEstilo();
     var caixas = caixasDaLoja(st);
     try { cuidarDaLista(st, caixas); } catch (e) {}
     Promise.resolve().then(function(){ return cuidarDaConversa(st, caixas); }).then(function(){ return cuidarDoContato(caixas, convsDaLoja(st)); }).catch(function(){}).then(function(){ ocupado = false; });
   }
-  setInterval(passada, 700);
+  setInterval(passada, 1000);
   passada();
 })();`;
 
