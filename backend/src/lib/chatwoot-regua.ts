@@ -497,7 +497,7 @@ export function camposObservados(c: ConversaRegua): Record<string, string> {
 
 export type Mudanca =
   | { tipo: 'criar'; campo: string; valor: string; desde: Date; inicial: boolean }
-  | { tipo: 'atualizar'; campo: string; valor: string; desde: Date }
+  | { tipo: 'atualizar'; campo: string; valor: string; desde: Date; inicial?: boolean }
   | { tipo: 'remover'; campo: string };
 
 /**
@@ -510,6 +510,8 @@ export function atualizarVistos(
   vistos: Vistos,
   agora: Date,
   partida: { primeiraVez: boolean; desde: Date | null },
+  /** `camposDeCopia`: os campos que a conversa mostra por CÓPIA do cartão único (régua por pessoa ligada): entram na memória como «inicial» e NUNCA disparam sequência */
+  opcoes: { camposDeCopia?: readonly string[] } = {},
 ): { vistos: Vistos; mudancas: Mudanca[] } {
   const conhecida = vistos.has(CAMPO_VISTO_CONVERSA);
   // conversa do HISTÓRICO unificado que acordou: o que ela já mostra (etapa do Kommo, campos antigos) é ponto de partida, nunca
@@ -517,6 +519,7 @@ export function atualizarVistos(
   const doHistorico = c.etiquetas.includes(ETIQUETA_HISTORICO);
   const inicialNovo = conhecida ? false : partida.primeiraVez || doHistorico || (partida.desde !== null && c.criadaEm.getTime() < partida.desde.getTime());
   const obs = camposObservados(c);
+  const deCopia = (campo: string): boolean => (opcoes.camposDeCopia ?? []).includes(campo);
   const novo = new Map(vistos);
   const mudancas: Mudanca[] = [];
   // a memória pode ter sido gravada ANTES de a conta ter o mapa (o nome da Kommo cru: «PERDIDO», «ALTA»…): comparar em PAPEL dos dois lados, senão ligar o mapa viraria «entrou na etapa»
@@ -532,11 +535,11 @@ export function atualizarVistos(
   for (const [campo, valor] of Object.entries(obs)) {
     const antes = vistos.get(campo);
     if (!antes) {
-      novo.set(campo, { valor, desde: agora, inicial: inicialNovo });
-      mudancas.push({ tipo: 'criar', campo, valor, desde: agora, inicial: inicialNovo });
+      novo.set(campo, { valor, desde: agora, inicial: inicialNovo || deCopia(campo) });
+      mudancas.push({ tipo: 'criar', campo, valor, desde: agora, inicial: inicialNovo || deCopia(campo) });
     } else if (emPapel(campo, antes.valor) !== valor && !(campo === 'etapa' && antes.valor === 'Confirmado' && valor === 'Agendado' && confirmadoEhAlias)) {
-      novo.set(campo, { valor, desde: agora, inicial: false });
-      mudancas.push({ tipo: 'atualizar', campo, valor, desde: agora });
+      novo.set(campo, { valor, desde: agora, inicial: deCopia(campo) });
+      mudancas.push({ tipo: 'atualizar', campo, valor, desde: agora, ...(deCopia(campo) ? { inicial: true } : {}) });
     }
   }
   for (const campo of vistos.keys()) {

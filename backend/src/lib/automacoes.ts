@@ -2159,6 +2159,34 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/chatwoot-duplicados.ts',
   },
   {
+    id: 'chatwoot-cartao-unico',
+    chave: 'CHATWOOT_CARTAO_UNICO_SLUGS',
+    nome: 'Um cartão por pessoa nas duas caixas (CRM)',
+    resumo: 'Quem fala pelos dois números tem o MESMO cartão (etapa e campos) nas duas conversas.',
+    oQueFaz:
+      'A cada 2 min olha as pessoas que têm conversa em 2 caixas da unidade (ex.: o número da unidade e o de anúncios) e deixa o cartão igual nas duas: se só uma foi mudada desde a última junção, a cópia dela vale inteira; se as duas mudaram, ou uma é conversa nova, junta os campos e a conversa MAIS RECENTE ganha o conflito. Cada conversa leva um carimbo (cartao_unico_ref) para o ciclo seguinte saber quem mudou. A Sofia junta a pessoa na hora, antes de ler o cartão. «Só no papel» não grava nada: loga quantas pessoas, quantas cópias e quantos conflitos (ids, nunca nomes).',
+    pegadinha:
+      'Só copia campos de cartão (etapa, funil, consulta, motivos, tratamento); a PAUSA da IA segue por conversa, os atributos do CONTATO (os da importação do Kommo) não são tocados, grupo, arquivo do histórico e caixa de histórico ficam de fora. No máximo 20 conversas gravadas por ciclo; relê a conversa ao vivo antes de gravar e pula se ela mudou no caminho. Nunca apaga nem resolve conversa, nunca mexe em etiqueta. SÓ junta as caixas da LISTA EXPLÍCITA da unidade (CHATWOOT_CARTAO_UNICO_CAIXAS=slug:2+10: em Parauapebas, a caixa 2 e a 10; a 3, o 5883 antigo, fica de fora); sem a lista não faz nada. 1ª junção da pessoa: consulta de hoje em diante ganha de consulta passada, de Perdido e de vazio; conversa encerrada só preenche; duas consultas futuras diferentes = conflito real, não copia e conta no log. ATENÇÃO: gravar etapa/fechou_tratamento na conversa da outra caixa pode fazer o CAPI dela repetir um evento que a primeira já mandou (o event_id leva o id da conversa): não ligar com chatwoot-capi ligado na unidade antes de o CAPI por pessoa (PR #783) estar no ar. A régua e a agenda também enxergam a etapa nova no ciclo deles. Decisão da Suzanne (14/12): pode ser ligada direto em Parauapebas, sem passar pelo Só no papel (por isso não tem exigeSecoAntes); o modo seco segue disponível.',
+    risco: 'escreve-campo',
+    temSeco: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/chatwoot-cartao-unico.ts',
+  },
+  {
+    id: 'chatwoot-regua-por-pessoa',
+    chave: 'CHATWOOT_REGUA_POR_PESSOA_SLUGS',
+    nome: 'Régua sabe que as duas conversas são a mesma pessoa (CRM)',
+    resumo: 'A régua trata as conversas da mesma pessoa nos dois números como uma só: sem repetir mensagem nem perder resposta.',
+    oQueFaz:
+      'Só age em conversa que o cartão único já juntou (chatwoot-cartao-unico) e só com o cartão único ligado ou no papel na unidade. Ligada: (1) a etapa e os campos que chegaram por CÓPIA do cartão único nunca disparam sequência da régua, só mudança de origem (a menina, a Sofia, a agenda); (2) cada mensagem da régua sai uma vez por pessoa, nunca pelos dois números; (3) qualquer mensagem do paciente (ou da equipe) em qualquer das duas caixas conta como a última da pessoa: o «sem resposta → Perdido» e as escadas olham as duas conversas. «Só no papel» só loga quais conversas trataria como a mesma pessoa (ids e contagens); a régua segue como sempre.',
+    pegadinha:
+      'Com o cartão único desligado na unidade esta chave não faz nada (a régua não muda um byte, nenhuma leitura a mais). Ligada, libera sozinha a trava «regua-ligada» do cartão único. Lê as conversas da pessoa (uma leitura por conversa junta por ciclo) e, se não conseguir ler, a conversa espera o próximo ciclo. A lista de automações da caixa não importa aqui: vale pela unidade. Não muda nada em quem nunca falou pelos dois números.',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/chatwoot-regua-pessoa.ts',
+  },
+  {
     id: 'chatwoot-resgate-tela',
     chave: 'CHATWOOT_RESGATE_TELA_SLUGS',
     nome: 'CRM: tela «Resgate» no menu lateral',
