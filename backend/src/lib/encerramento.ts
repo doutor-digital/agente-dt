@@ -122,6 +122,27 @@ export function semPerguntaMuletaNoFim(resposta: string): string {
 }
 
 /**
+ * A mesma muleta (as MESMAS quatro palavras de `MULETA_NO_FIM`, nenhuma nova) no MEIO da despedida, só para o teste «a nossa despedida não tem pergunta» de `conversaJaAcabou`: «Por nada! Qualquer coisa
+ * antes de segunda é só me chamar, combinado? Melhoras, viu! 💙» (caixa 10, conversa 3799, 12/12/2026: «Muito obrigado» → essa despedida → «Obrigada» → a Sofia respondeu de novo, porque o «?» da muleta
+ * fazia a regra recusar). Aqui vale depois de vírgula também (no fim de resposta não: lá «…, ok?» pede resposta). A palavra tem de ser a frase inteira entre pontuação («O consultório está fechado?» fica),
+ * e «Certo?», «Ok?», «Pode ser?», «Tudo bem?», «Tá bom?», «Tá?» seguem sendo pergunta de verdade (pedem dado ou consentimento). O texto devolvido só serve para procurar «?», nunca é enviado.
+ */
+const MULETA_NO_MEIO = /((?:^|[,.!…\n])\s*|\p{Extended_Pictographic}\p{Emoji_Modifier}?\u{FE0F}?\s*)((?:combinado|fechado|beleza|blz))\s*\?+/giu;
+
+export function semMuletaParaProcurarPergunta(texto: string): string {
+  return texto.replace(MULETA_NO_MEIO, (_t, antes: string, muleta: string) => `${antes}${muleta}`);
+}
+
+/** O agradecimento puro: só estas palavras (e emoji/pontuação), pelo menos uma de agradecer. «Ok obrigada», «Sim, obrigada», «Obrigada, e o endereço?» ficam de fora. */
+const PALAVRAS_DE_AGRADECER = /^(?:obrigad[oa]s?|brigad[oa]|valeu|vlw|tks|thanks|thank)$/;
+const PALAVRAS_QUE_ACOMPANHAM = /^(?:muito|you|pelo|pela|atendimento|aten[çc][ãa]o)$/;
+
+function soAgradeceu(turno: readonly FalaComHora[]): boolean {
+  const palavras = turno.flatMap((f) => (f.texto ?? '').toLowerCase().replace(/[^\p{L}\s]/gu, ' ').split(/\s+/).filter(Boolean));
+  return palavras.some((p) => PALAVRAS_DE_AGRADECER.test(p)) && palavras.every((p) => PALAVRAS_DE_AGRADECER.test(p) || PALAVRAS_QUE_ACOMPANHAM.test(p));
+}
+
+/**
  * A conversa do CRM já acabou e o paciente só concordou de novo: a Sofia não responde e a equipe não deve resposta (João, 11/12/2026: «a IA parece que não sabe finalizar
  * uma conversa… sempre tem algo a falar»; caixa 10: «Sim, obrigada» → «Fico no aguardo então! … é só me chamar» → «Tá bem» → mais uma despedida).
  *
@@ -130,11 +151,11 @@ export function semPerguntaMuletaNoFim(resposta: string): string {
  *  1. o turno atual do paciente é só concordar («tá bem», «ok, obrigada», «👍»), sem anexo, sem «?», sem cumprimento, «não» ou «sim»;
  *  2. o nosso bloco antes dele (Sofia, equipe e robô seguidos) foi a resposta IMEDIATA ao turno anterior: começou até 15 min depois dele, sem buraco de mais de 15 min por
  *     dentro, e o turno atual veio até 15 min depois (a régua ou a equipe dias depois de uma despedida é conversa nova — sênior, 11/12); toda fala do bloco tem texto (áudio
- *     ou foto nossa pode ser uma proposta), nenhuma tem «?», nenhuma tem número (hora, valor, data);
+ *     ou foto nossa pode ser uma proposta), nenhuma tem «?» (salvo a muleta «combinado/fechado/beleza/blz?» — `semMuletaParaProcurarPergunta`), nenhuma tem número (hora, valor, data);
  *  3. o turno do paciente antes do nosso bloco também era só encerramento (`ehEncerramento`, o vocabulário do Kommo), sem anexo e sem cumprimento («Bom dia» é o começo da
  *     conversa, não o fim);
  *  4. e esse turno respondia a uma fala nossa (sem ela, a conversa está começando) que tem texto, não oferecia horário e não perguntava nada (salvo a muleta «Combinado?» no
- *     fim): «Quer que eu veja os horários?» → «Sim» → «Posso reservar…» → «Ok» é aceite, não despedida.
+ *     fim): «Quer que eu veja os horários?» → «Sim» → «Posso reservar…» → «Ok» é aceite, não despedida. Se o turno de antes SÓ agradeceu («Muito obrigado»), o «?» dessa fala nossa não conta (`soAgradeceu`), a oferta de horário sim.
  *
  * Limites declarados (sênior, 4ª revisão), todos depois de um «ok, obrigada» que não respondia pergunta — o paciente que quer algo escreve de novo e a Sofia atende:
  *  - oferta sem «?» e sem número («Posso deixar reservado pra você. Fico no aguardo», «…ao meio-dia») → «Ok» fica sem resposta, como já fica no Kommo;
@@ -166,12 +187,14 @@ export function conversaJaAcabou(falas: readonly FalaComHora[]): boolean {
   const temTexto = (b: FalaComHora[]) => b.every((f) => !!f.texto?.trim());
   const nossoTexto = nosso.map((f) => f.texto!).join('\n');
   // a nossa despedida não tem número nenhum: hora («às 10 horas», «9 da manhã»), valor e data são proposta, não despedida (sênior, 4ª revisão: reconhecer hora não pega todas as formas)
-  if (nosso.some((f) => f.daEquipe) || !temTexto(nosso) || nossoTexto.includes('?') || /\d/.test(nossoTexto)) return false;
+  if (nosso.some((f) => f.daEquipe) || !temTexto(nosso) || semMuletaParaProcurarPergunta(nossoTexto).includes('?') || /\d/.test(nossoTexto)) return false;
   // o dia só serve para dar data aos horários; aqui só importa SE há horário oferecido (a confirmação «quinta às 10h, confirmada» é o fecho normal e não conta)
   const oferece = (t: string) => horariosOferecidos(t, turno[0]!.em.toISOString()).length > 0;
   // 3. o turno antes dela também era encerramento — e não um cumprimento de começo de conversa
   if (anterior.some((f) => f.texto === undefined || !ehEncerramento(f.texto) || CUMPRIMENTO.test(f.texto))) return false;
   // 4. e respondia a uma fala nossa que não perguntava nem propunha nada
   const antesTexto = antes.map((f) => f.texto ?? '').join('\n').trim();
-  return temTexto(antes) && !oferece(antesTexto) && !semPerguntaMuletaNoFim(antesTexto).includes('?');
+  // …a não ser que o paciente SÓ agradeceu («Muito obrigado»): agradecer não aceita pergunta nem oferta nenhuma, então um «?» da nossa fala de antes («Chega uns 15 minutos antes, tá?»)
+  // não deixa nada em aberto. Horário oferecido continua valendo (conversa 3799, 12/12/2026). «Ok obrigada», «Sim, obrigada» não são só agradecimento: aqui o «?» conta.
+  return temTexto(antes) && !oferece(antesTexto) && (soAgradeceu(anterior) || !semPerguntaMuletaNoFim(antesTexto).includes('?'));
 }
