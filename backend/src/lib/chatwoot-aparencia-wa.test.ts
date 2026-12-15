@@ -34,7 +34,7 @@ function vmLogica() {
     rabos(i: Array<{ dir: string; dia?: boolean }>): boolean[];
     canal(t: unknown): string; agrupar(c: unknown): { zap: number[]; ig: number[]; fb: number[] }; pastaSemTreinamento(p: unknown, c: unknown, zap?: number[]): { custom_filter: { name: string; filter_type: string; query: { payload: Array<Record<string, unknown>> } } } | null; pasta(ids: number[]): { custom_filter: { name: string; filter_type: string; query: { payload: Array<Record<string, unknown>> } } };
     fonePt(t: unknown): string; ehIos(ua: unknown, plat: unknown, toques: unknown): boolean;
-    fechado(l: unknown): boolean; naoLidas(l: unknown, g: unknown): { zap: number; ig: number; fb: number }; ehIA(r: unknown): boolean; rotuloN(n: number): string; resumoNota(t: unknown): string; ativo(c: string, caminho: string, pastaId: number | null, ids: number[]): boolean; claroCss(p: Array<[string, unknown]>): string;
+    fechado(l: unknown): boolean; naoLidas(l: unknown, g: unknown): { zap: number; ig: number; fb: number }; ehIA(r: unknown): boolean; ultimaMsg(c: unknown): unknown; quemMandou(m: unknown): { lado: string; nome: string } | null; rotuloN(n: number): string; resumoNota(t: unknown): string; ativo(c: string, caminho: string, pastaId: number | null, ids: number[]): boolean; claroCss(p: Array<[string, unknown]>): string;
     ICONES: Record<string, Array<[string, Record<string, string>]>>; NOMES: Record<string, string>; DICAS: Record<string, string>;
   };
 }
@@ -349,7 +349,7 @@ test('APARÊNCIA CSS (lista arejada): cartão de 90 px, nome 16 px, mensagem 14 
   assert.ok(corpo(doSeletor('> div.py-3 > div.absolute{')[0]!).includes('top:15px!important'), 'hora e cronômetro no topo à direita');
   // a divisória some no hover/ativo: a regra do «ativo» TAMBÉM está no escopo (antes tinha «.active» fora do html[...])
   for (const l of regras) for (const s of separar(seletores(l))) if (s.includes('.active')) assert.ok(s.trim().startsWith(P), s);
-  const ult = regras.filter((l) => seletores(l).includes('[data-wap-ult]'));
+  const ult = regras.filter((l) => seletores(l).includes('[data-wap-ult]') && !seletores(l).includes(':not([data-wap-ult])'));
   assert.equal(ult.length, 2);
   assert.ok(ult.some((l) => corpo(l) === 'display:none!important') && ult.some((l) => corpo(l).includes('content:attr(data-wap-ult)')));
 });
@@ -654,4 +654,35 @@ test('PÍLULA DA CONSULTA PERDIDA: a cor vence a regra que pinta todo filho da l
   const peso = (sel: string) => ({ attrs: (sel.match(/\[[^\]]+\]|\.[\w-]+/g) ?? []).length, tipos: (sel.replace(/\[[^\]]+\]|\.[\w-]+/g, ' ').match(/(^|[\s>+~])[a-z][\w-]*/gi) ?? []).length });
   const g = peso(`${P} [data-wap-cab] .conversation--header--actions *`), v = peso(seletores(da('vermelho')).trim());
   assert.ok(v.attrs > g.attrs, `a pílula (${v.attrs} atributos/classes) pesa mais que a regra geral (${g.attrs})`);
+});
+
+test('QUEM MANDOU a última (João, 15/12): paciente sem nome; IA e equipe pelo 1º nome; do aparelho = «Celular»; régua = «Robô»; nota interna e mensagem de sistema = nada', () => {
+  const q = L.quemMandou;
+  assert.deepEqual(q({ message_type: 0, sender: { type: 'contact', name: 'Fulano' } }), { lado: 'paciente', nome: '' });
+  assert.deepEqual(q({ message_type: 1, sender: { type: 'agent_bot', name: 'Sofia' } }), { lado: 'ia', nome: 'Sofia' });
+  assert.deepEqual(q({ message_type: 1, sender: { type: 'user', name: 'Maria Teste da Silva', available_name: 'Maria Teste' } }), { lado: 'nos', nome: 'Maria' });
+  assert.deepEqual(q({ message_type: 1, sender: { type: 'user', name: '📱 Celular da unidade' } }), { lado: 'nos', nome: 'Celular' });
+  assert.deepEqual(q({ message_type: 1, sender: { type: 'user', name: '🤖 Robô automático' } }), { lado: 'nos', nome: 'Robô' });
+  assert.deepEqual(q({ message_type: 1, content_attributes: { external_echo: true } }), { lado: 'nos', nome: 'Celular' }, 'eco do WhatsApp do aparelho, sem remetente');
+  assert.deepEqual(q({ message_type: 1 }), { lado: 'nos', nome: 'Equipe' });
+  assert.deepEqual(q({ message_type: 3, sender: { type: 'user', name: 'Bia' } }), { lado: 'nos', nome: 'Bia' }, 'modelo enviado é nosso');
+  assert.deepEqual(q({ message_type: 1, sender: { type: 'agent_bot', name: '' } }), { lado: 'ia', nome: 'IA' });
+  assert.equal(q({ message_type: 1, private: true, sender: { type: 'user', name: 'Bia' } }), null, 'nota interna tem o resumo próprio');
+  assert.equal(q({ message_type: 2 }), null);
+  assert.equal(q(null), null);
+  const u = L.ultimaMsg;
+  const pub = { id: 1, message_type: 0 }, ativ = { id: 2, message_type: 2 };
+  assert.equal(u({ messages: [pub, ativ] }), pub, 'mensagem de sistema não conta');
+  assert.deepEqual(u({ messages: [ativ], last_non_activity_message: { id: 9, message_type: 1 } }), { id: 9, message_type: 1 }, 'sem nenhuma carregada, vale a da lista');
+  assert.equal(u({}), null);
+  assert.equal(u(null), null);
+});
+
+test('QUEM MANDOU (CSS): a nossa leva «✓✓ nome:» desenhado do atributo; a flecha do Chatwoot sai só aí; a do paciente fica escura; a linha com resumo de nota não muda', () => {
+  const R = `${P} .conversations-list .relative.flex.items-start > div.py-3 > div.leading-6`;
+  assert.ok(regras.includes(`${R}[data-wap-quem]:not([data-wap-ult]) > svg{display:none!important}`));
+  const antes = regras.find((l) => l.startsWith(`${R}[data-wap-quem]:not([data-wap-ult])::before{`));
+  assert.ok(antes && antes.includes('content:attr(data-wap-quem) ":"') && antes.includes('data:image/svg+xml'), 'nome + ✓✓');
+  assert.ok(regras.includes(`${R}[data-wap-pac]:not([data-wap-ult]){color:var(--wa-txt)!important}`));
+  assert.ok(regras.every((l) => !l.includes('data-wap-quem') || l.includes(':not([data-wap-ult])')), 'nunca briga com o resumo da nota');
 });

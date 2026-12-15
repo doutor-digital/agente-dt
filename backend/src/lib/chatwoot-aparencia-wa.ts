@@ -30,6 +30,8 @@ const boneco = `url("data:image/svg+xml,${encodeURIComponent("<svg xmlns='http:/
 
 /** O selo roxo «IA» (escolha do João): ícone do selo «Sofia atendendo» no cartão e das linhas da lista cujo resumo veio da IA. */
 const seloIA = `url("data:image/svg+xml,${encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 26 16'><rect width='26' height='16' rx='5' fill='#7c3aed'/><text x='13' y='12' text-anchor='middle' font-family='Segoe UI,Arial,sans-serif' font-weight='700' font-size='10.5' fill='#fff'>IA</text></svg>")}")`;
+// os dois tracinhos (✓✓) cinza do WhatsApp, antes do nome de quem mandou a nossa última mensagem na lista
+const ticksWA = `url("data:image/svg+xml,${encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 11'><path fill='#8696a0' d='M11.07.65 10.4.12a.37.37 0 0 0-.52.06L4.5 7.07 2.1 4.86a.37.37 0 0 0-.52.02l-.48.5a.37.37 0 0 0 .02.53l3.13 2.9c.16.14.41.12.54-.05L11.13 1.2a.37.37 0 0 0-.06-.55Zm3.9 0-.67-.53a.37.37 0 0 0-.52.06L8.4 7.07l-.86-.8-.98 1.24 1.48 1.37c.16.14.41.12.54-.05L15.03 1.2a.37.37 0 0 0-.06-.55Z'/></svg>")}")`;
 
 /** Os ícones do botão redondo da Sofia no cabeçalho: pausa (lilás, enquanto ela atende) e «play» (âmbar, enquanto está pausada). */
 const svgUrl = (corpo: string): string => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'>${corpo}</svg>`)}")`;
@@ -297,6 +299,10 @@ ${P} .conversations-list .relative.flex.items-start > div.py-3 > div.absolute{to
 ${P} .conversations-list .relative.flex.items-start:hover > div.py-3,${P} .conversations-list .active .relative.flex.items-start > div.py-3{border-bottom-color:transparent!important}
 ${P} .conversations-list .relative.flex.items-start > div.py-3 > div.leading-6[data-wap-ult] > *{display:none!important}
 ${P} .conversations-list .relative.flex.items-start > div.py-3 > div.leading-6[data-wap-ult]::before{content:attr(data-wap-ult);display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* quem mandou a última (João, 15/12): a NOSSA ganha «✓✓ Sofia:» / «✓✓ Maria:» em cinza (a flecha do Chatwoot sai); a do PACIENTE fica sem nada e em preto, como no WhatsApp. Nota interna tem o resumo próprio e fica de fora */
+${P} .conversations-list .relative.flex.items-start > div.py-3 > div.leading-6[data-wap-quem]:not([data-wap-ult]) > svg{display:none!important}
+${P} .conversations-list .relative.flex.items-start > div.py-3 > div.leading-6[data-wap-quem]:not([data-wap-ult])::before{content:attr(data-wap-quem) ":";padding-left:20px;margin-right:4px;background:${ticksWA} no-repeat 0 center/16px 11px;font-weight:500}
+${P} .conversations-list .relative.flex.items-start > div.py-3 > div.leading-6[data-wap-pac]:not([data-wap-ult]){color:var(--wa-txt)!important}
 /* selo «Sofia atendendo»: pílula lilás no canto de baixo, sem cobrir o nome */
 ${P} .conversations-list .conversation[data-dd-sofia]{padding-top:0!important;background-image:none!important;box-shadow:none!important}
 ${P} .conversations-list .conversation[data-dd-sofia]::after{top:auto!important;left:auto!important;content:"Sofia atendendo"!important;right:15px!important;bottom:15px!important;border-radius:9px!important;font:600 11px/18px var(--dd-wa-fonte)!important;padding:0 8px!important;background:#ede9fe ${seloIA} no-repeat 5px center/20px 12px!important;padding-left:29px!important;color:#6d28d9!important}
@@ -513,6 +519,7 @@ ${P} .reply-box > div:first-child > button:has(> div.absolute[style*="--translat
  *  - fechado(largura): o menu lateral está fechado (só o trilho) quando tem menos de 100 px;
  *  - ativo(c, caminho, pastaId, ids): o ícone do canal c é o da tela de agora (a pasta, ou uma das caixas do canal);
  *  - naoLidas(lista, grupos) / rotuloN(n): quantas conversas não lidas por canal (a bolinha verde do ícone) e o rótulo («99+»);
+ *  - ultimaMsg(conversa) / quemMandou(mensagem): a última mensagem que a lista mostra (a de sistema não conta) e quem a mandou: {lado:'paciente'} | {lado:'ia'|'nos', nome} («Sofia», o 1º nome da atendente, «Celular» quando veio do aparelho, «Robô» na régua); nota interna = null;
  *  - resumoNota(texto): a prévia da lista quando a última coisa é uma NOTA privada: um resumo curto («📅 Consulta ter 08/12 às 13:30 · Remarcado», «Sofia respondeu», «🔒 Nota interna»…), sem buscar mensagem;
  *  - claroCss(pares): as variáveis do tema claro, lidas do próprio Chatwoot, em texto de regra CSS (o menu aberto deixa de ser azul-marinho);
  *  - ehIos(agente, plataforma, toques): é iPhone/iPad (o item «Instalar no celular» então só mostra o aviso de como adicionar à tela de início);
@@ -603,6 +610,29 @@ export const LOGICA_APARENCIA_JS = String.raw`(function(){
   function fonePt(t){ var m = String(t || '').trim().match(/^\+55(\d{2})(\d{4,5})(\d{4})$/); return m ? '+55 ' + m[1] + ' ' + m[2] + '-' + m[3] : String(t || '').trim(); }
   // iPhone/iPad (Safari não tem o convite de instalação): pelo agente do navegador; o iPad novo se diz «Macintosh», mas tem tela de toque
   function ehIos(ua, plat, toques){ return /iPad|iPhone|iPod/.test(String(ua || '')) || (String(plat || '') === 'MacIntel' && Number(toques) > 1); }
+  // a última mensagem que a linha da lista mostra: a mais nova que não é de sistema (atividade); sem nenhuma carregada, a «last_non_activity_message» da lista
+  function ultimaMsg(c){
+    var ms = c && Array.isArray(c.messages) ? c.messages : [];
+    for (var i = ms.length - 1; i >= 0; i--) if (ms[i] && ms[i].message_type !== 2) return ms[i];
+    return (c && c.last_non_activity_message) || null;
+  }
+  function primeiroNome(n){
+    n = String(n || '').replace(/^[^A-Za-zÀ-ÿ0-9]+/, '').trim();
+    if (/celular/i.test(n)) return 'Celular';
+    if (/^rob[oô]/i.test(n)) return 'Robô';
+    return n.split(/\s+/)[0] || '';
+  }
+  // quem mandou: paciente (entrada), IA (robô de conversa), ou a equipe (atendente pelo 1º nome; do celular da unidade = «Celular»). Nota interna e mensagem de sistema = null
+  function quemMandou(m){
+    if (!m || m.private) return null;
+    if (m.message_type === 0) return { lado: 'paciente', nome: '' };
+    if (m.message_type !== 1 && m.message_type !== 3) return null;
+    var s = m.sender || null, t = String((s && s.type) || '').toLowerCase().replace(/[^a-z]/g, '');
+    if (!s) return { lado: 'nos', nome: m.content_attributes && m.content_attributes.external_echo ? 'Celular' : 'Equipe' };
+    var n = primeiroNome(s.available_name || s.name);
+    if (t === 'agentbot') return { lado: 'ia', nome: n || 'IA' };
+    return { lado: 'nos', nome: n || 'Equipe' };
+  }
   function ehIA(resumo){ return /^(Sofia voltou|Sofia respondeu|Mensagem automática)/.test(String(resumo || '')); }
   var ICONES = {
     zap: [['path', { d: 'M3.4 20.6l1.25-4.1a8.7 8.7 0 1 1 3.05 3z' }], ['path', { d: 'M9.1 8.6c.2-.5.5-.6.8-.6h.4c.2 0 .4.1.5.4l.6 1.5c.1.2 0 .4-.1.6l-.5.6c.6 1.2 1.5 2.1 2.7 2.7l.6-.5c.2-.1.4-.2.6-.1l1.5.6c.3.1.4.3.4.5v.4c0 .3-.1.6-.6.8-.6.3-1.4.4-2.3.1-2.2-.7-4-2.5-4.7-4.7-.3-.9-.2-1.7.1-2.3z' }]],
@@ -612,7 +642,7 @@ export const LOGICA_APARENCIA_JS = String.raw`(function(){
   };
   var NOMES = { zap: 'WhatsApp', ig: 'Instagram', fb: 'Facebook', ia: 'Sofia' };
   var DICAS = { zap: 'Conversas do WhatsApp', ig: 'Mensagens do Instagram', fb: 'Mensagens do Facebook', ia: 'Sofia, a IA da clínica' };
-  return { ehIos: ehIos, fonePt: fonePt, rabos: rabos, canal: canal, agrupar: agrupar, pastaSemTreinamento: pastaSemTreinamento, pasta: pasta, fechado: fechado, ativo: ativo, claroCss: claroCss, naoLidas: naoLidas, rotuloN: rotuloN, resumoNota: resumoNota, ehIA: ehIA, ICONES: ICONES, NOMES: NOMES, DICAS: DICAS };
+  return { ehIos: ehIos, fonePt: fonePt, rabos: rabos, canal: canal, agrupar: agrupar, pastaSemTreinamento: pastaSemTreinamento, pasta: pasta, fechado: fechado, ativo: ativo, claroCss: claroCss, naoLidas: naoLidas, rotuloN: rotuloN, resumoNota: resumoNota, ehIA: ehIA, ultimaMsg: ultimaMsg, quemMandou: quemMandou, ICONES: ICONES, NOMES: NOMES, DICAS: DICAS };
 })()`;
 
 export function logicaAparenciaJs(): string { return LOGICA_APARENCIA_JS; }
