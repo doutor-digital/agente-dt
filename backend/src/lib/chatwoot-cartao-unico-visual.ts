@@ -106,7 +106,27 @@ export const LOGICA_CARTAO_UNICO_VISUAL_JS = String.raw`
     return { acao: 'entrar', entrouNovo: est.pessoa !== sel.pessoa && est.trocaPara !== sel.id };
   }
   // a linha que fica ganhou «active» de nós quando a conversa aberta é a da outra linha; ao desfazer, só se tira o que é nosso e a linha NÃO virou a seleção de verdade (o «active» é do Vue)
-  function tirarAtiva(idDaLinha, selId){ return Number(idDaLinha) !== Number(selId); }
+  // Sem seleção (selId nulo/zero/vazio: desmontou, trocou de aparência ou de conta) TODA marca nossa sai: Number(null) e Number(0) são iguais, então o nulo é tratado antes.
+  function tirarAtiva(idDaLinha, selId){ if (selId == null || selId === '' || !(Number(selId) > 0)) return true; return Number(idDaLinha) !== Number(selId); }
+  // a rota da outra conversa: mantém o caminho de agora (etiqueta, equipe, pasta, menções…) e a busca, trocando SÓ o id. Só sob o filtro de uma CAIXA (/inbox/N/…) vai para a rota da conta:
+  // a conversa do outro número não pertence à lista daquela caixa.
+  function rotaDaConversa(pathname, search, conta, id){
+    var p = String(pathname || ''), noConta = '/app/accounts/' + conta + '/conversations/' + id;
+    if (/\/inbox\/\d+(\/|$)/.test(p) || !/\/conversations\/\d+/.test(p)) return noConta;
+    return p.replace(/(\/conversations\/)\d+/, '$1' + id) + String(search || '');
+  }
+  // o «Enviar por» para a pessoa com 1 conversa lida: uma conversa ABERTA dela no outro número que a loja já tem (chegou depois da última leitura) também vale
+  function acharAlvo(grupo, convsDaLoja, pessoa, caixa, selId){
+    var i, c;
+    for (i = 0; i < (grupo || []).length; i++) if (Number(grupo[i].inbox_id) === Number(caixa) && grupo[i].id !== selId) return grupo[i];
+    var melhor = null;
+    for (i = 0; i < (convsDaLoja || []).length; i++) {
+      c = convsDaLoja[i];
+      if (!aberta(c) || c.id === selId || Number(c.inbox_id) !== Number(caixa) || !(c.meta && c.meta.sender && String(c.meta.sender.id) === String(pessoa))) continue;
+      if (!melhor || atividade(c) > atividade(melhor)) melhor = c;
+    }
+    return melhor;
+  }
   // a outra conversa só é relida de tempos em tempos: com a pessoa em 2 caixas, 7 s (20 s depois de 3 min parado); pessoa com uma caixa só, 60 s
   function intervaloDeLeitura(temGrupo, agora, mudouEm){ return !temGrupo ? 60000 : (agora - mudouEm < 180000 ? 7000 : 20000); }
   // «API oficial 0153 · API não oficial 5883»: a oficial primeiro, uma vez por caixa
@@ -231,7 +251,7 @@ export const LOGICA_CARTAO_UNICO_VISUAL_JS = String.raw`
     return saida;
   }
   return { ultimos4: ultimos4, rotuloDaCaixa: rotuloDaCaixa, parDaCaixa: parDaCaixa, grupoDaPessoa: grupoDaPessoa, gruposDaLista: gruposDaLista, decidirLista: decidirLista,
-    rotuloDaLinha: rotuloDaLinha, classeDoBadge: function(){ return CLASSE_BADGE; }, planoDaBolinha: planoDaBolinha, passoDaSelecao: passoDaSelecao, tirarAtiva: tirarAtiva, intervaloDeLeitura: intervaloDeLeitura, numeroPadrao: numeroPadrao, mensagensDaOutra: mensagensDaOutra, visiveisDaOutra: visiveisDaOutra, precisaMais: precisaMais, ancoras: ancoras,
+    rotuloDaLinha: rotuloDaLinha, classeDoBadge: function(){ return CLASSE_BADGE; }, planoDaBolinha: planoDaBolinha, passoDaSelecao: passoDaSelecao, tirarAtiva: tirarAtiva, rotaDaConversa: rotaDaConversa, acharAlvo: acharAlvo, intervaloDeLeitura: intervaloDeLeitura, numeroPadrao: numeroPadrao, mensagensDaOutra: mensagensDaOutra, visiveisDaOutra: visiveisDaOutra, precisaMais: precisaMais, ancoras: ancoras,
     chaveDia: chaveDia, planoDosDias: planoDosDias, rotuloDoDia: rotuloDoDia, iniciais: iniciais, urlSegura: urlSegura, casarLinha: casarLinha, resolvidasAEsconder: resolvidasAEsconder };
 `;
 
@@ -251,14 +271,15 @@ const VISUAL_JS = String.raw`(function(){
   function contaDaUrl(){ var m = location.pathname.match(/\/accounts\/(\d+)/); return m ? m[1] : null; }
   function ligado(){ var c = contaDaUrl(); return document.documentElement.hasAttribute('data-dd-wap') && c !== null && CONTAS.indexOf(Number(c)) >= 0 && PARES.length > 0; }
   // toda leitura tem prazo (15 s): uma que trava não pode segurar «ocupado» e parar a tela inteira
-  function comTempo(faz){
+  function comTempo(faz, ler){ // ler = o que se faz com a resposta (ex.: ler o corpo): o prazo vale até ele acabar
     var ctl = typeof AbortController === 'function' ? new AbortController() : null, t = ctl ? setTimeout(function(){ ctl.abort(); }, 15000) : 0;
     var p = faz(ctl ? ctl.signal : undefined);
+    if (ler) p = p.then(ler);
     return p.then(function(r){ if (t) clearTimeout(t); return r; }, function(e){ if (t) clearTimeout(t); throw e; });
   }
   function api(caminho){
     var s = sessao(), c = contaDaUrl(); if (!s || !c) return Promise.reject(new Error('sem sessão'));
-    return comTempo(function(sinal){ return fetch('/api/v1/accounts/' + c + '/' + caminho, { headers: s, signal: sinal }); }).then(function(r){ if (!r.ok) throw new Error('http ' + r.status); return r.json(); });
+    return comTempo(function(sinal){ return fetch('/api/v1/accounts/' + c + '/' + caminho, { headers: s, signal: sinal }); }, function(r){ if (!r.ok) throw new Error('http ' + r.status); return r.json(); });
   }
   // a ÚNICA escrita: marcar a OUTRA conversa como lida (o que o Chatwoot faz ao abrir uma). Nunca envia mensagem.
   function marcarLida(id){
@@ -282,8 +303,7 @@ const VISUAL_JS = String.raw`(function(){
   }
   function irPara(id, substituir){
     var r = roteador(); if (!r) return false;
-    // sempre a rota da conta: sob o filtro de uma caixa (/inbox/2/conversations/…) a conversa da outra caixa não pertence àquela lista
-    var alvo = '/app/accounts/' + contaDaUrl() + '/conversations/' + id;
+    var alvo = L.rotaDaConversa(location.pathname, location.search, contaDaUrl(), id);
     try { var p = substituir ? r.replace(alvo) : r.push(alvo); if (p && p.catch) p.catch(function(){}); return true; } catch (e) { return false; }
   }
 
@@ -553,7 +573,7 @@ const VISUAL_JS = String.raw`(function(){
   function trocouSelecao(sel){
     var pessoa = sel ? sel.meta.sender.id : null;
     S.entrouNovo = !!sel && L.passoDaSelecao(S, sel.id, { id: sel.id, pessoa: pessoa }).entrouNovo === true;
-    if (!sel || S.trocaPara === sel.id) S.trocaPara = null;
+    S.trocaPara = null; // sempre, DEPOIS de calcular entrouNovo: um pulo que ficou pendente (a atendente foi para outra pessoa no meio) não pode calar a próxima entrada
     S.pessoa = pessoa; S.sel = sel ? sel.id : null; S.entrouEm = Date.now(); S.grupo = []; S.carregado = false; S.outras = {}; S.decidiu = false; mudouEm = Date.now(); pollEm = 0;
     limparMistura();
   }
@@ -580,6 +600,8 @@ const VISUAL_JS = String.raw`(function(){
       itens.push({ id: g.id, entrada: g.id === sel.id ? Math.max(ultimaEntradaNativa(sel), S.outras[g.id] ? ultimaEntradaDe(S.outras[g.id]) : 0) : ultimaEntradaDe(S.outras[g.id] || novaOutra(g)), atividade: Number(g.last_activity_at) || 0 });
     }
     var id = L.numeroPadrao(itens);
+    var rt = location.pathname.match(/\/conversations\/(\d+)/);
+    if (!rt || Number(rt[1]) !== sel.id) return; // a rota já mudou (a atendente foi para outro lugar enquanto lia): nada de replace
     if (id && id !== sel.id) { S.trocaPara = id; irPara(id, true); }
   }
   function cuidarDaOutraLida(sel, st){
@@ -657,12 +679,12 @@ const VISUAL_JS = String.raw`(function(){
   // A lista e a tela do contato têm cada uma o seu atributo: nenhuma das duas desfaz a marca da outra.
   var OCULTA_LISTA = MARCA + '-oculta', OCULTA_CONTATO = MARCA + '-oculta-c';
   function esconder(no, attr){ if (!no.hasAttribute(attr)) no.setAttribute(attr, '1'); }
-  function limparLinha(no, idDaLinha){
+  function limparLinha(no, idDaLinha, selAgora){
     if (no.hasAttribute(OCULTA_LISTA)) no.removeAttribute(OCULTA_LISTA);
     var pai = no.querySelector('[data-dd-cu-pai]'); if (pai) { var m = pai.querySelector('[data-dd-cu-num]'); if (m) m.remove(); pai.removeAttribute('data-dd-cu-pai'); }
     var b = no.querySelector('[data-dd-cu-badge]'); if (b) b.remove();
     var nl = no.querySelector('[data-dd-cu-nl]'); if (nl) nl.removeAttribute('data-dd-cu-nl');
-    if (no.hasAttribute('data-dd-cu-ativa')) { no.removeAttribute('data-dd-cu-ativa'); if (L.tirarAtiva(idDaLinha, S.sel)) no.classList.remove('active'); }
+    if (no.hasAttribute('data-dd-cu-ativa')) { no.removeAttribute('data-dd-cu-ativa'); if (L.tirarAtiva(idDaLinha, selAgora)) no.classList.remove('active'); }
   }
   function numeroDaLinha(no, texto){
     var sp = no.querySelector('[data-dd-num-pintado]') || no.querySelector('.truncate.text-label-small'), pai = sp && sp.parentElement; if (!pai) return;
@@ -700,7 +722,7 @@ const VISUAL_JS = String.raw`(function(){
     }
     for (i = 0; i < linhas.length; i++) {
       var l = linhas[i], x = dec[l.id];
-      if (!x) { limparLinha(l.no, l.id); continue; }
+      if (!x) { limparLinha(l.no, l.id, sel); continue; }
       if (!x.fica) { esconder(l.no, OCULTA_LISTA); continue; }
       if (l.no.hasAttribute(OCULTA_LISTA)) l.no.removeAttribute(OCULTA_LISTA);
       numeroDaLinha(l.no, L.rotuloDaLinha(x.g, caixas));
@@ -740,7 +762,8 @@ const VISUAL_JS = String.raw`(function(){
       var par = L.parDaCaixa(PARES, sel.inbox_id);
       if (par.indexOf(Number(caixa)) < 0) return false; // número fora do par desta pessoa (a caixa 3, por exemplo): Nova conversa, como hoje
       if (!S.carregado) return Date.now() - S.entrouEm < 6000; // ainda lendo a pessoa: engole o clique em vez de abrir um cartão novo; a leitura falhou há mais de 6 s: Nova conversa, como hoje
-      var alvo = null; for (var i = 0; i < S.grupo.length; i++) if (S.grupo[i].inbox_id === Number(caixa) && S.grupo[i].id !== sel.id) alvo = S.grupo[i];
+      var convsLoja = []; try { convsLoja = st.getters.getAllConversations || []; } catch (e) {}
+      var alvo = L.acharAlvo(S.grupo, convsLoja, S.pessoa, caixa, sel.id);
       if (!alvo) return false; // sem conversa ABERTA da pessoa nesse número: Nova conversa, como hoje
       S.trocaPara = alvo.id; return irPara(alvo.id, false);
     }
@@ -751,7 +774,7 @@ const VISUAL_JS = String.raw`(function(){
   function desmontar(){
     if (!montado) return; montado = false;
     limparMistura(); S.sel = null; S.pessoa = null; S.grupo = []; S.outras = {};
-    var ls = document.querySelectorAll('.conversations-list .conversation'); for (var i = 0; i < ls.length; i++) { limparLinha(ls[i], 0); ls[i].removeAttribute(OCULTA_CONTATO); }
+    var ls = document.querySelectorAll('.conversations-list .conversation'); for (var i = 0; i < ls.length; i++) { limparLinha(ls[i], 0, null); ls[i].removeAttribute(OCULTA_CONTATO); }
     var e = document.querySelector('style[' + ESTILO + ']'); if (e) e.remove();
   }
   function passada(){

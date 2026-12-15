@@ -21,6 +21,8 @@ interface Logica {
   planoDaBolinha(soma: number, temNativa: boolean): string;
   passoDaSelecao(est: { sel: number | null; pessoa: number | null; trocaPara: number | null }, rota: number | null, sel: { id: number; pessoa: number } | null): { acao: string; entrouNovo?: boolean };
   tirarAtiva(idDaLinha: number, selId: number | null): boolean;
+  rotaDaConversa(pathname: string, search: string, conta: string | null, id: number): string;
+  acharAlvo(grupo: any[], convs: any[], pessoa: number | null, caixa: number, selId: number): any | null;
   intervaloDeLeitura(temGrupo: boolean, agora: number, mudouEm: number): number;
   rotuloDaLinha(g: any[], cx: Record<number, Rotulo>): string;
   numeroPadrao(i: Array<{ id: number; entrada: number; atividade: number }>): number | null;
@@ -335,20 +337,22 @@ test('BLOQUEIO 2 (os dois blocos juntos): a bolinha que criamos leva a MESMA cla
 
 // ── navegador de mentira que DIRIGE o script (loja, rota, roteador, linhas da lista, fetch) ──
 type Linha = ReturnType<typeof linhaDeMentira>;
-function linhaDeMentira(id: number, comAbsolute = false) {
+function linhaDeMentira(id: number, comAbsolute = false, texto = '', nome = '') {
   const attrs: Record<string, string> = {};
+  const log: string[] = []; // cada escrita nos atributos, na ordem
   const cls = new Set<string>(['conversation']);
   const filhos: any[] = [];
   const ab = comAbsolute ? { filhos, querySelector: () => null, appendChild(f: any) { filhos.push(f); return f; } } : null;
   const no: any = {
-    id, nodeType: 1, attrs, cls, ab,
+    id, nodeType: 1, attrs, cls, ab, log, innerText: texto, textContent: texto,
     classList: { contains: (c: string) => cls.has(c), add: (c: string) => { cls.add(c); }, remove: (c: string) => { cls.delete(c); } },
     closest: () => ({}),
-    hasAttribute: (k: string) => k in attrs, getAttribute: (k: string) => (k in attrs ? attrs[k]! : null), setAttribute: (k: string, v: string) => { attrs[k] = String(v); }, removeAttribute: (k: string) => { delete attrs[k]; },
+    hasAttribute: (k: string) => k in attrs, getAttribute: (k: string) => (k in attrs ? attrs[k]! : null), setAttribute: (k: string, v: string) => { log.push('+' + k); attrs[k] = String(v); }, removeAttribute: (k: string) => { if (k in attrs) log.push('-' + k); delete attrs[k]; },
     querySelectorAll: () => [],
     querySelector: (sel: string) => {
       if (sel === 'div.absolute') return ab;
       if (sel === '[data-dd-cu-badge]') return ab?.filhos.find((f: any) => f.attrs?.['data-dd-cu-badge']) ?? null;
+      if (sel === '.conversation--user') return nome ? { textContent: nome } : null;
       return null;
     },
     style: { setProperty() { throw new Error('style.display é proibido: use o atributo nosso'); }, removeProperty() { throw new Error('style.display é proibido'); }, getPropertyValue: () => '' },
@@ -370,7 +374,7 @@ function mundoDeMentira(o: { pares?: number[][]; conta?: string } = {}) {
     documentElement: { hasAttribute: (n: string) => n === 'data-dd-wap', lang: 'pt-BR' },
     getElementById: () => ({ __vue_app__: { config: { globalProperties: { $store: store, $router: roteador } } }, _vnode: { children: mundo.linhas.map((l: any) => ({ component: { props: { chat: { id: l.id } }, subTree: null }, el: l })) } }),
     querySelector: (sel: string) => (sel.startsWith('[data-dd-cu-m="') ? {} : sel.startsWith('[data-dd-cu-oculta]') ? (mundo.linhas.some((l: any) => Object.keys(l.attrs).some((k) => k.startsWith('data-dd-cu'))) ? {} : null) : null),
-    querySelectorAll: () => [], createElement: criar, createTextNode: (t: string) => ({ textContent: t }),
+    querySelectorAll: (sel: string) => (sel === '.conversations-list .conversation' ? mundo.linhas : []), createElement: criar, createTextNode: (t: string) => ({ textContent: t }),
   };
   class DataFalsa extends Date { static override now() { return mundo.agora; } }
   const janela: any = {}; janela.top = janela;
@@ -378,6 +382,7 @@ function mundoDeMentira(o: { pares?: number[][]; conta?: string } = {}) {
     window: janela, document: doc,
     location: { get pathname() { return mundo.rota; }, search: '' },
     fetch: async (url: string, init?: any) => {
+      mundo.aoBuscar?.(url);
       if (init?.method === 'POST') { mundo.posts.push(url); const id = Number(/conversations\/(\d+)\/update_last_seen/.exec(url)![1]); return { ok: !mundo.falham.has(id), status: mundo.falham.has(id) ? 500 : 200, json: async () => ({}) }; }
       let m = /contacts\/(\d+)\/conversations/.exec(url);
       if (m) return { ok: true, json: async () => ({ payload: mundo.contato }) };
@@ -522,8 +527,139 @@ test('nits: só engole o clique para número do mesmo par; pessoa com 1 caixa s�
   const js = _cartaoUnicoVisualJsSemChave([1], PARES);
   assert.ok(js.includes('par.indexOf(Number(caixa)) < 0') && js.includes('return false; // número fora do par'));
   assert.ok(js.includes('AbortController') && js.includes('}, 15000)'), 'fetch com prazo de 15 s');
-  assert.ok(js.includes("'/app/accounts/' + contaDaUrl() + '/conversations/' + id"), 'irPara usa a rota da conta, não a do filtro da caixa');
+  assert.ok(js.includes('L.rotaDaConversa(location.pathname, location.search, contaDaUrl(), id)'), 'irPara troca só o id do caminho de agora (a rota da conta só sob /inbox/N/)');
   assert.ok(/try \{ tx = d\.toLocaleString\(idioma\(\)/.test(js), 'toLocaleString protegido');
   assert.ok(js.includes("data-dd-cu-dia-orig', c.getAttribute('data-dd-dia') || ''"), 'o rótulo de dia que o balão nativo não tinha também é guardado para devolver');
   assert.ok(!js.includes('style.setProperty') && !js.includes('removeProperty') && !/style\.display/.test(js), 'nunca style.display: só atributo nosso + CSS');
+});
+
+// ════════════════ #816 r3: 3 bloqueios da 2ª revisão ════════════════
+
+test('R3-1 (puro): tirarAtiva sem seleção (desmontou / outra conta / aparência clássica) devolve TRUE para qualquer marca nossa — Number(null) e Number(0) não se confundem', () => {
+  for (const sel of [null, 0, undefined as unknown as null, '' as unknown as null]) assert.equal(L.tirarAtiva(0, sel), true, `sel=${String(sel)} e linha 0`);
+  assert.equal(L.tirarAtiva(7, null), true);
+  assert.equal(L.tirarAtiva(7, 3), true);
+  assert.equal(L.tirarAtiva(7, 7), false, 'a seleção real continua sendo do Vue');
+});
+
+test('R3-1 (script): desmontar (outra conta / aparência clássica) não deixa «active» nosso nem linha escondida (a sonda do sênior)', async () => {
+  const w = mundoDeMentira();
+  const m = w.mundo;
+  m.convs = [{ ...chat(1, 2, 500), last_activity_at: 100 }, { ...chat(2, 10, 500), last_activity_at: 300 }];
+  m.contato = m.convs;
+  const l1 = linhaDeMentira(1), l2 = linhaDeMentira(2);
+  m.linhas = [l1, l2];
+  m.rota = '/app/accounts/1/conversations/1'; m.sel = m.convs[0];
+  await w.passada();
+  assert.equal(l2.cls.has('active') && l2.hasAttribute('data-dd-cu-ativa'), true, 'pré: a linha que fica ganhou o active nosso');
+  assert.equal(l1.hasAttribute('data-dd-cu-oculta'), true);
+  m.rota = '/app/accounts/2/conversations/1'; // conta fora da lista: ligado() = false → desmontar
+  await w.passada();
+  assert.equal(l1.hasAttribute('data-dd-cu-oculta'), false, 'a escondida voltou');
+  assert.equal(l2.hasAttribute('data-dd-cu-ativa'), false, 'a marca saiu');
+  assert.equal(l2.cls.has('active'), false, 'o active NOSSO saiu (só a seleção real, a 1, é do Vue)');
+});
+
+test('R3-1 (script): a seleção real continua com o «active» do Vue quando a lista desfaz a marca (a que ficou virou a aberta)', async () => {
+  const w = mundoDeMentira();
+  const m = w.mundo;
+  m.convs = [{ ...chat(1, 2, 500), last_activity_at: 100 }, { ...chat(2, 10, 500), last_activity_at: 300 }];
+  m.contato = m.convs;
+  const l1 = linhaDeMentira(1), l2 = linhaDeMentira(2);
+  m.linhas = [l1, l2];
+  m.rota = '/app/accounts/1/conversations/1'; m.sel = m.convs[0];
+  await w.passada();
+  m.rota = '/app/accounts/1/conversations/2'; m.sel = m.convs[1];
+  await w.passada();
+  assert.equal(l2.cls.has('active'), true);
+  assert.equal(l2.hasAttribute('data-dd-cu-ativa'), false);
+});
+
+test('R3-2 (puro): a rota da outra conversa MANTÉM etiqueta, equipe, pasta, menções e a busca; só sob /inbox/N/ vai para a rota da conta', () => {
+  const r = (p: string, q = '') => L.rotaDaConversa(p, q, '1', 2);
+  assert.equal(r('/app/accounts/1/label/retorno/conversations/1'), '/app/accounts/1/label/retorno/conversations/2', 'etiqueta');
+  assert.equal(r('/app/accounts/1/team/5/conversations/1'), '/app/accounts/1/team/5/conversations/2', 'equipe');
+  assert.equal(r('/app/accounts/1/custom_view/9/conversations/1'), '/app/accounts/1/custom_view/9/conversations/2', 'pasta');
+  assert.equal(r('/app/accounts/1/mentions/conversations/1'), '/app/accounts/1/mentions/conversations/2', 'menções');
+  assert.equal(r('/app/accounts/1/participating/conversations/1'), '/app/accounts/1/participating/conversations/2');
+  assert.equal(r('/app/accounts/1/conversations/1'), '/app/accounts/1/conversations/2', 'sem filtro');
+  assert.equal(r('/app/accounts/1/conversations/1', '?foo=1'), '/app/accounts/1/conversations/2?foo=1', 'a busca fica');
+  assert.equal(r('/app/accounts/1/inbox/2/conversations/1', '?foo=1'), '/app/accounts/1/conversations/2', 'sob uma CAIXA: a conversa do outro número não pertence àquela lista');
+  assert.equal(r('/app/accounts/1/inbox/10'), '/app/accounts/1/conversations/2', 'sem conversa no caminho: rota da conta');
+});
+
+test('R3-2 (script): entrar no cartão pela etiqueta faz o replace para o último número DENTRO da etiqueta (o filtro não se perde)', async () => {
+  const w = mundoDeMentira();
+  const m = w.mundo;
+  const A = { ...chat(2, 10, 500), last_activity_at: 300 }, B = { ...chat(1, 2, 500), last_activity_at: 250 };
+  m.convs = [A, B]; m.contato = [A, B];
+  m.msgs = { 1: [entrada(11, 200)], 2: [entrada(21, 100)] };
+  m.rota = '/app/accounts/1/label/retorno/conversations/2'; m.sel = A;
+  await w.passada();
+  assert.deepEqual(m.replaces, ['/app/accounts/1/label/retorno/conversations/1']);
+});
+
+test('R3-3 (script): clicar em OUTRA pessoa no meio do pulo e depois abrir aquela pela lista faz o pulo para o último número (o pulo pendente não cala a entrada)', async () => {
+  const w = mundoDeMentira();
+  const m = w.mundo;
+  const A = { ...chat(2, 10, 500), last_activity_at: 300 }, B = { ...chat(1, 2, 500), last_activity_at: 250 };
+  const X = { ...chat(50, 10, 900), meta: { sender: { id: 900, name: 'Outra' } } };
+  m.convs = [A, B, X]; m.contato = [A, B];
+  m.msgs = { 1: [entrada(11, 200)], 2: [entrada(21, 100)] };
+  m.rota = '/app/accounts/1/conversations/1'; m.sel = B; // já no 5883, da pessoa 500
+  await w.passada();
+  assert.equal(w.janela.__ddCartaoUnico.trocar(10), true, 'a atendente escolhe o 0153 (trocaPara = 2)');
+  // no meio do pulo ela clica em outra pessoa
+  m.rota = '/app/accounts/1/conversations/50'; await w.passada(); // rota nova, loja velha
+  m.sel = X; m.contato = [X]; await w.passada();
+  // e depois abre a pessoa 500 pela lista, na conversa do 0153 (2)
+  m.contato = [A, B];
+  m.rota = '/app/accounts/1/conversations/2'; await w.passada();
+  m.sel = A; await w.passada(); await w.passada();
+  assert.deepEqual(m.replaces, ['/app/accounts/1/conversations/1'], 'vai para o 5883, o último número que o paciente usou');
+});
+
+test('R3-4 (script): a tela do contato passa DE VERDADE por /contacts/ e a linha da resolvida é escondida UMA vez, sem apagar e pôr de novo a cada ciclo (pisca)', async () => {
+  const w = mundoDeMentira();
+  const m = w.mundo;
+  const velha = { ...chat(4, 2, 900), status: 'resolved', last_activity_at: 10, unread_count: 0, meta: { sender: { id: 900, name: 'Loide' } }, last_non_activity_message: { content: 'Obrigada, até a próxima' } };
+  const aberta = { ...chat(5, 2, 900), last_activity_at: 90, meta: { sender: { id: 900, name: 'Loide' } }, last_non_activity_message: { content: 'preciso remarcar a consulta' } };
+  m.convs = [velha, aberta]; m.contato = [velha, aberta];
+  m.rota = '/app/accounts/1/contacts/900';
+  const lVelha = linhaDeMentira(4, false, 'Loide Não oficial · 5883 Obrigada, até a próxima', 'Loide');
+  const lAberta = linhaDeMentira(5, false, 'Loide Não oficial · 5883 preciso remarcar a consulta', 'Loide');
+  m.linhas = [lVelha, lAberta];
+  for (let i = 0; i < 5; i++) { await w.passada(); m.agora += 6000; } // 6 s: o cache de 5 s do contato vence e o ciclo refaz a conta
+  assert.equal(lVelha.hasAttribute('data-dd-cu-oculta-c'), true, 'a resolvida saiu da tela do contato');
+  assert.equal(lAberta.hasAttribute('data-dd-cu-oculta-c'), false, 'a aberta nunca');
+  assert.deepEqual(lVelha.log.filter((e: string) => e.includes('oculta')), ['+data-dd-cu-oculta-c'], 'escrita uma única vez em 5 ciclos: nada de tirar e pôr');
+  assert.deepEqual(lAberta.log.filter((e: string) => e.includes('oculta')), []);
+});
+
+test('nit: o prazo de 15 s vale também para a leitura do corpo (comTempo recebe o «ler»)', () => {
+  const js = _cartaoUnicoVisualJsSemChave([1], PARES);
+  assert.ok(js.includes('function comTempo(faz, ler)') && js.includes('if (ler) p = p.then(ler);'));
+  assert.ok(js.includes("}, function(r){ if (!r.ok) throw new Error('http ' + r.status); return r.json(); });"), 'api() lê o corpo DENTRO do prazo');
+});
+
+test('nit: «Enviar por» com a pessoa de 1 conversa lida — a loja que já tem a conversa nova do outro número vale; resolvida ou de outra pessoa não', () => {
+  const lida = [conv(1, 2, 100, { pessoa: 500 })];
+  const loja = [conv(1, 2, 100, { pessoa: 500 }), conv(2, 10, 300, { pessoa: 500 }), conv(3, 10, 400, { pessoa: 999 }), conv(4, 10, 500, { pessoa: 500, status: 'resolved' })];
+  assert.equal(L.acharAlvo(lida, loja, 500, 10, 1)!.id, 2);
+  assert.equal(L.acharAlvo(lida, [conv(3, 10, 400, { pessoa: 999 })], 500, 10, 1), null, 'outra pessoa não');
+  assert.equal(L.acharAlvo(lida, [conv(4, 10, 500, { pessoa: 500, status: 'resolved' })], 500, 10, 1), null, 'resolvida não');
+  assert.equal(L.acharAlvo([conv(1, 2, 1), conv(2, 10, 2)], loja, 500, 10, 1)!.id, 2, 'o grupo lido vem primeiro');
+  assert.equal(L.acharAlvo(lida, loja, 500, 3, 1), null, 'caixa sem conversa');
+});
+
+test('nit: decidirPadrao confere a rota — se a atendente já foi para outro lugar enquanto a leitura andava, nada de replace', async () => {
+  const w = mundoDeMentira();
+  const m = w.mundo;
+  const A = { ...chat(2, 10, 500), last_activity_at: 300 }, B = { ...chat(1, 2, 500), last_activity_at: 250 };
+  m.convs = [A, B]; m.contato = [A, B];
+  m.msgs = { 1: [entrada(11, 200)], 2: [entrada(21, 100)] };
+  m.rota = '/app/accounts/1/conversations/2'; m.sel = A;
+  m.aoBuscar = (u: string) => { if (/conversations\/1\/messages/.test(u)) m.rota = '/app/accounts/1/contacts'; }; // sai para a lista de contatos no meio da leitura
+  await w.passada();
+  assert.deepEqual(m.replaces, []);
 });
