@@ -413,10 +413,10 @@ export async function rodarTesteDaSofia(
      */
     registrarDaFrente?: (passo: PassoDaFrente) => Promise<unknown>;
     /**
-     * O trace do banco do turno (só o Chatwoot, `chatwoot-rastro-do-turno.ts`): as chamadas ao modelo gravam `llm_calls.trace_id` com ele, e a conta por modelo do turno fica ligada
-     * ao rastro. Ausente (o padrão, e todo outro chamador) = `trace_id` nulo, como sempre.
+     * O trace do banco do turno (só a Sofia do Chatwoot, `chatwoot-rastro-do-turno.ts`): as chamadas ao modelo gravam `llm_calls.trace_id` com ele. Ausente (o padrão, e a conversa de
+     * teste, o playground e a prévia dos aprendizados, que NUNCA o passam: ver a cerca em `rastro-so-no-crm.test.ts`) = `trace_id` nulo, como sempre.
      */
-    traceId?: string;
+    traceIdDoRastro?: string;
   } = {},
 ): Promise<ResultadoDoTeste> {
   const promptDeTeste = opts.promptDeTeste;
@@ -544,8 +544,10 @@ operador revisar.`;
             model: a.model,
             messages: a.messages,
             unitId: unit.id,
-            traceId: opts.traceId ?? null,
-            // sem trace de banco no Atende (a não ser o do rastro do turno, `opts.traceId`): a chamada carrega o id do registro do contexto do turno (nulo = como sempre)
+            traceId: null,
+            // só a Sofia do Chatwoot põe o trace do rastro do turno; o sandbox segue sem trace (a cerca de `aprendizados-conversa.test.ts` exige o `traceId: null` acima)
+            ...(opts.traceIdDoRastro ? { traceId: opts.traceIdDoRastro } : {}),
+            // sem trace de banco no Atende: a chamada carrega o id do registro do contexto do turno (nulo = como sempre)
             ...(opts.coletor ? { contextoRegistroId: opts.coletor.id } : {}),
             modelName: a.modelName,
             tools: a.tools as typeof tools,

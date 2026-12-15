@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   CANAL_DO_CRM,
+  categoriaDoErro,
   RASTRO_NULO,
   criarAbridorDoBanco,
   decisaoDoTurno,
@@ -103,6 +104,7 @@ test('erro e rodada sem resposta: FAILED, com a categoria (a mensagem do provedo
   await r1.fechar({ erro: new TypeError('nome Maria Silva telefone 5594999990000') });
   assert.equal(b.fechados[0].d.status, 'FAILED');
   assert.equal(b.fechados[0].d.errorMessage, 'TypeError');
+  assert.equal(categoriaDoErro(new TypeError('x')), 'TypeError');
   assert.ok(!JSON.stringify(b.fechados).includes('Maria'));
   const r2 = await criarAbridorDoBanco(b.banco)({ ...PEDIDO, traceId: 'cw-123-2' });
   await r2.fechar({ resultado: null });
@@ -135,7 +137,7 @@ test('banco que PENDURA: abrir desiste no prazo e o turno segue sem rastro', asy
   const pendurado: BancoDoRastro = { criarTrace: () => new Promise(() => undefined), gravarPassos: async () => undefined, fecharTrace: async () => undefined };
   const t0 = Date.now();
   const rastro = await criarAbridorDoBanco(pendurado)(PEDIDO);
-  assert.equal(rastro, RASTRO_NULO);
+  assert.equal(rastro.traceId, null);
   assert.ok(Date.now() - t0 < 5000);
 });
 
@@ -146,20 +148,34 @@ test('a chave de emergência: ligado por padrão; «desligado» apaga', () => {
   assert.equal(rastroDoTurnoLigado(' OFF '), false);
 });
 
-test('banco LENTO que entra depois do prazo: o trace é fechado como «sem rastro» (não fica RUNNING para sempre)', async () => {
+test('banco LENTO que entra depois do prazo: o turno segue sem ligar o custo, e o trace fecha com o desfecho REAL (não «sucesso» inventado)', async () => {
   const fechados: Array<{ id: string; iaDecision: string; status: string }> = [];
+  const passos: Passo[] = [];
   let entrar: () => void = () => undefined;
   const lento: BancoDoRastro = {
     criarTrace: () => new Promise<void>((r) => (entrar = r)),
-    gravarPassos: async () => undefined,
+    gravarPassos: async (p) => void passos.push(...p),
     fecharTrace: async (id, d) => void fechados.push({ id, iaDecision: d.iaDecision, status: d.status }),
   };
   const rastro = await criarAbridorDoBanco(lento)(PEDIDO);
-  assert.equal(rastro, RASTRO_NULO);
-  entrar(); // o INSERT chega tarde
+  assert.notEqual(rastro, RASTRO_NULO);
+  assert.equal(rastro.traceId, null, 'sem trace_id nas chamadas ao modelo (o INSERT ainda não entrou)');
+  rastro.passo(respondeu);
+  const fim = rastro.fechar({ resultado: null }); // o turno FALHOU
   await new Promise((r) => setImmediate(r));
-  await new Promise((r) => setImmediate(r));
-  assert.deepEqual(fechados, [{ id: PEDIDO.traceId, iaDecision: '__crm_sem_rastro__', status: 'SUCCESS' }]);
+  assert.equal(fechados.length, 0, 'enquanto o INSERT não entra, nada é gravado');
+  entrar();
+  await fim;
+  assert.deepEqual(fechados, [{ id: PEDIDO.traceId, iaDecision: '__crm_rodada_falhou__', status: 'FAILED' }]);
+  assert.equal(passos[0].title, respondeu.title);
+});
+
+test('categoria do erro: prazo, status HTTP, código de rede ou classe; nunca a mensagem', () => {
+  assert.equal(categoriaDoErro(Object.assign(new Error('x'), { name: 'TimeoutError' })), 'prazo_estourado');
+  assert.equal(categoriaDoErro(Object.assign(new Error('paciente Fulano'), { status: 429 })), 'http_429');
+  assert.equal(categoriaDoErro(Object.assign(new Error('y'), { code: 'ECONNRESET' })), 'ECONNRESET');
+  assert.equal(categoriaDoErro(new TypeError('z')), 'TypeError');
+  assert.equal(categoriaDoErro('texto solto com Fulano'), 'erro');
 });
 
 test('o modo (seco/ligado) vai no passo final; o texto cru de erro do provedor nunca vai no passo da frente', async () => {
@@ -169,4 +185,21 @@ test('o modo (seco/ligado) vai no passo final; o texto cru de erro do provedor n
   await rastro.fechar({ resultado: RESULTADO });
   assert.equal((b.passos[b.passos.length - 1].payload as Record<string, unknown>).modo, 'seco');
   assert.ok(!JSON.stringify(b.passos).includes('Fulano'));
+});
+
+test('cerca: só a Sofia do Chatwoot passa o trace do rastro ao núcleo; a conversa de teste, o playground e a prévia dos aprendizados nunca', async () => {
+  const { readFileSync, readdirSync } = await import('node:fs');
+  const { fileURLToPath } = await import('node:url');
+  const raiz = fileURLToPath(new URL('..', import.meta.url));
+  const achados: string[] = [];
+  const andar = (dir: string): void => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const caminho = `${dir}/${e.name}`;
+      if (e.isDirectory()) andar(caminho);
+      else if (e.name.endsWith('.ts') && !e.name.endsWith('.test.ts') && /traceIdDoRastro/.test(readFileSync(caminho, 'utf8'))) achados.push(caminho.replace(raiz, '').replace(/^\//, ''));
+    }
+  };
+  andar(raiz);
+  assert.deepEqual(achados.sort(), ['controllers/playground.controller.ts', 'lib/chatwoot-sofia.ts'], 'quem mais fala em traceIdDoRastro?');
+  assert.ok(/traceId: null/.test(readFileSync(new URL('../controllers/playground.controller.ts', import.meta.url), 'utf8')), 'o `traceId: null` literal do sandbox continua lá');
 });

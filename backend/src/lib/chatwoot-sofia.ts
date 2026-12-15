@@ -78,7 +78,7 @@ import { iaBarataNoCrmEstado, type PassoDaFrente } from '../agent/ia-barata-na-f
 import { RASTRO_NULO, type AbrirRastro, type RastroDoTurno } from './chatwoot-rastro-do-turno.js';
 import type { ColetorDoContexto } from './registro-do-contexto.js';
 import { ID_NOME_NO_CONTATO, LIMITE_DE_GRAVACOES, NOTA_DO_NOME, anotarGravacaoDoNome, decidirNomeDoContato, nomeProvisorio, novoControleDoNome, podeGravarONome } from './chatwoot-nome-do-paciente.js';
-import { automacaoNaCaixa } from './chatwoot-unidades.js';
+import { automacaoNaCaixa, contaDaCaixa } from './chatwoot-unidades.js';
 import { contarRotulos, semRotulosDaEquipe, temConteudo } from './chatwoot-rotulos-da-equipe.js';
 
 export type { ConversaLida, PortaDoChatwoot };
@@ -789,10 +789,11 @@ async function salvarNomeDoContato(p: PedidoDaSofia, deps: DepsDaRodada, respost
 }
 
 export async function rodarSofiaDoChatwoot(p: PedidoDaSofia, deps: DepsDaRodada): Promise<ResultadoDaSofia | null> {
-  const traceId = `cw-${p.conversa}-${Date.now()}`;
+  const traceId = `cw-${contaDaCaixa(p.caixa) ?? 'amb'}-${p.conversa}-${Date.now()}`;
   // o rastro no banco só registra: abrir nunca lança e, se não der, `RASTRO_NULO` deixa o turno exatamente como era
   let rastro: RastroDoTurno = RASTRO_NULO;
-  if (deps.abrirRastro) {
+  // a continuação pedida pelo portão (`chatwoot-um-cerebro`, modo seco) é só rascunho: não é turno respondido e não entra na medida
+  if (deps.abrirRastro && !p.continuacao) {
     try {
       rastro = await deps.abrirRastro({ traceId, unit: p.unit, conversa: p.conversa, caixa: p.caixa, modo: p.modo, continuacao: !!p.continuacao });
     } catch (err) {
@@ -861,7 +862,7 @@ async function rodarSofiaDoChatwootNoTurno(p: PedidoDaSofia, deps: DepsDaRodada,
     maxVoltas: 8,
     ...(p.coletor ? { coletor: p.coletor } : {}),
     // o trace do banco (só quando o rastro abriu): as chamadas ao modelo ficam em llm_calls ligadas ao turno; ausente = `trace_id` nulo, como sempre
-    ...(rastro.traceId ? { traceId: rastro.traceId } : {}),
+    ...(rastro.traceId ? { traceIdDoRastro: rastro.traceId } : {}),
     // chave `ia-barata-na-frente` no CRM (agent/ia-barata-na-frente.ts): com a chave da unidade LIGADA a Sofia que responde o paciente pede a frente (o laço ainda confere unidade, Anthropic e
     // modelo). Desligada (o padrão) a opção nem existe e o laço é o de sempre. Em modo de observação (`seco`: a mensagem não chega ao paciente e as ferramentas são simuladas) a frente NÃO roda: pagaria a Haiku por resposta que ninguém lê e sujaria a contagem por modelo de `llm_calls`. A continuação pedida pelo sistema (`chatwoot-um-cerebro`) fica de fora: não é fala do paciente e não foi medida
     // com a frente. O passo vai ao rastro do turno no banco (`rastro.passo`: execution_steps, o que a conta da IA barata lê), ao rastro em memória e, em nível info, ao log (só o que é preciso para contar: unidade, conversa, quem respondeu, por que

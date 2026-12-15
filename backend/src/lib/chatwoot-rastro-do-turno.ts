@@ -155,13 +155,10 @@ export function criarAbridorDoBanco(banco: BancoDoRastro = bancoDoRastro): Abrir
         });
       const aberto = await comPrazo(criacao, PRAZO_DE_ABRIR_MS);
       if (aberto === 'prazo') {
-        // o INSERT segue por baixo e pode entrar depois: sem dono, ficaria «RUNNING» para sempre (e o painel de turno preso o contaria). Quando entrar, fecha como «sem rastro».
-        void criacao.then(
-          () => banco.fecharTrace(pedido.traceId, { status: 'SUCCESS', latencyMs: 0, iaDecision: '__crm_sem_rastro__' }).catch(() => undefined),
-          () => undefined,
-        );
-        logger.warn({ unit: pedido.unit.slug, conversa: pedido.conversa }, 'chatwoot-rastro: o banco demorou para abrir o rastro do turno; o turno segue sem rastro');
-        return RASTRO_NULO;
+        // o INSERT segue por baixo e pode entrar depois. O turno NÃO espera nem liga as chamadas ao modelo ao trace (`traceId` nulo: a chave estrangeira poderia falhar), mas o rastro
+        // continua valendo: no fim ele espera o INSERT entrar e fecha o trace com o desfecho REAL do turno (nunca um «sucesso» inventado, nunca «RUNNING» para sempre).
+        logger.warn({ unit: pedido.unit.slug, conversa: pedido.conversa }, 'chatwoot-rastro: o banco demorou para abrir o rastro do turno; o turno segue sem ligar o custo ao trace');
+        return rastroAberto(pedido, banco, criacao);
       }
     } catch (err) {
       logger.warn({ err: String(err), unit: pedido.unit.slug, conversa: pedido.conversa }, 'chatwoot-rastro: não consegui abrir o rastro do turno; o turno segue sem rastro');
@@ -171,13 +168,14 @@ export function criarAbridorDoBanco(banco: BancoDoRastro = bancoDoRastro): Abrir
   };
 }
 
-function rastroAberto(pedido: PedidoDoRastro, banco: BancoDoRastro): RastroDoTurno {
+/** `criacaoTardia`: o INSERT do trace ainda não tinha entrado quando o turno começou; o rastro não liga `llm_calls` a ele e só grava depois que ele entrar. */
+function rastroAberto(pedido: PedidoDoRastro, banco: BancoDoRastro, criacaoTardia?: Promise<void>): RastroDoTurno {
   const inicio = Date.now();
   const passos: PassoDaFrente[] = [];
   let meta: MetaDoTurno | null = null;
   let fechado = false;
   return {
-    traceId: pedido.traceId,
+    traceId: criacaoTardia ? null : pedido.traceId,
     passo: (p) => {
       // a mensagem crua do provedor (`erro`) já fica em llm_calls.error_message; aqui nunca (mesmo que quem chama esqueça de tirá-la)
       const { erro: _erro, ...payload } = p.payload;
@@ -190,6 +188,7 @@ function rastroAberto(pedido: PedidoDoRastro, banco: BancoDoRastro): RastroDoTur
       if (fechado) return;
       fechado = true;
       try {
+        if (criacaoTardia && !(await criacaoTardia.then(() => true, () => false))) return; // o trace nunca entrou: não há o que fechar
         const quem = quemRespondeuNoTurno(passos);
         const decisao: DecisaoDoTurno = erro ? '__crm_rodada_falhou__' : decisaoDoTurno(resultado);
         const falhou = !!erro || decisao === '__crm_rodada_falhou__' || decisao === '__crm_sem_resposta__';
@@ -220,7 +219,7 @@ function rastroAberto(pedido: PedidoDoRastro, banco: BancoDoRastro): RastroDoTur
               latencyMs: Date.now() - inicio,
               iaDecision: decisao,
               // só a categoria do erro: a mensagem do provedor fica em llm_calls.error_message
-              ...(erro ? { errorMessage: erro instanceof Error ? erro.name : 'erro' } : decisao === '__crm_rodada_falhou__' ? { errorMessage: 'a rodada falhou: o modelo não respondeu' } : decisao === '__crm_sem_resposta__' ? { errorMessage: 'sem resposta: as ferramentas agiram e o modelo falhou' } : {}),
+              ...(erro ? { errorMessage: categoriaDoErro(erro) } : decisao === '__crm_rodada_falhou__' ? { errorMessage: 'a rodada falhou: o modelo não respondeu' } : decisao === '__crm_sem_resposta__' ? { errorMessage: 'sem resposta: as ferramentas agiram e o modelo falhou' } : {}),
             });
             return 'ok' as const;
           })(),
@@ -237,4 +236,18 @@ function rastroAberto(pedido: PedidoDoRastro, banco: BancoDoRastro): RastroDoTur
 /** Chave de emergência: `CHATWOOT_RASTRO_DO_TURNO=desligado` desliga a gravação sem deploy de código (padrão: ligado). */
 export function rastroDoTurnoLigado(raw: string | undefined = process.env.CHATWOOT_RASTRO_DO_TURNO): boolean {
   return !['desligado', 'off', '0', 'false', 'nao', 'não'].includes((raw ?? '').trim().toLowerCase());
+}
+
+/**
+ * A categoria do erro do turno, SEM texto livre (a mensagem do provedor pode citar a conversa e já fica em `llm_calls.error_message`): prazo estourado, status HTTP, código de
+ * rede/sistema (`ECONNRESET`…) ou, no fim, o nome da classe.
+ */
+export function categoriaDoErro(erro: unknown): string {
+  if (!erro || typeof erro !== 'object') return 'erro';
+  const e = erro as { name?: unknown; status?: unknown; statusCode?: unknown; code?: unknown };
+  if (e.name === 'AbortError' || e.name === 'TimeoutError') return 'prazo_estourado';
+  const http = [e.status, e.statusCode].find((n): n is number => typeof n === 'number' && n >= 100 && n <= 599);
+  if (http) return `http_${http}`;
+  if (typeof e.code === 'string' && /^[A-Z][A-Z0-9_]{2,40}$/.test(e.code)) return e.code;
+  return typeof e.name === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,40}$/.test(e.name) ? e.name : 'erro';
 }
