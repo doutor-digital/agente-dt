@@ -110,7 +110,7 @@ test('estado: digitando vale 12 s, online 90 s; offline apaga na hora; só a con
 
 // ── achar a conversa ────────────────────────────────────────────────────────────────────────────
 
-test('achar: guarda o resultado (e o «sem conversa» por menos tempo), junta pedidos iguais e respeita o teto por minuto', async () => {
+test('achar: guarda o resultado (e o «sem conversa» por bem menos tempo), junta pedidos iguais e respeita o teto por minuto', async () => {
   let chamadas = 0;
   const porta = { alvo: async (_c: number, t: string) => (chamadas++, t.endsWith('0001') ? { conversa: 55, sourceId: 'x' } : null) };
   const mem = P.novaMemoriaDaPresenca();
@@ -123,10 +123,14 @@ test('achar: guarda o resultado (e o «sem conversa» por menos tempo), junta pe
   assert.equal(chamadas, 2, 'passados 3 min a conversa é buscada de novo (o paciente pode ter aberto outra)');
   chamadas = 1; // o resto do teste conta a partir daqui
   assert.equal(await P.acharConversa(porta, mem, 21, '5511999990002', 3000), null);
-  assert.equal(await P.acharConversa(porta, mem, 21, '5511999990002', 3000 + 60_000), null);
-  assert.equal(chamadas, 2, 'o «sem conversa» fica 2 min');
-  await P.acharConversa(porta, mem, 21, '5511999990002', 3000 + 3 * 60_000);
+  assert.equal(await P.acharConversa(porta, mem, 21, '5511999990002', 3000 + 10_000), null);
+  assert.equal(chamadas, 2, 'o «sem conversa» fica só 15 s (o lead novo não pode ficar escondido)');
+  await P.acharConversa(porta, mem, 21, '5511999990002', 3000 + 20_000);
   assert.equal(chamadas, 3);
+  await P.acharConversa(porta, mem, 21, '5511999990002', 3000 + 20_000 + 20_000);
+  assert.equal(chamadas, 3, 'a 2ª negativa dobra: 30 s');
+  await P.acharConversa(porta, mem, 21, '5511999990002', 3000 + 20_000 + 31_000);
+  assert.equal(chamadas, 4);
   const cheia = P.novaMemoriaDaPresenca();
   let n = 0;
   const outra = { alvo: async () => (n++, null) };
@@ -134,6 +138,19 @@ test('achar: guarda o resultado (e o «sem conversa» por menos tempo), junta pe
   assert.equal(await P.acharConversa(outra, cheia, 21, '5511888880001', 10_000), 'limite', '9ª busca nova no mesmo minuto');
   assert.equal(n, 8);
   assert.notEqual(await P.acharConversa(outra, cheia, 21, '5511888880001', 10_000 + 61_000), 'limite', 'passado o minuto, volta');
+});
+
+test('achar: o teto de buscas novas é POR CONTA (uma conta que fala muito não gasta a vez das outras) e «só cache» nunca abre busca nova', async () => {
+  const mem = P.novaMemoriaDaPresenca();
+  let n = 0;
+  const porta = { alvo: async () => (n++, { conversa: 1, sourceId: 's' }) };
+  for (let i = 0; i < 8; i++) await P.acharConversa(porta, mem, 21, `55119999${String(i).padStart(5, '0')}`, 10_000, { conta: 2 });
+  assert.equal(await P.acharConversa(porta, mem, 21, '5511777770001', 10_000, { conta: 2 }), 'limite');
+  assert.notEqual(await P.acharConversa(porta, mem, 31, '5511777770002', 10_000, { conta: 3 }), 'limite', 'a conta 3 tem a cota dela');
+  const antes = n;
+  assert.equal(await P.acharConversa(porta, mem, 21, '5511666660001', 10_000, { conta: 9, soCache: true }), 'sem-cache');
+  assert.equal(n, antes, 'soCache não chamou o Chatwoot');
+  assert.deepEqual(await P.acharConversa(porta, mem, 21, '55119999' + '00000', 10_001, { conta: 2, soCache: true }), { conversa: 1, sourceId: 's' }, 'com a conversa guardada, soCache serve');
 });
 
 test('achar: o telefone com e sem o 9 é a mesma pessoa (mesma chave de busca)', async () => {
@@ -164,6 +181,69 @@ test('webhook: com a conta na chave guarda o estado da conversa da caixa da inst
   assert.deepEqual(loja.vivas(2, 1_000_001), { 88: 'digitando' });
   await P.registrarPresencaDoWebhook(aviso({ [jid('5511999990001')]: { lastKnownPresence: 'unavailable' } }), d);
   assert.deepEqual(loja.vivas(2, 1_000_001), {}, 'offline apaga');
+});
+
+test('webhook: «online»/«paused»/«offline» NÃO abrem busca no Chatwoot (só digitando e gravando); depois de achada, o online vale', async () => {
+  preparar('2');
+  let buscas = 0;
+  const { loja, d } = deps({ alvo: async () => (buscas++, { conversa: 88, sourceId: 'src' }) });
+  for (const estado of ['available', 'paused', 'unavailable']) await P.registrarPresencaDoWebhook(aviso({ [jid('5511999990001')]: { lastKnownPresence: estado } }), d);
+  assert.equal(buscas, 0, 'nenhuma leitura no Chatwoot por causa de online/offline');
+  assert.equal(P._contadoresDaPresenca().semCache, 3);
+  await P.registrarPresencaDoWebhook(aviso({ [jid('5511999990001')]: { lastKnownPresence: 'composing' } }), d);
+  assert.equal(buscas, 1);
+  await P.registrarPresencaDoWebhook(aviso({ [jid('5511999990001')]: { lastKnownPresence: 'available' } }), d);
+  assert.equal(buscas, 1);
+  assert.deepEqual(loja.vivas(2, 1_000_001), { 88: 'online' });
+});
+
+test('achar: a validade conta do relógio de DEPOIS da busca (fila lenta não nasce vencida) e a conversa renovada por sinal vivo vale até 10 min', async () => {
+  const mem = P.novaMemoriaDaPresenca();
+  let relogio = 1000;
+  const lenta = { alvo: async () => { relogio += 20_000; return null; } };
+  await P.acharConversa(lenta, mem, 21, '5511999990005', 1000, { relogio: () => relogio });
+  let chamadas = 0;
+  const outra = { alvo: async () => (chamadas++, null) };
+  await P.acharConversa(outra, mem, 21, '5511999990005', 21_000 + 5_000, { relogio: () => 26_000 });
+  assert.equal(chamadas, 0, 'o «sem conversa» valeu a partir do fim da busca (15 s depois de 21 s)');
+  const achada = { alvo: async () => ({ conversa: 5, sourceId: 's' }) };
+  await P.acharConversa(achada, mem, 21, '5511999990006', 0);
+  P.renovarAlvo(mem, 21, '5511999990006', 100_000, 190_000);
+  assert.ok(await P.acharConversa(outra, mem, 21, '5511999990006', 150_000, { soCache: true }) !== 'sem-cache', 'renovado');
+  P.renovarAlvo(mem, 21, '5511999990006', 700_000, 800_000);
+  assert.equal(await P.acharConversa(outra, mem, 21, '5511999990006', 750_000, { soCache: true }), 'sem-cache', 'depois de 10 min achada não renova mais');
+});
+
+test('mapa de estados: quem recebe estado novo vai para o fim (o expulso é o MENOS recentemente atualizado)', () => {
+  const s = new P.PresencaPorConversa();
+  for (let i = 1; i <= P.MAX_CONVERSAS_NO_MAPA; i++) s.registrar(2, i, 'online', 1000);
+  s.registrar(2, 1, 'digitando', 1500); // a mais antiga acabou de ser atualizada
+  s.registrar(2, 99999, 'online', 1600); // o mapa está cheio: sai uma
+  const v = s.vivas(2, 2000);
+  assert.equal(v['1'], 'digitando', 'a conversa ativa fica');
+  assert.equal(v['2'], undefined, 'sai a segunda, que estava parada');
+});
+
+test('mapa de estados: tem teto explícito (vencido sai primeiro, depois o mais antigo)', () => {
+  const s = new P.PresencaPorConversa();
+  for (let i = 1; i <= P.MAX_CONVERSAS_NO_MAPA + 50; i++) s.registrar(2, i, 'online', 1000);
+  assert.equal(Object.keys(s.vivas(2, 2000)).length, P.MAX_CONVERSAS_NO_MAPA);
+  assert.equal(s.vivas(2, 2000)['1'], undefined, 'o mais antigo saiu');
+  assert.equal(s.vivas(2, 2000)[String(P.MAX_CONVERSAS_NO_MAPA + 50)], 'online');
+  const v = new P.PresencaPorConversa();
+  for (let i = 1; i <= P.MAX_CONVERSAS_NO_MAPA; i++) v.registrar(2, i, 'digitando', 0); // todos vencem em 12 s
+  v.registrar(2, 99999, 'online', 100_000);
+  assert.deepEqual(Object.keys(v.vivas(2, 100_001)), ['99999'], 'o vencido saiu antes de qualquer vivo');
+});
+
+test('webhook: se a busca demorou tanto que o «digitando» já passou, o estado velho NÃO é mostrado (e a conversa fica guardada para o próximo)', async () => {
+  preparar('2');
+  let agora = 1_000_000;
+  const { loja, d } = deps({ alvo: async () => { agora += 9_000; return { conversa: 88, sourceId: 'src' }; } }, () => agora);
+  assert.equal(await P.registrarPresencaDoWebhook(aviso({ [jid('5511999990001')]: { lastKnownPresence: 'composing' } }), d), 0);
+  assert.deepEqual(loja.vivas(2, agora), {});
+  assert.equal(P._contadoresDaPresenca().atrasado, 1);
+  assert.equal(await P.registrarPresencaDoWebhook(aviso({ [jid('5511999990001')]: { lastKnownPresence: 'composing' } }), d), 1, 'o próximo aviso usa a conversa guardada, sem nova busca');
 });
 
 test('webhook: DESLIGADO (sem a chave, ou conta fora da lista) não toca no Chatwoot nem guarda nada', async () => {

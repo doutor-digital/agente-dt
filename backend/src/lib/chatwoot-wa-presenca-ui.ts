@@ -20,7 +20,7 @@ import { contasDaPresencaWa } from './chatwoot-wa-presenca.js';
 const PRESENCA_JS = String.raw`(function(){
   if (window.top !== window || window.__waPresencaDD) return; window.__waPresencaDD = 1;
   var AGENTE = __AGENTE__, CONTAS = __CONTAS__, ESTILO = 'data-dd-pres-estilo', MARCA_LINHA = 'data-dd-pres-dig', ID_TOPO = 'dd-pres-status';
-  var PEDIR_MS = 4000, PASSAR_MS = 1500, VALE_MS = 15000, DESLIGADO_MS = 300000, RECUO_MS = 60000;
+  var PEDIR_MS = 4000, PASSAR_MS = 1500, VALE_MS = 15000, DESLIGADO_MS = 300000, RECUO_MS = 60000, RECUO_REDE_MS = 15000;
   var ultima = { conta: null, em: 0, mapa: {} }, pedindo = false, calarAte = 0, seq = 0, aplicada = 0;
 
   function sessao(){
@@ -112,8 +112,8 @@ const PRESENCA_JS = String.raw`(function(){
         if (!r.ok) { calarAte = Date.now() + RECUO_MS; return null; }
         return r.json();
       })
-      .then(function(j){ if (j && j.conversas && typeof j.conversas === 'object' && meu > aplicada) { aplicada = meu; ultima = { conta: conta, em: Date.now(), mapa: j.conversas }; passar(); } })
-      .catch(function(){})
+      .then(function(j){ if (j && j.conversas && typeof j.conversas === 'object' && meu > aplicada) { aplicada = meu; ultima = { conta: conta, em: Date.now(), mapa: j.conversas }; try { passar(); } catch (e) {} } })
+      .catch(function(){ calarAte = Date.now() + RECUO_REDE_MS; }) // erro de rede ou resposta torta: recua um pouco (nunca insiste a cada 4 s; a queda curta de wi-fi não apaga o indicador por um minuto)
       .then(function(){ clearTimeout(teto); pedindo = false; });
   }
 

@@ -173,18 +173,20 @@ export interface PortaDaLida {
   marcar(identificador: string, alvo: Alvo): Promise<void>;
 }
 
-export function portaDoChatwoot(ctx: ContextoChatwoot): PortaDaLida {
+/** `origem`/`baixa`: quem pede (conta no log do Chatwoot) e se é trabalho de FUNDO (passa pelo freio de `chatwoot-limite`). Sem eles, o comportamento de sempre. */
+export function portaDoChatwoot(ctx: ContextoChatwoot, o: { origem?: string; baixa?: boolean } = {}): PortaDaLida {
+  const extra = { ...(o.origem ? { origem: o.origem } : {}), ...(o.baixa ? { baixa: true } : {}) };
   return {
     async inboxIdentifier(caixa) {
-      const r = (await chamar(ctx, 'GET', `inboxes/${caixa}`)) as { inbox_identifier?: unknown } | null;
+      const r = (await chamar(ctx, 'GET', `inboxes/${caixa}`, extra)) as { inbox_identifier?: unknown } | null;
       return typeof r?.inbox_identifier === 'string' && r.inbox_identifier ? r.inbox_identifier : null;
     },
     async alvo(caixa, telefone) {
-      const busca = (await chamar(ctx, 'GET', 'contacts/search', { query: { q: telefone.slice(-8) } })) as { payload?: any[] } | null;
+      const busca = (await chamar(ctx, 'GET', 'contacts/search', { query: { q: telefone.slice(-8) }, ...extra })) as { payload?: any[] } | null;
       const contatos = (busca?.payload ?? []).filter((c) => typeof c?.phone_number === 'string' && mesmoTelefone(c.phone_number, telefone));
       let melhor: { conversa: number; contato: number; atividade: number } | null = null;
       for (const c of contatos) {
-        const r = (await chamar(ctx, 'GET', `contacts/${Number(c.id)}/conversations`)) as { payload?: any[] } | null;
+        const r = (await chamar(ctx, 'GET', `contacts/${Number(c.id)}/conversations`, extra)) as { payload?: any[] } | null;
         for (const conv of r?.payload ?? []) {
           if (Number(conv?.inbox_id) !== caixa) continue;
           const atividade = Number(conv?.last_activity_at) || 0;
@@ -192,7 +194,7 @@ export function portaDoChatwoot(ctx: ContextoChatwoot): PortaDaLida {
         }
       }
       if (!melhor) return null;
-      const ci = (await chamar(ctx, 'GET', `contacts/${melhor.contato}/contactable_inboxes`)) as { payload?: any[] } | null;
+      const ci = (await chamar(ctx, 'GET', `contacts/${melhor.contato}/contactable_inboxes`, extra)) as { payload?: any[] } | null;
       const sourceId = (ci?.payload ?? []).find((x) => Number(x?.inbox?.id) === caixa)?.source_id;
       return typeof sourceId === 'string' && sourceId ? { conversa: melhor.conversa, sourceId } : null;
     },
@@ -378,7 +380,7 @@ export async function processarEntrega(
 /** A memória é uma só (as chaves já levam a caixa, que é única na instalação); a PORTA é uma por conta do Chatwoot. */
 const memoriaDaLida = novaMemoriaDaLida();
 const keyIdsDaEntrega = novaMemoriaDaEntrega();
-const portasDaLida = new Map<number, { assinatura: string; porta: PortaDaLida }>();
+const portasDaLida = new Map<string, { assinatura: string; porta: PortaDaLida }>();
 
 /** Só para os testes. */
 export const esquecerPortasDaLida = (): void => portasDaLida.clear();
@@ -388,16 +390,17 @@ export const esquecerPortasDaLida = (): void => portasDaLida.clear();
  * Parauapebas: o contexto do ambiente, como sempre. A porta guardada vale enquanto a conta, o endereço e o token forem os mesmos: se a
  * configuração recarregou e algum mudou, a porta é refeita (a memória não tem nada da conta, então não se perde).
  */
-export function portaDaLidaDaCaixa(caixa: number, e: NodeJS.ProcessEnv = process.env): PortaDaLida | null {
+export function portaDaLidaDaCaixa(caixa: number, e: NodeJS.ProcessEnv = process.env, o: { origem?: string; baixa?: boolean } = {}): PortaDaLida | null {
   const base = contextoDoAmbiente(e);
   if (!base) return null;
   const ctx = contextoDaCaixa(base, caixa, e);
   if (!ctx?.conta) return null;
   const assinatura = [ctx.conta.url, ctx.conta.conta, ctx.conta.token].join('\u0000');
-  const guardada = portasDaLida.get(ctx.conta.conta);
+  const k = `${ctx.conta.conta}:${o.origem ?? ''}:${o.baixa ? 'b' : ''}`;
+  const guardada = portasDaLida.get(k);
   if (guardada && guardada.assinatura === assinatura) return guardada.porta;
-  const porta = portaDoChatwoot(ctx);
-  portasDaLida.set(ctx.conta.conta, { assinatura, porta });
+  const porta = portaDoChatwoot(ctx, o);
+  portasDaLida.set(k, { assinatura, porta });
   return porta;
 }
 

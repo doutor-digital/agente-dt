@@ -10,7 +10,7 @@
  *  - NASCE DESLIGADO: só vale nas contas de `CHATWOOT_WA_PRESENCA_CONTAS` (ids separados por vírgula). Fora delas o aviso é ignorado sem tocar no Chatwoot.
  *  - Só a instância de uma caixa conhecida; a conta e a conversa saem da CAIXA (nunca de outra unidade). Grupo e `@lid` (sem telefone) ficam de fora, só contados.
  *  - O estado tem VALIDADE (digitando/gravando 12 s, online 90 s) e expira sozinho: um aviso perdido nunca deixa «digitando…» preso. `offline` apaga na hora.
- *  - Achar a conversa gasta 3 leituras no Chatwoot: o resultado fica guardado (3 min; «sem conversa» 2 min) e há um teto de buscas novas por minuto.
+ *  - Achar a conversa gasta 3 leituras no Chatwoot: o resultado fica guardado (3 min, renovado enquanto o paciente dá sinal e até 10 min; «sem conversa» 15 s, dobrando até 2 min) e há um teto de buscas novas por minuto POR CONTA. Só «digitando» e «gravando» abrem busca nova; online/paused/offline só usam o que já está guardado.
  *  - Só contagem no log (nunca telefone, nome nem texto): `evolution-presenca: resumo` a cada 5 min com atividade — é com ele que se prova se a Evolution entrega o «digitando» sem pedido de inscrição.
  */
 import { logger } from './logger.js';
@@ -28,7 +28,12 @@ export function contasDaPresencaWa(env: NodeJS.ProcessEnv = process.env): number
 export const VALIDADE_MS: Readonly<Record<Exclude<EstadoDePresenca, 'offline'>, number>> = { digitando: 12_000, gravando: 12_000, online: 90_000 };
 // curtos de propósito: o paciente que volta abre OUTRA conversa na mesma caixa, e o alvo guardado seria o da velha (a busca nova custa 3 leituras, e há teto por minuto)
 const ALVO_VALE_MS = 3 * 60_000;
-const SEM_CONVERSA_VALE_MS = 2 * 60_000;
+// o «sem conversa» é CURTO: o lead novo que acabou de escrever pode ainda não ter conversa na 1ª tentativa, e o 1º «digitando» dele não pode ficar 2 min escondido
+const SEM_CONVERSA_VALE_MS = 15_000;
+const SEM_CONVERSA_TETO_MS = 2 * 60_000;
+const RENOVA_ATE_MS = 10 * 60_000;
+/** o teto de conversas guardadas no mapa de estados (o vencido sai primeiro; passando disso sai o mais antigo) */
+export const MAX_CONVERSAS_NO_MAPA = 2000;
 const BUSCAS_NOVAS_POR_MINUTO = 8;
 
 // ── o aviso da Evolution (puro) ───────────────────────────────────────────────────────────────
@@ -100,6 +105,11 @@ export class PresencaPorConversa {
       this.m.delete(k);
       return;
     }
+    this.m.delete(k); // reinserir leva a chave ao fim: o mais antigo é o MENOS recentemente atualizado
+    if (this.m.size >= MAX_CONVERSAS_NO_MAPA) {
+      for (const [kk, v] of this.m) if (v.ate <= agora) this.m.delete(kk);
+      while (this.m.size >= MAX_CONVERSAS_NO_MAPA) this.m.delete(this.m.keys().next().value as string); // ainda cheio: sai o mais antigo
+    }
     this.m.set(k, { estado, ate: agora + VALIDADE_MS[estado] });
   }
 
@@ -134,30 +144,47 @@ export interface PortaDaPresenca {
 interface Guardado {
   alvo: Alvo | null;
   ate: number;
+  /** quando a conversa foi ACHADA (o cache renovado pelo uso nunca passa de 10 min dela: o paciente pode ter aberto outra conversa) */
+  achadoEm: number;
+  /** buscas seguidas sem conversa (o «sem conversa» dobra: 15 s, 30 s, 60 s, até 2 min) */
+  negativas: number;
 }
 
 export interface MemoriaDaPresenca {
   alvos: Map<string, Guardado>;
   emVoo: Map<string, Promise<Alvo | null>>;
-  buscas: number[];
+  /** as buscas novas do último minuto, POR CONTA (a conta que mais fala não gasta a vez das outras) */
+  buscas: Map<number, number[]>;
 }
-export const novaMemoriaDaPresenca = (): MemoriaDaPresenca => ({ alvos: new Map(), emVoo: new Map(), buscas: [] });
+export const novaMemoriaDaPresenca = (): MemoriaDaPresenca => ({ alvos: new Map(), emVoo: new Map(), buscas: new Map() });
 
-/** `'limite'` = o teto de buscas novas por minuto acabou (o aviso é descartado; o próximo, do mesmo telefone, tenta de novo). */
-export async function acharConversa(porta: PortaDaPresenca, mem: MemoriaDaPresenca, caixa: number, telefone: string, agora: number): Promise<Alvo | null | 'limite'> {
+/**
+ * `'limite'` = o teto de buscas novas por minuto DESTA CONTA acabou (o aviso é descartado; o próximo, do mesmo telefone, tenta de novo).
+ * `'sem-cache'` = `soCache` e a conversa não está guardada (não abre busca nova).
+ */
+export async function acharConversa(porta: PortaDaPresenca, mem: MemoriaDaPresenca, caixa: number, telefone: string, agora: number, o: { conta?: number; soCache?: boolean; relogio?: () => number } = {}): Promise<Alvo | null | 'limite' | 'sem-cache'> {
   const chave = `${caixa}:${chaveDoTelefone(telefone) ?? telefone}`;
   const g = mem.alvos.get(chave);
   if (g && g.ate > agora) return g.alvo;
   const andando = mem.emVoo.get(chave);
   if (andando) return andando;
-  mem.buscas = mem.buscas.filter((t) => agora - t < 60_000);
-  if (mem.buscas.length >= BUSCAS_NOVAS_POR_MINUTO) return 'limite';
-  mem.buscas.push(agora);
+  if (o.soCache) return 'sem-cache';
+  const conta = o.conta ?? 0;
+  const recentes = (mem.buscas.get(conta) ?? []).filter((t) => agora - t < 60_000);
+  if (recentes.length >= BUSCAS_NOVAS_POR_MINUTO) {
+    mem.buscas.set(conta, recentes);
+    return 'limite';
+  }
+  mem.buscas.set(conta, [...recentes, agora]);
   if (mem.alvos.size > 500) mem.alvos.clear();
   const p = porta
     .alvo(caixa, telefone)
     .then((alvo) => {
-      mem.alvos.set(chave, { alvo, ate: agora + (alvo ? ALVO_VALE_MS : SEM_CONVERSA_VALE_MS) });
+      // a validade conta do relógio de DEPOIS da busca (ela pode ter levado segundos)
+      const t = o.relogio ? o.relogio() : agora;
+      const negativas = alvo ? 0 : (g?.negativas ?? 0) + 1;
+      const vale = alvo ? ALVO_VALE_MS : Math.min(SEM_CONVERSA_TETO_MS, SEM_CONVERSA_VALE_MS * 2 ** (negativas - 1));
+      mem.alvos.set(chave, { alvo, ate: t + vale, achadoEm: t, negativas });
       return alvo;
     })
     .finally(() => mem.emVoo.delete(chave));
@@ -165,9 +192,15 @@ export async function acharConversa(porta: PortaDaPresenca, mem: MemoriaDaPresen
   return p; // falha do Chatwoot não fica guardada: quem chamou trata, o próximo aviso tenta de novo
 }
 
+/** Há sinal vivo deste paciente: segura a conversa achada no cache (até 10 min depois de achada) para o «offline» e o «online» seguintes não perderem o alvo. */
+export function renovarAlvo(mem: MemoriaDaPresenca, caixa: number, telefone: string, agora: number, ateMs: number): void {
+  const g = mem.alvos.get(`${caixa}:${chaveDoTelefone(telefone) ?? telefone}`);
+  if (g?.alvo && agora - g.achadoEm < RENOVA_ATE_MS && g.ate < ateMs) g.ate = ateMs;
+}
+
 // ── contadores para o log (só números) ────────────────────────────────────────────────────────
 
-const zerar = () => ({ digitando: 0, gravando: 0, online: 0, offline: 0, grupo: 0, soLid: 0, semEstado: 0, semConversa: 0, limite: 0, guardados: 0, foraDaLista: 0 });
+const zerar = () => ({ digitando: 0, gravando: 0, online: 0, offline: 0, grupo: 0, soLid: 0, semEstado: 0, semConversa: 0, limite: 0, semCache: 0, atrasado: 0, guardados: 0, foraDaLista: 0 });
 let contadores = zerar();
 let ultimoResumo = 0;
 const RESUMO_A_CADA_MS = 5 * 60_000;
@@ -200,7 +233,8 @@ export interface DepsDaPresenca {
 }
 
 const memoriaPadrao = novaMemoriaDaPresenca();
-export const depsPadrao = (): DepsDaPresenca => ({ env: process.env, agora: Date.now, porta: (caixa) => portaDaLidaDaCaixa(caixa), mem: memoriaPadrao, loja: presencas });
+export const depsPadrao = (): DepsDaPresenca => ({ env: process.env, agora: Date.now, // só `origem` (a conta no log do Chatwoot); NÃO vai pelo freio de fundo: a fila dele é a da régua/CAPI/agenda, e o «digitando» dura 12 s
+  porta: (caixa) => portaDaLidaDaCaixa(caixa, process.env, { origem: 'wa-presenca' }), mem: memoriaPadrao, loja: presencas });
 
 /** A conta do Chatwoot da caixa: número, a do ambiente (`null` na unidade sem conta própria) ou `undefined` (caixa sem unidade válida: recusa). */
 function contaDaCaixaDaPresenca(caixa: number, env: NodeJS.ProcessEnv): number | undefined {
@@ -238,13 +272,21 @@ export async function registrarPresencaDoWebhook(corpo: unknown, deps?: DepsDaPr
       const porta = d.porta(caixa);
       if (!porta) continue;
       try {
-        const alvo = await acharConversa(porta, d.mem, caixa, a.telefone, agora);
+        // só «digitando»/«gravando» abrem busca nova no Chatwoot (3 leituras); online, paused e offline só usam a conversa já guardada
+        const alvo = await acharConversa(porta, d.mem, caixa, a.telefone, agora, { conta, relogio: d.agora, soCache: a.estado !== 'digitando' && a.estado !== 'gravando' });
         if (alvo === 'limite') contadores.limite++;
+        else if (alvo === 'sem-cache') contadores.semCache++;
         else if (!alvo) contadores.semConversa++;
         else {
-          d.loja.registrar(conta, alvo.conversa, a.estado, d.agora()); // o relógio de DEPOIS da busca (ela pode ter levado segundos): a validade conta daqui
-          contadores.guardados++;
-          guardados++;
+          const depois = d.agora();
+          // a busca demorou tanto que o «digitando» já passou (a validade dele é de 12 s): não se mostra um estado velho
+          if ((a.estado === 'digitando' || a.estado === 'gravando') && depois - agora > VALIDADE_MS.digitando / 2) contadores.atrasado++;
+          else {
+            d.loja.registrar(conta, alvo.conversa, a.estado, depois);
+            renovarAlvo(d.mem, caixa, a.telefone, depois, depois + VALIDADE_MS.online + 10_000);
+            contadores.guardados++;
+            guardados++;
+          }
         }
       } catch (err) {
         logger.warn({ status: (err as { status?: number })?.status ?? null, erro: (err as Error)?.name ?? 'Error' }, 'evolution-presenca: não achei a conversa (ignorado)');
