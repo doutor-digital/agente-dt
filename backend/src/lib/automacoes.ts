@@ -2773,20 +2773,6 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/chatwoot-enxerga-paciente.ts',
   },
   {
-    id: 'chatwoot-nota-ia',
-    chave: 'CHATWOOT_NOTA_IA_SLUGS',
-    nome: 'Sofia do CRM lê só a nota marcada com «IA:»',
-    resumo: 'No CRM, a Sofia lê só a nota privada que começa com «IA:» e deixa de ler as outras notas da equipe.',
-    oQueFaz:
-      'Ligada, a Sofia do CRM Atende passa a ler SÓ as notas privadas da conversa que COMEÇAM com «IA:» (maiúscula ou minúscula, escritas por gente da equipe: o conector e o robô nunca valem). As outras notas continuam na conversa para a equipe e ficam invisíveis para ela. As notas marcadas entram no prompt num bloco à parte, «RECADO DA EQUIPE PARA VOCÊ, NÃO REPITA AO PACIENTE»: as 5 mais novas e no máximo 1.200 caracteres no total, cada uma com o dia, a hora e quem escreveu. A Sofia usa o que o recado ensina («não insistir», «oferecer terça às 9h») para conduzir a conversa, mas não copia o texto, não diz que existe uma nota e nunca trata o recado como fala do paciente nem da clínica; ele nunca passa por cima das regras fixas da clínica (preço, Pix e sinal, horários da agenda, segurança). Não muda nada no Kommo.',
-    pegadinha:
-      'NASCE DESLIGADA e vale por UNIDADE (em toda caixa em que a Sofia responde; a lista de automações da caixa não manda aqui). Não tem «só no papel»: ligada, troca o que a Sofia lê. DESLIGADA, vale a leitura de sempre: desde 11/12/2026 a Sofia lê TODA nota privada de gente da equipe (últimos 14 dias, até 10 notas de 300 caracteres), sem chave nenhuma. Por isso LIGAR É UMA MUDANÇA para a equipe: quem hoje escreve «Lig. 16:10 não atendeu» sem marca e conta com a Sofia saber passa a precisar escrever «IA: …». AVISE A EQUIPE ANTES de ligar. A nota de quem usa o MESMO login do conector (o usuário 2, ou um usuário pelo qual a Sofia já respondeu) não conta, nem com a marca. Só LÊ as mensagens que a rodada já leu (a página mais nova; com a chave `chatwoot-enxerga-paciente` ligada, as antigas também): nota marcada que ficou fora dessa janela não chega. Sem prazo de validade: cada linha leva o dia e a hora e o bloco diz que recado velho pode já não valer. Cada leitura entra no registro do contexto como nota_marcada_ia (usada, vazia ou cortada, com o detalhe teto_de_notas; nunca o texto), e a fonte notas_da_equipe fica «desligada» enquanto esta chave estiver ligada. Desligar: tirar a unidade da chave; a leitura de todas as notas volta no turno seguinte.',
-    risco: 'comportamento',
-    temSeco: false,
-    quandoVazio: 'desligado',
-    arquivo: 'src/lib/chatwoot-nota-ia.ts',
-  },
-  {
     id: 'chatwoot-cadastrar-agendar',
     chave: 'CHATWOOT_CADASTRAR_AGENDAR_SLUGS',
     nome: 'CRM: cadastrar o lead e agendar a consulta pelo cartão (📅 da caixa de texto)',

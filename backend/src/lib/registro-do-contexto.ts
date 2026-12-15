@@ -53,8 +53,6 @@ export const FONTES = [
   'franquia_pelo_telefone',
   // Atende: as notas PRIVADAS que a equipe escreveu na conversa (só as de gente; chatwoot-notas-da-equipe.ts): quantas entraram e quantas havia na janela
   'notas_da_equipe',
-  // Atende, chave `chatwoot-nota-ia`: as notas privadas que COMEÇAM com «IA:» (chatwoot-nota-ia.ts), no lugar das de gente; quantas entraram e quantas havia. Nunca o texto
-  'nota_marcada_ia',
   // Atende, chave `chatwoot-ja-respondido`: quantos dos 3 temas («tempo de dor», «cidade», «impacto na rotina») o paciente já respondeu na conversa; nunca o texto dele
   'ja_respondido',
 ] as const;
