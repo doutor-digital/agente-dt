@@ -21,7 +21,11 @@ const marcar = (soEquipe: boolean) => U.aplicarConfigs([{ ...U.SEMENTE_PARAUAPEB
 afterEach(() => {
   U.aplicarConfigs([U.SEMENTE_PARAUAPEBAS]);
   IA.esquecerEstadosDaIa();
+  delete process.env.EQUIPE_ENTROU_FICA_SLUGS;
 });
+
+/** O comportamento de ANTES da regra «a equipe entrou» (resolver a conversa devolve à Sofia): nenhuma clínica está na lista da regra «fica». */
+const comoEraAntes = () => void (process.env.EQUIPE_ENTROU_FICA_SLUGS = 'nenhuma-clinica');
 
 // ── as peças: pausar / reativar / quem lê o aviso ───────────────────────────────────────────────────────────────
 
@@ -88,7 +92,7 @@ function chatwootFalso(estado: { labels: string[]; status: string }, escritas: s
     if (/\/labels$/.test(u.pathname)) escritas.push(`etiquetas ${(b.labels ?? []).join(',')}`);
     else if (/\/assignments$/.test(u.pathname)) escritas.push(`atribuiu ${b.assignee_id}`);
     else if (/\/custom_attributes$/.test(u.pathname)) escritas.push('atributos');
-    else if (/\/messages$/.test(u.pathname) && b.private) escritas.push(`nota ${String(b.content).slice(0, 14)}`);
+    else if (/\/messages$/.test(u.pathname) && b.private) escritas.push(`nota ${String(b.content).slice(0, 300)}`);
     else escritas.push(`${metodo} ${u.pathname}`);
     return corpo({ id: 1 });
   }) as unknown as typeof fetch;
@@ -133,6 +137,7 @@ test('handler: a equipe responde na caixa MARCADA → pausa e responsável como 
 });
 
 test('handler: a conversa é resolvida na caixa MARCADA → a pausa cai, SEM a nota «IA reativada» (dizia que a Sofia voltou); na caixa sem a marca a nota sai', async () => {
+  comoEraAntes();
   marcar(true);
   const marcada = await dispararAviso(RESOLVEU, { labels: [P.ETIQUETA_PAUSA], status: 'resolved' });
   assert.ok(marcada.includes('etiquetas '), `a etiqueta de pausa saiu: ${marcada.join(' | ')}`);
@@ -142,4 +147,31 @@ test('handler: a conversa é resolvida na caixa MARCADA → a pausa cai, SEM a n
   marcar(false);
   const normal = await dispararAviso(RESOLVEU, { labels: [P.ETIQUETA_PAUSA], status: 'resolved' });
   assert.ok(normal.some((e) => e.startsWith('nota ▶ IA reativ')), `sem a marca a nota continua saindo: ${normal.join(' | ')}`);
+});
+
+test('handler, regra «a equipe entrou: a Sofia fica desligada» (o padrão): a conversa RESOLVIDA e pausada NÃO volta à Sofia (a etiqueta fica, nenhuma nota «IA reativada»); «como era antes» devolve', async () => {
+  const fica = await dispararAviso(RESOLVEU, { labels: [P.ETIQUETA_PAUSA], status: 'resolved' });
+  const tiraramAPausa = (e: string) => e.startsWith('etiquetas ') && !e.split(' ')[1]!.split(',').includes(P.ETIQUETA_PAUSA);
+  assert.equal(fica.some(tiraramAPausa), false, `a pausa fica: ${fica.join(' | ')}`);
+  assert.equal(fica.some((e) => e.startsWith('nota ▶ IA reativ')), false, fica.join(' | '));
+  IA.esquecerEstadosDaIa();
+  comoEraAntes();
+  const antes = await dispararAviso(RESOLVEU, { labels: [P.ETIQUETA_PAUSA], status: 'resolved' });
+  assert.ok(antes.some(tiraramAPausa), `como era antes a etiqueta de pausa sai: ${antes.join(' | ')}`);
+});
+
+test('handler: a nota da pausa pela equipe, no padrão da rede, diz que resolver NÃO devolve; «como era antes» mantém o texto de sempre', async () => {
+  const novo = await dispararAviso(RESPOSTA_DA_EQUIPE, { labels: [], status: 'open' });
+  const notaNova = novo.find((e) => e.startsWith('nota ⏸ IA pausada'));
+  assert.ok(notaNova, novo.join(' | '));
+  assert.match(notaNova!, /Devolver para a Sofia.*anúncio novo.*resolver a conversa não devolve/);
+  assert.ok(novo.includes(`etiquetas ${P.ETIQUETA_PAUSA}`));
+
+  IA.esquecerEstadosDaIa();
+  comoEraAntes();
+  const antes = await dispararAviso(RESPOSTA_DA_EQUIPE, { labels: [], status: 'open' });
+  const notaAntiga = antes.find((e) => e.startsWith('nota ⏸ IA pausada'));
+  assert.ok(notaAntiga, antes.join(' | '));
+  assert.match(notaAntiga!, /até alguém reativar ou a conversa ser resolvida/);
+  assert.doesNotMatch(notaAntiga!, /anúncio novo/);
 });

@@ -8,9 +8,9 @@
  *  - `fica`      (chave `equipe-entrou-fica`, nasce LIGADA em todas): equipe falou (ou a passagem marcou «Pausar IA») → a Sofia fica desligada até ALGUÉM
  *                desmarcar; clique novo em anúncio → ela desmarca e responde; paciente sem anúncio → segue com a equipe.
  *  - `volta-24h` (chave `equipe-entrou-volta-24h`, nasce desligada): a mesma volta automática de antes, mas com 24 h sem fala da equipe (e não 1 h).
- *  - `hoje`      (as duas desligadas): exatamente o comportamento de antes (volta em 1 h).
+ *  - `hoje`      (as duas desligadas): exatamente o comportamento de antes (1 h no Kommo; no CRM, resolver a conversa devolve).
  *
- * Esta é a ÚNICA porta que responde «qual é a regra desta clínica?»: quem decide a volta (worker do Kommo, porta da equipe, portão da caixinha) pergunta
+ * Esta é a ÚNICA porta que responde «qual é a regra desta clínica?»: quem decide a volta (worker do Kommo, porta da equipe, portão da caixinha, CRM) pergunta
  * AQUI, em vez de ler as duas chaves cada um por si (e discordar). Caxias e Petrópolis ficam sempre em `hoje` (veto do João): o código recusa mesmo com `*` ou
  * linha gravada na tela.
  */
