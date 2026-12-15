@@ -325,6 +325,11 @@ ${P} .conversations-list .relative.flex.items-start > div.py-3 > div.leading-6[d
 ${P} .conversations-list .relative.flex.items-start span.bg-n-teal-9{background:#25d366!important;color:#fff!important}
 ${P} .conversations-list .relative.flex.items-start span.bg-n-teal-9[data-wap-nl]{font-size:0!important}
 ${P} .conversations-list .relative.flex.items-start span.bg-n-teal-9[data-wap-nl]::after{content:attr(data-wap-nl);font-size:12px;line-height:20px;font-weight:600;color:#fff}
+/* MENSAGEM APAGADA (15/12): content_attributes.deleted vira «🚫 Esta mensagem foi apagada» (a que chega) ou «🚫 Você apagou esta mensagem» (a nossa), em itálico cinza; o texto original do Chatwoot («Esta mensagem foi excluída») fica escondido (font-size:0), o JS só marca o contêiner (data-wap-apagada = eu | ele) */
+${P} [data-wap-apagada] [data-bubble-name] .prose p{font-size:0!important}
+${P} [data-wap-apagada] [data-bubble-name] .prose p:not(:first-child){display:none!important}
+${P} [data-wap-apagada] [data-bubble-name] .prose p::before{content:"🚫 Esta mensagem foi apagada";font-size:14.2px!important;line-height:19px!important;font-style:italic;color:#667781}
+${P} [data-wap-apagada="eu"] [data-bubble-name] .prose p::before{content:"🚫 Você apagou esta mensagem"}
 /* SETINHA ⌄ no canto do balão (15/12): aparece com o mouse em cima, com fundo em degradê da cor do balão (verde no que sai, branco no que chega, amarelo na nota); o clique abre o menu NATIVO do Chatwoot. É um <button> filho do balão: o ::after é do rabinho e o ::before é do selo da reação */
 ${P} [data-bubble-name]:has(> [data-wap-seta]){position:relative}
 ${P} [data-wap-seta]{display:none;position:absolute;top:2px;right:3px;width:26px;height:22px;border:0;padding:0;cursor:pointer;z-index:3;border-radius:0 8px 0 12px;background:${setaBalao} center/22px no-repeat,radial-gradient(at top right,var(--wap-seta-bg,#fff) 55%,transparent 75%)}

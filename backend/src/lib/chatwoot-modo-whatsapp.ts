@@ -1979,7 +1979,7 @@ const MODO_JS = String.raw`(function(){
   // Menu fechado = o trilho com 3 ícones e o nome embaixo: WhatsApp, Instagram, Facebook (+ Sofia). A caixa de entrada decide o ícone (Instagram e Facebook pelo tipo; o resto é WhatsApp); canal sem caixa não aparece.
   // Instagram e Facebook vão para a caixa deles. WhatsApp abre a pasta «WhatsApp» da pessoa (filtro: caixas de WhatsApp); se não existir, ela é CRIADA na hora (POST custom_filters, o único novo ponto
   // de escrita) e a lista de pastas do Chatwoot é relida. As caixas e as pastas vêm do estado do próprio Chatwoot (nenhuma leitura nova de rede).
-  var WAP_CANAIS = 'data-wap-canais', WAP_NAV = 'data-wap-nav', WAP_FECHADO = 'data-wap-fechado', WAP_CLARO = 'data-wap-claro', WAP_ULT = 'data-wap-ult', WAP_ULT_IA = 'data-wap-ultia', WAP_QUEM = 'data-wap-quem', WAP_QUEM_ST = 'data-wap-quem-st', WAP_VIS = 'data-wap-tk', WAP_NL = 'data-wap-nl', WAP_RX = 'data-wap-rx', WAP_RX_OCULTA = 'data-wap-rx-oculta', WAP_SETA = 'data-wap-seta', WAP_PAC = 'data-wap-pac', WAP_SOFIA = 'data-wap-sofia', WAP_ESC = 'data-wap-escondida', WAP_SM = 'data-wap-sm', criandoPasta = false, claroTentou = 0, claroOk = false;
+  var WAP_CANAIS = 'data-wap-canais', WAP_NAV = 'data-wap-nav', WAP_FECHADO = 'data-wap-fechado', WAP_CLARO = 'data-wap-claro', WAP_ULT = 'data-wap-ult', WAP_ULT_IA = 'data-wap-ultia', WAP_QUEM = 'data-wap-quem', WAP_QUEM_ST = 'data-wap-quem-st', WAP_VIS = 'data-wap-tk', WAP_NL = 'data-wap-nl', WAP_RX = 'data-wap-rx', WAP_RX_OCULTA = 'data-wap-rx-oculta', WAP_SETA = 'data-wap-seta', WAP_APAGADA = 'data-wap-apagada', WAP_PAC = 'data-wap-pac', WAP_SOFIA = 'data-wap-sofia', WAP_ESC = 'data-wap-escondida', WAP_SM = 'data-wap-sm', criandoPasta = false, claroTentou = 0, claroOk = false;
   var naoLidasCanal = { zap: 0, ig: 0, fb: 0 }, contouEm = 0, contando = false;
   function pastaZap(){ var vs = pastas(), p = null; for (var i = 0; i < vs.length; i++) if (nomePasta(vs[i].name) === 'WhatsApp') p = vs[i]; return p; }
   function irRota(caminho){
@@ -2116,6 +2116,7 @@ const MODO_JS = String.raw`(function(){
     var ss = document.querySelectorAll('[' + WAP_SOFIA + ']'); for (var w = 0; w < ss.length; w++) if (ss[w].parentNode) ss[w].parentNode.removeChild(ss[w]);
     var es = document.querySelectorAll('[' + WAP_ESC + ']'); for (var z = 0; z < es.length; z++) es[z].removeAttribute(WAP_ESC);
     var sm = document.querySelectorAll('[' + WAP_SM + ']'); for (var y = 0; y < sm.length; y++) sm[y].removeAttribute(WAP_SM);
+    var ap2 = document.querySelectorAll('[' + WAP_APAGADA + ']'); for (var u = 0; u < ap2.length; u++) ap2[u].removeAttribute(WAP_APAGADA);
     var st2 = document.querySelectorAll('[' + WAP_SETA + ']'); for (var v = 0; v < st2.length; v++) if (st2[v].parentNode) st2[v].parentNode.removeChild(st2[v]);
     var us = document.querySelectorAll('[' + WAP_ULT + ']'); for (var q = 0; q < us.length; q++) { us[q].removeAttribute(WAP_ULT); us[q].removeAttribute(WAP_ULT_IA); }
     var qs = document.querySelectorAll('[' + WAP_QUEM + '],[' + WAP_QUEM_ST + '],[' + WAP_PAC + '],[' + WAP_VIS + '],[' + WAP_NL + '],[' + WAP_RX + '],[' + WAP_RX_OCULTA + ']'); for (var x = 0; x < qs.length; x++) { qs[x].removeAttribute(WAP_QUEM); qs[x].removeAttribute(WAP_QUEM_ST); qs[x].removeAttribute(WAP_PAC); qs[x].removeAttribute(WAP_VIS); qs[x].removeAttribute(WAP_NL); qs[x].removeAttribute(WAP_RX); qs[x].removeAttribute(WAP_RX_OCULTA); }
@@ -2360,6 +2361,7 @@ const MODO_JS = String.raw`(function(){
     try { marcarPrevias(); } catch (e) {}
     try { marcarReacoes(); } catch (e) {}
     try { marcarSeta(); } catch (e) {}
+    try { marcarApagadas(); } catch (e) {}
     try { marcarSofiaCabecalho(); } catch (e) {}
     try { marcarContato(); } catch (e) {}
     // rabinho no 1º balão de cada sequência (do mesmo lado) e no 1º do dia
@@ -2375,6 +2377,18 @@ const MODO_JS = String.raw`(function(){
       if (bal && bal.hasAttribute(WAP_RABO) !== novo) { if (novo) bal.setAttribute(WAP_RABO, ''); else bal.removeAttribute(WAP_RABO); }
       if (cj.hasAttribute(WAP_INICIO) !== novo) { if (novo) cj.setAttribute(WAP_INICIO, ''); else cj.removeAttribute(WAP_INICIO); }
     }
+  }
+  // MENSAGEM APAGADA: o Chatwoot marca content_attributes.deleted e escreve o texto dele («Esta mensagem foi excluída»); aqui só se marca o contêiner (eu = a nossa, ele = a que chegou) e o CSS troca o texto, como no WhatsApp
+  function marcarApagadas(){
+    var chat = conversa(), ms = chat && Array.isArray(chat.messages) ? chat.messages : [], desejo = {}, i;
+    for (i = 0; i < ms.length; i++) {
+      var m = ms[i]; if (!m || !m.content_attributes || !m.content_attributes.deleted) continue;
+      var c = document.getElementById('message' + m.id), v = Number(m.message_type) === 1 || Number(m.message_type) === 3 ? 'eu' : 'ele';
+      if (!c) continue;
+      desejo[m.id] = true; if (c.getAttribute(WAP_APAGADA) !== v) c.setAttribute(WAP_APAGADA, v);
+    }
+    var marcadas = document.querySelectorAll('[' + WAP_APAGADA + ']');
+    for (i = 0; i < marcadas.length; i++) if (!desejo[marcadas[i].id ? marcadas[i].id.replace('message', '') : '']) marcadas[i].removeAttribute(WAP_APAGADA);
   }
   // SETINHA ⌄ no balão (15/12): um <button> nosso, filho do balão, que no clique dispara o «contextmenu» do próprio Chatwoot no TEXTO do balão (o Chatwoot ignora o evento no balão em si, em <a>, <img> e no que tem skip-context-menu; no texto abre
   // o menu nativo: Responder, Copiar, Traduzir…). Só nasce onde há texto (.prose): áudio, imagem e anexo sem texto ficam sem setinha, porque lá o menu não abriria. Não escreve nada no Chatwoot além de abrir o menu dele

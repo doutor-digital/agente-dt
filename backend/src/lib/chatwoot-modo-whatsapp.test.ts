@@ -3897,3 +3897,25 @@ test('SETINHA ⌄ (15/12): só o balão com TEXTO (.prose) ganha o botão; áudi
   semVisual(c.n); passar(c.n);
   assert.equal(setas(comTexto).length, 0, 'voltou a «Atual»: some tudo');
 });
+
+test('MENSAGEM APAGADA (15/12): content_attributes.deleted marca o contêiner (eu = a nossa, ele = a que chegou); a que não está apagada, a que não está na tela e o «Atual» ficam sem; a marca sai quando a mensagem deixa de estar apagada', () => {
+  const cont = (id: number) => Object.assign(dom('div', 'message-bubble-container', [dom('div', 'left-bubble', [], { 'data-bubble-name': 'text' })]), { id: 'message' + id });
+  const c10 = cont(10), c11 = cont(11), c12 = cont(12), c13 = cont(13);
+  const ids: Record<string, NoDom> = { message10: c10, message11: c11, message12: c12 };
+  const msg = (id: number, message_type: number, deleted?: boolean) => ({ id, created_at: 100 + id, message_type, content: 'Esta mensagem foi excluída', ...(deleted ? { content_attributes: { deleted: true } } : {}) });
+  const mensagens = [msg(10, 0, true), msg(11, 1, true), msg(12, 0), msg(13, 1, true)];
+  const c = cenaCanais({ ids, bolhas: [c10, c11, c12, c13], mensagens });
+  c.raiz.appendChild(c10); c.raiz.appendChild(c11); c.raiz.appendChild(c12);
+  rodar(JS, c.n);
+  assert.equal(c10.getAttribute('data-wap-apagada'), 'ele', 'a que chegou');
+  assert.equal(c11.getAttribute('data-wap-apagada'), 'eu', 'a nossa');
+  assert.equal(c12.hasAttribute('data-wap-apagada'), false, 'mensagem normal');
+  assert.equal(c13.hasAttribute('data-wap-apagada'), false, 'fora da tela (sem contêiner): nada a marcar');
+  // o paciente apagou outra: entra na passada seguinte; a nossa deixou de estar apagada: a marca sai
+  mensagens[2]!.content_attributes = { deleted: true }; delete mensagens[1]!.content_attributes;
+  passar(c.n);
+  assert.equal(c12.getAttribute('data-wap-apagada'), 'ele'); assert.equal(c11.hasAttribute('data-wap-apagada'), false);
+  // voltou a «Atual»: some tudo
+  semVisual(c.n); passar(c.n);
+  assert.ok([c10, c12].every((x) => !x.hasAttribute('data-wap-apagada')));
+});

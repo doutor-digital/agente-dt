@@ -780,3 +780,12 @@ test('SETINHA ⌄ (CSS): só com o mouse no balão; degradê da cor do balão (v
   assert.ok(corpo(acha(`${P} [data-bubble-name][class~="bg-n-solid-amber"] > [data-wap-seta]`)!).includes('--wap-seta-bg:#fff5c4'));
   assert.ok(!regras.some((l) => /data-wap-seta\]::(before|after)/.test(seletores(l))), 'nenhum pseudo-elemento: é um botão');
 });
+
+test('MENSAGEM APAGADA (CSS): «🚫 Esta mensagem foi apagada» (a que chega) / «🚫 Você apagou esta mensagem» (a nossa), em itálico cinza #667781; o texto do Chatwoot fica escondido; só sob o escopo do modo', () => {
+  const acha = (sel: string) => regras.find((l) => seletores(l) === sel)!;
+  assert.ok(corpo(acha(`${P} [data-wap-apagada] [data-bubble-name] .prose p`)).includes('font-size:0!important'), 'o texto «Esta mensagem foi excluída» do Chatwoot some');
+  const ele = corpo(acha(`${P} [data-wap-apagada] [data-bubble-name] .prose p::before`));
+  assert.ok(ele.includes('content:"🚫 Esta mensagem foi apagada"') && ele.includes('font-style:italic') && ele.includes('color:#667781'));
+  assert.ok(corpo(acha(`${P} [data-wap-apagada="eu"] [data-bubble-name] .prose p::before`)).includes('content:"🚫 Você apagou esta mensagem"'));
+  assert.ok(corpo(acha(`${P} [data-wap-apagada] [data-bubble-name] .prose p:not(:first-child)`)).includes('display:none!important'));
+});
