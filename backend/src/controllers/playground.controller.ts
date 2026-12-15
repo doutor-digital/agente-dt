@@ -414,7 +414,7 @@ export async function rodarTesteDaSofia(
     registrarDaFrente?: (passo: PassoDaFrente) => Promise<unknown>;
     /**
      * O trace do banco do turno (só a Sofia do Chatwoot, `chatwoot-rastro-do-turno.ts`): as chamadas ao modelo gravam `llm_calls.trace_id` com ele. Ausente (o padrão, e a conversa de
-     * teste, o playground e a prévia dos aprendizados, que NUNCA o passam: ver a cerca em `rastro-so-no-crm.test.ts`) = `trace_id` nulo, como sempre.
+     * teste, o playground e a prévia dos aprendizados, que NUNCA o passam: ver a cerca em `chatwoot-rastro-do-turno.test.ts`) = `trace_id` nulo, como sempre.
      */
     traceIdDoRastro?: string;
   } = {},

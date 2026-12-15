@@ -35,7 +35,13 @@ export const PRAZO_DE_ABRIR_MS = 800;
 /** Tempo máximo que o fechamento do rastro é esperado antes de só avisar no log (ele segue por baixo; quem chama NÃO espera por ele). */
 export const PRAZO_DE_FECHAR_MS = 4000;
 
-/** O que o turno decidiu, em CÓDIGO (vai em `execution_traces.ia_decision`). Nunca o texto. */
+/**
+ * O que o turno decidiu, em CÓDIGO (vai em `execution_traces.ia_decision`). Nunca o texto.
+ *
+ * ATENÇÃO ao que cada código promete: `__crm_respondeu__` quer dizer «a RODADA da Sofia produziu uma resposta», NÃO «a resposta foi entregue ao paciente». O rastro fecha em
+ * `rodarSofiaDoChatwoot` (`chatwoot-sofia.ts`), ANTES de `chatwoot-ia.ts` poder descartar a resposta (conversa pausada, equipe que entrou, chave desligada na hora do envio…). E o modo
+ * seco (a mensagem nunca chega ao paciente) também fecha assim: quem conta «respondidos de verdade» olha `execution_traces.input.modo = 'ligado'` e cruza com o envio.
+ */
 export type DecisaoDoTurno = '__crm_respondeu__' | '__crm_passou_para_equipe__' | '__crm_segurada__' | '__crm_so_marca__' | '__crm_sem_resposta__' | '__crm_rodada_falhou__';
 
 export interface MetaDoTurno {
@@ -155,8 +161,9 @@ export function criarAbridorDoBanco(banco: BancoDoRastro = bancoDoRastro): Abrir
         });
       const aberto = await comPrazo(criacao, PRAZO_DE_ABRIR_MS);
       if (aberto === 'prazo') {
-        // o INSERT segue por baixo e pode entrar depois. O turno NÃO espera nem liga as chamadas ao modelo ao trace (`traceId` nulo: a chave estrangeira poderia falhar), mas o rastro
-        // continua valendo: no fim ele espera o INSERT entrar e fecha o trace com o desfecho REAL do turno (nunca um «sucesso» inventado, nunca «RUNNING» para sempre).
+        // o INSERT segue por baixo e pode entrar depois. O turno NÃO espera por ele nem liga as chamadas ao modelo ao trace (`traceId` nulo: a chave estrangeira poderia falhar), mas o rastro
+        // continua valendo: `fechar` fica ENCADEADO na promessa do INSERT, sem teto de espera. Quando ele entrar, fecha o trace com o desfecho REAL do turno (nunca um «sucesso» inventado,
+        // nunca «RUNNING» para sempre, por mais que o banco demore). Quem envia a resposta não espera o fechamento; se o INSERT nunca entrar não há trace a fechar e a promessa só fica pendente.
         logger.warn({ unit: pedido.unit.slug, conversa: pedido.conversa }, 'chatwoot-rastro: o banco demorou para abrir o rastro do turno; o turno segue sem ligar o custo ao trace');
         return rastroAberto(pedido, banco, criacao);
       }
@@ -188,7 +195,13 @@ function rastroAberto(pedido: PedidoDoRastro, banco: BancoDoRastro, criacaoTardi
       if (fechado) return;
       fechado = true;
       try {
-        if (criacaoTardia && !(await criacaoTardia.then(() => true, () => false))) return; // o trace nunca entrou: não há o que fechar
+        // a duração é a do TURNO (do rastro aberto até aqui), medida ANTES de esperar o banco: o tempo de gravar não entra
+        const duracaoDoTurnoMs = Date.now() - inicio;
+        // o INSERT atrasado: espera ELE entrar, sem teto (teto aqui deixaria o trace «RUNNING» para sempre quando o INSERT entrasse depois). Falhou: não há trace a fechar.
+        if (criacaoTardia && !(await criacaoTardia.then(() => true, () => false))) {
+          logger.warn({ traceId: pedido.traceId, unit: pedido.unit.slug, conversa: pedido.conversa, motivo: 'o INSERT do trace falhou' }, 'chatwoot-rastro: o INSERT atrasado do trace falhou; o trace não foi fechado');
+          return;
+        }
         const quem = quemRespondeuNoTurno(passos);
         const decisao: DecisaoDoTurno = erro ? '__crm_rodada_falhou__' : decisaoDoTurno(resultado);
         const falhou = !!erro || decisao === '__crm_rodada_falhou__' || decisao === '__crm_sem_resposta__';
@@ -216,7 +229,7 @@ function rastroAberto(pedido: PedidoDoRastro, banco: BancoDoRastro, criacaoTardi
             await banco.gravarPassos(linhas).catch((err: unknown) => logger.warn({ err: String(err), unit: pedido.unit.slug, conversa: pedido.conversa }, 'chatwoot-rastro: não consegui gravar os passos do turno'));
             await banco.fecharTrace(pedido.traceId, {
               status: falhou ? 'FAILED' : 'SUCCESS',
-              latencyMs: Date.now() - inicio,
+              latencyMs: duracaoDoTurnoMs,
               iaDecision: decisao,
               // só a categoria do erro: a mensagem do provedor fica em llm_calls.error_message
               ...(erro ? { errorMessage: categoriaDoErro(erro) } : decisao === '__crm_rodada_falhou__' ? { errorMessage: 'a rodada falhou: o modelo não respondeu' } : decisao === '__crm_sem_resposta__' ? { errorMessage: 'sem resposta: as ferramentas agiram e o modelo falhou' } : {}),

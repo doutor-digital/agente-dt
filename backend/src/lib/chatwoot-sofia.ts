@@ -808,6 +808,7 @@ export async function rodarSofiaDoChatwoot(p: PedidoDaSofia, deps: DepsDaRodada)
     void rastro.fechar({ erro: err }).catch(() => undefined);
     throw err;
   }
+  // `__crm_respondeu__` = a rodada PRODUZIU resposta, não que foi entregue: quem envia (`chatwoot-ia.ts`) ainda pode descartar depois daqui, e o modo seco também fecha assim (o modo vai em `input`)
   void rastro.fechar({ resultado }).catch(() => undefined);
   return resultado;
 }
