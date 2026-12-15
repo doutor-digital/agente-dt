@@ -338,7 +338,8 @@ type Linha = ReturnType<typeof linhaDeMentira>;
 function linhaDeMentira(id: number, comAbsolute = false) {
   const attrs: Record<string, string> = {};
   const cls = new Set<string>(['conversation']);
-  const ab = comAbsolute ? { filhos: [] as any[], querySelector: () => null, appendChild(f: any) { ab.filhos.push(f); return f; } } : null;
+  const filhos: any[] = [];
+  const ab = comAbsolute ? { filhos, querySelector: () => null, appendChild(f: any) { filhos.push(f); return f; } } : null;
   const no: any = {
     id, nodeType: 1, attrs, cls, ab,
     classList: { contains: (c: string) => cls.has(c), add: (c: string) => { cls.add(c); }, remove: (c: string) => { cls.delete(c); } },
