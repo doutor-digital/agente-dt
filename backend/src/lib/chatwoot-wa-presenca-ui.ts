@@ -22,6 +22,7 @@ const PRESENCA_JS = String.raw`(function(){
   var AGENTE = __AGENTE__, CONTAS = __CONTAS__, ESTILO = 'data-dd-pres-estilo', MARCA_LINHA = 'data-dd-pres-dig', ID_TOPO = 'dd-pres-status';
   var PEDIR_MS = 4000, PASSAR_MS = 1500, VALE_MS = 15000, DESLIGADO_MS = 300000, RECUO_MS = 60000, RECUO_REDE_MS = 15000;
   var ultima = { conta: null, em: 0, mapa: {} }, pedindo = false, calarAte = 0, seq = 0, aplicada = 0;
+  var INSCREVER_MS = 600000, TETO_INSCRICOES = 40, inscritas = {}, calarInscreverAte = 0;
 
   function sessao(){
     var m = document.cookie.match(/(?:^|; )cw_d_session_info=([^;]*)/); if (!m) return null;
@@ -90,8 +91,25 @@ const PRESENCA_JS = String.raw`(function(){
     marca(st, 'data-dig', e === 'online' ? null : '');
   }
 
+  // Fase B: ao ABRIR uma conversa, pede ao servidor o «parou de digitar» invisível que inscreve o número na presença do paciente (só a caixa não oficial; o servidor decide e
+  // confere tudo). Nada visível muda. Freio daqui: uma vez por conversa a cada 10 min, e silêncio quando o servidor diz «desligado»/recusa (5 min) ou erra (1 min).
+  function inscrever(){
+    var id = idDaUrl(), conta = contaDaUrl(); if (!id || !conta || !/\/app\/accounts\//.test(location.pathname)) return;
+    var k = conta + '/' + id, agora = Date.now();
+    if (document.visibilityState !== 'visible' || agora < calarInscreverAte || (inscritas[k] && agora - inscritas[k] < INSCREVER_MS)) return;
+    var s = sessao(); if (!s) return;
+    var ks = Object.keys(inscritas); if (ks.length > TETO_INSCRICOES) delete inscritas[ks[0]];
+    inscritas[k] = agora; // marca já: nem erro faz pedir de novo antes do prazo (o recuo abaixo vale para a tela toda)
+    var init = { method: 'POST', headers: { 'X-CW-Token': s.token, 'X-CW-Client': s.client, 'X-CW-Uid': s.uid } };
+    if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) init.signal = AbortSignal.timeout(15000);
+    fetch(AGENTE + '/api/public/wa/presenca/inscrever?conta=' + conta + '&conversa=' + id, init)
+      .then(function(r){ if (r.status === 404 || r.status === 401 || r.status === 403) calarInscreverAte = Date.now() + DESLIGADO_MS; else if (!r.ok) calarInscreverAte = Date.now() + RECUO_MS; })
+      .catch(function(){ calarInscreverAte = Date.now() + RECUO_REDE_MS; });
+  }
+
   function passar(){
     if (!ligado()) { limpar(); return; }
+    inscrever();
     garantirEstilo();
     var vale = mapaVale();
     passarLista(vale);

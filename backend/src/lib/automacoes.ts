@@ -2055,6 +2055,21 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/chatwoot-faltam-dados-lista.ts',
   },
   {
+    id: 'wa-presenca-inscrever',
+    chave: 'CHATWOOT_WA_PRESENCA_INSCREVER',
+    nome: '«Digitando…» e «online» do número não oficial: inscrição na presença',
+    resumo: 'Ao abrir a conversa, o sistema avisa ao WhatsApp do paciente que não está digitando, para poder mostrar o «digitando…».',
+    oQueFaz:
+      'Só no número NÃO oficial (a caixa da Evolution) e só nas contas de CHATWOOT_WA_PRESENCA_CONTAS. Quando alguém da equipe abre a conversa de um paciente, o servidor manda `POST /chat/sendPresence/<instância>` com `presence: "paused"` e `delay: 0`. No código da Evolution isso confere o número no WhatsApp, inscreve o número na presença do paciente (`presenceSubscribe`) e manda «parou de digitar» (duas vezes). O paciente não vê nada. Sem a inscrição o WhatsApp não manda o «digitando»: provado em produção em 15/12 (19 mensagens, nenhum aviso de presença). No máximo 1 inscrição por paciente a cada 10 minutos (CHATWOOT_WA_PRESENCA_INSCREVER_MIN, de 2 a 60) e 6 por minuto no total. Usa a MESMA chave da instância das fotos (CHATWOOT_FOTOS_EVO_CHAVES).',
+    pegadinha:
+      'NASCE DESLIGADA em toda unidade; só a Doutor Digital liga (nunca a clínica pela tela). «Só no papel» conta o que faria e não chama a Evolution. NUNCA manda «digitando» nem «online» ao paciente e não liga o «sempre online» do número (isso tiraria a notificação do celular da clínica). Não é provado que o WhatsApp entregue o «digitando» mesmo depois da inscrição (se o número precisar estar «online» para receber, não vai chegar e a saída é só avisar). Quanto dura a inscrição no WhatsApp não está documentado: os 10 minutos são uma escolha para limitar o ritmo.',
+    risco: 'manda-dado-externo',
+    temSeco: true,
+    exigeSecoAntes: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/chatwoot-wa-inscrever.ts',
+  },
+  {
     id: 'chatwoot-sofia-parou',
     chave: 'CHATWOOT_SOFIA_PAROU_SLUGS',
     nome: 'Alerta «Sofia parou» no WhatsApp da recepção',
