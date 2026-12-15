@@ -302,6 +302,9 @@ ${P} .conversations-list .relative.flex.items-start > div.py-3 > div.leading-6[d
 /* quem mandou a última (João, 15/12): a NOSSA ganha «✓✓ Sofia:» / «✓✓ Maria:» em cinza (a flecha do Chatwoot sai); a do PACIENTE fica sem nada e em preto, como no WhatsApp. Nota interna tem o resumo próprio e fica de fora */
 ${P} .conversations-list .relative.flex.items-start > div.py-3 > div.leading-6[data-wap-quem]:not([data-wap-ult]) > svg{display:none!important}
 ${P} .conversations-list .relative.flex.items-start > div.py-3 > div.leading-6[data-wap-quem]:not([data-wap-ult])::before{content:attr(data-wap-quem) ":";padding-left:20px;margin-right:4px;background:${ticksWA} no-repeat 0 center/16px 11px;font-weight:500}
+/* mensagem que não saiu (status failed) ou ainda saindo (progress): SEM o ✓✓ (o WhatsApp não mostra visto nelas); a que falhou ganha o ⚠ vermelho, como no balão */
+${P} .conversations-list .relative.flex.items-start > div.py-3 > div.leading-6[data-wap-quem][data-wap-quem-st]:not([data-wap-ult])::before{background:none;padding-left:0}
+${P} .conversations-list .relative.flex.items-start > div.py-3 > div.leading-6[data-wap-quem][data-wap-quem-st="falhou"]:not([data-wap-ult])::before{content:"⚠ " attr(data-wap-quem) ":";color:#ea0038}
 ${P} .conversations-list .relative.flex.items-start > div.py-3 > div.leading-6[data-wap-pac]:not([data-wap-ult]){color:var(--wa-txt)!important}
 /* selo «Sofia atendendo»: pílula lilás no canto de baixo, sem cobrir o nome */
 ${P} .conversations-list .conversation[data-dd-sofia]{padding-top:0!important;background-image:none!important;box-shadow:none!important}
@@ -519,7 +522,9 @@ ${P} .reply-box > div:first-child > button:has(> div.absolute[style*="--translat
  *  - fechado(largura): o menu lateral está fechado (só o trilho) quando tem menos de 100 px;
  *  - ativo(c, caminho, pastaId, ids): o ícone do canal c é o da tela de agora (a pasta, ou uma das caixas do canal);
  *  - naoLidas(lista, grupos) / rotuloN(n): quantas conversas não lidas por canal (a bolinha verde do ícone) e o rótulo («99+»);
- *  - ultimaMsg(conversa) / quemMandou(mensagem): a última mensagem que a lista mostra (a de sistema não conta) e quem a mandou: {lado:'paciente'} | {lado:'ia'|'nos', nome} («Sofia», o 1º nome da atendente, «Celular» quando veio do aparelho, «Robô» na régua); nota interna = null;
+ *  - ultimaMsg(conversa) / quemMandou(mensagem, tipo): a última mensagem que a lista mostra (a mais nova, como o getLastMessage do Chatwoot) e quem a mandou, pela MESMA regra
+ *    do rótulo do balão (`tipo` = TIPO_DA_MENSAGEM_JS do chatwoot-rotulo-robo): {lado:'paciente'} | {lado:'ia'|'nos', nome, st} («Sofia», «Robô», o 1º nome da atendente,
+ *    «Celular»; st = 'falhou'/'enviando' tira o ✓✓); nota interna, atividade e CSAT = null;
  *  - resumoNota(texto): a prévia da lista quando a última coisa é uma NOTA privada: um resumo curto («📅 Consulta ter 08/12 às 13:30 · Remarcado», «Sofia respondeu», «🔒 Nota interna»…), sem buscar mensagem;
  *  - claroCss(pares): as variáveis do tema claro, lidas do próprio Chatwoot, em texto de regra CSS (o menu aberto deixa de ser azul-marinho);
  *  - ehIos(agente, plataforma, toques): é iPhone/iPad (o item «Instalar no celular» então só mostra o aviso de como adicionar à tela de início);
@@ -610,28 +615,44 @@ export const LOGICA_APARENCIA_JS = String.raw`(function(){
   function fonePt(t){ var m = String(t || '').trim().match(/^\+55(\d{2})(\d{4,5})(\d{4})$/); return m ? '+55 ' + m[1] + ' ' + m[2] + '-' + m[3] : String(t || '').trim(); }
   // iPhone/iPad (Safari não tem o convite de instalação): pelo agente do navegador; o iPad novo se diz «Macintosh», mas tem tela de toque
   function ehIos(ua, plat, toques){ return /iPad|iPhone|iPod/.test(String(ua || '')) || (String(plat || '') === 'MacIntel' && Number(toques) > 1); }
-  // a última mensagem que a linha da lista mostra: a mais nova que não é de sistema (atividade); sem nenhuma carregada, a «last_non_activity_message» da lista
+  // a última mensagem que a linha da lista mostra, como o getLastMessage do Chatwoot 4.19: a mais nova (created_at) entre a última não-atividade carregada na conversa
+  // e a «last_non_activity_message» da lista (a conversa pode ter só mensagens VELHAS carregadas; a da lista é então a mais nova). Empate: a carregada
   function ultimaMsg(c){
-    var ms = c && Array.isArray(c.messages) ? c.messages : [];
-    for (var i = ms.length - 1; i >= 0; i--) if (ms[i] && ms[i].message_type !== 2) return ms[i];
-    return (c && c.last_non_activity_message) || null;
+    var ms = c && Array.isArray(c.messages) ? c.messages : [], loja = null, api = (c && c.last_non_activity_message) || null;
+    for (var i = ms.length - 1; i >= 0; i--) if (ms[i] && Number(ms[i].message_type) !== 2) { loja = ms[i]; break; }
+    if (!loja) return api;
+    if (!api) return loja;
+    return Number(loja.created_at || 0) >= Number(api.created_at || 0) ? loja : api;
   }
-  function primeiroNome(n){
-    n = String(n || '').replace(/^[^A-Za-zÀ-ÿ0-9]+/, '').trim();
-    if (/celular/i.test(n)) return 'Celular';
-    if (/^rob[oô]/i.test(n)) return 'Robô';
-    return n.split(/\s+/)[0] || '';
+  // o nome curto da equipe: o 1º nome («Maria Souza» → «Maria»), o título fica («Dra. Fulana Souza» → «Dra. Fulana»), o celular da unidade → «Celular»;
+  // o usuário conector sem marca («🤖 Robô automático», «Conector <unidade>» do kit) → «Robô» (é o robô, nunca uma pessoa)
+  function nomeCurto(n){
+    var cru = String(n || '').trim();
+    if (/^📱/.test(cru)) return 'Celular';
+    if (/^🤖/.test(cru)) return 'Robô';
+    n = cru.replace(/^[^A-Za-zÀ-ÿ0-9]+/, '').trim();
+    if (/^celular(?![A-Za-zÀ-ÿ0-9])/i.test(n)) return 'Celular';
+    if (/^(rob[oô]|conector)(?![A-Za-zÀ-ÿ0-9])/i.test(n)) return 'Robô';
+    var p = n.split(/\s+/);
+    if (/^(dra?|dr\.?a?)\.?$/i.test(p[0] || '') && p[1]) return p[0] + ' ' + p[1];
+    return p[0] || '';
   }
-  // quem mandou: paciente (entrada), IA (robô de conversa), ou a equipe (atendente pelo 1º nome; do celular da unidade = «Celular»). Nota interna e mensagem de sistema = null
-  function quemMandou(m){
+  // quem mandou: o paciente (entrada) ou, na saída, a MESMA regra do rótulo do balão (tipo = função do chatwoot-rotulo-robo: {t, nome} ou null):
+  //  sofia → «Sofia» (o nome do robô de conversa, quando ele tem); robo/auto (modelo da régua, espera da demora, convite) → «Robô»; gente → o nome curto.
+  //  Nota interna, atividade, CSAT e remetente desconhecido = null (sem prefixo: autor que não se sabe não se inventa).
+  //  st: 'falhou' (status failed) | 'enviando' (progress) — a lista então NÃO mostra o ✓✓ (o WhatsApp não mostra visto em mensagem que não saiu)
+  function quemMandou(m, tipo){
     if (!m || m.private) return null;
-    if (m.message_type === 0) return { lado: 'paciente', nome: '' };
-    if (m.message_type !== 1 && m.message_type !== 3) return null;
-    var s = m.sender || null, t = String((s && s.type) || '').toLowerCase().replace(/[^a-z]/g, '');
-    if (!s) return { lado: 'nos', nome: m.content_attributes && m.content_attributes.external_echo ? 'Celular' : 'Equipe' };
-    var n = primeiroNome(s.available_name || s.name);
-    if (t === 'agentbot') return { lado: 'ia', nome: n || 'IA' };
-    return { lado: 'nos', nome: n || 'Equipe' };
+    var mt = Number(m.message_type);
+    if (mt === 0) return { lado: 'paciente', nome: '' };
+    if (mt !== 1 && mt !== 3) return null;
+    var r = typeof tipo === 'function' ? tipo(m) : null; if (!r) return null;
+    var st = m.status === 'failed' ? 'falhou' : m.status === 'progress' ? 'enviando' : '';
+    var s = m.sender || {}, ehBot = String(s.type || '').toLowerCase().replace(/[^a-z]/g, '') === 'agentbot';
+    if (r.t === 'sofia') return { lado: 'ia', nome: (ehBot && nomeCurto(s.available_name || s.name)) || 'Sofia', st: st };
+    if (r.t === 'robo' || r.t === 'auto') return { lado: 'nos', nome: 'Robô', st: st };
+    var n = nomeCurto(r.nome);
+    return n ? { lado: 'nos', nome: n, st: st } : null;
   }
   function ehIA(resumo){ return /^(Sofia voltou|Sofia respondeu|Mensagem automática)/.test(String(resumo || '')); }
   var ICONES = {
@@ -642,7 +663,7 @@ export const LOGICA_APARENCIA_JS = String.raw`(function(){
   };
   var NOMES = { zap: 'WhatsApp', ig: 'Instagram', fb: 'Facebook', ia: 'Sofia' };
   var DICAS = { zap: 'Conversas do WhatsApp', ig: 'Mensagens do Instagram', fb: 'Mensagens do Facebook', ia: 'Sofia, a IA da clínica' };
-  return { ehIos: ehIos, fonePt: fonePt, rabos: rabos, canal: canal, agrupar: agrupar, pastaSemTreinamento: pastaSemTreinamento, pasta: pasta, fechado: fechado, ativo: ativo, claroCss: claroCss, naoLidas: naoLidas, rotuloN: rotuloN, resumoNota: resumoNota, ehIA: ehIA, ultimaMsg: ultimaMsg, quemMandou: quemMandou, ICONES: ICONES, NOMES: NOMES, DICAS: DICAS };
+  return { ehIos: ehIos, fonePt: fonePt, rabos: rabos, canal: canal, agrupar: agrupar, pastaSemTreinamento: pastaSemTreinamento, pasta: pasta, fechado: fechado, ativo: ativo, claroCss: claroCss, naoLidas: naoLidas, rotuloN: rotuloN, resumoNota: resumoNota, ehIA: ehIA, ultimaMsg: ultimaMsg, nomeCurto: nomeCurto, quemMandou: quemMandou, ICONES: ICONES, NOMES: NOMES, DICAS: DICAS };
 })()`;
 
 export function logicaAparenciaJs(): string { return LOGICA_APARENCIA_JS; }

@@ -3209,7 +3209,7 @@ test('PRÉVIA DA LISTA: o resumo da IA («Sofia respondeu», «Sofia voltou a at
   assert.deepEqual(c.previas.map((x) => [x.pv.hasAttribute('data-wap-ult'), x.pv.hasAttribute('data-wap-ultia')]), [[false, false], [false, false], [false, false], [false, false]]);
 });
 
-test('QUEM MANDOU na lista: a nossa ganha data-wap-quem (Sofia / 1º nome / Celular / Robô), a do paciente data-wap-pac; nota e nome repetido ficam sem; muda na hora e some ao voltar a «Atual»', () => {
+test('QUEM MANDOU na lista: a nossa ganha data-wap-quem (Sofia / 1º nome / Celular / Robô, pela regra do rótulo do balão), a do paciente data-wap-pac; a que falhou ganha data-wap-quem-st; nota e nome repetido ficam sem; muda na hora e some ao voltar a «Atual»', () => {
   const m = (message_type: number, sender?: unknown, extra: object = {}) => ({ message_type, ...(sender ? { sender } : {}), ...extra });
   const conv = (nome: string, msgs: unknown[], extra: object = {}) => ({ meta: { sender: { name: nome } }, messages: msgs, ...extra });
   const todas = [
@@ -3217,21 +3217,29 @@ test('QUEM MANDOU na lista: a nossa ganha data-wap-quem (Sofia / 1º nome / Celu
     conv('Duda', [m(1, null, { content_attributes: { external_echo: true } })]), conv('Eva', [m(0)]), conv('Eva', [m(1, { type: 'user', name: 'Bia' })]),
     conv('Fabi', [m(1, { type: 'user', name: 'Bia' }, { private: true, content: 'qualquer nota' })], { last_non_activity_message: { private: true, content: 'qualquer nota' } }),
     conv('Gabi', [m(2)], { last_non_activity_message: m(1, { type: 'user', name: '🤖 Robô automático' }) }),
+    // a Sofia publicada pelo conector (com a marca) e que FALHOU: «Sofia», sem ✓✓
+    conv('Hugo', [m(1, { type: 'user', id: 2, name: '🤖 Robô automático' }, { content_attributes: { dd_sofia: true }, status: 'failed' })]),
+    // só mensagens velhas carregadas; a da lista (mais nova) é do paciente — vale ela, como no Chatwoot
+    conv('Ivo', [m(1, { type: 'agent_bot', name: 'Sofia' }, { created_at: 100 })], { last_non_activity_message: m(0, { type: 'contact', name: 'Ivo' }, { created_at: 200 }) }),
+    // a da lista era uma NOTA; depois chegou (pelo websocket, só em messages) a resposta da Sofia: a linha sai do «🔒 Nota interna» e mostra «✓✓ Sofia:»
+    conv('Juca', [m(1, { type: 'user', name: 'Bia' }, { private: true, content: 'qualquer nota', created_at: 300 }), m(1, { type: 'agent_bot', name: 'Sofia' }, { created_at: 400 })], { last_non_activity_message: m(1, { type: 'user', name: 'Bia' }, { private: true, content: 'qualquer nota', created_at: 300 }) }),
   ];
-  const c = cenaCanais({ linhas: ['Ana', 'Beto', 'Carla', 'Duda', 'Eva', 'Fabi', 'Gabi'], todas });
+  const c = cenaCanais({ linhas: ['Ana', 'Beto', 'Carla', 'Duda', 'Eva', 'Fabi', 'Gabi', 'Hugo', 'Ivo', 'Juca'], todas });
   rodar(JS, c.n);
-  assert.deepEqual(c.previas.map((x) => x.pv.getAttribute('data-wap-quem')), [null, 'Sofia', 'Maria', 'Celular', null, null, 'Robô']);
-  assert.deepEqual(c.previas.map((x) => x.pv.hasAttribute('data-wap-pac')), [true, false, false, false, false, false, false]);
+  assert.deepEqual(c.previas.map((x) => x.pv.getAttribute('data-wap-quem')), [null, 'Sofia', 'Maria', 'Celular', null, null, 'Robô', 'Sofia', null, 'Sofia']);
+  assert.deepEqual(c.previas.map((x) => x.pv.getAttribute('data-wap-quem-st')), [null, null, null, null, null, null, null, 'falhou', null, null]);
+  assert.deepEqual(c.previas.map((x) => x.pv.hasAttribute('data-wap-pac')), [true, false, false, false, false, false, false, false, true, false]);
+  assert.equal(c.previas[9]!.pv.hasAttribute('data-wap-ult'), false, 'a nota deixou de ser a última: sem resumo de nota');
   assert.equal(c.previas[5]!.pv.getAttribute('data-wap-ult'), '🔒 Nota interna', 'a nota segue com o resumo dela');
   assert.equal(c.chamadas.filter((x) => x.url.includes('/messages')).length, 0, 'nunca busca mensagem');
   // a equipe respondeu a Ana: na passada seguinte a linha vira nossa
-  (todas[0]!.messages as unknown[]).push(m(1, { type: 'user', name: 'Cleia Teste' }));
+  (todas[0]!.messages as unknown[]).push(m(1, { type: 'user', name: 'Fulana Teste' }));
   passar(c.n);
-  assert.equal(c.previas[0]!.pv.getAttribute('data-wap-quem'), 'Cleia');
+  assert.equal(c.previas[0]!.pv.getAttribute('data-wap-quem'), 'Fulana');
   assert.equal(c.previas[0]!.pv.hasAttribute('data-wap-pac'), false);
   // volta a «Atual»: some tudo
   semVisual(c.n); passar(c.n);
-  assert.ok(c.previas.every((x) => !x.pv.hasAttribute('data-wap-quem') && !x.pv.hasAttribute('data-wap-pac')));
+  assert.ok(c.previas.every((x) => !x.pv.hasAttribute('data-wap-quem') && !x.pv.hasAttribute('data-wap-quem-st') && !x.pv.hasAttribute('data-wap-pac')));
 });
 
 test('CANAIS + MENU CLARO + PRÉVIA: o código novo só lê o estado do Chatwoot, não observa o DOM, não usa timer nem HTML injetado; as únicas escritas são criar a pasta «WhatsApp», tirar a Treinamento dela e relê-las', () => {

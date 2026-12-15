@@ -81,42 +81,9 @@ const ROTULO_JS = String.raw`(function(){
       return chat.messages;
     } catch (e) { return null; }
   }
-  function atributos(m){ var a = m && m.additional_attributes; return a && typeof a === 'object' ? a : {}; }
-  // o NOME de quem mandou, como o Chatwoot entrega (available_name = o de exibição; name = o cadastro); limpo e curto
-  function nomeDe(s){
-    var n = String((s && (s.available_name || s.name)) || '').replace(/\s+/g, ' ').trim().slice(0, 40);
-    return n;
-  }
-  // devolve { t: 'robo' | 'auto' | 'sofia' | 'gente', nome } ou null (paciente, atividade, nota privada, remetente desconhecido)
-  //  robo  = «modelo automático»: SÓ com template_params (modelo aprovado do WhatsApp) e sem pessoa por trás
-  //  auto  = «mensagem automática»: a espera fixa da demora (marca content_attributes.demora_espera, pelo robô ou pelo conector)
-  //  sofia = o AgentBot «Sofia», ou a Sofia publicada pelo usuário conector COM a marca content_attributes.dd_sofia (o servidor grava ao publicar sem o robô)
-  //  gente = uma pessoa; e o conector SEM marca nenhuma (histórico antigo da Sofia, texto livre da régua): não se adivinha — mostra o NOME dele, nunca «modelo»
-  function tipoDaMensagem(m){
-    if (!m || m.private === true) return null; // nota privada nunca
-    var t = Number(m.message_type); if (t !== 1 && t !== 3) return null; // só o que SAIU (1 = enviada, 3 = modelo); paciente (0) e atividade (2) nunca
-    var s = m.sender || {}, quem = String(s.type || m.sender_type || '').toLowerCase().replace(/[^a-z]/g, '');
-    var ca = m.content_attributes && typeof m.content_attributes === 'object' ? m.content_attributes : {};
-    if (quem === 'agentbot') return ca.demora_espera ? { t: 'auto' } : { t: 'sofia' };
-    if (quem === 'contact') return null;
-    // o convite ao WhatsApp (robô, chatwoot-convite-whatsapp.ts): «🤖 Robô · mensagem automática» — pela MARCA, qualquer que seja o usuário que o enviou (o conector de uma conta nova pode ter id e nome desconhecidos)
-    if (ca.convite_whatsapp && (quem === 'user' || quem === '')) return { t: 'auto' };
-    // o usuário CONECTOR: o id conhecido, ou o nome padrão das contas («🤖 Robô automático»; o nome do USUÁRIO, não o texto da mensagem)
-    // (o nome padrão: «🤖 Robô automático», ou «Conector…» que o kit de nova clínica dá ao usuário; vale o de exibição e o do cadastro)
-    var conector = CONECTORES.indexOf(Number(s.id)) >= 0 || [s.available_name, s.name].some(function(x){ return /^\s*(🤖|conector)/i.test(String(x || '')); });
-    var tp = atributos(m).template_params; // modelo aprovado do WhatsApp sem ninguém por trás (régua, tarefa, disparo)
-    if (conector && (quem === 'user' || quem === '')) {
-      if (ca.demora_espera) return { t: 'auto' };
-      if (ca.dd_sofia) return { t: 'sofia' };
-      if (tp && typeof tp === 'object') return { t: 'robo' };
-      var nc = nomeDe(s); return nc ? { t: 'gente', nome: /^[A-Za-zÀ-ÿ0-9]/.test(nc) ? '👤 ' + nc : nc } : null; // sem marca: o nome dele, sem adivinhar
-    }
-    if (quem === 'user') { var n = nomeDe(s); return n ? { t: 'gente', nome: /^[A-Za-zÀ-ÿ0-9]/.test(n) ? '👤 ' + n : n } : null; } // uma PESSOA (nem quando manda um modelo pelo botão); o eco do celular já traz o 📱 no nome
-    // o eco do celular da unidade (WhatsApp Business: a equipe respondeu pelo aparelho): o Chatwoot 4.19 o entrega SEM remetente e com content_attributes.external_echo — é uma pessoa da equipe, sem nome
-    if (!m.sender && ca.external_echo) return { t: 'gente', nome: '📱 Celular da unidade' };
-    if (tp && typeof tp === 'object') return { t: 'robo' };
-    return null;
-  }
+  // a REGRA de quem mandou (tipo + nome) mora em TIPO_DA_MENSAGEM_JS (abaixo, fora deste bloco): a lista do modo WhatsApp usa a MESMA, para o balão e a lista nunca discordarem
+  var tipoBase = __TIPO__;
+  function tipoDaMensagem(m){ return tipoBase(m, CONECTORES); }
   function contentorDaMensagem(id){
     // o id «message<id>» é o do contêiner do balão; data-message-id é só reserva (uma citação «responder a» pode repetir o número)
     return document.getElementById('message' + id) || document.querySelector('[data-message-id="' + id + '"]');
@@ -151,8 +118,58 @@ const ROTULO_JS = String.raw`(function(){
   agendar();
 })();`;
 
+/**
+ * A regra de QUEM mandou uma mensagem de saída, como função pura `function(m, CONECTORES)` → `{ t: 'robo' | 'auto' | 'sofia' | 'gente', nome }` ou `null`.
+ * Uma fonte só: o rótulo do balão (acima) e a lista do modo WhatsApp («✓✓ Sofia:», `chatwoot-aparencia-wa.ts`) usam ESTA, para os dois nunca discordarem
+ * (revisão do sênior no #802, 15/12: a lista tinha uma regra própria e errava a Sofia pelo conector, a espera da demora e o CSAT).
+ */
+export const TIPO_DA_MENSAGEM_JS = String.raw`function(m, CONECTORES){
+    function atributos(m){ var a = m && m.additional_attributes; return a && typeof a === 'object' ? a : {}; }
+    // o NOME de quem mandou, como o Chatwoot entrega (available_name = o de exibição; name = o cadastro); limpo e curto
+    function nomeDe(s){
+      var n = String((s && (s.available_name || s.name)) || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+      return n;
+    }
+    // devolve { t: 'robo' | 'auto' | 'sofia' | 'gente', nome } ou null (paciente, atividade, nota privada, remetente desconhecido)
+    //  robo  = «modelo automático»: SÓ com template_params (modelo aprovado do WhatsApp) e sem pessoa por trás
+    //  auto  = «mensagem automática»: a espera fixa da demora (marca content_attributes.demora_espera, pelo robô ou pelo conector)
+    //  sofia = o AgentBot «Sofia», ou a Sofia publicada pelo usuário conector COM a marca content_attributes.dd_sofia (o servidor grava ao publicar sem o robô)
+    //  gente = uma pessoa; e o conector SEM marca nenhuma (histórico antigo da Sofia, texto livre da régua): não se adivinha — mostra o NOME dele, nunca «modelo»
+    function tipoDaMensagem(m){
+      if (!m || m.private === true) return null; // nota privada nunca
+      var t = Number(m.message_type); if (t !== 1 && t !== 3) return null; // só o que SAIU (1 = enviada, 3 = modelo); paciente (0) e atividade (2) nunca
+      var s = m.sender || {}, quem = String(s.type || m.sender_type || '').toLowerCase().replace(/[^a-z]/g, '');
+      var ca = m.content_attributes && typeof m.content_attributes === 'object' ? m.content_attributes : {};
+      if (quem === 'agentbot') return ca.demora_espera ? { t: 'auto' } : { t: 'sofia' };
+      if (quem === 'contact') return null;
+      // o convite ao WhatsApp (robô, chatwoot-convite-whatsapp.ts): «🤖 Robô · mensagem automática» — pela MARCA, qualquer que seja o usuário que o enviou (o conector de uma conta nova pode ter id e nome desconhecidos)
+      if (ca.convite_whatsapp && (quem === 'user' || quem === '')) return { t: 'auto' };
+      // o usuário CONECTOR: o id conhecido, ou o nome padrão das contas («🤖 Robô automático»; o nome do USUÁRIO, não o texto da mensagem)
+      // (o nome padrão: «🤖 Robô automático», ou «Conector…» que o kit de nova clínica dá ao usuário; vale o de exibição e o do cadastro)
+      var conector = CONECTORES.indexOf(Number(s.id)) >= 0 || [s.available_name, s.name].some(function(x){ return /^\s*(🤖|conector)/i.test(String(x || '')); });
+      var tp = atributos(m).template_params; // modelo aprovado do WhatsApp sem ninguém por trás (régua, tarefa, disparo)
+      if (conector && (quem === 'user' || quem === '')) {
+        if (ca.demora_espera) return { t: 'auto' };
+        if (ca.dd_sofia) return { t: 'sofia' };
+        if (tp && typeof tp === 'object') return { t: 'robo' };
+        var nc = nomeDe(s); return nc ? { t: 'gente', nome: /^[A-Za-zÀ-ÿ0-9]/.test(nc) ? '👤 ' + nc : nc } : null; // sem marca: o nome dele, sem adivinhar
+      }
+      if (quem === 'user') { var n = nomeDe(s); return n ? { t: 'gente', nome: /^[A-Za-zÀ-ÿ0-9]/.test(n) ? '👤 ' + n : n } : null; } // uma PESSOA (nem quando manda um modelo pelo botão); o eco do celular já traz o 📱 no nome
+      // o eco do celular da unidade (WhatsApp Business: a equipe respondeu pelo aparelho): o Chatwoot 4.19 o entrega SEM remetente e com content_attributes.external_echo — é uma pessoa da equipe, sem nome
+      if (!m.sender && ca.external_echo) return { t: 'gente', nome: '📱 Celular da unidade' };
+      if (tp && typeof tp === 'object') return { t: 'robo' };
+      return null;
+    }
+    return tipoDaMensagem(m);
+  }`;
+
 /** O JavaScript do rótulo, pronto para ir no `menu.js`; vazio quando `CHATWOOT_ROTULO_ROBO=0`. */
 export function rotuloRoboJs(env: NodeJS.ProcessEnv = process.env): string {
   if (!rotuloDoRoboLigado(env)) return '';
-  return ROTULO_JS.split('__CONECTORES__').join(JSON.stringify(conectoresDoRotulo(env)));
+  return ROTULO_JS.split('__TIPO__').join(TIPO_DA_MENSAGEM_JS).split('__CONECTORES__').join(JSON.stringify(conectoresDoRotulo(env)));
+}
+
+/** A regra de quem mandou, já com os conectores desta instalação: `function(m)` → `{ t, nome }` ou `null`. Vale com o rótulo ligado ou não (a lista usa sempre). */
+export function tipoDaMensagemJs(env: NodeJS.ProcessEnv = process.env): string {
+  return '(function(){ var C = ' + JSON.stringify(conectoresDoRotulo(env)) + ', f = ' + TIPO_DA_MENSAGEM_JS + '; return function(m){ return f(m, C); }; })()';
 }
