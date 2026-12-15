@@ -69,6 +69,7 @@ import { avisarJoao } from './alerta-whatsapp.js';
 import { chaveDoAviso, textoDoAviso } from './aviso-de-agendamento.js';
 import { fusoDaUnidade } from './fuso.js';
 import { notasDaRodada } from './chatwoot-notas-da-equipe.js';
+import { ID_NOTA_IA, notaIaLigada, recadoDaRodada } from './chatwoot-nota-ia.js';
 import { hojeDaUnidade, resumoDaPassagem } from './chatwoot-resumo-passagem.js';
 import { diaDoTetoDaSofia } from './chatwoot-sofia-responde.js';
 import { ETAPAS_PROTEGIDAS, gravarEtapaDoResgate, motivoDeNaoResponder, passarParaEquipeNoChatwoot, rodarSofiaDoChatwoot, type Fala, type ModoDaSofia, type ResultadoDaSofia } from './chatwoot-sofia.js';
@@ -398,6 +399,11 @@ export interface PortasDaIa {
    * `desligado` = nada. Ausente: `desligado` (os testes que não tratam disso).
    */
   estadoDoJaRespondido?(a: { slug: string; caixa: number }): 'desligado' | 'seco' | 'ligado';
+  /**
+   * Chave `chatwoot-nota-ia` PARA ESTA UNIDADE (síncrono, não lê nada): `true` = a Sofia lê SÓ a nota privada que começa com «IA:» (bloco «RECADO DA EQUIPE») e a leitura de todas as notas de gente sai de cena;
+   * `false` ou ausente = a leitura de sempre (`chatwoot-notas-da-equipe.ts`).
+   */
+  notaIaLigada?(slug: string): boolean;
   agendar(fn: () => void, ms: number): unknown;
   cancelar(t: unknown): void;
   hoje(): string;
@@ -580,6 +586,7 @@ export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string 
       return automacaoNaCaixa(a.caixa, ID_CONTEXTO) ? estadoDaAutomacao(a.slug, ID_CONTEXTO, process.env.CHATWOOT_CONTEXTO_PACIENTE_SLUGS) : 'desligado';
     },
     estadoDoJaRespondido: (a) => estadoDoJaRespondido(a.slug, a.caixa),
+    notaIaLigada: (slug) => notaIaLigada(slug),
     coletorDoContexto: (e) => (registroDoContextoLigado(e.slug, e.chatwoot?.caixa ?? null) ? new ColetorDoContexto(e) : null),
     enxergarPaciente: (a) => enxergarOPacienteNoChatwoot(ctx, argumentosDoEnxerga(a), juntarFalas),
     async contextoDoPaciente(a) {
@@ -1278,19 +1285,33 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
   // AS NOTAS DA EQUIPE (chatwoot-notas-da-equipe.ts): a nota privada que GENTE da equipe deixou («Lig. 16:10 nao atendeu - Bianca»). Sem chave: vale em toda unidade em que a Sofia do CRM responde.
   // Procura nas mensagens que a rodada já leu (as do «enxerga», se ligado, incluem as páginas antigas); nunca lança; sem nota de gente nada muda no que o modelo recebe
   const lidasParaAsNotas = enxerga?.mensagens ?? mensagens;
-  const notas = await notasDaRodada({
-    mensagens: lidasParaAsNotas,
-    integracao: mem.usuariosDaIntegracao,
-    integracaoPorPrefixo: idsDaIntegracao(lidasParaAsNotas),
-    ...(p.donoDoToken ? { dono: () => p.donoDoToken!() } : {}),
-    fuso: fusoDaUnidade(unit),
-    agora: p.agora?.() ?? new Date(),
-  });
-  coletor?.fonte('notas_da_equipe', notas.fonte);
-  if (notas.bloco) {
-    contexto = contexto ? `${contexto}\n\n${notas.bloco}` : notas.bloco;
-    // só números no log: o texto da nota nunca vai para o log
-    logger.info({ conversa: m.conversa, unit: m.slug, notas: notas.entraram, elegiveis: notas.elegiveis }, `${ID_IA}: notas da equipe entregues à Sofia`);
+  // CHAVE `chatwoot-nota-ia` (por unidade; nasce desligada): LIGADA, a Sofia lê SÓ a nota que começa com «IA:» (bloco «RECADO DA EQUIPE PARA VOCÊ») e a leitura de todas as notas de gente sai de cena;
+  // DESLIGADA (ou ausente), a leitura de sempre, byte a byte. Nunca lança.
+  if (p.notaIaLigada?.(m.slug) === true) {
+    const recado = recadoDaRodada({ mensagens: lidasParaAsNotas, integracao: mem.usuariosDaIntegracao, fuso: fusoDaUnidade(unit), agora: p.agora?.() ?? new Date() });
+    coletor?.fonte('nota_marcada_ia', recado.fonte);
+    coletor?.fonte('notas_da_equipe', { situacao: 'desligada' });
+    if (recado.bloco) {
+      contexto = contexto ? `${contexto}\n\n${recado.bloco}` : recado.bloco;
+      // só números no log: o texto da nota nunca vai para o log
+      logger.info({ conversa: m.conversa, unit: m.slug, notas: recado.entraram, elegiveis: recado.elegiveis }, `${ID_NOTA_IA}: recado da equipe entregue à Sofia`);
+    }
+  } else {
+    if (p.notaIaLigada) coletor?.fonte('nota_marcada_ia', { situacao: 'desligada' });
+    const notas = await notasDaRodada({
+      mensagens: lidasParaAsNotas,
+      integracao: mem.usuariosDaIntegracao,
+      integracaoPorPrefixo: idsDaIntegracao(lidasParaAsNotas),
+      ...(p.donoDoToken ? { dono: () => p.donoDoToken!() } : {}),
+      fuso: fusoDaUnidade(unit),
+      agora: p.agora?.() ?? new Date(),
+    });
+    coletor?.fonte('notas_da_equipe', notas.fonte);
+    if (notas.bloco) {
+      contexto = contexto ? `${contexto}\n\n${notas.bloco}` : notas.bloco;
+      // só números no log: o texto da nota nunca vai para o log
+      logger.info({ conversa: m.conversa, unit: m.slug, notas: notas.entraram, elegiveis: notas.elegiveis }, `${ID_IA}: notas da equipe entregues à Sofia`);
+    }
   }
   // O QUE ELE JÁ RESPONDEU (chave `chatwoot-ja-respondido`, por unidade e por caixa): a camada 1 da regra `pergunta-ja-respondida`, que no Atende não agia (o prompt sai sem histórico). Pura e sem leitura de rede;
   // nunca lança; só LIGADA o bloco entra no preâmbulo; em «só no papel» só o registro anota; o registro guarda a quantidade de temas, nunca o texto do paciente

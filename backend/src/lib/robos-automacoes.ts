@@ -65,6 +65,7 @@ export const DO_CATALOGO: Readonly<Record<string, GrupoDaAutomacao>> = {
   // `chatwoot-demora-equipe` (avisos de demora à equipe numa caixa com lista de automações, o 0153; manda WhatsApp e nota) NÃO aparece na tela da clínica: só a Doutor Digital liga, pelo console
   // `chatwoot-aviso-agendamento` (manda WhatsApp ao João) NÃO aparece na tela da clínica: só a Doutor Digital liga, pelo console
   // `chatwoot-cadastrar-agendar` (o 📅 «Cadastrar e agendar» da caixa de texto: ESCREVE na agenda da franquia e no cartão; só Parauapebas por enquanto) NÃO aparece na tela da clínica: só a Doutor Digital liga, pelo console
+  // `chatwoot-nota-ia` (a Sofia do CRM lê só a nota marcada com «IA:» e deixa de ler as outras notas da equipe: muda o que ela lê e diz; a Doutor Digital liga, nunca a clínica pela tela) NÃO aparece na tela da clínica
   // `chatwoot-enxerga-paciente` (histórico fundo, quem falou e agenda da franquia no prompt da Sofia do CRM: muda o que ela diz; a Doutor Digital liga, nunca a clínica pela tela) NÃO aparece na tela da clínica
   // `chatwoot-nome-no-contato` (a Sofia do CRM grava no contato o nome que o paciente disse: muda o cadastro; a Doutor Digital liga depois de ler o «só no papel», nunca a clínica pela tela) NÃO aparece na tela da clínica
   // `chatwoot-lista-faltam-dados` (a lista diária «faltam dados» no grupo da clínica: manda WhatsApp sozinha; a Doutor Digital liga depois de ler o «só no papel», nunca a clínica pela tela) NÃO aparece na tela da clínica

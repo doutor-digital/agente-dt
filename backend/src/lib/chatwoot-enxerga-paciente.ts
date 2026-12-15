@@ -28,7 +28,7 @@
 import type { Unit } from '@prisma/client';
 import { chamar, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { estadoDaAutomacao } from './automacoes-estado.js';
-import { caixaListaAutomacao } from './chatwoot-unidades.js';
+import { automacaoNaCaixa } from './chatwoot-unidades.js';
 import { TAMANHO_DA_PAGINA } from './chatwoot-contexto-paciente.js';
 import { comTimeout } from './com-timeout.js';
 import { dataPorExtenso } from './feriados.js';
@@ -72,12 +72,14 @@ export const FONTES_DO_ENXERGA: readonly NomeDaFonte[] = ['chatwoot_historico_pa
 /**
  * A chave está ligada para esta unidade E esta caixa? Não tem «só no papel»: seco gravado na tela vale desligado (o catálogo diz `temSeco: false`).
  *
- * REGRA DO DONO (11/12/2026): a ficha vale SÓ na caixa que CITA `chatwoot-enxerga-paciente` na lista de automações dela. Caixa SEM lista NÃO recebe (aqui, diferente
- * das outras automações, «sem lista» não quer dizer «roda tudo»); caixa com lista que não cita a chave, também não. Pôr lista nas caixas antigas não serve: caixa com lista sai da régua,
- * rotinas, vigia, avisos, disparos e agenda. Sem caixa (`null`): DESLIGADO — sem caixa não há lista para citar a chave, e na dúvida a Sofia segue como na base (nenhum chamador real passa `null`).
+ * REGRA DO DONO (15/12/2026, «Memória no CRM todo»): vale em TODA caixa do CRM em que a Sofia atende paciente, como toda outra chave: `automacaoNaCaixa` — caixa SEM lista de
+ * automações recebe (é o 5883 e a oficial de Parauapebas, as caixas 2 e 3, e a do Trauma, a 11); caixa COM lista só recebe se a lista CITAR `chatwoot-enxerga-paciente` (o 0153 cita).
+ * Isto troca a REGRA DE 11/12 («só na caixa que cita a chave; sem lista, não recebe»), que era a escolha «só no 0153». Pôr lista nas caixas antigas continua proibido: caixa com lista sai
+ * da régua, rotinas, vigia, avisos, disparos e agenda. Caixa de histórico e caixa de ninguém: nunca (`automacaoNaCaixa` as recusa). Sem caixa (`null`): DESLIGADO — na dúvida a Sofia segue como na
+ * base (nenhum chamador real passa `null`). A unidade desligada na chave não recebe em caixa nenhuma.
  */
 export function enxergaPacienteLigado(slug: string, caixa: number | null, env: NodeJS.ProcessEnv = process.env): boolean {
-  if (caixa === null || !caixaListaAutomacao(caixa, ID_ENXERGA_PACIENTE)) return false;
+  if (caixa === null || !automacaoNaCaixa(caixa, ID_ENXERGA_PACIENTE)) return false;
   return estadoDaAutomacao(slug, ID_ENXERGA_PACIENTE, env[VARIAVEL_ENXERGA_PACIENTE]) === 'ligado';
 }
 
