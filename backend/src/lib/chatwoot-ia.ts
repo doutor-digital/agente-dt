@@ -29,8 +29,7 @@ import { CAIXAS_REGUA } from './chatwoot-regua.js';
 import { FERRAMENTAS_QUE_GRAVAM } from './chatwoot-um-cerebro.js';
 import { ultimaSaidaDaConversa, type UltimaSaida } from './chatwoot-trava-horario.js';
 import { aplicarEtiqueta, eventoDeEtiqueta, portasDaPonte, type PortasDaPonte } from './chatwoot-etiquetas.js';
-import { regraDaEquipe } from './equipe-entrou.js';
-import { ETIQUETA_PAUSA, eventoDePausa, eventoDeReativacao, opcoesDaPausaDoAviso, pausar, portaDaPausaDoChatwoot, reativar, comVoltaPorAnuncio, reativarPorAnuncioNovo, resolverFicaComAEquipe, type PortaDaPausa } from './chatwoot-pausa.js';
+import { ETIQUETA_PAUSA, eventoDePausa, eventoDeReativacao, opcoesDaPausaDoAviso, pausar, portaDaPausaDoChatwoot, reativar, type PortaDaPausa } from './chatwoot-pausa.js';
 import { aplicarResolucao, eventoDeResolucao, portasDoResolver, type PortasDoResolver } from './chatwoot-resolver.js';
 import { aplicarReferralDoKapso, mensagemParaConsultar, type ReferralDoKapso } from './kapso-referral.js';
 import { etiquetarAnuncio, falaParaFormulario, portasDaOrigem, portasDoFormulario, preencherFormulario, preencherOrigem, type PortasDaOrigem, type PortasDoFormulario } from './chatwoot-origem.js';
@@ -1695,7 +1694,7 @@ export function eventoChatwootHandler(req: Request, res: Response): void {
     if (e) {
       void (async () => {
         const falhou = (o: string) => (err: unknown) => logger.warn({ err: String(err), conversa: pausa.conversa }, `chatwoot-pausa: não consegui ${o}`);
-        await pausar(pausa.conversa, pausa.autor, e.pausa, { ...opcoesDaPausaDoAviso(req.body), ficaAteDevolver: regraDaEquipe(pausa.slug) === 'fica' }).catch(falhou('pausar'));
+        await pausar(pausa.conversa, pausa.autor, e.pausa, opcoesDaPausaDoAviso(req.body)).catch(falhou('pausar'));
         // cada passo é independente: pausar falhar (atribuição, nota) não deixa a conversa em «Pendentes» nem com «Sofia atendendo»
         // robô ligado: quem respondeu (inclusive pelo celular) está atendendo — a conversa sai de «Pendentes»
         await e.portas.abrirParaEquipe?.(pausa.conversa).catch(falhou('abrir a conversa'));
@@ -1708,10 +1707,7 @@ export function eventoChatwootHandler(req: Request, res: Response): void {
   // inteira): rodam UMA DEPOIS DA OUTRA, não em paralelo — em paralelo cada uma leria a lista velha e a última a gravar desfaria as outras.
   // O resolver vai primeiro porque grava a lista que veio no AVISO (+ falta-etapa); as seguintes releem a lista e não a desfazem.
   const resol = eventoDeResolucao(req.body); // resolvida sem os campos obrigatórios → etiqueta falta-etapa; completou depois → tira
-  // resolvida AGORA e pausada → reativa a IA — salvo na regra «a equipe entrou: a Sofia fica desligada» (equipe-entrou.ts): resolver não devolve, só o botão ou o anúncio novo
-  const reativaBruta = eventoDeReativacao(req.body);
-  const reativa = reativaBruta && resolverFicaComAEquipe(req.body) ? null : reativaBruta;
-  if (reativaBruta && !reativa) logger.info({ conversa: reativaBruta.conversa }, 'chatwoot-pausa: conversa resolvida e pausada — a pausa fica (regra «a equipe entrou: a Sofia fica desligada»)');
+  const reativa = eventoDeReativacao(req.body); // resolvida AGORA e pausada → reativa a IA
   // resolvida+pausada que NÃO reativou (a pausa é de agora, ou o aviso veio sem changed_attributes): fica no log para provar o formato real do aviso
   if (!reativa && req.body?.status === 'resolved' && Array.isArray(req.body?.labels) && req.body.labels.includes(ETIQUETA_PAUSA)) {
     logger.info({ conversa: req.body?.id, evento: req.body?.event, changed_attributes: req.body?.changed_attributes ?? null }, 'chatwoot-pausa: aviso de conversa resolvida e pausada que não é a resolução — a pausa fica');
@@ -1744,15 +1740,8 @@ export function eventoChatwootHandler(req: Request, res: Response): void {
   let anuncioPronto: Promise<unknown> = Promise.resolve();
   if (consultar) {
     const r = estadoDoReceptor(conta);
-    const aoAchar = aoAcharReferral(r);
     anuncioPronto = aplicarReferralDoKapso(consultar, {
-      // regra «a equipe entrou: a Sofia fica desligada»: anúncio NOVO numa conversa pausada devolve à Sofia (só no webhook ao vivo, na 1ª vez desta mensagem)
-      aoAchar: comVoltaPorAnuncio(aoAchar, async (m2, ref) => {
-        if (!r) return;
-        await reativarPorAnuncioNovo({ conversa: m2.conversa, slug: caixasDaAutomacao('chatwoot-ia')[m2.caixa], tipoDoReferral: ref.tipo }, r.pausa, opcoesDaPausaDoAviso(req.body)).catch((err) =>
-          logger.warn({ err: String(err), conversa: m2.conversa }, 'chatwoot-pausa: não consegui devolver à Sofia pelo anúncio novo (a pausa fica)'),
-        );
-      }),
+      aoAchar: aoAcharReferral(r),
     }).catch(() => undefined);
   }
   // ROBÔ «CONVITE AO WHATSAPP» (chave `convite-whatsapp`, chatwoot-convite-whatsapp.ts): lead que escreve numa caixa de Instagram/Facebook recebe UM convite
