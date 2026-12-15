@@ -24,6 +24,15 @@ import {
   telefoneValido,
   urlDaFotoValida,
   voltaDasFotos,
+  statusGoneDoChatwoot,
+  MOTIVOS_QUE_PAUSAM,
+  PAUSA_ENTRE_CONFERENCIAS_MS,
+  PAUSA_MS,
+  aoFimDaVolta,
+  REGRA_DA_FOTO,
+  REGRA_DA_PAUSA,
+  pausarUnidade,
+  unidadePausada,
   type Candidato,
   type PortasDasFotos,
   type ResultadoDaBusca,
@@ -156,8 +165,8 @@ test('leitura da caixa: para no corte, não repete contato (nem entre caixas) e 
 const fila = (n: number): Candidato[] => Array.from({ length: n }, (_, i) => ({ contatoId: 100 + i, telefone: `55119999${String(i).padStart(5, '0')}`, atividade: AGORA - i }));
 
 /** O banco de mentira guarda UMA linha por consulta (`ev.linhas`: contato → resultado); `promover` muda a MESMA linha. */
-function mundo(o: { respostas?: Array<ResultadoDaBusca | Error>; padrao?: ResultadoDaBusca; tentados?: number[]; ultimas24h?: number; recusaAvatar?: Set<number>; jaTemFoto?: Set<number>; fechada?: boolean } = {}) {
-  const ev = { buscas: [] as string[], dormiu: [] as number[], linhas: [] as Array<[number, string]>, avatares: [] as number[], promocoes: 0 };
+function mundo(o: { respostas?: Array<ResultadoDaBusca | Error>; padrao?: ResultadoDaBusca; tentados?: number[]; ultimas24h?: number; recusaAvatar?: Set<number>; jaTemFoto?: Set<number>; ganhaNoMeio?: Set<number>; chatwootFora?: Set<number>; chatwootStatus?: number; fechada?: boolean } = {}) {
+  const ev = { buscas: [] as string[], dormiu: [] as number[], linhas: [] as Array<[number, string]>, avatares: [] as number[], promocoes: 0, checagens: [] as number[] };
   const respostas = [...(o.respostas ?? [])];
   const portas: PortasDasFotos = {
     agora: () => AGORA * 1000,
@@ -179,7 +188,12 @@ function mundo(o: { respostas?: Array<ResultadoDaBusca | Error>; padrao?: Result
       if (r instanceof Error) throw r;
       return r;
     },
-    semFotoAinda: async (id) => !o.jaTemFoto?.has(id),
+    semFotoAinda: async (id) => {
+      if (o.chatwootFora?.has(id)) throw Object.assign(new Error(`Chatwoot ${o.chatwootStatus ?? 500}`), { status: o.chatwootStatus ?? 500 });
+      ev.checagens.push(id);
+      if (o.ganhaNoMeio?.has(id)) return ev.checagens.filter((x) => x === id).length === 1; // sem foto na 1ª conferência, com foto na 2ª (depois da Evolution)
+      return !o.jaTemFoto?.has(id);
+    },
     gravarAvatar: async (id) => {
       if (o.recusaAvatar?.has(id)) throw new Error('Chatwoot 422');
       ev.avatares.push(id);
@@ -337,16 +351,77 @@ test('volta: contato já tentado na janela não é consultado de novo', async ()
   assert.equal(ev.buscas.length, 1);
 });
 
-test('volta: contato que ganhou foto enquanto esperava na fila NÃO é sobrescrito: gasta do teto, fica anotado e confirma a instância', async () => {
-  const { portas, ev } = mundo({ respostas: [SEM, FOTO, FOTO], jaTemFoto: new Set([101]) });
+test('volta: o contato que JÁ tem foto é conferido no Chatwoot ANTES da Evolution: pula sem consulta, sem linha, sem gastar teto e sem esperar', async () => {
+  const { portas, ev } = mundo({ respostas: [SEM, FOTO], jaTemFoto: new Set([100, 101]) });
+  const r = await voltaDasFotos(ALVO, fila(4), CFG, portas);
+  assert.equal(ev.buscas.length, 2, 'só 102 e 103 foram à Evolution');
+  assert.deepEqual(ev.linhas, [[102, 'sem-foto'], [103, 'achou']]);
+  assert.equal(r.resumo.jaTinha, 2);
+  assert.equal(r.resumo.consultados, 2);
+  assert.deepEqual(ev.dormiu, [PAUSA_ENTRE_CONFERENCIAS_MS, PAUSA_ENTRE_CONFERENCIAS_MS, 3000], 'os que pularam esperam só 0,5 s (sem rajada no Chatwoot); entre as duas consultas, 3 s');
+  const teto = mundo({ ultimas24h: 0, jaTemFoto: new Set(fila(40).map((c) => c.contatoId).slice(0, 35)), padrao: FOTO });
+  const r2 = await voltaDasFotos(ALVO, fila(40), { ...CFG, tetoPorDia: 30, amostra: 4 }, teto.portas);
+  assert.equal(teto.ev.buscas.length, 5, '35 pularam sem gastar o teto; só os 5 restantes consultaram');
+  assert.equal(r2.resumo.motivo, 'fim');
+});
+
+test('volta: o Chatwoot falhar na conferência não é consulta (nada gravado, não gasta teto); 3 seguidas param a volta e NINGUÉM se perde: voltam ao fim da fila', async () => {
+  const { portas, ev } = mundo({ chatwootFora: new Set([100, 101, 102]) });
+  const r = await voltaDasFotos(ALVO, fila(6), CFG, portas);
+  assert.equal(r.resumo.motivo, 'falhas');
+  assert.deepEqual([ev.buscas, ev.linhas], [[], []]);
+  assert.deepEqual(r.sobra.map((c) => c.contatoId).sort(), [100, 101, 102, 103, 104, 105], 'os 3 que o Chatwoot não deixou conferir seguem na fila');
+});
+
+test('volta: 404/410 na conferência (contato apagado ou mesclado) DESCARTA o contato: não volta à fila, não conta como Chatwoot fora e não grava linha', async () => {
+  for (const status of [404, 410]) {
+    const { portas, ev } = mundo({ chatwootFora: new Set([100, 101, 102, 103]), chatwootStatus: status, padrao: SEM });
+    const r = await voltaDasFotos(ALVO, fila(6), CFG, portas);
+    assert.equal(r.resumo.motivo, 'fim', `${status}: 4 descartados seguidos NÃO viram «falhas»`);
+    assert.equal(r.resumo.descartados, 4);
+    assert.equal(r.resumo.falhas, 0);
+    assert.deepEqual(ev.linhas.map(([id]) => id), [104, 105], 'só os dois que existem foram à Evolution');
+    assert.deepEqual(r.sobra, [], `${status}: a fila esvazia (nenhum dos 4 volta)`);
+  }
+});
+
+test('volta: erro passageiro (500) na conferência volta ao fim da fila e conta como Chatwoot fora; 404 no meio não zera nem soma essa contagem', async () => {
+  const { portas } = mundo({ chatwootFora: new Set([100, 102]), chatwootStatus: 500, padrao: SEM });
+  const r = await voltaDasFotos(ALVO, fila(4), CFG, portas);
+  assert.equal(r.resumo.falhas, 2);
+  assert.deepEqual(r.sobra.map((c) => c.contatoId), [100, 102]);
+  const misto = mundo({ chatwootFora: new Set([100, 101, 102, 103]), padrao: SEM });
+  misto.portas.semFotoAinda = async (id) => {
+    if (id === 101) throw Object.assign(new Error('Chatwoot 404'), { status: 404 });
+    if (id <= 103) throw Object.assign(new Error('Chatwoot 500'), { status: 500 });
+    return true;
+  };
+  const r2 = await voltaDasFotos(ALVO, fila(5), CFG, misto.portas);
+  assert.equal(r2.resumo.descartados, 1);
+  assert.equal(r2.resumo.falhas, 3, 'os 3 erros 500 contam; o 404 no meio não os separa nem os adia');
+  assert.equal(r2.resumo.motivo, 'falhas');
+  assert.ok(!r2.sobra.some((c) => c.contatoId === 101), 'o 404 saiu da fila');
+});
+
+test('status: só 404 e 410 são «o contato não existe mais»', () => {
+  assert.equal(statusGoneDoChatwoot(Object.assign(new Error('x'), { status: 404 })), true);
+  assert.equal(statusGoneDoChatwoot(Object.assign(new Error('x'), { status: 410 })), true);
+  for (const e of [Object.assign(new Error('Chatwoot 404 no texto'), { status: 500 }), new Error('Chatwoot 404 em GET contacts/1'), null, undefined, 'x', { status: '404' }]) assert.equal(statusGoneDoChatwoot(e), false);
+});
+
+test('volta: falhas do Chatwoot que NÃO são seguidas (há conferência boa no meio) não param a volta', async () => {
+  const { portas } = mundo({ chatwootFora: new Set([100, 102, 104]), jaTemFoto: new Set([101, 103]), padrao: SEM });
+  const r = await voltaDasFotos(ALVO, fila(6), CFG, portas);
+  assert.equal(r.resumo.motivo, 'fim');
+  assert.equal(r.resumo.falhas, 3);
+});
+
+test('volta: quem ganha foto ENTRE a conferência e a resposta da Evolution também não é sobrescrito: gasta do teto, fica anotado e confirma a instância', async () => {
+  const { portas, ev } = mundo({ respostas: [SEM, FOTO, FOTO], ganhaNoMeio: new Set([101]) });
   const r = await voltaDasFotos(ALVO, fila(3), CFG, portas);
   assert.deepEqual(ev.avatares, [102]);
   assert.deepEqual(ev.linhas, [[100, 'sem-foto'], [101, 'ja-tinha'], [102, 'achou']], 'a foto do 101 já provou a instância: o «so-null» do 100 foi promovido');
   assert.equal(r.resumo.jaTinha, 1);
-  const apertada = mundo({ respostas: [FOTO, FOTO, FOTO], jaTemFoto: new Set([100, 101, 102]) });
-  const r2 = await voltaDasFotos(ALVO, fila(5), { ...CFG, tetoPorDia: 2, amostra: 2 }, apertada.portas);
-  assert.equal(apertada.ev.buscas.length, 2, 'o caminho «já tinha foto» gasta do teto');
-  assert.equal(r2.resumo.motivo, 'teto');
 });
 
 test('volta: a falha também gasta do teto diário (uma linha, gravada na hora)', async () => {
@@ -425,4 +500,44 @@ test('ciclo: de 20 min a 24 h; acima disso trava em 24 h (o Node trocaria um cic
   for (const v of ['1000', '60000', '1199999', 'x', '-5', '0', '']) assert.equal(cicloDasFotosMs({ CHATWOOT_FOTOS_CONTATOS_CICLO_MS: v }), CICLO_MINIMO_MS, v);
   assert.equal(cicloDasFotosMs({ CHATWOOT_FOTOS_CONTATOS_CICLO_MS: '3600000' }), 3_600_000);
   for (const v of ['86400001', '2147483648', '9999999999999', '1e20']) assert.equal(cicloDasFotosMs({ CHATWOOT_FOTOS_CONTATOS_CICLO_MS: v }), CICLO_MAXIMO_MS, v);
+});
+
+// ── a pausa da unidade (no banco) ───────────────────────────────────────────────────────────────
+
+test('pausa: recusa e «só null» pausam a unidade por 3 h; os outros motivos não', () => {
+  assert.deepEqual([...MOTIVOS_QUE_PAUSAM].sort(), ['fatal', 'so-null']);
+  for (const m of ['fim', 'teto', 'lote', 'falhas', 'seco', 'sem-candidato', 'desconectada']) assert.ok(!MOTIVOS_QUE_PAUSAM.includes(m), m);
+  assert.equal(PAUSA_MS, 3 * 60 * 60_000);
+});
+
+test('pausa: grava UMA linha própria no banco (regra `foto-contato-pausa`, conversa 0) e a leitura olha só as últimas 3 h', async () => {
+  const { prisma } = await import('./prisma.js');
+  const criadas: any[] = [];
+  const buscas: any[] = [];
+  const falso = { create: async (a: any) => (criadas.push(a.data), a.data), findFirst: async (a: any) => (buscas.push(a.where), buscas.length === 1 ? { id: 1 } : null) };
+  const original = Object.getOwnPropertyDescriptor(prisma, 'chatwootReguaDisparo');
+  Object.defineProperty(prisma, 'chatwootReguaDisparo', { value: falso, configurable: true, writable: true });
+  try {
+    await pausarUnidade(2, 'so-null', 5_000_000);
+    assert.deepEqual(criadas, [{ caixa: 2, conversationId: 0, regra: REGRA_DA_PAUSA, chave: '5000000', modo: 'ligado', texto: 'so-null' }]);
+    assert.notEqual(REGRA_DA_PAUSA, REGRA_DA_FOTO, 'regra própria: não entra na conta do teto de consultas');
+    assert.equal(await unidadePausada(2, 5_000_000 + 60_000), true);
+    assert.equal(buscas[0].regra, REGRA_DA_PAUSA);
+    assert.equal(buscas[0].caixa, 2);
+    assert.equal(buscas[0].criadoEm.gte.getTime(), 5_000_000 + 60_000 - PAUSA_MS);
+    assert.equal(await unidadePausada(2, 5_000_000 + 4 * 60 * 60_000), false);
+  } finally {
+    if (original) Object.defineProperty(prisma, 'chatwootReguaDisparo', original);
+  }
+});
+
+test('fim da volta: recusa e «só null» gravam a pausa; os outros motivos não; banco fora não derruba (só avisa)', async () => {
+  const pausas: Array<[number, string]> = [];
+  const gravar = (async (c: number, m: string) => void pausas.push([c, m])) as typeof pausarUnidade;
+  assert.equal(await aoFimDaVolta(2, 'fatal', gravar), true);
+  assert.equal(await aoFimDaVolta(2, 'so-null', gravar), true);
+  for (const m of ['fim', 'teto', 'lote', 'falhas', 'seco', 'sem-candidato', 'desconectada']) assert.equal(await aoFimDaVolta(2, m, gravar), false, m);
+  assert.deepEqual(pausas, [[2, 'fatal'], [2, 'so-null']]);
+  const quebrado = (async () => { throw new Error('banco fora'); }) as typeof pausarUnidade;
+  assert.equal(await aoFimDaVolta(2, 'fatal', quebrado), false, 'não lança');
 });

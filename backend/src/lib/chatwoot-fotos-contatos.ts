@@ -18,6 +18,8 @@
  *    Resposta sem foto grava `so-null`. Se a volta achar ao menos UMA foto de verdade (a instância responde), as `so-null` DESTA volta são PROMOVIDAS a `sem-foto` (UPDATE da mesma linha).
  *    Se as 30 primeiras consultas da volta vierem todas sem foto, a volta para; elas ficam `so-null` (1 dia) e não há nada a desfazer.
  *  - Quando 401/403/404/429 (QUALQUER 404: a Evolution não responde 404 por número) param a volta, NADA é gravado no contato: a culpa não é dele. 3 falhas seguidas também param a volta.
+ *  - Volta que para por recusa OU por «só null» PAUSA a unidade por 3 h; a pausa é uma linha no banco (`foto-contato-pausa`), então sobrevive a deploy e reinício.
+ *  - O contato é conferido no Chatwoot ANTES de consultar a Evolution (já tem foto = pula, sem consulta, sem linha, sem gastar teto).
  *  - A foto só vale se a resposta é do MESMO telefone consultado (o `wuid` confere); resposta de outro número é descartada.
  *  - Nunca imprime telefone, nome, endereço da foto nem chave: o log só tem contagem.
  */
@@ -48,6 +50,8 @@ export const LOTE_POR_VOLTA = 40;
 const MAX_PAGINAS_POR_CAIXA = 40;
 const FALHAS_SEGUIDAS_PARA_PARAR = 3;
 const CONFERIR_INSTANCIA_A_CADA = 5;
+/** espera depois de cada contato que já tinha foto (conferência sem consulta à Evolution): evita rajada de leituras no Chatwoot */
+export const PAUSA_ENTRE_CONFERENCIAS_MS = 500;
 const LISTA_VALE_MS = 6 * 60 * 60_000;
 const DIA_MS = 24 * 60 * 60_000;
 
@@ -200,6 +204,12 @@ export interface PortasDasFotos {
   gravarAvatar(contatoId: number, url: string): Promise<void>;
 }
 
+/** O erro lançado por `chamar` (mcp-remoto/chatwoot.ts) leva o `status` HTTP: 404/410 = o recurso não existe mais. */
+export function statusGoneDoChatwoot(err: unknown): boolean {
+  const st = (err as { status?: unknown } | null)?.status;
+  return st === 404 || st === 410;
+}
+
 export type MotivoDoFim = 'fim' | 'teto' | 'lote' | 'falhas' | 'fatal' | 'seco' | 'sem-candidato' | 'desconectada' | 'so-null';
 
 export interface ResumoDaVolta {
@@ -209,6 +219,8 @@ export interface ResumoDaVolta {
   achou: number;
   semFoto: number;
   jaTinha: number;
+  /** contatos que o Chatwoot já não tem (404/410: apagado ou mesclado) e saíram da fila */
+  descartados: number;
   falhas: number;
 }
 
@@ -217,6 +229,8 @@ export interface ResumoDaVolta {
  * SECO: nada além de contar (não consulta, não grava, não lembra).
  *
  * Portões, nesta ordem (nada é gravado antes de passar por eles): folga no teto de 24 h para a amostra inteira → instância `open` (reconferida a cada 5 consultas).
+ * Por contato: PRIMEIRO a conferência do avatar no Chatwoot (já tem foto = pula, sem consulta, sem linha, sem gastar teto, com 0,5 s de espera; Chatwoot fora = o contato volta ao fim da fila),
+ * DEPOIS a espera do intervalo e a consulta à Evolution.
  * Cada consulta vira UMA linha NA HORA: sem foto = `so-null` (1 dia); depois da primeira foto de verdade da volta, as `so-null` desta volta são promovidas a `sem-foto` (30 dias)
  * e as próximas já nascem `sem-foto`. Se a amostra (30) fecha sem foto nenhuma, a volta para e as `so-null` ficam como estão.
  */
@@ -226,7 +240,7 @@ export async function voltaDasFotos(
   cfg: Pick<ConfigDasFotos, 'modo' | 'tetoPorDia' | 'intervaloMs' | 'repetirDias'> & { amostra?: number },
   portas: PortasDasFotos,
 ): Promise<{ resumo: ResumoDaVolta; sobra: Candidato[] }> {
-  const resumo: ResumoDaVolta = { motivo: 'fim', candidatos: 0, consultados: 0, achou: 0, semFoto: 0, jaTinha: 0, falhas: 0 };
+  const resumo: ResumoDaVolta = { motivo: 'fim', candidatos: 0, consultados: 0, achou: 0, semFoto: 0, jaTinha: 0, descartados: 0, falhas: 0 };
   const caixa = alvo.caixaEvolution;
   const agora = portas.agora();
   const tentados = await portas.jaTentados(caixa, agora - cfg.repetirDias * DIA_MS, agora - DIA_MS);
@@ -240,7 +254,11 @@ export async function voltaDasFotos(
   if (restante < amostra) return { resumo: { ...resumo, motivo: 'teto' }, sobra: pendentes };
   if (!(await portas.instanciaAberta().catch(() => false))) return { resumo: { ...resumo, motivo: 'desconectada' }, sobra: pendentes };
   let seguidas = 0;
+  /** falhas SEGUIDAS do Chatwoot na conferência do avatar (separadas das da Evolution) */
+  let foraChatwoot = 0;
   let proximo = 0;
+  /** quem o Chatwoot não deixou conferir volta ao fim da fila */
+  const adiados: Candidato[] = [];
   /** os contatos desta volta gravados como `so-null`, à espera de uma foto de verdade que os confirme */
   let duvidosos: number[] = [];
   let confirmada = false;
@@ -265,15 +283,40 @@ export async function voltaDasFotos(
       resumo.motivo = 'lote';
       break;
     }
+    const c = pendentes[proximo++]!;
+    // ANTES de gastar a consulta à Evolution (e o teto): o contato pode ter ganhado foto (da equipe, de outra volta) desde que a lista foi lida. Sem consulta não há linha nem espera
+    try {
+      if (!(await portas.semFotoAinda(c.contatoId))) {
+        resumo.jaTinha++;
+        foraChatwoot = 0;
+        await portas.dormir(PAUSA_ENTRE_CONFERENCIAS_MS); // sem linha no banco, uma lista velha repetiria isto: nada de rajada de leituras seguidas no Chatwoot
+        continue;
+      }
+      foraChatwoot = 0;
+    } catch (err) {
+      // 404/410 (o `chamar` põe o status no erro lançado): o contato foi apagado ou mesclado no Chatwoot. DESCARTADO: sem linha no banco, sem voltar à fila, sem contar como Chatwoot fora do ar
+      if (statusGoneDoChatwoot(err)) {
+        resumo.descartados++;
+        continue;
+      }
+      // erro passageiro (5xx, rede, 429): não é consulta à Evolution (nada gravado, não gasta teto). O contato NÃO se perde: volta ao fim da fila; 3 seguidas param a volta
+      resumo.falhas++;
+      adiados.push(c);
+      if (++foraChatwoot >= FALHAS_SEGUIDAS_PARA_PARAR) {
+        resumo.motivo = 'falhas';
+        break;
+      }
+      continue;
+    }
     if (resumo.consultados > 0) {
       await portas.dormir(cfg.intervaloMs);
       // a instância pode cair no meio da volta: reconfere de tempos em tempos
       if (resumo.consultados % CONFERIR_INSTANCIA_A_CADA === 0 && !(await portas.instanciaAberta().catch(() => false))) {
         resumo.motivo = 'desconectada';
+        proximo--; // este contato nem foi consultado: segue na fila
         break;
       }
     }
-    const c = pendentes[proximo++]!;
     resumo.consultados++;
     let r: ResultadoDaBusca;
     try {
@@ -336,7 +379,7 @@ export async function voltaDasFotos(
     await portas.registrar(caixa, c.contatoId, 'achou');
     await confirmar(); // houve foto: a instância responde de verdade, as `so-null` desta volta viram `sem-foto`
   }
-  return { resumo, sobra: pendentes.slice(proximo) };
+  return { resumo, sobra: [...pendentes.slice(proximo), ...adiados] };
 }
 
 // ── as portas de verdade ──────────────────────────────────────────────────────────────────────────
@@ -475,9 +518,39 @@ let primeira: NodeJS.Timeout | null = null;
 let rodando = false;
 /** a fila de cada unidade (em memória; o banco é quem lembra quem já foi tentado, então um reinício só refaz a leitura) */
 const filas = new Map<string, { fila: Candidato[]; listadoEm: number }>();
-/** unidade que levou recusa da Evolution (chave errada, instância inexistente, freio): não é tentada de novo antes disto (nada é gravado nos contatos, então o teto não protegeria) */
-const pararAte = new Map<string, number>();
-export const PAUSA_DEPOIS_DE_RECUSA_MS = 3 * 60 * 60_000;
+/**
+ * PAUSA da unidade, GRAVADA NO BANCO (sobrevive a deploy e reinício): uma linha `foto-contato-pausa` (conversa 0, caixa Evolution da unidade). Pausam a volta por 3 h:
+ * `fatal` (chave errada, instância inexistente, freio: nada é gravado nos contatos, então o teto não protegeria) e `so-null` (instância freada ou sem acesso: o teto até protegeria, mas
+ * a volta repetiria a mesma amostra a cada 20 min). Linha própria (regra diferente de `foto-contato`): não entra na conta do teto.
+ */
+export const REGRA_DA_PAUSA = 'foto-contato-pausa';
+export const PAUSA_MS = 3 * 60 * 60_000;
+export const MOTIVOS_QUE_PAUSAM: readonly string[] = ['fatal', 'so-null'];
+
+export async function unidadePausada(caixa: number, agora = Date.now()): Promise<boolean> {
+  const l = await prisma.chatwootReguaDisparo.findFirst({ where: { caixa, conversationId: 0, regra: REGRA_DA_PAUSA, criadoEm: { gte: new Date(agora - PAUSA_MS) } }, select: { id: true } });
+  return !!l;
+}
+
+export async function pausarUnidade(caixa: number, motivo: string, agora = Date.now()): Promise<void> {
+  try {
+    await prisma.chatwootReguaDisparo.create({ data: { caixa, conversationId: 0, regra: REGRA_DA_PAUSA, chave: String(agora), modo: 'ligado', texto: motivo } });
+  } catch (err) {
+    if ((err as { code?: string })?.code !== 'P2002') throw err;
+  }
+}
+/** O que se faz quando a volta termina: recusa ou «só null» pausa a unidade por 3 h. Nunca lança (se o banco falhar, o log diz e a volta seguinte tenta de novo). Devolve se pausou. */
+export async function aoFimDaVolta(caixa: number, motivo: string, pausar: typeof pausarUnidade = pausarUnidade): Promise<boolean> {
+  if (!MOTIVOS_QUE_PAUSAM.includes(motivo)) return false;
+  try {
+    await pausar(caixa, motivo);
+    return true;
+  } catch (err) {
+    logger.warn({ erro: (err as Error)?.name ?? 'Error', motivo }, 'fotos-contatos: não consegui gravar a pausa da unidade (a próxima volta tenta de novo)');
+    return false;
+  }
+}
+
 /** o motivo da última volta de cada unidade (só para o log não repetir o mesmo aviso a cada 20 min) */
 const motivoAnterior = new Map<string, string>();
 
@@ -494,7 +567,7 @@ export async function varrerAsFotos(env: NodeJS.ProcessEnv = process.env): Promi
     for (const conta of cfg.contas) {
       for (const alvo of alvosDaConta(conta, contaAmbiente)) {
         try {
-          if ((pararAte.get(alvo.slug) ?? 0) > Date.now()) continue;
+          if (await unidadePausada(alvo.caixaEvolution)) continue; // recusa ou só-null nas últimas 3 h (gravado no banco)
           const chave = cfg.chaves[alvo.slug];
           if (cfg.modo === 'ligado' && !chave) {
             logger.warn({ unit: alvo.slug }, 'fotos-contatos: sem a chave da instância (CHATWOOT_FOTOS_EVO_CHAVES) — a unidade não roda');
@@ -516,7 +589,7 @@ export async function varrerAsFotos(env: NodeJS.ProcessEnv = process.env): Promi
           const anormal = ['so-null', 'fatal', 'falhas'].includes(resumo.motivo);
           const mudou = motivoAnterior.get(alvo.slug) !== resumo.motivo;
           motivoAnterior.set(alvo.slug, resumo.motivo);
-          if (resumo.motivo === 'fatal') pararAte.set(alvo.slug, Date.now() + PAUSA_DEPOIS_DE_RECUSA_MS); // recusa: 3 h sem insistir
+          await aoFimDaVolta(alvo.caixaEvolution, resumo.motivo); // recusa ou só-null: 3 h sem insistir (gravado no banco)
           const nivel = anormal || (resumo.motivo === 'desconectada' && mudou) ? logger.warn : resumo.consultados > 0 || mudou ? logger.info : logger.debug;
           nivel.call(logger, { unit: alvo.slug, modo: cfg.modo, ...resumo, naFila: sobra.length }, anormal || resumo.motivo === 'desconectada' ? `fotos-contatos: volta parada ou pulada (${resumo.motivo})` : 'fotos-contatos: volta');
         } catch (err) {
@@ -552,5 +625,4 @@ export function stopFotosContatosWorker(): void {
 export function _esquecerAsFilas(): void {
   filas.clear();
   motivoAnterior.clear();
-  pararAte.clear();
 }
