@@ -113,7 +113,7 @@ const PRESENCA_JS = String.raw`(function(){
         return r.json();
       })
       .then(function(j){ if (j && j.conversas && typeof j.conversas === 'object' && meu > aplicada) { aplicada = meu; ultima = { conta: conta, em: Date.now(), mapa: j.conversas }; passar(); } })
-      .catch(function(){})
+      .catch(function(){ calarAte = Date.now() + RECUO_MS; }) // erro de rede ou resposta torta: recua (nunca insiste a cada 4 s)
       .then(function(){ clearTimeout(teto); pedindo = false; });
   }
 

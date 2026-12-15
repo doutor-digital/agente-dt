@@ -60,7 +60,7 @@ test('só lê e só escreve texto: nada de innerHTML, nem método de escrita no 
 
 // ── num «navegador» de mentira ──────────────────────────────────────────────────────────────────
 
-function navegador(o: { hrefs?: number[]; caminho: string; wap?: boolean; contas?: number[]; mapa?: Record<string, string>; status?: number; conversas: Array<{ id: number; nome: string }>; linhas: string[]; topo?: string }) {
+function navegador(o: { rede?: boolean; hrefs?: number[]; caminho: string; wap?: boolean; contas?: number[]; mapa?: Record<string, string>; status?: number; conversas: Array<{ id: number; nome: string }>; linhas: string[]; topo?: string }) {
   const marcas = new Map<any, Record<string, string>>();
   const mk = (extra: Record<string, unknown> = {}): any => {
     const e: any = { attrs: {} as Record<string, string>, textContent: '', id: '', className: '', parentElement: null, previousElementSibling: null, ...extra };
@@ -100,6 +100,7 @@ function navegador(o: { hrefs?: number[]; caminho: string; wap?: boolean; contas
     location: { pathname: o.caminho },
     fetch: async (url: string, init: { headers: Record<string, string> }) => {
       pedidos.push({ url, headers: init.headers });
+      if (o.rede) throw new Error('rede');
       return { ok: (o.status ?? 200) < 400, status: o.status ?? 200, json: async () => ({ conversas: o.mapa ?? {} }) };
     },
     setInterval: (f: () => void) => { agendados.push(f); return 1; },
@@ -186,6 +187,15 @@ test('tela: 401, 403 e erro do servidor RECUAM (não insistem a cada 4 s: cada p
     await esperar();
     assert.equal(n.pedidos.length, 1, String(status));
   }
+});
+
+test('tela: erro de REDE também recua (não pede a cada 4 s)', async () => {
+  const n = navegador({ caminho: '/app/accounts/1/conversations/12', rede: true, conversas: [], linhas: [] });
+  n.agendados[0]!();
+  await esperar();
+  n.agendados[0]!();
+  await esperar();
+  assert.equal(n.pedidos.length, 1);
 });
 
 test('tela: fora da aparência «WhatsApp Web» ou em conta fora da chave não pede nada ao servidor nem desenha', async () => {

@@ -19,6 +19,7 @@ import {
   mesmoTelefone,
   novaMemoriaDaLida,
   processarLeitura,
+  portaDoChatwoot,
   type Alvo,
   type MensagemDaConversa,
   type PortaDaEntrega,
@@ -271,4 +272,23 @@ test('@lid: acha a conversa pelo WAID entre as recentes da caixa e marca só at�
   assert.equal(await processarEntrega(aviso, n.porta, novaMemoriaDaLida(), novaMemoriaDaEntrega(), 1_000), 'sem-conversa');
   assert.deepEqual(n.entregues, []);
   assert.equal(await processarEntrega({ ...aviso, keyId: null }, n.porta, novaMemoriaDaLida(), novaMemoriaDaEntrega(), 1_000), 'sem-conversa');
+});
+
+test('porta do Chatwoot: com `origem`/`baixa` as leituras de achar a conversa passam pelo freio de fundo com a origem de quem pede; sem eles, como sempre', async () => {
+  const { limitadorDoChatwoot } = await import('./chatwoot-limite.js');
+  const { criarContextoChatwoot } = await import('../mcp-remoto/chatwoot.js');
+  const vistas: Array<[string, boolean]> = [];
+  const original = limitadorDoChatwoot.executar.bind(limitadorDoChatwoot);
+  limitadorDoChatwoot.executar = (async (chave: string, origem: string, baixa: boolean, fn: () => Promise<unknown>) => (vistas.push([origem, baixa]), original(chave, origem, baixa, fn))) as typeof limitadorDoChatwoot.executar;
+  try {
+    const fetchFalso = (async () => new Response(JSON.stringify({ payload: [] }), { status: 200 })) as unknown as typeof fetch;
+    const ctx = criarContextoChatwoot({ url: 'https://crm.exemplo.test', conta: 1, token: 'tk' }, { fetch: fetchFalso });
+    await portaDoChatwoot(ctx, { origem: 'wa-presenca', baixa: true }).alvo(2, '5511999990001');
+    assert.deepEqual(vistas, [['wa-presenca', true]]);
+    vistas.length = 0;
+    await portaDoChatwoot(ctx).alvo(2, '5511999990001');
+    assert.deepEqual(vistas, [['conector', false]], 'sem origem nada muda para o «lida»');
+  } finally {
+    limitadorDoChatwoot.executar = original;
+  }
 });
