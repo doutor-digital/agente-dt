@@ -7,7 +7,9 @@ import assert from 'node:assert/strict';
 import {
   INTERVALO_MINIMO_MS,
   AMOSTRA_DO_SO_NULL,
+  CICLO_MAXIMO_MS,
   CICLO_MINIMO_MS,
+  INTERVALO_MAXIMO_MS,
   LOTE_POR_VOLTA,
   TETO_MINIMO,
   TETO_PADRAO,
@@ -37,8 +39,9 @@ test('config: sem a variável das contas, nada roda; padrões seguros', () => {
   const c = configDasFotos({});
   assert.deepEqual(c.contas, []);
   assert.equal(c.modo, 'seco');
-  assert.equal(c.tetoPorDia, 30, 'a 1ª semana é de 30 por dia');
-  assert.equal(TETO_PADRAO, 30);
+  assert.equal(c.tetoPorDia, 60, 'o padrão diário é 60, maior que a amostra de 30');
+  assert.equal(TETO_PADRAO, 60);
+  assert.ok(TETO_PADRAO > AMOSTRA_DO_SO_NULL);
   assert.equal(c.intervaloMs, INTERVALO_MINIMO_MS);
   assert.equal(c.dias, 30);
   assert.equal(c.repetirDias, 30);
@@ -54,19 +57,31 @@ test('config: só «ligado» (escrito assim) liga; qualquer outra coisa é seco'
   for (const v of ['', 'seco', 'sim', '1', 'true', 'desligado']) assert.equal(configDasFotos({ CHATWOOT_FOTOS_CONTATOS_MODO: v }).modo, 'seco', v);
 });
 
-test('config: o intervalo nunca fica abaixo de 3 s, o teto e os dias têm limites', () => {
-  assert.equal(configDasFotos({ CHATWOOT_FOTOS_CONTATOS_INTERVALO_MS: '500' }).intervaloMs, INTERVALO_MINIMO_MS);
-  assert.equal(configDasFotos({ CHATWOOT_FOTOS_CONTATOS_INTERVALO_MS: '0' }).intervaloMs, INTERVALO_MINIMO_MS);
-  assert.equal(configDasFotos({ CHATWOOT_FOTOS_CONTATOS_INTERVALO_MS: '8000' }).intervaloMs, 8000);
-  assert.equal(configDasFotos({ CHATWOOT_FOTOS_CONTATOS_TETO_DIA: '50' }).tetoPorDia, 50);
-  assert.equal(configDasFotos({ CHATWOOT_FOTOS_CONTATOS_TETO_DIA: '5' }).tetoPorDia, TETO_MINIMO, 'abaixo de 30 vale 30: a amostra do «só null» precisa de 30 consultas');
-  assert.equal(configDasFotos({ CHATWOOT_FOTOS_CONTATOS_TETO_DIA: '1e20' }).tetoPorDia, 150);
-  assert.equal(configDasFotos({ CHATWOOT_FOTOS_CONTATOS_TETO_DIA: '150' }).tetoPorDia, 150);
-  assert.equal(configDasFotos({ CHATWOOT_FOTOS_CONTATOS_TETO_DIA: '151' }).tetoPorDia, TETO_TRAVA, 'a variável nunca passa da TRAVA de 150');
-  assert.equal(configDasFotos({ CHATWOOT_FOTOS_CONTATOS_TETO_DIA: '999999' }).tetoPorDia, 150, 'teto absurdo vale a TRAVA');
+test('config: teto diário de 30 a 150 (padrão 60); fora disso trava na ponta; lixo volta ao padrão', () => {
+  const t = (v: string) => configDasFotos({ CHATWOOT_FOTOS_CONTATOS_TETO_DIA: v }).tetoPorDia;
+  assert.equal(t('50'), 50);
+  assert.equal(t('5'), TETO_MINIMO, 'abaixo de 30 vale 30: a amostra do «só null» precisa de 30 consultas');
+  assert.equal(t('0'), TETO_MINIMO);
+  assert.equal(t('150'), 150);
+  assert.equal(t('151'), TETO_TRAVA, 'a variável nunca passa da TRAVA de 150');
+  assert.equal(t('999999'), 150);
+  assert.equal(t('1e20'), 150);
+  assert.equal(t('x'), 60);
+  assert.equal(t(''), 60);
   assert.equal(TETO_TRAVA, 150);
-  assert.equal(configDasFotos({ CHATWOOT_FOTOS_CONTATOS_TETO_DIA: '0' }).tetoPorDia, 30, 'zero e lixo voltam ao padrão');
-  assert.equal(configDasFotos({ CHATWOOT_FOTOS_CONTATOS_TETO_DIA: 'x' }).tetoPorDia, 30);
+  assert.equal(TETO_MINIMO, 30);
+});
+
+test('config: o intervalo vai de 3 s a 10 min; fora disso TRAVA na ponta (acima do teto não volta ao padrão)', () => {
+  const i = (v: string) => configDasFotos({ CHATWOOT_FOTOS_CONTATOS_INTERVALO_MS: v }).intervaloMs;
+  assert.equal(i('500'), INTERVALO_MINIMO_MS);
+  assert.equal(i('0'), INTERVALO_MINIMO_MS);
+  assert.equal(i('-9'), INTERVALO_MINIMO_MS);
+  assert.equal(i('8000'), 8000);
+  assert.equal(i('600000'), INTERVALO_MAXIMO_MS);
+  assert.equal(i('600001'), INTERVALO_MAXIMO_MS);
+  assert.equal(i('9999999999'), INTERVALO_MAXIMO_MS);
+  assert.equal(i('x'), INTERVALO_MINIMO_MS);
   assert.equal(configDasFotos({ CHATWOOT_FOTOS_CONTATOS_DIAS: '7' }).dias, 7);
   assert.equal(configDasFotos({ CHATWOOT_FOTOS_CONTATOS_REPETIR_DIAS: '60' }).repetirDias, 60);
 });
@@ -138,15 +153,23 @@ test('leitura da caixa: para no corte, não repete contato (nem entre caixas) e 
 
 const fila = (n: number): Candidato[] => Array.from({ length: n }, (_, i) => ({ contatoId: 100 + i, telefone: `55119999${String(i).padStart(5, '0')}`, atividade: AGORA - i }));
 
+/** O banco de mentira guarda UMA linha por consulta (`ev.linhas`: contato → resultado); `promover` muda a MESMA linha. */
 function mundo(o: { respostas?: Array<ResultadoDaBusca | Error>; padrao?: ResultadoDaBusca; tentados?: number[]; ultimas24h?: number; recusaAvatar?: Set<number>; jaTemFoto?: Set<number>; fechada?: boolean } = {}) {
-  const ev = { buscas: [] as string[], dormiu: [] as number[], registros: [] as Array<[number, string]>, avatares: [] as number[], };
+  const ev = { buscas: [] as string[], dormiu: [] as number[], linhas: [] as Array<[number, string]>, avatares: [] as number[], promocoes: 0 };
   const respostas = [...(o.respostas ?? [])];
   const portas: PortasDasFotos = {
     agora: () => AGORA * 1000,
     dormir: async (ms) => void ev.dormiu.push(ms),
-    tentativasDesde: async () => o.ultimas24h ?? 0,
+    tentativasDesde: async () => (o.ultimas24h ?? 0) + ev.linhas.length,
     jaTentados: async () => new Set(o.tentados ?? []),
-    registrar: async (_c, id, r) => void ev.registros.push([id, r]),
+    registrar: async (_c, id, r) => void ev.linhas.push([id, r]),
+    promover: async (_c, id) => {
+      const l = ev.linhas.find(([i, t]) => i === id && t === 'so-null');
+      if (l) {
+        l[1] = 'sem-foto';
+        ev.promocoes++;
+      }
+    },
     instanciaAberta: async () => !o.fechada,
     buscarFoto: async (tel) => {
       ev.buscas.push(tel);
@@ -165,6 +188,9 @@ function mundo(o: { respostas?: Array<ResultadoDaBusca | Error>; padrao?: Result
 const CFG = { modo: 'ligado' as const, tetoPorDia: 150, intervaloMs: 3000, repetirDias: 30 };
 const ALVO = { caixaEvolution: 2 };
 const FOTO: ResultadoDaBusca = { tipo: 'foto', url: 'https://pps.exemplo.test/f.jpg' };
+const SEM: ResultadoDaBusca = { tipo: 'sem-foto' };
+const FALHA: ResultadoDaBusca = { tipo: 'falha', fatal: false };
+const textos = (ev: { linhas: Array<[number, string]> }) => ev.linhas.map(([, t]) => t);
 
 test('volta SECA: conta os candidatos e não consulta, não grava avatar, não lembra', async () => {
   const { portas, ev } = mundo();
@@ -172,7 +198,7 @@ test('volta SECA: conta os candidatos e não consulta, não grava avatar, não l
   assert.equal(resumo.motivo, 'seco');
   assert.equal(resumo.candidatos, 5);
   assert.equal(resumo.consultados, 0);
-  assert.deepEqual([ev.buscas, ev.avatares, ev.registros, ev.dormiu], [[], [], [], []]);
+  assert.deepEqual([ev.buscas, ev.avatares, ev.linhas, ev.dormiu], [[], [], [], []]);
   assert.equal(sobra.length, 5, 'a fila fica inteira');
 });
 
@@ -182,23 +208,50 @@ test('volta SECA: quem já foi tentado dentro da janela não conta', async () =>
   assert.equal(resumo.candidatos, 3);
 });
 
-test('volta ligada: achou grava o avatar e lembra; sem foto só lembra; espera o intervalo ENTRE as consultas (não antes da primeira)', async () => {
-  const { portas, ev } = mundo({ respostas: [FOTO, { tipo: 'sem-foto' }, FOTO] });
-  const { resumo, sobra } = await voltaDasFotos(ALVO, fila(3), CFG, portas);
-  assert.deepEqual([resumo.consultados, resumo.achou, resumo.semFoto, resumo.motivo], [3, 2, 1, 'fim']);
-  assert.deepEqual(ev.avatares, [100, 102]);
-  assert.deepEqual(ev.registros, [[100, 'achou'], [101, 'sem-foto'], [102, 'achou']]);
-  assert.deepEqual(ev.dormiu, [3000, 3000], 'duas esperas para três consultas');
-  assert.equal(sobra.length, 0);
+test('volta: UMA linha por consulta; achou grava o avatar; sem foto antes da 1ª foto nasce «so-null» e é PROMOVIDO (a mesma linha) quando a volta acha uma foto', async () => {
+  const { portas, ev } = mundo({ respostas: [SEM, SEM, FOTO, SEM] });
+  const r = await voltaDasFotos(ALVO, fila(4), CFG, portas);
+  assert.deepEqual([r.resumo.consultados, r.resumo.achou, r.resumo.semFoto, r.resumo.motivo], [4, 1, 3, 'fim']);
+  assert.deepEqual(ev.avatares, [102]);
+  assert.deepEqual(ev.linhas, [[100, 'sem-foto'], [101, 'sem-foto'], [102, 'achou'], [103, 'sem-foto']], 'quatro consultas, quatro linhas; nenhuma linha nova na promoção');
+  assert.equal(ev.promocoes, 2);
+  assert.deepEqual(ev.dormiu, [3000, 3000, 3000], 'espera o intervalo ENTRE as consultas (não antes da primeira)');
+  assert.equal(r.sobra.length, 0);
 });
 
-test('volta ligada: o teto das últimas 24 h manda — sem folga para a amostra inteira não consulta ninguém', async () => {
+test('volta: sem foto NENHUMA na volta, tudo fica «so-null» (1 dia): nada vira «sem foto» de 30 dias', async () => {
+  const { portas, ev } = mundo();
+  const r = await voltaDasFotos(ALVO, fila(5), CFG, portas);
+  assert.equal(r.resumo.motivo, 'fim');
+  assert.deepEqual(textos(ev), Array(5).fill('so-null'));
+  assert.equal(ev.promocoes, 0);
+});
+
+test('volta: 100% «sem foto» nas 30 primeiras PARA a volta; ficam «so-null» (1 dia), sem nada a desfazer, e gastam do teto', async () => {
+  const { portas, ev } = mundo();
+  const r = await voltaDasFotos(ALVO, fila(AMOSTRA_DO_SO_NULL + 5), CFG, portas);
+  assert.equal(r.resumo.motivo, 'so-null');
+  assert.equal(ev.buscas.length, AMOSTRA_DO_SO_NULL);
+  assert.deepEqual(textos(ev), Array(AMOSTRA_DO_SO_NULL).fill('so-null'));
+  assert.equal(r.sobra.length, 5);
+});
+
+test('volta: uma falha de rede dentro da amostra NÃO é foto: a trava do «só null» continua valendo', async () => {
+  const respostas: ResultadoDaBusca[] = Array.from({ length: AMOSTRA_DO_SO_NULL + 1 }, (_, i) => (i === 16 ? FALHA : SEM));
+  const { portas, ev } = mundo({ respostas });
+  const r = await voltaDasFotos(ALVO, fila(AMOSTRA_DO_SO_NULL + 5), CFG, portas);
+  assert.equal(r.resumo.motivo, 'so-null');
+  assert.equal(textos(ev).filter((t) => t === 'sem-foto').length, 0);
+  assert.equal(textos(ev).filter((t) => t === 'falha').length, 1);
+});
+
+test('volta: o teto das últimas 24 h manda — sem folga para a amostra inteira não consulta ninguém', async () => {
   const cheia = mundo({ ultimas24h: 150 });
   const r1 = await voltaDasFotos(ALVO, fila(5), CFG, cheia.portas);
   assert.equal(r1.resumo.motivo, 'teto');
   assert.equal(cheia.ev.buscas.length, 0);
   assert.equal(r1.sobra.length, 5);
-  const quase = mundo({ ultimas24h: 130 }); // sobram 20, menos que a amostra de 30: a volta espera as vagas voltarem (senão o «só null» nunca seria julgado)
+  const quase = mundo({ ultimas24h: 130 }); // sobram 20, menos que a amostra de 30
   const r2 = await voltaDasFotos(ALVO, fila(5), CFG, quase.portas);
   assert.equal(quase.ev.buscas.length, 0);
   assert.equal(r2.resumo.motivo, 'teto');
@@ -209,7 +262,7 @@ test('volta ligada: o teto das últimas 24 h manda — sem folga para a amostra 
   assert.equal(r3.sobra.length, 6, 'o resto fica para amanhã');
 });
 
-test('volta ligada: um lote por volta', async () => {
+test('volta: um lote por volta', async () => {
   const { portas, ev } = mundo({ padrao: FOTO });
   const r = await voltaDasFotos(ALVO, fila(LOTE_POR_VOLTA + 10), { ...CFG, tetoPorDia: TETO_TRAVA }, portas);
   assert.equal(ev.buscas.length, LOTE_POR_VOLTA);
@@ -217,48 +270,18 @@ test('volta ligada: um lote por volta', async () => {
   assert.equal(r.sobra.length, 10);
 });
 
-test('volta ligada: instância NÃO conectada pula a volta sem consultar, sem gravar e sem gastar teto', async () => {
+test('volta: instância NÃO conectada pula a volta sem consultar nem gravar; não saber o estado também', async () => {
   const { portas, ev } = mundo({ fechada: true });
   const r = await voltaDasFotos(ALVO, fila(5), CFG, portas);
   assert.equal(r.resumo.motivo, 'desconectada');
-  assert.deepEqual([ev.buscas, ev.registros, ev.avatares], [[], [], []]);
+  assert.deepEqual([ev.buscas, ev.linhas, ev.avatares], [[], [], []]);
   assert.equal(r.sobra.length, 5);
   const quebrada = mundo();
   quebrada.portas.instanciaAberta = async () => { throw new Error('rede'); };
-  assert.equal((await voltaDasFotos(ALVO, fila(2), CFG, quebrada.portas)).resumo.motivo, 'desconectada', 'não saber o estado = não rodar');
+  assert.equal((await voltaDasFotos(ALVO, fila(2), CFG, quebrada.portas)).resumo.motivo, 'desconectada');
 });
 
-test('volta ligada: 100% «sem foto» nas 30 primeiras consultas PARA a volta e ninguém vira «sem foto» por 30 dias (instância freada responde 200 com foto nula)', async () => {
-  const { portas, ev } = mundo();
-  const r = await voltaDasFotos(ALVO, fila(AMOSTRA_DO_SO_NULL + 5), CFG, portas);
-  assert.equal(r.resumo.motivo, 'so-null');
-  assert.equal(ev.buscas.length, AMOSTRA_DO_SO_NULL);
-  assert.equal(ev.registros.filter(([, t]) => t === 'sem-foto').length, 0, 'nenhum «sem foto» de 30 dias');
-  assert.equal(ev.registros.filter(([, t]) => t === 'so-null').length, AMOSTRA_DO_SO_NULL, 'as consultas ficam gravadas (gastam o teto, mesmo após reinício) como «em dúvida» de 1 dia');
-  assert.equal(r.sobra.length, 5, 'só os 5 que não foram consultados seguem na fila');
-});
-
-test('volta ligada: uma falha de rede dentro da amostra NÃO desliga a trava do «só null»', async () => {
-  const respostas: ResultadoDaBusca[] = Array.from({ length: AMOSTRA_DO_SO_NULL + 1 }, (_, i) => (i === 16 ? { tipo: 'falha' as const, fatal: false } : { tipo: 'sem-foto' as const }));
-  const { portas, ev } = mundo({ respostas });
-  const r = await voltaDasFotos(ALVO, fila(AMOSTRA_DO_SO_NULL + 5), CFG, portas);
-  assert.equal(r.resumo.motivo, 'so-null');
-  assert.equal(ev.registros.filter(([, t]) => t === 'sem-foto').length, 0);
-  assert.equal(ev.registros.filter(([, t]) => t === 'falha').length, 1);
-});
-
-test('volta ligada: volta que PARA (recusa ou fim) sem ter visto foto deixa os «sem foto» EM DÚVIDA, nunca lembrados por 30 dias', async () => {
-  const fatal: ResultadoDaBusca = { tipo: 'falha', fatal: true };
-  const a = mundo({ respostas: [{ tipo: 'sem-foto' }, { tipo: 'sem-foto' }, { tipo: 'sem-foto' }, fatal] });
-  const r = await voltaDasFotos(ALVO, fila(10), CFG, a.portas);
-  assert.equal(r.resumo.motivo, 'fatal');
-  assert.deepEqual(a.ev.registros.map(([, t]) => t).sort(), ['falha', 'so-null', 'so-null', 'so-null']);
-  const b = mundo(); // fila curta, tudo sem foto: é dúvida, não «sem foto»
-  await voltaDasFotos(ALVO, fila(5), CFG, b.portas);
-  assert.deepEqual(b.ev.registros.map(([, t]) => t), Array(5).fill('so-null'));
-});
-
-test('volta ligada: a instância que cai NO MEIO da volta para a volta (reconferida a cada 5 consultas)', async () => {
+test('volta: a instância que cai NO MEIO da volta para a volta (reconferida a cada 5 consultas)', async () => {
   const m = mundo({ padrao: FOTO });
   let chamadas = 0;
   m.portas.instanciaAberta = async () => ++chamadas <= 1; // abre no portão, cai na 1ª reconferência
@@ -267,101 +290,69 @@ test('volta ligada: a instância que cai NO MEIO da volta para a volta (reconfer
   assert.equal(m.ev.buscas.length, 5);
 });
 
-test('volta ligada: uma foto dentro da amostra prova que a instância responde — os «sem foto» seguram-se e depois valem', async () => {
-  const respostas: ResultadoDaBusca[] = Array.from({ length: AMOSTRA_DO_SO_NULL }, (_, i) => (i === AMOSTRA_DO_SO_NULL - 1 ? FOTO : { tipo: 'sem-foto' as const }));
-  const { portas, ev } = mundo({ respostas });
-  const r = await voltaDasFotos(ALVO, fila(AMOSTRA_DO_SO_NULL), CFG, portas);
-  assert.equal(r.resumo.motivo, 'fim');
-  assert.equal(ev.registros.filter(([, t]) => t === 'sem-foto').length, AMOSTRA_DO_SO_NULL - 1);
-  assert.equal(ev.registros.filter(([, t]) => t === 'achou').length, 1);
+test('volta: 401/403/404/429 (fatal) PARA a volta e NÃO grava nada no contato: ele continua na fila', async () => {
+  const { portas, ev } = mundo({ respostas: [SEM, { tipo: 'falha', fatal: true }] });
+  const r = await voltaDasFotos(ALVO, fila(6), CFG, portas);
+  assert.equal(r.resumo.motivo, 'fatal');
+  assert.equal(ev.buscas.length, 2);
+  assert.deepEqual(ev.linhas, [[100, 'so-null']], 'só a consulta que respondeu; o contato da recusa não ganha linha');
+  assert.deepEqual(r.sobra.map((c) => c.contatoId), [101, 102, 103, 104, 105], 'o contato da recusa segue na fila');
 });
 
-test('volta ligada: volta curta (menos que a amostra) sem foto nenhuma não é «só null»: lembra normalmente', async () => {
-  const { portas, ev } = mundo();
-  const r = await voltaDasFotos(ALVO, fila(5), CFG, portas);
-  assert.equal(r.resumo.motivo, 'fim');
-  assert.equal(ev.registros.length, 5);
-});
-
-test('volta ligada: 3 falhas SEGUIDAS param a volta, ficam só «em dúvida» e voltam ao fim da fila', async () => {
-  const f: ResultadoDaBusca = { tipo: 'falha', fatal: false };
-  const { portas, ev } = mundo({ respostas: [f, f, f] });
+test('volta: 3 falhas SEGUIDAS param a volta; cada uma é uma linha «falha» (1 dia, gasta do teto)', async () => {
+  const { portas, ev } = mundo({ respostas: [FALHA, FALHA, FALHA] });
   const r = await voltaDasFotos(ALVO, fila(6), CFG, portas);
   assert.equal(r.resumo.motivo, 'falhas');
-  assert.equal(ev.buscas.length, 3);
-  assert.deepEqual(ev.registros.map(([, t]) => t), ['falha', 'falha', 'falha'], 'falha de rede só fica «em dúvida» por 1 dia (gasta o teto), nunca «sem foto»');
-  assert.deepEqual(r.sobra.map((c) => c.contatoId), [103, 104, 105, 100, 101, 102]);
+  assert.deepEqual(textos(ev), ['falha', 'falha', 'falha']);
+  assert.deepEqual(r.sobra.map((c) => c.contatoId), [103, 104, 105]);
 });
 
-test('volta ligada: uma falha no meio não para (zera a contagem quando a próxima dá certo)', async () => {
-  const f: ResultadoDaBusca = { tipo: 'falha', fatal: false };
-  const { portas } = mundo({ respostas: [f, f, { tipo: 'sem-foto' }, f, f, { tipo: 'sem-foto' }], padrao: { tipo: 'sem-foto' } });
+test('volta: uma falha no meio não para (a contagem zera quando a próxima responde)', async () => {
+  const { portas } = mundo({ respostas: [FALHA, FALHA, SEM, FALHA, FALHA, SEM], padrao: SEM });
   const r = await voltaDasFotos(ALVO, fila(6), CFG, portas);
   assert.equal(r.resumo.motivo, 'fim');
   assert.equal(r.resumo.falhas, 4);
 });
 
-test('volta ligada: recusa da Evolution (fatal) para na hora', async () => {
-  const { portas, ev } = mundo({ respostas: [{ tipo: 'falha', fatal: true }] });
-  const r = await voltaDasFotos(ALVO, fila(6), CFG, portas);
-  assert.equal(r.resumo.motivo, 'fatal');
-  assert.equal(ev.buscas.length, 1);
-});
-
-test('volta ligada: exceção da consulta conta como falha, não derruba a volta', async () => {
-  const { portas } = mundo({ respostas: [new Error('socket'), { tipo: 'sem-foto' }] });
+test('volta: exceção da consulta conta como falha, não derruba a volta', async () => {
+  const { portas, ev } = mundo({ respostas: [new Error('socket'), SEM] });
   const r = await voltaDasFotos(ALVO, fila(2), CFG, portas);
   assert.equal(r.resumo.falhas, 1);
   assert.equal(r.resumo.semFoto, 1);
+  assert.deepEqual(textos(ev), ['falha', 'so-null']);
 });
 
-test('volta ligada: o Chatwoot recusar o avatar NÃO lembra «achou» (tenta de novo depois)', async () => {
+test('volta: o Chatwoot recusar o avatar NÃO lembra «achou»: grava «falha» (1 dia)', async () => {
   const { portas, ev } = mundo({ respostas: [FOTO], recusaAvatar: new Set([100]) });
   const r = await voltaDasFotos(ALVO, fila(1), CFG, portas);
-  assert.deepEqual(ev.registros.map(([, t]) => t), ['falha'], 'nunca «achou»');
+  assert.deepEqual(textos(ev), ['falha']);
   assert.equal(r.resumo.achou, 0);
-  assert.equal(r.resumo.falhas, 1);
-  assert.deepEqual(r.sobra.map((c) => [c.contatoId, c.falhas]), [[100, 1]]);
 });
 
-test('volta ligada: um contato que sempre falha sai da fila na 3ª vez', async () => {
-  const f: ResultadoDaBusca = { tipo: 'falha', fatal: false };
-  let fila1: Candidato[] = fila(1);
-  for (let i = 0; i < 3; i++) {
-    const { portas } = mundo({ respostas: [f] });
-    fila1 = (await voltaDasFotos(ALVO, fila1, CFG, portas)).sobra;
-  }
-  assert.deepEqual(fila1, []);
-});
-
-test('volta ligada: contato já tentado na janela não é consultado de novo', async () => {
+test('volta: contato já tentado na janela não é consultado de novo', async () => {
   const { portas, ev } = mundo({ tentados: [100] });
   await voltaDasFotos(ALVO, fila(2), CFG, portas);
   assert.equal(ev.buscas.length, 1);
 });
 
-test('volta ligada: contato que ganhou foto enquanto esperava na fila NÃO é sobrescrito (e não gasta lembrança)', async () => {
-  const { portas, ev } = mundo({ respostas: [FOTO, FOTO], jaTemFoto: new Set([100]) });
-  const r = await voltaDasFotos(ALVO, fila(2), CFG, portas);
-  assert.deepEqual(ev.avatares, [101]);
-  assert.deepEqual(ev.registros, [[100, 'ja-tinha'], [101, 'achou']], 'a consulta que não virou avatar fica anotada');
-  assert.equal(r.resumo.achou, 1);
+test('volta: contato que ganhou foto enquanto esperava na fila NÃO é sobrescrito: gasta do teto, fica anotado e confirma a instância', async () => {
+  const { portas, ev } = mundo({ respostas: [SEM, FOTO, FOTO], jaTemFoto: new Set([101]) });
+  const r = await voltaDasFotos(ALVO, fila(3), CFG, portas);
+  assert.deepEqual(ev.avatares, [102]);
+  assert.deepEqual(ev.linhas, [[100, 'sem-foto'], [101, 'ja-tinha'], [102, 'achou']], 'a foto do 101 já provou a instância: o «so-null» do 100 foi promovido');
   assert.equal(r.resumo.jaTinha, 1);
   const apertada = mundo({ respostas: [FOTO, FOTO, FOTO], jaTemFoto: new Set([100, 101, 102]) });
   const r2 = await voltaDasFotos(ALVO, fila(5), { ...CFG, tetoPorDia: 2, amostra: 2 }, apertada.portas);
-  assert.equal(apertada.ev.buscas.length, 2, 'as consultas do caminho «já tinha foto» gastam do teto');
+  assert.equal(apertada.ev.buscas.length, 2, 'o caminho «já tinha foto» gasta do teto');
   assert.equal(r2.resumo.motivo, 'teto');
 });
 
-test('volta ligada: a falha também gasta do teto diário (gravada na hora, para valer entre voltas e reinícios)', async () => {
-  const f: ResultadoDaBusca = { tipo: 'falha', fatal: false };
-  const { portas, ev } = mundo({ respostas: [f, f, f], ultimas24h: 0 });
-  await voltaDasFotos(ALVO, fila(6), { ...CFG, tetoPorDia: 3, amostra: 3 }, portas);
-  assert.deepEqual(ev.registros.map(([, t]) => t), ['falha', 'falha', 'falha']);
-  const apertado = mundo({ respostas: [f, f, f, f], ultimas24h: 0 });
+test('volta: a falha também gasta do teto diário (uma linha, gravada na hora)', async () => {
+  const apertado = mundo({ respostas: [FALHA, FALHA, SEM, SEM] });
   const r = await voltaDasFotos(ALVO, fila(6), { ...CFG, tetoPorDia: 2, amostra: 2 }, apertado.portas);
-  assert.equal(apertado.ev.buscas.length, 2, 'duas falhas esgotam o teto de 2: não há terceira consulta');
+  assert.equal(apertado.ev.buscas.length, 2);
   assert.equal(r.resumo.motivo, 'teto');
+  assert.deepEqual(textos(apertado.ev), ['falha', 'falha']);
 });
 
 // ── a Evolution ─────────────────────────────────────────────────────────────────────────────────
@@ -425,9 +416,11 @@ test('instância: só «open» vale; pergunta pela instância da unidade e com a
   assert.equal(await instanciaEstaAberta(I, (async () => { throw new Error('rede'); }) as unknown as typeof fetch), false);
 });
 
-test('ciclo: nunca menos de 20 min (a variável só alonga)', () => {
+test('ciclo: de 20 min a 24 h; acima disso trava em 24 h (o Node trocaria um ciclo maior que 2^31−1 ms por 1 ms)', () => {
   assert.equal(cicloDasFotosMs({}), CICLO_MINIMO_MS);
   assert.equal(CICLO_MINIMO_MS, 20 * 60_000);
+  assert.equal(CICLO_MAXIMO_MS, 24 * 60 * 60_000);
   for (const v of ['1000', '60000', '1199999', 'x', '-5', '0', '']) assert.equal(cicloDasFotosMs({ CHATWOOT_FOTOS_CONTATOS_CICLO_MS: v }), CICLO_MINIMO_MS, v);
   assert.equal(cicloDasFotosMs({ CHATWOOT_FOTOS_CONTATOS_CICLO_MS: '3600000' }), 3_600_000);
+  for (const v of ['86400001', '2147483648', '9999999999999', '1e20']) assert.equal(cicloDasFotosMs({ CHATWOOT_FOTOS_CONTATOS_CICLO_MS: v }), CICLO_MAXIMO_MS, v);
 });
