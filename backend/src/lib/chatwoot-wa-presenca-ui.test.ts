@@ -52,7 +52,9 @@ test('o JavaScript PARSEIA, a origem entra em JSON e as contas dentro do script;
 test('só lê e só escreve texto: nada de innerHTML, nem método de escrita no servidor; só age na aparência «WhatsApp Web» e na conta da chave', () => {
   const js = _presencaWaJsSemChave(AGENTE);
   assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(/.test(js));
-  assert.ok(!/method:\s*'(POST|PUT|PATCH|DELETE)'/.test(js));
+  // o ÚNICO pedido que escreve é o «parou de digitar» da fase B (POST em /wa/presenca/inscrever); nenhum outro método de escrita
+  assert.deepEqual(js.match(/method:\s*'(?:POST|PUT|PATCH|DELETE)'/g), ["method: 'POST'"]);
+  assert.ok(js.includes("/api/public/wa/presenca/inscrever?conta="));
   assert.ok(js.includes("hasAttribute('data-dd-wap')"));
   assert.ok(js.includes('CONTAS.indexOf(Number(c)) >= 0'));
   assert.ok(js.includes("document.visibilityState !== 'visible'"), 'aba escondida não pede');
@@ -60,7 +62,7 @@ test('só lê e só escreve texto: nada de innerHTML, nem método de escrita no 
 
 // ── num «navegador» de mentira ──────────────────────────────────────────────────────────────────
 
-function navegador(o: { rede?: boolean; hrefs?: number[]; caminho: string; wap?: boolean; contas?: number[]; mapa?: Record<string, string>; status?: number; conversas: Array<{ id: number; nome: string }>; linhas: string[]; topo?: string }) {
+function navegador(o: { estadoInscrever?: string; statusInscrever?: number; rede?: boolean; hrefs?: number[]; caminho: string; wap?: boolean; contas?: number[]; mapa?: Record<string, string>; status?: number; conversas: Array<{ id: number; nome: string }>; linhas: string[]; topo?: string }) {
   const marcas = new Map<any, Record<string, string>>();
   const mk = (extra: Record<string, unknown> = {}): any => {
     const e: any = { attrs: {} as Record<string, string>, textContent: '', id: '', className: '', parentElement: null, previousElementSibling: null, ...extra };
@@ -77,6 +79,7 @@ function navegador(o: { rede?: boolean; hrefs?: number[]; caminho: string; wap?:
   let status: any = null;
   nomeTopo.insertAdjacentElement = (_pos: string, el: any) => { status = el; el.previousElementSibling = nomeTopo; };
   const pedidos: Array<{ url: string; headers: Record<string, string> }> = [];
+  const inscricoes: Array<{ url: string; method?: string; headers: Record<string, string> }> = [];
   const agendados: Array<() => void> = [];
   const css: any[] = [];
   const doc: any = {
@@ -98,7 +101,11 @@ function navegador(o: { rede?: boolean; hrefs?: number[]; caminho: string; wap?:
     window: null,
     document: doc,
     location: { pathname: o.caminho },
-    fetch: async (url: string, init: { headers: Record<string, string> }) => {
+    fetch: async (url: string, init: { method?: string; headers: Record<string, string> }) => {
+      if (url.includes('/presenca/inscrever')) {
+        inscricoes.push({ url, method: init.method, headers: init.headers });
+        return { ok: (o.statusInscrever ?? 200) < 400, status: o.statusInscrever ?? 200, json: async () => ({ estado: o.estadoInscrever ?? 'inscrito' }) };
+      }
       pedidos.push({ url, headers: init.headers });
       if (o.rede) throw new Error('rede');
       return { ok: (o.status ?? 200) < 400, status: o.status ?? 200, json: async () => ({ conversas: o.mapa ?? {} }) };
@@ -120,7 +127,7 @@ function navegador(o: { rede?: boolean; hrefs?: number[]; caminho: string; wap?:
   ctx.window.top = ctx;
   vm.createContext(ctx);
   new vm.Script(_presencaWaJsSemChave(AGENTE, o.contas ?? [1])).runInContext(ctx);
-  return { ctx, doc, pedidos, agendados, previas, status: () => status, marcas };
+  return { ctx, doc, pedidos, inscricoes, agendados, previas, status: () => status, marcas };
 }
 const esperar = () => new Promise((r) => setTimeout(r, 5));
 
@@ -222,4 +229,93 @@ test('tela: «desligado» (404) para de pedir; aba escondida não pede', async (
   escondida.doc.visibilityState = 'hidden';
   escondida.agendados[0]!();
   assert.equal(escondida.pedidos.length, 0);
+});
+
+test('fase B: ao ABRIR uma conversa pede a inscrição UMA vez (POST, login de quem está na tela); reabrir antes de 10 min não repete; outra conversa pede', async () => {
+  const n = navegador({ caminho: '/app/accounts/1/conversations/12', conversas: [], linhas: [] });
+  n.agendados[1]!();
+  n.agendados[1]!();
+  await esperar();
+  assert.equal(n.inscricoes.length, 1);
+  assert.equal(n.inscricoes[0]!.method, 'POST');
+  assert.equal(n.inscricoes[0]!.url, 'https://agente.exemplo.test/api/public/wa/presenca/inscrever?conta=1&conversa=12');
+  assert.equal(JSON.stringify(n.inscricoes[0]!.headers), JSON.stringify({ 'X-CW-Token': 't', 'X-CW-Client': 'c', 'X-CW-Uid': 'u' }));
+  n.ctx.location.pathname = '/app/accounts/1/conversations/13';
+  n.agendados[1]!();
+  await esperar();
+  assert.equal(n.inscricoes.length, 2);
+  n.ctx.location.pathname = '/app/accounts/1/conversations/12';
+  n.agendados[1]!();
+  await esperar();
+  assert.equal(n.inscricoes.length, 2, 'a 12 foi pedida há instantes: o freio do cliente segura');
+  const realNow = Date.now;
+  Date.now = () => realNow() + 11 * 60_000;
+  try {
+    n.agendados[1]!();
+    await esperar();
+  } finally {
+    Date.now = realNow;
+  }
+  assert.equal(n.inscricoes.length, 3, 'passados 10 min, abrir de novo pede de novo');
+});
+
+test('fase B: fora da lista (sem «WhatsApp Web», conta fora da chave, aba escondida) ou sem conversa aberta NÃO pede; 404/erro silenciam os pedidos seguintes', async () => {
+  const semWap = navegador({ caminho: '/app/accounts/1/conversations/12', wap: false, conversas: [], linhas: [] });
+  semWap.agendados[1]!();
+  await esperar();
+  assert.equal(semWap.inscricoes.length, 0);
+  const outra = navegador({ caminho: '/app/accounts/2/conversations/12', contas: [1], conversas: [], linhas: [] });
+  outra.agendados[1]!();
+  await esperar();
+  assert.equal(outra.inscricoes.length, 0);
+  const lista = navegador({ caminho: '/app/accounts/1/dashboard', conversas: [], linhas: [] });
+  lista.agendados[1]!();
+  await esperar();
+  assert.equal(lista.inscricoes.length, 0, 'sem conversa aberta não há o que inscrever');
+  const escondida = navegador({ caminho: '/app/accounts/1/conversations/12', conversas: [], linhas: [] });
+  escondida.doc.visibilityState = 'hidden';
+  escondida.agendados[1]!();
+  await esperar();
+  assert.equal(escondida.inscricoes.length, 0);
+  for (const statusInscrever of [404, 401, 403, 502]) {
+    const n = navegador({ caminho: '/app/accounts/1/conversations/12', statusInscrever, conversas: [], linhas: [] });
+    n.agendados[1]!();
+    await esperar();
+    n.ctx.location.pathname = '/app/accounts/1/conversations/13';
+    n.agendados[1]!();
+    await esperar();
+    assert.equal(n.inscricoes.length, 1, `${statusInscrever}: recua, não tenta a conversa seguinte`);
+  }
+});
+
+test('fase B: o servidor responde 200 «falha»/«limite»/«sem-chave» (não inscreveu): a conversa tenta de novo em 1 min, não em 10; «recente» e «caixa» não', async () => {
+  for (const estadoInscrever of ['falha', 'limite', 'sem-chave']) {
+    const n = navegador({ caminho: '/app/accounts/1/conversations/12', estadoInscrever, conversas: [], linhas: [] });
+    n.agendados[1]!();
+    await esperar();
+    n.agendados[1]!();
+    await esperar();
+    assert.equal(n.inscricoes.length, 1, `${estadoInscrever}: logo depois não repete`);
+    const realNow = Date.now;
+    Date.now = () => realNow() + 61_000;
+    try {
+      n.agendados[1]!();
+      await esperar();
+    } finally {
+      Date.now = realNow;
+    }
+    assert.equal(n.inscricoes.length, 2, `${estadoInscrever}: depois de 1 min tenta de novo`);
+  }
+  const caixa = navegador({ caminho: '/app/accounts/1/conversations/12', estadoInscrever: 'caixa', conversas: [], linhas: [] });
+  caixa.agendados[1]!();
+  await esperar();
+  const realNow = Date.now;
+  Date.now = () => realNow() + 61_000;
+  try {
+    caixa.agendados[1]!();
+    await esperar();
+  } finally {
+    Date.now = realNow;
+  }
+  assert.equal(caixa.inscricoes.length, 1, '«caixa» (não é Evolution) segue valendo os 10 min');
 });
