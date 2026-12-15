@@ -2875,11 +2875,11 @@ const CX_CAIXAS = [
 const attr = (n: No, c: string) => n.getAttribute(c);
 // uma tela de mentira com o menu lateral (Conversas + Sofia), a caixa de escrever e a lista com linhas; o estado do Chatwoot (caixas, pastas, conversas) vem por parâmetro
 function cenaCanais(extra: {
-  path?: string; storage?: Record<string, string>; caixas?: typeof CX_CAIXAS; pastas?: Array<{ id: number; name: string; query?: unknown }>; largura?: number; semAgente?: boolean; fetch?: ReturnType<typeof servidor>['fetchFalso'];
+  path?: string; storage?: Record<string, string>; caixas?: typeof CX_CAIXAS; pastas?: Array<{ id: number; name: string; query?: unknown }>; largura?: number; semAgente?: boolean; comGrupos?: boolean; fetch?: ReturnType<typeof servidor>['fetchFalso'];
   linhas?: string[]; todas?: unknown[]; mensagens?: Msg[]; ids?: Record<string, NoDom>; bolhas?: NoDom[]; folhas?: Array<{ cssRules: Array<{ selectorText?: string; style: string[] }> }>; cores?: Record<string, string>; foraDas24?: boolean; semCookie?: boolean;
 } = {}) {
-  const dash = dom('a', '', [], { href: '/app/accounts/4/dashboard' }), agente = dom('a', '', [], { href: '#agente' });
-  const ul = dom('ul', '', [dom('li', '', [dash]), ...(extra.semAgente ? [] : [dom('li', '', [agente])])]);
+  const dash = dom('a', '', [], { href: '/app/accounts/4/dashboard' }), agente = dom('a', '', [], { href: '#agente' }), grupos = dom('a', '', [], { href: '#grupos' });
+  const ul = dom('ul', '', [dom('li', '', [dash]), ...(extra.semAgente ? [] : [dom('li', '', [agente])]), ...(extra.comGrupos ? [dom('li', '', [grupos])] : [])]);
   const aside = Object.assign(dom('aside', 'bg-n-background z-40 dark', [ul]), { getBoundingClientRect: () => ({ width: extra.largura ?? 64, right: 64, top: 0, height: 900 }) });
   const campo = dom('div', extra.foraDas24 === false ? 'input' : 'input cursor-not-allowed'), topo = dom('div', 'reply-box__top', [campo]);
   const modelo = Object.assign(dom('button', '', [], { 'data-dd-modelos': '1' }), { offsetWidth: 90 }), nativo = Object.assign(dom('button', '', [], { 'data-dd-wa-modelo-nativo': '1' }), { offsetWidth: 0 });
@@ -2907,7 +2907,7 @@ function cenaCanais(extra: {
   });
   const rotulos = () => (attr(raiz.querySelector('[data-wap-canais]') as NoDom, 'data-assin') ?? '').split(',');
   const canal = (c: string) => raiz.acharTodos('[data-wap-canais] a').find((a) => a.getAttribute('data-c') === c)!;
-  return { n, raiz, aside, dash, agente, caixa, topo, campo, modelo, nativo, previas, lista, chamadas, respostas, rotulos, canal, cx: () => raiz.querySelector('[data-wap-canais]') as NoDom | null };
+  return { n, raiz, aside, dash, agente, grupos, caixa, topo, campo, modelo, nativo, previas, lista, chamadas, respostas, rotulos, canal, cx: () => raiz.querySelector('[data-wap-canais]') as NoDom | null };
 }
 const clicar = (a: No) => a.escutas.click!.forEach((f) => f({ preventDefault: () => {} }));
 
@@ -2938,6 +2938,33 @@ test('CANAIS no trilho: menu FECHADO mostra WhatsApp, Instagram, Facebook e Sofi
   (aberto.aside as unknown as { getBoundingClientRect: () => { width: number } }).getBoundingClientRect = () => ({ width: 64 });
   passar(aberto.n);
   assert.equal(aberto.cx(), caixaAntes); assert.equal(aberto.cx()!.hidden, false); assert.equal(aberto.aside.hasAttribute('data-wap-fechado'), true);
+});
+
+test('CANAIS: «Grupos» entra logo depois do WhatsApp SÓ quando o item do menu existe (conta com a chave ligada); o clique abre a tela pelo link do menu; a bolinha vem do total dos grupos, não das conversas', () => {
+  const sem = cenaCanais();
+  rodar(JS, sem.n);
+  assert.deepEqual(sem.cx()!.filhos.map((a) => attr(a, 'data-c')), ['zap', 'ig', 'fb', 'ia'], 'sem o item «Grupos» no menu (chave desligada) o trilho é o de sempre');
+  const c = cenaCanais({ comGrupos: true });
+  (c.n.ctx.window as { __ddGruposN?: number }).__ddGruposN = 3;
+  rodar(JS, c.n);
+  assert.deepEqual(c.cx()!.filhos.map((a) => attr(a, 'data-c')), ['zap', 'gr', 'ig', 'fb', 'ia']);
+  assert.deepEqual(c.cx()!.filhos.map((a) => a.filhos[1]!.textContent), ['WhatsApp', 'Grupos', 'Instagram', 'Facebook', 'Sofia']);
+  clicar(c.canal('gr'));
+  assert.equal(c.grupos.clicks, 1, 'o ícone clica o link do menu (que abre a tela)');
+  assert.deepEqual(c.n.rotas, [], 'nenhuma rota do Chatwoot: Grupos não é caixa nem pasta');
+  const bola = (k: string) => c.canal(k).filhos[0]!.getAttribute('data-n');
+  assert.equal(bola('gr'), '3', 'a bolinha do ícone «Grupos»');
+  assert.equal(bola('zap'), null, 'e só nele: a dos pacientes não muda');
+  (c.n.ctx.window as { __ddGruposN?: number }).__ddGruposN = 120;
+  passar(c.n);
+  assert.equal(bola('gr'), '99+');
+  (c.n.ctx.window as { __ddGruposN?: number }).__ddGruposN = 0;
+  passar(c.n);
+  assert.equal(bola('gr'), null, 'sem mensagem nova some');
+  // sem caixa de paciente nenhuma o trilho não nasce (como sempre): Grupos sozinho não cria o trilho
+  const soGrupos = cenaCanais({ comGrupos: true, caixas: [] });
+  rodar(JS, soGrupos.n);
+  assert.equal(soGrupos.cx(), null);
 });
 
 test('CANAIS no trilho: canal sem caixa não aparece (Instagram e Facebook pelo tipo, o resto é WhatsApp); sem caixa nenhuma ou sem a Sofia nada sobra; «Atual» não ganha NADA no menu', () => {

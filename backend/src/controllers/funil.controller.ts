@@ -60,6 +60,8 @@ import { mapaDoCartao } from '../lib/chatwoot-cartao-enxuto.js';
 import { servirMenuJs } from '../lib/menu-js-servir.js';
 import { contasDosRelatorios } from '../lib/relatorio-leads.js';
 import { contasDoResgate } from '../lib/resgate-crm-chave.js';
+import { contasDosGrupos } from '../lib/crm-grupos-chave.js';
+import { gruposMenuJs } from '../lib/crm-grupos-menu-ui.js';
 import { seloSofiaJs } from '../lib/chatwoot-selo-sofia.js';
 import { barraPorPapelJs } from '../lib/chatwoot-barra-papel.js';
 import { modoWhatsappJs } from '../lib/chatwoot-modo-whatsapp.js';
@@ -1811,7 +1813,7 @@ export async function menuFunilHandler(req: Request, res: Response): Promise<voi
     /* fica o padrão */
   }
   // o endereço de cada clínica abre a conta DELA: só o mapa subdomínio → conta (em memória, relido do banco a cada minuto: o menu nunca espera o banco)
-  const conteudo = montarMenuJs(agente, await contasSemAntecipado().catch(() => []), dominiosDasClinicas(contaChatwootDoAmbiente()?.conta ?? null), contasDoResgate(contaChatwootDoAmbiente()?.conta ?? null));
+  const conteudo = montarMenuJs(agente, await contasSemAntecipado().catch(() => []), dominiosDasClinicas(contaChatwootDoAmbiente()?.conta ?? null), contasDoResgate(contaChatwootDoAmbiente()?.conta ?? null), contasDosGrupos(contaChatwootDoAmbiente()?.conta ?? null));
   // os bytes saem comprimidos, com ETag forte e 304 (lib/menu-js-servir.ts); o CONTEÚDO é o de sempre
   await servirMenuJs(req, res, conteudo);
 }
@@ -1821,7 +1823,7 @@ export async function menuFunilHandler(req: Request, res: Response): Promise<voi
  * independentes no MESMO arquivo, porque o DASHBOARD_SCRIPTS da produção carrega só este endereço. Erro de EXECUÇÃO do botão
  * não derruba o menu (o `try`); erro de SINTAXE derrubaria o arquivo todo, por isso o teste `menu.js … PARSEIAM` é obrigatório.
  */
-export function montarMenuJs(agente: string, contasDoGuiaSemAntecipado: readonly number[] = [], dominios: Readonly<Record<string, number>> = {}, contasResgate: readonly number[] = []): string {
+export function montarMenuJs(agente: string, contasDoGuiaSemAntecipado: readonly number[] = [], dominios: Readonly<Record<string, number>> = {}, contasResgate: readonly number[] = [], contasGrupos: readonly number[] = []): string {
   const origem = JSON.stringify(agente);
   // o guia da etapa («O que fazer agora») é um terceiro bloco independente: se falhar ao executar, o menu e a assistente seguem
   const guia = guiaJs(origem, process.env, contasDoGuiaSemAntecipado);
@@ -1857,16 +1859,18 @@ export function montarMenuJs(agente: string, contasDoGuiaSemAntecipado: readonly
   const cartaoUnicoVisual = cartaoUnicoVisualJs(process.env);
   // o «digitando…» e o «online» do número não oficial (só visual, só lê o que o servidor guarda): vazio sem CHATWOOT_WA_PRESENCA_CONTAS
   const presencaWa = presencaWaJs(origem, process.env);
-  const opcionais = [guia, selo, dominio, rotulo, cartao, modelo, pausar, historico, dataSemFuso, telaLogin, barra, modoWhatsapp, secaoPaciente, cadastrarAgendar, cartaoUnicoVisual, presencaWa].map((b) => (b ? `;try{\n${b}\n}catch(e){}\n` : '')).join('');
+  // a bolinha do ícone «Grupos» (mensagens novas de grupo, separadas dos pacientes): só visual, só lê; vazia sem nenhuma conta com a chave `chatwoot-grupos` ligada
+  const gruposUi = gruposMenuJs(origem, contasGrupos);
+  const opcionais = [guia, selo, dominio, rotulo, cartao, modelo, pausar, historico, dataSemFuso, telaLogin, barra, modoWhatsapp, secaoPaciente, cadastrarAgendar, cartaoUnicoVisual, presencaWa, gruposUi].map((b) => (b ? `;try{\n${b}\n}catch(e){}\n` : '')).join('');
   // «Relatórios» (08/12): as contas do CRM com a tela ligada (CHATWOOT_RELATORIOS_CONTAS; vazia = o item nunca aparece). Só ids inteiros: nada do ambiente além disto vai neste arquivo público
   const contasRel = JSON.stringify(contasDosRelatorios(process.env));
-  return `${MENU_JS.split('__AGENTE__').join(origem).split('__CONTAS_REL__').join(contasRel).split('__CONTAS_RES__').join(JSON.stringify(contasResgate.filter((c) => Number.isInteger(c) && c > 0)))}\n;try{\n${assistenteJs().split('__AGENTE__').join(origem)}\n}catch(e){}\n${opcionais}`;
+  return `${MENU_JS.split('__AGENTE__').join(origem).split('__CONTAS_REL__').join(contasRel).split('__CONTAS_RES__').join(JSON.stringify(contasResgate.filter((c) => Number.isInteger(c) && c > 0))).split('__CONTAS_GRU__').join(JSON.stringify(contasGrupos.filter((c) => Number.isInteger(c) && c > 0)))}\n;try{\n${assistenteJs().split('__AGENTE__').join(origem)}\n}catch(e){}\n${opcionais}`;
 }
 
 // String.raw: o que está aqui é o JavaScript que o navegador recebe (as barras das expressões regulares ficam como estão).
 const MENU_JS = String.raw`(function(){
   if (window.__funilMenu) return; window.__funilMenu = 1;
-  var AGENTE = __AGENTE__, cam = null, fr = null, CONTAS_REL = __CONTAS_REL__, CONTAS_RES = __CONTAS_RES__;
+  var AGENTE = __AGENTE__, cam = null, fr = null, CONTAS_REL = __CONTAS_REL__, CONTAS_RES = __CONTAS_RES__, CONTAS_GRU = __CONTAS_GRU__;
   function sessao(){
     var m = document.cookie.match(/(?:^|; )cw_d_session_info=([^;]*)/); if (!m) return null;
     try { var j = JSON.parse(decodeURIComponent(m[1])); return j['access-token'] && j.client && j.uid ? { token: j['access-token'], client: j.client, uid: j.uid } : null; } catch (e) { return null; }
@@ -1895,6 +1899,9 @@ const MENU_JS = String.raw`(function(){
     { id: 'funil', marca: 'data-funil-menu', nome: 'Funil', hash: '#funil', param: '', fora: true },
     // «Tarefas» (18/11): mensagem agendada, ligação com lembrete e lembrete simples para as meninas (a mesma tela abre como aba dentro da conversa)
     { id: 'tarefas', marca: 'data-tarefas-menu', nome: 'Tarefas', hash: '#tarefas', param: '', url: '/funil/tarefas', fora: true },
+    // «Grupos» (15/12): os grupos do WhatsApp NÃO OFICIAL que a gestão escolheu — a equipe lê e responde. Todos os papéis da conta, mas só nas contas cuja unidade tem a chave chatwoot-grupos ligada (CONTAS_GRU; vazia = o item nunca aparece).
+    // A tela tem o botão «Fechar» dela (semX). O servidor confere a chave, a conta e o login de novo a cada pedido; escolher os grupos é só da gestão (403). No trilho do modo WhatsApp o item vira o ícone «Grupos» entre os canais, com a bolinha.
+    { id: 'grupos', marca: 'data-grupos-menu', nome: 'Grupos', hash: '#grupos', param: '', url: '/funil/grupos', grupos: true, semX: true },
     // «Cuidar da Sofia» (antes «Agente», 04/12): a equipe cuida da própria Sofia (pausar e religar a clínica toda, avaliações, regras, teste, pausadas) e pede à Doutor Digital o que é de código (13/11). O nome diz o que a recepção faz ali; a marca data-ia-menu e o endereço não mudam
     { id: 'ia', marca: 'data-ia-menu', nome: 'Cuidar da Sofia', hash: '#agente', param: '', url: '/funil/agente' },
     // «Resgate» (14/12): a lista de resgate da UNIDADE da conta (ligar, registrar, retornar), no mesmo histórico do Painel CEO. Todos os papéis da conta (as atendentes), mas só nas contas cuja unidade tem a chave ligada (CONTAS_RES; vazia = o item nunca aparece). A tela tem o botão «Fechar» dela (semX). O servidor confere a chave, a conta e o login de novo a cada pedido.
@@ -2058,6 +2065,8 @@ const MENU_JS = String.raw`(function(){
   ICONES.numeros = '<rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/>';
   // Resgate: o telefone (a lista de ligações do dia)
   ICONES.resgate = '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>';
+  // Grupos: duas pessoas (o ícone de grupo)
+  ICONES.grupos = '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>';
   ICONES.ia = '<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>';
   var SEL_ICONE = 'svg, [class^="i-"], [class*=" i-"]';
   function trocarIcone(base, novo, qual){
@@ -2104,7 +2113,7 @@ const MENU_JS = String.raw`(function(){
   }
   function visivel(t){ return !t.gestao || gestao === true; }
   // «Relatórios» (admin): além da gestão, só o papel «administrator» (nunca o gestor da lista de e-mails) E só nas contas ligadas (CONTAS_REL; vazia = nunca)
-  function permitido(t){ return visivel(t) && (!t.admin || (papel === 'administrator' && CONTAS_REL.indexOf(Number(contaDaUrlDoMenu())) >= 0)) && (!t.resgate || CONTAS_RES.indexOf(Number(contaDaUrlDoMenu())) >= 0); }
+  function permitido(t){ return visivel(t) && (!t.admin || (papel === 'administrator' && CONTAS_REL.indexOf(Number(contaDaUrlDoMenu())) >= 0)) && (!t.resgate || CONTAS_RES.indexOf(Number(contaDaUrlDoMenu())) >= 0) && (!t.grupos || CONTAS_GRU.indexOf(Number(contaDaUrlDoMenu())) >= 0); }
   // Contatos → Hoje → (Oportunidades → Marketing → Gestor, submenu de Hoje; os dois últimos só gestão) → Funil
   function noMenu(t){ return permitido(t) && !t.fora; }
   function por(){
