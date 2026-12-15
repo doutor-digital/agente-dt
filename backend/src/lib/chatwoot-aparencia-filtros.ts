@@ -7,7 +7,8 @@
  *
 
  * «Não lidas» (15/12) é o único chip LOCAL: o Chatwoot não tem filtro de não lidas no servidor (unread_count sai da última leitura de cada atendente), então ele só esconde, por CSS, as linhas da lista que não têm a bolinha de não lidas
- * (a nativa, span.bg-n-teal-9; a conversa ABERTA fica, porque o Chatwoot zera as não lidas ao abri-la) e a conta vem das conversas JÁ carregadas na loja (não faz consulta nenhuma): só as que a lista sem filtro carregou (a 1ª página e as que o scroll já buscou). O título da aba do navegador ganha «(N) » na frente enquanto N > 0, como o WhatsApp Web.
+ * (a nativa, span.bg-n-teal-9; a conversa ABERTA fica, porque o Chatwoot zera as não lidas ao abri-la) e a conta vem das conversas JÁ carregadas na loja (não faz consulta nenhuma): só o que já estava carregado QUANDO o chip foi ligado.
+ * A lista do Chatwoot é virtualizada e termina num marcador «carregar mais» (div.h-6.w-full): com as linhas escondidas ele ficaria à vista e puxaria página atrás de página, então o CSS o esconde enquanto o chip está ligado. O título da aba do navegador ganha «(N) » na frente enquanto N > 0, como o WhatsApp Web.
  * As etapas do menu vêm do MOLDE (chatwoot-etapas-molde.ts, a única fonte): este arquivo não repete a lista à mão.
  * «Esperando você» = etapa «Esperando humano» OU etiqueta `esperando-humano`: com consulta marcada a Sofia passa para a equipe só com a etiqueta e não muda a etapa (chatwoot-sofia.ts).
  *
@@ -44,6 +45,7 @@ ${P} [data-fe-barra] button:focus-visible{outline:2px solid #00a884!important;ou
 ${P} [data-fe-barra] button[aria-pressed="true"]{background:#d9fdd3!important;color:#008069!important;font-weight:600!important}
 ${P} [data-fe-barra] button i{font-style:normal!important;font-size:11.5px!important;color:var(--wa-sub)!important;font-variant-numeric:tabular-nums!important}
 ${P}[data-fe-nl-on] .conversations-list .conversation:not(.active):not(:has(span.bg-n-teal-9)){display:none!important}
+${P}[data-fe-nl-on] .conversations-list > div.h-6.w-full{display:none!important}
 ${P} [data-fe-barra] button[aria-pressed="true"] i{color:#008069!important}
 ${P} [data-fe-barra] button .fe-seta{font-size:10px!important;opacity:.7!important}
 ${P} [data-fe-menu]{position:fixed!important;z-index:9999!important;width:240px!important;max-height:min(60vh,440px)!important;overflow-y:auto!important;scrollbar-width:thin!important;background:var(--wa-in)!important;color:var(--wa-txt)!important;border-radius:12px!important;padding:6px 0!important;box-shadow:0 10px 30px rgba(11,20,26,.18),0 2px 6px rgba(11,20,26,.08)!important;animation:ddFeMenu .16s var(--dd-ap-suave)!important;font:400 14px/1.3 var(--dd-wa-fonte)!important}

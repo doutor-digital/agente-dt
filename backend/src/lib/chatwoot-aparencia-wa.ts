@@ -330,13 +330,12 @@ ${P} [data-wap-apagada] [data-bubble-name] .prose p{font-size:0!important}
 ${P} [data-wap-apagada] [data-bubble-name] .prose p:not(:first-child){display:none!important}
 ${P} [data-wap-apagada] [data-bubble-name] .prose p::before{content:"🚫 Esta mensagem foi apagada";font-size:14.2px!important;line-height:19px!important;font-style:italic;color:#667781}
 ${P} [data-wap-apagada="eu"] [data-bubble-name] .prose p::before{content:"🚫 Você apagou esta mensagem"}
-/* SETINHA ⌄ no canto do balão (15/12): aparece com o mouse em cima, com fundo em degradê da cor do balão (verde no que sai, branco no que chega, amarelo na nota); o clique abre o menu NATIVO do Chatwoot. É um <button> filho do balão: o ::after é do rabinho e o ::before é do selo da reação */
+/* SETINHA ⌄ no canto do balão (15/12): aparece com o mouse em cima, com fundo em degradê da cor do balão (verde no que sai, branco no que chega; a nota privada não tem: lá o botão desfaria a regra que esconde a hora); o clique abre o menu NATIVO do Chatwoot. É um <button> filho do balão: o ::after é do rabinho e o ::before é do selo da reação */
 ${P} [data-bubble-name]:has(> [data-wap-seta]){position:relative}
 ${P} [data-wap-seta]{display:none;position:absolute;top:2px;right:3px;width:26px;height:22px;border:0;padding:0;cursor:pointer;z-index:3;border-radius:0 8px 0 12px;background:${setaBalao} center/22px no-repeat,radial-gradient(at top right,var(--wap-seta-bg,#fff) 55%,transparent 75%)}
 ${P} [data-bubble-name]:hover > [data-wap-seta]{display:block}
 ${P} .left-bubble > [data-wap-seta]{--wap-seta-bg:var(--wa-in,#fff)}
 ${P} .right-bubble > [data-wap-seta]{--wap-seta-bg:var(--wa-out,#d9fdd3)}
-${P} [data-bubble-name][class~="bg-n-solid-amber"] > [data-wap-seta]{--wap-seta-bg:#fff5c4}
 /* REAÇÃO com emoji (15/12): o balão-alvo ganha o selinho branco embaixo (no ::before do balão: o ::after é do rabinho); o balão solto do emoji só some quando o alvo está na tela */
 ${P} [data-wap-rx-oculta]{display:none!important}
 ${P} [data-bubble-name][data-wap-rx]{position:relative!important;margin-bottom:16px!important}

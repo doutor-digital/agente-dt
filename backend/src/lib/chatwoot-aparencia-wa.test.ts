@@ -768,7 +768,7 @@ test('VISTO + ÁUDIO + REAÇÃO + BOLINHA (CSS do modo WhatsApp): azul #53bdeb s
   assert.ok(corpo(acha(`${P} .right-bubble .i-lucide-check-check:not([class*="7EB6FF"]),${P} .right-bubble .i-lucide-check:not([class*="7EB6FF"])`)!).includes('color:#8696a0!important'));
 });
 
-test('SETINHA ⌄ (CSS): só com o mouse no balão; degradê da cor do balão (verde saída, branco entrada, amarelo nota); é um <button> filho (o ::after do balão é do rabinho, o ::before do selo da reação)', () => {
+test('SETINHA ⌄ (CSS): só com o mouse no balão; degradê da cor do balão (verde saída, branco entrada; nota privada sem setinha); é um <button> filho (o ::after do balão é do rabinho, o ::before do selo da reação)', () => {
   const acha = (sel: string) => regras.find((l) => seletores(l) === sel);
   const base = acha(`${P} [data-wap-seta]`)!;
   assert.ok(corpo(base).includes('display:none') && corpo(base).includes('position:absolute') && corpo(base).includes('top:2px') && corpo(base).includes('right:3px'), 'no canto de cima à direita, escondida');
@@ -776,7 +776,7 @@ test('SETINHA ⌄ (CSS): só com o mouse no balão; degradê da cor do balão (v
   assert.ok(corpo(acha(`${P} [data-bubble-name]:hover > [data-wap-seta]`)!).includes('display:block'));
   assert.ok(corpo(acha(`${P} .right-bubble > [data-wap-seta]`)!).includes('--wap-seta-bg:var(--wa-out,#d9fdd3)'));
   assert.ok(corpo(acha(`${P} .left-bubble > [data-wap-seta]`)!).includes('--wap-seta-bg:var(--wa-in,#fff)'));
-  assert.ok(corpo(acha(`${P} [data-bubble-name][class~="bg-n-solid-amber"] > [data-wap-seta]`)!).includes('--wap-seta-bg:#fff5c4'));
+  assert.ok(!regras.some((l) => seletores(l).includes('bg-n-solid-amber') && seletores(l).includes('data-wap-seta')), 'a nota privada (amarela) não tem setinha');
   assert.ok(!regras.some((l) => /data-wap-seta\]::(before|after)/.test(seletores(l))), 'nenhum pseudo-elemento: é um botão');
 });
 

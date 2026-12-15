@@ -598,6 +598,9 @@ test('NÃO LIDAS CSS: só com a escolha ligada, e esconde a linha SEM a bolinha 
   const regra = CSS_FILTROS.split('\n').find((l) => l.includes('[data-fe-nl-on]'))!;
   assert.ok(regra.startsWith('html[data-dd-wap][data-dd-wa][data-fe-nl-on] .conversations-list .conversation:not(.active):not(:has(span.bg-n-teal-9)){'), 'a conversa ABERTA (.active) não some: o Chatwoot zera as não lidas ao abri-la');
   assert.ok(regra.includes('display:none!important'));
+  // a lista do Chatwoot é virtualizada e acaba num marcador «carregar mais» (div.h-6.w-full): com as linhas escondidas ele ficaria à vista e puxaria página atrás de página
+  const marcador = CSS_FILTROS.split('\n').find((l) => l.includes('.conversations-list > div.h-6.w-full'))!;
+  assert.ok(marcador && marcador.startsWith('html[data-dd-wap][data-dd-wa][data-fe-nl-on] .conversations-list > div.h-6.w-full{') && marcador.includes('display:none!important'), 'o marcador some só com «Não lidas» ligada');
 });
 
 test('NÃO LIDAS DOM: com um filtro de etapa ligado a loja só tem as conversas dele: o número do botão e o «(N)» do título guardam o último valor da lista sem filtro (não mudam a cada chip)', () => {

@@ -270,8 +270,8 @@ function navegador(opts: {
   };
   // uma <div class="message-bubble-container"> por mensagem, com seu <time>
   const containers = (opts.mensagens ?? []).map((m) => {
-    const c = new No('div'); c.setAttribute('data-message-id', String(m.id));
-    c.props['time'] = new No('time'); return c;
+    const c = new No('div'); c.setAttribute('data-message-id', String(m.id)); Object.assign(c, { id: 'message' + m.id });
+    c.props['time'] = new No('time'); c.props['[data-bubble-name]'] = new No('div'); return c;
   });
   const painel = opts.painel ? Object.assign(new No('ul'), { ...opts.painel, getBoundingClientRect: () => ({ right: 900, bottom: 560 }), scrollTo: (o: { top: number }) => { painelScrollTo.push(o.top); } }) : null;
   const painelScrollTo: number[] = [];
@@ -362,6 +362,7 @@ function navegador(opts: {
       if (sel === '[data-dd-esp]') return spansNo.filter((x) => x.hasAttribute('data-dd-esp'));
       if (sel === '[data-dd-passo-on]') return avisoNo && avisoNo.hasAttribute('data-dd-passo-on') ? [avisoNo] : [];
       if (sel === '[data-dd-auto]') return containers.filter((c) => c.hasAttribute('data-dd-auto'));
+      if (sel === '[data-wap-rx-oculta]') return containers.filter((c) => c.hasAttribute('data-wap-rx-oculta'));
       if (sel === '.reply-box *') return opts.replyDesc ?? [];
       if (sel === '[data-popover-content] button') return opts.viaBotoes ?? []; // a lista «Via» do balão «Nova conversa»
       if (sel === '[data-dd-via-oculta]') return (opts.viaBotoes ?? []).filter((e) => e.hasAttribute('data-dd-via-oculta'));
@@ -371,7 +372,7 @@ function navegador(opts: {
       if (sel === '[data-dd-dia],[data-dd-hora],[data-dd-enviar],[data-dd-m]') return [...containers, ...containers.map((c) => c.props['time'] as No), ...(enviar ? [enviar] : [])].filter((e) => e.hasAttribute('data-dd-dia') || e.hasAttribute('data-dd-hora') || e.hasAttribute('data-dd-enviar') || e.hasAttribute('data-dd-m'));
       return [];
     },
-    getElementById: (id: string) => (id === 'app' && !opts.semStore ? { __vue_app__: { config: { globalProperties: { $store: store, $router: { push: (c: string) => void rotas.push(c) } } } } } : (opts.ap?.ids?.[id] ?? null)),
+    getElementById: (id: string) => (id === 'app' && !opts.semStore ? { __vue_app__: { config: { globalProperties: { $store: store, $router: { push: (c: string) => void rotas.push(c) } } } } } : (opts.ap?.ids ? (opts.ap.ids[id] ?? null) : (containers.find((c) => (c as unknown as { id: string }).id === id) ?? null))),
     styleSheets: opts.ap?.folhas ?? [],
     addEventListener: (t: string, f: (e: unknown) => void) => void (escutasDoc[t] ??= []).push(f),
     activeElement: opts.foco ?? null,
@@ -3834,7 +3835,7 @@ test('REAÇÕES (15/12): o emoji que responde a uma mensagem vira o selo no bal�
   const ids: Record<string, NoDom> = { message10: c10, message11: c11, message12: c12, message13: c13, message15: c15 };
   const msg = (id: number, message_type: number, content: string, extra: object = {}) => ({ id, created_at: 100 + id, message_type, content, ...extra });
   const c = cenaCanais({
-    ids, bolhas: [c10, c11, c12, c13, c15],
+    ids, bolhas: [c10, c11, c12, c13, c15], caixas: [CX_CAIXAS[1]!, CX_CAIXAS[0]!], // a 1ª caixa (a da conversa aberta) é a da API (Evolution)
     mensagens: [
       msg(10, 1, 'Bom dia, tudo bem?'),
       msg(11, 0, '👍', { content_attributes: { in_reply_to: 10 } }),   // reação ao 10 (na tela)
@@ -3875,8 +3876,11 @@ test('SETINHA ⌄ (15/12): só o balão com TEXTO (.prose) ganha o botão; áudi
   const audio = dom('div', 'left-bubble', [dom('div', 'skip-context-menu')], { 'data-bubble-name': 'audio' });
   const cont50 = Object.assign(dom('div', 'message-bubble-container', [comTexto]), { id: 'message50' });
   const mensagens: Array<{ id: number; created_at: number; message_type: number; content_attributes?: Record<string, unknown> }> = [];
+  // a NOTA PRIVADA (balão amarelo) fica sem setinha: o botão viraria o último filho do balão e a regra do modo que esconde a linha «10:00 🔒» (>div:last-child:not(:first-child)) deixaria de valer
+  const hora = dom('div', 'text-xs', [], {}, '10:00');
+  const nota = dom('div', 'right-bubble bg-n-solid-amber', [dom('div', 'prose', [dom('p', '', [], {}, 'Nota interna')]), hora], { 'data-bubble-name': 'text' });
   const c = cenaCanais({ ids: { message50: cont50 }, mensagens });
-  c.raiz.appendChild(cont50); c.raiz.appendChild(dom('div', 'message-bubble-container', [audio]));
+  c.raiz.appendChild(cont50); c.raiz.appendChild(dom('div', 'message-bubble-container', [nota])); c.raiz.appendChild(dom('div', 'message-bubble-container', [audio]));
   const disparos: Array<{ tipo: string; x: number; y: number; bolhas: boolean }> = [];
   const p = texto.filhos[0]!, pCitado = citado.filhos[0]!;
   Object.assign(pCitado, { dispatchEvent: () => { disparos.push({ tipo: 'ERRADO-citado', x: 0, y: 0, bolhas: false }); return true; } });
@@ -3886,6 +3890,8 @@ test('SETINHA ⌄ (15/12): só o balão com TEXTO (.prose) ganha o botão; áudi
   const setas = (b: NoDom) => b.filhos.filter((f) => f.hasAttribute('data-wap-seta'));
   assert.equal(setas(comTexto).length, 1, 'o balão de texto ganha o botão');
   assert.equal(setas(audio).length, 0, 'áudio sem texto: sem setinha');
+  assert.equal(setas(nota).length, 0, 'nota privada: sem setinha');
+  assert.equal(nota.filhos[nota.filhos.length - 1], hora, 'a linha da hora segue sendo o ÚLTIMO filho do balão da nota (a regra que a esconde depende disso)');
   const s = setas(comTexto)[0]!;
   assert.equal(s.tag, 'button'); assert.equal((s as unknown as { type: string }).type, 'button'); assert.equal(s.getAttribute('aria-label'), 'Mais opções da mensagem');
   passar(c.n);
@@ -3929,4 +3935,49 @@ test('MENSAGEM APAGADA (15/12): content_attributes.deleted marca o contêiner (e
   // voltou a «Atual»: some tudo
   semVisual(c.n); passar(c.n);
   assert.ok([c10, c12].every((x) => !x.hasAttribute('data-wap-apagada')));
+});
+
+test('PÍLULA DO DIA (15/12): a reação ESCONDIDA não leva o rótulo do dia: se ela é a 1ª do dia, o «Hoje» vai para a 1ª mensagem que aparece', () => {
+  const mensagens: Msg[] = [
+    { id: 1, created_at: meioDia(1), message_type: 1, content: 'Bom dia' },
+    { id: 2, created_at: meioDia(0), message_type: 0, content: '👍', content_attributes: { in_reply_to: 1 } }, // reação do paciente, 1ª do dia
+    { id: 3, created_at: meioDia(0) + 60, message_type: 1, content: 'Posso ajudar?' },
+  ];
+  const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens, caixas: [CX_CAIXAS[1]!] }); // caixa da API (Evolution)
+  rodar(JS, n);
+  passar(n); passar(n);
+  assert.equal(n.containers[1]!.hasAttribute('data-wap-rx-oculta'), true, 'a reação (alvo na tela) está escondida');
+  assert.equal(n.containers[1]!.hasAttribute('data-dd-dia'), false, 'a escondida não carrega a pílula');
+  assert.equal(n.containers[2]!.getAttribute('data-dd-dia'), 'Hoje', 'a pílula vai para a 1ª que aparece');
+  assert.equal(n.containers[0]!.getAttribute('data-dd-dia'), 'Ontem');
+  // o alvo saiu da tela: a reação volta a aparecer e leva a pílula de novo
+  n.containers[0]!.setAttribute('data-message-id', '999'); n.containers.splice(0, 1);
+  passar(n); passar(n);
+  assert.equal(n.containers[0]!.hasAttribute('data-wap-rx-oculta'), false);
+  assert.equal(n.containers[0]!.getAttribute('data-dd-dia'), 'Hoje');
+  assert.equal(n.containers[1]!.hasAttribute('data-dd-dia'), false);
+});
+
+test('REAÇÕES só nas caixas da API (Evolution): no WhatsApp oficial (a reação chega sem texto; emoji com in_reply_to é resposta de verdade), no Instagram e sem caixa conhecida nada é marcado nem escondido', () => {
+  const bal = () => dom('div', 'left-bubble', [], { 'data-bubble-name': 'text' });
+  const cena = (caixas: typeof CX_CAIXAS) => {
+    const b10 = bal(), c10 = Object.assign(dom('div', 'message-bubble-container', [b10]), { id: 'message10' }), c11 = Object.assign(dom('div', 'message-bubble-container', [bal()]), { id: 'message11' });
+    const n = cenaCanais({ ids: { message10: c10, message11: c11 }, bolhas: [c10, c11], caixas, mensagens: [
+      { id: 10, created_at: 110, message_type: 1, content: 'Bom dia' }, { id: 11, created_at: 111, message_type: 0, content: '🙏', content_attributes: { in_reply_to: 10 } },
+    ] });
+    rodar(JS, n.n);
+    return { b10, c11, n };
+  };
+  const api = cena([CX_CAIXAS[1]!]);
+  assert.equal(api.b10.getAttribute('data-wap-rx'), '🙏'); assert.equal(api.c11.hasAttribute('data-wap-rx-oculta'), true);
+  for (const outra of [CX_CAIXAS[0]!, CX_CAIXAS[2]!, CX_CAIXAS[3]!]) {
+    const c = cena([outra]);
+    assert.equal(c.b10.hasAttribute('data-wap-rx'), false, outra.channel_type + ': sem selo');
+    assert.equal(c.c11.hasAttribute('data-wap-rx-oculta'), false, outra.channel_type + ': o emoji segue como mensagem');
+  }
+  // a conversa passou da caixa API para a oficial (abriu outra): as marcas saem
+  const trocar = cena([CX_CAIXAS[1]!]);
+  (trocar.n.n.ctx.document as { getElementById: (i: string) => { __vue_app__: { config: { globalProperties: { $store: { getters: Record<string, unknown> } } } } } }).getElementById('app').__vue_app__.config.globalProperties.$store.getters['inboxes/getInboxes'] = [{ ...CX_CAIXAS[1]!, channel_type: 'Channel::Whatsapp' }];
+  passar(trocar.n.n);
+  assert.equal(trocar.b10.hasAttribute('data-wap-rx'), false); assert.equal(trocar.c11.hasAttribute('data-wap-rx-oculta'), false);
 });

@@ -672,13 +672,15 @@ const MODO_JS = String.raw`(function(){
     var a = cs[0], z = cs[cs.length - 1];
     // registros automáticos escondidos não levam o rótulo do dia: ele vai para a 1ª mensagem que aparece. O que muda no esconder/mostrar entra na assinatura
     var ocultaAuto = !document.documentElement.hasAttribute(REG), nAuto = ocultaAuto ? document.querySelectorAll('[data-dd-auto]').length : 0;
-    var sig = chat.id + '|' + chat.messages.length + '|' + cs.length + '|' + a.getAttribute('data-message-id') + '|' + z.getAttribute('data-message-id') + '|' + FMT.L + '|' + nAuto;
+    // a reação escondida (data-wap-rx-oculta, só entra depois desta passada) também não leva o rótulo do dia: ele vai para a 1ª mensagem que aparece; o número de escondidas entra na assinatura
+    var nRx = document.querySelectorAll('[data-wap-rx-oculta]').length;
+    var sig = chat.id + '|' + chat.messages.length + '|' + cs.length + '|' + a.getAttribute('data-message-id') + '|' + z.getAttribute('data-message-id') + '|' + FMT.L + '|' + nAuto + '|' + nRx;
     if (sig === assinatura && a.hasAttribute('data-dd-m') && z.hasAttribute('data-dd-m')) return;
     var criada = {}; chat.messages.forEach(function(m){ criada[m.id] = m.created_at; });
     var anterior = null;
     for (var i = 0; i < cs.length; i++) {
       var c = cs[i], id = c.getAttribute('data-message-id'), ts = criada[id]; if (!ts) continue;
-      if (ocultaAuto && c.hasAttribute('data-dd-auto')) { if (c.hasAttribute('data-dd-dia')) c.removeAttribute('data-dd-dia'); }
+      if ((ocultaAuto && c.hasAttribute('data-dd-auto')) || c.hasAttribute('data-wap-rx-oculta')) { if (c.hasAttribute('data-dd-dia')) c.removeAttribute('data-dd-dia'); }
       else {
         var k = chaveDia(ts);
         if (k !== anterior) { var r = rotulos[k] || (rotulos[k] = rotuloDia(ts)); if (c.getAttribute('data-dd-dia') !== r) c.setAttribute('data-dd-dia', r); }
@@ -2156,8 +2158,14 @@ const MODO_JS = String.raw`(function(){
   }
   // REAÇÕES com emoji: o selinho no balão-alvo (data-wap-rx) e, SÓ quando o alvo está na tela, o balão solto do emoji some (data-wap-rx-oculta); alvo que não carregou = a reação segue visível como antes.
   // A conversa aberta vem do estado do Chatwoot (nada é buscado); idempotente: só escreve o que mudou
+  // SÓ nas caixas da API (Evolution): medido no banco, é lá que a reação chega como mensagem de emoji com in_reply_to. No WhatsApp oficial a reação chega SEM texto (e o emoji com in_reply_to é resposta de verdade); nas caixas oficiais nada muda
+  function apiDaCaixa(chat){
+    var cs = caixas();
+    for (var i = 0; i < cs.length; i++) if (cs[i].id === chat.inbox_id) return cs[i].channel_type === 'Channel::Api';
+    return false;
+  }
   function marcarReacoes(){
-    var chat = conversa(), r = APAR.reacoes(chat && chat.messages), desejo = {}, id;
+    var chat = conversa(), r = APAR.reacoes(chat && apiDaCaixa(chat) ? chat.messages : null), desejo = {}, id;
     for (id in r.alvos) {
       var cont = document.getElementById('message' + id), bal = cont && cont.querySelector ? cont.querySelector('[data-bubble-name]') : null;
       if (bal) { desejo[id] = true; if (bal.getAttribute(WAP_RX) !== r.alvos[id]) bal.setAttribute(WAP_RX, r.alvos[id]); }
@@ -2409,8 +2417,9 @@ const MODO_JS = String.raw`(function(){
   function marcarSeta(){
     var bs = document.querySelectorAll('.message-bubble-container [data-bubble-name]');
     for (var i = 0; i < bs.length; i++) {
-      // mensagem apagada não tem Responder/Copiar: sem setinha
-      var b = bs[i], s = null, fs = filhosEl(b), tem = !!textoDoBalao(b) && !(b.closest && b.closest('[' + WAP_APAGADA + ']'));
+      // sem setinha em: mensagem apagada (não tem Responder/Copiar) e NOTA PRIVADA (balão amarelo). Na nota o botão viraria o último filho do balão e a regra que esconde a linha «10:00 🔒» (>div:last-child:not(:first-child)) deixaria de valer
+      var b = bs[i], s = null, fs = filhosEl(b), nota = !!(b.classList && b.classList.contains && b.classList.contains('bg-n-solid-amber'));
+      var tem = !nota && !!textoDoBalao(b) && !(b.closest && b.closest('[' + WAP_APAGADA + ']'));
       for (var k = 0; k < fs.length; k++) if (fs[k].hasAttribute(WAP_SETA)) { s = fs[k]; break; }
       if (tem && !s) {
         s = document.createElement('button'); s.type = 'button'; s.setAttribute(WAP_SETA, ''); s.setAttribute('aria-label', 'Mais opções da mensagem'); s.title = 'Mais opções';
