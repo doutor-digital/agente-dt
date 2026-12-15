@@ -88,6 +88,8 @@ import { startFranquiaSyncWorker, stopFranquiaSyncWorker } from './lib/franquia-
 import { startFranquiaCalendarioWorker, stopFranquiaCalendarioWorker } from './lib/franquia-calendario-worker.js';
 import { startRecuperacaoAgendaWorker, stopRecuperacaoAgendaWorker } from './lib/recuperacao-agenda-worker.js';
 import { startResgateListaWorker, stopResgateListaWorker } from './lib/resgate-lista-worker.js';
+import { iniciarFotosDosGrupos, pararFotosDosGrupos } from './lib/crm-grupos-fotos.js';
+import { iniciarImportacoesPendentes, pararImportacoesPendentes } from './lib/crm-grupos-importar.js';
 import { iniciarPurgaDoHistorico, pararPurgaDoHistorico } from './lib/agenda-historico.js';
 import { startUnidadePorCanalWorker, stopUnidadePorCanalWorker } from './lib/unidade-por-canal-worker.js';
 import { startUnidadeNoCartaoWorker, stopUnidadeNoCartaoWorker } from './lib/unidade-no-cartao-worker.js';
@@ -393,6 +395,8 @@ async function main(): Promise<void> {
       startAgendadosSemPixWorker(); // lista da manhã «agendados sem Pix» (chave por unidade; nasce em seco; sem PLUGGY_ITENS não faz nada)
       startCrmTarefasWorker();
       startCrmDemoraWorker();
+      iniciarImportacoesPendentes(); // refaz a importação dos 7 dias de grupo que ficou pendente (a 1ª falhou): a cada 10 min, só com a chave ligada
+      iniciarFotosDosGrupos(); // fotos dos Grupos do CRM (grupo e quem escreve): sem nenhuma unidade com a chave `chatwoot-grupos` ligada nada roda; 1 consulta a cada 4 s, teto por hora
       startFotosContatosWorker(); // fotos dos contatos (WhatsApp) pela Evolution da unidade: nasce desligado (CHATWOOT_FOTOS_CONTATOS_CONTAS vazia); com a conta e sem MODO=ligado só conta (seco)
       startListaFaltamDadosWorker(); // lista diária «Faltam dados» no grupo da clínica: nasce desligada (chave por unidade), manda WhatsApp só ligada
       startChatwootAgendaWorker();
@@ -447,6 +451,8 @@ async function main(): Promise<void> {
       stopCrmDemoraWorker();
       stopListaFaltamDadosWorker();
       stopFotosContatosWorker();
+      pararFotosDosGrupos();
+      pararImportacoesPendentes();
       stopChatwootDuplicadosWorker();
       stopChatwootCartaoUnicoWorker();
       stopChatwootRodizioWorker();

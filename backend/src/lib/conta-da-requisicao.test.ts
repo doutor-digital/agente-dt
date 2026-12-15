@@ -111,9 +111,9 @@ function rotasPublicas(): Rota[] {
   }
   return l.filter((r) => r.caminho.startsWith('/public/'));
 }
-const COM_LOGIN = /^\/public\/(funil|robos|disparos|tarefas|relatorios|agente|assistente|aprendizados|testar-ia|historico|paciente|agendar|wa)(\/|$)/;
+const COM_LOGIN = /^\/public\/(funil|robos|disparos|tarefas|relatorios|agente|assistente|aprendizados|testar-ia|historico|paciente|agendar|wa|grupos)(\/|$)/;
 /** O resto das rotas públicas: autorizadas por código/segredo da unidade, token do widget ou HMAC — nenhuma usa o login do Chatwoot nem aceita `conta`. */
-const SEM_LOGIN = /^\/public\/(pausa|agente-kommo|central|evolution|chatwoot\/evento|widget|alta|ia|whatsapp)(\/|$)/;
+const SEM_LOGIN = /^\/public\/(pausa|agente-kommo|central|evolution|chatwoot\/evento|widget|alta|ia|whatsapp|grupos-arquivo)(\/|$)/;
 
 test('GUARDA: toda rota /api/public é varrida pelo ataque (login do Chatwoot) ou está declarada como autorizada por código/segredo', () => {
   const rotas = rotasPublicas();

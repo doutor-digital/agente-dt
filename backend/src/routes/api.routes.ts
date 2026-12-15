@@ -171,6 +171,7 @@ import {
 } from '../controllers/funil.controller.js';
 import { relatoriosLeadsHandler } from '../controllers/relatorios.controller.js';
 import { numerosHandler } from '../controllers/numeros.controller.js';
+import { gruposArquivoHandler, gruposDisponiveisHandler, gruposEnviarHandler, gruposEscolherHandler, gruposLidaHandler, gruposListaHandler, gruposMensagensHandler, gruposNaoLidasHandler } from '../controllers/crm-grupos.controller.js';
 import { resgateAcaoHandler, resgateLeadHandler, resgateLerHandler } from '../controllers/resgate-crm.controller.js';
 import { agendarDadosHandler, agendarEstadoHandler, agendarGravarHandler, agendarHorariosHandler } from '../controllers/cadastrar-agendar.controller.js';
 import { assistenteModeloPreenchidoHandler, assistenteAvaliarHandler, assistenteRespostasHandler, assistenteEstadoHandler, assistentePausaAcaoHandler, assistentePausaEstadoHandler, assistentePerguntarHandler, assistenteSugerirHandler } from '../controllers/assistente.controller.js';
@@ -537,6 +538,16 @@ apiRouter.get('/public/funil/numeros', numerosHandler);
 apiRouter.get('/public/funil/resgate', resgateLerHandler);
 apiRouter.post('/public/funil/resgate/acao', resgateAcaoHandler);
 apiRouter.post('/public/funil/resgate/lead', resgateLeadHandler);
+// «Grupos» (15/12): os grupos do WhatsApp não oficial que a gestão escolheu, lidos e respondidos pela equipe, com o login do Chatwoot. Chave por unidade (nasce desligada): 404 «desligado» enquanto não for ligada.
+// `/arquivo` vale por endereço assinado (foto e arquivo vão em <img>/<audio>, que não levam o login).
+apiRouter.get('/public/grupos', gruposListaHandler);
+apiRouter.get('/public/grupos/mensagens', gruposMensagensHandler);
+apiRouter.get('/public/grupos/nao-lidas', gruposNaoLidasHandler);
+apiRouter.post('/public/grupos/lida', gruposLidaHandler);
+apiRouter.post('/public/grupos/enviar', gruposEnviarHandler);
+apiRouter.get('/public/grupos/disponiveis', gruposDisponiveisHandler);
+apiRouter.post('/public/grupos/escolher', gruposEscolherHandler);
+apiRouter.get('/public/grupos-arquivo', gruposArquivoHandler);
 // O histórico antigo do paciente (mensagens de antes do CRM novo) acima da conversa: só leitura, login do Chatwoot de quem abriu a conversa.
 apiRouter.get('/public/historico/conversa', historicoConversaHandler);
 apiRouter.get('/public/paciente/conversa', secaoDaConversaHandler);
