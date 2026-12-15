@@ -81,13 +81,34 @@ export const LOGICA_CARTAO_UNICO_VISUAL_JS = String.raw`
     for (k in porPessoa) if (Object.prototype.hasOwnProperty.call(porPessoa, k)) for (p = 0; p < (pares || []).length; p++) { g = grupoDaPessoa(porPessoa[k], pares[p]); if (g.length) saida.push(g); }
     return saida;
   }
-  // a lista: fica a linha da conversa MAIS RECENTE (grupo[0]); as outras somem; a que fica soma as não lidas de TODAS (quem escreveu no outro número nunca some da vista)
-  function decidirLista(grupo){
+  // a lista: fica a linha da conversa MAIS RECENTE (grupo[0]); as outras somem; a que fica soma as não lidas de TODAS (quem escreveu no outro número nunca some da vista).
+  // GUARDA (a do #784): só esconde se a linha que FICA está desenhada agora (linhasPresentes = { [id da conversa]: true } das linhas que a tela mostra): numa lista filtrada
+  // («Minhas», uma caixa, uma pasta) ou virtual, a que ficaria pode não estar lá, e esconder a outra faria a pessoa sumir. Sem a que fica na tela: null (as duas ficam como estão).
+  function decidirLista(grupo, linhasPresentes){
     if (!grupo || grupo.length < 2) return null;
+    if (!linhasPresentes || !linhasPresentes[grupo[0].id]) return null;
     var esconder = [], soma = 0, i;
-    for (i = 0; i < grupo.length; i++) { soma += Math.max(0, Number(grupo[i].unread_count) || 0); if (i > 0) esconder.push(grupo[i].id); }
+    for (i = 0; i < grupo.length; i++) { soma += Math.max(0, Number(grupo[i].unread_count) || 0); if (i > 0 && linhasPresentes[grupo[i].id]) esconder.push(grupo[i].id); }
     return { mostrar: grupo[0].id, esconder: esconder, naoLidas: soma };
   }
+  // a bolinha da linha que fica quando a conversa dela não tem não lida própria: leva a MESMA classe da nativa (bg-n-teal-9), porque o chip «Não lidas»
+  // (chatwoot-aparencia-filtros.ts) esconde toda linha sem span.bg-n-teal-9 — a pessoa com recado no outro número não pode sumir nesse chip
+  var CLASSE_BADGE = 'dd-cu-badge bg-n-teal-9';
+  // o que fazer com a bolinha: 'nenhuma' (soma zero), 'nativa' (a linha já tem a dela: o número vai no atributo se a soma for outra), 'nossa' (a linha não tem: criamos)
+  function planoDaBolinha(soma, temNativa){ return !(soma > 0) ? 'nenhuma' : temNativa ? 'nativa' : 'nossa'; }
+  // a seleção, passo a passo (o Chatwoot muda a ROTA antes da LOJA: no ciclo do meio rota e loja discordam, e nada pode ser zerado ali).
+  // est = { sel, pessoa, trocaPara } (o que a tela sabe); rotaId = id da conversa na URL (ou null); sel = { id, pessoa } da loja (ou null).
+  // 'nada' | 'sair' (saiu de toda conversa: zera tudo) | 'esperar' (rota e loja discordam: só limpa o que é desenhado, NÃO zera pessoa nem trocaPara) | 'igual' | 'entrar'
+  function passoDaSelecao(est, rotaId, sel){
+    if (!rotaId) return { acao: est.sel == null ? 'nada' : 'sair' };
+    if (!sel || sel.id !== rotaId) return { acao: est.sel == null ? 'nada' : 'esperar' };
+    if (est.sel === sel.id) return { acao: 'igual' };
+    return { acao: 'entrar', entrouNovo: est.pessoa !== sel.pessoa && est.trocaPara !== sel.id };
+  }
+  // a linha que fica ganhou «active» de nós quando a conversa aberta é a da outra linha; ao desfazer, só se tira o que é nosso e a linha NÃO virou a seleção de verdade (o «active» é do Vue)
+  function tirarAtiva(idDaLinha, selId){ return Number(idDaLinha) !== Number(selId); }
+  // a outra conversa só é relida de tempos em tempos: com a pessoa em 2 caixas, 7 s (20 s depois de 3 min parado); pessoa com uma caixa só, 60 s
+  function intervaloDeLeitura(temGrupo, agora, mudouEm){ return !temGrupo ? 60000 : (agora - mudouEm < 180000 ? 7000 : 20000); }
   // «API oficial 0153 · API não oficial 5883»: a oficial primeiro, uma vez por caixa
   function rotuloDaLinha(grupo, caixas){
     var vistas = {}, l = [], i, cx;
@@ -210,7 +231,7 @@ export const LOGICA_CARTAO_UNICO_VISUAL_JS = String.raw`
     return saida;
   }
   return { ultimos4: ultimos4, rotuloDaCaixa: rotuloDaCaixa, parDaCaixa: parDaCaixa, grupoDaPessoa: grupoDaPessoa, gruposDaLista: gruposDaLista, decidirLista: decidirLista,
-    rotuloDaLinha: rotuloDaLinha, numeroPadrao: numeroPadrao, mensagensDaOutra: mensagensDaOutra, visiveisDaOutra: visiveisDaOutra, precisaMais: precisaMais, ancoras: ancoras,
+    rotuloDaLinha: rotuloDaLinha, classeDoBadge: function(){ return CLASSE_BADGE; }, planoDaBolinha: planoDaBolinha, passoDaSelecao: passoDaSelecao, tirarAtiva: tirarAtiva, intervaloDeLeitura: intervaloDeLeitura, numeroPadrao: numeroPadrao, mensagensDaOutra: mensagensDaOutra, visiveisDaOutra: visiveisDaOutra, precisaMais: precisaMais, ancoras: ancoras,
     chaveDia: chaveDia, planoDosDias: planoDosDias, rotuloDoDia: rotuloDoDia, iniciais: iniciais, urlSegura: urlSegura, casarLinha: casarLinha, resolvidasAEsconder: resolvidasAEsconder };
 `;
 
@@ -229,14 +250,20 @@ const VISUAL_JS = String.raw`(function(){
   }
   function contaDaUrl(){ var m = location.pathname.match(/\/accounts\/(\d+)/); return m ? m[1] : null; }
   function ligado(){ var c = contaDaUrl(); return document.documentElement.hasAttribute('data-dd-wap') && c !== null && CONTAS.indexOf(Number(c)) >= 0 && PARES.length > 0; }
+  // toda leitura tem prazo (15 s): uma que trava não pode segurar «ocupado» e parar a tela inteira
+  function comTempo(faz){
+    var ctl = typeof AbortController === 'function' ? new AbortController() : null, t = ctl ? setTimeout(function(){ ctl.abort(); }, 15000) : 0;
+    var p = faz(ctl ? ctl.signal : undefined);
+    return p.then(function(r){ if (t) clearTimeout(t); return r; }, function(e){ if (t) clearTimeout(t); throw e; });
+  }
   function api(caminho){
     var s = sessao(), c = contaDaUrl(); if (!s || !c) return Promise.reject(new Error('sem sessão'));
-    return fetch('/api/v1/accounts/' + c + '/' + caminho, { headers: s }).then(function(r){ if (!r.ok) throw new Error('http ' + r.status); return r.json(); });
+    return comTempo(function(sinal){ return fetch('/api/v1/accounts/' + c + '/' + caminho, { headers: s, signal: sinal }); }).then(function(r){ if (!r.ok) throw new Error('http ' + r.status); return r.json(); });
   }
   // a ÚNICA escrita: marcar a OUTRA conversa como lida (o que o Chatwoot faz ao abrir uma). Nunca envia mensagem.
   function marcarLida(id){
     var s = sessao(), c = contaDaUrl(); if (!s || !c) return Promise.reject(new Error('sem sessão'));
-    return fetch('/api/v1/accounts/' + c + '/conversations/' + id + '/update_last_seen', { method: 'POST', headers: s }).then(function(r){ if (!r.ok) throw new Error('http ' + r.status); });
+    return comTempo(function(sinal){ return fetch('/api/v1/accounts/' + c + '/conversations/' + id + '/update_last_seen', { method: 'POST', headers: s, signal: sinal }); }).then(function(r){ if (!r.ok) throw new Error('http ' + r.status); });
   }
   function app(){ var a = document.getElementById('app'); return a && a.__vue_app__; }
   function loja(){ try { var v = app(); return v && v.config && v.config.globalProperties && v.config.globalProperties.$store; } catch (e) { return null; } }
@@ -255,14 +282,16 @@ const VISUAL_JS = String.raw`(function(){
   }
   function irPara(id, substituir){
     var r = roteador(); if (!r) return false;
-    var alvo = location.pathname.replace(/(\/conversations\/)\d+/, '$1' + id) + location.search;
+    // sempre a rota da conta: sob o filtro de uma caixa (/inbox/2/conversations/…) a conversa da outra caixa não pertence àquela lista
+    var alvo = '/app/accounts/' + contaDaUrl() + '/conversations/' + id;
     try { var p = substituir ? r.replace(alvo) : r.push(alvo); if (p && p.catch) p.catch(function(){}); return true; } catch (e) { return false; }
   }
 
   // ── CSS ──
   function css(){
     var P = 'html[data-dd-wap] ', D = 'html[data-dd-wap][data-wap-escuro] ';
-    return P + '[data-dd-cu-via] time::before{display:inline-block;margin-right:6px;padding:1px 6px;border-radius:4px;font-size:10.5px;line-height:15px;font-weight:600;letter-spacing:.2px;vertical-align:middle}'
+    return P + '[data-dd-cu-oculta],' + P + '[data-dd-cu-oculta-c]{display:none!important}'
+      + P + '[data-dd-cu-via] time::before{display:inline-block;margin-right:6px;padding:1px 6px;border-radius:4px;font-size:10.5px;line-height:15px;font-weight:600;letter-spacing:.2px;vertical-align:middle}'
       + P + '[data-dd-cu-via="of"] time::before{content:"API oficial";color:#00795f;background:#e2f6ef}'
       + P + '[data-dd-cu-via="no"] time::before{content:"API não oficial";color:#8a5a00;background:#fbeed3}'
       + D + '[data-dd-cu-via="of"] time::before{color:#7ee2a8;background:rgba(33,192,99,.18)}'
@@ -395,7 +424,8 @@ const VISUAL_JS = String.raw`(function(){
     if (m.anexos.length) col.appendChild(anexosDe(m));
     b.appendChild(col);
     var meta = el('div', 'text-xs flex items-center gap-1.5 mt-2 ' + (saida ? 'justify-end' : 'justify-start') + (m.nota ? ' text-n-amber-12/50' : ' text-n-slate-11')), box = el('div', 'inline');
-    var d = new Date(m.quando * 1000), t = el('time', 'inline', d.toLocaleString(idioma(), { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }));
+    var d = new Date(m.quando * 1000), tx = ''; try { tx = d.toLocaleString(idioma(), { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }); } catch (e) { tx = d.toLocaleString(); }
+    var t = el('time', 'inline', tx);
     var hh = ''; try { hh = new Intl.DateTimeFormat(idioma(), { hour: '2-digit', minute: '2-digit' }).format(d); } catch (e) {}
     if (hh) t.setAttribute('data-dd-hora', hh);
     box.appendChild(t); meta.appendChild(box); b.appendChild(meta);
@@ -409,7 +439,7 @@ const VISUAL_JS = String.raw`(function(){
     var p = document.querySelector('.conversation-panel'), i, l;
     l = document.querySelectorAll('[data-dd-cu-m]'); for (i = 0; i < l.length; i++) l[i].remove();
     l = document.querySelectorAll('[data-dd-cu-via]'); for (i = 0; i < l.length; i++) l[i].removeAttribute('data-dd-cu-via');
-    l = document.querySelectorAll('[data-dd-cu-dia-orig]'); for (i = 0; i < l.length; i++) { l[i].setAttribute('data-dd-dia', l[i].getAttribute('data-dd-cu-dia-orig')); l[i].removeAttribute('data-dd-cu-dia-orig'); }
+    l = document.querySelectorAll('[data-dd-cu-dia-orig]'); for (i = 0; i < l.length; i++) { var o0 = l[i].getAttribute('data-dd-cu-dia-orig'); if (o0) l[i].setAttribute('data-dd-dia', o0); else l[i].removeAttribute('data-dd-dia'); l[i].removeAttribute('data-dd-cu-dia-orig'); }
     S.sig = '';
     limparBarra();
   }
@@ -422,10 +452,13 @@ const VISUAL_JS = String.raw`(function(){
     var plano = L.planoDosDias(itens), agora = Date.now();
     for (i = 0; i < itens.length; i++) {
       c = itens[i].c;
-      if (plano[i]) { var r = L.rotuloDoDia(itens[i].ts, agora, idioma()); if (c.getAttribute('data-dd-dia') !== r) c.setAttribute('data-dd-dia', r); }
-      else if (c.hasAttribute('data-dd-dia') && itens[i].visivel) {
-        // um rótulo que a conversa nativa pôs e que a mistura tornou repetido: guarda para devolver ao sair
-        if (!c.hasAttribute('data-dd-cu-m') && !c.hasAttribute('data-dd-cu-dia-orig')) c.setAttribute('data-dd-cu-dia-orig', c.getAttribute('data-dd-dia'));
+      // toda mudança num balão NATIVO guarda antes o que ele tinha («» = nenhum rótulo), para devolver ao sair da mistura
+      var nativo = !c.hasAttribute('data-dd-cu-m');
+      if (plano[i]) {
+        var r = L.rotuloDoDia(itens[i].ts, agora, idioma());
+        if (c.getAttribute('data-dd-dia') !== r) { if (nativo && !c.hasAttribute('data-dd-cu-dia-orig')) c.setAttribute('data-dd-cu-dia-orig', c.getAttribute('data-dd-dia') || ''); c.setAttribute('data-dd-dia', r); }
+      } else if (c.hasAttribute('data-dd-dia') && itens[i].visivel) {
+        if (nativo && !c.hasAttribute('data-dd-cu-dia-orig')) c.setAttribute('data-dd-cu-dia-orig', c.getAttribute('data-dd-dia') || '');
         c.removeAttribute('data-dd-dia');
       }
     }
@@ -519,7 +552,7 @@ const VISUAL_JS = String.raw`(function(){
   // ── a conversa aberta: o grupo, a outra conversa, o número padrão, a leitura ──
   function trocouSelecao(sel){
     var pessoa = sel ? sel.meta.sender.id : null;
-    S.entrouNovo = !!sel && S.pessoa !== pessoa && S.trocaPara !== sel.id;
+    S.entrouNovo = !!sel && L.passoDaSelecao(S, sel.id, { id: sel.id, pessoa: pessoa }).entrouNovo === true;
     if (!sel || S.trocaPara === sel.id) S.trocaPara = null;
     S.pessoa = pessoa; S.sel = sel ? sel.id : null; S.entrouEm = Date.now(); S.grupo = []; S.carregado = false; S.outras = {}; S.decidiu = false; mudouEm = Date.now(); pollEm = 0;
     limparMistura();
@@ -553,19 +586,22 @@ const VISUAL_JS = String.raw`(function(){
     // com o cartão aberto e as mensagens do outro número na tela, a bolinha do outro número não pode ficar acesa
     if (Date.now() - S.entrouEm < 2500 || document.visibilityState !== 'visible') return;
     var convs = []; try { convs = st.getters.getAllConversations || []; } catch (e) {}
-    for (var i = 0; i < S.grupo.length; i++) {
-      var g = S.grupo[i]; if (g.id === sel.id) continue;
+    S.grupo.forEach(function(g){ // forEach: cada volta tem o SEU «g» (o catch abaixo roda depois e não pode ver o da última volta)
+      if (g.id === sel.id) return;
       var rec = convs.filter(function(c){ return c.id === g.id; })[0] || g, ativ = Number(rec.last_activity_at) || 0;
-      if (!(Number(rec.unread_count) > 0) || (S.lidoLocal[g.id] && S.lidoLocal[g.id] >= ativ)) continue;
-      if (!document.querySelector('[data-dd-cu-m="' + (S.outras[g.id] && S.outras[g.id].lista.length ? S.outras[g.id].lista[S.outras[g.id].lista.length - 1].id : '0') + '"]')) continue;
-      S.lidoLocal[g.id] = ativ; marcarLida(g.id).catch(function(){ delete S.lidoLocal[g.id]; });
-    }
+      if (!(Number(rec.unread_count) > 0) || (S.lidoLocal[g.id] && S.lidoLocal[g.id] >= ativ)) return;
+      if (!document.querySelector('[data-dd-cu-m="' + (S.outras[g.id] && S.outras[g.id].lista.length ? S.outras[g.id].lista[S.outras[g.id].lista.length - 1].id : '0') + '"]')) return;
+      var idDela = g.id; S.lidoLocal[idDela] = ativ; marcarLida(idDela).catch(function(){ delete S.lidoLocal[idDela]; });
+    });
   }
   function cuidarDaConversa(st, caixas){
     var sel = null; try { sel = st.getters.getSelectedChat; } catch (e) {}
     var naRota = location.pathname.match(/\/conversations\/(\d+)/);
-    if (!sel || !sel.id || !sel.meta || !sel.meta.sender || !naRota || Number(naRota[1]) !== sel.id) { if (S.sel !== null) trocouSelecao(null); return Promise.resolve(); }
-    if (S.sel !== sel.id) trocouSelecao(sel);
+    var passo = L.passoDaSelecao(S, naRota ? Number(naRota[1]) : null, sel && sel.id && sel.meta && sel.meta.sender ? { id: sel.id, pessoa: sel.meta.sender.id } : null);
+    if (passo.acao === 'sair') trocouSelecao(null);
+    else if (passo.acao === 'esperar') limparMistura(); // a rota já mudou e a loja ainda não: tira só o que desenhamos; pessoa e trocaPara ficam (quem trocou de propósito não é puxado de volta)
+    if (passo.acao === 'nada' || passo.acao === 'sair' || passo.acao === 'esperar') return Promise.resolve();
+    if (passo.acao === 'entrar') trocouSelecao(sel);
     if (!L.parDaCaixa(PARES, sel.inbox_id)) return Promise.resolve();
     var agora = Date.now(), ativOutra = 0, k;
     // o websocket do Chatwoot já atualiza a conversa da outra caixa no estado: mudou a atividade, lê já; senão a leitura é a cada 7 s (20 s sem novidade há 3 min)
@@ -576,8 +612,8 @@ const VISUAL_JS = String.raw`(function(){
         var oo = S.outras[S.grupo[k].id]; if (oo && ativOutra > oo.atividadeVista) { oo.atividadeVista = ativOutra; pollEm = 0; }
       }
     }
-    var intervalo = agora - mudouEm < 180000 ? 7000 : 20000, devePoll = S.carregado && agora - pollEm >= intervalo;
-    if (S.carregado && !devePoll && S.grupo.length) { pintarMistura(sel, caixas); cuidarDaBarra(caixas); cuidarDaOutraLida(sel, st); return Promise.resolve(); }
+    var intervalo = L.intervaloDeLeitura(S.grupo.length > 0, agora, mudouEm), devePoll = S.carregado && agora - pollEm >= intervalo;
+    if (S.carregado && !devePoll) { if (S.grupo.length) { pintarMistura(sel, caixas); cuidarDaBarra(caixas); cuidarDaOutraLida(sel, st); } return Promise.resolve(); }
     pollEm = agora;
     return lerGrupo(sel, st).then(function(g){
       if (!g) return;
@@ -617,13 +653,16 @@ const VISUAL_JS = String.raw`(function(){
     }
     return achadas;
   }
-  function esconder(no){ if (!no.hasAttribute(MARCA + '-oculta')) no.setAttribute(MARCA + '-oculta', '1'); if (no.style.getPropertyValue('display') !== 'none') no.style.setProperty('display', 'none', 'important'); }
-  function limparLinha(no){
-    if (no.hasAttribute(MARCA + '-oculta')) { no.removeAttribute(MARCA + '-oculta'); no.style.removeProperty('display'); }
+  // esconder = um atributo NOSSO + CSS (nunca o estilo em linha da linha: outro bloco do menu.js também mexe na visibilidade das linhas e não pode ser desfeito por nós).
+  // A lista e a tela do contato têm cada uma o seu atributo: nenhuma das duas desfaz a marca da outra.
+  var OCULTA_LISTA = MARCA + '-oculta', OCULTA_CONTATO = MARCA + '-oculta-c';
+  function esconder(no, attr){ if (!no.hasAttribute(attr)) no.setAttribute(attr, '1'); }
+  function limparLinha(no, idDaLinha){
+    if (no.hasAttribute(OCULTA_LISTA)) no.removeAttribute(OCULTA_LISTA);
     var pai = no.querySelector('[data-dd-cu-pai]'); if (pai) { var m = pai.querySelector('[data-dd-cu-num]'); if (m) m.remove(); pai.removeAttribute('data-dd-cu-pai'); }
     var b = no.querySelector('[data-dd-cu-badge]'); if (b) b.remove();
     var nl = no.querySelector('[data-dd-cu-nl]'); if (nl) nl.removeAttribute('data-dd-cu-nl');
-    if (no.hasAttribute('data-dd-cu-ativa')) { no.removeAttribute('data-dd-cu-ativa'); no.classList.remove('active'); }
+    if (no.hasAttribute('data-dd-cu-ativa')) { no.removeAttribute('data-dd-cu-ativa'); if (L.tirarAtiva(idDaLinha, S.sel)) no.classList.remove('active'); }
   }
   function numeroDaLinha(no, texto){
     var sp = no.querySelector('[data-dd-num-pintado]') || no.querySelector('.truncate.text-label-small'), pai = sp && sp.parentElement; if (!pai) return;
@@ -635,38 +674,42 @@ const VISUAL_JS = String.raw`(function(){
     if (pai.getAttribute('title') !== texto) pai.setAttribute('title', texto);
   }
   function naoLidasDaLinha(no, soma, proprias){
-    var ab = no.querySelector('div.absolute'), nat = ab && ab.querySelector('span.bg-n-teal-9'), meu = no.querySelector('[data-dd-cu-badge]'), txt = soma > 99 ? '99+' : String(soma);
-    if (!(soma > 0)) { if (meu) meu.remove(); if (nat) nat.removeAttribute('data-dd-cu-nl'); return; }
-    if (nat) {
+    var ab = no.querySelector('div.absolute'), nat = ab && ab.querySelector('span.bg-n-teal-9:not([data-dd-cu-badge])'), meu = no.querySelector('[data-dd-cu-badge]'), txt = soma > 99 ? '99+' : String(soma);
+    var plano = L.planoDaBolinha(soma, !!nat);
+    if (plano === 'nenhuma') { if (meu) meu.remove(); if (nat) nat.removeAttribute('data-dd-cu-nl'); return; }
+    if (plano === 'nativa') {
       if (meu) meu.remove();
       if (soma !== proprias) { if (nat.getAttribute('data-dd-cu-nl') !== txt) nat.setAttribute('data-dd-cu-nl', txt); } else if (nat.hasAttribute('data-dd-cu-nl')) nat.removeAttribute('data-dd-cu-nl');
-    } else if (ab) {
-      if (!meu) { meu = el('span', 'dd-cu-badge'); meu.setAttribute('data-dd-cu-badge', '1'); ab.appendChild(meu); }
+    } else if (ab) { // plano 'nossa'
+      if (!meu) { meu = el('span', L.classeDoBadge()); meu.setAttribute('data-dd-cu-badge', '1'); ab.appendChild(meu); }
       if (meu.textContent !== txt) meu.textContent = txt;
     }
   }
   function cuidarDaLista(st, caixas){
-    var convs = convsDaLoja(st), grupos = L.gruposDaLista(convs, PARES), dec = {}, i, g, d, sel = S.sel;
+    var convs = convsDaLoja(st), grupos = L.gruposDaLista(convs, PARES), dec = {}, i, g, d, sel = null;
+    // a conversa aberta AGORA (loja e rota de acordo), não a que a passada anterior guardou: o «active» tem de seguir a seleção real no mesmo ciclo
+    try { var sc = st.getters.getSelectedChat, rt = location.pathname.match(/\/conversations\/(\d+)/); if (sc && sc.id && rt && Number(rt[1]) === sc.id) sel = sc.id; } catch (e) {}
     // ninguém para unir e nada nosso na tela: nem percorre as linhas
     if (!grupos.length && !document.querySelector('[data-dd-cu-oculta],[data-dd-cu-pai],[data-dd-cu-badge],[data-dd-cu-ativa]')) return;
-    var linhas = linhasDaLista();
+    var linhas = linhasDaLista(), presentes = {};
+    for (i = 0; i < linhas.length; i++) presentes[linhas[i].id] = true;
     for (i = 0; i < grupos.length; i++) {
-      g = grupos[i]; d = L.decidirLista(g); if (!d) continue;
+      g = grupos[i]; d = L.decidirLista(g, presentes); if (!d) continue; // a que ficaria não está desenhada (lista filtrada/virtual): as duas linhas ficam como estão
       dec[d.mostrar] = { fica: true, d: d, g: g };
       for (var j = 0; j < d.esconder.length; j++) dec[d.esconder[j]] = { fica: false };
     }
     for (i = 0; i < linhas.length; i++) {
       var l = linhas[i], x = dec[l.id];
-      if (!x) { limparLinha(l.no); continue; }
-      if (!x.fica) { esconder(l.no); continue; }
-      if (l.no.hasAttribute(MARCA + '-oculta')) { l.no.removeAttribute(MARCA + '-oculta'); l.no.style.removeProperty('display'); }
+      if (!x) { limparLinha(l.no, l.id); continue; }
+      if (!x.fica) { esconder(l.no, OCULTA_LISTA); continue; }
+      if (l.no.hasAttribute(OCULTA_LISTA)) l.no.removeAttribute(OCULTA_LISTA);
       numeroDaLinha(l.no, L.rotuloDaLinha(x.g, caixas));
       var proprias = 0; for (var k = 0; k < x.g.length; k++) if (x.g[k].id === l.id) proprias = Math.max(0, Number(x.g[k].unread_count) || 0);
       naoLidasDaLinha(l.no, x.d.naoLidas, proprias);
-      // a conversa aberta é a da outra linha (escondida): a linha que fica aparece como a aberta
+      // a conversa aberta é a da outra linha (escondida): a linha que fica aparece como a aberta. Se a linha que fica É a seleção, o «active» é do Vue e nunca é tirado
       var abertaNoGrupo = !!sel && x.g.some(function(c){ return c.id === sel; }) && sel !== l.id;
       if (abertaNoGrupo) { if (!l.no.classList.contains('active')) { l.no.classList.add('active'); l.no.setAttribute('data-dd-cu-ativa', '1'); } }
-      else if (l.no.hasAttribute('data-dd-cu-ativa')) { l.no.removeAttribute('data-dd-cu-ativa'); l.no.classList.remove('active'); }
+      else if (l.no.hasAttribute('data-dd-cu-ativa')) { l.no.removeAttribute('data-dd-cu-ativa'); if (L.tirarAtiva(l.id, sel)) l.no.classList.remove('active'); }
     }
   }
 
@@ -680,9 +723,11 @@ const VISUAL_JS = String.raw`(function(){
     var m = location.pathname.match(/\/contacts?\/(\d+)/); if (!m) return Promise.resolve();
     return conversasDoContato(m[1], 5000).then(function(convs){
       var linhas = linhasDaTela(), itens = [], i;
-      for (i = 0; i < linhas.length; i++) { if (linhas[i].no.hasAttribute(MARCA + '-oculta')) { linhas[i].no.removeAttribute(MARCA + '-oculta'); linhas[i].no.style.removeProperty('display'); } itens.push({ chave: i, texto: linhas[i].texto, nome: linhas[i].nome }); }
-      var sai = L.resolvidasAEsconder(itens, convs, caixas, todasDaLoja);
-      for (i = 0; i < sai.length; i++) esconder(linhas[sai[i]].no);
+      for (i = 0; i < linhas.length; i++) itens.push({ chave: i, texto: linhas[i].texto, nome: linhas[i].nome });
+      var sai = L.resolvidasAEsconder(itens, convs, caixas, todasDaLoja), quem = {};
+      for (i = 0; i < sai.length; i++) quem[sai[i]] = true;
+      // só mexe no que MUDOU (o atributo é só da tela do contato): nenhuma linha pisca entre um ciclo e outro
+      for (i = 0; i < linhas.length; i++) { if (quem[i]) { if (!linhas[i].no.classList.contains('active')) esconder(linhas[i].no, OCULTA_CONTATO); } else if (linhas[i].no.hasAttribute(OCULTA_CONTATO)) linhas[i].no.removeAttribute(OCULTA_CONTATO); }
     });
   }
 
@@ -692,6 +737,8 @@ const VISUAL_JS = String.raw`(function(){
       if (!ligado() || !S.sel) return false;
       var st = loja(), sel = st && st.getters && st.getters.getSelectedChat;
       if (!sel || sel.id !== S.sel || !L.parDaCaixa(PARES, sel.inbox_id)) return false;
+      var par = L.parDaCaixa(PARES, sel.inbox_id);
+      if (par.indexOf(Number(caixa)) < 0) return false; // número fora do par desta pessoa (a caixa 3, por exemplo): Nova conversa, como hoje
       if (!S.carregado) return Date.now() - S.entrouEm < 6000; // ainda lendo a pessoa: engole o clique em vez de abrir um cartão novo; a leitura falhou há mais de 6 s: Nova conversa, como hoje
       var alvo = null; for (var i = 0; i < S.grupo.length; i++) if (S.grupo[i].inbox_id === Number(caixa) && S.grupo[i].id !== sel.id) alvo = S.grupo[i];
       if (!alvo) return false; // sem conversa ABERTA da pessoa nesse número: Nova conversa, como hoje
@@ -704,7 +751,7 @@ const VISUAL_JS = String.raw`(function(){
   function desmontar(){
     if (!montado) return; montado = false;
     limparMistura(); S.sel = null; S.pessoa = null; S.grupo = []; S.outras = {};
-    var ls = document.querySelectorAll('.conversations-list .conversation'); for (var i = 0; i < ls.length; i++) limparLinha(ls[i]);
+    var ls = document.querySelectorAll('.conversations-list .conversation'); for (var i = 0; i < ls.length; i++) { limparLinha(ls[i], 0); ls[i].removeAttribute(OCULTA_CONTATO); }
     var e = document.querySelector('style[' + ESTILO + ']'); if (e) e.remove();
   }
   function passada(){
