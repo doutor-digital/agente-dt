@@ -1978,7 +1978,7 @@ const MODO_JS = String.raw`(function(){
   // Menu fechado = o trilho com 3 ícones e o nome embaixo: WhatsApp, Instagram, Facebook (+ Sofia). A caixa de entrada decide o ícone (Instagram e Facebook pelo tipo; o resto é WhatsApp); canal sem caixa não aparece.
   // Instagram e Facebook vão para a caixa deles. WhatsApp abre a pasta «WhatsApp» da pessoa (filtro: caixas de WhatsApp); se não existir, ela é CRIADA na hora (POST custom_filters, o único novo ponto
   // de escrita) e a lista de pastas do Chatwoot é relida. As caixas e as pastas vêm do estado do próprio Chatwoot (nenhuma leitura nova de rede).
-  var WAP_CANAIS = 'data-wap-canais', WAP_NAV = 'data-wap-nav', WAP_FECHADO = 'data-wap-fechado', WAP_CLARO = 'data-wap-claro', WAP_ULT = 'data-wap-ult', WAP_ULT_IA = 'data-wap-ultia', WAP_SOFIA = 'data-wap-sofia', WAP_ESC = 'data-wap-escondida', WAP_SM = 'data-wap-sm', criandoPasta = false, claroTentou = 0, claroOk = false;
+  var WAP_CANAIS = 'data-wap-canais', WAP_NAV = 'data-wap-nav', WAP_FECHADO = 'data-wap-fechado', WAP_CLARO = 'data-wap-claro', WAP_ULT = 'data-wap-ult', WAP_ULT_IA = 'data-wap-ultia', WAP_QUEM = 'data-wap-quem', WAP_PAC = 'data-wap-pac', WAP_SOFIA = 'data-wap-sofia', WAP_ESC = 'data-wap-escondida', WAP_SM = 'data-wap-sm', criandoPasta = false, claroTentou = 0, claroOk = false;
   var naoLidasCanal = { zap: 0, ig: 0, fb: 0 }, contouEm = 0, contando = false;
   function pastaZap(){ var vs = pastas(), p = null; for (var i = 0; i < vs.length; i++) if (nomePasta(vs[i].name) === 'WhatsApp') p = vs[i]; return p; }
   function irRota(caminho){
@@ -2116,6 +2116,7 @@ const MODO_JS = String.raw`(function(){
     var es = document.querySelectorAll('[' + WAP_ESC + ']'); for (var z = 0; z < es.length; z++) es[z].removeAttribute(WAP_ESC);
     var sm = document.querySelectorAll('[' + WAP_SM + ']'); for (var y = 0; y < sm.length; y++) sm[y].removeAttribute(WAP_SM);
     var us = document.querySelectorAll('[' + WAP_ULT + ']'); for (var q = 0; q < us.length; q++) { us[q].removeAttribute(WAP_ULT); us[q].removeAttribute(WAP_ULT_IA); }
+    var qs = document.querySelectorAll('[' + WAP_QUEM + '],[' + WAP_PAC + ']'); for (var x = 0; x < qs.length; x++) { qs[x].removeAttribute(WAP_QUEM); qs[x].removeAttribute(WAP_PAC); }
     naoLidasCanal = { zap: 0, ig: 0, fb: 0 }; contouEm = 0;
     claroOk = false; claroTentou = 0;
   }
@@ -2134,6 +2135,11 @@ const MODO_JS = String.raw`(function(){
       if (v) { if (pv.getAttribute(WAP_ULT) !== v) pv.setAttribute(WAP_ULT, v); }
       else if (pv.hasAttribute(WAP_ULT)) pv.removeAttribute(WAP_ULT);
       if (pv.hasAttribute(WAP_ULT_IA) !== ia) { if (ia) pv.setAttribute(WAP_ULT_IA, ''); else pv.removeAttribute(WAP_ULT_IA); }
+      // quem mandou a última: a nossa ganha «✓✓ nome:» (atributo + CSS); a do paciente fica sem nada e mais escura; nome repetido não arrisca
+      var q = c && c !== 'dup' ? APAR.quemMandou(APAR.ultimaMsg(c)) : null, qn = q && q.lado !== 'paciente' ? q.nome : null, pac = !!q && q.lado === 'paciente';
+      if (qn) { if (pv.getAttribute(WAP_QUEM) !== qn) pv.setAttribute(WAP_QUEM, qn); }
+      else if (pv.hasAttribute(WAP_QUEM)) pv.removeAttribute(WAP_QUEM);
+      if (pv.hasAttribute(WAP_PAC) !== pac) { if (pac) pv.setAttribute(WAP_PAC, ''); else pv.removeAttribute(WAP_PAC); }
     }
   }
   // a Sofia no CABEÇALHO, como o «online» do WhatsApp: o texto «Sofia atendendo» (ou «Sofia pausada») e um botão redondo de 24 px (pausa lilás / play âmbar) entram na linha de baixo do nome, e uma bolinha no rosto (lilás / âmbar) mostra o estado de longe.
