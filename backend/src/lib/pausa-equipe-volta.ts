@@ -19,6 +19,10 @@
  * Ao voltar: desmarca "Pausar IA" e deixa NOTA no cartão. NÃO manda nada ao paciente — a Sofia só responde
  * quando ele escrever (e a fala antiga da equipe não pausa de novo: desmarcar é "devolver", ver `conferirEquipe`).
  *
+ * DESDE 15/12/2026 A VOLTA É ESCOLHA DA CLÍNICA (`regraDaEquipe`, equipe-entrou.ts): no padrão da rede («a Sofia fica desligada», regra da Dra. Luana) este worker NÃO devolve
+ * nada — a pausa só acaba quando alguém desmarca ou o paciente clica num anúncio novo (equipe-entrou-clique.ts); com a regra de 24 h o prazo é 24 h; com as duas desligadas
+ * («como era antes», e Caxias/Petrópolis sempre) vale a regra de 1 h descrita acima.
+ *
  * Chave `pausa-equipe` por unidade: ligado = faz; só no papel = só registra "gravaria Pausar IA (volta)" na
  * tela; desligado = nada (as linhas ficam abertas e valem de novo se a chave voltar — por isso há validade).
  */
@@ -31,7 +35,7 @@ import { registrarSimulacao, type Simulacao } from './so-no-papel.js';
 import { etapaPermitida, precisaDoFunil, type FunisDaConta } from './etapa-permitida.js';
 import { etapaCalada, sofiaCaladaLiberada } from './sofia-calada.js';
 import { esquemaDaUnidade } from './kommo-schema.js';
-import { AUTOMACAO_PAUSA_EQUIPE, DEPS_PAUSA_EQUIPE_PADRAO, VOLTA_PADRAO_MIN, estadoDaPausaPelaEquipe, falasHumanasDaEquipe, minutosDaVolta, nomeDoAutor } from './pausa-equipe.js';
+import { AUTOMACAO_PAUSA_EQUIPE, DEPS_PAUSA_EQUIPE_PADRAO, VOLTA_PADRAO_MIN, estadoDaPausaPelaEquipe, falasHumanasDaEquipe, minutosDaVolta, minutosDaVoltaDaClinica, nomeDoAutor } from './pausa-equipe.js';
 import { encerrarPausaDaEquipe, pausasAbertas, type DesfechoDaPausa, type PausaAberta } from './pausa-equipe-registro.js';
 import { createKommoClient } from '../services/kommo.service.js';
 import { getPausedStagesGlobalSet } from '../services/actions.service.js';
@@ -144,6 +148,8 @@ export type ResultadoDaLinha =
   | 'despausaria'
   | 'cedo'
   | 'chave_desligada'
+  /** A regra da clínica é «a equipe entrou: a Sofia fica desligada» (equipe-entrou.ts): não volta por tempo. */
+  | 'fica_com_a_equipe'
   | 'unidade_pausada'
   | 'pausa_com_data'
   | 'etapa_nao_atende'
@@ -155,7 +161,8 @@ export type ResultadoDaLinha =
 export interface DepsDaVolta {
   agora: () => Date;
   estado: (slug: string) => ReturnType<typeof estadoDaPausaPelaEquipe>;
-  minutos: () => number;
+  /** Minutos sem fala da equipe para voltar NESTA clínica (regra dela, equipe-entrou.ts); `null` = não volta por tempo. Sem a unidade: o padrão da rede. */
+  minutos: (unit?: Pick<Unit, 'slug'>) => number | null;
   /** Conversa oficial do lead. Lança se não leu. */
   mensagens: (unit: Unit, leadId: number) => Promise<MensagemOficial[]>;
   pausaMarcadaAgora: (unit: Unit, leadId: number) => Promise<boolean>;
@@ -210,7 +217,7 @@ export function depsPadraoDaVolta(cache: CacheDaVarredura): DepsDaVolta {
   return {
     agora: () => new Date(),
     estado: estadoDaPausaPelaEquipe,
-    minutos: () => minutosDaVolta(),
+    minutos: (unit) => (unit ? minutosDaVoltaDaClinica(unit.slug) : minutosDaVolta()),
     mensagens: DEPS_PAUSA_EQUIPE_PADRAO.mensagens,
     pausaMarcadaAgora: DEPS_PAUSA_EQUIPE_PADRAO.pausaMarcadaAgora,
     pausaMexidaDesde: DEPS_PAUSA_EQUIPE_PADRAO.pausaMexidaDesde,
@@ -235,7 +242,7 @@ export async function avaliarPausaAberta(linha: PausaAberta, deps: DepsDaVolta):
   const unit = linha.unit;
   const leadId = linha.kommoLeadId;
   const agora = deps.agora();
-  const minutos = deps.minutos();
+  const minutos = deps.minutos(unit);
 
   // Validade primeiro e em qualquer estado da chave: é só a nossa linha (não mexe no cartão), e linha velha de
   // unidade desligada não pode lotar a fila das que ainda podem voltar.
@@ -245,6 +252,9 @@ export async function avaliarPausaAberta(linha: PausaAberta, deps: DepsDaVolta):
   }
   const estado = deps.estado(unit.slug);
   if (estado === 'desligado') return 'chave_desligada';
+  // Regra «a equipe entrou: a Sofia fica desligada» (padrão da rede desde 15/12/2026): a pausa só acaba quando ALGUÉM desmarca ou o paciente clica num anúncio novo
+  // (portão do webhook, equipe-entrou-clique.ts). Nada de volta por tempo — e nenhuma leitura do Kommo aqui.
+  if (minutos === null) return 'fica_com_a_equipe';
   if (emPausa(unit, agora)) return 'unidade_pausada';
   // A última fala nunca é mais velha que a que provocou a pausa: se esta ainda não fez 1 h, nada a ler.
   if (agora.getTime() - linha.falaEm.getTime() < minutos * 60_000) return 'cedo';

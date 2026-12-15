@@ -82,6 +82,12 @@ export const UNIDADES_FORA_DAS_FALTAS: readonly string[] = ['doutor-hernia-caxia
 /** Caxias e Petrópolis: a nota fiscal vem de regra ensinada (`unit_lessons`), que o guardrail de reembolso não lê. Lista PRÓPRIA — não é a das faltas. */
 export const UNIDADES_SEM_TRAVA_DE_REEMBOLSO: readonly string[] = ['doutor-hernia-caxias', 'doutor-hernia-petropolis'];
 
+/**
+ * Caxias e Petrópolis ficam fora da regra «a equipe entrou» (veto do João, 15/12/2026: não mexer). Lista PRÓPRIA — o código recusa mesmo com `*` ou linha
+ * gravada (`regraDaEquipe`, equipe-entrou.ts) e a tela mostra «fora».
+ */
+export const UNIDADES_FORA_DA_REGRA_DA_EQUIPE: readonly string[] = ['doutor-hernia-caxias', 'doutor-hernia-petropolis'];
+
 export const AUTOMACOES: readonly Automacao[] = [
   // ── movem cartão ────────────────────────────────────────────────────────────────────────────
   {
@@ -1544,15 +1550,45 @@ export const AUTOMACOES: readonly Automacao[] = [
     id: 'pausa-equipe',
     chave: 'PAUSA_EQUIPE_SLUGS',
     nome: 'A equipe falou, a Sofia para',
-    resumo: 'Quando a equipe escreve, a Sofia para e volta após 1 h sem mensagem da equipe, onde o Kommo deixa ler a conversa.',
+    resumo: 'Quando a equipe escreve, a Sofia para; quando ela volta depende da regra «A equipe entrou» da clínica.',
     oQueFaz:
-      'Quando alguém da equipe escreve para o paciente — pelo Kommo, pelo app do Kommo ou pelo celular da clínica (WhatsApp Business ou WhatsApp Lite) — a Sofia não responde por cima: marca "Pausar IA" no cartão e a conversa fica com a equipe. A Sofia VOLTA SOZINHA quando passa 1 h sem mensagem da equipe (PAUSA_EQUIPE_VOLTA_MIN, em minutos, padrão 60): desmarca "Pausar IA", deixa uma nota no cartão e só volta a responder quando o paciente escrever — não puxa conversa. Se a equipe escrever enquanto a Sofia ainda está pensando, a resposta dela é descartada e vira nota no cartão.',
+      'Quando alguém da equipe escreve para o paciente — pelo Kommo, pelo app do Kommo ou pelo celular da clínica (WhatsApp Business ou WhatsApp Lite) — a Sofia não responde por cima: marca "Pausar IA" no cartão e a conversa fica com a equipe. QUANDO ELA VOLTA é escolha da clínica (regras «A equipe entrou», 15/12/2026): no PADRÃO da rede a Sofia fica desligada até alguém desmarcar, e volta sozinha só se o paciente clicar num anúncio novo; com a regra de 24 h ela volta sozinha após 24 h sem mensagem da equipe; com as duas desligadas (como era antes; Caxias e Petrópolis) volta quando passa 1 h sem mensagem da equipe (PAUSA_EQUIPE_VOLTA_MIN, em minutos, padrão 60). Ao voltar por tempo: desmarca "Pausar IA", deixa uma nota no cartão e só volta a responder quando o paciente escrever — não puxa conversa. Se a equipe escrever enquanto a Sofia ainda está pensando, a resposta dela é descartada e vira nota no cartão.',
     pegadinha:
       'Quem decide é a conversa oficial do Kommo (a mesma que a Sofia lê): o webhook do Kommo não avisa as mensagens que saem. Só pausa a fala da equipe que veio DEPOIS da última mensagem da Sofia e nas últimas 24 h. Exceção: se a última fala é do app WhatsApp Lite, só pausa por 1 h (PAUSA_EQUIPE_VOLTA_MIN, a mesma da volta), porque a volta já teria soltado a conversa e não responde a mensagem que ficou; se a cutucada falou depois da equipe, vale 24 h a partir dela para qualquer app. Não pausa por robô (Salesbot, régua, transmissão) nem pela resposta automática do celular da clínica: no WhatsApp Business é o texto longo que sai até 20 s depois da mensagem do paciente (e, se o texto é de MODELO do app — saudação "…é especializada no tratamento…" ou ausência "horário de atendimento é…" —, até 2 min depois: 09/12, Balsas e Rio Verde); no WhatsApp Lite é o texto de ausência/saudação ("Agradecemos o seu contato!…", "Nosso atendimento é de…", e o modelo de saudação de Olímpia, que só vale com "Bem vindo (a)" E "Somos especializados no tratamento" juntos — "Seja bem-vindo(a)" sozinho é a secretária assumindo e pausa) e o aviso do sistema, sem regra de tempo (ela escondia fala humana rápida). Texto de modelo que chega minutos depois, áudio, texto curto e texto comum continuam sendo fala da equipe. LIMITES (o código faz isto): (1) no Business, pessoa que escreve texto de 120+ caracteres com "somos/é especializado(a) no tratamento", "nosso atendimento é de", "agradecemos o seu contato", "fora do (nosso) horário" ou "horário de atendimento é", de 5 s antes a 2 min depois de uma mensagem do paciente, NÃO pausa a Sofia; (2) no Lite, pessoa que escreve "bem-vindo(a)" E "somos especializados no tratamento" no mesmo texto (sem anexo), a qualquer hora, NÃO pausa; "bem-vindo(a)" sozinho pausa. NÃO tratado como automático (não dá para provar quem escreve): textos de abertura/retomada que saem pelo login "Doutor Digital" (Rio Verde, Canaã) e a retomada "Passando aqui de novo…" assinada pelo Lite (Olímpia) — os mesmos textos aparecem também assinados pelo WhatsApp Business, isto é, também são usados por gente. O robô de Retomada que sai assinado pelo Lite é tratado como robô. A volta em 1 h vale SÓ para a pausa que esta automação fez (fica registrada): a caixinha marcada por gente, a pausa com data do widget, a pausa da unidade e a pausa da própria Sofia (`pausar_ia`) nunca são desmarcadas por ela; se alguém mexer na caixinha depois, a volta automática sai de cena. Só volta se a Sofia atende na etapa do cartão (as mesmas etapas permitidas e regras globais de antes de responder; em GANHO/ALTA a pausa continua). A volta olha a última fala HUMANA (saudação/ausência do celular da clínica não contam) e é a mesma chave: em "só no papel" a lista mostra "gravaria Pausar IA (volta)"; desligada, não faz nada. Para devolver à Sofia antes disso, desmarque "Pausar IA": a fala de antes não pausa de novo; uma fala nova da equipe pausa outra vez. Em Parauapebas e Imperatriz o token não lê as conversas (403) e nada muda. Nasce em "só no papel" na rede toda: a lista mostra "gravaria Pausar IA" onde pausaria. Mesmo desligada, duas travas já valem: antes de enviar, a Sofia confere se marcaram "Pausar IA", pausaram pelo widget ou pausaram a unidade enquanto ela pensava; e a reativação de 30 min não religa quem a equipe já atendeu (inclusive pelo celular).',
     risco: 'comportamento',
     temSeco: true,
     quandoVazio: 'seco',
     arquivo: 'src/lib/pausa-equipe.ts',
+  },
+  {
+    id: 'equipe-entrou-fica',
+    chave: 'EQUIPE_ENTROU_FICA_SLUGS',
+    nome: 'A equipe entrou: a Sofia fica desligada',
+    resumo: 'Depois que a equipe entra na conversa, a Sofia só volta se alguém devolver ou se o paciente clicar num anúncio novo.',
+    oQueFaz:
+      'Regra da Dra. Luana (Salto e Tatuí, fechada em 10/12/2026), agora o PADRÃO da rede. (1) A equipe falou com o paciente (Kommo, app ou celular da clínica), ou a passagem à equipe marcou «Pausar IA»: a Sofia fica desligada naquela conversa até ALGUÉM desmarcar — acaba a volta automática de 1 h da automação «A equipe falou, a Sofia para», e a fala da equipe deixa de «vencer» em 24 h. (2) O paciente volta por um CLIQUE NOVO em anúncio (qualquer tempo depois da pausa): a Sofia desmarca «Pausar IA», deixa uma nota no cartão e responde com a saudação. (3) O paciente volta SEM anúncio: nada muda, segue com a equipe. No CRM novo (Chatwoot) a regra é a mesma: a conversa RESOLVIDA deixa de devolver à Sofia (só «Devolver para a Sofia», ou o anúncio novo, e paciente em tratamento nunca volta por anúncio). Esta regra é a escolha PADRÃO; as outras duas são: «A Sofia volta sozinha 24 h depois da última fala da equipe» (ligue a outra chave) e «como era antes» (desligue as duas: volta em 1 h no Kommo; resolver a conversa devolve no CRM).',
+    pegadinha:
+      'ESCOLHA UMA por clínica: se as duas chaves estiverem ligadas, vale a de 24 h. As duas desligadas = o comportamento de antes (volta em 1 h). Caxias e Petrópolis ficam FORA (o código recusa). Só vale onde a automação «A equipe falou, a Sofia para» está LIGADA (é ela quem pausa quando a equipe fala); onde ela está em «só no papel» ou desligada, só valem o clique novo sobre a caixinha já marcada e a regra da conversa resolvida no CRM. O CLIQUE NOVO é lido do rastreio do n8n (um clique de anúncio gravado no cartão DEPOIS de a caixinha ser marcada, até ~20 s depois da mensagem): clínica sem rastreio no n8n (Tatuí e Boa Vista hoje não têm linhas) NUNCA vê clique novo e a conversa fica com a equipe até alguém desmarcar; rastreio fora do ar = a conversa fica com a equipe (lado seguro). A reativação de 30 min do handoff (`reactivation_enabled` da unidade, decisão do João) NÃO é desta regra: continua como está. A fala da equipe só é vista nas últimas 40 mensagens da conversa e até 90 dias atrás. Não tem modo «só no papel».',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'todas',
+    arquivo: 'src/lib/equipe-entrou.ts',
+    foraDasUnidades: UNIDADES_FORA_DA_REGRA_DA_EQUIPE,
+  },
+  {
+    id: 'equipe-entrou-volta-24h',
+    chave: 'EQUIPE_ENTROU_VOLTA_24H_SLUGS',
+    nome: 'A equipe entrou: a Sofia volta em 24 h',
+    resumo: 'Depois que a equipe entra na conversa, a Sofia volta sozinha quando passam 24 horas sem mensagem da equipe.',
+    oQueFaz:
+      'Alternativa à regra «A equipe entrou: a Sofia fica desligada» para a clínica que prefere que a conversa volte para a Sofia depois de um dia sem a equipe falar. Troca só o prazo da volta automática da automação «A equipe falou, a Sofia para»: em vez de 1 h sem mensagem da equipe, 24 h. Desmarca «Pausar IA», deixa a nota no cartão e só volta a responder quando o paciente escrever. Não tem a volta por anúncio novo.',
+    pegadinha:
+      'ESCOLHA UMA por clínica: com as duas chaves ligadas vale esta (24 h). Nasce desligada. Só vale onde «A equipe falou, a Sofia para» está LIGADA. No CRM novo (Chatwoot) não existe volta por tempo: lá esta chave vale como «como era antes» (resolver a conversa devolve à Sofia). Caxias e Petrópolis ficam FORA (o código recusa). Não tem modo «só no papel».',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/equipe-entrou.ts',
+    foraDasUnidades: UNIDADES_FORA_DA_REGRA_DA_EQUIPE,
   },
   {
     id: 'encerramento-pergunta-motivo',

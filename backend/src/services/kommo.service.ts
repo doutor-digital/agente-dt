@@ -2217,6 +2217,28 @@ export class KommoClient {
     }
   }
 
+  /**
+   * Quando este campo do cartão mudou pela ÚLTIMA vez (epoch em segundos; qualquer valor, qualquer autor), olhando só `desdeUnix` para cá; null = nenhum evento
+   * nessa janela. Para saber desde quando uma caixinha está marcada (a última mudança de uma caixinha marcada É o marcar). Lança quando não deu para perguntar.
+   */
+  async ultimaMudancaDoCampo(leadId: number, fieldId: number, desdeUnix: number): Promise<number | null> {
+    try {
+      const { data } = await this.http.get<{ _embedded?: { events?: Array<{ created_at?: number }> } } | ''>('/events', {
+        params: {
+          'filter[entity]': 'lead',
+          'filter[entity_id][]': leadId,
+          'filter[type][]': `custom_field_${fieldId}_value_changed`,
+          'filter[created_at][from]': desdeUnix,
+          limit: 100,
+        },
+      });
+      const tempos = ((data && data._embedded?.events) || []).map((e) => Number(e.created_at ?? 0)).filter((t) => t >= desdeUnix);
+      return tempos.length ? Math.max(...tempos) : null;
+    } catch (err) {
+      wrapAxiosError(err, `ultimaMudancaDoCampo(${leadId}, ${fieldId})`);
+    }
+  }
+
   async atividadeHumanaDesde(
     leadId: number,
     desdeUnix: number,

@@ -178,15 +178,24 @@ export function comNoMaximoDuasConexoes(url: string): string {
   }
 }
 
+let fonteDoAmbiente: FonteDoRastreio | null | undefined;
+/** A leitura crua do rastreio (uma conexão só, preguiçosa, SÓ SELECT); null = `RASTREIO_DATABASE_URL` não está neste servidor. Quem mais lê o rastreio usa ESTA conexão. */
+export function fonteDoRastreioDoAmbiente(env: NodeJS.ProcessEnv = process.env): FonteDoRastreio | null {
+  const url = env.RASTREIO_DATABASE_URL?.trim();
+  if (!url) return null;
+  if (fonteDoAmbiente) return fonteDoAmbiente;
+  const cliente = new PrismaClient({ datasourceUrl: comNoMaximoDuasConexoes(url) });
+  fonteDoAmbiente = { consultar: (sql, ...params) => cliente.$queryRawUnsafe(sql, ...params) };
+  return fonteDoAmbiente;
+}
+
 let doAmbiente: RastreioDoCapi | null | undefined;
 /** O rastreio de verdade (uma conexão só, preguiçosa); null = `RASTREIO_DATABASE_URL` não está neste servidor. */
 export function rastreioDoAmbiente(env: NodeJS.ProcessEnv = process.env): RastreioDoCapi | null {
-  const url = env.RASTREIO_DATABASE_URL?.trim();
-  if (!url) return null;
   if (doAmbiente) return doAmbiente;
-  const datasourceUrl = comNoMaximoDuasConexoes(url);
-  const cliente = new PrismaClient({ datasourceUrl });
-  doAmbiente = rastreioDoCapi({ consultar: (sql, ...params) => cliente.$queryRawUnsafe(sql, ...params) });
+  const fonte = fonteDoRastreioDoAmbiente(env);
+  if (!fonte) return null;
+  doAmbiente = rastreioDoCapi(fonte);
   return doAmbiente;
 }
 

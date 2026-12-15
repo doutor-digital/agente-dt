@@ -14,6 +14,7 @@ import { addMessage, upsertConversation } from '../services/conversations.servic
 import { createKommoClient, isLeadPaused } from '../services/kommo.service.js';
 import { leadPausadoPorJanela } from '../lib/pausa-lead.js';
 import { portaDaEquipe, travaAntesDeEnviar } from '../lib/pausa-equipe.js';
+import { liberarPorCliqueNovo } from '../lib/equipe-entrou-clique.js';
 import { agendaMexidaNoTurno, consultaMarcadaNoTurno } from '../lib/cartao-de-chegada.js';
 import { garantirTituloPadrao } from '../lib/titulo-padrao.js';
 import { telefoneDeFamiliarNoCartao } from '../lib/telefone-de-familiar.js';
@@ -137,7 +138,10 @@ export async function handleSalesbotWebhook(req: Request, res: Response): Promis
     );
   }
 
-  if ((await isLeadPaused(unit, Number(leadId))) || (await leadPausadoPorJanela(unit.id, Number(leadId)))) {
+  // Regra «a equipe entrou: a Sofia fica desligada» (equipe-entrou.ts): paciente que chegou por um ANÚNCIO NOVO depois da marcação desmarca a caixinha. Sem esperar o rastreio: o Salesbot responde ao Kommo na hora.
+  const caixinhaMarcada = await isLeadPaused(unit, Number(leadId));
+  const liberadaPeloAnuncio = caixinhaMarcada && (await liberarPorCliqueNovo({ unit, leadId: Number(leadId), recorder, esperar: false }));
+  if ((caixinhaMarcada && !liberadaPeloAnuncio) || (await leadPausadoPorJanela(unit.id, Number(leadId)))) {
     const totalLatency = Math.round(performance.now() - requestStart);
     await recorder.step({
       kind: 'COMPLETED',
