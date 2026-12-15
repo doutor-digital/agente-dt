@@ -160,7 +160,7 @@ export async function handleSalesbotWebhook(req: Request, res: Response): Promis
 
   // Mesma porta do webhook: a equipe falou com o paciente (inclusive pelo celular) → a Sofia não responde.
   const inicioDoTurno = Date.now();
-  const porta = await portaDaEquipe({ unit, leadId: Number(leadId), recorder }).catch(() => ({ pausou: false, msgs: null }));
+  const porta = await portaDaEquipe({ unit, leadId: Number(leadId), recorder, esperarClique: false }).catch(() => ({ pausou: false, msgs: null }));
   if (porta.pausou) {
     const totalLatency = Math.round(performance.now() - requestStart);
     await recorder.step({ kind: 'COMPLETED', title: 'A equipe está na conversa — resposta omitida', payload: { leadId, reason: 'team_spoke' }, latencyMs: totalLatency });

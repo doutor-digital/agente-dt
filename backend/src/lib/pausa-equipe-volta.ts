@@ -37,6 +37,7 @@ import { etapaCalada, sofiaCaladaLiberada } from './sofia-calada.js';
 import { esquemaDaUnidade } from './kommo-schema.js';
 import { AUTOMACAO_PAUSA_EQUIPE, DEPS_PAUSA_EQUIPE_PADRAO, VOLTA_PADRAO_MIN, estadoDaPausaPelaEquipe, falasHumanasDaEquipe, minutosDaVolta, minutosDaVoltaDaClinica, nomeDoAutor } from './pausa-equipe.js';
 import { encerrarPausaDaEquipe, pausasAbertas, type DesfechoDaPausa, type PausaAberta } from './pausa-equipe-registro.js';
+import { regraDaEquipe } from './equipe-entrou.js';
 import { createKommoClient } from '../services/kommo.service.js';
 import { getPausedStagesGlobalSet } from '../services/actions.service.js';
 import type { MensagemOficial } from '../services/kommo-talks.service.js';
@@ -336,10 +337,25 @@ const REVER_APOS_MS: Partial<Record<ResultadoDaLinha, number>> = {
 };
 const reverEm = new Map<string, number>();
 
+/**
+ * As pausas que ESTE worker pode devolver: as abertas das clínicas que NÃO estão na regra «a Sofia fica desligada» (equipe-entrou.ts). A consulta já as tira (`unitId notIn`), sem fechar
+ * nenhuma linha: `pausasAbertas` lê só as 2.000 mais velhas, e sem este filtro as linhas das clínicas em «fica» (que nunca fecham) encheriam a fila e esconderiam as das clínicas que
+ * ainda voltam por tempo. Se a clínica trocar de regra, as linhas dela voltam a valer na hora (ou vencem em 14 dias, como sempre).
+ */
+export async function pausasParaVoltar(
+  fontes: {
+    unidades: () => Promise<Array<{ id: string; slug: string }>>;
+    abertas: (limite: number, opcoes: { semUnidades: readonly string[] }) => Promise<PausaAberta[]>;
+  } = { unidades: () => prisma.unit.findMany({ where: { isActive: true }, select: { id: true, slug: true } }), abertas: pausasAbertas },
+): Promise<PausaAberta[]> {
+  const emFica = (await fontes.unidades()).filter((u) => regraDaEquipe(u.slug) === 'fica').map((u) => u.id);
+  return fontes.abertas(2000, { semUnidades: emFica });
+}
+
 /** Uma varredura. Devolve quantas linhas deram cada resultado (para log e teste). */
 export async function varrerVolta(
   deps?: DepsDaVolta,
-  abertas: () => Promise<PausaAberta[]> = pausasAbertas,
+  abertas: () => Promise<PausaAberta[]> = pausasParaVoltar,
 ): Promise<Record<string, number>> {
   const d = deps ?? depsPadraoDaVolta({ contas: new Map(), pausadas: null });
   const total: Record<string, number> = {};

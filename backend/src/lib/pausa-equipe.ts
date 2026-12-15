@@ -353,7 +353,8 @@ export async function conferirEquipe(
  * bloco <conversa_oficial> reaproveitar a leitura (null = não leu, o bloco lê sozinho).
  */
 export async function portaDaEquipe(
-  args: { unit: Unit; leadId: number; recorder?: Recorder },
+  /** `esperarClique: false` = o chamador responde ao Kommo na hora (Salesbot) e não pode dormir 10 s esperando o n8n. Padrão: espera. */
+  args: { unit: Unit; leadId: number; recorder?: Recorder; esperarClique?: boolean },
   deps: DepsPausaEquipe = DEPS_PAUSA_EQUIPE_PADRAO,
 ): Promise<{ pausou: boolean; msgs: MensagemOficial[] | null }> {
   const { unit, leadId, recorder } = args;
@@ -361,7 +362,7 @@ export async function portaDaEquipe(
   if (estado === 'desligado') return { pausou: false, msgs: null };
   let leitura: LeituraDaEquipe;
   try {
-    leitura = await conferirEquipe(unit, leadId, deps, undefined, { regraDaClinica: true, esperarClique: true });
+    leitura = await conferirEquipe(unit, leadId, deps, undefined, { regraDaClinica: true, esperarClique: args.esperarClique !== false });
   } catch (err) {
     logger.warn({ err: String(err), unit: unit.slug, leadId }, 'pausa-equipe: não li a conversa oficial (segue sem pausar)');
     return { pausou: false, msgs: null };

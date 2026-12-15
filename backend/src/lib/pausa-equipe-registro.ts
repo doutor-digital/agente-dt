@@ -35,9 +35,9 @@ export async function registrarPausaDaEquipe(
 }
 
 /** As pausas abertas, com a unidade (para o estado da chave e o token do Kommo), das mais velhas para as novas. */
-export async function pausasAbertas(limite = 2000) {
+export async function pausasAbertas(limite = 2000, opcoes: { semUnidades?: readonly string[] } = {}) {
   return prisma.pausaDaEquipe.findMany({
-    where: { encerradaEm: null, unit: { isActive: true } },
+    where: { encerradaEm: null, unit: { isActive: true }, ...(opcoes.semUnidades?.length ? { unitId: { notIn: [...opcoes.semUnidades] } } : {}) },
     include: { unit: true },
     orderBy: { pausadoEm: 'asc' },
     take: limite,

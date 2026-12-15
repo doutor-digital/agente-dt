@@ -2218,12 +2218,12 @@ export class KommoClient {
   }
 
   /**
-   * Quando este campo do cartão mudou pela ÚLTIMA vez (epoch em segundos; qualquer valor, qualquer autor), olhando só `desdeUnix` para cá; null = nenhum evento
+   * Quando este campo do cartão mudou pela ÚLTIMA vez (`em`, epoch em segundos; qualquer valor) e por quem (`porUsuario`: 0 = sistema, > 0 = pessoa), olhando só `desdeUnix` para cá; null = nenhum evento
    * nessa janela. Para saber desde quando uma caixinha está marcada (a última mudança de uma caixinha marcada É o marcar). Lança quando não deu para perguntar.
    */
-  async ultimaMudancaDoCampo(leadId: number, fieldId: number, desdeUnix: number): Promise<number | null> {
+  async ultimaMudancaDoCampo(leadId: number, fieldId: number, desdeUnix: number): Promise<{ em: number; porUsuario: number } | null> {
     try {
-      const { data } = await this.http.get<{ _embedded?: { events?: Array<{ created_at?: number }> } } | ''>('/events', {
+      const { data } = await this.http.get<{ _embedded?: { events?: Array<{ created_at?: number; created_by?: number }> } } | ''>('/events', {
         params: {
           'filter[entity]': 'lead',
           'filter[entity_id][]': leadId,
@@ -2232,8 +2232,11 @@ export class KommoClient {
           limit: 100,
         },
       });
-      const tempos = ((data && data._embedded?.events) || []).map((e) => Number(e.created_at ?? 0)).filter((t) => t >= desdeUnix);
-      return tempos.length ? Math.max(...tempos) : null;
+      const eventos = ((data && data._embedded?.events) || []).filter((e) => Number(e.created_at ?? 0) >= desdeUnix);
+      if (!eventos.length) return null;
+      const ultimo = eventos.reduce((a, b) => (Number(b.created_at ?? 0) > Number(a.created_at ?? 0) ? b : a));
+      // `created_by` 0 = o sistema (API do agente, Salesbot); > 0 = uma PESSOA mexendo no cartão (medido 15/12: Salto/Tatuí/Canaã/Balsas, as marcas do sistema são todas 0)
+      return { em: Number(ultimo.created_at), porUsuario: Number(ultimo.created_by ?? 0) };
     } catch (err) {
       wrapAxiosError(err, `ultimaMudancaDoCampo(${leadId}, ${fieldId})`);
     }

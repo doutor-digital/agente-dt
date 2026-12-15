@@ -30,9 +30,19 @@ export const VOLTA_24H_MIN = 24 * 60;
  */
 export const JANELA_DA_EQUIPE_QUE_FICA_MS = 90 * 24 * 3600_000;
 
+/**
+ * A unidade está no veto? Vale a lista exata E as gêmeas da mesma conta (`caxias-resgate`, `doutor-hernia-petropolis-financeiro`…): tira o prefixo `doutor-hernia-` e o sufixo
+ * `-resgate`/`-financeiro`/`-tratamento` antes de comparar. Hoje não existe gêmea de Caxias nem de Petrópolis no banco (conferido 15/12); isto é para quando criarem.
+ */
+export function foraDaRegraDaEquipe(slug: string): boolean {
+  if (UNIDADES_FORA_DA_REGRA_DA_EQUIPE.includes(slug)) return true;
+  const base = slug.replace(/^doutor-hernia-/, '').replace(/-(resgate|financeiro|tratamento)$/, '');
+  return UNIDADES_FORA_DA_REGRA_DA_EQUIPE.some((u) => u.replace(/^doutor-hernia-/, '') === base);
+}
+
 /** A regra desta clínica. Vetadas (Caxias, Petrópolis) = `hoje`. Se as duas chaves estiverem ligadas, vale a de 24 h (a escolha mais específica). */
 export function regraDaEquipe(slug: string, env: NodeJS.ProcessEnv = process.env): RegraDaEquipe {
-  if (UNIDADES_FORA_DA_REGRA_DA_EQUIPE.includes(slug)) return 'hoje';
+  if (foraDaRegraDaEquipe(slug)) return 'hoje';
   if (automacaoLigada(slug, AUTOMACAO_EQUIPE_VOLTA_24H, env.EQUIPE_ENTROU_VOLTA_24H_SLUGS)) return 'volta-24h';
   if (automacaoLigada(slug, AUTOMACAO_EQUIPE_FICA, env.EQUIPE_ENTROU_FICA_SLUGS)) return 'fica';
   return 'hoje';

@@ -2,13 +2,14 @@ import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Unit } from '@prisma/client';
 
-import { AUTOMACAO_EQUIPE_FICA, AUTOMACAO_EQUIPE_VOLTA_24H, JANELA_DA_EQUIPE_QUE_FICA_MS, VOLTA_24H_MIN, regraDaEquipe } from './equipe-entrou.js';
+import { AUTOMACAO_EQUIPE_FICA, AUTOMACAO_EQUIPE_VOLTA_24H, JANELA_DA_EQUIPE_QUE_FICA_MS, VOLTA_24H_MIN, foraDaRegraDaEquipe, regraDaEquipe } from './equipe-entrou.js';
 import { _semearParaTeste, panoramaDaUnidade } from './automacoes-estado.js';
 import { AUTOMACOES, UNIDADES_FORA_DA_REGRA_DA_EQUIPE, automacaoPorId, verificarCatalogo } from './automacoes.js';
 import {
   ESPERA_DO_CLIQUE_MS,
   _esquecerRastreioVivo,
   cliqueNovoDoRastreio,
+  FOLGA_DO_ATRASO_DO_N8N_MS,
   corteDoCliqueNovo,
   unidadeTemRastreioNoN8n,
   cliquesDoCartao,
@@ -16,9 +17,11 @@ import {
   notaDoCliqueNovo,
   unidadeDoRastreio,
   type DepsDoPortao,
+  type Marcacao,
 } from './equipe-entrou-clique.js';
-import { JANELA_DA_EQUIPE_MS, conferirEquipe, minutosDaVoltaDaClinica, type DepsPausaEquipe } from './pausa-equipe.js';
-import { avaliarPausaAberta, _limparAdiadas, depsPadraoDaVolta, type DepsDaVolta } from './pausa-equipe-volta.js';
+import { JANELA_DA_EQUIPE_MS, conferirEquipe, minutosDaVoltaDaClinica, portaDaEquipe, type DepsPausaEquipe } from './pausa-equipe.js';
+import { readFileSync } from 'node:fs';
+import { avaliarPausaAberta, _limparAdiadas, depsPadraoDaVolta, pausasParaVoltar, type DepsDaVolta } from './pausa-equipe-volta.js';
 import { chaveDaUnidade } from '../mcp-remoto/meta-eventos.js';
 import type { PausaAberta } from './pausa-equipe-registro.js';
 import type { MensagemOficial } from '../services/kommo-talks.service.js';
@@ -264,7 +267,7 @@ test('porta: fora da regra «fica» o clique novo nem é consultado (como era an
   assert.equal(chamadas, 0);
 });
 
-test('quem só pergunta «a equipe está na conversa?» para OUTRA decisão (reabrir «Perdido», recuperar turnos) NÃO herda a regra: janela de 24 h e sem clique, mesmo no padrão «fica»', async () => {
+test('quem só pergunta «a equipe está na conversa?» para OUTRA decisão (reabrir «Perdido») NÃO herda a regra: janela de 24 h e sem clique, mesmo no padrão «fica»', async () => {
   const msgs = [falaDaEquipe(dia('07 12:21'))];
   let chamadas = 0;
   const deps = depsDaPorta(dia('10 08:53'), { mensagens: async () => msgs, cliqueNovoDepois: async () => (chamadas++, true) });
@@ -374,7 +377,9 @@ test('cliqueNovoDoRastreio: o corte de busca nunca passa de 90 dias para trás',
 
 // ── o portão da caixinha «Pausar IA» ────────────────────────────────────────────────────────────
 
-function portaoFalso(over: { equipeDepois?: boolean | 'lanca'; cliques?: Array<Array<{ criado_em: Date }>>; marcadaEm?: Date | null | 'lanca'; desmarcarFalha?: boolean; rastreio?: boolean; temRastreio?: boolean; registro?: { pausadoEm: Date; falaEm: Date } | null } = {}) {
+/** Por padrão a caixinha foi marcada por uma PESSOA (`created_by` > 0) em 09/12 16:02; `sistema: true` = marcada pelo sistema (API/Salesbot, `created_by` 0). */
+const PESSOA = 15352839;
+function portaoFalso(over: { sistema?: boolean; cartao?: string | null; equipeDepois?: boolean | 'lanca'; cliques?: Array<Array<{ criado_em: Date }>>; marcadaEm?: Date | null | 'lanca'; desmarcarFalha?: boolean; rastreio?: boolean; temRastreio?: boolean; registro?: { pausadoEm: Date; falaEm: Date } | null } = {}) {
   const fonte = fonteFalsa(over.cliques ?? [[{ criado_em: dia('09 21:29') }]]);
   const r = { desmarcados: [] as number[], notas: [] as string[], encerradas: 0, esperas: [] as number[], marcadaChamadas: 0, passos: [] as string[] };
   const deps: DepsDoPortao = {
@@ -387,8 +392,10 @@ function portaoFalso(over: { equipeDepois?: boolean | 'lanca'; cliques?: Array<A
     marcadaEm: async () => {
       r.marcadaChamadas++;
       if (over.marcadaEm === 'lanca') throw new Error('kommo fora');
-      return over.marcadaEm === undefined ? dia('09 16:02') : over.marcadaEm;
+      const em = over.marcadaEm === undefined ? dia('09 16:02') : over.marcadaEm;
+      return em ? ({ em, porUsuario: over.sistema ? 0 : PESSOA } satisfies Marcacao) : null;
     },
+    motivoParaNaoSoltar: async () => over.cartao ?? null,
     desmarcar: async (_u, l) => {
       if (over.desmarcarFalha) throw new Error('kommo recusou');
       r.desmarcados.push(l);
@@ -400,7 +407,7 @@ function portaoFalso(over: { equipeDepois?: boolean | 'lanca'; cliques?: Array<A
   return { deps, r, recorder, fonte };
 }
 
-test('PORTÃO, o caso da Maria José (Tatuí): marcada em 09/12 16:02, clique novo às 21:29 → desmarca, deixa nota, fecha o registro e a Sofia segue o turno', async () => {
+test('PORTÃO: caixinha marcada por uma PESSOA em 09/12 16:02, clique novo às 21:29 → desmarca, deixa nota, fecha o registro e a Sofia segue o turno', async () => {
   const p = portaoFalso();
   const liberou = await liberarPorCliqueNovo({ unit: unidade, leadId: LEAD, recorder: p.recorder }, p.deps);
   assert.equal(liberou, true);
@@ -453,13 +460,17 @@ test('PORTÃO: se a pausa foi da automação da equipe, o corte do clique é a F
   assert.equal(await liberarPorCliqueNovo({ unit: unidade, leadId: LEAD }, sem.deps), false);
 });
 
-test('corteDoCliqueNovo (pura): registro de OUTRO ciclo (hora de pausa que não bate com a marcação do Kommo) é ignorado', () => {
-  const marcou = dia('10 09:00');
-  assert.equal(corteDoCliqueNovo(marcou, null).getTime(), marcou.getTime());
-  assert.equal(corteDoCliqueNovo(marcou, { pausadoEm: dia('01 10:00'), falaEm: dia('01 09:59') }).getTime(), marcou.getTime());
-  assert.equal(corteDoCliqueNovo(marcou, { pausadoEm: new Date(marcou.getTime() + 60_000), falaEm: dia('10 08:59') }).getTime(), dia('10 08:59').getTime());
+test('corteDoCliqueNovo (pura): só a pausa de «equipe entrou» solta — a da automação da equipe (corte = a fala) e a de uma PESSOA (corte = a marcação); a do sistema sem registro nunca', () => {
+  const marcou = (porUsuario: number, em = dia('10 09:00')): Marcacao => ({ em, porUsuario });
+  assert.equal(corteDoCliqueNovo(marcou(0), null), null, 'alerta, exame, tratamento, passagem da Sofia: marcadas pelo sistema, sem registro da equipe');
+  assert.deepEqual(corteDoCliqueNovo(marcou(PESSOA), null), { corte: dia('10 09:00'), dona: 'pessoa' });
+  const registro = { pausadoEm: new Date(dia('10 09:00').getTime() + 60_000), falaEm: dia('10 08:59') };
+  assert.deepEqual(corteDoCliqueNovo(marcou(0), registro), { corte: dia('10 08:59'), dona: 'automacao-da-equipe' });
+  // registro de OUTRO ciclo (hora da pausa que não bate com a marcação do Kommo) é ignorado
+  assert.equal(corteDoCliqueNovo(marcou(0), { pausadoEm: dia('01 10:00'), falaEm: dia('01 09:59') }), null);
+  assert.deepEqual(corteDoCliqueNovo(marcou(PESSOA), { pausadoEm: dia('01 10:00'), falaEm: dia('01 09:59') }), { corte: dia('10 09:00'), dona: 'pessoa' });
   // fala depois da marcação não existe: vale a marcação
-  assert.equal(corteDoCliqueNovo(marcou, { pausadoEm: marcou, falaEm: dia('10 09:30') }).getTime(), marcou.getTime());
+  assert.deepEqual(corteDoCliqueNovo(marcou(0), { pausadoEm: dia('10 09:00'), falaEm: dia('10 09:30') }), { corte: dia('10 09:00'), dona: 'automacao-da-equipe' });
 });
 
 test('unidadeTemRastreioNoN8n: linha nos últimos 14 dias = tem; nenhuma = não tem; o resultado fica guardado por 1 h; rastreio fora lança e não guarda', async () => {
@@ -493,6 +504,60 @@ test('PORTÃO: fora da regra «fica» não lê nada nem escreve nada (como era a
     assert.equal(p.fonte.consultas.length, 0, `${slug}: nem leu o rastreio`);
     assert.deepEqual(p.r.desmarcados, []);
   }
+});
+
+test('PORTÃO: pausa do SISTEMA sem registro da equipe (passagem da Sofia, alerta, exame, tratamento) NUNCA é solta por anúncio — nem lê o cartão, nem escreve', async () => {
+  const p = portaoFalso({ sistema: true });
+  assert.equal(await liberarPorCliqueNovo({ unit: unidade, leadId: LEAD }, p.deps), false);
+  assert.deepEqual(p.r.desmarcados, []);
+  assert.deepEqual(p.r.notas, []);
+  assert.equal(p.r.encerradas, 0);
+});
+
+test('PORTÃO: pausa que a automação da equipe registrou (mesmo marcada pelo sistema) SOLTA, com o corte na fala', async () => {
+  const p = portaoFalso({ sistema: true, registro: { pausadoEm: new Date(dia('09 16:02').getTime() + 20_000), falaEm: dia('09 16:01') } });
+  assert.equal(await liberarPorCliqueNovo({ unit: unidade, leadId: LEAD }, p.deps), true);
+  assert.deepEqual(p.r.desmarcados, [LEAD]);
+});
+
+test('PORTÃO: o cartão é lido ANTES de soltar — 🔴 PRIORIDADE, etapa que a Sofia não atende, pausa com data ou paciente: não solta e não deixa nota «a Sofia responde» (Araguaína 30463676)', async () => {
+  for (const motivo of ['cartão com 🔴 PRIORIDADE (sinal de alerta é da equipe)', 'a Sofia não atende nesta etapa (ALTA)', 'pausa com data em curso', 'o cartão já mostra paciente']) {
+    const p = portaoFalso({ cartao: motivo });
+    assert.equal(await liberarPorCliqueNovo({ unit: unidade, leadId: LEAD, recorder: p.recorder }, p.deps), false, motivo);
+    assert.deepEqual(p.r.desmarcados, [], motivo);
+    assert.deepEqual(p.r.notas, [], motivo);
+    assert.equal(p.r.encerradas, 0, motivo);
+    assert.deepEqual(p.r.passos, [], motivo);
+  }
+});
+
+test('PORTÃO, atraso do n8n: a Sofia passa à equipe na 1ª mensagem do anúncio (marca em t0+8 s) e o n8n grava a linha em t0+15 s — esse MESMO clique não conta como novo; um clique 31 s depois da marcação conta', async () => {
+  const t0 = dia('09 16:00').getTime();
+  const marcou = new Date(t0 + 8_000);
+  const mesmoClique = portaoFalso({ cliques: [[{ criado_em: new Date(t0 + 15_000) }], [{ criado_em: new Date(t0 + 15_000) }]], marcadaEm: marcou });
+  assert.equal(await liberarPorCliqueNovo({ unit: unidade, leadId: LEAD }, mesmoClique.deps), false);
+  assert.deepEqual(mesmoClique.r.desmarcados, []);
+  const limite = portaoFalso({ cliques: [[{ criado_em: new Date(marcou.getTime() + FOLGA_DO_ATRASO_DO_N8N_MS) }]], marcadaEm: marcou });
+  assert.equal(await liberarPorCliqueNovo({ unit: unidade, leadId: LEAD }, limite.deps), false, 'exatamente 30 s depois ainda não conta');
+  const novo = portaoFalso({ cliques: [[{ criado_em: new Date(marcou.getTime() + FOLGA_DO_ATRASO_DO_N8N_MS + 1_000) }]], marcadaEm: marcou });
+  assert.equal(await liberarPorCliqueNovo({ unit: unidade, leadId: LEAD }, novo.deps), true);
+});
+
+test('PORTÃO, atraso do n8n: a secretária responde em 20 s ao 1º clique e a linha chega aos 40 s — não conta como clique depois da fala; aos 51 s conta', async () => {
+  const t0 = dia('09 16:00').getTime();
+  const registro = { pausadoEm: new Date(t0 + 45_000), falaEm: new Date(t0 + 20_000) };
+  const marcou = new Date(t0 + 46_000);
+  const atrasado = portaoFalso({ sistema: true, cliques: [[{ criado_em: new Date(t0 + 40_000) }]], marcadaEm: marcou, registro });
+  assert.equal(await liberarPorCliqueNovo({ unit: unidade, leadId: LEAD }, atrasado.deps), false);
+  const novo = portaoFalso({ sistema: true, cliques: [[{ criado_em: new Date(t0 + 51_000) }]], marcadaEm: marcou, registro });
+  assert.equal(await liberarPorCliqueNovo({ unit: unidade, leadId: LEAD }, novo.deps), true);
+});
+
+test('porta, atraso do n8n: o corte do clique é a fala da equipe + 30 s (a secretária que responde em 20 s não vê o clique da própria mensagem como novo)', async () => {
+  const fala = dia('09 16:01');
+  const a = fonteFalsa([[]]);
+  await cliqueNovoDoRastreio(unidade, LEAD, fala, {}, { fonte: () => a.fonte, agora: () => dia('09 17:00'), esperar: async () => undefined, unidadeTemRastreio: async () => true });
+  assert.equal((a.consultas[0]!.params[2] as Date).getTime(), fala.getTime() + FOLGA_DO_ATRASO_DO_N8N_MS);
 });
 
 test('PORTÃO: a equipe falou DEPOIS do clique (caixinha já marcada, nada registrado) = a conversa segue com a equipe; não conseguir ler a conversa também não libera', async () => {
@@ -545,8 +610,8 @@ test('Kommo: `ultimaMudancaDoCampo` devolve a MAIOR hora entre os eventos do cam
   const kommo = createKommoClient({ ...unidade, kommoAccessToken: 'ficticio' } as Unit);
   const pedidos: Array<Record<string, unknown>> = [];
   const http = (resposta: () => unknown) => ({ get: async (_url: string, cfg: { params: Record<string, unknown> }) => (pedidos.push(cfg.params), { data: resposta() }) });
-  (kommo as unknown as { http: unknown }).http = http(() => ({ _embedded: { events: [{ created_at: 1000 }, { created_at: 3000 }, { created_at: 2000 }] } }));
-  assert.equal(await kommo.ultimaMudancaDoCampo(LEAD, 510495, 500), 3000);
+  (kommo as unknown as { http: unknown }).http = http(() => ({ _embedded: { events: [{ created_at: 1000, created_by: 0 }, { created_at: 3000 }, { created_at: 2000, created_by: 77 }] } }));
+  assert.deepEqual(await kommo.ultimaMudancaDoCampo(LEAD, 510495, 500), { em: 3000, porUsuario: 0 });
   assert.equal(pedidos[0]!['filter[type][]'], 'custom_field_510495_value_changed');
   assert.equal(pedidos[0]!['filter[entity_id][]'], LEAD);
   (kommo as unknown as { http: unknown }).http = http(() => '');
@@ -555,4 +620,60 @@ test('Kommo: `ultimaMudancaDoCampo` devolve a MAIOR hora entre os eventos do cam
   assert.equal(await kommo.ultimaMudancaDoCampo(LEAD, 510495, 500), null, 'evento anterior à janela não conta');
   (kommo as unknown as { http: unknown }).http = { get: async () => Promise.reject(new Error('timeout')) };
   await assert.rejects(kommo.ultimaMudancaDoCampo(LEAD, 510495, 500));
+});
+
+test('Kommo: `ultimaMudancaDoCampo` diz QUEM mexeu na última vez (0 = sistema, > 0 = pessoa)', async () => {
+  const kommo = createKommoClient({ ...unidade, kommoAccessToken: 'ficticio' } as Unit);
+  (kommo as unknown as { http: unknown }).http = { get: async () => ({ data: { _embedded: { events: [{ created_at: 1000, created_by: 0 }, { created_at: 2000, created_by: PESSOA }] } } }) };
+  assert.deepEqual(await kommo.ultimaMudancaDoCampo(LEAD, 510495, 500), { em: 2000, porUsuario: PESSOA });
+});
+
+// ── gêmeas, veto e a fila do worker de volta ────────────────────────────────────────────────────
+
+test('as gêmeas da mesma conta gravam no n8n com a chave da clínica: `acailandia-resgate` → `acailandia`, `imperatriz-financeiro` → `imperatriz`', () => {
+  assert.equal(unidadeDoRastreio('doutor-hernia-acailandia'), 'acailandia');
+  for (const [gemea, chave] of [['acailandia-resgate', 'acailandia'], ['araguaina-resgate', 'araguaina'], ['imperatriz-financeiro', 'imperatriz'], ['imperatriz-tratamento', 'imperatriz'], ['parauapebas-resgate', 'parauapebas'], ['doutor-hernia-salto-resgate', 'salto']] as const) {
+    assert.equal(unidadeDoRastreio(gemea), chave, gemea);
+  }
+});
+
+test('o veto vale também para gêmeas de Caxias e Petrópolis (hoje não existe nenhuma no banco; conferido em 15/12)', () => {
+  for (const slug of ['doutor-hernia-caxias', 'doutor-hernia-petropolis', 'caxias-resgate', 'petropolis-resgate', 'doutor-hernia-caxias-financeiro', 'doutor-hernia-petropolis-tratamento']) {
+    assert.equal(foraDaRegraDaEquipe(slug), true, slug);
+    assert.equal(regraDaEquipe(slug, {}), 'hoje', slug);
+  }
+  for (const slug of ['doutor-hernia-salto', 'acailandia-resgate', 'caxiasdosul-resgate']) assert.equal(foraDaRegraDaEquipe(slug), false, slug);
+});
+
+test('worker de volta: as pausas das clínicas em «fica» saem da CONSULTA (não da fila depois), para as 2.000 mais velhas não serem só delas; trocar a regra devolve as linhas', async () => {
+  _semearParaTeste([{ slug: 'doutor-hernia-bebedouro', automacao: AUTOMACAO_EQUIPE_FICA, estado: 'desligado' }]);
+  const pedidos: Array<{ limite: number; semUnidades: readonly string[] }> = [];
+  const fontes = {
+    unidades: async () => [
+      { id: 'u-sal', slug: 'doutor-hernia-salto' },
+      { id: 'u-beb', slug: 'doutor-hernia-bebedouro' },
+      { id: 'u-cax', slug: 'doutor-hernia-caxias' },
+      { id: 'u-24h', slug: 'doutor-hernia-canaa' },
+    ],
+    abertas: async (limite: number, opcoes: { semUnidades: readonly string[] }) => (pedidos.push({ limite, ...opcoes }), [] as PausaAberta[]),
+  };
+  _semearParaTeste([
+    { slug: 'doutor-hernia-bebedouro', automacao: AUTOMACAO_EQUIPE_FICA, estado: 'desligado' },
+    { slug: 'doutor-hernia-canaa', automacao: AUTOMACAO_EQUIPE_VOLTA_24H, estado: 'ligado' },
+  ]);
+  await pausasParaVoltar(fontes);
+  assert.deepEqual(pedidos, [{ limite: 2000, semUnidades: ['u-sal'] }], 'só Salto está em «fica»: Bebedouro (como era antes), Caxias (veto) e Canaã (24 h) continuam na fila');
+});
+
+test('Salesbot: a porta da equipe NÃO espera o rastreio (o HTTP do Kommo está aberto); o webhook espera (ele já respondeu 200)', async () => {
+  _semearParaTeste([{ slug: SLUG, automacao: 'pausa-equipe', estado: 'ligado' }]);
+  const msgs = [falaDaEquipe(dia('09 16:01')), entrada(dia('09 21:29'))];
+  const opcoes: Array<{ esperar?: boolean } | undefined> = [];
+  const deps = depsDaPorta(dia('09 21:29'), { mensagens: async () => msgs, cliqueNovoDepois: async (_u, _l, _d, o) => (opcoes.push(o), false) });
+  await portaDaEquipe({ unit: unidade, leadId: LEAD, esperarClique: false }, deps);
+  await portaDaEquipe({ unit: unidade, leadId: LEAD }, deps);
+  assert.deepEqual(opcoes, [{ esperar: false }, { esperar: true }]);
+  const fonte = readFileSync(new URL('../controllers/salesbot.controller.ts', import.meta.url), 'utf8');
+  assert.match(fonte, /portaDaEquipe\(\{[^}]*esperarClique: false/);
+  assert.match(fonte, /liberarPorCliqueNovo\(\{[^}]*esperar: false/);
 });
