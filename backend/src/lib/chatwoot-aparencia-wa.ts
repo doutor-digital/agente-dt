@@ -37,6 +37,8 @@ const TICK_D1 = 'M11.07.65 10.4.12a.37.37 0 0 0-.52.06L4.5 7.07 2.1 4.86a.37.37 
 const TICK_D2 = 'm3.9 0-.67-.53a.37.37 0 0 0-.52.06L8.4 7.07l-.86-.8-.98 1.24 1.48 1.37c.16.14.41.12.54-.05L15.03 1.2a.37.37 0 0 0-.06-.55Z';
 const tique = (cor: string, dois: boolean): string => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 11'><path fill='${cor}' d='${TICK_D1}${dois ? TICK_D2 : ''}'/></svg>`)}")`;
 const ticksAzul = tique('#53bdeb', true);
+/** A setinha ⌄ cinza do canto do balão (abre o menu nativo: Responder, Copiar, Traduzir…). */
+const setaBalao = `url("data:image/svg+xml,${encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='#8696a0' d='M7.4 8.6 12 13.2l4.6-4.6L18 10l-6 6-6-6z'/></svg>")}")`;
 const tickUm = tique('#8696a0', false);
 
 /** Os ícones do botão redondo da Sofia no cabeçalho: pausa (lilás, enquanto ela atende) e «play» (âmbar, enquanto está pausada). */
@@ -323,6 +325,13 @@ ${P} .conversations-list .relative.flex.items-start > div.py-3 > div.leading-6[d
 ${P} .conversations-list .relative.flex.items-start span.bg-n-teal-9{background:#25d366!important;color:#fff!important}
 ${P} .conversations-list .relative.flex.items-start span.bg-n-teal-9[data-wap-nl]{font-size:0!important}
 ${P} .conversations-list .relative.flex.items-start span.bg-n-teal-9[data-wap-nl]::after{content:attr(data-wap-nl);font-size:12px;line-height:20px;font-weight:600;color:#fff}
+/* SETINHA ⌄ no canto do balão (15/12): aparece com o mouse em cima, com fundo em degradê da cor do balão (verde no que sai, branco no que chega, amarelo na nota); o clique abre o menu NATIVO do Chatwoot. É um <button> filho do balão: o ::after é do rabinho e o ::before é do selo da reação */
+${P} [data-bubble-name]:has(> [data-wap-seta]){position:relative}
+${P} [data-wap-seta]{display:none;position:absolute;top:2px;right:3px;width:26px;height:22px;border:0;padding:0;cursor:pointer;z-index:3;border-radius:0 8px 0 12px;background:${setaBalao} center/22px no-repeat,radial-gradient(at top right,var(--wap-seta-bg,#fff) 55%,transparent 75%)}
+${P} [data-bubble-name]:hover > [data-wap-seta]{display:block}
+${P} .left-bubble > [data-wap-seta]{--wap-seta-bg:var(--wa-in,#fff)}
+${P} .right-bubble > [data-wap-seta]{--wap-seta-bg:var(--wa-out,#d9fdd3)}
+${P} [data-bubble-name][class~="bg-n-solid-amber"] > [data-wap-seta]{--wap-seta-bg:#fff5c4}
 /* REAÇÃO com emoji (15/12): o balão-alvo ganha o selinho branco embaixo (no ::before do balão: o ::after é do rabinho); o balão solto do emoji só some quando o alvo está na tela */
 ${P} [data-wap-rx-oculta]{display:none!important}
 ${P} [data-bubble-name][data-wap-rx]{position:relative!important;margin-bottom:16px!important}

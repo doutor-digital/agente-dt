@@ -1979,7 +1979,7 @@ const MODO_JS = String.raw`(function(){
   // Menu fechado = o trilho com 3 ícones e o nome embaixo: WhatsApp, Instagram, Facebook (+ Sofia). A caixa de entrada decide o ícone (Instagram e Facebook pelo tipo; o resto é WhatsApp); canal sem caixa não aparece.
   // Instagram e Facebook vão para a caixa deles. WhatsApp abre a pasta «WhatsApp» da pessoa (filtro: caixas de WhatsApp); se não existir, ela é CRIADA na hora (POST custom_filters, o único novo ponto
   // de escrita) e a lista de pastas do Chatwoot é relida. As caixas e as pastas vêm do estado do próprio Chatwoot (nenhuma leitura nova de rede).
-  var WAP_CANAIS = 'data-wap-canais', WAP_NAV = 'data-wap-nav', WAP_FECHADO = 'data-wap-fechado', WAP_CLARO = 'data-wap-claro', WAP_ULT = 'data-wap-ult', WAP_ULT_IA = 'data-wap-ultia', WAP_QUEM = 'data-wap-quem', WAP_QUEM_ST = 'data-wap-quem-st', WAP_VIS = 'data-wap-tk', WAP_NL = 'data-wap-nl', WAP_RX = 'data-wap-rx', WAP_RX_OCULTA = 'data-wap-rx-oculta', WAP_PAC = 'data-wap-pac', WAP_SOFIA = 'data-wap-sofia', WAP_ESC = 'data-wap-escondida', WAP_SM = 'data-wap-sm', criandoPasta = false, claroTentou = 0, claroOk = false;
+  var WAP_CANAIS = 'data-wap-canais', WAP_NAV = 'data-wap-nav', WAP_FECHADO = 'data-wap-fechado', WAP_CLARO = 'data-wap-claro', WAP_ULT = 'data-wap-ult', WAP_ULT_IA = 'data-wap-ultia', WAP_QUEM = 'data-wap-quem', WAP_QUEM_ST = 'data-wap-quem-st', WAP_VIS = 'data-wap-tk', WAP_NL = 'data-wap-nl', WAP_RX = 'data-wap-rx', WAP_RX_OCULTA = 'data-wap-rx-oculta', WAP_SETA = 'data-wap-seta', WAP_PAC = 'data-wap-pac', WAP_SOFIA = 'data-wap-sofia', WAP_ESC = 'data-wap-escondida', WAP_SM = 'data-wap-sm', criandoPasta = false, claroTentou = 0, claroOk = false;
   var naoLidasCanal = { zap: 0, ig: 0, fb: 0 }, contouEm = 0, contando = false;
   function pastaZap(){ var vs = pastas(), p = null; for (var i = 0; i < vs.length; i++) if (nomePasta(vs[i].name) === 'WhatsApp') p = vs[i]; return p; }
   function irRota(caminho){
@@ -2116,6 +2116,7 @@ const MODO_JS = String.raw`(function(){
     var ss = document.querySelectorAll('[' + WAP_SOFIA + ']'); for (var w = 0; w < ss.length; w++) if (ss[w].parentNode) ss[w].parentNode.removeChild(ss[w]);
     var es = document.querySelectorAll('[' + WAP_ESC + ']'); for (var z = 0; z < es.length; z++) es[z].removeAttribute(WAP_ESC);
     var sm = document.querySelectorAll('[' + WAP_SM + ']'); for (var y = 0; y < sm.length; y++) sm[y].removeAttribute(WAP_SM);
+    var st2 = document.querySelectorAll('[' + WAP_SETA + ']'); for (var v = 0; v < st2.length; v++) if (st2[v].parentNode) st2[v].parentNode.removeChild(st2[v]);
     var us = document.querySelectorAll('[' + WAP_ULT + ']'); for (var q = 0; q < us.length; q++) { us[q].removeAttribute(WAP_ULT); us[q].removeAttribute(WAP_ULT_IA); }
     var qs = document.querySelectorAll('[' + WAP_QUEM + '],[' + WAP_QUEM_ST + '],[' + WAP_PAC + '],[' + WAP_VIS + '],[' + WAP_NL + '],[' + WAP_RX + '],[' + WAP_RX_OCULTA + ']'); for (var x = 0; x < qs.length; x++) { qs[x].removeAttribute(WAP_QUEM); qs[x].removeAttribute(WAP_QUEM_ST); qs[x].removeAttribute(WAP_PAC); qs[x].removeAttribute(WAP_VIS); qs[x].removeAttribute(WAP_NL); qs[x].removeAttribute(WAP_RX); qs[x].removeAttribute(WAP_RX_OCULTA); }
     naoLidasCanal = { zap: 0, ig: 0, fb: 0 }; contouEm = 0;
@@ -2358,6 +2359,7 @@ const MODO_JS = String.raw`(function(){
     try { garantirClaro(); } catch (e) {}
     try { marcarPrevias(); } catch (e) {}
     try { marcarReacoes(); } catch (e) {}
+    try { marcarSeta(); } catch (e) {}
     try { marcarSofiaCabecalho(); } catch (e) {}
     try { marcarContato(); } catch (e) {}
     // rabinho no 1º balão de cada sequência (do mesmo lado) e no 1º do dia
@@ -2372,6 +2374,28 @@ const MODO_JS = String.raw`(function(){
       var cj = vis[j], bal = cj.querySelector ? cj.querySelector('.left-bubble, .right-bubble') : null, novo = rabos[j];
       if (bal && bal.hasAttribute(WAP_RABO) !== novo) { if (novo) bal.setAttribute(WAP_RABO, ''); else bal.removeAttribute(WAP_RABO); }
       if (cj.hasAttribute(WAP_INICIO) !== novo) { if (novo) cj.setAttribute(WAP_INICIO, ''); else cj.removeAttribute(WAP_INICIO); }
+    }
+  }
+  // SETINHA ⌄ no balão (15/12): um <button> nosso, filho do balão, que no clique dispara o «contextmenu» do próprio Chatwoot no TEXTO do balão (o Chatwoot ignora o evento no balão em si, em <a>, <img> e no que tem skip-context-menu; no texto abre
+  // o menu nativo: Responder, Copiar, Traduzir…). Só nasce onde há texto (.prose): áudio, imagem e anexo sem texto ficam sem setinha, porque lá o menu não abriria. Não escreve nada no Chatwoot além de abrir o menu dele
+  function textoDoBalao(b){ return b && b.querySelector ? b.querySelector('.prose p, span.prose, .prose') : null; }
+  function abrirMenuDoBalao(ev){
+    if (ev && ev.preventDefault) ev.preventDefault(); if (ev && ev.stopPropagation) ev.stopPropagation();
+    var seta = ev && ev.currentTarget, alvo = textoDoBalao(seta && seta.parentNode); if (!alvo || !alvo.dispatchEvent || typeof MouseEvent !== 'function') return;
+    var r = seta.getBoundingClientRect ? seta.getBoundingClientRect() : { left: 0, bottom: 0 };
+    // o Chatwoot não abre o menu com texto selecionado (getSelection): a seleção sai antes
+    try { var sel = window.getSelection && window.getSelection(); if (sel && sel.removeAllRanges) sel.removeAllRanges(); } catch (e) {}
+    alvo.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left, clientY: r.bottom, button: 2, buttons: 2, view: window }));
+  }
+  function marcarSeta(){
+    var bs = document.querySelectorAll('.message-bubble-container [data-bubble-name]');
+    for (var i = 0; i < bs.length; i++) {
+      var b = bs[i], s = null, fs = filhosEl(b), tem = !!textoDoBalao(b);
+      for (var k = 0; k < fs.length; k++) if (fs[k].hasAttribute(WAP_SETA)) { s = fs[k]; break; }
+      if (tem && !s) {
+        s = document.createElement('button'); s.type = 'button'; s.setAttribute(WAP_SETA, ''); s.setAttribute('aria-label', 'Mais opções da mensagem'); s.title = 'Mais opções';
+        s.addEventListener('click', abrirMenuDoBalao); b.appendChild(s);
+      } else if (!tem && s && s.parentNode) s.parentNode.removeChild(s);
     }
   }
   function limparAparencia(){

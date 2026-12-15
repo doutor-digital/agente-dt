@@ -999,7 +999,10 @@ test('nota privada também envia com Enter, pelo MESMO botão do Chatwoot (que d
   n.apertar({ key: 'Enter', target: e.alvo });
   assert.equal(e.enviar.clicks, 1);
   assert.equal(n.enviar!.getAttribute('data-dd-enviar'), 'Adicionar nota (↵)');
-  assert.ok(!/\/api\/|\.send\(|submit\(\)|requestSubmit|dispatchEvent|new KeyboardEvent/.test(JS.split("'/api/v1/accounts/'").join('')), 'só o clique no botão; nenhum envio próprio nem tecla sintética (a única rota é a API de atributos da etapa)');
+  // a ÚNICA exceção ao «nenhum evento sintético» é a setinha do balão (abrirMenuDoBalao), que só abre o menu nativo com um «contextmenu»; o teste da setinha confere isso
+  const semSeta = JS.slice(0, JS.indexOf('function abrirMenuDoBalao')) + JS.slice(JS.indexOf('function marcarSeta'));
+  assert.ok(JS.includes('function abrirMenuDoBalao') && JS.slice(JS.indexOf('function abrirMenuDoBalao'), JS.indexOf('function marcarSeta')).match(/\.dispatchEvent\(/g)!.length === 1);
+  assert.ok(!/\/api\/|\.send\(|submit\(\)|requestSubmit|dispatchEvent|new KeyboardEvent/.test(semSeta.split("'/api/v1/accounts/'").join('')), 'só o clique no botão; nenhum envio próprio nem tecla sintética (a única rota é a API de atributos da etapa)');
 });
 
 test('foco no campo de busca da lista aberta (respostas prontas, menção, variável) ou em botão (emoji): o Enter não é do modo', () => {
@@ -3854,4 +3857,43 @@ test('REAÇÕES (15/12): o emoji que responde a uma mensagem vira o selo no bal�
   passar(c.n);
   assert.equal(b10.hasAttribute('data-wap-rx'), false);
   assert.equal(c11.hasAttribute('data-wap-rx-oculta'), false, 'sem o alvo na tela a reação não pode sumir');
+});
+
+test('SETINHA ⌄: o único evento sintético do modo é o «contextmenu» (abre o menu nativo); nenhum clique, tecla ou envio sintético', () => {
+  const f = JS.slice(JS.indexOf('function abrirMenuDoBalao'), JS.indexOf('function marcarSeta'));
+  assert.deepEqual([...f.matchAll(/new (\w+Event)\(\s*'(\w+)'/g)].map((m) => `${m[1]}:${m[2]}`), ['MouseEvent:contextmenu']);
+  assert.ok(!/\.click\(|KeyboardEvent|submit|\/api\//.test(f));
+});
+
+test('SETINHA ⌄ (15/12): só o balão com TEXTO (.prose) ganha o botão; áudio/imagem sem texto ficam sem (lá o menu do Chatwoot não abriria); o clique dispara o «contextmenu» NO TEXTO, na posição do botão; some ao voltar a «Atual»', () => {
+  const texto = dom('div', 'prose', [dom('p', '', [], {}, 'Olá')]);
+  const comTexto = dom('div', 'left-bubble', [texto], { 'data-bubble-name': 'text' });
+  const audio = dom('div', 'left-bubble', [dom('div', 'skip-context-menu')], { 'data-bubble-name': 'audio' });
+  const c = cenaCanais();
+  c.raiz.appendChild(dom('div', 'message-bubble-container', [comTexto])); c.raiz.appendChild(dom('div', 'message-bubble-container', [audio]));
+  const disparos: Array<{ tipo: string; x: number; y: number; bolhas: boolean }> = [];
+  const p = texto.filhos[0]!;
+  Object.assign(p, { dispatchEvent: (e: { type: string; clientX: number; clientY: number; bubbles: boolean }) => { disparos.push({ tipo: e.type, x: e.clientX, y: e.clientY, bolhas: e.bubbles }); return true; } });
+  Object.assign(c.n.ctx, { MouseEvent: class { constructor(public type: string, init: Record<string, unknown>) { Object.assign(this, init); } } });
+  rodar(JS, c.n);
+  const setas = (b: NoDom) => b.filhos.filter((f) => f.hasAttribute('data-wap-seta'));
+  assert.equal(setas(comTexto).length, 1, 'o balão de texto ganha o botão');
+  assert.equal(setas(audio).length, 0, 'áudio sem texto: sem setinha');
+  const s = setas(comTexto)[0]!;
+  assert.equal(s.tag, 'button'); assert.equal((s as unknown as { type: string }).type, 'button'); assert.equal(s.getAttribute('aria-label'), 'Mais opções da mensagem');
+  passar(c.n);
+  assert.equal(setas(comTexto).length, 1, 'uma passada não duplica o botão');
+  // o clique abre o menu nativo: contextmenu no TEXTO (não no balão), na posição de baixo do botão
+  Object.assign(s, { getBoundingClientRect: () => ({ left: 300, bottom: 140 }) });
+  let parou = 0; s.escutas.click!.forEach((f) => f({ preventDefault: () => {}, stopPropagation: () => { parou++; }, currentTarget: s }));
+  assert.deepEqual(disparos, [{ tipo: 'contextmenu', x: 300, y: 140, bolhas: true }]);
+  assert.equal(parou, 1, 'o clique não segue para o balão');
+  // o texto some do balão (mensagem apagada, imagem trocada): a setinha sai junto
+  comTexto.filhos.splice(comTexto.filhos.indexOf(texto), 1);
+  passar(c.n);
+  assert.equal(setas(comTexto).length, 0);
+  // com «Atual» as setinhas saem
+  comTexto.appendChild(texto); passar(c.n); assert.equal(setas(comTexto).length, 1);
+  semVisual(c.n); passar(c.n);
+  assert.equal(setas(comTexto).length, 0, 'voltou a «Atual»: some tudo');
 });
