@@ -273,7 +273,7 @@ export function comVoltaPorAnuncio<M, R, Ref>(
  * CRM não existe) resolver a conversa continua devolvendo. `corpo` = o aviso do Chatwoot; clínica fora do mapa de caixas = não segura nada.
  */
 export function resolverFicaComAEquipe(corpo: any, caixas: Readonly<Record<number, string>> = caixasDaAutomacao('chatwoot-ia')): boolean {
-  const caixa = numero(corpo?.inbox_id);
+  const caixa = numero(corpo?.inbox_id ?? corpo?.conversation?.inbox_id ?? corpo?.inbox?.id);
   const slug = caixa ? caixas[caixa] : undefined;
   return !!slug && regraDaEquipe(slug) === 'fica';
 }

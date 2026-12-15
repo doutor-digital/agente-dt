@@ -374,7 +374,7 @@ test('cliqueNovoDoRastreio: o corte de busca nunca passa de 90 dias para trás',
 
 // ── o portão da caixinha «Pausar IA» ────────────────────────────────────────────────────────────
 
-function portaoFalso(over: { cliques?: Array<Array<{ criado_em: Date }>>; marcadaEm?: Date | null | 'lanca'; desmarcarFalha?: boolean; rastreio?: boolean; temRastreio?: boolean; registro?: { pausadoEm: Date; falaEm: Date } | null } = {}) {
+function portaoFalso(over: { equipeDepois?: boolean | 'lanca'; cliques?: Array<Array<{ criado_em: Date }>>; marcadaEm?: Date | null | 'lanca'; desmarcarFalha?: boolean; rastreio?: boolean; temRastreio?: boolean; registro?: { pausadoEm: Date; falaEm: Date } | null } = {}) {
   const fonte = fonteFalsa(over.cliques ?? [[{ criado_em: dia('09 21:29') }]]);
   const r = { desmarcados: [] as number[], notas: [] as string[], encerradas: 0, esperas: [] as number[], marcadaChamadas: 0, passos: [] as string[] };
   const deps: DepsDoPortao = {
@@ -382,6 +382,7 @@ function portaoFalso(over: { cliques?: Array<Array<{ criado_em: Date }>>; marcad
     agora: () => dia('09 21:29'),
     esperar: async (ms) => void r.esperas.push(ms),
     unidadeTemRastreio: async () => over.temRastreio !== false,
+    equipeFalouDepois: async () => (over.equipeDepois === 'lanca' ? Promise.reject(new Error('kommo fora')) : over.equipeDepois === true),
     pausaDaEquipeAberta: async () => over.registro ?? null,
     marcadaEm: async () => {
       r.marcadaChamadas++;
@@ -492,6 +493,16 @@ test('PORTÃO: fora da regra «fica» não lê nada nem escreve nada (como era a
     assert.equal(p.fonte.consultas.length, 0, `${slug}: nem leu o rastreio`);
     assert.deepEqual(p.r.desmarcados, []);
   }
+});
+
+test('PORTÃO: a equipe falou DEPOIS do clique (caixinha já marcada, nada registrado) = a conversa segue com a equipe; não conseguir ler a conversa também não libera', async () => {
+  const falou = portaoFalso({ equipeDepois: true });
+  assert.equal(await liberarPorCliqueNovo({ unit: unidade, leadId: LEAD }, falou.deps), false);
+  assert.deepEqual(falou.r.desmarcados, []);
+  assert.deepEqual(falou.r.notas, []);
+  const semLer = portaoFalso({ equipeDepois: 'lanca' });
+  assert.equal(await liberarPorCliqueNovo({ unit: unidade, leadId: LEAD }, semLer.deps), false);
+  assert.deepEqual(semLer.r.desmarcados, []);
 });
 
 test('PORTÃO: sem a hora da marcação, Kommo fora, rastreio fora do ar ou falha ao desmarcar = NÃO libera (lado seguro) e nunca lança', async () => {

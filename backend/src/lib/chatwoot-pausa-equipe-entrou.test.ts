@@ -119,3 +119,10 @@ test('a nota da pausa diz como devolver: na regra «fica» o botão ou o anúnci
   await pausar(50, { tipo: 'celular' }, antes.p, {});
   assert.match(textos2[0]!, /até alguém reativar ou a conversa ser resolvida/);
 });
+
+test('resolverFicaComAEquipe lê a caixa dos três formatos de aviso (a mesma conta de `opcoesDaPausaDoAviso`)', () => {
+  assert.equal(resolverFicaComAEquipe({ id: 50, inbox_id: 3 }, CAIXAS), true);
+  assert.equal(resolverFicaComAEquipe({ id: 50, conversation: { inbox_id: 3 } }, CAIXAS), true);
+  assert.equal(resolverFicaComAEquipe({ id: 50, inbox: { id: 3 } }, CAIXAS), true);
+  assert.equal(resolverFicaComAEquipe({ id: 50, conversation: { inbox_id: 5 } }, CAIXAS), false, 'Caxias (veto)');
+});

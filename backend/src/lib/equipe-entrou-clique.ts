@@ -11,6 +11,7 @@
  *    responder 200 ao Kommo) tenta de novo uma vez, `ESPERA_DO_CLIQUE_MS` depois; o que ainda assim escapar é pego na MENSAGEM SEGUINTE do paciente;
  *  - clínica sem rastreio no n8n (Tatuí e Boa Vista não têm linhas hoje) nunca vê clique novo; `RASTREIO_DATABASE_URL` ausente ou banco fora = sem clique novo;
  *  - sem a hora em que a caixinha foi marcada (o Kommo não respondeu, ou o evento é mais velho que `JANELA_DAS_MARCAS_DIAS`) = não libera;
+ *  - a equipe que fala DEPOIS do clique segura a conversa (lê a conversa oficial; não conseguir ler = não libera);
  *  - LIMITE CONHECIDO: se a caixinha for marcada nos ~20 s entre a mensagem do clique e a linha do n8n (a Sofia passando à equipe logo na 1ª mensagem, ou uma pessoa), esse mesmo clique, gravado
  *    atrasado, aparece como «depois da marcação» e a conversa volta à Sofia na mensagem seguinte. Quando a pausa é da automação da equipe isto não acontece (o corte é a FALA, `corteDoCliqueNovo`).
  *  - a leitura da hora da marcação (Kommo) e do rastreio roda a cada mensagem do paciente de um cartão pausado (a hora fica guardada 1 min); a 2ª leitura espera 10 s dentro do turno do webhook.
@@ -127,6 +128,8 @@ export interface DepsDoPortao extends DepsDoClique {
    * em que a Sofia conseguiu marcar a caixinha, que pode vir segundos DEPOIS de um clique que o n8n gravou atrasado). Falha = null.
    */
   pausaDaEquipeAberta: (unit: Unit, leadId: number) => Promise<{ pausadoEm: Date; falaEm: Date } | null>;
+  /** A EQUIPE (gente) falou com o paciente depois de `desde` — na conversa oficial do Kommo? Lança se não deu para ler. */
+  equipeFalouDepois: (unit: Unit, leadId: number, desde: Date) => Promise<boolean>;
   desmarcar: (unit: Unit, leadId: number) => Promise<void>;
   anotar: (unit: Unit, leadId: number, texto: string) => Promise<void>;
   encerrar: (unit: Unit, leadId: number) => Promise<void>;
@@ -163,6 +166,11 @@ export const DEPS_DO_PORTAO_PADRAO: DepsDoPortao = {
   pausaDaEquipeAberta: async (unit, leadId) => {
     const l = await prisma.pausaDaEquipe.findUnique({ where: { unitId_kommoLeadId: { unitId: unit.id, kommoLeadId: leadId } }, select: { pausadoEm: true, falaEm: true, encerradaEm: true } });
     return l && !l.encerradaEm ? { pausadoEm: l.pausadoEm, falaEm: l.falaEm } : null;
+  },
+  equipeFalouDepois: async (unit, leadId, desde) => {
+    // import tardio: pausa-equipe.ts importa ESTE arquivo (a porta pergunta pelo clique novo) — um import estático faria um ciclo
+    const { DEPS_PAUSA_EQUIPE_PADRAO, falaDaEquipeDepoisDe } = await import('./pausa-equipe.js');
+    return falaDaEquipeDepoisDe(await DEPS_PAUSA_EQUIPE_PADRAO.mensagens(unit, leadId), desde) !== null;
   },
   desmarcar: async (unit, leadId) => {
     if (unit.kommoPausedFieldId) await createKommoClient(unit).setLeadFieldFlag(leadId, unit.kommoPausedFieldId, false);
@@ -217,6 +225,11 @@ export async function liberarPorCliqueNovo(
       achou = await clique();
     }
     if (!achou) return false;
+    // A equipe voltou a falar DEPOIS do clique (a caixinha já estava marcada e nada registrou essa fala): quem está com a conversa é ela, a Sofia não entra por cima.
+    if (await deps.equipeFalouDepois(unit, leadId, achou)) {
+      logger.info({ unit: unit.slug, leadId }, 'equipe-entrou: houve clique novo, mas a equipe falou depois dele — a conversa segue com a equipe');
+      return false;
+    }
 
     await deps.desmarcar(unit, leadId);
     // Já desmarcou: o que falhar daqui para a frente não pode devolver o cartão à pausa (nem derrubar o turno).
