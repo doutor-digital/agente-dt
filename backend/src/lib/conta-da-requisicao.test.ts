@@ -113,12 +113,15 @@ function rotasPublicas(): Rota[] {
 }
 const COM_LOGIN = /^\/public\/(funil|robos|disparos|tarefas|relatorios|agente|assistente|aprendizados|testar-ia|historico|paciente|agendar|wa|grupos)(\/|$)/;
 /** O resto das rotas públicas: autorizadas por código/segredo da unidade, token do widget ou HMAC — nenhuma usa o login do Chatwoot nem aceita `conta`. */
+/** Usa o login do Chatwoot, mas NÃO é de uma conta: lista as contas do PRÓPRIO perfil (o seletor «Em qual clínica entrar?»). Não aceita `conta` (ignora), então não entra no ataque de «conta=2»;
+ *  quem prova que nunca devolve conta alheia é `chatwoot-seletor-conta.test.ts` («só as contas do próprio perfil … conta pedida que não é do perfil nunca aparece»). */
+const POR_PERFIL = /^\/public\/funil\/contas-status$/;
 const SEM_LOGIN = /^\/public\/(pausa|agente-kommo|central|evolution|chatwoot\/evento|widget|alta|ia|whatsapp|grupos-arquivo)(\/|$)/;
 
 test('GUARDA: toda rota /api/public é varrida pelo ataque (login do Chatwoot) ou está declarada como autorizada por código/segredo', () => {
   const rotas = rotasPublicas();
   assert.ok(rotas.length > 60, `achei só ${rotas.length} rotas públicas`);
-  const soltas = rotas.filter((r) => !COM_LOGIN.test(r.caminho) && !SEM_LOGIN.test(r.caminho));
+  const soltas = rotas.filter((r) => !COM_LOGIN.test(r.caminho) && !SEM_LOGIN.test(r.caminho) && !POR_PERFIL.test(r.caminho));
   assert.deepEqual(soltas, [], 'rota pública nova: ou usa o login do Chatwoot (entra no ataque) ou é autorizada por código — classifique');
   assert.ok(rotas.filter((r) => COM_LOGIN.test(r.caminho)).length >= 40);
 });
@@ -132,7 +135,7 @@ function montar(r: Rota, query: string): { url: string; init: RequestInit } {
   };
 }
 function comLogin(): Rota[] {
-  return rotasPublicas().filter((r) => COM_LOGIN.test(r.caminho));
+  return rotasPublicas().filter((r) => COM_LOGIN.test(r.caminho) && !POR_PERFIL.test(r.caminho));
 }
 
 test('ATAQUE: sessão válida da conta 1 pedindo conta=2 → 403 («sem-conta») e NENHUM dado, em todas as rotas com login', async () => {

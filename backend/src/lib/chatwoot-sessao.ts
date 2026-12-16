@@ -90,6 +90,20 @@ export async function conferirSessao(req: Request, res: Response, sessao: Sessao
   return { ctx: alvo.ctx, quem };
 }
 
+/**
+ * Só a PESSOA (o perfil da sessão), sem conta pedida: para a tela que lista TODAS as contas dela (o seletor de clínica). Mesma conferência, o mesmo cache de 5 min
+ * e o mesmo teto de consultas de `conferirSessao`; quem chama decide o que fazer com cada conta (a lista vem do perfil, nunca do pedido).
+ */
+export async function conferirPerfil(res: Response, sessao: SessaoChatwoot, statusInvalida: 401 | 403): Promise<PerfilDoChatwoot | null> {
+  const base = contextoDoAmbiente();
+  const perfil = base ? await perfilDaSessao(base, sessao) : 'indisponivel';
+  if (typeof perfil === 'string') {
+    recusarSessao(res, perfil, statusInvalida);
+    return null;
+  }
+  return perfil;
+}
+
 /** A resposta para uma sessão que não passou. O funil recusa login inválido com 403; a assistente, com 401. */
 export function recusarSessao(res: Response, r: Exclude<Conferencia, object>, statusInvalida: 401 | 403): void {
   if (r === 'invalida') res.status(statusInvalida).json({ error: 'entre no CRM de novo (sessão expirada)', sessao: 'invalida' });
