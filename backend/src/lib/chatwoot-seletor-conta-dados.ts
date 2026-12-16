@@ -65,10 +65,12 @@ export function seletorLiberadoParaEmail(email: string | null | undefined, env: 
 
 const texto = (v: unknown, max: number): string => (typeof v === 'string' ? v.replace(/[\r\n\t]+/g, ' ').trim().slice(0, max) : '');
 
-/** «Parauapebas/PA, 68515-000» ou «… - SC» → `PA` / `SC`; sem UF no endereço, nada. */
+const UFS: ReadonlySet<string> = new Set(['AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', 'MS', 'MG', 'PA', 'PB', 'PR', 'PE', 'PI', 'RJ', 'RN', 'RS', 'RO', 'RR', 'SC', 'SP', 'SE', 'TO']);
+
+/** «Parauapebas/PA, 68515-000» ou «… - SC» → `PA` / `SC`: a ÚLTIMA sigla de estado do endereço («Av. X, 100 - BR 163, Cidade/PA» não vira «BR»); sem UF, nada. */
 export function ufDoEndereco(endereco: string): string | null {
-  const m = /(?:\/|\s-\s)([A-Z]{2})\b/.exec(endereco);
-  return m ? m[1]! : null;
+  const todas = [...endereco.matchAll(/(?:\/|\s-\s)([A-Z]{2})\b/g)].map((m) => m[1]!).filter((u) => UFS.has(u));
+  return todas.length ? todas[todas.length - 1]! : null;
 }
 
 function agrupar(estados: EstadoDaAutomacao[]): EstadoDoSelo | null {

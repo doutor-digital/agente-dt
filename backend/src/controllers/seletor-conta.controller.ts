@@ -19,6 +19,9 @@ import { panoramaDaUnidade } from '../lib/automacoes-estado.js';
 
 /** As portas de verdade: o mapa de contas do servidor, a configuração das unidades e o estado das automações. */
 export function portasReaisDoSeletor(): PortasDoSeletor {
+  // o panorama de uma unidade monta o catálogo inteiro: uma vez por unidade a cada pedido, não uma por selo
+  const panoramas = new Map<string, ReturnType<typeof panoramaDaUnidade>>();
+  const panorama = (slug: string) => { let p = panoramas.get(slug); if (!p) { p = panoramaDaUnidade(slug); panoramas.set(slug, p); } return p; };
   return {
     unidadesDaConta: (conta) => unidadesDaContaDoChatwoot(conta),
     unidade: (slug) => {
@@ -31,7 +34,7 @@ export function portasReaisDoSeletor(): PortasDoSeletor {
         numeros: c.caixas.filter((x) => x.tipo === 'cloud' || x.tipo === 'evolution').length,
       };
     },
-    estado: (slug, automacao) => panoramaDaUnidade(slug).find((l) => l.id === automacao)?.estado ?? 'desligado',
+    estado: (slug, automacao) => panorama(slug).find((l) => l.id === automacao)?.estado ?? 'desligado',
   };
 }
 

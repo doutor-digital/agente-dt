@@ -19,6 +19,8 @@
  * Cuidados (testados): CSS escopado em `html[data-dd-seletor]` e SEM barra invertida; nós novos fora do `#app` do Vue (nenhum nó do Chatwoot é trocado ou movido); todo texto vindo do servidor ou do
  * Chatwoot entra por `textContent`; só LÊ (GET); nada no localStorage; a única escrita é a marca «já mostrei» no sessionStorage; ao fechar, desmonta tudo (atributo, style, nós, ouvintes).
  * Respeita `prefers-reduced-motion`. Sem rede ou com erro, a tela de erro tem «Tentar de novo» e «Fechar» (só quando a pessoa pediu; na chegada, falha em silêncio).
+ * Custo de ligar a chave: o bloco (CSS, lógica e as duas logos, ~25 KB) vai no `menu.js` de TODAS as pessoas e cada aba que chega ao painel faz 1 GET à API (404 para quem não está na lista; o sessionStorage
+ * evita repetir na mesma aba). É pequeno com a lista curta; se a rede crescer, a saída é uma sondagem leve antes de carregar o bloco.
  * Bloco INDEPENDENTE dentro do `menu.js` (`;try{ … }catch(e){}`): se falhar ao executar, o menu, a assistente e o guia seguem.
  */
 import { LOGO_DD_PNG } from './marca-dd.js';
@@ -123,7 +125,7 @@ export const LOGICA_SELETOR_CONTA = String.raw`(function(){
     var lista = [selo('ia', c.ia), selo('capi', c.capi), selo('origem', c.origem)].filter(Boolean);
     return lista.length ? lista : [{ classe: 'neutro', texto: 'Sem dados de status' }];
   }
-  function pontoDaConta(c){ return c.demo || c.ia == null ? null : (c.ia === 'ligado' ? 'on' : 'off'); } // sem dado de status não se afirma «desligada»
+  function pontoDaConta(c){ return c.demo ? null : c.ia === 'ligado' ? 'on' : (c.ia === 'seco' || c.ia === 'desligado') ? 'off' : null; } // sem dado (ou só em parte) não se afirma nem «ativa» nem «desligada»
   function numerosTexto(n){ return n > 1 ? n + ' números' : n === 1 ? '1 número' : ''; }
   function subtitulo(c){
     var base = c.demo ? 'para treinar a equipe' : (c.cidade || (c.slug ? 'conta própria' : ''));
@@ -172,14 +174,16 @@ const SELETOR_JS = String.raw`(function(){
   var ATRIBUTO = 'data-dd-seletor', VISTO = 'dd-seletor-visto', HASH = '#clinicas', NS = 'http://www.w3.org/2000/svg';
   var estado = null;           // só existe enquanto a tela está aberta
   var liberado = null;         // null = ainda não sei; false = o servidor disse que não é para esta pessoa; true = pode
-  var pedindo = null, vistoMem = false, hashTratado = false, sequencia = 0;
+  var pedindo = null, tentou = false, gravou = false, hashTratado = false, sequencia = 0;
 
   function sessao(){
     var m = document.cookie.match(/(?:^|; )cw_d_session_info=([^;]*)/); if (!m) return null;
     try { var j = JSON.parse(decodeURIComponent(m[1])); return j['access-token'] && j.client && j.uid ? { token: j['access-token'], client: j.client, uid: j.uid } : null; } catch (e) { return null; }
   }
-  function jaVisto(){ if (vistoMem) return true; try { return sessionStorage.getItem(VISTO) === '1'; } catch (e) { return false; } }
-  function marcarVisto(){ if (vistoMem) return; vistoMem = true; try { sessionStorage.setItem(VISTO, '1'); } catch (e) {} }
+  // «já tratei a chegada»: na MEMÓRIA desta página assim que tenta (não martela o servidor a cada volta ao painel) e no sessionStorage SÓ com resposta definitiva (tela mostrada,
+  // servidor «desligado», menos de 2 contas): uma falha passageira, ou a página recarregada no meio (o endereço da clínica redireciona na chegada), não gasta a chance da aba
+  function jaVisto(){ if (tentou) return true; try { return sessionStorage.getItem(VISTO) === '1'; } catch (e) { return false; } }
+  function marcarVisto(){ tentou = true; if (gravou) return; gravou = true; try { sessionStorage.setItem(VISTO, '1'); } catch (e) {} }
 
   // as contas e os selos: SÓ leitura, com o login de quem está na tela
   function pedir(){
@@ -270,7 +274,7 @@ const SELETOR_JS = String.raw`(function(){
 
   function montar(dados, falha){
     if (estado) return;
-    marcarVisto(); // a pessoa já viu a tela nesta aba: a abertura automática da chegada não volta
+    marcarVisto(); // a pessoa viu a tela nesta aba: a abertura automática da chegada não volta
     var e = estado = { id: ++sequencia, criados: [], ouvintes: [], raiz: null, css: null, porConta: {}, voltarFoco: document.activeElement, contas: dados ? dados.contas : [] };
     document.documentElement.setAttribute(ATRIBUTO, '');
     var css = document.createElement('style'); css.setAttribute('data-dd-seletor-css', '1'); css.textContent = CSS; document.head.appendChild(css); e.css = css;
@@ -344,14 +348,15 @@ const SELETOR_JS = String.raw`(function(){
   // explicito = a pessoa pediu (#clinicas); senão é a chegada depois do login (uma vez por aba, só com 2 contas ou mais, e falha em silêncio)
   function abrir(explicito){
     if (estado || liberado === false) return;
-    if (!explicito) { if (jaVisto()) return; marcarVisto(); }
+    if (!explicito) { if (jaVisto()) return; tentou = true; }
     if (!sessao()) return;
     pedir().then(function(r){
-      if (r.desligado) { liberado = false; return; }
+      if (r.desligado) { liberado = false; marcarVisto(); return; }
       if (estado) return;
       if (!r.ok) { if (explicito) montar(null, true); return; }
       liberado = true;
-      if (!explicito && (r.dados.contas.length < 2 || !L.ehChegada(location.pathname, false))) return; // quem já saiu do painel enquanto a resposta vinha não é interrompido
+      if (!explicito && r.dados.contas.length < 2) { marcarVisto(); return; } // com uma conta só não há o que escolher
+      if (!explicito && !L.ehChegada(location.pathname, false)) return; // quem já saiu do painel enquanto a resposta vinha não é interrompido
       montar(r.dados, false);
     });
   }

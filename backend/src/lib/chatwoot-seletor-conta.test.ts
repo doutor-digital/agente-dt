@@ -78,6 +78,10 @@ test('DADOS: nome vem do perfil, cidade ganha a UF do endereço, números = caix
   assert.equal(r.find((c) => c.conta === 3)!.marca, 'outra', 'sem unidade não se afirma a marca');
   assert.equal(dados.ufDoEndereco('Av. X, 10 - Centro, Cidade - SC, 89000'), 'SC');
   assert.equal(dados.ufDoEndereco('sem estado aqui'), null);
+  assert.equal(dados.ufDoEndereco('Av. Brasil, 100 - BR 163, Cidade/PA, 68515-000'), 'PA', 'a rodovia «BR» não é estado');
+  assert.equal(dados.ufDoEndereco('Rua B, 5 - XX, Cidade - SC'), 'SC');
+  assert.equal(dados.ufDoEndereco('Av. 5 - MG 20, Cidade/PA'), 'PA', 'vale a ÚLTIMA sigla de estado, não a primeira');
+  assert.equal(dados.ufDoEndereco('Rua A, 1, Cidade/PA - SL 3'), 'PA', 'sigla que não é estado (SL) é ignorada');
 });
 
 test('DADOS: conta com várias unidades — iguais = esse estado; diferentes = misto; contas repetidas ou inválidas no perfil são ignoradas; perfil estranho = lista vazia', () => {
@@ -197,7 +201,9 @@ test('LÓGICA: os selos por estado — ligado verde, seco «em treino», desliga
   assert.equal(LOGICA.pontoDaConta!({ ia: 'ligado', demo: false }), 'on');
   assert.equal(LOGICA.pontoDaConta!({ ia: 'seco', demo: false }), 'off');
   assert.equal(LOGICA.pontoDaConta!({ ia: 'seco', demo: true }), null);
+  assert.equal(LOGICA.pontoDaConta!({ ia: 'desligado', demo: false }), 'off');
   assert.equal(LOGICA.pontoDaConta!({ ia: null, demo: false }), null, 'sem dado de status não se afirma «desligada»');
+  assert.equal(LOGICA.pontoDaConta!({ ia: 'misto', demo: false }), null, 'só em parte: nem «ativa» nem «desligada»');
 });
 
 test('LÓGICA: subtítulo, contagem (lendo «…», falhou «—», nunca um zero inventado), busca sem acento, iniciais, chegada só no painel, endereço da conta', () => {
@@ -293,7 +299,7 @@ const SESSAO = 'cw_d_session_info=' + encodeURIComponent(JSON.stringify({ 'acces
 type Mundo = ReturnType<typeof mundo>;
 type Opcoes = {
   caminho?: string; hash?: string; semSessao?: boolean; visto?: boolean; storageQuebrado?: boolean;
-  servidor?: { status?: number; corpo?: unknown; cai?: boolean }; abertas?: Record<number, number | 'erro'>;
+  servidor?: { status?: number; corpo?: unknown; cai?: boolean; pendura?: boolean }; abertas?: Record<number, number | 'erro'>;
 };
 const RESPOSTA_PADRAO = () => ({
   quem: { nome: 'Ana Admin', email: 'ana@exemplo.test' },
@@ -317,6 +323,7 @@ function mundo(op: Opcoes = {}) {
     const resp = (status: number, corpo: unknown) => Promise.resolve({ status, ok: status >= 200 && status < 300, json: () => Promise.resolve(corpo) });
     if (url.includes('/api/public/funil/contas-status')) {
       if (op.servidor?.cai) return Promise.reject(new Error('sem rede'));
+      if (op.servidor?.pendura) return new Promise(() => {});
       return resp(op.servidor?.status ?? 200, op.servidor?.corpo ?? RESPOSTA_PADRAO());
     }
     const m = /\/api\/v1\/accounts\/(\d+)\/conversations\/meta\?status=open/.exec(url);
@@ -581,7 +588,21 @@ test('ERRO: pedido da pessoa (#clinicas) com o servidor fora mostra o aviso com 
   assert.equal(chegada.raiz(), null, 'quem só entrou no CRM não ganha um erro na cara');
   chegada.avisarRota('/app/accounts/1/conversations/9'); chegada.avisarRota('/app/accounts/1/dashboard'); await tick();
   assert.equal(chegada.pedidos.filter((p) => p.url.includes('contas-status')).length, 1, 'servidor com erro não é martelado a cada volta ao painel');
+  assert.deepEqual(chegada.gravacoesSessao, [], 'falha passageira NÃO gasta a chance da aba: a próxima página tenta de novo');
   assert.equal(chegada.doc.documentElement.hasAttribute('data-dd-seletor'), false);
+});
+
+test('CHEGADA: a marca «já mostrei» da aba só é gravada com resposta definitiva — página recarregada no meio (o endereço da clínica redireciona na chegada) não gasta a chance; a tela abre na página seguinte', async () => {
+  const antes = mundo({ servidor: { pendura: true } }); antes.rodar(JS); await tick();
+  assert.equal(antes.pedidos.filter((p) => p.url.includes('contas-status')).length, 1);
+  assert.deepEqual(antes.gravacoesSessao, [], 'resposta ainda não veio: nada gravado');
+  const depois = mundo(); depois.rodar(JS); await tick();
+  assert.ok(depois.raiz(), 'a página recarregada abre a tela');
+  assert.deepEqual(depois.gravacoesSessao, [['dd-seletor-visto', '1']]);
+  const desligada = mundo({ servidor: { status: 404, corpo: { desligado: true } } }); desligada.rodar(JS); await tick();
+  assert.deepEqual(desligada.gravacoesSessao, [['dd-seletor-visto', '1']], 'quem o servidor dispensou não é consultado de novo na aba');
+  const uma = mundo({ servidor: { corpo: { quem: {}, contas: RESPOSTA_PADRAO().contas.slice(0, 1) } } }); uma.rodar(JS); await tick();
+  assert.deepEqual(uma.gravacoesSessao, [['dd-seletor-visto', '1']]);
 });
 
 test('REDE: sem a Navigation API o bloco confere o endereço a cada 1,2 s só comparando texto; com ela não usa relógio nenhum', async () => {
