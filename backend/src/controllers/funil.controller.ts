@@ -67,6 +67,7 @@ import { cartaoUnicoVisualJs } from '../lib/chatwoot-cartao-unico-visual.js';
 import { telaLoginJs } from '../lib/chatwoot-tela-login.js';
 import { secaoPacienteJs } from '../lib/chatwoot-secao-paciente-ui.js';
 import { presencaWaJs } from '../lib/chatwoot-wa-presenca-ui.js';
+import { seletorContaJs } from '../lib/chatwoot-seletor-conta.js';
 import { dominioContaJs } from '../lib/chatwoot-dominio-conta.js';
 import { dominiosDasClinicas, unidadeDaCaixaDePaciente } from '../lib/chatwoot-unidades.js';
 import { rotuloRoboJs } from '../lib/chatwoot-rotulo-robo.js';
@@ -1857,7 +1858,9 @@ export function montarMenuJs(agente: string, contasDoGuiaSemAntecipado: readonly
   const cartaoUnicoVisual = cartaoUnicoVisualJs(process.env);
   // o «digitando…» e o «online» do número não oficial (só visual, só lê o que o servidor guarda): vazio sem CHATWOOT_WA_PRESENCA_CONTAS
   const presencaWa = presencaWaJs(origem, process.env);
-  const opcionais = [guia, selo, dominio, rotulo, cartao, modelo, pausar, historico, dataSemFuso, telaLogin, barra, modoWhatsapp, secaoPaciente, cadastrarAgendar, cartaoUnicoVisual, presencaWa].map((b) => (b ? `;try{\n${b}\n}catch(e){}\n` : '')).join('');
+  // «Em qual clínica você quer entrar?» (a tela de escolher a clínica, para quem tem 2 contas ou mais): só visual, só lê; vazio sem CHATWOOT_SELETOR_CONTA_EMAILS (nasce desligado)
+  const seletorConta = seletorContaJs(origem, process.env);
+  const opcionais = [guia, selo, dominio, rotulo, cartao, modelo, pausar, historico, dataSemFuso, telaLogin, barra, modoWhatsapp, secaoPaciente, cadastrarAgendar, cartaoUnicoVisual, presencaWa, seletorConta].map((b) => (b ? `;try{\n${b}\n}catch(e){}\n` : '')).join('');
   // «Relatórios» (08/12): as contas do CRM com a tela ligada (CHATWOOT_RELATORIOS_CONTAS; vazia = o item nunca aparece). Só ids inteiros: nada do ambiente além disto vai neste arquivo público
   const contasRel = JSON.stringify(contasDosRelatorios(process.env));
   return `${MENU_JS.split('__AGENTE__').join(origem).split('__CONTAS_REL__').join(contasRel).split('__CONTAS_RES__').join(JSON.stringify(contasResgate.filter((c) => Number.isInteger(c) && c > 0)))}\n;try{\n${assistenteJs().split('__AGENTE__').join(origem)}\n}catch(e){}\n${opcionais}`;

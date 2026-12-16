@@ -418,6 +418,8 @@ const ROTAS_DO_BOTAO: Readonly<Record<string, readonly string[]>> = {
   '/api/public/paciente/conversa': ['GET'],
   // o «digitando…» e o «online» das conversas do número não oficial (só leitura do que o servidor guarda em memória, com o login de quem está na tela)
   '/api/public/wa/presenca': ['GET'],
+  // o seletor «Em qual clínica entrar?» (só leitura: as contas da pessoa e o estado dos selos; só e-mail de CHATWOOT_SELETOR_CONTA_EMAILS)
+  '/api/public/funil/contas-status': ['GET'],
   // fase B: «parou de digitar» invisível ao abrir a conversa (inscreve o número na presença do paciente); só com o login de quem está na tela
   '/api/public/wa/presenca/inscrever': ['POST'],
   // «Cadastrar e agendar» (o 📅 da caixa de texto): estado, listas, horários livres e o agendamento, com o login de quem abriu a conversa
