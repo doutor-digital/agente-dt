@@ -56,6 +56,7 @@ export const DO_CATALOGO: Readonly<Record<string, GrupoDaAutomacao>> = {
   'chatwoot-alerta-sem-resposta': 'avisos',
   'chatwoot-prometeu-sem-marcar': 'avisos',
   'chatwoot-agendamento-perdido': 'avisos',
+  // `equipe-entrou-fica` e `equipe-entrou-volta-24h` (a regra de quando a Sofia volta depois que a equipe entra na conversa; vale no Kommo e no CRM: muda quando a Sofia fala com o paciente) NÃO aparecem na tela da clínica: a escolha é por clínica, feita pela Doutor Digital no console (decisão do João, 15/12/2026)
   // `chatwoot-um-cerebro` (portão único das mensagens automáticas, só Parauapebas: calar ou trocar o texto de uma mensagem a paciente) NÃO aparece na tela da clínica: só a Doutor Digital liga
   // `chatwoot-regua-por-pessoa` (a régua trata as duas conversas da mesma pessoa como uma: muda o que a régua manda; a Doutor Digital liga depois de ler o «só no papel») NÃO aparece na tela da clínica
   // `chatwoot-cartao-unico` (copia o cartão entre as conversas da mesma pessoa nas duas caixas: escreve campo; a Doutor Digital liga depois de ler o «só no papel») NÃO aparece na tela da clínica

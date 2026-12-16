@@ -2217,6 +2217,32 @@ export class KommoClient {
     }
   }
 
+  /**
+   * Quando este campo do cartão mudou pela ÚLTIMA vez (`em`, epoch em segundos; qualquer valor) e por quem (`porUsuario`: 0 = sistema, > 0 = pessoa), olhando só `desdeUnix` para cá; null = nenhum evento
+   * nessa janela. Para saber desde quando uma caixinha está marcada (a última mudança de uma caixinha marcada É o marcar). Lança quando não deu para perguntar.
+   */
+  async ultimaMudancaDoCampo(leadId: number, fieldId: number, desdeUnix: number): Promise<{ em: number; porUsuario: number } | null> {
+    try {
+      const { data } = await this.http.get<{ _embedded?: { events?: Array<{ created_at?: number; created_by?: number; value_after?: Array<{ custom_field_value?: { text?: unknown } }> }> } } | ''>('/events', {
+        params: {
+          'filter[entity]': 'lead',
+          'filter[entity_id][]': leadId,
+          'filter[type][]': `custom_field_${fieldId}_value_changed`,
+          'filter[created_at][from]': desdeUnix,
+          limit: 100,
+        },
+      });
+      // só os eventos que MARCARAM a caixinha (`value_after` com texto; desmarcar vem sem texto): é a hora em que a pausa de agora começou, e quem a pôs
+      const eventos = ((data && data._embedded?.events) || []).filter((e) => Number(e.created_at ?? 0) >= desdeUnix && e.value_after?.[0]?.custom_field_value?.text);
+      if (!eventos.length) return null;
+      const ultimo = eventos.reduce((a, b) => (Number(b.created_at ?? 0) > Number(a.created_at ?? 0) ? b : a));
+      // `created_by` 0 = o sistema (API do agente, Salesbot); > 0 = uma PESSOA mexendo no cartão (medido 15/12: Salto/Tatuí/Canaã/Balsas, as marcas do sistema são todas 0)
+      return { em: Number(ultimo.created_at), porUsuario: Number(ultimo.created_by ?? 0) };
+    } catch (err) {
+      wrapAxiosError(err, `ultimaMudancaDoCampo(${leadId}, ${fieldId})`);
+    }
+  }
+
   async atividadeHumanaDesde(
     leadId: number,
     desdeUnix: number,
