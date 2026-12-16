@@ -1855,7 +1855,7 @@ export function montarMenuJs(agente: string, contasDoGuiaSemAntecipado: readonly
   const cadastrarAgendar = cadastrarAgendarJs(origem, cadastrarAgendarLigado());
   // a tela de login nova (/app/login: palco azul, IA que espia, lembrar o e-mail): só visual, só existe na rota de login e desmonta tudo ao sair dela; ligada por padrão (CHATWOOT_TELA_LOGIN=0 desliga)
   const telaLogin = telaLoginJs();
-  // um cartão por pessoa, a TELA (uma linha por pessoa na lista + «Ver N mensagens pelo <número>» na conversa): só visual, só lê; vazia sem CHATWOOT_CARTAO_UNICO_VISUAL_CONTAS
+  // um cartão por pessoa, a TELA (uma linha por pessoa na lista, as mensagens dos 2 números misturadas por horário e o «Enviar por» que troca a conversa sem criar outra): só marca a outra conversa como lida, nunca envia; vazia sem CHATWOOT_CARTAO_UNICO_VISUAL_CONTAS e sem par em CHATWOOT_CARTAO_UNICO_CAIXAS
   const cartaoUnicoVisual = cartaoUnicoVisualJs(process.env);
   // o «digitando…» e o «online» do número não oficial (só visual, só lê o que o servidor guarda): vazio sem CHATWOOT_WA_PRESENCA_CONTAS
   const presencaWa = presencaWaJs(origem, process.env);
