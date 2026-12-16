@@ -51,7 +51,7 @@ export interface CaixaConfig {
 /**
  * As automações que PODEM ser listadas numa caixa: as que têm o ponto de entrada conferido e testado contra a lista (`automacaoNaCaixa`/`caixasDaAutomacao`).
  * A Sofia (`chatwoot-ia`, com o pause/reativar e o «Sofia atendendo» que a acompanham) e o contexto por paciente nascem juntos; as demais entram só se alguém listar.
- * `chatwoot-enxerga-paciente` (a ficha do paciente) e `chatwoot-ja-respondido` (o bloco «o que o paciente já respondeu») valem SÓ onde a lista a cita: caixa sem lista não a recebe (`caixaListaAutomacao`).
+ * `chatwoot-ja-respondido` (o bloco «o que o paciente já respondeu») vale SÓ onde a lista a cita: caixa sem lista não a recebe (`caixaListaAutomacao`). `chatwoot-enxerga-paciente` (a ficha do paciente) valia assim até 15/12/2026; desde a decisão «Memória no CRM todo» segue a regra comum (`automacaoNaCaixa`: caixa sem lista recebe, caixa com lista só se a citar).
  * `chatwoot-demora-equipe` põe a caixa SÓ nos avisos de demora à EQUIPE (10 e 30 min: WhatsApp e nota com menção); a mensagem de espera ao paciente (5 min) não vale em caixa com lista.
  * `chatwoot-agenda` (11/12/2026, o 0153): a agenda da franquia preenche data, hora, situação e categoria da consulta no cartão e move a etapa (`varrerAgenda` lê `caixasDaAutomacao`).
  */
@@ -339,7 +339,7 @@ export function caixasSoEquipeCarregadas(): number[] {
 
 /**
  * Esta caixa CITA esta automação na lista dela, explicitamente? Diferente de `automacaoNaCaixa`: caixa SEM lista devolve FALSE aqui (lá devolve true, «roda tudo»). Serve às chaves
- * que valem SÓ nas caixas que as pedem pelo nome (ex.: `chatwoot-enxerga-paciente`; o alvo é o 0153, mas só vale onde a lista da caixa a cita). Caixa de histórico ou de ninguém nunca tem lista carregada (`aplicarConfigs` só a guarda para caixa que fala com paciente): false.
+ * que valem SÓ nas caixas que as pedem pelo nome (hoje: `chatwoot-ja-respondido`; só vale onde a lista da caixa a cita). Caixa de histórico ou de ninguém nunca tem lista carregada (`aplicarConfigs` só a guarda para caixa que fala com paciente): false.
  */
 export function caixaListaAutomacao(caixa: number, id: string): boolean {
   return listaDaCaixa[caixa]?.has(id) === true;
