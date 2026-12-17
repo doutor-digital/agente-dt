@@ -57,13 +57,18 @@ function nomeConhecido(nome: string, palavras: ReadonlySet<string>): boolean {
 
 export interface OpcoesDoVocativo {
   /**
-   * O PROMPT só prova o nome com a palavra INTEIRA. O prompt do CRM tem milhares de palavras: «Ana» é começo de «análise», «Lu» de «luz», e com o começo-de-palavra valendo
-   * contra ele nenhum nome inventado saía («Sinto muito, Ana… ops, ainda não sei seu nome», conversa 3083, 16/12/2026). O que o paciente disse e o que as ferramentas devolveram
-   * seguem com o diminutivo («Fran» de «Franciara»). Ausente = o comportamento de sempre (o do Kommo).
+   * Modo do CRM: o nome só vale com a PALAVRA INTEIRA, em qualquer fonte (o prompt, o que o paciente disse, o que a ferramenta devolveu). O prompt do CRM tem milhares de palavras: «Ana» é
+   * começo de «análise», «Lu» de «luz»; e «tomo analgésico» do paciente dá o mesmo («Ana» de «analgésico»). Única exceção: o diminutivo («Fran», «Lu») de um nome ESCRITO COM INICIAL
+   * MAIÚSCULA pelo paciente, pelo cadastro ou pela ferramenta («Franciara», «Luciana»). Ausente = o comportamento de sempre (o do Kommo).
    */
   promptSoComPalavraInteira?: boolean;
   /** Nomes que o sistema JÁ tem do paciente (nome do contato no CRM): valem como fonte (o diminutivo também). */
   nomesGravados?: readonly string[];
+}
+
+/** As palavras escritas com inicial maiúscula (nomes próprios, em tese), sem acento e em minúsculas: só delas o diminutivo vale no modo do CRM. */
+function palavrasComInicialMaiuscula(fonte: string): string[] {
+  return (fonte.match(/(?<![\p{L}])\p{Lu}\p{Ll}{2,}/gu) ?? []).map((p) => semAcento(p));
 }
 
 /** Tira da resposta o vocativo com um nome que não está em nenhuma fonte do turno. */
@@ -75,12 +80,23 @@ export function semVocativoInventado(
 ): { texto: string; removidos: string[] } {
   const doPaciente = mensagens.filter((m) => m.getType() === 'human' || m.getType() === 'tool').map((m) => textoDe(m.content));
   const gravados = (opcoes.nomesGravados ?? []).filter((n) => !!n?.trim());
-  // as palavras com o diminutivo valendo: tudo, ou (prompt só com palavra inteira) o que o paciente disse, as ferramentas e os nomes gravados
-  const palavras = new Set(palavrasDa(opcoes.promptSoComPalavraInteira ? [...doPaciente, ...gravados].join('\n') : [promptDoTurno, ...doPaciente, ...gravados].join('\n')));
-  const doPrompt = opcoes.promptSoComPalavraInteira ? new Set(palavrasDa(promptDoTurno)) : null;
   const removidos: string[] = [];
+  if (opcoes.promptSoComPalavraInteira) {
+    const fontes = [...doPaciente, ...gravados].join('\n');
+    const inteiras = new Set([...palavrasDa(promptDoTurno), ...palavrasDa(fontes)]);
+    const proprios = new Set(palavrasComInicialMaiuscula(fontes));
+    const texto = resposta.replace(VOCATIVO, (inteiro: string, antes: string, abertura: string, nome: string) => {
+      const n = semAcento(nome);
+      // inteira em qualquer fonte, ou diminutivo de um nome próprio que o paciente/o cadastro/a ferramenta escreveram (nunca de palavra comum em minúscula)
+      if (NAO_E_NOME.has(n) || inteiras.has(n) || nomeConhecido(nome, proprios)) return inteiro;
+      removidos.push(nome);
+      return antes + abertura;
+    });
+    return { texto, removidos };
+  }
+  const palavras = new Set(palavrasDa([promptDoTurno, ...doPaciente, ...gravados].join('\n')));
   const texto = resposta.replace(VOCATIVO, (inteiro: string, antes: string, abertura: string, nome: string) => {
-    if (nomeConhecido(nome, palavras) || doPrompt?.has(semAcento(nome))) return inteiro;
+    if (nomeConhecido(nome, palavras)) return inteiro;
     removidos.push(nome);
     return antes + abertura;
   });
@@ -106,7 +122,7 @@ export function chaveDeSom(nome: string): string {
  * O nome que o paciente tem NO CADASTRO (contato do CRM) manda na grafia: a transcrição do áudio escreve «Yara» e o contato é «Iara» (conversa 3084, 16/12/2026). Toda palavra
  * da resposta, com inicial maiúscula, que SOA como o primeiro nome gravado e é escrita diferente, volta à grafia gravada. Quem soa diferente (Lia × Léa, Ana × Aline) não é tocado.
  */
-export function comAGrafiaGravada(resposta: string, nomesGravados: readonly string[]): { texto: string; trocados: string[] } {
+export function comAGrafiaGravada(resposta: string, nomesGravados: readonly string[], protegidos: readonly string[] = []): { texto: string; trocados: string[] } {
   const grafias = new Map<string, string>(); // chave de som → grafia gravada (1º nome)
   for (const completo of nomesGravados) {
     const primeiro = /^\s*(\p{L}{3,20})(?![\p{L}])/u.exec(String(completo ?? ''))?.[1];
@@ -116,10 +132,13 @@ export function comAGrafiaGravada(resposta: string, nomesGravados: readonly stri
     if (chave.length >= 3 && !grafias.has(chave)) grafias.set(chave, grafia);
   }
   if (!grafias.size) return { texto: resposta, trocados: [] };
+  // o nome da própria IA («Sofia» para o contato «Sophia») nunca é trocado
+  const intocaveis = new Set(protegidos.map((n) => semAcento(n)));
   const trocados: string[] = [];
   const texto = resposta.replace(/(?<![\p{L}])\p{Lu}\p{Ll}{2,19}(?![\p{L}])/gu, (palavra) => {
     const gravada = grafias.get(chaveDeSom(palavra));
-    if (!gravada || gravada === palavra) return palavra;
+    // só a ACENTUAÇÃO muda («Joao» no perfil, «João» na fala certa da Sofia): não é grafia errada, é perfil sem acento
+    if (!gravada || gravada === palavra || semAcento(gravada) === semAcento(palavra) || intocaveis.has(semAcento(palavra))) return palavra;
     trocados.push(palavra);
     return gravada;
   });

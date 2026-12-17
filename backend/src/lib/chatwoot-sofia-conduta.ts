@@ -48,6 +48,8 @@ export interface EntradaDoNome {
   resultadosDasFerramentas: readonly string[];
   /** o nome do contato no CRM (provisório — `.`, emoji, telefone — não vale) */
   nomeDoContato?: string | null;
+  /** o nome da própria IA («Sofia»): nunca é trocado pela grafia de um contato que soa igual («Sophia») */
+  nomeDaIa?: string | null;
 }
 
 /**
@@ -57,7 +59,7 @@ export interface EntradaDoNome {
  */
 export function guardaDoNome(a: EntradaDoNome): { texto: string; removidos: number; respelhados: number } {
   const gravados = a.nomeDoContato && !nomeProvisorio(a.nomeDoContato) ? [a.nomeDoContato] : [];
-  const comGrafia = comAGrafiaGravada(a.resposta, gravados);
+  const comGrafia = comAGrafiaGravada(a.resposta, gravados, ['Sofia', a.nomeDaIa ?? '']);
   const doPaciente = soODigitado(a.falas).filter((f) => f.role === 'user').map((f) => ({ getType: () => 'human' as const, content: f.content }));
   const dasFerramentas = a.resultadosDasFerramentas.map((r) => ({ getType: () => 'tool' as const, content: r }));
   const limpa = semVocativoInventado(comGrafia.texto, a.prompt, [...doPaciente, ...dasFerramentas], { promptSoComPalavraInteira: true, nomesGravados: gravados });
@@ -66,10 +68,17 @@ export function guardaDoNome(a: EntradaDoNome): { texto: string; removidos: numb
 
 // ── 2. o mapa de outra unidade ───────────────────────────────────────────────────────────────────
 
-/** As OUTRAS unidades da rede, como a trava do link de mapa as lê (a própria unidade e as que dividem a conta com ela ficam fora). */
+/**
+ * As OUTRAS unidades da rede, como a trava do link de mapa as lê. Ficam de fora a própria unidade, a conta que ela divide (`acailandia-resgate`) e as que dividem a MESMA equipe
+ * no CRM dela (Caxias e Petrópolis): para o paciente, não são outra clínica.
+ */
 export function outrasUnidadesParaMapa(rede: ReadonlyArray<UnidadeDaRede>, unit: { id?: string | null; slug: string }): OutraUnidadeParaMapa[] {
   const dona = unidadeDona(unit.slug);
-  return rede.filter((r) => r.id !== unit.id && r.slug !== dona).map((r) => ({ endereco: r.endereco, mapa: r.mapa ?? null }));
+  const propria = rede.find((r) => r.id === unit.id || r.slug === dona);
+  const minhaEquipe = propria ? (propria.contaDoCrm ?? propria.id) : null;
+  return rede
+    .filter((r) => r.id !== unit.id && r.slug !== dona && !(minhaEquipe && (r.contaDoCrm ?? r.id) === minhaEquipe))
+    .map((r) => ({ cidade: r.cidade, endereco: r.endereco, mapa: r.mapa ?? null }));
 }
 
 // ── 3 e 4. o comprovante ─────────────────────────────────────────────────────────────────────────
@@ -133,7 +142,7 @@ export const ferramentaDaConferencia = (): DynamicStructuredTool =>
 
 const semAcento = (t: string): string => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 /** A resposta CITA a equipe? Só gatilho para o modelo conferir (uma pergunta a mais, ~1 por dia na conta 1): quem decide se é promessa é ele. */
-export const citaAEquipe = (texto: string): boolean => /\b(?:equipe|atendente|recepcao|recepcionista|secretaria|financeiro)\b/.test(semAcento(texto));
+export const citaAEquipe = (texto: string): boolean => /\b(?:equipe|atendente)\b/.test(semAcento(texto));
 
 /**
  * A trava da resposta pronta: a resposta cita a equipe e a Sofia não chamou `pausar_ia` neste turno → UMA volta para o modelo conferir (o laço executa a ferramenta de conferência e

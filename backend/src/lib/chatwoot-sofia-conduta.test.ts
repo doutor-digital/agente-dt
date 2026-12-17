@@ -110,6 +110,30 @@ test('3084: o áudio foi transcrito «Yara» e o contato é «Iara» — a respo
   assert.equal(comAGrafiaGravada('Que bom, Yara!', []).texto, 'Que bom, Yara!');
 });
 
+test('revisão: o nome do cadastro NÃO troca o nome da própria IA («Sophia» × «Sofia») nem só a acentuação («Joao» × «João»)', () => {
+  const r = guardaDoNome({ resposta: 'Oi, Sophia! Eu sou a Sofia, da Doutor Hérnia 😊', falas: [{ role: 'user', content: 'oi' }], prompt: PROMPT_LONGO, resultadosDasFerramentas: [], nomeDoContato: 'Sophia Alves', nomeDaIa: 'Sofia' });
+  assert.equal(r.texto, 'Oi, Sophia! Eu sou a Sofia, da Doutor Hérnia 😊');
+  assert.equal(comAGrafiaGravada('Prazer, João! O João já está aí.', ['Joao Pereira']).texto, 'Prazer, João! O João já está aí.');
+});
+
+test('revisão: «tomo analgésico» / «fiz uma análise» do paciente não prova o nome «Ana» (só a palavra inteira vale); o diminutivo de nome próprio escrito com maiúscula continua valendo', () => {
+  const conversa = [msg('human', 'tomo analgésico e fiz uma análise ontem')];
+  assert.deepEqual(semVocativoInventado('Sinto muito, Ana, isso pesa.', '', conversa, { promptSoComPalavraInteira: true }).removidos, ['Ana']);
+  assert.deepEqual(semVocativoInventado('Entendo, Lu, isso preocupa.', '', [msg('human', 'moro perto do lugar')], { promptSoComPalavraInteira: true }).removidos, ['Lu']);
+  assert.deepEqual(semVocativoInventado('Entendo, Lu, isso preocupa.', '', [msg('human', 'Meu nome é Luciana')], { promptSoComPalavraInteira: true }).removidos, []);
+  assert.deepEqual(semVocativoInventado('Entendo, Luciana, isso preocupa.', '', [msg('human', 'luciana')], { promptSoComPalavraInteira: true }).removidos, []);
+});
+
+test('revisão: a continuação pedida pelo sistema (não é fala do paciente) não leva a trava da promessa nem a ferramenta da conferência', async () => {
+  const vistas: any[] = [];
+  await rodarSofiaDoChatwoot(
+    { caixa: 2, unit: unidade(), falas: [{ role: 'user', content: 'oi' }], conversa: 5, modo: 'ligado', lida: lida(), chat: chatFalso().chat, continuacao: 'lembre a consulta' },
+    { rodarTeste: modeloQueDiz('Oi!', { aoRodar: (o) => vistas.push(o) }) },
+  );
+  assert.ok(!('travaDaResposta' in vistas[0]));
+  assert.ok(!(vistas[0].ferramentas({ onCall: () => undefined, tz: 'America/Belem' }) as DynamicStructuredTool[]).some((t) => t.name === FERRAMENTA_DA_CONFERENCIA));
+});
+
 // ── 2. o mapa de outra unidade ───────────────────────────────────────────────────────────────────
 
 const LINHAS: LinhaDeUnidade[] = [
@@ -168,6 +192,31 @@ test('o link MONTADO pela IA numa resposta que fala do endereço de OUTRA unidad
   // falando das DUAS (não dá para saber de qual é o link montado): o de sempre, o cadastrado desta
   const duas = corrigirLinkDeMapa('Marabá: Avenida das Acácias, 183. Canaã: Rua Mogno, 45. Mapa: https://www.google.com/maps/search/?api=1&query=qualquer', unidade(), OUTRAS);
   assert.match(duas.texto, /Rua\+dos\+Ipes/);
+});
+
+test('revisão: o link cadastrado de outra unidade só passa quando a resposta FALA dessa unidade (a rua ou a cidade dela); senão vira o desta', () => {
+  // pediu o mapa daqui e o modelo colou o de Marabá sem falar de Marabá
+  const colado = 'O mapa da nossa clínica é este: https://maps.app.goo.gl/OUTRABBB';
+  const r = corrigirLinkDeMapa(colado, unidade(), OUTRAS);
+  assert.equal(r.trocou, true);
+  assert.match(r.texto, /Rua\+dos\+Ipes/);
+  // a «correção» da 3083 (62124): só a CIDADE está no texto, sem a rua
+  const correcao = 'Preciso corrigir o link que te mandei antes. O mapa certo da unidade de Marabá é este: https://maps.app.goo.gl/OUTRABBB 🙏';
+  assert.deepEqual(corrigirLinkDeMapa(correcao, unidade(), OUTRAS), { texto: correcao, trocou: false });
+  // «Maraba» sem acento e dentro de outra palavra
+  assert.equal(corrigirLinkDeMapa('Mapa de Maraba: https://maps.app.goo.gl/OUTRABBB', unidade(), OUTRAS).trocou, false);
+  assert.equal(corrigirLinkDeMapa('Mapa do Marabazinho: https://maps.app.goo.gl/OUTRABBB', unidade(), OUTRAS).trocou, true);
+});
+
+test('revisão: unidade que divide a EQUIPE do CRM com esta (Caxias e Petrópolis) não é «outra unidade»', () => {
+  const rede = montarRede([
+    { id: 'u-pet', slug: 'doutor-hernia-petropolis', name: 'Doutor Hérnia Petrópolis', kommoSubdomain: 'doutorherniapetropolis', clinicAddress: 'Rua Dr. Nelson, 100 — Centro, Petrópolis/RJ', clinicMapUrl: null, igWhatsappNumber: null, fbWhatsappNumber: null, crmCompartilhado: null },
+    { id: 'u-cax', slug: 'doutor-hernia-caxias', name: 'Doutor Hérnia Caxias', kommoSubdomain: 'doutorherniapetropolis', clinicAddress: 'Avenida Brasil, 500 — Centro, Duque de Caxias/RJ', clinicMapUrl: null, igWhatsappNumber: null, fbWhatsappNumber: null, crmCompartilhado: { contaUnitId: 'u-pet', ativo: true } },
+    ...LINHAS,
+  ]);
+  const deCaxias = outrasUnidadesParaMapa(rede, { id: 'u-cax', slug: 'doutor-hernia-caxias' });
+  assert.ok(!deCaxias.some((o) => /Petrópolis/.test(o.cidade ?? '')), 'Petrópolis é a mesma equipe de Caxias');
+  assert.ok(deCaxias.some((o) => /Marabá/.test(o.cidade ?? '')));
 });
 
 // ── 3 e 4. o comprovante ─────────────────────────────────────────────────────────────────────────
@@ -283,6 +332,12 @@ test('3086 — mover_etapa recusa «Perdido» (e «Não perturbar») numa conver
     const tools = montarFerramentas({ unit: unidade(), modo: 'ligado', conversa: 5, telefone: '+5594999990000', chat: ch.chat, recorder: new RastroEmMemoria('cw-5-t', 'u'), estado, onCall: () => undefined, falas });
     return { ch, estado, mover: tools.find((t) => t.name === 'mover_etapa')! };
   };
+  const montarBV = () => {
+    const ch = chatFalso();
+    const estado: EstadoDaRodada = { etapa: 'Sofia qualifica', agendou: null, passouParaEquipe: false };
+    const tools = montarFerramentas({ unit: unidade({ spineBookingRequiresPayment: true }), modo: 'ligado', conversa: 5, telefone: '+5594999990000', chat: ch.chat, recorder: new RastroEmMemoria('cw-5-t', 'u'), estado, onCall: () => undefined, falas: [{ role: 'user', content: IMAGEM_COMPROVANTE }] });
+    return tools.find((t) => t.name === 'mover_etapa')!;
+  };
   const com = montar([{ role: 'user', content: IMAGEM_COMPROVANTE }, { role: 'assistant', content: 'Recebi!' }, { role: 'user', content: 'ok, era só isso' }]);
   const recusa = String(await com.mover.invoke({ etapa: 'Perdido', motivo_nao_agendamento: 'Não perturbar' }));
   assert.match(recusa, /^RECUSADO: o paciente mandou comprovante de pagamento/);
@@ -290,6 +345,9 @@ test('3086 — mover_etapa recusa «Perdido» (e «Não perturbar») numa conver
   assert.equal(com.estado.etapa, 'Sofia qualifica');
   // «Frio» e quem não mandou comprovante: como sempre
   assert.match(String(await com.mover.invoke({ etapa: 'Frio' })), /Etapa → Frio/);
+  // Boa Vista (o código confere o comprovante e marca): o comprovante não impede o «Perdido»
+  const bv = montarBV();
+  assert.match(String(await bv.invoke({ etapa: 'Perdido', motivo_nao_agendamento: 'Não perturbar' })), /Etapa → Perdido/);
   const sem = montar([{ role: 'user', content: 'não quero mais' }]);
   assert.match(String(await sem.mover.invoke({ etapa: 'Perdido', motivo_nao_agendamento: 'Não perturbar' })), /Etapa → Perdido/);
   assert.deepEqual(sem.ch.gravados, [{ etapa: 'Perdido', motivo_nao_agendamento: 'Não perturbar' }]);
@@ -300,8 +358,9 @@ test('3086 — mover_etapa recusa «Perdido» (e «Não perturbar») numa conver
 const historico = (...msgs: BaseMessage[]): BaseMessage[] => [new HumanMessage('Bom dia, estou aguardando o reembolso'), ...msgs];
 
 test('citaAEquipe: só gatilho para o modelo conferir (a palavra inteira)', () => {
-  for (const t of ['Já já alguém da equipe te responde', 'a recepção confirma', 'Equipe financeira cuida disso', 'Vou falar com a atendente']) assert.equal(citaAEquipe(t), true, t);
-  for (const t of ['Que bom ter você aqui', 'Sinto muito pela dor', 'O especialista examina a coluna', 'Os equipamentos são modernos']) assert.equal(citaAEquipe(t), false, t);
+  for (const t of ['Já já alguém da equipe te responde', 'Equipe financeira cuida disso', 'Vou falar com a atendente']) assert.equal(citaAEquipe(t), true, t);
+  // «recepção» da chegada na clínica não é promessa de retorno (revisão): não dispara a pergunta
+  for (const t of ['Que bom ter você aqui', 'Sinto muito pela dor', 'Você confirma na recepção quando chegar', 'O especialista examina a coluna', 'Os equipamentos são modernos']) assert.equal(citaAEquipe(t), false, t);
 });
 
 test('a trava da promessa: cita a equipe e não chamou pausar_ia → UMA conferência; já chamou, ou sem voltas, ou já conferiu → a resposta sai', () => {

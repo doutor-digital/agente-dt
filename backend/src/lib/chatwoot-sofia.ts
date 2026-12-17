@@ -562,7 +562,7 @@ export function montarFerramentas(p: PedidoDasFerramentas): DynamicStructuredToo
     func: async ({ etapa, motivo_nao_agendamento }: { etapa: (typeof ETAPAS_DA_SOFIA)[number]; motivo_nao_agendamento?: string }) => {
       if (ETAPAS_PROTEGIDAS.has(estado.etapa)) return `RECUSADO: esta conversa está em «${estado.etapa}» e a etapa dela não é sua. Se algo mudou, use pausar_ia e a equipe decide.`;
       // comprovante de pagamento nunca leva a «Perdido» (conversa 3086, 16/12/2026): quem confere o pagamento é a equipe
-      if (etapa === 'Perdido' && condutaLigada() && comprovanteNaConversa(p.falas ?? [])) return 'RECUSADO: o paciente mandou comprovante de pagamento — «Perdido» não é para ele. Chame pausar_ia: a equipe (financeiro) confere o pagamento.';
+      if (etapa === 'Perdido' && condutaLigada() && !unit.spineBookingRequiresPayment && comprovanteNaConversa(p.falas ?? [])) return 'RECUSADO: o paciente mandou comprovante de pagamento — «Perdido» não é para ele. Chame pausar_ia: a equipe (financeiro) confere o pagamento.';
       const etapas = await chat.valoresDoAtributo('etapa');
       if (!etapas.includes(etapa)) return `RECUSADO: a etapa «${etapa}» não existe neste Chatwoot.`;
       const attrs: Record<string, unknown> = { etapa };
@@ -847,7 +847,8 @@ async function rodarSofiaDoChatwootNoTurno(p: PedidoDaSofia, deps: DepsDaRodada,
   });
   // CONDUTA (chatwoot-sofia-conduta.ts): a resposta que cita a equipe sem passar a conversa volta UMA vez ao modelo; o prompt completo do turno fica guardado para a trava do nome
   const conduta = condutaLigada();
-  const travaDaPromessa = criarTravaDaPromessa({ conversa: p.conversa, slug: p.unit.slug, ligada: conduta });
+  // a continuação pedida pelo sistema não é fala do paciente: não promete, não passa (o horário também não confere nela)
+  const travaDaPromessa = criarTravaDaPromessa({ conversa: p.conversa, slug: p.unit.slug, ligada: conduta && !p.continuacao });
   const travaFinal = comporTravas(trava, travaDaPromessa);
   let promptDoTurno = '';
   const r = await deps.rodarTeste(p.unit, p.falasDoModelo ?? p.falas, {
@@ -932,7 +933,7 @@ async function rodarSofiaDoChatwootNoTurno(p: PedidoDaSofia, deps: DepsDaRodada,
   // CONDUTA (chatwoot-sofia-conduta.ts): o paciente só é chamado pelo nome que ele disse ou que o cadastro tem (Yara → Iara); o vocativo com nome que ninguém disse sai. Só a contagem vai ao log.
   let textoLimpo = semBotoes;
   if (conduta && !soMarca) {
-    const nome = guardaDoNome({ resposta: semBotoes, prompt: promptDoTurno, falas: p.falas, resultadosDasFerramentas: r.actions.map((a) => String(a.result ?? '')), nomeDoContato: p.lida.nome });
+    const nome = guardaDoNome({ resposta: semBotoes, prompt: promptDoTurno, falas: p.falas, resultadosDasFerramentas: r.actions.map((a) => String(a.result ?? '')), nomeDoContato: p.lida.nome, nomeDaIa: p.unit.personaAgentName });
     if (nome.removidos || nome.respelhados) logger.warn({ conversa: p.conversa, unit: p.unit.slug, semLastro: nome.removidos, grafiaDoCadastro: nome.respelhados }, 'chatwoot-sofia: o nome na resposta foi corrigido (nome que o paciente não disse, ou grafia do áudio diferente da do cadastro)');
     textoLimpo = nome.texto;
   }
