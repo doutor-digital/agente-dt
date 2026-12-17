@@ -50,7 +50,7 @@ test('trava: a lista guarda impressão, nunca o token', () => {
 // ── a mesma porta, vista do spine.service: recusa ANTES de qualquer requisição ────────────────────────────────
 // Base em porta fechada: se a trava deixasse passar, o erro seria de conexão, não a frase da trava.
 const PORTA_FECHADA = 'http://127.0.0.1:9';
-const unidade = (token: string, escritaConferida?: boolean) => ({ spineBaseUrl: PORTA_FECHADA, spineToken: token, spineTimezone: 'America/Sao_Paulo', escritaConferida });
+const unidade = (token: string, escritaConferida?: boolean) => ({ slug: 'unidade-de-teste', spineBaseUrl: PORTA_FECHADA, spineToken: token, spineTimezone: 'America/Sao_Paulo', escritaConferida });
 
 test('spine.service: as 6 escritas recusam o token protegido sem a marca, sem tocar na rede', async () => {
   definirTokensProtegidos(['token-petropolis']);
