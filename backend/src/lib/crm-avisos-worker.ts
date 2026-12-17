@@ -12,10 +12,10 @@ import { chamar, contextoDaContaPorId, contextoDoAmbiente, type ContextoChatwoot
 import { unidadeDaCaixa } from './chatwoot-unidades.js';
 import { FUSO_PADRAO, fusoDaUnidade } from './fuso.js';
 import { gravarAvisos } from './crm-avisos-banco.js';
-import { avisoFalhasEmMassa, avisoSemConfirmacao, contasDoSino, detectar, detectarAgenda, diaSeguinte, lerConversa, relogioNoFuso, semEndereco, type NovoAviso } from './crm-avisos.js';
+import { avisoFalhasEmMassa, avisoSemConfirmacao, contasDoSino, detectar, detectarAgenda, diaSeguinte, falhaDaConta, lerConversa, relogioNoFuso, semEndereco, type NovoAviso } from './crm-avisos.js';
 import { avisosDeSistema } from './crm-avisos-sistema.js';
 import { montarTela, type RespostaDaTela } from './numeros-conectados.js';
-import { portasDaConta } from '../controllers/numeros.controller.js';
+import { portasDaConta } from './numeros-portas.js';
 
 export const ID_AVISOS = 'crm-avisos';
 const CICLO_MS = 60_000;
@@ -23,6 +23,13 @@ const PRIMEIRA_MS = 30_000;
 /** Páginas de 25 conversas por conta por rodada (a conta 3 tem ~230 abertas; as que importam estão nas primeiras). */
 export const MAX_PAGINAS = 10;
 const PARADA_MS = 24 * 3_600_000;
+
+/** A tela «Números» lê Evolution, Kapso e a série de mensagens: se demorar mais que isto, esta rodada segue sem os avisos de sistema (as outras fontes não esperam por ela). */
+export const TETO_DA_TELA_MS = 20_000;
+function comTeto<T>(p: Promise<T>, ms: number): Promise<T> {
+  let t: NodeJS.Timeout;
+  return Promise.race([p, new Promise<never>((_, rej) => { t = setTimeout(() => rej(new Error('tempo esgotado')), ms); })]).finally(() => clearTimeout(t)) as Promise<T>;
+}
 
 export interface PortasDaVarredura {
   /** uma página de conversas abertas, da mais movimentada para a mais parada; vazia = acabou */
@@ -43,10 +50,10 @@ export interface PortasDaVarredura {
 }
 
 /** Varre UMA conta. Devolve quantas conversas leu e quantos avisos novos entraram. Lança só se a PRIMEIRA página falhar. */
-export async function varrerConta(contaId: number, p: PortasDaVarredura): Promise<{ lidas: number; novos: number }> {
+export async function varrerConta(contaId: number, p: PortasDaVarredura, tetoDaTelaMs: number = TETO_DA_TELA_MS): Promise<{ lidas: number; novos: number }> {
   const agora = p.agora();
   const achados: NovoAviso[] = [];
-  let lidas = 0;
+  let lidas = 0, falhasDaConta = 0;
   for (let n = 1; n <= MAX_PAGINAS; n++) {
     let pag: unknown[];
     try {
@@ -61,6 +68,7 @@ export async function varrerConta(contaId: number, p: PortasDaVarredura): Promis
       const c = lerConversa(raw);
       if (!c) continue;
       lidas++;
+      if (falhaDaConta(c, agora)) falhasDaConta++;
       if (c.atividadeEmSeg > 0 && agora - c.atividadeEmSeg * 1000 <= PARADA_MS) recentes++;
       achados.push(...detectar(c, contaId, agora, p.fuso(c.caixaId)));
     }
@@ -90,17 +98,18 @@ export async function varrerConta(contaId: number, p: PortasDaVarredura): Promis
       /* a agenda é uma fonte a mais: sem ela o resto da rodada vale */
     }
   }
-  // falhas em massa: quantas «mensagem não enviada» (de falha de verdade) esta rodada viu
-  const massa = avisoFalhasEmMassa(achados.filter((a) => a.tipo === 'nao_enviada' && a.urgente).length, agora, fusoPadrao);
+  // falhas em massa: quantas conversas (distintas) têm falha RECENTE que aponta para a conta ou o número (não conta janela de 24 h, número sem WhatsApp etc.)
+  const massa = avisoFalhasEmMassa(falhasDaConta, agora, fusoPadrao);
   if (massa) achados.push(massa);
   if (p.tela) {
     try {
-      achados.push(...avisosDeSistema(await p.tela(contaId), agora, fusoPadrao));
+      achados.push(...avisosDeSistema(await comTeto(p.tela(contaId), tetoDaTelaMs), agora, fusoPadrao));
     } catch {
       /* sem a tela «Números» não há aviso de sistema nesta rodada; nunca derruba as outras fontes */
     }
   }
-  const novos = achados.length ? await p.gravar(contaId, achados) : 0;
+  const unicos = [...new Map(achados.map((a) => [a.chave, a])).values()]; // o mesmo fato visto por 2 caminhos (ou 3 conversas com a mesma falha da conta) vale um aviso
+  const novos = unicos.length ? await p.gravar(contaId, unicos) : 0;
   return { lidas, novos };
 }
 
@@ -119,6 +128,11 @@ export async function paginarFiltro(pagina: (n: number) => Promise<unknown[]>, m
 const consultadoEm = new Map<string, number>();
 const CADA_MS = { atributo: 10 * 60_000, tela: 15 * 60_000 };
 const jaConsultou = (chave: string, cada: number, agora: number): boolean => agora - (consultadoEm.get(chave) ?? 0) < cada;
+/** Marca a consulta como feita só DEPOIS de ela dar certo (falha tenta de novo na rodada seguinte); a agenda ganha uma chave nova por dia, então a memória é podada. */
+function consultou(chave: string, agora: number): void {
+  if (consultadoEm.size > 200) consultadoEm.clear();
+  consultadoEm.set(chave, agora);
+}
 
 /** A busca por atributo da conversa aberta (`POST conversations/filter`, que só LÊ), com as páginas. */
 async function buscarPorAtributo(ctx: ContextoChatwoot, atributo: string, valor: string): Promise<unknown[]> {
@@ -142,16 +156,18 @@ function portasReais(ctxBase: ContextoChatwoot, fusos: Map<string, string>): Por
       if (jaConsultou(chave, CADA_MS.atributo, agora)) return [];
       const ctx = contextoDaContaPorId(ctxBase, contaId);
       if (!ctx) return [];
-      consultadoEm.set(chave, agora);
-      return buscarPorAtributo(ctx, 'retomar_em', relogioNoFuso(agora, FUSO_PADRAO).dia);
+      const r = await buscarPorAtributo(ctx, 'retomar_em', relogioNoFuso(agora, FUSO_PADRAO).dia);
+      consultou(chave, agora);
+      return r;
     },
     async agendaDoDia(contaId, dia) {
       const agora = Date.now(), chave = `agenda:${contaId}:${dia}`;
       if (jaConsultou(chave, CADA_MS.atributo, agora)) return [];
       const ctx = contextoDaContaPorId(ctxBase, contaId);
       if (!ctx) return [];
-      consultadoEm.set(chave, agora);
-      return buscarPorAtributo(ctx, 'data_consulta', dia);
+      const r = await buscarPorAtributo(ctx, 'data_consulta', dia);
+      consultou(chave, agora);
+      return r;
     },
     async tela(contaId) {
       const agora = Date.now(), chave = `tela:${contaId}`;
@@ -159,8 +175,9 @@ function portasReais(ctxBase: ContextoChatwoot, fusos: Map<string, string>): Por
       if (jaConsultou(chave, CADA_MS.tela, agora)) return vazia;
       const ctx = contextoDaContaPorId(ctxBase, contaId);
       if (!ctx) return vazia;
-      consultadoEm.set(chave, agora);
-      return montarTela(portasDaConta(ctx, contaId));
+      const r = await montarTela(portasDaConta(ctx, contaId));
+      consultou(chave, agora);
+      return r;
     },
     async pagina(contaId, n) {
       const ctx = contextoDaContaPorId(ctxBase, contaId);

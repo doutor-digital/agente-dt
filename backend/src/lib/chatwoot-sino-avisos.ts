@@ -90,7 +90,8 @@ const SINO_JS = String.raw`(function(){
   // o ícone de cada tipo de aviso (tipo novo sem ícone cai no do grupo, depois no sino)
   var TIPO_ICONE = { agenda_desmarcou: 'agenda', agenda_faltou: 'agenda', agenda_sem_confirmacao: 'agenda', sistema_numero_caiu: 'sistema', sistema_sem_conversa: 'sistema', sistema_pagamento_meta: 'pagamento', sistema_falhas_em_massa: 'sistema' };
   // aviso de Sistema é sempre vermelho (o ícone de cartão de «falha de pagamento da Meta» não é o verde do «sinal pago»)
-  function cor(a){ return a.grupo === 'sistema' ? COR.sistema : (COR[icone(a)] || 'inherit'); }
+  // «Comprovante do sinal» (urgente) pede conferência: cor de atenção; «Sinal pago» é o verde
+  function cor(a){ return a.grupo === 'sistema' ? COR.sistema : (icone(a) === 'pagamento' && a.urgente ? 'var(--dd-sn-espera)' : (COR[icone(a)] || 'var(--dd-sn-erro)')); }
   function icone(a){ return TIPO_ICONE[a.tipo] || (ICONES[a.tipo] ? a.tipo : (ICONES[a.grupo] ? a.grupo : 'sino')); }
   var COR = { nao_enviada: 'var(--dd-sn-erro)', esperando: 'var(--dd-sn-espera)', sofia_passou: 'var(--dd-sn-equipe)', lead_anuncio: 'var(--dd-sn-lead)', retomar_hoje: 'var(--dd-sn-agenda)', agenda: 'var(--dd-sn-agenda)', sistema: 'var(--dd-sn-erro)', pagamento: 'var(--dd-sn-verde)' };
   function svg(nome, tam){

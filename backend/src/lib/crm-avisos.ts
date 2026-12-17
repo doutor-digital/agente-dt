@@ -182,7 +182,7 @@ export function detectar(c: ConversaVarrida, contaId: number, agoraMs: number, f
     const sem = !u.falhou && oficial && u.semConfirmacao && agoraSeg - u.criadaEmSeg > NAO_SAIU_SEM_CONFIRMACAO_MS / 1000;
     if (u.falhou && motivoDaFalha(u.erro ?? '', true).codigo === '131042') {
       // pagamento da conta do WhatsApp oficial: não é problema DESTA conversa, é da conta; só a Doutor Digital resolve (um aviso por conta por dia)
-      saida.push({ ...base, tipo: 'sistema_pagamento_meta', grupo: 'sistema', alcance: 'dd', urgente: true, caixaId: c.caixaId, conversaId: null, atribuidoId: null, titulo: 'Problema de pagamento no WhatsApp oficial', texto: 'A Meta recusou um envio por pagamento (código 131042). Confira a forma de pagamento da conta do WhatsApp Business.', chave: ['sistema_pagamento_meta', relogioNoFuso(agoraMs, fuso).dia].join(':'), ocorridoEm: new Date(u.criadaEmSeg * 1000) });
+      saida.push({ ...base, tipo: 'sistema_pagamento_meta', grupo: 'sistema', alcance: 'dd', urgente: true, contatoNome: null, caixaId: c.caixaId, conversaId: null, atribuidoId: null, titulo: 'Problema de pagamento no WhatsApp oficial', texto: 'A Meta recusou um envio por pagamento (código 131042). Confira a forma de pagamento da conta do WhatsApp Business.', chave: ['sistema_pagamento_meta', relogioNoFuso(agoraMs, fuso).dia].join(':'), ocorridoEm: new Date(u.criadaEmSeg * 1000) });
     }
     if (u.falhou || sem) {
       saida.push({ ...base, tipo: 'nao_enviada', grupo: 'pacientes', urgente: u.falhou, titulo: u.falhou ? 'Mensagem não enviada' : 'Mensagem sem confirmação de entrega', texto: primeiraFrase(motivoDaFalha(u.erro ?? '', u.falhou).porque), chave: k('nao_enviada', u.id, u.falhou ? 'falhou' : 'sem_confirmacao'), ocorridoEm: new Date(u.criadaEmSeg * 1000) });
@@ -216,9 +216,8 @@ export function detectar(c: ConversaVarrida, contaId: number, agoraMs: number, f
 
   // 6) pagamento: o paciente disse que pagou (conferir) e o sinal pago
   const mexeu = c.atividadeEmSeg > 0 && agoraMs - c.atividadeEmSeg * 1000 <= SOFIA_JANELA_MS;
-  const diaDoAviso = relogioNoFuso(agoraMs, fuso).dia;
-  if (mexeu && c.etiquetas.includes('conferir-pagamento')) {
-    saida.push({ ...base, tipo: 'pagamento', grupo: 'pacientes', urgente: true, titulo: 'Comprovante do sinal', texto: 'O paciente disse que pagou ou mandou o comprovante. Confira se o dinheiro entrou antes de confirmar.', chave: k('pagamento', 'conferir', diaDoAviso), ocorridoEm: new Date(c.atividadeEmSeg * 1000) });
+    if (mexeu && c.etiquetas.includes('conferir-pagamento')) {
+    saida.push({ ...base, tipo: 'pagamento', grupo: 'pacientes', urgente: true, titulo: 'Comprovante do sinal', texto: 'O paciente disse que pagou ou mandou o comprovante. Confira se o dinheiro entrou antes de confirmar.', chave: k('pagamento', 'conferir'), ocorridoEm: new Date(c.atividadeEmSeg * 1000) });
   }
   if (mexeu && c.etiquetas.includes('pagou-antecipado')) {
     saida.push({ ...base, tipo: 'pagamento', grupo: 'pacientes', urgente: false, titulo: 'Sinal pago', texto: 'O pagamento antecipado desta conversa foi registrado.', chave: k('pagamento', 'pago'), ocorridoEm: new Date(c.atividadeEmSeg * 1000) });
@@ -269,6 +268,17 @@ export function avisoSemConfirmacao(conversas: readonly ConversaVarrida[], amanh
     tipo: 'agenda_sem_confirmacao', grupo: 'agenda', alcance: 'equipe', urgente: false, titulo: n === 1 ? '1 consulta de amanhã sem confirmação' : `${n} consultas de amanhã sem confirmação`,
     texto: 'Ainda não responderam ao lembrete. Vale ligar.', contatoNome: null, caixaId: null, conversaId: null, atribuidoId: null, chave: ['agenda_sem_confirmacao', amanha].join(':'), ocorridoEm: new Date(agoraMs),
   };
+}
+
+/** Códigos que dizem respeito ao PACIENTE (janela de 24 h, número sem WhatsApp, pediu para não receber…): vários ao mesmo tempo é rotina, não é a conta caindo. */
+const CODIGOS_DO_PACIENTE = new Set(['130472', '131047', '131026', '131049', '131050', '131056', '131021', '131052', '10']);
+
+/** Esta conversa tem uma falha de envio RECENTE (última hora) que aponta para a conta ou o número, e não para o paciente? Conta para o aviso de «falhas em massa». */
+export function falhaDaConta(c: ConversaVarrida, agoraMs: number): boolean {
+  const u = c.ultima;
+  if (c.status !== 'open' || c.ehGrupo || !u || u.tipo !== 1 || u.privada || !u.falhou || agoraMs - u.criadaEmSeg * 1000 > 3_600_000) return false;
+  const codigo = motivoDaFalha(u.erro ?? '', true).codigo;
+  return !(codigo && CODIGOS_DO_PACIENTE.has(codigo));
 }
 
 /** Falhas em massa (só Doutor Digital): muitas mensagens nossas falhando ao mesmo tempo costumam ser a conta, não os pacientes. Um aviso por conta por hora. */

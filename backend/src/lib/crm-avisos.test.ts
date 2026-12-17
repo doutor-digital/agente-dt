@@ -160,9 +160,9 @@ test('primeiraFrase corta no 1º ponto final e nunca passa de 240 caracteres', (
 
 // ── PR C: pagamento, agenda e sistema ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
-test('PAGAMENTO: «conferir-pagamento» é urgente, «pagou-antecipado» não; só com movimento nos últimos 30 min; conferir repete no dia seguinte, «pagou» uma vez só', () => {
+test('PAGAMENTO: «conferir-pagamento» é urgente, «pagou-antecipado» não; só com movimento nos últimos 30 min; os dois avisam UMA vez por conversa (a etiqueta fica lá até alguém tirar: conversa do dia 3 não repete o alarme)', () => {
   const [c] = detectar(conversa({ labels: ['conferir-pagamento'], last_activity_at: seg(5 * MIN) }));
-  assert.deepEqual([c!.tipo, c!.urgente, c!.titulo, c!.grupo, c!.chave], ['pagamento', true, 'Comprovante do sinal', 'pacientes', 'pagamento:3106:conferir:2026-12-17']);
+  assert.deepEqual([c!.tipo, c!.urgente, c!.titulo, c!.grupo, c!.chave], ['pagamento', true, 'Comprovante do sinal', 'pacientes', 'pagamento:3106:conferir']);
   assert.match(c!.texto, /Confira se o dinheiro entrou/);
   const [p] = detectar(conversa({ labels: ['pagou-antecipado'], last_activity_at: seg(5 * MIN) }));
   assert.deepEqual([p!.tipo, p!.urgente, p!.titulo, p!.chave], ['pagamento', false, 'Sinal pago', 'pagamento:3106:pago']);
@@ -202,9 +202,17 @@ test('SISTEMA na conta: falha de pagamento da Meta (131042) vira aviso SÓ da Do
   assert.deepEqual(tipos(l).sort(), ['nao_enviada', 'sistema_pagamento_meta']);
   const s = l.find((a) => a.tipo === 'sistema_pagamento_meta')!;
   assert.deepEqual([s.grupo, s.alcance, s.urgente, s.conversaId, s.atribuidoId, s.chave], ['sistema', 'dd', true, null, null, 'sistema_pagamento_meta:2026-12-17']);
-  assert.match(s.texto, /131042/); assert.ok(!/\d{8,}/.test(JSON.stringify(s)));
+  assert.match(s.texto, /131042/); assert.ok(!/\d{8,}/.test(JSON.stringify(s))); assert.equal(s.contatoNome, null, 'aviso da CONTA: o nome de um paciente qualquer não vai junto');
   assert.deepEqual(tipos(detectar(conversa({}, { id: 71, message_type: 1, status: 'failed', created_at: seg(5 * MIN), content_attributes: { external_error: '130472: x' } }))), ['nao_enviada'], 'outro código não é pagamento');
   assert.equal(A.avisoFalhasEmMassa(4, AGORA, SP), null);
   const m = A.avisoFalhasEmMassa(7, AGORA, SP)!;
   assert.deepEqual([m.tipo, m.alcance, m.urgente, m.titulo, m.chave], ['sistema_falhas_em_massa', 'dd', true, '7 mensagens não saíram agora', 'sistema_falhas_em_massa:2026-12-17T12']);
+});
+
+test('falhaDaConta (para «falhas em massa»): só falha recente que aponta para a conta ou o número; janela de 24 h, número sem WhatsApp, bloqueio do paciente e Instagram «Human Agent» são do PACIENTE', () => {
+  const f = (erro: string | null, extra: Record<string, unknown> = {}) => ler(conversa({}, { id: 1, message_type: 1, private: false, status: 'failed', created_at: seg(5 * MIN), content_attributes: erro === null ? {} : { external_error: erro }, ...extra }));
+  for (const conta of ['131031: x', '(#131042) x', 'Net::ReadTimeout with #<TCPSocket:(closed)>', null, '(#131000) Something went wrong', '(#131048) spam']) assert.equal(A.falhaDaConta(f(conta), AGORA), true, String(conta));
+  for (const paciente of ["130472: User's number is part of an experiment", '(#131047) Re-engagement', '131026: x', '(#131049) x', '(#131050) x', '(#131056) x', "10 - To use 'Human Agent', your use"]) assert.equal(A.falhaDaConta(f(paciente), AGORA), false, paciente);
+  assert.equal(A.falhaDaConta(f('131031: x', { created_at: seg(2 * 3_600_000) }), AGORA), false, 'falha de mais de 1 h já é passado');
+  assert.equal(A.falhaDaConta(ler(conversa({ status: 'resolved' }, { id: 1, message_type: 1, status: 'failed', created_at: seg(5 * MIN) })), AGORA), false);
 });

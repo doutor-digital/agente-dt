@@ -144,8 +144,20 @@ test('SISTEMA: a tela «Números» vira avisos (desconectado: gerência; parado:
   assert.equal((await varrerConta(7, p)).novos, 1); assert.deepEqual(gravados[0]!.chaves, ['sistema_numero_caiu:5:2026-12-17']);
   const ruim = portas([[esperando(1)]], { tela: async () => { throw new Error('Evolution fora'); } });
   assert.deepEqual(await varrerConta(7, ruim.p), { lidas: 1, novos: 1 });
-  const falha = (id: number) => conv(id, { last_non_activity_message: { id: id * 10, message_type: 1, private: false, status: 'failed', created_at: seg(2 * 60_000), content_attributes: { external_error: '130472: x' } } });
-  const quatro = portas([[1, 2, 3, 4].map(falha)]); assert.equal((await varrerConta(7, quatro.p)).novos, 4);
-  const cinco = portas([[1, 2, 3, 4, 5].map(falha)]); assert.equal((await varrerConta(7, cinco.p)).novos, 6);
+  const falha = (id: number, erro = '131031: x') => conv(id, { last_non_activity_message: { id: id * 10, message_type: 1, private: false, status: 'failed', created_at: seg(2 * 60_000), content_attributes: { external_error: erro } } });
+  const quatro = portas([[1, 2, 3, 4].map((i) => falha(i))]); assert.equal((await varrerConta(7, quatro.p)).novos, 4);
+  const cinco = portas([[1, 2, 3, 4, 5].map((i) => falha(i))]); assert.equal((await varrerConta(7, cinco.p)).novos, 6);
   assert.ok(cinco.gravados[0]!.chaves.includes('sistema_falhas_em_massa:2026-12-17T12'));
+  const doPaciente = portas([[1, 2, 3, 4, 5, 6].map((i) => falha(i, '130472: x'))]); assert.equal((await varrerConta(7, doPaciente.p)).novos, 6, 'seis falhas de PACIENTE (grupo de teste da Meta) não são «a conta caiu»');
+});
+
+test('o mesmo fato visto 3 vezes na rodada (3 conversas com falha de pagamento da Meta) grava UM aviso de conta; a tela lenta não segura as outras fontes (teto de tempo)', async () => {
+  const pg = (id: number) => conv(id, { last_non_activity_message: { id: id * 10, message_type: 1, private: false, status: 'failed', created_at: seg(2 * 60_000), content_attributes: { external_error: '(#131042) x' } } });
+  const { p, gravados } = portas([[pg(1), pg(2), pg(3)]]);
+  await varrerConta(7, p);
+  assert.equal(gravados[0]!.chaves.filter((k) => k.startsWith('sistema_pagamento_meta')).length, 1);
+  assert.equal(new Set(gravados[0]!.chaves).size, gravados[0]!.chaves.length, 'nenhuma chave repetida no lote');
+  const presa = portas([[esperando(1)]], { tela: () => new Promise(() => {}) });
+  const t0 = Date.now(); const r = await varrerConta(7, presa.p, 50);
+  assert.deepEqual(r, { lidas: 1, novos: 1 }); assert.ok(Date.now() - t0 < 1500, 'seguiu sem esperar a tela para sempre');
 });
