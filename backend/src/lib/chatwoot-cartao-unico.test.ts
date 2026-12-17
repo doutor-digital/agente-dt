@@ -453,8 +453,9 @@ test('1ª junção: conversa NOVA da caixa 2 marcada «Agendado» antes da 1ª p
 });
 
 test('1ª junção: DUAS consultas futuras diferentes = conflito real: NÃO copia nada, deixa como está nas duas e conta o conflito no log', async () => {
-  const a = { etapa: 'Agendado', data_consulta: '2026-12-16', hora_consulta: '09:00' };
-  const b = { etapa: 'Agendado', data_consulta: '2026-12-18', hora_consulta: '14:00' };
+  // datas longe no futuro: o ciclo lê o relógio de verdade, e uma data fixa «de amanhã» vence (16/12/2026 venceu e quebrou a suíte)
+  const a = { etapa: 'Agendado', data_consulta: '2099-01-16', hora_consulta: '09:00' };
+  const b = { etapa: 'Agendado', data_consulta: '2099-01-18', hora_consulta: '14:00' };
   const p = planoDaPessoa([m(1, 3, 100, a), m(2, 10, 200, b)], HOJE)!;
   assert.equal(p.origem, 'conflito');
   assert.deepEqual(p.gravar, []);
@@ -468,7 +469,7 @@ test('1ª junção: DUAS consultas futuras diferentes = conflito real: NÃO copi
   const r = await cicloCartaoUnico(portas, [2, 10], 'ligado');
   assert.equal(gravacoes.length, 0);
   assert.equal(r.conflitosReais, 1);
-  assert.deepEqual(convs.map((c) => c.attrs.data_consulta), ['2026-12-16', '2026-12-18'], 'cada uma como estava');
+  assert.deepEqual(convs.map((c) => c.attrs.data_consulta), ['2099-01-16', '2099-01-18'], 'cada uma como estava');
 });
 
 test('hojeEmBelem: UTC−3', () => {
