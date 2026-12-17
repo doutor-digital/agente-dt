@@ -83,25 +83,27 @@ function montar(opcoes: { contas?: string; ligado?: boolean; store?: boolean } =
     addEventListener: (t: string, f: (e: Ev) => void) => void (ouv[t] ??= []).push(f),
     removeEventListener: (t: string, f: (e: Ev) => void) => void (ouv[t] = (ouv[t] ?? []).filter((x) => x !== f)),
   };
-  const copiados: string[] = []; const timers: Array<() => void> = [];
+  const copiados: string[] = []; const timers: Array<{ f: () => void; vivo: boolean }> = [];
   const estado = { ligado: opcoes.ligado ?? true, conta: 1 as number | null, chat: { id: 7, messages: [] as Array<Record<string, unknown>> } as { id: number; messages: Array<Record<string, unknown>> } | null };
   const nav = { clipboard: { writeText: (t: string) => { copiados.push(t); return Promise.resolve(); } } };
   const chave = opcoes.contas === undefined ? {} : { [CHAVE]: opcoes.contas };
   const codigo = logicaMotivoFalhaJs(chave) + '; return { atualizar: atualizarMotivoFalha, limpar: limparMotivoFalha, bloco: mfBlocoMenu, caixa: function(){ return mfCaixa; } };';
-  const api = new Function('document', 'window', 'navigator', 'setTimeout', 'contaDaUrl', 'ligado', 'conversa', 'txt', codigo)(
-    doc, janela, nav, (f: () => void) => { timers.push(f); return timers.length; }, () => estado.conta, () => estado.ligado, () => (opcoes.store === false ? null : estado.chat), (e: El) => e.textContent.trim(),
+  const api = new Function('document', 'window', 'navigator', 'setTimeout', 'clearTimeout', 'contaDaUrl', 'ligado', 'conversa', 'txt', codigo)(
+    doc, janela, nav, (f: () => void) => { timers.push({ f, vivo: true }); return timers.length; }, (id: number) => { if (timers[id - 1]) timers[id - 1]!.vivo = false; }, () => estado.conta, () => estado.ligado, () => (opcoes.store === false ? null : estado.chat), (e: El) => e.textContent.trim(),
   ) as { atualizar(): void; limpar(): void; bloco(c: El): El | null; caixa(): El | null };
   const disparar = (tipo: string, ev: Ev) => (ouv[tipo] ?? []).forEach((f) => f(ev));
-  return { html, body, janela, ouv, api, estado, copiados, timers, disparar };
+  /** deixa o tempo passar: roda o que está agendado e ainda não foi cancelado */
+  const correr = () => { for (const t of timers.splice(0)) if (t.vivo) t.f(); };
+  return { html, body, janela, ouv, api, estado, copiados, timers, disparar, correr };
 }
 /** Uma mensagem que falhou: contêiner + «!» (+ ⚠ do Chatwoot). `erro` vai para a loja e, se `soDom`, só para o texto cru do ⚠. */
-function mensagem(m: ReturnType<typeof montar>, id: number, erro: string | null, o: { soDom?: boolean } = {}) {
+function mensagem(m: ReturnType<typeof montar>, id: number, erro: string | null, o: { soDom?: boolean; semFalha?: boolean } = {}) {
   const c = new El('li'); c.className = 'message-bubble-container'; c.atrs['data-message-id'] = String(id);
   const bolha = new El('span'); bolha.atrs['data-dd-nao-saiu-bolha'] = '1'; bolha.ancestral = { '[data-dd-nao-saiu-bolha]': bolha, '.message-bubble-container': c }; c.appendChild(bolha);
   const tri = new El('div'); tri.className = 'relative group'; tri.ancestral = { '.message-bubble-container .text-n-ruby-11 .relative.group': tri, '.message-bubble-container': c }; c.appendChild(tri);
   const cru = new El('div'); cru.className = 'absolute'; cru.textContent = erro ?? ''; tri.appendChild(cru);
   c.consultas['.text-n-ruby-11 .relative.group > div.absolute'] = erro !== null && o.soDom ? cru : null;
-  (m.estado.chat as { messages: Array<Record<string, unknown>> }).messages.push({ id, message_type: 1, status: 3, content_attributes: erro !== null && !o.soDom ? { external_error: erro } : {} });
+  (m.estado.chat as { messages: Array<Record<string, unknown>> }).messages.push({ id, message_type: 1, status: o.semFalha ? 'sent' : 3, content_attributes: erro !== null && !o.soDom ? { external_error: erro } : {} });
   return { c, bolha, tri, interno: new El('span') };
 }
 const sobre = (m: ReturnType<typeof montar>, alvo: El, de?: El) => m.disparar('mouseover', { target: alvo, relatedTarget: de ?? null });
@@ -137,7 +139,8 @@ test('mouse em cima do «!»: abre a caixinha com Motivo, O que fazer e o códig
   assert.equal(cx.getAttribute('role'), 'dialog');
   const x = parseFloat(cx.style.left!), y = parseFloat(cx.style.top!);
   assert.ok(x >= 8 && x + 330 <= 1440 - 8 && y >= 8 && y + 220 <= 900 - 8, `${x},${y}`);
-  saiu(m, bolha); assert.equal(cx.hidden, true);
+  saiu(m, bolha); assert.equal(cx.hidden, false, 'sai com atraso de 250 ms: dá tempo de o mouse chegar na caixa');
+  m.correr(); assert.equal(cx.hidden, true);
 });
 
 test('mouse em cima do ⚠ do Chatwoot abre a MESMA caixinha; ao entrar na própria caixa ela não fecha', () => {
@@ -145,11 +148,13 @@ test('mouse em cima do ⚠ do Chatwoot abre a MESMA caixinha; ao entrar na próp
   const { tri } = mensagem(m, 1, '(#131000) Something went wrong');
   sobre(m, tri); const cx = m.api.caixa()!; assert.ok(!cx.hidden); assert.ok(cx.textContent.includes('131000 · Something went wrong'));
   saiu(m, tri, cx); assert.equal(cx.hidden, false, 'indo para a caixa, fica');
-  saiu(m, tri, new El('div')); assert.equal(cx.hidden, true);
+  saiu(m, tri, new El('div')); m.correr(); assert.equal(cx.hidden, true);
+  sobre(m, tri); saiu(m, tri, new El('div')); sobre(m, tri); m.correr(); assert.equal(cx.hidden, false, 'voltou ao ícone dentro do atraso: cancela o fechamento');
+  saiu(m, tri, new El('div')); sobre(m, cx.achar('h3')!); m.correr(); assert.equal(cx.hidden, false, 'entrou na caixa (atravessando a folga): fica');
 });
 
-test('sem mouse (celular, «hover: none»): passar o «dedo» não abre a caixa; o toque no ⚠ abre e fixa, e o toque no «!» deixa para o menu', () => {
-  const m = montar(); (m.janela as unknown as { matchMedia: (q: string) => { matches: boolean } }).matchMedia = (q) => ({ matches: q === '(hover: none)' });
+test('sem mouse (celular, «any-hover: none»): passar o «dedo» não abre a caixa; o toque no ⚠ abre e fixa, e o toque no «!» deixa para o menu', () => {
+  const m = montar(); (m.janela as unknown as { matchMedia: (q: string) => { matches: boolean } }).matchMedia = (q) => ({ matches: q === '(any-hover: none)' });
   m.api.atualizar(); const { tri, bolha } = mensagem(m, 1, ERRO);
   sobre(m, tri); sobre(m, bolha); assert.equal(m.api.caixa(), null, 'nenhum hover');
   clicar(m, tri); assert.equal(m.api.caixa()!.hidden, false); clicar(m, bolha); assert.equal(m.api.caixa()!.hidden, true);
@@ -161,7 +166,7 @@ test('a caixa nunca cobre o próprio ícone (em cima, senão embaixo, senão ao 
   const caso = (top: number, bottom: number, altura: number) => {
     const m = montar(); m.api.atualizar(); const { tri } = mensagem(m, 1, ERRO);
     tri.rect = { left: 1300, right: 1330, top, bottom };
-    sobre(m, tri); const cx = m.api.caixa()!; cx.offsetHeight = altura; sobre(m, new El('p')); saiu(m, tri); sobre(m, tri);
+    sobre(m, tri); const cx = m.api.caixa()!; cx.offsetHeight = altura; sobre(m, new El('p')); saiu(m, tri); m.correr(); sobre(m, tri);
     const x = parseFloat(cx.style.left!), y = parseFloat(cx.style.top!);
     return { m, cx, tri, x, y, cobre: x < 1330 && x + 330 > 1300 && y < bottom && y + altura > top };
   };
@@ -170,7 +175,7 @@ test('a caixa nunca cobre o próprio ícone (em cima, senão embaixo, senão ao 
   const ao = caso(400, 430, 860); assert.equal(ao.cobre, false); assert.ok(ao.x + 330 <= 1300, 'ao lado');
   // saiu da caixa para fora: fecha; da caixa de volta para o ícone: fica
   const { m, cx, tri } = em;
-  m.disparar('mouseout', { target: cx.achar('h3')!, relatedTarget: new El('div') }); assert.equal(cx.hidden, true, 'fechou ao sair da caixa');
+  m.disparar('mouseout', { target: cx.achar('h3')!, relatedTarget: new El('div') }); m.correr(); assert.equal(cx.hidden, true, 'fechou ao sair da caixa');
   sobre(m, tri); assert.equal(cx.hidden, false);
   m.disparar('mouseout', { target: cx.achar('h3')!, relatedTarget: tri }); assert.equal(cx.hidden, false, 'de volta ao ícone: fica');
 });
@@ -183,7 +188,7 @@ test('toque/clique no ⚠ fixa a caixinha (o mouse saindo não fecha); clicar de
   clicar(m, tri); assert.equal(cx.hidden, true, '2º clique no ⚠ fecha');
   clicar(m, tri); assert.equal(cx.hidden, false); clicar(m, new El('p')); assert.equal(cx.hidden, true, 'clique fora');
   clicar(m, tri); m.disparar('keydown', { key: 'Enter' }); assert.equal(cx.hidden, false); m.disparar('keydown', { key: 'Escape' }); assert.equal(cx.hidden, true, 'Esc');
-  clicar(m, tri); m.disparar('scroll', {}); assert.equal(cx.hidden, true, 'rolar a conversa');
+  clicar(m, tri); m.disparar('scroll', { target: cx.achar('ul')! }); assert.equal(cx.hidden, false, 'rolar DENTRO da caixa (celular) não fecha'); m.disparar('scroll', { target: new El('div') }); assert.equal(cx.hidden, true, 'rolar a conversa fecha');
   clicar(m, tri); clicar(m, cx.achar('h3')!); assert.equal(cx.hidden, false, 'clicar DENTRO da caixa não fecha');
 });
 
@@ -203,7 +208,7 @@ test('«Copiar» leva o código + o texto original (para o suporte) e confirma p
   const bt = m.api.caixa()!.todos().find((e) => e.tag === 'button')!;
   bt.ancestral['[data-dd-mf-copiar]'] = bt; clicar(m, bt);
   assert.deepEqual(m.copiados, ["130472 · User's number is part of an experiment"]);
-  assert.equal(bt.textContent, 'Copiado'); m.timers.shift()!(); assert.equal(bt.textContent, 'Copiar');
+  assert.equal(bt.textContent, 'Copiado'); m.correr(); assert.equal(bt.textContent, 'Copiar');
   assert.equal(m.api.caixa()!.hidden, false, 'copiar não fecha');
 });
 
@@ -215,13 +220,19 @@ test('sem a loja do Vue lê o texto cru do próprio ⚠ do Chatwoot; sem nenhum 
   sobre(m2, s.tri); assert.ok(m2.api.caixa()!.textContent.includes('não mandou o motivo') && m2.api.caixa()!.textContent.includes('sem código'));
 });
 
+test('o «!» de uma mensagem que NÃO falhou (só sem confirmação de entrega): «ainda sem confirmação», sem mandar reenviar', () => {
+  const m = montar(); m.api.atualizar(); const { c } = mensagem(m, 5, null, { semFalha: true });
+  const t = m.api.bloco(c)!.textContent;
+  assert.ok(t.includes('ainda não confirmou a entrega') && t.includes('não mandar duas vezes') && !t.includes('Tente de novo'), t);
+});
+
 test('content_attributes como texto JSON (guardado duas vezes pelo Chatwoot) também é lido; texto de erro nunca vira HTML', () => {
   const m = montar(); m.api.atualizar();
   const { tri } = mensagem(m, 1, null);
   m.estado.chat!.messages[0]!.content_attributes = JSON.stringify({ external_error: '(#131026) Message undeliverable' });
   sobre(m, tri); assert.ok(m.api.caixa()!.textContent.includes('não conseguiu entregar'));
   m.estado.chat!.messages[0]!.content_attributes = { external_error: '<img src=x onerror=alert(1)>' };
-  saiu(m, tri); sobre(m, tri);
+  saiu(m, tri); m.correr(); sobre(m, tri);
   const cx = m.api.caixa()!; assert.ok(cx.textContent.includes('<img src=x onerror=alert(1)>'), 'aparece como TEXTO');
   assert.ok(cx.todos().every((e) => e.tag !== 'img'), 'e nunca como elemento');
 });

@@ -9,6 +9,7 @@ import {
   META_SEM_DETALHE,
   MOTIVOS_META,
   PADROES_TEXTO,
+  SEM_CONFIRMACAO,
   SEM_MOTIVO,
   logicaMotivoFalhaCliente,
   motivoDaFalha,
@@ -16,10 +17,11 @@ import {
   semNumerosLongos,
 } from './falha-envio-motivo.js';
 
-type Cliente = { traduzir(cru: unknown): ReturnType<typeof motivoDaFalha>; separar(cru: unknown): { codigo: string | null; texto: string } };
+type Cliente = { traduzir(cru: unknown, falhou?: boolean): ReturnType<typeof motivoDaFalha>; separar(cru: unknown): { codigo: string | null; texto: string; estilo: string | null } };
 const cliente = new Function(logicaMotivoFalhaCliente())() as Cliente;
 
 // os códigos pedidos no brief (17/12), conferidos na documentação oficial da Cloud API
+const ERRO = "130472: User's number is part of an experiment";
 const PEDIDOS = ['130472', '131047', '131026', '131049', '131042', '131048', '131056', '130429', '132000', '132001', '132005', '132007', '132012', '132015', '132016', '131051', '131052', '131053', '131031', '368', '131000'];
 
 // formatos REAIS medidos em produção (90 dias, 9 falhas no CRM inteiro)
@@ -90,8 +92,29 @@ test('o texto que sobe para o suporte NUNCA leva telefone (≥ 9 dígitos), mas 
   assert.ok(!/\d{7,}/.test(m.tecnico) && !m.tecnico.includes('99102'), m.tecnico);
   assert.ok(m.tecnico.startsWith('131026 · '));
   assert.ok(motivoDaFalha('x'.repeat(5000)).tecnico.length <= 300);
-  assert.deepEqual(separarCodigo('130472: a: b'), { codigo: '130472', texto: 'a: b' });
-  assert.deepEqual(separarCodigo('130472'), { codigo: null, texto: '130472' }, 'só o número, sem «:», não é código (não chuta)');
+  assert.deepEqual(separarCodigo('130472: a: b'), { codigo: '130472', texto: 'a: b', estilo: 'meta' });
+  assert.deepEqual(separarCodigo('10 - x'), { codigo: '10', texto: 'x', estilo: 'grafo' });
+  assert.deepEqual(separarCodigo('130472'), { codigo: null, texto: '130472', estilo: null }, 'só o número, sem «:», não é código (não chuta)');
+  assert.equal(separarCodigo('2026-12-17 deu erro').codigo, null, 'data não é código: o separador precisa de espaço depois');
+  assert.equal(separarCodigo('404: Not Found').estilo, 'grafo', 'status HTTP não é da Meta');
+});
+
+test('erro de OUTRO serviço não vira «A Meta recusou»: status HTTP, 5xx e timeout só em texto de rede; timeout dentro de erro da Meta fica com o texto da Meta', () => {
+  for (const e of ['500 - Internal Server Error', '503: Service Unavailable', '502 Bad Gateway', 'Net::HTTPFatalError: 503 "Service Unavailable"']) {
+    const m = motivoDaFalha(e); assert.match(m.porque, /serviço de envio não estava no ar/, e); assert.equal(m.conhecido, true);
+  }
+  const x = motivoDaFalha('404: Not Found'); assert.equal(x.porque, ERRO_SEM_CODIGO.porque); assert.equal(x.codigo, '404'); assert.equal(x.conhecido, false);
+  const t = motivoDaFalha('(#131055) request timed out'); assert.equal(t.porque, META_SEM_DETALHE.porque, 'a Meta manda: não é o «Não oficial»');
+  assert.match(motivoDaFalha('Net::OpenTimeout').porque, /Não oficial/);
+  assert.equal(motivoDaFalha('request timed out').porque, ERRO_SEM_CODIGO.porque, 'timeout genérico sem Net:: não presume o «Não oficial»');
+});
+
+test('o «!» SEM falha (só sem confirmação de entrega) não manda reenviar: texto de «ainda sem confirmação»', () => {
+  const m = motivoDaFalha('', false);
+  assert.equal(m.porque, SEM_CONFIRMACAO.porque); assert.equal(m.tecnico, 'sem confirmação de entrega');
+  assert.ok(m.fazer.some((f) => /não mandar duas vezes/.test(f)) && !m.fazer.some((f) => /Tente de novo/.test(f)));
+  assert.equal(motivoDaFalha('', true).porque, SEM_MOTIVO.porque, 'com falha e sem erro: o texto de antes');
+  assert.equal(motivoDaFalha(ERRO, false).codigo, '130472', 'com erro gravado o erro manda, qualquer que seja o status');
 });
 
 test('o código só vale no COMEÇO do texto: um número no meio nunca vira código', () => {
@@ -108,7 +131,9 @@ test('PARIDADE: a versão do navegador e a do servidor dão o mesmo resultado em
     'Failed to open TCP connection to evolution:8080 (Connection refused)', 'Net::OpenTimeout', 'execution expired',
     '(#131026) Message undeliverable to 5563991021043', 'x'.repeat(500), "130472: User's number is part of an experiment",
   ];
-  for (const c of casos) assert.deepEqual(JSON.parse(JSON.stringify(cliente.traduzir(c))), JSON.parse(JSON.stringify(motivoDaFalha(c))), `entrada ${JSON.stringify(c)?.slice(0, 80)}`);
+  casos.push('500 - Internal Server Error', '404: Not Found', '503: Service Unavailable', '(#131055) request timed out', 'request timed out', '2026-12-17 deu erro', '10 - outro erro do grafo');
+  for (const c of casos) for (const falhou of [true, false]) assert.deepEqual(JSON.parse(JSON.stringify(cliente.traduzir(c, falhou))), JSON.parse(JSON.stringify(motivoDaFalha(c, falhou))), `entrada ${JSON.stringify(c)?.slice(0, 80)} falhou=${falhou}`);
+  assert.deepEqual(JSON.parse(JSON.stringify(cliente.traduzir('x'))), JSON.parse(JSON.stringify(motivoDaFalha('x', true))), 'sem o 2º argumento vale «falhou»');
   assert.equal(PADROES_TEXTO.length, 3);
 });
 

@@ -1266,7 +1266,7 @@ const MODO_JS = String.raw`(function(){
         fecharNaoSaiu(); abrirNovaConversa(outro.cx);
       });
       popNaoSaiu.appendChild(b);
-      var d = document.createElement('div'); d.textContent = 'O texto é copiado: cole e envie.'; d.style.cssText = 'margin-top:6px;font-size:12px;color:#54656f'; popNaoSaiu.appendChild(d);
+      var d = document.createElement('div'); d.textContent = 'O texto é copiado: cole e envie.'; d.style.cssText = 'margin-top:6px;font-size:12px;color:var(--dd-wa-texto2,#54656f)'; popNaoSaiu.appendChild(d);
     }
     var w = window.innerWidth || 360;
     var h = window.innerHeight || 640;

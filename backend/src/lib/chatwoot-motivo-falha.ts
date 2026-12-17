@@ -11,6 +11,7 @@
  *  - fecha com clique fora, Esc ou rolando a conversa.
  * O erro vem da loja do Vue (`content_attributes.external_error` da mensagem, a mesma que desenha o «!»); se a loja não tiver, lê o texto do DOM do `MessageError` do Chatwoot.
  * A tradução mora em `falha-envio-motivo.ts` (uma tabela só, reaproveitada pelo servidor).
+ * O «!» também aparece quando a mensagem NÃO falhou mas a entrega não foi confirmada (sem `source_id` há mais de 1 min): aí o texto é «ainda sem confirmação» e não manda reenviar.
  *
  * Chave: vale nas contas do modo WhatsApp. `CHATWOOT_MOTIVO_FALHA_CONTAS` (opcional) restringe: `2,5` só nessas; definida e vazia = desligado.
  * Bloco INDEPENDENTE dentro do modo (`try{}catch{}` em cada ponto de chamada); seletores do Chatwoot 4.19.1 que falham «aberto» (sem efeito, nunca sem tela).
@@ -58,26 +59,30 @@ ${P} [data-dd-nao-saiu-pop] [data-dd-mf-motivo] code{display:block;margin-top:6p
  * Nada de MutationObserver próprio: a marca `data-dd-mf` e a limpeza acontecem na passada do modo (`atualizarMotivoFalha`).
  */
 export const GLUE_MOTIVO_FALHA_JS = String.raw`
-  var mfAtivo = false, mfCaixa = null, mfFixa = false, mfAlvo = null, mfOuvintes = false, MF_BOLHA = '[data-dd-nao-saiu-bolha]', MF_TRIANGULO = '.message-bubble-container .text-n-ruby-11 .relative.group';
+  var mfAtivo = false, mfCaixa = null, mfFixa = false, mfAlvo = null, mfOuvintes = false, mfFecharT = 0, MF_BOLHA = '[data-dd-nao-saiu-bolha]', MF_TRIANGULO = '.message-bubble-container .text-n-ruby-11 .relative.group';
   function mfLigado(){ var c = contaDaUrl(); return ligado() && (MF_CONTAS === null || (c !== null && MF_CONTAS.indexOf(c) >= 0)); }
   function mfEl(tag, cls, t){ var e = document.createElement(tag); if (cls) e.className = cls; if (t != null) e.textContent = t; return e; }
-  // o erro da mensagem: 1º a loja do Vue (a mesma que marca o «!»); 2º o texto que o próprio Chatwoot desenha no ⚠
-  function mfCru(c){
+  // o erro da mensagem: 1º a loja do Vue (a mesma que marca o «!»); 2º o texto que o próprio Chatwoot desenha no ⚠. falhou = status «failed»
+  function mfInfo(c){
+    var r = { cru: '', falhou: true };
     try {
       var chat = conversa(), id = c && c.getAttribute ? c.getAttribute('data-message-id') : null;
       if (chat && chat.messages && id) {
         for (var k = 0; k < chat.messages.length; k++) {
-          if (String(chat.messages[k].id) !== id) continue;
-          var ca = chat.messages[k].content_attributes;
+          var m = chat.messages[k]; if (String(m.id) !== id) continue;
+          r.falhou = m.status === 'failed' || m.status === 3;
+          var ca = m.content_attributes;
           if (typeof ca === 'string') { try { ca = JSON.parse(ca); } catch (e) { ca = null; } }
           var er = ca && (ca.external_error || ca.externalError);
-          if (typeof er === 'string' && er) return er;
+          if (typeof er === 'string' && er) { r.cru = er; return r; }
           break;
         }
       }
     } catch (e) {}
-    try { var d = c && c.querySelector && c.querySelector('.text-n-ruby-11 .relative.group > div.absolute'); return d ? txt(d) : ''; } catch (e) { return ''; }
+    try { var d = c && c.querySelector && c.querySelector('.text-n-ruby-11 .relative.group > div.absolute'); if (d) r.cru = txt(d); } catch (e) {}
+    return r;
   }
+  function mfMotivo(c){ var i = mfInfo(c); return LMF.traduzir(i.cru, i.falhou); }
   function mfPintar(cx, mot){
     while (cx.firstChild) cx.removeChild(cx.firstChild);
     cx.appendChild(mfEl('h3', '', '⚠ Por que não foi enviada'));
@@ -93,9 +98,11 @@ export const GLUE_MOTIVO_FALHA_JS = String.raw`
     mfCaixa = mfEl('div'); mfCaixa.setAttribute('data-dd-mf-caixa', '1'); mfCaixa.setAttribute('role', 'dialog'); mfCaixa.setAttribute('aria-label', 'Por que não foi enviada'); mfCaixa.hidden = true;
     document.body.appendChild(mfCaixa); return mfCaixa;
   }
-  function mfEsconder(){ if (mfCaixa) mfCaixa.hidden = true; mfAlvo = null; }
+  function mfEsconder(){ clearTimeout(mfFecharT); if (mfCaixa) mfCaixa.hidden = true; mfAlvo = null; }
+  // sair do ícone fecha com 250 ms de atraso: dá tempo de o mouse atravessar a folga até a caixa (e chegar no «Copiar»); entrar de novo no ícone ou na caixa cancela
+  function mfAgendarFechar(){ clearTimeout(mfFecharT); mfFecharT = setTimeout(function(){ if (!mfFixa) mfEsconder(); }, 250); }
   function mfMostrar(g){
-    var cx = mfCaixaNo(); mfPintar(cx, LMF.traduzir(mfCru(g.c))); cx.hidden = false; mfAlvo = g.alvo;
+    var cx = mfCaixaNo(); mfPintar(cx, mfMotivo(g.c)); cx.hidden = false; mfAlvo = g.alvo;
     var r = g.alvo.getBoundingClientRect(), w = cx.offsetWidth || 330, h = cx.offsetHeight || 200, W = window.innerWidth || 360, H = window.innerHeight || 640, x, y;
     // nunca por cima do próprio ícone (o mouse cairia na caixa e ela não fecharia): em cima, senão embaixo, senão ao lado
     if (g.lado === 'esq') { x = r.left - w - 10; y = r.top - 12; if (x < 8) x = r.right + 10; }
@@ -113,23 +120,23 @@ export const GLUE_MOTIVO_FALHA_JS = String.raw`
   // o bloco «Motivo / O que fazer / código» que entra no menu «Reenviar pelo …» do «!» (chamado por abrirNaoSaiu)
   function mfBlocoMenu(c){
     if (!mfLigado() || !document.documentElement.hasAttribute('data-dd-mf')) return null;
-    var mot = LMF.traduzir(mfCru(c)), d = mfEl('div'); d.setAttribute('data-dd-mf-motivo', '1');
+    var mot = mfMotivo(c), d = mfEl('div'); d.setAttribute('data-dd-mf-motivo', '1');
     d.appendChild(mfEl('b', '', 'Motivo')); d.appendChild(document.createTextNode(mot.porque));
     d.appendChild(mfEl('b', '', 'O que fazer')); d.appendChild(document.createTextNode(mot.fazer.join(' ')));
     d.appendChild(mfEl('code', '', mot.tecnico));
     return d;
   }
   // celular/tablet (sem mouse): o «hover» que o navegador inventa no toque não abre a caixa (ela cairia por cima do ícone tocado); lá vale o toque (clique)
-  function mfSemMouse(){ try { return !!(window.matchMedia && window.matchMedia('(hover: none)').matches); } catch (x) { return false; } }
-  function mfSobre(e){ try { if (mfFixa || !mfLigado() || mfSemMouse()) return; var g = mfGatilho(e.target); if (g && !(mfAlvo === g.alvo && mfCaixa && !mfCaixa.hidden)) mfMostrar(g); } catch (x) {} }
+  function mfSemMouse(){ try { return !!(window.matchMedia && window.matchMedia('(any-hover: none)').matches); } catch (x) { return false; } }
+  function mfSobre(e){ try { if (mfFixa || !mfLigado() || mfSemMouse()) return; if (mfCaixa && !mfCaixa.hidden && mfCaixa.contains && mfCaixa.contains(e.target)) { clearTimeout(mfFecharT); return; } var g = mfGatilho(e.target); if (g) { clearTimeout(mfFecharT); if (!(mfAlvo === g.alvo && mfCaixa && !mfCaixa.hidden)) mfMostrar(g); } } catch (x) {} }
   function mfSai(e){
     try {
       if (mfFixa || !mfCaixa || mfCaixa.hidden) return;
       var p = e.relatedTarget, g = mfGatilho(e.target), dentro = !!(mfCaixa.contains && mfCaixa.contains(e.target));
       if (!g && !dentro) return;
-      // saiu do ícone para a caixa, ou da caixa de volta para o ícone: fica; saiu para qualquer outro lugar: fecha
+      // saiu do ícone para a caixa, ou da caixa de volta para o ícone: fica; saiu para qualquer outro lugar: fecha (com o atraso)
       if (p && ((mfCaixa.contains && mfCaixa.contains(p)) || (mfAlvo && mfAlvo.contains && mfAlvo.contains(p)))) return;
-      mfEsconder();
+      mfAgendarFechar();
     } catch (x) {}
   }
   function mfClique(e){
@@ -149,7 +156,7 @@ export const GLUE_MOTIVO_FALHA_JS = String.raw`
     } catch (x) {}
   }
   function mfTecla(e){ try { if (e.key === 'Escape' && mfCaixa && !mfCaixa.hidden) { mfFixa = false; mfEsconder(); } } catch (x) {} }
-  function mfRolou(){ try { if (mfCaixa && !mfCaixa.hidden) { mfFixa = false; mfEsconder(); } } catch (x) {} }
+  function mfRolou(e){ try { if (!mfCaixa || mfCaixa.hidden) return; if (e && e.target && mfCaixa.contains && mfCaixa.contains(e.target)) return; mfFixa = false; mfEsconder(); } catch (x) {} } // rolar DENTRO da caixa (celular, janela baixa) não a fecha
   function mfLigarOuvintes(){
     if (mfOuvintes || !window.addEventListener) return; mfOuvintes = true;
     window.addEventListener('mouseover', mfSobre, true); window.addEventListener('mouseout', mfSai, true);
@@ -162,7 +169,7 @@ export const GLUE_MOTIVO_FALHA_JS = String.raw`
       window.removeEventListener('click', mfClique, true); window.removeEventListener('keydown', mfTecla, true);
       window.removeEventListener('scroll', mfRolou, { capture: true });
     }
-    mfOuvintes = false; mfFixa = false; mfAlvo = null;
+    clearTimeout(mfFecharT); mfOuvintes = false; mfFixa = false; mfAlvo = null;
     if (mfCaixa && mfCaixa.parentNode) mfCaixa.parentNode.removeChild(mfCaixa); mfCaixa = null;
     document.documentElement.removeAttribute('data-dd-mf');
   }

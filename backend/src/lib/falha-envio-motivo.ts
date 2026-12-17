@@ -12,7 +12,7 @@
  * e o 130472 na página «Experiments» do WhatsApp (grupo de experimento de mensagens de MARKETING: a Meta não envia, não cobra, e repetir dá o mesmo erro).
  *
  * MÓDULO COMPARTILHADO: o `menu.js` (caixinha na tela da conversa, `chatwoot-motivo-falha.ts`) e o servidor (avisos do sino, PR seguinte) usam a MESMA tabela.
- * A tela só roda JavaScript puro, então `classificarJs()` é o mesmo algoritmo escrito para o navegador; o teste confere as duas versões contra os mesmos casos.
+ * A tela só roda JavaScript puro, então `logicaMotivoFalhaCliente()` é o mesmo algoritmo escrito para o navegador; o teste confere as duas versões contra os mesmos casos.
  *
  * Só texto: nada aqui lê banco, rede nem conversa. O texto original que sobe para o suporte tem os números longos (telefone) trocados por «…».
  */
@@ -116,6 +116,12 @@ export const SEM_MOTIVO: RegraMotivo = {
   fazer: ['Tente de novo (botão ↻) ou mande pelo outro número.', 'Se continuar, avise o suporte.'],
 };
 
+/** O «!» apareceu mas a mensagem NÃO falhou: só não voltou a confirmação de entrega (sem `source_id`) depois de 1 minuto. Pode estar atrasada ou já ter saído. */
+export const SEM_CONFIRMACAO: RegraMotivo = {
+  porque: 'O WhatsApp ainda não confirmou a entrega desta mensagem. Ela pode estar atrasada ou já ter chegado.',
+  fazer: ['Espere alguns minutos e veja se apareceu o ✓ ou se o paciente respondeu.', 'Só reenvie se continuar sem confirmação, para não mandar duas vezes.'],
+};
+
 /** Texto de erro sem código e que não reconhecemos. */
 export const ERRO_SEM_CODIGO: RegraMotivo = {
   porque: 'O envio falhou e o sistema não explicou o motivo.',
@@ -126,14 +132,14 @@ export const ERRO_SEM_CODIGO: RegraMotivo = {
 export const PADROES_TEXTO: ReadonlyArray<{ re: string; regra: RegraMotivo }> = [
   {
     // Evolution («Não oficial»): o Chatwoot não recebeu resposta a tempo. Medido: em 16/12 a mensagem falhou assim e DEPOIS saiu no celular (ver #823)
-    re: 'Net::(?:Read|Open|Write)Timeout|execution expired|timed? ?out',
+    re: 'Net::(?:Read|Open|Write)Timeout|Timeout::Error|execution expired',
     regra: {
       porque: 'O envio pelo número «Não oficial» demorou demais para responder. A mensagem pode ter saído mesmo assim.',
       fazer: ['Antes de reenviar, olhe no celular da unidade se a mensagem saiu, para não mandar duas vezes.', 'Se não saiu, tente de novo (botão ↻).', 'Se acontecer muito, avise o suporte com o texto abaixo.'],
     },
   },
   {
-    re: 'Failed to open TCP connection|ECONNREFUSED|ECONNRESET|SocketError|getaddrinfo|Connection (?:refused|reset)|Net::HTTPFatalError|503 Service',
+    re: 'Failed to open TCP connection|ECONNREFUSED|ECONNRESET|SocketError|getaddrinfo|Connection (?:refused|reset)|Net::HTTPFatalError|\\b50[0-4]\\b[^\\n]{0,40}(?:Server Error|Bad Gateway|Unavailable|Time-?out)',
     regra: {
       porque: 'O serviço de envio não estava no ar na hora. A mensagem não saiu.',
       fazer: ['Tente de novo em alguns minutos (botão ↻).', 'Se continuar, avise o suporte com o texto abaixo.'],
@@ -154,51 +160,63 @@ export function semNumerosLongos(texto: string): string {
   return texto.replace(/\+?\d[\d\s().-]{7,}\d/g, (m) => (m.replace(/\D/g, '').length >= 9 ? '…' : m));
 }
 
-const RE_COD = /^\s*(?:\(#?(\d{1,6})\)|#?(\d{1,6})\s*[:\-–])\s*([\s\S]*)$/;
+// «(#131000) texto» e «130472: texto» são o estilo da Meta; «10 - texto» é o do Instagram/Facebook. O separador precisa de espaço depois: «2026-12-17» não é código.
+const RE_COD = /^\s*(?:\(#?(\d{1,6})\)|#?(\d{1,6})\s*([:\-–])(?=\s|$))\s*([\s\S]*)$/;
+
+export type EstiloCodigo = 'meta' | 'grafo' | null;
+
+// «(#cod)» e «cod:» são da Meta, salvo número de status HTTP (400 a 599: «404: Not Found», «500 - Internal Server Error» vêm de outro serviço)
+const ehMeta = (parenteses: boolean, separador: string | undefined, codigo: string): boolean => (parenteses || separador === ':') && !/^[45]\d\d$/.test(codigo);
 
 /** Separa `130472: texto`, `(#131000) texto` e `10 - texto` em código e texto. Sem código no começo, o texto vai inteiro. */
-export function separarCodigo(cru: unknown): { codigo: string | null; texto: string } {
+export function separarCodigo(cru: unknown): { codigo: string | null; texto: string; estilo: EstiloCodigo } {
   const s = typeof cru === 'string' ? cru.trim().slice(0, 300) : '';
   const m = RE_COD.exec(s);
-  if (!m) return { codigo: null, texto: semNumerosLongos(s) };
-  return { codigo: String(m[1] ?? m[2]), texto: semNumerosLongos(m[3]!.trim()) };
+  if (!m) return { codigo: null, texto: semNumerosLongos(s), estilo: null };
+  return { codigo: String(m[1] ?? m[2]), texto: semNumerosLongos(m[4]!.trim()), estilo: ehMeta(m[1] !== undefined, m[3], String(m[1] ?? m[2])) ? 'meta' : 'grafo' };
 }
 
-/** A tradução de um `external_error`. Nunca lança; entrada vazia, de outro tipo ou desconhecida devolve uma resposta honesta. */
-export function motivoDaFalha(cru: unknown): MotivoTraduzido {
-  const { codigo, texto } = separarCodigo(cru);
+/**
+ * A tradução de um `external_error`. Nunca lança; entrada vazia, de outro tipo ou desconhecida devolve uma resposta honesta.
+ * `falhou` = a mensagem está em status «failed». Sem erro nenhum: falhou → «não mandou o motivo»; não falhou (só o «!» de sem confirmação) → «ainda sem confirmação».
+ * Código desconhecido só vira «A Meta recusou…» se veio no estilo da Meta; `500 - …` ou `404: …` de outro serviço não é culpa dela.
+ */
+export function motivoDaFalha(cru: unknown, falhou = true): MotivoTraduzido {
+  const { codigo, texto, estilo } = separarCodigo(cru);
   const tecnico = codigo && texto ? `${codigo} · ${texto}` : codigo ?? texto;
-  if (!codigo && !texto) return { ...SEM_MOTIVO, codigo: null, tecnico: 'sem código', conhecido: false };
+  if (!codigo && !texto) return { ...(falhou ? SEM_MOTIVO : SEM_CONFIRMACAO), codigo: null, tecnico: falhou ? 'sem código' : 'sem confirmação de entrega', conhecido: false };
   const meta = codigo ? MOTIVOS_META[codigo] : undefined;
   if (meta) return { ...meta, codigo, tecnico, conhecido: true };
-  for (const p of PADROES_TEXTO) if (new RegExp(p.re, 'i').test(`${codigo ?? ''} ${texto}`)) return { ...p.regra, codigo, tecnico, conhecido: true };
-  if (codigo) return { ...META_SEM_DETALHE, codigo, tecnico, conhecido: false };
-  return { ...ERRO_SEM_CODIGO, codigo: null, tecnico, conhecido: false };
+  // os padrões de texto são de erros que NÃO vêm da Meta: com código no estilo da Meta, o texto dela manda
+  if (estilo !== 'meta') for (const p of PADROES_TEXTO) if (new RegExp(p.re, 'i').test(`${codigo ?? ''} ${texto}`)) return { ...p.regra, codigo, tecnico, conhecido: true };
+  if (estilo === 'meta') return { ...META_SEM_DETALHE, codigo, tecnico, conhecido: false };
+  return { ...ERRO_SEM_CODIGO, codigo, tecnico, conhecido: false };
 }
 
 /**
  * O MESMO algoritmo em JavaScript puro para o `menu.js` (o navegador não compila TypeScript). Devolve o texto de `function(){…}` pronto para ir dentro de um bloco:
- * define `LFM.traduzir(cru)` com os mesmos campos de `motivoDaFalha`. Os dados (tabela e padrões) são serializados daqui: há UMA tabela só.
+ * define `LMF.traduzir(cru, falhou)` com os mesmos campos de `motivoDaFalha`. Os dados (tabela e padrões) são serializados daqui: há UMA tabela só.
  */
 export function logicaMotivoFalhaCliente(): string {
-  const dados = JSON.stringify({ meta: MOTIVOS_META, semDetalhe: META_SEM_DETALHE, semMotivo: SEM_MOTIVO, erroSemCodigo: ERRO_SEM_CODIGO, padroes: PADROES_TEXTO }).replace(/</g, '\\u003c');
+  const dados = JSON.stringify({ meta: MOTIVOS_META, semDetalhe: META_SEM_DETALHE, semMotivo: SEM_MOTIVO, semConfirmacao: SEM_CONFIRMACAO, erroSemCodigo: ERRO_SEM_CODIGO, padroes: PADROES_TEXTO }).replace(/</g, '\\u003c');
   return String.raw`
   var D = ${dados};
-  var RE_COD = /^\s*(?:\(#?(\d{1,6})\)|#?(\d{1,6})\s*[:\-–])\s*([\s\S]*)$/;
+  var RE_COD = /^\s*(?:\(#?(\d{1,6})\)|#?(\d{1,6})\s*([:\-–])(?=\s|$))\s*([\s\S]*)$/;
   function semLongos(t){ return t.replace(/\+?\d[\d\s().-]{7,}\d/g, function(m){ return m.replace(/\D/g, '').length >= 9 ? '…' : m; }); }
   function separar(cru){
     var s = typeof cru === 'string' ? cru.replace(/^\s+|\s+$/g, '').slice(0, 300) : '', m = RE_COD.exec(s);
-    if (!m) return { codigo: null, texto: semLongos(s) };
-    return { codigo: String(m[1] != null ? m[1] : m[2]), texto: semLongos(m[3].replace(/^\s+|\s+$/g, '')) };
+    if (!m) return { codigo: null, texto: semLongos(s), estilo: null };
+    return { codigo: String(m[1] != null ? m[1] : m[2]), texto: semLongos(m[4].replace(/^\s+|\s+$/g, '')), estilo: (m[1] != null || m[3] === ':') && !/^[45]\d\d$/.test(String(m[1] != null ? m[1] : m[2])) ? 'meta' : 'grafo' };
   }
   function com(regra, codigo, tecnico, conhecido){ return { porque: regra.porque, fazer: regra.fazer.slice(), codigo: codigo, tecnico: tecnico, conhecido: conhecido }; }
-  function traduzir(cru){
+  function traduzir(cru, falhou){
+    if (falhou === undefined) falhou = true;
     var p = separar(cru), codigo = p.codigo, texto = p.texto, tecnico = codigo && texto ? codigo + ' · ' + texto : (codigo || texto);
-    if (!codigo && !texto) return com(D.semMotivo, null, 'sem código', false);
+    if (!codigo && !texto) return com(falhou ? D.semMotivo : D.semConfirmacao, null, falhou ? 'sem código' : 'sem confirmação de entrega', false);
     if (codigo && Object.prototype.hasOwnProperty.call(D.meta, codigo)) return com(D.meta[codigo], codigo, tecnico, true);
-    for (var i = 0; i < D.padroes.length; i++) if (new RegExp(D.padroes[i].re, 'i').test((codigo || '') + ' ' + texto)) return com(D.padroes[i].regra, codigo, tecnico, true);
-    if (codigo) return com(D.semDetalhe, codigo, tecnico, false);
-    return com(D.erroSemCodigo, null, tecnico, false);
+    if (p.estilo !== 'meta') for (var i = 0; i < D.padroes.length; i++) if (new RegExp(D.padroes[i].re, 'i').test((codigo || '') + ' ' + texto)) return com(D.padroes[i].regra, codigo, tecnico, true);
+    if (p.estilo === 'meta') return com(D.semDetalhe, codigo, tecnico, false);
+    return com(D.erroSemCodigo, codigo, tecnico, false);
   }
   return { traduzir: traduzir, separar: separar };
 `;
