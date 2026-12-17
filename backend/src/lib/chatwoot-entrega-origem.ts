@@ -6,9 +6,12 @@
  * id do WhatsApp (`keyId`) e o `@lid` do paciente: sem telefone e sem como achar a mensagem no Chatwoot. Resultado: de 53 mensagens entregues e ainda não lidas em 5 dias, 38 ficaram
  * com 1 risquinho (✓) e nunca o segundo (✓✓).
  *
- * O QUE ESTE ARQUIVO FAZ: pergunta à Evolution (`POST /chat/findMessages/<instância>` com `where.key.id`, uma LEITURA indexada, ~170 ms) quem é esse `keyId`: o telefone verdadeiro
+ * O QUE ESTE ARQUIVO FAZ: pergunta à Evolution (`POST /chat/findMessages/<instância>` com `where.key.id`, uma leitura, ~170 ms) quem é esse `keyId`: o telefone verdadeiro
  * (`key.remoteJid` @s.whatsapp.net), o texto e a hora do envio. Com isso `processarEntrega` (chatwoot-lida.ts) acha a conversa pelo telefone e a ÚNICA mensagem em «sent» com esse texto
  * criada naquela janela. Nada de palpite: ambígua = não marca.
+ *
+ * CHAVE DE DESLIGAR: nasce LIGADO (se a unidade tem a chave da Evolution). `CHATWOOT_ENTREGA_ORIGEM_DESLIGADA=1` (ou `true`/`sim`) desliga SÓ esta consulta, sem tirar a chave da Evolution (que serve também às
+ * fotos e aos grupos); desligada, o aviso de entrega segue só pelo `WAID`, como antes.
  *
  * Credencial: a MESMA chave da instância e o mesmo endereço das fotos/grupos (`CHATWOOT_FOTOS_EVO_CHAVES`, `CHATWOOT_GRUPOS_EVO_CHAVES`): nenhuma chave nova. Só LEITURA: nada é enviado ao
  * paciente, nada é gravado na Evolution. A chave vai só no cabeçalho `apikey`: nunca em log nem em erro. Sem chave configurada para a unidade = sem consulta (o caminho de sempre segue).
@@ -91,9 +94,15 @@ export async function buscarOrigemNaEvolution(cfg: ContaDaEvolution, keyId: stri
 
 /**
  * A função de consulta da caixa (para a porta do Chatwoot), ou undefined quando a unidade não tem chave/instância da Evolution — ou quando a instância do aviso não é a da unidade
- * (nunca se pergunta a uma instância sobre mensagem de outra).
+ * (nunca se pergunta a uma instância sobre mensagem de outra) — ou quando a chave `CHATWOOT_ENTREGA_ORIGEM_DESLIGADA` está ligada.
  */
+export const CHAVE_DESLIGAR_ENTREGA_ORIGEM = 'CHATWOOT_ENTREGA_ORIGEM_DESLIGADA';
+
+/** `1`, `true` ou `sim` (qualquer caixa) desliga; vazio, ausente ou qualquer outra coisa deixa LIGADO. */
+export const entregaOrigemDesligada = (env: NodeJS.ProcessEnv = process.env): boolean => ['1', 'true', 'sim'].includes(String(env[CHAVE_DESLIGAR_ENTREGA_ORIGEM] ?? '').trim().toLowerCase());
+
 export function consultaDaOrigem(caixa: number, instancia: string, env: NodeJS.ProcessEnv = process.env, buscar?: typeof fetch): ((keyId: string) => Promise<OrigemDaMensagem | null>) | undefined {
+  if (entregaOrigemDesligada(env)) return undefined;
   const slug = unidadeDaCaixa(caixa);
   const cfg = slug ? evolutionDaUnidade(slug, env) : null;
   if (!cfg || cfg.instancia !== instancia || cfg.caixa !== caixa) return undefined;

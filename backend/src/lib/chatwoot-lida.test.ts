@@ -13,6 +13,7 @@ import {
   mensagensParaEntregar,
   mensagemDaOrigem,
   JANELA_DA_ORIGEM_S,
+  JANELA_DO_FALHOU_S,
   novaMemoriaDaEntrega,
   processarEntrega,
   chaveDaLida,
@@ -438,4 +439,90 @@ test('origem: telefone que SÓ a Evolution deu e o Chatwoot não acha → segue 
   // já o telefone que VEIO no aviso e não achou conversa continua «sem-conversa»
   const u = portaComOrigem([nossa(1)], { alvo: null });
   assert.equal(await processarEntrega({ ...AVISO_LID, telefone: '559499745062' }, u.porta, novaMemoriaDaLida(), novaMemoriaDaEntrega(), 0), 'sem-conversa');
+});
+
+// ── 3 bloqueadores do sênior no #823 (reproduzidos por ele) ───────────────────────────────────────────
+
+/** a porta com VÁRIAS conversas: `mensagens(c)` devolve a de cada uma e `recentes` as lista; `alvo` aponta para a conversa pedida (ou nenhuma) */
+function portaComConversas(conv: Record<number, MensagemDaConversa[]>, o: { origem?: OrigemDaMensagem | null; erro?: Error; alvo?: number | null } = {}) {
+  const entregues: Array<[number, number]> = [];
+  const porta: PortaDaEntrega = {
+    async inboxIdentifier() {
+      return 'x';
+    },
+    async alvo() {
+      return o.alvo == null ? null : { conversa: o.alvo, sourceId: 's' };
+    },
+    async marcar() {},
+    async mensagens(c) {
+      return conv[c] ?? [];
+    },
+    async recentes() {
+      return Object.keys(conv).map(Number);
+    },
+    async entregar(c, id) {
+      entregues.push([c, id]);
+    },
+    async origem() {
+      if (o.erro) throw o.erro;
+      return o.origem === undefined ? origem() : o.origem;
+    },
+  };
+  return { porta, entregues };
+}
+const WAID = `WAID:${AVISO_LID.keyId}`;
+
+test('REGRESSÃO #823 (1): mensagem do celular da unidade (tem o WAID) em OUTRA conversa que a do telefone da Evolution → cai na busca antiga e marca, como no main', async () => {
+  const conv = { 10: [nossa(1, { conteudo: 'outra', status: 'read' })], 20: [msg(5), msg(6, { sourceId: WAID, criadaEm: null })] };
+  const t = portaComConversas(conv, { alvo: 10 });
+  assert.equal(await processarEntrega(AVISO_LID, t.porta, novaMemoriaDaLida(), novaMemoriaDaEntrega(), 0), 'entregue');
+  assert.deepEqual(t.entregues, [[20, 5], [20, 6]], 'a confirmada e a sem id de antes dela, na conversa certa');
+});
+
+test('REGRESSÃO #823 (1): o mesmo com o alvo em memória (30 min) já velho, apontando para a conversa errada', async () => {
+  const conv = { 10: [nossa(1, { conteudo: 'outra', status: 'read' })], 20: [msg(5), msg(6, { sourceId: WAID, criadaEm: null })] };
+  const t = portaComConversas(conv, { alvo: 10 });
+  const mem = novaMemoriaDaLida();
+  mem.alvos.set('2:559499745062', { alvo: { conversa: 10, sourceId: 's' }, ate: 1_000_000 });
+  assert.equal(await processarEntrega(AVISO_LID, t.porta, mem, novaMemoriaDaEntrega(), 0), 'entregue');
+  assert.deepEqual(t.entregues, [[20, 5], [20, 6]]);
+});
+
+test('#823 (1): a Evolution casa a ÚNICA mensagem na conversa do telefone → marca ali e NÃO sai varrendo as recentes; aviso COM telefone nunca cai na busca antiga', async () => {
+  const conv = { 10: [nossa(1)], 20: [msg(6, { sourceId: WAID })] };
+  const a = portaComConversas(conv, { alvo: 10 });
+  assert.equal(await processarEntrega(AVISO_LID, a.porta, novaMemoriaDaLida(), novaMemoriaDaEntrega(), 0), 'entregue');
+  assert.deepEqual(a.entregues, [[10, 1]]);
+  // telefone que VEIO no aviso: só aquela conversa (comportamento do main), sem varrer as recentes
+  const b = portaComConversas({ 10: [msg(2, { status: 'read' })], 20: [msg(6, { sourceId: WAID })] }, { alvo: 10 });
+  assert.equal(await processarEntrega({ ...AVISO_LID, telefone: '559499745062' }, b.porta, novaMemoriaDaLida(), novaMemoriaDaEntrega(), 0), 'nada-a-marcar');
+  assert.deepEqual(b.entregues, []);
+});
+
+test('ALARME FALSO #823 (2): só @lid + Evolution fora + a mensagem certa (WAID) já lida = «nada-a-marcar», sem lançar; sem o WAID em lugar nenhum o erro continua subindo', async () => {
+  const falha = new Error('sem resposta da Evolution (TimeoutError)');
+  const a = portaComConversas({ 20: [msg(6, { sourceId: WAID, status: 'read' })] }, { erro: falha });
+  assert.equal(await processarEntrega(AVISO_LID, a.porta, novaMemoriaDaLida(), novaMemoriaDaEntrega(), 0), 'nada-a-marcar');
+  assert.deepEqual(a.entregues, []);
+  const b = portaComConversas({ 20: [nossa(6)] }, { erro: falha });
+  await assert.rejects(() => processarEntrega(AVISO_LID, b.porta, novaMemoriaDaLida(), novaMemoriaDaEntrega(), 0), /sem resposta da Evolution/);
+  // aviso com telefone, conversa com o WAID já lido, Evolution fora: também sem alarme (e sem consultar para marcar)
+  const c = portaComConversas({ 10: [msg(3, { sourceId: WAID, status: 'read' })] }, { erro: falha, alvo: 10 });
+  assert.equal(await processarEntrega({ ...AVISO_LID, telefone: '559499745062' }, c.porta, novaMemoriaDaLida(), novaMemoriaDaEntrega(), 0), 'nada-a-marcar');
+});
+
+test('MARCAÇÃO ERRADA #823 (3): A ficou «falhou» (Net::ReadTimeout) mas saiu depois; a equipe reenviou B com o mesmo texto → o aviso de A NÃO marca B (ambígua)', async () => {
+  const texto = 'Bom dia';
+  const conv = { 10: [nossa(1, { status: 'failed', criadaEm: ENVIADA - 70, conteudo: texto }), nossa(2, { criadaEm: ENVIADA - 5, conteudo: texto })] };
+  const t = portaComConversas(conv, { alvo: 10, origem: origem({ texto }) });
+  assert.equal(await processarEntrega(AVISO_LID, t.porta, novaMemoriaDaLida(), novaMemoriaDaEntrega(), 0), 'ambigua');
+  assert.deepEqual(t.entregues, []);
+});
+
+test('#823 (3): «falhou» de OUTRO texto, ou velha demais, ou sozinha, não atrapalha nem é marcada', () => {
+  const nova = nossa(2, { criadaEm: ENVIADA - 5 });
+  assert.deepEqual(mensagemDaOrigem([nossa(1, { status: 'failed', conteudo: 'outro texto' }), nova], origem()), { id: 2 });
+  assert.deepEqual(mensagemDaOrigem([nossa(1, { status: 'failed', criadaEm: ENVIADA - JANELA_DO_FALHOU_S - 1 }), nova], origem()), { id: 2 });
+  assert.equal(mensagemDaOrigem([nossa(1, { status: 'failed', criadaEm: ENVIADA - JANELA_DO_FALHOU_S })], origem()), 'nenhuma', 'só «falhou»: nada a marcar');
+  assert.equal(mensagemDaOrigem([nossa(1, { status: 'failed' }), nova], origem()), 'ambigua');
 });

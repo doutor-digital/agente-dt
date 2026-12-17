@@ -4,7 +4,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buscarOrigemNaEvolution, consultaDaOrigem, origemDoRegistro } from './chatwoot-entrega-origem.js';
+import { buscarOrigemNaEvolution, consultaDaOrigem, entregaOrigemDesligada, origemDoRegistro } from './chatwoot-entrega-origem.js';
 
 const KID = '3EB0678CCF7AFCD7C35A0C';
 const registro = (o: Record<string, unknown> = {}) => ({
@@ -67,6 +67,41 @@ test('buscar: nenhum registro = null; erro HTTP e rede LANÇAM sem a chave na me
   await assert.rejects(() => buscarOrigemNaEvolution(cfg, KID, cai), (e: Error) => /sem resposta da Evolution/.test(e.message) && !e.message.includes('SEGREDO'));
 });
 
-test('consulta da caixa: sem unidade, sem chave ou instância que não é a da unidade = undefined (nunca pergunta a outra instância)', () => {
-  assert.equal(consultaDaOrigem(999999, 'parauapebas-unidade', {} as NodeJS.ProcessEnv), undefined);
+const AMBIENTE_COM_CHAVE = { CHATWOOT_FOTOS_EVO_CHAVES: 'doutor-hernia-parauapebas=SEGREDO-DE-TESTE' } as NodeJS.ProcessEnv;
+
+test('consulta da caixa: com unidade, chave e a instância da unidade devolve a função, que pergunta à instância certa', async () => {
+  const vistas: string[] = [];
+  const buscar = (async (url: string) => {
+    vistas.push(url);
+    return new Response(JSON.stringify({ messages: { total: 1, records: [registro()] } }), { status: 200 });
+  }) as unknown as typeof fetch;
+  const consulta = consultaDaOrigem(2, 'parauapebas-unidade', AMBIENTE_COM_CHAVE, buscar);
+  assert.equal(typeof consulta, 'function');
+  assert.equal((await consulta!(KID))?.telefone, '559499745062');
+  assert.equal(vistas.length, 1);
+  assert.match(vistas[0]!, /\/chat\/findMessages\/parauapebas-unidade$/);
+});
+
+test('consulta da caixa: caixa sem unidade = undefined', () => {
+  assert.equal(consultaDaOrigem(999999, 'parauapebas-unidade', AMBIENTE_COM_CHAVE), undefined);
+});
+
+test('consulta da caixa: unidade sem chave da Evolution = undefined', () => {
+  assert.equal(consultaDaOrigem(2, 'parauapebas-unidade', {} as NodeJS.ProcessEnv), undefined);
+});
+
+test('consulta da caixa: instância do aviso que não é a da unidade = undefined (nunca pergunta a outra instância)', () => {
+  assert.equal(consultaDaOrigem(2, 'outra-instancia', AMBIENTE_COM_CHAVE), undefined);
+});
+
+test('chave de desligar: CHATWOOT_ENTREGA_ORIGEM_DESLIGADA=1/true/sim desliga só esta consulta; vazio ou outro valor deixa LIGADO (padrão); a chave da Evolution não precisa sair', () => {
+  for (const v of ['1', 'true', 'TRUE', 'sim', ' 1 ']) {
+    assert.equal(entregaOrigemDesligada({ CHATWOOT_ENTREGA_ORIGEM_DESLIGADA: v } as NodeJS.ProcessEnv), true, v);
+    assert.equal(consultaDaOrigem(2, 'parauapebas-unidade', { ...AMBIENTE_COM_CHAVE, CHATWOOT_ENTREGA_ORIGEM_DESLIGADA: v } as NodeJS.ProcessEnv), undefined, v);
+  }
+  for (const v of [undefined, '', '0', 'false', 'nao']) {
+    const env = { ...AMBIENTE_COM_CHAVE, ...(v === undefined ? {} : { CHATWOOT_ENTREGA_ORIGEM_DESLIGADA: v }) } as NodeJS.ProcessEnv;
+    assert.equal(entregaOrigemDesligada(env), false, String(v));
+    assert.equal(typeof consultaDaOrigem(2, 'parauapebas-unidade', env), 'function', String(v));
+  }
 });
