@@ -21,6 +21,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { Request, Response } from 'express';
 import type { Unit } from '@prisma/client';
 import { logger } from './logger.js';
+import { ehDeSemente } from './modo-demonstracao.js';
 import { prisma } from './prisma.js';
 import { estadoDaAutomacao, type Estado } from './automacoes-estado.js';
 import { chamar, contaChatwootDoAmbiente, contasDoChatwoot, contextoDoAmbiente, donaDaConta, ehContaDoAmbiente, tokenParaChaveDaConta, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
@@ -1718,6 +1719,8 @@ export function eventoChatwootHandler(req: Request, res: Response): void {
     avisarIgnorado(alvo.ignorar, req.body);
     return;
   }
+  // conversa de SEMENTE da clínica de demonstração (pacientes inventados, sem telefone): nenhum evento dela aciona nada (Sofia, pausa, etiquetas, avisos, anúncio…). `modo-demonstracao.ts`
+  if (ehDeSemente(req.body)) return;
   const conta = alvo.conta;
   // pessoa respondeu (pelo Chatwoot ou pelo celular) → pausa a IA nesta conversa; conversa resolvida → reativa (chatwoot-pausa.ts)
   const pausa = eventoDePausa(req.body);

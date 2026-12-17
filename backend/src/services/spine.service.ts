@@ -5,6 +5,8 @@ import { logger } from '../lib/logger.js';
 import { lerTurnos, profissionalDoHorario } from '../lib/profissional-por-turno.js';
 import { motivoParaNaoEscrever, MOTIVO_ESCRITA_SEM_CARTAO } from '../lib/trava-escrita-franquia.js';
 import { comNonoDigito } from '../lib/nono-digito.js';
+import { ehUnidadeDemo } from '../lib/chatwoot-unidades.js';
+import { criarHttpDemo } from '../lib/agenda-demo.js';
 
 const DEFAULT_TZ = 'America/Sao_Paulo';
 
@@ -95,9 +97,15 @@ export type SpineUnit = Pick<Unit, 'spineBaseUrl' | 'spineToken' | 'spineTimezon
    * dividem um Kommo (Petrópolis + Caxias): lá, escrita sem esta marca é recusada — ver `trava-escrita-franquia.ts`.
    */
   escritaConferida?: boolean;
+  /** Identidade da unidade (a `Unit` inteira traz os dois): é por ela que a unidade de DEMONSTRAÇÃO se reconhece. Objeto sem elas nunca é demonstração (vai ao caminho de sempre). */
+  id?: string;
+  slug?: string;
 };
 
 function client(unit: SpineUnit): AxiosInstance | null {
+  // UNIDADE DE DEMONSTRAÇÃO (chave `demo: true` na configuração, `chatwoot-unidades.ts`): a franquia é de MENTIRA (`lib/agenda-demo.ts`). Vem ANTES de qualquer outra coisa: nem o token
+  // nem a URL da unidade são usados, e nada sai para a franquia de verdade.
+  if (ehUnidadeDemo(unit.slug)) return criarHttpDemo(unit);
   if (!unit.spineToken) return null;
   const http = axios.create({
     baseURL: (unit.spineBaseUrl || '').replace(/\/$/, ''),

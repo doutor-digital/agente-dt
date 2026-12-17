@@ -38,7 +38,7 @@ import { paginasDaCaixa } from './chatwoot-caixa-lista.js';
 import { chamar, contaChatwootDoAmbiente, contextoDaCaixa, criarContextoChatwoot, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { conversaDoChatwoot, ehArquivo, ehSim, type ConversaRegua } from './chatwoot-regua.js';
 import { referraisGuardados } from './kapso-referral.js';
-import { CAIXAS_CAPI, numeroDaCaixa, sufixoEnvDaUnidade } from './chatwoot-unidades.js';
+import { CAIXAS_CAPI, ehUnidadeDemo, numeroDaCaixa, sufixoEnvDaUnidade } from './chatwoot-unidades.js';
 import { etapasDaCaixa } from './chatwoot-etapas.js';
 import { DIAS_DA_TRAVA_DO_KOMMO, diasDaTravaDoKommo, rastreioDoAmbiente, type RastreioDoCapi } from './chatwoot-capi-rastreio.js';
 import { chaveDaUnidade } from '../mcp-remoto/meta-eventos.js';
@@ -874,6 +874,8 @@ export async function varrerCapi(
     diasDaTravaDoKommo: diasDaTravaDoKommo(e),
   };
   for (const [caixaTxt, { slug, waba }] of Object.entries(CAIXAS_CAPI)) {
+    // DEMONSTRAÇÃO: dado inventado NUNCA vai à Meta (poluiria o dataset). A configuração já recusa caixa oficial numa unidade demo; esta é a segunda trava. O ciclo da vitrine é `chatwoot-capi-demo.ts`.
+    if (ehUnidadeDemo(slug)) continue;
     const modo = estadoDoCapi(slug);
     if (modo === 'desligado') continue;
     const c = contextoDaCaixa(ctx, Number(caixaTxt), e);

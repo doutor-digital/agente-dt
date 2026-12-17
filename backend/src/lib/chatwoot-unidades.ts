@@ -71,6 +71,12 @@ export interface DadosDosModelos {
   /** "R$ 350" — só os modelos que citarem valor fixo usam; a régua atual manda o valor por variável */
   valorConsulta?: string;
   valorComSinal?: string;
+  /**
+   * MODO DEMONSTRAÇÃO (clínica de vitrine, 17/12/2026). `true` = a unidade é fictícia: a agenda da franquia é de MENTIRA (`agenda-demo.ts`, nada chama nem grava na franquia real), a Meta
+   * (CAPI e botão do CRM) NUNCA recebe evento e o Pix do sinal é de mentira. Mora aqui (JSON `dados_modelos`) e não numa coluna para não exigir migration na tabela que TODAS as
+   * unidades leem: a chave tem que ser o booleano `true` — qualquer outra coisa (texto «true», 1) NÃO liga. Só vale em unidade de conta PRÓPRIA e sem caixa oficial (`problemasDaConfig`).
+   */
+  demo?: true;
 }
 
 export interface ConfigChatwootUnidade {
@@ -138,6 +144,12 @@ export function problemasDaConfig(c: ConfigChatwootUnidade): string[] {
     if (ids.has(cx.id)) p.push(`caixa ${cx.id} repetida`);
     ids.add(cx.id);
     if (cx.tipo !== 'cloud' && cx.tipo !== 'evolution' && cx.tipo !== 'historico') p.push(`caixa ${cx.id}: tipo inválido (${String(cx.tipo)})`);
+  }
+  // demonstração é fictícia: nunca na conta do ambiente (a de clínica de verdade) e nunca com número oficial (WhatsApp Cloud/Kapso + CAPI = clínica real)
+  if (c.dadosModelos?.demo === true) {
+    if (c.contaId === null || c.contaId === undefined) p.push('unidade de demonstração exige conta própria do Chatwoot (nunca a conta do ambiente)');
+    if (c.caixas.some((cx) => cx.tipo === 'cloud')) p.push('unidade de demonstração não pode ter caixa cloud (WhatsApp oficial)');
+    if (c.kapsoPhoneNumberId || c.wabaId) p.push('unidade de demonstração não pode ter número do Kapso nem WABA');
   }
   for (const k of ['nome', 'cidade', 'endereco', 'mapa'] as const) if (!c.dadosModelos?.[k]?.trim()) p.push(`dados dos modelos: falta ${k}`);
   if (c.dadosModelos?.mapa && !/^https:\/\/\S+$/.test(c.dadosModelos.mapa)) p.push('dados dos modelos: o mapa precisa ser um link https');
@@ -284,6 +296,19 @@ aplicarConfigs([SEMENTE_PARAUAPEBAS]);
 
 export function configDaUnidade(slug: string): ConfigChatwootUnidade | undefined {
   return configs.get(slug);
+}
+
+/**
+ * A unidade está em MODO DEMONSTRAÇÃO (chave explícita `demo: true` na configuração dela)? Unidade desconhecida, descartada por configuração inválida ou sem a chave: NÃO.
+ * Quem protege o mundo de fora (franquia, Meta, Asaas) pergunta aqui; a pergunta é síncrona e sem banco.
+ */
+export function ehUnidadeDemo(slug: string | null | undefined): boolean {
+  return !!slug && configs.get(slug)?.dadosModelos.demo === true;
+}
+
+/** As unidades em modo demonstração que o servidor tem carregadas agora (slugs, em ordem). */
+export function unidadesDemo(): string[] {
+  return [...configs.values()].filter((c) => c.dadosModelos.demo === true).map((c) => c.slug).sort();
 }
 
 export function unidadesConfiguradas(): ConfigChatwootUnidade[] {
@@ -572,6 +597,8 @@ export function configDaLinha(l: LinhaDoBanco): ConfigChatwootUnidade {
       ...(d.telefone ? { telefone: String(d.telefone) } : {}),
       ...(d.valorConsulta ? { valorConsulta: String(d.valorConsulta) } : {}),
       ...(d.valorComSinal ? { valorComSinal: String(d.valorComSinal) } : {}),
+      // só o booleano `true` de verdade liga a demonstração (ver DadosDosModelos.demo)
+      ...(d.demo === true ? { demo: true as const } : {}),
     },
     caixas: l.caixas.map((x) => ({
       id: x.caixaId,

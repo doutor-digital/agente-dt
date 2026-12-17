@@ -124,6 +124,7 @@ import { startChatwootCartaoUnicoWorker, stopChatwootCartaoUnicoWorker } from '.
 import { startChatwootRodizioWorker, stopChatwootRodizioWorker } from './lib/chatwoot-rodizio.js';
 import { startChatwootPresencaWorker, stopChatwootPresencaWorker } from './lib/chatwoot-presenca.js';
 import { startChatwootCapiWorker, stopChatwootCapiWorker } from './lib/chatwoot-capi.js';
+import { startChatwootCapiDemoWorker, stopChatwootCapiDemoWorker } from './lib/chatwoot-capi-demo.js';
 import { origemDaExtensaoPermitida } from './lib/extensao-origem.js';
 import { instalarGuardaDeRede } from './simulacao/guarda-de-rede.js';
 
@@ -413,6 +414,7 @@ async function main(): Promise<void> {
       startChatwootPresencaWorker(); // relógio de presença: usa a configuração do rodízio; destino em CRM_PRESENCA_DESTINO
       startChatwootRodizioWorker(); // rodízio pelo turno: só roda com CHATWOOT_RODIZIO_CONFIG; estado por unidade na tela de automações
       startChatwootCapiWorker();
+      startChatwootCapiDemoWorker(); // a vitrine da API de Conversões: só nota «📈 Enviado à Meta (demonstração)» em unidade com `demo: true`; NUNCA chama a Meta
       iniciarVigiaDeQualidade();
     },
     parar: () => {
@@ -460,6 +462,7 @@ async function main(): Promise<void> {
       stopChatwootRodizioWorker();
       stopChatwootPresencaWorker();
       stopChatwootCapiWorker();
+      stopChatwootCapiDemoWorker();
       stopChatwootSofiaRetomadaWorker();
       stopChatwootSofiaModeloWorker();
       stopChatwootEsperaPerdidaWorker();

@@ -1,0 +1,137 @@
+/**
+ * A CLÍNICA DE DEMONSTRAÇÃO «Doutor Hérnia Hortolândia» (17/12/2026): persona, base de conhecimento, pacientes inventados no funil. SIMULA por padrão; só `--aplicar` grava.
+ *
+ *   node dist/scripts/demo-hortolandia.js persona   [--aplicar] [--instancia=NOME] [--questionario=CAMINHO] [--molde=CAMINHO]
+ *       Renomeia a unidade `clinica-demonstracao` → `demo-hortolandia` (nome para a equipe «… (demonstração)»), grava a persona e as fontes da Sofia, o roteiro de venda (tabela única
+ *       R$ 350 / R$ 250 com sinal de R$ 50), a franquia DE MENTIRA, a chave `demo: true`, troca a caixa 6 de «cloud» para «evolution» (com o nome da instância), liga a Sofia/régua/agenda e
+ *       grava a base de conhecimento (RAG). Repetir é seguro. Antes de gravar confere que a configuração final VALE (senão o servidor descartaria a unidade).
+ *   node dist/scripts/demo-hortolandia.js semente   [--aplicar] [--hoje=AAAA-MM-DD] [--limite=N]
+ *       Povoa a conta 2 com ~25 pacientes inventados (sem telefone) espalhados pelo funil. RODE ANTES de ligar a Evolution na caixa 6 (ver `lib/demo-hortolandia/semente.ts`).
+ *       Rodar de novo (ex.: domingo à noite) reancora as datas da agenda sem duplicar nada.
+ *   node dist/scripts/demo-hortolandia.js desfazer  [--aplicar]
+ *       Apaga SÓ os contatos `demo-semente-NN` com o atributo `demo_semente` (e as conversas deles).
+ *
+ * Precisa do banco do agente e, para semente/desfazer, do Chatwoot (CHATWOOT_URL, CHATWOOT_API_TOKEN_DEMO): rode pelo `ops/demo-hortolandia-joao.sh`, que usa um contêiner AVULSO
+ * (nunca dentro do `ddagent_agent`). A semente só aceita a conta 2 e só mexe no que tem a marca `demo_semente`.
+ */
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { prisma } from '../lib/prisma.js';
+import { createKnowledge } from '../services/knowledge.service.js';
+import { chamar, contextoDaUnidade, contextoDoAmbiente } from '../mcp-remoto/chatwoot.js';
+import { contaDaUnidade, ehUnidadeDemo, problemasDaConfig } from '../lib/chatwoot-unidades.js';
+import { recarregarConfigChatwoot } from '../lib/chatwoot-unidades-banco.js';
+import { CAIXA_DA_DEMO, CONTA_DA_DEMO, configFinalDoCrm, INSTANCIA_PADRAO, lerQuestionarioDaDemo, planoDaPersona, SLUG_ANTIGO_DA_DEMO, SLUG_DA_DEMO } from '../lib/demo-hortolandia/persona.js';
+import { desfazer, semear, type PortaDaSemente } from '../lib/demo-hortolandia/semente.js';
+
+const AQUI = dirname(fileURLToPath(import.meta.url));
+const RAIZ_DO_REPO = resolve(AQUI, '../../..');
+const [comando, ...resto] = process.argv.slice(2);
+const APLICAR = resto.includes('--aplicar');
+const opcao = (nome: string): string | undefined => resto.find((a) => a.startsWith(`--${nome}=`))?.slice(nome.length + 3);
+
+const dizer = (l: string): void => console.log(l);
+
+async function persona(): Promise<void> {
+  const instancia = opcao('instancia') ?? INSTANCIA_PADRAO;
+  if (!/^[a-z0-9][a-z0-9-]{2,60}$/.test(instancia)) throw new Error(`nome de instância inválido (${instancia}): minúsculas, dígitos e hífen`);
+  // a imagem do serviço só leva `backend/`: o questionário e o molde vêm de fora (`--questionario=` e `--molde=`, que o `ops/demo-hortolandia-joao.sh` monta); no repositório valem os caminhos de sempre
+  const caminho = opcao('questionario') ?? join(RAIZ_DO_REPO, 'ops/kit-unidade/unidades/demo-hortolandia.yaml');
+  const moldeCaminho = opcao('molde') ?? join(RAIZ_DO_REPO, 'ops/kit-unidade/molde-sofia/bloco-conversa.md');
+  if (!existsSync(caminho)) throw new Error(`não achei o questionário em ${caminho} (passe --questionario=)`);
+  if (!existsSync(moldeCaminho)) throw new Error(`não achei o molde da Sofia em ${moldeCaminho} (passe --molde=): sem ele o roteiro de venda não seria gravado`);
+  const q = lerQuestionarioDaDemo(caminho);
+  const plano = planoDaPersona(q, readFileSync(moldeCaminho, 'utf8'), instancia);
+  for (const a of plano.avisos) dizer(`aviso: ${a}`);
+
+  // a unidade: pelo slug novo ou, na primeira vez, pelo antigo (e só se ela mora na conta 2: nunca renomeia outra)
+  const unit = (await prisma.unit.findUnique({ where: { slug: SLUG_DA_DEMO } })) ?? (await prisma.unit.findUnique({ where: { slug: SLUG_ANTIGO_DA_DEMO } }));
+  if (!unit) throw new Error(`não achei a unidade «${SLUG_ANTIGO_DA_DEMO}» nem «${SLUG_DA_DEMO}»`);
+  const cw = await prisma.unitChatwoot.findUnique({ where: { unitId: unit.id }, include: { caixas: true, unit: { select: { slug: true } } } });
+  if (!cw) throw new Error('a unidade não tem linha em unit_chatwoot');
+  if (cw.contaId !== CONTA_DA_DEMO) throw new Error(`recuso: a unidade está na conta ${String(cw.contaId)} e a demonstração é a conta ${CONTA_DA_DEMO}`);
+  if (!cw.caixas.some((c) => c.caixaId === CAIXA_DA_DEMO)) throw new Error(`a unidade não tem a caixa ${CAIXA_DA_DEMO}`);
+  const outraComEsteSlug = unit.slug !== SLUG_DA_DEMO ? await prisma.unit.findUnique({ where: { slug: SLUG_DA_DEMO }, select: { id: true } }) : null;
+  if (outraComEsteSlug) throw new Error(`já existe outra unidade com o slug ${SLUG_DA_DEMO}`);
+
+  // a configuração que o servidor vai carregar: tem de VALER, senão a unidade seria descartada em silêncio
+  const final = configFinalDoCrm(plano, { usuarioCelularId: cw.usuarioCelularId, gerenteId: cw.gerenteId, metaAgendamentosDia: cw.metaAgendamentosDia, prefixoModelos: cw.prefixoModelos, envSufixo: cw.envSufixo, subdominio: cw.subdominio });
+  const problemas = problemasDaConfig(final);
+  if (problemas.length) throw new Error(`a configuração final não valeria: ${problemas.join('; ')}`);
+
+  dizer(APLICAR ? '== APLICANDO ==' : '== SIMULANDO (nada é gravado; use --aplicar) ==');
+  const campos = Object.entries(plano.unidade).filter(([k]) => k !== 'spineToken');
+  dizer(`unidade ${unit.slug} → ${SLUG_DA_DEMO}; campos de units que mudariam:`);
+  for (const [k, v] of campos) {
+    const atual = (unit as unknown as Record<string, unknown>)[k];
+    if (JSON.stringify(atual) === JSON.stringify(v)) continue;
+    const texto = typeof v === 'string' && v.length > 90 ? `${v.slice(0, 90)}… (${v.length} caracteres)` : JSON.stringify(v);
+    dizer(`  - ${k}: ${typeof atual === 'string' && atual.length > 60 ? `${atual.slice(0, 60)}…` : JSON.stringify(atual)} → ${texto}`);
+  }
+  dizer('  - spineToken: (texto qualquer de mentira; a franquia de verdade nunca é chamada)');
+  dizer(`unit_chatwoot.dados_modelos → ${JSON.stringify(plano.dadosModelos)}`);
+  const caixaAtual = cw.caixas.find((c) => c.caixaId === CAIXA_DA_DEMO)!;
+  dizer(`caixa ${CAIXA_DA_DEMO}: ${caixaAtual.tipo}/${caixaAtual.instanciaEvolution ?? '-'} → evolution/${plano.caixa.instanciaEvolution}`);
+  dizer(`automações: ${Object.entries(plano.automacoes).map(([k, v]) => `${k}=${v}`).join(', ')}`);
+  const jaTem = await prisma.knowledgeBaseEntry.findMany({ where: { unitId: unit.id }, select: { question: true } });
+  const tem = new Set(jaTem.map((e) => e.question));
+  const novas = plano.base.filter((b) => !tem.has(b.pergunta));
+  dizer(`base de conhecimento: ${plano.base.length} perguntas (${novas.length} novas, ${plano.base.length - novas.length} já gravadas)`);
+  if (!APLICAR) return;
+
+  // a base primeiro (precisa de rede para os vetores): se a OpenAI falhar, nada do resto foi gravado
+  for (const b of novas) await createKnowledge({ id: unit.id, openaiApiKey: unit.openaiApiKey }, { question: b.pergunta, answer: b.resposta });
+  await prisma.$transaction(async (tx) => {
+    await tx.unit.update({ where: { id: unit.id }, data: plano.unidade as never });
+    await tx.unitChatwoot.update({ where: { unitId: unit.id }, data: { dadosModelos: plano.dadosModelos as never, atualizadoPor: 'demo-hortolandia' } });
+    await tx.unitChatwootCaixa.update({ where: { caixaId: CAIXA_DA_DEMO }, data: { tipo: plano.caixa.tipo, instanciaEvolution: plano.caixa.instanciaEvolution } });
+    for (const [automacao, estado] of Object.entries(plano.automacoes)) {
+      await tx.unitAutomacao.upsert({ where: { unitId_automacao: { unitId: unit.id, automacao } }, update: { estado, atualizadoPor: 'demo-hortolandia' }, create: { unitId: unit.id, automacao, estado, atualizadoPor: 'demo-hortolandia' } });
+    }
+  });
+  dizer(`feito. O servidor relê a configuração em até ~60 s. Instância do Evolution esperada: «${plano.caixa.instanciaEvolution}».`);
+}
+
+/** A porta da semente: Chatwoot da conta da unidade de demonstração, pela API; confere a conta antes de qualquer coisa. */
+async function portaDaSemente(): Promise<PortaDaSemente> {
+  await recarregarConfigChatwoot();
+  if (!ehUnidadeDemo(SLUG_DA_DEMO)) throw new Error(`recuso: a unidade ${SLUG_DA_DEMO} não está carregada com a chave demo: true (rode antes «persona --aplicar» e espere ~1 min)`);
+  if (contaDaUnidade(SLUG_DA_DEMO) !== CONTA_DA_DEMO) throw new Error(`recuso: a unidade ${SLUG_DA_DEMO} não está na conta ${CONTA_DA_DEMO}`);
+  const base = contextoDoAmbiente();
+  if (!base) throw new Error('o Chatwoot não está configurado neste servidor');
+  const ctx = contextoDaUnidade(base, SLUG_DA_DEMO);
+  if (!ctx?.conta) throw new Error('a unidade de demonstração não tem token do Chatwoot (CHATWOOT_API_TOKEN_DEMO)');
+  if (ctx.conta.conta !== CONTA_DA_DEMO) throw new Error(`recuso: o contexto é da conta ${ctx.conta.conta}, e a semente só roda na ${CONTA_DA_DEMO}`);
+  return {
+    conta: ctx.conta.conta,
+    get: (caminho, query) => chamar(ctx, 'GET', caminho, { query, origem: 'demo-semente' }),
+    post: (caminho, corpo) => chamar(ctx, 'POST', caminho, { corpo, origem: 'demo-semente' }),
+    put: (caminho, corpo) => chamar(ctx, 'PUT', caminho, { corpo, origem: 'demo-semente' }),
+    del: (caminho) => chamar(ctx, 'DELETE', caminho, { origem: 'demo-semente' }),
+  };
+}
+
+async function main(): Promise<void> {
+  if (comando === 'persona') return persona();
+  if (comando === 'semente') {
+    dizer(APLICAR ? '== APLICANDO ==' : '== SIMULANDO (nada é gravado; use --aplicar) ==');
+    const limite = opcao('limite') ? Number(opcao('limite')) : undefined;
+    await semear(await portaDaSemente(), { aplicar: APLICAR, hoje: opcao('hoje'), limite, dizer });
+    return;
+  }
+  if (comando === 'desfazer') {
+    dizer(APLICAR ? '== APLICANDO ==' : '== SIMULANDO (nada é apagado; use --aplicar) ==');
+    await desfazer(await portaDaSemente(), { aplicar: APLICAR, dizer });
+    return;
+  }
+  console.log('uso: demo-hortolandia <persona|semente|desfazer> [--aplicar] [--instancia=NOME] [--hoje=AAAA-MM-DD] [--limite=N]');
+  process.exitCode = 2;
+}
+
+main()
+  .catch((err) => {
+    console.error(`ERRO: ${(err as Error).message}`);
+    process.exitCode = 1;
+  })
+  .finally(() => void prisma.$disconnect());

@@ -1,0 +1,204 @@
+/**
+ * A franquia de mentira da clínica de demonstração: a Sofia agenda por `SpineService` (o MESMO código de sempre) e, na unidade `demo: true`, o fim da linha é a tabela de mentira.
+ * Prova: horários plausíveis nos próximos dias úteis, agendar/cancelar/confirmar gravam só na memória da demonstração, conflito e passado recusam, e o isolamento (uma unidade de
+ * verdade com token NUNCA cai na franquia de mentira; a de mentira NUNCA abre conexão de rede).
+ */
+import { test, afterEach, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import axios from 'axios';
+import { aplicarConfigs, ehUnidadeDemo, SEMENTE_PARAUAPEBAS, type ConfigChatwootUnidade } from './chatwoot-unidades.js';
+import { _usarRepositorioDemo, ID_BASE_DEMO, ocupadoInventado, PERCENTUAL_OCUPADO, type RegistroDemo, type RepositorioDemo, type TipoDeRegistro } from './agenda-demo.js';
+import { SpineService } from '../services/spine.service.js';
+
+const DEMO: ConfigChatwootUnidade = {
+  slug: 'demo-hortolandia',
+  contaId: 2,
+  subdominio: 'demo',
+  prefixoModelos: 'demo_',
+  usuarioCelularId: 12,
+  gerenteId: 9,
+  metaAgendamentosDia: 5,
+  kapsoPhoneNumberId: null,
+  wabaId: null,
+  envSufixo: 'DEMO',
+  dadosModelos: { nome: 'Doutor Hérnia Hortolândia (demonstração)', cidade: 'Hortolândia', endereco: 'Centro, Hortolândia/SP', mapa: 'https://maps.example/demo', demo: true },
+  caixas: [{ id: 6, tipo: 'evolution', instanciaEvolution: 'demo-hortolandia' }],
+};
+
+/** Memória no lugar da tabela. `unit_id` é respeitado como no banco. */
+function memoria(): RepositorioDemo & { linhas: Array<RegistroDemo & { unitId: string }> } {
+  const linhas: Array<RegistroDemo & { unitId: string }> = [];
+  let n = 0;
+  return {
+    linhas,
+    async listar(unitId, tipo) {
+      return linhas.filter((l) => l.unitId === unitId && l.tipo === tipo);
+    },
+    async achar(unitId, tipo, id) {
+      return linhas.find((l) => l.unitId === unitId && l.tipo === tipo && l.id === id) ?? null;
+    },
+    async criar(unitId, tipo: TipoDeRegistro, dados) {
+      const l = { id: ++n, unitId, tipo, dados, criadoEm: new Date() };
+      linhas.push(l);
+      return l;
+    },
+    async atualizar(unitId, id, dados) {
+      const l = linhas.find((x) => x.unitId === unitId && x.id === id);
+      if (l) l.dados = dados;
+    },
+  };
+}
+
+const unitDemo = { id: 'unit-demo', slug: 'demo-hortolandia', spineBaseUrl: 'https://agenda-demonstracao.invalid', spineToken: 'demo-sem-franquia', spineTimezone: 'America/Sao_Paulo' };
+
+let repo: ReturnType<typeof memoria>;
+beforeEach(() => {
+  aplicarConfigs([SEMENTE_PARAUAPEBAS, DEMO]);
+  repo = memoria();
+  _usarRepositorioDemo(repo);
+});
+afterEach(() => {
+  aplicarConfigs([SEMENTE_PARAUAPEBAS]);
+  _usarRepositorioDemo(undefined);
+});
+
+/** Próxima quarta-feira (dia útil) pelo menos 3 dias à frente. */
+function diaUtilAdiante(): string {
+  const d = new Date(Date.now() + 3 * 86_400_000);
+  while ([0, 6].includes(d.getUTCDay())) d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
+}
+
+test('a unidade só é demonstração com a chave explícita `demo: true` (texto «true» ou outra unidade não liga)', () => {
+  assert.equal(ehUnidadeDemo('demo-hortolandia'), true);
+  assert.equal(ehUnidadeDemo('doutor-hernia-parauapebas'), false);
+  assert.equal(ehUnidadeDemo('nao-existe'), false);
+  assert.equal(ehUnidadeDemo(undefined), false);
+  aplicarConfigs([SEMENTE_PARAUAPEBAS, { ...DEMO, dadosModelos: { ...DEMO.dadosModelos, demo: 'true' as never } }]);
+  assert.equal(ehUnidadeDemo('demo-hortolandia'), false);
+});
+
+test('buscar horários: dias úteis plausíveis (nem tudo livre, nem tudo ocupado), sempre o mesmo resultado para o mesmo dia', async () => {
+  const dia = diaUtilAdiante();
+  const a = await SpineService.searchSchedules(unitDemo, { initialDate: dia, endDate: dia });
+  const b = await SpineService.searchSchedules(unitDemo, { initialDate: dia, endDate: dia });
+  assert.equal(a.ok, true);
+  assert.deepEqual(a.data?.schedules.map((s) => s.timeLocal), b.data?.schedules.map((s) => s.timeLocal), 'determinístico');
+  const ocupados = a.data!.schedules.length;
+  assert.ok(ocupados > 0 && ocupados < 24, `ocupados plausíveis (${ocupados} de 24 horários)`);
+  assert.ok(a.data!.schedules.every((s) => s.dayLocal === dia && s.isBusy));
+  // na faixa de dias úteis a proporção fica perto do percentual definido
+  let total = 0;
+  let busy = 0;
+  for (let i = 0; i < 20; i++) {
+    const d = new Date(Date.UTC(2027, 0, 4 + i)).toISOString().slice(0, 10);
+    if ([0, 6].includes(new Date(`${d}T00:00:00Z`).getUTCDay())) continue;
+    for (let m = 7 * 60; m < 19 * 60; m += 30) {
+      total++;
+      if (ocupadoInventado('unit-demo', d, `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`)) busy++;
+    }
+  }
+  assert.ok(Math.abs((busy / total) * 100 - PERCENTUAL_OCUPADO) < 8, `proporção ocupada ${((busy / total) * 100).toFixed(1)}%`);
+});
+
+test('cadastrar paciente, agendar, ver na agenda, cancelar: tudo na memória da demonstração, com id de demonstração', async () => {
+  const dia = diaUtilAdiante();
+  const livre = ['09:00', '10:00', '14:00', '15:30', '16:00'].find((h) => !ocupadoInventado('unit-demo', dia, h))!;
+  const p = await SpineService.createClient(unitDemo, { name: 'Marcos Paulo Teste', whatsapp: '19999990001', idSource: 22, addressCity: 'Hortolândia', addressUf: 'SP' });
+  assert.equal(p.ok, true);
+  const idClient = p.data!.idClient!;
+  assert.ok(idClient > ID_BASE_DEMO, 'id de demonstração');
+  // buscar pelo nome e ficha completa
+  const achado = await SpineService.searchClients(unitDemo, 'marcos');
+  assert.equal(achado.data?.clients.length, 1);
+  assert.equal(achado.data?.clients[0]?.idClient, idClient);
+  const m = await SpineService.createSchedule(unitDemo, { idClient, dateAttendanceLocal: `${dia}T${livre}:00`, idCategory: 1 });
+  assert.equal(m.ok, true, m.error);
+  const idSchedule = m.data!.idSchedule!;
+  // aparece na agenda do dia e na ficha do paciente
+  const agenda = await SpineService.searchSchedules(unitDemo, { initialDate: dia, endDate: dia });
+  const naAgenda = agenda.data!.schedules.find((s) => s.idSchedule === idSchedule);
+  assert.equal(naAgenda?.timeLocal, livre);
+  assert.equal(naAgenda?.clientName, 'Marcos Paulo Teste');
+  assert.equal(naAgenda?.statusName, 'Agendado');
+  const ficha = await SpineService.getClient(unitDemo, idClient);
+  assert.equal(ficha.data?.client?.schedules.length, 1);
+  assert.equal(ficha.data?.client?.schedules[0]?.timeLocal, livre);
+  // o mesmo horário não marca duas vezes
+  const outra = await SpineService.createSchedule(unitDemo, { idClient, dateAttendanceLocal: `${dia}T${livre}:00`, idCategory: 1 });
+  assert.equal(outra.ok, false);
+  assert.match(String(outra.error), /^409/);
+  // confirmar presença e depois cancelar: o horário volta a ficar livre
+  assert.equal((await SpineService.confirmSchedule(unitDemo, idSchedule)).ok, true);
+  assert.equal((await SpineService.searchSchedules(unitDemo, { initialDate: dia, endDate: dia })).data!.schedules.find((s) => s.idSchedule === idSchedule)?.statusName, 'Confirmado');
+  assert.equal((await SpineService.cancelSchedule(unitDemo, idSchedule)).ok, true);
+  assert.equal((await SpineService.searchSchedules(unitDemo, { initialDate: dia, endDate: dia })).data!.schedules.some((s) => s.idSchedule === idSchedule), false);
+  assert.equal((await SpineService.createSchedule(unitDemo, { idClient, dateAttendanceLocal: `${dia}T${livre}:00`, idCategory: 1 })).ok, true, 'cancelado libera o horário');
+});
+
+test('horário no passado, horário ocupado de mentira e agendamento que cruza outro são recusados como a franquia recusa', async () => {
+  const dia = diaUtilAdiante();
+  const passado = await SpineService.createSchedule(unitDemo, { idClient: ID_BASE_DEMO + 1, dateAttendanceLocal: '2020-01-06T10:00:00', idCategory: 1 });
+  assert.equal(passado.ok, false);
+  assert.match(String(passado.error), /^422/);
+  const ocupado = ['08:00', '08:30', '09:00', '09:30', '10:00', '10:30', '11:00', '14:00', '14:30', '15:00'].find((h) => ocupadoInventado('unit-demo', dia, h))!;
+  const r = await SpineService.createSchedule(unitDemo, { idClient: ID_BASE_DEMO + 1, dateAttendanceLocal: `${dia}T${ocupado}:00`, idCategory: 1 });
+  assert.equal(r.ok, false);
+  assert.equal(SpineService && (await import('../services/spine.service.js')).recusaCertaDaFranquia(r.error), true, 'o 409 é recusa certa (a Sofia sabe que NÃO marcou)');
+  const livre = ['09:00', '10:00', '11:00', '14:00', '16:00'].find((h) => !ocupadoInventado('unit-demo', dia, h))!;
+  const a = await SpineService.createSchedule(unitDemo, { idClient: ID_BASE_DEMO + 1, dateAttendanceLocal: `${dia}T${livre}:00`, idCategory: 1 });
+  assert.equal(a.ok, true);
+  const cruza = `${String(Number(livre.slice(0, 2))).padStart(2, '0')}:15`;
+  const c = await SpineService.createSchedule(unitDemo, { idClient: ID_BASE_DEMO + 1, dateAttendanceLocal: `${dia}T${cruza}:00`, idCategory: 1 });
+  assert.equal(c.ok, false, 'consulta de 30 min que cruza outra é recusada');
+});
+
+test('lead convertido em paciente, origens e tipos de consulta respondem no formato de sempre', async () => {
+  const lead = await SpineService.createLead(unitDemo, { name: 'Lead Teste', whatsapp: '19999990002', description: 'demo', idSource: 22 });
+  assert.equal(lead.ok, true);
+  assert.ok(lead.data!.idLead! > ID_BASE_DEMO);
+  const conv = await SpineService.convertLead(unitDemo, { idLead: lead.data!.idLead!, name: 'Lead Teste', idSource: 22, whatsapp: '19999990002' });
+  assert.equal(conv.ok, true);
+  assert.equal((await SpineService.listarOrigens(unitDemo)).data?.origens.some((o) => o.name === 'IA SOFIA'), true);
+  assert.equal((await SpineService.listarCategoriasDeAgenda(unitDemo)).data?.categorias[0]?.name, 'Avaliação');
+  assert.equal((await SpineService.ping(unitDemo)).ok, true);
+  assert.equal((await SpineService.searchTreatments(unitDemo)).data?.treatments.length, 0);
+});
+
+test('a demonstração NUNCA abre conexão de rede: axios.create nem é chamado', async () => {
+  const original = axios.create;
+  let criou = 0;
+  (axios as unknown as { create: unknown }).create = (...a: unknown[]) => {
+    criou++;
+    return (original as (...x: unknown[]) => unknown)(...a);
+  };
+  try {
+    const dia = diaUtilAdiante();
+    await SpineService.searchSchedules(unitDemo, { initialDate: dia, endDate: dia });
+    await SpineService.createClient(unitDemo, { name: 'Sem Rede', whatsapp: '19999990003', idSource: 22 });
+    assert.equal(criou, 0);
+  } finally {
+    (axios as unknown as { create: unknown }).create = original;
+  }
+});
+
+test('ISOLAMENTO: unidade de verdade com token não cai na franquia de mentira (e nada fica gravado na tabela da demonstração)', async () => {
+  const real = { id: 'unit-real', slug: 'doutor-hernia-parauapebas', spineBaseUrl: 'http://127.0.0.1:1', spineToken: 'token-de-verdade', spineTimezone: 'America/Sao_Paulo' };
+  const dia = diaUtilAdiante();
+  const r = await SpineService.searchSchedules(real, { initialDate: dia, endDate: dia });
+  assert.equal(r.ok, false, 'foi à rede de verdade (e falhou: porta fechada), não à mentira');
+  const c = await SpineService.createClient(real, { name: 'Paciente Real', whatsapp: '19999990004', idSource: 20 });
+  assert.equal(c.ok, false);
+  assert.equal(repo.linhas.length, 0, 'nada gravado na franquia de mentira');
+  // objeto SEM slug nunca é demonstração, mesmo com a URL de mentira: vai ao caminho de sempre (e a `.invalid` não resolve)
+  const semSlug = { spineBaseUrl: 'https://agenda-demonstracao.invalid', spineToken: 'demo-sem-franquia', spineTimezone: 'America/Sao_Paulo' };
+  assert.equal((await SpineService.searchSchedules(semSlug, { initialDate: dia, endDate: dia })).ok, false);
+});
+
+test('duas unidades de demonstração não enxergam os registros uma da outra', async () => {
+  aplicarConfigs([SEMENTE_PARAUAPEBAS, DEMO, { ...DEMO, slug: 'demo-outra', caixas: [{ id: 7, tipo: 'evolution', instanciaEvolution: 'demo-outra' }], prefixoModelos: 'dem2_' }]);
+  const outra = { ...unitDemo, id: 'unit-outra', slug: 'demo-outra' };
+  await SpineService.createClient(unitDemo, { name: 'Paciente da Primeira', whatsapp: '19999990005', idSource: 22 });
+  assert.equal((await SpineService.searchClients(outra, 'primeira')).data?.clients.length, 0);
+  assert.equal((await SpineService.searchClients(unitDemo, 'primeira')).data?.clients.length, 1);
+});
