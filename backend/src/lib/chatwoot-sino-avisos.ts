@@ -89,6 +89,8 @@ const SINO_JS = String.raw`(function(){
   };
   // o ícone de cada tipo de aviso (tipo novo sem ícone cai no do grupo, depois no sino)
   var TIPO_ICONE = { agenda_desmarcou: 'agenda', agenda_faltou: 'agenda', agenda_sem_confirmacao: 'agenda', sistema_numero_caiu: 'sistema', sistema_sem_conversa: 'sistema', sistema_pagamento_meta: 'pagamento', sistema_falhas_em_massa: 'sistema' };
+  // aviso de Sistema é sempre vermelho (o ícone de cartão de «falha de pagamento da Meta» não é o verde do «sinal pago»)
+  function cor(a){ return a.grupo === 'sistema' ? COR.sistema : (COR[icone(a)] || 'inherit'); }
   function icone(a){ return TIPO_ICONE[a.tipo] || (ICONES[a.tipo] ? a.tipo : (ICONES[a.grupo] ? a.grupo : 'sino')); }
   var COR = { nao_enviada: 'var(--dd-sn-erro)', esperando: 'var(--dd-sn-espera)', sofia_passou: 'var(--dd-sn-equipe)', lead_anuncio: 'var(--dd-sn-lead)', retomar_hoje: 'var(--dd-sn-agenda)', agenda: 'var(--dd-sn-agenda)', sistema: 'var(--dd-sn-erro)', pagamento: 'var(--dd-sn-verde)' };
   function svg(nome, tam){
@@ -163,7 +165,7 @@ const SINO_JS = String.raw`(function(){
   }
   function linha(a){
     var r = el('div', 'av' + (a.lido ? ' lido' : '')); r.setAttribute('data-sn-aviso', a.id); r.setAttribute('role', 'button'); r.setAttribute('tabindex', '0');
-    var ic = el('div', 'ic'); ic.style.color = COR[icone(a)] || 'inherit'; ic.appendChild(svg(icone(a))); r.appendChild(ic);
+    var ic = el('div', 'ic'); ic.style.color = cor(a); ic.appendChild(svg(icone(a))); r.appendChild(ic);
     var corpo = el('div'); corpo.appendChild(el('div', 't', titulo(a))); corpo.appendChild(el('div', 'd', (a.contato ? a.contato + ' · ' : '') + a.texto)); r.appendChild(corpo);
     var h = el('div', 'h', quando(a.criadoEm)); if (!a.lido) h.appendChild(el('span', 'ponto')); r.appendChild(h);
     return r;
@@ -200,7 +202,7 @@ const SINO_JS = String.raw`(function(){
   }
   function toast(a, mais){
     var t = el('div'); t.setAttribute('data-dd-sino-toast', '1'); t.setAttribute('role', 'status');
-    var ic = el('div'); ic.style.color = COR[icone(a)] || 'var(--dd-sn-erro)'; ic.appendChild(svg(icone(a), 22)); t.appendChild(ic);
+    var ic = el('div'); ic.style.color = cor(a); ic.appendChild(svg(icone(a), 22)); t.appendChild(ic);
     var c = el('div'); c.appendChild(el('b', '', mais > 1 ? mais + ' avisos novos' : titulo(a))); c.appendChild(document.createTextNode(mais > 1 ? 'Abra o sino para ver.' : ((a.contato ? a.contato + ' · ' : '') + a.texto))); t.appendChild(c);
     t.addEventListener('click', function(){ if (t.parentNode) t.parentNode.removeChild(t); if (mais <= 1 && irPara(a)) marcar([a.id]); else abrir(); });
     document.body.appendChild(t);
