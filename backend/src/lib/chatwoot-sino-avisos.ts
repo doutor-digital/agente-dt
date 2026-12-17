@@ -84,9 +84,13 @@ const SINO_JS = String.raw`(function(){
     lead_anuncio: ['M3 11l18-5v12L3 14v-3z', 'M11.6 16.8a3 3 0 1 1-5.8-1.6'],
     retomar_hoje: ['M17 2l4 4-4 4', 'M3 11v-1a4 4 0 0 1 4-4h14', 'M7 22l-4-4 4-4', 'M21 13v1a4 4 0 0 1-4 4H3'],
     agenda: ['M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z', 'M16 2v4', 'M8 2v4', 'M3 10h18'],
-    sistema: ['M2 2l20 20', 'M8.5 16.5a5 5 0 0 1 7 0', 'M12 20h.01']
+    sistema: ['M2 2l20 20', 'M8.5 16.5a5 5 0 0 1 7 0', 'M12 20h.01'],
+    pagamento: ['M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z', 'M2 10h20']
   };
-  var COR = { nao_enviada: 'var(--dd-sn-erro)', esperando: 'var(--dd-sn-espera)', sofia_passou: 'var(--dd-sn-equipe)', lead_anuncio: 'var(--dd-sn-lead)', retomar_hoje: 'var(--dd-sn-agenda)', agenda: 'var(--dd-sn-agenda)', sistema: 'var(--dd-sn-erro)' };
+  // o ícone de cada tipo de aviso (tipo novo sem ícone cai no do grupo, depois no sino)
+  var TIPO_ICONE = { agenda_desmarcou: 'agenda', agenda_faltou: 'agenda', agenda_sem_confirmacao: 'agenda', sistema_numero_caiu: 'sistema', sistema_sem_conversa: 'sistema', sistema_pagamento_meta: 'pagamento', sistema_falhas_em_massa: 'sistema' };
+  function icone(a){ return TIPO_ICONE[a.tipo] || (ICONES[a.tipo] ? a.tipo : (ICONES[a.grupo] ? a.grupo : 'sino')); }
+  var COR = { nao_enviada: 'var(--dd-sn-erro)', esperando: 'var(--dd-sn-espera)', sofia_passou: 'var(--dd-sn-equipe)', lead_anuncio: 'var(--dd-sn-lead)', retomar_hoje: 'var(--dd-sn-agenda)', agenda: 'var(--dd-sn-agenda)', sistema: 'var(--dd-sn-erro)', pagamento: 'var(--dd-sn-verde)' };
   function svg(nome, tam){
     var s = document.createElementNS(NS, 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('width', String(tam || 18)); s.setAttribute('height', String(tam || 18));
     s.setAttribute('fill', 'none'); s.setAttribute('stroke', 'currentColor'); s.setAttribute('stroke-width', '2'); s.setAttribute('stroke-linecap', 'round'); s.setAttribute('stroke-linejoin', 'round'); s.setAttribute('aria-hidden', 'true');
@@ -159,7 +163,7 @@ const SINO_JS = String.raw`(function(){
   }
   function linha(a){
     var r = el('div', 'av' + (a.lido ? ' lido' : '')); r.setAttribute('data-sn-aviso', a.id); r.setAttribute('role', 'button'); r.setAttribute('tabindex', '0');
-    var ic = el('div', 'ic'); ic.style.color = COR[a.tipo] || COR[a.grupo] || 'inherit'; ic.appendChild(svg(ICONES[a.tipo] ? a.tipo : (ICONES[a.grupo] ? a.grupo : 'sino'))); r.appendChild(ic);
+    var ic = el('div', 'ic'); ic.style.color = COR[icone(a)] || 'inherit'; ic.appendChild(svg(icone(a))); r.appendChild(ic);
     var corpo = el('div'); corpo.appendChild(el('div', 't', titulo(a))); corpo.appendChild(el('div', 'd', (a.contato ? a.contato + ' · ' : '') + a.texto)); r.appendChild(corpo);
     var h = el('div', 'h', quando(a.criadoEm)); if (!a.lido) h.appendChild(el('span', 'ponto')); r.appendChild(h);
     return r;
@@ -196,7 +200,7 @@ const SINO_JS = String.raw`(function(){
   }
   function toast(a, mais){
     var t = el('div'); t.setAttribute('data-dd-sino-toast', '1'); t.setAttribute('role', 'status');
-    var ic = el('div'); ic.style.color = COR[a.tipo] || 'var(--dd-sn-erro)'; ic.appendChild(svg(ICONES[a.tipo] ? a.tipo : 'sino', 22)); t.appendChild(ic);
+    var ic = el('div'); ic.style.color = COR[icone(a)] || 'var(--dd-sn-erro)'; ic.appendChild(svg(icone(a), 22)); t.appendChild(ic);
     var c = el('div'); c.appendChild(el('b', '', mais > 1 ? mais + ' avisos novos' : titulo(a))); c.appendChild(document.createTextNode(mais > 1 ? 'Abra o sino para ver.' : ((a.contato ? a.contato + ' · ' : '') + a.texto))); t.appendChild(c);
     t.addEventListener('click', function(){ if (t.parentNode) t.parentNode.removeChild(t); if (mais <= 1 && irPara(a)) marcar([a.id]); else abrir(); });
     document.body.appendChild(t);

@@ -11,7 +11,7 @@
 import type { Request, Response } from 'express';
 import { logger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
-import { contaChatwootDoAmbiente, chamar, contextoDaCaixa, unidadesDaContaDoChatwoot } from '../mcp-remoto/chatwoot.js';
+import { contaChatwootDoAmbiente, chamar, contextoDaCaixa, unidadesDaContaDoChatwoot, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { configDaUnidade, numeroDaCaixa } from '../lib/chatwoot-unidades.js';
 import { podeVerGestaoNaConta } from '../lib/chatwoot-sessao.js';
 import { kapsoReal } from '../lib/caixa-vigia.js';
@@ -54,7 +54,11 @@ export function caixasDaContaParaTela(conta: number): CaixaDaTela[] {
 }
 
 function portasReais(a: NonNullable<Awaited<ReturnType<typeof sessaoDaAtendente>>>, conta: number): PortasDaTela {
-  const ctx = a.c;
+  return portasDaConta(a.c, conta);
+}
+
+/** As portas da tela «Números» com o contexto (token) da CONTA: serve à tela (depois do login da gestão) e ao sino de avisos (varredura de fundo, sem pessoa). */
+export function portasDaConta(ctx: ContextoChatwoot, conta: number): PortasDaTela {
   const evo = configDaEvolution();
   const chaveKapso = (process.env.KAPSO_API_KEY ?? '').trim();
   return {

@@ -12,7 +12,10 @@ import { chamar, contextoDaContaPorId, contextoDoAmbiente, type ContextoChatwoot
 import { unidadeDaCaixa } from './chatwoot-unidades.js';
 import { FUSO_PADRAO, fusoDaUnidade } from './fuso.js';
 import { gravarAvisos } from './crm-avisos-banco.js';
-import { contasDoSino, detectar, lerConversa, relogioNoFuso, semEndereco, type NovoAviso } from './crm-avisos.js';
+import { avisoFalhasEmMassa, avisoSemConfirmacao, contasDoSino, detectar, detectarAgenda, diaSeguinte, lerConversa, relogioNoFuso, semEndereco, type NovoAviso } from './crm-avisos.js';
+import { avisosDeSistema } from './crm-avisos-sistema.js';
+import { montarTela, type RespostaDaTela } from './numeros-conectados.js';
+import { portasDaConta } from '../controllers/numeros.controller.js';
 
 export const ID_AVISOS = 'crm-avisos';
 const CICLO_MS = 60_000;
@@ -31,6 +34,10 @@ export interface PortasDaVarredura {
    * Opcional e lida de tempos em tempos (a porta decide); lança = só o «retomar hoje» deixa de entrar nesta rodada.
    */
   retomarHoje?(contaId: number): Promise<unknown[]>;
+  /** as conversas abertas com `data_consulta` = este dia (AAAA-MM-DD): a agenda (desmarcou, faltou, sem confirmação). Opcional, lida de tempos em tempos pela porta. */
+  agendaDoDia?(contaId: number, dia: string): Promise<unknown[]>;
+  /** a tela «Números» desta conta (conexão + última mensagem de cada número); lança = sem avisos de sistema nesta rodada */
+  tela?(contaId: number): Promise<RespostaDaTela>;
   gravar(contaId: number, avisos: NovoAviso[]): Promise<number>;
   agora(): number;
 }
@@ -71,6 +78,28 @@ export async function varrerConta(contaId: number, p: PortasDaVarredura): Promis
       /* o resto da rodada vale sem ele */
     }
   }
+  const fusoPadrao = p.fuso(null);
+  const hoje = relogioNoFuso(agora, fusoPadrao).dia, amanha = diaSeguinte(hoje);
+  if (p.agendaDoDia) {
+    try {
+      const convs = [...(await p.agendaDoDia(contaId, hoje)), ...(await p.agendaDoDia(contaId, amanha))].map(lerConversa).filter((c): c is NonNullable<typeof c> => !!c);
+      for (const c of convs) achados.push(...detectarAgenda(c, hoje, amanha));
+      const sem = avisoSemConfirmacao(convs, amanha, agora, fusoPadrao);
+      if (sem) achados.push(sem);
+    } catch {
+      /* a agenda é uma fonte a mais: sem ela o resto da rodada vale */
+    }
+  }
+  // falhas em massa: quantas «mensagem não enviada» (de falha de verdade) esta rodada viu
+  const massa = avisoFalhasEmMassa(achados.filter((a) => a.tipo === 'nao_enviada' && a.urgente).length, agora, fusoPadrao);
+  if (massa) achados.push(massa);
+  if (p.tela) {
+    try {
+      achados.push(...avisosDeSistema(await p.tela(contaId), agora, fusoPadrao));
+    } catch {
+      /* sem a tela «Números» não há aviso de sistema nesta rodada; nunca derruba as outras fontes */
+    }
+  }
   const novos = achados.length ? await p.gravar(contaId, achados) : 0;
   return { lidas, novos };
 }
@@ -86,30 +115,52 @@ export async function paginarFiltro(pagina: (n: number) => Promise<unknown[]>, m
   return todas;
 }
 
-/** Quando cada conta foi consultada pelo «retomar hoje» (a cada 10 min bastam: o atributo muda devagar). */
-const retomarConsultadoEm = new Map<number, number>();
-const RETOMAR_CADA_MS = 10 * 60_000;
+/** Quando cada fonte LENTA foi consultada (chave «fonte:conta[:dia]»): atributo muda devagar (10 min bastam) e a tela «Números» custa várias leituras (15 min). */
+const consultadoEm = new Map<string, number>();
+const CADA_MS = { atributo: 10 * 60_000, tela: 15 * 60_000 };
+const jaConsultou = (chave: string, cada: number, agora: number): boolean => agora - (consultadoEm.get(chave) ?? 0) < cada;
+
+/** A busca por atributo da conversa aberta (`POST conversations/filter`, que só LÊ), com as páginas. */
+async function buscarPorAtributo(ctx: ContextoChatwoot, atributo: string, valor: string): Promise<unknown[]> {
+  const filtro = {
+    payload: [
+      { attribute_key: 'status', filter_operator: 'equal_to', values: ['open'], query_operator: 'AND' },
+      { attribute_key: atributo, filter_operator: 'equal_to', values: [valor], query_operator: null },
+    ],
+  };
+  return paginarFiltro(async (n) => {
+    const r = (await chamar(ctx, 'POST', 'conversations/filter', { corpo: filtro, query: { page: String(n) }, baixa: true, origem: 'avisos' })) as { payload?: unknown; data?: { payload?: unknown } } | null;
+    const lista = r?.payload ?? r?.data?.payload;
+    return Array.isArray(lista) ? lista : [];
+  });
+}
 
 function portasReais(ctxBase: ContextoChatwoot, fusos: Map<string, string>): PortasDaVarredura {
   return {
     async retomarHoje(contaId) {
-      const agora = Date.now();
-      if (agora - (retomarConsultadoEm.get(contaId) ?? 0) < RETOMAR_CADA_MS) return [];
+      const agora = Date.now(), chave = `retomar:${contaId}`;
+      if (jaConsultou(chave, CADA_MS.atributo, agora)) return [];
       const ctx = contextoDaContaPorId(ctxBase, contaId);
       if (!ctx) return [];
-      retomarConsultadoEm.set(contaId, agora);
-      const dia = relogioNoFuso(agora, FUSO_PADRAO).dia;
-      const filtro = {
-        payload: [
-          { attribute_key: 'status', filter_operator: 'equal_to', values: ['open'], query_operator: 'AND' },
-          { attribute_key: 'retomar_em', filter_operator: 'equal_to', values: [dia], query_operator: null },
-        ],
-      };
-      return paginarFiltro(async (n) => {
-        const r = (await chamar(ctx, 'POST', 'conversations/filter', { corpo: filtro, query: { page: String(n) }, baixa: true, origem: 'avisos' })) as { payload?: unknown; data?: { payload?: unknown } } | null;
-        const lista = r?.payload ?? r?.data?.payload;
-        return Array.isArray(lista) ? lista : [];
-      });
+      consultadoEm.set(chave, agora);
+      return buscarPorAtributo(ctx, 'retomar_em', relogioNoFuso(agora, FUSO_PADRAO).dia);
+    },
+    async agendaDoDia(contaId, dia) {
+      const agora = Date.now(), chave = `agenda:${contaId}:${dia}`;
+      if (jaConsultou(chave, CADA_MS.atributo, agora)) return [];
+      const ctx = contextoDaContaPorId(ctxBase, contaId);
+      if (!ctx) return [];
+      consultadoEm.set(chave, agora);
+      return buscarPorAtributo(ctx, 'data_consulta', dia);
+    },
+    async tela(contaId) {
+      const agora = Date.now(), chave = `tela:${contaId}`;
+      const vazia: RespostaDaTela = { lidoEm: new Date(agora).toISOString(), unidades: [] };
+      if (jaConsultou(chave, CADA_MS.tela, agora)) return vazia;
+      const ctx = contextoDaContaPorId(ctxBase, contaId);
+      if (!ctx) return vazia;
+      consultadoEm.set(chave, agora);
+      return montarTela(portasDaConta(ctx, contaId));
     },
     async pagina(contaId, n) {
       const ctx = contextoDaContaPorId(ctxBase, contaId);
