@@ -40,8 +40,14 @@ test('qualificação do sistema: consulta marcada e vazia → Quente (também qu
   assert.deepEqual(qualificacaoDoTurno(sinais({ etapa: 'Confirmado' })), { valor: 'Quente', porque: 'consulta marcada' });
 });
 
-test('qualificação do sistema: só preenche VAZIO com a consulta marcada — não sobrescreve o que a equipe ou o modelo classificou', () => {
-  for (const atual of ['Quente', 'Morno', 'Frio']) assert.equal(qualificacaoDoTurno(sinais({ consultaMarcada: true, atual })), null, atual);
+test('qualificação do sistema: com consulta marcada o MORNO sobe para Quente (o do sistema também); Frio e Quente ficam', () => {
+  for (const atual of ['Quente', 'Frio']) assert.equal(qualificacaoDoTurno(sinais({ consultaMarcada: true, atual })), null, atual);
+  assert.deepEqual(qualificacaoDoTurno(sinais({ consultaMarcada: true, atual: 'Morno' })), { valor: 'Quente', porque: 'consulta marcada' });
+  assert.deepEqual(qualificacaoDoTurno(sinais({ etapa: 'Agendado', atual: 'Morno' })), { valor: 'Quente', porque: 'consulta marcada' });
+  // sem consulta marcada o Morno fica (só vazio recebe as outras regras)
+  assert.equal(qualificacaoDoTurno(sinais({ atual: 'Morno', consultouHorarios: true, turnosDoPaciente: 9 })), null);
+  // ponto fixo: depois de subir, o ciclo seguinte não grava
+  assert.equal(qualificacaoDoTurno(sinais({ consultaMarcada: true, atual: 'Quente' })), null);
 });
 
 test('qualificação do sistema: consultou horários (e a ferramenta ofereceu) → Quente SÓ se vazia; o Morno da equipe ou do modelo, o Frio e o Quente ficam', () => {
@@ -102,6 +108,20 @@ test('o rastro conta horários OFERECIDOS pela lista do passo da ferramenta, nã
   assert.equal(r.horariosOferecidos, 0);
   await r.step({ kind: 'TOOL_RESULT', title: 'consultar_horarios 2026-12-18: 2 confirmado(s) de 3 livre(s) na grade', payload: { pedido: '2026-12-18', oferecer: ['09:00', '10:00'] } });
   assert.equal(r.horariosOferecidos, 2);
+});
+
+test('o preâmbulo do canal com a chave DESLIGADA não lista as duas ferramentas novas nem orienta sobre elas', async () => {
+  const { preambuloDoChatwoot } = await import('./chatwoot-sofia.js');
+  const ligado = preambuloDoChatwoot({ modo: 'ligado', unitNome: 'X', telefone: null });
+  assert.match(ligado, /Ferramentas deste canal:.*registrar_dados_do_paciente, registrar_nome_do_paciente e pausar_ia/);
+  process.env.CHATWOOT_SOFIA_CAMPOS_DO_CARTAO = '0';
+  const desligado = preambuloDoChatwoot({ modo: 'ligado', unitNome: 'X', telefone: null });
+  assert.doesNotMatch(desligado, /registrar_dados_do_paciente|registrar_nome_do_paciente|retomar_em/);
+  assert.match(desligado, /registrar_qualificacao e pausar_ia\./);
+});
+
+test('o motivo_espera: a Sofia só escolhe um motivo específico se o paciente o disse; senão «Outro» (que não manda mensagem)', () => {
+  assert.match(orientacaoDoCartao({}), /motivo_espera \(da lista de esperas: um motivo específico SÓ se o paciente disse isso.*«Outro», que não manda mensagem/);
 });
 
 test('o preâmbulo: manda registrar quando a chave está ligada; vazio quando desligada; sem a parte do retorno quando só ela está desligada', () => {
@@ -469,6 +489,16 @@ test('a rodada: cartão com consulta de pé (marcada pela atendente) e qualifica
   const { r, chat } = await roda({ falas: ['obrigada', 'até quinta'], attrs: { etapa: 'Agendado', data_consulta: '2027-01-07', situacao_consulta: 'Agendado' } });
   assert.deepEqual(chat.gravados, [{ qualificacao: 'Quente' }]);
   assert.deepEqual(r!.acoes, [{ tool: 'registrar_qualificacao', args: { qualificacao: 'Quente', porque: 'consulta marcada', automatico: true } }]);
+});
+
+test('a rodada: o cenário do sênior — dia 1 o paciente fala 2× e o sistema grava Morno; dia 2 a atendente marca e a próxima rodada da Sofia leva para Quente', async () => {
+  const dia1 = await roda({ falas: ['oi', 'quanto custa?'] });
+  assert.deepEqual(dia1.chat.gravados.filter((g) => 'qualificacao' in g), [{ qualificacao: 'Morno' }]);
+  const dia2 = await roda({ falas: ['obrigada', 'até quinta'], attrs: { qualificacao: 'Morno', etapa: 'Agendado', data_consulta: '2027-01-07', situacao_consulta: 'Agendado', categoria_consulta: 'Avaliação' } });
+  assert.deepEqual(dia2.chat.gravados.filter((g) => 'qualificacao' in g), [{ qualificacao: 'Quente' }]);
+  // Frio fica
+  const frio = await roda({ falas: ['obrigada', 'até quinta'], attrs: { qualificacao: 'Frio', etapa: 'Agendado', data_consulta: '2027-01-07', situacao_consulta: 'Agendado' } });
+  assert.equal(frio.chat.gravados.some((g) => 'qualificacao' in g), false);
 });
 
 test('a rodada: conversou (2 falas) → Morno; uma fala só → nada; já classificada → nada; seco só anota; continuação nunca grava', async () => {

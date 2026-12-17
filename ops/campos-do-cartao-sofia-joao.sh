@@ -6,8 +6,12 @@
 #   bash ops/campos-do-cartao-sofia-joao.sh --aplicar         # depois: cria só o que falta (repetir é seguro; nunca troca nem apaga o que existe)
 #   opções: --unidade=SLUG (repetível; padrão doutor-hernia-parauapebas e instituto-trauma)
 #
-# Pré-requisito: o deploy do PR que traz o script já ter subido (o script recusa, dizendo o motivo, se o contêiner não tiver o arquivo).
-# É um processo leve (poucas chamadas HTTP), um só, dentro do contêiner do agente. Variáveis: VPS (padrão root@89.116.214.130), CHAVE_SSH (padrão ~/.ssh/doutordigital_vps).
+# Pré-requisito: o deploy do PR que traz o script já ter subido (o script recusa, dizendo o motivo, se a imagem do serviço não tiver o arquivo).
+# NÃO roda dentro do contêiner do agente (limite de 1 GB: já foi OOMKilled por script de medição, 11/12/2026). Roda num contêiner AVULSO (`docker run --rm`, 512 MB, 0,5 CPU) com:
+#  - a MESMA imagem que o serviço `ddagent_agent` está rodando (lida do `docker service inspect`, com o digest);
+#  - o MESMO env do serviço (o `.env` de /opt/doutordigital/agente-dt já aplicado: lido do serviço e passado por `--env-file` em memória, sem gravar segredo em disco), só com o host do banco trocado por 127.0.0.1;
+#  - a rede do banco: a rede overlay do serviço (`portainer-next`) NÃO é anexável por `docker run`, então o contêiner entra no namespace de rede do contêiner do banco (`--network container:`), que fica nela e sai para a internet (a API pública do Chatwoot).
+# Variáveis: VPS (padrão root@89.116.214.130), CHAVE_SSH (padrão ~/.ssh/doutordigital_vps).
 set -euo pipefail
 
 VPS="${VPS:-root@89.116.214.130}"
@@ -25,6 +29,6 @@ for a in "$@"; do
   fi
 done
 
-# o contêiner MAIS NOVO do agente (no rolling update `head -1` pegaria o antigo); tudo vai como COMANDO do ssh, nunca como script no stdin
-REMOTO="A=\$(docker ps --filter 'name=ddagent_agent' --format '{{.CreatedAt}}|{{.ID}}' | sort -r | head -1 | cut -d'|' -f2); [ -n \"\$A\" ] || { echo 'ERRO: não achei o contêiner ddagent_agent'; exit 1; }; docker exec \$A test -f /repo/backend/dist/scripts/definir-campos-do-cartao-sofia.js || { echo 'ERRO: o contêiner ainda não tem o script (backend/dist/scripts/definir-campos-do-cartao-sofia.js): publique o deploy do PR antes.'; exit 1; }; docker exec -w /repo/backend \$A node dist/scripts/definir-campos-do-cartao-sofia.js$ARGS"
+# tudo vai como COMANDO do ssh (bash na VPS), nunca como script no stdin
+REMOTO="SV=ddagent_agent; IMG=\$(docker service inspect \$SV --format '{{.Spec.TaskTemplate.ContainerSpec.Image}}') && [ -n \"\$IMG\" ] || { echo 'ERRO: não achei o serviço ddagent_agent'; exit 1; }; DB=\$(docker ps --filter name=ddagentdb_db --format '{{.ID}}' | head -1); [ -n \"\$DB\" ] || { echo 'ERRO: não achei o contêiner do banco (ddagentdb_db)'; exit 1; }; docker run --rm --entrypoint test \"\$IMG\" -f /repo/backend/dist/scripts/definir-campos-do-cartao-sofia.js || { echo 'ERRO: a imagem do serviço ainda não tem o script (backend/dist/scripts/definir-campos-do-cartao-sofia.js): publique o deploy do PR antes.'; exit 1; }; docker run --rm -i --memory 512m --cpus 0.5 --network container:\$DB --entrypoint node --env-file <(docker service inspect \$SV --format '{{range .Spec.TaskTemplate.ContainerSpec.Env}}{{println .}}{{end}}' | sed 's#@ddagentdb_db:#@127.0.0.1:#') -w /repo/backend \"\$IMG\" dist/scripts/definir-campos-do-cartao-sofia.js$ARGS"
 exec ssh -i "$CHAVE" -o ConnectTimeout=15 "$VPS" "$REMOTO"

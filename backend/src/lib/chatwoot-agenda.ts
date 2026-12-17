@@ -28,7 +28,7 @@ import { MARCA_DO_RESGATE } from './chatwoot-porta.js';
 import { normalizar } from './franquia-sync.js';
 import { desfechoDaAgenda } from './franquia-calendario.js';
 import { searchClients, searchSchedules, somarDias, type SpineSchedule } from '../services/spine.service.js';
-import { camposDoCartaoLigado, consultaDePe, ehDoFunilComercial, etapaQualifica } from './chatwoot-sofia-cartao.js';
+import { camposDoCartaoLigado, consultaDePe, ehDoFunilComercial, etapaQualifica, podeVirarQuenteComConsulta } from './chatwoot-sofia-cartao.js';
 
 export const ID_AGENDA = 'chatwoot-agenda';
 const SWEEP_MS = 15 * 60_000;
@@ -155,11 +155,11 @@ export function mudancas(atual: Record<string, unknown>, d: Desejado, hoje?: str
   if (String(atual[ATRIBUTO_OUTROS_HORARIOS] ?? '') !== outros) o[ATRIBUTO_OUTROS_HORARIOS] = outros;
   const e = hoje ? etapaDaConsulta(atual, d, hoje) : {};
   if (e.etapa) o.etapa = e.etapa;
-  // consulta comercial de pé na franquia e Qualificação VAZIA → «Quente» (auditoria de 17/12/2026: 41 de 45 cartões com consulta de pé sem qualificação). Só preenche vazio:
-  // quem a equipe ou a Sofia já classificou fica como está (dois escritores no mesmo campo só não brigam se este só preencher o que ninguém preencheu). Só no funil comercial
+  // consulta comercial de pé na franquia e Qualificação VAZIA ou «Morno» → «Quente» (auditoria de 17/12/2026: 41 de 45 cartões com consulta de pé sem qualificação). Só vazio ou Morno:
+  // o «Frio» e o «Quente» ficam como estão (o Morno de antes de marcar não pode impedir o Quente de quem marcou; dois escritores só não brigam se ninguém esfria nem desfaz). Só no funil comercial
   // aberto: Frio/Perdido (a etapa fica segurada, a conversa 3084), Compareceu/Fechou e paciente em tratamento (Sessão) não ganham «Quente».
   const etapaFinal = String(o.etapa ?? atual.etapa ?? '').trim();
-  if (hoje && camposDoCartaoLigado() && !String(atual.qualificacao ?? '').trim() && d.categoria_consulta && CATEGORIAS_COMERCIAIS.has(d.categoria_consulta)
+  if (hoje && camposDoCartaoLigado() && podeVirarQuenteComConsulta(atual.qualificacao) && d.categoria_consulta && CATEGORIAS_COMERCIAIS.has(d.categoria_consulta)
     && ehDoFunilComercial({ ...atual, categoria_consulta: d.categoria_consulta }) && etapaQualifica(etapaFinal)
     && consultaDePe({ data_consulta: d.data_consulta, situacao_consulta: d.situacao_consulta }, hoje)) o.qualificacao = 'Quente';
   return o;

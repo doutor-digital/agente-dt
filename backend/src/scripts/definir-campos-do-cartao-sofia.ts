@@ -5,9 +5,12 @@
  *   node dist/scripts/definir-campos-do-cartao-sofia.js                       # simula (as unidades do CRM da Sofia: Parauapebas e Trauma)
  *   node dist/scripts/definir-campos-do-cartao-sofia.js --aplicar             # cria o que falta
  *   opções: --unidade=slug (repetível; padrão doutor-hernia-parauapebas e instituto-trauma)
+ * Precisa do banco do agente (a lista de unidades e contas) e da internet (a API do Chatwoot): rode pelo `ops/campos-do-cartao-sofia-joao.sh`, que usa um contêiner AVULSO.
  */
 import { CAMPOS_DO_CARTAO_DA_SOFIA, definicoesQueFaltam } from '../lib/chatwoot-campos-do-cartao-sofia.js';
 import { chamar, contextoDaUnidade, contextoDoAmbiente } from '../mcp-remoto/chatwoot.js';
+import { recarregarConfigChatwoot } from '../lib/chatwoot-unidades-banco.js';
+import { prisma } from '../lib/prisma.js';
 
 const APLICAR = process.argv.includes('--aplicar');
 const PADRAO = ['doutor-hernia-parauapebas', 'instituto-trauma'];
@@ -18,6 +21,8 @@ const chaves = (lista: unknown): Set<string> => new Set((Array.isArray(lista) ? 
 async function main(): Promise<void> {
   const base = contextoDoAmbiente();
   if (!base) throw new Error('o Chatwoot não está configurado neste servidor');
+  // as contas das unidades (Trauma…) vêm do BANCO; só a de Parauapebas é semente. Sem esta releitura este processo novo não conheceria a conta do Trauma.
+  await recarregarConfigChatwoot();
   console.log(APLICAR ? 'APLICANDO (cria só o que falta)' : 'SIMULANDO (nada é gravado; use --aplicar)');
   let falhou = false;
   for (const slug of unidades.length ? unidades : PADRAO) {
@@ -45,7 +50,9 @@ async function main(): Promise<void> {
   if (falhou) process.exitCode = 1;
 }
 
-main().catch((err) => {
-  console.error(err instanceof Error ? err.message : String(err));
-  process.exitCode = 1;
-});
+main()
+  .catch((err) => {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exitCode = 1;
+  })
+  .finally(() => prisma.$disconnect());

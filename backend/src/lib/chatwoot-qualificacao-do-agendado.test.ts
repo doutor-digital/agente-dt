@@ -49,9 +49,19 @@ test('a equipe põe «Agendado» (com a data) e a qualificação está vazia →
   assert.deepEqual(p.gravou, [{ qualificacao: 'Quente' }]);
 });
 
+test('o Morno (do sistema, de dias antes) SOBE para Quente quando a equipe põe «Agendado»; se a releitura mostra que a pessoa passou para Frio, não', async () => {
+  const p = porta();
+  assert.equal(await roda(aviso({ para: { ...CHEIO, qualificacao: 'Morno' } }), p), 'gravado');
+  assert.deepEqual(p.gravou, [{ qualificacao: 'Quente' }]);
+  const frio = porta({ viva: { etapa: 'Agendado', qualificacao: 'Frio' } });
+  assert.equal(await roda(aviso({ para: { ...CHEIO, qualificacao: 'Morno' } }), frio), 'ja-tem');
+  assert.deepEqual(frio.gravou, []);
+});
+
 test('NÃO grava: já classificada (no aviso ou lida de novo), sem data (a trava de etapa vai devolver), outra etapa, nosso código, chave desligada, conta sem «Quente»', async () => {
   let p = porta();
-  assert.equal(await roda(aviso({ para: { ...CHEIO, qualificacao: 'Morno' } }), p), 'ja-tem');
+  assert.equal(await roda(aviso({ para: { ...CHEIO, qualificacao: 'Frio' } }), p), 'ja-tem');
+  assert.equal(await roda(aviso({ para: { ...CHEIO, qualificacao: 'Quente' } }), p), 'ja-tem');
   p = porta({ viva: { etapa: 'Agendado', qualificacao: 'Frio' } });
   assert.equal(await roda(aviso(), p), 'ja-tem', 'a pessoa classificou no meio-tempo');
   p = porta();

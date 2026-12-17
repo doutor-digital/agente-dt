@@ -4,7 +4,7 @@
  * chatwoot-agenda.ts). Falta o caminho da PESSOA mudando a etapa para «Agendado» pelo menu ou pelo quadro: o Chatwoot manda `conversation_updated` com a etapa mudada, e este arquivo, quando a
  * Qualificação está VAZIA e a conversa traz a data da consulta, grava «Quente».
  *
- * Só preenche VAZIO (nunca sobrescreve quem a equipe classificou), só a mudança que NÃO foi do nosso código (`doSistema`: os escritores nossos já gravam a qualificação junto), só em caixa da Sofia
+ * Só preenche VAZIO ou sobe o «Morno» (o Morno de antes de marcar não impede o Quente; «Frio» e «Quente» ficam), só a mudança que NÃO foi do nosso código (`doSistema`: os escritores nossos já gravam a qualificação junto), só em caixa da Sofia
  * com a chave `chatwoot-ia` LIGADA, e só com TODOS os dados que a etapa exige no aviso (`EXIGE_POR_ETAPA.Agendado`: sem eles a trava de etapa devolve a etapa em segundos, e não se qualifica o que vai ser desfeito) e a etapa ainda «Agendado» na releitura. Chave de desligar:
  * `CHATWOOT_SOFIA_CAMPOS_DO_CARTAO=0`. Nunca lança.
  */
@@ -15,7 +15,7 @@ import { estadoDaTravaDeEtapa, mudancaDeEtapaDoAviso } from './chatwoot-etapa-gu
 import { etapasDoContexto, papelDaEtapa } from './chatwoot-etapas.js';
 import { EXIGE_POR_ETAPA } from './chatwoot-etapa-exige.js';
 import { portaDoChatwoot, texto, type PortaDoChatwoot } from './chatwoot-porta.js';
-import { camposDoCartaoLigado, ehDoFunilComercial } from './chatwoot-sofia-cartao.js';
+import { camposDoCartaoLigado, ehDoFunilComercial, podeVirarQuenteComConsulta } from './chatwoot-sofia-cartao.js';
 import type { ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 
 export type Resultado = 'ignorado' | 'ja-tem' | 'gravado' | 'sem-valor-na-conta' | 'falhou';
@@ -41,12 +41,12 @@ export async function naQualificacaoDoAgendado(
     const travaAtiva = (d.travaAtiva ?? ((slug, caixa) => estadoDaTravaDeEtapa(slug, caixa, caixas) !== 'desligado'))(m.slug, m.caixa);
     const exigidos = travaAtiva ? (EXIGE_POR_ETAPA.Agendado ?? []) : ['data_consulta'];
     if (exigidos.some((k) => !texto(m.atributos[k]))) return 'ignorado';
-    if (texto(m.atributos.qualificacao)) return 'ja-tem';
+    if (!podeVirarQuenteComConsulta(m.atributos.qualificacao)) return 'ja-tem';
     const porta = (d.porta ?? portaDoChatwoot)(ctx);
     if (!(await porta.valoresDoAtributo('qualificacao')).includes('Quente')) return 'sem-valor-na-conta';
     // relê: a pessoa pode ter classificado no meio-tempo
     const viva = await porta.conversa(m.conversa);
-    if (!viva || texto(viva.attrs.qualificacao)) return 'ja-tem';
+    if (!viva || !podeVirarQuenteComConsulta(viva.attrs.qualificacao)) return 'ja-tem';
     // e a etapa de agora ainda é «Agendado» (a trava pode ter devolvido, a pessoa pode ter mudado de novo)
     if (texto(viva.attrs.etapa) !== 'Agendado') return 'ignorado';
     await porta.gravarAtributos(m.conversa, { qualificacao: 'Quente' });

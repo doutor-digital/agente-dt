@@ -63,6 +63,12 @@ export const etapaQualifica = (etapa: string): boolean => ETAPAS_QUE_QUALIFICAM.
 /** Categorias da consulta que são do paciente em TRATAMENTO (sessões): a qualificação comercial não é delas. */
 const CATEGORIAS_DE_TRATAMENTO: ReadonlySet<string> = new Set(['Sessão', 'Retorno após tratamento']);
 
+/**
+ * Com consulta marcada, a qualificação de agora deixa o sistema gravar «Quente»? Vazia ou «Morno» sim (o paciente falou 2 vezes → Morno do sistema; dias depois a atendente marca → Quente);
+ * «Frio» não (julgamento de quem esfriou: fica como está) e «Quente» já é. Mesma regra nos 4 caminhos: rodada da Sofia, agenda da franquia, «Cadastrar e agendar» e menu/quadro da equipe.
+ */
+export const podeVirarQuenteComConsulta = (atual: unknown): boolean => ['', 'Morno'].includes(texto(atual));
+
 /** O cartão é de um lead do funil COMERCIAL? Não: funil «Tratamento», etapa do tratamento preenchida ou consulta de Sessão / Retorno após tratamento. */
 export function ehDoFunilComercial(attrs: Record<string, unknown> | null | undefined): boolean {
   if (texto(attrs?.funil) === 'Tratamento' || texto(attrs?.etapa_tratamento) !== '') return false;
@@ -104,7 +110,7 @@ export function turnosDoPaciente(falas: ReadonlyArray<{ role: 'user' | 'assistan
  * A qualificação que o SISTEMA grava ao fim da rodada (null = não mexe). Critérios, em ordem:
  *  0. fora do funil comercial aberto (Sessão, Tratamento, Compareceu, Pós-consulta, Fechou, Frio, Perdido) → nada;
  *  1. o modelo decidiu nesta rodada → o sistema não mexe (o julgamento dele vale; sem briga entre dois escritores);
- *  2. consulta marcada (de pé, ou etapa Agendado/Confirmado) → «Quente», só se a qualificação está VAZIA (nunca esfria nem sobrescreve quem a equipe classificou);
+ *  2. consulta marcada (de pé, ou etapa Agendado/Confirmado) → «Quente» se a qualificação está VAZIA ou «Morno» (o Morno de antes de marcar não pode impedir o Quente); «Frio» e «Quente» ficam (nunca esfria);
  *  3. a Sofia consultou horários nesta rodada (e a ferramenta devolveu horários) → «Quente», só se está VAZIA (o «Morno» que a equipe ou o modelo pôs não sobe sozinho);
  *  4. o paciente falou em `TURNOS_PARA_MORNO` turnos ou mais e a qualificação está vazia → «Morno».
  * «Frio» NÃO sai do sistema: é julgamento do modelo (`mover_etapa` Frio/Perdido ou `registrar_qualificacao`). Só PREENCHE VAZIO: nunca desce, nunca sobe o que alguém pôs e nunca regrava: o ciclo seguinte sem fato novo não grava nada.
@@ -112,8 +118,9 @@ export function turnosDoPaciente(falas: ReadonlyArray<{ role: 'user' | 'assistan
 export function qualificacaoDoTurno(s: SinaisDaQualificacao): { valor: Temperatura; porque: string } | null {
   if (!s.funilComercial || !etapaQualifica(s.etapa)) return null;
   if (s.modeloDecidiuNoTurno) return null;
-  if (s.atual) return null; // já classificada (equipe, modelo ou sistema): só se preenche vazio
-  if (s.consultaMarcada || ETAPAS_DE_CONSULTA_MARCADA.has(s.etapa)) return { valor: 'Quente', porque: 'consulta marcada' };
+  // consulta marcada: «Quente» se vazia OU «Morno» (o Morno de dias antes, do sistema ou da equipe, não pode impedir o Quente de quem marcou); «Frio» e «Quente» ficam
+  if (podeVirarQuenteComConsulta(s.atual) && (s.consultaMarcada || ETAPAS_DE_CONSULTA_MARCADA.has(s.etapa))) return { valor: 'Quente', porque: 'consulta marcada' };
+  if (s.atual) return null; // já classificada (equipe, modelo ou sistema): as outras regras só preenchem vazio
   if (s.consultouHorarios) return { valor: 'Quente', porque: 'consultou horários' };
   if (s.turnosDoPaciente >= TURNOS_PARA_MORNO) return { valor: 'Morno', porque: 'conversou' };
   return null;
@@ -155,7 +162,7 @@ export function orientacaoDoCartao(env: NodeJS.ProcessEnv = process.env): string
     '- CARTÃO (sem avisar o paciente e sem perguntar só para preencher): quando o paciente contar a cidade, a idade ou a queixa, chame registrar_dados_do_paciente (a queixa em até 12 palavras, como «dor lombar há 2 meses»). Quando o paciente disser o nome (ou quem escreve disser o nome do paciente), chame registrar_nome_do_paciente; se quem escreve é outra pessoa (mãe, filho, esposa), o nome é o do PACIENTE, não o de quem escreve (quem_escreve = outra_pessoa; o sistema só deixa uma nota para a equipe, o contato não muda). Nunca invente nem complete um nome.',
     '- QUALIFICAÇÃO: o sistema já marca Quente/Morno sozinho pelo que aconteceu na conversa; chame registrar_qualificacao só quando o seu julgamento for diferente (por exemplo, o paciente disse que não tem interesse agora = Frio). Quem tem consulta marcada é Quente.',
     retornoDaSofiaLigado(env)
-      ? '- PACIENTE QUE ADIOU («só em janeiro», «daqui uns 90 dias», «depois das festas») e não tem consulta marcada: mover_etapa «Frio» com o motivo_nao_agendamento mais próximo da lista, retomar_em = a data de volta (AAAA-MM-DD, depois de hoje) e motivo_espera (o que mais se parece com o motivo do adiamento, da lista de esperas). Não prometa ao paciente data nem ligação. Quem tem consulta marcada não vai para Frio nem Perdido: se quer adiar, remarque ou cancele a consulta antes, com a confirmação dele.'
+      ? '- PACIENTE QUE ADIOU («só em janeiro», «daqui uns 90 dias», «depois das festas») e não tem consulta marcada: mover_etapa «Frio» com o motivo_nao_agendamento mais próximo da lista, retomar_em = a data de volta (AAAA-MM-DD, depois de hoje) e motivo_espera (da lista de esperas: um motivo específico SÓ se o paciente disse isso, porque a mensagem da régua afirma a ele «você me disse que…»; senão, ou na dúvida, «Outro», que não manda mensagem). Não prometa ao paciente data nem ligação. Quem tem consulta marcada não vai para Frio nem Perdido: se quer adiar, remarque ou cancele a consulta antes, com a confirmação dele.'
       : '- Quem tem consulta marcada não vai para Frio nem Perdido: se quer adiar, remarque ou cancele a consulta antes, com a confirmação dele.',
   ];
   return linhas.join('\n');

@@ -250,7 +250,9 @@ test('mudancas: consulta comercial de pé + Qualificação VAZIA → Quente; cla
   assert.deepEqual(mudancas(base, d, HOJE), { qualificacao: 'Quente' });
   assert.match(descricao(mudancas(base, d, HOJE)), /qualificação = Quente/);
   // quem alguém classificou (equipe ou Sofia) NÃO é sobrescrito: as duas pontas só preenchem vazio, então não brigam para sempre
-  for (const q of ['Quente', 'Morno', 'Frio']) assert.deepEqual(mudancas({ ...base, qualificacao: q }, d, HOJE), {}, q);
+  for (const q of ['Quente', 'Frio']) assert.deepEqual(mudancas({ ...base, qualificacao: q }, d, HOJE), {}, q);
+  // o Morno (do sistema, de quando o paciente só conversou) NÃO impede o Quente de quem teve a consulta marcada pela atendente
+  assert.deepEqual(mudancas({ ...base, qualificacao: 'Morno' }, d, HOJE), { qualificacao: 'Quente' });
   assert.deepEqual(mudancas({ ...base, qualificacao: '   ' }, d, HOJE), { qualificacao: 'Quente' }, 'só espaço é vazio');
   // sem `hoje` (quem chama sem o relógio) não decide consulta de pé
   assert.equal(mudancas(base, d).qualificacao, undefined);
