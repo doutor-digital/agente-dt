@@ -7,6 +7,11 @@
  *
  * Só vale o link cadastrado (`clinicMapUrl`). Qualquer outro link do Google Maps na resposta vira o cadastrado; sem
  * cadastro, vira o endereço escrito — sem fingir que é um pino.
+ *
+ * EXCEÇÃO (conversa 3083, Parauapebas, 16/12/2026): o paciente de Itaituba escolheu Marabá, a Sofia copiou do cadastro de Marabá (da lista da rede) o endereço e o link, e esta
+ * troca pôs o mapa de PARAUAPEBAS no lugar — duas vezes, e a «correção» repetiu o mesmo link. O link que é CADASTRADO em outra unidade da rede passa intacto: ele é mapa de
+ * clínica de verdade (a regra é contra o link que a IA monta sozinha). E o link montado, quando a resposta fala do endereço de OUTRA unidade, não vira o desta: vira o dessa
+ * unidade (se ela tem) ou sai — nunca o mapa de uma clínica com o rótulo de outra.
  */
 
 const LINK_DO_GOOGLE_MAPS =
@@ -18,21 +23,64 @@ function semPontuacaoFinal(link: string): { link: string; resto: string } {
   return m ? { link: link.slice(0, m.index), resto: m[0] } : { link, resto: '' };
 }
 
+/** Uma outra unidade da rede, como `corrigirLinkDeMapa` precisa dela. */
+export interface OutraUnidadeParaMapa {
+  /** o endereço cadastrado dela (pode trazer um «— Mapa: https://…» no fim, como em produção) */
+  endereco?: string | null;
+  /** o `clinicMapUrl` dela */
+  mapa?: string | null;
+}
+
+const semAcentoNemCaixa = (t: string): string => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+
+/** Os links de mapa cadastrados de uma unidade: o que vem escrito no endereço (o pino de verdade, quando há) e o `clinicMapUrl`. */
+export function linksDeMapaDe(u: { clinicMapUrl?: string | null; clinicAddress?: string | null; mapa?: string | null; endereco?: string | null }): string[] {
+  const dentroDoEndereco = (u.clinicAddress ?? u.endereco ?? '').match(LINK_DO_GOOGLE_MAPS) ?? [];
+  const lista = [...dentroDoEndereco.map((l) => semPontuacaoFinal(l).link), u.clinicMapUrl?.trim() ?? u.mapa?.trim() ?? ''];
+  return [...new Set(lista.map((l) => l.trim()).filter(Boolean))];
+}
+
+/** O começo do endereço (a rua, até a 1ª vírgula, o travessão ou o parêntese), só quando é comprido o bastante para não bater em outra clínica («Rua C» e «Rua 7» não servem). */
+function ruaDe(endereco: string | null | undefined): string | null {
+  const rua = semAcentoNemCaixa(String(endereco ?? '').split(/[,—–(]/)[0] ?? '');
+  return rua.length >= 8 ? rua : null;
+}
+
 export function corrigirLinkDeMapa(
   texto: string,
   unidade: { clinicMapUrl?: string | null; clinicAddress?: string | null },
+  outras: ReadonlyArray<OutraUnidadeParaMapa> = [],
 ): { texto: string; trocou: boolean } {
   const certo = unidade.clinicMapUrl?.trim() || null;
   const endereco = unidade.clinicAddress?.trim() || null;
+  // o que a própria unidade cadastrou (o `clinicMapUrl` e o link que vem escrito no endereço dela) e o que as outras cadastraram
+  const proprios = new Set(linksDeMapaDe(unidade).map((l) => semPontuacaoFinal(l).link));
+  const dasOutras = new Set(outras.flatMap((o) => linksDeMapaDe(o)).map((l) => semPontuacaoFinal(l).link));
+  const textoSemAcento = semAcentoNemCaixa(texto);
+  // a resposta fala do endereço de UMA outra unidade (a rua dela está escrita): é o mapa dela que o paciente espera
+  const faladas = outras.filter((o) => {
+    const rua = ruaDe(o.endereco);
+    return !!rua && textoSemAcento.includes(rua);
+  });
+  const dessaUnidade = faladas.length === 1 ? faladas[0]! : null;
   let trocou = false;
   const novo = texto.replace(LINK_DO_GOOGLE_MAPS, (bruto) => {
     const { link, resto } = semPontuacaoFinal(bruto);
     // o cadastrado passa pela mesma limpeza: link que termina em ")" ou "," não pode deixar de ser reconhecido
-    if (certo && (bruto === certo || link === semPontuacaoFinal(certo).link)) return bruto;
+    if (certo && bruto === certo) return bruto;
+    if (proprios.has(link)) return bruto;
+    // o link CADASTRADO de outra unidade da rede passa como veio
+    if (dasOutras.has(link)) return bruto;
+    if (dessaUnidade) {
+      const dela = linksDeMapaDe(dessaUnidade)[0];
+      trocou = true;
+      // sem mapa cadastrado dela, o link sai e o endereço escrito fica (o rótulo «Mapa:» que ficou sozinho sai junto)
+      return dela ? dela + resto : resto;
+    }
     const troca = certo ?? endereco;
     if (!troca) return bruto;
     trocou = true;
     return troca + resto;
   });
-  return { texto: novo, trocou };
+  return { texto: trocou ? novo.replace(/(?:\b(?:Mapa|Como chegar|Localiza[cç][aã]o)\s*:\s*)(?=[.,;!?)\]»”"']*(?:\s*$|\n))/gi, '').replace(/[ \t]+(?=\n|$)/g, '') : novo, trocou };
 }

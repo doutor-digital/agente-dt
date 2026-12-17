@@ -5,7 +5,7 @@ import { roteiroDeConversaDaUnidade } from './roteiro-de-conversa.js';
 import { convenioDaUnidade, corrigirPrecoDoConvenio } from './preco-convenio.js';
 import { corrigirSinalErrado, corrigirValorAntecipado } from './valor-antecipado.js';
 import { corrigirTomDaSaida } from './tom-da-saida.js';
-import { corrigirLinkDeMapa } from './link-de-mapa.js';
+import { corrigirLinkDeMapa, type OutraUnidadeParaMapa } from './link-de-mapa.js';
 import { amanhaQueEHojeLigado, corrigirAmanhaQueEHoje } from './amanha-que-e-hoje.js';
 import { corrigirDiaDaSemana, diaDaSemanaPelaDataEstado, diaSegueNoTexto, type DecisaoDoDia } from './dia-da-semana-pela-data.js';
 import { corrigirSaudacaoPelaHora, saudacaoPelaHoraEstado, type DecisaoDaSaudacao } from './saudacao-pela-hora.js';
@@ -48,6 +48,11 @@ export interface ContextoDoGuardrail {
    * (régua, cutucada, sugestão do assistente) não passa: nada é trocado e o seco anota `data_sem_lastro`.
    */
   datasComLastro?: ReadonlyArray<string>;
+  /**
+   * As OUTRAS unidades da rede (endereço e mapa cadastrados): o link de mapa que a resposta copiou do cadastro de uma delas passa como veio e o link montado, numa resposta que
+   * fala do endereço de uma delas, não vira o desta unidade (link-de-mapa.ts). Ausente (todo chamador que não é o CRM) = o comportamento de sempre.
+   */
+  outrasUnidades?: ReadonlyArray<OutraUnidadeParaMapa>;
 }
 
 /** O que uma automação em SECO decidiria neste turno (a resposta NÃO muda): só motivo e contagem, nunca texto de paciente. */
@@ -400,7 +405,7 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
   }
 
   // Link de mapa montado pela IA a partir do endereço: o Google erra o pino — ver link-de-mapa.ts.
-  const mapa = corrigirLinkDeMapa(texto, unit);
+  const mapa = corrigirLinkDeMapa(texto, unit, contexto.outrasUnidades);
   if (mapa.trocou) {
     triggered.push('mapa:link_inventado');
     texto = mapa.texto;

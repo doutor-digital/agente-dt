@@ -35,6 +35,21 @@ import { guardarPixDoTurno } from '../agent/sinal-pix-tool.js';
 import { marcarConsultaNoTurno } from './cartao-de-chegada.js';
 import type { SandboxAction } from '../controllers/playground.controller.js';
 
+/**
+ * Estes testes olham as OPÇÕES que o laço recebe, como eram antes da conduta (chatwoot-sofia-conduta.ts, que põe a trava da promessa e o `aoMontarPrompt` em toda rodada). Com
+ * `CHATWOOT_SOFIA_CONDUTA=0` o laço é o de sempre; a conduta ligada tem o teste dela em `chatwoot-sofia-conduta.test.ts`.
+ */
+async function semConduta<T>(corpo: () => Promise<T>): Promise<T> {
+  const antes = process.env.CHATWOOT_SOFIA_CONDUTA;
+  process.env.CHATWOOT_SOFIA_CONDUTA = '0';
+  try {
+    return await corpo();
+  } finally {
+    if (antes === undefined) delete process.env.CHATWOOT_SOFIA_CONDUTA;
+    else process.env.CHATWOOT_SOFIA_CONDUTA = antes;
+  }
+}
+
 const CONVERSA = 77;
 const LEAD = BASE_LEAD_CHATWOOT + CONVERSA;
 const FONTES = 'Consulta: R$ 350 no dia, ou R$ 250 com pagamento antecipado.';
@@ -571,7 +586,7 @@ test('o modelo que falha devolve null (nada é enviado por quem chama)', async (
   assert.equal(r, null);
 });
 
-test('trava do horário: DESLIGADA o laço não recebe o gancho (o resultado é o de sempre); ligada recebe; a continuação do «um cérebro» nunca recebe', async () => {
+test('trava do horário: DESLIGADA o laço não recebe o gancho (o resultado é o de sempre); ligada recebe; a continuação do «um cérebro» nunca recebe', () => semConduta(async () => {
   const pedido = (extra: { unit?: Unit; continuacao?: string } = {}) => ({ unit: unidade(), falas: [{ role: 'user' as const, content: 'quero marcar' }], conversa: CONVERSA, modo: 'ligado' as const, lida: lida(), caixa: 2, chat: chatFalso().chat, ...extra });
   const captura = () => {
     const vistas: Array<Record<string, unknown>> = [];
@@ -600,7 +615,7 @@ test('trava do horário: DESLIGADA o laço não recebe o gancho (o resultado é 
   const fora = captura();
   await rodarSofiaDoChatwoot(pedido({ unit: unidade({ spineEnabled: false }) }), { rodarTeste: fora.rodarTeste, travaHorario: 'ligado' });
   assert.equal('travaDaResposta' in fora.vistas[0], false, 'sem agenda conectada: sem gancho');
-});
+}));
 
 test('IA barata na frente no CRM: DESLIGADA a opção nem chega ao laço; ligada em Parauapebas chega (e o passo vai ao rastro); a continuação do «um cérebro», o modo seco e outra unidade nunca recebem', async () => {
   const pedido = (extra: { unit?: Unit; continuacao?: string } = {}) => ({ unit: unidade(), falas: [{ role: 'user' as const, content: 'quero marcar' }], conversa: CONVERSA, modo: 'ligado' as const, lida: lida(), caixa: 2, chat: chatFalso().chat, ...extra });
@@ -639,7 +654,7 @@ test('IA barata na frente no CRM: DESLIGADA a opção nem chega ao laço; ligada
   }
 });
 
-test('trava do horário: a fiação entrega as falas, a última saída da clínica e o relógio à trava (o gancho decide como a trava decide)', async () => {
+test('trava do horário: a fiação entrega as falas, a última saída da clínica e o relógio à trava (o gancho decide como a trava decide)', () => semConduta(async () => {
   const AGORA = new Date('2026-12-09T13:00:00Z'); // 10:00 em Belém
   const OFERTA = 'Tenho quinta-feira, 10/12, às 8h ou às 15h. Qual fica melhor?';
   const CONFIRMA = 'Pode ser quinta 10/12 às 8h? Me confirma seu nome completo.';
@@ -684,7 +699,7 @@ test('trava do horário: a fiação entrega as falas, a última saída da clíni
   gancho = undefined;
   await rodarSofiaDoChatwoot(pedido({ falas: [{ role: 'user' as const, content: 'quero marcar' }, { role: 'assistant' as const, content: 'Sua consulta está marcada para amanhã às 9h.' }, { role: 'user' as const, content: 'Obrigado!' }] }), { rodarTeste, travaHorario: 'ligado', agora: () => AGORA });
   assert.equal(gancho, undefined);
-});
+}));
 
 test('baixa do sinal de conversa do Chatwoot: pago = etiqueta «pagou-antecipado» + nota; vencido = só a nota; nunca mexe em atributo', async () => {
   const feito: string[] = [];
@@ -816,7 +831,8 @@ test('a rodada entrega ao compositor do prompt a lista de ferramentas do canal (
     recebida = opts.ferramentasDoCanal;
     // as ferramentas que a rodada monta de verdade estão todas dentro da lista
     const tools = opts.ferramentas({ onCall: () => undefined, tz: 'America/Belem' }) as DynamicStructuredTool[];
-    for (const t of tools) assert.ok(FERRAMENTAS_DO_CHATWOOT.has(t.name), `${t.name} montada mas fora da lista do canal`);
+    // a ferramenta da conferência da equipe é do SISTEMA (a trava a chama; o prompt não a cita): fica fora da lista do canal de propósito
+    for (const t of tools) assert.ok(FERRAMENTAS_DO_CHATWOOT.has(t.name) || t.name === 'conferir_promessa_de_equipe', `${t.name} montada mas fora da lista do canal`);
     return { ok: true as const, reply: 'Oi!', actions: [], timeline: [], meta: { base: 'vivo' as const, model: 'x', iterations: 1, totalLatencyMs: 1, tokens: null, costUsd: null } };
   };
   await rodarSofiaDoChatwoot({ caixa: 2, unit: unidade(), falas: [{ role: 'user', content: 'Luiz' }], conversa: CONVERSA, modo: 'ligado', lida: lida({ attrs: {} }), chat: chatFalso().chat }, { rodarTeste: rodarTeste as never, ferramentas: ferramentasFalsas() });

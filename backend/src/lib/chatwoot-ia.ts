@@ -1335,6 +1335,19 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
     // ofereceu horários e não marcou: é o que o alerta de «agendamento perdido» vigia (só o ligado grava)
     await evento('ofereceu');
   }
+  // PASSAGEM QUE NÃO SE PERGUNTA (chatwoot-sofia-conduta.ts): o paciente mandou comprovante de pagamento e a Sofia não passou a conversa — passa aqui, com o mesmo `passarParaEquipe` do
+  // alerta (etiqueta `esperando-humano`, etapa «Esperando humano» salvo etapa protegida, nota com a menção). Conversa 3086 (16/12/2026): comprovante lido, «a equipe confere» dito, ninguém chamado.
+  // Antes dos descartes de baixo de propósito: mesmo que a resposta não saia (o paciente escreveu de novo), a equipe precisa ver o comprovante. Falhar não derruba a rodada: vira nota.
+  if (r.passagemObrigatoria && !r.passouParaEquipe) {
+    try {
+      await p.passarParaEquipe(m.conversa, { ...lida, attrs: { ...lida.attrs, etapa: etapaParaPassagem([r.etapa, null, lida.attrs.etapa]) } }, r.passagemObrigatoria.motivo, falas, unit);
+      r.passouParaEquipe = true;
+      r.motivoDaPassagem = r.passagemObrigatoria.codigo;
+    } catch (err) {
+      logger.error({ err: String(err), conversa: m.conversa }, `${ID_IA}: o paciente mandou comprovante, mas não consegui passar para a equipe`);
+      await p.nota(m.conversa, '⚠ O paciente mandou comprovante de pagamento e eu não consegui passar a conversa para a equipe: pegue esta conversa e confira o pagamento no extrato. A Sofia não confirma pagamento.').catch(() => undefined);
+    }
+  }
   if (r.passouParaEquipe) {
     info.passouParaEquipe = true;
     if (!r.motivoDaPassagem) logger.info({ conversa: m.conversa }, `${ID_IA}: passou para a equipe sem categoria de motivo (a tela mostra «sem motivo registrado»)`);
