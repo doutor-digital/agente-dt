@@ -79,7 +79,7 @@ import { RASTRO_NULO, type AbrirRastro, type RastroDoTurno } from './chatwoot-ra
 import type { ColetorDoContexto } from './registro-do-contexto.js';
 import { ID_NOME_NO_CONTATO, LIMITE_DE_GRAVACOES, NOTA_DO_NOME, anotarGravacaoDoNome, decidirNomeDoContato, nomeProvisorio, novoControleDoNome, podeGravarONome } from './chatwoot-nome-do-paciente.js';
 import { automacaoNaCaixa, contaDaCaixa } from './chatwoot-unidades.js';
-import { camposDoCartaoLigado, consultaDePe, contradizConsulta, ferramentasDoCartao, motivoDaLista, qualificacaoDoTurno, validarRetorno, type ContextoDasFerramentasDoCartao } from './chatwoot-sofia-cartao.js';
+import { camposDoCartaoLigado, consultaDePe, orientacaoDoCartao, contradizConsulta, ferramentasDoCartao, horariosOferecidos, motivoDaLista, qualificacaoDoTurno, retornoDaSofiaLigado, turnosDoPaciente, validarRetorno, type ContextoDasFerramentasDoCartao } from './chatwoot-sofia-cartao.js';
 import { contarRotulos, semRotulosDaEquipe, temConteudo } from './chatwoot-rotulos-da-equipe.js';
 
 export type { ConversaLida, PortaDoChatwoot };
@@ -581,6 +581,7 @@ export function montarFerramentas(p: PedidoDasFerramentas): DynamicStructuredToo
       const attrs: Record<string, unknown> = { etapa };
       const desiste = etapa === 'Frio' || etapa === 'Perdido';
       if (retomar_em !== undefined && etapa !== 'Frio') return 'RECUSADO: retomar_em só vale com «Frio» (paciente que adiou).';
+      if (retomar_em !== undefined && !retornoDaSofiaLigado()) return 'RECUSADO: a data de retorno não é registrada por aqui agora. Use «Frio» só com o motivo; a equipe combina a volta.';
       if (desiste && camposDoCartaoLigado()) {
         // o caso da conversa 3084: Frio com consulta marcada para o dia seguinte
         if (await temConsultaDePe(await cartaoDeAgora())) return `RECUSADO: esta conversa tem consulta marcada — ela não vai para «${etapa}». Se o paciente quer desistir ou adiar, confirme com ele e use cancelar_consulta ou remarcar_consulta primeiro; na dúvida, use pausar_ia.`;
@@ -600,7 +601,7 @@ export function montarFerramentas(p: PedidoDasFerramentas): DynamicStructuredToo
       if (!seco) await chat.gravarAtributos(conversa, attrs);
       estado.etapa = etapa;
       estado.etapaMexida = true;
-      if (desiste) estado.qualificouNoTurno = true;
+      if (attrs.qualificacao !== undefined) estado.qualificouNoTurno = true;
       return `${seco ? '[SECO] ' : ''}Etapa → ${etapa}${attrs.retomar_em ? `, retomar em ${String(attrs.retomar_em).split('-').reverse().join('/')}` : ''}.`;
     },
   });
@@ -668,7 +669,8 @@ export function montarFerramentas(p: PedidoDasFerramentas): DynamicStructuredToo
         return recusada;
       }
       const res = String(await interno(args as never, ...(resto as never[])));
-      if (t.name === 'consultar_horarios') estado.consultouHorarios = true;
+      // só esquenta quando a ferramenta OFERECEU horários (não a recusa, a agenda fora do ar ou o «pausado pela recepção»)
+      if (t.name === 'consultar_horarios' && horariosOferecidos(res)) estado.consultouHorarios = true;
       // no seco a leitura é só a grade, sem a sondagem que o ligado faz na franquia: quem avalia o seco precisa saber
       onCall({ tool: t.name, args: seco && t.name === 'consultar_horarios' ? { ...sem(args), observacao: 'seco: só a grade, sem a sondagem — o ligado pode oferecer menos horários' } : sem(args), result: res });
       if (t.name === 'agendar_consulta' && agendamentoDeuCerto(res)) {
@@ -711,10 +713,7 @@ export function preambuloDoChatwoot(a: { modo: ModoDaSofia; unitNome: string; te
 Você está respondendo uma conversa REAL de WhatsApp da ${a.unitNome}, que chegou pelo Chatwoot. Aqui NÃO existe Kommo, cartão nem leadId: não cite nada disso ao paciente.
 ${a.telefone ? `O telefone do paciente (o WhatsApp desta conversa) é ${a.telefone}: use este em buscar_paciente e cadastrar_paciente, a menos que ele diga outro.` : ''}
 Ferramentas deste canal: consultar_horarios, buscar_paciente, cadastrar_paciente, agendar_consulta, remarcar_consulta, cancelar_consulta, gerar_sinal_pix (se a unidade usa sinal), aplicar_tag, mover_etapa, registrar_qualificacao, registrar_dados_do_paciente, registrar_nome_do_paciente e pausar_ia. Não existe ferramenta de título do lead nem de outros campos do cartão.
-- CARTÃO (sem avisar o paciente e sem perguntar só para preencher): quando o paciente contar a cidade, a idade ou a queixa, chame registrar_dados_do_paciente (a queixa em até 12 palavras, como «dor lombar há 2 meses»). Quando ele disser o nome de QUEM VAI SER ATENDIDO, chame registrar_nome_do_paciente; se quem escreve é outra pessoa (mãe, filho, esposa), o nome é o do PACIENTE, não o de quem escreve (quem_escreve = outra_pessoa). Nunca invente nem complete um nome.
-- QUALIFICAÇÃO: o sistema já marca Quente/Morno sozinho pelo que aconteceu na conversa; chame registrar_qualificacao só quando o seu julgamento for diferente (por exemplo, o paciente disse que não tem interesse agora = Frio). Quem tem consulta marcada é Quente.
-- PACIENTE QUE ADIOU («só em janeiro», «daqui uns 90 dias», «depois das festas») e não tem consulta marcada: mover_etapa «Frio» com o motivo_nao_agendamento mais próximo da lista e retomar_em = a data de volta (AAAA-MM-DD, depois de hoje). Não prometa que alguém ligará nessa data. Quem tem consulta marcada não vai para Frio nem Perdido: se quer adiar, remarque ou cancele a consulta antes, com a confirmação dele.
-- Não escreva a linha [[botoes: …]]: aqui não há botões. Ofereça as opções no próprio texto, em frase curta.
+${orientacaoDoCartao() ? `${orientacaoDoCartao()}\n` : ''}- Não escreva a linha [[botoes: …]]: aqui não há botões. Ofereça as opções no próprio texto, em frase curta.
 - A etapa «Agendado» e a data da consulta são gravadas sozinhas quando agendar_consulta dá certo. Para passar o paciente à equipe use pausar_ia.
 ${a.leituraDeAnexo ? `${AVISO_DA_LEITURA}\n` : ''}${a.resgate ? `- RESGATE: esta conversa foi dada como «Perdido»${a.resgate.motivo ? ` (motivo registrado: ${a.resgate.motivo})` : ''} e o paciente VOLTOU a escrever. Não recomece do zero nem repita a abertura: leia a conversa, reconheça que ele voltou e retome de onde parou, sem cobrar nem lembrar que ele sumiu. Se ele disser que não quer, respeite e encerre sem insistir. Se ele quer marcar, conduza normalmente.\n` : ''}${a.continuacao ? '- Esta é uma mensagem que o SISTEMA vai enviar ao paciente depois de você escrever: devolva só o texto dela, sem ferramentas que gravam.' : a.modo === 'seco' ? '- MODO DE OBSERVAÇÃO: as ferramentas que gravam estão simuladas; a sua mensagem NÃO chega ao paciente. Aja exatamente como agiria de verdade.' : '- Sua mensagem vai direto ao paciente, e as ferramentas gravam de verdade.'}${a.continuacao ? `
 - CONTINUAÇÃO (pedido do sistema, não do paciente): ${a.continuacao}` : ''}${a.contexto ? `\n\n${a.contexto}` : ''}${a.jaRespondido ? `\n\n${a.jaRespondido}` : ''}`;
@@ -852,7 +851,7 @@ async function qualificarNoFimDaRodada(p: PedidoDaSofia, estado: EstadoDaRodada,
       etapa,
       consultaMarcada: consultaDePe(agoraAttrs, hoje),
       consultouHorarios: !!estado.consultouHorarios,
-      falasDoPaciente: p.falas.filter((f) => f.role === 'user').length,
+      turnosDoPaciente: turnosDoPaciente(p.falas),
       modeloDecidiuNoTurno: !!estado.qualificouNoTurno,
     });
     if (!d || !valores.includes(d.valor)) return;

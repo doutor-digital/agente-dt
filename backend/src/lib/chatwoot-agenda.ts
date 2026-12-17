@@ -273,6 +273,16 @@ const hojeEm = (tz: string) => new Intl.DateTimeFormat('en-CA', { timeZone: tz, 
 /** A memória das notas do seco (uma por conversa e mudança). A CAIXA entra na chave: o id da conversa é por conta do Chatwoot. */
 export const chaveDaNota = (caixa: number, conversa: number, muda: unknown): string => `${caixa}|${conversa}|${JSON.stringify(muda)}`;
 
+async function contaTemQuente(ctx: ContextoChatwoot): Promise<boolean> {
+  try {
+    const defs = (await chamar(ctx, 'GET', 'custom_attribute_definitions', { query: { attribute_model: 'conversation_attribute' }, baixa: true, origem: 'agenda' })) as unknown;
+    const def = (Array.isArray(defs) ? defs : []).find((d: any) => d?.attribute_key === 'qualificacao') as { attribute_values?: unknown } | undefined;
+    return Array.isArray(def?.attribute_values) && def.attribute_values.map((v) => String(v).trim()).includes('Quente');
+  } catch {
+    return false;
+  }
+}
+
 export async function cicloDaAgenda(ctx: ContextoChatwoot, caixa: number, slug: string, modo: Exclude<Estado, 'desligado'>): Promise<{ agenda: number; casadas: number; gravadas: number }> {
   const unit = await prisma.unit.findUnique({ where: { slug } });
   if (!unit?.spineToken) return { agenda: 0, casadas: 0, gravadas: 0 };
@@ -307,7 +317,13 @@ export async function cicloDaAgenda(ctx: ContextoChatwoot, caixa: number, slug: 
   const { conversas, reaproveitada } = await conversasDaCaixa(ctx, caixa);
   const plano = casar(agenda, conversas, (n) => fonesDe.get(n) ?? null, hoje);
   let gravadas = 0;
+  // a conta tem «Quente» na lista de Qualificação? (lida UMA vez por ciclo, e só se alguma conversa pede). Sem a leitura ou sem o valor, a qualificação não é gravada.
+  let temQuente: boolean | null = null;
   for (const { conversa, muda, nome, segurada, porCategoria } of plano) {
+    if (muda.qualificacao) {
+      temQuente ??= await contaTemQuente(ctx);
+      if (!temQuente) delete muda.qualificacao;
+    }
     if (porCategoria) {
       const k = `${caixa}|${conversa.id}|cat:${porCategoria}|${muda.data_consulta ?? conversa.attrs.data_consulta ?? ''}`;
       if (!seguradasLogadas.has(k)) {

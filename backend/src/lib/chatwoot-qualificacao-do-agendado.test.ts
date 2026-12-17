@@ -15,8 +15,11 @@ const { _semearParaTeste } = await import('./automacoes-estado.js');
 const CAIXAS = { 7: 'clinica-exemplo' } as const;
 const CTX = criarContextoChatwoot({ url: 'http://chatwoot.invalid', token: 't', conta: 1 } as never);
 
+/** o que a trava de etapa exige para «Agendado» (chatwoot-etapa-exige.ts) */
+const CHEIO = { etapa: 'Agendado', data_consulta: '2027-01-07', hora_consulta: '09:00', categoria_consulta: 'Avaliação', quem_agendou: 'cleia' };
+
 function aviso(o: { de?: Record<string, unknown>; para?: Record<string, unknown> } = {}) {
-  const para = o.para ?? { etapa: 'Agendado', data_consulta: '2027-01-07', hora_consulta: '09:00' };
+  const para = o.para ?? { ...CHEIO };
   return { event: 'conversation_updated', id: 3071, inbox_id: 7, labels: [], custom_attributes: para, changed_attributes: [{ custom_attributes: { previous_value: o.de ?? { etapa: 'Sofia qualifica' }, current_value: para } }] };
 }
 
@@ -48,13 +51,20 @@ test('a equipe põe «Agendado» (com a data) e a qualificação está vazia →
 
 test('NÃO grava: já classificada (no aviso ou lida de novo), sem data (a trava de etapa vai devolver), outra etapa, nosso código, chave desligada, conta sem «Quente»', async () => {
   let p = porta();
-  assert.equal(await roda(aviso({ para: { etapa: 'Agendado', data_consulta: '2027-01-07', qualificacao: 'Morno' } }), p), 'ja-tem');
+  assert.equal(await roda(aviso({ para: { ...CHEIO, qualificacao: 'Morno' } }), p), 'ja-tem');
   p = porta({ viva: { etapa: 'Agendado', qualificacao: 'Frio' } });
   assert.equal(await roda(aviso(), p), 'ja-tem', 'a pessoa classificou no meio-tempo');
   p = porta();
-  assert.equal(await roda(aviso({ para: { etapa: 'Agendado' } }), p), 'ignorado', 'sem data_consulta');
-  assert.equal(await roda(aviso({ para: { etapa: 'Perdido', data_consulta: '2027-01-07' } }), p), 'ignorado');
-  assert.equal(await roda(aviso({ de: { etapa: 'Agendado' }, para: { etapa: 'Agendado', data_consulta: '2027-01-07', qualificacao: '' } }), p), 'ignorado', 'a etapa não mudou');
+  assert.equal(await roda(aviso({ para: { etapa: 'Agendado' } }), p), 'ignorado', 'sem nenhum dado');
+  // a trava de etapa roda no MESMO aviso e desfaz «Agendado» a que falta qualquer dado da etapa: não se qualifica o que vai ser desfeito
+  for (const falta of ['data_consulta', 'hora_consulta', 'categoria_consulta', 'quem_agendou']) {
+    const { [falta]: _fora, ...resto } = CHEIO as Record<string, string>;
+    assert.equal(await roda(aviso({ para: resto }), p), 'ignorado', `sem ${falta}`);
+  }
+  // a releitura já não é «Agendado» (a trava devolveu, ou a pessoa mudou de novo)
+  assert.equal(await roda(aviso(), porta({ viva: { etapa: 'Sofia qualifica' } })), 'ignorado');
+  assert.equal(await roda(aviso({ para: { ...CHEIO, etapa: 'Perdido' } }), p), 'ignorado');
+  assert.equal(await roda(aviso({ de: { etapa: 'Agendado' }, para: { ...CHEIO, qualificacao: '' } }), p), 'ignorado', 'a etapa não mudou');
   assert.equal(await roda({ ...aviso(), event: 'message_created' }, p), 'ignorado');
   assert.equal(await roda({ ...aviso(), inbox_id: 99 }, p), 'ignorado', 'caixa que não é da Sofia');
   assert.equal(await roda(aviso(), p, { ligada: false }), 'ignorado', 'Sofia do CRM desligada nesta unidade');
@@ -67,7 +77,7 @@ test('NÃO grava: já classificada (no aviso ou lida de novo), sem data (a trava
 
 test('mudança que foi do NOSSO código (a etapa_origem mudou junto) não passa por aqui: os escritores nossos já gravam a qualificação', async () => {
   const marca = `sistema:codigo:${Date.now()}-abcdef`;
-  const corpo = aviso({ de: { etapa: 'Sofia qualifica' }, para: { etapa: 'Agendado', data_consulta: '2027-01-07', etapa_origem: marca } });
+  const corpo = aviso({ de: { etapa: 'Sofia qualifica' }, para: { ...CHEIO, etapa_origem: marca } });
   const p = porta();
   assert.equal(await roda(corpo, p), 'ignorado');
   assert.deepEqual(p.gravou, []);
