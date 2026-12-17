@@ -95,7 +95,7 @@ test('consulta da caixa: instância do aviso que não é a da unidade = undefine
 });
 
 test('chave de desligar: CHATWOOT_ENTREGA_ORIGEM_DESLIGADA=1/true/sim desliga só esta consulta; vazio ou outro valor deixa LIGADO (padrão); a chave da Evolution não precisa sair', () => {
-  for (const v of ['1', 'true', 'TRUE', 'sim', ' 1 ']) {
+  for (const v of ['1', 'true', 'TRUE', 'sim', 'yes', 'on', ' 1 ']) {
     assert.equal(entregaOrigemDesligada({ CHATWOOT_ENTREGA_ORIGEM_DESLIGADA: v } as NodeJS.ProcessEnv), true, v);
     assert.equal(consultaDaOrigem(2, 'parauapebas-unidade', { ...AMBIENTE_COM_CHAVE, CHATWOOT_ENTREGA_ORIGEM_DESLIGADA: v } as NodeJS.ProcessEnv), undefined, v);
   }

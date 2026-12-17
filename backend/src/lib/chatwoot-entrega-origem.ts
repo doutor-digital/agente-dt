@@ -10,7 +10,7 @@
  * (`key.remoteJid` @s.whatsapp.net), o texto e a hora do envio. Com isso `processarEntrega` (chatwoot-lida.ts) acha a conversa pelo telefone e a ÚNICA mensagem em «sent» com esse texto
  * criada naquela janela. Nada de palpite: ambígua = não marca.
  *
- * CHAVE DE DESLIGAR: nasce LIGADO (se a unidade tem a chave da Evolution). `CHATWOOT_ENTREGA_ORIGEM_DESLIGADA=1` (ou `true`/`sim`) desliga SÓ esta consulta, sem tirar a chave da Evolution (que serve também às
+ * CHAVE DE DESLIGAR: nasce LIGADO (se a unidade tem a chave da Evolution). `CHATWOOT_ENTREGA_ORIGEM_DESLIGADA=1` (ou `true`/`sim`/`yes`/`on`) desliga SÓ esta consulta, sem tirar a chave da Evolution (que serve também às
  * fotos e aos grupos); desligada, o aviso de entrega segue só pelo `WAID`, como antes.
  *
  * Credencial: a MESMA chave da instância e o mesmo endereço das fotos/grupos (`CHATWOOT_FOTOS_EVO_CHAVES`, `CHATWOOT_GRUPOS_EVO_CHAVES`): nenhuma chave nova. Só LEITURA: nada é enviado ao
@@ -98,8 +98,8 @@ export async function buscarOrigemNaEvolution(cfg: ContaDaEvolution, keyId: stri
  */
 export const CHAVE_DESLIGAR_ENTREGA_ORIGEM = 'CHATWOOT_ENTREGA_ORIGEM_DESLIGADA';
 
-/** `1`, `true` ou `sim` (qualquer caixa) desliga; vazio, ausente ou qualquer outra coisa deixa LIGADO. */
-export const entregaOrigemDesligada = (env: NodeJS.ProcessEnv = process.env): boolean => ['1', 'true', 'sim'].includes(String(env[CHAVE_DESLIGAR_ENTREGA_ORIGEM] ?? '').trim().toLowerCase());
+/** `1`, `true`, `sim`, `yes` ou `on` (qualquer caixa) desliga; vazio, ausente ou qualquer outra coisa deixa LIGADO. */
+export const entregaOrigemDesligada = (env: NodeJS.ProcessEnv = process.env): boolean => ['1', 'true', 'sim', 'yes', 'on'].includes(String(env[CHAVE_DESLIGAR_ENTREGA_ORIGEM] ?? '').trim().toLowerCase());
 
 export function consultaDaOrigem(caixa: number, instancia: string, env: NodeJS.ProcessEnv = process.env, buscar?: typeof fetch): ((keyId: string) => Promise<OrigemDaMensagem | null>) | undefined {
   if (entregaOrigemDesligada(env)) return undefined;
