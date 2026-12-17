@@ -65,18 +65,59 @@ test('persona: endereço fictício sem número de imóvel, médico fictício sem
   assert.deepEqual(plano.unidade.spineAgendaDays, [1, 2, 3, 4, 5]);
 });
 
-test('persona: a configuração final do CRM VALE (a unidade não é descartada) e liga a caixa 6 como evolution, sem Kapso nem WABA', () => {
-  const final = P.configFinalDoCrm(P.planoDaPersona(q, molde, 'minha-instancia'), { usuarioCelularId: 12, gerenteId: 9, metaAgendamentosDia: 5, prefixoModelos: 'demo_', envSufixo: 'DEMO', subdominio: 'demo' });
-  assert.deepEqual(U.problemasDaConfig(final), []);
-  assert.deepEqual(final.caixas, [{ id: 6, tipo: 'evolution', instanciaEvolution: 'minha-instancia' }]);
-  assert.equal(final.contaId, 2);
-  assert.equal(final.dadosModelos.demo, true);
-  // carregada como o servidor carrega: a instância aponta para a caixa 6 e a unidade é a única demonstração
-  U.aplicarConfigs([U.SEMENTE_PARAUAPEBAS, final]);
-  assert.equal(U.INSTANCIA_CAIXA['minha-instancia'], 6);
-  assert.equal(U.ehUnidadeDemo('demo-hortolandia'), true);
-  assert.deepEqual({ ...U.CAIXAS_CAPI }, { 3: { slug: 'doutor-hernia-parauapebas', waba: '2146287749563217' } });
-  U.aplicarConfigs([U.SEMENTE_PARAUAPEBAS]);
+/** Uma linha de `unit_chatwoot` como o Prisma a devolve: a demonstração criada pelo kit em 16/11 (caixa «cloud»), opcionalmente com sobras de clínica de VERDADE. */
+function linhaDoBanco(suja: boolean) {
+  return {
+    unitId: 'u-demo',
+    contaId: 2,
+    subdominio: 'demo',
+    prefixoModelos: 'demo_',
+    usuarioCelularId: 12,
+    gerenteId: 9,
+    metaAgendamentosDia: 5,
+    kapsoPhoneNumberId: suja ? '1143581958837087' : null,
+    wabaId: suja ? '3564213513728686' : null,
+    envSufixo: 'DEMO',
+    dadosModelos: { nome: 'Clínica Demonstração', cidade: 'Demonstração', endereco: 'Rua Exemplo, 100', mapa: 'https://maps.example/demo' },
+    unit: { slug: 'clinica-demonstracao' },
+    caixas: [{ caixaId: 6, tipo: 'cloud', instanciaEvolution: null, kapsoPhoneNumberId: suja ? '1143581958837087' : null, wabaId: suja ? '3564213513728686' : null, prefixoModelos: suja ? 'parau_' : null, automacoes: suja ? ['chatwoot-capi'] : null, sofiaSoEquipe: suja }],
+  };
+}
+
+test('persona: a configuração que o servidor vai carregar DEPOIS da atualização VALE — calculada sobre a linha REAL do banco, inclusive uma com Kapso/WABA e valores próprios da caixa preenchidos', () => {
+  for (const suja of [false, true]) {
+    const linha = linhaDoBanco(suja);
+    const p = P.planoDaPersona(q, molde, 'minha-instancia');
+    const final = P.configDepoisDaAtualizacao(linha, p);
+    assert.deepEqual(U.problemasDaConfig(final), [], `linha ${suja ? 'com Kapso/WABA' : 'limpa'}`);
+    assert.deepEqual(final.caixas, [{ id: 6, tipo: 'evolution', instanciaEvolution: 'minha-instancia' }], 'a caixa 6 sem nenhum valor próprio nem lista');
+    assert.equal(final.kapsoPhoneNumberId, null);
+    assert.equal(final.wabaId, null);
+    assert.equal(final.slug, 'demo-hortolandia');
+    assert.equal(final.dadosModelos.demo, true);
+    assert.equal(final.dadosModelos.demoProfissional, 'Dr. Rafael Moura');
+    // carregada como o servidor carrega
+    U.aplicarConfigs([U.SEMENTE_PARAUAPEBAS, final]);
+    assert.equal(U.INSTANCIA_CAIXA['minha-instancia'], 6);
+    assert.equal(U.ehUnidadeDemo('demo-hortolandia'), true);
+    assert.deepEqual({ ...U.CAIXAS_CAPI }, { 3: { slug: 'doutor-hernia-parauapebas', waba: '2146287749563217' } });
+    U.aplicarConfigs([U.SEMENTE_PARAUAPEBAS]);
+  }
+});
+
+test('persona: a atualização grava exatamente o que a conferência assumiu (Kapso/WABA/valores da caixa zerados na MESMA gravação) — sem isso a linha suja seria descartada pelo servidor', () => {
+  const p = P.planoDaPersona(q, molde);
+  const u = P.atualizacaoDoCrm(p);
+  assert.equal(u.unitChatwoot.kapsoPhoneNumberId, null);
+  assert.equal(u.unitChatwoot.wabaId, null);
+  assert.deepEqual(u.caixa, { tipo: 'evolution', instanciaEvolution: 'demo-hortolandia', kapsoPhoneNumberId: null, wabaId: null, prefixoModelos: null, sofiaSoEquipe: false });
+  assert.equal(u.limparAutomacoesDaCaixa, true);
+  // a MESMA linha suja SEM a atualização seria inválida (prova de que a conferência olha o que importa)
+  const semAtualizar = { ...linhaDoBanco(true), dadosModelos: { ...p.dadosModelos } };
+  assert.notDeepEqual(U.problemasDaConfig(U.configDaLinha({ ...semAtualizar, unit: { slug: 'demo-hortolandia' } })), []);
+  // outra caixa oficial na mesma unidade reprova a conferência (não é zerada às cegas)
+  const outra = { ...linhaDoBanco(false), caixas: [...linhaDoBanco(false).caixas, { caixaId: 99, tipo: 'cloud', instanciaEvolution: null }] };
+  assert.match(U.problemasDaConfig(P.configDepoisDaAtualizacao(outra, p)).join(), /caixa cloud/);
 });
 
 test('persona: a Sofia, a régua e a agenda ligadas; CAPI e origem DESLIGADOS (a Meta nunca recebe nada da demonstração)', () => {
@@ -220,6 +261,9 @@ function chatwootDeMentira(o: { conta?: number; webhookDaCaixa?: string | null; 
       c.custom_attributes = { ...c.custom_attributes, ...corpo.custom_attributes };
       return {};
     },
+    async patch(caminho: string) {
+      throw new Error(`PATCH inesperado ${caminho}`);
+    },
     async del(caminho: string) {
       chamadas.push(`DELETE ${caminho}`);
       const i = contatos.findIndex((x) => `contacts/${x.id}` === caminho);
@@ -311,4 +355,55 @@ test('desfazer: apaga SÓ os contatos da semente (identificador + atributo) e as
   assert.ok(m.conversas.some((c) => c.id === 9002), 'a conversa dela fica');
   assert.ok(m.contatos.some((c) => c.id === 9003), 'sem a marca, fica');
   assert.ok(m.contatos.every((c) => !(c.custom_attributes?.demo_semente === true)));
+});
+
+// ── o webhook da caixa 6 ───────────────────────────────────────────────────────────────────────
+
+function caixaComWebhook(webhook: string | null, o: { conta?: number; canal?: string } = {}) {
+  const escritas: Array<{ caminho: string; corpo: any }> = [];
+  return {
+    escritas,
+    porta: {
+      conta: o.conta ?? 2,
+      async get(caminho: string) {
+        assert.equal(caminho, 'inboxes/6');
+        return { id: 6, channel_type: o.canal ?? 'Channel::Api', webhook_url: webhook };
+      },
+      async patch(caminho: string, corpo: unknown) {
+        escritas.push({ caminho, corpo });
+        return {};
+      },
+    },
+  };
+}
+
+test('webhook da caixa 6: vazio → simula e grava o endereço da instância; já certo → nada; OUTRO endereço → recusa trocar; --limpar apaga', async () => {
+  const W = await import('./webhook.js');
+  const esperado = 'https://evolution.doutordigitalconsultoria.com/chatwoot/webhook/demo-hortolandia';
+  const a = caixaComWebhook(null);
+  assert.equal((await W.conferirWebhookDaCaixa(a.porta, { instancia: 'demo-hortolandia', aplicar: false })).acao, 'a-gravar');
+  assert.equal(a.escritas.length, 0, 'simulação não escreve');
+  assert.equal((await W.conferirWebhookDaCaixa(a.porta, { instancia: 'demo-hortolandia', aplicar: true })).acao, 'gravado');
+  assert.deepEqual(a.escritas, [{ caminho: 'inboxes/6', corpo: { channel: { webhook_url: esperado } } }]);
+  const certo = caixaComWebhook(esperado);
+  assert.equal((await W.conferirWebhookDaCaixa(certo.porta, { instancia: 'demo-hortolandia', aplicar: true })).acao, 'ja-certo');
+  assert.equal(certo.escritas.length, 0);
+  const outro = caixaComWebhook('https://evolution.doutordigitalconsultoria.com/chatwoot/webhook/parauapebas-unidade');
+  assert.equal((await W.conferirWebhookDaCaixa(outro.porta, { instancia: 'demo-hortolandia', aplicar: true })).acao, 'diferente');
+  assert.equal(outro.escritas.length, 0, 'nunca troca um webhook preenchido com outro endereço');
+  assert.equal((await W.conferirWebhookDaCaixa(certo.porta, { instancia: 'demo-hortolandia', aplicar: true, limpar: true })).acao, 'limpo');
+  assert.deepEqual(certo.escritas, [{ caminho: 'inboxes/6', corpo: { channel: { webhook_url: '' } } }]);
+  assert.equal((await W.conferirWebhookDaCaixa(caixaComWebhook(null).porta, { instancia: 'demo-hortolandia', aplicar: true, limpar: true })).acao, 'ja-vazio');
+});
+
+test('ISOLAMENTO do webhook: recusa conta que não seja a 2 e caixa que não seja canal API, antes de escrever', async () => {
+  const W = await import('./webhook.js');
+  for (const conta of [1, 3, 4]) {
+    const x = caixaComWebhook(null, { conta });
+    await assert.rejects(() => W.conferirWebhookDaCaixa(x.porta, { instancia: 'demo-hortolandia', aplicar: true }), /só se mexe na conta 2/);
+    assert.equal(x.escritas.length, 0);
+  }
+  const y = caixaComWebhook(null, { canal: 'Channel::Whatsapp' });
+  await assert.rejects(() => W.conferirWebhookDaCaixa(y.porta, { instancia: 'demo-hortolandia', aplicar: true }), /não é um canal API/);
+  assert.equal(y.escritas.length, 0);
 });

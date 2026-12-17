@@ -23,6 +23,7 @@ export interface PortaDaSemente {
   get(caminho: string, query?: Record<string, string>): Promise<any>;
   post(caminho: string, corpo: unknown): Promise<any>;
   put(caminho: string, corpo: unknown): Promise<any>;
+  patch(caminho: string, corpo: unknown): Promise<any>;
   del(caminho: string): Promise<any>;
 }
 

@@ -339,3 +339,34 @@ test('RÉGUA / CAPI / agenda: a conversa de semente (mesmo com consulta amanhã,
   const p = await paginasDaCaixa(ctx, 6, { maxPaginas: 3, validadeMs: 0, origem: 'capi' });
   assert.deepEqual(p.paginas.flat().map((c: any) => c.id), [32]);
 });
+
+test('PÁGINA SÓ DE SEMENTES não esconde as conversas reais das páginas seguintes (o filtro vem DEPOIS de juntar as páginas)', async () => {
+  const { paginasDaCaixa } = await import('./chatwoot-caixa-lista.js');
+  const sementes = Array.from({ length: 25 }, (_, i) => ({ ...SEMENTE_LISTA, id: 100 + i }));
+  const reais = [{ ...REAL_LISTA, id: 301 }, { ...REAL_LISTA, id: 302 }];
+  const fetch = (async (u: string) => {
+    const pagina = new URL(String(u)).searchParams.get('page');
+    return new Response(JSON.stringify({ data: { payload: pagina === '1' ? sementes : pagina === '2' ? reais : [] } }), { status: 200 });
+  }) as unknown as typeof globalThis.fetch;
+  const ctx = C.criarContextoChatwoot({ url: 'https://crm.exemplo.test', conta: 2, token: 'tk' }, { fetch });
+  const lida = await paginasDaCaixa(ctx, 6, { maxPaginas: 5, validadeMs: 0, origem: 'regua' });
+  assert.deepEqual(lida.paginas.flat().map((c: any) => c.id), [301, 302], 'as reais da página 2 aparecem');
+  assert.ok(lida.paginas.every((p) => p.length > 0), 'nenhuma página vazia na lista');
+  // sem semente nenhuma: o mesmo resultado de sempre (as páginas guardadas, sem cópia)
+  const so = { ...REAL_LISTA, id: 400 };
+  const fetch2 = (async (u: string) => new Response(JSON.stringify({ data: { payload: new URL(String(u)).searchParams.get('page') === '1' ? [so] : [] } }), { status: 200 })) as unknown as typeof globalThis.fetch;
+  const ctx2 = C.criarContextoChatwoot({ url: 'https://crm.exemplo.test', conta: 1, token: 'tk' }, { fetch: fetch2 });
+  const l2 = await paginasDaCaixa(ctx2, 3, { maxPaginas: 5, validadeMs: 0, origem: 'regua' });
+  assert.deepEqual(l2.paginas[0]![0], so);
+});
+
+test('pix de mentira: o recebedor e a cidade do código vêm da configuração da unidade (nada de nome fixo no código genérico)', () => {
+  Pix._esquecerPixsDeMentira();
+  const r = Pix.pixDeMentira(50, 4321, new Date('2026-12-21T12:00:00Z'), { nome: 'Doutor Hérnia Hortolândia', cidade: 'Hortolândia' });
+  assert.equal(r.tipo, 'link');
+  if (r.tipo !== 'link') return;
+  assert.match(r.url, /5925DOUTOR HERNIA HORTOLANDIA/);
+  assert.match(r.url, /6011HORTOLANDIA/);
+  const padrao = Pix.pixDeMentira(50, 9999, new Date('2026-12-21T12:00:00Z'));
+  assert.match(padrao.tipo === 'link' ? padrao.url : '', /5912CLINICA DEMO6004DEMO/);
+});

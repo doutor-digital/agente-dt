@@ -21,7 +21,7 @@ const DEMO: ConfigChatwootUnidade = {
   kapsoPhoneNumberId: null,
   wabaId: null,
   envSufixo: 'DEMO',
-  dadosModelos: { nome: 'Doutor Hérnia Hortolândia (demonstração)', cidade: 'Hortolândia', endereco: 'Centro, Hortolândia/SP', mapa: 'https://maps.example/demo', demo: true },
+  dadosModelos: { nome: 'Doutor Hérnia Hortolândia (demonstração)', cidade: 'Hortolândia', endereco: 'Centro, Hortolândia/SP', mapa: 'https://maps.example/demo', demo: true, demoProfissional: 'Dr. Rafael Moura' },
   caixas: [{ id: 6, tipo: 'evolution', instanciaEvolution: 'demo-hortolandia' }],
 };
 
@@ -132,8 +132,13 @@ test('cadastrar paciente, agendar, ver na agenda, cancelar: tudo na memória da 
   assert.equal((await SpineService.confirmSchedule(unitDemo, idSchedule)).ok, true);
   assert.equal((await SpineService.searchSchedules(unitDemo, { initialDate: dia, endDate: dia })).data!.schedules.find((s) => s.idSchedule === idSchedule)?.statusName, 'Confirmado');
   assert.equal((await SpineService.cancelSchedule(unitDemo, idSchedule)).ok, true);
-  assert.equal((await SpineService.searchSchedules(unitDemo, { initialDate: dia, endDate: dia })).data!.schedules.some((s) => s.idSchedule === idSchedule), false);
-  assert.equal((await SpineService.createSchedule(unitDemo, { idClient, dateAttendanceLocal: `${dia}T${livre}:00`, idCategory: 1 })).ok, true, 'cancelado libera o horário');
+  // como a franquia de verdade: o desmarcado CONTINUA na busca (status 57, «Desmarcado», não ocupa) e na ficha — é assim que o cartão deixa de ser «Agendado»
+  const depois = (await SpineService.searchSchedules(unitDemo, { initialDate: dia, endDate: dia })).data!.schedules.find((s) => s.idSchedule === idSchedule);
+  assert.equal(depois?.idStatus, 57);
+  assert.equal(depois?.statusName, 'Desmarcado');
+  assert.equal(depois?.isBusy, false);
+  assert.equal((await SpineService.getClient(unitDemo, idClient)).data?.client?.schedules.find((s) => s.idSchedule === idSchedule)?.idStatus, 57);
+  assert.equal((await SpineService.createSchedule(unitDemo, { idClient, dateAttendanceLocal: `${dia}T${livre}:00`, idCategory: 1 })).ok, true, 'o desmarcado libera o horário para uma consulta nova');
 });
 
 test('horário no passado, horário ocupado de mentira e agendamento que cruza outro são recusados como a franquia recusa', async () => {
@@ -241,4 +246,41 @@ test('horário fora da grade que encosta num «ocupado» inventado também é re
   const corrida = await Promise.all([1, 2, 3].map(() => SpineService.createSchedule(unitDemo, { idClient, dateAttendanceLocal: `${dia}T${livre}:00`, idCategory: 1 })));
   assert.equal(corrida.filter((r) => r.ok).length, 1, 'só um ganha o horário');
   assert.equal(repo.linhas.filter((l) => l.tipo === 'agendamento').length, 1);
+});
+
+test('CICLO: agendar → desmarcar → a busca devolve o 57 → o worker da agenda grava «Desmarcado» no cartão (e a consulta nova volta a valer)', async () => {
+  const { casar } = await import('./chatwoot-agenda.js');
+  const dia = diaUtilAdiante();
+  const hoje = new Date().toISOString().slice(0, 10);
+  const livre = ['09:00', '10:00', '11:00', '14:00', '16:00'].find((h) => !ocupadoInventado('demo-hortolandia', dia, h))!;
+  const idClient = (await SpineService.createClient(unitDemo, { name: 'Suze da Demonstracao', whatsapp: '19999990020', idSource: 22 })).data!.idClient!;
+  const idSchedule = (await SpineService.createSchedule(unitDemo, { idClient, dateAttendanceLocal: `${dia}T${livre}:00`, idCategory: 1 })).data!.idSchedule!;
+  const conversa = { id: 7, telefone: '+5519999990020', attrs: { etapa: 'Agendado', data_consulta: dia, hora_consulta: livre, situacao_consulta: 'Agendado', categoria_consulta: 'Avaliação', qualificacao: 'Quente' } as Record<string, unknown>, atividade: 1 };
+  const agenda = async () => (await SpineService.searchSchedules(unitDemo, { initialDate: hoje, endDate: dia })).data!.schedules;
+  const clientes = (await SpineService.searchClients(unitDemo, 'Suze')).data!.clients;
+  const whats = (nome: string) => clientes.filter((c) => String(c.name).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '') === nome).map((c) => String(c.whatsapp).replace(/\D/g, ''));
+  // de pé: o cartão já está certo, nada a mudar
+  assert.deepEqual(casar(await agenda(), [conversa], whats, hoje).filter((x) => x.conversa.id === 7).map((x) => x.muda.situacao_consulta), []);
+  await SpineService.cancelSchedule(unitDemo, idSchedule);
+  const depois = casar(await agenda(), [conversa], whats, hoje).filter((x) => x.conversa.id === 7);
+  assert.equal(depois.length, 1, 'o worker enxerga a consulta desmarcada');
+  assert.equal(depois[0]!.muda.situacao_consulta, 'Desmarcado');
+  assert.equal(depois[0]!.muda.etapa, undefined, 'a etapa não é mexida (só a situação)');
+  // marcou de novo: a consulta de pé volta a valer
+  const nova = (await SpineService.createSchedule(unitDemo, { idClient, dateAttendanceLocal: `${dia}T${livre}:00`, idCategory: 1 })).data!.idSchedule!;
+  assert.notEqual(nova, idSchedule);
+  const voltou = casar(await agenda(), [{ ...conversa, attrs: { ...conversa.attrs, situacao_consulta: 'Desmarcado' } }], whats, hoje).filter((x) => x.conversa.id === 7);
+  assert.equal(voltou[0]?.muda.situacao_consulta, 'Agendado');
+});
+
+test('sábado e domingo não têm «ocupados» inventados; o id de um «ocupado» não muda com o período pedido; quem atende vem da configuração da unidade', async () => {
+  assert.equal(ocupadoInventado('demo-hortolandia', '2027-01-09', '09:00'), false, 'sábado');
+  assert.equal(ocupadoInventado('demo-hortolandia', '2027-01-10', '09:00'), false, 'domingo');
+  const dia = diaUtilAdiante();
+  const so = (await SpineService.searchSchedules(unitDemo, { initialDate: dia, endDate: dia })).data!.schedules;
+  const largo = (await SpineService.searchSchedules(unitDemo, { initialDate: dia, endDate: new Date(Date.parse(`${dia}T00:00:00Z`) + 5 * 86_400_000).toISOString().slice(0, 10) })).data!.schedules;
+  for (const x of so) assert.equal(largo.find((y) => y.timeLocal === x.timeLocal && y.dayLocal === x.dayLocal)?.idSchedule, x.idSchedule, 'mesmo id em qualquer período');
+  assert.ok(so.every((x) => x.physicalTherapist === 'Dr. Rafael Moura'), 'o profissional é o da configuração da unidade');
+  aplicarConfigs([SEMENTE_PARAUAPEBAS, { ...DEMO, dadosModelos: { ...DEMO.dadosModelos, demoProfissional: 'Dra. Outra Pessoa' } }]);
+  assert.ok((await SpineService.searchSchedules(unitDemo, { initialDate: dia, endDate: dia })).data!.schedules.every((x) => x.physicalTherapist === 'Dra. Outra Pessoa'));
 });

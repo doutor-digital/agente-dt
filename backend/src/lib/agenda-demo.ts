@@ -15,6 +15,7 @@
  */
 import { AxiosError, type AxiosInstance } from 'axios';
 import { prisma } from './prisma.js';
+import { configDaUnidade } from './chatwoot-unidades.js';
 
 /** Id público = id da linha + isto: nunca se confunde com id de franquia de verdade. */
 export const ID_BASE_DEMO = 9_000_000;
@@ -107,10 +108,10 @@ function hash(texto: string): number {
   return h >>> 0;
 }
 
-/** Este horário (local, na grade de 30 min) é um dos «ocupados» inventados? Só dia de semana; fim de semana a grade da unidade já não oferece. */
+/** Este horário (local, na grade de 30 min) é um dos «ocupados» inventados? Só dia de semana: sábado e domingo nunca têm «ocupados» inventados. */
 export function ocupadoInventado(chave: string, dia: string, hora: string): boolean {
   const dow = new Date(`${dia}T00:00:00Z`).getUTCDay();
-  if (dow === 0) return false;
+  if (dow === 0 || dow === 6) return false;
   return hash(`${chave}|${dia}|${hora}`) % 100 < PERCENTUAL_OCUPADO;
 }
 
@@ -187,8 +188,15 @@ export function criarHttpDemo(unit: UnidadeDaDemo, o: { repo?: RepositorioDemo; 
   const agora = (): Date => (o.agora ? o.agora() : new Date());
   const agoraLocal = (): string => instanteNoFuso(agora(), tz);
 
-  /** Os agendamentos de pé gravados pela demonstração (cancelado não conta). */
-  const marcadas = async (): Promise<RegistroDemo[]> => (await repo().listar(unitId, 'agendamento')).filter((r) => Number(r.dados.idStatus) !== 57);
+  /**
+   * TODOS os agendamentos gravados pela demonstração, inclusive o desmarcado (status 57). A franquia de verdade DEVOLVE o desmarcado na busca e na ficha — é assim que o worker da agenda
+   * (`chatwoot-agenda`, que só enxerga o que a busca devolve) grava «Desmarcado» no cartão e a régua para de lembrar. Tirá-lo daqui deixaria o cartão «Agendado» para sempre.
+   */
+  const todas = async (): Promise<RegistroDemo[]> => repo().listar(unitId, 'agendamento');
+  /** Só os de pé: é com estes que um horário novo conflita (o desmarcado libera o horário). */
+  const marcadas = async (): Promise<RegistroDemo[]> => (await todas()).filter((r) => Number(r.dados.idStatus) !== 57);
+  /** Quem atende na demonstração: vem da configuração da unidade (`dados_modelos.demoProfissional`); nada de nome fixo no código genérico. */
+  const profissional = (): string => configDaUnidade(unitId)?.dadosModelos.demoProfissional?.trim() || 'Profissional (demonstração)';
 
   const cru = (r: RegistroDemo, nomes: Map<number, string>) => ({
     idSchedule: idPublico(r.id),
@@ -196,7 +204,7 @@ export function criarHttpDemo(unit: UnidadeDaDemo, o: { repo?: RepositorioDemo; 
     dateAttendance: localParaUtc(String(r.dados.local), tz),
     idCategory: Number(r.dados.idCategory) || 1,
     categoryName: String(r.dados.categoryName ?? 'Avaliação'),
-    physicalTherapist: String(r.dados.physicalTherapist ?? 'Dr. Rafael Moura'),
+    physicalTherapist: String(r.dados.physicalTherapist ?? profissional()),
     idStatus: Number(r.dados.idStatus) || 37,
     statusName: STATUS[Number(r.dados.idStatus) || 37] ?? 'Agendado',
     modified: String(r.dados.modified ?? r.criadoEm.toISOString()),
@@ -211,22 +219,22 @@ export function criarHttpDemo(unit: UnidadeDaDemo, o: { repo?: RepositorioDemo; 
     if (!/^\d{4}-\d{2}-\d{2}$/.test(ini) || !/^\d{4}-\d{2}-\d{2}$/.test(fimExclusivo)) throw recusa(422, 'initialDate e endDate são obrigatórios (AAAA-MM-DD)');
     const dias: string[] = [];
     for (let d = ini, n = 0; d < fimExclusivo && n < 62; d = somarDias(d, 1), n++) dias.push(d);
-    const mias = await marcadas();
+    const mias = await todas();
     const nomes = await nomesDosPacientes();
     const donosDoHorario = new Set(mias.map((r) => String(r.dados.local).slice(0, 16)));
     const todos: Array<ReturnType<typeof cru>> = [];
-    let n = 0;
     for (const dia of dias) {
       for (let m = PRIMEIRO_MINUTO; m + PASSO <= ULTIMO_MINUTO; m += PASSO) {
         const h = hhmm(m);
         if (donosDoHorario.has(`${dia}T${h}`) || !ocupadoInventado(unitId, dia, h)) continue;
         todos.push({
-          idSchedule: ID_BASE_DOS_OCUPADOS + n++,
+          // o id nasce do dia e do horário (não da posição na resposta): a mesma consulta inventada tem o mesmo id em qualquer período pedido
+          idSchedule: ID_BASE_DOS_OCUPADOS + (hash(`id|${unitId}|${dia}|${h}`) % 900_000),
           clientName: nomeInventado(unitId, dia, h),
           dateAttendance: localParaUtc(`${dia}T${h}:00`, tz),
           idCategory: 1,
           categoryName: 'Avaliação',
-          physicalTherapist: 'Dr. Rafael Moura',
+          physicalTherapist: profissional(),
           idStatus: 37,
           statusName: 'Agendado',
           modified: `${dia}T00:00:00.000Z`,
@@ -272,7 +280,7 @@ export function criarHttpDemo(unit: UnidadeDaDemo, o: { repo?: RepositorioDemo; 
         idCategory,
         categoryName: categoria?.name ?? 'Avaliação',
         idStaff: corpo.idStaff ?? null,
-        physicalTherapist: 'Dr. Rafael Moura',
+        physicalTherapist: profissional(),
         idStatus: 37,
         modified: agora().toISOString(),
         modifiedBy: 'I.A Sofia',
@@ -322,7 +330,7 @@ export function criarHttpDemo(unit: UnidadeDaDemo, o: { repo?: RepositorioDemo; 
     const p = Number.isInteger(linha) && linha > 0 ? await repo().achar(unitId, 'paciente', linha) : null;
     if (!p) throw recusa(404, 'Paciente não encontrado');
     const nomes = new Map([[idPublico(p.id), String(p.dados.name ?? '')]]);
-    const dele = (await marcadas()).filter((r) => Number(r.dados.idClient) === idPublico(p.id));
+    const dele = (await todas()).filter((r) => Number(r.dados.idClient) === idPublico(p.id));
     return {
       success: true,
       data: {

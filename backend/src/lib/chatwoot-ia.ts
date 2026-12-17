@@ -26,7 +26,7 @@ import { prisma } from './prisma.js';
 import { estadoDaAutomacao, type Estado } from './automacoes-estado.js';
 import { chamar, contaChatwootDoAmbiente, contasDoChatwoot, contextoDoAmbiente, donaDaConta, ehContaDoAmbiente, tokenParaChaveDaConta, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { automacaoNaCaixa, caixasCloudDaAutomacao, caixasDaAutomacao, configDaUnidade, contaDaCaixa, contaDaUnidade, sofiaSoEquipeNaCaixa, unidadeDaCaixa } from './chatwoot-unidades.js';
-import { CAIXAS_REGUA } from './chatwoot-regua.js';
+import { CAIXAS_REGUA, TELEFONE_BOT_EVOLUTION } from './chatwoot-regua.js';
 import { FERRAMENTAS_QUE_GRAVAM } from './chatwoot-um-cerebro.js';
 import { ultimaSaidaDaConversa, type UltimaSaida } from './chatwoot-trava-horario.js';
 import { aplicarEtiqueta, eventoDeEtiqueta, portasDaPonte, type PortasDaPonte } from './chatwoot-etiquetas.js';
@@ -141,6 +141,10 @@ export function mensagemDoPaciente(corpo: any, caixas: Readonly<Record<number, s
   // grupo de WhatsApp não é paciente
   const ident = String(corpo?.sender?.identifier ?? corpo?.conversation?.meta?.sender?.identifier ?? '');
   if (/@g\.us$/i.test(ident)) return null;
+  // o robô da própria Evolution (contato «+123456», que ela cria em toda instância nova para mostrar o QR e o estado da conexão) não é paciente: a Sofia respondeu a ele em Parauapebas (09/12/2026, conversa 2830).
+  // A régua já o filtra em `conversaDoChatwoot`; este é o mesmo filtro na porta da Sofia.
+  const fones = [corpo?.sender?.phone_number, corpo?.conversation?.meta?.sender?.phone_number, corpo?.contact?.phone_number].map((f) => String(f ?? '').replace(/\s/g, ''));
+  if (fones.includes(TELEFONE_BOT_EVOLUTION)) return null;
   const anexos: any[] = Array.isArray(corpo?.attachments) ? corpo.attachments : [];
   const audios = anexos.filter((a) => String(a?.file_type) === 'audio' && typeof a?.data_url === 'string').map((a) => String(a.data_url));
   const mensagem = Number(corpo?.id);

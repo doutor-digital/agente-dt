@@ -12,7 +12,7 @@
 import { readFileSync } from 'node:fs';
 import { camposDaSofia, camposDaUnidade, brl } from '../kit-unidade/molde-sofia.js';
 import { lerQuestionario, type Questionario } from '../kit-unidade/questionario.js';
-import type { ConfigChatwootUnidade, DadosDosModelos } from '../chatwoot-unidades.js';
+import { configDaLinha, type ConfigChatwootUnidade, type DadosDosModelos, type LinhaDoBanco } from '../chatwoot-unidades.js';
 
 export const SLUG_DA_DEMO = 'demo-hortolandia';
 /** O slug que a unidade tinha até aqui (criada pelo kit em 16/11/2026). */
@@ -126,6 +126,7 @@ export function planoDaPersona(q: Questionario, molde: string | null, instancia:
       valorConsulta: brl(q.valores.consulta_no_dia),
       valorComSinal: brl(q.valores.consulta_antecipada!),
       demo: true,
+      demoProfissional: q.profissionais[0]?.nome,
     },
     caixa: { caixaId: CAIXA_DA_DEMO, tipo: 'evolution', instanciaEvolution: instancia },
     automacoes: AUTOMACOES_DA_DEMO,
@@ -134,20 +135,34 @@ export function planoDaPersona(q: Questionario, molde: string | null, instancia:
   };
 }
 
-/** A configuração do CRM que o servidor vai carregar depois do plano aplicado (para provar, ANTES de gravar, que ela vale e que a unidade não será descartada). */
-export function configFinalDoCrm(plano: PlanoDaPersona, base: { usuarioCelularId: number | null; gerenteId: number | null; metaAgendamentosDia: number | null; prefixoModelos: string; envSufixo: string; subdominio: string | null }): ConfigChatwootUnidade {
+/**
+ * O que vai para `unit_chatwoot` e para a caixa 6 — a ÚNICA definição: o script grava exatamente isto e a conferência «a configuração final vale» usa exatamente isto.
+ * A demonstração é fictícia, então o plano ZERA o que for de clínica de verdade na linha (número do Kapso, WABA, valores próprios da caixa, lista de automações da caixa, «Sofia só equipe»):
+ * com qualquer um deles a unidade seria descartada pelo servidor (ou a Sofia ficaria calada), e sem ZERAR o que a linha já tem a conferência olharia uma linha que não é a do banco.
+ */
+export function atualizacaoDoCrm(plano: PlanoDaPersona): {
+  unitChatwoot: { dadosModelos: DadosDosModelos; kapsoPhoneNumberId: null; wabaId: null };
+  caixa: { tipo: 'evolution'; instanciaEvolution: string; kapsoPhoneNumberId: null; wabaId: null; prefixoModelos: null; sofiaSoEquipe: false };
+  /** a lista de automações da caixa vira NULL (= roda tudo): gravada à parte porque o Prisma pede `Prisma.DbNull` para o JSON nulo */
+  limparAutomacoesDaCaixa: true;
+} {
   return {
-    slug: String(plano.unidade.slug),
-    contaId: CONTA_DA_DEMO,
-    subdominio: base.subdominio,
-    prefixoModelos: base.prefixoModelos,
-    usuarioCelularId: base.usuarioCelularId,
-    gerenteId: base.gerenteId,
-    metaAgendamentosDia: base.metaAgendamentosDia,
-    kapsoPhoneNumberId: null,
-    wabaId: null,
-    envSufixo: base.envSufixo,
-    dadosModelos: plano.dadosModelos,
-    caixas: [{ id: plano.caixa.caixaId, tipo: plano.caixa.tipo, instanciaEvolution: plano.caixa.instanciaEvolution }],
+    unitChatwoot: { dadosModelos: plano.dadosModelos, kapsoPhoneNumberId: null, wabaId: null },
+    caixa: { tipo: plano.caixa.tipo, instanciaEvolution: plano.caixa.instanciaEvolution, kapsoPhoneNumberId: null, wabaId: null, prefixoModelos: null, sofiaSoEquipe: false },
+    limparAutomacoesDaCaixa: true,
   };
+}
+
+/**
+ * A configuração do CRM que o servidor vai carregar DEPOIS da atualização, calculada sobre a linha REAL do banco (lida antes) com `atualizacaoDoCrm` aplicada por cima.
+ * Vale para provar, ANTES de gravar, que a unidade não será descartada em silêncio. Outras caixas que a linha tenha ficam como estão (e, se forem oficiais, reprovam a conferência).
+ */
+export function configDepoisDaAtualizacao(linha: LinhaDoBanco, plano: PlanoDaPersona): ConfigChatwootUnidade {
+  const u = atualizacaoDoCrm(plano);
+  return configDaLinha({
+    ...linha,
+    ...u.unitChatwoot,
+    unit: { slug: String(plano.unidade.slug) },
+    caixas: linha.caixas.map((c) => (c.caixaId === plano.caixa.caixaId ? { ...c, ...u.caixa, automacoes: null } : c)),
+  });
 }

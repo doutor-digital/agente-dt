@@ -22,7 +22,7 @@ import { abrirTarefaParaEquipe } from './confirmacao-so-com-crm.js';
 import { fmtBRL, sinalDaUnidade, type SinalDaUnidade } from './prompt-composer.js';
 import { unidadeSemAntecipado } from './pagamento-da-unidade.js';
 import { OFERTA_DO_SINAL_FEITA, pixDepoisDeMarcar } from './pix-depois-de-marcar.js';
-import { ehUnidadeDemo } from '../lib/chatwoot-unidades.js';
+import { configDaUnidade, ehUnidadeDemo } from '../lib/chatwoot-unidades.js';
 import { pixDeMentira } from '../lib/pix-demo.js';
 
 interface ContextoDoSinal {
@@ -178,7 +178,7 @@ export function buildGerarSinalPix({ unit, recorder, kommo, conversaGarantida, a
       // `sinalVia = infinitepay` (só no Kommo: a conversa do Chatwoot segue no Asaas): o link da InfinitePay primeiro, o Pix do Asaas se ela falhar (lib/sinal-pix.ts)
       // UNIDADE DE DEMONSTRAÇÃO: o Pix é de MENTIRA (nada vai ao Asaas, nada é cobrado, nada fica pendente de baixa). A Sofia segue o mesmo caminho de sempre com o código inventado.
       const r: ResultadoDoSinal = ehUnidadeDemo(fresca.slug)
-        ? pixDeMentira(s.sinal, leadId)
+        ? pixDeMentira(s.sinal, leadId, new Date(), { nome: configDaUnidade(fresca.slug)?.dadosModelos.nome, cidade: configDaUnidade(fresca.slug)?.dadosModelos.cidade })
         : estadoDaAutomacao(fresca.slug, ID_SINAL_PIX, process.env.SINAL_PIX_SLUGS) !== 'ligado'
           ? { tipo: 'falhou', motivo: 'baixa-desligada', detalhe: 'a automação sinal-pix (baixa do Pix) não está ligada nesta unidade' }
           : await gerarSinalPix(fresca, leadId, quando, depsDoSinalPorVia(fresca.slug, { kommo, conversaGarantida })).catch((err: unknown): ResultadoDoSinal => {

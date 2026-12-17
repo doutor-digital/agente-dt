@@ -8,6 +8,9 @@
  *   node dist/scripts/demo-hortolandia.js semente   [--aplicar] [--hoje=AAAA-MM-DD] [--limite=N]
  *       Povoa a conta 2 com ~25 pacientes inventados (sem telefone) espalhados pelo funil. RODE ANTES de ligar a Evolution na caixa 6 (ver `lib/demo-hortolandia/semente.ts`).
  *       Rodar de novo (ex.: domingo à noite) reancora as datas da agenda sem duplicar nada.
+ *   node dist/scripts/demo-hortolandia.js webhook   [--aplicar] [--instancia=NOME] [--limpar]
+ *       Depois de criar a instância na Evolution: confere o `webhook_url` da caixa 6 (a Evolution reaproveita a caixa de mesmo nome e pode não gravá-lo) e, se vazio, grava
+ *       https://evolution.doutordigitalconsultoria.com/chatwoot/webhook/<instância>. Nunca troca um já preenchido com outro endereço. `--limpar --aplicar` apaga o campo (o desfazer).
  *   node dist/scripts/demo-hortolandia.js desfazer  [--aplicar]
  *       Apaga SÓ os contatos `demo-semente-NN` com o atributo `demo_semente` (e as conversas deles).
  *
@@ -17,13 +20,15 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma.js';
 import { createKnowledge } from '../services/knowledge.service.js';
 import { chamar, contextoDaUnidade, contextoDoAmbiente } from '../mcp-remoto/chatwoot.js';
-import { contaDaUnidade, ehUnidadeDemo, problemasDaConfig } from '../lib/chatwoot-unidades.js';
+import { contaDaUnidade, ehUnidadeDemo, problemasDaConfig, type LinhaDoBanco } from '../lib/chatwoot-unidades.js';
 import { recarregarConfigChatwoot } from '../lib/chatwoot-unidades-banco.js';
-import { CAIXA_DA_DEMO, CONTA_DA_DEMO, configFinalDoCrm, INSTANCIA_PADRAO, lerQuestionarioDaDemo, planoDaPersona, SLUG_ANTIGO_DA_DEMO, SLUG_DA_DEMO } from '../lib/demo-hortolandia/persona.js';
+import { atualizacaoDoCrm, CAIXA_DA_DEMO, CONTA_DA_DEMO, configDepoisDaAtualizacao, INSTANCIA_PADRAO, lerQuestionarioDaDemo, planoDaPersona, SLUG_ANTIGO_DA_DEMO, SLUG_DA_DEMO } from '../lib/demo-hortolandia/persona.js';
 import { desfazer, semear, type PortaDaSemente } from '../lib/demo-hortolandia/semente.js';
+import { conferirWebhookDaCaixa } from '../lib/demo-hortolandia/webhook.js';
 
 const AQUI = dirname(fileURLToPath(import.meta.url));
 const RAIZ_DO_REPO = resolve(AQUI, '../../..');
@@ -55,10 +60,11 @@ async function persona(): Promise<void> {
   const outraComEsteSlug = unit.slug !== SLUG_DA_DEMO ? await prisma.unit.findUnique({ where: { slug: SLUG_DA_DEMO }, select: { id: true } }) : null;
   if (outraComEsteSlug) throw new Error(`já existe outra unidade com o slug ${SLUG_DA_DEMO}`);
 
-  // a configuração que o servidor vai carregar: tem de VALER, senão a unidade seria descartada em silêncio
-  const final = configFinalDoCrm(plano, { usuarioCelularId: cw.usuarioCelularId, gerenteId: cw.gerenteId, metaAgendamentosDia: cw.metaAgendamentosDia, prefixoModelos: cw.prefixoModelos, envSufixo: cw.envSufixo, subdominio: cw.subdominio });
+  // a configuração que o servidor vai carregar DEPOIS da atualização (a linha REAL do banco com `atualizacaoDoCrm` por cima): tem de VALER, senão a unidade seria descartada em silêncio
+  const final = configDepoisDaAtualizacao(cw as unknown as LinhaDoBanco, plano);
   const problemas = problemasDaConfig(final);
   if (problemas.length) throw new Error(`a configuração final não valeria: ${problemas.join('; ')}`);
+  const atualizacao = atualizacaoDoCrm(plano);
 
   dizer(APLICAR ? '== APLICANDO ==' : '== SIMULANDO (nada é gravado; use --aplicar) ==');
   const campos = Object.entries(plano.unidade).filter(([k]) => k !== 'spineToken');
@@ -73,6 +79,17 @@ async function persona(): Promise<void> {
   dizer(`unit_chatwoot.dados_modelos → ${JSON.stringify(plano.dadosModelos)}`);
   const caixaAtual = cw.caixas.find((c) => c.caixaId === CAIXA_DA_DEMO)!;
   dizer(`caixa ${CAIXA_DA_DEMO}: ${caixaAtual.tipo}/${caixaAtual.instanciaEvolution ?? '-'} → evolution/${plano.caixa.instanciaEvolution}`);
+  // o que é de clínica de verdade na linha e o plano ZERA (aparece aqui para ficar no registro desta simulação)
+  const zera = [
+    ['unit_chatwoot.kapso_phone_number_id', cw.kapsoPhoneNumberId],
+    ['unit_chatwoot.waba_id', cw.wabaId],
+    [`caixa ${CAIXA_DA_DEMO}.kapso_phone_number_id`, caixaAtual.kapsoPhoneNumberId],
+    [`caixa ${CAIXA_DA_DEMO}.waba_id`, caixaAtual.wabaId],
+    [`caixa ${CAIXA_DA_DEMO}.prefixo_modelos`, caixaAtual.prefixoModelos],
+    [`caixa ${CAIXA_DA_DEMO}.automacoes`, caixaAtual.automacoes],
+    [`caixa ${CAIXA_DA_DEMO}.sofia_so_equipe`, caixaAtual.sofiaSoEquipe ? true : null],
+  ] as const;
+  for (const [campo, valor] of zera) if (valor !== null && valor !== undefined) dizer(`  - ZERA ${campo}: ${JSON.stringify(valor)} → null`);
   dizer(`automações: ${Object.entries(plano.automacoes).map(([k, v]) => `${k}=${v}`).join(', ')}`);
   const jaTem = await prisma.knowledgeBaseEntry.findMany({ where: { unitId: unit.id }, select: { question: true } });
   const tem = new Set(jaTem.map((e) => e.question));
@@ -84,13 +101,14 @@ async function persona(): Promise<void> {
   for (const b of novas) await createKnowledge({ id: unit.id, openaiApiKey: unit.openaiApiKey }, { question: b.pergunta, answer: b.resposta });
   await prisma.$transaction(async (tx) => {
     await tx.unit.update({ where: { id: unit.id }, data: plano.unidade as never });
-    await tx.unitChatwoot.update({ where: { unitId: unit.id }, data: { dadosModelos: plano.dadosModelos as never, atualizadoPor: 'demo-hortolandia' } });
-    await tx.unitChatwootCaixa.update({ where: { caixaId: CAIXA_DA_DEMO }, data: { tipo: plano.caixa.tipo, instanciaEvolution: plano.caixa.instanciaEvolution } });
+    await tx.unitChatwoot.update({ where: { unitId: unit.id }, data: { ...atualizacao.unitChatwoot, dadosModelos: atualizacao.unitChatwoot.dadosModelos as never, atualizadoPor: 'demo-hortolandia' } });
+    await tx.unitChatwootCaixa.update({ where: { caixaId: CAIXA_DA_DEMO }, data: { ...atualizacao.caixa, automacoes: Prisma.DbNull } });
     for (const [automacao, estado] of Object.entries(plano.automacoes)) {
       await tx.unitAutomacao.upsert({ where: { unitId_automacao: { unitId: unit.id, automacao } }, update: { estado, atualizadoPor: 'demo-hortolandia' }, create: { unitId: unit.id, automacao, estado, atualizadoPor: 'demo-hortolandia' } });
     }
   });
   dizer(`feito. O servidor relê a configuração em até ~60 s. Instância do Evolution esperada: «${plano.caixa.instanciaEvolution}».`);
+  dizer(`PRÓXIMO: conferir/gravar o webhook da caixa ${CAIXA_DA_DEMO} (https://evolution.doutordigitalconsultoria.com/chatwoot/webhook/${plano.caixa.instanciaEvolution}) depois de criar a instância: a Evolution reaproveita a caixa de mesmo nome e pode não gravá-lo.`);
 }
 
 /** A porta da semente: Chatwoot da conta da unidade de demonstração, pela API; confere a conta antes de qualquer coisa. */
@@ -109,6 +127,7 @@ async function portaDaSemente(): Promise<PortaDaSemente> {
     post: (caminho, corpo) => chamar(ctx, 'POST', caminho, { corpo, origem: 'demo-semente' }),
     put: (caminho, corpo) => chamar(ctx, 'PUT', caminho, { corpo, origem: 'demo-semente' }),
     del: (caminho) => chamar(ctx, 'DELETE', caminho, { origem: 'demo-semente' }),
+    patch: (caminho, corpo) => chamar(ctx, 'PATCH', caminho, { corpo, origem: 'demo-semente' }),
   };
 }
 
@@ -125,7 +144,17 @@ async function main(): Promise<void> {
     await desfazer(await portaDaSemente(), { aplicar: APLICAR, dizer });
     return;
   }
-  console.log('uso: demo-hortolandia <persona|semente|desfazer> [--aplicar] [--instancia=NOME] [--hoje=AAAA-MM-DD] [--limite=N]');
+  if (comando === 'webhook') {
+    dizer(APLICAR ? '== APLICANDO ==' : '== SIMULANDO (nada é gravado; use --aplicar) ==');
+    const r = await conferirWebhookDaCaixa(await portaDaSemente(), { instancia: opcao('instancia') ?? INSTANCIA_PADRAO, aplicar: APLICAR, limpar: resto.includes('--limpar') });
+    dizer(`webhook da caixa ${CAIXA_DA_DEMO}: ${r.acao} (atual: ${r.atual ?? '(vazio)'}; esperado: ${r.esperado})`);
+    if (r.acao === 'diferente') {
+      dizer('RECUSO trocar um webhook que já está preenchido com outro endereço: confira a instância (--instancia=) ou limpe com --limpar --aplicar.');
+      process.exitCode = 3;
+    }
+    return;
+  }
+  console.log('uso: demo-hortolandia <persona|semente|desfazer|webhook> [--aplicar] [--instancia=NOME] [--hoje=AAAA-MM-DD] [--limite=N]');
   process.exitCode = 2;
 }
 

@@ -267,6 +267,11 @@ export async function chamar(
     baixa?: boolean;
     /** quem pede (`regua`, `capi`, `agenda`, `funil`…): só para a conta no log; sem isso conta como `sessao` ou `conector` */
     origem?: string;
+    /**
+     * NÃO tirar as conversas de semente da listagem de fundo: quem lê PÁGINA a PÁGINA e decide o fim pela página vazia (`chatwoot-caixa-lista`) filtra DEPOIS de juntar as páginas
+     * (uma página só de sementes, filtrada aqui, viraria «vazia» e esconderia as conversas das páginas seguintes).
+     */
+    mantemSementes?: boolean;
   } = {},
 ): Promise<unknown> {
   const conta = ctx.conta;
@@ -303,7 +308,7 @@ export async function chamar(
   }
   // trabalho de FUNDO (régua, CAPI, agenda, demora…) nunca age sobre as conversas de SEMENTE da clínica de demonstração (`modo-demonstracao.ts`); quem lê para a TELA (com a sessão, sem `baixa`) vê tudo.
   // Resposta sem nenhuma semente volta como veio (mesmo objeto): fora da conta de demonstração isto não muda nada.
-  if (o.baixa === true && ((metodo === 'GET' && caminho === 'conversations') || (metodo === 'POST' && caminho === 'conversations/filter'))) return semSementes(dados) ?? { ok: true };
+  if (o.baixa === true && o.mantemSementes !== true && ((metodo === 'GET' && caminho === 'conversations') || (metodo === 'POST' && caminho === 'conversations/filter'))) return semSementes(dados) ?? { ok: true };
   return dados ?? { ok: true };
 }
 

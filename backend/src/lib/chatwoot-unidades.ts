@@ -77,6 +77,8 @@ export interface DadosDosModelos {
    * unidades leem: a chave tem que ser o booleano `true` — qualquer outra coisa (texto «true», 1) NÃO liga. Só vale em unidade de conta PRÓPRIA e sem caixa oficial (`problemasDaConfig`).
    */
   demo?: true;
+  /** quem atende na agenda de mentira (só tem efeito com `demo: true`): sai da configuração da unidade, nunca fixo no código genérico */
+  demoProfissional?: string;
 }
 
 export interface ConfigChatwootUnidade {
@@ -601,6 +603,7 @@ export function configDaLinha(l: LinhaDoBanco): ConfigChatwootUnidade {
       ...(d.valorComSinal ? { valorComSinal: String(d.valorComSinal) } : {}),
       // só o booleano `true` de verdade liga a demonstração (ver DadosDosModelos.demo)
       ...(d.demo === true ? { demo: true as const } : {}),
+      ...(d.demo === true && typeof d.demoProfissional === 'string' && d.demoProfissional.trim() ? { demoProfissional: d.demoProfissional.trim().slice(0, 80) } : {}),
     },
     caixas: l.caixas.map((x) => ({
       id: x.caixaId,

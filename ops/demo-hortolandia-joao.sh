@@ -7,6 +7,7 @@
 #   bash ops/demo-hortolandia-joao.sh semente                       # depois de ~1 min (o servidor relê a configuração): simula
 #   bash ops/demo-hortolandia-joao.sh semente --aplicar [--hoje=AAAA-MM-DD]     # 25 pacientes inventados; rode ANTES de ligar a Evolution na caixa 6
 #   bash ops/demo-hortolandia-joao.sh semente --aplicar                         # (de novo, domingo à noite: reancora as datas da agenda, não duplica nada)
+#   bash ops/demo-hortolandia-joao.sh webhook [--aplicar] [--instancia=NOME]    # depois de criar a instância na Evolution: confere/grava o webhook da caixa 6 (`--limpar --aplicar` apaga)
 #   bash ops/demo-hortolandia-joao.sh desfazer [--aplicar]          # apaga SÓ os pacientes da semente
 #
 # Pré-requisito: o deploy do PR que traz o script e a migration já ter subido (o script recusa, dizendo o motivo, se a imagem do serviço não tiver o arquivo).
@@ -23,16 +24,16 @@ AQUI="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 [ -r "$CHAVE" ] || { echo "RECUSO: não achei a chave ssh em $CHAVE. Este comando roda no computador do João (que tem a chave da VPS), não aqui."; exit 1; }
 
 COMANDO="${1:-}"
-[[ "$COMANDO" == "persona" || "$COMANDO" == "semente" || "$COMANDO" == "desfazer" ]] || { echo "uso: $0 <persona|semente|desfazer> [--aplicar] [--instancia=NOME] [--hoje=AAAA-MM-DD] [--limite=N]"; exit 2; }
+[[ "$COMANDO" == "persona" || "$COMANDO" == "semente" || "$COMANDO" == "desfazer" || "$COMANDO" == "webhook" ]] || { echo "uso: $0 <persona|semente|desfazer|webhook> [--aplicar] [--instancia=NOME] [--hoje=AAAA-MM-DD] [--limite=N]"; exit 2; }
 shift
 
 # só as opções conhecidas, no formato certo (nada é interpretado na VPS)
 ARGS=""
 for a in "$@"; do
-  if [[ "$a" == "--aplicar" || "$a" =~ ^--instancia=[a-z0-9][a-z0-9-]{2,60}$ || "$a" =~ ^--hoje=[0-9]{4}-[0-9]{2}-[0-9]{2}$ || "$a" =~ ^--limite=[0-9]{1,2}$ ]]; then
+  if [[ "$a" == "--aplicar" || "$a" =~ ^--instancia=[a-z0-9][a-z0-9-]{2,60}$ || "$a" =~ ^--hoje=[0-9]{4}-[0-9]{2}-[0-9]{2}$ || "$a" =~ ^--limite=[0-9]{1,2}$ || "$a" == "--limpar" ]]; then
     ARGS+=" $(printf '%q' "$a")"
   else
-    echo "opção inválida: $a (use --aplicar, --instancia=NOME, --hoje=AAAA-MM-DD, --limite=N)"; exit 2
+    echo "opção inválida: $a (use --aplicar, --instancia=NOME, --hoje=AAAA-MM-DD, --limite=N, --limpar)"; exit 2
   fi
 done
 
@@ -46,4 +47,11 @@ fi
 
 # tudo vai como COMANDO do ssh (bash na VPS), nunca como script no stdin
 REMOTO="SV=ddagent_agent; IMG=\$(docker service inspect \$SV --format '{{.Spec.TaskTemplate.ContainerSpec.Image}}') && [ -n \"\$IMG\" ] || { echo 'ERRO: não achei o serviço ddagent_agent'; exit 1; }; DB=\$(docker ps --filter name=ddagentdb_db --format '{{.ID}}' | head -1); [ -n \"\$DB\" ] || { echo 'ERRO: não achei o contêiner do banco (ddagentdb_db)'; exit 1; }; docker run --rm --entrypoint test \"\$IMG\" -f /repo/backend/dist/scripts/demo-hortolandia.js || { echo 'ERRO: a imagem do serviço ainda não tem o script (backend/dist/scripts/demo-hortolandia.js): publique o deploy do PR antes.'; exit 1; }; docker run --rm -i --memory 512m --cpus 0.5 --network container:\$DB --entrypoint node -v $PASTA:/demo:ro --env-file <(docker service inspect \$SV --format '{{range .Spec.TaskTemplate.ContainerSpec.Env}}{{println .}}{{end}}' | sed 's#@ddagentdb_db:#@127.0.0.1:#') -w /repo/backend \"\$IMG\" dist/scripts/demo-hortolandia.js $COMANDO$ARGS"
-exec ssh -i "$CHAVE" -o ConnectTimeout=15 "$VPS" "$REMOTO"
+if [[ "$COMANDO" == "persona" ]]; then
+  # a saída da persona é o ÚNICO registro dos valores antigos da unidade (o SQL de desfazer só a descarta, não restaura nada): fica guardada em arquivo, com data e hora
+  ARQ="$HOME/demo-hortolandia-persona-$(date +%Y-%m-%d-%H%M%S)$([[ " $ARGS " == *" --aplicar "* ]] && echo -aplicada || echo -simulacao).txt"
+  ssh -i "$CHAVE" -o ConnectTimeout=15 "$VPS" "$REMOTO" 2>&1 | tee "$ARQ"
+  echo "saída guardada em: $ARQ"
+else
+  exec ssh -i "$CHAVE" -o ConnectTimeout=15 "$VPS" "$REMOTO"
+fi
