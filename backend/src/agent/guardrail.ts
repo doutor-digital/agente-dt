@@ -8,7 +8,7 @@ import { corrigirTomDaSaida } from './tom-da-saida.js';
 import { corrigirLinkDeMapa, type OutraUnidadeParaMapa } from './link-de-mapa.js';
 import { amanhaQueEHojeLigado, corrigirAmanhaQueEHoje } from './amanha-que-e-hoje.js';
 import { corrigirDiaDaSemana, diaDaSemanaPelaDataEstado, diaSegueNoTexto, type DecisaoDoDia } from './dia-da-semana-pela-data.js';
-import { corrigirSaudacaoPelaHora, saudacaoPelaHoraEstado, type DecisaoDaSaudacao } from './saudacao-pela-hora.js';
+import { corrigirSaudacaoPelaHora, garantirCumprimentoNaAbertura, saudacaoPelaHoraEstado, type DecisaoDaSaudacao } from './saudacao-pela-hora.js';
 import { horaLocalDaUnidade } from '../lib/revisora-de-saida.js';
 import { fusoDaUnidade } from '../lib/fuso.js';
 import { fmtBRL, precosDaConsulta, sinalDaUnidade } from './prompt-composer.js';
@@ -53,6 +53,12 @@ export interface ContextoDoGuardrail {
    * fala do endereço de uma delas, não vira o desta unidade (link-de-mapa.ts). Ausente (todo chamador que não é o CRM) = o comportamento de sempre.
    */
   outrasUnidades?: ReadonlyArray<OutraUnidadeParaMapa>;
+  /**
+   * Esta é a 1ª RESPOSTA da Sofia na conversa (nenhuma fala da clínica antes): com a chave `saudacao-pela-hora` em seco ou ligada, a abertura que não traz «Bom dia/Boa tarde/Boa noite» ganha o da hora
+   * local da unidade (saudacao-pela-hora.ts, `garantirCumprimentoNaAbertura`). SÓ a resposta da conversa passa isto (grafo do Kommo e CRM novo); a régua, a cutucada e a sugestão do assistente não passam: ausente = nada muda.
+   * Quem chama NÃO passa em recado fixo nosso (aviso urgente, comprovante, mídia sem leitura, modelo de confirmação), que não é a fala da Sofia.
+   */
+  primeiraResposta?: boolean;
 }
 
 /** O que uma automação em SECO decidiria neste turno (a resposta NÃO muda): só motivo e contagem, nunca texto de paciente. */
@@ -441,11 +447,14 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
   let saudacao: GuardrailResult['saudacao'];
   const estadoDaSaudacao = saudacaoPelaHoraEstado(unit.slug);
   if (estadoDaSaudacao !== 'desligado') {
-    const s = corrigirSaudacaoPelaHora(texto, horaLocalDaUnidade(contexto.agora ?? new Date(), fusoDaUnidade(unit)));
-    if (s.decisao) {
-      const trocou = estadoDaSaudacao === 'ligado' && s.decisao.trocou;
-      saudacao = { ...s.decisao, trocou, estado: estadoDaSaudacao };
-      if (trocou) texto = s.texto;
+    const horaLocal = horaLocalDaUnidade(contexto.agora ?? new Date(), fusoDaUnidade(unit));
+    // cumprimento ERRADO na abertura: troca. Sem nenhum cumprimento na 1ª resposta: acrescenta (as duas metades da regra, nunca as duas no mesmo texto: uma exige saudação, a outra a falta dela)
+    const s = corrigirSaudacaoPelaHora(texto, horaLocal);
+    const a = !s.decisao && contexto.primeiraResposta ? garantirCumprimentoNaAbertura(texto, horaLocal) : s;
+    if (a.decisao) {
+      const trocou = estadoDaSaudacao === 'ligado' && a.decisao.trocou;
+      saudacao = { ...a.decisao, trocou, estado: estadoDaSaudacao };
+      if (trocou) texto = a.texto;
     }
   }
 

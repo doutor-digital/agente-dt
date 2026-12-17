@@ -22,6 +22,14 @@ import { acharCumprimentoForaDeHora, cumprimentoQueServeAHora, saudacoesDoTexto,
  * trecho, sem aspas nem verbo de fala («Valeu o bom dia, Maria»), seria trocada. Medido em produção antes de ligar (ver o PR).
  *
  * Atrás da chave `saudacao-pela-hora` (nasce desligada; SECO antes de ligar). Em seco a resposta NÃO muda.
+ *
+ * SEGUNDA METADE (17/12/2026, «Pode corrigir em todas»): a 1ª RESPOSTA da Sofia numa conversa SEMPRE abre com «Bom dia», «Boa tarde» ou «Boa noite» pela hora da unidade, inclusive
+ * quando o paciente já chega com nome e dor («Prazer, Carlos! 😊 Três meses com essa dor…» saía sem cumprimento: a regra acima só trocava cumprimento ERRADO, nunca acrescentava o que faltava,
+ * e o prompt manda «saudação calorosa», não «bom dia»). `garantirCumprimentoNaAbertura` acrescenta o que falta, e só quando o chamador diz que é a 1ª resposta (`primeiraResposta` do guardrail):
+ *  - já há uma saudação de hora em qualquer lugar do texto (o mesmo detector): nada a fazer, nunca duplica; nos turnos seguintes ninguém chama;
+ *  - a abertura é «Oi», «Oiê», «Olá» (com ou sem nome depois): a interjeição VIRA o cumprimento («Oi, Carlos!» → «Boa tarde, Carlos!»), sem ficar «Oi, Carlos! Boa tarde»;
+ *  - qualquer outra abertura: «Boa tarde! » vai na frente, o resto fica intacto.
+ * A decisão sai na mesma forma da troca (`motivo: 'inserida'`, `dito: 'nenhum'`), então o seco, o registro, o rastro do grafo e a declaração do `responder` são os mesmos.
  */
 
 export const ID_AUTOMACAO_SAUDACAO = 'saudacao-pela-hora';
@@ -31,7 +39,7 @@ export function saudacaoPelaHoraEstado(slug: string | null | undefined, raw = pr
   return estadoDaAutomacao(slug, ID_AUTOMACAO_SAUDACAO, raw);
 }
 
-export type MotivoDaSaudacao = 'trocada' | 'fora_da_abertura' | 'citacao' | 'duas_saudacoes' | 'seguido_de_numero' | 'texto_com_tamanho_diferente';
+export type MotivoDaSaudacao = 'trocada' | 'inserida' | 'fora_da_abertura' | 'citacao' | 'duas_saudacoes' | 'seguido_de_numero' | 'texto_com_tamanho_diferente';
 
 /**
  * Folga, em minutos, que o substituto precisa ter dentro da janela dele: o turno que começa às 18:28 vira «Boa noite», não «Boa tarde» (que a revisora acusaria às 18:30,
@@ -41,14 +49,14 @@ const FOLGA_DO_SUBSTITUTO_MIN = 5;
 
 /** O que a regra decidiu: SÓ códigos e a hora local, nunca texto da mensagem. */
 export interface DecisaoDaSaudacao {
-  /** o cumprimento que o texto trazia */
-  dito: Cumprimento;
+  /** o cumprimento que o texto trazia; `nenhum` = a 1ª resposta não tinha cumprimento e a regra o acrescentaria (`motivo: 'inserida'`) */
+  dito: Cumprimento | 'nenhum';
   /** o que serve à hora (o que entraria no lugar) */
   certo: Cumprimento;
   /** HH:MM local da unidade */
   hora: string;
   motivo: MotivoDaSaudacao;
-  /** a resposta foi mesmo alterada (só no ligado, e só com motivo `trocada`) */
+  /** a resposta foi mesmo alterada (só no ligado, e só com motivo `trocada` ou `inserida`) */
   trocou: boolean;
 }
 
@@ -98,15 +106,46 @@ export function corrigirSaudacaoPelaHora(texto: string, hora: Pick<HoraLocal, 'h
   return { texto: linhas.join('\n'), decisao: { ...base, motivo: 'trocada', trocou: true } };
 }
 
+/** «Oi», «Oii», «Oiê», «Olá» no começo da linha, sozinhos (não «oitavo», «olaria»): a interjeição que o cumprimento de hora substitui. */
+const INTERJEICAO_DE_ABERTURA = /^(\s*)(?:oi+ê?|oie|ol[aá])(?=[\s,.!?;:]|$)/iu;
+
+/**
+ * 1ª RESPOSTA da conversa: garante que ela abre com «Bom dia», «Boa tarde» ou «Boa noite» pela hora local da unidade. NÃO olha a chave nem se é mesmo a 1ª resposta: quem chama decide
+ * (o guardrail só chama com `primeiraResposta`; o seco só registra a decisão). Nunca duplica: com qualquer saudação de hora no texto (o mesmo detector da troca) devolve o texto como veio, sem decisão.
+ *
+ * «Oi, Carlos! …» → «Boa tarde, Carlos! …» (a interjeição vira o cumprimento); «Oi tudo bem?» → «Boa tarde, tudo bem?»; qualquer outra abertura ganha «Boa tarde! » na frente
+ * («Prazer, Carlos! 😊 …» → «Boa tarde! Prazer, Carlos! 😊 …»). O resto da mensagem não muda. Texto vazio: nada.
+ */
+export function garantirCumprimentoNaAbertura(texto: string, hora: Pick<HoraLocal, 'hora' | 'min'>): SaudacaoCorrigida {
+  if (!texto || !texto.trim()) return { texto, decisao: null };
+  if (saudacoesDoTexto(texto).length > 0) return { texto, decisao: null };
+  const certo = cumprimentoQueServeAHora(hora, FOLGA_DO_SUBSTITUTO_MIN);
+  const Certo = certo[0]!.toUpperCase() + certo.slice(1);
+  const linhas = texto.split('\n');
+  const primeira = linhas.findIndex((l) => l.trim() !== '');
+  const linha = linhas[primeira]!;
+  const interjeicao = INTERJEICAO_DE_ABERTURA.exec(linha);
+  if (interjeicao) {
+    const resto = linha.slice(interjeicao[0].length);
+    // «Oi tudo bem?» não tem pontuação depois: «Boa tarde tudo bem?» pede a vírgula
+    linhas[primeira] = `${interjeicao[1]}${Certo}${/^[ \t]+\p{L}/u.test(resto) ? ',' : ''}${resto}`;
+  } else {
+    const recuo = /^\s*/.exec(linha)![0];
+    linhas[primeira] = `${recuo}${Certo}! ${linha.slice(recuo.length)}`;
+  }
+  return { texto: linhas.join('\n'), decisao: { dito: 'nenhum', certo, hora: `${dois(hora.hora)}:${dois(hora.min)}`, motivo: 'inserida', trocou: true } };
+}
+
 /**
  * A declaração do `responder` (ferramenta de resposta estruturada) leva a MESMA mensagem. O `validar` só confere as declarações (passaAEquipe, marcação, horário)
  * quando `mesmoTexto(declarada, texto que sai)` dá pelo menos 0,85: trocar «Bom dia» por «Boa tarde» muda 2 palavras e, numa mensagem de até 13 palavras,
  * derrubaria a conferência (a de `passa-sem-pausar` inclusive). Por isso a MESMA troca vai para a mensagem declarada.
  */
-export function saudacaoNaDeclaracao<T extends { mensagem: string }>(resposta: T | null, d: Pick<DecisaoDaSaudacao, 'hora' | 'trocou'>): T | null {
+export function saudacaoNaDeclaracao<T extends { mensagem: string }>(resposta: T | null, d: Pick<DecisaoDaSaudacao, 'hora' | 'trocou'> & { motivo?: MotivoDaSaudacao }): T | null {
   if (!resposta || !d.trocou) return resposta;
   const [hora, min] = d.hora.split(':').map(Number);
-  const nela = corrigirSaudacaoPelaHora(resposta.mensagem, { hora: hora ?? 0, min: min ?? 0 });
+  const h = { hora: hora ?? 0, min: min ?? 0 };
+  const nela = d.motivo === 'inserida' ? garantirCumprimentoNaAbertura(resposta.mensagem, h) : corrigirSaudacaoPelaHora(resposta.mensagem, h);
   return nela.decisao?.trocou ? { ...resposta, mensagem: nela.texto } : resposta;
 }
 
@@ -116,6 +155,8 @@ export function saudacaoNaDeclaracao<T extends { mensagem: string }>(resposta: T
  */
 export function saudacaoSegueNoTexto(textoFinal: string, d: Pick<DecisaoDaSaudacao, 'dito' | 'certo' | 'trocou'> | undefined): boolean {
   if (!d) return false;
+  // cumprimento que a regra só ACRESCENTARIA (seco): o texto não tem o que procurar, e a abertura do modelo segue sendo a que sai
+  if (d.dito === 'nenhum' && !d.trocou) return true;
   return textoFinal.toLowerCase().includes(d.trocou ? d.certo : d.dito);
 }
 
@@ -130,13 +171,13 @@ export function saudacaoSegueNoTexto(textoFinal: string, d: Pick<DecisaoDaSaudac
  */
 export function registrarDaSaudacao(unit: { id: string; slug: string }, leadId: number, d: DecisaoDaSaudacao, simular: typeof registrarSimulacao = registrarSimulacao): void {
   try {
-    const troca = d.motivo === 'trocada';
+    const troca = d.motivo === 'trocada' || d.motivo === 'inserida';
     simular(unit, ID_AUTOMACAO_SAUDACAO, {
       leadId,
       acao: troca ? 'gravaria' : 'pularia',
       alvo: 'saudação da abertura',
       valor: troca ? `${d.dito} → ${d.certo}${d.trocou ? ' (trocou)' : ''}` : `${d.dito} (fica: ${d.motivo})`,
-      motivo: `cumprimento_fora_de_hora às ${d.hora} (hora local); ${troca ? (d.trocou ? 'trocou' : 'trocaria') : 'deixou como está'}: ${d.motivo}`,
+      motivo: `${d.motivo === 'inserida' ? 'primeira_resposta_sem_cumprimento' : 'cumprimento_fora_de_hora'} às ${d.hora} (hora local); ${troca ? (d.trocou ? 'trocou' : 'trocaria') : 'deixou como está'}: ${d.motivo}`,
     });
   } catch {
     // o registro nunca derruba a resposta

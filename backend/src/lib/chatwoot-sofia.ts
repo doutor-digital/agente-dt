@@ -1072,6 +1072,9 @@ async function rodarSofiaDoChatwootNoTurno(p: PedidoDaSofia, deps: DepsDaRodada,
       consultaMarcada: !!estado.agendou,
       regrasEnsinadas: await regrasEnsinadasParaATrava(p.unit),
       agora: (deps.agora ?? p.agora)?.(),
+      // 1ª resposta da conversa: nenhuma fala da clínica (Sofia, equipe ou mensagem automática) antes dela. A chave `saudacao-pela-hora` acrescenta «Bom dia/Boa tarde/Boa noite» (hora local da unidade) se a abertura não trouxe.
+      // Continuação pedida pelo sistema (régua/cutucada) não é resposta da conversa: nada muda. `falasDoModelo` é o histórico mais fundo (quando a chave `chatwoot-enxerga-paciente` o traz).
+      primeiraResposta: !p.continuacao && !(p.falasDoModelo ?? p.falas).some((f) => f.role === 'assistant'),
       // lastro do dia da semana (dia-da-semana-lastro.ts): horários consultados e consulta marcada NESTA rodada (o resultado das ferramentas) e a `data_consulta` já gravada no cartão (se a rodada remarcou ou cancelou, a de antes sai)
       datasComLastro: lastroDoTurno({ resultados: r.actions.map((a) => a.result), agoraLocal: agoraLocalISO(fusoDaUnidade(p.unit), (deps.agora ?? p.agora)?.() ?? new Date()), attrs: p.lida.attrs }),
     });

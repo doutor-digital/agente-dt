@@ -2290,6 +2290,9 @@ export async function buildAgentGraph(
         // Marcou, remarcou, cancelou ou confirmou presença neste turno: a resposta é a única que o paciente recebe com o dia e a hora; o guardrail não a troca pela frase do passe
         // (turno de alerta) nem por «vou confirmar com a equipe» (marcador do roteiro). Vale em QUALQUER turno, não só no de alerta.
         consultaMarcada: consultaMarcadaNoTurno(doTurno),
+        // 1ª resposta da conversa (`isFirstTurn`, fixado no começo do turno): sem «Bom dia/Boa tarde/Boa noite» na abertura, a chave `saudacao-pela-hora` acrescenta o da hora local da unidade.
+        // Recado nosso (aviso urgente, comprovante, mídia sem leitura, frase da trava) não é a fala da Sofia: não leva cumprimento. A régua e a cutucada não passam por aqui.
+        primeiraResposta: isFirstTurn && !passouPorSinal && !candidatoNoTurno && !respostaFixa && !trava,
       });
       // O que o guardrail devolve (correção ou texto de reserva) passa pela mesma trava do nome.
       const guard = { ...guardBruto, text: semDraSofiaNaDH(guardBruto.text, unit, rede) };
@@ -2383,15 +2386,19 @@ export async function buildAgentGraph(
       // não anota nada e, portanto, não apaga o que a volta anterior anotou (limite declarado no PR).
       if (guard.saudacao) {
         const sd = guard.saudacao;
-        const substituida = sd.motivo === 'trocada' && textoTomado(saudacaoSegueNoTexto(guard.text, sd));
+        const substituida = (sd.motivo === 'trocada' || sd.motivo === 'inserida') && textoTomado(saudacaoSegueNoTexto(guard.text, sd));
         if (!substituida) registrarDaSaudacao(unit, Number(state.leadId || leadIdDaConversa || 0), sd);
         await recorder.step({
           kind: 'THINKING',
           title: substituida
-            ? `🕐 Saudação ${sd.trocou ? 'trocada' : 'que seria trocada'} pela hora local, mas a resposta foi substituída depois (${sd.dito} → ${sd.certo}, ${sd.hora})`
+            ? `🕐 Saudação ${sd.trocou ? (sd.motivo === 'inserida' ? 'acrescentada' : 'trocada') : sd.motivo === 'inserida' ? 'que seria acrescentada' : 'que seria trocada'} pela hora local, mas a resposta foi substituída depois (${sd.dito} → ${sd.certo}, ${sd.hora})`
             : sd.trocou
-              ? `🕐 Saudação trocada pela hora local (${sd.dito} → ${sd.certo}, ${sd.hora})`
-              : `🕐 Saudação fora de hora, ${sd.estado === 'seco' ? 'só no papel' : 'deixada como está'} (${sd.dito}, ${sd.hora}: ${sd.motivo})`,
+              ? sd.motivo === 'inserida'
+                ? `🕐 1ª resposta sem cumprimento: acrescentado «${sd.certo}» pela hora local (${sd.hora})`
+                : `🕐 Saudação trocada pela hora local (${sd.dito} → ${sd.certo}, ${sd.hora})`
+              : sd.motivo === 'inserida'
+                ? `🕐 1ª resposta sem cumprimento, só no papel: acrescentaria «${sd.certo}» pela hora local (${sd.hora})`
+                : `🕐 Saudação fora de hora, ${sd.estado === 'seco' ? 'só no papel' : 'deixada como está'} (${sd.dito}, ${sd.hora}: ${sd.motivo})`,
           payload: { automacao: ID_AUTOMACAO_SAUDACAO, estado: sd.estado, dito: sd.dito, certo: sd.certo, hora: sd.hora, motivo: sd.motivo, trocou: sd.trocou && !substituida },
         });
       }
