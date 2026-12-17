@@ -350,6 +350,12 @@ export async function agendarGravarHandler(req: Request, res: Response): Promise
         cartao: cartaoDoChatwoot(c.a.c, c.a.sessao, c.conversa, Number.isInteger(contato) && contato > 0 ? contato : null, c.nome),
         // a etapa em nome da conta (papel → nome); null = a conta não tem a etapa
         etapaDaConta: (papel) => atributosParaGravar(mapa, { etapa: papel }).etapa ?? null,
+        // a conta tem «Quente» na lista de Qualificação? (a lista viva do Chatwoot; sem ela a qualificação não é gravada)
+        contaTemQuente: async () => {
+          const defs = (await chamar(c.a.c, 'GET', 'custom_attribute_definitions', { query: { attribute_model: 'conversation_attribute' } })) as unknown;
+          const def = (Array.isArray(defs) ? defs : []).find((x: any) => x?.attribute_key === 'qualificacao') as { attribute_values?: unknown } | undefined;
+          return Array.isArray(def?.attribute_values) && def.attribute_values.map((v) => String(v).trim()).includes('Quente');
+        },
         avisarVagaPresa: async (v) => {
           await avisarJoao(`⚠️ *${c.unit.name}* — vaga presa na agenda (remarcação pelo cartão «Cadastrar e agendar»)\n\nA consulta nova de ${v.novaPorExtenso} foi marcada, mas a antiga de ${v.antigaPorExtenso} (idSchedule ${v.idSchedule}) não saiu${v.erro ? `: ${v.erro}` : ''}. Falta desmarcar na agenda da clínica.`, `vagapresa:${c.unit.slug}:${v.idSchedule}`, 24 * 3600_000).catch(() => undefined);
         },

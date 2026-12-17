@@ -79,7 +79,7 @@ import { RASTRO_NULO, type AbrirRastro, type RastroDoTurno } from './chatwoot-ra
 import type { ColetorDoContexto } from './registro-do-contexto.js';
 import { ID_NOME_NO_CONTATO, LIMITE_DE_GRAVACOES, NOTA_DO_NOME, anotarGravacaoDoNome, decidirNomeDoContato, nomeProvisorio, novoControleDoNome, podeGravarONome } from './chatwoot-nome-do-paciente.js';
 import { automacaoNaCaixa, contaDaCaixa } from './chatwoot-unidades.js';
-import { camposDoCartaoLigado, consultaDePe, orientacaoDoCartao, contradizConsulta, ferramentasDoCartao, horariosOferecidos, motivoDaLista, qualificacaoDoTurno, retornoDaSofiaLigado, turnosDoPaciente, validarRetorno, type ContextoDasFerramentasDoCartao } from './chatwoot-sofia-cartao.js';
+import { camposDoCartaoLigado, consultaDePe, ehDoFunilComercial, orientacaoDoCartao, contradizConsulta, ferramentasDoCartao, motivoDaLista, qualificacaoDoTurno, retornoDaSofiaLigado, turnosDoPaciente, validarRetorno, type ContextoDasFerramentasDoCartao } from './chatwoot-sofia-cartao.js';
 import { contarRotulos, semRotulosDaEquipe, temConteudo } from './chatwoot-rotulos-da-equipe.js';
 
 export type { ConversaLida, PortaDoChatwoot };
@@ -274,8 +274,15 @@ export function atributosDoAgendamento(
 /** As ferramentas reais contam o que fizeram a um `TraceRecorder`. Este fica em memória (o passo vai para o log): o que vai ao banco é o `RastroDoTurno` (`chatwoot-rastro-do-turno.ts`), que NÃO leva os passos das ferramentas (título e payload têm nome de paciente e id de cadastro). */
 export class RastroEmMemoria extends TraceRecorder {
   readonly passos: Array<{ kind: string; title: string }> = [];
+  /**
+   * Quantos horários `consultar_horarios` OFERECEU nesta rodada, somando as consultas: lido do `payload.oferecer` do passo da ferramenta (uma lista, vazia quando não há vaga, a
+   * agenda está fora ou a recepção pausou), não do texto que ela devolve ao modelo. É o sinal «o paciente viu dia e hora» da qualificação (chatwoot-sofia-cartao.ts).
+   */
+  horariosOferecidos = 0;
   override async step(args: { kind: string; title: string; payload?: unknown; latencyMs?: number }): Promise<void> {
     this.passos.push({ kind: args.kind, title: args.title });
+    const oferecer = (args.payload as { oferecer?: unknown } | null | undefined)?.oferecer;
+    if (args.kind === 'TOOL_RESULT' && Array.isArray(oferecer)) this.horariosOferecidos += oferecer.length;
     logger.debug({ traceId: this.traceId, kind: args.kind }, `chatwoot-sofia: ${args.title}`);
   }
   override async finalize(): Promise<void> {
@@ -562,47 +569,58 @@ export function montarFerramentas(p: PedidoDasFerramentas): DynamicStructuredToo
   /** a conversa tem consulta de pé? (marcada nesta rodada, no cartão ou viva na franquia): quem tem consulta não vai para Frio nem Perdido e não esfria */
   const temConsultaDePe = async (attrs: Record<string, unknown>): Promise<boolean> => {
     if (estado.agendou || consultaDePe(attrs, hoje())) return true;
-    return !!(await deps.consulta(unit, lead).catch(() => null));
+    // a franquia devolve também a consulta JÁ ATENDIDA (de ex-paciente): só conta a de hoje em diante (senão o ex-paciente nunca poderia ser Frio/Perdido e a recusa mandaria cancelar consulta passada)
+    const viva = await deps.consulta(unit, lead).catch(() => null);
+    return !!viva && String(viva.quando ?? '').slice(0, 10) >= hoje();
   };
 
   const mover_etapa = new DynamicStructuredTool({
     name: 'mover_etapa',
     description:
-      'Muda a etapa do funil desta conversa no Chatwoot. Aceita só: «Sofia qualifica», «Frio» ou «Perdido». «Frio» e «Perdido» exigem motivo_nao_agendamento (exatamente um dos motivos da lista da conta). Quando o paciente ADIOU («só em janeiro», «daqui uns 90 dias», «depois das festas») use «Frio» com retomar_em = a data de volta (AAAA-MM-DD, depois de hoje): a equipe volta a falar com ele nessa data. Quem tem consulta marcada NÃO vai para Frio nem Perdido. «Agendado» é automático quando agendar_consulta dá certo; para passar à equipe use pausar_ia. Quem já está Agendado/Confirmado/Compareceu/Pós-consulta/Fechou não muda.',
+      'Muda a etapa do funil desta conversa no Chatwoot. Aceita só: «Sofia qualifica», «Frio» ou «Perdido». «Frio» e «Perdido» exigem motivo_nao_agendamento (exatamente um dos motivos da lista da conta). Quando o paciente ADIOU («só em janeiro», «daqui uns 90 dias», «depois das festas») use «Frio» com retomar_em = a data de volta (AAAA-MM-DD, depois de hoje) e motivo_espera (o que mais se parece com o motivo do adiamento, da lista da conta): a régua volta a falar com ele nessa data. Quem tem consulta marcada NÃO vai para Frio nem Perdido. «Agendado» é automático quando agendar_consulta dá certo; para passar à equipe use pausar_ia. Quem já está Agendado/Confirmado/Compareceu/Pós-consulta/Fechou não muda.',
     schema: z.object({
       etapa: z.enum(ETAPAS_DA_SOFIA),
       motivo_nao_agendamento: z.string().max(80).optional().describe('Obrigatório para «Frio» e «Perdido»: exatamente um dos motivos da lista da conta.'),
       retomar_em: z.string().max(10).optional().describe('Só com «Frio», quando o paciente adiou: a data de volta, AAAA-MM-DD, calculada a partir de hoje. Sem dia exato («em janeiro»), o 1º dia útil do período.'),
+      motivo_espera: z.string().max(80).optional().describe('Obrigatório com retomar_em: exatamente um dos motivos de espera da lista da conta (o que mais se parece com o motivo do adiamento).'),
     }),
-    func: async ({ etapa, motivo_nao_agendamento, retomar_em }: { etapa: (typeof ETAPAS_DA_SOFIA)[number]; motivo_nao_agendamento?: string; retomar_em?: string }) => {
+    func: async ({ etapa, motivo_nao_agendamento, retomar_em, motivo_espera }: { etapa: (typeof ETAPAS_DA_SOFIA)[number]; motivo_nao_agendamento?: string; retomar_em?: string; motivo_espera?: string }) => {
       if (ETAPAS_PROTEGIDAS.has(estado.etapa)) return `RECUSADO: esta conversa está em «${estado.etapa}» e a etapa dela não é sua. Se algo mudou, use pausar_ia e a equipe decide.`;
       const etapas = await chat.valoresDoAtributo('etapa');
       if (!etapas.includes(etapa)) return `RECUSADO: a etapa «${etapa}» não existe neste Chatwoot.`;
       const attrs: Record<string, unknown> = { etapa };
       const desiste = etapa === 'Frio' || etapa === 'Perdido';
-      if (retomar_em !== undefined && etapa !== 'Frio') return 'RECUSADO: retomar_em só vale com «Frio» (paciente que adiou).';
-      if (retomar_em !== undefined && !retornoDaSofiaLigado()) return 'RECUSADO: a data de retorno não é registrada por aqui agora. Use «Frio» só com o motivo; a equipe combina a volta.';
-      if (desiste && camposDoCartaoLigado()) {
+      // a chave `CHATWOOT_SOFIA_CAMPOS_DO_CARTAO=0` volta o `mover_etapa` ao que era antes do PR: «Perdido» exige motivo, «Frio» não, e nada de retomar_em nem de recusa por consulta
+      const novo = camposDoCartaoLigado();
+      if (retomar_em !== undefined || motivo_espera !== undefined) {
+        if (etapa !== 'Frio') return 'RECUSADO: retomar_em e motivo_espera só valem com «Frio» (paciente que adiou).';
+        if (!retornoDaSofiaLigado()) return 'RECUSADO: a data de retorno não é registrada por aqui agora. Use «Frio» só com o motivo; a equipe combina a volta.';
+      }
+      if (desiste && novo) {
         // o caso da conversa 3084: Frio com consulta marcada para o dia seguinte
         if (await temConsultaDePe(await cartaoDeAgora())) return `RECUSADO: esta conversa tem consulta marcada — ela não vai para «${etapa}». Se o paciente quer desistir ou adiar, confirme com ele e use cancelar_consulta ou remarcar_consulta primeiro; na dúvida, use pausar_ia.`;
       }
-      if (desiste) {
+      if (etapa === 'Perdido' || (etapa === 'Frio' && novo)) {
         const motivos = await chat.valoresDoAtributo('motivo_nao_agendamento');
         if (!motivoDaLista(motivo_nao_agendamento, motivos)) return `RECUSADO: «${etapa}» exige motivo_nao_agendamento, um destes: ${motivos.join(' | ') || '(lista não disponível — use pausar_ia)'}.`;
         attrs.motivo_nao_agendamento = motivo_nao_agendamento;
-        // quem esfria ou se perde sai do funil como «Frio» na qualificação (a decisão do modelo vale: o sistema não passa por cima na mesma rodada)
-        if (camposDoCartaoLigado() && (await chat.valoresDoAtributo('qualificacao')).includes('Frio')) attrs.qualificacao = 'Frio';
       }
+      // quem esfria ou se perde sai do funil como «Frio» na qualificação (a decisão do modelo vale: o sistema não passa por cima na mesma rodada)
+      if (desiste && novo && (await chat.valoresDoAtributo('qualificacao')).includes('Frio')) attrs.qualificacao = 'Frio';
       if (retomar_em !== undefined) {
         const v = validarRetorno(retomar_em, hoje());
         if (!v.ok) return v.erro;
+        // sem o motivo da espera a régua não tem 1ª retomada (e, sem 1ª, nenhuma): a data sozinha não faz ninguém voltar a ser chamado
+        const esperas = await chat.valoresDoAtributo('motivo_espera');
+        if (!motivoDaLista(motivo_espera, esperas)) return `RECUSADO: retomar_em exige motivo_espera, um destes: ${esperas.join(' | ') || '(lista não disponível — use Frio só com o motivo)'}.`;
         attrs.retomar_em = v.iso;
+        attrs.motivo_espera = motivo_espera;
       }
       if (!seco) await chat.gravarAtributos(conversa, attrs);
       estado.etapa = etapa;
       estado.etapaMexida = true;
       if (attrs.qualificacao !== undefined) estado.qualificouNoTurno = true;
-      return `${seco ? '[SECO] ' : ''}Etapa → ${etapa}${attrs.retomar_em ? `, retomar em ${String(attrs.retomar_em).split('-').reverse().join('/')}` : ''}.`;
+      return `${seco ? '[SECO] ' : ''}Etapa → ${etapa}${attrs.retomar_em ? `, retomar em ${String(attrs.retomar_em).split('-').reverse().join('/')} (${String(attrs.motivo_espera)})` : ''}.`;
     },
   });
 
@@ -669,8 +687,8 @@ export function montarFerramentas(p: PedidoDasFerramentas): DynamicStructuredToo
         return recusada;
       }
       const res = String(await interno(args as never, ...(resto as never[])));
-      // só esquenta quando a ferramenta OFERECEU horários (não a recusa, a agenda fora do ar ou o «pausado pela recepção»)
-      if (t.name === 'consultar_horarios' && horariosOferecidos(res)) estado.consultouHorarios = true;
+      // só esquenta quando a ferramenta OFERECEU horários de verdade (o passo dela traz a lista `oferecer`): sem vaga, agenda fora do ar ou recepção pausada não esquentam
+      if (t.name === 'consultar_horarios' && recorder instanceof RastroEmMemoria && recorder.horariosOferecidos > 0) estado.consultouHorarios = true;
       // no seco a leitura é só a grade, sem a sondagem que o ligado faz na franquia: quem avalia o seco precisa saber
       onCall({ tool: t.name, args: seco && t.name === 'consultar_horarios' ? { ...sem(args), observacao: 'seco: só a grade, sem a sondagem — o ligado pode oferecer menos horários' } : sem(args), result: res });
       if (t.name === 'agendar_consulta' && agendamentoDeuCerto(res)) {
@@ -851,6 +869,7 @@ async function qualificarNoFimDaRodada(p: PedidoDaSofia, estado: EstadoDaRodada,
       etapa,
       consultaMarcada: consultaDePe(agoraAttrs, hoje),
       consultouHorarios: !!estado.consultouHorarios,
+      funilComercial: ehDoFunilComercial(agoraAttrs),
       turnosDoPaciente: turnosDoPaciente(p.falas),
       modeloDecidiuNoTurno: !!estado.qualificouNoTurno,
     });

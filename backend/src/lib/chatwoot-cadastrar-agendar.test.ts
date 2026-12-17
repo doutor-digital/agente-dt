@@ -423,6 +423,8 @@ test('quem marca pelo cartão é «Quente» — só quando a qualificação est�
   assert.equal(atributosDoCartao({ ...base, qualificacaoAtual: '  ' }).qualificacao, 'Quente');
   for (const q of ['Quente', 'Morno', 'Frio']) assert.equal('qualificacao' in atributosDoCartao({ ...base, qualificacaoAtual: q }), false, q);
   assert.equal('qualificacao' in atributosDoCartao(base), false, 'sem a informação de agora não decide (o comportamento de antes)');
+  // paciente em tratamento (Sessão / Retorno após tratamento) não é lead a qualificar
+  for (const tipo of ['Sessão', 'Retorno após tratamento']) assert.equal('qualificacao' in atributosDoCartao({ ...base, tipo, qualificacaoAtual: '' }), false, tipo);
 });
 
 test('valor: aceita 250, 250,00 e 1.250,50; recusa lixo; vazio = sem valor', () => {

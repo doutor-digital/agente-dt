@@ -5,8 +5,8 @@
  * ativos estavam fora do padrão (CAIXA ALTA, minúsculas, espaço duplo, sufixo de data).
  *
  * O sufixo «dd/mm/aa» é o título de cartão da Kommo («Nome DD/MM/AAAA», data de entrada do lead): veio na importação e quem cria o contato no CRM também o põe. Não é
- * parte do nome. Por decisão do pedido, nome com esse sufixo é PROVISÓRIO (a Sofia o troca quando o paciente DISSE o nome); ao trocar, o sufixo nunca volta e um nome
- * que já era mais completo que o dito não é encolhido (`nomeParaGravar`).
+ * parte do nome. Com o sufixo, o que decide é o que SOBRA sem a data: «Lead 01 16/12/26» → sobra «Lead 01» (provisório: a Sofia troca); «Raimundo Nonato Silva 16/12/26» → sobra um nome
+ * de gente (medido em 17/12/2026: 251 dos 264 nomes com data eram assim): NÃO é provisório e nunca é trocado, nem pelo que o paciente disse (a data fica; tirá-la é de quem cuida do nome).
  *
  * Só funções puras (sem rede nem relógio): tudo provado em `chatwoot-nome-formato.test.ts`.
  */
@@ -27,24 +27,22 @@ const semAcento = (t: string): string => t.normalize('NFD').replace(/\p{M}/gu, '
 /** O nome sem a data de entrada do lead no fim («Maria 16/12/26» → «Maria»). Não mexe em nada mais. */
 export const semSufixoDeData = (nome: string): string => colapsa(nome).replace(SUFIXO_DE_DATA, '').trim();
 
-/** Tem o sufixo de data de entrada? */
-export const temSufixoDeData = (nome: string): boolean => SUFIXO_DE_DATA.test(colapsa(nome));
-
 /**
  * O nome de agora do contato é «de enfeite» (a Sofia pode trocar quando o paciente disser o nome)?
  *  - vazio ou sem nenhuma LETRA («.», emoji, o telefone, só números);
  *  - «Lead 01», «Lead sem nome» (com ou sem a data);
  *  - «Paciente WhatsApp (final 1234)» (o provisório do cadastro na franquia);
  *  - placeholder solto («Sem nome», «Desconhecido», «Paciente»…);
- *  - qualquer nome com o SUFIXO DE DATA de entrada («Maria 16/12/26»).
+ *  - o mesmo, olhando o que sobra DEPOIS de tirar o sufixo de data de entrada («Lead 01 16/12/26», «Sem nome 16/12/26»). Nome de gente com data («Maria 16/12/26») é nome BOM.
  * Todo o resto (inclusive CAIXA ALTA, minúsculas ou espaço duplo, que são só de grafia) é nome bom: pode ser a equipe que digitou e NUNCA é sobrescrito.
  */
 export function ehNomeProvisorio(nome: string | null | undefined): boolean {
   const n = colapsa(nome ?? '');
   if (!n || !/\p{L}/u.test(n)) return true;
-  if (ehNomeProvisorioDoLead(n)) return true;
-  if (temSufixoDeData(n)) return true;
-  return LEAD_NN.test(n) || PLACEHOLDER.test(n);
+  const base = semSufixoDeData(n);
+  if (!base || !/\p{L}/u.test(base)) return true; // só a data
+  if (ehNomeProvisorioDoLead(base)) return true;
+  return LEAD_NN.test(base) || PLACEHOLDER.test(base);
 }
 
 /** Primeira letra maiúscula, o resto minúsculo, também depois de hífen e apóstrofo («Maria-Clara», «D'Ávila»). */
@@ -67,20 +65,11 @@ export function normalizarNome(bruto: string): string {
 }
 
 /**
- * O nome que vai para o contato. `atual` é o nome provisório de agora; `dito` é o que o paciente disse. Regra:
- *  - o nome dito, normalizado, é o que se grava;
- *  - EXCETO quando o nome de agora, sem a data, já é um nome de gente mais completo que o dito e começa pelo mesmo primeiro nome
- *    («Ana Souza 16/12/26» e o paciente disse «Ana»): fica «Ana Souza» (sem a data). Nome provisório nunca encolhe o que já se sabia.
+ * O nome que vai para o contato: o nome dito, normalizado. Só é chamado com o nome de agora PROVISÓRIO («Lead 01», «.», telefone…): não há nome de gente para encolher.
+ * (`atual` fica no contrato para quem queira conferir; a regra de «nunca trocar nome bom» mora em `ehNomeProvisorio`.)
  */
-export function nomeParaGravar(atual: string | null | undefined, dito: string): string {
-  const novo = normalizarNome(dito);
-  const base = normalizarNome(semSufixoDeData(atual ?? ''));
-  if (!base || !novo || ehNomeProvisorio(base)) return novo;
-  const palavras = (t: string): string[] => semAcento(t).split(' ').filter(Boolean);
-  const pb = palavras(base);
-  const pn = palavras(novo);
-  if (pb.length > pn.length && pb[0] === pn[0] && pn.every((p) => pb.includes(p))) return base;
-  return novo;
+export function nomeParaGravar(_atual: string | null | undefined, dito: string): string {
+  return normalizarNome(dito);
 }
 
 /** O nome (já normalizado) que a decisão gravaria é igual ao de agora? (nada a gravar) */

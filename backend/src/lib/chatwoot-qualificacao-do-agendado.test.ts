@@ -35,8 +35,8 @@ function porta(o: { lista?: string[]; viva?: Record<string, unknown> } = {}) {
   return { p: p as never, gravou };
 }
 
-const roda = (corpo: unknown, p: ReturnType<typeof porta>, extra: { ligada?: boolean; ctx?: boolean } = {}) =>
-  naQualificacaoDoAgendado(corpo, 1, { caixas: CAIXAS, contexto: () => (extra.ctx === false ? null : CTX), porta: () => p.p, ligada: () => extra.ligada !== false });
+const roda = (corpo: unknown, p: ReturnType<typeof porta>, extra: { ligada?: boolean; ctx?: boolean; trava?: boolean } = {}) =>
+  naQualificacaoDoAgendado(corpo, 1, { caixas: CAIXAS, contexto: () => (extra.ctx === false ? null : CTX), porta: () => p.p, ligada: () => extra.ligada !== false, travaAtiva: () => extra.trava !== false });
 
 beforeEach(() => _semearParaTeste([]));
 afterEach(() => {
@@ -73,6 +73,15 @@ test('NÃO grava: já classificada (no aviso ou lida de novo), sem data (a trava
   process.env.CHATWOOT_SOFIA_CAMPOS_DO_CARTAO = '0';
   assert.equal(await roda(aviso(), p), 'ignorado');
   assert.deepEqual(p.gravou, []);
+});
+
+test('trava de etapa DESLIGADA nesta caixa: basta a data da consulta (os outros campos não são desfeitos por ninguém); paciente de Sessão/Tratamento nunca', async () => {
+  const soData = { etapa: 'Agendado', data_consulta: '2027-01-07' };
+  const p = porta();
+  assert.equal(await roda(aviso({ para: soData }), p, { trava: false }), 'gravado');
+  assert.equal(await roda(aviso({ para: soData }), porta(), { trava: true }), 'ignorado');
+  assert.equal(await roda(aviso({ para: { etapa: 'Agendado' } }), porta(), { trava: false }), 'ignorado', 'sem data nem assim');
+  for (const t of [{ funil: 'Tratamento' }, { categoria_consulta: 'Sessão' }, { etapa_tratamento: 'Em tratamento' }]) assert.equal(await roda(aviso({ para: { ...CHEIO, ...t } }), porta()), 'ignorado', JSON.stringify(t));
 });
 
 test('mudança que foi do NOSSO código (a etapa_origem mudou junto) não passa por aqui: os escritores nossos já gravam a qualificação', async () => {

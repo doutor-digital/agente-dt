@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import type { Unit } from '@prisma/client';
 import { DynamicStructuredTool } from '@langchain/core/tools';
 import { z } from 'zod';
-import { consultaDePe, contradizConsulta, TURNOS_PARA_MORNO, LIMITE_DO_RETORNO_DIAS, horariosOferecidos, orientacaoDoCartao, qualificacaoDoTurno, turnosDoPaciente, validarRetorno, type SinaisDaQualificacao } from './chatwoot-sofia-cartao.js';
+import { consultaDePe, contradizConsulta, ehDoFunilComercial, etapaQualifica, LIMITE_DO_RETORNO_DIAS, orientacaoDoCartao, qualificacaoDoTurno, TURNOS_PARA_MORNO, turnosDoPaciente, validarRetorno, type SinaisDaQualificacao } from './chatwoot-sofia-cartao.js';
 import { montarFerramentas, rodarSofiaDoChatwoot, RastroEmMemoria, type ConversaLida, type DepsDasFerramentas, type EstadoDaRodada, type ModoDaSofia, type PortaDoChatwoot } from './chatwoot-sofia.js';
 import { novoControleDoNome } from './chatwoot-nome-do-paciente.js';
 import type { SandboxAction } from '../controllers/playground.controller.js';
@@ -32,7 +32,7 @@ test('consulta de pé: data de hoje em diante e situação que não seja desmarc
   assert.equal(consultaDePe({ data_consulta: 'amanhã' }, HOJE), false);
 });
 
-const sinais = (o: Partial<SinaisDaQualificacao> = {}): SinaisDaQualificacao => ({ atual: '', etapa: 'Sofia qualifica', consultaMarcada: false, consultouHorarios: false, turnosDoPaciente: 1, modeloDecidiuNoTurno: false, ...o });
+const sinais = (o: Partial<SinaisDaQualificacao> = {}): SinaisDaQualificacao => ({ atual: '', etapa: 'Sofia qualifica', consultaMarcada: false, consultouHorarios: false, funilComercial: true, turnosDoPaciente: 1, modeloDecidiuNoTurno: false, ...o });
 
 test('qualificação do sistema: consulta marcada e vazia → Quente (também quando a ATENDENTE marcou)', () => {
   assert.deepEqual(qualificacaoDoTurno(sinais({ consultaMarcada: true })), { valor: 'Quente', porque: 'consulta marcada' });
@@ -44,11 +44,21 @@ test('qualificação do sistema: só preenche VAZIO com a consulta marcada — n
   for (const atual of ['Quente', 'Morno', 'Frio']) assert.equal(qualificacaoDoTurno(sinais({ consultaMarcada: true, atual })), null, atual);
 });
 
-test('qualificação do sistema: consultou horários → Quente se vazia ou Morno; Frio (julgamento do modelo) e Quente ficam', () => {
+test('qualificação do sistema: consultou horários (e a ferramenta ofereceu) → Quente SÓ se vazia; o Morno da equipe ou do modelo, o Frio e o Quente ficam', () => {
   assert.deepEqual(qualificacaoDoTurno(sinais({ consultouHorarios: true })), { valor: 'Quente', porque: 'consultou horários' });
-  assert.deepEqual(qualificacaoDoTurno(sinais({ consultouHorarios: true, atual: 'Morno' })), { valor: 'Quente', porque: 'consultou horários' });
-  assert.equal(qualificacaoDoTurno(sinais({ consultouHorarios: true, atual: 'Frio' })), null);
-  assert.equal(qualificacaoDoTurno(sinais({ consultouHorarios: true, atual: 'Quente' })), null);
+  for (const atual of ['Morno', 'Frio', 'Quente']) assert.equal(qualificacaoDoTurno(sinais({ consultouHorarios: true, atual })), null, atual);
+});
+
+test('qualificação do sistema: só no funil comercial ABERTO — nada em Fechou/Compareceu/Pós-consulta/Perdido/Frio nem em paciente de Sessão ou Tratamento', () => {
+  for (const etapa of ['Compareceu', 'Pós-consulta', 'Fechou', 'Perdido', 'Frio']) {
+    assert.equal(qualificacaoDoTurno(sinais({ etapa, consultaMarcada: true, turnosDoPaciente: 9, consultouHorarios: true })), null, etapa);
+    assert.equal(etapaQualifica(etapa), false, etapa);
+  }
+  for (const etapa of ['', 'Novo lead', 'Sofia qualifica', 'Esperando humano', 'Resgate', 'Agendado', 'Confirmado']) assert.equal(etapaQualifica(etapa), true, etapa);
+  assert.equal(qualificacaoDoTurno(sinais({ funilComercial: false, consultaMarcada: true, turnosDoPaciente: 9 })), null, 'Sessão/Tratamento');
+  assert.equal(ehDoFunilComercial({ etapa: 'Agendado', categoria_consulta: 'Avaliação' }), true);
+  assert.equal(ehDoFunilComercial({}), true);
+  for (const x of [{ funil: 'Tratamento' }, { etapa_tratamento: 'Em tratamento' }, { categoria_consulta: 'Sessão' }, { categoria_consulta: 'Retorno após tratamento' }]) assert.equal(ehDoFunilComercial(x), false, JSON.stringify(x));
 });
 
 test('qualificação do sistema: conversou (2+ turnos) e vazia → Morno; um turno só («oi» do anúncio) não é sinal; nunca grava Frio', () => {
@@ -65,7 +75,7 @@ test('qualificação do sistema: o modelo decidiu NESTA rodada → o sistema nã
 });
 
 test('ponto fixo: aplicar a decisão e decidir de novo não grava nada (sem briga de dois escritores)', () => {
-  for (const base of [sinais({ consultaMarcada: true }), sinais({ consultouHorarios: true }), sinais({ turnosDoPaciente: 4 }), sinais({ atual: 'Morno', consultouHorarios: true })]) {
+  for (const base of [sinais({ consultaMarcada: true }), sinais({ consultouHorarios: true }), sinais({ turnosDoPaciente: 4 }), sinais({ consultaMarcada: true, etapa: 'Agendado' })]) {
     const d = qualificacaoDoTurno(base);
     assert.ok(d);
     assert.equal(qualificacaoDoTurno({ ...base, atual: d.valor }), null, `depois de gravar ${d.valor} (${d.porque}) o próximo ciclo não grava`);
@@ -82,14 +92,21 @@ test('turnos do paciente: mensagens seguidas contam uma vez (o anúncio manda a 
   assert.equal(turnosDoPaciente([a, a]), 0);
 });
 
-test('consultar_horarios só esquenta quando OFERECEU horários (a recusa e a agenda fora do ar não)', () => {
-  assert.equal(horariosOferecidos('Horários CONFIRMADOS: 09:00, 10:00'), true);
-  for (const r of ['A agenda da clínica não está conectada. NÃO ofereça horários — diga que a equipe entra em contato para marcar.', 'AGENDAMENTO PAUSADO pela recepção. NÃO ofereça nenhum horário.', 'Não consegui consultar a agenda agora (timeout). NÃO ofereça horários; diga que a equipe confirma em seguida.']) assert.equal(horariosOferecidos(r), false, r);
+test('o rastro conta horários OFERECIDOS pela lista do passo da ferramenta, não pelo texto que ela devolve ao modelo', async () => {
+  const r = new RastroEmMemoria('cw-1-t', 'u');
+  assert.equal(r.horariosOferecidos, 0);
+  // o passo de quando NÃO há vaga (oferecer vazio) e passos que não são da ferramenta de horários
+  await r.step({ kind: 'TOOL_RESULT', title: 'consultar_horarios 2026-12-18: 0 confirmado(s) de 0 livre(s) na grade', payload: { pedido: '2026-12-18', oferecer: [] } });
+  await r.step({ kind: 'TOOL_RESULT', title: 'agendar_consulta: ok', payload: { idSchedule: 5 } });
+  await r.step({ kind: 'THINKING', title: 'x', payload: { oferecer: ['09:00'] } });
+  assert.equal(r.horariosOferecidos, 0);
+  await r.step({ kind: 'TOOL_RESULT', title: 'consultar_horarios 2026-12-18: 2 confirmado(s) de 3 livre(s) na grade', payload: { pedido: '2026-12-18', oferecer: ['09:00', '10:00'] } });
+  assert.equal(r.horariosOferecidos, 2);
 });
 
 test('o preâmbulo: manda registrar quando a chave está ligada; vazio quando desligada; sem a parte do retorno quando só ela está desligada', () => {
   assert.match(orientacaoDoCartao({}), /registrar_dados_do_paciente.*registrar_nome_do_paciente.*quem_escreve = outra_pessoa/s);
-  assert.match(orientacaoDoCartao({}), /retomar_em = a data de volta/);
+  assert.match(orientacaoDoCartao({}), /retomar_em = a data de volta.*motivo_espera/);
   assert.equal(orientacaoDoCartao({ CHATWOOT_SOFIA_CAMPOS_DO_CARTAO: '0' }), '');
   const semRetorno = orientacaoDoCartao({ CHATWOOT_SOFIA_RETOMAR_EM: '0' });
   assert.doesNotMatch(semRetorno, /retomar_em/);
@@ -121,14 +138,25 @@ const LISTAS: Record<string, string[]> = {
   etapa: ['Novo lead', 'Sofia qualifica', 'Esperando humano', 'Agendado', 'Confirmado', 'Compareceu', 'Perdido', 'Frio'],
   qualificacao: ['Quente', 'Morno', 'Frio'],
   motivo_nao_agendamento: ['Vai se organizar', 'Viajando', 'Sem interesse'],
+  motivo_espera: ['Exames', 'Vai decidir', 'Viajando', 'Financeiro agora não', 'Outro'],
 };
 const unidade = (): Unit => ({ id: 'u-parau', slug: 'doutor-hernia-parauapebas', name: 'Doutor Hérnia Parauapebas', category: 'saude', spineEnabled: true, spineToken: 'tok', spineAiPaused: false, spineBookingRequiresPayment: false, acceptsAdvancePayment: true, sourceProdutos: 'Consulta: R$ 350 no dia.', systemPrompt: '', clinicAddress: 'Rua A, 10', clinicMapUrl: null, businessHoursTimezone: 'America/Belem', spineTimezone: 'America/Belem' }) as unknown as Unit;
 
-/** as ferramentas de agenda de mentira (o seco do `montarFerramentas` troca o `func` de todas); `consultar_horarios` devolve uma grade */
-function agendaFalsa(): ReturnType<DepsDasFerramentas['construirAgenda']> {
-  const f = (name: string, resposta: string) => new DynamicStructuredTool({ name, description: name, schema: z.object({ data: z.string().optional() }).passthrough(), func: async () => resposta });
+/**
+ * Os textos de `consultar_horarios` como a ferramenta REAL os devolve (agent/agenda-tools.ts, `ofertaDoDia` e o fim sem vaga) — com as frases «Não ofereça nenhum horário fora desta
+ * lista» (SUCESSO) e «NÃO cite nenhum horário» (SEM VAGA) que enganavam o reconhecimento por texto — e com o passo que ela grava no rastro (`payload.oferecer`).
+ */
+const TEXTO_COM_VAGA = 'Horários CONFIRMADOS com a clínica em quinta-feira, 18 de dezembro (2026-12-18): 09:00, 10:00. Ofereça no máximo 2 ou 3 deles. Não ofereça nenhum horário fora desta lista. Ao citar a data ao paciente, use EXATAMENTE o dia da semana informado aqui.';
+const TEXTO_SEM_VAGA = 'Não encontrei horário livre de 2026-12-18 até 2027-01-17 (varri os próximos 30 dias). Registre a preferência e diga que a equipe confirma o encaixe assim que abrir vaga — NÃO cite nenhum horário.';
+
+/** as ferramentas de agenda de mentira (o seco do `montarFerramentas` troca o `func` de todas); `consultar_horarios` grava o passo e devolve o texto real, com ou sem vaga */
+function agendaFalsa(recorder?: RastroEmMemoria | { step: (a: never) => Promise<void> }, comVaga = true): ReturnType<DepsDasFerramentas['construirAgenda']> {
+  const f = (name: string, resposta: string | (() => Promise<string>)) => new DynamicStructuredTool({ name, description: name, schema: z.object({ data: z.string().optional() }).passthrough(), func: async () => (typeof resposta === 'string' ? resposta : resposta()) });
   return {
-    consultar_horarios: f('consultar_horarios', 'Horários CONFIRMADOS: 09:00'),
+    consultar_horarios: f('consultar_horarios', async () => {
+      await (recorder as RastroEmMemoria | undefined)?.step({ kind: 'TOOL_RESULT', title: `consultar_horarios 2026-12-18: ${comVaga ? 2 : 0} confirmado(s)`, payload: { pedido: '2026-12-18', data: '2026-12-18', oferecer: comVaga ? ['09:00', '10:00'] : [] } });
+      return comVaga ? TEXTO_COM_VAGA : TEXTO_SEM_VAGA;
+    }),
     buscar_paciente: f('buscar_paciente', 'Nenhum cadastro'),
     cadastrar_paciente: f('cadastrar_paciente', 'Cadastrado. idClient 5555'),
     agendar_consulta: f('agendar_consulta', 'Consulta marcada'),
@@ -171,14 +199,14 @@ function chatFalso(o: { attrs?: Record<string, unknown>; nomeDoContato?: string;
   return { chat, gravados, doContato, nomes, notas, nomeAgora: () => nomeAgora };
 }
 
-function montar(modo: ModoDaSofia, o: { chat?: ReturnType<typeof chatFalso>; etapa?: string; consultaNaFranquia?: boolean; falas?: Array<{ role: 'user' | 'assistant'; content: string }>; estadoDoNome?: 'ligado' | 'seco' | 'desligado'; nomeAtual?: string; hoje?: string } = {}) {
+function montar(modo: ModoDaSofia, o: { chat?: ReturnType<typeof chatFalso>; etapa?: string; consultaNaFranquia?: boolean; falas?: Array<{ role: 'user' | 'assistant'; content: string }>; estadoDoNome?: 'ligado' | 'seco' | 'desligado'; nomeAtual?: string; hoje?: string; semVaga?: boolean; consultaPassada?: boolean } = {}) {
   const chat = o.chat ?? chatFalso();
   const estado: EstadoDaRodada = { etapa: o.etapa ?? 'Sofia qualifica', agendou: null, passouParaEquipe: false };
   const deps: DepsDasFerramentas = {
-    construirAgenda: () => agendaFalsa(),
+    construirAgenda: (ctx) => agendaFalsa(ctx.recorder, o.semVaga !== true),
     contaDividida: async () => null,
     grade: async () => ({ erro: null, slots: [] }),
-    consulta: async () => (o.consultaNaFranquia ? { quando: '2026-12-18T11:00' } : null),
+    consulta: async () => (o.consultaNaFranquia ? { quando: o.consultaPassada ? '2026-11-20T11:00' : '2026-12-18T11:00' } : null),
   };
   const simulacoes: string[] = [];
   const tools = montarFerramentas({
@@ -204,7 +232,7 @@ test('Frio: exige o motivo da lista; com consulta de pé (no cartão, marcada ag
   assert.equal(noCartao.estado.etapa, 'Sofia qualifica', 'a etapa da rodada não mudou');
   // viva na franquia, mesmo com o cartão ainda sem a data (a atendente marcou direto no sistema da clínica)
   const naFranquia = montar('ligado', { consultaNaFranquia: true });
-  assert.match(await naFranquia.por('mover_etapa').invoke({ etapa: 'Frio', motivo_nao_agendamento: 'Vai se organizar', retomar_em: '2027-01-11' }), /RECUSADO: esta conversa tem consulta marcada/);
+  assert.match(await naFranquia.por('mover_etapa').invoke({ etapa: 'Frio', motivo_nao_agendamento: 'Vai se organizar', retomar_em: '2027-01-11', motivo_espera: 'Vai decidir' }), /RECUSADO: esta conversa tem consulta marcada/);
   assert.equal(naFranquia.chat.gravados.length, 0);
   // marcada nesta mesma rodada
   const agora = montar('ligado');
@@ -222,26 +250,36 @@ test('Frio: exige o motivo da lista; com consulta de pé (no cartão, marcada ag
 
 test('retorno: o paciente adiou («só em janeiro») → Frio + motivo + retomar_em + qualificação Frio, numa gravação só', async () => {
   const m = montar('ligado');
-  assert.match(await m.por('mover_etapa').invoke({ etapa: 'Frio', motivo_nao_agendamento: 'Vai se organizar', retomar_em: '2027-01-11' }), /^Etapa → Frio, retomar em 11\/01\/2027\./);
-  assert.deepEqual(m.chat.gravados, [{ etapa: 'Frio', motivo_nao_agendamento: 'Vai se organizar', qualificacao: 'Frio', retomar_em: '2027-01-11' }]);
+  assert.match(await m.por('mover_etapa').invoke({ etapa: 'Frio', motivo_nao_agendamento: 'Vai se organizar', retomar_em: '2027-01-11', motivo_espera: 'Vai decidir' }), /^Etapa → Frio, retomar em 11\/01\/2027 \(Vai decidir\)\./);
+  assert.deepEqual(m.chat.gravados, [{ etapa: 'Frio', motivo_nao_agendamento: 'Vai se organizar', qualificacao: 'Frio', retomar_em: '2027-01-11', motivo_espera: 'Vai decidir' }]);
   assert.equal(m.estado.etapa, 'Frio');
   assert.equal(m.estado.qualificouNoTurno, true);
   // o formato é o das outras datas do servidor: só-data (a régua e a tela leem AAAA-MM-DD)
   assert.match(String(m.chat.gravados[0]!.retomar_em), /^\d{4}-\d{2}-\d{2}$/);
 });
 
+test('retomar_em exige motivo_espera da lista da conta (sem ele a régua não tem 1ª retomada): sem ele, ou fora da lista, nada é gravado', async () => {
+  const m = montar('ligado');
+  assert.match(await m.por('mover_etapa').invoke({ etapa: 'Frio', motivo_nao_agendamento: 'Vai se organizar', retomar_em: '2027-01-11' }), /RECUSADO: retomar_em exige motivo_espera, um destes: Exames \| Vai decidir \| Viajando \| Financeiro agora não \| Outro/);
+  assert.match(await m.por('mover_etapa').invoke({ etapa: 'Frio', motivo_nao_agendamento: 'Vai se organizar', retomar_em: '2027-01-11', motivo_espera: 'inventado' }), /RECUSADO: retomar_em exige motivo_espera/);
+  assert.equal(m.chat.gravados.length, 0);
+  // motivo_espera em Perdido também não vale
+  assert.match(await m.por('mover_etapa').invoke({ etapa: 'Perdido', motivo_nao_agendamento: 'Sem interesse', motivo_espera: 'Outro' }), /RECUSADO: retomar_em e motivo_espera só valem/);
+  assert.equal(m.chat.gravados.length, 0);
+});
+
 test('retorno: data passada, de hoje, torta, longe demais ou sem Frio é RECUSADA e nada é gravado', async () => {
   const m = montar('ligado');
   for (const r of ['2026-12-17', '2026-12-01', 'janeiro', '2027-02-31', '2029-01-01']) {
-    assert.match(await m.por('mover_etapa').invoke({ etapa: 'Frio', motivo_nao_agendamento: 'Viajando', retomar_em: r }), /RECUSADO/, r);
+    assert.match(await m.por('mover_etapa').invoke({ etapa: 'Frio', motivo_nao_agendamento: 'Viajando', retomar_em: r, motivo_espera: 'Viajando' }), /RECUSADO/, r);
   }
-  assert.match(await m.por('mover_etapa').invoke({ etapa: 'Perdido', motivo_nao_agendamento: 'Sem interesse', retomar_em: '2027-01-11' }), /RECUSADO: retomar_em só vale com «Frio»/);
-  assert.match(await m.por('mover_etapa').invoke({ etapa: 'Sofia qualifica', retomar_em: '2027-01-11' }), /RECUSADO: retomar_em só vale com «Frio»/);
+  assert.match(await m.por('mover_etapa').invoke({ etapa: 'Perdido', motivo_nao_agendamento: 'Sem interesse', retomar_em: '2027-01-11' }), /RECUSADO: retomar_em e motivo_espera só valem com «Frio»/);
+  assert.match(await m.por('mover_etapa').invoke({ etapa: 'Sofia qualifica', retomar_em: '2027-01-11' }), /RECUSADO: retomar_em e motivo_espera só valem com «Frio»/);
   assert.equal(m.chat.gravados.length, 0);
   assert.equal(m.estado.etapaMexida, undefined);
   // seco: a mesma conferência, e nada gravado
   const s = montar('seco');
-  assert.match(await s.por('mover_etapa').invoke({ etapa: 'Frio', motivo_nao_agendamento: 'Viajando', retomar_em: '2027-01-11' }), /^\[SECO\] Etapa → Frio, retomar em 11\/01\/2027/);
+  assert.match(await s.por('mover_etapa').invoke({ etapa: 'Frio', motivo_nao_agendamento: 'Viajando', retomar_em: '2027-01-11', motivo_espera: 'Viajando' }), /^\[SECO\] Etapa → Frio, retomar em 11\/01\/2027/);
   assert.equal(s.chat.gravados.length, 0);
 });
 
@@ -257,15 +295,26 @@ test('a chave só do retorno: sem ela a Sofia ainda põe Frio com motivo, mas re
   }
 });
 
-test('Frio sem retomar_em (sem interesse agora) segue valendo; a chave de desligar tira só a conferência da consulta, nunca a do motivo', async () => {
+test('Frio sem retomar_em (sem interesse agora) segue valendo; com a chave DESLIGADA o mover_etapa volta a ser o de antes: Frio sem motivo, sem recusa por consulta, sem qualificação, sem retomar_em', async () => {
   const m = montar('ligado');
   await m.por('mover_etapa').invoke({ etapa: 'Frio', motivo_nao_agendamento: 'Sem interesse' });
   assert.deepEqual(m.chat.gravados, [{ etapa: 'Frio', motivo_nao_agendamento: 'Sem interesse', qualificacao: 'Frio' }]);
   process.env.CHATWOOT_SOFIA_CAMPOS_DO_CARTAO = '0';
   const d = montar('ligado', { chat: chatFalso({ attrs: { data_consulta: '2026-12-18', situacao_consulta: 'Agendado' } }) });
-  assert.match(await d.por('mover_etapa').invoke({ etapa: 'Frio' }), /exige motivo_nao_agendamento/);
-  assert.match(await d.por('mover_etapa').invoke({ etapa: 'Frio', motivo_nao_agendamento: 'Sem interesse' }), /Etapa → Frio/);
-  assert.deepEqual(d.chat.gravados, [{ etapa: 'Frio', motivo_nao_agendamento: 'Sem interesse' }], 'desligado: sem a qualificação');
+  assert.match(await d.por('mover_etapa').invoke({ etapa: 'Frio' }), /Etapa → Frio/, 'como antes do PR: sem motivo e com consulta');
+  assert.deepEqual(d.chat.gravados, [{ etapa: 'Frio' }], 'desligado: nem motivo nem qualificação');
+  assert.match(await d.por('mover_etapa').invoke({ etapa: 'Perdido' }), /exige motivo_nao_agendamento/, 'Perdido sempre exigiu');
+  assert.match(await d.por('mover_etapa').invoke({ etapa: 'Frio', motivo_nao_agendamento: 'Sem interesse', retomar_em: '2027-01-11', motivo_espera: 'Outro' }), /RECUSADO: a data de retorno não é registrada/);
+});
+
+test('a consulta que a franquia devolve JÁ PASSADA (paciente atendido) NÃO conta como de pé: o ex-paciente pode ser Frio/Perdido e a recusa nunca manda cancelar consulta passada', async () => {
+  const m = montar('ligado', { consultaNaFranquia: true, consultaPassada: true });
+  assert.match(await m.por('mover_etapa').invoke({ etapa: 'Frio', motivo_nao_agendamento: 'Sem interesse' }), /Etapa → Frio/);
+  const q = montar('ligado', { consultaNaFranquia: true, consultaPassada: true });
+  assert.match(await q.por('registrar_qualificacao').invoke({ qualificacao: 'Morno' }), /Qualificação → Morno/);
+  // a de pé (18/12, hoje 17/12) segue recusando, e o texto da recusa só fala de cancelar/remarcar quando há consulta DE PÉ
+  const de = montar('ligado', { consultaNaFranquia: true });
+  assert.match(await de.por('mover_etapa').invoke({ etapa: 'Frio', motivo_nao_agendamento: 'Sem interesse' }), /RECUSADO: esta conversa tem consulta marcada.*cancelar_consulta ou remarcar_consulta/);
 });
 
 test('registrar_qualificacao: com consulta marcada só aceita Quente (a conversa 3071); sem consulta, como sempre', async () => {
@@ -312,6 +361,14 @@ test('cidade, idade e queixa: cidade e idade no CONTATO, queixa na CONVERSA; só
   const rQ = await quebrado.por('registrar_dados_do_paciente').invoke({ cidade: 'Marabá', queixa: 'dor lombar há 2 meses' });
   assert.match(rQ, /Registrado no cartão: queixa «dor lombar há 2 meses»\. Parte NÃO foi gravada agora/);
   assert.deepEqual(quebrado.chat.gravados, [{ queixa: 'dor lombar há 2 meses' }]);
+  // a leitura da conversa FALHOU: não dá para saber se a equipe já escreveu a queixa — não grava
+  const semLeitura = chatFalso();
+  semLeitura.chat.conversa = async () => {
+    throw new Error('Chatwoot fora');
+  };
+  const ml = montar('ligado', { falas, chat: semLeitura });
+  assert.match(await ml.por('registrar_dados_do_paciente').invoke({ queixa: 'dor lombar' }), /Parte NÃO foi gravada agora/);
+  assert.equal(semLeitura.gravados.length, 0);
   // seco: não grava
   const s = montar('seco', { falas });
   assert.match(await s.por('registrar_dados_do_paciente').invoke({ cidade: 'Marabá' }), /^\[SECO\] Registraria: cidade Marabá/);
@@ -321,13 +378,18 @@ test('cidade, idade e queixa: cidade e idade no CONTATO, queixa na CONVERSA; só
   assert.match(await foto.por('registrar_dados_do_paciente').invoke({ cidade: 'Imperatriz', idade: 33 }), /NADA REGISTRADO/);
 });
 
-test('o nome do paciente: normalizado, só com lastro, só no provisório; quem escreve é parente → o nome é o do PACIENTE e a nota diz', async () => {
-  // a conversa 3084: quem escrevia era a mãe
+test('o nome do paciente: normalizado, só com lastro, só no provisório; quem escreve é parente → o contato NÃO muda, só a nota', async () => {
+  // a conversa 3084: quem escrevia era a mãe. DECISÃO PENDENTE do João: o contato NÃO recebe o nome do paciente (a régua chamaria o filho pelo nome da mãe); só a nota registra
   const falas = doPaciente('boa tarde, é para minha filha', 'o nome dela é ana souza lima');
   const m = montar('ligado', { falas });
-  assert.match(await m.por('registrar_nome_do_paciente').invoke({ nome: 'ANA SOUZA LIMA', quem_escreve: 'outra_pessoa' }), /^Nome salvo no contato: Ana Souza Lima\./);
-  assert.deepEqual(m.chat.nomes, ['Ana Souza Lima']);
-  assert.deepEqual(m.chat.notas, ['👤 Nome salvo: Ana Souza Lima (nome de quem vai ser atendido; quem escreve é outra pessoa)']);
+  assert.match(await m.por('registrar_nome_do_paciente').invoke({ nome: 'ANA SOUZA LIMA', quem_escreve: 'outra_pessoa' }), /^Anotado para a equipe: o paciente se chama Ana Souza Lima\. O nome do contato fica como está/);
+  assert.deepEqual(m.chat.nomes, [], 'o contato NÃO foi renomeado');
+  assert.deepEqual(m.chat.notas, ['👤 O paciente se chama Ana Souza Lima (quem escreve é outra pessoa). Não salvei no contato; confira.']);
+  await m.por('registrar_nome_do_paciente').invoke({ nome: 'Ana Souza Lima', quem_escreve: 'outra_pessoa' });
+  assert.equal(m.chat.notas.length, 1, 'a nota sai uma vez só');
+  const secoOutra = montar('seco', { falas });
+  assert.match(await secoOutra.por('registrar_nome_do_paciente').invoke({ nome: 'Ana Souza Lima', quem_escreve: 'outra_pessoa' }), /^\[SECO\] Deixaria a nota/);
+  assert.equal(secoOutra.chat.notas.length, 0);
   // o próprio paciente
   const eu = montar('ligado', { falas: doPaciente('me chamo carlos de oliveira') });
   await eu.por('registrar_nome_do_paciente').invoke({ nome: 'carlos de oliveira', quem_escreve: 'o_proprio_paciente' });
@@ -339,15 +401,24 @@ test('o nome do paciente: normalizado, só com lastro, só no provisório; quem 
   assert.equal(inv.chat.nomes.length, 0);
   // nome bom da equipe: fica
   const bom = montar('ligado', { falas, nomeAtual: 'Ana S. (retorno)' });
-  assert.match(await bom.por('registrar_nome_do_paciente').invoke({ nome: 'Ana Souza', quem_escreve: 'outra_pessoa' }), /já tem um nome/);
+  assert.match(await bom.por('registrar_nome_do_paciente').invoke({ nome: 'Ana Souza', quem_escreve: 'o_proprio_paciente' }), /já tem um nome/);
   assert.equal(bom.chat.nomes.length, 0);
   // a equipe digitou no MEIO do turno (a leitura de agora já é nome bom): não sobrescreve
   const corrida = montar('ligado', { falas, chat: chatFalso({ nomeDoContato: 'Dona Ana' }) });
-  assert.match(await corrida.por('registrar_nome_do_paciente').invoke({ nome: 'Ana Souza', quem_escreve: 'outra_pessoa' }), /digitado pela equipe no meio da conversa/);
+  assert.match(await corrida.por('registrar_nome_do_paciente').invoke({ nome: 'Ana Souza', quem_escreve: 'o_proprio_paciente' }), /já tem um nome|digitado pela equipe no meio da conversa/);
   assert.equal(corrida.chat.nomes.length, 0);
 });
 
-test('o nome: chave desligada não grava; seco só anota; «Mariazinha 16/12/26» + «Maria» não encolhe', async () => {
+test('o nome: sem contato no Chatwoot NÃO diz «[SECO]» com a chave ligada', async () => {
+  const falas = doPaciente('me chamo ana souza');
+  const m = montar('ligado', { falas });
+  const sem = montar('ligado', { falas, chat: Object.assign(chatFalso(), {}) });
+  delete (sem.chat.chat as { salvarNomeDoContato?: unknown }).salvarNomeDoContato;
+  assert.match(await sem.por('registrar_nome_do_paciente').invoke({ nome: 'Ana Souza', quem_escreve: 'o_proprio_paciente' }), /^NÃO gravei o nome: esta conversa não tem contato/);
+  assert.ok(m);
+});
+
+test('o nome: chave desligada não grava; seco só anota; nome bom com data não é trocado', async () => {
   const falas = doPaciente('me chamo ana souza');
   const off = montar('ligado', { falas, estadoDoNome: 'desligado' });
   assert.match(await off.por('registrar_nome_do_paciente').invoke({ nome: 'Ana Souza', quem_escreve: 'o_proprio_paciente' }), /não grava o nome no contato/);
@@ -358,9 +429,10 @@ test('o nome: chave desligada não grava; seco só anota; «Mariazinha 16/12/26�
   assert.equal(seco.chat.nomes.length, 0);
   const papel = montar('ligado', { falas: doPaciente('me chamo ana'), estadoDoNome: 'seco' });
   assert.match(await papel.por('registrar_nome_do_paciente').invoke({ nome: 'Ana', quem_escreve: 'o_proprio_paciente' }), /^\[SECO\]/);
+  // «ANA SOUZA 16/12/26» é nome de gente com a data de entrada: nome BOM, nunca trocado — nem por «Ana»
   const completo = montar('ligado', { falas: doPaciente('me chamo ana'), nomeAtual: 'ANA SOUZA 16/12/26', chat: chatFalso({ nomeDoContato: 'ANA SOUZA 16/12/26' }) });
-  await completo.por('registrar_nome_do_paciente').invoke({ nome: 'Ana', quem_escreve: 'o_proprio_paciente' });
-  assert.deepEqual(completo.chat.nomes, ['Ana Souza'], 'o sobrenome que o contato já tinha não se perde');
+  assert.match(await completo.por('registrar_nome_do_paciente').invoke({ nome: 'Ana', quem_escreve: 'o_proprio_paciente' }), /já tem um nome/);
+  assert.deepEqual(completo.chat.nomes, []);
 });
 
 test('a chave de desligar tira as ferramentas novas sem quebrar o esquema', async () => {
@@ -373,7 +445,7 @@ test('a chave de desligar tira as ferramentas novas sem quebrar o esquema', asyn
 
 // ── a rodada: a qualificação do sistema ao fim ─────────────────────────────────────────────────────
 
-function roda(o: { falas: string[]; attrs?: Record<string, unknown>; modo?: ModoDaSofia; roteiro?: Array<[string, Record<string, unknown>]>; consultar?: boolean; chat?: ReturnType<typeof chatFalso>; continuacao?: string }) {
+function roda(o: { semVaga?: boolean; falas: string[]; attrs?: Record<string, unknown>; modo?: ModoDaSofia; roteiro?: Array<[string, Record<string, unknown>]>; consultar?: boolean; chat?: ReturnType<typeof chatFalso>; continuacao?: string }) {
   const chat = o.chat ?? chatFalso({ attrs: o.attrs });
   const rodarTeste = (async (_u: Unit, _f: unknown, opts: any) => {
     const acoes: SandboxAction[] = [];
@@ -382,7 +454,7 @@ function roda(o: { falas: string[]; attrs?: Record<string, unknown>; modo?: Modo
     return { ok: true as const, reply: 'Certo!', actions: acoes, timeline: [], meta: { base: 'vivo' as const, model: 'x', iterations: 1, totalLatencyMs: 1, tokens: null, costUsd: null } };
   }) as never;
   const deps: DepsDasFerramentas = {
-    construirAgenda: () => agendaFalsa(),
+    construirAgenda: (ctx) => agendaFalsa(ctx.recorder, o.semVaga !== true),
     contaDividida: async () => null,
     grade: async () => ({ erro: null, slots: [] }),
     consulta: async () => null,
@@ -413,18 +485,32 @@ test('a rodada: conversou (2 falas) → Morno; uma fala só → nada; já classi
   assert.equal(cont.chat.gravados.some((g) => 'qualificacao' in g), false);
 });
 
-test('a rodada: consultou horários → Quente (sobe de Morno); o modelo que decidiu na rodada (Frio) NÃO é desfeito pelo sistema', async () => {
-  const sobe = await roda({ falas: ['quero marcar', 'quais horários?'], attrs: { qualificacao: 'Morno' }, roteiro: [['consultar_horarios', { data: '2026-12-18' }]] });
-  assert.deepEqual(sobe.chat.gravados.filter((g) => 'qualificacao' in g), [{ qualificacao: 'Quente' }]);
+test('a rodada: consultou horários → Quente SÓ se a ferramenta OFERECEU (com o texto real das duas saídas) e a qualificação está vazia; o Morno não sobe; o julgamento do modelo vale', async () => {
+  // com vaga: o texto real traz «Não ofereça nenhum horário fora desta lista» e o passo traz a lista `oferecer`
+  const vaga = await roda({ falas: ['quero marcar'], roteiro: [['consultar_horarios', { data: '2026-12-18' }]] });
+  assert.deepEqual(vaga.chat.gravados.filter((g) => 'qualificacao' in g), [{ qualificacao: 'Quente' }]);
+  // sem vaga: o texto real traz «NÃO cite nenhum horário» e `oferecer` vazio → ninguém viu dia e hora
+  const semVaga = await roda({ falas: ['quero marcar'], semVaga: true, roteiro: [['consultar_horarios', { data: '2026-12-18' }]] });
+  assert.equal(semVaga.chat.gravados.some((g) => 'qualificacao' in g), false);
+  // o Morno que alguém pôs não sobe sozinho
+  const morno = await roda({ falas: ['quero marcar'], attrs: { qualificacao: 'Morno' }, roteiro: [['consultar_horarios', { data: '2026-12-18' }]] });
+  assert.equal(morno.chat.gravados.some((g) => 'qualificacao' in g), false);
   // o paciente pediu horários e logo desistiu: o modelo põe Frio, e o sistema não passa por cima na mesma rodada
   const desiste = await roda({ falas: ['quais horários?', 'deixa, não tenho interesse agora'], roteiro: [['consultar_horarios', { data: '2026-12-18' }], ['registrar_qualificacao', { qualificacao: 'Frio' }]] });
   assert.deepEqual(desiste.chat.gravados.filter((g) => 'qualificacao' in g), [{ qualificacao: 'Frio' }]);
 });
 
-test('a rodada: adiou («só em janeiro») → Frio + retomar_em e o sistema não regrava a qualificação; falha ao gravar não derruba a resposta', async () => {
-  const { r, chat } = await roda({ falas: ['oi', 'só consigo em janeiro'], roteiro: [['mover_etapa', { etapa: 'Frio', motivo_nao_agendamento: 'Vai se organizar', retomar_em: '2027-01-11' }]] });
+test('a rodada: só qualifica no funil comercial aberto — nada em Fechou, Perdido, Frio, Pós-consulta, nem em paciente de Sessão ou Tratamento', async () => {
+  for (const attrs of [{ etapa: 'Fechou' }, { etapa: 'Perdido' }, { etapa: 'Frio', data_consulta: '2026-12-18', situacao_consulta: 'Agendado' }, { etapa: 'Pós-consulta' }, { etapa: 'Compareceu' }, { funil: 'Tratamento', etapa: 'Agendado', data_consulta: '2027-01-07', situacao_consulta: 'Agendado' }, { etapa: 'Agendado', data_consulta: '2027-01-07', situacao_consulta: 'Agendado', categoria_consulta: 'Sessão' }]) {
+    const x = await roda({ falas: ['oi', 'obrigada'], attrs });
+    assert.equal(x.chat.gravados.some((g) => 'qualificacao' in g), false, JSON.stringify(attrs));
+  }
+});
+
+test('a rodada: adiou («só em janeiro») → Frio + retomar_em + motivo_espera e o sistema não regrava a qualificação; falha ao gravar não derruba a resposta', async () => {
+  const { r, chat } = await roda({ falas: ['oi', 'só consigo em janeiro'], roteiro: [['mover_etapa', { etapa: 'Frio', motivo_nao_agendamento: 'Vai se organizar', retomar_em: '2027-01-11', motivo_espera: 'Vai decidir' }]] });
   assert.equal(r!.resposta, 'Certo!');
-  assert.deepEqual(chat.gravados.filter((g) => g.etapa === 'Frio'), [{ etapa: 'Frio', motivo_nao_agendamento: 'Vai se organizar', qualificacao: 'Frio', retomar_em: '2027-01-11' }]);
+  assert.deepEqual(chat.gravados.filter((g) => g.etapa === 'Frio'), [{ etapa: 'Frio', motivo_nao_agendamento: 'Vai se organizar', qualificacao: 'Frio', retomar_em: '2027-01-11', motivo_espera: 'Vai decidir' }]);
   assert.equal(chat.gravados.filter((g) => 'qualificacao' in g).length, 1, 'uma gravação só da qualificação');
   const falha = chatFalso();
   falha.chat.gravarAtributos = async () => {

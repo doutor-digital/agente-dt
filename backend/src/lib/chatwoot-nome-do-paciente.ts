@@ -232,8 +232,8 @@ export function decidirNomeDoContato(a: { nomeAtual: string | null | undefined; 
 }
 
 export const NOTA_DO_NOME = (nome: string): string => `👤 Nome salvo: ${nome} (o paciente disse)`;
-/** quem escreve é outra pessoa (mãe, filho, esposa…): o contato passa a ter o nome de QUEM VAI SER ATENDIDO, e a nota diz isso para a equipe conferir. */
-export const NOTA_DO_NOME_DE_OUTRA_PESSOA = (nome: string): string => `👤 Nome salvo: ${nome} (nome de quem vai ser atendido; quem escreve é outra pessoa)`;
+/** quem escreve é outra pessoa (mãe, filho, esposa…): o contato NÃO recebe o nome do paciente (a régua o chamaria pelo nome errado); só esta nota privada registra, para a equipe decidir. */
+export const NOTA_DO_NOME_DE_OUTRA_PESSOA = (nome: string): string => `👤 O paciente se chama ${nome} (quem escreve é outra pessoa). Não salvei no contato; confira.`;
 
 /**
  * Controle de regravação (a conversa e o nome): a nota sai UMA vez por conversa e nome, e depois de 2 gravações do mesmo nome na mesma conversa a rede PARA

@@ -11,11 +11,11 @@
 import { logger } from './logger.js';
 import { estadoDaAutomacao } from './automacoes-estado.js';
 import { caixasDaAutomacao } from './chatwoot-unidades.js';
-import { mudancaDeEtapaDoAviso } from './chatwoot-etapa-guarda.js';
+import { estadoDaTravaDeEtapa, mudancaDeEtapaDoAviso } from './chatwoot-etapa-guarda.js';
 import { etapasDoContexto, papelDaEtapa } from './chatwoot-etapas.js';
 import { EXIGE_POR_ETAPA } from './chatwoot-etapa-exige.js';
 import { portaDoChatwoot, texto, type PortaDoChatwoot } from './chatwoot-porta.js';
-import { camposDoCartaoLigado } from './chatwoot-sofia-cartao.js';
+import { camposDoCartaoLigado, ehDoFunilComercial } from './chatwoot-sofia-cartao.js';
 import type { ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 
 export type Resultado = 'ignorado' | 'ja-tem' | 'gravado' | 'sem-valor-na-conta' | 'falhou';
@@ -23,7 +23,7 @@ export type Resultado = 'ignorado' | 'ja-tem' | 'gravado' | 'sem-valor-na-conta'
 export async function naQualificacaoDoAgendado(
   corpo: unknown,
   conta: number,
-  d: { contexto?: (conta: number) => ContextoChatwoot | null; caixas?: Readonly<Record<number, string>>; porta?: (ctx: ContextoChatwoot) => PortaDoChatwoot; ligada?: (slug: string) => boolean } = {},
+  d: { contexto?: (conta: number) => ContextoChatwoot | null; caixas?: Readonly<Record<number, string>>; porta?: (ctx: ContextoChatwoot) => PortaDoChatwoot; ligada?: (slug: string) => boolean; /** a trava de etapa desta caixa está ligada ou no papel? (só o teste fixa) */ travaAtiva?: (slug: string, caixa: number) => boolean } = {},
 ): Promise<Resultado> {
   try {
     if (!camposDoCartaoLigado()) return 'ignorado';
@@ -34,8 +34,13 @@ export async function naQualificacaoDoAgendado(
     const ctx = d.contexto?.(conta) ?? null;
     if (!ctx) return 'ignorado';
     if (papelDaEtapa(etapasDoContexto(ctx), m.para) !== 'Agendado') return 'ignorado';
-    // a trava de etapa (`chatwoot-trava-etapa`) roda NO MESMO aviso e desfaz «Agendado» sem os dados que a etapa exige: só qualifica quando TODOS estão no aviso (não se qualifica o que vai ser desfeito)
-    if ((EXIGE_POR_ETAPA.Agendado ?? []).some((k) => !texto(m.atributos[k]))) return 'ignorado';
+    // paciente em tratamento (Sessão) não é lead a qualificar
+    if (!ehDoFunilComercial(m.atributos)) return 'ignorado';
+    // a trava de etapa (`chatwoot-trava-etapa`) roda NO MESMO aviso e desfaz «Agendado» sem os dados que a etapa exige: onde ela está ativa só qualifica quando TODOS estão no aviso
+    // (não se qualifica o que vai ser desfeito); onde está desligada, basta a data da consulta (sem ela não há consulta marcada)
+    const travaAtiva = (d.travaAtiva ?? ((slug, caixa) => estadoDaTravaDeEtapa(slug, caixa, caixas) !== 'desligado'))(m.slug, m.caixa);
+    const exigidos = travaAtiva ? (EXIGE_POR_ETAPA.Agendado ?? []) : ['data_consulta'];
+    if (exigidos.some((k) => !texto(m.atributos[k]))) return 'ignorado';
     if (texto(m.atributos.qualificacao)) return 'ja-tem';
     const porta = (d.porta ?? portaDoChatwoot)(ctx);
     if (!(await porta.valoresDoAtributo('qualificacao')).includes('Quente')) return 'sem-valor-na-conta';

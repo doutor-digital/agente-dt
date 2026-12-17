@@ -53,6 +53,22 @@ export type Temperatura = 'Quente' | 'Morno' | 'Frio';
 /** Etapas em que a conversa já é de quem marcou: a qualificação, se vazia, é Quente. */
 const ETAPAS_DE_CONSULTA_MARCADA: ReadonlySet<string> = new Set(['Agendado', 'Confirmado']);
 
+/**
+ * As etapas em que o SISTEMA qualifica: o funil comercial ABERTO, até a consulta marcada. Fora dele (Compareceu, Fechou, Pós-consulta, Frio, Perdido) a Qualificação é história ou
+ * decisão de quem fechou o caso: nem Morno em Fechou, nem Quente em Perdido/Frio (a conversa 3084: Frio com consulta ficaria «Frio e Quente»).
+ */
+const ETAPAS_QUE_QUALIFICAM: ReadonlySet<string> = new Set(['', 'Novo lead', 'Sofia qualifica', 'Esperando humano', 'Resgate', 'Agendado', 'Confirmado']);
+export const etapaQualifica = (etapa: string): boolean => ETAPAS_QUE_QUALIFICAM.has(etapa);
+
+/** Categorias da consulta que são do paciente em TRATAMENTO (sessões): a qualificação comercial não é delas. */
+const CATEGORIAS_DE_TRATAMENTO: ReadonlySet<string> = new Set(['Sessão', 'Retorno após tratamento']);
+
+/** O cartão é de um lead do funil COMERCIAL? Não: funil «Tratamento», etapa do tratamento preenchida ou consulta de Sessão / Retorno após tratamento. */
+export function ehDoFunilComercial(attrs: Record<string, unknown> | null | undefined): boolean {
+  if (texto(attrs?.funil) === 'Tratamento' || texto(attrs?.etapa_tratamento) !== '') return false;
+  return !CATEGORIAS_DE_TRATAMENTO.has(texto(attrs?.categoria_consulta));
+}
+
 export interface SinaisDaQualificacao {
   /** a qualificação gravada AGORA no cartão ('' = vazia) */
   atual: string;
@@ -60,8 +76,10 @@ export interface SinaisDaQualificacao {
   etapa: string;
   /** o cartão tem consulta de pé (`consultaDePe`) ou a rodada marcou uma */
   consultaMarcada: boolean;
-  /** a Sofia consultou horários NESTA rodada (o paciente quis ver dia e hora) */
+  /** a Sofia consultou horários NESTA rodada E a ferramenta devolveu horários de verdade (o paciente quis ver dia e hora): sinal estrutural do passo da ferramenta, não texto */
   consultouHorarios: boolean;
+  /** o cartão é do funil comercial (`ehDoFunilComercial`) */
+  funilComercial: boolean;
   /** em quantos TURNOS o paciente falou (`turnosDoPaciente`): mensagens seguidas contam como uma */
   turnosDoPaciente: number;
   /** o modelo chamou `registrar_qualificacao` ou moveu a conversa para Frio/Perdido NESTA rodada: o julgamento dele vale, o sistema não passa por cima */
@@ -83,26 +101,21 @@ export function turnosDoPaciente(falas: ReadonlyArray<{ role: 'user' | 'assistan
 }
 
 /**
- * O resultado de `consultar_horarios` OFERECEU horários? As recusas da própria ferramenta («NÃO ofereça horários», «AGENDAMENTO PAUSADO», «NÃO consegui consultar») não esquentam ninguém.
- * (Lê o texto que a NOSSA ferramenta devolve, não a fala do paciente.)
- */
-export const horariosOferecidos = (resultado: string): boolean => !/N[ÃA]O ofere[çc]a|N[ÃA]O diga|N[ÃA]O consegui|AGENDAMENTO PAUSADO|n[ãa]o est[áa] conectada/i.test(resultado);
-
-/**
  * A qualificação que o SISTEMA grava ao fim da rodada (null = não mexe). Critérios, em ordem:
+ *  0. fora do funil comercial aberto (Sessão, Tratamento, Compareceu, Pós-consulta, Fechou, Frio, Perdido) → nada;
  *  1. o modelo decidiu nesta rodada → o sistema não mexe (o julgamento dele vale; sem briga entre dois escritores);
  *  2. consulta marcada (de pé, ou etapa Agendado/Confirmado) → «Quente», só se a qualificação está VAZIA (nunca esfria nem sobrescreve quem a equipe classificou);
- *  3. a Sofia consultou horários nesta rodada → «Quente» se está vazia ou «Morno» (sobe; nunca desce nem sobrescreve «Frio» que o modelo pôs);
+ *  3. a Sofia consultou horários nesta rodada (e a ferramenta devolveu horários) → «Quente», só se está VAZIA (o «Morno» que a equipe ou o modelo pôs não sobe sozinho);
  *  4. o paciente falou em `TURNOS_PARA_MORNO` turnos ou mais e a qualificação está vazia → «Morno».
- * «Frio» NÃO sai do sistema: é julgamento do modelo (`mover_etapa` Frio/Perdido ou `registrar_qualificacao`). Só sobe, nunca desce e nunca regrava o mesmo valor: o ciclo seguinte sem fato novo não grava nada.
+ * «Frio» NÃO sai do sistema: é julgamento do modelo (`mover_etapa` Frio/Perdido ou `registrar_qualificacao`). Só PREENCHE VAZIO: nunca desce, nunca sobe o que alguém pôs e nunca regrava: o ciclo seguinte sem fato novo não grava nada.
  */
 export function qualificacaoDoTurno(s: SinaisDaQualificacao): { valor: Temperatura; porque: string } | null {
+  if (!s.funilComercial || !etapaQualifica(s.etapa)) return null;
   if (s.modeloDecidiuNoTurno) return null;
-  const atual = (['Quente', 'Morno', 'Frio'] as const).find((t) => t === s.atual) ?? null;
-  if (s.atual && !atual) return null; // valor que não é do molde (a conta tem outra lista): não é nosso
-  if (!atual && (s.consultaMarcada || ETAPAS_DE_CONSULTA_MARCADA.has(s.etapa))) return { valor: 'Quente', porque: 'consulta marcada' };
-  if (s.consultouHorarios && (!atual || atual === 'Morno')) return { valor: 'Quente', porque: 'consultou horários' };
-  if (!atual && s.turnosDoPaciente >= TURNOS_PARA_MORNO) return { valor: 'Morno', porque: 'conversou' };
+  if (s.atual) return null; // já classificada (equipe, modelo ou sistema): só se preenche vazio
+  if (s.consultaMarcada || ETAPAS_DE_CONSULTA_MARCADA.has(s.etapa)) return { valor: 'Quente', porque: 'consulta marcada' };
+  if (s.consultouHorarios) return { valor: 'Quente', porque: 'consultou horários' };
+  if (s.turnosDoPaciente >= TURNOS_PARA_MORNO) return { valor: 'Morno', porque: 'conversou' };
   return null;
 }
 
@@ -139,10 +152,10 @@ export const motivoDaLista = (motivo: string | undefined, lista: readonly string
 export function orientacaoDoCartao(env: NodeJS.ProcessEnv = process.env): string {
   if (!camposDoCartaoLigado(env)) return '';
   const linhas = [
-    '- CARTÃO (sem avisar o paciente e sem perguntar só para preencher): quando o paciente contar a cidade, a idade ou a queixa, chame registrar_dados_do_paciente (a queixa em até 12 palavras, como «dor lombar há 2 meses»). Quando ele disser o nome de QUEM VAI SER ATENDIDO, chame registrar_nome_do_paciente; se quem escreve é outra pessoa (mãe, filho, esposa), o nome é o do PACIENTE, não o de quem escreve (quem_escreve = outra_pessoa). Nunca invente nem complete um nome.',
+    '- CARTÃO (sem avisar o paciente e sem perguntar só para preencher): quando o paciente contar a cidade, a idade ou a queixa, chame registrar_dados_do_paciente (a queixa em até 12 palavras, como «dor lombar há 2 meses»). Quando o paciente disser o nome (ou quem escreve disser o nome do paciente), chame registrar_nome_do_paciente; se quem escreve é outra pessoa (mãe, filho, esposa), o nome é o do PACIENTE, não o de quem escreve (quem_escreve = outra_pessoa; o sistema só deixa uma nota para a equipe, o contato não muda). Nunca invente nem complete um nome.',
     '- QUALIFICAÇÃO: o sistema já marca Quente/Morno sozinho pelo que aconteceu na conversa; chame registrar_qualificacao só quando o seu julgamento for diferente (por exemplo, o paciente disse que não tem interesse agora = Frio). Quem tem consulta marcada é Quente.',
     retornoDaSofiaLigado(env)
-      ? '- PACIENTE QUE ADIOU («só em janeiro», «daqui uns 90 dias», «depois das festas») e não tem consulta marcada: mover_etapa «Frio» com o motivo_nao_agendamento mais próximo da lista e retomar_em = a data de volta (AAAA-MM-DD, depois de hoje). Não prometa que alguém ligará nessa data. Quem tem consulta marcada não vai para Frio nem Perdido: se quer adiar, remarque ou cancele a consulta antes, com a confirmação dele.'
+      ? '- PACIENTE QUE ADIOU («só em janeiro», «daqui uns 90 dias», «depois das festas») e não tem consulta marcada: mover_etapa «Frio» com o motivo_nao_agendamento mais próximo da lista, retomar_em = a data de volta (AAAA-MM-DD, depois de hoje) e motivo_espera (o que mais se parece com o motivo do adiamento, da lista de esperas). Não prometa ao paciente data nem ligação. Quem tem consulta marcada não vai para Frio nem Perdido: se quer adiar, remarque ou cancele a consulta antes, com a confirmação dele.'
       : '- Quem tem consulta marcada não vai para Frio nem Perdido: se quer adiar, remarque ou cancele a consulta antes, com a confirmação dele.',
   ];
   return linhas.join('\n');
@@ -234,8 +247,10 @@ export function ferramentasDoCartao(c: ContextoDasFerramentasDoCartao): DynamicS
       }
       if (daConversa.queixa !== undefined) {
         try {
-          const atual = texto(((await c.chat.conversa(c.conversa).catch(() => null))?.attrs ?? {}).queixa);
-          if (atual) mantidos.push('queixa');
+          const lida = await c.chat.conversa(c.conversa).catch(() => null);
+          // a leitura falhou: não dá para saber se já há queixa (da equipe), então NÃO grava
+          if (!lida) throw new Error('não consegui ler a conversa');
+          if (texto(lida.attrs.queixa)) mantidos.push('queixa');
           else {
             await c.chat.gravarAtributos(c.conversa, daConversa);
             gravados.push(`queixa «${daConversa.queixa}»`);
@@ -253,7 +268,7 @@ export function ferramentasDoCartao(c: ContextoDasFerramentasDoCartao): DynamicS
   const registrar_nome_do_paciente = new DynamicStructuredTool({
     name: 'registrar_nome_do_paciente',
     description:
-      'Grava no contato o nome de QUEM VAI SER ATENDIDO, quando o paciente o DISSE na conversa e o contato está com nome provisório («Lead 01», sufixo de data, ponto, telefone). Silenciosa. Nunca invente nem complete um nome: só o que foi escrito. Se quem escreve é outra pessoa (mãe, filho, esposa), o nome é o do PACIENTE, não o de quem escreve, e quem_escreve = outra_pessoa. Nome já digitado pela equipe não é trocado.',
+      'Grava no contato o nome de QUEM ESCREVE (quando é o próprio paciente) ou anota o do paciente (quando é outra pessoa), quando o paciente o DISSE na conversa e o contato está com nome provisório («Lead 01», sufixo de data, ponto, telefone). Silenciosa. Nunca invente nem complete um nome: só o que foi escrito. Se quem escreve é outra pessoa (mãe, filho, esposa), o nome é o do PACIENTE, não o de quem escreve, e quem_escreve = outra_pessoa: nesse caso o contato NÃO muda, só fica uma nota para a equipe. Nome já digitado pela equipe não é trocado.',
     schema: z.object({
       nome: z.string().min(2).max(80).describe('Nome do paciente exatamente como foi dito (primeiro nome ou completo).'),
       quem_escreve: z.enum(['o_proprio_paciente', 'outra_pessoa']).describe('Quem está digitando as mensagens: o próprio paciente ou outra pessoa por ele.'),
@@ -265,11 +280,24 @@ export function ferramentasDoCartao(c: ContextoDasFerramentasDoCartao): DynamicS
       if (!nomeTemLastroNasFalas(dito, falasDigitadas())) return 'RECUSADO: esse nome não foi escrito pelo paciente nesta conversa. Só registre o que foi dito; se precisar, pergunte o nome.';
       if (c.estadoDoNome === 'desligado') return 'Este canal não grava o nome no contato. Siga a conversa usando o nome.';
       if (!nomeProvisorio(c.nomeAtual, c.telefone)) return 'O contato já tem um nome (de perfil ou digitado pela equipe): fica como está. Siga a conversa.';
+      // quem escreve é OUTRA pessoa (mãe, filho, esposa): o contato NÃO recebe o nome do paciente (a régua chamaria o filho pelo nome da mãe e vice-versa: «Oi, Ana»).
+      // Só a nota privada registra o nome, para a equipe decidir (decisão do João pendente).
+      if (quem_escreve === 'outra_pessoa') {
+        if (c.seco || c.estadoDoNome === 'seco') {
+          c.anotarSimulacao(dito);
+          return `[SECO] Deixaria a nota «nome do paciente: ${dito}» (o contato não recebe o nome de outra pessoa).`;
+        }
+        if (anotarGravacaoDoNome(c.controleDoNome, c.conversa, dito)) {
+          await c.chat.nota(c.conversa, NOTA_DO_NOME_DE_OUTRA_PESSOA(dito)).catch((err: unknown) => logger.warn({ err: String(err), conversa: c.conversa }, 'chatwoot-sofia: não consegui deixar a nota do nome do paciente'));
+        }
+        return `Anotado para a equipe: o paciente se chama ${dito}. O nome do contato fica como está (quem escreve é outra pessoa).`;
+      }
       const gravar = nomeParaGravar(c.nomeAtual, dito);
-      if (c.seco || c.estadoDoNome === 'seco' || !c.contatoId || !c.chat.salvarNomeDoContato) {
+      if (c.seco || c.estadoDoNome === 'seco') {
         c.anotarSimulacao(gravar);
         return `[SECO] Gravaria o nome «${gravar}» no contato.`;
       }
+      if (!c.contatoId || !c.chat.salvarNomeDoContato) return 'NÃO gravei o nome: esta conversa não tem contato no Chatwoot. Siga a conversa.';
       // algo de fora (o Evolution com o nome do perfil, ou a equipe) já trocou o nome salvo 2 vezes: pára de brigar com ele
       if (!podeGravarONome(c.controleDoNome, c.conversa, gravar)) {
         logger.warn({ conversa: c.conversa, limite: LIMITE_DE_GRAVACOES }, 'chatwoot-sofia: o nome do contato já foi gravado e voltou a ser provisório; parei de regravar (algo de fora o está trocando)');
@@ -284,8 +312,7 @@ export function ferramentasDoCartao(c: ContextoDasFerramentasDoCartao): DynamicS
       }
       if (r !== 'gravado') return 'O contato já tem um nome (digitado pela equipe no meio da conversa): fica como está.';
       if (anotarGravacaoDoNome(c.controleDoNome, c.conversa, gravar)) {
-        const nota = quem_escreve === 'outra_pessoa' ? NOTA_DO_NOME_DE_OUTRA_PESSOA(gravar) : NOTA_DO_NOME(gravar);
-        await c.chat.nota(c.conversa, nota).catch((err: unknown) => logger.warn({ err: String(err), conversa: c.conversa }, 'chatwoot-sofia: nome salvo, mas não consegui deixar a nota'));
+        await c.chat.nota(c.conversa, NOTA_DO_NOME(gravar)).catch((err: unknown) => logger.warn({ err: String(err), conversa: c.conversa }, 'chatwoot-sofia: nome salvo, mas não consegui deixar a nota'));
       }
       return `Nome salvo no contato: ${gravar}.`;
     },

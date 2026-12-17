@@ -260,8 +260,10 @@ test('mudancas: consulta comercial de pé + Qualificação VAZIA → Quente; cla
   assert.equal(mudancas({ ...base, funil: 'Tratamento' }, d, HOJE).qualificacao, undefined);
   const passou = desejadoDe(ag({ dayLocal: '2026-11-10', statusName: 'Agendado' }))!;
   assert.equal(mudancas({ ...base, data_consulta: '2026-11-10' }, passou, HOJE).qualificacao, undefined);
-  // Frio com consulta de pé (a etapa fica segurada, mas o dado é verdadeiro): a qualificação vazia é preenchida
-  assert.equal(mudancas({ ...base, etapa: 'Frio' }, d, HOJE).qualificacao, 'Quente');
+  // Frio/Perdido com consulta de pé (a conversa 3084: a etapa fica segurada): NÃO ganham «Quente» (ficaria «Frio e Quente»); Compareceu/Fechou/Pós-consulta idem
+  for (const etapa of ['Frio', 'Perdido', 'Compareceu', 'Fechou', 'Pós-consulta']) assert.equal(mudancas({ ...base, etapa }, d, HOJE).qualificacao, undefined, etapa);
+  // as que a agenda PROMOVE a Agendado (Sofia qualifica, sem etapa) ganham Quente junto
+  assert.deepEqual(mudancas({ ...base, etapa: 'Sofia qualifica' }, d, HOJE), { etapa: 'Agendado', qualificacao: 'Quente' });
   // chave de desligar
   process.env.CHATWOOT_SOFIA_CAMPOS_DO_CARTAO = '0';
   try {
