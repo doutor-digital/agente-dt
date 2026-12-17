@@ -26,6 +26,7 @@ const { CSS_ANIMA, logicaAnimaJs } = await import('./chatwoot-aparencia-anima.js
 const { CSS_NOTAS, logicaNotasJs } = await import('./chatwoot-aparencia-notas.js');
 const { CSS_RESP, logicaRespJs } = await import('./chatwoot-aparencia-resp.js');
 const { CSS_PACOTE2, logicaPacote2Js } = await import('./chatwoot-aparencia-pacote2.js');
+const { CSS_MOTIVO_FALHA, logicaMotivoFalhaJs } = await import('./chatwoot-motivo-falha.js');
 
 const { modoWhatsappJs, caixasSemEnvio, modoWhatsappContas, modoWhatsappLigado, CSS_MODO_WHATSAPP } = await import('./chatwoot-modo-whatsapp.js');
 const { montarMenuJs } = await import('../controllers/funil.controller.js');
@@ -429,7 +430,7 @@ test('conta da lista: liga (atributo no <html> + um <style>); conta fora da list
   rodar(JS, dentro);
   assert.equal(dentro.attrs.get('data-dd-wa'), '1');
   assert.equal(dentro.estilos.length, 1);
-  assert.equal(dentro.estilos[0]!.textContent, CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA + '\n' + CSS_PC + '\n' + CSS_TEMA + '\n' + CSS_PESQUISA + '\n' + CSS_APERFEICOAR + '\n' + CSS_FILTROS + '\n' + CSS_ANIMA + '\n' + CSS_NOTAS + '\n' + CSS_RESP + '\n' + CSS_MENU_ETAPAS + '\n' + CSS_PACOTE2, 'o <style> é o do modo + o da aparência + o do lote 3 + o da mídia + o da varredura do computador + o do tema escuro + o da pesquisa + o do pacote 2 (inertes sem data-dd-wap)');
+  assert.equal(dentro.estilos[0]!.textContent, CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA + '\n' + CSS_PC + '\n' + CSS_TEMA + '\n' + CSS_PESQUISA + '\n' + CSS_APERFEICOAR + '\n' + CSS_FILTROS + '\n' + CSS_ANIMA + '\n' + CSS_NOTAS + '\n' + CSS_RESP + '\n' + CSS_MENU_ETAPAS + '\n' + CSS_PACOTE2 + '\n' + CSS_MOTIVO_FALHA, 'o <style> é o do modo + o da aparência + o do lote 3 + o da mídia + o da varredura do computador + o do tema escuro + o da pesquisa + o do pacote 2 + o do motivo da falha (inertes sem data-dd-wap)');
 
   const fora = navegador({ path: '/app/accounts/5/conversations/1' }); // 5 não está em «4,9» (nem 49/94: o id é comparado inteiro)
   rodar(JS, fora);
@@ -902,7 +903,7 @@ test('só LÊ o Chatwoot: sem requisição nem HTML injetado; as únicas escutas
   assert.ok(patches[0]!.includes("'custom_filters/' + p.id"), 'só em custom_filters/<id>');
   assert.ok(!/cwApi\('(PUT|DELETE)'/.test(JS_SEM_P2) && !/toggle_status|assignments|\/labels|\/contacts/.test(JS_SEM_P2) && (JS_SEM_P2.match(/\/messages/g) ?? []).length === 1, 'nunca envia mensagem ao paciente (a única /messages é a nota PRIVADA do tratamento), resolve, atribui nem mexe em contato/etiqueta');
   // as escutas do documento dos blocos «aperfeiçoar» (⚡) e «filtros» (menu Etapas) só existem enquanto a lista/menu estão ABERTOS (entram e saem juntas): conferidas à parte
-  const semNovos = JS_SEM_P2.split(logicaAperfeicoarJs()).join('').split(logicaFiltrosJs()).join('').split(logicaAnimaJs()).join('').split(logicaNotasJs()).join('').split(logicaRespJs()).join('');
+  const semNovos = JS_SEM_P2.split(logicaAperfeicoarJs()).join('').split(logicaFiltrosJs()).join('').split(logicaAnimaJs()).join('').split(logicaNotasJs()).join('').split(logicaRespJs()).join('').split(logicaMotivoFalhaJs({ [CHAVE]: '4,9' })).join('');
   assert.ok(semNovos.length < JS_SEM_P2.length, 'os dois blocos novos estão no JS');
   for (const bloco of [logicaAperfeicoarJs(), logicaFiltrosJs()]) {
     assert.equal((bloco.match(/document\.addEventListener\(/g) ?? []).length, 2, 'só teclado e clique, num único lugar (ao abrir)');
@@ -2663,6 +2664,37 @@ test('NÃO SAIU: «Reenviar» não mistura pacientes: troca de conversa fecha o 
   assert.deepEqual(copiados, ['texto do paciente A']);
 });
 
+test('NÃO SAIU + MOTIVO: o menu do «!» traz Motivo, O que fazer e o código entre o aviso e o botão; «Reenviar pelo» segue o único botão e nada é enviado; a chave por conta tira o bloco', () => {
+  const agora = Math.round(Date.now() / 1000);
+  const erro = { external_error: "130472: User's number is part of an experiment" };
+  const mensagens: Msg[] = [{ id: 1, created_at: agora - 120, message_type: 1, source_id: null, status: 3, content: 'texto', content_attributes: erro }];
+  const cena = (js: string) => {
+    const n = navegador({ path: '/app/accounts/4/conversations/3', mensagens, caixas: CAIXAS_EVO });
+    rodar(js, n);
+    return n;
+  };
+  const n = cena(JS);
+  assert.equal(n.attrs.get('data-dd-mf'), '1', 'o bloco ligou na passada do modo');
+  const c = n.containers[0]!, b = c.filhos[0]!;
+  b.props['closest:[data-dd-nao-saiu-bolha]'] = b; b.props['closest:.message-bubble-container'] = c;
+  n.disparar('click', { target: b, clientX: 20, clientY: 50, preventDefault() {}, stopPropagation() {} });
+  const pop = n.body.filhos.find((f) => f.hasAttribute('data-dd-nao-saiu-pop'))!;
+  assert.deepEqual(pop.filhos.map((f) => f.tag), ['div', 'div', 'button', 'div'], 'aviso · motivo · Reenviar · «O texto é copiado»');
+  const bloco = pop.filhos[1]!; assert.equal(bloco.getAttribute('data-dd-mf-motivo'), '1');
+  const texto = bloco.filhos.map((f) => f.textContent).join(' ');
+  for (const k of ['Motivo', 'grupo de teste', 'O que fazer', 'Tentar de novo dá o mesmo erro', "130472 · User's number is part of an experiment"]) assert.ok(texto.includes(k), k);
+  assert.equal(pop.filhos.filter((f) => f.tag === 'button').length, 1);
+  assert.equal(n.despachos.length, 0, 'só leitura');
+  // restringida a outra conta: o menu volta a ser o de antes (sem bloco), e o <html> nem é marcado
+  const fora = cena(modoWhatsappJs({ [CHAVE]: '4,9', CHATWOOT_MOTIVO_FALHA_CONTAS: '9' }));
+  assert.equal(fora.attrs.has('data-dd-mf'), false);
+  const c2 = fora.containers[0]!, b2 = c2.filhos[0]!;
+  b2.props['closest:[data-dd-nao-saiu-bolha]'] = b2; b2.props['closest:.message-bubble-container'] = c2;
+  fora.disparar('click', { target: b2, clientX: 20, clientY: 50, preventDefault() {}, stopPropagation() {} });
+  const pop2 = fora.body.filhos.find((f) => f.hasAttribute('data-dd-nao-saiu-pop'))!;
+  assert.deepEqual(pop2.filhos.map((f) => f.tag), ['div', 'button', 'div'], 'o menu de antes, sem o bloco');
+});
+
 test('AVISO DA ASSINATURA: estrutura real do 4.19.1 (<p> com <Button> dentro) é achada e escondida; o botão-filho e a caixa de resposta ficam', () => {
   const caixa = Object.assign(new No('div'), { classList: { contains: (c: string) => c === 'reply-box' }, parentElement: null, textContent: 'A assinatura da mensagem não está configurada. Configurar agora Mensagem...' });
   const botao = Object.assign(new No('button'), { classList: { contains: () => false }, textContent: 'Configurar agora', children: [] as No[] });
@@ -3561,7 +3593,8 @@ test('APP INSTALÁVEL: o item «Instalar no celular» entra no menu do perfil de
   // sem evento e fora do iPhone (ou sem suporte): o item não aparece
   const nada = cena(); passar(nada.n);
   assert.deepEqual(rotulos(nada), ['Alterar Tema', 'chave', 'Sair']);
-  assert.deepEqual(Object.keys(escutasWin).sort(), ['appinstalled', 'beforeinstallprompt', 'message'], 'os ouvintes da janela: o aviso do painel e os dois do convite de instalação');
+  // + os 5 do «Por que não foi enviada» (chatwoot-motivo-falha.ts): mouse em cima/saiu, clique, Esc e rolagem, só na janela e só enquanto o bloco está ligado (conferidos em chatwoot-motivo-falha.test.ts)
+  assert.deepEqual(Object.keys(escutasWin).sort(), ['appinstalled', 'beforeinstallprompt', 'click', 'keydown', 'message', 'mouseout', 'mouseover', 'scroll'], 'os ouvintes da janela: o aviso do painel, os dois do convite de instalação e os 5 da caixinha do motivo');
   // Android/Chrome: o evento é guardado (e o mini-aviso do Chrome suprimido); o item entra logo depois da chave; o clique abre o convite UMA vez
   const android = cena();
   let prompts = 0; const e = evt();
