@@ -87,6 +87,8 @@ test('«Oi», «Oiê», «Olá» na abertura VIRAM o cumprimento (não fica «Oi
     ['oi tudo bem? aqui é a Sofia', 'Boa tarde, tudo bem? aqui é a Sofia'],
     ['Oi', 'Boa tarde'],
     ['\n  Oi, Maria!', '\n  Boa tarde, Maria!'],
+    ['Oi😊 Carlos, tudo bem?', 'Boa tarde😊 Carlos, tudo bem?'],
+    ['Oi… Carlos, tudo bem?', 'Boa tarde… Carlos, tudo bem?'],
   ];
   for (const [antes, depois] of casos) {
     const r = garantirCumprimentoNaAbertura(antes, h(15, 10));
@@ -99,6 +101,13 @@ test('«Oi», «Oiê», «Olá» na abertura VIRAM o cumprimento (não fica «Oi
 test('palavra que só COMEÇA como «oi»/«olá» não é interjeição: ganha o cumprimento na frente e a palavra fica', () => {
   assert.equal(garantirCumprimentoNaAbertura('Oitavo dia de dor é muito tempo.', h(15)).texto, 'Boa tarde! Oitavo dia de dor é muito tempo.');
   assert.equal(garantirCumprimentoNaAbertura('Olaria fica longe daqui?', h(15)).texto, 'Boa tarde! Olaria fica longe daqui?');
+});
+
+test('saudação que é CITAÇÃO do paciente ou agradecimento não conta como «já cumprimentou»: a abertura ainda ganha o cumprimento', () => {
+  const r = garantirCumprimentoNaAbertura('Prazer, Carlos! Obrigada pelo bom dia. Me conta: onde dói?', h(15, 10));
+  assert.equal(r.texto, 'Boa tarde! Prazer, Carlos! Obrigada pelo bom dia. Me conta: onde dói?');
+  const dito = garantirCumprimentoNaAbertura('Você disse bom dia, Carlos. Que bom! Onde dói?', h(15, 10));
+  assert.equal(dito.decisao?.motivo, 'inserida');
 });
 
 test('texto vazio ou só espaço: nada a fazer; linhas seguintes nunca são tocadas', () => {
@@ -322,6 +331,20 @@ test('CRM novo, 2º turno (a clínica já falou antes): NÃO cumprimenta de novo
   // histórico mais fundo do modelo (chave `chatwoot-enxerga-paciente`) também vale
   const fundo = await sofiaDoCrm('crm-2t', [{ role: 'user', content: 'Quero marcar' }], reply, { falasDoModelo: [{ role: 'assistant', content: 'Olá! Aqui é da recepção.' }, { role: 'user', content: 'Quero marcar' }] });
   assert.equal(fundo.resposta, reply);
+});
+
+test('CRM novo: a clínica já falou ANTES da 1ª fala do paciente (modelo de boas-vindas que a janela lida não mostra): NÃO acrescenta cumprimento', async () => {
+  _semearParaTeste([{ slug: 'crm-boasvindas', automacao: ID_AUTOMACAO_SAUDACAO, estado: 'ligado' }]);
+  const simuladas: Array<{ automacao: string; s: Simulacao }> = [];
+  const r = await rodarSofiaDoChatwoot(
+    { caixa: 2, unit: unidade('crm-boasvindas'), falas: [{ role: 'user', content: FALA_DO_CASO }], conversa: 12, modo: 'ligado', lida, chat, agora: () => TARDE, clinicaJaFalou: true },
+    { rodarTeste: modelo(SEM_CUMPRIMENTO), simular: ((_u: unknown, automacao: string, s: Simulacao) => void simuladas.push({ automacao, s })) as never },
+  );
+  assert.equal(r!.resposta, SEM_CUMPRIMENTO);
+  assert.equal(simuladas.filter((x) => x.automacao === ID_AUTOMACAO_SAUDACAO).length, 0);
+  // e quem monta o pedido (chatwoot-ia.ts) conta a clínica na conversa INTEIRA, não nas falas cortadas
+  const fonte = readFileSync(new URL('../lib/chatwoot-ia.ts', import.meta.url), 'utf8');
+  assert.match(fonte, /clinicaJaFalou: juntarFalas\(mensagens\)\.some\(\(f\) => f\.role === 'assistant'\),/);
 });
 
 test('CRM novo, 1ª resposta que o modelo JÁ cumprimentou: nada muda e nada é gravado', async () => {

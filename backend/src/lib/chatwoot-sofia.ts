@@ -773,6 +773,11 @@ export interface PedidoDaSofia {
    * reconhecedores seguem lendo `falas`. Presente = as marcas existem no que o modelo viu, então a resposta passa por `semRotulosDaEquipe`. Ausente = tudo como sempre.
    */
   falasDoModelo?: Fala[];
+  /**
+   * A clínica (equipe, Sofia ou mensagem automática, como o modelo de boas-vindas) já mandou mensagem pública nesta conversa, contada na conversa INTEIRA: `falas` começa sempre numa fala do paciente
+   * (`falasDaConversa` descarta o que a clínica mandou antes dela), então só ele sabe da saudação que veio antes. Ausente = vale o que `falas` mostra. Só a 1ª resposta sem cumprimento depende disto (`primeiraResposta`).
+   */
+  clinicaJaFalou?: boolean;
 }
 
 export interface ResultadoDaSofia {
@@ -1072,9 +1077,9 @@ async function rodarSofiaDoChatwootNoTurno(p: PedidoDaSofia, deps: DepsDaRodada,
       consultaMarcada: !!estado.agendou,
       regrasEnsinadas: await regrasEnsinadasParaATrava(p.unit),
       agora: (deps.agora ?? p.agora)?.(),
-      // 1ª resposta da conversa: nenhuma fala da clínica (Sofia, equipe ou mensagem automática) antes dela. A chave `saudacao-pela-hora` acrescenta «Bom dia/Boa tarde/Boa noite» (hora local da unidade) se a abertura não trouxe.
+      // 1ª resposta da conversa: nenhuma fala da clínica (Sofia, equipe ou mensagem automática, nem o modelo de boas-vindas que a janela lida já não mostra: `clinicaJaFalou`) antes dela. A chave `saudacao-pela-hora` acrescenta «Bom dia/Boa tarde/Boa noite» (hora local da unidade) se a abertura não trouxe.
       // Continuação pedida pelo sistema (régua/cutucada) não é resposta da conversa: nada muda. `falasDoModelo` é o histórico mais fundo (quando a chave `chatwoot-enxerga-paciente` o traz).
-      primeiraResposta: !p.continuacao && !(p.falasDoModelo ?? p.falas).some((f) => f.role === 'assistant'),
+      primeiraResposta: !p.continuacao && !p.clinicaJaFalou && !(p.falasDoModelo ?? p.falas).some((f) => f.role === 'assistant'),
       // lastro do dia da semana (dia-da-semana-lastro.ts): horários consultados e consulta marcada NESTA rodada (o resultado das ferramentas) e a `data_consulta` já gravada no cartão (se a rodada remarcou ou cancelou, a de antes sai)
       datasComLastro: lastroDoTurno({ resultados: r.actions.map((a) => a.result), agoraLocal: agoraLocalISO(fusoDaUnidade(p.unit), (deps.agora ?? p.agora)?.() ?? new Date()), attrs: p.lida.attrs }),
     });

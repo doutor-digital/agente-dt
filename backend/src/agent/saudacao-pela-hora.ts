@@ -106,8 +106,8 @@ export function corrigirSaudacaoPelaHora(texto: string, hora: Pick<HoraLocal, 'h
   return { texto: linhas.join('\n'), decisao: { ...base, motivo: 'trocada', trocou: true } };
 }
 
-/** «Oi», «Oii», «Oiê», «Olá» no começo da linha, sozinhos (não «oitavo», «olaria»): a interjeição que o cumprimento de hora substitui. */
-const INTERJEICAO_DE_ABERTURA = /^(\s*)(?:oi+ê?|oie|ol[aá])(?=[\s,.!?;:]|$)/iu;
+/** «Oi», «Oii», «Oiê», «Olá» no começo da linha, sozinhos (não «oitavo», «olaria»; «Oi😊» e «Oi…» valem): a interjeição que o cumprimento de hora substitui. */
+const INTERJEICAO_DE_ABERTURA = /^(\s*)(?:oi+ê?|oie|ol[aá])(?![\p{L}\p{N}])/iu;
 
 /**
  * 1ª RESPOSTA da conversa: garante que ela abre com «Bom dia», «Boa tarde» ou «Boa noite» pela hora local da unidade. NÃO olha a chave nem se é mesmo a 1ª resposta: quem chama decide
@@ -118,7 +118,8 @@ const INTERJEICAO_DE_ABERTURA = /^(\s*)(?:oi+ê?|oie|ol[aá])(?=[\s,.!?;:]|$)/iu
  */
 export function garantirCumprimentoNaAbertura(texto: string, hora: Pick<HoraLocal, 'hora' | 'min'>): SaudacaoCorrigida {
   if (!texto || !texto.trim()) return { texto, decisao: null };
-  if (saudacoesDoTexto(texto).length > 0) return { texto, decisao: null };
+  // «já cumprimentou» = alguma saudação de verdade no texto; a que é citação da fala do paciente ou agradecimento («obrigada pelo bom dia») não é a abertura da Sofia
+  if (saudacoesDoTexto(texto).some((x) => !ANTES_DE_CITACAO.test(x.antes))) return { texto, decisao: null };
   const certo = cumprimentoQueServeAHora(hora, FOLGA_DO_SUBSTITUTO_MIN);
   const Certo = certo[0]!.toUpperCase() + certo.slice(1);
   const linhas = texto.split('\n');

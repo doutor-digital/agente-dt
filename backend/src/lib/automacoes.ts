@@ -1803,7 +1803,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     id: 'saudacao-pela-hora',
     chave: 'SAUDACAO_PELA_HORA_SLUGS',
     nome: 'Saudação certa para a hora',
-    resumo: 'Se a Sofia abre com «Bom dia» à tarde, o cumprimento sai trocado pelo certo para a hora; e a 1ª resposta da conversa sem cumprimento ganha o da hora.',
+    resumo: 'A Sofia abre com o cumprimento certo para a hora: troca o errado e põe o que falta na 1ª resposta.',
     oQueFaz:
       'Quando a mensagem da Sofia ABRE com um cumprimento que não serve à hora local da unidade («Bom dia» às 15h, «Boa tarde» às 22h), troca só o cumprimento pelo que serve («Boa tarde», «Boa noite»…) antes de enviar. Usa o mesmo detector da revisora de saída e a mesma tabela de janelas dela; o substituto é o primeiro que serve, na ordem bom dia (04:00–12:29), boa tarde (12:30–18:29), boa noite (18:30–03:59), e nas faixas que se sobrepõem prefere o que ainda serve 5 minutos depois (o turno de 18:28 vira «Boa noite», não «Boa tarde»). Medido em 14 dias: 34 mensagens da rede com a saudação fora de hora (3 de régua/cutucada), todas com o cumprimento na abertura. SEGUNDA METADE (17/12/2026): a 1ª RESPOSTA da Sofia numa conversa sempre abre com «Bom dia», «Boa tarde» ou «Boa noite» pela hora da unidade, também quando o paciente já chega com nome e dor («Prazer, Carlos! 😊 Três meses com essa dor…» saía sem cumprimento na bateria noturna): se o texto não traz nenhuma saudação de hora, «Oi/Oiê/Olá» na abertura VIRA o cumprimento («Oi, Carlos!» → «Boa tarde, Carlos!») e qualquer outra abertura ganha «Boa tarde! » na frente; com saudação já no texto não faz nada (nunca duplica) e do 2º turno em diante não age.',
     pegadinha:
