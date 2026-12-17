@@ -346,7 +346,7 @@ test('CRM novo: a clínica já falou ANTES da 1ª fala do paciente (modelo de bo
   assert.equal(simuladas.filter((x) => x.automacao === ID_AUTOMACAO_SAUDACAO).length, 0);
   // e quem monta o pedido (chatwoot-ia.ts) conta a clínica na página lida (template incluso), não nas falas cortadas
   const fonte = readFileSync(new URL('../lib/chatwoot-ia.ts', import.meta.url), 'utf8');
-  assert.match(fonte, /clinicaJaFalou: clinicaJaFalouNaPagina\(mensagens\),/);
+  assert.match(fonte, /clinicaJaFalou: clinicaJaFalouNaPagina\(enxerga\?\.mensagens \?\? mensagens\),/);
 });
 
 test('CRM novo, 1ª resposta que o modelo JÁ cumprimentou: nada muda e nada é gravado', async () => {
@@ -481,7 +481,7 @@ const PAPEL_DE_SALTO = `PRIMEIRA MENSAGEM (palavra por palavra):
 Cumprimente pelo turno e se apresente.
 - Mulher: "Olá, bom dia {nome}! Tudo bem com a senhora? Me chamo Ana, sou secretária da Clínica Modelo. *Atendemos o melhor tratamento do mundo!* Onde são as dores?"`;
 const PAPEL_DE_TATUI = `1. SAUDAÇÃO — sempre a primeira mensagem
-"Olá, [bom dia/boa tarde/boa noite] {nome}! Me chamo [Sara/Cíntia, conforme o turno], secretária da Clínica Modelo."`;
+"Olá, \\[bom dia/boa tarde/boa noite\\] {nome}! Me chamo \\[Sara/Cíntia, conforme o turno\\], secretária da Clínica Modelo."`;
 const PAPEL_COMUM = 'Você é a Sofia, secretária da clínica. Seja cordial e peça o nome do paciente.';
 
 test('ITEM 4: o «Olá» FICA e o período entra depois dele («Olá, Maria!» → «Olá, boa tarde, Maria!»); «Oi» continua virando o cumprimento', () => {

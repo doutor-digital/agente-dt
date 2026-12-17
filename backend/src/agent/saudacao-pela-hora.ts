@@ -130,7 +130,8 @@ const PONTUACAO_ESPANHOLA = /[¡¿]/;
 export type UnidadeParaSaudacao = Pick<UnidadeParaEmoji, 'sourcePapel' | 'systemPrompt'>;
 
 /** «Olá, bom dia», «Olá, [bom dia/boa tarde/boa noite]» no texto da abertura (sem acento, minúsculo): o Olá FICA e o período vem depois. */
-const OLA_COM_PERIODO_NO_PAPEL = /\bola,?\s*\[?\s*(?:bom dia|boa tarde|boa noite)\b/;
+// o papel real de Tatuí vem com o colchete ESCAPADO pelo markdown: «Olá, \[bom dia/boa tarde/boa noite\] {nome}!» (a barra antes do `[`, como em `emoji-da-unidade.ts`)
+const OLA_COM_PERIODO_NO_PAPEL = /\bola,?\s*(?:\\?\[)?\s*(?:bom dia|boa tarde|boa noite)\b/;
 const doPapel = new WeakMap<object, boolean>();
 
 /**
