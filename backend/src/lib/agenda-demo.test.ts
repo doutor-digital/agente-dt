@@ -49,7 +49,7 @@ function memoria(): RepositorioDemo & { linhas: Array<RegistroDemo & { unitId: s
   };
 }
 
-const unitDemo = { id: 'unit-demo', slug: 'demo-hortolandia', spineBaseUrl: 'https://agenda-demonstracao.invalid', spineToken: 'demo-sem-franquia', spineTimezone: 'America/Sao_Paulo' };
+const unitDemo = { slug: 'demo-hortolandia', spineBaseUrl: 'https://agenda-demonstracao.invalid', spineToken: 'demo-sem-franquia', spineTimezone: 'America/Sao_Paulo' };
 
 let repo: ReturnType<typeof memoria>;
 beforeEach(() => {
@@ -95,7 +95,7 @@ test('buscar horários: dias úteis plausíveis (nem tudo livre, nem tudo ocupad
     if ([0, 6].includes(new Date(`${d}T00:00:00Z`).getUTCDay())) continue;
     for (let m = 7 * 60; m < 19 * 60; m += 30) {
       total++;
-      if (ocupadoInventado('unit-demo', d, `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`)) busy++;
+      if (ocupadoInventado('demo-hortolandia', d, `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`)) busy++;
     }
   }
   assert.ok(Math.abs((busy / total) * 100 - PERCENTUAL_OCUPADO) < 8, `proporção ocupada ${((busy / total) * 100).toFixed(1)}%`);
@@ -103,7 +103,7 @@ test('buscar horários: dias úteis plausíveis (nem tudo livre, nem tudo ocupad
 
 test('cadastrar paciente, agendar, ver na agenda, cancelar: tudo na memória da demonstração, com id de demonstração', async () => {
   const dia = diaUtilAdiante();
-  const livre = ['09:00', '10:00', '14:00', '15:30', '16:00'].find((h) => !ocupadoInventado('unit-demo', dia, h))!;
+  const livre = ['09:00', '10:00', '14:00', '15:30', '16:00'].find((h) => !ocupadoInventado('demo-hortolandia', dia, h))!;
   const p = await SpineService.createClient(unitDemo, { name: 'Marcos Paulo Teste', whatsapp: '19999990001', idSource: 22, addressCity: 'Hortolândia', addressUf: 'SP' });
   assert.equal(p.ok, true);
   const idClient = p.data!.idClient!;
@@ -138,18 +138,19 @@ test('cadastrar paciente, agendar, ver na agenda, cancelar: tudo na memória da 
 
 test('horário no passado, horário ocupado de mentira e agendamento que cruza outro são recusados como a franquia recusa', async () => {
   const dia = diaUtilAdiante();
-  const passado = await SpineService.createSchedule(unitDemo, { idClient: ID_BASE_DEMO + 1, dateAttendanceLocal: '2020-01-06T10:00:00', idCategory: 1 });
+  const idClient = (await SpineService.createClient(unitDemo, { name: 'Paciente do Conflito', whatsapp: '19999990009', idSource: 22 })).data!.idClient!;
+  const passado = await SpineService.createSchedule(unitDemo, { idClient, dateAttendanceLocal: '2020-01-06T10:00:00', idCategory: 1 });
   assert.equal(passado.ok, false);
   assert.match(String(passado.error), /^422/);
-  const ocupado = ['08:00', '08:30', '09:00', '09:30', '10:00', '10:30', '11:00', '14:00', '14:30', '15:00'].find((h) => ocupadoInventado('unit-demo', dia, h))!;
-  const r = await SpineService.createSchedule(unitDemo, { idClient: ID_BASE_DEMO + 1, dateAttendanceLocal: `${dia}T${ocupado}:00`, idCategory: 1 });
+  const ocupado = ['08:00', '08:30', '09:00', '09:30', '10:00', '10:30', '11:00', '14:00', '14:30', '15:00'].find((h) => ocupadoInventado('demo-hortolandia', dia, h))!;
+  const r = await SpineService.createSchedule(unitDemo, { idClient, dateAttendanceLocal: `${dia}T${ocupado}:00`, idCategory: 1 });
   assert.equal(r.ok, false);
-  assert.equal(SpineService && (await import('../services/spine.service.js')).recusaCertaDaFranquia(r.error), true, 'o 409 é recusa certa (a Sofia sabe que NÃO marcou)');
-  const livre = ['09:00', '10:00', '11:00', '14:00', '16:00'].find((h) => !ocupadoInventado('unit-demo', dia, h))!;
-  const a = await SpineService.createSchedule(unitDemo, { idClient: ID_BASE_DEMO + 1, dateAttendanceLocal: `${dia}T${livre}:00`, idCategory: 1 });
+  assert.equal((await import('../services/spine.service.js')).recusaCertaDaFranquia(r.error), true, 'o 409 é recusa certa (a Sofia sabe que NÃO marcou)');
+  const livre = ['09:00', '10:00', '11:00', '14:00', '16:00'].find((h) => !ocupadoInventado('demo-hortolandia', dia, h))!;
+  const a = await SpineService.createSchedule(unitDemo, { idClient, dateAttendanceLocal: `${dia}T${livre}:00`, idCategory: 1 });
   assert.equal(a.ok, true);
   const cruza = `${String(Number(livre.slice(0, 2))).padStart(2, '0')}:15`;
-  const c = await SpineService.createSchedule(unitDemo, { idClient: ID_BASE_DEMO + 1, dateAttendanceLocal: `${dia}T${cruza}:00`, idCategory: 1 });
+  const c = await SpineService.createSchedule(unitDemo, { idClient, dateAttendanceLocal: `${dia}T${cruza}:00`, idCategory: 1 });
   assert.equal(c.ok, false, 'consulta de 30 min que cruza outra é recusada');
 });
 
@@ -183,22 +184,61 @@ test('a demonstração NUNCA abre conexão de rede: axios.create nem é chamado'
 });
 
 test('ISOLAMENTO: unidade de verdade com token não cai na franquia de mentira (e nada fica gravado na tabela da demonstração)', async () => {
-  const real = { id: 'unit-real', slug: 'doutor-hernia-parauapebas', spineBaseUrl: 'http://127.0.0.1:1', spineToken: 'token-de-verdade', spineTimezone: 'America/Sao_Paulo' };
+  const real = { slug: 'doutor-hernia-parauapebas', spineBaseUrl: 'http://127.0.0.1:1', spineToken: 'token-de-verdade', spineTimezone: 'America/Sao_Paulo' };
   const dia = diaUtilAdiante();
   const r = await SpineService.searchSchedules(real, { initialDate: dia, endDate: dia });
   assert.equal(r.ok, false, 'foi à rede de verdade (e falhou: porta fechada), não à mentira');
   const c = await SpineService.createClient(real, { name: 'Paciente Real', whatsapp: '19999990004', idSource: 20 });
   assert.equal(c.ok, false);
   assert.equal(repo.linhas.length, 0, 'nada gravado na franquia de mentira');
-  // objeto SEM slug nunca é demonstração, mesmo com a URL de mentira: vai ao caminho de sempre (e a `.invalid` não resolve)
-  const semSlug = { spineBaseUrl: 'https://agenda-demonstracao.invalid', spineToken: 'demo-sem-franquia', spineTimezone: 'America/Sao_Paulo' };
-  assert.equal((await SpineService.searchSchedules(semSlug, { initialDate: dia, endDate: dia })).ok, false);
+  // a franquia de mentira que NÃO foi reconhecida (slug de outra unidade com a URL `.invalid`, configuração fora do ar): recusa na hora, sem DNS e sem rede
+  const original = axios.create;
+  let criou = 0;
+  (axios as unknown as { create: unknown }).create = (...a: unknown[]) => {
+    criou++;
+    return (original as (...x: unknown[]) => unknown)(...a);
+  };
+  try {
+    const naoReconhecida = { slug: 'demo-nao-configurada', spineBaseUrl: 'https://agenda-demonstracao.invalid', spineToken: 'demo-sem-franquia', spineTimezone: 'America/Sao_Paulo' };
+    const x = await SpineService.searchSchedules(naoReconhecida, { initialDate: dia, endDate: dia });
+    assert.equal(x.ok, false);
+    assert.match(String(x.error), /sem token/);
+    assert.equal(criou, 0, 'nem criou cliente HTTP');
+  } finally {
+    (axios as unknown as { create: unknown }).create = original;
+  }
 });
 
 test('duas unidades de demonstração não enxergam os registros uma da outra', async () => {
   aplicarConfigs([SEMENTE_PARAUAPEBAS, DEMO, { ...DEMO, slug: 'demo-outra', caixas: [{ id: 7, tipo: 'evolution', instanciaEvolution: 'demo-outra' }], prefixoModelos: 'dem2_' }]);
-  const outra = { ...unitDemo, id: 'unit-outra', slug: 'demo-outra' };
+  const outra = { ...unitDemo, slug: 'demo-outra' };
   await SpineService.createClient(unitDemo, { name: 'Paciente da Primeira', whatsapp: '19999990005', idSource: 22 });
   assert.equal((await SpineService.searchClients(outra, 'primeira')).data?.clients.length, 0);
   assert.equal((await SpineService.searchClients(unitDemo, 'primeira')).data?.clients.length, 1);
+});
+
+test('agendar paciente que não existe é recusado (422) e confirmação tardia de consulta cancelada não a ressuscita', async () => {
+  const dia = diaUtilAdiante();
+  const livre = ['09:00', '10:00', '11:00', '14:00', '16:00'].find((h) => !ocupadoInventado('demo-hortolandia', dia, h))!;
+  const semPaciente = await SpineService.createSchedule(unitDemo, { idClient: ID_BASE_DEMO + 777, dateAttendanceLocal: `${dia}T${livre}:00`, idCategory: 1 });
+  assert.equal(semPaciente.ok, false);
+  assert.match(String(semPaciente.error), /^422/);
+  const idClient = (await SpineService.createClient(unitDemo, { name: 'Paciente Confirma', whatsapp: '19999990010', idSource: 22 })).data!.idClient!;
+  const idSchedule = (await SpineService.createSchedule(unitDemo, { idClient, dateAttendanceLocal: `${dia}T${livre}:00`, idCategory: 1 })).data!.idSchedule!;
+  await SpineService.cancelSchedule(unitDemo, idSchedule);
+  const tarde = await SpineService.confirmSchedule(unitDemo, idSchedule);
+  assert.equal(tarde.ok, false);
+  assert.match(String(tarde.error), /^409/);
+});
+
+test('horário fora da grade que encosta num «ocupado» inventado também é recusado; dois pedidos ao mesmo tempo marcam um só', async () => {
+  const dia = diaUtilAdiante();
+  const idClient = (await SpineService.createClient(unitDemo, { name: 'Paciente Corrida', whatsapp: '19999990011', idSource: 22 })).data!.idClient!;
+  const ocupado = ['09:00', '10:00', '11:00', '14:00', '15:00', '16:00'].find((h) => ocupadoInventado('demo-hortolandia', dia, h))!;
+  const quinze = `${ocupado.slice(0, 2)}:15`;
+  assert.equal((await SpineService.createSchedule(unitDemo, { idClient, dateAttendanceLocal: `${dia}T${quinze}:00`, idCategory: 1 })).ok, false, '09:15 cruza o 09:00 ocupado');
+  const livre = ['09:00', '10:00', '11:00', '14:00', '15:00', '16:00', '17:00'].find((h) => !ocupadoInventado('demo-hortolandia', dia, h) && !ocupadoInventado('demo-hortolandia', dia, `${String(Number(h.slice(0, 2)) - 1).padStart(2, '0')}:30`) && !ocupadoInventado('demo-hortolandia', dia, `${h.slice(0, 2)}:30`))!;
+  const corrida = await Promise.all([1, 2, 3].map(() => SpineService.createSchedule(unitDemo, { idClient, dateAttendanceLocal: `${dia}T${livre}:00`, idCategory: 1 })));
+  assert.equal(corrida.filter((r) => r.ok).length, 1, 'só um ganha o horário');
+  assert.equal(repo.linhas.filter((l) => l.tipo === 'agendamento').length, 1);
 });

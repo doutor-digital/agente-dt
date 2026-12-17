@@ -303,7 +303,7 @@ export async function chamar(
   }
   // trabalho de FUNDO (régua, CAPI, agenda, demora…) nunca age sobre as conversas de SEMENTE da clínica de demonstração (`modo-demonstracao.ts`); quem lê para a TELA (com a sessão, sem `baixa`) vê tudo.
   // Resposta sem nenhuma semente volta como veio (mesmo objeto): fora da conta de demonstração isto não muda nada.
-  if (o.baixa === true && metodo === 'GET' && caminho === 'conversations') return semSementes(dados) ?? { ok: true };
+  if (o.baixa === true && ((metodo === 'GET' && caminho === 'conversations') || (metodo === 'POST' && caminho === 'conversations/filter'))) return semSementes(dados) ?? { ok: true };
   return dados ?? { ok: true };
 }
 

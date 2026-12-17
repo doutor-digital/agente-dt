@@ -50,6 +50,12 @@ test('demo: configuração válida só em conta própria, sem caixa oficial, sem
   assert.deepEqual(U.problemasDaConfig(U.SEMENTE_PARAUAPEBAS), []);
 });
 
+test('demo: o slug precisa ter cara de demonstração (uma clínica de verdade com Evolution e conta própria não vira demo por engano de gravação)', () => {
+  assert.match(U.problemasDaConfig({ ...DEMO, slug: 'doutor-hernia-serra' }).join(), /slug começando com «demo-»/);
+  assert.deepEqual(U.problemasDaConfig({ ...DEMO, slug: 'clinica-demo' }), []);
+  assert.deepEqual(U.problemasDaConfig({ ...DEMO, slug: 'demo-hortolandia' }), []);
+});
+
 test('demo: unidade de demonstração inválida é DESCARTADA na mesclagem (nunca vale pela metade)', () => {
   const avisos: string[] = [];
   const lista = U.mesclarComSemente([{ ...DEMO, caixas: [{ id: 6, tipo: 'cloud' }] }], (m) => avisos.push(m));
@@ -137,6 +143,12 @@ test('chamar: leitura de FUNDO das conversas não traz semente; leitura da TELA 
   assert.deepEqual(fundo.data.payload.map((c) => c.id), [32]);
   const tela = (await C.chamar(ctx, 'GET', 'conversations', { origem: 'funil' })) as { data: { payload: Array<{ id: number }> } };
   assert.deepEqual(tela.data.payload.map((c) => c.id), [31, 32]);
+  // a busca por filtro (`conversations/filter`, usada pela lista «Faltam dados») também perde a semente no trabalho de fundo
+  const filtro = C.criarContextoChatwoot({ url: 'https://crm.exemplo.test', conta: 2, token: 'tk' }, { fetch: (async () => new Response(JSON.stringify({ payload: [SEMENTE_LISTA, REAL_LISTA], meta: { count: 2 } }), { status: 200 })) as unknown as typeof globalThis.fetch });
+  const filtrado = (await C.chamar(filtro, 'POST', 'conversations/filter', { corpo: { payload: [] }, baixa: true, origem: 'faltam-dados' })) as { payload: Array<{ id: number }> };
+  assert.deepEqual(filtrado.payload.map((c) => c.id), [32]);
+  const filtradoTela = (await C.chamar(filtro, 'POST', 'conversations/filter', { corpo: { payload: [] }, origem: 'funil' })) as { payload: Array<{ id: number }> };
+  assert.deepEqual(filtradoTela.payload.map((c) => c.id), [31, 32]);
   // a conta 1, sem nenhuma semente: o MESMO payload de volta
   const so = { data: { payload: [REAL_LISTA] } };
   const { ctx: ctx1 } = ctxCom({ conversations: so });
@@ -214,9 +226,12 @@ test('botão do CRM («Agendou» para o anúncio): na unidade demo responde «an
 });
 
 test('Pix do sinal da demonstração: de mentira, determinístico, no formato copia-e-cola e NUNCA um Pix válido', () => {
+  Pix._esquecerPixsDeMentira();
   const a = Pix.pixDeMentira(50, 1234, new Date('2026-12-21T12:00:00Z'));
   const b = Pix.pixDeMentira(50, 1234, new Date('2026-12-21T12:00:00Z'));
-  assert.deepEqual(a, b);
+  assert.equal(a.tipo === 'link' && a.novo, true, 'a 1ª vez é nova');
+  assert.equal(b.tipo === 'link' && b.novo, false, 'chamar de novo devolve o MESMO código e diz que não é novo');
+  assert.equal(a.tipo === 'link' && b.tipo === 'link' && a.url, a.tipo === 'link' && b.tipo === 'link' && b.url);
   assert.equal(a.tipo, 'link');
   if (a.tipo !== 'link') return;
   assert.equal(a.copiaECola, true);

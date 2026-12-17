@@ -97,15 +97,28 @@ export type SpineUnit = Pick<Unit, 'spineBaseUrl' | 'spineToken' | 'spineTimezon
    * dividem um Kommo (Petrópolis + Caxias): lá, escrita sem esta marca é recusada — ver `trava-escrita-franquia.ts`.
    */
   escritaConferida?: boolean;
-  /** Identidade da unidade (a `Unit` inteira traz os dois): é por ela que a unidade de DEMONSTRAÇÃO se reconhece. Objeto sem elas nunca é demonstração (vai ao caminho de sempre). */
-  id?: string;
-  slug?: string;
+  /**
+   * Identidade da unidade (a `Unit` inteira traz): é por ela que a unidade de DEMONSTRAÇÃO se reconhece (`ehUnidadeDemo`) e é a chave do que a franquia de mentira guarda.
+   * OBRIGATÓRIO de propósito: quem chama sem ela nem compila — um chamador que esquecesse o slug cairia na franquia de verdade em vez da de mentira.
+   */
+  slug: string;
 };
+
+/** O endereço é de domínio `.invalid` (reservado, nunca resolve): a marca da franquia de mentira (`persona.ts`). */
+function urlDeMentira(url: string | null | undefined): boolean {
+  try {
+    return new URL(String(url ?? '')).hostname.toLowerCase().endsWith('.invalid');
+  } catch {
+    return false;
+  }
+}
 
 function client(unit: SpineUnit): AxiosInstance | null {
   // UNIDADE DE DEMONSTRAÇÃO (chave `demo: true` na configuração, `chatwoot-unidades.ts`): a franquia é de MENTIRA (`lib/agenda-demo.ts`). Vem ANTES de qualquer outra coisa: nem o token
   // nem a URL da unidade são usados, e nada sai para a franquia de verdade.
   if (ehUnidadeDemo(unit.slug)) return criarHttpDemo(unit);
+  // franquia de MENTIRA que não reconheceu a unidade (configuração fora do ar ou chave `demo` perdida): o endereço `.invalid` nunca é chamado — recusa na hora, sem DNS
+  if (urlDeMentira(unit.spineBaseUrl)) return null;
   if (!unit.spineToken) return null;
   const http = axios.create({
     baseURL: (unit.spineBaseUrl || '').replace(/\/$/, ''),

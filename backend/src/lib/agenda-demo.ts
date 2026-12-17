@@ -107,11 +107,11 @@ function hash(texto: string): number {
   return h >>> 0;
 }
 
-/** Este horário (local) é um dos «ocupados» inventados? Só dia de semana; fim de semana a grade da unidade já não oferece. */
-export function ocupadoInventado(unitId: string, dia: string, hora: string): boolean {
+/** Este horário (local, na grade de 30 min) é um dos «ocupados» inventados? Só dia de semana; fim de semana a grade da unidade já não oferece. */
+export function ocupadoInventado(chave: string, dia: string, hora: string): boolean {
   const dow = new Date(`${dia}T00:00:00Z`).getUTCDay();
   if (dow === 0) return false;
-  return hash(`${unitId}|${dia}|${hora}`) % 100 < PERCENTUAL_OCUPADO;
+  return hash(`${chave}|${dia}|${hora}`) % 100 < PERCENTUAL_OCUPADO;
 }
 
 const NOMES_INVENTADOS = ['Marlene P.', 'José Carlos T.', 'Aparecida S.', 'Rogério M.', 'Luzia F.', 'Antônio B.', 'Cleide R.', 'Valdir N.', 'Sônia A.', 'Edson L.'];
@@ -139,9 +139,8 @@ const STATUS: Record<number, string> = { 37: 'Agendado', 38: 'Confirmado', 42: '
 // ── o servidor de mentira ──────────────────────────────────────────────────────────────────────────
 
 export interface UnidadeDaDemo {
-  /** id da unidade (chave do que a demonstração grava); sem ele vale o slug */
-  id?: string | null;
-  slug?: string | null;
+  /** o slug da unidade é a ÚNICA chave do que a demonstração grava e lê (o `unit_id` da tabela): quem chama com a `Unit` inteira e quem chama só com o slug enxergam o mesmo */
+  slug: string;
   spineTimezone?: string | null;
 }
 
@@ -153,6 +152,15 @@ function recusa(status: number, mensagem: string): AxiosError {
     headers: {},
     config: { headers: {} } as never,
   });
+}
+
+/** Um agendamento por vez em cada unidade (o conflito é conferido e a linha gravada sem ninguém no meio): retentativa de webhook ou dois pacientes no mesmo segundo não marcam o mesmo horário duas vezes. Um só processo serve. */
+const filas = new Map<string, Promise<unknown>>();
+function umPorVez<T>(chave: string, fn: () => Promise<T>): Promise<T> {
+  const anterior = filas.get(chave) ?? Promise.resolve();
+  const atual = anterior.catch(() => undefined).then(fn);
+  filas.set(chave, atual.catch(() => undefined));
+  return atual;
 }
 
 const sem = (v: unknown): string => String(v ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').trim().toLowerCase();
@@ -172,8 +180,8 @@ function paginar<T>(lista: T[], corpo: { pagination?: { page?: number; rowsPerPa
  * (quem chama já trata «endpoint não encontrado»).
  */
 export function criarHttpDemo(unit: UnidadeDaDemo, o: { repo?: RepositorioDemo; agora?: () => Date } = {}): AxiosInstance {
-  const unitId = String(unit.id || unit.slug || '').trim();
-  if (!unitId) throw new Error('agenda-demo: unidade sem id nem slug');
+  const unitId = String(unit.slug ?? '').trim();
+  if (!unitId) throw new Error('agenda-demo: unidade sem slug');
   const repo = (): RepositorioDemo => o.repo ?? repositorioForcado ?? repositorioDoBanco();
   const tz = unit.spineTimezone || TZ_PADRAO;
   const agora = (): Date => (o.agora ? o.agora() : new Date());
@@ -240,36 +248,45 @@ export function criarHttpDemo(unit: UnidadeDaDemo, o: { repo?: RepositorioDemo; 
     const l16 = local.slice(0, 16);
     if (l16 <= agoraLocal().slice(0, 16)) throw recusa(422, 'Horário no passado');
     const dia = l16.slice(0, 10);
-    const hora = l16.slice(11, 16);
-    const emMinutos = minutos(hora);
-    // a consulta dura 30 min na franquia: horário que CRUZA outro marcado é recusado, como lá
-    const mias = await marcadas();
-    const cruza = mias.some((r) => {
-      const d = String(r.dados.local);
-      return d.slice(0, 10) === dia && Math.abs(minutos(d.slice(11, 16)) - emMinutos) < PASSO;
+    const emMinutos = minutos(l16.slice(11, 16));
+    // a franquia de verdade recusa agendamento de paciente que não existe: a demonstração também (senão um bug de cadastro passaria despercebido)
+    const idLinha = idDaLinha(corpo.idClient);
+    const paciente = Number.isInteger(idLinha) && idLinha > 0 ? await repo().achar(unitId, 'paciente', idLinha) : null;
+    if (!paciente) throw recusa(422, 'Paciente não encontrado');
+    return umPorVez(unitId, async () => {
+      // a consulta dura 30 min na franquia: horário que CRUZA outra consulta marcada é recusado, como lá
+      const mias = await marcadas();
+      const cruza = mias.some((r) => {
+        const d = String(r.dados.local);
+        return d.slice(0, 10) === dia && Math.abs(minutos(d.slice(11, 16)) - emMinutos) < PASSO;
+      });
+      // ... e o que cruza um dos «ocupados» inventados (a janela de 30 min encosta no horário da grade antes e no seguinte)
+      const grade = Math.floor(emMinutos / PASSO) * PASSO;
+      const cruzaInventado = [grade, grade + PASSO].some((m) => Math.abs(m - emMinutos) < PASSO && ocupadoInventado(unitId, dia, hhmm(m)));
+      if (cruza || cruzaInventado) throw recusa(409, 'Horário indisponível');
+      const idCategory = Number(corpo.idCategory) || 1;
+      const categoria = CATEGORIAS.find((c) => c.idCategory === idCategory);
+      const r = await repo().criar(unitId, 'agendamento', {
+        idClient: idPublico(paciente.id),
+        local: `${l16}:00`,
+        idCategory,
+        categoryName: categoria?.name ?? 'Avaliação',
+        idStaff: corpo.idStaff ?? null,
+        physicalTherapist: 'Dr. Rafael Moura',
+        idStatus: 37,
+        modified: agora().toISOString(),
+        modifiedBy: 'I.A Sofia',
+      });
+      return { data: { idSchedule: idPublico(r.id) } };
     });
-    const ocupadoDeMentira = ocupadoInventado(unitId, dia, hhmm(Math.floor(emMinutos / PASSO) * PASSO)) && emMinutos % PASSO === 0;
-    if (cruza || ocupadoDeMentira) throw recusa(409, 'Horário indisponível');
-    const idCategory = Number(corpo.idCategory) || 1;
-    const categoria = CATEGORIAS.find((c) => c.idCategory === idCategory);
-    const r = await repo().criar(unitId, 'agendamento', {
-      idClient: Number(corpo.idClient) || null,
-      local: `${l16}:00`,
-      idCategory,
-      categoryName: categoria?.name ?? 'Avaliação',
-      idStaff: corpo.idStaff ?? null,
-      physicalTherapist: 'Dr. Rafael Moura',
-      idStatus: 37,
-      modified: agora().toISOString(),
-      modifiedBy: 'I.A Sofia',
-    });
-    return { data: { idSchedule: idPublico(r.id) } };
   }
 
   async function mudarStatus(idSchedule: unknown, idStatus: number) {
     const id = idDaLinha(idSchedule);
     const r = Number.isInteger(id) && id > 0 ? await repo().achar(unitId, 'agendamento', id) : null;
     if (!r) throw recusa(404, 'Agendamento não encontrado');
+    // consulta cancelada não volta com uma confirmação tardia
+    if (Number(r.dados.idStatus) === 57 && idStatus !== 57) throw recusa(409, 'Agendamento cancelado');
     await repo().atualizar(unitId, r.id, { ...r.dados, idStatus, modified: agora().toISOString() });
     return { data: { idSchedule: idPublico(r.id) } };
   }

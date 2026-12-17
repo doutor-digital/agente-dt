@@ -150,6 +150,8 @@ export function problemasDaConfig(c: ConfigChatwootUnidade): string[] {
     if (c.contaId === null || c.contaId === undefined) p.push('unidade de demonstração exige conta própria do Chatwoot (nunca a conta do ambiente)');
     if (c.caixas.some((cx) => cx.tipo === 'cloud')) p.push('unidade de demonstração não pode ter caixa cloud (WhatsApp oficial)');
     if (c.kapsoPhoneNumberId || c.wabaId) p.push('unidade de demonstração não pode ter número do Kapso nem WABA');
+    // a chave mora num JSON editável: uma clínica de verdade com Evolution e conta própria não vira «demonstração» (agenda, Pix e CAPI de mentira) por engano de gravação ou cópia do kit
+    if (!/^demo-|-demo$/.test(c.slug)) p.push(`unidade de demonstração precisa de slug começando com «demo-» ou terminando com «-demo» (${c.slug})`);
   }
   for (const k of ['nome', 'cidade', 'endereco', 'mapa'] as const) if (!c.dadosModelos?.[k]?.trim()) p.push(`dados dos modelos: falta ${k}`);
   if (c.dadosModelos?.mapa && !/^https:\/\/\S+$/.test(c.dadosModelos.mapa)) p.push('dados dos modelos: o mapa precisa ser um link https');
