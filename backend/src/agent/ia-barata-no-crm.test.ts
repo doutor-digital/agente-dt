@@ -130,9 +130,9 @@ test('catálogo da tela: a chave existe para as duas unidades (a trava de verdad
   assert.equal(a.quandoVazio, 'desligado');
 });
 
-test('a lista do CRM: a do Kommo mais registrar_qualificacao; agenda, cadastro, Pix, pausar, cancelar e remarcar SOBEM', () => {
-  assert.deepEqual([...PODE_SOZINHA_NO_CRM].sort(), [...PODE_SOZINHA, 'registrar_qualificacao'].sort());
-  for (const sobe of ['consultar_horarios', 'agendar_consulta', 'remarcar_consulta', 'cancelar_consulta', 'buscar_paciente', 'cadastrar_paciente', 'gerar_sinal_pix', 'pausar_ia', NOME_DA_FERRAMENTA_PASSAR, 'ferramenta_nova_que_ninguem_listou']) {
+test('a lista do CRM: a do Kommo mais registrar_qualificacao e registrar_dados_do_paciente; nome, agenda, cadastro, Pix, pausar, cancelar e remarcar SOBEM', () => {
+  assert.deepEqual([...PODE_SOZINHA_NO_CRM].sort(), [...PODE_SOZINHA, 'registrar_qualificacao', 'registrar_dados_do_paciente'].sort());
+  for (const sobe of ['consultar_horarios', 'agendar_consulta', 'remarcar_consulta', 'cancelar_consulta', 'buscar_paciente', 'cadastrar_paciente', 'gerar_sinal_pix', 'pausar_ia', 'registrar_nome_do_paciente', NOME_DA_FERRAMENTA_PASSAR, 'ferramenta_nova_que_ninguem_listou']) {
     assert.equal(PODE_SOZINHA_NO_CRM.has(sobe), false, sobe);
   }
   assert.equal(PODE_SOZINHA.has('registrar_qualificacao'), false, 'a lista do Kommo NÃO ganhou nada');

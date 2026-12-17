@@ -701,6 +701,8 @@ export interface Candidato {
   janela?: readonly [number, number];
   /** a regra (mesma chave) que precisa ter saído antes: «um degrau por vez, sem pular» */
   requer?: string;
+  /** a chave do degrau `requer`, quando não é a mesma deste (a 2ª retomada da espera tem chave própria e exige a 1ª) */
+  requerChave?: string;
   /** texto da nota interna, no lugar da descrição genérica da ação */
   textoInterno?: string;
   /** o modelo ORIGINAL (com a pergunta) quando este Candidato já é o «sem pedido»: serve de reserva se o «sem pedido» não estiver aprovado na Meta */
@@ -1019,10 +1021,13 @@ export function candidatos(c: ConversaRegua, vistos: Vistos, ajustes?: AjustesDa
     if (retomar && !semFollowUp) {
       const modelo = MODELO_DA_ESPERA[str(a.motivo_espera)];
       const primeira = emBelem(retomar, 9);
-      if (modelo) saida.push({ regra: 'espera-retomar', modelo, chave: `retomar@${retomar.iso}`, kind: 'depois', alvo: primeira });
-      // a 2ª retomada não vai para quem já respondeu depois da 1ª
-      const respondeu = !!c.ultima && !c.ultima.saida && !c.ultima.privada && c.ultima.criadaEm.getTime() > primeira.getTime();
-      if (!respondeu) saida.push({ regra: 'espera-retomada2', modelo: 'parau_espera_retomada2', chave: `retomar2@${retomar.iso}`, kind: 'depois', alvo: emBelem(somarDias(retomar, Math.round(tempo('espera-retomada2') / DIA)), 9) });
+      // SEM a 1ª (pelo modelo do motivo) NÃO há a 2ª: sem `motivo_espera` com modelo, a «Passando mais uma vez…» seria o PRIMEIRO contato (17/12/2026, a Sofia passou a gravar `retomar_em`).
+      // A 2ª só sai depois de a 1ª ter saído (`requer` com a chave da 1ª) e não vai para quem já respondeu depois dela.
+      if (modelo) {
+        saida.push({ regra: 'espera-retomar', modelo, chave: `retomar@${retomar.iso}`, kind: 'depois', alvo: primeira });
+        const respondeu = !!c.ultima && !c.ultima.saida && !c.ultima.privada && c.ultima.criadaEm.getTime() > primeira.getTime();
+        if (!respondeu) saida.push({ regra: 'espera-retomada2', modelo: 'parau_espera_retomada2', chave: `retomar2@${retomar.iso}`, kind: 'depois', alvo: emBelem(somarDias(retomar, Math.round(tempo('espera-retomada2') / DIA)), 9), requer: 'espera-retomar', requerChave: `retomar@${retomar.iso}` });
+      }
     }
     // internas da qualificação: quente parado 3 h; sem responder 24 h. Nota privada não conta como conversa.
     if (ETAPAS_DE_QUALIFICACAO.has(etapa)) {
@@ -1336,8 +1341,8 @@ export function decidirRegua(c: ConversaRegua, memoria: Memoria, agora: Date, un
     if (k.regra.startsWith('esquecido-') && emSequencia) continue;
     // 24 h desde o degrau anterior: o atrasado pelo teto/domingo não sai junto com o seguinte
     if (k.requer) {
-      if (disparos.some((x) => x.regra === k.requer && x.chave === k.chave)) continue;
-      const antes = memoria.feitosEm?.get(`${k.requer}|${k.chave}`);
+      if (disparos.some((x) => x.regra === k.requer && x.chave === (k.requerChave ?? k.chave))) continue;
+      const antes = memoria.feitosEm?.get(`${k.requer}|${k.requerChave ?? k.chave}`);
       if (antes && agora.getTime() - antes.getTime() < DIA) continue;
     }
     // a vida do contato: no máximo `MAX_REATIVACOES_POR_CONTATO` reativações da rotina (depois disso ele não é mais ex-lead, é caso perdido)
@@ -1348,7 +1353,7 @@ export function decidirRegua(c: ConversaRegua, memoria: Memoria, agora: Date, un
     if (k.regra === 'rotina-reativacao' && [...mandados].some((f) => f.startsWith('sdr-reativacao|'))) continue;
     if (k.regra === 'sdr-reativacao' && [...mandados].some((f) => f.startsWith('rotina-reativacao|'))) continue;
     // «um degrau por vez, sem pular»: o degrau anterior (mesma chave) precisa ter saído (no papel também conta)
-    if (k.requer && !memoria.feitos.has(`${k.requer}|${k.chave}`)) continue;
+    if (k.requer && !memoria.feitos.has(`${k.requer}|${k.requerChave ?? k.chave}`)) continue;
     // unidade sem antecipado: ninguém cobra Pix (a marca «Pagamento antecipado» na conversa não vale ali)
     if (unidade.semAntecipado && REGRAS_DE_COBRANCA.has(k.regra)) continue;
     // a hora em que SAI (agora), não a prevista: depois do último instante ou no dia da consulta, esta mensagem perdeu o sentido

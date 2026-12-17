@@ -7,8 +7,10 @@
  * que reaproveita a mesma prova do `name-capture.ts` (modo rígido). O modelo não decide nada e o prompt não muda.
  *
  * Só grava quando TODAS valem:
- *  - o nome de agora é PROVISÓRIO (`nomeProvisorio`): vazio ou sem nenhuma LETRA («.», emoji, pontuação, o telefone, só números).
- *    Qualquer nome com letra é tratado como nome bom (de perfil ou digitado pela equipe, mesmo com telefone junto) e NUNCA é sobrescrito;
+ *  - o nome de agora é PROVISÓRIO (`nomeProvisorio`, em `chatwoot-nome-formato.ts`): vazio ou sem nenhuma LETRA («.», emoji, pontuação, o telefone, só números),
+ *    «Lead 01», «Paciente WhatsApp (final 1234)», placeholder solto, ou nome com o sufixo de data de entrada do lead («Maria 16/12/26» — 17/12/2026: com a regra antiga, só
+ *    «sem letra», zero nomes gravados em 30 dias). Os outros, com letra (de perfil ou digitados pela equipe, mesmo CAIXA ALTA ou com telefone junto), são nome bom e NUNCA são sobrescritos;
+ *  - o nome gravado sai normalizado (Title Case pt-BR, «de/da/do/dos/das» em minúsculo, um espaço só, sem a data) e nunca encolhe um nome mais completo que o de agora (`nomeParaGravar`);
  *  - o paciente DISSE o nome nas falas dele (`nomeQueOPacienteDisse`): padrão «me chamo / meu nome é / pode me chamar de» ou resposta curta a
  *    «como posso te chamar?», com primeiro nome conhecido. Nome citado junto de outra pessoa («é para a minha mãe, Maria»), identidade negada
  *    («não sou eu») ou dois nomes diferentes na mesma conversa: não grava (o erro cai sempre para o lado de não gravar);
@@ -19,6 +21,7 @@
  * um provisório, o turno seguinte o grava de novo; nome com letra que alguém ponha por cima nunca é tocado.
  */
 import { detectNameDisclosure, looksLikeName, LUGARES, nomeCorroborado, titleCaseName } from '../agent/name-capture.js';
+import { ehNomeProvisorio, nomeParaGravar } from './chatwoot-nome-formato.js';
 
 export const ID_NOME_NO_CONTATO = 'chatwoot-nome-no-contato';
 
@@ -30,13 +33,12 @@ interface FalaDaConversa {
 }
 
 /**
- * O nome de agora do contato ainda é um «nome de enfeite» (de perfil) que a Sofia pode trocar? SÓ quando está vazio ou NÃO tem nenhuma LETRA
- * (`.`, `-`, emoji, pontuação, o telefone, só números). Qualquer nome com letra — «Maria», «🙂 Ana», «Dr. José», «Maria 9499…» — é nome bom
- * (pode ser a equipe que digitou) e NUNCA é sobrescrito. O segundo parâmetro fica só por compatibilidade: telefone com letra junto não é provisório.
+ * O nome de agora do contato ainda é um «nome de enfeite» que a Sofia pode trocar? Vazio, sem letra, «Lead NN», «Paciente WhatsApp (final …)», placeholder ou
+ * com o sufixo de data de entrada (ver `ehNomeProvisorio`). Qualquer outro nome com letra — «Maria», «🙂 Ana», «Dr. José», «Maria 9499…», «JOSÉ  SOUZA» — é nome bom
+ * (pode ser a equipe que digitou) e NUNCA é sobrescrito. O segundo parâmetro fica só por compatibilidade.
  */
 export function nomeProvisorio(nome: string | null | undefined, _telefone?: string | null): boolean {
-  const n = (nome ?? '').trim();
-  return !n || !/\p{L}/u.test(n);
+  return ehNomeProvisorio(nome);
 }
 
 // `\b` não separa letra acentuada em JS («irmã», «avó»): fronteira própria, com a flag u.
@@ -226,10 +228,12 @@ export function decidirNomeDoContato(a: { nomeAtual: string | null | undefined; 
   if (!a.contatoId || a.contatoId <= 0) return { grava: false, motivo: 'sem-contato' };
   const falas = a.respostaAtual?.trim() ? [...a.falas, { role: 'assistant' as const, content: a.respostaAtual }] : a.falas;
   const nome = nomeQueOPacienteDisse(falas);
-  return nome ? { grava: true, nome } : { grava: false, motivo: 'sem-prova' };
+  return nome ? { grava: true, nome: nomeParaGravar(a.nomeAtual, nome) } : { grava: false, motivo: 'sem-prova' };
 }
 
 export const NOTA_DO_NOME = (nome: string): string => `👤 Nome salvo: ${nome} (o paciente disse)`;
+/** quem escreve é outra pessoa (mãe, filho, esposa…): o contato NÃO recebe o nome do paciente (a régua o chamaria pelo nome errado); só esta nota privada registra, para a equipe decidir. */
+export const NOTA_DO_NOME_DE_OUTRA_PESSOA = (nome: string): string => `👤 O paciente se chama ${nome} (quem escreve é outra pessoa). Não salvei no contato; confira.`;
 
 /**
  * Controle de regravação (a conversa e o nome): a nota sai UMA vez por conversa e nome, e depois de 2 gravações do mesmo nome na mesma conversa a rede PARA

@@ -28,6 +28,7 @@ import { MARCA_DO_RESGATE } from './chatwoot-porta.js';
 import { normalizar } from './franquia-sync.js';
 import { desfechoDaAgenda } from './franquia-calendario.js';
 import { searchClients, searchSchedules, somarDias, type SpineSchedule } from '../services/spine.service.js';
+import { camposDoCartaoLigado, consultaDePe, ehDoFunilComercial, etapaQualifica, podeVirarQuenteComConsulta } from './chatwoot-sofia-cartao.js';
 
 export const ID_AGENDA = 'chatwoot-agenda';
 const SWEEP_MS = 15 * 60_000;
@@ -154,10 +155,17 @@ export function mudancas(atual: Record<string, unknown>, d: Desejado, hoje?: str
   if (String(atual[ATRIBUTO_OUTROS_HORARIOS] ?? '') !== outros) o[ATRIBUTO_OUTROS_HORARIOS] = outros;
   const e = hoje ? etapaDaConsulta(atual, d, hoje) : {};
   if (e.etapa) o.etapa = e.etapa;
+  // consulta comercial de pé na franquia e Qualificação VAZIA ou «Morno» → «Quente» (auditoria de 17/12/2026: 41 de 45 cartões com consulta de pé sem qualificação). Só vazio ou Morno:
+  // o «Frio» e o «Quente» ficam como estão (o Morno de antes de marcar não pode impedir o Quente de quem marcou; dois escritores só não brigam se ninguém esfria nem desfaz). Só no funil comercial
+  // aberto: Frio/Perdido (a etapa fica segurada, a conversa 3084), Compareceu/Fechou e paciente em tratamento (Sessão) não ganham «Quente».
+  const etapaFinal = String(o.etapa ?? atual.etapa ?? '').trim();
+  if (hoje && camposDoCartaoLigado() && podeVirarQuenteComConsulta(atual.qualificacao) && d.categoria_consulta && CATEGORIAS_COMERCIAIS.has(d.categoria_consulta)
+    && ehDoFunilComercial({ ...atual, categoria_consulta: d.categoria_consulta }) && etapaQualifica(etapaFinal)
+    && consultaDePe({ data_consulta: d.data_consulta, situacao_consulta: d.situacao_consulta }, hoje)) o.qualificacao = 'Quente';
   return o;
 }
 
-const NOMES: Record<string, string> = { data_consulta: 'data', hora_consulta: 'hora', situacao_consulta: 'situação', categoria_consulta: 'categoria', etapa: 'etapa', [ATRIBUTO_OUTROS_HORARIOS]: 'outros horários do dia' };
+const NOMES: Record<string, string> = { qualificacao: 'qualificação', data_consulta: 'data', hora_consulta: 'hora', situacao_consulta: 'situação', categoria_consulta: 'categoria', etapa: 'etapa', [ATRIBUTO_OUTROS_HORARIOS]: 'outros horários do dia' };
 export function descricao(m: Record<string, string>): string {
   return Object.entries(m)
     .map(([k, v]) => `${NOMES[k] ?? k} = ${k === 'data_consulta' ? v.split('-').reverse().join('/') : v === '' ? '(nenhum)' : v}`)
@@ -267,6 +275,16 @@ const hojeEm = (tz: string) => new Intl.DateTimeFormat('en-CA', { timeZone: tz, 
 /** A memória das notas do seco (uma por conversa e mudança). A CAIXA entra na chave: o id da conversa é por conta do Chatwoot. */
 export const chaveDaNota = (caixa: number, conversa: number, muda: unknown): string => `${caixa}|${conversa}|${JSON.stringify(muda)}`;
 
+async function contaTemQuente(ctx: ContextoChatwoot): Promise<boolean> {
+  try {
+    const defs = (await chamar(ctx, 'GET', 'custom_attribute_definitions', { query: { attribute_model: 'conversation_attribute' }, baixa: true, origem: 'agenda' })) as unknown;
+    const def = (Array.isArray(defs) ? defs : []).find((d: any) => d?.attribute_key === 'qualificacao') as { attribute_values?: unknown } | undefined;
+    return Array.isArray(def?.attribute_values) && def.attribute_values.map((v) => String(v).trim()).includes('Quente');
+  } catch {
+    return false;
+  }
+}
+
 export async function cicloDaAgenda(ctx: ContextoChatwoot, caixa: number, slug: string, modo: Exclude<Estado, 'desligado'>): Promise<{ agenda: number; casadas: number; gravadas: number }> {
   const unit = await prisma.unit.findUnique({ where: { slug } });
   if (!unit?.spineToken) return { agenda: 0, casadas: 0, gravadas: 0 };
@@ -301,7 +319,13 @@ export async function cicloDaAgenda(ctx: ContextoChatwoot, caixa: number, slug: 
   const { conversas, reaproveitada } = await conversasDaCaixa(ctx, caixa);
   const plano = casar(agenda, conversas, (n) => fonesDe.get(n) ?? null, hoje);
   let gravadas = 0;
+  // a conta tem «Quente» na lista de Qualificação? (lida UMA vez por ciclo, e só se alguma conversa pede). Sem a leitura ou sem o valor, a qualificação não é gravada.
+  let temQuente: boolean | null = null;
   for (const { conversa, muda, nome, segurada, porCategoria } of plano) {
+    if (muda.qualificacao) {
+      temQuente ??= await contaTemQuente(ctx);
+      if (!temQuente) delete muda.qualificacao;
+    }
     if (porCategoria) {
       const k = `${caixa}|${conversa.id}|cat:${porCategoria}|${muda.data_consulta ?? conversa.attrs.data_consulta ?? ''}`;
       if (!seguradasLogadas.has(k)) {
