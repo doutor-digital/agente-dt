@@ -20,6 +20,7 @@ import { chamar, contextoDaCaixa, contextoDoAmbiente, tokenParaChaveDaConta, typ
 import { registrarPresencaDoWebhook } from './chatwoot-wa-presenca.js';
 import { registrarGrupoDoWebhook, depsPadraoDaEntrada } from './crm-grupos-entrada.js';
 import { pedirFotoDoGrupo } from './crm-grupos-fotos.js';
+import { consultaDaOrigem } from './chatwoot-entrega-origem.js';
 
 /** instância do Evolution → caixa do Chatwoot */
 export { INSTANCIA_CAIXA };
@@ -268,10 +269,29 @@ export interface MensagemDaConversa {
   /** 'sent' | 'delivered' | 'read' | 'failed' | 'progress' (o número do enum também é tolerado) */
   status: string;
   sourceId: string | null;
+  /** quando o Chatwoot a criou (segundos desde 1970); null/ausente = o Chatwoot não disse */
+  criadaEm?: number | null;
+  /** o texto (vazio/ausente em mídia sem legenda) */
+  conteudo?: string | null;
+}
+
+/**
+ * O que a Evolution guardou da mensagem que ela mesma enviou (achada pelo `keyId` do aviso). É a ÚNICA ponte entre o id do WhatsApp e a mensagem do Chatwoot que nasceu no
+ * Chatwoot (Sofia, régua, resposta da equipe pelo CRM): o Chatwoot grava essa mensagem SEM `source_id` e o aviso de entrega vem só com o `@lid` do paciente. Medido em 17/12: a
+ * Evolution guarda o telefone verdadeiro (`key.remoteJid` @s.whatsapp.net), o texto e o horário do envio.
+ */
+export interface OrigemDaMensagem {
+  /** só dígitos; null = a Evolution também só conhece o `@lid` */
+  telefone: string | null;
+  texto: string | null;
+  /** segundos desde 1970 */
+  enviadaEm: number | null;
 }
 
 export interface PortaDaEntrega extends PortaDaLida {
   mensagens(conversa: number): Promise<MensagemDaConversa[]>;
+  /** pergunta à Evolution quem é a mensagem do `keyId` (null = ela não a conhece ou não está configurada para esta caixa). Ausente = só o caminho pelo `WAID`. */
+  origem?(keyId: string): Promise<OrigemDaMensagem | null>;
   entregar(conversa: number, mensagem: number): Promise<void>;
   /** as conversas da caixa com atividade mais recente (a primeira página da lista, da mais nova para a mais velha) */
   recentes(caixa: number): Promise<number[]>;
@@ -280,9 +300,10 @@ export interface PortaDaEntrega extends PortaDaLida {
 const STATUS_POR_NUMERO = ['sent', 'delivered', 'read', 'failed'];
 const normalizaStatus = (s: unknown): string => (typeof s === 'number' ? (STATUS_POR_NUMERO[s] ?? 'desconhecido') : String(s ?? '').toLowerCase());
 
-export function portaDaEntregaDoChatwoot(ctx: ContextoChatwoot): PortaDaEntrega {
+export function portaDaEntregaDoChatwoot(ctx: ContextoChatwoot, origem?: PortaDaEntrega['origem']): PortaDaEntrega {
   return {
     ...portaDoChatwoot(ctx),
+    ...(origem ? { origem } : {}),
     async mensagens(conversa) {
       const r = (await chamar(ctx, 'GET', `conversations/${conversa}/messages`)) as { payload?: any[] } | null;
       return (r?.payload ?? []).map((m) => ({
@@ -291,6 +312,8 @@ export function portaDaEntregaDoChatwoot(ctx: ContextoChatwoot): PortaDaEntrega 
         privada: m?.private === true,
         status: normalizaStatus(m?.status),
         sourceId: typeof m?.source_id === 'string' && m.source_id ? m.source_id : null,
+        criadaEm: Number.isFinite(Number(m?.created_at)) && Number(m.created_at) > 0 ? Number(m.created_at) : null,
+        conteudo: typeof m?.content === 'string' ? m.content : null,
       }));
     },
     async recentes(caixa) {
@@ -320,7 +343,37 @@ export function mensagensParaEntregar(msgs: MensagemDaConversa[], keyId: string 
     .map((m) => m.id);
 }
 
-export type ResultadoDaEntrega = 'entregue' | 'ignorada' | 'repetida' | 'sem-conversa' | 'nada-a-marcar';
+export type ResultadoDaEntrega = 'entregue' | 'ignorada' | 'repetida' | 'sem-conversa' | 'nada-a-marcar' | 'ambigua';
+
+/** quanto o Chatwoot pode ter criado a mensagem ANTES de a Evolution a enviar (medido em 5 dias, 361 mensagens: de 1 a 20 s; a folga é o triplo) */
+export const JANELA_DA_ORIGEM_S = 60;
+
+/** o texto sem o que a Evolution/o Chatwoot trocam no caminho: espaço, quebra, `*`/`_`/`~`/crase (formatação) e `\` (quebra de linha do editor do CRM). Medido em 17/12: 299 de 299 iguais assim. */
+const soLetras = (t: string | null | undefined): string => String(t ?? '').toLowerCase().replace(/[\s*_~`\\]+/g, '');
+
+/**
+ * A mensagem do Chatwoot que a Evolution enviou (`origem`), ou um motivo. SEM palpite: só a que está em «sent», é nossa, pública, SEM `source_id` (as que têm outro id esperam o
+ * aviso delas), foi criada até `JANELA_DA_ORIGEM_S` antes do envio E tem o MESMO texto que a Evolution enviou (mídia sem legenda: os dois vazios). Sobrou uma: é ela. Sobrou mais de
+ * uma (ex.: o mesmo «ok» duas vezes na janela): `ambigua`, e nada é marcado. Nenhuma: `nenhuma`.
+ */
+export function mensagemDaOrigem(msgs: MensagemDaConversa[], origem: OrigemDaMensagem): { id: number } | 'nenhuma' | 'ambigua' {
+  if (origem.enviadaEm === null || !Number.isFinite(origem.enviadaEm)) return 'nenhuma';
+  const enviada = origem.enviadaEm;
+  const texto = soLetras(origem.texto);
+  const candidatas = msgs.filter(
+    (m) =>
+      m.tipo === 1 &&
+      !m.privada &&
+      m.status === 'sent' &&
+      m.sourceId === null &&
+      Number.isFinite(m.id) &&
+      typeof m.criadaEm === 'number' &&
+      m.criadaEm <= enviada + 5 &&
+      enviada - m.criadaEm <= JANELA_DA_ORIGEM_S &&
+      soLetras(m.conteudo) === texto,
+  );
+  return candidatas.length === 0 ? 'nenhuma' : candidatas.length === 1 ? { id: candidatas[0]!.id } : 'ambigua';
+}
 
 /** Estado em memória: o mesmo `keyId` repetido pelo Evolution não é refeito por 60 s. */
 export const novaMemoriaDaEntrega = (): Map<string, number> => new Map();
@@ -341,21 +394,46 @@ export async function processarEntrega(
     for (const [k, quando] of vistos) if (agora - quando > VALIDADE_DO_KEYID_MS) vistos.delete(k);
     if (vistos.has(`${caixa}:${aviso.keyId}`)) return 'repetida';
   }
-  let conversa: number;
-  let msgs: MensagemDaConversa[];
-  if (aviso.telefone) {
-    const chave = `${caixa}:${aviso.telefone}`;
+  // A Evolution é consultada no máximo UMA vez por aviso, e só quando precisa: sem telefone no aviso (só `@lid`) ou quando o `WAID` não achou nada (mensagem que nasceu no Chatwoot).
+  let origem: OrigemDaMensagem | null | undefined;
+  let erroDaOrigem: unknown = null;
+  const origemDoAviso = async (): Promise<OrigemDaMensagem | null> => {
+    if (origem !== undefined) return origem;
+    origem = null;
+    if (!aviso.keyId || !porta.origem) return origem;
+    try {
+      origem = await porta.origem(aviso.keyId);
+    } catch (err) {
+      erroDaOrigem = err; // o caminho pelo WAID ainda pode servir; se nada marcar, o erro sobe (nunca silêncio)
+    }
+    return origem;
+  };
+  let telefone = aviso.telefone;
+  const telefoneDoAviso = Boolean(telefone);
+  if (!telefone && aviso.keyId) telefone = (await origemDoAviso())?.telefone ?? null;
+  let conversa = 0;
+  let msgs: MensagemDaConversa[] = [];
+  let achouConversa = false;
+  if (telefone) {
+    const chave = `${caixa}:${telefone}`;
     const guardado = mem.alvos.get(chave);
     let alvo = guardado && guardado.ate > agora ? guardado.alvo : null;
     if (!alvo) {
-      alvo = await porta.alvo(caixa, aviso.telefone);
-      if (!alvo) return 'sem-conversa';
-      mem.alvos.set(chave, { alvo, ate: agora + VALIDADE_DO_ALVO_MS });
+      alvo = await porta.alvo(caixa, telefone);
+      if (alvo) mem.alvos.set(chave, { alvo, ate: agora + VALIDADE_DO_ALVO_MS });
     }
-    conversa = alvo.conversa;
-    msgs = await porta.mensagens(conversa);
-  } else {
-    // sem telefone (só `@lid`): acha a conversa pelo `WAID:<keyId>`, só entre as mais recentes DESTA caixa (a entrega chega logo depois do envio). Sem achar, não marca.
+    if (alvo) {
+      conversa = alvo.conversa;
+      msgs = await porta.mensagens(conversa);
+      achouConversa = true;
+    } else if (telefoneDoAviso) {
+      if (erroDaOrigem) throw erroDaOrigem;
+      return 'sem-conversa';
+    }
+    // telefone que só a Evolution deu e que o Chatwoot não achou (formato/9º dígito): segue para o `WAID` nas conversas recentes, como antes desta mudança
+  }
+  if (!achouConversa) {
+    // sem telefone usável (só `@lid`): acha a conversa pelo `WAID:<keyId>`, só entre as mais recentes DESTA caixa (a entrega chega logo depois do envio). Sem achar, não marca.
     if (!aviso.keyId) return 'sem-conversa';
     const alvoId = `WAID:${aviso.keyId}`;
     let achada: { conversa: number; msgs: MensagemDaConversa[] } | null = null;
@@ -366,15 +444,31 @@ export async function processarEntrega(
         break;
       }
     }
-    if (!achada) return 'sem-conversa';
+    if (!achada) {
+      if (erroDaOrigem) throw erroDaOrigem;
+      return 'sem-conversa';
+    }
     conversa = achada.conversa;
     msgs = achada.msgs;
   }
-  const ids = mensagensParaEntregar(msgs, aviso.keyId);
+  let ids = mensagensParaEntregar(msgs, aviso.keyId);
+  let ambigua = false;
+  // Só quando o `WAID` NÃO está na conversa (a mensagem nasceu no Chatwoot, sem `source_id`). Se ele está e a mensagem já foi entregue/lida, o aviso é desta mensagem e nenhuma outra pode ser «a dele».
+  const temAncora = Boolean(aviso.keyId) && msgs.some((m) => m.tipo === 1 && !m.privada && m.sourceId === `WAID:${aviso.keyId}`);
+  if (!ids.length && aviso.keyId && !temAncora) {
+    // a Evolution diz quando a mensagem foi enviada e o texto; só a ÚNICA candidata é marcada.
+    const o = await origemDoAviso();
+    if (o) {
+      const achada = mensagemDaOrigem(msgs, o);
+      if (achada === 'ambigua') ambigua = true;
+      else if (achada !== 'nenhuma') ids = [achada.id];
+    }
+  }
   for (const id of ids) await porta.entregar(conversa, id);
   // o keyId só é lembrado DEPOIS de o Chatwoot responder bem: se algo falhou, o aviso repetido pelo Evolution tenta de novo
   if (ids.length && aviso.keyId) vistos.set(`${caixa}:${aviso.keyId}`, agora);
-  return ids.length ? 'entregue' : 'nada-a-marcar';
+  if (!ids.length && erroDaOrigem) throw erroDaOrigem;
+  return ids.length ? 'entregue' : ambigua ? 'ambigua' : 'nada-a-marcar';
 }
 
 // ── a rota ─────────────────────────────────────────────────────────────────────────────────────────
@@ -439,7 +533,7 @@ export function lidaEvolutionHandler(req: Request, res: Response): void {
     if (!ctx?.conta) {
       logger.warn({ instancia, caixa }, 'evolution-entrega: a caixa não tem conta do Chatwoot válida — ignorado, sem chamar o Chatwoot');
     } else {
-      const portaE = portaDaEntregaDoChatwoot(ctx);
+      const portaE = portaDaEntregaDoChatwoot(ctx, consultaDaOrigem(caixa, instancia));
       void (async () => {
         for (const entrega of entregasDoAviso) {
           try {

@@ -11,6 +11,8 @@ import {
   contarStatus,
   avisoDaLeitura,
   mensagensParaEntregar,
+  mensagemDaOrigem,
+  JANELA_DA_ORIGEM_S,
   novaMemoriaDaEntrega,
   processarEntrega,
   chaveDaLida,
@@ -22,6 +24,7 @@ import {
   portaDoChatwoot,
   type Alvo,
   type MensagemDaConversa,
+  type OrigemDaMensagem,
   type PortaDaEntrega,
   type PortaDaLida,
 } from './chatwoot-lida.js';
@@ -295,4 +298,144 @@ test('porta do Chatwoot: com `origem`/`baixa` as leituras de achar a conversa pa
   } finally {
     espiao.mock.restore();
   }
+});
+
+// ── mensagem que nasceu NO CHATWOOT (sem `source_id`): a Evolution diz quem é o `keyId` ─────────────────
+
+const ENVIADA = 1_797_510_625; // 17/12/2026, hora do envio pela Evolution
+const origem = (o: Partial<OrigemDaMensagem> = {}): OrigemDaMensagem => ({ telefone: '559499745062', texto: 'Oi, tudo bem?', enviadaEm: ENVIADA, ...o });
+const nossa = (id: number, o: Partial<MensagemDaConversa> = {}) => msg(id, { criadaEm: ENVIADA - 3, conteudo: 'Oi, tudo bem?', ...o });
+
+test('origem: a ÚNICA em «sent», sem source_id, criada na janela e de texto igual é a marcada; a formatação do caminho (*, _, \\, quebra) não atrapalha', () => {
+  assert.deepEqual(mensagemDaOrigem([nossa(7)], origem()), { id: 7 });
+  // o editor do CRM põe `\` antes da quebra e o negrito vira `*`: mesmo texto
+  assert.deepEqual(mensagemDaOrigem([nossa(7, { conteudo: '**Oi**,\\\ntudo   bem?' })], origem({ texto: '*Oi*, tudo bem?' })), { id: 7 });
+  // a vizinha de OUTRO texto na mesma janela não atrapalha
+  assert.deepEqual(mensagemDaOrigem([nossa(6, { conteudo: 'outra coisa' }), nossa(7)], origem()), { id: 7 });
+  // mídia sem legenda: os dois vazios
+  assert.deepEqual(mensagemDaOrigem([nossa(8, { conteudo: '' })], origem({ texto: null })), { id: 8 });
+});
+
+test('origem: nunca marca por palpite — texto diferente, fora da janela, já entregue/lida/falha, privada, do paciente, com outro source_id, sem horário: nenhuma', () => {
+  const ruins: MensagemDaConversa[] = [
+    nossa(1, { conteudo: 'outro texto' }),
+    nossa(2, { criadaEm: ENVIADA - JANELA_DA_ORIGEM_S - 1 }),
+    nossa(3, { criadaEm: ENVIADA + 6 }), // criada DEPOIS do envio (relógio não explica 6 s)
+    nossa(4, { status: 'delivered' }),
+    nossa(5, { status: 'read' }),
+    nossa(6, { status: 'failed' }),
+    nossa(7, { privada: true }),
+    nossa(8, { tipo: 0 }),
+    nossa(9, { sourceId: 'WAID:3EB0OUTRO000' }),
+    nossa(10, { criadaEm: null }),
+    msg(11, { conteudo: 'Oi, tudo bem?' }), // sem horário nenhum
+  ];
+  assert.equal(mensagemDaOrigem(ruins, origem()), 'nenhuma');
+  assert.equal(mensagemDaOrigem([nossa(1)], origem({ enviadaEm: null })), 'nenhuma');
+  assert.equal(mensagemDaOrigem([nossa(1)], origem({ texto: 'não é esse' })), 'nenhuma');
+});
+
+test('origem: duas iguais na mesma janela (o mesmo «ok» duas vezes) = ambígua, não marca nenhuma', () => {
+  assert.equal(mensagemDaOrigem([nossa(1), nossa(2, { criadaEm: ENVIADA - 1 })], origem()), 'ambigua');
+});
+
+function portaComOrigem(msgs: MensagemDaConversa[], o: { origem?: OrigemDaMensagem | null; erro?: Error; semOrigem?: boolean; alvo?: Alvo | null } = {}) {
+  const base = portaDeEntrega(msgs);
+  const chamadas = { origem: [] as string[], mensagens: 0 };
+  const porta: PortaDaEntrega = {
+    ...base.porta,
+    ...(o.alvo !== undefined ? { async alvo() { return o.alvo ?? null; } } : {}),
+    async mensagens() {
+      chamadas.mensagens++;
+      return msgs;
+    },
+    ...(o.semOrigem
+      ? {}
+      : {
+          async origem(keyId: string) {
+            chamadas.origem.push(keyId);
+            if (o.erro) throw o.erro;
+            return o.origem === undefined ? origem() : o.origem;
+          },
+        }),
+  };
+  return { porta, entregues: base.entregues, chamadas, base };
+}
+
+const AVISO_LID = { instancia: 'parauapebas-unidade', telefone: null, keyId: '3EB0678CCF7AFCD7C35A0C' };
+
+test('REPRODUÇÃO 17/12 — aviso só com @lid de mensagem criada no Chatwoot: antes ficava «sem-conversa» (1 risquinho); agora a Evolution dá o telefone e a ÚNICA candidata é entregue', async () => {
+  const t = portaComOrigem([nossa(62626), nossa(62500, { status: 'read' })]);
+  const mem = novaMemoriaDaLida();
+  const vistos = novaMemoriaDaEntrega();
+  assert.equal(await processarEntrega(AVISO_LID, t.porta, mem, vistos, 1_000), 'entregue');
+  assert.deepEqual(t.entregues, [62626]);
+  assert.deepEqual(t.chamadas.origem, [AVISO_LID.keyId], 'a Evolution é consultada UMA vez');
+  assert.equal(t.base.chamadas.alvo, 1, 'achou a conversa pelo telefone que a Evolution guardou');
+  assert.equal(await processarEntrega(AVISO_LID, t.porta, mem, vistos, 2_000), 'repetida');
+  assert.equal(t.chamadas.origem.length, 1);
+});
+
+test('origem: sem a função de consulta (chave da Evolution ausente) o comportamento é o de sempre — sem telefone e sem WAID, «sem-conversa»', async () => {
+  const t = portaComOrigem([nossa(1)], { semOrigem: true });
+  assert.equal(await processarEntrega(AVISO_LID, t.porta, novaMemoriaDaLida(), novaMemoriaDaEntrega(), 0), 'sem-conversa');
+  assert.deepEqual(t.entregues, []);
+});
+
+test('origem: a Evolution não conhece a mensagem (ou só tem o @lid) → cai no caminho do WAID, como antes; sem nada, «sem-conversa»', async () => {
+  const a = portaComOrigem([nossa(1), nossa(2, { sourceId: `WAID:${AVISO_LID.keyId}`, criadaEm: null })], { origem: null });
+  assert.equal(await processarEntrega(AVISO_LID, a.porta, novaMemoriaDaLida(), novaMemoriaDaEntrega(), 0), 'entregue');
+  assert.deepEqual(a.entregues, [1, 2], 'regra do WAID intacta: a sem id de antes e a confirmada');
+  const b = portaComOrigem([nossa(1)], { origem: origem({ telefone: null }) });
+  assert.equal(await processarEntrega(AVISO_LID, b.porta, novaMemoriaDaLida(), novaMemoriaDaEntrega(), 0), 'sem-conversa');
+  assert.deepEqual(b.entregues, []);
+});
+
+test('origem: aviso COM telefone mas sem WAID na conversa (Sofia/régua) também resolve pela Evolution; com WAID achado a Evolution nem é consultada', async () => {
+  const aviso = { instancia: 'parauapebas-unidade', telefone: '559499745062', keyId: AVISO_LID.keyId };
+  const a = portaComOrigem([nossa(5)]);
+  assert.equal(await processarEntrega(aviso, a.porta, novaMemoriaDaLida(), novaMemoriaDaEntrega(), 0), 'entregue');
+  assert.deepEqual(a.entregues, [5]);
+  const b = portaComOrigem([msg(3, { sourceId: `WAID:${AVISO_LID.keyId}` }), nossa(5)]);
+  assert.equal(await processarEntrega(aviso, b.porta, novaMemoriaDaLida(), novaMemoriaDaEntrega(), 0), 'entregue');
+  assert.deepEqual(b.entregues, [3]);
+  assert.deepEqual(b.chamadas.origem, [], 'o WAID já resolveu: sem consulta à Evolution');
+});
+
+test('origem: ambígua não marca nada e diz «ambigua»; a mensagem fora da janela não é marcada', async () => {
+  const a = portaComOrigem([nossa(1), nossa(2)]);
+  assert.equal(await processarEntrega(AVISO_LID, a.porta, novaMemoriaDaLida(), novaMemoriaDaEntrega(), 0), 'ambigua');
+  assert.deepEqual(a.entregues, []);
+  const b = portaComOrigem([nossa(1, { criadaEm: ENVIADA - 3600 })]);
+  assert.equal(await processarEntrega(AVISO_LID, b.porta, novaMemoriaDaLida(), novaMemoriaDaEntrega(), 0), 'nada-a-marcar');
+  assert.deepEqual(b.entregues, []);
+});
+
+test('origem: a Evolution fora do ar NÃO é silêncio — se nada marcou, o erro sobe (o log mostra); se o WAID resolveu, ele marca normalmente', async () => {
+  const falha = new Error('sem resposta da Evolution (TimeoutError)');
+  const a = portaComOrigem([nossa(1)], { erro: falha });
+  await assert.rejects(() => processarEntrega(AVISO_LID, a.porta, novaMemoriaDaLida(), novaMemoriaDaEntrega(), 0), /sem resposta da Evolution/);
+  assert.deepEqual(a.entregues, []);
+  const aviso = { instancia: 'parauapebas-unidade', telefone: '559499745062', keyId: AVISO_LID.keyId };
+  const b = portaComOrigem([msg(3, { sourceId: `WAID:${AVISO_LID.keyId}` })], { erro: falha });
+  assert.equal(await processarEntrega(aviso, b.porta, novaMemoriaDaLida(), novaMemoriaDaEntrega(), 0), 'entregue');
+  const c = portaComOrigem([nossa(1)], { erro: falha });
+  await assert.rejects(() => processarEntrega(aviso, c.porta, novaMemoriaDaLida(), novaMemoriaDaEntrega(), 0), /sem resposta da Evolution/);
+});
+
+test('origem: o WAID está na conversa e a mensagem já foi lida → NENHUMA outra de mesmo texto é marcada, e a Evolution nem é consultada (review)', async () => {
+  const aviso = { instancia: 'parauapebas-unidade', telefone: '559499745062', keyId: AVISO_LID.keyId };
+  const t = portaComOrigem([msg(3, { status: 'read', sourceId: `WAID:${AVISO_LID.keyId}` }), nossa(5)]);
+  assert.equal(await processarEntrega(aviso, t.porta, novaMemoriaDaLida(), novaMemoriaDaEntrega(), 0), 'nada-a-marcar');
+  assert.deepEqual(t.entregues, []);
+  assert.deepEqual(t.chamadas.origem, []);
+});
+
+test('origem: telefone que SÓ a Evolution deu e o Chatwoot não acha → segue para o WAID nas conversas recentes, como antes (review)', async () => {
+  const t = portaComOrigem([nossa(1), msg(2, { sourceId: `WAID:${AVISO_LID.keyId}` })], { alvo: null });
+  assert.equal(await processarEntrega(AVISO_LID, t.porta, novaMemoriaDaLida(), novaMemoriaDaEntrega(), 0), 'entregue');
+  assert.deepEqual(t.entregues, [1, 2]);
+  // já o telefone que VEIO no aviso e não achou conversa continua «sem-conversa»
+  const u = portaComOrigem([nossa(1)], { alvo: null });
+  assert.equal(await processarEntrega({ ...AVISO_LID, telefone: '559499745062' }, u.porta, novaMemoriaDaLida(), novaMemoriaDaEntrega(), 0), 'sem-conversa');
 });
