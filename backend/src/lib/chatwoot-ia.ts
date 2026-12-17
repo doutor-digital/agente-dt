@@ -38,6 +38,7 @@ import { noConviteDoCrm } from './chatwoot-convite-whatsapp.js';
 import { noAvisoDeConteudo } from './crm-avisos-conteudo/gancho.js';
 import { contextoDaContaDoEvento } from './crm-avisos-conteudo/portas.js';
 import { estadoDaTravaDeEtapa, naGuardaDeEtapa } from './chatwoot-etapa-guarda.js';
+import { naQualificacaoDoAgendado } from './chatwoot-qualificacao-do-agendado.js';
 import { anexosDaMensagem } from './crm-avisos-conteudo/regras.js';
 import { notaDoAnuncio, portasDaNota, type PortasDaNota } from './chatwoot-anuncio.js';
 import { transcribeAudio } from '../services/transcription.service.js';
@@ -1744,6 +1745,8 @@ export function eventoChatwootHandler(req: Request, res: Response): void {
   }
   // GUARDA DA ETAPA (chave `chatwoot-trava-etapa`, nasce desligada): a equipe mudou a etapa por um caminho sem a trava da tela e faltam os dados dela → volta a etapa e deixa a nota (em «só no papel» só o log). Nunca lança.
   void naGuardaDeEtapa(req.body, conta, { contexto: contextoDaContaDoEvento });
+  // a equipe marcou «Agendado» (menu ou quadro) com a Qualificação vazia → «Quente» (chatwoot-qualificacao-do-agendado.ts). Nunca lança.
+  void naQualificacaoDoAgendado(req.body, conta, { contexto: contextoDaContaDoEvento });
   if (etq) return;
   // o código do anúncio: o referral que o Chatwoot já traz na mensagem, ou (sem ele) o que o Kapso diz — guarda e aplica (kapso-referral.ts)
   const consultar = mensagemParaConsultar(req.body, caixasCloudDaAutomacao('chatwoot-origem'));

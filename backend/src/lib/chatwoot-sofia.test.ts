@@ -385,22 +385,25 @@ test('Pix do sinal que NÃO sai no ligado: vira aviso à equipe (etiqueta + nota
   assert.match(chat.notas[0]!, /o Pix do sinal não saiu\. Motivo: o Asaas recusou/);
 });
 
-test('mover_etapa: só as etapas da Sofia; Perdido exige motivo da lista; etapa protegida não muda; seco não grava', async () => {
+test('mover_etapa: só as etapas da Sofia; Frio e Perdido exigem motivo da lista; etapa protegida não muda; seco não grava', async () => {
   const m = montar('ligado', { etapa: 'Sofia qualifica' });
   assert.match(await m.por('mover_etapa').invoke({ etapa: 'Perdido' }), /exige motivo_nao_agendamento/);
   assert.match(await m.por('mover_etapa').invoke({ etapa: 'Perdido', motivo_nao_agendamento: 'inventado' }), /exige motivo_nao_agendamento/);
   assert.equal(m.chat.escreveu(), 0);
+  // Perdido esfria também a qualificação (a decisão do modelo; o sistema não passa por cima na mesma rodada)
   assert.match(await m.por('mover_etapa').invoke({ etapa: 'Perdido', motivo_nao_agendamento: 'Preço' }), /Etapa → Perdido/);
-  assert.deepEqual(m.chat.gravados, [{ etapa: 'Perdido', motivo_nao_agendamento: 'Preço' }]);
+  assert.deepEqual(m.chat.gravados, [{ etapa: 'Perdido', motivo_nao_agendamento: 'Preço', qualificacao: 'Frio' }]);
+  assert.equal(m.estado.qualificouNoTurno, true);
   // 'Agendado' / 'Esperando humano' nem passam pelo esquema
   await assert.rejects(() => m.por('mover_etapa').invoke({ etapa: 'Agendado' }));
   // protegida
   const p = montar('ligado', { etapa: 'Agendado' });
-  assert.match(await p.por('mover_etapa').invoke({ etapa: 'Frio' }), /RECUSADO: esta conversa está em «Agendado»/);
+  assert.match(await p.por('mover_etapa').invoke({ etapa: 'Frio', motivo_nao_agendamento: 'Sem tempo' }), /RECUSADO: esta conversa está em «Agendado»/);
   assert.equal(p.chat.escreveu(), 0);
-  // seco
+  // Frio SEM motivo é recusado (a auditoria de 17/12: Frio sem motivo); no seco também
   const s = montar('seco', { etapa: 'Sofia qualifica' });
-  assert.match(await s.por('mover_etapa').invoke({ etapa: 'Frio' }), /^\[SECO\] Etapa → Frio/);
+  assert.match(await s.por('mover_etapa').invoke({ etapa: 'Frio' }), /RECUSADO: «Frio» exige motivo_nao_agendamento/);
+  assert.match(await s.por('mover_etapa').invoke({ etapa: 'Frio', motivo_nao_agendamento: 'Sem tempo' }), /^\[SECO\] Etapa → Frio/);
   assert.equal(s.chat.escreveu(), 0);
 });
 
@@ -711,7 +714,7 @@ test('com as ferramentas REAIS montadas (sem Kommo): o conjunto, o sinal só em 
   const com = montarReal(unidade());
   assert.deepEqual(
     com.map((t) => t.name).sort(),
-    ['agendar_consulta', 'aplicar_tag', 'buscar_paciente', 'cadastrar_paciente', 'cancelar_consulta', 'consultar_horarios', 'gerar_sinal_pix', 'mover_etapa', 'pausar_ia', 'registrar_qualificacao', 'remarcar_consulta'],
+    ['agendar_consulta', 'aplicar_tag', 'buscar_paciente', 'cadastrar_paciente', 'cancelar_consulta', 'consultar_horarios', 'gerar_sinal_pix', 'mover_etapa', 'pausar_ia', 'registrar_dados_do_paciente', 'registrar_nome_do_paciente', 'registrar_qualificacao', 'remarcar_consulta'],
   );
   assert.ok(!montarReal(unidade({ sinalPixCentavos: null })).some((t) => t.name === 'gerar_sinal_pix'));
   for (const t of com) assert.ok(!('leadId' in ((t.schema as unknown as { shape?: Record<string, unknown> }).shape ?? {})), `${t.name} mostra leadId ao modelo`);
