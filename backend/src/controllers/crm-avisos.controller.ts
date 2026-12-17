@@ -79,7 +79,7 @@ export async function avisosLidoHandler(req: Request, res: Response): Promise<vo
   const corpo = (req.body ?? {}) as { ids?: unknown; tudo?: unknown };
   try {
     if (corpo.tudo === true) {
-      await portaDosAvisos.marcarTudo(r.conta, r.q.usuarioId);
+      await portaDosAvisos.marcarTudo(r.conta, r.q);
       res.json({ ok: true });
       return;
     }

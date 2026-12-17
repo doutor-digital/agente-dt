@@ -64,7 +64,7 @@ const SINO_JS = String.raw`(function(){
   if (window.top !== window || window.__sinoDD) return; window.__sinoDD = 1;
   var AGENTE = __AGENTE__, CONTAS = __CONTAS__, NS = 'http://www.w3.org/2000/svg';
   var CICLO_MS = 30000, TETO_MS = 20000, TOAST_MS = 6000;
-  var estado = { avisos: [], naoLidos: 0, papel: '', ok: false, filtro: 'Tudo', aberto: false, iniciou: false, vistos: {}, morto: false, conta: null };
+  var estado = { avisos: [], naoLidos: 0, papel: '', ok: false, filtro: 'Tudo', aberto: false, iniciou: false, vistos: {}, morto: false, conta: null, gen: 0 };
   var item = null, painel = null, timer = null;
 
   function sessao(){
@@ -132,6 +132,7 @@ const SINO_JS = String.raw`(function(){
   }
   function desenhar(){
     if (!painel) return;
+    var antes = painel.querySelector('.lista'), rolagem = antes ? antes.scrollTop : 0;
     while (painel.firstChild) painel.removeChild(painel.firstChild);
     var cab = el('div', 'cab'); cab.appendChild(el('h2', '', 'Avisos'));
     var ac = el('div', 'acoes');
@@ -150,7 +151,7 @@ const SINO_JS = String.raw`(function(){
       lista.appendChild(el('div', 'sec', ordem[o]));
       for (var j = 0; j < arr.length; j++) lista.appendChild(linha(arr[j]));
     }
-    painel.appendChild(lista);
+    painel.appendChild(lista); lista.scrollTop = rolagem; // refazer o painel (a cada consulta, filtro ou «lido») não joga a lista de volta ao topo
     var pe = el('div', 'pe'); pe.appendChild(el('span', '', 'Avisos somem depois de 7 dias.'));
     if (typeof Notification === 'function' && Notification.permission === 'default') { var n = el('button', 'lnk', 'Ativar avisos do navegador'); n.type = 'button'; n.setAttribute('data-sn-notificar', '1'); pe.appendChild(n); }
     var som = el('button', 'lnk', somLigado() ? 'Som: ligado' : 'Som: desligado'); som.type = 'button'; som.setAttribute('data-sn-som', '1'); pe.appendChild(som);
@@ -218,7 +219,9 @@ const SINO_JS = String.raw`(function(){
   }
   function consultar(){
     if (!ligado()) return;
+    var gen = estado.gen;
     pedir('GET', '/api/public/avisos').then(function(r){
+      if (gen !== estado.gen) return; // a resposta é de outra conta (trocou de clínica no meio): descarta
       if (r.status === 404) { estado.morto = true; limpar(); return; }
       if (r.status !== 200 || !r.j || !Array.isArray(r.j.avisos)) { estado.ok = false; return; }
       var novos = estado.iniciou ? novosUrgentes(r.j.avisos) : [];
@@ -295,7 +298,7 @@ const SINO_JS = String.raw`(function(){
       if (!ligado()) { if (item) { var morto = estado.morto; limpar(); estado.iniciou = false; estado.vistos = {}; estado.morto = morto; } return; }
       var h = document.documentElement; if (!h.hasAttribute('data-dd-sino')) h.setAttribute('data-dd-sino', '1');
       // trocou de clínica (outra conta) sem recarregar a página: começa do zero (aviso de uma conta nunca aparece na outra)
-      var c = contaDaUrl(); if (c !== estado.conta) { estado.conta = c; estado.avisos = []; estado.naoLidos = 0; estado.iniciou = false; estado.vistos = {}; estado.ok = false; if (item) { bolinha(); if (estado.aberto) desenhar(); if (timer) consultar(); } }
+      var c = contaDaUrl(); if (c !== estado.conta) { estado.conta = c; estado.gen++; estado.avisos = []; estado.naoLidos = 0; estado.iniciou = false; estado.vistos = {}; estado.ok = false; if (item) { bolinha(); if (estado.aberto) desenhar(); if (timer) consultar(); } }
       criar(); posicionar();
       if (!timer) { timer = setInterval(consultar, CICLO_MS); consultar(); }
     } catch (e) {}

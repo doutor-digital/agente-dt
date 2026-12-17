@@ -61,7 +61,7 @@ test('CSS: tudo sob html[data-dd-sino] (só existe com o bloco ligado), claro e 
 type Ev = Record<string, unknown>;
 class El {
   filhos: El[] = []; atrs: Record<string, string> = {}; pai: El | null = null; className = ''; hidden = false; type = ''; style: Record<string, string> = {}; ouv: Record<string, Array<(e: Ev) => void>> = {};
-  private _t = ''; constructor(public tag: string) {}
+  scrollTop = 0; private _t = ''; constructor(public tag: string) {}
   get parentNode() { return this.pai; }
   get firstChild() { return this.filhos[0] ?? null; }
   get lastElementChild() { return this.filhos[this.filhos.length - 1] ?? null; }
@@ -79,7 +79,7 @@ class El {
   casa(sel: string): boolean { const m = /^\[([\w-]+)(?:="([^"]*)")?\]$/.exec(sel); if (!m) return false; const v = this.atrs[m[1]!]; return v !== undefined && (m[2] === undefined || v === m[2]); }
   closest(sel: string): El | null { for (let n: El | null = this; n; n = n.pai) if (n.casa(sel)) return n; return null; }
   todos(): El[] { return [this, ...this.filhos.flatMap((f) => f.todos())]; }
-  querySelector(sel: string): El | null { return this.todos().slice(1).find((e) => e.casa(sel)) ?? null; }
+  querySelector(sel: string): El | null { return this.todos().slice(1).find((e) => e.casa(sel) || (sel === '.lista' && e.className === 'lista')) ?? null; }
   querySelectorAll(sel: string): El[] { return this.todos().slice(1).filter((e) => e.casa(sel)); }
   getBoundingClientRect() { return { left: 0, top: this.tag === 'section' ? 846 : 0, right: 64, width: 64, height: 53 }; }
   /** dispara no alvo e sobe pelos pais (como o navegador) */
@@ -212,6 +212,23 @@ test('404 «desligado»: o bloco some (ícone, painel, atributo) e para de consu
   off.passada(); assert.equal(sino(off), null, 'e não volta na passada seguinte');
   const ruim = cena({ avisos: [] }); await ruim.tick(); ruim.status = 500; await ruim.consulta(); sino(ruim)!.clicar();
   assert.ok(painel(ruim).textContent.includes('Nenhum aviso aqui') || painel(ruim).textContent.includes('Não consegui ler os avisos agora.'));
+});
+
+test('resposta atrasada da conta ANTIGA (trocou de clínica no meio) é descartada: nada de toast nem de aviso de outra clínica', async () => {
+  const c = cena({ avisos: [aviso('a1')] }); await c.tick();
+  const guardada: Array<(v: unknown) => void> = []; (c.ctx as any).fetch = () => new Promise((res) => guardada.push(res));
+  await c.consulta(); // consulta da conta 1 fica pendente
+  (c.ctx.location as { pathname: string }).pathname = '/app/accounts/2/dashboard'; c.passada(); await c.tick();
+  guardada[0]!({ status: 200, json: () => Promise.resolve({ avisos: [aviso('velho')], naoLidos: 1, papel: 'atendente' }) }); await c.tick();
+  assert.equal(c.body.querySelector('[data-dd-sino-toast]'), null); assert.equal(sino(c)!.querySelector('[data-dd-sino-bolinha]'), null, 'a bolinha não mostra aviso da outra clínica');
+});
+
+test('refazer o painel (consulta, filtro, «lido») mantém a posição da rolagem da lista', async () => {
+  const c = cena({ avisos: [aviso('a1'), aviso('a2')] }); await c.tick(); sino(c)!.clicar();
+  (painel(c).querySelector('.lista') as unknown as { scrollTop: number }).scrollTop = 0; // o fake guarda o que for posto
+  const lista = () => painel(c).todos().find((e) => e.className === 'lista')! as unknown as { scrollTop: number };
+  lista().scrollTop = 120; c.resposta = { avisos: [aviso('a1'), aviso('a2'), aviso('a3')], naoLidos: 3, papel: 'atendente' }; await c.consulta();
+  assert.equal(lista().scrollTop, 120);
 });
 
 test('troca de conta no meio (SPA) recomeça do zero; sair do modo WhatsApp remove tudo', async () => {

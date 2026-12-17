@@ -49,7 +49,7 @@ function preparar(contas: string | null = '1', ajuste: Partial<typeof cw> = {}) 
   listados = []; lidos = [];
   portaDosAvisos.listar = (async (conta: number, q: unknown) => { listados.push({ conta, q }); return { avisos: [{ id: 'a1', titulo: 'x' }], naoLidos: 1 }; }) as never;
   portaDosAvisos.marcarLidos = (async (conta: number, q: unknown, ids: readonly string[]) => { lidos.push({ conta, q, ids }); return ids.length; }) as never;
-  portaDosAvisos.marcarTudo = (async (conta: number, usuario: number) => { lidos.push({ conta, usuario, tudo: true }); }) as never;
+  portaDosAvisos.marcarTudo = (async (conta: number, q: any) => { lidos.push({ conta, usuario: q.usuarioId, tudo: true }); }) as never;
   portaDosAvisos.caixas = real.caixas;
 }
 

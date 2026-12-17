@@ -46,7 +46,7 @@ test('NÃO ENVIADA: o caso real (130472, conversa 3106) vira aviso urgente com o
   const [a] = detectar(real);
   assert.equal(a!.tipo, 'nao_enviada'); assert.equal(a!.urgente, true); assert.equal(a!.titulo, 'Mensagem não enviada');
   assert.match(a!.texto, /grupo de teste/); assert.ok(a!.texto.endsWith('24 horas.'), 'só a 1ª frase do motivo: ' + a!.texto);
-  assert.equal(a!.chave, 'nao_enviada:3106:63115'); assert.equal(a!.contatoNome, 'Cleia R.'); assert.equal(a!.conversaId, 3106); assert.equal(a!.caixaId, 10);
+  assert.equal(a!.chave, 'nao_enviada:3106:63115:falhou'); assert.equal(a!.contatoNome, 'Cleia R.'); assert.equal(a!.conversaId, 3106); assert.equal(a!.caixaId, 10);
   assert.ok(!/\d{8,}/.test(JSON.stringify(a)), 'nenhum telefone');
   const falha = (extra: Record<string, unknown>) => conversa({}, { id: 1, message_type: 1, private: false, status: 'failed', created_at: seg(20 * MIN), ...extra });
   assert.deepEqual(tipos(detectar(falha({ message_type: 0 }))), [], 'mensagem DO paciente que «falhou» não é nossa');
@@ -60,6 +60,7 @@ test('NÃO ENVIADA sem confirmação: só em caixa OFICIAL, depois de 5 min, e n
   const [a] = detectar(sem('Channel::Whatsapp', 6));
   assert.deepEqual([a!.tipo, a!.urgente, a!.titulo], ['nao_enviada', false, 'Mensagem sem confirmação de entrega']);
   assert.match(a!.texto, /ainda não confirmou a entrega/);
+  assert.equal(a!.chave, 'nao_enviada:3106:2:sem_confirmacao', 'a chave leva a variante: quando a Meta devolver o erro, o aviso urgente é OUTRO e não é engolido pelo antigo');
   assert.deepEqual(tipos(detectar(sem('Channel::Whatsapp', 3))), [], 'ainda dentro da carência');
   assert.deepEqual(tipos(detectar(sem('Channel::Api', 30))), [], 'Evolution («Não oficial») nunca devolve source_id: não marca');
 });
@@ -88,7 +89,7 @@ test('SOFIA PASSOU: etiqueta esperando-humano (ou etapa) com movimento nos últi
   assert.deepEqual([a!.tipo, a!.titulo, a!.urgente, a!.atribuidoId], ['sofia_passou', 'Sofia passou para a equipe', true, null]);
   assert.equal(a!.chave, 'sofia_passou:3106:2026-12-17');
   const [d] = detectar(conversa({ labels: ['esperando-humano'], meta: { channel: 'Channel::Whatsapp', sender: { name: 'Ana' }, assignee: { id: 9 } } }));
-  assert.deepEqual([d!.titulo, d!.atribuidoId], ['Sofia passou para você', 9]);
+  assert.deepEqual([d!.titulo, d!.atribuidoId], ['Sofia passou para a equipe', 9], 'título neutro (a gerente e a Doutor Digital veem o mesmo aviso); o dono vai no atribuidoId');
   assert.deepEqual(tipos(detectar(conversa({ custom_attributes: { etapa: 'Esperando humano' } }))), ['sofia_passou']);
   assert.deepEqual(tipos(detectar(conversa({ labels: ['ia-pausada'] }))), [], 'a pausa sozinha é a equipe que assumiu pelo celular: não é Sofia passando');
   assert.deepEqual(tipos(detectar(conversa({ labels: ['esperando-humano'], last_activity_at: seg(3 * 3_600_000) }))), [], 'parada há horas: é passado');

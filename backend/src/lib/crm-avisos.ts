@@ -170,7 +170,7 @@ export function detectar(c: ConversaVarrida, contaId: number, agoraMs: number, f
     const oficial = c.canal === 'Channel::Whatsapp';
     const sem = !u.falhou && oficial && u.semConfirmacao && agoraSeg - u.criadaEmSeg > NAO_SAIU_SEM_CONFIRMACAO_MS / 1000;
     if (u.falhou || sem) {
-      saida.push({ ...base, tipo: 'nao_enviada', grupo: 'pacientes', urgente: u.falhou, titulo: u.falhou ? 'Mensagem não enviada' : 'Mensagem sem confirmação de entrega', texto: primeiraFrase(motivoDaFalha(u.erro ?? '', u.falhou).porque), chave: k('nao_enviada', u.id), ocorridoEm: new Date(u.criadaEmSeg * 1000) });
+      saida.push({ ...base, tipo: 'nao_enviada', grupo: 'pacientes', urgente: u.falhou, titulo: u.falhou ? 'Mensagem não enviada' : 'Mensagem sem confirmação de entrega', texto: primeiraFrase(motivoDaFalha(u.erro ?? '', u.falhou).porque), chave: k('nao_enviada', u.id, u.falhou ? 'falhou' : 'sem_confirmacao'), ocorridoEm: new Date(u.criadaEmSeg * 1000) });
     }
   }
 
@@ -187,7 +187,8 @@ export function detectar(c: ConversaVarrida, contaId: number, agoraMs: number, f
   if (passou && c.atividadeEmSeg > 0 && agoraMs - c.atividadeEmSeg * 1000 <= SOFIA_JANELA_MS) {
     saida.push({
       ...base, tipo: 'sofia_passou', grupo: 'pacientes', urgente: true,
-      titulo: c.atribuidoId ? 'Sofia passou para você' : 'Sofia passou para a equipe',
+      // título neutro: o mesmo aviso é visto pela atendente, pela gerente e pela Doutor Digital
+      titulo: 'Sofia passou para a equipe',
       texto: 'A conversa está esperando uma pessoa da equipe.',
       chave: k('sofia_passou', relogioNoFuso(agoraMs, fuso).dia), ocorridoEm: new Date(c.atividadeEmSeg * 1000),
     });

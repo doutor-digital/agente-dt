@@ -11,9 +11,22 @@ export const MAX_NA_LISTA = 100;
 /** Teto de avisos gravados por conta por rodada: se um defeito soltar tudo de uma vez, vaza só um pouco. */
 export const MAX_POR_RODADA = 200;
 
-/** Grava os avisos novos. O mesmo fato (conta + chave) nunca duplica. Devolve quantos entraram. */
+/**
+ * Grava os avisos novos. O mesmo fato (conta + chave) nunca duplica. Devolve quantos entraram.
+ * O teto por rodada vale para o que é NOVO (a varredura repete a cada minuto todo fato ainda válido: contar os já gravados esconderia os novos). Se a conversa mudou de dono ou de caixa
+ * desde que o aviso nasceu, o aviso acompanha (a visibilidade da atendente depende disso).
+ */
 export async function gravarAvisos(contaId: number, avisos: readonly NovoAviso[]): Promise<number> {
-  const lote = avisos.slice(0, MAX_POR_RODADA);
+  if (!avisos.length) return 0;
+  const existentes = await prisma.crmAviso.findMany({ where: { contaId, chave: { in: avisos.map((a) => a.chave) } }, select: { chave: true, atribuidoId: true, caixaId: true } });
+  const jaTem = new Map(existentes.map((e) => [e.chave, e]));
+  for (const a of avisos) {
+    const e = jaTem.get(a.chave);
+    if (e && (e.atribuidoId !== a.atribuidoId || e.caixaId !== a.caixaId)) {
+      await prisma.crmAviso.update({ where: { contaId_chave: { contaId, chave: a.chave } }, data: { atribuidoId: a.atribuidoId, caixaId: a.caixaId } });
+    }
+  }
+  const lote = avisos.filter((a) => !jaTem.has(a.chave)).slice(0, MAX_POR_RODADA);
   if (!lote.length) return 0;
   const r = await prisma.crmAviso.createMany({
     data: lote.map((a) => ({
@@ -40,7 +53,12 @@ export async function listarAvisos(contaId: number, q: QuemVe, agoraMs: number =
     id: l.id, tipo: l.tipo, grupo: l.grupo, urgente: l.urgente, titulo: l.titulo, texto: l.texto, contato: l.contatoNome, conversa: l.conversaId, conta: l.contaId,
     ocorridoEm: l.ocorridoEm.toISOString(), criadoEm: l.criadoEm.toISOString(), lido: estaLido(l.criadoEm, ate.get(l.contaId) ?? null, l.lidos.length > 0),
   }));
-  return { avisos, naoLidos: avisos.filter((a) => !a.lido).length };
+  // a bolinha conta no banco (a lista mostra só os 100 mais novos): não lido = depois do «marcar tudo» da pessoa e ainda sem «lido» dela
+  const marcaDaConta = ate.get(contaId) ?? marcas.find((m) => m.usuarioId === q.usuarioId)?.lidoAte ?? null;
+  const naoLidos = await prisma.crmAviso.count({
+    where: { AND: [filtroDeVisibilidade(contaId, q, agoraMs) as never, ...(marcaDaConta ? [{ criadoEm: { gt: marcaDaConta } }] : []), { lidos: { none: { usuarioId: q.usuarioId } } }] },
+  });
+  return { avisos, naoLidos };
 }
 
 /** A pessoa leu estes avisos (só os ids que existem e que ELA pode ver). Devolve quantos marcou. */
@@ -54,6 +72,9 @@ export async function marcarLidos(contaId: number, q: QuemVe, ids: readonly stri
 }
 
 /** «Marcar tudo como lido»: tudo o que nasceu até agora, nesta conta, passa a contar como lido para a pessoa. */
-export async function marcarTudoComoLido(contaId: number, usuarioId: number, agora: Date = new Date()): Promise<void> {
-  await prisma.crmAvisoMarca.upsert({ where: { contaId_usuarioId: { contaId, usuarioId } }, create: { contaId, usuarioId, lidoAte: agora }, update: { lidoAte: agora } });
+export async function marcarTudoComoLido(contaId: number, q: QuemVe, agora: Date = new Date()): Promise<void> {
+  // a Doutor Digital também vê o Sistema de OUTRAS contas: o «tudo» vale para todas as contas que a lista dela mostra
+  const contas = new Set<number>([contaId]);
+  if (q.papel === 'dd') for (const l of await prisma.crmAviso.findMany({ where: filtroDeVisibilidade(contaId, q, agora.getTime()) as never, distinct: ['contaId'], select: { contaId: true } })) contas.add(l.contaId);
+  for (const c of contas) await prisma.crmAvisoMarca.upsert({ where: { contaId_usuarioId: { contaId: c, usuarioId: q.usuarioId } }, create: { contaId: c, usuarioId: q.usuarioId, lidoAte: agora }, update: { lidoAte: agora } });
 }

@@ -75,6 +75,17 @@ export async function varrerConta(contaId: number, p: PortasDaVarredura): Promis
   return { lidas, novos };
 }
 
+/** Páginas de 25 da busca por atributo, até a página vir incompleta (teto de 6: 150 conversas «para retomar hoje» já passam de qualquer rotina). */
+export async function paginarFiltro(pagina: (n: number) => Promise<unknown[]>, max = 6, tamanho = 25): Promise<unknown[]> {
+  const todas: unknown[] = [];
+  for (let n = 1; n <= max; n++) {
+    const p = await pagina(n);
+    todas.push(...p);
+    if (p.length < tamanho) break;
+  }
+  return todas;
+}
+
 /** Quando cada conta foi consultada pelo «retomar hoje» (a cada 10 min bastam: o atributo muda devagar). */
 const retomarConsultadoEm = new Map<number, number>();
 const RETOMAR_CADA_MS = 10 * 60_000;
@@ -94,9 +105,11 @@ function portasReais(ctxBase: ContextoChatwoot, fusos: Map<string, string>): Por
           { attribute_key: 'retomar_em', filter_operator: 'equal_to', values: [dia], query_operator: null },
         ],
       };
-      const r = (await chamar(ctx, 'POST', 'conversations/filter', { corpo: filtro, query: { page: '1' }, baixa: true, origem: 'avisos' })) as { payload?: unknown; data?: { payload?: unknown } } | null;
-      const lista = r?.payload ?? r?.data?.payload;
-      return Array.isArray(lista) ? lista : [];
+      return paginarFiltro(async (n) => {
+        const r = (await chamar(ctx, 'POST', 'conversations/filter', { corpo: filtro, query: { page: String(n) }, baixa: true, origem: 'avisos' })) as { payload?: unknown; data?: { payload?: unknown } } | null;
+        const lista = r?.payload ?? r?.data?.payload;
+        return Array.isArray(lista) ? lista : [];
+      });
     },
     async pagina(contaId, n) {
       const ctx = contextoDaContaPorId(ctxBase, contaId);

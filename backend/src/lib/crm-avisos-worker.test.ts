@@ -76,18 +76,39 @@ test('payload estranho no meio da página é ignorado, não derruba a conta', as
   assert.deepEqual(await varrerConta(7, p), { lidas: 1, novos: 1 });
 });
 
-test('o banco grava no máximo MAX_POR_RODADA por rodada (um defeito não solta tudo de uma vez)', async () => {
+test('o banco: o teto por rodada vale para o que é NOVO (os já gravados não o consomem); mudou o dono ou a caixa, o aviso acompanha; nada novo = nenhuma gravação', async () => {
   assert.ok(MAX_POR_RODADA <= 200 && MAX_POR_RODADA > 0);
-  const { crmAviso } = (await import('./prisma.js')).prisma as unknown as { crmAviso: { createMany: (a: { data: unknown[] }) => Promise<{ count: number }> } };
-  const orig = crmAviso.createMany; let recebidos = 0;
-  crmAviso.createMany = async (a) => { recebidos = a.data.length; return { count: a.data.length }; };
+  const { crmAviso } = (await import('./prisma.js')).prisma as unknown as { crmAviso: Record<string, (a: any) => Promise<any>> };
+  const orig = { createMany: crmAviso.createMany, findMany: crmAviso.findMany, update: crmAviso.update };
+  const mk = (i: number, extra: Record<string, unknown> = {}) => ({ tipo: 'esperando', grupo: 'pacientes' as const, alcance: 'equipe' as const, urgente: true, titulo: 't', texto: 'x', contatoNome: null, caixaId: 1, conversaId: i, atribuidoId: null, chave: 'k' + i, ocorridoEm: new Date(), ...extra });
+  let recebidos: string[] = []; const atualizados: any[] = [];
+  crmAviso.createMany = async (a) => { recebidos = a.data.map((d: any) => d.chave); return { count: a.data.length }; };
+  crmAviso.update = async (a) => { atualizados.push(a); return {}; };
   try {
     const { gravarAvisos } = await import('./crm-avisos-banco.js');
-    const muitos = Array.from({ length: 500 }, (_, i) => ({ tipo: 'esperando', grupo: 'pacientes' as const, alcance: 'equipe' as const, urgente: true, titulo: 't', texto: 'x', contatoNome: null, caixaId: 1, conversaId: i, atribuidoId: null, chave: 'k' + i, ocorridoEm: new Date() }));
-    assert.equal(await gravarAvisos(1, muitos), MAX_POR_RODADA);
-    assert.equal(recebidos, MAX_POR_RODADA);
+    // 250 já gravados + 300 novos: o teto corta SÓ os novos
+    const antigos = Array.from({ length: 250 }, (_, i) => mk(i));
+    const novos = Array.from({ length: 300 }, (_, i) => mk(1000 + i));
+    crmAviso.findMany = async () => antigos.map((a) => ({ chave: a.chave, atribuidoId: null, caixaId: 1 }));
+    assert.equal(await gravarAvisos(1, [...antigos, ...novos]), MAX_POR_RODADA);
+    assert.equal(recebidos.length, MAX_POR_RODADA); assert.ok(recebidos.every((k) => Number(k.slice(1)) >= 1000), 'só os novos vão ao banco');
+    assert.deepEqual(atualizados, [], 'ninguém mudou de dono');
+    // a conversa mudou de dono e de caixa: o aviso acompanha
+    recebidos = []; crmAviso.findMany = async () => [{ chave: 'k1', atribuidoId: null, caixaId: 1 }];
+    assert.equal(await gravarAvisos(1, [mk(1, { atribuidoId: 7, caixaId: 2 })]), 0);
+    assert.deepEqual(atualizados.map((a: any) => [a.where, a.data]), [[{ contaId_chave: { contaId: 1, chave: 'k1' } }, { atribuidoId: 7, caixaId: 2 }]]); assert.deepEqual(recebidos, []);
     assert.equal(await gravarAvisos(1, []), 0);
-  } finally { crmAviso.createMany = orig; }
+  } finally { Object.assign(crmAviso, orig); }
+});
+
+test('paginarFiltro: lê até a página vir incompleta, com teto; página vazia encerra', async () => {
+  const { paginarFiltro } = await import('./crm-avisos-worker.js');
+  const cheia = Array.from({ length: 25 }, (_, i) => i);
+  const vistos: number[] = [];
+  assert.equal((await paginarFiltro(async (n) => { vistos.push(n); return n < 3 ? cheia : [1, 2]; })).length, 52);
+  assert.deepEqual(vistos, [1, 2, 3]);
+  const v2: number[] = []; await paginarFiltro(async (n) => { v2.push(n); return cheia; }, 4); assert.deepEqual(v2, [1, 2, 3, 4], 'teto');
+  assert.deepEqual(await paginarFiltro(async () => []), []);
 });
 
 test('chave por conta: sem CRM_AVISOS_CONTAS o worker não sobe', async () => {
