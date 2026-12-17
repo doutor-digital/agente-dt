@@ -376,7 +376,8 @@ const JANELAS: Record<Cumprimento, Array<[number, number]>> = {
 const ATE_ONDE_E_SAUDACAO = 40;
 /** Palavra imediatamente antes que faz dele despedida/desejo ("Tenha uma boa noite", "um bom dia pra você", "te desejo boa tarde"). */
 const ANTES_DE_DESPEDIDA = /(?:^|\s)(?:tenha|tenham|desejo|desejamos|deseje|um|uma|otimo|excelente)\s*$/;
-const CUMPRIMENTOS = /\b(bom dia|boa tarde|boa noite)\b/g;
+// fronteira de LETRA/número, não `\b`: «_boa tarde_» (itálico do WhatsApp) é saudação, e para o `\b` o sublinhado é letra
+const CUMPRIMENTOS = /(?<![a-z0-9])(bom dia|boa tarde|boa noite)(?![a-z0-9])/g;
 
 /**
  * Procura a saudação linha a linha: o cumprimento conta quando está perto do começo da linha (até `ATE_ONDE_E_SAUDACAO` caracteres antes,
@@ -409,15 +410,17 @@ export interface SaudacaoDoTexto {
 /**
  * TODAS as saudações do texto, na ordem, pela MESMA regra de `cumprimentoForaDeHora` (que fica com a primeira fora de hora): o conserto em
  * `agent/saudacao-pela-hora.ts` usa a lista para saber onde está o cumprimento e se há mais de um na mesma linha, sem refazer a regra.
+ * `ateOnde`: quantos caracteres antes do cumprimento, na linha, ainda o deixam ser saudação (padrão: o do detector, 40). A pergunta «o texto JÁ cumprimentou?» passa `Infinity`:
+ * «Olá, Carlos! Seja muito bem-vindo à Doutor Hérnia de Araguaína, boa tarde!» cumprimenta no fim da frase, e acrescentar outro na frente seria duplicar.
  */
-export function saudacoesDoTexto(texto: string): SaudacaoDoTexto[] {
+export function saudacoesDoTexto(texto: string, ateOnde: number = ATE_ONDE_E_SAUDACAO): SaudacaoDoTexto[] {
   const achadas: SaudacaoDoTexto[] = [];
   const linhas = semAcento(String(texto ?? '')).split('\n');
   for (let i = 0; i < linhas.length; i++) {
     const linha = linhas[i]!;
     for (const m of linha.matchAll(CUMPRIMENTOS)) {
       const antes = linha.slice(0, m.index).trimEnd();
-      if (antes.length > ATE_ONDE_E_SAUDACAO || ANTES_DE_DESPEDIDA.test(antes)) continue;
+      if (antes.length > ateOnde || ANTES_DE_DESPEDIDA.test(antes)) continue;
       achadas.push({ dito: m[1] as Cumprimento, linha: i, indiceNaLinha: m.index ?? 0, antes });
     }
   }

@@ -774,7 +774,7 @@ export interface PedidoDaSofia {
    */
   falasDoModelo?: Fala[];
   /**
-   * A clínica (equipe, Sofia ou mensagem automática, como o modelo de boas-vindas) já mandou mensagem pública nesta conversa, contada na conversa INTEIRA: `falas` começa sempre numa fala do paciente
+   * A clínica (equipe, Sofia ou mensagem automática, como o modelo de boas-vindas) já mandou mensagem pública nesta conversa, contada na PÁGINA de 20 mensagens que a rodada leu (template/tipo 3 incluso; não a conversa inteira): `falas` começa sempre numa fala do paciente
    * (`falasDaConversa` descarta o que a clínica mandou antes dela), então só ele sabe da saudação que veio antes. Ausente = vale o que `falas` mostra. Só a 1ª resposta sem cumprimento depende disto (`primeiraResposta`).
    */
   clinicaJaFalou?: boolean;

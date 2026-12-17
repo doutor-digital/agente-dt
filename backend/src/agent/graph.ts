@@ -2290,9 +2290,11 @@ export async function buildAgentGraph(
         // Marcou, remarcou, cancelou ou confirmou presença neste turno: a resposta é a única que o paciente recebe com o dia e a hora; o guardrail não a troca pela frase do passe
         // (turno de alerta) nem por «vou confirmar com a equipe» (marcador do roteiro). Vale em QUALQUER turno, não só no de alerta.
         consultaMarcada: consultaMarcadaNoTurno(doTurno),
-        // 1ª resposta da conversa (`isFirstTurn`, fixado no começo do turno): sem «Bom dia/Boa tarde/Boa noite» na abertura, a chave `saudacao-pela-hora` acrescenta o da hora local da unidade.
+        // 1ª resposta da conversa (`isFirstTurn`, fixado no começo do turno, E a clínica ainda não falou: `state.clinicaJaFalou` vem da rota oficial do Kommo, que `isFirstTurn` não enxerga porque
+        // a fala da equipe, o salesbot de boas-vindas e o aviso de fora do horário chegam no bloco <conversa_oficial> colado na fala do paciente, nunca como AIMessage): sem «Bom dia/Boa tarde/Boa noite»
+        // na abertura, a chave `saudacao-pela-hora` acrescenta o da hora local da unidade.
         // Recado nosso (aviso urgente, comprovante, mídia sem leitura, frase da trava) não é a fala da Sofia: não leva cumprimento. A régua e a cutucada não passam por aqui.
-        primeiraResposta: isFirstTurn && !passouPorSinal && !candidatoNoTurno && !respostaFixa && !trava,
+        primeiraResposta: isFirstTurn && !state.clinicaJaFalou && !passouPorSinal && !candidatoNoTurno && !respostaFixa && !trava,
       });
       // O que o guardrail devolve (correção ou texto de reserva) passa pela mesma trava do nome.
       const guard = { ...guardBruto, text: semDraSofiaNaDH(guardBruto.text, unit, rede) };

@@ -13,13 +13,15 @@ import { readFileSync } from 'node:fs';
 import { AIMessage, HumanMessage } from '@langchain/core/messages';
 import type { Unit } from '@prisma/client';
 
-import { garantirCumprimentoNaAbertura, ID_AUTOMACAO_SAUDACAO, registrarDaSaudacao, saudacaoNaDeclaracao, saudacaoSegueNoTexto } from './saudacao-pela-hora.js';
+import { garantirCumprimentoNaAbertura, ID_AUTOMACAO_SAUDACAO, registrarDaSaudacao, saudacaoNaDeclaracao, saudacaoSegueNoTexto, unidadePedeOlaComPeriodo } from './saudacao-pela-hora.js';
 import { aplicarGuardrail } from './guardrail.js';
 import { isFirstTurnDaConversa } from './graph.js';
 import { cumprimentoForaDeHora, saudacoesDoTexto } from '../lib/revisora-de-saida.js';
 import { _semearParaTeste } from '../lib/automacoes-estado.js';
 import { rodarSofiaDoChatwoot, type ConversaLida, type Fala, type PortaDoChatwoot } from '../lib/chatwoot-sofia.js';
 import type { Simulacao } from '../lib/so-no-papel.js';
+import { clinicaJaFalouNaPagina } from '../lib/chatwoot-ia.js';
+import { clinicaJaFalouNaConversa, normalizar, type MensagemOficial } from '../services/kommo-talks-normalizar.js';
 
 const h = (hora: number, min = 0) => ({ hora, min });
 
@@ -240,7 +242,7 @@ test('KOMMO: só a 1ª resposta do turno (nenhuma mensagem da IA antes) conta co
 
 test('KOMMO: o grafo passa `primeiraResposta` ao guardrail só na 1ª resposta e nunca em recado fixo; a declaração, o rastro e o registro seguem a mesma decisão', () => {
   const fonte = readFileSync(new URL('./graph.ts', import.meta.url), 'utf8');
-  assert.match(fonte, /primeiraResposta: isFirstTurn && !passouPorSinal && !candidatoNoTurno && !respostaFixa && !trava,/);
+  assert.match(fonte, /primeiraResposta: isFirstTurn && !state\.clinicaJaFalou && !passouPorSinal && !candidatoNoTurno && !respostaFixa && !trava,/);
   // só a chamada da resposta ao paciente: a verificação que decide se refaz a chamada final e a das outras rotas não passam
   assert.equal(fonte.split('primeiraResposta:').length - 1, 1, 'uma única chamada do grafo pede o cumprimento');
   // a declaração do responder recebe a decisão inteira (com o `motivo`), senão a inserção não chega nela
@@ -342,9 +344,9 @@ test('CRM novo: a clínica já falou ANTES da 1ª fala do paciente (modelo de bo
   );
   assert.equal(r!.resposta, SEM_CUMPRIMENTO);
   assert.equal(simuladas.filter((x) => x.automacao === ID_AUTOMACAO_SAUDACAO).length, 0);
-  // e quem monta o pedido (chatwoot-ia.ts) conta a clínica na conversa INTEIRA, não nas falas cortadas
+  // e quem monta o pedido (chatwoot-ia.ts) conta a clínica na página lida (template incluso), não nas falas cortadas
   const fonte = readFileSync(new URL('../lib/chatwoot-ia.ts', import.meta.url), 'utf8');
-  assert.match(fonte, /clinicaJaFalou: juntarFalas\(mensagens\)\.some\(\(f\) => f\.role === 'assistant'\),/);
+  assert.match(fonte, /clinicaJaFalou: clinicaJaFalouNaPagina\(mensagens\),/);
 });
 
 test('CRM novo, 1ª resposta que o modelo JÁ cumprimentou: nada muda e nada é gravado', async () => {
@@ -375,4 +377,232 @@ test('CRM novo, DESLIGADA: nada muda; CONTINUAÇÃO pedida pelo sistema (régua)
   const cont = await sofiaDoCrm('crm-cont', [{ role: 'user', content: FALA_DO_CASO }], 'Faz um tempinho que a gente não se fala. Ainda quer marcar?', { continuacao: 'retome a conversa' });
   assert.equal(cont.resposta, 'Faz um tempinho que a gente não se fala. Ainda quer marcar?');
   assert.deepEqual(cont.simuladas, []);
+});
+
+// ── a revisão do sênior (PR #827): Kommo com a clínica já falando, texto inteiro, Chatwoot tipo 3, Olá com período, nits ─────────────────
+
+const ana = (texto: string, nome = 'Ana'): MensagemOficial => ({ id: `e${texto.length}`, em: new Date('2026-12-09T17:00:00Z'), direcao: 'saida', autor: 'equipe', autorNome: nome, texto, anexo: null, status: null });
+const paciente = (texto: string): MensagemOficial => ({ id: `p${texto.length}`, em: new Date('2026-12-09T17:05:00Z'), direcao: 'entrada', autor: 'paciente', autorNome: '', texto, anexo: null, status: null });
+const PERGUNTA_DA_EQUIPE = 'Boa tarde! Tudo bem? Aqui é a Ana da Doutor Hérnia. Qual o seu nome?';
+const RESPOSTA_SEM_CUMPRIMENTO = 'Prazer, Maria! Dor na lombar atrapalha muito. Há quanto tempo?';
+
+test('KOMMO, o que o sênior reproduziu: a Equipe já disse «Boa tarde!» e a Sofia NÃO acrescenta outro; sem fala da clínica, acrescenta (os dois sentidos)', () => {
+  _semearParaTeste([{ slug: 'k-equipe', automacao: ID_AUTOMACAO_SAUDACAO, estado: 'ligado' }]);
+  const sofia = (msgs: MensagemOficial[] | null) => {
+    // o grafo de verdade: `isFirstTurn` (nenhuma AIMessage no estado) E a clínica ainda não falou
+    const primeira = isFirstTurnDaConversa([new HumanMessage(`<conversa_oficial>…</conversa_oficial>\n\nMaria, dor na lombar`)] as never) && !clinicaJaFalouNaConversa(msgs);
+    return aplicarGuardrail(RESPOSTA_SEM_CUMPRIMENTO, unidade('k-equipe'), { agora: TARDE, primeiraResposta: primeira }).text;
+  };
+  assert.equal(sofia([ana(PERGUNTA_DA_EQUIPE), paciente('Maria, dor na lombar')]), RESPOSTA_SEM_CUMPRIMENTO, 'a equipe já falou: nada muda');
+  assert.equal(sofia([paciente('Maria, dor na lombar')]), `Boa tarde! ${RESPOSTA_SEM_CUMPRIMENTO}`, 'só o paciente falou: acrescenta');
+});
+
+test('KOMMO: «a clínica já falou» é QUALQUER saída — equipe, celular da clínica, salesbot de boas-vindas, aviso de fora do horário — menos aviso do sistema e saída vazia', () => {
+  const lite = (texto: string): MensagemOficial => ({ ...ana(texto, 'WhatsApp Lite') });
+  const salesbot: MensagemOficial = { ...ana('Olá! Seja bem-vindo à clínica. Já já alguém te atende.', 'Salesbot'), autor: 'sofia' };
+  assert.equal(clinicaJaFalouNaConversa([paciente('Oi')]), false);
+  assert.equal(clinicaJaFalouNaConversa([]), false);
+  assert.equal(clinicaJaFalouNaConversa([ana('Oi, tudo bem?'), paciente('Oi')]), true, 'equipe humana');
+  assert.equal(clinicaJaFalouNaConversa([salesbot, paciente('Oi')]), true, 'salesbot de boas-vindas');
+  // DECISÃO: o aviso automático de «fora do horário» CONTA (o bloco <conversa_oficial> o esconde do prompt, mas ele é fala da clínica)
+  assert.equal(clinicaJaFalouNaConversa([paciente('Oi'), lite('Agradecemos o seu contato! Nosso atendimento é de segunda a sexta, das 8h às 18h.')]), true, 'fora do horário do app (Lite)');
+  assert.equal(clinicaJaFalouNaConversa([paciente('Oi'), ana('Estamos fora do horário de atendimento. Retornamos amanhã.', 'WhatsApp Business')]), true, 'fora do horário do app (Business)');
+  assert.equal(clinicaJaFalouNaConversa([paciente('Oi'), { ...ana('', 'Ana'), anexo: { tipo: 'voice', link: null } }]), true, 'áudio da equipe');
+  // não são fala de ninguém
+  assert.equal(clinicaJaFalouNaConversa([paciente('Oi'), lite("'messageContextInfo' is not yet supported")]), false, 'aviso do sistema');
+  assert.equal(clinicaJaFalouNaConversa([paciente('Oi'), ana('Unable to open this message')]), false, 'aviso do sistema');
+  assert.equal(clinicaJaFalouNaConversa([paciente('Oi'), ana('')]), false, 'saída vazia');
+  // leitura da rota oficial falhou: não se sabe, e um segundo «Boa tarde» é pior que nenhum
+  assert.equal(clinicaJaFalouNaConversa(null), true);
+  assert.equal(clinicaJaFalouNaConversa(undefined), true);
+});
+
+test('KOMMO: a lista que sai do Kommo de verdade (normalizar) — a mensagem da equipe e a do salesbot entram; o paciente sozinho não', () => {
+  const crua = (id: number, type: 'incoming' | 'outgoing', nome: string, autorTipo: string, text: string) => ({ id, type, text, created_at: 1_765_300_000 + id, author: { name: nome, type: autorTipo } }) as never;
+  assert.equal(clinicaJaFalouNaConversa(normalizar([crua(1, 'incoming', 'Maria', 'external', 'Oi')])), false);
+  assert.equal(clinicaJaFalouNaConversa(normalizar([crua(1, 'outgoing', 'Ana', 'user', PERGUNTA_DA_EQUIPE), crua(2, 'incoming', 'Maria', 'external', 'Maria, dor na lombar')])), true);
+  assert.equal(clinicaJaFalouNaConversa(normalizar([crua(1, 'outgoing', 'Salesbot', 'bot', 'Seja bem-vindo!'), crua(2, 'incoming', 'Maria', 'external', 'Oi')])), true);
+});
+
+test('KOMMO: o webhook e o salesbot passam `clinicaJaFalou` ao grafo (lido da conversa oficial inteira), e o estado tem o campo', () => {
+  const ler = (arq: string) => readFileSync(new URL(arq, import.meta.url), 'utf8');
+  assert.match(ler('../controllers/webhook.controller.ts'), /messages: \[new HumanMessage\(entradaDoModelo\)\],\s*\/\/[^\n]*\n\s*clinicaJaFalou: clinicaJaFalouNaConversa\(conversaLida\.msgs\),/);
+  const sales = ler('../controllers/salesbot.controller.ts');
+  assert.match(sales, /messages: \[new HumanMessage\(entradaDoModelo\)\],\s*\/\/[^\n]*\n\s*clinicaJaFalou: clinicaJaFalouNaConversa\(conversaLida\.msgs\),/);
+  assert.match(sales, /saida: conversaLida,/);
+  assert.match(ler('./state.ts'), /clinicaJaFalou: Annotation<boolean>/);
+});
+
+test('ITEM 2: «já cumprimentou» olha o texto INTEIRO — o cumprimento no fim da frase longa não ganha outro na frente', () => {
+  for (const texto of [
+    'Olá, Carlos! Seja muito bem-vindo à Doutor Hérnia de Araguaína, boa tarde!',
+    'Oi, Maria! Eu sou a Sofia, secretária da Clínica Doutor Hérnia de Tatuí, e hoje estou de plantão. Bom dia, tudo bem?',
+    'Prazer, Carlos!\nAqui é a clínica Doutor Hérnia de Rio Verde, estamos felizes com o seu contato. Boa noite!',
+  ]) {
+    const r = garantirCumprimentoNaAbertura(texto, h(15, 10));
+    assert.equal(r.texto, texto, texto);
+    assert.equal(r.decisao, null, texto);
+  }
+  // despedida e citação seguem sem contar, mesmo longe do começo da linha
+  const longa = 'Prazer, Carlos! Aqui é a clínica Doutor Hérnia de Rio Verde e a gente cuida de coluna. Tenha uma boa noite!';
+  assert.equal(garantirCumprimentoNaAbertura(longa, h(15, 10)).texto, `Boa tarde! ${longa}`);
+  const citacao = 'Prazer, Carlos! Aqui é a clínica Doutor Hérnia de Rio Verde e você disse bom dia, que bom! Onde dói?';
+  assert.equal(garantirCumprimentoNaAbertura(citacao, h(15, 10)).decisao?.motivo, 'inserida');
+});
+
+test('ITEM 3: CRM novo — o template (message_type 3: boas-vindas, fora do horário da caixa) conta como «a clínica já falou»; nota privada e mensagem de espera não', () => {
+  const entrada = (content: string) => ({ id: 1, message_type: 0, private: false, content });
+  const template = (content: string, extra: object = {}) => ({ id: 2, message_type: 3, private: false, content, ...extra });
+  assert.equal(clinicaJaFalouNaPagina([entrada('Oi, quero marcar')]), false);
+  assert.equal(clinicaJaFalouNaPagina([template('Olá! Seja bem-vindo à clínica.'), entrada('Oi, quero marcar')]), true, 'boas-vindas');
+  assert.equal(clinicaJaFalouNaPagina([entrada('Oi'), template('Estamos fora do horário. Voltamos amanhã às 8h.')]), true, 'fora do horário');
+  assert.equal(clinicaJaFalouNaPagina([entrada('Oi'), { id: 3, message_type: 1, private: false, content: 'Oi, aqui é da recepção' }]), true, 'saída normal segue contando');
+  assert.equal(clinicaJaFalouNaPagina([entrada('Oi'), template('nota', { private: true })]), false, 'privada não é fala');
+  assert.equal(clinicaJaFalouNaPagina([entrada('Oi'), template('')]), false, 'template vazio');
+  assert.equal(clinicaJaFalouNaPagina([entrada('Oi'), { id: 4, message_type: 2, private: false, content: 'Conversa atribuída' }]), false, 'atividade não é fala');
+  assert.equal(clinicaJaFalouNaPagina([entrada('Oi'), { id: 5, message_type: 3, private: false, content: 'x', attachments: [{ file_type: 'image' }] }]), true);
+});
+
+test('ITEM 3: CRM novo, ponta a ponta — com o template já enviado a Sofia não acrescenta; sem ele, acrescenta', async () => {
+  _semearParaTeste([{ slug: 'crm-tpl', automacao: ID_AUTOMACAO_SAUDACAO, estado: 'ligado' }]);
+  const pagina = (comTemplate: boolean) => [...(comTemplate ? [{ message_type: 3, private: false, content: 'Olá! Seja bem-vindo à clínica.' }] : []), { message_type: 0, private: false, content: FALA_DO_CASO }];
+  for (const comTemplate of [true, false]) {
+    const r = await rodarSofiaDoChatwoot(
+      { caixa: 2, unit: unidade('crm-tpl'), falas: [{ role: 'user', content: FALA_DO_CASO }], conversa: 12, modo: 'ligado', lida, chat, agora: () => TARDE, clinicaJaFalou: clinicaJaFalouNaPagina(pagina(comTemplate)) },
+      { rodarTeste: modelo(SEM_CUMPRIMENTO), simular: (() => undefined) as never },
+    );
+    assert.equal(r!.resposta, comTemplate ? SEM_CUMPRIMENTO : `Boa tarde! ${SEM_CUMPRIMENTO}`, `com template: ${comTemplate}`);
+  }
+});
+
+// ── Salto e Tatuí: «Olá, bom dia…» (pedido da Dra. Luana) ──
+
+const PAPEL_DE_SALTO = `PRIMEIRA MENSAGEM (palavra por palavra):
+Cumprimente pelo turno e se apresente.
+- Mulher: "Olá, bom dia {nome}! Tudo bem com a senhora? Me chamo Ana, sou secretária da Clínica Modelo. *Atendemos o melhor tratamento do mundo!* Onde são as dores?"`;
+const PAPEL_DE_TATUI = `1. SAUDAÇÃO — sempre a primeira mensagem
+"Olá, [bom dia/boa tarde/boa noite] {nome}! Me chamo [Sara/Cíntia, conforme o turno], secretária da Clínica Modelo."`;
+const PAPEL_COMUM = 'Você é a Sofia, secretária da clínica. Seja cordial e peça o nome do paciente.';
+
+test('ITEM 4: o «Olá» FICA e o período entra depois dele («Olá, Maria!» → «Olá, boa tarde, Maria!»); «Oi» continua virando o cumprimento', () => {
+  const ola = { olaComPeriodo: true };
+  const casos: Array<[string, string]> = [
+    ['Olá, Maria! Tudo bem com a senhora? Me chamo Sara, sou secretária da Clínica Doutor Hérnia de Tatuí.', 'Olá, boa tarde, Maria! Tudo bem com a senhora? Me chamo Sara, sou secretária da Clínica Doutor Hérnia de Tatuí.'],
+    ['Olá!', 'Olá, boa tarde!'],
+    ['Olá! Tudo bem?', 'Olá, boa tarde! Tudo bem?'],
+    ['Olá tudo bem?', 'Olá, boa tarde, tudo bem?'],
+    ['olá, maria!', 'olá, boa tarde, maria!'],
+    ['Ola, Maria!', 'Ola, boa tarde, Maria!'],
+    ['*Olá*, Maria! Tudo bem?', '*Olá, boa tarde*, Maria! Tudo bem?'],
+    ['Olá, olá, Maria!', 'Olá, boa tarde, Maria!'],
+    ['Oi, Maria! Tudo bem?', 'Boa tarde, Maria! Tudo bem?'],
+    ['Prazer, Maria! Me conta onde dói?', 'Boa tarde! Prazer, Maria! Me conta onde dói?'],
+  ];
+  for (const [antes, depois] of casos) {
+    const r = garantirCumprimentoNaAbertura(antes, h(15, 10), ola);
+    assert.equal(r.texto, depois, antes);
+    assert.equal(cumprimentoForaDeHora(r.texto, h(15, 10)), null, antes);
+    assert.equal(garantirCumprimentoNaAbertura(r.texto, h(15, 10), ola).decisao, null, `idempotente: ${antes}`);
+  }
+  // sem a opção o padrão de sempre: o «Olá» vira o cumprimento
+  assert.equal(garantirCumprimentoNaAbertura('Olá, Maria!', h(15, 10)).texto, 'Boa tarde, Maria!');
+  assert.equal(garantirCumprimentoNaAbertura('Olá, Maria!', h(9, 0), ola).texto, 'Olá, bom dia, Maria!');
+  assert.equal(garantirCumprimentoNaAbertura('Olá, Maria!', h(21, 0), ola).texto, 'Olá, boa noite, Maria!');
+});
+
+test('ITEM 4: quem pede é o PAPEL da unidade (a abertura fixa «Olá, bom dia…»), não o slug: Salto e Tatuí sim, papel comum não', () => {
+  assert.equal(unidadePedeOlaComPeriodo({ sourcePapel: PAPEL_DE_SALTO }), true, 'Salto');
+  assert.equal(unidadePedeOlaComPeriodo({ sourcePapel: PAPEL_DE_TATUI }), true, 'Tatuí');
+  assert.equal(unidadePedeOlaComPeriodo({ systemPrompt: PAPEL_DE_SALTO }), true, 'no prompt da unidade');
+  assert.equal(unidadePedeOlaComPeriodo({ sourcePapel: PAPEL_COMUM }), false);
+  assert.equal(unidadePedeOlaComPeriodo({ sourcePapel: null, systemPrompt: null }), false);
+  assert.equal(unidadePedeOlaComPeriodo({}), false);
+  // «Olá, bom dia» só como EXEMPLO de tom (sem o título da abertura fixa) não é pedido
+  assert.equal(unidadePedeOlaComPeriodo({ sourcePapel: 'Exemplo de tom: "Olá, bom dia {nome}! Tudo bem com a senhora? Me chamo Ana, da Clínica Modelo."' }), false);
+  // abertura fixa que não é «Olá» + período
+  assert.equal(unidadePedeOlaComPeriodo({ sourcePapel: 'PRIMEIRA MENSAGEM (palavra por palavra):\n- "Oi {nome}! Tudo bem com a senhora? Me chamo Ana, secretária da Clínica Modelo. Onde são as dores?"' }), false);
+});
+
+test('ITEM 4: no guardrail, a unidade de Salto/Tatuí ganha «Olá, boa tarde, Maria!»; a comum ganha «Boa tarde, Maria!»; a declaração do responder repete a mesma forma; o seco não muda o texto', () => {
+  _semearParaTeste([
+    { slug: 'u-salto', automacao: ID_AUTOMACAO_SAUDACAO, estado: 'ligado' },
+    { slug: 'u-comum', automacao: ID_AUTOMACAO_SAUDACAO, estado: 'ligado' },
+    { slug: 'u-seco', automacao: ID_AUTOMACAO_SAUDACAO, estado: 'seco' },
+  ]);
+  const salto = { ...unidade('u-salto'), sourcePapel: PAPEL_DE_SALTO } as unknown as Unit;
+  const comum = { ...unidade('u-comum'), sourcePapel: PAPEL_COMUM } as unknown as Unit;
+  const seca = { ...unidade('u-seco'), sourcePapel: PAPEL_DE_TATUI } as unknown as Unit;
+  const texto = 'Olá, Maria! Tudo bem com a senhora? Me conta onde dói?';
+  const g = aplicarGuardrail(texto, salto, { agora: TARDE, primeiraResposta: true });
+  assert.equal(g.text, 'Olá, boa tarde, Maria! Tudo bem com a senhora? Me conta onde dói?');
+  assert.equal(g.saudacao?.olaComPeriodo, true);
+  assert.equal(aplicarGuardrail(texto, comum, { agora: TARDE, primeiraResposta: true }).text, 'Boa tarde, Maria! Tudo bem com a senhora? Me conta onde dói?');
+  const s = aplicarGuardrail(texto, seca, { agora: TARDE, primeiraResposta: true });
+  assert.equal(s.text, texto);
+  assert.equal(s.saudacao?.estado, 'seco');
+  // a declaração do `responder` recebe a mesma forma (senão a conferência das declarações perderia a mensagem)
+  const dec = saudacaoNaDeclaracao({ mensagem: texto, passaAEquipe: false }, g.saudacao!);
+  assert.equal(dec!.mensagem, g.text);
+  assert.equal(saudacaoSegueNoTexto(g.text, g.saudacao), true);
+  // a 2ª resposta não passa `primeiraResposta`: nada
+  assert.equal(aplicarGuardrail(texto, salto, { agora: TARDE }).text, texto);
+});
+
+// ── nits ──
+
+test('NIT: resposta em espanhol ou inglês não ganha cumprimento em português', () => {
+  for (const texto of [
+    '¡Hola, Carlos! ¿Cómo estás? Aquí es Sofia.',
+    'Hola Carlos, ¿en qué te puedo ayudar?',
+    'Buenas, Carlos! En que te ayudo?',
+    'Buenos días, Carlos. Soy Sofia.',
+    'Buenas tardes! Soy la secretaria de la clínica.',
+    '*Hola*, Carlos! Soy Sofia.',
+    '😊 Hola Carlos, soy Sofia.',
+    'Carlos, ¿cuánto tiempo tienes con ese dolor?',
+    'Hello Carlos! How can I help?',
+    'Hi Carlos, I am Sofia.',
+    'Good afternoon, Carlos!',
+  ]) {
+    const r = garantirCumprimentoNaAbertura(texto, h(15, 10));
+    assert.equal(r.texto, texto, texto);
+    assert.equal(r.decisao, null, texto);
+  }
+  // e palavra portuguesa que só começa parecido continua ganhando
+  assert.equal(garantirCumprimentoNaAbertura('Hidratação é importante.', h(15, 10)).texto, 'Boa tarde! Hidratação é importante.');
+  assert.equal(garantirCumprimentoNaAbertura('Buenaventura fica longe daqui?', h(15, 10)).texto, 'Boa tarde! Buenaventura fica longe daqui?');
+});
+
+test('NIT: «Oi oi, Carlos!» vira «Boa tarde, Carlos!» (o «oi» repetido sai), sem «Boa tarde, oi, Carlos!»', () => {
+  const casos: Array<[string, string]> = [
+    ['Oi oi, Carlos!', 'Boa tarde, Carlos!'],
+    ['Oi, oi, Carlos! Tudo bem?', 'Boa tarde, Carlos! Tudo bem?'],
+    ['Oi oi! Tudo bem?', 'Boa tarde! Tudo bem?'],
+    ['Olá oi, Maria!', 'Boa tarde, Maria!'],
+    ['Oi oi oi, Carlos!', 'Boa tarde, Carlos!'],
+    ['Oi, Carlos! Oi de novo é força de expressão.', 'Boa tarde, Carlos! Oi de novo é força de expressão.'],
+  ];
+  for (const [antes, depois] of casos) assert.equal(garantirCumprimentoNaAbertura(antes, h(15, 10)).texto, depois, antes);
+});
+
+test('NIT: cumprimento atrás de negrito/itálico ou emoji, e «Oiee»/«Olááá», é reconhecido: vira o cumprimento, sem duplicar', () => {
+  const casos: Array<[string, string]> = [
+    ['*Olá*, Maria! Tudo bem?', '*Boa tarde*, Maria! Tudo bem?'],
+    ['*Olá, Maria!* Tudo bem?', '*Boa tarde, Maria!* Tudo bem?'],
+    ['_Oi_, Carlos, tudo bem?', '_Boa tarde_, Carlos, tudo bem?'],
+    ['😊 Oi, Carlos! Que bom te receber.', '😊 Boa tarde, Carlos! Que bom te receber.'],
+    ['👋 *Oi*, Carlos!', '👋 *Boa tarde*, Carlos!'],
+    ['Oiee, tudo bem?', 'Boa tarde, tudo bem?'],
+    ['Oieee! Aqui é a Sofia.', 'Boa tarde! Aqui é a Sofia.'],
+    ['Olááá, Carlos! Tudo bem?', 'Boa tarde, Carlos! Tudo bem?'],
+    ['OLÁ, CARLOS!', 'Boa tarde, CARLOS!'],
+  ];
+  for (const [antes, depois] of casos) {
+    const r = garantirCumprimentoNaAbertura(antes, h(15, 10));
+    assert.equal(r.texto, depois, antes);
+    assert.equal(saudacoesDoTexto(r.texto).length, 1, antes);
+    assert.equal(garantirCumprimentoNaAbertura(r.texto, h(15, 10)).decisao, null, `idempotente: ${antes}`);
+  }
+  // emoji sem interjeição: o cumprimento vai na frente, o emoji fica
+  assert.equal(garantirCumprimentoNaAbertura('😊 Que bom te receber!', h(10, 0)).texto, 'Bom dia! 😊 Que bom te receber!');
 });

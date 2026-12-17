@@ -19,6 +19,7 @@ import { agendaMexidaNoTurno, consultaMarcadaNoTurno } from '../lib/cartao-de-ch
 import { garantirTituloPadrao } from '../lib/titulo-padrao.js';
 import { telefoneDeFamiliarNoCartao } from '../lib/telefone-de-familiar.js';
 import { blocoDaConversaOficial } from '../lib/conversa-oficial.js';
+import { clinicaJaFalouNaConversa, type MensagemOficial } from '../services/kommo-talks-normalizar.js';
 import { entregarAnexosDoTurno, lerAnexosDoTurno } from '../lib/anexos-do-turno.js';
 import { neutralizarMarcasDoSistema } from '../lib/comprovante-pix.js';
 import { motivoDoKommo, portaoDeEntrada } from '../lib/webhook-entrada.js';
@@ -200,12 +201,15 @@ export async function handleSalesbotWebhook(req: Request, res: Response): Promis
     // Custo: o bloco volta vazio quando não há nada novo desde a última fala dela, e quando vem
     // entra no HumanMessage — cauda dinâmica, não estoura o prefixo em cache. Uma falha aqui
     // nunca segura o atendimento.
+    // `saida.msgs` devolve a conversa que o bloco leu (ou a de `msgsOficiais`, se a leitura falhar): é dela que sai «a clínica já falou»
+    const conversaLida: { msgs: MensagemOficial[] | null } = { msgs: msgsOficiais };
     const blocoOficial = await blocoDaConversaOficial({
       unit,
       leadId: Number(leadId),
       humanMessage: message,
       recorder,
       msgs: msgsOficiais,
+      saida: conversaLida,
       // o Salesbot só manda TEXTO: áudio nunca chega por aqui. Se o texto é o aviso de mídia do WhatsApp Lite, o áudio está só
       // na rota oficial — sem esta linha a busca nunca ligava neste caminho (09/11/2026)
       nenhumAudioNoWebhook: true,
@@ -223,6 +227,8 @@ export async function handleSalesbotWebhook(req: Request, res: Response): Promis
         leadId: Number(leadId),
         traceId: trace.id,
         messages: [new HumanMessage(entradaDoModelo)],
+        // a clínica já falou antes da Sofia (equipe, salesbot de boas-vindas, aviso de fora do horário)? Lido da conversa inteira da rota oficial, não só do bloco do prompt: a 1ª resposta não cumprimenta de novo
+        clinicaJaFalou: clinicaJaFalouNaConversa(conversaLida.msgs),
       },
       {
         configurable: { thread_id: threadId },

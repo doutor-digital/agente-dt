@@ -82,7 +82,7 @@ import { blocoDaConversaOficial } from '../lib/conversa-oficial.js';
 import { temMidiaSemArquivo } from '../lib/conversa-oficial.js';
 import { audioDoTurnoFoiTranscrito, contarFalhaDoLite, esquecerFalhasDoLite, idsDeAudioNaoLido, liteAudioSemLeitura, midiaNaoLidaLigada, oQueEleEscreveu } from '../agent/midia-nao-lida.js';
 import { avisarComprovanteComIaPausada, avisarComprovanteDoLiteComIaPausada, entregarAnexosDoTurno, lerAnexosDoTurno, type ComprovanteComIaPausada } from '../lib/anexos-do-turno.js';
-import type { MensagemOficial } from '../services/kommo-talks-normalizar.js';
+import { clinicaJaFalouNaConversa, type MensagemOficial } from '../services/kommo-talks-normalizar.js';
 import { extrairBotoes } from '../lib/botoes.js';
 import { tentarBotoes } from '../lib/resposta-com-botoes.js';
 import { agendaMexidaNoTurno, consultaMarcadaNoTurno, consultaMarcadaSemConsumir, enviarCartaoDeChegada } from '../lib/cartao-de-chegada.js';
@@ -2173,6 +2173,8 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
         leadId,
         traceId,
         messages: [new HumanMessage(entradaDoModelo)],
+        // a clínica já falou antes da Sofia (equipe, salesbot de boas-vindas, aviso de fora do horário)? Lido da conversa inteira da rota oficial, não só do bloco do prompt: a 1ª resposta não cumprimenta de novo
+        clinicaJaFalou: clinicaJaFalouNaConversa(conversaLida.msgs),
       },
       {
         configurable: { thread_id: threadId },
