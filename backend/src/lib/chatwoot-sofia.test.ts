@@ -617,6 +617,33 @@ test('trava do horário: DESLIGADA o laço não recebe o gancho (o resultado é 
   assert.equal('travaDaResposta' in fora.vistas[0], false, 'sem agenda conectada: sem gancho');
 }));
 
+test('trava do horário com a conduta LIGADA (produção): o gancho do laço é a composição — a trava do horário só por chave e unidade, a da promessa sempre; a continuação do «um cérebro» não leva nenhuma', async () => {
+  const pedido = (extra: { unit?: Unit; continuacao?: string } = {}) => ({ unit: unidade(), falas: [{ role: 'user' as const, content: 'quero marcar' }], conversa: CONVERSA, modo: 'ligado' as const, lida: lida(), caixa: 2, chat: chatFalso().chat, ...extra });
+  const captura = () => {
+    const vistas: Array<Record<string, unknown>> = [];
+    const rodarTeste = (async (_u: Unit, _f: unknown, opts: Record<string, unknown>) => {
+      vistas.push(opts);
+      return { ok: true as const, reply: 'Oi! Me conta o que você sente?', actions: [], timeline: [], meta: { base: 'vivo' as const, model: 'x', iterations: 1, totalLatencyMs: 1, tokens: null, costUsd: null } };
+    }) as never;
+    return { vistas, rodarTeste };
+  };
+  for (const travaHorario of [undefined, 'desligado', 'seco', 'ligado'] as const) {
+    const c = captura();
+    await rodarSofiaDoChatwoot(pedido(), { rodarTeste: c.rodarTeste, ...(travaHorario ? { travaHorario } : {}) });
+    assert.equal(typeof c.vistas[0].travaDaResposta, 'function', `${travaHorario ?? 'sem chave'}: a promessa da equipe está sempre no gancho`);
+    // sem horário a tratar nem equipe citada, a resposta passa como veio
+    const g = c.vistas[0].travaDaResposta as (p: { texto: string; historico: BaseMessage[]; voltasRestantes: number }) => { acao: string; texto?: string };
+    assert.deepEqual(g({ texto: 'Oi! Me conta o que você sente?', historico: [new HumanMessage('oi'), new AIMessage('Oi!')], voltasRestantes: 5 }), { acao: 'seguir', texto: 'Oi! Me conta o que você sente?' });
+  }
+  const cont = captura();
+  await rodarSofiaDoChatwoot(pedido({ continuacao: 'lembre a consulta' }), { rodarTeste: cont.rodarTeste, travaHorario: 'ligado' });
+  assert.equal('travaDaResposta' in cont.vistas[0], false, 'a continuação do portão não passa por trava nenhuma');
+  const fora = captura();
+  await rodarSofiaDoChatwoot(pedido({ unit: unidade({ spineEnabled: false }) }), { rodarTeste: fora.rodarTeste, travaHorario: 'ligado' });
+  const gf = fora.vistas[0].travaDaResposta as (p: { texto: string; historico: BaseMessage[]; voltasRestantes: number }) => { acao: string };
+  assert.equal(gf({ texto: 'Tenho quinta, 10/12, às 8h ou às 15h.', historico: [new HumanMessage('oi'), new AIMessage('x')], voltasRestantes: 5 }).acao, 'seguir', 'sem agenda conectada a trava do horário não age (a da promessa segue)');
+});
+
 test('IA barata na frente no CRM: DESLIGADA a opção nem chega ao laço; ligada em Parauapebas chega (e o passo vai ao rastro); a continuação do «um cérebro», o modo seco e outra unidade nunca recebem', async () => {
   const pedido = (extra: { unit?: Unit; continuacao?: string } = {}) => ({ unit: unidade(), falas: [{ role: 'user' as const, content: 'quero marcar' }], conversa: CONVERSA, modo: 'ligado' as const, lida: lida(), caixa: 2, chat: chatFalso().chat, ...extra });
   const captura = () => {
@@ -654,7 +681,8 @@ test('IA barata na frente no CRM: DESLIGADA a opção nem chega ao laço; ligada
   }
 });
 
-test('trava do horário: a fiação entrega as falas, a última saída da clínica e o relógio à trava (o gancho decide como a trava decide)', () => semConduta(async () => {
+/** a bateria da fiação da trava do horário: roda com a conduta DESLIGADA (o laço de antes) e LIGADA (produção: a trava do horário composta com a da promessa da equipe) */
+async function bateriaDaFiacaoDaTravaDoHorario(condutaLigada: boolean) {
   const AGORA = new Date('2026-12-09T13:00:00Z'); // 10:00 em Belém
   const OFERTA = 'Tenho quinta-feira, 10/12, às 8h ou às 15h. Qual fica melhor?';
   const CONFIRMA = 'Pode ser quinta 10/12 às 8h? Me confirma seu nome completo.';
@@ -698,8 +726,13 @@ test('trava do horário: a fiação entrega as falas, a última saída da clíni
   // o paciente agradeceu/encerrou: as falas chegam à trava e ela nem entra
   gancho = undefined;
   await rodarSofiaDoChatwoot(pedido({ falas: [{ role: 'user' as const, content: 'quero marcar' }, { role: 'assistant' as const, content: 'Sua consulta está marcada para amanhã às 9h.' }, { role: 'user' as const, content: 'Obrigado!' }] }), { rodarTeste, travaHorario: 'ligado', agora: () => AGORA });
-  assert.equal(gancho, undefined);
-}));
+  // com a conduta ligada o gancho existe sempre (a trava da promessa), mas sem a do horário ele só deixa passar a resposta que não cita a equipe
+  if (condutaLigada) assert.deepEqual(gancho!({ texto: CONFIRMA, historico: [new HumanMessage('Obrigado!'), new AIMessage(CONFIRMA)], voltasRestantes: 5 }), { acao: 'seguir', texto: CONFIRMA });
+  else assert.equal(gancho, undefined);
+}
+
+test('trava do horário: a fiação entrega as falas, a última saída da clínica e o relógio à trava (conduta DESLIGADA: o laço de antes)', () => semConduta(() => bateriaDaFiacaoDaTravaDoHorario(false)));
+test('trava do horário: a MESMA bateria com a conduta LIGADA (produção): a trava do horário composta com a da promessa decide como antes', () => bateriaDaFiacaoDaTravaDoHorario(true));
 
 test('baixa do sinal de conversa do Chatwoot: pago = etiqueta «pagou-antecipado» + nota; vencido = só a nota; nunca mexe em atributo', async () => {
   const feito: string[] = [];

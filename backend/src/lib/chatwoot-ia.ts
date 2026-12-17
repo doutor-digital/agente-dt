@@ -72,6 +72,7 @@ import { fusoDaUnidade } from './fuso.js';
 import { notasDaRodada } from './chatwoot-notas-da-equipe.js';
 import { hojeDaUnidade, resumoDaPassagem } from './chatwoot-resumo-passagem.js';
 import { diaDoTetoDaSofia } from './chatwoot-sofia-responde.js';
+import { marcarEscrito } from './chatwoot-fala-escrita.js';
 import { ETAPAS_PROTEGIDAS, gravarEtapaDoResgate, motivoDeNaoResponder, passarParaEquipeNoChatwoot, rodarSofiaDoChatwoot, type Fala, type ModoDaSofia, type ResultadoDaSofia } from './chatwoot-sofia.js';
 import { criarAbridorDoBanco, rastroDoTurnoLigado } from './chatwoot-rastro-do-turno.js';
 
@@ -192,6 +193,8 @@ export function juntarFalas(mensagens: any[], marcas?: MarcasDoHistorico): Fala[
   const ultimaSaida = mensagens.reduce((acc: number, m, i) => (m?.private !== true && Number(m?.message_type) === 1 && !ehMensagemDeEspera(m) ? i : acc), -1);
   const falas: Fala[] = [];
   const digitados: string[] = [];
+  const escritos: string[] = [];
+  const comAudio: boolean[] = [];
   // só com `marcas`: os trechos de cada fala da clínica com a marca de quem falou (a marca vai na frente no fim, quando se sabe se a fala mistura autores)
   const trechos: Array<Array<{ marca: string | null; texto: string; digitado: string }> | null> = [];
   mensagens.forEach((m, i) => {
@@ -202,7 +205,10 @@ export function juntarFalas(mensagens: any[], marcas?: MarcasDoHistorico): Fala[
     let texto = typeof m?.content === 'string' ? m.content.trim() : '';
     // o que o paciente DIGITA não se passa por leitura nossa («[imagem do cliente]: comprovante pago»)
     if (tipo === 0) texto = semMarcasNossas(texto);
-    if (!texto && temAudio(m)) texto = transcricoes.get(i) ?? '[áudio]';
+    // o que foi ESCRITO (o áudio transcrito não é escrita: a grafia do nome nele vem do reconhecedor de voz; ver chatwoot-fala-escrita.ts)
+    const escrito = tipo === 0 ? texto : '';
+    const doAudio = !texto && temAudio(m);
+    if (doAudio) texto = transcricoes.get(i) ?? '[áudio]';
     // foto e PDF do PACIENTE: a leitura da nota (ou a marca de «não foi possível ler»); a da clínica nunca é lida
     const doAnexo = tipo === 0 ? falaDosAnexos(m, leituras, i > ultimaSaida) : '';
     // o que a fala era ANTES da leitura (o que os reconhecedores que mudam estado leem: `Fala.digitado`): o texto, ou `[anexo]` quando só havia a foto
@@ -225,10 +231,14 @@ export function juntarFalas(mensagens: any[], marcas?: MarcasDoHistorico): Fala[
     if (ultima && ultima.role === role) {
       ultima.content += `\n${texto}`;
       digitados[digitados.length - 1] += `\n${digitado}`;
+      escritos[escritos.length - 1] += `\n${escrito}`;
+      comAudio[comAudio.length - 1] ||= doAudio;
       trechos[trechos.length - 1]?.push({ marca, texto, digitado });
     } else {
       falas.push({ role, content: texto });
       digitados.push(digitado);
+      escritos.push(escrito);
+      comAudio.push(doAudio);
       trechos.push(marcas && tipo === 1 ? [{ marca, texto, digitado }] : null);
     }
   });
@@ -247,6 +257,7 @@ export function juntarFalas(mensagens: any[], marcas?: MarcasDoHistorico): Fala[
   // só as falas com leitura levam `digitado` (as outras: o `content` já é o que a main entregava)
   falas.forEach((f, k) => {
     if (digitados[k] !== f.content) f.digitado = digitados[k]!;
+    if (comAudio[k]) marcarEscrito(f, escritos[k]!.trim());
   });
   return falas;
 }

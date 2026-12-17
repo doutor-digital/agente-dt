@@ -26,9 +26,11 @@ import {
   outrasUnidadesParaMapa,
   passagemObrigatoria,
   regrasDeCondutaNoPreambulo,
-  TEXTO_DA_CONFERENCIA,
+  textoDaConferencia,
 } from './chatwoot-sofia-conduta.js';
-import { montarFerramentas, rodarSofiaDoChatwoot, RastroEmMemoria, type ConversaLida, type EstadoDaRodada, type PortaDoChatwoot } from './chatwoot-sofia.js';
+import { falasDaConversa } from './chatwoot-ia.js';
+import { escritoDe, marcarEscrito } from './chatwoot-fala-escrita.js';
+import { montarFerramentas, passarParaEquipeNoChatwoot, rodarSofiaDoChatwoot, RastroEmMemoria, type ConversaLida, type EstadoDaRodada, type PortaDoChatwoot } from './chatwoot-sofia.js';
 import type { TravaDaResposta } from './chatwoot-trava-horario.js';
 
 const unidade = (over: Record<string, unknown> = {}): Unit =>
@@ -100,6 +102,7 @@ test('3084: o áudio foi transcrito «Yara» e o contato é «Iara» — a respo
   assert.equal(chaveDeSom('Yara'), chaveDeSom('Iara'));
   assert.notEqual(chaveDeSom('Lia'), chaveDeSom('Lea'));
   const falas = [{ role: 'user', content: 'Oi Boa tarde, tudo bem? Meu nome é Yara, queria saber se é consulta médica.' }];
+  marcarEscrito(falas[0]!, ''); // a fala é um ÁUDIO transcrito: o paciente não escreveu nada
   const r = guardaDoNome({ resposta: 'Que bom ter você por aqui, Yara! 😊 Entendi, Yara. Imagino como é difícil ver sua mãe sofrendo.', falas, prompt: PROMPT_LONGO, resultadosDasFerramentas: [], nomeDoContato: 'Iara Luna' });
   assert.equal(r.texto, 'Que bom ter você por aqui, Iara! 😊 Entendi, Iara. Imagino como é difícil ver sua mãe sofrendo.');
   assert.equal(r.respelhados, 2);
@@ -343,8 +346,12 @@ test('3086 — mover_etapa recusa «Perdido» (e «Não perturbar») numa conver
   assert.match(recusa, /^RECUSADO: o paciente mandou comprovante de pagamento/);
   assert.deepEqual(com.ch.gravados, []);
   assert.equal(com.estado.etapa, 'Sofia qualifica');
-  // «Frio» e quem não mandou comprovante: como sempre
-  assert.match(String(await com.mover.invoke({ etapa: 'Frio' })), /Etapa → Frio/);
+  // «Frio» também (o #824 passa a exigir motivo para ele; a recusa vem antes de qualquer outra regra de etapa), e vem ANTES da etapa protegida
+  assert.match(String(await com.mover.invoke({ etapa: 'Frio', motivo_nao_agendamento: 'Não perturbar' })), /^RECUSADO: o paciente mandou comprovante de pagamento — «Frio»/);
+  assert.match(String(await com.mover.invoke({ etapa: 'Sofia qualifica' })), /Etapa → Sofia qualifica/);
+  const protegida = montar([{ role: 'user', content: IMAGEM_COMPROVANTE }]);
+  protegida.estado.etapa = 'Agendado';
+  assert.match(String(await protegida.mover.invoke({ etapa: 'Perdido', motivo_nao_agendamento: 'Não perturbar' })), /^RECUSADO: o paciente mandou comprovante/);
   // Boa Vista (o código confere o comprovante e marca): o comprovante não impede o «Perdido»
   const bv = montarBV();
   assert.match(String(await bv.invoke({ etapa: 'Perdido', motivo_nao_agendamento: 'Não perturbar' })), /Etapa → Perdido/);
@@ -412,7 +419,9 @@ test('3034/3086 NO LAÇO: o modelo promete a equipe sem passar → o sistema per
       const ultimo = h.at(-1)!;
       visto.push(ultimo.getType());
       if (invocacoes === 1) return new AIMessage('Fico atenta: já já alguém da equipe te responde 💙'); // promete sem passar
-      if (ultimo.getType() === 'tool' && String(ultimo.content).startsWith('O sistema leu a sua resposta')) {
+      if (ultimo.getType() === 'tool' && String(ultimo.content).startsWith('O sistema leu a resposta abaixo')) {
+        // a resposta reprovada saiu do histórico, mas VAI DENTRO do resultado da ferramenta: o modelo a tem na frente para decidir
+        assert.match(String(ultimo.content), /SUA RESPOSTA:\n«Fico atenta: já já alguém da equipe te responde 💙»/);
         // o modelo, com a pergunta na frente, passa a conversa
         return new AIMessage({ content: '', tool_calls: [{ id: 'p1', name: 'pausar_ia', args: { motivo: 'ex-paciente cobrando reembolso' }, type: 'tool_call' }] });
       }
@@ -424,25 +433,34 @@ test('3034/3086 NO LAÇO: o modelo promete a equipe sem passar → o sistema per
   assert.equal(invocacoes, 3);
   // a resposta reprovada saiu do histórico: o modelo não a vê como dele
   assert.ok(!historicoDoLaco.some((m) => String(m.content).startsWith('Fico atenta')));
-  assert.equal(await ferramentaDaConferencia().invoke({}), TEXTO_DA_CONFERENCIA);
+  assert.equal(await ferramentaDaConferencia().invoke({ resposta: 'Oi' }), textoDaConferencia('Oi'));
 });
 
-test('NO LAÇO: o modelo que só CITA a equipe e mantém a resposta não é segurado nem duas vezes: a mesma resposta sai e a conversa não é passada', async () => {
-  const chamadas: string[] = [];
+test('NO LAÇO: o modelo que só CITA a equipe mantém a resposta COPIANDO a que está no resultado da ferramenta: a mesma resposta sai, sem passar a conversa e sem segunda conferência', async () => {
+  const original = 'A consulta custa R$ 350. Nossa equipe é especializada em coluna 😊 Quer ver horários?';
   let invocacoes = 0;
   const r = await rodarLacoDoModelo({
     historico: [new HumanMessage('Quero saber o preço')],
     tools: [ferramentaDaConferencia()],
     maxVoltas: 8,
     travaDaResposta: criarTravaDaPromessa({ conversa: 5, slug: 'x', ligada: true })!,
-    invocar: async () => {
+    invocar: async (h) => {
       invocacoes++;
-      chamadas.push(`volta ${invocacoes}`);
-      return new AIMessage('A consulta custa R$ 350. Nossa equipe é especializada em coluna 😊 Quer ver horários?');
+      const ultimo = h.at(-1)!;
+      if (ultimo.getType() === 'tool') return new AIMessage(/SUA RESPOSTA:\n«([^»]*)»/.exec(String(ultimo.content))![1]!); // o modelo copia do resultado da ferramenta
+      return new AIMessage(original);
     },
   });
-  assert.equal(r.resposta, 'A consulta custa R$ 350. Nossa equipe é especializada em coluna 😊 Quer ver horários?');
+  assert.equal(r.resposta, original, 'a resposta que sai é a original, palavra por palavra');
   assert.equal(invocacoes, 2, 'uma volta a mais, só uma');
+});
+
+test('a pergunta da conferência: leva a resposta dentro, não manda parar por «pagamento» da venda (preço, Pix antecipado, sinal da própria Sofia) e só passa ex-paciente com assunto financeiro', () => {
+  const t = textoDaConferencia('O pagamento antecipado por Pix é R$ 250, e a equipe confere o comprovante 🙏');
+  assert.match(t, /SUA RESPOSTA:\n«O pagamento antecipado por Pix é R\$ 250, e a equipe confere o comprovante 🙏»/);
+  assert.match(t, /JÁ É ou JÁ FOI paciente e o assunto é pagamento/);
+  assert.match(t, /NÃO CONTA como promessa: dizer o preço da consulta, o pagamento antecipado por Pix ou o sinal que VOCÊ mesma gera/);
+  assert.doesNotMatch(t, /algo que só a equipe resolve \(pagamento/);
 });
 
 test('a rodada do CRM entrega ao laço a trava da promessa, a ferramenta da conferência e o prompt guardado; CHATWOOT_SOFIA_CONDUTA=0 tira os três', async () => {
@@ -487,4 +505,78 @@ test('3083 — a rodada do CRM: o nome inventado sai da resposta que vai ao paci
     { rede: async () => { throw new Error('banco fora'); }, rodarTeste: modeloQueDiz(resposta) },
   );
   assert.doesNotMatch(sem!.resposta, /OUTRABBB/);
+});
+
+// ── 2ª revisão do sênior (#825 reprovado) ────────────────────────────────────────────────────────
+
+test('sênior 3: a grafia do cadastro só vale no VOCATIVO e contra a do ÁUDIO — o que o paciente ESCREVEU e «Dra. Taís» ficam', () => {
+  // digitou «Taís», o contato é «Thaís»: fica «Taís»
+  const digitou = guardaDoNome({ resposta: 'Prazer, Taís! A Dra. Taís já te espera.', falas: [{ role: 'user', content: 'Meu nome é Taís' }], prompt: PROMPT_LONGO, resultadosDasFerramentas: [], nomeDoContato: 'Thaís Lima' });
+  assert.equal(digitou.texto, 'Prazer, Taís! A Dra. Taís já te espera.');
+  // o nome no meio da frase e depois de «Dra.» nunca é tocado, nem quando veio do áudio
+  const audio = { role: 'user', content: 'Meu nome é Taís, queria saber da consulta' };
+  marcarEscrito(audio, 'oi'); // a fala tem trecho de ÁUDIO: ele escreveu só «oi»
+  const r = guardaDoNome({ resposta: 'Prazer, Taís! A Dra. Taís já te espera. Aqui é a Sofia, falando com Taís.', falas: [audio], prompt: PROMPT_LONGO, resultadosDasFerramentas: [], nomeDoContato: 'Thaís Lima' });
+  assert.equal(r.texto, 'Prazer, Thaís! A Dra. Taís já te espera. Aqui é a Sofia, falando com Taís.');
+  assert.equal(r.respelhados, 1);
+});
+
+test('sênior 3: `falasDaConversa` marca o que foi ESCRITO quando a fala tem áudio transcrito (a forma da fala não muda)', () => {
+  const m = [
+    { message_type: 0, content: 'oi', private: false },
+    { message_type: 0, content: '', private: false, attachments: [{ file_type: 'audio' }] },
+    { message_type: 1, content: 'Transcrição do áudio', private: true },
+  ];
+  const f = falasDaConversa(m)!;
+  assert.deepEqual(Object.keys(f[0]!).sort(), ['content', 'role'], 'a fala segue com a mesma forma');
+  assert.equal(escritoDe(f[0]!), 'oi');
+  const sem = falasDaConversa([{ message_type: 0, content: 'só texto', private: false }])!;
+  assert.equal(escritoDe(sem[0]!), 'só texto');
+});
+
+test('sênior 4: a trava do nome lê as falas que o MODELO leu (`falasDoModelo`, até 60), não só as 24 do pedido', async () => {
+  const antigas = [{ role: 'user' as const, content: 'Meu nome é Luciene' }, { role: 'assistant' as const, content: 'Prazer!' }];
+  const recentes = [{ role: 'user' as const, content: 'sim' }];
+  const rodar = (falasDoModelo?: typeof antigas) =>
+    rodarSofiaDoChatwoot(
+      { caixa: 10, unit: unidade(), falas: recentes, ...(falasDoModelo ? { falasDoModelo } : {}), conversa: 5, modo: 'ligado', lida: lida('.'), chat: chatFalso().chat },
+      { rede: async () => REDE, rodarTeste: modeloQueDiz('Combinado, Luciene! 😊') },
+    );
+  assert.equal((await rodar([...antigas, ...recentes]))!.resposta, 'Combinado, Luciene! 😊');
+  assert.equal((await rodar())!.resposta, 'Combinado! 😊', 'sem o histórico fundo o nome não tem lastro (o lado seguro)');
+});
+
+test('sênior 5: a passagem usa a etapa de AGORA — «Agendado» que a recepção acabou de pôr não vira «Esperando humano»', async () => {
+  const ch = chatFalso();
+  ch.chat.conversa = async () => ({ ...lida(), attrs: { etapa: 'Agendado' } });
+  const etapa = await passarParaEquipeNoChatwoot(ch.chat, { conversa: 5, etapa: 'Sofia qualifica', motivo: 'comprovante' });
+  assert.equal(etapa, 'Agendado');
+  assert.deepEqual(ch.gravados, [], 'nenhuma etapa gravada');
+  assert.deepEqual(ch.etiquetas, [['esperando-humano']], 'a etiqueta e a nota avisam a equipe');
+  // quem não está em etapa protegida segue indo para «Esperando humano»
+  const outra = chatFalso();
+  outra.chat.conversa = async () => ({ ...lida(), attrs: { etapa: 'Sofia qualifica' } });
+  assert.equal(await passarParaEquipeNoChatwoot(outra.chat, { conversa: 5, etapa: 'Sofia qualifica', motivo: 'x' }), 'Esperando humano');
+});
+
+test('sênior 6: o rótulo do mapa só sai quando o link ao lado dele saiu de fato (link só trocado fica com o rótulo)', () => {
+  // link montado, falando de uma unidade sem mapa: o link sai e o rótulo colado nele sai junto
+  const sai = corrigirLinkDeMapa('Fica na Rua Mogno, 45.\n📍 Localização:\nhttps://www.google.com/maps/search/?api=1&query=Rua+Mogno+45\nTe esperamos!', unidade(), OUTRAS);
+  assert.doesNotMatch(sai.texto, /Localização|google/);
+  assert.match(sai.texto, /Rua Mogno, 45\.[\s\S]*Te esperamos!/);
+  // link só TROCADO pelo desta unidade: o rótulo fica
+  const troca = corrigirLinkDeMapa('📍 Localização:\nhttps://www.google.com/maps/search/?api=1&query=qualquer', unidade(), OUTRAS);
+  assert.equal(troca.texto, `📍 Localização:\n${unidade().clinicMapUrl}`);
+  // e o Kommo (sem outras unidades) nunca perde rótulo
+  const kommo = corrigirLinkDeMapa('Mapa: https://www.google.com/maps/search/?api=1&query=x', { clinicMapUrl: 'https://maps.app.goo.gl/CERTO', clinicAddress: 'Rua A, 1' });
+  assert.equal(kommo.texto, 'Mapa: https://maps.app.goo.gl/CERTO');
+});
+
+test('sênior 7: a 1ª palavra da frase não é nome próprio («Analgésico não resolve mais» não prova «Ana»); a frase de uma palavra só e «Luciana Souza» são', () => {
+  const o = { promptSoComPalavraInteira: true };
+  assert.deepEqual(semVocativoInventado('Sinto muito, Ana!', '', [msg('human', 'Analgésico não resolve mais. Análise de sangue não adianta')], o).removidos, ['Ana']);
+  assert.deepEqual(semVocativoInventado('Entendo, Lu!', '', [msg('human', 'Luciana')], o).removidos, []);
+  assert.deepEqual(semVocativoInventado('Entendo, Lu!', '', [msg('human', 'Luciana Souza')], o).removidos, []);
+  assert.deepEqual(semVocativoInventado('Entendo, Lu!', '', [msg('human', 'oi\nLuciana')], o).removidos, []);
+  assert.deepEqual(semVocativoInventado('Entendo, Lu!', '', [msg('human', 'Luciana não pode ir')], o).removidos, ['Lu'], '1ª palavra de uma frase maior não vale');
 });

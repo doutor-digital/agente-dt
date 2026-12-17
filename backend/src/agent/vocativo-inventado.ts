@@ -66,9 +66,21 @@ export interface OpcoesDoVocativo {
   nomesGravados?: readonly string[];
 }
 
-/** As palavras escritas com inicial maiúscula (nomes próprios, em tese), sem acento e em minúsculas: só delas o diminutivo vale no modo do CRM. */
+/**
+ * As palavras que são NOME PRÓPRIO no texto (sem acento, minúsculas): com inicial maiúscula no MEIO da frase. A 1ª palavra da frase tem maiúscula por ser a 1ª («Analgésico não
+ * resolve mais» não prova «Ana»): só conta quando é a frase inteira («Luciana») ou vem junto de outra palavra com maiúscula («Luciana Souza»).
+ */
 function palavrasComInicialMaiuscula(fonte: string): string[] {
-  return (fonte.match(/(?<![\p{L}])\p{Lu}\p{Ll}{2,}/gu) ?? []).map((p) => semAcento(p));
+  const nomes: string[] = [];
+  for (const frase of fonte.split(/(?<=[.!?…])\s+|\n+/)) {
+    const palavras = frase.split(/\s+/).map((p) => p.replace(/^[^\p{L}]+|[^\p{L}]+$/gu, '')).filter(Boolean);
+    palavras.forEach((p, i) => {
+      if (!/^\p{Lu}\p{Ll}{2,}$/u.test(p)) return;
+      if (i === 0 && palavras.length > 1 && !/^\p{Lu}/u.test(palavras[1]!)) return;
+      nomes.push(semAcento(p));
+    });
+  }
+  return nomes;
 }
 
 /** Tira da resposta o vocativo com um nome que não está em nenhuma fonte do turno. */
@@ -119,10 +131,9 @@ export function chaveDeSom(nome: string): string {
 }
 
 /**
- * O nome que o paciente tem NO CADASTRO (contato do CRM) manda na grafia: a transcrição do áudio escreve «Yara» e o contato é «Iara» (conversa 3084, 16/12/2026). Toda palavra
- * da resposta, com inicial maiúscula, que SOA como o primeiro nome gravado e é escrita diferente, volta à grafia gravada. Quem soa diferente (Lia × Léa, Ana × Aline) não é tocado.
+ * O nome que o paciente tem NO CADASTRO (contato do CRM) manda na grafia: a transcrição do áudio escreve «Yara» e o contato é «Iara» (conversa 3084, 16/12/2026). O NOME NO VOCATIVO da resposta que SOA como o primeiro nome gravado e é escrita diferente, volta à grafia gravada. Quem soa diferente (Lia × Léa, Ana × Aline) não é tocado.
  */
-export function comAGrafiaGravada(resposta: string, nomesGravados: readonly string[], protegidos: readonly string[] = []): { texto: string; trocados: string[] } {
+export function comAGrafiaGravada(resposta: string, nomesGravados: readonly string[], protegidos: readonly string[] = [], escritoPeloPaciente = ''): { texto: string; trocados: string[] } {
   const grafias = new Map<string, string>(); // chave de som → grafia gravada (1º nome)
   for (const completo of nomesGravados) {
     const primeiro = /^\s*(\p{L}{3,20})(?![\p{L}])/u.exec(String(completo ?? ''))?.[1];
@@ -132,10 +143,12 @@ export function comAGrafiaGravada(resposta: string, nomesGravados: readonly stri
     if (chave.length >= 3 && !grafias.has(chave)) grafias.set(chave, grafia);
   }
   if (!grafias.size) return { texto: resposta, trocados: [] };
-  // o nome da própria IA («Sofia» para o contato «Sophia») nunca é trocado
-  const intocaveis = new Set(protegidos.map((n) => semAcento(n)));
+  // o nome da própria IA («Sofia» para o contato «Sophia») nunca é trocado; o que o paciente ESCREVEU também não (a grafia dele é a dele; só a do áudio vem do reconhecedor de voz)
+  const intocaveis = new Set([...protegidos.map((n) => semAcento(n)), ...(semAcento(escritoPeloPaciente).match(/[a-z]+/g) ?? [])]);
   const trocados: string[] = [];
-  const texto = resposta.replace(/(?<![\p{L}])\p{Lu}\p{Ll}{2,19}(?![\p{L}])/gu, (palavra) => {
+  // só o VOCATIVO: o nome depois de vírgula («…por aqui, Yara!») ou de «Oi»/«Olá»/«Prazer». «Dra. Taís», «a Sofia» e nome no meio da frase não são tocados
+  const VOCATIVO_DA_GRAFIA = /(?<=,\s+|(?:^|[\s.!?…])(?:Oi|Oie|Olá|Ola|Prazer)\s+)(\p{Lu}\p{Ll}{2,19})(?=\s*[!?,.…—–]|\s+\p{Extended_Pictographic}|\s*$)/gu;
+  const texto = resposta.replace(VOCATIVO_DA_GRAFIA, (palavra) => {
     const gravada = grafias.get(chaveDeSom(palavra));
     // só a ACENTUAÇÃO muda («Joao» no perfil, «João» na fala certa da Sofia): não é grafia errada, é perfil sem acento
     if (!gravada || gravada === palavra || semAcento(gravada) === semAcento(palavra) || intocaveis.has(semAcento(palavra))) return palavra;

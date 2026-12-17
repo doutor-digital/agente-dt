@@ -24,6 +24,7 @@ import type { UnidadeDaRede } from '../agent/rede-doutor-hernia.js';
 import { unidadeDona } from '../agent/rede-doutor-hernia.js';
 import { ehTranscricaoDeComprovante } from './pagamento-antecipado.js';
 import { soODigitado } from './chatwoot-leitura-de-anexo.js';
+import { escritoDe } from './chatwoot-fala-escrita.js';
 import { nomeProvisorio } from './chatwoot-nome-do-paciente.js';
 import type { CodigoDoMotivo } from './motivo-da-passagem.js';
 import type { TravaDaResposta } from './chatwoot-trava-horario.js';
@@ -59,7 +60,9 @@ export interface EntradaDoNome {
  */
 export function guardaDoNome(a: EntradaDoNome): { texto: string; removidos: number; respelhados: number } {
   const gravados = a.nomeDoContato && !nomeProvisorio(a.nomeDoContato) ? [a.nomeDoContato] : [];
-  const comGrafia = comAGrafiaGravada(a.resposta, gravados, ['Sofia', a.nomeDaIa ?? '']);
+  // a grafia do cadastro só vale contra a do ÁUDIO: o que ele ESCREVEU (a fala sem a transcrição) é dele («Taís» digitada com contato «Thaís» fica «Taís»)
+  const escrito = a.falas.filter((f) => f.role === 'user').map((f) => escritoDe(f)).join('\n');
+  const comGrafia = comAGrafiaGravada(a.resposta, gravados, ['Sofia', a.nomeDaIa ?? ''], escrito);
   const doPaciente = soODigitado(a.falas).filter((f) => f.role === 'user').map((f) => ({ getType: () => 'human' as const, content: f.content }));
   const dasFerramentas = a.resultadosDasFerramentas.map((r) => ({ getType: () => 'tool' as const, content: r }));
   const limpa = semVocativoInventado(comGrafia.texto, a.prompt, [...doPaciente, ...dasFerramentas], { promptSoComPalavraInteira: true, nomesGravados: gravados });
@@ -122,22 +125,33 @@ export function passagemObrigatoria(a: { falas: readonly FalaSimples[]; unit: { 
 
 export const FERRAMENTA_DA_CONFERENCIA = 'conferir_promessa_de_equipe';
 
-export const TEXTO_DA_CONFERENCIA =
-  'O sistema leu a sua resposta e ela cita a equipe. Confira com honestidade: ela PROMETE que alguém da equipe vai responder, conferir, ligar, retornar ou resolver algo? ' +
-  'Se SIM — ou se o paciente pediu algo que só a equipe resolve (pagamento, cobrança, reembolso, nota fiscal, reclamação, uma unidade de que você não tem endereço nem WhatsApp) — ' +
-  'chame pausar_ia AGORA, com o motivo em uma frase, e depois escreva o recado ao paciente. Se NÃO promete nada (só cita a equipe de passagem), escreva a mesma resposta de novo, ' +
-  'sem mudar nada. Nunca prometa retorno da equipe sem chamar pausar_ia.';
+/**
+ * A pergunta que o modelo lê no lugar da resposta reprovada. O laço TIRA a resposta do histórico (o modelo não a vê como dele), então ela vai DENTRO do resultado da ferramenta:
+ * sem isso «escreva a mesma resposta de novo» seria pedir de memória e ele reescreveria do zero (e sairia sem nova conferência).
+ */
+export function textoDaConferencia(resposta: string): string {
+  return (
+    'O sistema leu a resposta abaixo, que AINDA NÃO foi enviada, e ela cita a equipe.\n\n' +
+    `SUA RESPOSTA:\n«${resposta.trim().slice(0, 1500)}»\n\n` +
+    'Confira com honestidade: ela PROMETE que alguém da equipe vai responder, conferir, ligar, retornar ou resolver algo? ' +
+    'Se SIM — ou se quem escreve JÁ É ou JÁ FOI paciente e o assunto é pagamento, cobrança, reembolso, nota fiscal ou reclamação, ou se é uma unidade de que você não tem endereço nem WhatsApp — ' +
+    'chame pausar_ia AGORA, com o motivo em uma frase, e depois escreva o recado ao paciente. ' +
+    'NÃO CONTA como promessa: dizer o preço da consulta, o pagamento antecipado por Pix ou o sinal que VOCÊ mesma gera para quem está marcando (ex.: «o pagamento antecipado por Pix é R$ 250, e a equipe confere o comprovante»); ' +
+    'o comprovante de pagamento o sistema já passa à equipe sozinho. ' +
+    'Se NÃO promete nada, envie EXATAMENTE a resposta acima, palavra por palavra, sem mudar nada. Nunca prometa retorno da equipe sem chamar pausar_ia.'
+  );
+}
 
 /**
- * A ferramenta que só o SISTEMA chama (a trava abaixo põe a chamada no lugar da resposta que cita a equipe): devolve a pergunta. Fica FORA de `montarFerramentas` e de
- * `FERRAMENTAS_DO_CHATWOOT` de propósito: não é do canal do paciente, e o prompt não a cita.
+ * A ferramenta que só o SISTEMA chama (a trava abaixo põe a chamada no lugar da resposta que cita a equipe): devolve a pergunta, com a resposta dentro. Fica FORA de
+ * `montarFerramentas` e de `FERRAMENTAS_DO_CHATWOOT` de propósito: não é do canal do paciente, e o prompt não a cita.
  */
 export const ferramentaDaConferencia = (): DynamicStructuredTool =>
   new DynamicStructuredTool({
     name: FERRAMENTA_DA_CONFERENCIA,
     description: 'USO DO SISTEMA: o sistema chama esta ferramenta quando a sua resposta cita a equipe. Nunca a chame por conta própria.',
-    schema: z.object({}),
-    func: async () => TEXTO_DA_CONFERENCIA,
+    schema: z.object({ resposta: z.string().optional() }),
+    func: async ({ resposta }: { resposta?: string }) => textoDaConferencia(resposta ?? ''),
   });
 
 const semAcento = (t: string): string => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
@@ -156,14 +170,14 @@ export function criarTravaDaPromessa(d: { conversa: number; slug: string; ligada
     try {
       if (perguntou || !citaAEquipe(texto)) return seguir;
       if (ferramentasDoTurno(historico).includes('pausar_ia')) return seguir;
-      // uma volta para a ferramenta e outra para o modelo escrever: sem isso o laço acabaria sem resposta final
-      if (voltasRestantes < 2) {
+      // uma volta para a ferramenta, uma para o `pausar_ia`, uma para o modelo escrever o recado (e a de folga conta): sem isso o laço acabaria sem resposta final
+      if (voltasRestantes < 3) {
         logger.warn({ conversa: d.conversa, unit: d.slug, voltasRestantes }, `${ID_CONDUTA}: a resposta cita a equipe sem passar a conversa, mas não há voltas para conferir`);
         return seguir;
       }
       perguntou = true;
       logger.info({ conversa: d.conversa, unit: d.slug }, `${ID_CONDUTA}: a resposta cita a equipe sem passar a conversa — o modelo confere uma vez`);
-      return { acao: 'consultar' as const, chamada: new AIMessage({ content: '', tool_calls: [{ id: `conferir_equipe_${Date.now()}`, name: FERRAMENTA_DA_CONFERENCIA, args: {}, type: 'tool_call' }] }) };
+      return { acao: 'consultar' as const, chamada: new AIMessage({ content: '', tool_calls: [{ id: `conferir_equipe_${Date.now()}`, name: FERRAMENTA_DA_CONFERENCIA, args: { resposta: texto }, type: 'tool_call' }] }) };
     } catch (err) {
       logger.warn({ err: String(err), conversa: d.conversa }, `${ID_CONDUTA}: a trava da promessa falhou — a resposta sai como veio`);
       return seguir;

@@ -48,6 +48,9 @@ function ruaDe(endereco: string | null | undefined): string | null {
   return rua.length >= 8 ? rua : null;
 }
 
+/** marca (que nunca aparece numa resposta) do lugar onde um link saiu; o rótulo colado nela sai junto */
+const LINK_RETIRADO = '\u0000LINK_RETIRADO\u0000';
+
 const semUF = (cidade: string | null | undefined): string => semAcentoNemCaixa(String(cidade ?? '').replace(/\/\s*[A-Za-z]{2}\s*$/, ''));
 
 export function corrigirLinkDeMapa(
@@ -85,13 +88,14 @@ export function corrigirLinkDeMapa(
     if (dessaUnidade) {
       const dela = linksDeMapaDe(dessaUnidade)[0];
       trocou = true;
-      // sem mapa cadastrado dela, o link sai e o endereço escrito fica (o rótulo «Mapa:» que ficou sozinho sai junto)
-      return dela ? dela + resto : resto;
+      // sem mapa cadastrado dela, o link sai e o endereço escrito fica (o rótulo «Mapa:» que ficou sozinho sai junto: SÓ o que estava colado no link que saiu)
+      return dela ? dela + resto : `${LINK_RETIRADO}${resto}`;
     }
     const troca = certo ?? endereco;
     if (!troca) return bruto;
     trocou = true;
     return troca + resto;
   });
-  return { texto: trocou ? novo.replace(/(?:\b(?:Mapa|Como chegar|Localiza[cç][aã]o)\s*:\s*)(?=[.,;!?)\]»”"']*(?:\s*$|\n))/gi, '').replace(/[ \t]+(?=\n|$)/g, '') : novo, trocou };
+  // o rótulo («Mapa:», «📍 Localização:») só sai quando o link ao lado dele saiu de fato; link só trocado por outro fica com o rótulo
+  return { texto: novo.includes(LINK_RETIRADO) ? novo.replace(new RegExp(`(?:\\b(?:Mapa|Como chegar|Localiza[cç][aã]o)\\s*:\\s*)?${LINK_RETIRADO}`, 'gi'), '').replace(/[ \t]+(?=\n|$)/g, '') : novo, trocou };
 }

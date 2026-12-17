@@ -1317,3 +1317,10 @@ test('COMPROVANTE (3086): a passagem falhou → nota para a equipe pegar a conve
   assert.equal(await rodarSofia(M, seco.p, novaMemoriaDaIa()), 'nota');
   assert.deepEqual(seco.equipe, []);
 });
+
+test('COMPROVANTE + preço segurado na mesma rodada: a conversa é passada UMA vez só (uma nota de passagem, não duas)', async () => {
+  const a = portas({ estado: 'ligado', sofia: { resposta: 'A consulta é R$ 100.', precoSegurado: { valores: [100], texto: 'A consulta é R$ 100.' }, passagemObrigatoria: { codigo: 'valor-pagamento', motivo: 'comprovante de pagamento' } } });
+  await rodarSofia(M, a.p, novaMemoriaDaIa());
+  assert.equal(a.equipe.length, 1, 'uma passagem');
+  assert.equal(a.equipe[0]!.motivo, 'comprovante de pagamento');
+});

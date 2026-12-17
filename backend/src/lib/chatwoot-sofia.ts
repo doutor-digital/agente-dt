@@ -91,6 +91,8 @@ export type Fala = {
   content: string;
   /** só quando a fala traz leitura de foto/PDF: o que ela seria SEM a leitura (o texto, ou `[anexo]` quando só havia a foto). É o que os reconhecedores que mudam estado leem (`soODigitado`). */
   digitado?: string;
+  /** só quando a fala tem trecho de ÁUDIO transcrito: o que o paciente ESCREVEU de fato (sem a transcrição). A grafia de um nome dito em áudio vem do reconhecedor de voz; a escrita é dele. */
+  escrito?: string;
 };
 export type ModoDaSofia = 'seco' | 'ligado';
 
@@ -227,6 +229,9 @@ export async function passarParaEquipeNoChatwoot(chat: PortaDoChatwoot, a: {
   // já passada antes (etiqueta no lugar): a nota repete, mas a MENÇÃO não — a pessoa não é chamada duas vezes pela mesma passagem
   const deAgora = await chat.conversa(a.conversa).catch(() => null);
   const jaPassada = !!deAgora?.etiquetas.includes(ETIQUETA_HUMANO);
+  // a etapa de AGORA vale mais que a que quem chama leu antes: a recepção pode ter posto «Agendado» enquanto a Sofia pensava, e «Esperando humano» não pode passar por cima
+  const etapaDeAgora = texto(deAgora?.attrs.etapa);
+  if (ETAPAS_PROTEGIDAS.has(etapaDeAgora)) etapa = etapaDeAgora;
   await chat.adicionarEtiquetas(a.conversa, [ETIQUETA_HUMANO]);
   if (!ETAPAS_PROTEGIDAS.has(etapa) && (await chat.valoresDoAtributo('etapa')).includes('Esperando humano')) {
     await chat.gravarAtributos(a.conversa, { etapa: 'Esperando humano' });
@@ -560,9 +565,10 @@ export function montarFerramentas(p: PedidoDasFerramentas): DynamicStructuredToo
       motivo_nao_agendamento: z.string().max(80).optional().describe('Obrigatório para «Perdido»: exatamente um dos motivos da lista da conta.'),
     }),
     func: async ({ etapa, motivo_nao_agendamento }: { etapa: (typeof ETAPAS_DA_SOFIA)[number]; motivo_nao_agendamento?: string }) => {
+      // comprovante de pagamento nunca leva a «Perdido» nem a «Frio» (conversa 3086, 16/12/2026): quem confere o pagamento é a equipe. Vem ANTES de tudo (da checagem de etapa protegida
+      // e de qualquer motivo exigido para «Frio»/«Perdido»): nenhuma outra regra de etapa pode liberar a saída.
+      if ((etapa === 'Perdido' || etapa === 'Frio') && condutaLigada() && !unit.spineBookingRequiresPayment && comprovanteNaConversa(p.falas ?? [])) return `RECUSADO: o paciente mandou comprovante de pagamento — «${etapa}» não é para ele. Chame pausar_ia: a equipe (financeiro) confere o pagamento.`;
       if (ETAPAS_PROTEGIDAS.has(estado.etapa)) return `RECUSADO: esta conversa está em «${estado.etapa}» e a etapa dela não é sua. Se algo mudou, use pausar_ia e a equipe decide.`;
-      // comprovante de pagamento nunca leva a «Perdido» (conversa 3086, 16/12/2026): quem confere o pagamento é a equipe
-      if (etapa === 'Perdido' && condutaLigada() && !unit.spineBookingRequiresPayment && comprovanteNaConversa(p.falas ?? [])) return 'RECUSADO: o paciente mandou comprovante de pagamento — «Perdido» não é para ele. Chame pausar_ia: a equipe (financeiro) confere o pagamento.';
       const etapas = await chat.valoresDoAtributo('etapa');
       if (!etapas.includes(etapa)) return `RECUSADO: a etapa «${etapa}» não existe neste Chatwoot.`;
       const attrs: Record<string, unknown> = { etapa };
@@ -677,7 +683,7 @@ export function preambuloDoChatwoot(a: { modo: ModoDaSofia; unitNome: string; te
   return `# CONTEXTO DESTE ATENDIMENTO
 Você está respondendo uma conversa REAL de WhatsApp da ${a.unitNome}, que chegou pelo Chatwoot. Aqui NÃO existe Kommo, cartão nem leadId: não cite nada disso ao paciente.
 ${a.telefone ? `O telefone do paciente (o WhatsApp desta conversa) é ${a.telefone}: use este em buscar_paciente e cadastrar_paciente, a menos que ele diga outro.` : ''}
-Ferramentas deste canal: consultar_horarios, buscar_paciente, cadastrar_paciente, agendar_consulta, remarcar_consulta, cancelar_consulta, gerar_sinal_pix (se a unidade usa sinal), aplicar_tag, mover_etapa, registrar_qualificacao, e pausar_ia. Não existem ferramentas de campos do cartão nem de título do lead: o que o paciente contar (queixa, cidade…) fica só na conversa.
+Ferramentas deste canal: consultar_horarios, buscar_paciente, cadastrar_paciente, agendar_consulta, remarcar_consulta, cancelar_consulta, gerar_sinal_pix (se a unidade usa sinal), aplicar_tag, mover_etapa, registrar_qualificacao e pausar_ia. Não existem ferramentas de campos do cartão nem de título do lead: o que o paciente contar (queixa, cidade…) fica só na conversa.
 - Não escreva a linha [[botoes: …]]: aqui não há botões. Ofereça as opções no próprio texto, em frase curta.
 - A etapa «Agendado» e a data da consulta são gravadas sozinhas quando agendar_consulta dá certo. Para passar o paciente à equipe use pausar_ia.
 ${a.leituraDeAnexo ? `${AVISO_DA_LEITURA}\n` : ''}${a.resgate ? `- RESGATE: esta conversa foi dada como «Perdido»${a.resgate.motivo ? ` (motivo registrado: ${a.resgate.motivo})` : ''} e o paciente VOLTOU a escrever. Não recomece do zero nem repita a abertura: leia a conversa, reconheça que ele voltou e retome de onde parou, sem cobrar nem lembrar que ele sumiu. Se ele disser que não quer, respeite e encerre sem insistir. Se ele quer marcar, conduza normalmente.\n` : ''}${a.continuacao ? '- Esta é uma mensagem que o SISTEMA vai enviar ao paciente depois de você escrever: devolva só o texto dela, sem ferramentas que gravam.' : a.modo === 'seco' ? '- MODO DE OBSERVAÇÃO: as ferramentas que gravam estão simuladas; a sua mensagem NÃO chega ao paciente. Aja exatamente como agiria de verdade.' : '- Sua mensagem vai direto ao paciente, e as ferramentas gravam de verdade.'}${a.continuacao ? `
@@ -933,7 +939,7 @@ async function rodarSofiaDoChatwootNoTurno(p: PedidoDaSofia, deps: DepsDaRodada,
   // CONDUTA (chatwoot-sofia-conduta.ts): o paciente só é chamado pelo nome que ele disse ou que o cadastro tem (Yara → Iara); o vocativo com nome que ninguém disse sai. Só a contagem vai ao log.
   let textoLimpo = semBotoes;
   if (conduta && !soMarca) {
-    const nome = guardaDoNome({ resposta: semBotoes, prompt: promptDoTurno, falas: p.falas, resultadosDasFerramentas: r.actions.map((a) => String(a.result ?? '')), nomeDoContato: p.lida.nome, nomeDaIa: p.unit.personaAgentName });
+    const nome = guardaDoNome({ resposta: semBotoes, prompt: promptDoTurno, falas: p.falasDoModelo ?? p.falas, resultadosDasFerramentas: r.actions.map((a) => String(a.result ?? '')), nomeDoContato: p.lida.nome, nomeDaIa: p.unit.personaAgentName });
     if (nome.removidos || nome.respelhados) logger.warn({ conversa: p.conversa, unit: p.unit.slug, semLastro: nome.removidos, grafiaDoCadastro: nome.respelhados }, 'chatwoot-sofia: o nome na resposta foi corrigido (nome que o paciente não disse, ou grafia do áudio diferente da do cadastro)');
     textoLimpo = nome.texto;
   }
