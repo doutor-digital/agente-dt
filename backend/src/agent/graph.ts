@@ -21,7 +21,7 @@ import { listEnabledLeadFieldRules } from '../services/lead-field-rules.service.
 import { createChatModel, invokeChatModel, LlmRecusaError } from '../services/openai.service.js';
 import { askedForName, capturaRigidaLigada, detectNameDisclosure, looksLikeName, titleCaseName, tituloJaTrazONome } from './name-capture.js';
 import { aplicarGuardrail } from './guardrail.js';
-import { ID_AUTOMACAO_SAUDACAO, registrarDaSaudacao, saudacaoNaDeclaracao, saudacaoSegueNoTexto } from './saudacao-pela-hora.js';
+import { ID_AUTOMACAO_SAUDACAO, registrarDaSaudacao, saudacaoNaDeclaracao, saudacaoPelaHoraEstado, saudacaoSegueNoTexto } from './saudacao-pela-hora.js';
 import { lastroDoTurno } from './dia-da-semana-lastro.js';
 import { ID_AUTOMACAO_DIA_DA_SEMANA, diaDaSemanaNaDeclaracao, diaSegueNoTexto, registrarDoDia } from './dia-da-semana-pela-data.js';
 import { regrasEnsinadasParaATrava } from './sem-promessa-de-reembolso.js';
@@ -2402,6 +2402,16 @@ export async function buildAgentGraph(
                 ? `🕐 1ª resposta sem cumprimento, só no papel: acrescentaria «${sd.certo}» pela hora local (${sd.hora})`
                 : `🕐 Saudação fora de hora, ${sd.estado === 'seco' ? 'só no papel' : 'deixada como está'} (${sd.dito}, ${sd.hora}: ${sd.motivo})`,
           payload: { automacao: ID_AUTOMACAO_SAUDACAO, estado: sd.estado, dito: sd.dito, certo: sd.certo, hora: sd.hora, motivo: sd.motivo, trocou: sd.trocou && !substituida },
+        });
+      }
+
+      // 1ª resposta em que a regra NÃO acrescenta cumprimento porque a clínica já falou (equipe, salesbot de boas-vindas, aviso de fora do horário): fica no rastro, para a bateria e a medição
+      // separarem «a regra está desligada» de «a regra viu a clínica falando» (só com a chave em seco ou ligada; um passo por 1ª resposta)
+      if (!guard.saudacao && isFirstTurn && state.clinicaJaFalou && saudacaoPelaHoraEstado(unit.slug) !== 'desligado') {
+        await recorder.step({
+          kind: 'THINKING',
+          title: '🕐 1ª resposta sem cumprimento acrescentado: a clínica já falou antes (equipe, boas-vindas ou aviso automático)',
+          payload: { automacao: ID_AUTOMACAO_SAUDACAO, motivo: 'clinica_ja_falou' },
         });
       }
 

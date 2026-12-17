@@ -606,3 +606,17 @@ test('NIT: cumprimento atrás de negrito/itálico ou emoji, e «Oiee»/«Oláá�
   // emoji sem interjeição: o cumprimento vai na frente, o emoji fica
   assert.equal(garantirCumprimentoNaAbertura('😊 Que bom te receber!', h(10, 0)).texto, 'Bom dia! 😊 Que bom te receber!');
 });
+
+test('REVISÃO: «bom dia» seguido de número é o dia do mês, não saudação (a 1ª resposta ainda ganha o cumprimento); «_boa noite_» em itálico é saudação para o detector', () => {
+  assert.equal(garantirCumprimentoNaAbertura('Entendi, Carlos. Fica bom dia 15 às 14h?', h(16, 0)).texto, 'Boa tarde! Entendi, Carlos. Fica bom dia 15 às 14h?');
+  assert.equal(garantirCumprimentoNaAbertura('Entendi, Carlos. Tem vaga bom dia, 15 às 14h?', h(16, 0)).decisao, null, 'com vírgula depois não é dia do mês');
+  assert.equal(saudacoesDoTexto('_boa noite_, Carlos!').length, 1);
+  assert.equal(cumprimentoForaDeHora('_boa noite_, Carlos!', h(10, 0))?.regra, 'cumprimento_fora_de_hora');
+  assert.equal(saudacoesDoTexto('umaboa noite').length, 0, 'letra colada continua não sendo saudação');
+});
+
+test('REVISÃO: o rastro registra «a clínica já falou» quando a regra está em seco/ligada e não acrescentou por isso', () => {
+  const fonte = readFileSync(new URL('./graph.ts', import.meta.url), 'utf8');
+  assert.match(fonte, /if \(!guard\.saudacao && isFirstTurn && state\.clinicaJaFalou && saudacaoPelaHoraEstado\(unit\.slug\) !== 'desligado'\)/);
+  assert.match(fonte, /motivo: 'clinica_ja_falou'/);
+});

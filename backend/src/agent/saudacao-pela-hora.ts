@@ -159,7 +159,13 @@ export interface OpcoesDoCumprimento {
  * caracteres antes dele): aspas lá no começo da frase não desfazem um «boa tarde!» no fim dela.
  */
 function jaCumprimentou(texto: string): boolean {
-  return saudacoesDoTexto(texto, Infinity).some((x) => !ANTES_DE_CITACAO.test(x.antes.slice(-40)));
+  const linhas = texto.split('\n');
+  return saudacoesDoTexto(texto, Infinity).some(
+    (x) =>
+      !ANTES_DE_CITACAO.test(x.antes.slice(-40)) &&
+      // «Fica bom dia 15 às 14h?»: seguido de número é o DIA DO MÊS, não saudação (a mesma regra da troca)
+      !/^\s+\d/.test((linhas[x.linha] ?? '').slice(x.indiceNaLinha + x.dito.length)),
+  );
 }
 
 /**
