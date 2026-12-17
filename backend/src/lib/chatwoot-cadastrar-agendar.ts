@@ -20,6 +20,7 @@ import { dataDaConfirmacao } from './feriados.js';
 import { mesmoNome } from './consulta-em-outro-cadastro.js';
 import { mesmoTelefoneCompleto } from './ponte-duplicados.js';
 import { SPINE_STATUS, type SpineSchedule } from '../services/spine.service.js';
+import { camposDoCartaoLigado } from './chatwoot-sofia-cartao.js';
 
 export const ID_CADASTRAR_AGENDAR = 'chatwoot-cadastrar-agendar';
 export const CHAVE_CADASTRAR_AGENDAR = 'CHATWOOT_CADASTRAR_AGENDAR_SLUGS';
@@ -165,6 +166,8 @@ export interface EntradaDoCartao {
   etapa: 'Agendado' | null;
   /** «Confirmado» só no clique repetido de uma consulta que o paciente já confirmou (o cartão não volta para «Agendado») */
   situacao?: 'Agendado' | 'Confirmado';
+  /** a Qualificação que o cartão tem AGORA ('' ou ausente = vazia): vazia, quem marca grava «Quente»; classificada pela equipe, fica como está */
+  qualificacaoAtual?: string;
 }
 
 /**
@@ -179,6 +182,8 @@ export function atributosDoCartao(e: EntradaDoCartao): Record<string, unknown> {
     situacao_consulta: e.situacao ?? 'Agendado',
   };
   if (e.etapa) o.etapa = e.etapa;
+  // quem marca consulta é «Quente» (chatwoot-sofia-cartao.ts); só preenche a vazia, a agenda automática faz a mesma conta
+  if (e.qualificacaoAtual !== undefined && !e.qualificacaoAtual.trim() && camposDoCartaoLigado()) o.qualificacao = 'Quente';
   if (e.valor !== null) o.valor_consulta = e.valor;
   if (e.quemAgendou) o.quem_agendou = e.quemAgendou;
   if (e.pagamento) o.pagamento_antecipado = e.pagamento !== 'no-dia';
@@ -493,7 +498,7 @@ export async function agendarNoCartao(d: Dependencias, e: Entrada): Promise<Resu
   const etapaDaConta = etapaPapel.etapa ? (d.etapaDaConta ? d.etapaDaConta('Agendado') : 'Agendado') : null;
   if (etapaPapel.etapa && !etapaDaConta) avisos.push('Esta conta não tem a etapa «Agendado»: a etapa do cartão não foi mexida.');
   if (!etapaPapel.etapa && etapaPapel.porque) avisos.push(`A etapa do cartão não foi mexida (${etapaPapel.porque}).`);
-  const atributos = atributosDoCartao({ dia: e.dia, hora: e.hora, tipo: tipo.name, valor: e.valor, quemAgendou: e.quemAgendou, pagamento: e.pagamento, observacao: e.observacao, etapa: etapaDaConta ? 'Agendado' : null, situacao });
+  const atributos = atributosDoCartao({ dia: e.dia, hora: e.hora, tipo: tipo.name, valor: e.valor, quemAgendou: e.quemAgendou, pagamento: e.pagamento, observacao: e.observacao, etapa: etapaDaConta ? 'Agendado' : null, situacao, qualificacaoAtual: String(e.atributos.qualificacao ?? '') });
   if (etapaDaConta) atributos.etapa = etapaDaConta;
   // «pagou»: a etiqueta vai ANTES dos campos. A régua cobra o Pix de quem está Agendado com pagamento antecipado e sem a etiqueta: com os campos primeiro, ela poderia cobrar quem já pagou
   const falhouNoCartao = (er: unknown): Resultado => {

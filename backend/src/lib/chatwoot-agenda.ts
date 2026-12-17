@@ -28,6 +28,7 @@ import { MARCA_DO_RESGATE } from './chatwoot-porta.js';
 import { normalizar } from './franquia-sync.js';
 import { desfechoDaAgenda } from './franquia-calendario.js';
 import { searchClients, searchSchedules, somarDias, type SpineSchedule } from '../services/spine.service.js';
+import { camposDoCartaoLigado, consultaDePe } from './chatwoot-sofia-cartao.js';
 
 export const ID_AGENDA = 'chatwoot-agenda';
 const SWEEP_MS = 15 * 60_000;
@@ -154,10 +155,15 @@ export function mudancas(atual: Record<string, unknown>, d: Desejado, hoje?: str
   if (String(atual[ATRIBUTO_OUTROS_HORARIOS] ?? '') !== outros) o[ATRIBUTO_OUTROS_HORARIOS] = outros;
   const e = hoje ? etapaDaConsulta(atual, d, hoje) : {};
   if (e.etapa) o.etapa = e.etapa;
+  // consulta comercial de pé na franquia e Qualificação VAZIA → «Quente» (auditoria de 17/12/2026: 41 de 45 cartões com consulta de pé sem qualificação). Só preenche vazio:
+  // quem a equipe ou a Sofia já classificou fica como está (dois escritores no mesmo campo só não brigam se este só preencher o que ninguém preencheu).
+  if (hoje && camposDoCartaoLigado() && !String(atual.qualificacao ?? '').trim() && d.categoria_consulta && CATEGORIAS_COMERCIAIS.has(d.categoria_consulta)
+    && String(atual.funil ?? '').trim() !== 'Tratamento' && String(atual.etapa_tratamento ?? '').trim() === ''
+    && consultaDePe({ data_consulta: d.data_consulta, situacao_consulta: d.situacao_consulta }, hoje)) o.qualificacao = 'Quente';
   return o;
 }
 
-const NOMES: Record<string, string> = { data_consulta: 'data', hora_consulta: 'hora', situacao_consulta: 'situação', categoria_consulta: 'categoria', etapa: 'etapa', [ATRIBUTO_OUTROS_HORARIOS]: 'outros horários do dia' };
+const NOMES: Record<string, string> = { qualificacao: 'qualificação', data_consulta: 'data', hora_consulta: 'hora', situacao_consulta: 'situação', categoria_consulta: 'categoria', etapa: 'etapa', [ATRIBUTO_OUTROS_HORARIOS]: 'outros horários do dia' };
 export function descricao(m: Record<string, string>): string {
   return Object.entries(m)
     .map(([k, v]) => `${NOMES[k] ?? k} = ${k === 'data_consulta' ? v.split('-').reverse().join('/') : v === '' ? '(nenhum)' : v}`)

@@ -92,12 +92,12 @@ export const PODE_SOZINHA: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * A lista do CRM (Chatwoot): a de cima MAIS `registrar_qualificacao`. É REGISTRO, como `registrar_campo`: grava Quente/Morno/Frio num atributo da conversa
+ * A lista do CRM (Chatwoot): a de cima MAIS `registrar_qualificacao` e `registrar_dados_do_paciente` (cidade, idade e queixa: registro curto, conferido contra o que o paciente escreveu; a frente a chama a cada dado novo e subir ao Sonnet por isso custaria a economia dela). `registrar_nome_do_paciente` NÃO está: grava a identidade no contato e sobe ao modelo da unidade. `registrar_qualificacao` é REGISTRO, como `registrar_campo`: grava Quente/Morno/Frio num atributo da conversa
  * (valor que a conta aceita, senão a própria ferramenta recusa), não mexe em agenda, em dinheiro nem em quem atende. Fica numa lista à parte de propósito:
  * `PODE_SOZINHA` é a do Kommo e não muda enquanto o piloto de Araguaína mede. Daqui seguem FORA (sobem ao modelo da unidade): `consultar_horarios`,
  * `agendar_consulta`, `remarcar_consulta`, `cancelar_consulta`, `buscar_paciente`, `cadastrar_paciente`, `gerar_sinal_pix` e `pausar_ia`.
  */
-export const PODE_SOZINHA_NO_CRM: ReadonlySet<string> = new Set([...PODE_SOZINHA, 'registrar_qualificacao']);
+export const PODE_SOZINHA_NO_CRM: ReadonlySet<string> = new Set([...PODE_SOZINHA, 'registrar_qualificacao', 'registrar_dados_do_paciente']);
 
 /**
  * Argumentos que a frente PODE usar nas ferramentas da lista do CRM: ferramenta da lista com argumento fora disto SOBE. Só `mover_etapa`: no CRM ela aceita «Perdido» (em

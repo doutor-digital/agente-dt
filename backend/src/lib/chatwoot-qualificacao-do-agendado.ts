@@ -1,0 +1,51 @@
+/**
+ * QUALIFICAÇÃO «QUENTE» QUANDO A EQUIPE MARCA — auditoria de 17/12/2026: com consulta de pé, 41 de 45 cartões da Parauapebas estavam SEM qualificação (a conversa 3071 tem consulta em
+ * 07/01 marcada pela atendente e Qualificação vazia). A Sofia já grava «Quente» quando ela mesma agenda; o botão «Cadastrar e agendar» e a agenda da franquia também (chatwoot-cadastrar-agendar.ts,
+ * chatwoot-agenda.ts). Falta o caminho da PESSOA mudando a etapa para «Agendado» pelo menu ou pelo quadro: o Chatwoot manda `conversation_updated` com a etapa mudada, e este arquivo, quando a
+ * Qualificação está VAZIA e a conversa traz a data da consulta, grava «Quente».
+ *
+ * Só preenche VAZIO (nunca sobrescreve quem a equipe classificou), só a mudança que NÃO foi do nosso código (`doSistema`: os escritores nossos já gravam a qualificação junto), só em caixa da Sofia
+ * com a chave `chatwoot-ia` LIGADA, e só com data da consulta no aviso (sem ela a trava de etapa devolve a etapa em segundos: não se qualifica o que vai ser desfeito). Chave de desligar:
+ * `CHATWOOT_SOFIA_CAMPOS_DO_CARTAO=0`. Nunca lança.
+ */
+import { logger } from './logger.js';
+import { estadoDaAutomacao } from './automacoes-estado.js';
+import { caixasDaAutomacao } from './chatwoot-unidades.js';
+import { mudancaDeEtapaDoAviso } from './chatwoot-etapa-guarda.js';
+import { etapasDoContexto, papelDaEtapa } from './chatwoot-etapas.js';
+import { portaDoChatwoot, texto, type PortaDoChatwoot } from './chatwoot-porta.js';
+import { camposDoCartaoLigado } from './chatwoot-sofia-cartao.js';
+import type { ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
+
+export type Resultado = 'ignorado' | 'ja-tem' | 'gravado' | 'sem-valor-na-conta' | 'falhou';
+
+export async function naQualificacaoDoAgendado(
+  corpo: unknown,
+  conta: number,
+  d: { contexto?: (conta: number) => ContextoChatwoot | null; caixas?: Readonly<Record<number, string>>; porta?: (ctx: ContextoChatwoot) => PortaDoChatwoot; ligada?: (slug: string) => boolean } = {},
+): Promise<Resultado> {
+  try {
+    if (!camposDoCartaoLigado()) return 'ignorado';
+    const caixas = d.caixas ?? caixasDaAutomacao('chatwoot-ia');
+    const m = mudancaDeEtapaDoAviso(corpo, caixas);
+    if (!m || m.doSistema) return 'ignorado';
+    if (!(d.ligada ?? ((slug) => estadoDaAutomacao(slug, 'chatwoot-ia', process.env.CHATWOOT_IA_SLUGS) === 'ligado'))(m.slug)) return 'ignorado';
+    const ctx = d.contexto?.(conta) ?? null;
+    if (!ctx) return 'ignorado';
+    if (papelDaEtapa(etapasDoContexto(ctx), m.para) !== 'Agendado') return 'ignorado';
+    // sem a data da consulta a trava de etapa devolve a etapa: nada a qualificar
+    if (!texto(m.atributos.data_consulta)) return 'ignorado';
+    if (texto(m.atributos.qualificacao)) return 'ja-tem';
+    const porta = (d.porta ?? portaDoChatwoot)(ctx);
+    if (!(await porta.valoresDoAtributo('qualificacao')).includes('Quente')) return 'sem-valor-na-conta';
+    // relê: a pessoa pode ter classificado no meio-tempo
+    const viva = await porta.conversa(m.conversa);
+    if (!viva || texto(viva.attrs.qualificacao)) return 'ja-tem';
+    await porta.gravarAtributos(m.conversa, { qualificacao: 'Quente' });
+    logger.info({ unit: m.slug, conversa: m.conversa }, 'chatwoot-sofia-cartao: a equipe marcou «Agendado» e a qualificação estava vazia — gravei «Quente»');
+    return 'gravado';
+  } catch (err) {
+    logger.warn({ err: String(err), conta }, 'chatwoot-sofia-cartao: falha ao qualificar o agendado (ignorada)');
+    return 'falhou';
+  }
+}

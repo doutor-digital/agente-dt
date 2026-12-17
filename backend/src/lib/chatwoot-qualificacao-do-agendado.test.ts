@@ -1,0 +1,82 @@
+// Quando a EQUIPE muda a etapa para «Agendado» e a qualificação está vazia: «Quente» (auditoria de 17/12/2026: a conversa 3071, consulta em 07/01 marcada pela atendente, sem qualificação).
+import { test, afterEach, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+
+process.env.KOMMO_SUBDOMAIN ??= 'teste';
+process.env.KOMMO_ACCESS_TOKEN ??= 'token-de-teste-123';
+process.env.OPENAI_API_KEY ??= 'sk-teste-1234567890';
+process.env.DATABASE_URL ??= 'postgresql://u:p@localhost:5432/x';
+process.env.SESSION_JWT_SECRET ??= 'abcdefghijklmnopqrstuvwxyz0123456789ABCD';
+
+const { naQualificacaoDoAgendado } = await import('./chatwoot-qualificacao-do-agendado.js');
+const { criarContextoChatwoot } = await import('../mcp-remoto/chatwoot.js');
+const { _semearParaTeste } = await import('./automacoes-estado.js');
+
+const CAIXAS = { 7: 'clinica-exemplo' } as const;
+const CTX = criarContextoChatwoot({ url: 'http://chatwoot.invalid', token: 't', conta: 1 } as never);
+
+function aviso(o: { de?: Record<string, unknown>; para?: Record<string, unknown> } = {}) {
+  const para = o.para ?? { etapa: 'Agendado', data_consulta: '2027-01-07', hora_consulta: '09:00' };
+  return { event: 'conversation_updated', id: 3071, inbox_id: 7, labels: [], custom_attributes: para, changed_attributes: [{ custom_attributes: { previous_value: o.de ?? { etapa: 'Sofia qualifica' }, current_value: para } }] };
+}
+
+function porta(o: { lista?: string[]; viva?: Record<string, unknown> } = {}) {
+  const gravou: Array<Record<string, unknown>> = [];
+  const p = {
+    valoresDoAtributo: async () => o.lista ?? ['Quente', 'Morno', 'Frio'],
+    conversa: async () => ({ id: 3071, nome: 'x', telefone: null, attrs: o.viva ?? { etapa: 'Agendado' }, etiquetas: [], grupo: false, interno: false }),
+    gravarAtributos: async (_id: number, parcial: Record<string, unknown>) => {
+      gravou.push(parcial);
+    },
+  };
+  return { p: p as never, gravou };
+}
+
+const roda = (corpo: unknown, p: ReturnType<typeof porta>, extra: { ligada?: boolean; ctx?: boolean } = {}) =>
+  naQualificacaoDoAgendado(corpo, 1, { caixas: CAIXAS, contexto: () => (extra.ctx === false ? null : CTX), porta: () => p.p, ligada: () => extra.ligada !== false });
+
+beforeEach(() => _semearParaTeste([]));
+afterEach(() => {
+  delete process.env.CHATWOOT_SOFIA_CAMPOS_DO_CARTAO;
+});
+
+test('a equipe põe «Agendado» (com a data) e a qualificação está vazia → grava Quente, só ela', async () => {
+  const p = porta();
+  assert.equal(await roda(aviso(), p), 'gravado');
+  assert.deepEqual(p.gravou, [{ qualificacao: 'Quente' }]);
+});
+
+test('NÃO grava: já classificada (no aviso ou lida de novo), sem data (a trava de etapa vai devolver), outra etapa, nosso código, chave desligada, conta sem «Quente»', async () => {
+  let p = porta();
+  assert.equal(await roda(aviso({ para: { etapa: 'Agendado', data_consulta: '2027-01-07', qualificacao: 'Morno' } }), p), 'ja-tem');
+  p = porta({ viva: { etapa: 'Agendado', qualificacao: 'Frio' } });
+  assert.equal(await roda(aviso(), p), 'ja-tem', 'a pessoa classificou no meio-tempo');
+  p = porta();
+  assert.equal(await roda(aviso({ para: { etapa: 'Agendado' } }), p), 'ignorado', 'sem data_consulta');
+  assert.equal(await roda(aviso({ para: { etapa: 'Perdido', data_consulta: '2027-01-07' } }), p), 'ignorado');
+  assert.equal(await roda(aviso({ de: { etapa: 'Agendado' }, para: { etapa: 'Agendado', data_consulta: '2027-01-07', qualificacao: '' } }), p), 'ignorado', 'a etapa não mudou');
+  assert.equal(await roda({ ...aviso(), event: 'message_created' }, p), 'ignorado');
+  assert.equal(await roda({ ...aviso(), inbox_id: 99 }, p), 'ignorado', 'caixa que não é da Sofia');
+  assert.equal(await roda(aviso(), p, { ligada: false }), 'ignorado', 'Sofia do CRM desligada nesta unidade');
+  assert.equal(await roda(aviso(), p, { ctx: false }), 'ignorado');
+  assert.equal(await roda(aviso(), porta({ lista: ['Alta', 'Baixa'] })), 'sem-valor-na-conta');
+  process.env.CHATWOOT_SOFIA_CAMPOS_DO_CARTAO = '0';
+  assert.equal(await roda(aviso(), p), 'ignorado');
+  assert.deepEqual(p.gravou, []);
+});
+
+test('mudança que foi do NOSSO código (a etapa_origem mudou junto) não passa por aqui: os escritores nossos já gravam a qualificação', async () => {
+  const marca = `sistema:codigo:${Date.now()}-abcdef`;
+  const corpo = aviso({ de: { etapa: 'Sofia qualifica' }, para: { etapa: 'Agendado', data_consulta: '2027-01-07', etapa_origem: marca } });
+  const p = porta();
+  assert.equal(await roda(corpo, p), 'ignorado');
+  assert.deepEqual(p.gravou, []);
+});
+
+test('nunca lança: a porta falhando vira «falhou»', async () => {
+  const p = porta();
+  (p.p as { gravarAtributos: unknown }).gravarAtributos = async () => {
+    throw new Error('Chatwoot 500');
+  };
+  assert.equal(await roda(aviso(), p), 'falhou');
+});
