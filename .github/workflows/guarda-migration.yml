@@ -1,0 +1,82 @@
+name: guarda-migration
+
+# GUARDA DE MIGRATION (E1 do plano de segurança, 17/12/2026). Script e regras: .github/scripts/guarda-migration.mjs (testes aqui mesmo).
+#
+# Por quê: o Dockerfile roda `prisma migrate deploy` no start do contêiner, então mesclar na main = a migration roda SOZINHA no banco de
+# produção. Esta guarda lê SÓ os migration.sql novos/alterados do PR (as antigas não travam), dá BAIXO/MÉDIO/ALTO/CRÍTICO por arquivo,
+# escreve o resumo no PR e FALHA em ALTO/CRÍTICO, a não ser que o PR tenha a etiqueta `banco-aprovado-joao` E o SQL tenha `-- rollback:`.
+# A etiqueta só entra DEPOIS do «pode» do João (registrado em vigia-mencoes/aprovacoes.jsonl). Ninguém põe a etiqueta por conta própria.
+#
+# Roda em TODO PR (sem filtro de pasta) de propósito: se virar check obrigatório, um filtro de pasta deixaria o check «pendente» para
+# sempre nos PRs que não mexem em migration. Sem migration nova, passa em segundos.
+#
+# Blindagem: o PR não julga a si mesmo. Se a main já tem o script, ele roda a versão da MAIN (o PR que afrouxa a regra é julgado pela regra
+# velha); a versão do PR só roda nos testes. Nenhum secret; o token só comenta no PR.
+# Limites conhecidos (continuam ABERTOS): este .yml vem do PR, então um PR que edita o workflow escapa da guarda, e enquanto ela não for
+# check obrigatório da main um vermelho não impede o merge (fecha só com revisão obrigatória do dono + check obrigatório: docs/protecao-main.md).
+# E a etiqueta vale pela palavra de quem põe (João e agentes usam a mesma conta; github.event.sender não separa os dois).
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+concurrency:
+  group: guarda-migration-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  guarda:
+    name: guarda-de-migration
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false # o código do PR roda nos testes: sem token gravado no .git
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Testes do script (versão do PR)
+        run: node --test .github/scripts/guarda-migration.test.mjs
+
+      - name: Classificar as migrations do PR
+        id: guarda
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          GUARDA_RESUMO_ARQUIVO: ${{ runner.temp }}/guarda-resumo.md
+        run: |
+          BASE=$(git merge-base "$PR_BASE" "$PR_HEAD")
+          SCRIPT=.github/scripts/guarda-migration.mjs
+          if git cat-file -e "$PR_BASE:$SCRIPT" 2>/dev/null; then
+            mkdir -p "$RUNNER_TEMP/guarda-main/.github/scripts"
+            git show "$PR_BASE:$SCRIPT" > "$RUNNER_TEMP/guarda-main/.github/scripts/guarda-migration.mjs"
+            SCRIPT="$RUNNER_TEMP/guarda-main/.github/scripts/guarda-migration.mjs"
+            echo "rodando a versão da main do script"
+          fi
+          node "$SCRIPT" --base "$BASE" --head "$PR_HEAD"
+
+      - name: Comentar o resumo no PR (atualiza o mesmo comentário)
+        if: always() && steps.guarda.outcome != 'skipped'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          RESUMO: ${{ runner.temp }}/guarda-resumo.md
+        run: |
+          [ -s "$RESUMO" ] || exit 0
+          # só comenta quando há migration no PR (ou quando já havia comentário, para atualizar); PR sem migration fica quieto
+          ID=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate --jq '.[] | select(.body | startswith("<!-- guarda-migration -->")) | .id' | head -1)
+          if grep -q 'Nenhum `migration.sql`' "$RESUMO" && [ -z "$ID" ]; then exit 0; fi
+          if [ -n "$ID" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$ID" -F body=@"$RESUMO" > /dev/null
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -F body=@"$RESUMO" > /dev/null
+          fi
