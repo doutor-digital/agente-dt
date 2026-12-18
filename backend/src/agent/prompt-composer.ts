@@ -911,9 +911,11 @@ export function valoresDaConsulta(unit: Unit, oferta?: string | null): number[] 
   if (unit.spineBookingRequiresPayment) valores.push(precos.antecipado + precos.noDia);
   const sinal = sinalDaUnidade(unit);
   if (sinal) valores.push(sinal.noDia, sinal.comSinal);
+  // só o que cabe como preço de consulta: um «R$ 2.000» da oferta (tratamento, «a partir de») não é o valor da consulta
   for (const m of (oferta ?? '').matchAll(/R\$\s*(\d[\d.]*(?:,\d{1,2})?)/gi)) {
-    const n = Number(m[1].replace(/\./g, '').replace(',', '.'));
-    if (Number.isFinite(n)) valores.push(n);
+    const bruto = m[1];
+    const n = /^\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?$/.test(bruto) ? Number(bruto.replace(/\./g, '').replace(',', '.')) : Number(bruto.replace(',', '.'));
+    if (Number.isFinite(n) && n > 0 && n <= precos.noDia) valores.push(n);
   }
   return valores;
 }

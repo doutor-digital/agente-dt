@@ -978,6 +978,7 @@ async function rodarSofiaDoChatwootNoTurno(p: PedidoDaSofia, deps: DepsDaRodada,
     estado: deps.precoDepoisDaDor,
     continuacao: !!p.continuacao,
     agora: deps.agora ?? p.agora,
+    foraDoCartao: consultaDePe(p.lida.attrs, hojeDaUnidade(p.unit, (deps.agora ?? p.agora)?.())) || !ehDoFunilComercial(p.lida.attrs),
     simular: deps.simular,
     registrarPasso: (passo) => {
       rastro.passo(passo);

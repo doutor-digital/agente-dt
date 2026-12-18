@@ -308,3 +308,17 @@ test('a instrução proíbe as frases que seguraram o valor na bateria («já te
   assert.match(i, /NÃO escreva «já te explico», «só me conta antes»/);
   assert.match(i, /o adiamento acabou/);
 });
+
+// ── 3ª rodada de revisão (18/12) ──────────────────────────────────────────────────────────────
+
+test('«R$ 350.00» (à americana) é 350, não 35000; «R$ 1.200,50» é 1200,5', () => {
+  assert.deepEqual(valoresCitados('A consulta é R$ 350.00 no dia'), [350]);
+  assert.deepEqual(valoresCitados('A consulta é R$ 350,00 no dia'), [350]);
+  assert.deepEqual(valoresCitados('R$ 1.200,50 e R$ 2.000 e 1.200 reais'), [1200.5, 2000, 1200]);
+  assert.equal(respostaTemOValor('A consulta é R$ 350.00 no dia', [350, 250]), true);
+});
+
+test('o valor da OFERTA só entra se couber como preço de consulta (até o valor do dia): «a partir de R$ 2.000» do tratamento não', () => {
+  const unit = { sourceProdutos: 'Consulta: R$ 350 no dia, ou R$ 250 com pagamento antecipado.', systemPrompt: '' } as unknown as Unit;
+  assert.deepEqual(valoresDaConsulta(unit, 'Consulta por R$ 200 até 21/12; tratamento a partir de R$ 2.000'), [350, 250, 200]);
+});

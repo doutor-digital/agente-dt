@@ -62,7 +62,9 @@ const VALORES_DITOS = /R\$\s*(\d[\d.]*(?:,\d{1,2})?)|\b(\d[\d.]*(?:,\d{1,2})?)\s
 export function valoresCitados(texto: string): number[] {
   const achados: number[] = [];
   for (const m of (texto ?? '').matchAll(VALORES_DITOS)) {
-    const n = Number((m[1] ?? m[2]).replace(/\./g, '').replace(',', '.'));
+    const bruto = m[1] ?? m[2];
+    // «1.200» e «1.200,50» têm ponto de milhar; «350.00» (à americana) e «350,00» são centavos
+    const n = /^\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?$/.test(bruto) ? Number(bruto.replace(/\./g, '').replace(',', '.')) : Number(bruto.replace(',', '.'));
     if (Number.isFinite(n)) achados.push(n);
   }
   return achados;

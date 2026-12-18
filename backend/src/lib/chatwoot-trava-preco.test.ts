@@ -48,7 +48,7 @@ interface Passo {
 }
 
 /** O laço do CRM com um modelo de mentira que responde o roteiro, e a trava do valor (mais a ferramenta de sistema). */
-async function rodar(opts: { unidadeSemValores?: boolean; falas?: Fala[]; roteiro: Array<string | { chamar: string; args: Record<string, unknown> }>; extras?: Array<{ name: string; invoke: (a: unknown) => Promise<string> }>; agora?: () => Date; estado?: Estado; attrs?: Record<string, unknown>; maxVoltas?: number; continuacao?: boolean; antes?: BaseMessage[] }) {
+async function rodar(opts: { foraDoCartao?: boolean; unidadeSemValores?: boolean; falas?: Fala[]; roteiro: Array<string | { chamar: string; args: Record<string, unknown> }>; extras?: Array<{ name: string; invoke: (a: unknown) => Promise<string> }>; agora?: () => Date; estado?: Estado; attrs?: Record<string, unknown>; maxVoltas?: number; continuacao?: boolean; antes?: BaseMessage[] }) {
   const passos: Passo[] = [];
   const simulacoes: Array<{ automacao: string; acao: string; alvo: string }> = [];
   const pedidos: BaseMessage[][] = [];
@@ -60,6 +60,7 @@ async function rodar(opts: { unidadeSemValores?: boolean; falas?: Fala[]; roteir
     attrs: opts.attrs ?? {},
     estado: opts.estado ?? 'ligado',
     continuacao: opts.continuacao,
+    foraDoCartao: opts.foraDoCartao,
     agora: opts.agora ?? (() => AGORA),
     registrarPasso: (p) => passos.push({ title: p.title, payload: p.payload }),
     simular: ((_unit: unknown, automacao: string, s: { acao: string; alvo: string }) => simulacoes.push({ automacao, acao: s.acao, alvo: s.alvo })) as never,
@@ -253,4 +254,11 @@ test('resposta que só cita o sinal (R$ 50) não é «o valor da consulta»: a t
   const { r, pedidos } = await rodar({ roteiro: ['O sinal para garantir a vaga é R$ 50. Me conta há quanto tempo?', COM_VALOR] });
   assert.equal(r.resposta, COM_VALOR);
   assert.equal(pedidos.length, 2);
+});
+
+test('cartão com consulta de pé ou conversa do funil Tratamento: sem trava (o valor não é a pergunta e horário novo seria remarcação)', async () => {
+  const { trava, r, pedidos } = await rodar({ foraDoCartao: true, roteiro: [SEM_VALOR] });
+  assert.equal(trava, null);
+  assert.equal(r.resposta, SEM_VALOR);
+  assert.equal(pedidos.length, 1);
 });

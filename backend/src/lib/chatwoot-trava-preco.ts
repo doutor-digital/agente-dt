@@ -66,6 +66,8 @@ export interface PedidoDaTravaDoValor {
   estado?: Estado;
   /** a continuação pedida pelo sistema (régua, cutucada) não é fala do paciente: sem trava */
   continuacao?: boolean;
+  /** o cartão já tem consulta de pé, ou a conversa é do funil Tratamento (quem já é paciente não é o caso desta regra): sem trava */
+  foraDoCartao?: boolean;
   /** o relógio (só o teste fixa): o dia e a hora da unidade conferem o horário que a refeita oferece */
   agora?: () => Date;
   /** um passo ao rastro do turno (`rastro.passo` + `recorder.step`); só registra */
@@ -80,7 +82,7 @@ export interface PedidoDaTravaDoValor {
  */
 export function criarTravaDoValor(d: PedidoDaTravaDoValor): TravaDaResposta | null {
   const estado = d.estado ?? precoDepoisDaDorEstado(d.unit.slug);
-  if (estado === 'desligado' || d.continuacao) return null;
+  if (estado === 'desligado' || d.continuacao || d.foraDoCartao) return null;
   const falas = falasParaOAgente(d.falas);
   const valores = valoresDaConsulta(d.unit);
   const frase = fraseDoValorDaConsulta(d.unit);

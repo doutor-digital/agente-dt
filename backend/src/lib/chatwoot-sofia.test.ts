@@ -657,6 +657,13 @@ test('valor da consulta depois da dor (chave `preco-depois-da-dor`): DESLIGADA o
   const cont = captura();
   await rodarSofiaDoChatwoot(pedido({ continuacao: 'lembre a consulta' }), { rodarTeste: cont.rodarTeste, precoDepoisDaDor: 'ligado' });
   assert.equal('travaDaResposta' in cont.vistas[0], false, 'a continuação do portão não passa pela trava');
+  // cartão com consulta de pé / funil Tratamento: fora
+  const marcada = captura();
+  await rodarSofiaDoChatwoot({ ...pedido(), lida: lida({ attrs: { data_consulta: '2099-01-10', situacao_consulta: 'Agendado' } }) }, { rodarTeste: marcada.rodarTeste, precoDepoisDaDor: 'ligado' });
+  assert.equal('travaDaResposta' in marcada.vistas[0], false, 'consulta de pé no cartão: sem gancho');
+  const tratamento = captura();
+  await rodarSofiaDoChatwoot({ ...pedido(), lida: lida({ attrs: { funil: 'Tratamento' } }) }, { rodarTeste: tratamento.rodarTeste, precoDepoisDaDor: 'ligado' });
+  assert.equal('travaDaResposta' in tratamento.vistas[0], false, 'funil Tratamento: sem gancho');
 }));
 
 test('trava do horário com a conduta LIGADA (produção): o gancho do laço é a composição — a trava do horário só por chave e unidade, a da promessa sempre; a continuação do «um cérebro» não leva nenhuma', async () => {

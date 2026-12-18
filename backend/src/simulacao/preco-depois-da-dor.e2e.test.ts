@@ -197,6 +197,20 @@ if (!LIGADO) {
     assert.ok(passos.some((t) => /ficou a resposta dela/.test(t)), JSON.stringify(passos));
   });
 
+  test('GARANTIA no fim: a trava pôs o valor e uma troca de texto DEPOIS (a «pergunta final») o apagou — o código põe a frase de novo antes de enviar', async () => {
+    const { unit } = await preparar();
+    await estado(unit.slug, 'ligado');
+    // a refeita traz o valor mas SEM pergunta: a regra da pergunta final reescreve; a reescrita (do modelo de mentira) volta SEM o valor
+    const { r, passos, chamadas } = await turno(unit, DOR_E_PRECO, [
+      () => ({ content: SEM_VALOR }),
+      () => ({ content: 'A consulta com o nosso especialista é R$ 350 no dia, ou R$ 250 pagando antes no Pix. A avaliação dura cerca de uma hora.' }),
+      () => ({ content: 'Fico à disposição. Me conta mais um pouco do que você sente?' }),
+    ]);
+    assert.ok(chamadas >= 3, `chamadas ${chamadas}`);
+    assert.match(r.reply, /R\$ 350/, 'o valor sobrevive à troca de texto de depois da trava');
+    assert.ok(passos.some((t) => /o código pôs a frase do valor/.test(t)), JSON.stringify(passos));
+  });
+
   test('a refeita que inventa horário SEM consultar a agenda não passa: sai a original com a frase do valor (a trava da agenda roda antes e não a veria)', async () => {
     const { unit } = await preparar();
     await estado(unit.slug, 'ligado');
@@ -229,14 +243,13 @@ if (!LIGADO) {
     assert.deepEqual(passos, []);
   });
 
-  test('«só no papel»: a resposta sai igual (sem 2ª chamada) e o passo SECO fica no rastro', async () => {
+  test('«só no papel»: a resposta sai igual (sem 2ª chamada) e a clínica NÃO vê reescrita (o passo SECO fica só no rastro)', async () => {
     const { unit } = await preparar();
     await estado(unit.slug, 'seco');
     const { r, passos, chamadas } = await turno(unit, DOR_E_PRECO, [() => ({ content: SEM_VALOR }), () => ({ content: 'não deveria ser chamado: R$ 350' })]);
     assert.equal(chamadas, 1);
     assert.equal(r.reply, SEM_VALOR);
-    assert.equal(passos.length, 1);
-    assert.match(passos[0]!, /SECO/);
+    assert.deepEqual(passos, [], 'o passo SECO não é reescrita (a resposta não muda) — o teste do passo está no CRM e no unitário');
   });
 
   test('a refeita TAMBÉM sem o valor: o código põe a frase do valor das fontes antes da original (o caminho seguro)', async () => {
