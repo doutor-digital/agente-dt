@@ -362,3 +362,9 @@ test('sem nenhuma fala da IA ainda, nada conta pela fala', () => {
   const v = avaliarValorDaConsulta({ falas: [P('Tenho hérnia de disco na lombar'), P('Quanto custa a consulta?')], resposta: SEM_VALOR });
   assert.equal(v.dispara, false);
 });
+
+test('«qual o valor da consulta e do sinal?» também pede o valor da consulta (Codex); sem a palavra consulta, o sinal sozinho não', () => {
+  const falas = (pergunta: string) => [P('Oi, bom dia'), IA('Bom dia! Como posso te ajudar?'), P('Tenho dor na lombar'), IA('Sinto muito! Há quanto tempo?'), P(pergunta)];
+  assert.equal(avaliarValorDaConsulta({ falas: falas('Qual o valor da consulta e do sinal?'), resposta: SEM_VALOR }).dispara, true);
+  assert.equal(avaliarValorDaConsulta({ falas: falas('Qual o valor do sinal?'), resposta: SEM_VALOR }).dispara, false);
+});

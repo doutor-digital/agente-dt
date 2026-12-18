@@ -187,7 +187,8 @@ export function cobraRespostaDoValor(texto: string): boolean {
 }
 
 function linhaPrecoDaConsulta(l: string): boolean {
-  return linhaPerguntaPreco(l) && !linhaSobreSessoes(l) && !OUTRO_SERVICO.test(l);
+  // «qual o valor da consulta e do sinal?» também pergunta a consulta: a palavra do outro serviço só tira a linha quando a consulta não está nela
+  return linhaPerguntaPreco(l) && !linhaSobreSessoes(l) && (!OUTRO_SERVICO.test(l) || CONSULTA.test(l));
 }
 
 /**
