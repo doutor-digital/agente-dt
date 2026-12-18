@@ -549,3 +549,28 @@ test('a rodada: adiou («só em janeiro») → Frio + retomar_em + motivo_espera
   const rf = await roda({ falas: ['oi', 'quanto custa?'], chat: falha });
   assert.equal(rf.r!.resposta, 'Certo!');
 });
+
+test('queixa SEM lastro nas falas do paciente é recusada (Codex pós-mescla 18/12); as 3 queixas reais de produção (3118, 3109, 3108) passam', async () => {
+  const pares: Array<[number, string, string[]]> = [
+    [3118, 'dor lombar com ciática há 30 dias', ['Dor na lombar e no nervo ciático', 'Sim , a uns 30 dias', 'Tirando o sono , atrapalhando no trabalho']],
+    [3109, 'dor nas costas irradiando para as pernas', ['Doris na costa nas pernas', 'Já um bom tempo já fis ressonância e o médico disse que e ernia de disco e bico de papagaio']],
+    [3108, 'dor na coluna subindo até o pescoço, muito tempo, remédio não faz efeito', ['Coluna subindo para o pescoço', 'Nem remédio faz efeito mais', 'Muita dores']],
+  ];
+  for (const [conversa, queixa, falas] of pares) {
+    const m = montar('ligado', { falas: doPaciente(...falas) });
+    const r = await m.por('registrar_dados_do_paciente').invoke({ queixa });
+    assert.ok(r.startsWith(`Registrado no cartão: queixa «${queixa}»`), `conversa ${conversa}: ${r}`);
+    assert.deepEqual(m.chat.gravados, [{ queixa }], `conversa ${conversa}`);
+  }
+  // o modelo inventa uma queixa que o paciente não escreveu: nada é gravado
+  const inventada = montar('ligado', { falas: doPaciente(...pares[0]![2]) });
+  assert.match(await inventada.por('registrar_dados_do_paciente').invoke({ queixa: 'dor no joelho esquerdo há 2 meses' }), /^NADA REGISTRADO — queixa: o paciente não escreveu isso\./);
+  assert.deepEqual(inventada.chat.gravados, []);
+  // junto com a cidade que tem lastro: a cidade grava, a queixa inventada fica de fora com o aviso
+  const mista = montar('ligado', { falas: doPaciente('moro em Marabá', 'sinto dor na lombar') });
+  assert.match(await mista.por('registrar_dados_do_paciente').invoke({ cidade: 'Marabá', queixa: 'formigamento no braço' }), /Registrado no cartão: cidade Marabá\. Não registrei: queixa: o paciente não escreveu isso\./);
+  assert.deepEqual(mista.chat.gravados, []);
+  // a leitura de foto/PDF não é fala dele: queixa que só está no anexo é recusada
+  const foto = montar('ligado', { falas: [{ role: 'user', content: '[anexo]\n[imagem do cliente]: laudo de hérnia lombar' }] });
+  assert.match(await foto.por('registrar_dados_do_paciente').invoke({ queixa: 'hérnia lombar' }), /NADA REGISTRADO/);
+});
