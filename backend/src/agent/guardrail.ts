@@ -170,7 +170,7 @@ export function sinalDeclaradoNaFicha(
   return { sinal, restoNoDia: Math.round((antecipado - sinal) * 100) / 100 };
 }
 
-const FALLBACK_PRECO =
+export const FALLBACK_PRECO =
   'Sobre o valor, deixa eu confirmar direito pra não te passar informação errada 🙏 ' +
   'Já te falo por aqui, tá bem?';
 

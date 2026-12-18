@@ -83,6 +83,31 @@ export const UNIDADES_FORA_DAS_FALTAS: readonly string[] = ['doutor-hernia-caxia
 export const UNIDADES_SEM_TRAVA_DE_REEMBOLSO: readonly string[] = ['doutor-hernia-caxias', 'doutor-hernia-petropolis'];
 
 /**
+ * As 9 unidades da Suzanne e as gêmeas `-resgate` delas (a regra da clínica vale na gêmea). FORA, de propósito: Salto e Tatuí (regra própria da Dra. Luana) e as
+ * outras clínicas. É a trava de verdade: o catálogo (`automacoes.ts`) usa a mesma lista para a tela mostrar «fora».
+ */
+export const UNIDADES_DA_REGRA_DE_PRECO: readonly string[] = [
+  'doutor-hernia-acailandia',
+  'doutor-hernia-araguaina',
+  'doutor-hernia-balsas',
+  'doutor-hernia-canaa',
+  'doutor-hernia-imperatriz',
+  'doutor-hernia-maraba',
+  'doutor-hernia-parauapebas',
+  'doutor-hernia-porto',
+  'doutor-hernia-rioverde',
+  'acailandia-resgate',
+  'araguaina-resgate',
+  'balsas-resgate',
+  'canaa-resgate',
+  'imperatriz-resgate',
+  'maraba-resgate',
+  'parauapebas-resgate',
+  'porto-resgate',
+];
+
+
+/**
  * Caxias e Petrópolis ficam fora da regra «a equipe entrou» (veto do João, 15/12/2026: não mexer). Lista PRÓPRIA — o código recusa mesmo com `*` ou linha
  * gravada (`regraDaEquipe`, equipe-entrou.ts) e a tela mostra «fora».
  */
@@ -2749,6 +2774,21 @@ export const AUTOMACOES: readonly Automacao[] = [
     quandoVazio: 'desligado',
     arquivo: 'src/agent/explicar-consulta.ts',
     foraDasUnidades: UNIDADES_SEM_TRAVA_DE_REEMBOLSO,
+  },
+  {
+    id: 'preco-depois-da-dor',
+    chave: 'PRECO_DEPOIS_DA_DOR_SLUGS',
+    nome: 'Valor da consulta depois da dor (regra da Suzanne)',
+    resumo: 'Quem já contou a dor, ou pergunta o valor pela 2ª vez, recebe o valor da consulta na hora, com dois horários.',
+    oQueFaz:
+      'Regra da Suzanne (18/12): quem pergunta o valor da consulta SEM ter contado o que sente ouve uma pergunta sobre a dor (1ª vez); quem JÁ contou a dor, OU pergunta o valor pela 2ª vez, OU diz que só quer o valor/não quer contar, recebe o valor NA HORA, na mesma mensagem, com 2 horários reais. O texto sozinho não segura (Salto e Tatuí têm as lições e seguram 24 de 43; as 9 da Suzanne seguraram 61 de 131 depois da dor), então o código confere a resposta pronta ANTES de enviar: se o paciente pediu o valor da CONSULTA nesta mensagem, a condição acima vale e a resposta não tem «R$», a Sofia refaz UMA vez com a instrução de dizer o valor da unidade (das fontes) e de oferecer 2 horários da agenda (consultando-a se preciso). «Já contou a dor» = queixa gravada no cartão (dado estruturado) ou fala anterior do paciente com assunto clínico; a fala da própria rajada do pedido não conta (primeiro contato «de cara»). Valor do TRATAMENTO/sessões nunca dispara. Kommo (agent/graph.ts) e CRM (lib/chatwoot-trava-preco.ts). Cada vez que age deixa UM passo no rastro «💲 Valor da consulta depois da dor» (sem texto de paciente): contar por título.',
+    pegadinha:
+      'Se a refeita TAMBÉM vier sem o valor (medido na bateria de 18/12 com o texto novo: Balsas e Marabá ainda seguraram), o CÓDIGO põe a frase do valor da unidade (a das fontes, a mesma do bloco do 2º pedido) ANTES da resposta que já ia sair: o valor é o das fontes, nunca inventado, e o paciente não fica sem resposta. Efeito colateral: a frase da Sofia que vem depois pode soar como «mas antes me conta…» logo após o valor. Fontes sem os dois valores claros: sai a resposta original. O passo no rastro diz qual caminho foi. Em «só no papel» NÃO há 2ª chamada ao modelo nem frase posta: só o passo «SECO: … seria refeita» (e uma linha em «só no papel» no CRM). O texto da regra (lição «unidade» igual nas 9) precisa estar aplicado: sem ele o modelo recebe a ordem do código e a lição contrária (Rio Verde: «nunca segure o preço»). Só vale nas 9 unidades da Suzanne e nas gêmeas -resgate; Salto, Tatuí e as outras clínicas nunca (o código recusa mesmo com linha gravada).',
+    risco: 'comportamento',
+    temSeco: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/agent/preco-depois-da-dor.ts',
+    soNasUnidades: UNIDADES_DA_REGRA_DE_PRECO,
   },
   {
     id: 'frase-repetida',
