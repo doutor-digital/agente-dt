@@ -607,8 +607,22 @@ export const LOGICA_APARENCIA_JS = String.raw`(function(){
     var g = {}; for (var k in f) g[k] = f[k]; g.values = vs;
     return { custom_filter: { name: p.name, filter_type: 'conversation', query: { payload: [g] } } };
   }
+  // a pasta «WhatsApp» só traz conversa ABERTA: a consulta tem a condição de status (o mesmo formato que o Chatwoot grava ao salvar uma pasta: valores simples, operador «and»).
+  // Sem ela a pasta devolvia aberta + resolvida, e o chip «Tudo» (que só limpa o filtro e volta para a pasta) mostrava as arquivadas junto; «Arquivados» tem consulta própria (status resolvida).
+  function soAbertas(){ return { attribute_key: 'status', attribute_model: 'standard', filter_operator: 'equal_to', values: ['open'], query_operator: null, custom_attribute_type: '' }; }
   function pasta(ids){
-    return { custom_filter: { name: 'WhatsApp', filter_type: 'conversation', query: { payload: [{ attribute_key: 'inbox_id', attribute_model: 'standard', filter_operator: 'equal_to', values: ids, query_operator: null, custom_attribute_type: '' }] } } };
+    return { custom_filter: { name: 'WhatsApp', filter_type: 'conversation', query: { payload: [{ attribute_key: 'inbox_id', attribute_model: 'standard', filter_operator: 'equal_to', values: ids, query_operator: 'and', custom_attribute_type: '' }, soAbertas()] } } };
+  }
+  // a pasta «WhatsApp» criada ANTES do status (só «inbox_id») ganha a condição «status = aberta»; devolve o corpo do PATCH ou null quando não há o que (ou não se deve) mexer. Faz de uma vez também o
+  // conserto da Treinamento («pastaSemTreinamento», que só olha pasta de 1 condição): uma pasta antiga com os dois defeitos sai com UM PATCH. Só mexe no formato que NÓS criamos (1 condição: inbox_id,
+  // «igual a», sem operador); pasta que já tem qualquer condição de status (a nossa nova ou uma que a pessoa montou) não é tocada. Não altera o objeto do Chatwoot (o estado dele).
+  function pastaSoAbertas(p, caixas, zap){
+    var t = pastaSemTreinamento(p, caixas, zap), base = t ? { name: t.custom_filter.name, query: t.custom_filter.query } : p;
+    var pl = base && base.query && base.query.payload; if (!Array.isArray(pl) || pl.length !== 1) return t;
+    var f = pl[0];
+    if (!f || f.attribute_key !== 'inbox_id' || f.filter_operator !== 'equal_to' || f.query_operator !== null || !Array.isArray(f.values)) return t;
+    var g = {}; for (var k in f) g[k] = f[k]; g.query_operator = 'and';
+    return { custom_filter: { name: base.name, filter_type: 'conversation', query: { payload: [g, soAbertas()] } } };
   }
   function fechado(largura){ return typeof largura === 'number' && largura < 100; }
   function ativo(c, caminho, pastaId, ids){
@@ -727,7 +741,7 @@ export const LOGICA_APARENCIA_JS = String.raw`(function(){
   };
   var NOMES = { zap: 'WhatsApp', gr: 'Grupos', ig: 'Instagram', fb: 'Facebook', ia: 'Sofia' };
   var DICAS = { zap: 'Conversas do WhatsApp', gr: 'Grupos do WhatsApp da clínica', ig: 'Mensagens do Instagram', fb: 'Mensagens do Facebook', ia: 'Sofia, a IA da clínica' };
-  return { ehIos: ehIos, fonePt: fonePt, rabos: rabos, canal: canal, agrupar: agrupar, pastaSemTreinamento: pastaSemTreinamento, pasta: pasta, fechado: fechado, ativo: ativo, claroCss: claroCss, naoLidas: naoLidas, rotuloN: rotuloN, visto: visto, reacoes: reacoes, resumoNota: resumoNota, ehIA: ehIA, ultimaMsg: ultimaMsg, nomeCurto: nomeCurto, quemMandou: quemMandou, ICONES: ICONES, NOMES: NOMES, DICAS: DICAS };
+  return { ehIos: ehIos, fonePt: fonePt, rabos: rabos, canal: canal, agrupar: agrupar, pastaSemTreinamento: pastaSemTreinamento, pastaSoAbertas: pastaSoAbertas, pasta: pasta, fechado: fechado, ativo: ativo, claroCss: claroCss, naoLidas: naoLidas, rotuloN: rotuloN, visto: visto, reacoes: reacoes, resumoNota: resumoNota, ehIA: ehIA, ultimaMsg: ultimaMsg, nomeCurto: nomeCurto, quemMandou: quemMandou, ICONES: ICONES, NOMES: NOMES, DICAS: DICAS };
 })()`;
 
 export function logicaAparenciaJs(): string { return LOGICA_APARENCIA_JS; }

@@ -33,7 +33,7 @@ function vmLogica() {
   // eslint-disable-next-line @typescript-eslint/no-implied-eval
   return new Function('return ' + logicaAparenciaJs())() as {
     rabos(i: Array<{ dir: string; dia?: boolean }>): boolean[];
-    canal(t: unknown): string; agrupar(c: unknown): { zap: number[]; ig: number[]; fb: number[] }; pastaSemTreinamento(p: unknown, c: unknown, zap?: number[]): { custom_filter: { name: string; filter_type: string; query: { payload: Array<Record<string, unknown>> } } } | null; pasta(ids: number[]): { custom_filter: { name: string; filter_type: string; query: { payload: Array<Record<string, unknown>> } } };
+    canal(t: unknown): string; agrupar(c: unknown): { zap: number[]; ig: number[]; fb: number[] }; pastaSoAbertas(p: unknown, c: unknown, zap?: number[]): { custom_filter: { name: string; filter_type: string; query: { payload: Array<Record<string, unknown>> } } } | null; pastaSemTreinamento(p: unknown, c: unknown, zap?: number[]): { custom_filter: { name: string; filter_type: string; query: { payload: Array<Record<string, unknown>> } } } | null; pasta(ids: number[]): { custom_filter: { name: string; filter_type: string; query: { payload: Array<Record<string, unknown>> } } };
     fonePt(t: unknown): string; ehIos(ua: unknown, plat: unknown, toques: unknown): boolean;
     visto(m: unknown): string; reacoes(ms: unknown): { alvos: Record<string, string>; soltas: Record<string, number> }; rotuloN(n: number): string;
     fechado(l: unknown): boolean; naoLidas(l: unknown, g: unknown): { zap: number; ig: number; fb: number }; ehIA(r: unknown): boolean; ultimaMsg(c: unknown): unknown; nomeCurto(n: unknown): string; quemMandou(m: unknown, tipo?: unknown): { lado: string; nome: string; st?: string } | null; rotuloN(n: number): string; resumoNota(t: unknown): string; ativo(c: string, caminho: string, pastaId: number | null, ids: number[]): boolean; claroCss(p: Array<[string, unknown]>): string;
@@ -284,7 +284,39 @@ test('APARÊNCIA lógica (canais): Instagram e Facebook pelo tipo da caixa, o re
   assert.deepEqual(L.agrupar('x'), { zap: [], ig: [], fb: [] });
   const p = L.pasta([4, 7]).custom_filter;
   assert.equal(p.name, 'WhatsApp'); assert.equal(p.filter_type, 'conversation');
-  assert.deepEqual(p.query.payload, [{ attribute_key: 'inbox_id', attribute_model: 'standard', filter_operator: 'equal_to', values: [4, 7], query_operator: null, custom_attribute_type: '' }]);
+  // só conversa ABERTA: sem o status a pasta devolvia aberta + resolvida e o chip «Tudo» (limpar filtros → volta à pasta) mostrava as arquivadas
+  assert.deepEqual(p.query.payload, [
+    { attribute_key: 'inbox_id', attribute_model: 'standard', filter_operator: 'equal_to', values: [4, 7], query_operator: 'and', custom_attribute_type: '' },
+    { attribute_key: 'status', attribute_model: 'standard', filter_operator: 'equal_to', values: ['open'], query_operator: null, custom_attribute_type: '' },
+  ]);
+});
+
+test('APARÊNCIA lógica (pasta sem status): a «WhatsApp» antiga ganha «status = aberta»; faz junto o conserto da Treinamento; só mexe no formato que nós criamos; não altera o objeto do Chatwoot', () => {
+  const cx = [{ id: 1, name: 'Clínica', channel_type: 'Channel::Whatsapp' }, { id: 5, name: '🎬 Treinamento', channel_type: 'Channel::Api' }];
+  const cond = (values: number[], extra: Record<string, unknown> = {}) => ({ attribute_key: 'inbox_id', attribute_model: 'standard', filter_operator: 'equal_to', values, query_operator: null, custom_attribute_type: '', ...extra });
+  const aberta = { attribute_key: 'status', attribute_model: 'standard', filter_operator: 'equal_to', values: ['open'], query_operator: null, custom_attribute_type: '' };
+  const antiga = (values: number[]) => ({ id: 9, name: '📱 WhatsApp', query: { payload: [cond(values)] } });
+  const r = L.pastaSoAbertas(antiga([1]), cx, [1])!;
+  assert.equal(r.custom_filter.name, '📱 WhatsApp'); assert.equal(r.custom_filter.filter_type, 'conversation');
+  assert.deepEqual(r.custom_filter.query.payload, [cond([1], { query_operator: 'and' }), aberta]);
+  // a mesma forma que a pasta NOVA nasce: o conserto converge para o que `pasta()` cria
+  assert.deepEqual(r.custom_filter.query.payload, L.pasta([1]).custom_filter.query.payload);
+  // pasta com a Treinamento E sem status: um corpo só, com os dois consertos
+  assert.deepEqual(L.pastaSoAbertas(antiga([1, 5]), cx, [1])!.custom_filter.query.payload, [cond([1], { query_operator: 'and' }), aberta]);
+  // pasta só de Treinamento e sem caixa de clínica: as caixas ficam como estão (não adivinha), mas o status entra do mesmo jeito
+  assert.deepEqual(L.pastaSoAbertas(antiga([5]), cx, [])!.custom_filter.query.payload, [cond([5], { query_operator: 'and' }), aberta], 'só Treinamento e nada de clínica: mesmas caixas, só ganha o status');
+  // sem a lista de caixas, ainda põe o status (não depende da Treinamento)
+  assert.deepEqual(L.pastaSoAbertas(antiga([1]), [], [1])!.custom_filter.query.payload, [cond([1], { query_operator: 'and' }), aberta]);
+  // já tem status (a nossa nova, ou escolha da pessoa): não toca
+  assert.equal(L.pastaSoAbertas(L.pasta([1]).custom_filter, cx, [1]), null);
+  assert.equal(L.pastaSoAbertas({ id: 9, name: 'x', query: { payload: [cond([1], { query_operator: 'and' }), { ...aberta, values: ['resolved'] }] } }, cx, [1]), null);
+  // formato que não é o nosso: não toca
+  assert.equal(L.pastaSoAbertas({ id: 9, name: 'x', query: { payload: [cond([1], { filter_operator: 'not_equal_to' })] } }, cx, [1]), null);
+  assert.equal(L.pastaSoAbertas({ id: 9, name: 'x', query: { payload: [cond([1], { attribute_key: 'labels' })] } }, cx, [1]), null);
+  assert.equal(L.pastaSoAbertas({ id: 9, name: 'x', query: { payload: [cond([1], { query_operator: 'and' })] } }, cx, [1]), null);
+  assert.equal(L.pastaSoAbertas({ id: 9 }, cx), null); assert.equal(L.pastaSoAbertas(null, cx), null);
+  const orig = antiga([1, 5]); L.pastaSoAbertas(orig, cx, [1]);
+  assert.deepEqual(orig.query.payload, [cond([1, 5])], 'não altera o objeto do Chatwoot (o estado dele)');
 });
 
 test('APARÊNCIA lógica (pasta antiga): a «WhatsApp» criada antes de a Treinamento sair do filtro perde SÓ o id da Treinamento; só mexe em pasta do formato que nós criamos', () => {
