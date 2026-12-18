@@ -31,6 +31,8 @@ import { gruposLigados } from '../lib/crm-grupos-entrada.js';
 import { importarGrupo, type ResultadoDaImportacao } from '../lib/crm-grupos-importar.js';
 import { pedirFotoDoGrupo } from '../lib/crm-grupos-fotos.js';
 import { sessaoDaAtendente } from './funil.controller.js';
+import { leituraComLogin } from './assistente.controller.js';
+import { caixasDaUnidadeNoCrm, conferirCaixas, _esquecerCaixasDasPessoas } from '../lib/chatwoot-caixas-da-pessoa.js';
 
 /** O mundo de fora (banco, Evolution, relógio, importação), numa porta que o teste troca. */
 export const portas: {
@@ -39,12 +41,15 @@ export const portas: {
   agora: () => number;
   importar: (o: { conta: number; unidade: string; jid: string }, evolution: ClienteDaEvolution) => Promise<ResultadoDaImportacao>;
   pedirFoto: (conta: number, unidade: string, chave: string) => void;
+  /** as caixas que a PESSOA atende (GET /inboxes com o login dela; administrador vê todas) */
+  caixasDaPessoa: (a: NonNullable<Awaited<ReturnType<typeof sessaoDaAtendente>>>) => Promise<number[]>;
 } = {
   banco: bancoDosGrupos,
   evolution: (cfg) => clienteDaEvolution(cfg),
   agora: () => Date.now(),
   importar: (o, evolution) => importarGrupo(o, { banco: portas.banco, evolution, agora: portas.agora, pedirFoto: portas.pedirFoto }),
   pedirFoto: pedirFotoDoGrupo,
+  caixasDaPessoa: (a) => leituraComLogin(a.c, a.sessao).caixas(),
 };
 
 export const LIMITE_DE_ARQUIVO = 16 * 1024 * 1024;
@@ -85,6 +90,7 @@ export function _esquecerOsGrupos(): void {
   numerosFinais.clear();
   baixandoAgora = 0;
   gruposLigados._esquecer();
+  _esquecerCaixasDasPessoas();
 }
 
 // ── abrir: tudo conferido antes de qualquer dado ─────────────────────────────────────────────────
@@ -122,6 +128,17 @@ async function abrir(req: Request, res: Response, o: { gestao?: boolean } = {}):
   if (!slug) return null;
   if (typeof a.id !== 'number' || !Number.isInteger(a.id) || a.id <= 0) {
     res.status(401).json({ error: 'não consegui saber quem é você: entre no CRM de novo' });
+    return null;
+  }
+  // A CONTA não basta: a pessoa tem que atender uma caixa DESTA unidade (a mesma regra do Resgate). O login de treinamento (agente só da caixa de vídeos) lia 32 grupos reais.
+  // Falha FECHADA. Administrador da conta vê todas as caixas, então segue vendo.
+  const caixas = await conferirCaixas(`${conta}:${a.id}`, () => portas.caixasDaPessoa(a), caixasDaUnidadeNoCrm(slug));
+  if (caixas === 'falha') {
+    res.status(502).json({ error: 'não consegui conferir as suas caixas no CRM agora — tente de novo em instantes' });
+    return null;
+  }
+  if (caixas === 'nao-atende') {
+    res.status(403).json({ error: 'Seu usuário ainda não tem acesso aos Grupos desta clínica. Fale com o suporte da Doutor Digital.', semPermissao: true });
     return null;
   }
   const gestao = podeVerGestaoNaConta(a.c, a);
