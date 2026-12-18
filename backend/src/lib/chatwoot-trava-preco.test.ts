@@ -48,11 +48,11 @@ interface Passo {
 }
 
 /** O laço do CRM com um modelo de mentira que responde o roteiro, e a trava do valor (mais a ferramenta de sistema). */
-async function rodar(opts: { falas?: Fala[]; roteiro: Array<string | { chamar: string; args: Record<string, unknown> }>; extras?: Array<{ name: string; invoke: (a: unknown) => Promise<string> }>; agora?: () => Date; estado?: Estado; attrs?: Record<string, unknown>; maxVoltas?: number; continuacao?: boolean; antes?: BaseMessage[] }) {
+async function rodar(opts: { unidadeSemValores?: boolean; falas?: Fala[]; roteiro: Array<string | { chamar: string; args: Record<string, unknown> }>; extras?: Array<{ name: string; invoke: (a: unknown) => Promise<string> }>; agora?: () => Date; estado?: Estado; attrs?: Record<string, unknown>; maxVoltas?: number; continuacao?: boolean; antes?: BaseMessage[] }) {
   const passos: Passo[] = [];
   const simulacoes: Array<{ automacao: string; acao: string; alvo: string }> = [];
   const pedidos: BaseMessage[][] = [];
-  const u = unidade();
+  const u = opts.unidadeSemValores ? unidade({ sourceProdutos: 'Consulta com o especialista. Valor sob consulta.' }) : unidade();
   const trava = criarTravaDoValor({
     unit: u,
     conversa: CONVERSA,
@@ -134,18 +134,27 @@ test('pedido de valor do TRATAMENTO não dispara', async () => {
   assert.match(r.resposta, /definido na consulta/);
 });
 
-test('a refeita TAMBÉM sem o valor: sai a original (a 1ª), só uma volta extra, e o passo diz que a refeita não trouxe o valor', async () => {
+const FRASE_DO_VALOR = 'A consulta com o nosso especialista é R$ 350 no dia, ou R$ 250 pagando antes no Pix.';
+
+test('a refeita TAMBÉM sem o valor: o CÓDIGO põe a frase do valor da unidade antes da original (o caminho seguro); só uma volta extra', async () => {
   const { r, passos, pedidos } = await rodar({ roteiro: [SEM_VALOR, 'Entendi! Pode me contar mais sobre a sua dor?', 'terceira não deveria existir'] });
   assert.equal(pedidos.length, 2, 'não refaz uma 2ª vez');
-  assert.equal(r.resposta, SEM_VALOR, 'sai a ORIGINAL (a que já ia sair): nada muda para o paciente');
-  assert.match(passos[passos.length - 1]!.title, /também veio sem o valor/);
+  assert.equal(r.resposta, `${FRASE_DO_VALOR}\n\n${SEM_VALOR}`, 'a ORIGINAL com a frase das fontes na frente');
+  assert.match(passos[passos.length - 1]!.title, /o código pôs a frase do valor/);
 });
 
-test('sem voltas sobrando para refazer (a ferramenta + a agenda + a resposta): a resposta sai como veio e o passo conta', async () => {
-  const { r, passos, pedidos } = await rodar({ roteiro: [SEM_VALOR], maxVoltas: 2 });
+test('a refeita também sem o valor, em unidade SEM os dois valores nas fontes: sai a original, sem número inventado', async () => {
+  const { r, passos } = await rodar({ unidadeSemValores: true, roteiro: [SEM_VALOR, 'Entendi! Pode me contar mais sobre a sua dor?'] });
   assert.equal(r.resposta, SEM_VALOR);
+  assert.doesNotMatch(r.resposta, /R\$/);
+  assert.match(passos[passos.length - 1]!.title, /as fontes não dão os dois valores/);
+});
+
+test('sem voltas sobrando para refazer: o código põe a frase do valor antes da resposta (não precisa de modelo)', async () => {
+  const { r, passos, pedidos } = await rodar({ roteiro: [SEM_VALOR], maxVoltas: 2 });
   assert.equal(pedidos.length, 1);
-  assert.match(passos[0]!.title, /sem voltas sobrando/);
+  assert.equal(r.resposta, `${FRASE_DO_VALOR}\n\n${SEM_VALOR}`);
+  assert.match(passos[0]!.title, /o código pôs a frase do valor/);
 });
 
 test('passou a conversa à equipe no turno (pausar_ia): a regra do valor sai de cena', async () => {
@@ -154,10 +163,13 @@ test('passou a conversa à equipe no turno (pausar_ia): a regra do valor sai de 
   assert.equal(pedidos.length, 1);
 });
 
-test('sinal de alerta na fala: não cobra o valor (o passe cuida)', async () => {
-  const falas: Fala[] = [{ role: 'user', content: 'Estou com dor na lombar e perdi a força nas pernas, não consigo segurar o xixi' }, { role: 'assistant', content: 'Sinto muito.' }, { role: 'user', content: 'Quanto é a consulta?' }];
-  const { pedidos } = await rodar({ falas, roteiro: ['Vou pedir para a equipe te ligar agora.'] });
-  assert.equal(pedidos.length, 1);
+test('sinal de alerta na rajada de AGORA: não cobra o valor (o passe cuida); uma fala antiga de sinal não desliga a regra para sempre', async () => {
+  const comAlerta: Fala[] = [{ role: 'user', content: 'Tenho dor na lombar e perdi a força nas pernas, não consigo segurar o xixi\nQuanto é a consulta?' }];
+  const a = await rodar({ falas: comAlerta, roteiro: ['Vou pedir para a equipe te ligar agora.'] });
+  assert.equal(a.pedidos.length, 1);
+  const antigo: Fala[] = [{ role: 'user', content: 'Estou com dor na lombar e perdi a força nas pernas' }, { role: 'assistant', content: 'Sinto muito. Vou chamar a equipe.' }, { role: 'user', content: 'Quanto é a consulta?' }];
+  const b = await rodar({ falas: antigo, roteiro: [SEM_VALOR, COM_VALOR] });
+  assert.equal(b.pedidos.length, 2, 'a regra do valor segue valendo (como no Kommo, que olha só o turno)');
 });
 
 test('desligada (o padrão): a trava é nula e o laço nem recebe o gancho', async () => {
@@ -222,10 +234,11 @@ test('PedidoDaTravaDoValor aceita só o que o CRM tem à mão', () => {
 
 const agendaDeMentira = { name: 'consultar_horarios', invoke: async () => `Horários CONFIRMADOS com a clínica em quinta-feira, 10/12/2026 (2026-12-10): 08:00, 09:30, 15:00. Ofereça no máximo 2 ou 3 deles. ${carimboDaConsulta('2026-12-09T10:00')}` };
 
-test('a refeita que oferece horário SEM consultar a agenda neste turno não vale (a trava do horário pode estar desligada): sai a original', async () => {
+test('a refeita que oferece horário SEM consultar a agenda neste turno não vale (a trava do horário pode estar desligada): sai a original com a frase do valor', async () => {
   const { r, passos } = await rodar({ roteiro: [SEM_VALOR, 'A consulta é R$ 350 no dia, ou R$ 250 antes no Pix. Tenho amanhã às 9h ou às 10h30, qual fica melhor?'] });
-  assert.equal(r.resposta, SEM_VALOR);
-  assert.match(passos[passos.length - 1]!.title, /também veio sem o valor/);
+  assert.equal(r.resposta, `${FRASE_DO_VALOR}\n\n${SEM_VALOR}`, 'o horário inventado não chega ao paciente: sai a original com a frase do valor');
+  assert.doesNotMatch(r.resposta, /9h/);
+  assert.match(passos[passos.length - 1]!.title, /o código pôs a frase do valor/);
 });
 
 test('a refeita que consultou a agenda e oferece horários da agenda, com o valor, sai', async () => {

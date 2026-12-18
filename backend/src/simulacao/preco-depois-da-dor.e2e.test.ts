@@ -20,6 +20,7 @@ type Passo = { content?: string; tool?: { name: string; args: Record<string, unk
 const modelo = { pedidos: [] as Pedido[], roteiro: [] as Array<(p: Pedido) => Passo> };
 
 const SEM_VALOR = 'Só me conta antes: há quanto tempo você sente essa dor?';
+const FRASE = 'A consulta com o nosso especialista é R$ 350 no dia, ou R$ 250 pagando antes no Pix.';
 const DOR_E_PRECO = [
   { role: 'user' as const, content: 'Olá, tenho hérnia de disco na lombar, dói muito para andar' },
   { role: 'assistant' as const, content: 'Sinto muito! Há quanto tempo você sente isso?' },
@@ -162,7 +163,7 @@ if (!LIGADO) {
     assert.match(passos[1]!, /refeita com o valor/);
   });
 
-  test('a refeita consultou a agenda e a resposta da volta AINDA veio sem o valor: volta a original, e o passo diz que a refeita não trouxe o valor', async () => {
+  test('a refeita consultou a agenda e a resposta da volta AINDA veio sem o valor: o código põe a frase do valor antes dela (horários da agenda ficam)', async () => {
     const { unit, DIA } = await preparar();
     await estado(unit.slug, 'ligado');
     const { r, passos, chamadas } = await turno(unit, DOR_E_PRECO, [
@@ -175,9 +176,10 @@ if (!LIGADO) {
       },
     ]);
     assert.equal(chamadas, 3);
-    assert.equal(r.reply, SEM_VALOR, 'sai a original (a resposta da volta, sem o valor, não vale)');
+    assert.ok(r.reply.startsWith(`${FRASE}\n\nTenho `), 'a frase do valor vai antes da resposta da volta');
+    assert.match(r.reply, /Tenho \d{2}:\d{2} e \d{2}:\d{2} no dia/, 'com os 2 horários da agenda');
     assert.equal(passos.length, 2);
-    assert.match(passos[1]!, /também veio sem o valor/);
+    assert.match(passos[1]!, /o código pôs a frase do valor/);
   });
 
   test('a refeita usou uma ferramenta que GRAVA (passou à equipe): a resposta dela reflete isso e NÃO volta a original, mesmo sem o valor', async () => {
@@ -195,7 +197,7 @@ if (!LIGADO) {
     assert.ok(passos.some((t) => /ficou a resposta dela/.test(t)), JSON.stringify(passos));
   });
 
-  test('a refeita que inventa horário SEM consultar a agenda não passa: sai a original (a trava da agenda roda antes e não a veria)', async () => {
+  test('a refeita que inventa horário SEM consultar a agenda não passa: sai a original com a frase do valor (a trava da agenda roda antes e não a veria)', async () => {
     const { unit } = await preparar();
     await estado(unit.slug, 'ligado');
     const { r, passos, chamadas } = await turno(unit, DOR_E_PRECO, [
@@ -203,9 +205,10 @@ if (!LIGADO) {
       () => ({ content: 'A consulta com o nosso especialista é R$ 350 no dia, ou R$ 250 pagando antes no Pix. Tenho amanhã às 9h ou às 10h30, qual fica melhor?' }),
     ]);
     assert.equal(chamadas, 2);
-    assert.equal(r.reply, SEM_VALOR, 'horário inventado não chega ao paciente');
+    assert.equal(r.reply, `${FRASE}\n\n${SEM_VALOR}`, 'o horário inventado não chega ao paciente: sai a original com a frase do valor');
+    assert.doesNotMatch(r.reply, /9h/);
     assert.equal(passos.length, 1);
-    assert.match(passos[0]!, /também veio sem o valor/);
+    assert.match(passos[0]!, /o código pôs a frase do valor/);
   });
 
   test('de cara (1ª pergunta, sem dor): nada muda, mesmo com a chave ligada', async () => {
@@ -236,14 +239,14 @@ if (!LIGADO) {
     assert.match(passos[0]!, /SECO/);
   });
 
-  test('a refeita TAMBÉM sem o valor: sai a original e o passo diz que a refeita não trouxe o valor', async () => {
+  test('a refeita TAMBÉM sem o valor: o código põe a frase do valor das fontes antes da original (o caminho seguro)', async () => {
     const { unit } = await preparar();
     await estado(unit.slug, 'ligado');
     const { r, passos, chamadas } = await turno(unit, DOR_E_PRECO, [() => ({ content: SEM_VALOR }), () => ({ content: 'Entendi! Pode me contar mais sobre a sua dor?' })]);
     assert.equal(chamadas, 2, 'uma refeita só');
-    assert.equal(r.reply, SEM_VALOR, 'sai a original');
+    assert.equal(r.reply, `${FRASE}\n\n${SEM_VALOR}`, 'o CAMINHO SEGURO: a original com a frase do valor das fontes posta pelo código');
     assert.equal(passos.length, 1);
-    assert.match(passos[0]!, /também veio sem o valor/);
+    assert.match(passos[0]!, /o código pôs a frase do valor/);
   });
 
   test('valor do TRATAMENTO nunca dispara', async () => {

@@ -5,7 +5,7 @@
  * A decisão é a mesma função pura do Kommo (`avaliarValorDaConsulta`); aqui só se traduz o veredito para o que o laço do CRM sabe fazer, no molde da trava da promessa
  * (chatwoot-sofia-conduta.ts): a resposta reprovada sai do histórico e no lugar entra a chamada de uma ferramenta SÓ DO SISTEMA, cujo resultado é a instrução com a resposta
  * dentro; o modelo escreve de novo (podendo consultar a agenda para os 2 horários). UMA vez por turno; se a refeita também vier sem o valor, SAI A RESPOSTA QUE JÁ ESTAVA
- * PRONTA (a original, guardada aqui) (o paciente não perde nada; o passo no rastro diz «a refeita também veio sem o valor»).
+ * PRONTA — com a frase do valor das fontes posta antes pelo código (`anteporOValor`; sem a frase, a original como veio). Medido em 18/12: com o texto novo e a instrução, 2 de 6 tentativas ainda seguraram.
  *
  * «JÁ CONTOU A DOR» no CRM: o atributo `queixa` do cartão (gravado por `registrar_dados_do_paciente`, com lastro nas falas dele) tem prioridade; sem ele, uma fala anterior
  * do paciente com assunto clínico (ver o topo de preco-depois-da-dor.ts).
@@ -19,7 +19,7 @@ import { z } from 'zod';
 import type { Unit } from '@prisma/client';
 import { agoraLocalISO } from '../agent/consulta-que-passou.js';
 import { consultasDaAgenda } from '../agent/horario-oferecido.js';
-import { avaliarValorDaConsulta, ID_PRECO_DEPOIS_DA_DOR, instrucaoRefazerComOValor, precoDepoisDaDorEstado, refeitaSemHorarioInventado, respostaTemOValor, tituloDoPasso, type MotivoDoValor } from '../agent/preco-depois-da-dor.js';
+import { anteporOValor, avaliarValorDaConsulta, ID_PRECO_DEPOIS_DA_DOR, instrucaoRefazerComOValor, precoDepoisDaDorEstado, refeitaSemHorarioInventado, respostaTemOValor, tituloDoPasso, type MotivoDoValor } from '../agent/preco-depois-da-dor.js';
 import { fraseDoValorDaConsulta, valoresDaConsulta } from '../agent/prompt-composer.js';
 import { linhasSemResposta } from '../agent/rajada.js';
 import { falaDePacienteEmTratamento } from '../agent/fala-de-paciente.js';
@@ -83,6 +83,7 @@ export function criarTravaDoValor(d: PedidoDaTravaDoValor): TravaDaResposta | nu
   if (estado === 'desligado' || d.continuacao) return null;
   const falas = falasParaOAgente(d.falas);
   const valores = valoresDaConsulta(d.unit);
+  const frase = fraseDoValorDaConsulta(d.unit);
   let refeito = false;
   /** a resposta que ia sair antes de a trava agir: volta no lugar da refeita quando esta também vem sem o valor */
   let original = '';
@@ -104,11 +105,14 @@ export function criarTravaDoValor(d: PedidoDaTravaDoValor): TravaDaResposta | nu
         const agoraLocal = agoraLocalISO(fusoDaUnidade(d.unit), (d.agora ?? (() => new Date()))());
         const agendaServe = refeitaSemHorarioInventado(texto, agoraLocal, consultasDaAgenda(historico).some((c) => c.noTurno));
         const serve = respostaTemOValor(texto, valores) && agendaServe;
+        // O CAMINHO SEGURO: a refeita não serviu → a frase do valor das fontes vai antes da resposta que já ia sair (sem a frase, sai a original)
+        const comFrase = serve || !original ? original : anteporOValor(original, frase);
+        const pelaFrase = !serve && !!original && comFrase !== original;
         if (!gravado) {
           gravado = true;
-          passo(tituloDoPasso({ motivo: motivoDaRefeita, resultado: serve ? 'refeita' : 'refeita-sem-valor' }), { motivo: motivoDaRefeita, comValor: serve, unidade: d.unit.slug });
+          passo(tituloDoPasso({ motivo: motivoDaRefeita, resultado: serve ? 'refeita' : pelaFrase ? 'valor-pelo-codigo' : 'refeita-sem-valor' }), { motivo: motivoDaRefeita, comValor: serve || pelaFrase, unidade: d.unit.slug });
         }
-        return serve || !original ? seguir : { acao: 'seguir' as const, texto: original };
+        return serve || !original ? seguir : { acao: 'seguir' as const, texto: comFrase };
       }
       const feitas = ferramentasDoTurno(historico);
       if (feitas.some((f) => FERRAMENTAS_QUE_ENCERRAM.includes(f))) return seguir;
@@ -124,8 +128,11 @@ export function criarTravaDoValor(d: PedidoDaTravaDoValor): TravaDaResposta | nu
       }
       // uma volta para a ferramenta, uma para a agenda (se ele a consultar) e uma para escrever: sem isso o laço acabaria sem resposta final
       if (voltasRestantes < 3) {
-        passo(tituloDoPasso({ motivo: v.motivo, resultado: 'sem-voltas' }), { ...dados, voltasRestantes });
-        return seguir;
+        // sem voltas para refazer: o CAMINHO SEGURO não precisa de modelo — a frase do valor das fontes vai antes da resposta
+        const comFrase = anteporOValor(texto, frase);
+        const pelaFrase = comFrase !== texto;
+        passo(tituloDoPasso({ motivo: v.motivo, resultado: pelaFrase ? 'valor-pelo-codigo' : 'sem-voltas' }), { ...dados, voltasRestantes });
+        return pelaFrase ? { acao: 'seguir' as const, texto: comFrase } : seguir;
       }
       refeito = true;
       original = texto;

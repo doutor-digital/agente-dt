@@ -3,7 +3,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { avaliarValorDaConsulta, dorNoCartao, instrucaoRefazerComOValor, precoDepoisDaDorEstado, refeitaSemHorarioInventado, respostaTemOValor, tituloDoPasso, UNIDADES_DA_REGRA_DE_PRECO, valoresCitados } from './preco-depois-da-dor.js';
+import { anteporOValor, avaliarValorDaConsulta, dorNoCartao, instrucaoRefazerComOValor, precoDepoisDaDorEstado, refeitaSemHorarioInventado, respostaTemOValor, tituloDoPasso, UNIDADES_DA_REGRA_DE_PRECO, valoresCitados } from './preco-depois-da-dor.js';
 import { valoresDaConsulta } from './prompt-composer.js';
 import type { Fala } from './repeticao.js';
 import type { Unit } from '@prisma/client';
@@ -163,7 +163,7 @@ test('o CRM leva a resposta reprovada DENTRO da instrução (o laço a tira do h
 });
 
 test('o título do passo no rastro é estável (é por ele que se conta) e cada resultado é distinto', () => {
-  const resultados = ['seco', 'refeita', 'refeita-sem-valor', 'refeita-com-ferramenta', 'falhou', 'sem-voltas', 'plano-b'] as const;
+  const resultados = ['seco', 'refeita', 'refeita-sem-valor', 'refeita-com-ferramenta', 'falhou', 'sem-voltas', 'plano-b', 'mudou-o-turno', 'valor-pelo-codigo'] as const;
   const titulos = resultados.map((resultado) => tituloDoPasso({ motivo: 'contou-a-dor', resultado }));
   assert.equal(new Set(titulos).size, resultados.length);
   for (const t of titulos) assert.match(t, /^💲 Valor da consulta depois da dor/);
@@ -290,4 +290,21 @@ test('valoresDaConsulta: só soma o total (R$ 600) quando a unidade tem taxa de 
   assert.deepEqual(valoresDaConsulta(unit({ spineBookingRequiresPayment: true })), [350, 250, 600]);
   assert.deepEqual(valoresDaConsulta(unit({ sourceProdutos: 'Consulta de avaliação. Valor sob consulta.' })), [], 'sem os dois valores nas fontes: vazio (qualquer R$ vale)');
   assert.deepEqual(valoresDaConsulta(unit({}), 'Consulta por R$ 200 até 21/12'), [350, 250, 200], 'o valor da oferta vigente também vale');
+});
+
+// ── o caminho seguro: a frase do valor posta pelo código ──────────────────────────────────────
+
+test('anteporOValor: a frase das fontes vai ANTES da resposta que já ia sair; sem a frase (fontes sem os dois valores) a resposta não muda', () => {
+  const frase = 'R$ 350 no dia, ou R$ 250 pagando antes no Pix';
+  const saida = anteporOValor(SEM_VALOR, frase);
+  assert.equal(saida, `A consulta com o nosso especialista é ${frase}.\n\n${SEM_VALOR}`);
+  assert.equal(respostaTemOValor(saida, [350, 250]), true, 'a saída passa na própria conferência da trava');
+  assert.equal(anteporOValor(SEM_VALOR, null), SEM_VALOR);
+  assert.equal(anteporOValor('   ', frase), '   ', 'resposta vazia não vira só a frase');
+});
+
+test('a instrução proíbe as frases que seguraram o valor na bateria («já te explico», «só me conta antes»)', () => {
+  const i = instrucaoRefazerComOValor({ motivo: 'contou-a-dor', frase: null });
+  assert.match(i, /NÃO escreva «já te explico», «só me conta antes»/);
+  assert.match(i, /o adiamento acabou/);
 });

@@ -203,12 +203,24 @@ export function instrucaoRefazerComOValor(a: { motivo: MotivoDoValor; frase: str
     `2. o valor da consulta, na mesma mensagem: ${comoDizerOValor(a.frase)}. Só o valor da CONSULTA — nunca o do tratamento ou das sessões;\n` +
     '3. dois horários REAIS: se você ainda não consultou a agenda neste turno, chame consultar_horarios antes de escrever; nunca invente horário nem escreva «manhã ou tarde?»;\n' +
     '4. termine com UMA pergunta curta (qual dos horários fica melhor).\n' +
+    'NÃO escreva «já te explico», «só me conta antes», «antes de te passar o valor» nem «mas antes me conta»: o adiamento acabou, o valor vai NESTA mensagem. ' +
     'Responda só com a mensagem final ao paciente.'
   );
 }
 
+/**
+ * O CAMINHO SEGURO quando a refeita também não traz o valor (medido na bateria de 18/12: Balsas e Marabá, com o texto novo e a instrução, ainda seguraram): o CÓDIGO põe a frase do
+ * valor da unidade (a mesma das fontes, de `fraseDoValorDaConsulta`) ANTES da resposta que já ia sair. O valor é o das fontes (nunca inventado), a regra da Suzanne se cumpre e o
+ * paciente não fica sem resposta. Sem a frase (fontes sem os dois valores claros) não há o que pôr: sai a resposta como veio. Um único lugar para trocar essa escolha.
+ */
+export function anteporOValor(texto: string, frase: string | null): string {
+  const t = (texto ?? '').trim();
+  if (!frase || !t) return texto;
+  return `A consulta com o nosso especialista é ${frase}.\n\n${t}`;
+}
+
 /** A frase (sem texto de paciente) que vai ao rastro quando a trava age. */
-export function tituloDoPasso(a: { motivo: MotivoDoValor; resultado: 'refeita' | 'seco' | 'refeita-sem-valor' | 'refeita-com-ferramenta' | 'falhou' | 'sem-voltas' | 'plano-b' | 'mudou-o-turno' }): string {
+export function tituloDoPasso(a: { motivo: MotivoDoValor; resultado: 'refeita' | 'seco' | 'refeita-sem-valor' | 'refeita-com-ferramenta' | 'falhou' | 'sem-voltas' | 'plano-b' | 'mudou-o-turno' | 'valor-pelo-codigo' }): string {
   const base = `💲 Valor da consulta depois da dor (${PORQUE_DO_VALOR[a.motivo]})`;
   switch (a.resultado) {
     case 'seco':
@@ -218,7 +230,9 @@ export function tituloDoPasso(a: { motivo: MotivoDoValor; resultado: 'refeita' |
     case 'refeita-com-ferramenta':
       return `${base} — a resposta saiu sem o valor; pedi uma nova versão (pode passar pela agenda antes de escrever)`;
     case 'refeita-sem-valor':
-      return `${base} — a refeita também veio sem o valor; saiu a original (nada mudou para o paciente)`;
+      return `${base} — a refeita também veio sem o valor e as fontes não dão os dois valores; saiu a original (nada mudou para o paciente)`;
+    case 'valor-pelo-codigo':
+      return `${base} — a refeita também veio sem o valor; o código pôs a frase do valor (das fontes) antes da resposta`;
     case 'falhou':
       return `${base} — a refeita falhou; saiu a original`;
     case 'sem-voltas':
