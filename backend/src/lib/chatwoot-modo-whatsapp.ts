@@ -47,6 +47,7 @@ import { CSS_NOTAS, logicaNotasJs } from './chatwoot-aparencia-notas.js';
 import { CSS_MOTIVO_FALHA, logicaMotivoFalhaJs } from './chatwoot-motivo-falha.js';
 import { ETAPAS_GRUPOS, ETAPAS_TRATAMENTO_GRUPO, CSS_MENU_ETAPAS } from './chatwoot-etapas-molde.js';
 import { CSS_PACOTE2, logicaPacote2Js } from './chatwoot-aparencia-pacote2.js';
+import { CSS_VENDA, logicaVendaJs } from './chatwoot-aparencia-venda.js';
 
 import { logicaCrmEnxutoJs } from './chatwoot-crm-enxuto-logica.js';
 import { CSS_APARENCIA_WA, logicaAparenciaJs } from './chatwoot-aparencia-wa.js';
@@ -544,9 +545,10 @@ const REGRAS: string[] = [
   `${R} .conversation-details-wrap>div.h-full.min-h-0{position:relative}`,
   `${R} .conversation-details-wrap>div.h-full.min-h-0>div.absolute:has(.i-ph-user-bold){top:8px!important;right:8px!important;width:32px;height:32px;padding:0!important;gap:0!important;border:1px solid var(--dd-wa-linha)!important;border-radius:9999px!important;background:var(--dd-wa-lista)!important;box-shadow:0 1px 3px rgba(11,20,26,.2)!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important}`,
   `${R} .conversation-details-wrap>div.h-full.min-h-0>div.absolute:has(.i-ph-user-bold)>button{width:30px;height:30px;border:0!important;outline:0!important;background:transparent!important;box-shadow:none!important}`,
-  `${R} .conversation-details-wrap>.dashboard-app--container{position:fixed!important;top:7vh!important;left:50%!important;transform:translateX(-50%);width:min(920px,86vw)!important;height:min(560px,80vh)!important;z-index:60;background:var(--dd-wa-lista);border-radius:14px;overflow:hidden;box-shadow:0 12px 40px rgba(0,0,0,.28)}`,
-  `${R} #dd-modal-fundo{position:fixed;inset:0;background:rgba(11,20,26,.45);z-index:59}`,
-  `${R} #dd-modal-x{position:fixed;z-index:61;top:max(6px,calc(7vh - 40px));left:calc(50% + min(460px,43vw) - 34px);width:34px;height:34px;padding:0;border-radius:50%;border:0;background:var(--dd-wa-lista);color:var(--dd-wa-texto);box-shadow:0 1px 4px rgba(0,0,0,.25);cursor:pointer;font-size:16px;line-height:34px;text-align:center}`,
+  // a janela das tarefas fica ACIMA da ficha do contato (z-index 60) e abaixo dos avisos e do «Desfazer» (70/71): 64/65/66
+  `${R} .conversation-details-wrap>.dashboard-app--container{position:fixed!important;top:7vh!important;left:50%!important;transform:translateX(-50%);width:min(920px,86vw)!important;height:min(560px,80vh)!important;z-index:65;background:var(--dd-wa-lista);border-radius:14px;overflow:hidden;box-shadow:0 12px 40px rgba(0,0,0,.28)}`,
+  `${R} #dd-modal-fundo{position:fixed;inset:0;background:rgba(11,20,26,.45);z-index:64}`,
+  `${R} #dd-modal-x{position:fixed;z-index:66;top:max(6px,calc(7vh - 40px));left:calc(50% + min(460px,43vw) - 34px);width:34px;height:34px;padding:0;border-radius:50%;border:0;background:var(--dd-wa-lista);color:var(--dd-wa-texto);box-shadow:0 1px 4px rgba(0,0,0,.25);cursor:pointer;font-size:16px;line-height:34px;text-align:center}`,
   `${R} #dd-modal-x:focus-visible{outline:2px solid var(--dd-wa-foco);outline-offset:2px}`,
   // pedido do João (08/12): sem o botão azul redondo «Assistente» no visual «WhatsApp Web» (em «Atual» ele continua). Só o botão flutuante (e o painel que ele abriria) some da tela;
   // a lógica do servidor, o 👍/👎 das respostas da Sofia e os atalhos da caixa seguem como estavam (chatwoot-assistente-ui.ts não muda)
@@ -603,6 +605,8 @@ const MODO_JS = String.raw`(function(){
   __RESP__
   // ── PACOTE 2 da aparência «WhatsApp Web»: prévia «Só a última», início em linha, fileira de filtros em uma linha, extras e a faixa «Consulta hoje» (o guia da etapa e o Período/Copiar ficam para um PR à parte). O código mora em chatwoot-aparencia-pacote2.ts (e nos módulos dele) ──
   __PACOTE2__
+  // ── ARRUMAÇÃO PARA A VENDA (18/12): um nome por etapa na ficha e no menu ☰, nome nos 4 círculos da conversa e o guia aberto na 1ª vez. O código mora em chatwoot-aparencia-venda.ts; só tela, nada grava ──
+  __VENDA__
   // ── «POR QUE NÃO FOI ENVIADA»: caixinha de motivo traduzido no «!» e no ⚠ da mensagem que falhou (e dentro do menu «Reenviar pelo …»). O código mora em chatwoot-motivo-falha.ts; só leitura ──
   __MOTIVO__
   function garantirEstilo(){
@@ -1714,7 +1718,7 @@ const MODO_JS = String.raw`(function(){
       return;
     }
     var saiu = saiDoTrat; fecharEtapa(true);
-    gravarAtributos(chat, Object.assign({ etapa: valor }, saiu ? mudancasDeSaida() : {}), 'Etapa:', valor);
+    gravarAtributos(chat, Object.assign({ etapa: valor }, saiu ? mudancasDeSaida() : {}), 'Etapa:', nomeDaEtapa(valor)); // o 4º argumento é só o texto da barra «Desfazer» (o nome que a pessoa lê); o que se grava é o valor
   }
   // sair do Tratamento: o funil volta a «Comercial» (a grafia que o CRM tem na lista; sem ela, o atributo sai) e a etapa_tratamento sai (undefined = a chave some, e o Desfazer devolve os dois)
   function mudancasDeSaida(){
@@ -1745,7 +1749,7 @@ const MODO_JS = String.raw`(function(){
   function confirmarPerdido(motivo){
     var chat = conversa(); if (!chat || chat.id !== etapaChat) { fecharEtapa(false); return; }
     var saiu = saiDoTrat; fecharEtapa(true);
-    gravarAtributos(chat, Object.assign({ etapa: 'Perdido', motivo_nao_agendamento: motivo }, saiu ? mudancasDeSaida() : {}), 'Etapa:', 'Perdido');
+    gravarAtributos(chat, Object.assign({ etapa: 'Perdido', motivo_nao_agendamento: motivo }, saiu ? mudancasDeSaida() : {}), 'Etapa:', nomeDaEtapa('Perdido'));
   }
   function criarEtapa(){
     var r = document.createElement('div'); r.setAttribute('data-dd-wa-etapa', '1'); r.hidden = true;
@@ -1853,7 +1857,7 @@ const MODO_JS = String.raw`(function(){
   function agirPasso(acao, id, passo){
     var chat = conversa(); if (!chat || chat.id !== id) return;
     if (acao === 'responder') { focarCaixa(); return; }
-    if (acao === 'veio') { gravarAtributos(chat, { etapa: 'Compareceu' }, 'Etapa:', 'Compareceu'); return; }
+    if (acao === 'veio') { gravarAtributos(chat, { etapa: 'Compareceu' }, 'Etapa:', nomeDaEtapa('Compareceu')); return; }
     if (acao === 'confirmar') { colocarNaCaixa(LOGICA.textoDeConfirmacao(passo)); return; }
     if (acao === 'naoveio') {
       // «Não compareceu» (situacao_consulta) só se existir nas opções do CRM, e a etapa NÃO muda; sem a opção, a pessoa escolhe a etapa no menu
@@ -2582,10 +2586,11 @@ const MODO_JS = String.raw`(function(){
       try { atualizarNotas(); } catch (e) {}
       try { atualizarResp(); } catch (e) {}
       try { atualizarPacote2(); } catch (e) {}
+      try { atualizarVenda(); } catch (e) {}
       // a lupa e a medida da barra Etapa/Tarefas nascem aqui, DEPOIS de atualizarEtapa(): quando a medida muda (lupa nova, grupo Resolver/Arquivar mais largo ou mais estreito) o «Tarefas» se move, então a Etapa é refeita na mesma volta
       // (sem pintura no meio) em vez de ficar 1 s por cima do «Tarefas»
       try { if (atualizarPesquisa()) atualizarEtapa(); } catch (e) {}
-    } else if (html.hasAttribute(ATRIBUTO)) { html.removeAttribute(ATRIBUTO); html.removeAttribute('data-dd-wa-exp'); try { limparMarcas(); } catch (e) {} try { if (l3Ativo) { l3Ativo = false; limparLote3(); } } catch (e) {} try { if (mdAtivo) { mdAtivo = false; limparMidia(); } } catch (e) {} try { if (pcAtivo) { pcAtivo = false; limparPc(); } } catch (e) {} try { if (tmAtivo) { tmAtivo = false; limparTema(); } } catch (e) {} try { if (psAtivo) { psAtivo = false; limparPesquisa(); } } catch (e) {} try { if (apAtivo) { apAtivo = false; limparAperfeicoar(); } } catch (e) {} try { if (feAtivo) { feAtivo = false; limparFiltros(); } } catch (e) {} try { if (anAtivo) { anAtivo = false; limparAnima(); } } catch (e) {} try { if (ntAtivo) { ntAtivo = false; limparNotas(); } } catch (e) {} try { if (rsAtivo) { rsAtivo = false; limparResp(); } } catch (e) {} try { if (p2Ativo) { p2Ativo = false; limparPacote2(); } } catch (e) {} }
+    } else if (html.hasAttribute(ATRIBUTO)) { html.removeAttribute(ATRIBUTO); html.removeAttribute('data-dd-wa-exp'); try { limparMarcas(); } catch (e) {} try { if (l3Ativo) { l3Ativo = false; limparLote3(); } } catch (e) {} try { if (mdAtivo) { mdAtivo = false; limparMidia(); } } catch (e) {} try { if (pcAtivo) { pcAtivo = false; limparPc(); } } catch (e) {} try { if (tmAtivo) { tmAtivo = false; limparTema(); } } catch (e) {} try { if (psAtivo) { psAtivo = false; limparPesquisa(); } } catch (e) {} try { if (apAtivo) { apAtivo = false; limparAperfeicoar(); } } catch (e) {} try { if (feAtivo) { feAtivo = false; limparFiltros(); } } catch (e) {} try { if (anAtivo) { anAtivo = false; limparAnima(); } } catch (e) {} try { if (ntAtivo) { ntAtivo = false; limparNotas(); } } catch (e) {} try { if (rsAtivo) { rsAtivo = false; limparResp(); } } catch (e) {} try { if (p2Ativo) { p2Ativo = false; limparPacote2(); } } catch (e) {} try { if (vdAtivo) { vdAtivo = false; limparVenda(); } } catch (e) {} }
     estava = on;
     fimDaPassada();
   }
@@ -2645,5 +2650,5 @@ export function modoWhatsappJs(env: NodeJS.ProcessEnv = process.env, agente = ''
   if (contas.length === 0) return '';
   // JSON dentro de <script>: «<» escapado para o CSS/ids nunca fecharem a tag por acidente
   const seguro = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c');
-  return MODO_JS.split('__CONTAS__').join(seguro(contas)).split('__CSS__').join(seguro(CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA + '\n' + CSS_PC + '\n' + CSS_TEMA + '\n' + CSS_PESQUISA + '\n' + CSS_APERFEICOAR + '\n' + CSS_FILTROS + '\n' + CSS_ANIMA + '\n' + CSS_NOTAS + '\n' + CSS_RESP + '\n' + CSS_MENU_ETAPAS + '\n' + CSS_PACOTE2 + '\n' + CSS_MOTIVO_FALHA)).split('__LOGICA__').join(logicaCrmEnxutoJs()).split('__APAR__').join(logicaAparenciaJs()).split('__TIPO_MSG__').join(tipoDaMensagemJs(env)).split('__LOTE3__').join(logicaLote3Js()).split('__MIDIA__').join(logicaMidiaJs()).split('__PC__').join(logicaPcJs()).split('__TEMA__').join(logicaTemaJs()).split('__PESQUISA__').join(logicaPesquisaJs()).split('__APERF__').join(logicaAperfeicoarJs()).split('__FILTROS__').join(logicaFiltrosJs()).split('__ANIMA__').join(logicaAnimaJs()).split('__NOTAS__').join(logicaNotasJs()).split('__RESP__').join(logicaRespJs()).split('__PACOTE2__').join(logicaPacote2Js()).split('__MOTIVO__').join(logicaMotivoFalhaJs(env)).split('__ETAPAS_TRAT__').join(JSON.stringify(ETAPAS_TRATAMENTO_GRUPO).replace(/</g, '\\u003c')).split('__ETAPAS__').join(JSON.stringify(ETAPAS_GRUPOS).replace(/</g, '\\u003c')).split('__AGENTE__').join(seguro(agente)).split('__SEM_ENVIO__').join(seguro(caixasSemEnvio(env)));
+  return MODO_JS.split('__CONTAS__').join(seguro(contas)).split('__CSS__').join(seguro(CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA + '\n' + CSS_PC + '\n' + CSS_TEMA + '\n' + CSS_PESQUISA + '\n' + CSS_APERFEICOAR + '\n' + CSS_FILTROS + '\n' + CSS_ANIMA + '\n' + CSS_NOTAS + '\n' + CSS_RESP + '\n' + CSS_MENU_ETAPAS + '\n' + CSS_PACOTE2 + '\n' + CSS_VENDA + '\n' + CSS_MOTIVO_FALHA)).split('__LOGICA__').join(logicaCrmEnxutoJs()).split('__APAR__').join(logicaAparenciaJs()).split('__TIPO_MSG__').join(tipoDaMensagemJs(env)).split('__LOTE3__').join(logicaLote3Js()).split('__MIDIA__').join(logicaMidiaJs()).split('__PC__').join(logicaPcJs()).split('__TEMA__').join(logicaTemaJs()).split('__PESQUISA__').join(logicaPesquisaJs()).split('__APERF__').join(logicaAperfeicoarJs()).split('__FILTROS__').join(logicaFiltrosJs()).split('__ANIMA__').join(logicaAnimaJs()).split('__NOTAS__').join(logicaNotasJs()).split('__RESP__').join(logicaRespJs()).split('__PACOTE2__').join(logicaPacote2Js()).split('__VENDA__').join(logicaVendaJs()).split('__MOTIVO__').join(logicaMotivoFalhaJs(env)).split('__ETAPAS_TRAT__').join(JSON.stringify(ETAPAS_TRATAMENTO_GRUPO).replace(/</g, '\\u003c')).split('__ETAPAS__').join(JSON.stringify(ETAPAS_GRUPOS).replace(/</g, '\\u003c')).split('__AGENTE__').join(seguro(agente)).split('__SEM_ENVIO__').join(seguro(caixasSemEnvio(env)));
 }

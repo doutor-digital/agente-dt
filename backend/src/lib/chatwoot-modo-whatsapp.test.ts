@@ -27,6 +27,7 @@ const { CSS_NOTAS, logicaNotasJs } = await import('./chatwoot-aparencia-notas.js
 const { CSS_RESP, logicaRespJs } = await import('./chatwoot-aparencia-resp.js');
 const { CSS_PACOTE2, logicaPacote2Js } = await import('./chatwoot-aparencia-pacote2.js');
 const { CSS_MOTIVO_FALHA, logicaMotivoFalhaJs } = await import('./chatwoot-motivo-falha.js');
+const { CSS_VENDA } = await import('./chatwoot-aparencia-venda.js');
 
 const { modoWhatsappJs, caixasSemEnvio, modoWhatsappContas, modoWhatsappLigado, CSS_MODO_WHATSAPP } = await import('./chatwoot-modo-whatsapp.js');
 const { montarMenuJs } = await import('../controllers/funil.controller.js');
@@ -430,7 +431,7 @@ test('conta da lista: liga (atributo no <html> + um <style>); conta fora da list
   rodar(JS, dentro);
   assert.equal(dentro.attrs.get('data-dd-wa'), '1');
   assert.equal(dentro.estilos.length, 1);
-  assert.equal(dentro.estilos[0]!.textContent, CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA + '\n' + CSS_PC + '\n' + CSS_TEMA + '\n' + CSS_PESQUISA + '\n' + CSS_APERFEICOAR + '\n' + CSS_FILTROS + '\n' + CSS_ANIMA + '\n' + CSS_NOTAS + '\n' + CSS_RESP + '\n' + CSS_MENU_ETAPAS + '\n' + CSS_PACOTE2 + '\n' + CSS_MOTIVO_FALHA, 'o <style> é o do modo + o da aparência + o do lote 3 + o da mídia + o da varredura do computador + o do tema escuro + o da pesquisa + o do pacote 2 + o do motivo da falha (inertes sem data-dd-wap)');
+  assert.equal(dentro.estilos[0]!.textContent, CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA + '\n' + CSS_PC + '\n' + CSS_TEMA + '\n' + CSS_PESQUISA + '\n' + CSS_APERFEICOAR + '\n' + CSS_FILTROS + '\n' + CSS_ANIMA + '\n' + CSS_NOTAS + '\n' + CSS_RESP + '\n' + CSS_MENU_ETAPAS + '\n' + CSS_PACOTE2 + '\n' + CSS_VENDA + '\n' + CSS_MOTIVO_FALHA, 'o <style> é o do modo + o da aparência + o do lote 3 + o da mídia + o da varredura do computador + o do tema escuro + o da pesquisa + o do pacote 2 + o da arrumação para a venda + o do motivo da falha (inertes sem data-dd-wap)');
 
   const fora = navegador({ path: '/app/accounts/5/conversations/1' }); // 5 não está em «4,9» (nem 49/94: o id é comparado inteiro)
   rodar(JS, fora);
@@ -1726,10 +1727,10 @@ test('CRM enxuto: áudio/vídeo/imagem RESPONDENDO a uma mensagem: a citação f
   assert.ok(!linhasCss.some((l) => l.includes(':has(audio)>div.p-2{')), 'nenhuma moldura sem a exceção da citação');
 });
 
-test('CRM enxuto: a janela das tarefas fica acima das mensagens e abaixo do menu.js (z-index 59/60/61)', () => {
-  assert.ok(regra('#dd-modal-fundo{')[0]!.includes('z-index:59'));
-  assert.ok(regra('.dashboard-app--container{')[0]!.includes('z-index:60'));
-  assert.ok(regra('#dd-modal-x{')[0]!.includes('z-index:61'));
+test('CRM enxuto: a janela das tarefas fica acima das mensagens e acima da ficha e abaixo do menu.js (z-index 64/65/66: acima da ficha, que é 60, e abaixo dos avisos 70/71; o quadro do menu.js usa 2147483000)', () => {
+  assert.ok(regra('#dd-modal-fundo{')[0]!.includes('z-index:64'));
+  assert.ok(regra('.dashboard-app--container{')[0]!.includes('z-index:65'));
+  assert.ok(regra('#dd-modal-x{')[0]!.includes('z-index:66'));
 });
 
 test('CRM enxuto: na LISTA o número da clínica é texto cinza («Clínica · 5883»), sem selo colorido; o «Enviar por» segue com as cores do número', () => {
@@ -1974,12 +1975,12 @@ test('«Tarefas» e «Etapa»: no computador (≥ 768 px) SOBEM para a linha do 
   assert.equal(n.attrs.has('data-dd-wa-cab-linha'), false);
 });
 
-test('ETAPA: «Veio» grava só custom_attributes.etapa = Compareceu pela API, com a sessão da pessoa, SEM perder os outros atributos; a barra «Etapa: Compareceu · Desfazer» dura 8 s', async () => {
+test('ETAPA: «Veio» grava só custom_attributes.etapa = Compareceu pela API, com a sessão da pessoa, SEM perder os outros atributos; a barra «Etapa: Veio · Desfazer» dura 8 s (grava Compareceu)', async () => {
   const { n, srv } = montarEtapa({ etapa: 'Agendado', data_consulta: '2026-12-08', hora_consulta: '11:00' });
   etapaNo(n).firstChild!.click();
   await esperar();
   assert.equal(etapaNo(n).firstChild!.getAttribute('aria-expanded'), 'true');
-  assert.deepEqual(itens(n).map(rotuloDe), ['Novo lead', 'Agendou', 'Veio', 'Fechou', 'Resgate', 'Perdido'], 'só as etapas que o CRM tem (as opções de DEFS), na ordem do funil');
+  assert.deepEqual(itens(n).map(rotuloDe), ['Novo lead', 'Agendou', 'Veio', 'Fechou o tratamento', 'Resgate', 'Perdido'], 'só as etapas que o CRM tem (as opções de DEFS), na ordem do funil');
   assert.equal(porGrava(n, 'Agendado').hasAttribute('data-on'), true, 'a atual vem marcada');
   assert.equal(porGrava(n, 'Compareceu').hasAttribute('data-on'), false);
   porGrava(n, 'Compareceu').click();
@@ -1998,7 +1999,7 @@ test('ETAPA: «Veio» grava só custom_attributes.etapa = Compareceu pela API, c
   const d = desfazerNo(n);
   assert.equal(d.hidden, false);
   assert.equal(d.firstChild!.filhos[0]!.textContent, 'Etapa: ', 'rótulo');
-  assert.equal(d.firstChild!.filhos[1]!.textContent, 'Compareceu');
+  assert.equal(d.firstChild!.filhos[1]!.textContent, 'Veio', 'a barra diz o MESMO nome do menu; o que foi gravado (acima) segue «Compareceu»');
   assert.equal(d.filhos[1]!.textContent, 'Desfazer');
   assert.equal(d.getAttribute('role'), 'status');
   assert.ok(n.timers.some((t) => t.ms === 8000 && t.ativo), 'some sozinha em 8 s');

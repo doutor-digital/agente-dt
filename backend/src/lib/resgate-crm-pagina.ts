@@ -176,7 +176,7 @@ h1,h2,p{margin:0}
       return;
     }
     if (ERRO) { var av0 = el('p', 'aviso', 'Não consegui atualizar agora: ' + ERRO + ' (a lista abaixo é a da última vez que carregou)'); av0.setAttribute('role', 'alert'); CORPO.appendChild(av0); }
-    CORPO.appendChild(el('p', 'sub', 'Só a lista da sua unidade (' + D.unidade + '). Ligue de cima para baixo: faltaram, confirmar agenda, quentes, mornos, frios. A cada ligação, registre o resultado e escreva o que o paciente disse: fica tudo no mesmo histórico do Painel CEO.'));
+    CORPO.appendChild(el('p', 'sub', 'Só a lista da sua unidade (' + D.unidade + '). Ligue de cima para baixo: faltaram, confirmar agenda, quentes, mornos, frios. A cada ligação, registre o resultado e escreva o que o paciente disse: fica tudo no histórico do paciente.'));
     var fixo = el('div'); fixo.id = 'fixo'; CORPO.appendChild(fixo);
     desenhaFiltros(fixo);
     topoEl = el('div'); CORPO.appendChild(topoEl);
@@ -235,7 +235,7 @@ h1,h2,p{margin:0}
       var a = el('a', 'tel', '📞 ' + fone(l.t)); a.setAttribute('href', 'tel:+' + w); h.appendChild(a);
       var wa = el('a', 'wa', 'WhatsApp'); wa.setAttribute('href', 'https://wa.me/' + w); wa.setAttribute('target', '_blank'); wa.setAttribute('rel', 'noopener'); h.appendChild(wa);
     } else {
-      var sem = el('span', 'g', l.g === 'NF' ? 'telefone: buscar no CRM pelo nome' : 'telefone no Kommo' + (kn ? ' · cartão ' + kn : '')); sem.style.color = '#8D6E00'; sem.style.background = '#FFF8E1'; h.appendChild(sem);
+      var sem = el('span', 'g', l.g === 'NF' ? 'telefone: buscar no CRM pelo nome' : 'telefone no cadastro antigo' + (kn ? ' · cartão ' + kn : '')); sem.style.color = '#8D6E00'; sem.style.background = '#FFF8E1'; h.appendChild(sem);
     }
     var gt = el('span', 'g', g[0]); gt.style.color = g[1]; gt.style.background = g[2]; h.appendChild(gt);
     h.appendChild(tagDoEstado(s));
