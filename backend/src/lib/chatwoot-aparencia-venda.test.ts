@@ -94,6 +94,8 @@ test('VENDA 1ª vez é POR PESSOA: quem já viu não abre; outro usuário no mes
   const semGuia = cena({ sem: true }); semGuia.passa(); assert.equal(semGuia.gravou.length, 0, 'sem o botão do guia (etapa sem guia) não gasta a 1ª vez');
   // guia que já estava aberto: não clica (fecharia), mas conta como visto
   const aberto = cena(); aberto.pill.setAttribute('aria-expanded', 'true'); aberto.passa(); assert.equal(aberto.pill.clicks, 0); assert.equal(aberto.gravou.length, 1);
+  // botão do guia em estado que não conheço: nada abre e a 1ª vez NÃO é gasta
+  const estranho = cena(); estranho.pill.removeAttribute('aria-expanded'); estranho.passa(); assert.equal(estranho.pill.clicks, 0); assert.equal(estranho.gravou.length, 0);
   // localStorage quebrado (navegação privada): nada abre e nada estoura
   const quebrado = cena(); vm.runInContext('localStorage.getItem = function(){ throw new Error("negado"); }', quebrado.ctx); quebrado.passa(); assert.equal(quebrado.pill.clicks, 0);
 });

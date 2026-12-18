@@ -1727,10 +1727,10 @@ test('CRM enxuto: áudio/vídeo/imagem RESPONDENDO a uma mensagem: a citação f
   assert.ok(!linhasCss.some((l) => l.includes(':has(audio)>div.p-2{')), 'nenhuma moldura sem a exceção da citação');
 });
 
-test('CRM enxuto: a janela das tarefas fica acima das mensagens e acima da ficha e abaixo do menu.js (z-index 9990/9991/9992; o quadro do menu.js usa 2147483000)', () => {
-  assert.ok(regra('#dd-modal-fundo{')[0]!.includes('z-index:9990'));
-  assert.ok(regra('.dashboard-app--container{')[0]!.includes('z-index:9991'));
-  assert.ok(regra('#dd-modal-x{')[0]!.includes('z-index:9992'));
+test('CRM enxuto: a janela das tarefas fica acima das mensagens e acima da ficha e abaixo do menu.js (z-index 64/65/66: acima da ficha, que é 60, e abaixo dos avisos 70/71; o quadro do menu.js usa 2147483000)', () => {
+  assert.ok(regra('#dd-modal-fundo{')[0]!.includes('z-index:64'));
+  assert.ok(regra('.dashboard-app--container{')[0]!.includes('z-index:65'));
+  assert.ok(regra('#dd-modal-x{')[0]!.includes('z-index:66'));
 });
 
 test('CRM enxuto: na LISTA o número da clínica é texto cinza («Clínica · 5883»), sem selo colorido; o «Enviar por» segue com as cores do número', () => {

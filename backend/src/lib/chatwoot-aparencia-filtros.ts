@@ -344,12 +344,12 @@ export const GLUE_FILTROS_JS = String.raw`
     f.setAttribute('data-fe-grupos', '');
     f.addEventListener('click', function(e){
       var m = e.target.closest && e.target.closest('button[data-fe-mais]');
-      if (m) { e.stopPropagation(); feMaisAberto = !feMaisAberto; fePintar(); return; }
+      if (m) { e.stopPropagation(); feMaisAberto = !feMaisAberto; if (!feMaisAberto) feFecharMenu(); fePintar(); return; }
       var b = e.target.closest && e.target.closest('button[data-id]'); if (!b) return;
       var c = null, k; for (k = 0; k < LFE.FE_CHIPS.length; k++) if (LFE.FE_CHIPS[k].id === b.getAttribute('data-id')) c = LFE.FE_CHIPS[k];
       if (!c) return;
       if (c.menu) { e.stopPropagation(); if (feMenu) feFecharMenu(); else feAbrirMenu(b); return; }
-      if (c.sec && !c.menu) { feMaisAberto = false; } // escolheu um filtro de dentro do «Mais»: a 2ª linha fecha e o nome dele passa a aparecer no botão
+      if (c.sec && !c.menu) { feMaisAberto = false; fePintar(); } // escolheu um filtro de dentro do «Mais»: a 2ª linha fecha e o nome dele passa a aparecer no botão
       if (c.local) { feAplicarLocal(c.id); return; }
       var cq = feConsultaDe(c);
       if (c.faltam && !cq) { mostrarAviso('Ainda carregando os campos do CRM. Tente de novo em instantes.'); return; }

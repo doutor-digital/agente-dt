@@ -522,6 +522,7 @@ export const GLUE_APERFEICOAR_JS = String.raw`
   // a frase conforme o filtro valendo (chip marcado da fileira) e o escopo da aba («Minhas…»); só troca o texto do nó (sem HTML) e guarda o original para desfazer
   function apFrase(p){
     var b = document.querySelector('[data-fe-barra]'), at = b && b.querySelector('button[data-id][aria-pressed="true"]'), esc = b && b.querySelector('.dd-ln-at');
+    if (!b) return; // fileira de filtros ainda não montada: fica a frase do Chatwoot (a conversa certa é a do filtro que vale, e ainda não sei qual é)
     var f = LAP.fraseVazia(at ? at.getAttribute('data-id') : 'tudo', !!esc && /^Minhas/i.test(String(esc.textContent || '').replace(/^\s+/, '')));
     var no = p.firstChild; while (no && no.nodeType !== 3) no = no.nextSibling; if (!no) return;
     if (p.__apFrase === undefined) p.__apOrig = no.nodeValue;

@@ -5,7 +5,8 @@
  *  1. UM NOME POR ETAPA nos pedaços que são do Chatwoot (a ficha, o campo «Etapa») e no menu ☰ (as etiquetas `etapa-…` viram o nome da etapa). Os pedaços nossos (menu «Mudar a etapa», cabeçalho, chips, guia, lista do grupo)
  *     já leem a MESMA fonte (`ROTULO_DA_ETAPA`, chatwoot-etapas-molde.ts). Troca só o texto na tela: o valor guardado no cartão não muda.
  *  2. OS 4 CÍRCULOS do canto da conversa (ficha, ampliar, registros automáticos, guia) ganham um nome ao passar o mouse/focar; na 1ª vez de cada pessoa os nomes aparecem por alguns segundos.
- *  3. O GUIA «O que fazer agora» abre sozinho na 1ª vez de cada pessoa. O «já viu» fica no localStorage deste navegador, por usuário do Chatwoot (`dd-guia-visto:<id>`); sem usuário carregado ou sem localStorage, não abre.
+ *  3. O GUIA «O que fazer agora» abre sozinho na 1ª vez de cada pessoa. O «já viu» fica no localStorage deste navegador, por usuário do Chatwoot (`dd-guia-visto:<id>`); sem usuário carregado, sem localStorage
+ *     ou com o botão do guia em estado desconhecido, não abre (e não gasta a 1ª vez).
  *
  * Cuidados: CSS escopado em `html[data-dd-wap][data-dd-wa]`, sem barra invertida, sem imagem externa; nenhum innerHTML; nenhum ouvinte novo no documento; nenhum timer além do que apaga os nomes dos círculos depois de alguns segundos.
  */
@@ -16,7 +17,7 @@ const J = (v: unknown): string => JSON.stringify(v);
 
 export const CSS_VENDA = `
 ${P} [data-dd-vd-rot]::after{content:attr(data-dd-vd-rot);position:absolute;right:calc(100% + 8px);top:50%;transform:translate(4px,-50%);height:24px;padding:0 10px;border-radius:7px;background:#233138;color:#fff;font:500 12.5px/24px var(--dd-wa-fonte);white-space:nowrap;pointer-events:none;opacity:0;transition:opacity .15s,transform .15s;box-shadow:0 2px 8px rgba(17,27,33,.25);z-index:5}
-${P} [data-dd-vd-rot]:hover::after,${P} [data-dd-vd-rot]:focus-visible::after,${P} [data-dd-vd-rot]:focus-within::after,${P}[data-dd-vd-dica] [data-dd-vd-rot]::after{opacity:1;transform:translate(0,-50%)}
+${P} [data-dd-vd-rot]:hover::after,${P} [data-dd-vd-rot]:focus-visible::after,${P} [data-dd-vd-rot]:has(:focus-visible)::after,${P}[data-dd-vd-dica] [data-dd-vd-rot]::after{opacity:1;transform:translate(0,-50%)}
 ${P} #dd-gu.ab .pill[data-dd-vd-rot]::after{opacity:0!important}
 ${P} #dd-gu .pill .dica{display:none!important}
 @media (prefers-reduced-motion: reduce){
@@ -105,11 +106,12 @@ export const GLUE_VENDA_JS = String.raw`
   // 4) o guia abre sozinho na 1ª vez de cada pessoa (só mostra a janela; não grava nada no Chatwoot) e os nomes dos círculos aparecem por 6 s
   function vdPrimeiraVez(){
     var chave = LVD.chaveGuiaVisto(vdUsuario()), pill = document.querySelector('#dd-gu .pill'); if (!chave || !pill || !/\/conversations\/\d+/.test(location.pathname)) return;
+    var estado = pill.getAttribute('aria-expanded'); if (estado !== 'false' && estado !== 'true') return; // estado que não conheço: não gasta a 1ª vez
     try { if (localStorage.getItem(chave)) return; localStorage.setItem(chave, String(Date.now())); } catch (e) { return; }
     document.documentElement.setAttribute('data-dd-vd-dica', '');
     if (vdFlashTimer) clearTimeout(vdFlashTimer);
     vdFlashTimer = setTimeout(function(){ vdFlashTimer = 0; document.documentElement.removeAttribute('data-dd-vd-dica'); }, 6000);
-    if (pill.getAttribute('aria-expanded') === 'false') pill.click();
+    if (estado === 'false') pill.click();
   }
   function limparVenda(){
     var i; for (i = 0; i < vdNos.length; i++) { var no = vdNos[i]; if (no.__vdAntes !== undefined && no.nodeValue === no.__vdDepois) no.nodeValue = no.__vdAntes; no.__vdAntes = undefined; no.__vdDepois = undefined; }
@@ -120,9 +122,17 @@ export const GLUE_VENDA_JS = String.raw`
     if (vdFlashTimer) { clearTimeout(vdFlashTimer); vdFlashTimer = 0; }
     document.documentElement.removeAttribute('data-dd-vd-dica');
   }
+  // o que o Chatwoot/Vue já tirou da tela não fica guardado (a lista só cresce com o que está vivo)
+  function vdPoda(){
+    var i, v = [], a = [];
+    for (i = 0; i < vdNos.length; i++) if (vdNos[i].isConnected !== false) v.push(vdNos[i]);
+    for (i = 0; i < vdAttrs.length; i++) if (vdAttrs[i].el.isConnected !== false) a.push(vdAttrs[i]);
+    vdNos = v; vdAttrs = a;
+  }
   function atualizarVenda(){
     if (!visualWap()) { if (vdAtivo) { vdAtivo = false; limparVenda(); } return; }
     vdAtivo = true;
+    try { vdPoda(); } catch (e) {}
     try { vdFicha(); } catch (e) {}
     try { vdEtiquetas(); } catch (e) {}
     try { vdCirculos(); } catch (e) {}
