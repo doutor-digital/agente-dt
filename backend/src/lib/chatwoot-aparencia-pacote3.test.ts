@@ -1261,15 +1261,35 @@ test('TRAVA + TRATAMENTO: Tratamento → Perdido passa pelo cartão e grava a sa
   assert.doesNotMatch(e.doc.querySelector('#dd-gu')!.textContent, /volta para o Comercial/, 'Cancelar solta o aviso');
 });
 
-test('TRATAMENTO no botão «Próximo: …» do guia: conversa do Tratamento mostra o aviso e o «Mudar» grava a saída junto; conversa comum não tem aviso nem saída', async () => {
+test('TRATAMENTO no guia: conversa do Tratamento mostra a etapa DO TRATAMENTO (a mesma do cabeçalho), sem «Próximo» (que gravaria etapa comercial); conversa comum segue com o «Próximo» e sem aviso nem saída', async () => {
   const attrs = { ...EM_TRATAMENTO, data_consulta: '2026-12-15', hora_consulta: '10:00' };
   const c = cena({ chat: chatBase({ etapa: 'Agendado', attrs }) }); paraOGuia(c); await c.passar(); pilula(c.doc).click(); await c.passar();
-  c.doc.querySelector('#dd-gu .ir2')!.click(); await c.passar();
-  assert.match(c.doc.querySelector('#dd-gu')!.textContent, /volta para o Comercial/, 'o aviso vale também por este caminho');
-  c.doc.querySelector('#dd-gu .ir')!.click(); await esperar();
-  assert.equal(c.T.gravou.length, 1); assert.equal(c.T.gravou[0]!.mud.etapa, 'Confirmado'); assert.equal(c.T.gravou[0]!.mud.funil, 'Comercial'); assert.ok('etapa_tratamento' in c.T.gravou[0]!.mud);
+  assert.match(c.doc.querySelector('#dd-gu .et')!.textContent, /^Em tratamento$/, 'o guia diz a etapa do tratamento, não a comercial que ficou gravada');
+  assert.equal(c.doc.querySelector('#dd-gu .ir2'), null, 'sem «Próximo: …» (ele gravaria a etapa comercial)'); assert.equal(c.T.gravou.length, 0);
   const d = cena({ chat: chatBase({ etapa: 'Agendado', attrs: { data_consulta: '2026-12-15', hora_consulta: '10:00' } }) }); paraOGuia(d); await d.passar(); pilula(d.doc).click(); await d.passar();
   d.doc.querySelector('#dd-gu .ir2')!.click(); await d.passar();
   assert.doesNotMatch(d.doc.querySelector('#dd-gu')!.textContent, /volta para o Comercial/); d.doc.querySelector('#dd-gu .ir')!.click(); await esperar();
   assert.equal('funil' in d.T.gravou[0]!.mud, false);
+});
+
+test('GUIA × TRATAMENTO (conversa 2843, 18/12/2026): sem etapa comercial e com funil Tratamento o guia diz a etapa do tratamento («Em tratamento», nada para preencher, sem «Próximo»), não «Novo lead / Sofia qualifica»', async () => {
+  const c = cena({ chat: chatBase({ etapa: '', attrs: { funil: 'Tratamento', etapa_tratamento: 'Em tratamento', situacao_consulta: 'Agendado', categoria_consulta: 'Sessão' } }) }); paraOGuia(c); await c.passar();
+  assert.match(c.doc.querySelector('#dd-gu .pill .dica')!.textContent, /^Em tratamento · pronto$/);
+  pilula(c.doc).click(); await c.passar();
+  const gu = c.doc.querySelector('#dd-gu')!; assert.match(gu.querySelector('.et')!.textContent, /^Em tratamento$/);
+  assert.doesNotMatch(gu.textContent, /Novo lead|Sofia qualifica/); assert.match(gu.querySelector('.bar span')!.textContent, /Nada para preencher/);
+  assert.equal(gu.querySelector('.ir2'), null, 'sem «Próximo»'); assert.equal(c.T.gravou.length, 0, 'abrir o guia não grava nada');
+  // etapa_tratamento vazia com funil Tratamento = «Entrada», como o cabeçalho
+  const d = cena({ chat: chatBase({ etapa: '', attrs: { funil: 'Tratamento' } }) }); paraOGuia(d); await d.passar(); pilula(d.doc).click(); await d.passar();
+  assert.match(d.doc.querySelector('#dd-gu .et')!.textContent, /^Entrada$/);
+  // conversa comum (funil Comercial) e conversa sem etapa seguem como antes
+  const e = cena({ chat: chatBase({ etapa: '', attrs: {} }) }); paraOGuia(e); await e.passar(); pilula(e.doc).click(); await e.passar();
+  assert.match(e.doc.querySelector('#dd-gu .et')!.textContent, /^Novo lead$/);
+});
+
+test('GUIA lógica: as 4 etapas do TRATAMENTO têm guia próprio (não caem no «Novo lead»), sem campo e sem «Próximo» (o botão do guia grava a etapa comercial)', () => {
+  const g = pura<{ guiaDa(e: string): { faz: string; campos: unknown[]; prox: unknown } }>(LOGICA_GUIA_JS);
+  const novo = g.guiaDa('Novo lead').faz;
+  for (const e of ['Entrada', 'Em tratamento', 'Alta', 'Tratamento cancelado']) { const x = g.guiaDa(e); assert.notEqual(x.faz, novo, e); assert.deepEqual(x.campos, [], e); assert.equal(x.prox, null, e); }
+  assert.equal(g.guiaDa('etapa que não existe').faz, novo, 'o que o guia não conhece continua caindo em «Novo lead»');
 });
