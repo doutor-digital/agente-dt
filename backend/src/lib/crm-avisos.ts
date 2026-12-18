@@ -8,6 +8,10 @@
  *   3. SOFIA PASSOU: conversa aberta com a etiqueta `esperando-humano` (ou a etapa «Esperando humano») e movimento nos últimos 30 min; uma vez por conversa por dia.
  *   4. LEAD NOVO de anúncio: etiqueta `anuncio`, conversa criada há até 30 min.
  *   5. RETOMAR HOJE: o atributo `retomar_em` é a data de hoje (no fuso da unidade), a partir das 07h.
+ *   6. PAGAMENTO (PR C): etiqueta `conferir-pagamento` (o paciente disse que pagou / mandou comprovante: urgente) e `pagou-antecipado` (sinal pago), com movimento nos últimos 30 min.
+ *   7. AGENDA (PR C): lida dos atributos que o worker `chatwoot-agenda` já grava na conversa (`situacao_consulta`, `data_consulta`, `hora_consulta`): desmarcou (hoje ou amanhã), faltou (hoje)
+ *      e UM aviso por conta e por dia «N consultas de amanhã sem confirmação» (a partir das 16h).
+ *   8. SISTEMA (PR C, só gerência e Doutor Digital): número desconectado, unidade sem mensagem há mais de 24 h, falha de pagamento na Meta (código 131042) e falhas em massa. Ver `crm-avisos-sistema.ts`.
  *
  * As janelas (24 h, 30 min) existem porque a varredura não tem memória: sem elas, na 1ª rodada depois de um deploy todo o passado viraria aviso (medido em 17/12: 18 conversas
  * esperando há mais de 5 min na conta 1, só 1 delas há menos de 24 h; 107 de 146 abertas com `ia-pausada`).
@@ -68,6 +72,10 @@ export interface ConversaVarrida {
   etiquetas: string[];
   etapa: string;
   retomarEm: string;
+  /** os atributos da agenda que o worker `chatwoot-agenda` grava: «2026-12-18», «15:00», «Agendado» */
+  dataConsulta: string;
+  horaConsulta: string;
+  situacaoConsulta: string;
   atribuidoId: number | null;
   contatoNome: string | null;
   ehGrupo: boolean;
@@ -123,6 +131,9 @@ export function lerConversa(raw: unknown): ConversaVarrida | null {
     etiquetas: Array.isArray(c.labels) ? c.labels.map((l: unknown) => String(l)) : [],
     etapa: txt(attrs.etapa, 60),
     retomarEm: txt(attrs.retomar_em, 10),
+    dataConsulta: txt(attrs.data_consulta, 10),
+    horaConsulta: txt(attrs.hora_consulta, 5),
+    situacaoConsulta: txt(attrs.situacao_consulta, 30),
     atribuidoId: num(c.meta?.assignee?.id),
     contatoNome: txt(sender.name, 80) || null,
     ehGrupo: ident.endsWith('@g.us') || sender.additional_attributes?.type === 'group',
@@ -169,6 +180,10 @@ export function detectar(c: ConversaVarrida, contaId: number, agoraMs: number, f
   if (u && u.tipo === 1 && !u.privada && u.criadaEmSeg > 0 && agoraSeg - u.criadaEmSeg <= NAO_SAIU_MAX_MS / 1000) {
     const oficial = c.canal === 'Channel::Whatsapp';
     const sem = !u.falhou && oficial && u.semConfirmacao && agoraSeg - u.criadaEmSeg > NAO_SAIU_SEM_CONFIRMACAO_MS / 1000;
+    if (u.falhou && motivoDaFalha(u.erro ?? '', true).codigo === '131042') {
+      // pagamento da conta do WhatsApp oficial: não é problema DESTA conversa, é da conta; só a Doutor Digital resolve (um aviso por conta por dia)
+      saida.push({ ...base, tipo: 'sistema_pagamento_meta', grupo: 'sistema', alcance: 'dd', urgente: true, contatoNome: null, caixaId: c.caixaId, conversaId: null, atribuidoId: null, titulo: 'Problema de pagamento no WhatsApp oficial', texto: 'A Meta recusou um envio por pagamento (código 131042). Confira a forma de pagamento da conta do WhatsApp Business.', chave: ['sistema_pagamento_meta', relogioNoFuso(agoraMs, fuso).dia].join(':'), ocorridoEm: new Date(u.criadaEmSeg * 1000) });
+    }
     if (u.falhou || sem) {
       saida.push({ ...base, tipo: 'nao_enviada', grupo: 'pacientes', urgente: u.falhou, titulo: u.falhou ? 'Mensagem não enviada' : 'Mensagem sem confirmação de entrega', texto: primeiraFrase(motivoDaFalha(u.erro ?? '', u.falhou).porque), chave: k('nao_enviada', u.id, u.falhou ? 'falhou' : 'sem_confirmacao'), ocorridoEm: new Date(u.criadaEmSeg * 1000) });
     }
@@ -199,12 +214,82 @@ export function detectar(c: ConversaVarrida, contaId: number, agoraMs: number, f
     saida.push({ ...base, tipo: 'lead_anuncio', grupo: 'pacientes', urgente: false, titulo: 'Lead novo de anúncio', texto: 'Chegou por um anúncio.', chave: k('lead_anuncio'), ocorridoEm: new Date(c.criadaEmSeg * 1000) });
   }
 
+  // 6) pagamento: o paciente disse que pagou (conferir) e o sinal pago
+  const mexeu = c.atividadeEmSeg > 0 && agoraMs - c.atividadeEmSeg * 1000 <= SOFIA_JANELA_MS;
+    if (mexeu && c.etiquetas.includes('conferir-pagamento')) {
+    saida.push({ ...base, tipo: 'pagamento', grupo: 'pacientes', urgente: true, titulo: 'Comprovante do sinal', texto: 'O paciente disse que pagou ou mandou o comprovante. Confira se o dinheiro entrou antes de confirmar.', chave: k('pagamento', 'conferir'), ocorridoEm: new Date(c.atividadeEmSeg * 1000) });
+  }
+  if (mexeu && c.etiquetas.includes('pagou-antecipado')) {
+    saida.push({ ...base, tipo: 'pagamento', grupo: 'pacientes', urgente: false, titulo: 'Sinal pago', texto: 'O pagamento antecipado desta conversa foi registrado.', chave: k('pagamento', 'pago'), ocorridoEm: new Date(c.atividadeEmSeg * 1000) });
+  }
+
   // 5) retomar hoje (a partir das 07h)
   const rel = relogioNoFuso(agoraMs, fuso);
   if (c.retomarEm && c.retomarEm === rel.dia && rel.hora >= EXPEDIENTE_INICIO) {
     saida.push({ ...base, tipo: 'retomar_hoje', grupo: 'agenda', urgente: false, titulo: 'Retomar hoje', texto: 'Esta conversa está marcada para ser retomada hoje.', chave: k('retomar_hoje', rel.dia), ocorridoEm: new Date(agoraMs) });
   }
   return saida;
+}
+
+// ── AGENDA (PR C): lida dos atributos da conversa que o worker `chatwoot-agenda` já grava ────────────────────────────────────────────────
+export const SEM_CONFIRMACAO_A_PARTIR_DAS = 16;
+
+/** O dia seguinte (AAAA-MM-DD) de um dia AAAA-MM-DD, sem depender do fuso da máquina. */
+export function diaSeguinte(dia: string): string {
+  const [a, m, d] = dia.split('-').map(Number);
+  const x = new Date(Date.UTC(a!, (m ?? 1) - 1, (d ?? 1) + 1));
+  return `${x.getUTCFullYear()}-${String(x.getUTCMonth() + 1).padStart(2, '0')}-${String(x.getUTCDate()).padStart(2, '0')}`;
+}
+
+/** Desmarcou (consulta de hoje ou de amanhã) e faltou (hoje), por pessoa. Conversa resolvida não entra. */
+export function detectarAgenda(c: ConversaVarrida, hoje: string, amanha: string): NovoAviso[] {
+  if (c.status !== 'open' || c.ehGrupo || !c.dataConsulta) return [];
+  const base = { contatoNome: c.contatoNome, caixaId: c.caixaId, conversaId: c.id, atribuidoId: c.atribuidoId, alcance: 'equipe' as const, grupo: 'agenda' as const, urgente: false, ocorridoEm: new Date() };
+  const quando = c.dataConsulta === hoje ? 'hoje' : 'amanhã', hora = c.horaConsulta ? ` às ${c.horaConsulta}` : '';
+  if (c.situacaoConsulta === 'Desmarcado' && (c.dataConsulta === hoje || c.dataConsulta === amanha)) {
+    return [{ ...base, tipo: 'agenda_desmarcou', titulo: 'Desmarcou a consulta', texto: `A consulta de ${quando}${hora} foi desmarcada. Ofereça outro horário.`, chave: ['agenda_desmarcou', c.id, c.dataConsulta].join(':') }];
+  }
+  if (c.situacaoConsulta === 'Não compareceu' && c.dataConsulta === hoje) {
+    return [{ ...base, tipo: 'agenda_faltou', titulo: 'Não compareceu', texto: `Faltou à consulta de hoje${hora}. Vale chamar para remarcar.`, chave: ['agenda_faltou', c.id, c.dataConsulta].join(':') }];
+  }
+  return [];
+}
+
+/**
+ * UM aviso por conta e por dia: as consultas de amanhã que ainda estão só «Agendado» (ninguém confirmou), a partir das 16h. É da CONTA (sem conversa, sem dono, sem caixa):
+ * vale para toda a equipe. A contagem é a do momento em que o aviso nasce.
+ */
+export function avisoSemConfirmacao(conversas: readonly ConversaVarrida[], amanha: string, agoraMs: number, fuso: string): NovoAviso | null {
+  const rel = relogioNoFuso(agoraMs, fuso);
+  if (rel.hora < SEM_CONFIRMACAO_A_PARTIR_DAS) return null;
+  const n = conversas.filter((c) => c.status === 'open' && !c.ehGrupo && c.dataConsulta === amanha && c.situacaoConsulta === 'Agendado').length;
+  if (n === 0) return null;
+  return {
+    tipo: 'agenda_sem_confirmacao', grupo: 'agenda', alcance: 'equipe', urgente: false, titulo: n === 1 ? '1 consulta de amanhã sem confirmação' : `${n} consultas de amanhã sem confirmação`,
+    texto: 'Ainda não responderam ao lembrete. Vale ligar.', contatoNome: null, caixaId: null, conversaId: null, atribuidoId: null, chave: ['agenda_sem_confirmacao', amanha].join(':'), ocorridoEm: new Date(agoraMs),
+  };
+}
+
+/** Códigos que dizem respeito ao PACIENTE (janela de 24 h, número sem WhatsApp, pediu para não receber…): vários ao mesmo tempo é rotina, não é a conta caindo. */
+const CODIGOS_DO_PACIENTE = new Set(['130472', '131047', '131026', '131049', '131050', '131056', '131021', '131052', '10']);
+
+/** Esta conversa tem uma falha de envio RECENTE (última hora) que aponta para a conta ou o número, e não para o paciente? Conta para o aviso de «falhas em massa». */
+export function falhaDaConta(c: ConversaVarrida, agoraMs: number): boolean {
+  const u = c.ultima;
+  if (c.status !== 'open' || c.ehGrupo || !u || u.tipo !== 1 || u.privada || !u.falhou || agoraMs - u.criadaEmSeg * 1000 > 3_600_000) return false;
+  const codigo = motivoDaFalha(u.erro ?? '', true).codigo;
+  return !(codigo && CODIGOS_DO_PACIENTE.has(codigo));
+}
+
+/** Falhas em massa (só Doutor Digital): muitas mensagens nossas falhando ao mesmo tempo costumam ser a conta, não os pacientes. Um aviso por conta por hora. */
+export const FALHAS_EM_MASSA = 5;
+export function avisoFalhasEmMassa(falhas: number, agoraMs: number, fuso: string): NovoAviso | null {
+  if (falhas < FALHAS_EM_MASSA) return null;
+  const rel = relogioNoFuso(agoraMs, fuso);
+  return {
+    tipo: 'sistema_falhas_em_massa', grupo: 'sistema', alcance: 'dd', urgente: true, titulo: `${falhas} mensagens não saíram agora`, texto: 'Várias conversas com mensagem não enviada ao mesmo tempo. Pode ser o número, a Meta ou o Kapso.',
+    contatoNome: null, caixaId: null, conversaId: null, atribuidoId: null, chave: ['sistema_falhas_em_massa', `${rel.dia}T${String(rel.hora).padStart(2, '0')}`].join(':'), ocorridoEm: new Date(agoraMs),
+  };
 }
 
 // ── quem vê o quê ────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -245,10 +330,10 @@ export function filtroDeVisibilidade(contaId: number, q: QuemVe, agoraMs: number
     return { criadoEm: desde, OR: [{ contaId }, { grupo: 'sistema', alcance: { in: ['gerencia', 'dd'] } }] };
   }
   if (q.papel === 'gerente') return { contaId, criadoEm: desde, alcance: { in: ['equipe', 'gerencia'] } };
-  // atendente: o que é DELA (atribuído a ela) + o que não tem dono nas caixas dela. Sem caixa nenhuma, só o que é dela.
+  // atendente: o que é DELA (atribuído a ela) + o que não tem dono nas caixas dela + o aviso da CONTA (sem dono e sem caixa: «consultas de amanhã sem confirmação»). Sem caixa nenhuma, só o dela e o da conta.
   return {
     contaId, criadoEm: desde, alcance: 'equipe',
-    OR: [{ atribuidoId: q.usuarioId }, ...(q.caixas.length ? [{ atribuidoId: null, caixaId: { in: [...q.caixas] } }] : [])],
+    OR: [{ atribuidoId: q.usuarioId }, { atribuidoId: null, caixaId: null }, ...(q.caixas.length ? [{ atribuidoId: null, caixaId: { in: [...q.caixas] } }] : [])],
   };
 }
 

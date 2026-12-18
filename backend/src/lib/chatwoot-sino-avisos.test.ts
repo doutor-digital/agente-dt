@@ -245,3 +245,23 @@ test('celular: o ícone vai para o alto da lista e some dentro de uma conversa; 
   assert.deepEqual([sino(c)!.hidden, sino(c)!.style.right, sino(c)!.style.top], [false, '84px', '14px']);
   (c.ctx.location as { pathname: string }).pathname = '/app/accounts/1/conversations/5'; c.passada(); assert.equal(sino(c)!.hidden, true);
 });
+
+test('PR C: cada tipo novo tem ícone e cor (agenda, pagamento, sistema); aviso da CONTA (sem conversa) só marca como lido e não navega; aviso de sistema urgente avisa como os outros', async () => {
+  const c = cena({ avisos: [], permissao: 'granted', escondida: true }); await c.tick();
+  const a = (id: string, tipo: string, grupo: string, extra: Record<string, unknown> = {}) => aviso(id, { tipo, grupo, titulo: tipo, urgente: false, conversa: null, ...extra });
+  c.resposta = { avisos: [a('g1', 'agenda_sem_confirmacao', 'agenda'), a('g2', 'agenda_desmarcou', 'agenda', { conversa: 31 }), a('g3', 'pagamento', 'pacientes'), a('g4', 'sistema_numero_caiu', 'sistema', { urgente: true, titulo: 'WhatsApp 63 9999-0001 desconectado' }), a('g5', 'sistema_pagamento_meta', 'sistema'), a('g6', 'tipo_que_nao_existe', 'sistema')], naoLidos: 6, papel: 'dd' };
+  await c.consulta();
+  assert.equal(c.bipes, 1, 'o de sistema urgente soa'); assert.deepEqual(c.notificacoes.map((n) => n.titulo), ['WhatsApp 63 9999-0001 desconectado']);
+  sino(c)!.clicar();
+  const icones = painel(c).querySelectorAll('[data-sn-aviso]').map((r) => r.todos().find((e) => e.className === 'ic')!.todos().filter((e) => e.tag === 'path').map((e) => e.getAttribute('d')).join('|'));
+  // ordem na tela: «precisa de você agora» primeiro (g4), depois os outros na ordem recebida
+  const porId = Object.fromEntries(painel(c).querySelectorAll('[data-sn-aviso]').map((r, i) => [r.getAttribute('data-sn-aviso')!, icones[i]!]));
+  assert.equal(porId.g1, porId.g2, 'as 2 de agenda têm o mesmo ícone'); assert.equal(porId.g3, porId.g5, 'pagamento e falha de pagamento da Meta também');
+  assert.equal(porId.g4, porId.g6, 'tipo desconhecido do grupo Sistema cai no ícone do grupo');
+  assert.equal(new Set([porId.g1, porId.g3, porId.g4]).size, 3, 'agenda, pagamento e sistema são 3 ícones diferentes');
+  const rotas0 = c.rotas.length; painel(c).querySelector('[data-sn-aviso="g1"]')!.clicar(); await c.tick();
+  assert.equal(c.rotas.length, rotas0, 'aviso da conta não abre conversa nenhuma'); assert.ok(c.pedidos.some((p) => p.metodo === 'POST' && JSON.stringify(p.corpo) === '{"ids":["g1"]}'), 'mas marca como lido');
+  assert.equal(painel(c).hidden, false, 'e o painel segue aberto (não havia para onde ir)');
+  const sist = painel(c).todos().find((e) => e.getAttribute('data-sn-filtro') === 'Sistema')!; sist.clicar();
+  assert.deepEqual(painel(c).querySelectorAll('[data-sn-aviso]').map((e) => e.getAttribute('data-sn-aviso')).sort(), ['g4', 'g5', 'g6']);
+});
