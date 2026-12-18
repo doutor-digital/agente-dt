@@ -33,6 +33,7 @@ const REVISADAS_SEM_ESCOPO: Record<string, string> = {
   ConversationEvaluation: '`conversationId` é o cuid de `Conversation` (que tem unitId)',
   ConversationOutcome: '`conversationId` é o cuid de `Conversation`; a linha também tem unitId',
   CentralChamado: 'Central do João (WhatsApp pessoal): não tem relação com conta do Chatwoot',
+  CrmAviso: 'o sino de avisos: `conversaId` vem SEMPRE com `contaId` e `caixaId` (a conta do Chatwoot é o escopo) e a chave única é conta + chave; nomes diferentes dos da lista acima',
 };
 
 test('toda tabela com chave de lead/conversa carrega a unidade (ou clínica, caixa, conta)', () => {

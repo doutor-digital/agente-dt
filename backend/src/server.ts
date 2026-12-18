@@ -115,6 +115,7 @@ import { paginaResgateHandler } from './controllers/resgate-crm.controller.js';
 import { paginaGruposHandler } from './controllers/crm-grupos-pagina.controller.js';
 import { paginaRelatoriosHandler } from './controllers/relatorios.controller.js';
 import { startChatwootAgendaWorker } from './lib/chatwoot-agenda.js';
+import { startCrmAvisosWorker, stopCrmAvisosWorker } from './lib/crm-avisos-worker.js';
 import { retomarVigiasDoRegistro } from './lib/chatwoot-ia.js';
 import { startChatwootSofiaRetomadaWorker, stopChatwootSofiaRetomadaWorker } from './lib/chatwoot-sofia-retomada-worker.js';
 import { startChatwootSofiaModeloWorker, stopChatwootSofiaModeloWorker } from './lib/chatwoot-sofia-modelo-worker.js';
@@ -403,6 +404,7 @@ async function main(): Promise<void> {
       startFotosContatosWorker(); // fotos dos contatos (WhatsApp) pela Evolution da unidade: nasce desligado (CHATWOOT_FOTOS_CONTATOS_CONTAS vazia); com a conta e sem MODO=ligado só conta (seco)
       startListaFaltamDadosWorker(); // lista diária «Faltam dados» no grupo da clínica: nasce desligada (chave por unidade), manda WhatsApp só ligada
       startChatwootAgendaWorker();
+      startCrmAvisosWorker(); // o SINO de avisos do CRM: lê as conversas abertas e grava os avisos novos (só leitura no Chatwoot); sem CRM_AVISOS_CONTAS não faz nada
       // o alerta «Sofia parou» guarda os pendentes em memória e um deploy os apaga: 90 s depois de subir, reconstrói do Registro (sofia_evento, 24 h)
       retomadaDaVigia = setTimeout(() => void retomarVigiasDoRegistro(), 90_000);
       retomadaDaVigia.unref();
@@ -460,6 +462,7 @@ async function main(): Promise<void> {
       stopChatwootDuplicadosWorker();
       stopChatwootCartaoUnicoWorker();
       stopChatwootRodizioWorker();
+      stopCrmAvisosWorker();
       stopChatwootPresencaWorker();
       stopChatwootCapiWorker();
       stopChatwootCapiDemoWorker();
