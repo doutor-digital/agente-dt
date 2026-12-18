@@ -4,6 +4,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { ESTADO_VAZIO, avancar, avisoDeTeste, observar, umaLinha } from '../../backend/src/lib/watchdog-decisao.ts';
+import { conferirTudo, decidir } from './vigia-extra.mjs';
 
 const env = (k, padrao = '') => String(process.env[k] || padrao).trim(); // secret vazio no Actions chega como '', não como ausente
 const ARQUIVO = env('ESTADO_ARQUIVO', 'estado/vigia.json');
@@ -155,4 +156,33 @@ async function main() {
   return 1;
 }
 
-process.exitCode = await main();
+// ── 4. conferências extras (E4: Evolution do 9103, número do Kapso, batimento do vigia); cada uma desligada sem o seu segredo ──
+async function extras() {
+  const arq = env('ESTADO_EXTRA_ARQUIVO', 'estado/vigia-extra.json');
+  try {
+    let anterior = {};
+    try {
+      if (existsSync(arq)) anterior = JSON.parse(readFileSync(arq, 'utf8'));
+    } catch {
+      anterior = {};
+    }
+    const resultados = await conferirTudo(env);
+    const { avisos, estado } = decidir(anterior, resultados, Date.now());
+    log({ extras: Object.fromEntries(Object.entries(resultados).map(([k, r]) => [k, r.estado])), avisos: avisos.length });
+    let entregue = true;
+    for (const a of avisos) {
+      if (!(await avisar(a.texto))) entregue = false;
+    }
+    if (!entregue) return 1; // não grava: a próxima rodada tenta de novo
+    mkdirSync(dirname(arq), { recursive: true });
+    writeFileSync(arq, JSON.stringify(estado));
+    return 0;
+  } catch (e) {
+    log({ extras: 'erro', motivo: String(e?.name || 'erro') }); // nunca derruba a ronda principal
+    return 0;
+  }
+}
+
+const codigo = await main();
+const codigoExtra = MODO_TESTE ? 0 : await extras();
+process.exitCode = codigo || codigoExtra;
