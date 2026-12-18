@@ -64,7 +64,7 @@ import { marcarConfirmacaoAplicada, mensagemPadronizadaDoTurno } from '../agent/
 import { extrairBotoes } from './botoes.js';
 import { SpineService } from '../services/spine.service.js';
 import { AgendaReconcileService } from '../services/agenda-reconcile.service.js';
-import { avisosDaPassagem, type AoPassar } from './chatwoot-aviso-passagem.js';
+import { avisosDaPassagem, publicaNaConversa, type AoPassar } from './chatwoot-aviso-passagem.js';
 import { MARCA_DO_RESGATE, texto, type ConversaLida, type PortaDoChatwoot } from './chatwoot-porta.js';
 import { leadDaConversaChatwoot } from './chatwoot-lead.js';
 import { hojeDaUnidade, resumoDaPassagem } from './chatwoot-resumo-passagem.js';
@@ -260,7 +260,7 @@ export async function passarParaEquipeNoChatwoot(chat: PortaDoChatwoot, a: {
   await chat.nota(a.conversa, destino ? notaComMencao(destino, `🙋 A Sofia passou esta conversa para você: ${motivo}${resumo}`) : `🙋 Sofia passou esta conversa para a equipe: ${motivo}${resumo}`);
   if (a.aoPassar) {
     try {
-      await a.aoPassar({ conversa: a.conversa, lida: deAgora, jaPassada, motivo, link: chat.linkDaConversa?.(a.conversa) ?? null, publica: (t, marca) => chat.publica(a.conversa, t, marca) });
+      await a.aoPassar({ conversa: a.conversa, lida: deAgora, jaPassada, motivo, link: chat.linkDaConversa?.(a.conversa) ?? null, publica: publicaNaConversa(chat, a.conversa) });
     } catch (err) {
       logger.warn({ err: String(err), conversa: a.conversa }, 'chatwoot-sofia: os avisos da passagem falharam — a passagem seguiu');
     }

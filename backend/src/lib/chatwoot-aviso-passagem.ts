@@ -30,7 +30,7 @@ import { leadDaConversaChatwoot } from './chatwoot-lead.js';
 import { dentroDoExpediente, lerExpediente } from './expediente.js';
 import { dataLocalISO, diaDaSemana, feriadoNacional } from './feriados.js';
 import { fusoDaUnidade, partesNoFuso } from './fuso.js';
-import type { ConversaLida } from './chatwoot-porta.js';
+import type { ConversaLida, PortaDoChatwoot } from './chatwoot-porta.js';
 
 export const ID_AVISO_PASSAGEM_PACIENTE = 'chatwoot-passagem-aviso-paciente';
 export const ID_AVISO_PASSAGEM_GRUPO = 'chatwoot-passagem-aviso-grupo';
@@ -49,6 +49,12 @@ export interface DadosDaPassagem {
   publica: (texto: string, marca: Record<string, unknown>) => Promise<unknown>;
 }
 export type AoPassar = (d: DadosDaPassagem) => Promise<void>;
+
+/**
+ * O único sítio que liga a passagem ao envio público: quem monta `DadosDaPassagem` (chatwoot-sofia.ts, que importa módulos de modelo) pega o `publica` daqui e não
+ * chama `.publica(` ele mesmo. Assim o detector de saída (`saida-so-pela-porta.test.ts`) vê o envio só neste arquivo, de texto FIXO de código (nunca de modelo).
+ */
+export const publicaNaConversa = (chat: Pick<PortaDoChatwoot, 'publica'>, conversa: number): DadosDaPassagem['publica'] => (texto, marca) => chat.publica(conversa, texto, marca);
 
 export interface DepsDoAvisoDaPassagem {
   agora: () => Date;

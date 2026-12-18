@@ -64,6 +64,7 @@ const MODELO_NA_ORIGEM: Record<string, { origem: string; garantia: RegExp }> = {
 const ENTREGA_DO_TEXTO_VERIFICADO: Record<string, string> = { 'controllers/widget.controller.ts': 'controllers/webhook.controller.ts' };
 /** texto de código: modelo fixo de confirmação, régua de lembrete, Pix, convite, resposta ao lembrete, áudio/botões de um texto que o webhook já verificou */
 const TEXTO_FIXO = [
+  'lib/chatwoot-aviso-passagem.ts', // frase fixa ao paciente com a clínica fechada, quando a Sofia passa à equipe (chave `chatwoot-passagem-aviso-paciente`, nasce desligada)
   'lib/chatwoot-convite-whatsapp.ts', // convite fixo
   'lib/crm-demora-worker.ts', // mensagem de espera fixa por regra
   'lib/figura-lead-mudo.ts', // só dispara o robô do Kommo que manda a figura fixa da clínica (sem texto de modelo)
