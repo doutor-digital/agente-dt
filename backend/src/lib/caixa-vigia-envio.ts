@@ -23,6 +23,7 @@ import { fusoDaUnidade, partesNoFuso } from './fuso.js';
 import { CAIXAS_CLOUD, CAIXAS_REGUA } from './chatwoot-unidades.js';
 import { mensagemLida, type MensagemLida } from './disparo/chatwoot/mensagens.js';
 import { chamar, contextoDaCaixa, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
+import { ehDeSemente } from './modo-demonstracao.js';
 
 export const ID_ENVIO_PARADO = 'chatwoot-aviso-envio-parado';
 export const REGRA_PARADO = 'envio-parado';
@@ -251,6 +252,7 @@ export async function saidasDaCaixa(ctx: ContextoChatwoot, caixa: number, desdeM
     const pagina = (r?.data?.payload ?? r?.payload ?? []) as any[];
     if (!Array.isArray(pagina) || pagina.length === 0) break;
     for (const c of pagina) {
+      if (ehDeSemente(c)) continue; // paciente inventado da demonstração: suas mensagens de saída nunca saíram de verdade e não são «envio parado»
       const id = Number(c?.id);
       if (!Number.isInteger(id) || id <= 0 || vistas.has(id) || !(Number(c?.last_activity_at) >= desdeSeg)) continue;
       vistas.add(id);
