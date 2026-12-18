@@ -95,7 +95,8 @@ ${ROW}:has(span.bg-n-teal-9) [data-wap-ult]{color:var(--wa-txt)}
 ${P} [data-dd-filtros]:not(:has(a:not([data-dd-filtro-todas]))){display:none}
 ${P} [data-ap-vazio]{display:flex;flex-direction:column;align-items:center;gap:6px;padding:44px 24px;text-align:center;color:var(--wa-sub);font-size:14px;line-height:1.45;animation:ddApEntra .4s var(--dd-ap-suave) backwards}
 ${P} [data-ap-vazio]::before{content:"";width:44px;height:44px;background:#b7c2c9;-webkit-mask:var(--dd-ap-ico) center/contain no-repeat;mask:var(--dd-ap-ico) center/contain no-repeat;animation:ddApFlutua 3.6s ease-in-out infinite}
-${P} [data-ap-vazio]::after{content:"Troque a aba ou o filtro acima.";font-size:13px;color:var(--wa-sub)}
+${P} [data-ap-vazio]{font-weight:600;color:var(--wa-txt)}
+${P}[data-ap-lista-vazia] [data-ap-tela-vazia] > span:first-of-type{visibility:hidden}
 
 /* ---------- tela sem conversa aberta: sem os atalhos de Mac ---------- */
 ${P} .flex.flex-col.items-center.justify-center.h-full > .flex.flex-col.gap-2.mt-9{display:none}
@@ -455,7 +456,14 @@ export const LOGICA_APERFEICOAR_JS = String.raw`
   // o nome da equipe já vem com «👤 » na frente (o selo antigo); o ícone agora é desenhado pelo CSS
   // o nome que a produção entrega vem com um ícone colado («👤 Fulano», «📱 …»): o ícone do balão é o NOSSO (CSS), então tira do começo tudo que não é letra nem número
   function nomeDoAutor(n){ return String(n == null ? '' : n).replace(/^[^\p{L}\p{N}]+/u, ''); }
-  return { autoresDaSequencia: autoresDaSequencia, nomeDoAutor: nomeDoAutor, telBonito: telBonito, ehIdWhats: ehIdWhats, picosDoCanal: picosDoCanal, picosFalsos: picosFalsos, barrasDaOnda: barrasDaOnda, desenhoDaOnda: desenhoDaOnda, rotuloEtiqueta: rotuloEtiqueta, rotuloVia: rotuloVia, limparNome: limparNome, primeiroNome: primeiroNome, preencherVariaveis: preencherVariaveis, rotuloResposta: rotuloResposta, filtrarRespostas: filtrarRespostas, listaDeRespostas: listaDeRespostas, contarNaoLidas: contarNaoLidas, proximaNaoLida: proximaNaoLida };
+  // a frase única da lista vazia, conforme o filtro que está valendo (id do chip) e o escopo («Minhas»). Um filtro desconhecido cai na frase de «Tudo»
+  var FRASE_VAZIA = { esp: 'Ninguém esperando atendimento agora.', nl: 'Nenhuma mensagem por ler.', ag: 'Nenhuma consulta marcada.', resg: 'Nenhum paciente no resgate agora.', ret: 'Ninguém para retomar hoje.',
+    falta: 'Nenhuma conversa com dado faltando.', arq: 'Nenhuma conversa arquivada.', etapa: 'Nenhuma conversa nesta etapa.', tudo: 'Nenhuma conversa por aqui ainda.' };
+  function fraseVazia(id, soMinhas){
+    if (soMinhas && (!id || id === 'tudo')) return 'Nenhuma conversa sua agora. Em «Minhas» você pode trocar para «Todos».';
+    return Object.prototype.hasOwnProperty.call(FRASE_VAZIA, id) ? FRASE_VAZIA[id] : FRASE_VAZIA.tudo;
+  }
+  return { fraseVazia: fraseVazia, autoresDaSequencia: autoresDaSequencia, nomeDoAutor: nomeDoAutor, telBonito: telBonito, ehIdWhats: ehIdWhats, picosDoCanal: picosDoCanal, picosFalsos: picosFalsos, barrasDaOnda: barrasDaOnda, desenhoDaOnda: desenhoDaOnda, rotuloEtiqueta: rotuloEtiqueta, rotuloVia: rotuloVia, limparNome: limparNome, primeiroNome: primeiroNome, preencherVariaveis: preencherVariaveis, rotuloResposta: rotuloResposta, filtrarRespostas: filtrarRespostas, listaDeRespostas: listaDeRespostas, contarNaoLidas: contarNaoLidas, proximaNaoLida: proximaNaoLida };
 `;
 
 /**
@@ -499,7 +507,31 @@ export const GLUE_APERFEICOAR_JS = String.raw`
   // ── textos: lista vazia com orientação e tela sem conversa com a ilustração flutuando ──
   function apTextos(){
     apTodos('.flex.flex-col.items-center.justify-center.h-full', function(box){ apMarca(box, 'data-ap-tela-vazia', !!box.querySelector(':scope > .flex.flex-col.gap-2.mt-9')); });
-    apTodos('.conversations-list-wrap p', function(p){ if (!p.children.length) apMarca(p, 'data-ap-vazio', /Não há conversas|Nenhuma conversa|There are no/i.test(p.textContent || '')); });
+    var vazia = false;
+    apTodos('.conversations-list-wrap p', function(p){
+      if (p.children.length) return;
+      // a frase do Chatwoot («Não há conversas ativas neste grupo») ou a que ESTA função pôs (o texto ainda é o dela). Texto que o Chatwoot trocou depois (outra mensagem no mesmo <p>) não é mais vazio
+      var eh = /Não há conversas|Nenhuma conversa|There are no/i.test(p.textContent || '') || (p.__apFrase !== undefined && p.textContent === p.__apFrase);
+      apMarca(p, 'data-ap-vazio', eh);
+      if (!eh) { if (p.__apFrase !== undefined) { p.__apFrase = undefined; p.__apOrig = undefined; } return; }
+      vazia = true; apFrase(p);
+    });
+    // lista vazia: sobra UMA frase só (a da esquerda); a da direita («Oh oh! … caixa de entrada») some enquanto a da esquerda existe
+    var h = document.documentElement; if (h.hasAttribute('data-ap-lista-vazia') !== vazia) { if (vazia) h.setAttribute('data-ap-lista-vazia', ''); else h.removeAttribute('data-ap-lista-vazia'); }
+  }
+  // a frase conforme o filtro valendo (chip marcado da fileira) e o escopo da aba («Minhas…»); só troca o texto do nó (sem HTML) e guarda o original para desfazer
+  function apFrase(p){
+    var b = document.querySelector('[data-fe-barra]'), at = b && b.querySelector('button[data-id][aria-pressed="true"]'), esc = b && b.querySelector('.dd-ln-at');
+    if (!b) return; // fileira de filtros ainda não montada: fica a frase do Chatwoot (a conversa certa é a do filtro que vale, e ainda não sei qual é)
+    var f = LAP.fraseVazia(at ? at.getAttribute('data-id') : 'tudo', !!esc && /^Minhas/i.test(String(esc.textContent || '').replace(/^\s+/, '')));
+    var no = p.firstChild; while (no && no.nodeType !== 3) no = no.nextSibling; if (!no) return;
+    if (p.__apFrase === undefined) p.__apOrig = no.nodeValue;
+    if (no.nodeValue !== f) no.nodeValue = f;
+    p.__apFrase = f;
+  }
+  function apFraseDesfaz(){
+    apTodos('.conversations-list-wrap p', function(p){ if (p.__apFrase !== undefined && p.textContent === p.__apFrase && p.firstChild && p.firstChild.nodeType === 3) p.firstChild.nodeValue = p.__apOrig; p.__apFrase = undefined; p.__apOrig = undefined; });
+    document.documentElement.removeAttribute('data-ap-lista-vazia');
   }
 
   // ── botão redondo «próxima não lida», no canto da lista ──
@@ -732,6 +764,7 @@ export const GLUE_APERFEICOAR_JS = String.raw`
     apTodos('audio[data-ap-ouve]', function(e){ e.removeEventListener('timeupdate', apProgresso); e.removeAttribute('data-ap-ouve'); });
     apTodos('input[data-ap-ouve]', function(e){ e.removeEventListener('input', apProgresso); e.removeAttribute('data-ap-ouve'); });
     apTodos('[data-ap-onda],[data-ap-onda-src]', function(e){ e.removeAttribute('data-ap-onda'); e.removeAttribute('data-ap-onda-src'); e.style.removeProperty('--dd-ap-onda'); e.style.removeProperty('--dd-ap-p'); });
+    try { apFraseDesfaz(); } catch (e) {}
     var marcas = ['data-ap-painel', 'data-ap-perfil', 'data-ap-acoes', 'data-ap-id', 'data-ap-rot', 'data-ap-tel', 'data-ap-autor', 'data-ap-nome', 'data-ap-n', 'data-ap-conta', 'data-ap-ult', 'data-ap-nome', 'data-ap-nova', 'data-ap-vazio', 'data-ap-tela-vazia'];
     for (var i = 0; i < marcas.length; i++) apTodos('[' + marcas[i] + ']', function(e){ e.removeAttribute(marcas[i]); });
     document.documentElement.removeAttribute('data-ap-troca'); apConv = null; apTrocaEm = 0;

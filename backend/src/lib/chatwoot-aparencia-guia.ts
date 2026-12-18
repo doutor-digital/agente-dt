@@ -7,7 +7,7 @@
  * GRAVA DE VERDADE, só com o clique/escolha da pessoa, pelo caminho do modo (`gravarAtributos`: lê a conversa, junta, POST `custom_attributes`; o contato, só a «Origem», GET + PUT mesclando).
  * Cada gravação oferece «Desfazer» por 8 s (a mesma barra única do modo: nunca há duas). Nada grava sozinho.
  *
- * TRAVA: no menu «Etapa», escolher uma etapa que exige campos (Agendou, Confirmou, Pós-consulta, Fechou, Frio, Resgate, Esperando a equipe, Perdido; a lista está em chatwoot-etapa-exige.ts, a única fonte) com campo GRAVADO faltando não passa: o cartão abre pedindo o que falta e o botão
+ * TRAVA: no menu «Etapa», escolher uma etapa que exige campos (Agendou, Confirmou, Pós-consulta, Fechou, Frio, Resgate, Esperando atendimento, Perdido; a lista está em chatwoot-etapa-exige.ts, a única fonte) com campo GRAVADO faltando não passa: o cartão abre pedindo o que falta e o botão
  * «Mudar para …» só liga com tudo preenchido. Aí os campos e a etapa (e a situação da consulta que a etapa marca sozinha, só se o CRM tem essa opção) vão num POST SÓ: data solta não dispara a régua.
  * «Fechou» NÃO marca «Fechou tratamento» sozinha: isso viraria Purchase na Meta pela CAPI e compra falsa não tem desfazer (decisão da coordenação em 11/12; o João decide de manhã).
  * Sem as definições dos atributos lidas (falha de rede) a trava NÃO segura nada: o menu segue como sempre foi. Campo que o CRM da conta não tem não é exigido.

@@ -11,6 +11,9 @@
  * Cuidados: nenhum elemento duplica ao reaplicar (rodapé e botões são únicos; a sobra é removida); texto de conversa só por `textContent`; o ouvinte de teclado e de clique do documento
  * só existe com o menu aberto; CSS escopado em `html[data-dd-wap][data-dd-wa]`, sem barra invertida, imagens só `data:`.
  */
+import { ROTULO_DA_ETAPA } from './chatwoot-etapas-molde.js';
+
+const J = (v: unknown): string => JSON.stringify(v);
 const P = 'html[data-dd-wap][data-dd-wa]';
 const ico = (corpo: string, cor: string, larg = 2) => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='${cor}' stroke-width='${larg}' stroke-linecap='round' stroke-linejoin='round'>${corpo}</svg>`)}")`;
 const CAL = "<path d='M8 2v4'/><path d='M16 2v4'/><rect width='18' height='18' x='3' y='4' rx='2'/><path d='M3 10h18'/>";
@@ -60,7 +63,7 @@ ${POP},${P} #dd-org-toast{animation:none}
  */
 export const LOGICA_ORGANIZAR_JS = String.raw`
   var PER = [['qualquer', 'Qualquer data'], ['hoje', 'Hoje'], ['7d', 'Última semana'], ['1m', 'Último mês'], ['3m', 'Últimos 3 meses'], ['1a', 'Último ano'], ['esc', 'Escolher datas…']];
-  var ETQ = { 'Esperando humano': 'Esperando a equipe', Agendado: 'Agendou', Confirmado: 'Confirmou', Compareceu: 'Veio' };
+  var ETQ = ${J(ROTULO_DA_ETAPA)}; // o nome que a pessoa lê (fonte: chatwoot-etapas-molde.ts); o valor guardado não muda
   var ORDEM = ['Novo lead', 'Sofia qualifica', 'Esperando humano', 'Agendado', 'Confirmado', 'Compareceu', 'Pós-consulta', 'Fechou', 'Resgate', 'Frio', 'Perdido'];
   function pad2(n){ return (n < 10 ? '0' : '') + n; }
   function iso(d){ return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }

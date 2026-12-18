@@ -12,6 +12,42 @@ export type GrupoMolde = { tit: string; itens: EtapaMolde[] };
 // Os 11 valores NÃO são redigitados: vêm do molde da rede (`PAPEIS_COMERCIAIS`, as 11 primeiras posições = `ETAPAS_DO_MOLDE.comercial`, em chatwoot-etapas.ts, a fonte). Aqui só mora o que a TELA tem a mais
 // (grupo, texto, dica, ícone, cor), em ordem de funil. O teste trava a igualdade com a fonte (o conjunto e o texto de cada uma).
 const [NOVO_LEAD, SOFIA_QUALIFICA, ESPERANDO_HUMANO, AGENDADO, CONFIRMADO, COMPARECEU, FECHOU, POS_CONSULTA, RESGATE, PERDIDO, FRIO] = PAPEIS_COMERCIAIS;
+/**
+ * O NOME QUE A PESSOA LÊ, por etapa: a FONTE ÚNICA da exibição (menu «Mudar a etapa», cabeçalho, ficha, filtros, menu ☰, lista do grupo). Só ROTULO: o valor que fica guardado no cartão
+ * (`custom_attributes.etapa`, etiquetas, régua, CAPI, Sofia, relatórios) é o `grava` e NÃO muda. Etapa fora desta tabela se mostra com o próprio valor.
+ * Decisão do João (18/12/2026): «Esperando humano» aparece como «Esperando atendimento» e «Fechou» como «Fechou o tratamento».
+ */
+export const ROTULO_DA_ETAPA: Readonly<Record<string, string>> = {
+  'Esperando humano': 'Esperando atendimento',
+  Agendado: 'Agendou',
+  Confirmado: 'Confirmou',
+  Compareceu: 'Veio',
+  Fechou: 'Fechou o tratamento',
+};
+/** O nome de exibição de um valor de etapa (o próprio valor quando não há nome à parte). */
+export const rotuloDaEtapa = (valor: string): string => ROTULO_DA_ETAPA[valor] ?? valor;
+
+/**
+ * As etiquetas antigas `etapa-…` (vindas da importação da Kommo, mostradas no menu ☰ do Chatwoot) -> o nome de exibição. A etiqueta não é etapa: é só um nome na lista; trocar o que se LÊ não mexe em nada guardado.
+ * Etiqueta que não está aqui vira o próprio texto sem o prefixo, com a 1ª letra maiúscula.
+ */
+export const ROTULO_DA_ETIQUETA_ETAPA: Readonly<Record<string, string>> = {
+  'etapa-em-qualificacao': 'Sofia qualifica',
+  'etapa-em-espera': 'Em espera',
+  'etapa-esperando-humano': rotuloDaEtapa('Esperando humano'),
+  'etapa-agendado': rotuloDaEtapa('Agendado'),
+  'etapa-confirmado': rotuloDaEtapa('Confirmado'),
+  'etapa-compareceu': rotuloDaEtapa('Compareceu'),
+  'etapa-em-negociacao': 'Pós-consulta',
+  'etapa-ganho-concluido': rotuloDaEtapa('Fechou'),
+  'etapa-perdido': 'Perdido',
+  'etapa-nao-compareceu': 'Faltou',
+  'etapa-em-tratamento': 'Em tratamento',
+  'etapa-alta': 'Alta',
+  'etapa-retorno-pos-tratamento': 'Retorno após tratamento',
+  'etapa-conferir-na-franquia': 'Conferir na franquia',
+};
+
 const etapa = (grava: string, rot: string, dica: string, ic: string, ico: string, cor: string, fundo: string): EtapaMolde => ({ grava, rot, dica, ic, ico, cor, fundo });
 
 export const ETAPAS_GRUPOS: GrupoMolde[] = [
@@ -20,22 +56,22 @@ export const ETAPAS_GRUPOS: GrupoMolde[] = [
     itens: [
       etapa(NOVO_LEAD, "Novo lead", "chegou agora", "🆕", "user-plus", "#4f46e5", "#eef0ff"),
       etapa(SOFIA_QUALIFICA, "Sofia qualifica", "a Sofia está conversando", "🤖", "bot", "#7c3aed", "#f3edff"),
-      etapa(ESPERANDO_HUMANO, "Esperando a equipe", "precisa de alguém de vocês", "✋", "hand", "#d97706", "#fff4e0"),
+      etapa(ESPERANDO_HUMANO, rotuloDaEtapa(ESPERANDO_HUMANO), "precisa de alguém de vocês", "✋", "hand", "#d97706", "#fff4e0"),
     ],
   },
   {
     tit: "Consulta",
     itens: [
-      etapa(AGENDADO, "Agendou", "marcou a avaliação", "📅", "calendar-check", "#0284c7", "#e6f4fc"),
-      etapa(CONFIRMADO, "Confirmou", "confirmou que vem", "📞", "phone-call", "#0891b2", "#e3f6f9"),
-      etapa(COMPARECEU, "Veio", "compareceu à avaliação", "✅", "user-check", "#059669", "#e3f7ef"),
+      etapa(AGENDADO, rotuloDaEtapa(AGENDADO), "marcou a avaliação", "📅", "calendar-check", "#0284c7", "#e6f4fc"),
+      etapa(CONFIRMADO, rotuloDaEtapa(CONFIRMADO), "confirmou que vem", "📞", "phone-call", "#0891b2", "#e3f6f9"),
+      etapa(COMPARECEU, rotuloDaEtapa(COMPARECEU), "compareceu à avaliação", "✅", "user-check", "#059669", "#e3f7ef"),
     ],
   },
   {
     tit: "Depois da consulta",
     itens: [
       etapa(POS_CONSULTA, "Pós-consulta", "avaliou e está decidindo", "🩺", "stethoscope", "#9333ea", "#f5ecfe"),
-      etapa(FECHOU, "Fechou", "fechou o tratamento", "💰", "handshake", "#15803d", "#e4f6e9"),
+      etapa(FECHOU, rotuloDaEtapa(FECHOU), "aceitou o plano de tratamento", "💰", "handshake", "#15803d", "#e4f6e9"),
       etapa(RESGATE, "Resgate", "voltar a chamar", "🔄", "refresh-ccw", "#ea580c", "#fff0e6"),
     ],
   },

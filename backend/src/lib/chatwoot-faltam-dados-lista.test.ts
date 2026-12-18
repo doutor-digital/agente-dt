@@ -67,7 +67,7 @@ test('TEXTO: o exemplo que o João leva à clínica (nomes e endereço fictício
   assert.equal(texto, [
     'Bom dia! 📋 Estes pacientes estão numa etapa, mas ainda faltam dados para preencher:',
     '',
-    'Esperando a equipe (1)',
+    'Esperando atendimento (1)',
     '• Davi: falta a qualificação',
     '  https://crm.exemplo.com.br/app/accounts/1/conversations/95',
     '',
@@ -77,7 +77,7 @@ test('TEXTO: o exemplo que o João leva à clínica (nomes e endereço fictício
     '• Bruno: faltam a hora da consulta, o tipo da consulta e quem agendou',
     '  https://crm.exemplo.com.br/app/accounts/1/conversations/100',
     '',
-    'Fechou (1)',
+    'Fechou o tratamento (1)',
     '• Carla: falta o programa',
     '  https://crm.exemplo.com.br/app/accounts/1/conversations/98',
     '',

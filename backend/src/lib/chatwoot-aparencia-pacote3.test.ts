@@ -120,7 +120,7 @@ test('ORGANIZAR lógica: o relatório não leva Treinamento, respeita a faixa, n
   assert.deepEqual(cs.map((c) => c.id), [1, 5], 'sem Treinamento, só a faixa, uma conversa por pessoa');
   const txt = L.relatorioTexto(cs, { nome: 'Conversas', aba: 'Todos 5', faixa: f, per: '7d', rotulo: 'Última semana' });
   assert.match(txt, /^\*Conversas · última semana \(05\/12 a 11\/12\)\*\n2 conversas/);
-  assert.match(txt, /\*Por etapa\*\n• Esperando a equipe: 1\n• Agendou: 1/);
+  assert.match(txt, /\*Por etapa\*\n• Esperando atendimento: 1\n• Agendou: 1/);
   assert.match(txt, /• Ana Teste · Agendou · consulta 15\/12 09:30/);
   assert.equal(L.relatorioTexto([], { nome: 'Conversas', aba: '', faixa: null, per: 'qualquer', rotulo: '' }), '*Conversas*\n0 conversas');
 });
@@ -479,7 +479,7 @@ test('ORGANIZAR copiar: lê a lista pela consulta de filtro (só leitura), junta
   const cp = botao(c.doc, 'dd-org-cp'); cp.click(); cp.click(); await esperar(12);
   const posts = c.T.chamadas.filter((x) => x.m === 'POST'); assert.deepEqual(posts.map((x) => x.c), ['conversations/filter?page=1', 'conversations/filter?page=2'], 'duas páginas, uma vez cada (o 2º clique esperou)');
   assert.ok((posts[0]!.b as { payload: Array<{ values: unknown }> }).payload.every((x) => Array.isArray(x.values)), 'values em lista também no relatório'); assert.deepEqual(c.T.chamadas.filter((x) => x.m !== 'POST'), [], 'nada além da consulta');
-  assert.equal(c.T.copiado.length, 1); assert.match(c.T.copiado[0]!, /^\*Conversas\*\n2 conversas/, 'Treinamento fora; Ana Teste só uma vez'); assert.match(c.T.copiado[0]!, /• Esperando a equipe: 1/); assert.match(c.T.copiado[0]!, /• Ana Teste · Agendou · consulta 15\/12 09:30/);
+  assert.equal(c.T.copiado.length, 1); assert.match(c.T.copiado[0]!, /^\*Conversas\*\n2 conversas/, 'Treinamento fora; Ana Teste só uma vez'); assert.match(c.T.copiado[0]!, /• Esperando atendimento: 1/); assert.match(c.T.copiado[0]!, /• Ana Teste · Agendou · consulta 15\/12 09:30/);
   const toast = c.doc.querySelector('#dd-org-toast')!; assert.equal(toast.textContent, 'Copiado: 2 conversas. É só colar no grupo.'); assert.equal(toast.getAttribute('role'), 'status'); assert.equal(cp.getAttribute('aria-busy'), null);
   await c.timers(); assert.equal(contar(c.doc, '#dd-org-toast'), 0, 'o aviso some sozinho');
   assert.equal(c.T.despachos.length, 0, 'copiar não mexe na lista da tela');

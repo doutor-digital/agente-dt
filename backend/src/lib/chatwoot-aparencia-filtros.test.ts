@@ -38,8 +38,8 @@ test('FILTROS lógica: a consulta sempre começa por «aberta», o último filtr
 
 test('FILTROS lógica: rótulo do botão, contagem só quando maior que zero, e o menu mostra a escolha feita', () => {
   const [tudo, , esp, , , , , etapas] = L.FE_CHIPS as [Chip, Chip, Chip, Chip, Chip, Chip, Chip, Chip];
-  assert.equal(L.rotuloChip(esp, 'tudo', 0), 'Esperando você');
-  assert.equal(L.rotuloChip(esp, 'tudo', 7), 'Esperando você 7');
+  assert.equal(L.rotuloChip(esp, 'tudo', 0), 'Esperando atendimento');
+  assert.equal(L.rotuloChip(esp, 'tudo', 7), 'Esperando atendimento 7');
   assert.equal(L.rotuloChip(tudo, 'tudo', 0), 'Tudo');
   assert.equal(L.rotuloChip(etapas, 'tudo', 0), 'Etapas ▾');
   assert.equal(L.rotuloChip(etapas, 'etapa:Perdido', 0), 'Perdido ▾', 'o botão do menu mostra a escolha');
@@ -617,4 +617,51 @@ test('NÃO LIDAS DOM: com um filtro de etapa ligado a loja só tem as conversas 
   btn('tudo').dispara('click'); // voltou a «Tudo» (a loja recarrega a lista sem filtro)
   conversas.length = 0; conversas.push({ unread_count: 4, status: 'open' }, { unread_count: 5, status: 'open' }); c.rodar();
   assert.equal(doc.title, '(2) Conversas | Clínica Teste', 'sem filtro volta a seguir a loja');
+});
+
+test('FILTROS nomes: o chip «Esperando atendimento» e o menu «Etapas» mostram o nome de exibição; a CONSULTA segue pelo valor gravado («Esperando humano», «Fechou»)', () => {
+  const LL = L as unknown as { rotuloDoValor(c: string, v: string): string; rotuloDaEscolha(ch: string): string; rotuloChip(c: Chip, ativo: string, n: number): string };
+  const esp = L.FE_CHIPS.find((c) => c.id === 'esp')!;
+  assert.equal(esp.nome, 'Esperando atendimento');
+  assert.deepEqual(esp.q, [['etapa', ['Esperando humano']]], 'o valor consultado não mudou');
+  assert.equal(LL.rotuloDoValor('etapa', 'Fechou'), 'Fechou o tratamento'); assert.equal(LL.rotuloDoValor('etapa', 'Esperando humano'), 'Esperando atendimento'); assert.equal(LL.rotuloDoValor('etapa', 'Perdido'), 'Perdido');
+  assert.equal(LL.rotuloDoValor('situacao_consulta', 'Agendado'), 'Agendado', 'só o campo «etapa» ganha nome de exibição');
+  assert.equal(LL.rotuloDaEscolha('etapa:Fechou'), 'Fechou o tratamento');
+  const menu = L.FE_CHIPS.find((c) => c.menu)!;
+  assert.equal(LL.rotuloChip(menu, 'etapa:Fechou', 0), 'Fechou o tratamento ▾');
+  assert.equal(L.consultaDe([['etapa', ['Fechou']]]).payload[1]!.values instanceof Array, true); assert.deepEqual(L.consultaDe([['etapa', ['Fechou']]]).payload[1]!.values, ['Fechou']);
+});
+
+test('FILTROS DOM «Mais ▾»: Faltam dados, Etapas e Arquivados ficam atrás do botão (a fileira cabe sem rolar de lado); abre e fecha; escolher um deles mostra o nome no botão', async () => {
+  const c = cena(); c.rodar();
+  const b = c.barra()!, chips = () => b.querySelectorAll('button[data-id]');
+  const sec = chips().filter((x) => x.hasAttribute('data-fe-sec')).map((x) => x.getAttribute('data-id'));
+  assert.deepEqual(sec, ['falta', 'etapa', 'arq']);
+  assert.ok(b.hasAttribute('data-fe-grupos'));
+  const mais = () => b.querySelectorAll('button[data-fe-mais]');
+  assert.equal(mais().length, 1, 'um só «Mais»'); c.rodar(); c.rodar(); assert.equal(mais().length, 1, 'nunca duplica');
+  assert.equal(mais()[0]!.textContent.replace(/\s+/g, ' ').trim(), 'Mais ▾');
+  assert.equal(mais()[0]!.getAttribute('aria-expanded'), 'false'); assert.equal(b.hasAttribute('data-fe-aberto'), false);
+  mais()[0]!.dispara('click'); assert.ok(b.hasAttribute('data-fe-aberto'), 'abre a 2ª linha'); assert.equal(mais()[0]!.getAttribute('aria-expanded'), 'true');
+  mais()[0]!.dispara('click'); assert.equal(b.hasAttribute('data-fe-aberto'), false, 'fecha');
+  // escolher «Arquivados» (de dentro do «Mais») fecha a 2ª linha e o botão passa a dizer o nome dele
+  mais()[0]!.dispara('click'); chips().find((x) => x.getAttribute('data-id') === 'arq')!.dispara('click');
+  assert.equal(b.hasAttribute('data-fe-aberto'), false); assert.equal(mais()[0]!.textContent.replace(/\s+/g, ' ').trim(), 'Arquivados ▾'); assert.equal(mais()[0]!.getAttribute('aria-pressed'), 'true');
+  // voltar para «Tudo» limpa o nome do botão
+  chips().find((x) => x.getAttribute('data-id') === 'tudo')!.dispara('click'); assert.equal(mais()[0]!.textContent.replace(/\s+/g, ' ').trim(), 'Mais ▾'); assert.equal(mais()[0]!.getAttribute('aria-pressed'), 'false');
+  // o CSS: a fileira quebra em linhas (sem barra de rolagem lateral) e esconde os de dentro enquanto fechado
+  assert.match(CSS_FILTROS, /\[data-fe-barra\]\[data-fe-grupos\]\{flex-wrap:wrap!important;overflow:visible!important/);
+  assert.match(CSS_FILTROS, /\[data-fe-barra\]\[data-fe-grupos\]:not\(\[data-fe-aberto\]\) > \[data-fe-sec\]\{display:none!important\}/);
+  await Promise.resolve();
+});
+
+test('FILTROS DOM «Mais ▾»: mostra a contagem de «Faltam dados» (que ficaria escondida atrás dele), some quando outro filtro de dentro vale, e o title diz o número', async () => {
+  const c = cena(); c.rodar();
+  const b = c.barra()!, mais = () => b.querySelectorAll('button[data-fe-mais]')[0]!, limpo = () => mais().textContent.replace(/\s+/g, ' ').trim();
+  vm.runInContext('feConta.falta = 4', c.ctx); vm.runInContext('fePintar()', c.ctx);
+  assert.equal(limpo(), 'Mais 4 ▾'); assert.match(mais().title, /Faltam dados \(4\)/);
+  vm.runInContext('feConta.falta = 0', c.ctx); vm.runInContext('fePintar()', c.ctx); assert.equal(limpo(), 'Mais ▾'); assert.doesNotMatch(mais().title, /\(\d+\)/);
+  vm.runInContext('feConta.falta = 4', c.ctx); vm.runInContext('fePintar()', c.ctx);
+  b.querySelectorAll('button[data-id]').find((x) => x.getAttribute('data-id') === 'arq')!.dispara('click'); assert.equal(limpo(), 'Arquivados ▾', 'outro filtro de dentro valendo: o nome dele, sem a conta de «Faltam dados»');
+  await Promise.resolve();
 });

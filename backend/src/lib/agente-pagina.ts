@@ -1419,7 +1419,7 @@ table.res-tab{font-size:15px}
       var r = await api('GET', '/api/public/testar-ia/unidades');
       UNIDADES = r.unidades || []; EU = r.eu || '';
       $('euNome').textContent = EU; $('pedidoQuem').textContent = EU || 'você';
-      if (!UNIDADES.length) { aviso('erroTopo', 'Você não atende nenhuma caixa com a Sofia. Peça para a Suzanne liberar a caixa da sua unidade.'); $('unidadeNome').textContent = 'Sem unidade'; return; }
+      if (!UNIDADES.length) { aviso('erroTopo', 'Seu usuário ainda não tem acesso à Sofia desta clínica. Fale com o suporte da Doutor Digital.'); $('unidadeNome').textContent = 'Sem unidade'; return; }
       var guardada = lerGuardado('agente:unidade'), u = UNIDADES.filter(function(x){ return x.slug === guardada; })[0] || UNIDADES[0];
       if (UNIDADES.length > 1) {
         var sel = $('unidadeSel'); sel.hidden = false; sel.textContent = '';
