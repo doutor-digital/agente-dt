@@ -30,6 +30,7 @@ import { estadoDaAutomacao, type Estado } from '../lib/automacoes-estado.js';
 import { canonizarFatos } from '../services/fatos-canonicos.js';
 import { horariosOferecidos, horariosQueJaPassaram, perguntaTurnoSemHorario } from './horario-oferecido.js';
 import { cobraRespostaDoValor, contarPerguntasDePrecoDaConsulta, insistenciaNoPreco, perguntaPrecoDaConsulta, precoDasSessoesEmAberto, type Insistencia } from './preco-insistido.js';
+import { FALLBACK_PRECO } from './guardrail.js';
 import { temQueixaClinica } from './rajada.js';
 import type { Fala } from './repeticao.js';
 
@@ -46,8 +47,16 @@ export function precoDepoisDaDorEstado(slug: string | null | undefined, env: Nod
  * Reescritas do guardrail que são de SEGURANÇA e vencem a regra do valor (pronto-socorro, sinal de alerta, regra clínica, lacuna/roteiro, promessa de reembolso, mapa): se uma delas
  * trocou o texto, a garantia do valor NÃO o desfaz. As demais (tom, preço corrigido…) mantêm a obrigação do valor da consulta.
  */
-export const GUARDRAIL_QUE_VENCE_O_VALOR = /^(?:pronto_socorro|clinico:|alerta_com_venda|lacuna|marcador_do_roteiro|sem_promessa|sem_garantia|mapa:)/;
+export const GUARDRAIL_QUE_VENCE_O_VALOR = /^(?:pronto_socorro|clinico:|alerta_com_venda|lacuna|marcador_do_roteiro|sem_promessa|sem_garantia|mapa:|preco:)/;
 export const guardrailVenceOValor = (triggered: readonly string[]): boolean => triggered.some((t) => GUARDRAIL_QUE_VENCE_O_VALOR.test(t));
+
+/**
+ * Depois do guardrail: a garantia do valor deve rodar? Só quando ele REESCREVEU, a reescrita não é de segurança (`preco:` = a resposta tinha valor fora do catálogo e virou a frase «deixa eu
+ * confirmar direito o valor»: antepor o valor a ela se contradiria) e o texto que ficou não é a `FALLBACK_PRECO`. Um lugar só para o Kommo (graph.ts) e o CRM (chatwoot-sofia.ts).
+ */
+export function deveGarantirDepoisDoGuardrail(g: { rewritten: boolean; triggered: readonly string[]; text: string }): boolean {
+  return g.rewritten && !guardrailVenceOValor(g.triggered) && g.text.trim() !== FALLBACK_PRECO.trim();
+}
 
 export type MotivoDoValor = 'contou-a-dor' | Insistencia;
 export type DorVia = 'cartao' | 'conversa';
@@ -128,7 +137,35 @@ function limitesDaRajada(falas: readonly Fala[]): { ini: number; fim: number } |
 }
 
 /**
- * Uma fala do paciente DEPOIS da 1ª resposta da Sofia e ANTES da rajada atual tem assunto clínico? (o caminho 2 da «dor contada»; ver o topo do arquivo)
+ * RELATO DE SINTOMA (não só assunto clínico): o paciente CONTA o que sente ou tem. Não conta: pergunta («vocês atendem hérnia de disco?», «é da clínica de coluna?», «trata ciático?»),
+ * nem menção a anúncio/propaganda («vi o anúncio sobre hérnia»). Conta: relato na 1ª pessoa ou sintoma explícito («tenho hérnia», «minha lombar dói faz 2 meses», «sinto formigamento»).
+ * A regra da casa vale aqui: esta é a 1ª reprovação do reconhecedor (sênior, 18/12); na 2ª o caminho da FALA é apagado (`dorNaConversa` devolve false) e ficam só o cartão, a 2ª
+ * pergunta e a recusa.
+ */
+const ABERTURA_DE_PERGUNTA = /^\s*(?:e\s+)?(?:voc[eê]s?|vcs?|atende[mn]?|atendem|trata[m]?|tratam|[eé]\s+d[aeo]s?|[eé]\s+(?:uma?|essa|esse)|tem|t[eê]m|fazem|faz|fa[cç]o|h[aá]|existe|como|qual|quais|quanto|onde|quando|pode|podem|d[aá]\s+pra|resolve|cura)\b/i;
+const MENCAO_A_ANUNCIO = /\b(?:an[uú]ncios?|propagandas?|vi\s+(?:o|a|no|na|aqui|voc[eê]s|que|isso|essa|esse)|vi\b.*\b(?:instagram|facebook|face|insta|tiktok|youtube|google)|(?:instagram|facebook|insta|tiktok)\b)/i;
+const PRIMEIRA_PESSOA = /\b(?:tenho|tinha|sinto|senti|sentindo|estou|t[oô]|to\s+com|minha|meu|minhas|meus|me\s+d[oó]i|me\s+doe|sofro|sofrendo|fiz|tive|tem\s+me|comecei|ficou|fiquei|n[aã]o\s+consigo)\b/i;
+const SINTOMA_EXPLICITO = /\bd[oó]i\b|\bdoeu\b|\bdoendo\b|\bdor(?:es)?\b|dolorid|formig|dorm[eê]ncia|dormente|adormec|travad|trav(?:ou|ei)\b|fraqueza|ci[aá]tic|inchad|queima|irradia|\bdesce\s+(?:pra|para|pela|pelo|at[eé])\b|sem\s+for[cç]a/i;
+
+export function clausulaDeSintoma(texto: string): string | null {
+  const clausulas = texto
+    .replace(SEM_MARCAS, ' ')
+    .split(/[\n.!;]+|\s*,\s*/)
+    .map((c) => c.trim())
+    .filter(Boolean);
+  // a pergunta fecha com «?» na ÚLTIMA cláusula da frase; «tenho dor na lombar, vocês atendem?» tem uma cláusula de relato e outra de pergunta
+  return (
+    clausulas.find((c) => {
+      if (c.endsWith('?') || ABERTURA_DE_PERGUNTA.test(c) || MENCAO_A_ANUNCIO.test(c)) return false;
+      return temQueixaClinica(c) && (PRIMEIRA_PESSOA.test(c) || SINTOMA_EXPLICITO.test(c));
+    }) ?? null
+  );
+}
+
+export const relatouSintoma = (texto: string): boolean => clausulaDeSintoma(texto) !== null;
+
+/**
+ * Uma fala do paciente DEPOIS da 1ª resposta da Sofia e ANTES da rajada atual RELATA sintoma? (o caminho 2 da «dor contada»; ver o topo do arquivo)
  * O que ele escreveu antes de qualquer resposta dela NÃO conta pela fala: é o texto pronto do anúncio («Olá! Tenho hérnia de disco e gostaria de agendar uma consulta!»,
  * 31 conversas nas 9 unidades desde 01/12), não alguém contando o que sente. Sem fala da IA ainda, nada conta (o cartão e a 2ª pergunta seguem valendo).
  */
@@ -137,8 +174,7 @@ function dorNaConversa(falas: readonly Fala[], ini: number): boolean {
   if (primeiraDaIa < 0 || primeiraDaIa >= ini) return false;
   for (let i = primeiraDaIa + 1; i < ini; i++) {
     if (falas[i].papel !== 'paciente') continue;
-    const linhas = falas[i].texto.replace(SEM_MARCAS, ' ').split(/\n+/);
-    if (linhas.some((l) => temQueixaClinica(l))) return true;
+    if (relatouSintoma(falas[i].texto)) return true;
   }
   return false;
 }
@@ -212,7 +248,7 @@ export function instrucaoRefazerComOValor(a: { motivo: MotivoDoValor; frase: str
   return (
     '[instrução interna, não é fala do paciente] ' +
     cabeca +
-    `O paciente pediu o valor da consulta e a regra da casa manda responder AGORA (${PORQUE_DO_VALOR[a.motivo]}), mas a resposta não trouxe o valor. ` +
+    `O paciente pediu o valor da consulta e a regra da casa manda responder AGORA (${PORQUE_DO_VALOR[a.motivo] ?? PORQUE_DO_VALOR['contou-a-dor']}), mas a resposta não trouxe o valor. ` +
     'Escreva a mensagem de novo, para ser enviada ao paciente:\n' +
     '1. uma frase curta de acolhimento (se ele contou a dor, com as palavras dele), SEM perguntar da dor de novo;\n' +
     `2. o valor da consulta, na mesma mensagem: ${comoDizerOValor(a.frase)}. Só o valor da CONSULTA — nunca o do tratamento ou das sessões;\n` +
@@ -236,7 +272,7 @@ export function anteporOValor(texto: string, frase: string | null): string {
 
 /** A frase (sem texto de paciente) que vai ao rastro quando a trava age. */
 export function tituloDoPasso(a: { motivo: MotivoDoValor; resultado: 'refeita' | 'seco' | 'refeita-sem-valor' | 'refeita-com-ferramenta' | 'falhou' | 'sem-voltas' | 'plano-b' | 'mudou-o-turno' | 'valor-pelo-codigo' }): string {
-  const base = `💲 Valor da consulta depois da dor (${PORQUE_DO_VALOR[a.motivo]})`;
+  const base = `💲 Valor da consulta depois da dor (${PORQUE_DO_VALOR[a.motivo] ?? PORQUE_DO_VALOR['contou-a-dor']})`;
   switch (a.resultado) {
     case 'seco':
       return `${base} — SECO: a resposta saiu sem o valor e seria refeita`;

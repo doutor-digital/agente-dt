@@ -122,7 +122,7 @@ function novoLeadDeTeste(): number {
 // ── o passo a passo para a clínica ─────────────────────────────────────────────────────────────────
 
 /** Títulos de passo que são REESCRITA do que a Sofia disse (as travas e os guardrails da produção agindo). */
-const REESCRITA = /^(🛡|🙈|📅|🧭 Sem pergunta|🔁|🗓|🪪|🧾|📎|🤝|🧪|🚫|🩹|✂|💲(?!.*SECO))/u;
+const REESCRITA = /^(🛡|🙈|📅|🧭 Sem pergunta|🔁|🗓|🪪|🧾|📎|🤝|🧪|🚫|🩹|✂|💲(?!.*(?:SECO|saiu a original)))/u;
 
 export interface PassoDaSimulacao {
   titulo: string;

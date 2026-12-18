@@ -19,7 +19,7 @@ import { z } from 'zod';
 import type { Unit } from '@prisma/client';
 import { agoraLocalISO } from '../agent/consulta-que-passou.js';
 import { consultasDaAgenda } from '../agent/horario-oferecido.js';
-import { anteporOValor, avaliarValorDaConsulta, ID_PRECO_DEPOIS_DA_DOR, instrucaoRefazerComOValor, precoDepoisDaDorEstado, refeitaSemHorarioInventado, respostaTemOValor, tituloDoPasso, type MotivoDoValor } from '../agent/preco-depois-da-dor.js';
+import { anteporOValor, avaliarValorDaConsulta, ID_PRECO_DEPOIS_DA_DOR, PORQUE_DO_VALOR, instrucaoRefazerComOValor, precoDepoisDaDorEstado, refeitaSemHorarioInventado, respostaTemOValor, tituloDoPasso, type MotivoDoValor } from '../agent/preco-depois-da-dor.js';
 import { fraseDoValorDaConsulta, valoresDaConsulta } from '../agent/prompt-composer.js';
 import { linhasSemResposta } from '../agent/rajada.js';
 import { falaDePacienteEmTratamento } from '../agent/fala-de-paciente.js';
@@ -55,7 +55,8 @@ export const ferramentaDoValor = (unit: Unit): DynamicStructuredTool =>
     description: 'USO DO SISTEMA: o sistema chama esta ferramenta quando a sua resposta não trouxe o valor da consulta que o paciente pediu. Nunca a chame por conta própria.',
     schema: z.object({ resposta: z.string().optional(), motivo: z.string().optional() }),
     func: async ({ resposta, motivo }: { resposta?: string; motivo?: string }) =>
-      instrucaoRefazerComOValor({ motivo: (motivo as MotivoDoValor) ?? 'contou-a-dor', frase: fraseDoValorDaConsulta(unit), resposta: resposta ?? '' }),
+      // `motivo` vem do modelo/sistema como texto livre: fora dos três conhecidos vale o padrão (nunca «(undefined)» na instrução)
+      instrucaoRefazerComOValor({ motivo: motivo !== undefined && motivo in PORQUE_DO_VALOR ? (motivo as MotivoDoValor) : 'contou-a-dor', frase: fraseDoValorDaConsulta(unit), resposta: resposta ?? '' }),
   });
 
 export interface PedidoDaTravaDoValor {
@@ -96,6 +97,8 @@ export function criarTravaDoValor(d: PedidoDaTravaDoValor): TravaDoValor | null 
   let original = '';
   let motivoDaRefeita: MotivoDoValor = 'contou-a-dor';
   let gravado = false;
+  /** a refeita usou uma ferramenta que GRAVA (marcou, passou à equipe…): a resposta dela reflete isso e fica como veio (a garantia do fim também a deixa) */
+  let mudouOTurno = false;
   const passo = (title: string, payload: Record<string, unknown>) => {
     try {
       d.registrarPasso?.({ kind: 'THINKING', title, payload, latencyMs: 0 });
@@ -107,6 +110,15 @@ export function criarTravaDoValor(d: PedidoDaTravaDoValor): TravaDoValor | null 
     const seguir = { acao: 'seguir' as const, texto };
     try {
       if (refeito) {
+        // Se a refeita marcou a consulta, passou à equipe etc., a resposta dela descreve esse efeito: sai como veio (igual ao «mudou-o-turno» do Kommo), sem valor posto nem volta à original.
+        if (ferramentasDoTurno(historico).some((f) => FERRAMENTAS_QUE_ENCERRAM.includes(f))) {
+          mudouOTurno = true;
+          if (!gravado) {
+            gravado = true;
+            passo(tituloDoPasso({ motivo: motivoDaRefeita, resultado: 'mudou-o-turno' }), { motivo: motivoDaRefeita, unidade: d.unit.slug });
+          }
+          return seguir;
+        }
         // a volta da refeita: com o valor, sai ela; sem o valor, volta a ORIGINAL (a que já ia sair: o paciente não perde nada e a conta fica certa)
         // A refeita só vale com o valor E sem horário inventado: a trava do horário (chatwoot-trava-horario) pode estar desligada, então a conta é feita aqui também.
         const agoraLocal = agoraLocalISO(fusoDaUnidade(d.unit), (d.agora ?? (() => new Date()))());
@@ -156,7 +168,7 @@ export function criarTravaDoValor(d: PedidoDaTravaDoValor): TravaDoValor | null 
   return Object.assign(gancho, {
     /** Depois do guardrail: se ele reescreveu (tom, preço corrigido…) e o valor que a trava garantiu sumiu, a frase das fontes volta. Só quando a trava agiu e há a frase. */
     garantirOValor: (texto: string): string => {
-      if (!agiu || !frase || respostaTemOValor(texto, valores)) return texto;
+      if (!agiu || mudouOTurno || !frase || respostaTemOValor(texto, valores)) return texto;
       const comFrase = anteporOValor(texto, frase);
       if (comFrase !== texto) passo(tituloDoPasso({ motivo: motivoDaRefeita, resultado: 'valor-pelo-codigo' }), { motivo: motivoDaRefeita, via: 'depois-do-guardrail', unidade: d.unit.slug });
       return comFrase;

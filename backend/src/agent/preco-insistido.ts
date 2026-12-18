@@ -186,9 +186,12 @@ export function cobraRespostaDoValor(texto: string): boolean {
   return COBRA_RESPOSTA.test(limpa(texto));
 }
 
+/** «quanto é o retorno?» é pergunta de quem já é paciente: fora da regra do valor da consulta (mesmo escrito «consulta de retorno»). */
+const RETORNO = /(?<![\wÀ-ÿ])retorn[\wÀ-ÿ]*/i;
+
 function linhaPrecoDaConsulta(l: string): boolean {
   // «qual o valor da consulta e do sinal?» também pergunta a consulta: a palavra do outro serviço só tira a linha quando a consulta não está nela
-  return linhaPerguntaPreco(l) && !linhaSobreSessoes(l) && (!OUTRO_SERVICO.test(l) || CONSULTA.test(l));
+  return linhaPerguntaPreco(l) && !linhaSobreSessoes(l) && !RETORNO.test(l) && (!OUTRO_SERVICO.test(l) || CONSULTA.test(l));
 }
 
 /**

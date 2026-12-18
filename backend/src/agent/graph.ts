@@ -53,7 +53,7 @@ import { carregarRede, semDraSofiaNaDH, type UnidadeDaRede } from './rede-doutor
 import { semNomeForaDaAgenda } from './nome-na-resposta.js';
 import { semVocativoInventado } from './vocativo-inventado.js';
 import { avaliarChamadaFinal, INSTRUCAO_REFAZER_CTA } from './cta-final.js';
-import { anteporOValor, avaliarValorDaConsulta, guardrailVenceOValor, instrucaoRefazerComOValor, precoDepoisDaDorEstado, refeitaSemHorarioInventado, respostaTemOValor, tituloDoPasso, type MotivoDoValor } from './preco-depois-da-dor.js';
+import { anteporOValor, avaliarValorDaConsulta, deveGarantirDepoisDoGuardrail, instrucaoRefazerComOValor, precoDepoisDaDorEstado, refeitaSemHorarioInventado, respostaTemOValor, tituloDoPasso, type MotivoDoValor } from './preco-depois-da-dor.js';
 import { fraseDoValorDaConsulta, valoresDaConsulta } from './prompt-composer.js';
 import { falaDePacienteEmTratamento } from './fala-de-paciente.js';
 import { registrarSimulacao } from '../lib/so-no-papel.js';
@@ -925,6 +925,8 @@ export async function buildAgentGraph(
   let valorJaRefeito = false;
   let valorResultadoGravado = false;
   let valorMotivo: MotivoDoValor = 'contou-a-dor';
+  /** A instrução da refeita que foi à agenda: segue no fim do sistema da volta. À PARTE da `paraValidar.instrucaoPendente` (a correção do `validar` não pode ser sobrescrita nem apagada por esta). */
+  let valorInstrucaoPendente: string | null = null;
   /** A resposta que ia sair antes de a trava agir: volta no lugar da refeita que também veio sem o valor. */
   let valorTextoOriginal = '';
   /** A trava agiu neste turno (ligado): o valor é obrigatório até a mensagem sair. */
@@ -1240,7 +1242,7 @@ export async function buildAgentGraph(
       });
       if (!decisao.pode) paraEtapa.recusa = { motivo: decisao.motivo, texto: decisao.texto };
     }
-    const instrucoesDoFim = [respostaEstruturadaLigada ? INSTRUCAO_RESPONDER : null, textoDaEtapa || null, paraValidar.instrucaoPendente].filter(Boolean).join('\n\n');
+    const instrucoesDoFim = [respostaEstruturadaLigada ? INSTRUCAO_RESPONDER : null, textoDaEtapa || null, paraValidar.instrucaoPendente, valorInstrucaoPendente].filter(Boolean).join('\n\n');
     const sistemaDoTurno = instrucoesDoFim ? comInstrucaoNoFim(systemMessage, instrucoesDoFim) : systemMessage;
     coletor?.tamanhoFinalDoSistema(caracteresDoSistema(sistemaDoTurno.content));
     // A instrução NÃO é apagada aqui: se a correção pede uma ferramenta (agendar_consulta), a volta seguinte do agente também a lê. Quem apaga é o `validar`.
@@ -2086,7 +2088,7 @@ export async function buildAgentGraph(
           // Segunda passagem do turno (a refeita foi consultar a agenda e voltou, já com a instrução no fim do sistema): agora a resposta tem de trazer o valor; se não trouxe, volta a ORIGINAL
           // (a que ia sair antes de a trava agir). A agenda dela já foi conferida pela trava da agenda, acima, nesta mesma passagem.
           valorResultadoGravado = true;
-          paraValidar.instrucaoPendente = null;
+          valorInstrucaoPendente = null;
           const comValor = respostaTemOValor(textoFinal, valoresDaUnidade) && verificarSaida(textoFinal).ok;
           const textoDaVolta = textoFinal;
           // Se a refeita usou uma ferramenta que GRAVA (marcou a consulta, passou à equipe…), a resposta dela reflete esse efeito: fica como veio.
@@ -2114,13 +2116,15 @@ export async function buildAgentGraph(
             // uma vez por turno: a volta de uma ferramenta (reconsulta da agenda, correção do `validar`) passa por aqui de novo e contaria duas vezes o mesmo turno
             if (!valorResultadoGravado) {
               valorResultadoGravado = true;
-              registrarSimulacao(unit, 'preco-depois-da-dor', { leadId: Number(state.leadId) || 0, acao: 'mandaria', alvo: 'mensagem', valor: motivo, motivo: 'a resposta saiu sem o valor da consulta e a regra manda o valor agora' });
+              registrarSimulacao(unit, 'preco-depois-da-dor', { leadId: Number(leadIdDaConversa ?? state.leadId) || 0, acao: 'mandaria', alvo: 'mensagem', valor: motivo, motivo: 'a resposta saiu sem o valor da consulta e a regra manda o valor agora' });
               await recorder.step({ kind: 'THINKING', title: tituloDoPasso({ motivo, resultado: 'seco' }), payload: dadosDoPasso });
             }
           } else if (!podeRefazerNoPrincipal(respondeuPlanoB)) {
             // o plano B respondeu: sem 2ª chamada (o principal está fora), mas a frase do valor não precisa de modelo
             const comFrase = anteporOValor(textoFinal, fraseDoValor);
             const posFrase = comFrase !== textoFinal;
+            valorJaRefeito = true;
+            valorMotivo = motivo;
             valorResultadoGravado = true;
             valorObrigatorio = true;
             if (posFrase) {
@@ -2140,7 +2144,7 @@ export async function buildAgentGraph(
             if (r.msg && chamadas.length > 0) {
               // A refeita foi consultar a agenda (consultar_horarios) para escrever com os 2 horários: o grafo roda a ferramenta e volta aqui. A instrução precisa SEGUIR com ela (a
               // mensagem de instrução da refeita não vai ao estado): fica no fim do sistema da próxima passagem, como a correção do `validar`, e sai quando o resultado é gravado.
-              paraValidar.instrucaoPendente = instrucao;
+              valorInstrucaoPendente = instrucao;
               await recorder.step({
                 kind: 'THINKING',
                 title: tituloDoPasso({ motivo, resultado: 'refeita-com-ferramenta' }),
@@ -2472,7 +2476,7 @@ export async function buildAgentGraph(
             payload: { original: textoFinal, reescrito: guard.text, motivos: guard.triggered },
           });
           // Se a reescrita do guardrail (tom, preço corrigido…) levou o valor da consulta que a trava tinha posto, ele volta — menos quando a reescrita é de SEGURANÇA (pronto-socorro, alerta, regra clínica…).
-          if (garantirOValor && !respostaFixa && !passouPorSinal && trava?.acao !== 'passar_para_equipe' && !guardrailVenceOValor(guard.triggered)) {
+          if (garantirOValor && !respostaFixa && !passouPorSinal && trava?.acao !== 'passar_para_equipe' && deveGarantirDepoisDoGuardrail(guard)) {
             const comValor = await garantirOValor(guard.text);
             // o grafo devolve `decision: guard.text`: o texto novo tem de ir nos dois (achado do Codex)
             if (comValor) {

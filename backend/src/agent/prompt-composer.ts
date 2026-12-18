@@ -911,8 +911,13 @@ export function valoresDaConsulta(unit: Unit, oferta?: string | null): number[] 
   if (unit.spineBookingRequiresPayment) valores.push(precos.antecipado + precos.noDia);
   const sinal = sinalDaUnidade(unit);
   if (sinal) valores.push(sinal.noDia, sinal.comSinal);
-  // só o que cabe como preço de consulta: um «R$ 2.000» da oferta (tratamento, «a partir de») não é o valor da consulta
-  for (const m of (oferta ?? '').matchAll(/R\$\s*(\d[\d.]*(?:,\d{1,2})?)/gi)) {
+  // só o que cabe como preço de consulta: um «R$ 2.000» da oferta (tratamento, «a partir de») e um «sinal de R$ 50» não são o valor da consulta
+  const texto = oferta ?? '';
+  for (const m of texto.matchAll(/R\$\s*(\d[\d.]*(?:,\d{1,2})?)/gi)) {
+    const idx = m.index ?? 0;
+    const antes = texto.slice(Math.max(0, idx - 24), idx);
+    const depois = texto.slice(idx + m[0].length, idx + m[0].length + 18);
+    if (/(?:sinal|entrada|taxa|reserva)[^.;]{0,16}$/i.test(antes) || /^\s*(?:de\s+|como\s+)?(?:sinal|entrada|taxa|reserva)/i.test(depois)) continue;
     const bruto = m[1];
     const n = /^\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?$/.test(bruto) ? Number(bruto.replace(/\./g, '').replace(',', '.')) : Number(bruto.replace(',', '.'));
     if (Number.isFinite(n) && n > 0 && n <= precos.noDia) valores.push(n);

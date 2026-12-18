@@ -297,3 +297,31 @@ test('texto pronto do anúncio («Tenho hérnia de disco e gostaria de agendar�
   const b = await rodar({ falas: depois, roteiro: [SEM_VALOR, COM_VALOR] });
   assert.equal(b.pedidos.length, 2);
 });
+
+// ── reprovação do sênior (18/12) ──────────────────────────────────────────────────────────────
+
+test('(1) a refeita MARCOU a consulta: a resposta dela («Marquei… quinta 9h») sai como veio, sem valor posto nem volta à original; a garantia do fim também a deixa', async () => {
+  const { r, passos, trava } = await rodar({
+    falas: [...DOR_E_PRECO.slice(0, 4), { role: 'user', content: 'Quanto é a consulta? Pode marcar quinta às 9h' }],
+    roteiro: [SEM_VALOR, { chamar: 'agendar_consulta', args: { horario: '2026-12-10T09:00' } }, 'Pronto! Marquei sua consulta para quinta, 10/12, às 9h. Te espero!'],
+    extras: [{ name: 'agendar_consulta', invoke: async () => 'Consulta marcada: quinta 10/12 09:00' }],
+  });
+  assert.equal(r.resposta, 'Pronto! Marquei sua consulta para quinta, 10/12, às 9h. Te espero!');
+  assert.doesNotMatch(r.resposta, /Só me conta antes/);
+  assert.match(passos[passos.length - 1]!.title, /usou uma ferramenta que grava/);
+  assert.equal(trava!.garantirOValor(r.resposta), r.resposta, 'a garantia depois do guardrail não mexe');
+});
+
+test('(1) a refeita PASSOU À EQUIPE (pausar_ia): sai como veio', async () => {
+  const { r } = await rodar({
+    roteiro: [SEM_VALOR, { chamar: 'pausar_ia', args: { motivo: 'pediu a equipe' } }, 'Vou passar você para a equipe agora, tudo bem?'],
+    extras: [{ name: 'pausar_ia', invoke: async () => 'OK — IA pausada' }],
+  });
+  assert.equal(r.resposta, 'Vou passar você para a equipe agora, tudo bem?');
+});
+
+test('(1) a ferramenta de sistema com motivo inválido não escreve «undefined» na instrução', async () => {
+  const out = String(await ferramentaDoValor(unidade()).invoke({ resposta: 'x', motivo: 'inventado' }));
+  assert.doesNotMatch(out, /undefined/);
+  assert.match(out, /ele já contou o que sente/);
+});

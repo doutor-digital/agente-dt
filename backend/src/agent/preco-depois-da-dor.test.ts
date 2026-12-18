@@ -3,7 +3,8 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { anteporOValor, avaliarValorDaConsulta, dorNoCartao, guardrailVenceOValor, instrucaoRefazerComOValor, precoDepoisDaDorEstado, refeitaSemHorarioInventado, respostaTemOValor, tituloDoPasso, UNIDADES_DA_REGRA_DE_PRECO, valoresCitados } from './preco-depois-da-dor.js';
+import { anteporOValor, avaliarValorDaConsulta, deveGarantirDepoisDoGuardrail, dorNoCartao, guardrailVenceOValor, relatouSintoma, instrucaoRefazerComOValor, precoDepoisDaDorEstado, refeitaSemHorarioInventado, respostaTemOValor, tituloDoPasso, UNIDADES_DA_REGRA_DE_PRECO, valoresCitados } from './preco-depois-da-dor.js';
+import { FALLBACK_PRECO } from './guardrail.js';
 import { valoresDaConsulta } from './prompt-composer.js';
 import type { Fala } from './repeticao.js';
 import type { Unit } from '@prisma/client';
@@ -324,10 +325,10 @@ test('o valor da OFERTA só entra se couber como preço de consulta (até o valo
 });
 
 test('reescrita de SEGURANÇA do guardrail (pronto-socorro, alerta, regra clínica, lacuna) vence a regra do valor; tom e preço corrigido não', () => {
-  for (const t of ['pronto_socorro_ou_cirurgia:1', 'clinico:cura', 'alerta_com_venda', 'lacuna:endereco', 'marcador_do_roteiro', 'sem_promessa_de_reembolso:1', 'sem_garantia_de_reembolso:1', 'mapa:link_inventado']) {
+  for (const t of ['pronto_socorro_ou_cirurgia:1', 'clinico:cura', 'alerta_com_venda', 'lacuna:endereco', 'marcador_do_roteiro', 'sem_promessa_de_reembolso:1', 'sem_garantia_de_reembolso:1', 'mapa:link_inventado', 'preco:999']) {
     assert.equal(guardrailVenceOValor(['tom:x', t]), true, t);
   }
-  for (const t of ['tom:ingles', 'preco_corrigido:340->350', 'preco:R$ 999', 'antecipado_corrigido:200->250', 'data:amanha_que_e_hoje']) {
+  for (const t of ['tom:ingles', 'preco_corrigido:340->350', 'antecipado_corrigido:200->250', 'data:amanha_que_e_hoje']) {
     assert.equal(guardrailVenceOValor([t]), false, t);
   }
 });
@@ -367,4 +368,86 @@ test('«qual o valor da consulta e do sinal?» também pede o valor da consulta 
   const falas = (pergunta: string) => [P('Oi, bom dia'), IA('Bom dia! Como posso te ajudar?'), P('Tenho dor na lombar'), IA('Sinto muito! Há quanto tempo?'), P(pergunta)];
   assert.equal(avaliarValorDaConsulta({ falas: falas('Qual o valor da consulta e do sinal?'), resposta: SEM_VALOR }).dispara, true);
   assert.equal(avaliarValorDaConsulta({ falas: falas('Qual o valor do sinal?'), resposta: SEM_VALOR }).dispara, false);
+});
+
+// ── reprovação do sênior (18/12): 4 bloqueantes ───────────────────────────────────────────────
+
+test('(3) relato de sintoma: pergunta («vocês atendem hérnia?», «é da clínica de coluna?») e menção a anúncio («vi o anúncio sobre hérnia») NÃO são dor contada', () => {
+  for (const fala of ['vocês atendem hérnia de disco?', 'é da clínica de coluna?', 'vi o anúncio sobre hérnia', 'vi a propaganda de vocês sobre coluna', 'vcs tratam ciático?', 'tem tratamento pra hérnia?', 'Vim pelo Instagram, queria saber sobre a coluna']) {
+    assert.equal(relatouSintoma(fala), false, fala);
+  }
+});
+
+test('(3) relato de sintoma: «tenho hérnia e dói a perna», «minha lombar dói faz 2 meses», «sinto formigamento» CONTAM; relato + pergunta na mesma fala conta pelo relato', () => {
+  for (const fala of ['tenho hérnia e dói a perna', 'minha lombar dói faz 2 meses', 'sinto formigamento no pé', 'estou com dor na cervical', 'meu joelho travou', 'Tenho dor na lombar, vocês atendem?', 'travei a coluna ontem']) {
+    assert.equal(relatouSintoma(fala), true, fala);
+  }
+});
+
+test('(3) as 3 falas da prova do sênior, depois da 1ª fala da Sofia, NÃO disparam a trava (nem de cara nem «já contou»)', () => {
+  for (const fala of ['vocês atendem hérnia de disco?', 'é da clínica de coluna?', 'vi o anúncio sobre hérnia']) {
+    const v = avaliarValorDaConsulta({
+      falas: [P('Olá, tenho interesse'), IA('Olá! Como posso te ajudar?'), P(fala), IA('Atendemos sim! Me conta o que você sente?'), P('quanto custa a consulta?')],
+      resposta: SEM_VALOR,
+      valores: [350, 250],
+    });
+    assert.equal(v.dispara, false, fala);
+    assert.equal(v.semTrava, 'de-cara', fala);
+  }
+});
+
+test('(3) «tenho hérnia e dói a perna» e «minha lombar dói faz 2 meses» depois da 1ª fala da Sofia DISPARAM', () => {
+  for (const fala of ['tenho hérnia e dói a perna', 'minha lombar dói faz 2 meses']) {
+    const v = avaliarValorDaConsulta({
+      falas: [P('Oi'), IA('Olá! Como posso te ajudar?'), P(fala), IA('Sinto muito! Há quanto tempo?'), P('quanto custa a consulta?')],
+      resposta: SEM_VALOR,
+      valores: [350, 250],
+    });
+    assert.equal(v.dispara, true, fala);
+    assert.equal(v.dorVia, 'conversa');
+  }
+});
+
+test('(2) o guardrail trocou por FALLBACK_PRECO («deixa eu confirmar direito o valor»): a garantia NÃO antepõe o valor; reescrita de tom sem valor, sim', () => {
+  assert.equal(deveGarantirDepoisDoGuardrail({ rewritten: true, triggered: ['preco:999'], text: FALLBACK_PRECO }), false, 'gatilho preco:');
+  assert.equal(deveGarantirDepoisDoGuardrail({ rewritten: true, triggered: ['tom:ingles'], text: FALLBACK_PRECO }), false, 'texto é a FALLBACK_PRECO');
+  assert.equal(deveGarantirDepoisDoGuardrail({ rewritten: true, triggered: ['tom:ingles'], text: `${FALLBACK_PRECO} ` }), false, 'com espaço sobrando');
+  assert.equal(deveGarantirDepoisDoGuardrail({ rewritten: false, triggered: [], text: 'Me conta mais?' }), false, 'não reescreveu');
+  assert.equal(deveGarantirDepoisDoGuardrail({ rewritten: true, triggered: ['tom:ingles'], text: 'Entendi, só me conta há quanto tempo?' }), true);
+  assert.equal(deveGarantirDepoisDoGuardrail({ rewritten: true, triggered: ['pronto_socorro_ou_cirurgia:1'], text: 'Procure um pronto-socorro.' }), false, 'segurança vence');
+});
+
+test('«quanto é o retorno?» (quem pergunta já é paciente) fica fora, mesmo escrito «consulta de retorno»', () => {
+  for (const pergunta of ['Quanto é o retorno?', 'Qual o valor da consulta de retorno?']) {
+    const v = avaliarValorDaConsulta({ falas: [P('Oi'), IA('Olá!'), P('Tenho dor na lombar'), IA('Sinto muito!'), P(pergunta)], resposta: SEM_VALOR });
+    assert.equal(v.dispara, false, pergunta);
+  }
+});
+
+test('oferta da campanha: «sinal de R$ 50» e «entrada de R$ 100» não são o valor da consulta; «consulta por R$ 200» é', () => {
+  const unit = { sourceProdutos: 'Consulta: R$ 350 no dia, ou R$ 250 com pagamento antecipado.', systemPrompt: '' } as unknown as Unit;
+  assert.deepEqual(valoresDaConsulta(unit, 'Consulta por R$ 200 até 21/12, com sinal de R$ 50'), [350, 250, 200]);
+  assert.deepEqual(valoresDaConsulta(unit, 'R$ 50 de sinal e a consulta por R$ 200'), [350, 250, 200]);
+  assert.deepEqual(valoresDaConsulta(unit, 'entrada de R$ 100 para garantir'), [350, 250]);
+});
+
+test('instrução com motivo inválido nunca vira «(undefined)»', () => {
+  const i = instrucaoRefazerComOValor({ motivo: 'qualquer-coisa' as never, frase: null });
+  assert.doesNotMatch(i, /undefined/);
+  assert.match(i, /ele já contou o que sente/);
+  assert.doesNotMatch(tituloDoPasso({ motivo: 'x' as never, resultado: 'seco' }), /undefined/);
+});
+
+// Fiação (só o texto-fonte): os dois caminhos usam o MESMO critério depois do guardrail; o Kommo atualiza `guard.text` (é o que o grafo devolve como `decision`);
+// a instrução da refeita que foi à agenda NÃO sobrescreve a correção do `validar`.
+test('fiação: graph.ts e chatwoot-sofia.ts usam deveGarantirDepoisDoGuardrail; graph.ts atualiza guard.text e mantém a instrução à parte da do validar', async () => {
+  const { readFileSync } = await import('node:fs');
+  const graph = readFileSync(new URL('./graph.ts', import.meta.url), 'utf8');
+  const crm = readFileSync(new URL('../lib/chatwoot-sofia.ts', import.meta.url), 'utf8');
+  assert.match(graph, /deveGarantirDepoisDoGuardrail\(guard\)/);
+  assert.match(graph, /guard\.text = comValor/);
+  assert.match(crm, /deveGarantirDepoisDoGuardrail\(\{[^}]*\}\)\) resposta = travaDoValor\.garantirOValor\(resposta\)/);
+  assert.match(graph, /paraValidar\.instrucaoPendente, valorInstrucaoPendente\]/);
+  assert.doesNotMatch(graph, /paraValidar\.instrucaoPendente = instrucao;/);
+  assert.match(graph, /leadId: Number\(leadIdDaConversa \?\? state\.leadId\)/);
 });

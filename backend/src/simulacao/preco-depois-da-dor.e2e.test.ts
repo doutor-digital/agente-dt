@@ -213,6 +213,24 @@ if (!LIGADO) {
     assert.ok(passos.some((t) => /o código pôs a frase do valor/.test(t)), JSON.stringify(passos));
   });
 
+  test('o guardrail troca a resposta pela FALLBACK_PRECO (valor fora do catálogo): a garantia NÃO antepõe o valor a «deixa eu confirmar direito o valor»', async () => {
+    const { unit } = await preparar();
+    await estado(unit.slug, 'ligado');
+    const { FALLBACK_PRECO } = await import('../agent/guardrail.js');
+    const { r, passos } = await turno(unit, DOR_E_PRECO, [
+      () => ({ content: SEM_VALOR }),
+      () => ({ content: 'A consulta com o nosso especialista é R$ 350 no dia, ou R$ 250 pagando antes no Pix. O tratamento custa R$ 999. Qual horário fica melhor?' }),
+    ]);
+    assert.equal(r.reply.trim(), FALLBACK_PRECO.trim(), 'sai a frase do guardrail, sem o valor na frente');
+    assert.ok(!passos.some((t) => /fim do turno|depois-do-guardrail/.test(t)));
+  });
+
+  test('a correção do `validar` (instrução pendente) NÃO é sobrescrita pela instrução da refeita que foi à agenda', async () => {
+    const { readFileSync } = await import('node:fs');
+    const graph = readFileSync(new URL('../agent/graph.ts', import.meta.url), 'utf8');
+    assert.match(graph, /paraValidar\.instrucaoPendente, valorInstrucaoPendente\]/);
+  });
+
   test('a refeita que inventa horário SEM consultar a agenda não passa: sai a original com a frase do valor (a trava da agenda roda antes e não a veria)', async () => {
     const { unit } = await preparar();
     await estado(unit.slug, 'ligado');

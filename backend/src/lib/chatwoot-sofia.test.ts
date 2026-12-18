@@ -10,6 +10,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { z } from 'zod';
 import { AIMessage, HumanMessage, type BaseMessage } from '@langchain/core/messages';
+import { FALLBACK_PRECO } from '../agent/guardrail.js';
 import { DynamicStructuredTool } from '@langchain/core/tools';
 import type { Unit } from '@prisma/client';
 import {
@@ -666,6 +667,33 @@ test('valor da consulta depois da dor (chave `preco-depois-da-dor`): DESLIGADA o
   const tratamento = captura();
   await rodarSofiaDoChatwoot({ ...pedido(), lida: lida({ attrs: { funil: 'Tratamento' } }) }, { rodarTeste: tratamento.rodarTeste, precoDepoisDaDor: 'ligado' });
   assert.equal('travaDaResposta' in tratamento.vistas[0], false, 'funil Tratamento: sem gancho');
+}));
+
+test('valor depois da dor, DEPOIS do guardrail (CRM): reescrita de tom que levou o valor → a frase volta; FALLBACK_PRECO («deixa eu confirmar o valor») → NÃO antepõe o valor', () => semConduta(async () => {
+  const falas = [
+    { role: 'user' as const, content: 'Oi, bom dia' },
+    { role: 'assistant' as const, content: 'Bom dia! Como posso te ajudar?' },
+    { role: 'user' as const, content: 'Olá, tenho hérnia de disco na lombar, dói muito para andar' },
+    { role: 'assistant' as const, content: 'Sinto muito! Há quanto tempo você sente isso?' },
+    { role: 'user' as const, content: 'Quanto é a consulta?' },
+  ];
+  const pedido = { unit: unidade(), falas, conversa: CONVERSA, modo: 'ligado' as const, lida: lida(), caixa: 2, chat: chatFalso().chat };
+  // o «laço» de mentira faz a trava AGIR (a resposta sem valor volta ao modelo) e termina com o texto `reply`
+  const rodarComResposta = async (reply: string) => {
+    const rodarTeste = (async (_u: Unit, _f: unknown, opts: Record<string, any>) => {
+      const v = opts.travaDaResposta({ texto: 'Só me conta antes: há quanto tempo?', historico: [new HumanMessage('Quanto é a consulta?'), new AIMessage('Só me conta antes: há quanto tempo?')], voltasRestantes: 6 });
+      assert.equal(v.acao, 'consultar', 'a trava agiu');
+      return { ok: true as const, reply, actions: [], timeline: [], meta: { base: 'vivo' as const, model: 'x', iterations: 1, totalLatencyMs: 1, tokens: null, costUsd: null } };
+    }) as never;
+    return (await rodarSofiaDoChatwoot(pedido, { rodarTeste, precoDepoisDaDor: 'ligado' }))!.resposta;
+  };
+  // tom (só→only): o guardrail reescreve sem tirar de segurança; o texto não tem o valor → a frase das fontes vem na frente
+  const comTom = await rodarComResposta('Entendi, only me conta há quanto tempo você sente isso?');
+  assert.match(comTom, /^A consulta com o nosso especialista é R\$ 350 no dia, ou R\$ 250/);
+  assert.match(comTom, /só me conta/);
+  // valor fora do catálogo: o guardrail troca TUDO por FALLBACK_PRECO; antepor o valor a ele se contradiria
+  const fora = await rodarComResposta('A consulta é R$ 350 no dia, ou R$ 250 antes no Pix. O tratamento custa R$ 999. Qual horário fica melhor?');
+  assert.equal(fora, FALLBACK_PRECO.trim());
 }));
 
 test('trava do horário com a conduta LIGADA (produção): o gancho do laço é a composição — a trava do horário só por chave e unidade, a da promessa sempre; a continuação do «um cérebro» não leva nenhuma', async () => {
