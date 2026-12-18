@@ -1,0 +1,188 @@
+/**
+ * Valor da consulta DEPOIS da dor — a regra da Suzanne com trava no código (18/12/2026).
+ *
+ * A regra (áudio dela, 18/12 12h08): quem entra perguntando «qual o valor da consulta?» na 1ª vez ouve «me conta um pouquinho o que o senhor sente, a dor
+ * na cervical, na lombar» e NÃO recebe o valor. Já contou a dor, OU perguntou o valor pela 2ª vez, OU disse que não quer contar: o valor sai NA HORA, na
+ * mesma mensagem, com 2 horários. Valor do TRATAMENTO nunca: continua só na consulta.
+ *
+ * Só escrever isso no texto não segura: Salto e Tatuí têm as duas lições e seguraram 24 de 43 pedidos depois da dor; nas 9 unidades da Suzanne a Sofia
+ * segurou 61 de 131 (47%) depois da dor (01–18/12, «segurou» = sem «R$» até 3 min depois). O bloco `<preco_insistido>` (preco-insistido.ts) já manda o valor
+ * na 2ª pergunta e o modelo ainda o desobedece. Por isso esta trava: depois que o modelo escreve e antes de enviar, o código confere e, se faltar o valor,
+ * refaz UMA vez com a instrução na cara.
+ *
+ * ESTE ARQUIVO É A DECISÃO (pura, sem banco, sem modelo): quem chama (agent/graph.ts no Kommo; lib/chatwoot-trava-preco.ts no CRM) cuida de refazer, de
+ * deixar o passo no rastro e do «só no papel».
+ *
+ * «JÁ CONTOU A DOR», por ordem de confiança:
+ *  1. o CARTÃO: `queixa`/`tempo_dor` gravados (memória do lead no Kommo, atributo `queixa` do Chatwoot). Dado estruturado, sem ler a fala.
+ *  2. a CONVERSA: uma fala ANTERIOR do paciente (antes da rajada atual) com assunto clínico (`temQueixaClinica`, o mesmo reconhecedor da rajada). Entra porque
+ *     o cartão só ganha a queixa depois do resumo (medido: das conversas em que ele contou a dor antes de pedir o valor, só ~65% têm `queixa` hoje e ~48% já
+ *     tinham memória gravada na hora do pedido). Se este reconhecedor for reprovado em 2 revisões, a regra da casa é APAGAR este caminho (fica só o cartão),
+ *     não remendar.
+ *  A fala da PRÓPRIA rajada do pedido não conta: «queria saber do tratamento de hérnia / quanto custa a consulta?» é o primeiro contato «de cara» (a bateria
+ *  trata assim: preço sem perguntar da dor é falha). A Sofia acolhe e pergunta; se ele insistir, vale a 2ª pergunta.
+ *
+ * NUNCA mexe quando: o pedido é do tratamento/sessões (renderPrecoDasSessoes cuida), a conversa já foi passada à equipe/marcada neste turno, há sinal de alerta
+ * (o passe troca a resposta), o paciente já faz tratamento ou o turno é de despedida.
+ */
+import { UNIDADES_DA_REGRA_DE_PRECO } from '../lib/automacoes.js';
+import { estadoDaAutomacao, type Estado } from '../lib/automacoes-estado.js';
+import { canonizarFatos } from '../services/fatos-canonicos.js';
+import { insistenciaNoPreco, perguntaPrecoDaConsulta, precoDasSessoesEmAberto, type Insistencia } from './preco-insistido.js';
+import { temQueixaClinica } from './rajada.js';
+import type { Fala } from './repeticao.js';
+
+export const ID_PRECO_DEPOIS_DA_DOR = 'preco-depois-da-dor';
+export { UNIDADES_DA_REGRA_DE_PRECO };
+
+/** O estado da chave numa unidade. Fora da lista é SEMPRE `desligado` (a tela mostra «fora», o código também recusa); sem linha gravada e sem `.env`, desligado. */
+export function precoDepoisDaDorEstado(slug: string | null | undefined, env: NodeJS.ProcessEnv = process.env): Estado {
+  if (!slug || !UNIDADES_DA_REGRA_DE_PRECO.includes(slug)) return 'desligado';
+  return estadoDaAutomacao(slug, ID_PRECO_DEPOIS_DA_DOR, env.PRECO_DEPOIS_DA_DOR_SLUGS);
+}
+
+export type MotivoDoValor = 'contou-a-dor' | Insistencia;
+export type DorVia = 'cartao' | 'conversa';
+
+export interface VereditoDoValor {
+  dispara: boolean;
+  /** Por que o valor tem de sair agora. Só quando `dispara`. */
+  motivo?: MotivoDoValor;
+  /** De onde veio o «já contou a dor» (quando foi ele a razão). */
+  dorVia?: DorVia | null;
+  /** Por que NÃO disparou (para o teste e para quem quiser medir): só informativo. */
+  semTrava?: 'sem-resposta' | 'sem-pedido' | 'tratamento' | 'de-cara' | 'ja-tem-valor';
+}
+
+/** Valor em reais dito pela IA. «R$ 350», «R$350,00», «350 reais». */
+const VALOR_DITO = /R\$\s*\d|\b\d[\d.,]*\s*reais\b/i;
+export const respostaTemOValor = (texto: string): boolean => VALOR_DITO.test(texto ?? '');
+
+const SEM_MARCAS = /\[(?:áudio|imagem|arquivo)[^\]]*\]:?/gi;
+
+/** Valor de fato que NÃO é queixa («não informado», «—»): o cartão tem a chave, mas vazia de verdade. */
+const FATO_VAZIO = /^(?:n[aã]o\s+(?:informad|sabe|dito|relatad|mencionad)|sem\s+(?:informa|queixa|dado)|nenhum|nada\b|desconhecid|n\/?a\b|indefinid|pendente|a\s+definir)|^\W*$/i;
+
+/** Chaves canônicas (`canonizarFatos`) em que a queixa é guardada. `dor`/`localizacao_dor`/`queixa_principal` viram `queixa`. */
+const CHAVES_DA_QUEIXA = ['queixa', 'tempo_dor'] as const;
+
+/** O CARTÃO já traz a queixa (ou o tempo da dor)? Dado estruturado: não lê fala. */
+export function dorNoCartao(fatos: Record<string, unknown> | null | undefined): boolean {
+  const f = canonizarFatos(fatos);
+  return CHAVES_DA_QUEIXA.some((k) => {
+    const v = f[k];
+    if (v === null || v === undefined) return false;
+    const t = typeof v === 'string' ? v.trim() : JSON.stringify(v);
+    return t.length > 1 && !FATO_VAZIO.test(t);
+  });
+}
+
+/** Onde começa a rajada atual: as falas do paciente desde a última fala da IA, olhando até a última do paciente. */
+function limitesDaRajada(falas: readonly Fala[]): { ini: number; fim: number } | null {
+  let fim = falas.length - 1;
+  while (fim >= 0 && falas[fim].papel !== 'paciente') fim--;
+  if (fim < 0) return null;
+  let ini = fim;
+  while (ini - 1 >= 0 && falas[ini - 1].papel === 'paciente') ini--;
+  return { ini, fim };
+}
+
+/** Uma fala ANTERIOR à rajada atual tem assunto clínico? (o caminho 2 da «dor contada»; ver o topo do arquivo) */
+function dorNaConversa(falas: readonly Fala[], ini: number): boolean {
+  for (let i = 0; i < ini; i++) {
+    if (falas[i].papel !== 'paciente') continue;
+    const linhas = falas[i].texto.replace(SEM_MARCAS, ' ').split(/\n+/);
+    if (linhas.some((l) => temQueixaClinica(l))) return true;
+  }
+  return false;
+}
+
+export interface EntradaDoValor {
+  /** A conversa em falas, com a fala do paciente deste turno por último (a mesma lista de `analisarRepeticao`). */
+  falas: readonly Fala[];
+  /** Os fatos do cartão (memória do lead / atributos do Chatwoot). */
+  fatos?: Record<string, unknown> | null;
+  /** A resposta que o modelo escreveu e que ainda não saiu. */
+  resposta: string;
+}
+
+/**
+ * A resposta pronta deveria ter trazido o valor da consulta e não trouxe? Pura.
+ * Dispara quando: (a) ele pediu o valor da CONSULTA nesta rajada, (b) já contou a dor, OU é o 2º pedido, OU recusou contar, e (c) a resposta não tem «R$».
+ */
+export function avaliarValorDaConsulta(e: EntradaDoValor): VereditoDoValor {
+  if (!e.resposta || !e.resposta.trim()) return { dispara: false, semTrava: 'sem-resposta' };
+  const lim = limitesDaRajada(e.falas);
+  if (!lim) return { dispara: false, semTrava: 'sem-pedido' };
+  // A pergunta de valor das SESSÕES/do tratamento em aberto é do bloco das sessões («é definido na consulta»): fora daqui.
+  if (precoDasSessoesEmAberto([...e.falas])) return { dispara: false, semTrava: 'tratamento' };
+
+  const rajada = e.falas.slice(lim.ini, lim.fim + 1).map((f) => f.texto.replace(SEM_MARCAS, ' ')).join('\n');
+  const pediuAgora = perguntaPrecoDaConsulta(rajada);
+  const insistiu = insistenciaNoPreco([...e.falas]);
+  if (!pediuAgora && !insistiu) return { dispara: false, semTrava: 'sem-pedido' };
+
+  // Quem insistiu (2ª vez, «só quero o valor», «não quero contar») tem o valor agora, com ou sem dor. Quem pediu pela 1ª vez só depois de contar a dor.
+  let motivo: MotivoDoValor | null = insistiu;
+  let dorVia: DorVia | null = null;
+  if (dorNoCartao(e.fatos)) dorVia = 'cartao';
+  else if (dorNaConversa(e.falas, lim.ini)) dorVia = 'conversa';
+  if (!motivo && dorVia) motivo = 'contou-a-dor';
+  if (!motivo) return { dispara: false, semTrava: 'de-cara' };
+  if (respostaTemOValor(e.resposta)) return { dispara: false, semTrava: 'ja-tem-valor' };
+  return { dispara: true, motivo, dorVia };
+}
+
+/** Em que termos o motivo vai para a instrução e para o rastro. */
+export const PORQUE_DO_VALOR: Record<MotivoDoValor, string> = {
+  'contou-a-dor': 'ele já contou o que sente',
+  perguntou_de_novo: 'é a 2ª vez que ele pergunta o valor',
+  pediu_so_o_valor: 'ele disse que só quer o valor ou que não quer contar',
+};
+
+/** O texto do valor para a instrução: a frase das fontes da unidade, ou a ordem de usar o que está nas fontes (sem número escrito aqui). */
+function comoDizerOValor(frase: string | null): string {
+  return frase ? `«A consulta com o nosso especialista é ${frase}.»` : 'o valor da consulta com o nosso especialista que está nas suas fontes, inteiro (os dois valores, se houver)';
+}
+
+/**
+ * O pedido ao modelo para refazer. `resposta` (opcional) vai DENTRO do texto quando o modelo não vê a anterior (o CRM tira a resposta reprovada do histórico);
+ * no Kommo a resposta reprovada continua no histórico e fica de fora.
+ */
+export function instrucaoRefazerComOValor(a: { motivo: MotivoDoValor; frase: string | null; resposta?: string }): string {
+  const cabeca = a.resposta
+    ? `O sistema leu a resposta abaixo, que AINDA NÃO foi enviada:\n\nSUA RESPOSTA:\n«${a.resposta.trim().slice(0, 1500)}»\n\n`
+    : '';
+  return (
+    '[instrução interna, não é fala do paciente] ' +
+    cabeca +
+    `O paciente pediu o valor da consulta e a regra da casa manda responder AGORA (${PORQUE_DO_VALOR[a.motivo]}), mas a resposta não trouxe o valor. ` +
+    'Escreva a mensagem de novo, para ser enviada ao paciente:\n' +
+    '1. uma frase curta de acolhimento (se ele contou a dor, com as palavras dele), SEM perguntar da dor de novo;\n' +
+    `2. o valor da consulta, na mesma mensagem: ${comoDizerOValor(a.frase)}. Só o valor da CONSULTA — nunca o do tratamento ou das sessões;\n` +
+    '3. dois horários REAIS: se você ainda não consultou a agenda neste turno, chame consultar_horarios antes de escrever; nunca invente horário nem escreva «manhã ou tarde?»;\n' +
+    '4. termine com UMA pergunta curta (qual dos horários fica melhor).\n' +
+    'Responda só com a mensagem final ao paciente.'
+  );
+}
+
+/** A frase (sem texto de paciente) que vai ao rastro quando a trava age. */
+export function tituloDoPasso(a: { motivo: MotivoDoValor; resultado: 'refeita' | 'seco' | 'refeita-sem-valor' | 'refeita-com-ferramenta' | 'falhou' | 'sem-voltas' | 'plano-b' }): string {
+  const base = `💲 Valor da consulta depois da dor (${PORQUE_DO_VALOR[a.motivo]})`;
+  switch (a.resultado) {
+    case 'seco':
+      return `${base} — SECO: a resposta saiu sem o valor e seria refeita`;
+    case 'refeita':
+      return `${base} — a resposta saiu sem o valor; refeita com o valor`;
+    case 'refeita-com-ferramenta':
+      return `${base} — a resposta saiu sem o valor; pedi uma nova versão (pode passar pela agenda antes de escrever)`;
+    case 'refeita-sem-valor':
+      return `${base} — a refeita também veio sem o valor; saiu a original (nada mudou para o paciente)`;
+    case 'falhou':
+      return `${base} — a refeita falhou; saiu a original`;
+    case 'sem-voltas':
+      return `${base} — sem voltas sobrando para refazer; saiu a original`;
+    case 'plano-b':
+      return `${base} — o plano B respondeu; não refeito`;
+  }
+}

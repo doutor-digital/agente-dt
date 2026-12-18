@@ -1,0 +1,130 @@
+/**
+ * A trava do VALOR DA CONSULTA na Sofia do CRM (Chatwoot) — automação `preco-depois-da-dor`, a MESMA chave do Kommo (agent/preco-depois-da-dor.ts, regra da Suzanne,
+ * 18/12/2026). Parauapebas atende pelo CRM desde 11/12 (122 turnos × 3 no Kommo): sem esta peça a chave ligada lá não faria nada.
+ *
+ * A decisão é a mesma função pura do Kommo (`avaliarValorDaConsulta`); aqui só se traduz o veredito para o que o laço do CRM sabe fazer, no molde da trava da promessa
+ * (chatwoot-sofia-conduta.ts): a resposta reprovada sai do histórico e no lugar entra a chamada de uma ferramenta SÓ DO SISTEMA, cujo resultado é a instrução com a resposta
+ * dentro; o modelo escreve de novo (podendo consultar a agenda para os 2 horários). UMA vez por turno; se a refeita também vier sem o valor, SAI A RESPOSTA QUE JÁ ESTAVA
+ * PRONTA (a original, guardada aqui) (o paciente não perde nada; o passo no rastro diz «a refeita também veio sem o valor»).
+ *
+ * «JÁ CONTOU A DOR» no CRM: o atributo `queixa` do cartão (gravado por `registrar_dados_do_paciente`, com lastro nas falas dele) tem prioridade; sem ele, uma fala anterior
+ * do paciente com assunto clínico (ver o topo de preco-depois-da-dor.ts).
+ *
+ * ESTADOS: desligado (o padrão) → null, o laço nem recebe o gancho; «só no papel» → a resposta sai como veio, um passo «SECO» no rastro e uma linha em `automacao_simulacoes`
+ * («mandaria»); ligado → o que está acima. Nada aqui fala com o paciente nem grava no Chatwoot.
+ */
+import { AIMessage } from '@langchain/core/messages';
+import { DynamicStructuredTool } from '@langchain/core/tools';
+import { z } from 'zod';
+import type { Unit } from '@prisma/client';
+import { avaliarValorDaConsulta, ID_PRECO_DEPOIS_DA_DOR, instrucaoRefazerComOValor, precoDepoisDaDorEstado, respostaTemOValor, tituloDoPasso, type MotivoDoValor } from '../agent/preco-depois-da-dor.js';
+import { fraseDoValorDaConsulta } from '../agent/prompt-composer.js';
+import { falaDePacienteEmTratamento } from '../agent/fala-de-paciente.js';
+import { ferramentasDoTurno, type Fala as FalaDoAgente } from '../agent/repeticao.js';
+import { sinalNaFala } from '../agent/sinal-de-alerta.js';
+import { type Estado } from './automacoes-estado.js';
+import { leadDaConversaChatwoot } from './chatwoot-lead.js';
+import type { TravaDaResposta } from './chatwoot-trava-horario.js';
+import { logger } from './logger.js';
+import { registrarSimulacao } from './so-no-papel.js';
+
+export const FERRAMENTA_DO_VALOR = 'conferir_valor_da_consulta';
+
+/** As falas do CRM (`role`/`content`) no formato das contas de repetição (`papel`/`texto`). */
+export function falasParaOAgente(falas: ReadonlyArray<{ role: 'user' | 'assistant'; content: string }>): FalaDoAgente[] {
+  return falas.map((f) => ({ papel: f.role === 'user' ? ('paciente' as const) : ('ia' as const), texto: f.content }));
+}
+
+/** O que muda o estado do turno e deixa a regra do valor de fora: passou a conversa, marcou, cancelou… */
+const FERRAMENTAS_QUE_ENCERRAM = ['pausar_ia', 'agendar_consulta', 'remarcar_consulta', 'cancelar_consulta', 'confirmar_presenca', 'marcar_nao_paciente', 'fechar_lead'];
+
+/**
+ * A ferramenta que só o SISTEMA chama (a trava põe a chamada no lugar da resposta sem o valor): devolve a instrução, com a resposta dentro. Fica FORA de `montarFerramentas` e de
+ * `FERRAMENTAS_DO_CHATWOOT` de propósito: não é do canal do paciente e o prompt não a cita.
+ */
+export const ferramentaDoValor = (unit: Unit): DynamicStructuredTool =>
+  new DynamicStructuredTool({
+    name: FERRAMENTA_DO_VALOR,
+    description: 'USO DO SISTEMA: o sistema chama esta ferramenta quando a sua resposta não trouxe o valor da consulta que o paciente pediu. Nunca a chame por conta própria.',
+    schema: z.object({ resposta: z.string().optional(), motivo: z.string().optional() }),
+    func: async ({ resposta, motivo }: { resposta?: string; motivo?: string }) =>
+      instrucaoRefazerComOValor({ motivo: (motivo as MotivoDoValor) ?? 'contou-a-dor', frase: fraseDoValorDaConsulta(unit), resposta: resposta ?? '' }),
+  });
+
+export interface PedidoDaTravaDoValor {
+  unit: Unit;
+  conversa: number;
+  /** as falas como o CRM as tem (a reconhecedora lê o que o PACIENTE escreveu) */
+  falas: ReadonlyArray<{ role: 'user' | 'assistant'; content: string }>;
+  /** os atributos da conversa lidos no começo do turno (`queixa`) */
+  attrs: Record<string, unknown>;
+  /** o estado da chave; o teste fixa, a produção lê a tela */
+  estado?: Estado;
+  /** a continuação pedida pelo sistema (régua, cutucada) não é fala do paciente: sem trava */
+  continuacao?: boolean;
+  /** um passo ao rastro do turno (`rastro.passo` + `recorder.step`); só registra */
+  registrarPasso?: (p: { kind: 'THINKING' | 'ERROR'; title: string; payload: Record<string, unknown>; latencyMs: number }) => void;
+  /** o «só no papel» (o teste troca) */
+  simular?: typeof registrarSimulacao;
+}
+
+/**
+ * A trava da resposta pronta do CRM. Nula quando a chave está desligada (o padrão) ou a rodada é uma continuação do sistema.
+ * O laço só sabe «seguir» ou «consultar»: a refeita é uma volta de ferramenta, e precisa de voltas sobrando (a ferramenta, a agenda e a resposta: 3).
+ */
+export function criarTravaDoValor(d: PedidoDaTravaDoValor): TravaDaResposta | null {
+  const estado = d.estado ?? precoDepoisDaDorEstado(d.unit.slug);
+  if (estado === 'desligado' || d.continuacao) return null;
+  const falas = falasParaOAgente(d.falas);
+  let refeito = false;
+  /** a resposta que ia sair antes de a trava agir: volta no lugar da refeita quando esta também vem sem o valor */
+  let original = '';
+  let motivoDaRefeita: MotivoDoValor = 'contou-a-dor';
+  let gravado = false;
+  const passo = (title: string, payload: Record<string, unknown>) => {
+    try {
+      d.registrarPasso?.({ kind: 'THINKING', title, payload, latencyMs: 0 });
+    } catch (err) {
+      logger.warn({ err: String(err), conversa: d.conversa }, `${ID_PRECO_DEPOIS_DA_DOR}: não consegui deixar o passo no rastro`);
+    }
+  };
+  return ({ texto, historico, voltasRestantes }) => {
+    const seguir = { acao: 'seguir' as const, texto };
+    try {
+      if (refeito) {
+        // a volta da refeita: com o valor, sai ela; sem o valor, volta a ORIGINAL (a que já ia sair: o paciente não perde nada e a conta fica certa)
+        const comValor = respostaTemOValor(texto);
+        if (!gravado) {
+          gravado = true;
+          passo(tituloDoPasso({ motivo: motivoDaRefeita, resultado: comValor ? 'refeita' : 'refeita-sem-valor' }), { motivo: motivoDaRefeita, comValor, unidade: d.unit.slug });
+        }
+        return comValor || !original ? seguir : { acao: 'seguir' as const, texto: original };
+      }
+      const feitas = ferramentasDoTurno(historico);
+      if (feitas.some((f) => FERRAMENTAS_QUE_ENCERRAM.includes(f))) return seguir;
+      const doPaciente = d.falas.filter((f) => f.role === 'user').map((f) => f.content);
+      if (sinalNaFala(doPaciente) || falaDePacienteEmTratamento(falas)) return seguir;
+      const v = avaliarValorDaConsulta({ falas, fatos: { queixa: d.attrs.queixa }, resposta: texto });
+      if (!v.dispara || !v.motivo) return seguir;
+      const dados = { motivo: v.motivo, dorVia: v.dorVia ?? null, unidade: d.unit.slug };
+      if (estado === 'seco') {
+        (d.simular ?? registrarSimulacao)(d.unit, ID_PRECO_DEPOIS_DA_DOR, { leadId: leadDaConversaChatwoot(d.conversa), acao: 'mandaria', alvo: 'mensagem', valor: v.motivo, motivo: 'a resposta saiu sem o valor da consulta e a regra manda o valor agora' });
+        passo(tituloDoPasso({ motivo: v.motivo, resultado: 'seco' }), dados);
+        return seguir;
+      }
+      // uma volta para a ferramenta, uma para a agenda (se ele a consultar) e uma para escrever: sem isso o laço acabaria sem resposta final
+      if (voltasRestantes < 3) {
+        passo(tituloDoPasso({ motivo: v.motivo, resultado: 'sem-voltas' }), { ...dados, voltasRestantes });
+        return seguir;
+      }
+      refeito = true;
+      original = texto;
+      motivoDaRefeita = v.motivo;
+      passo(tituloDoPasso({ motivo: v.motivo, resultado: 'refeita-com-ferramenta' }), dados);
+      return { acao: 'consultar' as const, chamada: new AIMessage({ content: '', tool_calls: [{ id: `conferir_valor_${Date.now()}`, name: FERRAMENTA_DO_VALOR, args: { resposta: texto, motivo: v.motivo }, type: 'tool_call' }] }) };
+    } catch (err) {
+      logger.warn({ err: String(err), conversa: d.conversa }, `${ID_PRECO_DEPOIS_DA_DOR}: a trava do valor falhou — a resposta sai como veio`);
+      return seguir;
+    }
+  };
+}

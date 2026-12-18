@@ -620,6 +620,45 @@ test('trava do horário: DESLIGADA o laço não recebe o gancho (o resultado é 
   assert.equal('travaDaResposta' in fora.vistas[0], false, 'sem agenda conectada: sem gancho');
 }));
 
+test('valor da consulta depois da dor (chave `preco-depois-da-dor`): DESLIGADA o laço não recebe o gancho nem a ferramenta de sistema; ligada recebe os dois e a ação de sistema não vira ação da Sofia', () => semConduta(async () => {
+  const falas = [
+    { role: 'user' as const, content: 'Olá, tenho hérnia de disco na lombar, dói muito para andar' },
+    { role: 'assistant' as const, content: 'Sinto muito! Há quanto tempo você sente isso?' },
+    { role: 'user' as const, content: 'Quanto é a consulta?' },
+  ];
+  const pedido = (extra: { continuacao?: string } = {}) => ({ unit: unidade(), falas, conversa: CONVERSA, modo: 'ligado' as const, lida: lida(), caixa: 2, chat: chatFalso().chat, ...extra });
+  const captura = () => {
+    const vistas: Array<Record<string, any>> = [];
+    const nomes: string[][] = [];
+    const rodarTeste = (async (_u: Unit, _f: unknown, opts: Record<string, any>) => {
+      vistas.push(opts);
+      nomes.push((opts.ferramentas({ onCall: () => undefined, tz: 'America/Belem' }) as DynamicStructuredTool[]).map((t) => t.name));
+      return { ok: true as const, reply: 'Só me conta antes: há quanto tempo?', actions: [{ tool: 'conferir_valor_da_consulta', args: {}, result: 'x' }], timeline: [], meta: { base: 'vivo' as const, model: 'x', iterations: 1, totalLatencyMs: 1, tokens: null, costUsd: null } };
+    }) as never;
+    return { vistas, nomes, rodarTeste };
+  };
+  const desligada = captura();
+  await rodarSofiaDoChatwoot(pedido(), { rodarTeste: desligada.rodarTeste, precoDepoisDaDor: 'desligado' });
+  assert.equal('travaDaResposta' in desligada.vistas[0], false, 'desligada: sem gancho');
+  assert.equal(desligada.nomes[0].includes('conferir_valor_da_consulta'), false, 'desligada: sem a ferramenta de sistema');
+  const ligada = captura();
+  const r = await rodarSofiaDoChatwoot(pedido(), { rodarTeste: ligada.rodarTeste, precoDepoisDaDor: 'ligado' });
+  assert.equal(typeof ligada.vistas[0].travaDaResposta, 'function', 'ligada: o laço recebe o gancho');
+  assert.equal(ligada.nomes[0].includes('conferir_valor_da_consulta'), true, 'ligada: a ferramenta de sistema existe');
+  assert.equal(r!.acoes.some((a) => a.tool === 'conferir_valor_da_consulta'), false, 'a ferramenta de sistema não aparece como ação da Sofia');
+  // o gancho de verdade: a resposta sem valor depois da dor volta ao modelo com a chamada da ferramenta
+  const g = ligada.vistas[0].travaDaResposta as (p: { texto: string; historico: BaseMessage[]; voltasRestantes: number }) => { acao: string; chamada?: AIMessage };
+  const v = g({ texto: 'Só me conta antes: há quanto tempo?', historico: [new HumanMessage('Quanto é a consulta?'), new AIMessage('Só me conta antes: há quanto tempo?')], voltasRestantes: 6 });
+  assert.equal(v.acao, 'consultar');
+  assert.equal(v.chamada!.tool_calls![0].name, 'conferir_valor_da_consulta');
+  const seco = captura();
+  await rodarSofiaDoChatwoot(pedido(), { rodarTeste: seco.rodarTeste, precoDepoisDaDor: 'seco', simular: (() => undefined) as never });
+  assert.equal(typeof seco.vistas[0].travaDaResposta, 'function', 'só no papel: o gancho existe (só anota)');
+  const cont = captura();
+  await rodarSofiaDoChatwoot(pedido({ continuacao: 'lembre a consulta' }), { rodarTeste: cont.rodarTeste, precoDepoisDaDor: 'ligado' });
+  assert.equal('travaDaResposta' in cont.vistas[0], false, 'a continuação do portão não passa pela trava');
+}));
+
 test('trava do horário com a conduta LIGADA (produção): o gancho do laço é a composição — a trava do horário só por chave e unidade, a da promessa sempre; a continuação do «um cérebro» não leva nenhuma', async () => {
   const pedido = (extra: { unit?: Unit; continuacao?: string } = {}) => ({ unit: unidade(), falas: [{ role: 'user' as const, content: 'quero marcar' }], conversa: CONVERSA, modo: 'ligado' as const, lida: lida(), caixa: 2, chat: chatFalso().chat, ...extra });
   const captura = () => {

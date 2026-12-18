@@ -900,6 +900,21 @@ export function fraseDePrecoComSinal(s: SinalDaUnidade): string {
 }
 
 /**
+ * O valor da consulta já em frase («R$ 350 no dia, ou R$ 250 pagando antes no Pix»), lido das fontes da unidade. Nulo quando as fontes não dão os dois
+ * valores com segurança: quem usa manda dizer o valor das fontes, sem número escrito aqui. É a MESMA frase do bloco `<preco_insistido>` e da trava
+ * `preco-depois-da-dor` (uma conta só, para as duas nunca divergirem).
+ */
+export function fraseDoValorDaConsulta(unit: Unit): string | null {
+  const precos = precosDaConsulta(unit);
+  if (!precos) return null;
+  if (unit.spineBookingRequiresPayment) {
+    return `R$ ${fmtBRL(precos.antecipado + precos.noDia)} no total: R$ ${fmtBRL(precos.antecipado)} antecipado no Pix (garante o horário) + R$ ${fmtBRL(precos.noDia)} no dia`;
+  }
+  const sinalDoPreco = sinalDaUnidade(unit);
+  return sinalDoPreco ? fraseDePrecoComSinal(sinalDoPreco) : `R$ ${fmtBRL(precos.noDia)} no dia, ou R$ ${fmtBRL(precos.antecipado)} pagando antes no Pix`;
+}
+
+/**
  * Como a confirmação trata o pagamento quando a chave está ligada (decisão do João de 27/11: tira só a pergunta de ANTES; o desconto continua):
  *  - 'sinal': unidade com sinal por Pix — a oferta do sinal vem DEPOIS de marcar (a ferramenta manda);
  *  - 'chave': chave Pix fixa + os dois preços — a oferta do ANTECIPADO vem depois de marcar; o prompt segue a forma DITA (Pix = chave e valor; dia = valor do dia);
@@ -2410,15 +2425,7 @@ function blocosDoHistorico(
   // Só quando a ficha dá o valor da CONSULTA sem ambiguidade (os dois valores, antecipado e no dia). Com R$ solto nas
   // fontes, mandar "dizer o valor agora" sem o número certo convidaria a inventar ou trocar o valor (achado do Codex,
   // 21/10): essas unidades ficam com a regra de PREÇO do prompt.
-  const precos = precosDaConsulta(unit);
-  const sinalDoPreco = sinalDaUnidade(unit);
-  const frase = !precos
-    ? null
-    : unit.spineBookingRequiresPayment
-      ? `R$ ${fmtBRL(precos.antecipado + precos.noDia)} no total: R$ ${fmtBRL(precos.antecipado)} antecipado no Pix (garante o horário) + R$ ${fmtBRL(precos.noDia)} no dia`
-      : sinalDoPreco
-        ? fraseDePrecoComSinal(sinalDoPreco)
-        : `R$ ${fmtBRL(precos.noDia)} no dia, ou R$ ${fmtBRL(precos.antecipado)} pagando antes no Pix`;
+  const frase = fraseDoValorDaConsulta(unit);
   if (frase) {
     const preco = renderPrecoInsistido(historico, { frase });
     if (preco) blocos.push(preco);

@@ -1,0 +1,214 @@
+/**
+ * A trava do VALOR DA CONSULTA na Sofia do CRM (`preco-depois-da-dor`, regra da Suzanne, 18/12/2026) — a mesma decisão do Kommo, no laço do CRM.
+ *
+ * Provado aqui, com o laço de verdade (`rodarLacoDoModelo`) e um modelo de mentira (nomes e telefones inventados):
+ *  - o caso `dor-depois-preco`: contou a hérnia, perguntou «Quanto é a consulta?» e o modelo respondeu «Só me conta antes…» → o modelo é chamado DE NOVO com a instrução e a resposta sai com o valor;
+ *  - de cara (1ª pergunta, sem dor): a resposta sai como veio, sem 2ª chamada;
+ *  - 2ª pergunta, recusa de contar e `queixa` do cartão (dado estruturado) também disparam;
+ *  - valor do TRATAMENTO nunca dispara;
+ *  - a refeita TAMBÉM sem o valor: sai a resposta original, UMA volta só, o passo diz «refeita sem o valor»;
+ *  - desligada = o laço nem recebe o gancho; «só no papel» = nada muda e fica uma linha («mandaria») + o passo SECO.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { AIMessage, type BaseMessage } from '@langchain/core/messages';
+import type { Unit } from '@prisma/client';
+import { rodarLacoDoModelo } from '../agent/laco-do-modelo.js';
+import type { Estado } from './automacoes-estado.js';
+import { criarTravaDoValor, ferramentaDoValor, FERRAMENTA_DO_VALOR, type PedidoDaTravaDoValor } from './chatwoot-trava-preco.js';
+import { comporTravas } from './chatwoot-sofia-conduta.js';
+import { leadDaConversaChatwoot } from './chatwoot-lead.js';
+
+const CONVERSA = 7788;
+const unidade = (over: Record<string, unknown> = {}): Unit =>
+  ({
+    id: 'u-parau',
+    slug: 'doutor-hernia-parauapebas',
+    name: 'Doutor Hérnia Parauapebas',
+    sourceProdutos: 'Consulta com o especialista: R$ 350 no dia ou R$ 250 antecipado no Pix. Atendimento particular.',
+    systemPrompt: '',
+    ...over,
+  }) as unknown as Unit;
+
+type Fala = { role: 'user' | 'assistant'; content: string };
+const DOR_E_PRECO: Fala[] = [
+  { role: 'user', content: 'Olá, tenho hérnia de disco na lombar, dói muito para andar' },
+  { role: 'assistant', content: 'Sinto muito! Há quanto tempo você sente isso?' },
+  { role: 'user', content: 'Quanto é a consulta?' },
+];
+const SEM_VALOR = 'Só me conta antes: há quanto tempo você sente essa dor?';
+const COM_VALOR = 'A consulta com o nosso especialista é R$ 350 no dia, ou R$ 250 pagando antes no Pix. Tenho amanhã às 9h ou às 10h30, qual fica melhor?';
+
+interface Passo {
+  title: string;
+  payload: Record<string, unknown>;
+}
+
+/** O laço do CRM com um modelo de mentira que responde o roteiro, e a trava do valor (mais a ferramenta de sistema). */
+async function rodar(opts: { falas?: Fala[]; roteiro: string[]; estado?: Estado; attrs?: Record<string, unknown>; maxVoltas?: number; continuacao?: boolean; antes?: BaseMessage[] }) {
+  const passos: Passo[] = [];
+  const simulacoes: Array<{ automacao: string; acao: string; alvo: string }> = [];
+  const pedidos: BaseMessage[][] = [];
+  const u = unidade();
+  const trava = criarTravaDoValor({
+    unit: u,
+    conversa: CONVERSA,
+    falas: opts.falas ?? DOR_E_PRECO,
+    attrs: opts.attrs ?? {},
+    estado: opts.estado ?? 'ligado',
+    continuacao: opts.continuacao,
+    registrarPasso: (p) => passos.push({ title: p.title, payload: p.payload }),
+    simular: ((_unit: unknown, automacao: string, s: { acao: string; alvo: string }) => simulacoes.push({ automacao, acao: s.acao, alvo: s.alvo })) as never,
+  });
+  const roteiro = [...opts.roteiro];
+  const historico: BaseMessage[] = [...(opts.antes ?? [])];
+  const r = await rodarLacoDoModelo({
+    historico,
+    tools: trava ? [ferramentaDoValor(u)] : [],
+    maxVoltas: opts.maxVoltas ?? 8,
+    invocar: async (h) => {
+      pedidos.push([...h]);
+      return new AIMessage(roteiro.shift() ?? 'fim do roteiro');
+    },
+    travaDaResposta: comporTravas(trava),
+  });
+  return { r, passos, simulacoes, pedidos, trava, historico };
+}
+
+test('dor-depois-preco no CRM: contou a hérnia, perguntou o valor, o modelo segurou → volta UMA vez e sai com o valor', async () => {
+  const { r, passos, pedidos } = await rodar({ roteiro: [SEM_VALOR, COM_VALOR] });
+  assert.equal(r.resposta, COM_VALOR);
+  assert.equal(pedidos.length, 2, 'o modelo foi chamado de novo');
+  // a 2ª chamada vê a instrução (com a resposta reprovada dentro e o valor da unidade), vinda do resultado da ferramenta de sistema
+  const ultimaDoSegundoPedido = pedidos[1]![pedidos[1]!.length - 1]!;
+  assert.equal(ultimaDoSegundoPedido.getType(), 'tool');
+  const instrucao = String(ultimaDoSegundoPedido.content);
+  assert.match(instrucao, /SUA RESPOSTA:/);
+  assert.match(instrucao, new RegExp(SEM_VALOR.slice(0, 20)));
+  assert.match(instrucao, /R\$ 350 no dia, ou R\$ 250 pagando antes no Pix/);
+  assert.match(instrucao, /consultar_horarios/);
+  assert.equal(passos.length, 2);
+  assert.match(passos[0]!.title, /pedi uma nova versão/);
+  assert.match(passos[1]!.title, /refeita com o valor/);
+});
+
+test('de cara (1ª pergunta, sem dor): a resposta sai como veio, sem 2ª chamada e sem passo', async () => {
+  const { r, passos, pedidos } = await rodar({ falas: [{ role: 'user', content: 'Qual o valor da consulta?' }], roteiro: ['Me conta um pouquinho o que você sente: onde dói?'] });
+  assert.equal(r.resposta, 'Me conta um pouquinho o que você sente: onde dói?');
+  assert.equal(pedidos.length, 1);
+  assert.deepEqual(passos, []);
+});
+
+test('2ª pergunta de valor, mesmo sem ter contado a dor, dispara', async () => {
+  const falas: Fala[] = [
+    { role: 'user', content: 'Qual o valor da consulta?' },
+    { role: 'assistant', content: 'Me conta um pouquinho o que você sente?' },
+    { role: 'user', content: 'E o valor?' },
+  ];
+  const { r, pedidos } = await rodar({ falas, roteiro: [SEM_VALOR, COM_VALOR] });
+  assert.equal(r.resposta, COM_VALOR);
+  assert.equal(pedidos.length, 2);
+});
+
+test('a queixa do CARTÃO (atributo `queixa`, estruturado) vale como dor contada', async () => {
+  const falas: Fala[] = [{ role: 'user', content: 'Oi' }, { role: 'assistant', content: 'Olá! Como posso ajudar?' }, { role: 'user', content: 'Quanto custa a consulta?' }];
+  const { r, pedidos } = await rodar({ falas, attrs: { queixa: 'dor lombar há 2 meses' }, roteiro: [SEM_VALOR, COM_VALOR] });
+  assert.equal(r.resposta, COM_VALOR);
+  assert.equal(pedidos.length, 2);
+  // sem o atributo, a mesma conversa é «de cara»
+  const sem = await rodar({ falas, roteiro: [SEM_VALOR] });
+  assert.equal(sem.r.resposta, SEM_VALOR);
+  assert.equal(sem.pedidos.length, 1);
+});
+
+test('pedido de valor do TRATAMENTO não dispara', async () => {
+  const falas: Fala[] = [...DOR_E_PRECO.slice(0, 2), { role: 'user', content: 'Quanto custa o tratamento?' }];
+  const { r, pedidos, passos } = await rodar({ falas, roteiro: ['O valor do tratamento é definido na consulta, depois que o especialista examina.'] });
+  assert.equal(pedidos.length, 1);
+  assert.deepEqual(passos, []);
+  assert.match(r.resposta, /definido na consulta/);
+});
+
+test('a refeita TAMBÉM sem o valor: sai a original (a 1ª), só uma volta extra, e o passo diz que a refeita não trouxe o valor', async () => {
+  const { r, passos, pedidos } = await rodar({ roteiro: [SEM_VALOR, 'Entendi! Pode me contar mais sobre a sua dor?', 'terceira não deveria existir'] });
+  assert.equal(pedidos.length, 2, 'não refaz uma 2ª vez');
+  assert.equal(r.resposta, SEM_VALOR, 'sai a ORIGINAL (a que já ia sair): nada muda para o paciente');
+  assert.match(passos[passos.length - 1]!.title, /também veio sem o valor/);
+});
+
+test('sem voltas sobrando para refazer (a ferramenta + a agenda + a resposta): a resposta sai como veio e o passo conta', async () => {
+  const { r, passos, pedidos } = await rodar({ roteiro: [SEM_VALOR], maxVoltas: 2 });
+  assert.equal(r.resposta, SEM_VALOR);
+  assert.equal(pedidos.length, 1);
+  assert.match(passos[0]!.title, /sem voltas sobrando/);
+});
+
+test('passou a conversa à equipe no turno (pausar_ia): a regra do valor sai de cena', async () => {
+  const antes = [new AIMessage({ content: '', tool_calls: [{ id: 'p1', name: 'pausar_ia', args: { motivo: 'x' }, type: 'tool_call' }] })];
+  const { pedidos } = await rodar({ antes, roteiro: [SEM_VALOR] });
+  assert.equal(pedidos.length, 1);
+});
+
+test('sinal de alerta na fala: não cobra o valor (o passe cuida)', async () => {
+  const falas: Fala[] = [{ role: 'user', content: 'Estou com dor na lombar e perdi a força nas pernas, não consigo segurar o xixi' }, { role: 'assistant', content: 'Sinto muito.' }, { role: 'user', content: 'Quanto é a consulta?' }];
+  const { pedidos } = await rodar({ falas, roteiro: ['Vou pedir para a equipe te ligar agora.'] });
+  assert.equal(pedidos.length, 1);
+});
+
+test('desligada (o padrão): a trava é nula e o laço nem recebe o gancho', async () => {
+  const { r, trava, pedidos } = await rodar({ estado: 'desligado', roteiro: [SEM_VALOR] });
+  assert.equal(trava, null);
+  assert.equal(r.resposta, SEM_VALOR);
+  assert.equal(pedidos.length, 1);
+});
+
+test('continuação pedida pelo sistema (régua/cutucada): sem trava', async () => {
+  const { trava } = await rodar({ continuacao: true, roteiro: [SEM_VALOR] });
+  assert.equal(trava, null);
+});
+
+test('«só no papel»: a resposta sai igual, SEM 2ª chamada; fica a linha «mandaria» e o passo SECO', async () => {
+  const { r, passos, simulacoes, pedidos } = await rodar({ estado: 'seco', roteiro: [SEM_VALOR, COM_VALOR] });
+  assert.equal(r.resposta, SEM_VALOR);
+  assert.equal(pedidos.length, 1);
+  assert.deepEqual(simulacoes, [{ automacao: 'preco-depois-da-dor', acao: 'mandaria', alvo: 'mensagem' }]);
+  assert.match(passos[0]!.title, /SECO/);
+});
+
+test('o passo no rastro não leva texto de paciente nem da Sofia (só o motivo, a via e a unidade)', async () => {
+  const { passos } = await rodar({ roteiro: [SEM_VALOR, COM_VALOR] });
+  for (const p of passos) {
+    const json = JSON.stringify(p);
+    assert.doesNotMatch(json, /hérnia|disco|lombar|Só me conta/i);
+  }
+  assert.equal(passos[0]!.payload.motivo, 'contou-a-dor');
+  assert.equal(passos[0]!.payload.dorVia, 'conversa');
+});
+
+test('a ferramenta de sistema devolve a instrução com o valor DA UNIDADE (das fontes) e com a resposta reprovada dentro', async () => {
+  const f = ferramentaDoValor(unidade());
+  assert.equal(f.name, FERRAMENTA_DO_VALOR);
+  const out = String(await f.invoke({ resposta: 'Me conta antes?', motivo: 'perguntou_de_novo' }));
+  assert.match(out, /Me conta antes\?/);
+  assert.match(out, /R\$ 350 no dia, ou R\$ 250 pagando antes no Pix/);
+  assert.match(out, /2ª vez/);
+  // unidade sem os dois valores nas fontes: nenhum número escrito pelo código
+  const semFontes = String(await ferramentaDoValor(unidade({ sourceProdutos: 'Consulta com o especialista. Valor sob consulta.' })).invoke({ resposta: 'x', motivo: 'contou-a-dor' }));
+  assert.doesNotMatch(semFontes, /R\$ \d/);
+});
+
+test('a linha do «só no papel» usa o lead sintético da conversa (o mesmo das outras automações do CRM)', () => {
+  assert.ok(leadDaConversaChatwoot(CONVERSA) > 0);
+});
+
+// montar o conjunto de falas não pode mudar as falas de quem chama
+test('as falas de quem chama não são alteradas', async () => {
+  const falas = DOR_E_PRECO.map((f) => ({ ...f }));
+  await rodar({ falas, roteiro: [SEM_VALOR, COM_VALOR] });
+  assert.deepEqual(falas, DOR_E_PRECO);
+});
+
+test('PedidoDaTravaDoValor aceita só o que o CRM tem à mão', () => {
+  const p: PedidoDaTravaDoValor = { unit: unidade(), conversa: 1, falas: [], attrs: {} };
+  assert.equal(criarTravaDoValor({ ...p, estado: 'desligado' }), null);
+});

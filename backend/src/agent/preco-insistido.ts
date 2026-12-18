@@ -174,6 +174,15 @@ export function perguntaPrecoDasSessoes(texto: string): boolean {
   return linhas(texto).some((l) => linhaPerguntaPreco(l) && linhaSobreSessoes(l));
 }
 
+/**
+ * A fala pergunta o valor da CONSULTA: alguma linha pergunta preço e nenhuma palavra dela é de sessões/tratamento
+ * («quanto custa a consulta?» sim; «quanto custa o tratamento?» e «a consulta e o tratamento?» não — esses são do
+ * bloco das sessões). `preco-depois-da-dor.ts` usa para saber se a trava do valor tem o que cobrar.
+ */
+export function perguntaPrecoDaConsulta(texto: string): boolean {
+  return linhas(texto).some((l) => linhaPerguntaPreco(l) && !linhaSobreSessoes(l));
+}
+
 /** A IA respondeu: numa MESMA frase, as sessões/o tratamento e um valor (ou "é definido"). */
 /**
  * A IA respondeu o valor das sessões: o valor LIGADO às sessões/ao tratamento ("o valor do tratamento é definido
