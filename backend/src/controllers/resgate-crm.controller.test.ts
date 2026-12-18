@@ -539,6 +539,15 @@ test('CAIXAS: a lista de caixas da pessoa vale 60 s (uma só ida ao CRM por pess
   assert.deepEqual(pedidosDeInboxes, ['agente', 'treino']);
 });
 
+test('CAIXAS: quem atende só a caixa 10 (0153 de anúncios, com lista de automações e por isso fora de CAIXAS_REGUA) lê o Resgate; caixa de outra unidade ou só a de treinamento não', async () => {
+  aplicarConfigs([{ ...SEMENTE_PARAUAPEBAS, caixas: [...SEMENTE_PARAUAPEBAS.caixas, { id: 10, tipo: 'cloud', automacoes: ['chatwoot-capi'] }] }]);
+  CAIXAS_DO_LOGIN.so_anuncios = [10]; PERFIS.so_anuncios = { id: 8, name: 'Dora', email: 'dora@exemplo.test', accounts: [{ id: 1, role: 'agent' }] };
+  const r = resp(); await C.resgateLerHandler(pedido('so_anuncios'), asRes(r)); assert.equal(r.codigo, 200);
+  CAIXAS_DO_LOGIN.de_fora = [5, 11]; PERFIS.de_fora = { id: 9, name: 'Edu', email: 'edu@exemplo.test', accounts: [{ id: 1, role: 'agent' }] };
+  const f = resp(); await C.resgateLerHandler(pedido('de_fora'), asRes(f)); assert.equal(f.codigo, 403);
+  for (const k of ['so_anuncios', 'de_fora']) { delete CAIXAS_DO_LOGIN[k]; delete PERFIS[k]; }
+});
+
 test('CAIXAS: unidade sem nenhuma caixa cadastrada não deixa ninguém passar (não chuto) — nem a administradora; a conta com a chave desligada segue 404 antes de qualquer conferência de caixa', async () => {
   aplicarConfigs([{ ...SEMENTE_PARAUAPEBAS, caixas: [] }]);
   const r = resp(); await C.resgateLerHandler(pedido('admin'), asRes(r)); assert.equal(r.codigo, 403); assert.equal(leituras.length, 0);

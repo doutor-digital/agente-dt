@@ -36,7 +36,18 @@ test('CAIXAS da pessoa: vale 60 s por pessoa e conta (outra pessoa lê de novo);
   await conferirCaixas('1:2', ler, [2], () => t + 61_000); assert.equal(lidas, 4, 'depois de 60 s');
 });
 
-test('CAIXAS da unidade: só as caixas que falam com paciente daquela unidade (mapa caixa → unidade)', () => {
-  const mapa = { 2: 'a', 3: 'a', 10: 'a', 11: 'b' };
-  assert.deepEqual(caixasDaUnidadeNoCrm('a', mapa), [2, 3, 10]); assert.deepEqual(caixasDaUnidadeNoCrm('b', mapa), [11]); assert.deepEqual(caixasDaUnidadeNoCrm('c', mapa), []);
+test('CAIXAS da unidade: inclui a caixa com lista de automações (o 0153 de anúncios, fora de CAIXAS_REGUA) e deixa de fora só as de histórico', () => {
+  const caixas = [{ id: 2, tipo: 'evolution' }, { id: 3, tipo: 'cloud' }, { id: 4, tipo: 'historico' }, { id: 10, tipo: 'cloud' }];
+  assert.deepEqual(caixasDaUnidadeNoCrm('qualquer', caixas), [2, 3, 10]); assert.deepEqual(caixasDaUnidadeNoCrm('sem-config', []), []);
+  assert.deepEqual(caixasDaUnidadeNoCrm('parauapebas-de-verdade'), [], 'unidade que não está configurada: lista vazia (e a tela recusa)');
+});
+
+test('CAIXAS da pessoa: leituras ao mesmo tempo dividem UMA ida ao CRM; depois de terminar (ou falhar) a próxima lê de novo quando preciso', async () => {
+  let lidas = 0; let solta!: (v: number[]) => void; const preso = new Promise<number[]>((r) => { solta = r; });
+  const ler = () => { lidas++; return preso; };
+  const tres = Promise.all([conferirCaixas('1:2', ler, [2]), conferirCaixas('1:2', ler, [2]), conferirCaixas('1:2', ler, [2])]);
+  solta([2]); assert.deepEqual(await tres, ['ok', 'ok', 'ok']); assert.equal(lidas, 1);
+  _esquecerCaixasDasPessoas(); let n = 0; const quebra = async () => { n++; throw new Error('fora'); };
+  assert.deepEqual(await Promise.all([conferirCaixas('1:3', quebra, [2]), conferirCaixas('1:3', quebra, [2])]), ['falha', 'falha']); assert.equal(n, 1, 'a falha das duas veio da mesma ida');
+  assert.equal(await conferirCaixas('1:3', async () => [2], [2]), 'ok', 'a falha não ficou guardada');
 });

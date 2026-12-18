@@ -457,8 +457,12 @@ test('CAIXAS: falha FECHADA — se o CRM não devolve as caixas da pessoa, nada 
   assert.equal((await chamar(C.gruposListaHandler, 'treino')).codigo, 403, 'o cache é por pessoa: o treinamento continua barrado');
 });
 
-test('CAIXAS: só a caixa do NÚMERO NÃO OFICIAL (de onde vêm os grupos) vale: quem atende só as caixas do WhatsApp oficial não lê os grupos', async () => {
-  CAIXAS_DO_LOGIN.so_oficial = [3, 10]; PERFIS.so_oficial = { id: 8, name: 'Dora', email: 'dora@exemplo.test', accounts: [{ id: 1, role: 'agent' }] };
-  const r = await chamar(C.gruposListaHandler, 'so_oficial'); assert.equal(r.codigo, 403);
-  delete CAIXAS_DO_LOGIN.so_oficial; delete PERFIS.so_oficial;
+test('CAIXAS: qualquer caixa da unidade vale (inclusive a do WhatsApp oficial de anúncios, que a régua não lista); caixa de OUTRA unidade ou só a de treinamento não', async () => {
+  // a caixa 10 (o 0153 de anúncios) tem LISTA de automações: fica fora de CAIXAS_REGUA, mas é caixa de paciente da unidade
+  aplicarConfigs([{ ...SEMENTE_PARAUAPEBAS, caixas: [...SEMENTE_PARAUAPEBAS.caixas, { id: 10, tipo: 'cloud', automacoes: ['chatwoot-capi'] }] }]);
+  PERFIS.so_anuncios = { id: 8, name: 'Dora', email: 'dora@exemplo.test', accounts: [{ id: 1, role: 'agent' }] }; CAIXAS_DO_LOGIN.so_anuncios = [10];
+  assert.equal((await chamar(C.gruposListaHandler, 'so_anuncios')).codigo, 200, 'só a caixa 10 (0153) já basta');
+  PERFIS.de_fora = { id: 9, name: 'Edu', email: 'edu@exemplo.test', accounts: [{ id: 1, role: 'agent' }] }; CAIXAS_DO_LOGIN.de_fora = [5, 11];
+  assert.equal((await chamar(C.gruposListaHandler, 'de_fora')).codigo, 403, 'treinamento + caixa de outra unidade');
+  for (const k of ['so_anuncios', 'de_fora']) { delete CAIXAS_DO_LOGIN[k]; delete PERFIS[k]; }
 });

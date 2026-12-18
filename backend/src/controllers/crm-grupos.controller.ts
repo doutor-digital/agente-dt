@@ -130,10 +130,9 @@ async function abrir(req: Request, res: Response, o: { gestao?: boolean } = {}):
     res.status(401).json({ error: 'não consegui saber quem é você: entre no CRM de novo' });
     return null;
   }
-  // A CONTA não basta: a pessoa tem que atender a caixa do número não oficial desta unidade (de onde vêm os grupos). O login de treinamento (agente só da caixa de vídeos) lia 32 grupos reais.
-  // Mesma regra de `atendenteDaUnidade`; falha FECHADA. Administrador da conta vê todas as caixas, então segue vendo.
-  const cfgEvo = evolutionDaUnidade(slug);
-  const caixas = await conferirCaixas(`${conta}:${a.id}`, () => portas.caixasDaPessoa(a), cfgEvo ? [cfgEvo.caixa] : caixasDaUnidadeNoCrm(slug));
+  // A CONTA não basta: a pessoa tem que atender uma caixa DESTA unidade (a mesma regra do Resgate). O login de treinamento (agente só da caixa de vídeos) lia 32 grupos reais.
+  // Falha FECHADA. Administrador da conta vê todas as caixas, então segue vendo.
+  const caixas = await conferirCaixas(`${conta}:${a.id}`, () => portas.caixasDaPessoa(a), caixasDaUnidadeNoCrm(slug));
   if (caixas === 'falha') {
     res.status(502).json({ error: 'não consegui conferir as suas caixas no CRM agora — tente de novo em instantes' });
     return null;
