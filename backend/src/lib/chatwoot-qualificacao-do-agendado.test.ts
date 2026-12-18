@@ -27,7 +27,7 @@ function porta(o: { lista?: string[]; viva?: Record<string, unknown> } = {}) {
   const gravou: Array<Record<string, unknown>> = [];
   const p = {
     valoresDoAtributo: async () => o.lista ?? ['Quente', 'Morno', 'Frio'],
-    conversa: async () => ({ id: 3071, nome: 'x', telefone: null, attrs: o.viva ?? { etapa: 'Agendado' }, etiquetas: [], grupo: false, interno: false }),
+    conversa: async () => ({ id: 3071, nome: 'x', telefone: null, attrs: o.viva ?? { etapa: 'Agendado', data_consulta: '2027-01-07' }, etiquetas: [], grupo: false, interno: false }),
     gravarAtributos: async (_id: number, parcial: Record<string, unknown>) => {
       gravou.push(parcial);
     },
@@ -139,4 +139,14 @@ test('o «hoje» é o da UNIDADE: às 23h30 em Boa Vista (UTC−4) ainda é o di
   assert.equal(await naQualificacaoDoAgendado(aviso({ para: { ...CHEIO, data_consulta: '2026-12-18' } }), 1, { caixas: CAIXAS, contexto: () => CTX, porta: () => hojeBV.p, ligada: () => true, travaAtiva: () => true, unidade: async () => ({ businessHoursTimezone: 'America/Boa_Vista' }), agora: () => agora }), 'gravado');
   const hojeSP = porta();
   assert.equal(await naQualificacaoDoAgendado(aviso({ para: { ...CHEIO, data_consulta: '2026-12-18' } }), 1, { caixas: CAIXAS, contexto: () => CTX, porta: () => hojeSP.p, ligada: () => true, travaAtiva: () => true, unidade: async () => ({ businessHoursTimezone: 'America/Sao_Paulo' }), agora: () => agora }), 'ignorado');
+});
+
+test('a releitura também confere a consulta: a equipe trocou para data passada ou desmarcou no meio-tempo → não grava', async () => {
+  for (const viva of [{ etapa: 'Agendado', data_consulta: '2026-12-01' }, { etapa: 'Agendado', data_consulta: '2027-01-07', situacao_consulta: 'Desmarcado' }, { etapa: 'Agendado' }]) {
+    const p = porta({ viva });
+    assert.equal(await roda(aviso(), p), 'ignorado', JSON.stringify(viva));
+    assert.deepEqual(p.gravou, []);
+  }
+  const ok = porta({ viva: { etapa: 'Agendado', data_consulta: '2026-12-18' } });
+  assert.equal(await roda(aviso(), ok), 'gravado');
 });

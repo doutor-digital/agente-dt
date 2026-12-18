@@ -55,6 +55,8 @@ export async function naQualificacaoDoAgendado(
     if (!viva || !podeVirarQuenteComConsulta(viva.attrs.qualificacao)) return 'ja-tem';
     // e a etapa de agora ainda é «Agendado» (a trava pode ter devolvido, a pessoa pode ter mudado de novo)
     if (texto(viva.attrs.etapa) !== 'Agendado') return 'ignorado';
+    // e a consulta relida continua de pé (a equipe pode ter trocado a data, ou desmarcado, no meio-tempo)
+    if (!consultaDePe(viva.attrs, hoje)) return 'ignorado';
     await porta.gravarAtributos(m.conversa, { qualificacao: 'Quente' });
     logger.info({ unit: m.slug, conversa: m.conversa }, 'chatwoot-sofia-cartao: a equipe marcou «Agendado» e a qualificação estava vazia — gravei «Quente»');
     return 'gravado';

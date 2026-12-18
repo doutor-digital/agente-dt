@@ -161,8 +161,8 @@ const semAcento = (t: string): string => t.normalize('NFD').replace(/[̀-ͯ]/g, 
  * «o pessoal da recepção vai conferir», «a clínica irá retornar»).
  */
 const QUEM_RETORNA = /\b(?:equipe|atendentes?|recepcionistas?|secretaria(?!\s+d[aeo]s?\s+(?:saude|educacao|fazenda|estado|municipio))|consultor(?:a|es|as)?|gerentes?)\b/;
-const QUEM_RETORNA_SE_AGIR = /\b(?:a\s+recepcao|o\s+pessoal|a\s+clinica)(?:\s+d[aeo]s?\s+\w+)?\s+(?:(?:ja|logo)\s+)?(?:(?:vai|vao|ira|irao|entra|entrara|retorna|retornara|liga|ligara|avisa|avisara)\b|(?:te|lhe)\s+(?:liga|chama|avisa|retorna|responde|confere|procura|envia))/;
-/** A resposta CITA quem vai retornar? Só gatilho para o modelo conferir (uma pergunta a mais, ~1 por dia na conta 1): quem decide se é promessa é ele. */
+const QUEM_RETORNA_SE_AGIR = /\b(?:(?:a\s+|nossa\s+|a\s+nossa\s+|alguem\s+da\s+)recepcao|o\s+(?:nosso\s+)?pessoal|(?:a\s+|nossa\s+|a\s+nossa\s+)clinica)(?:\s+d[aeo]s?\s+\w+)?\s+(?:(?:ja|logo)\s+)?(?:(?:vai|vao|ira|irao|entra|entrara|retorna|retornara|liga|ligara|avisa|avisara)\b|(?:te|lhe)\s+(?:liga|chama|avisa|retorna|responde|confere|procura|envia))/;
+/** A resposta CITA quem vai retornar? Só gatilho para o modelo conferir (uma pergunta a mais: o regex antigo, só «equipe/atendente», já pega ~9 saídas da Sofia por dia antes do filtro do `pausar_ia` — 66 em 7 dias; os sinônimos novos não somaram nenhuma nessa medida): quem decide se é promessa é ele. */
 export const citaAEquipe = (texto: string): boolean => {
   const t = semAcento(texto);
   return QUEM_RETORNA.test(t) || QUEM_RETORNA_SE_AGIR.test(t);

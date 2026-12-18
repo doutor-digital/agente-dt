@@ -113,3 +113,37 @@ test('lastro da queixa: queixa inventada, só palavra vazia, fala do assistente 
   // palavra curta de outra coisa não casa por prefixo («perna» ≠ «pernoite»? radical de 5: «perno» ≠ «perna»)
   assert.equal(queixaTemLastroNasFalas('dor na perna', doPac('dormi no pernoite')), false);
 });
+
+// Reprovação do sênior no #841 (queixa): 3 bloqueadores, um teste por cada.
+test('lastro da queixa (1): «hérnia» casa com «ernia» escrito sem o h (18 de 168 menções em 60 dias), nos dois sentidos', () => {
+  assert.equal(queixaTemLastroNasFalas('hérnia de disco', doPac('tenho ernia')), true);
+  assert.equal(queixaTemLastroNasFalas('hérnia de disco', doPac('Doutor, tenho hérnia de disco')), true);
+  assert.equal(queixaTemLastroNasFalas('ernia na lombar', doPac('tenho hernia')), true);
+  assert.equal(queixaTemLastroNasFalas('hérnia de disco', doPac('tenho dor no joelho')), false);
+});
+
+test('lastro da queixa (2): plural e singular das partes curtas do corpo são a mesma palavra (pés/pé, mãos/mão, rins/rim)', () => {
+  for (const [q, f] of [['dor nos pés', 'dor no pé'], ['dor no pé', 'dor nos pés'], ['formigamento nas mãos', 'minha mão formiga'], ['dor na mão', 'as mãos doem'], ['dor nos rins', 'dor no rim'], ['dor no rim', 'dor nos rins']] as const) {
+    assert.equal(queixaTemLastroNasFalas(q, doPac(f)), true, `${q} × ${f}`);
+  }
+  assert.equal(queixaTemLastroNasFalas('dor nos pés', doPac('dor nas mãos')), false);
+});
+
+test('lastro da queixa (3): saudação, hora do dia e pedido de consulta não são queixa; as queixas reais de verdade continuam passando', () => {
+  const saudacao = doPac('Boa noite, quero agendar uma consulta');
+  assert.equal(queixaTemLastroNasFalas('dor no joelho que piora à noite', saudacao), false);
+  for (const q of ['dor de manhã e à tarde', 'consulta na semana que vem', 'quero marcar um horário agora']) assert.equal(queixaTemLastroNasFalas(q, doPac('Bom dia, gostaria de marcar uma consulta de manhã')), false, q);
+  // o que tem de continuar passando
+  const passam: Array<[string, string[]]> = [
+    ['hérnia de disco', ['tenho hérnia de disco']],
+    ['dor ciática', ['sinto o ciático']],
+    ['bico de papagaio', ['o médico disse que é bico de papagaio']],
+    ['formigamento na perna', ['sinto um formigamento']],
+    ['dor no joelho', ['dói o joelho']],
+    ['não consigo andar', ['não consigo andar direito']],
+    ['dor nas costas', ['Doris na costa']],
+    ['dor no joelho que piora à noite', ['Boa noite, meu joelho dói muito']],
+  ];
+  for (const [q, f] of passam) assert.equal(queixaTemLastroNasFalas(q, doPac(...f)), true, `${q} × ${f.join(' | ')}`);
+  for (const [, q, f] of PARES_REAIS) assert.equal(queixaTemLastroNasFalas(q, doPac(...f)), true, q);
+});
