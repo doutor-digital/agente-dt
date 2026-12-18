@@ -2065,6 +2065,7 @@ export async function buildAgentGraph(
         const foraDoEscopo =
           !!sinalNaFala(mensagensDoPaciente) ||
           !!falaDePacienteEmTratamento(falas) ||
+          ['agendado', 'paciente', 'pos_consulta'].includes(paraEtapa.atual?.etapa ?? '') || // a etapa já calculada no estado do grafo (chave `etapa-no-estado`; sem chamada nova à Kommo): consulta marcada, em tratamento ou pós-consulta
           promptTemConsulta(promptDoTurno) || // já tem consulta de pé (marcada antes, pela recepção ou remarcada): o valor não é a pergunta, e horários novos seriam remarcação
           feitasNoTurno.some((f) => ['pausar_ia', 'agendar_consulta', 'remarcar_consulta', 'cancelar_consulta', 'confirmar_presenca', 'marcar_nao_paciente', 'fechar_lead'].includes(f));
         const valoresDaUnidade = valoresDaConsulta(unit, ofertaDoTurno.valor?.oferta);

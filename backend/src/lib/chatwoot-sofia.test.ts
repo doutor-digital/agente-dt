@@ -622,6 +622,8 @@ test('trava do horário: DESLIGADA o laço não recebe o gancho (o resultado é 
 
 test('valor da consulta depois da dor (chave `preco-depois-da-dor`): DESLIGADA o laço não recebe o gancho nem a ferramenta de sistema; ligada recebe os dois e a ação de sistema não vira ação da Sofia', () => semConduta(async () => {
   const falas = [
+    { role: 'user' as const, content: 'Oi, bom dia' },
+    { role: 'assistant' as const, content: 'Bom dia! Como posso te ajudar?' },
     { role: 'user' as const, content: 'Olá, tenho hérnia de disco na lombar, dói muito para andar' },
     { role: 'assistant' as const, content: 'Sinto muito! Há quanto tempo você sente isso?' },
     { role: 'user' as const, content: 'Quanto é a consulta?' },

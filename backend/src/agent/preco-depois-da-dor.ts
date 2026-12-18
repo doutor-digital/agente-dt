@@ -15,7 +15,7 @@
  *
  * «JÁ CONTOU A DOR», por ordem de confiança:
  *  1. o CARTÃO: `queixa`/`tempo_dor` gravados (memória do lead no Kommo, atributo `queixa` do Chatwoot). Dado estruturado, sem ler a fala.
- *  2. a CONVERSA: uma fala ANTERIOR do paciente (antes da rajada atual) com assunto clínico (`temQueixaClinica`, o mesmo reconhecedor da rajada). Entra porque
+ *  2. a CONVERSA: uma fala do paciente DEPOIS da 1ª resposta da Sofia e antes da rajada atual, com assunto clínico (o texto pronto do anúncio, escrito antes de qualquer resposta, NÃO conta) (`temQueixaClinica`, o mesmo reconhecedor da rajada). Entra porque
  *     o cartão só ganha a queixa depois do resumo (medido: das conversas em que ele contou a dor antes de pedir o valor, só ~65% têm `queixa` hoje e ~48% já
  *     tinham memória gravada na hora do pedido). Se este reconhecedor for reprovado em 2 revisões, a regra da casa é APAGAR este caminho (fica só o cartão),
  *     não remendar.
@@ -127,9 +127,15 @@ function limitesDaRajada(falas: readonly Fala[]): { ini: number; fim: number } |
   return { ini, fim };
 }
 
-/** Uma fala ANTERIOR à rajada atual tem assunto clínico? (o caminho 2 da «dor contada»; ver o topo do arquivo) */
+/**
+ * Uma fala do paciente DEPOIS da 1ª resposta da Sofia e ANTES da rajada atual tem assunto clínico? (o caminho 2 da «dor contada»; ver o topo do arquivo)
+ * O que ele escreveu antes de qualquer resposta dela NÃO conta pela fala: é o texto pronto do anúncio («Olá! Tenho hérnia de disco e gostaria de agendar uma consulta!»,
+ * 31 conversas nas 9 unidades desde 01/12), não alguém contando o que sente. Sem fala da IA ainda, nada conta (o cartão e a 2ª pergunta seguem valendo).
+ */
 function dorNaConversa(falas: readonly Fala[], ini: number): boolean {
-  for (let i = 0; i < ini; i++) {
+  const primeiraDaIa = falas.findIndex((f) => f.papel === 'ia');
+  if (primeiraDaIa < 0 || primeiraDaIa >= ini) return false;
+  for (let i = primeiraDaIa + 1; i < ini; i++) {
     if (falas[i].papel !== 'paciente') continue;
     const linhas = falas[i].texto.replace(SEM_MARCAS, ' ').split(/\n+/);
     if (linhas.some((l) => temQueixaClinica(l))) return true;

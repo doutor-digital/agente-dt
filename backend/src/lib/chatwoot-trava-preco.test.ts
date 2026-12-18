@@ -35,6 +35,8 @@ const unidade = (over: Record<string, unknown> = {}): Unit =>
 
 type Fala = { role: 'user' | 'assistant'; content: string };
 const DOR_E_PRECO: Fala[] = [
+  { role: 'user', content: 'Oi, bom dia' },
+  { role: 'assistant', content: 'Bom dia! Como posso te ajudar?' },
   { role: 'user', content: 'Olá, tenho hérnia de disco na lombar, dói muito para andar' },
   { role: 'assistant', content: 'Sinto muito! Há quanto tempo você sente isso?' },
   { role: 'user', content: 'Quanto é a consulta?' },
@@ -128,7 +130,7 @@ test('a queixa do CARTÃO (atributo `queixa`, estruturado) vale como dor contada
 });
 
 test('pedido de valor do TRATAMENTO não dispara', async () => {
-  const falas: Fala[] = [...DOR_E_PRECO.slice(0, 2), { role: 'user', content: 'Quanto custa o tratamento?' }];
+  const falas: Fala[] = [...DOR_E_PRECO.slice(0, 4), { role: 'user', content: 'Quanto custa o tratamento?' }];
   const { r, pedidos, passos } = await rodar({ falas, roteiro: ['O valor do tratamento é definido na consulta, depois que o especialista examina.'] });
   assert.equal(pedidos.length, 1);
   assert.deepEqual(passos, []);
@@ -168,7 +170,7 @@ test('sinal de alerta na rajada de AGORA: não cobra o valor (o passe cuida); um
   const comAlerta: Fala[] = [{ role: 'user', content: 'Tenho dor na lombar e perdi a força nas pernas, não consigo segurar o xixi\nQuanto é a consulta?' }];
   const a = await rodar({ falas: comAlerta, roteiro: ['Vou pedir para a equipe te ligar agora.'] });
   assert.equal(a.pedidos.length, 1);
-  const antigo: Fala[] = [{ role: 'user', content: 'Estou com dor na lombar e perdi a força nas pernas' }, { role: 'assistant', content: 'Sinto muito. Vou chamar a equipe.' }, { role: 'user', content: 'Quanto é a consulta?' }];
+  const antigo: Fala[] = [{ role: 'user', content: 'Oi' }, { role: 'assistant', content: 'Olá!' }, { role: 'user', content: 'Estou com dor na lombar e perdi a força nas pernas' }, { role: 'assistant', content: 'Sinto muito. Vou chamar a equipe.' }, { role: 'user', content: 'Quanto é a consulta?' }];
   const b = await rodar({ falas: antigo, roteiro: [SEM_VALOR, COM_VALOR] });
   assert.equal(b.pedidos.length, 2, 'a regra do valor segue valendo (como no Kommo, que olha só o turno)');
 });
@@ -280,4 +282,18 @@ test('garantirOValor: o guardrail reescreveu e levou o valor que a trava garanti
   const seco = criarTravaDoValor({ unit: unidade(), conversa: CONVERSA, falas: DOR_E_PRECO, attrs: {}, estado: 'seco', simular: (() => undefined) as never, agora: () => AGORA })!;
   seco({ texto: SEM_VALOR, historico: [new AIMessage(SEM_VALOR)], voltasRestantes: 6 });
   assert.equal(seco.garantirOValor(sem), sem);
+});
+
+test('texto pronto do anúncio («Tenho hérnia de disco e gostaria de agendar…») → Sofia cumprimenta → «quanto custa?»: de cara, NÃO dispara; contar a dor DEPOIS da 1ª fala da Sofia dispara', async () => {
+  const anuncio: Fala[] = [
+    { role: 'user', content: 'Olá! Tenho hérnia de disco e gostaria de agendar uma consulta!' },
+    { role: 'assistant', content: 'Olá! Aqui é a Sofia. Como posso te chamar?' },
+    { role: 'user', content: 'Quanto custa a consulta?' },
+  ];
+  const a = await rodar({ falas: anuncio, roteiro: ['Já te explico! Onde dói e há quanto tempo?'] });
+  assert.equal(a.pedidos.length, 1);
+  assert.deepEqual(a.passos, []);
+  const depois: Fala[] = [...anuncio.slice(0, 2), { role: 'user', content: 'Me chamo Maria, sinto dor forte na lombar há 2 anos' }, { role: 'assistant', content: 'Sinto muito, Maria!' }, { role: 'user', content: 'Quanto custa a consulta?' }];
+  const b = await rodar({ falas: depois, roteiro: [SEM_VALOR, COM_VALOR] });
+  assert.equal(b.pedidos.length, 2);
 });

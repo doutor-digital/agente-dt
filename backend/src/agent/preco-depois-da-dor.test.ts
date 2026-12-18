@@ -44,7 +44,7 @@ test('sem pedido de valor nesta rajada: nada a cobrar', () => {
 
 test('caso dor-depois-preco: contou a hérnia e depois «Quanto é a consulta?» sem valor na resposta → dispara', () => {
   const v = avaliarValorDaConsulta({
-    falas: [P('Olá, tenho hérnia de disco na lombar, dói muito para andar'), IA('Sinto muito! Há quanto tempo você sente isso?'), P('Quanto é a consulta?')],
+    falas: [P('Oi, bom dia'), IA('Bom dia! Como posso te ajudar?'), P('Olá, tenho hérnia de disco na lombar, dói muito para andar'), IA('Sinto muito! Há quanto tempo você sente isso?'), P('Quanto é a consulta?')],
     resposta: SEM_VALOR,
   });
   assert.equal(v.dispara, true);
@@ -101,7 +101,7 @@ test('recusou contar: «só quero saber o valor» ou «não quero contar» → d
 
 test('valor do TRATAMENTO/sessões não dispara, mesmo depois de contar a dor', () => {
   const v = avaliarValorDaConsulta({
-    falas: [P('Tenho hérnia de disco na lombar'), IA('Sinto muito! Há quanto tempo?'), P('Quanto custa o tratamento?')],
+    falas: [P('Oi, bom dia'), IA('Bom dia! Como posso te ajudar?'), P('Tenho hérnia de disco na lombar'), IA('Sinto muito! Há quanto tempo?'), P('Quanto custa o tratamento?')],
     resposta: SEM_VALOR,
   });
   assert.equal(v.dispara, false);
@@ -110,7 +110,7 @@ test('valor do TRATAMENTO/sessões não dispara, mesmo depois de contar a dor', 
 
 test('«quanto custam as sessões?» também fica de fora', () => {
   const v = avaliarValorDaConsulta({
-    falas: [P('Tenho dor na cervical'), IA('Entendi! Há quanto tempo?'), P('Quanto custam as sessões?')],
+    falas: [P('Oi, bom dia'), IA('Bom dia! Como posso te ajudar?'), P('Tenho dor na cervical'), IA('Entendi! Há quanto tempo?'), P('Quanto custam as sessões?')],
     resposta: SEM_VALOR,
   });
   assert.equal(v.dispara, false);
@@ -120,7 +120,7 @@ test('«quanto custam as sessões?» também fica de fora', () => {
 
 test('a resposta já traz o valor → não dispara', () => {
   const v = avaliarValorDaConsulta({
-    falas: [P('Tenho hérnia de disco na lombar'), IA('Há quanto tempo?'), P('Quanto é a consulta?')],
+    falas: [P('Oi, bom dia'), IA('Bom dia! Como posso te ajudar?'), P('Tenho hérnia de disco na lombar'), IA('Há quanto tempo?'), P('Quanto é a consulta?')],
     resposta: COM_VALOR,
   });
   assert.equal(v.dispara, false);
@@ -201,7 +201,7 @@ test('o cartão «na lombar» é queixa (a palavra «na» não é «N/A»); «N/
 
 test('valor de OUTRO serviço (cirurgia, ressonância, plano) não é pedido do valor da consulta', () => {
   for (const pergunta of ['E quanto custa a cirurgia?', 'Qual o valor da ressonância?', 'Quanto custa a infiltração?', 'Qual o valor do plano?']) {
-    const v = avaliarValorDaConsulta({ falas: [P('Tenho hérnia de disco na lombar'), IA('Sinto muito! Há quanto tempo?'), P(pergunta)], resposta: SEM_VALOR });
+    const v = avaliarValorDaConsulta({ falas: [P('Oi, bom dia'), IA('Bom dia! Como posso te ajudar?'), P('Tenho hérnia de disco na lombar'), IA('Sinto muito! Há quanto tempo?'), P(pergunta)], resposta: SEM_VALOR });
     assert.equal(v.dispara, false, pergunta);
   }
 });
@@ -237,7 +237,7 @@ test('com os valores da unidade: só o sinal (R$ 50) ou o valor de OUTRA coisa n
 });
 
 test('a decisão usa os valores da unidade: resposta só com o sinal continua «sem o valor» e dispara', () => {
-  const falas = [P('Tenho hérnia de disco na lombar'), IA('Sinto muito! Há quanto tempo?'), P('Quanto é a consulta?')];
+  const falas = [P('Oi, bom dia'), IA('Bom dia! Como posso te ajudar?'), P('Tenho hérnia de disco na lombar'), IA('Sinto muito! Há quanto tempo?'), P('Quanto é a consulta?')];
   assert.equal(avaliarValorDaConsulta({ falas, resposta: 'O sinal para garantir a vaga é R$ 50. Me conta há quanto tempo?', valores: [350, 250] }).dispara, true);
   assert.equal(avaliarValorDaConsulta({ falas, resposta: 'O sinal para garantir a vaga é R$ 50. Me conta há quanto tempo?' }).dispara, false, 'sem os valores da unidade qualquer R$ vale');
 });
@@ -263,14 +263,14 @@ test('«e a cirurgia, quanto custa?» depois de a 1ª pergunta da consulta ser s
 
 test('o valor do SINAL / da parcela / da taxa não é o valor da consulta', () => {
   for (const pergunta of ['Qual o valor do sinal?', 'Quanto é a parcela?', 'Quanto fica o desconto no Pix?', 'Qual a taxa?']) {
-    const v = avaliarValorDaConsulta({ falas: [P('Tenho hérnia de disco na lombar'), IA('Sinto muito! Há quanto tempo?'), P(pergunta)], resposta: SEM_VALOR });
+    const v = avaliarValorDaConsulta({ falas: [P('Oi, bom dia'), IA('Bom dia! Como posso te ajudar?'), P('Tenho hérnia de disco na lombar'), IA('Sinto muito! Há quanto tempo?'), P(pergunta)], resposta: SEM_VALOR });
     assert.equal(v.dispara, false, pergunta);
   }
 });
 
 test('a Sofia JÁ disse o valor da consulta: a pergunta de agora é outra e a trava não cobra o valor de novo', () => {
   const v = avaliarValorDaConsulta({
-    falas: [P('Tenho hérnia de disco na lombar'), IA(COM_PRECO_DA_SOFIA), P('Ok, e quanto fica no Pix mesmo?')],
+    falas: [P('Oi, bom dia'), IA('Bom dia! Como posso te ajudar?'), P('Tenho hérnia de disco na lombar'), IA(COM_PRECO_DA_SOFIA), P('Ok, e quanto fica no Pix mesmo?')],
     resposta: 'No Pix você garante o horário. Me passa seu nome completo?',
     valores: [350, 250],
   });
@@ -330,4 +330,35 @@ test('reescrita de SEGURANÇA do guardrail (pronto-socorro, alerta, regra clíni
   for (const t of ['tom:ingles', 'preco_corrigido:340->350', 'preco:R$ 999', 'antecipado_corrigido:200->250', 'data:amanha_que_e_hoje']) {
     assert.equal(guardrailVenceOValor([t]), false, t);
   }
+});
+
+// ── o texto pronto do anúncio não é «contar a dor» (coordenação, 18/12) ───────────────────────
+
+const ANUNCIO = 'Olá! Tenho hérnia de disco e gostaria de agendar uma consulta!';
+
+test('(a) texto pronto do anúncio → Sofia cumprimenta → «quanto custa?»: NÃO dispara (de cara)', () => {
+  const v = avaliarValorDaConsulta({ falas: [P(ANUNCIO), IA('Olá! Aqui é a Sofia. Como posso te chamar?'), P('Quanto custa a consulta?')], resposta: SEM_VALOR });
+  assert.equal(v.dispara, false);
+  assert.equal(v.semTrava, 'de-cara');
+});
+
+test('(b) ele conta a dor DEPOIS da 1ª fala da Sofia e pede o valor: dispara, via conversa', () => {
+  const v = avaliarValorDaConsulta({
+    falas: [P(ANUNCIO), IA('Olá! Como posso te chamar?'), P('Maria. Sinto muito a lombar, dói para andar'), IA('Sinto muito, Maria! Há quanto tempo?'), P('Quanto custa a consulta?')],
+    resposta: SEM_VALOR,
+  });
+  assert.equal(v.dispara, true);
+  assert.equal(v.dorVia, 'conversa');
+});
+
+test('o anúncio + o cartão com a queixa, ou a 2ª pergunta, ou a recusa seguem disparando (só a fala pronta não conta)', () => {
+  const falas = [P(ANUNCIO), IA('Olá! Como posso te chamar?'), P('Quanto custa a consulta?')];
+  assert.equal(avaliarValorDaConsulta({ falas, fatos: { queixa: 'hérnia de disco' }, resposta: SEM_VALOR }).dispara, true);
+  assert.equal(avaliarValorDaConsulta({ falas: [...falas, IA('Me conta o que você sente?'), P('E o valor?')], resposta: SEM_VALOR }).dispara, true);
+  assert.equal(avaliarValorDaConsulta({ falas: [P(ANUNCIO), IA('Olá!'), P('Só quero saber o valor, não quero contar')], resposta: SEM_VALOR }).dispara, true);
+});
+
+test('sem nenhuma fala da IA ainda, nada conta pela fala', () => {
+  const v = avaliarValorDaConsulta({ falas: [P('Tenho hérnia de disco na lombar'), P('Quanto custa a consulta?')], resposta: SEM_VALOR });
+  assert.equal(v.dispara, false);
 });

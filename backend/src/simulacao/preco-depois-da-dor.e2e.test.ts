@@ -22,6 +22,8 @@ const modelo = { pedidos: [] as Pedido[], roteiro: [] as Array<(p: Pedido) => Pa
 const SEM_VALOR = 'Só me conta antes: há quanto tempo você sente essa dor?';
 const FRASE = 'A consulta com o nosso especialista é R$ 350 no dia, ou R$ 250 pagando antes no Pix.';
 const DOR_E_PRECO = [
+  { role: 'user' as const, content: 'Oi, bom dia' },
+  { role: 'assistant' as const, content: 'Bom dia! Como posso te ajudar?' },
   { role: 'user' as const, content: 'Olá, tenho hérnia de disco na lombar, dói muito para andar' },
   { role: 'assistant' as const, content: 'Sinto muito! Há quanto tempo você sente isso?' },
   { role: 'user' as const, content: 'Quanto é a consulta?' },
@@ -225,6 +227,20 @@ if (!LIGADO) {
     assert.match(passos[0]!, /o código pôs a frase do valor/);
   });
 
+  test('texto pronto do anúncio → Sofia cumprimenta → «quanto custa?»: de cara, a trava NÃO age (a hérnia do anúncio não é «contar a dor»)', async () => {
+    const { unit } = await preparar();
+    await estado(unit.slug, 'ligado');
+    const falas = [
+      { role: 'user' as const, content: 'Olá! Tenho hérnia de disco e gostaria de agendar uma consulta!' },
+      { role: 'assistant' as const, content: 'Olá! Aqui é a Sofia. Como posso te chamar?' },
+      { role: 'user' as const, content: 'Quanto custa a consulta?' },
+    ];
+    const { r, passos, chamadas } = await turno(unit, falas, [() => ({ content: 'Já te explico! Onde dói e há quanto tempo?' }), () => ({ content: 'não deveria ser chamado: R$ 350' })]);
+    assert.equal(chamadas, 1);
+    assert.doesNotMatch(r.reply, /R\$/);
+    assert.deepEqual(passos, []);
+  });
+
   test('de cara (1ª pergunta, sem dor): nada muda, mesmo com a chave ligada', async () => {
     const { unit } = await preparar();
     await estado(unit.slug, 'ligado');
@@ -265,7 +281,7 @@ if (!LIGADO) {
   test('valor do TRATAMENTO nunca dispara', async () => {
     const { unit } = await preparar();
     await estado(unit.slug, 'ligado');
-    const falas = [...DOR_E_PRECO.slice(0, 2), { role: 'user' as const, content: 'Quanto custa o tratamento?' }];
+    const falas = [...DOR_E_PRECO.slice(0, 4), { role: 'user' as const, content: 'Quanto custa o tratamento?' }];
     const { passos, chamadas } = await turno(unit, falas, [() => ({ content: 'O valor do tratamento é definido na consulta, depois que o especialista examina. Quer ver horários?' })]);
     assert.equal(chamadas, 1);
     assert.deepEqual(passos, []);
