@@ -12,8 +12,9 @@ name: guarda-migration
 #
 # Blindagem: o PR não julga a si mesmo. Se a main já tem o script, ele roda a versão da MAIN (o PR que afrouxa a regra é julgado pela regra
 # velha); a versão do PR só roda nos testes. Nenhum secret; o token só comenta no PR.
-# Limites conhecidos: este .yml vem do PR (editar o workflow escapa da guarda → CODEOWNERS em .github/, E3); e a etiqueta vale pela
-# palavra de quem põe (João e agentes usam a mesma conta, então conferir github.event.sender não separa os dois).
+# Limites conhecidos (continuam ABERTOS): este .yml vem do PR, então um PR que edita o workflow escapa da guarda, e enquanto ela não for
+# check obrigatório da main um vermelho não impede o merge (fecha só com revisão obrigatória do dono + check obrigatório: docs/protecao-main.md).
+# E a etiqueta vale pela palavra de quem põe (João e agentes usam a mesma conta; github.event.sender não separa os dois).
 
 on:
   pull_request:
