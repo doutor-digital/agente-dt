@@ -162,6 +162,20 @@ export function falasDaConversa(mensagens: any[], max = MAX_MENSAGENS_LIDAS): Fa
 }
 
 /**
+ * A clínica já mandou mensagem pública nesta PÁGINA de mensagens (a que `p.mensagens` lê: o Chatwoot devolve 20, não a conversa inteira)? Conta a fala da equipe e da Sofia (`juntarFalas`,
+ * message_type 1) E a mensagem tipo 3 (template: modelo de boas-vindas, aviso de fora do horário da caixa), que `juntarFalas` descarta de propósito porque não é fala que a Sofia deva ler.
+ * Serve à regra da saudação: a 1ª resposta da Sofia só ganha «Bom dia/Boa tarde/Boa noite» quando isto é falso. A nossa mensagem de espera (crm-demora) é invisível e não conta.
+ * Limite: conversa com mais de 20 mensagens antes da 1ª resposta da Sofia pode ter a fala da clínica fora da página; aí a regra não a vê (o caso comum, 1–3 mensagens, cabe folgado).
+ */
+export function clinicaJaFalouNaPagina(mensagens: any[]): boolean {
+  if (juntarFalas(mensagens).some((f) => f.role === 'assistant')) return true;
+  return mensagens.some((m) => {
+    if (m?.private === true || Number(m?.message_type) !== 3 || ehMensagemDeEspera(m)) return false;
+    return (typeof m?.content === 'string' && m.content.trim() !== '') || (Array.isArray(m?.attachments) && m.attachments.length > 0);
+  });
+}
+
+/**
  * Quantas fotos e PDFs o paciente mandou NESTE turno (depois da última saída pública da clínica) e quantos a leitura automática leu (a nota de leitura existe e tem texto).
  * Só conta; é o que o registro do contexto usa para dizer se o anexo entrou no que a Sofia recebe (a leitura) ou só o aviso de «não foi possível ler».
  */
@@ -383,7 +397,7 @@ export interface PortasDaIa {
    * (`kommoNaoAtendeCaixa`) pede assim, porque lá o cartão não segura ninguém. Ausente: vale o da unidade (`kommoCortado`).
    */
   tratamentoNaFranquia?(unit: Unit, telefone: string, estrito?: boolean): Promise<string | null>;
-  sofia(unit: Unit, falas: Fala[], pedido: { conversa: number; caixa: number; modo: ModoDaSofia; lida: ConversaLida; continuacao?: string; contexto?: string | null; /** chave `chatwoot-ja-respondido` (só ligada): o bloco `<ja_respondido>` do preâmbulo */ jaRespondido?: string | null; ultimaSaida?: UltimaSaida | null; /** registro do contexto (só com a chave ligada) */ coletor?: ColetorDoContexto; /** chave `chatwoot-enxerga-paciente` (só ligada): as falas como o MODELO as lê (histórico fundo, com a marca de quem falou); as travas seguem lendo `falas` */ falasDoModelo?: Fala[] }): Promise<ResultadoDaSofia | null>;
+  sofia(unit: Unit, falas: Fala[], pedido: { conversa: number; caixa: number; modo: ModoDaSofia; lida: ConversaLida; continuacao?: string; contexto?: string | null; /** chave `chatwoot-ja-respondido` (só ligada): o bloco `<ja_respondido>` do preâmbulo */ jaRespondido?: string | null; ultimaSaida?: UltimaSaida | null; /** registro do contexto (só com a chave ligada) */ coletor?: ColetorDoContexto; /** chave `chatwoot-enxerga-paciente` (só ligada): as falas como o MODELO as lê (histórico fundo, com a marca de quem falou); as travas seguem lendo `falas` */ falasDoModelo?: Fala[]; /** a clínica (equipe, Sofia ou mensagem automática, ex. modelo de boas-vindas) já mandou mensagem pública nesta conversa, contada na PÁGINA de 20 mensagens que a rodada leu (`falas` perde as saídas que vêm antes da 1ª fala do paciente, e `juntarFalas` descarta o template, tipo 3, que aqui conta): a 1ª resposta da Sofia só ganha «Bom dia/Boa tarde/Boa noite» quando isto é falso */ clinicaJaFalou?: boolean }): Promise<ResultadoDaSofia | null>;
   /**
    * O bloco «o que o sistema já sabe deste paciente» (cadastro antigo + outras conversas do MESMO contato/telefone), ou null. Só LÊ; nunca lança. Com a chave
    * `chatwoot-contexto-paciente` desligada devolve null sem chamar nada; em «só no papel» calcula e registra os números mas devolve null. Opcional: os testes
@@ -1326,7 +1340,7 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
     }
   }
   const ultimaSaida = ultimaSaidaDaConversa(mensagens);
-  const r = await p.sofia(unit, falas, { conversa: m.conversa, caixa: m.caixa, modo, lida, ...(contexto ? { contexto } : {}), ...(jaRespondido ? { jaRespondido } : {}), ...(ultimaSaida ? { ultimaSaida } : {}), ...(coletor ? { coletor } : {}), ...(enxerga?.falasDoModelo ? { falasDoModelo: enxerga.falasDoModelo } : {}) });
+  const r = await p.sofia(unit, falas, { conversa: m.conversa, caixa: m.caixa, modo, lida, clinicaJaFalou: clinicaJaFalouNaPagina(enxerga?.mensagens ?? mensagens), ...(contexto ? { contexto } : {}), ...(jaRespondido ? { jaRespondido } : {}), ...(ultimaSaida ? { ultimaSaida } : {}), ...(coletor ? { coletor } : {}), ...(enxerga?.falasDoModelo ? { falasDoModelo: enxerga.falasDoModelo } : {}) });
   // grava sem esperar: falha vira aviso no log e o turno segue (só rodada em que a Sofia devolveu resposta, inclusive no seco; sem resposta não grava)
   if (r) gravarSemEsperar(coletor);
   if (!r) {

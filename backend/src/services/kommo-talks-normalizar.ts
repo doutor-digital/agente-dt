@@ -4,7 +4,7 @@
  * conector do claude.ai e os testes usarem. O serviço `kommo-talks.service.ts` reexporta tudo daqui.
  */
 import type { KommoClient, KommoTalkMessage } from './kommo.service.js';
-import { NOMES_DOS_APPS_DO_CELULAR, ehRoboConhecidoDoLite } from '../lib/fala-automatica.js';
+import { AVISO_DO_SISTEMA, NOMES_DOS_APPS_DO_CELULAR, ehRoboConhecidoDoLite } from '../lib/fala-automatica.js';
 
 export type AutorOficial = 'paciente' | 'sofia' | 'equipe';
 
@@ -62,6 +62,17 @@ export function separarSessaoDaEquipe(msgs: MensagemOficial[], enviosDaSofia: Da
     const t = m.em.getTime();
     return enviosDaSofia.some((e) => Math.abs(e.getTime() - t) <= janelaMs) ? m : { ...m, autor: 'equipe' as const };
   });
+}
+
+/**
+ * A CLÍNICA já falou nesta conversa? Qualquer saída pública (equipe humana, o celular da clínica, o salesbot de boas-vindas, a ausência/«fora do horário» do app, a própria Sofia
+ * de antes), não só a que aparece no bloco `<conversa_oficial>` do prompt (que esconde a fala automática do Lite). Só o aviso do sistema («Unable to open this message…»,
+ * «messageContextInfo») e a saída vazia, sem texto nem anexo, não são fala de ninguém. Serve à regra da saudação: a 1ª resposta da Sofia só ganha «Bom dia/Boa tarde/Boa noite» quando isto é FALSO.
+ * Lista nula (a leitura da rota oficial falhou) = não se sabe: devolve verdadeiro, porque o cumprimento é um detalhe e um segundo «Boa tarde» na mesma conversa é um defeito.
+ */
+export function clinicaJaFalouNaConversa(msgs: readonly MensagemOficial[] | null | undefined): boolean {
+  if (!msgs) return true;
+  return msgs.some((m) => m.direcao === 'saida' && (!!m.anexo || (m.texto !== '' && !AVISO_DO_SISTEMA.test(m.texto.trim()))));
 }
 
 export function normalizar(raw: KommoTalkMessage[]): MensagemOficial[] {
