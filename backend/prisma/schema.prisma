@@ -4049,3 +4049,17 @@ model CrmGrupoMidia {
   @@unique([contaId, unidade, grupoJid, waId])
   @@map("crm_grupo_midias")
 }
+
+/// A FRANQUIA DE MENTIRA da clínica de demonstração (17/12/2026, `lib/agenda-demo.ts`). Unidade com `demo: true` não chama o CRM da franquia real: pacientes, leads e agendamentos
+/// que a Sofia cria na demonstração moram aqui, presos ao `unit_id` da unidade de demonstração. `tipo`: paciente | lead | agendamento. `dados` é o corpo que a franquia real guardaria.
+/// Id público = `id` + 9.000.000 (nunca confunde com id de franquia de verdade). Tabela aditiva: nenhuma unidade de verdade lê nem escreve aqui.
+model DemoFranquiaRegistro {
+  id       Int      @id @default(autoincrement())
+  unitId   String   @map("unit_id")
+  tipo     String
+  dados    Json
+  criadoEm DateTime @default(now()) @map("criado_em")
+
+  @@index([unitId, tipo])
+  @@map("demo_franquia_registro")
+}

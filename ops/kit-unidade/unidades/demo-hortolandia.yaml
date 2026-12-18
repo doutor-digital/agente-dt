@@ -1,0 +1,103 @@
+# QUESTIONÁRIO DA CLÍNICA DE DEMONSTRAÇÃO «DOUTOR HÉRNIA HORTOLÂNDIA» (17/12/2026) — a vitrine para mostrar o CRM + a Sofia a quem pode comprar.
+# TUDO AQUI É FICÇÃO: endereço (só «Centro, Hortolândia», sem número de imóvel), médico, preços de tabela única da rede (R$ 350; R$ 250 com sinal de R$ 50) e perguntas frequentes.
+# NUNCA coloque dado de clínica de verdade neste arquivo (LGPD, e a tela vai ser compartilhada ao vivo).
+#
+# O nome abaixo é o que a Sofia fala ao PACIENTE (clínica normal). Para a EQUIPE a unidade se chama «… (demonstração)» (`scripts/demo-hortolandia.ts`).
+# Quem lê este arquivo é o script `demo-hortolandia persona` (o kit `nova-unidade` NÃO deve rodar com ele: a conta 2 e a caixa 6 já existem).
+#
+# SEGREDO NUNCA ENTRA AQUI: onde há token, a resposta é o NOME da variável. Os valores são fictícios.
+
+versao: 1
+
+unidade:
+  nome: Doutor Hérnia Hortolândia
+  slug: demo-hortolandia
+  cidade: Hortolândia
+  uf: SP
+  endereco: Centro, Hortolândia/SP
+  mapa_url: https://www.google.com/maps/search/?api=1&query=Centro+Hortol%C3%A2ndia+SP
+  fuso: America/Sao_Paulo
+
+horarios:
+  dias: [1, 2, 3, 4, 5]
+  inicio: "08:00"
+  fim: "18:00"
+  almoco_inicio: "12:00"
+  almoco_fim: "13:00"
+  duracao_min: 30
+
+profissionais:
+  - nome: Dr. Rafael Moura          # «doutor especialista em coluna»: a regra da rede proíbe a Sofia de falar «médico»/«consulta médica» (por isso funcao: fisioterapeuta + professional_title)
+    funcao: fisioterapeuta
+  - nome: Dra. Camila Andrade
+    funcao: fisioterapeuta
+
+valores:                        # a tabela única da rede (Suzanne, 16/12): R$ 350 no dia; R$ 250 com sinal de R$ 50
+  consulta_no_dia: 350
+  consulta_antecipada: 250
+  sinal_pix: 50
+  aceita_antecipado: true
+
+whatsapp:
+  modo: demonstracao            # sem número oficial, sem WABA, sem Kapso: a caixa é do WhatsApp NÃO OFICIAL (Evolution, chip de teste do João)
+  prefixo_modelos: demo_
+  conexao: numero-novo
+
+chatwoot:
+  subdominio: demo
+  caixa_nome: Demonstração · WhatsApp
+  time_nome: Demonstração
+  meta_agendamentos_dia: 5
+  atendentes:
+    - nome: Gerente Demonstração
+      email: gerente.demo@example.com
+      funcao: gerente
+  usuario_celular_email: celular.demo@example.com
+
+franquia:
+  id_company: 999999            # fictício: a demonstração tem franquia de MENTIRA (lib/agenda-demo.ts)
+  token_env: FRANQUIA_TOKEN_DEMO
+
+meta:
+  ad_account: act_1000000000
+  business_manager_id: "1000000000000000"
+  token_env: META_ADS_TOKEN_DEMO
+  conta_env: META_ADS_CONTA_DEMO
+  dataset_id_env: META_DATASET_ID_DEMO
+
+sofia:
+  nome_ia: Sofia
+  tom: friendly
+
+assistente:
+  quer: true
+  emoji: pouco
+  quando_atende: sempre
+  saudacao: "Oi! Aqui é a Sofia, da Doutor Hérnia Hortolândia 😊"
+  diferenciais: "Tratamento da dor na coluna sem cirurgia, com consulta individual com o doutor especialista, que acha a causa da dor, e plano de sessões com fisioterapeuta."
+  primeira_consulta:
+    como_funciona: "O doutor ouve a história da dor, examina a coluna, analisa os exames que você tiver e explica a causa e o que dá para tratar sem cirurgia."
+    duracao: "cerca de 30 a 40 minutos"
+    o_que_levar: "documento com foto e, se tiver, exames de imagem (ressonância, raio-X) e receitas"
+    chegada: "15 minutos antes"
+  pagamento:
+    formas: "Pix, cartão de débito e crédito"
+    parcelamento: "o tratamento pode ser parcelado no cartão; o plano de sessões é apresentado pelo doutor depois da consulta"
+    convenio: nao
+    remarcacao: "dá para remarcar sem custo avisando com pelo menos 24 horas de antecedência; a vaga do sinal fica reservada para a nova data"
+  nao_atende: "urgência e emergência (dor com perda de força, perda de controle do xixi ou das fezes, febre): nesses casos a pessoa deve procurar um pronto-socorro"
+  faq:
+    - pergunta: "Quanto custa a consulta?"
+      resposta: "A consulta com o especialista é R$ 350, ou R$ 250 garantindo a vaga com um sinal de R$ 50 por Pix (os outros R$ 200 são pagos no dia)."
+    - pergunta: "Vocês atendem convênio ou plano de saúde?"
+      resposta: "O atendimento é particular, individual e sem cirurgia. Não somos credenciados a convênio."
+    - pergunta: "Onde fica a clínica?"
+      resposta: "A Doutor Hérnia Hortolândia fica no Centro de Hortolândia/SP. Depois que a consulta é marcada, eu mando o endereço completo e o link de como chegar."
+    - pergunta: "Como é a primeira consulta?"
+      resposta: "O doutor ouve a sua história, examina a coluna, vê os seus exames e explica a causa da dor e o que dá para tratar sem cirurgia. Leva uns 30 a 40 minutos."
+    - pergunta: "Quanto tempo dura o tratamento?"
+      resposta: "Depende de cada caso: quem define o plano e o número de sessões é o doutor na consulta. Muitos pacientes fazem entre 10 e 12 sessões."
+    - pergunta: "Em que dias e horários vocês atendem?"
+      resposta: "De segunda a sexta, das 8h às 18h, com pausa para o almoço das 12h às 13h."
+    - pergunta: "Preciso levar exames?"
+      resposta: "Se você tiver ressonância, raio-X ou receitas, leve. Se não tiver, não tem problema: o doutor avalia na consulta."

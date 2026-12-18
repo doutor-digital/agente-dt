@@ -70,7 +70,7 @@ export async function agendaEmFatias(unit: SpineUnit, de: string, ate: string): 
 export function fontesDoRendimentoReais(): FontesDoRendimento {
   return {
     async agenda(empresa, de, ate) {
-      const unit = await prisma.unit.findUnique({ where: { slug: empresa }, select: { spineBaseUrl: true, spineToken: true, spineTimezone: true } });
+      const unit = await prisma.unit.findUnique({ where: { slug: empresa }, select: { slug: true, spineBaseUrl: true, spineToken: true, spineTimezone: true } });
       if (!unit?.spineToken) return null;
       const r = await agendaEmFatias(unit, de, ate);
       if (!r) return null;
@@ -81,7 +81,7 @@ export function fontesDoRendimentoReais(): FontesDoRendimento {
     },
     async origemPorTelefone(empresa, nomes, desde, ate) {
       const out = new Map<string, 'sofia' | 'equipe' | 'desconhecido'>(nomes.map((n) => [n, 'desconhecido']));
-      const buscar = () => prisma.unit.findUnique({ where: { slug: empresa }, select: { id: true, spineBaseUrl: true, spineToken: true, spineTimezone: true, businessHoursTimezone: true } });
+      const buscar = () => prisma.unit.findUnique({ where: { slug: empresa }, select: { id: true, slug: true, spineBaseUrl: true, spineToken: true, spineTimezone: true, businessHoursTimezone: true } });
       let unit: Awaited<ReturnType<typeof buscar>>;
       try {
         unit = await buscar();

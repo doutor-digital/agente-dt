@@ -79,7 +79,13 @@ export function agendamentoQueVale(lista: SpineSchedule[], hoje: string): SpineS
     .sort((a, b) => `${a.dayLocal} ${a.timeLocal ?? ''}`.localeCompare(`${b.dayLocal} ${b.timeLocal ?? ''}`));
   if (dePe.length) return dePe[0]!;
   const passados = comDia.filter((s) => s.dayLocal! <= hoje).sort((a, b) => `${b.dayLocal} ${b.timeLocal ?? ''}`.localeCompare(`${a.dayLocal} ${a.timeLocal ?? ''}`));
-  return passados[0] ?? null;
+  if (passados[0]) return passados[0];
+  // só sobrou consulta DESMARCADA para o futuro (a pessoa desmarcou antes do dia): vale a mais próxima, para o cartão deixar de ser «Agendado» e a régua parar de lembrar. Só o Desmarcado:
+  // o Remarcado já tem a data nova em outro registro (que vale quando de pé) e o resto não existe em data futura.
+  const desmarcadasAdiante = comDia
+    .filter((s) => situacaoDoChatwoot(s) === 'Desmarcado')
+    .sort((a, b) => `${a.dayLocal} ${a.timeLocal ?? ''}`.localeCompare(`${b.dayLocal} ${b.timeLocal ?? ''}`));
+  return desmarcadasAdiante[0] ?? null;
 }
 
 /**

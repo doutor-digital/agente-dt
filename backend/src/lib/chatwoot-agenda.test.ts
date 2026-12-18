@@ -53,6 +53,16 @@ test('vale o próximo de pé; sem ele, o mais recente que passou', () => {
   assert.equal(agendamentoQueVale([], '2026-11-12'), null);
 });
 
+test('desmarcado para o FUTURO vale quando não sobrou nada de pé nem passado (o cartão deixa de ser «Agendado»); de pé e passado continuam na frente', () => {
+  const futuroDesmarcado = ag({ idSchedule: 5, dayLocal: '2026-11-20', statusName: 'Desmarcado' });
+  const outroDesmarcado = ag({ idSchedule: 6, dayLocal: '2026-11-25', statusName: 'Desmarcado' });
+  assert.equal(agendamentoQueVale([outroDesmarcado, futuroDesmarcado], '2026-11-12')!.idSchedule, 5, 'o mais próximo');
+  assert.equal(agendamentoQueVale([futuroDesmarcado, ag({ idSchedule: 7, dayLocal: '2026-11-30' })], '2026-11-12')!.idSchedule, 7, 'a de pé vale mais');
+  assert.equal(agendamentoQueVale([futuroDesmarcado, ag({ idSchedule: 8, dayLocal: '2026-11-11', statusName: 'Atendido' })], '2026-11-12')!.idSchedule, 8, 'o passado vale mais (comportamento de sempre)');
+  // Remarcado e outros no futuro continuam fora (a data nova vem em outro registro)
+  assert.equal(agendamentoQueVale([ag({ idSchedule: 9, dayLocal: '2026-11-20', statusName: 'Remarcado' })], '2026-11-12'), null);
+});
+
 test('desejado e mudanças: só o que muda; hora HH:MM', () => {
   const d = desejadoDe(ag({}))!;
   assert.deepEqual(d, { data_consulta: '2026-11-13', hora_consulta: '14:30', situacao_consulta: 'Agendado', categoria_consulta: 'Avaliação' });
