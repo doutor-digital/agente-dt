@@ -19,7 +19,7 @@ import { z } from 'zod';
 import { DynamicStructuredTool } from '@langchain/core/tools';
 import { logger } from './logger.js';
 import { texto, type PortaDoChatwoot } from './chatwoot-porta.js';
-import { nomeParaGravar, nomeTemLastroNasFalas, normalizarNome, numeroTemLastroNasFalas } from './chatwoot-nome-formato.js';
+import { nomeParaGravar, nomeTemLastroNasFalas, normalizarNome, numeroTemLastroNasFalas, queixaTemLastroNasFalas } from './chatwoot-nome-formato.js';
 import { NOTA_DO_NOME_DE_OUTRA_PESSOA, nomeProvisorio, podeGravarONome, anotarGravacaoDoNome, LIMITE_DE_GRAVACOES, type ControleDoNome, NOTA_DO_NOME } from './chatwoot-nome-do-paciente.js';
 import { soODigitado } from './chatwoot-leitura-de-anexo.js';
 import type { Estado } from './automacoes-estado.js';
@@ -230,10 +230,11 @@ export function ferramentasDoCartao(c: ContextoDasFerramentasDoCartao): DynamicS
       }
       if (queixa !== undefined) {
         const v = limpa(queixa, LIMITE_DA_QUEIXA);
-        if (v) {
+        // a queixa é resumo (não se exige o texto), mas ao menos uma palavra significativa dela tem de estar nas falas do paciente: o modelo não inventa queixa
+        if (v && queixaTemLastroNasFalas(v, falas)) {
           daConversa.queixa = v;
           gravar.push(`queixa «${v}»`);
-        }
+        } else if (v) recusas.push('queixa: o paciente não escreveu isso');
       }
       if (!gravar.length) return `NADA REGISTRADO — ${recusas.join('; ')}.`;
       const resto = recusas.length ? ` Não registrei: ${recusas.join('; ')}.` : '';

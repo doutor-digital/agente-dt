@@ -155,8 +155,18 @@ export const ferramentaDaConferencia = (): DynamicStructuredTool =>
   });
 
 const semAcento = (t: string): string => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
-/** A resposta CITA a equipe? Só gatilho para o modelo conferir (uma pergunta a mais, ~1 por dia na conta 1): quem decide se é promessa é ele. */
-export const citaAEquipe = (texto: string): boolean => /\b(?:equipe|atendente)\b/.test(semAcento(texto));
+/**
+ * Quem a resposta pode prometer que vai retornar: a palavra SOZINHA já é gatilho («a equipe», «a atendente», «a secretária», «o gerente», «a consultora»…).
+ * «Recepção», «o pessoal» e «a clínica» NÃO bastam sozinhos («confirme na recepção quando chegar» é a chegada, não promessa de retorno): só valem quando fazem a ação («a recepção vai te ligar»,
+ * «o pessoal da recepção vai conferir», «a clínica irá retornar»).
+ */
+const QUEM_RETORNA = /\b(?:equipe|atendentes?|recepcionistas?|secretaria(?!\s+d[aeo]s?\s+(?:saude|educacao|fazenda|estado|municipio))|consultor(?:a|es|as)?|gerentes?)\b/;
+const QUEM_RETORNA_SE_AGIR = /\b(?:a\s+recepcao|o\s+pessoal|a\s+clinica)(?:\s+d[aeo]s?\s+\w+)?\s+(?:(?:ja|logo)\s+)?(?:(?:vai|vao|ira|irao|entra|entrara|retorna|retornara|liga|ligara|avisa|avisara)\b|(?:te|lhe)\s+(?:liga|chama|avisa|retorna|responde|confere|procura|envia))/;
+/** A resposta CITA quem vai retornar? Só gatilho para o modelo conferir (uma pergunta a mais, ~1 por dia na conta 1): quem decide se é promessa é ele. */
+export const citaAEquipe = (texto: string): boolean => {
+  const t = semAcento(texto);
+  return QUEM_RETORNA.test(t) || QUEM_RETORNA_SE_AGIR.test(t);
+};
 
 /**
  * A trava da resposta pronta: a resposta cita a equipe e a Sofia não chamou `pausar_ia` neste turno → UMA volta para o modelo conferir (o laço executa a ferramenta de conferência e

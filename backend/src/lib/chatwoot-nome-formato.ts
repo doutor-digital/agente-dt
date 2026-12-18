@@ -101,3 +101,31 @@ export function numeroTemLastroNasFalas(n: number, falas: readonly FalaLida[]): 
   const alvo = String(n);
   return falas.filter((f) => f.role === 'user').some((f) => palavrasDe(f.digitado ?? f.content ?? '').includes(alvo));
 }
+
+/** Palavras que NÃO provam queixa nenhuma (comuns a qualquer relato de dor, de tempo ou de intensidade). */
+const PALAVRAS_VAZIAS_DA_QUEIXA: ReadonlySet<string> = new Set([
+  'dor', 'dores', 'doer', 'doendo', 'muito', 'muita', 'muitos', 'muitas', 'pouco', 'pouca', 'forte', 'fortes', 'tempo', 'para', 'pelo', 'pela', 'com', 'sem', 'desde', 'faz', 'ainda',
+  'anos', 'meses', 'semanas', 'dias', 'hoje', 'ontem', 'sinto', 'tenho', 'estou', 'esta', 'esse', 'essa', 'isso', 'mais', 'menos', 'quando', 'sempre', 'depois', 'antes', 'paciente', 'problema', 'queixa',
+  'como', 'nada', 'tudo', 'minha', 'meu', 'quase', 'fica', 'ficou', 'aqui', 'melhora', 'piora', 'direito', 'direita', 'esquerdo', 'esquerda',
+]);
+/** Partes do corpo de 2 ou 3 letras («dor no pé», «dor na mão»): não passam do corte de 4 letras, então valem pela palavra INTEIRA. */
+const PARTES_CURTAS_DO_CORPO: ReadonlySet<string> = new Set(['pe', 'pes', 'mao', 'maos', 'rim', 'rins']);
+
+/**
+ * LASTRO da queixa: a queixa é um RESUMO («dor lombar com ciática há 30 dias» de «Dor na lombar e no nervo ciático»), então não se exige o texto, só que ao menos UMA palavra
+ * significativa dela (sem acento, só letras, 4 ou mais, fora de `PALAVRAS_VAZIAS_DA_QUEIXA`) apareça numa fala do PACIENTE. Compara pelo radical (os 5 primeiros caracteres, ou a palavra
+ * inteira se uma das duas for menor): «ciática» casa com «ciático», «costas» com «costa». Não reconhece fala: só impede o modelo de gravar uma queixa que o paciente não escreveu
+ * (a cidade e a idade têm a mesma conferência acima).
+ */
+export function queixaTemLastroNasFalas(queixa: string, falas: readonly FalaLida[]): boolean {
+  const significativa = (p: string): boolean => (/^\p{L}{4,}$/u.test(p) && !PALAVRAS_VAZIAS_DA_QUEIXA.has(p)) || PARTES_CURTAS_DO_CORPO.has(p);
+  const mesmoRadical = (a: string, b: string): boolean => {
+    if (a.length < 4 || b.length < 4) return a === b;
+    const k = Math.min(5, a.length, b.length);
+    return a.slice(0, k) === b.slice(0, k);
+  };
+  const alvo = palavrasDe(queixa).filter(significativa);
+  if (!alvo.length) return false;
+  const doPaciente = falas.filter((f) => f.role === 'user').flatMap((f) => palavrasDe(f.digitado ?? f.content ?? '')).filter(significativa);
+  return alvo.some((a) => doPaciente.some((p) => mesmoRadical(a, p)));
+}
