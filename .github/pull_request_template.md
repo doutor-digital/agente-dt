@@ -7,7 +7,7 @@
 <!-- Escolha UM e diga o motivo em 1 linha.
 BAIXO: só acrescenta (tela, rota nova, coluna nullable/com DEFAULT, índice CONCURRENTLY).
 MÉDIO: backfill/UPDATE com WHERE, índice sem CONCURRENTLY, muda default, mexe em fluxo que fala com paciente.
-ALTO: trava ou quebra o código no ar (ALTER TYPE, SET NOT NULL, RENAME, ADD CONSTRAINT sem NOT VALID, DROP COLUMN).
+ALTO: trava ou quebra o código no ar (ALTER COLUMN … TYPE, SET NOT NULL, RENAME, ADD CONSTRAINT sem NOT VALID, DROP COLUMN).
 CRÍTICO: perde dado (DROP TABLE, TRUNCATE, DELETE/UPDATE em massa) ou mexe em dinheiro/nota fiscal.
 ALTO/CRÍTICO: só mescla com o «pode» do João registrado + etiqueta `banco-aprovado-joao` + bloco `-- rollback:` no SQL. -->
 Motivo:
@@ -20,7 +20,7 @@ Motivo:
 <!-- Quem depende disso? Quantas linhas/tabelas/unidades (MEDIDO em prod, não chutado)? Quanto tempo trava? A versão velha aguenta o banco novo (deploy start-first)? -->
 
 ## Rollback
-<!-- É reversível? Como (reverter o PR / imagem anterior no Swarm / SQL de volta / restaurar zz_bkp_* ou backup) e quanto tempo leva. Receita: docs/rollback.md -->
+<!-- É reversível? Como (reverter o PR / imagem anterior no Swarm / SQL de volta / restaurar zz_bkp_* ou backup) e quanto tempo leva. -->
 
 ## Prova
 <!-- Testes rodados (com número), check verde, e o que vai ser medido em produção depois (contagem no banco, grep no log). -->
