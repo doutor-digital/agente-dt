@@ -20,6 +20,7 @@
 import { createHash } from 'node:crypto';
 import { sufixoEnvDaUnidade } from './chatwoot-unidades.js';
 import { nomeParaGravar, type MapaDeEtapas } from './chatwoot-etapas.js';
+import { agendadosPorPagamento, agendadosAgoraEPassou, type AgendadosPorPagamento } from './agendados-pagamento.js';
 import { DIA_MS, data10, diaEmBelem, nomeDe, semInteracao, somar, str, sim } from './chatwoot-hoje.js';
 
 const UTC_MENOS_3 = 3 * 3600_000;
@@ -382,6 +383,14 @@ export interface EntradaMarketing {
   agendaramNoPeriodo: ReadonlySet<number>;
   /** o mesmo para a janela anterior; sem ele (a leitura foi cortada) não há comparação */
   agendaramNoPeriodoAnterior?: ReadonlySet<number> | null;
+  /** conta que NÃO aceita pagamento antecipado (cartão enxuto `semAntecipado`): a divisão dos agendados não aparece */
+  semAntecipado?: boolean;
+  /**
+   * As conversas de TODAS as caixas de paciente da unidade (inclui a de anúncios, que a leitura do Marketing não traz), só para a divisão dos agendados. Sem ele vale `conversas`.
+   * A régua não anota a entrada em «Agendado» da caixa de anúncios, então o «no período» dela não existe: `agendaramPacientes` (se vier) cobre só o que a régua viu.
+   */
+  conversasDePacientes?: any[];
+  agendaramPacientes?: ReadonlySet<number>;
 }
 
 export interface RelatorioMarketing {
@@ -396,6 +405,10 @@ export interface RelatorioMarketing {
   /** a linha de total (todos os leads do período) */
   total: LinhaCampanha;
   quemAgendou: Array<{ quem: string; agendamentos: number }>;
+  /** os agendados do período com e sem pagamento antecipado (por pessoa); null = conta sem pagamento antecipado */
+  agendadosPagamento: AgendadosPorPagamento | null;
+  /** a mesma divisão para quem ESTÁ agora em Agendado/Confirmado (o período mostra só quem entrou nele) */
+  agendadosAgora: { agora: AgendadosPorPagamento; jaPassou: AgendadosPorPagamento } | null;
   faltaramOntem: number;
 }
 
@@ -471,6 +484,8 @@ export function montarMarketing(e: EntradaMarketing, agora: number): RelatorioMa
     semCampanha: por.semCampanha,
     total: acabar(total),
     quemAgendou: [...quem.entries()].map(([quemNome, agendamentos]) => ({ quem: quemNome, agendamentos })).sort((a, b) => b.agendamentos - a.agendamentos || a.quem.localeCompare(b.quem, 'pt-BR')),
+    agendadosPagamento: agendadosPorPagamento(e.conversasDePacientes ?? e.conversas, e.agendaramPacientes ?? e.agendaramNoPeriodo, e.semAntecipado === true),
+    agendadosAgora: agendadosAgoraEPassou(e.conversasDePacientes ?? e.conversas, diaEmBelem(agora), e.semAntecipado === true),
     faltaramOntem,
   };
 }

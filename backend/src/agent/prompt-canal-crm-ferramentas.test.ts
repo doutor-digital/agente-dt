@@ -120,7 +120,7 @@ function promptDoCanalCrm(unit: Unit, o: { ferramentasDoCanal?: ReadonlySet<stri
 function registroDeFerramentas(): Set<string> {
   const nomes = new Set<string>([...Object.keys(DEFAULT_TOOL_DESCRIPTIONS), ...DEFAULTS.tools.map((t) => t.name)]);
   const aqui = fileURLToPath(new URL('.', import.meta.url));
-  for (const arq of ['tools.ts', 'agenda-tools.ts', 'sinal-pix-tool.ts', '../lib/chatwoot-sofia.ts']) {
+  for (const arq of ['tools.ts', 'agenda-tools.ts', 'sinal-pix-tool.ts', '../lib/chatwoot-sofia.ts', '../lib/chatwoot-sofia-cartao.ts']) {
     const fonte = readFileSync(`${aqui}${arq}`, 'utf8');
     for (const m of fonte.matchAll(/^\s*name: '([a-z]+(?:_[a-z]+)+)',?\s*$/gm)) nomes.add(m[1]!);
   }

@@ -75,6 +75,7 @@ import { startRotinaEtapasWorker, stopRotinaEtapasWorker } from './lib/rotina-et
 import { startNaoLidasWorker, stopNaoLidasWorker } from './lib/nao-lidas-worker.js';
 import { startRotinaAniversarioWorker, stopRotinaAniversarioWorker } from './lib/rotina-aniversario-worker.js';
 import { startCutucadaAposEquipeWorker, stopCutucadaAposEquipeWorker } from './lib/cutucada-apos-equipe-worker.js';
+import { startFiguraLeadMudoWorker, stopFiguraLeadMudoWorker } from './lib/figura-lead-mudo.js';
 import { startCampanhaWorker, stopCampanhaWorker } from './lib/campanha-worker.js';
 import { startResumoDiarioIaWorker, stopResumoDiarioIaWorker } from './lib/resumo-diario-ia-worker.js';
 import { startSuporteLembreteWorker, stopSuporteLembreteWorker } from './lib/suporte-lembrete-worker.js';
@@ -87,6 +88,8 @@ import { startFranquiaSyncWorker, stopFranquiaSyncWorker } from './lib/franquia-
 import { startFranquiaCalendarioWorker, stopFranquiaCalendarioWorker } from './lib/franquia-calendario-worker.js';
 import { startRecuperacaoAgendaWorker, stopRecuperacaoAgendaWorker } from './lib/recuperacao-agenda-worker.js';
 import { startResgateListaWorker, stopResgateListaWorker } from './lib/resgate-lista-worker.js';
+import { iniciarFotosDosGrupos, pararFotosDosGrupos } from './lib/crm-grupos-fotos.js';
+import { iniciarImportacoesPendentes, pararImportacoesPendentes } from './lib/crm-grupos-importar.js';
 import { iniciarPurgaDoHistorico, pararPurgaDoHistorico } from './lib/agenda-historico.js';
 import { startUnidadePorCanalWorker, stopUnidadePorCanalWorker } from './lib/unidade-por-canal-worker.js';
 import { startUnidadeNoCartaoWorker, stopUnidadeNoCartaoWorker } from './lib/unidade-no-cartao-worker.js';
@@ -103,8 +106,13 @@ import { startAgendadosSemPixWorker, stopAgendadosSemPixWorker } from './lib/age
 import { contaChatwootDoAmbiente, criarContextoChatwoot } from './mcp-remoto/chatwoot.js';
 import { startCrmTarefasWorker, stopCrmTarefasWorker } from './lib/crm-tarefas-worker.js';
 import { startCrmDemoraWorker, stopCrmDemoraWorker } from './lib/crm-demora-worker.js';
+import { startListaFaltamDadosWorker, stopListaFaltamDadosWorker } from './lib/chatwoot-faltam-dados-worker.js';
+import { startFotosContatosWorker, stopFotosContatosWorker } from './lib/chatwoot-fotos-contatos.js';
 import { paginaTarefasHandler } from './controllers/tarefas.controller.js';
 import { paginaMetricasHandler } from './controllers/metricas-v1.controller.js';
+import { paginaNumerosHandler } from './controllers/numeros.controller.js';
+import { paginaResgateHandler } from './controllers/resgate-crm.controller.js';
+import { paginaGruposHandler } from './controllers/crm-grupos-pagina.controller.js';
 import { paginaRelatoriosHandler } from './controllers/relatorios.controller.js';
 import { startChatwootAgendaWorker } from './lib/chatwoot-agenda.js';
 import { retomarVigiasDoRegistro } from './lib/chatwoot-ia.js';
@@ -112,9 +120,11 @@ import { startChatwootSofiaRetomadaWorker, stopChatwootSofiaRetomadaWorker } fro
 import { startChatwootSofiaModeloWorker, stopChatwootSofiaModeloWorker } from './lib/chatwoot-sofia-modelo-worker.js';
 import { startChatwootEsperaPerdidaWorker, stopChatwootEsperaPerdidaWorker } from './lib/chatwoot-espera-perdida-worker.js';
 import { startChatwootDuplicadosWorker, stopChatwootDuplicadosWorker } from './lib/chatwoot-duplicados.js';
+import { startChatwootCartaoUnicoWorker, stopChatwootCartaoUnicoWorker } from './lib/chatwoot-cartao-unico.js';
 import { startChatwootRodizioWorker, stopChatwootRodizioWorker } from './lib/chatwoot-rodizio.js';
 import { startChatwootPresencaWorker, stopChatwootPresencaWorker } from './lib/chatwoot-presenca.js';
 import { startChatwootCapiWorker, stopChatwootCapiWorker } from './lib/chatwoot-capi.js';
+import { startChatwootCapiDemoWorker, stopChatwootCapiDemoWorker } from './lib/chatwoot-capi-demo.js';
 import { origemDaExtensaoPermitida } from './lib/extensao-origem.js';
 import { instalarGuardaDeRede } from './simulacao/guarda-de-rede.js';
 
@@ -251,6 +261,10 @@ async function main(): Promise<void> {
   app.get('/funil/metricas', paginaMetricasHandler);
   // «Relatórios» (08/12): leads novos, de onde vieram, agendaram/compareceram/fecharam. SÓ a administradora; a página é só a moldura (a API confere o papel).
   app.get('/funil/relatorios', paginaRelatoriosHandler);
+  // «Números» (11/12): os números de WhatsApp da conta (oficial × não oficial, conectado, última mensagem). SÓ gestão; a página é só a moldura (a API confere o papel).
+  app.get('/funil/numeros', paginaNumerosHandler);
+  app.get('/funil/resgate', paginaResgateHandler);
+  app.get('/funil/grupos', paginaGruposHandler);
   // Assistente da atendente: a página do painel (iframe do botão que entra pelo menu.js).
   app.get('/assistente', paginaAssistenteHandler);
 
@@ -369,6 +383,7 @@ async function main(): Promise<void> {
       startNaoLidasWorker();
       startRotinaAniversarioWorker();
       startCutucadaAposEquipeWorker();
+      startFiguraLeadMudoWorker();
       startCampanhaWorker();
       startResumoDiarioIaWorker();
       startSuporteLembreteWorker();
@@ -383,6 +398,10 @@ async function main(): Promise<void> {
       startAgendadosSemPixWorker(); // lista da manhã «agendados sem Pix» (chave por unidade; nasce em seco; sem PLUGGY_ITENS não faz nada)
       startCrmTarefasWorker();
       startCrmDemoraWorker();
+      iniciarImportacoesPendentes(); // refaz a importação dos 7 dias de grupo que ficou pendente (a 1ª falhou): a cada 10 min, só com a chave ligada
+      iniciarFotosDosGrupos(); // fotos dos Grupos do CRM (grupo e quem escreve): sem nenhuma unidade com a chave `chatwoot-grupos` ligada nada roda; 1 consulta a cada 4 s, teto por hora
+      startFotosContatosWorker(); // fotos dos contatos (WhatsApp) pela Evolution da unidade: nasce desligado (CHATWOOT_FOTOS_CONTATOS_CONTAS vazia); com a conta e sem MODO=ligado só conta (seco)
+      startListaFaltamDadosWorker(); // lista diária «Faltam dados» no grupo da clínica: nasce desligada (chave por unidade), manda WhatsApp só ligada
       startChatwootAgendaWorker();
       // o alerta «Sofia parou» guarda os pendentes em memória e um deploy os apaga: 90 s depois de subir, reconstrói do Registro (sofia_evento, 24 h)
       retomadaDaVigia = setTimeout(() => void retomarVigiasDoRegistro(), 90_000);
@@ -391,9 +410,11 @@ async function main(): Promise<void> {
       startChatwootSofiaModeloWorker(); // a Sofia escolhe o modelo aprovado quando a janela de 24 h fechou: chave por unidade, nasce DESLIGADA
       startChatwootEsperaPerdidaWorker(); // a mensagem cuja espera de 60 s se perdeu num deploy volta para a rodada normal da Sofia (sem chave: vale onde a Sofia está ligada; freio CHATWOOT_ESPERA_PERDIDA=0)
       startChatwootDuplicadosWorker();
+      startChatwootCartaoUnicoWorker(); // um cartão por pessoa que fala pelos dois números: chave por unidade, nasce DESLIGADA
       startChatwootPresencaWorker(); // relógio de presença: usa a configuração do rodízio; destino em CRM_PRESENCA_DESTINO
       startChatwootRodizioWorker(); // rodízio pelo turno: só roda com CHATWOOT_RODIZIO_CONFIG; estado por unidade na tela de automações
       startChatwootCapiWorker();
+      startChatwootCapiDemoWorker(); // a vitrine da API de Conversões: só nota «📈 Enviado à Meta (demonstração)» em unidade com `demo: true`; NUNCA chama a Meta
       iniciarVigiaDeQualidade();
     },
     parar: () => {
@@ -417,6 +438,7 @@ async function main(): Promise<void> {
       stopNaoLidasWorker();
       stopRotinaAniversarioWorker();
       stopCutucadaAposEquipeWorker();
+      stopFiguraLeadMudoWorker();
       stopCampanhaWorker();
       stopResumoDiarioIaWorker();
       stopSuporteLembreteWorker();
@@ -431,10 +453,16 @@ async function main(): Promise<void> {
       stopAgendadosSemPixWorker();
       stopCrmTarefasWorker();
       stopCrmDemoraWorker();
+      stopListaFaltamDadosWorker();
+      stopFotosContatosWorker();
+      pararFotosDosGrupos();
+      pararImportacoesPendentes();
       stopChatwootDuplicadosWorker();
+      stopChatwootCartaoUnicoWorker();
       stopChatwootRodizioWorker();
       stopChatwootPresencaWorker();
       stopChatwootCapiWorker();
+      stopChatwootCapiDemoWorker();
       stopChatwootSofiaRetomadaWorker();
       stopChatwootSofiaModeloWorker();
       stopChatwootEsperaPerdidaWorker();

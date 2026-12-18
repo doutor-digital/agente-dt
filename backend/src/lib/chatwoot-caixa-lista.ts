@@ -13,6 +13,7 @@
  * As páginas guardadas são as MESMAS que o Chatwoot devolveu (`data.payload`): quem recebe não deve alterá-las.
  */
 import { chamar, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
+import { ehDeSemente } from './modo-demonstracao.js';
 
 /** Nenhuma leitura guardada vive mais que isto (memória: uma caixa grande são alguns MB de JSON). */
 export const VIDA_MAXIMA_MS = 8 * 60_000;
@@ -62,6 +63,7 @@ const doChatwoot = (ctx: ContextoChatwoot, caixa: number, origem: string) => asy
     query: { inbox_id: String(caixa), status: 'all', assignee_type: 'all', page: String(pagina) },
     baixa: true,
     origem,
+    mantemSementes: true, // a semente sai DEPOIS de juntar as páginas (`paginasDaCaixa`): página só de sementes não pode parecer «fim da caixa»
   })) as { data?: { payload?: unknown[] }; payload?: unknown[] } | null;
   const lista = r?.data?.payload ?? r?.payload ?? [];
   return Array.isArray(lista) ? lista : [];
@@ -78,7 +80,18 @@ function servir(l: Leitura, maxPaginas: number): { paginas: unknown[][]; truncad
   return null;
 }
 
+/**
+ * As páginas da caixa SEM as conversas de SEMENTE da clínica de demonstração (`modo-demonstracao.ts`): régua, CAPI, agenda e os outros leitores de fundo nunca as veem.
+ * O filtro vem DEPOIS de juntar as páginas (a leitura crua decide o fim pela página vazia; uma página só de sementes, filtrada antes, pareceria o fim da caixa e esconderia as
+ * conversas das páginas seguintes). Página que ficou vazia sai da lista (os leitores contam com «só as páginas NÃO vazias»). Sem nenhuma semente devolve o MESMO resultado.
+ */
 export async function paginasDaCaixa(ctx: ContextoChatwoot, caixa: number, o: OpcoesDaLista): Promise<PaginasLidas> {
+  const r = await paginasDaCaixaCruas(ctx, caixa, o);
+  if (!r.paginas.some((p) => p.some(ehDeSemente))) return r;
+  return { ...r, paginas: r.paginas.map((p) => p.filter((c) => !ehDeSemente(c))).filter((p) => p.length > 0) };
+}
+
+async function paginasDaCaixaCruas(ctx: ContextoChatwoot, caixa: number, o: OpcoesDaLista): Promise<PaginasLidas> {
   const agora = o.agora ?? Date.now;
   let loja = lojas.get(ctx.fetch);
   if (!loja) lojas.set(ctx.fetch, (loja = new Map()));

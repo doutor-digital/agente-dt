@@ -3954,3 +3954,112 @@ model ContextoRegistro {
   @@index([traceId])
   @@map("contexto_registros")
 }
+
+// ---------------------------------------------------------------------------
+// GRUPOS DO WHATSAPP NÃO OFICIAL NO CRM ATENDE (15/12/2026) — a aba «Grupos» do menu. Os grupos que a clínica escolhe (liga/desliga por grupo, só a gestão) entram aqui com as
+// mensagens; a equipe lê e responde pelo número não oficial (Evolution). NADA disto passa pelo Chatwoot: grupo nenhum vira conversa, contato nem caixa de lá, então a Sofia, a régua,
+// os avisos e os demais robôs não enxergam grupo (não há o que enxergar). Sem FK de propósito (como `chatwoot_historico_antigo`): guarda a conta do Chatwoot e o slug da unidade.
+// Desligar um grupo NÃO apaga nada: ele só some da tela e para de receber.
+// ---------------------------------------------------------------------------
+model CrmGrupo {
+  id            String    @id @default(cuid())
+  contaId       Int       @map("conta_id")
+  unidade       String
+  jid           String // 1203…@g.us
+  nome          String
+  participantes Int?
+  ligado        Boolean   @default(false)
+  ligadoPor     String?   @map("ligado_por") // «Nome (id no Chatwoot)»
+  ligadoEm      DateTime? @map("ligado_em") // a partir dele as mensagens contam como NÃO LIDAS (a história dos 7 dias importados não)
+  desligadoEm   DateTime? @map("desligado_em")
+  importadoEm   DateTime? @map("importado_em") // a 1ª importação dos últimos 7 dias; religar só completa o que faltou
+  criadoEm      DateTime  @default(now()) @map("criado_em")
+  atualizadoEm  DateTime  @updatedAt @map("atualizado_em")
+
+  @@unique([contaId, unidade, jid])
+  @@index([ligado])
+  @@map("crm_grupos")
+}
+
+model CrmGrupoMensagem {
+  id           String   @id @default(cuid())
+  contaId      Int      @map("conta_id")
+  unidade      String
+  grupoJid     String   @map("grupo_jid")
+  waId         String   @map("wa_id") // o id da mensagem no WhatsApp: é o que impede duplicar
+  deMim        Boolean  @map("de_mim") // saiu do NOSSO número (celular da unidade ou CRM)
+  autorChave   String?  @map("autor_chave") // telefone (só dígitos) ou «lid:<n>»; é a chave da foto
+  autorNome    String?  @map("autor_nome") // o nome de perfil que a própria pessoa escolheu
+  tipo         String // texto | imagem | audio | video | documento | figurinha | contato | local | enquete
+  texto        String?
+  arquivoNome  String?  @map("arquivo_nome")
+  mime         String?
+  tamanho      Int?
+  citada       Json? // { autor: <chave>|null, texto }
+  enviadaEm    DateTime @map("enviada_em")
+  porUsuarioId Int?     @map("por_usuario_id") // quem do CRM mandou (id no Chatwoot)
+  porNome      String?  @map("por_nome")
+  origem       String   @default("whatsapp") // whatsapp | crm
+  gravadaEm    DateTime @default(now()) @map("gravada_em")
+
+  @@unique([contaId, unidade, grupoJid, waId])
+  @@index([contaId, unidade, grupoJid, enviadaEm(sort: Desc)])
+  @@map("crm_grupo_mensagens")
+}
+
+model CrmGrupoLeitura {
+  id        String   @id @default(cuid())
+  contaId   Int      @map("conta_id")
+  unidade   String
+  usuarioId Int      @map("usuario_id") // id da pessoa no Chatwoot
+  grupoJid  String   @map("grupo_jid")
+  lidaAte   DateTime @map("lida_ate")
+
+  @@unique([contaId, unidade, usuarioId, grupoJid])
+  @@map("crm_grupo_leituras")
+}
+
+// A foto do grupo (chave «g:<jid>») ou de quem escreveu (chave «p:<telefone>»), guardada pequena. `estado`: ok | sem (a pessoa não tem foto) | falha. Quem consulta é um processo
+// de fundo devagar, com teto por hora (nunca em laço, nunca no pedido da tela).
+model CrmGrupoFoto {
+  id           String   @id @default(cuid())
+  contaId      Int      @map("conta_id")
+  chave        String
+  estado       String
+  bytes        Bytes?
+  mime         String?
+  consultadaEm DateTime @map("consultada_em")
+
+  @@unique([contaId, chave])
+  @@map("crm_grupo_fotos")
+}
+
+// O arquivo (imagem, áudio, documento) de uma mensagem de grupo, baixado da Evolution na PRIMEIRA vez que alguém abre e guardado (limite de tamanho no código).
+model CrmGrupoMidia {
+  id        String   @id @default(cuid())
+  contaId   Int      @map("conta_id")
+  unidade   String
+  grupoJid  String   @map("grupo_jid")
+  waId      String   @map("wa_id")
+  mime      String
+  nome      String?
+  bytes     Bytes
+  gravadaEm DateTime @default(now()) @map("gravada_em")
+
+  @@unique([contaId, unidade, grupoJid, waId])
+  @@map("crm_grupo_midias")
+}
+
+/// A FRANQUIA DE MENTIRA da clínica de demonstração (17/12/2026, `lib/agenda-demo.ts`). Unidade com `demo: true` não chama o CRM da franquia real: pacientes, leads e agendamentos
+/// que a Sofia cria na demonstração moram aqui, presos ao `unit_id` da unidade de demonstração. `tipo`: paciente | lead | agendamento. `dados` é o corpo que a franquia real guardaria.
+/// Id público = `id` + 9.000.000 (nunca confunde com id de franquia de verdade). Tabela aditiva: nenhuma unidade de verdade lê nem escreve aqui.
+model DemoFranquiaRegistro {
+  id       Int      @id @default(autoincrement())
+  unitId   String   @map("unit_id")
+  tipo     String
+  dados    Json
+  criadoEm DateTime @default(now()) @map("criado_em")
+
+  @@index([unitId, tipo])
+  @@map("demo_franquia_registro")
+}

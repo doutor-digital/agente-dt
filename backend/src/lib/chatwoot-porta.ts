@@ -5,6 +5,7 @@
  */
 import { chamar, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { GERENTE_DA_CAIXA } from './chatwoot-unidades.js';
+import { fichaEmTratamento } from './chatwoot-paciente-em-tratamento.js';
 import { atributosParaGravar, etapasDoContexto, papeisDaLista, papeisDoTratamentoDaLista, papeisDosAtributos, type MapaDeEtapas } from './chatwoot-etapas.js';
 
 export interface ConversaLida {
@@ -22,6 +23,8 @@ export interface ConversaLida {
   interno: boolean;
   /** o contato do Chatwoot (id) dono da conversa: o contexto do paciente parte dele. Ausente = o Chatwoot não disse. */
   contatoId?: number;
+  /** a FICHA do contato diz que ele está no funil de tratamento (`kommo_funil`=TRATAMENTO, sem alta): a Sofia não atende (chatwoot-paciente-em-tratamento.ts) */
+  fichaEmTratamento?: boolean;
 }
 
 // ── etiquetas: UMA gravação por vez por conversa ───────────────────────────────────────────────────────────────────
@@ -60,6 +63,16 @@ export interface PortaDoChatwoot {
   adicionarEtiquetas(id: number, etiquetas: string[]): Promise<void>;
   /** Tira etiquetas (e só elas) da lista que a conversa tem AGORA; sem a etiqueta, não grava nada. */
   removerEtiquetas?(id: number, etiquetas: string[]): Promise<void>;
+  /**
+   * Grava o NOME do contato, relendo-o antes: só grava se o nome de AGORA ainda é provisório (`provisorio`); 'ja-tem-nome' = alguém pôs um nome bom
+   * no meio do turno e nada foi gravado. Opcional: portas que não sabem não gravam.
+   */
+  salvarNomeDoContato?(contatoId: number, nome: string, provisorio: (nomeAtual: string) => boolean): Promise<'gravado' | 'ja-tem-nome'>;
+  /**
+   * Grava atributos de CONTATO (cidade, idade…): relê o contato e só grava o que MUDA (o Chatwoot mescla `custom_attributes` no PUT do contato); com `soSeVazio` só grava a chave que o contato
+   * ainda NÃO tem (o que a equipe digitou fica). Opcional: portas que não sabem não gravam. Devolve as chaves que de fato foram gravadas.
+   */
+  gravarAtributosDoContato?(contatoId: number, parcial: Record<string, unknown>, o?: { soSeVazio?: boolean }): Promise<string[]>;
   /** Nota PRIVADA. `marca` vai em content_attributes (ex.: a transcrição leva o id do áudio a que pertence). */
   nota(id: number, texto: string, marca?: Record<string, unknown>): Promise<void>;
   /** Mensagem PÚBLICA: chega ao paciente. Devolve o usuário do Chatwoot que a enviou (o da integração) e o id da mensagem, se a resposta disser. */
@@ -107,6 +120,7 @@ export function conversaLidaDoChatwoot(raw: any, mapa?: MapaDeEtapas | null): Co
     grupo,
     interno: etiquetas.some((e) => e.trim().toLowerCase() === 'interno') || ehSim(sender.custom_attributes?.interno),
     ...(Number.isInteger(Number(sender.id)) && Number(sender.id) > 0 ? { contatoId: Number(sender.id) } : {}),
+    ...(fichaEmTratamento(sender.custom_attributes) ? { fichaEmTratamento: true } : {}),
   };
 }
 
@@ -131,6 +145,26 @@ export function portaDoChatwoot(ctx: ContextoChatwoot): PortaDoChatwoot {
       const mudouDeEtapa = typeof gravar.etapa === 'string' && gravar.etapa !== texto(atual.attrs.etapa);
       const limpaMarca = mudouDeEtapa && !(MARCA_DO_RESGATE in parcial) && texto(atual.attrs[MARCA_DO_RESGATE]) === 'sim' ? { [MARCA_DO_RESGATE]: 'nao' } : {};
       await chamar(ctx, 'POST', `conversations/${id}/custom_attributes`, { corpo: { custom_attributes: { ...atual.attrs, ...gravar, ...limpaMarca } } });
+    },
+    async salvarNomeDoContato(contatoId, nome, provisorio) {
+      const r = (await chamar(ctx, 'GET', `contacts/${contatoId}`)) as { payload?: { name?: unknown }; name?: unknown } | null;
+      const bruto = r?.payload?.name ?? r?.name;
+      // a leitura veio sem o campo `name` (resposta torta): não dá para saber se o nome é provisório, então não grava
+      if (typeof bruto !== 'string') return 'ja-tem-nome';
+      const atual = texto(bruto);
+      if (!provisorio(atual)) return 'ja-tem-nome';
+      await chamar(ctx, 'PUT', `contacts/${contatoId}`, { corpo: { name: nome } });
+      return 'gravado';
+    },
+    async gravarAtributosDoContato(contatoId, parcial, o = {}) {
+      const r = (await chamar(ctx, 'GET', `contacts/${contatoId}`)) as { payload?: { custom_attributes?: Record<string, unknown> }; custom_attributes?: Record<string, unknown> } | null;
+      const atual = r?.payload?.custom_attributes ?? r?.custom_attributes ?? {};
+      const vazio = (v: unknown): boolean => v === undefined || v === null || (typeof v === 'string' && v.trim() === '');
+      const mudou = Object.entries(parcial).filter(([k, v]) => (o.soSeVazio ? vazio(atual[k]) : JSON.stringify(atual[k] ?? null) !== JSON.stringify(v ?? null)));
+      if (!mudou.length) return [];
+      // o Chatwoot MESCLA custom_attributes no PUT do contato (contacts_controller#contact_custom_attributes): só o que mudou vai
+      await chamar(ctx, 'PUT', `contacts/${contatoId}`, { corpo: { custom_attributes: Object.fromEntries(mudou) } });
+      return mudou.map(([k]) => k);
     },
     adicionarEtiquetas: (id, etiquetas) => mudarEtiquetas(ctx, id, etiquetas),
     removerEtiquetas: (id, etiquetas) => mudarEtiquetas(ctx, id, [], etiquetas),

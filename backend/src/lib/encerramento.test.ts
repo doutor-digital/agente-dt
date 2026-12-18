@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { conversaJaAcabou, ehEncerramento, ehEncerramentoRepetido, JANELA_ENCERRAMENTO_MS, semPerguntaMuletaNoFim, type FalaComHora } from './encerramento.js';
+import { conversaJaAcabou, ehEncerramento, ehEncerramentoRepetido, JANELA_ENCERRAMENTO_MS, semMuletaParaProcurarPergunta, semPerguntaMuletaNoFim, type FalaComHora } from './encerramento.js';
 
 const t0 = new Date('2026-09-04T04:32:00-03:00');
 const seg = (s: number) => new Date(t0.getTime() + s * 1000);
@@ -187,4 +187,132 @@ test('conversaJaAcabou: o nosso bloco fala de hora («Separei quinta às 10h…�
   assert.equal(conversaJaAcabou(conversa(['eu', RECADO], ['ele', 'Obrigada'], ['eu', 'Por nada! Te espero quinta às 10h'], ['ele', 'Tá bem'])), false);
   // a confirmação com hora no bloco de ANTES é o fecho normal: «obrigada» → despedida → «🙏» fica sem resposta
   assert.equal(conversaJaAcabou(conversa(['eu', 'Consulta confirmada para quinta às 10h ✅'], ['ele', 'Obrigada'], ['eu', 'Por nada! Qualquer coisa é só me chamar'], ['ele', '🙏'])), true);
+});
+
+// ── a muleta «combinado?» no MEIO da despedida (conversa 3799, caixa 10, 12/12/2026) ──────────────────────
+
+const DESPEDIDA_3799 = 'Por nada, Claudenir! 😊 Fico feliz em ajudar. Qualquer coisa antes de segunda é só me chamar, combinado? Melhoras, viu! 💙';
+const CONFIRMACAO_3799 = '✅ Agendamento confirmado, Claudenir!\n\n📍 Rua C, 455-A, Sala 101 — Parauapebas/PA';
+
+test('conversaJaAcabou: a despedida real da conversa 3799 («…é só me chamar, combinado? Melhoras») — o «Obrigada» seguinte fica sem resposta', () => {
+  assert.equal(conversaJaAcabou(conversa(['eu', CONFIRMACAO_3799], ['ele', 'Muito obrigado'], ['eu', DESPEDIDA_3799], ['ele', 'Obrigada'])), true);
+});
+
+test('conversaJaAcabou: a muleta no meio só destrava a despedida — o resto da regra segue igual (pergunta de verdade, número, equipe, conteúdo, janela)', () => {
+  const com = (nossa: string, dele = 'Obrigada') => conversaJaAcabou(conversa(['eu', CONFIRMACAO_3799], ['ele', 'Muito obrigado'], ['eu', nossa], ['ele', dele]));
+  // continuam sendo PERGUNTA (a Sofia responde): consentimento, dado, pergunta aberta, e a muleta junto de uma pergunta de verdade
+  for (const nossa of [
+    'Por nada! Te mando o Pix amanhã cedo, pode ser? Melhoras!',
+    'Por nada! Qualquer coisa é só me chamar, tá bom? Melhoras!',
+    'Por nada! Qualquer coisa é só me chamar, tudo bem? Melhoras!',
+    'Por nada! Seu nome é Claudenir, certo? Melhoras!',
+    'Por nada! Quer que eu veja outro dia, combinado? Qual dia fica melhor pra você?',
+    'Por nada! O consultório está fechado? Melhoras!',
+    'Por nada! Você está combinado? Melhoras!',
+    // muleta como ÚLTIMA coisa depois de vírgula é pergunta de verdade (review): o pedido fica sem resposta se calar
+    'Por nada! Me manda seu CPF aqui, combinado?',
+    'Por nada! Te mando sexta os horários, combinado?',
+    'Por nada! Posso te ligar amanhã, beleza? 🙏',
+  ]) assert.equal(com(nossa), false, nossa);
+  // número continua proposta; fala da equipe e conteúdo do paciente também
+  assert.equal(com('Por nada! Te espero segunda às 8h, combinado? Melhoras!'), false);
+  assert.equal(com(DESPEDIDA_3799, 'Obrigada, e o endereço?'), false);
+  assert.equal(com(DESPEDIDA_3799, 'Obrigada, mas posso remarcar?'), false);
+  assert.equal(com(DESPEDIDA_3799, 'Não'), false);
+  const daEquipe = conversa(['eu', CONFIRMACAO_3799], ['ele', 'Muito obrigado'], ['eu', DESPEDIDA_3799], ['ele', 'Obrigada']);
+  daEquipe[2]!.daEquipe = true;
+  assert.equal(conversaJaAcabou(daEquipe), false, 'da equipe: responde');
+  const tarde = conversa(['eu', CONFIRMACAO_3799], ['ele', 'Muito obrigado'], ['eu', DESPEDIDA_3799], ['ele', 'Obrigada']);
+  tarde[3]!.em = new Date(tarde[2]!.em.getTime() + JANELA_ENCERRAMENTO_MS + 1000);
+  assert.equal(conversaJaAcabou(tarde), false, 'passou de 15 min');
+  // mais de uma muleta, ou muleta com emoji/quebra de linha, também libera
+  assert.equal(com('Por nada!\nFechado? 💙 Qualquer coisa me chama. Beleza? 🙏'), true);
+  assert.equal(com('Por nada! Combinado? Beleza?'), true, 'duas muletas seguidas');
+  assert.equal(com('Por nada! Qualquer coisa me chama. Combinado? 💙'), true, 'muleta no fim depois de ponto, como na regra do envio');
+  // sem a muleta, a despedida de sempre continua valendo
+  assert.equal(com('Por nada, Claudenir! 😊 Qualquer coisa é só me chamar. Melhoras, viu! 💙'), true);
+});
+
+test('semMuletaParaProcurarPergunta: tira só as quatro palavras da muleta, a frase inteira entre pontuação', () => {
+  assert.equal(semMuletaParaProcurarPergunta(DESPEDIDA_3799).includes('?'), false);
+  assert.equal(semMuletaParaProcurarPergunta('Me avisa, beleza? 🙏 E o Pix, blz?'), 'Me avisa, beleza 🙏 E o Pix, blz?', 'a última, depois de vírgula, é pergunta');
+  assert.equal(semMuletaParaProcurarPergunta('Me avisa. Combinado? 🙏'), 'Me avisa. Combinado 🙏');
+  for (const t of ['Pode ser?', 'Tá bom?', 'Tudo bem?', 'Ok?', 'Certo?', 'Tá?', 'Está tudo combinado?', 'O consultório está fechado?', 'Você gostou da beleza?', 'Qual fechado?']) {
+    assert.equal(semMuletaParaProcurarPergunta(t), t, t);
+  }
+  // o conjunto de palavras é o MESMO de semPerguntaMuletaNoFim (nenhuma palavra nova)
+  for (const w of ['Combinado', 'Fechado', 'Beleza', 'Blz']) {
+    assert.notEqual(semPerguntaMuletaNoFim(`Me avisa. ${w}?`), `Me avisa. ${w}?`, w);
+    assert.equal(semMuletaParaProcurarPergunta(`Me avisa, ${w}? Melhoras!`).includes('?'), false, w);
+  }
+});
+
+test('conversaJaAcabou: o paciente SÓ agradeceu — o «?» da nossa fala de antes («…chega 15 minutos antes, tá?») não deixa nada em aberto; horário oferecido ou «ok/sim» junto do obrigado, sim', () => {
+  const tag = 'Agendamento confirmado, Claudenir! Chega uns 15 minutos antes, tá? Te esperamos! 💙';
+  const com = (antes: string, p1: string, p2 = 'Obrigada') => conversaJaAcabou(conversa(['eu', antes], ['ele', p1], ['eu', DESPEDIDA_3799], ['ele', p2]));
+  assert.equal(com(tag, 'Muito obrigado'), true);
+  assert.equal(com(tag, 'Obrigada pelo atendimento'), true);
+  assert.equal(com(tag, 'Valeu 🙏'), true);
+  // junto do agradecimento há resposta/aceite → o «?» da fala de antes vale (a regra do Kommo, igual à main)
+  for (const p1 of ['Ok obrigado', 'Sim, obrigada', 'Tá bom, obrigada', 'Beleza, valeu', 'Obrigada, e o endereço?', 'Obrigada, não', '🙏', 'Ok']) assert.equal(com(tag, p1), false, p1);
+  // pergunta que pede dado, confirma dado, pede consentimento ou fecha a fala NÃO é cortesia, mesmo com «Muito obrigado» (review, 2 rodadas)
+  for (const antes of [
+    'Qual o seu nome completo?', 'Me passa seu nome completo, por favor? Qual?', 'Seu CPF?', 'Posso reservar o horário pra você, pode ser?', 'Tá bom? Me manda o nome completo, por favor. Qual o seu telefone?',
+    'Me manda seu CPF, ok?', 'Posso reservar essa vaga pra você, tá?', 'Posso te enviar o orçamento por aqui, tá?', 'Deixei anotado: Maria Silva. Certo?', 'Tudo certo? Me confirma o nome?', 'Qualquer dúvida é só chamar, né?',
+    'Te esperamos, viu?', 'Você conseguiu abrir o link https://dr.com.br/agendar?',
+  ]) assert.equal(com(antes, 'Muito obrigado'), false, antes);
+  // cortesia com MAIS TEXTO depois (a de 3799): tá? / né? / viu? e as muletas
+  for (const antes of ['Chega uns 15 minutos antes, tá? Te esperamos! 💙', 'Te esperamos, viu? Até segunda!', 'Qualquer dúvida é só chamar, né? Estamos aqui 💙', 'Qualquer coisa é só chamar, combinado? Até segunda!']) assert.equal(com(antes, 'Muito obrigado'), true, antes);
+  assert.equal(com('Chega uns 15 minutos antes, tá? Te esperamos! 💙', 'Grato'), true);
+  assert.equal(com('Chega uns 15 minutos antes, tá? Te esperamos! 💙', 'Agradeço'), true);
+  // oferta de horário na fala de antes continua valendo, mesmo com «Muito obrigado»
+  assert.equal(com('Tenho quinta às 10h livre. Quer? Tá?', 'Muito obrigado'), false);
+  assert.equal(com('Posso reservar quinta às 10h pra você, tá?', 'Obrigado'), false);
+  // sem «?» na de antes nada muda, e o que vem depois continua valendo (turno atual com conteúdo, bloco nosso com «?» de verdade)
+  assert.equal(com('Agendamento confirmado! Até segunda.', 'Muito obrigado'), true);
+  assert.equal(com(tag, 'Muito obrigado', 'Obrigada, posso levar meu irmão?'), false);
+  assert.equal(conversaJaAcabou(conversa(['eu', tag], ['ele', 'Muito obrigado'], ['eu', 'Por nada! Quer que eu veja os horários de outro dia?'], ['ele', 'Obrigada'])), false);
+});
+
+test('conversaJaAcabou: o «?» de um link (mapa da confirmação) não é pergunta — nas regras 2 e 4', () => {
+  const mapa = 'Como chegar: https://www.google.com/maps/search/?api=1&query=Rua+C%2C+455-A';
+  // regra 4: a confirmação do agendamento traz o mapa; o paciente só agradeceu e a Sofia só se despediu
+  assert.equal(conversaJaAcabou(conversa(['eu', `Agendamento confirmado, Claudenir! ${mapa}\nChega uns 15 minutos antes, tá? Te esperamos! 💙`], ['ele', 'Muito obrigado'], ['eu', DESPEDIDA_3799], ['ele', 'Obrigada'])), true);
+  assert.equal(conversaJaAcabou(conversa(['eu', `Seu endereço: ${mapa}`], ['ele', 'Ok obrigada'], ['eu', DESPEDIDA], ['ele', 'Tá bem'])), true);
+  assert.equal(conversaJaAcabou(conversa(['eu', RECADO], ['ele', 'Ok obrigada'], ['eu', 'Por nada! Qualquer coisa é só chamar. https://maps.example.com/search/?api=abc&query=Rua'], ['ele', 'Tá bem'])), false, 'regra 2: link com «?» na nossa despedida segue barrando, como na main');
+  assert.equal(conversaJaAcabou(conversa(['eu', RECADO], ['ele', 'Ok obrigada'], ['eu', `Por nada! Qualquer coisa é só chamar. ${mapa}`], ['ele', 'Tá bem'])), false, 'número no link: igual à main');
+  // a pergunta colada no link (com emoji, aspas) continua pergunta, na regra 2 e na 4
+  for (const fim of ['https://dr.com.br/agendar?', 'https://dr.com.br/agendar?💙', '("https://dr.com.br/agendar?")']) {
+    assert.equal(conversaJaAcabou(conversa(['eu', RECADO], ['ele', 'Ok obrigada'], ['eu', `Por nada! Conseguiu abrir ${fim}`], ['ele', 'Tá bem'])), false, fim);
+    assert.equal(conversaJaAcabou(conversa(['eu', `Conseguiu abrir ${fim}`], ['ele', 'Ok obrigada'], ['eu', DESPEDIDA], ['ele', 'Tá bem'])), false, fim);
+  }
+  // pergunta de verdade junto do link continua pergunta
+  assert.equal(conversaJaAcabou(conversa(['eu', RECADO], ['ele', 'Ok obrigada'], ['eu', `Por nada! ${mapa} Qual o seu nome?`], ['ele', 'Tá bem'])), false);
+  assert.equal(conversaJaAcabou(conversa(['eu', `Seu endereço: ${mapa} Qual o seu nome?`], ['ele', 'Muito obrigado'], ['eu', DESPEDIDA_3799], ['ele', 'Obrigada'])), false);
+});
+
+// sênior, 12/12 (1ª reprovação do #812): sondas com texto inventado — o ramo calava paciente que ainda precisava de algo
+test('conversaJaAcabou: o «?» se procura MENSAGEM POR MENSAGEM — duas mensagens nossas seguidas não viram «mais texto depois»', () => {
+  const F = (nossa: boolean, texto: string, min: number) => ({ nossa, texto, em: new Date(h0.getTime() + min * 60_000) });
+  // regra 2: pedido com muleta na 1ª mensagem, «Melhoras!» na 2ª
+  assert.equal(conversaJaAcabou([F(true, 'Tudo certo por aqui.', 0), F(false, 'Muito obrigado', 1), F(true, 'Por nada! Me manda seu CPF aqui, combinado?', 2), F(true, 'Melhoras! 💙', 2.1), F(false, 'Tá bem', 3)]), false);
+  // regra 4: «tá?» no fim da 1ª mensagem, «Te esperamos!» na 2ª
+  assert.equal(conversaJaAcabou([F(true, 'Posso reservar essa vaga pra você, tá?', 0), F(true, 'Te esperamos!', 0.1), F(false, 'Muito obrigado', 1), F(true, 'Por nada! Até mais 💙', 2), F(false, 'Obrigada', 3)]), false);
+  // a conversa 3799 (muleta e cortesia DENTRO da mesma mensagem) continua calando, mesmo em duas mensagens
+  assert.equal(conversaJaAcabou([F(true, 'Agendado! Chega uns 15 minutos antes, tá? Te esperamos! 💙', 0), F(true, 'Como chegar: https://x.com/maps/?api=1', 0.1), F(false, 'Muito obrigado', 1), F(true, DESPEDIDA_3799, 2), F(false, 'Obrigada', 3)]), true);
+});
+
+test('conversaJaAcabou: a muleta da regra 2 só vale depois de um agradecimento PURO — «Sim»/«Ok obrigada» antes aceitou uma proposta e o «Ok» seguinte merece resposta', () => {
+  const c = (p1: string, nossa: string, turno = 'Ok') => conversaJaAcabou(conversa(['eu', 'Consegui encaixar você.'], ['ele', p1], ['eu', nossa], ['ele', turno]));
+  for (const p1 of ['Sim', 'Ok', 'Ok obrigada', 'Sim, obrigada', 'Beleza, valeu']) assert.equal(c(p1, 'Posso confirmar então, combinado? Assim garanto a vaga.'), false, p1);
+  assert.equal(c('Muito obrigado', 'Por nada! Qualquer coisa é só chamar, combinado? Melhoras 💙', 'Obrigada'), true);
+  // sem muleta, a regra 2 de sempre (a main)
+  assert.equal(c('Ok obrigada', 'Por nada! Qualquer coisa é só chamar 💙'), true);
+});
+
+test('conversaJaAcabou: «tá/né/viu» é cortesia só DEPOIS DE VÍRGULA — no começo de frase é pergunta', () => {
+  const c = (antes: string) => conversaJaAcabou(conversa(['eu', antes], ['ele', 'Muito obrigado'], ['eu', 'Por nada! Até mais 💙'], ['ele', 'Obrigada']));
+  for (const antes of ['Oi! Viu? Te mandei o orçamento acima', 'Tá? Me confirma o nome depois', 'Né? Te mando amanhã']) assert.equal(c(antes), false, antes);
+  assert.equal(c('Chega uns 15 minutos antes, tá? Te esperamos! 💙'), true);
+  assert.equal(c('Te esperamos, viu? Até segunda!'), true);
 });

@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { CSS_APARENCIA_WA, LOGICA_APARENCIA_JS, LOGO_DD_BASE64, logicaAparenciaJs } from './chatwoot-aparencia-wa.js';
 import { CSS_MODO_WHATSAPP, modoWhatsappJs } from './chatwoot-modo-whatsapp.js';
 import { CSS_TEMA } from './chatwoot-aparencia-tema.js';
+import { tipoDaMensagemJs } from './chatwoot-rotulo-robo.js';
 import { CSS_PC } from './chatwoot-aparencia-pc.js';
 
 const P = 'html[data-dd-wap][data-dd-wa]';
@@ -34,7 +35,8 @@ function vmLogica() {
     rabos(i: Array<{ dir: string; dia?: boolean }>): boolean[];
     canal(t: unknown): string; agrupar(c: unknown): { zap: number[]; ig: number[]; fb: number[] }; pastaSemTreinamento(p: unknown, c: unknown, zap?: number[]): { custom_filter: { name: string; filter_type: string; query: { payload: Array<Record<string, unknown>> } } } | null; pasta(ids: number[]): { custom_filter: { name: string; filter_type: string; query: { payload: Array<Record<string, unknown>> } } };
     fonePt(t: unknown): string; ehIos(ua: unknown, plat: unknown, toques: unknown): boolean;
-    fechado(l: unknown): boolean; naoLidas(l: unknown, g: unknown): { zap: number; ig: number; fb: number }; ehIA(r: unknown): boolean; rotuloN(n: number): string; resumoNota(t: unknown): string; ativo(c: string, caminho: string, pastaId: number | null, ids: number[]): boolean; claroCss(p: Array<[string, unknown]>): string;
+    visto(m: unknown): string; reacoes(ms: unknown): { alvos: Record<string, string>; soltas: Record<string, number> }; rotuloN(n: number): string;
+    fechado(l: unknown): boolean; naoLidas(l: unknown, g: unknown): { zap: number; ig: number; fb: number }; ehIA(r: unknown): boolean; ultimaMsg(c: unknown): unknown; nomeCurto(n: unknown): string; quemMandou(m: unknown, tipo?: unknown): { lado: string; nome: string; st?: string } | null; rotuloN(n: number): string; resumoNota(t: unknown): string; ativo(c: string, caminho: string, pastaId: number | null, ids: number[]): boolean; claroCss(p: Array<[string, unknown]>): string;
     ICONES: Record<string, Array<[string, Record<string, string>]>>; NOMES: Record<string, string>; DICAS: Record<string, string>;
   };
 }
@@ -325,16 +327,16 @@ test('APARÊNCIA lógica (trilho): fechado = menos de 100 px; o canal ativo é o
   assert.equal(L.ativo('zap', '/app/accounts/1/dashboard', 5, [1]), false);
 });
 
-test('APARÊNCIA lógica (menu claro e ícones): as variáveis do tema claro viram UMA regra no escopo do visual; os 4 ícones e nomes estão completos', () => {
+test('APARÊNCIA lógica (menu claro e ícones): as variáveis do tema claro viram UMA regra no escopo do visual; os 5 ícones e nomes estão completos (com «Grupos»)', () => {
   const r = L.claroCss([['--slate-1', ' 252 252 253 '], ['--vazia', ''], ['--nula', null], ['--slate-12', '32 32 32']]);
   assert.equal(r, 'html[data-dd-wap][data-dd-wa] aside.bg-n-background.z-40.dark{--slate-1:252 252 253;--slate-12:32 32 32}');
   assert.equal(L.claroCss([]), '', 'sem variáveis: nenhuma regra');
   assert.equal(L.claroCss([['--x', '']]), '');
   assert.ok(r.startsWith(P + ' '), 'escopo do visual: «Atual» não é tocado');
-  assert.deepEqual(Object.keys(L.ICONES).sort(), ['fb', 'ia', 'ig', 'zap']);
+  assert.deepEqual(Object.keys(L.ICONES).sort(), ['fb', 'gr', 'ia', 'ig', 'zap']);
   for (const [c, ds] of Object.entries(L.ICONES)) { assert.ok(ds.length > 0, c); for (const d of ds) assert.ok(['path', 'rect', 'circle'].includes(d[0]) && Object.keys(d[1]).length > 0, c); }
-  assert.deepEqual(L.NOMES, { zap: 'WhatsApp', ig: 'Instagram', fb: 'Facebook', ia: 'Sofia' });
-  assert.deepEqual(Object.keys(L.DICAS).sort(), ['fb', 'ia', 'ig', 'zap']);
+  assert.deepEqual(L.NOMES, { zap: 'WhatsApp', gr: 'Grupos', ig: 'Instagram', fb: 'Facebook', ia: 'Sofia' });
+  assert.deepEqual(Object.keys(L.DICAS).sort(), ['fb', 'gr', 'ia', 'ig', 'zap']);
   assert.ok(!LOGICA_APARENCIA_JS.includes('`') && !LOGICA_APARENCIA_JS.includes('${'), 'sem crase nem interpolação: o texto vai dentro de outro String.raw');
 });
 
@@ -349,7 +351,7 @@ test('APARÊNCIA CSS (lista arejada): cartão de 90 px, nome 16 px, mensagem 14 
   assert.ok(corpo(doSeletor('> div.py-3 > div.absolute{')[0]!).includes('top:15px!important'), 'hora e cronômetro no topo à direita');
   // a divisória some no hover/ativo: a regra do «ativo» TAMBÉM está no escopo (antes tinha «.active» fora do html[...])
   for (const l of regras) for (const s of separar(seletores(l))) if (s.includes('.active')) assert.ok(s.trim().startsWith(P), s);
-  const ult = regras.filter((l) => seletores(l).includes('[data-wap-ult]'));
+  const ult = regras.filter((l) => seletores(l).includes('[data-wap-ult]') && !seletores(l).includes(':not([data-wap-ult])'));
   assert.equal(ult.length, 2);
   assert.ok(ult.some((l) => corpo(l) === 'display:none!important') && ult.some((l) => corpo(l).includes('content:attr(data-wap-ult)')));
 });
@@ -643,4 +645,146 @@ test('APARÊNCIA CSS (trilho, 11/12): Contatos/Relatórios do Chatwoot no trilho
   assert.ok(zera && /position:static!important/.test(corpo(zera)) && /background:none!important/.test(corpo(zera)) && /width:auto!important/.test(corpo(zera)), 'o ::after do nome não herda a bolinha');
   const bolinha = regras.find((l) => seletores(l).trim() === `${conta}::before`);
   assert.ok(bolinha && /content:""/.test(corpo(bolinha)) && /background:#DC2626/.test(corpo(bolinha)), 'a bolinha vermelha no ::before');
+});
+
+test('PÍLULA DA CONSULTA PERDIDA: a cor vence a regra que pinta todo filho da linha do cabeçalho de cinza com !important (seletor mais específico, e a cor é a aprovada)', () => {
+  const geral = regras.find((l) => separar(seletores(l)).some((s) => s.trim() === `${P} [data-wap-cab] .conversation--header--actions *`))!;
+  assert.ok(geral && corpo(geral).includes('color:var(--wa-sub)!important'), 'a regra geral existe e usa !important');
+  const da = (tom: string) => regras.find((l) => seletores(l).trim() === `${P} [data-wap-cab] .conversation--header--actions [data-dd-wa-sit-pilula][data-tom="${tom}"]`)!;
+  assert.equal(corpo(da('vermelho')), 'color:#b42318!important'); assert.equal(corpo(da('ambar')), 'color:#9a5b00!important');
+  // especificidade (ids, classes+atributos+pseudo, tipos): o seletor da pílula tem MAIS classes/atributos que o do «*», com o mesmo !important
+  const peso = (sel: string) => ({ attrs: (sel.match(/\[[^\]]+\]|\.[\w-]+/g) ?? []).length, tipos: (sel.replace(/\[[^\]]+\]|\.[\w-]+/g, ' ').match(/(^|[\s>+~])[a-z][\w-]*/gi) ?? []).length });
+  const g = peso(`${P} [data-wap-cab] .conversation--header--actions *`), v = peso(seletores(da('vermelho')).trim());
+  assert.ok(v.attrs > g.attrs, `a pílula (${v.attrs} atributos/classes) pesa mais que a regra geral (${g.attrs})`);
+});
+
+test('QUEM MANDOU a última (João, 15/12; revisão do sênior no #802): a MESMA regra do rótulo do balão — Sofia (robô ou conector com a marca), Robô (régua, espera da demora, conector do kit), 1º nome da equipe, Celular; CSAT, nota e autor desconhecido = nada', () => {
+  // eslint-disable-next-line @typescript-eslint/no-implied-eval
+  const tipo = new Function('return ' + tipoDaMensagemJs({} as NodeJS.ProcessEnv))() as (m: unknown) => unknown;
+  const q = (m: unknown) => L.quemMandou(m, tipo);
+  assert.deepEqual(q({ message_type: 0, sender: { type: 'contact', name: 'Fulano' } }), { lado: 'paciente', nome: '' });
+  assert.deepEqual(q({ message_type: 1, sender: { type: 'agent_bot', name: 'Sofia' } }), { lado: 'ia', nome: 'Sofia', st: '' });
+  assert.deepEqual(q({ message_type: 1, sender: { type: 'user', id: 2, name: '🤖 Robô automático' }, content_attributes: { dd_sofia: true } }), { lado: 'ia', nome: 'Sofia', st: '' }, 'a Sofia publicada pelo conector (com a marca) é a Sofia, não o robô');
+  assert.deepEqual(q({ message_type: 1, sender: { type: 'agent_bot', name: 'Sofia' }, content_attributes: { demora_espera: true } }), { lado: 'nos', nome: 'Robô', st: '' }, 'a espera fixa da demora é mensagem automática, mesmo saindo pelo robô');
+  assert.deepEqual(q({ message_type: 1, sender: { type: 'user', id: 987, name: 'Conector Unidade Teste' } }), { lado: 'nos', nome: 'Robô', st: '' }, 'o conector do kit de nova clínica, sem marca, é o robô');
+  assert.deepEqual(q({ message_type: 1, sender: { type: 'user', id: 2, name: '🤖 Robô automático' }, additional_attributes: { template_params: { name: 'lembrete' } } }), { lado: 'nos', nome: 'Robô', st: '' }, 'modelo da régua');
+  assert.deepEqual(q({ message_type: 1, sender: { type: 'user', name: 'Maria Teste da Silva', available_name: 'Maria Teste' } }), { lado: 'nos', nome: 'Maria', st: '' });
+  assert.deepEqual(q({ message_type: 1, sender: { type: 'user', name: 'Dra. Fulana Teste' } }), { lado: 'nos', nome: 'Dra. Fulana', st: '' }, 'o título fica com o nome');
+  assert.deepEqual(q({ message_type: 1, sender: { type: 'user', name: 'Ana Celular Teste' } }), { lado: 'nos', nome: 'Ana', st: '' }, '«celular» no meio do nome não vira «Celular»');
+  assert.deepEqual(q({ message_type: 1, sender: { type: 'user', name: '📱 Celular da unidade' } }), { lado: 'nos', nome: 'Celular', st: '' });
+  assert.deepEqual(q({ message_type: 1, content_attributes: { external_echo: true } }), { lado: 'nos', nome: 'Celular', st: '' }, 'eco do WhatsApp do aparelho, sem remetente');
+  assert.deepEqual(q({ message_type: 3, sender: { type: 'user', name: 'Bia' } }), { lado: 'nos', nome: 'Bia', st: '' }, 'modelo mandado por uma pessoa é da pessoa');
+  assert.equal(q({ message_type: 3, content: 'Avalie o atendimento' }), null, 'CSAT (sem remetente, sem marca): sem prefixo');
+  assert.equal(q({ message_type: 1 }), null, 'autor desconhecido não se inventa');
+  assert.deepEqual(q({ message_type: 1, status: 'failed', sender: { type: 'agent_bot', name: 'Sofia' } }), { lado: 'ia', nome: 'Sofia', st: 'falhou' }, 'a que falhou não leva ✓✓');
+  assert.deepEqual(q({ message_type: 1, status: 'progress', sender: { type: 'user', name: 'Bia' } }), { lado: 'nos', nome: 'Bia', st: 'enviando' });
+  assert.equal(q({ message_type: 1, private: true, sender: { type: 'user', name: 'Bia' } }), null, 'nota interna tem o resumo próprio');
+  assert.equal(q({ message_type: 2 }), null);
+  assert.equal(q(null), null);
+  assert.equal(L.quemMandou({ message_type: 1, sender: { type: 'agent_bot', name: 'Sofia' } }), null, 'sem a regra do rótulo, não chuta');
+  const u = L.ultimaMsg;
+  const pub = { id: 1, message_type: 0, created_at: 100 }, ativ = { id: 2, message_type: 2, created_at: 200 };
+  assert.equal(u({ messages: [pub, ativ] }), pub, 'mensagem de sistema não conta');
+  assert.deepEqual(u({ messages: [ativ], last_non_activity_message: { id: 9, message_type: 1, created_at: 50 } }), { id: 9, message_type: 1, created_at: 50 }, 'sem nenhuma carregada, vale a da lista');
+  const nova = { id: 9, message_type: 1, created_at: 300 };
+  assert.equal(u({ messages: [pub, ativ], last_non_activity_message: nova }), nova, 'como o getLastMessage do Chatwoot: a da lista é mais nova que as carregadas, vale ela');
+  assert.equal(u({ messages: [pub], last_non_activity_message: { id: 0, message_type: 1, created_at: 90 } }), pub, 'a carregada mais nova ganha');
+  assert.equal(u({ messages: [pub], last_non_activity_message: { id: 1, message_type: 0, created_at: 100 } }), pub, 'empate: a carregada');
+  assert.equal(u({}), null);
+  assert.equal(u(null), null);
+});
+
+test('QUEM MANDOU (CSS): a nossa leva «✓✓ nome:» desenhado do atributo; a flecha do Chatwoot sai só aí; a do paciente fica escura; a linha com resumo de nota não muda', () => {
+  const R = `${P} .conversations-list .relative.flex.items-start > div.py-3 > div.leading-6`;
+  assert.ok(regras.includes(`${R}[data-wap-quem]:not([data-wap-ult]) > svg{display:none!important}`));
+  const antes = regras.find((l) => l.startsWith(`${R}[data-wap-quem]:not([data-wap-ult])::before{`));
+  assert.ok(antes && antes.includes('content:attr(data-wap-quem) ":"') && antes.includes('data:image/svg+xml'), 'nome + ✓✓');
+  assert.ok(regras.includes(`${R}[data-wap-pac]:not([data-wap-ult]){color:var(--wa-txt)!important}`));
+  assert.ok(regras.every((l) => !l.includes('data-wap-quem') || l.includes(':not([data-wap-ult])')), 'nunca briga com o resumo da nota');
+  const st = regras.find((l) => l.startsWith(`${R}[data-wap-quem][data-wap-quem-st]:not([data-wap-ult])::before{`));
+  assert.ok(st && st.includes('background:none') && st.includes('padding-left:0'), 'falhou/enviando: sem o ✓✓');
+  const falhou = regras.find((l) => l.startsWith(`${R}[data-wap-quem][data-wap-quem-st="falhou"]:not([data-wap-ult])::before{`));
+  assert.ok(falhou && falhou.includes('content:"⚠ " attr(data-wap-quem) ":"'), 'a que falhou ganha o ⚠');
+});
+
+test('VISTO (regra pura): só a mensagem que SAIU tem visto (read / delivered / sent); entrada, nota interna, falha e «enviando» não', () => {
+  const m = (message_type: number, status: string, extra: object = {}) => ({ message_type, status, ...extra });
+  assert.equal(L.visto(m(1, 'read')), 'read');
+  assert.equal(L.visto(m(1, 'delivered')), 'delivered');
+  assert.equal(L.visto(m(1, 'sent')), 'sent');
+  assert.equal(L.visto(m(3, 'read')), 'read', 'o modelo (template) também saiu');
+  assert.equal(L.visto(m(0, 'read')), '', 'a do paciente não tem visto');
+  assert.equal(L.visto(m(1, 'read', { private: true })), '', 'nota interna não tem visto');
+  assert.equal(L.visto(m(1, 'failed')), '');
+  assert.equal(L.visto(m(1, 'progress')), '');
+  assert.equal(L.visto(m(2, 'read')), '', 'atividade');
+  assert.equal(L.visto(null), '');
+  assert.equal(L.visto(undefined), '');
+});
+
+test('REAÇÕES (regra pura): só o PACIENTE (entrada) e o eco do celular da clínica reagem; 1–2 emojis respondendo a outra mensagem, sem anexo; a última de cada lado troca a anterior; resposta da equipe pelo Atende, texto, símbolo comum, nota e emoji sem alvo não contam', () => {
+  const r = (id: number, content: unknown, alvo: unknown, extra: Record<string, unknown> = {}) => ({ id, message_type: 0, content, content_attributes: alvo === undefined ? {} : { in_reply_to: alvo }, ...extra });
+  const x = L.reacoes([
+    r(11, '👍', 10), r(12, '❤️', 10), r(13, '😂', 10),               // o paciente reagiu 3 vezes ao 10: vale só a última
+    r(14, '👍🏽', 20), r(15, '👨‍👩‍👧', 30),                             // tom de pele e família (ZWJ) são 1 emoji cada
+    r(16, '🙏', 40, { message_type: 1, content_attributes: { in_reply_to: 40, external_echo: true } }), // eco do celular da clínica: reação da equipe
+    r(17, '👍', 40),                                                    // e o paciente também reagiu ao 40: aparecem as duas
+    r(18, '👍', 50, { message_type: 1 }),                               // a equipe RESPONDE «👍» citando pelo Atende: é mensagem, não reação
+    r(19, 'ok 👍', 60), r(20, '👍', undefined), r(21, '👍', 70, { private: true }), r(22, '👍', 80, { attachments: [{ id: 1 }] }),
+    r(23, '👍👍👍', 90), r(24, '©', 100), r(25, '™️', 100), r(26, '', 110), r(27, null, 110),
+  ]);
+  assert.deepEqual(x.alvos, { 10: '😂', 20: '👍🏽', 30: '👨‍👩‍👧', 40: '👍🙏' });
+  assert.deepEqual(x.soltas, { 11: 10, 12: 10, 13: 10, 14: 20, 15: 30, 16: 40, 17: 40 }, 'as reações trocadas também somem do balão (o selo mostra só a última)');
+  assert.deepEqual(L.reacoes(undefined), { alvos: {}, soltas: {} });
+  assert.deepEqual(L.reacoes([null, 1]), { alvos: {}, soltas: {} }, 'lixo na lista não derruba');
+});
+
+test('VISTO + ÁUDIO + REAÇÃO + BOLINHA (CSS do modo WhatsApp): azul #53bdeb só no lido; ✓ cinza no que só saiu; bolinha nativa #25d366; selo da reação no ::before do balão (o ::after é do rabinho) e só sob o prefixo do modo', () => {
+  const PV = `${P} .conversations-list .relative.flex.items-start > div.py-3 > div.leading-6`;
+  const acha = (sel: string) => regras.find((l) => seletores(l) === sel);
+  const azul = acha(`${PV}[data-wap-quem][data-wap-tk="read"]:not([data-wap-ult]):not([data-wap-quem-st])::before`);
+  const um = acha(`${PV}[data-wap-quem][data-wap-tk="sent"]:not([data-wap-ult]):not([data-wap-quem-st])::before`);
+  assert.ok(azul && decodeURIComponent(corpo(azul)).includes('#53bdeb') && decodeURIComponent(corpo(azul)).includes('M11.07.65') && decodeURIComponent(corpo(azul)).includes('m3.9 0'), 'lido: ✓✓ azul (os dois tracinhos)');
+  assert.ok(um && decodeURIComponent(corpo(um)).includes('#8696a0') && !decodeURIComponent(corpo(um)).includes('m3.9 0'), 'só saiu: ✓ cinza, um tracinho');
+  // entregue = o ✓✓ cinza de sempre (nenhuma regra nova para «delivered» com nome)
+  assert.ok(!regras.some((l) => seletores(l).includes('[data-wap-tk="delivered"]')), 'entregue fica com o ✓✓ cinza que já existia');
+  // sem nome: só o visto no lugar da flecha nativa
+  assert.ok(acha(`${PV}[data-wap-tk]:not([data-wap-quem]):not([data-wap-ult]) > svg`)!.includes('display:none!important'));
+  assert.ok(acha(`${PV}[data-wap-tk="read"]:not([data-wap-quem]):not([data-wap-ult])::before`)!.length > 0);
+  assert.ok(acha(`${PV}[data-wap-tk="sent"]:not([data-wap-quem]):not([data-wap-ult])::before`)!.length > 0);
+  // a bolinha de não lidas é a nativa (span.bg-n-teal-9), reestilizada; nada de bolinha nova
+  const B = `${P} .conversations-list .relative.flex.items-start span.bg-n-teal-9`;
+  assert.ok(corpo(acha(B)!).includes('background:#25d366!important') && corpo(acha(B)!).includes('color:#fff!important'));
+  assert.ok(corpo(acha(`${B}[data-wap-nl]`)!).includes('font-size:0!important'));
+  assert.ok(corpo(acha(`${B}[data-wap-nl]::after`)!).includes('content:attr(data-wap-nl)'));
+  // reação: o selo mora no ::before do balão; o ::after é do rabinho e o do contêiner é a pílula do dia
+  const sel = acha(`${P} [data-bubble-name][data-wap-rx]::before`)!;
+  assert.ok(corpo(sel).includes('content:attr(data-wap-rx)') && corpo(sel).includes('background:#fff') && corpo(sel).includes('box-shadow'));
+  assert.ok(corpo(acha(`${P} .left-bubble[data-wap-rx]::before`)!).includes('left:10px') && corpo(acha(`${P} .right-bubble[data-wap-rx]::before`)!).includes('right:10px'), 'canto esquerdo no que chega, direito no que sai');
+  assert.ok(corpo(acha(`${P} [data-wap-rx-oculta]`)!).includes('display:none!important'));
+  assert.ok(!regras.some((l) => /data-wap-rx\]::after/.test(seletores(l))), 'o ::after do balão é do rabinho: o selo não o usa');
+  // o visto do BALÃO (Chatwoot pinta o lido de #7EB6FF): vira o azul do WhatsApp; o resto fica cinza
+  assert.ok(corpo(acha(`${P} .right-bubble .i-lucide-check-check[class*="7EB6FF"]`)!).includes('color:#53bdeb!important'));
+  assert.ok(corpo(acha(`${P} .right-bubble .i-lucide-check-check:not([class*="7EB6FF"]),${P} .right-bubble .i-lucide-check:not([class*="7EB6FF"])`)!).includes('color:#8696a0!important'));
+});
+
+test('SETINHA ⌄ (CSS): só com o mouse no balão; degradê da cor do balão (verde saída, branco entrada; nota privada sem setinha); é um <button> filho (o ::after do balão é do rabinho, o ::before do selo da reação)', () => {
+  const acha = (sel: string) => regras.find((l) => seletores(l) === sel);
+  const base = acha(`${P} [data-wap-seta]`)!;
+  assert.ok(corpo(base).includes('display:none') && corpo(base).includes('position:absolute') && corpo(base).includes('top:2px') && corpo(base).includes('right:3px'), 'no canto de cima à direita, escondida');
+  assert.ok(corpo(base).includes('%238696a0') && corpo(base).includes('radial-gradient(at top right,var(--wap-seta-bg,#fff)'), 'chevron cinza sobre o degradê');
+  assert.ok(corpo(acha(`${P} [data-bubble-name]:hover > [data-wap-seta]`)!).includes('display:block'));
+  assert.ok(corpo(acha(`${P} .right-bubble > [data-wap-seta]`)!).includes('--wap-seta-bg:var(--wa-out,#d9fdd3)'));
+  assert.ok(corpo(acha(`${P} .left-bubble > [data-wap-seta]`)!).includes('--wap-seta-bg:var(--wa-in,#fff)'));
+  assert.ok(!regras.some((l) => seletores(l).includes('bg-n-solid-amber') && seletores(l).includes('data-wap-seta')), 'a nota privada (amarela) não tem setinha');
+  assert.ok(!regras.some((l) => /data-wap-seta\]::(before|after)/.test(seletores(l))), 'nenhum pseudo-elemento: é um botão');
+});
+
+test('MENSAGEM APAGADA (CSS): «🚫 Esta mensagem foi apagada» (a que chega) / «🚫 Você apagou esta mensagem» (a nossa), em itálico cinza #667781; o texto do Chatwoot fica escondido; só sob o escopo do modo', () => {
+  const acha = (sel: string) => regras.find((l) => seletores(l) === sel)!;
+  assert.ok(corpo(acha(`${P} [data-wap-apagada] [data-bubble-name] .prose p`)).includes('font-size:0!important'), 'o texto «Esta mensagem foi excluída» do Chatwoot some');
+  const ele = corpo(acha(`${P} [data-wap-apagada] [data-bubble-name] .prose p::before`));
+  assert.ok(ele.includes('content:"🚫 Esta mensagem foi apagada"') && ele.includes('font-style:italic') && ele.includes('color:#667781'));
+  assert.ok(corpo(acha(`${P} [data-wap-apagada="eu"] [data-bubble-name] .prose p::before`)).includes('content:"🚫 Você apagou esta mensagem"'));
+  assert.ok(corpo(acha(`${P} [data-wap-apagada] [data-bubble-name] .prose p:not(:first-child)`)).includes('display:none!important'));
 });

@@ -53,6 +53,16 @@ test('vale o próximo de pé; sem ele, o mais recente que passou', () => {
   assert.equal(agendamentoQueVale([], '2026-11-12'), null);
 });
 
+test('desmarcado para o FUTURO vale quando não sobrou nada de pé nem passado (o cartão deixa de ser «Agendado»); de pé e passado continuam na frente', () => {
+  const futuroDesmarcado = ag({ idSchedule: 5, dayLocal: '2026-11-20', statusName: 'Desmarcado' });
+  const outroDesmarcado = ag({ idSchedule: 6, dayLocal: '2026-11-25', statusName: 'Desmarcado' });
+  assert.equal(agendamentoQueVale([outroDesmarcado, futuroDesmarcado], '2026-11-12')!.idSchedule, 5, 'o mais próximo');
+  assert.equal(agendamentoQueVale([futuroDesmarcado, ag({ idSchedule: 7, dayLocal: '2026-11-30' })], '2026-11-12')!.idSchedule, 7, 'a de pé vale mais');
+  assert.equal(agendamentoQueVale([futuroDesmarcado, ag({ idSchedule: 8, dayLocal: '2026-11-11', statusName: 'Atendido' })], '2026-11-12')!.idSchedule, 8, 'o passado vale mais (comportamento de sempre)');
+  // Remarcado e outros no futuro continuam fora (a data nova vem em outro registro)
+  assert.equal(agendamentoQueVale([ag({ idSchedule: 9, dayLocal: '2026-11-20', statusName: 'Remarcado' })], '2026-11-12'), null);
+});
+
 test('desejado e mudanças: só o que muda; hora HH:MM', () => {
   const d = desejadoDe(ag({}))!;
   assert.deepEqual(d, { data_consulta: '2026-11-13', hora_consulta: '14:30', situacao_consulta: 'Agendado', categoria_consulta: 'Avaliação' });
@@ -79,7 +89,7 @@ test('WhatsApp do cadastro: só nome igual; põe o 55; telefones distintos ficam
 test('casar: pelo telefone do cadastro (com e sem o 9); nome ambíguo ou sem cadastro não casa; nada a mudar fica de fora', () => {
   const conversas: ConversaDaCaixa[] = [
     { id: 14, telefone: '+559499745062', attrs: {}, atividade: 10 },
-    { id: 20, telefone: '+5594988887777', attrs: { data_consulta: '2026-11-13', hora_consulta: '14:30', situacao_consulta: 'Agendado', categoria_consulta: 'Avaliação', etapa: 'Agendado' }, atividade: 5 },
+    { id: 20, telefone: '+5594988887777', attrs: { data_consulta: '2026-11-13', hora_consulta: '14:30', situacao_consulta: 'Agendado', categoria_consulta: 'Avaliação', etapa: 'Agendado', qualificacao: 'Quente' }, atividade: 5 },
   ];
   const agenda = [ag({ clientName: 'Maria da Silva' }), ag({ clientName: 'Ana Souza' }), ag({ clientName: 'Duas Pessoas' }), ag({ clientName: 'Sem Cadastro' })];
   const fones: Record<string, string[] | null> = {
@@ -131,7 +141,7 @@ test('mudancas: a etapa só entra com `hoje`; casar devolve a etapa segurada (Pe
   assert.equal(mudancas({}, d).etapa, undefined, 'sem hoje, como era');
   assert.equal(mudancas({}, d, HOJE).etapa, 'Confirmado');
   assert.match(descricao(mudancas({}, d, HOJE)), /etapa = Confirmado/);
-  const cheia = { data_consulta: '2026-11-16', hora_consulta: '14:30', situacao_consulta: 'Confirmado', categoria_consulta: 'Avaliação' };
+  const cheia = { data_consulta: '2026-11-16', hora_consulta: '14:30', situacao_consulta: 'Confirmado', categoria_consulta: 'Avaliação', qualificacao: 'Quente' };
   // só a etapa faltava: a mudança é só ela
   assert.deepEqual(mudancas({ ...cheia, etapa: 'Sofia qualifica' }, d, HOJE), { etapa: 'Confirmado' });
   assert.deepEqual(mudancas({ ...cheia, etapa: 'Confirmado' }, d, HOJE), {});
@@ -242,3 +252,35 @@ test('casar: consulta de ontem Atendida com a etapa ainda Agendada grava só a e
   assert.deepEqual(f[0]!.muda, { situacao_consulta: 'Não compareceu' });
 });
 
+
+test('mudancas: consulta comercial de pé + Qualificação VAZIA → Quente; classificada fica como está; sessão, tratamento e consulta que passou não entram; sem `hoje`, como era', () => {
+  const d = desejadoDe(ag({ dayLocal: '2026-11-16', statusName: 'Agendado' }))!;
+  const base = { data_consulta: '2026-11-16', hora_consulta: '14:30', situacao_consulta: 'Agendado', categoria_consulta: 'Avaliação', etapa: 'Agendado' };
+  // a conversa 3071 da auditoria: consulta marcada pela atendente e Qualificação vazia — SÓ a qualificação falta
+  assert.deepEqual(mudancas(base, d, HOJE), { qualificacao: 'Quente' });
+  assert.match(descricao(mudancas(base, d, HOJE)), /qualificação = Quente/);
+  // quem alguém classificou (equipe ou Sofia) NÃO é sobrescrito: as duas pontas só preenchem vazio, então não brigam para sempre
+  for (const q of ['Quente', 'Frio']) assert.deepEqual(mudancas({ ...base, qualificacao: q }, d, HOJE), {}, q);
+  // o Morno (do sistema, de quando o paciente só conversou) NÃO impede o Quente de quem teve a consulta marcada pela atendente
+  assert.deepEqual(mudancas({ ...base, qualificacao: 'Morno' }, d, HOJE), { qualificacao: 'Quente' });
+  assert.deepEqual(mudancas({ ...base, qualificacao: '   ' }, d, HOJE), { qualificacao: 'Quente' }, 'só espaço é vazio');
+  // sem `hoje` (quem chama sem o relógio) não decide consulta de pé
+  assert.equal(mudancas(base, d).qualificacao, undefined);
+  // paciente em tratamento (Sessão) e consulta que já passou: a qualificação comercial não é deles
+  const sessao = desejadoDe(ag({ dayLocal: '2026-11-16', statusName: 'Agendado', categoryName: 'Sessão' }))!;
+  assert.equal(mudancas({ ...base, categoria_consulta: 'Sessão' }, sessao, HOJE).qualificacao, undefined);
+  assert.equal(mudancas({ ...base, funil: 'Tratamento' }, d, HOJE).qualificacao, undefined);
+  const passou = desejadoDe(ag({ dayLocal: '2026-11-10', statusName: 'Agendado' }))!;
+  assert.equal(mudancas({ ...base, data_consulta: '2026-11-10' }, passou, HOJE).qualificacao, undefined);
+  // Frio/Perdido com consulta de pé (a conversa 3084: a etapa fica segurada): NÃO ganham «Quente» (ficaria «Frio e Quente»); Compareceu/Fechou/Pós-consulta idem
+  for (const etapa of ['Frio', 'Perdido', 'Compareceu', 'Fechou', 'Pós-consulta']) assert.equal(mudancas({ ...base, etapa }, d, HOJE).qualificacao, undefined, etapa);
+  // as que a agenda PROMOVE a Agendado (Sofia qualifica, sem etapa) ganham Quente junto
+  assert.deepEqual(mudancas({ ...base, etapa: 'Sofia qualifica' }, d, HOJE), { etapa: 'Agendado', qualificacao: 'Quente' });
+  // chave de desligar
+  process.env.CHATWOOT_SOFIA_CAMPOS_DO_CARTAO = '0';
+  try {
+    assert.equal(mudancas(base, d, HOJE).qualificacao, undefined);
+  } finally {
+    delete process.env.CHATWOOT_SOFIA_CAMPOS_DO_CARTAO;
+  }
+});

@@ -124,7 +124,8 @@ function temEtiqueta(lead: Cartao, ...nomes: string[]): boolean {
   return nomes.some((n) => tags.includes(n));
 }
 
-function optOut(lead: Cartao): boolean {
+/** O cartão diz «não contatar»: etiqueta (NO_FOLLOW_UP, NAO_PERTURBAR, BLOQUEADO_WHATSAPP, Fluxo · Opt-out WhatsApp) ou o campo «✓ Opt-out WhatsApp» = Sim. Também lido pela régua da Sofia (`follow-up-trava-final.ts`). */
+export function optOut(lead: Cartao): boolean {
   if (temEtiqueta(lead, ...NAO_CONTATAR)) return true;
   return /^\s*sim\s*$/i.test(String(valor(lead, CAMPO.OPT_OUT) ?? ''));
 }

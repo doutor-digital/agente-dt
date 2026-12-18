@@ -1,0 +1,329 @@
+/**
+ * O QUE A SOFIA GRAVA NO CARTÃO DO CRM — auditoria de 17/12/2026 (Parauapebas, conta 1, 46 conversas em 72 h) e o conserto aprovado pelo João («pode corrigir!»).
+ *
+ * O que a auditoria achou, e onde cada achado é consertado:
+ *  1. QUALIFICAÇÃO preenchida em 1 de 46: `registrar_qualificacao` era facultativa e o modelo quase não a chamava (0 em 77 turnos com rastro em 21 dias). Agora o SISTEMA decide ao
+ *     fim de cada rodada (`qualificacaoDoTurno`, abaixo), sem depender de o modelo lembrar; a ferramenta segue valendo para o JULGAMENTO dele («não tenho interesse agora» = Frio).
+ *  2. RETOMAR EM: a Sofia não tinha como guardar «só em janeiro»; e a conversa 3084 ficou em Frio com consulta marcada e Frio sem motivo. `mover_etapa` ganhou `retomar_em`,
+ *     Frio exige motivo da lista da conta e Frio/Perdido são RECUSADOS com consulta de pé (`consultaDePe`, `validarRetorno`).
+ *  3. NOME: ver `chatwoot-nome-formato.ts` (provisório, normalização, lastro) e a ferramenta `registrar_nome_do_paciente`.
+ *  4. CIDADE, QUEIXA, IDADE: 0% porque o prompt dizia que não existia ferramenta. `registrar_dados_do_paciente` grava CIDADE e IDADE no CONTATO (são da pessoa; na conta do Trauma a chave
+ *     `cidade` já existe no contato) e a QUEIXA na CONVERSA (é do episódio; `queixa` já está no molde do «cartão enxuto» da etapa «Sofia qualifica»).
+ *
+ * Esta é a ÚNICA fonte dos critérios. Nada aqui reconhece fala do paciente por lista de palavras: os sinais são ESTRUTURAIS (agenda, ferramentas chamadas, etapa, quantas vezes ele escreveu)
+ * e o julgamento de linguagem é do modelo, por ferramenta. O que o modelo traz é conferido contra o que o paciente escreveu (`nomeTemLastroNasFalas`: não reconhece, só impede invenção).
+ *
+ * Chave: `CHATWOOT_SOFIA_CAMPOS_DO_CARTAO=0` desliga tudo isto (as ferramentas novas recusam e a qualificação do sistema não grava). Padrão: ligado.
+ */
+import { z } from 'zod';
+import { DynamicStructuredTool } from '@langchain/core/tools';
+import { logger } from './logger.js';
+import { texto, type PortaDoChatwoot } from './chatwoot-porta.js';
+import { nomeParaGravar, nomeTemLastroNasFalas, normalizarNome, numeroTemLastroNasFalas } from './chatwoot-nome-formato.js';
+import { NOTA_DO_NOME_DE_OUTRA_PESSOA, nomeProvisorio, podeGravarONome, anotarGravacaoDoNome, LIMITE_DE_GRAVACOES, type ControleDoNome, NOTA_DO_NOME } from './chatwoot-nome-do-paciente.js';
+import { soODigitado } from './chatwoot-leitura-de-anexo.js';
+import type { Estado } from './automacoes-estado.js';
+
+export const camposDoCartaoLigado = (env: NodeJS.ProcessEnv = process.env): boolean => String(env.CHATWOOT_SOFIA_CAMPOS_DO_CARTAO ?? '').trim() !== '0';
+/**
+ * A Sofia pode gravar `retomar_em` (paciente que adiou)? `CHATWOOT_SOFIA_RETOMAR_EM=0` tira só isto: o `retomar_em` preenchido entra na régua do CRM («em espera»: a 2ª retomada sai ~3 dias depois da data),
+ * então quem quiser medir antes de deixar a Sofia preenchê-lo desliga aqui, sem perder o resto. Padrão: ligado.
+ */
+export const retornoDaSofiaLigado = (env: NodeJS.ProcessEnv = process.env): boolean => camposDoCartaoLigado(env) && String(env.CHATWOOT_SOFIA_RETOMAR_EM ?? '').trim() !== '0';
+
+// ── consulta de pé ─────────────────────────────────────────────────────────────────────────────────
+
+/** Situações em que a consulta gravada no cartão NÃO está mais de pé. */
+const SITUACOES_SEM_CONSULTA: ReadonlySet<string> = new Set(['Desmarcado', 'Atendido', 'Não compareceu', 'Remarcado']);
+
+/**
+ * O cartão tem uma consulta de pé? `data_consulta` de hoje em diante (AAAA-MM-DD na unidade) e situação que não seja desmarcada, atendida, falta ou remarcada.
+ * Situação vazia com data futura conta como de pé (o campo pode ter sido preenchido à mão): errar para este lado só impede um Frio, nunca o cria.
+ */
+export function consultaDePe(attrs: Record<string, unknown> | null | undefined, hoje: string): boolean {
+  const data = texto(attrs?.data_consulta).slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(data) || data < hoje) return false;
+  return !SITUACOES_SEM_CONSULTA.has(texto(attrs?.situacao_consulta));
+}
+
+// ── qualificação ───────────────────────────────────────────────────────────────────────────────────
+
+export type Temperatura = 'Quente' | 'Morno' | 'Frio';
+
+/** Etapas em que a conversa já é de quem marcou: a qualificação, se vazia, é Quente. */
+const ETAPAS_DE_CONSULTA_MARCADA: ReadonlySet<string> = new Set(['Agendado', 'Confirmado']);
+
+/**
+ * As etapas em que o SISTEMA qualifica: o funil comercial ABERTO, até a consulta marcada. Fora dele (Compareceu, Fechou, Pós-consulta, Frio, Perdido) a Qualificação é história ou
+ * decisão de quem fechou o caso: nem Morno em Fechou, nem Quente em Perdido/Frio (a conversa 3084: Frio com consulta ficaria «Frio e Quente»).
+ */
+const ETAPAS_QUE_QUALIFICAM: ReadonlySet<string> = new Set(['', 'Novo lead', 'Sofia qualifica', 'Esperando humano', 'Resgate', 'Agendado', 'Confirmado']);
+export const etapaQualifica = (etapa: string): boolean => ETAPAS_QUE_QUALIFICAM.has(etapa);
+
+/** Categorias da consulta que são do paciente em TRATAMENTO (sessões): a qualificação comercial não é delas. */
+const CATEGORIAS_DE_TRATAMENTO: ReadonlySet<string> = new Set(['Sessão', 'Retorno após tratamento']);
+
+/**
+ * Com consulta marcada, a qualificação de agora deixa o sistema gravar «Quente»? Vazia ou «Morno» sim (o paciente falou 2 vezes → Morno do sistema; dias depois a atendente marca → Quente);
+ * «Frio» não (julgamento de quem esfriou: fica como está) e «Quente» já é. Mesma regra nos 4 caminhos: rodada da Sofia, agenda da franquia, «Cadastrar e agendar» e menu/quadro da equipe.
+ */
+export const podeVirarQuenteComConsulta = (atual: unknown): boolean => ['', 'Morno'].includes(texto(atual));
+
+/** O cartão é de um lead do funil COMERCIAL? Não: funil «Tratamento», etapa do tratamento preenchida ou consulta de Sessão / Retorno após tratamento. */
+export function ehDoFunilComercial(attrs: Record<string, unknown> | null | undefined): boolean {
+  if (texto(attrs?.funil) === 'Tratamento' || texto(attrs?.etapa_tratamento) !== '') return false;
+  return !CATEGORIAS_DE_TRATAMENTO.has(texto(attrs?.categoria_consulta));
+}
+
+export interface SinaisDaQualificacao {
+  /** a qualificação gravada AGORA no cartão ('' = vazia) */
+  atual: string;
+  /** a etapa do cartão AGORA (papel) */
+  etapa: string;
+  /** o cartão tem consulta de pé (`consultaDePe`) ou a rodada marcou uma */
+  consultaMarcada: boolean;
+  /** a Sofia consultou horários NESTA rodada E a ferramenta devolveu horários de verdade (o paciente quis ver dia e hora): sinal estrutural do passo da ferramenta, não texto */
+  consultouHorarios: boolean;
+  /** o cartão é do funil comercial (`ehDoFunilComercial`) */
+  funilComercial: boolean;
+  /** em quantos TURNOS o paciente falou (`turnosDoPaciente`): mensagens seguidas contam como uma */
+  turnosDoPaciente: number;
+  /** o modelo chamou `registrar_qualificacao` ou moveu a conversa para Frio/Perdido NESTA rodada: o julgamento dele vale, o sistema não passa por cima */
+  modeloDecidiuNoTurno: boolean;
+}
+
+/** Quantos turnos do paciente fazem uma conversa «Morno» (interessado, ainda com dúvida): um só pode ser o «oi» do anúncio (que chega em 2 mensagens seguidas). */
+export const TURNOS_PARA_MORNO = 2;
+
+/** Quantas vezes o paciente FALOU na conversa: sequências de mensagens dele sem a clínica no meio contam uma vez só (o anúncio manda a frase pronta e um «oi» seguidos). */
+export function turnosDoPaciente(falas: ReadonlyArray<{ role: 'user' | 'assistant' }>): number {
+  let turnos = 0;
+  let anterior: 'user' | 'assistant' | null = null;
+  for (const f of falas) {
+    if (f.role === 'user' && anterior !== 'user') turnos++;
+    anterior = f.role;
+  }
+  return turnos;
+}
+
+/**
+ * A qualificação que o SISTEMA grava ao fim da rodada (null = não mexe). Critérios, em ordem:
+ *  0. fora do funil comercial aberto (Sessão, Tratamento, Compareceu, Pós-consulta, Fechou, Frio, Perdido) → nada;
+ *  1. o modelo decidiu nesta rodada → o sistema não mexe (o julgamento dele vale; sem briga entre dois escritores);
+ *  2. consulta marcada (de pé, ou etapa Agendado/Confirmado) → «Quente» se a qualificação está VAZIA ou «Morno» (o Morno de antes de marcar não pode impedir o Quente); «Frio» e «Quente» ficam (nunca esfria);
+ *  3. a Sofia consultou horários nesta rodada (e a ferramenta devolveu horários) → «Quente», só se está VAZIA (o «Morno» que a equipe ou o modelo pôs não sobe sozinho);
+ *  4. o paciente falou em `TURNOS_PARA_MORNO` turnos ou mais e a qualificação está vazia → «Morno».
+ * «Frio» NÃO sai do sistema: é julgamento do modelo (`mover_etapa` Frio/Perdido ou `registrar_qualificacao`). Só PREENCHE VAZIO: nunca desce, nunca sobe o que alguém pôs e nunca regrava: o ciclo seguinte sem fato novo não grava nada.
+ */
+export function qualificacaoDoTurno(s: SinaisDaQualificacao): { valor: Temperatura; porque: string } | null {
+  if (!s.funilComercial || !etapaQualifica(s.etapa)) return null;
+  if (s.modeloDecidiuNoTurno) return null;
+  // consulta marcada: «Quente» se vazia OU «Morno» (o Morno de dias antes, do sistema ou da equipe, não pode impedir o Quente de quem marcou); «Frio» e «Quente» ficam
+  if (podeVirarQuenteComConsulta(s.atual) && (s.consultaMarcada || ETAPAS_DE_CONSULTA_MARCADA.has(s.etapa))) return { valor: 'Quente', porque: 'consulta marcada' };
+  if (s.atual) return null; // já classificada (equipe, modelo ou sistema): as outras regras só preenchem vazio
+  if (s.consultouHorarios) return { valor: 'Quente', porque: 'consultou horários' };
+  if (s.turnosDoPaciente >= TURNOS_PARA_MORNO) return { valor: 'Morno', porque: 'conversou' };
+  return null;
+}
+
+/** Quem tem consulta marcada é «Quente» e NÃO esfria: a ferramenta recusa Morno/Frio nesse caso (o paciente marcou: o interesse está provado). */
+export const contradizConsulta = (novo: string, consultaMarcada: boolean): boolean => consultaMarcada && novo !== 'Quente';
+
+// ── retorno (Frio + «Retomar em») ──────────────────────────────────────────────────────────────────
+
+/** O mais longe que a Sofia agenda um retorno (dias). «Daqui uns 90 dias» cabe com folga; data absurda do modelo, não. */
+export const LIMITE_DO_RETORNO_DIAS = 400;
+
+const dias = (iso: string): number => Date.UTC(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1, Number(iso.slice(8, 10))) / 86_400_000;
+
+/** `retomar_em` (AAAA-MM-DD) que a Sofia pode gravar: data de verdade, depois de hoje e dentro do limite. */
+export function validarRetorno(retomar: string | undefined, hoje: string): { ok: true; iso: string } | { ok: false; erro: string } {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(retomar ?? '').trim());
+  if (!m) return { ok: false, erro: `RECUSADO: retomar_em precisa ser uma data AAAA-MM-DD (hoje é ${hoje}).` };
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  if (d.getUTCFullYear() !== Number(m[1]) || d.getUTCMonth() !== Number(m[2]) - 1 || d.getUTCDate() !== Number(m[3])) return { ok: false, erro: `RECUSADO: ${m[0]} não existe no calendário.` };
+  if (m[0] <= hoje) return { ok: false, erro: `RECUSADO: retomar_em precisa ser DEPOIS de hoje (${hoje}). Calcule a data a partir de hoje.` };
+  if (dias(m[0]) - dias(hoje) > LIMITE_DO_RETORNO_DIAS) return { ok: false, erro: `RECUSADO: ${m[0]} está a mais de ${LIMITE_DO_RETORNO_DIAS} dias; confira a conta a partir de hoje (${hoje}).` };
+  return { ok: true, iso: m[0] };
+}
+
+/** O motivo que a Sofia deu bate com a lista da conta? (a lista viva do Chatwoot; comparação exata, como `Perdido`) */
+export const motivoDaLista = (motivo: string | undefined, lista: readonly string[]): boolean => !!motivo && lista.includes(motivo);
+
+// ── o que o preâmbulo diz à Sofia ──────────────────────────────────────────────────────────────────
+
+/**
+ * As linhas do preâmbulo do canal sobre o cartão (vazio com a chave desligada: o modelo não é mandado chamar o que recusaria). A parte do retorno só entra com `retornoDaSofiaLigado()`.
+ * Termina SEM quebra de linha; quem cola decide o espaço.
+ */
+export function orientacaoDoCartao(env: NodeJS.ProcessEnv = process.env): string {
+  if (!camposDoCartaoLigado(env)) return '';
+  const linhas = [
+    '- CARTÃO (sem avisar o paciente e sem perguntar só para preencher): quando o paciente contar a cidade, a idade ou a queixa, chame registrar_dados_do_paciente (a queixa em até 12 palavras, como «dor lombar há 2 meses»). Quando o paciente disser o nome (ou quem escreve disser o nome do paciente), chame registrar_nome_do_paciente; se quem escreve é outra pessoa (mãe, filho, esposa), o nome é o do PACIENTE, não o de quem escreve (quem_escreve = outra_pessoa; o sistema só deixa uma nota para a equipe, o contato não muda). Nunca invente nem complete um nome.',
+    '- QUALIFICAÇÃO: o sistema já marca Quente/Morno sozinho pelo que aconteceu na conversa; chame registrar_qualificacao só quando o seu julgamento for diferente (por exemplo, o paciente disse que não tem interesse agora = Frio). Quem tem consulta marcada é Quente.',
+    retornoDaSofiaLigado(env)
+      ? '- PACIENTE QUE ADIOU («só em janeiro», «daqui uns 90 dias», «depois das festas») e não tem consulta marcada: mover_etapa «Frio» com o motivo_nao_agendamento mais próximo da lista, retomar_em = a data de volta (AAAA-MM-DD, depois de hoje) e motivo_espera (da lista de esperas: um motivo específico SÓ se o paciente disse isso, porque a mensagem da régua afirma a ele «você me disse que…»; senão, ou na dúvida, «Outro», que não manda mensagem). Não prometa ao paciente data nem ligação. Quem tem consulta marcada não vai para Frio nem Perdido: se quer adiar, remarque ou cancele a consulta antes, com a confirmação dele.'
+      : '- Quem tem consulta marcada não vai para Frio nem Perdido: se quer adiar, remarque ou cancele a consulta antes, com a confirmação dele.',
+  ];
+  return linhas.join('\n');
+}
+
+// ── as ferramentas novas (dados do paciente e nome) ────────────────────────────────────────────────
+
+export interface ContextoDasFerramentasDoCartao {
+  chat: PortaDoChatwoot;
+  /** o modo seco anota e não grava */
+  seco: boolean;
+  conversa: number;
+  /** o contato do Chatwoot (id) e o nome que ele tem AGORA (relido na hora de gravar) */
+  contatoId: number | null;
+  telefone: string | null;
+  falas: ReadonlyArray<{ role: 'user' | 'assistant'; content: string; digitado?: string }>;
+  /** o estado da chave `chatwoot-nome-no-contato` desta unidade/caixa (a mesma da rede de segurança do nome) */
+  estadoDoNome: Estado;
+  /** o nome de agora no contato, como a conversa foi lida no começo da rodada (só para a escolha do nome; a gravação relê) */
+  nomeAtual: string;
+  controleDoNome: ControleDoNome;
+  /** anota a decisão do «só no papel» da chave do nome */
+  anotarSimulacao: (valor: string) => void;
+}
+
+const LIMITE_DA_QUEIXA = 140;
+
+/** O que a Sofia pede à porta para cidade e idade, sem inventar formato: texto curto e número inteiro. */
+const limpa = (t: string, max: number): string => t.replace(/\s+/g, ' ').trim().slice(0, max);
+
+export function ferramentasDoCartao(c: ContextoDasFerramentasDoCartao): DynamicStructuredTool[] {
+  const falasDigitadas = (): ContextoDasFerramentasDoCartao['falas'] => soODigitado(c.falas);
+
+  const registrar_dados_do_paciente = new DynamicStructuredTool({
+    name: 'registrar_dados_do_paciente',
+    description:
+      'Grava no cartão o que o PACIENTE (quem vai ser atendido) disse: cidade onde mora, idade e a queixa em poucas palavras. Silenciosa: não avise o paciente. Só registre o que foi dito na conversa; não pergunte só para preencher. Se quem escreve é outra pessoa (mãe, filho…), a cidade e a idade são as do PACIENTE, não as de quem escreve — na dúvida, não registre.',
+    schema: z
+      .object({
+        cidade: z.string().min(2).max(60).optional().describe('Cidade do paciente, como ele disse.'),
+        idade: z.number().int().min(0).max(120).optional().describe('Idade do paciente em anos, como ele disse.'),
+        queixa: z.string().min(3).max(LIMITE_DA_QUEIXA).optional().describe('Queixa em até 12 palavras («dor lombar há 2 meses», «formigamento na perna direita»). Sem dado pessoal além disso.'),
+      })
+      .refine((v) => v.cidade !== undefined || v.idade !== undefined || v.queixa !== undefined, { message: 'informe ao menos um: cidade, idade ou queixa' }),
+    func: async ({ cidade, idade, queixa }: { cidade?: string; idade?: number; queixa?: string }) => {
+      if (!camposDoCartaoLigado()) return 'Este canal não registra dados do cartão agora. Siga a conversa.';
+      const recusas: string[] = [];
+      const gravar: string[] = [];
+      const doContato: Record<string, unknown> = {};
+      const daConversa: Record<string, unknown> = {};
+      const falas = falasDigitadas();
+      if (cidade !== undefined) {
+        const v = limpa(cidade, 60);
+        // a cidade tem de estar nas palavras do paciente (não reconhece fala: só impede o modelo de inventar uma cidade)
+        if (v && nomeTemLastroNasFalas(v, falas)) {
+          doContato.cidade = v;
+          gravar.push(`cidade ${v}`);
+        } else recusas.push('cidade: o paciente não escreveu essa cidade');
+      }
+      if (idade !== undefined) {
+        if (numeroTemLastroNasFalas(idade, falas)) {
+          doContato.idade = idade;
+          gravar.push(`idade ${idade}`);
+        } else recusas.push('idade: o paciente não escreveu esse número');
+      }
+      if (queixa !== undefined) {
+        const v = limpa(queixa, LIMITE_DA_QUEIXA);
+        if (v) {
+          daConversa.queixa = v;
+          gravar.push(`queixa «${v}»`);
+        }
+      }
+      if (!gravar.length) return `NADA REGISTRADO — ${recusas.join('; ')}.`;
+      const resto = recusas.length ? ` Não registrei: ${recusas.join('; ')}.` : '';
+      if (c.seco) return `[SECO] Registraria: ${gravar.join(', ')}.${resto}`;
+      // cada gravação é independente: a falha do contato não perde a queixa (e vice-versa). Só PREENCHE VAZIO: o que a equipe digitou ou a Sofia já gravou não é trocado.
+      const gravados: string[] = [];
+      const mantidos: string[] = [];
+      let falhou = false;
+      if (Object.keys(doContato).length) {
+        try {
+          if (!c.contatoId || !c.chat.gravarAtributosDoContato) throw new Error('sem contato no Chatwoot');
+          const feitos = await c.chat.gravarAtributosDoContato(c.contatoId, doContato, { soSeVazio: true });
+          for (const k of Object.keys(doContato)) (feitos.includes(k) ? gravados : mantidos).push(k === 'cidade' ? `cidade ${doContato.cidade}` : `idade ${doContato.idade}`);
+        } catch (err) {
+          falhou = true;
+          logger.warn({ err: String(err), conversa: c.conversa }, 'chatwoot-sofia: não consegui gravar cidade/idade no contato');
+        }
+      }
+      if (daConversa.queixa !== undefined) {
+        try {
+          const lida = await c.chat.conversa(c.conversa).catch(() => null);
+          // a leitura falhou: não dá para saber se já há queixa (da equipe), então NÃO grava
+          if (!lida) throw new Error('não consegui ler a conversa');
+          if (texto(lida.attrs.queixa)) mantidos.push('queixa');
+          else {
+            await c.chat.gravarAtributos(c.conversa, daConversa);
+            gravados.push(`queixa «${daConversa.queixa}»`);
+          }
+        } catch (err) {
+          falhou = true;
+          logger.warn({ err: String(err), conversa: c.conversa }, 'chatwoot-sofia: não consegui gravar a queixa na conversa');
+        }
+      }
+      const partes = [gravados.length ? `Registrado no cartão: ${gravados.join(', ')}.` : '', mantidos.length ? `Já tinha (mantido): ${mantidos.join(', ')}.` : '', falhou ? 'Parte NÃO foi gravada agora; siga a conversa, não avise o paciente.' : ''].filter(Boolean);
+      return `${partes.join(' ') || 'Nada a gravar.'}${resto}`;
+    },
+  });
+
+  const registrar_nome_do_paciente = new DynamicStructuredTool({
+    name: 'registrar_nome_do_paciente',
+    description:
+      'Grava no contato o nome de QUEM ESCREVE (quando é o próprio paciente) ou anota o do paciente (quando é outra pessoa), quando o paciente o DISSE na conversa e o contato está com nome provisório («Lead 01», sufixo de data, ponto, telefone). Silenciosa. Nunca invente nem complete um nome: só o que foi escrito. Se quem escreve é outra pessoa (mãe, filho, esposa), o nome é o do PACIENTE, não o de quem escreve, e quem_escreve = outra_pessoa: nesse caso o contato NÃO muda, só fica uma nota para a equipe. Nome já digitado pela equipe não é trocado.',
+    schema: z.object({
+      nome: z.string().min(2).max(80).describe('Nome do paciente exatamente como foi dito (primeiro nome ou completo).'),
+      quem_escreve: z.enum(['o_proprio_paciente', 'outra_pessoa']).describe('Quem está digitando as mensagens: o próprio paciente ou outra pessoa por ele.'),
+    }),
+    func: async ({ nome, quem_escreve }: { nome: string; quem_escreve: 'o_proprio_paciente' | 'outra_pessoa' }) => {
+      if (!camposDoCartaoLigado()) return 'Este canal não grava nome agora. Siga a conversa.';
+      const dito = normalizarNome(nome);
+      if (!dito) return 'RECUSADO: informe o nome do paciente.';
+      if (!nomeTemLastroNasFalas(dito, falasDigitadas())) return 'RECUSADO: esse nome não foi escrito pelo paciente nesta conversa. Só registre o que foi dito; se precisar, pergunte o nome.';
+      if (c.estadoDoNome === 'desligado') return 'Este canal não grava o nome no contato. Siga a conversa usando o nome.';
+      if (!nomeProvisorio(c.nomeAtual, c.telefone)) return 'O contato já tem um nome (de perfil ou digitado pela equipe): fica como está. Siga a conversa.';
+      // quem escreve é OUTRA pessoa (mãe, filho, esposa): o contato NÃO recebe o nome do paciente (a régua chamaria o filho pelo nome da mãe e vice-versa: «Oi, Ana»).
+      // Só a nota privada registra o nome, para a equipe decidir (decisão do João pendente).
+      if (quem_escreve === 'outra_pessoa') {
+        if (c.seco || c.estadoDoNome === 'seco') {
+          c.anotarSimulacao(dito);
+          return `[SECO] Deixaria a nota «nome do paciente: ${dito}» (o contato não recebe o nome de outra pessoa).`;
+        }
+        if (anotarGravacaoDoNome(c.controleDoNome, c.conversa, dito)) {
+          await c.chat.nota(c.conversa, NOTA_DO_NOME_DE_OUTRA_PESSOA(dito)).catch((err: unknown) => logger.warn({ err: String(err), conversa: c.conversa }, 'chatwoot-sofia: não consegui deixar a nota do nome do paciente'));
+        }
+        return `Anotado para a equipe: o paciente se chama ${dito}. O nome do contato fica como está (quem escreve é outra pessoa).`;
+      }
+      const gravar = nomeParaGravar(c.nomeAtual, dito);
+      if (c.seco || c.estadoDoNome === 'seco') {
+        c.anotarSimulacao(gravar);
+        return `[SECO] Gravaria o nome «${gravar}» no contato.`;
+      }
+      if (!c.contatoId || !c.chat.salvarNomeDoContato) return 'NÃO gravei o nome: esta conversa não tem contato no Chatwoot. Siga a conversa.';
+      // algo de fora (o Evolution com o nome do perfil, ou a equipe) já trocou o nome salvo 2 vezes: pára de brigar com ele
+      if (!podeGravarONome(c.controleDoNome, c.conversa, gravar)) {
+        logger.warn({ conversa: c.conversa, limite: LIMITE_DE_GRAVACOES }, 'chatwoot-sofia: o nome do contato já foi gravado e voltou a ser provisório; parei de regravar (algo de fora o está trocando)');
+        return 'O nome não ficou gravado (algo de fora o troca). Siga a conversa.';
+      }
+      let r: 'gravado' | 'ja-tem-nome';
+      try {
+        r = await c.chat.salvarNomeDoContato(c.contatoId, gravar, (atual) => nomeProvisorio(atual, c.telefone));
+      } catch (err) {
+        logger.warn({ err: String(err), conversa: c.conversa }, 'chatwoot-sofia: não consegui salvar o nome no contato');
+        return 'NÃO consegui gravar o nome agora. Siga a conversa.';
+      }
+      if (r !== 'gravado') return 'O contato já tem um nome (digitado pela equipe no meio da conversa): fica como está.';
+      if (anotarGravacaoDoNome(c.controleDoNome, c.conversa, gravar)) {
+        await c.chat.nota(c.conversa, NOTA_DO_NOME(gravar)).catch((err: unknown) => logger.warn({ err: String(err), conversa: c.conversa }, 'chatwoot-sofia: nome salvo, mas não consegui deixar a nota'));
+      }
+      return `Nome salvo no contato: ${gravar}.`;
+    },
+  });
+
+  return [registrar_dados_do_paciente, registrar_nome_do_paciente];
+}

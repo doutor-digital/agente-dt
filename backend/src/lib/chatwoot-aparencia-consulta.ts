@@ -31,6 +31,7 @@ ${P} #dd-cs{flex:0 0 auto;display:flex;align-items:center;flex-wrap:wrap;gap:4px
 ${P} #dd-cs[data-q="hoje"]{background-image:${ico('#00a884')};box-shadow:inset 3px 0 0 #00a884}
 ${P} #dd-cs[data-q="passou"]{background-image:${ico('#b7791f')};box-shadow:inset 3px 0 0 #e9a23b}
 ${P}:has(#dd-cs) .conversation--header--actions [data-dd-wa-consulta]{display:none!important}
+${P}:has(#dd-cs) .conversation--header--actions [data-dd-wa-sit-pilula]{display:none!important}
 ${P} #dd-cs b{font-weight:600;color:#111b21}
 ${P} #dd-cs .cat{color:#667781}
 ${P} #dd-cs .sit{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:10px;background:#e7f8f2;color:#00664f;font-size:12px;font-weight:600}

@@ -66,19 +66,32 @@ test('chave: nasce DESLIGADA em Araguaína (sem linha na tela e sem variável)',
   assert.equal(iaBarataNaFrenteEstado(ARAGUAINA, ''), 'desligado');
 });
 
-test('chave: ligada em Araguaína pela variável; qualquer outra unidade é SEMPRE desligada, até com «*»', () => {
+test('chave: ligada em Araguaína (e Imperatriz, teste de 2 semanas) pela variável; qualquer outra unidade é SEMPRE desligada, até com «*»', () => {
   assert.equal(iaBarataNaFrenteEstado(ARAGUAINA, ARAGUAINA), 'ligado');
   assert.equal(iaBarataNaFrenteEstado(ARAGUAINA, '*'), 'ligado');
-  for (const outra of ['doutor-hernia-imperatriz', 'doutor-hernia-salto', 'doutor-hernia-caxias', 'doutor-hernia-petropolis', 'doutor-hernia-parauapebas']) {
+  assert.equal(iaBarataNaFrenteEstado('doutor-hernia-imperatriz', 'doutor-hernia-imperatriz'), 'ligado');
+  assert.equal(iaBarataNaFrenteEstado('doutor-hernia-imperatriz', ARAGUAINA), 'desligado');
+  for (const outra of ['doutor-hernia-salto', 'doutor-hernia-caxias', 'doutor-hernia-petropolis', 'doutor-hernia-parauapebas']) {
     assert.equal(iaBarataNaFrenteEstado(outra, '*'), 'desligado', outra);
     assert.equal(iaBarataNaFrenteEstado(outra, `${outra},${ARAGUAINA}`), 'desligado', outra);
   }
 });
 
-test('chave: está no catálogo da tela, só para Araguaína, sem «só no papel» e nascendo desligada', () => {
+test('chave: está no catálogo da tela (Araguaína no Kommo, Parauapebas no CRM; a trava de verdade é a do código, por caminho), sem «só no papel» e nascendo desligada', () => {
   const a = AUTOMACOES.find((x) => x.id === ID_IA_BARATA_NA_FRENTE);
   assert.ok(a);
-  assert.deepEqual(a.soNasUnidades, [ARAGUAINA]);
+  assert.deepEqual(a.soNasUnidades, [
+    ARAGUAINA,
+    'doutor-hernia-imperatriz',
+    'doutor-hernia-parauapebas',
+    // as 6 da Suzanne (14/12 17:07, teste até 01/01/2027)
+    'doutor-hernia-maraba',
+    'doutor-hernia-acailandia',
+    'doutor-hernia-rioverde',
+    'doutor-hernia-balsas',
+    'doutor-hernia-canaa',
+    'doutor-hernia-porto',
+  ]);
   assert.equal(a.temSeco, false);
   assert.equal(a.quandoVazio, 'desligado');
   assert.equal(a.chave, 'IA_BARATA_NA_FRENTE_SLUGS');
@@ -260,7 +273,7 @@ test('frenteLigadaNaUnidade: chave ligada E unidade do piloto E modelo da unidad
     process.env.IA_BARATA_NA_FRENTE_SLUGS = ARAGUAINA;
     assert.equal(frenteLigadaNaUnidade(ARAGUAINA, true, 'claude-sonnet-5'), true);
     assert.equal(frenteLigadaNaUnidade(ARAGUAINA, false, 'claude-sonnet-5'), false, 'sem Anthropic, sem frente');
-    assert.equal(frenteLigadaNaUnidade('doutor-hernia-imperatriz', true, 'claude-sonnet-5'), false, 'fora do piloto');
+    assert.equal(frenteLigadaNaUnidade('doutor-hernia-salto', true, 'claude-sonnet-5'), false, 'fora do piloto');
     process.env.IA_BARATA_NA_FRENTE_SLUGS = '';
     assert.equal(frenteLigadaNaUnidade(ARAGUAINA, true, 'claude-sonnet-5'), false, 'chave desligada');
   } finally {
@@ -368,5 +381,5 @@ test('raciocínio: tirado do que vai ao modelo da unidade em Araguaína com a ch
   assert.equal(limparRaciocinioParaAUnidade(ARAGUAINA, true, 'claude-sonnet-5'), true);
   assert.equal(limparRaciocinioParaAUnidade(ARAGUAINA, true, 'claude-sonnet-5-5'), false);
   assert.equal(limparRaciocinioParaAUnidade(ARAGUAINA, false, 'gpt-4o'), false);
-  assert.equal(limparRaciocinioParaAUnidade('doutor-hernia-imperatriz', true, 'claude-sonnet-5'), false);
+  assert.equal(limparRaciocinioParaAUnidade('doutor-hernia-salto', true, 'claude-sonnet-5'), false);
 });

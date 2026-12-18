@@ -13,10 +13,12 @@
  * Volta sozinha quando a conversa é RESOLVIDA — o status virando «resolvida», não a conversa já resolvida que ganhou a pausa (a próxima conversa do paciente começa com a IA ativa).
  * Nada vai ao paciente: só etiqueta, atribuição, atributos e uma nota privada.
  */
+import { fichaEmTratamento, motivoDePaciente } from './chatwoot-paciente-em-tratamento.js';
 import { logger } from './logger.js';
 import { chamar, type ContextoChatwoot, type SessaoDoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { caixasDaAutomacao, ehUsuarioCelular, sofiaSoEquipeNaCaixa } from './chatwoot-unidades.js';
 import { ehMensagemDeEspera } from './crm-demora/marca.js';
+import { regraDaEquipe } from './equipe-entrou.js';
 
 export const ETIQUETA_PAUSA = 'ia-pausada';
 /** Atributo da conversa que a pausa grava (quem pausou): enquanto existir, a conversa ESTÁ pausada, mesmo que a etiqueta tenha sido desfeita por outra gravação. */
@@ -25,6 +27,8 @@ export const ATRIBUTO_PAUSADA_POR = 'ia_pausada_por';
 export const USUARIO_ROBO = 2;
 export const NOTA_PAUSA = '⏸ IA pausada nesta conversa';
 export const NOTA_REATIVADA = '▶ IA reativada nesta conversa';
+export const NOTA_SEGUE_PAUSADA = '⏸ A conversa foi resolvida, mas a IA segue pausada: este contato já é paciente (tratamento/avaliação) — a equipe segue com ele.';
+export const NOTA_SEGUE_PAUSADA_ANUNCIO = '⏸ O paciente chegou por um anúncio novo, mas a IA segue pausada: este contato já é paciente (tratamento/avaliação) — a equipe segue com ele.';
 
 export type AutorDaPausa = { tipo: 'pessoa'; id: number; nome: string } | { tipo: 'celular' };
 
@@ -46,6 +50,10 @@ export interface OpcoesDaPausa {
    * (`pausadaPelaEquipe`, chatwoot-regua.ts), o rodízio e o convite ao WhatsApp pulam conversa pausada, e a demora avisa o nome de quem é o responsável (`meta.assignee`).
    */
   semNota?: boolean;
+  /** A clínica está na regra «a equipe entrou: a Sofia fica desligada»: resolver a conversa NÃO devolve; a nota da pausa diz como devolver (botão ou anúncio novo). */
+  ficaAteDevolver?: boolean;
+  /** Por que a IA volta quando NÃO é a conversa resolvida (ex.: «o paciente chegou por um anúncio novo»): vai na nota e muda o aviso de quem segue pausado. */
+  motivo?: string;
 }
 
 /** O aviso do Chatwoot (mensagem da equipe ou conversa resolvida) é de uma caixa «Sofia só equipe»? Então a pausa/volta dele não escreve nota (`OpcoesDaPausa.semNota`). */
@@ -116,6 +124,11 @@ export interface ConversaDaPausa {
   attrs: Record<string, unknown>;
   /** status da conversa no Chatwoot (`open`, `resolved`…): a volta sozinha da pausa só acontece quando ele MUDA para `resolved` */
   status?: string | null;
+  /**
+   * Já é paciente (funil de tratamento, «Fechou»/«Compareceu» ou a ficha do contato em tratamento — chatwoot-paciente-em-tratamento.ts): resolver a conversa
+   * NÃO devolve à Sofia (incidente da conversa 2842, 13/12/2026).
+   */
+  emTratamento?: boolean;
 }
 
 export interface PortaDaPausa {
@@ -136,6 +149,7 @@ export function conversaDaPausaDeRaw(raw: any): ConversaDaPausa {
     atendente: numero(raw?.meta?.assignee?.id),
     attrs: raw.custom_attributes && typeof raw.custom_attributes === 'object' ? { ...raw.custom_attributes } : {},
     status: typeof raw.status === 'string' ? raw.status : null,
+    ...(motivoDePaciente(raw.custom_attributes && typeof raw.custom_attributes === 'object' ? raw.custom_attributes : {}, fichaEmTratamento(raw?.meta?.sender?.custom_attributes)) ? { emTratamento: true } : {}),
   };
 }
 
@@ -179,7 +193,12 @@ export async function pausar(conversa: number, autor: AutorDaPausa, p: PortaDaPa
     );
   }
   if (autor.tipo === 'pessoa' && c.atendente !== autor.id) await p.atribuir(conversa, autor.id);
-  if (!jaPausada && !o.semNota) await p.nota(conversa, `${NOTA_PAUSA} — ${quemFoi(autor)}. A Sofia não responde aqui até alguém reativar ou a conversa ser resolvida.`);
+  if (!jaPausada && !o.semNota) {
+    const comoVolta = o.ficaAteDevolver
+      ? 'A Sofia não responde aqui até alguém clicar em «Devolver para a Sofia» ou o paciente chegar por um anúncio novo (resolver a conversa não devolve).'
+      : 'A Sofia não responde aqui até alguém reativar ou a conversa ser resolvida.';
+    await p.nota(conversa, `${NOTA_PAUSA} — ${quemFoi(autor)}. ${comoVolta}`);
+  }
   return jaPausada ? 'ja-pausada' : 'pausou';
 }
 
@@ -190,7 +209,7 @@ const reativando = new Map<number, Promise<unknown>>();
  * Tira a pausa. `quem` = nome de quem reativou (painel) ou null (conversa resolvida).
  * Uma de cada vez por conversa: a segunda chamada simultânea espera a primeira, relê a conversa, vê que não está mais pausada e não repete a nota.
  */
-export async function reativar(conversa: number, quem: string | null, p: PortaDaPausa, o: OpcoesDaPausa = {}): Promise<'reativou' | 'nao-estava-pausada'> {
+export async function reativar(conversa: number, quem: string | null, p: PortaDaPausa, o: OpcoesDaPausa = {}): Promise<'reativou' | 'nao-estava-pausada' | 'segue-pausada'> {
   const antes = reativando.get(conversa) ?? Promise.resolve();
   const minha = antes.catch(() => undefined).then(() => reativarAgora(conversa, quem, p, o));
   reativando.set(conversa, minha);
@@ -201,15 +220,75 @@ export async function reativar(conversa: number, quem: string | null, p: PortaDa
   }
 }
 
-async function reativarAgora(conversa: number, quem: string | null, p: PortaDaPausa, o: OpcoesDaPausa): Promise<'reativou' | 'nao-estava-pausada'> {
+/** conversa → quando a nota «segue pausada» saiu (o mesmo fim de conversa chega em dois avisos: a nota sai uma vez) */
+const avisosSeguePausada = new Map<number, number>();
+const NOTA_SEGUE_PAUSADA_MS = 10 * 60_000;
+
+async function reativarAgora(conversa: number, quem: string | null, p: PortaDaPausa, o: OpcoesDaPausa): Promise<'reativou' | 'nao-estava-pausada' | 'segue-pausada'> {
   const c = await p.conversa(conversa);
   if (!c.etiquetas.includes(ETIQUETA_PAUSA)) return 'nao-estava-pausada';
+  // conversa RESOLVIDA de quem já é paciente: a pausa fica (a equipe segue com ele). Só a pessoa que clica em «Devolver para a Sofia» (`quem`) tira.
+  if (!quem && c.emTratamento) {
+    const antes = avisosSeguePausada.get(conversa) ?? 0;
+    const agora = p.agora().getTime();
+    if (!o.semNota && agora - antes >= NOTA_SEGUE_PAUSADA_MS) {
+      avisosSeguePausada.set(conversa, agora);
+      if (avisosSeguePausada.size > 5000) avisosSeguePausada.clear();
+      await p.nota(conversa, o.motivo ? NOTA_SEGUE_PAUSADA_ANUNCIO : NOTA_SEGUE_PAUSADA).catch(() => undefined);
+    }
+    return 'segue-pausada';
+  }
   await p.etiquetas(conversa, c.etiquetas.filter((e) => e !== ETIQUETA_PAUSA));
   const { ia_pausada_por: _por, ia_pausada_em: _em, ...resto } = c.attrs;
   await p.atributos(conversa, resto).catch(() => undefined);
   if (o.semNota) return 'reativou';
-  await p.nota(conversa, quem ? `${NOTA_REATIVADA} por ${quem}.` : `${NOTA_REATIVADA}: a conversa foi resolvida.`);
+  await p.nota(conversa, quem ? `${NOTA_REATIVADA} por ${quem}.` : o.motivo ? `${NOTA_REATIVADA}: ${o.motivo}.` : `${NOTA_REATIVADA}: a conversa foi resolvida.`);
   return 'reativou';
+}
+
+/**
+ * Junta o `aoAchar` do referral (etiqueta `anuncio`, nota, origem) com a volta à Sofia por anúncio novo: a volta roda SÓ na 1ª vez da mensagem (`novo`) e roda MESMO se o `aoAchar`
+ * falhar (uma nota que o Chatwoot recusou não pode deixar o paciente do anúncio sem resposta) — e o erro dele segue para quem chamou, como antes.
+ */
+export function comVoltaPorAnuncio<M, R, Ref>(
+  aoAchar: (m: M, ref: Ref, novo: boolean) => Promise<R>,
+  devolver: (m: M, ref: Ref) => Promise<unknown>,
+): (m: M, ref: Ref, novo: boolean) => Promise<R> {
+  return async (m, ref, novo) => {
+    let resultado: { ok: true; valor: R } | { ok: false; erro: unknown };
+    try {
+      resultado = { ok: true, valor: await aoAchar(m, ref, novo) };
+    } catch (erro) {
+      resultado = { ok: false, erro };
+    }
+    if (novo) await devolver(m, ref).catch(() => undefined);
+    if (!resultado.ok) throw resultado.erro;
+    return resultado.valor;
+  };
+}
+
+/**
+ * Regra «a equipe entrou: a Sofia fica desligada» (equipe-entrou.ts), lado do CRM: nesta clínica a conversa RESOLVIDA deixa de devolver à Sofia — a pausa fica até alguém
+ * clicar em «Devolver para a Sofia» ou o paciente chegar por um anúncio novo (`reativarPorAnuncioNovo`). Nas clínicas em «como era antes» (e na regra de 24 h, que no
+ * CRM não existe) resolver a conversa continua devolvendo. `corpo` = o aviso do Chatwoot; clínica fora do mapa de caixas = não segura nada.
+ */
+export function resolverFicaComAEquipe(corpo: any, caixas: Readonly<Record<number, string>> = caixasDaAutomacao('chatwoot-ia')): boolean {
+  const caixa = numero(corpo?.inbox_id ?? corpo?.conversation?.inbox_id ?? corpo?.inbox?.id);
+  const slug = caixa ? caixas[caixa] : undefined;
+  return !!slug && regraDaEquipe(slug) === 'fica';
+}
+
+/**
+ * O paciente chegou por um ANÚNCIO NOVO (referral `ad`) numa conversa pausada: na regra «a equipe entrou: a Sofia fica desligada» a IA volta, com nota. Paciente em tratamento
+ * não volta (a mesma trava da conversa resolvida, #773). Só roda no webhook ao vivo, nunca no retroativo (uma mensagem velha não devolve nada). Não lança além do que `reativar` lança.
+ */
+export async function reativarPorAnuncioNovo(
+  a: { conversa: number; slug: string | undefined; tipoDoReferral: string | null | undefined },
+  p: PortaDaPausa,
+  o: OpcoesDaPausa = {},
+): Promise<'reativou' | 'nao-estava-pausada' | 'segue-pausada' | 'fora-da-regra'> {
+  if (a.tipoDoReferral !== 'ad' || !a.slug || regraDaEquipe(a.slug) !== 'fica') return 'fora-da-regra';
+  return reativar(a.conversa, null, p, { ...o, motivo: 'o paciente chegou por um anúncio novo' });
 }
 
 // ── pausa/volta EM LOTE, sem mensagem nenhuma (o script do 0153, antes de ligar a Sofia numa caixa que já tem gente atendendo) ─────────────────────────────

@@ -151,8 +151,38 @@ export function entradaDoIndice(entradas: ReadonlyArray<Pick<Entrada, 'origem' |
 
 export interface DepsDaConsulta {
   indice?: typeof consultarIndice;
-  ficha?: (idClient: number) => Promise<Pick<SpineClientDetail, 'schedules' | 'treatments'> | null>;
+  ficha?: (idClient: number) => Promise<(Pick<SpineClientDetail, 'schedules' | 'treatments'> & { name?: string | null }) | null>;
+  /** busca de pacientes pelo NOME na franquia: só para achar a ficha DUPLICADA do mesmo telefone (`fichaDuplicada`) */
+  porNome?: (nome: string) => Promise<ReadonlyArray<{ idClient: number | null; whatsapp: string | null }>>;
   agora?: () => Date;
+}
+
+/** Quantas outras fichas com o mesmo nome e telefone a consulta lê, no máximo (cada uma é uma chamada à franquia). */
+export const MAX_FICHAS_DUPLICADAS = 3;
+
+const temSinal = (s: SinalDaFranquia): boolean => s.tipo === 'paciente' && (s.tratamentoAtivo || s.sessaoFutura || !!s.avaliacaoRecente || !!s.tratamentoFinalizado);
+
+/**
+ * A franquia tem DUAS fichas para a mesma pessoa e o índice de telefones guarda só a mais antiga por telefone (franquia-indice-telefones.ts): incidente da
+ * conversa 2842 (13/12/2026, Parauapebas) — a Sofia cadastrou o seu Raimundo em 06/12 (ficha 386912, vazia) e a recepção o cadastrou de novo em 07/12
+ * (ficha 386966, com a avaliação, o tratamento e as sessões). O índice achou a vazia e a Sofia o atendeu como lead. Quando a ficha do índice vem VAZIA
+ * (sem agenda e sem tratamento), procura pelo nome as outras fichas com o MESMO telefone (até `MAX_FICHAS_DUPLICADAS`) e devolve a primeira que tem sinal.
+ * null = nenhuma (ou não deu para procurar): vale a ficha do índice.
+ */
+export async function fichaDuplicada(
+  a: { idClient: number; nome: string; chave: string; agora: Date },
+  porNome: NonNullable<DepsDaConsulta['porNome']>,
+  lerFicha: NonNullable<DepsDaConsulta['ficha']>,
+): Promise<SinalDaFranquia | null> {
+  const achados = await porNome(a.nome);
+  const ids = [...new Set(achados.filter((c) => c.idClient && c.idClient !== a.idClient && chaveDoTelefone(c.whatsapp) === a.chave).map((c) => c.idClient as number))];
+  for (const id of ids.slice(0, MAX_FICHAS_DUPLICADAS)) {
+    const ficha = await lerFicha(id);
+    if (!ficha) continue;
+    const s = sinalDaFicha(id, ficha, a.agora);
+    if (temSinal(s)) return s;
+  }
+  return null;
 }
 
 /**
@@ -172,24 +202,46 @@ export async function consultarFranquia(
     const r = await SpineService.getClient(unit, id);
     return r.ok ? (r.data?.client ?? null) : null;
   });
+  const agora = (deps.agora ?? (() => new Date()))();
+  let lida: { sinal: SinalDaFranquia; vazia?: { idClient: number; nome: string } };
   try {
-    return await comTimeout((async (): Promise<SinalDaFranquia> => {
+    lida = await comTimeout((async (): Promise<typeof lida> => {
       const resposta = await lerIndice(unit.id, chave);
       const ind = entradaDoIndice(resposta.entradas);
       if (ind.tipo !== 'paciente') {
         // «não achei» / «só lead» só vale com o índice FRESCO: vazio (nunca carregado) ou vencido (> 36 h) não prova que o telefone não é de paciente.
         // Quem chama decide o que fazer com «indisponivel» (a Sofia responde como sempre; a reabertura de PERDIDO deixa o cartão onde está).
-        if (!resposta.fresco) return { tipo: 'indisponivel', motivo: resposta.idadeHoras == null ? 'índice de telefones da franquia ainda não carregado' : `índice de telefones vencido (${resposta.idadeHoras} h)` };
-        return ind;
+        if (!resposta.fresco) return { sinal: { tipo: 'indisponivel', motivo: resposta.idadeHoras == null ? 'índice de telefones da franquia ainda não carregado' : `índice de telefones vencido (${resposta.idadeHoras} h)` } };
+        return { sinal: ind };
       }
       const ficha = await lerFicha(ind.idClient);
-      if (!ficha) return { tipo: 'indisponivel', motivo: 'ficha do paciente não veio' };
-      return sinalDaFicha(ind.idClient, ficha, (deps.agora ?? (() => new Date()))());
+      if (!ficha) return { sinal: { tipo: 'indisponivel', motivo: 'ficha do paciente não veio' } };
+      const sinal = sinalDaFicha(ind.idClient, ficha, agora);
+      const nome = typeof ficha.name === 'string' ? ficha.name.trim() : '';
+      // ficha VAZIA (nem agenda nem tratamento) com nome: pode ser a duplicada de uma ficha de verdade (`fichaDuplicada`)
+      const vazia = !temSinal(sinal) && !ficha.schedules?.length && !ficha.treatments?.length && nome.length >= 3;
+      return vazia ? { sinal, vazia: { idClient: ind.idClient, nome } } : { sinal };
     })(), TIMEOUT_FRANQUIA_MS);
   } catch (err) {
     logger.warn({ err: String(err), unit: unit.slug }, 'paciente-em-tratamento: franquia sem resposta — a Sofia responde como sempre');
     return { tipo: 'indisponivel', motivo: String(err) };
   }
+  if (!lida.vazia) return lida.sinal;
+  // com prazo PRÓPRIO, fora do teto acima: a procura da duplicada que falha ou demora nunca vira «indisponivel» (que calaria a Sofia na unidade estrita) — vale a ficha do índice
+  const porNome = deps.porNome ?? (async (nome: string) => {
+    const r = await SpineService.searchClients(unit, nome, 20);
+    return r.ok ? (r.data?.clients ?? []) : [];
+  });
+  try {
+    const outra = await comTimeout(fichaDuplicada({ ...lida.vazia, chave, agora }, porNome, lerFicha), TIMEOUT_FRANQUIA_MS);
+    if (outra) {
+      logger.info({ unit: unit.slug, indice: lida.vazia.idClient, idClient: outra.tipo === 'paciente' ? outra.idClient : null }, 'paciente-em-tratamento: a ficha do índice estava vazia — achei a ficha duplicada do mesmo telefone');
+      return outra;
+    }
+  } catch (err) {
+    logger.info({ err: String(err), unit: unit.slug }, 'paciente-em-tratamento: não consegui procurar a ficha duplicada — vale a do índice');
+  }
+  return lida.sinal;
 }
 
 /** A nota que fica no cartão. Curta: a equipe lê no celular. */

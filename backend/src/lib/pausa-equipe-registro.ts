@@ -13,7 +13,7 @@
 import { prisma } from './prisma.js';
 import { logger } from './logger.js';
 
-export type DesfechoDaPausa = 'voltou' | 'devolvida_por_gente' | 'mexida_por_gente' | 'vencida';
+export type DesfechoDaPausa = 'voltou' | 'devolvida_por_gente' | 'mexida_por_gente' | 'vencida' | 'clique_novo';
 
 /** Grava (ou reabre) a pausa que a Sofia acabou de marcar porque a equipe falou. Chamar DEPOIS do Kommo confirmar. */
 export async function registrarPausaDaEquipe(
@@ -35,9 +35,9 @@ export async function registrarPausaDaEquipe(
 }
 
 /** As pausas abertas, com a unidade (para o estado da chave e o token do Kommo), das mais velhas para as novas. */
-export async function pausasAbertas(limite = 2000) {
+export async function pausasAbertas(limite = 2000, opcoes: { semUnidades?: readonly string[] } = {}) {
   return prisma.pausaDaEquipe.findMany({
-    where: { encerradaEm: null, unit: { isActive: true } },
+    where: { encerradaEm: null, unit: { isActive: true }, ...(opcoes.semUnidades?.length ? { unitId: { notIn: [...opcoes.semUnidades] } } : {}) },
     include: { unit: true },
     orderBy: { pausadoEm: 'asc' },
     take: limite,
@@ -48,4 +48,9 @@ export type PausaAberta = Awaited<ReturnType<typeof pausasAbertas>>[number];
 
 export async function encerrarPausaDaEquipe(id: string, desfecho: DesfechoDaPausa): Promise<void> {
   await prisma.pausaDaEquipe.update({ where: { id }, data: { encerradaEm: new Date(), desfecho } });
+}
+
+/** Fecha a pausa aberta deste cartão (se houver) — para quem desmarca a caixinha sem ter o `id` da linha (o portão do clique novo). Nunca lança. */
+export async function encerrarPausaDaLead(unitId: string, leadId: number, desfecho: DesfechoDaPausa): Promise<void> {
+  await prisma.pausaDaEquipe.updateMany({ where: { unitId, kommoLeadId: leadId, encerradaEm: null }, data: { encerradaEm: new Date(), desfecho } });
 }

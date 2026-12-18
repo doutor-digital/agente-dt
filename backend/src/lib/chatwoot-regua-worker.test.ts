@@ -1400,3 +1400,76 @@ test('dois horários no dia: a mensagem cita os dois e o worker dá o lembrete d
   await cicloDaCaixa(deps(c.armazem, c4.chat), 2, 'x', 'seco', semUnidade, quando);
   assert.deepEqual(c.disparos.map((d) => `${d.regra}|${d.chave}|${d.modo}`), ['consulta-vespera!falta|2026-11-18T09:00|seco']);
 });
+
+// ── Fase 2a do follow-up (14/12/2026): retomada do CRM nunca para quem pediu SAIR; o envio relê a conversa no último instante ──
+// No código antigo os três primeiros falham: o SAIR do histórico só valia para as rotinas (esquecidos/ex-lead/aniversário) e nada era relido antes do envio.
+test('fase 2a: Perdido 48 h NÃO sai para quem pediu SAIR (qualquer conversa do contato, inclusive resposta a onda)', async () => {
+  const { armazem } = armazemFalso();
+  let etapa = '';
+  const { chat, mensagens } = chatFalso(() => [bruta(1, { attrs: etapa ? { etapa } : {} })]);
+  const comSair: DepsDoCiclo = { ...deps(armazem, chat), pediuSair: async () => new Date('2026-11-16T11:00:00Z') };
+  await cicloDaCaixa(comSair, 2, 'x', 'ligado', U, new Date('2026-11-16T12:00:00Z'));
+  etapa = 'Perdido';
+  await cicloDaCaixa(comSair, 2, 'x', 'ligado', U, new Date('2026-11-16T12:10:00Z'));
+  await cicloDaCaixa(comSair, 2, 'x', 'ligado', U, new Date('2026-11-18T12:10:00Z'));
+  assert.equal(mensagens.length, 0);
+  // controle: sem SAIR, o mesmo 48 h sai
+  const b = armazemFalso();
+  let etapa2 = '';
+  const c2 = chatFalso(() => [bruta(1, { attrs: etapa2 ? { etapa: etapa2 } : {} })]);
+  const semSair: DepsDoCiclo = { ...deps(b.armazem, c2.chat), pediuSair: async () => null };
+  await cicloDaCaixa(semSair, 2, 'x', 'ligado', U, new Date('2026-11-16T12:00:00Z'));
+  etapa2 = 'Perdido';
+  await cicloDaCaixa(semSair, 2, 'x', 'ligado', U, new Date('2026-11-16T12:10:00Z'));
+  await cicloDaCaixa(semSair, 2, 'x', 'ligado', U, new Date('2026-11-18T12:10:00Z'));
+  assert.equal(c2.mensagens.length, 1);
+});
+
+test('fase 2a: último portão — o paciente escreveu depois da listagem → a retomada não sai neste ciclo', async () => {
+  const { armazem } = armazemFalso();
+  let etapa = '';
+  const { chat, mensagens } = chatFalso(() => [bruta(1, { attrs: etapa ? { etapa } : {}, ultima: { tipo: 1, autor: 2, quando: '2026-11-16T10:00:00Z' } })], { ultimaDoPaciente: new Date('2026-11-18T12:09:59Z') });
+  const d: DepsDoCiclo = { ...deps(armazem, chat), pediuSair: async () => null };
+  await cicloDaCaixa(d, 2, 'x', 'ligado', U, new Date('2026-11-16T12:00:00Z'));
+  etapa = 'Perdido';
+  await cicloDaCaixa(d, 2, 'x', 'ligado', U, new Date('2026-11-16T12:10:00Z'));
+  await cicloDaCaixa(d, 2, 'x', 'ligado', U, new Date('2026-11-18T12:10:00Z'));
+  assert.equal(mensagens.length, 0);
+});
+
+test('fase 2a: último portão — a equipe pôs «ia-pausada»/«nao-perturbar» depois da listagem → não sai', async () => {
+  for (const etiqueta of ['ia-pausada', 'nao-perturbar']) {
+    const { armazem } = armazemFalso();
+    let etapa = '';
+    const c = chatFalso(() => [bruta(1, { attrs: etapa ? { etapa } : {} })]);
+    const chat: Chat = { ...c.chat, etiquetasDe: async () => [etiqueta] };
+    const d: DepsDoCiclo = { ...deps(armazem, chat), pediuSair: async () => null };
+    await cicloDaCaixa(d, 2, 'x', 'ligado', U, new Date('2026-11-16T12:00:00Z'));
+    etapa = 'Perdido';
+    await cicloDaCaixa(d, 2, 'x', 'ligado', U, new Date('2026-11-16T12:10:00Z'));
+    await cicloDaCaixa(d, 2, 'x', 'ligado', U, new Date('2026-11-18T12:10:00Z'));
+    assert.equal(c.mensagens.length, 0, etiqueta);
+  }
+});
+
+test('fase 2a: lembrete de consulta marcada segue saindo para quem um dia pediu SAIR (é serviço, não cobrança)', async () => {
+  const { armazem } = armazemFalso();
+  const { chat, mensagens } = chatFalso(() => [bruta(1, { attrs: CONSULTA })]);
+  const d: DepsDoCiclo = { ...deps(armazem, chat), pediuSair: async () => new Date('2026-11-01T11:00:00Z') };
+  await cicloDaCaixa(d, 2, 'x', 'ligado', U, new Date('2026-11-16T12:00:00Z'));
+  await cicloDaCaixa(d, 2, 'x', 'ligado', U, VESPERA);
+  assert.ok(mensagens.length >= 1);
+});
+
+test('fase 2a (revisão do sênior): o Pix do sinal (prepagamento) SAI mesmo com «ia-pausada» — a etiqueta entra sozinha quando a atendente marca pelo chat', async () => {
+  const { armazem } = armazemFalso();
+  let etapa = '';
+  const AG = { situacao_consulta: 'Agendado', pagamento_antecipado: 'Sim', data_consulta: '2026-11-20', hora_consulta: '14:30' };
+  const c = chatFalso(() => [bruta(1, { attrs: etapa ? { etapa, ...AG } : AG })]);
+  const chat: Chat = { ...c.chat, etiquetasDe: async () => ['ia-pausada'] };
+  const d: DepsDoCiclo = { ...deps(armazem, chat), pediuSair: async () => null };
+  await cicloDaCaixa(d, 2, 'x', 'ligado', U, new Date('2026-11-16T12:00:00Z'));
+  etapa = 'Agendado';
+  await cicloDaCaixa(d, 2, 'x', 'ligado', U, new Date('2026-11-16T12:10:00Z'));
+  assert.ok(c.mensagens.some((m) => !m.privada), 'o Pix do sinal saiu');
+});

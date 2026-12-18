@@ -21,6 +21,7 @@ import { ErroDeEntrada } from '../franquia-mcp/travas.js';
 import { ocultarSegredos, temValorOculto } from './chatwoot-segredos.js';
 import { executar } from './ferramenta.js';
 import { limitadorDoChatwoot } from '../lib/chatwoot-limite.js';
+import { semSementes } from '../lib/modo-demonstracao.js';
 
 export interface ContaChatwoot {
   url: string;
@@ -232,6 +233,28 @@ export interface SessaoDoChatwoot {
   uid: string;
 }
 
+/** O atributo (sem definição no CRM: não aparece na lista lateral nem no filtro) que diz QUEM mudou a etapa neste mesmo POST. */
+export const ATRIBUTO_ETAPA_ORIGEM = 'etapa_origem';
+
+/**
+ * Gravação de etapa feita pelo NOSSO código (qualquer `POST conversations/ID/custom_attributes` com `etapa` que não vem da sessão de uma PESSOA nem do quadro do funil): o MESMO POST leva
+ * `etapa_origem = sistema:<quem>:<epoch em ms>-<6 hex>` (única por gravação: duas gravações no mesmo segundo, ou no mesmo milissegundo, nunca repetem o valor) (decisão de 14/12/2026, depois da reprovação da marca em memória: no deploy sobem 2 contêineres e o aviso cai no que não gravou).
+ * A guarda de etapa (chatwoot-etapa-guarda.ts) olha o `changed_attributes` do MESMO aviso: etapa E etapa_origem mudaram juntos = sistema; só a etapa = equipe. Sem memória, sem banco, sem migration.
+ * A gravação que leva o objeto inteiro com a etapa que já estava lá muda só `etapa_origem` (o aviso não traz mudança de etapa): a guarda não olha. Nunca lança.
+ */
+function corpoComOrigemDaEtapa(corpo: unknown, metodo: Metodo, caminho: string, o: { sessao?: SessaoDoChatwoot | null; origem?: string }, agora: number): unknown {
+  try {
+    if (metodo !== 'POST' || o.sessao || o.origem === 'funil') return corpo;
+    if (!/^conversations\/\d+\/custom_attributes$/.test(caminho)) return corpo;
+    const attrs = (corpo as { custom_attributes?: unknown } | null | undefined)?.custom_attributes;
+    if (!attrs || typeof attrs !== 'object' || Array.isArray(attrs) || typeof (attrs as Record<string, unknown>).etapa !== 'string') return corpo;
+    const quem = String(o.origem ?? 'codigo').toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 24) || 'codigo';
+    return { ...(corpo as object), custom_attributes: { ...(attrs as object), [ATRIBUTO_ETAPA_ORIGEM]: `sistema:${quem}:${Math.floor(agora)}-${randomBytes(3).toString('hex')}` } };
+  } catch {
+    return corpo;
+  }
+}
+
 export async function chamar(
   ctx: ContextoChatwoot,
   metodo: Metodo,
@@ -244,6 +267,11 @@ export async function chamar(
     baixa?: boolean;
     /** quem pede (`regua`, `capi`, `agenda`, `funil`…): só para a conta no log; sem isso conta como `sessao` ou `conector` */
     origem?: string;
+    /**
+     * NÃO tirar as conversas de semente da listagem de fundo: quem lê PÁGINA a PÁGINA e decide o fim pela página vazia (`chatwoot-caixa-lista`) filtra DEPOIS de juntar as páginas
+     * (uma página só de sementes, filtrada aqui, viraria «vazia» e esconderia as conversas das páginas seguintes).
+     */
+    mantemSementes?: boolean;
   } = {},
 ): Promise<unknown> {
   const conta = ctx.conta;
@@ -251,13 +279,14 @@ export async function chamar(
   const caminho = caminhoSeguro(caminhoBruto);
   const qs = o.query && Object.keys(o.query).length ? `?${new URLSearchParams(o.query)}` : '';
   const url = `${conta.url}/api/v1/accounts/${conta.conta}${caminho ? `/${caminho}` : ''}${qs}`;
+  const corpoFinal = corpoComOrigemDaEtapa(o.corpo, metodo, caminho, o, typeof ctx.agora === 'function' ? ctx.agora() : Date.now()); // (contexto montado à mão, sem relógio, vale o relógio do sistema)
   const r = await limitadorDoChatwoot.executar(conta.url, o.origem ?? (o.sessao ? 'sessao' : 'conector'), o.baixa === true, () =>
     ctx.fetch(url, {
       method: metodo,
       headers: o.sessao
         ? { 'access-token': o.sessao.token, client: o.sessao.client, uid: o.sessao.uid, 'token-type': 'Bearer', 'Content-Type': 'application/json', Accept: 'application/json' }
         : { api_access_token: conta.token, 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: metodo === 'GET' || metodo === 'DELETE' ? undefined : JSON.stringify(o.corpo ?? {}),
+      body: metodo === 'GET' || metodo === 'DELETE' ? undefined : JSON.stringify(corpoFinal ?? {}),
       signal: AbortSignal.timeout(60_000), // conta do tempo DEPOIS da espera do freio
     }),
   );
@@ -277,6 +306,9 @@ export async function chamar(
     erro.status = r.status;
     throw erro;
   }
+  // trabalho de FUNDO (régua, CAPI, agenda, demora…) nunca age sobre as conversas de SEMENTE da clínica de demonstração (`modo-demonstracao.ts`); quem lê para a TELA (com a sessão, sem `baixa`) vê tudo.
+  // Resposta sem nenhuma semente volta como veio (mesmo objeto): fora da conta de demonstração isto não muda nada.
+  if (o.baixa === true && o.mantemSementes !== true && ((metodo === 'GET' && caminho === 'conversations') || (metodo === 'POST' && caminho === 'conversations/filter'))) return semSementes(dados) ?? { ok: true };
   return dados ?? { ok: true };
 }
 

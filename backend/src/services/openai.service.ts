@@ -49,6 +49,10 @@ const MODEL_PRICES: Record<string, ModelPrice> = {
     outputPer1M: 0.5,
     contextoLongo: { acimaDeTokens: 100_000, inputPer1M: 0.5, outputPer1M: 2.5 },
   },
+  // IA da frente, teste de 2 semanas (14/12/2026). Preços da bancada (developers.openai.com/api/docs/pricing e openrouter.ai, 11/12):
+  // Luna 0,20 / leitura de cache 0,02 / 1,20; DeepSeek v4.1 flash pelo OpenRouter 0,045 / 0,0025 / 0,25.
+  'gpt-5.6-luna': { inputPer1M: 0.2, outputPer1M: 1.2, cacheReadMult: 0.1 },
+  'deepseek/deepseek-v4.1-flash-1017': { inputPer1M: 0.045, outputPer1M: 0.25, cacheReadMult: 0.0025 / 0.045 },
   'gemini-2.5-flash': { inputPer1M: 0.3, outputPer1M: 2.5 },
   'gemini-2.5-pro': { inputPer1M: 1.25, outputPer1M: 10 },
   'gemini-2.0-flash': { inputPer1M: 0.1, outputPer1M: 0.4 },
@@ -59,7 +63,9 @@ const MODEL_PRICES: Record<string, ModelPrice> = {
 // chamada normal, então o custo medido saía ~10 % acima do real.
 const CACHE_MULTIPLIERS: Record<string, { read: number; write5m: number; write1h: number }> = {
   anthropic: { read: 0.1, write5m: 1.25, write1h: 2 },
-  openai: { read: 0.5, write5m: 0, write1h: 0 },
+  // OpenAI não cobra a mais para gravar no cache, mas o token gravado é ENTRADA paga a preço cheio. A Responses API (Luna, 14/12/2026) informa
+  // `cache_write_tokens`, que chega aqui como gravação: com 0 aqui a 1ª chamada de cada conversa sairia quase de graça no custo.
+  openai: { read: 0.5, write5m: 1, write1h: 1 },
   google: { read: 0.25, write5m: 0, write1h: 0 },
 };
 
@@ -152,10 +158,12 @@ const OPENAI_TIMEOUT_MS = Number(process.env.OPENAI_TIMEOUT_MS) || 15000;
  * servir mais para ninguém. Um pouco maior que o do OpenAI porque Anthropic e
  * Google costumam demorar mais com prompt grande.
  */
-const LLM_TIMEOUT_MS = Number(process.env.LLM_TIMEOUT_MS) || 30000;
+export const LLM_TIMEOUT_MS = Number(process.env.LLM_TIMEOUT_MS) || 30000;
 const OPENAI_MAX_RETRIES = Number.isFinite(Number(process.env.OPENAI_MAX_RETRIES))
   ? Number(process.env.OPENAI_MAX_RETRIES)
   : 1;
+/** O prazo real de UMA chamada ao modelo de hoje: o prazo de cada tentativa vezes a primeira mais as novas tentativas (o cliente da Anthropic refaz sozinho). */
+export const PRAZO_TOTAL_DO_MODELO_MS = LLM_TIMEOUT_MS * (1 + OPENAI_MAX_RETRIES);
 
 export function createChatOpenAI(
   unit: Pick<
@@ -492,6 +500,8 @@ export async function invokeChatModel(args: InvokeChatModelArgs): Promise<unknow
     let cacheWrite5mTokens = 0;
     let cacheWrite1hTokens = 0;
     const um = (response as { usage_metadata?: AnthropicUsageMetadata }).usage_metadata;
+    // OpenAI/OpenRouter: os tokens vêm em `tokenUsage`, mas o cache lido só vem no `usage_metadata` (sem isto o cache lido seria cobrado como entrada cheia)
+    if (promptTokens != null && um?.input_token_details?.cache_read) cacheReadTokens = um.input_token_details.cache_read;
     if (promptTokens == null && um) {
       promptTokens = um.input_tokens;
       completionTokens = um.output_tokens;

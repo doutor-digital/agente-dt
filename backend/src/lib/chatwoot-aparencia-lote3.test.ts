@@ -209,6 +209,35 @@ function cena(msgs: M[], opts: { conversas?: Array<{ id: number; nome: string }>
   return { ctx, raiz, painel, cont, store, linhas, passar, tr, escondida, montar, liga: (v: boolean) => { ctx.LIGADO = v; } };
 }
 
+test('LOTE 3 FOTO DO PACIENTE no áudio: a foto do contato da conversa aberta vira --dd-foto-pac no <html>; sem foto, endereço estranho ou visual «Atual», fica o boneco', () => {
+  const c = cena([audio(1)]);
+  const html = c.ctx.document as { documentElement: El };
+  const h = html.documentElement;
+  const vars: Record<string, string> = {};
+  (h as unknown as { style: unknown }).style = { setProperty: (k: string, v: string) => { vars[k] = v; }, removeProperty: (k: string) => { delete vars[k]; } };
+  const chat = c.ctx.CHAT as { id: number; meta?: { sender: { thumbnail?: unknown } } };
+  const foto = (u: unknown) => { chat.meta = { sender: { thumbnail: u } }; c.passar(); };
+  foto('https://cdn.exemplo.test/fotos/a.jpg');
+  assert.ok(h.hasAttribute('data-dd-foto-pac'));
+  assert.equal(vars['--dd-foto-pac'], 'url("https://cdn.exemplo.test/fotos/a.jpg")');
+  foto('https://cdn.exemplo.test/b c".jpg');
+  assert.equal(vars['--dd-foto-pac'], 'url("https://cdn.exemplo.test/b%20c%22.jpg")', 'aspas e espaço não fecham o url(...)');
+  foto('javascript:alert(1)');
+  assert.ok(!h.hasAttribute('data-dd-foto-pac') && !('--dd-foto-pac' in vars), 'só http(s)');
+  foto('');
+  assert.ok(!h.hasAttribute('data-dd-foto-pac'), 'contato sem foto: boneco');
+  chat.meta = { sender: { thumbnail: 'https://cdn.exemplo.test/grupo.jpg', identifier: '120000000000000000@g.us' } as { thumbnail?: unknown } }; c.passar();
+  assert.ok(!h.hasAttribute('data-dd-foto-pac'), 'conversa de grupo: a foto é do grupo, fica o boneco');
+  foto('https://cdn.exemplo.test/fotos/a.jpg');
+  c.liga(false); c.passar();
+  assert.ok(!h.hasAttribute('data-dd-foto-pac') && !('--dd-foto-pac' in vars), 'visual «Atual»: limpa');
+  // o CSS só troca o boneco no balão da ESQUERDA (o paciente) e mantém o microfone por cima
+  const regraFoto = CSS_LOTE3.split('\n').find((l) => l.includes('[data-dd-foto-pac] .left-bubble[data-bubble-name=audio] .skip-context-menu > div::before{'));
+  assert.ok(regraFoto && regraFoto.includes('var(--dd-foto-pac) center/cover no-repeat') && regraFoto.indexOf('data:image/svg+xml') < regraFoto.indexOf('var(--dd-foto-pac)'));
+  assert.ok(regraFoto!.indexOf('var(--dd-foto-pac)') < regraFoto!.lastIndexOf('data:image/svg+xml'), 'o boneco fica POR BAIXO da foto: foto que não carrega mostra o boneco, não um círculo vazio');
+  assert.ok(!CSS_LOTE3.includes('[data-dd-foto-pac] .right-bubble'), 'áudio que a clínica manda não ganha a foto do paciente');
+});
+
 test('LOTE 3 DOM — transcrição NOVA (com o id do áudio): fora de ordem, cada texto vai para o SEU áudio e as notas somem', () => {
   // áudio A, áudio B, nota B, nota A: cada webhook transcreve sozinho
   const c = cena([audio(1), audio(2), nota(3, 'texto do segundo', 2), nota(4, 'texto do primeiro', 1)]);
@@ -382,4 +411,19 @@ test('LOTE 3 DOM — transcrição curta (cabe em 2 linhas): sem «Ver tudo», s
   clicar(longa); assert.equal(longa.hasAttribute('data-wap-tr-aberta'), false, 'o clique no texto fecha'); assert.equal(botoes(longa)[0]!.textContent, 'Ver tudo');
   // a transcrição encolheu (outra largura): o botão e a marca saem
   longa.scrollHeight = 47; c.passar(); assert.equal(botoes(longa).length, 0); assert.equal(longa.hasAttribute('data-wap-tr-corta'), false);
+});
+
+test('ÁUDIO: o botão de velocidade nativo (1x / 1.5x / 2x) só aparece ENQUANTO TOCA (o ▶ virou ⏸), no lugar da foto; parado, os botões extras seguem escondidos e a foto volta', () => {
+  const linhas = CSS_LOTE3.split('\n');
+  const toca = 'html[data-dd-wap][data-dd-wa] [data-bubble-name=audio] .skip-context-menu > div:has(> button:first-child [class*=pause])';
+  const velo = linhas.find((l) => l.startsWith(`${toca} > button.w-10{`))!;
+  assert.ok(velo, 'a regra da pílula de velocidade existe');
+  assert.ok(velo.includes('display:grid!important') && velo.includes('grid-column:1') && velo.includes('background:#54656f!important') && velo.includes('border-radius:14px!important'), 'pílula cinza #54656f sobre a bolinha da foto');
+  assert.ok(linhas.find((l) => l.startsWith(`${toca} > button.w-10 span{`))!.includes('color:#fff!important'), 'texto branco');
+  assert.ok(linhas.find((l) => l.startsWith(`${toca}::before{`))!.includes('opacity:0'), 'a foto some enquanto toca');
+  // parado: o esconder dos botões extras (velocidade, mudo, baixar) continua valendo e vem ANTES da regra de tocar
+  const esconde = linhas.findIndex((l) => l.includes('.skip-context-menu > div > button:not(:first-child){display:none!important}'));
+  assert.ok(esconde >= 0 && esconde < linhas.indexOf(velo));
+  // o mudo e o baixar NÃO ganham a mesma regra: só o botão de velocidade (button.w-10)
+  assert.ok(!linhas.some((l) => l.startsWith(toca) && !/button\.w-10|::before/.test(l.slice(0, l.indexOf('{')))));
 });

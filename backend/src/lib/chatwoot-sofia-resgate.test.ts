@@ -35,7 +35,7 @@ function rodar(attrs: Record<string, unknown>, modo: 'seco' | 'ligado', ch = cha
       return { ok: true as const, reply: 'Oi, que bom te ver por aqui!', actions: [], timeline: [], meta: { base: 'vivo' as const, model: 'x', iterations: 1, totalLatencyMs: 1, tokens: null, costUsd: null } };
     }) as never,
   };
-  return rodarSofiaDoChatwoot({ unit: unidade, falas: [{ role: 'user', content: 'oi, voltei' }], conversa: 5, modo, lida: lida(attrs), chat: ch.c }, deps).then((r) => ({ r: r!, preambulos, ch }));
+  return rodarSofiaDoChatwoot({ caixa: 2, unit: unidade, falas: [{ role: 'user', content: 'oi, voltei' }], conversa: 5, modo, lida: lida(attrs), chat: ch.c }, deps).then((r) => ({ r: r!, preambulos, ch }));
 }
 
 test('resgateDaConversa: só quem está em «Perdido»; motivos que ficam com a equipe e o env CHATWOOT_SOFIA_RESGATE=0 desligam', () => {
@@ -127,19 +127,22 @@ test('quem NÃO está em «Perdido» fica byte a byte como antes: o preâmbulo n
 
 test('o modelo mexeu na etapa para «Frio»: o resgate automático NÃO passa por cima', async () => {
   const ch = chat();
+  // «Frio» exige o motivo da lista da conta (auditoria de 17/12/2026)
+  const lista = ch.c.valoresDoAtributo;
+  ch.c.valoresDoAtributo = async (k) => (k === 'motivo_nao_agendamento' ? ['Não interagiu', 'Sem interesse'] : lista(k));
   const r = await rodarSofiaDoChatwoot(
-    { unit: unidade, falas: [{ role: 'user', content: 'não quero mais' }], conversa: 5, modo: 'ligado', lida: lida({ etapa: 'Perdido', motivo_nao_agendamento: 'Não interagiu' }), chat: ch.c },
+    { caixa: 2, unit: unidade, falas: [{ role: 'user', content: 'não quero mais' }], conversa: 5, modo: 'ligado', lida: lida({ etapa: 'Perdido', motivo_nao_agendamento: 'Não interagiu' }), chat: ch.c },
     {
       rodarTeste: (async (_u: Unit, _f: unknown, opts: any) => {
         const tools = opts.ferramentas({ onCall: () => undefined, tz: 'America/Belem' }) as Array<{ name: string; invoke: (x: unknown) => Promise<string> }>;
-        await tools.find((t) => t.name === 'mover_etapa')!.invoke({ etapa: 'Frio' });
+        await tools.find((t) => t.name === 'mover_etapa')!.invoke({ etapa: 'Frio', motivo_nao_agendamento: 'Sem interesse' });
         return { ok: true as const, reply: 'Tudo bem, fico à disposição!', actions: [], timeline: [], meta: { base: 'vivo' as const, model: 'x', iterations: 1, totalLatencyMs: 1, tokens: null, costUsd: null } };
       }) as never,
       ferramentas: { construirAgenda: () => ({}) as never, contaDividida: async () => null, grade: async () => ({ erro: null, slots: [] }), consulta: async () => null },
     },
   );
   assert.ok(!r!.resgatar);
-  assert.deepEqual(ch.gravados, [{ etapa: 'Frio' }]);
+  assert.deepEqual(ch.gravados, [{ etapa: 'Frio', motivo_nao_agendamento: 'Sem interesse' }]);
 });
 
 test('já em «Resgate» posta pela Sofia: o «VOLTOU a escrever… reconheça» NÃO se repete nas próximas rodadas (só na 1ª, em «Perdido») e não há etapa a mover', async () => {
@@ -156,7 +159,7 @@ test('já em «Resgate» posta pela Sofia: o «VOLTOU a escrever… reconheça»
 test('«não quero mais» (a Sofia só respondeu, sem mover_etapa): NÃO vai para «Resgate» — fica em «Perdido»', async () => {
   const ch = chat();
   const r = await rodarSofiaDoChatwoot(
-    { unit: unidade, falas: [{ role: 'assistant', content: 'Oi!' }, { role: 'user', content: 'não quero mais' }], conversa: 5, modo: 'ligado', lida: lida({ etapa: 'Perdido', motivo_nao_agendamento: 'Não interagiu' }), chat: ch.c },
+    { caixa: 2, unit: unidade, falas: [{ role: 'assistant', content: 'Oi!' }, { role: 'user', content: 'não quero mais' }], conversa: 5, modo: 'ligado', lida: lida({ etapa: 'Perdido', motivo_nao_agendamento: 'Não interagiu' }), chat: ch.c },
     { rodarTeste: (async () => ({ ok: true as const, reply: 'Tudo bem, fico à disposição!', actions: [], timeline: [], meta: { base: 'vivo' as const, model: 'x', iterations: 1, totalLatencyMs: 1, tokens: null, costUsd: null } })) as never },
   );
   assert.ok(!r!.resgatar);
@@ -171,7 +174,7 @@ test('«não quero mais» (a Sofia só respondeu, sem mover_etapa): NÃO vai par
 test('quem a Sofia pôs em «Resgate» e agora recusa de vez («pare de me mandar»): volta para «Perdido»; sem a marca da Sofia, não mexe; no seco só anota', async () => {
   const rodarRecusa = (attrs: Record<string, unknown>, modo: 'seco' | 'ligado') =>
     rodarSofiaDoChatwoot(
-      { unit: unidade, falas: [{ role: 'assistant', content: 'Oi!' }, { role: 'user', content: 'pare de me mandar mensagem' }], conversa: 5, modo, lida: lida(attrs), chat: chat().c },
+      { caixa: 2, unit: unidade, falas: [{ role: 'assistant', content: 'Oi!' }, { role: 'user', content: 'pare de me mandar mensagem' }], conversa: 5, modo, lida: lida(attrs), chat: chat().c },
       { rodarTeste: (async () => ({ ok: true as const, reply: 'Combinado, não escrevo mais.', actions: [], timeline: [], meta: { base: 'vivo' as const, model: 'x', iterations: 1, totalLatencyMs: 1, tokens: null, costUsd: null } })) as never },
     );
   const base = { etapa: 'Resgate', motivo_nao_agendamento: 'Não interagiu' };
@@ -186,7 +189,7 @@ test('o modelo marcou «Perdido» DE NOVO (a etapa não muda, mas a decisão é 
   const gravados: Array<Record<string, unknown>> = [];
   const c: PortaDoChatwoot = { ...chat().c, gravarAtributos: async (_i, a) => void gravados.push(a), valoresDoAtributo: async (k) => (k === 'etapa' ? ['Novo lead', 'Sofia qualifica', 'Resgate', 'Perdido', 'Frio'] : k === 'motivo_nao_agendamento' ? ['Não interagiu', 'Sem interesse'] : []) };
   const r = await rodarSofiaDoChatwoot(
-    { unit: unidade, falas: [{ role: 'user', content: 'oi, voltei' }], conversa: 5, modo: 'ligado', lida: lida({ etapa: 'Perdido', motivo_nao_agendamento: 'Não interagiu' }), chat: c },
+    { caixa: 2, unit: unidade, falas: [{ role: 'user', content: 'oi, voltei' }], conversa: 5, modo: 'ligado', lida: lida({ etapa: 'Perdido', motivo_nao_agendamento: 'Não interagiu' }), chat: c },
     {
       rodarTeste: (async (_u: Unit, _f: unknown, opts: any) => {
         const tools = opts.ferramentas({ onCall: () => undefined, tz: 'America/Belem' }) as Array<{ name: string; invoke: (x: unknown) => Promise<string> }>;
@@ -283,7 +286,7 @@ test('LIGADO: quem a Sofia pôs em «Resgate» e recusou volta para «Perdido» 
 
 test('«Resgate» da Sofia SEM motivo registrado: a recusa também devolve a «Perdido» (o motivo vazio não segura a volta)', async () => {
   const r = await rodarSofiaDoChatwoot(
-    { unit: unidade, falas: [{ role: 'assistant', content: 'Oi!' }, { role: 'user', content: 'pare de me mandar mensagem' }], conversa: 5, modo: 'ligado', lida: lida({ etapa: 'Resgate', [MARCA_DO_RESGATE]: 'sim' }), chat: chat().c },
+    { caixa: 2, unit: unidade, falas: [{ role: 'assistant', content: 'Oi!' }, { role: 'user', content: 'pare de me mandar mensagem' }], conversa: 5, modo: 'ligado', lida: lida({ etapa: 'Resgate', [MARCA_DO_RESGATE]: 'sim' }), chat: chat().c },
     { rodarTeste: (async () => ({ ok: true as const, reply: 'Combinado.', actions: [], timeline: [], meta: { base: 'vivo' as const, model: 'x', iterations: 1, totalLatencyMs: 1, tokens: null, costUsd: null } })) as never },
   );
   assert.equal(r!.devolverAPerdido, true);
@@ -294,9 +297,9 @@ test('luto/óbito NÃO é recusa e não anda a etapa: nem vai para «Resgate», 
   assert.equal(falouDeLuto(falas), true);
   assert.equal(recusouDeVez(falas), false);
   const modeloOk = { rodarTeste: (async () => ({ ok: true as const, reply: 'Sinto muito.', actions: [], timeline: [], meta: { base: 'vivo' as const, model: 'x', iterations: 1, totalLatencyMs: 1, tokens: null, costUsd: null } })) as never };
-  const perdido = await rodarSofiaDoChatwoot({ unit: unidade, falas, conversa: 5, modo: 'ligado', lida: lida({ etapa: 'Perdido', motivo_nao_agendamento: 'Não interagiu' }), chat: chat().c }, modeloOk);
+  const perdido = await rodarSofiaDoChatwoot({ caixa: 2, unit: unidade, falas, conversa: 5, modo: 'ligado', lida: lida({ etapa: 'Perdido', motivo_nao_agendamento: 'Não interagiu' }), chat: chat().c }, modeloOk);
   assert.ok(!perdido!.resgatar);
-  const resgate = await rodarSofiaDoChatwoot({ unit: unidade, falas, conversa: 5, modo: 'ligado', lida: lida({ etapa: 'Resgate', [MARCA_DO_RESGATE]: 'sim', motivo_nao_agendamento: 'Não interagiu' }), chat: chat().c }, modeloOk);
+  const resgate = await rodarSofiaDoChatwoot({ caixa: 2, unit: unidade, falas, conversa: 5, modo: 'ligado', lida: lida({ etapa: 'Resgate', [MARCA_DO_RESGATE]: 'sim', motivo_nao_agendamento: 'Não interagiu' }), chat: chat().c }, modeloOk);
   assert.ok(!resgate!.devolverAPerdido);
 });
 
@@ -326,7 +329,7 @@ test('a CHAVE da unidade: desligada = a Sofia de sempre; «só no papel» (o pad
     const ch = chat();
     const preambulos: string[] = [];
     const r = await rodarSofiaReal(
-      { unit: unidade, falas: [{ role: 'user', content: 'oi, voltei' }], conversa: 5, modo: 'ligado', lida: lida(mudanca), chat: ch.c },
+      { caixa: 2, unit: unidade, falas: [{ role: 'user', content: 'oi, voltei' }], conversa: 5, modo: 'ligado', lida: lida(mudanca), chat: ch.c },
       { resgate: chave, rodarTeste: (async (_u: Unit, _f: unknown, opts: any) => (preambulos.push(opts.preambulo), { ok: true as const, reply: 'Oi!', actions: [], timeline: [], meta: { base: 'vivo' as const, model: 'x', iterations: 1, totalLatencyMs: 1, tokens: null, costUsd: null } })) as never },
     );
     assert.doesNotMatch(preambulos[0]!, /RESGATE/, chave);
@@ -339,7 +342,7 @@ test('a CHAVE da unidade: desligada = a Sofia de sempre; «só no papel» (o pad
   assert.equal(ligada.r.resgatar, true);
   // sem a chave nos testes (nem env): o padrão do catálogo é «só no papel»
   const padrao = await rodarSofiaReal(
-    { unit: unidade, falas: [{ role: 'user', content: 'oi, voltei' }], conversa: 5, modo: 'ligado', lida: lida(mudanca), chat: chat().c },
+    { caixa: 2, unit: unidade, falas: [{ role: 'user', content: 'oi, voltei' }], conversa: 5, modo: 'ligado', lida: lida(mudanca), chat: chat().c },
     { rodarTeste: (async () => ({ ok: true as const, reply: 'Oi!', actions: [], timeline: [], meta: { base: 'vivo' as const, model: 'x', iterations: 1, totalLatencyMs: 1, tokens: null, costUsd: null } })) as never },
   );
   assert.ok(!padrao!.resgatar);
@@ -350,10 +353,10 @@ test('marca velha: a conversa que NÃO está mais em «Resgate» mas ainda diz �
   const c: PortaDoChatwoot = { ...chat().c, gravarAtributos: async (_i, a) => void gravados.push(a) };
   const falas = [{ role: 'user' as const, content: 'oi' }];
   const modeloOk = { rodarTeste: (async () => ({ ok: true as const, reply: 'Oi!', actions: [], timeline: [], meta: { base: 'vivo' as const, model: 'x', iterations: 1, totalLatencyMs: 1, tokens: null, costUsd: null } })) as never };
-  await rodarSofiaDoChatwoot({ unit: unidade, falas, conversa: 5, modo: 'ligado', lida: lida({ etapa: 'Agendado', [MARCA_DO_RESGATE]: 'sim' }), chat: c }, modeloOk);
+  await rodarSofiaDoChatwoot({ caixa: 2, unit: unidade, falas, conversa: 5, modo: 'ligado', lida: lida({ etapa: 'Agendado', [MARCA_DO_RESGATE]: 'sim' }), chat: c }, modeloOk);
   assert.deepEqual(gravados, [{ [MARCA_DO_RESGATE]: 'nao' }]);
   gravados.length = 0;
-  await rodarSofiaDoChatwoot({ unit: unidade, falas, conversa: 5, modo: 'ligado', lida: lida({ etapa: 'Resgate', [MARCA_DO_RESGATE]: 'sim', motivo_nao_agendamento: 'Não interagiu' }), chat: c }, modeloOk);
+  await rodarSofiaDoChatwoot({ caixa: 2, unit: unidade, falas, conversa: 5, modo: 'ligado', lida: lida({ etapa: 'Resgate', [MARCA_DO_RESGATE]: 'sim', motivo_nao_agendamento: 'Não interagiu' }), chat: c }, modeloOk);
   assert.deepEqual(gravados, []);
   // quem a equipe pôs em «Resgate» depois (marca «nao» ou sem marca) não ganha o prompt
   assert.equal(resgateDaConversa({ etapa: 'Resgate', [MARCA_DO_RESGATE]: 'nao' }), null);
@@ -414,9 +417,9 @@ test('«só no papel» anota o que faria (e a ida e a volta têm linhas diferent
   const anotadas: Array<{ alvo: string; valor: unknown; deEtapa?: string | null }> = [];
   const simular = ((_u: unknown, id: string, sim: { alvo: string; valor: unknown; deEtapa?: string | null }) => void (assert.equal(id, 'chatwoot-sofia-resgate'), anotadas.push(sim))) as never;
   const modeloOk = (async () => ({ ok: true as const, reply: 'Oi!', actions: [], timeline: [], meta: { base: 'vivo' as const, model: 'x', iterations: 1, totalLatencyMs: 1, tokens: null, costUsd: null } })) as never;
-  const ida = await rodarSofiaReal({ unit: unidade, falas: [{ role: 'user', content: 'oi, voltei' }], conversa: 5, modo: 'ligado', lida: lida({ etapa: 'Perdido', motivo_nao_agendamento: 'Não interagiu' }), chat: chat().c }, { resgate: 'seco', simular, rodarTeste: modeloOk });
+  const ida = await rodarSofiaReal({ caixa: 2, unit: unidade, falas: [{ role: 'user', content: 'oi, voltei' }], conversa: 5, modo: 'ligado', lida: lida({ etapa: 'Perdido', motivo_nao_agendamento: 'Não interagiu' }), chat: chat().c }, { resgate: 'seco', simular, rodarTeste: modeloOk });
   assert.ok(!ida!.resgatar);
-  const volta = await rodarSofiaReal({ unit: unidade, falas: [{ role: 'assistant', content: 'Oi' }, { role: 'user', content: 'pare de me mandar' }], conversa: 5, modo: 'ligado', lida: lida({ etapa: 'Resgate', [MARCA_DO_RESGATE]: 'sim', motivo_nao_agendamento: 'Não interagiu' }), chat: chat().c }, { resgate: 'seco', simular, rodarTeste: modeloOk });
+  const volta = await rodarSofiaReal({ caixa: 2, unit: unidade, falas: [{ role: 'assistant', content: 'Oi' }, { role: 'user', content: 'pare de me mandar' }], conversa: 5, modo: 'ligado', lida: lida({ etapa: 'Resgate', [MARCA_DO_RESGATE]: 'sim', motivo_nao_agendamento: 'Não interagiu' }), chat: chat().c }, { resgate: 'seco', simular, rodarTeste: modeloOk });
   assert.ok(!volta!.devolverAPerdido);
   assert.deepEqual(anotadas.map((a) => [a.alvo, a.deEtapa]), [['etapa → Resgate', 'Perdido'], ['etapa → Perdido', 'Resgate']]);
 });

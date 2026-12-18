@@ -62,7 +62,7 @@ const modelo = (reply: string) =>
   (async () => ({ ok: true as const, reply, actions: [], timeline: [], meta: { base: 'vivo' as const, model: 'x', iterations: 1, totalLatencyMs: 1, tokens: null, costUsd: null } })) as never;
 
 async function sofia(reply: string, estado: Estado) {
-  return (await rodarSofiaDoChatwoot({ unit: unidade(), falas: [{ role: 'user', content: 'quanto custa?' }], conversa: 12, modo: 'ligado', lida, chat }, { rodarTeste: modelo(reply), precoUnico: estado }))!;
+  return (await rodarSofiaDoChatwoot({ caixa: 2, unit: unidade(), falas: [{ role: 'user', content: 'quanto custa?' }], conversa: 12, modo: 'ligado', lida, chat }, { rodarTeste: modelo(reply), precoUnico: estado }))!;
 }
 
 test('LIGADA: valor fora da tabela → precoSegurado com o que ela ia dizer; valor certo → nada segurado', async () => {
@@ -219,7 +219,7 @@ test('passar para a equipe usa a etapa de AGORA: marcou na rodada → «Agendado
 test('a rodada devolve a etapa em que a conversa ficou (a do fim, não a de antes)', async () => {
   const u = unidade();
   const lidaQualifica: ConversaLida = { ...lida, attrs: { etapa: 'Sofia qualifica' } };
-  const r = (await rodarSofiaDoChatwoot({ unit: u, falas: [{ role: 'user', content: 'oi' }], conversa: 12, modo: 'ligado', lida: lidaQualifica, chat }, { rodarTeste: modelo('Oi!'), precoUnico: 'ligado' }))!;
+  const r = (await rodarSofiaDoChatwoot({ caixa: 2, unit: u, falas: [{ role: 'user', content: 'oi' }], conversa: 12, modo: 'ligado', lida: lidaQualifica, chat }, { rodarTeste: modelo('Oi!'), precoUnico: 'ligado' }))!;
   assert.equal(r.etapa, 'Sofia qualifica');
 });
 

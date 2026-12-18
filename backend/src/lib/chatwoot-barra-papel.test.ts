@@ -36,19 +36,27 @@ const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 // Renovado de propósito (feat/crm-ux-2, 08/12, 2ª rodada): o comentário «⚡ Mensagens prontas» virou «Respostas prontas» (−2 caracteres).
 // Renovado de propósito (fix/menu-objetivo, 11/12): Hoje (com o submenu), Funil, Tarefas, Robôs e Disparos ganharam `fora: true` e saíram do menu
 // da esquerda (pedido do João: o CRM objetivo); entrou `noMenu` e a trava do botão reserva do Funil (+754 caracteres); o resto do arquivo é o mesmo.
+// Renovado de propósito (feat/tela-numeros, 11/12): entrou o item «Números» (só gestão: administradora ou gestor da lista) na lista de telas do menu e o ícone dele (+649 caracteres); o resto do arquivo é o mesmo.
+// Renovado de propósito (feat/crm-resgate-lateral, 14/12): entrou o item «Resgate» (todos os papéis, só nas contas de CONTAS_RES = unidades com a chave chatwoot-resgate-tela LIGADA; vazia = nunca aparece), o ícone dele e a condição em `permitido` (+984 caracteres); tirando só essas 4 inserções o arquivo sai idêntico ao de main (mesmos 123906 caracteres e o mesmo SHA-256).
+// Renovado de propósito (feat/trava-etapa-guarda, 14/12): a janela «Antes de resolver» (que vai dentro do menu.js) aplica a exigência da etapa escolhida, com a regra da fonte única, e mostra/esconde os campos extras ao trocar o motivo (+7.565 caracteres, os mesmos do teste da janela em chatwoot-resolver.test.ts); o resto do arquivo é o de main.
+// Renovado de propósito (fix/lista-quem-regra-unica, 15/12): a prévia da lista usa a MESMA regra do rótulo do balão (tipoDaMensagem, levada ao modo WhatsApp
+// como TIPO_MSG) e marca a mensagem que falhou (data-wap-quem-st); só o bloco do modo WhatsApp mudou (+390 caracteres), o resto do arquivo é o mesmo.
+// Renovado de propósito (feat/crm-grupos-tela, 15/12): entrou o item «Grupos» (todos os papéis, só nas contas de CONTAS_GRU = unidades com a chave chatwoot-grupos LIGADA; vazia = nunca aparece), o ícone dele e a
+// condição em `permitido` (+941 caracteres); o bloco da bolinha NÃO entra no arquivo sem conta ligada (teste próprio em crm-grupos-tela.test.ts); o resto do arquivo é o mesmo.
 const DE_MAIN: Array<[readonly number[], number, string]> = [
-  [[], 123257, '2adde9914bbf334af0c92d587d14ca59731069639462239f82368c6ebec4c0af'],
-  [[3, 7], 123263, '0b0f82262a54ce0cf58e8887e565f69a1fdd2e77fd9ad2ee20028f6a03dd2e28'],
+  [[], 133786, 'f6d1946e39a3375309d3fe817b05d01c871385340f8fb7ab71108ec97285e00d'],
+  [[3, 7], 133792, '4f573692493d9fd63e8f8cdc114ee7138aeec8425052317f87430ad67ad2b820'],
 ];
 const DOMINIOS = { 'x.exemplo.test': 5 };
 
 test('SEM a chave o menu.js sai BYTE A BYTE igual ao de main (tamanho e SHA-256); «0», vazio, «true» e «2» também não ligam', () => {
   const salvo = process.env.CHATWOOT_BARRA_POR_PAPEL;
   // as chaves de OUTROS blocos do menu.js mudam o arquivo: o teste mede com todas no padrão
-  const outras = ['CHATWOOT_SELO_SOFIA', 'CHATWOOT_ATALHOS', 'CHATWOOT_RESOLVER_OBRIGATORIO', 'CHATWOOT_BOTAO_PAUSAR', 'CHATWOOT_HISTORICO_ANTIGO', 'CHATWOOT_DATA_SEM_FUSO'];
+  const outras = ['CHATWOOT_SELO_SOFIA', 'CHATWOOT_ATALHOS', 'CHATWOOT_RESOLVER_OBRIGATORIO', 'CHATWOOT_BOTAO_PAUSAR', 'CHATWOOT_HISTORICO_ANTIGO', 'CHATWOOT_DATA_SEM_FUSO', 'CHATWOOT_TELA_LOGIN'];
   const guardadas = outras.map((k) => [k, process.env[k]] as const);
   for (const k of outras) delete process.env[k];
   process.env.CHATWOOT_DATA_SEM_FUSO = '0'; // a correção da data no perfil nasce ligada (09/12): o hash de main é o do menu.js SEM ela; o bloco novo tem teste próprio
+  process.env.CHATWOOT_TELA_LOGIN = '0'; // a tela de login nova nasce ligada (11/12): o hash de main é o do menu.js SEM ela; o bloco novo tem teste próprio (chatwoot-tela-login.test.ts)
   process.env.CHATWOOT_BOTAO_PAUSAR = '0'; // o botão «Pausar a Sofia» nasce ligado (04/12): o hash de main é o do menu.js SEM ele; o bloco novo tem teste próprio
   try {
     for (const v of [undefined, '', '0', 'true', '2', ' ']) {

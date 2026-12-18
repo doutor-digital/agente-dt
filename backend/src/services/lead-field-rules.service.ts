@@ -120,7 +120,7 @@ export async function getCaptureCoverage(
   const totalLeadsRows = await prisma.$queryRaw<Array<{ n: bigint }>>`
     SELECT COUNT(DISTINCT lead_id) AS n
     FROM execution_traces
-    WHERE unit_id = ${unitId} AND created_at >= ${since}
+    WHERE unit_id = ${unitId} AND created_at >= ${since} AND channel <> 'chatwoot'
   `;
   const totalLeads = Number(totalLeadsRows[0]?.n ?? 0);
 
@@ -135,6 +135,7 @@ export async function getCaptureCoverage(
     FROM execution_steps s
     JOIN execution_traces t ON t.id = s.trace_id
     WHERE t.unit_id = ${unitId}
+      AND t.channel <> 'chatwoot'
       AND s.created_at >= ${since}
       AND s.kind = 'KOMMO_ACTION'
       AND s.payload ? 'fieldId'

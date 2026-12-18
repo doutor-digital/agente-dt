@@ -38,6 +38,7 @@ import { carimbarQuenteAoAgendar, decidirPagamentoAntecipado, valorDoCampo } fro
 import { carimboDaConsulta } from './horario-oferecido.js';
 import { agoraLocalISO } from './consulta-que-passou.js';
 import { fusoDaUnidade } from '../lib/fuso.js';
+import { ehUnidadeDemo } from '../lib/chatwoot-unidades.js';
 import { PAGAMENTO_NO_DIA, unidadeSemAntecipado, valorDaConsultaNoDia, type FlagsDePagamento } from './pagamento-da-unidade.js';
 import { esquecerConfirmacaoDoTurno, modeloDaConfirmacao, montarConfirmacao, registrarConfirmacaoDoTurno } from './confirmacao-padrao.js';
 import { valorDaConfirmacao } from './precos-da-confirmacao.js';
@@ -233,6 +234,8 @@ export async function horarioAindaLivre(unit: Unit, dataHoraLocal: string): Prom
 let sondaCache: { unitId: string; idClient: number; em: number } | null = null;
 
 async function clienteDeSondagem(unit: Unit): Promise<number | null> {
+  // UNIDADE DE DEMONSTRAÇÃO: a franquia é de mentira e já recusa horário ocupado ao agendar; sondar (marcar e desmarcar de verdade) só encheria a tabela da demonstração de linhas canceladas
+  if (ehUnidadeDemo(unit.slug)) return null;
   if (sondaCache?.unitId === unit.id && Date.now() - sondaCache.em < 30 * 60_000) {
     return sondaCache.idClient;
   }

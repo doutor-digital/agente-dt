@@ -51,11 +51,11 @@ export interface CaixaConfig {
 /**
  * As automações que PODEM ser listadas numa caixa: as que têm o ponto de entrada conferido e testado contra a lista (`automacaoNaCaixa`/`caixasDaAutomacao`).
  * A Sofia (`chatwoot-ia`, com o pause/reativar e o «Sofia atendendo» que a acompanham) e o contexto por paciente nascem juntos; as demais entram só se alguém listar.
- * `chatwoot-enxerga-paciente` (a ficha do paciente) é a única que vale SÓ onde a lista a cita: caixa sem lista não a recebe (`caixaListaAutomacao`).
+ * `chatwoot-ja-respondido` (o bloco «o que o paciente já respondeu») vale SÓ onde a lista a cita: caixa sem lista não a recebe (`caixaListaAutomacao`). `chatwoot-enxerga-paciente` (a ficha do paciente) valia assim até 15/12/2026; desde a decisão «Memória no CRM todo» segue a regra comum (`automacaoNaCaixa`: caixa sem lista recebe, caixa com lista só se a citar).
  * `chatwoot-demora-equipe` põe a caixa SÓ nos avisos de demora à EQUIPE (10 e 30 min: WhatsApp e nota com menção); a mensagem de espera ao paciente (5 min) não vale em caixa com lista.
  * `chatwoot-agenda` (11/12/2026, o 0153): a agenda da franquia preenche data, hora, situação e categoria da consulta no cartão e move a etapa (`varrerAgenda` lê `caixasDaAutomacao`).
  */
-export const AUTOMACOES_POR_CAIXA = ['chatwoot-ia', 'chatwoot-contexto-paciente', 'chatwoot-sofia-parou', 'chatwoot-sofia-retomada', 'chatwoot-sofia-modelo', 'chatwoot-aviso-agendamento', 'chatwoot-capi', 'chatwoot-origem', 'chatwoot-demora-equipe', 'registro-do-contexto', 'chatwoot-enxerga-paciente', 'chatwoot-agenda'] as const;
+export const AUTOMACOES_POR_CAIXA = ['chatwoot-ia', 'chatwoot-contexto-paciente', 'chatwoot-sofia-parou', 'chatwoot-sofia-retomada', 'chatwoot-sofia-modelo', 'chatwoot-aviso-agendamento', 'chatwoot-capi', 'chatwoot-origem', 'chatwoot-demora-equipe', 'registro-do-contexto', 'chatwoot-enxerga-paciente', 'chatwoot-agenda', 'chatwoot-ja-respondido', 'chatwoot-nome-no-contato', 'chatwoot-trava-etapa', 'chatwoot-lista-faltam-dados'] as const;
 
 /** Os dados que entram NO TEXTO dos modelos do WhatsApp (ficam gravados no corpo aprovado na Meta). */
 export interface DadosDosModelos {
@@ -71,6 +71,14 @@ export interface DadosDosModelos {
   /** "R$ 350" — só os modelos que citarem valor fixo usam; a régua atual manda o valor por variável */
   valorConsulta?: string;
   valorComSinal?: string;
+  /**
+   * MODO DEMONSTRAÇÃO (clínica de vitrine, 17/12/2026). `true` = a unidade é fictícia: a agenda da franquia é de MENTIRA (`agenda-demo.ts`, nada chama nem grava na franquia real), a Meta
+   * (CAPI e botão do CRM) NUNCA recebe evento e o Pix do sinal é de mentira. Mora aqui (JSON `dados_modelos`) e não numa coluna para não exigir migration na tabela que TODAS as
+   * unidades leem: a chave tem que ser o booleano `true` — qualquer outra coisa (texto «true», 1) NÃO liga. Só vale em unidade de conta PRÓPRIA e sem caixa oficial (`problemasDaConfig`).
+   */
+  demo?: true;
+  /** quem atende na agenda de mentira (só tem efeito com `demo: true`): sai da configuração da unidade, nunca fixo no código genérico */
+  demoProfissional?: string;
 }
 
 export interface ConfigChatwootUnidade {
@@ -138,6 +146,14 @@ export function problemasDaConfig(c: ConfigChatwootUnidade): string[] {
     if (ids.has(cx.id)) p.push(`caixa ${cx.id} repetida`);
     ids.add(cx.id);
     if (cx.tipo !== 'cloud' && cx.tipo !== 'evolution' && cx.tipo !== 'historico') p.push(`caixa ${cx.id}: tipo inválido (${String(cx.tipo)})`);
+  }
+  // demonstração é fictícia: nunca na conta do ambiente (a de clínica de verdade) e nunca com número oficial (WhatsApp Cloud/Kapso + CAPI = clínica real)
+  if (c.dadosModelos?.demo === true) {
+    if (c.contaId === null || c.contaId === undefined) p.push('unidade de demonstração exige conta própria do Chatwoot (nunca a conta do ambiente)');
+    if (c.caixas.some((cx) => cx.tipo === 'cloud')) p.push('unidade de demonstração não pode ter caixa cloud (WhatsApp oficial)');
+    if (c.kapsoPhoneNumberId || c.wabaId) p.push('unidade de demonstração não pode ter número do Kapso nem WABA');
+    // a chave mora num JSON editável: uma clínica de verdade com Evolution e conta própria não vira «demonstração» (agenda, Pix e CAPI de mentira) por engano de gravação ou cópia do kit
+    if (!/^demo-|-demo$/.test(c.slug)) p.push(`unidade de demonstração precisa de slug começando com «demo-» ou terminando com «-demo» (${c.slug})`);
   }
   for (const k of ['nome', 'cidade', 'endereco', 'mapa'] as const) if (!c.dadosModelos?.[k]?.trim()) p.push(`dados dos modelos: falta ${k}`);
   if (c.dadosModelos?.mapa && !/^https:\/\/\S+$/.test(c.dadosModelos.mapa)) p.push('dados dos modelos: o mapa precisa ser um link https');
@@ -286,6 +302,19 @@ export function configDaUnidade(slug: string): ConfigChatwootUnidade | undefined
   return configs.get(slug);
 }
 
+/**
+ * A unidade está em MODO DEMONSTRAÇÃO (chave explícita `demo: true` na configuração dela)? Unidade desconhecida, descartada por configuração inválida ou sem a chave: NÃO.
+ * Quem protege o mundo de fora (franquia, Meta, Asaas) pergunta aqui; a pergunta é síncrona e sem banco.
+ */
+export function ehUnidadeDemo(slug: string | null | undefined): boolean {
+  return !!slug && configs.get(slug)?.dadosModelos.demo === true;
+}
+
+/** As unidades em modo demonstração que o servidor tem carregadas agora (slugs, em ordem). */
+export function unidadesDemo(): string[] {
+  return [...configs.values()].filter((c) => c.dadosModelos.demo === true).map((c) => c.slug).sort();
+}
+
 export function unidadesConfiguradas(): ConfigChatwootUnidade[] {
   return [...configs.values()];
 }
@@ -305,6 +334,11 @@ export function contaDaUnidade(slug: string): number | null | undefined {
 }
 
 /** A unidade dona da caixa (qualquer tipo, inclusive histórico), ou `undefined`. */
+/** A caixa fala com paciente de alguma unidade (cloud/evolution), COM ou sem lista de automações? Devolve o slug. (CAIXAS_REGUA só tem as caixas SEM lista: a de anúncios fica de fora dela.) */
+export function unidadeDaCaixaDePaciente(caixa: number): string | undefined {
+  return caixasTodas[caixa];
+}
+
 export function unidadeDaCaixa(caixa: number): string | undefined {
   return donoDaCaixa[caixa];
 }
@@ -334,7 +368,7 @@ export function caixasSoEquipeCarregadas(): number[] {
 
 /**
  * Esta caixa CITA esta automação na lista dela, explicitamente? Diferente de `automacaoNaCaixa`: caixa SEM lista devolve FALSE aqui (lá devolve true, «roda tudo»). Serve às chaves
- * que valem SÓ nas caixas que as pedem pelo nome (ex.: `chatwoot-enxerga-paciente`; o alvo é o 0153, mas só vale onde a lista da caixa a cita). Caixa de histórico ou de ninguém nunca tem lista carregada (`aplicarConfigs` só a guarda para caixa que fala com paciente): false.
+ * que valem SÓ nas caixas que as pedem pelo nome (hoje: `chatwoot-ja-respondido`; só vale onde a lista da caixa a cita). Caixa de histórico ou de ninguém nunca tem lista carregada (`aplicarConfigs` só a guarda para caixa que fala com paciente): false.
  */
 export function caixaListaAutomacao(caixa: number, id: string): boolean {
   return listaDaCaixa[caixa]?.has(id) === true;
@@ -567,6 +601,9 @@ export function configDaLinha(l: LinhaDoBanco): ConfigChatwootUnidade {
       ...(d.telefone ? { telefone: String(d.telefone) } : {}),
       ...(d.valorConsulta ? { valorConsulta: String(d.valorConsulta) } : {}),
       ...(d.valorComSinal ? { valorComSinal: String(d.valorComSinal) } : {}),
+      // só o booleano `true` de verdade liga a demonstração (ver DadosDosModelos.demo)
+      ...(d.demo === true ? { demo: true as const } : {}),
+      ...(d.demo === true && typeof d.demoProfissional === 'string' && d.demoProfissional.trim() ? { demoProfissional: d.demoProfissional.trim().slice(0, 80) } : {}),
     },
     caixas: l.caixas.map((x) => ({
       id: x.caixaId,

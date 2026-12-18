@@ -10,7 +10,7 @@ const CAIXAS = { 2: 'doutor-hernia-parauapebas' };
 
 test('evento: só conversation_updated, de caixa do mapa, com etiqueta de Perdido', () => {
   const base = { event: 'conversation_updated', id: 17, inbox_id: 2, labels: ['quente', 'perdido-outra-cidade'] };
-  assert.deepEqual(eventoDeEtiqueta(base, CAIXAS), { conversa: 17, slug: 'doutor-hernia-parauapebas' });
+  assert.deepEqual(eventoDeEtiqueta(base, CAIXAS), { conversa: 17, slug: 'doutor-hernia-parauapebas', caixa: base.inbox_id });
   assert.equal(eventoDeEtiqueta({ ...base, event: 'message_created' }, CAIXAS), null);
   assert.equal(eventoDeEtiqueta({ ...base, inbox_id: 9 }, CAIXAS), null);
   assert.equal(eventoDeEtiqueta({ ...base, labels: ['quente'] }, CAIXAS), null);
@@ -59,7 +59,7 @@ function portas(conv: any) {
 
 test('aplicar: grava atributos e depois etiquetas', async () => {
   const { p, chamadas } = portas({ labels: ['perdido-sem-interesse', 'quente'], custom_attributes: { etapa: 'Novo lead' } });
-  assert.equal(await aplicarEtiqueta({ conversa: 5, slug: 's' }, p, new Set()), 'gravou');
+  assert.equal(await aplicarEtiqueta({ conversa: 5, slug: 's', caixa: 2 }, p, new Set()), 'gravou');
   assert.deepEqual(chamadas, [
     'attrs 5 {"etapa":"Perdido","motivo_nao_agendamento":"Sem interesse"}',
     'labels 5 quente',
@@ -68,13 +68,13 @@ test('aplicar: grava atributos e depois etiquetas', async () => {
 
 test('aplicar: leitura fresca sem a etiqueta → nada gravado', async () => {
   const { p, chamadas } = portas({ labels: [], custom_attributes: { etapa: 'Perdido' } });
-  assert.equal(await aplicarEtiqueta({ conversa: 5, slug: 's' }, p, new Set()), 'nada');
+  assert.equal(await aplicarEtiqueta({ conversa: 5, slug: 's', caixa: 2 }, p, new Set()), 'nada');
   assert.deepEqual(chamadas, []);
 });
 
 test('aplicar: mesma conversa em andamento → ocupado, sem gravar', async () => {
   const { p, chamadas } = portas({ labels: ['perdido-sem-interesse'], custom_attributes: {} });
-  assert.equal(await aplicarEtiqueta({ conversa: 5, slug: 's' }, p, new Set([5])), 'ocupado');
+  assert.equal(await aplicarEtiqueta({ conversa: 5, slug: 's', caixa: 2 }, p, new Set([5])), 'ocupado');
   assert.deepEqual(chamadas, []);
 });
 
@@ -100,22 +100,72 @@ test('motivoNaLista: lista desconhecida, vazia ou sem nada parecido = o valor de
 test('aplicar com a lista da conta: grava o nome da lista; se ler a lista falhar, grava o valor de sempre (o botão não deixa de funcionar)', async () => {
   const chamadas: string[] = [];
   const base = { conversa: async () => ({ labels: ['perdido-plano-de-saude'], custom_attributes: {} }), gravarAtributos: async (id: number, a: Record<string, unknown>) => { chamadas.push(`attrs ${id} ${a.motivo_nao_agendamento}`); }, gravarEtiquetas: async () => {} };
-  assert.equal(await aplicarEtiqueta({ conversa: 5, slug: 's' }, { ...base, opcoesDoMotivo: async () => LISTA_DO_KOMMO }, new Set()), 'gravou');
-  assert.equal(await aplicarEtiqueta({ conversa: 6, slug: 's' }, { ...base, opcoesDoMotivo: async () => { throw new Error('Chatwoot fora'); } }, new Set()), 'gravou');
+  assert.equal(await aplicarEtiqueta({ conversa: 5, slug: 's', caixa: 2 }, { ...base, opcoesDoMotivo: async () => LISTA_DO_KOMMO }, new Set()), 'gravou');
+  assert.equal(await aplicarEtiqueta({ conversa: 6, slug: 's', caixa: 2 }, { ...base, opcoesDoMotivo: async () => { throw new Error('Chatwoot fora'); } }, new Set()), 'gravou');
   assert.deepEqual(chamadas, ['attrs 5 Plano de Saúde', 'attrs 6 Plano de saúde']);
 });
 
 test('aplicar: porta que LANÇA (síncrono ou rejeitando) ao ler a lista de motivos não impede o botão de gravar', async () => {
   const chamadas: string[] = [];
   const base = { conversa: async () => ({ labels: ['perdido-sem-interesse'], custom_attributes: {} }), gravarAtributos: async (id: number, a: Record<string, unknown>) => { chamadas.push(`attrs ${id} ${a.motivo_nao_agendamento}`); }, gravarEtiquetas: async () => {} };
-  assert.equal(await aplicarEtiqueta({ conversa: 7, slug: 's' }, { ...base, opcoesDoMotivo: () => { throw new Error('síncrono'); } }, new Set()), 'gravou');
-  assert.equal(await aplicarEtiqueta({ conversa: 8, slug: 's' }, { ...base, opcoesDoMotivo: async () => { throw new Error('rejeita'); } }, new Set()), 'gravou');
+  assert.equal(await aplicarEtiqueta({ conversa: 7, slug: 's', caixa: 2 }, { ...base, opcoesDoMotivo: () => { throw new Error('síncrono'); } }, new Set()), 'gravou');
+  assert.equal(await aplicarEtiqueta({ conversa: 8, slug: 's', caixa: 2 }, { ...base, opcoesDoMotivo: async () => { throw new Error('rejeita'); } }, new Set()), 'gravou');
   assert.deepEqual(chamadas, ['attrs 7 Sem interesse', 'attrs 8 Sem interesse']);
 });
 
 test('aplicar: sem etiqueta de Perdido na conversa NÃO lê a lista de motivos (nada a gravar, nada a perguntar ao Chatwoot)', async () => {
   let leu = 0;
   const p = { conversa: async () => ({ labels: ['quente'], custom_attributes: {} }), gravarAtributos: async () => {}, gravarEtiquetas: async () => {}, opcoesDoMotivo: async () => (leu++, []) };
-  assert.equal(await aplicarEtiqueta({ conversa: 9, slug: 's' }, p, new Set()), 'nada');
+  assert.equal(await aplicarEtiqueta({ conversa: 9, slug: 's', caixa: 2 }, p, new Set()), 'nada');
   assert.equal(leu, 0);
+});
+
+// ── o botão «Perdido: motivo» é da EQUIPE: com a chave chatwoot-trava-etapa ligada vale a regra de «Perdido» (14/12/2026) ──────────────────────────────
+function portasComTrava(conv: any, o: { campos?: string[] | null; falhaNota?: boolean } = {}) {
+  const base = portas(conv); const notas: string[] = [];
+  const campos = o.campos === undefined ? ['etapa', 'motivo_nao_agendamento', 'ligacoes'] : o.campos;
+  const p: PortasDaPonte = { ...base.p, camposDaConta: async () => (campos ? new Set(campos) : null), nota: async (_id, t) => { if (o.falhaNota) throw new Error('rede'); notas.push(t); } };
+  return { p, chamadas: base.chamadas, notas };
+}
+const EV = { conversa: 5, slug: 's', caixa: 7 };
+const conversaDoBotao = (attrs: Record<string, unknown> = {}) => ({ labels: ['perdido-sem-interesse', 'quente'], custom_attributes: { etapa: 'Resgate', ...attrs } });
+
+test('BOTÃO Perdido, chave LIGADA: sem as 3 ligações a etapa NÃO muda, o comando (etiqueta) sai e fica uma nota privada dizendo o que falta', async () => {
+  for (const attrs of [{}, { ligacoes: 2 }, { ligacoes: 0 }]) {
+    const { p, chamadas, notas } = portasComTrava(conversaDoBotao(attrs));
+    assert.equal(await aplicarEtiqueta(EV, p, new Set(), 'ligado'), 'recusado', JSON.stringify(attrs));
+    assert.deepEqual(chamadas, ['labels 5 quente'], 'só a etiqueta de comando sai; nenhum atributo é gravado');
+    assert.deepEqual(notas, ['A etapa não mudou. Para mudar para Perdido, preencha: Ligações feitas.']);
+  }
+});
+
+test('BOTÃO Perdido, chave LIGADA: com 3 ligações grava como sempre; conta sem o campo «ligacoes» e definições ilegíveis não seguram', async () => {
+  const a = portasComTrava(conversaDoBotao({ ligacoes: 3 }));
+  assert.equal(await aplicarEtiqueta(EV, a.p, new Set(), 'ligado'), 'gravou');
+  assert.equal(a.chamadas.length, 2); assert.match(a.chamadas[0]!, /^attrs 5 .*"etapa":"Perdido".*"ligacoes":3/); assert.equal(a.chamadas[1], 'labels 5 quente');
+  assert.deepEqual(a.notas, []);
+  const b = portasComTrava(conversaDoBotao(), { campos: ['etapa', 'motivo_nao_agendamento'] });
+  assert.equal(await aplicarEtiqueta(EV, b.p, new Set(), 'ligado'), 'gravou', 'a conta não tem «ligacoes»: não é exigido');
+  const c = portasComTrava(conversaDoBotao(), { campos: null });
+  assert.equal(await aplicarEtiqueta(EV, c.p, new Set(), 'ligado'), 'gravou', 'sem as definições a regra não segura (como o menu)');
+});
+
+test('BOTÃO Perdido, «só no papel» e desligada: grava como sempre (seco só registra que recusaria)', async () => {
+  for (const estado of ['seco', 'desligado'] as const) {
+    const { p, chamadas, notas } = portasComTrava(conversaDoBotao());
+    assert.equal(await aplicarEtiqueta(EV, p, new Set(), estado), 'gravou', estado);
+    assert.equal(chamadas.length, 2); assert.deepEqual(notas, []);
+  }
+  // sem informar o estado (chamada antiga): desligada
+  const { p, chamadas } = portasComTrava(conversaDoBotao()); assert.equal(await aplicarEtiqueta(EV, p, new Set()), 'gravou'); assert.equal(chamadas.length, 2);
+});
+
+test('BOTÃO Perdido, chave LIGADA: a nota que falha não desfaz a recusa (o comando já saiu, a etapa não mudou)', async () => {
+  const { p, chamadas } = portasComTrava(conversaDoBotao(), { falhaNota: true });
+  assert.equal(await aplicarEtiqueta(EV, p, new Set(), 'ligado'), 'recusado'); assert.deepEqual(chamadas, ['labels 5 quente']);
+});
+
+test('BOTÃO Perdido: o evento leva a caixa (para saber o estado da chave nela)', () => {
+  const ev = eventoDeEtiqueta({ event: 'conversation_updated', id: 5, inbox_id: 3, labels: ['perdido-sem-interesse'] }, { 3: 'doutor-hernia-parauapebas' } as any);
+  assert.deepEqual(ev, { conversa: 5, slug: 'doutor-hernia-parauapebas', caixa: 3 });
 });

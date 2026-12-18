@@ -119,3 +119,26 @@ test('a retomada segurada aparece na decisão (para o log), só quando houve; a 
   const sem = decidirRegua(conv({ etapa: 'Perdido' }), { vistos: vistosPerdido, feitos: new Set() }, Z('2026-11-18T12:00:00Z'), U);
   assert.equal('seguradas' in sem, false);
 });
+
+// ── Fase 2a do follow-up (14/12/2026): a retomada de lead (Perdido 48/96/120 h) também para no SAIR da última fala, na pausa da equipe e no «não perturbar» ──
+test('fase 2a: Perdido com «nao-perturbar», «ia-pausada» ou SAIR na última fala → nenhuma retomada de lead (antes só «sem-follow-up» segurava)', () => {
+  for (const etiqueta of ['nao-perturbar', 'ia-pausada']) {
+    assert.deepEqual(saiu(conv(PERDIDO, [etiqueta]), { etapa: visto('Perdido') }).filter((r) => DE_LEAD.has(r)), [], etiqueta);
+  }
+  for (const texto of ['SAIR', 'Não quero receber']) {
+    const c: ConversaRegua = { ...conv(PERDIDO), ultima: { saida: false, privada: false, texto, criadaEm: Z('2026-11-16T11:00:00Z') } as ConversaRegua['ultima'] };
+    assert.deepEqual(saiu(c, { etapa: visto('Perdido') }).filter((r) => DE_LEAD.has(r)), [], texto);
+  }
+  // controle: sem nada disso, a sequência sai inteira
+  assert.deepEqual(comPerdido({}), SEQUENCIA);
+});
+
+test('fase 2a: motivoParaSegurarNoEnvio — SAIR, etiqueta, resposta nova e chave desligada seguram; o resto manda', () => {
+  const m = (regua as unknown as { motivoParaSegurarNoEnvio: (r: Record<string, unknown>) => string | null }).motivoParaSegurarNoEnvio;
+  const base = { limite: Z('2026-11-18T12:00:00Z'), pacienteAgora: Z('2026-11-16T09:00:00Z'), sairEm: null, etiquetas: ['quente'], ligada: true };
+  assert.equal(m(base), null);
+  assert.match(String(m({ ...base, sairEm: Z('2026-11-01T00:00:00Z') })), /SAIR/);
+  assert.match(String(m({ ...base, etiquetas: ['IA-Pausada'] })), /ia-pausada/i);
+  assert.match(String(m({ ...base, pacienteAgora: Z('2026-11-18T12:00:01Z') })), /escreveu/);
+  assert.match(String(m({ ...base, ligada: false })), /desligada/);
+});

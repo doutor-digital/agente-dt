@@ -48,6 +48,8 @@ import { leadPausadoPorJanela } from './pausa-lead.js';
 import { handoffDaSofiaDesde, pausaPorFalhaDaIaDesde, pausouSozinhaDesde } from './pausa-propria.js';
 import { citaProntoSocorro } from '../agent/sinal-de-alerta.js';
 import { registrarPausaDaEquipe } from './pausa-equipe-registro.js';
+import { JANELA_DA_EQUIPE_QUE_FICA_MS, VOLTA_24H_MIN, regraDaEquipe } from './equipe-entrou.js';
+import { cliqueNovoDoRastreio } from './equipe-entrou-clique.js';
 import { createKommoClient, isLeadPaused } from '../services/kommo.service.js';
 import { enviosDaSofia, mensagensOficiaisDaUnidade, ultimaCutucadaDoLead, type MensagemOficial } from '../services/kommo-talks.service.js';
 import { carimbarHumanoAssumiu } from '../services/lead-metrics.service.js';
@@ -64,6 +66,14 @@ export const VOLTA_PADRAO_MIN = 60;
 export function minutosDaVolta(env: NodeJS.ProcessEnv = process.env): number {
   const n = Number(env.PAUSA_EQUIPE_VOLTA_MIN);
   return Number.isFinite(n) && n > 0 ? n : VOLTA_PADRAO_MIN;
+}
+/**
+ * Minutos sem fala da equipe para a Sofia voltar SOZINHA nesta clínica (`regraDaEquipe`, equipe-entrou.ts): `null` = não volta por tempo (regra `fica`: só
+ * quando alguém desmarca ou o paciente clica num anúncio novo); 24 h na regra de 24 h; `PAUSA_EQUIPE_VOLTA_MIN` (padrão 60) como sempre foi nas demais.
+ */
+export function minutosDaVoltaDaClinica(slug: string, env: NodeJS.ProcessEnv = process.env): number | null {
+  const regra = regraDaEquipe(slug, env);
+  return regra === 'fica' ? null : regra === 'volta-24h' ? VOLTA_24H_MIN : minutosDaVolta(env);
 }
 /**
  * Saudação e ausência do WhatsApp Business saem sozinhas, no mesmo instante da mensagem do paciente. Folga
@@ -169,13 +179,15 @@ export function equipeComAPalavra(
   ultimaCutucada: Date | null = null,
   /** Quanto tempo a fala do app "WhatsApp Lite" ainda pausa (sem cutucada). Padrão: as mesmas 24 h dos demais. */
   janelaDoLiteMs: number = JANELA_DA_EQUIPE_MS,
+  /** Quanto tempo a fala da equipe ainda pausa nos demais apps. Padrão: 24 h; a regra «a equipe entrou: a Sofia fica» (equipe-entrou.ts) alonga. */
+  janelaMs: number = JANELA_DA_EQUIPE_MS,
 ): DecisaoDaEquipe {
   const falas = falasHumanasDaEquipe(msgs);
   const fala = falas[falas.length - 1];
   if (!fala) return { fala: null, motivo: 'sem_equipe' };
   const cutucadaDepois = !!ultimaCutucada && ultimaCutucada.getTime() >= fala.em.getTime();
   const retomadaEm = cutucadaDepois ? ultimaCutucada!.getTime() : fala.em.getTime();
-  const janela = !cutucadaDepois && appDoCelular(fala.autorNome) === 'lite' ? janelaDoLiteMs : JANELA_DA_EQUIPE_MS;
+  const janela = !cutucadaDepois && appDoCelular(fala.autorNome) === 'lite' ? janelaDoLiteMs : janelaMs;
   if (agora.getTime() - retomadaEm > janela) return { fala: null, motivo: 'antiga' };
   // A Sofia falou DEPOIS da equipe: a conversa voltou para ela — salvo a corrida (resposta que saiu até 3 min depois da fala).
   if (ultimaFalaDaIa && ultimaFalaDaIa.getTime() - fala.em.getTime() > CORRIDA_DA_IA_MS) return { fala: null, motivo: 'ia_falou_depois' };
@@ -210,13 +222,18 @@ export interface DepsPausaEquipe {
   /** Conversa oficial do lead (todas as talks), com a sessão "Doutor Digital" já separada. Lança se não leu. */
   mensagens: (unit: Unit, leadId: number) => Promise<MensagemOficial[]>;
   /** Última mensagem que o agente mandou para o lead (qualquer unidade da mesma conta), ou null. */
-  ultimaFalaDaIa: (unit: Unit, leadId: number, desde: Date) => Promise<Date | null>;
+  ultimaFalaDaIa: (unit: Unit, leadId: number, desde: Date, opcoes?: { soRespostaDeTurno?: boolean }) => Promise<Date | null>;
   /** Última cutucada depois da equipe (a Sofia retomando o assunto da SDR). NÃO é fala da IA para esta decisão; opcional. */
   ultimaCutucada?: (unit: Unit, leadId: number, desde: Date) => Promise<Date | null>;
   /** Alguém mexeu na caixinha "Pausar IA" desde `desde`? Lança se não deu para perguntar. */
   pausaMexidaDesde: (unit: Unit, leadId: number, desde: Date) => Promise<boolean>;
   /** A caixinha "Pausar IA" está marcada AGORA? Lança se não deu para ler. */
   pausaMarcadaAgora: (unit: Unit, leadId: number) => Promise<boolean>;
+  /**
+   * O paciente chegou por um CLIQUE NOVO em anúncio depois de `desde` (a fala da equipe)? Só se pergunta na regra `fica` (equipe-entrou.ts). Qualquer falha = false
+   * (a conversa fica com a equipe). Opcional: sem ela não há clique novo.
+   */
+  cliqueNovoDepois?: (unit: Unit, leadId: number, desde: Date, opcoes?: { esperar?: boolean }) => Promise<boolean>;
   /**
    * Marca "Pausar IA", carimba "assumido por humano" e cancela a reativação pendente. Com `fala`, e só quando
    * foi esta chamada que marcou, registra a pausa como da automação — é o que permite a volta em 1 h
@@ -260,7 +277,7 @@ async function marcarPausaPadrao(unit: Unit, leadId: number, fala?: Pick<Mensage
 export const DEPS_PAUSA_EQUIPE_PADRAO: DepsPausaEquipe = {
   agora: () => new Date(),
   mensagens: (unit, leadId) => mensagensOficiaisDaUnidade(unit, createKommoClient(unit), leadId, MENSAGENS_LIDAS),
-  ultimaFalaDaIa: async (unit, leadId, desde) => (await enviosDaSofia(unit, leadId, desde))[0] ?? null,
+  ultimaFalaDaIa: async (unit, leadId, desde, opcoes) => (await enviosDaSofia(unit, leadId, desde, opcoes))[0] ?? null,
   ultimaCutucada: ultimaCutucadaDoLead,
   pausaMexidaDesde: async (unit, leadId, desde) =>
     unit.kommoPausedFieldId
@@ -269,13 +286,14 @@ export const DEPS_PAUSA_EQUIPE_PADRAO: DepsPausaEquipe = {
   pausaMarcadaAgora: async (unit, leadId) =>
     unit.kommoPausedFieldId ? createKommoClient(unit).isLeadFieldChecked(leadId, unit.kommoPausedFieldId) : false,
   marcarPausa: marcarPausaPadrao,
+  cliqueNovoDepois: (unit, leadId, desde, opcoes) => cliqueNovoDoRastreio(unit, leadId, desde, opcoes),
   simular: registrarSimulacao,
 };
 
 export interface LeituraDaEquipe {
   msgs: MensagemOficial[];
   fala: MensagemOficial | null;
-  motivo: SemPausa | 'devolvida' | 'nao_conferi' | null;
+  motivo: SemPausa | 'devolvida' | 'clique_novo' | 'nao_conferi' | null;
 }
 
 /**
@@ -287,12 +305,28 @@ export async function conferirEquipe(
   leadId: number,
   deps: DepsPausaEquipe = DEPS_PAUSA_EQUIPE_PADRAO,
   msgsJaLidas?: MensagemOficial[],
+  opcoes: {
+    /**
+     * Vale a regra DA CLÍNICA (`regraDaEquipe`, equipe-entrou.ts): a porta e a trava de antes de enviar passam `true`. Quem só pergunta «a equipe está na conversa?» para OUTRA
+     * decisão (reabrir «Perdido», recuperar turnos perdidos) segue com a janela de sempre (24 h) — a regra é sobre quando a SOFIA volta a falar numa conversa pausada, e essas decisões
+     * rodam também onde `pausa-equipe` está em «só no papel» ou desligada, onde alongar a janela mudaria o que elas fazem sem a pausa existir.
+     */
+    regraDaClinica?: boolean;
+    /** A PORTA espera o rastreio (o clique chega até ~20 s depois da mensagem); a trava de antes de enviar e os demais não esperam. */
+    esperarClique?: boolean;
+  } = {},
 ): Promise<LeituraDaEquipe> {
   const msgs = msgsJaLidas ?? (await deps.mensagens(unit, leadId));
   const agora = deps.agora();
-  const ultimaIa = await deps.ultimaFalaDaIa(unit, leadId, new Date(agora.getTime() - JANELA_DA_EQUIPE_MS - 3600_000));
-  const ultimaCutucada = deps.ultimaCutucada ? await deps.ultimaCutucada(unit, leadId, new Date(agora.getTime() - JANELA_DA_EQUIPE_MS - 3600_000)).catch(() => null) : null;
-  const d = equipeComAPalavra(msgs, ultimaIa, agora, ultimaCutucada, minutosDaVolta() * 60_000);
+  // A regra DA CLÍNICA (equipe-entrou.ts): `fica` = a fala da equipe vale por muito mais que 24 h (até alguém desmarcar); `volta-24h` = o Lite também vale 24 h.
+  const regra = opcoes.regraDaClinica ? regraDaEquipe(unit.slug) : 'hoje';
+  const janelaMs = regra === 'fica' ? JANELA_DA_EQUIPE_QUE_FICA_MS : JANELA_DA_EQUIPE_MS;
+  const janelaDoLiteMs = (regra === 'fica' ? janelaMs / 60_000 : regra === 'volta-24h' ? VOLTA_24H_MIN : minutosDaVolta()) * 60_000;
+  // Na regra `fica` a janela é de meses: só a Sofia CONVERSANDO (resposta de turno) devolve a conversa a ela. Follow-up, lembrete, confirmação de véspera, boas-vindas e reativação são
+  // robôs que falam sozinhos e NÃO provam que a equipe largou o paciente (antes, a janela de 24 h escondia isso).
+  const ultimaIa = await deps.ultimaFalaDaIa(unit, leadId, new Date(agora.getTime() - janelaMs - 3600_000), regra === 'fica' ? { soRespostaDeTurno: true } : undefined);
+  const ultimaCutucada = deps.ultimaCutucada ? await deps.ultimaCutucada(unit, leadId, new Date(agora.getTime() - janelaMs - 3600_000)).catch(() => null) : null;
+  const d = equipeComAPalavra(msgs, ultimaIa, agora, ultimaCutucada, janelaDoLiteMs, janelaMs);
   if (!d.fala) return { msgs, fala: null, motivo: d.motivo };
   // DEVOLVIDA À SOFIA: "Pausar IA" mudou depois da fala E está desmarcada agora — então houve um desmarcar
   // depois dela (a SDR, a reativação, o fim da pausa com data). Mudou mas está marcada (a própria pausa da
@@ -306,6 +340,11 @@ export async function conferirEquipe(
   });
   if (devolvida === null) return { msgs, fala: null, motivo: 'nao_conferi' };
   if (devolvida) return { msgs, fala: null, motivo: 'devolvida' };
+  // Regra `fica`: o paciente voltou por um anúncio NOVO depois da fala da equipe — a Sofia atende (e a caixinha, se marcada, é desmarcada pelo portão do webhook).
+  // Falha/sem rastreio = a conversa fica com a equipe.
+  if (regra === 'fica' && deps.cliqueNovoDepois && (await deps.cliqueNovoDepois(unit, leadId, d.fala.em, { esperar: opcoes.esperarClique }).catch(() => false))) {
+    return { msgs, fala: null, motivo: 'clique_novo' };
+  }
   return { msgs, fala: d.fala, motivo: null };
 }
 
@@ -314,7 +353,8 @@ export async function conferirEquipe(
  * bloco <conversa_oficial> reaproveitar a leitura (null = não leu, o bloco lê sozinho).
  */
 export async function portaDaEquipe(
-  args: { unit: Unit; leadId: number; recorder?: Recorder },
+  /** `esperarClique: false` = o chamador responde ao Kommo na hora (Salesbot) e não pode dormir 10 s esperando o n8n. Padrão: espera. */
+  args: { unit: Unit; leadId: number; recorder?: Recorder; esperarClique?: boolean },
   deps: DepsPausaEquipe = DEPS_PAUSA_EQUIPE_PADRAO,
 ): Promise<{ pausou: boolean; msgs: MensagemOficial[] | null }> {
   const { unit, leadId, recorder } = args;
@@ -322,7 +362,7 @@ export async function portaDaEquipe(
   if (estado === 'desligado') return { pausou: false, msgs: null };
   let leitura: LeituraDaEquipe;
   try {
-    leitura = await conferirEquipe(unit, leadId, deps);
+    leitura = await conferirEquipe(unit, leadId, deps, undefined, { regraDaClinica: true, esperarClique: args.esperarClique !== false });
   } catch (err) {
     logger.warn({ err: String(err), unit: unit.slug, leadId }, 'pausa-equipe: não li a conversa oficial (segue sem pausar)');
     return { pausou: false, msgs: null };
@@ -460,7 +500,7 @@ export async function travaAntesDeEnviar(
   } else {
     const estado = estadoDaPausaPelaEquipe(unit.slug);
     if (estado !== 'desligado') {
-      const leitura = await conferirEquipe(unit, leadId, deps).catch((err) => {
+      const leitura = await conferirEquipe(unit, leadId, deps, undefined, { regraDaClinica: true }).catch((err) => {
         logger.warn({ err: String(err), unit: unit.slug, leadId }, 'pausa-equipe: não reli a conversa antes de enviar (segue)');
         return null;
       });

@@ -312,7 +312,16 @@ test('espera-retomar: no dia 09:00 pelo motivo; retomada 2 com 81 h (D+3 09:00)'
   assert.deepEqual(regras(rodar(conv({ attrs: { ...attrs, motivo_espera: 'Outro' } }), '2026-11-18T12:00:00Z')), []);
   assert.deepEqual(regras(rodar(c, '2026-11-18T12:00:00Z', {}, ['espera-retomar|retomar@2026-11-18'])), []);
   assert.deepEqual(regras(rodar(c, '2026-11-21T11:59:00Z')), []);
-  assert.deepEqual(regras(rodar(c, '2026-11-21T12:00:00Z')), ['espera-retomada2']); // sábado 09:00
+  // a 2ª só sai depois de a 1ª ter saído (17/12/2026: sem `motivo_espera` com modelo a «Passando mais uma vez…» seria o 1º contato)
+  assert.deepEqual(regras(rodar(c, '2026-11-21T12:00:00Z')), [], 'sem a 1ª não há 2ª');
+  assert.deepEqual(regras(rodar(c, '2026-11-21T12:00:00Z', {}, ['espera-retomar|retomar@2026-11-18'])), ['espera-retomada2']); // sábado 09:00
+  // motivo SEM modelo («Outro»), ou sem motivo: nada sai nem no dia nem 3 dias depois, mesmo com `retomar_em`
+  for (const sem of [{ ...attrs, motivo_espera: 'Outro' }, { retomar_em: '2026-11-18' }]) {
+    const x = conv({ attrs: sem });
+    assert.deepEqual(regras(rodar(x, '2026-11-18T12:00:00Z')), []);
+    assert.deepEqual(regras(rodar(x, '2026-11-21T12:00:00Z')), []);
+    assert.deepEqual(regras(rodar(x, '2026-11-21T12:00:00Z', {}, ['espera-retomar|retomar@2026-11-18'])), [], 'nem se alguém marcar a 1ª como feita: não há 1ª para este motivo');
+  }
   assert.deepEqual(regras(rodar(conv({ attrs, etiquetas: ['sem-follow-up'] }), '2026-11-18T12:00:00Z')), []);
 });
 

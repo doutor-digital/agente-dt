@@ -232,6 +232,10 @@ const PRELUDIO = `
   function chatComSobre(c){ return c; }
   function etapaAtual(c){ return String((c && c.custom_attributes && c.custom_attributes.etapa) || ''); }
   function nomeDaEtapa(g){ return g ? String(g) : ''; }
+  function emTratamento(c){ var a = (c && c.custom_attributes) || {}; return String(a.funil || '').trim().toLowerCase() === 'tratamento' || !!String(a.etapa_tratamento || '').trim(); }
+  function etapaDoTrat(c){ var a = (c && c.custom_attributes) || {}; return String(a.etapa_tratamento || '').trim() || 'Entrada'; }
+  function nomeDoTrat(g){ return g ? String(g) : ''; }
+  function mudancasDeSaida(){ return { funil: 'Comercial', etapa_tratamento: '' }; }
   function carregarDefs(){ defsCw = __T.defs; return Promise.resolve(defsCw); }
   function copiaAtributos(c){ var o = {}, a = (c && c.custom_attributes) || {}; for (var k in a) if (Object.prototype.hasOwnProperty.call(a, k)) o[k] = a[k]; return o; }
   function cwApi(m, c, b){ __T.chamadas.push({ m: m, c: c, b: b === undefined ? undefined : JSON.parse(JSON.stringify(b)) }); return __T.api(m, c, b === undefined ? undefined : JSON.parse(JSON.stringify(b))); }
@@ -273,9 +277,9 @@ function chatBase(o: { etapa?: string; attrs?: Record<string, unknown>; carregad
 const contar = (d: Doc, sel: string) => d.querySelectorAll(sel).length;
 
 /** Monta a âncora do guia (o 🕘 à direita) e o menu «Etapa» com os itens que gravam. */
-function paraOGuia(c: ReturnType<typeof cena>, opts: { ancora?: boolean } = {}) {
+function paraOGuia(c: ReturnType<typeof cena>, opts: { ancora?: boolean; itens?: string[] } = {}) {
   const { doc } = c; const reg = no(doc, 'button', '', { 'data-dd-wa-reg-btn': '1' }); reg.rectP = rect(1300, 80, 32, 32); if (opts.ancora !== false) doc.body.appendChild(reg);
-  const menu = no(doc, 'div', 'menu', {}, ['Agendado', 'Confirmado', 'Compareceu', 'Fechou'].map((e) => no(doc, 'button', '', { 'data-grava': e }, [], e)));
+  const menu = no(doc, 'div', 'menu', {}, (opts.itens ?? ['Agendado', 'Confirmado', 'Compareceu', 'Fechou']).map((e) => no(doc, 'button', '', { 'data-grava': e }, [], e)));
   const abre = no(doc, 'button', 'abre', {}, [], 'Etapa'); const caixa = no(doc, 'div', '', { 'data-dd-wa-etapa': '1' }, [abre, menu]); doc.body.appendChild(caixa);
   return { reg, caixa, abre, item: (e: string) => menu.filhos.find((b) => b.getAttribute('data-grava') === e)! };
 }
@@ -348,7 +352,7 @@ test('GUIA: falha ao gravar a Origem não perde dado, avisa e libera de novo', a
 });
 
 async function abrirTrava(c: ReturnType<typeof cena>, destino: string) {
-  const m = paraOGuia(c); await c.passar(); await esperar();
+  const m = paraOGuia(c, { itens: ['Agendado', 'Confirmado', 'Compareceu', 'Fechou', 'Resgate', 'Esperando humano', 'Perdido', 'Frio', 'Pós-consulta'] }); await c.passar(); await esperar();
   const ev = m.item(destino).dispara('click'); await c.passar(); return { m, ev };
 }
 
@@ -1161,4 +1165,111 @@ test('STATUS — trocar o status da lista com o Período ligado: o Chatwoot limp
   a.c.rodar('orgAplicando = 0'); (a.rota as Record<string, unknown>).status = 'resolved'; a.define([]); a.c.T.despachos.length = 0; // a pessoa escolheu «Resolvidas»: o nativo zerou o filtro
   for (let i = 0; i < 4; i++) { await a.c.passar(); await a.c.timers(); }
   assert.equal(buscas(a.c).length, 1, 'uma busca nova'); assert.deepEqual(st(0), [['resolved']], 'com o status novo');
+});
+
+
+// ══════════ TRAVA EM TODAS AS ETAPAS (14/12/2026): a regra vem de chatwoot-etapa-exige.ts ══════════
+const DEFS_EXTRAS = [
+  { attribute_key: 'qualificacao', attribute_display_type: 'list', attribute_values: ['Quente', 'Morno', 'Frio'] }, { attribute_key: 'retomar_em', attribute_display_type: 'date' },
+  { attribute_key: 'ligacoes', attribute_display_type: 'number' }, { attribute_key: 'motivo_nao_agendamento', attribute_display_type: 'list', attribute_values: ['Não interagiu', 'Sem interesse', 'Não perturbar', 'Currículo', 'Plano de saúde'] },
+  { attribute_key: 'motivo_nao_fechamento', attribute_display_type: 'list', attribute_values: ['Plano de saúde', 'Outra patologia'] },
+];
+const cenaComExtras = (chat: Record<string, unknown>) => { const c = cena({ chat }); Object.assign(c.T.defs as Record<string, unknown>, mapa(DEFS_EXTRAS)); return c; };
+const camposDoCartao = (d: Doc) => [...d.querySelectorAll('#dd-gu .fd')].map((f) => f.getAttribute('data-k'));
+
+test('TRAVA TODAS — Esperando humano pede a qualificação; Resgate pede o dia de voltar a falar; o botão só liga com o dado', async () => {
+  const a = cenaComExtras(chatBase({ etapa: 'Sofia qualifica' })); const { ev } = await abrirTrava(a, 'Esperando humano');
+  assert.equal(ev.prevenido, true); assert.deepEqual(camposDoCartao(a.doc), ['qualificacao']);
+  assert.equal(a.doc.querySelector('#dd-gu .msg')!.textContent, 'Para mudar para Esperando humano falta: Qualificação.');
+  assert.equal(a.doc.querySelector('#dd-gu .ir')!.disabled, true);
+  a.doc.querySelectorAll('#dd-gu .seg button')[0]!.click(); await esperar(); await a.passar();
+  assert.equal(a.doc.querySelector('#dd-gu .ir')!.disabled, false, 'com a qualificação escolhida libera');
+  a.doc.querySelector('#dd-gu .ir')!.click(); await esperar();
+  assert.deepEqual(a.T.gravou.map((g) => g.mud), [{ qualificacao: 'Quente', etapa: 'Esperando humano' }], 'campo e etapa num POST só');
+  const b = cenaComExtras(chatBase({ etapa: 'Frio' })); const r = await abrirTrava(b, 'Resgate');
+  assert.equal(r.ev.prevenido, true); assert.deepEqual(camposDoCartao(b.doc), ['retomar_em'], 'as ligações NÃO são pedidas para entrar em Resgate');
+  const c = cenaComExtras(chatBase({ etapa: 'Frio', attrs: { retomar_em: '2026-12-20' } })); const ok = await abrirTrava(c, 'Resgate');
+  assert.equal(ok.ev.prevenido, false, 'com o dia gravado a trava deixa passar');
+  const d = cenaComExtras(chatBase({ etapa: 'Agendado' })); const f = await abrirTrava(d, 'Pós-consulta');
+  assert.equal(f.ev.prevenido, true); assert.deepEqual(camposDoCartao(d.doc), ['motivo_nao_fechamento', 'retomar_em']);
+});
+
+test('TRAVA TODAS — Perdido pede o motivo E 3 ligações; motivo de exceção dispensa as ligações; o cartão passa SEMPRE por aqui (mesmo com tudo gravado)', async () => {
+  const a = cenaComExtras(chatBase({ etapa: 'Resgate' })); const { ev } = await abrirTrava(a, 'Perdido');
+  assert.equal(ev.prevenido, true); assert.deepEqual(camposDoCartao(a.doc), ['motivo_nao_agendamento', 'ligacoes']);
+  assert.match(a.doc.querySelector('#dd-gu .msg')!.textContent, /falta?m: Motivo, Ligações feitas\./);
+  assert.equal(a.doc.querySelector('#dd-gu .ir')!.disabled, true);
+  // motivo que não é exceção + 2 ligações: ainda falta
+  digitar(entrada(a.doc, 'motivo_nao_agendamento') as El, 'Sem interesse'); digitar(entrada(a.doc, 'ligacoes'), '2'); await esperar(); await a.passar();
+  assert.equal(a.doc.querySelector('#dd-gu .ir')!.disabled, true, '2 ligações não bastam');
+  digitar(entrada(a.doc, 'ligacoes'), '3'); await esperar(); await a.passar();
+  assert.equal(a.doc.querySelector('#dd-gu .ir')!.disabled, false, 'motivo + 3 ligações libera');
+  a.doc.querySelector('#dd-gu .ir')!.click(); await esperar();
+  assert.deepEqual(a.T.gravou.map((g) => g.mud), [{ motivo_nao_agendamento: 'Sem interesse', ligacoes: 3, etapa: 'Perdido' }]);
+  // exceção: «Não perturbar» passa só com o motivo, sem ligações
+  const b = cenaComExtras(chatBase({ etapa: 'Resgate' })); await abrirTrava(b, 'Perdido');
+  digitar(entrada(b.doc, 'motivo_nao_agendamento') as El, 'Não perturbar'); await esperar(); await b.passar();
+  assert.equal(b.doc.querySelector('#dd-gu .ir')!.disabled, false, 'a exceção dispensa as ligações');
+  b.doc.querySelector('#dd-gu .ir')!.click(); await esperar();
+  assert.deepEqual(b.T.gravou.map((g) => g.mud), [{ motivo_nao_agendamento: 'Não perturbar', etapa: 'Perdido' }]);
+  // tudo já gravado: o cartão ainda abre (o submenu antigo de motivo não conferia as ligações), com o «Mudar» ligado
+  const c = cenaComExtras(chatBase({ etapa: 'Resgate', attrs: { motivo_nao_agendamento: 'Sem interesse', ligacoes: 3 } })); const t = await abrirTrava(c, 'Perdido');
+  assert.equal(t.ev.prevenido, true, 'Perdido sempre passa pelo cartão'); assert.equal(c.doc.querySelector('#dd-gu .ir')!.disabled, false);
+  assert.equal(c.doc.querySelector('#dd-gu .msg'), null, 'com tudo gravado não há aviso (antes dizia «Para mudar para Perdido falta: .»)');
+  assert.ok(!/falta/.test(c.doc.querySelector('#dd-gu')!.textContent), 'nenhum texto de falta no cartão');
+  // conta sem o campo «ligacoes»: só o motivo
+  const d = cena({ chat: chatBase({ etapa: 'Resgate' }) }); Object.assign(d.T.defs as Record<string, unknown>, mapa(DEFS_EXTRAS.filter((x) => x.attribute_key !== 'ligacoes'))); await abrirTrava(d, 'Perdido');
+  assert.deepEqual(camposDoCartao(d.doc), ['motivo_nao_agendamento'], 'campo que a conta não tem não é pedido');
+});
+
+test('GUIA — a bolinha da etapa atual conta o que a etapa exige: Perdido com motivo de exceção está «pronto» sem ligações; sem exceção falta 1; Sofia qualifica não pede nada', async () => {
+  const a = cenaComExtras(chatBase({ etapa: 'Perdido', attrs: { motivo_nao_agendamento: 'Currículo' } })); paraOGuia(a); await a.passar(); await esperar(); await a.passar();
+  assert.equal(a.doc.querySelector('#dd-gu .pill b')!.textContent, '✓');
+  const b = cenaComExtras(chatBase({ etapa: 'Perdido', attrs: { motivo_nao_agendamento: 'Sem interesse', ligacoes: 1 } })); paraOGuia(b); await b.passar(); await esperar(); await b.passar();
+  assert.equal(b.doc.querySelector('#dd-gu .pill b')!.textContent, '1'); assert.match(pilula(b.doc).textContent, /Perdido · falta 1/);
+  const c = cenaComExtras(chatBase({ etapa: 'Sofia qualifica' })); paraOGuia(c); await c.passar(); await esperar(); await c.passar();
+  assert.equal(c.doc.querySelector('#dd-gu .pill b')!.textContent, '✓', 'Sofia qualifica não exige nada');
+  const d = cenaComExtras(chatBase({ etapa: 'Esperando humano' })); paraOGuia(d); await d.passar(); await esperar(); await d.passar();
+  assert.equal(d.doc.querySelector('#dd-gu .pill b')!.textContent, '1', 'Esperando humano sem qualificação: falta 1');
+});
+
+const EM_TRATAMENTO = { funil: 'Tratamento', etapa_tratamento: 'Em tratamento' };
+
+test('TRAVA + TRATAMENTO: conversa do Tratamento indo para etapa comercial com campo faltando — o cartão avisa que volta ao Comercial e o «Mudar» grava a saída junto, num POST só', async () => {
+  const c = cena({ chat: chatBase({ etapa: 'Fechou', attrs: EM_TRATAMENTO }) });
+  const { ev } = await abrirTrava(c, 'Agendado');
+  assert.equal(ev.prevenido, true, 'a trava segurou o clique do menu'); assert.equal(c.T.gravou.length, 0);
+  assert.match(c.doc.querySelector('#dd-gu')!.textContent, /Esta conversa está no funil Tratamento: ao mudar, ela volta para o Comercial\. Para mudar para Agendado faltam:/);
+  digitar(entrada(c.doc, 'data_consulta'), '2026-12-15'); digitar(entrada(c.doc, 'hora_consulta'), '10:00'); digitar(entrada(c.doc, 'quem_agendou'), 'Atendente Teste'); await esperar(); await c.passar();
+  await esperar(); await c.passar();
+  const cats = c.doc.querySelectorAll('#dd-gu .fd[data-k="categoria_consulta"] .seg button'); if (cats.length) cats[0]!.click(); else digitar(entrada(c.doc, 'categoria_consulta'), 'Avaliação'); await esperar(); await c.passar();
+  c.doc.querySelector('#dd-gu .ir')!.click(); await esperar();
+  assert.equal(c.T.gravou.length, 1, 'UMA gravação só');
+  const mud = c.T.gravou[0]!.mud; assert.equal(mud.etapa, 'Agendado'); assert.equal(mud.funil, 'Comercial', 'a saída do Tratamento vai junto'); assert.ok('etapa_tratamento' in mud, 'e a etapa do tratamento sai (o Desfazer do modo devolve TODAS as chaves de «mud»)');
+});
+
+test('TRAVA + TRATAMENTO: Tratamento → Perdido passa pelo cartão e grava a saída junto; conversa que NÃO é do Tratamento não leva a saída; Cancelar solta o aviso', async () => {
+  const c = cena({ chat: chatBase({ etapa: 'Fechou', attrs: EM_TRATAMENTO }) });
+  const { ev } = await abrirTrava(c, 'Perdido');
+  assert.equal(ev.prevenido, true); assert.match(c.doc.querySelector('#dd-gu')!.textContent, /volta para o Comercial/);
+  c.doc.querySelector('#dd-gu .ir')!.click(); await esperar();
+  assert.equal(c.T.gravou.length, 1); assert.equal(c.T.gravou[0]!.mud.etapa, 'Perdido'); assert.equal(c.T.gravou[0]!.mud.funil, 'Comercial');
+  const d = cena({ chat: chatBase({ etapa: 'Agendado' }) }); await abrirTrava(d, 'Perdido');
+  d.doc.querySelector('#dd-gu .ir')!.click(); await esperar();
+  assert.equal(d.T.gravou.length, 1); assert.equal(d.T.gravou[0]!.mud.etapa, 'Perdido'); assert.equal('funil' in d.T.gravou[0]!.mud, false, 'quem não é do Tratamento não leva a saída');
+  const e = cena({ chat: chatBase({ etapa: 'Fechou', attrs: EM_TRATAMENTO }) }); await abrirTrava(e, 'Perdido'); e.doc.querySelector('#dd-gu .cancel')!.click(); await e.passar();
+  assert.doesNotMatch(e.doc.querySelector('#dd-gu')!.textContent, /volta para o Comercial/, 'Cancelar solta o aviso');
+});
+
+test('TRATAMENTO no botão «Próximo: …» do guia: conversa do Tratamento mostra o aviso e o «Mudar» grava a saída junto; conversa comum não tem aviso nem saída', async () => {
+  const attrs = { ...EM_TRATAMENTO, data_consulta: '2026-12-15', hora_consulta: '10:00' };
+  const c = cena({ chat: chatBase({ etapa: 'Agendado', attrs }) }); paraOGuia(c); await c.passar(); pilula(c.doc).click(); await c.passar();
+  c.doc.querySelector('#dd-gu .ir2')!.click(); await c.passar();
+  assert.match(c.doc.querySelector('#dd-gu')!.textContent, /volta para o Comercial/, 'o aviso vale também por este caminho');
+  c.doc.querySelector('#dd-gu .ir')!.click(); await esperar();
+  assert.equal(c.T.gravou.length, 1); assert.equal(c.T.gravou[0]!.mud.etapa, 'Confirmado'); assert.equal(c.T.gravou[0]!.mud.funil, 'Comercial'); assert.ok('etapa_tratamento' in c.T.gravou[0]!.mud);
+  const d = cena({ chat: chatBase({ etapa: 'Agendado', attrs: { data_consulta: '2026-12-15', hora_consulta: '10:00' } }) }); paraOGuia(d); await d.passar(); pilula(d.doc).click(); await d.passar();
+  d.doc.querySelector('#dd-gu .ir2')!.click(); await d.passar();
+  assert.doesNotMatch(d.doc.querySelector('#dd-gu')!.textContent, /volta para o Comercial/); d.doc.querySelector('#dd-gu .ir')!.click(); await esperar();
+  assert.equal('funil' in d.T.gravou[0]!.mud, false);
 });

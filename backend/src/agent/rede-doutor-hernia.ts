@@ -67,6 +67,8 @@ export interface UnidadeDaRede {
   /** WhatsApp público da unidade, já no formato de mostrar: "(94) 99123-4567". */
   whatsapp: string | null;
   endereco: string | null;
+  /** O `clinicMapUrl` da unidade: serve só para a trava de saída reconhecer o link de mapa de OUTRA clínica como cadastrado (não vai ao prompt). */
+  mapa?: string | null;
 }
 
 type UnidadeParaDH = Pick<Unit, 'slug' | 'name' | 'personaCompanyName' | 'kommoSubdomain'> & {
@@ -189,6 +191,7 @@ export interface LinhaDeUnidade {
   isActive?: boolean | null;
   kommoSubdomain: string | null;
   clinicAddress: string | null;
+  clinicMapUrl?: string | null;
   igWhatsappNumber: string | null;
   fbWhatsappNumber: string | null;
   crmCompartilhado?: { contaUnitId: string; ativo: boolean } | null;
@@ -205,11 +208,13 @@ export function montarRede(linhas: ReadonlyArray<LinhaDeUnidade>): UnidadeDaRede
     if (!chave) continue;
     const whatsapp = telefoneParaPaciente(u.igWhatsappNumber) ?? telefoneParaPaciente(u.fbWhatsappNumber);
     const endereco = u.clinicAddress?.trim() || null;
+    const mapa = u.clinicMapUrl?.trim() || null;
     const ja = porCidade.get(chave);
     if (ja) {
       // Duas linhas da mesma cidade: fica a primeira, mas o contato que só a outra tem não se perde.
       ja.whatsapp ??= whatsapp;
       ja.endereco ??= endereco;
+      ja.mapa ??= mapa;
       continue;
     }
     porCidade.set(chave, {
@@ -220,6 +225,7 @@ export function montarRede(linhas: ReadonlyArray<LinhaDeUnidade>): UnidadeDaRede
       contaDoCrm: u.crmCompartilhado?.ativo ? u.crmCompartilhado.contaUnitId : null,
       whatsapp,
       endereco,
+      mapa,
     });
   }
   return [...porCidade.values()].sort((a, b) => a.cidade.localeCompare(b.cidade, 'pt-BR'));
@@ -241,6 +247,7 @@ async function buscarNoBanco(): Promise<LinhaDeUnidade[]> {
       isActive: true,
       kommoSubdomain: true,
       clinicAddress: true,
+      clinicMapUrl: true,
       igWhatsappNumber: true,
       fbWhatsappNumber: true,
       crmCompartilhado: { select: { contaUnitId: true, ativo: true } },
