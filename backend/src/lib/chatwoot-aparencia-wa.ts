@@ -621,6 +621,11 @@ export const LOGICA_APARENCIA_JS = String.raw`(function(){
     var pl = base && base.query && base.query.payload; if (!Array.isArray(pl) || pl.length !== 1) return t;
     var f = pl[0];
     if (!f || f.attribute_key !== 'inbox_id' || f.filter_operator !== 'equal_to' || f.query_operator !== null || !Array.isArray(f.values)) return t;
+    // pasta SÓ de Treinamento (a pessoa ainda não tem caixa de clínica): não mexe agora; quando a caixa chegar, a pasta de 1 condição ainda entra no conserto da Treinamento e ganha o status junto
+    var cx = Array.isArray(caixas) ? caixas : [], tr = {}, i, soTreino = f.values.length > 0;
+    for (i = 0; i < cx.length; i++) if (cx[i] && /treinamento/i.test(String(cx[i].name || ''))) tr[cx[i].id] = 1;
+    for (i = 0; i < f.values.length; i++) if (!tr[f.values[i]]) soTreino = false;
+    if (soTreino) return t;
     var g = {}; for (var k in f) g[k] = f[k]; g.query_operator = 'and';
     return { custom_filter: { name: base.name, filter_type: 'conversation', query: { payload: [g, soAbertas()] } } };
   }

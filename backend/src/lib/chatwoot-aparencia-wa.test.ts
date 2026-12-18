@@ -303,8 +303,10 @@ test('APARÊNCIA lógica (pasta sem status): a «WhatsApp» antiga ganha «statu
   assert.deepEqual(r.custom_filter.query.payload, L.pasta([1]).custom_filter.query.payload);
   // pasta com a Treinamento E sem status: um corpo só, com os dois consertos
   assert.deepEqual(L.pastaSoAbertas(antiga([1, 5]), cx, [1])!.custom_filter.query.payload, [cond([1], { query_operator: 'and' }), aberta]);
-  // pasta só de Treinamento e sem caixa de clínica: as caixas ficam como estão (não adivinha), mas o status entra do mesmo jeito
-  assert.deepEqual(L.pastaSoAbertas(antiga([5]), cx, [])!.custom_filter.query.payload, [cond([5], { query_operator: 'and' }), aberta], 'só Treinamento e nada de clínica: mesmas caixas, só ganha o status');
+  // pasta só de Treinamento e sem caixa de clínica: fica COMO ESTÁ (1 condição); se ganhasse o status agora, o conserto da Treinamento (que só olha pasta de 1 condição) nunca mais a alcançaria
+  assert.equal(L.pastaSoAbertas(antiga([5]), cx, []), null, 'só Treinamento e nada de clínica: não mexe');
+  assert.equal(L.pastaSoAbertas(antiga([5]), cx), null);
+  assert.deepEqual(L.pastaSoAbertas(antiga([5]), cx, [1, 7])!.custom_filter.query.payload, [cond([1, 7], { query_operator: 'and' }), aberta], 'ganhou caixa de clínica: troca a Treinamento pelas caixas dela e já entra o status');
   // sem a lista de caixas, ainda põe o status (não depende da Treinamento)
   assert.deepEqual(L.pastaSoAbertas(antiga([1]), [], [1])!.custom_filter.query.payload, [cond([1], { query_operator: 'and' }), aberta]);
   // já tem status (a nossa nova, ou escolha da pessoa): não toca

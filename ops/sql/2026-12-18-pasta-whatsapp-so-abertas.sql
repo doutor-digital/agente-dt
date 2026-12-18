@@ -11,6 +11,7 @@
 --     'C=$(docker ps -qf name=chatwoot_postgres | head -1); docker exec -i "$C" psql -U chatwoot -d chatwoot -v ON_ERROR_STOP=1 < /tmp/2026-12-18-pasta-whatsapp-so-abertas.sql'
 --
 -- Para DESFAZER: ops/sql/2026-12-18-pasta-whatsapp-so-abertas-desfazer.sql (volta o `query` guardado em backup_custom_filters_whatsapp_20261218).
+-- ABORTAR É O ESPERADO se UMA das 3 pastas fugir do formato (já mexida, já corrigida, ainda com a Treinamento): nada é alterado e o menu.js cuida dela no clique. Não adapte o script à mão sem olhar o PASSO 0.
 -- Risco: BAIXO. Só 3 linhas de uma tabela de preferência de tela; nenhuma conversa, contato ou mensagem é tocada; o desfazer devolve o texto original.
 
 -- PASSO 0 — só leitura: a cópia do `query` antigo (guarde a saída antes de seguir)
