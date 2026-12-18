@@ -21,7 +21,7 @@ const guardadas = new Map<string, { ate: number; v: ReadonlySet<number> }>();
 const emAndamento = new Map<string, Promise<ReadonlySet<number>>>();
 
 /**
- * TODAS as caixas que falam com paciente desta unidade (WhatsApp oficial e não oficial), inclusive a que tem lista de automações (o 0153 de anúncios), que `CAIXAS_REGUA` deixa de fora; só as de
+ * TODAS as caixas que falam com paciente desta unidade (WhatsApp oficial e não oficial), inclusive a que tem lista de automações (o 0153 de anúncios), que o mapa da régua deixa de fora; só as de
  * histórico (arquivo) ficam de fora. A caixa de vídeos de treinamento não é de unidade nenhuma, então não está aqui. `caixas` entra por parâmetro nos testes.
  */
 export function caixasDaUnidadeNoCrm(slug: string, caixas: ReadonlyArray<{ id: number; tipo: string }> | undefined = configDaUnidade(slug)?.caixas): number[] {
