@@ -68,6 +68,7 @@ import { modoWhatsappJs } from '../lib/chatwoot-modo-whatsapp.js';
 import { cartaoUnicoVisualJs } from '../lib/chatwoot-cartao-unico-visual.js';
 import { telaLoginJs } from '../lib/chatwoot-tela-login.js';
 import { secaoPacienteJs } from '../lib/chatwoot-secao-paciente-ui.js';
+import { sinoAvisosJs } from '../lib/chatwoot-sino-avisos.js';
 import { presencaWaJs } from '../lib/chatwoot-wa-presenca-ui.js';
 import { dominioContaJs } from '../lib/chatwoot-dominio-conta.js';
 import { dominiosDasClinicas, unidadeDaCaixaDePaciente } from '../lib/chatwoot-unidades.js';
@@ -1861,7 +1862,9 @@ export function montarMenuJs(agente: string, contasDoGuiaSemAntecipado: readonly
   const presencaWa = presencaWaJs(origem, process.env);
   // a bolinha do ícone «Grupos» (mensagens novas de grupo, separadas dos pacientes): só visual, só lê; vazia sem nenhuma conta com a chave `chatwoot-grupos` ligada
   const gruposUi = gruposMenuJs(origem, contasGrupos);
-  const opcionais = [guia, selo, dominio, rotulo, cartao, modelo, pausar, historico, dataSemFuso, telaLogin, barra, modoWhatsapp, secaoPaciente, cadastrarAgendar, cartaoUnicoVisual, presencaWa, gruposUi].map((b) => (b ? `;try{\n${b}\n}catch(e){}\n` : '')).join('');
+  // o SINO de avisos (ícone discreto no pé do trilho, painel, aviso no canto, som): só lê a tela e grava o «lido» da própria pessoa; vazio sem CRM_AVISOS_CONTAS
+  const sinoAvisos = sinoAvisosJs(origem, process.env);
+  const opcionais = [guia, selo, dominio, rotulo, cartao, modelo, pausar, historico, dataSemFuso, telaLogin, barra, modoWhatsapp, secaoPaciente, cadastrarAgendar, cartaoUnicoVisual, presencaWa, gruposUi, sinoAvisos].map((b) => (b ? `;try{\n${b}\n}catch(e){}\n` : '')).join('');
   // «Relatórios» (08/12): as contas do CRM com a tela ligada (CHATWOOT_RELATORIOS_CONTAS; vazia = o item nunca aparece). Só ids inteiros: nada do ambiente além disto vai neste arquivo público
   const contasRel = JSON.stringify(contasDosRelatorios(process.env));
   return `${MENU_JS.split('__AGENTE__').join(origem).split('__CONTAS_REL__').join(contasRel).split('__CONTAS_RES__').join(JSON.stringify(contasResgate.filter((c) => Number.isInteger(c) && c > 0))).split('__CONTAS_GRU__').join(JSON.stringify(contasGrupos.filter((c) => Number.isInteger(c) && c > 0)))}\n;try{\n${assistenteJs().split('__AGENTE__').join(origem)}\n}catch(e){}\n${opcionais}`;
