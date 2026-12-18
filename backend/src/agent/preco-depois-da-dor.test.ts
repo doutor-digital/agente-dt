@@ -3,7 +3,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { anteporOValor, avaliarValorDaConsulta, dorNoCartao, instrucaoRefazerComOValor, precoDepoisDaDorEstado, refeitaSemHorarioInventado, respostaTemOValor, tituloDoPasso, UNIDADES_DA_REGRA_DE_PRECO, valoresCitados } from './preco-depois-da-dor.js';
+import { anteporOValor, avaliarValorDaConsulta, dorNoCartao, guardrailVenceOValor, instrucaoRefazerComOValor, precoDepoisDaDorEstado, refeitaSemHorarioInventado, respostaTemOValor, tituloDoPasso, UNIDADES_DA_REGRA_DE_PRECO, valoresCitados } from './preco-depois-da-dor.js';
 import { valoresDaConsulta } from './prompt-composer.js';
 import type { Fala } from './repeticao.js';
 import type { Unit } from '@prisma/client';
@@ -321,4 +321,13 @@ test('«R$ 350.00» (à americana) é 350, não 35000; «R$ 1.200,50» é 1200,5
 test('o valor da OFERTA só entra se couber como preço de consulta (até o valor do dia): «a partir de R$ 2.000» do tratamento não', () => {
   const unit = { sourceProdutos: 'Consulta: R$ 350 no dia, ou R$ 250 com pagamento antecipado.', systemPrompt: '' } as unknown as Unit;
   assert.deepEqual(valoresDaConsulta(unit, 'Consulta por R$ 200 até 21/12; tratamento a partir de R$ 2.000'), [350, 250, 200]);
+});
+
+test('reescrita de SEGURANÇA do guardrail (pronto-socorro, alerta, regra clínica, lacuna) vence a regra do valor; tom e preço corrigido não', () => {
+  for (const t of ['pronto_socorro_ou_cirurgia:1', 'clinico:cura', 'alerta_com_venda', 'lacuna:endereco', 'marcador_do_roteiro', 'sem_promessa_de_reembolso:1', 'sem_garantia_de_reembolso:1', 'mapa:link_inventado']) {
+    assert.equal(guardrailVenceOValor(['tom:x', t]), true, t);
+  }
+  for (const t of ['tom:ingles', 'preco_corrigido:340->350', 'preco:R$ 999', 'antecipado_corrigido:200->250', 'data:amanha_que_e_hoje']) {
+    assert.equal(guardrailVenceOValor([t]), false, t);
+  }
 });

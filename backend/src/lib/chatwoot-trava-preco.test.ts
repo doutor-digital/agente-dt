@@ -262,3 +262,22 @@ test('cartão com consulta de pé ou conversa do funil Tratamento: sem trava (o 
   assert.equal(r.resposta, SEM_VALOR);
   assert.equal(pedidos.length, 1);
 });
+
+// ── a garantia DEPOIS do guardrail (revisão do Codex, 18/12) ───────────────────────────────────
+
+test('garantirOValor: o guardrail reescreveu e levou o valor que a trava garantiu → a frase das fontes volta; antes de a trava agir, ou em «só no papel», nada muda', async () => {
+  const sem = 'Entendi! Me conta há quanto tempo você sente isso?';
+  // a trava ainda não agiu (nenhuma resposta passou por ela): a garantia não mexe
+  const virgem = criarTravaDoValor({ unit: unidade(), conversa: CONVERSA, falas: DOR_E_PRECO, attrs: {}, estado: 'ligado', agora: () => AGORA })!;
+  assert.equal(virgem.garantirOValor(sem), sem);
+  // agiu: a resposta sem valor volta com a frase na frente; com valor fica como está
+  const t2 = criarTravaDoValor({ unit: unidade(), conversa: CONVERSA, falas: DOR_E_PRECO, attrs: {}, estado: 'ligado', agora: () => AGORA })!;
+  const v = t2({ texto: SEM_VALOR, historico: [new AIMessage(SEM_VALOR)], voltasRestantes: 6 });
+  assert.equal(v.acao, 'consultar');
+  assert.equal(t2.garantirOValor(sem), `${FRASE_DO_VALOR}\n\n${sem}`);
+  assert.equal(t2.garantirOValor(COM_VALOR), COM_VALOR);
+  // só no papel: a trava só anota, a garantia não põe frase
+  const seco = criarTravaDoValor({ unit: unidade(), conversa: CONVERSA, falas: DOR_E_PRECO, attrs: {}, estado: 'seco', simular: (() => undefined) as never, agora: () => AGORA })!;
+  seco({ texto: SEM_VALOR, historico: [new AIMessage(SEM_VALOR)], voltasRestantes: 6 });
+  assert.equal(seco.garantirOValor(sem), sem);
+});

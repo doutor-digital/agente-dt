@@ -83,6 +83,7 @@ import { automacaoNaCaixa, contaDaCaixa } from './chatwoot-unidades.js';
 import { camposDoCartaoLigado, consultaDePe, ehDoFunilComercial, orientacaoDoCartao, contradizConsulta, ferramentasDoCartao, motivoDaLista, qualificacaoDoTurno, retornoDaSofiaLigado, turnosDoPaciente, validarRetorno, type ContextoDasFerramentasDoCartao } from './chatwoot-sofia-cartao.js';
 import { contarRotulos, semRotulosDaEquipe, temConteudo } from './chatwoot-rotulos-da-equipe.js';
 import { carregarRede, ehDoutorHernia, type UnidadeDaRede } from '../agent/rede-doutor-hernia.js';
+import { guardrailVenceOValor } from '../agent/preco-depois-da-dor.js';
 import { criarTravaDoValor, ferramentaDoValor, FERRAMENTA_DO_VALOR } from './chatwoot-trava-preco.js';
 import { comporTravas, comprovanteNaConversa, condutaLigada, criarTravaDaPromessa, ferramentaDaConferencia, FERRAMENTA_DA_CONFERENCIA, guardaDoNome, outrasUnidadesParaMapa, passagemObrigatoria, regrasDeCondutaNoPreambulo, type PassagemObrigatoria } from './chatwoot-sofia-conduta.js';
 
@@ -1124,6 +1125,8 @@ async function rodarSofiaDoChatwootNoTurno(p: PedidoDaSofia, deps: DepsDaRodada,
     // Mesmas regras da saudação: nada quando o preço único SEGUROU a mensagem, e «trocaria» (nunca «trocou») com o CRM em modo de observação.
     if (!precoSegurado) for (const d of g.diaDaSemana?.decisoes ?? []) registrarDoDia(p.unit, leadDaConversaChatwoot(p.conversa), { ...d, trocou: d.trocou && p.modo === 'ligado' }, deps.simular);
     resposta = g.text.trim();
+    // Se o guardrail reescreveu (tom, preço corrigido…) e levou o valor que a trava do valor garantiu, ele volta — menos quando a reescrita é de segurança (pronto-socorro, alerta, regra clínica…)
+    if (travaDoValor && g.rewritten && !guardrailVenceOValor(g.triggered)) resposta = travaDoValor.garantirOValor(resposta);
   }
 
   // PASSAGEM QUE NÃO SE PERGUNTA (chatwoot-sofia-conduta.ts): o paciente mandou comprovante de pagamento — a conversa vai para a equipe (financeiro) com ou sem o `pausar_ia` do modelo, e

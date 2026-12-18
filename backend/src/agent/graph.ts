@@ -53,7 +53,7 @@ import { carregarRede, semDraSofiaNaDH, type UnidadeDaRede } from './rede-doutor
 import { semNomeForaDaAgenda } from './nome-na-resposta.js';
 import { semVocativoInventado } from './vocativo-inventado.js';
 import { avaliarChamadaFinal, INSTRUCAO_REFAZER_CTA } from './cta-final.js';
-import { anteporOValor, avaliarValorDaConsulta, instrucaoRefazerComOValor, precoDepoisDaDorEstado, refeitaSemHorarioInventado, respostaTemOValor, tituloDoPasso, type MotivoDoValor } from './preco-depois-da-dor.js';
+import { anteporOValor, avaliarValorDaConsulta, guardrailVenceOValor, instrucaoRefazerComOValor, precoDepoisDaDorEstado, refeitaSemHorarioInventado, respostaTemOValor, tituloDoPasso, type MotivoDoValor } from './preco-depois-da-dor.js';
 import { fraseDoValorDaConsulta, valoresDaConsulta } from './prompt-composer.js';
 import { falaDePacienteEmTratamento } from './fala-de-paciente.js';
 import { registrarSimulacao } from '../lib/so-no-papel.js';
@@ -2059,7 +2059,7 @@ export async function buildAgentGraph(
       const estadoDoValor = precoDepoisDaDorEstado(unit.slug);
       // A GARANTIA no fim: depois do bloco abaixo ainda há trocas de texto (a «pergunta final», a pergunta repetida, o nome) e o `validar` pode mandar escrever de novo; nenhuma
       // confere o valor. Quando a trava agiu neste turno, `garantirOValor` roda de novo logo antes do guardrail e põe a frase se o valor sumiu.
-      let garantirOValor: (() => Promise<void>) | null = null;
+      let garantirOValor: ((base: string) => Promise<string | null>) | null = null;
       if (estadoDoValor !== 'desligado' && !encerrou && !passouPorSinal && !respostaFixa && !marcouCandidatoNoTurno(nonSystemMessages)) {
         const feitasNoTurno = ferramentasDoTurno(nonSystemMessages);
         const foraDoEscopo =
@@ -2069,19 +2069,16 @@ export async function buildAgentGraph(
           feitasNoTurno.some((f) => ['pausar_ia', 'agendar_consulta', 'remarcar_consulta', 'cancelar_consulta', 'confirmar_presenca', 'marcar_nao_paciente', 'fechar_lead'].includes(f));
         const valoresDaUnidade = valoresDaConsulta(unit, ofertaDoTurno.valor?.oferta);
         const fraseDoValor = fraseDoValorDaConsulta(unit);
-        garantirOValor = async () => {
-          if (!valorObrigatorio || foraDoEscopo || !fraseDoValor || respostaTemOValor(textoFinal, valoresDaUnidade)) return;
-          const comFrase = anteporOValor(textoFinal, fraseDoValor);
-          if (comFrase === textoFinal) return;
-          const antes = textoFinal;
-          textoFinal = comFrase;
-          response.content = comFrase;
-          soltarDeclaracao();
+        garantirOValor = async (base) => {
+          if (!valorObrigatorio || foraDoEscopo || !fraseDoValor || respostaTemOValor(base, valoresDaUnidade)) return null;
+          const comFrase = anteporOValor(base, fraseDoValor);
+          if (comFrase === base) return null;
           await recorder.step({
             kind: 'THINKING',
             title: tituloDoPasso({ motivo: valorMotivo, resultado: 'valor-pelo-codigo' }),
-            payload: { motivo: valorMotivo, via: 'fim-do-turno', original: antes, final: comFrase },
+            payload: { motivo: valorMotivo, via: 'fim-do-turno', original: base, final: comFrase },
           });
+          return comFrase;
         };
         const doValor = foraDoEscopo ? null : avaliarValorDaConsulta({ falas, fatos: fatosDoTurno.valor, resposta: textoFinal, valores: valoresDaUnidade });
         if (valorJaRefeito && !valorResultadoGravado) {
@@ -2424,7 +2421,14 @@ export async function buildAgentGraph(
       // Turno de aviso urgente: se o corte do pronto-socorro levar a resposta inteira, sai a frase do passe (não a de reserva).
       // Lastro da regra do dia da semana: a data de horário consultado ou de consulta marcada NESTE turno, ou a da consulta de pé que o prompt já traz (nada de consulta nova; se o turno remarcou ou cancelou, a de antes sai).
       // O valor da consulta é obrigatório até aqui (preco-depois-da-dor.ts): as trocas de texto de depois do bloco da trava não o apagam. Recado nosso, passe de alerta e passagem à equipe ficam de fora.
-      if (garantirOValor && !respostaFixa && !passouPorSinal && trava?.acao !== 'passar_para_equipe') await garantirOValor();
+      if (garantirOValor && !respostaFixa && !passouPorSinal && trava?.acao !== 'passar_para_equipe') {
+        const comValor = await garantirOValor(textoFinal);
+        if (comValor) {
+          textoFinal = comValor;
+          response.content = comValor;
+          soltarDeclaracao();
+        }
+      }
       const lastroDoDia = lastroDoTurno({ resultados: doTurno, agoraLocal: agoraLocalISO(fusoDaUnidade(unit), agoraDoTurno), prompt: promptDoTurno });
       const guardBruto = aplicarGuardrail(semIntimidade(semDiminutivo(textoFinal)), unit, {
         ...extrasDoGuardrail,
@@ -2466,6 +2470,11 @@ export async function buildAgentGraph(
             title: `🛡️ Guardrail reescreveu a resposta (${guard.triggered.join(', ')})`,
             payload: { original: textoFinal, reescrito: guard.text, motivos: guard.triggered },
           });
+          // Se a reescrita do guardrail (tom, preço corrigido…) levou o valor da consulta que a trava tinha posto, ele volta — menos quando a reescrita é de SEGURANÇA (pronto-socorro, alerta, regra clínica…).
+          if (garantirOValor && !respostaFixa && !passouPorSinal && trava?.acao !== 'passar_para_equipe' && !guardrailVenceOValor(guard.triggered)) {
+            const comValor = await garantirOValor(guard.text);
+            if (comValor) response.content = comValor;
+          }
         }
       }
 

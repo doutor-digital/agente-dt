@@ -29,6 +29,9 @@ import { type Estado } from './automacoes-estado.js';
 import { fusoDaUnidade } from './fuso.js';
 import { leadDaConversaChatwoot } from './chatwoot-lead.js';
 import type { TravaDaResposta } from './chatwoot-trava-horario.js';
+
+/** A trava do valor: o gancho do laço + a garantia que a rodada chama DEPOIS do guardrail (que pode reescrever e levar o valor). */
+export type TravaDoValor = TravaDaResposta & { garantirOValor: (texto: string) => string };
 import { logger } from './logger.js';
 import { registrarSimulacao } from './so-no-papel.js';
 
@@ -80,13 +83,15 @@ export interface PedidoDaTravaDoValor {
  * A trava da resposta pronta do CRM. Nula quando a chave está desligada (o padrão) ou a rodada é uma continuação do sistema.
  * O laço só sabe «seguir» ou «consultar»: a refeita é uma volta de ferramenta, e precisa de voltas sobrando (a ferramenta, a agenda e a resposta: 3).
  */
-export function criarTravaDoValor(d: PedidoDaTravaDoValor): TravaDaResposta | null {
+export function criarTravaDoValor(d: PedidoDaTravaDoValor): TravaDoValor | null {
   const estado = d.estado ?? precoDepoisDaDorEstado(d.unit.slug);
   if (estado === 'desligado' || d.continuacao || d.foraDoCartao) return null;
   const falas = falasParaOAgente(d.falas);
   const valores = valoresDaConsulta(d.unit);
   const frase = fraseDoValorDaConsulta(d.unit);
   let refeito = false;
+  /** a trava agiu neste turno (ligado): o valor é obrigatório até a mensagem sair */
+  let agiu = false;
   /** a resposta que ia sair antes de a trava agir: volta no lugar da refeita quando esta também vem sem o valor */
   let original = '';
   let motivoDaRefeita: MotivoDoValor = 'contou-a-dor';
@@ -98,7 +103,7 @@ export function criarTravaDoValor(d: PedidoDaTravaDoValor): TravaDaResposta | nu
       logger.warn({ err: String(err), conversa: d.conversa }, `${ID_PRECO_DEPOIS_DA_DOR}: não consegui deixar o passo no rastro`);
     }
   };
-  return ({ texto, historico, voltasRestantes }) => {
+  const gancho: TravaDaResposta = ({ texto, historico, voltasRestantes }) => {
     const seguir = { acao: 'seguir' as const, texto };
     try {
       if (refeito) {
@@ -133,10 +138,12 @@ export function criarTravaDoValor(d: PedidoDaTravaDoValor): TravaDaResposta | nu
         // sem voltas para refazer: o CAMINHO SEGURO não precisa de modelo — a frase do valor das fontes vai antes da resposta
         const comFrase = anteporOValor(texto, frase);
         const pelaFrase = comFrase !== texto;
+        agiu = true;
         passo(tituloDoPasso({ motivo: v.motivo, resultado: pelaFrase ? 'valor-pelo-codigo' : 'sem-voltas' }), { ...dados, voltasRestantes });
         return pelaFrase ? { acao: 'seguir' as const, texto: comFrase } : seguir;
       }
       refeito = true;
+      agiu = true;
       original = texto;
       motivoDaRefeita = v.motivo;
       passo(tituloDoPasso({ motivo: v.motivo, resultado: 'refeita-com-ferramenta' }), dados);
@@ -146,4 +153,13 @@ export function criarTravaDoValor(d: PedidoDaTravaDoValor): TravaDaResposta | nu
       return seguir;
     }
   };
+  return Object.assign(gancho, {
+    /** Depois do guardrail: se ele reescreveu (tom, preço corrigido…) e o valor que a trava garantiu sumiu, a frase das fontes volta. Só quando a trava agiu e há a frase. */
+    garantirOValor: (texto: string): string => {
+      if (!agiu || !frase || respostaTemOValor(texto, valores)) return texto;
+      const comFrase = anteporOValor(texto, frase);
+      if (comFrase !== texto) passo(tituloDoPasso({ motivo: motivoDaRefeita, resultado: 'valor-pelo-codigo' }), { motivo: motivoDaRefeita, via: 'depois-do-guardrail', unidade: d.unit.slug });
+      return comFrase;
+    },
+  });
 }

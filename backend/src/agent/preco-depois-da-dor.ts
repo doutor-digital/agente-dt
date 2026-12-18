@@ -42,6 +42,13 @@ export function precoDepoisDaDorEstado(slug: string | null | undefined, env: Nod
   return estadoDaAutomacao(slug, ID_PRECO_DEPOIS_DA_DOR, env.PRECO_DEPOIS_DA_DOR_SLUGS);
 }
 
+/**
+ * Reescritas do guardrail que são de SEGURANÇA e vencem a regra do valor (pronto-socorro, sinal de alerta, regra clínica, lacuna/roteiro, promessa de reembolso, mapa): se uma delas
+ * trocou o texto, a garantia do valor NÃO o desfaz. As demais (tom, preço corrigido…) mantêm a obrigação do valor da consulta.
+ */
+export const GUARDRAIL_QUE_VENCE_O_VALOR = /^(?:pronto_socorro|clinico:|alerta_com_venda|lacuna|marcador_do_roteiro|sem_promessa|sem_garantia|mapa:)/;
+export const guardrailVenceOValor = (triggered: readonly string[]): boolean => triggered.some((t) => GUARDRAIL_QUE_VENCE_O_VALOR.test(t));
+
 export type MotivoDoValor = 'contou-a-dor' | Insistencia;
 export type DorVia = 'cartao' | 'conversa';
 
