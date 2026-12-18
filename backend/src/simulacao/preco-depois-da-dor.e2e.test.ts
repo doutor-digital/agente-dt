@@ -228,7 +228,7 @@ if (!LIGADO) {
   test('a correção do `validar` (instrução pendente) NÃO é sobrescrita pela instrução da refeita que foi à agenda', async () => {
     const { readFileSync } = await import('node:fs');
     const graph = readFileSync(new URL('../agent/graph.ts', import.meta.url), 'utf8');
-    assert.match(graph, /paraValidar\.instrucaoPendente, valorInstrucaoPendente\]/);
+    assert.match(graph, /\[instrucoesDoFim, valorInstrucaoPendente\]/);
   });
 
   test('a refeita que inventa horário SEM consultar a agenda não passa: sai a original com a frase do valor (a trava da agenda roda antes e não a veria)', async () => {

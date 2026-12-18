@@ -1242,8 +1242,10 @@ export async function buildAgentGraph(
       });
       if (!decisao.pode) paraEtapa.recusa = { motivo: decisao.motivo, texto: decisao.texto };
     }
-    const instrucoesDoFim = [respostaEstruturadaLigada ? INSTRUCAO_RESPONDER : null, textoDaEtapa || null, paraValidar.instrucaoPendente, valorInstrucaoPendente].filter(Boolean).join('\n\n');
-    const sistemaDoTurno = instrucoesDoFim ? comInstrucaoNoFim(systemMessage, instrucoesDoFim) : systemMessage;
+    const instrucoesDoFim = [respostaEstruturadaLigada ? INSTRUCAO_RESPONDER : null, textoDaEtapa || null, paraValidar.instrucaoPendente].filter(Boolean).join('\n\n');
+    // a instrução da refeita do valor que foi à agenda vai DEPOIS, à parte (não sobrescreve nem apaga a correção do `validar`)
+    const instrucoesComOValor = [instrucoesDoFim, valorInstrucaoPendente].filter(Boolean).join('\n\n');
+    const sistemaDoTurno = instrucoesComOValor ? comInstrucaoNoFim(systemMessage, instrucoesComOValor) : systemMessage;
     coletor?.tamanhoFinalDoSistema(caracteresDoSistema(sistemaDoTurno.content));
     // A instrução NÃO é apagada aqui: se a correção pede uma ferramenta (agendar_consulta), a volta seguinte do agente também a lê. Quem apaga é o `validar`.
     const finalMessages: BaseMessage[] = [sistemaDoTurno, ...(unit.spineBookingRequiresPayment ? janela.map(semAReferenciaDoComprovante) : janela)];

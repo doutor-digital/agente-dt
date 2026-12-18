@@ -447,7 +447,7 @@ test('fiação: graph.ts e chatwoot-sofia.ts usam deveGarantirDepoisDoGuardrail;
   assert.match(graph, /deveGarantirDepoisDoGuardrail\(guard\)/);
   assert.match(graph, /guard\.text = comValor/);
   assert.match(crm, /deveGarantirDepoisDoGuardrail\(\{[^}]*\}\)\) resposta = travaDoValor\.garantirOValor\(resposta\)/);
-  assert.match(graph, /paraValidar\.instrucaoPendente, valorInstrucaoPendente\]/);
+  assert.match(graph, /\[instrucoesDoFim, valorInstrucaoPendente\]/);
   assert.doesNotMatch(graph, /paraValidar\.instrucaoPendente = instrucao;/);
   assert.match(graph, /leadId: Number\(leadIdDaConversa \?\? state\.leadId\)/);
 });
