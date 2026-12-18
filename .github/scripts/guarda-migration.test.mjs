@@ -139,3 +139,26 @@ test('git: lê SÓ migration.sql novo/alterado no diff (as antigas não entram)'
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('revisão do sênior (#832): DO $$, subquery/CTE, acento, SET SCHEMA, enum, $$texto$$ e E\'…\'', () => {
+  // comando dentro de DO $$ … $$ conta como qualquer outro
+  assert.equal(nivel('DO $$ BEGIN ALTER TABLE "leads" DROP COLUMN "x"; END $$;'), 'ALTO');
+  assert.equal(nivel('DO $$ BEGIN IF EXISTS (SELECT 1 FROM t WHERE a) THEN UPDATE "leads" SET "x" = 1; END IF; END $$;'), 'CRÍTICO');
+  assert.equal(nivel(`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'f') THEN
+    ALTER TABLE "execution_traces" ADD CONSTRAINT "f" FOREIGN KEY ("unit_id") REFERENCES "units"("id"); END IF; END $$;`), 'ALTO');
+  assert.equal(nivel('DO $$ BEGIN CREATE INDEX "i" ON "leads"("x"); END $$;'), 'MÉDIO');
+  // WHERE de subquery ou CTE não é o WHERE do comando
+  assert.equal(nivel('UPDATE "leads" SET "unit_id" = (SELECT id FROM "units" WHERE slug = \'pbas\');'), 'CRÍTICO');
+  assert.equal(nivel('WITH u AS (SELECT id FROM units WHERE ativo) DELETE FROM "leads";'), 'CRÍTICO');
+  assert.equal(nivel('UPDATE t SET x = CASE WHEN a THEN 1 ELSE 2 END WHERE id = 1;'), 'MÉDIO');
+  assert.equal(nivel('UPDATE t SET x = s.y FROM (SELECT * FROM s WHERE z) s WHERE t.id = s.id;'), 'MÉDIO');
+  // nome com acento, SET SCHEMA, RENAME em enum
+  assert.equal(nivel('ALTER TABLE "leads" ALTER COLUMN "preço" TYPE BIGINT;'), 'ALTO');
+  assert.equal(nivel('ALTER TABLE "leads" SET SCHEMA arquivo;'), 'ALTO');
+  assert.equal(nivel('ALTER TYPE "Status" RENAME VALUE \'novo\' TO \'aberto\';'), 'ALTO');
+  // texto em $$…$$ e E'…' não esconde o comando que vem depois
+  assert.equal(nivel("INSERT INTO t VALUES ($$it's$$); DROP TABLE leads; SELECT 'x';"), 'CRÍTICO');
+  assert.equal(nivel("SELECT E'\\''; DROP TABLE leads; SELECT 'x';"), 'CRÍTICO');
+  // $tag$…$tag$ é lido como código (não dá para saber se é corpo de DO ou texto): erra para o lado seguro
+  assert.equal(nivel('INSERT INTO notas VALUES ($t$DROP TABLE leads$t$);'), 'CRÍTICO');
+});

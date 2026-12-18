@@ -15,7 +15,7 @@
 // Exceção sensata: ADD CONSTRAINT / ADD COLUMN NOT NULL / CREATE INDEX numa tabela CRIADA no mesmo arquivo é BAIXO (a tabela nasce vazia).
 //
 // Comentário (`-- …`, `/* … */`) e texto entre aspas simples NÃO contam: «-- antes era DROP TABLE» não barra. Código dentro de DO $$ … $$
-// conta (ele roda). O que isto NÃO é: não mede o tamanho da tabela em produção nem o tempo de trava; isso continua no resumo de aprovação.
+// conta (ele roda: o miolo é classificado comando a comando). O que isto NÃO é: não mede o tamanho da tabela em produção nem o tempo de trava; isso continua no resumo de aprovação.
 //
 // Uso:  node guarda-migration.mjs --base <rev> [--head <rev>]
 // Variáveis: PR_LABELS (JSON com os nomes das etiquetas), GITHUB_STEP_SUMMARY (opcional), GUARDA_RESUMO_ARQUIVO (opcional: grava o
@@ -53,9 +53,23 @@ export function limparSql(sql) {
       out += ' ';
       continue;
     }
+    // $tag$ … $tag$: pode ser corpo de DO (código que roda) ou texto. Limpa o miolo SOZINHO (um ' perdido lá dentro não engole o resto
+    // do arquivo) e cerca com ';' para o comando de dentro começar um pedaço próprio.
+    if (c === '$') {
+      const tag = sql.slice(i).match(/^\$[A-Za-z_]?\w*\$/);
+      if (tag) {
+        const fim = sql.indexOf(tag[0], i + tag[0].length);
+        const ate = fim === -1 ? n : fim;
+        out += ' ; ' + limparSql(sql.slice(i + tag[0].length, ate)) + ' ; ';
+        i = fim === -1 ? n : fim + tag[0].length;
+        continue;
+      }
+    }
     if (c === "'") {
+      const escapado = /[Ee]/.test(sql[i - 1] || '') && !/\w/.test(sql[i - 2] || ''); // E'…' aceita \'
       i++;
       while (i < n) {
+        if (escapado && sql[i] === '\\') { i += 2; continue; }
         if (sql[i] === "'" && sql[i + 1] === "'") { i += 2; continue; }
         if (sql[i] === "'") { i++; break; }
         i++;
@@ -70,11 +84,24 @@ export function limparSql(sql) {
 }
 
 const nomeTabela = (s) => (s || '').replace(/"/g, '').split('.').pop().toLowerCase();
+const NOME = String.raw`(?:"[^"]+"|[\wÀ-ÿ]+)(?:\.(?:"[^"]+"|[\wÀ-ÿ]+))?`; // nome com ou sem aspas, com acento, com schema
+
+// Texto do pedaço a partir de `inicio`, só no nível 0 de parênteses (subquery e CTE não contam).
+function nivelZero(s, inicio) {
+  let prof = 0;
+  let out = '';
+  for (let i = inicio; i < s.length; i++) {
+    if (s[i] === '(') prof++;
+    else if (s[i] === ')') prof = Math.max(0, prof - 1);
+    else if (prof === 0) out += s[i];
+  }
+  return out;
+}
 
 // Tabelas criadas no próprio arquivo (nascem vazias).
 export function tabelasCriadas(limpo) {
   const set = new Set();
-  const re = /\bCREATE\s+(?:UNLOGGED\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?((?:"[^"]+"|\w+)(?:\.(?:"[^"]+"|\w+))?)/gi;
+  const re = /\bCREATE\s+(?:UNLOGGED\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?((?:"[^"]+"|[\wÀ-ÿ]+)(?:\.(?:"[^"]+"|[\wÀ-ÿ]+))?)/gi;
   for (const m of limpo.matchAll(re)) set.add(nomeTabela(m[1]));
   return set;
 }
@@ -88,32 +115,38 @@ export function classificarComando(cmd, criadas = new Set()) {
   const achados = [];
   const add = (nivel, motivo) => achados.push({ nivel, motivo, trecho });
 
+  // Nada aqui exige que o comando comece o pedaço: dentro de DO $$ … $$ ele vem depois de BEGIN / IF … THEN.
   // ---- CRÍTICO ----
   if (/\bDROP\s+(TABLE|SCHEMA|DATABASE)\b/.test(U)) add('CRÍTICO', `DROP ${U.match(/\bDROP\s+(TABLE|SCHEMA|DATABASE)\b/)[1]} (apaga dado)`);
-  if (/^TRUNCATE\b|\bTRUNCATE\s+(TABLE\s+)?["\w]/.test(U)) add('CRÍTICO', 'TRUNCATE (apaga todas as linhas)');
-  const del = /\bDELETE\s+FROM\b/.test(U);
-  const upd = /(^|[\s(;])UPDATE\s+(?:ONLY\s+)?(?:"[^"]+"|\w+)(?:\.(?:"[^"]+"|\w+))?(?:\s+(?:AS\s+)?\w+)?\s+SET\b/.test(U);
-  const temWhere = /\bWHERE\b/.test(U);
-  if (del && !temWhere) add('CRÍTICO', 'DELETE sem WHERE (apaga a tabela toda)');
-  if (upd && !temWhere) add('CRÍTICO', 'UPDATE sem WHERE (reescreve a tabela toda)');
-  if (del && temWhere) add('MÉDIO', 'DELETE com WHERE (apaga linhas: medir quantas em produção)');
-  if (upd && temWhere) add('MÉDIO', 'UPDATE com WHERE (backfill: medir quantas linhas em produção)');
+  if (/\bTRUNCATE\s+(?:TABLE\s+)?(?:ONLY\s+)?["\wÀ-ÿ]/.test(U)) add('CRÍTICO', 'TRUNCATE (apaga todas as linhas)');
+  // WHERE que vale é o do comando de fora: o de subquery/CTE (entre parênteses ou antes do comando) não conta
+  for (const m of U.matchAll(/\bDELETE\s+FROM\b/g)) {
+    if (/\bWHERE\b/.test(nivelZero(U, m.index))) add('MÉDIO', 'DELETE com WHERE (apaga linhas: medir quantas em produção)');
+    else add('CRÍTICO', 'DELETE sem WHERE (apaga a tabela toda)');
+  }
+  for (const m of U.matchAll(new RegExp(String.raw`(?:^|[\s(])UPDATE\s+(?:ONLY\s+)?${NOME}(?:\s+(?:AS\s+)?[\wÀ-ÿ]+)?\s+SET\b`, 'g'))) {
+    if (/\bWHERE\b/.test(nivelZero(U, m.index))) add('MÉDIO', 'UPDATE com WHERE (backfill: medir quantas linhas em produção)');
+    else add('CRÍTICO', 'UPDATE sem WHERE (reescreve a tabela toda)');
+  }
 
   // ---- ALTER TABLE: cada cláusula separada por vírgula conta sozinha ----
-  const alter = U.match(/^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?((?:"[^"]+"|\w+)(?:\.(?:"[^"]+"|\w+))?)\s+(.*)$/);
-  if (alter) {
+  const COL = String.raw`(?:"[^"]+"|[\wÀ-ÿ]+)`;
+  const alters = [...U.matchAll(new RegExp(String.raw`\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(${NOME})\s+`, 'g'))];
+  alters.forEach((alter, k) => {
+    const corpo = U.slice(alter.index + alter[0].length, k + 1 < alters.length ? alters[k + 1].index : U.length);
     const tabela = nomeTabela(alter[1]);
     const nova = criadas.has(tabela);
-    const clausulas = alter[2].split(/,(?=\s*(?:ADD|DROP|ALTER|RENAME|VALIDATE|SET|RESET|ENABLE|DISABLE|OWNER|REPLICA|INHERIT|NO\s+INHERIT)\b)/);
+    const clausulas = corpo.split(/,(?=\s*(?:ADD|DROP|ALTER|RENAME|VALIDATE|SET|RESET|ENABLE|DISABLE|OWNER|REPLICA|INHERIT|NO\s+INHERIT)\b)/);
     for (const cl of clausulas) {
       const c = cl.trim();
-      if (/^DROP\s+(COLUMN\b|(?!CONSTRAINT\b|DEFAULT\b|NOT\b|IDENTITY\b|EXPRESSION\b)(IF\s+EXISTS\s+)?"?\w)/.test(c)) add('ALTO', 'DROP COLUMN (perde a coluna; o código no ar pode quebrar)');
+      if (/^DROP\s+(COLUMN\b|(?!CONSTRAINT\b|DEFAULT\b|NOT\b|IDENTITY\b|EXPRESSION\b)(IF\s+EXISTS\s+)?["\wÀ-ÿ])/.test(c)) add('ALTO', 'DROP COLUMN (perde a coluna; o código no ar pode quebrar)');
       else if (/^DROP\s+CONSTRAINT\b/.test(c)) add('MÉDIO', 'DROP CONSTRAINT (tira uma garantia do banco)');
-      if (/^ALTER\s+(COLUMN\s+)?"?[\w]+"?\s+(SET\s+DATA\s+)?TYPE\b/.test(c)) add('ALTO', 'ALTER COLUMN … TYPE (reescreve a tabela e trava)');
+      if (new RegExp(String.raw`^ALTER\s+(COLUMN\s+)?${COL}\s+(SET\s+DATA\s+)?TYPE\b`).test(c)) add('ALTO', 'ALTER COLUMN … TYPE (reescreve a tabela e trava)');
       if (/\bSET\s+NOT\s+NULL\b/.test(c)) add(nova ? 'BAIXO' : 'ALTO', 'SET NOT NULL (varre a tabela com trava; falha se houver nulo)');
-      if (/^RENAME\s+(COLUMN\s+)?(?!CONSTRAINT\b)/.test(c) && !/^RENAME\s+TO\b/.test(c)) add('ALTO', 'RENAME de coluna (o código no ar ainda usa o nome velho)');
+      if (/^SET\s+SCHEMA\b/.test(c)) add('ALTO', 'SET SCHEMA (a tabela muda de lugar; o código no ar não acha)');
       if (/^RENAME\s+TO\b/.test(c)) add('ALTO', 'RENAME de tabela (o código no ar ainda usa o nome velho)');
-      if (/^RENAME\s+CONSTRAINT\b/.test(c)) add('BAIXO', 'RENAME CONSTRAINT (só o nome da regra)');
+      else if (/^RENAME\s+CONSTRAINT\b/.test(c)) add('BAIXO', 'RENAME CONSTRAINT (só o nome da regra)');
+      else if (/^RENAME\b/.test(c)) add('ALTO', 'RENAME de coluna (o código no ar ainda usa o nome velho)');
       if (/^ADD\s+(COLUMN\s+)?(?!CONSTRAINT\b|PRIMARY\b|UNIQUE\b|FOREIGN\b|CHECK\b|EXCLUDE\b)/.test(c) && /\bNOT\s+NULL\b/.test(c) && !/\bDEFAULT\b/.test(c) && !/\b(BIG|SMALL)?SERIAL\b|\bGENERATED\b/.test(c)) {
         add(nova ? 'BAIXO' : 'ALTO', 'ADD COLUMN NOT NULL sem DEFAULT (falha ou trava se a tabela tem linha)');
       }
@@ -121,16 +154,15 @@ export function classificarComando(cmd, criadas = new Set()) {
         add(nova ? 'BAIXO' : 'ALTO', 'ADD CONSTRAINT sem NOT VALID (varre a tabela com trava)');
       }
     }
-  } else if (/^ALTER\s+TABLE\b.*\bRENAME\b/.test(U)) {
-    add('ALTO', 'RENAME (o código no ar ainda usa o nome velho)');
-  }
+  });
 
-  // ---- índices e outros objetos ----
-  const idx = U.match(/^CREATE\s+(?:UNIQUE\s+)?INDEX\s+(CONCURRENTLY\s+)?.*?\bON\s+(?:ONLY\s+)?((?:"[^"]+"|\w+)(?:\.(?:"[^"]+"|\w+))?)/);
-  if (idx && !idx[1] && !criadas.has(nomeTabela(idx[2]))) add('MÉDIO', 'CREATE INDEX sem CONCURRENTLY (trava escrita na tabela enquanto cria)');
-  if (/^ALTER\s+INDEX\b.*\bRENAME\b/.test(U)) add('BAIXO', 'RENAME de índice (só o nome)');
-  const outroDrop = U.match(/^DROP\s+(INDEX|TYPE|VIEW|MATERIALIZED\s+VIEW|FUNCTION|TRIGGER|SEQUENCE|EXTENSION|PROCEDURE|POLICY|RULE)\b/);
-  if (outroDrop) add('MÉDIO', `DROP ${outroDrop[1]} (remove objeto do banco)`);
+  // ---- tipos, índices e outros objetos ----
+  if (/\bALTER\s+TYPE\b[^;]*\bRENAME\b/.test(U)) add('ALTO', 'RENAME em tipo/enum (o código no ar ainda usa o valor/nome velho)');
+  for (const idx of U.matchAll(new RegExp(String.raw`\bCREATE\s+(?:UNIQUE\s+)?INDEX\s+(CONCURRENTLY\s+)?.*?\bON\s+(?:ONLY\s+)?(${NOME})`, 'g'))) {
+    if (!idx[1] && !criadas.has(nomeTabela(idx[2]))) add('MÉDIO', 'CREATE INDEX sem CONCURRENTLY (trava escrita na tabela enquanto cria)');
+  }
+  if (/\bALTER\s+INDEX\b.*\bRENAME\b/.test(U)) add('BAIXO', 'RENAME de índice (só o nome)');
+  for (const d of U.matchAll(/\bDROP\s+(INDEX|TYPE|VIEW|MATERIALIZED\s+VIEW|FUNCTION|TRIGGER|SEQUENCE|EXTENSION|PROCEDURE|POLICY|RULE)\b/g)) add('MÉDIO', `DROP ${d[1]} (remove objeto do banco)`);
 
   if (!achados.length) add('BAIXO', 'sem comando perigoso');
   return achados;
