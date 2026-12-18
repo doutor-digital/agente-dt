@@ -2070,22 +2070,28 @@ export async function buildAgentGraph(
           paraValidar.instrucaoPendente = null;
           const comValor = respostaTemOValor(textoFinal, valoresDaUnidade) && verificarSaida(textoFinal).ok;
           const textoDaVolta = textoFinal;
-          if (!comValor && valorTextoOriginal) {
+          // Se a refeita usou uma ferramenta que GRAVA (marcou a consulta, passou à equipe…), a resposta dela reflete esse efeito: não se volta à original.
+          const mudouOTurno = !comValor && foraDoEscopo;
+          if (!comValor && !mudouOTurno && valorTextoOriginal) {
             textoFinal = valorTextoOriginal;
             response.content = valorTextoOriginal;
             soltarDeclaracao();
           }
           await recorder.step({
             kind: 'THINKING',
-            title: tituloDoPasso({ motivo: valorMotivo, resultado: comValor ? 'refeita' : 'refeita-sem-valor' }),
+            title: tituloDoPasso({ motivo: valorMotivo, resultado: comValor ? 'refeita' : mudouOTurno ? 'mudou-o-turno' : 'refeita-sem-valor' }),
             payload: { motivo: valorMotivo, via: 'agenda-antes', comValor, original: valorTextoOriginal || null, refeita: textoDaVolta, final: textoFinal },
           });
         } else if (doValor?.dispara && doValor.motivo && !valorJaRefeito) {
           const motivo = doValor.motivo;
           const dadosDoPasso = { motivo, dorVia: doValor.dorVia ?? null, unidade: unit.slug };
           if (estadoDoValor === 'seco') {
-            registrarSimulacao(unit, 'preco-depois-da-dor', { leadId: Number(state.leadId) || 0, acao: 'mandaria', alvo: 'mensagem', valor: motivo, motivo: 'a resposta saiu sem o valor da consulta e a regra manda o valor agora' });
-            await recorder.step({ kind: 'THINKING', title: tituloDoPasso({ motivo, resultado: 'seco' }), payload: dadosDoPasso });
+            // uma vez por turno: a volta de uma ferramenta (reconsulta da agenda, correção do `validar`) passa por aqui de novo e contaria duas vezes o mesmo turno
+            if (!valorResultadoGravado) {
+              valorResultadoGravado = true;
+              registrarSimulacao(unit, 'preco-depois-da-dor', { leadId: Number(state.leadId) || 0, acao: 'mandaria', alvo: 'mensagem', valor: motivo, motivo: 'a resposta saiu sem o valor da consulta e a regra manda o valor agora' });
+              await recorder.step({ kind: 'THINKING', title: tituloDoPasso({ motivo, resultado: 'seco' }), payload: dadosDoPasso });
+            }
           } else if (!podeRefazerNoPrincipal(respondeuPlanoB)) {
             await recorder.step({ kind: 'THINKING', title: tituloDoPasso({ motivo, resultado: 'plano-b' }), payload: dadosDoPasso });
           } else {

@@ -179,7 +179,12 @@ export function perguntaPrecoDasSessoes(texto: string): boolean {
  * A trava do valor (preco-depois-da-dor.ts) não quer responder isso com o preço da consulta. Lista curta e FECHADA de propósito; a regra da casa para
  * reconhecedor de fala vale aqui: reprovado 2 vezes, apaga-se a lista (a trava só deixa de cobrir esses casos, que voltam ao modelo).
  */
-const OUTRO_SERVICO = /(?<![\wÀ-ÿ])(?:cirurgi[\wÀ-ÿ]*|opera[cç][\wÀ-ÿ]*|ressonan[\wÀ-ÿ]*|resson[aâ]n[\wÀ-ÿ]*|exames?|raio[\s-]?x|tomograf[\wÀ-ÿ]*|infiltra[\wÀ-ÿ]*|bloqueio|planos?|conv[eê]nio|pilates|massagem|medicament[\wÀ-ÿ]*|rem[eé]dio[\wÀ-ÿ]*|palmilha[\wÀ-ÿ]*|cinta[\wÀ-ÿ]*|colch[aã]o)(?![\wÀ-ÿ])/i;
+const OUTRO_SERVICO = /(?<![\wÀ-ÿ])(?:cirurgi[\wÀ-ÿ]*|opera[cç][\wÀ-ÿ]*|ressonan[\wÀ-ÿ]*|resson[aâ]n[\wÀ-ÿ]*|exames?|raio[\s-]?x|tomograf[\wÀ-ÿ]*|infiltra[\wÀ-ÿ]*|bloqueio|planos?|conv[eê]nio|pilates|massagem|sinal|sinais|parcel[\wÀ-ÿ]*|desconto[\wÀ-ÿ]*|taxas?|medicament[\wÀ-ÿ]*|rem[eé]dio[\wÀ-ÿ]*|palmilha[\wÀ-ÿ]*|cinta[\wÀ-ÿ]*|colch[aã]o)(?![\wÀ-ÿ])/i;
+
+/** «Eu perguntei o valor», «responde minha pergunta»: ele cobra o valor que já pediu (mesmo sem repetir a palavra). */
+export function cobraRespostaDoValor(texto: string): boolean {
+  return COBRA_RESPOSTA.test(limpa(texto));
+}
 
 function linhaPrecoDaConsulta(l: string): boolean {
   return linhaPerguntaPreco(l) && !linhaSobreSessoes(l) && !OUTRO_SERVICO.test(l);

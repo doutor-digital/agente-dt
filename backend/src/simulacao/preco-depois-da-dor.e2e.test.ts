@@ -180,6 +180,21 @@ if (!LIGADO) {
     assert.match(passos[1]!, /também veio sem o valor/);
   });
 
+  test('a refeita usou uma ferramenta que GRAVA (passou à equipe): a resposta dela reflete isso e NÃO volta a original, mesmo sem o valor', async () => {
+    const { unit } = await preparar();
+    await estado(unit.slug, 'ligado');
+    const AVISO = 'Vou passar você para a equipe agora, tudo bem?';
+    const { r, passos, chamadas } = await turno(unit, DOR_E_PRECO, [
+      () => ({ content: SEM_VALOR }),
+      () => ({ tool: { name: 'pausar_ia', args: { motivo: 'o paciente pediu para falar com a equipe' } } }),
+      () => ({ content: AVISO }),
+    ]);
+    assert.equal(chamadas, 3);
+    assert.notEqual(r.reply, SEM_VALOR, 'não volta à original: a conversa já foi passada à equipe');
+    assert.match(r.reply, /equipe/);
+    assert.ok(passos.some((t) => /ficou a resposta dela/.test(t)), JSON.stringify(passos));
+  });
+
   test('a refeita que inventa horário SEM consultar a agenda não passa: sai a original (a trava da agenda roda antes e não a veria)', async () => {
     const { unit } = await preparar();
     await estado(unit.slug, 'ligado');

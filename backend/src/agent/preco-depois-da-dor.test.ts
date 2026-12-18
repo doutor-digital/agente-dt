@@ -4,7 +4,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { avaliarValorDaConsulta, dorNoCartao, instrucaoRefazerComOValor, precoDepoisDaDorEstado, refeitaSemHorarioInventado, respostaTemOValor, tituloDoPasso, UNIDADES_DA_REGRA_DE_PRECO, valoresCitados } from './preco-depois-da-dor.js';
+import { valoresDaConsulta } from './prompt-composer.js';
 import type { Fala } from './repeticao.js';
+import type { Unit } from '@prisma/client';
 
 const P = (texto: string): Fala => ({ papel: 'paciente', texto });
 const IA = (texto: string): Fala => ({ papel: 'ia', texto });
@@ -247,4 +249,45 @@ test('a refeita só oferece horário com a agenda consultada NESTE turno e sem h
   assert.equal(refeitaSemHorarioInventado('A consulta é R$ 350. Tenho amanhã às 9h ou às 10h30, qual fica melhor?', AGORA, true), true, 'com a agenda consultada');
   assert.equal(refeitaSemHorarioInventado('A consulta é R$ 350. Tenho hoje às 8h ou amanhã às 9h, qual fica melhor?', AGORA, true), false, 'horário que já passou');
   assert.equal(refeitaSemHorarioInventado('A consulta é R$ 350. Prefere manhã ou tarde?', AGORA, true), false, '«manhã ou tarde?» no lugar de horários');
+});
+
+// ── 2ª rodada de revisão (18/12) ──────────────────────────────────────────────────────────────
+
+const COM_PRECO_DA_SOFIA = 'Entendi! A consulta com o nosso especialista é R$ 350 no dia, ou R$ 250 pagando antes no Pix. Quer que eu veja os horários?';
+
+test('«e a cirurgia, quanto custa?» depois de a 1ª pergunta da consulta ser segurada NÃO é insistência no valor da consulta', () => {
+  const v = avaliarValorDaConsulta({ falas: [P('Qual o valor da consulta?'), IA('Me conta o que você sente?'), P('E a cirurgia, quanto custa?')], resposta: SEM_VALOR });
+  assert.equal(v.dispara, false);
+  assert.equal(v.semTrava, 'sem-pedido');
+});
+
+test('o valor do SINAL / da parcela / da taxa não é o valor da consulta', () => {
+  for (const pergunta of ['Qual o valor do sinal?', 'Quanto é a parcela?', 'Quanto fica o desconto no Pix?', 'Qual a taxa?']) {
+    const v = avaliarValorDaConsulta({ falas: [P('Tenho hérnia de disco na lombar'), IA('Sinto muito! Há quanto tempo?'), P(pergunta)], resposta: SEM_VALOR });
+    assert.equal(v.dispara, false, pergunta);
+  }
+});
+
+test('a Sofia JÁ disse o valor da consulta: a pergunta de agora é outra e a trava não cobra o valor de novo', () => {
+  const v = avaliarValorDaConsulta({
+    falas: [P('Tenho hérnia de disco na lombar'), IA(COM_PRECO_DA_SOFIA), P('Ok, e quanto fica no Pix mesmo?')],
+    resposta: 'No Pix você garante o horário. Me passa seu nome completo?',
+    valores: [350, 250],
+  });
+  assert.equal(v.dispara, false);
+  assert.equal(v.semTrava, 'ja-tem-valor');
+});
+
+test('«eu já perguntei o valor» (cobra a resposta, sem repetir a palavra) ainda dispara quando a Sofia nunca disse o valor', () => {
+  const v = avaliarValorDaConsulta({ falas: [P('Qual o valor da consulta?'), IA('Me conta o que você sente?'), P('Eu já perguntei o valor')], resposta: SEM_VALOR });
+  assert.equal(v.dispara, true);
+  assert.equal(v.motivo, 'perguntou_de_novo');
+});
+
+test('valoresDaConsulta: só soma o total (R$ 600) quando a unidade tem taxa de reserva; senão são o do dia e o antecipado', () => {
+  const unit = (over: Record<string, unknown>) => ({ sourceProdutos: 'Consulta: R$ 350 no dia, ou R$ 250 com pagamento antecipado.', systemPrompt: '', ...over }) as unknown as Unit;
+  assert.deepEqual(valoresDaConsulta(unit({})), [350, 250]);
+  assert.deepEqual(valoresDaConsulta(unit({ spineBookingRequiresPayment: true })), [350, 250, 600]);
+  assert.deepEqual(valoresDaConsulta(unit({ sourceProdutos: 'Consulta de avaliação. Valor sob consulta.' })), [], 'sem os dois valores nas fontes: vazio (qualquer R$ vale)');
+  assert.deepEqual(valoresDaConsulta(unit({}), 'Consulta por R$ 200 até 21/12'), [350, 250, 200], 'o valor da oferta vigente também vale');
 });

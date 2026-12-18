@@ -29,7 +29,7 @@ import { UNIDADES_DA_REGRA_DE_PRECO } from '../lib/automacoes.js';
 import { estadoDaAutomacao, type Estado } from '../lib/automacoes-estado.js';
 import { canonizarFatos } from '../services/fatos-canonicos.js';
 import { horariosOferecidos, horariosQueJaPassaram, perguntaTurnoSemHorario } from './horario-oferecido.js';
-import { contarPerguntasDePrecoDaConsulta, insistenciaNoPreco, perguntaPrecoDaConsulta, precoDasSessoesEmAberto, type Insistencia } from './preco-insistido.js';
+import { cobraRespostaDoValor, contarPerguntasDePrecoDaConsulta, insistenciaNoPreco, perguntaPrecoDaConsulta, precoDasSessoesEmAberto, type Insistencia } from './preco-insistido.js';
 import { temQueixaClinica } from './rajada.js';
 import type { Fala } from './repeticao.js';
 
@@ -158,7 +158,10 @@ export function avaliarValorDaConsulta(e: EntradaDoValor): VereditoDoValor {
     const antes = e.falas.slice(0, lim.ini).some((f) => f.papel === 'paciente' && perguntaPrecoDaConsulta(f.texto.replace(SEM_MARCAS, ' ')));
     if (!antes && contarPerguntasDePrecoDaConsulta(rajada) < 2) insistiu = null;
   }
-  if (!pediuAgora && !insistiu) return { dispara: false, semTrava: 'sem-pedido' };
+  // Sem pedido do valor da consulta NESTA rajada, só vale o «eu já perguntei o valor» (cobra a resposta): «e a cirurgia, quanto custa?» ou «e o sinal?» não são insistência no valor da consulta.
+  if (!pediuAgora && !(insistiu && cobraRespostaDoValor(rajada))) return { dispara: false, semTrava: 'sem-pedido' };
+  // A Sofia JÁ disse o valor da consulta antes: a pergunta de agora é outra («e no Pix?», «e o sinal?») e a resposta é do modelo; a trava só cobra o valor de quem ainda não o recebeu.
+  if (e.falas.slice(0, lim.ini).some((f) => f.papel === 'ia' && respostaTemOValor(f.texto, e.valores))) return { dispara: false, semTrava: 'ja-tem-valor' };
 
   // Quem insistiu (2ª vez, «só quero o valor», «não quero contar») tem o valor agora, com ou sem dor. Quem pediu pela 1ª vez só depois de contar a dor.
   let motivo: MotivoDoValor | null = insistiu;
@@ -205,7 +208,7 @@ export function instrucaoRefazerComOValor(a: { motivo: MotivoDoValor; frase: str
 }
 
 /** A frase (sem texto de paciente) que vai ao rastro quando a trava age. */
-export function tituloDoPasso(a: { motivo: MotivoDoValor; resultado: 'refeita' | 'seco' | 'refeita-sem-valor' | 'refeita-com-ferramenta' | 'falhou' | 'sem-voltas' | 'plano-b' }): string {
+export function tituloDoPasso(a: { motivo: MotivoDoValor; resultado: 'refeita' | 'seco' | 'refeita-sem-valor' | 'refeita-com-ferramenta' | 'falhou' | 'sem-voltas' | 'plano-b' | 'mudou-o-turno' }): string {
   const base = `💲 Valor da consulta depois da dor (${PORQUE_DO_VALOR[a.motivo]})`;
   switch (a.resultado) {
     case 'seco':
@@ -222,5 +225,7 @@ export function tituloDoPasso(a: { motivo: MotivoDoValor; resultado: 'refeita' |
       return `${base} — sem voltas sobrando para refazer; saiu a original`;
     case 'plano-b':
       return `${base} — o plano B respondeu; não refeito`;
+    case 'mudou-o-turno':
+      return `${base} — a refeita usou uma ferramenta que grava (marcou, passou à equipe…); ficou a resposta dela`;
   }
 }

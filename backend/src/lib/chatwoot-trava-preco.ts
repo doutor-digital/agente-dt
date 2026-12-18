@@ -21,6 +21,7 @@ import { agoraLocalISO } from '../agent/consulta-que-passou.js';
 import { consultasDaAgenda } from '../agent/horario-oferecido.js';
 import { avaliarValorDaConsulta, ID_PRECO_DEPOIS_DA_DOR, instrucaoRefazerComOValor, precoDepoisDaDorEstado, refeitaSemHorarioInventado, respostaTemOValor, tituloDoPasso, type MotivoDoValor } from '../agent/preco-depois-da-dor.js';
 import { fraseDoValorDaConsulta, valoresDaConsulta } from '../agent/prompt-composer.js';
+import { linhasSemResposta } from '../agent/rajada.js';
 import { falaDePacienteEmTratamento } from '../agent/fala-de-paciente.js';
 import { ferramentasDoTurno, type Fala as FalaDoAgente } from '../agent/repeticao.js';
 import { sinalNaFala } from '../agent/sinal-de-alerta.js';
@@ -111,8 +112,8 @@ export function criarTravaDoValor(d: PedidoDaTravaDoValor): TravaDaResposta | nu
       }
       const feitas = ferramentasDoTurno(historico);
       if (feitas.some((f) => FERRAMENTAS_QUE_ENCERRAM.includes(f))) return seguir;
-      const doPaciente = d.falas.filter((f) => f.role === 'user').map((f) => f.content);
-      if (sinalNaFala(doPaciente) || falaDePacienteEmTratamento(falas)) return seguir;
+      // só a rajada de AGORA (como no Kommo, que olha as mensagens do turno): uma fala antiga de sinal de alerta não desliga a regra para sempre
+      if (sinalNaFala(linhasSemResposta(falas)) || falaDePacienteEmTratamento(falas)) return seguir;
       const v = avaliarValorDaConsulta({ falas, fatos: { queixa: d.attrs.queixa }, resposta: texto, valores });
       if (!v.dispara || !v.motivo) return seguir;
       const dados = { motivo: v.motivo, dorVia: v.dorVia ?? null, unidade: d.unit.slug };

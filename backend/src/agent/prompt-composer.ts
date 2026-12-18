@@ -906,7 +906,9 @@ export function fraseDePrecoComSinal(s: SinalDaUnidade): string {
 export function valoresDaConsulta(unit: Unit, oferta?: string | null): number[] {
   const precos = precosDaConsulta(unit);
   if (!precos) return [];
-  const valores = [precos.noDia, precos.antecipado, precos.antecipado + precos.noDia];
+  const valores = [precos.noDia, precos.antecipado];
+  // taxa de reserva (Boa Vista, Petrópolis): o total é a soma da parte antecipada com a do dia (mesma conta de `fraseDoValorDaConsulta`)
+  if (unit.spineBookingRequiresPayment) valores.push(precos.antecipado + precos.noDia);
   const sinal = sinalDaUnidade(unit);
   if (sinal) valores.push(sinal.noDia, sinal.comSinal);
   for (const m of (oferta ?? '').matchAll(/R\$\s*(\d[\d.]*(?:,\d{1,2})?)/gi)) {
