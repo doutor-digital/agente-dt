@@ -380,9 +380,14 @@ export function buildConsultarHorarios({ unit, recorder, estado, kommo, semSonda
         // Horário de quem desmarcou, num turno em que o fisioterapeuta atende: entra só se a sondagem for rodar — é
         // ela que diz se a franquia aceita (Bebedouro, 21/10/2026: 11:30 do dia seguinte desmarcado às 13:47, e a IA
         // dizendo "o mais próximo é 04/11").
+        // UNIDADE DE DEMONSTRAÇÃO: a sondagem é desligada (a franquia de mentira já recusa horário ocupado ao agendar), então o horário desmarcado — que a franquia devolve como «incerto» — é oferecido
+        // direto, em qualquer turno: sem isto ele nunca mais voltaria a ser oferecido (marcar, desmarcar e pedir de novo: «não tenho horário»).
+        const demonstracao = ehUnidadeDemo(fresca.slug);
         const vagos = vaiSondar
           ? slots.filter((s) => s.status === 'incerto' && s.turnoComAtendimento).map((s) => s.time).filter(noTurno)
-          : [];
+          : demonstracao
+            ? slots.filter((s) => s.status === 'incerto').map((s) => s.time).filter(noTurno)
+            : [];
 
         if (i === 0 && turno && livres.length === 0 && todosLivres.length > 0) {
           outroTurnoNoDiaPedido = data;
@@ -406,6 +411,8 @@ export function buildConsultarHorarios({ unit, recorder, estado, kommo, semSonda
           fantasmas = r.fantasmas;
           verificado = true;
           oferecer = r.aceitos;
+        } else if (demonstracao) {
+          oferecer = [...livres, ...vagos].sort();
         } else if (!sonda && !semSondagem) {
           logger.warn(
             { unit: fresca.slug, data: cursor, livres: livres.length },
@@ -1767,7 +1774,7 @@ export function buildAgendarConsulta({ unit, recorder, kommo, telefoneDaConversa
         return `${args.hora} não é um horário de atendimento em ${args.data}. Consulte os horários de novo e ofereça um da lista.`;
       }
       // horário de quem desmarcou, num turno com atendimento: oferecido depois da sondagem; a franquia decide abaixo
-      const marcavel = slot.status === 'livre' || (slot.status === 'incerto' && !!slot.turnoComAtendimento);
+      const marcavel = slot.status === 'livre' || (slot.status === 'incerto' && (!!slot.turnoComAtendimento || ehUnidadeDemo(fresca.slug))); // demonstração: o desmarcado volta a ser marcável em qualquer turno (a franquia de mentira recusa se estiver ocupado)
       if (!marcavel) {
         // oferecido como livre e já ocupado: a busca guardada do dia ficou velha
         await apagarDoCache(fresca, args.data, `agendar_consulta: ${args.hora} ${slot.status} na grade`);

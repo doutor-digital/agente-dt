@@ -114,18 +114,6 @@ test('semente: reconhecida pela etiqueta, pelo atributo ou pelo identificador, e
   assert.equal(M.ehDeSemente('texto'), false);
 });
 
-test('semente: a listagem de fundo perde só a semente; sem semente devolve o MESMO objeto (outras contas não mudam)', () => {
-  const comAmbas = { data: { payload: [SEMENTE_LISTA, REAL_LISTA], meta: { count: 2 } } };
-  const limpa = M.semSementes(comAmbas);
-  assert.deepEqual(limpa.data.payload.map((c) => c.id), [32]);
-  assert.deepEqual(limpa.data.meta, { count: 2 });
-  assert.deepEqual(M.semSementes({ payload: [SEMENTE_LISTA, REAL_LISTA] }).payload.map((c: { id: number }) => c.id), [32]);
-  const so = { data: { payload: [REAL_LISTA] } };
-  assert.equal(M.semSementes(so), so, 'identidade');
-  assert.equal(M.semSementes(null), null);
-  assert.deepEqual(M.semSementes({ ok: true }), { ok: true });
-});
-
 function ctxCom(respostas: Record<string, unknown>) {
   const chamadas: string[] = [];
   const fetch = (async (u: string) => {
@@ -136,24 +124,50 @@ function ctxCom(respostas: Record<string, unknown>) {
   return { ctx: C.criarContextoChatwoot({ url: 'https://crm.exemplo.test', conta: 2, token: 'tk' }, { fetch }), chamadas };
 }
 
-test('chamar: leitura de FUNDO das conversas não traz semente; leitura da TELA (sem baixa) traz tudo; nas outras contas nada muda', async () => {
-  const resp = { conversations: { data: { payload: [SEMENTE_LISTA, REAL_LISTA] } } };
+test('chamar NÃO esconde nada (nem no fundo, nem na tela): o filtro mora DEPOIS de ler cada página, nos leitores — assim uma página só de sementes nunca parece «fim da lista»', async () => {
+  const resp = { conversations: { data: { payload: [SEMENTE_LISTA, REAL_LISTA] } }, 'conversations/filter': { payload: [SEMENTE_LISTA, REAL_LISTA] } };
   const { ctx } = ctxCom(resp);
   const fundo = (await C.chamar(ctx, 'GET', 'conversations', { baixa: true, origem: 'regua' })) as { data: { payload: Array<{ id: number }> } };
-  assert.deepEqual(fundo.data.payload.map((c) => c.id), [32]);
-  const tela = (await C.chamar(ctx, 'GET', 'conversations', { origem: 'funil' })) as { data: { payload: Array<{ id: number }> } };
-  assert.deepEqual(tela.data.payload.map((c) => c.id), [31, 32]);
-  // a busca por filtro (`conversations/filter`, usada pela lista «Faltam dados») também perde a semente no trabalho de fundo
-  const filtro = C.criarContextoChatwoot({ url: 'https://crm.exemplo.test', conta: 2, token: 'tk' }, { fetch: (async () => new Response(JSON.stringify({ payload: [SEMENTE_LISTA, REAL_LISTA], meta: { count: 2 } }), { status: 200 })) as unknown as typeof globalThis.fetch });
-  const filtrado = (await C.chamar(filtro, 'POST', 'conversations/filter', { corpo: { payload: [] }, baixa: true, origem: 'faltam-dados' })) as { payload: Array<{ id: number }> };
-  assert.deepEqual(filtrado.payload.map((c) => c.id), [32]);
-  const filtradoTela = (await C.chamar(filtro, 'POST', 'conversations/filter', { corpo: { payload: [] }, origem: 'funil' })) as { payload: Array<{ id: number }> };
-  assert.deepEqual(filtradoTela.payload.map((c) => c.id), [31, 32]);
-  // a conta 1, sem nenhuma semente: o MESMO payload de volta
-  const so = { data: { payload: [REAL_LISTA] } };
-  const { ctx: ctx1 } = ctxCom({ conversations: so });
-  const lido = await C.chamar(ctx1, 'GET', 'conversations', { baixa: true, origem: 'regua' });
-  assert.deepEqual(lido, so);
+  assert.deepEqual(fundo.data.payload.map((c) => c.id), [31, 32]);
+  const filtro = (await C.chamar(ctx, 'POST', 'conversations/filter', { corpo: {}, baixa: true, origem: 'faltam-dados' })) as { payload: Array<{ id: number }> };
+  assert.deepEqual(filtro.payload.map((c) => c.id), [31, 32]);
+});
+
+/** Um Chatwoot de mentira com PÁGINA 1 SÓ DE SEMENTES (25 conversas = uma página cheia) e a conversa de teste real na página 2 — o caso que o filtro dentro do `chamar` quebrava. */
+function chatwootComPaginaSoDeSementes() {
+  const agora = Math.floor(Date.now() / 1000);
+  const sementes = Array.from({ length: 25 }, (_, i) => ({
+    ...SEMENTE_LISTA,
+    id: 100 + i,
+    status: 'open',
+    last_activity_at: agora,
+    waiting_since: agora - 7200,
+    created_at: agora - 7200,
+    last_non_activity_message: { id: 5000 + i, message_type: 1, private: false, status: 'sent', created_at: agora - 600, content: 'oi' },
+  }));
+  const real = { ...REAL_LISTA, id: 301, status: 'open', last_activity_at: agora - 1, waiting_since: agora - 7200, created_at: agora - 7200, last_non_activity_message: { id: 6000, message_type: 0, private: false, created_at: agora - 600, content: 'oi' } };
+  const fetch = (async (u: string) => {
+    const pagina = new URL(String(u)).searchParams.get('page');
+    return new Response(JSON.stringify({ data: { payload: pagina === '1' ? sementes : pagina === '2' ? [real] : [] } }), { status: 200 });
+  }) as unknown as typeof globalThis.fetch;
+  return C.criarContextoChatwoot({ url: 'https://crm.exemplo.test', conta: 2, token: 'tk' }, { fetch });
+}
+
+test('PÁGINA 1 SÓ DE SEMENTES: cada leitor de fundo enxerga a conversa real da página 2 e nenhuma semente (demora, rodízio, presença, envio parado)', async () => {
+  const ctx = chatwootComPaginaSoDeSementes();
+  const Demora = await import('./crm-demora-worker.js');
+  const demora = (await Demora.mundoReal().listar(ctx, 6, Math.floor(Date.now() / 1000) - 3600)) as Array<{ id: number }>;
+  assert.deepEqual(demora.map((c) => c.id), [301], 'crm-demora');
+  const Rodizio = await import('./chatwoot-rodizio.js');
+  const semDono = await Rodizio.portasDoChatwoot(ctx, {} as never).semDono(6);
+  assert.deepEqual(semDono.map((c) => c.id), [301], 'rodízio');
+  const Presenca = await import('./chatwoot-presenca.js');
+  const espera = await Presenca.portasDoChatwoot(ctx).conversasEmEspera([6]);
+  assert.deepEqual(espera.map((c) => c.id), [301], 'presença');
+  const Vigia = await import('./caixa-vigia-envio.js');
+  const saidas = await Vigia.saidasDaCaixa(ctx, 6, Date.now() - 3_600_000);
+  assert.ok(saidas.every((x) => x.conversaId === 301) || saidas.length === 0, 'envio parado: nenhuma saída de semente');
+  assert.ok(!saidas.some((x) => x.conversaId >= 100 && x.conversaId < 125), 'envio parado: nenhuma saída de semente');
 });
 
 test('evento do Chatwoot de conversa de SEMENTE: ignorado (a Sofia e todo o resto nem acordam); o mesmo evento de paciente real segue o caminho de sempre', async () => {
@@ -248,12 +262,12 @@ function convRaw(id: number, attrs: Record<string, unknown>) {
 function portas(paginas: unknown[][]) {
   const reservadas = new Set<string>();
   const notas: Array<{ conversa: number; texto: string }> = [];
-  let falharNota = false;
+  let falharNota: Error | null = null;
   return {
     reservadas,
     notas,
-    falharNotaAgora: () => {
-      falharNota = true;
+    falharNotaAgora: (erro: Error | null = new Error('Chatwoot fora')) => {
+      falharNota = erro;
     },
     p: {
       async paginas() {
@@ -269,7 +283,7 @@ function portas(paginas: unknown[][]) {
         reservadas.delete(`${caixa}|${conversa}|${evento}`);
       },
       async nota(conversa: number, texto: string) {
-        if (falharNota) throw new Error('Chatwoot fora');
+        if (falharNota) throw falharNota;
         notas.push({ conversa, texto });
       },
     },
@@ -299,11 +313,22 @@ test('vitrine do CAPI: a conversa que AVANÇA ganha a nota do novo evento; falha
   pagina[0] = convRaw(2, { etapa: 'Compareceu', situacao_consulta: 'Atendido' });
   await CapiDemo.cicloDoCapiDemo(x.p as never, 6);
   assert.deepEqual(x.notas.map((n) => n.texto), ['📈 Enviado à Meta (demonstração): Agendou', '📈 Enviado à Meta (demonstração): Compareceu']);
+  // recusa CERTA do Chatwoot (422): a reserva é desfeita e o próximo ciclo tenta de novo
   const y = portas([[convRaw(7, { etapa: 'Agendado' })]]);
-  y.falharNotaAgora();
+  y.falharNotaAgora(Object.assign(new Error('Chatwoot 422'), { status: 422 }));
   const r = await CapiDemo.cicloDoCapiDemo(y.p as never, 6);
   assert.equal(r.falhas, 1);
   assert.equal(y.reservadas.size, 0, 'a reserva foi desfeita');
+  // resposta INCERTA (tempo esgotado, sem status; ou 503): a nota pode ter sido gravada — NÃO desfaz e NÃO repete (nada de nota duplicada)
+  for (const erro of [new Error('The operation was aborted due to timeout'), Object.assign(new Error('Chatwoot 503'), { status: 503 })]) {
+    const z = portas([[convRaw(8, { etapa: 'Agendado' })]]);
+    z.falharNotaAgora(erro);
+    assert.equal((await CapiDemo.cicloDoCapiDemo(z.p as never, 6)).falhas, 1);
+    assert.equal(z.reservadas.size, 1, 'a reserva fica');
+    z.falharNotaAgora(null);
+    await CapiDemo.cicloDoCapiDemo(z.p as never, 6);
+    assert.equal(z.notas.length, 0, 'o ciclo seguinte NÃO deixa uma segunda nota');
+  }
 });
 
 test('vitrine do CAPI: só unidade `demo: true`; com o freio CHATWOOT_CAPI_DEMO=0 ou sem unidade demo não lê NADA', async () => {

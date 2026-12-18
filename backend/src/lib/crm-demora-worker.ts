@@ -25,6 +25,7 @@ import { AUTOMACAO_DEMORA_EQUIPE } from './crm-demora/marca.js';
 import { novaMemoriaDaMencao, rodarCicloDaMencao, ID_MENCAO } from './crm-mencao/ciclo.js';
 import { despacharFilaDosAvisos } from './crm-avisos-conteudo/gancho.js';
 import { ID_CICLO, novaMemoriaDaDemora, rodarCicloDaDemora, type Armazem, type MundoDaDemora, type UnidadeDaDemora } from './crm-demora/ciclo.js';
+import { ehDeSemente } from './modo-demonstracao.js';
 
 const CICLO_MS = Number(process.env.CRM_DEMORA_CICLO_MS) || 60_000;
 const PRIMEIRO_CICLO_MS = 100_000;
@@ -172,7 +173,8 @@ export function mundoReal(): MundoDaDemora {
           if (!Array.isArray(pagina) || pagina.length === 0) break;
           for (const c of pagina) {
             const id = Number(c?.id);
-            if (Number.isInteger(id) && !vistas.has(id) && Number(c?.last_activity_at) >= desdeSeg) {
+            // conversa de SEMENTE da clínica de demonstração nunca entra (filtro DEPOIS de ler a página: o fim da leitura se decide pela página crua)
+            if (Number.isInteger(id) && !vistas.has(id) && Number(c?.last_activity_at) >= desdeSeg && !ehDeSemente(c)) {
               vistas.add(id);
               todas.push(c);
             }
