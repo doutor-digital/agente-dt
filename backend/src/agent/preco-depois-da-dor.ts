@@ -28,7 +28,8 @@
 import { UNIDADES_DA_REGRA_DE_PRECO } from '../lib/automacoes.js';
 import { estadoDaAutomacao, type Estado } from '../lib/automacoes-estado.js';
 import { canonizarFatos } from '../services/fatos-canonicos.js';
-import { insistenciaNoPreco, perguntaPrecoDaConsulta, precoDasSessoesEmAberto, type Insistencia } from './preco-insistido.js';
+import { horariosOferecidos, horariosQueJaPassaram, perguntaTurnoSemHorario } from './horario-oferecido.js';
+import { contarPerguntasDePrecoDaConsulta, insistenciaNoPreco, perguntaPrecoDaConsulta, precoDasSessoesEmAberto, type Insistencia } from './preco-insistido.js';
 import { temQueixaClinica } from './rajada.js';
 import type { Fala } from './repeticao.js';
 
@@ -55,13 +56,43 @@ export interface VereditoDoValor {
 }
 
 /** Valor em reais dito pela IA. «R$ 350», «R$350,00», «350 reais». */
-const VALOR_DITO = /R\$\s*\d|\b\d[\d.,]*\s*reais\b/i;
-export const respostaTemOValor = (texto: string): boolean => VALOR_DITO.test(texto ?? '');
+const VALORES_DITOS = /R\$\s*(\d[\d.]*(?:,\d{1,2})?)|\b(\d[\d.]*(?:,\d{1,2})?)\s*reais\b/gi;
+
+/** Os valores em reais que o texto cita, como número (R$ 1.200,50 → 1200.5). */
+export function valoresCitados(texto: string): number[] {
+  const achados: number[] = [];
+  for (const m of (texto ?? '').matchAll(VALORES_DITOS)) {
+    const n = Number((m[1] ?? m[2]).replace(/\./g, '').replace(',', '.'));
+    if (Number.isFinite(n)) achados.push(n);
+  }
+  return achados;
+}
+
+/**
+ * A resposta traz o valor da consulta? Com `valores` (o valor da consulta da unidade, das fontes, e o da oferta da campanha vigente), basta UM deles aparecer:
+ * «R$ 50 de sinal» ou «a partir de R$ 2.000» sozinhos NÃO são o valor da consulta. Sem `valores` (a unidade não tem os dois valores claros nas fontes), qualquer «R$ N» vale.
+ */
+export function respostaTemOValor(texto: string, valores?: readonly number[]): boolean {
+  const citados = valoresCitados(texto);
+  if (citados.length === 0) return false;
+  if (!valores || valores.length === 0) return true;
+  return citados.some((c) => valores.some((v) => Math.abs(c - v) < 0.005));
+}
+
+/**
+ * A refeita pode oferecer horário? A trava da agenda (horario-oferecido.ts) roda ANTES desta e não vê o texto refeito, então a conta é refeita aqui: horário só com a
+ * agenda consultada NESTE turno e sem horário que já passou; «manhã ou tarde?» no lugar de horários não vale. Sem horário na refeita, só a pergunta de turno é conferida.
+ */
+export function refeitaSemHorarioInventado(texto: string, agoraLocal: string, consultouAgendaNoTurno: boolean): boolean {
+  const ofertas = horariosOferecidos(texto, agoraLocal);
+  if (ofertas.length === 0) return !perguntaTurnoSemHorario(texto, agoraLocal);
+  return consultouAgendaNoTurno && horariosQueJaPassaram(ofertas, agoraLocal).length === 0;
+}
 
 const SEM_MARCAS = /\[(?:áudio|imagem|arquivo)[^\]]*\]:?/gi;
 
 /** Valor de fato que NÃO é queixa («não informado», «—»): o cartão tem a chave, mas vazia de verdade. */
-const FATO_VAZIO = /^(?:n[aã]o\s+(?:informad|sabe|dito|relatad|mencionad)|sem\s+(?:informa|queixa|dado)|nenhum|nada\b|desconhecid|n\/?a\b|indefinid|pendente|a\s+definir)|^\W*$/i;
+const FATO_VAZIO = /^(?:n[aã]o\s+(?:informad|sabe|dito|relatad|mencionad)|sem\s+(?:informa|queixa|dado)|nenhum|nada\b|desconhecid|indefinid|pendente|a\s+definir)|^n\/?a\.?$|^\W*$/i;
 
 /** Chaves canônicas (`canonizarFatos`) em que a queixa é guardada. `dor`/`localizacao_dor`/`queixa_principal` viram `queixa`. */
 const CHAVES_DA_QUEIXA = ['queixa', 'tempo_dor'] as const;
@@ -104,6 +135,8 @@ export interface EntradaDoValor {
   fatos?: Record<string, unknown> | null;
   /** A resposta que o modelo escreveu e que ainda não saiu. */
   resposta: string;
+  /** O valor da consulta da unidade (e o da oferta vigente): ver `respostaTemOValor`. Ausente = qualquer «R$ N» vale. */
+  valores?: readonly number[];
 }
 
 /**
@@ -119,7 +152,12 @@ export function avaliarValorDaConsulta(e: EntradaDoValor): VereditoDoValor {
 
   const rajada = e.falas.slice(lim.ini, lim.fim + 1).map((f) => f.texto.replace(SEM_MARCAS, ' ')).join('\n');
   const pediuAgora = perguntaPrecoDaConsulta(rajada);
-  const insistiu = insistenciaNoPreco([...e.falas]);
+  let insistiu = insistenciaNoPreco([...e.falas]);
+  // «perguntou de novo» pede UMA pergunta anterior DA CONSULTA (ou duas na rajada): quem perguntou antes o valor do tratamento/da cirurgia e agora pergunta «e a consulta?» está na 1ª vez
+  if (insistiu === 'perguntou_de_novo' && pediuAgora) {
+    const antes = e.falas.slice(0, lim.ini).some((f) => f.papel === 'paciente' && perguntaPrecoDaConsulta(f.texto.replace(SEM_MARCAS, ' ')));
+    if (!antes && contarPerguntasDePrecoDaConsulta(rajada) < 2) insistiu = null;
+  }
   if (!pediuAgora && !insistiu) return { dispara: false, semTrava: 'sem-pedido' };
 
   // Quem insistiu (2ª vez, «só quero o valor», «não quero contar») tem o valor agora, com ou sem dor. Quem pediu pela 1ª vez só depois de contar a dor.
@@ -129,7 +167,7 @@ export function avaliarValorDaConsulta(e: EntradaDoValor): VereditoDoValor {
   else if (dorNaConversa(e.falas, lim.ini)) dorVia = 'conversa';
   if (!motivo && dorVia) motivo = 'contou-a-dor';
   if (!motivo) return { dispara: false, semTrava: 'de-cara' };
-  if (respostaTemOValor(e.resposta)) return { dispara: false, semTrava: 'ja-tem-valor' };
+  if (respostaTemOValor(e.resposta, e.valores)) return { dispara: false, semTrava: 'ja-tem-valor' };
   return { dispara: true, motivo, dorVia };
 }
 

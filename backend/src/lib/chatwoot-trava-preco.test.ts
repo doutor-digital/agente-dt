@@ -13,6 +13,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { AIMessage, type BaseMessage } from '@langchain/core/messages';
 import type { Unit } from '@prisma/client';
+import { carimboDaConsulta } from '../agent/horario-oferecido.js';
 import { rodarLacoDoModelo } from '../agent/laco-do-modelo.js';
 import type { Estado } from './automacoes-estado.js';
 import { criarTravaDoValor, ferramentaDoValor, FERRAMENTA_DO_VALOR, type PedidoDaTravaDoValor } from './chatwoot-trava-preco.js';
@@ -20,6 +21,8 @@ import { comporTravas } from './chatwoot-sofia-conduta.js';
 import { leadDaConversaChatwoot } from './chatwoot-lead.js';
 
 const CONVERSA = 7788;
+// quarta-feira, 09/12/2026, 10:00 em Belém (UTC−3)
+const AGORA = new Date('2026-12-09T13:00:00Z');
 const unidade = (over: Record<string, unknown> = {}): Unit =>
   ({
     id: 'u-parau',
@@ -37,7 +40,7 @@ const DOR_E_PRECO: Fala[] = [
   { role: 'user', content: 'Quanto é a consulta?' },
 ];
 const SEM_VALOR = 'Só me conta antes: há quanto tempo você sente essa dor?';
-const COM_VALOR = 'A consulta com o nosso especialista é R$ 350 no dia, ou R$ 250 pagando antes no Pix. Tenho amanhã às 9h ou às 10h30, qual fica melhor?';
+const COM_VALOR = 'A consulta com o nosso especialista é R$ 350 no dia, ou R$ 250 pagando antes no Pix. Quer que eu veja os horários para você?';
 
 interface Passo {
   title: string;
@@ -45,7 +48,7 @@ interface Passo {
 }
 
 /** O laço do CRM com um modelo de mentira que responde o roteiro, e a trava do valor (mais a ferramenta de sistema). */
-async function rodar(opts: { falas?: Fala[]; roteiro: string[]; estado?: Estado; attrs?: Record<string, unknown>; maxVoltas?: number; continuacao?: boolean; antes?: BaseMessage[] }) {
+async function rodar(opts: { falas?: Fala[]; roteiro: Array<string | { chamar: string; args: Record<string, unknown> }>; extras?: Array<{ name: string; invoke: (a: unknown) => Promise<string> }>; agora?: () => Date; estado?: Estado; attrs?: Record<string, unknown>; maxVoltas?: number; continuacao?: boolean; antes?: BaseMessage[] }) {
   const passos: Passo[] = [];
   const simulacoes: Array<{ automacao: string; acao: string; alvo: string }> = [];
   const pedidos: BaseMessage[][] = [];
@@ -57,6 +60,7 @@ async function rodar(opts: { falas?: Fala[]; roteiro: string[]; estado?: Estado;
     attrs: opts.attrs ?? {},
     estado: opts.estado ?? 'ligado',
     continuacao: opts.continuacao,
+    agora: opts.agora ?? (() => AGORA),
     registrarPasso: (p) => passos.push({ title: p.title, payload: p.payload }),
     simular: ((_unit: unknown, automacao: string, s: { acao: string; alvo: string }) => simulacoes.push({ automacao, acao: s.acao, alvo: s.alvo })) as never,
   });
@@ -64,11 +68,12 @@ async function rodar(opts: { falas?: Fala[]; roteiro: string[]; estado?: Estado;
   const historico: BaseMessage[] = [...(opts.antes ?? [])];
   const r = await rodarLacoDoModelo({
     historico,
-    tools: trava ? [ferramentaDoValor(u)] : [],
+    tools: [...(trava ? [ferramentaDoValor(u)] : []), ...(opts.extras ?? [])] as never,
     maxVoltas: opts.maxVoltas ?? 8,
     invocar: async (h) => {
       pedidos.push([...h]);
-      return new AIMessage(roteiro.shift() ?? 'fim do roteiro');
+      const passo = roteiro.shift() ?? 'fim do roteiro';
+      return typeof passo === 'string' ? new AIMessage(passo) : new AIMessage({ content: '', tool_calls: [{ id: `t${pedidos.length}`, name: passo.chamar, args: passo.args, type: 'tool_call' }] });
     },
     travaDaResposta: comporTravas(trava),
   });
@@ -211,4 +216,28 @@ test('as falas de quem chama não são alteradas', async () => {
 test('PedidoDaTravaDoValor aceita só o que o CRM tem à mão', () => {
   const p: PedidoDaTravaDoValor = { unit: unidade(), conversa: 1, falas: [], attrs: {} };
   assert.equal(criarTravaDoValor({ ...p, estado: 'desligado' }), null);
+});
+
+// ── achados da revisão (18/12) ────────────────────────────────────────────────────────────────
+
+const agendaDeMentira = { name: 'consultar_horarios', invoke: async () => `Horários CONFIRMADOS com a clínica em quinta-feira, 10/12/2026 (2026-12-10): 08:00, 09:30, 15:00. Ofereça no máximo 2 ou 3 deles. ${carimboDaConsulta('2026-12-09T10:00')}` };
+
+test('a refeita que oferece horário SEM consultar a agenda neste turno não vale (a trava do horário pode estar desligada): sai a original', async () => {
+  const { r, passos } = await rodar({ roteiro: [SEM_VALOR, 'A consulta é R$ 350 no dia, ou R$ 250 antes no Pix. Tenho amanhã às 9h ou às 10h30, qual fica melhor?'] });
+  assert.equal(r.resposta, SEM_VALOR);
+  assert.match(passos[passos.length - 1]!.title, /também veio sem o valor/);
+});
+
+test('a refeita que consultou a agenda e oferece horários da agenda, com o valor, sai', async () => {
+  const COM_AGENDA = 'A consulta é R$ 350 no dia, ou R$ 250 pagando antes no Pix. Tenho amanhã às 8h ou às 9h30, qual fica melhor?';
+  const { r, passos, pedidos } = await rodar({ roteiro: [SEM_VALOR, { chamar: 'consultar_horarios', args: {} }, COM_AGENDA], extras: [agendaDeMentira] });
+  assert.equal(r.resposta, COM_AGENDA);
+  assert.equal(pedidos.length, 3);
+  assert.match(passos[passos.length - 1]!.title, /refeita com o valor/);
+});
+
+test('resposta que só cita o sinal (R$ 50) não é «o valor da consulta»: a trava dispara', async () => {
+  const { r, pedidos } = await rodar({ roteiro: ['O sinal para garantir a vaga é R$ 50. Me conta há quanto tempo?', COM_VALOR] });
+  assert.equal(r.resposta, COM_VALOR);
+  assert.equal(pedidos.length, 2);
 });

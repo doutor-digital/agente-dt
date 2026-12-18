@@ -17,12 +17,15 @@ import { AIMessage } from '@langchain/core/messages';
 import { DynamicStructuredTool } from '@langchain/core/tools';
 import { z } from 'zod';
 import type { Unit } from '@prisma/client';
-import { avaliarValorDaConsulta, ID_PRECO_DEPOIS_DA_DOR, instrucaoRefazerComOValor, precoDepoisDaDorEstado, respostaTemOValor, tituloDoPasso, type MotivoDoValor } from '../agent/preco-depois-da-dor.js';
-import { fraseDoValorDaConsulta } from '../agent/prompt-composer.js';
+import { agoraLocalISO } from '../agent/consulta-que-passou.js';
+import { consultasDaAgenda } from '../agent/horario-oferecido.js';
+import { avaliarValorDaConsulta, ID_PRECO_DEPOIS_DA_DOR, instrucaoRefazerComOValor, precoDepoisDaDorEstado, refeitaSemHorarioInventado, respostaTemOValor, tituloDoPasso, type MotivoDoValor } from '../agent/preco-depois-da-dor.js';
+import { fraseDoValorDaConsulta, valoresDaConsulta } from '../agent/prompt-composer.js';
 import { falaDePacienteEmTratamento } from '../agent/fala-de-paciente.js';
 import { ferramentasDoTurno, type Fala as FalaDoAgente } from '../agent/repeticao.js';
 import { sinalNaFala } from '../agent/sinal-de-alerta.js';
 import { type Estado } from './automacoes-estado.js';
+import { fusoDaUnidade } from './fuso.js';
 import { leadDaConversaChatwoot } from './chatwoot-lead.js';
 import type { TravaDaResposta } from './chatwoot-trava-horario.js';
 import { logger } from './logger.js';
@@ -62,6 +65,8 @@ export interface PedidoDaTravaDoValor {
   estado?: Estado;
   /** a continuação pedida pelo sistema (régua, cutucada) não é fala do paciente: sem trava */
   continuacao?: boolean;
+  /** o relógio (só o teste fixa): o dia e a hora da unidade conferem o horário que a refeita oferece */
+  agora?: () => Date;
   /** um passo ao rastro do turno (`rastro.passo` + `recorder.step`); só registra */
   registrarPasso?: (p: { kind: 'THINKING' | 'ERROR'; title: string; payload: Record<string, unknown>; latencyMs: number }) => void;
   /** o «só no papel» (o teste troca) */
@@ -76,6 +81,7 @@ export function criarTravaDoValor(d: PedidoDaTravaDoValor): TravaDaResposta | nu
   const estado = d.estado ?? precoDepoisDaDorEstado(d.unit.slug);
   if (estado === 'desligado' || d.continuacao) return null;
   const falas = falasParaOAgente(d.falas);
+  const valores = valoresDaConsulta(d.unit);
   let refeito = false;
   /** a resposta que ia sair antes de a trava agir: volta no lugar da refeita quando esta também vem sem o valor */
   let original = '';
@@ -93,18 +99,21 @@ export function criarTravaDoValor(d: PedidoDaTravaDoValor): TravaDaResposta | nu
     try {
       if (refeito) {
         // a volta da refeita: com o valor, sai ela; sem o valor, volta a ORIGINAL (a que já ia sair: o paciente não perde nada e a conta fica certa)
-        const comValor = respostaTemOValor(texto);
+        // A refeita só vale com o valor E sem horário inventado: a trava do horário (chatwoot-trava-horario) pode estar desligada, então a conta é feita aqui também.
+        const agoraLocal = agoraLocalISO(fusoDaUnidade(d.unit), (d.agora ?? (() => new Date()))());
+        const agendaServe = refeitaSemHorarioInventado(texto, agoraLocal, consultasDaAgenda(historico).some((c) => c.noTurno));
+        const serve = respostaTemOValor(texto, valores) && agendaServe;
         if (!gravado) {
           gravado = true;
-          passo(tituloDoPasso({ motivo: motivoDaRefeita, resultado: comValor ? 'refeita' : 'refeita-sem-valor' }), { motivo: motivoDaRefeita, comValor, unidade: d.unit.slug });
+          passo(tituloDoPasso({ motivo: motivoDaRefeita, resultado: serve ? 'refeita' : 'refeita-sem-valor' }), { motivo: motivoDaRefeita, comValor: serve, unidade: d.unit.slug });
         }
-        return comValor || !original ? seguir : { acao: 'seguir' as const, texto: original };
+        return serve || !original ? seguir : { acao: 'seguir' as const, texto: original };
       }
       const feitas = ferramentasDoTurno(historico);
       if (feitas.some((f) => FERRAMENTAS_QUE_ENCERRAM.includes(f))) return seguir;
       const doPaciente = d.falas.filter((f) => f.role === 'user').map((f) => f.content);
       if (sinalNaFala(doPaciente) || falaDePacienteEmTratamento(falas)) return seguir;
-      const v = avaliarValorDaConsulta({ falas, fatos: { queixa: d.attrs.queixa }, resposta: texto });
+      const v = avaliarValorDaConsulta({ falas, fatos: { queixa: d.attrs.queixa }, resposta: texto, valores });
       if (!v.dispara || !v.motivo) return seguir;
       const dados = { motivo: v.motivo, dorVia: v.dorVia ?? null, unidade: d.unit.slug };
       if (estado === 'seco') {

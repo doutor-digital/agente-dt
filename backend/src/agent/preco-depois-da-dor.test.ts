@@ -3,7 +3,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { avaliarValorDaConsulta, dorNoCartao, instrucaoRefazerComOValor, precoDepoisDaDorEstado, respostaTemOValor, tituloDoPasso, UNIDADES_DA_REGRA_DE_PRECO } from './preco-depois-da-dor.js';
+import { avaliarValorDaConsulta, dorNoCartao, instrucaoRefazerComOValor, precoDepoisDaDorEstado, refeitaSemHorarioInventado, respostaTemOValor, tituloDoPasso, UNIDADES_DA_REGRA_DE_PRECO, valoresCitados } from './preco-depois-da-dor.js';
 import type { Fala } from './repeticao.js';
 
 const P = (texto: string): Fala => ({ papel: 'paciente', texto });
@@ -185,4 +185,66 @@ test('chave: desligada por padrão; ligada só nas unidades da lista; Salto/Tatu
   assert.equal(precoDepoisDaDorEstado('doutor-hernia-salto', { PRECO_DEPOIS_DA_DOR_SLUGS: '*' }), 'desligado');
   assert.equal(precoDepoisDaDorEstado('doutor-hernia-tatui', { PRECO_DEPOIS_DA_DOR_SLUGS: 'doutor-hernia-tatui' }), 'desligado');
   assert.equal(precoDepoisDaDorEstado(null, { PRECO_DEPOIS_DA_DOR_SLUGS: '*' }), 'desligado');
+});
+
+// ── achados da revisão (18/12) ────────────────────────────────────────────────────────────────
+
+test('o cartão «na lombar» é queixa (a palavra «na» não é «N/A»); «N/A» e vazio não são', () => {
+  assert.equal(dorNoCartao({ queixa: 'na lombar há 2 anos' }), true);
+  assert.equal(dorNoCartao({ queixa: 'na coluna' }), true);
+  assert.equal(dorNoCartao({ queixa: 'N/A' }), false);
+  assert.equal(dorNoCartao({ queixa: 'n/a.' }), false);
+  assert.equal(dorNoCartao({ queixa: 'Nada' }), false);
+});
+
+test('valor de OUTRO serviço (cirurgia, ressonância, plano) não é pedido do valor da consulta', () => {
+  for (const pergunta of ['E quanto custa a cirurgia?', 'Qual o valor da ressonância?', 'Quanto custa a infiltração?', 'Qual o valor do plano?']) {
+    const v = avaliarValorDaConsulta({ falas: [P('Tenho hérnia de disco na lombar'), IA('Sinto muito! Há quanto tempo?'), P(pergunta)], resposta: SEM_VALOR });
+    assert.equal(v.dispara, false, pergunta);
+  }
+});
+
+test('quem perguntou antes o valor do TRATAMENTO e agora pergunta «e a consulta?» está na 1ª vez (sem dor = segura)', () => {
+  const v = avaliarValorDaConsulta({
+    falas: [P('Quanto custa o tratamento?'), IA('O valor do tratamento é definido na consulta, depois que o especialista examina.'), P('E a consulta, quanto é?')],
+    resposta: SEM_VALOR,
+  });
+  assert.equal(v.dispara, false);
+  assert.equal(v.semTrava, 'de-cara');
+});
+
+test('duas perguntas de valor da consulta na MESMA rajada já são insistência', () => {
+  const v = avaliarValorDaConsulta({ falas: [P('Qual o valor da consulta?\nPode me dizer o valor?')], resposta: SEM_VALOR });
+  assert.equal(v.dispara, true);
+  assert.equal(v.motivo, 'perguntou_de_novo');
+});
+
+test('valoresCitados: R$ 350, R$ 1.200,50, 250 reais', () => {
+  assert.deepEqual(valoresCitados('É R$ 350 no dia, ou R$ 250 antes; o sinal é de R$ 50,00. Já 1.200 reais é outra coisa.'), [350, 250, 50, 1200]);
+});
+
+test('com os valores da unidade: só o sinal (R$ 50) ou o valor de OUTRA coisa não é o valor da consulta; o da unidade (ou o da oferta) é', () => {
+  const valores = [350, 250];
+  assert.equal(respostaTemOValor('O sinal é de R$ 50 agora por Pix.', valores), false);
+  assert.equal(respostaTemOValor('O tratamento costuma ficar a partir de R$ 2.000.', valores), false);
+  assert.equal(respostaTemOValor('A consulta é R$ 350 no dia ou R$ 250 antes.', valores), true);
+  assert.equal(respostaTemOValor('A consulta com a oferta fica R$ 200.', [...valores, 200]), true);
+  // sem os valores da unidade (fontes sem os dois valores claros) qualquer «R$ N» vale
+  assert.equal(respostaTemOValor('Fica R$ 200.', []), true);
+  assert.equal(respostaTemOValor('Fica R$ 200.'), true);
+});
+
+test('a decisão usa os valores da unidade: resposta só com o sinal continua «sem o valor» e dispara', () => {
+  const falas = [P('Tenho hérnia de disco na lombar'), IA('Sinto muito! Há quanto tempo?'), P('Quanto é a consulta?')];
+  assert.equal(avaliarValorDaConsulta({ falas, resposta: 'O sinal para garantir a vaga é R$ 50. Me conta há quanto tempo?', valores: [350, 250] }).dispara, true);
+  assert.equal(avaliarValorDaConsulta({ falas, resposta: 'O sinal para garantir a vaga é R$ 50. Me conta há quanto tempo?' }).dispara, false, 'sem os valores da unidade qualquer R$ vale');
+});
+
+test('a refeita só oferece horário com a agenda consultada NESTE turno e sem horário que já passou', () => {
+  const AGORA = '2026-12-09T10:00'; // quarta-feira
+  assert.equal(refeitaSemHorarioInventado('A consulta é R$ 350. Quer que eu veja os horários?', AGORA, false), true, 'sem horário nenhum: ok');
+  assert.equal(refeitaSemHorarioInventado('A consulta é R$ 350. Tenho amanhã às 9h ou às 10h30, qual fica melhor?', AGORA, false), false, 'horário sem agenda consultada');
+  assert.equal(refeitaSemHorarioInventado('A consulta é R$ 350. Tenho amanhã às 9h ou às 10h30, qual fica melhor?', AGORA, true), true, 'com a agenda consultada');
+  assert.equal(refeitaSemHorarioInventado('A consulta é R$ 350. Tenho hoje às 8h ou amanhã às 9h, qual fica melhor?', AGORA, true), false, 'horário que já passou');
+  assert.equal(refeitaSemHorarioInventado('A consulta é R$ 350. Prefere manhã ou tarde?', AGORA, true), false, '«manhã ou tarde?» no lugar de horários');
 });

@@ -900,6 +900,23 @@ export function fraseDePrecoComSinal(s: SinalDaUnidade): string {
 }
 
 /**
+ * Os valores que contam como «o valor da consulta» desta unidade (das fontes): no dia, antecipado e, com sinal, o preço com sinal. Vazio quando as fontes não dão os dois
+ * valores com segurança (aí quem usa aceita qualquer «R$ N»). `oferta`: o texto da oferta da campanha vigente, cujos «R$ N» também valem.
+ */
+export function valoresDaConsulta(unit: Unit, oferta?: string | null): number[] {
+  const precos = precosDaConsulta(unit);
+  if (!precos) return [];
+  const valores = [precos.noDia, precos.antecipado, precos.antecipado + precos.noDia];
+  const sinal = sinalDaUnidade(unit);
+  if (sinal) valores.push(sinal.noDia, sinal.comSinal);
+  for (const m of (oferta ?? '').matchAll(/R\$\s*(\d[\d.]*(?:,\d{1,2})?)/gi)) {
+    const n = Number(m[1].replace(/\./g, '').replace(',', '.'));
+    if (Number.isFinite(n)) valores.push(n);
+  }
+  return valores;
+}
+
+/**
  * O valor da consulta já em frase («R$ 350 no dia, ou R$ 250 pagando antes no Pix»), lido das fontes da unidade. Nulo quando as fontes não dão os dois
  * valores com segurança: quem usa manda dizer o valor das fontes, sem número escrito aqui. É a MESMA frase do bloco `<preco_insistido>` e da trava
  * `preco-depois-da-dor` (uma conta só, para as duas nunca divergirem).

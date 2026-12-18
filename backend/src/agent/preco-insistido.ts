@@ -175,12 +175,28 @@ export function perguntaPrecoDasSessoes(texto: string): boolean {
 }
 
 /**
- * A fala pergunta o valor da CONSULTA: alguma linha pergunta preço e nenhuma palavra dela é de sessões/tratamento
- * («quanto custa a consulta?» sim; «quanto custa o tratamento?» e «a consulta e o tratamento?» não — esses são do
- * bloco das sessões). `preco-depois-da-dor.ts` usa para saber se a trava do valor tem o que cobrar.
+ * Outro serviço ou assunto que tem preço próprio e NÃO é o da consulta: «quanto custa a cirurgia / a ressonância / o exame / a infiltração / o plano?».
+ * A trava do valor (preco-depois-da-dor.ts) não quer responder isso com o preço da consulta. Lista curta e FECHADA de propósito; a regra da casa para
+ * reconhecedor de fala vale aqui: reprovado 2 vezes, apaga-se a lista (a trava só deixa de cobrir esses casos, que voltam ao modelo).
+ */
+const OUTRO_SERVICO = /(?<![\wÀ-ÿ])(?:cirurgi[\wÀ-ÿ]*|opera[cç][\wÀ-ÿ]*|ressonan[\wÀ-ÿ]*|resson[aâ]n[\wÀ-ÿ]*|exames?|raio[\s-]?x|tomograf[\wÀ-ÿ]*|infiltra[\wÀ-ÿ]*|bloqueio|planos?|conv[eê]nio|pilates|massagem|medicament[\wÀ-ÿ]*|rem[eé]dio[\wÀ-ÿ]*|palmilha[\wÀ-ÿ]*|cinta[\wÀ-ÿ]*|colch[aã]o)(?![\wÀ-ÿ])/i;
+
+function linhaPrecoDaConsulta(l: string): boolean {
+  return linhaPerguntaPreco(l) && !linhaSobreSessoes(l) && !OUTRO_SERVICO.test(l);
+}
+
+/**
+ * A fala pergunta o valor da CONSULTA: alguma linha pergunta preço e nenhuma palavra dela é de sessões/tratamento/outro serviço
+ * («quanto custa a consulta?» e «qual o valor?» sim; «quanto custa o tratamento?», «a consulta e o tratamento?» e «quanto custa a cirurgia?» não —
+ * as de sessões são do bloco das sessões). `preco-depois-da-dor.ts` usa para saber se a trava do valor tem o que cobrar.
  */
 export function perguntaPrecoDaConsulta(texto: string): boolean {
-  return linhas(texto).some((l) => linhaPerguntaPreco(l) && !linhaSobreSessoes(l));
+  return linhas(texto).some(linhaPrecoDaConsulta);
+}
+
+/** Quantas linhas da fala perguntam o valor da CONSULTA (a 2ª pergunta de valor na mesma rajada é insistência). */
+export function contarPerguntasDePrecoDaConsulta(texto: string): number {
+  return linhas(texto).filter(linhaPrecoDaConsulta).length;
 }
 
 /** A IA respondeu: numa MESMA frase, as sessões/o tratamento e um valor (ou "é definido"). */

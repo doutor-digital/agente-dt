@@ -53,8 +53,8 @@ import { carregarRede, semDraSofiaNaDH, type UnidadeDaRede } from './rede-doutor
 import { semNomeForaDaAgenda } from './nome-na-resposta.js';
 import { semVocativoInventado } from './vocativo-inventado.js';
 import { avaliarChamadaFinal, INSTRUCAO_REFAZER_CTA } from './cta-final.js';
-import { avaliarValorDaConsulta, instrucaoRefazerComOValor, precoDepoisDaDorEstado, respostaTemOValor, tituloDoPasso, type MotivoDoValor } from './preco-depois-da-dor.js';
-import { fraseDoValorDaConsulta } from './prompt-composer.js';
+import { avaliarValorDaConsulta, instrucaoRefazerComOValor, precoDepoisDaDorEstado, refeitaSemHorarioInventado, respostaTemOValor, tituloDoPasso, type MotivoDoValor } from './preco-depois-da-dor.js';
+import { fraseDoValorDaConsulta, valoresDaConsulta } from './prompt-composer.js';
 import { falaDePacienteEmTratamento } from './fala-de-paciente.js';
 import { registrarSimulacao } from '../lib/so-no-papel.js';
 import { verificarSaida } from '../lib/verificar-saida.js';
@@ -925,6 +925,8 @@ export async function buildAgentGraph(
   let valorJaRefeito = false;
   let valorResultadoGravado = false;
   let valorMotivo: MotivoDoValor = 'contou-a-dor';
+  /** A resposta que ia sair antes de a trava agir: volta no lugar da refeita que também veio sem o valor. */
+  let valorTextoOriginal = '';
   // O que o nó `validar` precisa e só o nó do agente sabe (o estado do grafo não carrega o prompt do turno). Por turno: o grafo nasce a cada turno.
   const paraValidar = {
     prompt: '',
@@ -2059,15 +2061,24 @@ export async function buildAgentGraph(
           !!sinalNaFala(mensagensDoPaciente) ||
           !!falaDePacienteEmTratamento(falas) ||
           feitasNoTurno.some((f) => ['pausar_ia', 'agendar_consulta', 'remarcar_consulta', 'cancelar_consulta', 'confirmar_presenca', 'marcar_nao_paciente', 'fechar_lead'].includes(f));
-        const doValor = foraDoEscopo ? null : avaliarValorDaConsulta({ falas, fatos: fatosDoTurno.valor, resposta: textoFinal });
+        const valoresDaUnidade = valoresDaConsulta(unit, ofertaDoTurno.valor?.oferta);
+        const doValor = foraDoEscopo ? null : avaliarValorDaConsulta({ falas, fatos: fatosDoTurno.valor, resposta: textoFinal, valores: valoresDaUnidade });
         if (valorJaRefeito && !valorResultadoGravado) {
-          // Segunda passagem do turno (a refeita foi consultar a agenda e voltou): conta se agora saiu com o valor.
+          // Segunda passagem do turno (a refeita foi consultar a agenda e voltou, já com a instrução no fim do sistema): agora a resposta tem de trazer o valor; se não trouxe, volta a ORIGINAL
+          // (a que ia sair antes de a trava agir). A agenda dela já foi conferida pela trava da agenda, acima, nesta mesma passagem.
           valorResultadoGravado = true;
-          const motivoDaVolta = valorMotivo;
+          paraValidar.instrucaoPendente = null;
+          const comValor = respostaTemOValor(textoFinal, valoresDaUnidade) && verificarSaida(textoFinal).ok;
+          const textoDaVolta = textoFinal;
+          if (!comValor && valorTextoOriginal) {
+            textoFinal = valorTextoOriginal;
+            response.content = valorTextoOriginal;
+            soltarDeclaracao();
+          }
           await recorder.step({
             kind: 'THINKING',
-            title: tituloDoPasso({ motivo: motivoDaVolta, resultado: respostaTemOValor(textoFinal) ? 'refeita' : 'refeita-sem-valor' }),
-            payload: { motivo: motivoDaVolta, via: 'agenda-antes', comValor: respostaTemOValor(textoFinal) },
+            title: tituloDoPasso({ motivo: valorMotivo, resultado: comValor ? 'refeita' : 'refeita-sem-valor' }),
+            payload: { motivo: valorMotivo, via: 'agenda-antes', comValor, original: valorTextoOriginal || null, refeita: textoDaVolta, final: textoFinal },
           });
         } else if (doValor?.dispara && doValor.motivo && !valorJaRefeito) {
           const motivo = doValor.motivo;
@@ -2080,10 +2091,14 @@ export async function buildAgentGraph(
           } else {
             valorJaRefeito = true;
             valorMotivo = motivo;
-            const r = await refazerComInstrucao(instrucaoRefazerComOValor({ motivo, frase: fraseDoValorDaConsulta(unit) }));
+            valorTextoOriginal = textoFinal;
+            const instrucao = instrucaoRefazerComOValor({ motivo, frase: fraseDoValorDaConsulta(unit) });
+            const r = await refazerComInstrucao(instrucao);
             const chamadas = r.msg?.tool_calls ?? [];
             if (r.msg && chamadas.length > 0) {
-              // A refeita foi consultar a agenda (consultar_horarios) para escrever com os 2 horários: o grafo roda a ferramenta e volta aqui; o resultado é gravado na volta.
+              // A refeita foi consultar a agenda (consultar_horarios) para escrever com os 2 horários: o grafo roda a ferramenta e volta aqui. A instrução precisa SEGUIR com ela (a
+              // mensagem de instrução da refeita não vai ao estado): fica no fim do sistema da próxima passagem, como a correção do `validar`, e sai quando o resultado é gravado.
+              paraValidar.instrucaoPendente = instrucao;
               await recorder.step({
                 kind: 'THINKING',
                 title: tituloDoPasso({ motivo, resultado: 'refeita-com-ferramenta' }),
@@ -2096,12 +2111,8 @@ export async function buildAgentGraph(
             const textoRefeito = r.msg ? aiTextFromContent(r.msg.content).trim() : '';
             const textoOriginal = textoFinal;
             // A refeita roda DEPOIS da trava da agenda (acima): horário que ela escreveu sem a agenda deste turno, horário que já passou ou «manhã ou tarde?» não passam.
-            const ofertasDaRefeita = horariosOferecidos(textoRefeito, agoraDaUnidade);
-            const agendaServe =
-              ofertasDaRefeita.length === 0
-                ? !perguntaTurnoSemHorario(textoRefeito, agoraDaUnidade)
-                : consultasDaAgenda(nonSystemMessages).some((c) => c.noTurno) && horariosQueJaPassaram(ofertasDaRefeita, agoraDaUnidade).length === 0;
-            const serve = !!textoRefeito && respostaTemOValor(textoRefeito) && agendaServe && verificarSaida(textoRefeito).ok && !(await reabreAfirmacao(textoRefeito));
+            const agendaServe = refeitaSemHorarioInventado(textoRefeito, agoraDaUnidade, consultasDaAgenda(nonSystemMessages).some((c) => c.noTurno));
+            const serve = !!textoRefeito && respostaTemOValor(textoRefeito, valoresDaUnidade) && agendaServe && verificarSaida(textoRefeito).ok && !(await reabreAfirmacao(textoRefeito));
             if (serve) {
               textoFinal = textoRefeito;
               response.content = textoRefeito;

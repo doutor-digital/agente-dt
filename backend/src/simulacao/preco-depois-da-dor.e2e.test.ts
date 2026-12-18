@@ -147,7 +147,10 @@ if (!LIGADO) {
       (p) => {
         const ult = [...p.messages].reverse().find((m) => m.role === 'tool');
         const hs = /: ([\d:, ]+)\./.exec(String(ult?.content ?? ''))?.[1]?.split(', ') ?? [];
-        return { content: `A consulta com o nosso especialista é R$ 350 no dia, ou R$ 250 pagando antes no Pix. Tenho ${hs.slice(0, 2).join(' e ')} no dia ${DIA}. Qual fica melhor para você?` };
+        // O modelo de mentira SÓ põe o valor se a instrução do código chegou até esta volta (a mensagem de instrução da refeita não vai ao estado: tem de seguir no fim do sistema).
+        const temAInstrucao = JSON.stringify(p.messages).includes('instrução interna');
+        const valor = temAInstrucao ? 'A consulta com o nosso especialista é R$ 350 no dia, ou R$ 250 pagando antes no Pix. ' : '';
+        return { content: `${valor}Tenho ${hs.slice(0, 2).join(' e ')} no dia ${DIA}. Qual fica melhor para você?` };
       },
     ]);
     assert.equal(chamadas, 3);
@@ -157,6 +160,24 @@ if (!LIGADO) {
     assert.equal(passos.length, 2);
     assert.match(passos[0]!, /nova versão/);
     assert.match(passos[1]!, /refeita com o valor/);
+  });
+
+  test('a refeita consultou a agenda e a resposta da volta AINDA veio sem o valor: volta a original, e o passo diz que a refeita não trouxe o valor', async () => {
+    const { unit, DIA } = await preparar();
+    await estado(unit.slug, 'ligado');
+    const { r, passos, chamadas } = await turno(unit, DOR_E_PRECO, [
+      () => ({ content: SEM_VALOR }),
+      () => ({ tool: { name: 'consultar_horarios', args: { data: DIA } } }),
+      (p) => {
+        const ult = [...p.messages].reverse().find((m) => m.role === 'tool');
+        const hs = /: ([\d:, ]+)\./.exec(String(ult?.content ?? ''))?.[1]?.split(', ') ?? [];
+        return { content: `Tenho ${hs.slice(0, 2).join(' e ')} no dia ${DIA}. Qual fica melhor para você?` };
+      },
+    ]);
+    assert.equal(chamadas, 3);
+    assert.equal(r.reply, SEM_VALOR, 'sai a original (a resposta da volta, sem o valor, não vale)');
+    assert.equal(passos.length, 2);
+    assert.match(passos[1]!, /também veio sem o valor/);
   });
 
   test('a refeita que inventa horário SEM consultar a agenda não passa: sai a original (a trava da agenda roda antes e não a veria)', async () => {
