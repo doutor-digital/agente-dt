@@ -86,6 +86,8 @@ export interface PortaDoChatwoot {
    * da caixa. null = ninguém para mencionar. Opcional: portas que não sabem não mencionam.
    */
   destinoDaPassagem?(id: number): Promise<{ id: number; nome: string } | null>;
+  /** O link da conversa no Atende (`${url}/app/accounts/${conta}/conversations/${id}`); null = a porta não sabe a conta. Opcional. */
+  linkDaConversa?(id: number): string | null;
 }
 
 /**
@@ -192,6 +194,7 @@ export function portaDoChatwoot(ctx: ContextoChatwoot): PortaDoChatwoot {
       listas.set(chave, { em: Date.now(), valores: doChatwoot });
       return traduz(doChatwoot);
     },
+    linkDaConversa: (id) => (ctx.conta ? `${ctx.conta.url.replace(/\/+$/, '')}/app/accounts/${ctx.conta.conta}/conversations/${id}` : null),
     async destinoDaPassagem(id) {
       const raw = (await chamar(ctx, 'GET', `conversations/${id}`)) as { inbox_id?: unknown; meta?: { assignee?: { id?: unknown; name?: unknown } | null } } | null;
       const dono = Number(raw?.meta?.assignee?.id);

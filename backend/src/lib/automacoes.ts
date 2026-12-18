@@ -535,6 +535,36 @@ export const AUTOMACOES: readonly Automacao[] = [
     quandoVazio: 'desligado',
     arquivo: 'src/lib/crm-demora/ciclo.ts',
   },
+  {
+    id: 'chatwoot-passagem-aviso-paciente',
+    chave: 'AVISO_PASSAGEM_PACIENTE_SLUGS',
+    nome: 'Quando a Sofia passa a conversa com a clínica fechada: dizer ao paciente quando a equipe volta',
+    resumo: 'Se a Sofia passa a conversa à equipe com a clínica fechada, o paciente recebe uma frase dizendo quando ela volta.',
+    oQueFaz:
+      'Em QUALQUER passagem da Sofia à equipe no CRM (ela pede atendente, agenda ou Pix com problema, valor fora da tabela, horário que diverge, paciente em tratamento…), se a clínica está FECHADA agora (noite, fim de semana ou feriado nacional), manda UMA mensagem ao paciente: «Já passei a sua conversa para a nossa equipe. Hoje é domingo e a clínica está fechada. A equipe volta a responder na segunda-feira (14/12), a partir das 6h30. Obrigada pela paciência! 🙏». Com a clínica aberta não manda nada. Uma vez por passagem: conversa que já estava passada não recebe de novo.',
+    pegadinha:
+      'NASCE DESLIGADA em toda unidade; comece em «Só no papel» (a tela mostra «mandaria» com o texto pronto). O horário vem SÓ do expediente da equipe cadastrado na unidade («business_hours_expediente», com o horário comercial ligado): unidade sem ele NÃO manda nada, porque a agenda tem horário padrão e a janela antiga é a da IA, não a da clínica — nunca se inventa horário. Feriado nacional fecha. A mensagem leva a mesma marca da mensagem de espera da demora: o CRM a rotula «mensagem automática» e ela NÃO conta como resposta da equipe (o alerta de «ninguém respondeu» continua valendo). É mensagem nova a paciente: só vale com a janela de 24 h do WhatsApp aberta (paciente que acabou de escrever). Falhar aqui nunca impede a passagem.',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/chatwoot-aviso-passagem.ts',
+  },
+  {
+    id: 'chatwoot-passagem-aviso-grupo',
+    chave: 'AVISO_PASSAGEM_GRUPO_SLUGS',
+    nome: 'Quando a Sofia passa a conversa à equipe: avisar no grupo de WhatsApp da clínica',
+    resumo: 'A cada conversa que a Sofia passa à equipe, o grupo de WhatsApp da clínica recebe nome, pedido e o link da conversa.',
+    oQueFaz:
+      'Em QUALQUER passagem da Sofia à equipe no CRM, manda UMA mensagem ao grupo de WhatsApp da unidade: «🙋 Sofia passou uma conversa para a equipe — Paciente: nome — Pedido: o motivo da passagem em uma linha — Conversa: link do Atende». Com a clínica fechada (expediente cadastrado) acrescenta «fica para quando abrirem (segunda-feira (14/12), a partir das 6h30)». Uma vez por passagem: conversa que já estava passada não avisa de novo.',
+    pegadinha:
+      'NASCE DESLIGADA em toda unidade; comece em «Só no papel» (mostra «alertaria» com o texto pronto, ou «SEM grupo configurado»). O DESTINO é o mesmo do alerta «Sofia parou»: o grupo de AVISO_CLINICA_AGENDAMENTO_DESTINOS (pela instância do aviso de agendamento) e, sem ele, o grupo da demora (CRM_DEMORA_GRUPOS, pelo canal dos alertas); unidade sem nenhum dos dois NÃO manda nada (diz no log). Nenhuma variável nova de destino. Sem teto por hora: é uma mensagem por passagem, e conversa passada não repete. O pedido é o motivo gravado na nota privada (até 160 caracteres), sem telefone. Falhar aqui nunca impede a passagem.',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/chatwoot-aviso-passagem.ts',
+  },
   // ── AVISOS PELO CONTEÚDO DA MENSAGEM DO PACIENTE (quatro chaves, bloco contíguo; código em src/lib/crm-avisos-conteudo/) ──
   // Comum às quatro: NASCEM DESLIGADAS NA REDE (só a Doutor Digital liga, pelo console: a tela Robôs da clínica não as mostra nem muda). Em «só no papel» decidem tudo e só anotam
   // «mandaria…» no banco (chatwoot_regua_disparo, regra com sufixo ~seco): nada na conversa nem no WhatsApp (ler a imagem e a agenda da franquia são leituras e acontecem também no seco).

@@ -64,6 +64,7 @@ import { marcarConfirmacaoAplicada, mensagemPadronizadaDoTurno } from '../agent/
 import { extrairBotoes } from './botoes.js';
 import { SpineService } from '../services/spine.service.js';
 import { AgendaReconcileService } from '../services/agenda-reconcile.service.js';
+import { avisosDaPassagem, publicaNaConversa, type AoPassar } from './chatwoot-aviso-passagem.js';
 import { MARCA_DO_RESGATE, texto, type ConversaLida, type PortaDoChatwoot } from './chatwoot-porta.js';
 import { leadDaConversaChatwoot } from './chatwoot-lead.js';
 import { hojeDaUnidade, resumoDaPassagem } from './chatwoot-resumo-passagem.js';
@@ -224,6 +225,11 @@ export async function passarParaEquipeNoChatwoot(chat: PortaDoChatwoot, a: {
      * passagem já faz) — se a Sofia cancelou ou remarcou nesta rodada, os que a rodada leu no começo estão velhos e a nota mostraria consulta que não existe mais.
      */
     resumo?: string | null | ((atributosDeAgora: Record<string, unknown>) => string | null);
+    /**
+     * O gancho dos avisos da passagem (chatwoot-aviso-passagem.ts: frase ao paciente com a clínica fechada e aviso no grupo da unidade). Corre DEPOIS da nota,
+     * fica de fora da passagem (a falha dele é log, nunca derruba a passagem) e não corre em conversa que já estava passada.
+     */
+    aoPassar?: AoPassar;
   },
 ): Promise<string> {
   let etapa = a.etapa;
@@ -252,6 +258,13 @@ export async function passarParaEquipeNoChatwoot(chat: PortaDoChatwoot, a: {
   }
   const resumo = linha?.trim() ? `\n${linha.trim()}` : '';
   await chat.nota(a.conversa, destino ? notaComMencao(destino, `🙋 A Sofia passou esta conversa para você: ${motivo}${resumo}`) : `🙋 Sofia passou esta conversa para a equipe: ${motivo}${resumo}`);
+  if (a.aoPassar) {
+    try {
+      await a.aoPassar({ conversa: a.conversa, lida: deAgora, jaPassada, motivo, link: chat.linkDaConversa?.(a.conversa) ?? null, publica: publicaNaConversa(chat, a.conversa) });
+    } catch (err) {
+      logger.warn({ err: String(err), conversa: a.conversa }, 'chatwoot-sofia: os avisos da passagem falharam — a passagem seguiu');
+    }
+  }
   return etapa;
 }
 
@@ -410,7 +423,7 @@ export function montarFerramentas(p: PedidoDasFerramentas): DynamicStructuredToo
       return true;
     }
     try {
-      estado.etapa = await passarParaEquipeNoChatwoot(chat, { conversa, etapa: estado.etapa, motivo, resumo: (atributosDeAgora) => resumoDaPassagem({ attrs: atributosDeAgora, falas: p.falas, hoje: hojeDaUnidade(unit, p.agora?.()) }) });
+      estado.etapa = await passarParaEquipeNoChatwoot(chat, { conversa, etapa: estado.etapa, motivo, resumo: (atributosDeAgora) => resumoDaPassagem({ attrs: atributosDeAgora, falas: p.falas, hoje: hojeDaUnidade(unit, p.agora?.()) }), aoPassar: avisosDaPassagem(unit) });
       passou();
       return true;
     } catch (err) {
