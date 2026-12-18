@@ -44,6 +44,7 @@ import { CSS_FILTROS, logicaFiltrosJs } from './chatwoot-aparencia-filtros.js';
 import { CSS_ANIMA, logicaAnimaJs } from './chatwoot-aparencia-anima.js';
 import { CSS_RESP, logicaRespJs } from './chatwoot-aparencia-resp.js';
 import { CSS_NOTAS, logicaNotasJs } from './chatwoot-aparencia-notas.js';
+import { CSS_MOTIVO_FALHA, logicaMotivoFalhaJs } from './chatwoot-motivo-falha.js';
 import { ETAPAS_GRUPOS, ETAPAS_TRATAMENTO_GRUPO, CSS_MENU_ETAPAS } from './chatwoot-etapas-molde.js';
 import { CSS_PACOTE2, logicaPacote2Js } from './chatwoot-aparencia-pacote2.js';
 
@@ -602,6 +603,8 @@ const MODO_JS = String.raw`(function(){
   __RESP__
   // ── PACOTE 2 da aparência «WhatsApp Web»: prévia «Só a última», início em linha, fileira de filtros em uma linha, extras e a faixa «Consulta hoje» (o guia da etapa e o Período/Copiar ficam para um PR à parte). O código mora em chatwoot-aparencia-pacote2.ts (e nos módulos dele) ──
   __PACOTE2__
+  // ── «POR QUE NÃO FOI ENVIADA»: caixinha de motivo traduzido no «!» e no ⚠ da mensagem que falhou (e dentro do menu «Reenviar pelo …»). O código mora em chatwoot-motivo-falha.ts; só leitura ──
+  __MOTIVO__
   function garantirEstilo(){
     if (document.querySelector('style[' + ESTILO + ']')) return;
     var st = document.createElement('style'); st.setAttribute(ESTILO, '1'); st.textContent = CSS;
@@ -726,6 +729,7 @@ const MODO_JS = String.raw`(function(){
     filtrosAssin = null;
     try { limparNumeros(); } catch (e) {}
     try { limparNaoSaiu(); } catch (e) {}
+    try { limparMotivoFalha(); } catch (e) {}
     try { limparBarra(); } catch (e) {}
     try { limparEnxuto(); } catch (e) {}
     try { limparAparencia(); } catch (e) {}
@@ -1249,6 +1253,8 @@ const MODO_JS = String.raw`(function(){
     if (!popNaoSaiu) { popNaoSaiu = document.createElement('div'); popNaoSaiu.setAttribute('data-dd-nao-saiu-pop', '1'); popNaoSaiu.setAttribute('role', 'dialog'); popNaoSaiu.setAttribute('aria-label', 'Mensagem não enviada'); document.body.appendChild(popNaoSaiu); }
     while (popNaoSaiu.firstChild) popNaoSaiu.removeChild(popNaoSaiu.firstChild);
     var p = document.createElement('div'); p.textContent = 'Esta mensagem não foi enviada.'; popNaoSaiu.appendChild(p);
+    // o motivo traduzido (chatwoot-motivo-falha.ts): entra entre o aviso e o botão; se falhar, o menu é o de sempre
+    try { var mfb = mfBlocoMenu(c); if (mfb) popNaoSaiu.appendChild(mfb); } catch (e) {}
     if (outro) {
       var b = document.createElement('button'); b.type = 'button'; b.textContent = 'Reenviar pelo ' + outro.rotulo;
       b.addEventListener('click', function(){
@@ -1260,12 +1266,12 @@ const MODO_JS = String.raw`(function(){
         fecharNaoSaiu(); abrirNovaConversa(outro.cx);
       });
       popNaoSaiu.appendChild(b);
-      var d = document.createElement('div'); d.textContent = 'O texto é copiado: cole e envie.'; d.style.cssText = 'margin-top:6px;font-size:12px;color:#54656f'; popNaoSaiu.appendChild(d);
+      var d = document.createElement('div'); d.textContent = 'O texto é copiado: cole e envie.'; d.style.cssText = 'margin-top:6px;font-size:12px;color:var(--dd-wa-texto2,#54656f)'; popNaoSaiu.appendChild(d);
     }
     var w = window.innerWidth || 360;
     var h = window.innerHeight || 640;
     popNaoSaiu.hidden = false;
-    var larg = Math.min(260, w - 24), alt = popNaoSaiu.offsetHeight || 150;
+    var larg = Math.min(popNaoSaiu.offsetWidth || 260, w - 24), alt = popNaoSaiu.offsetHeight || 150;
     popNaoSaiu.style.left = Math.max(12, Math.min(x, w - larg - 12)) + 'px'; popNaoSaiu.style.top = Math.max(12, Math.min(y + 12, h - alt - 12)) + 'px';
   }
   // delegado e no capture: o alvo do toque é o <span> do «!» (1º filho do contêiner do balão)
@@ -2551,6 +2557,7 @@ const MODO_JS = String.raw`(function(){
       try { contarResponder(); pintarContador(); } catch (e) {}
       try { atualizarNumeros(); } catch (e) {}
       try { marcarNaoSaiu(); } catch (e) {}
+      try { atualizarMotivoFalha(); } catch (e) {}
       try { marcarNomes(); } catch (e) {}
       try { atualizarMenu(); } catch (e) {}
       try { marcarNotas(); } catch (e) {}
@@ -2638,5 +2645,5 @@ export function modoWhatsappJs(env: NodeJS.ProcessEnv = process.env, agente = ''
   if (contas.length === 0) return '';
   // JSON dentro de <script>: «<» escapado para o CSS/ids nunca fecharem a tag por acidente
   const seguro = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c');
-  return MODO_JS.split('__CONTAS__').join(seguro(contas)).split('__CSS__').join(seguro(CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA + '\n' + CSS_PC + '\n' + CSS_TEMA + '\n' + CSS_PESQUISA + '\n' + CSS_APERFEICOAR + '\n' + CSS_FILTROS + '\n' + CSS_ANIMA + '\n' + CSS_NOTAS + '\n' + CSS_RESP + '\n' + CSS_MENU_ETAPAS + '\n' + CSS_PACOTE2)).split('__LOGICA__').join(logicaCrmEnxutoJs()).split('__APAR__').join(logicaAparenciaJs()).split('__TIPO_MSG__').join(tipoDaMensagemJs(env)).split('__LOTE3__').join(logicaLote3Js()).split('__MIDIA__').join(logicaMidiaJs()).split('__PC__').join(logicaPcJs()).split('__TEMA__').join(logicaTemaJs()).split('__PESQUISA__').join(logicaPesquisaJs()).split('__APERF__').join(logicaAperfeicoarJs()).split('__FILTROS__').join(logicaFiltrosJs()).split('__ANIMA__').join(logicaAnimaJs()).split('__NOTAS__').join(logicaNotasJs()).split('__RESP__').join(logicaRespJs()).split('__PACOTE2__').join(logicaPacote2Js()).split('__ETAPAS_TRAT__').join(JSON.stringify(ETAPAS_TRATAMENTO_GRUPO).replace(/</g, '\\u003c')).split('__ETAPAS__').join(JSON.stringify(ETAPAS_GRUPOS).replace(/</g, '\\u003c')).split('__AGENTE__').join(seguro(agente)).split('__SEM_ENVIO__').join(seguro(caixasSemEnvio(env)));
+  return MODO_JS.split('__CONTAS__').join(seguro(contas)).split('__CSS__').join(seguro(CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA + '\n' + CSS_PC + '\n' + CSS_TEMA + '\n' + CSS_PESQUISA + '\n' + CSS_APERFEICOAR + '\n' + CSS_FILTROS + '\n' + CSS_ANIMA + '\n' + CSS_NOTAS + '\n' + CSS_RESP + '\n' + CSS_MENU_ETAPAS + '\n' + CSS_PACOTE2 + '\n' + CSS_MOTIVO_FALHA)).split('__LOGICA__').join(logicaCrmEnxutoJs()).split('__APAR__').join(logicaAparenciaJs()).split('__TIPO_MSG__').join(tipoDaMensagemJs(env)).split('__LOTE3__').join(logicaLote3Js()).split('__MIDIA__').join(logicaMidiaJs()).split('__PC__').join(logicaPcJs()).split('__TEMA__').join(logicaTemaJs()).split('__PESQUISA__').join(logicaPesquisaJs()).split('__APERF__').join(logicaAperfeicoarJs()).split('__FILTROS__').join(logicaFiltrosJs()).split('__ANIMA__').join(logicaAnimaJs()).split('__NOTAS__').join(logicaNotasJs()).split('__RESP__').join(logicaRespJs()).split('__PACOTE2__').join(logicaPacote2Js()).split('__MOTIVO__').join(logicaMotivoFalhaJs(env)).split('__ETAPAS_TRAT__').join(JSON.stringify(ETAPAS_TRATAMENTO_GRUPO).replace(/</g, '\\u003c')).split('__ETAPAS__').join(JSON.stringify(ETAPAS_GRUPOS).replace(/</g, '\\u003c')).split('__AGENTE__').join(seguro(agente)).split('__SEM_ENVIO__').join(seguro(caixasSemEnvio(env)));
 }
