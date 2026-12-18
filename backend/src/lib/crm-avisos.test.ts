@@ -135,9 +135,9 @@ test('VISIBILIDADE: atendente = o dela + o sem dono nas caixas dela; gerente = t
   const desde = new Date(AGORA - 7 * 86_400_000);
   const at = A.filtroDeVisibilidade(1, { papel: 'atendente', usuarioId: 7, caixas: [10, 11] }, AGORA) as Record<string, any>;
   assert.equal(at.contaId, 1); assert.equal(at.alcance, 'equipe'); assert.deepEqual(at.criadoEm, { gte: desde });
-  assert.deepEqual(at.OR, [{ atribuidoId: 7 }, { atribuidoId: null, caixaId: { in: [10, 11] } }]);
+  assert.deepEqual(at.OR, [{ atribuidoId: 7 }, { atribuidoId: null, caixaId: null }, { atribuidoId: null, caixaId: { in: [10, 11] } }], 'o dela, o da CONTA (sem dono e sem caixa) e o sem dono nas caixas dela');
   const sem = A.filtroDeVisibilidade(1, { papel: 'atendente', usuarioId: 7, caixas: [] }, AGORA) as Record<string, any>;
-  assert.deepEqual(sem.OR, [{ atribuidoId: 7 }], 'sem caixa nenhuma: só o que é dela, nunca «tudo»');
+  assert.deepEqual(sem.OR, [{ atribuidoId: 7 }, { atribuidoId: null, caixaId: null }], 'sem caixa nenhuma: só o que é dela e o aviso da conta, nunca «tudo»');
   const ge = A.filtroDeVisibilidade(1, { papel: 'gerente', usuarioId: 8, caixas: [] }, AGORA) as Record<string, any>;
   assert.deepEqual([ge.contaId, ge.alcance, ge.OR], [1, { in: ['equipe', 'gerencia'] }, undefined]);
   const dd = A.filtroDeVisibilidade(1, { papel: 'dd', usuarioId: 9, caixas: [] }, AGORA) as Record<string, any>;
@@ -156,4 +156,63 @@ test('primeiraFrase corta no 1º ponto final e nunca passa de 240 caracteres', (
   assert.equal(A.primeiraFrase('Primeira. Segunda.'), 'Primeira.');
   assert.equal(A.primeiraFrase('Sem ponto'), 'Sem ponto');
   assert.ok(A.primeiraFrase('x'.repeat(500)).length <= 240);
+});
+
+// ── PR C: pagamento, agenda e sistema ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+test('PAGAMENTO: «conferir-pagamento» é urgente, «pagou-antecipado» não; só com movimento nos últimos 30 min; os dois avisam UMA vez por conversa (a etiqueta fica lá até alguém tirar: conversa do dia 3 não repete o alarme)', () => {
+  const [c] = detectar(conversa({ labels: ['conferir-pagamento'], last_activity_at: seg(5 * MIN) }));
+  assert.deepEqual([c!.tipo, c!.urgente, c!.titulo, c!.grupo, c!.chave], ['pagamento', true, 'Comprovante do sinal', 'pacientes', 'pagamento:3106:conferir']);
+  assert.match(c!.texto, /Confira se o dinheiro entrou/);
+  const [p] = detectar(conversa({ labels: ['pagou-antecipado'], last_activity_at: seg(5 * MIN) }));
+  assert.deepEqual([p!.tipo, p!.urgente, p!.titulo, p!.chave], ['pagamento', false, 'Sinal pago', 'pagamento:3106:pago']);
+  assert.deepEqual(tipos(detectar(conversa({ labels: ['conferir-pagamento', 'pagou-antecipado'] }))), ['pagamento', 'pagamento']);
+  assert.deepEqual(tipos(detectar(conversa({ labels: ['conferir-pagamento'], last_activity_at: seg(3 * 3_600_000) }))), [], 'parada há horas: é passado (a etiqueta fica na conversa)');
+});
+
+test('AGENDA por pessoa: desmarcou (hoje ou amanhã) e faltou (hoje); outros dias, outras situações e conversa resolvida não; a chave leva o DIA da consulta', () => {
+  const a = (extra: Record<string, unknown>) => A.detectarAgenda(ler(conversa({ custom_attributes: { data_consulta: '2026-12-17', hora_consulta: '18:00', situacao_consulta: 'Desmarcado', ...extra } })), '2026-12-17', '2026-12-18');
+  const [d] = a({}); assert.deepEqual([d!.tipo, d!.grupo, d!.urgente, d!.titulo, d!.alcance], ['agenda_desmarcou', 'agenda', false, 'Desmarcou a consulta', 'equipe']);
+  assert.equal(d!.texto, 'A consulta de hoje às 18:00 foi desmarcada. Ofereça outro horário.'); assert.equal(d!.chave, 'agenda_desmarcou:3106:2026-12-17'); assert.equal(d!.conversaId, 3106);
+  assert.match(a({ data_consulta: '2026-12-18' })[0]!.texto, /consulta de amanhã às 18:00/);
+  assert.deepEqual(a({ data_consulta: '2026-12-19' }), [], 'depois de amanhã: cedo demais');
+  assert.deepEqual(a({ data_consulta: '2026-12-16' }), [], 'ontem: passado');
+  const [f] = a({ situacao_consulta: 'Não compareceu' }); assert.deepEqual([f!.tipo, f!.titulo, f!.chave], ['agenda_faltou', 'Não compareceu', 'agenda_faltou:3106:2026-12-17']);
+  assert.deepEqual(a({ situacao_consulta: 'Não compareceu', data_consulta: '2026-12-18' }), [], 'falta só vale hoje');
+  for (const ok of ['Agendado', 'Confirmado', 'Atendido', 'Remarcado']) assert.deepEqual(a({ situacao_consulta: ok }), [], ok);
+  assert.deepEqual(A.detectarAgenda(ler(conversa({ status: 'resolved', custom_attributes: { data_consulta: '2026-12-17', situacao_consulta: 'Desmarcado' } })), '2026-12-17', '2026-12-18'), []);
+  assert.deepEqual(A.detectarAgenda(ler(conversa()), '2026-12-17', '2026-12-18'), [], 'sem data_consulta: nada');
+});
+
+test('AGENDA «sem confirmação»: UM aviso por conta e por dia, a partir das 16h, só com consultas de amanhã ainda «Agendado»; é da CONTA (sem conversa, dono nem caixa)', () => {
+  const c = (id: number, situ: string, data = '2026-12-18', extra: Record<string, unknown> = {}) => ler(conversa({ id, custom_attributes: { data_consulta: data, situacao_consulta: situ }, ...extra }));
+  const lista = [c(1, 'Agendado'), c(2, 'Agendado'), c(3, 'Confirmado'), c(4, 'Agendado', '2026-12-19'), c(5, 'Agendado', '2026-12-18', { status: 'resolved' })];
+  const t16 = Date.parse('2026-12-17T19:00:00Z'); // 16h BRT
+  const a = A.avisoSemConfirmacao(lista, '2026-12-18', t16, SP)!;
+  assert.deepEqual([a.tipo, a.titulo, a.grupo, a.alcance, a.urgente, a.conversaId, a.atribuidoId, a.caixaId, a.chave], ['agenda_sem_confirmacao', '2 consultas de amanhã sem confirmação', 'agenda', 'equipe', false, null, null, null, 'agenda_sem_confirmacao:2026-12-18']);
+  assert.equal(A.avisoSemConfirmacao([c(1, 'Agendado')], '2026-12-18', t16, SP)!.titulo, '1 consulta de amanhã sem confirmação');
+  assert.equal(A.avisoSemConfirmacao(lista, '2026-12-18', Date.parse('2026-12-17T18:59:00Z'), SP), null, '15h59: ainda não');
+  assert.equal(A.avisoSemConfirmacao([c(3, 'Confirmado')], '2026-12-18', t16, SP), null, 'todas confirmadas: nada');
+  assert.equal(A.diaSeguinte('2026-12-31'), '2027-01-01'); assert.equal(A.diaSeguinte('2028-02-28'), '2028-02-29');
+});
+
+test('SISTEMA na conta: falha de pagamento da Meta (131042) vira aviso SÓ da Doutor Digital (um por conta por dia); falhas em massa só de 5 para cima e um por hora', () => {
+  const pg = conversa({}, { id: 70, message_type: 1, private: false, status: 'failed', created_at: seg(5 * MIN), content_attributes: { external_error: '(#131042) Business eligibility payment issue' } });
+  const l = detectar(pg);
+  assert.deepEqual(tipos(l).sort(), ['nao_enviada', 'sistema_pagamento_meta']);
+  const s = l.find((a) => a.tipo === 'sistema_pagamento_meta')!;
+  assert.deepEqual([s.grupo, s.alcance, s.urgente, s.conversaId, s.atribuidoId, s.chave], ['sistema', 'dd', true, null, null, 'sistema_pagamento_meta:2026-12-17']);
+  assert.match(s.texto, /131042/); assert.ok(!/\d{8,}/.test(JSON.stringify(s))); assert.equal(s.contatoNome, null, 'aviso da CONTA: o nome de um paciente qualquer não vai junto');
+  assert.deepEqual(tipos(detectar(conversa({}, { id: 71, message_type: 1, status: 'failed', created_at: seg(5 * MIN), content_attributes: { external_error: '130472: x' } }))), ['nao_enviada'], 'outro código não é pagamento');
+  assert.equal(A.avisoFalhasEmMassa(4, AGORA, SP), null);
+  const m = A.avisoFalhasEmMassa(7, AGORA, SP)!;
+  assert.deepEqual([m.tipo, m.alcance, m.urgente, m.titulo, m.chave], ['sistema_falhas_em_massa', 'dd', true, '7 mensagens não saíram agora', 'sistema_falhas_em_massa:2026-12-17T12']);
+});
+
+test('falhaDaConta (para «falhas em massa»): só falha recente que aponta para a conta ou o número; janela de 24 h, número sem WhatsApp, bloqueio do paciente e Instagram «Human Agent» são do PACIENTE', () => {
+  const f = (erro: string | null, extra: Record<string, unknown> = {}) => ler(conversa({}, { id: 1, message_type: 1, private: false, status: 'failed', created_at: seg(5 * MIN), content_attributes: erro === null ? {} : { external_error: erro }, ...extra }));
+  for (const conta of ['131031: x', '(#131042) x', 'Net::ReadTimeout with #<TCPSocket:(closed)>', null, '(#131000) Something went wrong', '(#131048) spam']) assert.equal(A.falhaDaConta(f(conta), AGORA), true, String(conta));
+  for (const paciente of ["130472: User's number is part of an experiment", '(#131047) Re-engagement', '131026: x', '(#131049) x', '(#131050) x', '(#131056) x', "10 - To use 'Human Agent', your use"]) assert.equal(A.falhaDaConta(f(paciente), AGORA), false, paciente);
+  assert.equal(A.falhaDaConta(f('131031: x', { created_at: seg(2 * 3_600_000) }), AGORA), false, 'falha de mais de 1 h já é passado');
+  assert.equal(A.falhaDaConta(ler(conversa({ status: 'resolved' }, { id: 1, message_type: 1, status: 'failed', created_at: seg(5 * MIN) })), AGORA), false);
 });
