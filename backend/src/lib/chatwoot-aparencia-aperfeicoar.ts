@@ -95,7 +95,7 @@ ${ROW}:has(span.bg-n-teal-9) [data-wap-ult]{color:var(--wa-txt)}
 ${P} [data-dd-filtros]:not(:has(a:not([data-dd-filtro-todas]))){display:none}
 ${P} [data-ap-vazio]{display:flex;flex-direction:column;align-items:center;gap:6px;padding:44px 24px;text-align:center;color:var(--wa-sub);font-size:14px;line-height:1.45;animation:ddApEntra .4s var(--dd-ap-suave) backwards}
 ${P} [data-ap-vazio]::before{content:"";width:44px;height:44px;background:#b7c2c9;-webkit-mask:var(--dd-ap-ico) center/contain no-repeat;mask:var(--dd-ap-ico) center/contain no-repeat;animation:ddApFlutua 3.6s ease-in-out infinite}
-${P} [data-ap-vazio]{font-weight:600;color:#3b4a54}
+${P} [data-ap-vazio]{font-weight:600;color:var(--wa-txt)}
 ${P}[data-ap-lista-vazia] [data-ap-tela-vazia] > span:first-of-type{visibility:hidden}
 
 /* ---------- tela sem conversa aberta: sem os atalhos de Mac ---------- */
@@ -460,7 +460,7 @@ export const LOGICA_APERFEICOAR_JS = String.raw`
   var FRASE_VAZIA = { esp: 'Ninguém esperando atendimento agora.', nl: 'Nenhuma mensagem por ler.', ag: 'Nenhuma consulta marcada.', resg: 'Nenhum paciente no resgate agora.', ret: 'Ninguém para retomar hoje.',
     falta: 'Nenhuma conversa com dado faltando.', arq: 'Nenhuma conversa arquivada.', etapa: 'Nenhuma conversa nesta etapa.', tudo: 'Nenhuma conversa por aqui ainda.' };
   function fraseVazia(id, soMinhas){
-    if (soMinhas && (!id || id === 'tudo')) return 'Nenhuma conversa sua agora. Em «Minhas» você pode trocar para «Todas».';
+    if (soMinhas && (!id || id === 'tudo')) return 'Nenhuma conversa sua agora. Em «Minhas» você pode trocar para «Todos».';
     return Object.prototype.hasOwnProperty.call(FRASE_VAZIA, id) ? FRASE_VAZIA[id] : FRASE_VAZIA.tudo;
   }
   return { fraseVazia: fraseVazia, autoresDaSequencia: autoresDaSequencia, nomeDoAutor: nomeDoAutor, telBonito: telBonito, ehIdWhats: ehIdWhats, picosDoCanal: picosDoCanal, picosFalsos: picosFalsos, barrasDaOnda: barrasDaOnda, desenhoDaOnda: desenhoDaOnda, rotuloEtiqueta: rotuloEtiqueta, rotuloVia: rotuloVia, limparNome: limparNome, primeiroNome: primeiroNome, preencherVariaveis: preencherVariaveis, rotuloResposta: rotuloResposta, filtrarRespostas: filtrarRespostas, listaDeRespostas: listaDeRespostas, contarNaoLidas: contarNaoLidas, proximaNaoLida: proximaNaoLida };

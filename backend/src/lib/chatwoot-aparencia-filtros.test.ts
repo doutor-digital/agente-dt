@@ -654,3 +654,14 @@ test('FILTROS DOM «Mais ▾»: Faltam dados, Etapas e Arquivados ficam atrás d
   assert.match(CSS_FILTROS, /\[data-fe-barra\]\[data-fe-grupos\]:not\(\[data-fe-aberto\]\) > \[data-fe-sec\]\{display:none!important\}/);
   await Promise.resolve();
 });
+
+test('FILTROS DOM «Mais ▾»: mostra a contagem de «Faltam dados» (que ficaria escondida atrás dele), some quando outro filtro de dentro vale, e o title diz o número', async () => {
+  const c = cena(); c.rodar();
+  const b = c.barra()!, mais = () => b.querySelectorAll('button[data-fe-mais]')[0]!, limpo = () => mais().textContent.replace(/\s+/g, ' ').trim();
+  vm.runInContext('feConta.falta = 4', c.ctx); vm.runInContext('fePintar()', c.ctx);
+  assert.equal(limpo(), 'Mais 4 ▾'); assert.match(mais().title, /Faltam dados \(4\)/);
+  vm.runInContext('feConta.falta = 0', c.ctx); vm.runInContext('fePintar()', c.ctx); assert.equal(limpo(), 'Mais ▾'); assert.doesNotMatch(mais().title, /\(\d+\)/);
+  vm.runInContext('feConta.falta = 4', c.ctx); vm.runInContext('fePintar()', c.ctx);
+  b.querySelectorAll('button[data-id]').find((x) => x.getAttribute('data-id') === 'arq')!.dispara('click'); assert.equal(limpo(), 'Arquivados ▾', 'outro filtro de dentro valendo: o nome dele, sem a conta de «Faltam dados»');
+  await Promise.resolve();
+});

@@ -10,7 +10,7 @@
  * Só LÊ a tela e a loja (não grava nada; o «Desfazer» da etapa é a barra de 8 s do modo, uma só). Tudo único: o que a reaplicação deixar para trás é removido. Texto de dado só por `textContent`.
  * Cuidados: CSS escopado em `html[data-dd-wap][data-dd-wa]`, sem barra invertida, imagens só `data:`; `prefers-reduced-motion` respeitado.
  */
-import { ROTULO_DA_ETAPA } from './chatwoot-etapas-molde.js';
+import { ROTULO_DA_ETAPA, rotuloDaEtapa } from './chatwoot-etapas-molde.js';
 
 const J = (v: unknown): string => JSON.stringify(v);
 const P = 'html[data-dd-wap][data-dd-wa]';
@@ -212,6 +212,8 @@ export const GLUE_EXTRAS_JS = String.raw`
   function exClicarTexto(sel, re){ var l = document.querySelectorAll(sel), i; for (i = 0; i < l.length; i++) if (re.test(String(l[i].innerText || l[i].textContent || '').trim())) { l[i].click(); return true; } return false; }
   function exBuscar(){ var b = document.querySelector('[data-wap-busca]'); if (b && b.click) b.click(); }
   var EX_FILTRO = '[data-fe-barra] button[data-id]';
+  // o chip do filtro pelo identificador (data-id), NUNCA pelo texto: o nome do botão muda (ex.: «Esperando você» virou «Esperando atendimento») e o atalho parava de achar
+  function exClicarFiltro(id){ var l = document.querySelectorAll(EX_FILTRO), i; for (i = 0; i < l.length; i++) if (l[i].getAttribute('data-id') === id) { l[i].click(); return true; } return false; }
   function exAcoes(){
     return [
       ['Mudar a etapa', function(){ var b = document.querySelector('[data-dd-wa-etapa] > button.abre'); if (b) b.click(); }, ''],
@@ -219,10 +221,10 @@ export const GLUE_EXTRAS_JS = String.raw`
       ['Respostas prontas', function(){ exClicarTexto('.reply-box button', /^Respostas prontas$/i); }, ''],
       ['Modelos do WhatsApp', function(){ exClicarTexto('.reply-box button', /Modelos do WhatsApp/i); }, ''],
       ['Próxima conversa', function(){ exAndar(1); }, '↓'], ['Conversa anterior', function(){ exAndar(-1); }, '↑'],
-      ['Filtro: Esperando você', function(){ exClicarTexto(EX_FILTRO, /^Esperando você/i); }, ''],
-      ['Filtro: Agendados', function(){ exClicarTexto(EX_FILTRO, /^Agendados/i); }, ''],
-      ['Filtro: Resgate', function(){ exClicarTexto(EX_FILTRO, /^Resgate/i); }, ''],
-      ['Filtro: Tudo', function(){ exClicarTexto(EX_FILTRO, /^Tudo/i); }, ''],
+      ['Filtro: ' + ${J(rotuloDaEtapa('Esperando humano'))}, function(){ exClicarFiltro('esp'); }, ''],
+      ['Filtro: Agendados', function(){ exClicarFiltro('ag'); }, ''],
+      ['Filtro: Resgate', function(){ exClicarFiltro('resg'); }, ''],
+      ['Filtro: Tudo', function(){ exClicarFiltro('tudo'); }, ''],
       ['Buscar conversa', exBuscar, '/'], ['Ver atalhos', function(){ exAbrirAjuda(true); }, '?']
     ];
   }

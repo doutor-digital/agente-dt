@@ -88,18 +88,23 @@ export const LOGICA_PESQUISA_JS = String.raw`
     if (s === 'Messagem') return 'Mensagens';
     return tempoRelativo(s);
   }
+  // «há 8 dias», «há cerca de 1 mês», «há mais de 1 ano», «há quase 2 anos», «há menos de 1 minuto» (as formas do Chatwoot em inglês: «8 days ago», «about 1 month ago», «over 1 year ago», «almost 2 years ago», «less than a minute ago»).
+  // A frase pode vir no meio de um texto («atualizado about 1 month ago»): só ela é trocada, o resto fica. Texto comprido (mensagem de paciente) nunca é tocado.
+  var UNIDADE_PT = { second: ['segundo', 'segundos'], minute: ['minuto', 'minutos'], hour: ['hora', 'horas'], day: ['dia', 'dias'], week: ['semana', 'semanas'], month: ['mês', 'meses'], year: ['ano', 'anos'] };
+  var QUALIFICA_PT = { about: 'cerca de ', over: 'mais de ', almost: 'quase ', 'less than': 'menos de ' };
+  var TEMPO_EN = /\b(?:(about|over|almost|less than)\s+)?(a|an|\d+)\s+(second|minute|hour|day|week|month|year)s?\s+ago\b/gi;
   function tempoRelativo(t){
-    var m;
-    if (/^just now$/i.test(t)) return 'agora';
-    if (/^a few seconds ago$/i.test(t)) return 'há instantes';
-    if ((m = t.match(/^(a|an|\d+) (second|minute|hour|day|week|month|year)s? ago$/i))) {
-      var n = /^an?$/i.test(m[1]) ? 1 : Number(m[1]);
-      var u = { second: ['segundo', 'segundos'], minute: ['minuto', 'minutos'], hour: ['hora', 'horas'], day: ['dia', 'dias'], week: ['semana', 'semanas'], month: ['mês', 'meses'], year: ['ano', 'anos'] }[m[2].toLowerCase()];
-      return 'há ' + n + ' ' + (n === 1 ? u[0] : u[1]);
-    }
-    if (/^yesterday$/i.test(t)) return 'ontem';
-    if (/^today$/i.test(t)) return 'hoje';
-    return null;
+    if (String(t).length > 60) return null;
+    var s = String(t), r;
+    if (/^just now$/i.test(s)) return 'agora';
+    if (/^a few seconds ago$/i.test(s)) return 'há instantes';
+    if (/^yesterday$/i.test(s)) return 'ontem';
+    if (/^today$/i.test(s)) return 'hoje';
+    r = s.replace(TEMPO_EN, function(todo, q, n, u){
+      var num = /^an?$/i.test(n) ? 1 : Number(n), un = UNIDADE_PT[u.toLowerCase()];
+      return 'há ' + (q ? QUALIFICA_PT[q.toLowerCase()] : '') + num + ' ' + (num === 1 ? un[0] : un[1]);
+    });
+    return r === s ? null : r;
   }
   function volta(i, n){ return n > 0 ? ((i % n) + n) % n : -1; }
   function rotuloAchado(i, n, tem){ return n > 0 ? (i + 1) + ' de ' + n : (tem ? 'nada' : ''); }
@@ -237,7 +242,8 @@ export const GLUE_PESQUISA_JS = String.raw`
     for (i = 0; i < l.length; i++) {
       var v = String(l[i].nodeValue), novo = LP.textoDaBusca(v); if (novo === null || LP.tira(v) === novo) continue;
       if (l[i].__psDepois === undefined || l[i].__psDepois !== v) { l[i].__psAntes = v; if (psBuscaNos.indexOf(l[i]) < 0) psBuscaNos.push(l[i]); }
-      l[i].__psDepois = v.replace(LP.tira(v), novo); l[i].nodeValue = l[i].__psDepois;
+      // função no replace: «$&» e afins no texto nunca viram padrão de troca
+      l[i].__psDepois = v.replace(LP.tira(v), function(){ return novo; }); l[i].nodeValue = l[i].__psDepois;
     }
     // a aba «Artigos» (a última da faixa) e a seção «Artigos» dos resultados
     var abas = document.querySelectorAll('main button');

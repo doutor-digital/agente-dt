@@ -278,7 +278,10 @@ export const GLUE_FILTROS_JS = String.raw`
     var m = feBarra && feBarra.querySelector('button[data-fe-mais]'); if (!m) return;
     var secs = feBarra.querySelectorAll('button[data-fe-sec]'), ativo = null, rot = 'Mais', j; for (j = 0; j < secs.length; j++) if (secs[j].getAttribute('aria-pressed') === 'true') ativo = secs[j];
     if (ativo) { var cid = ativo.getAttribute('data-id'), k, c = null; for (k = 0; k < LFE.FE_CHIPS.length; k++) if (LFE.FE_CHIPS[k].id === cid) c = LFE.FE_CHIPS[k]; rot = c && c.menu ? LFE.rotuloDaEscolha(feEscolha) : (c ? c.nome : 'Mais'); }
-    feTexto(m, rot, 0, true);
+    // a conta de «Faltam dados» aparece no botão (o aviso que a atendente mais precisa não pode ficar escondido atrás dele): quando ele é o filtro valendo, ou quando nenhum de dentro vale
+    var nFalta = (!ativo || ativo.getAttribute('data-id') === 'falta') && feConta.falta > 0 ? feConta.falta : 0;
+    feTexto(m, rot, nFalta, true);
+    m.title = 'Mais filtros: Faltam dados' + (feConta.falta > 0 ? ' (' + feConta.falta + ')' : '') + ', Etapas e Arquivados';
     m.setAttribute('aria-pressed', String(!!ativo)); m.setAttribute('aria-expanded', String(feMaisAberto));
     if (feBarra.hasAttribute('data-fe-aberto') !== feMaisAberto) { if (feMaisAberto) feBarra.setAttribute('data-fe-aberto', ''); else feBarra.removeAttribute('data-fe-aberto'); }
   }

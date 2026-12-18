@@ -1718,7 +1718,7 @@ const MODO_JS = String.raw`(function(){
       return;
     }
     var saiu = saiDoTrat; fecharEtapa(true);
-    gravarAtributos(chat, Object.assign({ etapa: valor }, saiu ? mudancasDeSaida() : {}), 'Etapa:', valor);
+    gravarAtributos(chat, Object.assign({ etapa: valor }, saiu ? mudancasDeSaida() : {}), 'Etapa:', nomeDaEtapa(valor)); // o 4º argumento é só o texto da barra «Desfazer» (o nome que a pessoa lê); o que se grava é o valor
   }
   // sair do Tratamento: o funil volta a «Comercial» (a grafia que o CRM tem na lista; sem ela, o atributo sai) e a etapa_tratamento sai (undefined = a chave some, e o Desfazer devolve os dois)
   function mudancasDeSaida(){
@@ -1749,7 +1749,7 @@ const MODO_JS = String.raw`(function(){
   function confirmarPerdido(motivo){
     var chat = conversa(); if (!chat || chat.id !== etapaChat) { fecharEtapa(false); return; }
     var saiu = saiDoTrat; fecharEtapa(true);
-    gravarAtributos(chat, Object.assign({ etapa: 'Perdido', motivo_nao_agendamento: motivo }, saiu ? mudancasDeSaida() : {}), 'Etapa:', 'Perdido');
+    gravarAtributos(chat, Object.assign({ etapa: 'Perdido', motivo_nao_agendamento: motivo }, saiu ? mudancasDeSaida() : {}), 'Etapa:', nomeDaEtapa('Perdido'));
   }
   function criarEtapa(){
     var r = document.createElement('div'); r.setAttribute('data-dd-wa-etapa', '1'); r.hidden = true;
@@ -1857,7 +1857,7 @@ const MODO_JS = String.raw`(function(){
   function agirPasso(acao, id, passo){
     var chat = conversa(); if (!chat || chat.id !== id) return;
     if (acao === 'responder') { focarCaixa(); return; }
-    if (acao === 'veio') { gravarAtributos(chat, { etapa: 'Compareceu' }, 'Etapa:', 'Compareceu'); return; }
+    if (acao === 'veio') { gravarAtributos(chat, { etapa: 'Compareceu' }, 'Etapa:', nomeDaEtapa('Compareceu')); return; }
     if (acao === 'confirmar') { colocarNaCaixa(LOGICA.textoDeConfirmacao(passo)); return; }
     if (acao === 'naoveio') {
       // «Não compareceu» (situacao_consulta) só se existir nas opções do CRM, e a etapa NÃO muda; sem a opção, a pessoa escolhe a etapa no menu

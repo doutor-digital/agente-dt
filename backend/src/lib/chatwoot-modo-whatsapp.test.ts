@@ -1975,7 +1975,7 @@ test('«Tarefas» e «Etapa»: no computador (≥ 768 px) SOBEM para a linha do 
   assert.equal(n.attrs.has('data-dd-wa-cab-linha'), false);
 });
 
-test('ETAPA: «Veio» grava só custom_attributes.etapa = Compareceu pela API, com a sessão da pessoa, SEM perder os outros atributos; a barra «Etapa: Compareceu · Desfazer» dura 8 s', async () => {
+test('ETAPA: «Veio» grava só custom_attributes.etapa = Compareceu pela API, com a sessão da pessoa, SEM perder os outros atributos; a barra «Etapa: Veio · Desfazer» dura 8 s (grava Compareceu)', async () => {
   const { n, srv } = montarEtapa({ etapa: 'Agendado', data_consulta: '2026-12-08', hora_consulta: '11:00' });
   etapaNo(n).firstChild!.click();
   await esperar();
@@ -1999,7 +1999,7 @@ test('ETAPA: «Veio» grava só custom_attributes.etapa = Compareceu pela API, c
   const d = desfazerNo(n);
   assert.equal(d.hidden, false);
   assert.equal(d.firstChild!.filhos[0]!.textContent, 'Etapa: ', 'rótulo');
-  assert.equal(d.firstChild!.filhos[1]!.textContent, 'Compareceu');
+  assert.equal(d.firstChild!.filhos[1]!.textContent, 'Veio', 'a barra diz o MESMO nome do menu; o que foi gravado (acima) segue «Compareceu»');
   assert.equal(d.filhos[1]!.textContent, 'Desfazer');
   assert.equal(d.getAttribute('role'), 'status');
   assert.ok(n.timers.some((t) => t.ms === 8000 && t.ativo), 'some sozinha em 8 s');

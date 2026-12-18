@@ -615,3 +615,21 @@ test('HORA em qualquer formato (9h, 9h30, 14H30, 09:30, 9:30): a faixa «Consult
   const c = cena({ chat: chatBase({ etapa: 'Confirmado', attrs: { data_consulta: '2026-12-11', hora_consulta: '9h', situacao_consulta: 'Confirmado' } }) }); paraAConversa(c); await c.passar();
   assert.equal(c.doc.querySelector('#dd-cs b')!.textContent, 'Consulta hoje às 09:00'); assert.equal(c.doc.querySelector('#dd-cs .rel')!.textContent, 'passou há 1 h');
 });
+
+test('EXTRAS Ctrl+K: os atalhos «Filtro: …» acham o chip pelo data-id, com o NOME REAL do botão («Esperando atendimento 4», não «Esperando você»); o nome do atalho acompanha', async () => {
+  const c = cena(); paraOsExtras(c); const { doc } = c;
+  const nomes: Record<string, string> = { tudo: 'Tudo', esp: 'Esperando atendimento 4', ag: 'Agendados 2', resg: 'Resgate' };
+  const barra = no(doc, 'div', '', { 'data-fe-barra': '1' }, Object.entries(nomes).map(([id, t]) => no(doc, 'button', '', { 'data-id': id }, [], t)));
+  doc.body.appendChild(barra); await c.passar();
+  const rodar = async (consulta: string) => {
+    doc.dispara('keydown', { key: 'k', ctrlKey: true }); const inp = doc.querySelector('#dd-ex-menu input')!; inp.value = consulta; inp.dispara('input');
+    const itens = [...doc.querySelectorAll('#dd-ex-menu li')].map((l) => l.querySelector('span')!.textContent);
+    inp.dispara('keydown', { key: 'Enter' }); for (const t of c.T.timers.splice(0)) t.f(); /* a ação roda 30 ms depois (relógio falso da cena), com o menu já fechado */ return itens;
+  };
+  const chip = (id: string) => barra.querySelectorAll('button').find((b) => b.getAttribute('data-id') === id)!;
+  assert.deepEqual(await rodar('esperando'), ['Filtro: Esperando atendimento'], 'o atalho tem o nome novo'); assert.equal(chip('esp').clicks, 1, 'Enter clicou o chip «esp»');
+  assert.deepEqual(await rodar('agendados'), ['Filtro: Agendados']); assert.equal(chip('ag').clicks, 1);
+  await rodar('resgate'); assert.equal(chip('resg').clicks, 1); await rodar('tudo'); assert.equal(chip('tudo').clicks, 1);
+  assert.equal(chip('esp').clicks, 1, 'cada atalho clica só o seu chip');
+  assert.deepEqual(await rodar('esperando você'), [], 'o nome antigo não existe mais no menu');
+});

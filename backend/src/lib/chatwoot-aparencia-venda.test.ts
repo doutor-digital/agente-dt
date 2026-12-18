@@ -39,7 +39,7 @@ test('VENDA CSS: escopado em html[data-dd-wap][data-dd-wa], sem barra invertida,
   const P = 'html[data-dd-wap][data-dd-wa]';
   assert.ok(!CSS_VENDA.includes('\\')); assert.ok(!/url\(/.test(CSS_VENDA), 'nenhuma imagem');
   for (const l of CSS_VENDA.split('\n').filter((x) => x && !x.startsWith('@') && x !== '}')) for (const s of l.slice(0, l.indexOf('{')).split(',')) assert.ok(s.trim().startsWith(P), `fora do escopo: ${s.slice(0, 90)}`);
-  assert.match(CSS_VENDA, /prefers-reduced-motion/); assert.match(CSS_VENDA, /#dd-gu\.ab \.pill\[data-dd-vd-rot\]::after\{opacity:0!important\}/); assert.match(CSS_VENDA, /#dd-gu \.pill \.dica\{display:none!important\}/);
+  assert.match(CSS_VENDA, /prefers-reduced-motion/); assert.doesNotMatch(CSS_VENDA, /\.dica\{display:none/, 'o «<etapa> · faltam N» do guia não é escondido'); assert.match(CSS_VENDA, /\[data-dd-vd-dica\] #dd-gu:not\(\.ab\) \.pill \.dica\{opacity:1\}/); assert.match(CSS_VENDA, /\[data-dd-vd-sem-busca\]\{display:none!important\}/);
 });
 
 test('VENDA JS: só tela. Nada de rede, HTML injetado, eval, escrita no Chatwoot; o guia só ABRE (clique no botão dele), nada grava além da chave «já viu» no localStorage', () => {
@@ -63,12 +63,12 @@ class No {
   click() { this.clicks++; this.attrs.set('aria-expanded', this.attrs.get('aria-expanded') === 'true' ? 'false' : 'true'); }
   querySelector() { return null; }
 }
-function cena(o: { usuario?: number | null; guarda?: Record<string, string>; sem?: boolean; url?: string } = {}) {
+function cena(o: { usuario?: number | null; guarda?: Record<string, string>; sem?: boolean; url?: string; linhas?: unknown[]; textos?: unknown[] } = {}) {
   const html = new No(), pill = new No('#dd-gu .pill'); pill.setAttribute('aria-expanded', 'false');
   const circulos: Record<string, No> = { '[data-dd-wa-amplo-btn]': new No('amplo'), '[data-dd-wa-reg-btn]': new No('reg'), '#dd-gu .pill': pill };
   const guarda = { ...(o.guarda ?? {}) }; const gravou: string[] = []; const timers: Array<() => void> = [];
   const ctx = vm.createContext({
-    document: { documentElement: html, querySelector: (s: string) => (o.sem ? null : circulos[s] ?? null), querySelectorAll: () => [], createTreeWalker: () => ({ nextNode: () => null }) },
+    document: { documentElement: html, querySelector: (s: string) => (o.sem ? null : circulos[s] ?? null), querySelectorAll: (s: string) => (s === '.conversation--details [data-draggable]' ? o.linhas ?? [] : []), createTreeWalker: () => { const f = [...(o.textos ?? [])]; return { nextNode: () => f.shift() ?? null }; } },
     location: { pathname: o.url ?? '/app/accounts/1/conversations/936' }, NodeFilter: { SHOW_TEXT: 4 },
     localStorage: { getItem: (k: string) => guarda[k] ?? null, setItem: (k: string, v: string) => { guarda[k] = v; gravou.push(k); } },
     setTimeout: (f: () => void) => { timers.push(f); return timers.length; }, clearTimeout: () => {},
@@ -83,7 +83,7 @@ test('VENDA 1ª vez: o guia abre sozinho UMA vez por pessoa, guarda «já viu» 
   assert.equal(c.pill.clicks, 1, 'abriu o guia'); assert.deepEqual(c.gravou, ['dd-guia-visto:20']); assert.ok(c.html.hasAttribute('data-dd-vd-dica'), 'nomes à mostra');
   assert.equal(c.timers.length, 1); c.timers[0]!(); assert.equal(c.html.hasAttribute('data-dd-vd-dica'), false, 'e somem depois de alguns segundos');
   c.passa(); c.passa(); assert.equal(c.pill.clicks, 1, 'nas passadas seguintes (e nas próximas conversas) não abre de novo'); assert.equal(c.gravou.length, 1);
-  assert.equal(c.pill.getAttribute('data-dd-vd-rot'), 'O que fazer agora'); assert.equal(c.circulos['[data-dd-wa-amplo-btn]']!.getAttribute('data-dd-vd-rot'), 'Ampliar a conversa'); assert.equal(c.circulos['[data-dd-wa-reg-btn]']!.getAttribute('data-dd-vd-rot'), 'Registros automáticos');
+  assert.equal(c.pill.hasAttribute('data-dd-vd-rot'), false, 'o guia usa o nome do próprio guia («<etapa> · faltam N»), não um rótulo fixo'); assert.equal(c.circulos['[data-dd-wa-amplo-btn]']!.getAttribute('data-dd-vd-rot'), 'Ampliar a conversa'); assert.equal(c.circulos['[data-dd-wa-reg-btn]']!.getAttribute('data-dd-vd-rot'), 'Registros automáticos');
 });
 
 test('VENDA 1ª vez é POR PESSOA: quem já viu não abre; outro usuário no mesmo navegador abre uma vez; sem usuário carregado, sem localStorage ou fora de uma conversa, nada abre', () => {
@@ -101,7 +101,31 @@ test('VENDA 1ª vez é POR PESSOA: quem já viu não abre; outro usuário no mes
 });
 
 test('VENDA limpeza: ao voltar para «Atual» os nomes dos círculos e a marca de nomes à mostra saem', () => {
-  const c = cena(); c.passa(); assert.ok(c.pill.hasAttribute('data-dd-vd-rot'));
+  const c = cena(); c.passa(); const amplo = c.circulos['[data-dd-wa-amplo-btn]']!; assert.ok(amplo.hasAttribute('data-dd-vd-rot'));
   vm.runInContext('visualWap = function(){ return false; }', c.ctx); c.passa();
-  assert.equal(c.pill.hasAttribute('data-dd-vd-rot'), false); assert.equal(c.html.hasAttribute('data-dd-vd-dica'), false);
+  assert.equal(amplo.hasAttribute('data-dd-vd-rot'), false); assert.equal(c.html.hasAttribute('data-dd-vd-dica'), false);
+});
+
+// uma linha da ficha, como o Chatwoot a desenha: título «Etapa»/outro, caixa do menu suspenso com o campo de busca
+const linhaDaFicha = (titulo: string) => {
+  const pai = new No('pai-da-busca'), busca = Object.assign(new No('input'), { parentElement: pai });
+  const caixa = { querySelector: (s: string) => (s === 'input.search-input' ? busca : null) };
+  const rot = { firstChild: { nodeType: 3, nodeValue: titulo + ' ' } };
+  return { pai, linha: { querySelector: (s: string) => (s === 'h4 span' ? rot : s === '.relative.w-full' ? caixa : null) } };
+};
+
+test('VENDA menu «Etapa» da ficha: a busca do menu suspenso some SÓ na linha «Etapa» (as 11 opções cabem sem busca; ela filtraria pelo valor guardado e «Veio»/«atendimento» davam lista vazia); os outros menus da ficha seguem com a busca', () => {
+  const etapa = linhaDaFicha('Etapa'), qualif = linhaDaFicha('Qualificação'), sit = linhaDaFicha('Situação da consulta');
+  const c = cena({ linhas: [qualif.linha, etapa.linha, sit.linha] }); c.passa();
+  assert.equal(etapa.pai.hasAttribute('data-dd-vd-sem-busca'), true, 'busca do menu Etapa escondida');
+  assert.equal(qualif.pai.hasAttribute('data-dd-vd-sem-busca'), false, 'Qualificação mantém a busca'); assert.equal(sit.pai.hasAttribute('data-dd-vd-sem-busca'), false, 'Situação da consulta mantém a busca');
+  vm.runInContext('visualWap = function(){ return false; }', c.ctx); c.passa(); assert.equal(etapa.pai.hasAttribute('data-dd-vd-sem-busca'), false, 'voltar a «Atual» devolve a busca');
+});
+
+test('VENDA texto trocado com «$&», «$1» ou «$$» no nome: sai literal (o replace usa função, não padrão) e volta ao que era ao sair do modo', () => {
+  const no1 = { nodeType: 3, nodeValue: ' Agendado ', parentElement: null };
+  const etapa = linhaDaFicha('Etapa'); const c = cena({ linhas: [etapa.linha], textos: [no1] });
+  vm.runInContext('LVD.nomeDaEtapaTela = function(){ return "A$&B $1 $$"; }', c.ctx); c.passa();
+  assert.equal(no1.nodeValue, ' A$&B $1 $$ ', 'literal, com os espaços de antes');
+  vm.runInContext('visualWap = function(){ return false; }', c.ctx); c.passa(); assert.equal(no1.nodeValue, ' Agendado ');
 });

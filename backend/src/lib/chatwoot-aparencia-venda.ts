@@ -4,7 +4,7 @@
  *
  *  1. UM NOME POR ETAPA nos pedaços que são do Chatwoot (a ficha, o campo «Etapa») e no menu ☰ (as etiquetas `etapa-…` viram o nome da etapa). Os pedaços nossos (menu «Mudar a etapa», cabeçalho, chips, guia, lista do grupo)
  *     já leem a MESMA fonte (`ROTULO_DA_ETAPA`, chatwoot-etapas-molde.ts). Troca só o texto na tela: o valor guardado no cartão não muda.
- *  2. OS 4 CÍRCULOS do canto da conversa (ficha, ampliar, registros automáticos, guia) ganham um nome ao passar o mouse/focar; na 1ª vez de cada pessoa os nomes aparecem por alguns segundos.
+ *  2. OS 4 CÍRCULOS do canto da conversa (ficha, ampliar, registros automáticos, guia) ganham um nome ao passar o mouse/focar (o do guia é o do próprio guia: «<etapa> · faltam N»); na 1ª vez de cada pessoa os nomes aparecem por alguns segundos.
  *  3. O GUIA «O que fazer agora» abre sozinho na 1ª vez de cada pessoa. O «já viu» fica no localStorage deste navegador, por usuário do Chatwoot (`dd-guia-visto:<id>`); sem usuário carregado, sem localStorage
  *     ou com o botão do guia em estado desconhecido, não abre (e não gasta a 1ª vez).
  *
@@ -18,8 +18,8 @@ const J = (v: unknown): string => JSON.stringify(v);
 export const CSS_VENDA = `
 ${P} [data-dd-vd-rot]::after{content:attr(data-dd-vd-rot);position:absolute;right:calc(100% + 8px);top:50%;transform:translate(4px,-50%);height:24px;padding:0 10px;border-radius:7px;background:#233138;color:#fff;font:500 12.5px/24px var(--dd-wa-fonte);white-space:nowrap;pointer-events:none;opacity:0;transition:opacity .15s,transform .15s;box-shadow:0 2px 8px rgba(17,27,33,.25);z-index:5}
 ${P} [data-dd-vd-rot]:hover::after,${P} [data-dd-vd-rot]:focus-visible::after,${P} [data-dd-vd-rot]:has(:focus-visible)::after,${P}[data-dd-vd-dica] [data-dd-vd-rot]::after{opacity:1;transform:translate(0,-50%)}
-${P} #dd-gu.ab .pill[data-dd-vd-rot]::after{opacity:0!important}
-${P} #dd-gu .pill .dica{display:none!important}
+${P} [data-dd-vd-sem-busca]{display:none!important}
+${P}[data-dd-vd-dica] #dd-gu:not(.ab) .pill .dica{opacity:1}
 @media (prefers-reduced-motion: reduce){
 ${P} [data-dd-vd-rot]::after{transition:none}
 }
@@ -51,7 +51,8 @@ export const GLUE_VENDA_JS = String.raw`
   function vdTexto(no, novo){
     var v = String(no.nodeValue), t = v.replace(/^\s+|\s+$/g, ''); if (!t || t === novo) return;
     if (no.__vdDepois === undefined || no.__vdDepois !== v) { no.__vdAntes = v; if (vdNos.indexOf(no) < 0) vdNos.push(no); }
-    no.__vdDepois = v.replace(t, novo); no.nodeValue = no.__vdDepois;
+    // função no replace: «$&» e afins no texto nunca viram padrão de troca
+    no.__vdDepois = v.replace(t, function(){ return novo; }); no.nodeValue = no.__vdDepois;
   }
   function vdAttr(el, nome, valor){
     var antes = el.getAttribute(nome); if (antes === valor) return;
@@ -75,6 +76,9 @@ export const GLUE_VENDA_JS = String.raw`
       if (t1 !== 'Etapa') continue;
       caixa = l.querySelector('.relative.w-full') || l;
       vdNosDeTexto(caixa, function(no){ var n = LVD.nomeDaEtapaTela(no.nodeValue); if (n !== String(no.nodeValue).replace(/^\s+|\s+$/g, '')) vdTexto(no, n); });
+      // a busca do menu filtra pelo VALOR guardado, e a lista mostra o nome novo: digitar «Veio» ou «atendimento» dava lista vazia. As 11 opções cabem sem busca, então o campo some SÓ neste menu
+      // (os outros menus da ficha, Qualificação, Situação, Categoria…, seguem com a busca: a procura é só dentro desta linha «Etapa»)
+      var busca = caixa.querySelector('input.search-input'); if (busca && busca.parentElement) vdAttr(busca.parentElement, 'data-dd-vd-sem-busca', '');
     }
   }
   // 2) menu ☰: as etiquetas «etapa-…» viram o nome da etapa (a âncora é o endereço da etiqueta, não o texto)
@@ -92,8 +96,8 @@ export const GLUE_VENDA_JS = String.raw`
   var VD_CIRCULOS = [
     { sel: '.conversation-details-wrap > div.h-full.min-h-0 > div.absolute:has(.i-ph-user-bold)', rot: 'Ficha do paciente', aria: '.conversation-details-wrap > div.h-full.min-h-0 > div.absolute:has(.i-ph-user-bold) > button' },
     { sel: '[data-dd-wa-amplo-btn]', rot: 'Ampliar a conversa' },
-    { sel: '[data-dd-wa-reg-btn]', rot: 'Registros automáticos' },
-    { sel: '#dd-gu .pill', rot: 'O que fazer agora' }
+    { sel: '[data-dd-wa-reg-btn]', rot: 'Registros automáticos' }
+    // o 4º círculo (o guia) já traz o próprio nome ao passar o mouse: «<etapa> · faltam N» (guia.ts, com o nome novo da etapa); na 1ª vez ele fica à mostra junto com os outros
   ];
   function vdCirculos(){
     for (var i = 0; i < VD_CIRCULOS.length; i++) {
