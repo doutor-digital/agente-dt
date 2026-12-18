@@ -2474,7 +2474,11 @@ export async function buildAgentGraph(
           // Se a reescrita do guardrail (tom, preço corrigido…) levou o valor da consulta que a trava tinha posto, ele volta — menos quando a reescrita é de SEGURANÇA (pronto-socorro, alerta, regra clínica…).
           if (garantirOValor && !respostaFixa && !passouPorSinal && trava?.acao !== 'passar_para_equipe' && !guardrailVenceOValor(guard.triggered)) {
             const comValor = await garantirOValor(guard.text);
-            if (comValor) response.content = comValor;
+            // o grafo devolve `decision: guard.text`: o texto novo tem de ir nos dois (achado do Codex)
+            if (comValor) {
+              response.content = comValor;
+              guard.text = comValor;
+            }
           }
         }
       }
