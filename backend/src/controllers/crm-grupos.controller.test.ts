@@ -21,7 +21,13 @@ const PERFIS: Record<string, unknown> = {
   cida: { id: 5, name: 'Cida Outra', email: 'cida@exemplo.test', accounts: [{ id: 1, role: 'agent' }] },
   ana: { id: 1, name: 'Ana Gerente', email: 'ana@exemplo.test', accounts: [{ id: 1, role: 'administrator' }] },
   caio: { id: 3, name: 'Caio', email: 'caio@exemplo.test', accounts: [{ id: 9, role: 'administrator' }] },
+  // o login de TREINAMENTO: agente só da caixa 5 (vídeos). Já leu 32 grupos reais de Parauapebas por ser da conta (18/12/2026)
+  treino: { id: 20, name: 'Atendente Treinamento', email: 'treino@exemplo.test', accounts: [{ id: 1, role: 'agent' }] },
 };
+// o que o Chatwoot devolve em GET /inboxes para cada login: agente = as caixas de que é membro; administrador = todas
+const CAIXAS_DO_LOGIN: Record<string, number[]> = { bia: [2, 3, 10], cida: [2, 3, 10], ana: [2, 3, 5, 7, 10], caio: [2], treino: [5] };
+let caixasFalham = false;
+const pedidosDeCaixas: string[] = [];
 const redeProibida: string[] = [];
 globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
   const u = String(url);
@@ -118,6 +124,8 @@ beforeEach(async () => {
   C.portas.evolution = () => evo;
   C.portas.agora = () => agora;
   C.portas.pedirFoto = () => {};
+  caixasFalham = false; pedidosDeCaixas.length = 0;
+  C.portas.caixasDaPessoa = async (a) => { pedidosDeCaixas.push(a.sessao.token); if (caixasFalham) throw new Error('CRM fora'); return CAIXAS_DO_LOGIN[a.sessao.token] ?? []; };
   C.portas.importar = async (o) => { importacoes.push(o.jid); await banco.marcarImportado(o.conta, o.unidade, o.jid, new Date(agora)); return { estado: 'ok', lidas: 0, novas: 0, truncado: false }; };
   await banco.salvarGrupo({ contaId: 1, unidade: SLUG, jid: G1, nome: 'Grupo Um', participantes: 5 }, { ligado: true, por: 'Ana (1)', agora: new Date(agora - 2 * 86_400_000) });
   await banco.salvarGrupo({ contaId: 1, unidade: SLUG, jid: G2, nome: 'Grupo Dois', participantes: 7 }, { ligado: true, por: 'Ana (1)', agora: new Date(agora - 2 * 86_400_000) });
@@ -425,4 +433,32 @@ test('ARQUIVO (mídia): baixa da Evolution UMA vez e guarda; grupo não escolhid
   assert.equal(h.cab['content-type'], 'application/octet-stream', 'html nunca é servido como html');
   assert.match(h.cab['content-disposition']!, /^attachment/);
   assert.match(h.cab['content-security-policy']!, /sandbox/);
+});
+
+test('CAIXAS (segurança 18/12): o login de treinamento (agente só da caixa 5) NÃO vê grupo, mensagem, bolinha nem envia; a Evolution e o banco nem são consultados; a atendente real e a administradora seguem vendo', async () => {
+  const avisoEsperado = /Seu usuário ainda não tem acesso aos Grupos desta clínica\. Fale com o suporte da Doutor Digital\./;
+  const lista = await chamar(C.gruposListaHandler, 'treino'); assert.equal(lista.codigo, 403); assert.match(lista.corpo.error, avisoEsperado); assert.equal(lista.corpo.grupos, undefined, 'nenhum grupo na resposta');
+  const msgs = await chamar(C.gruposMensagensHandler, 'treino', {}, { conta: '1', grupo: G1 }); assert.equal(msgs.codigo, 403); assert.equal(msgs.corpo.mensagens, undefined);
+  const nl = await chamar(C.gruposNaoLidasHandler, 'treino'); assert.equal(nl.codigo, 403);
+  const env = await chamar(C.gruposEnviarHandler, 'treino', { grupo: G1, texto: 'oi' }); assert.equal(env.codigo, 403); assert.equal(evo.enviados.length, 0, 'nada saiu pelo número da clínica');
+  const lida = await chamar(C.gruposLidaHandler, 'treino', { grupo: G1 }); assert.equal(lida.codigo, 403);
+  const disp = await chamar(C.gruposDisponiveisHandler, 'treino'); assert.equal(disp.codigo, 403); assert.equal(evo.listaChamadas, 0, 'nem a lista de grupos do número foi pedida');
+  assert.deepEqual(redeProibida, []);
+  const real = await chamar(C.gruposListaHandler, 'bia'); assert.equal(real.codigo, 200); assert.equal(real.corpo.grupos.length, 2);
+  const adm = await chamar(C.gruposListaHandler, 'ana'); assert.equal(adm.codigo, 200); assert.equal(adm.corpo.grupos.length, 2);
+});
+
+test('CAIXAS: falha FECHADA — se o CRM não devolve as caixas da pessoa, nada é lido (502); a falha não fica guardada; e a lista de caixas vale 60 s por pessoa (a bolinha pergunta de poucos em poucos segundos)', async () => {
+  caixasFalham = true;
+  const r = await chamar(C.gruposListaHandler, 'bia'); assert.equal(r.codigo, 502); assert.equal(r.corpo.grupos, undefined);
+  caixasFalham = false;
+  for (let i = 0; i < 3; i++) assert.equal((await chamar(C.gruposListaHandler, 'bia')).codigo, 200);
+  assert.deepEqual(pedidosDeCaixas, ['bia', 'bia'], 'uma que falhou + uma que valeu para as três seguintes');
+  assert.equal((await chamar(C.gruposListaHandler, 'treino')).codigo, 403, 'o cache é por pessoa: o treinamento continua barrado');
+});
+
+test('CAIXAS: só a caixa do NÚMERO NÃO OFICIAL (de onde vêm os grupos) vale: quem atende só as caixas do WhatsApp oficial não lê os grupos', async () => {
+  CAIXAS_DO_LOGIN.so_oficial = [3, 10]; PERFIS.so_oficial = { id: 8, name: 'Dora', email: 'dora@exemplo.test', accounts: [{ id: 1, role: 'agent' }] };
+  const r = await chamar(C.gruposListaHandler, 'so_oficial'); assert.equal(r.codigo, 403);
+  delete CAIXAS_DO_LOGIN.so_oficial; delete PERFIS.so_oficial;
 });
