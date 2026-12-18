@@ -10,6 +10,9 @@
  * Só LÊ a tela e a loja (não grava nada; o «Desfazer» da etapa é a barra de 8 s do modo, uma só). Tudo único: o que a reaplicação deixar para trás é removido. Texto de dado só por `textContent`.
  * Cuidados: CSS escopado em `html[data-dd-wap][data-dd-wa]`, sem barra invertida, imagens só `data:`; `prefers-reduced-motion` respeitado.
  */
+import { ROTULO_DA_ETAPA } from './chatwoot-etapas-molde.js';
+
+const J = (v: unknown): string => JSON.stringify(v);
 const P = 'html[data-dd-wap][data-dd-wa]';
 const svg = (corpo: string, cor: string, larg = 2) => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='${cor}' stroke-width='${larg}' stroke-linecap='round' stroke-linejoin='round'>${corpo}</svg>`)}")`;
 const RELOGIO = '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>';
@@ -74,6 +77,8 @@ ${P} .dd-ex-trilha .p i{transition:none}
  */
 export const LOGICA_EXTRAS_JS = String.raw`
   var NCORES = 8;
+  // o nome que a pessoa lê por etapa (fonte única: chatwoot-etapas-molde.ts); o valor guardado no cartão não muda
+  var ROT_ETAPA = ${J(ROTULO_DA_ETAPA)};
   var PASSOS = [['Novo', ['', 'Novo lead']], ['Qualifica', ['Sofia qualifica', 'Esperando humano']], ['Agendou', ['Agendado', 'Confirmado']], ['Veio', ['Compareceu', 'Pós-consulta']], ['Fechou', ['Fechou']]];
   var FORA = { Perdido: 1, Frio: 1, Resgate: 1 };
   function hash(s){ var h = 0, t = String(s); for (var i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) >>> 0; return h; }
@@ -97,7 +102,7 @@ export const LOGICA_EXTRAS_JS = String.raw`
     if (FORA[e]) return { idx: -1, fora: e, rot: e };
     var idx = -1; for (var i = 0; i < PASSOS.length; i++) if (PASSOS[i][1].indexOf(e) >= 0) idx = i;
     if (idx < 0) idx = 0;
-    return { idx: idx, fora: '', rot: e === 'Confirmado' ? 'Confirmou' : e === 'Pós-consulta' ? 'Pós-consulta' : e === 'Esperando humano' ? 'Esperando a equipe' : PASSOS[idx][0] };
+    return { idx: idx, fora: '', rot: e === 'Pós-consulta' ? e : (Object.prototype.hasOwnProperty.call(ROT_ETAPA, e) ? ROT_ETAPA[e] : PASSOS[idx][0]) };
   }
   function semAcento(t){ return String(t).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''); }
   function filtrarAcoes(nomes, q){ var b = semAcento(String(q || '').trim()), r = []; for (var i = 0; i < nomes.length; i++) if (semAcento(nomes[i]).indexOf(b) >= 0) r.push(i); return r; }

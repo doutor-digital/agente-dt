@@ -43,6 +43,7 @@ ${P} [data-wap-pesq] button[data-a=sobe]{background-image:${svg("<path d='m18 15
 ${P} [data-wap-pesq] button[data-a=desce]{background-image:${svg("<path d='m6 9 6 6 6-6'/>", '#54656f')}}
 ${P} [data-wap-pesq]:not([data-tem]) :is(small,button[data-a=sobe],button[data-a=desce]){display:none!important}
 ${P} [data-wap-pesq] small{font:400 13px ${F};color:#667781;white-space:nowrap;padding:0 4px}
+${P} [data-wap-busca-esconde]{display:none!important}
 ${P} ::highlight(wap-achou){background-color:#ffe08a;color:#111b21}
 ${P} ::highlight(wap-atual){background-color:#f5a623;color:#111b21}
 `.trim();
@@ -79,9 +80,30 @@ export const LOGICA_PESQUISA_JS = String.raw`
     if (!(largLupa > 0) || !(dirConversa > esqLupa)) return '';
     return Math.round(dirConversa - esqLupa + folga) + 'px';
   }
+  // ── a PÁGINA de busca do Chatwoot (/search): textos em português correto. «8 days ago» -> «há 8 dias»; «Nenhum contatos foi encontrado para a consulta 'x'» -> «Nenhum contato encontrado para «x»» ──
+  var BUSCA_NENHUM = { contatos: 'Nenhum contato encontrado', contato: 'Nenhum contato encontrado', messagem: 'Nenhuma mensagem encontrada', mensagem: 'Nenhuma mensagem encontrada', mensagens: 'Nenhuma mensagem encontrada', conversas: 'Nenhuma conversa encontrada', conversa: 'Nenhuma conversa encontrada' };
+  function textoDaBusca(t){
+    var s = tira(t), m;
+    if ((m = s.match(/^Nenhum[a]? (\S+) foi encontrad[oa] para a consulta '(.*)'$/))) { var f = BUSCA_NENHUM[m[1].toLowerCase()]; return f ? f + ' para «' + m[2] + '»' : null; }
+    if (s === 'Messagem') return 'Mensagens';
+    return tempoRelativo(s);
+  }
+  function tempoRelativo(t){
+    var m;
+    if (/^just now$/i.test(t)) return 'agora';
+    if (/^a few seconds ago$/i.test(t)) return 'há instantes';
+    if ((m = t.match(/^(a|an|\d+) (second|minute|hour|day|week|month|year)s? ago$/i))) {
+      var n = /^an?$/i.test(m[1]) ? 1 : Number(m[1]);
+      var u = { second: ['segundo', 'segundos'], minute: ['minuto', 'minutos'], hour: ['hora', 'horas'], day: ['dia', 'dias'], week: ['semana', 'semanas'], month: ['mês', 'meses'], year: ['ano', 'anos'] }[m[2].toLowerCase()];
+      return 'há ' + n + ' ' + (n === 1 ? u[0] : u[1]);
+    }
+    if (/^yesterday$/i.test(t)) return 'ontem';
+    if (/^today$/i.test(t)) return 'hoje';
+    return null;
+  }
   function volta(i, n){ return n > 0 ? ((i % n) + n) % n : -1; }
   function rotuloAchado(i, n, tem){ return n > 0 ? (i + 1) + ' de ' + n : (tem ? 'nada' : ''); }
-  return { tira: tira, semAcento: semAcento, acharTrechos: acharTrechos, ondeCai: ondeCai, direitaBarra: direitaBarra, volta: volta, rotuloAchado: rotuloAchado };
+  return { textoDaBusca: textoDaBusca, tira: tira, semAcento: semAcento, acharTrechos: acharTrechos, ondeCai: ondeCai, direitaBarra: direitaBarra, volta: volta, rotuloAchado: rotuloAchado };
 `;
 
 /**
@@ -206,7 +228,34 @@ export const GLUE_PESQUISA_JS = String.raw`
     if (v) w.style.setProperty('--dd-wa-lupa-dir', v); else w.style.removeProperty('--dd-wa-lupa-dir');
     return true;
   }
+  // ── a página de busca (/search): troca o texto em inglês/errado e esconde a aba e a seção «Artigos» (a central de ajuda não serve para achar paciente). Só texto e atributo; o que mudou volta ao que era ao sair do modo ──
+  var psBuscaNos = [];
+  function psEhBusca(){ return /\/search(\/|$|\?)/.test(String(location.pathname)); }
+  function psBuscaTrocar(){
+    var raiz = document.querySelector('main') || document.body, w = document.createTreeWalker(raiz, NodeFilter.SHOW_TEXT, null), n, l = [], i;
+    while ((n = w.nextNode())) { if (n.parentElement && /^(SCRIPT|STYLE|NOSCRIPT)$/.test(n.parentElement.tagName)) continue; if (LP.tira(n.nodeValue)) l.push(n); }
+    for (i = 0; i < l.length; i++) {
+      var v = String(l[i].nodeValue), novo = LP.textoDaBusca(v); if (novo === null || LP.tira(v) === novo) continue;
+      if (l[i].__psDepois === undefined || l[i].__psDepois !== v) { l[i].__psAntes = v; if (psBuscaNos.indexOf(l[i]) < 0) psBuscaNos.push(l[i]); }
+      l[i].__psDepois = v.replace(LP.tira(v), novo); l[i].nodeValue = l[i].__psDepois;
+    }
+    // a aba «Artigos» (a última da faixa) e a seção «Artigos» dos resultados
+    var abas = document.querySelectorAll('main button');
+    for (i = 0; i < abas.length; i++) {
+      if (LP.tira(abas[i].textContent) !== 'Artigos') continue;
+      var irmaos = [], k, f = abas[i].parentElement ? abas[i].parentElement.children : []; for (k = 0; k < f.length; k++) if (f[k].tagName === 'BUTTON') irmaos.push(f[k]);
+      if (irmaos[irmaos.length - 1] !== abas[i]) continue;
+      psFlag(abas[i], 'data-wap-busca-esconde', true); var ant = abas[i].previousElementSibling; if (ant && !LP.tira(ant.textContent)) psFlag(ant, 'data-wap-busca-esconde', true);
+    }
+    var secoes = document.querySelectorAll('main section');
+    for (i = 0; i < secoes.length; i++) { var h = secoes[i].querySelector(':scope > div h3'); if (h && LP.tira(h.textContent) === 'Artigos') psFlag(secoes[i], 'data-wap-busca-esconde', true); }
+  }
+  function psBuscaDesfaz(){
+    for (var i = 0; i < psBuscaNos.length; i++) { var no = psBuscaNos[i]; if (no.__psAntes !== undefined && no.nodeValue === no.__psDepois) no.nodeValue = no.__psAntes; no.__psAntes = undefined; no.__psDepois = undefined; }
+    psBuscaNos = []; psTodos('[data-wap-busca-esconde]', function(e){ e.removeAttribute('data-wap-busca-esconde'); });
+  }
   function limparPesquisa(){
+    try { psBuscaDesfaz(); } catch (e) {}
     psFechaPesquisa(false); psTodos('[data-wap-lupa],[data-wap-bt=pesq]', psTira);
     psTodos('.conversation-details-wrap', function(w){ if (w.style && w.style.removeProperty) w.style.removeProperty('--dd-wa-lupa-dir'); });
     pq.conv = null;
@@ -216,6 +265,7 @@ export const GLUE_PESQUISA_JS = String.raw`
     psAtivo = true;
     var mudou = false;
     try { psLupa(); } catch (e) {}
+    try { if (psEhBusca()) psBuscaTrocar(); else if (psBuscaNos.length) psBuscaDesfaz(); } catch (e) {}
     try { mudou = psBarra(); } catch (e) {}
     var id = psConvId(); if (id !== pq.conv) { pq.conv = id; try { psFechaPesquisa(false); } catch (e) {} }
     try { // pesquisa aberta e chegou mensagem (ou a transcrição entrou no balão): refaz a busca sem esperar a próxima tecla

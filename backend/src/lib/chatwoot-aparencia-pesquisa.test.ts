@@ -17,7 +17,19 @@ type Trecho = { ini: number; fim: number };
 const L = new Function(`return (function(){${LOGICA_PESQUISA_JS}})()`)() as {
   tira(t: unknown): string; semAcento(s: unknown): string; acharTrechos(t: unknown, q: unknown): Trecho[]; volta(i: number, n: number): number; rotuloAchado(i: number, n: number, tem: boolean): string;
   ondeCai(p: Array<{ ini: number; len: number; real: boolean }>, ini: number, fim: number): { a: number; ao: number; b: number; bo: number } | null;
+  textoDaBusca(t: unknown): string | null;
 };
+
+test('PESQUISA página de busca: textos do Chatwoot em português correto («8 days ago» vira «há 8 dias»; «Nenhum messagem» vira «Nenhuma mensagem»)', () => {
+  assert.equal(L.textoDaBusca("Nenhum contatos foi encontrado para a consulta 'Paulo'"), 'Nenhum contato encontrado para «Paulo»');
+  assert.equal(L.textoDaBusca("Nenhum messagem foi encontrado para a consulta 'Paulo'"), 'Nenhuma mensagem encontrada para «Paulo»');
+  assert.equal(L.textoDaBusca("Nenhuma conversas foi encontrada para a consulta 'a b'"), 'Nenhuma conversa encontrada para «a b»');
+  assert.equal(L.textoDaBusca('Messagem'), 'Mensagens');
+  assert.equal(L.textoDaBusca('8 days ago'), 'há 8 dias'); assert.equal(L.textoDaBusca('a day ago'), 'há 1 dia'); assert.equal(L.textoDaBusca('an hour ago'), 'há 1 hora'); assert.equal(L.textoDaBusca('3 months ago'), 'há 3 meses');
+  assert.equal(L.textoDaBusca('just now'), 'agora'); assert.equal(L.textoDaBusca('yesterday'), 'ontem');
+  // o que não é do Chatwoot em inglês fica como está (null = não mexe); nome de paciente com «ago» ou «Nenhum» dentro não é tocado
+  for (const t of ['Paulo (teste)', 'Conversas (1)', 'Nenhum contato', 'Ana ago', '2 days', '']) assert.equal(L.textoDaBusca(t), null, t);
+});
 
 test('PESQUISA sem acento e sem caixa: «avaliacao» acha «AVALIAÇÃO», e os índices são os do texto ORIGINAL', () => {
   assert.equal(L.semAcento('Ação'), 'acao'); assert.equal(L.semAcento('İstanbul'), 'istanbul'); assert.equal(L.semAcento(null), '');
