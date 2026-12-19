@@ -425,6 +425,9 @@ const ROTAS_DO_BOTAO: Readonly<Record<string, readonly string[]>> = {
   '/api/public/agendar/dados': ['GET'],
   '/api/public/agendar/horarios': ['GET'],
   '/api/public/agendar': ['POST'],
+  // o SINO de avisos (menu.js, chatwoot-sino-avisos.ts): a lista da pessoa e o «lido», com o login de quem está na tela
+  '/api/public/avisos': ['GET'],
+  '/api/public/avisos/lido': ['POST'],
 };
 
 /**

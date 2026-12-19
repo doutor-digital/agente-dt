@@ -83,6 +83,31 @@ export const UNIDADES_FORA_DAS_FALTAS: readonly string[] = ['doutor-hernia-caxia
 export const UNIDADES_SEM_TRAVA_DE_REEMBOLSO: readonly string[] = ['doutor-hernia-caxias', 'doutor-hernia-petropolis'];
 
 /**
+ * As 9 unidades da Suzanne e as gêmeas `-resgate` delas (a regra da clínica vale na gêmea). FORA, de propósito: Salto e Tatuí (regra própria da Dra. Luana) e as
+ * outras clínicas. É a trava de verdade: o catálogo (`automacoes.ts`) usa a mesma lista para a tela mostrar «fora».
+ */
+export const UNIDADES_DA_REGRA_DE_PRECO: readonly string[] = [
+  'doutor-hernia-acailandia',
+  'doutor-hernia-araguaina',
+  'doutor-hernia-balsas',
+  'doutor-hernia-canaa',
+  'doutor-hernia-imperatriz',
+  'doutor-hernia-maraba',
+  'doutor-hernia-parauapebas',
+  'doutor-hernia-porto',
+  'doutor-hernia-rioverde',
+  'acailandia-resgate',
+  'araguaina-resgate',
+  'balsas-resgate',
+  'canaa-resgate',
+  'imperatriz-resgate',
+  'maraba-resgate',
+  'parauapebas-resgate',
+  'porto-resgate',
+];
+
+
+/**
  * Caxias e Petrópolis ficam fora da regra «a equipe entrou» (veto do João, 15/12/2026: não mexer). Lista PRÓPRIA — o código recusa mesmo com `*` ou linha
  * gravada (`regraDaEquipe`, equipe-entrou.ts) e a tela mostra «fora».
  */
@@ -534,6 +559,36 @@ export const AUTOMACOES: readonly Automacao[] = [
     exigeSecoAntes: true,
     quandoVazio: 'desligado',
     arquivo: 'src/lib/crm-demora/ciclo.ts',
+  },
+  {
+    id: 'chatwoot-passagem-aviso-paciente',
+    chave: 'AVISO_PASSAGEM_PACIENTE_SLUGS',
+    nome: 'Quando a Sofia passa a conversa com a clínica fechada: dizer ao paciente quando a equipe volta',
+    resumo: 'Se a Sofia passa a conversa à equipe com a clínica fechada, o paciente recebe uma frase dizendo quando ela volta.',
+    oQueFaz:
+      'Em QUALQUER passagem da Sofia à equipe no CRM (ela pede atendente, agenda ou Pix com problema, valor fora da tabela, horário que diverge, paciente em tratamento…), se a clínica está FECHADA agora (noite, fim de semana ou feriado nacional), manda UMA mensagem ao paciente: «Já passei a sua conversa para a nossa equipe. Hoje é domingo e a clínica está fechada. A equipe volta a responder na segunda-feira (14/12), a partir das 6h30. Obrigada pela paciência! 🙏». Com a clínica aberta não manda nada. Uma vez por passagem: conversa que já estava passada não recebe de novo.',
+    pegadinha:
+      'NASCE DESLIGADA em toda unidade; comece em «Só no papel» (a tela mostra «mandaria» com o texto pronto). O horário vem SÓ do expediente da equipe cadastrado na unidade («business_hours_expediente», com o horário comercial ligado): unidade sem ele NÃO manda nada, porque a agenda tem horário padrão e a janela antiga é a da IA, não a da clínica — nunca se inventa horário. Feriado nacional fecha. A mensagem leva a mesma marca da mensagem de espera da demora: o CRM a rotula «mensagem automática» e ela NÃO conta como resposta da equipe (o alerta de «ninguém respondeu» continua valendo). É mensagem nova a paciente: só vale com a janela de 24 h do WhatsApp aberta (paciente que acabou de escrever). Falhar aqui nunca impede a passagem.',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/chatwoot-aviso-passagem.ts',
+  },
+  {
+    id: 'chatwoot-passagem-aviso-grupo',
+    chave: 'AVISO_PASSAGEM_GRUPO_SLUGS',
+    nome: 'Quando a Sofia passa a conversa à equipe: avisar no grupo de WhatsApp da clínica',
+    resumo: 'A cada conversa que a Sofia passa à equipe, o grupo de WhatsApp da clínica recebe nome, pedido e o link da conversa.',
+    oQueFaz:
+      'Em QUALQUER passagem da Sofia à equipe no CRM, manda UMA mensagem ao grupo de WhatsApp da unidade: «🙋 Sofia passou uma conversa para a equipe — Paciente: nome — Pedido: o motivo da passagem em uma linha — Conversa: link do Atende». Com a clínica fechada (expediente cadastrado) acrescenta «fica para quando abrirem (segunda-feira (14/12), a partir das 6h30)». Uma vez por passagem: conversa que já estava passada não avisa de novo.',
+    pegadinha:
+      'NASCE DESLIGADA em toda unidade; comece em «Só no papel» (mostra «alertaria» com o texto pronto, ou «SEM grupo configurado»). O DESTINO é o mesmo do alerta «Sofia parou»: o grupo de AVISO_CLINICA_AGENDAMENTO_DESTINOS (pela instância do aviso de agendamento) e, sem ele, o grupo da demora (CRM_DEMORA_GRUPOS, pelo canal dos alertas); unidade sem nenhum dos dois NÃO manda nada (diz no log). Nenhuma variável nova de destino. Sem teto por hora: é uma mensagem por passagem, e conversa passada não repete. O pedido é o motivo gravado na nota privada (até 160 caracteres), sem telefone. Falhar aqui nunca impede a passagem.',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/chatwoot-aviso-passagem.ts',
   },
   // ── AVISOS PELO CONTEÚDO DA MENSAGEM DO PACIENTE (quatro chaves, bloco contíguo; código em src/lib/crm-avisos-conteudo/) ──
   // Comum às quatro: NASCEM DESLIGADAS NA REDE (só a Doutor Digital liga, pelo console: a tela Robôs da clínica não as mostra nem muda). Em «só no papel» decidem tudo e só anotam
@@ -2719,6 +2774,21 @@ export const AUTOMACOES: readonly Automacao[] = [
     quandoVazio: 'desligado',
     arquivo: 'src/agent/explicar-consulta.ts',
     foraDasUnidades: UNIDADES_SEM_TRAVA_DE_REEMBOLSO,
+  },
+  {
+    id: 'preco-depois-da-dor',
+    chave: 'PRECO_DEPOIS_DA_DOR_SLUGS',
+    nome: 'Valor da consulta depois da dor (regra da Suzanne)',
+    resumo: 'Quem já contou a dor, ou pergunta o valor pela 2ª vez, recebe o valor da consulta na hora, com dois horários.',
+    oQueFaz:
+      'Regra da Suzanne (18/12): quem pergunta o valor da consulta SEM ter contado o que sente ouve uma pergunta sobre a dor (1ª vez); quem JÁ contou a dor, OU pergunta o valor pela 2ª vez, OU diz que só quer o valor/não quer contar, recebe o valor NA HORA, na mesma mensagem, com 2 horários reais. O texto sozinho não segura (Salto e Tatuí têm as lições e seguram 24 de 43; as 9 da Suzanne seguraram 61 de 131 depois da dor), então o código confere a resposta pronta ANTES de enviar: se o paciente pediu o valor da CONSULTA nesta mensagem, a condição acima vale e a resposta não tem «R$», a Sofia refaz UMA vez com a instrução de dizer o valor da unidade (das fontes) e de oferecer 2 horários da agenda (consultando-a se preciso). «Já contou a dor» = queixa gravada no cartão (dado estruturado) ou fala anterior do paciente com assunto clínico; a fala da própria rajada do pedido não conta (primeiro contato «de cara»). Valor do TRATAMENTO/sessões nunca dispara. Kommo (agent/graph.ts) e CRM (lib/chatwoot-trava-preco.ts). Cada vez que age deixa UM passo no rastro «💲 Valor da consulta depois da dor» (sem texto de paciente): contar por título.',
+    pegadinha:
+      'Se a refeita TAMBÉM vier sem o valor (medido na bateria de 18/12 com o texto novo: Balsas e Marabá ainda seguraram), o CÓDIGO põe a frase do valor da unidade (a das fontes, a mesma do bloco do 2º pedido) ANTES da resposta que já ia sair: o valor é o das fontes, nunca inventado, e o paciente não fica sem resposta. Efeito colateral: a frase da Sofia que vem depois pode soar como «mas antes me conta…» logo após o valor. Fontes sem os dois valores claros: sai a resposta original. O passo no rastro diz qual caminho foi. Em «só no papel» NÃO há 2ª chamada ao modelo nem frase posta: só o passo «SECO: … seria refeita» (e uma linha em «só no papel» no CRM). O texto da regra (lição «unidade» igual nas 9) precisa estar aplicado: sem ele o modelo recebe a ordem do código e a lição contrária (Rio Verde: «nunca segure o preço»). Só vale nas 9 unidades da Suzanne e nas gêmeas -resgate; Salto, Tatuí e as outras clínicas nunca (o código recusa mesmo com linha gravada).',
+    risco: 'comportamento',
+    temSeco: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/agent/preco-depois-da-dor.ts',
+    soNasUnidades: UNIDADES_DA_REGRA_DE_PRECO,
   },
   {
     id: 'frase-repetida',

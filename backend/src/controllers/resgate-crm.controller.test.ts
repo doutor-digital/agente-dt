@@ -21,12 +21,23 @@ const PERFIS: Record<string, unknown> = {
   agente: { id: 2, name: 'Bia Atendente', email: 'bia@exemplo.test', accounts: [{ id: 1, role: 'agent' }] },
   admin: { id: 1, name: 'Ana Admin', email: 'ana@exemplo.test', accounts: [{ id: 1, role: 'administrator' }] },
   outraConta: { id: 3, name: 'Caio', email: 'caio@exemplo.test', accounts: [{ id: 9, role: 'administrator' }] },
+  // o login de TREINAMENTO: agente só da caixa 5 (vídeos). Já leu 829 pacientes de Parauapebas por ser da conta (18/12/2026)
+  treino: { id: 20, name: 'Atendente Treinamento', email: 'treino@exemplo.test', accounts: [{ id: 1, role: 'agent' }] },
 };
+// o que o Chatwoot devolve em GET /inboxes para cada login: agente = as caixas de que é membro; administrador = todas
+const CAIXAS_DO_LOGIN: Record<string, number[]> = { agente: [2, 3, 10], admin: [2, 3, 5, 7, 10], treino: [5], outraConta: [2] };
+let inboxesFalha = false;
+const pedidosDeInboxes: string[] = [];
 globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
   const u = String(url);
   const headers = (init?.headers ?? {}) as Record<string, string>;
   const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status });
   if (u.endsWith('/api/v1/profile')) return PERFIS[headers['access-token'] ?? ''] ? json(PERFIS[headers['access-token']!]) : json({}, 401);
+  if (u.endsWith('/inboxes')) {
+    pedidosDeInboxes.push(headers['access-token'] ?? '');
+    if (inboxesFalha) return json({}, 500);
+    return json({ payload: (CAIXAS_DO_LOGIN[headers['access-token'] ?? ''] ?? []).map((id) => ({ id })) });
+  }
   return json({ payload: [] });
 }) as typeof fetch;
 
@@ -89,6 +100,8 @@ beforeEach(() => {
   aplicarConfigs([SEMENTE_PARAUAPEBAS]);
   process.env.CHATWOOT_RESGATE_TELA_SLUGS = SLUG; // LIGADA nesta unidade
   rhIndisponivel = false;
+  inboxesFalha = false;
+  pedidosDeInboxes.length = 0;
   falhaNaGravacao = null;
   leituras.length = 0;
   gravadas.length = 0;
@@ -498,4 +511,46 @@ test('a página guarda o pendente ao receber «incerto»/queda de rede, confere 
   assert.ok(js.includes('resolvePend(); }') || js.includes('ERRO = null; resolvePend();'), 'confere a cada carga');
   assert.ok(js.includes('V.pendA[pend.k] = pend') && js.includes('pend.t = Date.now()'));
   assert.ok(js.includes('if (V.avisoInc) { var ai = el(') && js.indexOf('if (V.avisoInc)') < js.indexOf('if (V.aviso) {'), 'aviso de incerteza no topo, antes do aviso de sucesso');
+});
+
+test('CAIXAS (segurança 18/12): o login de treinamento (agente só da caixa 5) NÃO lê a lista nem grava ação nem lead; nada vai ao RH; a atendente real e a administradora seguem lendo', async () => {
+  const lista = resp(); await C.resgateLerHandler(pedido('treino'), asRes(lista));
+  assert.equal(lista.codigo, 403); assert.equal(lista.corpo.semPermissao, true); assert.match(lista.corpo.error, /Seu usuário ainda não tem acesso ao Resgate desta clínica\. Fale com o suporte da Doutor Digital\./);
+  assert.equal(lista.corpo.leads, undefined, 'nenhum paciente na resposta');
+  const acao = resp(); await C.resgateAcaoHandler(pedido('treino', { k: '1', resultado: 'agendou' }), asRes(acao)); assert.equal(acao.codigo, 403);
+  const lead = resp(); await C.resgateLeadHandler(pedido('treino', { nome: 'Fulano' }), asRes(lead)); assert.equal(lead.codigo, 403);
+  assert.equal(leituras.length, 0, 'o RH nem foi consultado'); assert.equal(gravadas.length, 0);
+  const real = resp(); await C.resgateLerHandler(pedido('agente'), asRes(real)); assert.equal(real.codigo, 200); assert.equal(real.corpo.leads.length, 2);
+  const adm = resp(); await C.resgateLerHandler(pedido('admin'), asRes(adm)); assert.equal(adm.codigo, 200); assert.equal(adm.corpo.leads.length, 2);
+});
+
+test('CAIXAS: falha FECHADA — se o CRM não devolve as caixas da pessoa, nada é lido (502), e a falha não fica guardada; com a lista de volta a tela abre', async () => {
+  inboxesFalha = true;
+  const r = resp(); await C.resgateLerHandler(pedido('agente'), asRes(r));
+  assert.equal(r.codigo, 502); assert.equal(r.corpo.leads, undefined); assert.equal(leituras.length, 0);
+  inboxesFalha = false;
+  const ok = resp(); await C.resgateLerHandler(pedido('agente'), asRes(ok)); assert.equal(ok.codigo, 200);
+});
+
+test('CAIXAS: a lista de caixas da pessoa vale 60 s (uma só ida ao CRM por pessoa) e é POR PESSOA: o treinamento continua barrado depois de a atendente ter aberto', async () => {
+  for (let i = 0; i < 3; i++) { const r = resp(); await C.resgateLerHandler(pedido('agente'), asRes(r)); assert.equal(r.codigo, 200); }
+  assert.deepEqual(pedidosDeInboxes, ['agente'], 'uma consulta de caixas');
+  const t = resp(); await C.resgateLerHandler(pedido('treino'), asRes(t)); assert.equal(t.codigo, 403);
+  assert.deepEqual(pedidosDeInboxes, ['agente', 'treino']);
+});
+
+test('CAIXAS: quem atende só a caixa 10 (0153 de anúncios, com lista de automações e por isso fora de CAIXAS_REGUA) lê o Resgate; caixa de outra unidade ou só a de treinamento não', async () => {
+  aplicarConfigs([{ ...SEMENTE_PARAUAPEBAS, caixas: [...SEMENTE_PARAUAPEBAS.caixas, { id: 10, tipo: 'cloud', automacoes: ['chatwoot-capi'] }] }]);
+  CAIXAS_DO_LOGIN.so_anuncios = [10]; PERFIS.so_anuncios = { id: 8, name: 'Dora', email: 'dora@exemplo.test', accounts: [{ id: 1, role: 'agent' }] };
+  const r = resp(); await C.resgateLerHandler(pedido('so_anuncios'), asRes(r)); assert.equal(r.codigo, 200);
+  CAIXAS_DO_LOGIN.de_fora = [5, 11]; PERFIS.de_fora = { id: 9, name: 'Edu', email: 'edu@exemplo.test', accounts: [{ id: 1, role: 'agent' }] };
+  const f = resp(); await C.resgateLerHandler(pedido('de_fora'), asRes(f)); assert.equal(f.codigo, 403);
+  for (const k of ['so_anuncios', 'de_fora']) { delete CAIXAS_DO_LOGIN[k]; delete PERFIS[k]; }
+});
+
+test('CAIXAS: unidade sem nenhuma caixa cadastrada não deixa ninguém passar (não chuto) — nem a administradora; a conta com a chave desligada segue 404 antes de qualquer conferência de caixa', async () => {
+  aplicarConfigs([{ ...SEMENTE_PARAUAPEBAS, caixas: [] }]);
+  const r = resp(); await C.resgateLerHandler(pedido('admin'), asRes(r)); assert.equal(r.codigo, 403); assert.equal(leituras.length, 0);
+  aplicarConfigs([SEMENTE_PARAUAPEBAS]); process.env.CHATWOOT_RESGATE_TELA_SLUGS = '';
+  const d = resp(); await C.resgateLerHandler(pedido('treino'), asRes(d)); assert.equal(d.codigo, 404); assert.equal(pedidosDeInboxes.length, 0);
 });

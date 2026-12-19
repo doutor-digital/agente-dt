@@ -900,6 +900,47 @@ export function fraseDePrecoComSinal(s: SinalDaUnidade): string {
 }
 
 /**
+ * Os valores que contam como «o valor da consulta» desta unidade (das fontes): no dia, antecipado e, com sinal, o preço com sinal. Vazio quando as fontes não dão os dois
+ * valores com segurança (aí quem usa aceita qualquer «R$ N»). `oferta`: o texto da oferta da campanha vigente, cujos «R$ N» também valem.
+ */
+export function valoresDaConsulta(unit: Unit, oferta?: string | null): number[] {
+  const precos = precosDaConsulta(unit);
+  if (!precos) return [];
+  const valores = [precos.noDia, precos.antecipado];
+  // taxa de reserva (Boa Vista, Petrópolis): o total é a soma da parte antecipada com a do dia (mesma conta de `fraseDoValorDaConsulta`)
+  if (unit.spineBookingRequiresPayment) valores.push(precos.antecipado + precos.noDia);
+  const sinal = sinalDaUnidade(unit);
+  if (sinal) valores.push(sinal.noDia, sinal.comSinal);
+  // só o que cabe como preço de consulta: um «R$ 2.000» da oferta (tratamento, «a partir de») e um «sinal de R$ 50» não são o valor da consulta
+  const texto = oferta ?? '';
+  for (const m of texto.matchAll(/R\$\s*(\d[\d.]*(?:,\d{1,2})?)/gi)) {
+    const idx = m.index ?? 0;
+    const antes = texto.slice(Math.max(0, idx - 24), idx);
+    const depois = texto.slice(idx + m[0].length, idx + m[0].length + 18);
+    if (/(?:sinal|entrada|taxa|reserva)[^.;]{0,16}$/i.test(antes) || /^\s*(?:de\s+|como\s+)?(?:sinal|entrada|taxa|reserva)/i.test(depois)) continue;
+    const bruto = m[1];
+    const n = /^\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?$/.test(bruto) ? Number(bruto.replace(/\./g, '').replace(',', '.')) : Number(bruto.replace(',', '.'));
+    if (Number.isFinite(n) && n > 0 && n <= precos.noDia) valores.push(n);
+  }
+  return valores;
+}
+
+/**
+ * O valor da consulta já em frase («R$ 350 no dia, ou R$ 250 pagando antes no Pix»), lido das fontes da unidade. Nulo quando as fontes não dão os dois
+ * valores com segurança: quem usa manda dizer o valor das fontes, sem número escrito aqui. É a MESMA frase do bloco `<preco_insistido>` e da trava
+ * `preco-depois-da-dor` (uma conta só, para as duas nunca divergirem).
+ */
+export function fraseDoValorDaConsulta(unit: Unit): string | null {
+  const precos = precosDaConsulta(unit);
+  if (!precos) return null;
+  if (unit.spineBookingRequiresPayment) {
+    return `R$ ${fmtBRL(precos.antecipado + precos.noDia)} no total: R$ ${fmtBRL(precos.antecipado)} antecipado no Pix (garante o horário) + R$ ${fmtBRL(precos.noDia)} no dia`;
+  }
+  const sinalDoPreco = sinalDaUnidade(unit);
+  return sinalDoPreco ? fraseDePrecoComSinal(sinalDoPreco) : `R$ ${fmtBRL(precos.noDia)} no dia, ou R$ ${fmtBRL(precos.antecipado)} pagando antes no Pix`;
+}
+
+/**
  * Como a confirmação trata o pagamento quando a chave está ligada (decisão do João de 27/11: tira só a pergunta de ANTES; o desconto continua):
  *  - 'sinal': unidade com sinal por Pix — a oferta do sinal vem DEPOIS de marcar (a ferramenta manda);
  *  - 'chave': chave Pix fixa + os dois preços — a oferta do ANTECIPADO vem depois de marcar; o prompt segue a forma DITA (Pix = chave e valor; dia = valor do dia);
@@ -2410,15 +2451,7 @@ function blocosDoHistorico(
   // Só quando a ficha dá o valor da CONSULTA sem ambiguidade (os dois valores, antecipado e no dia). Com R$ solto nas
   // fontes, mandar "dizer o valor agora" sem o número certo convidaria a inventar ou trocar o valor (achado do Codex,
   // 21/10): essas unidades ficam com a regra de PREÇO do prompt.
-  const precos = precosDaConsulta(unit);
-  const sinalDoPreco = sinalDaUnidade(unit);
-  const frase = !precos
-    ? null
-    : unit.spineBookingRequiresPayment
-      ? `R$ ${fmtBRL(precos.antecipado + precos.noDia)} no total: R$ ${fmtBRL(precos.antecipado)} antecipado no Pix (garante o horário) + R$ ${fmtBRL(precos.noDia)} no dia`
-      : sinalDoPreco
-        ? fraseDePrecoComSinal(sinalDoPreco)
-        : `R$ ${fmtBRL(precos.noDia)} no dia, ou R$ ${fmtBRL(precos.antecipado)} pagando antes no Pix`;
+  const frase = fraseDoValorDaConsulta(unit);
   if (frase) {
     const preco = renderPrecoInsistido(historico, { frase });
     if (preco) blocos.push(preco);

@@ -80,7 +80,7 @@ export function itensDaLista(conversas: readonly ConversaDaLista[], o: { mapa: M
   return itens.sort((a, b) => ordem(a.papel) - ordem(b.papel) || b.conversa - a.conversa);
 }
 
-/** O nome da etapa como a clínica a lê: o do molde («Agendou», «Esperando a equipe»…) ou, em conta com nomes próprios, o nome dela. */
+/** O nome da etapa como a clínica a lê: o do molde («Agendou», «Esperando atendimento»…) ou, em conta com nomes próprios, o nome dela. */
 export function rotuloDaEtapaNaLista(mapa: MapaDeEtapas, papel: string): string {
   if (!ehMolde(mapa)) return nomeParaGravar(mapa, papel) ?? papel;
   for (const g of ETAPAS_GRUPOS) for (const e of g.itens) if (e.grava === papel) return e.rot;

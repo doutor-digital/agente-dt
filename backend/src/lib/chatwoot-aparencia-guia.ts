@@ -7,7 +7,7 @@
  * GRAVA DE VERDADE, só com o clique/escolha da pessoa, pelo caminho do modo (`gravarAtributos`: lê a conversa, junta, POST `custom_attributes`; o contato, só a «Origem», GET + PUT mesclando).
  * Cada gravação oferece «Desfazer» por 8 s (a mesma barra única do modo: nunca há duas). Nada grava sozinho.
  *
- * TRAVA: no menu «Etapa», escolher uma etapa que exige campos (Agendou, Confirmou, Pós-consulta, Fechou, Frio, Resgate, Esperando a equipe, Perdido; a lista está em chatwoot-etapa-exige.ts, a única fonte) com campo GRAVADO faltando não passa: o cartão abre pedindo o que falta e o botão
+ * TRAVA: no menu «Etapa», escolher uma etapa que exige campos (Agendou, Confirmou, Pós-consulta, Fechou, Frio, Resgate, Esperando atendimento, Perdido; a lista está em chatwoot-etapa-exige.ts, a única fonte) com campo GRAVADO faltando não passa: o cartão abre pedindo o que falta e o botão
  * «Mudar para …» só liga com tudo preenchido. Aí os campos e a etapa (e a situação da consulta que a etapa marca sozinha, só se o CRM tem essa opção) vão num POST SÓ: data solta não dispara a régua.
  * «Fechou» NÃO marca «Fechou tratamento» sozinha: isso viraria Purchase na Meta pela CAPI e compra falsa não tem desfazer (decisão da coordenação em 11/12; o João decide de manhã).
  * Sem as definições dos atributos lidas (falha de rede) a trava NÃO segura nada: o menu segue como sempre foi. Campo que o CRM da conta não tem não é exigido.
@@ -131,7 +131,13 @@ export const LOGICA_GUIA_JS = String.raw`
     Fechou: { faz: 'Fechou o tratamento. O programa vai na mensagem de boas-vindas.', extras: [], prox: null },
     Resgate: { faz: 'Voltar a chamar: até 3 ligações, em dias diferentes, antes de Perdido.', extras: [['ligacoes', true], ['motivo_espera', true]], prox: ['Agendado', 'se o paciente marcar'] },
     Frio: { faz: 'Sem interesse agora. Anote o motivo e quando voltar a falar.', extras: [['retomar_em', true]], prox: ['Resgate', 'no dia de voltar a falar'] },
-    Perdido: { faz: 'Perdido. Anote o motivo e as ligações (3, salvo os motivos em que não há quem ligar).', extras: [], prox: null }
+    Perdido: { faz: 'Perdido. Anote o motivo e as ligações (3, salvo os motivos em que não há quem ligar).', extras: [], prox: null },
+    // o funil TRATAMENTO (etapa_tratamento): conversa que já fechou. Sem campos e SEM «Próximo»: o botão do guia grava a etapa COMERCIAL (o atributo etapa), e quem muda a etapa do tratamento é o menu «Etapa» (conversa 2843, 18/12/2026:
+    // o cabeçalho dizia «Em tratamento» e o guia «Novo lead» porque só lia o atributo etapa)
+    Entrada: { faz: 'Fechou o tratamento e vai começar. Combine a 1ª sessão.', extras: [], prox: null },
+    'Em tratamento': { faz: 'Fazendo as sessões. A etapa do tratamento muda pelo botão «Etapa», no alto da conversa.', extras: [], prox: null },
+    Alta: { faz: 'Terminou o tratamento. A régua cuida do retorno.', extras: [], prox: null },
+    'Tratamento cancelado': { faz: 'Parou o tratamento e não volta.', extras: [], prox: null }
   };
   (function(){ for (var e in GUIA) if (Object.prototype.hasOwnProperty.call(GUIA, e)) { var rq = Object.prototype.hasOwnProperty.call(EXIGE, e) ? EXIGE[e] : [], c = [], i; for (i = 0; i < rq.length; i++) c.push([rq[i], false]); GUIA[e].campos = c.concat(GUIA[e].extras || []); } })();
   var REQ = EXIGE;
@@ -198,7 +204,7 @@ export const LOGICA_GUIA_JS = String.raw`
 `;
 
 /**
- * A cola com o DOM. Entra no MESMO bloco do modo, por isso usa `conversa()`, `chatComSobre()`, `etapaAtual()`, `nomeDaEtapa()`, `carregarDefs()`, `defsCw`, `cwApi()`, `gravarAtributos()`,
+ * A cola com o DOM. Entra no MESMO bloco do modo, por isso usa `conversa()`, `chatComSobre()`, `etapaAtual()`, `emTratamento()`, `etapaDoTrat()`, `nomeDaEtapa()`, `carregarDefs()`, `defsCw`, `cwApi()`, `gravarAtributos()`,
  * `mostrarDesfazer()`, `mostrarAviso()`, `salvando`, `fecharEtapa()`, `telaDeCelular()`. As ÚNICAS escritas: `gravarAtributos` (conversa) e o PUT do contato (só a Origem), sempre depois de um clique.
  */
 export const GLUE_GUIA_JS = String.raw`
@@ -209,6 +215,8 @@ export const GLUE_GUIA_JS = String.raw`
   function guNo(tag, cls, txt){ var e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; }
   function guTirar(){ var l = document.querySelectorAll('#dd-gu'); for (var i = 0; i < l.length; i++) if (l[i].parentNode) l[i].parentNode.removeChild(l[i]); guEl = null; guAssin = ''; guSujo = false; guDe = 0; }
   function guRotulo(grava){ return nomeDaEtapa(grava); }
+  // a etapa que o guia mostra: a MESMA regra do cabeçalho, do menu «Etapa» e dos extras (funil Tratamento = a etapa do tratamento; senão a comercial, ou «Novo lead» quando ainda não tem)
+  function guEtapaDe(c){ return emTratamento(c) ? etapaDoTrat(c) : (etapaAtual(c) || 'Novo lead'); }
   // as definições dos atributos DO CONTATO (só para a Origem): uma leitura a cada 10 min, no máximo
   function guCarregarContato(){
     if (guDefsCPend || (guDefsC && Date.now() - guDefsCEm < 600000)) return;
@@ -332,7 +340,7 @@ export const GLUE_GUIA_JS = String.raw`
   }
   function guNoLugar(c){
     if (!guEl || !c) return;
-    var etapa = etapaAtual(c) || 'Novo lead', d = LGU.dadosGuia(etapa, guAlvo, function(k){ return guValor(c, k); }, guTem), i;
+    var etapa = guEtapaDe(c), d = LGU.dadosGuia(etapa, guAlvo, function(k){ return guValor(c, k); }, guTem), i;
     var ir = guEl.querySelector('.ir'); if (ir && guAlvo) ir.disabled = d.falta > 0 || salvando;
     var sp = guEl.querySelector('.bar span'); if (sp) sp.textContent = LGU.rotuloBarra(d.total, d.feitos);
     var fi = guEl.querySelector('.bar .tr i'); if (fi) fi.style.width = LGU.percentual(d.total, d.feitos) + '%';
@@ -458,7 +466,7 @@ export const GLUE_GUIA_JS = String.raw`
     var c = conversa(), anc = guAncora(), cel = telaDeCelular();
     if (guParou || !visualWap() || !c || !c.id || !anc || !defsCw || (cel && document.querySelector('section > div.max-w-sm.fixed'))) { guTirar(); return; }
     if (guChat !== c.id) { guChat = c.id; guAlvo = null; guMsg = ''; guAberto = false; guSim = {}; } // outro paciente: nada do anterior (rascunho) vem junto; selos e valores no ar são por conversa e não vazam
-    var etapa = etapaAtual(c) || 'Novo lead', d = LGU.dadosGuia(etapa, guAlvo, function(k){ return guValor(c, k); }, guTem);
+    var etapa = guEtapaDe(c), d = LGU.dadosGuia(etapa, guAlvo, function(k){ return guValor(c, k); }, guTem);
     var ass = [c.id, etapa, guAberto, guAlvo, guMsg, JSON.stringify(guSim[c.id] || {}), JSON.stringify(guEstadoDe(c)), JSON.stringify(chatComSobre(c).custom_attributes || {}), JSON.stringify(guAtributosContato(c)), !!guDefsC, salvando].join('|');
     var existentes = document.querySelectorAll('#dd-gu'), i;
     for (i = 1; i < existentes.length; i++) if (existentes[i].parentNode) existentes[i].parentNode.removeChild(existentes[i]); // sobra de reaplicação: nunca dois

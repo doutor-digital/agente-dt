@@ -300,3 +300,15 @@ test('APERFEIÇOAR CSS menus e janelas: a animação genérica NÃO pega as peç
   assert.ok(menu.includes('.dropdown-pane') && menu.includes('.v-popper__popper--shown'), 'os menus do Chatwoot seguem animados');
   assert.ok(janela.includes('.modal-container'), 'as janelas do Chatwoot seguem animadas');
 });
+
+test('APERFEIÇOAR lista vazia: UMA frase conforme o filtro («Ninguém esperando atendimento agora.»), sem «aba», «grupo» nem «caixa de entrada»', () => {
+  const LL = L as unknown as { fraseVazia(id: string, soMinhas?: boolean): string };
+  assert.equal(LL.fraseVazia('esp'), 'Ninguém esperando atendimento agora.');
+  assert.equal(LL.fraseVazia('ag'), 'Nenhuma consulta marcada.'); assert.equal(LL.fraseVazia('resg'), 'Nenhum paciente no resgate agora.'); assert.equal(LL.fraseVazia('ret'), 'Ninguém para retomar hoje.');
+  assert.equal(LL.fraseVazia('arq'), 'Nenhuma conversa arquivada.'); assert.equal(LL.fraseVazia('falta'), 'Nenhuma conversa com dado faltando.'); assert.equal(LL.fraseVazia('nl'), 'Nenhuma mensagem por ler.'); assert.equal(LL.fraseVazia('etapa'), 'Nenhuma conversa nesta etapa.');
+  assert.equal(LL.fraseVazia('tudo'), 'Nenhuma conversa por aqui ainda.'); assert.equal(LL.fraseVazia('qualquer-coisa'), 'Nenhuma conversa por aqui ainda.', 'filtro desconhecido cai na frase de «Tudo»');
+  assert.match(LL.fraseVazia('tudo', true), /Em «Minhas» você pode trocar para «Todos»/); assert.equal(LL.fraseVazia('esp', true), 'Ninguém esperando atendimento agora.', 'só «Tudo» em «Minhas» fala de «Todas»');
+  for (const id of ['esp', 'nl', 'ag', 'resg', 'ret', 'falta', 'arq', 'etapa', 'tudo']) assert.ok(!/aba|grupo|caixa|cliente/i.test(LL.fraseVazia(id)), id);
+  assert.ok(!CSS_APERFEICOAR.includes('Troque a aba'), 'a 2ª frase («Troque a aba ou o filtro acima») saiu do CSS');
+  assert.match(CSS_APERFEICOAR, /\[data-ap-lista-vazia\] \[data-ap-tela-vazia\] > span:first-of-type\{visibility:hidden(!important)?\}/, 'a frase da direita («Oh oh!») some enquanto a da esquerda existe');
+});

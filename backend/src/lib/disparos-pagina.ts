@@ -666,7 +666,7 @@ a{color:var(--brand)}
     try {
       var r = await api('GET', '/api/public/testar-ia/unidades');
       UNIDADES = r.unidades || [];
-      if (!UNIDADES.length) { aviso('Você não atende nenhuma caixa com disparos. Peça para a Suzanne liberar a caixa da sua unidade.', true); $('unidadeNome').textContent = 'Sem unidade'; return; }
+      if (!UNIDADES.length) { aviso('Seu usuário ainda não tem acesso aos disparos desta clínica. Fale com o suporte da Doutor Digital.', true); $('unidadeNome').textContent = 'Sem unidade'; return; }
       var guardada = lerGuardado('disparos:unidade'), u = UNIDADES.filter(function(x){ return x.slug === guardada; })[0] || UNIDADES[0];
       if (UNIDADES.length > 1) {
         var s = $('unidadeSel'); s.hidden = false; limpar(s);

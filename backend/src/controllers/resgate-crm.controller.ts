@@ -33,9 +33,15 @@ import {
 import { GravacaoIncerta, LeituraIncompleta, rhDoResgate, type RhDoResgate } from '../lib/resgate-crm-rh.js';
 import { paginaDoResgate } from '../lib/resgate-crm-pagina.js';
 import { sessaoDaAtendente } from './funil.controller.js';
+import { leituraComLogin } from './assistente.controller.js';
+import { caixasDaUnidadeNoCrm, conferirCaixas, _esquecerCaixasDasPessoas } from '../lib/chatwoot-caixas-da-pessoa.js';
 
 /** O mundo de fora (o RH), numa porta que o teste troca. */
-export const portas: { rh: () => Promise<RhDoResgate | null> } = { rh: () => rhDoResgate() };
+export const portas: {
+  rh: () => Promise<RhDoResgate | null>;
+  /** as caixas que a PESSOA atende (GET /inboxes com o login dela; administrador vê todas) */
+  caixasDaPessoa: (a: NonNullable<Awaited<ReturnType<typeof sessaoDaAtendente>>>) => Promise<number[]>;
+} = { rh: () => rhDoResgate(), caixasDaPessoa: (a) => leituraComLogin(a.c, a.sessao).caixas() };
 
 const VALE_MS = 10_000;
 const leituras = new Map<string, { ate: number; v: Promise<Leitura> }>();
@@ -45,6 +51,7 @@ export function _esquecerResgate(): void {
   leituras.clear();
   unidadesDoCaixa.clear();
   escritas.clear();
+  _esquecerCaixasDasPessoas();
 }
 
 /** Teto de gravações por pessoa (um clique a cada 2 s é muito mais do que a rotina de ligação precisa). */
@@ -96,6 +103,20 @@ async function abrir(req: Request, res: Response): Promise<Ctx | null> {
     return null;
   }
   const slug = ligadas[0]!;
+  if (typeof a.id !== 'number' || !Number.isInteger(a.id) || a.id <= 0) {
+    res.status(401).json({ error: 'não consegui saber quem é você: entre no CRM de novo' });
+    return null;
+  }
+  // A CONTA não basta: a pessoa tem que atender uma caixa DESTA unidade (o login de treinamento, agente só da caixa de vídeos, lia os 829 pacientes). Mesma regra de `atendenteDaUnidade`; falha FECHADA
+  const caixas = await conferirCaixas(`${conta}:${a.id}`, () => portas.caixasDaPessoa(a), caixasDaUnidadeNoCrm(slug));
+  if (caixas === 'falha') {
+    res.status(502).json({ error: 'não consegui conferir as suas caixas no CRM agora — tente de novo em instantes' });
+    return null;
+  }
+  if (caixas === 'nao-atende') {
+    res.status(403).json({ error: 'Seu usuário ainda não tem acesso ao Resgate desta clínica. Fale com o suporte da Doutor Digital.', semPermissao: true });
+    return null;
+  }
   const rh = await portas.rh().catch(() => null);
   if (!rh) {
     res.status(503).json({ error: 'o histórico do resgate (RH) está indisponível agora — tente de novo em instantes' });

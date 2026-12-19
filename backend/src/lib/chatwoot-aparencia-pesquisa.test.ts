@@ -17,7 +17,29 @@ type Trecho = { ini: number; fim: number };
 const L = new Function(`return (function(){${LOGICA_PESQUISA_JS}})()`)() as {
   tira(t: unknown): string; semAcento(s: unknown): string; acharTrechos(t: unknown, q: unknown): Trecho[]; volta(i: number, n: number): number; rotuloAchado(i: number, n: number, tem: boolean): string;
   ondeCai(p: Array<{ ini: number; len: number; real: boolean }>, ini: number, fim: number): { a: number; ao: number; b: number; bo: number } | null;
+  textoDaBusca(t: unknown): string | null;
 };
+
+test('PESQUISA página de busca: textos do Chatwoot em português correto («8 days ago» vira «há 8 dias»; «Nenhum messagem» vira «Nenhuma mensagem»)', () => {
+  assert.equal(L.textoDaBusca("Nenhum contatos foi encontrado para a consulta 'Paulo'"), 'Nenhum contato encontrado para «Paulo»');
+  assert.equal(L.textoDaBusca("Nenhum messagem foi encontrado para a consulta 'Paulo'"), 'Nenhuma mensagem encontrada para «Paulo»');
+  assert.equal(L.textoDaBusca("Nenhuma conversas foi encontrada para a consulta 'a b'"), 'Nenhuma conversa encontrada para «a b»');
+  assert.equal(L.textoDaBusca('Messagem'), 'Mensagens');
+  assert.equal(L.textoDaBusca('8 days ago'), 'há 8 dias'); assert.equal(L.textoDaBusca('a day ago'), 'há 1 dia'); assert.equal(L.textoDaBusca('an hour ago'), 'há 1 hora'); assert.equal(L.textoDaBusca('3 months ago'), 'há 3 meses');
+  assert.equal(L.textoDaBusca('just now'), 'agora'); assert.equal(L.textoDaBusca('yesterday'), 'ontem');
+  // TODAS as formas de «quanto tempo faz» do Chatwoot (date-fns), medidas na tela real: o prefixo em português («atualizado …») fica, só a frase em inglês é trocada
+  const casos: Array<[string, string]> = [
+    ['about 1 month ago', 'há cerca de 1 mês'], ['about 2 months ago', 'há cerca de 2 meses'], ['about 1 hour ago', 'há cerca de 1 hora'], ['about 5 hours ago', 'há cerca de 5 horas'], ['about 1 year ago', 'há cerca de 1 ano'],
+    ['over 1 year ago', 'há mais de 1 ano'], ['over 3 years ago', 'há mais de 3 anos'], ['almost 2 years ago', 'há quase 2 anos'], ['almost 1 year ago', 'há quase 1 ano'],
+    ['less than a minute ago', 'há menos de 1 minuto'], ['1 minute ago', 'há 1 minuto'], ['45 minutes ago', 'há 45 minutos'], ['1 day ago', 'há 1 dia'], ['12 days ago', 'há 12 dias'], ['2 weeks ago', 'há 2 semanas'], ['11 months ago', 'há 11 meses'],
+    ['atualizado about 1 month ago', 'atualizado há cerca de 1 mês'], ['atualizado 3 days ago', 'atualizado há 3 dias'], ['About 1 month ago', 'há cerca de 1 mês'],
+  ];
+  for (const [em, pt] of casos) assert.equal(L.textoDaBusca(em), pt, em);
+  assert.equal(L.textoDaBusca('about 1 month ago'.repeat(5)), null, 'texto comprido (mensagem de paciente) não é tocado');
+  assert.equal(L.textoDaBusca('Paulo disse: faz 2 days ago?'), 'Paulo disse: faz há 2 dias?', 'frase curta com a forma exata é trocada; só ela');
+  // o que não é do Chatwoot em inglês fica como está (null = não mexe); nome de paciente com «ago» ou «Nenhum» dentro não é tocado
+  for (const t of ['Paulo (teste)', 'Conversas (1)', 'Nenhum contato', 'Ana ago', '2 days', '']) assert.equal(L.textoDaBusca(t), null, t);
+});
 
 test('PESQUISA sem acento e sem caixa: «avaliacao» acha «AVALIAÇÃO», e os índices são os do texto ORIGINAL', () => {
   assert.equal(L.semAcento('Ação'), 'acao'); assert.equal(L.semAcento('İstanbul'), 'istanbul'); assert.equal(L.semAcento(null), '');
@@ -377,4 +399,25 @@ test('PESQUISA CABEÇALHO: o laço do modo refaz a Etapa na mesma volta em que a
   assert.ok(js.indexOf('atualizarEtapa(); } catch (e) {}') < js.indexOf('if (atualizarPesquisa()) atualizarEtapa();'), 'a Etapa normal roda antes; a lupa só nasce depois dela');
   assert.ok(GLUE_PESQUISA_JS.includes('acoes.parentElement.insertBefore(b, acoes)'), 'a lupa fica entre a Etapa/Tarefas e o grupo');
   assert.ok(GLUE_PESQUISA_JS.includes('return mudou;'));
+});
+
+test('PESQUISA página de busca (cola): troca só a frase em inglês dentro do texto, com «$&»/«$1» literais no resto, e desfaz ao sair do modo; esconde a aba «Artigos»', () => {
+  const mk = (v: string) => ({ nodeType: 3, nodeValue: v, parentElement: { tagName: 'SPAN' } as unknown });
+  const nos = [mk(' atualizado about 1 month ago '), mk('Nenhum contatos foi encontrado para a consulta \'a$&b $1\''), mk('Paulo (teste)'), mk('almost 2 years ago')];
+  const aba = { tagName: 'BUTTON', textContent: ' Artigos ', parentElement: null as unknown, previousElementSibling: null as unknown, attrs: new Map<string, string>(), hasAttribute(n: string) { return this.attrs.has(n); }, setAttribute(n: string, v: string) { this.attrs.set(n, v); }, removeAttribute(n: string) { this.attrs.delete(n); } };
+  const outra = { tagName: 'BUTTON', textContent: 'Mensagens', parentElement: null as unknown };
+  const pai = { children: [outra, aba] }; aba.parentElement = pai; outra.parentElement = pai;
+  const fila = [...nos];
+  const ctx = vm.createContext({
+    document: { querySelector: () => ({}), querySelectorAll: (s: string) => (s === 'main button' ? [outra, aba] : s === '[data-wap-busca-esconde]' ? (aba.hasAttribute('data-wap-busca-esconde') ? [aba] : []) : []), createTreeWalker: () => ({ nextNode: () => fila.shift() ?? null }) },
+    location: { pathname: '/app/accounts/1/search' }, NodeFilter: { SHOW_TEXT: 4 }, visualWap: () => true, desktop: () => true,
+  });
+  vm.runInContext(`var LP = (function(){${LOGICA_PESQUISA_JS}})();\n${GLUE_PESQUISA_JS}`, ctx);
+  vm.runInContext('psBuscaTrocar()', ctx);
+  assert.equal(nos[0]!.nodeValue, ' atualizado há cerca de 1 mês ', 'o prefixo em português e os espaços ficam');
+  assert.equal(nos[1]!.nodeValue, 'Nenhum contato encontrado para «a$&b $1»', '«$&» e «$1» da consulta saem literais');
+  assert.equal(nos[2]!.nodeValue, 'Paulo (teste)'); assert.equal(nos[3]!.nodeValue, 'há quase 2 anos');
+  assert.equal(aba.hasAttribute('data-wap-busca-esconde'), true, 'aba «Artigos» escondida');
+  vm.runInContext('psBuscaDesfaz()', ctx);
+  assert.equal(nos[0]!.nodeValue, ' atualizado about 1 month ago '); assert.equal(nos[3]!.nodeValue, 'almost 2 years ago'); assert.equal(aba.hasAttribute('data-wap-busca-esconde'), false);
 });
