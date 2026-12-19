@@ -71,6 +71,20 @@ test('«retomar hoje»: vem da busca pelo atributo (conversa parada não está n
   assert.deepEqual(await varrerConta(7, quebra.p), { lidas: 1, novos: 1 });
 });
 
+test('SEMENTE da demo: página 1 só de sementes NÃO corta a leitura (a página 2 real é lida) e nenhuma semente vira aviso, nem pelo «retomar hoje»', async () => {
+  const semente = (id: number, extra: Record<string, unknown> = {}) => conv(id, { waiting_since: seg(20 * 60_000), labels: ['demo-semente'], ...extra });
+  const pagina1 = Array.from({ length: 25 }, (_, i) => semente(100 + i));
+  const sementeHoje = semente(200, { last_activity_at: seg(10 * 24 * 3_600_000), custom_attributes: { retomar_em: '2026-12-17', demo_semente: true } });
+  const realHoje = conv(50, { last_activity_at: seg(10 * 24 * 3_600_000), custom_attributes: { retomar_em: '2026-12-17' } });
+  const { p, chamadas, gravados } = portas([pagina1, [esperando(301)]], { retomarHoje: async () => [sementeHoje, realHoje] });
+  await varrerConta(7, p);
+  assert.ok(chamadas.includes(2), 'a página 2 (paciente real) é pedida: a página só de sementes conta como movimentada');
+  const chaves = gravados.flatMap((g) => g.chaves);
+  assert.ok(chaves.some((k) => k.includes(':301')), 'o paciente real da página 2 vira aviso');
+  assert.ok(chaves.some((k) => k.startsWith('retomar_hoje:50:')), 'o «retomar hoje» real entra');
+  assert.ok(!chaves.some((k) => /:(1\d\d|200)(:|$)/.test(k)), `nenhum aviso de semente: ${chaves.join(', ')}`);
+});
+
 test('payload estranho no meio da página é ignorado, não derruba a conta', async () => {
   const { p } = portas([[null, 'lixo', { id: 'x' }, esperando(9), 42]]);
   assert.deepEqual(await varrerConta(7, p), { lidas: 1, novos: 1 });
