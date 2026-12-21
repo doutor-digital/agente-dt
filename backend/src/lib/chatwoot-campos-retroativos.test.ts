@@ -223,7 +223,8 @@ test('(a) PERDIDO: com a marca, a régua não manda o reengajamento de 48/96/120
   assert.deepEqual(plano.marcasVisto, [{ campo: 'etapa', valor: 'Perdido' }]);
 
   const sem = proximaRodada(c, conhecida, plano, false);
-  const sairia = reguaMandaria(sem.depois, sem.vistos);
+  // motivo trocado por um que NÃO encerra o contato só nesta conta: «Sem interesse» já cala o Perdido 48/96/120 h sozinho (F3, #863) e o teste é sobre a MARCA
+  const sairia = reguaMandaria({ ...sem.depois, attrs: { ...sem.depois.attrs, motivo_nao_agendamento: 'Financeiro' } }, sem.vistos);
   assert.ok(sairia.includes('followup-48h') && sairia.includes('followup-96h'), `sem a marca sairia: ${sairia}`);
 
   const com = proximaRodada(c, conhecida, plano, true);

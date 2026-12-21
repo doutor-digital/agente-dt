@@ -77,11 +77,24 @@ const ADIAMENTO: RegExp[] = [
   /\bvou\s+ver\b(?:(?!\bR\$).){0,40}?\b(?:te\s+(?:falo|aviso|digo)|e\s+(?:te\s+)?(?:falo|aviso|fala)|se\s+consigo|com\s+(?:meu|minha|o|a|ele|ela)|aqui\s+depois|depois)/i,
 ];
 
+/**
+ * Recusa CURTA: a fala inteira é «não quero mais», «desisti» ou «não tenho (mais) interesse», no máximo com um «obrigada» no fim (bateria de follow-up 21/12/2026, F4:
+ * 24 conversas em 30 dias disseram «não quero mais» sem a palavra «receber» e 17 seguiam com a escada armada). Ancorada no começo e no fim de propósito: «não quero mais
+ * esperar, tem horário?» é o CONTRÁRIO (quer marcar logo) e «desisti da outra clínica» é sinal quente — frase com assunto depois não entra. O «não» do começo só vale com
+ * pontuação («Não, desisti») ou antes de outro «não» («não não quero mais»): «não desisti» é o contrário (revisão Codex do #863).
+ */
+const RECUSA_CURTA =
+  /^\s*(?:n[ãa]o\s*[,.!]\s*|n[ãa]o\s+(?=n[ãa]o\s))?(?:eu\s+)?(?:n[ãa]o\s+quero\s+mais|desisti|n[ãa]o\s+tenho\s+(?:mais\s+)?interesse)\s*[,.!]*\s*(?:(?:muito\s+)?obrigad[oa]|obg|grat[oa]|valeu)?\s*[.!]*\s*$/i;
+
+export function recusaCurta(texto: string | null | undefined): boolean {
+  return !!texto && RECUSA_CURTA.test(texto);
+}
+
 export type MotivoDeParada = 'irritacao' | 'adiamento';
 
 export function pediuParaParar(texto: string): MotivoDeParada | null {
   if (!texto || !texto.trim()) return null;
-  if (IRRITACAO.some((re) => re.test(texto))) return 'irritacao';
+  if (IRRITACAO.some((re) => re.test(texto)) || recusaCurta(texto)) return 'irritacao';
   if (ADIAMENTO.some((re) => re.test(texto))) return 'adiamento';
   return null;
 }
