@@ -32,6 +32,8 @@ const TAG_ETAPA = /^<etapa_do_lead>$/m;
 const TAG_CONSULTA = /^<consulta_do_paciente>$/m;
 const SLUG = 'clinica-de-teste';
 const AGORA = new Date('2026-12-10T15:00:00Z');
+/** a consulta «futura» da ficha: 20 dias à frente do relógio real (o código compara com a hora de verdade; data fixa venceu em 21/12/2026 e quebrou o deploy) */
+const DIA_FUTURO = new Date(Date.now() + 20 * 86_400_000).toISOString().slice(0, 10);
 let proximoCartao = 9_000_100;
 const novoCartao = () => ++proximoCartao;
 
@@ -61,7 +63,7 @@ interface Roteiro {
   consultaCancelada?: boolean;
   /** a consulta do cartão está confirmada mas JÁ PASSOU (01/12/2026): a franquia é perguntada mesmo com a consulta lida */
   consultaPassada?: boolean;
-  /** a ficha da franquia traz uma consulta futura (20/12/2026 às 10:00) */
+  /** a ficha da franquia traz uma consulta futura (DIA_FUTURO às 10:00) */
   franquiaComProxima?: boolean;
 }
 const chamadas = { memoria: 0, consulta: 0, etapa: 0, franquia: 0 };
@@ -98,11 +100,11 @@ function instalar(r: Roteiro): void {
     const p = proximo(r.consulta, 'consulta');
     if (p === 'erro') throw Object.assign(new Error('tabela indisponivel'), { code: 'P2024' });
     if (p === 'pendura') return new Promise(() => undefined);
-    return r.temConsulta ? { id: 'l1', spineIdSchedule: 777, spineIdClient: 555, agendadoPara: r.consultaPassada ? '2026-12-01T10:00' : '2026-12-20T10:00' } : null;
+    return r.temConsulta ? { id: 'l1', spineIdSchedule: 777, spineIdClient: 555, agendadoPara: r.consultaPassada ? '2026-12-01T10:00' : `${DIA_FUTURO}T10:00` } : null;
   };
   mock.method(SpineService, 'searchSchedules', async () => ({
     ok: true,
-    data: { schedules: [{ idSchedule: 777, idStatus: r.consultaCancelada ? SPINE_STATUS.DESMARCADO : SPINE_STATUS.AGENDADO, dayLocal: r.consultaPassada ? '2026-12-01' : '2026-12-20', timeLocal: '10:00', physicalTherapist: null, clientName: 'Paciente Inventado' }] },
+    data: { schedules: [{ idSchedule: 777, idStatus: r.consultaCancelada ? SPINE_STATUS.DESMARCADO : SPINE_STATUS.AGENDADO, dayLocal: r.consultaPassada ? '2026-12-01' : DIA_FUTURO, timeLocal: '10:00', physicalTherapist: null, clientName: 'Paciente Inventado' }] },
   }));
   // etapa do cartão (Kommo)
   mock.method(KommoClient.prototype, 'getLead', async () => {
@@ -124,7 +126,7 @@ function instalar(r: Roteiro): void {
     if (p === 'pendura') return new Promise(() => undefined);
     if (r.franquiaVazia) return { ok: true, data: { client: { schedules: [], treatments: [] } } };
     if (r.franquiaComProxima) {
-      return { ok: true, data: { client: { schedules: [{ idSchedule: 9, idTreatment: null, idStatus: SPINE_STATUS.AGENDADO, statusName: null, clientName: 'Paciente Inventado', categoryName: 'AVALIACAO', physicalTherapist: null, dateAttendanceUtc: null, dateAttendanceLocal: '2026-12-20T10:00:00', dayLocal: '2026-12-20', timeLocal: '10:00', isBusy: true, requiresManualValidation: false }], treatments: [] } } };
+      return { ok: true, data: { client: { schedules: [{ idSchedule: 9, idTreatment: null, idStatus: SPINE_STATUS.AGENDADO, statusName: null, clientName: 'Paciente Inventado', categoryName: 'AVALIACAO', physicalTherapist: null, dateAttendanceUtc: null, dateAttendanceLocal: `${DIA_FUTURO}T10:00:00`, dayLocal: DIA_FUTURO, timeLocal: '10:00', isBusy: true, requiresManualValidation: false }], treatments: [] } } };
     }
     return {
       ok: true,

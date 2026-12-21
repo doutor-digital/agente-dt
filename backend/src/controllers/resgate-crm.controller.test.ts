@@ -226,12 +226,15 @@ test('unidade sem cadastro no Caixa = 404 que diz o motivo; RH fora do ar = 503;
 
 // ── gravar ─────────────────────────────────────────────────────────────────────────────────
 
+/** retorno marcado para daqui a 20 dias (data fixa venceu em 21/12/2026: virou «retornar hoje» e quebrou o deploy) */
+const RETORNO_FUTURO = new Date(Date.now() + 20 * 86_400_000).toISOString().slice(0, 10);
+
 test('uma AÇÃO grava UMA linha no formato da p35 (resgate_acao, rl:<lead>), com o autor = o usuário do Chatwoot; a leitura seguinte já mostra e o histórico traz quem fez', async () => {
   const r = resp();
-  await C.resgateAcaoHandler(pedido('agente', { k: '1', resultado: 'atendeu', observacao: 'vai pensar', retornoEm: '2026-12-20' }), asRes(r));
+  await C.resgateAcaoHandler(pedido('agente', { k: '1', resultado: 'atendeu', observacao: 'vai pensar', retornoEm: RETORNO_FUTURO }), asRes(r));
   assert.equal(r.codigo, 200);
   assert.deepEqual(r.corpo, { ok: true, jaGravado: false });
-  assert.deepEqual(gravadas[0], { unidade: 'parauapebas', paciente: 'Paciente Um', ref: 'rl:1', tipo: 'resgate_acao', resultado: 'atendeu', observacao: 'vai pensar', retorno_em: null, proximo_contato: '2026-12-20', telefone: '94911110000', autor: 'Bia Atendente' });
+  assert.deepEqual(gravadas[0], { unidade: 'parauapebas', paciente: 'Paciente Um', ref: 'rl:1', tipo: 'resgate_acao', resultado: 'atendeu', observacao: 'vai pensar', retorno_em: null, proximo_contato: RETORNO_FUTURO, telefone: '94911110000', autor: 'Bia Atendente' });
   const l = resp();
   await C.resgateLerHandler(pedido('agente'), asRes(l));
   const um = l.corpo.leads.find((x: any) => x.k === '1');
