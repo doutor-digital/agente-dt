@@ -1090,7 +1090,7 @@ test('21/12 — REPRODUÇÃO no ciclo (caixa 10): queda forte avisada às 10:36 
   assert.equal(textos.filter((t) => /Silêncio incomum/.test(t)).length, 0, `nenhum aviso falso de silêncio (saíram: ${textos.map((t) => t.split('\n')[1]).join(' | ')})`);
   assert.equal(textos.filter((t) => /Voltou ao normal/.test(t)).length, 1, 'o «voltou» da queda sai uma vez');
   assert.equal(m.c.enviados.length, 1);
-  assert.ok(!m.memoria || (await m.memoria.listar()).every((e) => e.chave !== A.chaveDoEpisodio(10, 'fraco')), 'nenhum episódio fraco foi aberto');
+  assert.ok((await m.memoria.listar()).every((e) => e.chave !== A.chaveDoEpisodio(10, 'fraco')), 'nenhum episódio fraco foi aberto');
   assert.ok(resultados.includes('voltou'));
 });
 
@@ -1119,6 +1119,8 @@ test('21/12 — silêncio explicado pela queda: episódio FORTE aberto ou FECHAD
   assert.equal(fechadoHa8h.silencios, 1, 'fechada há mais que a janela: o silêncio de agora não é dela');
   const nuncaAvisada = await rodar({ aberto: agora - 30 * HORA, aviso: null, resolvido: agora - 2 * HORA });
   assert.equal(nuncaAvisada.silencios, 1, 'queda que o João nunca soube (fechou calada) não explica nada para ele');
+  const abertaSemAviso = await rodar({ aberto: agora - 3 * HORA, aviso: null, resolvido: null });
+  assert.equal(abertaSemAviso.silencios, 1, 'queda ABERTA que o João nunca soube (o aviso não saiu, a fonte não foi lida) também não cala o silêncio');
 });
 
 test('#852 — falha de leitura NÃO fecha o episódio calado: o Kapso não leu a saúde (429, vez de outra caixa) e o 1º aviso ainda não saiu → o episódio segue aberto e o aviso sai quando a leitura voltar', async () => {
@@ -1228,7 +1230,6 @@ test('#852 (caixa-vigia) — o aviso que vai SÓ ao grupo NÃO segura o aviso do
   assert.match(String(w.enviados[1]!.joao), /não foram entregues ao CRM/);
   assert.equal(w.marcas[1]!.soGrupo, false, 'este foi ao João: a marca é a dele');
   // 4. «só no papel»: o aviso só do grupo também tem a trava dele, e não gasta a do João
-  const seco = { ...w };
   w.entregasComErro = false;
   w.ultJoao = 0;
   w.ultGrupo = 0;
@@ -1237,7 +1238,6 @@ test('#852 (caixa-vigia) — o aviso que vai SÓ ao grupo NÃO segura o aviso do
   assert.equal(w.seco.joao, 0, 'o seco do grupo não gasta a trava seca do João');
   w.agora += 15 * 60_000;
   assert.equal(await ciclo('seco'), 'ja-avisou');
-  void seco;
 });
 
 test('21/12 — sem queda nenhuma no banco (o Kapso nunca viu): silêncio nas 6 h cheias + mensagem na hora corrente = nenhum aviso de silêncio', async () => {
@@ -1248,4 +1248,27 @@ test('21/12 — sem queda nenhuma no banco (o Kapso nunca viu): silêncio nas 6 
     m.c.agora += 5 * 60_000;
   }
   assert.equal(m.c.enviados.length, 0);
+});
+
+test('21/12 — a série em CACHE (até 10 min) não decide sozinha o silêncio: antes de avisar, relê fresca; se a fresca tem mensagem, não avisa; se a releitura falha, não avisa', async () => {
+  const velha = serie(SEG_16H46, 8, (h, a) => (h >= SEM_MSG_DESDE ? 0 : a)); // lida antes da 1ª mensagem da hora corrente
+  const fresca = serieDe21(SEG_16H46);
+  const ciclo = async (relida: Map<number, number> | Error) => {
+    const m = mundo({ agora: SEG_16H46 });
+    const pedidos: boolean[] = [];
+    (m.deps as unknown as { serie: (c: number, a: number, t: string, f?: boolean) => Promise<Map<number, number>> }).serie = async (_c, _a, _t, f) => {
+      pedidos.push(!!f);
+      if (!f) return velha;
+      if (relida instanceof Error) throw relida;
+      return relida;
+    };
+    const r = await A.cicloDoAlarme(m.deps, CAIXA);
+    return { r, pedidos, enviados: m.c.enviados.length };
+  };
+  const comMensagem = await ciclo(fresca);
+  assert.deepEqual({ r: comMensagem.r, e: comMensagem.enviados }, { r: 'ok', e: 0 }, 'a releitura trouxe a mensagem da hora corrente: nada de silêncio');
+  assert.deepEqual(comMensagem.pedidos, [false, true], 'leu do cache e releu fresca antes de decidir');
+  assert.equal((await ciclo(velha)).r, 'avisou', 'controle: a releitura também é silêncio, o aviso sai');
+  const falhou = await ciclo(new Error('relatório 500'));
+  assert.deepEqual({ r: falhou.r, e: falhou.enviados }, { r: 'ok', e: 0 }, 'não conseguiu confirmar com a série fresca: sem aviso');
 });

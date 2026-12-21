@@ -367,7 +367,18 @@ export async function cicloDoAlarme(d: DepsDoAlarme, c: { caixa: number; slug: s
     return 'sem-leitura';
   }
   const viva = serie === null ? true : entradasNosUltimosDias(serie, agora) >= MINIMO_DE_TRAFEGO; // sem leitura, assume viva (lembra, não cala)
-  const dec = serie !== null && viva ? silencioConfirmado({ serie, agora, tz }) : null;
+  let dec = serie !== null && viva ? silencioConfirmado({ serie, agora, tz }) : null;
+  // a série sem episódio aberto vem do cache (até 10 min): antes de DIZER que há silêncio, relê fresca — uma mensagem que entrou depois da última leitura desmente o silêncio (a hora corrente muda a cada minuto).
+  // Se a releitura falhar, não há veredito de silêncio (melhor calar que dar o aviso falso sobre uma série velha).
+  if (dec?.veredito === 'silencio' && !algumaAberta && serie !== null) {
+    try {
+      serie = await d.serie(caixa, agora, tz, true);
+      dec = silencioConfirmado({ serie, agora, tz });
+    } catch (err) {
+      logger.warn({ slug, caixa, err: String(err).slice(0, 200) }, `${ID_ALARME}: não consegui reler a série fresca para confirmar o silêncio — sem veredito de silêncio nesta varredura`);
+      dec = null;
+    }
+  }
   const forte = fortes.length > 0;
   const silencio = dec?.veredito === 'silencio';
   // o Kapso de pé: a saúde LIDA e sem problema (sem chave do Kapso, só o Chatwoot fala)
@@ -389,8 +400,11 @@ export async function cicloDoAlarme(d: DepsDoAlarme, c: { caixa: number; slug: s
   const forteAnterior = todos.find((e) => e.chave === chaveDoEpisodio(caixa, 'forte')) ?? null;
   const quedaExplicaOSilencio = (): boolean => {
     if (!forteAnterior) return false;
+    // só a queda que o João SOUBE explica um silêncio (o aviso pode ter saído com o banco falhando ao marcar: vale a memória do processo, como no laço abaixo). Queda aberta que nunca foi avisada
+    // (fonte ilegível, Evolution fora) não cala o silêncio de ninguém: o silêncio é a única coisa que o João saberia.
+    const avisadaEm = forteAnterior.ultimoAvisoEm?.getTime() ?? avisosEnviados.get(forteAnterior.chave) ?? null;
+    if (avisadaEm === null || avisadaEm < forteAnterior.abertoEm.getTime()) return false;
     if (forteAnterior.resolvidoEm === null) return true;
-    if (forteAnterior.ultimoAvisoEm === null) return false; // fechou calada: o João nunca soube dela, não explica nada para ele
     const janelaDesde = (dec?.desde ?? Math.floor(agora / HORA_MS) * HORA_MS - HORAS_DA_JANELA * HORA_MS);
     return forteAnterior.resolvidoEm.getTime() > janelaDesde;
   };
