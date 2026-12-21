@@ -814,12 +814,13 @@ const VISUAL_JS = String.raw`(function(){
     for (var i = 0; i < as.length; i++) if (new RegExp('/conversations/' + id + '(?!\\d)').test(String(as[i].getAttribute('href') || ''))) return as[i].closest('li') || as[i];
     return null;
   }
+  var buscaMarcou = false; // a busca já escondeu alguma linha (o selo pode nem existir: linha sem h5)
   function limparBusca(){
     var ss = document.querySelectorAll('[data-dd-cu-selo]'); for (var i = 0; i < ss.length; i++) ss[i].remove();
     var os = document.querySelectorAll('main [' + OCULTA_LISTA + ']'); for (i = 0; i < os.length; i++) os[i].removeAttribute(OCULTA_LISTA);
   }
   function cuidarDaBusca(caixas, lojaConvs){
-    if (!/\/search(\/|$|\?)/.test(location.pathname)) { if (document.querySelector('[data-dd-cu-selo]')) limparBusca(); return; }
+    if (!/\/search(\/|$|\?)/.test(location.pathname)) { if (buscaMarcou || document.querySelector('[data-dd-cu-selo]')) { limparBusca(); buscaMarcou = false; } return; } // sai da busca: tira o que ela pôs, com ou sem selo (a linha sem h5 fica escondida e sem selo)
     var rs = resultadosDaBusca(); if (!rs) return;
     var daLoja = {}; (lojaConvs || []).forEach(function(x){ daLoja[x.id] = x; });
     var itens = rs.map(function(c){ var st = typeof c.status === 'string' && c.status ? c.status : (daLoja[c.id] && typeof daLoja[c.id].status === 'string' ? daLoja[c.id].status : ''); return { id: Number(c.id), contato: c.contact && c.contact.id, caixa: c.inbox && c.inbox.id, quando: Number((c.message && c.message.createdAt) || c.createdAt) || 0, status: st }; });
@@ -827,7 +828,7 @@ const VISUAL_JS = String.raw`(function(){
     for (i = 0; i < gs.length; i++) {
       g = gs[i]; li = linhaDaBusca(g.fica); if (!li) continue; // a que ficaria não está na tela: as duas ficam
       viva[g.fica] = true;
-      for (j = 0; j < g.esconde.length; j++) { var lo = linhaDaBusca(g.esconde[j]); if (lo) esconder(lo, OCULTA_LISTA); }
+      for (j = 0; j < g.esconde.length; j++) { var lo = linhaDaBusca(g.esconde[j]); if (lo) { esconder(lo, OCULTA_LISTA); buscaMarcou = true; } }
       h5 = li.querySelector('h5'); if (!h5) continue; tx = L.rotuloDasCaixas(g.caixas, caixas); selo = h5.querySelector('[data-dd-cu-selo]');
       if (!selo) { selo = el('span', 'dd-cu-selo'); selo.setAttribute('data-dd-cu-selo', '1'); h5.appendChild(selo); }
       if (selo.textContent !== tx) selo.textContent = tx;

@@ -771,14 +771,14 @@ test('busca JS: a linha escondida só continua escondida se a linha que FICA est
 
 // ── a BUSCA no navegador de mentira: resultados (props da seção «Conversas») e as linhas da tela ──
 type LinhaBusca = ReturnType<typeof linhaDaBuscaDeMentira>;
-function linhaDaBuscaDeMentira(id: number, semLi = false) {
+function linhaDaBuscaDeMentira(id: number, semLi = false, semH5 = false) {
   const attrs: Record<string, string> = {};
   const l: any = { id, attrs, href: `/app/accounts/1/conversations/${id}`, selo: null as any };
   const h5: any = { querySelector: (sel: string) => (sel === '[data-dd-cu-selo]' ? l.selo : null), appendChild: (f: any) => { l.selo = f; f.remove = () => { l.selo = null; }; f.closest = () => (semLi ? l.ancora : l.li); return f; } };
   const comAttrs = (o: any) => Object.assign(o, { hasAttribute: (k: string) => k in attrs, getAttribute: (k: string) => (k in attrs ? attrs[k]! : null), setAttribute: (k: string, v: string) => { attrs[k] = String(v); }, removeAttribute: (k: string) => { delete attrs[k]; } });
-  l.ancora = comAttrs({ closest: (sel: string) => (sel === 'li' ? (semLi ? null : l.li) : l.ancora), matches: () => true, querySelector: (sel: string) => (sel === 'h5' ? h5 : null) });
+  l.ancora = comAttrs({ closest: (sel: string) => (sel === 'li' ? (semLi ? null : l.li) : l.ancora), matches: () => true, querySelector: (sel: string) => (sel === 'h5' && !semH5 ? h5 : null) });
   const getAttrOriginal = l.ancora.getAttribute; l.ancora.getAttribute = (k: string) => (k === 'href' ? l.href : getAttrOriginal(k));
-  l.li = comAttrs({ closest: () => l.li, matches: () => false, querySelector: (sel: string) => (sel === 'h5' ? h5 : sel.startsWith('a[href') ? l.ancora : null) });
+  l.li = comAttrs({ closest: () => l.li, matches: () => false, querySelector: (sel: string) => (sel === 'h5' ? (semH5 ? null : h5) : sel.startsWith('a[href') ? l.ancora : null) });
   // a linha que a tela esconde: o <li> (ou, sem <li>, a própria âncora); é nela que o atributo fica
   l.alvoOculto = semLi ? l.ancora : l.li;
   return l;
@@ -821,4 +821,14 @@ test('BUSCA (script): resultado sem contato não se junta a outro (nada some) e 
   const w = naBusca([resultado(11, 7, 2, { status: 'open', createdAt: 100 }), resultado(12, 7, 10, { status: 'open', createdAt: 500 })], [l1, l2]);
   await w.passada(); await w.passada(); await w.passada();
   assert.equal('data-dd-cu-oculta' in l1.attrs, true, 'sem <li>: continua escondida depois de várias passadas'); assert.ok(l2.selo, 'e o selo da que fica não é apagado');
+});
+
+test('BUSCA (script): ao sair da busca a linha escondida volta mesmo quando nenhum selo foi posto (linha sem h5)', async () => {
+  const l1 = linhaDaBuscaDeMentira(1, false, true), l2 = linhaDaBuscaDeMentira(2, false, true);
+  const w = naBusca([resultado(1, 7, 2, { status: 'open', createdAt: 100 }), resultado(2, 7, 10, { status: 'open', createdAt: 500 })], [l1, l2]);
+  await w.passada();
+  assert.equal('data-dd-cu-oculta' in l1.attrs, true, 'a mais antiga some'); assert.equal(l1.selo, null); assert.equal(l2.selo, null, 'sem h5 não há selo');
+  w.mundo.rota = '/app/accounts/1/conversations/1'; // as linhas continuam no DOM de mentira; só a rota muda
+  await w.passada();
+  assert.equal('data-dd-cu-oculta' in l1.attrs, false, 'saiu da busca: a linha não fica escondida nas outras telas');
 });
