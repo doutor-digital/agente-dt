@@ -60,3 +60,18 @@ test('fala da Sofia sem áudio não é pedido pendente', () => {
   const c = contextoDoFollowUp('PACIENTE: oi\nVOCÊ: Pode me escrever onde dói?', MANHA, FUSO);
   assert.equal(c.pedidoDeAudioPendente, false);
 });
+
+test('(Codex) desejo para a frente no mesmo dia passa; desejo para período que já passou ou longe demais não', () => {
+  const tarde = new Date('2026-12-21T18:00:00Z'); // 15:00 em Brasília
+  const c15 = contextoDoFollowUp('PACIENTE: oi', tarde, FUSO);
+  const a15 = agoraLocalISO(FUSO, tarde);
+  assert.equal(deslizeDoFollowUp('Qualquer coisa me chama. Tenha uma ótima noite!', c15, a15), null);
+  assert.equal(deslizeDoFollowUp('Boa tarde! Tenha uma boa noite.', c15, a15), null);
+  assert.equal(deslizeDoFollowUp('Bom dia! Tudo bem?', c15, a15), 'periodo-errado');
+  const c08 = contextoDoFollowUp('PACIENTE: oi', MANHA, FUSO);
+  const a08 = agoraLocalISO(FUSO, MANHA);
+  assert.equal(deslizeDoFollowUp('Bom dia! Tenha uma boa tarde.', c08, a08), null);
+  assert.equal(deslizeDoFollowUp('Tenha uma boa noite!', c08, a08), 'periodo-errado');
+  const c20 = contextoDoFollowUp('PACIENTE: oi', NOITE, FUSO);
+  assert.equal(deslizeDoFollowUp('Tenha um ótimo dia!', c20, agoraLocalISO(FUSO, NOITE)), 'periodo-errado');
+});

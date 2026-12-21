@@ -322,13 +322,29 @@ export function regrasDoContexto(c: ContextoDoFollowUp): string {
   return linhas.join('\n');
 }
 
-const PERIODO_DESEJADO = /(?<!\p{L})(?:bom|boa|[óo]tim[oa]|excelente|lind[oa]|aben[cç]oad[oa])\s+(dia|tarde|noite)(?!\p{L})/giu;
+const PERIODO_DESEJADO = /(?<!\p{L})(bom|boa|[óo]tim[oa]|excelente|lind[oa]|aben[cç]oad[oa])\s+(dia|tarde|noite)(?!\p{L})/giu;
+/** Antes do «boa noite»: é DESEJO de despedida («tenha uma boa noite», «te desejo boa tarde»), não cumprimento. */
+const ANTES_DE_DESEJO = /(?:tenha|tenham|desejo|desejamos|deseja|deseje|um|uma)\s*$/i;
+
+/**
+ * O período dito cabe na hora? Cumprimento («Boa noite, Maria!»): a janela da revisora. DESEJO («tenha uma ótima noite»): também vale olhar PARA A FRENTE no mesmo dia
+ * («tenha uma boa tarde» às 10h, «uma ótima noite» às 15h); o erro é o desejo para um período que já passou ou longe demais («ótima noite» às 08:03, «bom dia» às 20h).
+ */
+function periodoCabe(periodo: 'dia' | 'tarde' | 'noite', desejo: boolean, c: Pick<ContextoDoFollowUp, 'hora' | 'min'>): boolean {
+  const doPeriodo: Record<string, Cumprimento> = { dia: 'bom dia', tarde: 'boa tarde', noite: 'boa noite' };
+  if (cumprimentoServeAHora(doPeriodo[periodo], c)) return true;
+  if (!desejo) return false;
+  if (periodo === 'tarde') return c.hora >= 4 && c.hora < 12;
+  if (periodo === 'noite') return c.hora >= 12;
+  return false;
+}
 
 /** O texto pronto da régua escorregou no contexto? Devolve o motivo (para a nova tentativa) ou null. */
 export function deslizeDoFollowUp(texto: string, c: ContextoDoFollowUp, agoraLocal: string): 'periodo-errado' | 'turno-de-novo' | null {
-  const doPeriodo: Record<string, Cumprimento> = { dia: 'bom dia', tarde: 'boa tarde', noite: 'boa noite' };
   for (const m of (texto ?? '').matchAll(PERIODO_DESEJADO)) {
-    if (!cumprimentoServeAHora(doPeriodo[m[1].toLowerCase()], c)) return 'periodo-errado';
+    const adjetivo = m[1].toLowerCase();
+    const desejo = !/^(?:bom|boa)$/.test(adjetivo) || ANTES_DE_DESEJO.test((texto ?? '').slice(Math.max(0, (m.index ?? 0) - 20), m.index ?? 0));
+    if (!periodoCabe(m[2].toLowerCase() as 'dia' | 'tarde' | 'noite', desejo, c)) return 'periodo-errado';
   }
   if ((c.jaOfereceuHorarios || c.pedidoDeAudioPendente) && perguntaTurnoSemHorario(texto, agoraLocal)) return 'turno-de-novo';
   return null;
