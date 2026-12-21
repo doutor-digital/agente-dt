@@ -35,7 +35,7 @@ import { automacaoLigada } from '../lib/automacoes-estado.js';
  */
 
 /** Marca de que o texto fala do convênio — aí o valor menor pode estar certo. */
-const FALA_DE_CONVENIO =
+export const FALA_DE_CONVENIO =
   /carteirinh|conv[êe]nio|plano de sa[úu]de|seguro sa[úu]de|(?:seu|teu|do|no|com|pelo|tem|tiver|possui) plano\b|cart[ãa]o do plano|unimed|hapvida|bradesco|amil|sulam[ée]rica|ipasgo|notredame|golden cross|porto seguro|cassi|geap|s[ãa]o francisco sa[úu]de/i;
 
 /** Marca de que a frase fala do pagamento antecipado. */

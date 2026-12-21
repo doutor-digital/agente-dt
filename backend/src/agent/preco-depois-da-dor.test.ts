@@ -243,6 +243,31 @@ test('a decisão usa os valores da unidade: resposta só com o sinal continua «
   assert.equal(avaliarValorDaConsulta({ falas, resposta: 'O sinal para garantir a vaga é R$ 50. Me conta há quanto tempo?' }).dispara, false, 'sem os valores da unidade qualquer R$ vale');
 });
 
+test('PLANO (Canaã 21/12): disse «tenho Unimed» na 1ª fala, contou a dor e pergunta o valor → «Como você tem Unimed, fica R$ 200» já é o valor (não dispara nem antepõe 350/250)', () => {
+  const falas = [P('Oi, tenho Unimed. Vocês atendem?'), IA('Oi! Me conta um pouquinho o que você sente?'), P('Tenho hérnia de disco na lombar, dói muito'), IA('Sinto muito! Há quanto tempo?'), P('Quanto fica a consulta?')];
+  const v = avaliarValorDaConsulta({ falas, resposta: 'Como você tem Unimed, a consulta fica R$ 200. Tenho amanhã às 9h ou às 10h30, qual fica melhor?', valores: [350, 250] });
+  assert.equal(v.dispara, false);
+  assert.equal(v.semTrava, 'ja-tem-valor');
+  // a frase do plano sem a palavra do convênio também vale, se fala da consulta
+  assert.equal(avaliarValorDaConsulta({ falas, resposta: 'Pra você a consulta sai por R$ 200. Prefere manhã ou tarde?', valores: [350, 250] }).dispara, false);
+});
+
+test('PLANO: a Sofia já disse o valor do plano antes («pelo plano fica R$ 200») → a nova pergunta não dispara', () => {
+  const falas = [P('Tenho hérnia na cervical'), IA('Sinto muito! Você tem plano de saúde?'), P('tenho sim, Hapvida'), IA('Pelo plano a consulta fica R$ 200.'), P('e quanto é a consulta mesmo?')];
+  assert.equal(avaliarValorDaConsulta({ falas, resposta: 'Posso te encaixar amanhã às 9h?', valores: [350, 250] }).dispara, false);
+});
+
+test('PLANO: na conversa de plano, só o sinal («O sinal é R$ 50») continua sem o valor da consulta → dispara', () => {
+  const falas = [P('Oi, tenho Unimed'), IA('Oi! Me conta o que você sente?'), P('Tenho hérnia de disco na lombar'), IA('Sinto muito! Há quanto tempo?'), P('Quanto fica a consulta?')];
+  assert.equal(avaliarValorDaConsulta({ falas, resposta: 'Para garantir a vaga, o sinal é R$ 50. Há quanto tempo dói?', valores: [350, 250] }).dispara, true);
+});
+
+test('SEM PLANO: resposta com «R$ 200» solto (fora dos valores da unidade) continua disparando como antes', () => {
+  const falas = [P('Oi, bom dia'), IA('Bom dia! Como posso te ajudar?'), P('Tenho hérnia de disco na lombar'), IA('Sinto muito! Há quanto tempo?'), P('Quanto é a consulta?')];
+  assert.equal(avaliarValorDaConsulta({ falas, resposta: 'A consulta fica R$ 200. Tenho amanhã às 9h.', valores: [350, 250] }).dispara, true);
+  assert.equal(avaliarValorDaConsulta({ falas, resposta: 'Fica R$ 200. Tenho amanhã às 9h.', valores: [350, 250] }).dispara, true);
+});
+
 test('a refeita só oferece horário com a agenda consultada NESTE turno e sem horário que já passou', () => {
   const AGORA = '2026-12-09T10:00'; // quarta-feira
   assert.equal(refeitaSemHorarioInventado('A consulta é R$ 350. Quer que eu veja os horários?', AGORA, false), true, 'sem horário nenhum: ok');
