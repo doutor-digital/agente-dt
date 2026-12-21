@@ -12,6 +12,8 @@
  *  SINAL FRACO (silêncio anormal, só com o Chatwoot): ZERO mensagem de paciente nas últimas 6 h cheias numa caixa que, nas MESMAS horas do MESMO dia da semana das últimas 4 semanas, recebia
  *    em média pelo menos 20 (30 quando só há 1 semana comparável: caixa nova). Vale a qualquer hora (a noite se compara com a noite, o domingo com os domingos, feriado nacional e a noite de 24/12 e 31/12 ficam de fora) e só
  *    vale se continuar verdadeiro 1 h depois (um balde isolado não avisa). Caixa sem tráfego nos últimos 14 dias nunca dispara por silêncio: só pelo Kapso.
+ *    NÃO é silêncio (21/12): mensagem de paciente que já entrou na hora CORRENTE (a janela são as 6 h cheias; a hora que ainda está enchendo fica de fora dela, mas desmente o silêncio), nem o silêncio que
+ *    uma queda FORTE já avisada e ainda ABERTA explica (a fechada não: depois do «voltou» o silêncio é novo).
  *
  * UMA VEZ POR QUEDA: um aviso quando começa; lembrete a cada 12 h (só sinal forte, só caixa com tráfego nos últimos 14 dias, nunca de 22h às 7h); UM «voltou» quando o Kapso mostra o número de pé
  * de novo E já entrou mensagem depois do começo da queda (caixa sem tráfego recente: basta o Kapso). Queda que pisca (menos de 10 min) não vira «voltou». O estado fica em `vigia_alertas`
@@ -19,7 +21,7 @@
  *
  * O KAPSO (revisão do sênior no #849): a lista de números é por PÁGINA (`page`/`per_page`/`meta.total_pages`) e só «não lista mais» quando a lista veio COMPLETA e a saúde não respondeu; a saúde tem limite de
  * 60/min por projeto, dividido com o vigia de caixa: leituras espaçadas e, depois de um 429, em pausa (`kapso-saude-ritmo.ts`); no máximo `LEITURAS_POR_VARREDURA` por varredura, em fila circular. Leitura que
- * não saiu é «não leu», nunca «caiu».
+ * não saiu é «não leu», nunca «caiu» e nunca «voltou»: fonte não lida na varredura não fecha episódio (nem calado) e não prova a volta; o episódio fica como está até a próxima leitura.
  *
  * DESTINO: o Telegram do João e o WhatsApp do João (os dois, em paralelo; basta um receber). O GRUPO DA CLÍNICA fica atrás de três coisas JUNTAS, todas fora do ar hoje:
  *  `ALARME_NUMERO_GRUPO=1`, `ALARME_NUMERO_GRUPOS` (JSON slug → grupo) e o TEXTO (`ALARME_NUMERO_GRUPO_TEXTO`, e `…_VOLTOU`), que não tem versão padrão: o texto do grupo precisa do «pode mandar» do João.
@@ -145,6 +147,12 @@ export const entradasNosUltimosDias = (serie: Serie, agora: number, dias = DIAS_
   return s;
 };
 
+/** Entrou mensagem de paciente em algum balde que começou no fim da janela (`ate`) ou depois, até `agora` (a hora corrente)? Balde que começa depois de `agora` não existia ainda. */
+export function entrouDepoisDaJanela(serie: Serie, ate: number, agora: number): boolean {
+  for (const [t, v] of serie) if (v > 0 && t >= ate && t <= agora) return true;
+  return false;
+}
+
 export function decidirSilencio(a: { serie: Serie; agora: number; tz: string; horas?: number; semanas?: number }): DecisaoDoSilencio {
   const horas = a.horas ?? HORAS_DA_JANELA;
   const semanas = a.semanas ?? SEMANAS;
@@ -156,6 +164,9 @@ export function decidirSilencio(a: { serie: Serie; agora: number; tz: string; ho
   if (janela.some((h) => ehVesperaAgora(new Date(h), a.tz))) return { ...base, veredito: 'vespera', observado: 0, esperado: 0, semanas: 0 };
   const observado = janela.reduce((s, h) => s + (a.serie.get(h) ?? 0), 0);
   if (observado > 0) return { ...base, veredito: 'ok', observado, esperado: 0, semanas: 0 };
+  // a janela são as 6 h CHEIAS já terminadas; a hora CORRENTE (o balde que ainda está enchendo) fica de fora dela, mas uma mensagem de paciente que já entrou nela desmente o silêncio: foi o aviso falso de
+  // 21/12 (o número voltou às 16:33, entraram 10 mensagens, e às 16:46 o alarme ainda dizia «zero nas últimas 6 h» olhando só 10h–16h, as horas em que ele estava caído)
+  if (entrouDepoisDaJanela(a.serie, ate, a.agora)) return { ...base, veredito: 'ok', observado, esperado: 0, semanas: 0 };
   const primeira = primeiraHoraComDado(a.serie);
   if (primeira === null) return { ...base, veredito: 'sem-historico', observado, esperado: 0, semanas: 0 };
   let esperado = 0;
@@ -201,13 +212,16 @@ export function decidirEpisodio(a: {
   viva: boolean;
   /** a prova de que voltou: Kapso de pé E mensagem entrando depois do começo (ou caixa sem tráfego recente) */
   comprovaVolta: boolean;
+  /** a FONTE deste episódio foi lida nesta varredura (a saúde do Kapso para a queda, o relatório do Chatwoot para o silêncio)? Ausente = lida. Leitura que falhou não é «o sinal sumiu»: não fecha nada */
+  leu?: boolean;
 }): Acao {
   const { estado, agora } = a;
   const aberto = estado !== null && estado.resolvidoEm === null;
   if (!aberto) return a.ativo ? 'novo' : 'nada';
   if (a.ativo) {
-    // abriu e o aviso não saiu: tenta de novo ENQUANTO o sinal continua; se o sinal sumiu, o João nunca soube e não há o que dizer («CAIU… Motivo: .» seria um aviso vazio): fecha calado
-    if (estado.ultimoAvisoEm === null) return a.sinal ? 'novo' : 'fechar-calado';
+    // abriu e o aviso não saiu: tenta de novo ENQUANTO o sinal continua; se o sinal sumiu (e a fonte foi LIDA), o João nunca soube e não há o que dizer («CAIU… Motivo: .» seria um aviso vazio): fecha calado
+    // (sinal ausente por LEITURA que falhou — 429, a vez de outra caixa, Chatwoot fora — não é o sinal ter sumido: segura o episódio como está e tenta de novo na próxima varredura)
+    if (estado.ultimoAvisoEm === null) return a.sinal ? 'novo' : a.leu === false ? 'nada' : 'fechar-calado';
     // sumiu por mais de 3 h e voltou: é OUTRA queda (o episódio velho ficou aberto sem prova de volta, por falta de mensagem de madrugada)
     if (agora - estado.ultimoVistoEm.getTime() > RECORRENCIA_MS) return a.sinal ? 'novo' : 'atualizar';
     const devido = agora - estado.ultimoAvisoEm.getTime() >= LEMBRETE_MS;
@@ -353,7 +367,19 @@ export async function cicloDoAlarme(d: DepsDoAlarme, c: { caixa: number; slug: s
     return 'sem-leitura';
   }
   const viva = serie === null ? true : entradasNosUltimosDias(serie, agora) >= MINIMO_DE_TRAFEGO; // sem leitura, assume viva (lembra, não cala)
-  const dec = serie !== null && viva ? silencioConfirmado({ serie, agora, tz }) : null;
+  let dec = serie !== null && viva ? silencioConfirmado({ serie, agora, tz }) : null;
+  // a série sem episódio aberto vem do cache (até 10 min): antes de DIZER que há silêncio, relê fresca — uma mensagem que entrou depois da última leitura desmente o silêncio (a hora corrente muda a cada minuto).
+  // Se a releitura falhar, não há veredito de silêncio (melhor calar que dar o aviso falso sobre uma série velha).
+  if (dec?.veredito === 'silencio' && !algumaAberta && serie !== null) {
+    try {
+      serie = await d.serie(caixa, agora, tz, true);
+      dec = silencioConfirmado({ serie, agora, tz });
+    } catch (err) {
+      logger.warn({ slug, caixa, err: String(err).slice(0, 200) }, `${ID_ALARME}: não consegui reler a série fresca para confirmar o silêncio — sem veredito de silêncio nesta varredura`);
+      dec = null;
+      serie = null; // a série em cache não vale como «lida»: sem leitura fresca não há veredito, nem prova de volta, nem fechamento
+    }
+  }
   const forte = fortes.length > 0;
   const silencio = dec?.veredito === 'silencio';
   // o Kapso de pé: a saúde LIDA e sem problema (sem chave do Kapso, só o Chatwoot fala)
@@ -370,7 +396,16 @@ export async function cicloDoAlarme(d: DepsDoAlarme, c: { caixa: number; slug: s
   const resultados: ResultadoDoAlarme[] = [];
   // DOIS episódios por caixa, independentes: a QUEDA (sinal forte) e o SILÊNCIO (sinal fraco). Um silêncio que depois ganha a confirmação do Kapso vira um 2º aviso («agora o Kapso diz que caiu»);
   // o silêncio nunca abre enquanto a queda forte está ativa ou aberta (seria o mesmo problema dito duas vezes).
-  const forteAberto = todos.some((e) => e.chave === chaveDoEpisodio(caixa, 'forte') && e.resolvidoEm === null);
+  // …nem enquanto a queda já AVISADA e ainda ABERTA explica o silêncio. Queda FECHADA não explica nada: depois do «voltou» o silêncio é novo (o 21/12 «voltou 16:41 + silêncio 16:46» é a mensagem da hora
+  // corrente que o desmente, ver `decidirSilencio`; calar 6 h depois de um «voltou» escondia um silêncio de verdade).
+  const forteAnterior = todos.find((e) => e.chave === chaveDoEpisodio(caixa, 'forte')) ?? null;
+  const quedaExplicaOSilencio = (): boolean => {
+    if (!forteAnterior || forteAnterior.resolvidoEm !== null) return false;
+    // só a queda que o João SOUBE explica um silêncio (o aviso pode ter saído com o banco falhando ao marcar: vale a memória do processo, como no laço abaixo). Queda aberta que nunca foi avisada
+    // (fonte ilegível, Evolution fora) não cala o silêncio de ninguém: o silêncio é a única coisa que o João saberia.
+    const avisadaEm = forteAnterior.ultimoAvisoEm?.getTime() ?? avisosEnviados.get(forteAnterior.chave) ?? null;
+    return avisadaEm !== null && avisadaEm >= forteAnterior.abertoEm.getTime();
+  };
   for (const tipo of ['forte', 'fraco'] as const) {
     const chave = chaveDoEpisodio(caixa, tipo);
     const doBanco = todos.find((e) => e.chave === chave) ?? null;
@@ -378,7 +413,7 @@ export async function cicloDoAlarme(d: DepsDoAlarme, c: { caixa: number; slug: s
     const naMemoria = avisosEnviados.get(chave);
     let estado = doBanco && doBanco.ultimoAvisoEm === null && naMemoria !== undefined && naMemoria >= doBanco.abertoEm.getTime() ? { ...doBanco, ultimoAvisoEm: new Date(naMemoria) } : doBanco;
     const aberto = estado !== null && estado.resolvidoEm === null;
-    const doTipo = tipo === 'forte' ? forteFirme || (forte && aberto) : silencio && !forte && !forteAberto;
+    const doTipo = tipo === 'forte' ? forteFirme || (forte && aberto) : silencio && !forte && !quedaExplicaOSilencio();
     // entrou mensagem de paciente depois do começo da queda? (os baldes são de 1 h: vale a hora SEGUINTE à da abertura)
     const horaDaAbertura = estado !== null ? Math.floor(estado.abertoEm.getTime() / HORA_MS) * HORA_MS : null;
     const entrou = serie !== null && horaDaAbertura !== null && [...serie].some(([t, v]) => v > 0 && t > horaDaAbertura);
@@ -394,7 +429,9 @@ export async function cicloDoAlarme(d: DepsDoAlarme, c: { caixa: number; slug: s
       estado = { ...estado!, ultimoVistoEm: new Date(agora) };
     }
     const comprovaVolta = kapsoDePe && (tipo === 'forte' || !silencio) && serie !== null && (entrou || (!viva && tipo === 'forte' && d.kapso !== null));
-    const acao = decidirEpisodio({ ativo, forte: tipo === 'forte' && forte, sinal: doTipo, estado, agora, viva, comprovaVolta });
+    // a fonte do episódio foi lida? (a saúde do número para a queda; o relatório do Chatwoot para o silêncio) — sem leitura, a ausência do sinal não prova nada
+    const leu = tipo === 'forte' ? leuSaude : serie !== null;
+    const acao = decidirEpisodio({ ativo, forte: tipo === 'forte' && forte, sinal: doTipo, estado, agora, viva, comprovaVolta, leu });
     if (acao === 'nada') continue;
 
     const motivos = tipo === 'forte' ? fortes : [`zero mensagem de paciente nas últimas ${HORAS_DA_JANELA} h (o normal nesse horário é ~${Math.round(dec?.esperado ?? 0)})`];
