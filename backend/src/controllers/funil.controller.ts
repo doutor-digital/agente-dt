@@ -414,6 +414,7 @@ export async function funilEsperandoHandler(req: Request, res: Response): Promis
         return Array.isArray(m?.payload) ? m.payload : [];
       },
     });
+    // o `id` que a API de conversas do Chatwoot devolve (e que vai na URL e no filtro `display_id`) JÁ É o número da conversa na conta (display_id); o id interno do banco nunca aparece na API (conferido em produção: 3077 = display_id, id interno 4038)
     res.json({ conta, itens: r.itens.map((x) => ({ id: x.id, desde: x.desde })), parcial: r.parcial, lidoEm: new Date().toISOString() });
   } catch (e) {
     falhou(res, e, 'esperando');
