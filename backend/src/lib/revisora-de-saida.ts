@@ -429,6 +429,11 @@ export function saudacoesDoTexto(texto: string, ateOnde: number = ATE_ONDE_E_SAU
 
 const dentroDaJanela = (c: Cumprimento, minutos: number): boolean => JANELAS[c].some(([ini, fim]) => minutos >= ini && minutos <= fim);
 
+/** O cumprimento cabe nesta hora local? A mesma tabela `JANELAS` (sobreposta de propósito). Usado pela régua para o DESEJO («ótima noite»), que a saudação não confere. */
+export function cumprimentoServeAHora(c: Cumprimento, hora: Pick<HoraLocal, 'hora' | 'min'>): boolean {
+  return dentroDaJanela(c, hora.hora * 60 + hora.min);
+}
+
 /** A primeira saudação do texto que está fora da janela da hora (o que `cumprimentoForaDeHora` acusa). */
 export function acharCumprimentoForaDeHora(texto: string, hora: Pick<HoraLocal, 'hora' | 'min'>): SaudacaoDoTexto | null {
   const minutos = hora.hora * 60 + hora.min;

@@ -23,8 +23,9 @@ import { nomeEstaNaFonte, semNomeDeProfissional } from '../lib/nome-do-profissio
 import { JANELA_FALAS, LIMITE_TENTATIVAS, pedeNome } from './repeticao.js';
 import { cortarSeEstourou } from './teto-mensal.js';
 import { agendamentoDoVinculo, reservaAfirmada } from './reserva-sem-marcar.js';
-import { fusoDaUnidade } from '../lib/fuso.js';
-import { horariosOferecidos } from './horario-oferecido.js';
+import { fusoDaUnidade, partesNoFuso } from '../lib/fuso.js';
+import { cumprimentoQueServeAHora, cumprimentoServeAHora, type Cumprimento } from '../lib/revisora-de-saida.js';
+import { horariosOferecidos, perguntaTurnoSemHorario } from './horario-oferecido.js';
 import { agoraLocalISO } from './consulta-que-passou.js';
 import { REGRA_SEM_ANTECIPADO, intencaoDoDegrauParaAUnidade, unidadeSemAntecipado } from './pagamento-da-unidade.js';
 import { createKommoClient } from '../services/kommo.service.js';
@@ -255,6 +256,92 @@ export function instrucaoParaEvitar(rotulo: string, contexto: { ultimoDegrau?: b
   return `${porque} ${proibido} Retome só pelo que o paciente contou e pergunte se ele quer que você veja os horários.`;
 }
 
+/**
+ * O FOLLOW-UP COM CONTEXTO (bateria de 21/12/2026: 3 de 15 follow-ups da amostra erravam; João: «a IA agora é um cérebro operante que manda os follow-ups»).
+ * Os três erros medidos, todos de contexto que a régua não tinha:
+ *  1. Rio Verde, 08:03: «Te desejo uma ótima noite» — o prompt da régua tinha a DATA de hoje, não a HORA. Agora a hora local da unidade vai na instrução.
+ *  2. Rio Verde: a Sofia já tinha oferecido 07:00 ou 14:30 e o follow-up voltou a perguntar «manhã ou tarde?».
+ *  3. Balsas: o paciente mandou áudio que a Sofia não ouviu e ela pediu para escrever; o follow-up perguntou «manhã ou tarde?» em vez de retomar o pedido.
+ * `contextoDoFollowUp` lê a conversa (pura) e devolve as linhas que entram nas REGRAS; `deslizeDoFollowUp` confere o texto pronto e pede UMA nova tentativa.
+ */
+export interface ContextoDoFollowUp {
+  /** «08:03» na hora da unidade. */
+  horaLocal: string;
+  /** A mesma hora, em números (para a janela do cumprimento). */
+  hora: number;
+  min: number;
+  /** O cumprimento que serve a esta hora (mesma tabela da revisora de saída). */
+  cumprimento: Cumprimento;
+  /** A Sofia já ofereceu dia/hora nesta conversa. */
+  jaOfereceuHorarios: boolean;
+  /** A última fala da Sofia pediu para ele escrever/repetir um áudio ou arquivo que ela não ouviu/abriu. */
+  pedidoDeAudioPendente: boolean;
+}
+
+const FALA_DE_AUDIO = /(?<!\p{L})(?:[áa]udios?|arquivos?|anexos?|grava[cç][aã]o)(?!\p{L})/iu;
+const PEDIU_PARA_ESCREVER = /escrev|digit|repet|mandar de novo|enviar de novo|reenvi|n[aã]o (?:consegui|deu pra|foi poss[ií]vel) (?:ouvir|escutar|abrir)/i;
+
+/** As falas da conversa no formato de `historico` («PACIENTE: …» / «VOCÊ: …»), cada uma inteira (pode ter várias linhas). */
+function falasDoHistorico(conversa: string): Array<{ ia: boolean; texto: string }> {
+  const falas: Array<{ ia: boolean; texto: string }> = [];
+  for (const linha of (conversa ?? '').split('\n')) {
+    const m = /^(PACIENTE|VOCÊ):\s?(.*)$/.exec(linha);
+    if (m) falas.push({ ia: m[1] === 'VOCÊ', texto: m[2] });
+    else if (falas.length) falas[falas.length - 1].texto += `\n${linha}`;
+  }
+  return falas;
+}
+
+export function contextoDoFollowUp(conversa: string, agora: Date, fuso: string): ContextoDoFollowUp {
+  const p = partesNoFuso(agora, fuso);
+  const agoraLocal = agoraLocalISO(fuso, agora);
+  const falas = falasDoHistorico(conversa);
+  const daIa = falas.filter((f) => f.ia);
+  const ultimaDaIa = daIa[daIa.length - 1]?.texto ?? '';
+  return {
+    horaLocal: `${String(p.hora).padStart(2, '0')}:${String(p.min).padStart(2, '0')}`,
+    hora: p.hora,
+    min: p.min,
+    cumprimento: cumprimentoQueServeAHora({ hora: p.hora, min: p.min }),
+    jaOfereceuHorarios: daIa.some((f) => horariosOferecidos(f.texto, agoraLocal).length > 0),
+    pedidoDeAudioPendente: FALA_DE_AUDIO.test(ultimaDaIa) && PEDIU_PARA_ESCREVER.test(ultimaDaIa),
+  };
+}
+
+/** As linhas do contexto que entram nas REGRAS da instrução da régua. */
+export function regrasDoContexto(c: ContextoDoFollowUp): string {
+  const linhas = [
+    `- AGORA são ${c.horaLocal} no horário da clínica: se cumprimentar ou desejar algo, use «${c.cumprimento}» (bom dia até o meio-dia, boa tarde até as 18h, boa noite depois). Nunca deseje «boa noite» de manhã nem «bom dia» à noite.`,
+  ];
+  if (c.pedidoDeAudioPendente) {
+    linhas.push('- A sua última mensagem pediu para ele escrever o que mandou no áudio/arquivo que você não conseguiu ouvir/abrir: retome ESSE pedido com gentileza. NÃO pergunte horário, turno nem outra coisa.');
+  }
+  if (c.jaOfereceuHorarios) {
+    linhas.push('- Você JÁ ofereceu horários nesta conversa: NÃO pergunte «manhã ou tarde?» nem o turno de novo. Pergunte se algum daqueles horários fica bom ou se ele quer que você veja outros (sem repetir dia e hora).');
+  }
+  return linhas.join('\n');
+}
+
+const PERIODO_DESEJADO = /(?<!\p{L})(?:bom|boa|[óo]tim[oa]|excelente|lind[oa]|aben[cç]oad[oa])\s+(dia|tarde|noite)(?!\p{L})/giu;
+
+/** O texto pronto da régua escorregou no contexto? Devolve o motivo (para a nova tentativa) ou null. */
+export function deslizeDoFollowUp(texto: string, c: ContextoDoFollowUp, agoraLocal: string): 'periodo-errado' | 'turno-de-novo' | null {
+  const doPeriodo: Record<string, Cumprimento> = { dia: 'bom dia', tarde: 'boa tarde', noite: 'boa noite' };
+  for (const m of (texto ?? '').matchAll(PERIODO_DESEJADO)) {
+    if (!cumprimentoServeAHora(doPeriodo[m[1].toLowerCase()], c)) return 'periodo-errado';
+  }
+  if ((c.jaOfereceuHorarios || c.pedidoDeAudioPendente) && perguntaTurnoSemHorario(texto, agoraLocal)) return 'turno-de-novo';
+  return null;
+}
+
+/** A correção da nova tentativa, pelo motivo. */
+export function correcaoDoDeslize(motivo: 'periodo-errado' | 'turno-de-novo', c: ContextoDoFollowUp): string {
+  return motivo === 'periodo-errado'
+    ? `Sua tentativa anterior foi descartada porque falou do período errado do dia: agora são ${c.horaLocal}, então é «${c.cumprimento}». Escreva de novo.`
+    : 'Sua tentativa anterior foi descartada porque perguntou «manhã ou tarde?» (ou o turno) de novo. Escreva de novo sem perguntar turno: ' +
+        (c.pedidoDeAudioPendente ? 'retome o pedido de ele escrever o que mandou no áudio.' : 'pergunte se algum dos horários que você passou fica bom ou se ele quer que você veja outros.');
+}
+
 export async function runAgentFollowUp(args: FollowUpArgs): Promise<string | null> {
   const unit = await prisma.unit.findUnique({ where: { id: args.unitId } });
   if (!unit) return null;
@@ -298,6 +385,8 @@ export async function runAgentFollowUp(args: FollowUpArgs): Promise<string | nul
     logger.warn({ err: String(err), unit: unit.slug }, 'follow-up: persona indisponível, usando genérica');
   }
 
+  const fuso = fusoDaUnidade(unit);
+  const contexto = contextoDoFollowUp(conversa, agora, fuso);
   const instrucao = `
 VOCÊ ESTÁ RETOMANDO UMA CONVERSA QUE PAROU. O paciente não respondeu sua última
 mensagem. Escreva UMA mensagem curta de reengajamento.
@@ -317,6 +406,7 @@ REGRAS:
 - PROIBIDO deixar lacuna: nada de "[chave]", "R$ [valor]", "{endereço}", "XXX".
   Ou você escreve o dado exato que está nas Fontes Oficiais, ou não fala dele.
 - Retome pelo que ELE contou: a queixa, a preferência, o que ficou pendente.
+${regrasDoContexto(contexto)}
 ${regraDoNome(nome)}${regraDePagamento(unit)}
 ${pedidosDeNome >= LIMITE_TENTATIVAS ? `- NÃO peça o nome: você já pediu ${pedidosDeNome} vezes e ele não deu. Siga sem.\n` : ''}${args.ultimoDegrau ? '- ESTA É A ÚLTIMA. Despeça-se com a porta aberta e NÃO faça pergunta.' : ''}${args.evitar ? `\n- ${instrucaoParaEvitar(args.evitar, { ultimoDegrau: args.ultimoDegrau, escadaDePagamento: args.escadaDePagamento })}` : ''}
 
@@ -327,21 +417,36 @@ ${conversa}`.trim();
 
   try {
     const model = createChatModel(unit, { maxTokens: 300 });
-    const saida = await invokeChatModel({
-      model: model as unknown as Parameters<typeof invokeChatModel>[0]['model'],
-      // O sistema da régua é o mesmo para todo paciente da unidade no dia (persona, fatos, regras, a data de hoje): com a marca do cache a
-      // Anthropic cobra o preço cheio só na primeira e ~10% nas seguintes dentro de 5 min (77% das chamadas de Boa Vista em nov/2026).
-      messages: [sistemaComCache(unit, { estavel: base || 'Você é uma atendente de clínica.' }), new HumanMessage(instrucao)],
-      unitId: unit.id,
-      traceId: null,
-      modelName: resolveModelName(unit),
-      provider: unit.llmProvider ?? 'openai',
-    });
+    const gerar = async (pedido: string): Promise<string> => {
+      const saida = await invokeChatModel({
+        model: model as unknown as Parameters<typeof invokeChatModel>[0]['model'],
+        // O sistema da régua é o mesmo para todo paciente da unidade no dia (persona, fatos, regras, a data de hoje): com a marca do cache a
+        // Anthropic cobra o preço cheio só na primeira e ~10% nas seguintes dentro de 5 min (77% das chamadas de Boa Vista em nov/2026).
+        messages: [sistemaComCache(unit, { estavel: base || 'Você é uma atendente de clínica.' }), new HumanMessage(pedido)],
+        unitId: unit.id,
+        traceId: null,
+        modelName: resolveModelName(unit),
+        provider: unit.llmProvider ?? 'openai',
+      });
+      const bruto = (saida as { content?: unknown })?.content;
+      return typeof bruto === 'string' ? bruto : Array.isArray(bruto)
+        ? bruto.map((p) => (typeof p === 'string' ? p : ((p as { text?: string }).text ?? ''))).join('')
+        : '';
+    };
 
-    const bruto = (saida as { content?: unknown })?.content;
-    const texto = typeof bruto === 'string' ? bruto : Array.isArray(bruto)
-      ? bruto.map((p) => (typeof p === 'string' ? p : ((p as { text?: string }).text ?? ''))).join('')
-      : '';
+    let texto = await gerar(instrucao);
+    // Contexto (21/12/2026): período do dia errado ou «manhã ou tarde?» depois de já ter dado horários → UMA nova tentativa com a correção; escorregou de novo = silêncio e o próximo degrau.
+    const agoraLocal = agoraLocalISO(fuso, agora);
+    const deslize = deslizeDoFollowUp(texto, contexto, agoraLocal);
+    if (deslize) {
+      logger.warn({ unit: unit.slug, leadId: args.leadId, deslize }, 'follow-up: escorregou no contexto — nova tentativa');
+      texto = await gerar(`${instrucao}\n\n${correcaoDoDeslize(deslize, contexto)}`);
+      const deNovo = deslizeDoFollowUp(texto, contexto, agoraLocal);
+      if (deNovo) {
+        logger.warn({ unit: unit.slug, leadId: args.leadId, deslize: deNovo }, 'follow-up: escorregou de novo no contexto — nada enviado');
+        return null;
+      }
+    }
 
     return await tratarTextoDaRegua(texto, { unit, base, contato, rede, leadId: args.leadId, rotulo: 'follow-up' });
   } catch (err) {

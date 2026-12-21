@@ -3,7 +3,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { anteporOValor, avaliarValorDaConsulta, deveGarantirDepoisDoGuardrail, dorNoCartao, guardrailVenceOValor, relatouSintoma, instrucaoRefazerComOValor, precoDepoisDaDorEstado, refeitaSemHorarioInventado, respostaTemOValor, tituloDoPasso, UNIDADES_DA_REGRA_DE_PRECO, valorDoPlanoDaUnidade, valoresCitados, valoresComOPlano } from './preco-depois-da-dor.js';
+import { anteporOValor, avaliarValorDaConsulta, relatoForte, deveGarantirDepoisDoGuardrail, dorNoCartao, guardrailVenceOValor, relatouSintoma, instrucaoRefazerComOValor, precoDepoisDaDorEstado, refeitaSemHorarioInventado, respostaTemOValor, tituloDoPasso, UNIDADES_DA_REGRA_DE_PRECO, valorDoPlanoDaUnidade, valoresCitados, valoresComOPlano } from './preco-depois-da-dor.js';
 import { FALLBACK_PRECO } from './guardrail.js';
 import { valoresDaConsulta } from './prompt-composer.js';
 import type { Fala } from './repeticao.js';
@@ -409,9 +409,58 @@ test('o anúncio + o cartão com a queixa, ou a 2ª pergunta, ou a recusa seguem
   assert.equal(avaliarValorDaConsulta({ falas: [P(ANUNCIO), IA('Olá!'), P('Só quero saber o valor, não quero contar')], resposta: SEM_VALOR }).dispara, true);
 });
 
-test('sem nenhuma fala da IA ainda, nada conta pela fala', () => {
-  const v = avaliarValorDaConsulta({ falas: [P('Tenho hérnia de disco na lombar'), P('Quanto custa a consulta?')], resposta: SEM_VALOR });
-  assert.equal(v.dispara, false);
+test('sem nenhuma fala da IA ainda: só o RELATO FORTE conta (João 21/12: «já contou a dor, inclusive na 1ª fala»)', () => {
+  // 1ª pessoa + lugar do corpo = já contou a dor
+  const forte = avaliarValorDaConsulta({ falas: [P('Tenho hérnia de disco na lombar'), P('Quanto custa a consulta?')], resposta: SEM_VALOR });
+  assert.equal(forte.dispara, true);
+  assert.equal(forte.dorVia, 'conversa');
+  // o texto pronto do anúncio (sem sintoma nem lugar) segue de cara
+  const anuncio = avaliarValorDaConsulta({ falas: [P(ANUNCIO), P('Quanto custa a consulta?')], resposta: SEM_VALOR });
+  assert.equal(anuncio.dispara, false);
+  assert.equal(anuncio.semTrava, 'de-cara');
+});
+
+// ── dor + preço na 1ª fala (bateria 21/12: 7/11 unidades seguravam o valor) ───────────────────
+
+test('(bateria 21/12) dor + preço na MESMA 1ª fala: dispara, via conversa', () => {
+  for (const fala of [
+    'Boa tarde, tenho hérnia de disco na lombar e dói muito pra andar. Quanto custa a consulta?',
+    'Minha lombar dói faz 2 meses, quanto é a consulta?',
+    'oi tenho dor no ciático desce pra perna, qual o valor da consulta',
+    'Dor na cervical há 1 ano. Qual o valor da consulta?',
+  ]) {
+    const v = avaliarValorDaConsulta({ falas: [P(fala)], resposta: 'Sinto muito! Antes de te passar o valor certo, me conta: há quanto tempo?' });
+    assert.equal(v.dispara, true, fala);
+    assert.equal(v.motivo, 'contou-a-dor', fala);
+  }
+});
+
+test('(bateria 21/12) dor contada na rajada DEPOIS da 1ª fala da Sofia, junto do pedido: dispara', () => {
+  const v = avaliarValorDaConsulta({ falas: [P('Oi'), IA('Olá! Como posso te ajudar?'), P('Tenho hérnia na lombar e dói pra andar\nquanto custa a consulta?')], resposta: SEM_VALOR });
+  assert.equal(v.dispara, true);
+});
+
+test('(bateria 21/12) seguem de cara: anúncio, pergunta de tratamento/informação, pergunta de atendimento', () => {
+  for (const fala of [
+    ANUNCIO + '\nQuanto custa a consulta?',
+    'Boa tarde\nqueria saber sobre o tratamento de hérnia\nquanto custa a consulta?',
+    'Gostaria de saber mais sobre o tratamento para dor na coluna. Quanto custa a consulta?',
+    'Vocês atendem hérnia de disco? Quanto custa a consulta?',
+    'Vi o anúncio sobre dor na coluna, quanto custa a consulta?',
+  ]) {
+    const v = avaliarValorDaConsulta({ falas: [P(fala)], resposta: SEM_VALOR });
+    assert.equal(v.dispara, false, fala);
+    assert.equal(v.semTrava, 'de-cara', fala);
+  }
+});
+
+test('(bateria 21/12) relatoForte: sintoma explícito ou 1ª pessoa + lugar do corpo', () => {
+  assert.equal(relatoForte('tenho hérnia de disco na lombar e dói muito pra andar'), true);
+  assert.equal(relatoForte('Tenho hérnia de disco na lombar'), true);
+  assert.equal(relatoForte('formigamento no braço direito'), true);
+  assert.equal(relatoForte(ANUNCIO), false);
+  assert.equal(relatoForte('tenho hérnia de disco'), false);
+  assert.equal(relatoForte('quanto custa a consulta?'), false);
 });
 
 test('«qual o valor da consulta e do sinal?» também pede o valor da consulta (Codex); sem a palavra consulta, o sinal sozinho não', () => {

@@ -95,7 +95,7 @@ import { roteiroDeConversaDaUnidade } from './roteiro-de-conversa.js';
 import { perfilDeEmojiDaUnidade, tirarEmojiNaoAutorizado } from './emoji-da-unidade.js';
 import { blocoOfertaDeRemarcar, oferecerNovoHorario } from '../lib/remarcar-oferta.js';
 import { ehTextoPadraoSemeado } from './prompt-padrao.js';
-import { jeitoDaConversa, renderConversaDireta, type JeitoDaConversa } from './conversa-direta.js';
+import { jeitoDaConversa, renderConversaDireta, renderValorEHorario, type JeitoDaConversa } from './conversa-direta.js';
 import { LINHA_DO_PROMPT } from './modelos-inteligentes.js';
 import { sorrisoColoridoLigado } from '../lib/carinha-antiga.js';
 import {
@@ -1416,7 +1416,8 @@ function renderConversaDiretaDaUnidade(unit: Unit, ferramentasDoCanal?: Readonly
   // Chave `emoji-da-unidade`: o roteiro diz «No máximo um emoji»; numa unidade que proíbe emoji ele vira «Sem emoji».
   const roteiro = roteiroDeConversaDaUnidade(unit);
   const roteiroDaUnidade = roteiro && perfilDeEmojiDaUnidade(unit).semEmoji ? roteiro.replace(FRASE_DE_EMOJI_DO_ROTEIRO, 'Sem emoji (esta unidade não usa).') : roteiro;
-  return [roteiroDaUnidade, direta].filter(Boolean).join('\n\n');
+  // <valor_e_horario> (regra da Suzanne, unidades com a chave do valor ligada): por último, vence o roteiro e o prompt da unidade no que fala de preço e de perguntas depois da dor.
+  return [roteiroDaUnidade, direta, renderValorEHorario(jeitoDaConversa(unit))].filter(Boolean).join('\n\n');
 }
 
 function renderConversao(unit: Unit, ferramentasDoCanal?: ReadonlySet<string>): string {
@@ -1505,7 +1506,13 @@ rodeio, ancorado no que ele acabou de contar:
 unidade): nada de "tem te tirado o sono?", "há quanto tempo?", "o que já tentou?".
 Contou a dor e é coluna, você reconhece em UMA frase e conduz para a consulta.
 `
-    : `APROFUNDAR O IMPACTO — a pergunta que muda a conversa.
+    : jeito.valorEHorario
+      ? `SEM PERGUNTA DE IMPACTO depois da queixa (regra da rede para esta unidade, ver
+<valor_e_horario>): contou a dor, na MESMA mensagem vão o acolhimento com as palavras
+dele, o valor da consulta e DOIS horários reais (consultar_horarios antes). Nada de
+"tem te tirado o sono?", "atrapalha no trabalho?" nem "manhã ou tarde?".
+`
+      : `APROFUNDAR O IMPACTO — a pergunta que muda a conversa.
 Depois que ele contar a queixa, NÃO vá direto ao horário. Faça uma pergunta
 sobre o que a dor tirou dele. É o passo que a maioria pula, e é o que
 transforma "dor nas costas" em motivo para agir:

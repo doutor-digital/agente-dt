@@ -21,18 +21,26 @@
  */
 import type { Unit } from '@prisma/client';
 import { automacaoLigada } from '../lib/automacoes-estado.js';
+import { UNIDADES_DA_REGRA_DE_PRECO } from '../lib/automacoes.js';
 import { MOTIVO_DE_SINAL_NO_CRM } from './sinal-de-alerta.js';
 
 export interface JeitoDaConversa {
   semPerguntaDeAlerta: boolean;
   nomeNaHoraDeMarcar: boolean;
   conduzirDireto: boolean;
+  /**
+   * A regra da Suzanne (áudio 18/12; João 21/12/2026 «pergunta a dor, a pessoa responde e depois informa o valor mais um horário, já é rápido»): nas unidades com a
+   * chave `preco-depois-da-dor` LIGADA (as 9 dela e as gêmeas). Depois da dor: o valor da consulta + dois horários reais na MESMA mensagem, sem pergunta de impacto
+   * nem «manhã ou tarde?». Não é uma chave nova: segue a do valor (a trava em código é a rede; este texto é a 1ª tentativa certa).
+   */
+  valorEHorario: boolean;
 }
 
 export const CONVERSA_PADRAO: JeitoDaConversa = {
   semPerguntaDeAlerta: false,
   nomeNaHoraDeMarcar: false,
   conduzirDireto: false,
+  valorEHorario: false,
 };
 
 /** As três chaves para a unidade. Sem slug (unidade de teste, prévia sem unidade) = tudo desligado. */
@@ -43,7 +51,34 @@ export function jeitoDaConversa(unit: Pick<Unit, 'slug'> | null | undefined): Je
     semPerguntaDeAlerta: automacaoLigada(slug, 'sem-pergunta-de-alerta', process.env.SEM_PERGUNTA_DE_ALERTA_SLUGS),
     nomeNaHoraDeMarcar: automacaoLigada(slug, 'nome-na-hora-de-marcar', process.env.NOME_NA_HORA_DE_MARCAR_SLUGS),
     conduzirDireto: automacaoLigada(slug, 'conduzir-direto', process.env.CONDUZIR_DIRETO_SLUGS),
+    // a mesma conta de `precoDepoisDaDorEstado` (preco-depois-da-dor.ts), sem importar o módulo da trava: fora da lista é sempre desligado
+    valorEHorario: UNIDADES_DA_REGRA_DE_PRECO.includes(slug) && automacaoLigada(slug, 'preco-depois-da-dor', process.env.PRECO_DEPOIS_DA_DOR_SLUGS),
   };
+}
+
+/**
+ * O bloco <valor_e_horario> (ver `valorEHorario`). Vazio com a chave do valor desligada ou com `conduzirDireto` (que já manda o valor na hora, de outro jeito).
+ * Vale mais que <instrucoes_extras>, <conversao> e o roteiro: é a ordem do dono da rede para estas unidades. Sinal de alerta e valor do tratamento não mudam.
+ */
+export function renderValorEHorario(j: JeitoDaConversa): string {
+  if (!j.valorEHorario || j.conduzirDireto) return '';
+  return `<valor_e_horario>
+(ALTA PRIORIDADE — regra da rede para esta unidade (Suzanne 18/12, João 21/12/2026). Vale mais que <instrucoes_extras>, <conversao>,
+<falta_para_agendar>, o roteiro e os modelos de mensagem quando falam de preço ou de perguntas depois da dor.)
+- PERGUNTOU O VALOR DA CONSULTA E VOCÊ AINDA NÃO SABE O QUE ELE SENTE: acolha e faça UMA pergunta sobre a dor (onde dói
+  e há quanto tempo). Uma só, sem o valor ainda.
+- ELE JÁ CONTOU A DOR — na MESMA mensagem em que pergunta o preço ("tenho hérnia na lombar e dói pra andar, quanto
+  custa?"), antes, ou respondendo à sua pergunta: você JÁ sabe a queixa. Na MESMA mensagem, nesta ordem:
+  1. uma frase curta que acolhe com as palavras dele (sem perguntar da dor de novo);
+  2. o valor da consulta com o nosso especialista, inteiro, como está nas Fontes Oficiais (nunca o do tratamento);
+  3. DOIS horários reais (chame consultar_horarios antes de escrever; se ele disse um período, os dois são desse período);
+  4. termine com "qual fica melhor?".
+- CONTOU A DOR SEM PERGUNTAR O VALOR: a mesma mensagem acima (acolher, valor da consulta, dois horários reais).
+- Depois da dor NÃO faça pergunta de impacto (sono, trabalho, o que deixou de fazer), nem outra pergunta de sintoma, nem
+  "manhã ou tarde?" no lugar dos horários, e nunca "antes de te passar o valor". O que faltar (nome completo, há quanto
+  tempo) você pede DEPOIS que ele escolher o horário.
+- Sinal de alerta clínico continua com a regra <sinal_de_alerta>; plano de saúde continua com a regra da unidade.
+</valor_e_horario>`;
 }
 
 /**

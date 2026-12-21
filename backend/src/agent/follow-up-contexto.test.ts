@@ -1,0 +1,62 @@
+/**
+ * O follow-up com contexto (bateria de 21/12/2026: 3 de 15 follow-ups da amostra erravam). Os três casos reais viram teste.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { contextoDoFollowUp, correcaoDoDeslize, deslizeDoFollowUp, regrasDoContexto } from './follow-up.js';
+import { agoraLocalISO } from './consulta-que-passou.js';
+
+const FUSO = 'America/Sao_Paulo';
+// segunda 21/12/2026 08:03 em Brasília = 11:03 UTC
+const MANHA = new Date('2026-12-21T11:03:00Z');
+const NOITE = new Date('2026-12-21T22:10:00Z');
+
+test('Rio Verde 08:03: a hora local entra na regra e «ótima noite» é deslize; «bom dia» não', () => {
+  const c = contextoDoFollowUp('VOCÊ: Qualquer dúvida sobre a consulta de quarta, estou aqui.\nPACIENTE: Sim.', MANHA, FUSO);
+  assert.equal(c.horaLocal, '08:03');
+  assert.equal(c.cumprimento, 'bom dia');
+  assert.match(regrasDoContexto(c), /AGORA são 08:03/);
+  const agora = agoraLocalISO(FUSO, MANHA);
+  assert.equal(deslizeDoFollowUp('Qualquer coisa me chama. Te desejo uma ótima noite!', c, agora), 'periodo-errado');
+  assert.equal(deslizeDoFollowUp('Bom dia, Jean! Qualquer coisa me chama. Tenha um ótimo dia!', c, agora), null);
+  assert.match(correcaoDoDeslize('periodo-errado', c), /08:03.*bom dia/);
+});
+
+test('à noite: «boa noite» serve, «bom dia» não', () => {
+  const c = contextoDoFollowUp('PACIENTE: oi', NOITE, FUSO);
+  const agora = agoraLocalISO(FUSO, NOITE);
+  assert.equal(c.cumprimento, 'boa noite');
+  assert.equal(deslizeDoFollowUp('Boa noite, Maria! Tudo bem?', c, agora), null);
+  assert.equal(deslizeDoFollowUp('Bom dia, Maria! Tudo bem?', c, agora), 'periodo-errado');
+});
+
+test('Rio Verde (Jean): já ofereceu 07:00 ou 14:30 → «manhã ou tarde?» de novo é deslize', () => {
+  const conversa = 'PACIENTE: tenho dor na lombar\nVOCÊ: Entendi! Tenho terça às 07:00 ou às 14:30. Qual fica melhor?\nPACIENTE: vou ver';
+  const c = contextoDoFollowUp(conversa, MANHA, FUSO);
+  const agora = agoraLocalISO(FUSO, MANHA);
+  assert.equal(c.jaOfereceuHorarios, true);
+  assert.match(regrasDoContexto(c), /JÁ ofereceu horários/);
+  assert.equal(deslizeDoFollowUp('Oi, Jean! Pra sua consulta, você prefere de manhã ou à tarde?', c, agora), 'turno-de-novo');
+  assert.equal(deslizeDoFollowUp('Oi, Jean! Algum daqueles horários fica bom pra você, ou prefere que eu veja outros?', c, agora), null);
+});
+
+test('sem horário oferecido antes, «manhã ou tarde?» não é deslize desta regra (o resto da régua decide)', () => {
+  const c = contextoDoFollowUp('PACIENTE: tenho dor na lombar\nVOCÊ: Sinto muito! Há quanto tempo?', MANHA, FUSO);
+  assert.equal(c.jaOfereceuHorarios, false);
+  assert.doesNotMatch(regrasDoContexto(c), /JÁ ofereceu horários/);
+  assert.equal(deslizeDoFollowUp('Oi! Você prefere de manhã ou à tarde?', c, agoraLocalISO(FUSO, MANHA)), null);
+});
+
+test('Balsas: áudio não ouvido e pedido para escrever → retomar o pedido; perguntar turno é deslize', () => {
+  const conversa = 'PACIENTE: [áudio do cliente]\nVOCÊ: Desculpa, não consegui ouvir o seu áudio. Consegue me escrever?';
+  const c = contextoDoFollowUp(conversa, MANHA, FUSO);
+  assert.equal(c.pedidoDeAudioPendente, true);
+  assert.match(regrasDoContexto(c), /retome ESSE pedido/);
+  assert.equal(deslizeDoFollowUp('Oi! Você prefere manhã ou tarde?', c, agoraLocalISO(FUSO, MANHA)), 'turno-de-novo');
+  assert.match(correcaoDoDeslize('turno-de-novo', c), /áudio/);
+});
+
+test('fala da Sofia sem áudio não é pedido pendente', () => {
+  const c = contextoDoFollowUp('PACIENTE: oi\nVOCÊ: Pode me escrever onde dói?', MANHA, FUSO);
+  assert.equal(c.pedidoDeAudioPendente, false);
+});
