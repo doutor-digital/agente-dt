@@ -101,7 +101,7 @@ test('o 📅 é o ícone Phosphor de 14 px, traço fino, na cor dos ícones do c
 });
 
 test('o cartão cobre as decisões aprovadas: origem em pílulas + «Outra origem…», tipo, dia, horário, valor, quem agendou, pagamento, observação para o GAC, Remarcar', () => {
-  for (const t of ['Outra origem…', 'Origem ', 'Consulta', 'Horário livre', 'Valor (R$)', 'Quem agendou', 'Pagou antecipado', 'Aguardando pagamento', 'Paga no dia', 'Observação para o GAC (opcional)', 'Remarcar', 'Agendar', 'Cadastrar e agendar']) {
+  for (const t of ['Outra origem…', 'Origem ', 'Consulta', 'Horário livre', 'Valor (R$)', 'Quem agendou', 'Pagou antecipado', 'Aguardando pagamento', 'Paga no dia', 'Recado para a central de agendamento, o GAC (opcional)', 'como o paciente chegou', 'Telefone (vem da conversa', 'Remarcar', 'Agendar', 'Cadastrar e agendar']) {
     assert.ok(js.includes(t), `falta «${t}»`);
   }
 });
