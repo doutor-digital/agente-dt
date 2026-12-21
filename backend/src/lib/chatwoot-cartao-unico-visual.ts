@@ -811,7 +811,8 @@ const VISUAL_JS = String.raw`(function(){
   }
   function linhaDaBusca(id){
     var as = document.querySelectorAll('main a[href*="/conversations/' + id + '"]');
-    for (var i = 0; i < as.length; i++) if (new RegExp('/conversations/' + id + '(?!\\d)').test(String(as[i].getAttribute('href') || ''))) return as[i].closest('li') || as[i];
+    // a seção «Mensagens» (vem ANTES de «Conversas» na busca do Chatwoot 4.19.1) também liga à conversa, mas com ?messageId=: não é a linha da conversa
+    for (var i = 0; i < as.length; i++) { var h = String(as[i].getAttribute('href') || ''); if (/[?&]messageId=/i.test(h)) continue; if (new RegExp('/conversations/' + id + '(?!\\d)').test(h)) return as[i].closest('li') || as[i]; }
     return null;
   }
   var buscaMarcou = false; // a busca já escondeu alguma linha (o selo pode nem existir: linha sem h5)

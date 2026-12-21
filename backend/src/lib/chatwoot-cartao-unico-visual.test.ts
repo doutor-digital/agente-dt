@@ -771,9 +771,9 @@ test('busca JS: a linha escondida só continua escondida se a linha que FICA est
 
 // ── a BUSCA no navegador de mentira: resultados (props da seção «Conversas») e as linhas da tela ──
 type LinhaBusca = ReturnType<typeof linhaDaBuscaDeMentira>;
-function linhaDaBuscaDeMentira(id: number, semLi = false, semH5 = false) {
+function linhaDaBuscaDeMentira(id: number, semLi = false, semH5 = false, sufixo = '') {
   const attrs: Record<string, string> = {};
-  const l: any = { id, attrs, href: `/app/accounts/1/conversations/${id}`, selo: null as any };
+  const l: any = { id, attrs, href: `/app/accounts/1/conversations/${id}${sufixo}`, selo: null as any };
   const h5: any = { querySelector: (sel: string) => (sel === '[data-dd-cu-selo]' ? l.selo : null), appendChild: (f: any) => { l.selo = f; f.remove = () => { l.selo = null; }; f.closest = () => (semLi ? l.ancora : l.li); return f; } };
   const comAttrs = (o: any) => Object.assign(o, { hasAttribute: (k: string) => k in attrs, getAttribute: (k: string) => (k in attrs ? attrs[k]! : null), setAttribute: (k: string, v: string) => { attrs[k] = String(v); }, removeAttribute: (k: string) => { delete attrs[k]; } });
   l.ancora = comAttrs({ closest: (sel: string) => (sel === 'li' ? (semLi ? null : l.li) : l.ancora), matches: () => true, querySelector: (sel: string) => (sel === 'h5' && !semH5 ? h5 : null) });
@@ -841,4 +841,14 @@ test('BUSCA (script): na própria busca, quando os resultados somem (nova busca 
   w.mundo.busca.resultados = []; // a seção «Conversas» ficou sem resultados: a linha não pode seguir escondida
   await w.passada();
   assert.equal('data-dd-cu-oculta' in l1.attrs, false);
+});
+
+test('BUSCA (script): a seção «Mensagens» (antes de «Conversas», link com ?messageId=) não é a linha da conversa: esconde e põe o selo na linha de «Conversas»', async () => {
+  const msg1 = linhaDaBuscaDeMentira(1, false, false, '?messageId=77'), msg2 = linhaDaBuscaDeMentira(2, false, false, '?messageId=88');
+  const l1 = linhaDaBuscaDeMentira(1), l2 = linhaDaBuscaDeMentira(2);
+  const w = naBusca([resultado(1, 7, 2, { status: 'open', createdAt: 100 }), resultado(2, 7, 10, { status: 'open', createdAt: 500 })], [msg2, msg1, l1, l2]); // as mensagens vêm primeiro, como na tela
+  await w.passada();
+  assert.equal('data-dd-cu-oculta' in l1.attrs, true, 'a linha da conversa antiga (seção Conversas) some');
+  assert.equal('data-dd-cu-oculta' in msg1.attrs, false, 'a linha da seção Mensagens não é tocada'); assert.equal('data-dd-cu-oculta' in msg2.attrs, false);
+  assert.ok(l2.selo, 'o selo vai na linha da conversa que fica'); assert.equal(msg2.selo, null);
 });
