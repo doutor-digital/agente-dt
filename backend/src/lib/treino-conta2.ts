@@ -49,23 +49,27 @@ export interface ConversaDeTeste {
   falha?: string;
 }
 
-/** Telefone fictício: DDD 00 não existe no Brasil, então nenhum WhatsApp real corresponde a estes números. */
+/**
+ * Telefones fictícios em formato VÁLIDO: `+1 202 555 0101…0104`. A faixa 555-0100 a 555-0199 do plano telefônico norte-americano (NANPA) é RESERVADA para ficção (filmes, livros, demonstrações): nunca é
+ * atribuída a assinante, então não é de ninguém. (O Brasil não tem faixa reservada; a anterior, «DDD 00», não existe e o CRM a tratava como telefone inválido: «não dá para ligar daqui».)
+ * Formato internacional com 11 dígitos passa na conferência do «Ligar» (`telefoneParaLigar`) e no E.164 do Chatwoot; a caixa 6 é canal API sem webhook, então nada sai de qualquer jeito.
+ */
 export const CONVERSAS_DE_TESTE: readonly ConversaDeTeste[] = [
-  { n: 1, nome: 'Paciente Treino Um', telefone: '+5500900000001', etiquetas: [], mensagens: [['p', 'Oi, quero saber o valor da consulta (conversa de teste do treinamento).']] },
+  { n: 1, nome: 'Paciente Treino Um', telefone: '+12025550101', etiquetas: [], mensagens: [['p', 'Oi, quero saber o valor da consulta (conversa de teste do treinamento).']] },
   {
     n: 2,
     nome: 'Paciente Treino Dois',
-    telefone: '+5500900000002',
+    telefone: '+12025550102',
     etiquetas: [],
     mensagens: [['p', 'Boa tarde, queria marcar uma avaliação (conversa de teste).'], ['c', 'Olá! Aqui é a clínica. Qual dia fica melhor para você? (conversa de teste)']],
     falha: ERRO_DE_TESTE,
   },
-  { n: 3, nome: 'Paciente Treino Três', telefone: '+5500900000003', etiquetas: ['ia-pausada'], mensagens: [['p', 'Já estou sendo atendido pela equipe (conversa de teste).']] },
+  { n: 3, nome: 'Paciente Treino Três', telefone: '+12025550103', etiquetas: ['ia-pausada'], mensagens: [['p', 'Já estou sendo atendido pela equipe (conversa de teste).']] },
   // a Sofia passou para a equipe (faixa cinza) e veio de anúncio: é a conversa dos avisos «Sofia passou» e «lead de anúncio», que só valem com estas duas etiquetas
   {
     n: 4,
     nome: 'Paciente Treino Quatro',
-    telefone: '+5500900000004',
+    telefone: '+12025550104',
     etiquetas: ['esperando-humano', 'anuncio'],
     mensagens: [['p', 'Vi o anúncio e quero falar com uma pessoa (conversa de teste).']],
   },
@@ -109,6 +113,8 @@ export interface BancoDoTreino {
   contarAvisos(conta: number): Promise<number>;
   criarAvisos(conta: number, avisos: readonly AvisoParaGravar[]): Promise<number>;
   apagarAvisos(conta: number): Promise<number>;
+  /** volta os avisos `treino:` a NÃO LIDOS e «de agora» (sem criar nem duplicar): apaga os «lidos» deles e o «marcar tudo» do usuário na conta, e renova as datas */
+  reavisarAvisos(conta: number, usuario: number, agora: Date): Promise<{ lidos: number; avisos: number }>;
 }
 
 export interface OpcoesDoTreino {
@@ -116,6 +122,8 @@ export interface OpcoesDoTreino {
   desfazer: boolean;
   /** o servidor tem a unidade `demo-hortolandia` carregada com `demo: true` (franquia de mentira)? */
   demoCarregada: boolean;
+  /** `--reavisar`: só volta os 4 avisos de teste a não lidos para a próxima demonstração (nada mais é mexido) */
+  reavisar?: boolean;
   agora?: Date;
   dizer?: (linha: string) => void;
 }
@@ -208,6 +216,33 @@ export async function prepararTreino(banco: BancoDoTreino, chat: PortaDaSemente,
   const pontePronta = typeof caixa.webhook_url === 'string' && caixa.webhook_url.trim() !== '';
   dizer(`caixa ${CAIXA_DO_TREINO}: canal API · webhook ${pontePronta ? 'PREENCHIDO (não escrevo mensagem nem crio conversa)' : 'vazio (nada sai para paciente)'}`);
 
+  // ── 0: o idioma da conta (a conta 2 nasceu em inglês: «Conversations», «Resolve», «Failed to send» e as frases do histórico) ───────────────────────────
+  if (!o.desfazer) {
+    try {
+      const conta = await chat.get('');
+      const atual = String(conta?.locale ?? conta?.payload?.locale ?? '');
+      if (atual === 'pt_BR') dizer('idioma da conta: pt_BR (nada a fazer)');
+      else {
+        dizer(`${quem}: idioma da conta ${atual || '(desconhecido)'} → pt_BR`);
+        if (o.aplicar) await chat.patch('', { locale: 'pt_BR' });
+      }
+    } catch (e) {
+      dizer(`AVISO: não consegui conferir/trocar o idioma da conta (${String((e as Error)?.message ?? e).slice(0, 100)}): troque em Configurações da conta → Idioma`);
+    }
+  }
+
+  // ── --reavisar: só os avisos do sino voltam a «não lidos» (a demonstração seguinte), sem duplicar e sem tocar em mais nada ────────────
+  if (o.reavisar && !o.desfazer) {
+    const n = await banco.contarAvisos(CONTA_DO_TREINO);
+    dizer(`${quem}: ${n} aviso(s) «${PREFIXO_DA_CHAVE}…» voltam a NÃO LIDOS e «de agora» (os «lidos» deles e o «marcar tudo» do usuário ${USUARIO_DO_TREINO} na conta ${CONTA_DO_TREINO} são apagados; nenhum aviso é criado)`);
+    if (o.aplicar && n) {
+      const r = await banco.reavisarAvisos(CONTA_DO_TREINO, USUARIO_DO_TREINO, agora);
+      dizer(`reavisados: ${r.avisos} aviso(s); ${r.lidos} «lido(s)» apagado(s)`);
+    }
+    if (n === 0) dizer('não há aviso de teste na conta: rode o preparo inteiro (sem --reavisar) para criá-los');
+    return rel;
+  }
+
   // ── 1 e 2: a unidade (ativa) e a chave do 📅 ──────────────────────────────────────────────────────
   // A linha da chave carrega a marca do «antes»: com o autor AUTOR_QUE_ATIVOU o desfazer sabe que foi este preparo que ativou a unidade (e só então a desativa).
   const gravado = await banco.estadoDaAutomacao(unit.id, AUTOMACAO_DO_AGENDAR);
@@ -254,6 +289,30 @@ export async function prepararTreino(banco: BancoDoTreino, chat: PortaDaSemente,
     return { contato: Number(c.id), conversa: convs[0] ? Number(convs[0].id) : null };
   };
 
+  // o usuário de treinamento é o DONO das conversas de teste (a lista «Minhas» não pode abrir vazia) e o telefone fictício é o de formato válido (uma conversa criada antes tinha o inválido)
+  const conferirDono = async (ident: string, conv: number): Promise<void> => {
+    try {
+      const c = await chat.get(`conversations/${conv}`);
+      const dono = Number(c?.meta?.assignee?.id ?? c?.assignee_id ?? 0);
+      if (dono === USUARIO_DO_TREINO) return;
+      dizer(`${quem}: ${ident} (conversa ${conv}) atribuída ao usuário ${USUARIO_DO_TREINO}`);
+      if (o.aplicar) await chat.post(`conversations/${conv}/assignments`, { assignee_id: USUARIO_DO_TREINO });
+    } catch (e) {
+      dizer(`AVISO: ${ident}: não consegui atribuir ao usuário ${USUARIO_DO_TREINO} (${String((e as Error)?.message ?? e).slice(0, 100)})`);
+    }
+  };
+  const conferirTelefone = async (ident: string, contato: number, esperado: string): Promise<void> => {
+    try {
+      const c = await chat.get(`contacts/${contato}`);
+      const atual = (c?.payload ?? c)?.phone_number;
+      if (typeof atual !== 'string' || atual === esperado) return;
+      dizer(`${quem}: ${ident} troca o telefone fictício para o de formato válido (${esperado})`);
+      if (o.aplicar) await chat.put(`contacts/${contato}`, { phone_number: esperado });
+    } catch (e) {
+      dizer(`AVISO: ${ident}: não consegui trocar o telefone (${String((e as Error)?.message ?? e).slice(0, 100)})`);
+    }
+  };
+
   if (o.desfazer) {
     let apagados = 0;
     for (const t of CONVERSAS_DE_TESTE) {
@@ -276,8 +335,10 @@ export async function prepararTreino(banco: BancoDoTreino, chat: PortaDaSemente,
       const ident = identificadorDoTeste(t.n);
       const ja = await achar(t.n);
       if (ja?.conversa) {
-        dizer(`${ident}: já existe (contato ${ja.contato}, conversa ${ja.conversa}): nada a fazer`);
+        dizer(`${ident}: já existe (contato ${ja.contato}, conversa ${ja.conversa})`);
         rel.conversas[t.n] = ja.conversa;
+        await conferirTelefone(ident, ja.contato, t.telefone);
+        await conferirDono(ident, ja.conversa);
         continue;
       }
       if (pontePronta) {
@@ -313,6 +374,7 @@ export async function prepararTreino(banco: BancoDoTreino, chat: PortaDaSemente,
       if (!Number.isInteger(convId) || convId <= 0) throw new Error(`o Chatwoot não devolveu o id da conversa de ${ident}`);
       rel.conversas[t.n] = convId;
       await chat.post(`conversations/${convId}/labels`, { labels: [...new Set([ETIQUETA_DA_SEMENTE, ...t.etiquetas])] });
+      await conferirDono(ident, convId);
       let ultimaDeSaida: number | null = null;
       for (const [lado, texto] of t.mensagens) {
         const m = await chat.post(`conversations/${convId}/messages`, { content: texto, message_type: lado === 'p' ? 'incoming' : 'outgoing', private: false });

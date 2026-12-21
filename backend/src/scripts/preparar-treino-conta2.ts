@@ -4,6 +4,7 @@
  *   node dist/scripts/preparar-treino-conta2.js                       # simula: o que mudaria (antes/depois, sem dado de paciente)
  *   node dist/scripts/preparar-treino-conta2.js --aplicar             # grava (só depois de «demo-hortolandia persona --aplicar»)
  *   node dist/scripts/preparar-treino-conta2.js --desfazer [--aplicar]  # simula o desfazer; com --aplicar, apaga SÓ o que o preparo criou
+ *   node dist/scripts/preparar-treino-conta2.js --reavisar [--aplicar]  # só volta os 4 avisos do sino a «não lidos», para a próxima demonstração (sem duplicar)
  *
  * O que ele faz e por quê está em `lib/treino-conta2.ts`. Rode pelo `ops/preparar-treino-conta2-joao.sh` (contêiner AVULSO, nunca dentro do `ddagent_agent`), que também
  * coloca o usuário 20 na conta 2 e na caixa 6.
@@ -19,7 +20,8 @@ import { bancoDoTreino, type DbDoTreino } from '../lib/treino-conta2-banco.js';
 const argumentos = process.argv.slice(2);
 const APLICAR = argumentos.includes('--aplicar');
 const DESFAZER = argumentos.includes('--desfazer');
-const conhecidos = new Set(['--aplicar', '--desfazer']);
+const REAVISAR = argumentos.includes('--reavisar');
+const conhecidos = new Set(['--aplicar', '--desfazer', '--reavisar']);
 const estranho = argumentos.find((a) => !conhecidos.has(a));
 
 /** A porta do Chatwoot: a conta da unidade de demonstração, pela API; confere a conta antes de qualquer coisa. */
@@ -42,7 +44,7 @@ async function portaDoChatwoot(slug: string): Promise<PortaDaSemente> {
 
 async function main(): Promise<void> {
   if (estranho) {
-    console.log('uso: preparar-treino-conta2 [--desfazer] [--aplicar]   (sem --aplicar só simula)');
+    console.log('uso: preparar-treino-conta2 [--desfazer | --reavisar] [--aplicar]   (sem --aplicar só simula)');
     process.exitCode = 2;
     return;
   }
@@ -52,7 +54,7 @@ async function main(): Promise<void> {
   // a unidade na conta 2: pelo slug novo ou, antes da persona, pelo antigo (só para o token do Chatwoot da conta)
   const slugDoToken = demoCarregada ? SLUG_DA_DEMO : 'clinica-demonstracao';
   const chat = await portaDoChatwoot(slugDoToken);
-  const r = await prepararTreino(bancoDoTreino(prisma as unknown as DbDoTreino), chat, { aplicar: APLICAR, desfazer: DESFAZER, demoCarregada, dizer: (l) => console.log(l) });
+  const r = await prepararTreino(bancoDoTreino(prisma as unknown as DbDoTreino), chat, { aplicar: APLICAR, desfazer: DESFAZER, reavisar: REAVISAR, demoCarregada, dizer: (l) => console.log(l) });
   if (r.bloqueios.length) process.exitCode = APLICAR ? 3 : 0;
 }
 

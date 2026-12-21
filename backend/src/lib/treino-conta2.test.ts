@@ -52,6 +52,10 @@ function bancoFalso(opcoes: { ativa?: boolean; slug?: string; estado?: { estado:
       s.escritas.push(`avisos:${n}`);
       return n;
     },
+    async reavisarAvisos(_c, _u, agora) {
+      s.escritas.push(`reavisar:${agora.toISOString()}`);
+      return { lidos: 1, avisos: s.avisos.length };
+    },
     async apagarAvisos() {
       const n = s.avisos.length;
       s.avisos = [];
@@ -62,7 +66,7 @@ function bancoFalso(opcoes: { ativa?: boolean; slug?: string; estado?: { estado:
   return { s, banco };
 }
 
-function chatFalso(opcoes: { conta?: number; webhook?: string; canal?: string; patchFalha?: boolean } = {}) {
+function chatFalso(opcoes: { conta?: number; webhook?: string; canal?: string; patchFalha?: boolean; idioma?: string; semDono?: boolean; telefoneAntigo?: boolean } = {}) {
   const e = {
     contatos: [] as any[],
     conversas: [] as any[],
@@ -70,17 +74,21 @@ function chatFalso(opcoes: { conta?: number; webhook?: string; canal?: string; p
     etiquetas: ['ia-pausada'] as string[],
     escritas: [] as string[],
     proximo: 100,
+    idioma: opcoes.idioma ?? 'pt_BR',
   };
   const chat = {
     conta: opcoes.conta ?? 2,
     async get(caminho: string, query?: Record<string, string>): Promise<any> {
+      if (caminho === '') return { id: 2, locale: e.idioma };
+      let c0 = /^conversations\/(\d+)$/.exec(caminho);
+      if (c0) return { meta: { assignee: e.conversas.find((c) => c.id === Number(c0![1]))?.dono ? { id: 20 } : null } };
       if (caminho === `inboxes/6`) return { id: 6, channel_type: opcoes.canal ?? 'Channel::Api', webhook_url: opcoes.webhook ?? '' };
       if (caminho === 'labels') return { payload: e.etiquetas.map((title) => ({ title })) };
       if (caminho === 'contacts/search') return { payload: e.contatos.filter((c) => c.identifier === query?.q) };
       let m = /^contacts\/(\d+)\/conversations$/.exec(caminho);
       if (m) return { payload: e.conversas.filter((c) => c.contato === Number(m![1])) };
       m = /^contacts\/(\d+)$/.exec(caminho);
-      if (m) return { payload: { contact_inboxes: [{ inbox: { id: 6 }, source_id: `src-${m[1]}` }] } };
+      if (m) return { payload: { phone_number: opcoes.telefoneAntigo ? '+5500900000001' : e.contatos.find((c) => c.id === Number(m![1]))?.phone_number, contact_inboxes: [{ inbox: { id: 6 }, source_id: `src-${m[1]}` }] } };
       m = /^conversations\/(\d+)\/messages$/.exec(caminho);
       if (m) return { payload: e.mensagens.filter((x) => x.conversa === Number(m![1])) };
       throw new Error(`get inesperado: ${caminho}`);
@@ -106,6 +114,11 @@ function chatFalso(opcoes: { conta?: number; webhook?: string; canal?: string; p
         e.conversas.find((c) => c.id === Number(m![1])).etiquetas = corpo.labels;
         return {};
       }
+      m = /^conversations\/(\d+)\/assignments$/.exec(caminho);
+      if (m) {
+        e.conversas.find((c) => c.id === Number(m![1])).dono = corpo.assignee_id === 20;
+        return {};
+      }
       m = /^conversations\/(\d+)\/messages$/.exec(caminho);
       if (m) {
         const id = e.proximo++;
@@ -114,11 +127,19 @@ function chatFalso(opcoes: { conta?: number; webhook?: string; canal?: string; p
       }
       throw new Error(`post inesperado: ${caminho}`);
     },
-    async put(): Promise<any> {
-      throw new Error('put não esperado');
+    async put(caminho: string, corpo: any): Promise<any> {
+      e.escritas.push(`PUT ${caminho}`);
+      const m = /^contacts\/(\d+)$/.exec(caminho)!;
+      const c = e.contatos.find((x) => x.id === Number(m[1]));
+      if (c) c.phone_number = corpo.phone_number;
+      return {};
     },
     async patch(caminho: string, corpo: any): Promise<any> {
       e.escritas.push(`PATCH ${caminho}`);
+      if (caminho === '') {
+        e.idioma = corpo.locale;
+        return {};
+      }
       if (opcoes.patchFalha) throw new Error('404 não encontrado');
       const m = /^conversations\/(\d+)\/messages\/(\d+)$/.exec(caminho)!;
       const msg = e.mensagens.find((x) => x.id === Number(m[2]));
@@ -180,7 +201,7 @@ test('aplicar: ativa a unidade, liga a chave do 📅, cria 4 conversas de teste 
   assert.equal(e.contatos.length, 4);
   assert.equal(e.conversas.length, 4);
   for (const c of e.contatos) {
-    assert.match(c.phone_number, /^\+5500\d+$/, 'DDD 00 não existe');
+    assert.match(c.phone_number, /^\+1202555010\d$/, 'faixa 555-01XX: reservada para ficção, de ninguém');
     assert.equal(c.custom_attributes.demo_semente, true);
     assert.ok(c.identifier.startsWith('demo-semente-treino-'));
     // o servidor ignora o evento de uma conversa assim (a mesma função que o handler e as varreduras usam)
@@ -198,7 +219,7 @@ test('aplicar: ativa a unidade, liga a chave do 📅, cria 4 conversas de teste 
   assert.match(falhas[0].externo, /^130472:/);
   assert.ok(e.etiquetas.includes('demo-semente'), 'a etiqueta de semente é criada se faltava');
   // nenhuma escrita fora de contatos, conversas, etiquetas, mensagens e a falha
-  assert.ok(e.escritas.every((x) => /^(POST (labels|contacts|conversations(\/\d+\/(labels|messages))?)|PATCH conversations\/\d+\/messages\/\d+)$/.test(x)), e.escritas.join(' | '));
+  assert.ok(e.escritas.every((x) => /^(POST (labels|contacts|conversations(\/\d+\/(labels|messages|assignments))?)|PATCH conversations\/\d+\/messages\/\d+)$/.test(x)), e.escritas.join(' | '));
   assert.equal(s.avisos.length, 4);
   assert.ok(s.avisos.every((a) => a.chave.startsWith('treino:') && a.alcance === 'equipe' && a.caixaId === 6 && a.conversaId !== null));
   assert.deepEqual(new Set(s.avisos.map((a) => a.tipo)), new Set(['esperando', 'nao_enviada', 'sofia_passou', 'lead_anuncio']));
@@ -289,9 +310,44 @@ test('desfazer não apaga a chave que outra pessoa gravou', async () => {
   assert.equal(s.ativa, true, 'a unidade ativa não é do preparo: o desfazer não a desativa');
 });
 
-test('as conversas de teste não têm telefone que exista: DDD 00', () => {
+test('as conversas de teste têm telefone de formato VÁLIDO que não é de ninguém: +1 202 555 01XX (faixa reservada para ficção)', async () => {
   assert.equal(T.CONVERSAS_DE_TESTE.length, 4);
-  for (const c of T.CONVERSAS_DE_TESTE) assert.match(c.telefone, /^\+5500\d{9}$/);
+  const { telefoneParaLigar } = await import('./ligar.js');
+  for (const c of T.CONVERSAS_DE_TESTE) {
+    assert.match(c.telefone, /^\+1202555010[1-4]$/);
+    assert.ok(telefoneParaLigar(c.telefone), 'o «Ligar» aceita: o aviso «não dá para ligar daqui» não aparece');
+  }
+});
+
+test('preparo: idioma da conta vira pt_BR (idempotente), conversas ficam do usuário 20 e o telefone antigo (DDD 00) é trocado', async () => {
+  const { banco } = bancoFalso();
+  const { e, chat } = chatFalso({ idioma: 'en' });
+  await T.prepararTreino(banco, chat, { aplicar: true, desfazer: false, demoCarregada: true, agora: AGORA });
+  assert.equal(e.idioma, 'pt_BR');
+  assert.ok(e.conversas.every((c) => c.dono === true), 'as 4 conversas atribuídas ao usuário 20');
+  const antes = e.escritas.length;
+  await T.prepararTreino(banco, chat, { aplicar: true, desfazer: false, demoCarregada: true, agora: AGORA });
+  assert.deepEqual(e.escritas.slice(antes), [], 'repetir não escreve nada: idioma, dono e telefone já certos');
+  const outra = chatFalso({ telefoneAntigo: true });
+  await T.prepararTreino(banco, outra.chat, { aplicar: true, desfazer: false, demoCarregada: true, agora: AGORA });
+  const antesDoPut = outra.e.escritas.length;
+  await T.prepararTreino(banco, outra.chat, { aplicar: true, desfazer: false, demoCarregada: true, agora: AGORA });
+  assert.ok(outra.e.escritas.slice(antesDoPut).some((x) => x.startsWith('PUT contacts/')), 'contato que já existia com telefone antigo ganha o novo');
+});
+
+test('--reavisar: só volta os avisos a «não lidos» (uma chamada, sem criar, sem tocar em conversa nem em unidade); simulando, nada grava', async () => {
+  const { s, banco } = bancoFalso();
+  const { e, chat } = chatFalso();
+  await T.prepararTreino(banco, chat, { aplicar: true, desfazer: false, demoCarregada: true, agora: AGORA });
+  const feitos = s.avisos.length;
+  const escritas = [...s.escritas], contas = e.escritas.length;
+  const seco = await T.prepararTreino(banco, chat, { aplicar: false, desfazer: false, reavisar: true, demoCarregada: true, agora: AGORA });
+  assert.deepEqual(s.escritas, escritas, 'simulando: nada gravado');
+  assert.ok(seco.linhas.some((l) => l.includes('FARIA') && l.includes('NÃO LIDOS')));
+  await T.prepararTreino(banco, chat, { aplicar: true, desfazer: false, reavisar: true, demoCarregada: true, agora: AGORA });
+  assert.deepEqual(s.escritas.slice(escritas.length), [`reavisar:${AGORA.toISOString()}`]);
+  assert.equal(s.avisos.length, feitos, 'nenhum aviso duplicado');
+  assert.equal(e.escritas.length, contas, 'nada escrito no Chatwoot');
 });
 
 test('repetir o --aplicar em horários diferentes não grava NENHUM aviso novo (chave fixa por tipo e conversa)', async () => {
