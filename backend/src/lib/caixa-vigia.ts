@@ -37,6 +37,8 @@ import { pedirVagaDaSaude, registrar429 } from './kapso-saude-ritmo.js';
 
 export const ID_VIGIA = 'chatwoot-vigia';
 export const REGRA_VIGIA = 'vigia-caixa';
+/** O aviso que vai SÓ ao grupo da clínica (o João já o recebe do alarme de número caído) tem a trava de 3 h PRÓPRIA: com a mesma marca do aviso do João, ele seguraria por 3 h um aviso que o João ainda não recebeu. */
+export const REGRA_VIGIA_GRUPO = 'vigia-caixa-grupo';
 
 export const HORA_MS = 3_600_000;
 /** Quantas semanas de histórico: cada dia da semana é comparado com o MESMO dia da semana (sábado com sábados), nunca com a média dos dias úteis. */
@@ -401,22 +403,22 @@ export interface DepsDoVigia {
   kapso: PortaDoKapso | null;
   /** o que já foi lido do Kapso NESTE ciclo (uma leitura para todas as caixas) */
   cicloKapso: { numeros: Map<string, NumeroDoKapso>; entregas: Map<string, number[]> | null };
-  /** já avisou esta caixa nas últimas 3 h? */
-  jaAvisou(caixa: number, agora: number): Promise<boolean>;
+  /** já avisou esta caixa nas últimas 3 h? `soGrupo`: pergunta pela trava do aviso que vai SÓ ao grupo (separada da do João) */
+  jaAvisou(caixa: number, agora: number, soGrupo?: boolean): Promise<boolean>;
   /**
    * manda aos destinos (João e, se houver, o grupo da unidade); true = ao menos um recebeu. `textoDoJoao`: o que o João recebe quando difere do que vai ao grupo
    * (`undefined` = o mesmo texto; `null` = o João não recebe nada, só o grupo).
    */
   enviar(slug: string, texto: string, textoDoJoao?: string | null): Promise<boolean>;
-  /** anota que avisou (só no ligado) */
-  marcar(caixa: number, agora: number, resumo: string): Promise<void>;
+  /** anota que avisou (só no ligado); `soGrupo` = o aviso foi só ao grupo e NÃO conta como aviso ao João */
+  marcar(caixa: number, agora: number, resumo: string, soGrupo?: boolean): Promise<void>;
   /** quando foi o último aviso desta caixa (ms; banco e memória); null = nunca — o Kapso conta falhas a partir dele */
   ultimoAviso(caixa: number): Promise<number | null>;
   /** a unidade está com a agenda desligada: o horário não é confiável e o vigia não avalia silêncio — diz isso (log e, ligado, o João), no máximo uma vez por dia */
   semAgenda(caixa: number, slug: string, modo: Estado): Promise<void>;
   /** só no seco: a trava de memória (o seco não grava no banco) — olhar e anotar são coisas separadas */
-  secoRecente(caixa: number, agora: number): boolean;
-  anotarSeco(caixa: number, agora: number): void;
+  secoRecente(caixa: number, agora: number, soGrupo?: boolean): boolean;
+  anotarSeco(caixa: number, agora: number, soGrupo?: boolean): void;
   /** a caixa/unidade é ignorada de propósito (unidade cancelada, caixa aposentada: CAIXA_VIGIA_IGNORAR) */
   ignorada(caixa: number, slug: string): boolean;
   /**
@@ -530,8 +532,12 @@ export async function cicloDaCaixa(d: DepsDoVigia, caixa: number, slug: string, 
   const texto = textoDoAviso({ unidade: unit.name, caixa, problemas });
   const paraOJoao = problemas.filter((p) => !p.soGrupo);
   const textoDoJoao = paraOJoao.length === problemas.length ? undefined : paraOJoao.length ? textoDoAviso({ unidade: unit.name, caixa, problemas: paraOJoao }) : null;
+  // aviso SÓ do grupo: trava de 3 h PRÓPRIA. A do João (`jaAvisou` lá em cima, que cala a leitura inteira) não pode ser gasta por um aviso que o João não recebeu — senão a linha da saúde, que só vai
+  // ao grupo, seguraria por 3 h o silêncio ou a entrega com erro que ele ainda não soube; e a trava do grupo evita repetir a mesma linha do grupo a cada varredura (15 min).
+  const soGrupo = textoDoJoao === null;
+  if (soGrupo && (modo === 'ligado' ? await d.jaAvisou(caixa, agora, true) : d.secoRecente(caixa, agora, true))) return 'ja-avisou';
   if (modo === 'seco') {
-    d.anotarSeco(caixa, agora);
+    d.anotarSeco(caixa, agora, soGrupo);
     logger.info({ slug, caixa, problemas: problemas.map((p) => p.texto), soGrupo: problemas.filter((p) => p.soGrupo).map((p) => p.texto) }, `${ID_VIGIA}: [SECO] avisaria ${textoDoJoao === null ? 'SÓ o grupo da unidade (o João já recebe do alarme)' : 'o João (e o grupo da unidade)'}: ${problemas.map((p) => `${p.soGrupo ? '[só grupo] ' : ''}${p.texto}`).join(' | ')}`);
     return 'seco';
   }
@@ -540,7 +546,7 @@ export async function cicloDaCaixa(d: DepsDoVigia, caixa: number, slug: string, 
     logger.warn({ slug, caixa }, `${ID_VIGIA}: aviso NÃO saiu (sem configuração da Evolution ou ela recusou) — tento na próxima varredura`);
     return 'nao-saiu';
   }
-  await d.marcar(caixa, agora, problemas.map((p) => p.texto).join(' | ').slice(0, 500));
+  await d.marcar(caixa, agora, problemas.map((p) => p.texto).join(' | ').slice(0, 500), soGrupo);
   logger.info({ slug, caixa }, `${ID_VIGIA}: aviso enviado`);
   return 'avisou';
 }
@@ -586,6 +592,8 @@ export async function enviarOAviso(slug: string, texto: string, env: NodeJS.Proc
 /** Memória do processo: o último aviso (ligado) e o último log (seco) por caixa — segunda trava quando o banco falha, e a única do seco (que não grava). */
 const ultimoSeco = new Map<number, number>();
 const ultimoEnvio = new Map<number, number>();
+const ultimoSecoGrupo = new Map<number, number>();
+const ultimoEnvioGrupo = new Map<number, number>();
 const cegas = new Map<string, number>();
 const semAgendaEm = new Map<number, number>();
 /** Varreduras seguidas sem ler uma FONTE da caixa até avisar que o vigia está cego nela (8 × 15 min = 2 h). */
@@ -593,6 +601,8 @@ export const VARREDURAS_CEGAS = 8;
 export function esquecerOSeco(): void {
   ultimoSeco.clear();
   ultimoEnvio.clear();
+  ultimoSecoGrupo.clear();
+  ultimoEnvioGrupo.clear();
   cegas.clear();
   semAgendaEm.clear();
 }
@@ -627,17 +637,17 @@ export function depsReais(ctx: ContextoChatwoot, kapso: PortaDoKapso | null, env
     // o número DA CAIXA (só a oficial): a do 0153 tem o dela, diferente do da unidade; sem número próprio vale o da unidade, como sempre
     numeroKapso: (slug, caixa) => (unidadeDaCaixa(caixa) === slug ? numeroDaCaixa(caixa) : null),
     kapso,
-    jaAvisou: async (caixa, agora) => {
+    jaAvisou: async (caixa, agora, soGrupo = false) => {
       // a memória do processo é a segunda trava: com o banco falhando, no máximo UM aviso por caixa a cada 3 h por processo (nunca um a cada varredura)
-      if (agora - (ultimoEnvio.get(caixa) ?? 0) < INTERVALO_DO_AVISO_MS) return true;
-      return (await prisma.chatwootReguaDisparo.findFirst({ where: { caixa, regra: REGRA_VIGIA, criadoEm: { gte: new Date(agora - INTERVALO_DO_AVISO_MS) } }, select: { id: true } }).catch(() => null)) !== null;
+      if (agora - ((soGrupo ? ultimoEnvioGrupo : ultimoEnvio).get(caixa) ?? 0) < INTERVALO_DO_AVISO_MS) return true;
+      return (await prisma.chatwootReguaDisparo.findFirst({ where: { caixa, regra: soGrupo ? REGRA_VIGIA_GRUPO : REGRA_VIGIA, criadoEm: { gte: new Date(agora - INTERVALO_DO_AVISO_MS) } }, select: { id: true } }).catch(() => null)) !== null;
     },
     enviar: (slug, texto, textoDoJoao) => enviarOAviso(slug, texto, env, undefined, textoDoJoao),
     grupoDaUnidade: (slug) => destinoDoGrupo(slug, env.CAIXA_VIGIA_DESTINOS) !== null && configDoGrupo(env) !== null,
-    marcar: async (caixa, agora, resumo) => {
-      ultimoEnvio.set(caixa, agora);
+    marcar: async (caixa, agora, resumo, soGrupo = false) => {
+      (soGrupo ? ultimoEnvioGrupo : ultimoEnvio).set(caixa, agora);
       await prisma.chatwootReguaDisparo
-        .create({ data: { caixa, conversationId: 0, regra: REGRA_VIGIA, chave: new Date(agora).toISOString(), modo: 'ligado', texto: resumo } })
+        .create({ data: { caixa, conversationId: 0, regra: soGrupo ? REGRA_VIGIA_GRUPO : REGRA_VIGIA, chave: new Date(agora).toISOString(), modo: 'ligado', texto: resumo } })
         .catch((err: unknown) => logger.warn({ caixa, err: String(err) }, `${ID_VIGIA}: não consegui anotar o aviso no banco (vale a memória do processo)`));
     },
     ultimoAviso: async (caixa) => {
@@ -653,8 +663,8 @@ export function depsReais(ctx: ContextoChatwoot, kapso: PortaDoKapso | null, env
       logger.warn({ caixa, slug }, `${ID_VIGIA}: caixa ${caixa} sem agenda: vigia não avalia silêncio (a agenda da unidade está desligada, o horário no cadastro não é confiável)`);
       if (modo === 'ligado') await avisarJoao(`⚠️ Vigia: a caixa ${caixa} (${slug}) está sem agenda ligada — não avalio silêncio nem aviso de Kapso nela. Ligue a agenda da unidade ou ignore a caixa (CAIXA_VIGIA_IGNORAR).`, `vigia-sem-agenda:${caixa}`, 24 * HORA_MS);
     },
-    secoRecente: (caixa, agora) => agora - (ultimoSeco.get(caixa) ?? 0) < INTERVALO_DO_AVISO_MS,
-    anotarSeco: (caixa, agora) => void ultimoSeco.set(caixa, agora),
+    secoRecente: (caixa, agora, soGrupo = false) => agora - ((soGrupo ? ultimoSecoGrupo : ultimoSeco).get(caixa) ?? 0) < INTERVALO_DO_AVISO_MS,
+    anotarSeco: (caixa, agora, soGrupo = false) => void (soGrupo ? ultimoSecoGrupo : ultimoSeco).set(caixa, agora),
     ignorada: (caixa, slug) => {
       const i = ignoradas(env);
       return i.caixas.has(caixa) || i.unidades.has(slug);
