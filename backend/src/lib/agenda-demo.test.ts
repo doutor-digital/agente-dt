@@ -69,6 +69,17 @@ function diaUtilAdiante(): string {
   return d.toISOString().slice(0, 10);
 }
 
+/** o 1º dia útil a partir de `diaUtilAdiante()` em que algum horário de `horas` sai «ocupado» inventado (nem todo dia tem: 24/12/2026 não tinha e quebrou o deploy) */
+function diaUtilComOcupado(horas: string[]): string {
+  const d = new Date(`${diaUtilAdiante()}T12:00:00Z`);
+  for (let i = 0; i < 60; i++) {
+    const dia = d.toISOString().slice(0, 10);
+    if (![0, 6].includes(d.getUTCDay()) && horas.some((h) => ocupadoInventado('demo-hortolandia', dia, h))) return dia;
+    d.setUTCDate(d.getUTCDate() + 1);
+  }
+  throw new Error('nenhum dia útil com horário ocupado em 60 dias');
+}
+
 test('a unidade só é demonstração com a chave explícita `demo: true` (texto «true» ou outra unidade não liga)', () => {
   assert.equal(ehUnidadeDemo('demo-hortolandia'), true);
   assert.equal(ehUnidadeDemo('doutor-hernia-parauapebas'), false);
@@ -237,7 +248,7 @@ test('agendar paciente que não existe é recusado (422) e confirmação tardia 
 });
 
 test('horário fora da grade que encosta num «ocupado» inventado também é recusado; dois pedidos ao mesmo tempo marcam um só', async () => {
-  const dia = diaUtilAdiante();
+  const dia = diaUtilComOcupado(['09:00', '10:00', '11:00', '14:00', '15:00', '16:00']);
   const idClient = (await SpineService.createClient(unitDemo, { name: 'Paciente Corrida', whatsapp: '19999990011', idSource: 22 })).data!.idClient!;
   const ocupado = ['09:00', '10:00', '11:00', '14:00', '15:00', '16:00'].find((h) => ocupadoInventado('demo-hortolandia', dia, h))!;
   const quinze = `${ocupado.slice(0, 2)}:15`;
