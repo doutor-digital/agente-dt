@@ -15,6 +15,10 @@ interface Logica {
   rotuloDaCaixa(i: unknown): Rotulo;
   parDaCaixa(p: number[][], c: number): number[] | null;
   grupoDaPessoa(c: any[], par: number[] | null): any[];
+  grupoDaPessoaNaLista(c: any[], par: number[] | null): any[];
+  gruposDaListaVista(c: any[], pares: number[][]): any[][];
+  gruposDaBusca(i: Array<{ id: number; contato: number | null; caixa: number; quando: number }>, pares: number[][]): Array<{ fica: number; esconde: number[]; caixas: number[] }>;
+  rotuloDasCaixas(ids: number[], cx: Record<number, Rotulo>): string;
   gruposDaLista(c: any[], pares: number[][]): any[][];
   decidirLista(g: any[], presentes?: Record<number, boolean>): { mostrar: number; esconder: number[]; naoLidas: number } | null;
   classeDoBadge(): string;
@@ -662,4 +666,60 @@ test('nit: decidirPadrao confere a rota — se a atendente já foi para outro lu
   m.aoBuscar = (u: string) => { if (/conversations\/1\/messages/.test(u)) m.rota = '/app/accounts/1/contacts'; }; // sai para a lista de contatos no meio da leitura
   await w.passada();
   assert.deepEqual(m.replaces, []);
+});
+
+
+// ── UMA LINHA POR PESSOA TAMBÉM NO FILTRO E NA BUSCA (21/12/2026) ──
+test('lista/filtro: a conversa ARQUIVADA num número e a ABERTA no outro viram UM grupo; fica a ABERTA (a que a equipe atende), mesmo que a arquivada seja mais recente', () => {
+  const g = L.grupoDaPessoaNaLista([conv(1, 2, 500, { status: 'resolved', naoLidas: 0 }), conv(2, 10, 100, { naoLidas: 2 })], [2, 10]);
+  assert.deepEqual(g.map((c) => c.id), [2, 1], 'a aberta primeiro');
+  assert.deepEqual(L.decidirLista(g, { 1: true, 2: true }), { mostrar: 2, esconder: [1], naoLidas: 2 });
+  // as duas arquivadas (filtro «Arquivados»): vira um grupo também, a mais recente fica
+  assert.deepEqual(L.grupoDaPessoaNaLista([conv(1, 2, 500, { status: 'resolved' }), conv(2, 10, 700, { status: 'resolved' })], [2, 10]).map((c) => c.id), [2, 1]);
+  // as duas abertas: igual ao de antes (a mais recente)
+  assert.deepEqual(L.grupoDaPessoaNaLista([conv(1, 2, 100), conv(2, 10, 300)], [2, 10]).map((c) => c.id), [2, 1]);
+  // por caixa, a melhor: a aberta ganha da arquivada mais nova; entre iguais, a mais recente; empate, o id maior
+  assert.deepEqual(L.grupoDaPessoaNaLista([conv(1, 2, 900, { status: 'resolved' }), conv(3, 2, 100), conv(2, 10, 50)], [2, 10]).map((c) => c.id), [3, 2]);
+});
+
+test('lista/filtro: a pessoa NUNCA some — só uma conversa na tela (as outras não casaram com o filtro), grupo de WhatsApp, caixa fora do par ou a que ficaria fora da tela: nada se esconde', () => {
+  assert.deepEqual(L.grupoDaPessoaNaLista([conv(1, 2, 100, { status: 'resolved' })], [2, 10]), [], 'só uma casa com o filtro: aparece como está');
+  assert.deepEqual(L.grupoDaPessoaNaLista([conv(1, 2, 100), conv(2, 2, 200)], [2, 10]), [], 'duas conversas da MESMA caixa não são um par');
+  assert.deepEqual(L.grupoDaPessoaNaLista([conv(1, 2, 100), conv(9, 3, 900)], [2, 10]), [], 'caixa fora do par');
+  assert.deepEqual(L.grupoDaPessoaNaLista([conv(1, 2, 100), { ...conv(8, 10, 100), additional_attributes: { type: 'group' } }], [2, 10]), [], 'grupo de WhatsApp nunca une');
+  assert.deepEqual(L.grupoDaPessoaNaLista([conv(1, 2, 100), conv(2, 10, 200)], null), []);
+  // a guarda do #784: a linha que ficaria não está desenhada (lista filtrada/virtual) = as duas ficam
+  const g = L.grupoDaPessoaNaLista([conv(1, 2, 100), conv(2, 10, 300, { status: 'resolved' })], [2, 10]);
+  assert.equal(L.decidirLista(g, { 2: true }), null, 'a aberta (1) não está na tela: nada some');
+  // duas pessoas não se misturam; arquivada+aberta da mesma pessoa agrupa na lista inteira
+  const convs = [conv(1, 2, 500, { pessoa: 1, status: 'resolved' }), conv(2, 10, 100, { pessoa: 1 }), conv(3, 2, 150, { pessoa: 2 }), conv(4, 10, 160, { pessoa: 3 })];
+  const gs = L.gruposDaListaVista(convs, PARES); assert.equal(gs.length, 1); assert.deepEqual(gs[0]!.map((c) => c.id), [2, 1]);
+});
+
+test('o cartão ABERTO segue só com as ABERTAS (a mistura de mensagens não ganha a conversa arquivada); só a lista/filtro/busca juntam as arquivadas', () => {
+  assert.deepEqual(L.grupoDaPessoa([conv(1, 2, 500, { status: 'resolved' }), conv(2, 10, 100)], [2, 10]), []);
+  const js = _cartaoUnicoVisualJsSemChave([1], PARES);
+  assert.ok(js.includes('L.gruposDaListaVista(convs, PARES)') && js.includes('L.grupoDaPessoa(convs, L.parDaCaixa(PARES, sel.inbox_id))'));
+});
+
+test('busca: a mesma pessoa em 2 caixas do par vira UM resultado (fica o mais recente), com o rótulo dos números; resultado único, pessoa sem contato e caixas de pares diferentes ficam como estão', () => {
+  const r = L.gruposDaBusca([{ id: 10, contato: 7, caixa: 2, quando: 100 }, { id: 11, contato: 7, caixa: 10, quando: 300 }, { id: 12, contato: 8, caixa: 2, quando: 50 }, { id: 13, contato: null, caixa: 2, quando: 9 }], PARES);
+  assert.equal(r.length, 1); assert.equal(r[0]!.fica, 11); assert.deepEqual(r[0]!.esconde, [10]); assert.deepEqual(r[0]!.caixas, [10, 2]);
+  assert.deepEqual(L.gruposDaBusca([{ id: 10, contato: 7, caixa: 2, quando: 100 }], PARES), [], 'um resultado só: nada some');
+  assert.deepEqual(L.gruposDaBusca([{ id: 10, contato: 7, caixa: 2, quando: 100 }, { id: 11, contato: 7, caixa: 3, quando: 300 }], PARES), [], 'a caixa 3 não é do par');
+  assert.deepEqual(L.gruposDaBusca([{ id: 10, contato: 7, caixa: 2, quando: 100 }, { id: 11, contato: 8, caixa: 10, quando: 300 }], PARES), [], 'contatos diferentes (mesmo nome) não se juntam: seria chutar');
+  // 3 conversas da pessoa (2 na mesma caixa): a mais recente de cada caixa conta, as outras também somem
+  const t = L.gruposDaBusca([{ id: 1, contato: 7, caixa: 2, quando: 100 }, { id: 2, contato: 7, caixa: 2, quando: 400 }, { id: 3, contato: 7, caixa: 10, quando: 300 }], PARES);
+  assert.equal(t[0]!.fica, 2); assert.deepEqual(t[0]!.esconde.sort(), [1, 3]); assert.deepEqual(L.gruposDaBusca(null as never, PARES), []); assert.deepEqual(L.gruposDaBusca([], PARES), []);
+  const cx = { 2: L.rotuloDaCaixa({ name: 'WhatsApp da unidade · 94 8432-5883', channel_type: 'Channel::Api' }), 10: L.rotuloDaCaixa({ name: 'WhatsApp anúncios · 94 8442-0153', channel_type: 'Channel::Whatsapp' }) };
+  assert.equal(L.rotuloDasCaixas([2, 10], cx), 'API oficial 0153 · API não oficial 5883', 'a oficial primeiro'); assert.equal(L.rotuloDasCaixas([2, 99], cx), 'API não oficial 5883', 'caixa desconhecida fica de fora');
+});
+
+test('busca JS: só lê a tela (componente da seção «Conversas»), esconde por atributo nosso, o selo entra por textContent e sai ao deixar a página; nada novo é gravado', () => {
+  const js = _cartaoUnicoVisualJsSemChave([1], PARES);
+  assert.doesNotThrow(() => new vm.Script(js));
+  assert.ok(js.includes('function cuidarDaBusca(caixas)') && js.includes("try { cuidarDaBusca(caixas); } catch (e) {}") && js.includes('pr.conversations'));
+  assert.ok(js.includes("selo.textContent = tx") && js.includes('limparBusca();'));
+  assert.deepEqual(js.match(/method:\s*'[A-Z]+'/g) ?? [], ["method: 'POST'"], 'a única escrita segue sendo o update_last_seen');
+  assert.ok(/\.dd-cu-selo\{/.test(js));
 });

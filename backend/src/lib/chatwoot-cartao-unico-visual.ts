@@ -81,6 +81,55 @@ export const LOGICA_CARTAO_UNICO_VISUAL_JS = String.raw`
     for (k in porPessoa) if (Object.prototype.hasOwnProperty.call(porPessoa, k)) for (p = 0; p < (pares || []).length; p++) { g = grupoDaPessoa(porPessoa[k], pares[p]); if (g.length) saida.push(g); }
     return saida;
   }
+  // A PESSOA NA LISTA, NO FILTRO E NA BUSCA (21/12): UMA linha, também quando uma das conversas está ARQUIVADA (o cartão aberto continua só com as abertas, acima). Vale as conversas que a tela já tem
+  // (numa lista filtrada ou na busca, só as que casam): a que fica é a ABERTA (a que a equipe atende) e, entre iguais, a mais recente; se só uma casa, a pessoa aparece por ela (nunca some).
+  function melhorDaCaixa(a, b){
+    var ab = a.status !== 'resolved', bb = b.status !== 'resolved';
+    if (ab !== bb) return ab ? a : b;
+    return atividade(b) > atividade(a) || (atividade(b) === atividade(a) && Number(b.id) > Number(a.id)) ? b : a;
+  }
+  function grupoDaPessoaNaLista(convs, par){
+    var porCaixa = {}, i, c, k, lista = [];
+    if (!par) return [];
+    for (i = 0; i < (convs || []).length; i++) {
+      c = convs[i]; if (!c || ehGrupo(c) || par.indexOf(Number(c.inbox_id)) < 0) continue;
+      k = String(c.inbox_id); porCaixa[k] = porCaixa[k] ? melhorDaCaixa(porCaixa[k], c) : c;
+    }
+    for (k in porCaixa) if (Object.prototype.hasOwnProperty.call(porCaixa, k)) lista.push(porCaixa[k]);
+    lista.sort(function(a, b){ var x = a.status !== 'resolved', y = b.status !== 'resolved'; return x !== y ? (x ? -1 : 1) : atividade(b) - atividade(a) || Number(b.id) - Number(a.id); });
+    return lista.length >= 2 ? lista : [];
+  }
+  function gruposDaListaVista(convs, pares){
+    var porPessoa = {}, i, c, id, saida = [], k, p, g;
+    for (i = 0; i < (convs || []).length; i++) {
+      c = convs[i]; id = c && c.meta && c.meta.sender && c.meta.sender.id; if (!id) continue;
+      (porPessoa[id] = porPessoa[id] || []).push(c);
+    }
+    for (k in porPessoa) if (Object.prototype.hasOwnProperty.call(porPessoa, k)) for (p = 0; p < (pares || []).length; p++) { g = grupoDaPessoaNaLista(porPessoa[k], pares[p]); if (g.length) saida.push(g); }
+    return saida;
+  }
+  // a BUSCA (/search): itens = [{ id, contato, caixa, quando }] (um por conversa achada). Por pessoa com 2 ou mais caixas do MESMO par: fica a de maior «quando» (as outras somem) e o rótulo mostra as caixas.
+  // Quem tem uma conversa só (ou nas caixas de pares diferentes) fica como está: nada some sem outra linha da mesma pessoa à vista.
+  function gruposDaBusca(itens, pares){
+    var porPessoa = {}, i, it, saida = [], k, p, par, doPar, porCaixa, c, lista, fica, esconde, caixas;
+    for (i = 0; i < (itens || []).length; i++) { it = itens[i]; if (!it || !it.contato) continue; (porPessoa[it.contato] = porPessoa[it.contato] || []).push(it); }
+    for (k in porPessoa) if (Object.prototype.hasOwnProperty.call(porPessoa, k)) for (p = 0; p < (pares || []).length; p++) {
+      par = pares[p]; doPar = porPessoa[k].filter(function(x){ return par.indexOf(Number(x.caixa)) >= 0; }); porCaixa = {};
+      for (i = 0; i < doPar.length; i++) { c = doPar[i]; if (!porCaixa[c.caixa] || Number(c.quando) > Number(porCaixa[c.caixa].quando) || (Number(c.quando) === Number(porCaixa[c.caixa].quando) && Number(c.id) > Number(porCaixa[c.caixa].id))) porCaixa[c.caixa] = c; }
+      lista = []; for (var cx in porCaixa) if (Object.prototype.hasOwnProperty.call(porCaixa, cx)) lista.push(porCaixa[cx]);
+      if (lista.length < 2) continue;
+      lista.sort(function(a, b){ return Number(b.quando) - Number(a.quando) || Number(b.id) - Number(a.id); });
+      fica = lista[0].id; esconde = doPar.filter(function(x){ return x.id !== fica; }).map(function(x){ return x.id; }); caixas = lista.map(function(x){ return x.caixa; });
+      saida.push({ fica: fica, esconde: esconde, caixas: caixas });
+    }
+    return saida;
+  }
+  // o rótulo das caixas de um grupo da busca («API oficial 0153 · API não oficial 5883»); caixa desconhecida fica de fora
+  function rotuloDasCaixas(ids, caixas){
+    var l = [], i, cx; for (i = 0; i < (ids || []).length; i++) { cx = caixas && caixas[ids[i]]; if (cx) l.push(cx); }
+    l.sort(function(a, b){ return (a.tipo === 'of' ? 0 : 1) - (b.tipo === 'of' ? 0 : 1); });
+    return l.map(function(x){ return x.texto; }).join(' · ');
+  }
   // a lista: fica a linha da conversa MAIS RECENTE (grupo[0]); as outras somem; a que fica soma as não lidas de TODAS (quem escreveu no outro número nunca some da vista).
   // GUARDA (a do #784): só esconde se a linha que FICA está desenhada agora (linhasPresentes = { [id da conversa]: true } das linhas que a tela mostra): numa lista filtrada
   // («Minhas», uma caixa, uma pasta) ou virtual, a que ficaria pode não estar lá, e esconder a outra faria a pessoa sumir. Sem a que fica na tela: null (as duas ficam como estão).
@@ -250,7 +299,7 @@ export const LOGICA_CARTAO_UNICO_VISUAL_JS = String.raw`
     }
     return saida;
   }
-  return { ultimos4: ultimos4, rotuloDaCaixa: rotuloDaCaixa, parDaCaixa: parDaCaixa, grupoDaPessoa: grupoDaPessoa, gruposDaLista: gruposDaLista, decidirLista: decidirLista,
+  return { grupoDaPessoaNaLista: grupoDaPessoaNaLista, gruposDaListaVista: gruposDaListaVista, gruposDaBusca: gruposDaBusca, rotuloDasCaixas: rotuloDasCaixas, ultimos4: ultimos4, rotuloDaCaixa: rotuloDaCaixa, parDaCaixa: parDaCaixa, grupoDaPessoa: grupoDaPessoa, gruposDaLista: gruposDaLista, decidirLista: decidirLista,
     rotuloDaLinha: rotuloDaLinha, classeDoBadge: function(){ return CLASSE_BADGE; }, planoDaBolinha: planoDaBolinha, passoDaSelecao: passoDaSelecao, tirarAtiva: tirarAtiva, rotaDaConversa: rotaDaConversa, acharAlvo: acharAlvo, intervaloDeLeitura: intervaloDeLeitura, numeroPadrao: numeroPadrao, mensagensDaOutra: mensagensDaOutra, visiveisDaOutra: visiveisDaOutra, precisaMais: precisaMais, ancoras: ancoras,
     chaveDia: chaveDia, planoDosDias: planoDosDias, rotuloDoDia: rotuloDoDia, iniciais: iniciais, urlSegura: urlSegura, casarLinha: casarLinha, resolvidasAEsconder: resolvidasAEsconder };
 `;
@@ -322,6 +371,8 @@ const VISUAL_JS = String.raw`(function(){
       + P + 'span.bg-n-teal-9[data-dd-cu-nl]{font-size:0!important}'
       + P + 'span.bg-n-teal-9[data-dd-cu-nl]::after{content:attr(data-dd-cu-nl);font-size:12px;line-height:20px;font-weight:600;color:#fff}'
       + P + '.dd-cu-badge{display:inline-block;margin-top:6px;min-width:20px;height:20px;padding:0 4px;border-radius:9999px;background:var(--dd-wa-verde,#1daa61);color:#fff;font:600 12px/20px sans-serif;text-align:center;box-sizing:border-box}'
+      + P + '.dd-cu-selo{display:inline-block;margin-left:8px;padding:1px 7px;border-radius:4px;background:#e2f6ef;color:#00795f;font-size:11.5px;line-height:16px;font-weight:600;vertical-align:middle}'
+      + D + '.dd-cu-selo{background:rgba(33,192,99,.18);color:#7ee2a8}'
       + P + '.dd-cu-nome{font-size:12.5px;font-weight:600;margin-bottom:2px;opacity:.75}'
       + P + '.dd-cu-anexos{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px;max-width:100%;min-width:0}'
       + P + '.dd-cu-anexos img{display:block;max-width:min(240px,100%);max-height:240px;border-radius:12px;object-fit:cover}'
@@ -708,7 +759,7 @@ const VISUAL_JS = String.raw`(function(){
     }
   }
   function cuidarDaLista(st, caixas){
-    var convs = convsDaLoja(st), grupos = L.gruposDaLista(convs, PARES), dec = {}, i, g, d, sel = null;
+    var convs = convsDaLoja(st), grupos = L.gruposDaListaVista(convs, PARES), dec = {}, i, g, d, sel = null;
     // a conversa aberta AGORA (loja e rota de acordo), não a que a passada anterior guardou: o «active» tem de seguir a seleção real no mesmo ciclo
     try { var sc = st.getters.getSelectedChat, rt = location.pathname.match(/\/conversations\/(\d+)/); if (sc && sc.id && rt && Number(rt[1]) === sc.id) sel = sc.id; } catch (e) {}
     // ninguém para unir e nada nosso na tela: nem percorre as linhas
@@ -733,6 +784,48 @@ const VISUAL_JS = String.raw`(function(){
       if (abertaNoGrupo) { if (!l.no.classList.contains('active')) { l.no.classList.add('active'); l.no.setAttribute('data-dd-cu-ativa', '1'); } }
       else if (l.no.hasAttribute('data-dd-cu-ativa')) { l.no.removeAttribute('data-dd-cu-ativa'); if (L.tirarAtiva(l.id, sel)) l.no.classList.remove('active'); }
     }
+  }
+
+  // ── a BUSCA (/search): uma linha por pessoa que está nos 2 números ──
+  // os resultados vêm do componente da seção «Conversas» (props.conversations: id, contact.id, inbox.id): nunca por texto. O resultado que fica ganha o selo com os números; os outros somem (atributo nosso + CSS).
+  function resultadosDaBusca(){
+    var a = document.getElementById('app'), v = a && a._vnode, pilha = [], vistos = 0; if (!v) return null; pilha.push(v);
+    while (pilha.length && vistos < 80000) {
+      var x = pilha.pop(); vistos++;
+      if (!x || typeof x !== 'object') continue;
+      if (x.component) {
+        var pr = x.component.props; if (pr && Array.isArray(pr.conversations) && pr.conversations.length && pr.conversations[0] && pr.conversations[0].contact) return pr.conversations;
+        if (x.component.subTree) pilha.push(x.component.subTree);
+      }
+      if (Array.isArray(x.children)) for (var i = 0; i < x.children.length; i++) if (x.children[i] && typeof x.children[i] === 'object') pilha.push(x.children[i]);
+    }
+    return null;
+  }
+  function linhaDaBusca(id){
+    var as = document.querySelectorAll('main a[href*="/conversations/' + id + '"]');
+    for (var i = 0; i < as.length; i++) if (new RegExp('/conversations/' + id + '(?!\\d)').test(String(as[i].getAttribute('href') || ''))) return as[i].closest('li') || as[i];
+    return null;
+  }
+  function limparBusca(){
+    var ss = document.querySelectorAll('[data-dd-cu-selo]'); for (var i = 0; i < ss.length; i++) ss[i].remove();
+    var os = document.querySelectorAll('main [' + OCULTA_LISTA + ']'); for (i = 0; i < os.length; i++) os[i].removeAttribute(OCULTA_LISTA);
+  }
+  function cuidarDaBusca(caixas){
+    if (!/\/search(\/|$|\?)/.test(location.pathname)) { if (document.querySelector('[data-dd-cu-selo]')) limparBusca(); return; }
+    var rs = resultadosDaBusca(); if (!rs) return;
+    var itens = rs.map(function(c){ return { id: Number(c.id), contato: c.contact && c.contact.id, caixa: c.inbox && c.inbox.id, quando: Number((c.message && c.message.createdAt) || c.createdAt) || 0 }; });
+    var gs = L.gruposDaBusca(itens, PARES), viva = {}, i, j, g, li, h5, selo, tx;
+    for (i = 0; i < gs.length; i++) {
+      g = gs[i]; li = linhaDaBusca(g.fica); if (!li) continue; // a que ficaria não está na tela: as duas ficam
+      viva[g.fica] = true;
+      for (j = 0; j < g.esconde.length; j++) { var lo = linhaDaBusca(g.esconde[j]); if (lo) esconder(lo, OCULTA_LISTA); }
+      h5 = li.querySelector('h5'); if (!h5) continue; tx = L.rotuloDasCaixas(g.caixas, caixas); selo = h5.querySelector('[data-dd-cu-selo]');
+      if (!selo) { selo = el('span', 'dd-cu-selo'); selo.setAttribute('data-dd-cu-selo', '1'); h5.appendChild(selo); }
+      if (selo.textContent !== tx) selo.textContent = tx;
+    }
+    // quem deixou de ser da busca atual (outro texto digitado): selo e «oculta» saem das linhas que já não são de grupo
+    var ss = document.querySelectorAll('[data-dd-cu-selo]'); for (i = 0; i < ss.length; i++) { var l2 = ss[i].closest('li'), ida = l2 && l2.querySelector('a[href*="/conversations/"]'), m2 = ida && /\/conversations\/(\d+)/.exec(String(ida.getAttribute('href'))); if (!m2 || !viva[Number(m2[1])]) ss[i].remove(); }
+    var oc = document.querySelectorAll('main [' + OCULTA_LISTA + ']'); for (i = 0; i < oc.length; i++) { var a2 = oc[i].querySelector('a[href*="/conversations/"]'), m3 = a2 && /\/conversations\/(\d+)/.exec(String(a2.getAttribute('href'))), esc = false; if (m3) for (j = 0; j < gs.length; j++) if (gs[j].esconde.indexOf(Number(m3[1])) >= 0) esc = true; if (!esc) oc[i].removeAttribute(OCULTA_LISTA); }
   }
 
   // ── tela do contato (como no #784): só as resolvidas saem ──
@@ -775,6 +868,7 @@ const VISUAL_JS = String.raw`(function(){
     if (!montado) return; montado = false;
     limparMistura(); S.sel = null; S.pessoa = null; S.grupo = []; S.outras = {};
     var ls = document.querySelectorAll('.conversations-list .conversation'); for (var i = 0; i < ls.length; i++) { limparLinha(ls[i], 0, null); ls[i].removeAttribute(OCULTA_CONTATO); }
+    try { limparBusca(); } catch (e2) {}
     var e = document.querySelector('style[' + ESTILO + ']'); if (e) e.remove();
   }
   function passada(){
@@ -785,6 +879,7 @@ const VISUAL_JS = String.raw`(function(){
     ocupado = true; garantirEstilo();
     var caixas = caixasDaLoja(st);
     try { cuidarDaLista(st, caixas); } catch (e) {}
+    try { cuidarDaBusca(caixas); } catch (e) {}
     Promise.resolve().then(function(){ return cuidarDaConversa(st, caixas); }).then(function(){ return cuidarDoContato(caixas, convsDaLoja(st)); }).catch(function(){}).then(function(){ ocupado = false; });
   }
   setInterval(passada, 1000);
