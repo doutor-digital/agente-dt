@@ -10,6 +10,7 @@
  *  4. MENU ☰ sem jargão: «Pastas» vira «Filtros salvos», «Canais» vira «Números» e o código que o Chatwoot escreve ao lado do nome do número some.
  *  5. MENU ⋮ do cabeçalho: «Bloquear Contato» vira «Bloquear paciente» e «Enviar Transcrição» vira «Enviar a conversa por e-mail» (só o texto).
  *  6. BUSCA (/search): a linha da conversa abre com o NOME DO PACIENTE (e o tempo embaixo), sem «#2836», sem o nome da caixa e sem o «De:».
+ *  7. (21/12, 10 de 10) «Atribuído a X por Política Padrão» perde o «por Política Padrão»; a aba «Mensagem Privada» (computador) e «Nota» (celular) viram «Nota interna» nos dois.
  *
 
  *  (extra) sem conversa aberta os círculos «Registros» e «Ampliar» não ficam soltos na tela (sobrava o 🕘 sozinho na lista vazia, agora com nome escrito embaixo).
@@ -44,7 +45,8 @@ export const LOGICA_RESTOS_JS = String.raw`
     if ((m = s.match(/^A conversa foi marcada como resolvida pelo sistema por ter (\d+) dias? de inatividade\.?$/))) return 'Arquivada sozinha: ' + m[1] + (m[1] === '1' ? ' dia' : ' dias') + ' sem mensagem';
     if (/^O sistema reabriu a conversa devido a uma nova mensagem recebida\.?$/.test(s)) return 'Desarquivada sozinha: o paciente escreveu de novo';
     if ((m = s.match(/^(.+) atribuiu a si mesm[oa] essa conversa$/))) return rxQuem(m[1]) + ' assumiu a conversa';
-    // «Atribuído a X por Y» (a atribuição por outra pessoa ou pela política) já vem em português e tem a pílula verde própria: fica como está
+    // «Atribuído a X por Política Padrão»: «Política Padrão» é o nome interno da regra de atribuição do Chatwoot, não diz nada à atendente: some. «Atribuído a X por Maria» (uma pessoa) já é português e fica como está
+    if ((m = s.match(/^(Atribu[ií]do a .+?) por Pol[ií]tica Padr[ãa]o\.?$/i))) return m[1];
     if ((m = s.match(/^(.+) definiu a prioridade para (urgent|high|medium|low|none)$/i))) return rxQuem(m[1]) + ' definiu a prioridade como ' + RX_PRIO[m[2].toLowerCase()];
     if ((m = s.match(/^(.+) removeu a prioridade$/))) return rxQuem(m[1]) + ' tirou a prioridade';
     if ((m = s.match(/^(Sistema de Automa[cç][aã]o) (.+)$/i))) return 'A automação ' + m[2];
@@ -62,13 +64,15 @@ export const LOGICA_RESTOS_JS = String.raw`
   var RX_MENU_PONTOS = { 'Bloquear Contato': 'Bloquear paciente', 'Desbloquear Contato': 'Desbloquear paciente', 'Enviar Transcrição': 'Enviar a conversa por e-mail' };
   function textoDoMenuPontos(t){ var s = rxTira(t); return Object.prototype.hasOwnProperty.call(RX_MENU_PONTOS, s) ? RX_MENU_PONTOS[s] : s; }
   // a janela «preencha antes de resolver» (quando falta campo obrigatório ao arquivar): o mesmo par «arquivar / desarquivar»
+  // a aba da caixa de resposta: no computador o Chatwoot escreve «Mensagem Privada», no celular a tela escrevia «Nota»; agora é «Nota interna» nos dois (o mesmo nome da lista e do fundo âmbar)
+  function textoDaAba(t){ var s = rxTira(t); return /^Mensagem Privada$/i.test(s) ? 'Nota interna' : s; }
   function textoDoArquivar(t){
     var s = rxTira(t);
     if (s === 'Resolver conversa') return 'Arquivar conversa';
     if (s === 'Reabrir conversa') return 'Desarquivar conversa';
     return /antes de resolver esta conversa/.test(s) ? s.replace('antes de resolver esta conversa', 'antes de arquivar esta conversa') : s;
   }
-  return { textoDoArquivar: textoDoArquivar, fraseDoSistema: fraseDoSistema, etiquetaOculta: etiquetaOculta, etiquetaDoEndereco: etiquetaDoEndereco, tituloDoMenu: tituloDoMenu, textoDoMenuPontos: textoDoMenuPontos };
+  return { textoDaAba: textoDaAba, textoDoArquivar: textoDoArquivar, fraseDoSistema: fraseDoSistema, etiquetaOculta: etiquetaOculta, etiquetaDoEndereco: etiquetaDoEndereco, tituloDoMenu: tituloDoMenu, textoDoMenuPontos: textoDoMenuPontos };
 `;
 
 /** A cola com o DOM. Entra no MESMO bloco do modo: usa `visualWap()`. */
@@ -111,6 +115,11 @@ export const GLUE_RESTOS_JS = String.raw`
     var is = document.querySelectorAll('.conversation-details-wrap .actions--container button span.truncate'), i;
     for (i = 0; i < is.length; i++) rxFolhas(is[i], function(no){ var n = LRX.textoDoMenuPontos(no.nodeValue); if (n !== String(no.nodeValue).replace(/^\s+|\s+$/g, '')) rxTexto(no, n); });
   }
+  // 7) a aba «Mensagem Privada» da caixa de resposta vira «Nota interna»
+  function rxAbas(){
+    var bs = document.querySelectorAll('.reply-box > div:first-child > button'), i;
+    for (i = 0; i < bs.length; i++) rxFolhas(bs[i], function(no){ var n = LRX.textoDaAba(no.nodeValue); if (n !== String(no.nodeValue).replace(/^\s+|\s+$/g, '')) rxTexto(no, n); });
+  }
   // 1b) a janela que pede campo obrigatório antes de arquivar
   function rxJanelas(){
     var js = document.querySelectorAll('dialog, [role="dialog"]'), i;
@@ -151,6 +160,7 @@ export const GLUE_RESTOS_JS = String.raw`
     try { rxMenuPontos(); } catch (e) {}
     try { rxJanelas(); } catch (e) {}
     try { rxBusca(); } catch (e) {}
+    try { rxAbas(); } catch (e) {}
   }
 `;
 

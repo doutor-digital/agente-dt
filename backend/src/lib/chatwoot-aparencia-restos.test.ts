@@ -13,10 +13,10 @@ process.env.SESSION_JWT_SECRET ??= 'abcdefghijklmnopqrstuvwxyz0123456789ABCD';
 const { CSS_RESTOS, LOGICA_RESTOS_JS, GLUE_RESTOS_JS, logicaRestosJs } = await import('./chatwoot-aparencia-restos.js');
 const { modoWhatsappJs } = await import('./chatwoot-modo-whatsapp.js');
 
-type LRX = { fraseDoSistema(t: unknown): string; etiquetaOculta(s: unknown): boolean; etiquetaDoEndereco(h: unknown): string; tituloDoMenu(t: unknown): string; textoDoMenuPontos(t: unknown): string; textoDoArquivar(t: unknown): string };
+type LRX = { textoDaAba(t: unknown): string; fraseDoSistema(t: unknown): string; etiquetaOculta(s: unknown): boolean; etiquetaDoEndereco(h: unknown): string; tituloDoMenu(t: unknown): string; textoDoMenuPontos(t: unknown): string; textoDoArquivar(t: unknown): string };
 const L = new Function(LOGICA_RESTOS_JS)() as LRX;
 
-test('RESTOS frases: as frases do Chatwoot COPIADAS DA PRODUÇÃO (atividades das conversas de teste do CRM, lidas em 21/12) viram português de gente, com o par «arquivou / desarquivou»; «Atribuído a X por Y» fica como veio', () => {
+test('RESTOS frases: as frases do Chatwoot COPIADAS DA PRODUÇÃO (atividades das conversas de teste do CRM, lidas em 21/12) viram português de gente, com o par «arquivou / desarquivou»; «Atribuído a X por Política Padrão» perde o «por…» (por uma pessoa fica)', () => {
   const casos: Array<[string, string]> = [
     ['Conversa foi marcada como resolvida por Atendente Treinamento', 'Atendente Treinamento arquivou a conversa'],
     ['Conversa foi reaberta por Atendente Treinamento', 'Atendente Treinamento desarquivou a conversa'],
@@ -34,7 +34,10 @@ test('RESTOS frases: as frases do Chatwoot COPIADAS DA PRODUÇÃO (atividades da
     ['Sistema de Automação adicionou conferir-pagamento', 'A automação adicionou conferir-pagamento'],
     ['Sofia adicionou pagou-antecipado, quente', 'Sofia adicionou pagou-antecipado, quente'],
     ['Sofia removeu esperando-humano, ficou-de-ver-depois', 'Sofia removeu esperando-humano, ficou-de-ver-depois'],
-    ['Atribuído a Atendente Treinamento por Política Padrão', 'Atribuído a Atendente Treinamento por Política Padrão'],
+    ['Atribuído a Atendente Treinamento por Política Padrão', 'Atribuído a Atendente Treinamento'],
+    ['Atribuído a Atendente Treinamento por Politica Padrão', 'Atribuído a Atendente Treinamento'],
+    ['Atribuído a Maria Souza por Política Padrão.', 'Atribuído a Maria Souza'],
+    ['Atribuído a Ana por Suzanne', 'Atribuído a Ana por Suzanne'],
   ];
   for (const [de, para] of casos) assert.equal(L.fraseDoSistema(de), para, de);
   assert.equal(L.fraseDoSistema('Atribuído a Maria Souza por Atendente Treinamento'), 'Atribuído a Maria Souza por Atendente Treinamento', 'atribuição por outra pessoa: já em português, não é mexida');
@@ -101,9 +104,18 @@ test('RESTOS DOM: o histórico troca a frase na tela e DESFAZ ao voltar para «A
   const c = cena();
   const a = com('DIV', 'Conversa foi marcada como resolvida por Atendente Treinamento'), b = com('DIV', 'Sistema de Automação definiu a prioridade para urgent'), d = com('DIV', 'Atribuído a Ana por Política Padrão');
   c.lista['[data-bubble-name="activity"]'] = [a, b, d]; c.passa();
-  assert.equal(a.textos[0]!.nodeValue, 'Atendente Treinamento arquivou a conversa'); assert.equal(b.textos[0]!.nodeValue, 'A automação definiu a prioridade como urgente'); assert.equal(d.textos[0]!.nodeValue, 'Atribuído a Ana por Política Padrão');
+  assert.equal(a.textos[0]!.nodeValue, 'Atendente Treinamento arquivou a conversa'); assert.equal(b.textos[0]!.nodeValue, 'A automação definiu a prioridade como urgente'); assert.equal(d.textos[0]!.nodeValue, 'Atribuído a Ana');
   c.passa(); c.passa(); assert.equal(a.textos[0]!.nodeValue, 'Atendente Treinamento arquivou a conversa', 'passar de novo não troca duas vezes');
   c.desliga(); c.passa(); assert.equal(a.textos[0]!.nodeValue, 'Conversa foi marcada como resolvida por Atendente Treinamento', 'voltou ao que era'); assert.equal(b.textos[0]!.nodeValue, 'Sistema de Automação definiu a prioridade para urgent');
+});
+
+test('RESTOS aba da caixa de resposta: «Mensagem Privada» (computador) vira «Nota interna» e volta ao que era; «Responder» fica; o celular não desenha mais um «Nota» por CSS', () => {
+  assert.equal(L.textoDaAba('Mensagem Privada'), 'Nota interna'); assert.equal(L.textoDaAba(' mensagem privada '), 'Nota interna'); assert.equal(L.textoDaAba('Responder'), 'Responder'); assert.equal(L.textoDaAba('Nota interna'), 'Nota interna');
+  const c = cena(); const priv = com('DIV', 'Mensagem Privada'), resp = com('DIV', 'Responder');
+  c.lista['.reply-box > div:first-child > button'] = [resp, priv]; c.passa();
+  assert.equal(priv.textos[0]!.nodeValue, 'Nota interna'); assert.equal(resp.textos[0]!.nodeValue, 'Responder');
+  c.passa(); c.passa(); assert.equal(priv.textos[0]!.nodeValue, 'Nota interna', 'passar de novo não troca duas vezes');
+  c.desliga(); c.passa(); assert.equal(priv.textos[0]!.nodeValue, 'Mensagem Privada', 'em «Atual» a aba é a do Chatwoot');
 });
 
 test('RESTOS DOM: nome com «$&», «$1» ou «$$» sai literal (o replace usa função) e volta ao que era', () => {

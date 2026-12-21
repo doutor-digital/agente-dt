@@ -300,7 +300,7 @@ ${P} .conversations-list .relative.flex.items-start{min-height:90px!important;bo
 ${P} .conversations-list .relative.flex.items-start > .relative{align-self:center;height:auto!important}
 ${P} .conversations-list .relative.flex.items-start [class*="group/avatar"]{margin-top:0!important}
 ${P} .conversations-list .relative.flex.items-start > div.py-3{display:flex!important;flex-direction:column;justify-content:center;gap:2px;padding:13px 0 16px 2px!important;min-height:90px;border-bottom:1px solid var(--wa-linha)!important}
-${P} .conversations-list .relative.flex.items-start > div.py-3 > h4{order:1;font-size:16px!important;line-height:21px!important;color:var(--wa-txt)!important;font-weight:400!important;margin:0!important;padding:0 88px 0 0!important}
+${P} .conversations-list .relative.flex.items-start > div.py-3 > h4{order:1;text-transform:none!important;font-size:16px!important;line-height:21px!important;color:var(--wa-txt)!important;font-weight:400!important;margin:0!important;padding:0 88px 0 0!important}
 ${P} .conversations-list .relative.flex.items-start > div.py-3 > div.leading-6{order:2;flex:none!important;font-size:14px!important;line-height:20px!important;height:20px!important;color:var(--wa-sub)!important;font-weight:400!important;margin:0!important;padding-right:40px!important}
 ${P} .conversations-list .relative.flex.items-start > div.py-3 > div.leading-6 *{font-size:14px!important;color:inherit!important;font-weight:400!important}
 ${P} .conversations-list .relative.flex.items-start > div.py-3 > div:first-child{order:3;margin:1px 0 0!important}
@@ -446,11 +446,9 @@ ${P} [data-dd-wa-etapa],${P} [data-dd-wa-reg-btn],${P} div.absolute.top-36:has(>
 ${P} [data-wap-cab] > div:first-child{cursor:pointer}
 /* lista sem etiquetas em cima do nome (igual ao app) */
 ${P} .conversation div:has(> div > div.label){display:none!important}
-/* rodapé: Responder/Nota e o número na mesma linha fina */
+/* rodapé: Responder/Nota interna e o número na mesma linha fina (o nome «Nota interna» vem do JS dos restos: a aba «Mensagem Privada» do Chatwoot é reescrita nos dois tamanhos de tela) */
 ${P} .reply-box > div:first-child{height:40px!important;min-height:40px!important;padding:0 10px!important}
 ${P} .reply-box > div:first-child > button{font-size:12.5px!important;height:28px!important}
-${P} .reply-box > div:first-child > button > div:nth-child(2){font-size:0!important}
-${P} .reply-box > div:first-child > button > div:nth-child(2)::after{content:"Nota";font-size:12.5px}
 /* «Enviar por»: a escolha simples (○ / ● antes do número, «oficial» depois do nome) mora em chatwoot-aparencia-aperfeicoar.ts */
 /* tela do contato = «Dados do contato» do Android */
 ${P} section > div.max-w-sm.fixed{max-width:none!important;width:100vw!important;background:#f0f2f5!important;box-shadow:none!important;border:0!important;z-index:70!important}
@@ -515,6 +513,10 @@ ${P} [data-wap-nav] .t svg{width:24px;height:24px}
 ${P} [data-wap-nav] .t svg *{stroke:currentColor}
 ${P} [data-wap-nav] a[data-on] .t{background:#d9fdd3;color:#111b21}
 ${P} [data-wap-nav] b{font:500 12.5px/1.1 var(--dd-wa-fonte);color:#3b4a54}
+${P} [data-wap-nav] a{min-width:0;min-height:56px}
+${P} [data-wap-nav] b{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+${P} [data-wap-nav]:has(a:nth-child(6)) b{font-size:11px}
+${P} [data-wap-nav]:has(a:nth-child(6)) .t{width:46px}
 ${P} [data-wap-nav] a[data-on] b{font-weight:700;color:#111b21}
 ${P} [data-wap-nav] .t[data-n]::after{content:attr(data-n);position:absolute;top:-6px;left:36px;min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:#25d366;color:#fff;font:600 11.5px/20px var(--dd-wa-fonte);text-align:center;box-shadow:0 0 0 2px #fff}
 /* fotos no tamanho do WhatsApp */
@@ -538,6 +540,17 @@ ${P} .reply-box > div:first-child{padding:0 4px!important}
 @media (max-width:767px){
 ${P} .reply-box .left-wrap{border-radius:0 0 18px 18px!important;background:transparent!important}
 ${P} .reply-box > .reply-box__top{border-radius:24px!important}
+/* lista do celular (21/12, 10 de 10): a foto redonda, com respiro até o nome, e o nome colado na mensagem (o h4 do Chatwoot cresce e abria um vão de 17 px que fazia a foto parecer descida) */
+${P} .conversations-list .relative.flex.items-start > div.py-3{padding-left:14px!important}
+${P} .conversations-list .relative.flex.items-start > div.py-3 > h4{flex:none!important}
+${P} .conversations-list .relative.flex.items-start [class*="group/avatar"] > span{border-radius:50%!important}
+/* alvo de toque de 44 px no celular (10 de 10; o Poco C85 é lido com o dedo): a seta de voltar e o ⋮ crescem de verdade; as abas «Responder / Nota interna» ganham área de toque invisível (o desenho não muda) */
+${P} [data-wap-cab] > div:first-child > button:first-child{min-width:44px!important;min-height:44px!important;margin:0 0 0 -8px!important;justify-content:center!important}
+${P} [data-wap-cab] div.group > button.rounded-md{min-width:44px!important;min-height:44px!important;justify-content:center!important}
+/* a data da consulta no topo do celular cabe inteira em 360 px (sem o «às…» cortado) */
+${P} [data-wap-cab] [data-dd-wa-consulta]{font-size:11.5px!important}
+${P} .reply-box > div:first-child > button{position:relative}
+${P} .reply-box > div:first-child > button::before{content:"";position:absolute;inset:-8px -4px}
 }
 /* caixa de escrever, conserto urgente. (a altura da pílula no computador, margem do parágrafo do editor, é de outro PR) */
 /* (1) no celular o último bloco branco da pílula (o clipe) fecha o canto direito; se o botão de modelo vier depois dele, é ele que fecha */
@@ -742,10 +755,12 @@ export const LOGICA_APARENCIA_JS = String.raw`(function(){
     ig: [['rect', { width: '18', height: '18', x: '3', y: '3', rx: '5' }], ['circle', { cx: '12', cy: '12', r: '3.8' }], ['path', { d: 'M17.2 6.8h.01' }]],
     fb: [['path', { d: 'M17 3h-2.6A4.4 4.4 0 0 0 10 7.4V10H7.5v3.6H10V21h3.6v-7.4h2.7l.7-3.6h-3.4V7.6c0-.6.4-1 1-1H17z' }]],
     gr: [['path', { d: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2' }], ['circle', { cx: '9', cy: '7', r: '4' }], ['path', { d: 'M22 21v-2a4 4 0 0 0-3-3.87' }], ['path', { d: 'M16 3.13a4 4 0 0 1 0 7.75' }]],
+    rs: [['path', { d: 'M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z' }]],
+    ct: [['path', { d: 'M16 2v2M8 2v2' }], ['path', { d: 'M7 22v-2a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v2' }], ['circle', { cx: '12', cy: '11', r: '3' }], ['rect', { width: '18', height: '20', x: '3', y: '2', rx: '2' }]],
     ia: [['path', { d: 'M10 4.5l1.3 3.7a3 3 0 0 0 1.9 1.9L17 11.4l-3.8 1.3a3 3 0 0 0-1.9 1.9L10 18.3l-1.3-3.7a3 3 0 0 0-1.9-1.9L3 11.4l3.8-1.3a3 3 0 0 0 1.9-1.9z' }], ['path', { d: 'M18 3v4M20 5h-4M19 16v3M20.5 17.5h-3' }]]
   };
-  var NOMES = { zap: 'WhatsApp', gr: 'Grupos', ig: 'Instagram', fb: 'Facebook', ia: 'Sofia' };
-  var DICAS = { zap: 'Conversas do WhatsApp', gr: 'Grupos do WhatsApp da clínica', ig: 'Mensagens do Instagram', fb: 'Mensagens do Facebook', ia: 'Sofia, a IA da clínica' };
+  var NOMES = { zap: 'WhatsApp', gr: 'Grupos', ig: 'Instagram', fb: 'Facebook', rs: 'Resgate', ct: 'Contatos', ia: 'Sofia' };
+  var DICAS = { zap: 'Conversas do WhatsApp', gr: 'Grupos do WhatsApp da clínica', ig: 'Mensagens do Instagram', fb: 'Mensagens do Facebook', rs: 'Resgate: pacientes para voltar a chamar', ct: 'Contatos: buscar um paciente', ia: 'Sofia, a IA da clínica' };
   return { ehIos: ehIos, fonePt: fonePt, rabos: rabos, canal: canal, agrupar: agrupar, pastaSemTreinamento: pastaSemTreinamento, pastaSoAbertas: pastaSoAbertas, pasta: pasta, fechado: fechado, ativo: ativo, claroCss: claroCss, naoLidas: naoLidas, rotuloN: rotuloN, visto: visto, reacoes: reacoes, resumoNota: resumoNota, ehIA: ehIA, ultimaMsg: ultimaMsg, nomeCurto: nomeCurto, quemMandou: quemMandou, ICONES: ICONES, NOMES: NOMES, DICAS: DICAS };
 })()`;
 

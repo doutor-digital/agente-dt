@@ -1733,6 +1733,8 @@ test('CRM enxuto: a janela das tarefas fica acima das mensagens e acima da ficha
   assert.ok(regra('#dd-modal-fundo{')[0]!.includes('z-index:64'));
   assert.ok(regra('.dashboard-app--container{')[0]!.includes('z-index:65'));
   assert.ok(regra('#dd-modal-x{')[0]!.includes('z-index:66'));
+  // computador (10 de 10, 21/12): o ✕ fica FORA do canto da janela, à direita (sobre o fundo escuro), e não em cima do botão «Tarefas» do cabeçalho; 40 px de toque
+  assert.ok(CSS_MODO_WHATSAPP.includes('@media (min-width:768px){') && CSS_MODO_WHATSAPP.includes('html[data-dd-wa] #dd-modal-x{top:7vh;left:calc(50% + min(460px,43vw) + 8px);width:40px;height:40px;line-height:40px}'), 'no computador o ✕ sai do cabeçalho');
 });
 
 test('CRM enxuto: na LISTA o número da clínica é texto cinza («Clínica · 5883»), sem selo colorido; o «Enviar por» segue com as cores do número', () => {
@@ -1965,6 +1967,8 @@ test('«Tarefas» e «Etapa»: no computador (≥ 768 px) SOBEM para a linha do 
   etapaNo(n).getBoundingClientRect = () => ({ left: 997, top: 14, right: 1079, bottom: 48, width: 82, height: 34 });
   passar(n);
   assert.equal(n.varsWrap.get('--dd-wa-cab-reserva'), String(1199 - 997 + 8) + 'px');
+  // com a ficha aberta a coluna do nome termina ANTES dos botões da direita: a reserva mede até o fim DELA (o menor dos dois), senão sobravam 60 px de vão e a data da consulta virava «sáb 05/12 às…» (10 de 10, 21/12)
+  assert.ok(JS.includes(".conversation-details-wrap>div:has(.actions--container)>div:has(.conversation--header--actions)") && JS.includes('Math.min(rr.left, nr.right)') && JS.includes('Math.round(fim - et.left) + 8'), 'a reserva do cabeçalho usa o fim da coluna do nome');
   const linhaMode = montarEtapa({ etapa: 'Agendado' }, { larguraConversa: 350, larguraTela: 1440, wap: true });
   etapaNo(linhaMode.n).getBoundingClientRect = () => ({ left: 120, top: 165, right: 200, bottom: 199, width: 80, height: 34 });
   passar(linhaMode.n);
@@ -4089,13 +4093,13 @@ test('REAÇÕES só nas caixas da API (Evolution): no WhatsApp oficial (a reaç�
 });
 
 // ── CELULAR: «Etapa ▾» a 1 toque, numa faixa logo abaixo do cabeçalho da conversa (21/12/2026) ──
-test('ETAPA no celular: faixa abaixo do cabeçalho (só ≤ 767 px), cabeçalho ganha 46 px sem escolher filho por posição, e a regra vence a que esconde o botão fora da tela do contato', () => {
+test('ETAPA no celular: faixa abaixo do cabeçalho (só ≤ 767 px), cabeçalho ganha 54 px (botão de 44 px) sem escolher filho por posição, e a regra vence a que esconde o botão fora da tela do contato', () => {
   const ini = CSS_MODO_WHATSAPP.indexOf("html[data-dd-wa][data-dd-wap][data-dd-wa-etapa-cel] .conversation-details-wrap");
   assert.ok(ini > 0, 'as regras do celular existem');
   const bloco = CSS_MODO_WHATSAPP.slice(CSS_MODO_WHATSAPP.lastIndexOf('@media (max-width:767px){', ini), CSS_MODO_WHATSAPP.indexOf('\n}\n', ini) + 3);
   assert.ok(bloco.startsWith('@media (max-width:767px){'), 'só no celular');
   assert.ok(bloco.includes('[data-dd-wa-etapa]{display:block!important;top:var(--dd-wa-etapa-cel-topo,64px)!important;left:12px!important;right:auto!important'), 'o botão aparece e fica à esquerda, logo abaixo do cabeçalho');
-  assert.ok(bloco.includes(':has(.actions--container):not([data-dd-sofia-barra]):not([data-dd-pausar]){flex:none!important;height:auto!important;padding-bottom:46px!important}'), 'o cabeçalho REAL (o que tem .actions--container) ganha a faixa; nunca «o 1º filho»');
+  assert.ok(bloco.includes(':has(.actions--container):not([data-dd-sofia-barra]):not([data-dd-pausar]){flex:none!important;height:auto!important;padding-bottom:54px!important}'), 'o cabeçalho REAL (o que tem .actions--container) ganha a faixa; nunca «o 1º filho»');
   assert.ok(bloco.includes('>div.h-full.min-h-0{height:auto!important;flex:1 1 0!important}'), 'a área das mensagens encolhe o que o cabeçalho cresceu (a tela não rola por inteiro)');
   assert.ok(bloco.includes('[data-dd-wa-etapa]>.menu{left:0!important;right:auto!important;width:min(320px,calc(100vw - 24px))'), 'o menu cabe nos 360 px do celular');
   // a regra do aparencia-wa «só na tela do contato» esconde o botão com !important: a nossa tem mais um atributo (data-dd-wap) e a marca

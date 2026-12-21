@@ -229,7 +229,7 @@ export function resgateAcaoHandler(req: Request, res: Response): Promise<void> {
     // só se não achar lê de novo (lead recém-cadastrado)
     let l = (await lerDaUnidade(c, false)).leads.find((x) => x.k === p.k);
     if (!l) l = (await lerDaUnidade(c, true)).leads.find((x) => x.k === p.k);
-    if (!l) return { recusa: 'esse lead não está na lista da sua unidade: recarregue a página', status: 404 };
+    if (!l) return { recusa: 'esse paciente não está na lista da sua unidade: recarregue a página', status: 404 };
     return { linha: linhaDaAcao(c.unidade, l, p, autor) };
   });
 }

@@ -347,12 +347,12 @@ const REGRAS: string[] = [
   `${R} [data-dd-wa-etapa]>.menu{position:absolute;top:40px;left:min(0px,calc(100vw - var(--dd-wa-etapa-esq,120px) - 256px));min-width:248px;max-width:calc(100vw - 16px);padding:6px;border:1px solid var(--dd-wa-linha);border-radius:12px;background:var(--dd-wa-lista);color:var(--dd-wa-texto);box-shadow:0 8px 28px rgba(11,20,26,.22)}`,
   `${R}:not([data-dd-wa-cab-linha]) [data-dd-wa-etapa]>.menu{left:auto;right:0}`,
   // CELULAR (21/12): o «Etapa ▾» vai para uma faixa logo abaixo do cabeçalho da conversa, a 1 toque (antes só aparecia na tela do contato, com o nome tocado e a ficha rolada). O JS marca `data-dd-wa-etapa-cel` no <html>
-  // e grava `--dd-wa-etapa-cel-topo`; o cabeçalho ganha 46 px embaixo para a faixa não cobrir mensagem. Maior especificidade que a regra «só na tela do contato» do aparencia-wa (que esconde o botão no celular)
+  // e grava `--dd-wa-etapa-cel-topo`; o cabeçalho ganha 54 px embaixo (botão de 44 px de toque, 10 de 10) para a faixa não cobrir mensagem. Maior especificidade que a regra «só na tela do contato» do aparencia-wa (que esconde o botão no celular)
   '@media (max-width:767px){',
-  `${R}[data-dd-wap][data-dd-wa-etapa-cel] .conversation-details-wrap>div:has(.actions--container):not([data-dd-sofia-barra]):not([data-dd-pausar]){flex:none!important;height:auto!important;padding-bottom:46px!important}`,
+  `${R}[data-dd-wap][data-dd-wa-etapa-cel] .conversation-details-wrap>div:has(.actions--container):not([data-dd-sofia-barra]):not([data-dd-pausar]){flex:none!important;height:auto!important;padding-bottom:54px!important}`,
   `${R}[data-dd-wap][data-dd-wa-etapa-cel] .conversation-details-wrap>div.h-full.min-h-0{height:auto!important;flex:1 1 0!important}`,
   `${R}[data-dd-wap][data-dd-wa-etapa-cel] [data-dd-wa-etapa]{display:block!important;top:var(--dd-wa-etapa-cel-topo,64px)!important;left:12px!important;right:auto!important;max-width:calc(100vw - 24px)}`,
-  `${R}[data-dd-wap][data-dd-wa-etapa-cel] [data-dd-wa-etapa]>button.abre{height:36px;font-size:14px}`,
+  `${R}[data-dd-wap][data-dd-wa-etapa-cel] [data-dd-wa-etapa]>button.abre{height:44px;font-size:14px}`,
   `${R}[data-dd-wap][data-dd-wa-etapa-cel] [data-dd-wa-etapa]>.menu{left:0!important;right:auto!important;width:min(320px,calc(100vw - 24px));max-height:calc(100vh - var(--dd-wa-etapa-cel-topo,64px) - 56px);overflow-y:auto}`,
   '}',
   `${R} [data-dd-wa-etapa]>.menu[hidden]{display:none}`,
@@ -560,6 +560,10 @@ const REGRAS: string[] = [
   `${R} #dd-modal-fundo{position:fixed;inset:0;background:rgba(11,20,26,.45);z-index:64}`,
   `${R} #dd-modal-x{position:fixed;z-index:66;top:max(6px,calc(7vh - 40px));left:calc(50% + min(460px,43vw) - 34px);width:34px;height:34px;padding:0;border-radius:50%;border:0;background:var(--dd-wa-lista);color:var(--dd-wa-texto);box-shadow:0 1px 4px rgba(0,0,0,.25);cursor:pointer;font-size:16px;line-height:34px;text-align:center}`,
   `${R} #dd-modal-x:focus-visible{outline:2px solid var(--dd-wa-foco);outline-offset:2px}`,
+  // computador (21/12, 10 de 10): o ✕ ficava em cima do canto da janela, por cima do botão «Tarefas» do cabeçalho; agora fica FORA da janela, ao lado do canto de cima (sobre o fundo escuro, sem cobrir nada). No celular a janela ocupa quase a tela toda e o ✕ segue acima dela
+  '@media (min-width:768px){',
+  `${R} #dd-modal-x{top:7vh;left:calc(50% + min(460px,43vw) + 8px);width:40px;height:40px;line-height:40px}`,
+  '}',
   // pedido do João (08/12): sem o botão azul redondo «Assistente» no visual «WhatsApp Web» (em «Atual» ele continua). Só o botão flutuante (e o painel que ele abriria) some da tela;
   // a lógica do servidor, o 👍/👎 das respostas da Sofia e os atalhos da caixa seguem como estavam (chatwoot-assistente-ui.ts não muda)
   `${R}[data-dd-wap] [data-assistente-botao],${R}[data-dd-wap] [data-assistente-painel]{display:none!important}`,
@@ -1796,14 +1800,16 @@ const MODO_JS = String.raw`(function(){
   function reservarCabecalho(){
     var w = document.querySelector('.conversation-details-wrap'), html = document.documentElement; if (!w || !w.style) return;
     var et = etapaRaiz && !etapaRaiz.hidden ? etapaRaiz.getBoundingClientRect() : null, res = document.querySelector('.conversation-details-wrap .actions--container'), rr = res && res.getBoundingClientRect();
-    var valor = !html.hasAttribute('data-dd-wa-cab-linha') && et && rr && rr.width > 0 && rr.left > et.left ? Math.round(rr.left - et.left) + 8 + 'px' : '';
+    // o fim da coluna do nome: com a ficha aberta (conversa estreita) ela termina ANTES dos botões da direita; medir até os botões reservava 60 px a mais e cortava «sáb 05/12 às…». Vale o menor dos dois
+    var nc = document.querySelector('.conversation-details-wrap>div:has(.actions--container)>div:has(.conversation--header--actions)'), nr = nc && nc.getBoundingClientRect ? nc.getBoundingClientRect() : null, fim = rr && nr && nr.width > 0 && nr.right > 0 ? Math.min(rr.left, nr.right) : rr ? rr.left : 0;
+    var valor = !html.hasAttribute('data-dd-wa-cab-linha') && et && rr && rr.width > 0 && fim > et.left ? Math.round(fim - et.left) + 8 + 'px' : '';
     if (valor) { if (w.style.getPropertyValue('--dd-wa-cab-reserva') !== valor) w.style.setProperty('--dd-wa-cab-reserva', valor); }
     else if (w.style.getPropertyValue('--dd-wa-cab-reserva')) w.style.removeProperty('--dd-wa-cab-reserva');
   }
   // mede o «Tarefas» (a etapa fica à esquerda dele no SOBE e à direita na LINHA) e escreve o que a pessoa vê
   // CELULAR: a faixa «Etapa ▾» embaixo do cabeçalho (ver o CSS). Só com a conversa aberta, na aparência «WhatsApp Web» e fora da tela do contato (que já mostra o botão com as abas)
   function etapaCelular(chat){
-    var html = document.documentElement, cab = document.querySelector('.conversation-details-wrap>div:has(.actions--container):not([data-dd-sofia-barra]):not([data-dd-pausar])'), cr = cab && cab.getBoundingClientRect(), pad = html.getAttribute('data-dd-wa-etapa-cel') === '1' ? 46 : 0;
+    var html = document.documentElement, cab = document.querySelector('.conversation-details-wrap>div:has(.actions--container):not([data-dd-sofia-barra]):not([data-dd-pausar])'), cr = cab && cab.getBoundingClientRect(), pad = html.getAttribute('data-dd-wa-etapa-cel') === '1' ? 54 : 0;
     var ok = !!(chat && telaDeCelular() && visualWap() && cr && cr.width > 0 && cr.height > pad && !document.querySelector('section > div.max-w-sm.fixed'));
     if (!ok) { if (html.hasAttribute('data-dd-wa-etapa-cel')) html.removeAttribute('data-dd-wa-etapa-cel'); if (html.style && html.style.removeProperty && html.style.getPropertyValue('--dd-wa-etapa-cel-topo')) html.style.removeProperty('--dd-wa-etapa-cel-topo'); return false; }
     if (!pad) html.setAttribute('data-dd-wa-etapa-cel', '1');
@@ -2030,6 +2036,8 @@ const MODO_JS = String.raw`(function(){
     var base = '/app/accounts/' + conta;
     if (c === 'ia') { var sofia = document.querySelector('aside a[href="#agente"]'); if (sofia && sofia.click) sofia.click(); return; }
     if (c === 'gr') { var gr = document.querySelector('aside a[href="#grupos"]'); if (gr && gr.click) gr.click(); return; }
+    if (c === 'rs') { var rs = document.querySelector('aside a[href="#resgate"]'); if (rs && rs.click) rs.click(); return; }
+    if (c === 'ct') { var ct = document.querySelector('aside a[href*="contacts?page"]'); if (ct && ct.getAttribute('href')) irRota(ct.getAttribute('href')); return; } // a tela dos contatos é só LIDA; o endereço é o do próprio item do menu
     var g = APAR.agrupar(caixas());
     if (c !== 'zap') { if (g[c] && g[c].length) irRota(base + '/inbox/' + g[c][0]); return; }
     var p = pastaZap();
@@ -2106,7 +2114,12 @@ const MODO_JS = String.raw`(function(){
     var movel = telaDeCelular();
     if (fechado || movel) contarNaoLidas(); // a barra de baixo do celular mostra as mesmas bolinhas
     if (cx) { if (cx.hidden !== !fechado) cx.hidden = !fechado; atualizarCanais(cx, g); }
-    marcarNav(temCanal ? ordem : [], g);
+    // a barra de baixo do celular leva também os dois atalhos que a recepção mais usa e que no computador moram no trilho: «Resgate» e «Contatos» (só se a pessoa tem o item no menu), antes da Sofia
+    var ordemNav = temCanal ? ordem.slice() : [], extrasNav = [];
+    if (temCanal && as.querySelector('a[href="#resgate"]')) extrasNav.push('rs');
+    if (temCanal && as.querySelector('a[href*="contacts?page"]')) extrasNav.push('ct');
+    if (extrasNav.length) { var iia = ordemNav.indexOf('ia'); ordemNav.splice.apply(ordemNav, [iia < 0 ? ordemNav.length : iia, 0].concat(extrasNav)); }
+    marcarNav(ordemNav, g);
   }
   // marca o ativo e a bolinha de não lidas de cada ícone (do trilho e da barra de baixo)
   function atualizarCanais(cx, g){
@@ -2115,6 +2128,8 @@ const MODO_JS = String.raw`(function(){
       var c = as2[i].getAttribute('data-c'), on = APAR.ativo(c, location.pathname, pid, g[c]), n = naoLidasCanal[c] || 0, bola = as2[i].querySelector('.t');
       // «Grupos»: a bolinha vem do total de mensagens novas de grupo (window.__ddGruposN, posto pelo bloco dos Grupos), não das conversas do Chatwoot; fica «ligado» enquanto a tela dos grupos está aberta
       if (c === 'gr') { n = Number(window.__ddGruposN) > 0 ? Math.floor(Number(window.__ddGruposN)) : 0; on = !!document.querySelector('aside a[href="#grupos"][data-dd-ativo]'); }
+      if (c === 'rs') on = !!document.querySelector('aside a[href="#resgate"][data-dd-ativo]');
+      if (c === 'ct') on = String(location.pathname).indexOf('contacts') >= 0;
       if (bola) { var rot = n ? APAR.rotuloN(n) : null; if (bola.getAttribute('data-n') !== rot) { if (rot) bola.setAttribute('data-n', rot); else bola.removeAttribute('data-n'); as2[i].setAttribute('aria-label', APAR.NOMES[c] + (n ? ', ' + n + (n === 1 ? ' conversa não lida' : ' conversas não lidas') : '')); } }
       if (as2[i].hasAttribute('data-on') !== on) { if (on) as2[i].setAttribute('data-on', ''); else as2[i].removeAttribute('data-on'); }
     }
