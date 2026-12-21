@@ -29,6 +29,7 @@ import { UNIDADES_DA_REGRA_DE_PRECO } from '../lib/automacoes.js';
 import { estadoDaAutomacao, type Estado } from '../lib/automacoes-estado.js';
 import { canonizarFatos } from '../services/fatos-canonicos.js';
 import { horariosOferecidos, horariosQueJaPassaram, perguntaTurnoSemHorario } from './horario-oferecido.js';
+import { falaDeConvenio } from './convenio-no-turno.js';
 import { cobraRespostaDoValor, contarPerguntasDePrecoDaConsulta, insistenciaNoPreco, perguntaPrecoDaConsulta, precoDasSessoesEmAberto, type Insistencia } from './preco-insistido.js';
 import { FALLBACK_PRECO } from './guardrail.js';
 import { temQueixaClinica } from './rajada.js';
@@ -95,6 +96,36 @@ export function respostaTemOValor(texto: string, valores?: readonly number[]): b
   if (citados.length === 0) return false;
   if (!valores || valores.length === 0) return true;
   return citados.some((c) => valores.some((v) => Math.abs(c - v) < 0.005));
+}
+
+/**
+ * Valor de quem tem PLANO (Canaã, 21/12/2026: «quando o lead informar que possui plano de saúde, a consulta fica por R$ 200»). Sem ele em `valores`, a trava achava
+ * que o «Como você tem Unimed, a consulta fica R$ 200» não tinha o valor e colava «R$ 350 no dia, ou R$ 250 no Pix» na frente.
+ * Lido das fontes da PRÓPRIA unidade: o único «R$ N» abaixo do antecipado dito numa frase de plano/convênio (`falaDeConvenio`, que já tira «plano de tratamento»)
+ * que não fala de sinal/entrada/taxa/reserva (o mesmo corte de `valoresDaConsulta`). Nenhum ou mais de um → null, e a trava fica como sempre foi.
+ */
+export function valorDoPlanoDaUnidade(textos: ReadonlyArray<string | null | undefined>, antecipado: number | null | undefined): number | null {
+  if (!antecipado) return null;
+  const candidatos = new Set(
+    textos
+      .filter(Boolean)
+      .join('\n')
+      .split(/(?<=[.!?\n])\s/)
+      .filter((f) => falaDeConvenio(f) && !/(?:sinal|entrada|taxa|reserva)/i.test(f))
+      .flatMap(valoresCitados)
+      .filter((v) => v > 0 && v < antecipado),
+  );
+  return candidatos.size === 1 ? [...candidatos][0] : null;
+}
+
+/**
+ * Os valores que contam como «o valor da consulta» NESTA conversa: os da unidade e, se alguém na conversa falou de plano/convênio (`falaDeConvenio`), também o valor
+ * de quem tem plano. Fora de conversa de plano, ou unidade sem valor de plano nas fontes, ou sem os valores da unidade (aí qualquer «R$ N» já vale): nada muda.
+ */
+export function valoresComOPlano(valores: readonly number[], valorDoPlano: number | null | undefined, falas: readonly Fala[]): number[] {
+  if (valorDoPlano == null || valores.length === 0 || valores.includes(valorDoPlano)) return [...valores];
+  if (!falas.some((f) => falaDeConvenio(f.texto))) return [...valores];
+  return [...valores, valorDoPlano];
 }
 
 /**
