@@ -288,7 +288,14 @@ export const GLUE_NOTAS_JS = String.raw`
     var cs = document.querySelectorAll('.conversation-panel > .message-bubble-container'), i, porId = null;
     for (i = 0; i < cs.length; i++) {
       var c = cs[i], b = c.querySelector('.bg-n-solid-amber'); if (!b) continue;
-      var p = b.querySelector('.prose'), lt = p ? LNT.leituraDaNota(p.innerText || p.textContent || '') : null; if (!lt) continue;
+      var p = b.querySelector('.prose'), lt = p ? LNT.leituraDaNota(p.innerText || p.textContent || '') : null;
+      if (!lt) { // o Vue reaproveitou o contêiner para uma nota que NÃO é leitura: o que pusemos nele sai (senão o CSS esconderia o texto da nota comum)
+        if (b.classList.contains('dd-nota-leitura')) {
+          b.classList.remove('dd-nota-leitura'); var ff = b.querySelector(':scope > .gap-3.flex.flex-col'), velho = ff && ff.querySelector(':scope > .dd-leit'); if (velho) ff.removeChild(velho);
+        }
+        if (c.hasAttribute('data-dd-nt-oculta')) c.removeAttribute('data-dd-nt-oculta');
+        continue;
+      }
       if (porId === null) {
         porId = {}; try { var ch = conversa(); var ms = (ch && ch.messages) || []; for (var k = 0; k < ms.length; k++) porId[ms[k].id] = ms[k]; } catch (e) {}
       }

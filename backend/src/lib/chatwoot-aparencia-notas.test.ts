@@ -309,3 +309,14 @@ test('NOTAS leitura DOM: sem a mensagem de origem na loja (ainda não carregou) 
   assert.equal(n.cont.hasAttribute('data-dd-nt-oculta'), false, 'sem a origem não se esconde nada: errar para o lado de mostrar'); assert.equal(n.b.classes.has('dd-nota-leitura'), true);
   n.cont.setAttribute('data-dd-nt-oculta', '1'); c.ler(); assert.equal(n.cont.hasAttribute('data-dd-nt-oculta'), false, 'o Vue reaproveitou o contêiner para outra nota: a marca velha sai');
 });
+
+test('NOTAS leitura DOM: o contêiner reaproveitado pelo Vue para uma nota COMUM perde a linha e a classe da leitura (senão o CSS esconderia o texto da nota); e a marca de «oculta» sai', () => {
+  const c = cenaLeitura([{ id: 41, message_type: 1, private: true, content_attributes: { dd_leitura_de: 40 } }, { id: 40, message_type: 0, content: 'Segue o exame' }], [{ id: 41, texto: '🖼️ Leitura da imagem:\n«Foto de uma receita»' }]);
+  c.ler(); const n = c.itens[0]!;
+  assert.equal(n.b.classes.has('dd-nota-leitura'), true); assert.equal(n.f.filhos.length, 1);
+  n.cont.setAttribute('data-dd-nt-oculta', '1');
+  const prose = n.b.filhosPorSel['.prose']!; prose.innerText = prose.textContent = 'Nota da equipe: ligar à tarde';
+  c.ler();
+  assert.equal(n.b.classes.has('dd-nota-leitura'), false, 'a classe da leitura saiu'); assert.equal(n.f.filhos.length, 0, 'a linha da leitura saiu'); assert.equal(n.cont.hasAttribute('data-dd-nt-oculta'), false);
+  c.ler(); assert.equal(n.f.filhos.length, 0, 'e não volta');
+});
