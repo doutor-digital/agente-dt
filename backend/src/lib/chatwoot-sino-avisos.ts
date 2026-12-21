@@ -199,7 +199,10 @@ const SINO_JS = String.raw`(function(){
     try {
       var app = document.getElementById('app'), rt = app && app.__vue_app__ && app.__vue_app__.config.globalProperties.$router;
       if (!rt || !rt.push) return false;
-      rt.push('/app/accounts/' + (a.conta || c) + '/conversations/' + a.conversa); return true;
+      // dentro da pasta do paciente: a conversa abre ao lado da MESMA lista que a pessoa usa («Voltar» não cai em «Conversations» vazia). Pasta de agora, senão a pasta «WhatsApp»; sem pasta, o caminho de sempre
+      var pasta = (location.pathname.match(/\/custom_view\/(\d+)/) || [])[1] || null;
+      if (!pasta) { try { var vs = app.__vue_app__.config.globalProperties.$store.getters['customViews/getConversationCustomViews'] || []; for (var i = 0; i < vs.length; i++) if (String(vs[i].name || '').trim().toLowerCase() === 'whatsapp') { pasta = vs[i].id; break; } } catch (e2) {} }
+      rt.push('/app/accounts/' + (a.conta || c) + (pasta && (!a.conta || a.conta === c) ? '/custom_view/' + pasta : '') + '/conversations/' + a.conversa); return true;
     } catch (e) { return false; }
   }
   function toast(a, mais){

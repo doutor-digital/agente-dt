@@ -436,11 +436,20 @@ export const GLUE_FILTROS_JS = String.raw`
     feFecharMenu(); feTira(feBarra); feBarra = null; feConta = {}; feContaEm = 0; feMenuEm = 0; fePedindo = 0; feDefsProx = 0; feUltimoN = null; feEsperaIds = []; feEsperaEm = 0; feSeq++; feEsperaGer++; feEsperaFila = []; feEsperaVoo = false; feEsperaParcial = false; feEsperaAplicados = '';
     var bs = document.querySelectorAll('[data-fe-barra]'); for (var i = 0; i < bs.length; i++) feTira(bs[i]);
   }
+  // «Tudo» (e «Não lidas») têm de mostrar as conversas ABERTAS: o Chatwoot guarda o status da lista por usuário (ui_settings), e quem visitou «Arquivados» antes voltava com o chip «Tudo» verde e a lista em «resolvida»
+  // («Nenhuma conversa por aqui ainda» com o paciente esperando). Só mexe quando a lista nativa está em «resolved», o chip não é «Arquivados» e a tela não é uma pasta (a pasta tem a consulta dela). No máximo 1 vez a cada 3 s.
+  var feAbertasEm = 0;
+  function feGarantirAbertas(){
+    if (feEscolha === 'arq' || Date.now() - feAbertasEm < 3000) return;
+    var s = loja(); if (!s || !s.getters || s.getters.getChatStatusFilter !== 'resolved' || /\/custom_view\//.test(location.pathname)) return;
+    feAbertasEm = Date.now(); s.dispatch('setChatStatusFilter', 'open');
+  }
   function atualizarFiltrosEtapa(){
     if (!visualWap()) { if (feAtivo) { feAtivo = false; limparFiltros(); } return; }
     feAtivo = true;
     try { feMontar(); } catch (e) {}
     try { feSincronizar(); } catch (e) {}
+    try { feGarantirAbertas(); } catch (e) {}
     try { feContarChips(); } catch (e) {}
     try { feNaoLidas(); } catch (e) {}
   }
