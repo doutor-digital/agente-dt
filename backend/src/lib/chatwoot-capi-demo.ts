@@ -6,7 +6,8 @@
  *   📈 Enviado à Meta (demonstração): Agendou
  *
  * NUNCA chama a Meta, o Kapso nem o rastreio do n8n: o único efeito de fora é a nota no Chatwoot da conta de demonstração. NUNCA repete: a linha `capi-demo:<Evento>` de
- * `chatwoot_regua_disparo` (UNIQUE conversa+regra+chave) é gravada ANTES da nota; duas cópias do servidor não duplicam, e falha ao escrever a nota desfaz a linha para tentar no próximo ciclo.
+ * `chatwoot_regua_disparo` (UNIQUE conversa+regra+chave) é gravada ANTES da nota; duas cópias do servidor não duplicam. Recusa CERTA do Chatwoot (4xx) desfaz a linha e tenta no próximo ciclo;
+ * resposta INCERTA (tempo esgotado, rede, 5xx) NÃO desfaz: a nota pode ter sido gravada antes do erro e repetir a duplicaria.
  * Conversa de SEMENTE nunca chega aqui (`chamar` a tira das listagens de fundo; as notas da semente são do próprio script).
  *
  * Freio: `CHATWOOT_CAPI_DEMO=0` desliga. Sem unidade com `demo: true` carregada, o ciclo não faz nada (nenhuma leitura).
@@ -61,12 +62,16 @@ export async function cicloDoCapiDemo(p: PortasDoCapiDemo, caixa: number): Promi
             await p.nota(c.id, textoDaNota(evento));
             resumo.notas++;
           } catch (err) {
-            await p.desfazer(caixa, c.id, evento).catch(() => undefined);
+            // só a recusa CERTA do Chatwoot (4xx, fora 408/429) desfaz a reserva e tenta no próximo ciclo. Tempo esgotado, queda de rede e 5xx são INCERTOS: a nota pode ter sido gravada antes do erro,
+            // e repetir a deixaria DUPLICADA no cartão — melhor uma nota a menos que duas (mesma regra do CAPI de verdade, que marca «incerto» e não repete).
+            const status = Number((err as { status?: unknown })?.status);
+            const recusaCerta = Number.isInteger(status) && status >= 400 && status < 500 && status !== 408 && status !== 429;
+            if (recusaCerta) await p.desfazer(caixa, c.id, evento).catch(() => undefined);
             throw err;
           }
         } catch (err) {
           resumo.falhas++;
-          logger.warn({ err: String(err), caixa, conversa: c.id, evento }, `${ID_CAPI_DEMO}: não deixei a nota — tento no próximo ciclo`);
+          logger.warn({ err: String(err), caixa, conversa: c.id, evento }, `${ID_CAPI_DEMO}: não deixei a nota (recusa certa: tento no próximo ciclo; resposta incerta: não repito, para não duplicar)`);
         }
       }
     }

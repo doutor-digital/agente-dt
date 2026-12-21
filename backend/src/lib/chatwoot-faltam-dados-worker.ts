@@ -14,6 +14,7 @@ import { caixasDaAutomacao } from './chatwoot-unidades.js';
 import { etapasDaConta } from './chatwoot-etapas.js';
 import { grupoDaDemora } from './crm-demora/gerente.js';
 import { cicloDaLista, consultaDasEtapas, etapasParaPedir, ID_LISTA_FALTAM_DADOS, lerPaginasDaUnidade, REGRA_DA_LISTA, TETO_DE_CONVERSAS, type PortasDaLista } from './chatwoot-faltam-dados-lista.js';
+import { ehDeSemente } from './modo-demonstracao.js';
 
 const CICLO_MS = Number(process.env.CHATWOOT_LISTA_FALTAM_DADOS_CICLO_MS) || 10 * 60_000;
 const PRIMEIRO_CICLO_MS = 150_000;
@@ -41,6 +42,7 @@ export function portasReaisDaLista(slug: string): PortasDaLista | null {
         },
         (c) => {
           const id = Number(c?.id);
+          if (ehDeSemente(c)) return null; // paciente inventado da demonstração não entra na lista do grupo
           if (!Number.isInteger(id) || id <= 0 || !caixas.includes(Number(c?.inbox_id))) return null; // de outra caixa: não conta para o teto
           if (Array.isArray(c?.labels) && c.labels.some((l: unknown) => String(l) === 'historico')) return null;
           return { id, nome: String(c?.meta?.sender?.name ?? ''), etapa: String(c?.custom_attributes?.etapa ?? ''), atributos: c?.custom_attributes && typeof c.custom_attributes === 'object' ? c.custom_attributes : {} };

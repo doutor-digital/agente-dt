@@ -5,11 +5,12 @@
  * Três camadas, da mais forte para a mais fraca:
  *  1. ESTRUTURAL — o contato da semente NÃO tem telefone (só um identificador `demo-semente-NN`): a Evolution não tem para onde entregar, mesmo que alguma automação escreva na conversa.
  *  2. A MARCA — a conversa e o contato nascem com o atributo `demo_semente` (junto na criação, sem janela de corrida) e a etiqueta `demo-semente`. Quem lê conversas ou eventos para AGIR
- *     (régua, CAPI, agenda, demora, Sofia…) enxerga esta marca e a pula: `eventoChatwootHandler` ignora o evento, e `chamar` tira a conversa de semente das listagens de FUNDO (`baixa: true`).
+ *     (régua, CAPI, agenda, demora, Sofia…) enxerga esta marca e a pula: `eventoChatwootHandler` ignora o evento, e os leitores de fundo tiram a conversa de semente DEPOIS de ler cada página (`paginasDaCaixa` e um filtro em cada leitor que lista conversas, inclusive o sino de avisos `crm-avisos-worker`:
+ *     o fim da leitura se decide pela página CRUA, nunca pela filtrada — uma página só de sementes não pode esconder as seguintes).
  *     A tela do funil (que lê com a sessão da pessoa, sem `baixa`) continua vendo tudo: é para isso que a semente existe.
  *  3. O script só aceita a conta 2 (a de demonstração) e só mexe no que tem a marca.
  *
- * Sem dependência de propósito: `mcp-remoto/chatwoot.ts` e o handler de eventos importam este arquivo.
+ * Sem dependência de propósito: o handler de eventos e os leitores de fundo importam este arquivo.
  */
 
 /** A etiqueta que a semente põe em toda conversa que cria. */
@@ -44,17 +45,4 @@ export function ehDeSemente(x: any): boolean {
     temMarca(x.contact) ||
     temMarca(x.conversation?.contact_inbox?.contact)
   );
-}
-
-/**
- * A resposta de `GET conversations` sem as conversas de semente. Resposta sem nenhuma devolve o MESMO objeto (identidade: nada muda em conta nenhuma que não tenha semente).
- * Formatos do Chatwoot: `{ data: { payload: [...] } }` e `{ payload: [...] }`.
- */
-export function semSementes<T>(resposta: T): T {
-  const r = resposta as any;
-  const lista: unknown = r?.data?.payload ?? r?.payload;
-  if (!Array.isArray(lista) || !lista.some(ehDeSemente)) return resposta;
-  const limpa = lista.filter((c) => !ehDeSemente(c));
-  if (Array.isArray(r?.data?.payload)) return { ...r, data: { ...r.data, payload: limpa } } as T;
-  return { ...r, payload: limpa } as T;
 }

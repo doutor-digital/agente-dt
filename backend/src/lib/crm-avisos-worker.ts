@@ -13,6 +13,7 @@ import { unidadeDaCaixa } from './chatwoot-unidades.js';
 import { FUSO_PADRAO, fusoDaUnidade } from './fuso.js';
 import { gravarAvisos } from './crm-avisos-banco.js';
 import { contasDoSino, detectar, lerConversa, relogioNoFuso, semEndereco, type NovoAviso } from './crm-avisos.js';
+import { ehDeSemente } from './modo-demonstracao.js';
 
 export const ID_AVISOS = 'crm-avisos';
 const CICLO_MS = 60_000;
@@ -55,6 +56,9 @@ export async function varrerConta(contaId: number, p: PortasDaVarredura): Promis
       if (!c) continue;
       lidas++;
       if (c.atividadeEmSeg > 0 && agora - c.atividadeEmSeg * 1000 <= PARADA_MS) recentes++;
+      // Conversa de SEMENTE da demo (pacientes inventados): conta acima para o «parar na página parada» (a decisão é pela página CRUA — uma página só de sementes não pode
+      // esconder as seguintes), mas nunca vira aviso.
+      if (ehDeSemente(raw)) continue;
       achados.push(...detectar(c, contaId, agora, p.fuso(c.caixaId)));
     }
     if (recentes === 0) break; // página inteira parada há mais de 24 h: o resto é mais velho ainda
@@ -62,6 +66,7 @@ export async function varrerConta(contaId: number, p: PortasDaVarredura): Promis
   if (p.retomarHoje) {
     try {
       for (const raw of await p.retomarHoje(contaId)) {
+        if (ehDeSemente(raw)) continue; // a semente da demo grava `retomar_em`: paciente inventado não vira aviso
         const c = lerConversa(raw);
         if (!c) continue;
         lidas++;
