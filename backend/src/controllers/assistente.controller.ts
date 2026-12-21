@@ -428,6 +428,11 @@ const ROTAS_DO_BOTAO: Readonly<Record<string, readonly string[]>> = {
   // o SINO de avisos (menu.js, chatwoot-sino-avisos.ts): a lista da pessoa e o «lido», com o login de quem está na tela
   '/api/public/avisos': ['GET'],
   '/api/public/avisos/lido': ['POST'],
+  // o chip «Esperando atendimento» (menu.js, chatwoot-aparencia-filtros.ts): quem escreveu e ficou sem resposta, lido no servidor com o login de quem está na tela.
+  // Faltava aqui desde o #848: o navegador barrava o pedido (o OPTIONS não liberava X-CW-*) e o chip ficava só com o que a Sofia passou.
+  '/api/public/funil/esperando': ['GET'],
+  // o atalho «Resgate» da barra de baixo e do ☰ só para quem tem acesso (menu.js): responde só {ok} ou 403, sem dado de paciente
+  '/api/public/funil/resgate/acesso': ['GET'],
 };
 
 /**

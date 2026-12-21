@@ -51,7 +51,8 @@ ${P}[data-dd-wa-cab-compacto] .resolve-actions[data-wap-arq] > div > button:firs
 ${P}[data-dd-wa-cab-compacto]:not([data-dd-wa-cab-linha]) .conversation-details-wrap>div.border-b.h-10 li a{font-size:0!important;gap:0!important;padding:0 10px!important}
 ${P}[data-dd-wa-cab-compacto]:not([data-dd-wa-cab-linha]) .conversation-details-wrap>div.border-b.h-10 li a *{font-size:0!important}
 ${P}[data-dd-wa-cab-compacto]:not([data-dd-wa-cab-linha]) .conversation-details-wrap>div.border-b.h-10 li a [class*="i-"]{font-size:16px!important}
-${P}[data-dd-wa-cab-compacto]:not([data-dd-wa-cab-linha]) [data-dd-wa-etapa]>button.abre .v{display:none}
+/* o valor da etapa fica à vista também com a ficha aberta (21/12, 10 de 10: o topo dizia só «Etapa ▾»): em reticências se o nome for longo */
+${P}[data-dd-wa-cab-compacto]:not([data-dd-wa-cab-linha]) [data-dd-wa-etapa]>button.abre .v{display:inline-block;max-width:84px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}
 /* conversa de menos de 360 px (janela pequena com lista e painel): o avatar sai do cabeçalho para o nome caber */
 ${P}[data-dd-wa-cab-estreito] [data-wap-cab] [class*="group/avatar"]{display:none!important}
 /* só enquanto a lupa da pesquisa não existe: com ela, quem manda no recuo é a medida (--dd-wa-lupa-dir, chatwoot-aparencia-pesquisa.ts); um 136 px fixo com !important a cobria («Tarefas» por cima da lupa) */
@@ -185,14 +186,14 @@ export const GLUE_PC_JS = String.raw`
   function pcEmoji(){
     pcTodos('.emoji-dialog h5', function(h){ pcMarca(h, 'data-pc-cat', LPC.categoriaDe(h.textContent)); });
   }
-  // «Arquivar» compacto = só o ícone (o texto fica display:none): sem nome acessível. Nome e dica só enquanto compacto; o rótulo vem do que o lote 3 já decidiu (data-wap-arq: arq/des)
+  // o botão sempre tem o nome do que ele FAZ: o texto de dentro é do Chatwoot («Resolver»/«Reabrir») e o que se vê é «Arquivar»/«Desarquivar» (CSS), então o leitor de tela lia o nome velho.
+  // O nome (aria-label) vale em qualquer largura; a dica (title) só no compacto, onde o texto some e fica o ícone. O rótulo vem do que o lote 3 já decidiu (data-wap-arq: arq/des)
   function pcArquivar(){
     var compacto = document.documentElement.hasAttribute('data-dd-wa-cab-compacto');
     pcTodos('.resolve-actions[data-wap-arq]', function(ra){
       var b = ra.querySelector(':scope > div > button:first-of-type'); if (!b) return;
-      var t = compacto ? (ra.getAttribute('data-wap-arq') === 'des' ? 'Desarquivar' : 'Arquivar') : '';
-      if (t) { pcMarca(b, 'data-pc-arq', t); pcMarca(b, 'aria-label', t); pcMarca(b, 'title', t); }
-      else if (b.hasAttribute('data-pc-arq')) { b.removeAttribute('data-pc-arq'); b.removeAttribute('aria-label'); b.removeAttribute('title'); }
+      var t = ra.getAttribute('data-wap-arq') === 'des' ? 'Desarquivar' : 'Arquivar';
+      pcMarca(b, 'data-pc-arq', t); pcMarca(b, 'aria-label', t + ' a conversa'); pcMarca(b, 'title', compacto ? t : '');
     });
     // o Vue reaproveita o botão para outro rótulo: o lote 3 tira data-wap-arq da .resolve-actions e o laço acima não a alcança mais, então o nome velho ficaria num botão que já não é o «Arquivar»
     pcTodos('[data-pc-arq]', function(b){

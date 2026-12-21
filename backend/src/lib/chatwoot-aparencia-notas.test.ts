@@ -50,14 +50,14 @@ const linhas = CSS_NOTAS.split('\n').map((l) => l.trim()).filter(Boolean);
 const regra = (t: string) => linhas.filter((l) => l.includes(t));
 const NOTA = '.conversation-panel .message-bubble-container .bg-n-solid-amber';
 
-test('NOTAS CSS: toda nota privada é cartão creme com selo «Nota privada · o paciente não vê» no lugar do 🔒, 3 linhas, mão e hover que levanta 1 px', () => {
+test('NOTAS CSS: toda nota privada é cartão creme com selo «Nota interna · o paciente não vê» no lugar do 🔒, 3 linhas, mão e hover que levanta 1 px', () => {
   const base = regra(`${NOTA}{padding:8px 12px 6px`)[0]!;
   for (const v of ['border:1px solid #f3e2a6!important', 'border-radius:12px!important', 'background:#fff8e1!important']) assert.ok(base.includes(v), v);
   assert.ok(regra(`${NOTA}::after{display:none!important}`)[0], 'sem o rabinho');
   assert.ok(regra('[class*="grid-area:bubble"]{max-width:100%!important;min-width:0!important}')[0], 'no celular (360 px) o cartão cabe na tela: a caixa do balão não passa da largura da conversa');
   assert.ok(regra(`${NOTA} .prose > p:first-child::before{content:none!important}`)[0], 'o 🔒 do modo sai');
   const selo = regra(`${NOTA}::before{content:url("data:image/svg+xml,`)[0]!;
-  assert.ok(selo.includes('Nota privada · o paciente não vê') && selo.includes('lucide-lock'), 'selo com cadeado (Lucide embutido)');
+  assert.ok(selo.includes('Nota interna · o paciente não vê') && selo.includes('lucide-lock'), 'selo com cadeado (Lucide embutido)');
   const mao = regra(`${NOTA}{cursor:pointer!important`)[0]!; assert.ok(mao.includes('border-radius:14px!important'));
   assert.ok(regra(`${NOTA}:hover{`).some((l) => l.includes('translateY(-1px)')), 'hover levanta 1 px');
   const prose = regra(`${NOTA} .prose{display:-webkit-box!important`)[0]!; assert.ok(prose.includes('-webkit-line-clamp:3!important') && prose.includes('font-size:14.5px!important'));
@@ -93,7 +93,7 @@ test('NOTAS JS: só LÊ a tela (nada de rede nem gravação), nunca innerHTML (s
   assert.equal((j.match(/document\.addEventListener\(/g) ?? []).length, 1); assert.ok(j.includes("document.addEventListener('keydown', ntTecla, true)"));
   assert.equal((j.match(/document\.removeEventListener\(/g) ?? []).length, 1);
   assert.ok(j.includes('prose.cloneNode(true)') && j.includes("rel = 'noopener noreferrer'") && j.includes("a.target = '_blank'"));
-  for (const t of ['Nota privada · o paciente não vê', 'Copiar texto', 'Copiado ✓', 'Abrir anúncio', 'Chegou às ', 'Veio do anúncio', 'Texto do anúncio']) assert.ok(j.includes(t), t);
+  for (const t of ['Nota interna · o paciente não vê', 'Copiar texto', 'Copiado ✓', 'Abrir anúncio', 'Chegou às ', 'Veio do anúncio', 'Texto do anúncio']) assert.ok(j.includes(t), t);
 });
 
 // ── o modal num DOM de mentira: abre, mostra o que tem de mostrar e fecha por todos os caminhos ──────────────────────────────────────────
@@ -168,7 +168,7 @@ test('NOTAS modal da nota comum: selo, «Escrita por X às HH:MM», a nota clona
   const m = doc.getElementById('dd-anc-modal')!; assert.ok(m, 'o modal entrou no corpo da página');
   assert.equal(m.getAttribute('role'), 'dialog'); assert.equal(m.getAttribute('aria-modal'), 'true');
   const txt = m.textContent;
-  for (const t of ['Nota privada · o paciente não vê', 'Escrita por Ana Exemplo às 10:32', 'Paciente pediu retorno na quinta.', 'Copiar texto', 'Fechar']) assert.ok(txt.includes(t), t);
+  for (const t of ['Nota interna · o paciente não vê', 'Escrita por Ana Exemplo às 10:32', 'Paciente pediu retorno na quinta.', 'Copiar texto', 'Fechar']) assert.ok(txt.includes(t), t);
   assert.ok(m.achar('dd-m-nota')!.filhos[0]!.className === '', 'a nota é um clone do texto, sem as classes do Chatwoot');
   assert.equal(m.achar('dd-m-x')!.focado, true, 'o foco vai para o ✕ ao abrir');
   assert.equal(doc.ouvintes.keydown?.length, 1, 'um único ouvinte novo: o Esc, só com o modal aberto');
@@ -282,7 +282,7 @@ test('NOTAS leitura do anúncio: a tela e o SERVIDOR (ehMiniaturaDeAnuncio, #859
 test('NOTAS leitura CSS: a nota de leitura é uma linha (sem selo, sem rodapé, sem o texto), a da miniatura do anúncio some, tudo no escopo', () => {
   const regra = (t: string) => CSS_NOTAS.split('\n').filter((l) => l.includes(t));
   assert.ok(regra('.message-bubble-container[data-dd-nt-oculta]{display:none!important}').length === 1);
-  assert.ok(regra('.bg-n-solid-amber.dd-nota-leitura::before').some((l) => l.includes('> .text-xs{display:none!important}')), 'sem o selo «Nota privada» e sem a linha da hora');
+  assert.ok(regra('.bg-n-solid-amber.dd-nota-leitura::before').some((l) => l.includes('> .text-xs{display:none!important}')), 'sem o selo «Nota interna» e sem a linha da hora');
   assert.ok(regra('.dd-nota-leitura > .gap-3.flex.flex-col > .overflow-hidden').some((l) => l.includes('display:none!important')), 'o texto comprido fica escondido (o modal o mostra)');
   assert.ok(regra('.dd-leit{').some((l) => l.includes('white-space:nowrap!important') && l.includes('text-overflow:ellipsis!important')), 'uma linha com reticências');
 });

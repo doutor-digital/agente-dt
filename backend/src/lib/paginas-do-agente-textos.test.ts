@@ -35,3 +35,11 @@ test('RESGATE: «telefone no cadastro antigo» no lugar de «telefone no Kommo»
   assert.ok(html.includes("'telefone no cadastro antigo'")); assert.ok(!html.includes("'telefone no Kommo'"));
   assert.ok(html.includes('fica tudo no histórico do paciente.')); assert.ok(!html.includes('Painel CEO'));
 });
+
+test('RESGATE (10 de 10, 21/12): a tela fala em «pacientes», não em «leads» (título, resumo, botões, mensagens e lista vazia)', () => {
+  const html = paginaDoResgate(ORIGEM);
+  assert.ok(html.includes('<title>Resgate de pacientes · Doutor Digital</title>') && html.includes('📞 Resgate de pacientes'));
+  for (const frase of ['Pacientes no período', '+ Novo paciente', 'Nenhum paciente neste filtro.', 'Salvar paciente', 'Esse paciente já estava registrado.', 'Paciente salvo.']) assert.ok(html.includes(frase), frase);
+  // o que a pessoa lê: nenhum texto visível com «lead» (os nomes de campo e de rota do código ficam: D.leads, /resgate/lead)
+  assert.ok(!/['>](?:[^'<>]*\s)?(Novo lead|Salvar lead|Leads no período|Lead salvo|Nenhum lead|Esse lead|Resgate de leads)/.test(html), 'sobrou «lead» à vista');
+});
