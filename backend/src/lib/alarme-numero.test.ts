@@ -9,12 +9,14 @@ import { readFileSync } from 'node:fs';
 process.env.KOMMO_SUBDOMAIN ??= 'teste';
 process.env.KOMMO_ACCESS_TOKEN ??= 'token-de-teste-123';
 process.env.OPENAI_API_KEY ??= 'sk-teste-1234567890';
+process.env.KAPSO_SAUDE_ESPACO_MS = '0'; // o espaço entre leituras de saúde (limite do Kapso) só vale em produção; um teste dele liga de propósito
 
 const A = await import('./alarme-numero.js');
 const { _esquecerOBancoParaTeste } = await import('./automacoes-estado.js');
 const { automacaoPorId, verificarCatalogo } = await import('./automacoes.js');
 const { aplicarConfigs, caixasOficiaisDePaciente, SEMENTE_PARAUAPEBAS } = await import('./chatwoot-unidades.js');
 const V = await import('./caixa-vigia.js');
+const R = await import('./kapso-saude-ritmo.js');
 
 const HORA = 3_600_000;
 const TZ = 'America/Sao_Paulo';
@@ -23,6 +25,7 @@ type Estado = 'ligado' | 'seco' | 'desligado';
 beforeEach(() => {
   _esquecerOBancoParaTeste();
   A.esquecerAsCegueiras();
+  R.esquecerORitmo();
 });
 
 /** Quarta-feira 16/12/2026, 10:30 em São Paulo. */
@@ -119,10 +122,12 @@ const est = (o: Partial<{ abertoEm: number; visto: number; avisoEm: number | nul
 });
 
 test('decisão do episódio: novo, tentar de novo, lembrete 12 h (forte, viva, fora da madrugada), voltou com prova e firme, fechar calado, queda nova', () => {
-  const base = { ativo: true, forte: true, viva: true, comprovaVolta: false, agora: AGORA };
+  const base = { ativo: true, forte: true, sinal: true, viva: true, comprovaVolta: false, agora: AGORA };
   assert.equal(A.decidirEpisodio({ ...base, estado: null }), 'novo');
   assert.equal(A.decidirEpisodio({ ...base, estado: est({ agora: AGORA, resolvidoEm: AGORA - 1000 }) }), 'novo', 'fechado + problema de novo = outra queda');
-  assert.equal(A.decidirEpisodio({ ...base, estado: est({ agora: AGORA, avisoEm: null }) }), 'novo', 'abriu e o aviso não saiu: tenta de novo');
+  assert.equal(A.decidirEpisodio({ ...base, estado: est({ agora: AGORA, avisoEm: null }) }), 'novo', 'abriu e o aviso não saiu: tenta de novo (o sinal continua)');
+  assert.equal(A.decidirEpisodio({ ...base, sinal: false, forte: false, estado: est({ agora: AGORA, avisoEm: null }) }), 'fechar-calado', 'abriu, o aviso não saiu e o sinal sumiu: o João nunca soube, não há «CAIU» vazio para mandar');
+  assert.equal(A.decidirEpisodio({ ...base, sinal: false, forte: false, estado: est({ agora: AGORA, avisoEm: AGORA - 30 * HORA, visto: AGORA - 4 * HORA }) }), 'atualizar', 'sumiu há mais de 3 h mas o sinal de agora é só persistência: não avisa «outra queda» sem sinal');
   assert.equal(A.decidirEpisodio({ ...base, estado: est({ agora: AGORA, avisoEm: AGORA - 11 * HORA }) }), 'atualizar', 'menos de 12 h: não repete');
   assert.equal(A.decidirEpisodio({ ...base, estado: est({ agora: AGORA, avisoEm: AGORA - 12 * HORA }) }), 'lembrete');
   assert.equal(A.decidirEpisodio({ ...base, forte: false, estado: est({ agora: AGORA, avisoEm: AGORA - 20 * HORA }) }), 'atualizar', 'silêncio sozinho não repete lembrete');
@@ -130,7 +135,7 @@ test('decisão do episódio: novo, tentar de novo, lembrete 12 h (forte, viva, f
   const noite = Date.UTC(2026, 11, 17, 2, 30); // 23:30 BRT
   assert.equal(A.decidirEpisodio({ ...base, agora: noite, estado: est({ agora: noite, avisoEm: noite - 13 * HORA }) }), 'atualizar', 'lembrete não toca de 22h às 7h');
   assert.equal(A.decidirEpisodio({ ...base, estado: est({ agora: AGORA, avisoEm: AGORA - 30 * HORA, visto: AGORA - 4 * HORA }) }), 'novo', 'sumiu por mais de 3 h e voltou: é outra queda');
-  const volta = { ...base, ativo: false, forte: false, comprovaVolta: true };
+  const volta = { ...base, ativo: false, forte: false, sinal: false, comprovaVolta: true };
   const firme = AGORA - 11 * 60_000;
   assert.equal(A.decidirEpisodio({ ...volta, estado: est({ agora: AGORA, visto: firme }) }), 'voltou');
   assert.equal(A.decidirEpisodio({ ...volta, estado: est({ agora: AGORA, visto: AGORA - 5 * 60_000 }) }), 'nada', 'visto há 5 min: a saúde pode estar piscando, espera firmar 10 min');
@@ -153,8 +158,8 @@ async function primeiraVarredura(m: { c: { agora: number }; deps: import('./alar
   return r;
 }
 
-function mundo(o: { modo?: Estado; agora?: number; saude?: unknown | null; numeros?: Map<string, import('./caixa-vigia.js').NumeroDoKapso>; serie?: Map<number, number> | Error; kapso?: boolean; envia?: boolean; ignorada?: boolean } = {}) {
-  const c = { enviados: [] as Array<{ texto: string; grupo: string | null }>, agora: o.agora ?? AGORA, cegueiras: [] as string[], leituras: 0, saude: o.saude === undefined ? SAUDAVEL : o.saude, numeros: o.numeros ?? new Map([[CAIXA.numero, { id: CAIXA.numero, status: 'CONNECTED', recebimentoLigado: true, telefone: '94 8442-0153' }]]), serie: (o.serie ?? null) as Map<number, number> | Error | null, envia: o.envia ?? true };
+function mundo(o: { modo?: Estado; agora?: number; saude?: unknown | null; numeros?: Map<string, import('./caixa-vigia.js').NumeroDoKapso>; completa?: boolean; vez?: boolean; serie?: Map<number, number> | Error; kapso?: boolean; envia?: boolean; ignorada?: boolean } = {}) {
+  const c = { enviados: [] as Array<{ texto: string; grupo: string | null }>, agora: o.agora ?? AGORA, cegueiras: [] as string[], leituras: 0, leiturasDeSaude: 0, completa: o.completa ?? true, vez: o.vez ?? true, saude: o.saude === undefined ? SAUDAVEL : o.saude, numeros: o.numeros ?? new Map([[CAIXA.numero, { id: CAIXA.numero, status: 'CONNECTED', recebimentoLigado: true, telefone: '94 8442-0153' }]]), serie: (o.serie ?? null) as Map<number, number> | Error | null, envia: o.envia ?? true };
   const memoria = A.criarStoreEmMemoria();
   const deps = {
     estado: () => o.modo ?? 'ligado',
@@ -165,10 +170,14 @@ function mundo(o: { modo?: Estado; agora?: number; saude?: unknown | null; numer
       if (c.serie instanceof Error) throw c.serie;
       return c.serie ?? serie(c.agora, 8); // sem série dada: caixa saudável, 8 por hora até agora
     },
-    kapso: o.kapso === false ? null : ({ numeros: async () => c.numeros, saude: async () => c.saude } as import('./alarme-numero.js').PortaDoKapsoDoAlarme),
+    kapso: o.kapso === false ? null : ({ lista: async () => ({ numeros: c.numeros, completa: c.completa }), saude: async () => { c.leiturasDeSaude++; return c.saude; } } as import('./alarme-numero.js').PortaDoKapsoDoAlarme),
     get numerosDoKapso() {
       return c.numeros;
     },
+    get listaCompleta() {
+      return c.completa;
+    },
+    deveLerASaude: () => c.vez,
     store: () => memoria,
     enviar: async (a: { texto: string; grupo: 'caiu' | 'voltou' | null }) => {
       c.enviados.push({ texto: a.texto, grupo: a.grupo });
@@ -223,13 +232,26 @@ test('a caixa COM lista de automações (o 0153) entra no alarme; histórico, Ev
 });
 
 test('a lista do Kapso responde e NÃO tem o número: queda; lista vazia (não leu) e saúde que não respondeu não são queda', async () => {
-  const sumiu = mundo({ numeros: new Map([['outro', { id: 'outro', status: 'CONNECTED', recebimentoLigado: true }]]) });
+  const sumiu = mundo({ numeros: new Map([['outro', { id: 'outro', status: 'CONNECTED', recebimentoLigado: true }]]), saude: A.NUMERO_INEXISTENTE }); // lista completa sem o número E a saúde dele diz 404
   await primeiraVarredura(sumiu);
   assert.equal(await A.cicloDoAlarme(sumiu.deps, CAIXA), 'avisou');
-  // lista no teto de páginas (pode estar cortada): «não está na lista» não prova nada
-  const cheia = mundo({ numeros: new Map(Array.from({ length: A.LISTA_COMPLETA_ATE }, (_, i) => [`n${i}`, { id: `n${i}`, status: 'CONNECTED', recebimentoLigado: true }] as const)) });
-  await primeiraVarredura(cheia);
-  assert.equal(await A.cicloDoAlarme(cheia.deps, CAIXA), 'ok');
+  // lista INCOMPLETA (faltou página): «não está na lista» não prova nada, mesmo com a saúde sem responder
+  const cortada = mundo({ numeros: new Map([['outro', { id: 'outro', status: 'CONNECTED', recebimentoLigado: true }]]), completa: false, saude: null });
+  await primeiraVarredura(cortada);
+  assert.equal(await A.cicloDoAlarme(cortada.deps, CAIXA), 'ok');
+  assert.equal(cortada.c.enviados.length, 0);
+  // lista completa SEM o número e a saúde que NÃO LEU (429, pausa, timeout, 5xx): «não leu» não é «sumiu» — nunca «não lista mais» sem o 404 explícito
+  const naoLeu429 = mundo({ numeros: new Map([['outro', { id: 'outro', status: 'CONNECTED', recebimentoLigado: true }]]), saude: null });
+  for (let i = 0; i < 4; i++) {
+    assert.equal(await A.cicloDoAlarme(naoLeu429.deps, CAIXA), 'ok');
+    naoLeu429.c.agora += 5 * 60_000;
+  }
+  assert.equal(naoLeu429.c.enviados.length, 0);
+  // lista completa SEM o número, mas a saúde dele responde (200): o número existe — nunca «não lista mais»
+  const saudeOk = mundo({ numeros: new Map([['outro', { id: 'outro', status: 'CONNECTED', recebimentoLigado: true }]]) });
+  await primeiraVarredura(saudeOk);
+  assert.equal(await A.cicloDoAlarme(saudeOk.deps, CAIXA), 'ok', 'a saúde respondeu 200: o número não sumiu');
+  assert.equal(saudeOk.c.enviados.length, 0);
   assert.match(sumiu.c.enviados[0]!.texto, /o Kapso não lista mais este número/);
   const naoLeu = mundo({ numeros: new Map(), saude: null });
   assert.equal(await A.cicloDoAlarme(naoLeu.deps, CAIXA), 'ok', 'o Kapso cego não diz que caiu (a cegueira avisa por outro caminho); o Chatwoot saudável');
@@ -420,7 +442,7 @@ test('envio: o João recebe pelo Telegram E pelo WhatsApp; basta um; nenhum = fa
 test('GRUPO da clínica: nasce desligado; só com chave + destino + evolução + TEXTO (sem texto padrão); só «caiu»/«voltou» (nunca silêncio nem lembrete)', async () => {
   const env = { ALARME_NUMERO_GRUPO: '1', ALARME_NUMERO_GRUPOS: '{"doutor-hernia-parauapebas":"120363@g.us"}', CAIXA_VIGIA_EVOLUTION_URL: 'https://evo.test/message/sendText/x', CAIXA_VIGIA_EVOLUTION_HEADER: 'apikey', CAIXA_VIGIA_EVOLUTION_VALUE: 'k' };
   const enviadas: Array<{ numero: string; texto: string }> = [];
-  const dep = { telegram: async () => true, whatsapp: async () => true, grupo: (async (x: { numero: string; texto: string }) => { enviadas.push({ numero: x.numero, texto: x.texto }); return 'ok'; }) as never };
+  const dep = { telegram: async () => true, whatsapp: async () => true, store: A.criarStoreEmMemoria(), grupo: (async (x: { numero: string; texto: string }) => { enviadas.push({ numero: x.numero, texto: x.texto }); return 'ok'; }) as never };
   const base = { slug: 'doutor-hernia-parauapebas', caixa: 10, texto: 'para o João', nomeDaUnidade: 'Doutor Hérnia Parauapebas' };
   // sem nada ligado
   await A.enviarOAlarme({ ...base, grupo: 'caiu' }, {}, dep);
@@ -451,7 +473,7 @@ test('GRUPO: o «voltou» só vai ao grupo que recebeu o «caiu»; e o grupo que
   const env = { ALARME_NUMERO_GRUPO: '1', ALARME_NUMERO_GRUPOS: '{"doutor-hernia-parauapebas":"120363@g.us"}', CAIXA_VIGIA_EVOLUTION_URL: 'https://evo.test/x', CAIXA_VIGIA_EVOLUTION_HEADER: 'apikey', CAIXA_VIGIA_EVOLUTION_VALUE: 'k', ALARME_NUMERO_GRUPO_TEXTO: 'caiu', ALARME_NUMERO_GRUPO_TEXTO_VOLTOU: 'voltou' };
   const enviadas: string[] = [];
   let resposta: 'ok' | 'recusado' = 'recusado';
-  const dep = { telegram: async () => true, whatsapp: async () => true, grupo: (async (x: { texto: string }) => { enviadas.push(x.texto); return resposta; }) as never };
+  const dep = { telegram: async () => true, whatsapp: async () => true, store: A.criarStoreEmMemoria(), grupo: (async (x: { texto: string }) => { enviadas.push(x.texto); return resposta; }) as never };
   const base = { slug: 'doutor-hernia-parauapebas', caixa: 10, texto: 'x', nomeDaUnidade: 'Doutor Hérnia Parauapebas' };
   await A.enviarOAlarme({ ...base, grupo: 'caiu' }, env, dep); // a Evolution recusou
   await A.enviarOAlarme({ ...base, grupo: 'voltou' }, env, dep);
@@ -477,28 +499,78 @@ test('pulso: o vigia de caixa só cala a frase da saúde se o alarme está LIGAD
   P.esquecerOsPulsos();
 });
 
-test('Kapso: a lista de números é lida por CURSOR (todas as páginas) e o ciclo marca o pulso', async () => {
-  const paginas: Record<string, unknown> = {
-    '': { data: [{ phone_number_id: 'a', status: 'CONNECTED' }], paging: { next: 'x', cursors: { after: 'c2' } } },
-    c2: { data: [{ phone_number_id: 'b', status: 'DISCONNECTED' }], paging: { next: null } },
-  };
+/** Um Kapso falso com a lista por PÁGINA (`page`, `per_page`, `meta.total_pages`) como a doc dele: `ids` repartidos em páginas de `porPagina`. */
+function kapsoPaginado(ids: string[], porPagina: number, o: { semMeta?: boolean; ignoraPage?: boolean; falhaNaPagina?: number } = {}) {
+  const pedidos: string[] = [];
   const f = (async (url: string) => {
-    const after = new URL(url).searchParams.get('after') ?? '';
-    return { ok: true, status: 200, json: async () => paginas[after] } as Response;
+    pedidos.push(url);
+    const u = new URL(url);
+    const pagina = Number(u.searchParams.get('page') ?? '1');
+    if (o.falhaNaPagina === pagina) return { ok: false, status: 502, json: async () => ({}) } as Response;
+    const fatia = ids.slice(((o.ignoraPage ? 1 : pagina) - 1) * porPagina, (o.ignoraPage ? 1 : pagina) * porPagina);
+    const meta = o.semMeta ? undefined : { page: pagina, per_page: porPagina, total_pages: Math.ceil(ids.length / porPagina), total_count: ids.length };
+    return { ok: true, status: 200, json: async () => ({ data: fatia.map((id) => ({ phone_number_id: id, status: 'CONNECTED', inbound_processing_enabled: true })), meta }) } as Response;
   }) as unknown as typeof fetch;
-  const m = await V.kapsoReal('chave-do-kapso-1234567', f).numeros();
-  assert.deepEqual([...m.keys()], ['a', 'b']);
-  // a página seguinte falha: lista pela metade não vale (vazia = «não leu», e o alarme não conclui que o número sumiu)
-  const quebrada = (async (url: string) => {
-    const after = new URL(url).searchParams.get('after') ?? '';
-    return after ? ({ ok: false, status: 502, json: async () => ({}) } as Response) : ({ ok: true, status: 200, json: async () => paginas[''] } as Response);
-  }) as unknown as typeof fetch;
-  assert.equal((await V.kapsoReal('chave-do-kapso-1234567', quebrada).numeros()).size, 0);
+  return { f, pedidos };
+}
+
+test('ACHADO 1 — a lista de números do Kapso é por PÁGINA (page/per_page/meta.total_pages): lê todas, e só diz «completa» quando provou', async () => {
+  const ids = Array.from({ length: 250 }, (_, i) => `n${i}`);
+  const k = kapsoPaginado(ids, 100);
+  const r = await V.kapsoReal('chave-do-kapso-1234567', k.f).lista();
+  assert.equal(r.numeros.size, 250, 'os 250 números, não só os 100 da página 1');
+  assert.equal(r.completa, true);
+  assert.deepEqual(k.pedidos.map((u) => new URL(u).searchParams.get('page')), ['1', '2', '3']);
+  assert.ok(k.pedidos.every((u) => new URL(u).searchParams.get('per_page') === '100' && !new URL(u).searchParams.has('after')));
+  // o servidor devolve páginas de 20 mesmo pedindo 100 (o padrão da doc): a leitura segue pelo `total_pages` dele
+  const k20 = kapsoPaginado(ids, 20);
+  const r20 = await V.kapsoReal('chave-do-kapso-1234567', k20.f).lista();
+  assert.equal(r20.numeros.size, 250);
+  assert.equal(r20.completa, true);
+  assert.equal((await V.kapsoReal('chave-do-kapso-1234567', kapsoPaginado(ids, 100).f).numeros()).size, 250, '`numeros()` (a tela «Números» e o vigia) lê o mesmo');
+  // uma página no meio falha: lista pela metade vale menos que nenhuma (vazia + incompleta)
+  const quebrada = await V.kapsoReal('chave-do-kapso-1234567', kapsoPaginado(ids, 100, { falhaNaPagina: 2 }).f).lista();
+  assert.equal(quebrada.numeros.size, 0);
+  assert.equal(quebrada.completa, false);
+  // sem `meta.total_pages` não há prova de que acabou: incompleta — mas a tela «Números» segue lendo enquanto a página vier cheia
+  assert.equal((await V.kapsoReal('chave-do-kapso-1234567', kapsoPaginado(ids.slice(0, 5), 100, { semMeta: true }).f).lista()).completa, false);
+  const semMeta = await V.kapsoReal('chave-do-kapso-1234567', kapsoPaginado(ids, 100, { semMeta: true }).f).lista();
+  assert.equal(semMeta.completa, false);
+  assert.equal(semMeta.numeros.size, 250, 'sem meta: segue pelas páginas cheias (a página curta encerra)');
+  // meta sem `total_count` (a doc o exige): sem a contagem não há como conferir que nenhum faltou — incompleta
+  const semContagem = (async (url: string) => ({ ok: true, status: 200, json: async () => ({ data: [{ phone_number_id: 'a', status: 'CONNECTED' }], meta: { page: Number(new URL(url).searchParams.get('page')), per_page: 100, total_pages: 1 } }) }) as Response) as unknown as typeof fetch;
+  assert.equal((await V.kapsoReal('chave-do-kapso-1234567', semContagem).lista()).completa, false);
+  // o servidor ignora `page` e repete a página 1: a contagem (`total_count`) não bate, incompleta
+  const repetida = await V.kapsoReal('chave-do-kapso-1234567', kapsoPaginado(ids, 100, { ignoraPage: true }).f).lista();
+  assert.equal(repetida.completa, false);
+});
+
+test('ACHADO 1 — com MAIS números que a página 1, o número que funciona NÃO vira «CAIU» (a lista inteira o tem); lista que não veio inteira nunca prova «não lista»', async () => {
+  const ids = ['x1', ...Array.from({ length: 150 }, (_, i) => `n${i}`), CAIXA.numero]; // o nosso está na página 2
+  const lista = await V.kapsoReal('chave-do-kapso-1234567', kapsoPaginado(ids, 100).f).lista();
+  const funcionando = mundo({ numeros: lista.numeros, completa: lista.completa, saude: null }); // até com a saúde sem responder
+  await primeiraVarredura(funcionando);
+  assert.equal(await A.cicloDoAlarme(funcionando.deps, CAIXA), 'ok');
+  assert.equal(funcionando.c.enviados.length, 0);
+  // só a página 1 lida (o bug antigo): a lista está cortada → sem veredito, nada de «CAIU» falso
+  const so1 = await V.kapsoReal('chave-do-kapso-1234567', kapsoPaginado(ids, 100, { falhaNaPagina: 2 }).f).lista();
+  assert.equal(so1.completa, false);
+  const m = mundo({ numeros: new Map([['x1', { id: 'x1', status: 'CONNECTED', recebimentoLigado: true }]]), completa: false, saude: null });
+  await primeiraVarredura(m);
+  assert.equal(await A.cicloDoAlarme(m.deps, CAIXA), 'ok');
+});
+
+test('o ciclo marca o pulso quando LEU o Kapso — e NÃO o marca com o Kapso cego (o vigia de caixa voltaria a ficar mudo sem ninguém ler)', async () => {
   const P = await import('./alarme-numero-pulso.js');
   P.esquecerOsPulsos();
-  const mm = mundo({});
-  await A.cicloDoAlarme(mm.deps, CAIXA);
-  assert.equal(P.alarmeVivo(CAIXA.slug, mm.c.agora), true);
+  const lendo = mundo({});
+  await A.cicloDoAlarme(lendo.deps, CAIXA);
+  assert.equal(P.alarmeVivo(CAIXA.slug, lendo.c.agora), true);
+  P.esquecerOsPulsos();
+  const cego = mundo({ saude: null, numeros: new Map() }); // saúde sem responder E lista vazia: o alarme não leu nada
+  await A.cicloDoAlarme(cego.deps, CAIXA);
+  assert.deepEqual(cego.c.cegueiras, ['10:kapso']);
+  assert.equal(P.alarmeVivo(CAIXA.slug, cego.c.agora), false, 'Kapso cego: sem pulso, o vigia de caixa segue falando da saúde');
   P.esquecerOsPulsos();
 });
 
@@ -533,7 +605,7 @@ test('vigia de caixa: com o alarme LIGADO na unidade ele cala a frase da saúde 
       unidade: async () => U,
       serie: async () => { throw new Error('sem serie'); },
       numeroKapso: () => '111',
-      kapso: { numeros: async () => new Map(), saude: async () => ['inscrição do webhook na Meta falhando'], entregasComErro: async () => null, entradas: async () => 0 },
+      kapso: { numeros: async () => new Map(), lista: async () => ({ numeros: new Map(), completa: false }), saude: async () => ['inscrição do webhook na Meta falhando'], entregasComErro: async () => null, entradas: async () => 0 },
       cicloKapso: { numeros: new Map([['111', { id: '111', status: 'CONNECTED', recebimentoLigado: true }]]), entregas: new Map<string, number[]>() },
       jaAvisou: async () => false,
       ultimoAviso: async () => null,
@@ -556,6 +628,351 @@ test('vigia de caixa: com o alarme LIGADO na unidade ele cala a frase da saúde 
   const cobre = await ciclo(true);
   assert.equal(cobre.r, 'ok', 'a única coisa que ele dizia era a saúde, e agora ela é do alarme');
   assert.equal((await ciclo(false)).r, 'avisou');
+});
+
+// ── o conserto da revisão do sênior (#849 → r2) ─────────────────────────────────────────────────────────────────────
+
+const ENV_GRUPO = { ALARME_NUMERO_GRUPO: '1', CAIXA_VIGIA_EVOLUTION_URL: 'https://evo.test/x', CAIXA_VIGIA_EVOLUTION_HEADER: 'apikey', CAIXA_VIGIA_EVOLUTION_VALUE: 'k', ALARME_NUMERO_GRUPO_TEXTO: 'caiu', ALARME_NUMERO_GRUPO_TEXTO_VOLTOU: 'voltou' };
+
+test('ACHADO 2 — sem ALARME_NUMERO_GRUPOS o grupo NÃO recebe, mesmo com CAIXA_VIGIA_DESTINOS (o grupo do vigia antigo) preenchido; com o destino do alarme, vai ao DELE', async () => {
+  const salvo = process.env.CAIXA_VIGIA_DESTINOS;
+  process.env.CAIXA_VIGIA_DESTINOS = '{"doutor-hernia-parauapebas":"GRUPO-DO-VIGIA@g.us"}';
+  try {
+    const enviadas: string[] = [];
+    const dep = { telegram: async () => true, whatsapp: async () => true, store: A.criarStoreEmMemoria(), grupo: (async (x: { numero: string }) => { enviadas.push(x.numero); return 'ok'; }) as never };
+    const a = { slug: 'doutor-hernia-parauapebas', caixa: 10, texto: 'x', grupo: 'caiu' as const, nomeDaUnidade: 'Doutor Hérnia Parauapebas' };
+    assert.equal(await A.enviarOAlarme(a, { ...ENV_GRUPO }, dep), true);
+    assert.deepEqual(enviadas, [], 'o grupo do alarme não foi configurado: o aviso não pode cair no grupo do vigia');
+    await A.enviarOAlarme(a, { ...ENV_GRUPO, ALARME_NUMERO_GRUPOS: '{"doutor-hernia-parauapebas":"GRUPO-DO-ALARME@g.us"}' }, dep);
+    assert.deepEqual(enviadas, ['GRUPO-DO-ALARME@g.us']);
+  } finally {
+    if (salvo === undefined) delete process.env.CAIXA_VIGIA_DESTINOS;
+    else process.env.CAIXA_VIGIA_DESTINOS = salvo;
+  }
+});
+
+test('ACHADO 3 — a lista de ignoradas vale ANTES de juntar caixas do mesmo número: a caixa aposentada não «ganha» o número e deixa a nova sem vigia', () => {
+  const todas = [
+    { caixa: 3, slug: 'clinica-a', numero: 'N1' },
+    { caixa: 10, slug: 'clinica-a', numero: 'N1' }, // a nova, no MESMO número
+    { caixa: 11, slug: 'clinica-b', numero: 'N2' },
+    { caixa: 12, slug: 'clinica-c', numero: 'N3' },
+  ];
+  const lig = { CHATWOOT_ALARME_NUMERO_SLUGS: 'clinica-a,clinica-b' };
+  assert.deepEqual(A.escolherCaixas(todas, { ...lig, CAIXA_VIGIA_IGNORAR: '3' }).vigiar.map((c) => c.caixa), [10, 11], 'a 3 aposentada e ignorada: a 10 fica vigiada (antes a 3 ocupava o número e a 10 sumia)');
+  assert.deepEqual(A.escolherCaixas(todas, lig).vigiar.map((c) => c.caixa), [3, 11], 'sem ignorar: a primeira do número; a outra é a mesma queda');
+  const r = A.escolherCaixas(todas, { ...lig, CAIXA_VIGIA_IGNORAR: 'clinica-b' });
+  assert.deepEqual(r.vigiar.map((c) => c.caixa), [3], 'unidade ignorada sai');
+  assert.deepEqual(r.esquecer.sort((a, b) => a - b), [10, 11, 12], 'as que ficaram de fora têm a contagem do sinal forte esquecida (a 12 é de unidade desligada)');
+});
+
+test('ACHADO 4 — o 1º aviso não saiu e o Kapso voltou: NÃO sai «CAIU… Motivo: .» vazio; o episódio fecha calado (o João nunca soube)', async () => {
+  const m = mundo({ saude: DESCONECTADO, envia: false });
+  await primeiraVarredura(m);
+  assert.equal(await A.cicloDoAlarme(m.deps, CAIXA), 'nao-saiu');
+  m.c.saude = SAUDAVEL;
+  m.c.envia = true;
+  const resultados: string[] = [];
+  for (let i = 0; i < 4; i++) {
+    m.c.agora += 5 * 60_000;
+    resultados.push(await A.cicloDoAlarme(m.deps, CAIXA));
+  }
+  assert.equal(m.c.enviados.length, 1, 'só a tentativa que não saiu, com o motivo; nada depois que o Kapso voltou');
+  assert.match(m.c.enviados[0]!.texto, /Motivo: conexão do número falhando\./);
+  assert.ok(m.c.enviados.every((e) => !/Motivo: \./.test(e.texto) && !/~0\)/.test(e.texto)), 'nenhum aviso sem motivo');
+  assert.ok(resultados.includes('fechou-calado'), `fechou calado (${resultados.join(',')})`);
+  assert.notEqual((await m.memoria.listar())[0]!.resolvidoEm, null);
+});
+
+test('ACHADO 1 — a saúde do número com 404 é «o Kapso não conhece este número» (≠ «não leu»); 5xx e timeout são «não leu»', async () => {
+  const resp = (status: number, corpo: unknown = {}) => (async () => ({ ok: status >= 200 && status < 300, status, headers: { get: () => null }, json: async () => corpo }) as unknown as Response) as unknown as typeof fetch;
+  assert.equal(await A.kapsoDoAlarme('chave-do-kapso-1234567', resp(404)).saude('111'), A.NUMERO_INEXISTENTE);
+  assert.equal(await A.kapsoDoAlarme('chave-do-kapso-1234567', resp(502)).saude('111'), null);
+  assert.deepEqual(await A.kapsoDoAlarme('chave-do-kapso-1234567', resp(200, { status: 'healthy' })).saude('111'), { status: 'healthy' });
+  const estourou = (async () => { throw new Error('timeout'); }) as unknown as typeof fetch;
+  assert.equal(await A.kapsoDoAlarme('chave-do-kapso-1234567', estourou).saude('111'), null);
+});
+
+test('ACHADO 5 — chave desligada (ou caixa ignorada, ou unidade sumida) e religada recomeça a confirmação: UMA leitura ruim de antes da pausa não vira «CAIU»', async () => {
+  const m = mundo({ saude: DESCONECTADO });
+  assert.equal(await A.cicloDoAlarme(m.deps, CAIXA), 'ok', '1ª leitura ruim: só anota');
+  for (const desliga of [{ estado: () => 'desligado' }, { ignorada: () => true }, { unidade: async () => null }]) {
+    m.c.agora += 5 * 60_000;
+    await A.cicloDoAlarme({ ...m.deps, ...desliga } as never, CAIXA); // a pausa
+    m.c.agora += 5 * 60_000;
+    assert.equal(await A.cicloDoAlarme(m.deps, CAIXA), 'ok', 'religou: é a 1ª leitura de novo, não a 2ª seguida');
+  }
+  assert.equal(m.c.enviados.length, 0);
+  m.c.agora += 5 * 60_000;
+  assert.equal(await A.cicloDoAlarme(m.deps, CAIXA), 'avisou', 'a 2ª seguida de verdade avisa');
+});
+
+test('ACHADO 5 — e a leitura ruim que ficou para trás (a caixa nem entrou na varredura por 1 h) também não conta como «a anterior»', async () => {
+  const m = mundo({ saude: DESCONECTADO });
+  await A.cicloDoAlarme(m.deps, CAIXA);
+  m.c.agora += 60 * 60_000; // o processo não varreu esta caixa por 1 h
+  assert.equal(await A.cicloDoAlarme(m.deps, CAIXA), 'ok');
+  m.c.agora += 5 * 60_000;
+  assert.equal(await A.cicloDoAlarme(m.deps, CAIXA), 'avisou');
+});
+
+test('ACHADO 6 — caixa SEM tráfego, queda já avisada, Kapso ilegível por 4 h e a queda continua: é a MESMA queda, não um aviso novo', async () => {
+  const morta = serie(AGORA, 0, (h, _a) => (h === ate(AGORA) - 20 * 24 * HORA ? 30 : 0));
+  const m = mundo({ saude: DESCONECTADO, serie: morta });
+  const lista = m.c.numeros;
+  await primeiraVarredura(m);
+  assert.equal(await A.cicloDoAlarme(m.deps, CAIXA), 'avisou');
+  m.c.saude = null;
+  m.c.numeros = new Map(); // o Kapso inteiro ilegível (chave revogada, API fora)
+  for (let i = 0; i < 4 * 12; i++) {
+    m.c.agora += 5 * 60_000;
+    await A.cicloDoAlarme(m.deps, CAIXA);
+  }
+  m.c.saude = DESCONECTADO;
+  m.c.numeros = lista;
+  for (let i = 0; i < 3; i++) {
+    m.c.agora += 5 * 60_000;
+    await A.cicloDoAlarme(m.deps, CAIXA);
+  }
+  assert.equal(m.c.enviados.length, 1, 'um aviso só: o Kapso ilegível não faz a queda parecer «outra»');
+});
+
+test('ACHADO 7 — o alarme cobre o JOÃO, nunca o grupo da clínica: a linha da saúde some só para o João e segue ao grupo (sem grupo, some)', async () => {
+  const AG = Date.UTC(2026, 10, 23, 18, 5);
+  const U = { name: 'Doutor Hérnia Teste', spineEnabled: true, spineAgendaDays: [1, 2, 3, 4, 5], spineAgendaStart: '08:00', spineAgendaEnd: '18:00', businessHoursTimezone: TZ };
+  const ciclo = async (o: { cobre: boolean; grupo?: boolean; entregas?: boolean }) => {
+    const enviados: Array<{ grupo: string; joao: string | null | undefined }> = [];
+    const deps = {
+      estado: () => 'ligado' as const,
+      unidade: async () => U,
+      serie: async () => { throw new Error('sem serie'); },
+      numeroKapso: () => '111',
+      kapso: { numeros: async () => new Map(), lista: async () => ({ numeros: new Map(), completa: false }), saude: async () => ['inscrição do webhook na Meta falhando'], entregasComErro: async () => null, entradas: async () => 0 },
+      cicloKapso: { numeros: new Map([['111', { id: '111', status: 'CONNECTED', recebimentoLigado: true }]]), entregas: new Map<string, number[]>(o.entregas ? [['111', [AG - 60 * 60_000]]] : []) },
+      jaAvisou: async () => false,
+      ultimoAviso: async () => null,
+      semAgenda: async () => undefined,
+      enviar: async (_s: string, t: string, joao?: string | null) => { enviados.push({ grupo: t, joao }); return true; },
+      marcar: async () => undefined,
+      secoRecente: () => false,
+      anotarSeco: () => undefined,
+      ignorada: () => false,
+      cegueira: async () => undefined,
+      agora: () => AG,
+      alarmeCobreASaude: () => o.cobre,
+      grupoDaUnidade: () => o.grupo ?? false,
+    };
+    return { r: await V.cicloDaCaixa(deps as never, 3, 'doutor-hernia-parauapebas'), enviados };
+  };
+  const semAlarme = await ciclo({ cobre: false, grupo: true });
+  assert.equal(semAlarme.r, 'avisou');
+  assert.equal(semAlarme.enviados[0]!.joao, undefined, 'sem o alarme: o mesmo texto ao João e ao grupo, como sempre');
+  const cobreComGrupo = await ciclo({ cobre: true, grupo: true });
+  assert.equal(cobreComGrupo.r, 'avisou', 'o grupo continua sabendo');
+  assert.match(cobreComGrupo.enviados[0]!.grupo, /inscrição do webhook na Meta falhando/);
+  assert.equal(cobreComGrupo.enviados[0]!.joao, null, 'o João NÃO recebe: o alarme já o avisa');
+  const cobreSemGrupo = await ciclo({ cobre: true, grupo: false });
+  assert.equal(cobreSemGrupo.r, 'ok', 'sem grupo não há a quem dizer');
+  assert.equal(cobreSemGrupo.enviados.length, 0);
+  // linha da saúde (só grupo) + entrega com erro (de todos): o João recebe só a entrega; o grupo, as duas
+  const misto = await ciclo({ cobre: true, grupo: true, entregas: true });
+  assert.match(misto.enviados[0]!.grupo, /inscrição do webhook/);
+  assert.match(misto.enviados[0]!.grupo, /não foram entregues ao CRM/);
+  assert.match(String(misto.enviados[0]!.joao), /não foram entregues ao CRM/);
+  assert.doesNotMatch(String(misto.enviados[0]!.joao), /inscrição do webhook/);
+});
+
+test('ACHADO 7 — enviarOAviso: `textoDoJoao` null manda só ao grupo; texto próprio manda um texto a cada destino', async () => {
+  const ENV = { EVOLUTION_ALERT_URL: 'https://evo.test/message/sendText/x', EVOLUTION_ALERT_HEADER: 'apikey', EVOLUTION_ALERT_VALUE: 'segredo', ALERTA_WHATSAPP_NUMERO: '5594999990000', CAIXA_VIGIA_DESTINOS: '{"doutor-hernia-x":"1203630000@g.us"}', CAIXA_VIGIA_EVOLUTION_URL: 'https://evo.test/message/sendText/grupos' } as NodeJS.ProcessEnv;
+  const salvo = { ...process.env };
+  Object.assign(process.env, ENV);
+  try {
+    const chamadas: Array<{ numero: string; texto: string }> = [];
+    const enviar = (async (a: { numero: string; texto: string }) => { chamadas.push({ numero: a.numero, texto: a.texto }); return 'ok'; }) as never;
+    assert.equal(await V.enviarOAviso('doutor-hernia-x', 'para o grupo', ENV, enviar, null), true);
+    assert.deepEqual(chamadas, [{ numero: '1203630000@g.us', texto: 'para o grupo' }]);
+    chamadas.length = 0;
+    await V.enviarOAviso('doutor-hernia-x', 'completo', ENV, enviar, 'só o que o João não recebe de outro jeito');
+    assert.deepEqual(chamadas, [{ numero: '5594999990000', texto: 'só o que o João não recebe de outro jeito' }, { numero: '1203630000@g.us', texto: 'completo' }]);
+  } finally {
+    for (const k of Object.keys(ENV)) { if (salvo[k] === undefined) delete process.env[k]; else process.env[k] = salvo[k]; }
+  }
+});
+
+test('ACHADO 8 — o grupo que soube do «caiu» recebe o «voltou» DEPOIS de reiniciar o processo (o registro está em vigia_alertas); o que nunca soube, não; e só um «voltou» por queda', async () => {
+  const env = { ...ENV_GRUPO, ALARME_NUMERO_GRUPOS: '{"doutor-hernia-parauapebas":"120363@g.us"}' };
+  const banco = A.criarStoreEmMemoria(); // faz o papel de `vigia_alertas`, que sobrevive ao reinício
+  const enviadas: string[] = [];
+  const dep = (store: ReturnType<typeof A.criarStoreEmMemoria>) => ({ telegram: async () => true, whatsapp: async () => true, store, grupo: (async (x: { texto: string }) => { enviadas.push(x.texto); return 'ok'; }) as never });
+  const base = { slug: 'doutor-hernia-parauapebas', caixa: 10, texto: 'x', nomeDaUnidade: 'Doutor Hérnia Parauapebas' };
+  await A.enviarOAlarme({ ...base, grupo: 'caiu' }, env, dep(banco));
+  assert.equal((await banco.listar())[0]!.chave, 'numero-caido-grupo:doutor-hernia-parauapebas:10');
+  A.esquecerAsCegueiras(); // «reiniciou»: a memória do processo some
+  await A.enviarOAlarme({ ...base, grupo: 'voltou' }, env, dep(banco));
+  assert.deepEqual(enviadas, ['caiu', 'voltou'], 'o grupo soube do «caiu» antes do reinício: recebe o «voltou»');
+  A.esquecerAsCegueiras();
+  await A.enviarOAlarme({ ...base, grupo: 'voltou' }, env, dep(banco));
+  assert.equal(enviadas.length, 2, 'um «voltou» só por queda, também depois de reiniciar');
+  await A.enviarOAlarme({ ...base, grupo: 'voltou' }, env, dep(A.criarStoreEmMemoria()));
+  assert.equal(enviadas.length, 2, 'grupo que nunca viu o «caiu» não recebe «voltou» solto');
+  // o banco fora na hora de anotar: o «caiu» sai e o aviso vale pela memória; o banco fora na hora de ler: sem «voltou» solto
+  A.esquecerAsCegueiras();
+  const quebrado = { ...A.criarStoreEmMemoria(), abrir: async () => { throw new Error('banco fora'); }, listar: async () => { throw new Error('banco fora'); } };
+  await A.enviarOAlarme({ ...base, grupo: 'caiu' }, env, dep(quebrado));
+  await A.enviarOAlarme({ ...base, grupo: 'voltou' }, env, dep(quebrado));
+  assert.deepEqual(enviadas.slice(2), ['caiu', 'voltou'], 'a memória cobre quando o banco falha');
+});
+
+test('ACHADO 8 — o registro de uma queda antiga (sem «voltou») NÃO vale para a queda nova: se o «caiu» novo não chega ao grupo, o «voltou» também não', async () => {
+  const env = { ...ENV_GRUPO, ALARME_NUMERO_GRUPOS: '{"doutor-hernia-parauapebas":"120363@g.us"}' };
+  const banco = A.criarStoreEmMemoria();
+  const enviadas: string[] = [];
+  let resposta: 'ok' | 'recusado' = 'ok';
+  const dep = { telegram: async () => true, whatsapp: async () => true, store: banco, grupo: (async (x: { texto: string }) => { enviadas.push(x.texto); return resposta; }) as never };
+  const base = { slug: 'doutor-hernia-parauapebas', caixa: 10, texto: 'x', nomeDaUnidade: 'Doutor Hérnia Parauapebas' };
+  await A.enviarOAlarme({ ...base, grupo: 'caiu' }, env, dep); // queda 1: o grupo soube
+  resposta = 'recusado'; // e o «voltou» da queda 1 nunca chegou ao grupo (registro ficou aberto)
+  await A.enviarOAlarme({ ...base, grupo: 'caiu' }, env, dep); // queda 2: o «caiu» é recusado pela Evolution
+  resposta = 'ok';
+  await A.enviarOAlarme({ ...base, grupo: 'voltou' }, env, dep);
+  assert.deepEqual(enviadas, ['caiu', 'caiu'], 'o grupo não viu a queda 2: nenhum «voltou» solto');
+});
+
+test('ACHADO 9 — «só no papel» NUNCA toca o banco (o estado do seco é memória); o ligado toca', async () => {
+  const { prisma } = await import('./prisma.js');
+  const alvo = (prisma as unknown as { vigiaAlerta: Record<string, unknown> }).vigiaAlerta;
+  const nomes = ['findMany', 'upsert', 'update', 'updateMany'];
+  const originais = Object.fromEntries(nomes.map((n) => [n, alvo[n]]));
+  const tocou: string[] = [];
+  for (const n of nomes) alvo[n] = async () => { tocou.push(n); return n === 'findMany' ? [] : {}; };
+  try {
+    const deps = A.depsReais({ conta: null } as never, null, { numeros: new Map(), completa: false }, {} as NodeJS.ProcessEnv);
+    const seco = deps.store('seco');
+    const t = new Date();
+    await seco.listar();
+    await seco.abrir('numero-caido:10:forte', t, t);
+    await seco.visto('numero-caido:10:forte', t);
+    await seco.avisou('numero-caido:10:forte', t, false);
+    await seco.fechar('numero-caido:10:forte', t);
+    assert.equal(tocou.length, 0, 'o seco não pode tocar vigia_alertas');
+    const ligado = deps.store('ligado');
+    await ligado.listar();
+    await ligado.abrir('numero-caido:10:forte', t, t);
+    assert.ok(tocou.includes('findMany') && tocou.includes('upsert'), 'a sonda funciona: o ligado usa o banco');
+  } finally {
+    for (const n of nomes) alvo[n] = originais[n];
+  }
+});
+
+test('VÉSPERA — a noite de 24/12 e de 31/12 não dispara silêncio (nem entra na média dos outros dias); o dia 23/12 à noite, sim', () => {
+  const noite = (dia: number, hora: number) => Date.UTC(2026, 11, dia, hora + 3, 10); // hora BRT
+  const comZero = (agora: number) => serie(agora, 8, zeroDesde(ate(agora) - 6 * HORA));
+  for (const [dia, hora] of [[24, 22], [24, 19], [31, 21], [25, 0]] as const) {
+    const agora = noite(dia, hora);
+    const v = A.decidirSilencio({ serie: comZero(agora), agora, tz: TZ }).veredito;
+    assert.ok(v === 'vespera' || v === 'feriado', `${dia}/12 ${hora}h BRT: ${v}`);
+  }
+  assert.equal(A.decidirSilencio({ serie: comZero(noite(24, 22)), agora: noite(24, 22), tz: TZ }).veredito, 'vespera');
+  assert.equal(A.decidirSilencio({ serie: comZero(noite(23, 22)), agora: noite(23, 22), tz: TZ }).veredito, 'silencio', '23/12 à noite com zero e normal alto segue avisando');
+  assert.equal(A.decidirSilencio({ serie: comZero(noite(24, 12)), agora: noite(24, 12), tz: TZ }).veredito, 'silencio', 'a manhã de 24/12 (janela até 11h) é dia normal');
+  // a véspera sai da média: 31/12 menos 1 semana = 24/12 à noite; só a véspera como base não vale
+  assert.equal(A.ehVesperaAgora(new Date(noite(24, 17)), TZ), true);
+  assert.equal(A.ehVesperaAgora(new Date(noite(24, 16)), TZ), false);
+  assert.equal(A.ehVesperaAgora(new Date(noite(30, 20)), TZ), false);
+});
+
+test('CARGA — a vez de ler a saúde: no máximo N por varredura em fila circular (toda caixa é lida), suspeitas sempre; com N ≥ caixas, todas', () => {
+  const todas = Array.from({ length: 10 }, (_, i) => i + 1);
+  const vistas = new Set<number>();
+  let cursor = 0;
+  for (let i = 0; i < 3; i++) {
+    const r = A.escolherLeituras(todas, 4, cursor, new Set());
+    assert.equal(r.ler.size, 4, 'nunca mais que 4 por varredura');
+    cursor = r.cursor;
+    r.ler.forEach((c) => vistas.add(c));
+  }
+  assert.equal(vistas.size, 10, 'em 3 varreduras todas as 10 foram lidas');
+  const comSuspeita = A.escolherLeituras(todas, 4, 0, new Set([9]));
+  assert.ok(comSuspeita.ler.has(9) && comSuspeita.ler.size === 4, 'a suspeita entra sempre, dentro do teto');
+  assert.equal(A.escolherLeituras(todas, 100, 0).ler.size, 10);
+  // mais suspeitas que vagas: elas também rodam (antes, as primeiras ocupavam tudo e a última nunca era lida de novo)
+  const todasSuspeitas = new Set(todas);
+  const lidas = new Set<number>();
+  let depois = 0;
+  for (let i = 0; i < 6; i++) {
+    const r = A.escolherLeituras(todas, 4, depois, todasSuspeitas);
+    assert.equal(r.ler.size, 4);
+    depois = r.cursor;
+    r.ler.forEach((c) => lidas.add(c));
+  }
+  assert.equal(lidas.size, 10, 'com as 10 suspeitas e 4 vagas, todas acabam lidas');
+  // o cursor é a última caixa LIDA: se uma suspeita entra e sai da fila, ninguém é pulado nem lido em dobro
+  const a = A.escolherLeituras(todas, 4, 0);
+  assert.deepEqual([...a.ler], [1, 2, 3, 4]);
+  const b = A.escolherLeituras(todas, 4, a.cursor, new Set([2]));
+  assert.deepEqual([...b.ler].sort((x, y) => x - y), [2, 5, 6, 7], 'a suspeita (2) entra; o resto continua de onde parou');
+  const c = A.escolherLeituras(todas, 4, b.cursor, new Set());
+  assert.deepEqual([...c.ler].sort((x, y) => x - y), [1, 8, 9, 10], 'a fila segue do 8, volta ao 1; ninguém pulado');
+  assert.equal(A.leiturasPorVarredura({}), A.LEITURAS_POR_VARREDURA);
+  assert.equal(A.leiturasPorVarredura({ ALARME_NUMERO_LEITURAS: '25' }), 25);
+});
+
+test('CARGA — a caixa que não teve a vez de ler a saúde NÃO é cega, não limpa a confirmação e não abre queda', async () => {
+  const m = mundo({ saude: DESCONECTADO });
+  assert.equal(await A.cicloDoAlarme(m.deps, CAIXA), 'ok', '1ª leitura ruim');
+  m.c.vez = false;
+  m.c.agora += 5 * 60_000;
+  assert.equal(await A.cicloDoAlarme(m.deps, CAIXA), 'ok', 'sem a vez: não lê a saúde');
+  assert.equal(m.c.leiturasDeSaude, 1);
+  assert.deepEqual(m.c.cegueiras, [], 'a lista foi lida: não é cegueira');
+  m.c.vez = true;
+  m.c.agora += 5 * 60_000;
+  assert.equal(await A.cicloDoAlarme(m.deps, CAIXA), 'avisou', 'a leitura seguinte confirma (a sequência não foi perdida)');
+  // fora da lista (completa): a saúde dele é lida FORA da vez
+  const suspeito = mundo({ numeros: new Map([['outro', { id: 'outro', status: 'CONNECTED', recebimentoLigado: true }]]), saude: null, vez: false });
+  await A.cicloDoAlarme(suspeito.deps, CAIXA);
+  assert.equal(suspeito.c.leiturasDeSaude, 1);
+});
+
+test('CARGA — 429 do Kapso na saúde é «não leu»: pausa a leitura de TODOS (alarme e vigia, o limite é um só) e nunca abre queda', async () => {
+  let chamadas = 0;
+  const f = (async () => {
+    chamadas++;
+    return { ok: false, status: 429, headers: { get: (k: string) => (k === 'Retry-After' ? '30' : null) }, json: async () => ({}) } as unknown as Response;
+  }) as unknown as typeof fetch;
+  assert.equal(await A.kapsoDoAlarme('chave-do-kapso-1234567', f).saude('111'), null);
+  assert.equal(R.emPausaPor429(), true);
+  assert.equal(await A.kapsoDoAlarme('chave-do-kapso-1234567', f).saude('222'), null, 'em pausa: nem chama o Kapso');
+  assert.equal(await V.kapsoReal('chave-do-kapso-1234567', f).saude('333'), null, 'o vigia de caixa respeita a MESMA pausa');
+  assert.equal(chamadas, 1);
+  assert.equal(R.emPausaPor429(Date.now() + 31_000), false, 'passado o Retry-After, volta a ler');
+  // e na direção contrária: o 429 que o VIGIA recebe pausa o ALARME
+  R.esquecerORitmo();
+  chamadas = 0;
+  assert.equal(await V.kapsoReal('chave-do-kapso-1234567', f).saude('111'), null);
+  assert.equal(R.emPausaPor429(), true, 'o 429 do vigia de caixa também pausa');
+  assert.equal(await A.kapsoDoAlarme('chave-do-kapso-1234567', f).saude('222'), null);
+  assert.equal(chamadas, 1);
+  R.esquecerORitmo();
+  // o alarme com a saúde sem responder (429) e a lista dizendo CONNECTED: nenhuma queda, em varredura nenhuma
+  const m = mundo({ saude: null });
+  for (let i = 0; i < 6; i++) {
+    assert.equal(await A.cicloDoAlarme(m.deps, CAIXA), 'ok');
+    m.c.agora += 5 * 60_000;
+  }
+  assert.equal(m.c.enviados.length, 0);
+});
+
+test('CARGA — o espaço entre leituras de saúde: uma depois da outra, nunca em rajada (o limite é 5/s e 60/min por projeto)', async () => {
+  process.env.KAPSO_SAUDE_ESPACO_MS = '40';
+  try {
+    const t0 = Date.now();
+    for (let i = 0; i < 4; i++) assert.equal(await R.pedirVagaDaSaude(), true);
+    assert.ok(Date.now() - t0 >= 100, `4 leituras com 40 ms entre elas levam ≥ 120 ms (levou ${Date.now() - t0})`);
+  } finally {
+    process.env.KAPSO_SAUDE_ESPACO_MS = '0';
+  }
+  assert.equal(R.espacoEntreLeituras({}), R.ESPACO_PADRAO_MS);
 });
 
 // ── REPLAY com as mensagens reais de produção (22/10 a 21/12/2026) ───────────────────────────────────────────────────

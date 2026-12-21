@@ -33,6 +33,7 @@ import { numeroDaCaixa, unidadeDaCaixa } from './chatwoot-unidades.js';
 import { contextoDaCaixa, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { varrerEnvioParado } from './caixa-vigia-envio.js';
 import { alarmeVivo } from './alarme-numero-pulso.js';
+import { pedirVagaDaSaude, registrar429 } from './kapso-saude-ritmo.js';
 
 export const ID_VIGIA = 'chatwoot-vigia';
 export const REGRA_VIGIA = 'vigia-caixa';
@@ -202,6 +203,8 @@ export async function serieDaCaixa(ctx: ContextoChatwoot, caixa: number, agoraMs
 
 const KAPSO = 'https://api.kapso.ai/platform/v1';
 export const PAGINAS_MAX = 5;
+/** A lista de números do Kapso é por PÁGINA (`page`, `per_page`, `meta.total_pages`), não por cursor: até este tanto de páginas de 100 (5.000 números) antes de desistir de prová-la completa. */
+export const PAGINAS_MAX_NUMEROS = 50;
 
 /** O cursor da PRÓXIMA página, como a API documenta: `paging.cursors.after`, e só enquanto `paging.next` não é null. null = acabou. */
 export function proximaPagina(resposta: unknown): string | null {
@@ -218,8 +221,16 @@ export interface NumeroDoKapso {
   telefone?: string | null;
 }
 
+/** A lista de números do Kapso e se ela veio COMPLETA (todas as páginas, a contagem batendo). Só lista completa prova que um número «não está mais lá». */
+export interface ListaDeNumeros {
+  numeros: Map<string, NumeroDoKapso>;
+  completa: boolean;
+}
+
 export interface PortaDoKapso {
   numeros(): Promise<Map<string, NumeroDoKapso>>;
+  /** como `numeros()`, dizendo se a lista está completa (todas as páginas lidas e a contagem do Kapso batendo) */
+  lista(): Promise<ListaDeNumeros>;
   /** problemas de RECEBER (conexão, inscrição e verificação do webhook); [] = saudável; null = não deu para ler */
   saude(numero: string): Promise<string[] | null>;
   /** quando (ms) cada entrega ao CRM ficou SEM entregar, desde `desdeMs`, por número (quem chama conta a partir do ponto que lhe serve) */
@@ -249,30 +260,53 @@ export function kapsoReal(chave: string, buscar: typeof fetch = fetch): PortaDoK
     return r.json();
   }
   const mascara = (err: unknown) => String(err).split(chave).join('***');
-  return {
-    async numeros() {
-      const m = new Map<string, NumeroDoKapso>();
-      try {
-        // paginação por CURSOR como no resto da API (`per_page` até 100, `paging.cursors.after` enquanto `paging.next`): até PAGINAS_MAX páginas
-        let depois: string | null = null;
-        for (let pagina = 1; pagina <= PAGINAS_MAX; pagina++) {
-          const j: any = await ler(`/whatsapp/phone_numbers?per_page=100${depois ? `&after=${encodeURIComponent(depois)}` : ''}`);
-          for (const p of Array.isArray(j?.data) ? j.data : []) {
-            const id = String(p?.phone_number_id ?? p?.id ?? ''); // o id da Meta (o mesmo que a unidade guarda); na lista do Kapso `id` e `phone_number_id` são iguais (conferido)
-            if (id) m.set(id, { id, status: typeof p.status === 'string' ? p.status : null, recebimentoLigado: typeof p.inbound_processing_enabled === 'boolean' ? p.inbound_processing_enabled : null, telefone: typeof p.display_phone_number === 'string' ? p.display_phone_number : null });
-          }
-          depois = proximaPagina(j);
-          if (!depois) break;
+  async function lista(): Promise<ListaDeNumeros> {
+    const m = new Map<string, NumeroDoKapso>();
+    let completa = false;
+    try {
+      // paginação por PÁGINA, como a doc do Kapso (`GET /whatsapp/phone_numbers`: `page`, `per_page` — padrão 20 —, resposta `meta.total_pages` e `meta.total_count`). Lê até a última página.
+      for (let pagina = 1; pagina <= PAGINAS_MAX_NUMEROS; pagina++) {
+        const j: any = await ler(`/whatsapp/phone_numbers?per_page=100&page=${pagina}`);
+        for (const p of Array.isArray(j?.data) ? j.data : []) {
+          const id = String(p?.phone_number_id ?? p?.id ?? ''); // o id da Meta (o mesmo que a unidade guarda); na lista do Kapso `id` e `phone_number_id` são iguais (conferido)
+          if (id) m.set(id, { id, status: typeof p.status === 'string' ? p.status : null, recebimentoLigado: typeof p.inbound_processing_enabled === 'boolean' ? p.inbound_processing_enabled : null, telefone: typeof p.display_phone_number === 'string' ? p.display_phone_number : null });
         }
-      } catch (err) {
-        m.clear(); // lista pela metade (uma página seguinte falhou) é pior que nenhuma: quem lê "o número não está na lista" tomaria o corte por prova
-        logger.warn({ err: mascara(err) }, `${ID_VIGIA}: não consegui listar os números do Kapso`);
+        const total = Number(j?.meta?.total_pages);
+        if (!Number.isInteger(total) || total < 1) {
+          // a doc exige `meta` (page, per_page, total_pages, total_count); sem ele não há como provar que acabou — lista INCOMPLETA. Segue só enquanto vier página cheia (até PAGINAS_MAX), para a tela «Números» não perder o resto
+          if (Array.isArray(j?.data) && j.data.length >= 100 && pagina < PAGINAS_MAX) continue;
+          break;
+        }
+        if (pagina >= total) {
+          const contagem = Number(j?.meta?.total_count);
+          completa = Number.isFinite(contagem) && m.size >= contagem; // o Kapso diz quantos são: menos que isso (página repetida, id vazio) ou sem a contagem = não provou
+          break;
+        }
       }
-      return m;
+    } catch (err) {
+      m.clear(); // lista pela metade (uma página seguinte falhou) é pior que nenhuma: quem lê "o número não está na lista" tomaria o corte por prova
+      completa = false;
+      logger.warn({ err: mascara(err) }, `${ID_VIGIA}: não consegui listar os números do Kapso`);
+    }
+    if (!completa && m.size > 0) logger.warn({ lidos: m.size }, `${ID_VIGIA}: a lista de números do Kapso não veio completa — «o Kapso não lista mais este número» fica sem veredito`);
+    return { numeros: m, completa };
+  }
+  return {
+    lista,
+    async numeros() {
+      return (await lista()).numeros;
     },
     async saude(numero) {
       try {
-        return problemasDeReceber(await ler(`/whatsapp/phone_numbers/${encodeURIComponent(numero)}/health`));
+        // o limite do Kapso (60/min por projeto, dividido com o alarme) é guardado em `kapso-saude-ritmo.ts`: espera a vez e, depois de um 429, ninguém lê até passar (não leu ≠ caiu)
+        if (!(await pedirVagaDaSaude())) return null;
+        const r = await buscar(`${KAPSO}/whatsapp/phone_numbers/${encodeURIComponent(numero)}/health`, { headers: { 'X-API-Key': chave, Accept: 'application/json' }, signal: AbortSignal.timeout(20_000) });
+        if (r.status === 429) {
+          registrar429(r.headers?.get?.('Retry-After'));
+          throw new Error('Kapso respondeu 429 na saúde do número (limite por minuto): pauso as leituras');
+        }
+        if (!r.ok) throw new Error(`Kapso respondeu ${r.status} em /whatsapp/phone_numbers/health`);
+        return problemasDeReceber(await r.json());
       } catch (err) {
         logger.warn({ err: mascara(err) }, `${ID_VIGIA}: não consegui ler a saúde do número no Kapso`);
         return null;
@@ -333,6 +367,8 @@ export function kapsoReal(chave: string, buscar: typeof fetch = fetch): PortaDoK
 export interface ProblemaDaCaixa {
   /** o que o aviso diz, uma linha */
   texto: string;
+  /** só o GRUPO da clínica recebe esta linha: o João já a recebe por outro caminho (o alarme de número caído) */
+  soGrupo?: boolean;
 }
 
 export function textoDoAviso(a: { unidade: string; caixa: number; problemas: readonly ProblemaDaCaixa[] }): string {
@@ -367,8 +403,11 @@ export interface DepsDoVigia {
   cicloKapso: { numeros: Map<string, NumeroDoKapso>; entregas: Map<string, number[]> | null };
   /** já avisou esta caixa nas últimas 3 h? */
   jaAvisou(caixa: number, agora: number): Promise<boolean>;
-  /** manda aos destinos (João e, se houver, o grupo da unidade); true = ao menos um recebeu */
-  enviar(slug: string, texto: string): Promise<boolean>;
+  /**
+   * manda aos destinos (João e, se houver, o grupo da unidade); true = ao menos um recebeu. `textoDoJoao`: o que o João recebe quando difere do que vai ao grupo
+   * (`undefined` = o mesmo texto; `null` = o João não recebe nada, só o grupo).
+   */
+  enviar(slug: string, texto: string, textoDoJoao?: string | null): Promise<boolean>;
   /** anota que avisou (só no ligado) */
   marcar(caixa: number, agora: number, resumo: string): Promise<void>;
   /** quando foi o último aviso desta caixa (ms; banco e memória); null = nunca — o Kapso conta falhas a partir dele */
@@ -385,6 +424,8 @@ export interface DepsDoVigia {
    * com problema no Kapso» (a mesma saúde, só no horário, a cada 3 h) para o João não receber o mesmo problema por dois caminhos. O silêncio e a entrega com erro seguem aqui. Ausente = não cobre.
    */
   alarmeCobreASaude?(slug: string): boolean;
+  /** a unidade tem grupo de WhatsApp configurado para este vigia (destino + Evolution)? Ausente = não */
+  grupoDaUnidade?(slug: string): boolean;
   /**
    * Uma FONTE ficou cega nesta caixa (o relatório do Chatwoot, ou o Kapso): conta varreduras seguidas POR FONTE e avisa o João uma vez, só no ligado.
    * As fontes são independentes — o Kapso respondendo não esconde o Chatwoot que falha, e vice-versa.
@@ -467,7 +508,13 @@ export async function cicloDaCaixa(d: DepsDoVigia, caixa: number, slug: string, 
     leuKapso = saude !== null || d.cicloKapso.entregas !== null;
     if (emHorarioDeAtendimento(unit, agora)) {
       const doNumero = [...(saude ?? []), ...problemasDeReceber(null, info)].filter((v, i, l) => l.indexOf(v) === i);
-      if (doNumero.length && !d.alarmeCobreASaude?.(slug)) problemas.push({ texto: `Número do WhatsApp com problema no Kapso: ${doNumero.join('; ')}.` });
+      if (doNumero.length) {
+        const linha = { texto: `Número do WhatsApp com problema no Kapso: ${doNumero.join('; ')}.` };
+        // o alarme de número caído cobre o JOÃO (Telegram e WhatsApp, 24 h, uma vez por queda): o João não recebe esta linha duas vezes. O GRUPO da clínica NÃO é coberto por ele
+        // (o grupo do alarme nasce desligado e é outro texto): a linha segue para o grupo, só para ele.
+        if (!d.alarmeCobreASaude?.(slug)) problemas.push(linha);
+        else if (d.grupoDaUnidade?.(slug)) problemas.push({ ...linha, soGrupo: true });
+      }
       // falhas desde o ÚLTIMO AVISO (tudo que falhou depois dele ainda não foi dito a ninguém — inclusive o que falhou entre o aviso e o fechamento) ou, sem aviso nenhum,
       // desde o ÚLTIMO FECHAMENTO da clínica: de manhã, o que falhou de madrugada aparece. (Usar «o mais novo dos dois» perdia a falha das 18h quando o aviso foi às 17h e o fechamento às 18h30.)
       const ultimo = await d.ultimoAviso(caixa);
@@ -481,12 +528,14 @@ export async function cicloDaCaixa(d: DepsDoVigia, caixa: number, slug: string, 
 
   if (!problemas.length) return leuChatwoot || leuKapso ? 'ok' : 'sem-leitura';
   const texto = textoDoAviso({ unidade: unit.name, caixa, problemas });
+  const paraOJoao = problemas.filter((p) => !p.soGrupo);
+  const textoDoJoao = paraOJoao.length === problemas.length ? undefined : paraOJoao.length ? textoDoAviso({ unidade: unit.name, caixa, problemas: paraOJoao }) : null;
   if (modo === 'seco') {
     d.anotarSeco(caixa, agora);
-    logger.info({ slug, caixa, problemas: problemas.map((p) => p.texto) }, `${ID_VIGIA}: [SECO] avisaria o João (e o grupo da unidade): ${problemas.map((p) => p.texto).join(' | ')}`);
+    logger.info({ slug, caixa, problemas: problemas.map((p) => p.texto), soGrupo: problemas.filter((p) => p.soGrupo).map((p) => p.texto) }, `${ID_VIGIA}: [SECO] avisaria ${textoDoJoao === null ? 'SÓ o grupo da unidade (o João já recebe do alarme)' : 'o João (e o grupo da unidade)'}: ${problemas.map((p) => `${p.soGrupo ? '[só grupo] ' : ''}${p.texto}`).join(' | ')}`);
     return 'seco';
   }
-  const saiu = await d.enviar(slug, texto);
+  const saiu = await d.enviar(slug, texto, textoDoJoao);
   if (!saiu) {
     logger.warn({ slug, caixa }, `${ID_VIGIA}: aviso NÃO saiu (sem configuração da Evolution ou ela recusou) — tento na próxima varredura`);
     return 'nao-saiu';
@@ -517,10 +566,12 @@ export function configDoGrupo(env: NodeJS.ProcessEnv): { url: string; header: st
   return url && header && valor ? { url, header, valor } : null;
 }
 
-export async function enviarOAviso(slug: string, texto: string, env: NodeJS.ProcessEnv = process.env, enviar: typeof enviarPelaEvolutionComResultado = enviarPelaEvolutionComResultado): Promise<boolean> {
+export async function enviarOAviso(slug: string, texto: string, env: NodeJS.ProcessEnv = process.env, enviar: typeof enviarPelaEvolutionComResultado = enviarPelaEvolutionComResultado, textoDoJoao?: string | null): Promise<boolean> {
   const resultados: ResultadoDoEnvio[] = [];
-  if (configurado()) {
-    resultados.push(await enviar({ url: env.EVOLUTION_ALERT_URL as string, header: env.EVOLUTION_ALERT_HEADER as string, valor: env.EVOLUTION_ALERT_VALUE as string, numero: env.ALERTA_WHATSAPP_NUMERO as string, texto }));
+  if (textoDoJoao === null) {
+    // o João já recebe este problema por outro caminho: aqui só o grupo
+  } else if (configurado()) {
+    resultados.push(await enviar({ url: env.EVOLUTION_ALERT_URL as string, header: env.EVOLUTION_ALERT_HEADER as string, valor: env.EVOLUTION_ALERT_VALUE as string, numero: env.ALERTA_WHATSAPP_NUMERO as string, texto: textoDoJoao ?? texto }));
   } else {
     logger.warn(`${ID_VIGIA}: sem configuração da Evolution do João (EVOLUTION_ALERT_*) — o aviso do João não sai`);
   }
@@ -581,7 +632,8 @@ export function depsReais(ctx: ContextoChatwoot, kapso: PortaDoKapso | null, env
       if (agora - (ultimoEnvio.get(caixa) ?? 0) < INTERVALO_DO_AVISO_MS) return true;
       return (await prisma.chatwootReguaDisparo.findFirst({ where: { caixa, regra: REGRA_VIGIA, criadoEm: { gte: new Date(agora - INTERVALO_DO_AVISO_MS) } }, select: { id: true } }).catch(() => null)) !== null;
     },
-    enviar: (slug, texto) => enviarOAviso(slug, texto),
+    enviar: (slug, texto, textoDoJoao) => enviarOAviso(slug, texto, env, undefined, textoDoJoao),
+    grupoDaUnidade: (slug) => destinoDoGrupo(slug, env.CAIXA_VIGIA_DESTINOS) !== null && configDoGrupo(env) !== null,
     marcar: async (caixa, agora, resumo) => {
       ultimoEnvio.set(caixa, agora);
       await prisma.chatwootReguaDisparo

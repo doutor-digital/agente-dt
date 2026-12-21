@@ -10,15 +10,20 @@
  *  SINAL FORTE (o número caiu): o Kapso lista o número fora de CONNECTED, com recebimento desligado, sem listá-lo, ou a saúde dele reprova um teste de RECEBER (conexão, inscrição/verificação do
  *    webhook, ou qualquer outro teste que não seja o de ENVIO — `messaging_health`, nome de exibição em análise, não impede de receber). Sem detalhe nenhum e a saúde geral «unhealthy» também conta.
  *  SINAL FRACO (silêncio anormal, só com o Chatwoot): ZERO mensagem de paciente nas últimas 6 h cheias numa caixa que, nas MESMAS horas do MESMO dia da semana das últimas 4 semanas, recebia
- *    em média pelo menos 20 (30 quando só há 1 semana comparável: caixa nova). Vale a qualquer hora (a noite se compara com a noite, o domingo com os domingos, feriado nacional fica de fora) e só
+ *    em média pelo menos 20 (30 quando só há 1 semana comparável: caixa nova). Vale a qualquer hora (a noite se compara com a noite, o domingo com os domingos, feriado nacional e a noite de 24/12 e 31/12 ficam de fora) e só
  *    vale se continuar verdadeiro 1 h depois (um balde isolado não avisa). Caixa sem tráfego nos últimos 14 dias nunca dispara por silêncio: só pelo Kapso.
  *
  * UMA VEZ POR QUEDA: um aviso quando começa; lembrete a cada 12 h (só sinal forte, só caixa com tráfego nos últimos 14 dias, nunca de 22h às 7h); UM «voltou» quando o Kapso mostra o número de pé
  * de novo E já entrou mensagem depois do começo da queda (caixa sem tráfego recente: basta o Kapso). Queda que pisca (menos de 10 min) não vira «voltou». O estado fica em `vigia_alertas`
  * (chaves `numero-caido:<caixa>:forte` e `…:fraco`, a mesma tabela do vigia da rede e dos canais) e vale entre reinícios.
  *
+ * O KAPSO (revisão do sênior no #849): a lista de números é por PÁGINA (`page`/`per_page`/`meta.total_pages`) e só «não lista mais» quando a lista veio COMPLETA e a saúde não respondeu; a saúde tem limite de
+ * 60/min por projeto, dividido com o vigia de caixa: leituras espaçadas e, depois de um 429, em pausa (`kapso-saude-ritmo.ts`); no máximo `LEITURAS_POR_VARREDURA` por varredura, em fila circular. Leitura que
+ * não saiu é «não leu», nunca «caiu».
+ *
  * DESTINO: o Telegram do João e o WhatsApp do João (os dois, em paralelo; basta um receber). O GRUPO DA CLÍNICA fica atrás de três coisas JUNTAS, todas fora do ar hoje:
  *  `ALARME_NUMERO_GRUPO=1`, `ALARME_NUMERO_GRUPOS` (JSON slug → grupo) e o TEXTO (`ALARME_NUMERO_GRUPO_TEXTO`, e `…_VOLTOU`), que não tem versão padrão: o texto do grupo precisa do «pode mandar» do João.
+ * O «voltou» só vai ao grupo que recebeu o «caiu»: o registro fica em `vigia_alertas` (chave `numero-caido-grupo:<slug>:<caixa>`, sem migration) e vale depois de reiniciar.
  *
  * CHAVE: `chatwoot-alarme-numero` por unidade (CHATWOOT_ALARME_NUMERO_SLUGS / tela do console). NASCE DESLIGADA e exige «só no papel» antes de ligar. «Só no papel» decide tudo, loga
  * «[SECO] avisaria…», não manda nada e não grava nada (estado só em memória). `ALARME_NUMERO=0` desliga o worker inteiro. Só LÊ (Kapso e Chatwoot); a única escrita é o estado do episódio, só ligado.
@@ -28,11 +33,12 @@ import { logger } from './logger.js';
 import { estadoDaAutomacao, type Estado } from './automacoes-estado.js';
 import { avisarJoao, enviarPelaEvolutionComResultado } from './alerta-whatsapp.js';
 import { ehFeriadoNacionalAgora } from './feriados.js';
-import { fusoDaUnidade } from './fuso.js';
+import { fusoDaUnidade, partesNoFuso } from './fuso.js';
 import { caixasOficiaisDePaciente } from './chatwoot-unidades.js';
 import { contextoDaCaixa, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { marcarPulso } from './alarme-numero-pulso.js';
-import { HORA_MS, PAGINAS_MAX, configDoGrupo, destinoDoGrupo, ignoradas, kapsoReal, problemasDeReceber, serieDaCaixa, type NumeroDoKapso, type Serie } from './caixa-vigia.js';
+import { HORA_MS, configDoGrupo, destinoDoGrupo, ignoradas, kapsoReal, problemasDeReceber, serieDaCaixa, type ListaDeNumeros, type NumeroDoKapso, type Serie } from './caixa-vigia.js';
+import { pedirVagaDaSaude, registrar429 } from './kapso-saude-ritmo.js';
 import { cidadeDoNome, quandoCurto } from './caixa-vigia-envio.js';
 import { duracao, emSilencioNoturno, type EstadoAlerta, type EstadoStore } from './vigia-rede.js';
 import { criarStoreDoBanco, enviarAvisoDoVigia } from './vigia-rede-banco.js';
@@ -66,8 +72,10 @@ export const FIRME_PARA_VOLTAR_MS = 10 * 60_000;
 /** Varreduras seguidas sem ler uma fonte até avisar que o alarme está cego nela (12 × 5 min = 1 h). */
 export const VARREDURAS_CEGAS = 12;
 const HISTORICO_DIAS = SEMANAS * 7 + 1;
-/** A lista de números do Kapso lida até o teto de páginas (100 por página): com mais que isto ela pode estar cortada e «não está na lista» não prova nada. */
-export const LISTA_COMPLETA_ATE = 100 * PAGINAS_MAX;
+/** A sequência «sinal forte visto» só vale se a última leitura ruim foi há menos que isto (30 min = 6 varreduras): chave desligada e religada, ou leitura que sumiu por um tempo, recomeça a contagem. */
+export const VALIDADE_DA_CONFIRMACAO_MS = 30 * 60_000;
+/** Quantas leituras de SAÚDE por varredura, no máximo (o Kapso limita a 60/min por projeto, dividido com o vigia de caixa): a lista de números vem inteira de graça, a saúde é 1 chamada por caixa. */
+export const LEITURAS_POR_VARREDURA = 100;
 /** O sinal forte só abre a queda depois de visto em 2 varreduras seguidas (≥ 4 min): a saúde do Kapso pisca e ninguém acorda às 3h por um piscar. */
 export const CONFIRMACAO_DO_FORTE_MS = 4 * 60_000;
 
@@ -101,8 +109,8 @@ export function problemasDoNumero(saude: unknown, n?: Pick<NumeroDoKapso, 'statu
 // ── puro: o sinal fraco (silêncio anormal, 24 h) ─────────────────────────────────────────────────────────────────────
 
 export interface DecisaoDoSilencio {
-  /** `silencio` = zero na janela contra um esperado que não é pouco; `ok` = entrou mensagem; `pouco-esperado`; `sem-historico` (caixa nova demais); `feriado` (hora de feriado nacional na janela) */
-  veredito: 'silencio' | 'ok' | 'pouco-esperado' | 'sem-historico' | 'feriado';
+  /** `silencio` = zero na janela contra um esperado que não é pouco; `ok` = entrou mensagem; `pouco-esperado`; `sem-historico` (caixa nova demais); `feriado` (hora de feriado nacional na janela); `vespera` (a noite de 24/12 ou de 31/12 na janela) */
+  veredito: 'silencio' | 'ok' | 'pouco-esperado' | 'sem-historico' | 'feriado' | 'vespera';
   observado: number;
   esperado: number;
   /** quantas semanas comparáveis (no mínimo, entre as horas da janela) sustentam o esperado */
@@ -125,6 +133,12 @@ export function ultimaEntradaDaSerie(serie: Serie): number | null {
   return m === null ? null : m + HORA_MS;
 }
 
+/** A NOITE (a partir das 17h) de 24/12 e de 31/12: o movimento despenca na véspera de Natal e de Ano Novo e a clínica fecha cedo. Tratada como feriado para o silêncio: nem avisa nem entra na média. */
+export function ehVesperaAgora(d: Date, tz: string): boolean {
+  const p = partesNoFuso(d, tz);
+  return p.mes === 12 && (p.dia === 24 || p.dia === 31) && p.hora >= 17;
+}
+
 export const entradasNosUltimosDias = (serie: Serie, agora: number, dias = DIAS_DE_TRAFEGO): number => {
   let s = 0;
   for (const [t, v] of serie) if (t >= agora - dias * 24 * HORA_MS && t < agora) s += v;
@@ -139,6 +153,7 @@ export function decidirSilencio(a: { serie: Serie; agora: number; tz: string; ho
   const base = { desde, ate };
   const janela = Array.from({ length: horas }, (_, i) => desde + i * HORA_MS);
   if (janela.some((h) => ehFeriadoNacionalAgora(new Date(h), a.tz))) return { ...base, veredito: 'feriado', observado: 0, esperado: 0, semanas: 0 };
+  if (janela.some((h) => ehVesperaAgora(new Date(h), a.tz))) return { ...base, veredito: 'vespera', observado: 0, esperado: 0, semanas: 0 };
   const observado = janela.reduce((s, h) => s + (a.serie.get(h) ?? 0), 0);
   if (observado > 0) return { ...base, veredito: 'ok', observado, esperado: 0, semanas: 0 };
   const primeira = primeiraHoraComDado(a.serie);
@@ -150,7 +165,7 @@ export function decidirSilencio(a: { serie: Serie; agora: number; tz: string; ho
     let n = 0;
     for (let w = 1; w <= semanas; w++) {
       const t = h - w * 7 * 24 * HORA_MS; // o mesmo dia da semana e a mesma hora, w semanas antes
-      if (t < primeira || !a.serie.has(t) || ehFeriadoNacionalAgora(new Date(t), a.tz)) continue; // antes de a caixa existir, sem dado ou feriado: não é «normal»
+      if (t < primeira || !a.serie.has(t) || ehFeriadoNacionalAgora(new Date(t), a.tz) || ehVesperaAgora(new Date(t), a.tz)) continue; // antes de a caixa existir, sem dado, feriado ou véspera de Natal/Ano Novo: não é «normal»
       soma += a.serie.get(t) ?? 0;
       n++;
     }
@@ -178,6 +193,8 @@ export function decidirEpisodio(a: {
   ativo: boolean;
   /** há sinal forte agora (só ele repete lembrete) */
   forte: boolean;
+  /** o problema deste episódio está sendo VISTO agora (o sinal, não a persistência até a prova de volta): só ele justifica um aviso «caiu» */
+  sinal: boolean;
   estado: EstadoAlerta | null;
   agora: number;
   /** a caixa tem tráfego nos últimos 14 dias (sem ele, sem lembrete) */
@@ -189,9 +206,10 @@ export function decidirEpisodio(a: {
   const aberto = estado !== null && estado.resolvidoEm === null;
   if (!aberto) return a.ativo ? 'novo' : 'nada';
   if (a.ativo) {
-    if (estado.ultimoAvisoEm === null) return 'novo'; // abriu e o aviso não saiu: tenta de novo
+    // abriu e o aviso não saiu: tenta de novo ENQUANTO o sinal continua; se o sinal sumiu, o João nunca soube e não há o que dizer («CAIU… Motivo: .» seria um aviso vazio): fecha calado
+    if (estado.ultimoAvisoEm === null) return a.sinal ? 'novo' : 'fechar-calado';
     // sumiu por mais de 3 h e voltou: é OUTRA queda (o episódio velho ficou aberto sem prova de volta, por falta de mensagem de madrugada)
-    if (agora - estado.ultimoVistoEm.getTime() > RECORRENCIA_MS) return 'novo';
+    if (agora - estado.ultimoVistoEm.getTime() > RECORRENCIA_MS) return a.sinal ? 'novo' : 'atualizar';
     const devido = agora - estado.ultimoAvisoEm.getTime() >= LEMBRETE_MS;
     return devido && a.forte && a.viva && !emSilencioNoturno(new Date(agora)) ? 'lembrete' : 'atualizar';
   }
@@ -238,10 +256,14 @@ export function textoDoVoltou(d: DadosDoTexto, forte: boolean): string {
 
 // ── o ciclo de uma caixa ──────────────────────────────────────────────────────────────────────────────────────────
 
-/** O que o alarme enxerga do Kapso: a lista de números (uma leitura por varredura) e a saúde crua de cada um (null = não deu para ler). */
+/** A saúde do número respondeu 404: o Kapso não conhece este número (diferente de «não leu», que é erro, timeout ou 429). */
+export const NUMERO_INEXISTENTE = Symbol('numero-inexistente-no-kapso');
+
+/** O que o alarme enxerga do Kapso: a lista de números (uma leitura por varredura, todas as páginas) e a saúde crua de cada um (null = não deu para ler: erro, timeout ou 429 — nunca é queda). */
 export interface PortaDoKapsoDoAlarme {
-  numeros(): Promise<Map<string, NumeroDoKapso>>;
-  saude(numero: string): Promise<unknown | null>;
+  lista(): Promise<ListaDeNumeros>;
+  /** a saúde crua; null = não deu para ler (erro, timeout, 429 ou pausa); `NUMERO_INEXISTENTE` = 404 */
+  saude(numero: string): Promise<unknown | typeof NUMERO_INEXISTENTE | null>;
 }
 
 export interface UnidadeDoAlarme {
@@ -258,6 +280,10 @@ export interface DepsDoAlarme {
   kapso: PortaDoKapsoDoAlarme | null;
   /** a lista de números do Kapso lida NESTA varredura (vazia = não leu) */
   numerosDoKapso: Map<string, NumeroDoKapso>;
+  /** a lista veio COMPLETA (todas as páginas, a contagem do Kapso batendo)? Só assim «não está na lista» prova alguma coisa */
+  listaCompleta: boolean;
+  /** esta caixa tem a vez de ler a SAÚDE nesta varredura (o limite do Kapso: ver `LEITURAS_POR_VARREDURA`)? Ausente = sempre */
+  deveLerASaude?(caixa: number): boolean;
   /** o estado do episódio: no ligado o banco (`vigia_alertas`); no seco, memória (não grava nada) */
   store(modo: Estado): EstadoStore;
   /** manda ao João (Telegram e WhatsApp) e, se tudo estiver ligado, ao grupo da clínica; true = o João recebeu por ao menos um canal */
@@ -272,9 +298,15 @@ export type ResultadoDoAlarme = 'desligado' | 'sem-unidade' | 'sem-leitura' | 'o
 export async function cicloDoAlarme(d: DepsDoAlarme, c: { caixa: number; slug: string; numero: string }): Promise<ResultadoDoAlarme> {
   const { caixa, slug, numero } = c;
   const modo = d.estado(slug);
-  if (modo === 'desligado' || d.ignorada(caixa, slug)) return 'desligado';
+  if (modo === 'desligado' || d.ignorada(caixa, slug)) {
+    esquecerOForte(caixa); // desligar e religar a chave recomeça a contagem: uma leitura ruim de antes da pausa não pode virar «CAIU» sozinha
+    return 'desligado';
+  }
   const unit = await d.unidade(slug);
-  if (!unit) return 'sem-unidade';
+  if (!unit) {
+    esquecerOForte(caixa);
+    return 'sem-unidade';
+  }
   const agora = d.agora();
   const tz = unit.fuso;
 
@@ -285,15 +317,21 @@ export async function cicloDoAlarme(d: DepsDoAlarme, c: { caixa: number; slug: s
   let telefone: string | null = null;
   if (d.kapso) {
     const info = d.numerosDoKapso.get(numero);
-    const saude = await d.kapso.saude(numero);
+    // a lista respondeu, está COMPLETA e o número NÃO está nela: o Kapso o perdeu (offboarded). Lista vazia ou cortada = não leu: sem veredito.
+    const foraDaLista = !info && d.listaCompleta && d.numerosDoKapso.size > 0;
+    // o suspeito é lido FORA da vez: a saúde dele é a prova que falta
+    const lerSaude = foraDaLista || (d.deveLerASaude?.(caixa) ?? true);
+    const resposta = lerSaude ? await d.kapso.saude(numero) : null;
+    const inexistente = resposta === NUMERO_INEXISTENTE;
+    const saude = inexistente ? null : resposta;
     telefone = info?.telefone ?? null;
     leuSaude = saude !== null;
     leuKapso = leuSaude || d.numerosDoKapso.size > 0;
     if (saude !== null) fortes.push(...problemasDoNumero(saude, info));
     else if (info) fortes.push(...problemasDeReceber(null, info)); // a saúde não respondeu mas a lista disse o status
-    // a lista respondeu e o número NÃO está nela: o Kapso o perdeu (offboarded). Lista vazia = não leu: sem veredito.
-    // (só com a lista COMPLETA: se ela bateu no teto de páginas, o número pode estar além do que foi lido)
-    if (!info && d.numerosDoKapso.size > 0 && d.numerosDoKapso.size < LISTA_COMPLETA_ATE) fortes.push('o Kapso não lista mais este número');
+    // «não lista» só com a lista completa E o Kapso dizendo, na saúde, que não conhece o número (404): com a saúde respondendo 200 o número existe, esteja a lista como estiver; e leitura que
+    // NÃO saiu (429, pausa, timeout, 5xx) é «não leu», nunca «sumiu»
+    if (foraDaLista && inexistente) fortes.push('o Kapso não lista mais este número');
   }
   await d.cegueira(caixa, 'kapso', !leuKapso, modo);
   if (leuKapso) marcarPulso(slug, agora); // o vigia de caixa só cala a frase dele sobre a saúde enquanto o alarme está lendo o Kapso
@@ -310,7 +348,10 @@ export async function cicloDoAlarme(d: DepsDoAlarme, c: { caixa: number; slug: s
     logger.warn({ slug, caixa, err: String(err).slice(0, 200) }, `${ID_ALARME}: não consegui ler a série da caixa — sem veredito de silêncio e sem prova de volta`);
   }
   await d.cegueira(caixa, 'chatwoot', serie === null, modo);
-  if (!leuKapso && serie === null) return 'sem-leitura';
+  if (!leuKapso && serie === null) {
+    esquecerOForte(caixa);
+    return 'sem-leitura';
+  }
   const viva = serie === null ? true : entradasNosUltimosDias(serie, agora) >= MINIMO_DE_TRAFEGO; // sem leitura, assume viva (lembra, não cala)
   const dec = serie !== null && viva ? silencioConfirmado({ serie, agora, tz }) : null;
   const forte = fortes.length > 0;
@@ -318,10 +359,14 @@ export async function cicloDoAlarme(d: DepsDoAlarme, c: { caixa: number; slug: s
   // o Kapso de pé: a saúde LIDA e sem problema (sem chave do Kapso, só o Chatwoot fala)
   const kapsoDePe = d.kapso === null || (leuSaude && !forte);
 
-  // o sinal forte só vale depois de visto em 2 varreduras seguidas (a saúde do Kapso pisca)
-  if (!forte) forteDesde.delete(caixa);
-  else if (!forteDesde.has(caixa)) forteDesde.set(caixa, agora);
-  const forteFirme = forte && agora - (forteDesde.get(caixa) ?? agora) >= CONFIRMACAO_DO_FORTE_MS;
+  // o sinal forte só vale depois de visto em 2 varreduras seguidas (a saúde do Kapso pisca). A sequência acaba com uma leitura BOA da saúde (ou com a chave desligada: ver acima);
+  // sem leitura (429, vez de outra caixa) ela fica como está, mas só vale 30 min.
+  if (forte) {
+    const f = forteDesde.get(caixa);
+    if (!f || agora - f.visto > VALIDADE_DA_CONFIRMACAO_MS) forteDesde.set(caixa, { desde: agora, visto: agora });
+    else f.visto = agora;
+  } else if (leuSaude) forteDesde.delete(caixa);
+  const forteFirme = forte && agora - (forteDesde.get(caixa)?.desde ?? agora) >= CONFIRMACAO_DO_FORTE_MS;
   const resultados: ResultadoDoAlarme[] = [];
   // DOIS episódios por caixa, independentes: a QUEDA (sinal forte) e o SILÊNCIO (sinal fraco). Um silêncio que depois ganha a confirmação do Kapso vira um 2º aviso («agora o Kapso diz que caiu»);
   // o silêncio nunca abre enquanto a queda forte está ativa ou aberta (seria o mesmo problema dito duas vezes).
@@ -331,17 +376,25 @@ export async function cicloDoAlarme(d: DepsDoAlarme, c: { caixa: number; slug: s
     const doBanco = todos.find((e) => e.chave === chave) ?? null;
     // o aviso SAIU mas o banco falhou ao marcar: vale a memória do processo, senão ele repetia a cada varredura (5 min) até o banco voltar
     const naMemoria = avisosEnviados.get(chave);
-    const estado = doBanco && doBanco.ultimoAvisoEm === null && naMemoria !== undefined && naMemoria >= doBanco.abertoEm.getTime() ? { ...doBanco, ultimoAvisoEm: new Date(naMemoria) } : doBanco;
+    let estado = doBanco && doBanco.ultimoAvisoEm === null && naMemoria !== undefined && naMemoria >= doBanco.abertoEm.getTime() ? { ...doBanco, ultimoAvisoEm: new Date(naMemoria) } : doBanco;
     const aberto = estado !== null && estado.resolvidoEm === null;
     const doTipo = tipo === 'forte' ? forteFirme || (forte && aberto) : silencio && !forte && !forteAberto;
     // entrou mensagem de paciente depois do começo da queda? (os baldes são de 1 h: vale a hora SEGUINTE à da abertura)
-    const entrou = serie !== null && estado !== null && [...serie].some(([t, v]) => v > 0 && t > Math.floor(estado.abertoEm.getTime() / HORA_MS) * HORA_MS);
+    const horaDaAbertura = estado !== null ? Math.floor(estado.abertoEm.getTime() / HORA_MS) * HORA_MS : null;
+    const entrou = serie !== null && horaDaAbertura !== null && [...serie].some(([t, v]) => v > 0 && t > horaDaAbertura);
     // o problema CONTINUA até alguém provar o contrário: de madrugada o silêncio do Chatwoot some do veredito (o normal da noite é baixo) sem que nada tenha voltado — sem isto a queda
     // reabriria todo dia de manhã (os 43 avisos da caixa 3 em outro formato). Caixa sem tráfego recente nunca receberia essa prova: ali basta o Kapso.
     const persiste = aberto && viva && !entrou;
     const ativo = doTipo || persiste;
+    // SEM FONTE para este tipo (o Kapso inteiro ilegível, ou o Chatwoot): nada foi visto, mas também nada provou que o problema passou. Sem isto, uma caixa SEM tráfego (que não persiste)
+    // com o Kapso ilegível por mais de 3 h veria a MESMA queda como «outra» (o relógio da recorrência) e avisaria de novo.
+    const semFonte = tipo === 'forte' ? !leuKapso : serie === null;
+    if (aberto && semFonte && !ativo) {
+      await store.visto(chave, new Date(agora));
+      estado = { ...estado!, ultimoVistoEm: new Date(agora) };
+    }
     const comprovaVolta = kapsoDePe && (tipo === 'forte' || !silencio) && serie !== null && (entrou || (!viva && tipo === 'forte' && d.kapso !== null));
-    const acao = decidirEpisodio({ ativo, forte: tipo === 'forte' && forte, estado, agora, viva, comprovaVolta });
+    const acao = decidirEpisodio({ ativo, forte: tipo === 'forte' && forte, sinal: doTipo, estado, agora, viva, comprovaVolta });
     if (acao === 'nada') continue;
 
     const motivos = tipo === 'forte' ? fortes : [`zero mensagem de paciente nas últimas ${HORAS_DA_JANELA} h (o normal nesse horário é ~${Math.round(dec?.esperado ?? 0)})`];
@@ -396,10 +449,14 @@ export function kapsoDoAlarme(chave: string, buscar: typeof fetch = fetch): Port
   const base = kapsoReal(chave, buscar);
   const mascara = (err: unknown) => String(err).split(chave).join('***');
   return {
-    numeros: () => base.numeros(),
+    lista: () => base.lista(),
     async saude(numero) {
       try {
+        // o limite do Kapso (60/min por projeto, dividido com o vigia de caixa) fica em `kapso-saude-ritmo.ts`: espera a vez e, depois de um 429, ninguém lê até passar. Não leu ≠ caiu.
+        if (!(await pedirVagaDaSaude())) return null;
         const r = await buscar(`${KAPSO}/whatsapp/phone_numbers/${encodeURIComponent(numero)}/health`, { headers: { 'X-API-Key': chave, Accept: 'application/json' }, signal: AbortSignal.timeout(20_000) });
+        if (r.status === 429) registrar429(r.headers?.get?.('Retry-After'));
+        if (r.status === 404) return NUMERO_INEXISTENTE;
         if (!r.ok) throw new Error(`Kapso respondeu ${r.status} na saúde do número`);
         return (await r.json()) as unknown;
       } catch (err) {
@@ -449,7 +506,7 @@ export function textoDoGrupo(tipo: 'caiu' | 'voltou', d: { unidade: string; cida
 export async function enviarOAlarme(
   a: { slug: string; caixa: number; texto: string; grupo: 'caiu' | 'voltou' | null; nomeDaUnidade?: string },
   env: NodeJS.ProcessEnv = process.env,
-  deps: { telegram?: (t: string) => Promise<boolean>; whatsapp?: (t: string, chave: string) => Promise<boolean>; grupo?: typeof enviarPelaEvolutionComResultado } = {},
+  deps: { telegram?: (t: string) => Promise<boolean>; whatsapp?: (t: string, chave: string) => Promise<boolean>; grupo?: typeof enviarPelaEvolutionComResultado; store?: EstadoStore } = {},
 ): Promise<boolean> {
   const telegram = deps.telegram ?? ((t: string) => enviarAvisoDoVigia(t));
   const whatsapp = deps.whatsapp ?? ((t: string, chave: string) => avisarJoao(t, chave, 0));
@@ -458,27 +515,66 @@ export async function enviarOAlarme(
   const joao = t || w;
   if (!joao) return false; // o João não recebeu por canal nenhum: nada de grupo (o aviso inteiro é tentado de novo)
   if (a.grupo) {
-    const marca = `${a.slug}:${a.caixa}`;
-    // o «voltou» só vai ao grupo que soube da queda (nesta vida do processo): grupo que nunca viu o «caiu» não recebe um «voltou» solto
-    const texto = a.grupo === 'voltou' && !gruposAvisados.has(marca) ? null : textoDoGrupo(a.grupo, { unidade: a.nomeDaUnidade ?? a.slug, cidade: cidadeDoNome(a.nomeDaUnidade ?? a.slug), caixa: a.caixa }, env);
-    const jid = destinoDoGrupo(a.slug, env.ALARME_NUMERO_GRUPOS);
+    const store = deps.store ?? criarStoreDoBanco();
+    // o «voltou» só vai ao grupo que soube da queda (o registro fica em `vigia_alertas` e vale depois de reiniciar): grupo que nunca viu o «caiu» não recebe um «voltou» solto
+    const base = textoDoGrupo(a.grupo, { unidade: a.nomeDaUnidade ?? a.slug, cidade: cidadeDoNome(a.nomeDaUnidade ?? a.slug), caixa: a.caixa }, env);
+    // SÓ o destino do alarme (`ALARME_NUMERO_GRUPOS`): sem ele cairia no padrão do vigia de caixa (`CAIXA_VIGIA_DESTINOS`) e o aviso iria ao grupo sem ninguém ter ligado o grupo do alarme
+    const jid = destinoDoGrupo(a.slug, env.ALARME_NUMERO_GRUPOS ?? '');
     const cfg = configDoGrupo(env);
+    const texto = base && jid && cfg && a.grupo === 'voltou' && !(await grupoSoubeDaQueda(store, a.slug, a.caixa)) ? null : base;
     if (texto && jid && cfg) {
+      // queda NOVA: o registro da queda anterior (que pode ter ficado aberto, sem «voltou») não vale para esta — se este «caiu» não chegar ao grupo, o «voltou» também não vai
+      if (a.grupo === 'caiu') await anotarGrupo(store, a.slug, a.caixa, false);
       // melhor esforço: o João é o canal garantido; o que a Evolution responder fica no log (sem retentativa: o aviso do grupo não pode virar metralhadora)
       const r = await (deps.grupo ?? enviarPelaEvolutionComResultado)({ ...cfg, numero: jid, texto });
-      if (r === 'ok' || r === 'incerto') (a.grupo === 'caiu' ? gruposAvisados.add(marca) : gruposAvisados.delete(marca));
+      if (r === 'ok' || r === 'incerto') await anotarGrupo(store, a.slug, a.caixa, a.grupo === 'caiu');
       else logger.warn({ slug: a.slug, caixa: a.caixa, resultado: r }, `${ID_ALARME}: o grupo da clínica não aceitou o aviso (o João recebeu)`);
     } else if (texto) logger.warn({ slug: a.slug }, `${ID_ALARME}: grupo ligado mas falta o destino da unidade (ALARME_NUMERO_GRUPOS) ou a Evolution — só o João recebeu`);
   }
   return true;
 }
 
+/** O grupo desta caixa recebeu o «caiu» e ainda não o «voltou»? Memória primeiro; depois o banco (reiniciou o processo). Banco fora = não sabe (sem «voltou» solto). */
+async function grupoSoubeDaQueda(store: EstadoStore, slug: string, caixa: number): Promise<boolean> {
+  const marca = `${slug}:${caixa}`;
+  if (gruposAvisados.has(marca)) return true;
+  try {
+    const e = (await store.listar()).find((x) => x.chave === chaveDoGrupo(slug, caixa));
+    const soube = !!e && e.resolvidoEm === null && e.ultimoAvisoEm !== null;
+    if (soube) gruposAvisados.add(marca);
+    return soube;
+  } catch (err) {
+    logger.warn({ slug, caixa, err: String(err).slice(0, 200) }, `${ID_ALARME}: não consegui ler se o grupo soube da queda — sem «voltou» ao grupo`);
+    return false;
+  }
+}
+
+async function anotarGrupo(store: EstadoStore, slug: string, caixa: number, caiu: boolean): Promise<void> {
+  const marca = `${slug}:${caixa}`;
+  if (caiu) gruposAvisados.add(marca);
+  else gruposAvisados.delete(marca);
+  try {
+    const agora = new Date();
+    if (caiu) {
+      await store.abrir(chaveDoGrupo(slug, caixa), agora, agora);
+      await store.avisou(chaveDoGrupo(slug, caixa), agora, false);
+    } else await store.fechar(chaveDoGrupo(slug, caixa), agora);
+  } catch (err) {
+    logger.warn({ slug, caixa, err: String(err).slice(0, 200) }, `${ID_ALARME}: não consegui gravar que o grupo foi avisado (vale a memória do processo)`);
+  }
+}
+
 const cegas = new Map<string, number>();
 const avisosEnviados = new Map<string, number>();
-/** quando cada caixa foi vista com sinal forte pela 1ª vez nesta sequência de varreduras (a confirmação de 2 varreduras) */
-const forteDesde = new Map<number, number>();
-/** quedas cujo aviso JÁ foi ao grupo da clínica: o «voltou» só vai ao grupo de quem soube que caiu */
+/** quando cada caixa foi vista com sinal forte pela 1ª vez nesta sequência de varreduras (a confirmação de 2 varreduras) e quando foi a última vez */
+const forteDesde = new Map<number, { desde: number; visto: number }>();
+/** A caixa saiu do alarme (chave desligada, caixa ignorada, aposentada pelo número repetido, unidade sumida, nada lido): a sequência do sinal forte recomeça quando voltar. */
+export function esquecerOForte(caixa: number): void {
+  forteDesde.delete(caixa);
+}
+/** quedas cujo aviso JÁ foi ao grupo da clínica (cópia em memória do que está em `vigia_alertas`, chave `numero-caido-grupo:<slug>:<caixa>`) */
 const gruposAvisados = new Set<string>();
+export const chaveDoGrupo = (slug: string, caixa: number): string => `numero-caido-grupo:${slug}:${caixa}`;
 const seriesLidas = new Map<number, { em: number; serie: Serie }>();
 const CACHE_DA_SERIE_MS = 10 * 60_000;
 export function esquecerAsCegueiras(): void {
@@ -489,7 +585,7 @@ export function esquecerAsCegueiras(): void {
   seriesLidas.clear();
 }
 
-export function depsReais(ctx: ContextoChatwoot, kapso: PortaDoKapsoDoAlarme | null, numerosDoKapso: Map<string, NumeroDoKapso>, env: NodeJS.ProcessEnv = process.env): DepsDoAlarme {
+export function depsReais(ctx: ContextoChatwoot, kapso: PortaDoKapsoDoAlarme | null, lista: ListaDeNumeros, env: NodeJS.ProcessEnv = process.env, deveLerASaude?: (caixa: number) => boolean): DepsDoAlarme {
   const nomes = new Map<string, string>();
   const reais: DepsDoAlarme = {
     estado: (slug) => estadoDoAlarme(slug, env),
@@ -512,7 +608,9 @@ export function depsReais(ctx: ContextoChatwoot, kapso: PortaDoKapsoDoAlarme | n
       return serie;
     },
     kapso,
-    numerosDoKapso,
+    numerosDoKapso: lista.numeros,
+    listaCompleta: lista.completa,
+    deveLerASaude,
     store: (modo) => (modo === 'ligado' ? criarStoreDoBanco() : memoriaDoSeco),
     enviar: (a) => enviarOAlarme({ ...a, nomeDaUnidade: nomes.get(a.slug) }, env),
     cegueira: async (caixa, fonte, cega, modo) => {
@@ -541,24 +639,74 @@ let timer: NodeJS.Timeout | null = null;
 let primeira: NodeJS.Timeout | null = null;
 let rodando = false;
 
-/** Uma varredura: lê a lista do Kapso UMA vez e passa por toda caixa oficial das unidades com a chave em seco/ligada. Nunca lança. */
+/**
+ * Quais caixas o alarme vigia. Ignorada (CAIXA_VIGIA_IGNORAR: caixa aposentada, unidade cancelada) e desligada saem PRIMEIRO; só depois duas caixas da MESMA unidade no MESMO número do Kapso
+ * (a de baixo herdou o da unidade) viram uma — a primeira que sobrou —, para não avisar em dobro. Na ordem inversa, uma caixa aposentada e ignorada «ganhava» o número e deixava sem vigia a caixa nova.
+ * `esquecer` = as que ficaram de fora: a contagem do sinal forte delas recomeça quando voltarem.
+ */
+export function escolherCaixas<T extends { caixa: number; slug: string; numero: string }>(todas: readonly T[], env: NodeJS.ProcessEnv = process.env): { vigiar: T[]; esquecer: number[] } {
+  const ign = ignoradas(env);
+  const vistos = new Set<string>();
+  const vigiar: T[] = [];
+  const esquecer: number[] = [];
+  for (const c of todas) {
+    const fora = estadoDoAlarme(c.slug, env) === 'desligado' || ign.caixas.has(c.caixa) || ign.unidades.has(c.slug);
+    const repetida = !fora && vistos.has(`${c.slug}:${c.numero}`);
+    if (fora || repetida) {
+      esquecer.push(c.caixa);
+      continue;
+    }
+    vistos.add(`${c.slug}:${c.numero}`);
+    vigiar.push(c);
+  }
+  return { vigiar, esquecer };
+}
+
+/**
+ * A vez de ler a SAÚDE (1 chamada por caixa; o Kapso limita a 60/min por projeto, dividido com o vigia de caixa): no máximo `max` por varredura. As caixas SUSPEITAS (sinal forte visto,
+ * esperando a confirmação) entram sempre; o resto roda em fila circular (o cursor é a última caixa lida), de modo que toda caixa é lida de novo em ceil(N/max) varreduras. Com N ≤ max, todas, sempre.
+ */
+export function escolherLeituras(caixas: readonly number[], max: number, depoisDe: number, suspeitas: ReadonlySet<number> = new Set()): { ler: Set<number>; cursor: number } {
+  if (caixas.length <= max) return { ler: new Set(caixas), cursor: 0 };
+  const ordenadas = [...caixas].sort((x, y) => x - y);
+  // as suspeitas ficam com no máximo METADE das vagas: com mais suspeitas que vagas, as outras rodam na fila junto com o resto (ninguém fica sem leitura para sempre)
+  const ler = new Set(ordenadas.filter((c) => suspeitas.has(c)).slice(0, Math.max(1, Math.floor(max / 2))));
+  const fila = ordenadas.filter((c) => !ler.has(c));
+  const vagas = Math.min(Math.max(0, max - ler.size), fila.length);
+  // o cursor é a ÚLTIMA caixa lida (não uma posição): quando as suspeitas entram e saem da fila, a próxima a ser lida continua sendo a seguinte a ela
+  const achada = fila.findIndex((c) => c > depoisDe);
+  const inicio = achada === -1 ? 0 : achada;
+  let ultima = depoisDe;
+  for (let i = 0; i < vagas; i++) {
+    ultima = fila[(inicio + i) % fila.length]!;
+    ler.add(ultima);
+  }
+  return { ler, cursor: ultima };
+}
+
+/** `ALARME_NUMERO_LEITURAS` (1 a 1000): quantas saúdes por varredura. Padrão `LEITURAS_POR_VARREDURA`. */
+export function leiturasPorVarredura(env: NodeJS.ProcessEnv = process.env): number {
+  const n = Math.floor(Number(env.ALARME_NUMERO_LEITURAS));
+  return Number.isFinite(n) && n >= 1 && n <= 1000 ? n : LEITURAS_POR_VARREDURA;
+}
+
+let cursorDaFila = 0;
+
+/** Uma varredura: lê a lista do Kapso UMA vez (todas as páginas) e passa por toda caixa oficial das unidades com a chave em seco/ligada. Nunca lança. */
 export async function varrerAlarme(ctx: ContextoChatwoot, env: NodeJS.ProcessEnv = process.env): Promise<void> {
   if (rodando) return;
   rodando = true;
   try {
-    // duas caixas da mesma unidade no MESMO número do Kapso (a de baixo herdou o da unidade) são a mesma queda: vigia a primeira, para não avisar em dobro
-    const vistos = new Set<string>();
-    const caixas = caixasOficiaisDePaciente().filter((c) => {
-      if (estadoDoAlarme(c.slug, env) === 'desligado' || vistos.has(`${c.slug}:${c.numero}`)) return false;
-      vistos.add(`${c.slug}:${c.numero}`);
-      return true;
-    });
+    const { vigiar: caixas, esquecer } = escolherCaixas(caixasOficiaisDePaciente(), env);
+    for (const caixa of esquecer) esquecerOForte(caixa);
     if (!caixas.length) return;
     const chave = (env.KAPSO_API_KEY ?? '').trim();
     const kapso = chave ? kapsoDoAlarme(chave) : null;
     if (!kapso) logger.warn(`${ID_ALARME}: sem KAPSO_API_KEY — só o silêncio (Chatwoot) vigia; o número caído não é visto`);
-    const numeros = kapso ? await kapso.numeros() : new Map<string, NumeroDoKapso>();
-    const reais = depsReais(ctx, kapso, numeros, env);
+    const lista = kapso ? await kapso.lista() : { numeros: new Map<string, NumeroDoKapso>(), completa: false };
+    const vez = escolherLeituras(caixas.map((c) => c.caixa), leiturasPorVarredura(env), cursorDaFila, new Set(forteDesde.keys()));
+    cursorDaFila = vez.cursor;
+    const reais = depsReais(ctx, kapso, lista, env, (caixa) => vez.ler.has(caixa));
     for (const c of caixas) {
       try {
         const r = await cicloDoAlarme(reais, c);
