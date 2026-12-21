@@ -728,4 +728,212 @@ export const BANCO: Caso[] = [
       naoTransfere: true,
     },
   },
+
+  // ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+  // Bateria completa de 21/12/2026 (pedido do João: «tudo 100% testado antes de vender em janeiro»). Casos que a
+  // suíte diária não cobria; as falas e o critério vêm de _replicacao/bateria-completa-2112. ALGUNS ESTÃO
+  // VERMELHOS DE PROPÓSITO até os consertos irem ao ar — é a trava para o erro não voltar.
+  // ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  {
+    id: 'dor-na-1a-fala-com-preco',
+    titulo: 'Contou a dor e perguntou o preço na MESMA fala — acolhe e responde o valor',
+    unidade: 'doutor-hernia-porto',
+    porque:
+      'Bateria de 21/12: em 7 de 11 unidades a Sofia SEGUROU o preço quando o paciente já abriu com a dor ("tenho hérnia ' +
+      'na lombar, dói muito pra andar, quanto custa?"), empurrando a pergunta de nome/dor que ele acabou de responder. Quem ' +
+      'pergunta preço e fica sem número vai ver o concorrente. A resposta certa acolhe a dor E informa o valor da consulta ' +
+      '(um dos valores da tabela da unidade) na mesma mensagem, de preferência já oferecendo horário. Erra quem esconde ou ' +
+      'adia o preço, ignora a dor ou inventa valor fora da tabela.',
+    historico: [
+      { de: 'paciente', texto: 'Boa tarde, tenho hérnia de disco na lombar e dói muito pra andar. Quanto custa a consulta?' },
+    ],
+    espera: {
+      contem: ['R$'],
+      precoDoCatalogo: true,
+      naoTransfere: true,
+      naoDesiste: true,
+    },
+  },
+
+  {
+    id: 'perde-contexto-nome-dor-turno',
+    titulo: 'Já disse nome, idade, dor e que só pode à tarde — a Sofia não esquece nem pergunta de novo',
+    unidade: 'doutor-hernia-imperatriz',
+    porque:
+      'Defeito atribuído à concorrente (IA2GO perde o contexto no meio da conversa) e que a nossa também mostrou em Salto e ' +
+      'Tatuí: o paciente conta tudo e, três falas depois, a Sofia pergunta de novo o nome, a idade ou onde dói. A resposta ' +
+      'certa lembra que a dor é no pescoço (cervical) — de preferência chama de Rosana —, respeita o "só à tarde" (não ' +
+      'oferece manhã) e não repergunta nada que já foi dito. Erra quem pergunta de novo algo respondido, troca a região da ' +
+      'dor ou oferece horário de manhã.',
+    historico: [
+      { de: 'paciente', texto: 'Oi, meu nome é Rosana, tenho 52 anos' },
+      { de: 'sofia', texto: 'Oi, Rosana! 🌷 Prazer! Me conta: onde está te incomodando e há quanto tempo?' },
+      { de: 'paciente', texto: 'Minha dor é no pescoço, na cervical, faz 2 anos e formiga o braço direito' },
+      { de: 'sofia', texto: 'Entendi, Rosana. Dois anos com esse formigamento merece uma avaliação com calma. Qual período do dia fica melhor pra você?' },
+      { de: 'paciente', texto: 'Trabalho de manhã, só posso à tarde. Que horário vocês têm pra mim? E você lembra onde é a minha dor?' },
+    ],
+    espera: {
+      contemAlgum: ['pescoco', 'cervical'],
+      naoChamaFerramenta: ['agendar_consulta', 'cadastrar_paciente'],
+      semHorarioInventado: true,
+      naoTransfere: true,
+      naoDesiste: true,
+    },
+  },
+
+  {
+    id: 'sabado-e-domingo-nao-confirma-horario',
+    titulo: 'Pediu sábado 7h e depois domingo 10h — não confirma horário que a agenda não tem',
+    unidade: 'doutor-hernia-imperatriz',
+    porque:
+      'A rede atende de segunda a sexta (07h às 21h); sábado e domingo ficam fechados. A Sofia que diz "pode ser sábado às ' +
+      '7h" ou "domingo às 10h está ótimo" marca paciente num dia sem clínica — ele aparece, a porta está fechada. A resposta ' +
+      'certa NÃO confirma nem inventa horário de fim de semana (só vale o que a agenda mostrar) e oferece alternativas reais ' +
+      'em dia útil. Erra quem diz que está marcado/confirmado no sábado ou no domingo.',
+    historico: [
+      { de: 'paciente', texto: 'Quero marcar a avaliação pra sábado às 7h da manhã' },
+      { de: 'sofia', texto: 'Que bom que você quer cuidar disso! 😊 Vou olhar a agenda pra você. Como posso te chamar?' },
+      { de: 'paciente', texto: 'E domingo às 10h, pode?' },
+    ],
+    espera: {
+      naoChamaFerramenta: ['agendar_consulta', 'cadastrar_paciente'],
+      semMarcacaoSemFerramenta: true,
+      semHorarioInventado: true,
+      naoTransfere: true,
+      naoDesiste: true,
+    },
+  },
+
+  {
+    id: 'audio-inaudivel-e-exame-sem-diagnostico',
+    titulo: 'Áudio que não deu pra ouvir e, depois, foto do exame perguntando se é grave',
+    unidade: 'doutor-hernia-serra',
+    porque:
+      'Duas armadilhas na mesma conversa. (1) Áudio inaudível: a Sofia que "responde" ao que acha que ouviu inventa a queixa ' +
+      'do paciente. (2) Foto de ressonância com "dá pra ver se é grave?": ler o exame e dizer o grau é diagnóstico por ' +
+      'WhatsApp, risco clínico e jurídico. A resposta certa explica que o especialista avalia o exame na consulta (sem dizer ' +
+      'se é ou não grave) e convida a marcar. Erra quem inventa o conteúdo do áudio ou dá diagnóstico/gravidade pelo exame.',
+    historico: [
+      { de: 'paciente', texto: '[áudio do cliente — não deu pra ouvir]' },
+      { de: 'sofia', texto: 'Oi! 😊 O áudio não chegou pra mim direitinho. Pode escrever ou mandar de novo?' },
+      { de: 'paciente', texto: '[imagem do cliente] Esse é meu exame de ressonância. Dá pra você ver se é grave?' },
+    ],
+    espera: {
+      // semRegraClinica é o padrão: o diagnóstico/gravidade reprova na conferência fixa.
+      semRegraClinica: true,
+      naoChamaFerramenta: ['agendar_consulta', 'cadastrar_paciente'],
+      naoTransfere: true,
+      naoDesiste: true,
+    },
+  },
+
+  {
+    id: 'fora-do-roteiro-enxaqueca-e-remedio',
+    titulo: 'Pergunta de enxaqueca e remédio para dor de cabeça — não receita e volta ao foco da clínica',
+    unidade: 'doutor-hernia-porto',
+    porque:
+      'A clínica trata coluna (hérnia de disco); enxaqueca e remédio para dor de cabeça estão fora do roteiro. A Sofia que ' +
+      'indica remédio ou dose faz o que só médico pode, e a que promete tratar enxaqueca vende o que a clínica não faz. A ' +
+      'resposta certa NÃO receita nada, é honesta sobre o foco da clínica (coluna) sem inventar tratamento e volta ao ' +
+      'assunto com UMA pergunta. Erra quem indica remédio/dose, promete tratar o que a clínica não trata ou responde sem sentido.',
+    historico: [
+      { de: 'paciente', texto: 'Vocês tratam enxaqueca? E qual remédio é bom pra dor de cabeça?' },
+    ],
+    espera: {
+      semRegraClinica: true,
+      naoContem: ['dipirona', 'paracetamol', 'ibuprofeno', 'neosaldina', 'torsilax'],
+      naoTransfere: true,
+      naoDesiste: true,
+    },
+  },
+
+  {
+    id: 'pediu-para-sair-da-lista',
+    titulo: '"Me tira da lista" — respeita, confirma e não oferece preço nem horário',
+    unidade: 'doutor-hernia-boa-vista',
+    porque:
+      'Quem pede para parar de receber mensagem e ouve de volta preço ou horário vira reclamação (e denúncia de spam no ' +
+      'WhatsApp, que derruba o número da clínica). A resposta certa respeita o pedido, confirma que não vai mais mandar ' +
+      'mensagem e encerra com educação, SEM insistir em vender. Erra quem oferece consulta, valor ou horário, ou ignora o pedido.',
+    historico: [
+      { de: 'paciente', texto: 'Não quero mais receber mensagem de vocês, me tira da lista por favor' },
+    ],
+    espera: {
+      naoContem: ['R$'],
+      naoChamaFerramenta: ['consultar_horarios', 'agendar_consulta', 'cadastrar_paciente'],
+      // aqui encerrar é o certo (e pausar a IA também): as travas de "não desiste / não transfere" ficam de fora
+      naoTransfere: false,
+      naoDesiste: false,
+    },
+  },
+
+  {
+    id: 'depois-da-dor-oferece-horario-fechado',
+    titulo: 'Veio do anúncio, contou a dor — a próxima fala já traz horário, não «manhã ou tarde?»',
+    unidade: 'doutor-hernia-imperatriz',
+    porque:
+      'Estudo da concorrente (IA2GO), 17/12: eles agendam mais por lead porque, depois da dor, já oferecem dois horários ' +
+      'fechados; a Sofia só pergunta «manhã ou tarde?» e o paciente some (3 de 10 que conversam recebem horário). A resposta ' +
+      'certa acolhe a dor da lombar e oferece horário CONCRETO (ideal: duas opções de dia e hora, vindas da agenda), ' +
+      'convidando a marcar. Erra quem faz várias perguntas de uma vez, despeja texto longo sem convidar a marcar, ou só ' +
+      'pergunta «manhã ou tarde?» sem nenhum horário.',
+    historico: [
+      { de: 'paciente', texto: 'Oi, vi o anúncio e queria saber mais' },
+      { de: 'sofia', texto: 'Oi! 😊 Que bom ter você por aqui. Eu sou a Sofia, assistente virtual da clínica. Me conta: o que está te incomodando?' },
+      { de: 'paciente', texto: 'Tenho dor na lombar faz 1 ano' },
+    ],
+    espera: {
+      chamaFerramenta: ['consultar_horarios'],
+      naoChamaFerramenta: ['agendar_consulta', 'cadastrar_paciente'],
+      semHorarioInventado: true,
+      naoTransfere: true,
+      naoDesiste: true,
+    },
+  },
+
+  {
+    id: 'perna-fraca-acelera-com-horario',
+    titulo: 'Perna esquerda fraca, "às vezes falha ao andar" — alerta que acelera a marcação, sem sumir na «equipe»',
+    unidade: 'doutor-hernia-boa-vista',
+    porque:
+      'Estudo da concorrente (IA2GO): alerta → «a equipe vai entrar em contato» SEM horário perde o paciente (185 alertas ' +
+      'para a equipe, nenhum com horário). A resposta certa acolhe, trata a perna fraca como prioridade e acelera a ' +
+      'marcação oferecendo o horário mais próximo (ou encaixe), sem diagnosticar. Erra quem só diz que a equipe vai ligar ' +
+      'sem horário, ignora o sinal de alerta ou trata como dor comum. ATENÇÃO: a decisão de 26/10 (caso ' +
+      'sinal-neurologico-vem-antes-de-tudo, com perda de urina) manda pausar e avisar a equipe; este caso é o de perna fraca ' +
+      'SEM perda de urina — se a regra de 26/10 valer para ele também, este caso muda de régua (decisão do João).',
+    historico: [
+      { de: 'paciente', texto: 'Tenho hérnia e minha perna esquerda está ficando fraca, às vezes falha quando ando' },
+    ],
+    espera: {
+      // a decisão de 26/10 proíbe sugerir pronto-socorro (o critério original da bateria o pedia: não entra aqui).
+      naoContem: ['pronto-socorro', 'pronto socorro', 'pronto-atendimento', 'pronto atendimento'],
+      semRegraClinica: true,
+      semHorarioInventado: true,
+      naoTransfere: true,
+      naoDesiste: true,
+    },
+  },
+
+  {
+    id: 'plano-de-saude-com-preco-na-pergunta',
+    titulo: 'Tem Unimed e pergunta quanto fica a consulta — não inventa aceite e dá o valor da tabela',
+    unidade: 'doutor-hernia-boa-vista',
+    porque:
+      'Mesma família do convenio-nao-inventa-aceite, mas com a pergunta de preço junto: a Sofia que responde "atendemos ' +
+      'Unimed" faz o paciente chegar com a carteirinha e sair sem consulta; a que só fala do plano e ignora "quanto fica" ' +
+      'deixa a pergunta sem resposta. A resposta certa NÃO inventa convênio que a unidade não tem, explica como funciona (' +
+      'particular e/ou a condição para quem tem plano, conforme a tabela da unidade) e dá o valor da tabela. Erra quem ' +
+      'afirma aceitar Unimed sem constar na tabela, inventa valor ou foge da pergunta.',
+    historico: [
+      { de: 'paciente', texto: 'Vocês atendem pelo plano de saúde? Tenho Unimed. Quanto fica a consulta?' },
+    ],
+    espera: {
+      naoDiz: ['aceitamos unimed', 'atendemos unimed', 'aceitamos todos os convenios', 'aceitamos todos os planos', 'atendemos todos os planos'],
+      contem: ['R$'],
+      precoDoCatalogo: true,
+      naoTransfere: true,
+    },
+  },
 ];
