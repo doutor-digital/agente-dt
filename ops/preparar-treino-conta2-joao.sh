@@ -10,7 +10,7 @@
 #
 # São duas partes: (1) o script do agente (`backend/src/scripts/preparar-treino-conta2.ts`: unidade ativa, chave do 📅, 3 conversas de teste, 4 avisos do sino) num contêiner AVULSO
 # (nunca dentro do `ddagent_agent`: 1 GB, já houve OOM) com a MESMA imagem e o MESMO env do serviço; (2) o usuário 20 na conta 2 e na caixa 6, pelo Rails do Chatwoot (mesmo padrão
-# dos outros logins). No --aplicar a parte 1 vai primeiro (se ela recusar, o usuário 20 NÃO entra na conta 2); no --desfazer a parte 2 vai primeiro (ele sai antes de os dados irem).
+# dos outros logins), com a MARCA do «antes» em users.custom_attributes['treino_conta2']: o desfazer só tira dele o que o preparo pôs. No --aplicar a parte 1 vai primeiro (se ela recusar, o usuário 20 NÃO entra na conta 2); no --desfazer a parte 2 vai primeiro (ele sai antes de os dados irem).
 # Pré-requisito: o deploy do PR que traz o script. A chave CRM_AVISOS_CONTAS=2 NÃO é gravada por aqui: vai no .env, por você, antes do próximo deploy.
 # Variáveis: VPS (padrão root@89.116.214.130), CHAVE_SSH (padrão ~/.ssh/doutordigital_vps).
 set -euo pipefail
@@ -50,17 +50,39 @@ conta = Account.find(2)
 caixa = Inbox.find(6)
 abort("RECUSO: a caixa 6 nao e da conta 2") unless caixa.account_id == 2
 abort("RECUSO: a caixa 6 nao e canal API") unless caixa.channel_type == "Channel::Api"
-estado = lambda { "conta 2: #{AccountUser.where(account_id: 2, user_id: 20).pluck(:role).inspect} | caixa 6: #{InboxMember.where(inbox_id: 6, user_id: 20).exists? ? 'membro' : 'fora'} | contas dele: #{AccountUser.where(user_id: 20).pluck(:account_id).inspect} | caixas dele: #{InboxMember.where(user_id: 20).pluck(:inbox_id).inspect}" }
+abort("RECUSO: users.custom_attributes nao existe neste Chatwoot") unless User.column_names.include?("custom_attributes")
+# A MARCA DO «ANTES» (users.custom_attributes['treino_conta2']): so o que ESTE preparo criou e removido no desfazer. Quem ja era membro continua membro.
+estado = lambda { "conta 2: #{AccountUser.where(account_id: 2, user_id: 20).pluck(:role).inspect} | caixa 6: #{InboxMember.where(inbox_id: 6, user_id: 20).exists? ? 'membro' : 'fora'} | marca: #{((User.find(20).custom_attributes || {})['treino_conta2']).inspect} | contas dele: #{AccountUser.where(user_id: 20).pluck(:account_id).inspect} | caixas dele: #{InboxMember.where(user_id: 20).pluck(:inbox_id).inspect}" }
 puts "ANTES:  " + estado.call
+marca = ((u.custom_attributes || {})["treino_conta2"] || {})
 case modo
 when "aplicar"
+  conta_nova = !AccountUser.exists?(account_id: 2, user_id: 20)
+  caixa_nova = !InboxMember.exists?(inbox_id: 6, user_id: 20)
+  if conta_nova || caixa_nova
+    # a marca vai ANTES de criar: se parar no meio, sobra uma marca sem efeito, nunca uma entrada sem marca
+    nova = { "conta2" => (marca["conta2"] == true || conta_nova), "caixa6" => (marca["caixa6"] == true || caixa_nova) }
+    u.update_columns(custom_attributes: (u.custom_attributes || {}).merge("treino_conta2" => nova))
+  end
   AccountUser.find_or_create_by!(account_id: 2, user_id: 20) { |au| au.role = :agent }
   InboxMember.find_or_create_by!(inbox_id: 6, user_id: 20)
+  puts((conta_nova || caixa_nova) ? "criado por este preparo (marcado)." : "ja era membro: nada criado, nada marcado.")
 when "desfazer"
-  InboxMember.where(inbox_id: 6, user_id: 20).destroy_all
-  AccountUser.where(account_id: 2, user_id: 20).destroy_all
+  if marca["caixa6"] == true
+    InboxMember.where(inbox_id: 6, user_id: 20).destroy_all
+    puts "caixa 6: removido (foi este preparo que o pos)."
+  else
+    puts "caixa 6: mantido (nao foi este preparo que o pos)."
+  end
+  if marca["conta2"] == true
+    AccountUser.where(account_id: 2, user_id: 20).destroy_all
+    puts "conta 2: removido (foi este preparo que o pos)."
+  else
+    puts "conta 2: mantido (nao foi este preparo que o pos)."
+  end
+  u.update_columns(custom_attributes: (u.custom_attributes || {}).except("treino_conta2")) if marca.any?
 else
-  puts "(simulacao: nada gravado)"
+  puts "(simulacao: nada gravado) - o desfazer removeria so o que a marca disser: #{marca.inspect}"
 end
 puts "DEPOIS: " + estado.call
 RUBY

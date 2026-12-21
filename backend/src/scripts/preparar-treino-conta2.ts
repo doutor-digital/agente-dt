@@ -13,53 +13,14 @@ import { chamar, contextoDaUnidade, contextoDoAmbiente } from '../mcp-remoto/cha
 import { contaDaUnidade, ehUnidadeDemo } from '../lib/chatwoot-unidades.js';
 import { recarregarConfigChatwoot } from '../lib/chatwoot-unidades-banco.js';
 import type { PortaDaSemente } from '../lib/demo-hortolandia/semente.js';
-import { CONTA_DO_TREINO, PREFIXO_DA_CHAVE, SLUG_DA_DEMO, prepararTreino, type BancoDoTreino } from '../lib/treino-conta2.js';
+import { CONTA_DO_TREINO, SLUG_DA_DEMO, prepararTreino } from '../lib/treino-conta2.js';
+import { bancoDoTreino, type DbDoTreino } from '../lib/treino-conta2-banco.js';
 
 const argumentos = process.argv.slice(2);
 const APLICAR = argumentos.includes('--aplicar');
 const DESFAZER = argumentos.includes('--desfazer');
 const conhecidos = new Set(['--aplicar', '--desfazer']);
 const estranho = argumentos.find((a) => !conhecidos.has(a));
-
-/** O banco do agente: leitura e escrita só nas linhas do preparo (unidade de demonstração, a chave do 📅, os avisos `treino:` da conta 2). */
-function bancoDoAgente(): BancoDoTreino {
-  return {
-    async unidade(slugs) {
-      for (const slug of slugs) {
-        const u = await prisma.unit.findUnique({ where: { slug }, select: { id: true, slug: true, isActive: true } });
-        if (u) return { id: u.id, slug: u.slug, ativa: u.isActive };
-      }
-      return null;
-    },
-    async definirAtiva(unitId, ativa) {
-      await prisma.unit.update({ where: { id: unitId }, data: { isActive: ativa } });
-    },
-    async estadoDaAutomacao(unitId, automacao) {
-      const l = await prisma.unitAutomacao.findUnique({ where: { unitId_automacao: { unitId, automacao } }, select: { estado: true, atualizadoPor: true } });
-      return l ? { estado: l.estado, atualizadoPor: l.atualizadoPor } : null;
-    },
-    async gravarEstado(unitId, automacao, estado, por) {
-      await prisma.unitAutomacao.create({ data: { unitId, automacao, estado, atualizadoPor: por } });
-    },
-    async apagarEstado(unitId, automacao) {
-      await prisma.unitAutomacao.delete({ where: { unitId_automacao: { unitId, automacao } } });
-    },
-    contarAvisos: (conta) => prisma.crmAviso.count({ where: { contaId: conta, chave: { startsWith: PREFIXO_DA_CHAVE } } }),
-    async criarAvisos(conta, avisos) {
-      const r = await prisma.crmAviso.createMany({
-        data: avisos.map((a) => ({
-          contaId: conta, caixaId: a.caixaId, conversaId: a.conversaId, atribuidoId: null, tipo: a.tipo, grupo: a.grupo, alcance: a.alcance, urgente: a.urgente,
-          titulo: a.titulo, texto: a.texto, contatoNome: a.contatoNome, chave: a.chave, ocorridoEm: a.ocorridoEm,
-        })),
-        skipDuplicates: true,
-      });
-      return r.count;
-    },
-    async apagarAvisos(conta) {
-      return (await prisma.crmAviso.deleteMany({ where: { contaId: conta, chave: { startsWith: PREFIXO_DA_CHAVE } } })).count;
-    },
-  };
-}
 
 /** A porta do Chatwoot: a conta da unidade de demonstração, pela API; confere a conta antes de qualquer coisa. */
 async function portaDoChatwoot(slug: string): Promise<PortaDaSemente> {
@@ -91,7 +52,7 @@ async function main(): Promise<void> {
   // a unidade na conta 2: pelo slug novo ou, antes da persona, pelo antigo (só para o token do Chatwoot da conta)
   const slugDoToken = demoCarregada ? SLUG_DA_DEMO : 'clinica-demonstracao';
   const chat = await portaDoChatwoot(slugDoToken);
-  const r = await prepararTreino(bancoDoAgente(), chat, { aplicar: APLICAR, desfazer: DESFAZER, demoCarregada, dizer: (l) => console.log(l) });
+  const r = await prepararTreino(bancoDoTreino(prisma as unknown as DbDoTreino), chat, { aplicar: APLICAR, desfazer: DESFAZER, demoCarregada, dizer: (l) => console.log(l) });
   if (r.bloqueios.length) process.exitCode = APLICAR ? 3 : 0;
 }
 

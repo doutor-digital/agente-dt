@@ -38,7 +38,7 @@ test('a clínica de demonstração fica DESLIGADA (não «seco») na demora, na 
   U.aplicarConfigs([U.SEMENTE_PARAUAPEBAS, { ...base, slug: 'demo-hortolandia', dadosModelos: { ...dados, demo: true } }, { ...base, slug: 'outra-conta-2', contaId: 9, prefixoModelos: 'outr_', caixas: [{ id: 99, tipo: 'cloud' as const }], dadosModelos: dados }]);
   try {
     const env = { CHATWOOT_DEMORA_SLUGS: '*', CHATWOOT_DEMORA_EQUIPE_SLUGS: '*', CHATWOOT_AVISO_MENCAO_SLUGS: '*' };
-    for (const slug of ['clinica-demonstracao', 'demo-hortolandia']) {
+    for (const slug of ['clinica-demonstracao', 'demo-hortolandia', 'demo-sem-configuracao']) {
       assert.equal(modoDaDemora(slug, env), 'desligado', slug);
       assert.equal(modoDaDemoraEquipe(slug, env), 'desligado', slug);
       assert.equal(modoDaMencao(slug, env), 'desligado', slug);

@@ -4,13 +4,14 @@
  * (O Resgate fica de fora: precisa escrever no Caixa e é decisão à parte.)
  *
  * NADA aqui toca a conta 1, o Kommo, a Meta nem a franquia de verdade. O que o preparo faz, em ordem (cada passo se desfaz):
- *  1. a unidade de demonstração passa a ATIVA (`units.is_active`): Tarefas e 📅 respondem 404 com a unidade inativa;
+ *  1. a unidade de demonstração passa a ATIVA (`units.is_active`): Tarefas e 📅 respondem 404 com a unidade inativa. O desfazer só a desativa se FOI este preparo que a ativou (a marca
+ *     fica no autor da linha da chave do passo 2);
  *  2. a chave `chatwoot-cadastrar-agendar` da unidade vira «ligado» (sem linha na tela de automações ela é «desligado» e o 📅 não aparece). A franquia da unidade de demonstração é a de MENTIRA
  *     (`agenda-demo.ts`): só vale com `demo: true` já carregado no servidor, por isso sem a persona aplicada o preparo RECUSA gravar;
- *  3. 3 conversas de teste na caixa 6, com telefone fictício (DDD 00, que não existe), marcadas como semente (`demo-semente`: o servidor ignora os eventos delas e as varreduras de fundo as pulam):
- *     uma para a faixa verde, uma com mensagem de saída marcada como FALHA (motivo 130472) e uma já pausada (faixa laranja). Mensagem só é escrita com o `webhook_url` da caixa VAZIO (senão a
+ *  3. 4 conversas de teste na caixa 6, com telefone fictício (DDD 00, que não existe), marcadas como semente (`demo-semente`: o servidor ignora os eventos delas e as varreduras de fundo as pulam):
+ *     uma para a faixa verde, uma com mensagem de saída marcada como FALHA (motivo 130472), uma já pausada (faixa laranja) e uma que a Sofia passou para a equipe e veio de anúncio (faixa cinza). Mensagem só é escrita com o `webhook_url` da caixa VAZIO (senão a
  *     Evolution entregaria);
- *  4. 4 avisos de teste no sino, com chave `treino:…`, gerados pela MESMA regra do sino (`detectar`), para a tela ter o que mostrar sem esperar a varredura.
+ *  4. 4 avisos de teste no sino, com chave FIXA `treino:<tipo>:<conversa>`, gerados pela MESMA regra do sino (`detectar`), para a tela ter o que mostrar sem esperar a varredura.
  * Quem coloca o usuário 20 na conta 2 e na caixa 6 é o `ops/preparar-treino-conta2-joao.sh` (Rails, mesmo padrão dos outros logins). A chave `CRM_AVISOS_CONTAS=2` fica no `.env`, não aqui.
  *
  * Tudo é por PORTAS (banco e Chatwoot), para o teste usar o falso. Simula por padrão; só `aplicar` grava. `desfazer` apaga SÓ o que este preparo criou.
@@ -28,6 +29,11 @@ export const SLUG_ANTIGO_DA_DEMO = 'clinica-demonstracao';
 export const AUTOMACAO_DO_AGENDAR = 'chatwoot-cadastrar-agendar';
 /** Quem gravou o estado da automação: é por isto que o desfazer sabe que a linha é nossa. */
 export const AUTOR_DO_PREPARO = 'preparar-treino-conta2';
+/**
+ * Quando foi ESTE preparo que ativou a unidade, a linha da chave do 📅 leva este autor (a marca do «antes»): é o que deixa o desfazer saber que pode desativá-la. Unidade que já estava
+ * ativa (ou que alguém ativou) nunca é desativada pelo desfazer.
+ */
+export const AUTOR_QUE_ATIVOU = 'preparar-treino-conta2:ativou-a-unidade';
 export const PREFIXO_DA_CHAVE = 'treino:';
 export const ERRO_DE_TESTE = "130472: User's number is part of an experiment";
 export const FUSO_DO_TREINO = 'America/Sao_Paulo';
@@ -55,6 +61,14 @@ export const CONVERSAS_DE_TESTE: readonly ConversaDeTeste[] = [
     falha: ERRO_DE_TESTE,
   },
   { n: 3, nome: 'Paciente Treino Três', telefone: '+5500900000003', etiquetas: ['ia-pausada'], mensagens: [['p', 'Já estou sendo atendido pela equipe (conversa de teste).']] },
+  // a Sofia passou para a equipe (faixa cinza) e veio de anúncio: é a conversa dos avisos «Sofia passou» e «lead de anúncio», que só valem com estas duas etiquetas
+  {
+    n: 4,
+    nome: 'Paciente Treino Quatro',
+    telefone: '+5500900000004',
+    etiquetas: ['esperando-humano', 'anuncio'],
+    mensagens: [['p', 'Vi o anúncio e quero falar com uma pessoa (conversa de teste).']],
+  },
 ];
 
 export const identificadorDoTeste = (n: number): string => `${PREFIXO_DO_IDENTIFICADOR}treino-${n}`;
@@ -121,36 +135,44 @@ function contatoCriado(r: any): { id: number; sourceId: string | null } {
   return { id: Number(c?.id), sourceId: typeof ci?.source_id === 'string' ? ci.source_id : null };
 }
 
-/** Os 4 avisos de teste, pela MESMA regra do sino (`detectar`), sobre conversas inventadas. `conv` = o id da conversa de teste de cada um (null enquanto ainda não existe). */
+/**
+ * Os 4 avisos de teste, pela MESMA regra do sino (`detectar`), sobre as conversas de teste. `conv` = o id real de cada conversa de teste (null enquanto ainda não existe).
+ * Cada aviso aponta para a conversa que de fato o justifica: a que falhou, a que tem `esperando-humano`, a que tem `anuncio`. A CHAVE é fixa por tipo e conversa
+ * (`treino:<tipo>:<conversa>`, nunca hora nem dia): rodar de novo, a qualquer hora, cai na mesma chave e não grava nada.
+ */
 export function avisosDeTeste(agora: Date, conv: Readonly<Record<number, number | null>>): { avisos: AvisoParaGravar[]; fora: string[] } {
   const agoraMs = agora.getTime();
   const seg = Math.floor(agoraMs / 1000);
   const dia = relogioNoFuso(agoraMs, FUSO_DO_TREINO).dia;
-  const base = (n: number, extra: Partial<ConversaVarrida>): ConversaVarrida => ({
-    id: conv[n] ?? 0, caixaId: CAIXA_DO_TREINO, status: 'open', canal: 'Channel::Api', criadaEmSeg: seg - 3600, atividadeEmSeg: seg - 30, esperandoDesdeSeg: null, etiquetas: [],
-    etapa: '', retomarEm: '', atribuidoId: null, contatoNome: CONVERSAS_DE_TESTE.find((c) => c.n === n)?.nome ?? null, ehGrupo: false, ultima: null, ...extra,
-  });
-  const fonte: ConversaVarrida[] = [
-    base(1, { esperandoDesdeSeg: seg - 12 * 60 }),
-    base(2, { ultima: { id: 1, tipo: 1, privada: false, falhou: true, semConfirmacao: false, criadaEmSeg: seg - 90, erro: ERRO_DE_TESTE } }),
-    base(3, { etiquetas: ['esperando-humano'] }),
-    base(1, { etiquetas: ['anuncio'], criadaEmSeg: seg - 120 }),
+  const daConversa = (n: number, extra: Partial<ConversaVarrida>): ConversaVarrida => {
+    const t = CONVERSAS_DE_TESTE.find((c) => c.n === n)!;
+    return {
+      id: conv[n] ?? 0, caixaId: CAIXA_DO_TREINO, status: 'open', canal: 'Channel::Api', criadaEmSeg: seg - 3600, atividadeEmSeg: seg - 30, esperandoDesdeSeg: null, etiquetas: [...t.etiquetas],
+      etapa: '', retomarEm: '', atribuidoId: null, contatoNome: t.nome, ehGrupo: false, ultima: null, ...extra,
+    };
+  };
+  const comFalha = CONVERSAS_DE_TESTE.find((c) => c.falha)!.n;
+  const comEsperandoHumano = CONVERSAS_DE_TESTE.find((c) => c.etiquetas.includes('esperando-humano'))!.n;
+  const comAnuncio = CONVERSAS_DE_TESTE.find((c) => c.etiquetas.includes('anuncio'))!.n;
+  const alvos: Array<{ tipo: string; nome: string; c: ConversaVarrida }> = [
+    { tipo: 'esperando', nome: 'paciente esperando', c: daConversa(1, { esperandoDesdeSeg: seg - 12 * 60 }) },
+    { tipo: 'nao_enviada', nome: 'mensagem não enviada', c: daConversa(comFalha, { ultima: { id: 1, tipo: 1, privada: false, falhou: true, semConfirmacao: false, criadaEmSeg: seg - 90, erro: ERRO_DE_TESTE } }) },
+    { tipo: 'sofia_passou', nome: 'Sofia passou', c: daConversa(comEsperandoHumano, {}) },
+    { tipo: 'lead_anuncio', nome: 'lead de anúncio', c: daConversa(comAnuncio, { criadaEmSeg: seg - 120 }) },
   ];
   const avisos: AvisoParaGravar[] = [];
   const fora: string[] = [];
-  const nomes = ['paciente esperando', 'mensagem não enviada', 'Sofia passou', 'lead de anúncio'];
-  const esperados = ['esperando', 'nao_enviada', 'sofia_passou', 'lead_anuncio'];
-  fonte.forEach((c, i) => {
-    const achado: NovoAviso | undefined = detectar(c, CONTA_DO_TREINO, agoraMs, FUSO_DO_TREINO).find((a) => a.tipo === esperados[i]);
+  for (const { tipo, nome, c } of alvos) {
+    const achado: NovoAviso | undefined = detectar(c, CONTA_DO_TREINO, agoraMs, FUSO_DO_TREINO).find((a) => a.tipo === tipo);
     if (!achado) {
-      fora.push(`${nomes[i]}: a regra do sino não gera agora (o «paciente esperando» só vale das 07h às 20h; hoje ${dia})`);
-      return;
+      fora.push(`${nome}: a regra do sino não gera agora (o «paciente esperando» só vale das 07h às 20h; hoje ${dia})`);
+      continue;
     }
     avisos.push({
       tipo: achado.tipo, grupo: achado.grupo, urgente: achado.urgente, alcance: achado.alcance, titulo: achado.titulo, texto: achado.texto, contatoNome: achado.contatoNome,
-      caixaId: achado.caixaId, conversaId: c.id > 0 ? c.id : null, chave: `${PREFIXO_DA_CHAVE}${achado.chave}`, ocorridoEm: achado.ocorridoEm,
+      caixaId: achado.caixaId, conversaId: c.id > 0 ? c.id : null, chave: `${PREFIXO_DA_CHAVE}${tipo}:${c.id}`, ocorridoEm: achado.ocorridoEm,
     });
-  });
+  }
   return { avisos, fora };
 }
 
@@ -187,30 +209,39 @@ export async function prepararTreino(banco: BancoDoTreino, chat: PortaDaSemente,
   dizer(`caixa ${CAIXA_DO_TREINO}: canal API · webhook ${pontePronta ? 'PREENCHIDO (não escrevo mensagem nem crio conversa)' : 'vazio (nada sai para paciente)'}`);
 
   // ── 1 e 2: a unidade (ativa) e a chave do 📅 ──────────────────────────────────────────────────────
+  // A linha da chave carrega a marca do «antes»: com o autor AUTOR_QUE_ATIVOU o desfazer sabe que foi este preparo que ativou a unidade (e só então a desativa).
   const gravado = await banco.estadoDaAutomacao(unit.id, AUTOMACAO_DO_AGENDAR);
+  const nosso = gravado?.atualizadoPor === AUTOR_DO_PREPARO || gravado?.atualizadoPor === AUTOR_QUE_ATIVOU;
   if (o.desfazer) {
-    if (unit.ativa) {
-      dizer(`${o.aplicar ? 'DESFEZ' : 'DESFARIA'}: unidade ${unit.slug} volta a INATIVA (como a persona a grava)`);
-      if (o.aplicar) await banco.definirAtiva(unit.id, false);
-    } else dizer('unidade: já está inativa');
-    if (gravado && gravado.atualizadoPor === AUTOR_DO_PREPARO) {
+    if (gravado?.atualizadoPor === AUTOR_QUE_ATIVOU) {
+      if (unit.ativa) {
+        dizer(`${o.aplicar ? 'DESFEZ' : 'DESFARIA'}: unidade ${unit.slug} volta a INATIVA (foi este preparo que a ativou)`);
+        if (o.aplicar) await banco.definirAtiva(unit.id, false);
+      } else dizer('unidade: já está inativa');
+    } else dizer(`unidade: ${unit.ativa ? 'segue ATIVA: não foi este preparo que a ativou (ou já estava ativa); desative à mão se quiser' : 'já está inativa'}`);
+    if (gravado && nosso) {
       dizer(`${o.aplicar ? 'DESFEZ' : 'DESFARIA'}: a chave ${AUTOMACAO_DO_AGENDAR} (estava «${gravado.estado}», gravada por este preparo) é apagada`);
       if (o.aplicar) await banco.apagarEstado(unit.id, AUTOMACAO_DO_AGENDAR);
     } else dizer(`chave ${AUTOMACAO_DO_AGENDAR}: ${gravado ? `existe («${gravado.estado}») e NÃO é deste preparo: não mexo` : 'não existe: nada a desfazer'}`);
   } else {
-    if (unit.ativa) dizer('unidade: já está ativa');
-    else {
-      dizer(`${quem}: unidade ${unit.slug} passa a ATIVA (Tarefas e 📅 respondem 404 com ela inativa)`);
-      if (o.aplicar) await banco.definirAtiva(unit.id, true);
-    }
+    const vaiAtivar = !unit.ativa;
+    // a marca vai ANTES de ativar: se parar no meio, sobra uma marca sem efeito, nunca uma ativação sem marca
     if (!gravado) {
-      dizer(`${quem}: chave ${AUTOMACAO_DO_AGENDAR} = ligado (hoje sem linha: «desligado»)`);
-      if (o.aplicar) await banco.gravarEstado(unit.id, AUTOMACAO_DO_AGENDAR, 'ligado', AUTOR_DO_PREPARO);
-    } else if (gravado.estado === 'ligado') dizer(`chave ${AUTOMACAO_DO_AGENDAR}: já está ligado`);
+      dizer(`${quem}: chave ${AUTOMACAO_DO_AGENDAR} = ligado (hoje sem linha: «desligado»)${vaiAtivar ? ' · com a marca «este preparo ativou a unidade»' : ''}`);
+      if (o.aplicar) await banco.gravarEstado(unit.id, AUTOMACAO_DO_AGENDAR, 'ligado', vaiAtivar ? AUTOR_QUE_ATIVOU : AUTOR_DO_PREPARO);
+    } else if (gravado.estado === 'ligado') dizer(`chave ${AUTOMACAO_DO_AGENDAR}: já está ligado${nosso ? ' (deste preparo)' : ''}`);
     else {
       const b = `a chave ${AUTOMACAO_DO_AGENDAR} já existe como «${gravado.estado}» (de outra mão): não sobrescrevo, o 📅 não vai aparecer até alguém decidir`;
       rel.bloqueios.push(b);
       dizer(`BLOQUEIO: ${b}`);
+    }
+    if (!vaiAtivar) dizer('unidade: já está ativa');
+    else {
+      dizer(`${quem}: unidade ${unit.slug} passa a ATIVA (Tarefas e 📅 respondem 404 com ela inativa)`);
+      if (!gravado || nosso) {
+        /* a marca já foi gravada acima (ou é nossa de uma rodada anterior) */
+      } else dizer('ATENÇÃO: a chave do 📅 é de outra mão, então não consigo marcar que fui eu: o desfazer NÃO vai desativar a unidade');
+      if (o.aplicar) await banco.definirAtiva(unit.id, true);
     }
   }
 
@@ -321,7 +352,7 @@ export async function prepararTreino(banco: BancoDoTreino, chat: PortaDaSemente,
     dizer(`avisos do sino «${PREFIXO_DA_CHAVE}…» na conta ${CONTA_DO_TREINO}: antes ${antes}; ${quem} gravar ${prontos.length} (tipos: ${prontos.map((a) => a.tipo).join(', ') || 'nenhum'})`);
     if (o.aplicar && prontos.length) {
       const feitos = await banco.criarAvisos(CONTA_DO_TREINO, prontos);
-      dizer(`gravados ${feitos} (repetir não duplica: a chave é única por conta)`);
+      dizer(`gravados ${feitos} (a chave é fixa por tipo e conversa: repetir, a qualquer hora, não grava de novo)`);
     }
     if (o.aplicar && avisos.length !== prontos.length) dizer('alguns avisos ficaram sem conversa de teste (a caixa tem webhook?): não gravei os que apontariam para uma conversa que não existe');
   }

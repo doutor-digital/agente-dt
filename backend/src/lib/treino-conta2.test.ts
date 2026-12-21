@@ -171,14 +171,14 @@ test('recusa conta que não é a 2 e caixa que não é API', async () => {
   await assert.rejects(() => T.prepararTreino(bancoFalso().banco, chatFalso({ canal: 'Channel::Whatsapp' }).chat, { aplicar: false, desfazer: false, demoCarregada: true }), /não é um canal API/);
 });
 
-test('aplicar: ativa a unidade, liga a chave do 📅, cria 3 conversas de teste marcadas como semente, com telefone fictício e a falha marcada', async () => {
+test('aplicar: ativa a unidade, liga a chave do 📅, cria 4 conversas de teste marcadas como semente, com telefone fictício e a falha marcada', async () => {
   const { s, banco } = bancoFalso();
   const { e, chat } = chatFalso();
   const r = await T.prepararTreino(banco, chat, { aplicar: true, desfazer: false, demoCarregada: true, agora: AGORA });
   assert.equal(s.ativa, true);
-  assert.deepEqual(s.estado, { estado: 'ligado', atualizadoPor: T.AUTOR_DO_PREPARO });
-  assert.equal(e.contatos.length, 3);
-  assert.equal(e.conversas.length, 3);
+  assert.deepEqual(s.estado, { estado: 'ligado', atualizadoPor: T.AUTOR_QUE_ATIVOU });
+  assert.equal(e.contatos.length, 4);
+  assert.equal(e.conversas.length, 4);
   for (const c of e.contatos) {
     assert.match(c.phone_number, /^\+5500\d+$/, 'DDD 00 não existe');
     assert.equal(c.custom_attributes.demo_semente, true);
@@ -202,6 +202,16 @@ test('aplicar: ativa a unidade, liga a chave do 📅, cria 3 conversas de teste 
   assert.equal(s.avisos.length, 4);
   assert.ok(s.avisos.every((a) => a.chave.startsWith('treino:') && a.alcance === 'equipe' && a.caixaId === 6 && a.conversaId !== null));
   assert.deepEqual(new Set(s.avisos.map((a) => a.tipo)), new Set(['esperando', 'nao_enviada', 'sofia_passou', 'lead_anuncio']));
+  // cada aviso aponta para a conversa que de fato o justifica
+  const conv = (n: number): number => e.conversas.find((c) => c.contato === e.contatos.find((x) => x.identifier === T.identificadorDoTeste(n))!.id)!.id;
+  const de = (tipo: string) => s.avisos.find((a) => a.tipo === tipo)!.conversaId;
+  assert.equal(de('esperando'), conv(1));
+  assert.equal(de('nao_enviada'), conv(2), 'a que tem a mensagem que falhou');
+  assert.equal(de('sofia_passou'), conv(4), 'a que tem «esperando-humano»');
+  assert.equal(de('lead_anuncio'), conv(4), 'a que tem «anuncio»');
+  assert.ok(e.conversas.find((c) => c.id === conv(4))!.etiquetas.includes('esperando-humano'));
+  assert.ok(e.conversas.find((c) => c.id === conv(4))!.etiquetas.includes('anuncio'));
+  assert.deepEqual(s.avisos.map((a) => a.chave).sort(), [`treino:esperando:${conv(1)}`, `treino:lead_anuncio:${conv(4)}`, `treino:nao_enviada:${conv(2)}`, `treino:sofia_passou:${conv(4)}`].sort());
   assert.match(s.avisos.find((a) => a.tipo === 'nao_enviada')!.texto, /Meta|marketing|experimento/i);
   assert.equal(r.bloqueios.length, 0);
   assert.ok(r.linhas.some((l) => /CRM_AVISOS_CONTAS=2/.test(l)));
@@ -218,7 +228,7 @@ test('idempotente: rodar de novo não cria contato, conversa, mensagem nem aviso
   assert.deepEqual({ c: e.contatos.length, v: e.conversas.length, m: e.mensagens.length, a: s.avisos.length }, antes);
   assert.equal(e.escritas.length, escritasChat, 'nenhuma escrita nova no Chatwoot');
   assert.deepEqual(s.escritas, ['avisos:0'], 'só a tentativa de avisos, que a chave única barra');
-  assert.ok(r.linhas.filter((l) => /já existe/.test(l)).length === 3);
+  assert.ok(r.linhas.filter((l) => /já existe/.test(l)).length === 4);
 });
 
 test('caixa com webhook preenchido (Evolution ligada): NÃO cria conversa nem mensagem', async () => {
@@ -234,7 +244,7 @@ test('o Chatwoot recusa marcar a falha: segue, avisa o bloqueio e não derruba o
   const { banco } = bancoFalso();
   const { e, chat } = chatFalso({ patchFalha: true });
   const r = await T.prepararTreino(banco, chat, { aplicar: true, desfazer: false, demoCarregada: true, agora: AGORA });
-  assert.equal(e.conversas.length, 3);
+  assert.equal(e.conversas.length, 4);
   assert.ok(r.bloqueios.some((b) => /recusou marcar a mensagem como falha/.test(b)));
 });
 
@@ -251,6 +261,7 @@ test('«paciente esperando» fora do expediente não é inventado: a regra do si
   assert.equal(avisos.some((a) => a.tipo === 'esperando'), false);
   assert.equal(fora.length, 1);
   assert.equal(avisos.length, 3);
+  assert.ok(avisos.every((a) => /^treino:[a-z_]+:\d+$/.test(a.chave)));
 });
 
 test('desfazer: apaga só o que o preparo criou (contatos treino, avisos treino:, chave gravada por ele) e volta a unidade a inativa', async () => {
@@ -261,7 +272,7 @@ test('desfazer: apaga só o que o preparo criou (contatos treino, avisos treino:
   e.contatos.push({ id: 900, identifier: 'demo-semente-07', custom_attributes: { demo_semente: true } });
   s.avisos.push({ ...s.avisos[0]!, chave: 'treino:x' });
   const seco = await T.prepararTreino(banco, chat, { aplicar: false, desfazer: true, demoCarregada: true, agora: AGORA });
-  assert.equal(e.contatos.length, 4, 'simular o desfazer não apaga');
+  assert.equal(e.contatos.length, 5, 'simular o desfazer não apaga');
   assert.ok(seco.linhas.some((l) => /APAGARIA/.test(l)));
   await T.prepararTreino(banco, chat, { aplicar: true, desfazer: true, demoCarregada: true, agora: AGORA });
   assert.deepEqual(e.contatos.map((c) => c.id), [900]);
@@ -275,10 +286,75 @@ test('desfazer não apaga a chave que outra pessoa gravou', async () => {
   const { s, banco } = bancoFalso({ ativa: true, estado: { estado: 'ligado', atualizadoPor: 'joao' } });
   await T.prepararTreino(banco, chatFalso().chat, { aplicar: true, desfazer: true, demoCarregada: true, agora: AGORA });
   assert.deepEqual(s.estado, { estado: 'ligado', atualizadoPor: 'joao' });
-  assert.equal(s.ativa, false);
+  assert.equal(s.ativa, true, 'a unidade ativa não é do preparo: o desfazer não a desativa');
 });
 
-test('as conversas de teste não têm telefone que exista: DDD 00 e só 3 delas', () => {
-  assert.equal(T.CONVERSAS_DE_TESTE.length, 3);
+test('as conversas de teste não têm telefone que exista: DDD 00', () => {
+  assert.equal(T.CONVERSAS_DE_TESTE.length, 4);
   for (const c of T.CONVERSAS_DE_TESTE) assert.match(c.telefone, /^\+5500\d{9}$/);
+});
+
+test('repetir o --aplicar em horários diferentes não grava NENHUM aviso novo (chave fixa por tipo e conversa)', async () => {
+  const { s, banco } = bancoFalso();
+  const { chat } = chatFalso();
+  await T.prepararTreino(banco, chat, { aplicar: true, desfazer: false, demoCarregada: true, agora: new Date('2026-12-21T15:00:00Z') });
+  const chaves = s.avisos.map((a) => a.chave).sort();
+  assert.equal(chaves.length, 4);
+  for (const h of ['2026-12-21T17:41:00Z', '2026-12-22T14:05:00Z', '2026-12-28T11:00:00Z']) {
+    await T.prepararTreino(banco, chat, { aplicar: true, desfazer: false, demoCarregada: true, agora: new Date(h) });
+    assert.deepEqual(s.avisos.map((a) => a.chave).sort(), chaves, `rodada de ${h}`);
+  }
+  assert.equal(s.avisos.length, 4);
+});
+
+test('primeira rodada à noite (sem o «paciente esperando») e segunda de dia: entra só o que faltava, uma vez, e uma terceira não grava nada', async () => {
+  const { s, banco } = bancoFalso();
+  const { chat } = chatFalso();
+  await T.prepararTreino(banco, chat, { aplicar: true, desfazer: false, demoCarregada: true, agora: new Date('2026-12-22T02:00:00Z') });
+  assert.equal(s.avisos.length, 3);
+  await T.prepararTreino(banco, chat, { aplicar: true, desfazer: false, demoCarregada: true, agora: new Date('2026-12-22T15:00:00Z') });
+  assert.equal(s.avisos.length, 4);
+  await T.prepararTreino(banco, chat, { aplicar: true, desfazer: false, demoCarregada: true, agora: new Date('2026-12-22T16:30:00Z') });
+  assert.equal(s.avisos.length, 4);
+});
+
+test('desfazer só desativa a unidade se FOI o preparo que a ativou (a marca do «antes» fica no autor da linha da chave)', async () => {
+  // 1) unidade inativa: o preparo ativa e marca; o desfazer desativa e apaga a linha
+  const a = bancoFalso({ ativa: false });
+  const ca = chatFalso();
+  await T.prepararTreino(a.banco, ca.chat, { aplicar: true, desfazer: false, demoCarregada: true, agora: AGORA });
+  assert.equal(a.s.ativa, true);
+  assert.equal(a.s.estado?.atualizadoPor, T.AUTOR_QUE_ATIVOU);
+  await T.prepararTreino(a.banco, ca.chat, { aplicar: true, desfazer: true, demoCarregada: true, agora: AGORA });
+  assert.equal(a.s.ativa, false);
+  assert.equal(a.s.estado, null);
+  // 2) unidade que JÁ estava ativa: o preparo não a marca como sua; o desfazer apaga a chave mas deixa a unidade ativa
+  const b = bancoFalso({ ativa: true });
+  const cb = chatFalso();
+  await T.prepararTreino(b.banco, cb.chat, { aplicar: true, desfazer: false, demoCarregada: true, agora: AGORA });
+  assert.equal(b.s.estado?.atualizadoPor, T.AUTOR_DO_PREPARO);
+  assert.ok(!b.s.escritas.includes('ativa:true'), 'não reativa o que já estava ativo');
+  await T.prepararTreino(b.banco, cb.chat, { aplicar: true, desfazer: true, demoCarregada: true, agora: AGORA });
+  assert.equal(b.s.ativa, true, 'ficou como estava antes');
+  assert.equal(b.s.estado, null);
+  assert.ok(!b.s.escritas.includes('ativa:false'));
+  // 3) a marca é gravada ANTES de ativar (se parar no meio, nunca sobra ativação sem marca)
+  const c = bancoFalso({ ativa: false });
+  await T.prepararTreino(c.banco, chatFalso().chat, { aplicar: true, desfazer: false, demoCarregada: true, agora: AGORA });
+  assert.ok(c.s.escritas.indexOf(`estado:${T.AUTOMACAO_DO_AGENDAR}:ligado`) < c.s.escritas.indexOf('ativa:true'));
+  // 4) a simulação do desfazer diz o que faria e não grava
+  const d = bancoFalso({ ativa: true, estado: { estado: 'ligado', atualizadoPor: T.AUTOR_QUE_ATIVOU } });
+  d.s.escritas.length = 0;
+  const r = await T.prepararTreino(d.banco, chatFalso().chat, { aplicar: false, desfazer: true, demoCarregada: true, agora: AGORA });
+  assert.deepEqual(d.s.escritas, []);
+  assert.ok(r.linhas.some((l) => /DESFARIA: unidade .* volta a INATIVA/.test(l)));
+});
+
+test('unidade ativada por outra mão e chave que não é nossa: o preparo avisa que o desfazer não vai desativá-la', async () => {
+  const { s, banco } = bancoFalso({ ativa: false, estado: { estado: 'ligado', atualizadoPor: 'joao' } });
+  const r = await T.prepararTreino(banco, chatFalso().chat, { aplicar: true, desfazer: false, demoCarregada: true, agora: AGORA });
+  assert.equal(s.ativa, true);
+  assert.ok(r.linhas.some((l) => /NÃO vai desativar a unidade/.test(l)));
+  await T.prepararTreino(banco, chatFalso().chat, { aplicar: true, desfazer: true, demoCarregada: true, agora: AGORA });
+  assert.equal(s.ativa, true);
 });
