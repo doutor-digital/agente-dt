@@ -207,13 +207,12 @@ test('esperandoNaConta: passado o PRAZO o pedido responde com o que já leu (par
   _esquecerEsperas();
   let leituras = 0;
   const conversas = [conv(1, { last_activity_at: seg(60), last_non_activity_message: msg(0, 60) }), conv(2, { last_activity_at: seg(60), last_non_activity_message: msg(0, 60) })];
-  const ler = async (id: number) => { leituras++; if (id === 2) await new Promise((r) => setTimeout(r, 150)); return [msg(1, 10)]; }; // a 2 demora (fila do freio)
-  const t0 = Date.now();
-  const a = await esperandoNaConta(1, conversas as never, { agoraMs: AGORA, robos: ROBOS, conectorEhSofia: false, ler, prazoMs: 30 });
-  assert.ok(Date.now() - t0 < 120, 'não esperou a leitura lenta');
+  let soltar!: () => void; const fila = new Promise<void>((r) => { soltar = r; });
+  const ler = async (id: number) => { leituras++; if (id === 2) await fila; return [msg(1, 10)]; }; // a 2 fica na fila do freio até eu soltar
+  const a = await esperandoNaConta(1, conversas as never, { agoraMs: AGORA, robos: ROBOS, conectorEhSofia: false, ler, prazoMs: 30 }); // sem o prazo isto nunca voltaria
   assert.equal(a.parcial, true);
   assert.deepEqual(a.itens.map((x) => x.id), [2], 'a 1 foi lida (a equipe respondeu); a 2 entra provisória (o paciente falou por último)');
-  await new Promise((r) => setTimeout(r, 200));
+  soltar(); await new Promise((r) => setTimeout(r, 20)); // a leitura em andamento termina e se guarda
   const b = await esperandoNaConta(1, conversas as never, { agoraMs: AGORA, robos: ROBOS, conectorEhSofia: false, ler, prazoMs: 30 });
   assert.equal(leituras, 2, 'a leitura que estava em andamento terminou e foi guardada: nada lido de novo');
   assert.equal(b.parcial, false); assert.deepEqual(b.itens, []);

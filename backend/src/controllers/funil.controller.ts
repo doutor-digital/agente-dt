@@ -420,8 +420,9 @@ export async function funilEsperandoHandler(req: Request, res: Response): Promis
       conectorEhSofia,
       ler: async (id) => {
         const nova = await pagina(id);
-        const primeiro = Number((nova[0] as { id?: unknown } | undefined)?.id);
-        if (!precisaDaPaginaAnterior(nova, { robos, conectorEhSofia }) || !Number.isInteger(primeiro) || primeiro <= 0) return nova;
+        // a página mais antiga: o menor id (o Chatwoot a devolve em ordem crescente, mas o cursor não depende disso)
+        const primeiro = Math.min(...nova.map((m) => Number((m as { id?: unknown })?.id)).filter((n) => Number.isInteger(n) && n > 0), Infinity);
+        if (!precisaDaPaginaAnterior(nova, { robos, conectorEhSofia }) || !Number.isFinite(primeiro)) return nova;
         return [...(await pagina(id, primeiro)), ...nova];
       },
     });
