@@ -2,7 +2,7 @@
  * ALARME DE NÚMERO CAÍDO (21/12/2026) — «alerta se o WhatsApp cair», a qualquer hora, com a clínica aberta ou fechada.
  *
  * Por que existe: em 18/12 18:41 o 0153 de Parauapebas (caixa 10, Kapso, coexistência) parou de entregar ao CRM e a Meta tirou o parceiro em 19/12 18:59. Ninguém do CRM soube por mais de 57 h:
- *  - o vigia de caixa (`caixa-vigia.ts`) só olha as caixas SEM lista de automações (`CAIXAS_REGUA`) e a caixa 10 TEM lista (régua e rotinas); em 12 dias avisou 43 vezes, todas da caixa 3 (morta);
+ *  - o vigia de caixa (`caixa-vigia.ts`) só olha as caixas SEM lista de automações (o mapa das caixas sem lista) e a caixa 10 TEM lista (régua e rotinas); em 12 dias avisou 43 vezes, todas da caixa 3 (morta);
  *  - o silêncio dele só conta no horário de atendimento, e a saúde do número no Kapso só acorda no horário (a queda foi sexta à noite e o fim de semana vem fechado);
  *  - o vigia de canais abriu `meta:…:status` e só o Telegram do João soube.
  *
@@ -584,8 +584,8 @@ export function startAlarmeDeNumero(ctx: ContextoChatwoot | null, env: NodeJS.Pr
     logger.info(`${ID_ALARME}: sem CHATWOOT_API_TOKEN/CHATWOOT_CONTA_ID — worker não sobe`);
     return;
   }
-  primeira = setTimeout(() => void varrerAlarme(ctx), 2 * 60_000);
-  timer = setInterval(() => void varrerAlarme(ctx), VARREDURA_MS);
+  primeira = setTimeout(() => void varrerAlarme(ctx, env), 2 * 60_000);
+  timer = setInterval(() => void varrerAlarme(ctx, env), VARREDURA_MS);
   logger.info(`${ID_ALARME}: worker iniciado`);
 }
 
