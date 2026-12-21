@@ -988,7 +988,7 @@ async function rodarSofiaDoChatwootNoTurno(p: PedidoDaSofia, deps: DepsDaRodada,
   });
   const travaFinal = comporTravas(trava, travaDaPromessa, travaDoValor);
   // O CARTÃO ANTES DA RODADA: o que o contato já tem (cidade, idade: o paciente que volta abre conversa nova com o cartão vazio) é copiado ao cartão da conversa (só campo vazio) e diz se a
-  // pergunta da cidade ainda cabe no prompt. Nunca derruba o turno. Modo seco só lê.
+  // pergunta da cidade ainda cabe no prompt (a continuação pedida pelo sistema não pergunta: roda em seco, só devolve texto e não tem como gravar a resposta). Nunca derruba o turno. Modo seco só lê.
   const { cidadeSabida } = await espelharDoContatoNaConversa({ chat: p.chat, conversa: p.conversa, contatoId: p.lida.contatoId ?? null, attrs: p.lida.attrs, gravar: p.modo === 'ligado' });
   let promptDoTurno = '';
   const r = await deps.rodarTeste(p.unit, p.falasDoModelo ?? p.falas, {
@@ -1030,7 +1030,7 @@ async function rodarSofiaDoChatwootNoTurno(p: PedidoDaSofia, deps: DepsDaRodada,
       ...(travaDoValor ? [ferramentaDoValor(p.unit)] : []),
     ],
     // o «VOLTOU a escrever… reconheça» é só da 1ª rodada (a conversa ainda em «Perdido»); em «Resgate» a Sofia já o acolheu e não repete
-    preambulo: preambuloDoChatwoot({ modo: p.modo, unitNome: p.unit.name, telefone: p.lida.telefone, resgate: valendo && resgate?.mover ? resgate : null, continuacao: p.continuacao, contexto: p.contexto, jaRespondido: p.jaRespondido, leituraDeAnexo: temLeituraDeAnexo(p.falas), cidadeSabida }) + (conduta ? regrasDeCondutaNoPreambulo() : ''),
+    preambulo: preambuloDoChatwoot({ modo: p.modo, unitNome: p.unit.name, telefone: p.lida.telefone, resgate: valendo && resgate?.mover ? resgate : null, continuacao: p.continuacao, contexto: p.contexto, jaRespondido: p.jaRespondido, leituraDeAnexo: temLeituraDeAnexo(p.falas), cidadeSabida: cidadeSabida || !!p.continuacao }) + (conduta ? regrasDeCondutaNoPreambulo() : ''),
     maxVoltas: 8,
     ...(p.coletor ? { coletor: p.coletor } : {}),
     // o trace do banco (só quando o rastro abriu): as chamadas ao modelo ficam em llm_calls ligadas ao turno; ausente = `trace_id` nulo, como sempre

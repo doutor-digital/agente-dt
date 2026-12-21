@@ -13,7 +13,7 @@
  *     (b) Cidade/idade no contato ficam escondidas da atendente no «modo WhatsApp» (contas 1 e 2): agora também vão ao cartão da conversa (`ESPELHO_NO_CARTAO`).
  *     (c) O Haiku da frente respondia sem chamar a ferramenta em 2 de 5 conversas em que o paciente contou a dor (3113, 3128): a orientação pede a chamada na mesma volta.
      (d) 21/12 (decisão do João, «só a cidade»): 0 de 20 pacientes diziam a cidade sozinhos, então a Sofia a PERGUNTA, uma vez e de forma natural (`ORIENTACAO_DA_CIDADE`); a idade segue só se o paciente contar.
-         O contato que já tem cidade/idade a passa ao cartão da conversa no começo da rodada (`espelharDoContatoNaConversa`: o paciente que volta), e «daqui mesmo» à pergunta que citou a cidade vale como lastro (`cidadeTemLastroNasFalas`).
+         O contato que já tem cidade/idade a passa ao cartão da conversa no começo da rodada (`espelharDoContatoNaConversa`: o paciente que volta), e «daqui mesmo» à pergunta que citou a cidade vale como lastro (`cidadeTemLastroNasFalas`: única lista de palavras desta peça, fechada e com a regra da casa — se for reprovada 2 vezes, apagar e perguntar «De qual cidade você é?»).
  *
  * Esta é a ÚNICA fonte dos critérios. Nada aqui reconhece fala do paciente por lista de palavras: os sinais são ESTRUTURAIS (agenda, ferramentas chamadas, etapa, quantas vezes ele escreveu)
  * e o julgamento de linguagem é do modelo, por ferramenta. O que o modelo traz é conferido contra o que o paciente escreveu (`nomeTemLastroNasFalas`: não reconhece, só impede invenção).
@@ -48,7 +48,7 @@ export const perguntaDaCidadeLigada = (env: NodeJS.ProcessEnv = process.env): bo
  * Ordem das regras da casa que ela respeita: preço depois da dor e valor primeiro na 2ª pergunta (`preco-depois-da-dor.ts`), uma pergunta por mensagem, sem lista, nada na 1ª mensagem.
  */
 export const ORIENTACAO_DA_CIDADE =
-  '- CIDADE (a ÚNICA exceção ao «sem perguntar só para preencher»; a idade segue só se ele contar): enquanto a cidade do paciente não estiver no cartão, no contexto nem na conversa, na PRIMEIRA vez que a conversa chegar a horário ou a endereço (ele pediu horário ou para marcar, ou é a hora de oferecê-lo) a sua mensagem é UMA pergunta de cidade, curta e natural, SEM horário nenhum (mesmo que ele peça para marcar): «Você é daqui de [cidade da clínica] mesmo ou de outra cidade?». Os horários vêm na mensagem seguinte, depois da resposta. Se ele pediu o valor, o valor vem primeiro, na mesma mensagem, e a pergunta da cidade a fecha. É a única pergunta da mensagem (nem «como posso te chamar» junto), nunca na 1ª mensagem e nunca em lista. Perguntou e ele não respondeu ou mudou de assunto: não repita. Se quem escreve é outra pessoa, pergunte onde o PACIENTE mora. Quando ele responder (mesmo só «daqui mesmo»: registre a cidade que você citou), chame registrar_dados_do_paciente (cidade) NA MESMA VOLTA; se for de fora, diga onde a clínica fica e pergunte se consegue vir.';
+  '- CIDADE (a ÚNICA exceção ao «sem perguntar só para preencher»; a idade segue só se ele contar): enquanto a cidade do paciente não estiver no cartão, no contexto nem na conversa, na PRIMEIRA vez que a conversa chegar a horário ou a endereço (ele pediu horário ou para marcar, ou é a hora de oferecê-lo) a sua mensagem é UMA pergunta de cidade, curta e natural, SEM horário nenhum (mesmo que ele peça para marcar): «Você é daqui de [cidade do endereço da clínica] mesmo ou de outra cidade?» (sem certeza de qual é a cidade da clínica, pergunte só «De qual cidade você é?»). Os horários vêm na mensagem seguinte, depois da resposta. Se ele pediu o valor, o valor vem primeiro, na mesma mensagem, e a pergunta da cidade a fecha. É a única pergunta da mensagem (nem «como posso te chamar» junto), nunca na 1ª mensagem e nunca em lista. Perguntou e ele não respondeu ou mudou de assunto: não repita. Se quem escreve é outra pessoa, pergunte onde o PACIENTE mora. Quando ele responder (mesmo só «daqui mesmo»: registre a cidade que você citou), chame registrar_dados_do_paciente (cidade) NA MESMA VOLTA; se for de fora, diga onde a clínica fica e pergunte se consegue vir.';
 
 // ── consulta de pé ─────────────────────────────────────────────────────────────────────────────────
 
@@ -235,16 +235,18 @@ export async function espelharDoContatoNaConversa(c: { chat: PortaDoChatwoot; co
   if (noCartao) return { cidadeSabida: true };
   const faltam = ESPELHO_NO_CARTAO.filter((k) => texto(c.attrs[k]) === '');
   if (!c.contatoId || !c.chat.atributosDoContato) return { cidadeSabida: noCartao };
+  let cidadeSabida = false;
   try {
     const contato = await c.chat.atributosDoContato(c.contatoId);
+    // calculada logo depois da leitura: se só a CÓPIA falhar abaixo, o contato tem a cidade e a Sofia não pode ser mandada a perguntá-la de novo
+    cidadeSabida = texto(contato.cidade) !== '' || texto(contato['kommo_cidade']) !== '';
     const escrever: Record<string, unknown> = {};
     for (const k of faltam) if (texto(contato[k]) !== '') escrever[k] = contato[k];
     if (c.gravar && Object.keys(escrever).length) await c.chat.gravarAtributos(c.conversa, escrever);
-    return { cidadeSabida: texto(contato.cidade) !== '' || texto(contato['kommo_cidade']) !== '' };
   } catch (err) {
     logger.warn({ err: String(err), conversa: c.conversa }, 'chatwoot-sofia: não consegui copiar cidade/idade do contato para o cartão da conversa');
-    return { cidadeSabida: false };
   }
+  return { cidadeSabida };
 }
 
 /** O que a Sofia pede à porta para cidade e idade, sem inventar formato: texto curto e número inteiro. */

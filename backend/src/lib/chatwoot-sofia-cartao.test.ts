@@ -607,6 +607,7 @@ test('a pergunta da cidade: a linha entra no preâmbulo, é a ÚNICA exceção a
   assert.ok(o.includes(ORIENTACAO_DA_CIDADE));
   assert.match(ORIENTACAO_DA_CIDADE, /ÚNICA exceção ao «sem perguntar só para preencher»; a idade segue só se ele contar/);
   assert.match(ORIENTACAO_DA_CIDADE, /PRIMEIRA vez que a conversa chegar a horário ou a endereço.*UMA pergunta de cidade, curta e natural, SEM horário nenhum \(mesmo que ele peça para marcar\)/);
+  assert.match(ORIENTACAO_DA_CIDADE, /cidade do endereço da clínica.*sem certeza de qual é a cidade da clínica, pergunte só «De qual cidade você é\?»/);
   assert.match(ORIENTACAO_DA_CIDADE, /Se ele pediu o valor, o valor vem primeiro, na mesma mensagem, e a pergunta da cidade a fecha/);
   assert.match(ORIENTACAO_DA_CIDADE, /única pergunta da mensagem.*nunca na 1ª mensagem e nunca em lista/);
   assert.match(ORIENTACAO_DA_CIDADE, /Perguntou e ele não respondeu ou mudou de assunto: não repita/);
@@ -728,11 +729,12 @@ test('espelho do contato: seco só lê; chave do cartão desligada não lê nem 
     throw new Error('Chatwoot 500');
   };
   assert.deepEqual(await espelharDoContatoNaConversa({ chat: quebra.chat, conversa: CONVERSA, contatoId: 555, attrs: {}, gravar: true }), { cidadeSabida: false });
+  // a leitura do contato funcionou e só a CÓPIA falhou: o contato tem a cidade, então a Sofia não é mandada a perguntá-la de novo
   const semGravar = chatFalso({ contato: { cidade: 'Marabá' } });
   semGravar.chat.gravarAtributos = async () => {
     throw new Error('Chatwoot 500');
   };
-  assert.deepEqual(await espelharDoContatoNaConversa({ chat: semGravar.chat, conversa: CONVERSA, contatoId: 555, attrs: {}, gravar: true }), { cidadeSabida: false });
+  assert.deepEqual(await espelharDoContatoNaConversa({ chat: semGravar.chat, conversa: CONVERSA, contatoId: 555, attrs: {}, gravar: true }), { cidadeSabida: true });
   // sem contato (conversa sem contato no Chatwoot): nada a fazer
   assert.deepEqual(await espelharDoContatoNaConversa({ chat: vazioSemContato(), conversa: CONVERSA, contatoId: null, attrs: {}, gravar: true }), { cidadeSabida: false });
 });
@@ -752,6 +754,9 @@ test('a rodada: contato com cidade → o cartão a recebe ANTES do modelo e o pr
   assert.equal(noCartao.chat.gravados.some((g) => 'cidade' in g), false);
   process.env.CHATWOOT_SOFIA_PERGUNTA_CIDADE = '0';
   await roda({ falas: ['oi', 'quero marcar'] });
+  assert.doesNotMatch(preambuloDaUltimaRodada, /- CIDADE/);
+  // a continuação pedida pelo sistema (régua, cutucada) nunca recebe a pergunta: roda em seco e não grava a resposta
+  await roda({ falas: ['oi', 'quero marcar'], continuacao: 'retome' });
   assert.doesNotMatch(preambuloDaUltimaRodada, /- CIDADE/);
   // modo seco: lê o contato (a pergunta some), mas não grava no cartão
   delete process.env.CHATWOOT_SOFIA_PERGUNTA_CIDADE;

@@ -102,7 +102,7 @@ const CONFIRMA_QUE_E_DAQUI: ReadonlySet<string> = new Set(['daqui', 'aqui', 'sim
 /**
  * LASTRO da CIDADE: a do lastro do nome (o paciente a escreveu) OU, quando a Sofia perguntou «você é daqui de CIDADE mesmo ou de outra cidade?» e ele respondeu só «daqui mesmo», a cidade que ELA
  * citou na pergunta. A confirmação é fechada de propósito (lista de palavras de quem confirma, sem outra palavra: «sim, mas venho de longe» NÃO passa) e exige «daqui»/«aqui»: um «sim» solto a uma
- * pergunta de «ou» não diz qual das duas. Só impede o palpite; não reconhece fala nem lê negação.
+ * pergunta de «ou» não diz qual das duas. É a ÚNICA lista de palavras de confirmação desta peça, e fecha para o lado seguro (a dúvida recusa; a Sofia segue sem gravar). Regra da casa: reprovada 2 vezes em revisão, APAGAR em vez de remendar e a Sofia pergunta «De qual cidade você é?» (o paciente escreve a cidade).
  */
 export function cidadeTemLastroNasFalas(cidade: string, falas: readonly FalaLida[]): boolean {
   if (nomeTemLastroNasFalas(cidade, falas)) return true;
