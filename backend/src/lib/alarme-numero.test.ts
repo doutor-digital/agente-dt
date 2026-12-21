@@ -1094,7 +1094,7 @@ test('21/12 — REPRODUÇÃO no ciclo (caixa 10): queda forte avisada às 10:36 
   assert.ok(resultados.includes('voltou'));
 });
 
-test('21/12 — silêncio explicado pela queda: episódio FORTE aberto ou FECHADO (avisado) com a janela por cima não abre o fraco; fechado muito antes da janela, ou nunca avisado, abre', async () => {
+test('21/12 — silêncio explicado pela queda: só o episódio FORTE ABERTO e avisado não deixa abrir o fraco; fechado (qualquer hora) ou nunca avisado, abre', async () => {
   const agora = SEG_16H46;
   const silencioPuro = (a: number) => serie(a, 8, (h, v) => (h >= SEM_MSG_DESDE ? 0 : v)); // sem mensagem na hora corrente: o ajuste (a) não ajuda
   const rodar = async (forte: { aberto: number; aviso: number | null; resolvido: number | null } | null, kapsoIlegivel = false) => {
@@ -1110,9 +1110,9 @@ test('21/12 — silêncio explicado pela queda: episódio FORTE aberto ou FECHAD
   };
   assert.equal((await rodar(null)).silencios, 1, 'controle: sem queda nenhuma, o silêncio de verdade avisa');
   const fechadoHa2h = await rodar({ aberto: agora - 30 * HORA, aviso: agora - 30 * HORA, resolvido: agora - 2 * HORA });
-  assert.equal(fechadoHa2h.silencios, 0, 'queda avisada e fechada há 2 h: o silêncio já foi explicado por ela');
+  assert.equal(fechadoHa2h.silencios, 1, 'queda FECHADA não explica o silêncio: depois do «voltou» o silêncio é novo e avisa');
   const fechadoHa5h = await rodar({ aberto: agora - 30 * HORA, aviso: agora - 30 * HORA, resolvido: agora - 5 * HORA });
-  assert.equal(fechadoHa5h.silencios, 0, 'fechada há menos de 6 h: a janela de 6 h ainda cobre a queda');
+  assert.equal(fechadoHa5h.silencios, 1, 'idem, fechada há 5 h');
   const aberto = await rodar({ aberto: agora - 30 * HORA, aviso: agora - 30 * HORA, resolvido: null });
   assert.equal(aberto.silencios, 0, 'queda aberta (não é novidade, já bloqueava)');
   const fechadoHa8h = await rodar({ aberto: agora - 30 * HORA, aviso: agora - 30 * HORA, resolvido: agora - 8 * HORA });
@@ -1274,4 +1274,61 @@ test('21/12 — a série em CACHE (até 10 min) não decide sozinha o silêncio:
   assert.equal((await ciclo(velha)).r, 'avisou', 'controle: a releitura também é silêncio, o aviso sai');
   const falhou = await ciclo(new Error('relatório 500'));
   assert.deepEqual({ r: falhou.r, e: falhou.enviados }, { r: 'ok', e: 0 }, 'não conseguiu confirmar com a série fresca: sem aviso');
+});
+
+test('revisão do sênior — queda avisada 08h, 1 mensagem às 09:05, Kapso de pé às 14h, «voltou» às 14h, depois nada: o silêncio avisa às 17:00 (a queda FECHADA não cala o silêncio por mais 4 h)', async () => {
+  const brtU = (h: number, min = 0) => Date.UTC(2026, 11, 21, h + 3, min); // 21/12 em BRT → UTC
+  const oitoH = brtU(8);
+  // 8/h até as 08h; a partir daí zero, menos 1 mensagem no balde das 09h
+  const dia = (agora: number) => serie(agora, 8, (h, a) => (h < oitoH ? a : h === brtU(9) ? 1 : 0));
+  const m = mundo({ agora: brtU(13, 50), serie: dia(brtU(13, 50)), saude: DESCONECTADO });
+  const chave = A.chaveDoEpisodio(10, 'forte');
+  await m.memoria.abrir(chave, new Date(oitoH), new Date(brtU(13, 45)));
+  await m.memoria.avisou(chave, new Date(oitoH), false);
+  const eventos: Array<{ quando: number; tipo: string }> = [];
+  let vistos = 0;
+  for (; m.c.agora <= brtU(18, 0); m.c.agora += 5 * 60_000) {
+    m.c.saude = m.c.agora < brtU(14, 0) ? DESCONECTADO : SAUDAVEL;
+    m.c.serie = dia(m.c.agora);
+    await A.cicloDoAlarme(m.deps, CAIXA);
+    for (; vistos < m.c.enviados.length; vistos++) eventos.push({ quando: m.c.agora, tipo: /Silêncio incomum/.test(m.c.enviados[vistos]!.texto) ? 'silencio' : /Voltou ao normal/.test(m.c.enviados[vistos]!.texto) ? 'voltou' : 'outro' });
+  }
+  const voltou = eventos.find((e) => e.tipo === 'voltou');
+  const silencio = eventos.find((e) => e.tipo === 'silencio');
+  assert.ok(voltou && voltou.quando >= brtU(14, 0) && voltou.quando <= brtU(14, 15), `o «voltou» sai logo depois das 14h (saiu ${voltou ? brt(voltou.quando) : 'nunca'})`);
+  assert.equal(silencio?.quando, brtU(17, 0), `o silêncio avisa às 17:00 BRT, não 4 h depois (avisou ${silencio ? brt(silencio.quando) : 'nunca'})`);
+  assert.deepEqual(eventos.map((e) => e.tipo), ['voltou', 'silencio']);
+});
+
+test('revisão do sênior — a lista do Kapso está presente mas a saúde não teve a vez (vez = false): o episódio aberto e nunca avisado NÃO fecha calado (o `leu` da queda é a SAÚDE, não «a lista veio»)', async () => {
+  const m = mundo({ saude: DESCONECTADO, envia: false });
+  await primeiraVarredura(m);
+  assert.equal(await A.cicloDoAlarme(m.deps, CAIXA), 'nao-saiu');
+  const chave = A.chaveDoEpisodio(10, 'forte');
+  m.c.vez = false; // não é a vez desta caixa ler a saúde; a lista (com o número CONNECTED) veio
+  for (let i = 0; i < 3; i++) {
+    m.c.agora += 5 * 60_000;
+    assert.notEqual(await A.cicloDoAlarme(m.deps, CAIXA), 'fechou-calado');
+  }
+  assert.equal(m.c.leiturasDeSaude, 2, 'a saúde não foi lida nas varreduras sem a vez');
+  assert.equal((await m.memoria.listar()).find((e) => e.chave === chave)!.resolvidoEm, null);
+});
+
+test('revisão do sênior — o aviso da queda SAIU mas o banco falhou ao marcar: a memória do processo diz que o João soube, e a queda aberta continua explicando o silêncio', async () => {
+  const m = mundo({ saude: DESCONECTADO, serie: serie(AGORA, 8, zeroDesde(ate(AGORA) - 8 * HORA)) });
+  const base = m.memoria;
+  (m.deps as unknown as { store: () => unknown }).store = () => ({ ...base, listar: () => base.listar(), abrir: base.abrir, visto: base.visto, fechar: base.fechar, avisou: async () => { throw new Error('banco fora'); } });
+  await A.cicloDoAlarme(m.deps, CAIXA); // 1ª leitura ruim: só anota
+  m.c.agora += 5 * 60_000;
+  await assert.rejects(A.cicloDoAlarme(m.deps, CAIXA)); // o «CAIU» sai, o banco falha ao marcar
+  assert.equal(m.c.enviados.filter((e) => /CAIU/.test(e.texto)).length, 1);
+  assert.equal((await base.listar()).find((e) => e.chave === A.chaveDoEpisodio(10, 'forte'))!.ultimoAvisoEm, null, 'o banco não guardou o aviso');
+  // a saúde some (sem a vez): sem sinal forte agora, o silêncio de 8 h está de pé — mas a queda ABERTA, que o João soube, o explica
+  m.c.vez = false;
+  m.c.saude = null;
+  for (let i = 0; i < 3; i++) {
+    m.c.agora += 5 * 60_000;
+    await A.cicloDoAlarme(m.deps, CAIXA).catch(() => undefined);
+  }
+  assert.equal(m.c.enviados.filter((e) => /Silêncio incomum/.test(e.texto)).length, 0);
 });

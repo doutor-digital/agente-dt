@@ -13,7 +13,7 @@
  *    em média pelo menos 20 (30 quando só há 1 semana comparável: caixa nova). Vale a qualquer hora (a noite se compara com a noite, o domingo com os domingos, feriado nacional e a noite de 24/12 e 31/12 ficam de fora) e só
  *    vale se continuar verdadeiro 1 h depois (um balde isolado não avisa). Caixa sem tráfego nos últimos 14 dias nunca dispara por silêncio: só pelo Kapso.
  *    NÃO é silêncio (21/12): mensagem de paciente que já entrou na hora CORRENTE (a janela são as 6 h cheias; a hora que ainda está enchendo fica de fora dela, mas desmente o silêncio), nem o silêncio que
- *    uma queda FORTE já avisada explica (episódio forte aberto, ou fechado com a janela por cima, ou seja há menos de ~6 h): o «voltou» da queda não é seguido de um «silêncio incomum» das mesmas horas.
+ *    uma queda FORTE já avisada e ainda ABERTA explica (a fechada não: depois do «voltou» o silêncio é novo).
  *
  * UMA VEZ POR QUEDA: um aviso quando começa; lembrete a cada 12 h (só sinal forte, só caixa com tráfego nos últimos 14 dias, nunca de 22h às 7h); UM «voltou» quando o Kapso mostra o número de pé
  * de novo E já entrou mensagem depois do começo da queda (caixa sem tráfego recente: basta o Kapso). Queda que pisca (menos de 10 min) não vira «voltou». O estado fica em `vigia_alertas`
@@ -395,18 +395,15 @@ export async function cicloDoAlarme(d: DepsDoAlarme, c: { caixa: number; slug: s
   const resultados: ResultadoDoAlarme[] = [];
   // DOIS episódios por caixa, independentes: a QUEDA (sinal forte) e o SILÊNCIO (sinal fraco). Um silêncio que depois ganha a confirmação do Kapso vira um 2º aviso («agora o Kapso diz que caiu»);
   // o silêncio nunca abre enquanto a queda forte está ativa ou aberta (seria o mesmo problema dito duas vezes).
-  // …nem enquanto a queda já avisada explica o silêncio: episódio FORTE aberto, ou fechado com a janela do silêncio por cima (fechado há menos de ~6 h). Depois do «voltou» as 6 h cheias ainda
-  // têm as horas em que o número estava caído; o silêncio delas já foi dito pela queda (21/12: «voltou» às 16:41, «silêncio incomum» às 16:46).
+  // …nem enquanto a queda já AVISADA e ainda ABERTA explica o silêncio. Queda FECHADA não explica nada: depois do «voltou» o silêncio é novo (o 21/12 «voltou 16:41 + silêncio 16:46» é a mensagem da hora
+  // corrente que o desmente, ver `decidirSilencio`; calar 6 h depois de um «voltou» escondia um silêncio de verdade).
   const forteAnterior = todos.find((e) => e.chave === chaveDoEpisodio(caixa, 'forte')) ?? null;
   const quedaExplicaOSilencio = (): boolean => {
-    if (!forteAnterior) return false;
+    if (!forteAnterior || forteAnterior.resolvidoEm !== null) return false;
     // só a queda que o João SOUBE explica um silêncio (o aviso pode ter saído com o banco falhando ao marcar: vale a memória do processo, como no laço abaixo). Queda aberta que nunca foi avisada
     // (fonte ilegível, Evolution fora) não cala o silêncio de ninguém: o silêncio é a única coisa que o João saberia.
     const avisadaEm = forteAnterior.ultimoAvisoEm?.getTime() ?? avisosEnviados.get(forteAnterior.chave) ?? null;
-    if (avisadaEm === null || avisadaEm < forteAnterior.abertoEm.getTime()) return false;
-    if (forteAnterior.resolvidoEm === null) return true;
-    const janelaDesde = (dec?.desde ?? Math.floor(agora / HORA_MS) * HORA_MS - HORAS_DA_JANELA * HORA_MS);
-    return forteAnterior.resolvidoEm.getTime() > janelaDesde;
+    return avisadaEm !== null && avisadaEm >= forteAnterior.abertoEm.getTime();
   };
   for (const tipo of ['forte', 'fraco'] as const) {
     const chave = chaveDoEpisodio(caixa, tipo);
