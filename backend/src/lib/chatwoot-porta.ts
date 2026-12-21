@@ -70,9 +70,10 @@ export interface PortaDoChatwoot {
   salvarNomeDoContato?(contatoId: number, nome: string, provisorio: (nomeAtual: string) => boolean): Promise<'gravado' | 'ja-tem-nome'>;
   /**
    * Grava atributos de CONTATO (cidade, idade…): relê o contato e só grava o que MUDA (o Chatwoot mescla `custom_attributes` no PUT do contato); com `soSeVazio` só grava a chave que o contato
-   * ainda NÃO tem (o que a equipe digitou fica). Opcional: portas que não sabem não gravam. Devolve as chaves que de fato foram gravadas.
+   * ainda NÃO tem (o que a equipe digitou fica). Opcional: portas que não sabem não gravam. Devolve as chaves que de fato foram gravadas (`gravados`) e os atributos que o contato
+   * tinha ANTES da gravação (`contato`: a leitura que a porta já fez, para quem precisa do valor antigo não repetir o GET).
    */
-  gravarAtributosDoContato?(contatoId: number, parcial: Record<string, unknown>, o?: { soSeVazio?: boolean }): Promise<string[]>;
+  gravarAtributosDoContato?(contatoId: number, parcial: Record<string, unknown>, o?: { soSeVazio?: boolean }): Promise<{ gravados: string[]; contato: Record<string, unknown> }>;
   /** Os atributos personalizados que o contato tem AGORA (só leitura; o espelho de cidade/idade no cartão usa o valor que o contato já tinha). Opcional. */
   atributosDoContato?(contatoId: number): Promise<Record<string, unknown>>;
   /** Nota PRIVADA. `marca` vai em content_attributes (ex.: a transcrição leva o id do áudio a que pertence). */
@@ -167,10 +168,10 @@ export function portaDoChatwoot(ctx: ContextoChatwoot): PortaDoChatwoot {
       const atual = r?.payload?.custom_attributes ?? r?.custom_attributes ?? {};
       const vazio = (v: unknown): boolean => v === undefined || v === null || (typeof v === 'string' && v.trim() === '');
       const mudou = Object.entries(parcial).filter(([k, v]) => (o.soSeVazio ? vazio(atual[k]) : JSON.stringify(atual[k] ?? null) !== JSON.stringify(v ?? null)));
-      if (!mudou.length) return [];
+      if (!mudou.length) return { gravados: [], contato: atual };
       // o Chatwoot MESCLA custom_attributes no PUT do contato (contacts_controller#contact_custom_attributes): só o que mudou vai
       await chamar(ctx, 'PUT', `contacts/${contatoId}`, { corpo: { custom_attributes: Object.fromEntries(mudou) } });
-      return mudou.map(([k]) => k);
+      return { gravados: mudou.map(([k]) => k), contato: atual };
     },
     adicionarEtiquetas: (id, etiquetas) => mudarEtiquetas(ctx, id, etiquetas),
     removerEtiquetas: (id, etiquetas) => mudarEtiquetas(ctx, id, [], etiquetas),

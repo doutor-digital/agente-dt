@@ -96,6 +96,29 @@ export function nomeTemLastroNasFalas(nome: string, falas: readonly FalaLida[]):
   return alvo.every((p) => doPaciente.has(p));
 }
 
+/** Palavras de quem CONFIRMA «sou daqui» sem dizer a cidade; precisa de uma das duas primeiras e de mais nada fora desta lista. */
+const CONFIRMA_QUE_E_DAQUI: ReadonlySet<string> = new Set(['daqui', 'aqui', 'sim', 'sou', 'moro', 'mesmo', 'mesma', 'eu', 'e', 'isso', 'claro', 'pois', 'ta', 'ok', 'ne', 'ss', 'uhum']);
+
+/**
+ * LASTRO da CIDADE: a do lastro do nome (o paciente a escreveu) OU, quando a Sofia perguntou «você é daqui de CIDADE mesmo ou de outra cidade?» e ele respondeu só «daqui mesmo», a cidade que ELA
+ * citou na pergunta. A confirmação é fechada de propósito (lista de palavras de quem confirma, sem outra palavra: «sim, mas venho de longe» NÃO passa) e exige «daqui»/«aqui»: um «sim» solto a uma
+ * pergunta de «ou» não diz qual das duas. Só impede o palpite; não reconhece fala nem lê negação.
+ */
+export function cidadeTemLastroNasFalas(cidade: string, falas: readonly FalaLida[]): boolean {
+  if (nomeTemLastroNasFalas(cidade, falas)) return true;
+  const alvo = palavrasDe(cidade).filter((p) => !PARTICULAS.has(p) && p.length >= 2);
+  if (!alvo.length) return false;
+  let fim = falas.length;
+  while (fim > 0 && falas[fim - 1].role === 'user') fim--;
+  const resposta = falas.slice(fim);
+  const pergunta = falas[fim - 1];
+  if (!resposta.length || !pergunta || pergunta.role !== 'assistant' || !pergunta.content.includes('?')) return false;
+  const citadas = new Set(palavrasDe(pergunta.content));
+  if (!alvo.every((p) => citadas.has(p))) return false;
+  const palavras = resposta.flatMap((f) => palavrasDe(f.digitado ?? f.content ?? ''));
+  return palavras.length > 0 && palavras.length <= 6 && palavras.every((w) => CONFIRMA_QUE_E_DAQUI.has(w)) && (palavras.includes('daqui') || palavras.includes('aqui'));
+}
+
 /** O número (idade) aparece como número inteiro numa fala do paciente («tenho 45», «45 anos»)? */
 export function numeroTemLastroNasFalas(n: number, falas: readonly FalaLida[]): boolean {
   const alvo = String(n);
