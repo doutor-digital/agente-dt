@@ -162,7 +162,7 @@ export const motivoDaLista = (motivo: string | undefined, lista: readonly string
 export function orientacaoDoCartao(env: NodeJS.ProcessEnv = process.env): string {
   if (!camposDoCartaoLigado(env)) return '';
   const linhas = [
-    '- CARTÃO (sem avisar o paciente e sem perguntar só para preencher): quando o paciente contar a cidade, a idade ou a queixa, chame registrar_dados_do_paciente NA MESMA VOLTA em que responde, já na primeira vez que ele descrever o que sente (não deixe para a próxima mensagem; a queixa em até 12 palavras, como «dor lombar há 2 meses»). Quando o paciente disser o nome (ou quem escreve disser o nome do paciente), chame registrar_nome_do_paciente; se quem escreve é outra pessoa (mãe, filho, esposa), o nome é o do PACIENTE, não o de quem escreve (quem_escreve = outra_pessoa; o sistema só deixa uma nota para a equipe, o contato não muda). Nunca invente nem complete um nome.',
+    '- CARTÃO (sem avisar o paciente e sem perguntar só para preencher): quando o paciente contar a cidade, a idade ou a queixa, chame registrar_dados_do_paciente NA MESMA VOLTA em que responde, assim que ele disser ONDE dói ou o diagnóstico (não deixe para a próxima mensagem; a queixa em até 12 palavras, como «dor lombar há 2 meses»; não registre queixa vaga, só «dor»: a queixa gravada não é trocada depois). Quando o paciente disser o nome (ou quem escreve disser o nome do paciente), chame registrar_nome_do_paciente; se quem escreve é outra pessoa (mãe, filho, esposa), o nome é o do PACIENTE, não o de quem escreve (quem_escreve = outra_pessoa; o sistema só deixa uma nota para a equipe, o contato não muda). Nunca invente nem complete um nome.',
     '- QUALIFICAÇÃO: o sistema já marca Quente/Morno sozinho pelo que aconteceu na conversa; chame registrar_qualificacao só quando o seu julgamento for diferente (por exemplo, o paciente disse que não tem interesse agora = Frio). Quem tem consulta marcada é Quente.',
     retornoDaSofiaLigado(env)
       ? '- PACIENTE QUE ADIOU («só em janeiro», «daqui uns 90 dias», «depois das festas») e não tem consulta marcada: mover_etapa «Frio» com o motivo_nao_agendamento mais próximo da lista, retomar_em = a data de volta (AAAA-MM-DD, depois de hoje) e motivo_espera (da lista de esperas: um motivo específico SÓ se o paciente disse isso, porque a mensagem da régua afirma a ele «você me disse que…»; senão, ou na dúvida, «Outro», que não manda mensagem). Não prometa ao paciente data nem ligação. Quem tem consulta marcada não vai para Frio nem Perdido: se quer adiar, remarque ou cancele a consulta antes, com a confirmação dele.'
@@ -196,7 +196,7 @@ const LIMITE_DA_QUEIXA = 140;
 /**
  * Cidade e idade moram no CONTATO (são da pessoa) e são COPIADAS para o cartão da conversa quando entram no contato. Motivo (21/12/2026): no CRM com o «modo WhatsApp» (contas 1 e 2) a
  * gaveta do contato esconde a seção «Atributos do contato» de todo mundo (`SECOES_EXTRA` em chatwoot-modo-whatsapp.ts), então o que só está no contato a atendente não vê; «Informação da conversa»
- * é o painel que ela lê (cartão enxuto). Só vai à conversa o que ENTROU no contato agora (valor que o contato já tinha, da equipe, não é copiado nem trocado).
+ * é o painel que ela lê (cartão enxuto). O valor copiado é o que o CONTATO tem (o que entrou agora ou o que já tinha, da equipe ou de conversa anterior: nunca o da fala, se o contato guarda outro). A conversa só recebe se o campo estiver vazio nela.
  */
 export const ESPELHO_NO_CARTAO: readonly string[] = ['cidade', 'idade'];
 
@@ -258,8 +258,14 @@ export function ferramentasDoCartao(c: ContextoDasFerramentasDoCartao): DynamicS
           if (!c.contatoId || !c.chat.gravarAtributosDoContato) throw new Error('sem contato no Chatwoot');
           const feitos = await c.chat.gravarAtributosDoContato(c.contatoId, doContato, { soSeVazio: true });
           for (const k of Object.keys(doContato)) (feitos.includes(k) ? gravados : mantidos).push(k === 'cidade' ? `cidade ${doContato.cidade}` : `idade ${doContato.idade}`);
-          // o ESPELHO: o que entrou no contato também vai ao cartão da conversa (ver `ESPELHO_NO_CARTAO`); o que o contato já tinha (equipe) não é copiado
-          for (const k of feitos) if (ESPELHO_NO_CARTAO.includes(k)) daConversa[k] = doContato[k];
+          // o ESPELHO (ver `ESPELHO_NO_CARTAO`): o cartão da conversa recebe o que o CONTATO tem agora — o que acabou de entrar, ou o que ele já tinha (equipe, conversa anterior): o contato manda
+          const jaTinha = Object.keys(doContato).filter((k) => ESPELHO_NO_CARTAO.includes(k) && !feitos.includes(k));
+          const doContatoAgora = jaTinha.length && c.chat.atributosDoContato ? await c.chat.atributosDoContato(c.contatoId).catch(() => ({}) as Record<string, unknown>) : {};
+          for (const k of Object.keys(doContato)) {
+            if (!ESPELHO_NO_CARTAO.includes(k)) continue;
+            if (feitos.includes(k)) daConversa[k] = doContato[k];
+            else if (texto(doContatoAgora[k])) daConversa[k] = doContatoAgora[k];
+          }
         } catch (err) {
           falhou = true;
           logger.warn({ err: String(err), conversa: c.conversa }, 'chatwoot-sofia: não consegui gravar cidade/idade no contato');

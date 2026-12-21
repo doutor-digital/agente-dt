@@ -196,6 +196,7 @@ function chatFalso(o: { attrs?: Record<string, unknown>; nomeDoContato?: string;
     gravarAtributos: async (_id, parcial) => {
       gravados.push(parcial);
     },
+    atributosDoContato: async () => ({ ...(o.contato ?? {}) }),
     gravarAtributosDoContato: async (_id, parcial, op) => {
       if (o.contatoFalha) throw new Error('Chatwoot 500');
       const feitos = Object.keys(parcial).filter((k) => !op?.soSeVazio || o.contato?.[k] === undefined || o.contato[k] === '');
@@ -376,8 +377,8 @@ test('cidade, idade e queixa: cidade e idade no CONTATO, queixa na CONVERSA; só
   const rEq = await equipe.por('registrar_dados_do_paciente').invoke({ cidade: 'Marabá', idade: 45, queixa: 'dor lombar' });
   assert.match(rEq, /Registrado no cartão: idade 45\. Já tinha \(mantido\): cidade Marabá, queixa\./);
   assert.deepEqual(equipe.chat.doContato, [{ idade: 45 }]);
-  // a cidade da equipe ficou no contato e NÃO vai ao cartão; só a idade que entrou é copiada (a queixa da equipe fica)
-  assert.deepEqual(equipe.chat.gravados, [{ idade: 45 }]);
+  // a cidade da equipe ficou no contato e é ESSA (não a da fala) que vai ao cartão; a idade que entrou também; a queixa da equipe fica
+  assert.deepEqual(equipe.chat.gravados, [{ cidade: 'Parauapebas', idade: 45 }]);
   // a falha do contato não perde a queixa
   const quebrado = montar('ligado', { falas, chat: chatFalso({ contatoFalha: true }) });
   const rQ = await quebrado.por('registrar_dados_do_paciente').invoke({ cidade: 'Marabá', queixa: 'dor lombar há 2 meses' });

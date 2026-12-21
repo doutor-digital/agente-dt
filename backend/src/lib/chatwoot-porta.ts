@@ -73,6 +73,8 @@ export interface PortaDoChatwoot {
    * ainda NÃO tem (o que a equipe digitou fica). Opcional: portas que não sabem não gravam. Devolve as chaves que de fato foram gravadas.
    */
   gravarAtributosDoContato?(contatoId: number, parcial: Record<string, unknown>, o?: { soSeVazio?: boolean }): Promise<string[]>;
+  /** Os atributos personalizados que o contato tem AGORA (só leitura; o espelho de cidade/idade no cartão usa o valor que o contato já tinha). Opcional. */
+  atributosDoContato?(contatoId: number): Promise<Record<string, unknown>>;
   /** Nota PRIVADA. `marca` vai em content_attributes (ex.: a transcrição leva o id do áudio a que pertence). */
   nota(id: number, texto: string, marca?: Record<string, unknown>): Promise<void>;
   /** Mensagem PÚBLICA: chega ao paciente. Devolve o usuário do Chatwoot que a enviou (o da integração) e o id da mensagem, se a resposta disser. */
@@ -155,6 +157,10 @@ export function portaDoChatwoot(ctx: ContextoChatwoot): PortaDoChatwoot {
       if (!provisorio(atual)) return 'ja-tem-nome';
       await chamar(ctx, 'PUT', `contacts/${contatoId}`, { corpo: { name: nome } });
       return 'gravado';
+    },
+    async atributosDoContato(contatoId) {
+      const r = (await chamar(ctx, 'GET', `contacts/${contatoId}`)) as { payload?: { custom_attributes?: Record<string, unknown> }; custom_attributes?: Record<string, unknown> } | null;
+      return r?.payload?.custom_attributes ?? r?.custom_attributes ?? {};
     },
     async gravarAtributosDoContato(contatoId, parcial, o = {}) {
       const r = (await chamar(ctx, 'GET', `contacts/${contatoId}`)) as { payload?: { custom_attributes?: Record<string, unknown> }; custom_attributes?: Record<string, unknown> } | null;
