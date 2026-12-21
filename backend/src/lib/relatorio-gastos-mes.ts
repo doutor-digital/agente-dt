@@ -187,7 +187,7 @@ const NOME_CLINICA: Record<string, string> = {
 };
 const OUTRAS_EMPRESAS: Record<string, string> = {
   'magalhaes-advocacia': 'Magalhães Advocacia', 'hm-tecnologia': 'HM Tecnologia', default: 'Instituto Trauma',
-  'doutor-digital': 'Doutor Digital (interno)', 'clinica-demonstracao': 'Demonstração (interno)',
+  'doutor-digital': 'Doutor Digital (interno)', 'clinica-demonstracao': 'Demonstração (interno)', 'demo-hortolandia': 'Demonstração (interno)',
   'laboratorio-kommo': 'Laboratório (interno)',
 };
 

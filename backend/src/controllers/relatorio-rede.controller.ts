@@ -22,6 +22,7 @@ import { createKommoClient } from '../services/kommo.service.js';
 import { esquemaDaUnidade } from '../lib/kommo-schema.js';
 import type { LeadDoKommo } from '../lib/relatorio-rede-analise.js';
 import { instanteNoFuso, localParaUtcIso, searchSchedules, searchTreatments } from '../services/spine.service.js';
+import { ehDemonstracaoPeloCadastro } from '../lib/chatwoot-unidades.js';
 import {
   coletarRede,
   dataValida,
@@ -96,7 +97,8 @@ const fontesReais: Fontes = {
 /** As unidades que entram: ativas, com franquia e Kommo, uma por conta. */
 export async function unidadesDoRelatorio(pedidas: string[] | null) {
   const todas = await prisma.unit.findMany({ where: { isActive: true }, orderBy: { slug: 'asc' } });
-  const candidatas = todas.filter((u) => !SEMPRE_FORA.has(u.slug));
+  // a clínica de DEMONSTRAÇÃO (franquia de mentira) nunca entra no relatório da rede: ativa ou não, ela não é clínica de verdade (vale o cadastro: `demo:true`, slug `demo-…` ou franquia `.invalid`, não só a configuração em memória)
+  const candidatas = todas.filter((u) => !SEMPRE_FORA.has(u.slug) && !ehDemonstracaoPeloCadastro(u));
 
   const comFranquia = candidatas.filter((u) => u.spineEnabled && u.spineToken && !SUFIXO_DE_CONTA_COMPARTILHADA.test(u.slug));
   // uma linha por franquia: duas unidades com o mesmo token são a mesma clínica

@@ -36,6 +36,7 @@ import {
 } from '../lib/relatorio-mensal-rede.js';
 import { usoDaIaPorConta } from '../services/custo-ia.service.js';
 import { moedaDaUnidade } from '../lib/whatsapp-moeda-db.js';
+import { ehDemonstracaoPeloCadastro } from '../lib/chatwoot-unidades.js';
 
 const TZ_PADRAO = 'America/Sao_Paulo';
 /** Para medir "sumindo" precisamos de sessões de antes do mês: a escada de faltas olha para trás. */
@@ -153,11 +154,11 @@ export async function relatorioMensalRedeHandler(req: Request, res: Response): P
     const ativas = await prisma.unit.findMany({
       where: { isActive: true },
       orderBy: { slug: 'asc' },
-      select: { id: true, slug: true, name: true, metaWabaId: true, metaMonthlyBudgetUsd: true },
+      select: { id: true, slug: true, name: true, metaWabaId: true, metaMonthlyBudgetUsd: true, spineBaseUrl: true },
     });
     const vistosWaba = new Set<string>();
     const elegiveis = ativas
-      .filter((u) => !SEMPRE_FORA.has(u.slug) && !SUFIXO_DE_CONTA_COMPARTILHADA.test(u.slug))
+      .filter((u) => !SEMPRE_FORA.has(u.slug) && !SUFIXO_DE_CONTA_COMPARTILHADA.test(u.slug) && !ehDemonstracaoPeloCadastro(u))
       .filter((u) => !pedidas || pedidas.includes(u.slug))
       .filter((u) => {
         if (!u.metaWabaId) return true;
