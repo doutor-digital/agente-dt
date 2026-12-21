@@ -821,7 +821,8 @@ const VISUAL_JS = String.raw`(function(){
   }
   function cuidarDaBusca(caixas, lojaConvs){
     if (!/\/search(\/|$|\?)/.test(location.pathname)) { if (buscaMarcou || document.querySelector('[data-dd-cu-selo]')) { limparBusca(); buscaMarcou = false; } return; } // sai da busca: tira o que ela pôs, com ou sem selo (a linha sem h5 fica escondida e sem selo)
-    var rs = resultadosDaBusca(); if (!rs) return;
+    var rs = resultadosDaBusca();
+    if (!rs) { if (buscaMarcou) { limparBusca(); buscaMarcou = false; } return; } // sem resultados à vista (outra busca carregando, ou nenhum): o que a busca anterior escondeu volta
     var daLoja = {}; (lojaConvs || []).forEach(function(x){ daLoja[x.id] = x; });
     var itens = rs.map(function(c){ var st = typeof c.status === 'string' && c.status ? c.status : (daLoja[c.id] && typeof daLoja[c.id].status === 'string' ? daLoja[c.id].status : ''); return { id: Number(c.id), contato: c.contact && c.contact.id, caixa: c.inbox && c.inbox.id, quando: Number((c.message && c.message.createdAt) || c.createdAt) || 0, status: st }; });
     var gs = L.gruposDaBusca(itens, PARES), viva = {}, i, j, g, li, h5, selo, tx;

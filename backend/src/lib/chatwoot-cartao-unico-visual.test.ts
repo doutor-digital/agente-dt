@@ -832,3 +832,13 @@ test('BUSCA (script): ao sair da busca a linha escondida volta mesmo quando nenh
   await w.passada();
   assert.equal('data-dd-cu-oculta' in l1.attrs, false, 'saiu da busca: a linha não fica escondida nas outras telas');
 });
+
+test('BUSCA (script): na própria busca, quando os resultados somem (nova busca carregando ou sem resultado), o que a busca anterior escondeu volta', async () => {
+  const l1 = linhaDaBuscaDeMentira(1), l2 = linhaDaBuscaDeMentira(2);
+  const w = naBusca([resultado(1, 7, 2, { status: 'open', createdAt: 100 }), resultado(2, 7, 10, { status: 'open', createdAt: 500 })], [l1, l2]);
+  await w.passada();
+  assert.equal('data-dd-cu-oculta' in l1.attrs, true);
+  w.mundo.busca.resultados = []; // a seção «Conversas» ficou sem resultados: a linha não pode seguir escondida
+  await w.passada();
+  assert.equal('data-dd-cu-oculta' in l1.attrs, false);
+});
