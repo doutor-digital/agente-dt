@@ -723,3 +723,9 @@ test('busca JS: só lê a tela (componente da seção «Conversas»), esconde po
   assert.deepEqual(js.match(/method:\s*'[A-Z]+'/g) ?? [], ["method: 'POST'"], 'a única escrita segue sendo o update_last_seen');
   assert.ok(/\.dd-cu-selo\{/.test(js));
 });
+
+test('busca JS: a linha escondida que é a PRÓPRIA âncora (resultado sem <li>) não tem a marca tirada a cada passada — o laço de limpeza olha o elemento e depois os filhos', () => {
+  const js = _cartaoUnicoVisualJsSemChave([1], PARES);
+  assert.ok(js.includes("var a2 = oc[i].matches('a[href*=\"/conversations/\"]') ? oc[i] : oc[i].querySelector('a[href*=\"/conversations/\"]')"));
+  assert.doesNotThrow(() => new vm.Script(js));
+});

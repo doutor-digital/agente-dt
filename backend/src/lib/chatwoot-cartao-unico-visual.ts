@@ -825,7 +825,7 @@ const VISUAL_JS = String.raw`(function(){
     }
     // quem deixou de ser da busca atual (outro texto digitado): selo e «oculta» saem das linhas que já não são de grupo
     var ss = document.querySelectorAll('[data-dd-cu-selo]'); for (i = 0; i < ss.length; i++) { var l2 = ss[i].closest('li'), ida = l2 && l2.querySelector('a[href*="/conversations/"]'), m2 = ida && /\/conversations\/(\d+)/.exec(String(ida.getAttribute('href'))); if (!m2 || !viva[Number(m2[1])]) ss[i].remove(); }
-    var oc = document.querySelectorAll('main [' + OCULTA_LISTA + ']'); for (i = 0; i < oc.length; i++) { var a2 = oc[i].querySelector('a[href*="/conversations/"]'), m3 = a2 && /\/conversations\/(\d+)/.exec(String(a2.getAttribute('href'))), esc = false; if (m3) for (j = 0; j < gs.length; j++) if (gs[j].esconde.indexOf(Number(m3[1])) >= 0) esc = true; if (!esc) oc[i].removeAttribute(OCULTA_LISTA); }
+    var oc = document.querySelectorAll('main [' + OCULTA_LISTA + ']'); for (i = 0; i < oc.length; i++) { var a2 = oc[i].matches('a[href*="/conversations/"]') ? oc[i] : oc[i].querySelector('a[href*="/conversations/"]'), m3 = a2 && /\/conversations\/(\d+)/.exec(String(a2.getAttribute('href'))), esc = false; if (m3) for (j = 0; j < gs.length; j++) if (gs[j].esconde.indexOf(Number(m3[1])) >= 0) esc = true; if (!esc) oc[i].removeAttribute(OCULTA_LISTA); }
   }
 
   // ── tela do contato (como no #784): só as resolvidas saem ──
