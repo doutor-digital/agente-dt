@@ -118,3 +118,8 @@ test('menu: resposta ATRASADA depois de fechar o Resgate não muda de página ne
   return roda({ contentWindow: 'A' }).then(async () => { assert.deepEqual(loc, ['/app/accounts/7/conversations/5'], 'quadro igual: abre');
     loc.length = 0; await roda(null); assert.deepEqual(loc, [], 'Resgate fechado (fr nulo): não abre'); await roda({ contentWindow: 'B' }); assert.deepEqual(loc, [], 'outro quadro: não abre'); });
 });
+
+test('menu: mais de 3 contatos com o MESMO telefone: a conversa do 5º também é achada (nenhum corte que deixe de fora o contato que tem a conversa)', async () => {
+  const cs = [1, 2, 3, 4, 5].map((n) => ({ id: 600 + n, phone_number: '+5563991234567' }));
+  assert.deepEqual(await achar('5563991234567', { contatos: cs, conversas: { 605: [{ id: 950, status: 'open', last_activity_at: 9 }] } }), { id: 950, contato: 601 });
+});

@@ -2119,7 +2119,7 @@ const MENU_JS = String.raw`(function(){
     var fim = chave.slice(-8), base = '/api/v1/accounts/' + conta[1];
     return leituraDoCrm(base + '/contacts/search?q=' + fim + '&page=1').then(function(j){
       // a busca do Chatwoot acha os 8 dígitos em QUALQUER posição do número (e em outro DDD): quem vale é a chave inteira
-      var cs = ((j && j.payload) || []).filter(function(c){ return chaveDoFone(c.phone_number) === chave; }).slice(0, 3);
+      var cs = ((j && j.payload) || []).filter(function(c){ return chaveDoFone(c.phone_number) === chave; }); // TODOS os que casam (a página da busca traz poucos): cortar em 3 podia deixar de fora o que tem a conversa
       if (!cs.length) return { id: null, contato: null };
       var falhou = false; // uma leitura que FALHOU não é «sem conversa»: sem nenhuma conversa achada e com alguma leitura falha, vira erro (a página mostra «tente de novo» em vez de «Começar conversa»)
       return Promise.all(cs.map(function(c){ return leituraDoCrm(base + '/contacts/' + c.id + '/conversations').then(function(r){ return (r && r.payload) || []; }, function(){ falhou = true; return []; }); })).then(function(listas){
