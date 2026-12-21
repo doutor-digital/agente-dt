@@ -895,6 +895,17 @@ test('CARGA — a vez de ler a saúde: no máximo N por varredura em fila circul
   const comSuspeita = A.escolherLeituras(todas, 4, 0, new Set([9]));
   assert.ok(comSuspeita.ler.has(9) && comSuspeita.ler.size === 4, 'a suspeita entra sempre, dentro do teto');
   assert.equal(A.escolherLeituras(todas, 100, 0).ler.size, 10);
+  // mais suspeitas que vagas: elas também rodam (antes, as primeiras ocupavam tudo e a última nunca era lida de novo)
+  const todasSuspeitas = new Set(todas);
+  const lidas = new Set<number>();
+  let depois = 0;
+  for (let i = 0; i < 6; i++) {
+    const r = A.escolherLeituras(todas, 4, depois, todasSuspeitas);
+    assert.equal(r.ler.size, 4);
+    depois = r.cursor;
+    r.ler.forEach((c) => lidas.add(c));
+  }
+  assert.equal(lidas.size, 10, 'com as 10 suspeitas e 4 vagas, todas acabam lidas');
   // o cursor é a última caixa LIDA: se uma suspeita entra e sai da fila, ninguém é pulado nem lido em dobro
   const a = A.escolherLeituras(todas, 4, 0);
   assert.deepEqual([...a.ler], [1, 2, 3, 4]);

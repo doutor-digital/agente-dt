@@ -669,7 +669,8 @@ export function escolherCaixas<T extends { caixa: number; slug: string; numero: 
 export function escolherLeituras(caixas: readonly number[], max: number, depoisDe: number, suspeitas: ReadonlySet<number> = new Set()): { ler: Set<number>; cursor: number } {
   if (caixas.length <= max) return { ler: new Set(caixas), cursor: 0 };
   const ordenadas = [...caixas].sort((x, y) => x - y);
-  const ler = new Set(ordenadas.filter((c) => suspeitas.has(c)).slice(0, max));
+  // as suspeitas ficam com no máximo METADE das vagas: com mais suspeitas que vagas, as outras rodam na fila junto com o resto (ninguém fica sem leitura para sempre)
+  const ler = new Set(ordenadas.filter((c) => suspeitas.has(c)).slice(0, Math.max(1, Math.floor(max / 2))));
   const fila = ordenadas.filter((c) => !ler.has(c));
   const vagas = Math.min(Math.max(0, max - ler.size), fila.length);
   // o cursor é a ÚLTIMA caixa lida (não uma posição): quando as suspeitas entram e saem da fila, a próxima a ser lida continua sendo a seguinte a ela
