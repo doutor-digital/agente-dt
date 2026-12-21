@@ -77,6 +77,8 @@ export interface Candidata {
    * quando a leitura das mensagens ainda não chegou (a do robô, do disparo, a nota ou sem informação, não)
    */
   ultimaDoPaciente: boolean;
+  /** de quando a conversa conta como «esperando» enquanto a leitura não chega (ms): a hora da mensagem do paciente; com a NOSSA mensagem de espera por último, ela menos os 5 min que a demora esperou antes de mandá-la */
+  desdeProvisorio: number;
   /** muda quando a conversa muda — ou quando muda QUEM é robô (o `/profile` que falhou devolve só o 2 por 5 min): a leitura guardada só vale com a mesma assinatura */
   sig: string;
 }
@@ -102,13 +104,16 @@ export function candidatas(conversas: readonly any[], o: OpcoesDaEspera): Candid
     const ult = c?.last_non_activity_message;
     const esperandoHumano = etq.includes(ETIQUETA_HUMANO);
     let ultimaDoPaciente = false;
+    let desdeProvisorio = atividade * 1000;
     if (ult) {
       const m = classificarMensagem(ult, o.robos, o.conectorEhSofia);
       if (m && (m.papel === 'humano' || m.papel === 'sofia')) continue;
-      ultimaDoPaciente = m?.papel === 'paciente' || ehMensagemDeEspera(ult);
+      const aviso = ehMensagemDeEspera(ult);
+      ultimaDoPaciente = m?.papel === 'paciente' || aviso;
+      if (aviso) desdeProvisorio -= ESPERA_MINIMA_MIN * 60_000; // o aviso sai depois de a espera já ter passado dos minutos da demora: contar da hora dele atrasaria o chip
     }
     vistos.add(id);
-    saida.push({ id, atividade, esperandoHumano, sofiaAtendendo: etq.includes(ETIQUETA_SOFIA_ATENDENDO), ultimaDoPaciente, sig: `${atividade}|${esperandoHumano ? 1 : 0}|${o.conectorEhSofia ? 1 : 0}|${[...o.robos].sort((a, b) => a - b).join(',')}` });
+    saida.push({ id, atividade, esperandoHumano, sofiaAtendendo: etq.includes(ETIQUETA_SOFIA_ATENDENDO), ultimaDoPaciente, desdeProvisorio, sig: `${atividade}|${esperandoHumano ? 1 : 0}|${o.conectorEhSofia ? 1 : 0}|${[...o.robos].sort((a, b) => a - b).join(',')}` });
   }
   return saida;
 }
@@ -197,7 +202,7 @@ export async function esperandoNaConta(conta: number, conversas: readonly any[],
   for (const c of cands) {
     if (!resultado.has(c.id)) {
       // sem leitura ainda: errar para o lado de MOSTRAR, contando do último movimento da conversa, mas SÓ se a última mensagem é do paciente (robô, disparo e nota não são pedido de ninguém)
-      if (c.ultimaDoPaciente && jaEstaEsperando(c.atividade * 1000, c.sofiaAtendendo, o.agoraMs)) itens.push({ id: c.id, desde: c.atividade * 1000 });
+      if (c.ultimaDoPaciente && jaEstaEsperando(c.desdeProvisorio, c.sofiaAtendendo, o.agoraMs)) itens.push({ id: c.id, desde: c.desdeProvisorio });
       continue;
     }
     const desde = resultado.get(c.id) ?? null;

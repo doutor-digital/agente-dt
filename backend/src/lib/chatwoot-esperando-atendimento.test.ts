@@ -218,3 +218,11 @@ test('esperandoNaConta: passado o PRAZO o pedido responde com o que já leu (par
   assert.equal(leituras, 2, 'a leitura que estava em andamento terminou e foi guardada: nada lido de novo');
   assert.equal(b.parcial, false); assert.deepEqual(b.itens, []);
 });
+
+test('esperandoNaConta: com a NOSSA mensagem de espera por último e a leitura falhando, a conversa já entra (a espera é mais velha que o aviso), sem esperar o aviso completar 5 min', async () => {
+  _esquecerEsperas();
+  const recente = [conv(1, { last_activity_at: seg(1), last_non_activity_message: aviso(1) })];
+  const r = await esperandoNaConta(1, recente as never, { agoraMs: AGORA, robos: ROBOS, conectorEhSofia: false, ler: async () => { throw new Error('rede'); } });
+  assert.deepEqual(r.itens.map((x) => x.id), [1]); assert.equal(r.parcial, true);
+  assert.equal(r.itens[0]!.desde, seg(1) * 1000 - 5 * 60_000, 'conta desde 5 min antes do aviso (o mínimo da demora), não desde o aviso');
+});
