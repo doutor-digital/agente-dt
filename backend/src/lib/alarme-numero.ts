@@ -377,6 +377,7 @@ export async function cicloDoAlarme(d: DepsDoAlarme, c: { caixa: number; slug: s
     } catch (err) {
       logger.warn({ slug, caixa, err: String(err).slice(0, 200) }, `${ID_ALARME}: não consegui reler a série fresca para confirmar o silêncio — sem veredito de silêncio nesta varredura`);
       dec = null;
+      serie = null; // a série em cache não vale como «lida»: sem leitura fresca não há veredito, nem prova de volta, nem fechamento
     }
   }
   const forte = fortes.length > 0;
