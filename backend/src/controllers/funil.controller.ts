@@ -2086,7 +2086,40 @@ const MENU_JS = String.raw`(function(){
       var conta = location.pathname.match(/\/app\/accounts\/(\d+)/), id = Number(d.id);
       if (conta && Number.isInteger(id) && id > 0) { fechar(); location.assign('/app/accounts/' + conta[1] + '/conversations/' + id); }
     }
+    // «Abrir conversa» do Resgate (21/12): a página manda o telefone do lead; o menu procura o paciente no CRM com o login da PRÓPRIA pessoa (só leitura) e, se acha a conversa, abre ela.
+    // Só responde à página quando NÃO achou (contato = o cadastro dele no CRM, se houver, para o «Começar conversa»)
+    else if (d && d.event === 'funil:acha-conversa' && fr && ev.source === fr.contentWindow) {
+      var pagina = ev.source, chave = String(d.k == null ? '' : d.k).slice(0, 60), contaB = location.pathname.match(/\/app\/accounts\/(\d+)/);
+      acharConversaPorTelefone(d.tel).then(function(r){
+        if (contaB && r.id) { fechar(); location.assign('/app/accounts/' + contaB[1] + '/conversations/' + r.id); return; }
+        pagina.postMessage({ event: 'funil-conversa', k: chave, id: null, contato: r.contato }, AGENTE);
+      }, function(){ pagina.postMessage({ event: 'funil-conversa', k: chave, erro: true }, AGENTE); });
+    }
+    else if (d && d.event === 'funil:abrir-contato' && fr && ev.source === fr.contentWindow) {
+      var contaC = location.pathname.match(/\/app\/accounts\/(\d+)/), idc = Number(d.id);
+      if (contaC && Number.isInteger(idc) && idc > 0) { fechar(); location.assign('/app/accounts/' + contaC[1] + '/contacts/' + idc); }
+    }
   });
+  // o paciente pelo telefone: os 8 últimos dígitos (vale com ou sem o 9 na frente) nos contatos do CRM; das conversas dele fica a ABERTA mais recente (ou, sem aberta, a mais recente).
+  // {id: conversa|null, contato: contato|null}. Só LÊ (GET) com a sessão de quem está logado
+  function leituraDoCrm(caminho){
+    var s = sessao(); if (!s) return Promise.reject(new Error('sem sessão'));
+    return fetch(caminho, { headers: { 'access-token': s.token, client: s.client, uid: s.uid, Accept: 'application/json' }, credentials: 'same-origin' }).then(function(r){ if (!r.ok) throw new Error('http ' + r.status); return r.json(); });
+  }
+  function acharConversaPorTelefone(tel){
+    var conta = location.pathname.match(/\/app\/accounts\/(\d+)/), dig = String(tel == null ? '' : tel).replace(/\D/g, '');
+    if (!conta || dig.length < 8) return Promise.resolve({ id: null, contato: null });
+    var fim = dig.slice(-8), base = '/api/v1/accounts/' + conta[1];
+    return leituraDoCrm(base + '/contacts/search?q=' + fim + '&page=1').then(function(j){
+      var cs = ((j && j.payload) || []).filter(function(c){ return String(c.phone_number || '').replace(/\D/g, '').slice(-8) === fim; }).slice(0, 3);
+      if (!cs.length) return { id: null, contato: null };
+      return Promise.all(cs.map(function(c){ return leituraDoCrm(base + '/contacts/' + c.id + '/conversations').then(function(r){ return (r && r.payload) || []; }, function(){ return []; }); })).then(function(listas){
+        var todas = []; listas.forEach(function(l){ l.forEach(function(x){ todas.push(x); }); });
+        todas.sort(function(a, b){ var x = a.status === 'resolved' ? 1 : 0, y = b.status === 'resolved' ? 1 : 0; return x !== y ? x - y : (Number(b.last_activity_at) || 0) - (Number(a.last_activity_at) || 0); });
+        return { id: todas.length ? todas[0].id : null, contato: cs[0].id };
+      });
+    });
+  }
   function trocarTexto(no, texto){
     var w = document.createTreeWalker(no, NodeFilter.SHOW_TEXT), t;
     while ((t = w.nextNode())) { if (t.nodeValue.trim()) { t.nodeValue = texto; return; } }
