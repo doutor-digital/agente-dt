@@ -245,3 +245,11 @@ test('RESTOS DOM: uma peça que quebra não derruba as outras; fora da aparênci
   c.passa(); assert.equal(a.textos[0]!.nodeValue, 'Ana desarquivou a conversa', 'o histórico trocou mesmo com as etiquetas quebradas');
   const fora = cena({ visual: false }); const b = com('DIV', 'Conversa foi reaberta por Ana'); fora.lista['[data-bubble-name="activity"]'] = [b]; fora.passa(); assert.equal(b.textos[0]!.nodeValue, 'Conversa foi reaberta por Ana');
 });
+
+test('10 de 10 (21/12): linha só de etiqueta de máquina some (vazio); conversa antiga guardada em inglês ganha português; etiqueta de gente fica', () => {
+  for (const t of ['Atendente Treinamento added ia-pausada', 'Conector clinica-demonstracao added demo-semente, esperando-humano, anuncio', 'Atendente Treinamento adicionou ia-pausada', 'Atendente Treinamento removeu ia-pausada', 'Sofia adicionou kommo-parauapebas, etapa-agendou']) assert.equal(L.fraseDoSistema(t), '', t);
+  assert.equal(L.fraseDoSistema('Sofia added quente'), 'Sofia added quente', 'etiqueta de gente fica');
+  assert.equal(L.fraseDoSistema('Atendente Treinamento self-assigned this conversation'), 'Atendente Treinamento assumiu a conversa');
+  assert.equal(L.fraseDoSistema('Automation System set the priority to high'), 'A automação definiu a prioridade como alta');
+  assert.equal(L.fraseDoSistema('Conversation was marked resolved by Ana'), 'Ana arquivou a conversa');
+});
