@@ -2347,6 +2347,21 @@ export const AUTOMACOES: readonly Automacao[] = [
     quandoVazio: 'seco',
     arquivo: 'src/lib/caixa-vigia.ts',
   },
+  {
+    id: 'chatwoot-alarme-numero',
+    chave: 'CHATWOOT_ALARME_NUMERO_SLUGS',
+    nome: 'Alarme de número caído (WhatsApp oficial), a qualquer hora',
+    resumo: 'O João é avisado a qualquer hora, com a clínica fechada também, quando um WhatsApp oficial do CRM cai e quando volta.',
+    oQueFaz:
+      'A cada 5 min, em TODA caixa de WhatsApp oficial da unidade (com ou sem lista de automações; a de histórico nunca), lê o Kapso e o Chatwoot. SINAL FORTE (o número caiu): o Kapso mostra o número fora de CONECTADO, com o recebimento desligado, sem listá-lo, ou a saúde dele reprova um teste de receber (conexão, inscrição e verificação do webhook, ou qualquer outro que não seja o de envio). SINAL FRACO (silêncio anormal): zero mensagem de paciente nas últimas 6 h numa caixa que, nas mesmas horas do mesmo dia da semana das últimas 4 semanas, recebia em média 20 ou mais (30 quando só há 1 semana de base), e continua assim 1 h depois; feriado nacional fica de fora e caixa sem tráfego nos últimos 14 dias nunca dispara por silêncio. UM aviso por queda no Telegram e no WhatsApp do João, lembrete a cada 12 h (só sinal forte, só caixa com tráfego, nunca de 22h às 7h) e UM «voltou» quando o Kapso mostra o número de pé e já entrou mensagem. O grupo da clínica fica atrás de ALARME_NUMERO_GRUPO=1 + ALARME_NUMERO_GRUPOS + o texto em ALARME_NUMERO_GRUPO_TEXTO (sem texto padrão: o texto precisa do «pode mandar» do João).',
+    pegadinha:
+      'NASCE DESLIGADA e exige «só no papel» antes de ligar. «Só no papel» decide tudo e só loga «[SECO] avisaria…»: não manda nada e não grava nada (o estado fica em memória). Só LÊ (Kapso e relatórios do Chatwoot); a única escrita é o estado da queda em vigia_alertas (chaves numero-caido:<caixa>:forte e :fraco), e só ligado. Ligada numa unidade, o vigia de caixa cala a frase «Número do WhatsApp com problema no Kapso» dessa unidade (era a mesma saúde, só no horário): o silêncio do horário comercial e a entrega com erro seguem lá. Caixa aposentada ou morta de propósito (a 3 de Parauapebas, parada desde 07/12) entra em CAIXA_VIGIA_IGNORAR, a mesma lista do vigia de caixa. A saúde do Kapso para o 0153 nunca foi lida pelo servidor: no «só no papel», conferir no log o motivo que ele diria. ALARME_NUMERO=0 desliga o worker inteiro. Só roda no líder.',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/alarme-numero.ts',
+  },
   // ── AVISOS DO SISTEMA (07/12/2026): dois avisos novos, em bloco; só a Doutor Digital liga (fora da tela Robôs da clínica) ──
   {
     id: 'chatwoot-aviso-envio-parado',

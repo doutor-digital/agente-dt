@@ -373,6 +373,11 @@ export interface DepsDoVigia {
   /** a caixa/unidade é ignorada de propósito (unidade cancelada, caixa aposentada: CAIXA_VIGIA_IGNORAR) */
   ignorada(caixa: number, slug: string): boolean;
   /**
+   * O alarme de número caído (`alarme-numero.ts`) está LIGADO nesta unidade: ele já avisa a queda do número, 24 h, UMA vez por queda. Então este vigia cala a sua frase «Número do WhatsApp
+   * com problema no Kapso» (a mesma saúde, só no horário, a cada 3 h) para o João não receber o mesmo problema por dois caminhos. O silêncio e a entrega com erro seguem aqui. Ausente = não cobre.
+   */
+  alarmeCobreASaude?(slug: string): boolean;
+  /**
    * Uma FONTE ficou cega nesta caixa (o relatório do Chatwoot, ou o Kapso): conta varreduras seguidas POR FONTE e avisa o João uma vez, só no ligado.
    * As fontes são independentes — o Kapso respondendo não esconde o Chatwoot que falha, e vice-versa.
    */
@@ -454,7 +459,7 @@ export async function cicloDaCaixa(d: DepsDoVigia, caixa: number, slug: string, 
     leuKapso = saude !== null || d.cicloKapso.entregas !== null;
     if (emHorarioDeAtendimento(unit, agora)) {
       const doNumero = [...(saude ?? []), ...problemasDeReceber(null, info)].filter((v, i, l) => l.indexOf(v) === i);
-      if (doNumero.length) problemas.push({ texto: `Número do WhatsApp com problema no Kapso: ${doNumero.join('; ')}.` });
+      if (doNumero.length && !d.alarmeCobreASaude?.(slug)) problemas.push({ texto: `Número do WhatsApp com problema no Kapso: ${doNumero.join('; ')}.` });
       // falhas desde o ÚLTIMO AVISO (tudo que falhou depois dele ainda não foi dito a ninguém — inclusive o que falhou entre o aviso e o fechamento) ou, sem aviso nenhum,
       // desde o ÚLTIMO FECHAMENTO da clínica: de manhã, o que falhou de madrugada aparece. (Usar «o mais novo dos dois» perdia a falha das 18h quando o aviso foi às 17h e o fechamento às 18h30.)
       const ultimo = await d.ultimoAviso(caixa);
@@ -497,7 +502,7 @@ export function destinoDoGrupo(slug: string, raw: string | undefined = process.e
   }
 }
 
-function configDoGrupo(env: NodeJS.ProcessEnv): { url: string; header: string; valor: string } | null {
+export function configDoGrupo(env: NodeJS.ProcessEnv): { url: string; header: string; valor: string } | null {
   const url = env.CAIXA_VIGIA_EVOLUTION_URL || env.AVISO_CLINICA_AGENDAMENTO_EVOLUTION_URL;
   const header = env.CAIXA_VIGIA_EVOLUTION_HEADER || env.AVISO_CLINICA_AGENDAMENTO_EVOLUTION_HEADER || env.EVOLUTION_ALERT_HEADER;
   const valor = env.CAIXA_VIGIA_EVOLUTION_VALUE || env.AVISO_CLINICA_AGENDAMENTO_EVOLUTION_VALUE || env.EVOLUTION_ALERT_VALUE;
@@ -594,6 +599,7 @@ export function depsReais(ctx: ContextoChatwoot, kapso: PortaDoKapso | null, env
       const i = ignoradas(env);
       return i.caixas.has(caixa) || i.unidades.has(slug);
     },
+    alarmeCobreASaude: (slug) => estadoDaAutomacao(slug, 'chatwoot-alarme-numero', env.CHATWOOT_ALARME_NUMERO_SLUGS) === 'ligado',
     cegueira: async (caixa, fonte, cega) => {
       const chave = `${caixa}:${fonte}`;
       if (!cega) {
