@@ -108,17 +108,25 @@ export const LOGICA_CARTAO_UNICO_VISUAL_JS = String.raw`
     for (k in porPessoa) if (Object.prototype.hasOwnProperty.call(porPessoa, k)) for (p = 0; p < (pares || []).length; p++) { g = grupoDaPessoaNaLista(porPessoa[k], pares[p]); if (g.length) saida.push(g); }
     return saida;
   }
-  // a BUSCA (/search): itens = [{ id, contato, caixa, quando }] (um por conversa achada). Por pessoa com 2 ou mais caixas do MESMO par: fica a de maior «quando» (as outras somem) e o rótulo mostra as caixas.
-  // Quem tem uma conversa só (ou nas caixas de pares diferentes) fica como está: nada some sem outra linha da mesma pessoa à vista.
+  // a BUSCA (/search): itens = [{ id, contato, caixa, quando, status }] (um por conversa achada). Por pessoa com 2 ou mais caixas do MESMO par: fica UMA (as outras somem) e o rótulo mostra as caixas.
+  // A regra é a da lista: a ABERTA (a que a equipe atende) primeiro; entre iguais, a de maior «quando». SEM o status de uma das conversas do par (a busca nem sempre o traz) NÃO se esconde nada: a pessoa aparece como está.
+  // Quem tem uma conversa só (ou nas caixas de pares diferentes) e resultado sem contato (nem se sabe se é a mesma pessoa) ficam como estão: nada some sem outra linha da mesma pessoa à vista.
+  function statusConhecido(x){ return typeof x.status === 'string' && x.status !== ''; }
+  function melhorDaBusca(a, b){
+    var ab = a.status !== 'resolved', bb = b.status !== 'resolved';
+    if (ab !== bb) return ab ? a : b;
+    return Number(b.quando) > Number(a.quando) || (Number(b.quando) === Number(a.quando) && Number(b.id) > Number(a.id)) ? b : a;
+  }
   function gruposDaBusca(itens, pares){
     var porPessoa = {}, i, it, saida = [], k, p, par, doPar, porCaixa, c, lista, fica, esconde, caixas;
     for (i = 0; i < (itens || []).length; i++) { it = itens[i]; if (!it || !it.contato) continue; (porPessoa[it.contato] = porPessoa[it.contato] || []).push(it); }
     for (k in porPessoa) if (Object.prototype.hasOwnProperty.call(porPessoa, k)) for (p = 0; p < (pares || []).length; p++) {
       par = pares[p]; doPar = porPessoa[k].filter(function(x){ return par.indexOf(Number(x.caixa)) >= 0; }); porCaixa = {};
-      for (i = 0; i < doPar.length; i++) { c = doPar[i]; if (!porCaixa[c.caixa] || Number(c.quando) > Number(porCaixa[c.caixa].quando) || (Number(c.quando) === Number(porCaixa[c.caixa].quando) && Number(c.id) > Number(porCaixa[c.caixa].id))) porCaixa[c.caixa] = c; }
+      for (i = 0; i < doPar.length; i++) { c = doPar[i]; porCaixa[c.caixa] = porCaixa[c.caixa] ? melhorDaBusca(porCaixa[c.caixa], c) : c; }
       lista = []; for (var cx in porCaixa) if (Object.prototype.hasOwnProperty.call(porCaixa, cx)) lista.push(porCaixa[cx]);
       if (lista.length < 2) continue;
-      lista.sort(function(a, b){ return Number(b.quando) - Number(a.quando) || Number(b.id) - Number(a.id); });
+      if (!doPar.every(statusConhecido)) continue; // sem saber quem está aberta e quem está arquivada, não se escolhe (podia esconder a aberta e mostrar a arquivada)
+      lista.sort(function(a, b){ return melhorDaBusca(a, b) === a ? -1 : 1; });
       fica = lista[0].id; esconde = doPar.filter(function(x){ return x.id !== fica; }).map(function(x){ return x.id; }); caixas = lista.map(function(x){ return x.caixa; });
       saida.push({ fica: fica, esconde: esconde, caixas: caixas });
     }
@@ -810,10 +818,11 @@ const VISUAL_JS = String.raw`(function(){
     var ss = document.querySelectorAll('[data-dd-cu-selo]'); for (var i = 0; i < ss.length; i++) ss[i].remove();
     var os = document.querySelectorAll('main [' + OCULTA_LISTA + ']'); for (i = 0; i < os.length; i++) os[i].removeAttribute(OCULTA_LISTA);
   }
-  function cuidarDaBusca(caixas){
+  function cuidarDaBusca(caixas, lojaConvs){
     if (!/\/search(\/|$|\?)/.test(location.pathname)) { if (document.querySelector('[data-dd-cu-selo]')) limparBusca(); return; }
     var rs = resultadosDaBusca(); if (!rs) return;
-    var itens = rs.map(function(c){ return { id: Number(c.id), contato: c.contact && c.contact.id, caixa: c.inbox && c.inbox.id, quando: Number((c.message && c.message.createdAt) || c.createdAt) || 0 }; });
+    var daLoja = {}; (lojaConvs || []).forEach(function(x){ daLoja[x.id] = x; });
+    var itens = rs.map(function(c){ var st = typeof c.status === 'string' && c.status ? c.status : (daLoja[c.id] && typeof daLoja[c.id].status === 'string' ? daLoja[c.id].status : ''); return { id: Number(c.id), contato: c.contact && c.contact.id, caixa: c.inbox && c.inbox.id, quando: Number((c.message && c.message.createdAt) || c.createdAt) || 0, status: st }; });
     var gs = L.gruposDaBusca(itens, PARES), viva = {}, i, j, g, li, h5, selo, tx;
     for (i = 0; i < gs.length; i++) {
       g = gs[i]; li = linhaDaBusca(g.fica); if (!li) continue; // a que ficaria não está na tela: as duas ficam
@@ -824,8 +833,8 @@ const VISUAL_JS = String.raw`(function(){
       if (selo.textContent !== tx) selo.textContent = tx;
     }
     // quem deixou de ser da busca atual (outro texto digitado): selo e «oculta» saem das linhas que já não são de grupo
-    var ss = document.querySelectorAll('[data-dd-cu-selo]'); for (i = 0; i < ss.length; i++) { var l2 = ss[i].closest('li'), ida = l2 && l2.querySelector('a[href*="/conversations/"]'), m2 = ida && /\/conversations\/(\d+)/.exec(String(ida.getAttribute('href'))); if (!m2 || !viva[Number(m2[1])]) ss[i].remove(); }
-    var oc = document.querySelectorAll('main [' + OCULTA_LISTA + ']'); for (i = 0; i < oc.length; i++) { var a2 = oc[i].matches('a[href*="/conversations/"]') ? oc[i] : oc[i].querySelector('a[href*="/conversations/"]'), m3 = a2 && /\/conversations\/(\d+)/.exec(String(a2.getAttribute('href'))), esc = false; if (m3) for (j = 0; j < gs.length; j++) if (gs[j].esconde.indexOf(Number(m3[1])) >= 0) esc = true; if (!esc) oc[i].removeAttribute(OCULTA_LISTA); }
+    var ss = document.querySelectorAll('[data-dd-cu-selo]'); for (i = 0; i < ss.length; i++) { var l2 = ss[i].closest('li') || ss[i].closest('a[href*="/conversations/"]'), ida = l2 && (l2.matches('a[href*="/conversations/"]') ? l2 : l2.querySelector('a[href*="/conversations/"]')), m2 = ida && /\/conversations\/(\d+)/.exec(String(ida.getAttribute('href'))); if (!m2 || !viva[Number(m2[1])]) ss[i].remove(); }
+    var oc = document.querySelectorAll('main [' + OCULTA_LISTA + ']'); for (i = 0; i < oc.length; i++) { var a2 = oc[i].matches('a[href*="/conversations/"]') ? oc[i] : oc[i].querySelector('a[href*="/conversations/"]'), m3 = a2 && /\/conversations\/(\d+)/.exec(String(a2.getAttribute('href'))), esc = false; if (m3) for (j = 0; j < gs.length; j++) if (gs[j].esconde.indexOf(Number(m3[1])) >= 0 && viva[gs[j].fica]) esc = true; if (!esc) oc[i].removeAttribute(OCULTA_LISTA); }
   }
 
   // ── tela do contato (como no #784): só as resolvidas saem ──
@@ -879,7 +888,7 @@ const VISUAL_JS = String.raw`(function(){
     ocupado = true; garantirEstilo();
     var caixas = caixasDaLoja(st);
     try { cuidarDaLista(st, caixas); } catch (e) {}
-    try { cuidarDaBusca(caixas); } catch (e) {}
+    try { cuidarDaBusca(caixas, convsDaLoja(st)); } catch (e) {}
     Promise.resolve().then(function(){ return cuidarDaConversa(st, caixas); }).then(function(){ return cuidarDoContato(caixas, convsDaLoja(st)); }).catch(function(){}).then(function(){ ocupado = false; });
   }
   setInterval(passada, 1000);
