@@ -1,7 +1,7 @@
 /**
  * Aparência «WhatsApp Web» — FILTROS POR ETAPA (prévia aprovada pelo João em 11/12/2026: filtros.js). Só vale com a escolha «WhatsApp Web» do menu do perfil; em «Atual» nada muda.
  *
- * Uma fileira curta acima da lista de conversas: «Tudo · Não lidas · Esperando você · Agendados · Resgate · Retomar hoje · Faltam dados · Etapas ▾ · Arquivados» (Arquivados = conversas resolvidas, padrão em todas as clínicas). O menu «Etapas» tem 4 grupos (Etapa, Qualificação, Consulta, Tratamento).
+ * Uma fileira curta acima da lista de conversas: «Tudo · Não lidas · Esperando você · Agendados · Resgate · Retomar hoje · Faltam dados · Etapas ▾ · Arquivadas (fechadas)» (Arquivadas = conversas resolvidas, padrão em todas as clínicas). O menu «Etapas» tem 4 grupos (Etapa, Qualificação, Consulta, Tratamento).
  * Usa o FILTRO NATIVO do CRM, pela loja do Chatwoot (o mesmo do funil): `setConversationFilters` + `conversationPage/reset` + `emptyAllConversations` + `fetchFilteredConversations`.
  * «Tudo» clica em «Limpar filtros» do próprio Chatwoot. Não cria pasta, não grava nada.
  *
@@ -101,7 +101,7 @@ export const LOGICA_FILTROS_JS = String.raw`
     { id: 'falta', nome: 'Faltam dados', sec: true, faltam: true, dica: 'Está numa etapa, mas falta preencher algo que ela pede' },
     { id: 'etapa', nome: 'Etapas', menu: true, sec: true },
     // «Arquivados» (pedido do João, 14/12: padrão em todas as clínicas do CRM): as conversas resolvidas (o botão «Arquivar» é o «Resolver» do Chatwoot). Sem número no botão: a conta de todas as arquivadas não diz nada
-    { id: 'arq', nome: 'Arquivados', q: [], status: 'resolved', semConta: true, sec: true, dica: 'Conversas arquivadas. Se o paciente escrever de novo, a conversa volta sozinha para as abertas' }
+    { id: 'arq', nome: 'Arquivadas (fechadas)', q: [], status: 'resolved', semConta: true, sec: true, dica: 'Aqui ficam as conversas já fechadas (arquivadas). Se o paciente escrever de novo, a conversa volta sozinha para as abertas' }
   ];
   // o nome que a pessoa lê por etapa (fonte única: chatwoot-etapas-molde.ts); o VALOR gravado e consultado continua o do cartão
   var FE_ROT_ETAPA = ${J(ROTULO_DA_ETAPA)};
@@ -342,7 +342,7 @@ export const GLUE_FILTROS_JS = String.raw`
     // a conta de «Faltam dados» aparece no botão (o aviso que a atendente mais precisa não pode ficar escondido atrás dele): quando ele é o filtro valendo, ou quando nenhum de dentro vale
     var nFalta = (!ativo || ativo.getAttribute('data-id') === 'falta') && feConta.falta > 0 ? feConta.falta : 0;
     feTexto(m, rot, nFalta, true);
-    m.title = 'Mais filtros: Faltam dados' + (feConta.falta > 0 ? ' (' + feConta.falta + ')' : '') + ', Etapas e Arquivados';
+    m.title = 'Mais filtros: Faltam dados' + (feConta.falta > 0 ? ' (' + feConta.falta + ')' : '') + ', Etapas e Arquivadas';
     m.setAttribute('aria-pressed', String(!!ativo)); m.setAttribute('aria-expanded', String(feMaisAberto));
     if (feBarra.hasAttribute('data-fe-aberto') !== feMaisAberto) { if (feMaisAberto) feBarra.setAttribute('data-fe-aberto', ''); else feBarra.removeAttribute('data-fe-aberto'); }
   }
@@ -401,7 +401,7 @@ export const GLUE_FILTROS_JS = String.raw`
       if (c.sec && !primeiraSec) {
         // «Mais ▾»: os filtros de uso menos frequente ficam atrás dele, para a fileira caber sem rolar de lado (o nome do filtro escolhido aparece no botão)
         primeiraSec = feNo('button'); primeiraSec.type = 'button'; primeiraSec.setAttribute('data-fe-mais', ''); primeiraSec.setAttribute('aria-haspopup', 'true');
-        primeiraSec.title = 'Mais filtros: Faltam dados, Etapas e Arquivados'; f.appendChild(primeiraSec);
+        primeiraSec.title = 'Mais filtros: Faltam dados, Etapas e Arquivadas'; f.appendChild(primeiraSec);
       }
       var b = feNo('button'); b.type = 'button'; b.setAttribute('data-id', c.id); if (c.dica) b.title = c.dica; if (c.sec) b.setAttribute('data-fe-sec', ''); f.appendChild(b);
     });

@@ -12,7 +12,7 @@ process.env.OPENAI_API_KEY ??= 'sk-teste-1234567890';
 process.env.DATABASE_URL ??= 'postgresql://u:p@localhost:5432/x';
 process.env.SESSION_JWT_SECRET ??= 'abcdefghijklmnopqrstuvwxyz0123456789ABCD';
 
-const { CSS_GUIA, LOGICA_GUIA_JS, logicaGuiaJs } = await import('./chatwoot-aparencia-guia.js');
+const { CSS_GUIA, LOGICA_GUIA_JS, GLUE_GUIA_JS, logicaGuiaJs } = await import('./chatwoot-aparencia-guia.js');
 const { CSS_ORGANIZAR, LOGICA_ORGANIZAR_JS, logicaOrganizarJs } = await import('./chatwoot-aparencia-organizar.js');
 const { CSS_LINHA } = await import('./chatwoot-aparencia-linha.js');
 const { CSS_PACOTE2, logicaPacote2Js } = await import('./chatwoot-aparencia-pacote2.js');
@@ -163,10 +163,20 @@ test('PACOTE 3 CSS: todo seletor escopado em html[data-dd-wap][data-dd-wa], sem 
   assert.equal((CSS_PACOTE2.match(/#app \[data-fe-barra\]\{flex-wrap:nowrap/g) ?? []).length, 1, 'a fileira em uma linha entra UMA vez no CSS do pacote');
 });
 
-test('PACOTE 3 CSS: celular (360 px) — cartão do guia cabe na tela, botão redondo de 40 px, alvos de 44 px, rodapé da lista com altura de toque', () => {
+test('GUIA CSS (22/12): as chaves fecham e o bloco do celular pequeno (≤ 480 px) vem DEPOIS das regras base de mesmo peso — senão só a .cab mudava e o resto perdia pela ordem', () => {
+  const sem = CSS_GUIA.replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.equal((sem.match(/\{/g) ?? []).length, (sem.match(/\}/g) ?? []).length, 'chaves abertas e fechadas em igual número');
+  let fundo = 0; for (const ch of sem) { if (ch === '{') fundo++; if (ch === '}') fundo--; assert.ok(fundo >= 0, 'nenhuma `}` solta'); }
+  const ini = CSS_GUIA.indexOf('@media (max-width:480px){'); assert.ok(ini > 0, 'o bloco existe');
+  for (const base of ['.cab{display:flex', '.bar{display:flex', '.faz{margin:12px 16px 4px', '.fds{display:flex', '.fim{margin:8px 16px 14px']) { const b = CSS_GUIA.indexOf(base); assert.ok(b > 0 && b < ini, `regra base «${base}» vem antes do bloco do celular`); }
+  const bloco = CSS_GUIA.slice(ini, CSS_GUIA.indexOf('\n}\n', ini));
+  for (const mudou of ['.cab{padding:10px 6px 0 12px}', '.bar{padding:8px 12px 0}', '.faz{margin:8px 12px 2px;font-size:12.5px;line-height:17px}', '.fds{padding:2px 12px 2px}', '.fim{margin:6px 12px 10px}']) assert.ok(bloco.includes(mudou), mudou);
+});
+
+test('PACOTE 3 CSS: celular (360 px) — cartão do guia cabe na tela, botão redondo de 44 px, alvos de 44 px, rodapé da lista com altura de toque', () => {
   assert.match(CSS_GUIA, /width:min\(312px,calc\(100vw - 32px\)\)/, 'o cartão nunca passa da largura da tela');
   const mob = CSS_GUIA.slice(CSS_GUIA.indexOf('@media (max-width:767px)'));
-  assert.match(mob, /\.pill\{width:40px;height:40px\}/); assert.match(mob, /\.seg button,[^{]*\.ir,[^{]*\.cancel\{height:44px\}/); assert.match(mob, /font-size:16px/, '16 px no campo: o iPhone não dá zoom');
+  assert.match(mob, /\.pill\{width:44px;height:44px\}/); assert.match(mob, /\.min\{flex-basis:44px;height:44px/); assert.match(mob, /\.ch button,[^{]*\.ir2\{height:44px\}/); assert.match(mob, /\.seg button,[^{]*\.ir,[^{]*\.cancel\{height:44px\}/); assert.match(mob, /font-size:16px/, '16 px no campo: o iPhone não dá zoom');
   assert.match(CSS_ORGANIZAR, /\.dd-org-pe\{[^}]*height:46px/); assert.match(CSS_ORGANIZAR, /\.dd-org-pe button\{[^}]*height:32px/);
 });
 
@@ -1296,12 +1306,19 @@ test('GUIA lógica: as 4 etapas do TRATAMENTO têm guia próprio (não caem no �
 
 // ── O GUIA ABERTO NUNCA COBRE MENSAGEM NEM A CAIXA DE RESPOSTA (21/12/2026) ──
 test('GUIA encaixe lógica: área larga = cartão ao LADO; área estreita (ficha aberta, tablet, celular) = cartão na DOCA, em cima da caixa de resposta; a folga (lado) ou o encolhimento da lista (doca) e a altura máxima saem da medida', () => {
-  const L = pura<{ modoDoGuia(l: number): string; reservaDoGuia(m: string, areaDir: number, cartaoEsq: number, cartaoAlt: number): number; alturaMaxDoGuia(m: string, areaTopo: number, areaAlt: number, baseTopo: number, cartaoTopo: number): number }>(LOGICA_GUIA_JS);
+  const L = pura<{ modoDoGuia(l: number): string; reservaDoGuia(m: string, areaDir: number, cartaoEsq: number, cartaoAlt: number): number; alturaMaxDoGuia(m: string, areaTopo: number, areaAlt: number, baseTopo: number, cartaoTopo: number, areaLarg?: number): number; GUIA: Record<string, { fim?: string; prox: unknown }> }>(LOGICA_GUIA_JS);
   assert.equal(L.modoDoGuia(943), 'lado'); assert.equal(L.modoDoGuia(820), 'lado'); assert.equal(L.modoDoGuia(819), 'doca'); assert.equal(L.modoDoGuia(583), 'doca', 'com a ficha aberta (583 px) o cartão não aperta as mensagens: vai para a doca'); assert.equal(L.modoDoGuia(390), 'doca');
   // lado: a folga vai da borda esquerda do cartão até a direita da área, mais 12 px de vão (as mensagens nunca passam por baixo dele)
   assert.equal(L.reservaDoGuia('lado', 1440, 1121, 600), 331); assert.equal(L.reservaDoGuia('doca', 1440, 1121, 418), 430, 'doca: a folga é a altura do cartão + 12 px'); assert.equal(L.reservaDoGuia('lado', 1000, 1100, 0), 0, 'nunca negativa');
   // lado: o cartão termina 8 px acima da caixa de resposta e rola por dentro; doca: no máximo metade da área e sempre sobram 120 px de mensagens
   assert.equal(L.alturaMaxDoGuia('lado', 64, 836, 809, 296), 505); assert.equal(L.alturaMaxDoGuia('doca', 64, 836, 809, 0), 334); assert.equal(L.alturaMaxDoGuia('doca', 117, 727, 745, 0), 291); assert.equal(L.alturaMaxDoGuia('doca', 64, 836, 300, 0), 160, 'nunca menor que 160 px');
+  // celular (área de até 480 px; o Poco C85 tem 360): 32% da área, não 40% (10 de 10, 21/12: em 360 px o cartão tomava um terço da tela); tablet e ficha aberta (área larga) seguem em 40%
+  assert.equal(L.alturaMaxDoGuia('doca', 64, 836, 809, 0, 360), 268, '32% de 836'); assert.equal(L.alturaMaxDoGuia('doca', 64, 836, 809, 0, 480), 268); assert.equal(L.alturaMaxDoGuia('doca', 64, 836, 809, 0, 583), 334, 'área de 583 px: 40% como antes'); assert.equal(L.alturaMaxDoGuia('lado', 64, 836, 809, 296, 360), 505, 'o lado não muda com a largura');
+  // a última linha do cartão diz o que fazer em cada etapa SEM próximo passo (antes: «Última etapa: não há próximo passo», que contradizia o «Alta» do menu)
+  for (const e of ['Fechou', 'Perdido', 'Entrada', 'Em tratamento', 'Alta', 'Tratamento cancelado']) { assert.equal(L.GUIA[e]!.prox, null, e); assert.ok(L.GUIA[e]!.fim && !/Última etapa/i.test(L.GUIA[e]!.fim!), 'frase própria em ' + e); }
+  assert.match(L.GUIA['Em tratamento']!.fim!, /Alta/, 'Em tratamento aponta para «Alta», que existe no menu');
+  assert.ok(GLUE_GUIA_JS.includes("d.G.fim || 'Não há próximo passo nesta etapa.'"));
+  assert.ok(!GLUE_GUIA_JS.includes('Última etapa: não há próximo passo'));
 });
 
 function paraOEncaixe(c: ReturnType<typeof cena>, area: { l: number; t: number; w: number; h: number }, resp: { t: number; h: number } | null) {

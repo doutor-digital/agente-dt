@@ -98,12 +98,20 @@ ${P} ${G} .ir2{flex:0 0 auto;height:32px;padding:0 12px;border:1px solid #00a884
 ${P} ${G} .ir2:hover{background:#e7f8f2}
 ${P} ${G} .fim{margin:8px 16px 14px;font-size:12px;color:#667781}
 @media (max-width:767px){
-${P} ${G} .pill{width:40px;height:40px}
-${P} ${G} .min{flex-basis:40px;height:40px;line-height:40px}
+${P} ${G} .pill{width:44px;height:44px}
+${P} ${G} .min{flex-basis:44px;height:44px;line-height:44px}
 ${P} ${G} .seg button,${P} ${G} .ir,${P} ${G} .cancel{height:44px}
 ${P} ${G} .in,${P} ${G} .lin.com-ch .ch button{height:44px;font-size:16px}
 ${P} ${G} .rs::before{line-height:44px}
-${P} ${G} .ch button,${P} ${G} .ir2{height:40px}
+${P} ${G} .ch button,${P} ${G} .ir2{height:44px}
+}
+/* CELULAR PEQUENO (≤ 480 px; o Poco C85 tem 360): fica DEPOIS das regras base de mesmo peso (.cab, .bar, .faz, .fds, .fim), senão elas vencem pela ordem e só o .cab mudava */
+@media (max-width:480px){
+${P} ${G} .cab{padding:10px 6px 0 12px}
+${P} ${G} .bar{padding:8px 12px 0}
+${P} ${G} .faz{margin:8px 12px 2px;font-size:12.5px;line-height:17px}
+${P} ${G} .fds{padding:2px 12px 2px}
+${P} ${G} .fim{margin:6px 12px 10px}
 }
 @media (prefers-reduced-motion: reduce){
 ${P} ${G}.ab .card{animation:none}
@@ -132,16 +140,16 @@ export const LOGICA_GUIA_JS = String.raw`
     Confirmado: { faz: 'Confirmou que vem. Confira a data e a hora.', extras: [], prox: ['Compareceu', 'quando o paciente chegar'] },
     Compareceu: { faz: 'Veio à avaliação. Agora é a decisão do tratamento.', extras: [], prox: ['Pós-consulta', 'se ainda está decidindo'] },
     'Pós-consulta': { faz: 'Avaliou e está decidindo. Anote o motivo e o dia de voltar a falar.', extras: [['motivo_espera', true]], prox: ['Fechou', 'quando fechar o tratamento'] },
-    Fechou: { faz: 'Fechou o tratamento. O programa vai na mensagem de boas-vindas.', extras: [], prox: null },
+    Fechou: { faz: 'Fechou o tratamento. O programa vai na mensagem de boas-vindas.', extras: [], prox: null, fim: 'Quando o tratamento começar, mude a etapa para «Entrada» no botão «Etapa».' },
     Resgate: { faz: 'Voltar a chamar: até 3 ligações, em dias diferentes, antes de Perdido.', extras: [['ligacoes', true], ['motivo_espera', true]], prox: ['Agendado', 'se o paciente marcar'] },
     Frio: { faz: 'Sem interesse agora. Anote o motivo e quando voltar a falar.', extras: [['retomar_em', true]], prox: ['Resgate', 'no dia de voltar a falar'] },
-    Perdido: { faz: 'Perdido. Anote o motivo e as ligações (3, salvo os motivos em que não há quem ligar).', extras: [], prox: null },
+    Perdido: { faz: 'Perdido. Anote o motivo e as ligações (3, salvo os motivos em que não há quem ligar).', extras: [], prox: null, fim: 'Se o paciente voltar, mude a etapa no botão «Etapa».' },
     // o funil TRATAMENTO (etapa_tratamento): conversa que já fechou. Sem campos e SEM «Próximo»: o botão do guia grava a etapa COMERCIAL (o atributo etapa), e quem muda a etapa do tratamento é o menu «Etapa» (conversa 2843, 18/12/2026:
     // o cabeçalho dizia «Em tratamento» e o guia «Novo lead» porque só lia o atributo etapa)
-    Entrada: { faz: 'Fechou o tratamento e vai começar. Combine a 1ª sessão.', extras: [], prox: null },
-    'Em tratamento': { faz: 'Fazendo as sessões. A etapa do tratamento muda pelo botão «Etapa», no alto da conversa.', extras: [], prox: null },
-    Alta: { faz: 'Terminou o tratamento. A régua cuida do retorno.', extras: [], prox: null },
-    'Tratamento cancelado': { faz: 'Parou o tratamento e não volta.', extras: [], prox: null }
+    Entrada: { faz: 'Fechou o tratamento e vai começar. Combine a 1ª sessão.', extras: [], prox: null, fim: 'Quando começarem as sessões, mude para «Em tratamento» no botão «Etapa».' },
+    'Em tratamento': { faz: 'Fazendo as sessões.', extras: [], prox: null, fim: 'Ao terminar as sessões, mude para «Alta» no botão «Etapa».' },
+    Alta: { faz: 'Terminou o tratamento. A régua cuida do retorno.', extras: [], prox: null, fim: 'Não há mais etapa depois da Alta.' },
+    'Tratamento cancelado': { faz: 'Parou o tratamento e não volta.', extras: [], prox: null, fim: 'Não há mais etapa depois desta.' }
   };
   (function(){ for (var e in GUIA) if (Object.prototype.hasOwnProperty.call(GUIA, e)) { var rq = Object.prototype.hasOwnProperty.call(EXIGE, e) ? EXIGE[e] : [], c = [], i; for (i = 0; i < rq.length; i++) c.push([rq[i], false]); GUIA[e].campos = c.concat(GUIA[e].extras || []); } })();
   var REQ = EXIGE;
@@ -204,8 +212,10 @@ export const LOGICA_GUIA_JS = String.raw`
     return v > 0 ? Math.round(v) : 0;
   }
   // a altura máxima do cartão (ele rola por dentro): no LADO vai do topo dele até um vão acima da caixa de resposta; na DOCA, no máximo 40% da área (a lista encolhe esse tanto) e sempre deixando 120 px de mensagens à vista
-  function alturaMaxDoGuia(modo, areaTopo, areaAltura, baseTopo, cartaoTopo){
-    var h = modo === 'lado' ? baseTopo - 8 - cartaoTopo : Math.min(Math.round(areaAltura * 0.4), baseTopo - areaTopo - 120);
+  // CELULAR (área de até 480 px de largura, o Poco C85 tem 360): o cartão fecha em 32% da área, não 40% (em 360 px ele tomava um terço da tela e as mensagens ficavam espremidas); ele rola por dentro
+  function alturaMaxDoGuia(modo, areaTopo, areaAltura, baseTopo, cartaoTopo, areaLargura){
+    var fracao = areaLargura > 0 && areaLargura <= 480 ? 0.32 : 0.4;
+    var h = modo === 'lado' ? baseTopo - 8 - cartaoTopo : Math.min(Math.round(areaAltura * fracao), baseTopo - areaTopo - 120);
     return Math.max(GU_CARTAO_MIN, Math.round(h));
   }
   function textoFalta(rotuloDaEtapa, nomes){ return 'Para mudar para ' + rotuloDaEtapa + ' falta' + (nomes.length > 1 ? 'm' : '') + ': ' + nomes.join(', ') + '.'; }
@@ -489,7 +499,7 @@ export const GLUE_GUIA_JS = String.raw`
     if (modo === 'doca') {
       var e = Math.round(ar.left + 8) + 'px', d = Math.round(larg - ar.right + 8) + 'px', b = Math.round(alt - base + 8) + 'px';
       if (est.left !== e) est.left = e; if (est.right !== d) est.right = d; if (est.bottom !== b) est.bottom = b; if (est.top) est.top = '';
-      mh = LGU.alturaMaxDoGuia('doca', ar.top, ar.height, base, 0);
+      mh = LGU.alturaMaxDoGuia('doca', ar.top, ar.height, base, 0, ar.width);
     } else {
       if (est.left) est.left = ''; if (est.right) est.right = ''; if (est.bottom) est.bottom = '';
       mh = LGU.alturaMaxDoGuia('lado', ar.top, ar.height, base, cd.getBoundingClientRect().top);
@@ -554,7 +564,7 @@ export const GLUE_GUIA_JS = String.raw`
       ir2.addEventListener('click', function(){ guVolta = true; guAlvo = d.G.prox[0]; guMsg = ''; guAssin = ''; guDesenhar(true); });
       pr.appendChild(guNo('small', '', d.G.prox[1].charAt(0).toUpperCase() + d.G.prox[1].slice(1))); pr.appendChild(ir2); card.appendChild(pr);
       }
-    } else card.appendChild(guNo('div', 'fim', 'Última etapa: não há próximo passo.'));
+    } else card.appendChild(guNo('div', 'fim', d.G.fim || 'Não há próximo passo nesta etapa.'));
     gu.appendChild(card);
     // o foco saiu do cartão (e não foi para outro lugar dentro dele): se ficou algo por refazer, refaz agora
     gu.addEventListener('focusout', function(e){

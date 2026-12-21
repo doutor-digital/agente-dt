@@ -291,7 +291,7 @@ export interface PedidoDeAcao {
 export function lerPedidoDeAcao(corpo: unknown): PedidoDeAcao {
   const o = (corpo && typeof corpo === 'object' ? corpo : {}) as Record<string, unknown>;
   const k = typeof o.k === 'string' ? o.k.trim() : '';
-  if (!k || k.length > 80) throw new ErroDeEntrada('lead inválido: recarregue a página');
+  if (!k || k.length > 80) throw new ErroDeEntrada('paciente inválido: recarregue a página');
   if (!ehResultado(o.resultado)) throw new ErroDeEntrada('escolha o que aconteceu');
   const resultado = o.resultado;
   const observacao = limpaTexto(o.observacao, 2000, 'observações');

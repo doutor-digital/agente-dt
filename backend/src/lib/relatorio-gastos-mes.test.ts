@@ -80,6 +80,10 @@ test('clínica: slug de resgate/financeiro vira a clínica; unit_id nulo = Timb�
   assert.equal(clinicaDoSlug('imperatriz-resgate'), 'Imperatriz');
   assert.equal(clinicaDoSlug('doutor-hernia-rioverde'), 'Rio Verde');
   assert.equal(clinicaDoSlug('slug-novo'), 'slug-novo');
+  // a persona renomeia a demonstração: o rótulo interno continua o mesmo, e ela segue no grupo «Interno»
+  assert.equal(clinicaDoSlug('clinica-demonstracao'), 'Demonstração (interno)');
+  assert.equal(clinicaDoSlug('demo-hortolandia'), 'Demonstração (interno)');
+  assert.equal(grupoDaClinica(clinicaDoSlug('demo-hortolandia')), 'Interno');
   // unit_id nulo: em 2026-11 é Timbó; em outro mês continua «(sem unidade)» (nada de atribuir ao Timbó para sempre)
   assert.equal(semUnidadeDoMes('2026-11'), 'Timbó');
   assert.equal(semUnidadeDoMes('2026-12'), '(sem unidade)');

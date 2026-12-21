@@ -527,6 +527,15 @@ test('CAIXAS (segurança 18/12): o login de treinamento (agente só da caixa 5) 
   const adm = resp(); await C.resgateLerHandler(pedido('admin'), asRes(adm)); assert.equal(adm.codigo, 200); assert.equal(adm.corpo.leads.length, 2);
 });
 
+test('ACESSO (atalho do celular): a MESMA conferência da lista — a atendente da unidade recebe 200 {ok}, o login de treinamento recebe 403 semPermissao, sem login 401, chave desligada 404 — e nada do RH é lido nem devolvido', async () => {
+  const ok = resp(); await C.resgateAcessoHandler(pedido('agente'), asRes(ok)); assert.equal(ok.codigo, 200); assert.deepEqual(ok.corpo, { ok: true });
+  const adm = resp(); await C.resgateAcessoHandler(pedido('admin'), asRes(adm)); assert.equal(adm.codigo, 200);
+  const treino = resp(); await C.resgateAcessoHandler(pedido('treino'), asRes(treino)); assert.equal(treino.codigo, 403); assert.equal(treino.corpo.semPermissao, true); assert.equal(treino.corpo.leads, undefined);
+  const sem = resp(); await C.resgateAcessoHandler(pedido(null), asRes(sem)); assert.equal(sem.codigo, 401);
+  assert.equal(leituras.length, 0, 'o RH nem foi consultado'); assert.equal(gravadas.length, 0);
+  process.env.CHATWOOT_RESGATE_TELA_SLUGS = ''; const d = resp(); await C.resgateAcessoHandler(pedido('agente'), asRes(d)); assert.equal(d.codigo, 404);
+});
+
 test('CAIXAS: falha FECHADA — se o CRM não devolve as caixas da pessoa, nada é lido (502), e a falha não fica guardada; com a lista de volta a tela abre', async () => {
   inboxesFalha = true;
   const r = resp(); await C.resgateLerHandler(pedido('agente'), asRes(r));
