@@ -146,6 +146,13 @@ const CAIXA = { caixa: 10, slug: 'doutor-hernia-parauapebas', numero: '114358195
 const SAUDAVEL = { checks: { phone_number_connection: { passed: true }, webhook_subscription: { passed: true }, webhook_verified: { passed: true } } };
 const DESCONECTADO = { checks: { phone_number_connection: { passed: false } } };
 
+/** O sinal forte só abre a queda na 2ª varredura seguida (a saúde do Kapso pisca): a 1ª só anota. */
+async function primeiraVarredura(m: { c: { agora: number }; deps: import('./alarme-numero.js').DepsDoAlarme }): Promise<string> {
+  const r = await A.cicloDoAlarme(m.deps, CAIXA);
+  m.c.agora += 5 * 60_000;
+  return r;
+}
+
 function mundo(o: { modo?: Estado; agora?: number; saude?: unknown | null; numeros?: Map<string, import('./caixa-vigia.js').NumeroDoKapso>; serie?: Map<number, number> | Error; kapso?: boolean; envia?: boolean; ignorada?: boolean } = {}) {
   const c = { enviados: [] as Array<{ texto: string; grupo: string | null }>, agora: o.agora ?? AGORA, cegueiras: [] as string[], leituras: 0, saude: o.saude === undefined ? SAUDAVEL : o.saude, numeros: o.numeros ?? new Map([[CAIXA.numero, { id: CAIXA.numero, status: 'CONNECTED', recebimentoLigado: true, telefone: '94 8442-0153' }]]), serie: (o.serie ?? null) as Map<number, number> | Error | null, envia: o.envia ?? true };
   const memoria = A.criarStoreEmMemoria();
@@ -175,9 +182,10 @@ function mundo(o: { modo?: Estado; agora?: number; saude?: unknown | null; numer
   return { c, deps: deps as unknown as import('./alarme-numero.js').DepsDoAlarme, memoria };
 }
 
-test('QUEDA FORTE: o Kapso reprova a conexão → UM aviso na hora (de madrugada também), com o número da clínica e o motivo; 5 min depois não repete', async () => {
+test('QUEDA FORTE: o Kapso reprova a conexão em 2 varreduras seguidas → UM aviso (de madrugada também), com o número da clínica e o motivo; 5 min depois não repete', async () => {
   const madrugada = Date.UTC(2026, 11, 19, 6, 10); // sábado 03:10 BRT, clínica fechada
   const m = mundo({ agora: madrugada, saude: DESCONECTADO, serie: serie(madrugada, 8) });
+  assert.equal(await primeiraVarredura(m), 'ok', 'a 1ª varredura só anota: a saúde pisca');
   assert.equal(await A.cicloDoAlarme(m.deps, CAIXA), 'avisou');
   assert.equal(m.c.enviados.length, 1);
   assert.equal(m.c.enviados[0]!.grupo, 'caiu');
@@ -216,12 +224,18 @@ test('a caixa COM lista de automações (o 0153) entra no alarme; histórico, Ev
 
 test('a lista do Kapso responde e NÃO tem o número: queda; lista vazia (não leu) e saúde que não respondeu não são queda', async () => {
   const sumiu = mundo({ numeros: new Map([['outro', { id: 'outro', status: 'CONNECTED', recebimentoLigado: true }]]) });
+  await primeiraVarredura(sumiu);
   assert.equal(await A.cicloDoAlarme(sumiu.deps, CAIXA), 'avisou');
+  // lista no teto de páginas (pode estar cortada): «não está na lista» não prova nada
+  const cheia = mundo({ numeros: new Map(Array.from({ length: A.LISTA_COMPLETA_ATE }, (_, i) => [`n${i}`, { id: `n${i}`, status: 'CONNECTED', recebimentoLigado: true }] as const)) });
+  await primeiraVarredura(cheia);
+  assert.equal(await A.cicloDoAlarme(cheia.deps, CAIXA), 'ok');
   assert.match(sumiu.c.enviados[0]!.texto, /o Kapso não lista mais este número/);
   const naoLeu = mundo({ numeros: new Map(), saude: null });
   assert.equal(await A.cicloDoAlarme(naoLeu.deps, CAIXA), 'ok', 'o Kapso cego não diz que caiu (a cegueira avisa por outro caminho); o Chatwoot saudável');
   assert.deepEqual(naoLeu.c.cegueiras, ['10:kapso']);
   const statusRuim = mundo({ saude: null, numeros: new Map([[CAIXA.numero, { id: CAIXA.numero, status: 'DISCONNECTED', recebimentoLigado: false }]]) });
+  await primeiraVarredura(statusRuim);
   assert.equal(await A.cicloDoAlarme(statusRuim.deps, CAIXA), 'avisou', 'a saúde não respondeu mas a lista diz DISCONNECTED');
 });
 
@@ -252,6 +266,7 @@ test('SILÊNCIO sozinho (Kapso de pé): avisa fraco, sem prometer queda, e NÃO 
 test('caixa SEM tráfego nos 14 dias (a 3, morta): cai o Kapso → UM aviso; nunca silêncio, nunca lembrete', async () => {
   const morta = serie(AGORA, 0, (h, _a) => (h === ate(AGORA) - 20 * 24 * HORA ? 30 : 0));
   const m = mundo({ saude: DESCONECTADO, serie: morta });
+  await primeiraVarredura(m);
   assert.equal(await A.cicloDoAlarme(m.deps, CAIXA), 'avisou');
   for (let i = 0; i < 24 * 12; i++) {
     m.c.agora += 5 * 60_000;
@@ -265,6 +280,7 @@ test('caixa SEM tráfego nos 14 dias (a 3, morta): cai o Kapso → UM aviso; nun
 
 test('lembrete a cada 12 h só com sinal forte e caixa viva; nunca de madrugada; depois o «voltou» com prova (Kapso de pé E mensagem entrando)', async () => {
   const m = mundo({ saude: DESCONECTADO });
+  await primeiraVarredura(m);
   assert.equal(await A.cicloDoAlarme(m.deps, CAIXA), 'avisou');
   // 11 h depois: nada
   for (let i = 0; i < 11 * 12; i++) {
@@ -306,8 +322,14 @@ test('lembrete a cada 12 h só com sinal forte e caixa viva; nunca de madrugada;
   assert.equal(m.c.enviados.filter((e) => /Voltou ao normal/.test(e.texto)).length, 1, 'um só «voltou»');
 });
 
-test('a saúde pisca (ruim, boa 5 min, ruim): não diz «voltou» no meio nem abre queda nova', async () => {
+test('a saúde pisca (ruim 1 varredura, boa, ruim 1 varredura): não acorda ninguém; ruim em 2 varreduras seguidas, sim; e depois de aberta, piscar não diz «voltou»', async () => {
   const m = mundo({ saude: DESCONECTADO });
+  assert.equal(await primeiraVarredura(m), 'ok');
+  m.c.saude = SAUDAVEL;
+  assert.equal(await primeiraVarredura(m), 'ok');
+  m.c.saude = DESCONECTADO;
+  assert.equal(await primeiraVarredura(m), 'ok');
+  assert.equal(m.c.enviados.length, 0, 'piscou 2 vezes, nunca 2 seguidas: nenhum aviso');
   assert.equal(await A.cicloDoAlarme(m.deps, CAIXA), 'avisou');
   m.c.agora += 5 * 60_000;
   m.c.saude = SAUDAVEL;
@@ -315,11 +337,12 @@ test('a saúde pisca (ruim, boa 5 min, ruim): não diz «voltou» no meio nem ab
   m.c.agora += 5 * 60_000;
   m.c.saude = DESCONECTADO;
   assert.equal(await A.cicloDoAlarme(m.deps, CAIXA), 'ok');
-  assert.equal(m.c.enviados.length, 1);
+  assert.equal(m.c.enviados.length, 1, 'aberta a queda, a saúde piscando não repete aviso nem diz «voltou»');
 });
 
 test('aviso que não saiu (Telegram e WhatsApp fora): não marca, e tenta de novo a cada varredura até sair — sem duplicar quando sai', async () => {
   const m = mundo({ saude: DESCONECTADO, envia: false });
+  await primeiraVarredura(m);
   assert.equal(await A.cicloDoAlarme(m.deps, CAIXA), 'nao-saiu');
   m.c.agora += 5 * 60_000;
   assert.equal(await A.cicloDoAlarme(m.deps, CAIXA), 'nao-saiu');
@@ -337,6 +360,8 @@ test('o aviso SAIU mas o banco falhou ao marcar: não repete a cada varredura (v
   const memoria = m.memoria;
   const quebrado = { ...memoria, avisou: async () => { falhas++; throw new Error('banco fora'); } };
   const deps = { ...m.deps, store: () => quebrado } as never as import('./alarme-numero.js').DepsDoAlarme;
+  await A.cicloDoAlarme(deps, CAIXA);
+  m.c.agora += 5 * 60_000;
   await assert.rejects(() => A.cicloDoAlarme(deps, CAIXA), /banco fora/);
   for (let i = 0; i < 3; i++) {
     m.c.agora += 5 * 60_000;
@@ -348,6 +373,7 @@ test('o aviso SAIU mas o banco falhou ao marcar: não repete a cada varredura (v
 
 test('SECO: decide, loga e NÃO manda nada (enviar nunca é chamado) e não usa o banco; o aviso é um só por queda', async () => {
   const m = mundo({ modo: 'seco', saude: DESCONECTADO });
+  await primeiraVarredura(m);
   assert.equal(await A.cicloDoAlarme(m.deps, CAIXA), 'seco');
   assert.equal(m.c.enviados.length, 0);
   m.c.agora += 5 * 60_000;
@@ -357,6 +383,7 @@ test('SECO: decide, loga e NÃO manda nada (enviar nunca é chamado) e não usa 
 
 test('uma queda NOVA depois de uma resolvida abre episódio novo e avisa de novo', async () => {
   const m = mundo({ saude: DESCONECTADO });
+  await primeiraVarredura(m);
   await A.cicloDoAlarme(m.deps, CAIXA);
   m.c.saude = SAUDAVEL;
   for (let i = 0; i < 8; i++) {
@@ -366,6 +393,7 @@ test('uma queda NOVA depois de uma resolvida abre episódio novo e avisa de novo
   assert.equal(m.c.enviados.filter((e) => /Voltou ao normal/.test(e.texto)).length, 1);
   m.c.saude = DESCONECTADO;
   m.c.agora += 5 * 60_000;
+  await primeiraVarredura(m);
   assert.equal(await A.cicloDoAlarme(m.deps, CAIXA), 'avisou');
 });
 
@@ -417,6 +445,55 @@ test('GRUPO da clínica: nasce desligado; só com chave + destino + evolução +
   assert.equal(enviadas.length, 1);
   await A.enviarOAlarme({ ...base, grupo: 'voltou' }, { ...env, ALARME_NUMERO_GRUPO_TEXTO_VOLTOU: 'voltou' }, dep);
   assert.equal(enviadas.length, 2);
+});
+
+test('GRUPO: o «voltou» só vai ao grupo que recebeu o «caiu»; e o grupo que recusou não é tratado como avisado', async () => {
+  const env = { ALARME_NUMERO_GRUPO: '1', ALARME_NUMERO_GRUPOS: '{"doutor-hernia-parauapebas":"120363@g.us"}', CAIXA_VIGIA_EVOLUTION_URL: 'https://evo.test/x', CAIXA_VIGIA_EVOLUTION_HEADER: 'apikey', CAIXA_VIGIA_EVOLUTION_VALUE: 'k', ALARME_NUMERO_GRUPO_TEXTO: 'caiu', ALARME_NUMERO_GRUPO_TEXTO_VOLTOU: 'voltou' };
+  const enviadas: string[] = [];
+  let resposta: 'ok' | 'recusado' = 'recusado';
+  const dep = { telegram: async () => true, whatsapp: async () => true, grupo: (async (x: { texto: string }) => { enviadas.push(x.texto); return resposta; }) as never };
+  const base = { slug: 'doutor-hernia-parauapebas', caixa: 10, texto: 'x', nomeDaUnidade: 'Doutor Hérnia Parauapebas' };
+  await A.enviarOAlarme({ ...base, grupo: 'caiu' }, env, dep); // a Evolution recusou
+  await A.enviarOAlarme({ ...base, grupo: 'voltou' }, env, dep);
+  assert.deepEqual(enviadas, ['caiu'], 'o grupo não soube da queda: não recebe um «voltou» solto');
+  resposta = 'ok';
+  await A.enviarOAlarme({ ...base, grupo: 'caiu' }, env, dep);
+  await A.enviarOAlarme({ ...base, grupo: 'voltou' }, env, dep);
+  assert.deepEqual(enviadas, ['caiu', 'caiu', 'voltou']);
+  await A.enviarOAlarme({ ...base, grupo: 'voltou' }, env, dep);
+  assert.equal(enviadas.length, 3, 'um «voltou» só por queda');
+});
+
+test('pulso: o vigia de caixa só cala a frase da saúde se o alarme está LIGADO E leu o Kapso nos últimos 15 min', async () => {
+  const P = await import('./alarme-numero-pulso.js');
+  P.esquecerOsPulsos();
+  const env = { CHATWOOT_ALARME_NUMERO_SLUGS: 'doutor-hernia-parauapebas' } as NodeJS.ProcessEnv;
+  const deps = V.depsReais({ conta: null } as never, null, env);
+  assert.equal(deps.alarmeCobreASaude!('doutor-hernia-parauapebas'), false, 'chave ligada mas o alarme nunca leu nada (ALARME_NUMERO=0, sem KAPSO_API_KEY, worker parado): o vigia segue falando');
+  P.marcarPulso('doutor-hernia-parauapebas', Date.now());
+  assert.equal(deps.alarmeCobreASaude!('doutor-hernia-parauapebas'), true);
+  assert.equal(V.depsReais({ conta: null } as never, null, {} as NodeJS.ProcessEnv).alarmeCobreASaude!('doutor-hernia-parauapebas'), false, 'chave desligada: nunca cala');
+  assert.equal(P.alarmeVivo('doutor-hernia-parauapebas', Date.now() + 16 * 60_000), false, 'pulso velho (alarme parou): o vigia volta a falar');
+  P.esquecerOsPulsos();
+});
+
+test('Kapso: a lista de números é lida por CURSOR (todas as páginas) e o ciclo marca o pulso', async () => {
+  const paginas: Record<string, unknown> = {
+    '': { data: [{ phone_number_id: 'a', status: 'CONNECTED' }], paging: { next: 'x', cursors: { after: 'c2' } } },
+    c2: { data: [{ phone_number_id: 'b', status: 'DISCONNECTED' }], paging: { next: null } },
+  };
+  const f = (async (url: string) => {
+    const after = new URL(url).searchParams.get('after') ?? '';
+    return { ok: true, status: 200, json: async () => paginas[after] } as Response;
+  }) as unknown as typeof fetch;
+  const m = await V.kapsoReal('chave-do-kapso-1234567', f).numeros();
+  assert.deepEqual([...m.keys()], ['a', 'b']);
+  const P = await import('./alarme-numero-pulso.js');
+  P.esquecerOsPulsos();
+  const mm = mundo({});
+  await A.cicloDoAlarme(mm.deps, CAIXA);
+  assert.equal(P.alarmeVivo(CAIXA.slug, mm.c.agora), true);
+  P.esquecerOsPulsos();
 });
 
 test('textos: sem nome nem telefone de paciente; o telefone é o da clínica', () => {
@@ -527,12 +604,12 @@ test('REPLAY real, caixa 10 (o 0153): a última mensagem entrou 18/12 18:41 BRT;
   assert.ok(avisos[0]!.quando < Date.UTC(2026, 11, 19, 8, 0), 'na madrugada de 19/12, bem antes do e-mail da Meta das 18:59');
 });
 
-test('REPLAY real, caixa 10 + a saúde do Kapso reprovando a partir de 19/12 18:04 BRT: silêncio na madrugada, «CAIU» em até 5 min da saúde ruim, lembrete só depois das 7h, tudo fora do horário comercial também', async () => {
+test('REPLAY real, caixa 10 + a saúde do Kapso reprovando a partir de 19/12 18:04 BRT: silêncio na madrugada, «CAIU» em até 10 min da saúde ruim, lembrete só depois das 7h, tudo fora do horário comercial também', async () => {
   const desde = Date.UTC(2026, 11, 19, 21, 4);
   const avisos = await reproduzir(10, Date.UTC(2026, 11, 19, 4, 0), Date.UTC(2026, 11, 20, 12, 0), desde);
   console.log('   replay caixa 10 com saúde ruim desde 19/12 18:04:', avisos.map((a) => `${brt(a.quando)} ${a.tipo}`).join(' | '));
   assert.deepEqual(avisos.map((a) => a.tipo), ['silencio', 'caiu', 'lembrete']);
-  assert.ok(avisos[1]!.quando - desde <= 5 * 60_000, `CAIU em até 5 min da saúde ruim (avisou ${brt(avisos[1]!.quando)})`);
+  assert.ok(avisos[1]!.quando - desde <= 10 * 60_000, `CAIU em até 10 min da saúde ruim (2 varreduras; avisou ${brt(avisos[1]!.quando)})`);
   assert.ok(avisos[2]!.quando >= avisos[1]!.quando + 12 * HORA && avisos[2]!.quando < Date.UTC(2026, 11, 20, 11, 0), `lembrete ≥ 12 h depois e logo às 7h (avisou ${brt(avisos[2]!.quando)})`);
 });
 

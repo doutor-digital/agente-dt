@@ -32,6 +32,7 @@ import { CAIXAS_REGUA } from './chatwoot-regua.js';
 import { numeroDaCaixa, unidadeDaCaixa } from './chatwoot-unidades.js';
 import { contextoDaCaixa, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { varrerEnvioParado } from './caixa-vigia-envio.js';
+import { alarmeVivo } from './alarme-numero-pulso.js';
 
 export const ID_VIGIA = 'chatwoot-vigia';
 export const REGRA_VIGIA = 'vigia-caixa';
@@ -200,7 +201,7 @@ export async function serieDaCaixa(ctx: ContextoChatwoot, caixa: number, agoraMs
 // ── o Kapso (só leitura; a chave só no cabeçalho) ─────────────────────────────────────────────────────────────────
 
 const KAPSO = 'https://api.kapso.ai/platform/v1';
-const PAGINAS_MAX = 5;
+export const PAGINAS_MAX = 5;
 
 /** O cursor da PRÓXIMA página, como a API documenta: `paging.cursors.after`, e só enquanto `paging.next` não é null. null = acabou. */
 export function proximaPagina(resposta: unknown): string | null {
@@ -252,10 +253,16 @@ export function kapsoReal(chave: string, buscar: typeof fetch = fetch): PortaDoK
     async numeros() {
       const m = new Map<string, NumeroDoKapso>();
       try {
-        const j = await ler('/whatsapp/phone_numbers?per_page=100');
-        for (const p of Array.isArray(j?.data) ? j.data : []) {
-          const id = String(p?.phone_number_id ?? p?.id ?? ''); // o id da Meta (o mesmo que a unidade guarda); na lista do Kapso `id` e `phone_number_id` são iguais (conferido)
-          if (id) m.set(id, { id, status: typeof p.status === 'string' ? p.status : null, recebimentoLigado: typeof p.inbound_processing_enabled === 'boolean' ? p.inbound_processing_enabled : null, telefone: typeof p.display_phone_number === 'string' ? p.display_phone_number : null });
+        // paginação por CURSOR como no resto da API (`per_page` até 100, `paging.cursors.after` enquanto `paging.next`): até PAGINAS_MAX páginas
+        let depois: string | null = null;
+        for (let pagina = 1; pagina <= PAGINAS_MAX; pagina++) {
+          const j: any = await ler(`/whatsapp/phone_numbers?per_page=100${depois ? `&after=${encodeURIComponent(depois)}` : ''}`);
+          for (const p of Array.isArray(j?.data) ? j.data : []) {
+            const id = String(p?.phone_number_id ?? p?.id ?? ''); // o id da Meta (o mesmo que a unidade guarda); na lista do Kapso `id` e `phone_number_id` são iguais (conferido)
+            if (id) m.set(id, { id, status: typeof p.status === 'string' ? p.status : null, recebimentoLigado: typeof p.inbound_processing_enabled === 'boolean' ? p.inbound_processing_enabled : null, telefone: typeof p.display_phone_number === 'string' ? p.display_phone_number : null });
+          }
+          depois = proximaPagina(j);
+          if (!depois) break;
         }
       } catch (err) {
         logger.warn({ err: mascara(err) }, `${ID_VIGIA}: não consegui listar os números do Kapso`);
@@ -373,7 +380,7 @@ export interface DepsDoVigia {
   /** a caixa/unidade é ignorada de propósito (unidade cancelada, caixa aposentada: CAIXA_VIGIA_IGNORAR) */
   ignorada(caixa: number, slug: string): boolean;
   /**
-   * O alarme de número caído (`alarme-numero.ts`) está LIGADO nesta unidade: ele já avisa a queda do número, 24 h, UMA vez por queda. Então este vigia cala a sua frase «Número do WhatsApp
+   * O alarme de número caído (`alarme-numero.ts`) está LIGADO nesta unidade E VIVO (leu o Kapso dela nos últimos 15 min — `alarme-numero-pulso.ts`): ele já avisa a queda do número, 24 h, UMA vez por queda. Então este vigia cala a sua frase «Número do WhatsApp
    * com problema no Kapso» (a mesma saúde, só no horário, a cada 3 h) para o João não receber o mesmo problema por dois caminhos. O silêncio e a entrega com erro seguem aqui. Ausente = não cobre.
    */
   alarmeCobreASaude?(slug: string): boolean;
@@ -599,7 +606,7 @@ export function depsReais(ctx: ContextoChatwoot, kapso: PortaDoKapso | null, env
       const i = ignoradas(env);
       return i.caixas.has(caixa) || i.unidades.has(slug);
     },
-    alarmeCobreASaude: (slug) => estadoDaAutomacao(slug, 'chatwoot-alarme-numero', env.CHATWOOT_ALARME_NUMERO_SLUGS) === 'ligado',
+    alarmeCobreASaude: (slug) => estadoDaAutomacao(slug, 'chatwoot-alarme-numero', env.CHATWOOT_ALARME_NUMERO_SLUGS) === 'ligado' && alarmeVivo(slug),
     cegueira: async (caixa, fonte, cega) => {
       const chave = `${caixa}:${fonte}`;
       if (!cega) {

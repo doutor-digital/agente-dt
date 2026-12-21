@@ -31,7 +31,8 @@ import { ehFeriadoNacionalAgora } from './feriados.js';
 import { fusoDaUnidade } from './fuso.js';
 import { caixasOficiaisDePaciente } from './chatwoot-unidades.js';
 import { contextoDaCaixa, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
-import { HORA_MS, configDoGrupo, destinoDoGrupo, ignoradas, kapsoReal, problemasDeReceber, serieDaCaixa, type NumeroDoKapso, type Serie } from './caixa-vigia.js';
+import { marcarPulso } from './alarme-numero-pulso.js';
+import { HORA_MS, PAGINAS_MAX, configDoGrupo, destinoDoGrupo, ignoradas, kapsoReal, problemasDeReceber, serieDaCaixa, type NumeroDoKapso, type Serie } from './caixa-vigia.js';
 import { cidadeDoNome, quandoCurto } from './caixa-vigia-envio.js';
 import { duracao, emSilencioNoturno, type EstadoAlerta, type EstadoStore } from './vigia-rede.js';
 import { criarStoreDoBanco, enviarAvisoDoVigia } from './vigia-rede-banco.js';
@@ -65,6 +66,10 @@ export const FIRME_PARA_VOLTAR_MS = 10 * 60_000;
 /** Varreduras seguidas sem ler uma fonte até avisar que o alarme está cego nela (12 × 5 min = 1 h). */
 export const VARREDURAS_CEGAS = 12;
 const HISTORICO_DIAS = SEMANAS * 7 + 1;
+/** A lista de números do Kapso lida até o teto de páginas (100 por página): com mais que isto ela pode estar cortada e «não está na lista» não prova nada. */
+export const LISTA_COMPLETA_ATE = 100 * PAGINAS_MAX;
+/** O sinal forte só abre a queda depois de visto em 2 varreduras seguidas (≥ 4 min): a saúde do Kapso pisca e ninguém acorda às 3h por um piscar. */
+export const CONFIRMACAO_DO_FORTE_MS = 4 * 60_000;
 
 // ── puro: o sinal forte (saúde do Kapso) ─────────────────────────────────────────────────────────────────────────────
 /** Testes da saúde que NÃO impedem de receber: o de ENVIO (nome de exibição em análise, qualidade) não derruba nada. */
@@ -83,8 +88,9 @@ export function problemasDoNumero(saude: unknown, n?: Pick<NumeroDoKapso, 'statu
   const conhecidos = new Set(['phone_number_connection', 'webhook_subscription', 'webhook_verified']);
   let achouTeste = false;
   for (const [nome, t] of Object.entries(checks)) {
-    if (TESTES_DE_ENVIO.has(nome) || (PARECE_DE_ENVIO.test(nome) && !/^webhook_/.test(nome)) || !t || typeof t !== 'object') continue;
-    achouTeste = true;
+    if (!t || typeof t !== 'object') continue;
+    achouTeste = true; // a lista traz testes: se só os de ENVIO reprovam, a saúde geral «unhealthy» é do envio (nome de exibição em análise) e não conta
+    if (TESTES_DE_ENVIO.has(nome) || (PARECE_DE_ENVIO.test(nome) && !/^webhook_/.test(nome))) continue;
     if (!conhecidos.has(nome) && t.passed === false) p.push(`teste «${nome}» da saúde do número reprovado${typeof t.message === 'string' && t.message.trim() ? ` (${t.message.trim().slice(0, 80)})` : ''}`);
   }
   const geral = String(h.status ?? h.overall_status ?? '').toLowerCase();
@@ -247,8 +253,8 @@ export interface DepsDoAlarme {
   estado(slug: string): Estado;
   ignorada(caixa: number, slug: string): boolean;
   unidade(slug: string): Promise<UnidadeDoAlarme | null>;
-  /** a série horária de mensagens de paciente da caixa (com os baldes de zero); lança se o Chatwoot não respondeu */
-  serie(caixa: number, agora: number, tz: string): Promise<Serie>;
+  /** a série horária de mensagens de paciente da caixa (com os baldes de zero); lança se o Chatwoot não respondeu. `fresca` = ignora o cache (há queda aberta: a prova de volta não pode esperar) */
+  serie(caixa: number, agora: number, tz: string, fresca?: boolean): Promise<Serie>;
   kapso: PortaDoKapsoDoAlarme | null;
   /** a lista de números do Kapso lida NESTA varredura (vazia = não leu) */
   numerosDoKapso: Map<string, NumeroDoKapso>;
@@ -286,14 +292,20 @@ export async function cicloDoAlarme(d: DepsDoAlarme, c: { caixa: number; slug: s
     if (saude !== null) fortes.push(...problemasDoNumero(saude, info));
     else if (info) fortes.push(...problemasDeReceber(null, info)); // a saúde não respondeu mas a lista disse o status
     // a lista respondeu e o número NÃO está nela: o Kapso o perdeu (offboarded). Lista vazia = não leu: sem veredito.
-    if (!info && d.numerosDoKapso.size > 0) fortes.push('o Kapso não lista mais este número');
+    // (só com a lista COMPLETA: se ela bateu no teto de páginas, o número pode estar além do que foi lido)
+    if (!info && d.numerosDoKapso.size > 0 && d.numerosDoKapso.size < LISTA_COMPLETA_ATE) fortes.push('o Kapso não lista mais este número');
   }
   await d.cegueira(caixa, 'kapso', !leuKapso, modo);
+  if (leuKapso) marcarPulso(slug, agora); // o vigia de caixa só cala a frase dele sobre a saúde enquanto o alarme está lendo o Kapso
+
+  const store = d.store(modo);
+  const todos = await store.listar();
+  const algumaAberta = todos.some((e) => e.chave.startsWith(`${PREFIXO_DA_CHAVE}${caixa}:`) && e.resolvidoEm === null);
 
   // 2. SINAL FRACO: o silêncio, pelo Chatwoot
   let serie: Serie | null = null;
   try {
-    serie = await d.serie(caixa, agora, tz);
+    serie = await d.serie(caixa, agora, tz, algumaAberta);
   } catch (err) {
     logger.warn({ slug, caixa, err: String(err).slice(0, 200) }, `${ID_ALARME}: não consegui ler a série da caixa — sem veredito de silêncio e sem prova de volta`);
   }
@@ -306,8 +318,10 @@ export async function cicloDoAlarme(d: DepsDoAlarme, c: { caixa: number; slug: s
   // o Kapso de pé: a saúde LIDA e sem problema (sem chave do Kapso, só o Chatwoot fala)
   const kapsoDePe = d.kapso === null || (leuSaude && !forte);
 
-  const store = d.store(modo);
-  const todos = await store.listar();
+  // o sinal forte só vale depois de visto em 2 varreduras seguidas (a saúde do Kapso pisca)
+  if (!forte) forteDesde.delete(caixa);
+  else if (!forteDesde.has(caixa)) forteDesde.set(caixa, agora);
+  const forteFirme = forte && agora - (forteDesde.get(caixa) ?? agora) >= CONFIRMACAO_DO_FORTE_MS;
   const resultados: ResultadoDoAlarme[] = [];
   // DOIS episódios por caixa, independentes: a QUEDA (sinal forte) e o SILÊNCIO (sinal fraco). Um silêncio que depois ganha a confirmação do Kapso vira um 2º aviso («agora o Kapso diz que caiu»);
   // o silêncio nunca abre enquanto a queda forte está ativa ou aberta (seria o mesmo problema dito duas vezes).
@@ -319,7 +333,7 @@ export async function cicloDoAlarme(d: DepsDoAlarme, c: { caixa: number; slug: s
     const naMemoria = avisosEnviados.get(chave);
     const estado = doBanco && doBanco.ultimoAvisoEm === null && naMemoria !== undefined && naMemoria >= doBanco.abertoEm.getTime() ? { ...doBanco, ultimoAvisoEm: new Date(naMemoria) } : doBanco;
     const aberto = estado !== null && estado.resolvidoEm === null;
-    const doTipo = tipo === 'forte' ? forte : silencio && !forte && !forteAberto;
+    const doTipo = tipo === 'forte' ? forteFirme || (forte && aberto) : silencio && !forte && !forteAberto;
     // entrou mensagem de paciente depois do começo da queda? (os baldes são de 1 h: vale a hora SEGUINTE à da abertura)
     const entrou = serie !== null && estado !== null && [...serie].some(([t, v]) => v > 0 && t > Math.floor(estado.abertoEm.getTime() / HORA_MS) * HORA_MS);
     // o problema CONTINUA até alguém provar o contrário: de madrugada o silêncio do Chatwoot some do veredito (o normal da noite é baixo) sem que nada tenha voltado — sem isto a queda
@@ -439,27 +453,39 @@ export async function enviarOAlarme(
 ): Promise<boolean> {
   const telegram = deps.telegram ?? ((t: string) => enviarAvisoDoVigia(t));
   const whatsapp = deps.whatsapp ?? ((t: string, chave: string) => avisarJoao(t, chave, 0));
-  const chave = `${ID_ALARME}:${a.caixa}:${Date.now()}`;
+  const chave = `${ID_ALARME}:${a.caixa}`; // estável: o mapa de `avisarJoao` não cresce a cada aviso (e o intervalo 0 não segura nada)
   const [t, w] = await Promise.all([telegram(a.texto).catch(() => false), whatsapp(a.texto, chave).catch(() => false)]);
   const joao = t || w;
   if (!joao) return false; // o João não recebeu por canal nenhum: nada de grupo (o aviso inteiro é tentado de novo)
   if (a.grupo) {
-    const texto = textoDoGrupo(a.grupo, { unidade: a.nomeDaUnidade ?? a.slug, cidade: cidadeDoNome(a.nomeDaUnidade ?? a.slug), caixa: a.caixa }, env);
+    const marca = `${a.slug}:${a.caixa}`;
+    // o «voltou» só vai ao grupo que soube da queda (nesta vida do processo): grupo que nunca viu o «caiu» não recebe um «voltou» solto
+    const texto = a.grupo === 'voltou' && !gruposAvisados.has(marca) ? null : textoDoGrupo(a.grupo, { unidade: a.nomeDaUnidade ?? a.slug, cidade: cidadeDoNome(a.nomeDaUnidade ?? a.slug), caixa: a.caixa }, env);
     const jid = destinoDoGrupo(a.slug, env.ALARME_NUMERO_GRUPOS);
     const cfg = configDoGrupo(env);
-    if (texto && jid && cfg) await (deps.grupo ?? enviarPelaEvolutionComResultado)({ ...cfg, numero: jid, texto });
-    else if (texto) logger.warn({ slug: a.slug }, `${ID_ALARME}: grupo ligado mas falta o destino da unidade (ALARME_NUMERO_GRUPOS) ou a Evolution — só o João recebeu`);
+    if (texto && jid && cfg) {
+      // melhor esforço: o João é o canal garantido; o que a Evolution responder fica no log (sem retentativa: o aviso do grupo não pode virar metralhadora)
+      const r = await (deps.grupo ?? enviarPelaEvolutionComResultado)({ ...cfg, numero: jid, texto });
+      if (r === 'ok' || r === 'incerto') (a.grupo === 'caiu' ? gruposAvisados.add(marca) : gruposAvisados.delete(marca));
+      else logger.warn({ slug: a.slug, caixa: a.caixa, resultado: r }, `${ID_ALARME}: o grupo da clínica não aceitou o aviso (o João recebeu)`);
+    } else if (texto) logger.warn({ slug: a.slug }, `${ID_ALARME}: grupo ligado mas falta o destino da unidade (ALARME_NUMERO_GRUPOS) ou a Evolution — só o João recebeu`);
   }
   return true;
 }
 
 const cegas = new Map<string, number>();
 const avisosEnviados = new Map<string, number>();
+/** quando cada caixa foi vista com sinal forte pela 1ª vez nesta sequência de varreduras (a confirmação de 2 varreduras) */
+const forteDesde = new Map<number, number>();
+/** quedas cujo aviso JÁ foi ao grupo da clínica: o «voltou» só vai ao grupo de quem soube que caiu */
+const gruposAvisados = new Set<string>();
 const seriesLidas = new Map<number, { em: number; serie: Serie }>();
 const CACHE_DA_SERIE_MS = 10 * 60_000;
 export function esquecerAsCegueiras(): void {
   cegas.clear();
   avisosEnviados.clear();
+  forteDesde.clear();
+  gruposAvisados.clear();
   seriesLidas.clear();
 }
 
@@ -476,9 +502,9 @@ export function depsReais(ctx: ContextoChatwoot, kapso: PortaDoKapsoDoAlarme | n
       if (u) nomes.set(slug, u.name);
       return u ? { nome: u.name, fuso: fusoDaUnidade(u) } : null;
     },
-    serie: async (caixa, agora, tz) => {
+    serie: async (caixa, agora, tz, fresca) => {
       const guardada = seriesLidas.get(caixa);
-      if (guardada && agora - guardada.em < CACHE_DA_SERIE_MS) return guardada.serie; // o relatório de 29 dias é pesado e o balde é de 1 h: não precisa de 5 em 5 min
+      if (!fresca && guardada && agora - guardada.em < CACHE_DA_SERIE_MS) return guardada.serie; // o relatório de 29 dias é pesado e o balde é de 1 h: não precisa de 5 em 5 min
       const c = contextoDaCaixa(ctx, caixa);
       if (!c) throw new Error('a caixa não tem conta do Chatwoot válida');
       const serie = await serieDaCaixa(c, caixa, agora, tz, HISTORICO_DIAS);
@@ -520,7 +546,13 @@ export async function varrerAlarme(ctx: ContextoChatwoot, env: NodeJS.ProcessEnv
   if (rodando) return;
   rodando = true;
   try {
-    const caixas = caixasOficiaisDePaciente().filter((c) => estadoDoAlarme(c.slug, env) !== 'desligado');
+    // duas caixas da mesma unidade no MESMO número do Kapso (a de baixo herdou o da unidade) são a mesma queda: vigia a primeira, para não avisar em dobro
+    const vistos = new Set<string>();
+    const caixas = caixasOficiaisDePaciente().filter((c) => {
+      if (estadoDoAlarme(c.slug, env) === 'desligado' || vistos.has(`${c.slug}:${c.numero}`)) return false;
+      vistos.add(`${c.slug}:${c.numero}`);
+      return true;
+    });
     if (!caixas.length) return;
     const chave = (env.KAPSO_API_KEY ?? '').trim();
     const kapso = chave ? kapsoDoAlarme(chave) : null;
