@@ -344,6 +344,21 @@ export function unidadeDaCaixa(caixa: number): string | undefined {
 }
 
 /**
+ * TODA caixa de WhatsApp OFICIAL (Cloud/Kapso) que fala com paciente, COM ou SEM lista de automações, com o número do Kapso dela. É o que o alarme de número caído vigia:
+ * a lista (`automacoes`) só decide régua e rotinas, nunca se o número está de pé — `CAIXAS_REGUA`/`CAIXAS_CLOUD` deixam de fora a caixa com lista (o 0153 de Parauapebas) e
+ * por isso o vigia de caixa nunca a viu. Caixa de histórico, Evolution e caixa sem número do Kapso (a da clínica de demonstração) não entram.
+ */
+export function caixasOficiaisDePaciente(): Array<{ caixa: number; slug: string; numero: string }> {
+  const l: Array<{ caixa: number; slug: string; numero: string }> = [];
+  for (const caixa of caixasCloudTodas) {
+    const slug = caixasTodas[caixa];
+    const numero = numeroDaCaixa(caixa);
+    if (slug && numero) l.push({ caixa, slug, numero });
+  }
+  return l.sort((a, b) => a.caixa - b.caixa);
+}
+
+/**
  * Esta automação roda NESTA caixa? Caixa sem lista (as de sempre): sim, toda automação da unidade. Caixa com lista: só as listadas. Caixa que não fala com
  * paciente (histórico) ou de ninguém: não. O estado da automação na UNIDADE (ligado/seco/desligado) continua mandando: isto só diz se a CAIXA entra.
  */
