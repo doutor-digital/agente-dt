@@ -8,6 +8,8 @@
  * Só LÊ a tela: nada é gravado no Chatwoot. Ícones: Lucide embutidos (data:), sem rede. `prefers-reduced-motion` respeitado.
  * O clique e o teclado da nota passam pelos MESMOS ouvintes do modo (`clicou` e `tecladoEnxuto` chamam `ntAbrir`); o único ouvinte novo é o Esc do modal, que só existe com o modal aberto.
  */
+import { ENDERECO_DE_ANUNCIO_FONTE } from './chatwoot-endereco-de-anuncio.js';
+
 const P = 'html[data-dd-wap][data-dd-wa]';
 const D = `${P}[data-wap-escuro]`;
 
@@ -141,7 +143,7 @@ export const LOGICA_NOTAS_JS = String.raw`
     return out;
   }
   function linkDoAnuncio(hrefs){
-    var l = hrefs || [], i; for (i = 0; i < l.length; i++) if (/^https:\/\/([a-z0-9-]+\.)*(fb\.me|facebook\.com)(\/|$)/i.test(String(l[i]))) return String(l[i]);
+    var l = hrefs || [], i; for (i = 0; i < l.length; i++) if (/^${ENDERECO_DE_ANUNCIO_FONTE}/i.test(String(l[i]))) return String(l[i]);
     return '';
   }
   function quemEscreveu(autor, hora){

@@ -511,11 +511,17 @@ test('a rodada real manda o aviso no preâmbulo só quando as falas trazem leitu
 
 // ── a miniatura do anúncio (21/12/2026): o clique no anúncio traz o endereço do anúncio e a foto dele; a visão não gasta leitura nela ──
 
-test('miniatura do anúncio: só a mensagem DO PACIENTE com endereço fb.me/facebook.com; foto comum, texto sem endereço, endereço de outro site e mensagem da equipe não', () => {
-  const anuncio = (o: Record<string, unknown> = {}) => ({ message_type: 0, content: 'Olá! Tenho interesse e queria mais informações. https://fb.me/abc123', attachments: [foto(1)], ...o });
-  assert.equal(ehMiniaturaDeAnuncio(anuncio()), true);
+/** O formato real do clique no anúncio (msgs 64324 e 57760, conta 1): saudação, 3 quebras, **título**, corpo e o endereço sozinho na última linha. */
+const TEXTO_DO_ANUNCIO = 'Olá! Posso ter mais informações sobre isso?\n\n\n**AGENDAR AVALIAÇÃO!**\nVocê de PARAUAPEBAS!  ESSA DOR PODE ACABAR👆\n\n👉 Ir de uma coluna saudável,...\nhttps://fb.me/bT3KS8DbD';
+
+test('miniatura do anúncio: só o formato REAL do clique (1 imagem, endereço sozinho na última linha, título em negrito, mensagem do paciente); o resto é do paciente e continua lido', () => {
+  const anuncio = (o: Record<string, unknown> = {}) => ({ message_type: 0, content: TEXTO_DO_ANUNCIO, attachments: [foto(1)], ...o });
+  assert.equal(ehMiniaturaDeAnuncio(anuncio()), true, 'o formato real do anúncio continua pulado');
   assert.equal(ehMiniaturaDeAnuncio(anuncio({ message_type: 'incoming' })), true, 'o evento do webhook diz «incoming»');
-  assert.equal(ehMiniaturaDeAnuncio(anuncio({ content: 'veja (https://www.facebook.com/ads/xyz)' })), true);
+  assert.equal(ehMiniaturaDeAnuncio(anuncio({ content: `${TEXTO_DO_ANUNCIO}\n` })), true, 'quebra de linha no fim do texto');
+  assert.equal(ehMiniaturaDeAnuncio(anuncio({ content: TEXTO_DO_ANUNCIO.replace(/\n/g, '\r\n') })), true, 'quebra de linha do Windows');
+  assert.equal(ehMiniaturaDeAnuncio(anuncio({ content: TEXTO_DO_ANUNCIO.replace('https://fb.me/bT3KS8DbD', 'https://www.facebook.com/ads/xyz') })), true);
+  // o que NÃO é o clique: a foto do paciente segue lida
   assert.equal(ehMiniaturaDeAnuncio(anuncio({ content: 'Segue o exame que fiz semana passada' })), false, 'foto comum do paciente continua lida');
   assert.equal(ehMiniaturaDeAnuncio(anuncio({ content: '' })), false);
   assert.equal(ehMiniaturaDeAnuncio(anuncio({ content: 'https://meu-site.com/fb.me/x' })), false);
@@ -524,10 +530,65 @@ test('miniatura do anúncio: só a mensagem DO PACIENTE com endereço fb.me/face
   assert.equal(ehMiniaturaDeAnuncio(anuncio({ message_type: 'outgoing' })), false);
   assert.equal(ehMiniaturaDeAnuncio(null), false);
   assert.equal(ehMiniaturaDeAnuncio({ attachments: [foto(1)] }), false);
+  assert.equal(ehMiniaturaDeAnuncio(anuncio({ attachments: [] })), false, 'sem anexo não há miniatura');
+  assert.equal(ehMiniaturaDeAnuncio(anuncio({ attachments: undefined })), false);
+});
+
+test('miniatura do anúncio: foto + link do Facebook na legenda continua lida (só o link/legenda do paciente não basta)', () => {
+  for (const content of ['https://fb.me/abc123', 'olha isso https://fb.me/abc123', 'olha isso\nhttps://fb.me/abc123', 'veja (https://www.facebook.com/ads/xyz)', '**exame**\nolha https://fb.me/abc123']) {
+    const m = { message_type: 'incoming', content, attachments: [foto(1)] };
+    assert.equal(ehMiniaturaDeAnuncio(m), false, content);
+    assert.deepEqual(urlsParaLer(m), [foto(1).data_url], content);
+  }
+  // sem a leitura, a Sofia recebe a marca de «não foi possível ler» (o anexo não some em silêncio)
+  const comLink = doPaciente({ id: 7, content: 'olha isso\nhttps://fb.me/abc123', attachments: [foto(1)] });
+  assert.equal(falaDosAnexos(comLink, new Map(), true), MARCA_ANEXO_NAO_LIDO);
+  assert.deepEqual(falasDaConversa([comLink]), [{ role: 'user', content: `olha isso\nhttps://fb.me/abc123\n${MARCA_ANEXO_NAO_LIDO}` }]);
+});
+
+test('miniatura do anúncio: PDF + link continua lido, mesmo no formato do anúncio', () => {
+  const m = { message_type: 'incoming', content: TEXTO_DO_ANUNCIO, attachments: [pdf(1)] };
+  assert.equal(ehMiniaturaDeAnuncio(m), false);
+  assert.deepEqual(urlsParaLer(m), [pdf(1).data_url]);
+  assert.equal(falaDosAnexos(doPaciente({ id: 8, content: TEXTO_DO_ANUNCIO, attachments: [pdf(1)] }), new Map(), true), MARCA_ANEXO_NAO_LIDO);
+  // e um arquivo que não é imagem (documento) também: o tipo do anexo único tem de ser imagem
+  assert.equal(ehMiniaturaDeAnuncio({ message_type: 0, content: TEXTO_DO_ANUNCIO, attachments: [{ id: 9, file_type: 'file', extension: 'docx', data_url: 'https://x/a.docx' }] }), false);
+  assert.equal(ehMiniaturaDeAnuncio({ message_type: 0, content: TEXTO_DO_ANUNCIO, attachments: [{ id: 9, file_type: 'video', data_url: 'https://x/a.mp4' }] }), false);
+});
+
+test('miniatura do anúncio: 2 imagens + link continua lido (o clique traz UMA miniatura só)', () => {
+  const m = { message_type: 'incoming', content: TEXTO_DO_ANUNCIO, attachments: [foto(1), foto(2)] };
+  assert.equal(ehMiniaturaDeAnuncio(m), false);
+  assert.deepEqual(urlsParaLer(m), [foto(1).data_url, foto(2).data_url]);
+  assert.equal(falaDosAnexos(doPaciente({ id: 10, content: TEXTO_DO_ANUNCIO, attachments: [foto(1), foto(2)] }), new Map(), true).endsWith(MARCA_ANEXO_NAO_LIDO), true);
+  // imagem + PDF também são 2 anexos
+  assert.equal(ehMiniaturaDeAnuncio({ message_type: 0, content: TEXTO_DO_ANUNCIO, attachments: [foto(1), pdf(2)] }), false);
+});
+
+test('miniatura do anúncio: link no meio do texto, não na última linha, continua lido; o endereço tem de estar SOZINHO na linha e ser https', () => {
+  const com = (content: string) => ({ message_type: 0, content, attachments: [foto(1)] });
+  const meio = 'Olá!\n\n\n**AGENDAR AVALIAÇÃO!**\nhttps://fb.me/bT3KS8DbD\ncorpo do anúncio que continua depois do link';
+  assert.equal(ehMiniaturaDeAnuncio(com(meio)), false);
+  assert.deepEqual(urlsParaLer(com(meio)), [foto(1).data_url]);
+  assert.equal(ehMiniaturaDeAnuncio(com(TEXTO_DO_ANUNCIO.replace('\nhttps://fb.me/bT3KS8DbD', ' https://fb.me/bT3KS8DbD'))), false, 'link na mesma linha do texto');
+  assert.equal(ehMiniaturaDeAnuncio(com(`${TEXTO_DO_ANUNCIO} obrigado`)), false, 'palavra depois do link na última linha');
+  assert.equal(ehMiniaturaDeAnuncio(com(TEXTO_DO_ANUNCIO.replace('https://', 'http://'))), false, 'http puro não vale (a tela também só aceita https)');
+  assert.equal(ehMiniaturaDeAnuncio(com(TEXTO_DO_ANUNCIO.replace('https://fb.me/', 'https://fb.com/'))), false, 'fb.com não vale (a tela também não aceita)');
+  assert.equal(ehMiniaturaDeAnuncio(com(TEXTO_DO_ANUNCIO.replace('**AGENDAR AVALIAÇÃO!**', 'AGENDAR AVALIAÇÃO!'))), false, 'sem o título em negrito não é o formato do clique');
+});
+
+test('miniatura do anúncio: o endereço é o MESMO da tela (uma regra só para os dois)', async () => {
+  const { LOGICA_NOTAS_JS } = await import('./chatwoot-aparencia-notas.js');
+  const { ENDERECO_DE_ANUNCIO_FONTE, comecaComEnderecoDeAnuncio } = await import('./chatwoot-endereco-de-anuncio.js');
+  assert.ok(LOGICA_NOTAS_JS.includes(`/^${ENDERECO_DE_ANUNCIO_FONTE}/i`), 'a tela usa a regra compartilhada');
+  const LNT = new Function(LOGICA_NOTAS_JS)() as { linkDoAnuncio(h: string[]): string };
+  for (const u of ['https://fb.me/x', 'https://fb.me', 'https://www.facebook.com/ads/x', 'http://fb.me/x', 'https://fb.com/x', 'https://meu-site.com/fb.me/x', 'https://faceb00k.com/x', 'https://fb.me.golpe.com/x']) {
+    assert.equal(comecaComEnderecoDeAnuncio(u), LNT.linkDoAnuncio([u]) === u, u);
+  }
 });
 
 test('miniatura do anúncio: urlsParaLer não devolve a foto do anúncio (nada a ler = nenhuma chamada da visão); a foto comum e o PDF seguem; a chegada não gasta leitura nem deixa nota', async () => {
-  const corpo = { message_type: 'incoming', content: 'Olá! Tenho interesse. https://fb.me/abc123', attachments: [foto(1)] };
+  const corpo = { message_type: 'incoming', content: TEXTO_DO_ANUNCIO, attachments: [foto(1)] };
   assert.deepEqual(urlsParaLer(corpo), []);
   assert.deepEqual(urlsParaLer({ ...corpo, content: 'Segue o exame' }), [foto(1).data_url]);
   assert.deepEqual(urlsParaLer({ message_type: 'incoming', content: '', attachments: [pdf(2)] }), [pdf(2).data_url]);
@@ -546,13 +607,13 @@ test('miniatura do anúncio: urlsParaLer não devolve a foto do anúncio (nada a
 });
 
 test('miniatura do anúncio: a fala da Sofia fica só com o texto da mensagem — sem «não foi possível ler» e sem leitura velha da miniatura; foto comum sem leitura segue com a marca', () => {
-  const anuncio = doPaciente({ id: 7, content: 'Olá! Tenho interesse. https://fb.me/abc123', attachments: [foto(1)] });
-  assert.deepEqual(falasDaConversa([anuncio]), [{ role: 'user', content: 'Olá! Tenho interesse. https://fb.me/abc123' }]);
+  const anuncio = doPaciente({ id: 7, content: TEXTO_DO_ANUNCIO, attachments: [foto(1)] });
+  assert.deepEqual(falasDaConversa([anuncio]), [{ role: 'user', content: TEXTO_DO_ANUNCIO }]);
   // nota de leitura que já existia (de antes desta mudança) para a miniatura: também não chega à Sofia
-  assert.deepEqual(falasDaConversa([anuncio, nota(notaDaLeitura('imagem', 'Não é possível extrair informações relevantes da imagem.'), leitura(7, 0))]), [{ role: 'user', content: 'Olá! Tenho interesse. https://fb.me/abc123' }]);
+  assert.deepEqual(falasDaConversa([anuncio, nota(notaDaLeitura('imagem', 'Não é possível extrair informações relevantes da imagem.'), leitura(7, 0))]), [{ role: 'user', content: TEXTO_DO_ANUNCIO }]);
   assert.equal(falaDosAnexos(anuncio, new Map(), true), '');
   // a mensagem seguinte, com a foto do exame, é lida como sempre
   const f = falasDaConversa([anuncio, doPaciente({ id: 8, attachments: [foto(2)] }), nota(notaDaLeitura('imagem', 'Ressonância lombar.'), leitura(8, 0))]);
-  assert.deepEqual(f, [{ role: 'user', content: 'Olá! Tenho interesse. https://fb.me/abc123\n[imagem do cliente]: Ressonância lombar.' }]);
+  assert.deepEqual(f, [{ role: 'user', content: `${TEXTO_DO_ANUNCIO}\n[imagem do cliente]: Ressonância lombar.` }]);
   assert.deepEqual(falasDaConversa([doPaciente({ id: 9, content: 'segue', attachments: [foto(3)] })]), [{ role: 'user', content: `segue\n${MARCA_ANEXO_NAO_LIDO}` }]);
 });
