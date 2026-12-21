@@ -12,6 +12,8 @@
  *     21/12: a prova em produção mostrou que gravar não bastava. (a) Sem a DEFINIÇÃO do atributo o painel não desenha a linha (4 queixas gravadas, invisíveis): `chatwoot-campos-do-cartao-sofia.ts`.
  *     (b) Cidade/idade no contato ficam escondidas da atendente no «modo WhatsApp» (contas 1 e 2): agora também vão ao cartão da conversa (`ESPELHO_NO_CARTAO`).
  *     (c) O Haiku da frente respondia sem chamar a ferramenta em 2 de 5 conversas em que o paciente contou a dor (3113, 3128): a orientação pede a chamada na mesma volta.
+     (d) 21/12 (decisão do João, «só a cidade»): 0 de 20 pacientes diziam a cidade sozinhos, então a Sofia a PERGUNTA, uma vez e de forma natural (`ORIENTACAO_DA_CIDADE`); a idade segue só se o paciente contar.
+         O contato que já tem cidade/idade a passa ao cartão da conversa no começo da rodada (`espelharDoContatoNaConversa`: o paciente que volta), e «daqui mesmo» à pergunta que citou a cidade vale como lastro (`cidadeTemLastroNasFalas`: única lista de palavras desta peça, fechada e com a regra da casa — se for reprovada 2 vezes, apagar e perguntar «De qual cidade você é?»).
  *
  * Esta é a ÚNICA fonte dos critérios. Nada aqui reconhece fala do paciente por lista de palavras: os sinais são ESTRUTURAIS (agenda, ferramentas chamadas, etapa, quantas vezes ele escreveu)
  * e o julgamento de linguagem é do modelo, por ferramenta. O que o modelo traz é conferido contra o que o paciente escreveu (`nomeTemLastroNasFalas`: não reconhece, só impede invenção).
@@ -22,7 +24,7 @@ import { z } from 'zod';
 import { DynamicStructuredTool } from '@langchain/core/tools';
 import { logger } from './logger.js';
 import { texto, type PortaDoChatwoot } from './chatwoot-porta.js';
-import { nomeParaGravar, nomeTemLastroNasFalas, normalizarNome, numeroTemLastroNasFalas, queixaTemLastroNasFalas } from './chatwoot-nome-formato.js';
+import { cidadeTemLastroNasFalas, nomeParaGravar, nomeTemLastroNasFalas, normalizarNome, numeroTemLastroNasFalas, queixaTemLastroNasFalas } from './chatwoot-nome-formato.js';
 import { NOTA_DO_NOME_DE_OUTRA_PESSOA, nomeProvisorio, podeGravarONome, anotarGravacaoDoNome, LIMITE_DE_GRAVACOES, type ControleDoNome, NOTA_DO_NOME } from './chatwoot-nome-do-paciente.js';
 import { soODigitado } from './chatwoot-leitura-de-anexo.js';
 import type { Estado } from './automacoes-estado.js';
@@ -33,6 +35,29 @@ export const camposDoCartaoLigado = (env: NodeJS.ProcessEnv = process.env): bool
  * então quem quiser medir antes de deixar a Sofia preenchê-lo desliga aqui, sem perder o resto. Padrão: ligado.
  */
 export const retornoDaSofiaLigado = (env: NodeJS.ProcessEnv = process.env): boolean => camposDoCartaoLigado(env) && String(env.CHATWOOT_SOFIA_RETOMAR_EM ?? '').trim() !== '0';
+
+/**
+ * A Sofia PERGUNTA a cidade do paciente (decisão do João, 21/12/2026: «só a cidade»; a idade continua só se o paciente contar). Medido na véspera: 0 de 20 pacientes disseram a cidade sozinhos,
+ * e ela tem uso comercial (a objeção «moro em outra cidade», a distância). `CHATWOOT_SOFIA_PERGUNTA_CIDADE=0` tira só esta pergunta (o resto do cartão segue). Padrão: ligado. É só do CRM:
+ * o preâmbulo do Kommo não passa por aqui.
+ */
+export const perguntaDaCidadeLigada = (env: NodeJS.ProcessEnv = process.env): boolean => camposDoCartaoLigado(env) && String(env.CHATWOOT_SOFIA_PERGUNTA_CIDADE ?? '').trim() !== '0';
+
+/**
+ * A linha da cidade no preâmbulo. Só entra quando a cidade AINDA não é sabida (cartão, contato ou cadastro antigo: `espelharDoContatoNaConversa`); sabida, a linha some e o prompt sai como antes.
+ * Ordem das regras da casa que ela respeita: preço depois da dor e valor primeiro na 2ª pergunta (`preco-depois-da-dor.ts`), uma pergunta por mensagem, sem lista, nada na 1ª mensagem.
+ */
+export const ORIENTACAO_DA_CIDADE =
+  '- CIDADE (a ÚNICA exceção ao «sem perguntar só para preencher»; a idade segue só se ele contar): enquanto a cidade do paciente não estiver no cartão, no contexto nem na conversa, na PRIMEIRA vez que a conversa chegar a horário ou a endereço (ele pediu horário ou para marcar, ou é a hora de oferecê-lo) a sua mensagem é UMA pergunta de cidade, curta e natural, SEM horário nenhum (mesmo que ele peça para marcar): «Você é daqui de [cidade do endereço da clínica] mesmo ou de outra cidade?», nestas palavras (o sistema só confirma a cidade neste molde) (sem certeza de qual é a cidade da clínica, pergunte só «De qual cidade você é?»). Os horários vêm na mensagem seguinte, depois da resposta. Se ele pediu o valor, o valor vem primeiro, na mesma mensagem, e a pergunta da cidade a fecha. É a única pergunta da mensagem (nem «como posso te chamar» junto), nunca na 1ª mensagem e nunca em lista. Perguntou e ele não respondeu ou mudou de assunto: não repita. Se quem escreve é outra pessoa, pergunte onde o PACIENTE mora. Quando ele responder (mesmo só «daqui mesmo»: registre a cidade que você citou), chame registrar_dados_do_paciente (cidade) NA MESMA VOLTA; se for de fora, diga onde a clínica fica e pergunte se consegue vir.';
+
+/**
+ * A cidade que o cartão (ou o contato) JÁ tem, dita ao modelo: sem isto o paciente que volta (cidade só no contato ou no cartão antigo) podia ser perguntado de novo, porque o prompt só dizia
+ * «não pergunte» sem mostrar o valor. Entra como DADO entre aspas (uma linha, sem marcação, no máximo 60 caracteres), nunca como instrução.
+ */
+export const CIDADE_JA_NO_CARTAO = (cidade: string): string => {
+  const v = cidade.replace(/[\u0000-\u001f\u007f#`<>«»]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
+  return v ? `- CIDADE DO PACIENTE: o cartão já traz «${v}». Não pergunte a cidade (a regra de perguntar não vale mais para este paciente).` : '';
+};
 
 // ── consulta de pé ─────────────────────────────────────────────────────────────────────────────────
 
@@ -159,10 +184,11 @@ export const motivoDaLista = (motivo: string | undefined, lista: readonly string
  * As linhas do preâmbulo do canal sobre o cartão (vazio com a chave desligada: o modelo não é mandado chamar o que recusaria). A parte do retorno só entra com `retornoDaSofiaLigado()`.
  * Termina SEM quebra de linha; quem cola decide o espaço.
  */
-export function orientacaoDoCartao(env: NodeJS.ProcessEnv = process.env): string {
+export function orientacaoDoCartao(env: NodeJS.ProcessEnv = process.env, o: { cidadeSabida?: boolean; cidadeDoCartao?: string } = {}): string {
   if (!camposDoCartaoLigado(env)) return '';
   const linhas = [
     '- CARTÃO (sem avisar o paciente e sem perguntar só para preencher): quando o paciente contar a cidade, a idade ou a queixa, chame registrar_dados_do_paciente NA MESMA VOLTA em que responde, assim que ele disser ONDE dói ou o diagnóstico (não deixe para a próxima mensagem; a queixa em até 12 palavras, como «dor lombar há 2 meses»; não registre queixa vaga, só «dor»: a queixa gravada não é trocada depois). Quando o paciente disser o nome (ou quem escreve disser o nome do paciente), chame registrar_nome_do_paciente; se quem escreve é outra pessoa (mãe, filho, esposa), o nome é o do PACIENTE, não o de quem escreve (quem_escreve = outra_pessoa; o sistema só deixa uma nota para a equipe, o contato não muda). Nunca invente nem complete um nome.',
+    ...(perguntaDaCidadeLigada(env) ? [!o.cidadeSabida ? ORIENTACAO_DA_CIDADE : o.cidadeDoCartao ? CIDADE_JA_NO_CARTAO(o.cidadeDoCartao) : ''] : []).filter(Boolean),
     '- QUALIFICAÇÃO: o sistema já marca Quente/Morno sozinho pelo que aconteceu na conversa; chame registrar_qualificacao só quando o seu julgamento for diferente (por exemplo, o paciente disse que não tem interesse agora = Frio). Quem tem consulta marcada é Quente.',
     retornoDaSofiaLigado(env)
       ? '- PACIENTE QUE ADIOU («só em janeiro», «daqui uns 90 dias», «depois das festas») e não tem consulta marcada: mover_etapa «Frio» com o motivo_nao_agendamento mais próximo da lista, retomar_em = a data de volta (AAAA-MM-DD, depois de hoje) e motivo_espera (da lista de esperas: um motivo específico SÓ se o paciente disse isso, porque a mensagem da régua afirma a ele «você me disse que…»; senão, ou na dúvida, «Outro», que não manda mensagem). Não prometa ao paciente data nem ligação. Quem tem consulta marcada não vai para Frio nem Perdido: se quer adiar, remarque ou cancele a consulta antes, com a confirmação dele.'
@@ -189,9 +215,17 @@ export interface ContextoDasFerramentasDoCartao {
   controleDoNome: ControleDoNome;
   /** anota a decisão do «só no papel» da chave do nome */
   anotarSimulacao: (valor: string) => void;
+  /** a cidade do paciente já é sabida (cartão, contato ou cadastro antigo): a descrição da ferramenta volta ao texto de sempre (sem a exceção da pergunta) */
+  cidadeSabida?: boolean;
 }
 
 const LIMITE_DA_QUEIXA = 140;
+
+/** A descrição da ferramenta: com a pergunta da cidade ligada, «não pergunte só para preencher» ganha a exceção (a mesma da linha CIDADE do preâmbulo); desligada, o texto é o de sempre. */
+const descricaoDaFerramentaDeDados = (base: string, cidadeSabida: boolean): string =>
+  perguntaDaCidadeLigada() && !cidadeSabida
+    ? base.replace('não pergunte só para preencher.', 'a única pergunta que você faz para preencher o cartão é a da cidade (idade e queixa só se ele contar); se ele confirmou «daqui mesmo» a uma pergunta sua que citava a cidade, registre essa cidade.')
+    : base;
 
 /**
  * Cidade e idade moram no CONTATO (são da pessoa) e são COPIADAS para o cartão da conversa quando entram no contato. Motivo (21/12/2026): no CRM com o «modo WhatsApp» (contas 1 e 2) a
@@ -199,6 +233,34 @@ const LIMITE_DA_QUEIXA = 140;
  * é o painel que ela lê (cartão enxuto). O valor copiado é o que o CONTATO tem (o que entrou agora ou o que já tinha, da equipe ou de conversa anterior: nunca o da fala, se o contato guarda outro). A conversa só recebe se o campo estiver vazio nela.
  */
 export const ESPELHO_NO_CARTAO: readonly string[] = ['cidade', 'idade'];
+
+/**
+ * O contato já tem cidade/idade (equipe, conversa anterior: o paciente que VOLTA abre conversa nova com o cartão vazio) e o cartão da conversa não: copia, só campo vazio. Roda no começo da rodada
+ * (não depende de a Sofia chamar a ferramenta) e só enquanto o cartão não tem cidade. Devolve se a cidade já é sabida, para a orientação da cidade não mandar perguntar o que já se tem (`kommo_cidade`, do cadastro antigo, também conta
+ * como sabida, mas NÃO é copiada: valor de outro sistema não vira dado do cartão sem alguém conferir). Falha de leitura/gravação nunca derruba a rodada. `gravar: false` (modo seco) só lê.
+ */
+export async function espelharDoContatoNaConversa(c: { chat: PortaDoChatwoot; conversa: number; contatoId: number | null; attrs: Record<string, unknown>; gravar: boolean }): Promise<{ cidadeSabida: boolean; cidade?: string }> {
+  const noCartao = texto(c.attrs.cidade) !== '';
+  if (!camposDoCartaoLigado()) return { cidadeSabida: noCartao };
+  // cartão com cidade: nada a descobrir (e nenhum GET por rodada para quem só não tem idade, que é a maioria)
+  if (noCartao) return { cidadeSabida: true, cidade: texto(c.attrs.cidade) };
+  const faltam = ESPELHO_NO_CARTAO.filter((k) => texto(c.attrs[k]) === '');
+  if (!c.contatoId || !c.chat.atributosDoContato) return { cidadeSabida: noCartao };
+  let cidadeSabida = false;
+  let cidade: string | undefined;
+  try {
+    const contato = await c.chat.atributosDoContato(c.contatoId);
+    // calculada logo depois da leitura: se só a CÓPIA falhar abaixo, o contato tem a cidade e a Sofia não pode ser mandada a perguntá-la de novo
+    cidadeSabida = texto(contato.cidade) !== '' || texto(contato['kommo_cidade']) !== '';
+    cidade = texto(contato.cidade) || undefined; // a do cadastro antigo (kommo_cidade) o bloco de contexto já mostra
+    const escrever: Record<string, unknown> = {};
+    for (const k of faltam) if (texto(contato[k]) !== '') escrever[k] = contato[k];
+    if (c.gravar && Object.keys(escrever).length) await c.chat.gravarAtributos(c.conversa, escrever);
+  } catch (err) {
+    logger.warn({ err: String(err), conversa: c.conversa }, 'chatwoot-sofia: não consegui copiar cidade/idade do contato para o cartão da conversa');
+  }
+  return { cidadeSabida, ...(cidade ? { cidade } : {}) };
+}
 
 /** O que a Sofia pede à porta para cidade e idade, sem inventar formato: texto curto e número inteiro. */
 const limpa = (t: string, max: number): string => t.replace(/\s+/g, ' ').trim().slice(0, max);
@@ -208,8 +270,8 @@ export function ferramentasDoCartao(c: ContextoDasFerramentasDoCartao): DynamicS
 
   const registrar_dados_do_paciente = new DynamicStructuredTool({
     name: 'registrar_dados_do_paciente',
-    description:
-      'Grava no cartão o que o PACIENTE (quem vai ser atendido) disse: cidade onde mora, idade e a queixa em poucas palavras. Silenciosa: não avise o paciente. Só registre o que foi dito na conversa; não pergunte só para preencher. Se quem escreve é outra pessoa (mãe, filho…), a cidade e a idade são as do PACIENTE, não as de quem escreve — na dúvida, não registre.',
+    description: descricaoDaFerramentaDeDados(
+      'Grava no cartão o que o PACIENTE (quem vai ser atendido) disse: cidade onde mora, idade e a queixa em poucas palavras. Silenciosa: não avise o paciente. Só registre o que foi dito na conversa; não pergunte só para preencher. Se quem escreve é outra pessoa (mãe, filho…), a cidade e a idade são as do PACIENTE, não as de quem escreve — na dúvida, não registre.', !!c.cidadeSabida),
     schema: z
       .object({
         cidade: z.string().min(2).max(60).optional().describe('Cidade do paciente, como ele disse.'),
@@ -226,8 +288,8 @@ export function ferramentasDoCartao(c: ContextoDasFerramentasDoCartao): DynamicS
       const falas = falasDigitadas();
       if (cidade !== undefined) {
         const v = limpa(cidade, 60);
-        // a cidade tem de estar nas palavras do paciente (não reconhece fala: só impede o modelo de inventar uma cidade)
-        if (v && nomeTemLastroNasFalas(v, falas)) {
+        // a cidade tem de estar nas palavras do paciente, ou ele confirmou «daqui mesmo» à pergunta da Sofia que a citou (não reconhece fala: só impede o modelo de inventar uma cidade)
+        if (v && cidadeTemLastroNasFalas(v, falas)) {
           doContato.cidade = v;
           gravar.push(`cidade ${v}`);
         } else recusas.push('cidade: o paciente não escreveu essa cidade');
@@ -256,15 +318,14 @@ export function ferramentasDoCartao(c: ContextoDasFerramentasDoCartao): DynamicS
       if (Object.keys(doContato).length) {
         try {
           if (!c.contatoId || !c.chat.gravarAtributosDoContato) throw new Error('sem contato no Chatwoot');
-          const feitos = await c.chat.gravarAtributosDoContato(c.contatoId, doContato, { soSeVazio: true });
+          const { gravados: feitos, contato: doContatoAntes } = await c.chat.gravarAtributosDoContato(c.contatoId, doContato, { soSeVazio: true });
           for (const k of Object.keys(doContato)) (feitos.includes(k) ? gravados : mantidos).push(k === 'cidade' ? `cidade ${doContato.cidade}` : `idade ${doContato.idade}`);
-          // o ESPELHO (ver `ESPELHO_NO_CARTAO`): o cartão da conversa recebe o que o CONTATO tem agora — o que acabou de entrar, ou o que ele já tinha (equipe, conversa anterior): o contato manda
-          const jaTinha = Object.keys(doContato).filter((k) => ESPELHO_NO_CARTAO.includes(k) && !feitos.includes(k));
-          const doContatoAgora = jaTinha.length && c.chat.atributosDoContato ? await c.chat.atributosDoContato(c.contatoId).catch(() => ({}) as Record<string, unknown>) : {};
+          // o ESPELHO (ver `ESPELHO_NO_CARTAO`): o cartão da conversa recebe o que o CONTATO tem agora — o que acabou de entrar, ou o que ele já tinha (equipe, conversa anterior): o contato manda.
+          // O valor que ele já tinha é o que a própria gravação leu (`doContatoAntes`): sem um segundo GET.
           for (const k of Object.keys(doContato)) {
             if (!ESPELHO_NO_CARTAO.includes(k)) continue;
             if (feitos.includes(k)) daConversa[k] = doContato[k];
-            else if (texto(doContatoAgora[k])) daConversa[k] = doContatoAgora[k];
+            else if (texto(doContatoAntes[k])) daConversa[k] = doContatoAntes[k];
           }
         } catch (err) {
           falhou = true;

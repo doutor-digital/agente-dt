@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# CRIA NO CRM (Chatwoot) AS DEFINIÇÕES DE ATRIBUTO que a Sofia usa para gravar no cartão: Cidade e Idade (no CONTATO) e Queixa (na CONVERSA).
+# CRIA NO CRM (Chatwoot) AS 5 DEFINIÇÕES DE ATRIBUTO que a Sofia usa para gravar no cartão: Cidade e Idade no CONTATO, e Cidade, Idade (cópia do contato) e Queixa na CONVERSA.
 # Roda no COMPUTADOR DO JOÃO (faz o ssh sozinho). É ESCRITA no Chatwoot de produção: SIMULA por padrão; só com --aplicar cria. Não imprime nome, telefone nem segredo.
 #
 #   bash ops/campos-do-cartao-sofia-joao.sh                   # 1º: só mostra, por unidade, o que já existe e o que seria criado — não grava nada
