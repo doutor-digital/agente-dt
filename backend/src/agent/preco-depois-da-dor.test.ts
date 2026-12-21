@@ -3,7 +3,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { anteporOValor, avaliarValorDaConsulta, deveGarantirDepoisDoGuardrail, dorNoCartao, guardrailVenceOValor, relatouSintoma, instrucaoRefazerComOValor, precoDepoisDaDorEstado, refeitaSemHorarioInventado, respostaTemOValor, tituloDoPasso, UNIDADES_DA_REGRA_DE_PRECO, valoresCitados } from './preco-depois-da-dor.js';
+import { anteporOValor, avaliarValorDaConsulta, deveGarantirDepoisDoGuardrail, dorNoCartao, guardrailVenceOValor, relatouSintoma, instrucaoRefazerComOValor, precoDepoisDaDorEstado, refeitaSemHorarioInventado, respostaTemOValor, tituloDoPasso, UNIDADES_DA_REGRA_DE_PRECO, valorDoPlanoDaUnidade, valoresCitados, valoresComOPlano } from './preco-depois-da-dor.js';
 import { FALLBACK_PRECO } from './guardrail.js';
 import { valoresDaConsulta } from './prompt-composer.js';
 import type { Fala } from './repeticao.js';
@@ -243,29 +243,54 @@ test('a decisão usa os valores da unidade: resposta só com o sinal continua «
   assert.equal(avaliarValorDaConsulta({ falas, resposta: 'O sinal para garantir a vaga é R$ 50. Me conta há quanto tempo?' }).dispara, false, 'sem os valores da unidade qualquer R$ vale');
 });
 
-test('PLANO (Canaã 21/12): disse «tenho Unimed» na 1ª fala, contou a dor e pergunta o valor → «Como você tem Unimed, fica R$ 200» já é o valor (não dispara nem antepõe 350/250)', () => {
-  const falas = [P('Oi, tenho Unimed. Vocês atendem?'), IA('Oi! Me conta um pouquinho o que você sente?'), P('Tenho hérnia de disco na lombar, dói muito'), IA('Sinto muito! Há quanto tempo?'), P('Quanto fica a consulta?')];
-  const v = avaliarValorDaConsulta({ falas, resposta: 'Como você tem Unimed, a consulta fica R$ 200. Tenho amanhã às 9h ou às 10h30, qual fica melhor?', valores: [350, 250] });
+// ── PLANO (Canaã, 21/12): o valor de quem tem plano conta como valor da consulta, só em conversa de plano e só o da ficha da unidade ──────
+const FICHA_CANAA = [
+  '| "Tenho convênio" / "tenho plano" | "Não atendemos pelo plano, mas pra quem tem plano de saúde a consulta fica R$ 200." + 2 horários |',
+  'Convênio/plano de saúde → "não atendemos pelo plano, mas pra quem tem plano de saúde a consulta fica R$ 200". Quem NÃO disse que tem plano: "a consulta é R$ 350 no dia, ou R$ 250 garantindo com sinal de R$ 50" (nunca ofereça R$ 200 a quem não falou de plano; o «R$ 200 no dia» depois do sinal de R$ 50 é outra coisa)',
+].join('\n');
+const VALORES_CANAA = [350, 250];
+
+test('PLANO: o valor de plano sai da ficha da unidade (Canaã → 200); sem valor de plano, ou com dois, é null', () => {
+  assert.equal(valorDoPlanoDaUnidade([FICHA_CANAA], 250), 200);
+  assert.equal(valorDoPlanoDaUnidade(['A consulta é R$ 350 no dia, ou R$ 250 garantindo com sinal de R$ 50.'], 250), null, 'unidade sem plano na ficha');
+  assert.equal(valorDoPlanoDaUnidade(['Com plano de saúde: R$ 200. Com carteirinha da Unimed: R$ 150.'], 250), null, 'dois valores = tabela, fica de fora');
+  assert.equal(valorDoPlanoDaUnidade(['O plano de tratamento sai R$ 200 por sessão.'], 250), null, '«plano de tratamento» não é convênio');
+  assert.equal(valorDoPlanoDaUnidade([FICHA_CANAA], null), null, 'sem antecipado claro, nada');
+});
+
+const CONVERSA_PLANO = [P('Oi, tenho Unimed. Vocês atendem?'), IA('Oi! Me conta um pouquinho o que você sente?'), P('Tenho hérnia de disco na lombar, dói muito'), IA('Sinto muito! Há quanto tempo?'), P('Quanto fica a consulta?')];
+
+test('PLANO (caso plano-direto da simulação): «tenho Unimed» na 1ª fala, contou a dor e pergunta o valor → «Como você tem Unimed, fica R$ 200» não dispara', () => {
+  const valores = valoresComOPlano(VALORES_CANAA, valorDoPlanoDaUnidade([FICHA_CANAA], 250), CONVERSA_PLANO);
+  assert.deepEqual(valores, [350, 250, 200]);
+  const v = avaliarValorDaConsulta({ falas: CONVERSA_PLANO, resposta: 'Como você tem Unimed, a consulta fica R$ 200. Tenho amanhã às 9h ou às 10h30, qual fica melhor?', valores });
   assert.equal(v.dispara, false);
   assert.equal(v.semTrava, 'ja-tem-valor');
-  // a frase do plano sem a palavra do convênio também vale, se fala da consulta
-  assert.equal(avaliarValorDaConsulta({ falas, resposta: 'Pra você a consulta sai por R$ 200. Prefere manhã ou tarde?', valores: [350, 250] }).dispara, false);
 });
 
-test('PLANO: a Sofia já disse o valor do plano antes («pelo plano fica R$ 200») → a nova pergunta não dispara', () => {
-  const falas = [P('Tenho hérnia na cervical'), IA('Sinto muito! Você tem plano de saúde?'), P('tenho sim, Hapvida'), IA('Pelo plano a consulta fica R$ 200.'), P('e quanto é a consulta mesmo?')];
-  assert.equal(avaliarValorDaConsulta({ falas, resposta: 'Posso te encaixar amanhã às 9h?', valores: [350, 250] }).dispara, false);
+test('PLANO: a Sofia já disse o valor de plano antes → a nova pergunta não dispara', () => {
+  const falas = [P('Tenho hérnia na cervical'), IA('Sinto muito! Você tem plano de saúde?'), P('tenho sim, Hapvida'), IA('Não atendemos pelo plano, mas pra quem tem plano de saúde a consulta fica R$ 200.'), P('e quanto é a consulta mesmo?')];
+  const valores = valoresComOPlano(VALORES_CANAA, 200, falas);
+  assert.equal(avaliarValorDaConsulta({ falas, resposta: 'Posso te encaixar amanhã às 9h?', valores }).dispara, false);
 });
 
-test('PLANO: na conversa de plano, só o sinal («O sinal é R$ 50») continua sem o valor da consulta → dispara', () => {
-  const falas = [P('Oi, tenho Unimed'), IA('Oi! Me conta o que você sente?'), P('Tenho hérnia de disco na lombar'), IA('Sinto muito! Há quanto tempo?'), P('Quanto fica a consulta?')];
-  assert.equal(avaliarValorDaConsulta({ falas, resposta: 'Para garantir a vaga, o sinal é R$ 50. Há quanto tempo dói?', valores: [350, 250] }).dispara, true);
+test('PLANO: na conversa de plano, só o sinal («o sinal da consulta é R$ 50») continua sem o valor → dispara', () => {
+  const valores = valoresComOPlano(VALORES_CANAA, 200, CONVERSA_PLANO);
+  assert.equal(avaliarValorDaConsulta({ falas: CONVERSA_PLANO, resposta: 'Para garantir a consulta, o sinal é R$ 50. Há quanto tempo dói?', valores }).dispara, true);
 });
 
-test('SEM PLANO: resposta com «R$ 200» solto (fora dos valores da unidade) continua disparando como antes', () => {
+test('SEM PLANO: «R$ 200» (fora dos valores da unidade) continua disparando; «plano de tratamento» e «Bradesco» banco não fazem a conversa virar de plano', () => {
   const falas = [P('Oi, bom dia'), IA('Bom dia! Como posso te ajudar?'), P('Tenho hérnia de disco na lombar'), IA('Sinto muito! Há quanto tempo?'), P('Quanto é a consulta?')];
-  assert.equal(avaliarValorDaConsulta({ falas, resposta: 'A consulta fica R$ 200. Tenho amanhã às 9h.', valores: [350, 250] }).dispara, true);
-  assert.equal(avaliarValorDaConsulta({ falas, resposta: 'Fica R$ 200. Tenho amanhã às 9h.', valores: [350, 250] }).dispara, true);
+  assert.deepEqual(valoresComOPlano(VALORES_CANAA, 200, falas), VALORES_CANAA);
+  assert.equal(avaliarValorDaConsulta({ falas, resposta: 'A consulta fica R$ 200. Tenho amanhã às 9h.', valores: valoresComOPlano(VALORES_CANAA, 200, falas) }).dispara, true);
+  const tratamento = [P('Tenho hérnia de disco na lombar'), IA('Na consulta o especialista monta o seu plano de tratamento.'), P('pago no cartão do Bradesco. Quanto é a consulta?')];
+  assert.deepEqual(valoresComOPlano(VALORES_CANAA, 200, tratamento), VALORES_CANAA);
+});
+
+test('PLANO em unidade SEM valor de plano na ficha: nada muda (um «com plano fica R$ 200» inventado continua disparando)', () => {
+  const valores = valoresComOPlano(VALORES_CANAA, null, CONVERSA_PLANO);
+  assert.deepEqual(valores, VALORES_CANAA);
+  assert.equal(avaliarValorDaConsulta({ falas: CONVERSA_PLANO, resposta: 'Com plano a consulta fica R$ 200.', valores }).dispara, true);
 });
 
 test('a refeita só oferece horário com a agenda consultada NESTE turno e sem horário que já passou', () => {

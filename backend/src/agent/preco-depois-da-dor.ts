@@ -29,7 +29,7 @@ import { UNIDADES_DA_REGRA_DE_PRECO } from '../lib/automacoes.js';
 import { estadoDaAutomacao, type Estado } from '../lib/automacoes-estado.js';
 import { canonizarFatos } from '../services/fatos-canonicos.js';
 import { horariosOferecidos, horariosQueJaPassaram, perguntaTurnoSemHorario } from './horario-oferecido.js';
-import { FALA_DE_CONVENIO } from './preco-convenio.js';
+import { falaDeConvenio } from './convenio-no-turno.js';
 import { cobraRespostaDoValor, contarPerguntasDePrecoDaConsulta, insistenciaNoPreco, perguntaPrecoDaConsulta, precoDasSessoesEmAberto, type Insistencia } from './preco-insistido.js';
 import { FALLBACK_PRECO } from './guardrail.js';
 import { temQueixaClinica } from './rajada.js';
@@ -99,20 +99,33 @@ export function respostaTemOValor(texto: string, valores?: readonly number[]): b
 }
 
 /**
- * Valor de quem tem PLANO (Canaã, 21/12/2026: «quando o lead informar que possui plano de saúde, a consulta fica por R$ 200»). Esse valor não está em `valores`
- * (dia, antecipado, oferta), então a trava achava que faltava o valor e colava «R$ 350 no dia, ou R$ 250 no Pix» na frente do «Como você tem Unimed, fica R$ 200».
- * Numa conversa em que alguém já falou de plano/convênio (FALA_DE_CONVENIO, o mesmo reconhecedor da trava do convênio), conta como valor da consulta o «R$ N» dito
- * na MESMA frase que fala do plano ou da consulta. «O sinal é R$ 50» sozinho continua não valendo. Fora de conversa de plano, nada muda.
+ * Valor de quem tem PLANO (Canaã, 21/12/2026: «quando o lead informar que possui plano de saúde, a consulta fica por R$ 200»). Sem ele em `valores`, a trava achava
+ * que o «Como você tem Unimed, a consulta fica R$ 200» não tinha o valor e colava «R$ 350 no dia, ou R$ 250 no Pix» na frente.
+ * Lido das fontes da PRÓPRIA unidade: o único «R$ N» abaixo do antecipado dito numa frase de plano/convênio (`falaDeConvenio`, que já tira «plano de tratamento»)
+ * que não fala de sinal/entrada/taxa/reserva (o mesmo corte de `valoresDaConsulta`). Nenhum ou mais de um → null, e a trava fica como sempre foi.
  */
-export function conversaFalaDePlano(falas: readonly Fala[]): boolean {
-  return falas.some((f) => FALA_DE_CONVENIO.test(f.texto));
+export function valorDoPlanoDaUnidade(textos: ReadonlyArray<string | null | undefined>, antecipado: number | null | undefined): number | null {
+  if (!antecipado) return null;
+  const candidatos = new Set(
+    textos
+      .filter(Boolean)
+      .join('\n')
+      .split(/(?<=[.!?\n])\s/)
+      .filter((f) => falaDeConvenio(f) && !/(?:sinal|entrada|taxa|reserva)/i.test(f))
+      .flatMap(valoresCitados)
+      .filter((v) => v > 0 && v < antecipado),
+  );
+  return candidatos.size === 1 ? [...candidatos][0] : null;
 }
 
-const FRASE_DO_PLANO_OU_DA_CONSULTA = (frase: string): boolean => FALA_DE_CONVENIO.test(frase) || /\bconsulta\b/i.test(frase);
-
-/** Na conversa de plano: o texto cita um «R$ N» na frase que fala do plano ou da consulta? (frases cortadas em «. », «! », «? » e quebra de linha, para não partir «R$ 1.200»). */
-export function respostaTemOValorDoPlano(texto: string): boolean {
-  return (texto ?? '').split(/[.!?]+(?:\s|$)|\n+/).some((frase) => valoresCitados(frase).length > 0 && FRASE_DO_PLANO_OU_DA_CONSULTA(frase));
+/**
+ * Os valores que contam como «o valor da consulta» NESTA conversa: os da unidade e, se alguém na conversa falou de plano/convênio (`falaDeConvenio`), também o valor
+ * de quem tem plano. Fora de conversa de plano, ou unidade sem valor de plano nas fontes, ou sem os valores da unidade (aí qualquer «R$ N» já vale): nada muda.
+ */
+export function valoresComOPlano(valores: readonly number[], valorDoPlano: number | null | undefined, falas: readonly Fala[]): number[] {
+  if (valorDoPlano == null || valores.length === 0 || valores.includes(valorDoPlano)) return [...valores];
+  if (!falas.some((f) => falaDeConvenio(f.texto))) return [...valores];
+  return [...valores, valorDoPlano];
 }
 
 /**
@@ -230,9 +243,7 @@ export function avaliarValorDaConsulta(e: EntradaDoValor): VereditoDoValor {
   // Sem pedido do valor da consulta NESTA rajada, só vale o «eu já perguntei o valor» (cobra a resposta): «e a cirurgia, quanto custa?» ou «e o sinal?» não são insistência no valor da consulta.
   if (!pediuAgora && !(insistiu && cobraRespostaDoValor(rajada))) return { dispara: false, semTrava: 'sem-pedido' };
   // A Sofia JÁ disse o valor da consulta antes: a pergunta de agora é outra («e no Pix?», «e o sinal?») e a resposta é do modelo; a trava só cobra o valor de quem ainda não o recebeu.
-  const dePlano = conversaFalaDePlano(e.falas);
-  const temValor = (t: string): boolean => respostaTemOValor(t, e.valores) || (dePlano && respostaTemOValorDoPlano(t));
-  if (e.falas.slice(0, lim.ini).some((f) => f.papel === 'ia' && temValor(f.texto))) return { dispara: false, semTrava: 'ja-tem-valor' };
+  if (e.falas.slice(0, lim.ini).some((f) => f.papel === 'ia' && respostaTemOValor(f.texto, e.valores))) return { dispara: false, semTrava: 'ja-tem-valor' };
 
   // Quem insistiu (2ª vez, «só quero o valor», «não quero contar») tem o valor agora, com ou sem dor. Quem pediu pela 1ª vez só depois de contar a dor.
   let motivo: MotivoDoValor | null = insistiu;
@@ -241,7 +252,7 @@ export function avaliarValorDaConsulta(e: EntradaDoValor): VereditoDoValor {
   else if (dorNaConversa(e.falas, lim.ini)) dorVia = 'conversa';
   if (!motivo && dorVia) motivo = 'contou-a-dor';
   if (!motivo) return { dispara: false, semTrava: 'de-cara' };
-  if (temValor(e.resposta)) return { dispara: false, semTrava: 'ja-tem-valor' };
+  if (respostaTemOValor(e.resposta, e.valores)) return { dispara: false, semTrava: 'ja-tem-valor' };
   return { dispara: true, motivo, dorVia };
 }
 
