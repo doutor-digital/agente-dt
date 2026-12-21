@@ -287,7 +287,8 @@ export const GLUE_NOTAS_JS = String.raw`
   function ntLeituras(){
     var cs = document.querySelectorAll('.conversation-panel > .message-bubble-container'), i, porId = null;
     for (i = 0; i < cs.length; i++) {
-      var c = cs[i], b = c.querySelector('.bg-n-solid-amber'); if (!b) continue;
+      var c = cs[i], b = c.querySelector('.bg-n-solid-amber');
+      if (!b) { if (c.hasAttribute('data-dd-nt-oculta')) c.removeAttribute('data-dd-nt-oculta'); continue; } // o Vue reaproveitou o contêiner escondido para uma mensagem que NÃO é nota (sem âmbar): ela não pode continuar escondida
       var p = b.querySelector('.prose'), lt = p ? LNT.leituraDaNota(p.innerText || p.textContent || '') : null;
       if (!lt) { // o Vue reaproveitou o contêiner para uma nota que NÃO é leitura: o que pusemos nele sai (senão o CSS esconderia o texto da nota comum)
         if (b.classList.contains('dd-nota-leitura')) {

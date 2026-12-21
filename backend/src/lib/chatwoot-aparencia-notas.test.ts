@@ -320,3 +320,15 @@ test('NOTAS leitura DOM: o contêiner reaproveitado pelo Vue para uma nota COMUM
   assert.equal(n.b.classes.has('dd-nota-leitura'), false, 'a classe da leitura saiu'); assert.equal(n.f.filhos.length, 0, 'a linha da leitura saiu'); assert.equal(n.cont.hasAttribute('data-dd-nt-oculta'), false);
   c.ler(); assert.equal(n.f.filhos.length, 0, 'e não volta');
 });
+
+test('NOTAS leitura DOM: contêiner ESCONDIDO (leitura da miniatura do anúncio) que o Vue reaproveita para uma mensagem comum (sem balão âmbar) volta a aparecer — a mensagem do paciente nunca some', () => {
+  const msgs = [{ id: 10, message_type: 0, content: 'Olá! Tenho interesse. https://fb.me/abc' }, { id: 11, message_type: 1, private: true, content_attributes: { dd_leitura_de: 10, dd_leitura_n: 0 } }];
+  const c = cenaLeitura(msgs, [{ id: 11, texto: '🖼️ Leitura da imagem:\n«Não é possível extrair informações relevantes da imagem.»' }]);
+  c.ler(); const n = c.itens[0]!;
+  assert.equal(n.cont.hasAttribute('data-dd-nt-oculta'), true, 'pré: a leitura do anúncio some');
+  // o Vue põe aqui a mensagem do paciente: balão comum, sem .bg-n-solid-amber
+  n.cont.id = 'message12'; n.cont.filhosPorSel['.bg-n-solid-amber'] = null;
+  c.ler();
+  assert.equal(n.cont.hasAttribute('data-dd-nt-oculta'), false, 'a mensagem comum não pode ficar escondida');
+  c.ler(); assert.equal(n.cont.hasAttribute('data-dd-nt-oculta'), false, 'e não volta a esconder');
+});
