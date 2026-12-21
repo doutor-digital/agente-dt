@@ -264,7 +264,7 @@ h1,h2,p{margin:0}
     }
     if (l.ac.length) { var hs = el('button', 'b bs', 'Histórico (' + l.ac.length + ')'); hs.type = 'button'; hs.setAttribute('data-his', l.k); act.appendChild(hs); }
     c.appendChild(act);
-    if (cv && (cv.estado === 'sem' || cv.estado === 'erro')) c.appendChild(el('p', 'cvaviso', cv.estado === 'erro' ? 'Não consegui procurar a conversa agora. Tente de novo.' : cv.contato ? 'Ainda não há conversa deste paciente no CRM. «Começar conversa» abre a ficha dele.' : 'Este paciente ainda não está no CRM. Use o WhatsApp do cartão.'));
+    if (cv && (cv.estado === 'sem' || cv.estado === 'erro')) c.appendChild(el('p', 'cvaviso', cv.estado === 'erro' ? 'Não consegui procurar a conversa agora. Tente de novo.' : cv.contato ? 'Não achei conversa que você possa abrir. «Começar conversa» abre a ficha dele.' : 'Este paciente ainda não está no CRM. Use o WhatsApp do cartão.'));
     if (V.abre[l.k] === 'form') c.appendChild(formAcao(l));
     if (V.abre[l.k] === 'hist') {
       var hi = el('div', 'hist');

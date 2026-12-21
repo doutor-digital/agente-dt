@@ -45,10 +45,10 @@ const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 // condição em `permitido` (+941 caracteres); o bloco da bolinha NÃO entra no arquivo sem conta ligada (teste próprio em crm-grupos-tela.test.ts); o resto do arquivo é o mesmo.
 // Renovado de propósito (fix/sofia-campos-cartao-2112, 21/12): o mapa do «cartão enxuto» (CARTAO_PADRAO.QUALIFICAR) ganhou `cidade` e `idade` (+51 caracteres), para a atendente ver no cartão da conversa o que a Sofia registra; o resto do arquivo é o mesmo.
 // Renovado de propósito (fix/selo-robo-regua-texto-livre-2112, 21/12): a regra do rótulo do balão (tipoDaMensagem, dentro do menu.js) ganhou a mensagem da RÉGUA em texto livre (`content_attributes.regua === true` do conector = «Robô · mensagem automática»; +407 caracteres); o resto do arquivo é o mesmo.
-// Renovado de propósito (feat/resgate-abrir-conversa-2112, 21/12): o menu.js atende o «Abrir conversa» do Resgate (`funil:acha-conversa` e `funil:abrir-contato`, mais o ajudante `acharConversaPorTelefone`, só leitura com o login da pessoa; +3.453 caracteres); o resto do arquivo é o mesmo.
+// Renovado de propósito (feat/resgate-abrir-conversa-2112, 21/12): o menu.js atende o «Abrir conversa» do Resgate (`funil:acha-conversa` e `funil:abrir-contato`, mais o ajudante `acharConversaPorTelefone`, só leitura com o login da pessoa; +4.163 caracteres); o resto do arquivo é o mesmo.
 const DE_MAIN: Array<[readonly number[], number, string]> = [
-  [[], 137697, '881ab474be59958586c9d7eb108af53ce9b98c7746c20228ce39c2d228f8c7b6'],
-  [[3, 7], 137703, '2516e374611aa4cc052378afe09ad95f54fdbaa8017d2108e215e30333fdfdc5'],
+  [[], 138407, '5b67467b29742f443412fb641974e8bb9a1ebf5ab577e1d68db3bc420c4dab3b'],
+  [[3, 7], 138413, '14168fb1144b7db258956254c22324dd8592e7cd19d0f445bf7dac816cffab36'],
 ];
 const DOMINIOS = { 'x.exemplo.test': 5 };
 

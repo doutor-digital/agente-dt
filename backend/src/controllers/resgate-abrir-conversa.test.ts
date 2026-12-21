@@ -27,15 +27,15 @@ test('página: «Abrir conversa» só no cartão com telefone, ao lado de «Regi
   assert.ok(script.includes('if (w && !(cv && cv.estado === \'sem\' && !cv.contato))'), 'sem telefone não há o que procurar; sem cadastro no CRM o botão sai (fica o aviso)');
   assert.ok(script.includes("{ event: 'funil:acha-conversa', k: k, tel: lead.t }") && script.includes("{ event: 'funil:abrir-contato', id: cvk.contato }"));
   assert.ok(script.includes("d.event === 'funil-conversa'") && script.includes("{ estado: 'sem', contato: ct }") && script.includes("{ estado: 'erro' }"));
-  assert.ok(script.includes('Ainda não há conversa deste paciente no CRM. «Começar conversa» abre a ficha dele.') && script.includes('Este paciente ainda não está no CRM. Use o WhatsApp do cartão.'));
+  assert.ok(script.includes('Não achei conversa que você possa abrir. «Começar conversa» abre a ficha dele.') && script.includes('Este paciente ainda não está no CRM. Use o WhatsApp do cartão.'));
   assert.ok(script.includes("setTimeout(function(){ if (V.cv[k] && V.cv[k].estado === 'procurando')"), 'o «Procurando…» não fica preso: 20 s e vira «tente de novo»');
   assert.ok(!/postMessage\([^)]*senha|innerHTML\s*=[^;]*d\.k/.test(script), 'nada vindo do menu entra por innerHTML');
   assert.ok(pagina.includes('.cvaviso{') && pagina.includes('.bc::before{content:"💬 "}'));
 });
 
-// o ajudante do menu: o trecho do menu.js entre «leituraDoCrm» e «trocarTexto», rodado com um CRM de mentira
+// o ajudante do menu: o trecho do menu.js entre «chaveDoFone» e «trocarTexto», rodado com um CRM de mentira
 const menu = montarMenuJs('https://agente.exemplo.test');
-const trecho = menu.slice(menu.indexOf('  function leituraDoCrm(caminho){'), menu.indexOf('  function trocarTexto(no, texto){'));
+const trecho = menu.slice(menu.indexOf('  function chaveDoFone(t){'), menu.indexOf('  function trocarTexto(no, texto){'));
 
 type R = { id: number | null; contato: number | null };
 function achar(tel: unknown, crm: { contatos?: Array<{ id: number; phone_number: string }>; conversas?: Record<number, Array<{ id: number; status?: string; last_activity_at?: number }>>; sessao?: boolean; falha?: boolean; falhaConversas?: number[]; caminho?: string }): Promise<R> {
@@ -46,7 +46,7 @@ function achar(tel: unknown, crm: { contatos?: Array<{ id: number; phone_number:
       pedidos.push(url); assert.equal(o.headers['access-token'], 't'); assert.ok(!('method' in o), 'só GET');
       if (crm.falha) return Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve({}) });
       const m = /contacts\/search\?q=(\d+)&page=1$/.exec(url), c = /contacts\/(\d+)\/conversations$/.exec(url);
-      if (m) return Promise.resolve({ ok: true, json: () => Promise.resolve({ payload: (crm.contatos ?? []).filter((x) => x.phone_number.replace(/\D/g, '').endsWith(m[1]!)) }) });
+      if (m) return Promise.resolve({ ok: true, json: () => Promise.resolve({ payload: (crm.contatos ?? []).filter((x) => x.phone_number.replace(/\D/g, '').includes(m[1]!)) }) });
       if (c && (crm.falhaConversas ?? []).includes(Number(c[1]))) return Promise.resolve({ ok: false, status: 503, json: () => Promise.resolve({}) });
       if (c) return Promise.resolve({ ok: true, json: () => Promise.resolve({ payload: (crm.conversas ?? {})[Number(c[1])] ?? [] }) });
       return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve({}) });
@@ -89,4 +89,32 @@ test('menu: leitura das conversas que FALHOU não vira «sem conversa» (nada de
   await assert.rejects(() => achar('5594900001111', { contatos: dois, conversas: {}, falhaConversas: [11, 13] }), /falhou/);
   assert.deepEqual(await achar('5594900001111', { contatos: dois, conversas: { 13: [{ id: 77, status: 'open', last_activity_at: 5 }] }, falhaConversas: [11] }), { id: 77, contato: 11 }, 'uma leitura falhou mas a outra achou: abre a que achou');
   assert.deepEqual(await achar('5594900001111', { contatos: CONTATOS, conversas: {} }), { id: null, contato: 11 }, 'leitura boa e vazia: sem conversa de verdade');
+});
+
+test('menu: MESMO telefone = DDI+DDD e 8 finais (a regra da casa): o mesmo final em OUTRO DDD é outra pessoa; o falso CRM busca como o Chatwoot (8 dígitos em qualquer posição), então o filtro do menu é que segura', async () => {
+  const conversas = { 500: [{ id: 900, status: 'open', last_activity_at: 1 }], 501: [{ id: 901, status: 'open', last_activity_at: 1 }], 502: [{ id: 902, status: 'open', last_activity_at: 1 }] };
+  // lead do DDD 63; contato do DDD 94 com os MESMOS 8 finais: outra pessoa, nada abre
+  assert.deepEqual(await achar('5563991234567', { contatos: [{ id: 500, phone_number: '+5594991234567' }], conversas }), { id: null, contato: null });
+  // a busca do Chatwoot acha os 8 dígitos no MEIO de outro número: não vale
+  assert.deepEqual(await achar('5594912345678', { contatos: [{ id: 501, phone_number: '+5512345678901' }], conversas }), { id: null, contato: null });
+  // juntos: o de DDD certo é achado, o de outro DDD é ignorado mesmo vindo antes na lista
+  assert.deepEqual(await achar('5563991234567', { contatos: [{ id: 500, phone_number: '+5594991234567' }, { id: 502, phone_number: '+5563991234567' }], conversas }), { id: 902, contato: 502 });
+  // com ou sem o 9 e sem o 55 no lead: continua o mesmo telefone
+  assert.deepEqual(await achar('63991234567', { contatos: [{ id: 502, phone_number: '+556391234567' }], conversas }), { id: 902, contato: 502 }, 'lead sem o 55 e contato sem o 9');
+  assert.deepEqual(await achar('(63) 99123-4567', { contatos: [{ id: 502, phone_number: '+5563991234567' }], conversas }), { id: 902, contato: 502 });
+  // sem DDD nenhum (só 8 ou 9 dígitos): não há chave, não se adivinha
+  assert.deepEqual(await achar('991234567', { contatos: [{ id: 502, phone_number: '+5563991234567' }], conversas }), { id: null, contato: null });
+  assert.deepEqual(await achar('91234567', { contatos: [{ id: 502, phone_number: '+5563991234567' }], conversas }), { id: null, contato: null });
+});
+
+test('menu: resposta ATRASADA depois de fechar o Resgate não muda de página nem fala com a página antiga (confere o quadro atual antes de abrir)', () => {
+  assert.ok(menu.includes('if (!fr || fr.contentWindow !== pagina) return;\n        if (contaB && r.id)'), 'conferência antes de location.assign');
+  assert.ok(menu.includes("function(){ if (!fr || fr.contentWindow !== pagina) return; pagina.postMessage({ event: 'funil-conversa', k: chave, erro: true }, AGENTE); }"), 'e antes da resposta de erro');
+  // rodando: o quadro some (fechar() zera fr) antes da resposta
+  const loc: string[] = [];
+  const ctx = vm.createContext({ location: { pathname: '/app/accounts/7/dashboard', assign: (u: string) => loc.push(u) }, Promise, Number, String, Array, AGENTE: 'x', fechar: () => {}, fr: { contentWindow: 'A' }, pagina: 'A', chave: 'k', contaB: ['/app/accounts/7', '7'], acharConversaPorTelefone: () => Promise.resolve({ id: 5, contato: 1 }) });
+  const codigo = menu.slice(menu.indexOf('      acharConversaPorTelefone(d.tel).then('), menu.indexOf("    else if (d && d.event === 'funil:abrir-contato'")).replace('acharConversaPorTelefone(d.tel)', 'acharConversaPorTelefone(null)').replace(/\n    }\s*$/, '');
+  const roda = (frAtual: unknown) => { vm.runInContext('fr = ' + JSON.stringify(frAtual), ctx); return vm.runInContext(codigo, ctx) as Promise<void>; };
+  return roda({ contentWindow: 'A' }).then(async () => { assert.deepEqual(loc, ['/app/accounts/7/conversations/5'], 'quadro igual: abre');
+    loc.length = 0; await roda(null); assert.deepEqual(loc, [], 'Resgate fechado (fr nulo): não abre'); await roda({ contentWindow: 'B' }); assert.deepEqual(loc, [], 'outro quadro: não abre'); });
 });

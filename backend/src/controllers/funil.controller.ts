@@ -2090,28 +2090,36 @@ const MENU_JS = String.raw`(function(){
     // Só responde à página quando NÃO achou (contato = o cadastro dele no CRM, se houver, para o «Começar conversa»)
     else if (d && d.event === 'funil:acha-conversa' && fr && ev.source === fr.contentWindow) {
       var pagina = ev.source, chave = String(d.k == null ? '' : d.k).slice(0, 60), contaB = location.pathname.match(/\/app\/accounts\/(\d+)/);
+      // resposta atrasada: se o Resgate já foi fechado (ou é outro quadro), a resposta não muda de página nem fala com ninguém
       acharConversaPorTelefone(d.tel).then(function(r){
+        if (!fr || fr.contentWindow !== pagina) return;
         if (contaB && r.id) { fechar(); location.assign('/app/accounts/' + contaB[1] + '/conversations/' + r.id); return; }
         pagina.postMessage({ event: 'funil-conversa', k: chave, id: null, contato: r.contato }, AGENTE);
-      }, function(){ pagina.postMessage({ event: 'funil-conversa', k: chave, erro: true }, AGENTE); });
+      }, function(){ if (!fr || fr.contentWindow !== pagina) return; pagina.postMessage({ event: 'funil-conversa', k: chave, erro: true }, AGENTE); });
     }
     else if (d && d.event === 'funil:abrir-contato' && fr && ev.source === fr.contentWindow) {
       var contaC = location.pathname.match(/\/app\/accounts\/(\d+)/), idc = Number(d.id);
       if (contaC && Number.isInteger(idc) && idc > 0) { fechar(); location.assign('/app/accounts/' + contaC[1] + '/contacts/' + idc); }
     }
   });
-  // o paciente pelo telefone: os 8 últimos dígitos (vale com ou sem o 9 na frente) nos contatos do CRM; das conversas dele fica a ABERTA mais recente (ou, sem aberta, a mais recente).
+  // o MESMO telefone (a regra da casa, mesmoTelefone em chatwoot-lida.ts): DDI+DDD e os 8 últimos dígitos (vale com ou sem o 9). Lead sem o 55 (DDD + número) ganha o 55; sem DDD nenhum, não há chave: não se adivinha
+  function chaveDoFone(t){
+    var d = String(t == null ? '' : t).replace(/\D/g, ''); if (d.length === 10 || d.length === 11) d = '55' + d;
+    return d.length < 12 ? null : d.slice(0, 4) + '|' + d.slice(-8);
+  }
+  // o paciente pelo telefone: o MESMO telefone (DDD + 8 últimos dígitos) nos contatos do CRM; das conversas dele fica a ABERTA mais recente (ou, sem aberta, a mais recente).
   // {id: conversa|null, contato: contato|null}. Só LÊ (GET) com a sessão de quem está logado
   function leituraDoCrm(caminho){
     var s = sessao(); if (!s) return Promise.reject(new Error('sem sessão'));
     return fetch(caminho, { headers: { 'access-token': s.token, client: s.client, uid: s.uid, Accept: 'application/json' }, credentials: 'same-origin' }).then(function(r){ if (!r.ok) throw new Error('http ' + r.status); return r.json(); });
   }
   function acharConversaPorTelefone(tel){
-    var conta = location.pathname.match(/\/app\/accounts\/(\d+)/), dig = String(tel == null ? '' : tel).replace(/\D/g, '');
-    if (!conta || dig.length < 8) return Promise.resolve({ id: null, contato: null });
-    var fim = dig.slice(-8), base = '/api/v1/accounts/' + conta[1];
+    var conta = location.pathname.match(/\/app\/accounts\/(\d+)/), chave = chaveDoFone(tel);
+    if (!conta || !chave) return Promise.resolve({ id: null, contato: null });
+    var fim = chave.slice(-8), base = '/api/v1/accounts/' + conta[1];
     return leituraDoCrm(base + '/contacts/search?q=' + fim + '&page=1').then(function(j){
-      var cs = ((j && j.payload) || []).filter(function(c){ return String(c.phone_number || '').replace(/\D/g, '').slice(-8) === fim; }).slice(0, 3);
+      // a busca do Chatwoot acha os 8 dígitos em QUALQUER posição do número (e em outro DDD): quem vale é a chave inteira
+      var cs = ((j && j.payload) || []).filter(function(c){ return chaveDoFone(c.phone_number) === chave; }).slice(0, 3);
       if (!cs.length) return { id: null, contato: null };
       var falhou = false; // uma leitura que FALHOU não é «sem conversa»: sem nenhuma conversa achada e com alguma leitura falha, vira erro (a página mostra «tente de novo» em vez de «Começar conversa»)
       return Promise.all(cs.map(function(c){ return leituraDoCrm(base + '/contacts/' + c.id + '/conversations').then(function(r){ return (r && r.payload) || []; }, function(){ falhou = true; return []; }); })).then(function(listas){
