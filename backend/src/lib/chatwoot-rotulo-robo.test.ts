@@ -315,3 +315,20 @@ test('o convite ao WhatsApp (marca content_attributes.convite_whatsapp) é «�
   t.rodar();
   assert.deepEqual([60, 61, 62].map(t.marca), ['auto', 'auto', 'gente']);
 });
+
+test('RÉGUA em texto livre (número NÃO oficial, content_attributes.regua) é «Robô · mensagem automática», nunca uma pessoa; sem a marca o conector segue mostrando o nome', () => {
+  const conector = { id: CONECTOR, type: 'user', name: '🤖 Robô automático' };
+  const t = montar({
+    mensagens: [
+      { id: 1, message_type: 1, sender: conector, content_attributes: { regua: true }, content: 'Bom dia, Maria. A sua consulta de hoje está marcada para 17/12 às 18:30.' },
+      { id: 2, message_type: 1, sender: conector, content_attributes: { regua: true }, additional_attributes: { template_params: { name: 'x' } }, content: 'modelo da régua (número oficial)' },
+      { id: 3, message_type: 1, sender: { id: 99, type: 'user', name: 'Conector Timbó' }, content_attributes: { regua: true }, content: 'régua de uma clínica nova (conector fora da lista, nome padrão do kit)' },
+      { id: 4, message_type: 1, sender: conector, content: 'texto antigo, sem marca' },
+      { id: 5, message_type: 1, sender: { id: 7, type: 'user', name: 'Ana Souza' }, content_attributes: { regua: true }, content: 'pessoa de verdade: a marca da régua não a transforma em robô' },
+      { id: 6, message_type: 1, sender: conector, content_attributes: { regua: 'sim' }, content: 'marca que não é true' },
+      { id: 7, message_type: 1, sender: conector, content_attributes: { regua: true, dd_sofia: true }, content: 'a Sofia publicada pelo conector continua Sofia' },
+    ],
+  });
+  t.rodar();
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 7].map(t.marca), ['auto', 'robo', 'auto', 'gente', 'gente', 'gente', 'sofia']);
+});
