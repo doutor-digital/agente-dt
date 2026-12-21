@@ -85,14 +85,14 @@ test('F3 (A05–A07): Perdido com motivo que ENCERRA o contato não recebe 48/96
 
 test('F4 (A10): última fala CURTA de recusa («não quero mais», «desisti», «não tenho interesse») segura a escada', () => {
   const entrada = Z('2026-11-16T12:00:00Z');
-  for (const texto of ['não quero mais', 'Não quero mais, obrigada', 'desisti', 'Desisti.', 'não tenho interesse', 'Não tenho mais interesse, obrigado!']) {
+  for (const texto of ['não quero mais', 'Não quero mais, obrigada', 'desisti', 'Desisti.', 'Não, desisti', 'não não quero mais', 'não tenho interesse', 'Não tenho mais interesse, obrigado!']) {
     assert.deepEqual([...degraus(conv({}, doPaciente(texto, '2026-11-16T11:55:00Z')), entrada).keys()], [], texto);
   }
 });
 
 test('F4 (negativo): «não quero mais esperar» e frases longas com «desisti» NÃO são recusa — a escada segue', () => {
   const entrada = Z('2026-11-16T12:00:00Z');
-  for (const texto of ['não quero mais esperar, tem horário amanhã?', 'desisti da outra clínica, quero marcar aí', 'não tenho interesse em cirurgia, quero o tratamento']) {
+  for (const texto of ['não quero mais esperar, tem horário amanhã?', 'desisti da outra clínica, quero marcar aí', 'não tenho interesse em cirurgia, quero o tratamento', 'não desisti', 'Nao desisti!', 'eu não desisti não']) {
     assert.equal(recusaCurta(texto), false, texto);
     assert.deepEqual([...degraus(conv({}, doPaciente(texto, '2026-11-16T11:55:00Z')), entrada).keys()].sort(), [...DEGRAUS].sort(), texto);
   }
