@@ -44,9 +44,10 @@ const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 // Renovado de propósito (feat/crm-grupos-tela, 15/12): entrou o item «Grupos» (todos os papéis, só nas contas de CONTAS_GRU = unidades com a chave chatwoot-grupos LIGADA; vazia = nunca aparece), o ícone dele e a
 // condição em `permitido` (+941 caracteres); o bloco da bolinha NÃO entra no arquivo sem conta ligada (teste próprio em crm-grupos-tela.test.ts); o resto do arquivo é o mesmo.
 // Renovado de propósito (fix/sofia-campos-cartao-2112, 21/12): o mapa do «cartão enxuto» (CARTAO_PADRAO.QUALIFICAR) ganhou `cidade` e `idade` (+51 caracteres), para a atendente ver no cartão da conversa o que a Sofia registra; o resto do arquivo é o mesmo.
+// Renovado de propósito (fix/selo-robo-regua-texto-livre-2112, 21/12): a regra do rótulo do balão (tipoDaMensagem, dentro do menu.js) ganhou a mensagem da RÉGUA em texto livre (`content_attributes.regua === true` do conector = «Robô · mensagem automática»; +407 caracteres); o resto do arquivo é o mesmo.
 const DE_MAIN: Array<[readonly number[], number, string]> = [
-  [[], 133837, '88498097fa42e6ccf174ea82648f850c51d5869dd2d3d9a8044bfc4c7dab6cec'],
-  [[3, 7], 133843, 'a21803795af9ae3890d091bdd796ac7de37046af0dcb8693bc6b60582c2f72ff'],
+  [[], 134244, '728a04c10d8b26ea97fa141b4225be7065244bc8bba0151c6031036b056a5d08'],
+  [[3, 7], 134250, '8cb5d36beed04ffb0c2dec20d3924131ffe9d97625b1dc9f53aeb5869b734de9'],
 ];
 const DOMINIOS = { 'x.exemplo.test': 5 };
 
