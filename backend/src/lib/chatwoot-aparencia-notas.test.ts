@@ -261,6 +261,7 @@ test('NOTAS leitura do anúncio: só o FORMATO do clique (paciente, 1 imagem, **
   assert.equal(L.mensagemDeAnuncio({ ...CLIQUE, content: TEXTO_ANUNCIO.replace('https://fb.me/abc123', 'https://meu-site.com/fb.me/x') }), false);
   assert.equal(L.mensagemDeAnuncio({ ...CLIQUE, content: TEXTO_ANUNCIO.replace('https://fb.me/abc123', 'veja https://fb.me/abc123') }), false, 'palavras na mesma linha do endereço');
   assert.equal(L.mensagemDeAnuncio({ ...CLIQUE, message_type: 1 }), false, 'mensagem da equipe não');
+  assert.equal(L.mensagemDeAnuncio({ ...CLIQUE, message_type: 'incoming' }), true, 'a forma textual do paciente também (como no servidor)'); assert.equal(L.mensagemDeAnuncio({ ...CLIQUE, message_type: 'outgoing' }), false);
   assert.equal(L.mensagemDeAnuncio(null), false); assert.equal(L.mensagemDeAnuncio({ message_type: 0 }), false);
 });
 
@@ -271,7 +272,7 @@ test('NOTAS leitura do anúncio: a tela e o SERVIDOR (ehMiniaturaDeAnuncio, #859
     { message_type: 0, content: 'Segue meu exame, vi vocês aqui https://www.facebook.com/drhernia/posts/123', attachments: [{ file_type: 'image' }] },
     { message_type: 0, content: 'laudo https://fb.me/abc', attachments: [{ file_type: 'file' }] },
     { message_type: 0, content: 'Segue meu exame\nhttps://fb.me/x', attachments: [{ file_type: 'image' }] },
-    { ...CLIQUE, attachments: [{ file_type: 'image' }, { file_type: 'image' }] }, { ...CLIQUE, attachments: [] }, { ...CLIQUE, message_type: 1 },
+    { ...CLIQUE, attachments: [{ file_type: 'image' }, { file_type: 'image' }] }, { ...CLIQUE, attachments: [] }, { ...CLIQUE, message_type: 1 }, { ...CLIQUE, message_type: 'incoming' }, { ...CLIQUE, message_type: 'outgoing' },
     { ...CLIQUE, content: TEXTO_ANUNCIO.replace('https://fb.me/abc123', 'http://fb.me/abc123') }, { ...CLIQUE, content: 'oi' }, { message_type: 0, content: 'x' },
   ];
   for (const c of casos) assert.equal(L.mensagemDeAnuncio(c), ehMiniaturaDeAnuncio(c), JSON.stringify(c));

@@ -178,7 +178,7 @@ export const LOGICA_NOTAS_JS = String.raw`
   // a mensagem do paciente que a leitura leu é a MINIATURA DO ANÚNCIO? A MESMA regra do servidor (ehMiniaturaDeAnuncio, chatwoot-leitura-de-anexo.ts): o servidor só deixa de ler a foto nesse formato, então a tela só esconde a nota nele
   // (senão a nota de uma foto de exame que o servidor LEU sumiria da tela). Valem ao mesmo tempo: mensagem do paciente; UM anexo só, imagem; a ÚLTIMA linha é o endereço do anúncio, sozinha; antes dela há o título em negrito (**título**)
   function mensagemDeAnuncio(m){
-    if (!m || m.message_type !== 0) return false;
+    if (!m || (m.message_type !== 0 && m.message_type !== 'incoming')) return false; // o servidor aceita as duas formas de «paciente»
     var anexos = Array.isArray(m.attachments) ? m.attachments : [];
     if (anexos.length !== 1 || !anexos[0] || anexos[0].file_type !== 'image') return false;
     if (typeof m.content !== 'string') return false;
