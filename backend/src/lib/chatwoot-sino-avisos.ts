@@ -143,7 +143,7 @@ const SINO_JS = String.raw`(function(){
     for (var i = 0; i < FILTROS.length; i++) { var c = el('button', 'chip', FILTROS[i]); c.type = 'button'; c.setAttribute('data-sn-filtro', FILTROS[i]); c.setAttribute('aria-pressed', String(estado.filtro === FILTROS[i])); chips.appendChild(c); }
     painel.appendChild(chips);
     var lista = el('div', 'lista'), v = visiveis();
-    if (!v.length) lista.appendChild(el('div', 'vazio', estado.ok ? 'Nenhum aviso aqui. Tudo em dia!' : 'Não consegui ler os avisos agora.'));
+    if (!v.length) lista.appendChild(el('div', 'vazio', !estado.ok ? 'Não consegui ler os avisos agora.' : estado.naoLidos > 0 && estado.filtro !== 'Tudo' ? 'Nada nesta lista, mas há ' + estado.naoLidos + (estado.naoLidos === 1 ? ' aviso não lido' : ' avisos não lidos') + '. Toque em «Tudo» para ver.' : 'Nenhum aviso aqui. Tudo em dia!'));
     var ordem = ['Precisa de você agora', 'Hoje', 'Ontem', 'Nos últimos dias'], grupos = {};
     for (var k = 0; k < v.length; k++) { var g = secao(v[k]); (grupos[g] = grupos[g] || []).push(v[k]); }
     for (var o = 0; o < ordem.length; o++) {
@@ -171,7 +171,15 @@ const SINO_JS = String.raw`(function(){
     if (!b) { b = el('span'); b.setAttribute('data-dd-sino-bolinha', '1'); item.appendChild(b); }
     b.textContent = n > 9 ? '9+' : String(n); item.setAttribute('aria-label', 'Avisos: ' + n + ' não lido' + (n > 1 ? 's' : ''));
   }
-  function abrir(){ estado.aberto = true; painel.hidden = false; desenhar(); item.classList.add('ativo'); item.setAttribute('aria-expanded', 'true'); }
+  // abre sempre em «Tudo» se o filtro que ficou guardado esconde algum aviso não lido (nunca «Tudo em dia!» com aviso pendente)
+  function filtroSemEsconderNaoLido(){
+    if (estado.filtro === 'Tudo') return;
+    var fora = 0, i, l = estado.avisos, v = visiveis();
+    for (i = 0; i < l.length; i++) if (!l[i].lido) fora++;
+    for (i = 0; i < v.length; i++) if (!v[i].lido) fora--;
+    if (fora > 0) estado.filtro = 'Tudo';
+  }
+  function abrir(){ estado.aberto = true; painel.hidden = false; filtroSemEsconderNaoLido(); desenhar(); item.classList.add('ativo'); item.setAttribute('aria-expanded', 'true'); }
   function fechar(){ estado.aberto = false; if (painel) painel.hidden = true; if (item) { item.classList.remove('ativo'); item.setAttribute('aria-expanded', 'false'); } }
 
   // ── som e aviso do navegador ──

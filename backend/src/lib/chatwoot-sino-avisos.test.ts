@@ -154,11 +154,21 @@ test('painel: abre pelo ícone, 5 filtros, aviso com nome e texto como TEXTO (nu
   const filtro = (nome: string) => p.todos().find((e) => e.getAttribute('data-sn-filtro') === nome)!;
   filtro('Agenda').clicar(); assert.deepEqual(painel(c).querySelectorAll('[data-sn-aviso]').map((e) => e.getAttribute('data-sn-aviso')), ['a2']);
   filtro('Não lidos').clicar(); assert.deepEqual(painel(c).querySelectorAll('[data-sn-aviso]').map((e) => e.getAttribute('data-sn-aviso')), ['a1', 'a2']);
-  filtro('Sistema').clicar(); assert.ok(painel(c).textContent.includes('Nenhum aviso aqui. Tudo em dia!'));
+  filtro('Sistema').clicar(); assert.ok(painel(c).textContent.includes('Nada nesta lista, mas há') && !painel(c).textContent.includes('Tudo em dia!'), 'filtro vazio com não lido em outro: nunca «Tudo em dia!»');
   assert.equal(filtro('Sistema').getAttribute('aria-pressed'), 'true');
   filtro('Tudo').clicar();
   c.resposta = { avisos: [aviso('h1', { ocorridoEm: new Date(Date.now() - 26 * 3_600_000).toISOString() }), aviso('h2', { ocorridoEm: new Date(Date.now() - 3 * 3_600_000).toISOString() })], naoLidos: 2, papel: 'atendente' }; await c.consulta();
   assert.ok(painel(c).textContent.includes('Paciente esperando há 1 d') && painel(c).textContent.includes('Paciente esperando há 3 h'), 'horas e dias, não «1560 min»');
+});
+
+test('painel: o filtro que ficou guardado não esconde aviso não lido (reabre em «Tudo»); sem não lido fora dele, o filtro fica', async () => {
+  const c = cena({ avisos: [aviso('a1'), aviso('a2', { tipo: 'retomar_hoje', grupo: 'agenda', urgente: false, titulo: 'Retomar hoje', texto: 'Marcada para hoje.', contato: 'Bia' })] }); await c.tick();
+  const filtro = (nome: string) => painel(c).todos().find((e) => e.getAttribute('data-sn-filtro') === nome)!;
+  sino(c)!.clicar(); filtro('Sistema').clicar(); sino(c)!.clicar(); assert.equal(painel(c).hidden, true);
+  sino(c)!.clicar(); assert.equal(filtro('Tudo').getAttribute('aria-pressed'), 'true', 'reabriu em «Tudo» porque há não lido fora de «Sistema»');
+  assert.ok(!painel(c).textContent.includes('Tudo em dia!'));
+  filtro('Agenda').clicar(); sino(c)!.clicar(); sino(c)!.clicar();
+  assert.equal(filtro('Tudo').getAttribute('aria-pressed'), 'true', 'a1 (Pacientes) não lido fica fora de «Agenda»: volta a «Tudo»');
 });
 
 test('clique no aviso: marca lido (só o id dele), abre a conversa PELO ROTEADOR do Vue (nunca recarrega) e fecha o painel; teclado (Enter) faz o mesmo', async () => {
