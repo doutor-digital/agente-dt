@@ -43,9 +43,10 @@ const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 // como TIPO_MSG) e marca a mensagem que falhou (data-wap-quem-st); só o bloco do modo WhatsApp mudou (+390 caracteres), o resto do arquivo é o mesmo.
 // Renovado de propósito (feat/crm-grupos-tela, 15/12): entrou o item «Grupos» (todos os papéis, só nas contas de CONTAS_GRU = unidades com a chave chatwoot-grupos LIGADA; vazia = nunca aparece), o ícone dele e a
 // condição em `permitido` (+941 caracteres); o bloco da bolinha NÃO entra no arquivo sem conta ligada (teste próprio em crm-grupos-tela.test.ts); o resto do arquivo é o mesmo.
+// Renovado de propósito (fix/sofia-campos-cartao-2112, 21/12): o mapa do «cartão enxuto» (CARTAO_PADRAO.QUALIFICAR) ganhou `cidade` e `idade` (+51 caracteres), para a atendente ver no cartão da conversa o que a Sofia registra; o resto do arquivo é o mesmo.
 const DE_MAIN: Array<[readonly number[], number, string]> = [
-  [[], 133786, 'f6d1946e39a3375309d3fe817b05d01c871385340f8fb7ab71108ec97285e00d'],
-  [[3, 7], 133792, '4f573692493d9fd63e8f8cdc114ee7138aeec8425052317f87430ad67ad2b820'],
+  [[], 133837, '88498097fa42e6ccf174ea82648f850c51d5869dd2d3d9a8044bfc4c7dab6cec'],
+  [[3, 7], 133843, 'a21803795af9ae3890d091bdd796ac7de37046af0dcb8693bc6b60582c2f72ff'],
 ];
 const DOMINIOS = { 'x.exemplo.test': 5 };
 

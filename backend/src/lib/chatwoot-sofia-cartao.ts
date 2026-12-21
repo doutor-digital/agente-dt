@@ -9,6 +9,9 @@
  *  3. NOME: ver `chatwoot-nome-formato.ts` (provisório, normalização, lastro) e a ferramenta `registrar_nome_do_paciente`.
  *  4. CIDADE, QUEIXA, IDADE: 0% porque o prompt dizia que não existia ferramenta. `registrar_dados_do_paciente` grava CIDADE e IDADE no CONTATO (são da pessoa; na conta do Trauma a chave
  *     `cidade` já existe no contato) e a QUEIXA na CONVERSA (é do episódio; `queixa` já está no molde do «cartão enxuto» da etapa «Sofia qualifica»).
+ *     21/12: a prova em produção mostrou que gravar não bastava. (a) Sem a DEFINIÇÃO do atributo o painel não desenha a linha (4 queixas gravadas, invisíveis): `chatwoot-campos-do-cartao-sofia.ts`.
+ *     (b) Cidade/idade no contato ficam escondidas da atendente no «modo WhatsApp» (contas 1 e 2): agora também vão ao cartão da conversa (`ESPELHO_NO_CARTAO`).
+ *     (c) O Haiku da frente respondia sem chamar a ferramenta em 2 de 5 conversas em que o paciente contou a dor (3113, 3128): a orientação pede a chamada na mesma volta.
  *
  * Esta é a ÚNICA fonte dos critérios. Nada aqui reconhece fala do paciente por lista de palavras: os sinais são ESTRUTURAIS (agenda, ferramentas chamadas, etapa, quantas vezes ele escreveu)
  * e o julgamento de linguagem é do modelo, por ferramenta. O que o modelo traz é conferido contra o que o paciente escreveu (`nomeTemLastroNasFalas`: não reconhece, só impede invenção).
@@ -159,7 +162,7 @@ export const motivoDaLista = (motivo: string | undefined, lista: readonly string
 export function orientacaoDoCartao(env: NodeJS.ProcessEnv = process.env): string {
   if (!camposDoCartaoLigado(env)) return '';
   const linhas = [
-    '- CARTÃO (sem avisar o paciente e sem perguntar só para preencher): quando o paciente contar a cidade, a idade ou a queixa, chame registrar_dados_do_paciente (a queixa em até 12 palavras, como «dor lombar há 2 meses»). Quando o paciente disser o nome (ou quem escreve disser o nome do paciente), chame registrar_nome_do_paciente; se quem escreve é outra pessoa (mãe, filho, esposa), o nome é o do PACIENTE, não o de quem escreve (quem_escreve = outra_pessoa; o sistema só deixa uma nota para a equipe, o contato não muda). Nunca invente nem complete um nome.',
+    '- CARTÃO (sem avisar o paciente e sem perguntar só para preencher): quando o paciente contar a cidade, a idade ou a queixa, chame registrar_dados_do_paciente NA MESMA VOLTA em que responde, já na primeira vez que ele descrever o que sente (não deixe para a próxima mensagem; a queixa em até 12 palavras, como «dor lombar há 2 meses»). Quando o paciente disser o nome (ou quem escreve disser o nome do paciente), chame registrar_nome_do_paciente; se quem escreve é outra pessoa (mãe, filho, esposa), o nome é o do PACIENTE, não o de quem escreve (quem_escreve = outra_pessoa; o sistema só deixa uma nota para a equipe, o contato não muda). Nunca invente nem complete um nome.',
     '- QUALIFICAÇÃO: o sistema já marca Quente/Morno sozinho pelo que aconteceu na conversa; chame registrar_qualificacao só quando o seu julgamento for diferente (por exemplo, o paciente disse que não tem interesse agora = Frio). Quem tem consulta marcada é Quente.',
     retornoDaSofiaLigado(env)
       ? '- PACIENTE QUE ADIOU («só em janeiro», «daqui uns 90 dias», «depois das festas») e não tem consulta marcada: mover_etapa «Frio» com o motivo_nao_agendamento mais próximo da lista, retomar_em = a data de volta (AAAA-MM-DD, depois de hoje) e motivo_espera (da lista de esperas: um motivo específico SÓ se o paciente disse isso, porque a mensagem da régua afirma a ele «você me disse que…»; senão, ou na dúvida, «Outro», que não manda mensagem). Não prometa ao paciente data nem ligação. Quem tem consulta marcada não vai para Frio nem Perdido: se quer adiar, remarque ou cancele a consulta antes, com a confirmação dele.'
@@ -189,6 +192,13 @@ export interface ContextoDasFerramentasDoCartao {
 }
 
 const LIMITE_DA_QUEIXA = 140;
+
+/**
+ * Cidade e idade moram no CONTATO (são da pessoa) e são COPIADAS para o cartão da conversa quando entram no contato. Motivo (21/12/2026): no CRM com o «modo WhatsApp» (contas 1 e 2) a
+ * gaveta do contato esconde a seção «Atributos do contato» de todo mundo (`SECOES_EXTRA` em chatwoot-modo-whatsapp.ts), então o que só está no contato a atendente não vê; «Informação da conversa»
+ * é o painel que ela lê (cartão enxuto). Só vai à conversa o que ENTROU no contato agora (valor que o contato já tinha, da equipe, não é copiado nem trocado).
+ */
+export const ESPELHO_NO_CARTAO: readonly string[] = ['cidade', 'idade'];
 
 /** O que a Sofia pede à porta para cidade e idade, sem inventar formato: texto curto e número inteiro. */
 const limpa = (t: string, max: number): string => t.replace(/\s+/g, ' ').trim().slice(0, max);
@@ -248,24 +258,33 @@ export function ferramentasDoCartao(c: ContextoDasFerramentasDoCartao): DynamicS
           if (!c.contatoId || !c.chat.gravarAtributosDoContato) throw new Error('sem contato no Chatwoot');
           const feitos = await c.chat.gravarAtributosDoContato(c.contatoId, doContato, { soSeVazio: true });
           for (const k of Object.keys(doContato)) (feitos.includes(k) ? gravados : mantidos).push(k === 'cidade' ? `cidade ${doContato.cidade}` : `idade ${doContato.idade}`);
+          // o ESPELHO: o que entrou no contato também vai ao cartão da conversa (ver `ESPELHO_NO_CARTAO`); o que o contato já tinha (equipe) não é copiado
+          for (const k of feitos) if (ESPELHO_NO_CARTAO.includes(k)) daConversa[k] = doContato[k];
         } catch (err) {
           falhou = true;
           logger.warn({ err: String(err), conversa: c.conversa }, 'chatwoot-sofia: não consegui gravar cidade/idade no contato');
         }
       }
-      if (daConversa.queixa !== undefined) {
+      if (Object.keys(daConversa).length) {
         try {
           const lida = await c.chat.conversa(c.conversa).catch(() => null);
-          // a leitura falhou: não dá para saber se já há queixa (da equipe), então NÃO grava
+          // a leitura falhou: não dá para saber o que já há no cartão (da equipe), então NÃO grava
           if (!lida) throw new Error('não consegui ler a conversa');
-          if (texto(lida.attrs.queixa)) mantidos.push('queixa');
-          else {
-            await c.chat.gravarAtributos(c.conversa, daConversa);
-            gravados.push(`queixa «${daConversa.queixa}»`);
+          // só PREENCHE VAZIO, campo a campo: a queixa que já está lá fica (e é dita); o espelho de cidade/idade é silencioso (já é o que o contato recebeu)
+          const escrever: Record<string, unknown> = {};
+          for (const [k, v] of Object.entries(daConversa)) {
+            if (texto(lida.attrs[k])) {
+              if (k === 'queixa') mantidos.push('queixa');
+            } else escrever[k] = v;
+          }
+          if (Object.keys(escrever).length) {
+            await c.chat.gravarAtributos(c.conversa, escrever);
+            if (escrever.queixa !== undefined) gravados.push(`queixa «${escrever.queixa}»`);
           }
         } catch (err) {
-          falhou = true;
-          logger.warn({ err: String(err), conversa: c.conversa }, 'chatwoot-sofia: não consegui gravar a queixa na conversa');
+          // falha só do espelho (nada de queixa a gravar): o contato já ficou certo, a Sofia não precisa ouvir «parte não gravada»
+          if (daConversa.queixa !== undefined) falhou = true;
+          logger.warn({ err: String(err), conversa: c.conversa }, 'chatwoot-sofia: não consegui gravar queixa/cidade/idade no cartão da conversa');
         }
       }
       const partes = [gravados.length ? `Registrado no cartão: ${gravados.join(', ')}.` : '', mantidos.length ? `Já tinha (mantido): ${mantidos.join(', ')}.` : '', falhou ? 'Parte NÃO foi gravada agora; siga a conversa, não avise o paciente.' : ''].filter(Boolean);

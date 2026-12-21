@@ -357,7 +357,8 @@ test('cidade, idade e queixa: cidade e idade no CONTATO, queixa na CONVERSA; só
   const r = await m.por('registrar_dados_do_paciente').invoke({ cidade: 'Marabá', idade: 45, queixa: 'dor lombar há 2 meses' });
   assert.match(r, /^Registrado no cartão: cidade Marabá, idade 45, queixa «dor lombar há 2 meses»\./);
   assert.deepEqual(m.chat.doContato, [{ cidade: 'Marabá', idade: 45 }]);
-  assert.deepEqual(m.chat.gravados, [{ queixa: 'dor lombar há 2 meses' }]);
+  // cidade e idade que ENTRARAM no contato são copiadas ao cartão da conversa (a atendente não vê «Atributos do contato»): uma gravação só, junto com a queixa
+  assert.deepEqual(m.chat.gravados, [{ queixa: 'dor lombar há 2 meses', cidade: 'Marabá', idade: 45 }]);
   // invenção: cidade que ele não escreveu, idade que não aparece
   const inv = montar('ligado', { falas });
   const r2 = await inv.por('registrar_dados_do_paciente').invoke({ cidade: 'Belém', idade: 52, queixa: 'dor lombar' });
@@ -375,11 +376,13 @@ test('cidade, idade e queixa: cidade e idade no CONTATO, queixa na CONVERSA; só
   const rEq = await equipe.por('registrar_dados_do_paciente').invoke({ cidade: 'Marabá', idade: 45, queixa: 'dor lombar' });
   assert.match(rEq, /Registrado no cartão: idade 45\. Já tinha \(mantido\): cidade Marabá, queixa\./);
   assert.deepEqual(equipe.chat.doContato, [{ idade: 45 }]);
-  assert.deepEqual(equipe.chat.gravados, []);
+  // a cidade da equipe ficou no contato e NÃO vai ao cartão; só a idade que entrou é copiada (a queixa da equipe fica)
+  assert.deepEqual(equipe.chat.gravados, [{ idade: 45 }]);
   // a falha do contato não perde a queixa
   const quebrado = montar('ligado', { falas, chat: chatFalso({ contatoFalha: true }) });
   const rQ = await quebrado.por('registrar_dados_do_paciente').invoke({ cidade: 'Marabá', queixa: 'dor lombar há 2 meses' });
   assert.match(rQ, /Registrado no cartão: queixa «dor lombar há 2 meses»\. Parte NÃO foi gravada agora/);
+  // o contato falhou: não há o que copiar (cidade fica de fora do cartão também)
   assert.deepEqual(quebrado.chat.gravados, [{ queixa: 'dor lombar há 2 meses' }]);
   // a leitura da conversa FALHOU: não dá para saber se a equipe já escreveu a queixa — não grava
   const semLeitura = chatFalso();
@@ -389,6 +392,21 @@ test('cidade, idade e queixa: cidade e idade no CONTATO, queixa na CONVERSA; só
   const ml = montar('ligado', { falas, chat: semLeitura });
   assert.match(await ml.por('registrar_dados_do_paciente').invoke({ queixa: 'dor lombar' }), /Parte NÃO foi gravada agora/);
   assert.equal(semLeitura.gravados.length, 0);
+  // o espelho não sobrescreve o cartão: cidade/idade que a conversa já tem ficam, e isso não é dito à Sofia (a queixa nova sai)
+  const jaTem = montar('ligado', { falas, chat: chatFalso({ attrs: { cidade: 'Curionópolis', idade: 50 } }) });
+  const rJa = await jaTem.por('registrar_dados_do_paciente').invoke({ cidade: 'Marabá', idade: 45, queixa: 'dor lombar' });
+  assert.match(rJa, /^Registrado no cartão: cidade Marabá, idade 45, queixa «dor lombar»\.$/);
+  assert.deepEqual(jaTem.chat.gravados, [{ queixa: 'dor lombar' }]);
+  // só o espelho (sem queixa) e a leitura da conversa falha: o contato ficou certo, a Sofia não ouve «parte não gravada»
+  const soEspelho = chatFalso();
+  soEspelho.chat.conversa = async () => {
+    throw new Error('Chatwoot fora');
+  };
+  const me = montar('ligado', { falas, chat: soEspelho });
+  const rMe = await me.por('registrar_dados_do_paciente').invoke({ cidade: 'Marabá' });
+  assert.equal(rMe, 'Registrado no cartão: cidade Marabá.');
+  assert.deepEqual(soEspelho.doContato, [{ cidade: 'Marabá' }]);
+  assert.equal(soEspelho.gravados.length, 0);
   // seco: não grava
   const s = montar('seco', { falas });
   assert.match(await s.por('registrar_dados_do_paciente').invoke({ cidade: 'Marabá' }), /^\[SECO\] Registraria: cidade Marabá/);
@@ -569,7 +587,8 @@ test('queixa SEM lastro nas falas do paciente é recusada (Codex pós-mescla 18/
   // junto com a cidade que tem lastro: a cidade grava, a queixa inventada fica de fora com o aviso
   const mista = montar('ligado', { falas: doPaciente('moro em Marabá', 'sinto dor na lombar') });
   assert.match(await mista.por('registrar_dados_do_paciente').invoke({ cidade: 'Marabá', queixa: 'formigamento no braço' }), /Registrado no cartão: cidade Marabá\. Não registrei: queixa: o paciente não escreveu isso\./);
-  assert.deepEqual(mista.chat.gravados, []);
+  // (a queixa inventada não é gravada; só o espelho da cidade que entrou no contato vai ao cartão)
+  assert.deepEqual(mista.chat.gravados, [{ cidade: 'Marabá' }]);
   // a leitura de foto/PDF não é fala dele: queixa que só está no anexo é recusada
   const foto = montar('ligado', { falas: [{ role: 'user', content: '[anexo]\n[imagem do cliente]: laudo de hérnia lombar' }] });
   assert.match(await foto.por('registrar_dados_do_paciente').invoke({ queixa: 'hérnia lombar' }), /NADA REGISTRADO/);
