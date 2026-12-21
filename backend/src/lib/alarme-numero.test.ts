@@ -1097,8 +1097,8 @@ test('21/12 — REPRODUÇÃO no ciclo (caixa 10): queda forte avisada às 10:36 
 test('21/12 — silêncio explicado pela queda: episódio FORTE aberto ou FECHADO (avisado) com a janela por cima não abre o fraco; fechado muito antes da janela, ou nunca avisado, abre', async () => {
   const agora = SEG_16H46;
   const silencioPuro = (a: number) => serie(a, 8, (h, v) => (h >= SEM_MSG_DESDE ? 0 : v)); // sem mensagem na hora corrente: o ajuste (a) não ajuda
-  const rodar = async (forte: { aberto: number; aviso: number | null; resolvido: number | null } | null) => {
-    const m = mundo({ agora, serie: silencioPuro(agora) });
+  const rodar = async (forte: { aberto: number; aviso: number | null; resolvido: number | null } | null, kapsoIlegivel = false) => {
+    const m = mundo({ agora, serie: silencioPuro(agora), ...(kapsoIlegivel ? { saude: null, numeros: new Map() } : {}) });
     if (forte) {
       const chave = A.chaveDoEpisodio(10, 'forte');
       await m.memoria.abrir(chave, new Date(forte.aberto), new Date(forte.resolvido ?? agora));
@@ -1121,6 +1121,9 @@ test('21/12 — silêncio explicado pela queda: episódio FORTE aberto ou FECHAD
   assert.equal(nuncaAvisada.silencios, 1, 'queda que o João nunca soube (fechou calada) não explica nada para ele');
   const abertaSemAviso = await rodar({ aberto: agora - 3 * HORA, aviso: null, resolvido: null });
   assert.equal(abertaSemAviso.silencios, 1, 'queda ABERTA que o João nunca soube (o aviso não saiu, a fonte não foi lida) também não cala o silêncio');
+  // com o Kapso ILEGÍVEL o episódio aberto e nunca avisado fica como está (não fecha calado), e mesmo assim não cala o silêncio que o João ainda não soube
+  const abertaSemAvisoKapsoCego = await rodar({ aberto: agora - 3 * HORA, aviso: null, resolvido: null }, true);
+  assert.equal(abertaSemAvisoKapsoCego.silencios, 1, 'o episódio aberto sem aviso segue aberto (fonte ilegível) e o silêncio real avisa mesmo assim');
 });
 
 test('#852 — falha de leitura NÃO fecha o episódio calado: o Kapso não leu a saúde (429, vez de outra caixa) e o 1º aviso ainda não saiu → o episódio segue aberto e o aviso sai quando a leitura voltar', async () => {
