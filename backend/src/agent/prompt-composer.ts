@@ -1329,8 +1329,12 @@ export function tabelaDeEstadosDoInicio(jeito: JeitoDaConversa): string {
     ? '  chegou agora                 →  acolher e perguntar o que ele está sentindo (o nome, só na hora de marcar)\n'
     : '  chegou agora                 →  acolher e pedir o nome. Só isso.\n';
   if (!jeito.conduzirDireto) {
-    if (!jeito.nomeNaHoraDeMarcar) return TABELA_DO_INICIO_DA_REDE;
-    return TABELA_DO_INICIO_DA_REDE.replace('  chegou agora                 →  acolher e pedir o nome. Só isso.\n', chegou).replace(
+    // <valor_e_horario> (sênior 21/12): a tabela não pode mandar «aprofundar o IMPACTO» na unidade em que a dor leva direto ao valor + 2 horários
+    const tabela = jeito.valorEHorario
+      ? TABELA_DO_INICIO_DA_REDE.replace('contou a queixa              →  aprofundar o IMPACTO (ver abaixo)', 'contou a queixa              →  valor da consulta + 2 horários reais (ver valor_e_horario)')
+      : TABELA_DO_INICIO_DA_REDE;
+    if (!jeito.nomeNaHoraDeMarcar) return tabela;
+    return tabela.replace('  chegou agora                 →  acolher e pedir o nome. Só isso.\n', chegou).replace(
       '  disse o nome                 →  investigar',
       '  disse o que sente            →  investigar',
     );

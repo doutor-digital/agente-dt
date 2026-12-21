@@ -61,17 +61,22 @@ test('fala da Sofia sem áudio não é pedido pendente', () => {
   assert.equal(c.pedidoDeAudioPendente, false);
 });
 
-test('(Codex) desejo para a frente no mesmo dia passa; desejo para período que já passou ou longe demais não', () => {
-  const tarde = new Date('2026-12-21T18:00:00Z'); // 15:00 em Brasília
-  const c15 = contextoDoFollowUp('PACIENTE: oi', tarde, FUSO);
-  const a15 = agoraLocalISO(FUSO, tarde);
-  assert.equal(deslizeDoFollowUp('Qualquer coisa me chama. Tenha uma ótima noite!', c15, a15), null);
-  assert.equal(deslizeDoFollowUp('Boa tarde! Tenha uma boa noite.', c15, a15), null);
-  assert.equal(deslizeDoFollowUp('Bom dia! Tudo bem?', c15, a15), 'periodo-errado');
+test('(sênior) despedida e agenda à tarde não são deslize; «boa noite» de manhã é; abertura fora da hora é', () => {
+  const tarde = new Date('2026-12-21T17:00:00Z'); // 14:00 em Brasília
+  const c14 = contextoDoFollowUp('PACIENTE: oi', tarde, FUSO);
+  const a14 = agoraLocalISO(FUSO, tarde);
+  for (const t of ['Tenha um ótimo dia!', 'Tenha um bom dia!', 'Terça seria um bom dia pra você?', 'Fica ótimo dia 23 às 9h?', 'Boa tarde! Tenha uma ótima noite.']) {
+    assert.equal(deslizeDoFollowUp(t, c14, a14), null, t);
+  }
+  assert.equal(deslizeDoFollowUp('Bom dia, Maria! Tudo bem?', c14, a14), 'periodo-errado');
   const c08 = contextoDoFollowUp('PACIENTE: oi', MANHA, FUSO);
-  const a08 = agoraLocalISO(FUSO, MANHA);
-  assert.equal(deslizeDoFollowUp('Bom dia! Tenha uma boa tarde.', c08, a08), null);
-  assert.equal(deslizeDoFollowUp('Tenha uma boa noite!', c08, a08), 'periodo-errado');
-  const c20 = contextoDoFollowUp('PACIENTE: oi', NOITE, FUSO);
-  assert.equal(deslizeDoFollowUp('Tenha um ótimo dia!', c20, agoraLocalISO(FUSO, NOITE)), 'periodo-errado');
+  assert.equal(deslizeDoFollowUp('Bom dia! Tenha uma boa tarde.', c08, agoraLocalISO(FUSO, MANHA)), null);
+  assert.equal(deslizeDoFollowUp('Tenha uma boa noite!', c08, agoraLocalISO(FUSO, MANHA)), 'periodo-errado');
+  const onze40 = new Date('2026-12-21T14:40:00Z'); // 11:40
+  assert.equal(deslizeDoFollowUp('Boa tarde! Tudo bem?', contextoDoFollowUp('PACIENTE: oi', onze40, FUSO), agoraLocalISO(FUSO, onze40)), null);
+});
+
+test('(sênior) horário oferecido que já passou não conta como «já ofereci» (reativação dias depois)', () => {
+  const c = contextoDoFollowUp('VOCÊ: Tenho 15/12 às 07:00 ou 15/12 às 14:30. Qual fica melhor?', MANHA, FUSO);
+  assert.equal(c.jaOfereceuHorarios, false);
 });

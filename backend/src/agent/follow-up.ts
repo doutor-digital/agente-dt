@@ -25,7 +25,7 @@ import { cortarSeEstourou } from './teto-mensal.js';
 import { agendamentoDoVinculo, reservaAfirmada } from './reserva-sem-marcar.js';
 import { fusoDaUnidade, partesNoFuso } from '../lib/fuso.js';
 import { cumprimentoQueServeAHora, cumprimentoServeAHora, type Cumprimento } from '../lib/revisora-de-saida.js';
-import { horariosOferecidos, perguntaTurnoSemHorario } from './horario-oferecido.js';
+import { horariosOferecidos, horariosQueJaPassaram, perguntaTurnoSemHorario } from './horario-oferecido.js';
 import { agoraLocalISO } from './consulta-que-passou.js';
 import { REGRA_SEM_ANTECIPADO, intencaoDoDegrauParaAUnidade, unidadeSemAntecipado } from './pagamento-da-unidade.js';
 import { createKommoClient } from '../services/kommo.service.js';
@@ -262,7 +262,7 @@ export function instrucaoParaEvitar(rotulo: string, contexto: { ultimoDegrau?: b
  *  1. Rio Verde, 08:03: «Te desejo uma ótima noite» — o prompt da régua tinha a DATA de hoje, não a HORA. Agora a hora local da unidade vai na instrução.
  *  2. Rio Verde: a Sofia já tinha oferecido 07:00 ou 14:30 e o follow-up voltou a perguntar «manhã ou tarde?».
  *  3. Balsas: o paciente mandou áudio que a Sofia não ouviu e ela pediu para escrever; o follow-up perguntou «manhã ou tarde?» em vez de retomar o pedido.
- * `contextoDoFollowUp` lê a conversa (pura) e devolve as linhas que entram nas REGRAS; `deslizeDoFollowUp` confere o texto pronto e pede UMA nova tentativa.
+ * `contextoDoFollowUp` lê a conversa (pura) e devolve as linhas que entram nas REGRAS; `deslizeDoFollowUp` confere o texto pronto e pede UMA nova tentativa (só uma; nunca devolve null por isso).
  */
 export interface ContextoDoFollowUp {
   /** «08:03» na hora da unidade. */
@@ -303,7 +303,11 @@ export function contextoDoFollowUp(conversa: string, agora: Date, fuso: string):
     hora: p.hora,
     min: p.min,
     cumprimento: cumprimentoQueServeAHora({ hora: p.hora, min: p.min }),
-    jaOfereceuHorarios: daIa.some((f) => horariosOferecidos(f.texto, agoraLocal).length > 0),
+    // só oferta que ainda não passou (a reativação roda dias depois: horário vencido não conta como «já ofereci»)
+    jaOfereceuHorarios: daIa.some((f) => {
+      const ofertas = horariosOferecidos(f.texto, agoraLocal);
+      return ofertas.length > 0 && horariosQueJaPassaram(ofertas, agoraLocal).length < ofertas.length;
+    }),
     pedidoDeAudioPendente: FALA_DE_AUDIO.test(ultimaDaIa) && PEDIU_PARA_ESCREVER.test(ultimaDaIa),
   };
 }
@@ -311,7 +315,7 @@ export function contextoDoFollowUp(conversa: string, agora: Date, fuso: string):
 /** As linhas do contexto que entram nas REGRAS da instrução da régua. */
 export function regrasDoContexto(c: ContextoDoFollowUp): string {
   const linhas = [
-    `- AGORA são ${c.horaLocal} no horário da clínica: se cumprimentar ou desejar algo, use «${c.cumprimento}» (bom dia até o meio-dia, boa tarde até as 18h, boa noite depois). Nunca deseje «boa noite» de manhã nem «bom dia» à noite.`,
+    `- AGORA são ${c.horaLocal} no horário da clínica: se cumprimentar ou desejar algo, use «${c.cumprimento}» (bom dia de manhã, boa tarde à tarde, boa noite a partir do fim da tarde). Nunca deseje «boa noite» de manhã nem «bom dia» à noite.`,
   ];
   if (c.pedidoDeAudioPendente) {
     linhas.push('- A sua última mensagem pediu para ele escrever o que mandou no áudio/arquivo que você não conseguiu ouvir/abrir: retome ESSE pedido com gentileza. NÃO pergunte horário, turno nem outra coisa.');
@@ -322,30 +326,17 @@ export function regrasDoContexto(c: ContextoDoFollowUp): string {
   return linhas.join('\n');
 }
 
-const PERIODO_DESEJADO = /(?<!\p{L})(bom|boa|[óo]tim[oa]|excelente|lind[oa]|aben[cç]oad[oa])\s+(dia|tarde|noite)(?!\p{L})/giu;
-/** Antes do «boa noite»: é DESEJO de despedida («tenha uma boa noite», «te desejo boa tarde»), não cumprimento. */
-const ANTES_DE_DESEJO = /(?:tenha|tenham|desejo|desejamos|deseja|deseje|um|uma)\s*$/i;
-
-/**
- * O período dito cabe na hora? Cumprimento («Boa noite, Maria!»): a janela da revisora. DESEJO («tenha uma ótima noite»): também vale olhar PARA A FRENTE no mesmo dia
- * («tenha uma boa tarde» às 10h, «uma ótima noite» às 15h); o erro é o desejo para um período que já passou ou longe demais («ótima noite» às 08:03, «bom dia» às 20h).
- */
-function periodoCabe(periodo: 'dia' | 'tarde' | 'noite', desejo: boolean, c: Pick<ContextoDoFollowUp, 'hora' | 'min'>): boolean {
-  const doPeriodo: Record<string, Cumprimento> = { dia: 'bom dia', tarde: 'boa tarde', noite: 'boa noite' };
-  if (cumprimentoServeAHora(doPeriodo[periodo], c)) return true;
-  if (!desejo) return false;
-  if (periodo === 'tarde') return c.hora >= 4 && c.hora < 12;
-  if (periodo === 'noite') return c.hora >= 12;
-  return false;
-}
+/** «boa/ótima noite» em qualquer lugar do texto: de manhã é erro (Rio Verde 08:03, «Te desejo uma ótima noite»). «bom dia» / «um ótimo dia» à tarde são despedida normal e não entram. */
+const NOITE_DITA = /(?<!\p{L})(?:boa|[óo]tima|excelente|linda|aben[cç]oada)\s+noite(?!\p{L})/iu;
+/** O cumprimento que ABRE a mensagem (1ª linha). */
+const CUMPRIMENTO_DE_ABERTURA = /^[^\p{L}]*(bom dia|boa tarde|boa noite)(?!\p{L})/iu;
 
 /** O texto pronto da régua escorregou no contexto? Devolve o motivo (para a nova tentativa) ou null. */
 export function deslizeDoFollowUp(texto: string, c: ContextoDoFollowUp, agoraLocal: string): 'periodo-errado' | 'turno-de-novo' | null {
-  for (const m of (texto ?? '').matchAll(PERIODO_DESEJADO)) {
-    const adjetivo = m[1].toLowerCase();
-    const desejo = !/^(?:bom|boa)$/.test(adjetivo) || ANTES_DE_DESEJO.test((texto ?? '').slice(Math.max(0, (m.index ?? 0) - 20), m.index ?? 0));
-    if (!periodoCabe(m[2].toLowerCase() as 'dia' | 'tarde' | 'noite', desejo, c)) return 'periodo-errado';
-  }
+  const t = (texto ?? '').trim();
+  const abertura = CUMPRIMENTO_DE_ABERTURA.exec(t.split('\n')[0] ?? '');
+  if (abertura && !cumprimentoServeAHora(abertura[1].toLowerCase() as Cumprimento, c)) return 'periodo-errado';
+  if (c.hora >= 4 && c.hora < 12 && NOITE_DITA.test(t)) return 'periodo-errado';
   if ((c.jaOfereceuHorarios || c.pedidoDeAudioPendente) && perguntaTurnoSemHorario(texto, agoraLocal)) return 'turno-de-novo';
   return null;
 }
@@ -451,17 +442,16 @@ ${conversa}`.trim();
     };
 
     let texto = await gerar(instrucao);
-    // Contexto (21/12/2026): período do dia errado ou «manhã ou tarde?» depois de já ter dado horários → UMA nova tentativa com a correção; escorregou de novo = silêncio e o próximo degrau.
+    // Contexto (21/12/2026): período do dia errado ou «manhã ou tarde?» depois de já ter dado horários → UMA nova tentativa com a correção (nunca mais de uma).
     const agoraLocal = agoraLocalISO(fuso, agora);
     const deslize = deslizeDoFollowUp(texto, contexto, agoraLocal);
     if (deslize) {
       logger.warn({ unit: unit.slug, leadId: args.leadId, deslize }, 'follow-up: escorregou no contexto — nova tentativa');
       texto = await gerar(`${instrucao}\n\n${correcaoDoDeslize(deslize, contexto)}`);
+      // Sem 3ª tentativa e sem devolver null: null faz o worker repor o MESMO degrau (varredura a cada 60 s) = laço de chamadas (sênior, 21/12).
+      // A 2ª tentativa segue pelo caminho de sempre (tratarTextoDaRegua); o deslize repetido só fica no log para medir.
       const deNovo = deslizeDoFollowUp(texto, contexto, agoraLocal);
-      if (deNovo) {
-        logger.warn({ unit: unit.slug, leadId: args.leadId, deslize: deNovo }, 'follow-up: escorregou de novo no contexto — nada enviado');
-        return null;
-      }
+      if (deNovo) logger.warn({ unit: unit.slug, leadId: args.leadId, deslize: deNovo }, 'follow-up: escorregou de novo no contexto — segue a 2ª tentativa');
     }
 
     return await tratarTextoDaRegua(texto, { unit, base, contato, rede, leadId: args.leadId, rotulo: 'follow-up' });

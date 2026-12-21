@@ -19,11 +19,8 @@
  *     o cartão só ganha a queixa depois do resumo (medido: das conversas em que ele contou a dor antes de pedir o valor, só ~65% têm `queixa` hoje e ~48% já
  *     tinham memória gravada na hora do pedido). Se este reconhecedor for reprovado em 2 revisões, a regra da casa é APAGAR este caminho (fica só o cartão),
  *     não remendar.
- *  3. a 1ª FALA e a PRÓPRIA rajada do pedido (João, 21/12/2026: «a pessoa respondeu, ou já contou a dor, inclusive na 1ª fala → passa o valor»): conta só o RELATO
- *     FORTE (`relatoForte`): sintoma explícito («dói», «dor», «formiga»…) ou a 1ª pessoa com o lugar do corpo («tenho hérnia na lombar»). «Boa tarde, tenho hérnia
- *     na lombar e dói muito pra andar. Quanto custa a consulta?» já contou a dor (a bateria de 21/12 reprovou 7/11 unidades por segurar o valor aqui). Seguem de
- *     cara: o texto pronto do anúncio («Olá! Tenho hérnia de disco e gostaria de agendar uma consulta!»: sem sintoma nem lugar), «queria saber do tratamento de
- *     hérnia / quanto custa a consulta?» (pergunta, não relato) e qualquer fala sobre tratamento/informação.
+ *  A fala da PRÓPRIA rajada do pedido não conta: «queria saber do tratamento de hérnia / quanto custa a consulta?» é o primeiro contato «de cara» (a bateria
+ *  trata assim: preço sem perguntar da dor é falha). A Sofia acolhe e pergunta; se ele insistir, vale a 2ª pergunta.
  *
  * NUNCA mexe quando: o pedido é do tratamento/sessões (renderPrecoDasSessoes cuida), a conversa já foi passada à equipe/marcada neste turno, há sinal de alerta
  * (o passe troca a resposta), o paciente já faz tratamento ou o turno é de despedida.
@@ -203,39 +200,8 @@ export const relatouSintoma = (texto: string): boolean => clausulaDeSintoma(text
  * O que ele escreveu antes de qualquer resposta dela NÃO conta pela fala: é o texto pronto do anúncio («Olá! Tenho hérnia de disco e gostaria de agendar uma consulta!»,
  * 31 conversas nas 9 unidades desde 01/12), não alguém contando o que sente. Sem fala da IA ainda, nada conta (o cartão e a 2ª pergunta seguem valendo).
  */
-/** O lugar do corpo dito pelo paciente («na lombar», «no pescoço», «na perna»). Só serve junto da 1ª pessoa, em `relatoForte`. */
-const LUGAR_DO_CORPO = /\b(?:lombar|cervical|tor[aá]cica|pesco[cç]o|nuca|coluna|costas|perna|pernas|bra[cç]o|bra[cç]os|ombro|ombros|joelho|quadril|bacia|gl[uú]teo|n[aá]dega|ci[aá]tico|virilha|m[aã]o|m[aã]os|p[eé]|p[eé]s)\b/i;
-/** Fala que pergunta pelo tratamento ou pede informação («queria saber sobre o tratamento para dor na coluna»): é pergunta de quem pesquisa, não relato. */
-const PEDE_INFORMACAO = /\b(?:tratamentos?|tratar|informa[cç](?:[aã]o|[oõ]es)|saber)\b/i;
-
-/**
- * O RELATO FORTE da 1ª fala e da rajada do pedido (caminho 3 do topo do arquivo): a mesma cláusula de `clausulaDeSintoma` (não é pergunta nem menção a anúncio,
- * tem assunto clínico), sem pedido de informação, E com sintoma explícito ou com a 1ª pessoa mais o lugar do corpo. O texto pronto do anúncio não passa.
- */
-export function relatoForte(texto: string): boolean {
-  return texto
-    .replace(SEM_MARCAS, ' ')
-    .split(/[\n.!;]+|\s*,\s*/)
-    .map((c) => c.trim())
-    .filter(Boolean)
-    .some((c) => {
-      if (c.endsWith('?') || ABERTURA_DE_PERGUNTA.test(c) || MENCAO_A_ANUNCIO.test(c) || PEDE_INFORMACAO.test(c)) return false;
-      if (!temQueixaClinica(c)) return false;
-      return SINTOMA_EXPLICITO.test(c) || (PRIMEIRA_PESSOA.test(c) && LUGAR_DO_CORPO.test(c));
-    });
-}
-
-function dorNaConversa(falas: readonly Fala[], ini: number, fim: number): boolean {
+function dorNaConversa(falas: readonly Fala[], ini: number): boolean {
   const primeiraDaIa = falas.findIndex((f) => f.papel === 'ia');
-  // 3. a 1ª fala (antes de qualquer resposta da Sofia) e a rajada do pedido: só o relato forte
-  const antesDaIa = primeiraDaIa < 0 ? ini : Math.min(primeiraDaIa, ini);
-  for (let i = 0; i < antesDaIa; i++) {
-    if (falas[i].papel === 'paciente' && relatoForte(falas[i].texto)) return true;
-  }
-  for (let i = ini; i <= fim; i++) {
-    if (falas[i].papel === 'paciente' && relatoForte(falas[i].texto)) return true;
-  }
-  // 2. depois da 1ª resposta da Sofia e antes da rajada: o relato de sintoma
   if (primeiraDaIa < 0 || primeiraDaIa >= ini) return false;
   for (let i = primeiraDaIa + 1; i < ini; i++) {
     if (falas[i].papel !== 'paciente') continue;
@@ -283,7 +249,7 @@ export function avaliarValorDaConsulta(e: EntradaDoValor): VereditoDoValor {
   let motivo: MotivoDoValor | null = insistiu;
   let dorVia: DorVia | null = null;
   if (dorNoCartao(e.fatos)) dorVia = 'cartao';
-  else if (dorNaConversa(e.falas, lim.ini, lim.fim)) dorVia = 'conversa';
+  else if (dorNaConversa(e.falas, lim.ini)) dorVia = 'conversa';
   if (!motivo && dorVia) motivo = 'contou-a-dor';
   if (!motivo) return { dispara: false, semTrava: 'de-cara' };
   if (respostaTemOValor(e.resposta, e.valores)) return { dispara: false, semTrava: 'ja-tem-valor' };
