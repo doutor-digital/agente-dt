@@ -53,7 +53,7 @@ import { carregarRede, semDraSofiaNaDH, type UnidadeDaRede } from './rede-doutor
 import { semNomeForaDaAgenda } from './nome-na-resposta.js';
 import { semVocativoInventado } from './vocativo-inventado.js';
 import { avaliarChamadaFinal, INSTRUCAO_REFAZER_CTA } from './cta-final.js';
-import { anteporOValor, avaliarValorDaConsulta, deveGarantirDepoisDoGuardrail, instrucaoRefazerComOValor, precoDepoisDaDorEstado, refeitaSemHorarioInventado, respostaTemOValor, tituloDoPasso, type MotivoDoValor } from './preco-depois-da-dor.js';
+import { anteporOValor, avaliarValorDaConsulta, valorDoPlanoDaUnidade, valoresComOPlano, deveGarantirDepoisDoGuardrail, instrucaoRefazerComOValor, precoDepoisDaDorEstado, refeitaSemHorarioInventado, respostaTemOValor, tituloDoPasso, type MotivoDoValor } from './preco-depois-da-dor.js';
 import { fraseDoValorDaConsulta, valoresDaConsulta } from './prompt-composer.js';
 import { falaDePacienteEmTratamento } from './fala-de-paciente.js';
 import { registrarSimulacao } from '../lib/so-no-papel.js';
@@ -2072,7 +2072,12 @@ export async function buildAgentGraph(
           ['agendado', 'paciente', 'pos_consulta'].includes(paraEtapa.atual?.etapa ?? '') || // a etapa já calculada no estado do grafo (chave `etapa-no-estado`; sem chamada nova à Kommo): consulta marcada, em tratamento ou pós-consulta
           promptTemConsulta(promptDoTurno) || // já tem consulta de pé (marcada antes, pela recepção ou remarcada): o valor não é a pergunta, e horários novos seriam remarcação
           feitasNoTurno.some((f) => ['pausar_ia', 'agendar_consulta', 'remarcar_consulta', 'cancelar_consulta', 'confirmar_presenca', 'marcar_nao_paciente', 'fechar_lead'].includes(f));
-        const valoresDaUnidade = valoresDaConsulta(unit, ofertaDoTurno.valor?.oferta);
+        // quem falou de plano (Canaã: R$ 200) já recebeu o valor quando a Sofia diz o valor de plano da ficha: sem isso o código colava 350/250 na frente
+        const valoresDaUnidade = valoresComOPlano(
+          valoresDaConsulta(unit, ofertaDoTurno.valor?.oferta),
+          valorDoPlanoDaUnidade([unit.sourceProdutos, unit.sourceNegocio, unit.sourcePapel, unit.systemPrompt], precosDaConsulta(unit)?.antecipado),
+          falas,
+        );
         const fraseDoValor = fraseDoValorDaConsulta(unit);
         garantirOValor = async (base) => {
           if (!valorObrigatorio || foraDoEscopo || !fraseDoValor || respostaTemOValor(base, valoresDaUnidade)) return null;
