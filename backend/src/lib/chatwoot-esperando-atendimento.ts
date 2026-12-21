@@ -1,0 +1,153 @@
+/**
+ * «ESPERANDO ATENDIMENTO» NO SERVIDOR — quem escreveu e a EQUIPE ainda não respondeu (21/12/2026, revisão do sênior no #848).
+ *
+ * Por que o servidor e não a tela: o `waiting_since` do Chatwoot 4.19.1 é ZERADO por qualquer mensagem pública nossa, inclusive o «Recebemos sua mensagem» que a demora manda aos 5 min
+ * (`crm-demora/regras.ts`). Medido em produção (conta 1, 7 dias): 57 avisos em 40 conversas; só 34 tiveram resposta depois (mediana 6 min) e 4 nunca. Quem esperava de verdade ficava fora do chip.
+ * A espera aqui é medida pela MESMA regra do alerta de demora (`esperaDaEquipe`: a 1ª mensagem do paciente depois da última resposta HUMANA, com a Sofia como piso, sem contar o robô, a mensagem
+ * de espera nem as notas; a passagem da Sofia abre a espera), lida das MENSAGENS da conversa.
+ *
+ * Leitura por CONTA, compartilhada: as conversas vêm da leitura crua guardada por conta e caixas (funil.controller.ts: `paginasDasCaixas`, só as caixas que a pessoa enxerga) e a leitura das mensagens de
+ * cada conversa fica guardada por conta, valendo enquanto a conversa não muda (`last_activity_at` e etiquetas iguais). Todas as abas e todas as pessoas da conta dividem a mesma leitura: o custo não
+ * cresce com o número de abas. Nada aqui grava no Chatwoot nem manda mensagem. Módulo puro: a leitura das mensagens entra por parâmetro.
+ */
+import { classificarMensagem, esperaDaEquipe, mensagensDaConversa } from './crm-demora/regras.js';
+import { ETIQUETA_HUMANO } from './chatwoot-sofia.js';
+import { ETIQUETA_SOFIA_ATENDENDO } from './chatwoot-sofia-atendendo.js';
+
+/** Só as conversas com movimento nos últimos 7 dias entram: a espera de meses atrás é fila morta, não «agora». */
+export const JANELA_DA_ESPERA_DIAS = 7;
+/** Menos que isto é a Sofia (ou a equipe) ainda respondendo: o chip não pisca a conversa que está sendo respondida naquele segundo. */
+export const ESPERA_MINIMA_MIN = 5;
+/** Com a etiqueta `sofia-atendendo` a Sofia está conversando: a conversa só entra depois deste tanto (ela travou). */
+export const SOFIA_ATENDENDO_MIN = 10;
+/** No máximo estas conversas por resposta (as que esperam há mais tempo primeiro). */
+export const MAX_NO_CHIP = 200;
+/** No máximo estas leituras de mensagens por pedido; o resto entra como «esperando» até a leitura chegar (errar para o lado de mostrar). */
+export const MAX_LEITURAS_POR_PEDIDO = 150;
+const SIMULTANEAS = 5;
+const MAX_POR_CONTA = 4000;
+
+export interface EsperaDaConversa {
+  id: number;
+  /** quando a equipe passou a dever resposta (ms), `null` = não deve */
+  desde: number | null;
+}
+
+interface Guardada {
+  sig: string;
+  desde: number | null;
+}
+const porConta = new Map<number, Map<number, Guardada>>();
+
+export function _esquecerEsperas(): void {
+  porConta.clear();
+}
+
+const str = (v: unknown): string => (typeof v === 'string' ? v : '');
+const ehGrupo = (c: any): boolean => /@g\.us$/i.test(str(c?.meta?.sender?.identifier)) || str(c?.additional_attributes?.type).toLowerCase() === 'group' || c?.additional_attributes?.group === true;
+
+export interface OpcoesDaEspera {
+  agoraMs: number;
+  robos: ReadonlySet<number>;
+  /** a conta tem a Sofia ligada e NÃO tem o robô do CRM: ela fala pelo conector (a fala dele em texto livre conta como a da Sofia) */
+  conectorEhSofia: boolean;
+}
+
+export interface Candidata {
+  id: number;
+  atividade: number;
+  esperandoHumano: boolean;
+  sofiaAtendendo: boolean;
+  /** muda quando a conversa muda: a leitura guardada só vale com a mesma assinatura */
+  sig: string;
+}
+
+/**
+ * As conversas que PODEM ter a equipe devendo resposta: abertas, com movimento nos últimos 7 dias, que não são grupo nem contato interno e cuja ÚLTIMA mensagem não é uma resposta
+ * de gente nem da Sofia (se ela é, ninguém espera nada). A última mensagem pode ser do paciente, o aviso da demora, uma nota (a da demora, a da passagem) ou o robô: só a leitura das mensagens decide.
+ */
+export function candidatas(conversas: readonly any[], o: OpcoesDaEspera): Candidata[] {
+  const corte = o.agoraMs / 1000 - JANELA_DA_ESPERA_DIAS * 86400;
+  const saida: Candidata[] = [];
+  const vistos = new Set<number>();
+  for (const c of conversas) {
+    const id = Number(c?.id);
+    if (!Number.isInteger(id) || id <= 0 || vistos.has(id)) continue;
+    if (c?.status !== 'open' || ehGrupo(c)) continue;
+    const etq: string[] = Array.isArray(c?.labels) ? c.labels.map(String) : [];
+    if (etq.includes('interno')) continue;
+    const atividade = Number(c?.last_activity_at) || Number(c?.timestamp) || 0;
+    if (atividade < corte) continue;
+    const ult = c?.last_non_activity_message;
+    const esperandoHumano = etq.includes(ETIQUETA_HUMANO);
+    if (ult) {
+      const m = classificarMensagem(ult, o.robos, o.conectorEhSofia);
+      if (m && (m.papel === 'humano' || m.papel === 'sofia')) continue;
+    }
+    vistos.add(id);
+    saida.push({ id, atividade, esperandoHumano, sofiaAtendendo: etq.includes(ETIQUETA_SOFIA_ATENDENDO), sig: `${atividade}|${esperandoHumano ? 1 : 0}` });
+  }
+  return saida;
+}
+
+/** `desde` (ms) da espera da equipe a partir das mensagens cruas da conversa; `null` = a equipe não deve resposta. */
+export function desdeDaEspera(mensagens: readonly unknown[], o: { esperandoHumano: boolean; robos: ReadonlySet<number>; conectorEhSofia: boolean }): number | null {
+  const e = esperaDaEquipe(mensagensDaConversa([...mensagens], o.robos, o.conectorEhSofia), { esperandoHumano: o.esperandoHumano });
+  return e ? e.desde.getTime() : null;
+}
+
+/** Este `desde` já conta como «esperando»? (≥ 5 min; ≥ 10 com a Sofia atendendo). */
+export function jaEstaEsperando(desde: number | null, sofiaAtendendo: boolean, agoraMs: number): boolean {
+  if (desde === null) return false;
+  const min = (agoraMs - desde) / 60_000;
+  return min >= (sofiaAtendendo ? SOFIA_ATENDENDO_MIN : ESPERA_MINIMA_MIN);
+}
+
+/**
+ * Quem espera na conta, do que espera há mais tempo para o que espera há menos. `ler(id)` devolve as mensagens cruas da conversa (uma página). A leitura de cada conversa é guardada por conta e só se
+ * repete quando a conversa mudou; no máximo `MAX_LEITURAS_POR_PEDIDO` por pedido (o resto entra provisoriamente, com `parcial: true`). Uma leitura que falha também entra provisoriamente e não é guardada.
+ */
+export async function esperandoNaConta(conta: number, conversas: readonly any[], o: OpcoesDaEspera & { ler: (id: number) => Promise<unknown[]> }): Promise<{ itens: EsperaDaConversa[]; parcial: boolean }> {
+  const cands = candidatas(conversas, o);
+  let guardadas = porConta.get(conta);
+  if (!guardadas) { guardadas = new Map(); porConta.set(conta, guardadas); }
+  // a conversa que saiu da lista (fechada, antiga, fora das caixas desta pessoa) não pesa na memória; o teto vale para o pior caso
+  const agora = new Set(cands.map((c) => c.id));
+  if (guardadas.size > MAX_POR_CONTA) for (const k of guardadas.keys()) if (!agora.has(k)) guardadas.delete(k);
+  const lerAgora: Candidata[] = [];
+  const resultado = new Map<number, number | null>();
+  for (const c of cands) {
+    const g = guardadas.get(c.id);
+    if (g && g.sig === c.sig) resultado.set(c.id, g.desde);
+    else lerAgora.push(c);
+  }
+  const doPedido = lerAgora.slice(0, MAX_LEITURAS_POR_PEDIDO);
+  let parcial = lerAgora.length > doPedido.length;
+  let i = 0;
+  const operario = async () => {
+    for (;;) {
+      const c = doPedido[i++];
+      if (!c) return;
+      try {
+        const desde = desdeDaEspera(await o.ler(c.id), { esperandoHumano: c.esperandoHumano, robos: o.robos, conectorEhSofia: o.conectorEhSofia });
+        guardadas!.set(c.id, { sig: c.sig, desde });
+        resultado.set(c.id, desde);
+      } catch {
+        parcial = true; // não guarda: a próxima leitura tenta de novo
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(SIMULTANEAS, doPedido.length) }, operario));
+  const itens: EsperaDaConversa[] = [];
+  for (const c of cands) {
+    if (!resultado.has(c.id)) {
+      // sem leitura ainda: errar para o lado de MOSTRAR, contando do último movimento da conversa
+      if (jaEstaEsperando(c.atividade * 1000, c.sofiaAtendendo, o.agoraMs)) itens.push({ id: c.id, desde: c.atividade * 1000 });
+      continue;
+    }
+    const desde = resultado.get(c.id) ?? null;
+    if (jaEstaEsperando(desde, c.sofiaAtendendo, o.agoraMs)) itens.push({ id: c.id, desde });
+  }
+  itens.sort((a, b) => (a.desde ?? 0) - (b.desde ?? 0) || a.id - b.id);
+  return { itens: itens.slice(0, MAX_NO_CHIP), parcial };
+}

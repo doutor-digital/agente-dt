@@ -48,6 +48,7 @@ import { CSS_MOTIVO_FALHA, logicaMotivoFalhaJs } from './chatwoot-motivo-falha.j
 import { ETAPAS_GRUPOS, ETAPAS_TRATAMENTO_GRUPO, CSS_MENU_ETAPAS } from './chatwoot-etapas-molde.js';
 import { CSS_PACOTE2, logicaPacote2Js } from './chatwoot-aparencia-pacote2.js';
 import { CSS_VENDA, logicaVendaJs } from './chatwoot-aparencia-venda.js';
+import { CSS_RESTOS, logicaRestosJs } from './chatwoot-aparencia-restos.js';
 
 import { logicaCrmEnxutoJs } from './chatwoot-crm-enxuto-logica.js';
 import { CSS_APARENCIA_WA, logicaAparenciaJs } from './chatwoot-aparencia-wa.js';
@@ -316,11 +317,11 @@ const REGRAS: string[] = [
   // as FERRAMENTAS da conversa: três ícones redondos de 32 px EMPILHADOS no canto de cima das mensagens — 👤 perfil (o botão do próprio Chatwoot), ⤢ Ampliar e 🕘 registros automáticos.
   // O JS só mede a área das mensagens e grava `--dd-wa-ferr-topo` / `--dd-wa-ferr-dir` no <html>; quem põe o botão no lugar é o CSS (com !important: nada de brigar com `style.top`)
   `${R} [data-dd-wa-amplo-btn],${R} [data-dd-wa-reg-btn]{position:fixed;z-index:55;right:var(--dd-wa-ferr-dir,16px)!important;width:32px;height:32px;padding:0;border:1px solid var(--dd-wa-linha);border-radius:9999px;background:var(--dd-wa-lista);color:var(--dd-wa-texto2);font:600 16px/30px var(--dd-wa-fonte);text-align:center;box-shadow:0 1px 3px rgba(11,20,26,.2);cursor:pointer;white-space:nowrap}`,
-  `${R} [data-dd-wa-amplo-btn]{top:calc(var(--dd-wa-ferr-topo,113px) + 40px)!important}`,
-  `${R} [data-dd-wa-reg-btn]{top:calc(var(--dd-wa-ferr-topo,113px) + 80px)!important;font-size:14px;filter:grayscale(1)}`,
-  // celular: não há «Ampliar», então o 🕘 sobe para o 2º lugar (logo abaixo do perfil)
+  `${R} [data-dd-wa-amplo-btn]{top:calc(var(--dd-wa-ferr-topo,113px) + 56px)!important}`,
+  `${R} [data-dd-wa-reg-btn]{top:calc(var(--dd-wa-ferr-topo,113px) + 112px)!important;font-size:14px;filter:grayscale(1)}`,
+  // celular: não há «Ampliar», então o 🕘 sobe para o 2º lugar (logo abaixo do perfil). Os círculos ficam 56 px um do outro (era 40): cabe o nome curto escrito embaixo de cada um (chatwoot-aparencia-venda.ts)
   '@media (max-width:767px){',
-  `${R} [data-dd-wa-reg-btn]{top:calc(var(--dd-wa-ferr-topo,113px) + 40px)!important}`,
+  `${R} [data-dd-wa-reg-btn]{top:calc(var(--dd-wa-ferr-topo,113px) + 56px)!important}`,
   '}',
   `${R} [data-dd-wa-amplo-btn][hidden],${R} [data-dd-wa-reg-btn][hidden],${R} [data-dd-wa-resp-btn][hidden]{display:none}`,
   `${R} [data-dd-wa-amplo-btn]:hover,${R} [data-dd-wa-reg-btn]:hover{background:var(--dd-wa-hover);color:var(--dd-wa-texto)}`,
@@ -345,6 +346,15 @@ const REGRAS: string[] = [
   // o menu abre para o lado em que há espaço: LINHA = para a direita (e se não couber na janela, recua o que faltar); SOBE = para a esquerda, a partir da borda direita do botão
   `${R} [data-dd-wa-etapa]>.menu{position:absolute;top:40px;left:min(0px,calc(100vw - var(--dd-wa-etapa-esq,120px) - 256px));min-width:248px;max-width:calc(100vw - 16px);padding:6px;border:1px solid var(--dd-wa-linha);border-radius:12px;background:var(--dd-wa-lista);color:var(--dd-wa-texto);box-shadow:0 8px 28px rgba(11,20,26,.22)}`,
   `${R}:not([data-dd-wa-cab-linha]) [data-dd-wa-etapa]>.menu{left:auto;right:0}`,
+  // CELULAR (21/12): o «Etapa ▾» vai para uma faixa logo abaixo do cabeçalho da conversa, a 1 toque (antes só aparecia na tela do contato, com o nome tocado e a ficha rolada). O JS marca `data-dd-wa-etapa-cel` no <html>
+  // e grava `--dd-wa-etapa-cel-topo`; o cabeçalho ganha 46 px embaixo para a faixa não cobrir mensagem. Maior especificidade que a regra «só na tela do contato» do aparencia-wa (que esconde o botão no celular)
+  '@media (max-width:767px){',
+  `${R}[data-dd-wap][data-dd-wa-etapa-cel] .conversation-details-wrap>div:has(.actions--container):not([data-dd-sofia-barra]):not([data-dd-pausar]){flex:none!important;height:auto!important;padding-bottom:46px!important}`,
+  `${R}[data-dd-wap][data-dd-wa-etapa-cel] .conversation-details-wrap>div.h-full.min-h-0{height:auto!important;flex:1 1 0!important}`,
+  `${R}[data-dd-wap][data-dd-wa-etapa-cel] [data-dd-wa-etapa]{display:block!important;top:var(--dd-wa-etapa-cel-topo,64px)!important;left:12px!important;right:auto!important;max-width:calc(100vw - 24px)}`,
+  `${R}[data-dd-wap][data-dd-wa-etapa-cel] [data-dd-wa-etapa]>button.abre{height:36px;font-size:14px}`,
+  `${R}[data-dd-wap][data-dd-wa-etapa-cel] [data-dd-wa-etapa]>.menu{left:0!important;right:auto!important;width:min(320px,calc(100vw - 24px));max-height:calc(100vh - var(--dd-wa-etapa-cel-topo,64px) - 56px);overflow-y:auto}`,
+  '}',
   `${R} [data-dd-wa-etapa]>.menu[hidden]{display:none}`,
   `${R} [data-dd-wa-etapa]>.menu button{display:flex;width:100%;align-items:center;gap:10px;min-height:44px;padding:6px 10px;border:0;border-radius:8px;background:none;color:var(--dd-wa-texto);font:500 14px/1.25 var(--dd-wa-fonte);text-align:left;cursor:pointer}`,
   `${R} [data-dd-wa-etapa]>.menu button:hover{background:var(--dd-wa-hover)}`,
@@ -607,6 +617,8 @@ const MODO_JS = String.raw`(function(){
   __PACOTE2__
   // ── ARRUMAÇÃO PARA A VENDA (18/12): um nome por etapa na ficha e no menu ☰, nome nos 4 círculos da conversa e o guia aberto na 1ª vez. O código mora em chatwoot-aparencia-venda.ts; só tela, nada grava ──
   __VENDA__
+  // ── RESTOS DO SISTEMA ANTIGO (21/12): um par «Arquivar/Desarquivar», frases do histórico em português, etiquetas técnicas e jargão do ☰/⋮ fora, busca com o nome do paciente. Código em chatwoot-aparencia-restos.ts; só tela ──
+  __RESTOS__
   // ── «POR QUE NÃO FOI ENVIADA»: caixinha de motivo traduzido no «!» e no ⚠ da mensagem que falhou (e dentro do menu «Reenviar pelo …»). O código mora em chatwoot-motivo-falha.ts; só leitura ──
   __MOTIVO__
   function garantirEstilo(){
@@ -850,7 +862,9 @@ const MODO_JS = String.raw`(function(){
     if (longe <= 40) vistoAte = ultimoId(chat);
     var novas = 0; if (chat && chat.messages) chat.messages.forEach(function(m){ if (typeof m.id === 'number' && m.id > vistoAte && m.message_type === 0) novas++; });
     botao.firstChild.textContent = novas > 0 ? (novas > 99 ? '99+' : String(novas)) : '';
-    botao.style.left = Math.round(r.right - 56) + 'px'; botao.style.top = Math.round(r.bottom - 56) + 'px';
+    // o guia aberto reserva espaço (chatwoot-aparencia-guia.ts: data-dd-gu = lado/doca): no LADO a lista ganha folga à direita e o botão recua; na DOCA a lista encolhe e o botão já acompanha o fim dela
+    var gm = document.documentElement.getAttribute('data-dd-gu'), gr = gm ? parseFloat(document.documentElement.style.getPropertyValue('--dd-gu-reserva')) || 0 : 0;
+    botao.style.left = Math.round(r.right - 56 - (gm === 'lado' ? gr : 0)) + 'px'; botao.style.top = Math.round(r.bottom - 56) + 'px'; // na doca a lista JÁ encolheu (margem embaixo): r.bottom é o fim visível dela
     botao.hidden = longe <= 240;
   }
 
@@ -1425,7 +1439,7 @@ const MODO_JS = String.raw`(function(){
     if (btnReg) btnReg.hidden = true; if (btnResp) btnResp.hidden = true;
     if (areaObs) { try { areaObs.disconnect(); } catch (e) {} obsArea = null; }
     if (etapaRaiz) { fecharEtapa(false); etapaRaiz.hidden = true; }
-    document.documentElement.removeAttribute('data-dd-wa-cab-linha'); document.documentElement.removeAttribute('data-dd-wa-cab-compacto'); document.documentElement.removeAttribute('data-dd-wa-cab-estreito'); reservarCabecalho();
+    document.documentElement.removeAttribute('data-dd-wa-etapa-cel'); document.documentElement.removeAttribute('data-dd-wa-cab-linha'); document.documentElement.removeAttribute('data-dd-wa-cab-compacto'); document.documentElement.removeAttribute('data-dd-wa-cab-estreito'); reservarCabecalho();
     esconderDesfazer(); if (avisoNo) avisoNo.hidden = true;
     var ch = document.querySelector('[' + CONSULTA + ']'); if (ch && ch.parentNode) ch.parentNode.removeChild(ch);
     var ps = document.querySelector('[' + PASSO + ']'); if (ps && ps.parentNode) ps.parentNode.removeChild(ps);
@@ -1787,15 +1801,26 @@ const MODO_JS = String.raw`(function(){
     else if (w.style.getPropertyValue('--dd-wa-cab-reserva')) w.style.removeProperty('--dd-wa-cab-reserva');
   }
   // mede o «Tarefas» (a etapa fica à esquerda dele no SOBE e à direita na LINHA) e escreve o que a pessoa vê
+  // CELULAR: a faixa «Etapa ▾» embaixo do cabeçalho (ver o CSS). Só com a conversa aberta, na aparência «WhatsApp Web» e fora da tela do contato (que já mostra o botão com as abas)
+  function etapaCelular(chat){
+    var html = document.documentElement, cab = document.querySelector('.conversation-details-wrap>div:has(.actions--container):not([data-dd-sofia-barra]):not([data-dd-pausar])'), cr = cab && cab.getBoundingClientRect(), pad = html.getAttribute('data-dd-wa-etapa-cel') === '1' ? 46 : 0;
+    var ok = !!(chat && telaDeCelular() && visualWap() && cr && cr.width > 0 && cr.height > pad && !document.querySelector('section > div.max-w-sm.fixed'));
+    if (!ok) { if (html.hasAttribute('data-dd-wa-etapa-cel')) html.removeAttribute('data-dd-wa-etapa-cel'); if (html.style && html.style.removeProperty && html.style.getPropertyValue('--dd-wa-etapa-cel-topo')) html.style.removeProperty('--dd-wa-etapa-cel-topo'); return false; }
+    if (!pad) html.setAttribute('data-dd-wa-etapa-cel', '1');
+    var topo = Math.round(cr.top + cr.height - pad + 5) + 'px';
+    if (html.style.getPropertyValue('--dd-wa-etapa-cel-topo') !== topo) html.style.setProperty('--dd-wa-etapa-cel-topo', topo);
+    return true;
+  }
   function atualizarEtapa(){
-    var chat = conversa(), a = document.querySelector(ABA_OUTRA), ra = a && a.getBoundingClientRect(), ok = !!(chat && ra && ra.width > 0);
+    var chat = conversa(), a = document.querySelector(ABA_OUTRA), ra = a && a.getBoundingClientRect(), ok = !!(chat && ra && ra.width > 0), cel = false;
     if (!etapaRaiz) etapaRaiz = criarEtapa();
     var r = etapaRaiz, ab = r.firstChild;
-    if (!ok) { if (!r.hidden) { fecharEtapa(false); r.hidden = true; } reservarCabecalho(); return; }
+    if (!ok) cel = etapaCelular(chat); else if (document.documentElement.hasAttribute('data-dd-wa-etapa-cel')) etapaCelular(null);
+    if (!ok && !cel) { if (!r.hidden) { fecharEtapa(false); r.hidden = true; } reservarCabecalho(); return; }
     if (r.hidden) r.hidden = false;
     if (etapaChat !== null && chat.id !== etapaChat && etapaAberta()) fecharEtapa(false); // trocou de conversa com o menu aberto: fecha
     var html = document.documentElement;
-    if (html.style && html.style.setProperty) {
+    if (!cel && html.style && html.style.setProperty) {
       var vs = { '--dd-wa-etapa-topo': Math.round(ra.top + (ra.height - 34) / 2) + 'px', '--dd-wa-etapa-dir': Math.round((window.innerWidth || 0) - ra.left) + 8 + 'px', '--dd-wa-etapa-esq': Math.round(ra.right) + 8 + 'px' };
       for (var k in vs) if (html.style.getPropertyValue(k) !== vs[k]) html.style.setProperty(k, vs[k]);
     }
@@ -2587,10 +2612,11 @@ const MODO_JS = String.raw`(function(){
       try { atualizarResp(); } catch (e) {}
       try { atualizarPacote2(); } catch (e) {}
       try { atualizarVenda(); } catch (e) {}
+      try { atualizarRestos(); } catch (e) {}
       // a lupa e a medida da barra Etapa/Tarefas nascem aqui, DEPOIS de atualizarEtapa(): quando a medida muda (lupa nova, grupo Resolver/Arquivar mais largo ou mais estreito) o «Tarefas» se move, então a Etapa é refeita na mesma volta
       // (sem pintura no meio) em vez de ficar 1 s por cima do «Tarefas»
       try { if (atualizarPesquisa()) atualizarEtapa(); } catch (e) {}
-    } else if (html.hasAttribute(ATRIBUTO)) { html.removeAttribute(ATRIBUTO); html.removeAttribute('data-dd-wa-exp'); try { limparMarcas(); } catch (e) {} try { if (l3Ativo) { l3Ativo = false; limparLote3(); } } catch (e) {} try { if (mdAtivo) { mdAtivo = false; limparMidia(); } } catch (e) {} try { if (pcAtivo) { pcAtivo = false; limparPc(); } } catch (e) {} try { if (tmAtivo) { tmAtivo = false; limparTema(); } } catch (e) {} try { if (psAtivo) { psAtivo = false; limparPesquisa(); } } catch (e) {} try { if (apAtivo) { apAtivo = false; limparAperfeicoar(); } } catch (e) {} try { if (feAtivo) { feAtivo = false; limparFiltros(); } } catch (e) {} try { if (anAtivo) { anAtivo = false; limparAnima(); } } catch (e) {} try { if (ntAtivo) { ntAtivo = false; limparNotas(); } } catch (e) {} try { if (rsAtivo) { rsAtivo = false; limparResp(); } } catch (e) {} try { if (p2Ativo) { p2Ativo = false; limparPacote2(); } } catch (e) {} try { if (vdAtivo) { vdAtivo = false; limparVenda(); } } catch (e) {} }
+    } else if (html.hasAttribute(ATRIBUTO)) { html.removeAttribute(ATRIBUTO); html.removeAttribute('data-dd-wa-exp'); try { limparMarcas(); } catch (e) {} try { if (l3Ativo) { l3Ativo = false; limparLote3(); } } catch (e) {} try { if (mdAtivo) { mdAtivo = false; limparMidia(); } } catch (e) {} try { if (pcAtivo) { pcAtivo = false; limparPc(); } } catch (e) {} try { if (tmAtivo) { tmAtivo = false; limparTema(); } } catch (e) {} try { if (psAtivo) { psAtivo = false; limparPesquisa(); } } catch (e) {} try { if (apAtivo) { apAtivo = false; limparAperfeicoar(); } } catch (e) {} try { if (feAtivo) { feAtivo = false; limparFiltros(); } } catch (e) {} try { if (rxAtivo) { rxAtivo = false; limparRestos(); } } catch (e) {} try { if (anAtivo) { anAtivo = false; limparAnima(); } } catch (e) {} try { if (ntAtivo) { ntAtivo = false; limparNotas(); } } catch (e) {} try { if (rsAtivo) { rsAtivo = false; limparResp(); } } catch (e) {} try { if (p2Ativo) { p2Ativo = false; limparPacote2(); } } catch (e) {} try { if (vdAtivo) { vdAtivo = false; limparVenda(); } } catch (e) {} }
     estava = on;
     fimDaPassada();
   }
@@ -2650,5 +2676,5 @@ export function modoWhatsappJs(env: NodeJS.ProcessEnv = process.env, agente = ''
   if (contas.length === 0) return '';
   // JSON dentro de <script>: «<» escapado para o CSS/ids nunca fecharem a tag por acidente
   const seguro = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c');
-  return MODO_JS.split('__CONTAS__').join(seguro(contas)).split('__CSS__').join(seguro(CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA + '\n' + CSS_PC + '\n' + CSS_TEMA + '\n' + CSS_PESQUISA + '\n' + CSS_APERFEICOAR + '\n' + CSS_FILTROS + '\n' + CSS_ANIMA + '\n' + CSS_NOTAS + '\n' + CSS_RESP + '\n' + CSS_MENU_ETAPAS + '\n' + CSS_PACOTE2 + '\n' + CSS_VENDA + '\n' + CSS_MOTIVO_FALHA)).split('__LOGICA__').join(logicaCrmEnxutoJs()).split('__APAR__').join(logicaAparenciaJs()).split('__TIPO_MSG__').join(tipoDaMensagemJs(env)).split('__LOTE3__').join(logicaLote3Js()).split('__MIDIA__').join(logicaMidiaJs()).split('__PC__').join(logicaPcJs()).split('__TEMA__').join(logicaTemaJs()).split('__PESQUISA__').join(logicaPesquisaJs()).split('__APERF__').join(logicaAperfeicoarJs()).split('__FILTROS__').join(logicaFiltrosJs()).split('__ANIMA__').join(logicaAnimaJs()).split('__NOTAS__').join(logicaNotasJs()).split('__RESP__').join(logicaRespJs()).split('__PACOTE2__').join(logicaPacote2Js()).split('__VENDA__').join(logicaVendaJs()).split('__MOTIVO__').join(logicaMotivoFalhaJs(env)).split('__ETAPAS_TRAT__').join(JSON.stringify(ETAPAS_TRATAMENTO_GRUPO).replace(/</g, '\\u003c')).split('__ETAPAS__').join(JSON.stringify(ETAPAS_GRUPOS).replace(/</g, '\\u003c')).split('__AGENTE__').join(seguro(agente)).split('__SEM_ENVIO__').join(seguro(caixasSemEnvio(env)));
+  return MODO_JS.split('__CONTAS__').join(seguro(contas)).split('__CSS__').join(seguro(CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA + '\n' + CSS_PC + '\n' + CSS_TEMA + '\n' + CSS_PESQUISA + '\n' + CSS_APERFEICOAR + '\n' + CSS_FILTROS + '\n' + CSS_ANIMA + '\n' + CSS_NOTAS + '\n' + CSS_RESP + '\n' + CSS_MENU_ETAPAS + '\n' + CSS_PACOTE2 + '\n' + CSS_VENDA + '\n' + CSS_RESTOS + '\n' + CSS_MOTIVO_FALHA)).split('__LOGICA__').join(logicaCrmEnxutoJs()).split('__APAR__').join(logicaAparenciaJs()).split('__TIPO_MSG__').join(tipoDaMensagemJs(env)).split('__LOTE3__').join(logicaLote3Js()).split('__MIDIA__').join(logicaMidiaJs()).split('__PC__').join(logicaPcJs()).split('__TEMA__').join(logicaTemaJs()).split('__PESQUISA__').join(logicaPesquisaJs()).split('__APERF__').join(logicaAperfeicoarJs()).split('__FILTROS__').join(logicaFiltrosJs()).split('__ANIMA__').join(logicaAnimaJs()).split('__NOTAS__').join(logicaNotasJs()).split('__RESP__').join(logicaRespJs()).split('__PACOTE2__').join(logicaPacote2Js()).split('__VENDA__').join(logicaVendaJs()).split('__RESTOS__').join(logicaRestosJs()).split('__MOTIVO__').join(logicaMotivoFalhaJs(env)).split('__ETAPAS_TRAT__').join(JSON.stringify(ETAPAS_TRATAMENTO_GRUPO).replace(/</g, '\\u003c')).split('__ETAPAS__').join(JSON.stringify(ETAPAS_GRUPOS).replace(/</g, '\\u003c')).split('__AGENTE__').join(seguro(agente)).split('__SEM_ENVIO__').join(seguro(caixasSemEnvio(env)));
 }
