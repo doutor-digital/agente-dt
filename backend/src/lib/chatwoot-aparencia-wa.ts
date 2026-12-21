@@ -549,6 +549,8 @@ ${P} [data-wap-cab] > div:first-child > button:first-child{min-width:44px!import
 ${P} [data-wap-cab] div.group > button.rounded-md{min-width:44px!important;min-height:44px!important;justify-content:center!important}
 /* a data da consulta no topo do celular cabe inteira em 360 px (sem o «às…» cortado) */
 ${P} [data-wap-cab] [data-dd-wa-consulta]{font-size:11.5px!important}
+/* emoji, clipe e modelo da caixa de resposta: 44 px de toque (eram 40) */
+${P} .reply-box .left-wrap button{min-width:44px!important;min-height:44px!important;justify-content:center!important}
 ${P} .reply-box > div:first-child > button{position:relative}
 ${P} .reply-box > div:first-child > button::before{content:"";position:absolute;inset:-8px -4px}
 }

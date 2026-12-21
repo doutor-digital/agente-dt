@@ -13,7 +13,7 @@ process.env.SESSION_JWT_SECRET ??= 'abcdefghijklmnopqrstuvwxyz0123456789ABCD';
 const { CSS_RESTOS, LOGICA_RESTOS_JS, GLUE_RESTOS_JS, logicaRestosJs } = await import('./chatwoot-aparencia-restos.js');
 const { modoWhatsappJs } = await import('./chatwoot-modo-whatsapp.js');
 
-type LRX = { textoDaAba(t: unknown): string; fraseDoSistema(t: unknown): string; etiquetaOculta(s: unknown): boolean; etiquetaDoEndereco(h: unknown): string; tituloDoMenu(t: unknown): string; textoDoMenuPontos(t: unknown): string; textoDoArquivar(t: unknown): string };
+type LRX = { iniciais(n: unknown): string; etiquetaDeEtapa(s: unknown): boolean; textoDaAba(t: unknown): string; fraseDoSistema(t: unknown): string; etiquetaOculta(s: unknown): boolean; etiquetaDoEndereco(h: unknown): string; tituloDoMenu(t: unknown): string; textoDoMenuPontos(t: unknown): string; textoDoArquivar(t: unknown): string };
 const L = new Function(LOGICA_RESTOS_JS)() as LRX;
 
 test('RESTOS frases: as frases do Chatwoot COPIADAS DA PRODUÇÃO (atividades das conversas de teste do CRM, lidas em 21/12) viram português de gente, com o par «arquivou / desarquivou»; «Atribuído a X por Política Padrão» perde o «por…» (por uma pessoa fica)', () => {
@@ -86,6 +86,7 @@ class Elem {
   removeAttribute(n: string) { this.attrs.delete(n); } hasAttribute(n: string) { return this.attrs.has(n); }
   get children() { return this.filhos; } get firstElementChild() { return this.filhos[0] ?? null; }
   querySelector(s: string) { return this.selectors[s] ?? null; } closest(s: string) { return this.ancestrais[s] ?? null; }
+  todos: Elem[] = []; querySelectorAll(_s: string): Elem[] { return this.todos; }
   texto(t: string) { const f = new Folha(t, this); this.textos.push(f); this.textContent += t; return f; }
 }
 function cena(o: { url?: string; visual?: boolean } = {}) {
@@ -123,15 +124,52 @@ test('RESTOS DOM: nome com «$&», «$1» ou «$$» sai literal (o replace usa f
   assert.equal(a.textos[0]!.nodeValue, 'A$&B $1 $$ desarquivou a conversa'); c.desliga(); c.passa(); assert.equal(a.textos[0]!.nodeValue, 'Conversa foi reaberta por A$&B $1 $$');
 });
 
+test('RESTOS puras: etiquetas de etapa («etapa-…») e as iniciais da bolinha («L(» vira «LT»)', () => {
+  assert.equal(L.etiquetaDeEtapa('etapa-agendado'), true); assert.equal(L.etiquetaDeEtapa('etapa-em-tratamento'), true); assert.equal(L.etiquetaDeEtapa('quente'), false); assert.equal(L.etiquetaDeEtapa('falta-etapa'), false); assert.equal(L.etiquetaDeEtapa(''), false); assert.equal(L.etiquetaDeEtapa(null), false);
+  assert.equal(L.etiquetaDoEndereco('/app/accounts/1/contacts/labels/etapa-alta?page=1'), 'etapa-alta', 'o submenu de Contatos usa «labels/»');
+  const casos: Array<[string, string]> = [['Léo (teste)', 'LT'], ['Léo (Teste)', 'LT'], ['🎬 Ana (teste)', 'AT'], ['Maria-Clara Souza', 'MS'], ['Teste privacidade 11/12 (#741)', 'TP'], ['João', 'J'], ['  ', ''], ['(((', ''], ['🎬', ''], ['11/12 #741', '17'], ['Ana - Lúcia', 'AL'], ['ábaco ímpar terceiro', 'ÁÍ'], ['', '']];
+  for (const [nome, ini] of casos) assert.equal(L.iniciais(nome), ini, nome);
+  assert.equal(L.iniciais(null), ''); assert.equal(L.iniciais(undefined), '');
+});
+
+test('RESTOS DOM: o grupo «Etiquetas» do ☰ não repete as etapas: as linhas de etapa somem, as outras ficam, e o grupo inteiro some quando não sobra nenhuma; nada é apagado', () => {
+  const c = cena();
+  const mk = (slug: string, pre = 'label') => { const li = new Elem('LI'), a = new Elem('A'); a.setAttribute('href', `/app/accounts/1/${pre}/${slug}`); a.ancestrais['li'] = li; return { li, a }; };
+  const e1 = mk('etapa-agendado'), e2 = mk('etapa-alta'), q = mk('quente'), ec = mk('etapa-perdido', 'contacts/labels');
+  const gEtapas = new Elem('LI'), gMisto = new Elem('LI'), gContatos = new Elem('LI');
+  gEtapas.todos = [e1.a, e2.a]; gMisto.todos = [e1.a, q.a]; gContatos.todos = [ec.a];
+  c.lista['aside a[href*="/label/"], aside a[href*="labels/"]'] = [e1.a, e2.a, q.a, ec.a];
+  c.lista['aside li[class*="group/sidebar-section"]'] = [gEtapas, gMisto, gContatos];
+  c.passa();
+  for (const x of [e1, e2, ec]) assert.equal(x.li.hasAttribute('data-dd-rx-oculto'), true, 'linha de etapa some');
+  assert.equal(q.li.hasAttribute('data-dd-rx-oculto'), false, 'etiqueta que não é de etapa fica');
+  assert.equal(gEtapas.hasAttribute('data-dd-rx-oculto'), true, 'sem etiqueta à vista: o grupo some'); assert.equal(gContatos.hasAttribute('data-dd-rx-oculto'), true);
+  assert.equal(gMisto.hasAttribute('data-dd-rx-oculto'), false, 'ainda sobra uma: o grupo fica');
+  c.desliga(); c.passa(); assert.equal(e1.li.hasAttribute('data-dd-rx-oculto'), false); assert.equal(gEtapas.hasAttribute('data-dd-rx-oculto'), false, 'ao voltar para «Atual» tudo reaparece');
+});
+
+test('RESTOS DOM: a bolinha do avatar ganha as iniciais do nome (lista, cabeçalho e ficha) e volta ao que era em «Atual»; sem nome conhecido (agente, mensagem) não mexe', () => {
+  const c = cena();
+  const bola = (txt: string) => { const s = com('SPAN', txt); return s; };
+  const bLista = bola('L('), bCab = bola('L('), bFicha = bola('L('), bAgente = bola('AT');
+  const linha = new Elem('DIV'), h4 = com('H4', 'Léo (teste)'); linha.selectors['h4'] = h4; bLista.ancestrais['.relative.flex.items-start'] = linha;
+  const cab = new Elem('DIV'), nome = com('SPAN', '🎬 Ana (teste)'); cab.selectors['span.text-sm.font-medium.truncate'] = nome; bCab.ancestrais['[data-wap-cab]'] = cab;
+  const bloco = new Elem('DIV'), h3 = com('H3', 'Maria-Clara (Teste)'); bloco.selectors['h3'] = h3; bFicha.ancestrais['div.flex.flex-col.w-full.gap-2'] = bloco;
+  c.lista['[class*="group/avatar"] span.select-none'] = [bLista, bCab, bFicha, bAgente]; c.passa();
+  assert.equal(bLista.textos[0]!.nodeValue, 'LT'); assert.equal(bCab.textos[0]!.nodeValue, 'AT'); assert.equal(bFicha.textos[0]!.nodeValue, 'MT'); assert.equal(bAgente.textos[0]!.nodeValue, 'AT', 'sem nome à vista: fica');
+  c.passa(); c.passa(); assert.equal(bLista.textos[0]!.nodeValue, 'LT', 'passar de novo não troca duas vezes');
+  c.desliga(); c.passa(); assert.equal(bLista.textos[0]!.nodeValue, 'L(', 'em «Atual» a bolinha é a do Chatwoot');
+});
+
 test('RESTOS DOM: etiquetas técnicas somem do ☰ (a linha inteira) e da ficha (o chip); as outras ficam; ao voltar para «Atual» reaparecem', () => {
   const c = cena();
   const li = new Elem('LI'), ancora = new Elem('A'); ancora.setAttribute('href', '/app/accounts/1/label/etapa-em-espera'); ancora.ancestrais['li'] = li;
-  const li2 = new Elem('LI'), ancora2 = new Elem('A'); ancora2.setAttribute('href', '/app/accounts/1/label/etapa-agendado'); ancora2.ancestrais['li'] = li2;
+  const li2 = new Elem('LI'), ancora2 = new Elem('A'); ancora2.setAttribute('href', '/app/accounts/1/label/quente'); ancora2.ancestrais['li'] = li2;
   const li3 = new Elem('LI'), ancora3 = new Elem('A'); ancora3.setAttribute('href', '/app/accounts/1/label/kommo-parauapebas'); ancora3.ancestrais['li'] = li3;
-  c.lista['aside a[href*="/label/"]'] = [ancora, ancora2, ancora3];
+  c.lista['aside a[href*="/label/"], aside a[href*="labels/"]'] = [ancora, ancora2, ancora3];
   const chip1 = com('DIV'); chip1.textContent = 'resolvida-auto'; const chip2 = com('DIV'); chip2.textContent = 'quente'; c.lista['.sidebar-labels-wrap .label'] = [chip1, chip2];
   c.passa();
-  assert.equal(li.hasAttribute('data-dd-rx-oculto'), true, '«Em espera» sai do menu'); assert.equal(li3.hasAttribute('data-dd-rx-oculto'), true, 'kommo-… sai do menu'); assert.equal(li2.hasAttribute('data-dd-rx-oculto'), false, 'Agendou fica');
+  assert.equal(li.hasAttribute('data-dd-rx-oculto'), true, '«Em espera» sai do menu'); assert.equal(li3.hasAttribute('data-dd-rx-oculto'), true, 'kommo-… sai do menu'); assert.equal(li2.hasAttribute('data-dd-rx-oculto'), false, 'etiqueta que não é de etapa fica');
   assert.equal(chip1.hasAttribute('data-dd-rx-oculto'), true, '«Resolvida auto» sai da ficha'); assert.equal(chip2.hasAttribute('data-dd-rx-oculto'), false, 'outra etiqueta fica');
   c.desliga(); c.passa(); assert.equal(li.hasAttribute('data-dd-rx-oculto'), false); assert.equal(chip1.hasAttribute('data-dd-rx-oculto'), false);
 });

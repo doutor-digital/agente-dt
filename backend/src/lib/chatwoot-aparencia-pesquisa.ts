@@ -44,6 +44,9 @@ ${P} [data-wap-pesq] button[data-a=desce]{background-image:${svg("<path d='m6 9 
 ${P} [data-wap-pesq]:not([data-tem]) :is(small,button[data-a=sobe],button[data-a=desce]){display:none!important}
 ${P} [data-wap-pesq] small{font:400 13px ${F};color:#667781;white-space:nowrap;padding:0 4px}
 ${P} [data-wap-busca-esconde]{display:none!important}
+/* celular (22/12): as 4 abas da busca quebram em 2 linhas, sem rolar de lado; a faixa deslizante e os risquinhos saem, a aba ativa fica verde-clara */
+@media (max-width:767px){ ${P} [data-wap-busca-abas]{flex-wrap:wrap!important;height:auto!important;width:100%!important;gap:4px!important;padding:3px!important} ${P} [data-wap-busca-abas] > div{display:none!important} ${P} [data-wap-busca-abas] > button{flex:1 1 auto;justify-content:center;min-height:44px;transform:none!important} ${P} [data-wap-busca-abas] > button[class*="text-n-blue-11"]{background:#d9fdd3!important;color:#111b21!important;font-weight:600} }
+}
 ${P} ::highlight(wap-achou){background-color:#ffe08a;color:#111b21}
 ${P} ::highlight(wap-atual){background-color:#f5a623;color:#111b21}
 `.trim();
@@ -253,12 +256,14 @@ export const GLUE_PESQUISA_JS = String.raw`
       if (irmaos[irmaos.length - 1] !== abas[i]) continue;
       psFlag(abas[i], 'data-wap-busca-esconde', true); var ant = abas[i].previousElementSibling; if (ant && !LP.tira(ant.textContent)) psFlag(ant, 'data-wap-busca-esconde', true);
     }
+    // a faixa das abas (ela é o pai do botão «Todos os resultados»): marca para o CSS do celular quebrar em 2 linhas
+    for (i = 0; i < abas.length; i++) if (LP.tira(abas[i].textContent) === 'Todos os resultados' && abas[i].parentElement) { psFlag(abas[i].parentElement, 'data-wap-busca-abas', true); break; }
     var secoes = document.querySelectorAll('main section');
     for (i = 0; i < secoes.length; i++) { var h = secoes[i].querySelector(':scope > div h3'); if (h && LP.tira(h.textContent) === 'Artigos') psFlag(secoes[i], 'data-wap-busca-esconde', true); }
   }
   function psBuscaDesfaz(){
     for (var i = 0; i < psBuscaNos.length; i++) { var no = psBuscaNos[i]; if (no.__psAntes !== undefined && no.nodeValue === no.__psDepois) no.nodeValue = no.__psAntes; no.__psAntes = undefined; no.__psDepois = undefined; }
-    psBuscaNos = []; psTodos('[data-wap-busca-esconde]', function(e){ e.removeAttribute('data-wap-busca-esconde'); });
+    psBuscaNos = []; psTodos('[data-wap-busca-esconde],[data-wap-busca-abas]', function(e){ e.removeAttribute('data-wap-busca-esconde'); e.removeAttribute('data-wap-busca-abas'); });
   }
   function limparPesquisa(){
     try { psBuscaDesfaz(); } catch (e) {}

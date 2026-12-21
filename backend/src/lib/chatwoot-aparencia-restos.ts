@@ -10,6 +10,7 @@
  *  4. MENU ☰ sem jargão: «Pastas» vira «Filtros salvos», «Canais» vira «Números» e o código que o Chatwoot escreve ao lado do nome do número some.
  *  5. MENU ⋮ do cabeçalho: «Bloquear Contato» vira «Bloquear paciente» e «Enviar Transcrição» vira «Enviar a conversa por e-mail» (só o texto).
  *  6. BUSCA (/search): a linha da conversa abre com o NOME DO PACIENTE (e o tempo embaixo), sem «#2836», sem o nome da caixa e sem o «De:».
+ *  8. (22/12) As iniciais da bolinha do avatar são refeitas pelo nome («Léo (teste)» → «LT», não «L(»); a lista «Etiquetas» do ☰ (e do submenu de Contatos) não repete as etapas (`etapa-…`), e o grupo some quando não sobra etiqueta.
  *  7. (21/12, 10 de 10) «Atribuído a X por Política Padrão» perde o «por Política Padrão»; a aba «Mensagem Privada» (computador) e «Nota» (celular) viram «Nota interna» nos dois.
  *
 
@@ -58,7 +59,15 @@ export const LOGICA_RESTOS_JS = String.raw`
     return s === 'resolvida-auto' || RX_OCULTAS.indexOf(s) >= 0 || /^kommo-/.test(s);
   }
   // o texto da etiqueta pelo endereço do menu ☰ (/label/resolvida-auto)
-  function etiquetaDoEndereco(href){ var m = String(href == null ? '' : href).match(/\/label\/([^\/?#]+)/); if (!m) return ''; try { return decodeURIComponent(m[1]); } catch (e) { return m[1]; } }
+  function etiquetaDoEndereco(href){ var m = String(href == null ? '' : href).match(/\/(?:label|labels)\/([^\/?#]+)/); if (!m) return ''; try { return decodeURIComponent(m[1]); } catch (e) { return m[1]; } }
+  // as etapas aparecem no menu «Etapa»; repeti-las em «Etiquetas» do ☰ confunde (22/12). Só a VISTA: nenhuma etiqueta é apagada nem mudada
+  function etiquetaDeEtapa(slug){ return /^etapa-/.test(rxTira(slug).toLowerCase()); }
+  // as iniciais da bolinha do avatar: até 2 letras/números, uma por palavra, ignorando parêntese, emoji, hífen e outros sinais («Léo (teste)» → «LT», «🎬 Ana (teste)» → «AT», «Maria-Clara» → «M»)
+  function iniciais(nome){
+    var ps = rxTira(nome).split(/\s+/), r = '', i, m;
+    for (i = 0; i < ps.length && r.length < 2; i++) { m = ps[i].match(/[\p{L}\p{N}]/u); if (m) r += m[0].toUpperCase(); }
+    return r;
+  }
   var RX_TITULOS = { 'Pastas': 'Filtros salvos', 'Canais': 'Números' };
   function tituloDoMenu(t){ var s = rxTira(t); return Object.prototype.hasOwnProperty.call(RX_TITULOS, s) ? RX_TITULOS[s] : s; }
   var RX_MENU_PONTOS = { 'Bloquear Contato': 'Bloquear paciente', 'Desbloquear Contato': 'Desbloquear paciente', 'Enviar Transcrição': 'Enviar a conversa por e-mail' };
@@ -72,7 +81,7 @@ export const LOGICA_RESTOS_JS = String.raw`
     if (s === 'Reabrir conversa') return 'Desarquivar conversa';
     return /antes de resolver esta conversa/.test(s) ? s.replace('antes de resolver esta conversa', 'antes de arquivar esta conversa') : s;
   }
-  return { textoDaAba: textoDaAba, textoDoArquivar: textoDoArquivar, fraseDoSistema: fraseDoSistema, etiquetaOculta: etiquetaOculta, etiquetaDoEndereco: etiquetaDoEndereco, tituloDoMenu: tituloDoMenu, textoDoMenuPontos: textoDoMenuPontos };
+  return { iniciais: iniciais, etiquetaDeEtapa: etiquetaDeEtapa, textoDaAba: textoDaAba, textoDoArquivar: textoDoArquivar, fraseDoSistema: fraseDoSistema, etiquetaOculta: etiquetaOculta, etiquetaDoEndereco: etiquetaDoEndereco, tituloDoMenu: tituloDoMenu, textoDoMenuPontos: textoDoMenuPontos };
 `;
 
 /** A cola com o DOM. Entra no MESMO bloco do modo: usa `visualWap()`. */
@@ -98,10 +107,30 @@ export const GLUE_RESTOS_JS = String.raw`
   }
   // 3) etiquetas técnicas: no menu ☰ (o endereço da etiqueta) e na ficha (o texto do chip)
   function rxEtiquetas(){
-    var as = document.querySelectorAll('aside a[href*="/label/"]'), i;
-    for (i = 0; i < as.length; i++) if (LRX.etiquetaOculta(LRX.etiquetaDoEndereco(as[i].getAttribute('href')))) rxMarca(as[i].closest('li') || as[i]);
+    var as = document.querySelectorAll('aside a[href*="/label/"], aside a[href*="labels/"]'), i, slug;
+    for (i = 0; i < as.length; i++) { slug = LRX.etiquetaDoEndereco(as[i].getAttribute('href')); if (LRX.etiquetaOculta(slug) || LRX.etiquetaDeEtapa(slug)) rxMarca(as[i].closest('li') || as[i]); }
+    // o grupo «Etiquetas» inteiro (título e seta) sai quando não sobrou nenhuma etiqueta à vista
+    var gs = document.querySelectorAll('aside li[class*="group/sidebar-section"]'), g, ls, v, k;
+    for (i = 0; i < gs.length; i++) {
+      g = gs[i]; ls = g.querySelectorAll('a[href*="/label/"], a[href*="labels/"]'); if (!ls.length || g.querySelectorAll('a').length !== ls.length) continue; // grupo com outro link (ex.: «Contatos») nunca some
+      v = 0; for (k = 0; k < ls.length; k++) { var li = ls[k].closest('li'); if (!(li && li.hasAttribute('data-dd-rx-oculto'))) v++; }
+      if (!v) rxMarca(g);
+    }
     var cs = document.querySelectorAll('.sidebar-labels-wrap .label');
     for (i = 0; i < cs.length; i++) if (LRX.etiquetaOculta(cs[i].textContent)) rxMarca(cs[i]);
+  }
+  // 8) a bolinha do avatar (lista, cabeçalho e ficha): as iniciais vêm do Chatwoot pegando o 1º caractere de cada palavra («L(»); aqui são refeitas pelo nome, só na tela
+  function rxNomeDoAvatar(s){
+    var linha = s.closest('.relative.flex.items-start'), h = linha && linha.querySelector('h4'); if (h) return h.textContent;
+    var cab = s.closest('[data-wap-cab]'), n = cab && cab.querySelector('span.text-sm.font-medium.truncate'); if (n) return n.textContent;
+    var bloco = s.closest('div.flex.flex-col.w-full.gap-2'), t3 = bloco && bloco.querySelector('h3'); return t3 ? t3.textContent : '';
+  }
+  function rxIniciais(){
+    var ss = document.querySelectorAll('[class*="group/avatar"] span.select-none'), i;
+    for (i = 0; i < ss.length; i++) {
+      var nome = rxNomeDoAvatar(ss[i]), ini = nome ? LRX.iniciais(nome) : ''; if (!ini) continue;
+      rxFolhas(ss[i], function(no){ if (String(no.nodeValue).replace(/^\s+|\s+$/g, '') !== ini) rxTexto(no, ini); });
+    }
   }
   // 4) menu ☰: os títulos dos grupos e o código que o Chatwoot escreve ao lado do nome do número
   function rxMenu(){
@@ -161,6 +190,7 @@ export const GLUE_RESTOS_JS = String.raw`
     try { rxJanelas(); } catch (e) {}
     try { rxBusca(); } catch (e) {}
     try { rxAbas(); } catch (e) {}
+    try { rxIniciais(); } catch (e) {}
   }
 `;
 
