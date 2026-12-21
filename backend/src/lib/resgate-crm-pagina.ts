@@ -58,6 +58,8 @@ h1,h2,p{margin:0}
 .ck span.ok{border:1px solid #2e7d32;color:#1b5e20;background:#e8f5e9;font-weight:600}
 .act{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 0}
 .b{border:0;border-radius:10px;padding:9px 14px;font:inherit;font-size:13px;cursor:pointer;font-weight:600;min-height:38px}
+.bc::before{content:"💬 "}
+.cvaviso{margin:8px 0 0;font-size:12.5px;line-height:1.35;color:#8D6E00;background:#FFF8E1;border-radius:8px;padding:6px 10px}
 .b:disabled{opacity:.6;cursor:wait}.bp{background:#0b2a5b;color:#fff}.bs{background:#eef2f7;color:#111b21}
 .f{border-top:1px solid #e3e8ef;margin-top:10px;padding-top:10px;display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px}
 .f label{font-size:12.5px;color:#667781;display:flex;flex-direction:column;gap:4px}
@@ -85,7 +87,7 @@ h1,h2,p{margin:0}
   var RT = {}; RES.forEach(function(r){ RT[r[0]] = r[1]; });
   var MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
   var S = null, ABERTA = false, D = null, ERRO = null, CARREGANDO = true, GERACAO = 0, SESSAO_RUIM = null, SEM_SESSAO = false, SALVANDO = false;
-  var V = { f: 'todos', q: '', per: 'tudo', tel: false, lim: PAG, abre: {}, novo: false, aviso: '', rasc: {}, rascNovo: null, pendA: {}, pendN: null, avisoInc: '' };
+  var V = { f: 'todos', q: '', per: 'tudo', tel: false, lim: PAG, abre: {}, novo: false, aviso: '', rasc: {}, rascNovo: null, pendA: {}, pendN: null, avisoInc: '', cv: {} };
   var CORPO = document.getElementById('corpo');
   var topoEl = null, listaEl = null;
 
@@ -255,8 +257,14 @@ h1,h2,p{margin:0}
     c.appendChild(ck);
     var act = el('div', 'act');
     var rg = el('button', 'b bp', 'Registrar ligação / resultado'); rg.type = 'button'; rg.setAttribute('data-reg', l.k); act.appendChild(rg);
+    // «Abrir conversa» (21/12): leva à conversa do paciente no CRM (a mais recente, aberta primeiro); sem conversa vira «Começar conversa» (abre a ficha dele); sem cadastro no CRM, só o aviso. A busca é do menu (pelo telefone)
+    var cv = V.cv[l.k];
+    if (w && !(cv && cv.estado === 'sem' && !cv.contato)) {
+      var ab = el('button', 'b bs bc', cv && cv.estado === 'procurando' ? 'Procurando…' : cv && cv.estado === 'sem' ? 'Começar conversa' : 'Abrir conversa'); ab.type = 'button'; ab.setAttribute('data-abrir', l.k); if (cv && cv.estado === 'procurando') ab.disabled = true; act.appendChild(ab);
+    }
     if (l.ac.length) { var hs = el('button', 'b bs', 'Histórico (' + l.ac.length + ')'); hs.type = 'button'; hs.setAttribute('data-his', l.k); act.appendChild(hs); }
     c.appendChild(act);
+    if (cv && (cv.estado === 'sem' || cv.estado === 'erro')) c.appendChild(el('p', 'cvaviso', cv.estado === 'erro' ? 'Não consegui procurar a conversa agora. Tente de novo.' : cv.contato ? 'Não achei conversa que você possa abrir. «Começar conversa» abre a ficha dele.' : 'Este paciente ainda não está no CRM. Use o WhatsApp do cartão.'));
     if (V.abre[l.k] === 'form') c.appendChild(formAcao(l));
     if (V.abre[l.k] === 'hist') {
       var hi = el('div', 'hist');
@@ -383,6 +391,17 @@ h1,h2,p{margin:0}
     if (bt.hasAttribute('data-novo')) { V.novo = !V.novo; V.aviso = ''; desenhaLista(); var ni = document.querySelector('.n_n'); if (ni) ni.focus(); return; }
     if (bt.hasAttribute('data-ncancela')) { V.novo = false; V.rascNovo = null; V.pendN = null; resolvePend(); desenhaLista(); return; }
     k = bt.getAttribute('data-reg'); if (k) { V.abre[k] = V.abre[k] === 'form' ? null : 'form'; V.aviso = ''; desenhaLista(); return; }
+    k = bt.getAttribute('data-abrir');
+    if (k) {
+      var lead = null; for (var li = 0; li < D.leads.length; li++) if (D.leads[li].k === k) lead = D.leads[li];
+      var cvk = V.cv[k];
+      if (cvk && cvk.estado === 'sem' && cvk.contato) { try { window.parent.postMessage({ event: 'funil:abrir-contato', id: cvk.contato }, CW); } catch (e) {} return; }
+      if (!lead) return;
+      V.cv[k] = { estado: 'procurando' }; desenhaLista();
+      try { window.parent.postMessage({ event: 'funil:acha-conversa', k: k, tel: lead.t }, CW); } catch (e) { V.cv[k] = { estado: 'erro' }; desenhaLista(); }
+      setTimeout(function(){ if (V.cv[k] && V.cv[k].estado === 'procurando') { V.cv[k] = { estado: 'erro' }; if (D) desenhaLista(); } }, 20000);
+      return;
+    }
     k = bt.getAttribute('data-his'); if (k) { V.abre[k] = V.abre[k] === 'hist' ? null : 'hist'; desenhaLista(); return; }
     k = bt.getAttribute('data-cancela'); if (k) { V.abre[k] = null; delete V.rasc[k]; delete V.pendA[k]; resolvePend(); desenhaLista(); return; }
     if (bt.hasAttribute('data-nsalva')) {
@@ -412,6 +431,12 @@ h1,h2,p{margin:0}
     if (!origemDoCrm(ev.origin) || ev.source !== window.parent) return;
     var d = ev.data;
     if (typeof d === 'string') { try { d = JSON.parse(d); } catch (e) { return; } }
+    // a resposta do «Abrir conversa»: o menu só responde quando NÃO achou conversa (quando acha, ele mesmo abre); contato = o cadastro do paciente no CRM, se houver
+    if (d && d.event === 'funil-conversa' && typeof d.k === 'string') {
+      var ct = Number(d.contato) > 0 ? Number(d.contato) : null;
+      if (V.cv[d.k]) { V.cv[d.k] = d.erro ? { estado: 'erro' } : { estado: 'sem', contato: ct }; if (D) desenhaLista(); }
+      return;
+    }
     if (!d || d.event !== 'funil-sessao') return;
     var novo = d.sessao && d.sessao.token ? d.sessao : null;
     if (novo && SESSAO_RUIM && novo.token === SESSAO_RUIM) return;
