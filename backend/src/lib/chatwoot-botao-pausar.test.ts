@@ -66,7 +66,7 @@ test('o bloco parseia, usa SÓ os endpoints da pausa que já existem, nunca inne
 
 test('pausar NUNCA grava no primeiro clique: o botão só abre a pergunta; o POST fica no «Sim, pausar»', () => {
   const js = botaoPausarJs(ORIGEM, {});
-  assert.ok(js.includes("function(){ est.confirmando = true; agora(); }"), 'o botão «Pausar a Sofia» só abre a pergunta');
+  assert.ok(js.includes("function(){ est.confirmando = true; est.aviso = ''; est.avisoAte = 0; agora(); }"), 'o botão «Pausar a Sofia» só abre a pergunta');
   assert.ok(!js.includes('window.confirm('), 'a pergunta é da própria faixa (os botões dizem «Sim, pausar» / «Não, deixar como está»), não o OK/Cancelar do navegador');
   const sim = js.indexOf("'Sim, pausar'");
   assert.ok(sim > 0 && js.indexOf("executar(id, conta, 'pausar')", sim) > sim);
