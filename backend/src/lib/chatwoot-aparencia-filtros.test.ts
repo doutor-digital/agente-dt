@@ -189,8 +189,9 @@ class El {
   }
 }
 
+const tick = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
 type Defs = Record<string, { attribute_values?: string[]; attribute_display_type?: string }>;
-function cena(opts: { limpar?: boolean; segurar?: boolean; defs?: Defs | null; conversas?: unknown[]; titulo?: string } = {}) {
+function cena(opts: { limpar?: boolean; segurar?: boolean; defs?: Defs | null; conversas?: unknown[]; titulo?: string; paginas?: unknown[][]; listaFalha?: boolean } = {}) {
   const raiz = new El('html', true); const corpo = new El('body'); raiz.appendChild(corpo);
   const pai = new El('div'); const lista = new El('div'); lista.className = 'conversations-list'; pai.appendChild(lista); corpo.appendChild(pai);
   const limpar = new El('button'); limpar.setAttribute('aria-label', 'Limpar filtros');
@@ -203,17 +204,17 @@ function cena(opts: { limpar?: boolean; segurar?: boolean; defs?: Defs | null; c
     querySelector: (sel: string) => sel === '.conversations-list-wrap .conversations-list' ? (lista.isConnected ? lista : null) : sel === '.conversations-list-wrap button[aria-label="Limpar filtros"]' ? (opts.limpar ? limpar : null) : null,
     addEventListener: (t: string) => docOuvintes.push(['add', t]), removeEventListener: (t: string) => docOuvintes.push(['rem', t]),
   };
-  const avisos: string[] = []; let leituraDeDefs = 0;
+  const avisos: string[] = []; let leituraDeDefs = 0; const gets: Array<{ url: string; params: Record<string, unknown> }> = [];
   const ctx = vm.createContext({
     defsCw: opts.defs ?? null, opcoesDe: (k: string) => { const d = (ctx as { defsCw: Defs | null }).defsCw?.[k]; return d?.attribute_values ?? null; }, mostrarAviso: (t: string) => avisos.push(t),
     carregarDefs: () => { leituraDeDefs++; return Promise.resolve(); },
     document: doc, location: { pathname: '/app/accounts/1/conversations' }, visualWap: () => true, Date, JSON, String, Array, Math, Number, setTimeout,
     loja: () => ({ dispatch: (a: string, p?: unknown) => despachos.push([a, p]), getters: { getAllConversations: opts.conversas ?? [] } }),
-    window: { innerWidth: 1366, axios: { post: (url: string, c: unknown) => { posts.push({ url, corpo: c }); return opts.segurar ? new Promise((ok) => { soltar.push(() => ok({ data: { meta: { all_count: 4 } } })); }) : Promise.resolve({ data: { meta: { all_count: 4 } } }); } } },
+    window: { innerWidth: 1366, axios: { get: (url: string, c: { params: Record<string, unknown> }) => { gets.push({ url, params: c.params }); if (opts.listaFalha) return Promise.reject(new Error('rede')); const pg = (opts.paginas ?? [[]])[Number(c.params.page) - 1] ?? []; return Promise.resolve({ data: { data: { payload: pg } } }); }, post: (url: string, c: unknown) => { posts.push({ url, corpo: c }); return opts.segurar ? new Promise((ok) => { soltar.push(() => ok({ data: { meta: { all_count: 4 } } })); }) : Promise.resolve({ data: { meta: { all_count: 4 } } }); } } },
   });
   vm.runInContext(logicaFiltrosJs(), ctx);
   const rodar = () => vm.runInContext('atualizarFiltrosEtapa()', ctx);
-  return { pai, lista, corpo, despachos, posts, soltar, docOuvintes, limpar, rodar, ctx, avisos, leituras: () => leituraDeDefs, barra: () => pai.filhos.find((f) => f.hasAttribute('data-fe-barra')) ?? null };
+  return { gets, pai, lista, corpo, despachos, posts, soltar, docOuvintes, limpar, rodar, ctx, avisos, leituras: () => leituraDeDefs, barra: () => pai.filhos.find((f) => f.hasAttribute('data-fe-barra')) ?? null };
 }
 
 test('FILTROS DOM: a fileira entra antes da lista e NÃO é refeita a cada passada; sai da tela = é montada de novo; 9 botões', async () => {
@@ -276,7 +277,7 @@ test('FILTROS DOM: «Esperando você» consulta e filtra por etapa OU etiqueta (
   assert.ok(consultas.includes('status,etapa,status,labels'), 'a contagem do botão usa etapa OU etiqueta');
   assert.equal(consultas.filter((x) => x === 'status,etapa').length, 2, 'Agendados e Resgate seguem só pela etapa');
   assert.equal(consultas.filter((x) => x === 'status,retomar_em').length, 1, 'Retomar hoje consulta a data');
-  c.barra()!.querySelectorAll('button[data-id]').find((b) => b.getAttribute('data-id') === 'esp')!.dispara('click');
+  c.barra()!.querySelectorAll('button[data-id]').find((b) => b.getAttribute('data-id') === 'esp')!.dispara('click'); await tick(); // lê a lista de quem espera e então aplica
   const busca = c.despachos.find((d) => d[0] === 'fetchFilteredConversations')![1] as { queryData: { payload: Array<{ attribute_key: string; values: unknown; query_operator: string | null }> } };
   const p = JSON.parse(JSON.stringify(busca.queryData.payload)) as Array<{ attribute_key: string; values: unknown; query_operator: string | null }>;
   assert.deepEqual(p.map((x) => x.attribute_key), ['status', 'etapa', 'status', 'labels']);
@@ -321,7 +322,7 @@ test('FILTROS DOM: com a lista vazia (mensagem «sem conversas» antes dela) a f
   c.rodar(); assert.equal(c.pai.filhos.filter((f) => f.hasAttribute('data-fe-barra')).length, 1);
 });
 
-test('FILTROS DOM: o chip que fica ativo e passa da borda da fileira é trazido para a vista (scrollBy suave); o que já está à vista não rola', () => {
+test('FILTROS DOM: o chip que fica ativo e passa da borda da fileira é trazido para a vista (scrollBy suave); o que já está à vista não rola', async () => {
   const c = cena(); c.rodar();
   const barra = c.barra()! as El & { scrollBy?: (o: { left: number; behavior: string }) => void; getBoundingClientRect: () => unknown };
   const rolou: Array<{ left: number; behavior: string }> = [];
@@ -331,7 +332,7 @@ test('FILTROS DOM: o chip que fica ativo e passa da borda da fileira é trazido 
   chip('esp').getBoundingClientRect = () => ({ left: 150, right: 400, top: 0, bottom: 30, width: 250, height: 30 });
   chip('ag').getBoundingClientRect = () => ({ left: 20, right: 90, top: 0, bottom: 30, width: 70, height: 30 });
   chip('resg').getBoundingClientRect = () => ({ left: -50, right: 20, top: 0, bottom: 30, width: 70, height: 30 });
-  chip('esp').dispara('click');
+  chip('esp').dispara('click'); await tick(); // «Esperando atendimento» lê a lista de quem espera antes de aplicar
   assert.deepEqual(rolou, [{ left: 400 - 200 + 8, behavior: 'smooth' }], 'passou da borda direita: rola até ele');
   chip('ag').dispara('click');
   assert.equal(rolou.length, 1, 'já à vista: não rola');
@@ -664,4 +665,129 @@ test('FILTROS DOM «Mais ▾»: mostra a contagem de «Faltam dados» (que ficar
   vm.runInContext('feConta.falta = 4', c.ctx); vm.runInContext('fePintar()', c.ctx);
   b.querySelectorAll('button[data-id]').find((x) => x.getAttribute('data-id') === 'arq')!.dispara('click'); assert.equal(limpo(), 'Arquivados ▾', 'outro filtro de dentro valendo: o nome dele, sem a conta de «Faltam dados»');
   await Promise.resolve();
+});
+
+
+// ── «ESPERANDO ATENDIMENTO» além do que a Sofia passou (21/12/2026): quem escreveu e está há 5 min ou mais sem resposta de ninguém ──
+type Esp = { esperaDe(c: unknown, agora: number): number; idsEsperando(l: unknown, agora: number): number[]; ouComEspera(ou: unknown, ids: number[] | null): unknown; FE_ESPERA_MIN: number };
+const E = L as unknown as Esp;
+const AGORA_S = 1_800_000_000;
+const conv = (id: number, o: Record<string, unknown> = {}) => ({ id, status: 'open', waiting_since: AGORA_S - 900, labels: [], meta: { sender: { identifier: '5511999990000', additional_attributes: {} } }, last_non_activity_message: { message_type: 0, private: false, content: 'Posso levar meu irmão?' }, ...o });
+
+test('ESPERANDO lógica: conta quem está há 5 min ou mais sem resposta; antes disso (a Sofia respondendo naquele segundo) a conversa NÃO entra', () => {
+  assert.equal(E.FE_ESPERA_MIN, 300);
+  assert.equal(E.esperaDe(conv(1, { waiting_since: AGORA_S - 299 }), AGORA_S), 0, 'com 4 min 59 s ainda é a Sofia respondendo');
+  assert.equal(E.esperaDe(conv(1, { waiting_since: AGORA_S - 300 }), AGORA_S), 300, 'com 5 min entra');
+  assert.equal(E.esperaDe(conv(1, { waiting_since: AGORA_S - 86400 * 11 }), AGORA_S), 86400 * 11, 'e continua entrando dias depois: a secretária precisa ver');
+  assert.equal(E.esperaDe(conv(1, { waiting_since: null }), AGORA_S), 0, 'sem waiting_since (alguém respondeu): fora');
+  assert.equal(E.esperaDe(conv(1, { waiting_since: 0 }), AGORA_S), 0);
+  assert.equal(E.esperaDe(null, AGORA_S), 0);
+});
+
+test('ESPERANDO lógica: arquivada, contato interno, grupo e conversa cuja última fala é nossa ficam de fora; aviso automático e nota privada não contam como resposta', () => {
+  assert.equal(E.esperaDe(conv(1, { status: 'resolved' }), AGORA_S), 0, 'arquivada');
+  assert.equal(E.esperaDe(conv(1, { status: 'pending' }), AGORA_S), 0, 'só as abertas');
+  assert.equal(E.esperaDe(conv(1, { labels: ['interno'] }), AGORA_S), 0, 'contato interno');
+  assert.equal(E.esperaDe(conv(1, { meta: { sender: { identifier: '120363000000000000@g.us' } } }), AGORA_S), 0, 'grupo pelo identificador');
+  assert.equal(E.esperaDe(conv(1, { meta: { sender: { identifier: '1', additional_attributes: { type: 'group' } } } }), AGORA_S), 0, 'grupo pelo tipo');
+  assert.equal(E.esperaDe(conv(1, { last_non_activity_message: { message_type: 1, private: false, content: 'Oi! Posso ajudar?' } }), AGORA_S), 0, 'a Sofia ou a equipe já respondeu (mesmo se o waiting_since ficou)');
+  assert.equal(E.esperaDe(conv(1, { last_non_activity_message: { message_type: 3, private: false, content: 'modelo' } }), AGORA_S), 0, 'modelo enviado conta como resposta');
+  assert.ok(E.esperaDe(conv(1, { last_non_activity_message: { message_type: 1, private: false, content: 'Recebemos sua mensagem! Já vamos atender.' } }), AGORA_S) > 0, 'só o aviso automático «Recebemos sua mensagem» não tira o paciente da espera');
+  assert.ok(E.esperaDe(conv(1, { last_non_activity_message: { message_type: 1, private: true, content: 'nota da equipe' } }), AGORA_S) > 0, 'nota privada não é resposta ao paciente');
+  assert.ok(E.esperaDe(conv(1, { last_non_activity_message: undefined }), AGORA_S) > 0, 'sem a última mensagem na lista vale o waiting_since');
+});
+
+test('ESPERANDO lógica: etiqueta sofia-atendendo segura a conversa por mais 5 min (10 min no total) para não piscar; passou disso, a Sofia travou e a equipe precisa ver', () => {
+  assert.equal(E.esperaDe(conv(1, { labels: ['sofia-atendendo'], waiting_since: AGORA_S - 599 }), AGORA_S), 0);
+  assert.equal(E.esperaDe(conv(1, { labels: ['sofia-atendendo'], waiting_since: AGORA_S - 600 }), AGORA_S), 600);
+  assert.ok(E.esperaDe(conv(1, { labels: ['quente'], waiting_since: AGORA_S - 301 }), AGORA_S) > 0, 'outra etiqueta não segura');
+});
+
+test('ESPERANDO lógica: os números saem do mais antigo para o mais novo, sem repetir, no máximo 200; lista estranha não quebra', () => {
+  const l = [conv(3, { waiting_since: AGORA_S - 400 }), conv(1, { waiting_since: AGORA_S - 9000 }), conv(3, { waiting_since: AGORA_S - 400 }), conv(2, { waiting_since: AGORA_S - 5000 }), conv(9, { waiting_since: AGORA_S - 10 }), conv(8, { status: 'resolved' })];
+  assert.deepEqual(E.idsEsperando(l, AGORA_S), [1, 2, 3]);
+  assert.deepEqual(E.idsEsperando(null, AGORA_S), []); assert.deepEqual(E.idsEsperando('x', AGORA_S), []); assert.deepEqual(E.idsEsperando([], AGORA_S), []);
+  const muitas = Array.from({ length: 300 }, (_, i) => conv(i + 1, { waiting_since: AGORA_S - 1000 - i }));
+  assert.equal(E.idsEsperando(muitas, AGORA_S).length, 200);
+});
+
+test('ESPERANDO lógica: o «ou» do chip ganha o ramo «número da conversa»; sem números fica como estava; a consulta repete o status em cada ramo e a tela guarda o mesmo filtro', () => {
+  const ou = [['labels', ['esperando-humano']]];
+  assert.deepEqual(E.ouComEspera(ou, []), ou); assert.deepEqual(E.ouComEspera(ou, null), ou); assert.equal(E.ouComEspera(null, []), null);
+  assert.deepEqual(E.ouComEspera(ou, [7, 8]), { ramos: [ou, [['display_id', [7, 8]]]] });
+  assert.deepEqual(E.ouComEspera({ ramos: [ou] }, [7]), { ramos: [ou, [['display_id', [7]]]] });
+  const esp = L.FE_CHIPS.find((c) => c.id === 'esp')! as Chip & { espera?: boolean };
+  assert.equal(esp.espera, true); assert.match(esp.dica!, /5 minutos sem resposta/);
+  const q = esp.q!, o2 = E.ouComEspera(esp.ou, [7, 8]) as { ramos: Array<[string, string[]]>[] };
+  const c = L.consultaDe(q, o2 as never).payload;
+  assert.deepEqual(c.map((x) => x.attribute_key), ['status', 'etapa', 'status', 'labels', 'status', 'display_id']);
+  assert.deepEqual(c.map((x) => x.query_operator), ['AND', 'OR', 'AND', 'OR', 'AND', null]);
+  assert.deepEqual(c[5]!.values, [7, 8]); assert.equal(c[5]!.filter_operator, 'equal_to');
+  const t = L.filtrosDaTela(q, o2 as never);
+  assert.deepEqual(t.map((x) => x.attribute_key), ['status', 'etapa', 'status', 'labels', 'status', 'display_id']);
+  assert.equal(t[5]!.attribute_model, 'standard', 'número da conversa é atributo padrão do Chatwoot, não personalizado');
+  assert.deepEqual(t[5]!.values, [{ id: 7, name: '7' }, { id: 8, name: '8' }]);
+  assert.equal(t[5]!.query_operator, null);
+});
+
+const chipEsp = (c: ReturnType<typeof cena>) => c.barra()!.querySelectorAll('button[data-id]').find((b) => b.getAttribute('data-id') === 'esp')!;
+
+test('ESPERANDO DOM: o clique lê a lista aberta pela espera (só leitura), e a lista do chip traz quem a Sofia passou MAIS quem espera há 5 min ou mais; a Sofia respondendo agora fica de fora', async () => {
+  const agora = Math.floor(Date.now() / 1000);
+  const c = cena({ paginas: [[conv(11, { waiting_since: agora - 4000 }), conv(12, { waiting_since: agora - 30 }), conv(13, { waiting_since: agora - 500, labels: ['sofia-atendendo'] }), conv(14, { waiting_since: agora - 700, last_non_activity_message: { message_type: 1, private: false, content: 'Oi!' } }), conv(15, { waiting_since: agora - 2000 })]] });
+  c.rodar(); await tick();
+  chipEsp(c).dispara('click'); await tick();
+  assert.ok(c.gets.length >= 1, 'leu a lista'); const g = c.gets[c.gets.length - 1]!;
+  assert.match(g.url, /\/api\/v1\/accounts\/1\/conversations$/); assert.deepEqual({ ...g.params, page: 1 }, { status: 'open', assignee_type: 'all', sort_by: 'waiting_since_desc', page: 1 });
+  const busca = c.despachos.filter((d) => d[0] === 'fetchFilteredConversations').pop()![1] as { queryData: { payload: Array<{ attribute_key: string; values: unknown }> } };
+  const p = JSON.parse(JSON.stringify(busca.queryData.payload)) as Array<{ attribute_key: string; values: unknown }>;
+  assert.deepEqual(p.map((x) => x.attribute_key), ['status', 'etapa', 'status', 'labels', 'status', 'display_id']);
+  assert.deepEqual(JSON.parse(JSON.stringify(p[5]!.values)), [11, 15], '11 e 15 esperam; 12 é a Sofia respondendo agora, 13 está com a Sofia atendendo, 14 já foi respondida');
+});
+
+test('ESPERANDO DOM: a contagem do botão refaz só o «Esperando atendimento» depois de ler a lista, com os números no filtro', async () => {
+  const agora = Math.floor(Date.now() / 1000);
+  const c = cena({ paginas: [[conv(21, { waiting_since: agora - 3000 })]] });
+  c.rodar(); await tick(); await tick();
+  const espPosts = c.posts.map((p) => (p.corpo as { payload: Array<{ attribute_key: string; values: unknown }> }).payload).filter((pl) => pl.some((x) => x.attribute_key === 'labels'));
+  assert.equal(espPosts.length, 2, 'a 1ª contagem (sem números, a lista ainda não voltou) e a refeita com os números');
+  assert.deepEqual(JSON.parse(JSON.stringify(espPosts[0]!.map((x) => x.attribute_key))), ['status', 'etapa', 'status', 'labels']);
+  assert.deepEqual(JSON.parse(JSON.stringify(espPosts[1]!.map((x) => x.attribute_key))), ['status', 'etapa', 'status', 'labels', 'status', 'display_id']);
+  assert.deepEqual(JSON.parse(JSON.stringify(espPosts[1]![5]!.values)), [21]);
+  const antes = c.gets.length; c.rodar(); await tick(); assert.equal(c.gets.length, antes, 'a lista é guardada por 90 s: outra passada não lê de novo');
+});
+
+test('ESPERANDO DOM: se a lista não carrega, o chip segue com o que a Sofia passou (nunca fica sem funcionar) e tenta de novo depois', async () => {
+  const c = cena({ listaFalha: true });
+  c.rodar(); await tick();
+  chipEsp(c).dispara('click'); await tick();
+  const busca = c.despachos.filter((d) => d[0] === 'fetchFilteredConversations').pop()![1] as { queryData: { payload: Array<{ attribute_key: string }> } };
+  assert.deepEqual(JSON.parse(JSON.stringify(busca.queryData.payload)).map((x: { attribute_key: string }) => x.attribute_key), ['status', 'etapa', 'status', 'labels'], 'só etapa OU etiqueta, como antes');
+});
+
+test('ESPERANDO DOM: lê mais páginas só enquanto a página vem cheia e a última dela ainda espera (quem não espera vem no fim); para na página curta, no fim dos que esperam e no teto de 8', async () => {
+  const agora = Math.floor(Date.now() / 1000);
+  const cheia = (ini: number, ws: number | null) => Array.from({ length: 25 }, (_, i) => conv(ini + i, { waiting_since: ws === null ? null : agora - ws + i }));
+  const a = cena({ paginas: [cheia(100, 2000), cheia(200, 9000), [conv(300, { waiting_since: agora - 90000 })]] });
+  a.rodar(); await tick(); chipEsp(a).dispara('click'); await tick();
+  assert.deepEqual(a.gets.slice(-3).map((g) => Number(g.params.page)), [1, 2, 3], '3 páginas: as duas cheias e a curta');
+  // a 2ª página já termina em quem NÃO espera (waiting_since vazio, que a lista põe no fim): não pede a 3ª
+  const b = cena({ paginas: [cheia(100, 9000), [...cheia(200, 9000).slice(0, 24), conv(999, { waiting_since: null })], cheia(300, 9000)] });
+  b.rodar(); await tick(); chipEsp(b).dispara('click'); await tick();
+  assert.deepEqual(b.gets.slice(-2).map((g) => Number(g.params.page)), [1, 2]);
+  assert.ok(!b.gets.some((g) => Number(g.params.page) === 3));
+  // todas cheias e esperando: no teto de 8 páginas (ficam as 200 que esperam há MENOS tempo)
+  const todas = Array.from({ length: 12 }, (_, k) => cheia(1000 * (k + 1), 90000 + k * 1000));
+  const d = cena({ paginas: todas }); d.rodar(); await tick(); chipEsp(d).dispara('click'); await tick();
+  assert.equal(Math.max(...d.gets.map((g) => Number(g.params.page))), 8, 'no máximo 8 páginas por leitura');
+  const busca = d.despachos.filter((x) => x[0] === 'fetchFilteredConversations').pop()![1] as { queryData: { payload: Array<{ attribute_key: string; values: unknown }> } };
+  const ids = JSON.parse(JSON.stringify(busca.queryData.payload.find((x) => x.attribute_key === 'display_id')!.values)) as number[];
+  assert.equal(ids.length, 200); assert.ok(ids.includes(1000) && !ids.includes(9000), 'as páginas lidas (1ª a 8ª) entram; a 9ª em diante não');
+});
+
+test('ESPERANDO JS: a lista é só LIDA (GET), com a sessão da própria pessoa; nenhuma gravação, nenhum ouvinte novo, nenhum timer', () => {
+  const j = GLUE_FILTROS_JS;
+  assert.ok(/ax\.get\('\/api\/v1\/accounts\/' \+ conta \+ '\/conversations'/.test(j));
+  assert.ok(!/\.(put|patch|delete)\(/.test(j));
+  assert.ok(!/setInterval|setTimeout\(/.test(j.slice(j.indexOf('function feEsperaFim'), j.indexOf('function feContarChips'))), 'a leitura não cria timer');
 });

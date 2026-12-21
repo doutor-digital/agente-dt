@@ -28,6 +28,7 @@ const { CSS_RESP, logicaRespJs } = await import('./chatwoot-aparencia-resp.js');
 const { CSS_PACOTE2, logicaPacote2Js } = await import('./chatwoot-aparencia-pacote2.js');
 const { CSS_MOTIVO_FALHA, logicaMotivoFalhaJs } = await import('./chatwoot-motivo-falha.js');
 const { CSS_VENDA } = await import('./chatwoot-aparencia-venda.js');
+const { CSS_RESTOS } = await import('./chatwoot-aparencia-restos.js');
 
 const { modoWhatsappJs, caixasSemEnvio, modoWhatsappContas, modoWhatsappLigado, CSS_MODO_WHATSAPP } = await import('./chatwoot-modo-whatsapp.js');
 const { montarMenuJs } = await import('../controllers/funil.controller.js');
@@ -431,7 +432,7 @@ test('conta da lista: liga (atributo no <html> + um <style>); conta fora da list
   rodar(JS, dentro);
   assert.equal(dentro.attrs.get('data-dd-wa'), '1');
   assert.equal(dentro.estilos.length, 1);
-  assert.equal(dentro.estilos[0]!.textContent, CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA + '\n' + CSS_PC + '\n' + CSS_TEMA + '\n' + CSS_PESQUISA + '\n' + CSS_APERFEICOAR + '\n' + CSS_FILTROS + '\n' + CSS_ANIMA + '\n' + CSS_NOTAS + '\n' + CSS_RESP + '\n' + CSS_MENU_ETAPAS + '\n' + CSS_PACOTE2 + '\n' + CSS_VENDA + '\n' + CSS_MOTIVO_FALHA, 'o <style> é o do modo + o da aparência + o do lote 3 + o da mídia + o da varredura do computador + o do tema escuro + o da pesquisa + o do pacote 2 + o da arrumação para a venda + o do motivo da falha (inertes sem data-dd-wap)');
+  assert.equal(dentro.estilos[0]!.textContent, CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA + '\n' + CSS_PC + '\n' + CSS_TEMA + '\n' + CSS_PESQUISA + '\n' + CSS_APERFEICOAR + '\n' + CSS_FILTROS + '\n' + CSS_ANIMA + '\n' + CSS_NOTAS + '\n' + CSS_RESP + '\n' + CSS_MENU_ETAPAS + '\n' + CSS_PACOTE2 + '\n' + CSS_VENDA + '\n' + CSS_RESTOS + '\n' + CSS_MOTIVO_FALHA, 'o <style> é o do modo + o da aparência + o do lote 3 + o da mídia + o da varredura do computador + o do tema escuro + o da pesquisa + o do pacote 2 + o da arrumação para a venda + o dos restos do sistema antigo + o do motivo da falha (inertes sem data-dd-wap)');
 
   const fora = navegador({ path: '/app/accounts/5/conversations/1' }); // 5 não está em «4,9» (nem 49/94: o id é comparado inteiro)
   rodar(JS, fora);
@@ -1659,7 +1660,7 @@ test('CRM enxuto: as abas «Mensagens | Tarefas» viram o botão «Tarefas» (í
   assert.ok(regra('.conversation-details-wrap>div.h-full.min-h-0>div.absolute:has(.i-ph-user-bold){top:8px!important;right:8px!important;width:32px;height:32px').length === 1 && regra('.conversation-details-wrap>div.h-full.min-h-0{position:relative}').length === 1);
   // as 3 ferramentas ficam EMPILHADAS (perfil, ⤢, 🕘) no canto de cima da área das mensagens: o JS só mede a área; o CSS põe cada uma no lugar
   assert.ok(JS.includes("'--dd-wa-ferr-topo'") && JS.includes("'--dd-wa-ferr-dir'") && !JS.includes('btnAmplo.style.top') && !/b\.style\.(top|right) =/.test(JS), 'o JS não escreve top/right nos botões: só as variáveis');
-  assert.ok(regra('[data-dd-wa-amplo-btn]{top:calc(var(--dd-wa-ferr-topo,113px) + 40px)!important}').length === 1 && regra('[data-dd-wa-reg-btn]{top:calc(var(--dd-wa-ferr-topo,113px) + 80px)!important').length === 1, '⤢ 40 px e 🕘 80 px abaixo do perfil');
+  assert.ok(regra('[data-dd-wa-amplo-btn]{top:calc(var(--dd-wa-ferr-topo,113px) + 56px)!important}').length === 1 && regra('[data-dd-wa-reg-btn]{top:calc(var(--dd-wa-ferr-topo,113px) + 112px)!important').length === 1, '⤢ 56 px e 🕘 112 px abaixo do perfil (cabe o nome curto escrito embaixo de cada círculo)');
   assert.ok(regra(A + ' li:first-child{').some((l) => l.includes('display:none!important')), 'o «Mensagens» some');
   assert.ok(regra(A + ' li a{').some((l) => l.includes('border-radius:9999px')), 'o «Tarefas» vira pílula');
   const ic = regra(A + ' li a::before')[0]!;
@@ -1855,7 +1856,7 @@ test('FERRAMENTAS (CSS): perfil, ⤢ e 🕘 são três círculos de 32 px empilh
   const perfil = regra('html[data-dd-wa] .conversation-details-wrap>div.h-full.min-h-0>div.absolute:has(.i-ph-user-bold){')[0]!;
   for (const x of ['top:8px!important', 'right:8px!important', 'width:32px', 'height:32px']) assert.ok(perfil.includes(x), x);
   const celular = CSS_MODO_WHATSAPP.slice(CSS_MODO_WHATSAPP.indexOf('@media (max-width:767px){\nhtml[data-dd-wa] [data-dd-wa-reg-btn]'));
-  assert.ok(celular.startsWith('@media (max-width:767px){\nhtml[data-dd-wa] [data-dd-wa-reg-btn]{top:calc(var(--dd-wa-ferr-topo,113px) + 40px)!important}\n}'));
+  assert.ok(celular.startsWith('@media (max-width:767px){\nhtml[data-dd-wa] [data-dd-wa-reg-btn]{top:calc(var(--dd-wa-ferr-topo,113px) + 56px)!important}\n}'));
   assert.ok(regra('[data-dd-wa-reg-btn][aria-pressed="true"]').some((l) => l.includes('background:var(--dd-wa-verde-claro)') && l.includes('filter:none')));
   assert.ok(regra('[data-dd-wa-reg-btn]:focus-visible').length >= 1);
   assert.ok(regra('[data-dd-wa-resp-btn]{').some((l) => l.includes('transform:translateX(-50%)') && l.includes('height:36px')), 'a pílula «Responder» do ampliado');
@@ -4084,4 +4085,34 @@ test('REAÇÕES só nas caixas da API (Evolution): no WhatsApp oficial (a reaç�
   (trocar.n.n.ctx.document as { getElementById: (i: string) => { __vue_app__: { config: { globalProperties: { $store: { getters: Record<string, unknown> } } } } } }).getElementById('app').__vue_app__.config.globalProperties.$store.getters['inboxes/getInboxes'] = [{ ...CX_CAIXAS[1]!, channel_type: 'Channel::Whatsapp' }];
   passar(trocar.n.n);
   assert.equal(trocar.b10.hasAttribute('data-wap-rx'), false); assert.equal(trocar.c11.hasAttribute('data-wap-rx-oculta'), false);
+});
+
+// ── CELULAR: «Etapa ▾» a 1 toque, numa faixa logo abaixo do cabeçalho da conversa (21/12/2026) ──
+test('ETAPA no celular: faixa abaixo do cabeçalho (só ≤ 767 px), cabeçalho ganha 46 px sem escolher filho por posição, e a regra vence a que esconde o botão fora da tela do contato', () => {
+  const ini = CSS_MODO_WHATSAPP.indexOf("html[data-dd-wa][data-dd-wap][data-dd-wa-etapa-cel] .conversation-details-wrap");
+  assert.ok(ini > 0, 'as regras do celular existem');
+  const bloco = CSS_MODO_WHATSAPP.slice(CSS_MODO_WHATSAPP.lastIndexOf('@media (max-width:767px){', ini), CSS_MODO_WHATSAPP.indexOf('\n}\n', ini) + 3);
+  assert.ok(bloco.startsWith('@media (max-width:767px){'), 'só no celular');
+  assert.ok(bloco.includes('[data-dd-wa-etapa]{display:block!important;top:var(--dd-wa-etapa-cel-topo,64px)!important;left:12px!important;right:auto!important'), 'o botão aparece e fica à esquerda, logo abaixo do cabeçalho');
+  assert.ok(bloco.includes(':has(.actions--container):not([data-dd-sofia-barra]):not([data-dd-pausar]){flex:none!important;height:auto!important;padding-bottom:46px!important}'), 'o cabeçalho REAL (o que tem .actions--container) ganha a faixa; nunca «o 1º filho»');
+  assert.ok(bloco.includes('>div.h-full.min-h-0{height:auto!important;flex:1 1 0!important}'), 'a área das mensagens encolhe o que o cabeçalho cresceu (a tela não rola por inteiro)');
+  assert.ok(bloco.includes('[data-dd-wa-etapa]>.menu{left:0!important;right:auto!important;width:min(320px,calc(100vw - 24px))'), 'o menu cabe nos 360 px do celular');
+  // a regra do aparencia-wa «só na tela do contato» esconde o botão com !important: a nossa tem mais um atributo (data-dd-wap) e a marca
+  assert.ok(/html\[data-dd-wa\]\[data-dd-wap\]\[data-dd-wa-etapa-cel\] \[data-dd-wa-etapa\]/.test(bloco));
+});
+
+test('ETAPA no celular JS: só quando a aba «Tarefas» não existe, com conversa, na aparência ligada e fora da tela do contato; a marca e a medida saem ao sair', () => {
+  const js = modoWhatsappJs({ CHATWOOT_MODO_WHATSAPP_CONTAS: '1' } as NodeJS.ProcessEnv, 'https://agente.exemplo');
+  const f = js.slice(js.indexOf('function etapaCelular(chat){'), js.indexOf('function atualizarEtapa(){'));
+  assert.ok(f.includes('telaDeCelular() && visualWap()') && f.includes("!document.querySelector('section > div.max-w-sm.fixed')"));
+  assert.ok(f.includes("removeAttribute('data-dd-wa-etapa-cel')") && f.includes("removeProperty('--dd-wa-etapa-cel-topo')"), 'sai a marca e a medida');
+  const g = js.slice(js.indexOf('function atualizarEtapa(){'), js.indexOf('// ── CONSULTA embaixo do nome'));
+  assert.ok(g.includes('if (!ok) cel = etapaCelular(chat); else if (document.documentElement.hasAttribute(\'data-dd-wa-etapa-cel\')) etapaCelular(null);'), 'com a aba «Tarefas» à vista (computador, tela do contato) a faixa do celular sai');
+  assert.ok(g.includes('if (!cel && html.style && html.style.setProperty)'), 'as medidas do computador não são escritas no celular');
+  assert.ok(js.includes("document.documentElement.removeAttribute('data-dd-wa-etapa-cel');"), 'voltar para «Atual» desfaz');
+});
+
+test('CÍRCULOS: o botão «ir para o fim» e a folga do guia — o botão sobe/recua a folga que o guia reserva (não fica em cima do cartão)', () => {
+  const js = modoWhatsappJs({ CHATWOOT_MODO_WHATSAPP_CONTAS: '1' } as NodeJS.ProcessEnv, 'https://agente.exemplo');
+  assert.ok(js.includes("var gm = document.documentElement.getAttribute('data-dd-gu')") && js.includes("(gm === 'lado' ? gr : 0)") && js.includes("(gm === 'doca' ? gr : 0)"));
 });

@@ -32,12 +32,16 @@ ${P} ${G} .pill:hover,${P} ${G} .pill[aria-expanded="true"]{background:#f5f6f6}
 ${P} ${G} .pill::before{content:"";width:16px;height:16px;background:${ico(LISTA, '#008069')} center/contain no-repeat}
 ${P} ${G} .pill b{position:absolute;top:-5px;right:-5px;min-width:17px;height:17px;padding:0 4px;box-sizing:border-box;border-radius:9px;background:#b45f06;color:#fff;font-size:10.5px;line-height:17px;font-weight:700;text-align:center;box-shadow:0 0 0 2px #fff;font-variant-numeric:tabular-nums}
 ${P} ${G} .pill b.ok{background:#008069}
+${P} ${G} .pill::after{content:"Guia";position:absolute;top:calc(100% + 2px);left:50%;transform:translateX(-50%);height:14px;padding:0 5px;border-radius:7px;background:rgba(255,255,255,.94);color:#3b4a54;font:600 10.5px/14px var(--dd-wa-fonte);white-space:nowrap;pointer-events:none;box-shadow:0 1px 2px rgba(17,27,33,.18)}
 ${P} ${G} .pill .dica{position:absolute;right:calc(100% + 8px);top:50%;transform:translateY(-50%);padding:6px 10px;border-radius:8px;background:#233138;color:#fff;font-size:12.5px;font-weight:500;line-height:16px;white-space:nowrap;pointer-events:none;opacity:0;transition:opacity .12s}
 ${P} ${G} .pill:hover .dica,${P} ${G} .pill:focus-visible .dica{opacity:1}
 ${P} ${G}.ab .pill .dica{display:none}
 ${P} ${G} .pill:focus-visible,${P} ${G} .min:focus-visible,${P} ${G} .ir:focus-visible,${P} ${G} .ir2:focus-visible,${P} ${G} .cancel:focus-visible{outline:2px solid #00a884;outline-offset:2px}
 ${P} ${G} .card{display:none;box-sizing:border-box;width:min(312px,calc(100vw - 32px));overflow:hidden auto;overscroll-behavior:contain;scrollbar-width:thin;border:1px solid #e9edef;border-radius:14px;background:#fff;box-shadow:0 1px 2px rgba(11,20,26,.06),0 8px 24px rgba(11,20,26,.10)}
-${P} ${G}.ab .card{display:block;animation:ddGuEntra .18s cubic-bezier(.2,.8,.2,1)}
+${P} ${G}.ab .card{display:block;margin-top:14px;animation:ddGuEntra .18s cubic-bezier(.2,.8,.2,1)}
+${P} ${G}[data-modo="doca"] .card{position:fixed;width:auto;margin:0}
+${P}[data-dd-gu="lado"] ul.conversation-panel{padding-right:var(--dd-gu-reserva,16px)!important}
+${P}[data-dd-gu="doca"] ul.conversation-panel{padding-bottom:var(--dd-gu-reserva,0px)!important}
 ${P} ${G} .cab{display:flex;align-items:center;gap:10px;padding:14px 8px 0 16px}
 ${P} ${G} .ic{flex:0 0 32px;height:32px;border-radius:10px;background:#e7f8f2 ${ico(LISTA, '#008069')} center/17px no-repeat}
 ${P} ${G} .tt{flex:1;min-width:0}
@@ -190,6 +194,20 @@ export const LOGICA_GUIA_JS = String.raw`
     var a = AUTOV[novo]; if (!a || !valido(a.k, a.v)) return '';
     return 'Ao mudar, ' + a.txt + ' sozinha.' + (a.aviso ? ' ' + a.aviso : '');
   }
+  // ONDE o cartão aberto fica, para nunca cobrir mensagem: LADO (área das mensagens com 820 px ou mais: o cartão vive numa coluna à direita e as mensagens ganham uma folga igual) ou
+  // DOCA (área mais estreita: ficha aberta, tablet, celular: o cartão encosta embaixo, logo acima da caixa de resposta, e as mensagens ganham a folga do tamanho dele)
+  var GU_LARGURA_LADO = 820, GU_VAO = 12, GU_CARTAO_MIN = 160;
+  function modoDoGuia(larguraDaArea){ return larguraDaArea >= GU_LARGURA_LADO ? 'lado' : 'doca'; }
+  // a folga (px) que a lista de mensagens reserva: no LADO, da borda esquerda do cartão até a borda direita da área; na DOCA, a altura do cartão
+  function reservaDoGuia(modo, areaDireita, cartaoEsquerda, cartaoAltura){
+    var v = modo === 'lado' ? areaDireita - cartaoEsquerda + GU_VAO : cartaoAltura + GU_VAO;
+    return v > 0 ? Math.round(v) : 0;
+  }
+  // a altura máxima do cartão (ele rola por dentro): no LADO vai do topo dele até um vão acima da caixa de resposta; na DOCA, no máximo metade da área e sempre deixando 120 px de mensagens à vista
+  function alturaMaxDoGuia(modo, areaTopo, areaAltura, baseTopo, cartaoTopo){
+    var h = modo === 'lado' ? baseTopo - 8 - cartaoTopo : Math.min(Math.round(areaAltura / 2), baseTopo - areaTopo - 120);
+    return Math.max(GU_CARTAO_MIN, Math.round(h));
+  }
   function textoFalta(rotuloDaEtapa, nomes){ return 'Para mudar para ' + rotuloDaEtapa + ' falta' + (nomes.length > 1 ? 'm' : '') + ': ' + nomes.join(', ') + '.'; }
   function pilula(falta){ return falta ? 'falta' + (falta > 1 ? 'm' : '') + ' ' + falta : 'pronto'; }
   function percentual(total, feitos){ return total ? Math.round(feitos / total * 100) : 100; }
@@ -200,7 +218,7 @@ export const LOGICA_GUIA_JS = String.raw`
     for (k in mud) if (Object.prototype.hasOwnProperty.call(mud, k)) { antes[k] = Object.prototype.hasOwnProperty.call(atual, k) ? atual[k] : undefined; novo[k] = mud[k]; }
     return { antes: antes, novo: novo };
   }
-  return { GUIA: GUIA, REQ: REQ, EXIGE: EXIGE, satisfeito: satisfeito, dispensado: dispensado, exigidos: exigidos, faltam: faltam, ramosFaltam: ramosFaltam, AUTOV: AUTOV, ONDE: ONDE, NOME: NOME, cheio: cheio, mostraV: mostraV, guiaDa: guiaDa, tipoDoCampo: tipoDoCampo, horaGravavel: horaGravavel, dataValida: dataValida, dataDe: dataDe, semValor: semValor, dadosGuia: dadosGuia, faltaPara: faltaPara, mudancaDaEtapa: mudancaDaEtapa, autoDaEtapa: autoDaEtapa, textoFalta: textoFalta, pilula: pilula, percentual: percentual, rotuloBarra: rotuloBarra, juntar: juntar };
+  return { modoDoGuia: modoDoGuia, reservaDoGuia: reservaDoGuia, alturaMaxDoGuia: alturaMaxDoGuia, GUIA: GUIA, REQ: REQ, EXIGE: EXIGE, satisfeito: satisfeito, dispensado: dispensado, exigidos: exigidos, faltam: faltam, ramosFaltam: ramosFaltam, AUTOV: AUTOV, ONDE: ONDE, NOME: NOME, cheio: cheio, mostraV: mostraV, guiaDa: guiaDa, tipoDoCampo: tipoDoCampo, horaGravavel: horaGravavel, dataValida: dataValida, dataDe: dataDe, semValor: semValor, dadosGuia: dadosGuia, faltaPara: faltaPara, mudancaDaEtapa: mudancaDaEtapa, autoDaEtapa: autoDaEtapa, textoFalta: textoFalta, pilula: pilula, percentual: percentual, rotuloBarra: rotuloBarra, juntar: juntar };
 `;
 
 /**
@@ -213,7 +231,7 @@ export const GLUE_GUIA_JS = String.raw`
   function guKk(c, k){ return (c && c.id) + '|' + k; }
   function guEstadoDe(c){ var r = {}, p = c.id + '|', k; for (k in guEstado) if (Object.prototype.hasOwnProperty.call(guEstado, k) && k.indexOf(p) === 0) r[k] = guEstado[k]; return r; }
   function guNo(tag, cls, txt){ var e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; }
-  function guTirar(){ var l = document.querySelectorAll('#dd-gu'); for (var i = 0; i < l.length; i++) if (l[i].parentNode) l[i].parentNode.removeChild(l[i]); guEl = null; guAssin = ''; guSujo = false; guDe = 0; }
+  function guTirar(){ var l = document.querySelectorAll('#dd-gu'); for (var i = 0; i < l.length; i++) if (l[i].parentNode) l[i].parentNode.removeChild(l[i]); guEl = null; guAssin = ''; guSujo = false; guDe = 0; guSemReserva(); }
   function guRotulo(grava){ return nomeDaEtapa(grava); }
   // a etapa que o guia mostra: a MESMA regra do cabeçalho, do menu «Etapa» e dos extras (funil Tratamento = a etapa do tratamento; senão a comercial, ou «Novo lead» quando ainda não tem)
   function guEtapaDe(c){ return emTratamento(c) ? etapaDoTrat(c) : (etapaAtual(c) || 'Novo lead'); }
@@ -444,17 +462,45 @@ export const GLUE_GUIA_JS = String.raw`
   function guAncora(){
     var b = document.querySelector('[data-dd-wa-reg-btn]'); if (!b || b.hidden) return null;
     var r = b.getBoundingClientRect();
-    if (r && r.width > 0) return { top: Math.round(r.bottom + 10), right: Math.max(0, Math.round((window.innerWidth || 0) - r.right)) };
+    if (r && r.width > 0) return { top: Math.round(r.bottom + 24), right: Math.max(0, Math.round((window.innerWidth || 0) - r.right)) }; // 24 = 10 de vão + 14 do nome «Registros» escrito embaixo do 🕘
     var st = document.documentElement.style, topo = parseFloat(st.getPropertyValue('--dd-wa-ferr-topo')), dir = parseFloat(st.getPropertyValue('--dd-wa-ferr-dir'));
     if (!(topo >= 0) || !(dir >= 0)) return null;
-    return { top: Math.round(topo + 40), right: Math.round(dir) };
+    return { top: Math.round(topo + 56), right: Math.round(dir) };
   }
   function guPosicionar(anc){
     if (!guEl) return;
     var t = anc.top + 'px', r = anc.right + 'px';
     if (guEl.style.top !== t) guEl.style.top = t;
     if (guEl.style.right !== r) guEl.style.right = r;
-    var cd = guEl.querySelector('.card'); if (cd) { var mh = Math.max(240, (window.innerHeight || 768) - anc.top - 24 - 42) + 'px'; if (cd.style.maxHeight !== mh) cd.style.maxHeight = mh; }
+    guEncaixar();
+  }
+  // o cartão ABERTO nunca cobre mensagem nem a caixa de resposta (21/12): LADO ou DOCA (LGU.modoDoGuia), a lista de mensagens reserva a folga (marca data-dd-gu e variável --dd-gu-reserva no <html>) e o cartão rola por dentro
+  function guSemReserva(){
+    var h = document.documentElement; if (h.hasAttribute('data-dd-gu')) h.removeAttribute('data-dd-gu'); if (h.style && h.style.removeProperty && h.style.getPropertyValue('--dd-gu-reserva')) h.style.removeProperty('--dd-gu-reserva');
+  }
+  function guEncaixar(){
+    var cd = guEl && guEl.querySelector('.card'), area = document.querySelector('.conversation-details-wrap > div.h-full.min-h-0'), aberto = !!guEl && /(^|\s)ab(\s|$)/.test(guEl.className);
+    if (!cd) { guSemReserva(); return; }
+    var ar = area && area.getBoundingClientRect();
+    if (!aberto || !ar || !(ar.width > 0)) { guSemReserva(); return; }
+    var resp = document.querySelector('.reply-box'), rr = resp && resp.getBoundingClientRect(), base = rr && rr.height > 0 && rr.top > ar.top ? rr.top : ar.bottom, modo = LGU.modoDoGuia(ar.width), est = cd.style;
+    if (guEl.getAttribute('data-modo') !== modo) guEl.setAttribute('data-modo', modo);
+    var larg = window.innerWidth || 0, alt = window.innerHeight || 0, mh;
+    if (modo === 'doca') {
+      var e = Math.round(ar.left + 8) + 'px', d = Math.round(larg - ar.right + 8) + 'px', b = Math.round(alt - base + 8) + 'px';
+      if (est.left !== e) est.left = e; if (est.right !== d) est.right = d; if (est.bottom !== b) est.bottom = b; if (est.top) est.top = '';
+      mh = LGU.alturaMaxDoGuia('doca', ar.top, ar.height, base, 0);
+    } else {
+      if (est.left) est.left = ''; if (est.right) est.right = ''; if (est.bottom) est.bottom = '';
+      mh = LGU.alturaMaxDoGuia('lado', ar.top, ar.height, base, cd.getBoundingClientRect().top);
+    }
+    var mhs = mh + 'px'; if (est.maxHeight !== mhs) est.maxHeight = mhs;
+    var cr = cd.getBoundingClientRect(), v = LGU.reservaDoGuia(modo, ar.right, cr.left, cr.height) + 'px', h = document.documentElement;
+    if (h.getAttribute('data-dd-gu') === modo && h.style.getPropertyValue('--dd-gu-reserva') === v) return;
+    // a lista de mensagens está colada no fim? então continua colada no fim depois da folga (a última mensagem não fica atrás do cartão)
+    var ul = document.querySelector('ul.conversation-panel'), colada = !!ul && ul.scrollHeight - ul.scrollTop - ul.clientHeight < 48;
+    h.setAttribute('data-dd-gu', modo); h.style.setProperty('--dd-gu-reserva', v);
+    if (colada && ul) ul.scrollTop = ul.scrollHeight;
   }
   function guFechar(foco){
     if (guAlvo) { var c = conversa(); if (c) delete guSim[c.id]; guAlvo = null; guMsg = ''; }

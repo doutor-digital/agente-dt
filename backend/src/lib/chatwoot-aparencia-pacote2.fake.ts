@@ -41,7 +41,7 @@ export class El {
   filhos: El[] = [];
   parentNode: El | null = null;
   ouvintes: Record<string, Ouvinte[]> = {};
-  style: Record<string, string> & { getPropertyValue(k: string): string; setProperty(k: string, v: string): void } = (() => { const m: Record<string, string> = {}; return Object.assign(m, { getPropertyValue: (k: string) => m['--' + k] ?? m[k] ?? '', setProperty: (k: string, v: string) => { m[k] = v; } }); })();
+  style: Record<string, string> & { getPropertyValue(k: string): string; setProperty(k: string, v: string): void; removeProperty(k: string): string } = (() => { const m: Record<string, string> = {}; return Object.assign(m, { getPropertyValue: (k: string) => m['--' + k] ?? m[k] ?? '', setProperty: (k: string, v: string) => { m[k] = v; }, removeProperty: (k: string) => { const v = m[k] ?? ''; delete m[k]; return v; } }); })();
   className = '';
   type = ''; title = ''; placeholder = ''; min = ''; max = ''; step = ''; inputMode = ''; disabled = false; hidden = false; selected = false;
   clicks = 0; foco = 0; raiz = false; rectP: Rect = rect(10, 10, 80, 30); visivel = true; position = 'static';

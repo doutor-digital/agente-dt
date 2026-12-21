@@ -294,7 +294,7 @@ test('GUIA: botão redondo com o número (ou ✓), o texto só na dica e no aria
   const gu = c.doc.querySelector('#dd-gu')!; assert.ok(gu, 'o guia entrou');
   const p = pilula(c.doc); assert.equal(p.tag, 'button'); assert.equal(p.textContent.replace(/\s+/g, ' ').trim().startsWith('Agendado · faltam 4'), true, 'o texto («Agendado · faltam 4») vive na dica da pílula');
   assert.equal(p.getAttribute('aria-label'), 'Guia da etapa: Agendado · faltam 4'); assert.equal(p.querySelector('.dica')!.textContent, 'Agendado · faltam 4'); assert.equal(p.querySelector('b')!.textContent, '4'); assert.equal(p.getAttribute('aria-expanded'), 'false');
-  assert.equal(gu.style.top, '122px', 'embaixo do 🕘 (112 + 10)'); assert.equal(gu.style.right, '34px', 'alinhado à direita do 🕘 (1366 - 1332)');
+  assert.equal(gu.style.top, '136px', 'embaixo do 🕘 (112 + 24: vão de 10 e o nome «Registros» escrito embaixo dele)'); assert.equal(gu.style.right, '34px', 'alinhado à direita do 🕘 (1366 - 1332)');
   for (let i = 0; i < 5; i++) await c.passar();
   assert.equal(contar(c.doc, '#dd-gu'), 1, 'reaplicar não duplica');
   const extra = c.doc.createElement('div'); extra.id = 'dd-gu'; c.doc.body.appendChild(extra); await c.passar(); assert.equal(contar(c.doc, '#dd-gu'), 1, 'sobra de reaplicação é removida');
@@ -311,7 +311,7 @@ test('GUIA: etapa sem pendência mostra ✓ verde (sem número); pílula some se
   const d = cena({ chat: chatBase() }); const gd = paraOGuia(d, { ancora: false }); await d.passar(); assert.equal(contar(d.doc, '#dd-gu'), 0, 'sem o 🕘 na tela: nada flutuando solto');
   gd.reg.rectP = rect(0, 0, 0, 0); d.doc.body.appendChild(gd.reg); await d.passar(); assert.equal(contar(d.doc, '#dd-gu'), 0, '🕘 escondido e sem as variáveis do modo: sem âncora, sem guia');
   d.doc.documentElement.style.setProperty('--dd-wa-ferr-topo', '120px'); d.doc.documentElement.style.setProperty('--dd-wa-ferr-dir', '16px'); await d.passar();
-  assert.equal(d.doc.querySelector('#dd-gu')!.style.top, '160px', 'no celular o 🕘 está escondido: usa o lugar medido pelo modo (+40)'); assert.equal(d.doc.querySelector('#dd-gu')!.style.right, '16px');
+  assert.equal(d.doc.querySelector('#dd-gu')!.style.top, '176px', 'no celular o 🕘 está escondido: usa o lugar medido pelo modo (+56, o 2º círculo)'); assert.equal(d.doc.querySelector('#dd-gu')!.style.right, '16px');
   const e = cena({ chat: chatBase(), largura: 360 }); const g = paraOGuia(e); g.reg.rectP = rect(0, 0, 0, 0); e.doc.documentElement.style.setProperty('--dd-wa-ferr-topo', '100px'); e.doc.documentElement.style.setProperty('--dd-wa-ferr-dir', '12px'); await e.passar();
   assert.equal(contar(e.doc, '#dd-gu'), 1, '360 px: o botão existe'); const sec = no(e.doc, 'section', '', {}, [no(e.doc, 'div', 'max-w-sm fixed')]); e.doc.body.appendChild(sec); await e.passar(); assert.equal(contar(e.doc, '#dd-gu'), 0, 'painel do contato aberto no celular: o guia sai da frente');
 });
@@ -1292,4 +1292,55 @@ test('GUIA lógica: as 4 etapas do TRATAMENTO têm guia próprio (não caem no �
   const novo = g.guiaDa('Novo lead').faz;
   for (const e of ['Entrada', 'Em tratamento', 'Alta', 'Tratamento cancelado']) { const x = g.guiaDa(e); assert.notEqual(x.faz, novo, e); assert.deepEqual(x.campos, [], e); assert.equal(x.prox, null, e); }
   assert.equal(g.guiaDa('etapa que não existe').faz, novo, 'o que o guia não conhece continua caindo em «Novo lead»');
+});
+
+// ── O GUIA ABERTO NUNCA COBRE MENSAGEM NEM A CAIXA DE RESPOSTA (21/12/2026) ──
+test('GUIA encaixe lógica: área larga = cartão ao LADO; área estreita (ficha aberta, tablet, celular) = cartão na DOCA, em cima da caixa de resposta; a folga das mensagens e a altura máxima saem da medida', () => {
+  const L = pura<{ modoDoGuia(l: number): string; reservaDoGuia(m: string, areaDir: number, cartaoEsq: number, cartaoAlt: number): number; alturaMaxDoGuia(m: string, areaTopo: number, areaAlt: number, baseTopo: number, cartaoTopo: number): number }>(LOGICA_GUIA_JS);
+  assert.equal(L.modoDoGuia(943), 'lado'); assert.equal(L.modoDoGuia(820), 'lado'); assert.equal(L.modoDoGuia(819), 'doca'); assert.equal(L.modoDoGuia(583), 'doca', 'com a ficha aberta (583 px) o cartão não aperta as mensagens: vai para a doca'); assert.equal(L.modoDoGuia(390), 'doca');
+  // lado: a folga vai da borda esquerda do cartão até a direita da área, mais 12 px de vão (as mensagens nunca passam por baixo dele)
+  assert.equal(L.reservaDoGuia('lado', 1440, 1121, 600), 331); assert.equal(L.reservaDoGuia('doca', 1440, 1121, 418), 430, 'doca: a folga é a altura do cartão + 12 px'); assert.equal(L.reservaDoGuia('lado', 1000, 1100, 0), 0, 'nunca negativa');
+  // lado: o cartão termina 8 px acima da caixa de resposta e rola por dentro; doca: no máximo metade da área e sempre sobram 120 px de mensagens
+  assert.equal(L.alturaMaxDoGuia('lado', 64, 836, 809, 296), 505); assert.equal(L.alturaMaxDoGuia('doca', 64, 836, 809, 0), 418); assert.equal(L.alturaMaxDoGuia('doca', 117, 727, 745, 0), 364); assert.equal(L.alturaMaxDoGuia('doca', 64, 836, 300, 0), 160, 'nunca menor que 160 px');
+});
+
+function paraOEncaixe(c: ReturnType<typeof cena>, area: { l: number; t: number; w: number; h: number }, resp: { t: number; h: number } | null) {
+  const { doc } = c;
+  const a = no(doc, 'div', 'h-full min-h-0'); a.rectP = rect(area.l, area.t, area.w, area.h);
+  const wrap = no(doc, 'div', 'conversation-details-wrap', {}, [a]); doc.body.appendChild(wrap);
+  if (resp) { const r = no(doc, 'div', 'reply-box'); r.rectP = rect(area.l, resp.t, area.w, resp.h); doc.body.appendChild(r); }
+  return { a, wrap };
+}
+
+test('GUIA encaixe DOM: aberto numa área larga fica AO LADO e as mensagens reservam a folga; a ficha aberta (área estreita) manda para a DOCA acima da caixa de resposta; fechar devolve tudo', async () => {
+  const c = cena({ chat: chatBase({ etapa: 'Agendado' }), largura: 1440, altura: 900 }); paraOGuia(c); c.doc.documentElement.rectP = rect(0, 0, 1440, 900);
+  const { a } = paraOEncaixe(c, { l: 497, t: 64, w: 943, h: 836 }, { t: 809, h: 91 });
+  await c.passar(); assert.equal(c.doc.documentElement.hasAttribute('data-dd-gu'), false, 'fechado: nenhuma folga reservada');
+  pilula(c.doc).click(); await c.passar();
+  const card = () => c.doc.querySelector('#dd-gu .card')!; card().rectP = rect(1121, 296, 312, 500); await c.passar();
+  assert.equal(c.doc.documentElement.getAttribute('data-dd-gu'), 'lado'); assert.equal(c.doc.querySelector('#dd-gu')!.getAttribute('data-modo'), 'lado');
+  assert.equal(c.doc.documentElement.style.getPropertyValue('--dd-gu-reserva'), '331px', 'área vai até 1440; o cartão começa em 1121: as mensagens ganham 319 + 12');
+  assert.equal(card().style.maxHeight, '505px', 'o cartão termina 8 px acima da caixa de resposta (809) e rola por dentro');
+  // ficha do paciente aberta: a área fica com 583 px
+  a.rectP = rect(497, 64, 583, 836); const reply = c.doc.querySelector('.reply-box')!; reply.rectP = rect(497, 809, 583, 91); card().rectP = rect(505, 480, 567, 320); await c.passar();
+  assert.equal(c.doc.documentElement.getAttribute('data-dd-gu'), 'doca'); assert.equal(c.doc.querySelector('#dd-gu')!.getAttribute('data-modo'), 'doca');
+  assert.equal(card().style.left, '505px'); assert.equal(card().style.right, '368px', 'encostado nas duas bordas da área (janela 1440 − direita da área 1080 + 8)'); assert.equal(card().style.bottom, '99px', 'logo acima da caixa de resposta (900 − 809 + 8)');
+  assert.equal(card().style.maxHeight, '418px'); assert.equal(c.doc.documentElement.style.getPropertyValue('--dd-gu-reserva'), '332px', 'a folga de baixo é a altura do cartão (320) + 12');
+  // de volta à área larga o cartão solta as bordas da doca
+  a.rectP = rect(497, 64, 943, 836); reply.rectP = rect(497, 809, 943, 91); card().rectP = rect(1121, 296, 312, 500); await c.passar();
+  assert.equal(c.doc.documentElement.getAttribute('data-dd-gu'), 'lado'); assert.equal(card().style.left, ''); assert.equal(card().style.bottom, '');
+  pilula(c.doc).click(); await c.passar();
+  assert.equal(c.doc.documentElement.hasAttribute('data-dd-gu'), false, 'recolhido: as mensagens voltam ao tamanho inteiro'); assert.equal(c.doc.documentElement.style.getPropertyValue('--dd-gu-reserva'), '');
+});
+
+test('GUIA encaixe DOM: sem a área das mensagens, ou sem conversa, nada é reservado; a caixa de resposta escondida (Ampliar) usa o fim da área; o CSS da folga só vale com a marca', async () => {
+  const c = cena({ chat: chatBase({ etapa: 'Agendado' }), largura: 1440, altura: 900 }); paraOGuia(c); await c.passar(); pilula(c.doc).click(); await c.passar();
+  assert.equal(c.doc.documentElement.hasAttribute('data-dd-gu'), false, 'sem área medida: não inventa folga');
+  const e = cena({ chat: chatBase({ etapa: 'Agendado' }), largura: 1440, altura: 900 }); paraOGuia(e); paraOEncaixe(e, { l: 497, t: 64, w: 943, h: 836 }, null); await e.passar(); pilula(e.doc).click(); await e.passar();
+  e.doc.querySelector('#dd-gu .card')!.rectP = rect(1121, 296, 312, 500); await e.passar();
+  assert.equal(e.doc.querySelector('#dd-gu .card')!.style.maxHeight, '596px', 'sem caixa de resposta: até 8 px acima do fim da área (900)');
+  assert.match(CSS_GUIA, /\[data-dd-gu="lado"\] ul\.conversation-panel\{padding-right:var\(--dd-gu-reserva,16px\)!important\}/);
+  assert.match(CSS_GUIA, /\[data-dd-gu="doca"\] ul\.conversation-panel\{padding-bottom:var\(--dd-gu-reserva,0px\)!important\}/);
+  assert.match(CSS_GUIA, /\[data-modo="doca"\] \.card\{position:fixed;width:auto;margin:0\}/);
+  assert.match(CSS_GUIA, /\.pill::after\{content:"Guia"/, 'o nome «Guia» fica escrito embaixo do círculo (também no celular)');
 });

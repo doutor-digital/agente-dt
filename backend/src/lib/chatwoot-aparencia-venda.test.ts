@@ -35,11 +35,13 @@ test('VENDA «já viu o guia»: a chave é por usuário do Chatwoot; sem usuári
   for (const v of [null, undefined, '', 'abc', '1; drop', -1, 1.5, 0 / 0]) assert.equal(L.chaveGuiaVisto(v), null, String(v));
 });
 
-test('VENDA CSS: escopado em html[data-dd-wap][data-dd-wa], sem barra invertida, sem imagem externa, sem movimento para quem pede menos; o nome do círculo não cobre o guia aberto', () => {
+test('VENDA CSS: escopado em html[data-dd-wap][data-dd-wa], sem barra invertida, sem imagem externa; o nome curto do círculo fica SEMPRE escrito embaixo (não depende de mouse nem de tempo)', () => {
   const P = 'html[data-dd-wap][data-dd-wa]';
   assert.ok(!CSS_VENDA.includes('\\')); assert.ok(!/url\(/.test(CSS_VENDA), 'nenhuma imagem');
   for (const l of CSS_VENDA.split('\n').filter((x) => x && !x.startsWith('@') && x !== '}')) for (const s of l.slice(0, l.indexOf('{')).split(',')) assert.ok(s.trim().startsWith(P), `fora do escopo: ${s.slice(0, 90)}`);
-  assert.match(CSS_VENDA, /prefers-reduced-motion/); assert.doesNotMatch(CSS_VENDA, /\.dica\{display:none/, 'o «<etapa> · faltam N» do guia não é escondido'); assert.match(CSS_VENDA, /\[data-dd-vd-dica\] #dd-gu:not\(\.ab\) \.pill \.dica\{opacity:1\}/); assert.match(CSS_VENDA, /\[data-dd-vd-sem-busca\]\{display:none!important\}/);
+  assert.match(CSS_VENDA, /\[data-dd-vd-rot\]::after\{content:attr\(data-dd-vd-curto\);position:absolute;top:calc\(100% \+ 2px\)/, 'o nome curto vai embaixo do círculo');
+  assert.doesNotMatch(CSS_VENDA, /:hover::after|:focus-visible::after|data-dd-vd-dica|opacity:0/, 'nada de nome que só aparece ao passar o mouse, ao focar ou por alguns segundos (no celular não existe «passar o mouse»)');
+  assert.match(CSS_VENDA, /\[data-dd-vd-sem-busca\]\{display:none!important\}/);
 });
 
 test('VENDA JS: só tela. Nada de rede, HTML injetado, eval, escrita no Chatwoot; o guia só ABRE (clique no botão dele), nada grava além da chave «já viu» no localStorage', () => {
@@ -78,12 +80,14 @@ function cena(o: { usuario?: number | null; guarda?: Record<string, string>; sem
   return { html, pill, circulos, guarda, gravou, timers, passa: () => vm.runInContext('atualizarVenda()', ctx), ctx };
 }
 
-test('VENDA 1ª vez: o guia abre sozinho UMA vez por pessoa, guarda «já viu» por usuário e acende os nomes dos círculos por 6 s', () => {
+test('VENDA 1ª vez: o guia abre sozinho UMA vez por pessoa e guarda «já viu» por usuário; os nomes dos círculos não dependem mais disso (ficam sempre escritos)', () => {
   const c = cena(); c.passa();
-  assert.equal(c.pill.clicks, 1, 'abriu o guia'); assert.deepEqual(c.gravou, ['dd-guia-visto:20']); assert.ok(c.html.hasAttribute('data-dd-vd-dica'), 'nomes à mostra');
-  assert.equal(c.timers.length, 1); c.timers[0]!(); assert.equal(c.html.hasAttribute('data-dd-vd-dica'), false, 'e somem depois de alguns segundos');
+  assert.equal(c.pill.clicks, 1, 'abriu o guia'); assert.deepEqual(c.gravou, ['dd-guia-visto:20']); assert.equal(c.html.hasAttribute('data-dd-vd-dica'), false, 'sem marca temporária de nomes');
+  assert.equal(c.timers.length, 0, 'nenhum timer: o nome não some depois de alguns segundos');
   c.passa(); c.passa(); assert.equal(c.pill.clicks, 1, 'nas passadas seguintes (e nas próximas conversas) não abre de novo'); assert.equal(c.gravou.length, 1);
-  assert.equal(c.pill.hasAttribute('data-dd-vd-rot'), false, 'o guia usa o nome do próprio guia («<etapa> · faltam N»), não um rótulo fixo'); assert.equal(c.circulos['[data-dd-wa-amplo-btn]']!.getAttribute('data-dd-vd-rot'), 'Ampliar a conversa'); assert.equal(c.circulos['[data-dd-wa-reg-btn]']!.getAttribute('data-dd-vd-rot'), 'Registros automáticos');
+  assert.equal(c.pill.hasAttribute('data-dd-vd-rot'), false, 'o guia usa o nome do próprio guia («<etapa> · faltam N» ao passar o mouse e «Guia» escrito embaixo, no CSS dele), não um rótulo fixo');
+  assert.equal(c.circulos['[data-dd-wa-amplo-btn]']!.getAttribute('data-dd-vd-rot'), 'Ampliar a conversa'); assert.equal(c.circulos['[data-dd-wa-amplo-btn]']!.getAttribute('data-dd-vd-curto'), 'Ampliar');
+  assert.equal(c.circulos['[data-dd-wa-reg-btn]']!.getAttribute('data-dd-vd-rot'), 'Registros automáticos'); assert.equal(c.circulos['[data-dd-wa-reg-btn]']!.getAttribute('data-dd-vd-curto'), 'Registros');
 });
 
 test('VENDA 1ª vez é POR PESSOA: quem já viu não abre; outro usuário no mesmo navegador abre uma vez; sem usuário carregado, sem localStorage ou fora de uma conversa, nada abre', () => {
@@ -100,10 +104,10 @@ test('VENDA 1ª vez é POR PESSOA: quem já viu não abre; outro usuário no mes
   const quebrado = cena(); vm.runInContext('localStorage.getItem = function(){ throw new Error("negado"); }', quebrado.ctx); quebrado.passa(); assert.equal(quebrado.pill.clicks, 0);
 });
 
-test('VENDA limpeza: ao voltar para «Atual» os nomes dos círculos e a marca de nomes à mostra saem', () => {
+test('VENDA limpeza: ao voltar para «Atual» os nomes dos círculos saem', () => {
   const c = cena(); c.passa(); const amplo = c.circulos['[data-dd-wa-amplo-btn]']!; assert.ok(amplo.hasAttribute('data-dd-vd-rot'));
   vm.runInContext('visualWap = function(){ return false; }', c.ctx); c.passa();
-  assert.equal(amplo.hasAttribute('data-dd-vd-rot'), false); assert.equal(c.html.hasAttribute('data-dd-vd-dica'), false);
+  assert.equal(amplo.hasAttribute('data-dd-vd-rot'), false); assert.equal(amplo.hasAttribute('data-dd-vd-curto'), false);
 });
 
 // uma linha da ficha, como o Chatwoot a desenha: título «Etapa»/outro, caixa do menu suspenso com o campo de busca
