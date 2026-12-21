@@ -890,8 +890,9 @@ test('só LÊ o Chatwoot: sem requisição nem HTML injetado; as únicas escutas
   assert.equal((JS_SEM_P2.match(/execCommand\(/g) ?? []).length, 2, 'dois lugares, os dois só escrevem NO CAMPO: a confirmação e a resposta rápida (⚡) que a pessoa escolheu');
   assert.ok(JS_SEM_P2.includes("document.execCommand('insertText', false, texto)"));
   // a ÚNICA rede é o cwApi (API do próprio Chatwoot, mesmo endereço, sessão da pessoa) e as ÚNICAS escritas são custom_attributes da conversa (etapa, motivo, «não veio»)
-  assert.equal((JS_SEM_P2.match(/fetch\(/g) ?? []).length, 3, 'três pontos de rede: o cwApi, a leitura do arquivo do áudio (desenho da onda) e o GET de «Esperando atendimento» ao servidor da casa (filtros)');
+  assert.equal((JS_SEM_P2.match(/fetch\(/g) ?? []).length, 4, 'quatro pontos de rede: o cwApi, a leitura do arquivo do áudio (desenho da onda), o GET de «Esperando atendimento» ao servidor da casa (filtros) e o GET «posso abrir o Resgate?» (atalho da barra de baixo)');
   assert.ok(JS_SEM_P2.includes("fetch(AGENTE + '/api/public/funil/esperando?conta='"));
+  assert.ok(JS_SEM_P2.includes("fetch(AGENTE + '/api/public/funil/resgate/acesso?conta=' + conta, { headers: { 'X-CW-Token'") && !/fetch\(AGENTE \+ '\/api\/public\/funil\/resgate\/acesso[^)]*method/.test(JS_SEM_P2), 'só GET, com a sessão da pessoa');
   assert.ok(JS_SEM_P2.includes("return fetch('/api/v1/accounts/' + c + '/' + caminho,"));
   assert.ok(JS_SEM_P2.includes("fetch(src, { credentials: 'same-origin' })") && !/fetch\(src,\s*\{[^}]*method/.test(JS_SEM_P2), 'o arquivo do áudio só é LIDO (GET), com a sessão da própria pessoa');
   const posts = JS_SEM_P2.match(/cwApi\('POST'[^;]*;/g) ?? [];
@@ -1007,7 +1008,7 @@ test('nota privada também envia com Enter, pelo MESMO botão do Chatwoot (que d
   // a ÚNICA exceção ao «nenhum evento sintético» é a setinha do balão (abrirMenuDoBalao), que só abre o menu nativo com um «contextmenu»; o teste da setinha confere isso
   const semSeta = JS.slice(0, JS.indexOf('function abrirMenuDoBalao')) + JS.slice(JS.indexOf('function marcarSeta'));
   assert.ok(JS.includes('function abrirMenuDoBalao') && JS.slice(JS.indexOf('function abrirMenuDoBalao'), JS.indexOf('function marcarSeta')).match(/\.dispatchEvent\(/g)!.length === 1);
-  assert.ok(!/\/api\/|\.send\(|submit\(\)|requestSubmit|dispatchEvent|new KeyboardEvent/.test(semSeta.split("'/api/v1/accounts/'").join('').split("'/api/public/funil/esperando?conta='").join('')), 'só o clique no botão; nenhum envio próprio nem tecla sintética (a única rota é a API de atributos da etapa)');
+  assert.ok(!/\/api\/|\.send\(|submit\(\)|requestSubmit|dispatchEvent|new KeyboardEvent/.test(semSeta.split("'/api/v1/accounts/'").join('').split("'/api/public/funil/esperando?conta='").join('').split("'/api/public/funil/resgate/acesso?conta='").join('')), 'só o clique no botão; nenhum envio próprio nem tecla sintética (a única rota é a API de atributos da etapa)');
 });
 
 test('foco no campo de busca da lista aberta (respostas prontas, menção, variável) ou em botão (emoji): o Enter não é do modo', () => {
@@ -1733,6 +1734,8 @@ test('CRM enxuto: a janela das tarefas fica acima das mensagens e acima da ficha
   assert.ok(regra('#dd-modal-fundo{')[0]!.includes('z-index:64'));
   assert.ok(regra('.dashboard-app--container{')[0]!.includes('z-index:65'));
   assert.ok(regra('#dd-modal-x{')[0]!.includes('z-index:66'));
+  // computador (10 de 10, 21/12): o ✕ fica FORA do canto da janela, à direita (sobre o fundo escuro), e não em cima do botão «Tarefas» do cabeçalho; 40 px de toque
+  assert.ok(CSS_MODO_WHATSAPP.includes('@media (min-width:768px){') && CSS_MODO_WHATSAPP.includes('html[data-dd-wa] #dd-modal-x{top:7vh;left:calc(50% + min(460px,43vw) + 8px);width:40px;height:40px;line-height:40px}'), 'no computador o ✕ sai do cabeçalho');
 });
 
 test('CRM enxuto: na LISTA o número da clínica é texto cinza («Clínica · 5883»), sem selo colorido; o «Enviar por» segue com as cores do número', () => {
@@ -1965,6 +1968,8 @@ test('«Tarefas» e «Etapa»: no computador (≥ 768 px) SOBEM para a linha do 
   etapaNo(n).getBoundingClientRect = () => ({ left: 997, top: 14, right: 1079, bottom: 48, width: 82, height: 34 });
   passar(n);
   assert.equal(n.varsWrap.get('--dd-wa-cab-reserva'), String(1199 - 997 + 8) + 'px');
+  // com a ficha aberta a coluna do nome termina ANTES dos botões da direita: a reserva mede até o fim DELA (o menor dos dois), senão sobravam 60 px de vão e a data da consulta virava «sáb 05/12 às…» (10 de 10, 21/12)
+  assert.ok(JS.includes(".conversation-details-wrap>div:has(.actions--container)>div:has(.conversation--header--actions)") && JS.includes('Math.min(rr.left, nr.right)') && JS.includes('Math.round(fim - et.left) + 8'), 'a reserva do cabeçalho usa o fim da coluna do nome');
   const linhaMode = montarEtapa({ etapa: 'Agendado' }, { larguraConversa: 350, larguraTela: 1440, wap: true });
   etapaNo(linhaMode.n).getBoundingClientRect = () => ({ left: 120, top: 165, right: 200, bottom: 199, width: 80, height: 34 });
   passar(linhaMode.n);
@@ -2355,7 +2360,7 @@ test('PRÓXIMO PASSO c): consulta amanhã → [Confirmar] só coloca o texto na 
   const privada = monta({ privada: true });
   botoesDoPasso(privada)[0]!.click();
   assert.equal(privada.execucoes.length, 0);
-  assert.ok(avisoNo(privada).textContent.includes('Mensagem privada'));
+  assert.ok(avisoNo(privada).textContent.includes('Nota interna'));
   // sem editor
   const sem = monta({ semEditor: true });
   botoesDoPasso(sem)[0]!.click();
@@ -4089,13 +4094,13 @@ test('REAÇÕES só nas caixas da API (Evolution): no WhatsApp oficial (a reaç�
 });
 
 // ── CELULAR: «Etapa ▾» a 1 toque, numa faixa logo abaixo do cabeçalho da conversa (21/12/2026) ──
-test('ETAPA no celular: faixa abaixo do cabeçalho (só ≤ 767 px), cabeçalho ganha 46 px sem escolher filho por posição, e a regra vence a que esconde o botão fora da tela do contato', () => {
+test('ETAPA no celular: faixa abaixo do cabeçalho (só ≤ 767 px), cabeçalho ganha 54 px (botão de 44 px) sem escolher filho por posição, e a regra vence a que esconde o botão fora da tela do contato', () => {
   const ini = CSS_MODO_WHATSAPP.indexOf("html[data-dd-wa][data-dd-wap][data-dd-wa-etapa-cel] .conversation-details-wrap");
   assert.ok(ini > 0, 'as regras do celular existem');
   const bloco = CSS_MODO_WHATSAPP.slice(CSS_MODO_WHATSAPP.lastIndexOf('@media (max-width:767px){', ini), CSS_MODO_WHATSAPP.indexOf('\n}\n', ini) + 3);
   assert.ok(bloco.startsWith('@media (max-width:767px){'), 'só no celular');
   assert.ok(bloco.includes('[data-dd-wa-etapa]{display:block!important;top:var(--dd-wa-etapa-cel-topo,64px)!important;left:12px!important;right:auto!important'), 'o botão aparece e fica à esquerda, logo abaixo do cabeçalho');
-  assert.ok(bloco.includes(':has(.actions--container):not([data-dd-sofia-barra]):not([data-dd-pausar]){flex:none!important;height:auto!important;padding-bottom:46px!important}'), 'o cabeçalho REAL (o que tem .actions--container) ganha a faixa; nunca «o 1º filho»');
+  assert.ok(bloco.includes(':has(.actions--container):not([data-dd-sofia-barra]):not([data-dd-pausar]){flex:none!important;height:auto!important;padding-bottom:54px!important}'), 'o cabeçalho REAL (o que tem .actions--container) ganha a faixa; nunca «o 1º filho»');
   assert.ok(bloco.includes('>div.h-full.min-h-0{height:auto!important;flex:1 1 0!important}'), 'a área das mensagens encolhe o que o cabeçalho cresceu (a tela não rola por inteiro)');
   assert.ok(bloco.includes('[data-dd-wa-etapa]>.menu{left:0!important;right:auto!important;width:min(320px,calc(100vw - 24px))'), 'o menu cabe nos 360 px do celular');
   // a regra do aparencia-wa «só na tela do contato» esconde o botão com !important: a nossa tem mais um atributo (data-dd-wap) e a marca

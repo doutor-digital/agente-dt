@@ -762,7 +762,7 @@ textarea{flex:1;resize:none;height:40px;max-height:96px;padding:8px 10px;border:
         var sub = document.createElement('button'); sub.type = 'button'; sub.className = 'bt'; sub.textContent = 'Trocar pelo texto sugerido';
         sub.onclick = function(){ sub.remove(); pendente = p; pai({ event: 'assistente:inserir', texto: p.texto, substituir: true }); };
         p.estado.appendChild(sub);
-      } else if (d.motivo === 'nota-privada') p.estado.textContent = 'O campo está em "Nota privada". Mude para "Responder" e tente de novo, ou use Copiar.';
+      } else if (d.motivo === 'nota-privada') p.estado.textContent = 'O campo está em "Nota interna". Mude para "Responder" e tente de novo, ou use Copiar.';
       else p.estado.textContent = 'Não achei o campo de resposta com segurança. Use Copiar e cole.';
     }
   });

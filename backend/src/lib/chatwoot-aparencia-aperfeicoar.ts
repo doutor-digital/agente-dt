@@ -458,7 +458,7 @@ export const LOGICA_APERFEICOAR_JS = String.raw`
   function nomeDoAutor(n){ return String(n == null ? '' : n).replace(/^[^\p{L}\p{N}]+/u, ''); }
   // a frase única da lista vazia, conforme o filtro que está valendo (id do chip) e o escopo («Minhas»). Um filtro desconhecido cai na frase de «Tudo»
   var FRASE_VAZIA = { esp: 'Ninguém esperando atendimento agora.', nl: 'Nenhuma mensagem por ler.', ag: 'Nenhuma consulta marcada.', resg: 'Nenhum paciente no resgate agora.', ret: 'Ninguém para retomar hoje.',
-    falta: 'Nenhuma conversa com dado faltando.', arq: 'Nenhuma conversa arquivada.', etapa: 'Nenhuma conversa nesta etapa.', tudo: 'Nenhuma conversa por aqui ainda.' };
+    falta: 'Nenhuma conversa com dado faltando.', arq: 'Nenhuma conversa arquivada. Aqui ficam as conversas já fechadas.', etapa: 'Nenhuma conversa nesta etapa.', tudo: 'Nenhuma conversa por aqui ainda.' };
   function fraseVazia(id, soMinhas){
     if (soMinhas && (!id || id === 'tudo')) return 'Nenhuma conversa sua agora. Em «Minhas» você pode trocar para «Todos».';
     return Object.prototype.hasOwnProperty.call(FRASE_VAZIA, id) ? FRASE_VAZIA[id] : FRASE_VAZIA.tudo;
