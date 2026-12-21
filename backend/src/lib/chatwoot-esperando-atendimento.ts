@@ -11,6 +11,7 @@
  * cresce com o número de abas. Nada aqui grava no Chatwoot nem manda mensagem. Módulo puro: a leitura das mensagens entra por parâmetro.
  */
 import { classificarMensagem, esperaDaEquipe, mensagensDaConversa } from './crm-demora/regras.js';
+import { conversaLidaDoChatwoot } from './chatwoot-porta.js';
 import { ETIQUETA_HUMANO } from './chatwoot-sofia.js';
 import { ETIQUETA_SOFIA_ATENDENDO } from './chatwoot-sofia-atendendo.js';
 
@@ -38,13 +39,16 @@ interface Guardada {
   desde: number | null;
 }
 const porConta = new Map<number, Map<number, Guardada>>();
+/**
+ * A leitura EM ANDAMENTO de cada conversa (conta + conversa + assinatura), compartilhada por todos os pedidos: cinco abas «frias» ao mesmo tempo esperam a MESMA promessa em vez de ler
+ * cinco vezes (conta 4 medida: ~47 candidatas, 5 abas = ~235 leituras num Chatwoot de um processo só). A entrada sai quando a leitura termina, com sucesso ou erro.
+ */
+const emAndamento = new Map<string, Promise<number | null>>();
 
 export function _esquecerEsperas(): void {
   porConta.clear();
+  emAndamento.clear();
 }
-
-const str = (v: unknown): string => (typeof v === 'string' ? v : '');
-const ehGrupo = (c: any): boolean => /@g\.us$/i.test(str(c?.meta?.sender?.identifier)) || str(c?.additional_attributes?.type).toLowerCase() === 'group' || c?.additional_attributes?.group === true;
 
 export interface OpcoesDaEspera {
   agoraMs: number;
@@ -58,6 +62,8 @@ export interface Candidata {
   atividade: number;
   esperandoHumano: boolean;
   sofiaAtendendo: boolean;
+  /** a ÚLTIMA mensagem da conversa é do paciente: só ela entra provisoriamente quando a leitura das mensagens ainda não chegou (a do robô, do disparo, da nota ou sem informação, não) */
+  ultimaDoPaciente: boolean;
   /** muda quando a conversa muda: a leitura guardada só vale com a mesma assinatura */
   sig: string;
 }
@@ -73,19 +79,23 @@ export function candidatas(conversas: readonly any[], o: OpcoesDaEspera): Candid
   for (const c of conversas) {
     const id = Number(c?.id);
     if (!Number.isInteger(id) || id <= 0 || vistos.has(id)) continue;
-    if (c?.status !== 'open' || ehGrupo(c)) continue;
+    if (c?.status !== 'open') continue;
+    // grupo e contato INTERNO (a etiqueta `interno` ou o atributo `interno` do contato): a MESMA leitura que a Sofia usa (`chatwoot-porta.ts`)
+    const lida = conversaLidaDoChatwoot(c);
+    if (!lida || lida.grupo || lida.interno) continue;
     const etq: string[] = Array.isArray(c?.labels) ? c.labels.map(String) : [];
-    if (etq.includes('interno')) continue;
     const atividade = Number(c?.last_activity_at) || Number(c?.timestamp) || 0;
     if (atividade < corte) continue;
     const ult = c?.last_non_activity_message;
     const esperandoHumano = etq.includes(ETIQUETA_HUMANO);
+    let ultimaDoPaciente = false;
     if (ult) {
       const m = classificarMensagem(ult, o.robos, o.conectorEhSofia);
       if (m && (m.papel === 'humano' || m.papel === 'sofia')) continue;
+      ultimaDoPaciente = m?.papel === 'paciente';
     }
     vistos.add(id);
-    saida.push({ id, atividade, esperandoHumano, sofiaAtendendo: etq.includes(ETIQUETA_SOFIA_ATENDENDO), sig: `${atividade}|${esperandoHumano ? 1 : 0}` });
+    saida.push({ id, atividade, esperandoHumano, sofiaAtendendo: etq.includes(ETIQUETA_SOFIA_ATENDENDO), ultimaDoPaciente, sig: `${atividade}|${esperandoHumano ? 1 : 0}` });
   }
   return saida;
 }
@@ -94,6 +104,18 @@ export function candidatas(conversas: readonly any[], o: OpcoesDaEspera): Candid
 export function desdeDaEspera(mensagens: readonly unknown[], o: { esperandoHumano: boolean; robos: ReadonlySet<number>; conectorEhSofia: boolean }): number | null {
   const e = esperaDaEquipe(mensagensDaConversa([...mensagens], o.robos, o.conectorEhSofia), { esperandoHumano: o.esperandoHumano });
   return e ? e.desde.getTime() : null;
+}
+
+/**
+ * A página mais nova (20 mensagens) basta para medir a espera? Só NÃO basta quando veio cheia e nenhuma mensagem dela é resposta da equipe/da Sofia nem passagem: aí o paciente pode ter começado a
+ * esperar antes dela e a página anterior entra (as 40 mensagens que a demora lê). Havendo uma resposta na página, o que veio antes dela nunca muda a espera.
+ */
+export function precisaDaPaginaAnterior(pagina: readonly unknown[], o: { robos: ReadonlySet<number>; conectorEhSofia: boolean }): boolean {
+  if (pagina.length < 20) return false;
+  return !pagina.some((m) => {
+    const c = classificarMensagem(m, o.robos, o.conectorEhSofia);
+    return c !== null && c.papel !== 'paciente' && c.papel !== 'robo';
+  });
 }
 
 /** Este `desde` já conta como «esperando»? (≥ 5 min; ≥ 10 com a Sofia atendendo). */
@@ -124,14 +146,27 @@ export async function esperandoNaConta(conta: number, conversas: readonly any[],
   const doPedido = lerAgora.slice(0, MAX_LEITURAS_POR_PEDIDO);
   let parcial = lerAgora.length > doPedido.length;
   let i = 0;
+  const lerUma = (c: Candidata): Promise<number | null> => {
+    const chave = `${conta}|${c.id}|${c.sig}`;
+    let p = emAndamento.get(chave);
+    if (!p) {
+      p = o.ler(c.id)
+        .then((msgs) => {
+          const desde = desdeDaEspera(msgs, { esperandoHumano: c.esperandoHumano, robos: o.robos, conectorEhSofia: o.conectorEhSofia });
+          guardadas!.set(c.id, { sig: c.sig, desde });
+          return desde;
+        })
+        .finally(() => { if (emAndamento.get(chave) === p) emAndamento.delete(chave); });
+      emAndamento.set(chave, p);
+    }
+    return p;
+  };
   const operario = async () => {
     for (;;) {
       const c = doPedido[i++];
       if (!c) return;
       try {
-        const desde = desdeDaEspera(await o.ler(c.id), { esperandoHumano: c.esperandoHumano, robos: o.robos, conectorEhSofia: o.conectorEhSofia });
-        guardadas!.set(c.id, { sig: c.sig, desde });
-        resultado.set(c.id, desde);
+        resultado.set(c.id, await lerUma(c));
       } catch {
         parcial = true; // não guarda: a próxima leitura tenta de novo
       }
@@ -141,8 +176,8 @@ export async function esperandoNaConta(conta: number, conversas: readonly any[],
   const itens: EsperaDaConversa[] = [];
   for (const c of cands) {
     if (!resultado.has(c.id)) {
-      // sem leitura ainda: errar para o lado de MOSTRAR, contando do último movimento da conversa
-      if (jaEstaEsperando(c.atividade * 1000, c.sofiaAtendendo, o.agoraMs)) itens.push({ id: c.id, desde: c.atividade * 1000 });
+      // sem leitura ainda: errar para o lado de MOSTRAR, contando do último movimento da conversa, mas SÓ se a última mensagem é do paciente (robô, disparo e nota não são pedido de ninguém)
+      if (c.ultimaDoPaciente && jaEstaEsperando(c.atividade * 1000, c.sofiaAtendendo, o.agoraMs)) itens.push({ id: c.id, desde: c.atividade * 1000 });
       continue;
     }
     const desde = resultado.get(c.id) ?? null;
