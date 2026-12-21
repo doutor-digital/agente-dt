@@ -265,6 +265,7 @@ export function kapsoReal(chave: string, buscar: typeof fetch = fetch): PortaDoK
           if (!depois) break;
         }
       } catch (err) {
+        m.clear(); // lista pela metade (uma página seguinte falhou) é pior que nenhuma: quem lê "o número não está na lista" tomaria o corte por prova
         logger.warn({ err: mascara(err) }, `${ID_VIGIA}: não consegui listar os números do Kapso`);
       }
       return m;

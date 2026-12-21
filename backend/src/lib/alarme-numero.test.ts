@@ -488,6 +488,12 @@ test('Kapso: a lista de números é lida por CURSOR (todas as páginas) e o cicl
   }) as unknown as typeof fetch;
   const m = await V.kapsoReal('chave-do-kapso-1234567', f).numeros();
   assert.deepEqual([...m.keys()], ['a', 'b']);
+  // a página seguinte falha: lista pela metade não vale (vazia = «não leu», e o alarme não conclui que o número sumiu)
+  const quebrada = (async (url: string) => {
+    const after = new URL(url).searchParams.get('after') ?? '';
+    return after ? ({ ok: false, status: 502, json: async () => ({}) } as Response) : ({ ok: true, status: 200, json: async () => paginas[''] } as Response);
+  }) as unknown as typeof fetch;
+  assert.equal((await V.kapsoReal('chave-do-kapso-1234567', quebrada).numeros()).size, 0);
   const P = await import('./alarme-numero-pulso.js');
   P.esquecerOsPulsos();
   const mm = mundo({});
