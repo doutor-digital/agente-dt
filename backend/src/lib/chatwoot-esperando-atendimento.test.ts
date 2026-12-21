@@ -11,7 +11,7 @@ process.env.OPENAI_API_KEY ??= 'sk-teste-1234567890';
 process.env.DATABASE_URL ??= 'postgresql://u:p@localhost:5432/x';
 process.env.SESSION_JWT_SECRET ??= 'abcdefghijklmnopqrstuvwxyz0123456789ABCD';
 
-const { candidatas, desdeDaEspera, jaEstaEsperando, esperandoNaConta, _esquecerEsperas, MAX_LEITURAS_POR_PEDIDO, JANELA_DA_ESPERA_DIAS } = await import('./chatwoot-esperando-atendimento.js');
+const { precisaDaPaginaAnterior, candidatas, desdeDaEspera, jaEstaEsperando, esperandoNaConta, _esquecerEsperas, MAX_LEITURAS_POR_PEDIDO, JANELA_DA_ESPERA_DIAS } = await import('./chatwoot-esperando-atendimento.js');
 
 const AGORA = Date.UTC(2026, 11, 21, 15, 0, 0);
 const seg = (minAtras: number) => Math.floor(AGORA / 1000) - minAtras * 60;
@@ -63,6 +63,8 @@ test('candidatas: abertas, com movimento na semana, sem grupo nem contato intern
   ];
   const c = candidatas(lista as never, { agoraMs: AGORA, robos: ROBOS, conectorEhSofia: false });
   assert.deepEqual(c.map((x) => x.id), [1, 2, 3, 10, 11]);
+  // contato interno marcado no ATRIBUTO do contato (sem a etiqueta) também fica fora, como na porta da Sofia (chatwoot-porta.ts)
+  assert.deepEqual(candidatas([conv(30, { meta: { sender: { identifier: '5511999990000', custom_attributes: { interno: 'sim' } } } }), conv(31, { meta: { sender: { identifier: '5511999990001', custom_attributes: { interno: 'nao' } } } })] as never, { agoraMs: AGORA, robos: ROBOS, conectorEhSofia: false }).map((x) => x.id), [31]);
   assert.equal(c.find((x) => x.id === 11)!.esperandoHumano, true); assert.equal(c.find((x) => x.id === 11)!.sofiaAtendendo, true);
   // com a Sofia falando pelo conector, a fala dele não faz da conversa uma candidata
   assert.deepEqual(candidatas([conv(20, { last_non_activity_message: msg(1, 30, { sender: { type: 'user', id: 2 }, content: 'Oi!' }) })] as never, { agoraMs: AGORA, robos: ROBOS, conectorEhSofia: true }), []);
@@ -128,4 +130,98 @@ test('esperandoNaConta: com a etiqueta sofia-atendendo só entra depois de 10 mi
   const muitas = Array.from({ length: 260 }, (_, i) => conv(1000 + i, { last_activity_at: seg(60), last_non_activity_message: msg(0, 60) }));
   const m = await esperandoNaConta(1, muitas as never, { agoraMs: AGORA, robos: ROBOS, conectorEhSofia: false, ler: async () => [msg(0, 60)] });
   assert.equal(m.itens.length, 200);
+});
+
+test('esperandoNaConta: pedidos SIMULTÂNEOS dividem a leitura em andamento — 5 abas frias sobre 47 candidatas leem 47 vezes, não 235', async () => {
+  _esquecerEsperas();
+  const conversas = Array.from({ length: 47 }, (_, i) => conv(500 + i, { last_activity_at: seg(60), last_non_activity_message: msg(0, 60) }));
+  const lidas = new Map<number, number>(); let soltar!: () => void; const portao = new Promise<void>((r) => { soltar = r; });
+  const ler = async (id: number) => { lidas.set(id, (lidas.get(id) ?? 0) + 1); await portao; return [msg(0, 60)]; };
+  const pedidos = Array.from({ length: 5 }, () => esperandoNaConta(4, conversas as never, { agoraMs: AGORA, robos: ROBOS, conectorEhSofia: false, ler }));
+  await new Promise((r) => setTimeout(r, 20)); // todos os 5 já pediram e as leituras estão em andamento
+  soltar();
+  const rs = await Promise.all(pedidos);
+  assert.equal([...lidas.values()].reduce((t, n) => t + n, 0), 47, 'uma leitura por conversa, não uma por aba');
+  assert.ok([...lidas.values()].every((n) => n === 1));
+  for (const r of rs) { assert.equal(r.itens.length, 47); assert.equal(r.parcial, false); }
+});
+
+test('esperandoNaConta: a leitura em andamento que FALHA não fica presa — as abas que a dividiam entram provisórias e a seguinte lê de novo', async () => {
+  _esquecerEsperas();
+  const conversas = [conv(1, { last_activity_at: seg(60), last_non_activity_message: msg(0, 60) })];
+  let n = 0; let falha = true;
+  const ler = async () => { n++; await new Promise((r) => setTimeout(r, 10)); if (falha) throw new Error('rede'); return [msg(1, 10)]; };
+  const base = { agoraMs: AGORA, robos: ROBOS, conectorEhSofia: false, ler };
+  const [a, b] = await Promise.all([esperandoNaConta(1, conversas as never, base), esperandoNaConta(1, conversas as never, base)]);
+  assert.equal(n, 1); assert.equal(a.parcial, true); assert.equal(b.parcial, true);
+  falha = false;
+  const c = await esperandoNaConta(1, conversas as never, base);
+  assert.equal(n, 2, 'a promessa que falhou saiu do mapa'); assert.deepEqual(c.itens, []);
+});
+
+test('esperandoNaConta: sem leitura (falhou ou passou do teto) só entra provisória a conversa cuja ÚLTIMA mensagem é do paciente — robô, disparo e nota não (a nossa mensagem de espera conta como do paciente: ele estava esperando)', async () => {
+  _esquecerEsperas();
+  const conversas = [
+    conv(1, { last_activity_at: seg(60), last_non_activity_message: msg(0, 60) }), // paciente
+    conv(2, { last_activity_at: seg(60), last_non_activity_message: msg(1, 60, { sender: { type: 'user', id: 2 }, content: 'Lembrete', content_attributes: { regua: true } }) }), // régua/disparo
+    conv(3, { last_activity_at: seg(60), last_non_activity_message: msg(3, 60) }), // template do robô
+    conv(4, { last_activity_at: seg(60), last_non_activity_message: notaDaDemora(60) }), // nota
+    conv(5, { last_activity_at: seg(60), last_non_activity_message: aviso(60) }), // a nossa mensagem de espera: só sai com o paciente esperando e some se a equipe responde depois
+    conv(6, { last_activity_at: seg(60), last_non_activity_message: undefined }), // sem informação
+  ];
+  const r = await esperandoNaConta(1, conversas as never, { agoraMs: AGORA, robos: ROBOS, conectorEhSofia: false, ler: async () => { throw new Error('rede'); } });
+  assert.deepEqual(r.itens.map((x) => x.id).sort((a, b) => a - b), [1, 5]); assert.equal(r.parcial, true);
+  // e o mesmo vale para o que passou do teto de leituras
+  _esquecerEsperas();
+  const muitas = Array.from({ length: MAX_LEITURAS_POR_PEDIDO + 5 }, (_, i) => conv(100 + i, { last_activity_at: seg(60), last_non_activity_message: i % 2 ? msg(0, 60) : notaDaDemora(60) }));
+  const t = await esperandoNaConta(1, muitas as never, { agoraMs: AGORA, robos: ROBOS, conectorEhSofia: false, ler: async () => [msg(1, 10)] });
+  assert.equal(t.parcial, true); assert.equal(t.itens.length, 2, 'das 5 sem leitura (ids 250..254 pela ordem), só as do paciente');
+});
+
+test('precisaDaPaginaAnterior: só quando a página veio cheia e NENHUMA mensagem dela é resposta da equipe/Sofia ou passagem (robô e paciente não encerram a espera)', () => {
+  const doPaciente = Array.from({ length: 20 }, (_, i) => msg(0, 100 - i));
+  assert.equal(precisaDaPaginaAnterior(doPaciente, o), true, 'cheia, só paciente: o paciente pode ter começado antes');
+  assert.equal(precisaDaPaginaAnterior([...doPaciente.slice(0, 18), msg(3, 50), msg(1, 40, { sender: { type: 'user', id: 2 }, content: 'Lembrete', content_attributes: { regua: true } })], o), true, 'robô e régua não encerram a espera: o começo dela pode estar na página anterior');
+  assert.equal(precisaDaPaginaAnterior(doPaciente.slice(0, 19), o), false, 'página não cheia = a conversa inteira');
+  assert.equal(precisaDaPaginaAnterior([...doPaciente.slice(0, 19), aviso(5)], o), true, 'o aviso de espera não é resposta');
+  assert.equal(precisaDaPaginaAnterior([msg(1, 200), ...doPaciente.slice(0, 19)], o), false, 'tem resposta de gente na página');
+  assert.equal(precisaDaPaginaAnterior([msg(1, 200, { sender: { type: 'agent_bot', id: 1 } }), ...doPaciente.slice(0, 19)], o), false, 'a Sofia respondeu: o piso');
+  assert.equal(precisaDaPaginaAnterior([passagem(200), ...doPaciente.slice(0, 19)], o), false, 'a passagem da Sofia abre a espera');
+});
+
+test('esperandoNaConta: a leitura guardada vale só para QUEM é robô: o /profile que falhou (só o 2) e voltou (2 e 22) refaz a leitura em vez de prender a conclusão errada', async () => {
+  _esquecerEsperas();
+  let leituras = 0;
+  const doConector = msg(1, 30, { sender: { type: 'user', id: 22 }, content: 'Mensagem automática' });
+  const m60 = msg(0, 60); const m20 = msg(0, 20);
+  const c = [conv(1, { last_activity_at: seg(20), last_non_activity_message: m20 })];
+  const ler = async () => { leituras++; return [m60, doConector, m20]; };
+  const sem = await esperandoNaConta(4, c as never, { agoraMs: AGORA, robos: new Set([2]), conectorEhSofia: false, ler });
+  assert.deepEqual(sem.itens.map((x) => x.desde), [seg(20) * 1000], 'sem saber quem é o conector, a fala dele conta como gente: a espera abre na 2ª mensagem do paciente');
+  const com = await esperandoNaConta(4, c as never, { agoraMs: AGORA, robos: new Set([2, 22]), conectorEhSofia: false, ler });
+  assert.equal(leituras, 2, 'o conjunto de robôs mudou: relê');
+  assert.deepEqual(com.itens.map((x) => x.desde), [seg(60) * 1000], 'o conector é robô: o paciente espera desde a 1ª mensagem');
+});
+
+test('esperandoNaConta: passado o PRAZO o pedido responde com o que já leu (parcial) sem esperar a fila do freio; a leitura segue em segundo plano e o pedido seguinte a encontra guardada', async () => {
+  _esquecerEsperas();
+  let leituras = 0;
+  const conversas = [conv(1, { last_activity_at: seg(60), last_non_activity_message: msg(0, 60) }), conv(2, { last_activity_at: seg(60), last_non_activity_message: msg(0, 60) })];
+  let soltar!: () => void; const fila = new Promise<void>((r) => { soltar = r; });
+  const ler = async (id: number) => { leituras++; if (id === 2) await fila; return [msg(1, 10)]; }; // a 2 fica na fila do freio até eu soltar
+  const a = await esperandoNaConta(1, conversas as never, { agoraMs: AGORA, robos: ROBOS, conectorEhSofia: false, ler, prazoMs: 30 }); // sem o prazo isto nunca voltaria
+  assert.equal(a.parcial, true);
+  assert.deepEqual(a.itens.map((x) => x.id), [2], 'a 1 foi lida (a equipe respondeu); a 2 entra provisória (o paciente falou por último)');
+  soltar(); await new Promise((r) => setTimeout(r, 20)); // a leitura em andamento termina e se guarda
+  const b = await esperandoNaConta(1, conversas as never, { agoraMs: AGORA, robos: ROBOS, conectorEhSofia: false, ler, prazoMs: 30 });
+  assert.equal(leituras, 2, 'a leitura que estava em andamento terminou e foi guardada: nada lido de novo');
+  assert.equal(b.parcial, false); assert.deepEqual(b.itens, []);
+});
+
+test('esperandoNaConta: com a NOSSA mensagem de espera por último e a leitura falhando, a conversa já entra (a espera é mais velha que o aviso), sem esperar o aviso completar 5 min', async () => {
+  _esquecerEsperas();
+  const recente = [conv(1, { last_activity_at: seg(1), last_non_activity_message: aviso(1) })];
+  const r = await esperandoNaConta(1, recente as never, { agoraMs: AGORA, robos: ROBOS, conectorEhSofia: false, ler: async () => { throw new Error('rede'); } });
+  assert.deepEqual(r.itens.map((x) => x.id), [1]); assert.equal(r.parcial, true);
+  assert.equal(r.itens[0]!.desde, seg(1) * 1000 - 5 * 60_000, 'conta desde 5 min antes do aviso (o mínimo da demora), não desde o aviso');
 });

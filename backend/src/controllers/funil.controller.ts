@@ -75,8 +75,9 @@ import { configDaUnidade, dominiosDasClinicas, unidadeDaCaixaDePaciente } from '
 import { estadoDaAutomacao } from '../lib/automacoes-estado.js';
 import { ID_IA } from '../lib/chatwoot-ia.js';
 import { tokenDoRobo } from '../lib/chatwoot-sofia-bot.js';
-import { esperandoNaConta } from '../lib/chatwoot-esperando-atendimento.js';
-import { conectoresDoRotulo, rotuloRoboJs } from '../lib/chatwoot-rotulo-robo.js';
+import { esperandoNaConta, precisaDaPaginaAnterior } from '../lib/chatwoot-esperando-atendimento.js';
+import { robosDaContaDaRegua } from '../lib/chatwoot-regua-worker.js';
+import { rotuloRoboJs } from '../lib/chatwoot-rotulo-robo.js';
 import { dataSemFusoJs } from '../lib/chatwoot-data-sem-fuso.js';
 import { cartaoEnxutoJs } from '../lib/chatwoot-cartao-enxuto.js';
 import { modeloPreenchidoJs } from '../lib/chatwoot-modelo-preenchido-ui.js';
@@ -247,7 +248,7 @@ function invalidarConta(conta: number): void {
 }
 
 /** Chama o Chatwoot com o login da pessoa (menu/aba) ou, só no link avulso do João, com o token da conta. Escrever invalida a leitura guardada da conta. */
-function cw(a: Acesso, metodo: 'GET' | 'POST' | 'PATCH' | 'DELETE', caminho: string, o: { corpo?: unknown; query?: Record<string, string> } = {}) {
+function cw(a: Acesso, metodo: 'GET' | 'POST' | 'PATCH' | 'DELETE', caminho: string, o: { corpo?: unknown; query?: Record<string, string>; baixa?: boolean } = {}) {
   const p = chamar(a.c, metodo, caminho, { ...o, sessao: a.sessao, origem: 'funil' });
   if (metodo === 'GET') return p;
   // invalida antes (quem já estava lendo não guarda o que veio) e depois (o Chatwoot já aplicou a escrita: a próxima leitura vê o novo)
@@ -403,19 +404,30 @@ export async function funilEsperandoHandler(req: Request, res: Response): Promis
   res.set('Cache-Control', 'private, max-age=20');
   try {
     const conta = a.c.conta!.conta;
-    const paginas = await paginasDasCaixas(a, Number.NaN);
-    const conversas = conversasDasPaginas(paginas);
+    const lidas = await lerCaixas(a, Number.NaN, MAX_PAGINAS, false, 1, 'fora');
+    const conversas = conversasDasPaginas(lidas.paginas);
+    // quem é robô: a MESMA fonte do alerta de demora (o usuário 2 + o dono do token DESTA conta, `/api/v1/profile`), não uma lista fixa: o «Conector · Instituto Trauma» da conta 4 não é gente
+    const robos = await robosDaContaDaRegua(a.c);
+    // leitura de FUNDO (`baixa`: passa pelo freio do Chatwoot, que é um processo só) e até as mesmas 40 mensagens da demora (a página anterior só quando a mais nova veio cheia e sem nenhuma resposta nossa)
+    const conectorEhSofia = conectorEhSofiaNaConta(conta);
+    const pagina = async (id: number, antes?: number): Promise<any[]> => {
+      const m = (await cw(a, 'GET', `conversations/${id}/messages`, { query: antes ? { before: String(antes) } : {}, baixa: true })) as { payload?: unknown[] } | null;
+      return Array.isArray(m?.payload) ? m.payload : [];
+    };
     const r = await esperandoNaConta(conta, conversas, {
       agoraMs: Date.now(),
-      robos: new Set(conectoresDoRotulo()),
-      conectorEhSofia: conectorEhSofiaNaConta(conta),
+      robos,
+      conectorEhSofia,
       ler: async (id) => {
-        const m = (await cw(a, 'GET', `conversations/${id}/messages`)) as { payload?: unknown[] } | null;
-        return Array.isArray(m?.payload) ? m.payload : [];
+        const nova = await pagina(id);
+        // a página mais antiga: o menor id (o Chatwoot a devolve em ordem crescente, mas o cursor não depende disso)
+        const primeiro = Math.min(...nova.map((m) => Number((m as { id?: unknown })?.id)).filter((n) => Number.isInteger(n) && n > 0), Infinity);
+        if (!precisaDaPaginaAnterior(nova, { robos, conectorEhSofia }) || !Number.isFinite(primeiro)) return nova;
+        return [...(await pagina(id, primeiro)), ...nova];
       },
     });
     // o `id` que a API de conversas do Chatwoot devolve (e que vai na URL e no filtro `display_id`) JÁ É o número da conversa na conta (display_id); o id interno do banco nunca aparece na API (conferido em produção: 3077 = display_id, id interno 4038)
-    res.json({ conta, itens: r.itens.map((x) => ({ id: x.id, desde: x.desde })), parcial: r.parcial, lidoEm: new Date().toISOString() });
+    res.json({ conta, itens: r.itens.map((x) => ({ id: x.id, desde: x.desde })), parcial: r.parcial || lidas.cortou, lidoEm: new Date().toISOString() });
   } catch (e) {
     falhou(res, e, 'esperando');
   }
