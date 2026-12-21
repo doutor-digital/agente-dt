@@ -29,3 +29,22 @@ test('grupoDaDemora: entrada que existe mas não vale (telefone, JSON quebrado, 
   assert.equal(grupoDaDemora('uni-a', { CRM_DEMORA_GRUPOS: 'uni-a=111@g.us' }), null, 'não é JSON');
   assert.equal(grupoDaDemora('uni-a', { CRM_DEMORA_GRUPOS: '["uni-a"]' }), null);
 });
+
+test('a clínica de demonstração fica DESLIGADA (não «seco») na demora, na demora da equipe e na menção — com o nome antigo E depois de a persona renomeá-la', async () => {
+  const U = await import('../chatwoot-unidades.js');
+  const { modoDaDemora, modoDaDemoraEquipe, modoDaMencao } = await import('./gerente.js');
+  const base = { contaId: 2, subdominio: 'demo', prefixoModelos: 'demo_', usuarioCelularId: null, gerenteId: null, metaAgendamentosDia: null, kapsoPhoneNumberId: null, wabaId: null, envSufixo: 'DEMO', caixas: [{ id: 6, tipo: 'evolution' as const, instanciaEvolution: 'demo-hortolandia' }] };
+  const dados = { nome: 'x', cidade: 'x', endereco: 'x', mapa: 'https://x.exemplo' };
+  U.aplicarConfigs([U.SEMENTE_PARAUAPEBAS, { ...base, slug: 'demo-hortolandia', dadosModelos: { ...dados, demo: true } }, { ...base, slug: 'outra-conta-2', contaId: 9, prefixoModelos: 'outr_', caixas: [{ id: 99, tipo: 'cloud' as const }], dadosModelos: dados }]);
+  try {
+    const env = { CHATWOOT_DEMORA_SLUGS: '*', CHATWOOT_DEMORA_EQUIPE_SLUGS: '*', CHATWOOT_AVISO_MENCAO_SLUGS: '*' };
+    for (const slug of ['clinica-demonstracao', 'demo-hortolandia']) {
+      assert.equal(modoDaDemora(slug, env), 'desligado', slug);
+      assert.equal(modoDaDemoraEquipe(slug, env), 'desligado', slug);
+      assert.equal(modoDaMencao(slug, env), 'desligado', slug);
+    }
+    assert.equal(modoDaDemora('outra-conta-2', env), 'ligado', 'unidade de verdade não é afetada');
+  } finally {
+    U.aplicarConfigs([U.SEMENTE_PARAUAPEBAS]);
+  }
+});
