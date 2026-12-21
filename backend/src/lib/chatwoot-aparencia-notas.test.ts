@@ -244,14 +244,38 @@ test('NOTAS leitura: a linha única «🖼️ Imagem lida: começo… ›» cort
   assert.equal(L.linhaDaLeitura(null), '🖼️ Imagem lida ›');
 });
 
-test('NOTAS leitura do anúncio: só a mensagem do PACIENTE com endereço fb.me/facebook.com é a miniatura do anúncio; foto comum, texto sem link e mensagem nossa não', () => {
-  assert.equal(L.mensagemDeAnuncio({ message_type: 0, content: 'Olá! Tenho interesse. https://fb.me/abc123' }), true);
-  assert.equal(L.mensagemDeAnuncio({ message_type: 0, content: 'https://www.facebook.com/ads/xyz' }), true);
-  assert.equal(L.mensagemDeAnuncio({ message_type: 0, content: 'veja (https://fb.me/x)' }), true);
-  assert.equal(L.mensagemDeAnuncio({ message_type: 0, content: 'Segue o exame que fiz semana passada' }), false, 'foto comum do paciente continua lida');
-  assert.equal(L.mensagemDeAnuncio({ message_type: 0, content: 'https://meu-site.com/fb.me/x' }), false); assert.equal(L.mensagemDeAnuncio({ message_type: 0, content: 'https://faceb00k.com/x' }), false);
-  assert.equal(L.mensagemDeAnuncio({ message_type: 1, content: 'https://fb.me/abc123' }), false, 'mensagem da equipe não');
+const TEXTO_ANUNCIO = 'Olá! Tenho interesse.\n\n\n**Hérnia de disco tem tratamento**\nSaiba mais\nhttps://fb.me/abc123';
+const CLIQUE = { message_type: 0, content: TEXTO_ANUNCIO, attachments: [{ file_type: 'image' }] };
+test('NOTAS leitura do anúncio: só o FORMATO do clique (paciente, 1 imagem, **título**, endereço sozinho na última linha) é a miniatura do anúncio; foto comum com link na legenda, PDF, 2 anexos e mensagem nossa não', () => {
+  assert.equal(L.mensagemDeAnuncio(CLIQUE), true, 'o clique real no anúncio continua escondido');
+  assert.equal(L.mensagemDeAnuncio({ ...CLIQUE, content: TEXTO_ANUNCIO.replace('https://fb.me/abc123', 'https://www.facebook.com/ads/xyz') }), true);
+  assert.equal(L.mensagemDeAnuncio({ ...CLIQUE, content: TEXTO_ANUNCIO + '\n' }), true, 'quebra de linha no fim');
+  // foto de exame com link do Facebook na legenda: o servidor LÊ e grava a nota, então a nota fica visível
+  assert.equal(L.mensagemDeAnuncio({ message_type: 0, content: 'Segue meu exame, vi vocês aqui https://www.facebook.com/drhernia/posts/123', attachments: [{ file_type: 'image' }] }), false);
+  assert.equal(L.mensagemDeAnuncio({ message_type: 0, content: 'Segue meu exame\nhttps://www.facebook.com/drhernia/posts/123', attachments: [{ file_type: 'image' }] }), false, 'link sozinho na última linha, mas sem **título**');
+  assert.equal(L.mensagemDeAnuncio({ message_type: 0, content: 'laudo https://fb.me/abc', attachments: [{ file_type: 'file' }] }), false, 'PDF com link');
+  assert.equal(L.mensagemDeAnuncio({ ...CLIQUE, attachments: [{ file_type: 'file' }] }), false, 'o anexo não é imagem');
+  assert.equal(L.mensagemDeAnuncio({ ...CLIQUE, attachments: [{ file_type: 'image' }, { file_type: 'image' }] }), false, '2 anexos');
+  assert.equal(L.mensagemDeAnuncio({ ...CLIQUE, attachments: [] }), false); assert.equal(L.mensagemDeAnuncio({ ...CLIQUE, attachments: undefined }), false);
+  assert.equal(L.mensagemDeAnuncio({ ...CLIQUE, content: TEXTO_ANUNCIO.replace('https://fb.me/abc123', 'http://fb.me/abc123') }), false, 'http puro não vale');
+  assert.equal(L.mensagemDeAnuncio({ ...CLIQUE, content: TEXTO_ANUNCIO.replace('https://fb.me/abc123', 'https://meu-site.com/fb.me/x') }), false);
+  assert.equal(L.mensagemDeAnuncio({ ...CLIQUE, content: TEXTO_ANUNCIO.replace('https://fb.me/abc123', 'veja https://fb.me/abc123') }), false, 'palavras na mesma linha do endereço');
+  assert.equal(L.mensagemDeAnuncio({ ...CLIQUE, message_type: 1 }), false, 'mensagem da equipe não');
   assert.equal(L.mensagemDeAnuncio(null), false); assert.equal(L.mensagemDeAnuncio({ message_type: 0 }), false);
+});
+
+test('NOTAS leitura do anúncio: a tela e o SERVIDOR (ehMiniaturaDeAnuncio, #859) dão a MESMA resposta nos mesmos casos — o que o servidor lê a tela mostra, o que ele pula a tela esconde', async () => {
+  const { ehMiniaturaDeAnuncio } = await import('./chatwoot-leitura-de-anexo.js');
+  const casos: Array<Record<string, unknown>> = [
+    CLIQUE, { ...CLIQUE, content: TEXTO_ANUNCIO + '\n' },
+    { message_type: 0, content: 'Segue meu exame, vi vocês aqui https://www.facebook.com/drhernia/posts/123', attachments: [{ file_type: 'image' }] },
+    { message_type: 0, content: 'laudo https://fb.me/abc', attachments: [{ file_type: 'file' }] },
+    { message_type: 0, content: 'Segue meu exame\nhttps://fb.me/x', attachments: [{ file_type: 'image' }] },
+    { ...CLIQUE, attachments: [{ file_type: 'image' }, { file_type: 'image' }] }, { ...CLIQUE, attachments: [] }, { ...CLIQUE, message_type: 1 },
+    { ...CLIQUE, content: TEXTO_ANUNCIO.replace('https://fb.me/abc123', 'http://fb.me/abc123') }, { ...CLIQUE, content: 'oi' }, { message_type: 0, content: 'x' },
+  ];
+  for (const c of casos) assert.equal(L.mensagemDeAnuncio(c), ehMiniaturaDeAnuncio(c), JSON.stringify(c));
+  assert.ok(LOGICA_NOTAS_JS.includes('/^https:\\/\\/([a-z0-9-]+\\.)*(fb\\.me|facebook\\.com)(\\/|$)/i.test(ultima)'), 'o endereço é o MESMO texto de chatwoot-endereco-de-anuncio.ts');
 });
 
 test('NOTAS leitura CSS: a nota de leitura é uma linha (sem selo, sem rodapé, sem o texto), a da miniatura do anúncio some, tudo no escopo', () => {
@@ -288,7 +312,7 @@ function cenaLeitura(msgs: Array<Record<string, unknown>>, notas: Array<{ id: nu
 
 test('NOTAS leitura DOM: a leitura da foto do paciente vira UMA linha (nó nosso, textContent); a da miniatura do anúncio fica oculta; não duplica ao repetir; nota comum é deixada em paz', () => {
   const msgs = [
-    { id: 10, message_type: 0, content: 'Olá! Tenho interesse. https://fb.me/abc' }, { id: 11, message_type: 1, private: true, content_attributes: { dd_leitura_de: 10, dd_leitura_n: 0 } },
+    { id: 10, ...CLIQUE }, { id: 11, message_type: 1, private: true, content_attributes: { dd_leitura_de: 10, dd_leitura_n: 0 } },
     { id: 12, message_type: 0, content: 'Segue o exame' }, { id: 13, message_type: 1, private: true, content_attributes: { dd_leitura_de: 12, dd_leitura_n: 0 } }, { id: 14, message_type: 1, private: true, content_attributes: {} },
   ];
   const c = cenaLeitura(msgs, [
@@ -322,7 +346,7 @@ test('NOTAS leitura DOM: o contêiner reaproveitado pelo Vue para uma nota COMUM
 });
 
 test('NOTAS leitura DOM: contêiner ESCONDIDO (leitura da miniatura do anúncio) que o Vue reaproveita para uma mensagem comum (sem balão âmbar) volta a aparecer — a mensagem do paciente nunca some', () => {
-  const msgs = [{ id: 10, message_type: 0, content: 'Olá! Tenho interesse. https://fb.me/abc' }, { id: 11, message_type: 1, private: true, content_attributes: { dd_leitura_de: 10, dd_leitura_n: 0 } }];
+  const msgs = [{ id: 10, ...CLIQUE }, { id: 11, message_type: 1, private: true, content_attributes: { dd_leitura_de: 10, dd_leitura_n: 0 } }];
   const c = cenaLeitura(msgs, [{ id: 11, texto: '🖼️ Leitura da imagem:\n«Não é possível extrair informações relevantes da imagem.»' }]);
   c.ler(); const n = c.itens[0]!;
   assert.equal(n.cont.hasAttribute('data-dd-nt-oculta'), true, 'pré: a leitura do anúncio some');

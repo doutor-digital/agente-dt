@@ -175,10 +175,16 @@ export const LOGICA_NOTAS_JS = String.raw`
     if (c.length > lim) { var corte = c.slice(0, lim), esp = corte.lastIndexOf(' '); c = (esp > lim * 0.5 ? corte.slice(0, esp) : corte).replace(/[\s.,;:!?-]+$/, '') + '…'; }
     return rot + ': ' + c + ' ›';
   }
-  // a mensagem do paciente que a leitura leu é a MINIATURA DO ANÚNCIO? (clique no anúncio: a 1ª mensagem traz o endereço fb.me/facebook.com e a foto do anúncio)
+  // a mensagem do paciente que a leitura leu é a MINIATURA DO ANÚNCIO? A MESMA regra do servidor (ehMiniaturaDeAnuncio, chatwoot-leitura-de-anexo.ts): o servidor só deixa de ler a foto nesse formato, então a tela só esconde a nota nele
+  // (senão a nota de uma foto de exame que o servidor LEU sumiria da tela). Valem ao mesmo tempo: mensagem do paciente; UM anexo só, imagem; a ÚLTIMA linha é o endereço do anúncio, sozinha; antes dela há o título em negrito (**título**)
   function mensagemDeAnuncio(m){
     if (!m || m.message_type !== 0) return false;
-    return /(^|[\s(])https?:\/\/(?:fb\.me|fb\.com|(?:[a-z0-9-]+\.)*facebook\.com)\//i.test(String(m.content == null ? '' : m.content));
+    var anexos = Array.isArray(m.attachments) ? m.attachments : [];
+    if (anexos.length !== 1 || !anexos[0] || anexos[0].file_type !== 'image') return false;
+    if (typeof m.content !== 'string') return false;
+    var linhas = m.content.replace(/\s+$/, '').split(/\r?\n/), ultima = String(linhas[linhas.length - 1] == null ? '' : linhas[linhas.length - 1]).replace(/^\s+|\s+$/g, '');
+    if (!/^\S+$/.test(ultima) || !/^${ENDERECO_DE_ANUNCIO_FONTE}/i.test(ultima)) return false;
+    return linhas.slice(0, -1).some(function(l){ return /^\s*\*\*[^*\n]+\*\*\s*$/.test(l); });
   }
   function passouDeTres(rolagem, altura){ return Number(rolagem) > Number(altura) + 2; }
   function cliqueAbreNota(emInterativo, temSelecao){ return !emInterativo && !temSelecao; }
