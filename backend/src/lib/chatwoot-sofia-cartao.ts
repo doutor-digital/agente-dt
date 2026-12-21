@@ -13,7 +13,7 @@
  *     (b) Cidade/idade no contato ficam escondidas da atendente no «modo WhatsApp» (contas 1 e 2): agora também vão ao cartão da conversa (`ESPELHO_NO_CARTAO`).
  *     (c) O Haiku da frente respondia sem chamar a ferramenta em 2 de 5 conversas em que o paciente contou a dor (3113, 3128): a orientação pede a chamada na mesma volta.
      (d) 21/12 (decisão do João, «só a cidade»): 0 de 20 pacientes diziam a cidade sozinhos, então a Sofia a PERGUNTA, uma vez e de forma natural (`ORIENTACAO_DA_CIDADE`); a idade segue só se o paciente contar.
-         O contato que já tem cidade/idade a passa ao cartão da conversa no começo da rodada (`espelharDoContatoNaConversa`: o paciente que volta), e «daqui mesmo» à pergunta que citou a cidade vale como lastro (`cidadeTemLastroNasFalas`: única lista de palavras desta peça, fechada e com a regra da casa — se for reprovada 2 vezes, apagar e perguntar «De qual cidade você é?»).
+         O contato que já tem cidade/idade a passa ao cartão da conversa no começo da rodada (`espelharDoContatoNaConversa`: o paciente que volta). A cidade só é gravada se o PACIENTE a escreveu: o lastro por «daqui mesmo» foi reprovado 2 vezes no #850 e APAGADO; a pergunta é «De qual cidade você é?».
  *
  * Esta é a ÚNICA fonte dos critérios. Nada aqui reconhece fala do paciente por lista de palavras: os sinais são ESTRUTURAIS (agenda, ferramentas chamadas, etapa, quantas vezes ele escreveu)
  * e o julgamento de linguagem é do modelo, por ferramenta. O que o modelo traz é conferido contra o que o paciente escreveu (`nomeTemLastroNasFalas`: não reconhece, só impede invenção).
@@ -24,7 +24,7 @@ import { z } from 'zod';
 import { DynamicStructuredTool } from '@langchain/core/tools';
 import { logger } from './logger.js';
 import { texto, type PortaDoChatwoot } from './chatwoot-porta.js';
-import { cidadeTemLastroNasFalas, nomeParaGravar, nomeTemLastroNasFalas, normalizarNome, numeroTemLastroNasFalas, queixaTemLastroNasFalas } from './chatwoot-nome-formato.js';
+import { nomeParaGravar, nomeTemLastroNasFalas, normalizarNome, numeroTemLastroNasFalas, queixaTemLastroNasFalas } from './chatwoot-nome-formato.js';
 import { NOTA_DO_NOME_DE_OUTRA_PESSOA, nomeProvisorio, podeGravarONome, anotarGravacaoDoNome, LIMITE_DE_GRAVACOES, type ControleDoNome, NOTA_DO_NOME } from './chatwoot-nome-do-paciente.js';
 import { soODigitado } from './chatwoot-leitura-de-anexo.js';
 import type { Estado } from './automacoes-estado.js';
@@ -48,15 +48,16 @@ export const perguntaDaCidadeLigada = (env: NodeJS.ProcessEnv = process.env): bo
  * Ordem das regras da casa que ela respeita: preço depois da dor e valor primeiro na 2ª pergunta (`preco-depois-da-dor.ts`), uma pergunta por mensagem, sem lista, nada na 1ª mensagem.
  */
 export const ORIENTACAO_DA_CIDADE =
-  '- CIDADE (a ÚNICA exceção ao «sem perguntar só para preencher»; a idade segue só se ele contar): enquanto a cidade do paciente não estiver no cartão, no contexto nem na conversa, na PRIMEIRA vez que a conversa chegar a horário ou a endereço (ele pediu horário ou para marcar, ou é a hora de oferecê-lo) a sua mensagem é UMA pergunta de cidade, curta e natural, SEM horário nenhum (mesmo que ele peça para marcar): «Você é daqui de [cidade do endereço da clínica] mesmo ou de outra cidade?», nestas palavras (o sistema só confirma a cidade neste molde) (sem certeza de qual é a cidade da clínica, pergunte só «De qual cidade você é?»). Os horários vêm na mensagem seguinte, depois da resposta. Se ele pediu o valor, o valor vem primeiro, na mesma mensagem, e a pergunta da cidade a fecha. É a única pergunta da mensagem (nem «como posso te chamar» junto), nunca na 1ª mensagem e nunca em lista. Perguntou e ele não respondeu ou mudou de assunto: não repita. Se quem escreve é outra pessoa, pergunte onde o PACIENTE mora. Quando ele responder (mesmo só «daqui mesmo»: registre a cidade que você citou), chame registrar_dados_do_paciente (cidade) NA MESMA VOLTA; se for de fora, diga onde a clínica fica e pergunte se consegue vir.';
+  '- CIDADE (a ÚNICA exceção ao «sem perguntar só para preencher»; a idade segue só se ele contar): enquanto a cidade do paciente não estiver no cartão, no contexto nem na conversa, na PRIMEIRA vez que a conversa chegar a horário ou a endereço (ele pediu horário ou para marcar, ou é a hora de oferecê-lo) a sua mensagem é UMA pergunta de cidade, curta e natural, SEM horário nenhum (mesmo que ele peça para marcar), que termina em «De qual cidade você é?» (pode ter uma abertura natural antes, como «Pra eu ver o melhor jeito de te atender:»). Os horários vêm na mensagem seguinte, depois da resposta. Se ele pediu o valor, o valor vem primeiro, na mesma mensagem, e a pergunta da cidade a fecha. É a única pergunta da mensagem (nem «como posso te chamar» junto), nunca na 1ª mensagem e nunca em lista. Perguntou e ele não respondeu ou mudou de assunto: não repita. Se quem escreve é outra pessoa, pergunte onde o PACIENTE mora. Quando ele ESCREVER a cidade, chame registrar_dados_do_paciente (cidade) NA MESMA VOLTA (só a que ele escreveu: se disser só «daqui», não registre e siga a conversa); se for de fora, diga onde a clínica fica e pergunte se consegue vir.';
 
 /**
  * A cidade que o cartão (ou o contato) JÁ tem, dita ao modelo: sem isto o paciente que volta (cidade só no contato ou no cartão antigo) podia ser perguntado de novo, porque o prompt só dizia
  * «não pergunte» sem mostrar o valor. Entra como DADO entre aspas (uma linha, sem marcação, no máximo 60 caracteres), nunca como instrução.
  */
 export const CIDADE_JA_NO_CARTAO = (cidade: string): string => {
-  const v = cidade.replace(/[\u0000-\u001f\u007f#`<>«»]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
-  return v ? `- CIDADE DO PACIENTE: o cartão já traz «${v}». Não pergunte a cidade (a regra de perguntar não vale mais para este paciente).` : '';
+  // só nome de cidade (letras, espaço, hífen e apóstrofo, até 5 palavras): o valor vem do contato/cartão, que a equipe e o paciente preenchem — texto livre não entra no prompt
+  const v = cidade.replace(/\s+/g, ' ').trim();
+  return v.length <= 60 && v.split(' ').length <= 5 && /^[\p{L}][\p{L} '’-]*$/u.test(v) ? `- CIDADE DO PACIENTE: o cartão já traz «${v}». Não pergunte a cidade (a regra de perguntar não vale mais para este paciente).` : '';
 };
 
 // ── consulta de pé ─────────────────────────────────────────────────────────────────────────────────
@@ -224,7 +225,7 @@ const LIMITE_DA_QUEIXA = 140;
 /** A descrição da ferramenta: com a pergunta da cidade ligada, «não pergunte só para preencher» ganha a exceção (a mesma da linha CIDADE do preâmbulo); desligada, o texto é o de sempre. */
 const descricaoDaFerramentaDeDados = (base: string, cidadeSabida: boolean): string =>
   perguntaDaCidadeLigada() && !cidadeSabida
-    ? base.replace('não pergunte só para preencher.', 'a única pergunta que você faz para preencher o cartão é a da cidade (idade e queixa só se ele contar); se ele confirmou «daqui mesmo» a uma pergunta sua que citava a cidade, registre essa cidade.')
+    ? base.replace('não pergunte só para preencher.', 'a única pergunta que você faz para preencher o cartão é a da cidade (idade e queixa só se ele contar); registre só a cidade que ele escreveu.')
     : base;
 
 /**
@@ -288,8 +289,9 @@ export function ferramentasDoCartao(c: ContextoDasFerramentasDoCartao): DynamicS
       const falas = falasDigitadas();
       if (cidade !== undefined) {
         const v = limpa(cidade, 60);
-        // a cidade tem de estar nas palavras do paciente, ou ele confirmou «daqui mesmo» à pergunta da Sofia que a citou (não reconhece fala: só impede o modelo de inventar uma cidade)
-        if (v && cidadeTemLastroNasFalas(v, falas)) {
+        // a cidade tem de estar nas palavras do paciente (não reconhece fala: só impede o modelo de inventar uma cidade). «Daqui mesmo» NÃO vale: as falas da clínica chegam coladas (`juntarFalas`)
+        // e uma cidade citada em qualquer delas (lembrete, cutucada) seria gravada para sempre (`soSeVazio`). Só a cidade que o PACIENTE escreveu.
+        if (v && nomeTemLastroNasFalas(v, falas)) {
           doContato.cidade = v;
           gravar.push(`cidade ${v}`);
         } else recusas.push('cidade: o paciente não escreveu essa cidade');
