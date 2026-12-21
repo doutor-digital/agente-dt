@@ -102,6 +102,7 @@ import { startLigacaoWhatsappWorker, stopLigacaoWhatsappWorker } from './control
 import { startChatwootReguaWorker, stopChatwootReguaWorker } from './lib/chatwoot-regua-worker.js';
 import { startRevisaoDiariaWorker, stopRevisaoDiariaWorker } from './lib/revisao-diaria-worker.js';
 import { startVigiaDeCaixa, stopVigiaDeCaixa } from './lib/caixa-vigia.js';
+import { startAlarmeDeNumero, stopAlarmeDeNumero } from './lib/alarme-numero.js';
 import { startAgendadosSemPixWorker, stopAgendadosSemPixWorker } from './lib/agendados-sem-pix-worker.js';
 import { contaChatwootDoAmbiente, criarContextoChatwoot } from './mcp-remoto/chatwoot.js';
 import { startCrmTarefasWorker, stopCrmTarefasWorker } from './lib/crm-tarefas-worker.js';
@@ -396,6 +397,7 @@ async function main(): Promise<void> {
       startChatwootReguaWorker();
       startRevisaoDiariaWorker(); // sinais de erro + revisão das 7h: nasce desligada (CHATWOOT_SINAIS_SLUGS), só Parauapebas, só lê
       startVigiaDeCaixa(criarContextoChatwoot(contaChatwootDoAmbiente())); // vigia de caixa parada: nasce em seco (chave por unidade)
+      startAlarmeDeNumero(criarContextoChatwoot(contaChatwootDoAmbiente())); // alarme de número caído, 24 h: nasce DESLIGADO (chave por unidade)
       startAgendadosSemPixWorker(); // lista da manhã «agendados sem Pix» (chave por unidade; nasce em seco; sem PLUGGY_ITENS não faz nada)
       startCrmTarefasWorker();
       startCrmDemoraWorker();
@@ -452,6 +454,7 @@ async function main(): Promise<void> {
       stopChatwootReguaWorker();
       stopRevisaoDiariaWorker();
       stopVigiaDeCaixa();
+      stopAlarmeDeNumero();
       stopAgendadosSemPixWorker();
       stopCrmTarefasWorker();
       stopCrmDemoraWorker();
