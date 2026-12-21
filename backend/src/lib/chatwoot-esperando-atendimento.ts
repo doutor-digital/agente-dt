@@ -11,6 +11,7 @@
  * cresce com o número de abas. Nada aqui grava no Chatwoot nem manda mensagem. Módulo puro: a leitura das mensagens entra por parâmetro.
  */
 import { classificarMensagem, esperaDaEquipe, mensagensDaConversa } from './crm-demora/regras.js';
+import { ehMensagemDeEspera } from './crm-demora/marca.js';
 import { conversaLidaDoChatwoot } from './chatwoot-porta.js';
 import { ETIQUETA_HUMANO } from './chatwoot-sofia.js';
 import { ETIQUETA_SOFIA_ATENDENDO } from './chatwoot-sofia-atendendo.js';
@@ -26,6 +27,13 @@ export const MAX_NO_CHIP = 200;
 /** No máximo estas leituras de mensagens por pedido; o resto entra como «esperando» até a leitura chegar (errar para o lado de mostrar). */
 export const MAX_LEITURAS_POR_PEDIDO = 150;
 const SIMULTANEAS = 5;
+/** Quantas mensagens o Chatwoot devolve por página (a mais nova; `before=<id>` traz as 20 anteriores). */
+export const MENSAGENS_POR_PAGINA = 20;
+/**
+ * Quanto um pedido espera pelas leituras. As leituras são de FUNDO (passam pelo freio do Chatwoot: 3 por segundo, atrás das varreduras): numa conta fria com muitas candidatas o pedido NÃO fica preso
+ * na fila — passado o prazo devolve o que já leu (`parcial: true`) e as leituras seguem em andamento, guardadas para o pedido seguinte.
+ */
+export const PRAZO_DO_PEDIDO_MS = 10_000;
 const MAX_POR_CONTA = 4000;
 
 export interface EsperaDaConversa {
@@ -55,6 +63,8 @@ export interface OpcoesDaEspera {
   robos: ReadonlySet<number>;
   /** a conta tem a Sofia ligada e NÃO tem o robô do CRM: ela fala pelo conector (a fala dele em texto livre conta como a da Sofia) */
   conectorEhSofia: boolean;
+  /** quanto o pedido espera pelas leituras (padrão `PRAZO_DO_PEDIDO_MS`); só o teste muda */
+  prazoMs?: number;
 }
 
 export interface Candidata {
@@ -62,9 +72,12 @@ export interface Candidata {
   atividade: number;
   esperandoHumano: boolean;
   sofiaAtendendo: boolean;
-  /** a ÚLTIMA mensagem da conversa é do paciente: só ela entra provisoriamente quando a leitura das mensagens ainda não chegou (a do robô, do disparo, da nota ou sem informação, não) */
+  /**
+   * a ÚLTIMA mensagem da conversa é do paciente — ou a nossa mensagem de espera, que só sai quando ele estava esperando e some se a equipe responde depois: só estas entram provisoriamente
+   * quando a leitura das mensagens ainda não chegou (a do robô, do disparo, a nota ou sem informação, não)
+   */
   ultimaDoPaciente: boolean;
-  /** muda quando a conversa muda: a leitura guardada só vale com a mesma assinatura */
+  /** muda quando a conversa muda — ou quando muda QUEM é robô (o `/profile` que falhou devolve só o 2 por 5 min): a leitura guardada só vale com a mesma assinatura */
   sig: string;
 }
 
@@ -92,10 +105,10 @@ export function candidatas(conversas: readonly any[], o: OpcoesDaEspera): Candid
     if (ult) {
       const m = classificarMensagem(ult, o.robos, o.conectorEhSofia);
       if (m && (m.papel === 'humano' || m.papel === 'sofia')) continue;
-      ultimaDoPaciente = m?.papel === 'paciente';
+      ultimaDoPaciente = m?.papel === 'paciente' || ehMensagemDeEspera(ult);
     }
     vistos.add(id);
-    saida.push({ id, atividade, esperandoHumano, sofiaAtendendo: etq.includes(ETIQUETA_SOFIA_ATENDENDO), ultimaDoPaciente, sig: `${atividade}|${esperandoHumano ? 1 : 0}` });
+    saida.push({ id, atividade, esperandoHumano, sofiaAtendendo: etq.includes(ETIQUETA_SOFIA_ATENDENDO), ultimaDoPaciente, sig: `${atividade}|${esperandoHumano ? 1 : 0}|${o.conectorEhSofia ? 1 : 0}|${[...o.robos].sort((a, b) => a - b).join(',')}` });
   }
   return saida;
 }
@@ -107,11 +120,11 @@ export function desdeDaEspera(mensagens: readonly unknown[], o: { esperandoHuman
 }
 
 /**
- * A página mais nova (20 mensagens) basta para medir a espera? Só NÃO basta quando veio cheia e nenhuma mensagem dela é resposta da equipe/da Sofia nem passagem: aí o paciente pode ter começado a
+ * A página mais nova (`MENSAGENS_POR_PAGINA`) basta para medir a espera? Só NÃO basta quando veio cheia e nenhuma mensagem dela é resposta da equipe/da Sofia nem passagem: aí o paciente pode ter começado a
  * esperar antes dela e a página anterior entra (as 40 mensagens que a demora lê). Havendo uma resposta na página, o que veio antes dela nunca muda a espera.
  */
 export function precisaDaPaginaAnterior(pagina: readonly unknown[], o: { robos: ReadonlySet<number>; conectorEhSofia: boolean }): boolean {
-  if (pagina.length < 20) return false;
+  if (pagina.length < MENSAGENS_POR_PAGINA) return false;
   return !pagina.some((m) => {
     const c = classificarMensagem(m, o.robos, o.conectorEhSofia);
     return c !== null && c.papel !== 'paciente' && c.papel !== 'robo';
@@ -172,7 +185,14 @@ export async function esperandoNaConta(conta: number, conversas: readonly any[],
       }
     }
   };
-  await Promise.all(Array.from({ length: Math.min(SIMULTANEAS, doPedido.length) }, operario));
+  // o pedido espera até o prazo; passado ele, responde com o que já leu e os operários seguem lendo em segundo plano (cada leitura se guarda sozinha)
+  let relogio: ReturnType<typeof setTimeout> | undefined;
+  const estourou = await Promise.race([
+    Promise.all(Array.from({ length: Math.min(SIMULTANEAS, doPedido.length) }, operario)).then(() => false),
+    new Promise<boolean>((r) => { relogio = setTimeout(() => r(true), o.prazoMs ?? PRAZO_DO_PEDIDO_MS); }),
+  ]);
+  clearTimeout(relogio);
+  if (estourou) parcial = true;
   const itens: EsperaDaConversa[] = [];
   for (const c of cands) {
     if (!resultado.has(c.id)) {
