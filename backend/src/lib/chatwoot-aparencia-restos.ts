@@ -10,7 +10,7 @@
  *  4. MENU ☰ sem jargão: «Pastas» vira «Filtros salvos», «Canais» vira «Números» e o código que o Chatwoot escreve ao lado do nome do número some.
  *  5. MENU ⋮ do cabeçalho: «Bloquear Contato» vira «Bloquear paciente» e «Enviar Transcrição» vira «Enviar a conversa por e-mail» (só o texto).
  *  6. BUSCA (/search): a linha da conversa abre com o NOME DO PACIENTE (e o tempo embaixo), sem «#2836», sem o nome da caixa e sem o «De:».
- *  8. (22/12) As iniciais da bolinha do avatar são refeitas pelo nome do PRÓPRIO item («Léo (teste)» → «LT», não «L(»; o avatar da atendente não muda). Com a chave CHATWOOT_MENU_SEM_ETAPAS=1 (desligada: depende de medir antes) a lista «Etiquetas» do ☰ e do submenu de Contatos não repete as etapas (`etapa-…`); o grupo some quando não sobra etiqueta e volta quando aparece uma.
+ *  8. (22/12) As iniciais da bolinha do avatar são refeitas pelo nome do PRÓPRIO item («Léo (teste)» → «LT», não «L(»; o avatar da atendente não muda). Por padrão (CHATWOOT_MENU_SEM_ETAPAS=0 desliga; medido em 21/12: 0 conversa aberta com etiqueta «etapa-…», e 1 em toda a história, fechada) a lista «Etiquetas» do ☰ e do submenu de Contatos não repete as etapas (`etapa-…`); o grupo some quando não sobra etiqueta e volta quando aparece uma.
  *  7. (21/12, 10 de 10) «Atribuído a X por Política Padrão» perde o «por Política Padrão»; a aba «Mensagem Privada» (computador) e «Nota» (celular) viram «Nota interna» nos dois.
  *
 
@@ -110,7 +110,7 @@ export const GLUE_RESTOS_JS = String.raw`
     if (!el || !el.hasAttribute || !el.hasAttribute('data-dd-rx-oculto')) return;
     el.removeAttribute('data-dd-rx-oculto'); var k = rxMarcas.indexOf(el); if (k >= 0) rxMarcas.splice(k, 1);
   }
-  // RX_ESCONDE_ETAPAS (chave CHATWOOT_MENU_SEM_ETAPAS=1, desligada por padrão): as etiquetas «etapa-…» saem do ☰ só se TODA conversa aberta com etiqueta de etapa também tem o campo «etapa» (senão a etiqueta é o único jeito de achá-la)
+  // RX_ESCONDE_ETAPAS (ligada por padrão; CHATWOOT_MENU_SEM_ETAPAS=0 desliga): as etiquetas «etapa-…» saem do ☰ só se TODA conversa aberta com etiqueta de etapa também tem o campo «etapa» (senão a etiqueta é o único jeito de achá-la)
   function rxEtiquetas(){
     var as = document.querySelectorAll('aside a[href*="/label/"], aside a[href*="labels/"]'), i, slug;
     for (i = 0; i < as.length; i++) { slug = LRX.etiquetaDoEndereco(as[i].getAttribute('href')); if (LRX.etiquetaOculta(slug) || (RX_ESCONDE_ETAPAS && LRX.etiquetaDeEtapa(slug))) rxMarca(as[i].closest('li') || as[i]); }

@@ -133,7 +133,7 @@ test('RESTOS puras: etiquetas de etapa («etapa-…») e as iniciais da bolinha 
   assert.equal(L.iniciais(null), ''); assert.equal(L.iniciais(undefined), '');
 });
 
-test('RESTOS DOM (chave CHATWOOT_MENU_SEM_ETAPAS ligada): o grupo «Etiquetas» do ☰ não repete as etapas: as linhas de etapa somem, as outras ficam, o grupo some quando não sobra nenhuma e VOLTA quando aparece uma etiqueta nova; nada é apagado', () => {
+test('RESTOS DOM (CHATWOOT_MENU_SEM_ETAPAS ligada, o padrão): o grupo «Etiquetas» do ☰ não repete as etapas: as linhas de etapa somem, as outras ficam, o grupo some quando não sobra nenhuma e VOLTA quando aparece uma etiqueta nova; nada é apagado', () => {
   const c = cena({ etapas: true });
   const mk = (slug: string, pre = 'label') => { const li = new Elem('LI'), a = new Elem('A'); a.setAttribute('href', `/app/accounts/1/${pre}/${slug}`); a.ancestrais['li'] = li; return { li, a }; };
   const e1 = mk('etapa-agendado'), e2 = mk('etapa-alta'), q = mk('quente'), ec = mk('etapa-perdido', 'contacts/labels');
@@ -154,15 +154,16 @@ test('RESTOS DOM (chave CHATWOOT_MENU_SEM_ETAPAS ligada): o grupo «Etiquetas» 
   c.lista['aside li[class*="group/sidebar-section"]'] = [gEtapas, gMisto, gContatos]; c.desliga(); c.passa(); assert.equal(e1.li.hasAttribute('data-dd-rx-oculto'), false); assert.equal(gContatos.hasAttribute('data-dd-rx-oculto'), false, 'ao voltar para «Atual» tudo reaparece');
 });
 
-test('RESTOS DOM (chave DESLIGADA, o padrão): as etiquetas de etapa FICAM no ☰ — esconder só depois de medir que nenhuma conversa aberta depende delas; as etiquetas técnicas seguem escondidas', () => {
+test('RESTOS DOM (CHATWOOT_MENU_SEM_ETAPAS=0): as etiquetas de etapa FICAM no ☰ — o jeito de voltar a mostrar sem mexer no código; as etiquetas técnicas seguem escondidas', () => {
   const c = cena();
   const li = new Elem('LI'), a = new Elem('A'); a.setAttribute('href', '/app/accounts/1/label/etapa-agendado'); a.ancestrais['li'] = li;
   const li2 = new Elem('LI'), a2 = new Elem('A'); a2.setAttribute('href', '/app/accounts/1/label/resolvida-auto'); a2.ancestrais['li'] = li2;
   const g = new Elem('LI'); g.todos = [a, a2]; c.lista['aside a[href*="/label/"], aside a[href*="labels/"]'] = [a, a2]; c.lista['aside li[class*="group/sidebar-section"]'] = [g]; c.passa();
   assert.equal(li.hasAttribute('data-dd-rx-oculto'), false, 'etapa fica'); assert.equal(li2.hasAttribute('data-dd-rx-oculto'), true, 'técnica some'); assert.equal(g.hasAttribute('data-dd-rx-oculto'), false, 'sobrou uma etiqueta: o grupo fica');
   assert.ok(logicaRestosJs().includes('var RX_ESCONDE_ETAPAS = false;') && logicaRestosJs(true).includes('var RX_ESCONDE_ETAPAS = true;'));
-  const on = modoWhatsappJs({ CHATWOOT_MODO_WHATSAPP_CONTAS: '1', CHATWOOT_MENU_SEM_ETAPAS: '1' } as NodeJS.ProcessEnv, 'https://agente.exemplo'), off = modoWhatsappJs({ CHATWOOT_MODO_WHATSAPP_CONTAS: '1' } as NodeJS.ProcessEnv, 'https://agente.exemplo');
-  assert.ok(on.includes('var RX_ESCONDE_ETAPAS = true;') && off.includes('var RX_ESCONDE_ETAPAS = false;'), 'a chave do ambiente liga');
+  const on = modoWhatsappJs({ CHATWOOT_MODO_WHATSAPP_CONTAS: '1' } as NodeJS.ProcessEnv, 'https://agente.exemplo'), off = modoWhatsappJs({ CHATWOOT_MODO_WHATSAPP_CONTAS: '1', CHATWOOT_MENU_SEM_ETAPAS: '0' } as NodeJS.ProcessEnv, 'https://agente.exemplo');
+  const ligadaComUm = modoWhatsappJs({ CHATWOOT_MODO_WHATSAPP_CONTAS: '1', CHATWOOT_MENU_SEM_ETAPAS: '1' } as NodeJS.ProcessEnv, 'https://agente.exemplo');
+  assert.ok(on.includes('var RX_ESCONDE_ETAPAS = true;') && ligadaComUm.includes('var RX_ESCONDE_ETAPAS = true;') && off.includes('var RX_ESCONDE_ETAPAS = false;'), 'ligada por padrão; =0 desliga');
 });
 
 test('RESTOS DOM: a bolinha do avatar ganha as iniciais do nome DO PRÓPRIO ITEM (lista, cabeçalho e ficha) e volta ao que era em «Atual»; o avatar de outra pessoa ao lado do paciente (atendente) não muda', () => {
