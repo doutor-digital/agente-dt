@@ -110,7 +110,7 @@ export const GLUE_RESTOS_JS = String.raw`
     if (!el || !el.hasAttribute || !el.hasAttribute('data-dd-rx-oculto')) return;
     el.removeAttribute('data-dd-rx-oculto'); var k = rxMarcas.indexOf(el); if (k >= 0) rxMarcas.splice(k, 1);
   }
-  // RX_ESCONDE_ETAPAS (ligada por padrão; CHATWOOT_MENU_SEM_ETAPAS=0 desliga): as etiquetas «etapa-…» saem do ☰ só se TODA conversa aberta com etiqueta de etapa também tem o campo «etapa» (senão a etiqueta é o único jeito de achá-la)
+  // RX_ESCONDE_ETAPAS (ligada por padrão; CHATWOOT_MENU_SEM_ETAPAS=0 desliga): as etiquetas «etapa-…» saem do ☰. É uma chave fixa, o código não confere conversa a conversa: foi ligada porque, medido em 21/12, nenhuma conversa aberta tinha etiqueta de etapa (a etapa vive no campo «etapa»). Se isso mudar, =0 volta a mostrar
   function rxEtiquetas(){
     var as = document.querySelectorAll('aside a[href*="/label/"], aside a[href*="labels/"]'), i, slug;
     for (i = 0; i < as.length; i++) { slug = LRX.etiquetaDoEndereco(as[i].getAttribute('href')); if (LRX.etiquetaOculta(slug) || (RX_ESCONDE_ETAPAS && LRX.etiquetaDeEtapa(slug))) rxMarca(as[i].closest('li') || as[i]); }

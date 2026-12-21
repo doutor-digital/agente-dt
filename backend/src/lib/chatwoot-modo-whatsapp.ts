@@ -2023,7 +2023,7 @@ const MODO_JS = String.raw`(function(){
   }
 
   // «Resgate» (atalho da barra de baixo e item do ☰/trilho) só para quem PODE abrir: o servidor decide (GET .../resgate/acesso, a mesma conferência da lista, sem ler paciente). Uma pergunta por conta e a resposta fica guardada:
-  // 403 = esconde o atalho; 200 = mostra; falha de rede ou 5xx não decide nada e tenta de novo em 60 s. Enquanto não sabe, o atalho da barra de baixo NÃO aparece (nunca mostra e some)
+  // 200 = mostra; 403 (e 401/404/409, que não mudam sozinhos) = esconde; falha de rede, 429 ou 5xx não decide nada e tenta de novo em 60 s. Enquanto não sabe, o atalho da barra de baixo NÃO aparece (nunca mostra e some)
   var rsAcesso = null, rsConta = null, rsVoo = false, rsTentaEm = 0;
   function conferirResgate(){
     var conta = contaDaUrl(), s = sessaoCw();
@@ -2032,7 +2032,7 @@ const MODO_JS = String.raw`(function(){
     rsVoo = true; var minha = rsConta;
     fetch(AGENTE + '/api/public/funil/resgate/acesso?conta=' + conta, { headers: { 'X-CW-Token': s.token, 'X-CW-Client': s.client, 'X-CW-Uid': s.uid } }).then(function(r){
       if (minha !== rsConta) return;
-      if (r.ok) rsAcesso = true; else if (r.status === 403) rsAcesso = false; else rsTentaEm = Date.now() + 60000;
+      if (r.ok) rsAcesso = true; else if (r.status === 429 || r.status >= 500) rsTentaEm = Date.now() + 60000; else rsAcesso = false;
     }, function(){ if (minha === rsConta) rsTentaEm = Date.now() + 60000; }).then(function(){ if (minha === rsConta) rsVoo = false; });
   }
   function esconderResgateSemAcesso(as){
