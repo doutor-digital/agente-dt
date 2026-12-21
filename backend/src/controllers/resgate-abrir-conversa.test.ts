@@ -38,7 +38,7 @@ const menu = montarMenuJs('https://agente.exemplo.test');
 const trecho = menu.slice(menu.indexOf('  function leituraDoCrm(caminho){'), menu.indexOf('  function trocarTexto(no, texto){'));
 
 type R = { id: number | null; contato: number | null };
-function achar(tel: unknown, crm: { contatos?: Array<{ id: number; phone_number: string }>; conversas?: Record<number, Array<{ id: number; status?: string; last_activity_at?: number }>>; sessao?: boolean; falha?: boolean; caminho?: string }): Promise<R> {
+function achar(tel: unknown, crm: { contatos?: Array<{ id: number; phone_number: string }>; conversas?: Record<number, Array<{ id: number; status?: string; last_activity_at?: number }>>; sessao?: boolean; falha?: boolean; falhaConversas?: number[]; caminho?: string }): Promise<R> {
   const pedidos: string[] = [];
   const ctx = vm.createContext({
     sessao: () => (crm.sessao === false ? null : { token: 't', client: 'c', uid: 'u@exemplo.test' }), location: { pathname: crm.caminho ?? '/app/accounts/7/dashboard' }, Promise, Number, String, Array,
@@ -47,6 +47,7 @@ function achar(tel: unknown, crm: { contatos?: Array<{ id: number; phone_number:
       if (crm.falha) return Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve({}) });
       const m = /contacts\/search\?q=(\d+)&page=1$/.exec(url), c = /contacts\/(\d+)\/conversations$/.exec(url);
       if (m) return Promise.resolve({ ok: true, json: () => Promise.resolve({ payload: (crm.contatos ?? []).filter((x) => x.phone_number.replace(/\D/g, '').endsWith(m[1]!)) }) });
+      if (c && (crm.falhaConversas ?? []).includes(Number(c[1]))) return Promise.resolve({ ok: false, status: 503, json: () => Promise.resolve({}) });
       if (c) return Promise.resolve({ ok: true, json: () => Promise.resolve({ payload: (crm.conversas ?? {})[Number(c[1])] ?? [] }) });
       return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve({}) });
     },
@@ -80,4 +81,12 @@ test('menu: o menu só obedece ao quadro do Resgate (a própria origem e o ifram
   assert.ok(menu.includes("pagina.postMessage({ event: 'funil-conversa', k: chave, id: null, contato: r.contato }, AGENTE)") && menu.includes("location.assign('/app/accounts/' + contaB[1] + '/conversations/' + r.id)"));
   assert.ok(menu.includes("location.assign('/app/accounts/' + contaC[1] + '/contacts/' + idc)") && menu.includes('Number.isInteger(idc) && idc > 0'), 'o id do contato é só número');
   assert.ok(!/method:\s*'(POST|PUT|PATCH|DELETE)'/.test(trecho), 'o ajudante só lê');
+});
+
+test('menu: leitura das conversas que FALHOU não vira «sem conversa» (nada de «Começar conversa» por engano): sem conversa achada e com falha = erro; achou conversa em outro contato = abre', async () => {
+  const dois = [{ id: 11, phone_number: '+5594900001111' }, { id: 13, phone_number: '+5594300001111' }];
+  await assert.rejects(() => achar('5594900001111', { contatos: CONTATOS, conversas: {}, falhaConversas: [11] }), /falhou/);
+  await assert.rejects(() => achar('5594900001111', { contatos: dois, conversas: {}, falhaConversas: [11, 13] }), /falhou/);
+  assert.deepEqual(await achar('5594900001111', { contatos: dois, conversas: { 13: [{ id: 77, status: 'open', last_activity_at: 5 }] }, falhaConversas: [11] }), { id: 77, contato: 11 }, 'uma leitura falhou mas a outra achou: abre a que achou');
+  assert.deepEqual(await achar('5594900001111', { contatos: CONTATOS, conversas: {} }), { id: null, contato: 11 }, 'leitura boa e vazia: sem conversa de verdade');
 });

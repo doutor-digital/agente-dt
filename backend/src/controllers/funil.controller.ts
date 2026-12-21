@@ -2113,8 +2113,10 @@ const MENU_JS = String.raw`(function(){
     return leituraDoCrm(base + '/contacts/search?q=' + fim + '&page=1').then(function(j){
       var cs = ((j && j.payload) || []).filter(function(c){ return String(c.phone_number || '').replace(/\D/g, '').slice(-8) === fim; }).slice(0, 3);
       if (!cs.length) return { id: null, contato: null };
-      return Promise.all(cs.map(function(c){ return leituraDoCrm(base + '/contacts/' + c.id + '/conversations').then(function(r){ return (r && r.payload) || []; }, function(){ return []; }); })).then(function(listas){
+      var falhou = false; // uma leitura que FALHOU não é «sem conversa»: sem nenhuma conversa achada e com alguma leitura falha, vira erro (a página mostra «tente de novo» em vez de «Começar conversa»)
+      return Promise.all(cs.map(function(c){ return leituraDoCrm(base + '/contacts/' + c.id + '/conversations').then(function(r){ return (r && r.payload) || []; }, function(){ falhou = true; return []; }); })).then(function(listas){
         var todas = []; listas.forEach(function(l){ l.forEach(function(x){ todas.push(x); }); });
+        if (!todas.length && falhou) throw new Error('leitura das conversas falhou');
         todas.sort(function(a, b){ var x = a.status === 'resolved' ? 1 : 0, y = b.status === 'resolved' ? 1 : 0; return x !== y ? x - y : (Number(b.last_activity_at) || 0) - (Number(a.last_activity_at) || 0); });
         return { id: todas.length ? todas[0].id : null, contato: cs[0].id };
       });
