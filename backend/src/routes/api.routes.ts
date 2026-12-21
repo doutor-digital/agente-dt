@@ -154,6 +154,7 @@ import {
 import {
   funilCaixasHandler,
   funilHojeHandler,
+  funilEsperandoHandler,
   funilOportunidadesHandler,
   funilMarketingHandler,
   funilGestorHandler,
@@ -504,6 +505,7 @@ apiRouter.post('/public/central/chamados/feito', centralChamadoFeitoHandler);
 apiRouter.get('/public/funil/quadro', funilQuadroHandler);
 apiRouter.get('/public/funil/caixas', funilCaixasHandler);
 apiRouter.get('/public/funil/hoje', funilHojeHandler);
+apiRouter.get('/public/funil/esperando', funilEsperandoHandler);
 apiRouter.get('/public/funil/oportunidades', funilOportunidadesHandler);
 apiRouter.get('/public/funil/marketing', funilMarketingHandler);
 apiRouter.get('/public/funil/gestor', funilGestorHandler);

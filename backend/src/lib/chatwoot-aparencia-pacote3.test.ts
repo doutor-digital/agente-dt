@@ -1295,13 +1295,13 @@ test('GUIA lógica: as 4 etapas do TRATAMENTO têm guia próprio (não caem no �
 });
 
 // ── O GUIA ABERTO NUNCA COBRE MENSAGEM NEM A CAIXA DE RESPOSTA (21/12/2026) ──
-test('GUIA encaixe lógica: área larga = cartão ao LADO; área estreita (ficha aberta, tablet, celular) = cartão na DOCA, em cima da caixa de resposta; a folga das mensagens e a altura máxima saem da medida', () => {
+test('GUIA encaixe lógica: área larga = cartão ao LADO; área estreita (ficha aberta, tablet, celular) = cartão na DOCA, em cima da caixa de resposta; a folga (lado) ou o encolhimento da lista (doca) e a altura máxima saem da medida', () => {
   const L = pura<{ modoDoGuia(l: number): string; reservaDoGuia(m: string, areaDir: number, cartaoEsq: number, cartaoAlt: number): number; alturaMaxDoGuia(m: string, areaTopo: number, areaAlt: number, baseTopo: number, cartaoTopo: number): number }>(LOGICA_GUIA_JS);
   assert.equal(L.modoDoGuia(943), 'lado'); assert.equal(L.modoDoGuia(820), 'lado'); assert.equal(L.modoDoGuia(819), 'doca'); assert.equal(L.modoDoGuia(583), 'doca', 'com a ficha aberta (583 px) o cartão não aperta as mensagens: vai para a doca'); assert.equal(L.modoDoGuia(390), 'doca');
   // lado: a folga vai da borda esquerda do cartão até a direita da área, mais 12 px de vão (as mensagens nunca passam por baixo dele)
   assert.equal(L.reservaDoGuia('lado', 1440, 1121, 600), 331); assert.equal(L.reservaDoGuia('doca', 1440, 1121, 418), 430, 'doca: a folga é a altura do cartão + 12 px'); assert.equal(L.reservaDoGuia('lado', 1000, 1100, 0), 0, 'nunca negativa');
   // lado: o cartão termina 8 px acima da caixa de resposta e rola por dentro; doca: no máximo metade da área e sempre sobram 120 px de mensagens
-  assert.equal(L.alturaMaxDoGuia('lado', 64, 836, 809, 296), 505); assert.equal(L.alturaMaxDoGuia('doca', 64, 836, 809, 0), 418); assert.equal(L.alturaMaxDoGuia('doca', 117, 727, 745, 0), 364); assert.equal(L.alturaMaxDoGuia('doca', 64, 836, 300, 0), 160, 'nunca menor que 160 px');
+  assert.equal(L.alturaMaxDoGuia('lado', 64, 836, 809, 296), 505); assert.equal(L.alturaMaxDoGuia('doca', 64, 836, 809, 0), 334); assert.equal(L.alturaMaxDoGuia('doca', 117, 727, 745, 0), 291); assert.equal(L.alturaMaxDoGuia('doca', 64, 836, 300, 0), 160, 'nunca menor que 160 px');
 });
 
 function paraOEncaixe(c: ReturnType<typeof cena>, area: { l: number; t: number; w: number; h: number }, resp: { t: number; h: number } | null) {
@@ -1325,7 +1325,7 @@ test('GUIA encaixe DOM: aberto numa área larga fica AO LADO e as mensagens rese
   a.rectP = rect(497, 64, 583, 836); const reply = c.doc.querySelector('.reply-box')!; reply.rectP = rect(497, 809, 583, 91); card().rectP = rect(505, 480, 567, 320); await c.passar();
   assert.equal(c.doc.documentElement.getAttribute('data-dd-gu'), 'doca'); assert.equal(c.doc.querySelector('#dd-gu')!.getAttribute('data-modo'), 'doca');
   assert.equal(card().style.left, '505px'); assert.equal(card().style.right, '368px', 'encostado nas duas bordas da área (janela 1440 − direita da área 1080 + 8)'); assert.equal(card().style.bottom, '99px', 'logo acima da caixa de resposta (900 − 809 + 8)');
-  assert.equal(card().style.maxHeight, '418px'); assert.equal(c.doc.documentElement.style.getPropertyValue('--dd-gu-reserva'), '332px', 'a folga de baixo é a altura do cartão (320) + 12');
+  assert.equal(card().style.maxHeight, '334px'); assert.equal(c.doc.documentElement.style.getPropertyValue('--dd-gu-reserva'), '332px', 'a folga de baixo é a altura do cartão (320) + 12');
   // de volta à área larga o cartão solta as bordas da doca
   a.rectP = rect(497, 64, 943, 836); reply.rectP = rect(497, 809, 943, 91); card().rectP = rect(1121, 296, 312, 500); await c.passar();
   assert.equal(c.doc.documentElement.getAttribute('data-dd-gu'), 'lado'); assert.equal(card().style.left, ''); assert.equal(card().style.bottom, '');
@@ -1340,7 +1340,7 @@ test('GUIA encaixe DOM: sem a área das mensagens, ou sem conversa, nada é rese
   e.doc.querySelector('#dd-gu .card')!.rectP = rect(1121, 296, 312, 500); await e.passar();
   assert.equal(e.doc.querySelector('#dd-gu .card')!.style.maxHeight, '596px', 'sem caixa de resposta: até 8 px acima do fim da área (900)');
   assert.match(CSS_GUIA, /\[data-dd-gu="lado"\] ul\.conversation-panel\{padding-right:var\(--dd-gu-reserva,16px\)!important\}/);
-  assert.match(CSS_GUIA, /\[data-dd-gu="doca"\] ul\.conversation-panel\{padding-bottom:var\(--dd-gu-reserva,0px\)!important\}/);
+  assert.match(CSS_GUIA, /\[data-dd-gu="doca"\] ul\.conversation-panel\{margin-bottom:var\(--dd-gu-reserva,0px\)!important\}/, 'na doca a LISTA encolhe (margem embaixo): nada fica por trás do cartão, nem com a lista longe do fim');
   assert.match(CSS_GUIA, /\[data-modo="doca"\] \.card\{position:fixed;width:auto;margin:0\}/);
   assert.match(CSS_GUIA, /\.pill::after\{content:"Guia"/, 'o nome «Guia» fica escrito embaixo do círculo (também no celular)');
 });

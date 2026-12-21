@@ -890,7 +890,8 @@ test('só LÊ o Chatwoot: sem requisição nem HTML injetado; as únicas escutas
   assert.equal((JS_SEM_P2.match(/execCommand\(/g) ?? []).length, 2, 'dois lugares, os dois só escrevem NO CAMPO: a confirmação e a resposta rápida (⚡) que a pessoa escolheu');
   assert.ok(JS_SEM_P2.includes("document.execCommand('insertText', false, texto)"));
   // a ÚNICA rede é o cwApi (API do próprio Chatwoot, mesmo endereço, sessão da pessoa) e as ÚNICAS escritas são custom_attributes da conversa (etapa, motivo, «não veio»)
-  assert.equal((JS_SEM_P2.match(/fetch\(/g) ?? []).length, 2, 'dois pontos de rede: o cwApi e a leitura do arquivo do áudio (desenho da onda)');
+  assert.equal((JS_SEM_P2.match(/fetch\(/g) ?? []).length, 3, 'três pontos de rede: o cwApi, a leitura do arquivo do áudio (desenho da onda) e o GET de «Esperando atendimento» ao servidor da casa (filtros)');
+  assert.ok(JS_SEM_P2.includes("fetch(AGENTE + '/api/public/funil/esperando?conta='"));
   assert.ok(JS_SEM_P2.includes("return fetch('/api/v1/accounts/' + c + '/' + caminho,"));
   assert.ok(JS_SEM_P2.includes("fetch(src, { credentials: 'same-origin' })") && !/fetch\(src,\s*\{[^}]*method/.test(JS_SEM_P2), 'o arquivo do áudio só é LIDO (GET), com a sessão da própria pessoa');
   const posts = JS_SEM_P2.match(/cwApi\('POST'[^;]*;/g) ?? [];
@@ -1006,7 +1007,7 @@ test('nota privada também envia com Enter, pelo MESMO botão do Chatwoot (que d
   // a ÚNICA exceção ao «nenhum evento sintético» é a setinha do balão (abrirMenuDoBalao), que só abre o menu nativo com um «contextmenu»; o teste da setinha confere isso
   const semSeta = JS.slice(0, JS.indexOf('function abrirMenuDoBalao')) + JS.slice(JS.indexOf('function marcarSeta'));
   assert.ok(JS.includes('function abrirMenuDoBalao') && JS.slice(JS.indexOf('function abrirMenuDoBalao'), JS.indexOf('function marcarSeta')).match(/\.dispatchEvent\(/g)!.length === 1);
-  assert.ok(!/\/api\/|\.send\(|submit\(\)|requestSubmit|dispatchEvent|new KeyboardEvent/.test(semSeta.split("'/api/v1/accounts/'").join('')), 'só o clique no botão; nenhum envio próprio nem tecla sintética (a única rota é a API de atributos da etapa)');
+  assert.ok(!/\/api\/|\.send\(|submit\(\)|requestSubmit|dispatchEvent|new KeyboardEvent/.test(semSeta.split("'/api/v1/accounts/'").join('').split("'/api/public/funil/esperando?conta='").join('')), 'só o clique no botão; nenhum envio próprio nem tecla sintética (a única rota é a API de atributos da etapa)');
 });
 
 test('foco no campo de busca da lista aberta (respostas prontas, menção, variável) ou em botão (emoji): o Enter não é do modo', () => {
@@ -3232,7 +3233,7 @@ test('CANAIS: a bolinha verde conta CONVERSAS não lidas por canal (1 leitura a 
   const aberto = cenaCanais({ largura: 288 });
   rodar(JS, aberto.n); await esperar(); passar(aberto.n);
   // (a leitura das DEFINIÇÕES dos campos é do botão «Faltam dados» da fileira de filtros: outra coisa, guardada por 10 min; aqui o que não pode ler é a contagem de não lidas)
-  assert.deepEqual(aberto.chamadas.filter((x) => !x.url.includes('custom_attribute_definitions')), []);
+  assert.deepEqual(aberto.chamadas.filter((x) => !x.url.includes('custom_attribute_definitions') && !x.url.includes('/api/public/funil/esperando')), []); // (e a leitura de «Esperando atendimento» ao nosso servidor, dos filtros: outra coisa)
   // falha da rede não quebra nem trava: tenta de novo no próximo ciclo
   const ruim = cenaCanais({ fetch: () => Promise.reject(new Error('x')) });
   rodar(JS, ruim.n); await esperar(); assert.doesNotThrow(() => passar(ruim.n));
@@ -4114,5 +4115,5 @@ test('ETAPA no celular JS: só quando a aba «Tarefas» não existe, com convers
 
 test('CÍRCULOS: o botão «ir para o fim» e a folga do guia — o botão sobe/recua a folga que o guia reserva (não fica em cima do cartão)', () => {
   const js = modoWhatsappJs({ CHATWOOT_MODO_WHATSAPP_CONTAS: '1' } as NodeJS.ProcessEnv, 'https://agente.exemplo');
-  assert.ok(js.includes("var gm = document.documentElement.getAttribute('data-dd-gu')") && js.includes("(gm === 'lado' ? gr : 0)") && js.includes("(gm === 'doca' ? gr : 0)"));
+  assert.ok(js.includes("var gm = document.documentElement.getAttribute('data-dd-gu')") && js.includes("(gm === 'lado' ? gr : 0)") && !js.includes("(gm === 'doca' ? gr : 0)"), 'no lado o botão recua a folga; na doca a lista já encolheu e o botão acompanha o fim dela');
 });

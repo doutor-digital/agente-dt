@@ -91,7 +91,7 @@ export const LOGICA_FILTROS_JS = String.raw`
     { id: 'tudo', nome: 'Tudo' },
     // «Não lidas» (15/12): chip LOCAL (sem consulta ao servidor): esconde as linhas sem a bolinha de não lidas; a conta vem da loja
     { id: 'nl', nome: 'Não lidas', local: true, dica: 'Só as conversas com mensagem por ler' },
-    // «Esperando atendimento» (21/12): quem a Sofia passou para a equipe (etapa ou etiqueta) MAIS quem escreveu e está há 5 min ou mais sem resposta de ninguém (feEsperaAtualizar: waiting_since do Chatwoot, lido da lista aberta)
+    // «Esperando atendimento» (21/12): quem a Sofia passou para a equipe (etapa ou etiqueta) MAIS quem escreveu e a EQUIPE ainda não respondeu há 5 min ou mais (feEsperaAtualizar: o servidor mede pela regra da demora, sobre as mensagens)
     { id: 'esp', nome: ${J(rotuloDaEtapa('Esperando humano'))}, q: [['etapa', [${J(etapa('Esperando humano'))}]]], ou: [['labels', ['esperando-humano']]], espera: true, dica: 'Quem a Sofia passou para a equipe e quem escreveu e está há mais de 5 minutos sem resposta' },
     { id: 'ag', nome: 'Agendados', q: [['etapa', [${J(etapa('Agendado'))}, ${J(etapa('Confirmado'))}]]], dica: 'Consulta marcada ou confirmada' },
     { id: 'resg', nome: 'Resgate', q: [['etapa', [${J(etapa('Resgate'))}]]], dica: 'Pacientes na régua de resgate' },
@@ -139,31 +139,13 @@ export const LOGICA_FILTROS_JS = String.raw`
     }
     return l;
   }
-  // ── «ESPERANDO ATENDIMENTO» além do que a Sofia passou: o paciente que escreveu e ninguém respondeu (nem a equipe, nem a Sofia) há FE_ESPERA_MIN s ou mais ──
-  // O Chatwoot zera o waiting_since quando alguém responde; a Sofia respondendo em segundos nunca chega aos 5 min (e a etiqueta sofia-atendendo segura mais 5 min). O filtro do servidor NÃO tem waiting_since:
-  // a lista aberta (ordenada por espera, a mais recente primeiro) dá os números das conversas e o filtro por número (display_id) as traz na MESMA lista do chip.
-  var FE_ESPERA_MIN = 300, FE_ESPERA_SOFIA = 600, FE_ESPERA_PAGINAS = 8, FE_ESPERA_TETO = 200;
-  // quantos segundos esta conversa (como vem na lista do Chatwoot) está esperando atendimento; 0 = não está
-  function esperaDe(c, agoraSeg){
-    if (!c || c.status !== 'open') return 0;
-    var ws = Number(c.waiting_since) || 0; if (!(ws > 0)) return 0;
-    var esp = agoraSeg - ws; if (esp < FE_ESPERA_MIN) return 0;
-    var etq = Array.isArray(c.labels) ? c.labels : [];
-    if (etq.indexOf('interno') >= 0) return 0;
-    if (etq.indexOf('sofia-atendendo') >= 0 && esp < FE_ESPERA_SOFIA) return 0;
-    var sd = c.meta && c.meta.sender, ident = String(sd && sd.identifier || ''), tipo = sd && sd.additional_attributes && sd.additional_attributes.type;
-    if (/@g\.us$/.test(ident) || tipo === 'group') return 0;
-    // a última fala é nossa (equipe ou Sofia) e não é só o aviso automático «Recebemos sua mensagem»: já responderam
-    var u = c.last_non_activity_message;
-    if (u && (u.message_type === 1 || u.message_type === 3) && !u.private && !/Recebemos sua mensagem/i.test(String(u.content || ''))) return 0;
-    return esp;
-  }
-  // os números das conversas esperando, a mais antiga primeiro (sem repetir; no máximo FE_ESPERA_TETO)
-  function idsEsperando(lista, agoraSeg){
-    var l = Array.isArray(lista) ? lista : [], achados = [], vistos = {}, i, e;
-    for (i = 0; i < l.length; i++) { e = esperaDe(l[i], agoraSeg); if (e > 0 && !vistos[l[i].id]) { vistos[l[i].id] = 1; achados.push({ id: l[i].id, e: e }); } }
-    achados.sort(function(a, b){ return b.e - a.e; });
-    var ids = []; for (i = 0; i < achados.length && i < FE_ESPERA_TETO; i++) ids.push(achados[i].id);
+  // ── «ESPERANDO ATENDIMENTO» além do que a Sofia passou: quem escreveu e a EQUIPE ainda não respondeu (21/12). Quem mede é o SERVIDOR (chatwoot-esperando-atendimento.ts, a regra da demora sobre as mensagens: o
+  // waiting_since do Chatwoot é zerado pela nossa mensagem de espera e não serve). A tela só recebe os números das conversas e os soma ao filtro nativo («número da conversa é um destes»)
+  var FE_ESPERA_VALE_MS = 90000, FE_ESPERA_VALE_PARCIAL_MS = 15000;
+  // o que vem do servidor → os números das conversas (só números inteiros positivos, sem repetir, no máximo 200); resposta estranha = lista vazia
+  function idsDaEspera(resposta){
+    var l = resposta && Array.isArray(resposta.itens) ? resposta.itens : [], ids = [], vistos = {}, i, n;
+    for (i = 0; i < l.length && ids.length < 200; i++) { n = Number(l[i] && l[i].id); if (Number.isInteger(n) && n > 0 && !vistos[n]) { vistos[n] = 1; ids.push(n); } }
     return ids;
   }
   // o «ou» do chip somado ao ramo «número da conversa é um destes» (sem números, o «ou» fica como estava)
@@ -193,14 +175,14 @@ export const LOGICA_FILTROS_JS = String.raw`
     if (typeof m === 'number') return m;
     return d && Array.isArray(d.payload) ? d.payload.length : null;
   }
-  return { FE_GRUPOS: FE_GRUPOS, FE_CHIPS: FE_CHIPS, rotuloDoValor: rotuloDoValor, rotuloDaEscolha: rotuloDaEscolha, ramosFaltamDados: ramosFaltamDados, consultaDe: consultaDe, filtrosDaTela: filtrosDaTela, amanhaLocal: amanhaLocal, qDoChip: qDoChip, naoLidasDe: naoLidasDe, tituloComN: tituloComN, ativoDoChip: ativoDoChip, rotuloChip: rotuloChip, contagemDe: contagemDe, esperaDe: esperaDe, idsEsperando: idsEsperando, ouComEspera: ouComEspera, FE_ESPERA_MIN: FE_ESPERA_MIN, FE_ESPERA_PAGINAS: FE_ESPERA_PAGINAS };
+  return { FE_GRUPOS: FE_GRUPOS, FE_CHIPS: FE_CHIPS, rotuloDoValor: rotuloDoValor, rotuloDaEscolha: rotuloDaEscolha, ramosFaltamDados: ramosFaltamDados, consultaDe: consultaDe, filtrosDaTela: filtrosDaTela, amanhaLocal: amanhaLocal, qDoChip: qDoChip, naoLidasDe: naoLidasDe, tituloComN: tituloComN, ativoDoChip: ativoDoChip, rotuloChip: rotuloChip, contagemDe: contagemDe, idsDaEspera: idsDaEspera, ouComEspera: ouComEspera, FE_ESPERA_VALE_MS: FE_ESPERA_VALE_MS, FE_ESPERA_VALE_PARCIAL_MS: FE_ESPERA_VALE_PARCIAL_MS };
 `;
 
 /**
  * A cola com o DOM. Entra no MESMO bloco do modo (`__FILTROS__`), por isso usa `visualWap()` e `loja()`. Só lê; o que escreve é o filtro nativo da loja (a tela da lista).
  */
 export const GLUE_FILTROS_JS = String.raw`
-  var feEsperaIds = [], feEsperaEm = 0, feEsperaVoo = false, feEsperaFila = [], feMaisAberto = false, feUltimoN = null, feDefsProx = 0, feAtivo = false, feEscolha = 'tudo', feMenu = null, feBarra = null, feConta = {}, feContaEm = 0, feMenuEm = 0, fePedindo = 0;
+  var feEsperaIds = [], feEsperaEm = 0, feEsperaVoo = false, feEsperaFila = [], feEsperaGer = 0, feEsperaParcial = false, feEsperaAplicados = '', feSeq = 0, feMaisAberto = false, feUltimoN = null, feDefsProx = 0, feAtivo = false, feEscolha = 'tudo', feMenu = null, feBarra = null, feConta = {}, feContaEm = 0, feMenuEm = 0, fePedindo = 0;
   function feNo(tag, texto){ var e = document.createElement(tag); if (texto != null) e.textContent = texto; return e; }
   function feTira(e){ if (e && e.parentNode) e.parentNode.removeChild(e); }
   function feContaId(){ var m = String(location.pathname).match(/\/accounts\/(\d+)/); return m ? m[1] : null; }
@@ -227,29 +209,27 @@ export const GLUE_FILTROS_JS = String.raw`
     }
     var q = LFE.qDoChip(c); return q ? { q: q, ou: c.espera ? LFE.ouComEspera(c.ou || null, feEsperaIds) : (c.ou || null) } : null;
   }
-  // a lista de quem espera (só LÊ: GET da lista aberta, ordenada pela espera (a mais recente primeiro), no máximo FE_ESPERA_PAGINAS páginas): guardada 90 s. Falhou? o chip segue com o que a Sofia passou (e o último resultado bom), e tenta de novo em 30 s.
-  // forcar = a pessoa acabou de clicar no chip: lê de novo antes de montar a lista. pronto roda SEMPRE (com ou sem erro), uma vez.
-  function feEsperaFim(){ feEsperaVoo = false; var f = feEsperaFila; feEsperaFila = []; for (var i = 0; i < f.length; i++) { try { f[i](); } catch (e) {} } }
+  // quem espera: UM GET ao nosso servidor (a leitura é por conta e compartilhada por todas as abas; ele só devolve as conversas das caixas desta pessoa), guardado 90 s (15 s se veio parcial). Só LÊ.
+  // Falhou? o chip segue com o que a Sofia passou (e o último resultado bom) e tenta de novo em 30 s. «pronto» roda uma vez, com ou sem erro, a menos que a tela tenha voltado a «Atual» no meio (feEsperaGer).
+  function feEsperaFim(){ feEsperaVoo = false; var f = feEsperaFila; feEsperaFila = []; for (var i = 0; i < f.length; i++) { try { f[i](); } catch (e) {} } try { fePintar(); } catch (e) {} }
   function feEsperaAtualizar(pronto, forcar){
     var agora = Date.now();
-    if (!forcar && agora - feEsperaEm < 90000 && !feEsperaVoo) { if (pronto) pronto(); return; }
+    if (!forcar && !feEsperaVoo && agora - feEsperaEm < (feEsperaParcial ? LFE.FE_ESPERA_VALE_PARCIAL_MS : LFE.FE_ESPERA_VALE_MS)) { if (pronto) pronto(); return; }
     if (pronto) feEsperaFila.push(pronto);
     if (feEsperaVoo) return;
-    var ax = window.axios, conta = feContaId();
-    if (!ax || !ax.get || !conta) { feEsperaEm = agora - 60000; feEsperaFim(); return; }
+    var s = typeof sessaoCw === 'function' ? sessaoCw() : null, conta = feContaId();
+    if (!s || !conta || typeof fetch !== 'function') { feEsperaEm = agora - 60000; feEsperaFim(); return; }
     feEsperaVoo = true;
-    var achados = [], pag = 1;
-    function proxima(){
-      ax.get('/api/v1/accounts/' + conta + '/conversations', { params: { status: 'open', assignee_type: 'all', sort_by: 'waiting_since_desc', page: pag }, timeout: 15000 }).then(function(r){
-        var d = r && r.data && r.data.data, lista = d && Array.isArray(d.payload) ? d.payload : [], ultimo = lista[lista.length - 1], seg = Date.now() / 1000;
-        achados = achados.concat(lista);
-        // a lista vem de quem espera há MENOS tempo para quem espera há mais, e quem não espera (waiting_since vazio) vem no fim: outra página só se esta veio cheia e a última dela ainda espera.
-        // Se passar de FE_ESPERA_PAGINAS páginas, ficam as mais recentes (o que se perde é o atraso de meses de quem nunca foi atendido, não quem escreveu hoje)
-        if (lista.length >= 25 && pag < LFE.FE_ESPERA_PAGINAS && ultimo && Number(ultimo.waiting_since) > 0) { pag++; proxima(); return; }
-        feEsperaIds = LFE.idsEsperando(achados, seg); feEsperaEm = Date.now(); feEsperaFim();
-      }).catch(function(){ feEsperaEm = Date.now() - 60000; feEsperaFim(); });
-    }
-    proxima();
+    var ger = feEsperaGer;
+    fetch(AGENTE + '/api/public/funil/esperando?conta=' + conta, { headers: { 'X-CW-Token': s.token, 'X-CW-Client': s.client, 'X-CW-Uid': s.uid } }).then(function(r){
+      if (!r.ok) throw new Error('http ' + r.status); return r.json();
+    }).then(function(j){
+      if (ger !== feEsperaGer) return; // voltou para «Atual» no meio: nada disto vale mais
+      feEsperaIds = LFE.idsDaEspera(j); feEsperaParcial = !!(j && j.parcial); feEsperaEm = Date.now(); feEsperaFim();
+    }, function(){
+      if (ger !== feEsperaGer) return;
+      feEsperaEm = Date.now() - 60000; feEsperaFim();
+    });
   }
   function feContarChips(){
     var agora = Date.now(); if (document.hidden || (fePedindo && agora - fePedindo < 20000) || agora - feContaEm < 90000) return;
@@ -280,7 +260,7 @@ export const GLUE_FILTROS_JS = String.raw`
     feFecharMenu();
     if (feEscolha === id) { feAplicar('tudo', null); return; }
     if (feEscolha !== 'tudo') feLimparNativo(s);
-    feEscolha = id; fePintar();
+    feEscolha = id; feSeq++; fePintar();
   }
   // a marca que liga o CSS de esconder as linhas sem bolinha: só enquanto «Não lidas» é a escolha
   function feMarcarNl(){
@@ -297,12 +277,26 @@ export const GLUE_FILTROS_JS = String.raw`
   }
   function feAplicar(id, q, ou, st){
     var s = loja(); if (!s) return;
-    feEscolha = id; feMaisAberto = false; feFecharMenu();
+    feEscolha = id; feSeq++; feMaisAberto = false; feFecharMenu();
     if (!q) { feLimparNativo(s); fePintar(); return; }
     s.dispatch('setConversationFilters', JSON.parse(JSON.stringify(LFE.filtrosDaTela(q, ou, st))));
     s.dispatch('conversationPage/reset');
     s.dispatch('emptyAllConversations');
     s.dispatch('fetchFilteredConversations', { queryData: LFE.consultaDe(q, ou, st), page: 1 });
+    fePintar();
+  }
+  // «Esperando atendimento»: aplica NA HORA com o que já se sabe (o que a Sofia passou + os últimos números do servidor) e atualiza por trás: o clique nunca fica sem reação e uma leitura lenta não segura a lista.
+  // O retorno só vale se a escolha ainda é esta (feSeq muda a cada escolha nova e quando a tela volta a «Atual»): clicar em outro chip, ou trocar de aparência, durante a leitura NÃO é sobrescrito.
+  function feAplicarEspera(c){
+    var q = feConsultaDe(c);
+    feAplicar(c.id, q ? q.q : null, q ? q.ou : null, c.status || null);
+    feEsperaAplicados = JSON.stringify(feEsperaIds);
+    var seq = feSeq;
+    feEsperaAtualizar(function(){
+      if (feSeq !== seq || feEscolha !== c.id) return;
+      if (JSON.stringify(feEsperaIds) === feEsperaAplicados) return;
+      var q2 = feConsultaDe(c); feAplicar(c.id, q2 ? q2.q : null, q2 ? q2.ou : null, c.status || null); feEsperaAplicados = JSON.stringify(feEsperaIds);
+    }, true);
     fePintar();
   }
   // o texto de cada botão só é reescrito quando muda
@@ -330,7 +324,9 @@ export const GLUE_FILTROS_JS = String.raw`
     for (i = 0; i < bs.length; i++) {
       var c = null, k; for (k = 0; k < LFE.FE_CHIPS.length; k++) if (LFE.FE_CHIPS[k].id === bs[i].getAttribute('data-id')) c = LFE.FE_CHIPS[k];
       if (!c) continue;
-      var on = LFE.ativoDoChip(c, feEscolha), rot = c.menu && on ? LFE.rotuloDaEscolha(feEscolha) : c.nome;
+      var on = LFE.ativoDoChip(c, feEscolha), rot = c.menu && on ? LFE.rotuloDaEscolha(feEscolha) : c.nome, ocupado = !!c.espera && on && feEsperaVoo;
+      if (ocupado) rot += '…';
+      if (bs[i].hasAttribute('aria-busy') !== ocupado) { if (ocupado) bs[i].setAttribute('aria-busy', 'true'); else bs[i].removeAttribute('aria-busy'); }
       var virou = bs[i].getAttribute('aria-pressed') !== String(on);
       if (virou) bs[i].setAttribute('aria-pressed', String(on));
       feTexto(bs[i], rot, (c.q || c.agora || c.faltam || c.local) && !c.semConta ? feConta[c.id] : 0, !!c.menu);
@@ -419,7 +415,7 @@ export const GLUE_FILTROS_JS = String.raw`
       if (c.menu) { e.stopPropagation(); if (feMenu) feFecharMenu(); else feAbrirMenu(b); return; }
       if (c.sec && !c.menu) { feMaisAberto = false; fePintar(); } // escolheu um filtro de dentro do «Mais»: a 2ª linha fecha e o nome dele passa a aparecer no botão
       if (c.local) { feAplicarLocal(c.id); return; }
-      if (c.espera) { feEsperaAtualizar(function(){ var q2 = feConsultaDe(c); feAplicar(c.id, q2 ? q2.q : null, q2 ? q2.ou : null, c.status || null); }, true); return; }
+      if (c.espera) { feAplicarEspera(c); return; }
       var cq = feConsultaDe(c);
       if (c.faltam && !cq) { mostrarAviso('Ainda carregando os campos do CRM. Tente de novo em instantes.'); return; }
       feAplicar(c.id, cq ? cq.q : null, cq ? cq.ou : null, c.status || null);
@@ -437,7 +433,7 @@ export const GLUE_FILTROS_JS = String.raw`
     // voltou para «Atual»: o filtro que um chip ligou fica na lista do Chatwoot (sem a fileira ninguém consegue tirar); sai junto
     if (feEscolha !== 'tudo' && feEscolha !== 'nl') { try { var s = loja(); if (s) feLimparNativo(s); } catch (e) {} }
     feEscolha = 'tudo'; feMaisAberto = false; feMarcarNl(); document.title = LFE.tituloComN(document.title, 0);
-    feFecharMenu(); feTira(feBarra); feBarra = null; feConta = {}; feContaEm = 0; feMenuEm = 0; fePedindo = 0; feDefsProx = 0; feUltimoN = null; feEsperaIds = []; feEsperaEm = 0;
+    feFecharMenu(); feTira(feBarra); feBarra = null; feConta = {}; feContaEm = 0; feMenuEm = 0; fePedindo = 0; feDefsProx = 0; feUltimoN = null; feEsperaIds = []; feEsperaEm = 0; feSeq++; feEsperaGer++; feEsperaFila = []; feEsperaVoo = false; feEsperaParcial = false; feEsperaAplicados = '';
     var bs = document.querySelectorAll('[data-fe-barra]'); for (var i = 0; i < bs.length; i++) feTira(bs[i]);
   }
   function atualizarFiltrosEtapa(){

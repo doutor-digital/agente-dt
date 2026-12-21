@@ -862,9 +862,9 @@ const MODO_JS = String.raw`(function(){
     if (longe <= 40) vistoAte = ultimoId(chat);
     var novas = 0; if (chat && chat.messages) chat.messages.forEach(function(m){ if (typeof m.id === 'number' && m.id > vistoAte && m.message_type === 0) novas++; });
     botao.firstChild.textContent = novas > 0 ? (novas > 99 ? '99+' : String(novas)) : '';
-    // o guia aberto reserva uma folga nas mensagens (chatwoot-aparencia-guia.ts: data-dd-gu = lado/doca): o botão sobe/recua essa folga para não ficar em cima do cartão
+    // o guia aberto reserva espaço (chatwoot-aparencia-guia.ts: data-dd-gu = lado/doca): no LADO a lista ganha folga à direita e o botão recua; na DOCA a lista encolhe e o botão já acompanha o fim dela
     var gm = document.documentElement.getAttribute('data-dd-gu'), gr = gm ? parseFloat(document.documentElement.style.getPropertyValue('--dd-gu-reserva')) || 0 : 0;
-    botao.style.left = Math.round(r.right - 56 - (gm === 'lado' ? gr : 0)) + 'px'; botao.style.top = Math.round(r.bottom - 56 - (gm === 'doca' ? gr : 0)) + 'px';
+    botao.style.left = Math.round(r.right - 56 - (gm === 'lado' ? gr : 0)) + 'px'; botao.style.top = Math.round(r.bottom - 56) + 'px'; // na doca a lista JÁ encolheu (margem embaixo): r.bottom é o fim visível dela
     botao.hidden = longe <= 240;
   }
 

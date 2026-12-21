@@ -18,7 +18,7 @@ import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { logger } from '../lib/logger.js';
 import { env } from '../lib/env.js';
-import { contaChatwootDoAmbiente, chamar, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
+import { contaChatwootDoAmbiente, chamar, ehContaDoAmbiente, unidadesDaContaDoChatwoot, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { comContaNaPagina } from '../lib/conta-no-navegador.js';
 import { COPIAR_NUMERO_JS } from '../lib/ligar-copiar-js.js';
 import { conferirSessao, podeVerGestaoNaConta } from '../lib/chatwoot-sessao.js';
@@ -71,8 +71,12 @@ import { secaoPacienteJs } from '../lib/chatwoot-secao-paciente-ui.js';
 import { sinoAvisosJs } from '../lib/chatwoot-sino-avisos.js';
 import { presencaWaJs } from '../lib/chatwoot-wa-presenca-ui.js';
 import { dominioContaJs } from '../lib/chatwoot-dominio-conta.js';
-import { dominiosDasClinicas, unidadeDaCaixaDePaciente } from '../lib/chatwoot-unidades.js';
-import { rotuloRoboJs } from '../lib/chatwoot-rotulo-robo.js';
+import { configDaUnidade, dominiosDasClinicas, unidadeDaCaixaDePaciente } from '../lib/chatwoot-unidades.js';
+import { estadoDaAutomacao } from '../lib/automacoes-estado.js';
+import { ID_IA } from '../lib/chatwoot-ia.js';
+import { tokenDoRobo } from '../lib/chatwoot-sofia-bot.js';
+import { esperandoNaConta } from '../lib/chatwoot-esperando-atendimento.js';
+import { conectoresDoRotulo, rotuloRoboJs } from '../lib/chatwoot-rotulo-robo.js';
 import { dataSemFusoJs } from '../lib/chatwoot-data-sem-fuso.js';
 import { cartaoEnxutoJs } from '../lib/chatwoot-cartao-enxuto.js';
 import { modeloPreenchidoJs } from '../lib/chatwoot-modelo-preenchido-ui.js';
@@ -373,6 +377,46 @@ export async function funilHojeHandler(req: Request, res: Response): Promise<voi
     res.json({ ...montarHoje(conversas, agora, new Set(agendadas.map((x) => x.conversationId)), mapa, semAntecipado), eu: a.logado, chatwoot: a.c.conta!.url, conta: a.c.conta!.conta });
   } catch (e) {
     falhou(res, e, 'hoje');
+  }
+}
+
+/**
+ * A conta tem a Sofia ligada e NENHUM robô do CRM: ela fala pelo usuário conector, então a fala dele em texto livre conta como a da Sofia (a mesma conta da demora, `entradaDaUnidade`).
+ * Alguma unidade da conta nesse caso basta.
+ */
+function conectorEhSofiaNaConta(conta: number): boolean {
+  return unidadesDaContaDoChatwoot(conta).some((slug) => {
+    if (estadoDaAutomacao(slug, ID_IA, process.env.CHATWOOT_IA_SLUGS) !== 'ligado') return false;
+    const token = ehContaDoAmbiente(conta) ? tokenDoRobo() : tokenDoRobo(process.env, configDaUnidade(slug)?.envSufixo);
+    return !token;
+  });
+}
+
+/**
+ * «Esperando atendimento»: as conversas em que o paciente espera a EQUIPE (21/12/2026, #848), medidas pela regra da demora (`esperaDaEquipe`) sobre as mensagens — o `waiting_since` do Chatwoot não serve
+ * (a nossa mensagem de espera o zera). Uma leitura por CONTA, guardada e compartilhada por todas as abas (as conversas vêm da leitura crua do funil, só das caixas que a pessoa enxerga; as mensagens de cada
+ * conversa só são relidas quando ela muda). Só LÊ. Com o login da pessoa (a chave avulsa não abre).
+ */
+export async function funilEsperandoHandler(req: Request, res: Response): Promise<void> {
+  const a = await autorizadoComLogin(req, res);
+  if (!a) return;
+  res.set('Cache-Control', 'private, max-age=20');
+  try {
+    const conta = a.c.conta!.conta;
+    const paginas = await paginasDasCaixas(a, Number.NaN);
+    const conversas = conversasDasPaginas(paginas);
+    const r = await esperandoNaConta(conta, conversas, {
+      agoraMs: Date.now(),
+      robos: new Set(conectoresDoRotulo()),
+      conectorEhSofia: conectorEhSofiaNaConta(conta),
+      ler: async (id) => {
+        const m = (await cw(a, 'GET', `conversations/${id}/messages`)) as { payload?: unknown[] } | null;
+        return Array.isArray(m?.payload) ? m.payload : [];
+      },
+    });
+    res.json({ conta, itens: r.itens.map((x) => ({ id: x.id, desde: x.desde })), parcial: r.parcial, lidoEm: new Date().toISOString() });
+  } catch (e) {
+    falhou(res, e, 'esperando');
   }
 }
 

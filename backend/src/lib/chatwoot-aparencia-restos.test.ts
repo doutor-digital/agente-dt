@@ -16,7 +16,7 @@ const { modoWhatsappJs } = await import('./chatwoot-modo-whatsapp.js');
 type LRX = { fraseDoSistema(t: unknown): string; etiquetaOculta(s: unknown): boolean; etiquetaDoEndereco(h: unknown): string; tituloDoMenu(t: unknown): string; textoDoMenuPontos(t: unknown): string; textoDoArquivar(t: unknown): string };
 const L = new Function(LOGICA_RESTOS_JS)() as LRX;
 
-test('RESTOS frases: as 18 frases do Chatwoot que apareceram nas conversas de teste viram português de gente, com o par «arquivou / desarquivou»', () => {
+test('RESTOS frases: as frases do Chatwoot COPIADAS DA PRODUÇÃO (atividades das conversas de teste do CRM, lidas em 21/12) viram português de gente, com o par «arquivou / desarquivou»; «Atribuído a X por Y» fica como veio', () => {
   const casos: Array<[string, string]> = [
     ['Conversa foi marcada como resolvida por Atendente Treinamento', 'Atendente Treinamento arquivou a conversa'],
     ['Conversa foi reaberta por Atendente Treinamento', 'Atendente Treinamento desarquivou a conversa'],
@@ -25,7 +25,6 @@ test('RESTOS frases: as 18 frases do Chatwoot que apareceram nas conversas de te
     ['A conversa foi marcada como resolvida pelo sistema por ter 1 dia de inatividade', 'Arquivada sozinha: 1 dia sem mensagem'],
     ['O sistema reabriu a conversa devido a uma nova mensagem recebida.', 'Desarquivada sozinha: o paciente escreveu de novo'],
     ['Atendente Treinamento atribuiu a si mesmo essa conversa', 'Atendente Treinamento assumiu a conversa'],
-    ['Maria atribuiu essa conversa a João', 'Maria passou a conversa para João'],
     ['Sistema de Automação definiu a prioridade para urgent', 'A automação definiu a prioridade como urgente'],
     ['Sistema de Automação definiu a prioridade para high', 'A automação definiu a prioridade como alta'],
     ['Sistema de Automação definiu a prioridade para medium', 'A automação definiu a prioridade como média'],
@@ -38,6 +37,7 @@ test('RESTOS frases: as 18 frases do Chatwoot que apareceram nas conversas de te
     ['Atribuído a Atendente Treinamento por Política Padrão', 'Atribuído a Atendente Treinamento por Política Padrão'],
   ];
   for (const [de, para] of casos) assert.equal(L.fraseDoSistema(de), para, de);
+  assert.equal(L.fraseDoSistema('Atribuído a Maria Souza por Atendente Treinamento'), 'Atribuído a Maria Souza por Atendente Treinamento', 'atribuição por outra pessoa: já em português, não é mexida');
   assert.ok(!casos.some(([, para]) => /\b(urgent|high|medium|low|resolvida|reaberta|reabriu)\b/.test(para)), 'nenhuma frase pronta sobra em inglês nem com os verbos antigos');
   assert.equal(L.fraseDoSistema('  Conversa foi reaberta por Ana  '), 'Ana desarquivou a conversa', 'espaço nas pontas não atrapalha');
   assert.equal(L.fraseDoSistema('Oi, tudo bem?'), 'Oi, tudo bem?', 'texto que não é frase do sistema passa como está'); assert.equal(L.fraseDoSistema(null), ''); assert.equal(L.fraseDoSistema(''), '');

@@ -47,6 +47,7 @@ const chamadas: Array<{ url: string; headers: Record<string, string> }> = [];
 let graph: ((url: string) => unknown) | null = null;
 const mensagensDe: string[] = [];
 let mensagensLongas = false;
+const mensagensPorConversa: Record<number, unknown[]> = {};
 globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
   const u = String(url);
   const headers = (init?.headers ?? {}) as Record<string, string>;
@@ -58,6 +59,8 @@ globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
   if (u.includes('/conversations?')) return json({ data: { payload: new URL(u).searchParams.get('inbox_id') === '3' ? CONVERSAS : [] } });
   if (u.includes('/messages')) {
     mensagensDe.push(u);
+    const doId = /\/conversations\/(\d+)\/messages/.exec(u);
+    if (doId && mensagensPorConversa[Number(doId[1])]) return json({ payload: mensagensPorConversa[Number(doId[1])] });
     // conversa «longa»: toda página vem cheia (20), então nunca se chega ao começo
     return json({ payload: mensagensLongas ? Array.from({ length: 20 }, (_, i) => ({ id: 1000 - mensagensDe.length * 20 - i, message_type: 1, created_at: 1 })) : [] });
   }
@@ -74,7 +77,7 @@ for (const [k, v] of Object.entries(falsoPrisma)) Object.defineProperty(prisma, 
 
 const { _esquecerCacheDoGuia } = await import('../lib/guia-sem-antecipado.js');
 const { menuFunilHandler } = await import('./funil.controller.js');
-const { _esquecerLeituraDoFunil, funilQuadroHandler, funilNotaHandler, semArquivo, funilOportunidadesHandler, funilMarketingHandler, funilGestorHandler, funilGestaoHandler, paginaFunilHandler, montarMenuJs } = await import('./funil.controller.js');
+const { _esquecerLeituraDoFunil, funilQuadroHandler, funilNotaHandler, semArquivo, funilOportunidadesHandler, funilMarketingHandler, funilGestorHandler, funilGestaoHandler, paginaFunilHandler, montarMenuJs, funilEsperandoHandler } = await import('./funil.controller.js');
 const { corsDoAssistente } = await import('./assistente.controller.js');
 import { manterOLacoVivoNoArquivo } from '../lib/laco-vivo-de-teste.js';
 manterOLacoVivoNoArquivo();
@@ -445,4 +448,90 @@ test('menu objetivo: Hoje (e o submenu), Funil, Tarefas, Robôs e Disparos ficam
   assert.ok(js.includes("if (achar('funil').fora) return;"));
   // a tela continua abrindo pelo endereço: o «#funil» segue na lista de telas
   assert.ok(js.includes("hash: '#funil'") && js.includes("hash: '#disparos'"));
+});
+
+
+// ── «Esperando atendimento» medido no servidor (#848, 21/12/2026) ──
+const { _esquecerEsperas } = await import('../lib/chatwoot-esperando-atendimento.js');
+// o relógio de teste anda (mock.timers): as horas saem de Date.now() NA HORA de montar cada mensagem
+const agoraS = (): number => Math.floor(Date.now() / 1000);
+const msg = (tipo: number, minAtras: number, o: Record<string, unknown> = {}) => ({ id: Math.floor(Math.random() * 1e9), message_type: tipo, created_at: agoraS() - minAtras * 60, private: false, content: 'texto', sender: tipo === 0 ? { type: 'contact', id: 9 } : { type: 'user', id: 7 }, content_attributes: {}, attachments: [], ...o });
+const AVISO = (minAtras: number) => msg(1, minAtras, { sender: { type: 'user', id: 2 }, content: 'Recebemos sua mensagem 😊 Já já alguém te responde.', content_attributes: { demora_espera: true } });
+const NOTA_DA_DEMORA = (minAtras: number) => msg(1, minAtras, { private: true, sender: { type: 'user', id: 2 }, content: 'Aviso da demora: paciente esperando.' });
+
+async function esperandoComo(login: string) {
+  const r = resp();
+  await funilEsperandoHandler(pedido(login), asRes(r));
+  return r;
+}
+
+test('Esperando atendimento: o paciente que escreveu, recebeu o «Recebemos sua mensagem» e a nota da demora (waiting_since ZERADO) continua esperando; quem a equipe já respondeu não', async () => {
+  _esquecerLeituraDoFunil(); _esquecerEsperas(); mensagensDe.length = 0;
+  const antes = CONVERSAS.length;
+  // 3077: escreveu há 16 h, o aviso saiu aos 5 min, a última mensagem é a NOTA PRIVADA da demora e o Chatwoot já zerou o waiting_since
+  CONVERSAS.push(conversa(3077, { waiting_since: null, last_activity_at: agoraS() - 16 * 3600 + 600, last_non_activity_message: NOTA_DA_DEMORA(16 * 60 - 10) }));
+  mensagensPorConversa[3077] = [msg(0, 16 * 60), AVISO(16 * 60 - 5), NOTA_DA_DEMORA(16 * 60 - 10)];
+  // 3126: a equipe respondeu depois do aviso
+  CONVERSAS.push(conversa(3126, { waiting_since: null, last_activity_at: agoraS() - 3600, last_non_activity_message: msg(1, 60) }));
+  mensagensPorConversa[3126] = [msg(0, 120), AVISO(115), msg(1, 60)];
+  // 3133: escreveu há 3 min (ainda dentro dos 5 min: a Sofia/equipe está respondendo naquele segundo)
+  CONVERSAS.push(conversa(3133, { waiting_since: agoraS() - 180, last_activity_at: agoraS() - 180, last_non_activity_message: msg(0, 3) }));
+  mensagensPorConversa[3133] = [msg(0, 3)];
+  try {
+    const r = await esperandoComo('agente');
+    assert.equal(r.codigo, 200);
+    const ids = r.corpo.itens.map((x: { id: number }) => x.id);
+    assert.ok(ids.includes(3077), 'esperando há 16 h, fora do waiting_since: tem de estar no chip');
+    assert.ok(!ids.includes(3126), 'a equipe respondeu');
+    assert.ok(!ids.includes(3133), 'há 3 min: ainda não');
+    const m = r.corpo.itens.find((x: { id: number }) => x.id === 3077);
+    assert.ok(Math.abs(m.desde - (agoraS() - 16 * 3600) * 1000) < 2000, 'conta desde a mensagem do paciente (não desde o aviso nem da nota)');
+    assert.equal(r.corpo.conta, 1);
+  } finally {
+    CONVERSAS.length = antes; for (const id of [3077, 3126, 3133]) delete mensagensPorConversa[id];
+  }
+});
+
+test('Esperando atendimento: só as caixas que a pessoa enxerga (quem atende só a caixa 5 não recebe número de conversa da caixa 3 e o servidor nem lê as mensagens dela com esse login)', async () => {
+  _esquecerLeituraDoFunil(); _esquecerEsperas(); mensagensDe.length = 0; chamadas.length = 0;
+  const antes = CONVERSAS.length;
+  CONVERSAS.push(conversa(3077, { last_activity_at: agoraS() - 3600, last_non_activity_message: msg(0, 60) }));
+  mensagensPorConversa[3077] = [msg(0, 60)];
+  try {
+    const so5 = await esperandoComo('so5');
+    assert.equal(so5.codigo, 200); assert.deepEqual(so5.corpo.itens, [], 'a caixa 3 não é dele');
+    assert.ok(!chamadas.some((c) => /\/messages/.test(c.url) && c.headers['access-token'] === 'so5'), 'nenhuma mensagem lida pelo login dele');
+    const outra = await esperandoComo('agente');
+    assert.ok(outra.corpo.itens.some((x: { id: number }) => x.id === 3077), 'quem atende a caixa 3 vê');
+    // o que o servidor lê com o login de uma pessoa NÃO vaza para quem não enxerga a caixa, mesmo com a leitura guardada
+    const de_novo = await esperandoComo('so5');
+    assert.deepEqual(de_novo.corpo.itens, []);
+  } finally {
+    CONVERSAS.length = antes; delete mensagensPorConversa[3077];
+  }
+});
+
+test('Esperando atendimento: a leitura das mensagens é por CONTA, não por aba nem por pessoa — a 2ª pessoa e as abas seguintes não leem de novo; conversa que mudou é relida', async () => {
+  _esquecerLeituraDoFunil(); _esquecerEsperas(); mensagensDe.length = 0;
+  const antes = CONVERSAS.length;
+  CONVERSAS.push(conversa(3077, { last_activity_at: agoraS() - 3600, last_non_activity_message: msg(0, 60) }));
+  mensagensPorConversa[3077] = [msg(0, 60)];
+  try {
+    await esperandoComo('agente'); const primeira = mensagensDe.filter((u) => /conversations\/3077\//.test(u)).length;
+    assert.equal(primeira, 1);
+    await esperandoComo('agente'); await esperandoComo('admin'); await esperandoComo('ana');
+    assert.equal(mensagensDe.filter((u) => /conversations\/3077\//.test(u)).length, 1, 'três pedidos depois: nenhuma leitura nova das mensagens');
+    // a conversa mudou (o paciente escreveu de novo): relê
+    const c = CONVERSAS.find((x) => x.id === 3077)! as any; c.last_activity_at = agoraS() - 120; c.last_non_activity_message = msg(0, 2);
+    _esquecerLeituraDoFunil(); await esperandoComo('agente');
+    assert.equal(mensagensDe.filter((u) => /conversations\/3077\//.test(u)).length, 2, 'conversa mudou: uma leitura nova');
+  } finally {
+    CONVERSAS.length = antes; delete mensagensPorConversa[3077];
+  }
+});
+
+test('Esperando atendimento: sem login (ou com a chave avulsa) recusa; resposta nunca guardada por quem compartilha o aparelho (private)', async () => {
+  const sem = resp(); await funilEsperandoHandler(pedido(null), asRes(sem)); assert.equal(sem.codigo, 403);
+  const chave = resp(); await funilEsperandoHandler(pedido(null, {}, { 'x-funil-chave': 'x'.repeat(32) }), asRes(chave)); assert.equal(chave.codigo, 403);
+  const inv = resp(); await funilEsperandoHandler(pedido('qualquer-coisa'), asRes(inv)); assert.notEqual(inv.codigo, 200);
 });

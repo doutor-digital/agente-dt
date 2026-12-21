@@ -41,7 +41,7 @@ ${P} ${G} .card{display:none;box-sizing:border-box;width:min(312px,calc(100vw - 
 ${P} ${G}.ab .card{display:block;margin-top:14px;animation:ddGuEntra .18s cubic-bezier(.2,.8,.2,1)}
 ${P} ${G}[data-modo="doca"] .card{position:fixed;width:auto;margin:0}
 ${P}[data-dd-gu="lado"] ul.conversation-panel{padding-right:var(--dd-gu-reserva,16px)!important}
-${P}[data-dd-gu="doca"] ul.conversation-panel{padding-bottom:var(--dd-gu-reserva,0px)!important}
+${P}[data-dd-gu="doca"] ul.conversation-panel{margin-bottom:var(--dd-gu-reserva,0px)!important}
 ${P} ${G} .cab{display:flex;align-items:center;gap:10px;padding:14px 8px 0 16px}
 ${P} ${G} .ic{flex:0 0 32px;height:32px;border-radius:10px;background:#e7f8f2 ${ico(LISTA, '#008069')} center/17px no-repeat}
 ${P} ${G} .tt{flex:1;min-width:0}
@@ -195,7 +195,7 @@ export const LOGICA_GUIA_JS = String.raw`
     return 'Ao mudar, ' + a.txt + ' sozinha.' + (a.aviso ? ' ' + a.aviso : '');
   }
   // ONDE o cartão aberto fica, para nunca cobrir mensagem: LADO (área das mensagens com 820 px ou mais: o cartão vive numa coluna à direita e as mensagens ganham uma folga igual) ou
-  // DOCA (área mais estreita: ficha aberta, tablet, celular: o cartão encosta embaixo, logo acima da caixa de resposta, e as mensagens ganham a folga do tamanho dele)
+  // DOCA (área mais estreita: ficha aberta, tablet, celular: o cartão encosta embaixo, logo acima da caixa de resposta, e a LISTA de mensagens ENCOLHE do tamanho dele: margem embaixo, nada fica por trás do cartão, esteja a lista no fim ou não)
   var GU_LARGURA_LADO = 820, GU_VAO = 12, GU_CARTAO_MIN = 160;
   function modoDoGuia(larguraDaArea){ return larguraDaArea >= GU_LARGURA_LADO ? 'lado' : 'doca'; }
   // a folga (px) que a lista de mensagens reserva: no LADO, da borda esquerda do cartão até a borda direita da área; na DOCA, a altura do cartão
@@ -203,9 +203,9 @@ export const LOGICA_GUIA_JS = String.raw`
     var v = modo === 'lado' ? areaDireita - cartaoEsquerda + GU_VAO : cartaoAltura + GU_VAO;
     return v > 0 ? Math.round(v) : 0;
   }
-  // a altura máxima do cartão (ele rola por dentro): no LADO vai do topo dele até um vão acima da caixa de resposta; na DOCA, no máximo metade da área e sempre deixando 120 px de mensagens à vista
+  // a altura máxima do cartão (ele rola por dentro): no LADO vai do topo dele até um vão acima da caixa de resposta; na DOCA, no máximo 40% da área (a lista encolhe esse tanto) e sempre deixando 120 px de mensagens à vista
   function alturaMaxDoGuia(modo, areaTopo, areaAltura, baseTopo, cartaoTopo){
-    var h = modo === 'lado' ? baseTopo - 8 - cartaoTopo : Math.min(Math.round(areaAltura / 2), baseTopo - areaTopo - 120);
+    var h = modo === 'lado' ? baseTopo - 8 - cartaoTopo : Math.min(Math.round(areaAltura * 0.4), baseTopo - areaTopo - 120);
     return Math.max(GU_CARTAO_MIN, Math.round(h));
   }
   function textoFalta(rotuloDaEtapa, nomes){ return 'Para mudar para ' + rotuloDaEtapa + ' falta' + (nomes.length > 1 ? 'm' : '') + ': ' + nomes.join(', ') + '.'; }

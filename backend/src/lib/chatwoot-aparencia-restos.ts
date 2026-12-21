@@ -4,7 +4,7 @@
  *
  *  1. UM PAR SÓ para fechar a conversa: «Arquivar» / «Desarquivar». O botão (lote 3) já diz isso; aqui a SETA ao lado dele (Adiar, Deixar pendente: estados que o CRM não usa e que escondem a conversa dos filtros) some,
  *     e as linhas de sistema do histórico dizem o mesmo par («Fulano arquivou a conversa», «Arquivada sozinha: 3 dias sem mensagem», «Desarquivada sozinha: o paciente escreveu de novo»).
- *  2. FRASES DO CHATWOOT no histórico em português de gente: «atribuiu a si mesmo essa conversa» vira «assumiu a conversa»; «definiu a prioridade para urgent» vira «definiu a prioridade como urgente»;
+ *  2. FRASES DO CHATWOOT no histórico em português de gente: «atribuiu a si mesmo essa conversa» vira «assumiu a conversa» («Atribuído a X por Y» já é português e fica); «definiu a prioridade para urgent» vira «definiu a prioridade como urgente»;
  *     «Sistema de Automação» vira «A automação». A frase só troca o texto na tela (o atributo `content` e o que o servidor guarda não mudam).
  *  3. ETIQUETAS TÉCNICAS fora da vista: «Resolvida auto» (etiqueta de arquivamento automático), «Em espera» (etapa velha da Kommo, sem par na tela nova) e as `kommo-…` somem do menu ☰ e da ficha (nada é apagado).
  *  4. MENU ☰ sem jargão: «Pastas» vira «Filtros salvos», «Canais» vira «Números» e o código que o Chatwoot escreve ao lado do nome do número some.
@@ -44,7 +44,7 @@ export const LOGICA_RESTOS_JS = String.raw`
     if ((m = s.match(/^A conversa foi marcada como resolvida pelo sistema por ter (\d+) dias? de inatividade\.?$/))) return 'Arquivada sozinha: ' + m[1] + (m[1] === '1' ? ' dia' : ' dias') + ' sem mensagem';
     if (/^O sistema reabriu a conversa devido a uma nova mensagem recebida\.?$/.test(s)) return 'Desarquivada sozinha: o paciente escreveu de novo';
     if ((m = s.match(/^(.+) atribuiu a si mesm[oa] essa conversa$/))) return rxQuem(m[1]) + ' assumiu a conversa';
-    if ((m = s.match(/^(.+) atribuiu essa conversa a (.+)$/))) return rxQuem(m[1]) + ' passou a conversa para ' + rxTira(m[2]);
+    // «Atribuído a X por Y» (a atribuição por outra pessoa ou pela política) já vem em português e tem a pílula verde própria: fica como está
     if ((m = s.match(/^(.+) definiu a prioridade para (urgent|high|medium|low|none)$/i))) return rxQuem(m[1]) + ' definiu a prioridade como ' + RX_PRIO[m[2].toLowerCase()];
     if ((m = s.match(/^(.+) removeu a prioridade$/))) return rxQuem(m[1]) + ' tirou a prioridade';
     if ((m = s.match(/^(Sistema de Automa[cç][aã]o) (.+)$/i))) return 'A automação ' + m[2];
