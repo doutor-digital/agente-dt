@@ -45,8 +45,21 @@ export interface LeituraDeAnexo {
 /** As leituras das notas de uma conversa: `idDaMensagem:posição` → leitura. */
 export type LeiturasDaConversa = ReadonlyMap<string, LeituraDeAnexo>;
 
-/** Os endereços dos anexos que a visão sabe ler (foto e PDF) de uma mensagem do Chatwoot, no máximo `MAX_ANEXOS_LIDOS`. */
+/**
+ * A mensagem é o CLIQUE NO ANÚNCIO? (21/12/2026) A 1ª mensagem de quem veio de um anúncio traz o endereço do anúncio (fb.me ou facebook.com) e a foto-miniatura dele. A visão lia a miniatura
+ * («Não é possível extrair informações relevantes da imagem»): custo à toa, e uma nota que a equipe tinha de ignorar. O mesmo critério da tela (chatwoot-aparencia-notas.ts, `mensagemDeAnuncio`),
+ * para a tela e o servidor concordarem. Foto comum do paciente (sem esse endereço na mensagem) segue lida.
+ */
+const ENDERECO_DE_ANUNCIO = /(^|[\s(])https?:\/\/(?:fb\.me|fb\.com|(?:[a-z0-9-]+\.)*facebook\.com)\//i;
+export function ehMiniaturaDeAnuncio(mensagem: any): boolean {
+  const tipo = mensagem?.message_type;
+  if (tipo !== undefined && tipo !== null && tipo !== 0 && tipo !== 'incoming') return false; // a mensagem da equipe nunca é clique de anúncio
+  return typeof mensagem?.content === 'string' && ENDERECO_DE_ANUNCIO.test(mensagem.content);
+}
+
+/** Os endereços dos anexos que a visão sabe ler (foto e PDF) de uma mensagem do Chatwoot, no máximo `MAX_ANEXOS_LIDOS`. A miniatura do anúncio não entra: não se gasta visão nela. */
 export function urlsParaLer(mensagem: any): string[] {
+  if (ehMiniaturaDeAnuncio(mensagem)) return [];
   return anexosDaMensagem(mensagem)
     .slice(0, MAX_ANEXOS_LIDOS)
     .map((a) => a.url);
@@ -142,6 +155,8 @@ export function soODigitado<T extends { role: string; content: string; digitado?
  * de quando a unidade estava desligada…) continua sem marca — a Sofia não é mandada a falar de uma imagem de semanas atrás — e a fala cai no `[anexo]` de sempre.
  */
 export function falaDosAnexos(mensagem: any, leituras: LeiturasDaConversa, doTurno = true): string {
+  // a miniatura do anúncio não é lida (`urlsParaLer`): não é um anexo «não lido» para a Sofia dizer que não viu; a fala fica só com o texto da mensagem
+  if (ehMiniaturaDeAnuncio(mensagem)) return '';
   const lista = anexosDaMensagem(mensagem);
   if (!lista.length) return '';
   const id = Number(mensagem?.id);

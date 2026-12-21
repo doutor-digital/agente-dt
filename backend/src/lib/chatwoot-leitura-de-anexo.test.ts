@@ -14,6 +14,7 @@ import { falouDeLuto, preambuloDoChatwoot, recusouDeVez, rodarSofiaDoChatwoot as
 import {
   AVISO_DA_LEITURA,
   ESPERA_DA_LEITURA_MS,
+  ehMiniaturaDeAnuncio,
   falaDosAnexos,
   leiturasDasNotas,
   leituraSegura,
@@ -505,4 +506,53 @@ test('a rodada real manda o aviso no preâmbulo só quando as falas trazem leitu
   for (const content of ['[imagem do cliente]: exame', 'oi']) await rodarSofiaReal({ caixa: 2, unit: unidade, falas: [{ role: 'user', content }], conversa: 5, modo: 'seco', lida, chat }, deps);
   assert.ok(preambulos[0]!.includes(AVISO_DA_LEITURA));
   assert.ok(!preambulos[1]!.includes(AVISO_DA_LEITURA));
+});
+
+
+// ── a miniatura do anúncio (21/12/2026): o clique no anúncio traz o endereço do anúncio e a foto dele; a visão não gasta leitura nela ──
+
+test('miniatura do anúncio: só a mensagem DO PACIENTE com endereço fb.me/facebook.com; foto comum, texto sem endereço, endereço de outro site e mensagem da equipe não', () => {
+  const anuncio = (o: Record<string, unknown> = {}) => ({ message_type: 0, content: 'Olá! Tenho interesse e queria mais informações. https://fb.me/abc123', attachments: [foto(1)], ...o });
+  assert.equal(ehMiniaturaDeAnuncio(anuncio()), true);
+  assert.equal(ehMiniaturaDeAnuncio(anuncio({ message_type: 'incoming' })), true, 'o evento do webhook diz «incoming»');
+  assert.equal(ehMiniaturaDeAnuncio(anuncio({ content: 'veja (https://www.facebook.com/ads/xyz)' })), true);
+  assert.equal(ehMiniaturaDeAnuncio(anuncio({ content: 'Segue o exame que fiz semana passada' })), false, 'foto comum do paciente continua lida');
+  assert.equal(ehMiniaturaDeAnuncio(anuncio({ content: '' })), false);
+  assert.equal(ehMiniaturaDeAnuncio(anuncio({ content: 'https://meu-site.com/fb.me/x' })), false);
+  assert.equal(ehMiniaturaDeAnuncio(anuncio({ content: 'https://faceb00k.com/x' })), false);
+  assert.equal(ehMiniaturaDeAnuncio(anuncio({ message_type: 1 })), false, 'mensagem da equipe');
+  assert.equal(ehMiniaturaDeAnuncio(anuncio({ message_type: 'outgoing' })), false);
+  assert.equal(ehMiniaturaDeAnuncio(null), false);
+  assert.equal(ehMiniaturaDeAnuncio({ attachments: [foto(1)] }), false);
+});
+
+test('miniatura do anúncio: urlsParaLer não devolve a foto do anúncio (nada a ler = nenhuma chamada da visão); a foto comum e o PDF seguem; a chegada não gasta leitura nem deixa nota', async () => {
+  const corpo = { message_type: 'incoming', content: 'Olá! Tenho interesse. https://fb.me/abc123', attachments: [foto(1)] };
+  assert.deepEqual(urlsParaLer(corpo), []);
+  assert.deepEqual(urlsParaLer({ ...corpo, content: 'Segue o exame' }), [foto(1).data_url]);
+  assert.deepEqual(urlsParaLer({ message_type: 'incoming', content: '', attachments: [pdf(2)] }), [pdf(2).data_url]);
+  // a porta da chegada: o evento do anúncio vira mensagem SEM `anexos` (a visão não é chamada e nenhuma nota nasce)
+  const m = mensagemDoPaciente(evento({ content: corpo.content, attachments: [foto(1)] }))!;
+  assert.equal('anexos' in m, false);
+  const a = ambiente();
+  await aoChegar({ ...M, ...(m as object), mensagem: 9001 }, a.p, novaMemoriaDaIa());
+  assert.deepEqual(a.leituras, [], 'a visão não foi chamada');
+  assert.deepEqual(a.notas, [], 'nenhuma nota «Leitura da imagem»');
+  assert.deepEqual(a.publicas, []);
+  // a mesma mensagem com texto de foto comum continua lida
+  const b = ambiente();
+  await aoChegar({ ...M, ...(mensagemDoPaciente(evento({ content: 'Segue o exame', attachments: [foto(2)] })) as object), mensagem: 9002 }, b.p, novaMemoriaDaIa());
+  assert.deepEqual(b.leituras, [foto(2).data_url]);
+});
+
+test('miniatura do anúncio: a fala da Sofia fica só com o texto da mensagem — sem «não foi possível ler» e sem leitura velha da miniatura; foto comum sem leitura segue com a marca', () => {
+  const anuncio = doPaciente({ id: 7, content: 'Olá! Tenho interesse. https://fb.me/abc123', attachments: [foto(1)] });
+  assert.deepEqual(falasDaConversa([anuncio]), [{ role: 'user', content: 'Olá! Tenho interesse. https://fb.me/abc123' }]);
+  // nota de leitura que já existia (de antes desta mudança) para a miniatura: também não chega à Sofia
+  assert.deepEqual(falasDaConversa([anuncio, nota(notaDaLeitura('imagem', 'Não é possível extrair informações relevantes da imagem.'), leitura(7, 0))]), [{ role: 'user', content: 'Olá! Tenho interesse. https://fb.me/abc123' }]);
+  assert.equal(falaDosAnexos(anuncio, new Map(), true), '');
+  // a mensagem seguinte, com a foto do exame, é lida como sempre
+  const f = falasDaConversa([anuncio, doPaciente({ id: 8, attachments: [foto(2)] }), nota(notaDaLeitura('imagem', 'Ressonância lombar.'), leitura(8, 0))]);
+  assert.deepEqual(f, [{ role: 'user', content: 'Olá! Tenho interesse. https://fb.me/abc123\n[imagem do cliente]: Ressonância lombar.' }]);
+  assert.deepEqual(falasDaConversa([doPaciente({ id: 9, content: 'segue', attachments: [foto(3)] })]), [{ role: 'user', content: `segue\n${MARCA_ANEXO_NAO_LIDO}` }]);
 });

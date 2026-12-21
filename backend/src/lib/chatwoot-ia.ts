@@ -43,7 +43,7 @@ import { naQualificacaoDoAgendado } from './chatwoot-qualificacao-do-agendado.js
 import { anexosDaMensagem } from './crm-avisos-conteudo/regras.js';
 import { notaDoAnuncio, portasDaNota, type PortasDaNota } from './chatwoot-anuncio.js';
 import { transcribeAudio } from '../services/transcription.service.js';
-import { ESPERA_DA_LEITURA_MS, falaDosAnexos, leiturasDasNotas, lerOsAnexos, lerPelaVisao, novoEstadoDosAnexos, semMarcasNossas, urlsParaLer, type EstadoDosAnexos, type LeituraDeAnexo } from './chatwoot-leitura-de-anexo.js';
+import { ESPERA_DA_LEITURA_MS, ehMiniaturaDeAnuncio, falaDosAnexos, leiturasDasNotas, lerOsAnexos, lerPelaVisao, novoEstadoDosAnexos, semMarcasNossas, urlsParaLer, type EstadoDosAnexos, type LeituraDeAnexo } from './chatwoot-leitura-de-anexo.js';
 import { registrarEventoDaSofia, registrarRespostaDaSofia, ultimaFalaDoPaciente, type EventoDaSofia } from './sofia-avaliacoes.js';
 import { portaDoRobo, tokenDoRobo } from './chatwoot-sofia-bot.js';
 import { ehMensagemDeEspera } from './crm-demora/marca.js';
@@ -192,6 +192,7 @@ export function contarAnexosDoTurno(mensagens: any[]): { total: number; lidos: n
   let lidos = 0;
   mensagens.forEach((m, i) => {
     if (i <= ultimaSaida || m?.private === true || Number(m?.message_type) !== 0 || ehMensagemDeEspera(m)) return;
+    if (ehMiniaturaDeAnuncio(m)) return; // a miniatura do anúncio não é lida de propósito: não conta como anexo que ficou sem leitura
     total += anexosDaMensagem(m).length;
     lidos += (falaDosAnexos(m, leituras, false).match(/^\[(imagem|arquivo) do cliente\]: /gm) ?? []).length;
   });
