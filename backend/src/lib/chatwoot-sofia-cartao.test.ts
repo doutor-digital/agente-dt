@@ -222,7 +222,7 @@ function chatFalso(o: { attrs?: Record<string, unknown>; nomeDoContato?: string;
   return { chat, gravados, doContato, nomes, notas, nomeAgora: () => nomeAgora };
 }
 
-function montar(modo: ModoDaSofia, o: { chat?: ReturnType<typeof chatFalso>; etapa?: string; consultaNaFranquia?: boolean; falas?: Array<{ role: 'user' | 'assistant'; content: string }>; estadoDoNome?: 'ligado' | 'seco' | 'desligado'; nomeAtual?: string; hoje?: string; semVaga?: boolean; consultaPassada?: boolean } = {}) {
+function montar(modo: ModoDaSofia, o: { chat?: ReturnType<typeof chatFalso>; etapa?: string; consultaNaFranquia?: boolean; falas?: Array<{ role: 'user' | 'assistant'; content: string }>; estadoDoNome?: 'ligado' | 'seco' | 'desligado'; cidadeSabida?: boolean; nomeAtual?: string; hoje?: string; semVaga?: boolean; consultaPassada?: boolean } = {}) {
   const chat = o.chat ?? chatFalso();
   const estado: EstadoDaRodada = { etapa: o.etapa ?? 'Sofia qualifica', agendou: null, passouParaEquipe: false };
   const deps: DepsDasFerramentas = {
@@ -235,7 +235,7 @@ function montar(modo: ModoDaSofia, o: { chat?: ReturnType<typeof chatFalso>; eta
   const tools = montarFerramentas({
     unit: unidade(), modo, conversa: CONVERSA, telefone: '+5594999990000', chat: chat.chat, recorder: new RastroEmMemoria('cw-1-t', 'u-parau'), estado, onCall: () => undefined, deps,
     falas: o.falas ?? [], agora: () => new Date('2026-12-17T15:00:00Z'),
-    cartao: { contatoId: 555, nomeAtual: o.nomeAtual ?? 'Lead 01 16/12/26', estadoDoNome: o.estadoDoNome ?? 'ligado', controleDoNome: novoControleDoNome(), anotarSimulacao: (v) => simulacoes.push(v) },
+    cartao: { contatoId: 555, nomeAtual: o.nomeAtual ?? 'Lead 01 16/12/26', estadoDoNome: o.estadoDoNome ?? 'ligado', ...(o.cidadeSabida ? { cidadeSabida: true } : {}), controleDoNome: novoControleDoNome(), anotarSimulacao: (v) => simulacoes.push(v) },
   });
   const por = (nome: string) => {
     const t = tools.find((x) => x.name === nome);
@@ -617,6 +617,16 @@ test('a pergunta da cidade: a linha entra no preâmbulo, é a ÚNICA exceção a
   assert.ok(o.indexOf('- CARTÃO') < o.indexOf('- CIDADE') && o.indexOf('- CIDADE') < o.indexOf('- QUALIFICAÇÃO'));
 });
 
+test('a cidade que o cartão já tem é DITA ao modelo (dado entre aspas, sem marcação); sem a chave da pergunta nada muda', () => {
+  const o = orientacaoDoCartao({}, { cidadeSabida: true, cidadeDoCartao: 'Marabá' });
+  assert.match(o, /- CIDADE DO PACIENTE: o cartão já traz «Marabá»\. Não pergunte a cidade/);
+  assert.doesNotMatch(o, /- CIDADE \(a ÚNICA/);
+  assert.match(orientacaoDoCartao({}, { cidadeSabida: true, cidadeDoCartao: 'Ma\nrabá <b>#`«x»' }), /traz «Ma rabá b x»\./, 'uma linha, sem marcação');
+  assert.equal(orientacaoDoCartao({}, { cidadeSabida: true, cidadeDoCartao: 'x'.repeat(200) }).match(/«(x+)»/)![1].length, 60);
+  // a chave da pergunta desligada: o texto de sempre, mesmo com a cidade conhecida
+  assert.equal(orientacaoDoCartao({ CHATWOOT_SOFIA_PERGUNTA_CIDADE: '0' }, { cidadeSabida: true, cidadeDoCartao: 'Marabá' }), orientacaoDoCartao({ CHATWOOT_SOFIA_PERGUNTA_CIDADE: '0' }));
+});
+
 test('a pergunta da cidade: cidade já sabida ou a chave desligada → o preâmbulo sai como era; a chave geral do cartão desliga tudo', () => {
   const com = orientacaoDoCartao({});
   const sabida = orientacaoDoCartao({}, { cidadeSabida: true });
@@ -627,13 +637,17 @@ test('a pergunta da cidade: cidade já sabida ou a chave desligada → o preâmb
   assert.match(sabida, /sem perguntar só para preencher/);
   assert.equal(orientacaoDoCartao({ CHATWOOT_SOFIA_CAMPOS_DO_CARTAO: '0' }), '');
   // o custo: a linha é a única coisa que cresce no prompt
-  assert.ok(ORIENTACAO_DA_CIDADE.length < 1200, `a linha tem ${ORIENTACAO_DA_CIDADE.length} caracteres`);
+  assert.ok(ORIENTACAO_DA_CIDADE.length < 1400, `a linha tem ${ORIENTACAO_DA_CIDADE.length} caracteres`);
 });
 
 test('a ferramenta: a descrição ganha a exceção da cidade; com a pergunta desligada é o texto de sempre', () => {
   const descricao = () => (montar('ligado').por('registrar_dados_do_paciente') as unknown as { description: string }).description;
   assert.match(descricao(), /a única pergunta que você faz para preencher o cartão é a da cidade \(idade e queixa só se ele contar\).*registre essa cidade/);
   assert.doesNotMatch(descricao(), /não pergunte só para preencher/);
+  // cidade sabida: a descrição é a de sempre
+  const sabida = (montar('ligado', { cidadeSabida: true }).por('registrar_dados_do_paciente') as unknown as { description: string }).description;
+  assert.match(sabida, /Só registre o que foi dito na conversa; não pergunte só para preencher\. Se quem escreve/);
+  assert.doesNotMatch(sabida, /da cidade/);
   process.env.CHATWOOT_SOFIA_PERGUNTA_CIDADE = '0';
   assert.match(descricao(), /Só registre o que foi dito na conversa; não pergunte só para preencher\. Se quem escreve/);
   assert.doesNotMatch(descricao(), /da cidade/);
@@ -652,6 +666,22 @@ test('lastro da cidade: o que o paciente escreveu vale; «daqui mesmo» à pergu
   for (const r of ['sim', 'isso', 'claro', 'sim, mas venho de longe', 'aqui perto, de Marabá', 'daqui não, de fora', 'sou daqui mas trabalho em outra cidade e queria saber o valor', 'não']) assert.equal(lastro('Parauapebas', [PERGUNTA_DA_CIDADE, ...fala(r)]), false, r);
   // a cidade que o modelo quer gravar não é a que a clínica citou
   assert.equal(lastro('Marabá', [PERGUNTA_DA_CIDADE, ...fala('daqui mesmo')]), false);
+  // reprovação do sênior no #850: só vale a cidade logo depois de «daqui de», na ÚLTIMA fala da Sofia, e só se ela for a pergunta da cidade no molde
+  const A = (content: string) => ({ role: 'assistant' as const, content });
+  assert.equal(lastro('Marabá', [A('Atendemos em Parauapebas e em Marabá, você é daqui mesmo ou de outra cidade?'), ...fala('aqui mesmo')]), false, 'duas cidades, sem «daqui de»');
+  assert.equal(lastro('Parauapebas', [A('Atendemos em Parauapebas e em Marabá, você é daqui mesmo ou de outra cidade?'), ...fala('aqui mesmo')]), false);
+  assert.equal(lastro('Parauapebas', [A('Prefere ser atendido aqui em Parauapebas ou na outra unidade?'), ...fala('sim, aqui')]), false, 'pergunta de unidade');
+  assert.equal(lastro('Parauapebas', [A('Lembrete: sua consulta é amanhã aqui na clínica de Parauapebas, consegue vir?'), ...fala('sim aqui')]), false, 'lembrete');
+  assert.equal(lastro('Marabá', [A('Você é daqui de Parauapebas e Marabá mesmo ou de outra cidade?'), ...fala('daqui mesmo')]), false, 'a pergunta cita duas cidades depois de «daqui de»');
+  assert.equal(lastro('Parauapebas', [A('Você é daqui de Parauapebas e Marabá mesmo ou de outra cidade?'), ...fala('daqui mesmo')]), false);
+  assert.equal(lastro('Marabá', [A('Você é daqui de Parauapebas mesmo ou de outra cidade?'), ...fala('daqui mesmo')]), false, 'cidade fora do molde');
+  assert.equal(lastro('Parauapebas', [A('Você é daqui de Parauapebas mesmo ou de outra cidade?'), A('Fico no aguardo!'), ...fala('daqui mesmo')]), false, 'a pergunta não é a ÚLTIMA fala da Sofia');
+  assert.equal(lastro('Parauapebas', [A('Você mora aqui mesmo em Parauapebas ou é de outra cidade?'), ...fala('daqui mesmo')]), false, 'fora do molde');
+  assert.equal(lastro('Parauapebas', [A('Você é daqui de Parauapebas mesmo ou de outra cidade?'), ...fala('daqui mesmo')]), true, 'o molde certo');
+  assert.equal(lastro('Canaã dos Carajás', [A('Você é daqui de Canaã dos Carajás mesmo ou de outra cidade?'), ...fala('aqui mesmo')]), true, 'cidade com mais de uma palavra');
+  // o limite de 6 palavras: 7 palavras, todas de confirmação, não passam
+  assert.equal(lastro('Parauapebas', [PERGUNTA_DA_CIDADE, ...fala('sim sim sim sim sim sim daqui')]), false, '7 palavras');
+  assert.equal(lastro('Parauapebas', [PERGUNTA_DA_CIDADE, ...fala('sim sim sim sim sim daqui')]), true, '6 palavras');
   // a clínica não perguntou (sem «?») ou a fala anterior é do paciente
   assert.equal(lastro('Parauapebas', [{ role: 'assistant', content: 'Atendemos em Parauapebas.' }, ...fala('daqui mesmo')]), false);
   assert.equal(lastro('Parauapebas', fala('vocês atendem aí?', 'daqui mesmo')), false, 'sem pergunta da clínica antes');
@@ -689,12 +719,12 @@ test('registrar_dados_do_paciente: o valor que o contato já tinha vem da própr
 test('espelho do contato: paciente que volta (conversa nova, cartão vazio) recebe cidade e idade do contato, só campo vazio', async () => {
   const chat = chatFalso({ contato: { cidade: 'Marabá', idade: 52 } });
   const r = await espelharDoContatoNaConversa({ chat: chat.chat, conversa: CONVERSA, contatoId: 555, attrs: { etapa: 'Sofia qualifica' }, gravar: true });
-  assert.deepEqual(r, { cidadeSabida: true });
+  assert.deepEqual(r, { cidadeSabida: true, cidade: 'Marabá' });
   assert.deepEqual(chat.gravados, [{ cidade: 'Marabá', idade: 52 }]);
   // só o que falta: a idade que a atendente já pôs no cartão não é trocada (e a cidade presente encerra a conta sem ler o contato)
   const soIdade = chatFalso({ contato: { cidade: 'Marabá', idade: 52 } });
   const r2 = await espelharDoContatoNaConversa({ chat: soIdade.chat, conversa: CONVERSA, contatoId: 555, attrs: { idade: 60 }, gravar: true });
-  assert.deepEqual(r2, { cidadeSabida: true });
+  assert.deepEqual(r2, { cidadeSabida: true, cidade: 'Marabá' });
   assert.deepEqual(soIdade.gravados, [{ cidade: 'Marabá' }]);
 });
 
@@ -705,7 +735,7 @@ test('espelho do contato: cartão com cidade não lê o contato; contato sem nad
     leituras++;
     return {};
   };
-  assert.deepEqual(await espelharDoContatoNaConversa({ chat: chat.chat, conversa: CONVERSA, contatoId: 555, attrs: { cidade: 'Marabá' }, gravar: true }), { cidadeSabida: true });
+  assert.deepEqual(await espelharDoContatoNaConversa({ chat: chat.chat, conversa: CONVERSA, contatoId: 555, attrs: { cidade: 'Marabá' }, gravar: true }), { cidadeSabida: true, cidade: 'Marabá' });
   assert.equal(leituras, 0, 'cartão com cidade: nenhuma leitura por rodada');
   const vazio = chatFalso();
   assert.deepEqual(await espelharDoContatoNaConversa({ chat: vazio.chat, conversa: CONVERSA, contatoId: 555, attrs: {}, gravar: true }), { cidadeSabida: false });
@@ -717,7 +747,7 @@ test('espelho do contato: cartão com cidade não lê o contato; contato sem nad
 
 test('espelho do contato: seco só lê; chave do cartão desligada não lê nem grava; falha de leitura ou gravação nunca lança', async () => {
   const seco = chatFalso({ contato: { cidade: 'Marabá' } });
-  assert.deepEqual(await espelharDoContatoNaConversa({ chat: seco.chat, conversa: CONVERSA, contatoId: 555, attrs: {}, gravar: false }), { cidadeSabida: true });
+  assert.deepEqual(await espelharDoContatoNaConversa({ chat: seco.chat, conversa: CONVERSA, contatoId: 555, attrs: {}, gravar: false }), { cidadeSabida: true, cidade: 'Marabá' });
   assert.equal(seco.gravados.length, 0);
   process.env.CHATWOOT_SOFIA_CAMPOS_DO_CARTAO = '0';
   const off = chatFalso({ contato: { cidade: 'Marabá' } });
@@ -734,7 +764,7 @@ test('espelho do contato: seco só lê; chave do cartão desligada não lê nem 
   semGravar.chat.gravarAtributos = async () => {
     throw new Error('Chatwoot 500');
   };
-  assert.deepEqual(await espelharDoContatoNaConversa({ chat: semGravar.chat, conversa: CONVERSA, contatoId: 555, attrs: {}, gravar: true }), { cidadeSabida: true });
+  assert.deepEqual(await espelharDoContatoNaConversa({ chat: semGravar.chat, conversa: CONVERSA, contatoId: 555, attrs: {}, gravar: true }), { cidadeSabida: true, cidade: 'Marabá' });
   // sem contato (conversa sem contato no Chatwoot): nada a fazer
   assert.deepEqual(await espelharDoContatoNaConversa({ chat: vazioSemContato(), conversa: CONVERSA, contatoId: null, attrs: {}, gravar: true }), { cidadeSabida: false });
 });
@@ -744,23 +774,25 @@ const vazioSemContato = (): PortaDoChatwoot => chatFalso().chat;
 test('a rodada: contato com cidade → o cartão a recebe ANTES do modelo e o preâmbulo NÃO manda perguntar; sem cidade em lugar nenhum → manda; a chave desligada tira a linha', async () => {
   const comCidade = await roda({ falas: ['oi', 'quero marcar'], chat: chatFalso({ contato: { cidade: 'Marabá' } }) });
   assert.ok(comCidade.chat.gravados.some((g) => g.cidade === 'Marabá'));
-  assert.doesNotMatch(preambuloDaUltimaRodada, /- CIDADE/);
+  assert.doesNotMatch(preambuloDaUltimaRodada, /- CIDADE \(a ÚNICA/);
+  assert.match(preambuloDaUltimaRodada, /- CIDADE DO PACIENTE: o cartão já traz «Marabá»/, 'o modelo VÊ a cidade que o contato tinha');
   assert.match(preambuloDaUltimaRodada, /sem perguntar só para preencher/);
   const semCidade = await roda({ falas: ['oi', 'quero marcar'] });
   assert.equal(semCidade.chat.gravados.some((g) => 'cidade' in g), false);
   assert.match(preambuloDaUltimaRodada, /- CIDADE \(a ÚNICA exceção/);
   const noCartao = await roda({ falas: ['oi', 'quero marcar'], attrs: { cidade: 'Marabá' } });
-  assert.doesNotMatch(preambuloDaUltimaRodada, /- CIDADE/);
+  assert.doesNotMatch(preambuloDaUltimaRodada, /- CIDADE \(a ÚNICA/);
+  assert.match(preambuloDaUltimaRodada, /- CIDADE DO PACIENTE: o cartão já traz «Marabá»/);
   assert.equal(noCartao.chat.gravados.some((g) => 'cidade' in g), false);
   process.env.CHATWOOT_SOFIA_PERGUNTA_CIDADE = '0';
   await roda({ falas: ['oi', 'quero marcar'] });
-  assert.doesNotMatch(preambuloDaUltimaRodada, /- CIDADE/);
+  assert.doesNotMatch(preambuloDaUltimaRodada, /- CIDADE \(a ÚNICA/);
   // a continuação pedida pelo sistema (régua, cutucada) nunca recebe a pergunta: roda em seco e não grava a resposta
   await roda({ falas: ['oi', 'quero marcar'], continuacao: 'retome' });
-  assert.doesNotMatch(preambuloDaUltimaRodada, /- CIDADE/);
+  assert.doesNotMatch(preambuloDaUltimaRodada, /- CIDADE \(a ÚNICA/);
   // modo seco: lê o contato (a pergunta some), mas não grava no cartão
   delete process.env.CHATWOOT_SOFIA_PERGUNTA_CIDADE;
   const seco = await roda({ falas: ['oi', 'quero marcar'], modo: 'seco', chat: chatFalso({ contato: { cidade: 'Marabá' } }) });
   assert.equal(seco.chat.gravados.some((g) => 'cidade' in g), false);
-  assert.doesNotMatch(preambuloDaUltimaRodada, /- CIDADE/);
+  assert.doesNotMatch(preambuloDaUltimaRodada, /- CIDADE \(a ÚNICA/);
 });

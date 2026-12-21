@@ -100,9 +100,17 @@ export function nomeTemLastroNasFalas(nome: string, falas: readonly FalaLida[]):
 const CONFIRMA_QUE_E_DAQUI: ReadonlySet<string> = new Set(['daqui', 'aqui', 'sim', 'sou', 'moro', 'mesmo', 'mesma', 'eu', 'e', 'isso', 'claro', 'pois', 'ta', 'ok', 'ne', 'ss', 'uhum']);
 
 /**
- * LASTRO da CIDADE: a do lastro do nome (o paciente a escreveu) OU, quando a Sofia perguntou «você é daqui de CIDADE mesmo ou de outra cidade?» e ele respondeu só «daqui mesmo», a cidade que ELA
- * citou na pergunta. A confirmação é fechada de propósito (lista de palavras de quem confirma, sem outra palavra: «sim, mas venho de longe» NÃO passa) e exige «daqui»/«aqui»: um «sim» solto a uma
- * pergunta de «ou» não diz qual das duas. É a ÚNICA lista de palavras de confirmação desta peça, e fecha para o lado seguro (a dúvida recusa; a Sofia segue sem gravar). Regra da casa: reprovada 2 vezes em revisão, APAGAR em vez de remendar e a Sofia pergunta «De qual cidade você é?» (o paciente escreve a cidade).
+ * O molde da pergunta da cidade que a Sofia faz (a linha CIDADE do preâmbulo): «você é daqui de CIDADE mesmo ou de outra cidade?». Sem acento e minúsculo; a CIDADE é só letras e espaços,
+ * então vírgula, «e», outra frase ou outro verbo antes do «mesmo ou de outra cidade» fazem a pergunta NÃO ser o molde.
+ */
+const MOLDE_DA_PERGUNTA_DA_CIDADE = /(?:daqui|aqui)\s+de\s+([a-z]+(?:\s+[a-z]+){0,4}?)\s+mesmo\s+ou\s+de\s+outra\s+cidade\s*\?/;
+
+/**
+ * LASTRO da CIDADE: a do lastro do nome (o paciente a escreveu) OU, quando a ÚLTIMA fala da Sofia é a pergunta da cidade no molde «…daqui de CIDADE mesmo ou de outra cidade?» e ele respondeu só
+ * «daqui mesmo», a CIDADE que vem logo depois de «daqui de» nessa pergunta (e só ela: a pergunta que cita duas cidades, ou qualquer outra pergunta/lembrete que cite uma, NÃO vale).
+ * A confirmação é fechada (lista de palavras de quem confirma, até 6, sem outra palavra: «sim, mas venho de longe» NÃO passa) e exige «daqui»/«aqui»: um «sim» solto a uma pergunta de «ou» não
+ * diz qual das duas. É a ÚNICA lista de palavras de confirmação desta peça, e fecha para o lado seguro (a dúvida recusa; a Sofia segue sem gravar). Regra da casa: reprovada 2 vezes em revisão,
+ * APAGAR em vez de remendar e a Sofia só pergunta «De qual cidade você é?» (o paciente escreve a cidade).
  */
 export function cidadeTemLastroNasFalas(cidade: string, falas: readonly FalaLida[]): boolean {
   if (nomeTemLastroNasFalas(cidade, falas)) return true;
@@ -112,9 +120,11 @@ export function cidadeTemLastroNasFalas(cidade: string, falas: readonly FalaLida
   while (fim > 0 && falas[fim - 1].role === 'user') fim--;
   const resposta = falas.slice(fim);
   const pergunta = falas[fim - 1];
-  if (!resposta.length || !pergunta || pergunta.role !== 'assistant' || !pergunta.content.includes('?')) return false;
-  const citadas = new Set(palavrasDe(pergunta.content));
-  if (!alvo.every((p) => citadas.has(p))) return false;
+  if (!resposta.length || !pergunta || pergunta.role !== 'assistant') return false;
+  const citada = MOLDE_DA_PERGUNTA_DA_CIDADE.exec(semAcento(pergunta.content))?.[1];
+  if (!citada) return false;
+  const daPergunta = palavrasDe(citada).filter((p) => !PARTICULAS.has(p) && p.length >= 2);
+  if (daPergunta.length !== alvo.length || !alvo.every((p, k) => p === daPergunta[k])) return false;
   const palavras = resposta.flatMap((f) => palavrasDe(f.digitado ?? f.content ?? ''));
   return palavras.length > 0 && palavras.length <= 6 && palavras.every((w) => CONFIRMA_QUE_E_DAQUI.has(w)) && (palavras.includes('daqui') || palavras.includes('aqui'));
 }
