@@ -76,6 +76,11 @@ test('PESQUISA CSS: tudo escopado em html[data-dd-wap][data-dd-wa], sem barra in
   assert.ok(!CSS_PESQUISA.includes('\\'), 'sem barra invertida'); assert.ok(!/url\((?!"data:image\/svg\+xml,)/.test(CSS_PESQUISA), 'só imagens data: embutidas');
   const linhas = CSS_PESQUISA.split('\n').filter((l) => l && !l.startsWith('/*') && l !== '}');
   assert.ok(linhas.length > 15);
+  // as chaves FECHAM: uma `}` sobrando (ou faltando) faz o navegador descartar a regra seguinte em silêncio (foi o que apagou o amarelo dos achados, 22/12). O filtro acima ignora linhas só com `}`, então a conta é feita à parte
+  const semComentario = CSS_PESQUISA.replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.equal((semComentario.match(/\{/g) ?? []).length, (semComentario.match(/\}/g) ?? []).length, 'chaves abertas e fechadas em igual número');
+  let fundo = 0; for (const ch of semComentario) { if (ch === '{') fundo++; if (ch === '}') fundo--; assert.ok(fundo >= 0, 'nenhuma `}` antes da sua `{`'); }
+  assert.ok(CSS_PESQUISA.includes('::highlight(wap-achou){background-color:#ffe08a;color:#111b21}'), 'o amarelo dos achados está lá');
   for (const l of linhas) {
     const corpoMedia = /^@media[^{]*\{ (.*) \}$/.exec(l);
     const regra = corpoMedia ? corpoMedia[1]! : l;

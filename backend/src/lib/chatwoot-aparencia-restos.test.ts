@@ -87,16 +87,17 @@ class Elem {
   get children() { return this.filhos; } get firstElementChild() { return this.filhos[0] ?? null; }
   querySelector(s: string) { return this.selectors[s] ?? null; } closest(s: string) { return this.ancestrais[s] ?? null; }
   todos: Elem[] = []; querySelectorAll(_s: string): Elem[] { return this.todos; }
+  casa = new Set<string>(); matches(s: string) { return this.casa.has(s); } get parentElement() { return this.pai; }
   texto(t: string) { const f = new Folha(t, this); this.textos.push(f); this.textContent += t; return f; }
 }
-function cena(o: { url?: string; visual?: boolean } = {}) {
+function cena(o: { url?: string; visual?: boolean; etapas?: boolean } = {}) {
   const lista: Record<string, Elem[]> = {}; let visual = o.visual !== false;
   const doc = {
     querySelectorAll: (s: string) => lista[s] ?? [],
     createTreeWalker: (raiz: Elem) => { const f = [...raiz.textos]; return { nextNode: () => f.shift() ?? null }; },
   };
   const ctx = vm.createContext({ document: doc, location: { pathname: o.url ?? '/app/accounts/1/conversations/2855' }, NodeFilter: { SHOW_TEXT: 4 }, visualWap: () => visual });
-  vm.runInContext(logicaRestosJs(), ctx);
+  vm.runInContext(logicaRestosJs(o.etapas === true), ctx);
   return { lista, ctx, passa: () => vm.runInContext('atualizarRestos()', ctx), desliga: () => { visual = false; } };
 }
 const com = (tag: string, ...textos: string[]) => { const e = new Elem(tag); for (const t of textos) e.texto(t); return e; };
@@ -132,8 +133,8 @@ test('RESTOS puras: etiquetas de etapa («etapa-…») e as iniciais da bolinha 
   assert.equal(L.iniciais(null), ''); assert.equal(L.iniciais(undefined), '');
 });
 
-test('RESTOS DOM: o grupo «Etiquetas» do ☰ não repete as etapas: as linhas de etapa somem, as outras ficam, e o grupo inteiro some quando não sobra nenhuma; nada é apagado', () => {
-  const c = cena();
+test('RESTOS DOM (chave CHATWOOT_MENU_SEM_ETAPAS ligada): o grupo «Etiquetas» do ☰ não repete as etapas: as linhas de etapa somem, as outras ficam, o grupo some quando não sobra nenhuma e VOLTA quando aparece uma etiqueta nova; nada é apagado', () => {
+  const c = cena({ etapas: true });
   const mk = (slug: string, pre = 'label') => { const li = new Elem('LI'), a = new Elem('A'); a.setAttribute('href', `/app/accounts/1/${pre}/${slug}`); a.ancestrais['li'] = li; return { li, a }; };
   const e1 = mk('etapa-agendado'), e2 = mk('etapa-alta'), q = mk('quente'), ec = mk('etapa-perdido', 'contacts/labels');
   const gEtapas = new Elem('LI'), gMisto = new Elem('LI'), gContatos = new Elem('LI');
@@ -145,20 +146,53 @@ test('RESTOS DOM: o grupo «Etiquetas» do ☰ não repete as etapas: as linhas 
   assert.equal(q.li.hasAttribute('data-dd-rx-oculto'), false, 'etiqueta que não é de etapa fica');
   assert.equal(gEtapas.hasAttribute('data-dd-rx-oculto'), true, 'sem etiqueta à vista: o grupo some'); assert.equal(gContatos.hasAttribute('data-dd-rx-oculto'), true);
   assert.equal(gMisto.hasAttribute('data-dd-rx-oculto'), false, 'ainda sobra uma: o grupo fica');
-  c.desliga(); c.passa(); assert.equal(e1.li.hasAttribute('data-dd-rx-oculto'), false); assert.equal(gEtapas.hasAttribute('data-dd-rx-oculto'), false, 'ao voltar para «Atual» tudo reaparece');
+  // apareceu uma etiqueta nova (que não é de etapa) no grupo que estava escondido: ele VOLTA na passada seguinte
+  const nova = mk('remarcar'); gEtapas.todos = [e1.a, e2.a, nova.a]; c.lista['aside a[href*="/label/"], aside a[href*="labels/"]'] = [e1.a, e2.a, q.a, ec.a, nova.a]; c.passa();
+  assert.equal(nova.li.hasAttribute('data-dd-rx-oculto'), false); assert.equal(gEtapas.hasAttribute('data-dd-rx-oculto'), false, 'etiqueta nova: o grupo volta');
+  // grupo que tem outro link (ex.: «Contatos») nunca some
+  const gOutro = new Elem('LI'); gOutro.todos = [ec.a]; gOutro.querySelectorAll = (s: string) => (s === 'a' ? [ec.a, new Elem('A')] : [ec.a]); c.lista['aside li[class*="group/sidebar-section"]'] = [gOutro]; c.passa(); assert.equal(gOutro.hasAttribute('data-dd-rx-oculto'), false);
+  c.lista['aside li[class*="group/sidebar-section"]'] = [gEtapas, gMisto, gContatos]; c.desliga(); c.passa(); assert.equal(e1.li.hasAttribute('data-dd-rx-oculto'), false); assert.equal(gContatos.hasAttribute('data-dd-rx-oculto'), false, 'ao voltar para «Atual» tudo reaparece');
 });
 
-test('RESTOS DOM: a bolinha do avatar ganha as iniciais do nome (lista, cabeçalho e ficha) e volta ao que era em «Atual»; sem nome conhecido (agente, mensagem) não mexe', () => {
+test('RESTOS DOM (chave DESLIGADA, o padrão): as etiquetas de etapa FICAM no ☰ — esconder só depois de medir que nenhuma conversa aberta depende delas; as etiquetas técnicas seguem escondidas', () => {
   const c = cena();
-  const bola = (txt: string) => { const s = com('SPAN', txt); return s; };
-  const bLista = bola('L('), bCab = bola('L('), bFicha = bola('L('), bAgente = bola('AT');
-  const linha = new Elem('DIV'), h4 = com('H4', 'Léo (teste)'); linha.selectors['h4'] = h4; bLista.ancestrais['.relative.flex.items-start'] = linha;
-  const cab = new Elem('DIV'), nome = com('SPAN', '🎬 Ana (teste)'); cab.selectors['span.text-sm.font-medium.truncate'] = nome; bCab.ancestrais['[data-wap-cab]'] = cab;
-  const bloco = new Elem('DIV'), h3 = com('H3', 'Maria-Clara (Teste)'); bloco.selectors['h3'] = h3; bFicha.ancestrais['div.flex.flex-col.w-full.gap-2'] = bloco;
-  c.lista['[class*="group/avatar"] span.select-none'] = [bLista, bCab, bFicha, bAgente]; c.passa();
-  assert.equal(bLista.textos[0]!.nodeValue, 'LT'); assert.equal(bCab.textos[0]!.nodeValue, 'AT'); assert.equal(bFicha.textos[0]!.nodeValue, 'MT'); assert.equal(bAgente.textos[0]!.nodeValue, 'AT', 'sem nome à vista: fica');
+  const li = new Elem('LI'), a = new Elem('A'); a.setAttribute('href', '/app/accounts/1/label/etapa-agendado'); a.ancestrais['li'] = li;
+  const li2 = new Elem('LI'), a2 = new Elem('A'); a2.setAttribute('href', '/app/accounts/1/label/resolvida-auto'); a2.ancestrais['li'] = li2;
+  const g = new Elem('LI'); g.todos = [a, a2]; c.lista['aside a[href*="/label/"], aside a[href*="labels/"]'] = [a, a2]; c.lista['aside li[class*="group/sidebar-section"]'] = [g]; c.passa();
+  assert.equal(li.hasAttribute('data-dd-rx-oculto'), false, 'etapa fica'); assert.equal(li2.hasAttribute('data-dd-rx-oculto'), true, 'técnica some'); assert.equal(g.hasAttribute('data-dd-rx-oculto'), false, 'sobrou uma etiqueta: o grupo fica');
+  assert.ok(logicaRestosJs().includes('var RX_ESCONDE_ETAPAS = false;') && logicaRestosJs(true).includes('var RX_ESCONDE_ETAPAS = true;'));
+  const on = modoWhatsappJs({ CHATWOOT_MODO_WHATSAPP_CONTAS: '1', CHATWOOT_MENU_SEM_ETAPAS: '1' } as NodeJS.ProcessEnv, 'https://agente.exemplo'), off = modoWhatsappJs({ CHATWOOT_MODO_WHATSAPP_CONTAS: '1' } as NodeJS.ProcessEnv, 'https://agente.exemplo');
+  assert.ok(on.includes('var RX_ESCONDE_ETAPAS = true;') && off.includes('var RX_ESCONDE_ETAPAS = false;'), 'a chave do ambiente liga');
+});
+
+test('RESTOS DOM: a bolinha do avatar ganha as iniciais do nome DO PRÓPRIO ITEM (lista, cabeçalho e ficha) e volta ao que era em «Atual»; o avatar de outra pessoa ao lado do paciente (atendente) não muda', () => {
+  const c = cena();
+  // cada avatar: <bola> dentro de <grupo/avatar> dentro de p1 dentro de p2 — a forma do Chatwoot 4.19
+  const avatar = (txt: string, p1: Elem, p2: Elem) => { const s = com('SPAN', txt), grupo = new Elem('SPAN'); s.ancestrais['[class*="group/avatar"]'] = grupo; grupo.pai = p1; p1.pai = p2; return s; };
+  // lista: p2 é a linha (.relative.flex.items-start) e o nome é o h4 dela
+  const linha = new Elem('DIV'); linha.casa.add('.relative.flex.items-start'); linha.selectors['h4.conversation--user'] = com('H4', 'Léo (teste)');
+  const bLista = avatar('L(', new Elem('DIV'), linha);
+  // cabeçalho: p1 fica dentro do cabeçalho e guarda o nome
+  const cab = new Elem('DIV'), p1cab = new Elem('DIV'); p1cab.ancestrais['[data-wap-cab]'] = cab; p1cab.selectors['span.text-sm.font-medium.truncate'] = com('SPAN', '🎬 Ana (teste)');
+  const bCab = avatar('A(', p1cab, new Elem('DIV'));
+  // ficha: p2 é o bloco com o título (h3)
+  const bloco = new Elem('DIV'); bloco.casa.add('div.flex.flex-col.w-full.gap-2'); bloco.selectors['h3'] = com('H3', 'Maria-Clara (Teste)');
+  const bFicha = avatar('M(', new Elem('DIV'), bloco);
+  // a ATENDENTE ao lado do paciente: o botão «Agente atribuído» da ficha (p2 não é o bloco do título, mesmo que haja um h3 do paciente em outro lugar), a atendente no cabeçalho (p1 sem o nome), na linha (coluna da direita) e no balão
+  const fichaDono = new Elem('DIV'); fichaDono.selectors['h3'] = com('H3', 'Maria-Clara (Teste)'); fichaDono.selectors['h4.conversation--user'] = com('H4', 'Léo (teste)');
+  const bAgenteFicha = avatar('AT', new Elem('BUTTON'), fichaDono);
+  const cab2 = new Elem('DIV'), p1ag = new Elem('DIV'); p1ag.ancestrais['[data-wap-cab]'] = cab2; // dentro do cabeçalho, mas o pai do avatar dela não tem o nome
+  const bAgenteCab = avatar('AT', p1ag, new Elem('DIV'));
+  const colunaDireita = new Elem('DIV'); colunaDireita.selectors['h4.conversation--user'] = com('H4', 'Léo (teste)'); // a coluna do texto da linha: NÃO é a linha
+  const bAgenteLinha = avatar('AT', new Elem('DIV'), colunaDireita);
+  const bBalao = avatar('AT', new Elem('DIV'), new Elem('DIV'));
+  const bSemGrupo = com('SPAN', 'XX'); // sem avatar em volta
+  c.lista['[class*="group/avatar"] span.select-none'] = [bLista, bCab, bFicha, bAgenteFicha, bAgenteCab, bAgenteLinha, bBalao, bSemGrupo]; c.passa();
+  assert.equal(bLista.textos[0]!.nodeValue, 'LT'); assert.equal(bCab.textos[0]!.nodeValue, 'AT'); assert.equal(bFicha.textos[0]!.nodeValue, 'MT');
+  for (const [nome, b] of [['agente na ficha', bAgenteFicha], ['agente no cabeçalho', bAgenteCab], ['agente na linha', bAgenteLinha], ['balão', bBalao]] as const) assert.equal(b.textos[0]!.nodeValue, 'AT', nome + ': fica como está');
+  assert.equal(bSemGrupo.textos[0]!.nodeValue, 'XX');
   c.passa(); c.passa(); assert.equal(bLista.textos[0]!.nodeValue, 'LT', 'passar de novo não troca duas vezes');
-  c.desliga(); c.passa(); assert.equal(bLista.textos[0]!.nodeValue, 'L(', 'em «Atual» a bolinha é a do Chatwoot');
+  c.desliga(); c.passa(); assert.equal(bLista.textos[0]!.nodeValue, 'L(', 'em «Atual» a bolinha é a do Chatwoot'); assert.equal(bFicha.textos[0]!.nodeValue, 'M(');
 });
 
 test('RESTOS DOM: etiquetas técnicas somem do ☰ (a linha inteira) e da ficha (o chip); as outras ficam; ao voltar para «Atual» reaparecem', () => {

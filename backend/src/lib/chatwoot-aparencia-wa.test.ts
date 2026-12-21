@@ -514,6 +514,12 @@ test('APARÊNCIA CSS (celular, 10 de 10): lista com foto redonda e respiro até 
   assert.ok(js.indexOf("ordemNav.indexOf('ia')") > 0 && js.includes('marcarNav(ordemNav, g);'), 'entram antes da Sofia e só na barra de baixo (o trilho do computador segue com os canais)');
   assert.ok(js.includes("if (c === 'rs')") && js.includes("if (c === 'ct')"), 'os dois sabem para onde ir');
   assert.ok(!/contacts\?page=1'\)/.test(js), 'o endereço dos contatos vem do item do menu, não de uma rota escrita à mão');
+  // «Resgate» só para quem pode abrir (22/12): pergunta ao servidor UMA vez por conta, guarda a resposta, esconde no 403 (barra de baixo e ☰/trilho) e só mostra o atalho com resposta positiva
+  assert.ok(js.includes("fetch(AGENTE + '/api/public/funil/resgate/acesso?conta=' + conta"), 'uma pergunta barata ao servidor, só GET');
+  assert.ok(js.includes('if (r.ok) rsAcesso = true; else if (r.status === 403) rsAcesso = false; else rsTentaEm = Date.now() + 60000;'), '200 libera, 403 esconde, o resto não decide e tenta de novo em 60 s');
+  assert.ok(js.includes("if (rsAcesso !== null || rsVoo || !s || conta === null") && js.includes('if (conta !== rsConta) { rsConta = conta; rsAcesso = null;'), 'a resposta é guardada (não pergunta a cada passada) e é por conta');
+  assert.ok(js.includes("rsAcesso === true && as.querySelector('a[href=\"#resgate\"]')) extrasNav.push('rs')"), 'sem resposta positiva o atalho da barra de baixo não aparece');
+  assert.ok(js.includes('[data-dd-rs-sem]{display:none!important}') && js.includes("li.setAttribute('data-dd-rs-sem', '')") && js.includes("rss[rz].removeAttribute('data-dd-rs-sem')"), 'o item do ☰/trilho some no 403 e volta ao sair do modo');
 });
 
 test('APARÊNCIA CSS (celular, até 767 px): topo numa linha, abas/etapa/registros/flutuantes escondidos (a aba só aparece fora de «Mensagens»), rodapé de app, a aba é «Nota interna» (JS), lista como o app, barra de baixo', () => {

@@ -559,6 +559,8 @@ const REGRAS: string[] = [
   `${R} .conversation-details-wrap>.dashboard-app--container{position:fixed!important;top:7vh!important;left:50%!important;transform:translateX(-50%);width:min(920px,86vw)!important;height:min(560px,80vh)!important;z-index:65;background:var(--dd-wa-lista);border-radius:14px;overflow:hidden;box-shadow:0 12px 40px rgba(0,0,0,.28)}`,
   `${R} #dd-modal-fundo{position:fixed;inset:0;background:rgba(11,20,26,.45);z-index:64}`,
   `${R} #dd-modal-x{position:fixed;z-index:66;top:max(6px,calc(7vh - 40px));left:calc(50% + min(460px,43vw) - 34px);width:34px;height:34px;padding:0;border-radius:50%;border:0;background:var(--dd-wa-lista);color:var(--dd-wa-texto);box-shadow:0 1px 4px rgba(0,0,0,.25);cursor:pointer;font-size:16px;line-height:34px;text-align:center}`,
+  // o item «Resgate» do ☰/trilho de quem o servidor recusou (403): fora da vista (o item continua no menu.js; só some da tela)
+  `${R} [data-dd-rs-sem]{display:none!important}`,
   `${R} #dd-modal-x:focus-visible{outline:2px solid var(--dd-wa-foco);outline-offset:2px}`,
   // computador (21/12, 10 de 10): o ✕ ficava em cima do canto da janela, por cima do botão «Tarefas» do cabeçalho; agora fica FORA da janela, ao lado do canto de cima (sobre o fundo escuro, sem cobrir nada). No celular a janela ocupa quase a tela toda e o ✕ segue acima dela
   '@media (min-width:768px){',
@@ -1873,7 +1875,7 @@ const MODO_JS = String.raw`(function(){
     if (document.documentElement.hasAttribute(AMPLO)) amplo(false);
     var ed = document.querySelector('.reply-box .ProseMirror[contenteditable="true"]');
     if (!ed) { mostrarAviso('Não achei a caixa de resposta. Abra a conversa e tente de novo.'); return false; }
-    if (document.querySelector('.reply-box.is-private, .reply-box--private')) { mostrarAviso('A caixa está em «Mensagem privada». Troque para «Responder» e clique em «Confirmar» de novo.'); return false; }
+    if (document.querySelector('.reply-box.is-private, .reply-box--private')) { mostrarAviso('A caixa está em «Nota interna». Troque para «Responder» e clique em «Confirmar» de novo.'); return false; }
     ed.focus();
     if (String(ed.innerText || ed.textContent || '').trim()) { mostrarAviso('A caixa já tem texto escrito: nada foi trocado. Envie ou apague e clique de novo.'); return false; }
     var ok = false; try { ok = document.execCommand('insertText', false, texto); } catch (e) {}
@@ -2020,6 +2022,23 @@ const MODO_JS = String.raw`(function(){
     } catch (x) {}
   }
 
+  // «Resgate» (atalho da barra de baixo e item do ☰/trilho) só para quem PODE abrir: o servidor decide (GET .../resgate/acesso, a mesma conferência da lista, sem ler paciente). Uma pergunta por conta e a resposta fica guardada:
+  // 403 = esconde o atalho; 200 = mostra; falha de rede ou 5xx não decide nada e tenta de novo em 60 s. Enquanto não sabe, o atalho da barra de baixo NÃO aparece (nunca mostra e some)
+  var rsAcesso = null, rsConta = null, rsVoo = false, rsTentaEm = 0;
+  function conferirResgate(){
+    var conta = contaDaUrl(), s = sessaoCw();
+    if (conta !== rsConta) { rsConta = conta; rsAcesso = null; rsVoo = false; rsTentaEm = 0; }
+    if (rsAcesso !== null || rsVoo || !s || conta === null || !AGENTE || typeof fetch !== 'function' || Date.now() < rsTentaEm) return;
+    rsVoo = true; var minha = rsConta;
+    fetch(AGENTE + '/api/public/funil/resgate/acesso?conta=' + conta, { headers: { 'X-CW-Token': s.token, 'X-CW-Client': s.client, 'X-CW-Uid': s.uid } }).then(function(r){
+      if (minha !== rsConta) return;
+      if (r.ok) rsAcesso = true; else if (r.status === 403) rsAcesso = false; else rsTentaEm = Date.now() + 60000;
+    }, function(){ if (minha === rsConta) rsTentaEm = Date.now() + 60000; }).then(function(){ if (minha === rsConta) rsVoo = false; });
+  }
+  function esconderResgateSemAcesso(as){
+    var ls = as.querySelectorAll('a[href="#resgate"]'), i, li;
+    for (i = 0; i < ls.length; i++) { li = ls[i].closest ? ls[i].closest('li') : null; li = li || ls[i]; if (rsAcesso === false) { if (!li.hasAttribute('data-dd-rs-sem')) li.setAttribute('data-dd-rs-sem', ''); } else if (li.hasAttribute('data-dd-rs-sem')) li.removeAttribute('data-dd-rs-sem'); }
+  }
   // ── CANAIS NO TRILHO + MENU CLARO (só no visual «WhatsApp Web»; o CSS e as regras puras estão em chatwoot-aparencia-wa.ts) ───────────────────────────────────
   // Menu fechado = o trilho com 3 ícones e o nome embaixo: WhatsApp, Instagram, Facebook (+ Sofia). A caixa de entrada decide o ícone (Instagram e Facebook pelo tipo; o resto é WhatsApp); canal sem caixa não aparece.
   // Instagram e Facebook vão para a caixa deles. WhatsApp abre a pasta «WhatsApp» da pessoa (filtro: caixas de WhatsApp); se não existir, ela é CRIADA na hora (POST custom_filters, o único novo ponto
@@ -2116,7 +2135,8 @@ const MODO_JS = String.raw`(function(){
     if (cx) { if (cx.hidden !== !fechado) cx.hidden = !fechado; atualizarCanais(cx, g); }
     // a barra de baixo do celular leva também os dois atalhos que a recepção mais usa e que no computador moram no trilho: «Resgate» e «Contatos» (só se a pessoa tem o item no menu), antes da Sofia
     var ordemNav = temCanal ? ordem.slice() : [], extrasNav = [];
-    if (temCanal && as.querySelector('a[href="#resgate"]')) extrasNav.push('rs');
+    if (as.querySelector('a[href="#resgate"]')) { try { conferirResgate(); } catch (e) {} try { esconderResgateSemAcesso(as); } catch (e) {} }
+    if (temCanal && rsAcesso === true && as.querySelector('a[href="#resgate"]')) extrasNav.push('rs');
     if (temCanal && as.querySelector('a[href*="contacts?page"]')) extrasNav.push('ct');
     if (extrasNav.length) { var iia = ordemNav.indexOf('ia'); ordemNav.splice.apply(ordemNav, [iia < 0 ? ordemNav.length : iia, 0].concat(extrasNav)); }
     marcarNav(ordemNav, g);
@@ -2170,6 +2190,7 @@ const MODO_JS = String.raw`(function(){
     (document.head || document.documentElement).appendChild(st); claroOk = true;
   }
   function limparCanais(){
+    var rss = document.querySelectorAll('[data-dd-rs-sem]'); for (var rz = 0; rz < rss.length; rz++) rss[rz].removeAttribute('data-dd-rs-sem');
     var nos = document.querySelectorAll('[' + WAP_CANAIS + '],[' + WAP_NAV + '],[' + WAP_CLARO + ']'); for (var i = 0; i < nos.length; i++) if (nos[i].parentNode) nos[i].parentNode.removeChild(nos[i]);
     var fs = document.querySelectorAll('[' + WAP_FECHADO + ']'); for (var j = 0; j < fs.length; j++) fs[j].removeAttribute(WAP_FECHADO);
     var ss = document.querySelectorAll('[' + WAP_SOFIA + ']'); for (var w = 0; w < ss.length; w++) if (ss[w].parentNode) ss[w].parentNode.removeChild(ss[w]);
@@ -2691,5 +2712,5 @@ export function modoWhatsappJs(env: NodeJS.ProcessEnv = process.env, agente = ''
   if (contas.length === 0) return '';
   // JSON dentro de <script>: «<» escapado para o CSS/ids nunca fecharem a tag por acidente
   const seguro = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c');
-  return MODO_JS.split('__CONTAS__').join(seguro(contas)).split('__CSS__').join(seguro(CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA + '\n' + CSS_PC + '\n' + CSS_TEMA + '\n' + CSS_PESQUISA + '\n' + CSS_APERFEICOAR + '\n' + CSS_FILTROS + '\n' + CSS_ANIMA + '\n' + CSS_NOTAS + '\n' + CSS_RESP + '\n' + CSS_MENU_ETAPAS + '\n' + CSS_PACOTE2 + '\n' + CSS_VENDA + '\n' + CSS_RESTOS + '\n' + CSS_MOTIVO_FALHA)).split('__LOGICA__').join(logicaCrmEnxutoJs()).split('__APAR__').join(logicaAparenciaJs()).split('__TIPO_MSG__').join(tipoDaMensagemJs(env)).split('__LOTE3__').join(logicaLote3Js()).split('__MIDIA__').join(logicaMidiaJs()).split('__PC__').join(logicaPcJs()).split('__TEMA__').join(logicaTemaJs()).split('__PESQUISA__').join(logicaPesquisaJs()).split('__APERF__').join(logicaAperfeicoarJs()).split('__FILTROS__').join(logicaFiltrosJs()).split('__ANIMA__').join(logicaAnimaJs()).split('__NOTAS__').join(logicaNotasJs()).split('__RESP__').join(logicaRespJs()).split('__PACOTE2__').join(logicaPacote2Js()).split('__VENDA__').join(logicaVendaJs()).split('__RESTOS__').join(logicaRestosJs()).split('__MOTIVO__').join(logicaMotivoFalhaJs(env)).split('__ETAPAS_TRAT__').join(JSON.stringify(ETAPAS_TRATAMENTO_GRUPO).replace(/</g, '\\u003c')).split('__ETAPAS__').join(JSON.stringify(ETAPAS_GRUPOS).replace(/</g, '\\u003c')).split('__AGENTE__').join(seguro(agente)).split('__SEM_ENVIO__').join(seguro(caixasSemEnvio(env)));
+  return MODO_JS.split('__CONTAS__').join(seguro(contas)).split('__CSS__').join(seguro(CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA + '\n' + CSS_PC + '\n' + CSS_TEMA + '\n' + CSS_PESQUISA + '\n' + CSS_APERFEICOAR + '\n' + CSS_FILTROS + '\n' + CSS_ANIMA + '\n' + CSS_NOTAS + '\n' + CSS_RESP + '\n' + CSS_MENU_ETAPAS + '\n' + CSS_PACOTE2 + '\n' + CSS_VENDA + '\n' + CSS_RESTOS + '\n' + CSS_MOTIVO_FALHA)).split('__LOGICA__').join(logicaCrmEnxutoJs()).split('__APAR__').join(logicaAparenciaJs()).split('__TIPO_MSG__').join(tipoDaMensagemJs(env)).split('__LOTE3__').join(logicaLote3Js()).split('__MIDIA__').join(logicaMidiaJs()).split('__PC__').join(logicaPcJs()).split('__TEMA__').join(logicaTemaJs()).split('__PESQUISA__').join(logicaPesquisaJs()).split('__APERF__').join(logicaAperfeicoarJs()).split('__FILTROS__').join(logicaFiltrosJs()).split('__ANIMA__').join(logicaAnimaJs()).split('__NOTAS__').join(logicaNotasJs()).split('__RESP__').join(logicaRespJs()).split('__PACOTE2__').join(logicaPacote2Js()).split('__VENDA__').join(logicaVendaJs()).split('__RESTOS__').join(logicaRestosJs(env.CHATWOOT_MENU_SEM_ETAPAS === '1')).split('__MOTIVO__').join(logicaMotivoFalhaJs(env)).split('__ETAPAS_TRAT__').join(JSON.stringify(ETAPAS_TRATAMENTO_GRUPO).replace(/</g, '\\u003c')).split('__ETAPAS__').join(JSON.stringify(ETAPAS_GRUPOS).replace(/</g, '\\u003c')).split('__AGENTE__').join(seguro(agente)).split('__SEM_ENVIO__').join(seguro(caixasSemEnvio(env)));
 }

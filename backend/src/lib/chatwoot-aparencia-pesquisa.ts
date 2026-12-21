@@ -46,7 +46,6 @@ ${P} [data-wap-pesq] small{font:400 13px ${F};color:#667781;white-space:nowrap;p
 ${P} [data-wap-busca-esconde]{display:none!important}
 /* celular (22/12): as 4 abas da busca quebram em 2 linhas, sem rolar de lado; a faixa deslizante e os risquinhos saem, a aba ativa fica verde-clara */
 @media (max-width:767px){ ${P} [data-wap-busca-abas]{flex-wrap:wrap!important;height:auto!important;width:100%!important;gap:4px!important;padding:3px!important} ${P} [data-wap-busca-abas] > div{display:none!important} ${P} [data-wap-busca-abas] > button{flex:1 1 auto;justify-content:center;min-height:44px;transform:none!important} ${P} [data-wap-busca-abas] > button[class*="text-n-blue-11"]{background:#d9fdd3!important;color:#111b21!important;font-weight:600} }
-}
 ${P} ::highlight(wap-achou){background-color:#ffe08a;color:#111b21}
 ${P} ::highlight(wap-atual){background-color:#f5a623;color:#111b21}
 `.trim();

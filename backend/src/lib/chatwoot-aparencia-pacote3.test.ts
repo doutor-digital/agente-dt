@@ -163,6 +163,16 @@ test('PACOTE 3 CSS: todo seletor escopado em html[data-dd-wap][data-dd-wa], sem 
   assert.equal((CSS_PACOTE2.match(/#app \[data-fe-barra\]\{flex-wrap:nowrap/g) ?? []).length, 1, 'a fileira em uma linha entra UMA vez no CSS do pacote');
 });
 
+test('GUIA CSS (22/12): as chaves fecham e o bloco do celular pequeno (≤ 480 px) vem DEPOIS das regras base de mesmo peso — senão só a .cab mudava e o resto perdia pela ordem', () => {
+  const sem = CSS_GUIA.replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.equal((sem.match(/\{/g) ?? []).length, (sem.match(/\}/g) ?? []).length, 'chaves abertas e fechadas em igual número');
+  let fundo = 0; for (const ch of sem) { if (ch === '{') fundo++; if (ch === '}') fundo--; assert.ok(fundo >= 0, 'nenhuma `}` solta'); }
+  const ini = CSS_GUIA.indexOf('@media (max-width:480px){'); assert.ok(ini > 0, 'o bloco existe');
+  for (const base of ['.cab{display:flex', '.bar{display:flex', '.faz{margin:12px 16px 4px', '.fds{display:flex', '.fim{margin:8px 16px 14px']) { const b = CSS_GUIA.indexOf(base); assert.ok(b > 0 && b < ini, `regra base «${base}» vem antes do bloco do celular`); }
+  const bloco = CSS_GUIA.slice(ini, CSS_GUIA.indexOf('\n}\n', ini));
+  for (const mudou of ['.cab{padding:10px 6px 0 12px}', '.bar{padding:8px 12px 0}', '.faz{margin:8px 12px 2px;font-size:12.5px;line-height:17px}', '.fds{padding:2px 12px 2px}', '.fim{margin:6px 12px 10px}']) assert.ok(bloco.includes(mudou), mudou);
+});
+
 test('PACOTE 3 CSS: celular (360 px) — cartão do guia cabe na tela, botão redondo de 44 px, alvos de 44 px, rodapé da lista com altura de toque', () => {
   assert.match(CSS_GUIA, /width:min\(312px,calc\(100vw - 32px\)\)/, 'o cartão nunca passa da largura da tela');
   const mob = CSS_GUIA.slice(CSS_GUIA.indexOf('@media (max-width:767px)'));

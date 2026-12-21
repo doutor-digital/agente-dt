@@ -43,13 +43,6 @@ ${P} ${G}[data-modo="doca"] .card{position:fixed;width:auto;margin:0}
 ${P}[data-dd-gu="lado"] ul.conversation-panel{padding-right:var(--dd-gu-reserva,16px)!important}
 ${P}[data-dd-gu="doca"] ul.conversation-panel{margin-bottom:var(--dd-gu-reserva,0px)!important}
 ${P} ${G} .cab{display:flex;align-items:center;gap:10px;padding:14px 8px 0 16px}
-@media (max-width:480px){
-${P} ${G} .cab{padding:10px 6px 0 12px}
-${P} ${G} .bar{padding:8px 12px 0}
-${P} ${G} .faz{margin:8px 12px 2px;font-size:12.5px;line-height:17px}
-${P} ${G} .fds{padding:2px 12px 2px}
-${P} ${G} .fim{margin:6px 12px 10px}
-}
 ${P} ${G} .ic{flex:0 0 32px;height:32px;border-radius:10px;background:#e7f8f2 ${ico(LISTA, '#008069')} center/17px no-repeat}
 ${P} ${G} .tt{flex:1;min-width:0}
 ${P} ${G} .sup{display:block;font-size:12px;line-height:15px;color:#667781}
@@ -111,6 +104,14 @@ ${P} ${G} .seg button,${P} ${G} .ir,${P} ${G} .cancel{height:44px}
 ${P} ${G} .in,${P} ${G} .lin.com-ch .ch button{height:44px;font-size:16px}
 ${P} ${G} .rs::before{line-height:44px}
 ${P} ${G} .ch button,${P} ${G} .ir2{height:44px}
+}
+/* CELULAR PEQUENO (≤ 480 px; o Poco C85 tem 360): fica DEPOIS das regras base de mesmo peso (.cab, .bar, .faz, .fds, .fim), senão elas vencem pela ordem e só o .cab mudava */
+@media (max-width:480px){
+${P} ${G} .cab{padding:10px 6px 0 12px}
+${P} ${G} .bar{padding:8px 12px 0}
+${P} ${G} .faz{margin:8px 12px 2px;font-size:12.5px;line-height:17px}
+${P} ${G} .fds{padding:2px 12px 2px}
+${P} ${G} .fim{margin:6px 12px 10px}
 }
 @media (prefers-reduced-motion: reduce){
 ${P} ${G}.ab .card{animation:none}

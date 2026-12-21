@@ -890,8 +890,9 @@ test('só LÊ o Chatwoot: sem requisição nem HTML injetado; as únicas escutas
   assert.equal((JS_SEM_P2.match(/execCommand\(/g) ?? []).length, 2, 'dois lugares, os dois só escrevem NO CAMPO: a confirmação e a resposta rápida (⚡) que a pessoa escolheu');
   assert.ok(JS_SEM_P2.includes("document.execCommand('insertText', false, texto)"));
   // a ÚNICA rede é o cwApi (API do próprio Chatwoot, mesmo endereço, sessão da pessoa) e as ÚNICAS escritas são custom_attributes da conversa (etapa, motivo, «não veio»)
-  assert.equal((JS_SEM_P2.match(/fetch\(/g) ?? []).length, 3, 'três pontos de rede: o cwApi, a leitura do arquivo do áudio (desenho da onda) e o GET de «Esperando atendimento» ao servidor da casa (filtros)');
+  assert.equal((JS_SEM_P2.match(/fetch\(/g) ?? []).length, 4, 'quatro pontos de rede: o cwApi, a leitura do arquivo do áudio (desenho da onda), o GET de «Esperando atendimento» ao servidor da casa (filtros) e o GET «posso abrir o Resgate?» (atalho da barra de baixo)');
   assert.ok(JS_SEM_P2.includes("fetch(AGENTE + '/api/public/funil/esperando?conta='"));
+  assert.ok(JS_SEM_P2.includes("fetch(AGENTE + '/api/public/funil/resgate/acesso?conta=' + conta, { headers: { 'X-CW-Token'") && !/fetch\(AGENTE \+ '\/api\/public\/funil\/resgate\/acesso[^)]*method/.test(JS_SEM_P2), 'só GET, com a sessão da pessoa');
   assert.ok(JS_SEM_P2.includes("return fetch('/api/v1/accounts/' + c + '/' + caminho,"));
   assert.ok(JS_SEM_P2.includes("fetch(src, { credentials: 'same-origin' })") && !/fetch\(src,\s*\{[^}]*method/.test(JS_SEM_P2), 'o arquivo do áudio só é LIDO (GET), com a sessão da própria pessoa');
   const posts = JS_SEM_P2.match(/cwApi\('POST'[^;]*;/g) ?? [];
@@ -1007,7 +1008,7 @@ test('nota privada também envia com Enter, pelo MESMO botão do Chatwoot (que d
   // a ÚNICA exceção ao «nenhum evento sintético» é a setinha do balão (abrirMenuDoBalao), que só abre o menu nativo com um «contextmenu»; o teste da setinha confere isso
   const semSeta = JS.slice(0, JS.indexOf('function abrirMenuDoBalao')) + JS.slice(JS.indexOf('function marcarSeta'));
   assert.ok(JS.includes('function abrirMenuDoBalao') && JS.slice(JS.indexOf('function abrirMenuDoBalao'), JS.indexOf('function marcarSeta')).match(/\.dispatchEvent\(/g)!.length === 1);
-  assert.ok(!/\/api\/|\.send\(|submit\(\)|requestSubmit|dispatchEvent|new KeyboardEvent/.test(semSeta.split("'/api/v1/accounts/'").join('').split("'/api/public/funil/esperando?conta='").join('')), 'só o clique no botão; nenhum envio próprio nem tecla sintética (a única rota é a API de atributos da etapa)');
+  assert.ok(!/\/api\/|\.send\(|submit\(\)|requestSubmit|dispatchEvent|new KeyboardEvent/.test(semSeta.split("'/api/v1/accounts/'").join('').split("'/api/public/funil/esperando?conta='").join('').split("'/api/public/funil/resgate/acesso?conta='").join('')), 'só o clique no botão; nenhum envio próprio nem tecla sintética (a única rota é a API de atributos da etapa)');
 });
 
 test('foco no campo de busca da lista aberta (respostas prontas, menção, variável) ou em botão (emoji): o Enter não é do modo', () => {
@@ -2359,7 +2360,7 @@ test('PRÓXIMO PASSO c): consulta amanhã → [Confirmar] só coloca o texto na 
   const privada = monta({ privada: true });
   botoesDoPasso(privada)[0]!.click();
   assert.equal(privada.execucoes.length, 0);
-  assert.ok(avisoNo(privada).textContent.includes('Mensagem privada'));
+  assert.ok(avisoNo(privada).textContent.includes('Nota interna'));
   // sem editor
   const sem = monta({ semEditor: true });
   botoesDoPasso(sem)[0]!.click();

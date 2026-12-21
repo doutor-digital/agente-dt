@@ -87,7 +87,7 @@ function nomeDaUnidade(slug: string): string {
 }
 
 /** Confere TUDO antes de qualquer dado e responde sozinho quando algo falha (devolve null). */
-async function abrir(req: Request, res: Response): Promise<Ctx | null> {
+async function abrir(req: Request, res: Response, soAcesso = false): Promise<Ctx | null> {
   res.set('Cache-Control', 'private, no-store');
   const a = await sessaoDaAtendente(req, res);
   if (!a) return null;
@@ -117,6 +117,8 @@ async function abrir(req: Request, res: Response): Promise<Ctx | null> {
     res.status(403).json({ error: 'Seu usuário ainda não tem acesso ao Resgate desta clínica. Fale com o suporte da Doutor Digital.', semPermissao: true });
     return null;
   }
+  // só quer saber se a pessoa PODE abrir (o atalho do celular): passou por tudo que decide acesso, e nada do RH é lido
+  if (soAcesso) return { a, slug, unidade: '', rh: null as unknown as RhDoResgate };
   const rh = await portas.rh().catch(() => null);
   if (!rh) {
     res.status(503).json({ error: 'o histórico do resgate (RH) está indisponível agora — tente de novo em instantes' });
@@ -184,6 +186,13 @@ function contadores(leads: LeadDaTela[], hoje: string): { agendadosHoje: number;
     if (l.s.st === 'ret' && l.s.ret && l.s.ret.slice(0, 10) <= hoje) retornarHoje++;
   }
   return { agendadosHoje, retornarHoje };
+}
+
+/** «Posso abrir o Resgate?» — a MESMA conferência da lista (login, conta, chave da unidade, caixas da pessoa), sem ler nada do RH nem devolver paciente. 200 {ok:true} ou o mesmo 401/403/404/409/502 da lista; o menu esconde o atalho no 403. */
+export async function resgateAcessoHandler(req: Request, res: Response): Promise<void> {
+  const c = await abrir(req, res, true);
+  if (!c) return;
+  res.json({ ok: true });
 }
 
 export async function resgateLerHandler(req: Request, res: Response): Promise<void> {
