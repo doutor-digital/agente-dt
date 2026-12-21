@@ -148,7 +148,7 @@ async function perdidoPor(origem: 'copia' | 'menina' | 'marca-velha', estado: 'l
   let attrs: Record<string, unknown> = {};
   const { chat, mensagens } = chatFalso(() => [bruta(1, attrs)], { irmas: [{ id: 1, caixa: 2, junta: true }, { id: 2, caixa: 10, junta: true }] });
   await cicloDaCaixa(comPessoa(armazem, chat, estado), 2, SLUG, 'seco', U, T0);
-  const perdido = { etapa: 'Perdido', motivo_nao_agendamento: 'Sem interesse' };
+  const perdido = { etapa: 'Perdido', motivo_nao_agendamento: 'Não deu continuidade' /* motivo que NÃO encerra o contato (os encerrados nem entram no Perdido 48/96/120 h, F3 #863) */ };
   attrs = origem === 'copia' ? { ...perdido, [ATRIBUTO_COPIOU]: JSON.stringify(perdido) } : origem === 'marca-velha' ? { ...perdido, [ATRIBUTO_COPIOU]: JSON.stringify({ etapa: 'Novo lead' }) } : perdido;
   await cicloDaCaixa(comPessoa(armazem, chat, estado), 2, SLUG, 'seco', U, new Date('2026-11-16T12:10:00Z'));
   await cicloDaCaixa(comPessoa(armazem, chat, estado), 2, SLUG, 'seco', U, MAIS_48H);

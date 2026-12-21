@@ -7,18 +7,24 @@
  *  - R3: 20 degraus em 30 dias saíram 0–8 s depois de o paciente escrever: tudo era conferido na varredura e a IA escreve (segundos) antes do envio,
  *    sem ninguém reler a conversa.
  *
- * Aqui não há reconhecedor novo de frase: só `pediuParaSair` (campanha/metricas.ts) e o `optOut` do cartão (etiquetas-auto.ts).
+ * Aqui não há reconhecedor novo de frase: só `pediuParaSair` (campanha/metricas.ts), a recusa curta da fala MAIS NOVA (`recusaCurta`, pediu-para-parar.ts; F4 21/12/2026)
+ * e o `optOut` do cartão (etiquetas-auto.ts).
  */
 import { pediuParaSair } from './campanha/metricas.js';
+import { recusaCurta } from './pediu-para-parar.js';
 
 /** Motivo gravado em `conversations.follow_up_stopped_reason`: para a régua desta conversa de vez (nada re-arma; quem reabre é uma pessoa). */
 export const MOTIVO_PEDIU_PARA_SAIR = 'paciente pediu para sair (SAIR / não quero receber)';
 /** Motivo quando o cartão do Kommo diz «não contatar» (etiqueta NAO_PERTURBAR e afins ou «✓ Opt-out WhatsApp»). */
 export const MOTIVO_OPT_OUT_NO_CARTAO = 'opt-out no cartão do Kommo';
 
-/** Alguma fala do PACIENTE nesta conversa é pedido de saída (o «SAIR» do rodapé da onda conta igual). */
+/**
+ * Alguma fala do PACIENTE nesta conversa é pedido de saída (o «SAIR» do rodapé da onda conta igual), ou a fala MAIS NOVA é recusa curta («não quero mais», «desisti»).
+ * A lista vem da mais nova para a mais velha (`textosDoPaciente`, follow-up-worker.ts). A recusa curta só vale na última fala: quem disse «não quero mais» e depois voltou
+ * a conversar («pode ser sexta?») mudou de ideia.
+ */
 export function conversaPediuParaSair(textosDoPaciente: ReadonlyArray<string | null | undefined>): boolean {
-  return textosDoPaciente.some((t) => pediuParaSair(t));
+  return textosDoPaciente.some((t) => pediuParaSair(t)) || recusaCurta(textosDoPaciente[0]);
 }
 
 export interface EstadoNaHoraDoEnvio {
