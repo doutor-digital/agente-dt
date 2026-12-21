@@ -69,12 +69,18 @@ function diaUtilAdiante(): string {
   return d.toISOString().slice(0, 10);
 }
 
-/** o 1º dia útil a partir de `diaUtilAdiante()` em que algum horário de `horas` sai «ocupado» inventado (nem todo dia tem: 24/12/2026 não tinha e quebrou o deploy) */
+/** um horário cheio de `LIVRES` sem «ocupado» inventado nele nem nas meias-horas vizinhas (o teste da corrida marca nele) */
+const LIVRES = ['09:00', '10:00', '11:00', '14:00', '15:00', '16:00', '17:00'];
+function livreSemVizinho(dia: string): string | undefined {
+  return LIVRES.find((h) => !ocupadoInventado('demo-hortolandia', dia, h) && !ocupadoInventado('demo-hortolandia', dia, `${String(Number(h.slice(0, 2)) - 1).padStart(2, '0')}:30`) && !ocupadoInventado('demo-hortolandia', dia, `${h.slice(0, 2)}:30`));
+}
+
+/** o 1º dia útil a partir de `diaUtilAdiante()` em que algum horário de `horas` sai «ocupado» inventado E ainda sobra um livre sem vizinho ocupado (nem todo dia tem: 24/12/2026 não tinha ocupado e quebrou o deploy) */
 function diaUtilComOcupado(horas: string[]): string {
   const d = new Date(`${diaUtilAdiante()}T12:00:00Z`);
   for (let i = 0; i < 60; i++) {
     const dia = d.toISOString().slice(0, 10);
-    if (![0, 6].includes(d.getUTCDay()) && horas.some((h) => ocupadoInventado('demo-hortolandia', dia, h))) return dia;
+    if (![0, 6].includes(d.getUTCDay()) && horas.some((h) => ocupadoInventado('demo-hortolandia', dia, h)) && livreSemVizinho(dia)) return dia;
     d.setUTCDate(d.getUTCDate() + 1);
   }
   throw new Error('nenhum dia útil com horário ocupado em 60 dias');
@@ -253,7 +259,7 @@ test('horário fora da grade que encosta num «ocupado» inventado também é re
   const ocupado = ['09:00', '10:00', '11:00', '14:00', '15:00', '16:00'].find((h) => ocupadoInventado('demo-hortolandia', dia, h))!;
   const quinze = `${ocupado.slice(0, 2)}:15`;
   assert.equal((await SpineService.createSchedule(unitDemo, { idClient, dateAttendanceLocal: `${dia}T${quinze}:00`, idCategory: 1 })).ok, false, '09:15 cruza o 09:00 ocupado');
-  const livre = ['09:00', '10:00', '11:00', '14:00', '15:00', '16:00', '17:00'].find((h) => !ocupadoInventado('demo-hortolandia', dia, h) && !ocupadoInventado('demo-hortolandia', dia, `${String(Number(h.slice(0, 2)) - 1).padStart(2, '0')}:30`) && !ocupadoInventado('demo-hortolandia', dia, `${h.slice(0, 2)}:30`))!;
+  const livre = livreSemVizinho(dia)!;
   const corrida = await Promise.all([1, 2, 3].map(() => SpineService.createSchedule(unitDemo, { idClient, dateAttendanceLocal: `${dia}T${livre}:00`, idCategory: 1 })));
   assert.equal(corrida.filter((r) => r.ok).length, 1, 'só um ganha o horário');
   assert.equal(repo.linhas.filter((l) => l.tipo === 'agendamento').length, 1);
