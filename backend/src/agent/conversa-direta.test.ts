@@ -13,7 +13,7 @@ import { renderRajada } from './rajada.js';
 import type { Fala } from './repeticao.js';
 import { renderSinalDeAlerta } from './sinal-de-alerta.js';
 import { renderFaltaParaAgendar } from './falta-para-agendar.js';
-import { CONVERSA_PADRAO, jeitoDaConversa, renderConversaDireta, renderValorEHorario } from './conversa-direta.js';
+import { CONVERSA_PADRAO, jeitoDaConversa, nomeDepoisDoHorario, renderConversaDireta, renderValorEHorario } from './conversa-direta.js';
 
 // Pedido da dona de Timbó (10/11/2026) e decisões do João (11/11/2026): três chaves por unidade para tirar o "rodeio".
 const CHAVES = ['SEM_PERGUNTA_DE_ALERTA_SLUGS', 'NOME_NA_HORA_DE_MARCAR_SLUGS', 'CONDUZIR_DIRETO_SLUGS'] as const;
@@ -413,4 +413,27 @@ test('<falta_para_agendar> com <valor_e_horario>: o nome sai da lista e é pedid
   // sem a chave: igual a antes
   assert.match(renderFaltaParaAgendar(semNome, {}), /falta, nesta ordem: nome/);
   assert.match(renderFaltaParaAgendar({ nome: 'Ana', queixa: 'lombar', tempo_dor: '1 ano', cidade: 'Marabá' }, {}), /2 ou 3 horários/);
+});
+
+test('<valor_e_horario> com agenda: <coleta_nome> e <primeiro_turno> também não pedem o nome antes do valor (nenhum bloco manda o contrário); sem agenda e sem a chave ficam como eram', () => {
+  const maraba = (extra: Partial<Unit> = {}): Unit => unidade('doutor-hernia-maraba', { spineEnabled: true, ...extra } as Partial<Unit>);
+  const sem = composeSystemPrompt({ unit: maraba(), isFirstTurn: true });
+  assert.match(sem, /<coleta_nome>/);
+  assert.match(sem, /Antes de tudo, como posso te chamar\? 😊/);
+  comValorEHorario('doutor-hernia-maraba,acailandia-resgate', () => {
+    assert.equal(nomeDepoisDoHorario(jeitoDaConversa(maraba())), true);
+    const com = composeSystemPrompt({ unit: maraba(), isFirstTurn: true });
+    assert.doesNotMatch(com, /<coleta_nome>/);
+    assert.doesNotMatch(com, /Antes de tudo, como posso te chamar/);
+    assert.doesNotMatch(com, /ANTES de pedir o nome/);
+    assert.match(com, /NÃO pergunte o nome \(só na hora de marcar\)/);
+    assert.match(com, /o nome, só depois do horário/);
+    assert.match(com, /O nome completo você pede DEPOIS que\s+ele escolher o horário/);
+    // gêmea sem agenda: a equipe marca, o nome segue como era
+    const gemea = unidade('acailandia-resgate', { spineEnabled: false } as Partial<Unit>);
+    assert.equal(nomeDepoisDoHorario(jeitoDaConversa(gemea)), false);
+    assert.match(composeSystemPrompt({ unit: gemea, isFirstTurn: true }), /<coleta_nome>/);
+    // canal sem a ferramenta de horários (CRM sem agenda): também como era
+    assert.equal(nomeDepoisDoHorario(jeitoDaConversa(maraba(), new Set(['pausar_ia']))), false);
+  });
 });

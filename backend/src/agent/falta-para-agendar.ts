@@ -219,7 +219,7 @@ export function renderFaltaParaAgendar(
   // Nome na hora de marcar, a não ser que ele já tenha sido pedido 2 vezes sem resposta (semPedirNome, repeticao.ts): aí não
   // se pede mais, nem junto do horário.
   // <valor_e_horario> com agenda: o valor + 2 horários vêm ANTES do nome («nome DEPOIS do horário»), igual a `nome-na-hora-de-marcar`. Sem agenda (a equipe marca) o nome segue na lista.
-  const nomeDepoisDoHorario = Boolean(opcoes.nomeNaHoraDeMarcar || (opcoes.valorEHorario && !opcoes.conduzirDireto && !opcoes.semAgenda));
+  const nomeDepoisDoHorario = Boolean(opcoes.nomeNaHoraDeMarcar || (opcoes.valorEHorario && !opcoes.conduzirDireto && !opcoes.semAgenda)); // a mesma conta de `nomeDepoisDoHorario` (conversa-direta.ts)
   const pedirNomeNoHorario = Boolean(nomeDepoisDoHorario && !opcoes.semPedirNome && !temAlgum(f, ['nome']));
   const faltando = CHECKLIST.filter((i) => !(i.confere ? i.confere(f) : temAlgum(f, i.chaves)))
     .filter((i) => !opcoes.jaRespondidos?.includes(i.rotulo))

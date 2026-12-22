@@ -352,17 +352,18 @@ export function regrasDoContexto(c: ContextoDoFollowUp): string {
 
 /**
  * «boa/ótima noite» em qualquer lugar do texto: de manhã é erro (Rio Verde 08:03, «Te desejo uma ótima noite»). «bom dia» / «um ótimo dia» à tarde são despedida normal e não entram.
- * «Boa noite DE SONO» como assunto («a dor tem te deixado ter uma boa noite de sono?») NÃO é o período do dia e serve de manhã; como DESEJO («tenha uma boa noite de sono») continua erro.
+ * «Ter uma boa noite de sono» como assunto («a dor tem te deixado ter uma boa noite de sono?») NÃO é o período do dia e serve de manhã; como DESEJO («tenha», «espero que tenha», «te desejo») continua erro.
  */
-const NOITE_DITA = /(?<!\p{L})(?:boa|[óo]tima|excelente|linda|aben[cç]oada)\s+noite(?!\p{L})(?!\s+de\s+sono(?!\p{L}))/iu;
-const DESEJO_DE_NOITE_DE_SONO = /(?<!\p{L})(?:tenha|desejo|deseje|desejar|desejando)\s+(?:um[a]?\s+)?(?:boa|[óo]tima|excelente|linda|aben[cç]oada)\s+noite\s+de\s+sono(?!\p{L})/iu;
+const NOITE_DITA = /(?<!\p{L})(?:boa|[óo]tima|excelente|linda|aben[cç]oada)\s+noite(?!\p{L})/iu;
+/** «ter/conseguir/dormir uma boa noite de sono» é o ASSUNTO (o sono dele), não o período. «Tenha/espero que tenha/te desejo uma boa noite de sono» não casa aqui (nem «tenha» é «ter»): segue sendo erro de manhã. */
+const NOITE_DE_SONO_COMO_ASSUNTO = /(?<!\p{L})(?:ter|tendo|tido|teve|tem|tinha|tive|conseguir|conseguindo|conseguiu|dormir)\s+(?:um[a]?\s+)?(?:boa|[óo]tima|excelente|linda|aben[cç]oada)\s+noite\s+de\s+sono(?!\p{L})/giu;
 
 /** O texto pronto da régua escorregou no contexto? Devolve o motivo (para a nova tentativa) ou null. */
 export function deslizeDoFollowUp(texto: string, c: ContextoDoFollowUp, agoraLocal: string): 'periodo-errado' | 'turno-de-novo' | null {
   const t = (texto ?? '').trim();
   // A saudação pelo MESMO detector da revisora de saída («Oi, Maria! Bom dia!», «Olá! Boa noite!», «Bom dia, tudo bem?»); despedida/desejo («tenha um bom dia») ele já descarta.
   if (acharCumprimentoForaDeHora(t, c)) return 'periodo-errado';
-  if (c.hora >= 4 && c.hora < 12 && (NOITE_DITA.test(t) || DESEJO_DE_NOITE_DE_SONO.test(t))) return 'periodo-errado';
+  if (c.hora >= 4 && c.hora < 12 && NOITE_DITA.test(t.replace(NOITE_DE_SONO_COMO_ASSUNTO, ' '))) return 'periodo-errado';
   if ((c.jaOfereceuHorarios || c.pedidoDeAudioPendente) && perguntaTurnoSemHorario(texto, agoraLocal)) return 'turno-de-novo';
   return null;
 }

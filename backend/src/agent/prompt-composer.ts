@@ -95,7 +95,7 @@ import { roteiroDeConversaDaUnidade } from './roteiro-de-conversa.js';
 import { perfilDeEmojiDaUnidade, tirarEmojiNaoAutorizado } from './emoji-da-unidade.js';
 import { blocoOfertaDeRemarcar, oferecerNovoHorario } from '../lib/remarcar-oferta.js';
 import { ehTextoPadraoSemeado } from './prompt-padrao.js';
-import { jeitoDaConversa, renderConversaDireta, renderValorEHorario, type JeitoDaConversa } from './conversa-direta.js';
+import { jeitoDaConversa, nomeDepoisDoHorario, renderConversaDireta, renderValorEHorario, type JeitoDaConversa } from './conversa-direta.js';
 import { LINHA_DO_PROMPT } from './modelos-inteligentes.js';
 import { sorrisoColoridoLigado } from '../lib/carinha-antiga.js';
 import {
@@ -1331,11 +1331,11 @@ function semOFunilDepoisDaQueixa(tabela: string): string {
 }
 
 export function tabelaDeEstadosDoInicio(jeito: JeitoDaConversa): string {
-  // <valor_e_horario> com agenda: o valor + 2 horários vêm antes do nome, que só se pede depois do horário escolhido (mesma conta de falta-para-agendar.ts)
-  const nomeDepoisDoHorario = jeito.nomeNaHoraDeMarcar || (jeito.valorEHorario && !jeito.conduzirDireto && !jeito.semAgenda);
+  // <valor_e_horario> com agenda: o valor + 2 horários vêm antes do nome, que só se pede depois do horário escolhido (a conta de `nomeDepoisDoHorario`, a mesma da lista, do <coleta_nome> e do <primeiro_turno>)
+  const nomeDepois = nomeDepoisDoHorario(jeito);
   const chegou = jeito.nomeNaHoraDeMarcar
     ? '  chegou agora                 →  acolher e perguntar o que ele está sentindo (o nome, só na hora de marcar)\n'
-    : nomeDepoisDoHorario
+    : nomeDepois
       ? '  chegou agora                 →  acolher e perguntar o que ele está sentindo (o nome, só depois do horário)\n'
       : '  chegou agora                 →  acolher e pedir o nome. Só isso.\n';
   if (!jeito.conduzirDireto) {
@@ -1350,7 +1350,7 @@ export function tabelaDeEstadosDoInicio(jeito: JeitoDaConversa): string {
           ),
         )
       : TABELA_DO_INICIO_DA_REDE;
-    if (!nomeDepoisDoHorario) return tabela;
+    if (!nomeDepois) return tabela;
     return tabela.replace('  chegou agora                 →  acolher e pedir o nome. Só isso.\n', chegou).replace(
       '  disse o nome                 →  investigar',
       '  disse o que sente            →  investigar',
@@ -1884,8 +1884,8 @@ function canalTem(ferramentasDoCanal: ReadonlySet<string> | undefined, nome: str
 
 function renderCollectName(unit: Unit, ferramentasDoCanal?: ReadonlySet<string>): string {
   if (!unit.collectNameEnabled) return '';
-  // Chave `nome-na-hora-de-marcar`: o pedido do nome mora no bloco <conversa_direta> (junto da escolha do horário).
-  if (jeitoDaConversa(unit).nomeNaHoraDeMarcar) return '';
+  // Chave `nome-na-hora-de-marcar`: o pedido do nome mora no bloco <conversa_direta> (junto da escolha do horário). <valor_e_horario> com agenda: no <falta_para_agendar>, também depois do horário.
+  if (nomeDepoisDoHorario(jeitoDaConversa(unit, ferramentasDoCanal))) return '';
   // Chave `emoji-da-unidade`: com a abertura escrita no papel, a saudação e o pedido do nome já estão lá (a linha abaixo mandava «Que bom te receber! 😊» por cima); sem emoji, a mesma linha sem emoji.
   const perfil = perfilDeEmojiDaUnidade(unit);
   const saudacaoDoNome = perfil.aberturaFixa
@@ -2622,7 +2622,7 @@ function renderAberturaDoPapel(semEmoji: boolean): string {
  * chega pela primeira vez ("apresentação rápida") brigava com a memória, e o modelo escreveu para o paciente
  * como resolveu a briga — Canaã, 19/10/2026 (28053204). Para quem volta, o roteiro é de reencontro.
  */
-function renderFirstTurnBoost(unit: Unit, isFirstTurn: boolean, jaConversou = false): string {
+function renderFirstTurnBoost(unit: Unit, isFirstTurn: boolean, jaConversou = false, ferramentasDoCanal?: ReadonlySet<string>): string {
   if (!isFirstTurn) return '';
   // Chave `roteiro-conversao`: a abertura é o passo 1 do roteiro (curta, responde o que ele perguntou, UMA pergunta, um emoji). O bloco de sempre
   // — «PRIORIDADE MÁXIMA», pede o nome, 2-3 emojis, 2 a 4 frases — é o contrário e fecha o prompt, onde pesa mais; com o roteiro ligado, ele se alinha.
@@ -2633,7 +2633,7 @@ function renderFirstTurnBoost(unit: Unit, isFirstTurn: boolean, jaConversou = fa
   if (roteiroDeConversaDaUnidade(unit) !== '') return renderPrimeiroTurnoDoRoteiro(jaConversou, perfil.semEmoji);
   const emoji = (t: string): string => (perfil.semEmoji ? tirarEmojiNaoAutorizado(t).texto : t);
   // Chave `nome-na-hora-de-marcar` (conversa-direta.ts): a primeira mensagem não pede o nome.
-  const nomeSoAoMarcar = jeitoDaConversa(unit).nomeNaHoraDeMarcar;
+  const nomeSoAoMarcar = nomeDepoisDoHorario(jeitoDaConversa(unit, ferramentasDoCanal));
   const collectName = unit.collectNameEnabled && !nomeSoAoMarcar;
   // Com a chave, nenhuma linha nem exemplo do primeiro turno fala em pedir o nome (o modelo copia o exemplo).
   const reconhecer = nomeSoAoMarcar
@@ -3358,7 +3358,7 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
   // Por último entre os blocos do turno: é a ordem mais específica e precisa ser a mais recente.
   for (const b of doHistorico.blocos) pushV(b);
 
-  const firstTurnBlock = renderFirstTurnBoost(unit, isFirstTurn, jaConversouAntes(leadMemory));
+  const firstTurnBlock = renderFirstTurnBoost(unit, isFirstTurn, jaConversouAntes(leadMemory), input.ferramentasDoCanal);
   if (firstTurnBlock) pushV(firstTurnBlock);
   const semEmojiBlock = renderSemEmoji(unit);
   if (semEmojiBlock) pushV(semEmojiBlock);
@@ -3538,7 +3538,7 @@ export function composeSystemPromptParts(input: ComposeInput): {
   // parcial quando o dia vira.
   cache.push(...porUnidade);
 
-  const firstTurnBlock = renderFirstTurnBoost(unit, isFirstTurn, jaConversouAntes(leadMemory));
+  const firstTurnBlock = renderFirstTurnBoost(unit, isFirstTurn, jaConversouAntes(leadMemory), input.ferramentasDoCanal);
   if (firstTurnBlock) dynamic.push(firstTurnBlock);
   const semEmojiBlock = renderSemEmoji(unit);
   if (semEmojiBlock) dynamic.push(semEmojiBlock);

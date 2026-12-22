@@ -68,6 +68,14 @@ export function jeitoDaConversa(
 }
 
 /**
+ * O nome só se pede DEPOIS do horário escolhido? É a chave `nome-na-hora-de-marcar` ou o <valor_e_horario> COM agenda (valor + 2 horários vêm antes do nome; sem agenda a equipe marca e o nome
+ * segue como era; com `conduzir-direto` o jeito dele vale). Uma conta só para a tabela de estados, o <falta_para_agendar>, o <coleta_nome> e o <primeiro_turno> não se contradizerem.
+ */
+export function nomeDepoisDoHorario(j: Pick<JeitoDaConversa, 'nomeNaHoraDeMarcar' | 'valorEHorario' | 'conduzirDireto' | 'semAgenda'>): boolean {
+  return j.nomeNaHoraDeMarcar || (j.valorEHorario && !j.conduzirDireto && !j.semAgenda);
+}
+
+/**
  * A linha do sinal de alerta do <valor_e_horario>. Fala VAGA ("dormência", "formigamento"): a pergunta de UM sinal vem ANTES do valor (a mesma de <falta_para_agendar>), a não ser
  * que a unidade tenha a chave `sem-pergunta-de-alerta` (então vale o <conversa_direta>: sem pergunta de segurança, acolhe e segue).
  */
