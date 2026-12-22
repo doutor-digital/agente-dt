@@ -80,3 +80,21 @@ test('(sênior) horário oferecido que já passou não conta como «já ofereci�
   const c = contextoDoFollowUp('VOCÊ: Tenho 15/12 às 07:00 ou 15/12 às 14:30. Qual fica melhor?', MANHA, FUSO);
   assert.equal(c.jaOfereceuHorarios, false);
 });
+
+test('saudação com preâmbulo curto (mesmo detector da revisora): «Oi, Maria! Bom dia!» e «Olá! Boa noite!» à noite/manhã são deslize; saudação certa e não-saudação não', () => {
+  const noite = contextoDoFollowUp('PACIENTE: oi', NOITE, FUSO);
+  const agoraNoite = agoraLocalISO(FUSO, NOITE);
+  assert.equal(deslizeDoFollowUp('Oi, Maria! Bom dia! Tudo bem por aí?', noite, agoraNoite), 'periodo-errado');
+  assert.equal(deslizeDoFollowUp('Bom dia, tudo bem?', noite, agoraNoite), 'periodo-errado');
+  assert.equal(deslizeDoFollowUp('Oi, Maria! Boa noite! Tudo bem por aí?', noite, agoraNoite), null);
+
+  const manha = contextoDoFollowUp('PACIENTE: oi', MANHA, FUSO);
+  const agoraManha = agoraLocalISO(FUSO, MANHA);
+  assert.equal(deslizeDoFollowUp('Olá! Boa noite! Passando pra saber da sua consulta.', manha, agoraManha), 'periodo-errado');
+  assert.equal(deslizeDoFollowUp('Oi, Maria! Bom dia! Passando pra saber da sua consulta.', manha, agoraManha), null);
+  assert.equal(deslizeDoFollowUp('Bom dia, tudo bem?', manha, agoraManha), null);
+
+  // NÃO é saudação: desejo de despedida e menção no meio da frase longa («bom dia» à noite, mas dito como despedida/citação)
+  assert.equal(deslizeDoFollowUp('Qualquer coisa me chama. Tenha um bom dia amanhã!', noite, agoraNoite), null);
+  assert.equal(deslizeDoFollowUp('Sua consulta é amanhã, e o doutor atende bem cedo, então chegue com calma e bom dia pra você', noite, agoraNoite), null);
+});

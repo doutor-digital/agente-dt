@@ -24,7 +24,7 @@ import { JANELA_FALAS, LIMITE_TENTATIVAS, pedeNome } from './repeticao.js';
 import { cortarSeEstourou } from './teto-mensal.js';
 import { agendamentoDoVinculo, reservaAfirmada } from './reserva-sem-marcar.js';
 import { fusoDaUnidade, partesNoFuso } from '../lib/fuso.js';
-import { cumprimentoQueServeAHora, cumprimentoServeAHora, type Cumprimento } from '../lib/revisora-de-saida.js';
+import { acharCumprimentoForaDeHora, cumprimentoQueServeAHora, type Cumprimento } from '../lib/revisora-de-saida.js';
 import { horariosOferecidos, horariosQueJaPassaram, perguntaTurnoSemHorario } from './horario-oferecido.js';
 import { agoraLocalISO } from './consulta-que-passou.js';
 import { REGRA_SEM_ANTECIPADO, intencaoDoDegrauParaAUnidade, unidadeSemAntecipado } from './pagamento-da-unidade.js';
@@ -328,14 +328,12 @@ export function regrasDoContexto(c: ContextoDoFollowUp): string {
 
 /** «boa/ótima noite» em qualquer lugar do texto: de manhã é erro (Rio Verde 08:03, «Te desejo uma ótima noite»). «bom dia» / «um ótimo dia» à tarde são despedida normal e não entram. */
 const NOITE_DITA = /(?<!\p{L})(?:boa|[óo]tima|excelente|linda|aben[cç]oada)\s+noite(?!\p{L})/iu;
-/** O cumprimento que ABRE a mensagem (1ª linha). */
-const CUMPRIMENTO_DE_ABERTURA = /^[^\p{L}]*(bom dia|boa tarde|boa noite)(?!\p{L})/iu;
 
 /** O texto pronto da régua escorregou no contexto? Devolve o motivo (para a nova tentativa) ou null. */
 export function deslizeDoFollowUp(texto: string, c: ContextoDoFollowUp, agoraLocal: string): 'periodo-errado' | 'turno-de-novo' | null {
   const t = (texto ?? '').trim();
-  const abertura = CUMPRIMENTO_DE_ABERTURA.exec(t.split('\n')[0] ?? '');
-  if (abertura && !cumprimentoServeAHora(abertura[1].toLowerCase() as Cumprimento, c)) return 'periodo-errado';
+  // A saudação pelo MESMO detector da revisora de saída («Oi, Maria! Bom dia!», «Olá! Boa noite!», «Bom dia, tudo bem?»); despedida/desejo («tenha um bom dia») ele já descarta.
+  if (acharCumprimentoForaDeHora(t, c)) return 'periodo-errado';
   if (c.hora >= 4 && c.hora < 12 && NOITE_DITA.test(t)) return 'periodo-errado';
   if ((c.jaOfereceuHorarios || c.pedidoDeAudioPendente) && perguntaTurnoSemHorario(texto, agoraLocal)) return 'turno-de-novo';
   return null;
