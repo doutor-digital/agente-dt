@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { FalaDaConversa } from './sugestao-motivo.js';
-import { lerConfigDaUnidade, PADRAO_DA_UNIDADE, type ConfigDaUnidade } from './organizacao-ia-config.js';
+import { lerConfigDaUnidade, lerParametros, parametrosDe, parametrosParaProducao, SUGESTOES_DA_UNIDADE, type ConfigDaUnidade } from './organizacao-ia-config.js';
 import {
   cidadeDaRegiao,
   classificarTemperatura,
@@ -24,8 +24,8 @@ import {
 const AGORA = Date.parse('2026-12-22T18:00:00Z') / 1000;
 const HOJE = '2026-12-22';
 const CAL = { hoje: HOJE, agora: AGORA, diasDaAgenda: [1, 2, 3, 4, 5] };
-const SALTO = PADRAO_DA_UNIDADE['doutor-hernia-salto'];
-const TATUI = PADRAO_DA_UNIDADE['doutor-hernia-tatui'];
+const SALTO = SUGESTOES_DA_UNIDADE['doutor-hernia-salto'];
+const TATUI = SUGESTOES_DA_UNIDADE['doutor-hernia-tatui'];
 
 const min = (m: number) => AGORA - m * 60;
 const hora = (h: number) => AGORA - h * 3600;
@@ -353,20 +353,37 @@ test('campos de texto/lista: só preenche VAZIO (nunca sobrescreve a SDR)', () =
 
 // ── pedaços ─────────────────────────────────────────────────────────────────────────────────────────────────
 
-test('cidadeDaRegiao: acento, caixa, «/SP» e frase; a lista é por unidade', () => {
+test('cidadeDaRegiao: a cidade INTEIRA (acento, caixa, «/SP», «moro em»); «Salto de Pirapora» e «Salto Grande» NÃO são Salto', () => {
   assert.equal(cidadeDaRegiao(SALTO.cidades, 'ITU - SP'), 'itu');
+  assert.equal(cidadeDaRegiao(SALTO.cidades, 'Salto/SP'), 'salto');
   assert.equal(cidadeDaRegiao(SALTO.cidades, 'moro em Itupeva'), 'itupeva');
-  assert.equal(cidadeDaRegiao(SALTO.cidades, 'Salto de Pirapora'), 'salto', 'palavra inteira: «Salto de Pirapora» contém «salto» — conferir à mão (cidade parecida)');
+  assert.equal(cidadeDaRegiao(SALTO.cidades, 'Indaiatuba'), 'indaiatuba');
+  assert.equal(cidadeDaRegiao(SALTO.cidades, 'Salto de Pirapora'), null);
+  assert.equal(cidadeDaRegiao(SALTO.cidades, 'Salto Grande'), null);
+  assert.equal(cidadeDaRegiao(SALTO.cidades, 'Itu Velho'), null);
   assert.equal(cidadeDaRegiao(['Tatuí'], 'tatui'), 'tatui');
   assert.equal(cidadeDaRegiao([], 'Salto'), null);
   assert.equal(cidadeDaRegiao(SALTO.cidades, ''), null);
+});
+
+test('quem só mandou foto de exame/arquivo NÃO é «não interagiu» (mandou algo): o cartão fica', () => {
+  const falas = [fala('PACIENTE', AD, hora(40)), fala('SOFIA', 'Bom dia! Com quem eu falo?', hora(40) + 60), fala('PACIENTE', '[imagem]', hora(39)), fala('SOFIA', 'Recebi o exame, obrigada!', hora(39) + 60)];
+  assert.equal(etapa(organizar(falas, {})), undefined);
+  assert.equal(resumirConversa(falas).falasSubstantivas, 1);
+});
+
+test('★ Qualificação não é mexida em quem já avaliou (COMPARECEU / EM NEGOCIAÇÃO): a temperatura da conversa não se aplica', () => {
+  const falas = [fala('PACIENTE', AD, hora(40)), fala('SOFIA', 'Oi!', hora(40) + 60)];
+  const p = organizar(falas, {}, { etapa: 'COMPARECEU', etapaNome: 'COMPARECEU' });
+  assert.equal(campo(p, 'qualificacao'), undefined);
+  assert.ok(p.pulos.some((x) => /já passou da avaliação/.test(x.porque)));
 });
 
 test('classificarTemperatura: consulta marcada é Quente sem precisar repetir a intenção', () => {
   assert.equal(classificarTemperatura(SALTO, conferirFatos({}, []).fatos, { falasSubstantivas: 0 }, null, true).temperatura, 'Quente');
 });
 
-test('config por unidade: padrão de Salto e Tatuí, override pelo JSON da unidade, valor inválido cai no padrão, unidade de fora não existe', () => {
+test('config SÓ PARA TESTE (sugestões + o que o JSON da unidade trocar): override, valor inválido cai na sugestão, unidade de fora não existe', () => {
   assert.deepEqual(lerConfigDaUnidade('doutor-hernia-salto', null)?.cidades, ['Salto', 'Itu', 'Indaiatuba', 'Itupeva']);
   assert.deepEqual(lerConfigDaUnidade('doutor-hernia-tatui', {})?.cidades, []);
   assert.equal(lerConfigDaUnidade('doutor-hernia-salto', null)?.diasRetomarPadrao, 7);
@@ -384,4 +401,66 @@ test('config por unidade: padrão de Salto e Tatuí, override pelo JSON da unida
   assert.equal(ruim?.horaVarreduraFinal, null);
   assert.equal(ruim?.notaNoCartao, false);
   assert.equal(lerConfigDaUnidade('doutor-hernia-imperatriz', {}), null);
+});
+
+// ── PRODUÇÃO: nada fixo no código; sem os parâmetros confirmados da clínica a automação não roda ─────────────────
+
+const salvo = (slug: string, extra: Record<string, unknown> = {}) => ({ organizacao_ia: { ...parametrosDe(SUGESTOES_DA_UNIDADE[slug], true), ...extra } });
+
+test('produção: sem `organizacao_ia`, ou com parametros_confirmados falso, NÃO vale — as sugestões nunca entram sozinhas', () => {
+  for (const intents of [null, {}, { organizacao_ia: {} }, salvo('doutor-hernia-salto', { parametros_confirmados: false }), salvo('doutor-hernia-salto', { parametros_confirmados: 'true' })]) {
+    const r = parametrosParaProducao('doutor-hernia-salto', intents);
+    assert.equal(r?.ok, false);
+    assert.match(r && !r.ok ? r.motivo : '', /aguardando os parâmetros da Dra\. Luana/);
+  }
+  assert.equal(parametrosParaProducao('doutor-hernia-imperatriz', salvo('doutor-hernia-salto')), null, 'unidade fora da automação');
+});
+
+test('produção: confirmado + TODAS as chaves válidas vale; chave faltando ou inválida recusa e diz qual (não completa nada com sugestão)', () => {
+  const ok = parametrosParaProducao('doutor-hernia-salto', salvo('doutor-hernia-salto'));
+  assert.equal(ok?.ok, true);
+  const semCidades = salvo('doutor-hernia-salto');
+  delete (semCidades.organizacao_ia as Record<string, unknown>).cidades;
+  const r1 = parametrosParaProducao('doutor-hernia-salto', semCidades);
+  assert.equal(r1?.ok, false);
+  assert.match(r1 && !r1.ok ? r1.motivo : '', /«cidades»/);
+  const r2 = parametrosParaProducao('doutor-hernia-salto', salvo('doutor-hernia-salto', { dias_retomar_padrao: 0, sem_dinheiro_encerrou: 'talvez', hora_varredura_final: '7h' }));
+  for (const k of ['dias_retomar_padrao', 'sem_dinheiro_encerrou', 'hora_varredura_final']) assert.match(r2 && !r2.ok ? r2.motivo : '', new RegExp(`«${k}»`));
+  // lista vazia de cidades é um valor VÁLIDO (Tatuí enquanto ela não responde): a regra então não dá Quente a ninguém
+  const tatui = parametrosParaProducao('doutor-hernia-tatui', salvo('doutor-hernia-tatui'));
+  assert.equal(tatui?.ok && tatui.config.cidades.length, 0);
+  // null na hora da varredura é válido (= fim da agenda + 30 min)
+  assert.equal(lerParametros({ ...parametrosDe(SALTO, true), hora_varredura_final: null }).problemas.length, 0);
+});
+
+test('produção: o arquivo ops/organizacao-ia/parametros.json (o que o João edita) vale para o código — e nasce NÃO confirmado', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { fileURLToPath } = await import('node:url');
+  const arq = JSON.parse(readFileSync(fileURLToPath(new URL('../../../ops/organizacao-ia/parametros.json', import.meta.url)), 'utf8')) as Record<string, Record<string, unknown>>;
+  for (const slug of ['doutor-hernia-salto', 'doutor-hernia-tatui']) {
+    assert.equal(arq[slug].parametros_confirmados, false, `${slug}: o arquivo do repositório nunca vem confirmado (só o João confirma, depois da resposta dela)`);
+    const { problemas } = lerParametros(arq[slug]);
+    assert.deepEqual(problemas, [], `${slug}: ${problemas.join('; ')}`);
+    assert.equal(parametrosParaProducao(slug, { organizacao_ia: arq[slug] })?.ok, false, 'ainda sem confirmar: não roda');
+    assert.equal(parametrosParaProducao(slug, { organizacao_ia: { ...arq[slug], parametros_confirmados: true } })?.ok, true, 'confirmando, vale');
+    assert.deepEqual(lerParametros(arq[slug]).config, SUGESTOES_DA_UNIDADE[slug], 'as sugestões do arquivo são as do código de teste');
+  }
+});
+
+test('as regras de dinheiro, plano e os nomes dos motivos vêm da config: «nada» não mexe; outro nome de motivo é usado', () => {
+  const encerrou = [
+    fala('PACIENTE', AD, hora(34)), fala('SOFIA', 'Bom dia! Com quem eu falo?', hora(34) + 60), fala('PACIENTE', 'Tenho dor na lombar. Qual o valor?', hora(33)),
+    fala('SOFIA', 'A avaliação é R$ 350. Quer ver um horário?', hora(33) + 60), fala('PACIENTE', 'Não tenho condição nenhuma de pagar isso, obrigada', hora(30)), fala('SOFIA', 'Entendo.', hora(30) + 60),
+  ];
+  const b: FatosBrutos = { situacao: 'sem_dinheiro', trecho_situacao: 'Não tenho condição nenhuma de pagar isso, obrigada' };
+  assert.equal(etapa(organizar(encerrou, b, {}, { ...SALTO, regraDinheiro: { voltando: 'espera', encerrou: 'nada' } })), undefined);
+  assert.equal(etapa(organizar(encerrou, b, {}, { ...SALTO, motivos: { ...SALTO.motivos, semCondicoes: 'Sem condições financeiras' } }))?.motivoDePerda, 'Sem condições financeiras');
+  const plano = [fala('PACIENTE', AD, hora(30)), fala('SOFIA', 'Somos particulares.', hora(30) + 60), fala('PACIENTE', 'Só consigo se for pelo plano de saúde então, obrigado', hora(29)), fala('SOFIA', 'Entendo!', hora(29) + 60)];
+  const bp: FatosBrutos = { situacao: 'plano_de_saude', trecho_situacao: 'Só consigo se for pelo plano de saúde então, obrigado' };
+  assert.equal(etapa(organizar(plano, bp, {}, { ...SALTO, regraPlano: 'nada' })), undefined);
+  assert.equal(etapa(organizar(plano, bp))?.motivoDePerda, 'Plano de Saúde');
+  const volta = [...encerrou.slice(0, 4), fala('PACIENTE', 'Agora não tenho como, vou me organizar e te chamo no mês que vem', hora(3))];
+  const bv: FatosBrutos = { situacao: 'sem_dinheiro_volta', trecho_situacao: 'Agora não tenho como, vou me organizar e te chamo no mês que vem' };
+  assert.equal(etapa(organizar(volta, bv, {}, { ...SALTO, regraDinheiro: { voltando: 'nada', encerrou: 'perdido' } })), undefined);
+  assert.equal(etapa(organizar(volta, bv, {}, { ...SALTO, motivosDaEspera: { vaiDecidir: 'Vai decidir', financeiro: 'Sem dinheiro agora' } }))?.motivoDaEspera, 'Sem dinheiro agora');
 });

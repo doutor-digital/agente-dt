@@ -25,6 +25,9 @@ import {
   minutoDaVarreduraFinal,
   minutoLocal,
   qualRodada,
+  _zerarTentativasDaFinalParaTeste,
+  MAX_TENTATIVAS_DA_FINAL,
+  comQualificacao,
   rodarUnidade,
   ultimosMeus,
   camposDaConta,
@@ -33,7 +36,7 @@ import {
   type KommoDaOrganizacao,
   type Registro,
 } from './organizacao-ia-worker.js';
-import { lerConfigDaUnidade } from './organizacao-ia-config.js';
+import { lerConfigDaUnidade, parametrosDe, SUGESTOES_DA_UNIDADE } from './organizacao-ia-config.js';
 import type { FatosBrutos } from './organizacao-ia-regras.js';
 
 // terça 22/12/2026, 15:00 em Brasília
@@ -107,6 +110,7 @@ interface Mundo {
 let m: Mundo;
 
 beforeEach(() => {
+  _zerarTentativasDaFinalParaTeste();
   m = { estado: 'seco', leads: new Map(), falas: new Map(), brutos: new Map(), eventos: new Map(), registros: [], escritas: [], chamadasIa: 0, leituras: [], simuladas: [], fechamentos: [], mudaAntesDeEscrever: null, ultimaLida: 0, iaFalha: false, noFollowUp: true, franquia: null, desligaNoMeio: false, tetoCampo: 0 };
 });
 
@@ -144,9 +148,11 @@ function deps(): DepsDaOrganizacao {
   } as unknown as KommoDaOrganizacao;
   return {
     agora: () => AGORA,
-    estado: () => {
-      if (m.desligaNoMeio && m.escritas.length === 0 && m.chamadasIa > 0) return m.estado;
-      return m.estado;
+    estado: () => m.estado,
+    // nos testes as SUGESTÕES valem (produção só vale com os parâmetros confirmados: ver o teste abaixo)
+    config: (u) => {
+      const c = lerConfigDaUnidade(u.slug, u.pipelineIntents);
+      return c ? { ok: true as const, config: c } : null;
     },
     kommo: () => kommo,
     funis: async () => funis,
@@ -446,4 +452,72 @@ test('mascararNome: primeiro nome + inicial do último; nunca o nome inteiro; ca
   assert.equal(mascararNome('JOÃO'), 'João');
   assert.equal(mascararNome('Lead 6483175 22/12/2026'), 'sem nome');
   assert.equal(mascararNome(null), 'sem nome');
+});
+
+test('SEM os parâmetros da Dra. Luana carregados e confirmados a automação não faz NADA, nem em seco: não lê conversa, não chama a IA, não registra', async () => {
+  poeLead(1, CONVERSA_QUENTE(), BRUTOS_QUENTE);
+  const { parametrosParaProducao } = await import('./organizacao-ia-config.js');
+  for (const estado of ['seco', 'ligado'] as const) {
+    m.estado = estado;
+    for (const intents of [null, { organizacao_ia: { ...parametrosDe(SUGESTOES_DA_UNIDADE['doutor-hernia-salto'], false) } }]) {
+      const d = deps();
+      d.config = (u) => parametrosParaProducao(u.slug, u.pipelineIntents);
+      const r = await rodarUnidade(unidade('doutor-hernia-salto', { pipelineIntents: intents as never }), 'durante', d);
+      assert.match(r.encerrou ?? '', /aguardando os parâmetros da Dra\. Luana/);
+    }
+  }
+  assert.equal(m.leituras.length, 0);
+  assert.equal(m.chamadasIa, 0);
+  assert.equal(m.registros.length, 0);
+  assert.deepEqual(m.escritas, []);
+  // confirmados e completos: aí sim roda
+  const d = deps();
+  d.config = (u) => parametrosParaProducao(u.slug, u.pipelineIntents);
+  m.estado = 'seco';
+  const r = await rodarUnidade(unidade('doutor-hernia-salto', { pipelineIntents: { organizacao_ia: parametrosDe(SUGESTOES_DA_UNIDADE['doutor-hernia-salto'], true) } as never }), 'durante', d);
+  assert.equal(r.encerrou, undefined);
+  assert.equal(m.chamadasIa, 1);
+});
+
+test('a varredura final que falha NÃO se repete a cada 10 min: no máximo 3 tentativas por dia, e as rodadas do dia voltam', async () => {
+  const u = unidade();
+  const cfg = lerConfigDaUnidade(u.slug, null)!;
+  const d = { agora: () => new Date('2026-12-22T21:40:00Z'), diario: { finalDesde: async () => false } as unknown as DepsDaOrganizacao['diario'] };
+  const sequencia: Array<string | null> = [];
+  for (let i = 0; i < MAX_TENTATIVAS_DA_FINAL + 2; i++) sequencia.push(await qualRodada(u, cfg, d));
+  assert.deepEqual(sequencia, ['final', 'final', 'final', 'durante', 'durante']);
+});
+
+test('PERDIDO seguro já no plano (seco também): a trava da perda automática olha o cartão COMO FICARIA; comQualificacao troca só a ★', () => {
+  const defs = camposDaConta(DEFS);
+  const copia = comQualificacao(lead(5, { campos: { 1: 'Morno' } }), defs.qualificacao, 'Frio');
+  assert.equal((copia.custom_fields_values ?? []).find((c) => c.field_id === 1)?.values?.[0]?.value, 'Frio');
+  assert.equal((copia.custom_fields_values ?? []).filter((c) => c.field_id === 1).length, 1);
+});
+
+test('a etapa de entrada tem dois nomes na rede («Incoming leads» e «Etapa de leads de entrada»): o estoque acha qualquer um', async () => {
+  m.estado = 'seco';
+  const chamadas: number[] = [];
+  const d = deps();
+  const k = d.kommo({} as Unit);
+  d.kommo = () => ({ ...k, listLeadsPorEtapa: async (_p: number, st: number) => { chamadas.push(st); return []; } }) as unknown as KommoDaOrganizacao;
+  const comNomeNovo = { ...funis, idDe: (f: Parameters<typeof funis.idDe>[0], nome: string) => (nome === 'Etapa de leads de entrada' ? { pipelineId: COMERCIAL, statusId: 1 } : nome === 'Incoming leads' ? null : funis.idDe(f, nome)) } as typeof funis;
+  d.funis = async () => comNomeNovo;
+  poeLead(9, CONVERSA_QUENTE(), BRUTOS_QUENTE);
+  await rodarUnidade(unidade(), 'final', d);
+  assert.ok(chamadas.includes(1), `estoque da entrada lido: ${chamadas.join(',')}`);
+});
+
+test('EM ESPERA sem a opção do «Motivo da espera» na conta: move sem o motivo e diz que faltou (aplicou_parte), não perde o cartão', async () => {
+  m.estado = 'ligado';
+  const t = 'Tenho dor na lombar. Vou pensar e falo com minha esposa';
+  poeLead(3, [fala('PACIENTE', AD, hora(6)), fala('SOFIA', 'Bom dia!', hora(6) + 60), fala('PACIENTE', t, hora(5))], { dor_tratada: 'sim', trecho_dor: t, situacao: 'vai_pensar', trecho_situacao: t });
+  const d = deps();
+  d.campos = async () => DEFS.map((x) => (x.id === 5 ? { ...x, enums: [{ id: 51, value: 'Financeiro agora não' }] } : x));
+  await rodarUnidade(unidade(), 'durante', d);
+  const mover = m.escritas.find((e) => e.startsWith('mover 3 3'));
+  assert.ok(mover, 'moveu');
+  assert.ok(!/"field_id":5/.test(mover!), 'sem o motivo que a conta não tem');
+  assert.equal(m.registros[0].resultado, 'aplicou_parte');
+  assert.match(m.registros[0].motivoPulo ?? '', /não existe no campo/);
 });

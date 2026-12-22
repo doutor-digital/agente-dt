@@ -28,21 +28,26 @@
  *
  * NUNCA (decisão 2): apagar cartão, mandar mensagem, religar robô.
  */
-import { normalizar } from './franquia-sync.js';
 import { ehRespostaDeCortesia } from './cortesia.js';
 import { palavrasForaDaFala, aparecePorInteiro } from './captura-silenciosa.js';
 import type { FalaDaConversa } from './sugestao-motivo.js';
-import { type ConfigDaUnidade } from './organizacao-ia-config.js';
+import { normalizarTexto, type ConfigDaUnidade } from './organizacao-ia-config.js';
 
 // ─── a região ────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** «Salto/SP», «Itu - SP», «moro em Indaiatuba» → a cidade da lista, ou null (não está na lista). */
+/**
+ * A cidade (como o paciente ou o cartão a escreveu) é UMA das da lista? Compara a cidade INTEIRA, sem acento e caixa, tirando só o
+ * «SP» do fim e o «moro em» do começo: «Salto/SP», «Itu - SP» e «moro em Indaiatuba» casam; «Salto de Pirapora» e «Salto Grande» NÃO
+ * (são outras cidades, a ~90 km — Quente falso vai direto à Meta). Devolve a cidade da lista ou null.
+ */
 export function cidadeDaRegiao(cidades: readonly string[], cidade: string | null | undefined): string | null {
-  const c = ` ${normalizar(cidade)} `;
-  if (c.trim() === '') return null;
-  const lista = cidades.map((x) => normalizar(x)).filter(Boolean);
-  // a mais longa primeiro: «capela do alto» antes de qualquer sobra
-  return [...lista].sort((a, b) => b.length - a.length).find((x) => c.includes(` ${x} `)) ?? null;
+  const c = normalizarTexto(cidade)
+    .replace(/^(eu )?(moro|mora|morando|resido|sou) (na |no |em |de )?/, '')
+    .replace(/^(cidade|municipio) (de |do |da )?/, '')
+    .replace(/ (sp|sao paulo)$/, '')
+    .trim();
+  if (!c) return null;
+  return cidades.map((x) => normalizarTexto(x)).filter(Boolean).find((x) => x === c) ?? null;
 }
 
 // ─── os fatos que a IA extrai ────────────────────────────────────────────────────────────────────────────────
@@ -142,9 +147,11 @@ export function ehSubstantiva(texto: string): boolean {
   if (!t) return false;
   // áudio (com ou sem transcrição) é «alguém disse algo»
   if (/\[áudio\]/i.test(t) || /\(áudio\)/i.test(t)) return true;
-  if (normalizar(t).length < MIN_CHARS_SUBSTANTIVA) return false;
+  // foto de exame, ressonância, arquivo: o paciente mandou algo («[imagem]», «[arquivo]», «[<tipo>]» que `lerFalasDoCartao` põe no lugar do anexo)
+  if (/\[(imagem|arquivo|[a-z_]{3,20})\]/i.test(t)) return true;
+  if (normalizarTexto(t).length < MIN_CHARS_SUBSTANTIVA) return false;
   if (ehRespostaDeCortesia(t)) return false;
-  if (TEXTO_DO_ANUNCIO.test(t) && normalizar(t).length < 90) return false;
+  if (TEXTO_DO_ANUNCIO.test(t) && normalizarTexto(t).length < 90) return false;
   return true;
 }
 
@@ -207,7 +214,7 @@ export interface ResultadoDaTemperatura {
 
 export function moraNaRegiao(cidades: readonly string[], cidadeDita: string | null, cidadeDoCartao: string | null): MoraNaRegiao {
   const cidade = cidadeDita ?? cidadeDoCartao;
-  if (!cidade || !normalizar(cidade)) return 'nao_sei';
+  if (!cidade || !normalizarTexto(cidade)) return 'nao_sei';
   return cidadeDaRegiao(cidades, cidade) ? 'sim' : 'fora_da_lista';
 }
 
@@ -334,7 +341,8 @@ export interface EntradaDoPlano {
   config: ConfigDaUnidade;
 }
 
-const ETAPAS_QUE_AVANCARAM: ReadonlySet<EtapaDoCartao> = new Set(['AGENDADO', 'COMPARECEU', 'NEGOCIACAO']);
+/** quem já passou da avaliação: a ★ Qualificação deixa de ser da conversa (não é gravada nem esfriada aqui) */
+const JA_AVALIOU: ReadonlySet<EtapaDoCartao> = new Set(['COMPARECEU', 'NEGOCIACAO']);
 const ANTES_DO_AGENDAMENTO: ReadonlySet<EtapaDoCartao> = new Set(['ENTRADA', 'QUALIFICACAO', 'ESPERA']);
 
 /**
@@ -354,7 +362,7 @@ export function montarPlano(e: EntradaDoPlano): Plano {
   if (fatos.situacao === 'curriculo') return sem('currículo: não é paciente');
   if (conversa.falasDoPaciente === 0) return sem('o paciente não escreveu nada');
 
-  const avancou = ETAPAS_QUE_AVANCARAM.has(cartao.etapa) || cartao.temConsultaMarcada;
+  const avancou = cartao.etapa === 'AGENDADO' || cartao.temConsultaMarcada;
   const temp = classificarTemperatura(config, fatos, conversa, cartao.cidade, avancou);
 
   // ── a etapa primeiro: se vai a PERDIDO, a temperatura acompanha (esfria) ────────────────────────────────────
@@ -371,7 +379,9 @@ export function montarPlano(e: EntradaDoPlano): Plano {
   const atual = cartao.qualificacao;
   const trechoQ = fatos.trechos.intencao ?? fatos.trechos.dor;
   const escreveQ = (antes: string | null, porque: string) => mudancas.push({ tipo: 'campo', campo: 'qualificacao', antes, depois: alvoTemp.temperatura, porque, trecho: trechoQ });
-  if (!VAZIO(atual) && !VAZIO(meu) && atual !== meu) {
+  if (JA_AVALIOU.has(cartao.etapa)) {
+    pulos.push({ oQue: 'qualificacao', porque: `já passou da avaliação (${cartao.etapaNome}): a temperatura da conversa não se aplica` });
+  } else if (!VAZIO(atual) && !VAZIO(meu) && atual !== meu) {
     // alguém (SDR, Sofia, outro robô) mudou DEPOIS de mim: a decisão dele vale (dois escritores no mesmo campo = regravação eterna)
     pulos.push({ oQue: 'qualificacao', porque: `alguém mudou para «${atual}» depois que eu gravei «${meu}»: respeito` });
   } else if (VAZIO(atual)) {
@@ -428,7 +438,7 @@ function decidirEtapa(e: EntradaDoPlano, temp: ResultadoDaTemperatura, pulos: Pu
     }
     if ((fatos.situacao === 'volta_com_data' || fatos.situacao === 'vai_pensar') && fatos.dataParaVoltar) {
       const r = escolherRetomarEm(fatos, cal, config);
-      if (r.origem === 'paciente') return { tipo: 'etapa', antes: cartao.etapaNome, depois: 'EM ESPERA', alvo: 'ESPERA', porque: 'avaliou, não fechou e deu data para voltar', trecho: fatos.trechos.situacao, motivoDaEspera: 'Vai decidir', retomarEm: r.data, origemDaData: 'paciente' };
+      if (r.origem === 'paciente') return { tipo: 'etapa', antes: cartao.etapaNome, depois: 'EM ESPERA', alvo: 'ESPERA', porque: 'avaliou, não fechou e deu data para voltar', trecho: fatos.trechos.situacao, motivoDaEspera: config.motivosDaEspera.vaiDecidir, retomarEm: r.data, origemDaData: 'paciente' };
     }
     return null;
   }
@@ -444,9 +454,9 @@ function decidirEtapa(e: EntradaDoPlano, temp: ResultadoDaTemperatura, pulos: Pu
 
   // 6 e 8 (volta). vai pensar / se organizar / ver com a família / deu data → EM ESPERA + «Retomar em»
   const espera: Partial<Record<Situacao, { porque: string; motivo: string }>> = {
-    vai_pensar: { porque: 'o paciente disse que vai pensar, se organizar ou falar com a família', motivo: 'Vai decidir' },
-    volta_com_data: { porque: 'o paciente deu uma data para voltar', motivo: 'Vai decidir' },
-    sem_dinheiro_volta: { porque: 'sem dinheiro agora, mas disse que vai se organizar', motivo: 'Financeiro agora não' },
+    vai_pensar: { porque: 'o paciente disse que vai pensar, se organizar ou falar com a família', motivo: config.motivosDaEspera.vaiDecidir },
+    volta_com_data: { porque: 'o paciente deu uma data para voltar', motivo: config.motivosDaEspera.vaiDecidir },
+    ...(config.regraDinheiro.voltando === 'espera' ? { sem_dinheiro_volta: { porque: 'sem dinheiro agora, mas disse que vai se organizar', motivo: config.motivosDaEspera.financeiro } } : {}),
   };
   const esp = espera[fatos.situacao];
   if (esp) {
@@ -471,9 +481,8 @@ function decidirEtapa(e: EntradaDoPlano, temp: ResultadoDaTemperatura, pulos: Pu
   if (fatos.situacao === 'sem_dinheiro' || fatos.situacao === 'plano_de_saude') {
     if (horasCalado === null || horasCalado < config.horasEncerrado) return nao(`${fatos.situacao === 'sem_dinheiro' ? 'sem condições' : 'só plano de saúde'}: espero ${config.horasEncerrado} h sem o paciente falar antes de fechar (calado há ${horasCalado === null ? '?' : Math.floor(horasCalado)} h)`);
     if (conversa.ultimaFoiDoPaciente) return nao('o paciente falou por último e ninguém respondeu: a clínica está devendo a resposta');
-    return fatos.situacao === 'sem_dinheiro'
-      ? perder('Sem condições financeira', 'disse que não tem condição e não voltou a falar', fatos.trechos.situacao)
-      : perder('Plano de Saúde', 'só aceita atendimento por plano de saúde e não voltou a falar', fatos.trechos.situacao);
+    if (fatos.situacao === 'sem_dinheiro') return config.regraDinheiro.encerrou === 'perdido' ? perder(config.motivos.semCondicoes, 'disse que não tem condição e não voltou a falar', fatos.trechos.situacao) : null;
+    return config.regraPlano === 'perdido' ? perder(config.motivos.planoDeSaude, 'só aceita atendimento por plano de saúde e não voltou a falar', fatos.trechos.situacao) : null;
   }
 
   // outras situações que fecham a conversa (outra cidade, sem interesse, engano…) são da `perda-ia`, que tem as travas dela
@@ -486,7 +495,7 @@ function decidirEtapa(e: EntradaDoPlano, temp: ResultadoDaTemperatura, pulos: Pu
     if (horas === null) return nao('sem hora nas mensagens: não dá para contar as horas');
     if (horas < config.horasNaoInteragiu) return nao(`a 1ª mensagem foi há ${Math.floor(horas)} h: «não interagiu» só depois de ${config.horasNaoInteragiu} h`);
     if (conversa.ultimaFoiDoPaciente) return nao('o paciente falou por último e ninguém respondeu: a clínica está devendo a resposta');
-    return perder('Não interagiu', `não disse nada além do anúncio, ${Math.floor(horas)} h depois da 1ª mensagem`);
+    return perder(config.motivos.naoInteragiu, `não disse nada além do anúncio, ${Math.floor(horas)} h depois da 1ª mensagem`);
   }
 
   // 5b. conversou e parou há N dias → «Não deu continuidade ao atendimento» (esfria junto; Quente nunca)
@@ -494,7 +503,7 @@ function decidirEtapa(e: EntradaDoPlano, temp: ResultadoDaTemperatura, pulos: Pu
   if (diasParado !== null && diasParado / 24 >= config.diasNaoDeuContinuidade) {
     if (conversa.ultimaFoiDoPaciente) return nao('o paciente falou por último e ninguém respondeu: a clínica está devendo a resposta');
     if (temp.temperatura === 'Quente') return nao('Quente: nunca vai a PERDIDO por robô');
-    return perder('Não deu continuidade ao atendimento', `conversou e parou: sem mensagem há ${Math.floor(diasParado / 24)} dias`);
+    return perder(config.motivos.naoDeuContinuidade, `conversou e parou: sem mensagem há ${Math.floor(diasParado / 24)} dias`);
   }
   return null;
 }
@@ -503,9 +512,9 @@ function decidirEtapa(e: EntradaDoPlano, temp: ResultadoDaTemperatura, pulos: Pu
 
 /** A frase que a IA citou está, ao pé da letra (sem acento, caixa e pontuação), numa destas falas? Devolve a posição da fala, ou -1. */
 export function achaTrecho(trecho: string | null | undefined, falas: readonly FalaDaConversa[]): number {
-  const alvo = normalizar(trecho ?? '');
+  const alvo = normalizarTexto(trecho ?? '');
   if (alvo.length < 6) return -1;
-  for (let i = falas.length - 1; i >= 0; i--) if (` ${normalizar(falas[i].texto)} `.includes(` ${alvo} `)) return i;
+  for (let i = falas.length - 1; i >= 0; i--) if (` ${normalizarTexto(falas[i].texto)} `.includes(` ${alvo} `)) return i;
   return -1;
 }
 
@@ -565,7 +574,7 @@ export function conferirFatos(b: FatosBrutos, falas: readonly FalaDaConversa[]):
   }
 
   // região da dor (campo do cartão): só com a frase da dor e só uma das opções
-  const regiao = (['Lombar', 'Cervical', 'Torácica', 'Outra'] as RegiaoDaDor[]).find((r) => normalizar(r) === normalizar(b.regiao_da_dor ?? ''));
+  const regiao = (['Lombar', 'Cervical', 'Torácica', 'Outra'] as RegiaoDaDor[]).find((r) => normalizarTexto(r) === normalizarTexto(b.regiao_da_dor ?? ''));
   if (regiao && f.trechos.dor) f.regiaoDaDor = regiao;
 
   // queixa: as palavras do valor têm de ter sido ditas pelo paciente

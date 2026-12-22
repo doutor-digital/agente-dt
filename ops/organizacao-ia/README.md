@@ -2,17 +2,17 @@
 
 A IA lê a conversa de cada lead na Kommo e organiza o cartão: ★ Qualificação, ⌂ Cidade, ✎ Queixa, ⚕ Região da dor e **uma** mudança de etapa.
 Os avisos à Meta saem pelo fluxo que já existe (a Kommo muda campo/etapa → webhook → n8n «DD · CTWA → Meta CAPI · Conversões» → Meta). **Esta automação não fala com a Meta.**
-Nasce **desligada** (chave por unidade). Primeiro 1 dia **em seco**; só com o ok do João liga.
+Nasce **desligada** (chave por unidade) e **só roda depois que o João carregar os parâmetros da Dra. Luana**. Então 1 dia **em seco**; só com o ok do João liga.
 
 Código: `backend/src/lib/organizacao-ia-{regras,config,leitura,worker}.ts`. Diário: tabela `organizacao_ia_registros` (migration aditiva). n8n: `n8n/organizacao-ia/`.
 
 ## Como decide
 
-A IA (Haiku 5.5) só **extrai fatos** com a frase do paciente: cidade onde mora, dor tratada, quer avaliar, diz que marcou, situação («vou pensar», «sem dinheiro»…). Cada fato sem frase literal na conversa vira «não sei». **Quem decide é o código** (`organizacao-ia-regras.ts`, 29 casos de teste):
+A IA (Haiku 5.5) só **extrai fatos** com a frase do paciente: cidade onde mora, dor tratada, quer avaliar, diz que marcou, situação («vou pensar», «sem dinheiro»…). Cada fato sem frase literal na conversa vira «não sei». **Quem decide é o código** (`organizacao-ia-regras.ts`; valores de `parametros.json`):
 
 | Regra | Resultado |
 |---|---|
-| Quente = cidade da lista da unidade **e** dor que a clínica trata **e** intenção de marcar (perguntou dia/horário, aceitou horário, pediu endereço, mandou dados, disse que quer marcar). Preço sozinho não conta. Conversa por parente: vale, olhando o paciente | ★ Quente |
+| Quente = cidade da lista da unidade (configurável) **e** dor que a clínica trata **e** intenção de marcar (perguntou dia/horário, aceitou horário, pediu endereço, mandou dados, disse que quer marcar). Preço sozinho não conta. Conversa por parente: vale, olhando o paciente | ★ Quente |
 | Falta um dos três (cidade não dita fica Morno até aparecer) | Morno |
 | Só o anúncio/cumprimento, ou não é caso (outra cidade que não vai, sem interesse, engano, outra patologia, sem dinheiro, só plano) | Frio |
 | «Vou pensar», «vou me organizar», «vou ver com a família», ou deu data | EM ESPERA + «Retomar em» (a data dita; senão +7 dias, pulando dia sem agenda) + ⊘ Motivo da espera |
@@ -32,37 +32,44 @@ Se a clínica **nunca respondeu** o paciente, não é «não interagiu» (é fil
 - **Varredura final** (uma por dia): `pipeline_intents.organizacao_ia.hora_varredura_final`, senão **fim da agenda da clínica + 30 min** (hoje a agenda de Salto e Tatuí é seg–sex 08:00–18:00 → 18:30). Pega o que escapou e o que depende de tempo (24 h, 3 dias) nos cartões abertos de entrada, qualificação e COMPARECEU. Teto 3× o do dia.
 - Conversa **sem mensagem nova não volta à IA**: os fatos ficam no diário e só a conta (que depende do relógio) é refeita; plano igual ao anterior não gera linha nova.
 
-## Parâmetros por unidade (a Dra. Luana pode mudar)
+## Parâmetros por unidade: onde o João só troca valores
 
-Em `units.pipeline_intents.organizacao_ia` (JSON, sem deploy). Ausente = padrão (as sugestões enviadas a ela):
+**Nenhum valor de regra está fixo no código de produção.** Todos moram no arquivo **`ops/organizacao-ia/parametros.json`** (um bloco por unidade, cada chave explicada no próprio arquivo) e vão para `units.pipeline_intents.organizacao_ia` (JSON no banco: muda por SQL, sem deploy).
+O arquivo vem do repositório com as **SUGESTÕES** enviadas à Dra. Luana e `"parametros_confirmados": false`. **Enquanto for `false` (ou faltar qualquer chave, ou houver valor inválido) a automação não roda — nem em seco: não lê conversa, não chama a IA, não registra nada** (provado por teste; o log avisa de 6 em 6 h «aguardando os parâmetros da Dra. Luana»). As sugestões só valem em teste automatizado.
 
-| Chave | Padrão Salto | Padrão Tatuí |
-|---|---|---|
-| `cidades` | Salto, Itu, Indaiatuba, Itupeva | **vazia** (ninguém é Quente até ela responder) |
-| `dores_extras` | `[]` (só coluna/hérnia/ciático; opcional: joelho, ombro, quadril, fibromialgia) | `[]` |
-| `horas_nao_interagiu` | 24 | 24 |
-| `dias_nao_deu_continuidade` | 3 | 3 |
-| `horas_encerrado` (silêncio antes de PERDIDO por dinheiro/plano) | 24 | 24 |
-| `dias_retomar_padrao` | 7 | 7 |
-| `hora_varredura_final` | `null` (= fim da agenda + 30 min) | `null` |
-| `nota_no_cartao` | **false** (desligada até ela responder) | false |
-| `rebaixa_quente` | false | false |
-| `exige_resposta_da_clinica` | true | true |
+Quando ela responder:
+1. Edite os valores em `parametros.json` e ponha `"parametros_confirmados": true` nas duas unidades.
+2. `bash ops/organizacao-ia/carregar-parametros.sh` — confere tudo (recusa chave faltando/inválida ou não confirmado) e imprime a tabela de valores e o **SQL**. `--mostrar` só imprime a tabela.
+3. O João roda o SQL (escrita em produção; vale em até 30 s). Para ver o que está carregado: `parametros-carregados.sql` (só leitura).
 
-```sql
--- exemplo (escrita em produção: só o João). Substitui o objeto inteiro: repita as chaves que quiser manter.
-update units set pipeline_intents = coalesce(pipeline_intents,'{}'::jsonb)
-  || jsonb_build_object('organizacao_ia', jsonb_build_object('cidades', jsonb_build_array('Tatuí','Cerquilho')))
-where slug = 'doutor-hernia-tatui';
-```
+| Chave | O que muda | Sugestão Salto | Sugestão Tatuí |
+|---|---|---|---|
+| `cidades` | região atendida (para o Quente) | Salto, Itu, Indaiatuba, Itupeva | **vazia** (ninguém é Quente até ela responder) |
+| `dores_extras` | dores além de coluna/hérnia/ciático (joelho, ombro, quadril, fibromialgia…) | `[]` | `[]` |
+| `horas_nao_interagiu` | PERDIDO «Não interagiu» depois da 1ª mensagem | 24 | 24 |
+| `dias_nao_deu_continuidade` | PERDIDO de quem conversou e parou | 3 | 3 |
+| `horas_encerrado` | silêncio antes de fechar por dinheiro/plano | 24 | 24 |
+| `dias_retomar_padrao` / `max_dias_retomar` | «Retomar em» sem data do paciente / teto da data dele | 7 / 180 | 7 / 180 |
+| `hora_varredura_final` | varredura do fim do dia (`null` = fim da agenda + 30 min) | `null` | `null` |
+| `nota_no_cartao` | nota curta dizendo o que mudou | false | false |
+| `rebaixa_quente` | pode baixar um Quente que a conversa não sustenta | false | false |
+| `exige_resposta_da_clinica` | «Não interagiu» só se a clínica respondeu | true | true |
+| `sem_dinheiro_voltando` | «vou me organizar»: `espera` ou `nada` | espera | espera |
+| `sem_dinheiro_encerrou` | desistiu por dinheiro: `perdido` ou `nada` | perdido | perdido |
+| `so_plano_de_saude` | só aceita plano: `perdido` ou `nada` | perdido | perdido |
+| `motivo_*` (4) | nomes EXATOS dos motivos de perda | Não interagiu · Não deu continuidade ao atendimento · Sem condições financeira · Plano de Saúde | idem |
+| `espera_vai_decidir`, `espera_financeiro` | opções do ⊘ Motivo da espera | Vai decidir · Financeiro agora não | idem |
+
+Não são «regra» e ficam em variável de ambiente (ajuste sem mexer em regra): tamanho da rodada (10 min), conversa parada (30 min, decisão do João), janela do dia (07–21 h), tetos por rodada/dia, modelo.
 
 ## Rodar o dia em seco → 20 exemplos → ligar
 
+0. **Primeiro os parâmetros dela** (seção acima). Sem eles nada roda, mesmo com a chave em seco.
 1. **Deploy** (a migration `organizacao_ia_registros` roda sozinha: só cria tabela nova, vazia). Nada liga: sem linha em `unit_automacoes` e sem `ORGANIZACAO_IA_SLUGS`, a chave é «desligado».
-2. **Seco** (escrita em produção, do João): `ops/organizacao-ia/estado-da-chave.sql` (já vem com `'seco'`). Vale em até 30 s. Em seco: lê as conversas, **roda a IA** (centavos) e grava no diário e na tela «Só no papel» o que faria. **Zero escrita no Kommo** (provado por teste: nenhuma chamada de campo, etapa, nota ou fecho).
+2. **Seco** (escrita em produção, do João), **só depois do passo 0**: `ops/organizacao-ia/estado-da-chave.sql` (já vem com `'seco'`). Vale em até 30 s. Em seco: lê as conversas, **roda a IA** (centavos) e grava no diário e na tela «Só no papel» o que faria. **Zero escrita no Kommo** (provado por teste: nenhuma chamada de campo, etapa, nota ou fecho). O PERDIDO que a trava da perda automática seguraria já sai do plano em seco (o dia em seco não promete mais do que o ligado faria).
 3. **No fim do dia seguinte**: `bash ops/organizacao-ia/exemplos.sh 30 20` (só leitura; nome mascarado, antes → depois, frase do paciente) e `medir.sql`.
 4. **Ligar** só com o ok do João: trocar `'seco'` por `'ligado'` no mesmo SQL. Desligar na hora: `'desligado'`.
-5. **Antes de ligar, conferir** (não são código): (a) os robôs de retomada do Kommo de Salto e Tatuí seguem **desligados** (a IA põe «Retomar em»; robô ligado com gatilho de data mandaria mensagem); (b) o patch do n8n abaixo, no mesmo dia; (c) a lista de cidades e a hora da varredura, quando a Dra. Luana responder.
+5. **Antes de ligar, conferir** (não são código): (a) os robôs de retomada do Kommo de Salto e Tatuí seguem **desligados** (a IA põe «Retomar em»; robô ligado com gatilho de data mandaria mensagem); (b) o patch do n8n (`n8n/organizacao-ia/`), no mesmo dia.
 
 ## Medir depois de ligar (código mesclado não é código provado)
 

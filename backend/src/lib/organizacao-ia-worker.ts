@@ -39,13 +39,13 @@ import { ETIQUETA_CURRICULO } from './nao-paciente.js';
 import { temEtiqueta } from './rotina-nucleo.js';
 import { ehNumeroInterno } from './numeros-internos.js';
 import { grupoDaUnidade, pularCartao, type GrupoDoCrm } from './crm-compartilhado.js';
-import { consultaJaOcorreu, comConsultaFutura } from './trava-perda.js';
+import { consultaJaOcorreu, comConsultaFutura, travaDaPerdaAutomatica } from './trava-perda.js';
 import { fecharOuSegurar, franquiaDoPaciente } from './parados-worker.js';
 import { CAMPO, TAG_SEM_REGUA, type DecisaoParado } from './parados.js';
 import { ETAPA } from './franquia-move.js';
 import { agoraLocalISO } from '../agent/consulta-que-passou.js';
 import { instrucao, montarPedido, lerFatosBrutos } from './organizacao-ia-leitura.js';
-import { lerConfigDaUnidade, UNIDADES_DA_ORGANIZACAO, type ConfigDaUnidade } from './organizacao-ia-config.js';
+import { parametrosParaProducao, UNIDADES_DA_ORGANIZACAO, type ConfigDaUnidade, type ResultadoDaConfig } from './organizacao-ia-config.js';
 import {
   conferirFatos,
   montarPlano,
@@ -140,7 +140,7 @@ const json = (v: unknown) => JSON.parse(JSON.stringify(v)) as object;
 export const diarioReal: Diario = {
   async dosCartoes(unitId, leadIds, desde) {
     if (!leadIds.length) return [];
-    const linhas = await prisma.organizacaoIaRegistro.findMany({ where: { unitId, kommoLeadId: { in: leadIds }, criadoEm: { gte: desde } }, orderBy: { criadoEm: 'desc' }, take: 5000 });
+    const linhas = await prisma.organizacaoIaRegistro.findMany({ where: { unitId, kommoLeadId: { in: leadIds }, criadoEm: { gte: desde } }, orderBy: { criadoEm: 'desc' }, take: 20_000 });
     return linhas.map((l) => ({
       unitId: l.unitId,
       kommoLeadId: l.kommoLeadId,
@@ -221,6 +221,8 @@ export interface RespostaDaIa {
 export interface DepsDaOrganizacao {
   agora: () => Date;
   estado: (slug: string) => Estado;
+  /** os parâmetros da unidade: EM PRODUÇÃO só valem confirmados e completos (`parametrosParaProducao`); `null` = unidade fora da automação */
+  config: (unit: Unit) => ResultadoDaConfig | null;
   kommo: (unit: Unit) => KommoDaOrganizacao;
   funis: (unit: Unit, kommo: KommoDaOrganizacao) => Promise<Pick<Funis, 'comercialId' | 'tratamentoId' | 'nomeDe' | 'idDe'> | null>;
   campos: (unit: Unit, kommo: KommoDaOrganizacao) => Promise<DefinicaoDoCampo[]>;
@@ -400,8 +402,11 @@ export async function rodarUnidade(unit: Unit, rodada: Rodada, deps: DepsDaOrgan
   const seco = estado !== 'ligado';
   const resumo = resumoNovo(unit, rodada, seco);
   if (estado === 'desligado') return { ...resumo, encerrou: 'chave desligada' };
-  const config = lerConfigDaUnidade(unit.slug, unit.pipelineIntents);
-  if (!config) return { ...resumo, encerrou: 'unidade fora da automação' };
+  const parametros = deps.config(unit);
+  if (!parametros) return { ...resumo, encerrou: 'unidade fora da automação' };
+  // sem os parâmetros da Dra. Luana carregados e confirmados a automação NÃO lê conversa, NÃO chama a IA e NÃO registra nada (nem em seco)
+  if (!parametros.ok) return { ...resumo, encerrou: parametros.motivo };
+  const config = parametros.config;
   if (!unit.kommoAccessToken) return { ...resumo, encerrou: 'unidade sem credencial do Kommo' };
 
   const agora = deps.agora();
@@ -433,8 +438,9 @@ export async function rodarUnidade(unit: Unit, rodada: Rodada, deps: DepsDaOrgan
   const ids = new Set<number>(parados);
   const porId = new Map<number, KommoLead>();
   if (rodada === 'final') {
-    for (const e of [ETAPA.QUALIFICACAO, 'Incoming leads', ETAPA.COMPARECEU] as const) {
-      const alvo = funis.idDe('COMERCIAL', e);
+    // a entrada tem dois nomes nas contas da rede («Incoming leads» e «Etapa de leads de entrada»): vale o que a conta tiver
+    const etapasDoEstoque = [funis.idDe('COMERCIAL', ETAPA.INC) ?? funis.idDe('COMERCIAL', 'Incoming leads'), funis.idDe('COMERCIAL', ETAPA.QUALIFICACAO), funis.idDe('COMERCIAL', ETAPA.COMPARECEU)];
+    for (const alvo of etapasDoEstoque) {
       if (!alvo) continue;
       for (let page = 1; page <= 8; page++) {
         const pag = await kommo.listLeadsPorEtapa(alvo.pipelineId, alvo.statusId, 250, page, true, 'desc');
@@ -449,8 +455,8 @@ export async function rodarUnidade(unit: Unit, rodada: Rodada, deps: DepsDaOrgan
   resumo.candidatos = ids.size;
   if (!ids.size) return resumo;
 
-  // 3) o diário dos candidatos (idempotência) — 7 dias bastam para as travas de 24 h e para «quem mexeu depois de mim»
-  const registros = await deps.diario.dosCartoes(unit.id, [...ids], new Date(agora.getTime() - 7 * 86_400_000));
+  // 3) o diário dos candidatos (idempotência, anti-regravação e «quem mexeu depois de mim»): 30 dias de memória
+  const registros = await deps.diario.dosCartoes(unit.id, [...ids], new Date(agora.getTime() - 30 * 86_400_000));
   const porLead = new Map<number, Registro[]>();
   for (const r of registros) porLead.set(r.kommoLeadId, [...(porLead.get(r.kommoLeadId) ?? []), r]);
 
@@ -588,6 +594,15 @@ export async function rodarUnidade(unit: Unit, rodada: Rodada, deps: DepsDaOrgan
         plano.pulos.push({ oQue: m.campo, porque: `já gravei este campo ${MAX_GRAVACOES_POR_CAMPO_DIA} vezes nas últimas 24 h neste cartão: parei para não brigar com outro escritor` });
         return false;
       });
+      // o PERDIDO só anda com o cartão esfriado: se a gravação do Frio caiu no teto de regravação, o PERDIDO cai junto
+      const perdendo = plano.mudancas.find((m): m is MudancaDeEtapa => m.tipo === 'etapa' && m.alvo === 'PERDIDO');
+      const esfriar = plano.mudancas.find((m) => m.tipo === 'campo' && m.campo === 'qualificacao' && m.depois === 'Frio');
+      if (perdendo && !esfriar && cartao.qualificacao !== 'Frio' && cartao.qualificacao !== null) segurarOPerdido(plano, 'o Frio que acompanha o PERDIDO não pôde ser gravado (teto de regravação): o cartão ficaria Morno');
+      else if (perdendo) {
+        // a trava da perda automática (consulta futura, pagou o antecipado, Quente/Morno) vale JÁ no plano — no seco também —, olhando o cartão COMO FICARIA
+        const trava = travaDaPerdaAutomatica(comQualificacao(l, campos.qualificacao, esfriar ? 'Frio' : cartao.qualificacao), agoraEpoch);
+        if (trava) segurarOPerdido(plano, `trava da perda automática: ${trava.motivo}`);
+      }
       const mesmaConversa = !!ultimo && ultimo.ultimaMsgId === ultimaId;
       // plano igual ao do último registro NO MESMO MODO, na mesma conversa: nada de linha nova (idempotência)
       if (mesmaConversa && ultimo.modo === (seco ? 'seco' : 'ligado') && assinatura(ultimo.plano) === assinatura(plano) && ultimo.resultado !== 'erro' && !chamou) {
@@ -707,6 +722,21 @@ export function mascararNome(nome: string | null | undefined): string {
   return partes.length === 1 ? cap(partes[0]) : `${cap(partes[0])} ${partes[partes.length - 1].charAt(0).toUpperCase()}.`;
 }
 
+
+/** O cartão como ficaria com esta ★ Qualificação (para a trava da perda automática olhar o que VAI ser, não o que é). */
+export function comQualificacao(lead: KommoLead, def: DefinicaoDoCampo | null, valor: string | null): KommoLead {
+  if (!def) return lead;
+  const resto = (lead.custom_fields_values ?? []).filter((c) => c.field_id !== def.id);
+  const campo = valor ? [{ field_id: def.id, field_name: def.name, values: [{ value: valor }] }] : [];
+  return { ...lead, custom_fields_values: [...resto, ...campo] } as unknown as KommoLead;
+}
+
+/** Tira do plano o PERDIDO (e o Frio que só existia para ele) e diz por quê. */
+export function segurarOPerdido(plano: Plano, porque: string): void {
+  plano.mudancas = plano.mudancas.filter((m) => !(m.tipo === 'etapa' && m.alvo === 'PERDIDO') && !(m.tipo === 'campo' && m.campo === 'qualificacao' && /esfriou|Frio/.test(m.porque) && m.depois === 'Frio'));
+  plano.pulos.push({ oQue: 'etapa', porque: `PERDIDO seguro: ${porque}` });
+}
+
 const NOME_DO_CAMPO: Record<CampoOrganizado, string> = { qualificacao: '★ Qualificação', queixa: '✎ Queixa', regiao_dor: '⚕ Região da dor', cidade: '⌂ Cidade' };
 export const nomeDoCampo = (c: CampoOrganizado) => NOME_DO_CAMPO[c];
 
@@ -771,7 +801,11 @@ export async function aplicarPlano(a: AplicarEntrada): Promise<{ feito: string[]
       const extra: Array<{ chave: string; item: ItemDoLote }> = [];
       if (etapa.alvo === 'ESPERA') {
         try {
-          if (campos.motivoEspera && etapa.motivoDaEspera) extra.push({ chave: 'motivo_espera', item: itemDeCampo(campos.motivoEspera, '⊘ Motivo da espera', etapa.motivoDaEspera) });
+          if (campos.motivoEspera && etapa.motivoDaEspera) {
+            // a opção tem de existir na conta: sem ela o Kommo recusaria o PATCH inteiro. Move sem o motivo e diz que faltou (aplicou_parte)
+            if ((campos.motivoEspera.enums ?? []).some((e) => normalizar(e.value) === normalizar(etapa.motivoDaEspera as string))) extra.push({ chave: 'motivo_espera', item: itemDeCampo(campos.motivoEspera, '⊘ Motivo da espera', etapa.motivoDaEspera) });
+            else falhou.push(`motivo da espera: a opção «${etapa.motivoDaEspera}» não existe no campo desta conta (movi sem o motivo)`);
+          }
           if (!campos.retomarEm) throw new Error('a conta não tem o campo ◷ Retomar em');
           extra.push({ chave: 'retomar_em', item: itemDeCampo(campos.retomarEm, '◷ Retomar em', Math.floor(Date.parse(`${etapa.retomarEm}T12:00:00Z`) / 1000)) });
         } catch (err) {
@@ -851,6 +885,7 @@ const cacheCampos = new Map<string, { em: number; defs: DefinicaoDoCampo[] }>();
 export const depsReais: DepsDaOrganizacao = {
   agora: () => new Date(),
   estado: (slug) => estadoDaOrganizacaoIa(slug),
+  config: (unit) => parametrosParaProducao(unit.slug, unit.pipelineIntents),
   kommo: (unit) => createKommoClient(unit),
   funis: async (unit, kommo) => {
     const hit = cacheFunis.get(unit.id);
@@ -910,12 +945,25 @@ export function minutoDaVarreduraFinal(unit: Pick<Unit, 'spineAgendaEnd'>, confi
 }
 
 /** Qual rodada vale agora nesta unidade: a final (uma vez por dia, a partir da hora dela), a do dia, ou nenhuma. */
+export const MAX_TENTATIVAS_DA_FINAL = 3;
+const tentativasDaFinal = new Map<string, number>();
+export function _zerarTentativasDaFinalParaTeste(): void {
+  tentativasDaFinal.clear();
+}
+
 export async function qualRodada(unit: Unit, config: ConfigDaUnidade, deps: Pick<DepsDaOrganizacao, 'agora' | 'diario'>): Promise<Rodada | null> {
   const agora = deps.agora();
   const tz = fusoDaUnidade(unit);
   const min = minutoLocal(agora, tz);
   if (min >= minutoDaVarreduraFinal(unit, config)) {
-    if (!(await deps.diario.finalDesde(unit.id, inicioDoDiaLocal(agora, tz)))) return 'final';
+    // a final que falha ou que não achou cartão nenhum NÃO deixa linha no diário: sem este teto ela se repetiria a cada 10 min
+    // e tiraria as rodadas do dia do ar (cada tentativa é uma varredura inteira de eventos e de etapas)
+    const chave = `${unit.id}:${dataLocalISO(agora, tz)}`;
+    if ((tentativasDaFinal.get(chave) ?? 0) < MAX_TENTATIVAS_DA_FINAL && !(await deps.diario.finalDesde(unit.id, inicioDoDiaLocal(agora, tz)))) {
+      tentativasDaFinal.set(chave, (tentativasDaFinal.get(chave) ?? 0) + 1);
+      if (tentativasDaFinal.size > 50) for (const k of tentativasDaFinal.keys()) if (!k.endsWith(dataLocalISO(agora, tz))) tentativasDaFinal.delete(k);
+      return 'final';
+    }
   }
   return min >= DIA_COMECA_H * 60 && min < DIA_TERMINA_H * 60 ? 'durante' : null;
 }
@@ -923,17 +971,32 @@ export async function qualRodada(unit: Unit, config: ConfigDaUnidade, deps: Pick
 let timer: NodeJS.Timeout | null = null;
 let rodando = false;
 
+const avisadoSemParametros = new Map<string, number>();
+/** A chave está ligada mas os parâmetros não: avisa no log, no máximo de 6 em 6 horas por unidade (não é erro; é a espera combinada). */
+function avisarSemParametros(slug: string, motivo: string): void {
+  if (Date.now() - (avisadoSemParametros.get(slug) ?? 0) < 6 * 3_600_000) return;
+  avisadoSemParametros.set(slug, Date.now());
+  logger.warn({ unit: slug, motivo }, 'organizacao-ia: a chave está em seco/ligado, mas os parâmetros da clínica não estão carregados — não fiz nada');
+}
+
 export async function varrerTudo(deps: DepsDaOrganizacao = depsReais): Promise<ResumoDaRodada[]> {
   const out: ResumoDaRodada[] = [];
   const unidades = await prisma.unit.findMany({ where: { slug: { in: [...UNIDADES_DA_ORGANIZACAO] } } });
   for (const u of unidades) {
     try {
       if (deps.estado(u.slug) === 'desligado') continue;
-      const config = lerConfigDaUnidade(u.slug, u.pipelineIntents);
-      if (!config) continue;
+      const parametros = deps.config(u);
+      if (!parametros) continue;
+      if (!parametros.ok) {
+        avisarSemParametros(u.slug, parametros.motivo);
+        continue;
+      }
+      const config = parametros.config;
       const rodada = await qualRodada(u, config, deps);
       if (!rodada) continue;
       const r = await rodarUnidade(u, rodada, deps);
+      // final que terminou sem bater em teto está feita, mesmo sem ter achado cartão para registrar (senão repetiria a cada 10 min)
+      if (rodada === 'final' && !r.encerrou) tentativasDaFinal.set(`${u.id}:${dataLocalISO(deps.agora(), fusoDaUnidade(u))}`, MAX_TENTATIVAS_DA_FINAL);
       out.push(r);
       logger.info({ ...r }, 'organizacao-ia: rodada');
     } catch (err) {
