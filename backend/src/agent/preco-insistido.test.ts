@@ -135,3 +135,10 @@ test('a regra da rede continua "dor primeiro" e ganhou a ordem dura para a 2ª p
   assert.match(prompt, /Na 2ª pergunta de preço o valor inteiro é a PRIMEIRA frase/);
   assert.match(prompt, /Oferecer horário no lugar do valor também é desviar/);
 });
+
+test('o bloco não dá à Sofia a frase "ele já perguntou antes" e proíbe comentar a repetição (Recife, 22/12)', () => {
+  const prompt = composeSystemPrompt({ unit: unidade(), historico: INSISTIU });
+  const bloco = prompt.slice(prompt.indexOf('<preco_insistido>\n(ALTA PRIORIDADE'));
+  assert.doesNotMatch(bloco.split('</preco_insistido>')[0], /já tinha perguntado|perguntando de novo/);
+  assert.match(bloco, /NUNCA diga ao paciente que ele já perguntou/);
+});
