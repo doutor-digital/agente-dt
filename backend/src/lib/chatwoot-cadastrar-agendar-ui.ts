@@ -4,7 +4,7 @@
  *
  *  - o ícone 📅 (calendário com «+») entra DEPOIS do ⚡ «Respostas rápidas» (sem o ⚡, no fim da fila de ícones do campo). Só aparece quando o servidor diz
  *    que a unidade desta conversa tem a chave ligada (`GET /api/public/agendar/estado`): nas outras unidades nada muda e o 📅 nem é desenhado;
- *  - o cartão branco tem Cadastro (nome, telefone, origem), Consulta (tipo, dia, horário) e Pagamento (valor, quem agendou, antecipado, observação para o GAC). Origem e tipo vêm da franquia (a origem do anúncio
+ *  - o cartão branco tem Cadastro (nome, telefone, origem), Consulta (tipo, dia, horário) e Pagamento (valor, quem agendou, antecipado, recado para a central de agendamento, o GAC). Origem e tipo vêm da franquia (a origem do anúncio
  *    já vem marcada quando dá). Os horários são SÓ os livres da agenda da franquia no dia escolhido (os que a Sofia oferece): não há campo para digitar um horário;
  *  - «Agendar» (ou «Remarcar», quando o paciente já tem consulta) grava na franquia e no cartão. Se a franquia recusar, NADA grava no CRM e o cartão mostra o motivo em português simples;
  *  - depois de marcar, a mensagem de confirmação aparece PRONTA na caixa de texto (nunca é enviada daqui). Se o campo não aceitar texto, o cartão mostra a mensagem com «Copiar»;
@@ -263,8 +263,8 @@ const AGENDAR_JS = String.raw`(function(){
     // Cadastro
     var s1 = el('div', 'sec'); s1.appendChild(el('h3', null, 'Cadastro')); var g1 = el('div', 'grade');
     g1.appendChild(campo('Nome e sobrenome', entrada('nome', e.nome, 'Nome completo'), true));
-    var tel = entrada('tel', fone(d.telefone)); tel.readOnly = true; g1.appendChild(campo('Telefone', tel));
-    var og = el('div', 'larga'), rot = el('span', 'rot', 'Origem '); rot.appendChild(el('small', null, '· da franquia' + (d.origens.sugerida && e.origem === d.origens.sugerida ? (d.origens.porQue === 'anuncio' ? ' · marcada pelo anúncio' : d.origens.porQue === 'anterior' ? ' · a mesma da última vez' : ' · marcada pelo contato') : '')));
+    var tel = entrada('tel', fone(d.telefone)); tel.readOnly = true; g1.appendChild(campo('Telefone (vem da conversa; para trocar, edite o contato)', tel));
+    var og = el('div', 'larga'), rot = el('span', 'rot', 'Origem '); rot.appendChild(el('small', null, '· como o paciente chegou' + (d.origens.sugerida && e.origem === d.origens.sugerida ? (d.origens.porQue === 'anuncio' ? ' · marcada pelo anúncio' : d.origens.porQue === 'anterior' ? ' · a mesma da última vez' : ' · marcada pelo contato') : '')));
     og.appendChild(rot); og.appendChild(pilulas('origem', d.origens.pilulas, null, A));
     var ln = el('div', 'linha'), sel = el('select'); sel.setAttribute('data-k', 'origemLista'); sel.setAttribute('aria-label', 'Outra origem');
     var o0 = el('option', null, 'Outra origem…'); o0.value = ''; sel.appendChild(o0);
@@ -282,8 +282,8 @@ const AGENDAR_JS = String.raw`(function(){
     g3.appendChild(campo('Valor (R$)', entrada('valor', e.valor, d.valores ? String(d.valores.noDia) : '250,00', { inputmode: 'decimal' })));
     g3.appendChild(campo('Quem agendou', entrada('quem', e.quem)));
     var pg = el('div', 'larga'); pg.appendChild(pilulas('pag', PAG.map(function(x){ return x[0]; }), function(v){ for (var i = 0; i < PAG.length; i++) if (PAG[i][0] === v) return PAG[i][1]; return v; }, A)); g3.appendChild(pg);
-    var ta = el('textarea'); ta.setAttribute('data-k', 'obs'); ta.value = e.obs || ''; ta.maxLength = 500; ta.placeholder = 'Só se tiver algo a dizer ao GAC';
-    g3.appendChild(campo('Observação para o GAC (opcional)', ta, true));
+    var ta = el('textarea'); ta.setAttribute('data-k', 'obs'); ta.value = e.obs || ''; ta.maxLength = 500; ta.placeholder = 'Só se tiver algo a avisar à central';
+    g3.appendChild(campo('Recado para a central de agendamento, o GAC (opcional)', ta, true));
     s3.appendChild(g3); c.appendChild(s3);
     ligar(A); desenharHoras(A);
     if (e.dia) { if (A.horas.dia !== e.dia) lerHoras(A, e.dia); }

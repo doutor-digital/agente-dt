@@ -93,13 +93,13 @@ function aviso(id: string, extra: Record<string, unknown> = {}) {
   return { id, tipo: 'esperando', grupo: 'pacientes', urgente: true, titulo: 'Paciente esperando resposta', texto: 'Escreveu e ninguém respondeu ainda.', contato: 'Ana', conversa: 31, conta: 1, ocorridoEm: new Date(Date.now() - 18 * 60_000).toISOString(), criadoEm: new Date().toISOString(), lido: false, ...extra };
 }
 
-function cena(o: { conta?: number; wa?: boolean; permissao?: string; escondida?: boolean; avisos?: unknown[]; status?: number; largura?: number; rotas?: boolean } = {}) {
+function cena(o: { conta?: number; wa?: boolean; permissao?: string; escondida?: boolean; avisos?: unknown[]; status?: number; largura?: number; rotas?: boolean; pastas?: Array<{ id: number; name: string }> } = {}) {
   const html = new El('html'), body = new El('body'), head = new El('head');
   if (o.wa !== false) html.setAttribute('data-dd-wa', '1');
   const doc = {
     documentElement: html, body, head, hidden: !!o.escondida, cookie: 'cw_d_session_info=' + SESSAO,
     createElement: (t: string) => new El(t), createElementNS: (_n: string, t: string) => new El(t), createTextNode: (t: string) => { const e = new El('#text'); e.textContent = t; return e; },
-    querySelector: (s: string) => (s === 'aside' ? aside : null), querySelectorAll: (s: string) => body.querySelectorAll(s), getElementById: (id: string) => (id === 'app' && o.rotas !== false ? { __vue_app__: { config: { globalProperties: { $router: { push: (c: string) => void rotas.push(c) } } } } } : null),
+    querySelector: (s: string) => (s === 'aside' ? aside : null), querySelectorAll: (s: string) => body.querySelectorAll(s), getElementById: (id: string) => (id === 'app' && o.rotas !== false ? { __vue_app__: { config: { globalProperties: { $router: { push: (c: string) => void rotas.push(c) }, $store: { getters: { 'customViews/getConversationCustomViews': o.pastas ?? [] } } } } } } : null),
     addEventListener: (t: string, f: (e: Ev) => void) => void (docOuv[t] ??= []).push(f), removeEventListener: (t: string, f: (e: Ev) => void) => void (docOuv[t] = (docOuv[t] ?? []).filter((x) => x !== f)),
   };
   const aside = new El('aside'); aside.appendChild(new El('section'));
@@ -154,11 +154,21 @@ test('painel: abre pelo ícone, 5 filtros, aviso com nome e texto como TEXTO (nu
   const filtro = (nome: string) => p.todos().find((e) => e.getAttribute('data-sn-filtro') === nome)!;
   filtro('Agenda').clicar(); assert.deepEqual(painel(c).querySelectorAll('[data-sn-aviso]').map((e) => e.getAttribute('data-sn-aviso')), ['a2']);
   filtro('Não lidos').clicar(); assert.deepEqual(painel(c).querySelectorAll('[data-sn-aviso]').map((e) => e.getAttribute('data-sn-aviso')), ['a1', 'a2']);
-  filtro('Sistema').clicar(); assert.ok(painel(c).textContent.includes('Nenhum aviso aqui. Tudo em dia!'));
+  filtro('Sistema').clicar(); assert.ok(painel(c).textContent.includes('Nada nesta lista, mas há') && !painel(c).textContent.includes('Tudo em dia!'), 'filtro vazio com não lido em outro: nunca «Tudo em dia!»');
   assert.equal(filtro('Sistema').getAttribute('aria-pressed'), 'true');
   filtro('Tudo').clicar();
   c.resposta = { avisos: [aviso('h1', { ocorridoEm: new Date(Date.now() - 26 * 3_600_000).toISOString() }), aviso('h2', { ocorridoEm: new Date(Date.now() - 3 * 3_600_000).toISOString() })], naoLidos: 2, papel: 'atendente' }; await c.consulta();
   assert.ok(painel(c).textContent.includes('Paciente esperando há 1 d') && painel(c).textContent.includes('Paciente esperando há 3 h'), 'horas e dias, não «1560 min»');
+});
+
+test('painel: o filtro que ficou guardado não esconde aviso não lido (reabre em «Tudo»); sem não lido fora dele, o filtro fica', async () => {
+  const c = cena({ avisos: [aviso('a1'), aviso('a2', { tipo: 'retomar_hoje', grupo: 'agenda', urgente: false, titulo: 'Retomar hoje', texto: 'Marcada para hoje.', contato: 'Bia' })] }); await c.tick();
+  const filtro = (nome: string) => painel(c).todos().find((e) => e.getAttribute('data-sn-filtro') === nome)!;
+  sino(c)!.clicar(); filtro('Sistema').clicar(); sino(c)!.clicar(); assert.equal(painel(c).hidden, true);
+  sino(c)!.clicar(); assert.equal(filtro('Tudo').getAttribute('aria-pressed'), 'true', 'reabriu em «Tudo» porque há não lido fora de «Sistema»');
+  assert.ok(!painel(c).textContent.includes('Tudo em dia!'));
+  filtro('Agenda').clicar(); sino(c)!.clicar(); sino(c)!.clicar();
+  assert.equal(filtro('Tudo').getAttribute('aria-pressed'), 'true', 'a1 (Pacientes) não lido fica fora de «Agenda»: volta a «Tudo»');
 });
 
 test('clique no aviso: marca lido (só o id dele), abre a conversa PELO ROTEADOR do Vue (nunca recarrega) e fecha o painel; teclado (Enter) faz o mesmo', async () => {
@@ -170,6 +180,14 @@ test('clique no aviso: marca lido (só o id dele), abre a conversa PELO ROTEADOR
   sino(c)!.clicar(); painel(c).querySelector('[data-sn-aviso]')!.teclar('Enter'); assert.equal(c.rotas.length, 2);
   const sem = cena({ avisos: [aviso('b1')], rotas: false }); await sem.tick(); sino(sem)!.clicar(); painel(sem).querySelector('[data-sn-aviso]')!.clicar();
   assert.deepEqual(sem.rotas, [], 'sem roteador não faz nada (e nunca troca o endereço da página)');
+});
+
+test('clique no aviso abre a conversa DENTRO da pasta «WhatsApp» (a lista ao lado e o «Voltar» não ficam vazios); estando numa pasta, usa a de agora; outra conta: caminho simples', async () => {
+  const c = cena({ avisos: [aviso('a1', { conversa: 77, conta: 1 })], pastas: [{ id: 5, name: 'Esperando' }, { id: 142, name: ' WhatsApp ' }] }); await c.tick(); sino(c)!.clicar();
+  painel(c).querySelector('[data-sn-aviso]')!.clicar(); await c.tick();
+  assert.deepEqual(c.rotas, ['/app/accounts/1/custom_view/142/conversations/77']);
+  (c.ctx.location as { pathname: string }).pathname = '/app/accounts/1/custom_view/5/conversations/9'; sino(c)!.clicar(); painel(c).querySelector('[data-sn-aviso]')!.clicar(); await c.tick();
+  assert.equal(c.rotas.at(-1), '/app/accounts/1/custom_view/5/conversations/77', 'dentro da pasta 5: fica nela');
 });
 
 test('«Marcar tudo como lido»: um POST {tudo:true}, zera a bolinha e o ponto verde; Esc e clique fora fecham', async () => {

@@ -38,9 +38,19 @@ export const LOGICA_RESTOS_JS = String.raw`
   var RX_OCULTAS = ['etapa-em-espera'];
   function rxTira(t){ return String(t == null ? '' : t).replace(/^\s+|\s+$/g, ''); }
   // o sujeito da frase: o robô de regras do Chatwoot vira «A automação»; gente e «Sofia» ficam como estão
-  function rxQuem(n){ var s = rxTira(n); return /^Sistema de Automa[cç][aã]o$/i.test(s) ? 'A automação' : s; }
+  function rxQuem(n){ var s = rxTira(n); return /^(Sistema de Automa[cç][aã]o|Automation System)$/i.test(s) ? 'A automação' : s; }
+  // etiquetas de MÁQUINA (a Sofia, o anúncio, a semente da demonstração, a etapa e o Kommo): a linha «X adicionou ia-pausada» não diz nada à atendente; a nota privada da própria ação já conta o que houve
+  var RX_MAQUINA = ['ia-pausada', 'esperando-humano', 'anuncio', 'demo-semente', 'respondeu-pelo-celular', 'resolvida-auto'];
+  function etiquetaDeMaquina(e){ var t = rxTira(e).toLowerCase(); return RX_MAQUINA.indexOf(t) >= 0 || /^kommo-/.test(t) || /^etapa-/.test(t); }
   function fraseDoSistema(t){
     var s = rxTira(t), m;
+    // linha só de etiquetas de máquina («added ia-pausada», «adicionou esperando-humano, anuncio»): some (devolve vazio; o glue esconde a linha)
+    if ((m = s.match(/^.+? (?:added|removed|adicionou|removeu)(?: a etiqueta| as etiquetas| the label| the labels)? (.+)$/))) { var es = m[1].split(/\s*,\s*/), todas = true; for (var q = 0; q < es.length; q++) if (!etiquetaDeMaquina(es[q])) todas = false; if (todas) return ''; }
+    // as mesmas linhas, para conversa antiga guardada em inglês
+    if ((m = s.match(/^(.+) self-assigned this conversation$/))) return rxQuem(m[1]) + ' assumiu a conversa';
+    if ((m = s.match(/^(.+) set the priority to (urgent|high|medium|low|none)$/i))) return rxQuem(m[1]) + ' definiu a prioridade como ' + RX_PRIO[m[2].toLowerCase()];
+    if ((m = s.match(/^Conversation was marked resolved by (.+)$/))) return rxQuem(m[1]) + ' arquivou a conversa';
+    if ((m = s.match(/^Conversation was reopened by (.+)$/))) return rxQuem(m[1]) + ' desarquivou a conversa';
     if ((m = s.match(/^Conversa foi marcada como resolvida por (.+)$/))) return rxQuem(m[1]) + ' arquivou a conversa';
     if ((m = s.match(/^Conversa foi reaberta por (.+)$/))) return rxQuem(m[1]) + ' desarquivou a conversa';
     if ((m = s.match(/^A conversa foi marcada como resolvida pelo sistema por ter (\d+) dias? de inatividade\.?$/))) return 'Arquivada sozinha: ' + m[1] + (m[1] === '1' ? ' dia' : ' dias') + ' sem mensagem';
@@ -103,7 +113,7 @@ export const GLUE_RESTOS_JS = String.raw`
   // 2 e 1) as linhas de sistema do histórico
   function rxHistorico(){
     var bs = document.querySelectorAll('[data-bubble-name="activity"]'), i;
-    for (i = 0; i < bs.length; i++) rxFolhas(bs[i], function(no){ var n = LRX.fraseDoSistema(no.nodeValue); if (n !== String(no.nodeValue).replace(/^\s+|\s+$/g, '')) rxTexto(no, n); });
+    for (i = 0; i < bs.length; i++) rxFolhas(bs[i], function(no){ var n = LRX.fraseDoSistema(no.nodeValue); if (n === '') { var lin = no.parentElement && no.parentElement.closest ? (no.parentElement.closest('[data-message-id]') || no.parentElement.closest('[data-bubble-name="activity"]')) : null; rxMarca(lin); return; } if (n !== String(no.nodeValue).replace(/^\s+|\s+$/g, '')) rxTexto(no, n); });
   }
   // 3) etiquetas técnicas: no menu ☰ (o endereço da etiqueta) e na ficha (o texto do chip)
   function rxDesmarca(el){

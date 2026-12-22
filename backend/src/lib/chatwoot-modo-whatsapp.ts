@@ -395,6 +395,11 @@ const REGRAS: string[] = [
   `${R} [data-dd-wa-sit-pilula][data-tom="ambar"]{background:#fff4e0;color:#9a5b00!important}`,
   // a faixa da Sofia vira UMA linha: à esquerda o próximo passo, à direita o estado da Sofia (✋/🤖) e o botão (contorno). O título e a ajuda da Sofia só aparecem com «Pausar?», resultado, erro ou o detalhe aberto
   // (o JS só põe `data-dd-passo-on` quando NÃO há pergunta/resultado/erro: aqueles nunca ficam escondidos). A faixa é um «container»: o que cabe decide, não a janela
+  // mensagem que não saiu (21/12): o balão do «!» (nosso) já explica o motivo; o ⚠ abre a mesma caixa em português, então a dica CRUA em inglês do Chatwoot («130472: User's number…») fica escondida (o texto continua no DOM: é de onde o motivo é lido)
+  `${R} [data-dd-nao-saiu] .text-n-ruby-11 .relative.group > div.absolute{opacity:0!important;visibility:hidden!important;pointer-events:none!important}`,
+  // o ↻ ganha NOME escrito (antes: só o ícone, título «Refresh»)
+  `${R} [data-dd-nao-saiu] button[data-dd-tentar]{width:auto!important;padding:0 8px!important;gap:4px;display:inline-flex!important;align-items:center;min-height:24px}`,
+  `${R} [data-dd-nao-saiu] button[data-dd-tentar]::after{content:"Tentar de novo";font-size:11.5px;font-weight:600;color:inherit;white-space:nowrap}`,
   `${R} [data-dd-pausar]{container:dd-aviso/inline-size}`,
   `${R} [data-dd-pausar][data-dd-passo-on]{flex-wrap:wrap;row-gap:2px}`,
   `${R} [data-dd-pausar][data-dd-passo-on]>[data-dd-passo]{flex:1 1 300px;min-width:0;display:flex;align-items:center;gap:8px}`,
@@ -1257,6 +1262,17 @@ const MODO_JS = String.raw`(function(){
         if (!b) {
           b = document.createElement('span'); b.setAttribute(BOLHA, '1'); b.setAttribute('role', 'button'); b.setAttribute('tabindex', '0'); b.setAttribute('aria-label', 'Mensagem não enviada: ver opções');
           c.insertBefore(b, c.firstChild);
+        }
+        // o ↻ do Chatwoot (título «Refresh») ganha NOME («Tentar de novo») e, quando o motivo se repete (ex.: 130472), uma pergunta antes: tentar de novo dá o mesmo erro e a pessoa já sabe por quê
+        var ic = c.querySelector('button .i-lucide-refresh-ccw'), rb = ic && ic.closest ? ic.closest('button') : null;
+        if (rb && !rb.hasAttribute('data-dd-tentar')) {
+          rb.setAttribute('data-dd-tentar', '1'); rb.setAttribute('title', 'Tentar enviar de novo'); rb.setAttribute('aria-label', 'Tentar enviar de novo');
+          rb.addEventListener('click', function(ev){
+            try {
+              var mot = typeof mfMotivo === 'function' ? mfMotivo(c) : null;
+              if (mot && mot.fazer && /mesmo erro/.test(String(mot.fazer[0] || '')) && !window.confirm('Esta mensagem não saiu por um motivo que costuma se repetir (' + String(mot.tecnico || '').split(' · ')[0] + '). Tentar de novo quase sempre dá o mesmo erro; clique no «!» para ver o que fazer. Tentar mesmo assim?')) { ev.preventDefault(); ev.stopPropagation(); if (ev.stopImmediatePropagation) ev.stopImmediatePropagation(); }
+            } catch (e) {}
+          }, true);
         }
       } else {
         if (c.hasAttribute(NAO_SAIU)) c.removeAttribute(NAO_SAIU);
@@ -2264,6 +2280,12 @@ const MODO_JS = String.raw`(function(){
     for (var i = 0; i < fs.length; i++) if (fs[i].classList && fs[i].classList.contains('flex-col')) { col = fs[i]; break; }
     return col ? (filhosEl(col)[1] || null) : null;
   }
+  // o motivo curto (cabeçalho) de a Sofia NÃO responder este paciente: os 12 casos do servidor (chatwoot-sofia-responde.ts), sempre em português simples; a frase inteira fica na dica do texto
+  function motivoCurtoDaSofia(m, ate){
+    var hora = ''; if (ate) { var d = new Date(ate); if (!isNaN(d.getTime()) && d.getTime() - Date.now() < 400 * 86400000) hora = ' até ' + ('0' + d.getDate()).slice(-2) + '/' + ('0' + (d.getMonth() + 1)).slice(-2) + ' ' + ('0' + d.getHours()).slice(-2) + 'h'; }
+    var mapa = { 'so-equipe': 'Neste número só a equipe atende', 'em-tratamento': 'Em tratamento: a equipe atende', 'ja-compareceu': 'Já passou pela avaliação: a equipe atende', 'esperando-humano': 'Passada à equipe: a equipe atende', 'pausa-da-clinica': 'Sofia pausada na clínica toda' + hora, 'kommo': 'Atendido pelo Kommo: a equipe responde', 'kommo-indisponivel': 'Não deu para conferir o Kommo: a equipe responde', 'teto': 'Limite de mensagens do dia: a equipe responde', 'franquia': 'Já é paciente: a equipe responde', 'fora-do-horario': 'Fora do horário da Sofia: a equipe atende', 'sem-telefone': 'Falta o telefone: a equipe atende', 'sem-unidade': 'Sofia fora do ar nesta clínica: a equipe atende' };
+    return mapa[m] || 'A Sofia não responde agora: a equipe atende';
+  }
   function marcarSofiaCabecalho(){
     var wc = document.querySelector('.conversation-details-wrap'); if (!wc) return;
     var fx = null, ws = filhosEl(wc);
@@ -2283,7 +2305,12 @@ const MODO_JS = String.raw`(function(){
       pl.appendChild(st); pl.appendChild(ac); sub.insertBefore(pl, sub.firstChild || null);
     }
     if (pl.getAttribute('data-m') !== modo) pl.setAttribute('data-m', modo);
-    var st2 = pl.firstChild, ac2 = pl.lastChild, t1 = !btO ? 'Sofia não atende este paciente' : modo === 'ativa' ? 'Sofia atendendo' : 'Sofia pausada', t2 = modo === 'ativa' ? 'Pausar a Sofia' : (txt(btO) || 'Devolver para a Sofia');
+    var mot = fx ? fx.getAttribute('data-dd-motivo') : '', motAte = fx ? fx.getAttribute('data-dd-motivo-ate') : '', ass = fx ? (fx.getAttribute('data-dd-ass') || '') : '';
+    var cel = !!(window.matchMedia && !window.matchMedia('(min-width:768px)').matches);
+    var t1 = (!btO || modo === 'calada') && mot ? motivoCurtoDaSofia(mot, motAte) : !btO ? 'Sofia não atende este paciente' : modo === 'ativa' ? 'Sofia atendendo' : (cel && /volta sozinha/.test(ass) ? 'Sofia pausada: volta quando você resolver' : 'Sofia pausada');
+    var st2 = pl.firstChild, ac2 = pl.lastChild, t2 = modo === 'ativa' ? 'Pausar a Sofia' : (txt(btO) || 'Devolver para a Sofia');
+    var tit = fx ? fx.querySelector('.dd-tit') : null, sub2 = fx ? fx.querySelector('.dd-sub') : null, longo = (tit ? txt(tit) : '') + (sub2 && modo !== 'ativa' ? ' ' + txt(sub2) : '');
+    if (st2.getAttribute('title') !== longo) { if (longo) st2.setAttribute('title', longo); else st2.removeAttribute('title'); }
     if (pl.hasAttribute('data-fixo') === !!btO) { if (btO) pl.removeAttribute('data-fixo'); else pl.setAttribute('data-fixo', ''); } // sem botão (a Sofia não atende este paciente): só o texto, sem o botão redondo
     if (st2.textContent !== t1) st2.textContent = t1;
     if (ac2.getAttribute('title') !== t2) { ac2.setAttribute('title', t2); ac2.setAttribute('aria-label', t2); }

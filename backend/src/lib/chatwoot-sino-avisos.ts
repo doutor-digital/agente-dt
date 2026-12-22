@@ -143,7 +143,7 @@ const SINO_JS = String.raw`(function(){
     for (var i = 0; i < FILTROS.length; i++) { var c = el('button', 'chip', FILTROS[i]); c.type = 'button'; c.setAttribute('data-sn-filtro', FILTROS[i]); c.setAttribute('aria-pressed', String(estado.filtro === FILTROS[i])); chips.appendChild(c); }
     painel.appendChild(chips);
     var lista = el('div', 'lista'), v = visiveis();
-    if (!v.length) lista.appendChild(el('div', 'vazio', estado.ok ? 'Nenhum aviso aqui. Tudo em dia!' : 'Não consegui ler os avisos agora.'));
+    if (!v.length) lista.appendChild(el('div', 'vazio', !estado.ok ? 'Não consegui ler os avisos agora.' : estado.naoLidos > 0 && estado.filtro !== 'Tudo' ? 'Nada nesta lista, mas há ' + estado.naoLidos + (estado.naoLidos === 1 ? ' aviso não lido' : ' avisos não lidos') + '. Toque em «Tudo» para ver.' : 'Nenhum aviso aqui. Tudo em dia!'));
     var ordem = ['Precisa de você agora', 'Hoje', 'Ontem', 'Nos últimos dias'], grupos = {};
     for (var k = 0; k < v.length; k++) { var g = secao(v[k]); (grupos[g] = grupos[g] || []).push(v[k]); }
     for (var o = 0; o < ordem.length; o++) {
@@ -171,7 +171,15 @@ const SINO_JS = String.raw`(function(){
     if (!b) { b = el('span'); b.setAttribute('data-dd-sino-bolinha', '1'); item.appendChild(b); }
     b.textContent = n > 9 ? '9+' : String(n); item.setAttribute('aria-label', 'Avisos: ' + n + ' não lido' + (n > 1 ? 's' : ''));
   }
-  function abrir(){ estado.aberto = true; painel.hidden = false; desenhar(); item.classList.add('ativo'); item.setAttribute('aria-expanded', 'true'); }
+  // abre sempre em «Tudo» se o filtro que ficou guardado esconde algum aviso não lido (nunca «Tudo em dia!» com aviso pendente)
+  function filtroSemEsconderNaoLido(){
+    if (estado.filtro === 'Tudo') return;
+    var fora = 0, i, l = estado.avisos, v = visiveis();
+    for (i = 0; i < l.length; i++) if (!l[i].lido) fora++;
+    for (i = 0; i < v.length; i++) if (!v[i].lido) fora--;
+    if (fora > 0) estado.filtro = 'Tudo';
+  }
+  function abrir(){ estado.aberto = true; painel.hidden = false; filtroSemEsconderNaoLido(); desenhar(); item.classList.add('ativo'); item.setAttribute('aria-expanded', 'true'); }
   function fechar(){ estado.aberto = false; if (painel) painel.hidden = true; if (item) { item.classList.remove('ativo'); item.setAttribute('aria-expanded', 'false'); } }
 
   // ── som e aviso do navegador ──
@@ -191,7 +199,10 @@ const SINO_JS = String.raw`(function(){
     try {
       var app = document.getElementById('app'), rt = app && app.__vue_app__ && app.__vue_app__.config.globalProperties.$router;
       if (!rt || !rt.push) return false;
-      rt.push('/app/accounts/' + (a.conta || c) + '/conversations/' + a.conversa); return true;
+      // dentro da pasta do paciente: a conversa abre ao lado da MESMA lista que a pessoa usa («Voltar» não cai em «Conversations» vazia). Pasta de agora, senão a pasta «WhatsApp»; sem pasta, o caminho de sempre
+      var pasta = (location.pathname.match(/\/custom_view\/(\d+)/) || [])[1] || null;
+      if (!pasta) { try { var vs = app.__vue_app__.config.globalProperties.$store.getters['customViews/getConversationCustomViews'] || []; for (var i = 0; i < vs.length; i++) if (String(vs[i].name || '').trim().toLowerCase() === 'whatsapp') { pasta = vs[i].id; break; } } catch (e2) {} }
+      rt.push('/app/accounts/' + (a.conta || c) + (pasta && (!a.conta || a.conta === c) ? '/custom_view/' + pasta : '') + '/conversations/' + a.conversa); return true;
     } catch (e) { return false; }
   }
   function toast(a, mais){

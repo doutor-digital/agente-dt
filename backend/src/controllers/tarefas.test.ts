@@ -645,3 +645,11 @@ test('com MAIS de 300 tarefas abertas (normal em seco) as de hoje e as próximas
   assert.ok(ids.includes('velha0-abcdefgh') && !ids.includes('velha299-abcdefgh'));
   assert.deepEqual(r.corpo.escondidas, { atrasadas: 150, proximas: 0 }, 'a tela diz quantas não couberam (301 atrasadas ou esperando − 151 mostradas)');
 });
+
+test('10 de 10 (21/12): «Nova tarefa» abre em «Lembrete» (nunca em «Mensagem»); o aviso de telefone só aparece na «Ligação», em tom de informação, e as abas do celular quebram linha em vez de cortar «Próximas/Feitas»', () => {
+  const html = paginaDasTarefas('https://atendimento.exemplo.test');
+  assert.ok(html.includes("tipo: base ? base.tipo : 'lembrete'"), 'o tipo que vem marcado é o lembrete');
+  assert.ok(!html.includes('não dá para ligar daqui.'), 'o cartão «Ligar» sem telefone não grita no topo');
+  assert.ok(html.includes("F.tipo === 'ligacao' && LIGAR && LIGAR.dados && !LIGAR.dados.telefone"), 'o aviso mora no formulário, só para «Ligação»');
+  assert.ok(html.includes('@media (max-width:520px){.abas{flex-wrap:wrap;max-width:100%}') && !html.includes('.abas{flex-wrap:nowrap;max-width:100%;overflow-x:auto}'), 'abas inteiras no 360 px');
+});

@@ -13,6 +13,8 @@
 const P = 'html[data-dd-wap][data-dd-wa]';
 const SOFIA = `${P} [data-wap-cab] [data-wap-sofia]`;
 
+// CELULAR (≤ 767 px, o Poco C85 de 360 px): o botão de pausa volta a ter NOME («Pausar» / «Devolver») e alvo de toque de 44 px (antes: só o ícone de 24 px, nome só na dica, que no toque não existe);
+// o texto do estado pode ir a 2 linhas (o motivo da Sofia calada e «volta quando você resolver» cabem inteiros); a pergunta «Pausar?» usa a largura toda, com botões grandes lado a lado.
 export const CSS_RESP = `
 ${SOFIA}{flex-shrink:1!important;min-width:0!important}
 ${SOFIA} .st{flex:0 1 auto!important;min-width:0!important;overflow:hidden!important;text-overflow:ellipsis!important;white-space:nowrap!important}
@@ -20,6 +22,16 @@ ${SOFIA} .ic{flex:0 0 auto!important}
 ${P}[data-dd-cab-apertado] [data-wap-cab] [data-wap-sofia] .st{display:none!important}
 ${P}[data-dd-painel="estreito"] [data-wap-cab] [data-wap-sofia] .ic::after{content:none!important}
 ${P}[data-dd-painel="estreito"] [data-wap-cab] [data-wap-sofia] .ic{padding:0 6px!important;min-width:0!important}
+@media (max-width:767px){${P}[data-dd-painel] [data-wap-cab] [data-wap-sofia][data-m] .ic::after{content:"Pausar"!important}}
+@media (max-width:767px){${P}[data-dd-painel] [data-wap-cab] [data-wap-sofia][data-m=calada] .ic::after,${P}[data-dd-painel] [data-wap-cab] [data-wap-sofia][data-m=pausada] .ic::after{content:"Devolver"!important}}
+@media (max-width:767px){${P}[data-dd-painel] [data-wap-cab] [data-wap-sofia][data-m] .ic{min-height:44px!important;height:44px!important;margin:-10px 0!important;padding:0 10px 0 6px!important;border-color:transparent!important;background:transparent!important;font-size:13px!important}}
+@media (max-width:767px){${P}[data-dd-painel] [data-wap-cab] [data-wap-sofia][data-m]{flex-wrap:wrap!important;max-width:100%!important;row-gap:0!important}}
+@media (max-width:767px){${P}[data-dd-painel] [data-wap-cab] [data-wap-sofia][data-m] .st{flex:1 1 100%!important}}
+@media (max-width:767px){${P}[data-dd-painel] [data-wap-cab] [data-wap-sofia][data-m] .st{display:-webkit-box!important;-webkit-box-orient:vertical!important;-webkit-line-clamp:2!important;white-space:normal!important;line-height:15px!important;font-size:12.5px!important}}
+@media (max-width:767px){${P} .conversation-details-wrap > [data-dd-pausar="confirmar"]{flex-wrap:wrap!important;row-gap:8px!important;padding:8px 12px!important}}
+@media (max-width:767px){${P} .conversation-details-wrap > [data-dd-pausar="confirmar"] .dd-txt{flex:1 0 100%!important;min-width:100%!important}}
+@media (max-width:767px){${P} .conversation-details-wrap > [data-dd-pausar="confirmar"] .dd-bts{flex:1 0 100%!important;gap:8px!important}}
+@media (max-width:767px){${P} .conversation-details-wrap > [data-dd-pausar="confirmar"] .dd-bts button{flex:1 1 0!important;min-height:44px!important;height:auto!important;white-space:normal!important;font-size:14px!important;line-height:18px!important}}
 `.trim();
 
 /**

@@ -18,7 +18,7 @@ type Lido = { avisoId: string; usuarioId: number };
 
 /** Um «Prisma» falso com a MESMA regra de chave estrangeira do banco: apagar aviso que ainda tem «lido» FALHA (RESTRICT), e a transação desfaz tudo se algo falhar. */
 function dbFalso(avisos: Aviso[], lidos: Lido[]) {
-  const s = { avisos: [...avisos], lidos: [...lidos], transacoes: 0 };
+  const s = { avisos: [...avisos], lidos: [...lidos], transacoes: 0, marcas: [{ contaId: 2, usuarioId: 20 }, { contaId: 1, usuarioId: 20 }], datas: {} as Record<string, { criadoEm: Date; ocorridoEm: Date }> };
   const casa = (a: Aviso, where: any): boolean => a.contaId === where.contaId && a.chave.startsWith(where.chave.startsWith);
   const db: any = {
     crmAvisoLido: {
@@ -36,11 +36,23 @@ function dbFalso(avisos: Aviso[], lidos: Lido[]) {
       async createMany() {
         return { count: 0 };
       },
+      async updateMany({ where, data }: any) {
+        const alvo = s.avisos.filter((a: any) => a.contaId === where.contaId && a.chave.startsWith(where.chave.startsWith) && (where.tipo === undefined || (typeof where.tipo === 'string' ? (a as any).tipo === where.tipo : (a as any).tipo !== where.tipo.not)));
+        for (const a of alvo) s.datas[a.id] = data;
+        return { count: alvo.length };
+      },
       async deleteMany({ where }: any) {
         const alvo = s.avisos.filter((a) => casa(a, where));
         if (alvo.some((a) => s.lidos.some((l) => l.avisoId === a.id))) throw new Error('violação de chave estrangeira: crm_avisos_lidos_aviso_id_fkey (ON DELETE RESTRICT)');
         s.avisos = s.avisos.filter((a) => !alvo.includes(a));
         return { count: alvo.length };
+      },
+    },
+    crmAvisoMarca: {
+      async deleteMany({ where }: any) {
+        const antes = s.marcas.length;
+        s.marcas = s.marcas.filter((m) => !(m.contaId === where.contaId && m.usuarioId === where.usuarioId));
+        return { count: antes - s.marcas.length };
       },
     },
     async $transaction(fn: (tx: any) => Promise<any>) {
@@ -104,4 +116,18 @@ test('apagarAvisos: se a apagada dos avisos falhar, os «lidos» voltam (nada fi
 test('apagarAvisos sem nenhum aviso do treino: zero, sem erro', async () => {
   const { db } = dbFalso([AVISOS[2]!], []);
   assert.equal(await bancoDoTreino(db).apagarAvisos(2), 0);
+});
+
+test('reavisarAvisos: apaga os «lidos» e o «marcar tudo» do usuário 20 SÓ na conta 2 e renova as datas dos avisos do treino; aviso de verdade e outra conta ficam', async () => {
+  const av = [{ id: 'a1', contaId: 2, chave: 'treino:esperando:10', tipo: 'esperando' }, { id: 'a2', contaId: 2, chave: 'treino:nao_enviada:11', tipo: 'nao_enviada' }, { id: 'a3', contaId: 2, chave: 'esperando:12:1700000000', tipo: 'esperando' }, { id: 'a4', contaId: 1, chave: 'treino:esperando:99', tipo: 'esperando' }] as any;
+  const { s, db } = dbFalso(av, [{ avisoId: 'a1', usuarioId: 20 }, { avisoId: 'a2', usuarioId: 20 }, { avisoId: 'a3', usuarioId: 20 }]);
+  const agora = new Date('2026-12-30T12:00:00Z');
+  const r = await bancoDoTreino(db).reavisarAvisos(2, 20, agora);
+  assert.deepEqual(r, { lidos: 2, avisos: 2 });
+  assert.deepEqual(s.lidos, [{ avisoId: 'a3', usuarioId: 20 }], 'o «lido» do aviso de verdade fica');
+  assert.deepEqual(s.marcas, [{ contaId: 1, usuarioId: 20 }], 'só o «marcar tudo» da conta 2 sai');
+  assert.deepEqual(Object.keys(s.datas).sort(), ['a1', 'a2']);
+  assert.equal(s.datas['a1']!.criadoEm.getTime(), agora.getTime());
+  assert.equal(s.datas['a1']!.ocorridoEm.getTime(), agora.getTime() - 12 * 60_000, 'paciente esperando: «há 12 min»');
+  assert.equal(s.avisos.length, 4, 'nada criado nem apagado');
 });

@@ -37,7 +37,9 @@ test('RESP CSS: o bloco da Sofia encolhe (shrink 1, min-width 0), o texto corta 
   assert.ok(CSS_RESP.includes('[data-wap-sofia] .ic{flex:0 0 auto!important}'));
   assert.ok(CSS_RESP.includes('[data-dd-cab-apertado] [data-wap-cab] [data-wap-sofia] .st{display:none!important}'));
   assert.ok(CSS_RESP.includes('[data-dd-painel="estreito"] [data-wap-cab] [data-wap-sofia] .ic::after{content:none!important}'));
-  for (const l of CSS_RESP.split('\n')) assert.ok(l.startsWith('html[data-dd-wap][data-dd-wa]'), 'fora do escopo: ' + l.slice(0, 60));
+  for (const l of CSS_RESP.split('\n')) assert.ok(l.replace(/^@media \(max-width:767px\)\{/, '').startsWith('html[data-dd-wap][data-dd-wa]'), 'fora do escopo: ' + l.slice(0, 60));
+  assert.ok(CSS_RESP.includes('[data-wap-sofia][data-m=pausada] .ic::after{content:"Devolver"!important}') && CSS_RESP.includes('min-height:44px!important'), 'celular: o botão tem nome e alvo de 44 px');
+  assert.ok(CSS_RESP.includes('[data-dd-pausar="confirmar"] .dd-txt{flex:1 0 100%!important;min-width:100%!important}'), 'celular: a pergunta «Pausar?» usa a largura toda');
 });
 
 test('RESP JS: só um ResizeObserver no painel; nenhum ouvinte no documento, nenhum MutationObserver, nada de rede nem de escrita; escreve só as 2 marcas do <html>', () => {

@@ -784,3 +784,9 @@ test('ESPERANDO JS: só LÊ (GET ao servidor da casa, cabeçalhos do login); nen
   assert.ok(j.includes('feEsperaGer++; feEsperaFila = []; feEsperaVoo = false;'), 'limparFiltros esvazia a fila e solta a leitura');
   assert.ok(!j.includes('waiting_since') && !j.includes('sort_by'), 'a tela não mede espera nem lista o Chatwoot');
 });
+
+test('10 de 10 (21/12): «Tudo» nunca deixa a lista nativa em «resolvida» (status guardado de quem visitou «Arquivados»): garante «aberta», só fora de «Arquivados» e fora de pasta, no máximo a cada 3 s', () => {
+  assert.ok(GLUE_FILTROS_JS.includes("s.getters.getChatStatusFilter !== 'resolved'") && GLUE_FILTROS_JS.includes("s.dispatch('setChatStatusFilter', 'open')"));
+  assert.ok(GLUE_FILTROS_JS.includes("if (feEscolha === 'arq' || Date.now() - feAbertasEm < 3000) return;") && GLUE_FILTROS_JS.includes('/\\/custom_view\\//.test(location.pathname)'));
+  assert.ok(GLUE_FILTROS_JS.includes('try { feGarantirAbertas(); } catch (e) {}'), 'roda a cada passada do modo, junto de feSincronizar');
+});

@@ -917,7 +917,7 @@ test('só LÊ o Chatwoot: sem requisição nem HTML injetado; as únicas escutas
   assert.deepEqual(escutas, ['keydown', 'keydown', 'click', 'click', 'click', 'mouseover', 'mouseout', 'focusin', 'focusout', 'scroll'], 'escutas: teclado (nota/janela de tarefas e atalhos), clique (barra, nota, janela de tarefas, «!» da mensagem que não saiu), mouse/foco (só a dica do ícone) e rolagem');
   // os filtros novos só usam as ações do PRÓPRIO filtro do Chatwoot (o mesmo que o clique na tela faz): trocam a lista que a pessoa vê e consultam; não gravam nada
   const doFiltro = (logicaFiltrosJs().match(/\.dispatch\('(\w+(?:\/\w+)?)'/g) ?? []).map((x) => x.slice(11, -1));
-  assert.deepEqual(doFiltro, ['clearConversationFilters', 'setConversationFilters', 'conversationPage/reset', 'emptyAllConversations', 'fetchFilteredConversations']);
+  assert.deepEqual(doFiltro, ['clearConversationFilters', 'setConversationFilters', 'conversationPage/reset', 'emptyAllConversations', 'fetchFilteredConversations', 'setChatStatusFilter']);
   assert.ok(!/updateUISettings|custom_attributes|cwApi/.test(logicaFiltrosJs() + logicaAperfeicoarJs()), 'os blocos novos não gravam preferência nem atributo');
   const escritas = semNovos.match(/\.dispatch\([^;]*;/g) ?? [];
   assert.equal(escritas.length, 2, 'dois pontos: a gaveta e a releitura das pastas depois de criar a «WhatsApp»');

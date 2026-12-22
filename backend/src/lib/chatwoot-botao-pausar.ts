@@ -206,7 +206,7 @@ const PAUSAR_JS = String.raw`(function(){
       } else if (est.calada.desde) {
         // motivo de uma DECISÃO GRAVADA (Kommo, franquia, teto): é de uma rodada passada e pode ter acabado; se o paciente escrever, a Sofia confere outra vez e pode responder junto com a equipe. «Pausar a Sofia» garante que só a equipe responde
         var qd = quando(est.calada.desde); sub = (qd ? 'Última verificação da Sofia: ' + qd + '. ' : '') + 'Quando o paciente escrever de novo, ela confere outra vez. Se for responder você, clique em «Pausar a Sofia» para ela não responder junto.';
-        botoes = [botao('dd-laranja', est.ocupado ? 'Aguarde…' : 'Pausar a Sofia', 'A Sofia para de responder este paciente e a conversa fica com você', function(){ est.confirmando = true; agora(); }, id, conta)];
+        botoes = [botao('dd-laranja', est.ocupado ? 'Aguarde…' : 'Pausar a Sofia', 'A Sofia para de responder este paciente e a conversa fica com você', function(){ est.confirmando = true; est.aviso = ''; est.avisoAte = 0; agora(); }, id, conta)];
       }
     } else if (est.pausada) {
       titulo = '✋ Você está atendendo — a Sofia não responde este paciente';
@@ -215,7 +215,7 @@ const PAUSAR_JS = String.raw`(function(){
     } else {
       titulo = '🤖 A Sofia está respondendo este paciente';
       sub = 'Para conversar sem a Sofia, clique em «Pausar a Sofia».';
-      botoes = [botao('dd-laranja', est.ocupado ? 'Aguarde…' : 'Pausar a Sofia', 'A Sofia para de responder este paciente e a conversa fica com você', function(){ est.confirmando = true; agora(); }, id, conta)];
+      botoes = [botao('dd-laranja', est.ocupado ? 'Aguarde…' : 'Pausar a Sofia', 'A Sofia para de responder este paciente e a conversa fica com você', function(){ est.confirmando = true; est.aviso = ''; est.avisoAte = 0; agora(); }, id, conta)];
     }
     if (est.ocupado) { sub = 'Um instante…'; subClasse = 'dd-fixa'; botoes.forEach(function(x){ x.disabled = true; }); }
     else if (est.erro && vivo) {
@@ -226,6 +226,9 @@ const PAUSAR_JS = String.raw`(function(){
     }
     else if (est.aviso && vivo) { sub = est.aviso; subClasse = 'dd-ok'; }
     b.setAttribute(BARRA, modo);
+    // o motivo (e até quando) da faixa cinza: o cabeçalho do modo WhatsApp mostra o motivo curto sem precisar abrir os detalhes
+    var mot = est.calada && est.calada.motivo ? est.calada.motivo : ''; if (b.getAttribute('data-dd-motivo') !== mot) { if (mot) b.setAttribute('data-dd-motivo', mot); else b.removeAttribute('data-dd-motivo'); }
+    var motAte = est.calada && est.calada.ate ? String(est.calada.ate) : ''; if ((b.getAttribute('data-dd-motivo-ate') || '') !== motAte) { if (motAte) b.setAttribute('data-dd-motivo-ate', motAte); else b.removeAttribute('data-dd-motivo-ate'); }
     // reconstrói só o miolo (poucos nós) e só quando algo mudou: o Vue do Chatwoot mexe muito na tela e o observador não pode entrar em ciclo
     // só administradora ou gerente (o servidor diz: gestora) e só se o item do menu existe: o atalho abre a tela que já tem a pausa da clínica toda
     var comAtalho = est.gestora && !est.confirmando && !est.calada && !!document.querySelector('[data-ia-menu]'); // só com a Sofia respondendo ou pausada à mão: nas faixas cinzas (ela já está calada por outro motivo) o atalho sugeriria pausar a clínica inteira por um caso só

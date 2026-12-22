@@ -11,8 +11,9 @@ import { PREFIXO_DA_CHAVE, type BancoDoTreino } from './treino-conta2.js';
 export interface DbDoTreino {
   unit: { findUnique(a: any): Promise<any>; update(a: any): Promise<any> };
   unitAutomacao: { findUnique(a: any): Promise<any>; create(a: any): Promise<any>; delete(a: any): Promise<any> };
-  crmAviso: { count(a: any): Promise<number>; createMany(a: any): Promise<{ count: number }>; deleteMany(a: any): Promise<{ count: number }> };
+  crmAviso: { count(a: any): Promise<number>; createMany(a: any): Promise<{ count: number }>; deleteMany(a: any): Promise<{ count: number }>; updateMany(a: any): Promise<{ count: number }> };
   crmAvisoLido: { deleteMany(a: any): Promise<{ count: number }> };
+  crmAvisoMarca: { deleteMany(a: any): Promise<{ count: number }> };
   $transaction<T>(fn: (tx: DbDoTreino) => Promise<T>): Promise<T>;
 }
 
@@ -48,6 +49,18 @@ export function bancoDoTreino(db: DbDoTreino): BancoDoTreino {
         skipDuplicates: true,
       });
       return r.count;
+    },
+    reavisarAvisos(conta, usuario, agora) {
+      // «Marcar tudo como lido» grava UMA linha por usuário e conta (`crm_avisos_marca`): ela some, e os «lidos» de cada aviso do treino também; as datas voltam a «agora» (senão passam de 7 dias e sumem do sino)
+      return db.$transaction(async (tx) => {
+        const onde = { contaId: conta, chave: { startsWith: PREFIXO_DA_CHAVE } };
+        const lidos = (await tx.crmAvisoLido.deleteMany({ where: { aviso: onde } })).count;
+        await tx.crmAvisoMarca.deleteMany({ where: { contaId: conta, usuarioId: usuario } });
+        const minutos = (m: number) => new Date(agora.getTime() - m * 60_000);
+        const esp = await tx.crmAviso.updateMany({ where: { ...onde, tipo: 'esperando' }, data: { criadoEm: agora, ocorridoEm: minutos(12) } });
+        const outros = await tx.crmAviso.updateMany({ where: { ...onde, tipo: { not: 'esperando' } }, data: { criadoEm: agora, ocorridoEm: minutos(2) } });
+        return { lidos, avisos: outros.count + esp.count };
+      });
     },
     apagarAvisos(conta) {
       return db.$transaction(async (tx) => {

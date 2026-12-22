@@ -156,7 +156,7 @@ html.emb .lig-acoes .linha .bt,html.emb .lig-res .linha .bt{height:32px;min-heig
 html.emb .lig-res{display:flex;align-items:center;gap:8px;margin-top:10px;padding-top:10px}
 html.emb .lig-res .linha{width:auto;margin:0;gap:8px}
 html.emb .lig-res::before{content:"Ligou?";font-size:13px;color:var(--wa-sub);margin-right:2px}
-@media (max-width:520px){.abas{flex-wrap:nowrap;max-width:100%;overflow-x:auto}.aba{padding:7px 9px;flex:none}body{padding-left:max(12px,env(safe-area-inset-left,0px));padding-right:max(12px,env(safe-area-inset-right,0px))}.card{padding:14px}.topo .un{margin-left:0;width:100%}.barra .dir{margin-left:0;width:100%}.barra .dir .bt{flex:1}.cel-tela{min-height:380px}}
+@media (max-width:520px){.abas{flex-wrap:wrap;max-width:100%}.aba{padding:7px 8px;flex:1 1 auto;justify-content:center;font-size:13px;gap:4px}body{padding-left:max(12px,env(safe-area-inset-left,0px));padding-right:max(12px,env(safe-area-inset-right,0px))}.card{padding:14px}.topo .un{margin-left:0;width:100%}.barra .dir{margin-left:0;width:100%}.barra .dir .bt{flex:1}.cel-tela{min-height:380px}}
 </style>
 <script>try{if(window.top!==window.self||/[?&]conta=/.test(location.search))document.documentElement.className+=" emb"}catch(e){document.documentElement.className+=" emb"}</script></head><body>
 <div class="topo"><img class="logo" src="__LOGO_DD__" alt="Doutor Digital" width="28" height="28"><b>Tarefas</b>
@@ -479,7 +479,7 @@ html.emb .lig-res::before{content:"Ligou?";font-size:13px;color:var(--wa-sub);ma
   function primeiroNome(n){ return String(n || '').trim().split(/\s+/)[0] || ''; }
   async function abrirForm(modo, base){
     PAINEL = null;
-    FORM = { modo: modo, id: modo === 'editar' && base ? base.id : null, tipo: base ? base.tipo : 'mensagem', alvo: null, quandoLocal: base && modo === 'editar' ? base.quandoLocal : localDoDia(1, 9), resp: base ? base.responsavel.id : D.eu.id, texto: base ? base.texto : '', original: modo === 'editar' && base ? { quandoLocal: base.quandoLocal, texto: base.texto, resp: base.responsavel.id } : null, modeloSel: null, fontes: [], fixo: [], ctxAlvo: null, modelos: null, via: 'texto' };
+    FORM = { modo: modo, id: modo === 'editar' && base ? base.id : null, tipo: base ? base.tipo : 'lembrete', alvo: null, quandoLocal: base && modo === 'editar' ? base.quandoLocal : localDoDia(1, 9), resp: base ? base.responsavel.id : D.eu.id, texto: base ? base.texto : '', original: modo === 'editar' && base ? { quandoLocal: base.quandoLocal, texto: base.texto, resp: base.responsavel.id } : null, modeloSel: null, fontes: [], fixo: [], ctxAlvo: null, modelos: null, via: 'texto' };
     if (base) FORM.alvo = { conversaId: base.conversaId, nome: base.contato };
     else if (CONV) FORM.alvo = { conversaId: CONV.conversaId, nome: CONV.nome };
     if (modo !== 'novo' && base && base.modelo) FORM.modeloGuardado = base.modelo;
@@ -538,6 +538,7 @@ html.emb .lig-res::before{content:"Ligou?";font-size:13px;color:var(--wa-sub);ma
       seg.appendChild(b);
     });
     campoTipo.appendChild(seg); card.appendChild(campoTipo);
+    if (F.tipo === 'ligacao' && LIGAR && LIGAR.dados && !LIGAR.dados.telefone) card.appendChild(el('p', 'dica', 'Este contato ainda não tem telefone cadastrado no CRM. A tarefa vale como lembrete para você, mas o CRM não consegue ligar daqui até o número ser cadastrado.'));
 
     // para quem
     var campoQuem = el('div', 'campo'); campoQuem.appendChild(el('label', null, 'Para quem'));
@@ -788,10 +789,7 @@ html.emb .lig-res::before{content:"Ligou?";font-size:13px;color:var(--wa-sub);ma
       var de = el('button', 'bt sec peq', 'Tentar de novo'); de.type = 'button'; de.addEventListener('click', function(){ carregarLigar(LIGAR.slug); });
       c.appendChild(de); box.appendChild(c); return;
     }
-    if (!l.telefone) {
-      c.appendChild(el('p', null, 'Este contato não tem um telefone válido cadastrado no CRM: não dá para ligar daqui.'));
-      box.appendChild(c); return;
-    }
+    if (!l.telefone) return; // sem telefone o bloco «Ligar» nem entra: o aviso só aparece onde importa, ao escolher «Ligação» no formulário (nada de «erro» no topo de quem só quer ver a lista)
     var fone = l.telefone, corpo = el('div', 'lig-corpo'), ac = el('div', 'lig-acoes');
     ac.appendChild(el('div', 'lig-num', fone.formatado));
     var bs = el('div', 'linha');
