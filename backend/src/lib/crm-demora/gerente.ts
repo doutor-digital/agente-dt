@@ -6,11 +6,14 @@
 import { logger } from '../logger.js';
 import { prisma } from '../prisma.js';
 import { estadoDaAutomacao, type Estado } from '../automacoes-estado.js';
-import { GERENTE_DA_CAIXA } from '../chatwoot-unidades.js';
+import { GERENTE_DA_CAIXA, ehUnidadeDemo, slugDeDemonstracao } from '../chatwoot-unidades.js';
 import { AUTOMACAO_DEMORA, AUTOMACAO_DEMORA_EQUIPE } from './marca.js';
 
-/** A clínica de DEMONSTRAÇÃO (conta 2 do CRM, caixa de canal API): nunca liga automação nenhuma — a demora fica DESLIGADA nela, não em seco. */
-export const UNIDADES_SEM_DEMORA: ReadonlySet<string> = new Set(['clinica-demonstracao']);
+/**
+ * A clínica de DEMONSTRAÇÃO (conta 2 do CRM, caixa de canal API): nunca liga automação nenhuma — a demora fica DESLIGADA nela, não em seco. Vale pelo nome antigo (`clinica-demonstracao`) E por
+ * qualquer unidade com `demo: true` na configuração OU slug `demo-…`/`…-demo` (não depende só da configuração em memória): a persona RENOMEIA a unidade para `demo-hortolandia`, e uma lista só de slug a deixaria em «seco» (que anota) em vez de «desligado».
+ */
+export const UNIDADES_SEM_DEMORA: { has(slug: string): boolean } = { has: (slug) => ehUnidadeDemo(slug) || slugDeDemonstracao(slug) };
 
 export const modoDaDemora = (slug: string, env: NodeJS.ProcessEnv = process.env): Estado => (UNIDADES_SEM_DEMORA.has(slug) ? 'desligado' : estadoDaAutomacao(slug, AUTOMACAO_DEMORA, env.CHATWOOT_DEMORA_SLUGS));
 

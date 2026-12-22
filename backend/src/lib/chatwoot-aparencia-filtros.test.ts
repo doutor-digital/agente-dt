@@ -395,7 +395,7 @@ test('FILTROS DOM: fora da aparência (visualWap falso) a fileira sai e nada mai
 
 test('FILTROS lógica: «Arquivados» (padrão em todas as clínicas) filtra SÓ pelo status «resolvida», fecha a cadeia na linha do status e os outros botões seguem com «aberta»', () => {
   const arq = L.FE_CHIPS.find((c) => c.id === 'arq')!;
-  assert.equal(arq.nome, 'Arquivados'); assert.equal(arq.status, 'resolved'); assert.equal(arq.semConta, true);
+  assert.equal(arq.nome, 'Arquivadas (fechadas)'); assert.equal(arq.status, 'resolved'); assert.equal(arq.semConta, true);
   assert.deepEqual(arq.q, [], 'sem etapa nem etiqueta: todas as arquivadas');
   assert.ok(arq.dica && /volta sozinha/.test(arq.dica), 'a dica explica que a conversa volta quando o paciente escreve');
   assert.equal(L.FE_CHIPS.at(-1)!.id, 'arq', 'fica no fim da fileira');
@@ -417,7 +417,7 @@ test('FILTROS DOM: «Arquivados» aplica o filtro nativo com status resolvida, N
   const statusDe = (p: { corpo: unknown }) => ((p.corpo as { payload: Array<{ attribute_key: string; values: unknown[] }> }).payload.find((x) => x.attribute_key === 'status') ?? { values: [] }).values[0];
   assert.ok(c.posts.length > 0, 'as contagens dos outros botões saíram');
   assert.equal(c.posts.filter((p) => statusDe(p) === 'resolved').length, 0, 'nenhuma contagem das arquivadas');
-  assert.equal(btn('arq').textContent, 'Arquivados', 'sem número');
+  assert.equal(btn('arq').textContent, 'Arquivadas (fechadas)', 'sem número');
   btn('arq').dispara('click');
   assert.deepEqual(c.despachos.map((d) => d[0]), ['setConversationFilters', 'conversationPage/reset', 'emptyAllConversations', 'fetchFilteredConversations']);
   const filtros = JSON.parse(JSON.stringify(c.despachos[0]![1])) as Array<{ attribute_key: string; values: Array<{ id: string }> }>;
@@ -657,7 +657,7 @@ test('FILTROS DOM «Mais ▾»: Faltam dados, Etapas e Arquivados ficam atrás d
   mais()[0]!.dispara('click'); assert.equal(b.hasAttribute('data-fe-aberto'), false, 'fecha');
   // escolher «Arquivados» (de dentro do «Mais») fecha a 2ª linha e o botão passa a dizer o nome dele
   mais()[0]!.dispara('click'); chips().find((x) => x.getAttribute('data-id') === 'arq')!.dispara('click');
-  assert.equal(b.hasAttribute('data-fe-aberto'), false); assert.equal(mais()[0]!.textContent.replace(/\s+/g, ' ').trim(), 'Arquivados ▾'); assert.equal(mais()[0]!.getAttribute('aria-pressed'), 'true');
+  assert.equal(b.hasAttribute('data-fe-aberto'), false); assert.equal(mais()[0]!.textContent.replace(/\s+/g, ' ').trim(), 'Arquivadas (fechadas) ▾'); assert.equal(mais()[0]!.getAttribute('aria-pressed'), 'true');
   // voltar para «Tudo» limpa o nome do botão
   chips().find((x) => x.getAttribute('data-id') === 'tudo')!.dispara('click'); assert.equal(mais()[0]!.textContent.replace(/\s+/g, ' ').trim(), 'Mais ▾'); assert.equal(mais()[0]!.getAttribute('aria-pressed'), 'false');
   // o CSS: a fileira quebra em linhas (sem barra de rolagem lateral) e esconde os de dentro enquanto fechado
@@ -673,7 +673,7 @@ test('FILTROS DOM «Mais ▾»: mostra a contagem de «Faltam dados» (que ficar
   assert.equal(limpo(), 'Mais 4 ▾'); assert.match(mais().title, /Faltam dados \(4\)/);
   vm.runInContext('feConta.falta = 0', c.ctx); vm.runInContext('fePintar()', c.ctx); assert.equal(limpo(), 'Mais ▾'); assert.doesNotMatch(mais().title, /\(\d+\)/);
   vm.runInContext('feConta.falta = 4', c.ctx); vm.runInContext('fePintar()', c.ctx);
-  b.querySelectorAll('button[data-id]').find((x) => x.getAttribute('data-id') === 'arq')!.dispara('click'); assert.equal(limpo(), 'Arquivados ▾', 'outro filtro de dentro valendo: o nome dele, sem a conta de «Faltam dados»');
+  b.querySelectorAll('button[data-id]').find((x) => x.getAttribute('data-id') === 'arq')!.dispara('click'); assert.equal(limpo(), 'Arquivadas (fechadas) ▾', 'outro filtro de dentro valendo: o nome dele, sem a conta de «Faltam dados»');
   await Promise.resolve();
 });
 

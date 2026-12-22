@@ -217,7 +217,7 @@ export const GLUE_EXTRAS_JS = String.raw`
   function exAcoes(){
     return [
       ['Mudar a etapa', function(){ var b = document.querySelector('[data-dd-wa-etapa] > button.abre'); if (b) b.click(); }, ''],
-      ['Escrever nota privada', function(){ exClicarTexto('.reply-box button, .reply-box [role=tab]', /Mensagem Privada|Nota privada/i); }, ''],
+      ['Escrever nota interna', function(){ exClicarTexto('.reply-box button, .reply-box [role=tab]', /Mensagem Privada|Nota privada|Nota interna/i); }, ''],
       ['Respostas prontas', function(){ exClicarTexto('.reply-box button', /^Respostas prontas$/i); }, ''],
       ['Modelos do WhatsApp', function(){ exClicarTexto('.reply-box button', /Modelos do WhatsApp/i); }, ''],
       ['Próxima conversa', function(){ exAndar(1); }, '↓'], ['Conversa anterior', function(){ exAndar(-1); }, '↑'],

@@ -310,6 +310,27 @@ export function ehUnidadeDemo(slug: string | null | undefined): boolean {
   return !!slug && configs.get(slug)?.dadosModelos.demo === true;
 }
 
+/**
+ * O slug PARECE de demonstração (`demo-…`, `…-demo`, ou o nome antigo `clinica-demonstracao`)? Só pelo nome: não depende da configuração carregada em memória.
+ */
+export function slugDeDemonstracao(slug: string | null | undefined): boolean {
+  const s = String(slug ?? '').toLowerCase();
+  return s === 'clinica-demonstracao' || /^demo-|-demo$/.test(s);
+}
+
+/**
+ * A unidade é de demonstração PELO CADASTRO, sem depender da configuração do Chatwoot em memória (que pode estar velha, fora do ar ou ainda sem `demo: true`): vale a chave `demo: true`
+ * carregada, OU o slug de demonstração, OU a franquia de mentira (endereço de domínio `.invalid`, reservado, nunca resolve). É o que as travas de relatório e de lista da rede usam.
+ */
+export function ehDemonstracaoPeloCadastro(u: { slug?: string | null; spineBaseUrl?: string | null }): boolean {
+  if (ehUnidadeDemo(u.slug) || slugDeDemonstracao(u.slug)) return true;
+  try {
+    return new URL(String(u.spineBaseUrl ?? '')).hostname.toLowerCase().endsWith('.invalid');
+  } catch {
+    return false;
+  }
+}
+
 /** As unidades em modo demonstração que o servidor tem carregadas agora (slugs, em ordem). */
 export function unidadesDemo(): string[] {
   return [...configs.values()].filter((c) => c.dadosModelos.demo === true).map((c) => c.slug).sort();

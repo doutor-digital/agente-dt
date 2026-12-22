@@ -1046,3 +1046,289 @@ test('REPLAY real, caixa 3 saudável (29/10 a 07/12, base de 1 a 6 semanas) e ca
   console.log('   replay caixa 3 morta (07/12 → 21/12):', morta.map((a) => `${brt(a.quando)} ${a.tipo}`).join(' | '));
   assert.deepEqual(morta.map((a) => a.tipo), ['silencio'], 'a morte da 3 vira UM aviso por silêncio e nada mais: nem lembrete, nem 43 avisos');
 });
+
+// ── o conserto de 21/12 (aviso falso de silêncio logo depois do «voltou») e as pendências da revisão do #852 ───────────
+
+/** 21/12/2026 (segunda), 16:46:54 BRT = 19:46:54 UTC: a hora em que o aviso falso saiu. */
+const SEG_16H46 = Date.UTC(2026, 11, 21, 19, 46, 54);
+const H16_BRT = Date.UTC(2026, 11, 21, 19, 0); // o balde das 16h BRT
+const SEM_MSG_DESDE = Date.UTC(2026, 11, 18, 21, 0); // a última mensagem entrou 18/12 18:41 BRT: a partir das 19h BRT, zero
+/** A série da caixa 10 como o Chatwoot a devolveu em 21/12: 8/h até 18/12, ZERO de lá até as 15h BRT de 21/12 (inclui 10h–16h), 10 mensagens no balde das 16h BRT e o resto normal. */
+const serieDe21 = (agora: number) => serie(agora, 8, (h, a) => (h >= SEM_MSG_DESDE && h < H16_BRT ? 0 : h === H16_BRT ? 10 : h > H16_BRT ? 6 : a));
+
+test('21/12 — decidirSilencio: entrou mensagem na hora CORRENTE (depois da janela das 6 h cheias): não há silêncio, veredito ok', () => {
+  const s = serieDe21(SEG_16H46);
+  // as 6 h cheias (10h–16h BRT) estão zeradas, mas o balde das 16h BRT (a hora corrente) tem 10
+  const d = A.decidirSilencio({ serie: s, agora: SEG_16H46, tz: TZ });
+  assert.equal(d.ate, H16_BRT);
+  assert.equal(d.veredito, 'ok');
+  assert.equal(A.silencioConfirmado({ serie: s, agora: SEG_16H46, tz: TZ }).veredito, 'ok');
+  // controle: sem a mensagem da hora corrente é o silêncio de verdade (e ele também estava de pé 1 h antes)
+  const sem = serie(SEG_16H46, 8, (h, a) => (h >= SEM_MSG_DESDE ? 0 : a));
+  assert.equal(A.decidirSilencio({ serie: sem, agora: SEG_16H46, tz: TZ }).veredito, 'silencio');
+  assert.equal(A.silencioConfirmado({ serie: sem, agora: SEG_16H46, tz: TZ }).veredito, 'silencio');
+  // a mensagem NO FIM da janela (a última hora cheia) já era ok; e uma hora futura do balde não vale para um «agora» mais antigo (a confirmação olha 1 h atrás sem enxergar o futuro)
+  const naUltima = serie(SEG_16H46, 8, (h, a) => (h === H16_BRT - HORA ? 1 : h >= SEM_MSG_DESDE ? 0 : a));
+  assert.equal(A.decidirSilencio({ serie: naUltima, agora: SEG_16H46, tz: TZ }).veredito, 'ok');
+  const so1hAntes = serie(SEG_16H46, 8, (h, a) => (h === H16_BRT ? 3 : h >= SEM_MSG_DESDE ? 0 : a));
+  assert.equal(A.decidirSilencio({ serie: so1hAntes, agora: SEG_16H46 - HORA, tz: TZ }).veredito, 'silencio', 'olhando de 1 h antes, o balde das 16h ainda não existia');
+});
+
+test('21/12 — REPRODUÇÃO no ciclo (caixa 10): queda forte avisada às 10:36 BRT, o número volta às 16:33 e entram 10 mensagens; sai UM «voltou» e NENHUM «Silêncio incomum»', async () => {
+  const m = mundo({ agora: Date.UTC(2026, 11, 21, 19, 36, 54), serie: serieDe21(Date.UTC(2026, 11, 21, 19, 36, 54)) }); // 16:36:54
+  const chave = A.chaveDoEpisodio(10, 'forte');
+  const caiuEm = new Date(Date.UTC(2026, 11, 21, 13, 36));
+  await m.memoria.abrir(chave, caiuEm, new Date(Date.UTC(2026, 11, 21, 19, 31)));
+  await m.memoria.avisou(chave, caiuEm, false);
+  const resultados: string[] = [];
+  for (let i = 0; i < 12; i++) {
+    m.c.serie = serieDe21(m.c.agora);
+    resultados.push(await A.cicloDoAlarme(m.deps, CAIXA));
+    m.c.agora += 5 * 60_000;
+  }
+  const textos = m.c.enviados.map((e) => e.texto);
+  assert.equal(textos.filter((t) => /Silêncio incomum/.test(t)).length, 0, `nenhum aviso falso de silêncio (saíram: ${textos.map((t) => t.split('\n')[1]).join(' | ')})`);
+  assert.equal(textos.filter((t) => /Voltou ao normal/.test(t)).length, 1, 'o «voltou» da queda sai uma vez');
+  assert.equal(m.c.enviados.length, 1);
+  assert.ok((await m.memoria.listar()).every((e) => e.chave !== A.chaveDoEpisodio(10, 'fraco')), 'nenhum episódio fraco foi aberto');
+  assert.ok(resultados.includes('voltou'));
+});
+
+test('21/12 — silêncio explicado pela queda: só o episódio FORTE ABERTO e avisado não deixa abrir o fraco; fechado (qualquer hora) ou nunca avisado, abre', async () => {
+  const agora = SEG_16H46;
+  const silencioPuro = (a: number) => serie(a, 8, (h, v) => (h >= SEM_MSG_DESDE ? 0 : v)); // sem mensagem na hora corrente: o ajuste (a) não ajuda
+  const rodar = async (forte: { aberto: number; aviso: number | null; resolvido: number | null } | null, kapsoIlegivel = false) => {
+    const m = mundo({ agora, serie: silencioPuro(agora), ...(kapsoIlegivel ? { saude: null, numeros: new Map() } : {}) });
+    if (forte) {
+      const chave = A.chaveDoEpisodio(10, 'forte');
+      await m.memoria.abrir(chave, new Date(forte.aberto), new Date(forte.resolvido ?? agora));
+      if (forte.aviso !== null) await m.memoria.avisou(chave, new Date(forte.aviso), false);
+      if (forte.resolvido !== null) await m.memoria.fechar(chave, new Date(forte.resolvido));
+    }
+    const r = await A.cicloDoAlarme(m.deps, CAIXA);
+    return { r, silencios: m.c.enviados.filter((e) => /Silêncio incomum/.test(e.texto)).length };
+  };
+  assert.equal((await rodar(null)).silencios, 1, 'controle: sem queda nenhuma, o silêncio de verdade avisa');
+  const fechadoHa2h = await rodar({ aberto: agora - 30 * HORA, aviso: agora - 30 * HORA, resolvido: agora - 2 * HORA });
+  assert.equal(fechadoHa2h.silencios, 1, 'queda FECHADA não explica o silêncio: depois do «voltou» o silêncio é novo e avisa');
+  const fechadoHa5h = await rodar({ aberto: agora - 30 * HORA, aviso: agora - 30 * HORA, resolvido: agora - 5 * HORA });
+  assert.equal(fechadoHa5h.silencios, 1, 'idem, fechada há 5 h');
+  const aberto = await rodar({ aberto: agora - 30 * HORA, aviso: agora - 30 * HORA, resolvido: null });
+  assert.equal(aberto.silencios, 0, 'queda aberta (não é novidade, já bloqueava)');
+  const fechadoHa8h = await rodar({ aberto: agora - 30 * HORA, aviso: agora - 30 * HORA, resolvido: agora - 8 * HORA });
+  assert.equal(fechadoHa8h.silencios, 1, 'fechada há mais que a janela: o silêncio de agora não é dela');
+  const nuncaAvisada = await rodar({ aberto: agora - 30 * HORA, aviso: null, resolvido: agora - 2 * HORA });
+  assert.equal(nuncaAvisada.silencios, 1, 'queda que o João nunca soube (fechou calada) não explica nada para ele');
+  const abertaSemAviso = await rodar({ aberto: agora - 3 * HORA, aviso: null, resolvido: null });
+  assert.equal(abertaSemAviso.silencios, 1, 'queda ABERTA que o João nunca soube (o aviso não saiu, a fonte não foi lida) também não cala o silêncio');
+  // com o Kapso ILEGÍVEL o episódio aberto e nunca avisado fica como está (não fecha calado), e mesmo assim não cala o silêncio que o João ainda não soube
+  const abertaSemAvisoKapsoCego = await rodar({ aberto: agora - 3 * HORA, aviso: null, resolvido: null }, true);
+  assert.equal(abertaSemAvisoKapsoCego.silencios, 1, 'o episódio aberto sem aviso segue aberto (fonte ilegível) e o silêncio real avisa mesmo assim');
+});
+
+test('#852 — falha de leitura NÃO fecha o episódio calado: o Kapso não leu a saúde (429, vez de outra caixa) e o 1º aviso ainda não saiu → o episódio segue aberto e o aviso sai quando a leitura voltar', async () => {
+  // 1ª e 2ª varreduras: sinal forte visto, mas o envio falha (o 1º aviso não saiu: episódio aberto sem aviso)
+  const m = mundo({ saude: DESCONECTADO, envia: false });
+  await primeiraVarredura(m);
+  assert.equal(await A.cicloDoAlarme(m.deps, CAIXA), 'nao-saiu');
+  const chave = A.chaveDoEpisodio(10, 'forte');
+  const lido = async () => (await m.memoria.listar()).find((e) => e.chave === chave)!;
+  assert.equal((await lido()).resolvidoEm, null);
+  assert.equal((await lido()).ultimoAvisoEm, null);
+  // a saúde não é lida nas varreduras seguintes (429/pausa/vez de outra caixa): sem sinal e sem prova
+  m.c.saude = null;
+  m.c.numeros = new Map();
+  for (let i = 0; i < 3; i++) {
+    m.c.agora += 5 * 60_000;
+    const r = await A.cicloDoAlarme(m.deps, CAIXA);
+    assert.notEqual(r, 'fechou-calado', 'leitura que falhou não fecha nada');
+  }
+  assert.equal((await lido()).resolvidoEm, null, 'o episódio continua aberto');
+  // a leitura volta, o número ainda está caído e o envio funciona: o João é avisado (o episódio não foi fechado nem perdido)
+  m.c.saude = DESCONECTADO;
+  m.c.numeros = new Map([[CAIXA.numero, { id: CAIXA.numero, status: 'CONNECTED', recebimentoLigado: true, telefone: '94 8442-0153' }]]);
+  m.c.envia = true;
+  m.c.agora += 5 * 60_000;
+  assert.equal(await A.cicloDoAlarme(m.deps, CAIXA), 'avisou');
+  assert.equal(m.c.enviados.filter((e) => /CAIU/.test(e.texto) && e.texto.includes('Motivo: conexão')).length, 2, 'tentativas: 1 que falhou + a que saiu (nas varreduras sem leitura nada foi dito)');
+});
+
+test('#852 — decidirEpisodio: sem leitura da fonte, o episódio que nunca foi avisado NÃO fecha calado (e com leitura boa e o sinal sumido, fecha)', () => {
+  const base = { ativo: true, forte: false, sinal: false, viva: true, comprovaVolta: false, agora: AGORA };
+  const semAviso = est({ agora: AGORA, avisoEm: null });
+  assert.equal(A.decidirEpisodio({ ...base, leu: false, estado: semAviso }), 'nada', 'a fonte não foi lida: nada de «fechar calado»');
+  assert.equal(A.decidirEpisodio({ ...base, leu: true, estado: semAviso }), 'fechar-calado', 'a fonte foi lida e o sinal sumiu: o João nunca soube, fecha calado');
+  assert.equal(A.decidirEpisodio({ ...base, estado: semAviso }), 'fechar-calado', 'sem informar `leu` vale como lida (o comportamento de sempre)');
+  assert.equal(A.decidirEpisodio({ ...base, leu: false, sinal: true, forte: true, estado: semAviso }), 'novo', 'com o sinal visto agora, tenta o aviso de novo');
+});
+
+test('#852 — lista INCOMPLETA + 404 na saúde: «o Kapso não lista mais este número» NÃO vale (só com a lista completa); nada avisa e um episódio aberto não ganha «voltou»', async () => {
+  const outro = new Map([['999', { id: '999', status: 'CONNECTED', recebimentoLigado: true, telefone: '94 0000-0000' }]]);
+  // controle: lista COMPLETA sem o número + 404 = o Kapso perdeu o número (queda)
+  const completa = mundo({ saude: A.NUMERO_INEXISTENTE, numeros: outro, completa: true });
+  await primeiraVarredura(completa);
+  assert.equal(await A.cicloDoAlarme(completa.deps, CAIXA), 'avisou');
+  assert.match(completa.c.enviados[0]!.texto, /não lista mais este número/);
+  // lista que veio CORTADA (uma página só) + 404 da saúde: não prova nada
+  const incompleta = mundo({ saude: A.NUMERO_INEXISTENTE, numeros: outro, completa: false });
+  for (let i = 0; i < 4; i++) {
+    assert.equal(await A.cicloDoAlarme(incompleta.deps, CAIXA), 'ok');
+    incompleta.c.agora += 5 * 60_000;
+  }
+  assert.equal(incompleta.c.enviados.length, 0, 'lista incompleta + 404 não é queda');
+  // com um episódio de queda aberto, a mesma leitura não é «prova de volta» (nem a lista incompleta nem o 404 contam) e nada fecha
+  const aberta = mundo({ saude: A.NUMERO_INEXISTENTE, numeros: outro, completa: false });
+  const chave = A.chaveDoEpisodio(10, 'forte');
+  const antes = aberta.c.agora - 3 * HORA;
+  await aberta.memoria.abrir(chave, new Date(antes), new Date(aberta.c.agora - 20 * 60_000));
+  await aberta.memoria.avisou(chave, new Date(antes), false);
+  for (let i = 0; i < 6; i++) {
+    aberta.c.agora += 5 * 60_000;
+    aberta.c.serie = serie(aberta.c.agora, 8); // entra mensagem (a outra metade da prova de volta existe)
+    assert.notEqual(await A.cicloDoAlarme(aberta.deps, CAIXA), 'voltou');
+  }
+  const e = (await aberta.memoria.listar()).find((x) => x.chave === chave)!;
+  assert.equal(e.resolvidoEm, null, 'leitura que não provou nada não fecha o episódio');
+  assert.equal(aberta.c.enviados.filter((x) => /Voltou/.test(x.texto)).length, 0);
+});
+
+test('#852 (caixa-vigia) — o aviso que vai SÓ ao grupo NÃO segura o aviso do João: trava de 3 h própria; a entrega com erro que aparece depois chega ao João e o grupo não repete a mesma linha', async () => {
+  const AG = Date.UTC(2026, 10, 23, 18, 5);
+  const U = { name: 'Doutor Hérnia Teste', spineEnabled: true, spineAgendaDays: [1, 2, 3, 4, 5], spineAgendaStart: '08:00', spineAgendaEnd: '18:00', businessHoursTimezone: TZ };
+  const w = { agora: AG, entregasComErro: false, enviados: [] as Array<{ grupo: string; joao: string | null | undefined }>, marcas: [] as Array<{ resumo: string; soGrupo: boolean }>, ultJoao: 0, ultGrupo: 0, seco: { joao: 0, grupo: 0 } };
+  const deps = (modo: 'ligado' | 'seco') => ({
+    estado: () => modo,
+    unidade: async () => U,
+    serie: async () => { throw new Error('sem serie'); },
+    numeroKapso: () => '111',
+    kapso: { numeros: async () => new Map(), lista: async () => ({ numeros: new Map(), completa: false }), saude: async () => ['inscrição do webhook na Meta falhando'], entregasComErro: async () => null, entradas: async () => 0 },
+    get cicloKapso() { return { numeros: new Map([['111', { id: '111', status: 'CONNECTED', recebimentoLigado: true }]]), entregas: new Map<string, number[]>(w.entregasComErro ? [['111', [w.agora - 30 * 60_000]]] : []) }; },
+    jaAvisou: async (_c: number, ag: number, soGrupo?: boolean) => ag - (soGrupo ? w.ultGrupo : w.ultJoao) < 3 * HORA,
+    ultimoAviso: async () => (w.ultJoao || null),
+    semAgenda: async () => undefined,
+    enviar: async (_s: string, t: string, joao?: string | null) => { w.enviados.push({ grupo: t, joao }); return true; },
+    marcar: async (_c: number, ag: number, resumo: string, soGrupo?: boolean) => { w.marcas.push({ resumo, soGrupo: !!soGrupo }); if (soGrupo) w.ultGrupo = ag; else w.ultJoao = ag; },
+    secoRecente: (_c: number, ag: number, soGrupo?: boolean) => ag - (soGrupo ? w.seco.grupo : w.seco.joao) < 3 * HORA,
+    anotarSeco: (_c: number, ag: number, soGrupo?: boolean) => { if (soGrupo) w.seco.grupo = ag; else w.seco.joao = ag; },
+    ignorada: () => false,
+    cegueira: async () => undefined,
+    agora: () => w.agora,
+    alarmeCobreASaude: () => true,
+    grupoDaUnidade: () => true,
+  });
+  const ciclo = (modo: 'ligado' | 'seco' = 'ligado') => V.cicloDaCaixa(deps(modo) as never, 3, 'doutor-hernia-parauapebas');
+  // 1. só a linha da saúde (que o alarme já dá ao João): vai ao grupo, e a marca é a do GRUPO
+  assert.equal(await ciclo(), 'avisou');
+  assert.equal(w.enviados[0]!.joao, null);
+  assert.deepEqual(w.marcas, [{ resumo: w.marcas[0]!.resumo, soGrupo: true }]);
+  assert.equal(w.ultJoao, 0, 'a trava do JOÃO não foi gasta');
+  // 2. a mesma linha 15 min depois: o grupo não recebe de novo (trava de 3 h do grupo)
+  w.agora += 15 * 60_000;
+  assert.equal(await ciclo(), 'ja-avisou');
+  assert.equal(w.enviados.length, 1);
+  // 3. aparece uma entrega com erro (isso o João NÃO recebe de outro lugar): chega ao João, apesar do aviso do grupo de 15 min atrás
+  w.entregasComErro = true;
+  assert.equal(await ciclo(), 'avisou');
+  assert.equal(w.enviados.length, 2);
+  assert.match(String(w.enviados[1]!.joao), /não foram entregues ao CRM/);
+  assert.equal(w.marcas[1]!.soGrupo, false, 'este foi ao João: a marca é a dele');
+  // 4. «só no papel»: o aviso só do grupo também tem a trava dele, e não gasta a do João
+  w.entregasComErro = false;
+  w.ultJoao = 0;
+  w.ultGrupo = 0;
+  w.seco = { joao: 0, grupo: 0 };
+  assert.equal(await ciclo('seco'), 'seco');
+  assert.equal(w.seco.joao, 0, 'o seco do grupo não gasta a trava seca do João');
+  w.agora += 15 * 60_000;
+  assert.equal(await ciclo('seco'), 'ja-avisou');
+});
+
+test('21/12 — sem queda nenhuma no banco (o Kapso nunca viu): silêncio nas 6 h cheias + mensagem na hora corrente = nenhum aviso de silêncio', async () => {
+  const m = mundo({ agora: SEG_16H46, serie: serieDe21(SEG_16H46) });
+  for (let i = 0; i < 4; i++) {
+    m.c.serie = serieDe21(m.c.agora);
+    assert.equal(await A.cicloDoAlarme(m.deps, CAIXA), 'ok');
+    m.c.agora += 5 * 60_000;
+  }
+  assert.equal(m.c.enviados.length, 0);
+});
+
+test('21/12 — a série em CACHE (até 10 min) não decide sozinha o silêncio: antes de avisar, relê fresca; se a fresca tem mensagem, não avisa; se a releitura falha, não avisa', async () => {
+  const velha = serie(SEG_16H46, 8, (h, a) => (h >= SEM_MSG_DESDE ? 0 : a)); // lida antes da 1ª mensagem da hora corrente
+  const fresca = serieDe21(SEG_16H46);
+  const ciclo = async (relida: Map<number, number> | Error) => {
+    const m = mundo({ agora: SEG_16H46 });
+    const pedidos: boolean[] = [];
+    (m.deps as unknown as { serie: (c: number, a: number, t: string, f?: boolean) => Promise<Map<number, number>> }).serie = async (_c, _a, _t, f) => {
+      pedidos.push(!!f);
+      if (!f) return velha;
+      if (relida instanceof Error) throw relida;
+      return relida;
+    };
+    const r = await A.cicloDoAlarme(m.deps, CAIXA);
+    return { r, pedidos, enviados: m.c.enviados.length };
+  };
+  const comMensagem = await ciclo(fresca);
+  assert.deepEqual({ r: comMensagem.r, e: comMensagem.enviados }, { r: 'ok', e: 0 }, 'a releitura trouxe a mensagem da hora corrente: nada de silêncio');
+  assert.deepEqual(comMensagem.pedidos, [false, true], 'leu do cache e releu fresca antes de decidir');
+  assert.equal((await ciclo(velha)).r, 'avisou', 'controle: a releitura também é silêncio, o aviso sai');
+  const falhou = await ciclo(new Error('relatório 500'));
+  assert.deepEqual({ r: falhou.r, e: falhou.enviados }, { r: 'ok', e: 0 }, 'não conseguiu confirmar com a série fresca: sem aviso');
+});
+
+test('revisão do sênior — queda avisada 08h, 1 mensagem às 09:05, Kapso de pé às 14h, «voltou» às 14h, depois nada: o silêncio avisa às 17:00 (a queda FECHADA não cala o silêncio por mais 4 h)', async () => {
+  const brtU = (h: number, min = 0) => Date.UTC(2026, 11, 21, h + 3, min); // 21/12 em BRT → UTC
+  const oitoH = brtU(8);
+  // 8/h até as 08h; a partir daí zero, menos 1 mensagem no balde das 09h
+  const dia = (agora: number) => serie(agora, 8, (h, a) => (h < oitoH ? a : h === brtU(9) ? 1 : 0));
+  const m = mundo({ agora: brtU(13, 50), serie: dia(brtU(13, 50)), saude: DESCONECTADO });
+  const chave = A.chaveDoEpisodio(10, 'forte');
+  await m.memoria.abrir(chave, new Date(oitoH), new Date(brtU(13, 45)));
+  await m.memoria.avisou(chave, new Date(oitoH), false);
+  const eventos: Array<{ quando: number; tipo: string }> = [];
+  let vistos = 0;
+  for (; m.c.agora <= brtU(18, 0); m.c.agora += 5 * 60_000) {
+    m.c.saude = m.c.agora < brtU(14, 0) ? DESCONECTADO : SAUDAVEL;
+    m.c.serie = dia(m.c.agora);
+    await A.cicloDoAlarme(m.deps, CAIXA);
+    for (; vistos < m.c.enviados.length; vistos++) eventos.push({ quando: m.c.agora, tipo: /Silêncio incomum/.test(m.c.enviados[vistos]!.texto) ? 'silencio' : /Voltou ao normal/.test(m.c.enviados[vistos]!.texto) ? 'voltou' : 'outro' });
+  }
+  const voltou = eventos.find((e) => e.tipo === 'voltou');
+  const silencio = eventos.find((e) => e.tipo === 'silencio');
+  assert.ok(voltou && voltou.quando >= brtU(14, 0) && voltou.quando <= brtU(14, 15), `o «voltou» sai logo depois das 14h (saiu ${voltou ? brt(voltou.quando) : 'nunca'})`);
+  assert.equal(silencio?.quando, brtU(17, 0), `o silêncio avisa às 17:00 BRT, não 4 h depois (avisou ${silencio ? brt(silencio.quando) : 'nunca'})`);
+  assert.deepEqual(eventos.map((e) => e.tipo), ['voltou', 'silencio']);
+});
+
+test('revisão do sênior — a lista do Kapso está presente mas a saúde não teve a vez (vez = false): o episódio aberto e nunca avisado NÃO fecha calado (o `leu` da queda é a SAÚDE, não «a lista veio»)', async () => {
+  const m = mundo({ saude: DESCONECTADO, envia: false });
+  await primeiraVarredura(m);
+  assert.equal(await A.cicloDoAlarme(m.deps, CAIXA), 'nao-saiu');
+  const chave = A.chaveDoEpisodio(10, 'forte');
+  m.c.vez = false; // não é a vez desta caixa ler a saúde; a lista (com o número CONNECTED) veio
+  for (let i = 0; i < 3; i++) {
+    m.c.agora += 5 * 60_000;
+    assert.notEqual(await A.cicloDoAlarme(m.deps, CAIXA), 'fechou-calado');
+  }
+  assert.equal(m.c.leiturasDeSaude, 2, 'a saúde não foi lida nas varreduras sem a vez');
+  assert.equal((await m.memoria.listar()).find((e) => e.chave === chave)!.resolvidoEm, null);
+});
+
+test('revisão do sênior — o aviso da queda SAIU mas o banco falhou ao marcar: a memória do processo diz que o João soube, e a queda aberta continua explicando o silêncio', async () => {
+  const m = mundo({ saude: DESCONECTADO, serie: serie(AGORA, 8, zeroDesde(ate(AGORA) - 8 * HORA)) });
+  const base = m.memoria;
+  (m.deps as unknown as { store: () => unknown }).store = () => ({ ...base, listar: () => base.listar(), abrir: base.abrir, visto: base.visto, fechar: base.fechar, avisou: async () => { throw new Error('banco fora'); } });
+  await A.cicloDoAlarme(m.deps, CAIXA); // 1ª leitura ruim: só anota
+  m.c.agora += 5 * 60_000;
+  await assert.rejects(A.cicloDoAlarme(m.deps, CAIXA)); // o «CAIU» sai, o banco falha ao marcar
+  assert.equal(m.c.enviados.filter((e) => /CAIU/.test(e.texto)).length, 1);
+  assert.equal((await base.listar()).find((e) => e.chave === A.chaveDoEpisodio(10, 'forte'))!.ultimoAvisoEm, null, 'o banco não guardou o aviso');
+  // a saúde some (sem a vez): sem sinal forte agora, o silêncio de 8 h está de pé — mas a queda ABERTA, que o João soube, o explica
+  m.c.vez = false;
+  m.c.saude = null;
+  for (let i = 0; i < 3; i++) {
+    m.c.agora += 5 * 60_000;
+    await A.cicloDoAlarme(m.deps, CAIXA).catch(() => undefined);
+  }
+  assert.equal(m.c.enviados.filter((e) => /Silêncio incomum/.test(e.texto)).length, 0);
+});

@@ -173,7 +173,7 @@ import {
 import { relatoriosLeadsHandler } from '../controllers/relatorios.controller.js';
 import { numerosHandler } from '../controllers/numeros.controller.js';
 import { gruposArquivoHandler, gruposDisponiveisHandler, gruposEnviarHandler, gruposEscolherHandler, gruposLidaHandler, gruposListaHandler, gruposMensagensHandler, gruposNaoLidasHandler } from '../controllers/crm-grupos.controller.js';
-import { resgateAcaoHandler, resgateLeadHandler, resgateLerHandler } from '../controllers/resgate-crm.controller.js';
+import { resgateAcaoHandler, resgateAcessoHandler, resgateLeadHandler, resgateLerHandler } from '../controllers/resgate-crm.controller.js';
 import { agendarDadosHandler, agendarEstadoHandler, agendarGravarHandler, agendarHorariosHandler } from '../controllers/cadastrar-agendar.controller.js';
 import { assistenteModeloPreenchidoHandler, assistenteAvaliarHandler, assistenteRespostasHandler, assistenteEstadoHandler, assistentePausaAcaoHandler, assistentePausaEstadoHandler, assistentePerguntarHandler, assistenteSugerirHandler } from '../controllers/assistente.controller.js';
 import { historicoConversaHandler } from '../controllers/historico-antigo.controller.js';
@@ -539,6 +539,8 @@ apiRouter.get('/public/relatorios/leads', relatoriosLeadsHandler);
 apiRouter.get('/public/funil/numeros', numerosHandler);
 // «Resgate» (14/12): a lista de resgate da unidade da conta, com o login do Chatwoot; lê e acrescenta linhas no RH. Chave por unidade (nasce desligada): 404 «desligado» enquanto não for ligada
 apiRouter.get('/public/funil/resgate', resgateLerHandler);
+// «posso abrir o Resgate?» (atalho da barra de baixo do celular): a mesma conferência da lista, sem ler o RH e sem devolver paciente
+apiRouter.get('/public/funil/resgate/acesso', resgateAcessoHandler);
 apiRouter.post('/public/funil/resgate/acao', resgateAcaoHandler);
 apiRouter.post('/public/funil/resgate/lead', resgateLeadHandler);
 // «Grupos» (15/12): os grupos do WhatsApp não oficial que a gestão escolheu, lidos e respondidos pela equipe, com o login do Chatwoot. Chave por unidade (nasce desligada): 404 «desligado» enquanto não for ligada.
