@@ -26,6 +26,7 @@ import {
   minutoLocal,
   qualRodada,
   _zerarTentativasDaFinalParaTeste,
+  _zerarRecuoDaIaParaTeste,
   MAX_TENTATIVAS_DA_FINAL,
   comQualificacao,
   rodarUnidade,
@@ -111,6 +112,7 @@ let m: Mundo;
 
 beforeEach(() => {
   _zerarTentativasDaFinalParaTeste();
+  _zerarRecuoDaIaParaTeste();
   m = { estado: 'seco', leads: new Map(), falas: new Map(), brutos: new Map(), eventos: new Map(), registros: [], escritas: [], chamadasIa: 0, leituras: [], simuladas: [], fechamentos: [], mudaAntesDeEscrever: null, ultimaLida: 0, iaFalha: false, noFollowUp: true, franquia: null, desligaNoMeio: false, tetoCampo: 0 };
 });
 
@@ -275,6 +277,10 @@ test('a resposta da IA que não dá para ler não vira decisão nenhuma; IA fora
   assert.equal(m.chamadasIa, 3);
   assert.equal(m.registros.length, 0, 'IA fora do ar: nada é registrado como leitura (tenta de novo depois)');
   assert.deepEqual(m.escritas, []);
+  // a rodada seguinte (10 min depois) NÃO bate de novo na IA: a unidade recua (a falha não deixa linha no diário, então o teto do dia não a pegaria)
+  const r2 = await rodarUnidade(unidade(), 'durante', deps());
+  assert.match(r2.encerrou ?? '', /recuo/);
+  assert.equal(m.chamadasIa, 3);
 });
 
 // ── LIGADO ──────────────────────────────────────────────────────────────────────────────────────────────────

@@ -90,6 +90,12 @@ export const MAX_IA_CARTAO_DIA = 3;
 /** gravações do MESMO campo no MESMO cartão em 24 h (anti-regravação) */
 export const MAX_GRAVACOES_POR_CAMPO_DIA = 2;
 const FALHAS_DA_IA_QUE_ENCERRAM = 3;
+const RECUO_DA_IA_BASE_MS = 30 * 60_000;
+const RECUO_DA_IA_MAX_MS = 2 * 3_600_000;
+const recuoDaIa = new Map<string, { ate: number; espera: number }>();
+export function _zerarRecuoDaIaParaTeste(): void {
+  recuoDaIa.clear();
+}
 const MAX_AUDIOS = 3;
 const PAUSA_LEITURA_MS = 250;
 const PAUSA_ESCRITA_MS = 400;
@@ -410,6 +416,8 @@ export async function rodarUnidade(unit: Unit, rodada: Rodada, deps: DepsDaOrgan
   if (!unit.kommoAccessToken) return { ...resumo, encerrou: 'unidade sem credencial do Kommo' };
 
   const agora = deps.agora();
+  const recuo = recuoDaIa.get(unit.id);
+  if (recuo && recuo.ate > agora.getTime()) return { ...resumo, encerrou: `a IA falhou há pouco: recuo até ${new Date(recuo.ate).toISOString().slice(11, 16)}Z` };
   const agoraEpoch = Math.floor(agora.getTime() / 1000);
   const tz = fusoDaUnidade(unit);
   const kommo = deps.kommo(unit);
@@ -477,6 +485,10 @@ export async function rodarUnidade(unit: Unit, rodada: Rodada, deps: DepsDaOrgan
       break;
     }
     if (falhasDaIa >= FALHAS_DA_IA_QUE_ENCERRAM) {
+      // IA fora do ar (ou sem chave) não deixa linha no diário e portanto não conta no teto do dia: recuo da unidade, dobrando até 2 h
+      const anterior = recuoDaIa.get(unit.id);
+      const espera = Math.min((anterior && anterior.ate > agora.getTime() - 3_600_000 ? anterior.espera * 2 : RECUO_DA_IA_BASE_MS), RECUO_DA_IA_MAX_MS);
+      recuoDaIa.set(unit.id, { ate: agora.getTime() + espera, espera });
       resumo.encerrou = 'a IA falhou várias vezes seguidas';
       break;
     }
