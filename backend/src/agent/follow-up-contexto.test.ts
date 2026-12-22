@@ -3,7 +3,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { contextoDoFollowUp, correcaoDoDeslize, deslizeDoFollowUp, regrasDoContexto } from './follow-up.js';
+import { contextoDoFollowUp, correcaoDoDeslize, deslizeDoFollowUp, ofertaVigente, regrasDoContexto } from './follow-up.js';
 import { agoraLocalISO } from './consulta-que-passou.js';
 
 const FUSO = 'America/Sao_Paulo';
@@ -97,4 +97,35 @@ test('saudação com preâmbulo curto (mesmo detector da revisora): «Oi, Maria!
   // NÃO é saudação: desejo de despedida e menção no meio da frase longa («bom dia» à noite, mas dito como despedida/citação)
   assert.equal(deslizeDoFollowUp('Qualquer coisa me chama. Tenha um bom dia amanhã!', noite, agoraNoite), null);
   assert.equal(deslizeDoFollowUp('Sua consulta é amanhã, e o doutor atende bem cedo, então chegue com calma e bom dia pra você', noite, agoraNoite), null);
+});
+
+const HA_3_DIAS = new Date('2026-12-18T14:00:00Z'); // sexta 18/12 11:00 em Brasília
+const HA_2_HORAS = new Date('2026-12-21T09:00:00Z'); // segunda 21/12 06:00 em Brasília
+
+test('horário velho não conta como «já ofereci»: «amanhã às 10h» dito há 3 dias era sábado 19/12, e hoje é segunda', () => {
+  const oferta = 'Tenho amanhã às 10h ou às 15h. Qual fica melhor?';
+  // lido a partir de hoje (o bug), «amanhã» seria terça 22/12 e a oferta pareceria viva
+  assert.equal(ofertaVigente({ texto: oferta, em: MANHA }, MANHA, FUSO), true); // o erro de antes: lida a partir de hoje, parece viva
+  assert.equal(ofertaVigente({ texto: oferta, em: HA_3_DIAS }, MANHA, FUSO), false);
+  assert.equal(ofertaVigente({ texto: oferta, em: HA_2_HORAS }, MANHA, FUSO), true); // dita há 2 h: amanhã = terça 22/12
+  const velho = contextoDoFollowUp(`PACIENTE: oi\nVOCÊ: ${oferta}\nPACIENTE: vou ver`, MANHA, FUSO, [{ texto: oferta, em: HA_3_DIAS }]);
+  assert.equal(velho.jaOfereceuHorarios, false);
+  assert.doesNotMatch(regrasDoContexto(velho), /JÁ ofereceu horários/);
+  const recente = contextoDoFollowUp(`PACIENTE: oi\nVOCÊ: ${oferta}\nPACIENTE: vou ver`, MANHA, FUSO, [{ texto: oferta, em: HA_2_HORAS }]);
+  assert.equal(recente.jaOfereceuHorarios, true);
+});
+
+test('horário SEM dia vence em 24 h; com dia futuro vale mesmo dito há dias', () => {
+  const semDia = 'Tenho às 10h ou às 15h. Qual fica melhor?';
+  assert.equal(ofertaVigente({ texto: semDia, em: HA_3_DIAS }, MANHA, FUSO), false);
+  assert.equal(ofertaVigente({ texto: semDia, em: HA_2_HORAS }, MANHA, FUSO), true);
+  // «dia 23/12» dito há 3 dias ainda está por vir
+  assert.equal(ofertaVigente({ texto: 'Posso quarta, 23/12, às 10h ou às 15h. Qual fica melhor?', em: HA_3_DIAS }, MANHA, FUSO), true);
+});
+
+test('pedido de áudio: «digitar» pede para escrever; «digital» não (limite de palavra)', () => {
+  const pede = contextoDoFollowUp('PACIENTE: [áudio do cliente]\nVOCÊ: Não consegui ouvir o seu áudio. Pode digitar o que falou?', MANHA, FUSO);
+  assert.equal(pede.pedidoDeAudioPendente, true);
+  const digital = contextoDoFollowUp('PACIENTE: oi\nVOCÊ: Seu exame digital chegou, o arquivo está anexo.', MANHA, FUSO);
+  assert.equal(digital.pedidoDeAudioPendente, false);
 });

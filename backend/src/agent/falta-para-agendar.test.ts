@@ -214,3 +214,27 @@ test('"Interior de Boa Vista" / "interior do Pará" / "fora de Marabá" são lug
   for (const v of ['Interior de Boa Vista', 'interior do Pará', 'Fora de Marabá']) assert.ok(!cidadeConhecida({ cidade: v }), v);
   assert.ok(cidadeConhecida({ cidade: 'Boa Vista' }));
 });
+
+test('<valor_e_horario>: «há quanto tempo» sai da lista (a regra nova proíbe a pergunta) e a cidade NÃO bloqueia os horários', () => {
+  const fatos = { nome: 'Ana', queixa: 'lombar' };
+  const antes = renderFaltaParaAgendar(fatos);
+  assert.match(antes, /tempo de dor/);
+  assert.match(antes, /pergunte há quanto tempo/);
+
+  const com = renderFaltaParaAgendar(fatos, { valorEHorario: true });
+  assert.doesNotMatch(com, /tempo de dor/);
+  assert.doesNotMatch(com, /há quanto tempo/);
+  // a cidade continua na lista, perguntada junto dos horários, sem «antes de oferecer qualquer horário»
+  assert.match(com, /cidade/);
+  assert.match(com, /NA MESMA mensagem em que oferece os horários/);
+  assert.match(com, /não bloqueia a oferta/);
+  assert.doesNotMatch(com, /antes de oferecer qualquer horário/);
+  assert.doesNotMatch(com, /Uma pergunta por mensagem/);
+});
+
+test('<valor_e_horario> sem agenda: sem «tempo de dor», e a cidade fica como era (não há horário para acompanhar)', () => {
+  const r = renderFaltaParaAgendar({ nome: 'Ana', queixa: 'lombar' }, { valorEHorario: true, semAgenda: true });
+  assert.doesNotMatch(r, /tempo de dor/);
+  assert.match(r, /antes de oferecer qualquer horário/);
+  assert.doesNotMatch(r, /NA MESMA mensagem em que oferece os horários/);
+});

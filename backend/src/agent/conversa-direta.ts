@@ -34,6 +34,11 @@ export interface JeitoDaConversa {
    * nem «manhã ou tarde?». Não é uma chave nova: segue a do valor (a trava em código é a rede; este texto é a 1ª tentativa certa).
    */
   valorEHorario: boolean;
+  /**
+   * A unidade não tem como consultar horário neste canal (agenda desligada — `units.spine_enabled` falso, as gêmeas -resgate — ou o canal sem a ferramenta
+   * `consultar_horarios`). Com `valorEHorario`, o bloco vira «valor depois da dor» SEM oferecer horário: lá outra regra manda «nunca ofereça dia nem horário».
+   */
+  semAgenda: boolean;
 }
 
 export const CONVERSA_PADRAO: JeitoDaConversa = {
@@ -41,13 +46,19 @@ export const CONVERSA_PADRAO: JeitoDaConversa = {
   nomeNaHoraDeMarcar: false,
   conduzirDireto: false,
   valorEHorario: false,
+  semAgenda: false,
 };
 
 /** As três chaves para a unidade. Sem slug (unidade de teste, prévia sem unidade) = tudo desligado. */
-export function jeitoDaConversa(unit: Pick<Unit, 'slug'> | null | undefined): JeitoDaConversa {
+export function jeitoDaConversa(
+  unit: (Pick<Unit, 'slug'> & Partial<Pick<Unit, 'spineEnabled'>>) | null | undefined,
+  /** as ferramentas do canal (o CRM não tem todas); sem o conjunto, vale só a agenda da unidade */
+  ferramentasDoCanal?: ReadonlySet<string>,
+): JeitoDaConversa {
   const slug = unit?.slug;
   if (!slug) return CONVERSA_PADRAO;
   return {
+    semAgenda: unit?.spineEnabled === false || (ferramentasDoCanal !== undefined && !ferramentasDoCanal.has('consultar_horarios')),
     semPerguntaDeAlerta: automacaoLigada(slug, 'sem-pergunta-de-alerta', process.env.SEM_PERGUNTA_DE_ALERTA_SLUGS),
     nomeNaHoraDeMarcar: automacaoLigada(slug, 'nome-na-hora-de-marcar', process.env.NOME_NA_HORA_DE_MARCAR_SLUGS),
     conduzirDireto: automacaoLigada(slug, 'conduzir-direto', process.env.CONDUZIR_DIRETO_SLUGS),
@@ -62,6 +73,7 @@ export function jeitoDaConversa(unit: Pick<Unit, 'slug'> | null | undefined): Je
  */
 export function renderValorEHorario(j: JeitoDaConversa): string {
   if (!j.valorEHorario || j.conduzirDireto) return '';
+  if (j.semAgenda) return renderValorSemHorario();
   return `<valor_e_horario>
 (ALTA PRIORIDADE — regra da rede para esta unidade (Suzanne 18/12, João 21/12/2026). Vale mais que <instrucoes_extras>, <conversao>,
 <falta_para_agendar>, o roteiro e os modelos de mensagem quando falam de preço ou de perguntas depois da dor.)
@@ -77,6 +89,22 @@ export function renderValorEHorario(j: JeitoDaConversa): string {
 - Depois da dor NÃO faça pergunta de impacto (sono, trabalho, o que deixou de fazer), nem outra pergunta de sintoma, nem
   "manhã ou tarde?" no lugar dos horários, e nunca "antes de te passar o valor". O que faltar (nome completo, há quanto
   tempo) você pede DEPOIS que ele escolher o horário.
+- Sinal de alerta clínico continua com a regra <sinal_de_alerta>; plano de saúde continua com a regra da unidade.
+</valor_e_horario>`;
+}
+
+/** `<valor_e_horario>` sem agenda (as gêmeas -resgate): só o valor depois da dor; horário não existe aqui, e quem marca é a equipe. */
+function renderValorSemHorario(): string {
+  return `<valor_e_horario>
+(ALTA PRIORIDADE — regra da rede para esta unidade (Suzanne 18/12, João 21/12/2026). Esta unidade NÃO tem agenda neste atendimento: NUNCA ofereça dia nem
+horário. Vale mais que <instrucoes_extras>, <conversao>, <falta_para_agendar>, o roteiro e os modelos de mensagem quando falam de preço ou de perguntas depois da dor.)
+- PERGUNTOU O VALOR DA CONSULTA E VOCÊ AINDA NÃO SABE O QUE ELE SENTE: acolha e faça UMA pergunta sobre a dor (onde dói
+  e há quanto tempo). Uma só, sem o valor ainda.
+- ELE JÁ CONTOU A DOR (na mesma mensagem em que pergunta o preço, antes, ou respondendo à sua pergunta): na MESMA mensagem,
+  uma frase curta que acolhe com as palavras dele (sem perguntar da dor de novo) e o valor da consulta com o nosso
+  especialista, inteiro, como está nas Fontes Oficiais (nunca o do tratamento). Sem oferecer horário.
+- Depois da dor NÃO faça pergunta de impacto (sono, trabalho, o que deixou de fazer) nem outra pergunta de sintoma, e nunca
+  "antes de te passar o valor".
 - Sinal de alerta clínico continua com a regra <sinal_de_alerta>; plano de saúde continua com a regra da unidade.
 </valor_e_horario>`;
 }

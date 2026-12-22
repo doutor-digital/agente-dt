@@ -105,16 +105,18 @@ export function regraDoNome(nome: string | null): string {
     : '- NÃO chame o paciente pelo nome nem por apelido: não sabemos como ele se chama. Cumprimente sem nome ("Oi!").';
 }
 
-async function historico(conversationId: string, limite = 12): Promise<{ texto: string; pedidosDeNome: number }> {
+async function historico(conversationId: string, limite = 12): Promise<{ texto: string; pedidosDeNome: number; falasDaIa: FalaDaIa[] }> {
   // Lê a mesma janela que o agente usa para contar os pedidos de nome (JANELA_FALAS); o texto vai só com as últimas.
   const msgs = await prisma.message.findMany({
     where: { conversationId },
     orderBy: { createdAt: 'desc' },
     take: Math.max(limite, JANELA_FALAS),
-    select: { role: true, content: true },
+    select: { role: true, content: true, createdAt: true },
   });
   msgs.reverse();
   return {
+    // as falas da Sofia com o INSTANTE em que foram ditas: «amanhã às 10h» e «terça» se leem a partir daí, não de hoje (`ofertaVigente`)
+    falasDaIa: msgs.slice(-limite).filter((m) => m.role !== 'user').map((m) => ({ texto: m.content, em: m.createdAt })),
     texto: msgs
       .slice(-limite)
       .map((m) => `${m.role === 'user' ? 'PACIENTE' : 'VOCÊ'}: ${m.content}`)
@@ -279,7 +281,7 @@ export interface ContextoDoFollowUp {
 }
 
 const FALA_DE_AUDIO = /(?<!\p{L})(?:[áa]udios?|arquivos?|anexos?|grava[cç][aã]o)(?!\p{L})/iu;
-const PEDIU_PARA_ESCREVER = /escrev|digit|repet|mandar de novo|enviar de novo|reenvi|n[aã]o (?:consegui|deu pra|foi poss[ií]vel) (?:ouvir|escutar|abrir)/i;
+const PEDIU_PARA_ESCREVER = /escrev|\bdigit(?:e|a|ar|ou|ando)\b|repet|mandar de novo|enviar de novo|reenvi|n[aã]o (?:consegui|deu pra|foi poss[ií]vel) (?:ouvir|escutar|abrir)/i;
 
 /** As falas da conversa no formato de `historico` («PACIENTE: …» / «VOCÊ: …»), cada uma inteira (pode ter várias linhas). */
 function falasDoHistorico(conversa: string): Array<{ ia: boolean; texto: string }> {
@@ -292,22 +294,40 @@ function falasDoHistorico(conversa: string): Array<{ ia: boolean; texto: string 
   return falas;
 }
 
-export function contextoDoFollowUp(conversa: string, agora: Date, fuso: string): ContextoDoFollowUp {
-  const p = partesNoFuso(agora, fuso);
+/** Uma fala da Sofia e o instante em que foi dita. */
+export interface FalaDaIa {
+  texto: string;
+  em: Date;
+}
+
+/** Horário SEM dia («às 10h») some depois disto: numa reativação dias depois ele não é mais uma oferta em aberto. */
+const VALIDADE_DA_OFERTA_SEM_DIA_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * A fala de agora ainda tem uma oferta de horário em aberto? Os dias relativos («amanhã», «terça») são lidos a partir do instante EM QUE A OFERTA FOI FEITA
+ * (não de hoje: «amanhã às 10h» dito há 3 dias era há 2 dias), e horário sem dia vale 24 h. Oferta com dia só conta se esse dia/hora ainda não passou.
+ */
+export function ofertaVigente(fala: FalaDaIa, agora: Date, fuso: string): boolean {
+  const ofertas = horariosOferecidos(fala.texto, agoraLocalISO(fuso, fala.em));
+  if (ofertas.length === 0) return false;
   const agoraLocal = agoraLocalISO(fuso, agora);
+  const idadeMs = agora.getTime() - fala.em.getTime();
+  return ofertas.some((o) => (o.data === null ? idadeMs <= VALIDADE_DA_OFERTA_SEM_DIA_MS : horariosQueJaPassaram([o], agoraLocal).length === 0));
+}
+
+export function contextoDoFollowUp(conversa: string, agora: Date, fuso: string, falasDaIa?: readonly FalaDaIa[]): ContextoDoFollowUp {
+  const p = partesNoFuso(agora, fuso);
   const falas = falasDoHistorico(conversa);
   const daIa = falas.filter((f) => f.ia);
   const ultimaDaIa = daIa[daIa.length - 1]?.texto ?? '';
+  // sem os instantes (só o texto da conversa) a fala vale como dita agora: o comportamento de antes
+  const comInstante: FalaDaIa[] = falasDaIa ? [...falasDaIa] : daIa.map((f) => ({ texto: f.texto, em: agora }));
   return {
     horaLocal: `${String(p.hora).padStart(2, '0')}:${String(p.min).padStart(2, '0')}`,
     hora: p.hora,
     min: p.min,
     cumprimento: cumprimentoQueServeAHora({ hora: p.hora, min: p.min }),
-    // só oferta que ainda não passou (a reativação roda dias depois: horário vencido não conta como «já ofereci»)
-    jaOfereceuHorarios: daIa.some((f) => {
-      const ofertas = horariosOferecidos(f.texto, agoraLocal);
-      return ofertas.length > 0 && horariosQueJaPassaram(ofertas, agoraLocal).length < ofertas.length;
-    }),
+    jaOfereceuHorarios: comInstante.some((f) => ofertaVigente(f, agora, fuso)),
     pedidoDeAudioPendente: FALA_DE_AUDIO.test(ultimaDaIa) && PEDIU_PARA_ESCREVER.test(ultimaDaIa),
   };
 }
@@ -359,7 +379,7 @@ export async function runAgentFollowUp(args: FollowUpArgs): Promise<string | nul
     return null;
   }
 
-  const { texto: conversa, pedidosDeNome } = await historico(args.conversationId);
+  const { texto: conversa, pedidosDeNome, falasDaIa } = await historico(args.conversationId);
   if (!conversa.trim()) return null;
   const contato = await prisma.conversation
     .findUnique({ where: { id: args.conversationId }, select: { contactName: true } })
@@ -391,7 +411,7 @@ export async function runAgentFollowUp(args: FollowUpArgs): Promise<string | nul
   }
 
   const fuso = fusoDaUnidade(unit);
-  const contexto = contextoDoFollowUp(conversa, agora, fuso);
+  const contexto = contextoDoFollowUp(conversa, agora, fuso, falasDaIa);
   const instrucao = `
 VOCÊ ESTÁ RETOMANDO UMA CONVERSA QUE PAROU. O paciente não respondeu sua última
 mensagem. Escreva UMA mensagem curta de reengajamento.

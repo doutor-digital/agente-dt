@@ -71,6 +71,7 @@ test('chaves ligadas só em Timbó: outra unidade não muda', () => {
       nomeNaHoraDeMarcar: true,
       conduzirDireto: true,
       valorEHorario: false,
+      semAgenda: false,
     });
     assert.deepEqual(jeitoDaConversa(unidade('doutor-hernia-outra')), CONVERSA_PADRAO);
     const outra = composeSystemPrompt({ unit: unidade('doutor-hernia-outra') });
@@ -277,4 +278,40 @@ test('<valor_e_horario>: desligado = vazio; com conduzir-direto = vazio (o valor
   assert.match(b, /consultar_horarios/);
   assert.match(b, /<sinal_de_alerta>/);
   assert.doesNotMatch(b, /R\$\s?\d/);
+});
+
+test('<valor_e_horario> sem agenda (gêmeas -resgate, spine_enabled falso): só o valor depois da dor, sem instrução de horário', () => {
+  const antes = process.env.PRECO_DEPOIS_DA_DOR_SLUGS;
+  process.env.PRECO_DEPOIS_DA_DOR_SLUGS = 'acailandia-resgate,doutor-hernia-maraba';
+  try {
+    const gemea = unidade('acailandia-resgate', { spineEnabled: false } as Partial<Unit>);
+    const j = jeitoDaConversa(gemea);
+    assert.equal(j.valorEHorario, true);
+    assert.equal(j.semAgenda, true);
+    const p = composeSystemPrompt({ unit: gemea });
+    assert.match(p, /<valor_e_horario>/);
+    assert.match(p, /NUNCA ofereça dia nem\s+horário/);
+    assert.doesNotMatch(p, /DOIS horários reais/);
+    assert.doesNotMatch(p, /2 horários reais/);
+    assert.doesNotMatch(p, /consultar_horarios antes/);
+    assert.doesNotMatch(p, /qual fica melhor/);
+    assert.match(p, /sem oferecer dia nem horário/);
+    assert.match(p, /valor da consulta, sem horário/);
+    assert.doesNotMatch(p, /APROFUNDAR O IMPACTO/);
+
+    // com agenda ligada, na mesma chave: a instrução de horários continua (a regra da Suzanne)
+    const comAgenda = composeSystemPrompt({ unit: unidade('doutor-hernia-maraba', { spineEnabled: true } as Partial<Unit>) });
+    assert.match(comAgenda, /DOIS horários reais/);
+    assert.match(comAgenda, /valor da consulta \+ 2 horários reais/);
+
+    // agenda ligada mas o canal sem a ferramenta de horários: também sem instrução de horário
+    const semFerramenta = jeitoDaConversa(unidade('doutor-hernia-maraba', { spineEnabled: true } as Partial<Unit>), new Set(['pausar_ia']));
+    assert.equal(semFerramenta.semAgenda, true);
+    assert.doesNotMatch(renderValorEHorario(semFerramenta), /DOIS horários reais|consultar_horarios/);
+    const comFerramenta = jeitoDaConversa(unidade('doutor-hernia-maraba', { spineEnabled: true } as Partial<Unit>), new Set(['consultar_horarios']));
+    assert.equal(comFerramenta.semAgenda, false);
+  } finally {
+    if (antes === undefined) delete process.env.PRECO_DEPOIS_DA_DOR_SLUGS;
+    else process.env.PRECO_DEPOIS_DA_DOR_SLUGS = antes;
+  }
 });

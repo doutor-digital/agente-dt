@@ -1331,7 +1331,12 @@ export function tabelaDeEstadosDoInicio(jeito: JeitoDaConversa): string {
   if (!jeito.conduzirDireto) {
     // <valor_e_horario> (sênior 21/12): a tabela não pode mandar «aprofundar o IMPACTO» na unidade em que a dor leva direto ao valor + 2 horários
     const tabela = jeito.valorEHorario
-      ? TABELA_DO_INICIO_DA_REDE.replace('contou a queixa              →  aprofundar o IMPACTO (ver abaixo)', 'contou a queixa              →  valor da consulta + 2 horários reais (ver valor_e_horario)')
+      ? TABELA_DO_INICIO_DA_REDE.replace(
+          'contou a queixa              →  aprofundar o IMPACTO (ver abaixo)',
+          jeito.semAgenda
+            ? 'contou a queixa              →  valor da consulta, sem horário (ver valor_e_horario)'
+            : 'contou a queixa              →  valor da consulta + 2 horários reais (ver valor_e_horario)',
+        )
       : TABELA_DO_INICIO_DA_REDE;
     if (!jeito.nomeNaHoraDeMarcar) return tabela;
     return tabela.replace('  chegou agora                 →  acolher e pedir o nome. Só isso.\n', chegou).replace(
@@ -1414,14 +1419,14 @@ const FRASE_DE_EMOJI_DO_ROTEIRO = 'No máximo um emoji.';
 
 /** Os blocos de jeito de conversa da unidade: <roteiro_de_conversa> (chave `roteiro-conversao`) e <conversa_direta> (as três chaves de conversa-direta.ts), esta por último. Vazio com todas desligadas. */
 function renderConversaDiretaDaUnidade(unit: Unit, ferramentasDoCanal?: ReadonlySet<string>): string {
-  const direta = renderConversaDireta(jeitoDaConversa(unit), { clinica: ehClinicaParaSinalDeAlerta(unit), ...(canalTem(ferramentasDoCanal, 'atualizar_titulo_lead') ? {} : { semTitulo: true }), ...(canalTem(ferramentasDoCanal, 'resumir_lead_para_sdr') ? {} : { semResumo: true }) });
+  const direta = renderConversaDireta(jeitoDaConversa(unit, ferramentasDoCanal), { clinica: ehClinicaParaSinalDeAlerta(unit), ...(canalTem(ferramentasDoCanal, 'atualizar_titulo_lead') ? {} : { semTitulo: true }), ...(canalTem(ferramentasDoCanal, 'resumir_lead_para_sdr') ? {} : { semResumo: true }) });
   // Chave `roteiro-conversao` (roteiro-de-conversa.ts): a ordem e o tamanho da conversa, sem nenhum fato novo. Vazio com a chave desligada.
   // Vem ANTES da conversa direta: o que está por último no prompt pesa mais, e `<conversa_direta>` (decisão do João) vence o roteiro.
   // Chave `emoji-da-unidade`: o roteiro diz «No máximo um emoji»; numa unidade que proíbe emoji ele vira «Sem emoji».
   const roteiro = roteiroDeConversaDaUnidade(unit);
   const roteiroDaUnidade = roteiro && perfilDeEmojiDaUnidade(unit).semEmoji ? roteiro.replace(FRASE_DE_EMOJI_DO_ROTEIRO, 'Sem emoji (esta unidade não usa).') : roteiro;
   // <valor_e_horario> (regra da Suzanne, unidades com a chave do valor ligada): por último, vence o roteiro e o prompt da unidade no que fala de preço e de perguntas depois da dor.
-  return [roteiroDaUnidade, direta, renderValorEHorario(jeitoDaConversa(unit))].filter(Boolean).join('\n\n');
+  return [roteiroDaUnidade, direta, renderValorEHorario(jeitoDaConversa(unit, ferramentasDoCanal))].filter(Boolean).join('\n\n');
 }
 
 function renderConversao(unit: Unit, ferramentasDoCanal?: ReadonlySet<string>): string {
@@ -1476,7 +1481,7 @@ function renderConversao(unit: Unit, ferramentasDoCanal?: ReadonlySet<string>): 
       : `A consulta é ${precoPix} antecipado e é onde a gente`;
 
   // Chaves de conversa curta (Timbó, 11/11/2026, conversa-direta.ts). Desligadas, o texto é o de sempre, letra por letra.
-  const jeito = jeitoDaConversa(unit);
+  const jeito = jeitoDaConversa(unit, ferramentasDoCanal);
   const precoTexto = jeito.conduzirDireto
     ? `PERGUNTOU O PREÇO, O VALOR VAI NA HORA (decisão do João para esta unidade).
 O valor da consulta é a PRIMEIRA frase da resposta, inteiro e sem rodeio, mesmo que
@@ -1511,7 +1516,13 @@ unidade): nada de "tem te tirado o sono?", "há quanto tempo?", "o que já tento
 Contou a dor e é coluna, você reconhece em UMA frase e conduz para a consulta.
 `
     : jeito.valorEHorario
-      ? `SEM PERGUNTA DE IMPACTO depois da queixa (regra da rede para esta unidade, ver
+      ? jeito.semAgenda
+        ? `SEM PERGUNTA DE IMPACTO depois da queixa (regra da rede para esta unidade, ver
+<valor_e_horario>): contou a dor, na MESMA mensagem vão o acolhimento com as palavras
+dele e o valor da consulta. Esta unidade não tem agenda aqui: sem oferecer dia nem horário.
+Nada de "tem te tirado o sono?" nem "atrapalha no trabalho?".
+`
+        : `SEM PERGUNTA DE IMPACTO depois da queixa (regra da rede para esta unidade, ver
 <valor_e_horario>): contou a dor, na MESMA mensagem vão o acolhimento com as palavras
 dele, o valor da consulta e DOIS horários reais (consultar_horarios antes). Nada de
 "tem te tirado o sono?", "atrapalha no trabalho?" nem "manhã ou tarde?".
@@ -3211,7 +3222,7 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
   // própria IA grava; sem isso ela sabe o que já foi dito e não o que falta.
   const faltaBlock = renderFaltaParaAgendar(
     (leadMemory?.facts as Record<string, unknown> | null) ?? null,
-    { semPedirNome: doHistorico.semPedirNome, jaRespondidos: doHistorico.jaRespondidos, ...jeitoDaConversa(unit) },
+    { semPedirNome: doHistorico.semPedirNome, jaRespondidos: doHistorico.jaRespondidos, ...jeitoDaConversa(unit, input.ferramentasDoCanal) },
   );
   if (lessonsBlock) blocks.push(lessonsBlock);
   const memoryBlock = renderLeadMemory(leadMemory, fusoDaUnidade(unit), agoraLocalISO(fusoDaUnidade(unit), input.agora));
@@ -3359,7 +3370,7 @@ export function composeSystemPromptParts(input: ComposeInput): {
   if (outraSofiaBlock) dynamic.push(outraSofiaBlock);
   const faltaBlock = renderFaltaParaAgendar(
     (leadMemory?.facts as Record<string, unknown> | null) ?? null,
-    { semPedirNome: doHistorico.semPedirNome, jaRespondidos: doHistorico.jaRespondidos, ...jeitoDaConversa(unit) },
+    { semPedirNome: doHistorico.semPedirNome, jaRespondidos: doHistorico.jaRespondidos, ...jeitoDaConversa(unit, input.ferramentasDoCanal) },
   );
   if (faltaBlock) dynamic.push(faltaBlock);
   // Se a resposta anterior não chegou, ela precisa saber ANTES de responder:
