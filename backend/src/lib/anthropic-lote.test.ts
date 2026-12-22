@@ -58,6 +58,7 @@ function servidor(comp: Comportamento = {}) {
   const lotes: Array<{ id: string; itens: Array<{ custom_id: string; params: Record<string, unknown> }> }> = [];
   const cancelados: string[] = [];
   const consultas = new Map<string, number>();
+  const fechados = new Set<string>();
   const cliente: ClienteDeLote = {
     criar: async (itens) => {
       if (comp.falharAoCriar) throw new Error('500 do servidor');
@@ -70,10 +71,11 @@ function servidor(comp: Comportamento = {}) {
       const n = (consultas.get(id) ?? 0) + 1;
       consultas.set(id, n);
       const pronto = !comp.nuncaTermina && n > (comp.consultasAteTerminar ?? 1);
+      if (pronto) fechados.add(id);
       return { processing_status: pronto ? 'ended' : 'in_progress' };
     },
     resultados: async (id) => {
-      if (comp.falharResultados) throw new Error('results_url indisponível');
+      if (comp.falharResultados || !fechados.has(id)) throw new Error('results_url indisponível (o lote não fechou)');
       const lote = lotes.find((l) => l.id === id)!;
       const itens: ItemDoResultado[] = lote.itens.map((i) => ({
         custom_id: i.custom_id,
@@ -175,14 +177,15 @@ test('criarFetchEmLote: o fetch que o SDK usa leva /v1/messages para a fila e o 
   const f = fila(srv);
   const chamadasReais: string[] = [];
   const fetchReal = (async (u: string) => {
-    chamadasReais.push(String(u));
+    chamadasReais.push((u as unknown) instanceof Request ? (u as unknown as Request).url : String(u));
     return new Response('{}');
   }) as unknown as typeof fetch;
   const meuFetch = criarFetchEmLote(f, fetchReal);
   const r = await meuFetch(URL_MENSAGENS, { method: 'POST', headers: { authorization: 'Bearer k' }, body: JSON.stringify({ model: 'm', max_tokens: 5, messages: [{ role: 'user', content: 'oi' }] }) });
   assert.equal(await texto(r), 'resp:oi');
   await meuFetch('https://api.anthropic.com/v1/models');
-  assert.deepEqual(chamadasReais, ['https://api.anthropic.com/v1/models']);
+  await meuFetch(new Request(URL_MENSAGENS, { method: 'POST', body: '{}' })); // um Request pronto não dá para ler sem consumir o corpo: tempo real
+  assert.deepEqual(chamadasReais, ['https://api.anthropic.com/v1/models', URL_MENSAGENS]);
 });
 
 // ── cache: o primer ───────────────────────────────────────────────────────────────────────────────
@@ -295,7 +298,7 @@ test('falha ao ler os resultados: o que não chegou segue em tempo real', async 
   const srv = servidor({ falharResultados: true });
   const f = fila(srv);
   assert.equal(await texto(await pedido(f, 'a')), 'TEMPO-REAL:a');
-  assert.deepEqual(srv.cancelados, ['lote_1'], 'o que foi para tempo real não pode ser cobrado também no lote');
+  assert.deepEqual(srv.cancelados, [], 'o lote já tinha fechado: nada a cancelar');
 });
 
 test('o primer que falhou não vale para sempre: depois da validade do cache o próximo pedido tenta esquentar de novo', async () => {
@@ -313,6 +316,21 @@ test('o primer que falhou não vale para sempre: depois da validade do cache o p
   agora += 20_000; // passou a validade
   await Promise.all(['c', 'd'].map((t) => pedido(f, t, { system: SISTEMA_COM_CACHE })));
   assert.deepEqual(srv.lotes[antes]!.itens.map((i) => textoDoPedido(i.params)), ['c'], 'voltou a mandar um primer sozinho');
+});
+
+test('falha ao acompanhar (consultas caindo): cancela, ESPERA o lote fechar e colhe o que terminou ANTES de mandar o resto para tempo real', async () => {
+  const srv = servidor({ resultado: (_id, p) => (textoDoPedido(p) === 'terminou' ? sucesso('do-lote') : { type: 'canceled' }) });
+  let consultas = 0;
+  const original = srv.cliente.consultar;
+  srv.cliente.consultar = async (id) => {
+    consultas += 1;
+    if (consultas <= 5) throw new Error('rede caiu'); // 5 falhas seguidas derrubam o acompanhamento
+    return original(id);
+  };
+  const f = fila(srv, {}, { esperaDoCancelamentoMs: 60_000 });
+  const rs = await Promise.all([pedido(f, 'terminou'), pedido(f, 'nao-terminou')]);
+  assert.deepEqual(await Promise.all(rs.map(texto)), ['do-lote', 'TEMPO-REAL:nao-terminou'], 'o que o lote já tinha entregue NÃO vai de novo em tempo real');
+  assert.deepEqual(srv.cancelados, ['lote_1']);
 });
 
 test('quem desiste (sinal abortado) é solto na hora; os outros do lote seguem', async () => {

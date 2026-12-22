@@ -441,6 +441,16 @@ export class FilaDeLote {
 
     try {
       await this.esperarOFim(cliente, loteId, inicio);
+    } catch (err) {
+      logger.warn({ err: String(err), lote: loteId }, 'lote: falha ao acompanhar; cancelo e colho o que já terminou antes de ir para o tempo real');
+      // O cancelamento é ASSÍNCRONO: o que já estava em andamento ainda termina (e é cobrado). Por isso: cancela (se o prazo ainda não o fez), ESPERA o lote fechar
+      // e lê os resultados abaixo; só o que não saiu de lá vai em tempo real. Lote que nem fecha = melhor esforço (registrado), pode haver cobrança dupla.
+      if (!(err instanceof LoteNaoFechou)) {
+        await cliente.cancelar(loteId).catch(() => undefined);
+        await this.esperarOFim(cliente, loteId, this.agora(), this.agora()).catch(() => undefined);
+      }
+    }
+    try {
       for await (const r of await cliente.resultados(loteId)) {
         const item = porId.get(r.custom_id);
         if (!item || item.encerrado) continue;
@@ -454,9 +464,7 @@ export class FilaDeLote {
         // canceled / expired: ficam para o tempo real, abaixo
       }
     } catch (err) {
-      logger.warn({ err: String(err), lote: loteId }, 'lote: falha ao acompanhar; o que não chegou segue em tempo real');
-      // o que vai em tempo real não pode ser cobrado também no lote: para o que ainda não começou (lote já fechado = o cancelamento é recusado, e tudo bem)
-      if (!(err instanceof LoteNaoFechou)) await cliente.cancelar(loteId).catch(() => undefined);
+      logger.warn({ err: String(err), lote: loteId }, 'lote: não consegui ler os resultados; o que não chegou segue em tempo real');
     }
     // nada fica pendurado: o que o lote não entregou (prazo, cancelamento, expirado) vai em tempo real
     const restantes = itens.filter((i) => !i.encerrado);
@@ -465,9 +473,10 @@ export class FilaDeLote {
     return sucessos;
   }
 
-  private async esperarOFim(cliente: ClienteDeLote, loteId: string, inicio: number): Promise<void> {
+  /** `jaCanceladoEm`: o lote já foi cancelado (por quem chamou): só espera ele fechar, dentro da `esperaDoCancelamentoMs`. */
+  private async esperarOFim(cliente: ClienteDeLote, loteId: string, inicio: number, jaCanceladoEm: number | null = null): Promise<void> {
     let espera = this.opcoes.pollMs;
-    let canceladoEm: number | null = null;
+    let canceladoEm: number | null = jaCanceladoEm;
     let falhasSeguidas = 0;
     for (;;) {
       await this.esperar(espera);
@@ -494,8 +503,9 @@ export class FilaDeLote {
 
 export function criarFetchEmLote(fila: FilaDeLote, fetchReal: typeof fetch = (...a) => globalThis.fetch(...a)): typeof fetch {
   return ((entrada: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
-    const url = typeof entrada === 'string' ? entrada : entrada instanceof URL ? entrada.href : entrada.url;
-    return fila.pedir(url, init ?? {}, fetchReal);
+    // O SDK chama `fetch(url, init)`. Um `Request` pronto leva cabeçalhos, corpo e sinal DENTRO dele: não dá para ler daqui sem consumir o corpo, então segue em tempo real.
+    if (typeof entrada !== 'string' && !(entrada instanceof URL)) return fetchReal(entrada, init);
+    return fila.pedir(typeof entrada === 'string' ? entrada : entrada.href, init ?? {}, fetchReal);
   }) as typeof fetch;
 }
 
