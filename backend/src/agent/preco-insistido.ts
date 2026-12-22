@@ -127,10 +127,12 @@ export function renderPrecoInsistido(falas: Fala[], valor: ValorDaConsulta): str
   const insistiu = insistenciaNoPreco(falas);
   if (!insistiu) return '';
   if (precoDasSessoesEmAberto(falas)) return '';
+  // Recife, 22/12/2026: com "ele já tinha perguntado antes" aqui, a Sofia repetia isso ao paciente ("Essa já é a
+  // segunda vez que você pergunta, então vou direto ao ponto"), que se sentiu repreendido e pediu desculpas.
   const porque =
     insistiu === 'pediu_so_o_valor'
       ? 'Ele pediu o valor com todas as letras.'
-      : 'Ele já tinha perguntado o valor antes e está perguntando de novo.';
+      : 'O paciente quer saber o valor agora.';
   const comoDizer = valor.frase
     ? `  > "A consulta com o nosso especialista é ${valor.frase}."`
     : '  > o valor da consulta com o nosso especialista que está nas suas fontes, inteiro (os dois valores, se houver).';
@@ -141,6 +143,8 @@ export function renderPrecoInsistido(falas: Fala[], valor: ValorDaConsulta): str
     comoDizer,
     '- NADA antes do valor: nem pergunta de nome, de dor, de cidade, nem horário. Não diga que "depende", que a equipe',
     '  informa ou que vai explicar depois.',
+    '- NUNCA diga ao paciente que ele já perguntou, nem comente a repetição ou a insistência ("é a segunda vez",',
+    '  "como eu disse", "vou direto ao ponto"). Este aviso é só para você: responda com simpatia, como se fosse a 1ª vez.',
     '- Se ele contou que tem plano e as suas fontes têm valor com a carteirinha, diga esse valor também.',
     '- Só DEPOIS do valor, UMA pergunta curta: sobre a dor, se você ainda não sabe; senão, um horário.',
     '</preco_insistido>',
