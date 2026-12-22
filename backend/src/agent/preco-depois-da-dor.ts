@@ -256,11 +256,20 @@ export function avaliarValorDaConsulta(e: EntradaDoValor): VereditoDoValor {
   return { dispara: true, motivo, dorVia };
 }
 
-/** Em que termos o motivo vai para a instrução e para o rastro. */
+/**
+ * Em que termos o motivo vai para a INSTRUÇÃO ao modelo. Neutro de propósito (Recife, 22/12): quem lê isto repete ao paciente o que lê, então nenhum motivo diz «2ª vez»
+ * nem «ele já perguntou». O rastro (que só a equipe lê) tem o seu texto em `PORQUE_NO_RASTRO`.
+ */
 export const PORQUE_DO_VALOR: Record<MotivoDoValor, string> = {
   'contou-a-dor': 'ele já contou o que sente',
-  perguntou_de_novo: 'é a 2ª vez que ele pergunta o valor',
+  perguntou_de_novo: 'ele quer saber o valor agora',
   pediu_so_o_valor: 'ele disse que só quer o valor ou que não quer contar',
+};
+
+/** Os mesmos motivos para o TÍTULO do passo no rastro (lido só pela equipe, nunca pelo modelo): aqui pode dizer que ele perguntou de novo. */
+export const PORQUE_NO_RASTRO: Record<MotivoDoValor, string> = {
+  ...PORQUE_DO_VALOR,
+  perguntou_de_novo: 'ele perguntou o valor de novo',
 };
 
 /** O texto do valor para a instrução: a frase das fontes da unidade, ou a ordem de usar o que está nas fontes (sem número escrito aqui). */
@@ -286,6 +295,7 @@ export function instrucaoRefazerComOValor(a: { motivo: MotivoDoValor; frase: str
     '3. dois horários REAIS: se você ainda não consultou a agenda neste turno, chame consultar_horarios antes de escrever; nunca invente horário nem escreva «manhã ou tarde?»;\n' +
     '4. termine com UMA pergunta curta (qual dos horários fica melhor).\n' +
     'NÃO escreva «já te explico», «só me conta antes», «antes de te passar o valor» nem «mas antes me conta»: o adiamento acabou, o valor vai NESTA mensagem. ' +
+    'NÃO comente que o paciente já perguntou, nem a repetição ou a insistência («como eu disse», «vou direto ao ponto», «é a segunda vez»): este aviso é só para você; responda com simpatia, como se fosse a 1ª vez. ' +
     'Responda só com a mensagem final ao paciente.'
   );
 }
@@ -303,7 +313,7 @@ export function anteporOValor(texto: string, frase: string | null): string {
 
 /** A frase (sem texto de paciente) que vai ao rastro quando a trava age. */
 export function tituloDoPasso(a: { motivo: MotivoDoValor; resultado: 'refeita' | 'seco' | 'refeita-sem-valor' | 'refeita-com-ferramenta' | 'falhou' | 'sem-voltas' | 'plano-b' | 'mudou-o-turno' | 'valor-pelo-codigo' }): string {
-  const base = `💲 Valor da consulta depois da dor (${PORQUE_DO_VALOR[a.motivo] ?? PORQUE_DO_VALOR['contou-a-dor']})`;
+  const base = `💲 Valor da consulta depois da dor (${PORQUE_NO_RASTRO[a.motivo] ?? PORQUE_NO_RASTRO['contou-a-dor']})`;
   switch (a.resultado) {
     case 'seco':
       return `${base} — SECO: a resposta saiu sem o valor e seria refeita`;

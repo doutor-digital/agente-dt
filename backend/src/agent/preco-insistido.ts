@@ -139,7 +139,7 @@ export function renderPrecoInsistido(falas: Fala[], valor: ValorDaConsulta): str
   return [
     '<preco_insistido>',
     '(ALTA PRIORIDADE — neste turno vale mais que "dor primeiro")',
-    `${porque} Acabou o adiamento: o valor vem AGORA, na PRIMEIRA frase da resposta, inteiro:`,
+    `${porque} O valor vem AGORA, na PRIMEIRA frase da resposta, inteiro:`,
     comoDizer,
     '- NADA antes do valor: nem pergunta de nome, de dor, de cidade, nem horário. Não diga que "depende", que a equipe',
     '  informa ou que vai explicar depois.',
@@ -289,7 +289,7 @@ export function renderPrecoDasSessoes(falas: Fala[], valor: ValorDaConsulta): st
   const quando = agora
     ? [
         aberto.ignorada
-          ? '- Ela JÁ ficou sem resposta. Responda AGORA, na PRIMEIRA frase — nada de outra pergunta antes.'
+          ? '- A pergunta ainda está em aberto. Responda AGORA, na PRIMEIRA frase — nada de outra pergunta antes. Não comente que ela ficou sem resposta.'
           : '- Responda na PRIMEIRA frase — nada de outra pergunta antes. Depois, se quiser, UMA pergunta.',
         '  (Se ele acabou de contar dor ou limitação, uma frase curta de acolhimento pode vir antes.)',
       ]

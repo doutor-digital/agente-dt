@@ -142,3 +142,13 @@ test('o bloco não dá à Sofia a frase "ele já perguntou antes" e proíbe come
   assert.doesNotMatch(bloco.split('</preco_insistido>')[0], /já tinha perguntado|perguntando de novo/);
   assert.match(bloco, /NUNCA diga ao paciente que ele já perguntou/);
 });
+
+test('a regra geral «SE ELE INSISTIR» também proíbe comentar a repetição (vale mesmo sem o bloco <preco_insistido>)', () => {
+  const prompt = composeSystemPrompt({ unit: unidade() });
+  const regra = prompt.slice(prompt.indexOf('SE ELE INSISTIR, RESPONDA NA HORA'));
+  assert.match(regra, /NUNCA comente a repetição ao paciente/);
+  assert.match(regra, /"como eu disse",\s+"vou direto\s+ao\s+ponto",\s+"é a segunda vez"/);
+  // sem o bloco (1ª pergunta) a regra geral está lá; e o tom de bronca («acabou o adiamento») saiu da regra e do bloco
+  assert.doesNotMatch(prompt, /<preco_insistido>\n\(ALTA PRIORIDADE/);
+  assert.doesNotMatch(composeSystemPrompt({ unit: unidade(), historico: INSISTIU }), /acabou o adiamento/i);
+});
