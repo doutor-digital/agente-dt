@@ -354,7 +354,8 @@ export function regrasDoContexto(c: ContextoDoFollowUp): string {
   if (c.pedidoDeAudioPendente) {
     linhas.push('- A sua última mensagem pediu para ele escrever o que mandou no áudio/arquivo que você não conseguiu ouvir/abrir: retome ESSE pedido com gentileza. NÃO pergunte horário, turno nem outra coisa.');
   }
-  if (c.consultaMarcada) {
+  // (áudio pendente: a ordem de retomar o pedido do áudio já proíbe falar de horário; duas ordens juntas se contradizem)
+  if (c.consultaMarcada && !c.pedidoDeAudioPendente) {
     linhas.push('- A consulta deste paciente JÁ está marcada: NÃO pergunte de horário nem de turno e não ofereça ver outros. Fale só da consulta marcada e do que a intenção pede (o pagamento).');
   }
   // Mídia não lida pendente já leva os horários na própria frase («Se for sobre o horário: …»), mas a ordem é retomar o pedido do áudio: as duas linhas juntas se contradizem.
@@ -373,7 +374,8 @@ export function deslizeDoFollowUp(texto: string, c: ContextoDoFollowUp, agoraLoc
   // A saudação pelo MESMO detector da revisora de saída («Oi, Maria! Bom dia!», «Olá! Boa noite!», «Bom dia, tudo bem?»); despedida/desejo («tenha um bom dia») ele já descarta.
   if (acharCumprimentoForaDeHora(t, c)) return 'periodo-errado';
   if (c.hora >= 4 && c.hora < 12 && NOITE_DITA.test(t)) return 'periodo-errado';
-  if ((c.jaOfereceuHorarios || c.pedidoDeAudioPendente) && perguntaTurnoSemHorario(texto, agoraLocal)) return 'turno-de-novo';
+  // Consulta já marcada (escada de pagamento): «manhã ou tarde?» é erro igual, só que a correção é outra (ver `correcaoDoDeslize`).
+  if ((c.jaOfereceuHorarios || c.pedidoDeAudioPendente || c.consultaMarcada) && perguntaTurnoSemHorario(texto, agoraLocal)) return 'turno-de-novo';
   return null;
 }
 
@@ -382,7 +384,11 @@ export function correcaoDoDeslize(motivo: 'periodo-errado' | 'turno-de-novo', c:
   return motivo === 'periodo-errado'
     ? `Sua tentativa anterior foi descartada porque falou do período errado do dia: agora são ${c.horaLocal}, então é «${c.cumprimento}». Escreva de novo.`
     : 'Sua tentativa anterior foi descartada porque perguntou «manhã ou tarde?» (ou o turno) de novo. Escreva de novo sem perguntar turno: ' +
-        (c.pedidoDeAudioPendente ? 'retome o pedido de ele escrever o que mandou no áudio.' : 'pergunte se algum dos horários que você passou fica bom ou se ele quer que você veja outros.');
+        (c.pedidoDeAudioPendente
+          ? 'retome o pedido de ele escrever o que mandou no áudio.'
+          : c.consultaMarcada
+            ? 'a consulta dele JÁ está marcada: fale só dela e do que a intenção pede (o pagamento), sem perguntar horário nem oferecer ver outros.'
+            : 'pergunte se algum dos horários que você passou fica bom ou se ele quer que você veja outros.');
 }
 
 export async function runAgentFollowUp(args: FollowUpArgs): Promise<string | null> {
@@ -442,10 +448,9 @@ REGRAS:
 - NÃO se reapresente e NÃO recomece a conversa. Ele já sabe quem você é.
 - NÃO repita literalmente o que você já disse — ele leu e não respondeu.
 - NÃO cobre resposta ("você sumiu", "ainda está aí?"). Cobrança afasta.
-- NÃO invente horário, preço, endereço nem disponibilidade. Se precisar falar de
-  horário, fale no geral e ofereça verificar.
+- NÃO invente horário, preço, endereço nem disponibilidade.${contexto.consultaMarcada ? '' : ' Se precisar falar de\n  horário, fale no geral e ofereça verificar.'}
 - NUNCA diga que deixou, deixa ou vai deixar horário reservado, guardado ou garantido:
-  esta mensagem não marca nada. Ofereça VER os horários quando ele quiser.
+  esta mensagem não marca nada.${contexto.consultaMarcada ? '' : ' Ofereça VER os horários quando ele quiser.'}
 - PROIBIDO deixar lacuna: nada de "[chave]", "R$ [valor]", "{endereço}", "XXX".
   Ou você escreve o dado exato que está nas Fontes Oficiais, ou não fala dele.
 - Retome pelo que ELE contou: a queixa, a preferência, o que ficou pendente.

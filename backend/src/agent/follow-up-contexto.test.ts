@@ -171,9 +171,12 @@ test('(acerto #862) escada de pagamento: quem acabou de marcar NÃO recebe «per
   assert.doesNotMatch(regras, /JÁ ofereceu horários/);
   assert.doesNotMatch(regras, /algum daqueles horários/);
   assert.match(regras, /consulta deste paciente JÁ está marcada/);
-  // sem a checagem de «turno de novo»: nenhuma tentativa extra por causa dela
+  // lembrete do Pix passa; perguntar o turno a quem já marcou é deslize, e a correção NÃO manda «ver se algum horário fica bom»
   assert.equal(deslizeDoFollowUp('Oi, Maria! Passando pra lembrar do Pix da consulta de amanhã.', c, agoraLocalISO(FUSO, MARCOU)), null);
-  assert.equal(deslizeDoFollowUp('Oi, Maria! Você prefere de manhã ou à tarde?', c, agoraLocalISO(FUSO, MARCOU)), null);
+  assert.equal(deslizeDoFollowUp('Oi, Maria! Você prefere de manhã ou à tarde?', c, agoraLocalISO(FUSO, MARCOU)), 'turno-de-novo');
+  const correcao = correcaoDoDeslize('turno-de-novo', c);
+  assert.match(correcao, /JÁ está marcada/);
+  assert.doesNotMatch(correcao, /algum dos horários/);
   // o período do dia segue vigiado
   assert.equal(deslizeDoFollowUp('Boa noite, Maria! Lembrete do Pix.', c, agoraLocalISO(FUSO, MARCOU)), 'periodo-errado');
 });
@@ -189,4 +192,14 @@ test('(acerto #862) mídia não lida pendente com horários na frase: só a linh
   assert.doesNotMatch(regras, /JÁ ofereceu horários/);
   // a checagem de turno continua valendo para o áudio pendente
   assert.equal(deslizeDoFollowUp('Oi! Você prefere manhã ou tarde?', c, agoraLocalISO(FUSO, MARCOU)), 'turno-de-novo');
+});
+
+test('(acerto #862) escada de pagamento + áudio pendente: só a ordem do áudio, sem a linha «consulta marcada» (as duas se contradiriam)', () => {
+  const audio = 'Não consegui abrir seu áudio aqui 🙏 Pode me escrever o que você queria falar?';
+  const c = contextoDoFollowUp(`PACIENTE: [áudio]\nVOCÊ: ${audio}`, MARCOU, FUSO, [{ texto: audio, em: minAtras(60) }], { consultaMarcada: true });
+  assert.equal(c.pedidoDeAudioPendente, true);
+  const regras = regrasDoContexto(c);
+  assert.match(regras, /retome ESSE pedido/);
+  assert.doesNotMatch(regras, /JÁ está marcada/);
+  assert.match(correcaoDoDeslize('turno-de-novo', c), /áudio/);
 });
