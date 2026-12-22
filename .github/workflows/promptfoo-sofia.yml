@@ -13,7 +13,9 @@ on:
   schedule:
     # minuto quebrado de propósito: o GitHub atrasa ou DESCARTA agendamentos marcados no começo da hora (pico)
     # — o de 0 9 * * * não disparou em 19/11. 08:37 UTC = 05:37 em Brasília.
-    - cron: '37 8 * * *'
+    # 22/12/2026: de todo dia para 2x/semana (seg e qui) para economizar IA (~US$ 45/mês).
+    # Depois de mudar prompt ou regra, rodar à mão (workflow_dispatch) em vez de esperar.
+    - cron: '37 8 * * 1,4'
   workflow_dispatch:
     inputs:
       caso:
