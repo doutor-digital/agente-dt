@@ -33,19 +33,32 @@ ativarLoteNoProcessoSeConfigurado();
  * ficam em fila de UM por vez, como a rodada sem lote sempre foi.
  */
 const foraDoLote = criarLimitador(1);
+/**
+ * O classificador da juíza tem a sua PRÓPRIA vaga, não a do `foraDoLote`: ele é chamado de DENTRO do caso (`rodarCaso`), e o caso de uma unidade não-Anthropic já está
+ * segurando a vaga do `foraDoLote`. Com a mesma vaga, o caso esperaria o classificador e o classificador esperaria o caso (trava para sempre).
+ */
+const foraDoLoteDoClassificador = criarLimitador(1);
 
 let marcadores: Promise<OutraUnidade[]> | null = null;
 let automacoes: Promise<void> | null = null;
 let classificador: Promise<Classificar | undefined> | null = null;
+
+/**
+ * Em lote, a juíza que NÃO é Anthropic (OpenAI/Google) não passa pela fila: sem este limitador o classificador iria ao provedor com até 50 chamadas de uma vez e
+ * devolveria 429. Mesma regra do `julgar` e do caso: fora do lote (ou juíza Anthropic) a chamada segue direta, sem limite.
+ */
+export function chamarClassificador<T>(invocar: (m: BaseMessage[]) => Promise<T>, usaAnthropic: boolean): (m: BaseMessage[]) => Promise<T> {
+  return (m) => (loteAtivoAgora() && !usaAnthropic ? foraDoLoteDoClassificador(() => invocar(m)) : invocar(m));
+}
 
 /** O classificador de "afirmou que marcou?" no MESMO modelo da juíza (unidade `PF_JUIZA_UNIDADE`, padrão `default`), temperatura 0. */
 function classificadorDaJuiza(): Promise<Classificar | undefined> {
   classificador ??= (async () => {
     const unit = await prisma.unit.findUnique({ where: { slug: process.env.PF_JUIZA_UNIDADE || UNIDADE_DA_JUIZA_PADRAO } });
     if (!unit) return undefined;
-    const { nomeDoModelo } = modeloDaUnidade(unit, null);
+    const { nomeDoModelo, usaAnthropic } = modeloDaUnidade(unit, null);
     const modelo = createChatModel(unit, { model: nomeDoModelo, temperature: 0, maxTokens: 30 }) as unknown as { invoke: (m: BaseMessage[]) => Promise<{ content: unknown }> };
-    return criarClassificador((m) => modelo.invoke(m));
+    return criarClassificador(chamarClassificador(modelo.invoke.bind(modelo), usaAnthropic));
   })();
   return classificador;
 }

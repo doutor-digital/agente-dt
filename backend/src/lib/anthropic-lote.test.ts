@@ -277,6 +277,39 @@ test('o primer ainda está em andamento quando chega OUTRO pedido do mesmo prefi
   assert.deepEqual(srv.lotes[1]!.itens.map((i) => textoDoPedido(i.params)), ['b']);
 });
 
+test('o primer em voo é só do DONO: um lote que sai com o prefixo ainda frio (sem ser o primer) não pisa no primer de outro e, ao terminar, não o apaga', async () => {
+  // a falha do primer 'a' marca o prefixo («primer falhou há pouco»): b e c saem sem esperar ninguém, cada um num lote. b (lote_2) fica preso e É o primer em voo; c (lote_3) termina antes.
+  let hora = 1_000_000;
+  let abrirB: () => void = () => undefined;
+  const portaoB = new Promise<void>((ok) => (abrirB = ok));
+  const srv = servidor({ resultado: (_id, p) => (['a', 'c'].includes(textoDoPedido(p)) ? { type: 'errored', error: { error: { type: 'overloaded_error' } } } : sucesso(`resp:${textoDoPedido(p)}`)) });
+  const consultarDoServidor = srv.cliente.consultar.bind(srv.cliente);
+  srv.cliente.consultar = async (id) => {
+    if (id === 'lote_2') await portaoB;
+    return consultarDoServidor(id);
+  };
+  const f = new FilaDeLote({
+    fabrica: () => srv.cliente,
+    opcoes: { ...lerOpcoesDoLote({}), janelaMs: 5, janelaMaxMs: 50, pollMs: 1, pollMaxMs: 2, validadeDoCacheMs: 1_000 },
+    agora: () => hora,
+    esperar: () => new Promise((ok) => setImmediate(ok)),
+  });
+  assert.equal((await pedido(f, 'a', { system: SISTEMA_COM_CACHE })).status, 529);
+  const b = pedido(f, 'b', { system: SISTEMA_COM_CACHE });
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(srv.lotes.length, 2, 'b saiu (primer falhou há pouco) e está preso no portão');
+  assert.equal((await pedido(f, 'c', { system: SISTEMA_COM_CACHE })).status, 529);
+  assert.equal(srv.lotes.length, 3, 'c saiu em outro lote e já terminou, com b ainda em voo');
+  await new Promise((r) => setTimeout(r, 40)); // a fila grava as marcas do lote de c DEPOIS de entregar a resposta
+  hora += 2_000; // a marca de «primer falhou» vence: o prefixo volta a ser frio, e só o primer em voo (b) segura quem chega
+  const x = pedido(f, 'x', { system: SISTEMA_COM_CACHE });
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(srv.lotes.length, 3, 'x espera o primer b (antes: o lote de c apagava o registro de b e x virava OUTRO primer, gravando o cache de novo)');
+  abrirB();
+  assert.equal(await texto(await b), 'resp:b');
+  assert.equal(await texto(await x), 'resp:x');
+});
+
 test('prefixos diferentes têm um primer cada, no MESMO lote; pedido sem cache_control não espera ninguém', async () => {
   const srv = servidor();
   const f = fila(srv);
@@ -516,7 +549,7 @@ test('criarLimitador: no máximo N juntos, na ordem de chegada, e um erro não t
   assert.deepEqual(rs.map((r) => r.status), ['fulfilled', 'rejected', 'fulfilled', 'fulfilled', 'fulfilled']);
 });
 
-test('cliente do lote tem prazo CURTO: consulta que trava rejeita em segundos (não 10 min × 3), e o padrão é ≤ 60 s', async () => {
+test('cliente do lote tem prazo CURTO: consulta que trava rejeita em segundos (não 10 min × 3), e o padrão é ≤ 60 s', { timeout: 10_000 }, async () => {
   assert.ok(PRAZO_HTTP_DO_LOTE_MS <= 60_000 && PRAZO_HTTP_DO_LOTE_MS >= 15_000);
   const travado = http.createServer(() => undefined); // aceita a conexão e nunca responde
   await new Promise<void>((ok) => travado.listen(0, '127.0.0.1', ok));
