@@ -278,6 +278,8 @@ export interface ContextoDoFollowUp {
   jaOfereceuHorarios: boolean;
   /** A última fala da Sofia pediu para ele escrever/repetir um áudio ou arquivo que ela não ouviu/abriu. */
   pedidoDeAudioPendente: boolean;
+  /** A consulta JÁ está marcada (degrau da escada de pagamento): os horários de antes foram ESCOLHIDOS, não estão em oferta. */
+  consultaMarcada: boolean;
 }
 
 const FALA_DE_AUDIO = /(?<!\p{L})(?:[áa]udios?|arquivos?|anexos?|grava[cç][aã]o)(?!\p{L})/iu;
@@ -319,7 +321,13 @@ export function ofertaVigente(fala: FalaDaIa, agora: Date, fuso: string): boolea
   return ofertas.some((o) => (o.data === null ? idadeMs <= VALIDADE_DA_OFERTA_SEM_DIA_MS : horariosQueJaPassaram([o], agoraLocal).length === 0));
 }
 
-export function contextoDoFollowUp(conversa: string, agora: Date, fuso: string, falasDaIa?: readonly FalaDaIa[]): ContextoDoFollowUp {
+export function contextoDoFollowUp(
+  conversa: string,
+  agora: Date,
+  fuso: string,
+  falasDaIa?: readonly FalaDaIa[],
+  opcoes: { consultaMarcada?: boolean } = {},
+): ContextoDoFollowUp {
   const p = partesNoFuso(agora, fuso);
   const falas = falasDoHistorico(conversa);
   const daIa = falas.filter((f) => f.ia);
@@ -331,7 +339,9 @@ export function contextoDoFollowUp(conversa: string, agora: Date, fuso: string, 
     hora: p.hora,
     min: p.min,
     cumprimento: cumprimentoQueServeAHora({ hora: p.hora, min: p.min }),
-    jaOfereceuHorarios: comInstante.some((f) => ofertaVigente(f, agora, fuso)),
+    // Quem JÁ marcou (escada de pagamento, 5 min depois) escolheu um daqueles horários: não há oferta em aberto, e «veja se algum fica bom» seria perguntar de novo o que ele acabou de decidir.
+    jaOfereceuHorarios: !opcoes.consultaMarcada && comInstante.some((f) => ofertaVigente(f, agora, fuso)),
+    consultaMarcada: opcoes.consultaMarcada === true,
     pedidoDeAudioPendente: FALA_DE_AUDIO.test(ultimaDaIa) && FALHA_DE_OUVIR_OU_ABRIR.test(ultimaDaIa),
   };
 }
@@ -344,7 +354,11 @@ export function regrasDoContexto(c: ContextoDoFollowUp): string {
   if (c.pedidoDeAudioPendente) {
     linhas.push('- A sua última mensagem pediu para ele escrever o que mandou no áudio/arquivo que você não conseguiu ouvir/abrir: retome ESSE pedido com gentileza. NÃO pergunte horário, turno nem outra coisa.');
   }
-  if (c.jaOfereceuHorarios) {
+  if (c.consultaMarcada) {
+    linhas.push('- A consulta deste paciente JÁ está marcada: NÃO pergunte de horário nem de turno e não ofereça ver outros. Fale só da consulta marcada e do que a intenção pede (o pagamento).');
+  }
+  // Mídia não lida pendente já leva os horários na própria frase («Se for sobre o horário: …»), mas a ordem é retomar o pedido do áudio: as duas linhas juntas se contradizem.
+  if (c.jaOfereceuHorarios && !c.pedidoDeAudioPendente) {
     linhas.push('- Você JÁ ofereceu horários nesta conversa: NÃO pergunte «manhã ou tarde?» nem o turno de novo. Pergunte se algum daqueles horários fica bom ou se ele quer que você veja outros (sem repetir dia e hora).');
   }
   return linhas.join('\n');
@@ -415,7 +429,7 @@ export async function runAgentFollowUp(args: FollowUpArgs): Promise<string | nul
   }
 
   const fuso = fusoDaUnidade(unit);
-  const contexto = contextoDoFollowUp(conversa, agora, fuso, falasDaIa);
+  const contexto = contextoDoFollowUp(conversa, agora, fuso, falasDaIa, { consultaMarcada: args.escadaDePagamento === true });
   const instrucao = `
 VOCÊ ESTÁ RETOMANDO UMA CONVERSA QUE PAROU. O paciente não respondeu sua última
 mensagem. Escreva UMA mensagem curta de reengajamento.
