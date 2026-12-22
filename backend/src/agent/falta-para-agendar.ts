@@ -194,7 +194,7 @@ export function renderFaltaParaAgendar(
     semPedirNome?: boolean;
     /** Chave `sem-pergunta-de-alerta` (conversa-direta.ts): a lista não manda perguntar força/xixi/intestino. */
     semPerguntaDeAlerta?: boolean;
-    /** Chave `nome-na-hora-de-marcar`: o nome sai da lista e é pedido junto da escolha do horário. */
+    /** Chave `nome-na-hora-de-marcar` (ou `preco-depois-da-dor` com agenda): o nome sai da lista e é pedido junto da escolha do horário. */
     nomeNaHoraDeMarcar?: boolean;
     /** Chave `conduzir-direto`: a queixa basta — "há quanto tempo" sai da lista. */
     conduzirDireto?: boolean;
@@ -217,15 +217,23 @@ export function renderFaltaParaAgendar(
   // cada turno — era isso que fazia a Sofia pedir o nome 3, 4, 5 vezes a quem ignorava a pergunta.
   // Nome na hora de marcar, a não ser que ele já tenha sido pedido 2 vezes sem resposta (semPedirNome, repeticao.ts): aí não
   // se pede mais, nem junto do horário.
-  const pedirNomeNoHorario = Boolean(opcoes.nomeNaHoraDeMarcar && !opcoes.semPedirNome && !temAlgum(f, ['nome']));
+  // <valor_e_horario> com agenda: o valor + 2 horários vêm ANTES do nome («nome DEPOIS do horário»), igual a `nome-na-hora-de-marcar`. Sem agenda (a equipe marca) o nome segue na lista.
+  const nomeDepoisDoHorario = Boolean(opcoes.nomeNaHoraDeMarcar || (opcoes.valorEHorario && !opcoes.conduzirDireto && !opcoes.semAgenda));
+  const pedirNomeNoHorario = Boolean(nomeDepoisDoHorario && !opcoes.semPedirNome && !temAlgum(f, ['nome']));
   const faltando = CHECKLIST.filter((i) => !(i.confere ? i.confere(f) : temAlgum(f, i.chaves)))
     .filter((i) => !opcoes.jaRespondidos?.includes(i.rotulo))
-    .filter((i) => !((opcoes.semPedirNome || opcoes.nomeNaHoraDeMarcar) && i.rotulo === 'nome'))
+    .filter((i) => !((opcoes.semPedirNome || nomeDepoisDoHorario) && i.rotulo === 'nome'))
     .filter((i) => !((opcoes.conduzirDireto || opcoes.valorEHorario) && i.rotulo === 'tempo de dor'))
     .map((i) =>
       // <valor_e_horario>: a cidade não segura os horários — pergunta junto deles (com agenda; sem agenda não há horário para acompanhar)
       opcoes.valorEHorario && !opcoes.conduzirDireto && !opcoes.semAgenda && i.rotulo === 'cidade'
         ? { ...i, comoPedir: 'pergunte em qual cidade ele mora NA MESMA mensagem em que oferece os horários (a cidade não bloqueia a oferta)' }
+        : i,
+    )
+    .map((i) =>
+      // <valor_e_horario> com agenda: são DOIS horários reais («2 ou 3» contradiz a regra)
+      opcoes.valorEHorario && !opcoes.conduzirDireto && !opcoes.semAgenda && i.rotulo === 'horário escolhido'
+        ? { ...i, comoPedir: 'consulte a agenda e ofereça DOIS horários reais' }
         : i,
     )
     .map((i) =>

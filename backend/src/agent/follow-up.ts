@@ -350,8 +350,11 @@ export function regrasDoContexto(c: ContextoDoFollowUp): string {
   return linhas.join('\n');
 }
 
-/** «boa/ótima noite» em qualquer lugar do texto: de manhã é erro (Rio Verde 08:03, «Te desejo uma ótima noite»). «bom dia» / «um ótimo dia» à tarde são despedida normal e não entram. */
-const NOITE_DITA = /(?<!\p{L})(?:boa|[óo]tima|excelente|linda|aben[cç]oada)\s+noite(?!\p{L})/iu;
+/**
+ * «boa/ótima noite» em qualquer lugar do texto: de manhã é erro (Rio Verde 08:03, «Te desejo uma ótima noite»). «bom dia» / «um ótimo dia» à tarde são despedida normal e não entram.
+ * «Uma boa noite de sono» NÃO é o período do dia (é dormir bem: «a dor tem te deixado ter uma boa noite de sono?» serve de manhã), então não entra.
+ */
+const NOITE_DITA = /(?<!\p{L})(?:boa|[óo]tima|excelente|linda|aben[cç]oada)\s+noite(?!\p{L})(?!\s+de\s+sono(?!\p{L}))/iu;
 
 /** O texto pronto da régua escorregou no contexto? Devolve o motivo (para a nova tentativa) ou null. */
 export function deslizeDoFollowUp(texto: string, c: ContextoDoFollowUp, agoraLocal: string): 'periodo-errado' | 'turno-de-novo' | null {

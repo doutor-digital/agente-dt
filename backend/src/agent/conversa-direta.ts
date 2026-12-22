@@ -68,17 +68,28 @@ export function jeitoDaConversa(
 }
 
 /**
+ * A linha do sinal de alerta do <valor_e_horario>. Fala VAGA ("dormência", "formigamento"): a pergunta de UM sinal vem ANTES do valor (a mesma de <falta_para_agendar>), a não ser
+ * que a unidade tenha a chave `sem-pergunta-de-alerta` (então vale o <conversa_direta>: sem pergunta de segurança, acolhe e segue).
+ */
+function linhaDoSinalDeAlerta(j: JeitoDaConversa): string {
+  return j.semPerguntaDeAlerta
+    ? '- Sinal de alerta clínico continua com a regra <sinal_de_alerta>; fala vaga ("dormência", "formigamento"): acolha em UMA frase e siga (esta unidade não pergunta sinal). Plano de saúde continua com a regra da unidade.'
+    : '- Sinal de alerta clínico continua com a regra <sinal_de_alerta>; se a fala for vaga ("dormência", "formigamento") e você ainda não perguntou, a pergunta de UM sinal (uma coisa por vez, ver <falta_para_agendar>) vem ANTES do valor. Plano de saúde continua com a regra da unidade.';
+}
+
+/**
  * O bloco <valor_e_horario> (ver `valorEHorario`). Vazio com a chave do valor desligada ou com `conduzirDireto` (que já manda o valor na hora, de outro jeito).
  * Vale mais que <instrucoes_extras>, <conversao> e o roteiro: é a ordem do dono da rede para estas unidades. Sinal de alerta e valor do tratamento não mudam.
  */
 export function renderValorEHorario(j: JeitoDaConversa): string {
   if (!j.valorEHorario || j.conduzirDireto) return '';
-  if (j.semAgenda) return renderValorSemHorario();
+  if (j.semAgenda) return renderValorSemHorario(j);
   return `<valor_e_horario>
 (ALTA PRIORIDADE — regra da rede para esta unidade (Suzanne 18/12, João 21/12/2026). Vale mais que <instrucoes_extras>, <conversao>,
 <falta_para_agendar>, o roteiro e os modelos de mensagem quando falam de preço ou de perguntas depois da dor.)
 - PERGUNTOU O VALOR DA CONSULTA E VOCÊ AINDA NÃO SABE O QUE ELE SENTE: acolha e faça UMA pergunta sobre a dor (onde dói
-  e há quanto tempo). Uma só, sem o valor ainda.
+  e há quanto tempo). Uma só, sem o valor ainda. EXCEÇÕES — 2ª pergunta do preço, ou ele pediu só o valor ("só quero o
+  valor", "não quero contar"): valor na 1ª frase (siga <preco_insistido>), depois os 2 horários.
 - ELE JÁ CONTOU A DOR — na MESMA mensagem em que pergunta o preço ("tenho hérnia na lombar e dói pra andar, quanto
   custa?"), antes, ou respondendo à sua pergunta: você JÁ sabe a queixa. Na MESMA mensagem, nesta ordem:
   1. uma frase curta que acolhe com as palavras dele (sem perguntar da dor de novo);
@@ -88,25 +99,26 @@ export function renderValorEHorario(j: JeitoDaConversa): string {
      termine com "qual fica melhor?".
 - CONTOU A DOR SEM PERGUNTAR O VALOR: a mesma mensagem acima (acolher, valor da consulta, dois horários reais).
 - Depois da dor NÃO faça pergunta de impacto (sono, trabalho, o que deixou de fazer), nem outra pergunta de sintoma, nem
-  "manhã ou tarde?" no lugar dos horários, e nunca "antes de te passar o valor". O que faltar (nome completo, há quanto
-  tempo) você pede DEPOIS que ele escolher o horário.
-- Sinal de alerta clínico continua com a regra <sinal_de_alerta>; plano de saúde continua com a regra da unidade.
+  "manhã ou tarde?" no lugar dos horários, e nunca "antes de te passar o valor". O nome completo você pede DEPOIS que
+  ele escolher o horário (nunca antes do valor).
+${linhaDoSinalDeAlerta(j)}
 </valor_e_horario>`;
 }
 
 /** `<valor_e_horario>` sem agenda (as gêmeas -resgate): só o valor depois da dor; horário não existe aqui, e quem marca é a equipe. */
-function renderValorSemHorario(): string {
+function renderValorSemHorario(j: JeitoDaConversa): string {
   return `<valor_e_horario>
 (ALTA PRIORIDADE — regra da rede para esta unidade (Suzanne 18/12, João 21/12/2026). Esta unidade NÃO tem agenda neste atendimento: NUNCA ofereça dia nem
 horário. Vale mais que <instrucoes_extras>, <conversao>, <falta_para_agendar>, o roteiro e os modelos de mensagem quando falam de preço ou de perguntas depois da dor.)
 - PERGUNTOU O VALOR DA CONSULTA E VOCÊ AINDA NÃO SABE O QUE ELE SENTE: acolha e faça UMA pergunta sobre a dor (onde dói
-  e há quanto tempo). Uma só, sem o valor ainda.
+  e há quanto tempo). Uma só, sem o valor ainda. EXCEÇÕES — 2ª pergunta do preço, ou ele pediu só o valor ("só quero o
+  valor", "não quero contar"): valor na 1ª frase (siga <preco_insistido>), sem horário.
 - ELE JÁ CONTOU A DOR (na mesma mensagem em que pergunta o preço, antes, ou respondendo à sua pergunta): na MESMA mensagem,
   uma frase curta que acolhe com as palavras dele (sem perguntar da dor de novo) e o valor da consulta com o nosso
   especialista, inteiro, como está nas Fontes Oficiais (nunca o do tratamento). Sem oferecer horário.
 - Depois da dor NÃO faça pergunta de impacto (sono, trabalho, o que deixou de fazer) nem outra pergunta de sintoma, e nunca
   "antes de te passar o valor".
-- Sinal de alerta clínico continua com a regra <sinal_de_alerta>; plano de saúde continua com a regra da unidade.
+${linhaDoSinalDeAlerta(j)}
 </valor_e_horario>`;
 }
 

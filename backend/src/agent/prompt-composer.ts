@@ -1325,9 +1325,13 @@ const TABELA_DO_INICIO_DA_REDE = `  chegou agora                 →  acolher e 
 `;
 
 export function tabelaDeEstadosDoInicio(jeito: JeitoDaConversa): string {
+  // <valor_e_horario> com agenda: o valor + 2 horários vêm antes do nome, que só se pede depois do horário escolhido (mesma conta de falta-para-agendar.ts)
+  const nomeDepoisDoHorario = jeito.nomeNaHoraDeMarcar || (jeito.valorEHorario && !jeito.conduzirDireto && !jeito.semAgenda);
   const chegou = jeito.nomeNaHoraDeMarcar
     ? '  chegou agora                 →  acolher e perguntar o que ele está sentindo (o nome, só na hora de marcar)\n'
-    : '  chegou agora                 →  acolher e pedir o nome. Só isso.\n';
+    : nomeDepoisDoHorario
+      ? '  chegou agora                 →  acolher e perguntar o que ele está sentindo (o nome, só depois do horário)\n'
+      : '  chegou agora                 →  acolher e pedir o nome. Só isso.\n';
   if (!jeito.conduzirDireto) {
     // <valor_e_horario> (sênior 21/12): a tabela não pode mandar «aprofundar o IMPACTO» na unidade em que a dor leva direto ao valor + 2 horários
     const tabela = jeito.valorEHorario
@@ -1338,7 +1342,7 @@ export function tabelaDeEstadosDoInicio(jeito: JeitoDaConversa): string {
             : 'contou a queixa              →  valor da consulta + 2 horários reais (ver valor_e_horario)',
         )
       : TABELA_DO_INICIO_DA_REDE;
-    if (!jeito.nomeNaHoraDeMarcar) return tabela;
+    if (!nomeDepoisDoHorario) return tabela;
     return tabela.replace('  chegou agora                 →  acolher e pedir o nome. Só isso.\n', chegou).replace(
       '  disse o nome                 →  investigar',
       '  disse o que sente            →  investigar',
@@ -1356,6 +1360,20 @@ export function tabelaDeEstadosDoInicio(jeito: JeitoDaConversa): string {
 `
   );
 }
+
+/** Os dois trechos do <conversao> da rede que mandam investigar antes do preço: trocados pelo `conduzir-direto` e pelo `preco-depois-da-dor` (cada um com o seu texto). */
+const SEQUENCIA_DA_REDE = `A SEQUÊNCIA QUE CONVERTE — nesta ordem, sempre:
+  acolher e RESUMIR a queixa com as palavras dele
+  → traduzir para o que ELE quer de volta (dormir a noite, carregar o neto,
+    voltar a trabalhar) — nunca em termos técnicos
+  → conectar a consulta a esse objetivo
+  → só então preço e logística, como MEIO para o que já foi definido
+
+Preço apresentado antes do objetivo é custo. Depois do objetivo, é investimento
+no que a pessoa acabou de dizer que quer. A ordem é o que muda a percepção, não
+o número.`;
+const NAO_PULE_ETAPAS_DA_REDE = `Não pule etapas para acelerar. Cada uma existe porque a seguinte não funciona
+sem ela — e pular é o que faz a conversa travar em "vou pensar".`;
 
 /**
  * Chave `conduzir-direto` (conversa-direta.ts): trechos do <conversao> que mandam segurar o preço ou investigar mais e
@@ -1388,16 +1406,7 @@ export const TROCAS_DO_CONDUZIR_DIRETO: ReadonlyArray<readonly [string, string]>
   primeira frase (regra do PREÇO acima).`,
   ],
   [
-    `A SEQUÊNCIA QUE CONVERTE — nesta ordem, sempre:
-  acolher e RESUMIR a queixa com as palavras dele
-  → traduzir para o que ELE quer de volta (dormir a noite, carregar o neto,
-    voltar a trabalhar) — nunca em termos técnicos
-  → conectar a consulta a esse objetivo
-  → só então preço e logística, como MEIO para o que já foi definido
-
-Preço apresentado antes do objetivo é custo. Depois do objetivo, é investimento
-no que a pessoa acabou de dizer que quer. A ordem é o que muda a percepção, não
-o número.`,
+    SEQUENCIA_DA_REDE,
     `A SEQUÊNCIA QUE CONVERTE AQUI (decisão do João para esta unidade):
   acolher a queixa em UMA frase ("é exatamente o que tratamos aqui")
   → oferecer DOIS horários concretos
@@ -1405,14 +1414,45 @@ o número.`,
 Cada pergunta a mais é um motivo para o paciente sumir.`,
   ],
   [
-    `Não pule etapas para acelerar. Cada uma existe porque a seguinte não funciona
-sem ela — e pular é o que faz a conversa travar em "vou pensar".`,
+    NAO_PULE_ETAPAS_DA_REDE,
     `Aqui, depois da queixa vem a agenda: sem etapas de investigação no meio.`,
   ],
 ];
 
 export function conduzirDiretoNoRoteiro(texto: string): string {
   return TROCAS_DO_CONDUZIR_DIRETO.reduce((t, [de, para]) => t.split(de).join(para), texto);
+}
+
+/**
+ * Chave `preco-depois-da-dor` (<valor_e_horario>): «A SEQUÊNCIA QUE CONVERTE… só então preço» e «Não pule etapas» mandam investigar objetivo e valor ANTES do preço, o contrário da
+ * regra (dor → valor + 2 horários na mesma mensagem; nome depois do horário). Cada original tem de existir no texto da rede (o teste confere): sem isso a troca viraria no-op calado.
+ */
+export function trocasDoValorEHorario(semAgenda: boolean): ReadonlyArray<readonly [string, string]> {
+  return [
+    [
+      SEQUENCIA_DA_REDE,
+      semAgenda
+        ? `A SEQUÊNCIA QUE CONVERTE AQUI (regra da rede para esta unidade, ver <valor_e_horario>):
+  acolher a queixa em UMA frase, com as palavras dele
+  → o valor da consulta, inteiro, na MESMA mensagem (esta unidade não tem agenda aqui: sem dia nem horário)
+Cada pergunta a mais é um motivo para o paciente sumir.`
+        : `A SEQUÊNCIA QUE CONVERTE AQUI (regra da rede para esta unidade, ver <valor_e_horario>):
+  acolher a queixa em UMA frase, com as palavras dele
+  → o valor da consulta, inteiro, e DOIS horários reais, na MESMA mensagem
+  → o nome completo só DEPOIS que ele escolher o horário
+Cada pergunta a mais é um motivo para o paciente sumir.`,
+    ],
+    [
+      NAO_PULE_ETAPAS_DA_REDE,
+      semAgenda
+        ? 'Aqui, depois da queixa vem o valor (ver <valor_e_horario>): sem etapas de investigação no meio.'
+        : 'Aqui, depois da queixa vêm o valor e os horários (ver <valor_e_horario>): sem etapas de investigação no meio.',
+    ],
+  ];
+}
+
+export function valorEHorarioNoRoteiro(texto: string, semAgenda: boolean): string {
+  return trocasDoValorEHorario(semAgenda).reduce((t, [de, para]) => t.split(de).join(para), texto);
 }
 
 const FRASE_DE_EMOJI_DO_ROTEIRO = 'No máximo um emoji.';
@@ -1725,7 +1765,8 @@ O QUE VOCÊ NUNCA FAZ, mesmo pra converter:
 - Insistir depois de um "não" claro e repetido. Agradeça e deixe a porta
   aberta — paciente pressionado não volta, e conta pros outros.`,
   );
-  return jeito.conduzirDireto ? conduzirDiretoNoRoteiro(bloco) : bloco;
+  if (jeito.conduzirDireto) return conduzirDiretoNoRoteiro(bloco);
+  return jeito.valorEHorario ? valorEHorarioNoRoteiro(bloco, jeito.semAgenda) : bloco;
 }
 
 function renderContactCollection(unit: Unit): string {
