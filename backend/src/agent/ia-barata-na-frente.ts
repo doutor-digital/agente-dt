@@ -124,12 +124,26 @@ export function limparRaciocinioParaAUnidade(slug: string, useAnthropic: boolean
 }
 
 /**
- * A chave da frente está LIGADA nesta unidade (Kommo ou CRM) mas o modelo da unidade pensa (Sonnet 5.5, Opus 5.5…): a frente fica DESLIGADA em silêncio e o modelo da
- * unidade passa a responder TUDO — o que a frente (Haiku) respondia de graça volta a ser pago ao preço dele. O grafo avisa uma vez por unidade e processo.
+ * A chave da frente está LIGADA nesta unidade, NESTE canal (Kommo ou CRM), mas o modelo da unidade pensa (Sonnet 5.5, Opus 5.5…): a frente fica DESLIGADA em
+ * silêncio e o modelo da unidade passa a responder TUDO — o que a frente (Haiku) respondia a custo baixo volta a ser pago ao preço dele. Quem monta o turno avisa.
  */
-export function frenteBloqueadaPeloModelo(slug: string, useAnthropic: boolean, modeloDaUnidade: string): boolean {
+export function frenteBloqueadaPeloModelo(slug: string, useAnthropic: boolean, modeloDaUnidade: string, canal: 'kommo' | 'crm'): boolean {
   if (!useAnthropic || modeloNaoPensa(modeloDaUnidade)) return false;
-  return iaBarataNaFrenteEstado(slug) === 'ligado' || iaBarataNoCrmEstado(slug) === 'ligado';
+  return (canal === 'kommo' ? iaBarataNaFrenteEstado(slug) : iaBarataNoCrmEstado(slug)) === 'ligado';
+}
+
+const frenteBloqueadaAvisada = new Set<string>();
+
+/** O aviso de `frenteBloqueadaPeloModelo`, uma vez por unidade, canal e modelo (voltar ao Sonnet 5 e depois ao 5.5 avisa de novo). */
+export function avisarSeAFrenteFoiBloqueada(slug: string, useAnthropic: boolean, modeloDaUnidade: string, canal: 'kommo' | 'crm'): void {
+  if (!frenteBloqueadaPeloModelo(slug, useAnthropic, modeloDaUnidade, canal)) return;
+  const k = `${slug}:${canal}:${modeloDaUnidade}`;
+  if (frenteBloqueadaAvisada.has(k)) return;
+  frenteBloqueadaAvisada.add(k);
+  logger.warn(
+    { unit: slug, canal, modelo: modeloDaUnidade, piloto: ID_IA_BARATA_NA_FRENTE },
+    `IA da frente: a chave está ligada, mas o modelo da unidade (${modeloDaUnidade}) pensa — a frente fica DESLIGADA e o modelo da unidade responde tudo (custo maior); só o Sonnet 5 de hoje mantém a frente`,
+  );
 }
 
 /** A frente atende nesta unidade agora: a chave ligada E as condições de `limparRaciocinioParaAUnidade` (o atendimento e o aquecedor perguntam aqui). */

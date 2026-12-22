@@ -190,7 +190,12 @@ export function modeloDaUnidade(
  */
 export function modeloDoTeste(daUnidade: string, env: NodeJS.ProcessEnv = process.env): string {
   const pedido = (env.EVAL_MODELO_ANTHROPIC ?? '').trim();
-  return /^claude-[a-z0-9.-]+$/.test(pedido) ? pedido : daUnidade;
+  if (pedido && !/^claude-[a-z0-9.-]+$/.test(pedido)) {
+    // sem este aviso a «comparação» de dois modelos rodaria os dois no modelo da unidade e não mostraria diferença nenhuma
+    console.error(`EVAL_MODELO_ANTHROPIC="${pedido}" ignorada (só vale claude-* em minúsculas): o caso roda no modelo da unidade, ${daUnidade}`);
+    return daUnidade;
+  }
+  return pedido || daUnidade;
 }
 
 export async function rodarCaso(

@@ -302,18 +302,19 @@ test('unidade do piloto com o Sonnet 5.5: o 5.5 gera blocos próprios (between_t
   }
 });
 
-test('frenteBloqueadaPeloModelo: só quando a chave está LIGADA e o modelo da unidade pensa (para o grafo avisar)', () => {
+test('frenteBloqueadaPeloModelo: só quando a chave DO CANAL está ligada e o modelo da unidade pensa (para avisar)', () => {
   const antes = process.env.IA_BARATA_NA_FRENTE_SLUGS;
   try {
-    process.env.IA_BARATA_NA_FRENTE_SLUGS = ARAGUAINA;
-    assert.equal(frenteBloqueadaPeloModelo(ARAGUAINA, true, 'claude-sonnet-5-5'), true);
-    assert.equal(frenteBloqueadaPeloModelo(ARAGUAINA, true, 'claude-sonnet-5'), false, 'o Sonnet 5 segue com a frente: nada a avisar');
-    assert.equal(frenteBloqueadaPeloModelo(ARAGUAINA, false, 'claude-sonnet-5-5'), false, 'sem Anthropic não há frente');
-    assert.equal(frenteBloqueadaPeloModelo('doutor-hernia-salto', true, 'claude-sonnet-5-5'), false, 'fora do piloto a chave nunca vale');
+    process.env.IA_BARATA_NA_FRENTE_SLUGS = `${ARAGUAINA},doutor-hernia-parauapebas`;
+    assert.equal(frenteBloqueadaPeloModelo(ARAGUAINA, true, 'claude-sonnet-5-5', 'kommo'), true);
+    assert.equal(frenteBloqueadaPeloModelo(ARAGUAINA, true, 'claude-sonnet-5-5', 'crm'), false, 'Araguaína não tem frente no CRM: nada a avisar lá');
+    assert.equal(frenteBloqueadaPeloModelo('doutor-hernia-parauapebas', true, 'claude-sonnet-5-5', 'crm'), true, 'Parauapebas: a frente é só no CRM');
+    assert.equal(frenteBloqueadaPeloModelo('doutor-hernia-parauapebas', true, 'claude-sonnet-5-5', 'kommo'), false);
+    assert.equal(frenteBloqueadaPeloModelo(ARAGUAINA, true, 'claude-sonnet-5', 'kommo'), false, 'o Sonnet 5 segue com a frente: nada a avisar');
+    assert.equal(frenteBloqueadaPeloModelo(ARAGUAINA, false, 'claude-sonnet-5-5', 'kommo'), false, 'sem Anthropic não há frente');
+    assert.equal(frenteBloqueadaPeloModelo('doutor-hernia-salto', true, 'claude-sonnet-5-5', 'kommo'), false, 'fora do piloto a chave nunca vale');
     process.env.IA_BARATA_NA_FRENTE_SLUGS = '';
-    assert.equal(frenteBloqueadaPeloModelo(ARAGUAINA, true, 'claude-sonnet-5-5'), false, 'chave desligada: nada foi perdido');
-    process.env.IA_BARATA_NA_FRENTE_SLUGS = 'doutor-hernia-parauapebas';
-    assert.equal(frenteBloqueadaPeloModelo('doutor-hernia-parauapebas', true, 'claude-sonnet-5-5'), true, 'no CRM vale o mesmo');
+    assert.equal(frenteBloqueadaPeloModelo(ARAGUAINA, true, 'claude-sonnet-5-5', 'kommo'), false, 'chave desligada: nada foi perdido');
   } finally {
     if (antes === undefined) delete process.env.IA_BARATA_NA_FRENTE_SLUGS;
     else process.env.IA_BARATA_NA_FRENTE_SLUGS = antes;
