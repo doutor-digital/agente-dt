@@ -148,7 +148,7 @@ test('FILTROS JS: sem as construções proibidas; a rede é o POST de consulta (
   for (const proibido of ['MutationObserver', 'setInterval', 'innerHTML', 'eval(', 'localStorage', '`', '${']) assert.ok(!j.includes(proibido), `proibido: ${proibido}`);
   const posts = j.match(/\.post\(([^,]*),/g) ?? [];
   assert.equal(posts.length, 1);
-  assert.ok(j.includes("'/conversations/filter?page=1'"));
+  assert.ok(j.includes("'/conversations/filter?page=1000000'"));
   assert.ok(!/\.(put|patch|delete)\(/.test(j), 'nunca grava');
 });
 
@@ -267,7 +267,7 @@ test('FILTROS DOM: o menu «Etapas» só escuta o documento enquanto aberto (abr
   const menu = c.corpo.filhos.find((f) => f.hasAttribute('data-fe-menu'))!; assert.ok(menu, 'abriu');
   assert.deepEqual(c.docOuvintes.filter((x) => x[0] === 'add').map((x) => x[1]).sort(), ['keydown', 'mousedown']);
   assert.equal(c.posts.length - antes, 11 + 3 + 6 + 4, 'uma consulta por valor do menu, só ao abrir');
-  assert.ok(c.posts.every((p) => p.url === '/api/v1/accounts/1/conversations/filter?page=1'), 'só a consulta de leitura');
+  assert.ok(c.posts.every((p) => p.url === '/api/v1/accounts/1/conversations/filter?page=1000000'), 'só a consulta de leitura');
   etapas.dispara('click');
   assert.equal(c.corpo.filhos.some((f) => f.hasAttribute('data-fe-menu')), false, 'fechou');
   assert.deepEqual(c.docOuvintes.filter((x) => x[0] === 'rem').map((x) => x[1]).sort(), ['keydown', 'mousedown']);
