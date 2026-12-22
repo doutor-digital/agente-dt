@@ -182,6 +182,17 @@ export function modeloDaUnidade(
   return { usaAnthropic, nomeDoModelo };
 }
 
+/**
+ * Comparar dois modelos da Anthropic nos MESMOS casos (ex.: Sonnet 5 × 5.5) sem mexer na unidade: `EVAL_MODELO_ANTHROPIC=claude-sonnet-5-5 npm run eval`.
+ * Só vale para unidade que já roda Anthropic e só para `claude-*` (um valor de outro provedor seria 404 na chave dela); o resto — chave, prompt, ferramentas,
+ * esforço da unidade — fica como é. Vale SÓ no modelo que responde o caso: a juíza do Promptfoo continua no modelo da unidade dela (`modeloDaUnidade`).
+ * Sem a variável, o modelo é o da unidade, byte a byte como antes.
+ */
+export function modeloDoTeste(daUnidade: string, env: NodeJS.ProcessEnv = process.env): string {
+  const pedido = (env.EVAL_MODELO_ANTHROPIC ?? '').trim();
+  return /^claude-[a-z0-9.-]+$/.test(pedido) ? pedido : daUnidade;
+}
+
 export async function rodarCaso(
   caso: Caso,
   ctx: { outrasUnidades: OutraUnidade[]; promptDaUnidade?: boolean; classificar?: Classificar },
@@ -211,7 +222,8 @@ export async function rodarCaso(
   try {
     const config = await getActiveConfig(unit.id);
 
-    const { usaAnthropic, nomeDoModelo } = modeloDaUnidade(unit, config.model);
+    const { usaAnthropic, nomeDoModelo: nomeDaUnidade } = modeloDaUnidade(unit, config.model);
+    const nomeDoModelo = usaAnthropic ? modeloDoTeste(nomeDaUnidade) : nomeDaUnidade;
 
     const ultimaDoPaciente = [...caso.historico].reverse().find((t) => t.de === 'paciente')?.texto;
     const primeiroTurno =
