@@ -123,6 +123,15 @@ export function limparRaciocinioParaAUnidade(slug: string, useAnthropic: boolean
   return useAnthropic && UNIDADES_DO_PILOTO_IA_BARATA.includes(slug) && modeloNaoPensa(modeloDaUnidade);
 }
 
+/**
+ * A chave da frente está LIGADA nesta unidade (Kommo ou CRM) mas o modelo da unidade pensa (Sonnet 5.5, Opus 5.5…): a frente fica DESLIGADA em silêncio e o modelo da
+ * unidade passa a responder TUDO — o que a frente (Haiku) respondia de graça volta a ser pago ao preço dele. O grafo avisa uma vez por unidade e processo.
+ */
+export function frenteBloqueadaPeloModelo(slug: string, useAnthropic: boolean, modeloDaUnidade: string): boolean {
+  if (!useAnthropic || modeloNaoPensa(modeloDaUnidade)) return false;
+  return iaBarataNaFrenteEstado(slug) === 'ligado' || iaBarataNoCrmEstado(slug) === 'ligado';
+}
+
 /** A frente atende nesta unidade agora: a chave ligada E as condições de `limparRaciocinioParaAUnidade` (o atendimento e o aquecedor perguntam aqui). */
 export function frenteLigadaNaUnidade(slug: string, useAnthropic: boolean, modeloDaUnidade: string): boolean {
   return limparRaciocinioParaAUnidade(slug, useAnthropic, modeloDaUnidade) && iaBarataNaFrenteEstado(slug) === 'ligado';

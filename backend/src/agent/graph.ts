@@ -111,7 +111,7 @@ function normalizarResposta(s: string): string {
 import { podarHistorico } from './history-window.js';
 import { caracteresDoSistema, type ColetorDoContexto } from '../lib/registro-do-contexto.js';
 import { mensagensParaPlanoB, semRaciocinioParaPlanoB } from './raciocinio-plano-b.js';
-import { MAX_TOKENS_DO_AQUECIMENTO, MODELOS_DA_FRENTE, TIMEOUT_DA_FRENTE_MS, atenderPelaFrente, comMensagensParaOpenAI, criarModeloDaFrente, criarModeloDaFrenteForaDaAnthropic, ferramentaPassarTurno, ferramentasParaOpenAI, frenteHaikuLigadaNaUnidade, frenteLigadaNaUnidade, limparRaciocinioParaAUnidade, modeloDaFrenteDaUnidade, semRaciocinioDaFrente, type ModeloDaFrente } from './ia-barata-na-frente.js';
+import { MAX_TOKENS_DO_AQUECIMENTO, MODELOS_DA_FRENTE, TIMEOUT_DA_FRENTE_MS, atenderPelaFrente, comMensagensParaOpenAI, criarModeloDaFrente, criarModeloDaFrenteForaDaAnthropic, ferramentaPassarTurno, ferramentasParaOpenAI, frenteBloqueadaPeloModelo, frenteHaikuLigadaNaUnidade, frenteLigadaNaUnidade, limparRaciocinioParaAUnidade, modeloDaFrenteDaUnidade, semRaciocinioDaFrente, type ModeloDaFrente } from './ia-barata-na-frente.js';
 import { alvoDoReescritor, podeRefazerNoPrincipal, type PlanoBEmUso } from './pos-processamento-plano-b.js';
 import { sanearHistorico, TEXTO_FERRAMENTA_INTERROMPIDA } from './historico-orfao.js';
 import { toolsParaOpenAI } from './tools-openai.js';
@@ -612,6 +612,9 @@ async function entregarAoHumanoPorTetoMensal(
   }
 }
 
+/** Unidades que já foram avisadas de que a chave da frente está ligada mas o modelo da unidade a bloqueia (um aviso por unidade, não por turno). */
+const frenteBloqueadaAvisada = new Set<string>();
+
 /** O modelo Anthropic da unidade (o mesmo padrão no atendimento e no aquecedor do cache). */
 export function modeloAnthropicDaUnidade(unit: Pick<Unit, 'anthropicModel'>): string {
   return unit.anthropicModel || 'claude-opus-4-8';
@@ -857,6 +860,13 @@ export async function buildAgentGraph(
   const limparRaciocinio = limparRaciocinioParaAUnidade(unit.slug, useAnthropic, modelName);
   // a frente só liga se o modelo da unidade não pensa (os blocos dele não poderiam sair)
   const frenteLigada = frenteLigadaNaUnidade(unit.slug, useAnthropic, modelName);
+  if (frenteBloqueadaPeloModelo(unit.slug, useAnthropic, modelName) && !frenteBloqueadaAvisada.has(unit.slug)) {
+    frenteBloqueadaAvisada.add(unit.slug);
+    logger.warn(
+      { unit: unit.slug, modelo: modelName },
+      'ia-barata-na-frente: a chave está ligada, mas o modelo da unidade pensa (5.5) — a frente fica DESLIGADA e o modelo da unidade responde tudo (custo maior); voltar a unidade ao Sonnet 5 para ter a frente',
+    );
+  }
   // Uma função só pra montar o modelo: a chave reserva (chave-reserva.ts) precisa do MESMO modelo,
   // com os mesmos parâmetros e ferramentas — só a chave muda.
   const montarModelo = (u: Unit) => {
