@@ -898,7 +898,7 @@ test('só LÊ o Chatwoot: sem requisição nem HTML injetado; as únicas escutas
   const posts = JS_SEM_P2.match(/cwApi\('POST'[^;]*;/g) ?? [];
   const pastaPosts = posts.filter((x) => x.includes("'custom_filters'"));
   assert.equal(pastaPosts.length, 1, 'a única escrita nova: criar a pasta «WhatsApp» do canal (só a aparência WhatsApp Web, só se ela não existe)');
-  assert.ok(posts.length >= 3 && posts.every((x) => x.includes("'/custom_attributes'") || x.includes("'custom_filters'") || x.includes("'conversations/filter?page=1'") || x.includes("/messages'")), 'só POST em custom_attributes, na pasta, a consulta de leitura da pasta (conversations/filter, que não grava) e a NOTA INTERNA do tratamento (private: true, nunca vai ao paciente)');
+  assert.ok(posts.length >= 3 && posts.every((x) => x.includes("'/custom_attributes'") || x.includes("'custom_filters'") || x.includes("'conversations/filter?page=1000000'") || x.includes("/messages'")), 'só POST em custom_attributes, na pasta, a consulta de leitura da pasta (conversations/filter, que não grava) e a NOTA INTERNA do tratamento (private: true, nunca vai ao paciente)');
   const msgs = posts.filter((x) => x.includes("/messages'"));
   assert.equal(msgs.length, 1, 'a única mensagem: a nota interna da mudança de etapa do tratamento');
   assert.ok(msgs[0]!.includes('private: true'), 'e ela é PRIVADA');
@@ -3703,7 +3703,7 @@ test('A) CRM_CAIXAS_SEM_ENVIO: ids lidos do servidor (lixo ignorado), entram no 
 
 test('C) contador do «Responder»: bolinha #25d366 (11px bold, min 19px) com o total da pasta «Esperando humano»; só leitura; sem número, sem bolinha; a cada rota/60 s', () => {
   assert.ok(CSS_MODO_WHATSAPP.includes('min-width:19px') && CSS_MODO_WHATSAPP.includes('background:#25d366;color:#fff;font:700 11px/1'));
-  assert.ok(JS.includes("acharPasta(pastas(), 'Esperando humano')") && JS.includes("cwApi('POST', 'conversations/filter?page=1', p.query)"), 'consulta a pasta pelo filtro nativo');
+  assert.ok(JS.includes("acharPasta(pastas(), 'Esperando humano')") && JS.includes("cwApi('POST', 'conversations/filter?page=1000000', p.query)"), 'consulta a pasta pelo filtro nativo');
   assert.ok(JS.includes('Date.now() - contResp.em < 60000') && JS.includes('rota === contResp.rota'), '60 s e troca de rota');
   assert.ok(JS.includes('contResp.n = n > 0 ? n : null') && JS.includes('a.removeChild(b)'), 'zero ou erro = sem bolinha');
   assert.ok(JS.includes('try { contarResponder(); pintarContador(); } catch (e) {}'));
