@@ -199,6 +199,45 @@ test('prefixoDoCache: mesmo prefixo = mesma marca; chave, modelo ou system difer
   assert.equal(prefixoDoCache('k', { model: 'm', system: 'sem cache' }), null);
 });
 
+test('prefixoDoCache: o bloco DINÂMICO depois da marca (data, status, horários) não entra no prefixo — senão cada turno viraria um primer', () => {
+  const comDinamico = (texto: string) => ({ model: 'm', system: [...SISTEMA_COM_CACHE, { type: 'text', text: texto }] });
+  assert.equal(prefixoDoCache('k', comDinamico('hoje é segunda, 22/12 09:00')), prefixoDoCache('k', comDinamico('hoje é terça, 23/12 10:30')));
+  assert.notEqual(prefixoDoCache('k', comDinamico('x')), prefixoDoCache('k', { model: 'm', system: [{ ...SISTEMA_COM_CACHE[0]!, text: 'outro prompt fixo' }, { type: 'text', text: 'x' }] }));
+  // marca só nas ferramentas: o system não faz parte do prefixo
+  const f = (system: string) => ({ model: 'm', tools: [{ name: 't', cache_control: { type: 'ephemeral' } }], system });
+  assert.equal(prefixoDoCache('k', f('a')), prefixoDoCache('k', f('b')));
+});
+
+test('exceção inesperada dentro da fila não deixa ninguém pendurado: o pedido segue em tempo real', async () => {
+  const srv = servidor();
+  const f = new FilaDeLote({
+    fabrica: () => {
+      throw new Error('fábrica quebrou');
+    },
+    opcoes: { ...lerOpcoesDoLote({}), janelaMs: 5, janelaMaxMs: 50, pollMs: 1, pollMaxMs: 2 },
+    esperar: () => new Promise((ok) => setImmediate(ok)),
+  });
+  void srv;
+  assert.equal(await texto(await pedido(f, 'a')), 'TEMPO-REAL:a');
+});
+
+test('primer abortado por quem pediu (antes de o lote voltar): o prefixo NÃO fica marcado como «falhou»; o lote que já saiu ainda o esquenta', async () => {
+  let abrir: () => void = () => undefined;
+  const srv = servidor({ portao: new Promise<void>((ok) => (abrir = ok)) });
+  const f = fila(srv);
+  const ac = new AbortController();
+  const desistente = pedido(f, 'a', { system: SISTEMA_COM_CACHE, signal: ac.signal });
+  await new Promise((r) => setTimeout(r, 40)); // o lote do primer já saiu e está parado no portão
+  ac.abort();
+  await assert.rejects(desistente, (e: Error) => e.name === 'AbortError');
+  abrir();
+  await f.drenar();
+  const antes = srv.lotes.length;
+  await Promise.all(['b', 'c'].map((t) => pedido(f, t, { system: SISTEMA_COM_CACHE })));
+  // o lote do primer terminou com sucesso (o aborto só soltou quem esperava): prefixo quente, b e c vão JUNTOS, sem outro primer
+  assert.equal(srv.lotes.length - antes, 1);
+});
+
 test('PRIMER: o 1º pedido de um prefixo frio vai sozinho; os irmãos só saem depois, para LER o cache (senão cada um o regravaria)', async () => {
   const srv = servidor();
   const f = fila(srv);

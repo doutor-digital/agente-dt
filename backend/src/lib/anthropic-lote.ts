@@ -22,6 +22,7 @@
  *  - prazo: passou de `prazoMs` o lote é cancelado e o que não terminou cai para tempo real (preço cheio), em vez de o teste ficar pendurado;
  *  - o marcador `usage.service_tier = "batch"` volta na mensagem: é por ele que o `recordLlmCall` cobra metade e separa o custo do lote.
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 import Anthropic from '@anthropic-ai/sdk';
 import { contextoDaSimulacao } from '../simulacao/contexto.js';
@@ -55,7 +56,9 @@ export function fabricaPadrao(extra: { baseURL?: string } = {}): FabricaDeClient
     const sdk = new Anthropic({ apiKey: chaveDeApi, maxRetries: 2, ...extra });
     return {
       criar: async (requisicoes) => {
-        const lote = await sdk.messages.batches.create({ requests: requisicoes as never });
+        // sem nova tentativa do SDK: `create` não é idempotente — se a resposta se perde com o lote já criado, repetir cria outro lote igual (cobrado em dobro).
+        // Falhou = o item cai para tempo real.
+        const lote = await sdk.messages.batches.create({ requests: requisicoes as never }, { maxRetries: 0 });
         return { id: lote.id };
       },
       consultar: async (id) => {
@@ -185,9 +188,24 @@ export function lerPedidoEmLote(url: string, init: RequestInit | undefined): Ped
  */
 export function prefixoDoCache(chaveDeApi: string, params: Record<string, unknown>): string | null {
   const { tools, system, model } = params;
-  const base = JSON.stringify({ tools: tools ?? null, system: system ?? null });
-  if (!base.includes('"cache_control"')) return null;
+  // O que o cache reaproveita é a lista até a ÚLTIMA marca `cache_control`: o bloco que vem depois (na Sofia, o «dinâmico»: data, status do paciente, horários
+  // oferecidos) muda a cada turno e NÃO entra no prefixo — se entrasse, cada pedido teria um prefixo próprio e todos virariam primer.
+  const sistemaAteAMarca = ateAUltimaMarca(system);
+  const ferramentasAteAMarca = ateAUltimaMarca(tools);
+  if (!sistemaAteAMarca && !ferramentasAteAMarca) return null;
+  // marca no system: as ferramentas (que vêm antes) entram INTEIRAS; marca só nas ferramentas: o system não faz parte do prefixo
+  const base = JSON.stringify(sistemaAteAMarca ? { tools: tools ?? null, system: sistemaAteAMarca } : { tools: ferramentasAteAMarca, system: null });
   return createHash('sha256').update(chaveDeApi).update('\0').update(String(model)).update('\0').update(base).digest('hex').slice(0, 24);
+}
+
+/** Os blocos de uma lista (`system` ou `tools`) até o último que traz `cache_control`; `null` se nenhum traz (ou se a lista não é uma lista de blocos). */
+function ateAUltimaMarca(blocos: unknown): unknown[] | null {
+  if (!Array.isArray(blocos)) return null;
+  let ultimo = -1;
+  blocos.forEach((b, i) => {
+    if (b !== null && typeof b === 'object' && 'cache_control' in b) ultimo = i;
+  });
+  return ultimo >= 0 ? blocos.slice(0, ultimo + 1) : null;
 }
 
 // ── da resposta do lote para a Response que o SDK espera ──────────────────────────────────────────
@@ -220,6 +238,8 @@ function respostaDeErro(erro: { error?: { type?: string; message?: string } } | 
 // ── a fila ────────────────────────────────────────────────────────────────────────────────────────
 
 interface Item {
+  /** Roda uma função dentro do contexto assíncrono de QUEM pediu (a simulação dele), não do que armou a janela da fila. */
+  noContextoDoPedido: <T>(fn: () => T) => T;
   id: string;
   url: string;
   init: RequestInit;
@@ -290,6 +310,7 @@ export class FilaDeLote {
 
     return new Promise<Response>((resolver, rejeitar) => {
       const item: Item & { fetchReal: typeof fetch } = {
+        noContextoDoPedido: AsyncLocalStorage.snapshot(),
         id: `r${++this.seq}`,
         url,
         init,
@@ -336,7 +357,11 @@ export class FilaDeLote {
     for (const [chave, itens] of porChave) {
       for (let i = 0; i < itens.length; i += this.opcoes.maxItens) {
         const fatia = itens.slice(i, i + this.opcoes.maxItens);
-        const trabalho = this.lancar(chave, fatia).catch((err) => logger.error({ err: String(err) }, 'lote: falha inesperada na fila'));
+        const trabalho = this.lancar(chave, fatia).catch(async (err) => {
+          // exceção que ninguém previu: ninguém pode ficar esperando até o timeout do cliente (e ser reenviado e cobrado de novo) — o que sobrou vai em tempo real
+          logger.error({ err: String(err) }, 'lote: falha inesperada na fila; os pedidos pendentes seguem em tempo real');
+          await Promise.all(fatia.map((i) => this.tempoReal(i)));
+        });
         this.emVoo.add(trabalho);
         void trabalho.finally(() => this.emVoo.delete(trabalho));
       }
@@ -374,6 +399,25 @@ export class FilaDeLote {
     return { agora, adiados };
   }
 
+  private fim(item: Item, acao: () => void): void {
+    if (item.encerrado) return;
+    item.encerrado = true;
+    acao();
+  }
+
+  /** Manda o pedido do jeito de sempre (preço cheio) e entrega a quem espera. `true` = deu certo (esse pedido também grava o cache do prefixo dele). */
+  private async tempoReal(item: Item & { fetchReal: typeof fetch }): Promise<boolean> {
+    if (item.encerrado) return false;
+    try {
+      const r = await item.noContextoDoPedido(() => item.fetchReal(item.url, item.init));
+      this.fim(item, () => item.resolver(r));
+      return r.ok;
+    } catch (err) {
+      this.fim(item, () => item.rejeitar(err));
+      return false;
+    }
+  }
+
   private async lancar(chave: string, itens: Array<Item & { fetchReal: typeof fetch }>): Promise<void> {
     const { agora, adiados } = this.separar(itens.filter((i) => !i.encerrado));
     if (agora.length > 0) {
@@ -383,11 +427,9 @@ export class FilaDeLote {
       const terminou = new Promise<void>((ok) => (liberar = ok));
       for (const p of meus) this.primersEmVoo.set(p, terminou);
       try {
-        const sucessos = await this.processar(chave, agora);
-        for (const p of meus) {
-          if (sucessos.has(p)) this.aquecidos.set(p, this.agora() + this.opcoes.validadeDoCacheMs);
-          else this.semAquecimento.set(p, this.agora() + this.opcoes.validadeDoCacheMs);
-        }
+        const { sucessos, falhas } = await this.processar(chave, agora);
+        // erro do próprio item = solta os irmãos juntos (por um tempo); abortado ou caído para tempo real sem sucesso = não aprendeu nada, o próximo tenta de novo
+        for (const p of meus) if (!sucessos.has(p) && falhas.has(p)) this.semAquecimento.set(p, this.agora() + this.opcoes.validadeDoCacheMs);
         for (const p of sucessos) this.aquecidos.set(p, this.agora() + this.opcoes.validadeDoCacheMs);
       } finally {
         for (const p of meus) this.primersEmVoo.delete(p);
@@ -408,34 +450,21 @@ export class FilaDeLote {
   }
 
   /** Manda o lote, espera, e entrega cada item pelo `custom_id`. Devolve os prefixos que tiveram ao menos um item bem-sucedido. */
-  private async processar(chave: string, itens: Array<Item & { fetchReal: typeof fetch }>): Promise<Set<string>> {
+  private async processar(chave: string, itens: Array<Item & { fetchReal: typeof fetch }>): Promise<{ sucessos: Set<string>; falhas: Set<string> }> {
     const sucessos = new Set<string>();
+    /** Prefixos cujo pedido voltou com erro do próprio item (não por abortar nem por prazo): aí vale a pena soltar os irmãos juntos. */
+    const falhas = new Set<string>();
     const porId = new Map(itens.map((i) => [i.id, i]));
     const cliente = this.fabrica(chave);
     const inicio = this.agora();
-
-    const fim = (item: Item, acao: () => void) => {
-      if (item.encerrado) return;
-      item.encerrado = true;
-      acao();
-    };
-    const tempoReal = async (item: Item & { fetchReal: typeof fetch }) => {
-      if (item.encerrado) return;
-      try {
-        const r = await item.fetchReal(item.url, item.init);
-        fim(item, () => item.resolver(r));
-      } catch (err) {
-        fim(item, () => item.rejeitar(err));
-      }
-    };
 
     let loteId: string;
     try {
       loteId = (await cliente.criar(itens.map((i) => ({ custom_id: i.id, params: i.params })))).id;
     } catch (err) {
       logger.warn({ err: String(err), itens: itens.length }, 'lote: não consegui criar; os pedidos seguem em tempo real');
-      await Promise.all(itens.map(tempoReal));
-      return sucessos;
+      await Promise.all(itens.map((i) => this.tempoReal(i)));
+      return { sucessos, falhas };
     }
     logger.info({ lote: loteId, itens: itens.length }, 'lote enviado');
 
@@ -453,13 +482,16 @@ export class FilaDeLote {
     try {
       for await (const r of await cliente.resultados(loteId)) {
         const item = porId.get(r.custom_id);
-        if (!item || item.encerrado) continue;
+        if (!item) continue;
         const resultado = r.result;
+        // quem pediu pode ter desistido, mas o item rodou e gravou o cache do prefixo: isso a fila aprende de qualquer jeito
+        if (resultado.type === 'succeeded' && item.prefixo) sucessos.add(item.prefixo);
+        if (item.encerrado) continue;
         if (resultado.type === 'succeeded') {
-          if (item.prefixo) sucessos.add(item.prefixo);
-          fim(item, () => item.resolver(respostaDeMensagem(resultado.message)));
+          this.fim(item, () => item.resolver(respostaDeMensagem(resultado.message)));
         } else if (resultado.type === 'errored') {
-          fim(item, () => item.resolver(respostaDeErro(resultado.error)));
+          if (item.prefixo) falhas.add(item.prefixo);
+          this.fim(item, () => item.resolver(respostaDeErro(resultado.error)));
         }
         // canceled / expired: ficam para o tempo real, abaixo
       }
@@ -469,8 +501,9 @@ export class FilaDeLote {
     // nada fica pendurado: o que o lote não entregou (prazo, cancelamento, expirado) vai em tempo real
     const restantes = itens.filter((i) => !i.encerrado);
     if (restantes.length > 0) logger.warn({ lote: loteId, restantes: restantes.length }, 'lote: itens sem resultado; tempo real');
-    await Promise.all(restantes.map(tempoReal));
-    return sucessos;
+    const emTempoReal = await Promise.all(restantes.map(async (i) => ({ i, ok: await this.tempoReal(i) })));
+    for (const { i, ok } of emTempoReal) if (ok && i.prefixo) sucessos.add(i.prefixo);
+    return { sucessos, falhas };
   }
 
   /** `jaCanceladoEm`: o lote já foi cancelado (por quem chamou): só espera ele fechar, dentro da `esperaDoCancelamentoMs`. */
