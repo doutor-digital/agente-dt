@@ -281,7 +281,11 @@ export interface ContextoDoFollowUp {
 }
 
 const FALA_DE_AUDIO = /(?<!\p{L})(?:[áa]udios?|arquivos?|anexos?|grava[cç][aã]o)(?!\p{L})/iu;
-const PEDIU_PARA_ESCREVER = /escrev|\bdigit(?:e|a|ar|ou|ando)\b|repet|mandar de novo|enviar de novo|reenvi|n[aã]o (?:consegui|deu pra|foi poss[ií]vel) (?:ouvir|escutar|abrir)/i;
+/**
+ * A FALHA dita pela Sofia: «não consegui ouvir/escutar/abrir», «não deu pra abrir», «não foi possível ouvir», «não estou conseguindo ouvir».
+ * Só «escreva» não basta: «Recebi seu arquivo! Pode me escrever seu nome completo?» não é áudio pendente (medido no banco: 35 de 213 falas do detector antigo nem falavam em ouvir/abrir).
+ */
+const FALHA_DE_OUVIR_OU_ABRIR = /n[aã]o\s+(?:consegui|consigo|conseguimos|pude|posso|deu(?:\s+(?:pra|para))?|foi\s+poss[ií]vel|estou\s+conseguindo)\s+(?:de\s+)?(?:ouvir|escutar|abrir)/i;
 
 /** As falas da conversa no formato de `historico` («PACIENTE: …» / «VOCÊ: …»), cada uma inteira (pode ter várias linhas). */
 function falasDoHistorico(conversa: string): Array<{ ia: boolean; texto: string }> {
@@ -328,7 +332,7 @@ export function contextoDoFollowUp(conversa: string, agora: Date, fuso: string, 
     min: p.min,
     cumprimento: cumprimentoQueServeAHora({ hora: p.hora, min: p.min }),
     jaOfereceuHorarios: comInstante.some((f) => ofertaVigente(f, agora, fuso)),
-    pedidoDeAudioPendente: FALA_DE_AUDIO.test(ultimaDaIa) && PEDIU_PARA_ESCREVER.test(ultimaDaIa),
+    pedidoDeAudioPendente: FALA_DE_AUDIO.test(ultimaDaIa) && FALHA_DE_OUVIR_OU_ABRIR.test(ultimaDaIa),
   };
 }
 

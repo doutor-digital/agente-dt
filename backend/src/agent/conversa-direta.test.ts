@@ -276,6 +276,9 @@ test('<valor_e_horario>: desligado = vazio; com conduzir-direto = vazio (o valor
   const b = renderValorEHorario({ ...CONVERSA_PADRAO, valorEHorario: true });
   assert.match(b, /na MESMA mensagem em que pergunta o preço/);
   assert.match(b, /consultar_horarios/);
+  // a cidade, quando ainda não é conhecida, vai na MESMA mensagem dos horários e não os bloqueia
+  assert.match(b, /cidade ele mora NESTA mesma mensagem/);
+  assert.match(b, /a cidade não bloqueia os horários/);
   assert.match(b, /<sinal_de_alerta>/);
   assert.doesNotMatch(b, /R\$\s?\d/);
 });

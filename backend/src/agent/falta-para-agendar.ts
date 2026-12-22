@@ -200,7 +200,7 @@ export function renderFaltaParaAgendar(
     conduzirDireto?: boolean;
     /**
      * Chave `preco-depois-da-dor` (<valor_e_horario>, conversa-direta.ts): depois da dor vai o valor + 2 horários, sem «há quanto tempo»; a cidade continua na lista, mas
-     * NÃO bloqueia a oferta (decisão do sênior 22/12): vai perguntada na MESMA mensagem dos horários.
+     * NÃO bloqueia a oferta (decisão da coordenação, 22/12): vai perguntada na MESMA mensagem dos horários.
      */
     valorEHorario?: boolean;
     /** A unidade não consulta horário neste canal (agenda desligada): a cidade não tem horário para acompanhar. */

@@ -84,7 +84,8 @@ export function renderValorEHorario(j: JeitoDaConversa): string {
   1. uma frase curta que acolhe com as palavras dele (sem perguntar da dor de novo);
   2. o valor da consulta com o nosso especialista, inteiro, como está nas Fontes Oficiais (nunca o do tratamento);
   3. DOIS horários reais (chame consultar_horarios antes de escrever; se ele disse um período, os dois são desse período);
-  4. termine com "qual fica melhor?".
+  4. se a cidade dele ainda não é conhecida, pergunte em qual cidade ele mora NESTA mesma mensagem (a cidade não bloqueia os horários);
+     termine com "qual fica melhor?".
 - CONTOU A DOR SEM PERGUNTAR O VALOR: a mesma mensagem acima (acolher, valor da consulta, dois horários reais).
 - Depois da dor NÃO faça pergunta de impacto (sono, trabalho, o que deixou de fazer), nem outra pergunta de sintoma, nem
   "manhã ou tarde?" no lugar dos horários, e nunca "antes de te passar o valor". O que faltar (nome completo, há quanto

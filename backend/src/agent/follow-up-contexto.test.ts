@@ -123,9 +123,15 @@ test('horário SEM dia vence em 24 h; com dia futuro vale mesmo dito há dias', 
   assert.equal(ofertaVigente({ texto: 'Posso quarta, 23/12, às 10h ou às 15h. Qual fica melhor?', em: HA_3_DIAS }, MANHA, FUSO), true);
 });
 
-test('pedido de áudio: «digitar» pede para escrever; «digital» não (limite de palavra)', () => {
-  const pede = contextoDoFollowUp('PACIENTE: [áudio do cliente]\nVOCÊ: Não consegui ouvir o seu áudio. Pode digitar o que falou?', MANHA, FUSO);
-  assert.equal(pede.pedidoDeAudioPendente, true);
-  const digital = contextoDoFollowUp('PACIENTE: oi\nVOCÊ: Seu exame digital chegou, o arquivo está anexo.', MANHA, FUSO);
-  assert.equal(digital.pedidoDeAudioPendente, false);
+test('áudio pendente exige a FALHA de ouvir/abrir; «arquivo recebido» + pedido de nome não é pendente', () => {
+  const pendente = (fala: string) => contextoDoFollowUp(`PACIENTE: [mídia]\nVOCÊ: ${fala}`, MANHA, FUSO).pedidoDeAudioPendente;
+  // falha real: continua pegando (Balsas inclusive)
+  assert.equal(pendente('Desculpa, não consegui ouvir o seu áudio. Consegue me escrever?'), true);
+  assert.equal(pendente('Não consegui abrir o arquivo que você mandou. Pode mandar de novo?'), true);
+  assert.equal(pendente('O áudio não deu pra escutar aqui. Pode digitar o que falou?'), true);
+  assert.equal(pendente('Não estou conseguindo ouvir o seu áudio, pode escrever?'), true);
+  // o falso positivo do banco: recebeu o arquivo e pediu o nome
+  assert.equal(pendente('Recebi seu arquivo! Pode me escrever seu nome completo?'), false);
+  assert.equal(pendente('Recebi o seu áudio, obrigada! Pode repetir sua cidade por escrito?'), false);
+  assert.equal(pendente('Seu exame digital chegou, o arquivo está anexo. Pode digitar seu nome?'), false);
 });
