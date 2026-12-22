@@ -84,6 +84,13 @@ test('Anthropic recalculado: 1M de cada = 2+10+0,2+2,5+4 (gravação sem detalhe
   assert.equal(custoRecalculado('claude-sonnet-5', { ...SEM_USO, promptTokens: 1e6, completionTokens: 1e6 }), 12);
 });
 
+test('lote (provider *:lote): o recalculado a preço de lista vale METADE; o registrado (já gravado pela metade) não é cortado de novo', () => {
+  const u = { ...SEM_USO, temUso: true, entrada: 1e6, saida: 1e6, cacheLeitura: 1e6, cacheGravado: 2e6, cache5m: 1e6, cache1h: 1e6 };
+  assert.equal(Math.round(custoRecalculado('claude-sonnet-5', { ...u, lote: true }) * 100) / 100, 9.35);
+  assert.equal(Math.round(custoRecalculado('claude-sonnet-5', { ...SEM_USO, promptTokens: 1e6, completionTokens: 1e6, lote: true }) * 100) / 100, 6);
+  assert.equal(custoRecalculado('claude-sonnet-5', { ...SEM_USO, registrado: 0.5, lote: true }), 0.5);
+});
+
 test('clínica: slug de resgate/financeiro vira a clínica; unit_id nulo = Timbó', () => {
   assert.equal(clinicaDoSlug('doutor-hernia-salto'), 'Salto');
   assert.equal(clinicaDoSlug('imperatriz-resgate'), 'Imperatriz');

@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import type { ClienteDeLote, ItemDoResultado, ResultadoDoItem } from './anthropic-lote.js';
 
 // O logger grava no banco: um prisma falso evita tentar conexão (e o ruído de erro) nos avisos que a fila emite de propósito.
@@ -8,7 +10,10 @@ import type { ClienteDeLote, ItemDoResultado, ResultadoDoItem } from './anthropi
 const {
   ativarLoteNoProcessoSeConfigurado,
   criarFetchEmLote,
+  criarLimitador,
   desativarLoteNoProcesso,
+  fabricaPadrao,
+  PRAZO_HTTP_DO_LOTE_MS,
   FilaDeLote,
   lerOpcoesDoLote,
   lerPedidoEmLote,
@@ -28,6 +33,8 @@ interface Comportamento {
   consultasAteTerminar?: number;
   nuncaTermina?: boolean;
   falharAoCriar?: boolean;
+  /** Só as N primeiras criações falham. */
+  falharAsPrimeirasCriacoes?: number;
   falharResultados?: boolean;
   ordemInversa?: boolean;
   /** `consultar` só responde quando o portão abrir (simula um lote lento). */
@@ -59,9 +66,12 @@ function servidor(comp: Comportamento = {}) {
   const cancelados: string[] = [];
   const consultas = new Map<string, number>();
   const fechados = new Set<string>();
+  let tentativasDeCriar = 0;
+  const criacoes = { n: 0 };
   const cliente: ClienteDeLote = {
     criar: async (itens) => {
-      if (comp.falharAoCriar) throw new Error('500 do servidor');
+      criacoes.n += 1;
+      if (comp.falharAoCriar || lotes.length + tentativasDeCriar++ < (comp.falharAsPrimeirasCriacoes ?? 0)) throw new Error('500 do servidor');
       const id = `lote_${lotes.length + 1}`;
       lotes.push({ id, itens });
       return { id };
@@ -90,7 +100,7 @@ function servidor(comp: Comportamento = {}) {
       cancelados.push(id);
     },
   };
-  return { cliente, lotes, cancelados };
+  return { cliente, lotes, cancelados, criacoes };
 }
 
 function fila(srv: ReturnType<typeof servidor>, opcoes: Parameters<typeof lerOpcoesDoLote>[0] = {}, extra: Partial<ReturnType<typeof lerOpcoesDoLote>> = {}) {
@@ -418,4 +428,107 @@ test('lerOpcoesDoLote: padrões e variáveis (valor inválido volta ao padrão)'
   assert.equal(lerOpcoesDoLote({ ANTHROPIC_LOTE_AQUECER: '0' }).aquecer, false);
   assert.equal(lerOpcoesDoLote({ ANTHROPIC_LOTE_PRAZO_MS: '60000' }).prazoMs, 60_000);
   assert.equal(lerOpcoesDoLote({ ANTHROPIC_LOTE_PRAZO_MS: 'abc' }).prazoMs, 25 * 60_000);
+});
+
+
+// ── 2ª reprovação do sênior: primers em fila, prazo do cliente do lote, tempo real sem rajada ─────
+
+const resposta429 = () => new Response(JSON.stringify({ type: 'error', error: { type: 'rate_limit_error', message: 'devagar' } }), { status: 429 });
+
+test('primer que NÃO teve sucesso sem ser erro do item (expirado + tempo real 429): os irmãos saem JUNTOS, não escolhem outro primer e esperam outra volta', async () => {
+  const srv = servidor({ resultado: (_id, p) => (textoDoPedido(p) === 'a' ? { type: 'expired' } : sucesso(`resp:${textoDoPedido(p)}`)) });
+  const f = fila(srv);
+  const rs = await Promise.all(['a', 'b', 'c', 'd'].map((t) => pedido(f, t, { system: SISTEMA_COM_CACHE, fetchReal: async () => resposta429() })));
+  assert.equal(rs[0]!.status, 429);
+  assert.deepEqual(await Promise.all(rs.slice(1).map(texto)), ['resp:b', 'resp:c', 'resp:d']);
+  assert.equal(srv.lotes.length, 2, 'primer + todos os irmãos de uma vez (antes: um novo primer a cada volta)');
+  assert.deepEqual(srv.lotes[1]!.itens.map((i) => textoDoPedido(i.params)), ['b', 'c', 'd']);
+});
+
+test('tudo falha (o lote não nasce e o tempo real devolve 429): quem chega DEPOIS não escolhe primer — o prefixo fica «sem aquecimento» por um tempo', async () => {
+  const srv = servidor({ falharAoCriar: true });
+  const f = fila(srv);
+  await Promise.all(['a', 'b', 'c', 'd'].map((x) => pedido(f, x, { system: SISTEMA_COM_CACHE, fetchReal: async () => resposta429() })));
+  const antes = srv.criacoes.n;
+  await Promise.all(['e', 'f', 'g'].map((x) => pedido(f, x, { system: SISTEMA_COM_CACHE, fetchReal: async () => resposta429() })));
+  assert.equal(srv.criacoes.n - antes, 1, 'e, f e g saem juntos (sem a marca: e sozinho e depois f, g = 2 envios)');
+});
+
+test('lote que nem nasce (criar falha) e o tempo real do primer também falha (429): os irmãos não ficam em fila de primers', async () => {
+  const srv = servidor({ falharAsPrimeirasCriacoes: 1 });
+  const f = fila(srv);
+  const rs = await Promise.all(['a', 'b', 'c', 'd'].map((t) => pedido(f, t, { system: SISTEMA_COM_CACHE, fetchReal: async () => resposta429() })));
+  assert.equal(rs[0]!.status, 429);
+  assert.deepEqual(await Promise.all(rs.slice(1).map(texto)), ['resp:b', 'resp:c', 'resp:d']);
+  assert.deepEqual(srv.lotes.map((l) => l.itens.length), [3], 'só UM lote nasceu: o dos irmãos');
+});
+
+test('cada pedido espera o primer de outro NO MÁXIMO uma vez, mesmo se a marca de «primer falhou» não valer (limite contra volta infinita)', async () => {
+  const srv = servidor({ resultado: (_id, p) => (textoDoPedido(p) === 'a' ? { type: 'errored', error: { error: { type: 'overloaded_error' } } } : sucesso(`resp:${textoDoPedido(p)}`)) });
+  let t = 0;
+  const f = new FilaDeLote({
+    fabrica: () => srv.cliente,
+    // o relógio anda a cada leitura: a marca de «primer falhou» expira na hora, como se a validade fosse ~0
+    opcoes: { ...lerOpcoesDoLote({}), janelaMs: 5, janelaMaxMs: 50, pollMs: 1, pollMaxMs: 2, validadeDoCacheMs: 1 },
+    agora: () => (t += 10),
+    esperar: () => new Promise((ok) => setImmediate(ok)),
+  });
+  await Promise.all(['a', 'b', 'c', 'd'].map((x) => pedido(f, x, { system: SISTEMA_COM_CACHE })));
+  assert.deepEqual(srv.lotes.map((l) => l.itens.length), [1, 3], 'os irmãos esperaram UMA volta e saíram todos juntos');
+});
+
+test('tempo real de contingência sai em poucos por vez (o provedor devolve 429 em paralelo)', async () => {
+  const srv = servidor({ falharAoCriar: true });
+  const f = fila(srv, {}, { tempoRealMax: 2 });
+  let agora = 0;
+  let maximo = 0;
+  const fetchReal = async () => {
+    agora += 1;
+    maximo = Math.max(maximo, agora);
+    await new Promise((r) => setTimeout(r, 5));
+    agora -= 1;
+    return new Response(JSON.stringify({ tempoReal: true, texto: 'x' }));
+  };
+  const rs = await Promise.all(Array.from({ length: 8 }, (_, i) => pedido(f, `p${i}`, { fetchReal })));
+  assert.equal(rs.length, 8);
+  assert.ok(maximo <= 2, `no máximo 2 ao mesmo tempo (viu ${maximo})`);
+  assert.equal(lerOpcoesDoLote({}).tempoRealMax, 3, 'padrão: 3');
+  assert.equal(lerOpcoesDoLote({ ANTHROPIC_LOTE_TEMPO_REAL_MAX: '5' }).tempoRealMax, 5);
+});
+
+test('criarLimitador: no máximo N juntos, na ordem de chegada, e um erro não trava a fila', async () => {
+  const limitar = criarLimitador(2);
+  let juntos = 0;
+  let maximo = 0;
+  const ordem: number[] = [];
+  const tarefa = (i: number) => limitar(async () => {
+    juntos += 1;
+    maximo = Math.max(maximo, juntos);
+    ordem.push(i);
+    await new Promise((r) => setTimeout(r, 3));
+    juntos -= 1;
+    if (i === 1) throw new Error('falhou');
+    return i;
+  });
+  const rs = await Promise.allSettled([0, 1, 2, 3, 4].map(tarefa));
+  assert.equal(maximo, 2);
+  assert.deepEqual(ordem, [0, 1, 2, 3, 4]);
+  assert.deepEqual(rs.map((r) => r.status), ['fulfilled', 'rejected', 'fulfilled', 'fulfilled', 'fulfilled']);
+});
+
+test('cliente do lote tem prazo CURTO: consulta que trava rejeita em segundos (não 10 min × 3), e o padrão é ≤ 60 s', async () => {
+  assert.ok(PRAZO_HTTP_DO_LOTE_MS <= 60_000 && PRAZO_HTTP_DO_LOTE_MS >= 15_000);
+  const travado = http.createServer(() => undefined); // aceita a conexão e nunca responde
+  await new Promise<void>((ok) => travado.listen(0, '127.0.0.1', ok));
+  try {
+    const base = `http://127.0.0.1:${(travado.address() as AddressInfo).port}`;
+    const cliente = fabricaPadrao({ baseURL: base, timeoutMs: 150, maxRetries: 0 })('sk-teste');
+    const t0 = Date.now();
+    await assert.rejects(cliente.consultar('msgbatch_x'));
+    assert.ok(Date.now() - t0 < 3_000, 'rejeitou pelo prazo do cliente');
+    // e a fila trata consulta que falha como falha de acompanhamento (não espera para sempre)
+  } finally {
+    travado.closeAllConnections();
+    travado.close();
+  }
 });

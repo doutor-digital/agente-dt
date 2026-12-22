@@ -3,7 +3,7 @@ import type { BaseMessage } from '@langchain/core/messages';
 import { recarregarAutomacoes } from '../lib/automacoes-estado.js';
 import { prisma } from '../lib/prisma.js';
 import { createChatModel } from '../services/openai.service.js';
-import { ativarLoteNoProcessoSeConfigurado, filaDoProcesso } from '../lib/anthropic-lote.js';
+import { ativarLoteNoProcessoSeConfigurado, criarLimitador, filaDoProcesso, loteAtivoAgora } from '../lib/anthropic-lote.js';
 import { BANCO } from './banco.js';
 import { carregarCasosLocaisSePedido } from './voltar-no-tempo/dourado.js';
 import { criarClassificador, type Classificar } from './classificador-marcacao.js';
@@ -26,6 +26,13 @@ import { marcadoresPorUnidade, modeloDaUnidade, rodarCaso, somarUso, textoDaResp
  * os casos num lote só (o workflow faz isso).
  */
 ativarLoteNoProcessoSeConfigurado();
+
+/**
+ * Em lote o Promptfoo roda com `-j 50` (a fila precisa de todos os casos de uma vez). Só que o lote é da Anthropic: o caso de uma unidade OpenAI/Google (e a juíza, se for
+ * uma delas) NÃO passa pela fila, iria direto ao provedor com 50 em paralelo e devolveria 429 («em paralelo o provedor devolve 429», promptfooconfig.yaml). Esses
+ * ficam em fila de UM por vez, como a rodada sem lote sempre foi.
+ */
+const foraDoLote = criarLimitador(1);
 
 let marcadores: Promise<OutraUnidade[]> | null = null;
 let automacoes: Promise<void> | null = null;
@@ -78,7 +85,9 @@ export async function respostaDaSofia(
   // rodava com o prompt do config e não com o da unidade, diferente da Sofia no ar (achado do sênior no #411).
   automacoes ??= recarregarAutomacoes();
   await automacoes;
-  const r = await rodarCaso(caso, { outrasUnidades: await outrasUnidades(), promptDaUnidade: opts.promptDaUnidade, classificar: await classificadorDaJuiza() });
+  const rodar = async () => rodarCaso(caso, { outrasUnidades: await outrasUnidades(), promptDaUnidade: opts.promptDaUnidade, classificar: await classificadorDaJuiza() });
+  const dono = loteAtivoAgora() ? await prisma.unit.findUnique({ where: { slug: caso.unidade } }) : null;
+  const r = dono && !modeloDaUnidade(dono, null).usaAnthropic ? await foraDoLote(rodar) : await rodar();
   const metadata: MetadadosDaSofia = {
     caso: r.caso,
     unidade: r.unidade,
@@ -108,12 +117,11 @@ export async function julgar(
 ): Promise<{ output: string; tokenUsage?: TokenUsageDoPromptfoo; cost?: number } | { error: string }> {
   const unit = await prisma.unit.findUnique({ where: { slug } });
   if (!unit) return { error: `juíza: unidade "${slug}" não existe` };
-  const { nomeDoModelo } = modeloDaUnidade(unit, null);
+  const { nomeDoModelo, usaAnthropic } = modeloDaUnidade(unit, null);
   try {
     const modelo = createChatModel(unit, { model: nomeDoModelo, temperature: 0, maxTokens: 1024 });
-    const resposta = await (modelo as unknown as { invoke: (m: BaseMessage[]) => Promise<{ content: unknown; usage_metadata?: Parameters<typeof somarUso>[1]['usage_metadata'] }> }).invoke(
-      mensagensDaJuiza(prompt),
-    );
+    const chamar = () => (modelo as unknown as { invoke: (m: BaseMessage[]) => Promise<{ content: unknown; usage_metadata?: Parameters<typeof somarUso>[1]['usage_metadata']; response_metadata?: unknown }> }).invoke(mensagensDaJuiza(prompt));
+    const resposta = loteAtivoAgora() && !usaAnthropic ? await foraDoLote(chamar) : await chamar();
     const uso: UsoDoCaso = { modelo: nomeDoModelo, chamadas: 0, entrada: 0, saida: 0, cacheLeitura: 0, cacheEscrita: 0, usd: 0 };
     somarUso(uso, resposta);
     return { output: textoDaResposta(resposta.content), ...usoParaPromptfoo(uso) };

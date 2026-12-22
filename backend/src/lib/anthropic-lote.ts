@@ -48,17 +48,26 @@ export interface ClienteDeLote {
   cancelar(id: string): Promise<void>;
 }
 
+/** Prazo de UMA chamada HTTP de consulta/cancelamento/resultados ao lote. */
+export const PRAZO_HTTP_DO_LOTE_MS = 45_000;
+/** Prazo do envio (`create`) do lote: leva o corpo de todos os pedidos. */
+export const PRAZO_DO_ENVIO_DO_LOTE_MS = 3 * 60_000;
+
 export type FabricaDeCliente = (chaveDeApi: string) => ClienteDeLote;
 
 /** O cliente de verdade: o SDK oficial (`client.messages.batches.*`). */
-export function fabricaPadrao(extra: { baseURL?: string } = {}): FabricaDeCliente {
+export function fabricaPadrao(extra: { baseURL?: string; timeoutMs?: number; maxRetries?: number } = {}): FabricaDeCliente {
+  const { timeoutMs = PRAZO_HTTP_DO_LOTE_MS, maxRetries = 1, ...resto } = extra;
   return (chaveDeApi) => {
-    const sdk = new Anthropic({ apiKey: chaveDeApi, maxRetries: 2, ...extra });
+    // O SDK padrão espera 10 min por chamada e refaz 2 vezes (até 30 min PARADO numa consulta, e o prazo do lote só é conferido depois que ela volta): rede travada
+    // estouraria o prazo do cliente do modelo com o item ainda dentro do lote, o LangChain repetiria o pedido e ele seria cobrado duas vezes.
+    const sdk = new Anthropic({ apiKey: chaveDeApi, maxRetries, timeout: timeoutMs, ...resto });
     return {
       criar: async (requisicoes) => {
         // sem nova tentativa do SDK: `create` não é idempotente — se a resposta se perde com o lote já criado, repetir cria outro lote igual (cobrado em dobro).
         // Falhou = o item cai para tempo real.
-        const lote = await sdk.messages.batches.create({ requests: requisicoes as never }, { maxRetries: 0 });
+        // (o corpo pode ter dezenas de MB — prompt inteiro por pedido —, então o envio tem prazo próprio, maior que o das consultas)
+        const lote = await sdk.messages.batches.create({ requests: requisicoes as never }, { maxRetries: 0, timeout: PRAZO_DO_ENVIO_DO_LOTE_MS });
         return { id: lote.id };
       },
       consultar: async (id) => {
@@ -86,6 +95,8 @@ export interface OpcoesDoLote {
   prazoMs: number;
   /** Depois do cancelamento, quanto esperar o lote fechar para ler o que terminou. */
   esperaDoCancelamentoMs: number;
+  /** Quantos pedidos voltam para tempo real AO MESMO TEMPO quando o lote falha/estoura (o Promptfoo avisa que em paralelo o provedor devolve 429). */
+  tempoRealMax: number;
   /** Manda o 1º pedido de cada prefixo frio sozinho (ver o cabeçalho). Desligar só para medir. */
   aquecer: boolean;
   /** Quanto tempo um prefixo conta como quente depois de lido/gravado (o cache de 1 h é renovado a cada leitura). */
@@ -100,6 +111,7 @@ export const OPCOES_PADRAO: OpcoesDoLote = {
   pollMaxMs: 60_000,
   prazoMs: 25 * 60_000,
   esperaDoCancelamentoMs: 3 * 60_000,
+  tempoRealMax: 3,
   aquecer: true,
   validadeDoCacheMs: 50 * 60_000,
 };
@@ -120,6 +132,7 @@ export function lerOpcoesDoLote(env: EnvLike = process.env): OpcoesDoLote {
     pollMaxMs: inteiro(env.ANTHROPIC_LOTE_POLL_MAX_MS, OPCOES_PADRAO.pollMaxMs),
     prazoMs: inteiro(env.ANTHROPIC_LOTE_PRAZO_MS, OPCOES_PADRAO.prazoMs),
     esperaDoCancelamentoMs: inteiro(env.ANTHROPIC_LOTE_ESPERA_CANCELAMENTO_MS, OPCOES_PADRAO.esperaDoCancelamentoMs),
+    tempoRealMax: Math.floor(inteiro(env.ANTHROPIC_LOTE_TEMPO_REAL_MAX, OPCOES_PADRAO.tempoRealMax)),
     aquecer: env.ANTHROPIC_LOTE_AQUECER !== '0',
     validadeDoCacheMs: inteiro(env.ANTHROPIC_LOTE_VALIDADE_CACHE_MS, OPCOES_PADRAO.validadeDoCacheMs),
   };
@@ -235,6 +248,25 @@ function respostaDeErro(erro: { error?: { type?: string; message?: string } } | 
   return new Response(JSON.stringify(corpo), { status, headers: { 'content-type': 'application/json' } });
 }
 
+/** Deixa no máximo `max` tarefas rodando ao mesmo tempo; as outras esperam na ordem em que chegaram. */
+export function criarLimitador(max: number): <T>(tarefa: () => Promise<T>) => Promise<T> {
+  let rodando = 0;
+  const espera: Array<() => void> = [];
+  const liberar = () => {
+    rodando -= 1;
+    espera.shift()?.();
+  };
+  return async <T>(tarefa: () => Promise<T>): Promise<T> => {
+    if (rodando >= Math.max(1, max)) await new Promise<void>((ok) => espera.push(ok));
+    rodando += 1;
+    try {
+      return await tarefa();
+    } finally {
+      liberar();
+    }
+  };
+}
+
 // ── a fila ────────────────────────────────────────────────────────────────────────────────────────
 
 interface Item {
@@ -249,6 +281,8 @@ interface Item {
   resolver: (r: Response) => void;
   rejeitar: (e: unknown) => void;
   encerrado: boolean;
+  /** Já esperou o primer de outro uma vez: não espera de novo (cada pedido espera no máximo UMA volta extra, mesmo se o primer falhar). */
+  jaEsperouPrimer?: boolean;
 }
 
 export interface DependenciasDaFila {
@@ -283,6 +317,7 @@ export class FilaDeLote {
   private readonly semAquecimento = new Map<string, number>();
   /** Prefixo → o primer que o está esquentando AGORA. Pedido que chega depois (outra janela) espera este, em vez de gravar o mesmo prefixo de novo. */
   private readonly primersEmVoo = new Map<string, Promise<void>>();
+  private readonly limitarTempoReal: ReturnType<typeof criarLimitador>;
   private readonly emVoo = new Set<Promise<void>>();
 
   constructor(deps: DependenciasDaFila) {
@@ -290,6 +325,7 @@ export class FilaDeLote {
     this.fabrica = deps.fabrica;
     this.agora = deps.agora ?? Date.now;
     this.esperar = deps.esperar ?? esperarPadrao;
+    this.limitarTempoReal = criarLimitador(this.opcoes.tempoRealMax);
   }
 
   /** Espera todo lote em andamento (e o que está na fila) terminar. Para o fim de um script e para os testes. */
@@ -390,7 +426,7 @@ export class FilaDeLote {
     const primers = new Set<string>();
     for (const item of itens) {
       const p = item.prefixo;
-      if (p === null || this.estaQuente(p) || this.primerFalhouHaPouco(p)) agora.push(item);
+      if (p === null || this.estaQuente(p) || this.primerFalhouHaPouco(p) || item.jaEsperouPrimer) agora.push(item);
       else if (!primers.has(p) && !this.primersEmVoo.has(p)) {
         primers.add(p);
         agora.push(item);
@@ -409,7 +445,8 @@ export class FilaDeLote {
   private async tempoReal(item: Item & { fetchReal: typeof fetch }): Promise<boolean> {
     if (item.encerrado) return false;
     try {
-      const r = await item.noContextoDoPedido(() => item.fetchReal(item.url, item.init));
+      // poucos por vez: o que volta para tempo real (prazo estourado, lote que não nasceu) é todo o lote de uma vez, e o provedor devolve 429 em paralelo
+      const r = await this.limitarTempoReal(() => item.noContextoDoPedido(() => item.fetchReal(item.url, item.init)));
       this.fim(item, () => item.resolver(r));
       return r.ok;
     } catch (err) {
@@ -427,9 +464,10 @@ export class FilaDeLote {
       const terminou = new Promise<void>((ok) => (liberar = ok));
       for (const p of meus) this.primersEmVoo.set(p, terminou);
       try {
-        const { sucessos, falhas } = await this.processar(chave, agora);
-        // erro do próprio item = solta os irmãos juntos (por um tempo); abortado ou caído para tempo real sem sucesso = não aprendeu nada, o próximo tenta de novo
-        for (const p of meus) if (!sucessos.has(p) && falhas.has(p)) this.semAquecimento.set(p, this.agora() + this.opcoes.validadeDoCacheMs);
+        const sucessos = await this.processar(chave, agora);
+        // primer que NÃO teve sucesso, por qualquer motivo (erro do item, expirado/cancelado com o tempo real também falhando, lote que nem foi criado): os irmãos saem
+        // juntos por um tempo, em vez de escolher outro primer e esperar outra volta (que pode falhar de novo). Abortado por quem pediu mas lote bom conta como sucesso.
+        for (const p of meus) if (!sucessos.has(p)) this.semAquecimento.set(p, this.agora() + this.opcoes.validadeDoCacheMs);
         for (const p of sucessos) this.aquecidos.set(p, this.agora() + this.opcoes.validadeDoCacheMs);
       } finally {
         for (const p of meus) this.primersEmVoo.delete(p);
@@ -444,16 +482,15 @@ export class FilaDeLote {
         if (emVoo) dosOutros.add(emVoo);
       }
       await Promise.all(dosOutros);
+      for (const i of adiados) i.jaEsperouPrimer = true;
       this.pendentes.push(...adiados.filter((i) => !i.encerrado));
       this.despachar();
     }
   }
 
   /** Manda o lote, espera, e entrega cada item pelo `custom_id`. Devolve os prefixos que tiveram ao menos um item bem-sucedido. */
-  private async processar(chave: string, itens: Array<Item & { fetchReal: typeof fetch }>): Promise<{ sucessos: Set<string>; falhas: Set<string> }> {
+  private async processar(chave: string, itens: Array<Item & { fetchReal: typeof fetch }>): Promise<Set<string>> {
     const sucessos = new Set<string>();
-    /** Prefixos cujo pedido voltou com erro do próprio item (não por abortar nem por prazo): aí vale a pena soltar os irmãos juntos. */
-    const falhas = new Set<string>();
     const porId = new Map(itens.map((i) => [i.id, i]));
     const cliente = this.fabrica(chave);
     const inicio = this.agora();
@@ -463,8 +500,9 @@ export class FilaDeLote {
       loteId = (await cliente.criar(itens.map((i) => ({ custom_id: i.id, params: i.params })))).id;
     } catch (err) {
       logger.warn({ err: String(err), itens: itens.length }, 'lote: não consegui criar; os pedidos seguem em tempo real');
-      await Promise.all(itens.map((i) => this.tempoReal(i)));
-      return { sucessos, falhas };
+      const emTempoReal = await Promise.all(itens.map(async (i) => ({ i, ok: await this.tempoReal(i) })));
+      for (const { i, ok } of emTempoReal) if (ok && i.prefixo) sucessos.add(i.prefixo);
+      return sucessos;
     }
     logger.info({ lote: loteId, itens: itens.length }, 'lote enviado');
 
@@ -490,7 +528,6 @@ export class FilaDeLote {
         if (resultado.type === 'succeeded') {
           this.fim(item, () => item.resolver(respostaDeMensagem(resultado.message)));
         } else if (resultado.type === 'errored') {
-          if (item.prefixo) falhas.add(item.prefixo);
           this.fim(item, () => item.resolver(respostaDeErro(resultado.error)));
         }
         // canceled / expired: ficam para o tempo real, abaixo
@@ -503,7 +540,7 @@ export class FilaDeLote {
     if (restantes.length > 0) logger.warn({ lote: loteId, restantes: restantes.length }, 'lote: itens sem resultado; tempo real');
     const emTempoReal = await Promise.all(restantes.map(async (i) => ({ i, ok: await this.tempoReal(i) })));
     for (const { i, ok } of emTempoReal) if (ok && i.prefixo) sucessos.add(i.prefixo);
-    return { sucessos, falhas };
+    return sucessos;
   }
 
   /** `jaCanceladoEm`: o lote já foi cancelado (por quem chamou): só espera ele fechar, dentro da `esperaDoCancelamentoMs`. */

@@ -62,6 +62,8 @@ export interface UsoDeChamadas {
   cacheGravado: number;
   cache5m: number;
   cache1h: number;
+  /** `true` = chamadas pela Message Batches API (`provider` termina em `:lote`): a preço de lista valem METADE. */
+  lote?: boolean;
 }
 
 /** Custo a preço de lista pelos tokens. Modelo sem preço conhecido = o que o sistema gravou (`registrado`). */
@@ -69,11 +71,13 @@ export function custoRecalculado(modelo: string, u: UsoDeChamadas): number {
   const m = modeloNormalizado(modelo);
   const a = PRECO_ANTHROPIC[m];
   if (a) {
+    // lote = metade do preço de lista; o `registrado` já foi gravado pela metade e NÃO é cortado de novo
+    const fator = u.lote ? 0.5 : 1;
     if (u.temUso) {
       const resto = Math.max(0, u.cacheGravado - u.cache5m - u.cache1h);
-      return (u.entrada * a[0] + u.saida * a[1] + u.cacheLeitura * a[2] + (u.cache5m + resto) * a[3] + u.cache1h * a[4]) / 1e6;
+      return ((u.entrada * a[0] + u.saida * a[1] + u.cacheLeitura * a[2] + (u.cache5m + resto) * a[3] + u.cache1h * a[4]) / 1e6) * fator;
     }
-    return u.registrado > 0 ? u.registrado : (u.promptTokens * a[0] + u.completionTokens * a[1]) / 1e6;
+    return u.registrado > 0 ? u.registrado : ((u.promptTokens * a[0] + u.completionTokens * a[1]) / 1e6) * fator;
   }
   const o = PRECO_OPENAI[m];
   if (o) return (u.promptTokens * o[0] + u.completionTokens * o[1]) / 1e6;
