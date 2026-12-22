@@ -111,7 +111,7 @@ function normalizarResposta(s: string): string {
 import { podarHistorico } from './history-window.js';
 import { caracteresDoSistema, type ColetorDoContexto } from '../lib/registro-do-contexto.js';
 import { mensagensParaPlanoB, semRaciocinioParaPlanoB } from './raciocinio-plano-b.js';
-import { MAX_TOKENS_DO_AQUECIMENTO, MODELOS_DA_FRENTE, TIMEOUT_DA_FRENTE_MS, atenderPelaFrente, comMensagensParaOpenAI, criarModeloDaFrente, criarModeloDaFrenteForaDaAnthropic, ferramentaPassarTurno, ferramentasParaOpenAI, frenteHaikuLigadaNaUnidade, frenteLigadaNaUnidade, limparRaciocinioParaAUnidade, modeloDaFrenteDaUnidade, semRaciocinioDaFrente, type ModeloDaFrente } from './ia-barata-na-frente.js';
+import { MAX_TOKENS_DO_AQUECIMENTO, MODELOS_DA_FRENTE, TIMEOUT_DA_FRENTE_MS, atenderPelaFrente, comMensagensParaOpenAI, criarModeloDaFrente, criarModeloDaFrenteForaDaAnthropic, ferramentaPassarTurno, ferramentasParaOpenAI, avisarSeAFrenteFoiBloqueada, frenteHaikuLigadaNaUnidade, frenteLigadaNaUnidade, limparRaciocinioParaAUnidade, modeloDaFrenteDaUnidade, semRaciocinioDaFrente, type ModeloDaFrente } from './ia-barata-na-frente.js';
 import { alvoDoReescritor, podeRefazerNoPrincipal, type PlanoBEmUso } from './pos-processamento-plano-b.js';
 import { sanearHistorico, TEXTO_FERRAMENTA_INTERROMPIDA } from './historico-orfao.js';
 import { toolsParaOpenAI } from './tools-openai.js';
@@ -857,6 +857,7 @@ export async function buildAgentGraph(
   const limparRaciocinio = limparRaciocinioParaAUnidade(unit.slug, useAnthropic, modelName);
   // a frente só liga se o modelo da unidade não pensa (os blocos dele não poderiam sair)
   const frenteLigada = frenteLigadaNaUnidade(unit.slug, useAnthropic, modelName);
+  avisarSeAFrenteFoiBloqueada(unit.slug, useAnthropic, modelName, 'kommo');
   // Uma função só pra montar o modelo: a chave reserva (chave-reserva.ts) precisa do MESMO modelo,
   // com os mesmos parâmetros e ferramentas — só a chave muda.
   const montarModelo = (u: Unit) => {

@@ -21,7 +21,7 @@ import {
   invokeChatModel,
   resolveOpenAIApiKey,
 } from '../services/openai.service.js';
-import { MODELO_DA_FRENTE, criarInvocadorDoCrm, frenteLigadaNoCrm, montarFrenteDoCrm, type PassoDaFrente } from '../agent/ia-barata-na-frente.js';
+import { MODELO_DA_FRENTE, avisarSeAFrenteFoiBloqueada, criarInvocadorDoCrm, frenteLigadaNoCrm, montarFrenteDoCrm, type PassoDaFrente } from '../agent/ia-barata-na-frente.js';
 import { logger } from '../lib/logger.js';
 import { fusoDaUnidade } from '../lib/fuso.js';
 import { rodarLacoDoModelo } from '../agent/laco-do-modelo.js';
@@ -498,6 +498,7 @@ operador revisar.`;
     baseModel as unknown as { bindTools: (t: unknown[]) => unknown }
   ).bindTools(tools) as unknown as Parameters<typeof invokeChatModel>[0]['model'];
   // A frente (Haiku) só no CRM da Sofia que atende o paciente, com a chave ligada: `null` = nada muda, nem ferramenta, nem chamada, nem sinal.
+  if (opts.registrarDaFrente) avisarSeAFrenteFoiBloqueada(unit.slug, useAnthropic, modelName, 'crm');
   const frenteDoCrm = opts.registrarDaFrente && frenteLigadaNoCrm(unit.slug, useAnthropic, modelName) ? montarFrenteDoCrm(unit.anthropicApiKey as string, tools) : null;
   // o modelo de cada volta (a frente responde algumas): o custo e a linha do tempo contam pelo modelo que respondeu
   let modeloDaVolta = modelName;

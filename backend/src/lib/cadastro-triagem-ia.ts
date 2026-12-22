@@ -139,8 +139,9 @@ export async function chamarAnthropic(
       body: JSON.stringify({
         model: p.modelo,
         max_tokens: p.maxTokens,
-        // Haiku 5.5: "sem pensar" é `disabled` (a configuração que o projeto já usa para esta família)
-        thinking: configurarRaciocinioAnthropic(p.modelo, null).thinking,
+        // "Sem pensar" de cada família (`configurarRaciocinioAnthropic`): `disabled` no Haiku 5.5 e nos modelos de hoje; no Sonnet 5.5 o `disabled` dá 400 e o
+        // equivalente é `between_tools`, que vem em `invocationKwargs` (o `thinking` do objeto é só o que satisfaz o tipo do LangChain: `adaptive`, que PENSA).
+        thinking: (({ thinking, invocationKwargs }) => invocationKwargs?.thinking ?? thinking)(configurarRaciocinioAnthropic(p.modelo, null)),
         ...(p.system ? { system: p.system } : {}),
         messages: [{ role: 'user', content: p.user }],
       }),
