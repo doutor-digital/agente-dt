@@ -76,7 +76,8 @@ ${P} [data-fe-barra] button{transition:none!important}
  *  - rotuloChip(c, ativo, n): o texto do botão. O chip do menu mostra a escolha feita; contagem só quando maior que 0;
  *  - ativoDoChip(c, ativo): o botão está marcado? (o do menu, quando a escolha veio dele);
  *  - naoLidasDe(conversas) / tituloComN(titulo, n): quantas conversas abertas já carregadas têm mensagem por ler, e o título da aba com «(N) » na frente (sem acumular);
- *  - contagemDe(dado): meta.all_count da resposta (ou o tamanho da lista), null quando não dá para saber.
+ *  - contagemDe(dado): meta.all_count da resposta (ou o tamanho da lista), null quando não dá para saber. NÃO serve para a resposta da contagem leve (lista vazia de propósito: daria 0).
+ *  - contagemSoMeta(dado): só meta.all_count (número ≥ 0); sem ele, null. É a que as contagens usam (página 1000000, ver chatwoot-contagem-leve.ts).
  */
 export const LOGICA_FILTROS_JS = String.raw`
   ${LOGICA_EXIGE_JS}
