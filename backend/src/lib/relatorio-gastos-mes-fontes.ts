@@ -108,6 +108,7 @@ const g1 = Prisma.sql`COALESCE((c.response_body->'llmOutput'->'usage'->'cache_cr
 const modeloReal = Prisma.sql`COALESCE(NULLIF(c.response_body->'llmOutput'->>'model', ''), c.model)`;
 
 interface LinhaSql {
+  lote?: boolean;
   slug?: string;
   dia?: string;
   modelo: string;
@@ -125,7 +126,7 @@ interface LinhaSql {
   u_1h: number;
 }
 const paraLinhaLlm = (l: LinhaSql): LinhaLlm & { dia?: string } => ({
-  slug: l.slug ?? '', dia: l.dia, modelo: l.modelo, status: l.status, chamadas: Number(l.chamadas), temUso: l.tem_uso, registrado: Number(l.registrado),
+  slug: l.slug ?? '', dia: l.dia, lote: l.lote === true, modelo: l.modelo, status: l.status, chamadas: Number(l.chamadas), temUso: l.tem_uso, registrado: Number(l.registrado),
   promptTokens: Number(l.pt), completionTokens: Number(l.ct), entrada: Number(l.u_in), saida: Number(l.u_out), cacheLeitura: Number(l.u_cr),
   cacheGravado: Number(l.u_cw), cache5m: Number(l.u_5m), cache1h: Number(l.u_1h),
 });
@@ -147,17 +148,18 @@ export async function lerLlmDoMes(de: string, ate: string): Promise<{
     SUM(${campo('cache_read_input_tokens')})::float AS u_cr, SUM(${campo('cache_creation_input_tokens')})::float AS u_cw,
     SUM(${g5})::float AS u_5m, SUM(${g1})::float AS u_1h`;
   const temUso = Prisma.sql`(c.response_body->'llmOutput'->'usage'->>'input_tokens') IS NOT NULL`;
+  const eLote = Prisma.sql`(c.provider LIKE '%:lote')`;
   const [porClinica, porDia, erros] = await Promise.all([
     prisma.$queryRaw<LinhaSql[]>(Prisma.sql`
-      SELECT COALESCE(un.slug, '(sem unidade)') AS slug, ${modeloReal} AS modelo, c.status, ${temUso} AS tem_uso, ${somas}
+      SELECT COALESCE(un.slug, '(sem unidade)') AS slug, ${modeloReal} AS modelo, c.status, ${temUso} AS tem_uso, ${eLote} AS lote, ${somas}
         FROM llm_calls c LEFT JOIN units un ON un.id = c.unit_id
        WHERE c.created_at >= ${ini} AND c.created_at < ${fim}
-       GROUP BY 1, 2, 3, 4`),
+       GROUP BY 1, 2, 3, 4, 5`),
     prisma.$queryRaw<LinhaSql[]>(Prisma.sql`
-      SELECT to_char(c.created_at - interval '3 hours', 'YYYY-MM-DD') AS dia, ${modeloReal} AS modelo, c.status, ${temUso} AS tem_uso, ${somas}
+      SELECT to_char(c.created_at - interval '3 hours', 'YYYY-MM-DD') AS dia, ${modeloReal} AS modelo, c.status, ${temUso} AS tem_uso, ${eLote} AS lote, ${somas}
         FROM llm_calls c
        WHERE c.created_at >= ${ini} AND c.created_at < ${fim}
-       GROUP BY 1, 2, 3, 4`),
+       GROUP BY 1, 2, 3, 4, 5`),
     prisma.$queryRaw<Array<{ modelo: string; erro: string; quantidade: number }>>(Prisma.sql`
       SELECT ${modeloReal} AS modelo, left(regexp_replace(COALESCE(c.error_message, ''), '\\s+', ' ', 'g'), 90) AS erro, COUNT(*)::int AS quantidade
         FROM llm_calls c

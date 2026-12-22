@@ -92,3 +92,13 @@ test('as chamadas do simulador da clínica (provider simulador:*) não entram em
     assert.equal(filtradas.length, consultas.length, `${arq}: cada consulta ao llm_calls tem de ignorar o simulador (um teste que erra não é o provedor caindo)`);
   }
 });
+
+test('as chamadas de LOTE (provider *:lote, minutos de latência por desenho) também não entram em NENHUMA consulta da rede ao llm_calls', () => {
+  for (const arq of ['vigia-rede-banco.ts', 'taxa-erro-worker.ts', 'saude-externa.ts']) {
+    const fonte = readFileSync(new URL(`./${arq}`, import.meta.url), 'utf8');
+    const consultas = fonte.match(/from llm_calls c/gi) ?? [];
+    const filtradas = fonte.match(/and c\.provider NOT LIKE '%:lote'/gi) ?? [];
+    assert.ok(consultas.length > 0, arq);
+    assert.equal(filtradas.length, consultas.length, `${arq}: cada consulta ao llm_calls tem de ignorar o lote (a latência dele não é a do provedor)`);
+  }
+});

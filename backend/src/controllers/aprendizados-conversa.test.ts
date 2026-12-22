@@ -77,6 +77,24 @@ afterEach(() => {
   zerarConversasDeTeste();
 });
 
+test('conversa: a página (uma pessoa esperando na tela) NUNCA pede lote ao simulador, mesmo com SIMULADOR_LOTE=1 no ambiente', async () => {
+  const antes = process.env.SIMULADOR_LOTE;
+  process.env.SIMULADOR_LOTE = '1';
+  try {
+    const chamadas: Chamada[] = [];
+    const h = criar(async (unit, messages, opts) => {
+      chamadas.push({ unit, messages, opts });
+      return ok('Oi!');
+    });
+    const r = await chamar(h, { codigo: '482913', messages: FALA });
+    assert.equal(r.status, 200);
+    assert.equal((chamadas[0]!.opts as { lote?: boolean }).lote, false);
+  } finally {
+    if (antes === undefined) delete process.env.SIMULADOR_LOTE;
+    else process.env.SIMULADOR_LOTE = antes;
+  }
+});
+
 test('conversa: com chave ligada e código certo roda o sandbox, sem leadId, e devolve só a fala e as ações', async () => {
   const chamadas: Chamada[] = [];
   const h = criar(async (unit, messages, opts) => {
@@ -90,8 +108,8 @@ test('conversa: com chave ligada e código certo roda o sandbox, sem leadId, e d
   assert.equal(r.body.restantes, 59);
   assert.equal(chamadas.length, 1);
   assert.deepEqual(chamadas[0].messages, [{ role: 'user', content: 'Oi, quanto custa a consulta?' }]);
-  // o prompt é o REAL da unidade: sem prompt de teste trocado, sem regra extra (isso é da prévia); só o gancho da trava de saída
-  assert.deepEqual(Object.keys(chamadas[0].opts as object).sort(), ['aoMontarPrompt', 'sinal']);
+  // o prompt é o REAL da unidade: sem prompt de teste trocado, sem regra extra (isso é da prévia); só o gancho da trava de saída e o «nunca em lote» (uma pessoa espera na tela)
+  assert.deepEqual(Object.keys(chamadas[0].opts as object).sort(), ['aoMontarPrompt', 'lote', 'sinal']);
   // o corpo não vaza a linha do tempo nem modelo/custo
   assert.deepEqual(Object.keys(r.body).sort(), ['acoes', 'reply', 'restantes']);
 });
