@@ -63,7 +63,6 @@ const doChatwoot = (ctx: ContextoChatwoot, caixa: number, origem: string) => asy
     query: { inbox_id: String(caixa), status: 'all', assignee_type: 'all', page: String(pagina) },
     baixa: true,
     origem,
-    mantemSementes: true, // a semente sai DEPOIS de juntar as páginas (`paginasDaCaixa`): página só de sementes não pode parecer «fim da caixa»
   })) as { data?: { payload?: unknown[] }; payload?: unknown[] } | null;
   const lista = r?.data?.payload ?? r?.payload ?? [];
   return Array.isArray(lista) ? lista : [];

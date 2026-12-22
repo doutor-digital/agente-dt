@@ -69,16 +69,22 @@ async function persona(): Promise<void> {
   dizer(APLICAR ? '== APLICANDO ==' : '== SIMULANDO (nada é gravado; use --aplicar) ==');
   const campos = Object.entries(plano.unidade).filter(([k]) => k !== 'spineToken');
   dizer(`unidade ${unit.slug} → ${SLUG_DA_DEMO}; campos de units que mudariam:`);
+  // A SAÍDA DESTA SIMULAÇÃO É O ÚNICO REGISTRO DOS VALORES ANTIGOS (a gravação é irreversível): o valor ANTIGO sai INTEIRO, sem cortar (o roteiro da Sofia tem milhares de caracteres);
+  // o valor novo é o do plano e pode ser resumido. Nenhum segredo passa por aqui: `spineToken` fica de fora e `units` não guarda mais token no que o plano troca.
   for (const [k, v] of campos) {
     const atual = (unit as unknown as Record<string, unknown>)[k];
     if (JSON.stringify(atual) === JSON.stringify(v)) continue;
     const texto = typeof v === 'string' && v.length > 90 ? `${v.slice(0, 90)}… (${v.length} caracteres)` : JSON.stringify(v);
-    dizer(`  - ${k}: ${typeof atual === 'string' && atual.length > 60 ? `${atual.slice(0, 60)}…` : JSON.stringify(atual)} → ${texto}`);
+    dizer(`  - ${k}  [ANTES, inteiro]: ${JSON.stringify(atual)}`);
+    dizer(`      ${k}  [DEPOIS]: ${texto}`);
   }
   dizer('  - spineToken: (texto qualquer de mentira; a franquia de verdade nunca é chamada)');
-  dizer(`unit_chatwoot.dados_modelos → ${JSON.stringify(plano.dadosModelos)}`);
+  dizer(`unit_chatwoot.dados_modelos [ANTES, inteiro]: ${JSON.stringify(cw.dadosModelos)}`);
+  dizer(`unit_chatwoot.dados_modelos [DEPOIS]: ${JSON.stringify(plano.dadosModelos)}`);
+  dizer(`unit_chatwoot.slug/conta/subdomínio/prefixo [ANTES]: ${JSON.stringify({ slug: unit.slug, contaId: cw.contaId, subdominio: cw.subdominio, prefixoModelos: cw.prefixoModelos, envSufixo: cw.envSufixo })}`);
   const caixaAtual = cw.caixas.find((c) => c.caixaId === CAIXA_DA_DEMO)!;
-  dizer(`caixa ${CAIXA_DA_DEMO}: ${caixaAtual.tipo}/${caixaAtual.instanciaEvolution ?? '-'} → evolution/${plano.caixa.instanciaEvolution}`);
+  dizer(`caixa ${CAIXA_DA_DEMO} [ANTES, inteira]: ${JSON.stringify(caixaAtual)}`);
+  dizer(`caixa ${CAIXA_DA_DEMO} [DEPOIS]: ${JSON.stringify({ tipo: plano.caixa.tipo, instanciaEvolution: plano.caixa.instanciaEvolution })} (e sem Kapso/WABA/prefixo/automações/sofia_so_equipe)`);
   // o que é de clínica de verdade na linha e o plano ZERA (aparece aqui para ficar no registro desta simulação)
   const zera = [
     ['unit_chatwoot.kapso_phone_number_id', cw.kapsoPhoneNumberId],
@@ -90,7 +96,9 @@ async function persona(): Promise<void> {
     [`caixa ${CAIXA_DA_DEMO}.sofia_so_equipe`, caixaAtual.sofiaSoEquipe ? true : null],
   ] as const;
   for (const [campo, valor] of zera) if (valor !== null && valor !== undefined) dizer(`  - ZERA ${campo}: ${JSON.stringify(valor)} → null`);
-  dizer(`automações: ${Object.entries(plano.automacoes).map(([k, v]) => `${k}=${v}`).join(', ')}`);
+  const estadosAntigos = await prisma.unitAutomacao.findMany({ where: { unitId: unit.id }, select: { automacao: true, estado: true } });
+  dizer(`automações [ANTES]: ${estadosAntigos.map((a) => `${a.automacao}=${a.estado}`).join(', ') || '(nenhuma)'}`);
+  dizer(`automações [DEPOIS]: ${Object.entries(plano.automacoes).map(([k, v]) => `${k}=${v}`).join(', ')}`);
   const jaTem = await prisma.knowledgeBaseEntry.findMany({ where: { unitId: unit.id }, select: { question: true } });
   const tem = new Set(jaTem.map((e) => e.question));
   const novas = plano.base.filter((b) => !tem.has(b.pergunta));

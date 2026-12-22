@@ -18,7 +18,7 @@ import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { logger } from '../lib/logger.js';
 import { env } from '../lib/env.js';
-import { contaChatwootDoAmbiente, chamar, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
+import { contaChatwootDoAmbiente, chamar, ehContaDoAmbiente, unidadesDaContaDoChatwoot, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { comContaNaPagina } from '../lib/conta-no-navegador.js';
 import { COPIAR_NUMERO_JS } from '../lib/ligar-copiar-js.js';
 import { conferirSessao, podeVerGestaoNaConta } from '../lib/chatwoot-sessao.js';
@@ -68,9 +68,15 @@ import { modoWhatsappJs } from '../lib/chatwoot-modo-whatsapp.js';
 import { cartaoUnicoVisualJs } from '../lib/chatwoot-cartao-unico-visual.js';
 import { telaLoginJs } from '../lib/chatwoot-tela-login.js';
 import { secaoPacienteJs } from '../lib/chatwoot-secao-paciente-ui.js';
+import { sinoAvisosJs } from '../lib/chatwoot-sino-avisos.js';
 import { presencaWaJs } from '../lib/chatwoot-wa-presenca-ui.js';
 import { dominioContaJs } from '../lib/chatwoot-dominio-conta.js';
-import { dominiosDasClinicas, unidadeDaCaixaDePaciente } from '../lib/chatwoot-unidades.js';
+import { configDaUnidade, dominiosDasClinicas, unidadeDaCaixaDePaciente } from '../lib/chatwoot-unidades.js';
+import { estadoDaAutomacao } from '../lib/automacoes-estado.js';
+import { ID_IA } from '../lib/chatwoot-ia.js';
+import { tokenDoRobo } from '../lib/chatwoot-sofia-bot.js';
+import { esperandoNaConta, precisaDaPaginaAnterior } from '../lib/chatwoot-esperando-atendimento.js';
+import { robosDaContaDaRegua } from '../lib/chatwoot-regua-worker.js';
 import { rotuloRoboJs } from '../lib/chatwoot-rotulo-robo.js';
 import { dataSemFusoJs } from '../lib/chatwoot-data-sem-fuso.js';
 import { cartaoEnxutoJs } from '../lib/chatwoot-cartao-enxuto.js';
@@ -242,7 +248,7 @@ function invalidarConta(conta: number): void {
 }
 
 /** Chama o Chatwoot com o login da pessoa (menu/aba) ou, só no link avulso do João, com o token da conta. Escrever invalida a leitura guardada da conta. */
-function cw(a: Acesso, metodo: 'GET' | 'POST' | 'PATCH' | 'DELETE', caminho: string, o: { corpo?: unknown; query?: Record<string, string> } = {}) {
+function cw(a: Acesso, metodo: 'GET' | 'POST' | 'PATCH' | 'DELETE', caminho: string, o: { corpo?: unknown; query?: Record<string, string>; baixa?: boolean } = {}) {
   const p = chamar(a.c, metodo, caminho, { ...o, sessao: a.sessao, origem: 'funil' });
   if (metodo === 'GET') return p;
   // invalida antes (quem já estava lendo não guarda o que veio) e depois (o Chatwoot já aplicou a escrita: a próxima leitura vê o novo)
@@ -372,6 +378,58 @@ export async function funilHojeHandler(req: Request, res: Response): Promise<voi
     res.json({ ...montarHoje(conversas, agora, new Set(agendadas.map((x) => x.conversationId)), mapa, semAntecipado), eu: a.logado, chatwoot: a.c.conta!.url, conta: a.c.conta!.conta });
   } catch (e) {
     falhou(res, e, 'hoje');
+  }
+}
+
+/**
+ * A conta tem a Sofia ligada e NENHUM robô do CRM: ela fala pelo usuário conector, então a fala dele em texto livre conta como a da Sofia (a mesma conta da demora, `entradaDaUnidade`).
+ * Alguma unidade da conta nesse caso basta.
+ */
+function conectorEhSofiaNaConta(conta: number): boolean {
+  return unidadesDaContaDoChatwoot(conta).some((slug) => {
+    if (estadoDaAutomacao(slug, ID_IA, process.env.CHATWOOT_IA_SLUGS) !== 'ligado') return false;
+    const token = ehContaDoAmbiente(conta) ? tokenDoRobo() : tokenDoRobo(process.env, configDaUnidade(slug)?.envSufixo);
+    return !token;
+  });
+}
+
+/**
+ * «Esperando atendimento»: as conversas em que o paciente espera a EQUIPE (21/12/2026, #848), medidas pela regra da demora (`esperaDaEquipe`) sobre as mensagens — o `waiting_since` do Chatwoot não serve
+ * (a nossa mensagem de espera o zera). Uma leitura por CONTA, guardada e compartilhada por todas as abas (as conversas vêm da leitura crua do funil, só das caixas que a pessoa enxerga; as mensagens de cada
+ * conversa só são relidas quando ela muda). Só LÊ. Com o login da pessoa (a chave avulsa não abre).
+ */
+export async function funilEsperandoHandler(req: Request, res: Response): Promise<void> {
+  const a = await autorizadoComLogin(req, res);
+  if (!a) return;
+  res.set('Cache-Control', 'private, max-age=20');
+  try {
+    const conta = a.c.conta!.conta;
+    const lidas = await lerCaixas(a, Number.NaN, MAX_PAGINAS, false, 1, 'fora');
+    const conversas = conversasDasPaginas(lidas.paginas);
+    // quem é robô: a MESMA fonte do alerta de demora (o usuário 2 + o dono do token DESTA conta, `/api/v1/profile`), não uma lista fixa: o «Conector · Instituto Trauma» da conta 4 não é gente
+    const robos = await robosDaContaDaRegua(a.c);
+    // leitura de FUNDO (`baixa`: passa pelo freio do Chatwoot, que é um processo só) e até as mesmas 40 mensagens da demora (a página anterior só quando a mais nova veio cheia e sem nenhuma resposta nossa)
+    const conectorEhSofia = conectorEhSofiaNaConta(conta);
+    const pagina = async (id: number, antes?: number): Promise<any[]> => {
+      const m = (await cw(a, 'GET', `conversations/${id}/messages`, { query: antes ? { before: String(antes) } : {}, baixa: true })) as { payload?: unknown[] } | null;
+      return Array.isArray(m?.payload) ? m.payload : [];
+    };
+    const r = await esperandoNaConta(conta, conversas, {
+      agoraMs: Date.now(),
+      robos,
+      conectorEhSofia,
+      ler: async (id) => {
+        const nova = await pagina(id);
+        // a página mais antiga: o menor id (o Chatwoot a devolve em ordem crescente, mas o cursor não depende disso)
+        const primeiro = Math.min(...nova.map((m) => Number((m as { id?: unknown })?.id)).filter((n) => Number.isInteger(n) && n > 0), Infinity);
+        if (!precisaDaPaginaAnterior(nova, { robos, conectorEhSofia }) || !Number.isFinite(primeiro)) return nova;
+        return [...(await pagina(id, primeiro)), ...nova];
+      },
+    });
+    // o `id` que a API de conversas do Chatwoot devolve (e que vai na URL e no filtro `display_id`) JÁ É o número da conversa na conta (display_id); o id interno do banco nunca aparece na API (conferido em produção: 3077 = display_id, id interno 4038)
+    res.json({ conta, itens: r.itens.map((x) => ({ id: x.id, desde: x.desde })), parcial: r.parcial || lidas.cortou, lidoEm: new Date().toISOString() });
+  } catch (e) {
+    falhou(res, e, 'esperando');
   }
 }
 
@@ -1861,7 +1919,9 @@ export function montarMenuJs(agente: string, contasDoGuiaSemAntecipado: readonly
   const presencaWa = presencaWaJs(origem, process.env);
   // a bolinha do ícone «Grupos» (mensagens novas de grupo, separadas dos pacientes): só visual, só lê; vazia sem nenhuma conta com a chave `chatwoot-grupos` ligada
   const gruposUi = gruposMenuJs(origem, contasGrupos);
-  const opcionais = [guia, selo, dominio, rotulo, cartao, modelo, pausar, historico, dataSemFuso, telaLogin, barra, modoWhatsapp, secaoPaciente, cadastrarAgendar, cartaoUnicoVisual, presencaWa, gruposUi].map((b) => (b ? `;try{\n${b}\n}catch(e){}\n` : '')).join('');
+  // o SINO de avisos (ícone discreto no pé do trilho, painel, aviso no canto, som): só lê a tela e grava o «lido» da própria pessoa; vazio sem CRM_AVISOS_CONTAS
+  const sinoAvisos = sinoAvisosJs(origem, process.env);
+  const opcionais = [guia, selo, dominio, rotulo, cartao, modelo, pausar, historico, dataSemFuso, telaLogin, barra, modoWhatsapp, secaoPaciente, cadastrarAgendar, cartaoUnicoVisual, presencaWa, gruposUi, sinoAvisos].map((b) => (b ? `;try{\n${b}\n}catch(e){}\n` : '')).join('');
   // «Relatórios» (08/12): as contas do CRM com a tela ligada (CHATWOOT_RELATORIOS_CONTAS; vazia = o item nunca aparece). Só ids inteiros: nada do ambiente além disto vai neste arquivo público
   const contasRel = JSON.stringify(contasDosRelatorios(process.env));
   return `${MENU_JS.split('__AGENTE__').join(origem).split('__CONTAS_REL__').join(contasRel).split('__CONTAS_RES__').join(JSON.stringify(contasResgate.filter((c) => Number.isInteger(c) && c > 0))).split('__CONTAS_GRU__').join(JSON.stringify(contasGrupos.filter((c) => Number.isInteger(c) && c > 0)))}\n;try{\n${assistenteJs().split('__AGENTE__').join(origem)}\n}catch(e){}\n${opcionais}`;
@@ -2038,7 +2098,50 @@ const MENU_JS = String.raw`(function(){
       var conta = location.pathname.match(/\/app\/accounts\/(\d+)/), id = Number(d.id);
       if (conta && Number.isInteger(id) && id > 0) { fechar(); location.assign('/app/accounts/' + conta[1] + '/conversations/' + id); }
     }
+    // «Abrir conversa» do Resgate (21/12): a página manda o telefone do lead; o menu procura o paciente no CRM com o login da PRÓPRIA pessoa (só leitura) e, se acha a conversa, abre ela.
+    // Só responde à página quando NÃO achou (contato = o cadastro dele no CRM, se houver, para o «Começar conversa»)
+    else if (d && d.event === 'funil:acha-conversa' && fr && ev.source === fr.contentWindow) {
+      var pagina = ev.source, chave = String(d.k == null ? '' : d.k).slice(0, 60), contaB = location.pathname.match(/\/app\/accounts\/(\d+)/);
+      // resposta atrasada: se o Resgate já foi fechado (ou é outro quadro), a resposta não muda de página nem fala com ninguém
+      acharConversaPorTelefone(d.tel).then(function(r){
+        if (!fr || fr.contentWindow !== pagina) return;
+        if (contaB && r.id) { fechar(); location.assign('/app/accounts/' + contaB[1] + '/conversations/' + r.id); return; }
+        pagina.postMessage({ event: 'funil-conversa', k: chave, id: null, contato: r.contato }, AGENTE);
+      }, function(){ if (!fr || fr.contentWindow !== pagina) return; pagina.postMessage({ event: 'funil-conversa', k: chave, erro: true }, AGENTE); });
+    }
+    else if (d && d.event === 'funil:abrir-contato' && fr && ev.source === fr.contentWindow) {
+      var contaC = location.pathname.match(/\/app\/accounts\/(\d+)/), idc = Number(d.id);
+      if (contaC && Number.isInteger(idc) && idc > 0) { fechar(); location.assign('/app/accounts/' + contaC[1] + '/contacts/' + idc); }
+    }
   });
+  // o MESMO telefone (a regra da casa, mesmoTelefone em chatwoot-lida.ts): DDI+DDD e os 8 últimos dígitos (vale com ou sem o 9). Lead sem o 55 (DDD + número) ganha o 55; sem DDD nenhum, não há chave: não se adivinha
+  function chaveDoFone(t){
+    var d = String(t == null ? '' : t).replace(/\D/g, ''); if (d.length === 10 || d.length === 11) d = '55' + d;
+    return d.length < 12 ? null : d.slice(0, 4) + '|' + d.slice(-8);
+  }
+  // o paciente pelo telefone: o MESMO telefone (DDD + 8 últimos dígitos) nos contatos do CRM; das conversas dele fica a ABERTA mais recente (ou, sem aberta, a mais recente).
+  // {id: conversa|null, contato: contato|null}. Só LÊ (GET) com a sessão de quem está logado
+  function leituraDoCrm(caminho){
+    var s = sessao(); if (!s) return Promise.reject(new Error('sem sessão'));
+    return fetch(caminho, { headers: { 'access-token': s.token, client: s.client, uid: s.uid, Accept: 'application/json' }, credentials: 'same-origin' }).then(function(r){ if (!r.ok) throw new Error('http ' + r.status); return r.json(); });
+  }
+  function acharConversaPorTelefone(tel){
+    var conta = location.pathname.match(/\/app\/accounts\/(\d+)/), chave = chaveDoFone(tel);
+    if (!conta || !chave) return Promise.resolve({ id: null, contato: null });
+    var fim = chave.slice(-8), base = '/api/v1/accounts/' + conta[1];
+    return leituraDoCrm(base + '/contacts/search?q=' + fim + '&page=1').then(function(j){
+      // a busca do Chatwoot acha os 8 dígitos em QUALQUER posição do número (e em outro DDD): quem vale é a chave inteira
+      var cs = ((j && j.payload) || []).filter(function(c){ return chaveDoFone(c.phone_number) === chave; }); // TODOS os que casam (a página da busca traz poucos): cortar em 3 podia deixar de fora o que tem a conversa
+      if (!cs.length) return { id: null, contato: null };
+      var falhou = false; // uma leitura que FALHOU não é «sem conversa»: sem nenhuma conversa achada e com alguma leitura falha, vira erro (a página mostra «tente de novo» em vez de «Começar conversa»)
+      return Promise.all(cs.map(function(c){ return leituraDoCrm(base + '/contacts/' + c.id + '/conversations').then(function(r){ return (r && r.payload) || []; }, function(){ falhou = true; return []; }); })).then(function(listas){
+        var todas = []; listas.forEach(function(l){ l.forEach(function(x){ todas.push(x); }); });
+        if (!todas.length && falhou) throw new Error('leitura das conversas falhou');
+        todas.sort(function(a, b){ var x = a.status === 'resolved' ? 1 : 0, y = b.status === 'resolved' ? 1 : 0; return x !== y ? x - y : (Number(b.last_activity_at) || 0) - (Number(a.last_activity_at) || 0); });
+        return { id: todas.length ? todas[0].id : null, contato: cs[0].id };
+      });
+    });
+  }
   function trocarTexto(no, texto){
     var w = document.createTreeWalker(no, NodeFilter.SHOW_TEXT), t;
     while ((t = w.nextNode())) { if (t.nodeValue.trim()) { t.nodeValue = texto; return; } }

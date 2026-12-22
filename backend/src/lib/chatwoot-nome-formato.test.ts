@@ -4,7 +4,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ehNomeProvisorio, mesmoNome, nomeParaGravar, nomeTemLastroNasFalas, normalizarNome, numeroTemLastroNasFalas, semSufixoDeData, } from './chatwoot-nome-formato.js';
+import { ehNomeProvisorio, mesmoNome, nomeParaGravar, nomeTemLastroNasFalas, normalizarNome, numeroTemLastroNasFalas, queixaTemLastroNasFalas, semSufixoDeData, } from './chatwoot-nome-formato.js';
 import { decidirNomeDoContato, nomeProvisorio } from './chatwoot-nome-do-paciente.js';
 
 test('provisório: vazio, sem letra, «Lead NN», «Paciente WhatsApp (final …)», placeholder — com ou sem a data de entrada no fim', () => {
@@ -79,4 +79,71 @@ test('a rede de segurança do nome: «Lead NN» é trocado pelo nome dito (norma
   const joana = [fala('Como posso te chamar?', 'assistant'), fala('Me chamo Joana')];
   assert.deepEqual(decidirNomeDoContato({ nomeAtual: 'Raimundo Nonato Silva 16/12/26', contatoId: 9, falas: joana }), { grava: false, motivo: 'nome-bom' });
   assert.deepEqual(decidirNomeDoContato({ nomeAtual: 'Maria 16/12/26', contatoId: 9, falas: joana }), { grava: false, motivo: 'nome-bom' });
+});
+
+// Os 3 pares REAIS gravados em produção desde 17/12 (conversas 3118, 3109 e 3108 da conta 1): queixa gravada × o que o paciente digitou. Todos fiéis, todos têm de passar (Codex pós-mescla 18/12).
+const doPac = (...t: string[]) => t.map((content) => ({ role: 'user' as const, content }));
+const PARES_REAIS: Array<[number, string, string[]]> = [
+  [3118, 'dor lombar com ciática há 30 dias', ['Dor na lombar e no nervo ciático', 'Sim , a uns 30 dias', 'Tirando o sono , atrapalhando no trabalho']],
+  [3109, 'dor nas costas irradiando para as pernas', ['Doris na costa nas pernas', 'Já um bom tempo já fis ressonância e o médico disse que e ernia de disco e bico de papagaio']],
+  [3108, 'dor na coluna subindo até o pescoço, muito tempo, remédio não faz efeito', ['Coluna subindo para o pescoço', 'Nem remédio faz efeito mais', 'Muita dores']],
+];
+
+test('lastro da queixa: os 3 resumos reais de produção (3118, 3109, 3108) passam', () => {
+  for (const [conversa, queixa, falas] of PARES_REAIS) assert.equal(queixaTemLastroNasFalas(queixa, doPac(...falas)), true, `conversa ${conversa}`);
+});
+
+test('lastro da queixa: queixa inventada, só palavra vazia, fala do assistente ou anexo NÃO dão lastro', () => {
+  const lombar = doPac(...PARES_REAIS[0]![2]);
+  assert.equal(queixaTemLastroNasFalas('dor no joelho esquerdo há 2 meses', lombar), false, 'joelho não foi dito');
+  assert.equal(queixaTemLastroNasFalas('dor forte há muito tempo', lombar), false, 'só palavras vazias');
+  assert.equal(queixaTemLastroNasFalas('dor', lombar), false);
+  assert.equal(queixaTemLastroNasFalas('dor lombar', []), false, 'sem falas');
+  // a Sofia dizendo «lombar» não é o paciente dizendo
+  assert.equal(queixaTemLastroNasFalas('dor lombar', [{ role: 'assistant', content: 'Sente dor lombar?' }, { role: 'user', content: 'sim' }]), false);
+  // parte do corpo curta («pé», «mão») vale pela palavra inteira; «direito/esquerdo» sozinho não prova nada
+  assert.equal(queixaTemLastroNasFalas('dor no pé', doPac('Sinto dor no pé há 2 semanas')), true);
+  assert.equal(queixaTemLastroNasFalas('dor na mão direita', doPac('minha mão formiga')), true);
+  assert.equal(queixaTemLastroNasFalas('dor no pé', doPac('Dor na lombar')), false);
+  assert.equal(queixaTemLastroNasFalas('dor no pé', doPac('dor na perna')), false, '«pé» não casa por prefixo com «perna»');
+  assert.equal(queixaTemLastroNasFalas('dor no joelho direito', doPac('dor no ombro direito')), false);
+  // sem acento, maiúscula e radical (ciática ~ ciático, costas ~ costa)
+  assert.equal(queixaTemLastroNasFalas('CIÁTICA', doPac('tenho ciatico')), true);
+  assert.equal(queixaTemLastroNasFalas('dedos dormentes', doPac('formigamento no dedo')), true);
+  // palavra curta de outra coisa não casa por prefixo («perna» ≠ «pernoite»? radical de 5: «perno» ≠ «perna»)
+  assert.equal(queixaTemLastroNasFalas('dor na perna', doPac('dormi no pernoite')), false);
+});
+
+// Reprovação do sênior no #841 (queixa): 3 bloqueadores, um teste por cada.
+test('lastro da queixa (1): «hérnia» casa com «ernia» escrito sem o h (18 de 168 menções em 60 dias), nos dois sentidos', () => {
+  assert.equal(queixaTemLastroNasFalas('hérnia de disco', doPac('tenho ernia')), true);
+  assert.equal(queixaTemLastroNasFalas('hérnia de disco', doPac('Doutor, tenho hérnia de disco')), true);
+  assert.equal(queixaTemLastroNasFalas('ernia na lombar', doPac('tenho hernia')), true);
+  assert.equal(queixaTemLastroNasFalas('hérnia de disco', doPac('tenho dor no joelho')), false);
+});
+
+test('lastro da queixa (2): plural e singular das partes curtas do corpo são a mesma palavra (pés/pé, mãos/mão, rins/rim)', () => {
+  for (const [q, f] of [['dor nos pés', 'dor no pé'], ['dor no pé', 'dor nos pés'], ['formigamento nas mãos', 'minha mão formiga'], ['dor na mão', 'as mãos doem'], ['dor nos rins', 'dor no rim'], ['dor no rim', 'dor nos rins']] as const) {
+    assert.equal(queixaTemLastroNasFalas(q, doPac(f)), true, `${q} × ${f}`);
+  }
+  assert.equal(queixaTemLastroNasFalas('dor nos pés', doPac('dor nas mãos')), false);
+});
+
+test('lastro da queixa (3): saudação, hora do dia e pedido de consulta não são queixa; as queixas reais de verdade continuam passando', () => {
+  const saudacao = doPac('Boa noite, quero agendar uma consulta');
+  assert.equal(queixaTemLastroNasFalas('dor no joelho que piora à noite', saudacao), false);
+  for (const q of ['dor de manhã e à tarde', 'consulta na semana que vem', 'quero marcar um horário agora']) assert.equal(queixaTemLastroNasFalas(q, doPac('Bom dia, gostaria de marcar uma consulta de manhã')), false, q);
+  // o que tem de continuar passando
+  const passam: Array<[string, string[]]> = [
+    ['hérnia de disco', ['tenho hérnia de disco']],
+    ['dor ciática', ['sinto o ciático']],
+    ['bico de papagaio', ['o médico disse que é bico de papagaio']],
+    ['formigamento na perna', ['sinto um formigamento']],
+    ['dor no joelho', ['dói o joelho']],
+    ['não consigo andar', ['não consigo andar direito']],
+    ['dor nas costas', ['Doris na costa']],
+    ['dor no joelho que piora à noite', ['Boa noite, meu joelho dói muito']],
+  ];
+  for (const [q, f] of passam) assert.equal(queixaTemLastroNasFalas(q, doPac(...f)), true, `${q} × ${f.join(' | ')}`);
+  for (const [, q, f] of PARES_REAIS) assert.equal(queixaTemLastroNasFalas(q, doPac(...f)), true, q);
 });

@@ -15,6 +15,10 @@ interface Logica {
   rotuloDaCaixa(i: unknown): Rotulo;
   parDaCaixa(p: number[][], c: number): number[] | null;
   grupoDaPessoa(c: any[], par: number[] | null): any[];
+  grupoDaPessoaNaLista(c: any[], par: number[] | null): any[];
+  gruposDaListaVista(c: any[], pares: number[][]): any[][];
+  gruposDaBusca(i: Array<{ id: number; contato: number | null; caixa: number; quando: number; status?: string }>, pares: number[][]): Array<{ fica: number; esconde: number[]; caixas: number[] }>;
+  rotuloDasCaixas(ids: number[], cx: Record<number, Rotulo>): string;
   gruposDaLista(c: any[], pares: number[][]): any[][];
   decidirLista(g: any[], presentes?: Record<number, boolean>): { mostrar: number; esconder: number[]; naoLidas: number } | null;
   classeDoBadge(): string;
@@ -361,7 +365,7 @@ function linhaDeMentira(id: number, comAbsolute = false, texto = '', nome = '') 
 }
 function mundoDeMentira(o: { pares?: number[][]; conta?: string } = {}) {
   const mundo: any = {
-    rota: '/app/accounts/1/conversations/1', sel: null as any, convs: [] as any[], contato: [] as any[], msgs: {} as Record<number, any[]>, linhas: [] as Linha[],
+    rota: '/app/accounts/1/conversations/1', busca: null as any, sel: null as any, convs: [] as any[], contato: [] as any[], msgs: {} as Record<number, any[]>, linhas: [] as Linha[],
     atrasoRespostas: {} as Record<string, number>, posts: [] as string[], falham: new Set<number>(), replaces: [] as string[], pushes: [] as string[], agora: 1_800_000_000_000,
   };
   const intervalos: Array<() => void> = [];
@@ -372,9 +376,16 @@ function mundoDeMentira(o: { pares?: number[][]; conta?: string } = {}) {
   const doc: any = {
     cookie: 'cw_d_session_info=' + encodeURIComponent(JSON.stringify({ 'access-token': 't', client: 'c', uid: 'u' })), visibilityState: 'visible', head,
     documentElement: { hasAttribute: (n: string) => n === 'data-dd-wap', lang: 'pt-BR' },
-    getElementById: () => ({ __vue_app__: { config: { globalProperties: { $store: store, $router: roteador } } }, _vnode: { children: mundo.linhas.map((l: any) => ({ component: { props: { chat: { id: l.id } }, subTree: null }, el: l })) } }),
+    getElementById: () => ({ __vue_app__: { config: { globalProperties: { $store: store, $router: roteador } } }, _vnode: mundo.busca ? { component: { props: { conversations: mundo.busca.resultados }, subTree: null }, children: [] } : { children: mundo.linhas.map((l: any) => ({ component: { props: { chat: { id: l.id } }, subTree: null }, el: l })) } }),
     querySelector: (sel: string) => (sel.startsWith('[data-dd-cu-m="') ? {} : sel.startsWith('[data-dd-cu-oculta]') ? (mundo.linhas.some((l: any) => Object.keys(l.attrs).some((k) => k.startsWith('data-dd-cu'))) ? {} : null) : null),
-    querySelectorAll: (sel: string) => (sel === '.conversations-list .conversation' ? mundo.linhas : []), createElement: criar, createTextNode: (t: string) => ({ textContent: t }),
+    querySelectorAll: (sel: string) => {
+      if (sel === '.conversations-list .conversation') return mundo.linhas;
+      const b = mundo.busca; if (!b) return [];
+      const m = /^main a\[href\*="\/conversations\/(\d+)"\]$/.exec(sel); if (m) return b.linhas.filter((l: any) => String(l.href).includes('/conversations/' + m[1])).map((l: any) => l.ancora);
+      if (sel === '[data-dd-cu-selo]') return b.linhas.filter((l: any) => l.selo).map((l: any) => l.selo);
+      if (sel === 'main [data-dd-cu-oculta]') return b.linhas.filter((l: any) => 'data-dd-cu-oculta' in l.attrs).map((l: any) => l.alvoOculto);
+      return [];
+    }, createElement: criar, createTextNode: (t: string) => ({ textContent: t }),
   };
   class DataFalsa extends Date { static override now() { return mundo.agora; } }
   const janela: any = {}; janela.top = janela;
@@ -662,4 +673,182 @@ test('nit: decidirPadrao confere a rota — se a atendente já foi para outro lu
   m.aoBuscar = (u: string) => { if (/conversations\/1\/messages/.test(u)) m.rota = '/app/accounts/1/contacts'; }; // sai para a lista de contatos no meio da leitura
   await w.passada();
   assert.deepEqual(m.replaces, []);
+});
+
+
+// ── UMA LINHA POR PESSOA TAMBÉM NO FILTRO E NA BUSCA (21/12/2026) ──
+test('lista/filtro: a conversa ARQUIVADA num número e a ABERTA no outro viram UM grupo; fica a ABERTA (a que a equipe atende), mesmo que a arquivada seja mais recente', () => {
+  const g = L.grupoDaPessoaNaLista([conv(1, 2, 500, { status: 'resolved', naoLidas: 0 }), conv(2, 10, 100, { naoLidas: 2 })], [2, 10]);
+  assert.deepEqual(g.map((c) => c.id), [2, 1], 'a aberta primeiro');
+  assert.deepEqual(L.decidirLista(g, { 1: true, 2: true }), { mostrar: 2, esconder: [1], naoLidas: 2 });
+  // as duas arquivadas (filtro «Arquivados»): vira um grupo também, a mais recente fica
+  assert.deepEqual(L.grupoDaPessoaNaLista([conv(1, 2, 500, { status: 'resolved' }), conv(2, 10, 700, { status: 'resolved' })], [2, 10]).map((c) => c.id), [2, 1]);
+  // as duas abertas: igual ao de antes (a mais recente)
+  assert.deepEqual(L.grupoDaPessoaNaLista([conv(1, 2, 100), conv(2, 10, 300)], [2, 10]).map((c) => c.id), [2, 1]);
+  // por caixa, a melhor: a aberta ganha da arquivada mais nova; entre iguais, a mais recente; empate, o id maior
+  assert.deepEqual(L.grupoDaPessoaNaLista([conv(1, 2, 900, { status: 'resolved' }), conv(3, 2, 100), conv(2, 10, 50)], [2, 10]).map((c) => c.id), [3, 2]);
+});
+
+test('lista/filtro: a pessoa NUNCA some — só uma conversa na tela (as outras não casaram com o filtro), grupo de WhatsApp, caixa fora do par ou a que ficaria fora da tela: nada se esconde', () => {
+  assert.deepEqual(L.grupoDaPessoaNaLista([conv(1, 2, 100, { status: 'resolved' })], [2, 10]), [], 'só uma casa com o filtro: aparece como está');
+  assert.deepEqual(L.grupoDaPessoaNaLista([conv(1, 2, 100), conv(2, 2, 200)], [2, 10]), [], 'duas conversas da MESMA caixa não são um par');
+  assert.deepEqual(L.grupoDaPessoaNaLista([conv(1, 2, 100), conv(9, 3, 900)], [2, 10]), [], 'caixa fora do par');
+  assert.deepEqual(L.grupoDaPessoaNaLista([conv(1, 2, 100), { ...conv(8, 10, 100), additional_attributes: { type: 'group' } }], [2, 10]), [], 'grupo de WhatsApp nunca une');
+  assert.deepEqual(L.grupoDaPessoaNaLista([conv(1, 2, 100), conv(2, 10, 200)], null), []);
+  // a guarda do #784: a linha que ficaria não está desenhada (lista filtrada/virtual) = as duas ficam
+  const g = L.grupoDaPessoaNaLista([conv(1, 2, 100), conv(2, 10, 300, { status: 'resolved' })], [2, 10]);
+  assert.equal(L.decidirLista(g, { 2: true }), null, 'a aberta (1) não está na tela: nada some');
+  // duas pessoas não se misturam; arquivada+aberta da mesma pessoa agrupa na lista inteira
+  const convs = [conv(1, 2, 500, { pessoa: 1, status: 'resolved' }), conv(2, 10, 100, { pessoa: 1 }), conv(3, 2, 150, { pessoa: 2 }), conv(4, 10, 160, { pessoa: 3 })];
+  const gs = L.gruposDaListaVista(convs, PARES); assert.equal(gs.length, 1); assert.deepEqual(gs[0]!.map((c) => c.id), [2, 1]);
+});
+
+test('o cartão ABERTO segue só com as ABERTAS (a mistura de mensagens não ganha a conversa arquivada); só a lista/filtro/busca juntam as arquivadas', () => {
+  assert.deepEqual(L.grupoDaPessoa([conv(1, 2, 500, { status: 'resolved' }), conv(2, 10, 100)], [2, 10]), []);
+  const js = _cartaoUnicoVisualJsSemChave([1], PARES);
+  assert.ok(js.includes('L.gruposDaListaVista(convs, PARES)') && js.includes('L.grupoDaPessoa(convs, L.parDaCaixa(PARES, sel.inbox_id))'));
+});
+
+test('busca: a mesma pessoa em 2 caixas do par vira UM resultado (fica o mais recente entre iguais), com o rótulo dos números; resultado único, pessoa sem contato e caixas de pares diferentes ficam como estão', () => {
+  const o = 'open';
+  const r = L.gruposDaBusca([{ id: 10, contato: 7, caixa: 2, quando: 100, status: o }, { id: 11, contato: 7, caixa: 10, quando: 300, status: o }, { id: 12, contato: 8, caixa: 2, quando: 50, status: o }, { id: 13, contato: null, caixa: 2, quando: 9, status: o }], PARES);
+  assert.equal(r.length, 1); assert.equal(r[0]!.fica, 11); assert.deepEqual(r[0]!.esconde, [10]); assert.deepEqual(r[0]!.caixas, [10, 2]);
+  assert.deepEqual(L.gruposDaBusca([{ id: 10, contato: 7, caixa: 2, quando: 100, status: o }], PARES), [], 'um resultado só: nada some');
+  assert.deepEqual(L.gruposDaBusca([{ id: 10, contato: 7, caixa: 2, quando: 100, status: o }, { id: 11, contato: 7, caixa: 3, quando: 300, status: o }], PARES), [], 'a caixa 3 não é do par');
+  assert.deepEqual(L.gruposDaBusca([{ id: 10, contato: 7, caixa: 2, quando: 100, status: o }, { id: 11, contato: 8, caixa: 10, quando: 300, status: o }], PARES), [], 'contatos diferentes (mesmo nome) não se juntam: seria chutar');
+  // 3 conversas da pessoa (2 na mesma caixa): a mais recente de cada caixa conta, as outras também somem
+  const t = L.gruposDaBusca([{ id: 1, contato: 7, caixa: 2, quando: 100, status: o }, { id: 2, contato: 7, caixa: 2, quando: 400, status: o }, { id: 3, contato: 7, caixa: 10, quando: 300, status: o }], PARES);
+  assert.equal(t[0]!.fica, 2); assert.deepEqual(t[0]!.esconde.sort(), [1, 3]); assert.deepEqual(L.gruposDaBusca(null as never, PARES), []); assert.deepEqual(L.gruposDaBusca([], PARES), []);
+  const cx = { 2: L.rotuloDaCaixa({ name: 'WhatsApp da unidade · 94 8432-5883', channel_type: 'Channel::Api' }), 10: L.rotuloDaCaixa({ name: 'WhatsApp anúncios · 94 8442-0153', channel_type: 'Channel::Whatsapp' }) };
+  assert.equal(L.rotuloDasCaixas([2, 10], cx), 'API oficial 0153 · API não oficial 5883', 'a oficial primeiro'); assert.equal(L.rotuloDasCaixas([2, 99], cx), 'API não oficial 5883', 'caixa desconhecida fica de fora');
+});
+
+test('busca: resultado SEM contato nunca se junta a outro sem contato (sem a guarda todos virariam «uma pessoa só» e sumiriam); contato 0 e undefined também', () => {
+  const sem = [{ id: 1, contato: null, caixa: 2, quando: 100, status: 'open' }, { id: 2, contato: null, caixa: 10, quando: 200, status: 'open' }, { id: 3, contato: 0, caixa: 2, quando: 50, status: 'open' }, { id: 4, contato: undefined as never, caixa: 10, quando: 60, status: 'open' }];
+  assert.deepEqual(L.gruposDaBusca(sem, PARES), [], 'sem contato conhecido: nada se esconde');
+  assert.deepEqual(L.gruposDaBusca([...sem, { id: 5, contato: 9, caixa: 2, quando: 1, status: 'open' }, { id: 6, contato: 9, caixa: 10, quando: 2, status: 'open' }], PARES).map((g) => g.fica), [6], 'e o contato conhecido segue agrupando só ele');
+});
+
+test('busca: a ABERTA ganha da arquivada mais nova (a regra da lista); entre as duas arquivadas, a mais recente; SEM o status de alguma conversa do par nada se esconde', () => {
+  // a arquivada é a mais recente: a aberta é a que fica e a linha da arquivada some
+  const a = L.gruposDaBusca([{ id: 10, contato: 7, caixa: 2, quando: 900, status: 'resolved' }, { id: 11, contato: 7, caixa: 10, quando: 100, status: 'open' }], PARES);
+  assert.equal(a[0]!.fica, 11); assert.deepEqual(a[0]!.esconde, [10]); assert.deepEqual(a[0]!.caixas, [10, 2]);
+  const b = L.gruposDaBusca([{ id: 10, contato: 7, caixa: 2, quando: 900, status: 'open' }, { id: 11, contato: 7, caixa: 10, quando: 100, status: 'resolved' }], PARES);
+  assert.equal(b[0]!.fica, 10);
+  const c = L.gruposDaBusca([{ id: 10, contato: 7, caixa: 2, quando: 100, status: 'resolved' }, { id: 11, contato: 7, caixa: 10, quando: 300, status: 'resolved' }], PARES);
+  assert.equal(c[0]!.fica, 11, 'as duas arquivadas: a mais recente');
+  // por caixa, a aberta também vence a arquivada mais nova da MESMA caixa
+  const d = L.gruposDaBusca([{ id: 1, contato: 7, caixa: 2, quando: 900, status: 'resolved' }, { id: 2, contato: 7, caixa: 2, quando: 100, status: 'open' }, { id: 3, contato: 7, caixa: 10, quando: 50, status: 'open' }], PARES);
+  assert.equal(d[0]!.fica, 2); assert.deepEqual(d[0]!.esconde.sort(), [1, 3]);
+  // status desconhecido em qualquer conversa do par: não se esconde nada
+  assert.deepEqual(L.gruposDaBusca([{ id: 10, contato: 7, caixa: 2, quando: 900 }, { id: 11, contato: 7, caixa: 10, quando: 100, status: 'open' }], PARES), []);
+  assert.deepEqual(L.gruposDaBusca([{ id: 10, contato: 7, caixa: 2, quando: 900, status: '' }, { id: 11, contato: 7, caixa: 10, quando: 100, status: 'resolved' }], PARES), []);
+  assert.deepEqual(L.gruposDaBusca([{ id: 10, contato: 7, caixa: 2, quando: 900, status: 'resolved' }, { id: 11, contato: 7, caixa: 10, quando: 100 }], PARES), []);
+});
+
+test('busca JS: só lê a tela (componente da seção «Conversas»), esconde por atributo nosso, o selo entra por textContent e sai ao deixar a página; nada novo é gravado', () => {
+  const js = _cartaoUnicoVisualJsSemChave([1], PARES);
+  assert.doesNotThrow(() => new vm.Script(js));
+  assert.ok(js.includes('function cuidarDaBusca(caixas, lojaConvs)') && js.includes('try { cuidarDaBusca(caixas, convsDaLoja(st)); } catch (e) {}') && js.includes('pr.conversations'));
+  assert.ok(js.includes("selo.textContent = tx") && js.includes('limparBusca();'));
+  assert.deepEqual(js.match(/method:\s*'[A-Z]+'/g) ?? [], ["method: 'POST'"], 'a única escrita segue sendo o update_last_seen');
+  assert.ok(/\.dd-cu-selo\{/.test(js));
+});
+
+test('busca JS: a linha escondida que é a PRÓPRIA âncora (resultado sem <li>) não tem a marca tirada a cada passada — o laço de limpeza olha o elemento e depois os filhos', () => {
+  const js = _cartaoUnicoVisualJsSemChave([1], PARES);
+  assert.ok(js.includes("var a2 = oc[i].matches('a[href*=\"/conversations/\"]') ? oc[i] : oc[i].querySelector('a[href*=\"/conversations/\"]')"));
+  assert.doesNotThrow(() => new vm.Script(js));
+});
+
+test('busca JS: a linha escondida só continua escondida se a linha que FICA está desenhada (senão a pessoa some da busca); o selo sem <li> também é lido pela âncora; o status vem do resultado ou da loja', () => {
+  const js = _cartaoUnicoVisualJsSemChave([1], PARES);
+  assert.ok(js.includes('gs[j].esconde.indexOf(Number(m3[1])) >= 0 && viva[gs[j].fica]'), 'a marca só fica com a que fica à vista');
+  assert.ok(js.includes("ss[i].closest('li') || ss[i].closest('a[href*=\"/conversations/\"]')"), 'selo em resultado sem <li>');
+  assert.ok(js.includes("typeof c.status === 'string' && c.status ? c.status : (daLoja[c.id]") && js.includes('cuidarDaBusca(caixas, convsDaLoja(st))'));
+  assert.doesNotThrow(() => new vm.Script(js));
+});
+
+// ── a BUSCA no navegador de mentira: resultados (props da seção «Conversas») e as linhas da tela ──
+type LinhaBusca = ReturnType<typeof linhaDaBuscaDeMentira>;
+function linhaDaBuscaDeMentira(id: number, semLi = false, semH5 = false, sufixo = '') {
+  const attrs: Record<string, string> = {};
+  const l: any = { id, attrs, href: `/app/accounts/1/conversations/${id}${sufixo}`, selo: null as any };
+  const h5: any = { querySelector: (sel: string) => (sel === '[data-dd-cu-selo]' ? l.selo : null), appendChild: (f: any) => { l.selo = f; f.remove = () => { l.selo = null; }; f.closest = () => (semLi ? l.ancora : l.li); return f; } };
+  const comAttrs = (o: any) => Object.assign(o, { hasAttribute: (k: string) => k in attrs, getAttribute: (k: string) => (k in attrs ? attrs[k]! : null), setAttribute: (k: string, v: string) => { attrs[k] = String(v); }, removeAttribute: (k: string) => { delete attrs[k]; } });
+  l.ancora = comAttrs({ closest: (sel: string) => (sel === 'li' ? (semLi ? null : l.li) : l.ancora), matches: () => true, querySelector: (sel: string) => (sel === 'h5' && !semH5 ? h5 : null) });
+  const getAttrOriginal = l.ancora.getAttribute; l.ancora.getAttribute = (k: string) => (k === 'href' ? l.href : getAttrOriginal(k));
+  l.li = comAttrs({ closest: () => l.li, matches: () => false, querySelector: (sel: string) => (sel === 'h5' ? (semH5 ? null : h5) : sel.startsWith('a[href') ? l.ancora : null) });
+  // a linha que a tela esconde: o <li> (ou, sem <li>, a própria âncora); é nela que o atributo fica
+  l.alvoOculto = semLi ? l.ancora : l.li;
+  return l;
+}
+
+const resultado = (id: number, contato: number | null, caixa: number, extra: Record<string, unknown> = {}) => ({ id, contact: contato == null ? {} : { id: contato }, inbox: { id: caixa }, createdAt: 100 + id, ...extra });
+const naBusca = (resultados: any[], linhas: LinhaBusca[]) => { const w = mundoDeMentira(); w.mundo.rota = '/app/accounts/1/search'; w.mundo.busca = { resultados, linhas }; return w; };
+
+test('BUSCA (script): a ABERTA fica e a arquivada MAIS NOVA some, com o selo dos números; a linha escondida volta quando a que fica sai da tela (a pessoa nunca some da busca)', async () => {
+  const l1 = linhaDaBuscaDeMentira(1), l2 = linhaDaBuscaDeMentira(2);
+  const w = naBusca([resultado(1, 7, 2, { status: 'resolved', createdAt: 900 }), resultado(2, 7, 10, { status: 'open', createdAt: 100 })], [l1, l2]);
+  await w.passada();
+  assert.equal('data-dd-cu-oculta' in l1.attrs, true, 'a arquivada some, mesmo sendo a mais nova');
+  assert.equal('data-dd-cu-oculta' in l2.attrs, false);
+  assert.ok(l2.selo && /API/.test(l2.selo.textContent), 'o selo com os números vai na que fica');
+  // a que FICA saiu da tela (a lista virtualizou/mudou): a linha escondida NÃO pode continuar escondida
+  w.mundo.busca.linhas = [l1];
+  await w.passada();
+  assert.equal('data-dd-cu-oculta' in l1.attrs, false, 'sem a linha que fica à vista, a outra volta (senão a pessoa some)');
+});
+
+test('BUSCA (script): sem o status de uma das conversas (a busca não o traz e a loja não tem) NADA é escondido; com o status vindo da loja, esconde', async () => {
+  const l1 = linhaDaBuscaDeMentira(1), l2 = linhaDaBuscaDeMentira(2);
+  const w = naBusca([resultado(1, 7, 2, { createdAt: 900 }), resultado(2, 7, 10, { createdAt: 100 })], [l1, l2]);
+  await w.passada();
+  assert.equal('data-dd-cu-oculta' in l1.attrs || 'data-dd-cu-oculta' in l2.attrs, false, 'sem status: as duas linhas ficam');
+  assert.equal(l1.selo, null); assert.equal(l2.selo, null);
+  // a loja conhece as duas conversas: o status vem dela
+  w.mundo.convs = [{ ...chat(1, 2, 500), status: 'resolved' }, { ...chat(2, 10, 500), status: 'open' }];
+  await w.passada();
+  assert.equal('data-dd-cu-oculta' in l1.attrs, true); assert.equal('data-dd-cu-oculta' in l2.attrs, false);
+});
+
+test('BUSCA (script): resultado sem contato não se junta a outro (nada some) e linha que é a própria âncora (sem <li>) segue escondida e com o selo na passada seguinte', async () => {
+  const a = linhaDaBuscaDeMentira(1), b = linhaDaBuscaDeMentira(2);
+  const sem = naBusca([resultado(1, null, 2, { status: 'open' }), resultado(2, null, 10, { status: 'open' })], [a, b]);
+  await sem.passada();
+  assert.equal('data-dd-cu-oculta' in a.attrs || 'data-dd-cu-oculta' in b.attrs, false, 'sem contato: as duas ficam');
+  const l1 = linhaDaBuscaDeMentira(11, true), l2 = linhaDaBuscaDeMentira(12, true);
+  const w = naBusca([resultado(11, 7, 2, { status: 'open', createdAt: 100 }), resultado(12, 7, 10, { status: 'open', createdAt: 500 })], [l1, l2]);
+  await w.passada(); await w.passada(); await w.passada();
+  assert.equal('data-dd-cu-oculta' in l1.attrs, true, 'sem <li>: continua escondida depois de várias passadas'); assert.ok(l2.selo, 'e o selo da que fica não é apagado');
+});
+
+test('BUSCA (script): ao sair da busca a linha escondida volta mesmo quando nenhum selo foi posto (linha sem h5)', async () => {
+  const l1 = linhaDaBuscaDeMentira(1, false, true), l2 = linhaDaBuscaDeMentira(2, false, true);
+  const w = naBusca([resultado(1, 7, 2, { status: 'open', createdAt: 100 }), resultado(2, 7, 10, { status: 'open', createdAt: 500 })], [l1, l2]);
+  await w.passada();
+  assert.equal('data-dd-cu-oculta' in l1.attrs, true, 'a mais antiga some'); assert.equal(l1.selo, null); assert.equal(l2.selo, null, 'sem h5 não há selo');
+  w.mundo.rota = '/app/accounts/1/conversations/1'; // as linhas continuam no DOM de mentira; só a rota muda
+  await w.passada();
+  assert.equal('data-dd-cu-oculta' in l1.attrs, false, 'saiu da busca: a linha não fica escondida nas outras telas');
+});
+
+test('BUSCA (script): na própria busca, quando os resultados somem (nova busca carregando ou sem resultado), o que a busca anterior escondeu volta', async () => {
+  const l1 = linhaDaBuscaDeMentira(1), l2 = linhaDaBuscaDeMentira(2);
+  const w = naBusca([resultado(1, 7, 2, { status: 'open', createdAt: 100 }), resultado(2, 7, 10, { status: 'open', createdAt: 500 })], [l1, l2]);
+  await w.passada();
+  assert.equal('data-dd-cu-oculta' in l1.attrs, true);
+  w.mundo.busca.resultados = []; // a seção «Conversas» ficou sem resultados: a linha não pode seguir escondida
+  await w.passada();
+  assert.equal('data-dd-cu-oculta' in l1.attrs, false);
+});
+
+test('BUSCA (script): a seção «Mensagens» (antes de «Conversas», link com ?messageId=) não é a linha da conversa: esconde e põe o selo na linha de «Conversas»', async () => {
+  const msg1 = linhaDaBuscaDeMentira(1, false, false, '?messageId=77'), msg2 = linhaDaBuscaDeMentira(2, false, false, '?messageId=88');
+  const l1 = linhaDaBuscaDeMentira(1), l2 = linhaDaBuscaDeMentira(2);
+  const w = naBusca([resultado(1, 7, 2, { status: 'open', createdAt: 100 }), resultado(2, 7, 10, { status: 'open', createdAt: 500 })], [msg2, msg1, l1, l2]); // as mensagens vêm primeiro, como na tela
+  await w.passada();
+  assert.equal('data-dd-cu-oculta' in l1.attrs, true, 'a linha da conversa antiga (seção Conversas) some');
+  assert.equal('data-dd-cu-oculta' in msg1.attrs, false, 'a linha da seção Mensagens não é tocada'); assert.equal('data-dd-cu-oculta' in msg2.attrs, false);
+  assert.ok(l2.selo, 'o selo vai na linha da conversa que fica'); assert.equal(msg2.selo, null);
 });

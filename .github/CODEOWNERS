@@ -1,0 +1,19 @@
+# CODEOWNERS (E3 do plano de segurança, 17/12/2026).
+# Pede revisão do dono automaticamente quando o PR toca banco, CI ou infraestrutura.
+# A «revisão obrigatória do dono» NÃO está ligada na proteção da main de propósito: o João (conta doutor-digital) é o único revisor, e o GitHub
+# não deixa o autor aprovar o próprio PR — ligar travaria todo merge. Proposta em docs/protecao-main.md.
+
+# Banco: schema e migrations (a migration roda sozinha no start do contêiner)
+/backend/prisma/                @doutor-digital
+# Scripts SQL de produção (medir/aplicar/desfazer)
+/ops/sql/                       @doutor-digital
+# CI, proteção, modelos e este arquivo
+/.github/                       @doutor-digital
+# Imagem e infraestrutura
+/Dockerfile                     @doutor-digital
+/docker-compose.yml             @doutor-digital
+/.env.deploy.example            @doutor-digital
+# Regras de segurança (segredo e análise estática)
+/.gitleaks.toml                 @doutor-digital
+/.semgrep/                      @doutor-digital
+/.semgrepignore                 @doutor-digital

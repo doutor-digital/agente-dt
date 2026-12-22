@@ -1,5 +1,5 @@
 /**
- * Cria no Chatwoot as definições de atributo que a Sofia usa para gravar cidade, idade (contato) e queixa (conversa): ver `lib/chatwoot-campos-do-cartao-sofia.ts`.
+ * Cria no Chatwoot as definições de atributo que a Sofia usa para gravar cidade e idade (contato, e a cópia delas na conversa) e a queixa (conversa), 5 por conta: ver `lib/chatwoot-campos-do-cartao-sofia.ts`.
  * IDEMPOTENTE: só cria o que falta, nunca troca nem apaga o que existe. SIMULA por padrão: só com `--aplicar` grava (é escrita no Chatwoot de produção).
  *
  *   node dist/scripts/definir-campos-do-cartao-sofia.js                       # simula (as unidades do CRM da Sofia: Parauapebas e Trauma)

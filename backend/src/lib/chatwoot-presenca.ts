@@ -31,6 +31,7 @@ import { configDaUnidade } from './chatwoot-unidades.js';
 import { ETIQUETA_SOFIA_ATENDENDO } from './chatwoot-sofia-atendendo.js';
 import { enviarPelaEvolutionComResultado } from './alerta-whatsapp.js';
 import { USUARIOS_DE_SISTEMA, lerConfigDoRodizio, lerPontoDeHoje, quemEstaNoTurno, type ConfigDoRodizio, type Relogio } from './chatwoot-rodizio.js';
+import { ehDeSemente } from './modo-demonstracao.js';
 
 export const ID_PRESENCA = 'chatwoot-presenca';
 export const MINUTOS_POR_AMOSTRA = 2;
@@ -384,7 +385,7 @@ async function paginasDeConversas(ctx: ContextoChatwoot, caixa: number, status: 
   for (let pg = 1; pg <= MAX_PAGINAS; pg++) {
     const l = lista(await chamar(ctx, 'GET', 'conversations', { query: { inbox_id: String(caixa), status, assignee_type: 'all', page: String(pg) }, baixa: true, origem: 'presenca' }));
     if (!l.length) return { itens, truncada: false };
-    itens.push(...l);
+    itens.push(...l.filter((c) => !ehDeSemente(c))); // semente da demonstração fora, DEPOIS de ler a página (o fim se decide pela página crua)
     if (parar?.(l)) return { itens, truncada: false };
     if (pg === MAX_PAGINAS) return { itens, truncada: true };
   }

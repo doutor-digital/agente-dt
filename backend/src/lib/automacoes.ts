@@ -83,6 +83,31 @@ export const UNIDADES_FORA_DAS_FALTAS: readonly string[] = ['doutor-hernia-caxia
 export const UNIDADES_SEM_TRAVA_DE_REEMBOLSO: readonly string[] = ['doutor-hernia-caxias', 'doutor-hernia-petropolis'];
 
 /**
+ * As 9 unidades da Suzanne e as gêmeas `-resgate` delas (a regra da clínica vale na gêmea). FORA, de propósito: Salto e Tatuí (regra própria da Dra. Luana) e as
+ * outras clínicas. É a trava de verdade: o catálogo (`automacoes.ts`) usa a mesma lista para a tela mostrar «fora».
+ */
+export const UNIDADES_DA_REGRA_DE_PRECO: readonly string[] = [
+  'doutor-hernia-acailandia',
+  'doutor-hernia-araguaina',
+  'doutor-hernia-balsas',
+  'doutor-hernia-canaa',
+  'doutor-hernia-imperatriz',
+  'doutor-hernia-maraba',
+  'doutor-hernia-parauapebas',
+  'doutor-hernia-porto',
+  'doutor-hernia-rioverde',
+  'acailandia-resgate',
+  'araguaina-resgate',
+  'balsas-resgate',
+  'canaa-resgate',
+  'imperatriz-resgate',
+  'maraba-resgate',
+  'parauapebas-resgate',
+  'porto-resgate',
+];
+
+
+/**
  * Caxias e Petrópolis ficam fora da regra «a equipe entrou» (veto do João, 15/12/2026: não mexer). Lista PRÓPRIA — o código recusa mesmo com `*` ou linha
  * gravada (`regraDaEquipe`, equipe-entrou.ts) e a tela mostra «fora».
  */
@@ -534,6 +559,36 @@ export const AUTOMACOES: readonly Automacao[] = [
     exigeSecoAntes: true,
     quandoVazio: 'desligado',
     arquivo: 'src/lib/crm-demora/ciclo.ts',
+  },
+  {
+    id: 'chatwoot-passagem-aviso-paciente',
+    chave: 'AVISO_PASSAGEM_PACIENTE_SLUGS',
+    nome: 'Quando a Sofia passa a conversa com a clínica fechada: dizer ao paciente quando a equipe volta',
+    resumo: 'Se a Sofia passa a conversa à equipe com a clínica fechada, o paciente recebe uma frase dizendo quando ela volta.',
+    oQueFaz:
+      'Em QUALQUER passagem da Sofia à equipe no CRM (ela pede atendente, agenda ou Pix com problema, valor fora da tabela, horário que diverge, paciente em tratamento…), se a clínica está FECHADA agora (noite, fim de semana ou feriado nacional), manda UMA mensagem ao paciente: «Já passei a sua conversa para a nossa equipe. Hoje é domingo e a clínica está fechada. A equipe volta a responder na segunda-feira (14/12), a partir das 6h30. Obrigada pela paciência! 🙏». Com a clínica aberta não manda nada. Uma vez por passagem: conversa que já estava passada não recebe de novo.',
+    pegadinha:
+      'NASCE DESLIGADA em toda unidade; comece em «Só no papel» (a tela mostra «mandaria» com o texto pronto). O horário vem SÓ do expediente da equipe cadastrado na unidade («business_hours_expediente», com o horário comercial ligado): unidade sem ele NÃO manda nada, porque a agenda tem horário padrão e a janela antiga é a da IA, não a da clínica — nunca se inventa horário. Feriado nacional fecha. A mensagem leva a mesma marca da mensagem de espera da demora: o CRM a rotula «mensagem automática» e ela NÃO conta como resposta da equipe (o alerta de «ninguém respondeu» continua valendo). É mensagem nova a paciente: só vale com a janela de 24 h do WhatsApp aberta (paciente que acabou de escrever). Falhar aqui nunca impede a passagem.',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/chatwoot-aviso-passagem.ts',
+  },
+  {
+    id: 'chatwoot-passagem-aviso-grupo',
+    chave: 'AVISO_PASSAGEM_GRUPO_SLUGS',
+    nome: 'Quando a Sofia passa a conversa à equipe: avisar no grupo de WhatsApp da clínica',
+    resumo: 'A cada conversa que a Sofia passa à equipe, o grupo de WhatsApp da clínica recebe nome, pedido e o link da conversa.',
+    oQueFaz:
+      'Em QUALQUER passagem da Sofia à equipe no CRM, manda UMA mensagem ao grupo de WhatsApp da unidade: «🙋 Sofia passou uma conversa para a equipe — Paciente: nome — Pedido: o motivo da passagem em uma linha — Conversa: link do Atende». Com a clínica fechada (expediente cadastrado) acrescenta «fica para quando abrirem (segunda-feira (14/12), a partir das 6h30)». Uma vez por passagem: conversa que já estava passada não avisa de novo.',
+    pegadinha:
+      'NASCE DESLIGADA em toda unidade; comece em «Só no papel» (mostra «alertaria» com o texto pronto, ou «SEM grupo configurado»). O DESTINO é o mesmo do alerta «Sofia parou»: o grupo de AVISO_CLINICA_AGENDAMENTO_DESTINOS (pela instância do aviso de agendamento) e, sem ele, o grupo da demora (CRM_DEMORA_GRUPOS, pelo canal dos alertas); unidade sem nenhum dos dois NÃO manda nada (diz no log). Nenhuma variável nova de destino. Sem teto por hora: é uma mensagem por passagem, e conversa passada não repete. O pedido é o motivo gravado na nota privada (até 160 caracteres), sem telefone. Falhar aqui nunca impede a passagem.',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/chatwoot-aviso-passagem.ts',
   },
   // ── AVISOS PELO CONTEÚDO DA MENSAGEM DO PACIENTE (quatro chaves, bloco contíguo; código em src/lib/crm-avisos-conteudo/) ──
   // Comum às quatro: NASCEM DESLIGADAS NA REDE (só a Doutor Digital liga, pelo console: a tela Robôs da clínica não as mostra nem muda). Em «só no papel» decidem tudo e só anotam
@@ -2284,13 +2339,28 @@ export const AUTOMACOES: readonly Automacao[] = [
     nome: 'Vigia de caixa parada (lead que não entra no CRM)',
     resumo: 'O João é avisado quando uma caixa do CRM com movimento costumeiro para de receber mensagens, ou o número desconecta.',
     oQueFaz:
-      'A cada 15 min compara, em cada caixa do CRM, o que era esperado com o que entrou. Avisa no WhatsApp do João (e, se configurado, no grupo da clínica) quando há ZERO mensagem de paciente nas últimas 3 h dentro do horário comercial e a média das últimas 6 semanas, do MESMO dia da semana e da mesma hora, diz que deveriam ter entrado pelo menos 4; quando o Kapso tem entrega ao CRM com erro; ou quando o número está desconectado ou com o webhook falhando. Diz se o Kapso recebeu e o CRM não (entrega quebrada) ou se nem o Kapso recebeu. Um aviso por caixa a cada 3 h. «Só no papel» não manda nada e não grava nada: loga «[SECO] avisaria…».',
+      'A cada 15 min compara, em cada caixa do CRM, o que era esperado com o que entrou. Avisa no WhatsApp do João (e, se configurado, no grupo da clínica) quando há ZERO mensagem de paciente nas últimas 3 h dentro do horário comercial e a média das últimas 6 semanas, do MESMO dia da semana e da mesma hora, diz que deveriam ter entrado pelo menos 4; quando o Kapso tem entrega ao CRM com erro; ou quando o número está desconectado ou com o webhook falhando. Diz se o Kapso recebeu e o CRM não (entrega quebrada) ou se nem o Kapso recebeu. Um aviso por caixa a cada 3 h (a linha da saúde do Kapso, que quando o alarme de número caído está ligado vai só ao grupo da clínica, tem a trava de 3 h dela e não gasta a do João). «Só no papel» não manda nada e não grava nada: loga «[SECO] avisaria…».',
     pegadinha:
       'Só LÊ (relatórios do Chatwoot e a API do Kapso); a única escrita é a marca do aviso, e só ligado. O horário é o da agenda de CADA dia (spineDayHours: o sábado de Parauapebas é 7h–13h) e cada dia é comparado com o mesmo dia das 6 semanas anteriores (sábado com sábados). Sem 3 semanas comparáveis a caixa não é cobrada, e caixa que costuma ter menos de 4 mensagens nessas 3 h nunca avisa por silêncio. Problema do Kapso só acorda no horário de atendimento. Unidade cancelada (Timbó) vem ignorada de fábrica; outras em CAIXA_VIGIA_IGNORAR (ids de caixa ou slugs). A «saúde de envio» do Kapso (nome de exibição em análise, por exemplo) não gera aviso: não impede de receber. O grupo da clínica vem de CAIXA_VIGIA_DESTINOS (JSON slug → grupo); CAIXA_VIGIA=0 desliga o worker.',
     risco: 'manda-mensagem',
     temSeco: true,
     quandoVazio: 'seco',
     arquivo: 'src/lib/caixa-vigia.ts',
+  },
+  {
+    id: 'chatwoot-alarme-numero',
+    chave: 'CHATWOOT_ALARME_NUMERO_SLUGS',
+    nome: 'Alarme de número caído (WhatsApp oficial), a qualquer hora',
+    resumo: 'O João é avisado a qualquer hora, com a clínica fechada também, quando um WhatsApp oficial do CRM cai e quando volta.',
+    oQueFaz:
+      'A cada 5 min, em TODA caixa de WhatsApp oficial da unidade (com ou sem lista de automações; a de histórico nunca), lê o Kapso e o Chatwoot. SINAL FORTE (o número caiu): o Kapso mostra o número fora de CONECTADO, com o recebimento desligado, sem listá-lo, ou a saúde dele reprova um teste de receber (conexão, inscrição e verificação do webhook, ou qualquer outro que não seja o de envio). SINAL FRACO (silêncio anormal): zero mensagem de paciente nas últimas 6 h numa caixa que, nas mesmas horas do mesmo dia da semana das últimas 4 semanas, recebia em média 20 ou mais (30 quando só há 1 semana de base), e continua assim 1 h depois; feriado nacional fica de fora e caixa sem tráfego nos últimos 14 dias nunca dispara por silêncio. Não vira «silêncio» se já entrou mensagem de paciente na hora corrente (depois das 6 h cheias), nem enquanto uma queda do número já avisada e ainda ABERTA explica o mesmo silêncio. Depois do «voltou» a queda não explica mais nada: um silêncio novo avisa. UM aviso por queda no Telegram e no WhatsApp do João, lembrete a cada 12 h (só sinal forte, só caixa com tráfego, nunca de 22h às 7h) e UM «voltou» quando o Kapso mostra o número de pé e já entrou mensagem. O grupo da clínica fica atrás de ALARME_NUMERO_GRUPO=1 + ALARME_NUMERO_GRUPOS + o texto em ALARME_NUMERO_GRUPO_TEXTO (sem texto padrão: o texto precisa do «pode mandar» do João).',
+    pegadinha:
+      'NASCE DESLIGADA e exige «só no papel» antes de ligar. «Só no papel» decide tudo e só loga «[SECO] avisaria…»: não manda nada e não grava nada (o estado fica em memória). Só LÊ (Kapso e relatórios do Chatwoot); a única escrita é o estado da queda em vigia_alertas (chaves numero-caido:<caixa>:forte e :fraco), e só ligado. Ligada numa unidade, o vigia de caixa cala a frase «Número do WhatsApp com problema no Kapso» dessa unidade (era a mesma saúde, só no horário): o silêncio do horário comercial e a entrega com erro seguem lá. Leitura que falha (429 do Kapso, a vez de outra caixa, Chatwoot fora) é «não leu»: não abre queda, não prova que voltou e não fecha nenhum episódio, nem calado; a lista de números que veio incompleta, mesmo com 404 na saúde, também não vale como «o Kapso não lista mais este número». Caixa aposentada ou morta de propósito (a 3 de Parauapebas, parada desde 07/12) entra em CAIXA_VIGIA_IGNORAR, a mesma lista do vigia de caixa. A saúde do Kapso do 0153 já é lida pelo servidor (a chave está ligada em Parauapebas e no Trauma): o motivo da queda sai no próprio aviso. ALARME_NUMERO=0 desliga o worker inteiro. Só roda no líder.',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/alarme-numero.ts',
   },
   // ── AVISOS DO SISTEMA (07/12/2026): dois avisos novos, em bloco; só a Doutor Digital liga (fora da tela Robôs da clínica) ──
   {
@@ -2719,6 +2789,21 @@ export const AUTOMACOES: readonly Automacao[] = [
     quandoVazio: 'desligado',
     arquivo: 'src/agent/explicar-consulta.ts',
     foraDasUnidades: UNIDADES_SEM_TRAVA_DE_REEMBOLSO,
+  },
+  {
+    id: 'preco-depois-da-dor',
+    chave: 'PRECO_DEPOIS_DA_DOR_SLUGS',
+    nome: 'Valor da consulta depois da dor (regra da Suzanne)',
+    resumo: 'Quem já contou a dor, ou pergunta o valor pela 2ª vez, recebe o valor da consulta na hora, com dois horários.',
+    oQueFaz:
+      'Regra da Suzanne (18/12): quem pergunta o valor da consulta SEM ter contado o que sente ouve uma pergunta sobre a dor (1ª vez); quem JÁ contou a dor, OU pergunta o valor pela 2ª vez, OU diz que só quer o valor/não quer contar, recebe o valor NA HORA, na mesma mensagem, com 2 horários reais. O texto sozinho não segura (Salto e Tatuí têm as lições e seguram 24 de 43; as 9 da Suzanne seguraram 61 de 131 depois da dor), então o código confere a resposta pronta ANTES de enviar: se o paciente pediu o valor da CONSULTA nesta mensagem, a condição acima vale e a resposta não tem «R$», a Sofia refaz UMA vez com a instrução de dizer o valor da unidade (das fontes) e de oferecer 2 horários da agenda (consultando-a se preciso). «Já contou a dor» = queixa gravada no cartão (dado estruturado) ou fala anterior do paciente com assunto clínico; a fala da própria rajada do pedido não conta (primeiro contato «de cara»). Valor do TRATAMENTO/sessões nunca dispara. Kommo (agent/graph.ts) e CRM (lib/chatwoot-trava-preco.ts). Cada vez que age deixa UM passo no rastro «💲 Valor da consulta depois da dor» (sem texto de paciente): contar por título.',
+    pegadinha:
+      'Se a refeita TAMBÉM vier sem o valor (medido na bateria de 18/12 com o texto novo: Balsas e Marabá ainda seguraram), o CÓDIGO põe a frase do valor da unidade (a das fontes, a mesma do bloco do 2º pedido) ANTES da resposta que já ia sair: o valor é o das fontes, nunca inventado, e o paciente não fica sem resposta. Efeito colateral: a frase da Sofia que vem depois pode soar como «mas antes me conta…» logo após o valor. Fontes sem os dois valores claros: sai a resposta original. O passo no rastro diz qual caminho foi. Em «só no papel» NÃO há 2ª chamada ao modelo nem frase posta: só o passo «SECO: … seria refeita» (e uma linha em «só no papel» no CRM). O texto da regra (lição «unidade» igual nas 9) precisa estar aplicado: sem ele o modelo recebe a ordem do código e a lição contrária (Rio Verde: «nunca segure o preço»). Só vale nas 9 unidades da Suzanne e nas gêmeas -resgate; Salto, Tatuí e as outras clínicas nunca (o código recusa mesmo com linha gravada).',
+    risco: 'comportamento',
+    temSeco: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/agent/preco-depois-da-dor.ts',
+    soNasUnidades: UNIDADES_DA_REGRA_DE_PRECO,
   },
   {
     id: 'frase-repetida',

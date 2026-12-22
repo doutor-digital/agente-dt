@@ -237,7 +237,7 @@ function mundo(o: { modo?: 'ligado' | 'seco' | 'desligado'; serie?: Map<number, 
     unidade: async () => (o.unidade === undefined ? UNIDADE : o.unidade),
     serie: async () => { c.leituras++; if (o.serie instanceof Error) throw o.serie; return o.serie ?? serie(6, zeroNasUltimas3); },
     numeroKapso: () => (o.numero === undefined ? '111' : o.numero),
-    kapso: { numeros: async () => new Map(), saude: async () => { c.kapsoLeituras++; return o.saude === undefined ? [] : o.saude; }, entregasComErro: async () => null, entradas: async () => { c.kapsoLeituras++; return o.entradas === undefined ? 0 : o.entradas; } },
+    kapso: { numeros: async () => new Map(), lista: async () => ({ numeros: new Map(), completa: false }), saude: async () => { c.kapsoLeituras++; return o.saude === undefined ? [] : o.saude; }, entregasComErro: async () => null, entradas: async () => { c.kapsoLeituras++; return o.entradas === undefined ? 0 : o.entradas; } },
     cicloKapso: { numeros: new Map([['111', { id: '111', status: 'CONNECTED', recebimentoLigado: true }]]), entregas: o.entregas === undefined ? new Map<string, number[]>() : o.entregas },
     jaAvisou: async () => o.jaAvisou ?? false,
     ultimoAviso: async (_c: number): Promise<number | null> => o.ultimoAviso ?? null,
@@ -606,4 +606,22 @@ test('ALMOÇO não abre ponto cego: às 14h05 (janela 11h–14h, com o almoço 1
   assert.notEqual(d.veredito, 'fora-do-horario', 'antes: 12h–13h fora do horário = ninguém olhava de 13h às 16h');
   assert.equal(d.veredito, 'silencio');
   assert.equal(Math.round(d.esperado), 21, 'esperado = 10 (11h) + 1 (almoço) + 10 (13h)... a hora do almoço pesa pouco');
+});
+
+test('marca no banco do aviso SÓ do grupo: regra própria (vigia-caixa-grupo), trava de 3 h própria, e não gasta a do João', async () => {
+  const criadas: Array<{ data: Record<string, unknown> }> = [];
+  const filtros: any[] = [];
+  trocarDelegate('chatwootReguaDisparo', { findFirst: async (a: any) => { filtros.push(a); return null; }, create: async (a: any) => { criadas.push(a); return {}; } });
+  const reais = V.depsReais({ conta: null } as never, null);
+  await reais.marcar(3, AGORA, 'só grupo', true);
+  assert.equal(criadas[0]!.data.regra, 'vigia-caixa-grupo');
+  assert.equal(await reais.jaAvisou(3, AGORA + HORA, true), true, 'a trava do grupo vale por 3 h');
+  assert.equal(await reais.jaAvisou(3, AGORA + HORA), false, 'a do João não foi gasta (o banco aqui não tem nada da regra dele)');
+  assert.equal(filtros.at(-1).where.regra, 'vigia-caixa');
+  await reais.jaAvisou(3, AGORA + 4 * HORA, true);
+  assert.equal(filtros.at(-1).where.regra, 'vigia-caixa-grupo');
+  // o seco também: duas travas
+  reais.anotarSeco(5, AGORA, true);
+  assert.equal(reais.secoRecente(5, AGORA + HORA, true), true);
+  assert.equal(reais.secoRecente(5, AGORA + HORA), false);
 });

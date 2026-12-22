@@ -14,7 +14,10 @@ import {
   criarModeloDaFrente,
   decidirDaFrente,
   ferramentaPassarTurno,
+  frenteBloqueadaPeloModelo,
+  frenteHaikuLigadaNaUnidade,
   frenteLigadaNaUnidade,
+  frenteLigadaNoCrm,
   iaBarataNaFrenteEstado,
   limparRaciocinioParaAUnidade,
   mensagensDaFrente,
@@ -276,6 +279,42 @@ test('frenteLigadaNaUnidade: chave ligada E unidade do piloto E modelo da unidad
     assert.equal(frenteLigadaNaUnidade('doutor-hernia-salto', true, 'claude-sonnet-5'), false, 'fora do piloto');
     process.env.IA_BARATA_NA_FRENTE_SLUGS = '';
     assert.equal(frenteLigadaNaUnidade(ARAGUAINA, true, 'claude-sonnet-5'), false, 'chave desligada');
+  } finally {
+    if (antes === undefined) delete process.env.IA_BARATA_NA_FRENTE_SLUGS;
+    else process.env.IA_BARATA_NA_FRENTE_SLUGS = antes;
+  }
+});
+
+test('unidade do piloto com o Sonnet 5.5: o 5.5 gera blocos próprios (between_tools), então a frente fica DESLIGADA e o modelo da unidade responde tudo — nunca tira o raciocínio dele', () => {
+  const antes = process.env.IA_BARATA_NA_FRENTE_SLUGS;
+  try {
+    process.env.IA_BARATA_NA_FRENTE_SLUGS = ARAGUAINA;
+    assert.equal(frenteLigadaNaUnidade(ARAGUAINA, true, 'claude-sonnet-5'), true, 'o Sonnet 5 de hoje segue com a frente');
+    assert.equal(frenteLigadaNaUnidade(ARAGUAINA, true, 'claude-sonnet-5-5'), false);
+    assert.equal(limparRaciocinioParaAUnidade(ARAGUAINA, true, 'claude-sonnet-5-5'), false, 'os blocos do 5.5 não são tirados do que vai a ele (tirar = editar o histórico)');
+    assert.equal(frenteHaikuLigadaNaUnidade(ARAGUAINA, true, 'claude-sonnet-5-5'), false, 'o aquecedor também não aquece a frente');
+    process.env.IA_BARATA_NA_FRENTE_SLUGS = 'doutor-hernia-parauapebas';
+    assert.equal(frenteLigadaNoCrm('doutor-hernia-parauapebas', true, 'claude-sonnet-5'), true);
+    assert.equal(frenteLigadaNoCrm('doutor-hernia-parauapebas', true, 'claude-sonnet-5-5'), false, 'no CRM vale o mesmo');
+  } finally {
+    if (antes === undefined) delete process.env.IA_BARATA_NA_FRENTE_SLUGS;
+    else process.env.IA_BARATA_NA_FRENTE_SLUGS = antes;
+  }
+});
+
+test('frenteBloqueadaPeloModelo: só quando a chave DO CANAL está ligada e o modelo da unidade pensa (para avisar)', () => {
+  const antes = process.env.IA_BARATA_NA_FRENTE_SLUGS;
+  try {
+    process.env.IA_BARATA_NA_FRENTE_SLUGS = `${ARAGUAINA},doutor-hernia-parauapebas`;
+    assert.equal(frenteBloqueadaPeloModelo(ARAGUAINA, true, 'claude-sonnet-5-5', 'kommo'), true);
+    assert.equal(frenteBloqueadaPeloModelo(ARAGUAINA, true, 'claude-sonnet-5-5', 'crm'), false, 'Araguaína não tem frente no CRM: nada a avisar lá');
+    assert.equal(frenteBloqueadaPeloModelo('doutor-hernia-parauapebas', true, 'claude-sonnet-5-5', 'crm'), true, 'Parauapebas: a frente é só no CRM');
+    assert.equal(frenteBloqueadaPeloModelo('doutor-hernia-parauapebas', true, 'claude-sonnet-5-5', 'kommo'), false);
+    assert.equal(frenteBloqueadaPeloModelo(ARAGUAINA, true, 'claude-sonnet-5', 'kommo'), false, 'o Sonnet 5 segue com a frente: nada a avisar');
+    assert.equal(frenteBloqueadaPeloModelo(ARAGUAINA, false, 'claude-sonnet-5-5', 'kommo'), false, 'sem Anthropic não há frente');
+    assert.equal(frenteBloqueadaPeloModelo('doutor-hernia-salto', true, 'claude-sonnet-5-5', 'kommo'), false, 'fora do piloto a chave nunca vale');
+    process.env.IA_BARATA_NA_FRENTE_SLUGS = '';
+    assert.equal(frenteBloqueadaPeloModelo(ARAGUAINA, true, 'claude-sonnet-5-5', 'kommo'), false, 'chave desligada: nada foi perdido');
   } finally {
     if (antes === undefined) delete process.env.IA_BARATA_NA_FRENTE_SLUGS;
     else process.env.IA_BARATA_NA_FRENTE_SLUGS = antes;

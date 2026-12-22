@@ -35,7 +35,7 @@ export interface MapaDoCartao {
   semAntecipado: number[];
 }
 
-const QUALIFICAR = ['qualificacao', 'queixa', 'regiao_dor', 'regiao_da_dor', 'observacoes', 'tipo_de_lead'];
+const QUALIFICAR = ['qualificacao', 'queixa', 'cidade', 'idade', 'regiao_dor', 'regiao_da_dor', 'observacoes', 'tipo_de_lead'];
 const AGENDADO = ['data_consulta', 'hora_consulta', 'situacao_consulta', 'categoria_consulta', 'pagamento_antecipado', 'quem_agendou', 'valor_consulta', 'tipo_agendamento'];
 const FECHOU = ['fechou_tratamento', 'tratamento_indicado', 'valor_tratamento', 'forma_pagamento', 'tipo_fechamento', 'programa'];
 

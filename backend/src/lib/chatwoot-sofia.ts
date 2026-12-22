@@ -64,6 +64,7 @@ import { marcarConfirmacaoAplicada, mensagemPadronizadaDoTurno } from '../agent/
 import { extrairBotoes } from './botoes.js';
 import { SpineService } from '../services/spine.service.js';
 import { AgendaReconcileService } from '../services/agenda-reconcile.service.js';
+import { avisosDaPassagem, publicaNaConversa, type AoPassar } from './chatwoot-aviso-passagem.js';
 import { MARCA_DO_RESGATE, texto, type ConversaLida, type PortaDoChatwoot } from './chatwoot-porta.js';
 import { leadDaConversaChatwoot } from './chatwoot-lead.js';
 import { hojeDaUnidade, resumoDaPassagem } from './chatwoot-resumo-passagem.js';
@@ -79,9 +80,11 @@ import { RASTRO_NULO, type AbrirRastro, type RastroDoTurno } from './chatwoot-ra
 import type { ColetorDoContexto } from './registro-do-contexto.js';
 import { ID_NOME_NO_CONTATO, LIMITE_DE_GRAVACOES, NOTA_DO_NOME, anotarGravacaoDoNome, decidirNomeDoContato, nomeProvisorio, novoControleDoNome, podeGravarONome } from './chatwoot-nome-do-paciente.js';
 import { automacaoNaCaixa, contaDaCaixa } from './chatwoot-unidades.js';
-import { camposDoCartaoLigado, consultaDePe, ehDoFunilComercial, orientacaoDoCartao, contradizConsulta, ferramentasDoCartao, motivoDaLista, qualificacaoDoTurno, retornoDaSofiaLigado, turnosDoPaciente, validarRetorno, type ContextoDasFerramentasDoCartao } from './chatwoot-sofia-cartao.js';
+import { camposDoCartaoLigado, consultaDePe, ehDoFunilComercial, espelharDoContatoNaConversa, orientacaoDoCartao, contradizConsulta, ferramentasDoCartao, motivoDaLista, qualificacaoDoTurno, retornoDaSofiaLigado, turnosDoPaciente, validarRetorno, type ContextoDasFerramentasDoCartao } from './chatwoot-sofia-cartao.js';
 import { contarRotulos, semRotulosDaEquipe, temConteudo } from './chatwoot-rotulos-da-equipe.js';
 import { carregarRede, ehDoutorHernia, type UnidadeDaRede } from '../agent/rede-doutor-hernia.js';
+import { deveGarantirDepoisDoGuardrail } from '../agent/preco-depois-da-dor.js';
+import { criarTravaDoValor, ferramentaDoValor, FERRAMENTA_DO_VALOR } from './chatwoot-trava-preco.js';
 import { comporTravas, comprovanteNaConversa, condutaLigada, criarTravaDaPromessa, ferramentaDaConferencia, FERRAMENTA_DA_CONFERENCIA, guardaDoNome, outrasUnidadesParaMapa, passagemObrigatoria, regrasDeCondutaNoPreambulo, type PassagemObrigatoria } from './chatwoot-sofia-conduta.js';
 
 export type { ConversaLida, PortaDoChatwoot };
@@ -224,6 +227,11 @@ export async function passarParaEquipeNoChatwoot(chat: PortaDoChatwoot, a: {
      * passagem já faz) — se a Sofia cancelou ou remarcou nesta rodada, os que a rodada leu no começo estão velhos e a nota mostraria consulta que não existe mais.
      */
     resumo?: string | null | ((atributosDeAgora: Record<string, unknown>) => string | null);
+    /**
+     * O gancho dos avisos da passagem (chatwoot-aviso-passagem.ts: frase ao paciente com a clínica fechada e aviso no grupo da unidade). Corre DEPOIS da nota,
+     * fica de fora da passagem (a falha dele é log, nunca derruba a passagem) e não corre em conversa que já estava passada.
+     */
+    aoPassar?: AoPassar;
   },
 ): Promise<string> {
   let etapa = a.etapa;
@@ -252,6 +260,13 @@ export async function passarParaEquipeNoChatwoot(chat: PortaDoChatwoot, a: {
   }
   const resumo = linha?.trim() ? `\n${linha.trim()}` : '';
   await chat.nota(a.conversa, destino ? notaComMencao(destino, `🙋 A Sofia passou esta conversa para você: ${motivo}${resumo}`) : `🙋 Sofia passou esta conversa para a equipe: ${motivo}${resumo}`);
+  if (a.aoPassar) {
+    try {
+      await a.aoPassar({ conversa: a.conversa, lida: deAgora, jaPassada, motivo, link: chat.linkDaConversa?.(a.conversa) ?? null, publica: publicaNaConversa(chat, a.conversa) });
+    } catch (err) {
+      logger.warn({ err: String(err), conversa: a.conversa }, 'chatwoot-sofia: os avisos da passagem falharam — a passagem seguiu');
+    }
+  }
   return etapa;
 }
 
@@ -384,7 +399,7 @@ export interface PedidoDasFerramentas {
   /** o relógio (só o teste fixa): a data de hoje na unidade — para «amanhã/hoje» da fala do paciente e para a consulta do «Resumo» */
   agora?: () => Date;
   /** o contato e a chave do nome para a ferramenta `registrar_nome_do_paciente`; ausente = ela responde que o canal não grava nome (o teste fixa) */
-  cartao?: Pick<ContextoDasFerramentasDoCartao, 'contatoId' | 'nomeAtual' | 'estadoDoNome' | 'controleDoNome' | 'anotarSimulacao'>;
+  cartao?: Pick<ContextoDasFerramentasDoCartao, 'contatoId' | 'nomeAtual' | 'estadoDoNome' | 'controleDoNome' | 'anotarSimulacao' | 'cidadeSabida'>;
 }
 
 const sem = (args: unknown): Record<string, unknown> => {
@@ -410,7 +425,7 @@ export function montarFerramentas(p: PedidoDasFerramentas): DynamicStructuredToo
       return true;
     }
     try {
-      estado.etapa = await passarParaEquipeNoChatwoot(chat, { conversa, etapa: estado.etapa, motivo, resumo: (atributosDeAgora) => resumoDaPassagem({ attrs: atributosDeAgora, falas: p.falas, hoje: hojeDaUnidade(unit, p.agora?.()) }) });
+      estado.etapa = await passarParaEquipeNoChatwoot(chat, { conversa, etapa: estado.etapa, motivo, resumo: (atributosDeAgora) => resumoDaPassagem({ attrs: atributosDeAgora, falas: p.falas, hoje: hojeDaUnidade(unit, p.agora?.()) }), aoPassar: avisosDaPassagem(unit) });
       passou();
       return true;
     } catch (err) {
@@ -736,12 +751,12 @@ export const FERRAMENTAS_DO_CHATWOOT: ReadonlySet<string> = new Set([
   'aplicar_tag', 'mover_etapa', 'registrar_qualificacao', 'registrar_dados_do_paciente', 'registrar_nome_do_paciente', 'pausar_ia',
 ]);
 
-export function preambuloDoChatwoot(a: { modo: ModoDaSofia; unitNome: string; telefone: string | null; resgate?: { motivo: string } | null; continuacao?: string | null; /** o bloco «o que o sistema já sabe deste paciente» (chatwoot-contexto-paciente.ts) */ contexto?: string | null; /** o bloco `<ja_respondido>` (chatwoot-ja-respondido.ts): o que o paciente já respondeu, para a Sofia não perguntar de novo; vai logo depois do contexto */ jaRespondido?: string | null; /** a conversa traz leitura de foto/PDF do paciente (chatwoot-leitura-de-anexo.ts) */ leituraDeAnexo?: boolean }): string {
+export function preambuloDoChatwoot(a: { modo: ModoDaSofia; unitNome: string; telefone: string | null; resgate?: { motivo: string } | null; continuacao?: string | null; /** o bloco «o que o sistema já sabe deste paciente» (chatwoot-contexto-paciente.ts) */ contexto?: string | null; /** o bloco `<ja_respondido>` (chatwoot-ja-respondido.ts): o que o paciente já respondeu, para a Sofia não perguntar de novo; vai logo depois do contexto */ jaRespondido?: string | null; /** a conversa traz leitura de foto/PDF do paciente (chatwoot-leitura-de-anexo.ts) */ leituraDeAnexo?: boolean; /** a cidade do paciente já é sabida (cartão, contato ou cadastro antigo): a linha que manda perguntá-la sai do preâmbulo */ cidadeSabida?: boolean; /** a cidade que o cartão/contato já tem, dita ao modelo para ele não perguntar de novo */ cidadeDoCartao?: string }): string {
   return `# CONTEXTO DESTE ATENDIMENTO
 Você está respondendo uma conversa REAL de WhatsApp da ${a.unitNome}, que chegou pelo Chatwoot. Aqui NÃO existe Kommo, cartão nem leadId: não cite nada disso ao paciente.
 ${a.telefone ? `O telefone do paciente (o WhatsApp desta conversa) é ${a.telefone}: use este em buscar_paciente e cadastrar_paciente, a menos que ele diga outro.` : ''}
 Ferramentas deste canal: consultar_horarios, buscar_paciente, cadastrar_paciente, agendar_consulta, remarcar_consulta, cancelar_consulta, gerar_sinal_pix (se a unidade usa sinal), aplicar_tag, mover_etapa, ${camposDoCartaoLigado() ? 'registrar_qualificacao, registrar_dados_do_paciente, registrar_nome_do_paciente e pausar_ia' : 'registrar_qualificacao e pausar_ia'}. Não existe ferramenta de título do lead nem de outros campos do cartão.
-${orientacaoDoCartao() ? `${orientacaoDoCartao()}\n` : ''}- Não escreva a linha [[botoes: …]]: aqui não há botões. Ofereça as opções no próprio texto, em frase curta.
+${orientacaoDoCartao(process.env, { cidadeSabida: a.cidadeSabida, cidadeDoCartao: a.cidadeDoCartao }) ? `${orientacaoDoCartao(process.env, { cidadeSabida: a.cidadeSabida, cidadeDoCartao: a.cidadeDoCartao })}\n` : ''}- Não escreva a linha [[botoes: …]]: aqui não há botões. Ofereça as opções no próprio texto, em frase curta.
 - A etapa «Agendado» e a data da consulta são gravadas sozinhas quando agendar_consulta dá certo. Para passar o paciente à equipe use pausar_ia.
 ${a.leituraDeAnexo ? `${AVISO_DA_LEITURA}\n` : ''}${a.resgate ? `- RESGATE: esta conversa foi dada como «Perdido»${a.resgate.motivo ? ` (motivo registrado: ${a.resgate.motivo})` : ''} e o paciente VOLTOU a escrever. Não recomece do zero nem repita a abertura: leia a conversa, reconheça que ele voltou e retome de onde parou, sem cobrar nem lembrar que ele sumiu. Se ele disser que não quer, respeite e encerre sem insistir. Se ele quer marcar, conduza normalmente.\n` : ''}${a.continuacao ? '- Esta é uma mensagem que o SISTEMA vai enviar ao paciente depois de você escrever: devolva só o texto dela, sem ferramentas que gravam.' : a.modo === 'seco' ? '- MODO DE OBSERVAÇÃO: as ferramentas que gravam estão simuladas; a sua mensagem NÃO chega ao paciente. Aja exatamente como agiria de verdade.' : '- Sua mensagem vai direto ao paciente, e as ferramentas gravam de verdade.'}${a.continuacao ? `
 - CONTINUAÇÃO (pedido do sistema, não do paciente): ${a.continuacao}` : ''}${a.contexto ? `\n\n${a.contexto}` : ''}${a.jaRespondido ? `\n\n${a.jaRespondido}` : ''}`;
@@ -822,6 +837,8 @@ export interface DepsDaRodada {
   rede?: () => Promise<UnidadeDaRede[]>;
   /** só o teste: a chave `chatwoot-trava-horario` desta unidade (ausente = pergunta ao catálogo) */
   travaHorario?: Estado;
+  /** só o teste: a chave `preco-depois-da-dor` desta unidade (ausente = pergunta ao catálogo) */
+  precoDepoisDaDor?: Estado;
   /** só o teste: a lista de automações da caixa (padrão: `automacaoNaCaixa`, que lê a configuração carregada) */
   nomeNaCaixa?: (caixa: number, id: string) => boolean;
   /** só o teste: a chave `chatwoot-nome-no-contato` desta unidade */
@@ -953,7 +970,26 @@ async function rodarSofiaDoChatwootNoTurno(p: PedidoDaSofia, deps: DepsDaRodada,
   const conduta = condutaLigada();
   // a continuação pedida pelo sistema não é fala do paciente: não promete, não passa (o horário também não confere nela)
   const travaDaPromessa = criarTravaDaPromessa({ conversa: p.conversa, slug: p.unit.slug, ligada: conduta && !p.continuacao });
-  const travaFinal = comporTravas(trava, travaDaPromessa);
+  // VALOR DA CONSULTA DEPOIS DA DOR (chatwoot-trava-preco.ts, a regra da Suzanne): resposta sem «R$» para quem já contou a dor / perguntou de novo volta UMA vez ao modelo. Desligada (o padrão) = null.
+  const travaDoValor = criarTravaDoValor({
+    unit: p.unit,
+    conversa: p.conversa,
+    falas: p.falas,
+    attrs: p.lida.attrs,
+    estado: deps.precoDepoisDaDor,
+    continuacao: !!p.continuacao,
+    agora: deps.agora ?? p.agora,
+    foraDoCartao: consultaDePe(p.lida.attrs, hojeDaUnidade(p.unit, (deps.agora ?? p.agora)?.())) || !ehDoFunilComercial(p.lida.attrs),
+    simular: deps.simular,
+    registrarPasso: (passo) => {
+      rastro.passo(passo);
+      void recorder.step(passo);
+    },
+  });
+  const travaFinal = comporTravas(trava, travaDaPromessa, travaDoValor);
+  // O CARTÃO ANTES DA RODADA: o que o contato já tem (cidade, idade: o paciente que volta abre conversa nova com o cartão vazio) é copiado ao cartão da conversa (só campo vazio) e diz se a
+  // pergunta da cidade ainda cabe no prompt (a continuação pedida pelo sistema não pergunta: roda em seco, só devolve texto e não tem como gravar a resposta). Nunca derruba o turno. Modo seco só lê.
+  const { cidadeSabida, cidade: cidadeDoCartao } = await espelharDoContatoNaConversa({ chat: p.chat, conversa: p.conversa, contatoId: p.lida.contatoId ?? null, attrs: p.lida.attrs, gravar: p.modo === 'ligado' });
   let promptDoTurno = '';
   const r = await deps.rodarTeste(p.unit, p.falasDoModelo ?? p.falas, {
     ...(travaFinal ? { travaDaResposta: travaFinal } : {}),
@@ -980,6 +1016,7 @@ async function rodarSofiaDoChatwootNoTurno(p: PedidoDaSofia, deps: DepsDaRodada,
           nomeAtual: p.lida.nome,
           estadoDoNome: estadoDoNomeNaCaixa(p, deps),
           controleDoNome,
+          cidadeSabida: cidadeSabida || !!p.continuacao,
           anotarSimulacao: (valor) => (deps.simular ?? registrarSimulacao)(p.unit, ID_NOME_NO_CONTATO, { leadId: leadDaConversaChatwoot(p.conversa), acao: 'gravaria', alvo: 'contato.nome', valor, noCartao: p.lida.nome, motivo: 'o paciente disse o nome e o contato está com nome provisório' }),
         },
         soComSim: deps.soComSim,
@@ -991,9 +1028,10 @@ async function rodarSofiaDoChatwootNoTurno(p: PedidoDaSofia, deps: DepsDaRodada,
         deps: deps.ferramentas,
       }),
       ...(travaDaPromessa ? [ferramentaDaConferencia()] : []),
+      ...(travaDoValor ? [ferramentaDoValor(p.unit)] : []),
     ],
     // o «VOLTOU a escrever… reconheça» é só da 1ª rodada (a conversa ainda em «Perdido»); em «Resgate» a Sofia já o acolheu e não repete
-    preambulo: preambuloDoChatwoot({ modo: p.modo, unitNome: p.unit.name, telefone: p.lida.telefone, resgate: valendo && resgate?.mover ? resgate : null, continuacao: p.continuacao, contexto: p.contexto, jaRespondido: p.jaRespondido, leituraDeAnexo: temLeituraDeAnexo(p.falas) }) + (conduta ? regrasDeCondutaNoPreambulo() : ''),
+    preambulo: preambuloDoChatwoot({ modo: p.modo, unitNome: p.unit.name, telefone: p.lida.telefone, resgate: valendo && resgate?.mover ? resgate : null, continuacao: p.continuacao, contexto: p.contexto, jaRespondido: p.jaRespondido, leituraDeAnexo: temLeituraDeAnexo(p.falas), cidadeSabida: cidadeSabida || !!p.continuacao, cidadeDoCartao }) + (conduta ? regrasDeCondutaNoPreambulo() : ''),
     maxVoltas: 8,
     ...(p.coletor ? { coletor: p.coletor } : {}),
     // o trace do banco (só quando o rastro abriu): as chamadas ao modelo ficam em llm_calls ligadas ao turno; ausente = `trace_id` nulo, como sempre
@@ -1029,7 +1067,7 @@ async function rodarSofiaDoChatwootNoTurno(p: PedidoDaSofia, deps: DepsDaRodada,
     };
   }
   rastro.meta({ model: r.meta.model, iterations: r.meta.iterations, costUsd: r.meta.costUsd, totalLatencyMs: r.meta.totalLatencyMs });
-  const acoes = r.actions.filter((a) => a.tool !== FERRAMENTA_DA_CONFERENCIA).map((a) => ({ tool: a.tool, args: a.args }));
+  const acoes = r.actions.filter((a) => a.tool !== FERRAMENTA_DA_CONFERENCIA && a.tool !== FERRAMENTA_DO_VALOR).map((a) => ({ tool: a.tool, args: a.args }));
 
   // a mesma limpeza da saída que o Kommo faz: sem botões (não há aqui) e com o guardrail de preço, tom e pronto-socorro
   // as marcas `[Equipe da clínica]`/`[Mensagem automática]` só existem para o modelo ler (chave `chatwoot-enxerga-paciente`): este é o ÚNICO ponto por onde o texto dele vira a mensagem ao
@@ -1091,6 +1129,8 @@ async function rodarSofiaDoChatwootNoTurno(p: PedidoDaSofia, deps: DepsDaRodada,
     // Mesmas regras da saudação: nada quando o preço único SEGUROU a mensagem, e «trocaria» (nunca «trocou») com o CRM em modo de observação.
     if (!precoSegurado) for (const d of g.diaDaSemana?.decisoes ?? []) registrarDoDia(p.unit, leadDaConversaChatwoot(p.conversa), { ...d, trocou: d.trocou && p.modo === 'ligado' }, deps.simular);
     resposta = g.text.trim();
+    // Se o guardrail reescreveu (tom, preço corrigido…) e levou o valor que a trava do valor garantiu, ele volta — menos quando a reescrita é de segurança (pronto-socorro, alerta, regra clínica…)
+    if (travaDoValor && deveGarantirDepoisDoGuardrail({ rewritten: g.rewritten, triggered: g.triggered, text: resposta })) resposta = travaDoValor.garantirOValor(resposta);
   }
 
   // PASSAGEM QUE NÃO SE PERGUNTA (chatwoot-sofia-conduta.ts): o paciente mandou comprovante de pagamento — a conversa vai para a equipe (financeiro) com ou sem o `pausar_ia` do modelo, e

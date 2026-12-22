@@ -18,6 +18,9 @@ export type Provedor = 'Anthropic' | 'OpenAI' | 'Google' | 'Outro';
 /** [entrada, saída, leitura de cache, gravação 5 min, gravação 1 h] */
 export const PRECO_ANTHROPIC: Record<string, readonly [number, number, number, number, number]> = {
   'claude-sonnet-5': [2, 10, 0.2, 2.5, 4],
+  // Sonnet 5.5: mesmo preço de entrada/saída/gravação do 5, leitura de cache pela metade (US$ 0,10). Tem de vir AQUI: `modeloNormalizado` casa por prefixo e,
+  // sem esta linha, `claude-sonnet-5-5` viraria `claude-sonnet-5` e a leitura seria cobrada a 0,20.
+  'claude-sonnet-5-5': [2, 10, 0.1, 2.5, 4],
   'claude-opus-4-8': [5, 25, 0.5, 6.25, 10],
   'claude-haiku-4-5': [1, 5, 0.1, 1.25, 2],
   'claude-haiku-5-5': [0.1, 0.5, 0.01, 0.125, 0.2],
@@ -187,7 +190,7 @@ const NOME_CLINICA: Record<string, string> = {
 };
 const OUTRAS_EMPRESAS: Record<string, string> = {
   'magalhaes-advocacia': 'Magalhães Advocacia', 'hm-tecnologia': 'HM Tecnologia', default: 'Instituto Trauma',
-  'doutor-digital': 'Doutor Digital (interno)', 'clinica-demonstracao': 'Demonstração (interno)',
+  'doutor-digital': 'Doutor Digital (interno)', 'clinica-demonstracao': 'Demonstração (interno)', 'demo-hortolandia': 'Demonstração (interno)',
   'laboratorio-kommo': 'Laboratório (interno)',
 };
 

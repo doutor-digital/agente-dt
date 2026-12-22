@@ -27,7 +27,7 @@ function porta(o: { lista?: string[]; viva?: Record<string, unknown> } = {}) {
   const gravou: Array<Record<string, unknown>> = [];
   const p = {
     valoresDoAtributo: async () => o.lista ?? ['Quente', 'Morno', 'Frio'],
-    conversa: async () => ({ id: 3071, nome: 'x', telefone: null, attrs: o.viva ?? { etapa: 'Agendado' }, etiquetas: [], grupo: false, interno: false }),
+    conversa: async () => ({ id: 3071, nome: 'x', telefone: null, attrs: o.viva ?? { etapa: 'Agendado', data_consulta: '2027-01-07' }, etiquetas: [], grupo: false, interno: false }),
     gravarAtributos: async (_id: number, parcial: Record<string, unknown>) => {
       gravou.push(parcial);
     },
@@ -35,8 +35,10 @@ function porta(o: { lista?: string[]; viva?: Record<string, unknown> } = {}) {
   return { p: p as never, gravou };
 }
 
-const roda = (corpo: unknown, p: ReturnType<typeof porta>, extra: { ligada?: boolean; ctx?: boolean; trava?: boolean } = {}) =>
-  naQualificacaoDoAgendado(corpo, 1, { caixas: CAIXAS, contexto: () => (extra.ctx === false ? null : CTX), porta: () => p.p, ligada: () => extra.ligada !== false, travaAtiva: () => extra.trava !== false });
+/** o relógio fixo (18/12/2026 12h em Brasília): a consulta «de pé» depende do dia de hoje, e a data dos testes (07/01/2027) não pode envelhecer */
+const AGORA = new Date('2026-12-18T15:00:00Z');
+const roda = (corpo: unknown, p: ReturnType<typeof porta>, extra: { ligada?: boolean; ctx?: boolean; trava?: boolean; agora?: Date } = {}) =>
+  naQualificacaoDoAgendado(corpo, 1, { caixas: CAIXAS, contexto: () => (extra.ctx === false ? null : CTX), porta: () => p.p, ligada: () => extra.ligada !== false, travaAtiva: () => extra.trava !== false, unidade: async () => null, agora: () => extra.agora ?? AGORA });
 
 beforeEach(() => _semearParaTeste([]));
 afterEach(() => {
@@ -108,4 +110,43 @@ test('nunca lança: a porta falhando vira «falhou»', async () => {
     throw new Error('Chatwoot 500');
   };
   assert.equal(await roda(aviso(), p), 'falhou');
+});
+
+test('«Agendado» com consulta PASSADA não vira Quente (a equipe move cartão velho): hoje e o futuro gravam; desmarcada/atendida não; vale com a trava ligada ou desligada (Codex pós-mescla 18/12)', async () => {
+  for (const trava of [false, true]) {
+    const base = { ...CHEIO };
+    const passada = porta();
+    assert.equal(await roda(aviso({ para: { ...base, data_consulta: '2026-12-17' } }), passada, { trava }), 'ignorado', `ontem, trava=${trava}`);
+    assert.equal(await roda(aviso({ para: { ...base, data_consulta: '2025-03-10' } }), passada, { trava }), 'ignorado', `ano passado, trava=${trava}`);
+    assert.deepEqual(passada.gravou, []);
+    const hoje = porta();
+    assert.equal(await roda(aviso({ para: { ...base, data_consulta: '2026-12-18' } }), hoje, { trava }), 'gravado', `hoje, trava=${trava}`);
+    assert.deepEqual(hoje.gravou, [{ qualificacao: 'Quente' }]);
+    const futura = porta();
+    assert.equal(await roda(aviso({ para: { ...base, data_consulta: '2027-01-07' } }), futura, { trava }), 'gravado', `futura, trava=${trava}`);
+    for (const situacao_consulta of ['Desmarcado', 'Atendido', 'Não compareceu', 'Remarcado']) {
+      const p = porta();
+      assert.equal(await roda(aviso({ para: { ...base, situacao_consulta } }), p, { trava }), 'ignorado', situacao_consulta);
+      assert.deepEqual(p.gravou, []);
+    }
+  }
+});
+
+test('o «hoje» é o da UNIDADE: às 23h30 em Boa Vista (UTC−4) ainda é o dia anterior ao de Brasília — a consulta de «hoje» lá não some cedo', async () => {
+  // 19/12 03:30 UTC = 18/12 23:30 em Boa Vista (UTC−4) e já 19/12 00:30 em Brasília (UTC−3)
+  const agora = new Date('2026-12-19T03:30:00Z');
+  const hojeBV = porta();
+  assert.equal(await naQualificacaoDoAgendado(aviso({ para: { ...CHEIO, data_consulta: '2026-12-18' } }), 1, { caixas: CAIXAS, contexto: () => CTX, porta: () => hojeBV.p, ligada: () => true, travaAtiva: () => true, unidade: async () => ({ businessHoursTimezone: 'America/Boa_Vista' }), agora: () => agora }), 'gravado');
+  const hojeSP = porta();
+  assert.equal(await naQualificacaoDoAgendado(aviso({ para: { ...CHEIO, data_consulta: '2026-12-18' } }), 1, { caixas: CAIXAS, contexto: () => CTX, porta: () => hojeSP.p, ligada: () => true, travaAtiva: () => true, unidade: async () => ({ businessHoursTimezone: 'America/Sao_Paulo' }), agora: () => agora }), 'ignorado');
+});
+
+test('a releitura também confere a consulta: a equipe trocou para data passada ou desmarcou no meio-tempo → não grava', async () => {
+  for (const viva of [{ etapa: 'Agendado', data_consulta: '2026-12-01' }, { etapa: 'Agendado', data_consulta: '2027-01-07', situacao_consulta: 'Desmarcado' }, { etapa: 'Agendado' }]) {
+    const p = porta({ viva });
+    assert.equal(await roda(aviso(), p), 'ignorado', JSON.stringify(viva));
+    assert.deepEqual(p.gravou, []);
+  }
+  const ok = porta({ viva: { etapa: 'Agendado', data_consulta: '2026-12-18' } });
+  assert.equal(await roda(aviso(), ok), 'gravado');
 });

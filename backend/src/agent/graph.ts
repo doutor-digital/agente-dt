@@ -28,7 +28,7 @@ import { regrasEnsinadasParaATrava } from './sem-promessa-de-reembolso.js';
 import { analiseSecaDoConvenio, contarUmaVezPorTurnoDoConvenio, convenioNotaParecerSeco } from './convenio-nota-parecer.js';
 import { textoSemResposta } from './rajada.js';
 import type { OfertaVigente } from './oferta-da-campanha.js';
-import { chamadasDoTurno, falasDoTurno, fraseDoPasse, pausaDoTurno, soFalaDoPaciente } from './sinal-de-alerta.js';
+import { chamadasDoTurno, falasDoTurno, fraseDoPasse, pausaDoTurno, sinalNaFala, soFalaDoPaciente } from './sinal-de-alerta.js';
 import { evidenciaDoNome as juntarEvidenciaDoNome, falasDoPacienteNoPrompt } from './titulo-ancorado.js';
 import { consultaMarcadaNoTurno } from './venda-em-alerta.js';
 import { pacienteFalouDePs } from './sem-pronto-socorro.js';
@@ -53,6 +53,11 @@ import { carregarRede, semDraSofiaNaDH, type UnidadeDaRede } from './rede-doutor
 import { semNomeForaDaAgenda } from './nome-na-resposta.js';
 import { semVocativoInventado } from './vocativo-inventado.js';
 import { avaliarChamadaFinal, INSTRUCAO_REFAZER_CTA } from './cta-final.js';
+import { anteporOValor, avaliarValorDaConsulta, valorDoPlanoDaUnidade, valoresComOPlano, deveGarantirDepoisDoGuardrail, instrucaoRefazerComOValor, precoDepoisDaDorEstado, refeitaSemHorarioInventado, respostaTemOValor, tituloDoPasso, type MotivoDoValor } from './preco-depois-da-dor.js';
+import { fraseDoValorDaConsulta, valoresDaConsulta } from './prompt-composer.js';
+import { falaDePacienteEmTratamento } from './fala-de-paciente.js';
+import { registrarSimulacao } from '../lib/so-no-papel.js';
+import { verificarSaida } from '../lib/verificar-saida.js';
 import {
   analisarRepeticao,
   falasDoHistorico,
@@ -106,7 +111,7 @@ function normalizarResposta(s: string): string {
 import { podarHistorico } from './history-window.js';
 import { caracteresDoSistema, type ColetorDoContexto } from '../lib/registro-do-contexto.js';
 import { mensagensParaPlanoB, semRaciocinioParaPlanoB } from './raciocinio-plano-b.js';
-import { MAX_TOKENS_DO_AQUECIMENTO, MODELOS_DA_FRENTE, TIMEOUT_DA_FRENTE_MS, atenderPelaFrente, comMensagensParaOpenAI, criarModeloDaFrente, criarModeloDaFrenteForaDaAnthropic, ferramentaPassarTurno, ferramentasParaOpenAI, frenteHaikuLigadaNaUnidade, frenteLigadaNaUnidade, limparRaciocinioParaAUnidade, modeloDaFrenteDaUnidade, semRaciocinioDaFrente, type ModeloDaFrente } from './ia-barata-na-frente.js';
+import { MAX_TOKENS_DO_AQUECIMENTO, MODELOS_DA_FRENTE, TIMEOUT_DA_FRENTE_MS, atenderPelaFrente, comMensagensParaOpenAI, criarModeloDaFrente, criarModeloDaFrenteForaDaAnthropic, ferramentaPassarTurno, ferramentasParaOpenAI, avisarSeAFrenteFoiBloqueada, frenteHaikuLigadaNaUnidade, frenteLigadaNaUnidade, limparRaciocinioParaAUnidade, modeloDaFrenteDaUnidade, semRaciocinioDaFrente, type ModeloDaFrente } from './ia-barata-na-frente.js';
 import { alvoDoReescritor, podeRefazerNoPrincipal, type PlanoBEmUso } from './pos-processamento-plano-b.js';
 import { sanearHistorico, TEXTO_FERRAMENTA_INTERROMPIDA } from './historico-orfao.js';
 import { toolsParaOpenAI } from './tools-openai.js';
@@ -852,6 +857,7 @@ export async function buildAgentGraph(
   const limparRaciocinio = limparRaciocinioParaAUnidade(unit.slug, useAnthropic, modelName);
   // a frente só liga se o modelo da unidade não pensa (os blocos dele não poderiam sair)
   const frenteLigada = frenteLigadaNaUnidade(unit.slug, useAnthropic, modelName);
+  avisarSeAFrenteFoiBloqueada(unit.slug, useAnthropic, modelName, 'kommo');
   // Uma função só pra montar o modelo: a chave reserva (chave-reserva.ts) precisa do MESMO modelo,
   // com os mesmos parâmetros e ferramentas — só a chave muda.
   const montarModelo = (u: Unit) => {
@@ -916,6 +922,16 @@ export async function buildAgentGraph(
   // tarde?": no máximo UMA vez por turno cada — a volta da ferramenta passa por aqui de novo.
   let agendaJaReconsultada = false;
   let turnoJaRefeito = false;
+  // Valor da consulta depois da dor (preco-depois-da-dor.ts): refaz no máximo UMA vez por turno (a refeita pode chamar a agenda, o grafo volta aqui) e grava o resultado uma vez só.
+  let valorJaRefeito = false;
+  let valorResultadoGravado = false;
+  let valorMotivo: MotivoDoValor = 'contou-a-dor';
+  /** A instrução da refeita que foi à agenda: segue no fim do sistema da volta. À PARTE da `paraValidar.instrucaoPendente` (a correção do `validar` não pode ser sobrescrita nem apagada por esta). */
+  let valorInstrucaoPendente: string | null = null;
+  /** A resposta que ia sair antes de a trava agir: volta no lugar da refeita que também veio sem o valor. */
+  let valorTextoOriginal = '';
+  /** A trava agiu neste turno (ligado): o valor é obrigatório até a mensagem sair. */
+  let valorObrigatorio = false;
   // O que o nó `validar` precisa e só o nó do agente sabe (o estado do grafo não carrega o prompt do turno). Por turno: o grafo nasce a cada turno.
   const paraValidar = {
     prompt: '',
@@ -1228,7 +1244,9 @@ export async function buildAgentGraph(
       if (!decisao.pode) paraEtapa.recusa = { motivo: decisao.motivo, texto: decisao.texto };
     }
     const instrucoesDoFim = [respostaEstruturadaLigada ? INSTRUCAO_RESPONDER : null, textoDaEtapa || null, paraValidar.instrucaoPendente].filter(Boolean).join('\n\n');
-    const sistemaDoTurno = instrucoesDoFim ? comInstrucaoNoFim(systemMessage, instrucoesDoFim) : systemMessage;
+    // a instrução da refeita do valor que foi à agenda vai DEPOIS, à parte (não sobrescreve nem apaga a correção do `validar`)
+    const instrucoesComOValor = [instrucoesDoFim, valorInstrucaoPendente].filter(Boolean).join('\n\n');
+    const sistemaDoTurno = instrucoesComOValor ? comInstrucaoNoFim(systemMessage, instrucoesComOValor) : systemMessage;
     coletor?.tamanhoFinalDoSistema(caracteresDoSistema(sistemaDoTurno.content));
     // A instrução NÃO é apagada aqui: se a correção pede uma ferramenta (agendar_consulta), a volta seguinte do agente também a lê. Quem apaga é o `validar`.
     const finalMessages: BaseMessage[] = [sistemaDoTurno, ...(unit.spineBookingRequiresPayment ? janela.map(semAReferenciaDoComprovante) : janela)];
@@ -2039,6 +2057,141 @@ export async function buildAgentGraph(
         soltarDeclaracao();
       }
 
+      // Valor da consulta DEPOIS DA DOR (regra da Suzanne, preco-depois-da-dor.ts): ele pediu o valor da consulta, já contou a dor (ou é a 2ª vez, ou não quer contar) e a resposta
+      // saiu sem «R$». Refaz UMA vez com a instrução de dizer o valor da unidade e oferecer 2 horários; se a refeita também não servir (sem valor, horário inventado, falhou), o CÓDIGO põe a frase do valor das fontes antes da resposta que ia sair. Chave por
+      // unidade: desligada = nada; «seco» = só o passo no rastro, sem 2ª chamada ao modelo. Recado nosso, passe de sinal de alerta, candidato, passagem à equipe e consulta
+      // marcada/cancelada no turno ficam de fora.
+      const estadoDoValor = precoDepoisDaDorEstado(unit.slug);
+      // A GARANTIA no fim: depois do bloco abaixo ainda há trocas de texto (a «pergunta final», a pergunta repetida, o nome) e o `validar` pode mandar escrever de novo; nenhuma
+      // confere o valor. Quando a trava agiu neste turno, `garantirOValor` roda de novo logo antes do guardrail e põe a frase se o valor sumiu.
+      let garantirOValor: ((base: string) => Promise<string | null>) | null = null;
+      if (estadoDoValor !== 'desligado' && !encerrou && !passouPorSinal && !respostaFixa && !marcouCandidatoNoTurno(nonSystemMessages)) {
+        const feitasNoTurno = ferramentasDoTurno(nonSystemMessages);
+        const foraDoEscopo =
+          !!sinalNaFala(mensagensDoPaciente) ||
+          !!falaDePacienteEmTratamento(falas) ||
+          ['agendado', 'paciente', 'pos_consulta'].includes(paraEtapa.atual?.etapa ?? '') || // a etapa já calculada no estado do grafo (chave `etapa-no-estado`; sem chamada nova à Kommo): consulta marcada, em tratamento ou pós-consulta
+          promptTemConsulta(promptDoTurno) || // já tem consulta de pé (marcada antes, pela recepção ou remarcada): o valor não é a pergunta, e horários novos seriam remarcação
+          feitasNoTurno.some((f) => ['pausar_ia', 'agendar_consulta', 'remarcar_consulta', 'cancelar_consulta', 'confirmar_presenca', 'marcar_nao_paciente', 'fechar_lead'].includes(f));
+        // quem falou de plano (Canaã: R$ 200) já recebeu o valor quando a Sofia diz o valor de plano da ficha: sem isso o código colava 350/250 na frente
+        const valoresDaUnidade = valoresComOPlano(
+          valoresDaConsulta(unit, ofertaDoTurno.valor?.oferta),
+          valorDoPlanoDaUnidade([unit.sourceProdutos, unit.sourceNegocio, unit.sourcePapel, unit.systemPrompt], precosDaConsulta(unit)?.antecipado),
+          falas,
+        );
+        const fraseDoValor = fraseDoValorDaConsulta(unit);
+        garantirOValor = async (base) => {
+          if (!valorObrigatorio || foraDoEscopo || !fraseDoValor || respostaTemOValor(base, valoresDaUnidade)) return null;
+          const comFrase = anteporOValor(base, fraseDoValor);
+          if (comFrase === base) return null;
+          await recorder.step({
+            kind: 'THINKING',
+            title: tituloDoPasso({ motivo: valorMotivo, resultado: 'valor-pelo-codigo' }),
+            payload: { motivo: valorMotivo, via: 'fim-do-turno', original: base, final: comFrase },
+          });
+          return comFrase;
+        };
+        const doValor = foraDoEscopo ? null : avaliarValorDaConsulta({ falas, fatos: fatosDoTurno.valor, resposta: textoFinal, valores: valoresDaUnidade });
+        if (valorJaRefeito && !valorResultadoGravado) {
+          // Segunda passagem do turno (a refeita foi consultar a agenda e voltou, já com a instrução no fim do sistema): agora a resposta tem de trazer o valor; se não trouxe, volta a ORIGINAL
+          // (a que ia sair antes de a trava agir). A agenda dela já foi conferida pela trava da agenda, acima, nesta mesma passagem.
+          valorResultadoGravado = true;
+          valorInstrucaoPendente = null;
+          const comValor = respostaTemOValor(textoFinal, valoresDaUnidade) && verificarSaida(textoFinal).ok;
+          const textoDaVolta = textoFinal;
+          // Se a refeita usou uma ferramenta que GRAVA (marcou a consulta, passou à equipe…), a resposta dela reflete esse efeito: fica como veio.
+          const mudouOTurno = !comValor && foraDoEscopo;
+          // Sem o valor na volta: o CAMINHO SEGURO (`anteporOValor`) — a frase do valor das fontes antes da resposta da volta (que já passou pela trava da agenda, com os horários) ou, se ela vazou
+          // bastidor, antes da original. Sem a frase (fontes sem os dois valores) volta a original.
+          let resultadoDaVolta: Parameters<typeof tituloDoPasso>[0]['resultado'] = comValor ? 'refeita' : mudouOTurno ? 'mudou-o-turno' : 'refeita-sem-valor';
+          if (!comValor && !mudouOTurno) {
+            const base = verificarSaida(textoDaVolta).ok && textoDaVolta.trim() ? textoDaVolta : valorTextoOriginal;
+            const comFrase = anteporOValor(base, fraseDoValor);
+            textoFinal = fraseDoValor && comFrase !== base ? comFrase : valorTextoOriginal || textoFinal;
+            response.content = textoFinal;
+            soltarDeclaracao();
+            if (fraseDoValor && comFrase !== base) resultadoDaVolta = 'valor-pelo-codigo';
+          }
+          await recorder.step({
+            kind: 'THINKING',
+            title: tituloDoPasso({ motivo: valorMotivo, resultado: resultadoDaVolta }),
+            payload: { motivo: valorMotivo, via: 'agenda-antes', comValor, original: valorTextoOriginal || null, refeita: textoDaVolta, final: textoFinal },
+          });
+        } else if (doValor?.dispara && doValor.motivo && !valorJaRefeito) {
+          const motivo = doValor.motivo;
+          const dadosDoPasso = { motivo, dorVia: doValor.dorVia ?? null, unidade: unit.slug };
+          if (estadoDoValor === 'seco') {
+            // uma vez por turno: a volta de uma ferramenta (reconsulta da agenda, correção do `validar`) passa por aqui de novo e contaria duas vezes o mesmo turno
+            if (!valorResultadoGravado) {
+              valorResultadoGravado = true;
+              registrarSimulacao(unit, 'preco-depois-da-dor', { leadId: Number(leadIdDaConversa ?? state.leadId) || 0, acao: 'mandaria', alvo: 'mensagem', valor: motivo, motivo: 'a resposta saiu sem o valor da consulta e a regra manda o valor agora' });
+              await recorder.step({ kind: 'THINKING', title: tituloDoPasso({ motivo, resultado: 'seco' }), payload: dadosDoPasso });
+            }
+          } else if (!podeRefazerNoPrincipal(respondeuPlanoB)) {
+            // o plano B respondeu: sem 2ª chamada (o principal está fora), mas a frase do valor não precisa de modelo
+            const comFrase = anteporOValor(textoFinal, fraseDoValor);
+            const posFrase = comFrase !== textoFinal;
+            valorJaRefeito = true;
+            valorMotivo = motivo;
+            valorResultadoGravado = true;
+            valorObrigatorio = true;
+            if (posFrase) {
+              textoFinal = comFrase;
+              response.content = comFrase;
+              soltarDeclaracao();
+            }
+            await recorder.step({ kind: 'THINKING', title: tituloDoPasso({ motivo, resultado: posFrase ? 'valor-pelo-codigo' : 'plano-b' }), payload: dadosDoPasso });
+          } else {
+            valorJaRefeito = true;
+            valorObrigatorio = true;
+            valorMotivo = motivo;
+            valorTextoOriginal = textoFinal;
+            const instrucao = instrucaoRefazerComOValor({ motivo, frase: fraseDoValorDaConsulta(unit) });
+            const r = await refazerComInstrucao(instrucao);
+            const chamadas = r.msg?.tool_calls ?? [];
+            if (r.msg && chamadas.length > 0) {
+              // A refeita foi consultar a agenda (consultar_horarios) para escrever com os 2 horários: o grafo roda a ferramenta e volta aqui. A instrução precisa SEGUIR com ela (a
+              // mensagem de instrução da refeita não vai ao estado): fica no fim do sistema da próxima passagem, como a correção do `validar`, e sai quando o resultado é gravado.
+              valorInstrucaoPendente = instrucao;
+              await recorder.step({
+                kind: 'THINKING',
+                title: tituloDoPasso({ motivo, resultado: 'refeita-com-ferramenta' }),
+                payload: { ...dadosDoPasso, chamadas: chamadas.map((c) => c.name) },
+                latencyMs: r.ms,
+              });
+              return { messages: [r.msg] } satisfies Partial<AgentStateType>;
+            }
+            valorResultadoGravado = true;
+            const textoRefeito = r.msg ? aiTextFromContent(r.msg.content).trim() : '';
+            const textoOriginal = textoFinal;
+            // A refeita roda DEPOIS da trava da agenda (acima): horário que ela escreveu sem a agenda deste turno, horário que já passou ou «manhã ou tarde?» não passam.
+            const agendaServe = refeitaSemHorarioInventado(textoRefeito, agoraDaUnidade, consultasDaAgenda(nonSystemMessages).some((c) => c.noTurno));
+            const serve = !!textoRefeito && respostaTemOValor(textoRefeito, valoresDaUnidade) && agendaServe && verificarSaida(textoRefeito).ok && !(await reabreAfirmacao(textoRefeito));
+            let resultado: Parameters<typeof tituloDoPasso>[0]['resultado'] = serve ? 'refeita' : r.erro ? 'falhou' : 'refeita-sem-valor';
+            if (serve) {
+              textoFinal = textoRefeito;
+              response.content = textoRefeito;
+              adotar(r.msg);
+            } else {
+              // O CAMINHO SEGURO: a refeita não serviu (sem valor, com horário inventado, falhou) → a frase do valor das fontes vai antes da resposta que já ia sair.
+              const comFrase = anteporOValor(textoOriginal, fraseDoValor);
+              if (comFrase !== textoOriginal) {
+                textoFinal = comFrase;
+                response.content = comFrase;
+                soltarDeclaracao();
+                resultado = 'valor-pelo-codigo';
+              }
+            }
+            await recorder.step({
+              kind: 'THINKING',
+              title: tituloDoPasso({ motivo, resultado }),
+              payload: { ...dadosDoPasso, comValor: serve, erro: r.erro, original: textoOriginal, refeita: textoRefeito || null, final: textoFinal },
+              latencyMs: r.ms,
+            });
+          }
+        }
+      }
+
       const cta = avaliarChamadaFinal(textoFinal, { pacienteEncerrou: !!encerrou });
       paraValidar.pacienteEncerrou = !!encerrou;
       // Candidato a vaga marcado neste turno: a resposta é UMA frase de agradecimento SEM pergunta (regra do bloco <nao_paciente>).
@@ -2280,6 +2433,15 @@ export async function buildAgentGraph(
       }
       // Turno de aviso urgente: se o corte do pronto-socorro levar a resposta inteira, sai a frase do passe (não a de reserva).
       // Lastro da regra do dia da semana: a data de horário consultado ou de consulta marcada NESTE turno, ou a da consulta de pé que o prompt já traz (nada de consulta nova; se o turno remarcou ou cancelou, a de antes sai).
+      // O valor da consulta é obrigatório até aqui (preco-depois-da-dor.ts): as trocas de texto de depois do bloco da trava não o apagam. Recado nosso, passe de alerta e passagem à equipe ficam de fora.
+      if (garantirOValor && !respostaFixa && !passouPorSinal && trava?.acao !== 'passar_para_equipe') {
+        const comValor = await garantirOValor(textoFinal);
+        if (comValor) {
+          textoFinal = comValor;
+          response.content = comValor;
+          soltarDeclaracao();
+        }
+      }
       const lastroDoDia = lastroDoTurno({ resultados: doTurno, agoraLocal: agoraLocalISO(fusoDaUnidade(unit), agoraDoTurno), prompt: promptDoTurno });
       const guardBruto = aplicarGuardrail(semIntimidade(semDiminutivo(textoFinal)), unit, {
         ...extrasDoGuardrail,
@@ -2321,6 +2483,15 @@ export async function buildAgentGraph(
             title: `🛡️ Guardrail reescreveu a resposta (${guard.triggered.join(', ')})`,
             payload: { original: textoFinal, reescrito: guard.text, motivos: guard.triggered },
           });
+          // Se a reescrita do guardrail (tom, preço corrigido…) levou o valor da consulta que a trava tinha posto, ele volta — menos quando a reescrita é de SEGURANÇA (pronto-socorro, alerta, regra clínica…).
+          if (garantirOValor && !respostaFixa && !passouPorSinal && trava?.acao !== 'passar_para_equipe' && deveGarantirDepoisDoGuardrail(guard)) {
+            const comValor = await garantirOValor(guard.text);
+            // o grafo devolve `decision: guard.text`: o texto novo tem de ir nos dois (achado do Codex)
+            if (comValor) {
+              response.content = comValor;
+              guard.text = comValor;
+            }
+          }
         }
       }
 

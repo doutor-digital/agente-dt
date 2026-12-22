@@ -4,7 +4,7 @@
  *
  *  Todo balão de SAÍDA que tem um autor identificável mostra em cima QUEM mandou, no mesmo estilo e no mesmo lugar (o João bate o olho: gente, IA ou robô):
  *  - «🤖 Robô · modelo automático»: SÓ com `additional_attributes.template_params` (modelo aprovado do WhatsApp) e sem uma PESSOA por trás;
- *  - «🤖 Robô · mensagem automática»: a espera fixa da demora (`content_attributes.demora_espera`, gravada pelo servidor nos DOIS caminhos: pelo robô e pelo conector);
+ *  - «🤖 Robô · mensagem automática»: a espera fixa da demora (`content_attributes.demora_espera`, gravada pelo servidor nos DOIS caminhos: pelo robô e pelo conector) e a mensagem da RÉGUA em texto livre (`content_attributes.regua`, o número não oficial; 21/12);
  *  - «✨ Sofia (IA)»: o AgentBot «Sofia» (salvo a espera da demora, acima) ou a Sofia publicada pelo usuário CONECTOR com a marca `content_attributes.dd_sofia`
  *    (o servidor a grava ao publicar sem o robô). O texto da Sofia NUNCA vira «modelo automático»;
  *  - «👤 <nome>»: uma PESSOA respondeu (a SDR, a gerente, a secretária): o nome que vem no remetente (`sender.available_name` / `sender.name`). Só o NOME: o Chatwoot não diz de
@@ -152,6 +152,9 @@ export const TIPO_DA_MENSAGEM_JS = String.raw`function(m, CONECTORES){
         if (ca.demora_espera) return { t: 'auto' };
         if (ca.dd_sofia) return { t: 'sofia' };
         if (tp && typeof tp === 'object') return { t: 'robo' };
+        // a RÉGUA (chatwoot-regua-worker.ts) grava content_attributes.regua = true em toda mensagem pública que manda; pelo número NÃO oficial ela sai em texto livre (sem template_params) e caía em «gente»:
+        // o balão mostrava «👤 Robô automático» como se fosse uma pessoa. A marca é nossa e só o conector a põe: é o robô, «mensagem automática»
+        if (ca.regua === true) return { t: 'auto' };
         var nc = nomeDe(s); return nc ? { t: 'gente', nome: /^[A-Za-zÀ-ÿ0-9]/.test(nc) ? '👤 ' + nc : nc } : null; // sem marca: o nome dele, sem adivinhar
       }
       if (quem === 'user') { var n = nomeDe(s); return n ? { t: 'gente', nome: /^[A-Za-zÀ-ÿ0-9]/.test(n) ? '👤 ' + n : n } : null; } // uma PESSOA (nem quando manda um modelo pelo botão); o eco do celular já traz o 📱 no nome

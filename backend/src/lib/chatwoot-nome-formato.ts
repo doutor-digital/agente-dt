@@ -101,3 +101,35 @@ export function numeroTemLastroNasFalas(n: number, falas: readonly FalaLida[]): 
   const alvo = String(n);
   return falas.filter((f) => f.role === 'user').some((f) => palavrasDe(f.digitado ?? f.content ?? '').includes(alvo));
 }
+
+/** Palavras que NÃO provam queixa nenhuma (comuns a qualquer relato de dor, de tempo, de intensidade, de saudação ou de pedido de consulta). */
+const PALAVRAS_VAZIAS_DA_QUEIXA: ReadonlySet<string> = new Set([
+  'dor', 'dores', 'doer', 'doendo', 'muito', 'muita', 'muitos', 'muitas', 'pouco', 'pouca', 'forte', 'fortes', 'tempo', 'para', 'pelo', 'pela', 'com', 'sem', 'desde', 'faz', 'ainda',
+  'anos', 'meses', 'semanas', 'dias', 'hoje', 'ontem', 'sinto', 'tenho', 'estou', 'esta', 'esse', 'essa', 'isso', 'mais', 'menos', 'quando', 'sempre', 'depois', 'antes', 'paciente', 'problema', 'queixa',
+  'como', 'nada', 'tudo', 'minha', 'meu', 'quase', 'fica', 'ficou', 'aqui', 'melhora', 'piora', 'direito', 'direita', 'esquerdo', 'esquerda',
+  // saudação, hora do dia e pedido de consulta: o paciente que só cumprimenta e quer agendar não disse queixa nenhuma
+  'noite', 'noites', 'tarde', 'tardes', 'manha', 'manhas', 'madrugada', 'dia', 'semana', 'mes', 'hora', 'horas', 'horario', 'horarios', 'agora', 'amanha',
+  'consulta', 'consultas', 'agendar', 'agendamento', 'marcar', 'quero', 'queria', 'gostaria', 'atendimento', 'clinica', 'doutor', 'doutora', 'obrigado', 'obrigada',
+]);
+/** Partes do corpo de 2 ou 3 letras («dor no pé», «dor na mão»): não passam do corte de 4 letras, então valem pela palavra INTEIRA — singular e plural são a mesma («pé» = «pés»). */
+const PARTES_CURTAS_DO_CORPO: ReadonlyMap<string, string> = new Map([['pe', 'pe'], ['pes', 'pe'], ['mao', 'mao'], ['maos', 'mao'], ['rim', 'rim'], ['rins', 'rim']]);
+
+/**
+ * LASTRO da queixa: a queixa é um RESUMO («dor lombar com ciática há 30 dias» de «Dor na lombar e no nervo ciático»), então não se exige o texto, só que ao menos UMA palavra
+ * significativa dela (sem acento, só letras, 4 ou mais, fora de `PALAVRAS_VAZIAS_DA_QUEIXA`) apareça numa fala do PACIENTE. Compara pelo radical (os 5 primeiros caracteres, ou a palavra
+ * inteira se uma das duas for menor) e SEM o «h» inicial («hérnia» casa com «ernia»: 18 de 168 menções de hérnia em 60 dias vieram assim): «ciática» casa com «ciático», «costas» com «costa».
+ * Não reconhece fala: só impede o modelo de gravar uma queixa que o paciente não escreveu (a cidade e a idade têm a mesma conferência acima).
+ */
+export function queixaTemLastroNasFalas(queixa: string, falas: readonly FalaLida[]): boolean {
+  const significativa = (p: string): boolean => (/^\p{L}{4,}$/u.test(p) && !PALAVRAS_VAZIAS_DA_QUEIXA.has(p)) || PARTES_CURTAS_DO_CORPO.has(p);
+  const forma = (p: string): string => PARTES_CURTAS_DO_CORPO.get(p) ?? p.replace(/^h/, '');
+  const mesmoRadical = (a: string, b: string): boolean => {
+    if (a.length < 4 || b.length < 4) return a === b;
+    const k = Math.min(5, a.length, b.length);
+    return a.slice(0, k) === b.slice(0, k);
+  };
+  const alvo = palavrasDe(queixa).filter(significativa).map(forma);
+  if (!alvo.length) return false;
+  const doPaciente = falas.filter((f) => f.role === 'user').flatMap((f) => palavrasDe(f.digitado ?? f.content ?? '')).filter(significativa).map(forma);
+  return alvo.some((a) => doPaciente.some((p) => mesmoRadical(a, p)));
+}

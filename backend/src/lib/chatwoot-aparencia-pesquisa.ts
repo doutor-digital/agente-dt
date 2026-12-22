@@ -43,6 +43,9 @@ ${P} [data-wap-pesq] button[data-a=sobe]{background-image:${svg("<path d='m18 15
 ${P} [data-wap-pesq] button[data-a=desce]{background-image:${svg("<path d='m6 9 6 6 6-6'/>", '#54656f')}}
 ${P} [data-wap-pesq]:not([data-tem]) :is(small,button[data-a=sobe],button[data-a=desce]){display:none!important}
 ${P} [data-wap-pesq] small{font:400 13px ${F};color:#667781;white-space:nowrap;padding:0 4px}
+${P} [data-wap-busca-esconde]{display:none!important}
+/* celular (22/12): as 4 abas da busca quebram em 2 linhas, sem rolar de lado; a faixa deslizante e os risquinhos saem, a aba ativa fica verde-clara */
+@media (max-width:767px){ ${P} [data-wap-busca-abas]{flex-wrap:wrap!important;height:auto!important;width:100%!important;gap:4px!important;padding:3px!important} ${P} [data-wap-busca-abas] > div{display:none!important} ${P} [data-wap-busca-abas] > button{flex:1 1 auto;justify-content:center;min-height:44px;transform:none!important} ${P} [data-wap-busca-abas] > button[class*="text-n-blue-11"]{background:#d9fdd3!important;color:#111b21!important;font-weight:600} }
 ${P} ::highlight(wap-achou){background-color:#ffe08a;color:#111b21}
 ${P} ::highlight(wap-atual){background-color:#f5a623;color:#111b21}
 `.trim();
@@ -79,9 +82,35 @@ export const LOGICA_PESQUISA_JS = String.raw`
     if (!(largLupa > 0) || !(dirConversa > esqLupa)) return '';
     return Math.round(dirConversa - esqLupa + folga) + 'px';
   }
+  // ── a PÁGINA de busca do Chatwoot (/search): textos em português correto. «8 days ago» -> «há 8 dias»; «Nenhum contatos foi encontrado para a consulta 'x'» -> «Nenhum contato encontrado para «x»» ──
+  var BUSCA_NENHUM = { contatos: 'Nenhum contato encontrado', contato: 'Nenhum contato encontrado', messagem: 'Nenhuma mensagem encontrada', mensagem: 'Nenhuma mensagem encontrada', mensagens: 'Nenhuma mensagem encontrada', conversas: 'Nenhuma conversa encontrada', conversa: 'Nenhuma conversa encontrada' };
+  function textoDaBusca(t){
+    var s = tira(t), m;
+    if ((m = s.match(/^Nenhum[a]? (\S+) foi encontrad[oa] para a consulta '(.*)'$/))) { var f = BUSCA_NENHUM[m[1].toLowerCase()]; return f ? f + ' para «' + m[2] + '»' : null; }
+    if (s === 'Messagem') return 'Mensagens';
+    return tempoRelativo(s);
+  }
+  // «há 8 dias», «há cerca de 1 mês», «há mais de 1 ano», «há quase 2 anos», «há menos de 1 minuto» (as formas do Chatwoot em inglês: «8 days ago», «about 1 month ago», «over 1 year ago», «almost 2 years ago», «less than a minute ago»).
+  // A frase pode vir no meio de um texto («atualizado about 1 month ago»): só ela é trocada, o resto fica. Texto comprido (mensagem de paciente) nunca é tocado.
+  var UNIDADE_PT = { second: ['segundo', 'segundos'], minute: ['minuto', 'minutos'], hour: ['hora', 'horas'], day: ['dia', 'dias'], week: ['semana', 'semanas'], month: ['mês', 'meses'], year: ['ano', 'anos'] };
+  var QUALIFICA_PT = { about: 'cerca de ', over: 'mais de ', almost: 'quase ', 'less than': 'menos de ' };
+  var TEMPO_EN = /\b(?:(about|over|almost|less than)\s+)?(a|an|\d+)\s+(second|minute|hour|day|week|month|year)s?\s+ago\b/gi;
+  function tempoRelativo(t){
+    if (String(t).length > 60) return null;
+    var s = String(t), r;
+    if (/^just now$/i.test(s)) return 'agora';
+    if (/^a few seconds ago$/i.test(s)) return 'há instantes';
+    if (/^yesterday$/i.test(s)) return 'ontem';
+    if (/^today$/i.test(s)) return 'hoje';
+    r = s.replace(TEMPO_EN, function(todo, q, n, u){
+      var num = /^an?$/i.test(n) ? 1 : Number(n), un = UNIDADE_PT[u.toLowerCase()];
+      return 'há ' + (q ? QUALIFICA_PT[q.toLowerCase()] : '') + num + ' ' + (num === 1 ? un[0] : un[1]);
+    });
+    return r === s ? null : r;
+  }
   function volta(i, n){ return n > 0 ? ((i % n) + n) % n : -1; }
   function rotuloAchado(i, n, tem){ return n > 0 ? (i + 1) + ' de ' + n : (tem ? 'nada' : ''); }
-  return { tira: tira, semAcento: semAcento, acharTrechos: acharTrechos, ondeCai: ondeCai, direitaBarra: direitaBarra, volta: volta, rotuloAchado: rotuloAchado };
+  return { textoDaBusca: textoDaBusca, tira: tira, semAcento: semAcento, acharTrechos: acharTrechos, ondeCai: ondeCai, direitaBarra: direitaBarra, volta: volta, rotuloAchado: rotuloAchado };
 `;
 
 /**
@@ -206,7 +235,37 @@ export const GLUE_PESQUISA_JS = String.raw`
     if (v) w.style.setProperty('--dd-wa-lupa-dir', v); else w.style.removeProperty('--dd-wa-lupa-dir');
     return true;
   }
+  // ── a página de busca (/search): troca o texto em inglês/errado e esconde a aba e a seção «Artigos» (a central de ajuda não serve para achar paciente). Só texto e atributo; o que mudou volta ao que era ao sair do modo ──
+  var psBuscaNos = [];
+  function psEhBusca(){ return /\/search(\/|$|\?)/.test(String(location.pathname)); }
+  function psBuscaTrocar(){
+    var raiz = document.querySelector('main') || document.body, w = document.createTreeWalker(raiz, NodeFilter.SHOW_TEXT, null), n, l = [], i;
+    while ((n = w.nextNode())) { if (n.parentElement && /^(SCRIPT|STYLE|NOSCRIPT)$/.test(n.parentElement.tagName)) continue; if (LP.tira(n.nodeValue)) l.push(n); }
+    for (i = 0; i < l.length; i++) {
+      var v = String(l[i].nodeValue), novo = LP.textoDaBusca(v); if (novo === null || LP.tira(v) === novo) continue;
+      if (l[i].__psDepois === undefined || l[i].__psDepois !== v) { l[i].__psAntes = v; if (psBuscaNos.indexOf(l[i]) < 0) psBuscaNos.push(l[i]); }
+      // função no replace: «$&» e afins no texto nunca viram padrão de troca
+      l[i].__psDepois = v.replace(LP.tira(v), function(){ return novo; }); l[i].nodeValue = l[i].__psDepois;
+    }
+    // a aba «Artigos» (a última da faixa) e a seção «Artigos» dos resultados
+    var abas = document.querySelectorAll('main button');
+    for (i = 0; i < abas.length; i++) {
+      if (LP.tira(abas[i].textContent) !== 'Artigos') continue;
+      var irmaos = [], k, f = abas[i].parentElement ? abas[i].parentElement.children : []; for (k = 0; k < f.length; k++) if (f[k].tagName === 'BUTTON') irmaos.push(f[k]);
+      if (irmaos[irmaos.length - 1] !== abas[i]) continue;
+      psFlag(abas[i], 'data-wap-busca-esconde', true); var ant = abas[i].previousElementSibling; if (ant && !LP.tira(ant.textContent)) psFlag(ant, 'data-wap-busca-esconde', true);
+    }
+    // a faixa das abas (ela é o pai do botão «Todos os resultados»): marca para o CSS do celular quebrar em 2 linhas
+    for (i = 0; i < abas.length; i++) if (LP.tira(abas[i].textContent) === 'Todos os resultados' && abas[i].parentElement) { psFlag(abas[i].parentElement, 'data-wap-busca-abas', true); break; }
+    var secoes = document.querySelectorAll('main section');
+    for (i = 0; i < secoes.length; i++) { var h = secoes[i].querySelector(':scope > div h3'); if (h && LP.tira(h.textContent) === 'Artigos') psFlag(secoes[i], 'data-wap-busca-esconde', true); }
+  }
+  function psBuscaDesfaz(){
+    for (var i = 0; i < psBuscaNos.length; i++) { var no = psBuscaNos[i]; if (no.__psAntes !== undefined && no.nodeValue === no.__psDepois) no.nodeValue = no.__psAntes; no.__psAntes = undefined; no.__psDepois = undefined; }
+    psBuscaNos = []; psTodos('[data-wap-busca-esconde],[data-wap-busca-abas]', function(e){ e.removeAttribute('data-wap-busca-esconde'); e.removeAttribute('data-wap-busca-abas'); });
+  }
   function limparPesquisa(){
+    try { psBuscaDesfaz(); } catch (e) {}
     psFechaPesquisa(false); psTodos('[data-wap-lupa],[data-wap-bt=pesq]', psTira);
     psTodos('.conversation-details-wrap', function(w){ if (w.style && w.style.removeProperty) w.style.removeProperty('--dd-wa-lupa-dir'); });
     pq.conv = null;
@@ -216,6 +275,7 @@ export const GLUE_PESQUISA_JS = String.raw`
     psAtivo = true;
     var mudou = false;
     try { psLupa(); } catch (e) {}
+    try { if (psEhBusca()) psBuscaTrocar(); else if (psBuscaNos.length) psBuscaDesfaz(); } catch (e) {}
     try { mudou = psBarra(); } catch (e) {}
     var id = psConvId(); if (id !== pq.conv) { pq.conv = id; try { psFechaPesquisa(false); } catch (e) {} }
     try { // pesquisa aberta e chegou mensagem (ou a transcrição entrou no balão): refaz a busca sem esperar a próxima tecla

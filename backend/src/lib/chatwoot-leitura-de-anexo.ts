@@ -15,6 +15,7 @@ import type { Unit } from '@prisma/client';
 import { logger } from './logger.js';
 import { neutralizarMarcasDoSistema } from './comprovante-pix.js';
 import { anexosDaMensagem } from './crm-avisos-conteudo/regras.js';
+import { comecaComEnderecoDeAnuncio } from './chatwoot-endereco-de-anuncio.js';
 import { describeImage } from '../services/vision.service.js';
 import type { PortasDaIa } from './chatwoot-ia.js';
 
@@ -45,8 +46,34 @@ export interface LeituraDeAnexo {
 /** As leituras das notas de uma conversa: `idDaMensagem:posição` → leitura. */
 export type LeiturasDaConversa = ReadonlyMap<string, LeituraDeAnexo>;
 
-/** Os endereços dos anexos que a visão sabe ler (foto e PDF) de uma mensagem do Chatwoot, no máximo `MAX_ANEXOS_LIDOS`. */
+/**
+ * A mensagem é o CLIQUE NO ANÚNCIO? (21/12/2026) A 1ª mensagem de quem veio de um anúncio traz a foto-miniatura dele e o texto do anúncio, que termina no endereço (fb.me). A visão lia a miniatura
+ * («Não é possível extrair informações relevantes da imagem»): custo à toa, e uma nota que a equipe tinha de ignorar.
+ *
+ * Errar para o lado de NÃO ser anúncio custa só uma leitura; errar para o outro lado faz a foto do paciente sumir em silêncio (nem a marca «não foi possível ler» chega à Sofia). Por isso a regra pede o
+ * FORMATO do clique, não só o endereço no texto. Formato real (msgs 64324 e 57760, conta 1): `…\n\n\n**título**\ncorpo\nhttps://fb.me/…`. Todas valem ao mesmo tempo:
+ *  - mensagem DO PACIENTE (a da equipe nunca é clique);
+ *  - UM anexo só, e ele é IMAGEM (PDF, documento e 2 ou mais anexos são do paciente: seguem lidos);
+ *  - a ÚLTIMA linha é o endereço, sozinha (https, fb.me ou facebook.com): link no meio do texto ou com palavras na mesma linha não vale;
+ *  - antes dele há o título do anúncio em negrito (`**título**`).
+ * O endereço é o MESMO da tela (`chatwoot-endereco-de-anuncio.ts`, usado também por `linkDoAnuncio` em chatwoot-aparencia-notas.ts). A tela só olha o link de uma nota «Veio do anúncio» já criada; o
+ * servidor olha a mensagem inteira, por isso exige também o formato acima.
+ */
+export function ehMiniaturaDeAnuncio(mensagem: any): boolean {
+  const tipo = mensagem?.message_type;
+  if (tipo !== undefined && tipo !== null && tipo !== 0 && tipo !== 'incoming') return false; // a mensagem da equipe nunca é clique de anúncio
+  const anexos: any[] = Array.isArray(mensagem?.attachments) ? mensagem.attachments : [];
+  if (anexos.length !== 1 || anexos[0]?.file_type !== 'image') return false;
+  if (typeof mensagem?.content !== 'string') return false;
+  const linhas = mensagem.content.trimEnd().split(/\r?\n/);
+  const ultima = (linhas[linhas.length - 1] ?? '').trim();
+  if (!/^\S+$/.test(ultima) || !comecaComEnderecoDeAnuncio(ultima)) return false;
+  return linhas.slice(0, -1).some((l: string) => /^\s*\*\*[^*\n]+\*\*\s*$/.test(l));
+}
+
+/** Os endereços dos anexos que a visão sabe ler (foto e PDF) de uma mensagem do Chatwoot, no máximo `MAX_ANEXOS_LIDOS`. A miniatura do anúncio não entra: não se gasta visão nela. */
 export function urlsParaLer(mensagem: any): string[] {
+  if (ehMiniaturaDeAnuncio(mensagem)) return [];
   return anexosDaMensagem(mensagem)
     .slice(0, MAX_ANEXOS_LIDOS)
     .map((a) => a.url);
@@ -142,6 +169,8 @@ export function soODigitado<T extends { role: string; content: string; digitado?
  * de quando a unidade estava desligada…) continua sem marca — a Sofia não é mandada a falar de uma imagem de semanas atrás — e a fala cai no `[anexo]` de sempre.
  */
 export function falaDosAnexos(mensagem: any, leituras: LeiturasDaConversa, doTurno = true): string {
+  // só a miniatura CONFIRMADA pela regra estrita (`ehMiniaturaDeAnuncio`) não é lida de propósito: não é anexo «não lido» para a Sofia dizer que não viu; qualquer outro anexo sem leitura segue com a marca
+  if (ehMiniaturaDeAnuncio(mensagem)) return '';
   const lista = anexosDaMensagem(mensagem);
   if (!lista.length) return '';
   const id = Number(mensagem?.id);
