@@ -40,9 +40,10 @@ const MODEL_PRICES: Record<string, ModelPrice> = {
   'claude-sonnet-5': { inputPer1M: 2, outputPer1M: 10 },
   'claude-sonnet-4-6': { inputPer1M: 3, outputPer1M: 15 },
   'claude-haiku-4-5': { inputPer1M: 1, outputPer1M: 5 },
-  // Família 5.5. Opus 5.5: leitura de cache a US$ 0,20/MTok = 0,05× a entrada (nos outros é 0,1×).
+  // Família 5.5. Leitura de cache a 0,05× a entrada (nos outros é 0,1×): Opus 5.5 a US$ 0,20/MTok e Sonnet 5.5 a US$ 0,10/MTok
+  // (o Sonnet 5 lê a US$ 0,20 — por isso o 5.5 NÃO herda o 0,1× do padrão). Preço de entrada, saída e gravação do Sonnet 5.5 = o do Sonnet 5.
   // Haiku 5.5: acima de 100 mil tokens de prompt a chamada inteira passa a US$ 0,50/2,50.
-  'claude-sonnet-5-5': { inputPer1M: 2, outputPer1M: 10 },
+  'claude-sonnet-5-5': { inputPer1M: 2, outputPer1M: 10, cacheReadMult: 0.05 },
   'claude-opus-5-5': { inputPer1M: 4, outputPer1M: 20, cacheReadMult: 0.05 },
   'claude-haiku-5-5': {
     inputPer1M: 0.1,
