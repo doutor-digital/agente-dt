@@ -59,6 +59,8 @@ for (const [nome, unit] of [['Salto', SALTO], ['Araguaína', ARAGUAINA]] as cons
     assert.equal(blocos[0]!.text + blocos[1]!.text, p.cacheable, 'byte a byte o mesmo texto do bloco único de antes');
     // o que vai em cada bloco
     assert.doesNotMatch(blocos[0]!.text, /^<(calendario|onde_fica|aprendizados)>$/m, 'o base não abre nenhum dos 3 blocos que mudam por unidade/dia');
+    assert.doesNotMatch(blocos[0]!.text, /Hoje é (segunda|terça|quarta|quinta|sexta|sábado|domingo)/, 'a data de hoje não pode estar no base (senão a virada do dia o regrava)');
+    assert.match(blocos[1]!.text, /Hoje é (segunda|terça|quarta|quinta|sexta|sábado|domingo)/);
     assert.match(blocos[1]!.text, /^\n\n<calendario>/);
     assert.match(blocos[1]!.text, /^<onde_fica>$/m);
     assert.match(blocos[1]!.text, /^<aprendizados>$/m);
