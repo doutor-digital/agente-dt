@@ -13,6 +13,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { Auditar } from '../franquia-mcp/ferramentas.js';
 import { ErroDeEntrada, validarData } from '../franquia-mcp/travas.js';
+import { idCobrancaValido, idClienteValido } from './asaas-ids.js';
 import { mascararDoc } from './asaas-limites.js';
 import { paginar, resolverContasAsaas, type ContaAsaas, type ContextoAsaas } from './asaas.js';
 import { executar } from './ferramenta.js';
@@ -279,8 +280,8 @@ export async function asaasNotas(
   if (a.fim) validarData(a.fim, 'fim');
   if (a.inicio && a.fim && a.fim < a.inicio) throw new ErroDeEntrada('fim antes do início');
   if (a.status && !(STATUS_DO_FILTRO as readonly string[]).includes(a.status)) throw new ErroDeEntrada(`status "${a.status}" não existe: use ${STATUS_DO_FILTRO.join(', ')}`);
-  if (a.cobrancaId && !/^pay_[A-Za-z0-9]{6,40}$/.test(a.cobrancaId.trim())) throw new ErroDeEntrada('cobrancaId inválido (esperado algo como pay_080225913252)');
-  if (a.clienteId && !/^cus_[A-Za-z0-9]{6,40}$/.test(a.clienteId.trim())) throw new ErroDeEntrada('clienteId inválido (esperado algo como cus_000005401844)');
+  if (a.cobrancaId && !idCobrancaValido(a.cobrancaId.trim())) throw new ErroDeEntrada('cobrancaId inválido (esperado algo como pay_080225913252)');
+  if (a.clienteId && !idClienteValido(a.clienteId.trim())) throw new ErroDeEntrada('clienteId inválido (esperado algo como cus_000005401844)');
   const q = {
     ...(a.inicio ? { 'effectiveDate[Ge]': a.inicio } : {}),
     ...(a.fim ? { 'effectiveDate[Le]': a.fim } : {}),
