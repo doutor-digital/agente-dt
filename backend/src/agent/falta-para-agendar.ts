@@ -194,13 +194,14 @@ export function renderFaltaParaAgendar(
     semPedirNome?: boolean;
     /** Chave `sem-pergunta-de-alerta` (conversa-direta.ts): a lista não manda perguntar força/xixi/intestino. */
     semPerguntaDeAlerta?: boolean;
-    /** Chave `nome-na-hora-de-marcar` (ou `preco-depois-da-dor` com agenda): o nome sai da lista e é pedido junto da escolha do horário. */
+    /** Chave `nome-na-hora-de-marcar`: o nome sai da lista e é pedido junto da escolha do horário. */
     nomeNaHoraDeMarcar?: boolean;
     /** Chave `conduzir-direto`: a queixa basta — "há quanto tempo" sai da lista. */
     conduzirDireto?: boolean;
     /**
      * Chave `preco-depois-da-dor` (<valor_e_horario>, conversa-direta.ts): depois da dor vai o valor + 2 horários, sem «há quanto tempo»; a cidade continua na lista, mas
-     * NÃO bloqueia a oferta (decisão da coordenação, 22/12): vai perguntada na MESMA mensagem dos horários.
+     * NÃO bloqueia a oferta (decisão da coordenação, 22/12): vai perguntada na MESMA mensagem dos horários. COM agenda, o nome também sai da lista e é pedido depois do
+     * horário escolhido (como em `nome-na-hora-de-marcar`, sem ligar essa chave); o horário a oferecer são DOIS.
      */
     valorEHorario?: boolean;
     /** A unidade não consulta horário neste canal (agenda desligada): a cidade não tem horário para acompanhar. */

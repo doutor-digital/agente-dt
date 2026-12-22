@@ -348,6 +348,7 @@ test('<valor_e_horario>: fala vaga de sinal de alerta — a pergunta de UM sinal
   const semPergunta = renderValorEHorario({ ...CONVERSA_PADRAO, valorEHorario: true, semPerguntaDeAlerta: true });
   assert.doesNotMatch(semPergunta, /vem ANTES do valor/);
   assert.match(semPergunta, /esta unidade não pergunta sinal/);
+  assert.match(com, /menos na 2ª pergunta do preço ou no «só quero o valor», em que o valor vai primeiro/);
   assert.match(renderValorEHorario({ ...CONVERSA_PADRAO, valorEHorario: true, semAgenda: true }), /vem ANTES do valor/);
 });
 
@@ -358,6 +359,12 @@ test('<valor_e_horario> × tabela de estados: com agenda o nome sai do «chegou 
   assert.match(com, /chegou agora {17}→ {2}acolher e perguntar o que ele está sentindo \(o nome, só depois do horário\)/);
   assert.match(com, /disse o que sente {12}→ {2}investigar/);
   assert.match(com, /valor da consulta \+ 2 horários reais/);
+  // o funil «impacto → objetivo → construir valor → valor construído» sai da tabela (a regra já entregou o valor); sem a chave ele continua
+  for (const linha of [/contou o impacto/, /objetivo claro/, /valor construído/]) {
+    assert.doesNotMatch(com, linha);
+    assert.doesNotMatch(so({ valorEHorario: true, semAgenda: true }), linha);
+    assert.match(so({}), linha);
+  }
   const semAgenda = so({ valorEHorario: true, semAgenda: true });
   assert.match(semAgenda, /acolher e pedir o nome\. Só isso\./);
   assert.match(semAgenda, /disse o nome {17}→ {2}investigar/);
@@ -378,6 +385,7 @@ test('<valor_e_horario>: «A SEQUÊNCIA QUE CONVERTE… só então preço» e «
       assert.ok(com.includes(para));
     }
     assert.doesNotMatch(com, /só então preço e logística/);
+    assert.doesNotMatch(com, /o que essa dor\s+já te impediu de fazer/, 'o exemplo da objeção ainda manda a pergunta de impacto');
     assert.doesNotMatch(com, /Não pule etapas/);
     assert.match(com, /nome completo só DEPOIS que ele escolher o horário/);
     const gemea = composeSystemPrompt({ unit: unidade('acailandia-resgate', { spineEnabled: false } as Partial<Unit>) });

@@ -352,16 +352,17 @@ export function regrasDoContexto(c: ContextoDoFollowUp): string {
 
 /**
  * «boa/ótima noite» em qualquer lugar do texto: de manhã é erro (Rio Verde 08:03, «Te desejo uma ótima noite»). «bom dia» / «um ótimo dia» à tarde são despedida normal e não entram.
- * «Uma boa noite de sono» NÃO é o período do dia (é dormir bem: «a dor tem te deixado ter uma boa noite de sono?» serve de manhã), então não entra.
+ * «Boa noite DE SONO» como assunto («a dor tem te deixado ter uma boa noite de sono?») NÃO é o período do dia e serve de manhã; como DESEJO («tenha uma boa noite de sono») continua erro.
  */
 const NOITE_DITA = /(?<!\p{L})(?:boa|[óo]tima|excelente|linda|aben[cç]oada)\s+noite(?!\p{L})(?!\s+de\s+sono(?!\p{L}))/iu;
+const DESEJO_DE_NOITE_DE_SONO = /(?<!\p{L})(?:tenha|desejo|deseje|desejar|desejando)\s+(?:um[a]?\s+)?(?:boa|[óo]tima|excelente|linda|aben[cç]oada)\s+noite\s+de\s+sono(?!\p{L})/iu;
 
 /** O texto pronto da régua escorregou no contexto? Devolve o motivo (para a nova tentativa) ou null. */
 export function deslizeDoFollowUp(texto: string, c: ContextoDoFollowUp, agoraLocal: string): 'periodo-errado' | 'turno-de-novo' | null {
   const t = (texto ?? '').trim();
   // A saudação pelo MESMO detector da revisora de saída («Oi, Maria! Bom dia!», «Olá! Boa noite!», «Bom dia, tudo bem?»); despedida/desejo («tenha um bom dia») ele já descarta.
   if (acharCumprimentoForaDeHora(t, c)) return 'periodo-errado';
-  if (c.hora >= 4 && c.hora < 12 && NOITE_DITA.test(t)) return 'periodo-errado';
+  if (c.hora >= 4 && c.hora < 12 && (NOITE_DITA.test(t) || DESEJO_DE_NOITE_DE_SONO.test(t))) return 'periodo-errado';
   if ((c.jaOfereceuHorarios || c.pedidoDeAudioPendente) && perguntaTurnoSemHorario(texto, agoraLocal)) return 'turno-de-novo';
   return null;
 }

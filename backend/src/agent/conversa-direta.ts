@@ -74,7 +74,7 @@ export function jeitoDaConversa(
 function linhaDoSinalDeAlerta(j: JeitoDaConversa): string {
   return j.semPerguntaDeAlerta
     ? '- Sinal de alerta clínico continua com a regra <sinal_de_alerta>; fala vaga ("dormência", "formigamento"): acolha em UMA frase e siga (esta unidade não pergunta sinal). Plano de saúde continua com a regra da unidade.'
-    : '- Sinal de alerta clínico continua com a regra <sinal_de_alerta>; se a fala for vaga ("dormência", "formigamento") e você ainda não perguntou, a pergunta de UM sinal (uma coisa por vez, ver <falta_para_agendar>) vem ANTES do valor. Plano de saúde continua com a regra da unidade.';
+    : '- Sinal de alerta clínico continua com a regra <sinal_de_alerta>; se a fala for vaga ("dormência", "formigamento") e você ainda não perguntou, a pergunta de UM sinal (uma coisa por vez, ver <falta_para_agendar>) vem ANTES do valor — menos na 2ª pergunta do preço ou no «só quero o valor», em que o valor vai primeiro e a pergunta do sinal depois dele. Plano de saúde continua com a regra da unidade.';
 }
 
 /**

@@ -16,5 +16,8 @@ test('«boa noite de sono» de manhã não é deslize de período; «ótima noit
   assert.equal(deslizeDoFollowUp('Quer voltar a ter uma ótima noite de sono? Posso ver um horário.', c, agora), null);
   assert.equal(deslizeDoFollowUp('Qualquer coisa me chama. Te desejo uma ótima noite!', c, agora), 'periodo-errado');
   assert.equal(deslizeDoFollowUp('Fique bem e tenha uma boa noite.', c, agora), 'periodo-errado');
+  // como DESEJO de despedida, «noite de sono» é o mesmo erro de período
+  assert.equal(deslizeDoFollowUp('Qualquer coisa me chama. Tenha uma boa noite de sono!', c, agora), 'periodo-errado');
+  assert.equal(deslizeDoFollowUp('Te desejo uma ótima noite de sono.', c, agora), 'periodo-errado');
   assert.equal(deslizeDoFollowUp('Tenha uma boa noite de sono hoje. Boa noite!', c, agora), 'periodo-errado', 'o «Boa noite!» solto continua pegando');
 });

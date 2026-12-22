@@ -1324,6 +1324,12 @@ const TABELA_DO_INICIO_DA_REDE = `  chegou agora                 →  acolher e 
                                   concretas (nunca "manhã ou tarde?")
 `;
 
+/** <valor_e_horario>: depois de «contou a queixa» a regra já entregou o valor (+ horários): as linhas «impacto → objetivo → construir valor → valor construído» são o funil que ela dispensa. */
+function semOFunilDepoisDaQueixa(tabela: string): string {
+  const corte = tabela.indexOf('  contou o impacto');
+  return corte < 0 ? tabela : tabela.slice(0, corte);
+}
+
 export function tabelaDeEstadosDoInicio(jeito: JeitoDaConversa): string {
   // <valor_e_horario> com agenda: o valor + 2 horários vêm antes do nome, que só se pede depois do horário escolhido (mesma conta de falta-para-agendar.ts)
   const nomeDepoisDoHorario = jeito.nomeNaHoraDeMarcar || (jeito.valorEHorario && !jeito.conduzirDireto && !jeito.semAgenda);
@@ -1335,11 +1341,13 @@ export function tabelaDeEstadosDoInicio(jeito: JeitoDaConversa): string {
   if (!jeito.conduzirDireto) {
     // <valor_e_horario> (sênior 21/12): a tabela não pode mandar «aprofundar o IMPACTO» na unidade em que a dor leva direto ao valor + 2 horários
     const tabela = jeito.valorEHorario
-      ? TABELA_DO_INICIO_DA_REDE.replace(
-          'contou a queixa              →  aprofundar o IMPACTO (ver abaixo)',
-          jeito.semAgenda
-            ? 'contou a queixa              →  valor da consulta, sem horário (ver valor_e_horario)'
-            : 'contou a queixa              →  valor da consulta + 2 horários reais (ver valor_e_horario)',
+      ? semOFunilDepoisDaQueixa(
+          TABELA_DO_INICIO_DA_REDE.replace(
+            'contou a queixa              →  aprofundar o IMPACTO (ver abaixo)',
+            jeito.semAgenda
+              ? 'contou a queixa              →  valor da consulta, sem horário (ver valor_e_horario)'
+              : 'contou a queixa              →  valor da consulta + 2 horários reais (ver valor_e_horario)',
+          ),
         )
       : TABELA_DO_INICIO_DA_REDE;
     if (!nomeDepoisDoHorario) return tabela;
@@ -1372,6 +1380,8 @@ const SEQUENCIA_DA_REDE = `A SEQUÊNCIA QUE CONVERTE — nesta ordem, sempre:
 Preço apresentado antes do objetivo é custo. Depois do objetivo, é investimento
 no que a pessoa acabou de dizer que quer. A ordem é o que muda a percepção, não
 o número.`;
+const OBJECAO_DE_PRECO_DA_REDE = `  Certo:   "Entendo, é dinheiro mesmo. Deixa eu te perguntar: o que essa dor
+            já te impediu de fazer nesse tempo todo?"`;
 const NAO_PULE_ETAPAS_DA_REDE = `Não pule etapas para acelerar. Cada uma existe porque a seguinte não funciona
 sem ela — e pular é o que faz a conversa travar em "vou pensar".`;
 
@@ -1382,8 +1392,7 @@ sem ela — e pular é o que faz a conversa travar em "vou pensar".`;
  */
 export const TROCAS_DO_CONDUZIR_DIRETO: ReadonlyArray<readonly [string, string]> = [
   [
-    `  Certo:   "Entendo, é dinheiro mesmo. Deixa eu te perguntar: o que essa dor
-            já te impediu de fazer nesse tempo todo?"`,
+    OBJECAO_DE_PRECO_DA_REDE,
     `  Certo:   "Entendo, é dinheiro mesmo. A consulta é onde se descobre a causa, em
             vez de seguir tratando o sintoma. Quer que eu veja um horário pra você?"`,
   ],
@@ -1429,6 +1438,15 @@ export function conduzirDiretoNoRoteiro(texto: string): string {
  */
 export function trocasDoValorEHorario(semAgenda: boolean): ReadonlyArray<readonly [string, string]> {
   return [
+    [
+      // «tá caro» depois da dor: a regra proíbe pergunta de impacto; o exemplo da rede fazia exatamente essa
+      OBJECAO_DE_PRECO_DA_REDE,
+      semAgenda
+        ? `  Certo:   "Entendo, é dinheiro mesmo. A consulta é onde se descobre a causa, em
+            vez de seguir tratando o sintoma. Posso te explicar o que acontece nela?"`
+        : `  Certo:   "Entendo, é dinheiro mesmo. A consulta é onde se descobre a causa, em
+            vez de seguir tratando o sintoma. Quer que eu veja um horário pra você?"`,
+    ],
     [
       SEQUENCIA_DA_REDE,
       semAgenda
