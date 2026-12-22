@@ -108,6 +108,9 @@ export const FATOS_VAZIOS: Fatos = {
 /** O texto automático do anúncio («Olá! Tenho interesse e queria mais informações…»): quem só mandou isso não disse nada sobre si. */
 const TEXTO_DO_ANUNCIO = /(tenho interesse|queria (mais )?informa|gostaria de (mais )?informa|estava navegando|vim pelo)/i;
 const MIN_CHARS_SUBSTANTIVA = 8;
+/** a frase fixa do anúncio (já normalizada) e quanto precisa SOBRAR dela para a fala contar */
+const FRASE_DO_ANUNCIO = /\b(tenho interesse|e )?(queria|gostaria de) (mais )?informacoes?|estava navegando e gostaria de mais informacoes sobre tratamento|vim pelo (anuncio|site|instagram|facebook)|tenho interesse/g;
+const MIN_SOBRA_DO_ANUNCIO = 12;
 
 export interface ResumoDaConversa {
   falasDoPaciente: number;
@@ -151,7 +154,8 @@ export function ehSubstantiva(texto: string): boolean {
   if (/\[(imagem|arquivo|[a-z_]{3,20})\]/i.test(t)) return true;
   if (normalizarTexto(t).length < MIN_CHARS_SUBSTANTIVA) return false;
   if (ehRespostaDeCortesia(t)) return false;
-  if (TEXTO_DO_ANUNCIO.test(t) && normalizarTexto(t).length < 90) return false;
+  // o texto do anúncio só é descartado se, tirada a frase dele, não sobra nada que o paciente tenha dito («Oi, queria informações sobre dor lombar, moro em Salto» é fala)
+  if (TEXTO_DO_ANUNCIO.test(t) && normalizarTexto(t).replace(FRASE_DO_ANUNCIO, ' ').replace(/\b(ola|oi|bom dia|boa tarde|boa noite|por favor|favor|obrigado|obrigada)\b/g, ' ').trim().length < MIN_SOBRA_DO_ANUNCIO) return false;
   return true;
 }
 
@@ -444,6 +448,8 @@ function decidirEtapa(e: EntradaDoPlano, temp: ResultadoDaTemperatura, pulos: Pu
   }
   if (!ANTES_DO_AGENDAMENTO.has(cartao.etapa)) return null;
 
+  // a conversa diz que marcou e a franquia CONFIRMA a consulta: o cartão é do CRM (o `franquia-move` leva a AGENDADO); nada a fechar nem a esperar aqui
+  if (fatos.marcou === 'sim' && cartao.consultaNaFranquia === true) return nao('a franquia tem a consulta marcada: o cartão é do CRM, não mexo na etapa');
   // 7. a conversa diz que marcou e a franquia não tem a consulta → CONFERIR NA FRANQUIA
   if (fatos.marcou === 'sim' && cartao.etapa !== 'ESPERA') {
     if (cartao.consultaNaFranquia === null) return nao('a conversa diz que marcou, mas não consegui conferir a agenda da franquia agora');

@@ -464,3 +464,19 @@ test('as regras de dinheiro, plano e os nomes dos motivos vêm da config: «nada
   assert.equal(etapa(organizar(volta, bv, {}, { ...SALTO, regraDinheiro: { voltando: 'nada', encerrou: 'perdido' } })), undefined);
   assert.equal(etapa(organizar(volta, bv, {}, { ...SALTO, motivosDaEspera: { vaiDecidir: 'Vai decidir', financeiro: 'Sem dinheiro agora' } }))?.motivoDaEspera, 'Sem dinheiro agora');
 });
+
+test('fala curta COM conteúdo que contém a frase do anúncio é fala («queria informações sobre dor lombar, moro em Salto»); o anúncio puro continua não sendo', () => {
+  const texto = 'Oi, queria informações sobre dor lombar com formigamento, moro em Salto';
+  assert.equal(resumirConversa([fala('PACIENTE', texto, hora(3))]).falasSubstantivas, 1);
+  assert.equal(resumirConversa([fala('PACIENTE', AD, hora(3))]).falasSubstantivas, 0);
+  assert.equal(resumirConversa([fala('PACIENTE', 'Olá! Tenho interesse e queria mais informações, por favor. Bom dia', hora(3))]).falasSubstantivas, 0);
+  assert.equal(resumirConversa([fala('PACIENTE', 'Olá, estava navegando e gostaria de mais informações sobre tratamento', hora(3))]).falasSubstantivas, 0);
+});
+
+test('a conversa diz que marcou e a franquia CONFIRMA a consulta: nem EM ESPERA nem PERDIDO (o cartão é do CRM)', () => {
+  const t = 'Ficou agendado para quinta, 24/12, às 15h.';
+  const falas = [fala('PACIENTE', AD, hora(100)), fala('SOFIA', 'Bom dia!', hora(100) + 60), fala('PACIENTE', 'Pode ser quinta 15h por favor', hora(99)), fala('SOFIA', t, hora(99) + 60)];
+  const p = organizar(falas, { marcou: 'sim', trecho_marcou: t }, { consultaNaFranquia: true, qualificacao: 'Morno' });
+  assert.equal(etapa(p), undefined);
+  assert.ok(p.pulos.some((x) => /franquia tem a consulta marcada/.test(x.porque)));
+});

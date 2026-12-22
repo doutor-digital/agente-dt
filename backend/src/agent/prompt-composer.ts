@@ -763,6 +763,8 @@ const PIPELINE_INTENT_CONFIG_KEYS = new Set([
   // etapa de PASSAGEM da automação nao-paciente-manual (Petrópolis, 17/11/2026) — sem isto a Sofia lia
   // "Cliente nao_paciente_reentrada_status_id → mover_etapa(111915771)" e podia mover o cartão para lá
   'nao_paciente_reentrada_status_id',
+  // parâmetros (objeto) da organização do cartão pela IA de Salto e Tatuí (22/12/2026) — sem isto virava "mover para a etapa [object Object]" no prompt
+  'organizacao_ia',
 ]);
 
 function renderPipelineIntents(unit: Unit): string {
