@@ -83,6 +83,7 @@ import { startJoaoofWorker, stopJoaoofWorker } from './joaoof/worker.js';
 import { startDisparoWorker, stopDisparoWorker } from './lib/disparo-worker.js';
 import { startFaxinaDoMesWorker, stopFaxinaDoMesWorker } from './lib/faxina-do-mes-worker.js';
 import { startPreencheCamposWorker, stopPreencheCamposWorker } from './lib/preenche-campos-worker.js';
+import { startOrganizacaoIaWorker, stopOrganizacaoIaWorker } from './lib/organizacao-ia-worker.js';
 import { startBlingRenovacaoWorker, stopBlingRenovacaoWorker } from './lib/bling-renovacao-worker.js';
 import { startFranquiaSyncWorker, stopFranquiaSyncWorker } from './lib/franquia-sync-worker.js';
 import { startFranquiaCalendarioWorker, stopFranquiaCalendarioWorker } from './lib/franquia-calendario-worker.js';
@@ -393,6 +394,7 @@ async function main(): Promise<void> {
       startDisparoWorker();
       startFaxinaDoMesWorker();
       startPreencheCamposWorker();
+      startOrganizacaoIaWorker(); // IA organiza o cartão de Salto e Tatuí: nasce DESLIGADA (chave por unidade); seco 1 dia antes de ligar
       startBlingRenovacaoWorker();
       startChatwootReguaWorker();
       startRevisaoDiariaWorker(); // sinais de erro + revisão das 7h: nasce desligada (CHATWOOT_SINAIS_SLUGS), só Parauapebas, só lê
@@ -450,6 +452,7 @@ async function main(): Promise<void> {
       stopDisparoWorker();
       stopFaxinaDoMesWorker();
       stopPreencheCamposWorker();
+      stopOrganizacaoIaWorker();
       stopBlingRenovacaoWorker();
       stopChatwootReguaWorker();
       stopRevisaoDiariaWorker();

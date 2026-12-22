@@ -377,6 +377,7 @@ model Unit {
   pausasDaEquipe    PausaDaEquipe[]
   calendario        UnitCalendario?
   simulacoes        AutomacaoSimulacao[]
+  organizacaoIa     OrganizacaoIaRegistro[]
   valoresDaConsulta ValorConsultaGravado[]
   spineLeadLinks    SpineLeadLink[]
   changeLog         UnitChangeLog[]
@@ -2156,6 +2157,45 @@ model WidgetPasso {
 
 /// O que uma automação em "Só no papel" (seco) FARIA — uma linha por cartão e alvo (campo ou etapa), para
 /// conferir na tela de Automações antes de ligar. A mesma decisão repetida em outra varredura só atualiza `ultimaEm`.
+/// Organização do cartão pela IA (Salto e Tatuí, 22/12/2026): um registro por leitura de conversa (modo seco E ligado).
+/// É o diário da automação: o que a IA entendeu, o que faria/fez (antes → depois, com a frase do paciente), o que pulou e o porquê,
+/// e a marca da última mensagem lida (idempotência: conversa sem mensagem nova não é relida). Só cresce (INSERT).
+model OrganizacaoIaRegistro {
+  id            String    @id @default(cuid())
+  unitId        String    @map("unit_id")
+  kommoLeadId   Int       @map("kommo_lead_id")
+  /// seco | ligado
+  modo          String
+  /// durante | final
+  rodada        String
+  criadoEm      DateTime  @default(now()) @map("criado_em")
+  /// id da última mensagem lida e a hora dela
+  ultimaMsgId   String?   @map("ultima_msg_id")
+  ultimaMsgEm   DateTime? @map("ultima_msg_em")
+  etapaAntes    String?   @map("etapa_antes")
+  etapaDepois   String?   @map("etapa_depois")
+  /// sem_mudanca | planejou | aplicou | aplicou_parte | pulou | erro
+  resultado     String
+  motivoPulo    String?   @map("motivo_pulo")
+  /// os fatos que a IA extraiu, já conferidos contra as falas
+  fatos         Json?
+  /// o que a regra decidiu: mudanças (campo/etapa, antes, depois, porque, trecho), pulos e a temperatura
+  plano         Json?
+  /// o que foi de fato gravado no Kommo (vazio em seco), com o que falhou
+  aplicado      Json?
+  modelo        String?
+  tokensEntrada Int?      @map("tokens_entrada")
+  tokensSaida   Int?      @map("tokens_saida")
+  custoUsd      Decimal?  @map("custo_usd") @db.Decimal(10, 6)
+  duracaoMs     Int?      @map("duracao_ms")
+
+  unit Unit @relation(fields: [unitId], references: [id], onDelete: Cascade)
+
+  @@index([unitId, kommoLeadId, criadoEm(sort: Desc)], map: "organizacao_ia_registros_lead_idx")
+  @@index([unitId, criadoEm(sort: Desc)], map: "organizacao_ia_registros_unidade_idx")
+  @@map("organizacao_ia_registros")
+}
+
 model AutomacaoSimulacao {
   id          String   @id @default(cuid())
   unitId      String   @map("unit_id")

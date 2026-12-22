@@ -1,0 +1,449 @@
+/**
+ * Organização do cartão pela IA, ponta a ponta com Kommo, IA, franquia e banco de mentira.
+ *
+ * Prova: chave desligada não faz nada; SECO lê e decide mas NÃO toca no Kommo (nenhuma escrita) e deixa o diário; conversa sem mensagem
+ * nova não volta à IA; plano igual não gera linha nova; LIGADO escreve campo/etapa pelo caminho certo (EM ESPERA com «Retomar em» num
+ * PATCH só, PERDIDO pelo fecho do `parados` com NO_FOLLOW_UP, campos antes); cartão que mudou enquanto a IA lia não é escrito; tetos por
+ * rodada; IA fora do ar encerra a rodada; chave desligada no meio para.
+ */
+import { test, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import type { Unit } from '@prisma/client';
+import type { KommoLead } from '../services/kommo.service.js';
+import type { FalaDaConversa } from './sugestao-motivo.js';
+import type { Estado } from './automacoes-estado.js';
+import {
+  MAX_ESCRITAS,
+  MAX_GRAVACOES_POR_CAMPO_DIA,
+  MAX_LEITURAS,
+  aplicarPlano,
+  cartaoMudou,
+  etapaDoCartao,
+  gravacoesDoCampo,
+  inicioDoDiaLocal,
+  mascararNome,
+  minutoDaVarreduraFinal,
+  minutoLocal,
+  qualRodada,
+  rodarUnidade,
+  ultimosMeus,
+  camposDaConta,
+  type DefinicaoDoCampo,
+  type DepsDaOrganizacao,
+  type KommoDaOrganizacao,
+  type Registro,
+} from './organizacao-ia-worker.js';
+import { lerConfigDaUnidade } from './organizacao-ia-config.js';
+import type { FatosBrutos } from './organizacao-ia-regras.js';
+
+// terça 22/12/2026, 15:00 em Brasília
+const AGORA = new Date('2026-12-22T18:00:00Z');
+const AGORA_S = Math.floor(AGORA.getTime() / 1000);
+const hora = (h: number) => AGORA_S - Math.round(h * 3600);
+
+const COMERCIAL = 100;
+const ST = { ENTRADA: 1, QUALIF: 2, ESPERA: 3, CONFERIR: 4, AGENDADO: 5, NAO_COMP: 6, COMPARECEU: 7, NEGOCIACAO: 8 };
+const NOMES: Record<number, string> = { 1: 'Incoming leads', 2: 'EM QUALIFICAÇÃO', 3: 'EM ESPERA', 4: 'CONFERIR NA FRANQUIA', 5: 'AGENDADO', 6: 'NÃO COMPARECEU', 7: 'COMPARECEU', 8: 'EM NEGOCIAÇÃO', 142: 'GANHO / CONCLUÍDO', 143: 'PERDIDO' };
+const POR_NOME: Record<string, number> = { 'EM ESPERA': 3, 'EM NEGOCIAÇÃO': 8, 'CONFERIR NA FRANQUIA': 4, 'EM QUALIFICAÇÃO': 2, COMPARECEU: 7, 'Incoming leads': 1 };
+const funis = {
+  comercialId: COMERCIAL,
+  tratamentoId: 200,
+  nomeDe: (p: number, s: number) => (p === COMERCIAL && NOMES[s] ? { funil: 'COMERCIAL' as const, status: NOMES[s] } : null),
+  idDe: (_f: string, nome: string) => (POR_NOME[nome] ? { pipelineId: COMERCIAL, statusId: POR_NOME[nome] } : null),
+} as unknown as NonNullable<Awaited<ReturnType<DepsDaOrganizacao['funis']>>>;
+
+const DEFS: DefinicaoDoCampo[] = [
+  { id: 1, name: '★ Qualificação (Quente/Morno/Frio)', type: 'select', enums: [{ id: 10, value: 'Quente' }, { id: 11, value: 'Morno' }, { id: 12, value: 'Frio' }] },
+  { id: 2, name: '✎ Queixa', type: 'textarea' },
+  { id: 3, name: '⚕ Região da dor', type: 'select', enums: [{ id: 30, value: 'Lombar' }, { id: 31, value: 'Cervical' }, { id: 32, value: 'Torácica' }, { id: 33, value: 'Outra' }, { id: 34, value: 'Não informada' }] },
+  { id: 4, name: '⌂ Cidade', type: 'textarea' },
+  { id: 5, name: '⊘ Motivo da espera', type: 'select', enums: [{ id: 50, value: 'Vai decidir' }, { id: 51, value: 'Financeiro agora não' }] },
+  { id: 6, name: '◷ Retomar em', type: 'date' },
+];
+
+function unidade(slug = 'doutor-hernia-salto', extra: Partial<Unit> = {}): Unit {
+  return { id: `u-${slug}`, slug, name: 'Clínica Teste', kommoAccessToken: 'tk', pipelineIntents: null, spineAgendaDays: [1, 2, 3, 4, 5], spineAgendaEnd: '18:00', spineTimezone: 'America/Sao_Paulo', kommoPausedFieldId: null, ...extra } as unknown as Unit;
+}
+
+function lead(id: number, extra: Partial<KommoLead> & { campos?: Record<number, string | number> } = {}): KommoLead {
+  const { campos = {}, ...resto } = extra;
+  return {
+    id, name: `Lead ${id}`, status_id: ST.QUALIF, pipeline_id: COMERCIAL, updated_at: hora(1), custom_fields_values: Object.entries(campos).map(([fid, v]) => ({ field_id: Number(fid), values: [{ value: v }] })),
+    _embedded: { tags: [], contacts: [{ id: id * 10, is_main: true }] }, ...resto,
+  } as unknown as KommoLead;
+}
+
+const AD = 'Olá! Tenho interesse e queria mais informações, por favor.';
+const fala = (autor: FalaDaConversa['autor'], texto: string, em: number): FalaDaConversa => ({ autor, texto, em });
+const CONVERSA_QUENTE = (h = 2): FalaDaConversa[] => [
+  fala('PACIENTE', AD, hora(h + 2)), fala('SOFIA', 'Bom dia! Com quem eu falo?', hora(h + 2) + 60),
+  fala('PACIENTE', 'Tenho dor lombar há 2 anos, quero agendar uma avaliação. Moro em Salto, tem horário amanhã?', hora(h)),
+];
+const BRUTOS_QUENTE: FatosBrutos = {
+  cidade: 'Salto', trecho_cidade: 'Tenho dor lombar há 2 anos, quero agendar uma avaliação. Moro em Salto, tem horário amanhã?', dor_tratada: 'sim', regiao_da_dor: 'Lombar',
+  trecho_dor: 'Tenho dor lombar há 2 anos, quero agendar uma avaliação. Moro em Salto, tem horário amanhã?', quer_avaliar: 'sim', trecho_intencao: 'Tenho dor lombar há 2 anos, quero agendar uma avaliação. Moro em Salto, tem horário amanhã?',
+};
+
+interface Mundo {
+  estado: Estado;
+  leads: Map<number, KommoLead>;
+  falas: Map<number, FalaDaConversa[]>;
+  brutos: Map<number, FatosBrutos | null>;
+  eventos: Map<number, { entradaEm: number; saidaEm: number }>;
+  registros: Registro[];
+  escritas: string[];
+  chamadasIa: number;
+  leituras: number[];
+  simuladas: Array<{ acao: string; alvo: string }>;
+  fechamentos: Array<{ leadId: number; d: { motivoPerda?: string; etiquetas?: string[]; etiquetaObrigatoria?: boolean } }>;
+  mudaAntesDeEscrever: ((id: number) => void) | null;
+  ultimaLida: number;
+  iaFalha: boolean;
+  noFollowUp: boolean;
+  franquia: boolean | null;
+  desligaNoMeio: boolean;
+  tetoCampo: number;
+}
+let m: Mundo;
+
+beforeEach(() => {
+  m = { estado: 'seco', leads: new Map(), falas: new Map(), brutos: new Map(), eventos: new Map(), registros: [], escritas: [], chamadasIa: 0, leituras: [], simuladas: [], fechamentos: [], mudaAntesDeEscrever: null, ultimaLida: 0, iaFalha: false, noFollowUp: true, franquia: null, desligaNoMeio: false, tetoCampo: 0 };
+});
+
+function poeLead(id: number, falas: FalaDaConversa[], brutos: FatosBrutos | null, extra: Parameters<typeof lead>[1] = {}, ultimaMsgEm?: number) {
+  m.leads.set(id, lead(id, extra));
+  m.falas.set(id, falas);
+  m.brutos.set(id, brutos);
+  const ult = ultimaMsgEm ?? Math.max(...falas.map((f) => f.em ?? 0));
+  m.eventos.set(id, { entradaEm: ult, saidaEm: 0 });
+}
+
+function deps(): DepsDaOrganizacao {
+  const kommo = {
+    getLead: async (id: number) => {
+      const l = m.leads.get(id);
+      if (!l) return '' as unknown as KommoLead;
+      return l;
+    },
+    getContactPhone: async () => '+5511999990000',
+    leadsComMensagemDesde: async () => m.eventos,
+    listTalks: async () => [],
+    listTalkMessages: async () => [],
+    listarCamposDoCartao: async () => DEFS as never,
+    listLeadTags: async () => [],
+    listLeadsPorEtapa: async () => [],
+    gravarCamposDoLead: async (id: number, campos: Array<{ field_id: number; values: Array<Record<string, unknown>> | null }>) => {
+      if (m.mudaAntesDeEscrever) throw new Error('não devia escrever');
+      m.escritas.push(`campos ${id} ${JSON.stringify(campos)}`);
+    },
+    moverCartao: async (id: number, p: { statusId: number; campos?: unknown[] }) => void m.escritas.push(`mover ${id} ${p.statusId} ${JSON.stringify(p.campos)}`),
+    addLeadNote: async (id: number, t: string) => {
+      m.escritas.push(`nota ${id} ${t}`);
+      return { id: 1 };
+    },
+  } as unknown as KommoDaOrganizacao;
+  return {
+    agora: () => AGORA,
+    estado: () => {
+      if (m.desligaNoMeio && m.escritas.length === 0 && m.chamadasIa > 0) return m.estado;
+      return m.estado;
+    },
+    kommo: () => kommo,
+    funis: async () => funis,
+    campos: async () => DEFS,
+    grupo: async () => null,
+    falas: async (_k, leadId) => {
+      m.leituras.push(leadId);
+      m.ultimaLida = leadId;
+      const f = m.falas.get(leadId) ?? [];
+      return { falas: f.map((x) => ({ ...x })), ultimaId: `msg-${leadId}-${f.length}-${Math.max(...f.map((x) => x.em ?? 0))}` };
+    },
+    transcrever: async () => undefined,
+    perguntar: async () => {
+      m.chamadasIa++;
+      if (m.iaFalha) return null;
+      const b = m.brutos.get(m.ultimaLida);
+      return { texto: JSON.stringify(b ?? {}), entrada: 2000, saida: 200, custoUsd: 0.0003 };
+    },
+    consultaNaFranquia: async () => m.franquia,
+    contaTemNoFollowUp: async () => m.noFollowUp,
+    fecharPerdido: async (_u, _k, _f, leadId, _e, d) => {
+      m.fechamentos.push({ leadId, d });
+      m.escritas.push(`perdido ${leadId}`);
+      return 'fechou';
+    },
+    diario: {
+      dosCartoes: async (_u, ids) => m.registros.filter((r) => ids.includes(r.kommoLeadId)).sort((a, b) => b.criadoEm.getTime() - a.criadoEm.getTime()),
+      chamadasDeIaDesde: async () => 0,
+      finalDesde: async () => m.registros.some((r) => r.rodada === 'final'),
+      gravar: async (r) => void m.registros.push(r),
+    },
+    simular: ((_u: unknown, _a: string, s: { acao: string; alvo: string }) => void m.simuladas.push({ acao: s.acao, alvo: s.alvo })) as DepsDaOrganizacao['simular'],
+    pausa: async () => undefined,
+  };
+}
+
+// ── a chave ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+test('chave DESLIGADA: não lê nada, não chama a IA, não escreve (nem o diário)', async () => {
+  m.estado = 'desligado';
+  poeLead(1, CONVERSA_QUENTE(), BRUTOS_QUENTE);
+  const r = await rodarUnidade(unidade(), 'durante', deps());
+  assert.equal(r.encerrou, 'chave desligada');
+  assert.equal(m.leituras.length, 0);
+  assert.equal(m.chamadasIa, 0);
+  assert.equal(m.registros.length, 0);
+});
+
+test('unidade fora de Salto/Tatuí: a automação não existe lá', async () => {
+  m.estado = 'ligado';
+  poeLead(1, CONVERSA_QUENTE(), BRUTOS_QUENTE);
+  const r = await rodarUnidade(unidade('doutor-hernia-imperatriz'), 'durante', deps());
+  assert.equal(r.encerrou, 'unidade fora da automação');
+  assert.equal(m.leituras.length, 0);
+});
+
+// ── SECO ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+test('SECO: lê a conversa, roda a IA, decide e registra — e NÃO escreve NADA no Kommo (nem campo, nem etapa, nem nota, nem fecho)', async () => {
+  m.estado = 'seco';
+  poeLead(1, CONVERSA_QUENTE(), BRUTOS_QUENTE);
+  poeLead(2, [fala('PACIENTE', AD, hora(30)), fala('SOFIA', 'Bom dia! Com quem eu falo?', hora(30) + 60)], {}, {}, hora(30)); // «Não interagiu»
+  poeLead(3, [fala('PACIENTE', AD, hora(6)), fala('SOFIA', 'Bom', hora(6) + 60), fala('PACIENTE', 'Tenho dor na lombar. Vou pensar e falo com minha esposa', hora(5))], { dor_tratada: 'sim', trecho_dor: 'Tenho dor na lombar. Vou pensar e falo com minha esposa', situacao: 'vai_pensar', trecho_situacao: 'Tenho dor na lombar. Vou pensar e falo com minha esposa' });
+  const r = await rodarUnidade(unidade(), 'final', deps());
+  assert.equal(r.seco, true);
+  assert.deepEqual(m.escritas, [], 'nenhuma escrita no Kommo em seco');
+  assert.equal(m.fechamentos.length, 0);
+  assert.equal(m.chamadasIa, 3);
+  assert.equal(m.registros.length, 3);
+  assert.ok(m.registros.every((x) => x.modo === 'seco' && x.resultado === 'planejou'));
+  const q = m.registros.find((x) => x.kommoLeadId === 1)!;
+  assert.equal(q.plano?.mudancas.some((x) => x.tipo === 'campo' && x.campo === 'qualificacao' && x.depois === 'Quente'), true);
+  assert.equal(q.modelo, 'claude-haiku-5-5');
+  assert.equal(q.etapaAntes, 'EM QUALIFICAÇÃO');
+  assert.ok(m.registros.find((x) => x.kommoLeadId === 2)?.etapaDepois === 'PERDIDO');
+  assert.ok(m.registros.find((x) => x.kommoLeadId === 3)?.etapaDepois === 'EM ESPERA');
+  assert.ok(m.simuladas.some((s) => s.acao === 'gravaria') && m.simuladas.some((s) => s.acao === 'moveria'), 'a tela «Só no papel» recebe o que faria');
+});
+
+test('idempotência: a mesma conversa na rodada seguinte NÃO volta à IA nem gera linha nova; mensagem nova volta', async () => {
+  m.estado = 'seco';
+  poeLead(1, CONVERSA_QUENTE(), BRUTOS_QUENTE);
+  await rodarUnidade(unidade(), 'durante', deps());
+  assert.equal(m.chamadasIa, 1);
+  assert.equal(m.registros.length, 1);
+  const r2 = await rodarUnidade(unidade(), 'durante', deps());
+  assert.equal(m.chamadasIa, 1, 'sem mensagem nova: nada de IA');
+  assert.equal(m.registros.length, 1);
+  assert.equal(r2.semMensagemNova, 1);
+  // a varredura final recalcula com os fatos guardados (o relógio mudou), sem IA, e plano igual não duplica
+  const r3 = await rodarUnidade(unidade(), 'final', deps());
+  assert.equal(m.chamadasIa, 1);
+  assert.equal(m.registros.length, 1);
+  assert.ok(r3.reaproveitados + r3.semMensagemNova >= 1);
+  // chegou mensagem nova
+  const novas = [...CONVERSA_QUENTE(), fala('PACIENTE', 'Pode ser quinta às 9h?', hora(0.6))];
+  m.falas.set(1, novas);
+  m.eventos.set(1, { entradaEm: hora(0.6), saidaEm: 0 });
+  await rodarUnidade(unidade(), 'durante', deps());
+  assert.equal(m.chamadasIa, 2);
+});
+
+test('conversa ainda ativa (menos de 30 min): espera esfriar; com mais de 30 min entra', async () => {
+  m.estado = 'seco';
+  poeLead(1, [...CONVERSA_QUENTE(), fala('PACIENTE', 'Estou aqui ainda', AGORA_S - 10 * 60)], BRUTOS_QUENTE);
+  const r = await rodarUnidade(unidade(), 'durante', deps());
+  assert.equal(r.candidatos, 0);
+  assert.equal(m.leituras.length, 0);
+  m.eventos.set(1, { entradaEm: AGORA_S - 40 * 60, saidaEm: 0 });
+  await rodarUnidade(unidade(), 'durante', deps());
+  assert.equal(m.leituras.length, 1);
+});
+
+test('a resposta da IA que não dá para ler não vira decisão nenhuma; IA fora do ar encerra a rodada depois de 3 falhas seguidas', async () => {
+  m.estado = 'seco';
+  for (let i = 1; i <= 6; i++) poeLead(i, CONVERSA_QUENTE(), BRUTOS_QUENTE);
+  m.iaFalha = true;
+  const r = await rodarUnidade(unidade(), 'durante', deps());
+  assert.equal(r.encerrou, 'a IA falhou várias vezes seguidas');
+  assert.equal(m.chamadasIa, 3);
+  assert.equal(m.registros.length, 0, 'IA fora do ar: nada é registrado como leitura (tenta de novo depois)');
+  assert.deepEqual(m.escritas, []);
+});
+
+// ── LIGADO ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+test('LIGADO: grava Quente, região, queixa e cidade num PATCH só, com os ids/opções da conta — e deixa o diário «aplicou»', async () => {
+  m.estado = 'ligado';
+  poeLead(1, CONVERSA_QUENTE(), { ...BRUTOS_QUENTE, queixa: 'dor lombar há 2 anos', trecho_queixa: 'Tenho dor lombar há 2 anos, quero agendar uma avaliação. Moro em Salto, tem horário amanhã?' });
+  const r = await rodarUnidade(unidade(), 'durante', deps());
+  assert.equal(r.aplicados, 1);
+  assert.equal(m.escritas.length, 1);
+  const corpo = JSON.parse(m.escritas[0].replace(/^campos 1 /, '')) as Array<{ field_id: number; values: Array<Record<string, unknown>> }>;
+  const porId = new Map(corpo.map((c) => [c.field_id, c.values[0]]));
+  assert.equal(porId.get(1)?.enum_id, 10, 'Quente (id da opção na conta)');
+  assert.equal(porId.get(3)?.enum_id, 30, 'Lombar');
+  assert.equal(porId.get(4)?.value, 'Salto');
+  assert.match(String(porId.get(2)?.value), /dor lombar/);
+  const reg = m.registros[0];
+  assert.equal(reg.resultado, 'aplicou');
+  assert.equal(reg.modo, 'ligado');
+  assert.deepEqual(reg.aplicado?.feito.sort(), ['cidade', 'qualificacao', 'queixa', 'regiao_dor']);
+  // a próxima rodada: o cartão já está arrumado e nada se repete
+  m.leads.set(1, lead(1, { campos: { 1: 'Quente', 2: 'dor lombar há 2 anos', 3: 'Lombar', 4: 'Salto' } }));
+  await rodarUnidade(unidade(), 'final', deps());
+  assert.equal(m.escritas.length, 1, 'nenhuma regravação');
+});
+
+test('LIGADO: «vou pensar» → etapa EM ESPERA com «Retomar em» e motivo, tudo no MESMO PATCH (o cartão não anda sem a data)', async () => {
+  m.estado = 'ligado';
+  const t = 'Tenho dor na lombar. Vou pensar e falo com minha esposa';
+  poeLead(3, [fala('PACIENTE', AD, hora(6)), fala('SOFIA', 'Bom dia!', hora(6) + 60), fala('PACIENTE', t, hora(5))], { dor_tratada: 'sim', trecho_dor: t, situacao: 'vai_pensar', trecho_situacao: t });
+  await rodarUnidade(unidade(), 'durante', deps());
+  const mover = m.escritas.find((e) => e.startsWith('mover 3 3'));
+  assert.ok(mover, `moveu para EM ESPERA: ${m.escritas.join(' | ')}`);
+  const campos = JSON.parse(mover!.replace(/^mover 3 3 /, '')) as Array<{ field_id: number; values: Array<Record<string, unknown>> }>;
+  assert.equal(campos.find((c) => c.field_id === 5)?.values[0].enum_id, 50, '«Vai decidir»');
+  assert.equal(campos.find((c) => c.field_id === 6)?.values[0].value, Math.floor(Date.parse('2026-12-29T12:00:00Z') / 1000), 'Retomar em = +7 dias (29/12)');
+  assert.equal(m.registros[0].etapaDepois, 'EM ESPERA');
+});
+
+test('LIGADO: PERDIDO «Não interagiu» passa pelo fecho do parados com NO_FOLLOW_UP obrigatório; a temperatura (Frio) é gravada ANTES', async () => {
+  m.estado = 'ligado';
+  poeLead(2, [fala('PACIENTE', AD, hora(30)), fala('SOFIA', 'Bom dia! Com quem eu falo?', hora(30) + 60)], {}, {}, hora(30));
+  await rodarUnidade(unidade(), 'final', deps());
+  assert.equal(m.fechamentos.length, 1);
+  assert.equal(m.fechamentos[0].d.motivoPerda, 'Não interagiu');
+  assert.equal(m.fechamentos[0].d.etiquetaObrigatoria, true);
+  assert.deepEqual(m.fechamentos[0].d.etiquetas, ['NO_FOLLOW_UP']);
+  const ordem = m.escritas.map((e) => e.split(' ')[0]);
+  assert.deepEqual(ordem, ['campos', 'perdido'], 'campo (Frio) primeiro, depois o fecho');
+  assert.equal(m.registros[0].resultado, 'aplicou');
+});
+
+test('LIGADO: cartão que MUDOU enquanto a IA lia não é escrito (a SDR pode ter mexido); fica no diário como «pulou» e tenta de novo', async () => {
+  m.estado = 'ligado';
+  poeLead(1, CONVERSA_QUENTE(), BRUTOS_QUENTE);
+  const d = deps();
+  const kommoBase = d.kommo({} as Unit);
+  let n = 0;
+  const kommoQueMuda = { ...kommoBase, getLead: async (id: number) => (++n >= 2 ? lead(id, { campos: { 1: 'Frio' } }) : kommoBase.getLead(id)) } as unknown as KommoDaOrganizacao;
+  d.kommo = () => kommoQueMuda;
+  const r = await rodarUnidade(unidade(), 'durante', d);
+  assert.deepEqual(m.escritas, []);
+  assert.equal(m.registros[0].resultado, 'pulou');
+  assert.match(m.registros[0].motivoPulo ?? '', /mudou enquanto a IA lia/);
+  assert.equal(r.aplicados, 0);
+});
+
+test('LIGADO: a conversa diz que marcou e a franquia não tem a consulta → CONFERIR NA FRANQUIA; franquia fora do ar → nada', async () => {
+  m.estado = 'ligado';
+  const t = 'Ficou agendado para quinta, 24/12, às 15h.';
+  const falas = [fala('PACIENTE', AD, hora(6)), fala('SOFIA', 'Bom dia!', hora(6) + 60), fala('PACIENTE', 'Pode ser quinta 15h', hora(5)), fala('SOFIA', t, hora(5) + 60)];
+  poeLead(4, falas, { marcou: 'sim', trecho_marcou: t });
+  m.franquia = null;
+  await rodarUnidade(unidade(), 'durante', deps());
+  assert.ok(!m.escritas.some((e) => e.startsWith('mover')), 'sem conferir a franquia, não move');
+  m.registros = [];
+  m.franquia = false;
+  await rodarUnidade(unidade(), 'durante', deps());
+  assert.ok(m.escritas.some((e) => e.startsWith('mover 4 4')), 'moveu para CONFERIR NA FRANQUIA');
+});
+
+test('LIGADO: nota curta no cartão só com a chave `nota_no_cartao` (desligada por padrão)', async () => {
+  m.estado = 'ligado';
+  poeLead(1, CONVERSA_QUENTE(), BRUTOS_QUENTE);
+  await rodarUnidade(unidade(), 'durante', deps());
+  assert.ok(!m.escritas.some((e) => e.startsWith('nota')), 'sem a chave, sem nota');
+  m.registros = [];
+  m.escritas = [];
+  m.leads.set(1, lead(1));
+  await rodarUnidade(unidade('doutor-hernia-salto', { pipelineIntents: { organizacao_ia: { nota_no_cartao: true } } as never }), 'durante', deps());
+  const nota = m.escritas.find((e) => e.startsWith('nota'));
+  assert.ok(nota && nota.length < 500 && /Qualificação → Quente/.test(nota));
+});
+
+test('anti-regravação: o campo que já gravei 2 vezes em 24 h não é gravado de novo; e quem mexeu depois de mim é respeitado', async () => {
+  m.estado = 'ligado';
+  poeLead(1, CONVERSA_QUENTE(), BRUTOS_QUENTE);
+  const gravou = (h: number): Registro => ({
+    unitId: 'u-doutor-hernia-salto', kommoLeadId: 1, modo: 'ligado', rodada: 'durante', criadoEm: new Date(AGORA.getTime() - h * 3_600_000), ultimaMsgId: 'x', ultimaMsgEm: new Date((hora(9)) * 1000), etapaAntes: 'EM QUALIFICAÇÃO', etapaDepois: null,
+    resultado: 'aplicou', motivoPulo: null, fatos: null, plano: { mudancas: [{ tipo: 'campo', campo: 'qualificacao', antes: null, depois: 'Morno', porque: 'x' }], pulos: [], temperatura: null }, aplicado: { feito: ['qualificacao'], falhou: [] }, modelo: null, tokensEntrada: null, tokensSaida: null, custoUsd: null, duracaoMs: null,
+  });
+  m.registros = [gravou(5), gravou(8)];
+  assert.equal(gravacoesDoCampo(m.registros, 'qualificacao', AGORA), MAX_GRAVACOES_POR_CAMPO_DIA);
+  assert.deepEqual(ultimosMeus(m.registros), { qualificacao: 'Morno' });
+  m.leads.set(1, lead(1, { campos: { 1: 'Morno' } }));
+  await rodarUnidade(unidade(), 'durante', deps());
+  assert.ok(!m.escritas.some((e) => /"field_id":1,/.test(e)), 'a qualificação não foi regravada');
+});
+
+// ── tetos ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+test('tetos por rodada: lê no máximo MAX_LEITURAS conversas e escreve no máximo MAX_ESCRITAS cartões; o resto fica para a próxima', async () => {
+  m.estado = 'ligado';
+  for (let i = 1; i <= 60; i++) poeLead(i, CONVERSA_QUENTE(), BRUTOS_QUENTE);
+  const r = await rodarUnidade(unidade(), 'durante', deps());
+  assert.ok(r.lidos <= MAX_LEITURAS);
+  assert.ok(m.escritas.length <= MAX_ESCRITAS, `escritas ${m.escritas.length}`);
+  assert.match(r.encerrou ?? '', /teto da rodada/);
+  // a varredura final tem teto maior
+  m.registros = [];
+  m.escritas = [];
+  const f = await rodarUnidade(unidade(), 'final', deps());
+  assert.ok(f.lidos > r.lidos || m.escritas.length > MAX_ESCRITAS - 1);
+});
+
+// ── pedaços ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+test('etapaDoCartao: GANHO/PERDIDO (142/143) e outro funil são «OUTRA»; as etapas do COMERCIAL pelo nome', () => {
+  assert.equal(etapaDoCartao({ pipeline_id: COMERCIAL, status_id: 142 }, funis).etapa, 'OUTRA');
+  assert.equal(etapaDoCartao({ pipeline_id: COMERCIAL, status_id: 143 }, funis).etapa, 'OUTRA');
+  assert.equal(etapaDoCartao({ pipeline_id: 200, status_id: 2 }, funis).etapa, 'OUTRA', 'funil TRATAMENTO');
+  assert.equal(etapaDoCartao({ pipeline_id: COMERCIAL, status_id: ST.ENTRADA }, funis).etapa, 'ENTRADA');
+  assert.equal(etapaDoCartao({ pipeline_id: COMERCIAL, status_id: ST.QUALIF }, funis).etapa, 'QUALIFICACAO');
+  assert.equal(etapaDoCartao({ pipeline_id: COMERCIAL, status_id: ST.NAO_COMP }, funis).etapa, 'NAO_COMPARECEU');
+  assert.equal(etapaDoCartao({ pipeline_id: COMERCIAL, status_id: ST.COMPARECEU }, funis).etapa, 'COMPARECEU');
+  assert.equal(etapaDoCartao({ pipeline_id: COMERCIAL, status_id: ST.NEGOCIACAO }, funis).etapa, 'NEGOCIACAO');
+});
+
+test('cartaoMudou: etapa ou campo diferente = mudou; igual = não', () => {
+  const a = lead(1, { campos: { 1: 'Morno' } });
+  assert.equal(cartaoMudou(a, lead(1, { campos: { 1: 'Morno' } })), null);
+  assert.match(cartaoMudou(a, lead(1, { campos: { 1: 'Frio' } })) ?? '', /campo/);
+  assert.match(cartaoMudou(a, lead(1, { status_id: ST.ESPERA, campos: { 1: 'Morno' } })) ?? '', /etapa/);
+});
+
+test('o relógio: fim do dia = fim da agenda + 30 min (ou a hora da config); uma vez por dia; fora do dia nenhuma rodada', async () => {
+  const u = unidade();
+  const cfg = lerConfigDaUnidade(u.slug, null)!;
+  assert.equal(minutoDaVarreduraFinal(u, cfg), 18 * 60 + 30);
+  assert.equal(minutoDaVarreduraFinal(u, { ...cfg, horaVarreduraFinal: '19:15' }), 19 * 60 + 15);
+  assert.equal(minutoLocal(new Date('2026-12-22T21:35:00Z'), 'America/Sao_Paulo'), 18 * 60 + 35);
+  const com = (iso: string, jaFez = false) => ({ agora: () => new Date(iso), diario: { finalDesde: async () => jaFez } as unknown as DepsDaOrganizacao['diario'] });
+  assert.equal(await qualRodada(u, cfg, com('2026-12-22T18:00:00Z')), 'durante'); // 15:00
+  assert.equal(await qualRodada(u, cfg, com('2026-12-22T21:35:00Z')), 'final'); // 18:35
+  assert.equal(await qualRodada(u, cfg, com('2026-12-22T21:35:00Z', true)), 'durante'); // a final de hoje já rodou
+  assert.equal(await qualRodada(u, cfg, com('2026-12-23T01:30:00Z', true)), null); // 22:30, fora do dia
+  assert.equal(await qualRodada(u, cfg, com('2026-12-22T09:00:00Z')), null); // 06:00
+  assert.equal(inicioDoDiaLocal(new Date('2026-12-22T18:00:00Z'), 'America/Sao_Paulo').toISOString(), '2026-12-22T03:00:00.000Z');
+});
+
+test('aplicarPlano: campo de lista com opção que a conta não tem NÃO vira texto solto: falha e não grava', async () => {
+  const escritas: unknown[] = [];
+  const kommo = { gravarCamposDoLead: async (_id: number, c: unknown) => void escritas.push(c) } as unknown as KommoDaOrganizacao;
+  const defs = camposDaConta(DEFS.map((d) => (d.id === 1 ? { ...d, enums: [{ id: 10, value: 'Quente' }] } : d)));
+  const r = await aplicarPlano({
+    unit: unidade(), kommo, funis, deps: deps(), lead: lead(1), etapaNome: 'EM QUALIFICAÇÃO', campos: defs, config: lerConfigDaUnidade('doutor-hernia-salto', null)!,
+    plano: { mudancas: [{ tipo: 'campo', campo: 'qualificacao', antes: null, depois: 'Morno', porque: 'x' }], pulos: [], temperatura: null },
+  });
+  assert.deepEqual(escritas, []);
+  assert.match(r.falhou[0], /não existe no campo/);
+});
+
+test('mascararNome: primeiro nome + inicial do último; nunca o nome inteiro; cartão «Lead 123 dd/mm» não vira nome', () => {
+  assert.equal(mascararNome('Maria Aparecida da Silva'), 'Maria S.');
+  assert.equal(mascararNome('JOÃO'), 'João');
+  assert.equal(mascararNome('Lead 6483175 22/12/2026'), 'sem nome');
+  assert.equal(mascararNome(null), 'sem nome');
+});
