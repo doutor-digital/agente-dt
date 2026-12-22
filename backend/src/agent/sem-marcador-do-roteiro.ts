@@ -8,7 +8,7 @@
  *   - marcador de NOME («{Fulano}», «{nome}», «{paciente}»): sai só o marcador, com a vírgula que o acompanhava («Oi, {Fulano}!» → «Oi!»,
  *     «{Fulano}, tudo bem?» → «Tudo bem?»);
  *   - qualquer outro: a mensagem não se sustenta sem o dado (uma frase de horário sem horário) — devolve `texto: null` e quem chama manda a frase de
- *     «vou confirmar com a equipe» (ou a do passe, se o turno é de alerta), nunca o buraco à mostra e nunca um dado de outro lugar. Exceção: com a consulta
+ *     «vou pedir pra equipe te responder» (ou a do passe, se o turno é de alerta), nunca o buraco à mostra e nunca um dado de outro lugar. Exceção: com a consulta
  *     MARCADA neste turno (`consultaMarcada`) a confirmação é a única mensagem que o paciente recebe; ali só saem as frases que têm o marcador.
  * Sem `{…}` no texto, devolve o MESMO texto.
  */
@@ -79,7 +79,7 @@ export function semMarcadorDoRoteiro(
   if (chaves.length === 0) return { texto, trocou: false };
   if (chaves.some((c) => !ehMarcadorDeNome(c))) {
     if (opcoes.consultaMarcada) {
-      // a frase com o dia e a hora costuma ser a que traz o marcador: sem a hora na sobra, não há confirmação que se sustente — vale a frase de «vou confirmar»
+      // a frase com o dia e a hora costuma ser a que traz o marcador: sem a hora na sobra, não há confirmação que se sustente — vale a frase de «vou pedir pra equipe te responder»
       const { resto, cortadas } = semFrasesComMarcador(texto);
       return { texto: resto && mantemAHora(resto, cortadas) ? resto : null, trocou: true };
     }

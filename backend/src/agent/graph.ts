@@ -102,8 +102,8 @@ import { aplicarConfirmacaoNaSaida, marcarConfirmacaoAplicada, mensagemPadroniza
 import { adiouConfirmacao, confirmacaoAdiadaEstado, travarAgendamentoAdiado, type TurnoDaConfirmacao } from './confirmacao-adiada.js';
 
 const FALLBACK_LOOP_GUARDRAIL =
-  'Deixa eu confirmar essa informação com a equipe pra não te passar nada errado 🙏 ' +
-  'Já te retorno por aqui, tá bem?';
+  'Essa informação eu prefiro não te passar sem ter certeza, pra não errar 🙏 ' +
+  'Vou pedir pra equipe te responder isso por aqui, tá bem?';
 
 function normalizarResposta(s: string): string {
   return s.replace(/\s+/g, ' ').trim().toLowerCase();
@@ -2450,7 +2450,7 @@ export async function buildAgentGraph(
         mensagensDoPaciente,
         fraseDeReserva: passouPorSinal ? fraseDoPasse(retornoDaEquipe(unit), pacienteFalouDePs(mensagensDoPaciente)) : undefined,
         // Marcou, remarcou, cancelou ou confirmou presença neste turno: a resposta é a única que o paciente recebe com o dia e a hora; o guardrail não a troca pela frase do passe
-        // (turno de alerta) nem por «vou confirmar com a equipe» (marcador do roteiro). Vale em QUALQUER turno, não só no de alerta.
+        // (turno de alerta) nem por «vou pedir pra equipe te responder» (marcador do roteiro). Vale em QUALQUER turno, não só no de alerta.
         consultaMarcada: consultaMarcadaNoTurno(doTurno),
         // 1ª resposta da conversa (`isFirstTurn`, fixado no começo do turno, E a clínica ainda não falou: `state.clinicaJaFalou` vem da rota oficial do Kommo, que `isFirstTurn` não enxerga porque
         // a fala da equipe, o salesbot de boas-vindas e o aviso de fora do horário chegam no bloco <conversa_oficial> colado na fala do paciente, nunca como AIMessage): sem «Bom dia/Boa tarde/Boa noite»

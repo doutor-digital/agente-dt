@@ -407,7 +407,9 @@ test('preço corrigido no mesmo texto: a troca da saudação vem junto; na respo
   assert.equal(corrigido.saudacao?.trocou, true);
   // lacuna sem dado («[endereço da clínica]»): sai a frase de reserva, o texto do modelo não vai ao paciente e não há o que registrar
   const reserva = aplicarGuardrail('Bom dia! Nosso endereço é [endereço da clínica].', u, { agora: TARDE });
-  assert.match(reserva.text, /^Deixa eu confirmar esse dado/);
+  assert.match(reserva.text, /^Esse dado eu prefiro não te passar sem ter certeza/);
+  assert.match(reserva.text, /Vou pedir pra equipe te responder/);
+  assert.doesNotMatch(reserva.text, /já te retorno|confirmar/i);
   assert.equal(reserva.saudacao, undefined);
 });
 
