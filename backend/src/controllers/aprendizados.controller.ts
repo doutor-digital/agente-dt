@@ -181,7 +181,7 @@ const conversaSchema = z.object({
 type RodarTeste = (
   unit: Unit,
   messages: Array<{ role: 'user' | 'assistant'; content: string }>,
-  opts: { aoMontarPrompt?: (prompt: string) => void; pacienteMandouAudio?: boolean; sessaoId?: string; sinal?: AbortSignal },
+  opts: { aoMontarPrompt?: (prompt: string) => void; pacienteMandouAudio?: boolean; sessaoId?: string; sinal?: AbortSignal; lote?: boolean },
 ) => Promise<Awaited<ReturnType<typeof rodarTesteDaSofia>> | Awaited<ReturnType<typeof rodarSimulacaoDaClinica>>>;
 
 const TRECHO_OMITIDO = '(trecho omitido: repetia o texto interno da Sofia)';
@@ -279,7 +279,7 @@ export function criarConversaHandler(rodar: RodarTeste) {
       vagaComAChamada = true;
       // passou do prazo: a página descarta a fala e o turno, quando terminar, é desfeito (a clínica não viu aquela troca)
       const abandono = new AbortController();
-      const trabalho = (async () => rodar(unit, historico.messages, { sinal: abandono.signal, aoMontarPrompt: (p) => (promptCompleto = p), ...(parsed.data.pacienteMandouAudio !== undefined ? { pacienteMandouAudio: parsed.data.pacienteMandouAudio } : {}), ...(parsed.data.sessaoId ? { sessaoId: parsed.data.sessaoId } : {}) }))().finally(liberar);
+      const trabalho = (async () => rodar(unit, historico.messages, { sinal: abandono.signal, lote: false /* uma pessoa espera a resposta na tela: nunca em lote */, aoMontarPrompt: (p) => (promptCompleto = p), ...(parsed.data.pacienteMandouAudio !== undefined ? { pacienteMandouAudio: parsed.data.pacienteMandouAudio } : {}), ...(parsed.data.sessaoId ? { sessaoId: parsed.data.sessaoId } : {}) }))().finally(liberar);
       const r = await Promise.race([trabalho, estourou]);
       if (r === 'prazo') {
         // a chamada pode terminar e custar: não devolve a resposta ao teto

@@ -8,6 +8,13 @@ name: promptfoo-sofia
 # paciente. Trocas: DATABASE_URL aponta para o IP do banco na docker_gwbridge (a rede do Swarm não aceita
 # contêiner avulso), KOMMO_ACCESS_TOKEN vai FALSO (o eval nunca chama o Kommo; se chamar, quebra) e TELEGRAM_* fica fora.
 # Roda no runner da própria VPS (o mesmo do deploy): nenhum segredo novo no GitHub.
+#
+# LOTE (Message Batches da Anthropic: metade do preço, resposta em minutos): os 43 casos são independentes e ninguém espera a tela, então a rodada pode
+# ir pela fila de lote (backend/src/lib/anthropic-lote.ts). Medido na rodada de 22/12/2026: US$ 2,12 (Sofia) + ~US$ 0,14 (juíza) por dia. NASCE DESLIGADO:
+#   - agendado: só liga com a variável de repositório PROMPTFOO_LOTE = «ligado» (Settings → Secrets and variables → Actions → Variables);
+#   - disparo manual: a entrada `lote` (padrão falso: quem dispara está esperando o resultado).
+# Em lote o Promptfoo roda com `-j 50` (a fila precisa de todos os casos de uma vez para juntar um lote) e o que o lote não entregar em
+# ANTHROPIC_LOTE_PRAZO_MS cai sozinho para tempo real. O custo aparece no resumo já pela metade.
 
 on:
   schedule:
@@ -28,6 +35,10 @@ on:
         description: 'Quantas voltas (3 pega caso instável).'
         required: false
         default: '1'
+      lote:
+        description: 'true = pela fila de lote da Anthropic (metade do preço, mas leva minutos a mais). Padrão falso: quem dispara à mão espera o resultado.'
+        type: boolean
+        default: false
 
 concurrency:
   group: promptfoo-sofia
@@ -36,7 +47,7 @@ concurrency:
 jobs:
   eval:
     runs-on: [self-hosted, linux, vps]
-    timeout-minutes: 45
+    timeout-minutes: 90
     permissions:
       contents: read
     env:
@@ -44,6 +55,7 @@ jobs:
       PF_CASO: ${{ inputs.caso }}
       PF_UNIDADE: ${{ inputs.unidade }}
       REPETICOES: ${{ inputs.repeticoes || '1' }}
+      PF_LOTE: ${{ (github.event_name == 'schedule' && vars.PROMPTFOO_LOTE == 'ligado') || inputs.lote == true }}
       LINK: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       PF_VERSAO: promptfoo@0.125.1
       NOME: pf-sofia-${{ github.run_id }}
@@ -63,6 +75,12 @@ jobs:
           trap 'rm -f "$OUT/env" "$OUT/env.bruto"; docker rm -f "$NOME" >/dev/null 2>&1 || true' EXIT
           trap 'exit 143' INT TERM
           case "$REPETICOES" in ''|*[!0-9]*|0) echo "repeticoes inválido (inteiro ≥ 1)"; exit 1 ;; esac
+          # lote: fila da Anthropic no lugar do tempo real (ver o cabeçalho). Prazo do lote 15 min: o que passar disso volta para tempo real.
+          LOTE_ENV=""; PF_J=1; PF_ESPERA=2400; PF_MEM=1g
+          if [ "$PF_LOTE" = "true" ]; then
+            LOTE_ENV="-e ANTHROPIC_LOTE=1 -e ANTHROPIC_LOTE_PRAZO_MS=900000"; PF_J=50; PF_ESPERA=4800; PF_MEM=2g # 50 casos de uma vez (cada um com o prompt inteiro): mais memória que a rodada em fila
+            echo "::notice title=Promptfoo em lote::a rodada vai pela fila de lote da Anthropic (metade do preço, leva mais minutos)"
+          fi
 
           AG=$(docker ps -qf name=ddagent_agent | head -1)
           [ -n "$AG" ] || { echo "contêiner da Sofia não encontrado"; exit 1; }
@@ -101,10 +119,10 @@ jobs:
             "$IMG" npx -y "$PF_VERSAO" --version </dev/null
 
           set +e
-          docker run --rm --name "$NOME" --memory 1g --network host \
+          docker run --rm --name "$NOME" --memory "$PF_MEM" --network host \
             -v "$OUT":/out -v promptfoo-npm:/root/.npm -v promptfoo-historico:/root/.promptfoo \
-            -w /repo/backend --env-file "$OUT/env" -e PF_CASO -e PF_UNIDADE -e REPETICOES -e PF_VERSAO \
-            "$IMG" sh -c 'timeout 2400 npx -y "$PF_VERSAO" eval -c promptfoo/promptfooconfig.yaml --no-cache --repeat "$REPETICOES" -o /out/resultado.json /out/relatorio.html' \
+            -w /repo/backend --env-file "$OUT/env" $LOTE_ENV -e PF_CASO -e PF_UNIDADE -e REPETICOES -e PF_VERSAO -e "PF_J=$PF_J" -e "PF_ESPERA=$PF_ESPERA" \
+            "$IMG" sh -c 'timeout "$PF_ESPERA" npx -y "$PF_VERSAO" eval -c promptfoo/promptfooconfig.yaml --no-cache -j "$PF_J" --repeat "$REPETICOES" -o /out/resultado.json /out/relatorio.html' \
             </dev/null > "$OUT/log.txt" 2>&1
           CODIGO=$?
           set -e

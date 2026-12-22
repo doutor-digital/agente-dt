@@ -3,6 +3,7 @@ import type { BaseMessage } from '@langchain/core/messages';
 import { recarregarAutomacoes } from '../lib/automacoes-estado.js';
 import { prisma } from '../lib/prisma.js';
 import { createChatModel } from '../services/openai.service.js';
+import { ativarLoteNoProcessoSeConfigurado, filaDoProcesso } from '../lib/anthropic-lote.js';
 import { BANCO } from './banco.js';
 import { carregarCasosLocaisSePedido } from './voltar-no-tempo/dourado.js';
 import { criarClassificador, type Classificar } from './classificador-marcacao.js';
@@ -18,6 +19,13 @@ import { marcadoresPorUnidade, modeloDaUnidade, rodarCaso, somarUso, textoDaResp
  * (ver `runner.ts`): prompt montado pelo compositor da produção, modelo da unidade, guardrail e trava
  * aplicados, NENHUMA ferramenta executada, nenhum custo gravado na conta de clínica.
  */
+
+/**
+ * Rodada diária em lote (workflow `promptfoo-sofia`, `ANTHROPIC_LOTE=1`): os casos são independentes e ninguém espera a resposta na tela, então o modelo
+ * da Sofia e o da juíza vão pela fila de lote (metade do preço). Sem a variável, nada muda. O Promptfoo precisa rodar com `-j` maior que 1 para a fila juntar
+ * os casos num lote só (o workflow faz isso).
+ */
+ativarLoteNoProcessoSeConfigurado();
 
 let marcadores: Promise<OutraUnidade[]> | null = null;
 let automacoes: Promise<void> | null = null;
@@ -116,5 +124,6 @@ export async function julgar(
 
 /** Fecha a conexão do Prisma no fim da rodada, para o processo do Promptfoo não ficar pendurado. */
 export async function encerrar(): Promise<void> {
+  await filaDoProcesso().drenar();
   await prisma.$disconnect();
 }
