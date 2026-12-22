@@ -407,10 +407,13 @@ test('config padrão do AgentConfig: o prompt do CRM (todas as variações, com 
   assert.match(prompt, /Ferramentas deste canal:/);
 });
 
-test('config padrão sem a lista do canal (o caminho do Kommo): o texto padrão entra como sempre', () => {
+test('config padrão sem a lista do canal (o caminho do Kommo): o texto padrão também sai (S2, 22/12/2026), e o resto do prompt do Kommo segue', () => {
   const prompt = promptDoCanalCrm(parauapebas(), { ferramentasDoCanal: null, configPrompt: DEFAULT_SYSTEM_PROMPT });
-  for (const marca of MARCAS_DO_TEXTO_PADRAO) assert.ok(prompt.includes(marca), `o Kommo perdeu «${marca}»`);
-  assert.match(prompt, /<instrucoes_extras>\nVocê é um agente de qualificação de leads do CRM Kommo\./);
+  for (const marca of MARCAS_DO_TEXTO_PADRAO) assert.ok(!prompt.includes(marca), `o Kommo ainda manda «${marca}»`);
+  assert.doesNotMatch(prompt, MOLDURA_DO_BLOCO);
+  for (const bloco of ['<persona>', '<coleta_nome>', '<sinal_de_alerta>']) assert.ok(prompt.includes(bloco), `faltou ${bloco} no prompt do Kommo`);
+  // o config escrito pela clínica entra como sempre
+  assert.match(promptDoCanalCrm(parauapebas(), { ferramentasDoCanal: null, configPrompt: TEXTO_DA_CLINICA }), MOLDURA_DO_BLOCO);
 });
 
 test('config escrito pela clínica: entra no prompt do CRM como sempre, em <instrucoes_extras>', () => {

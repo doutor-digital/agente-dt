@@ -91,7 +91,6 @@ test('lista vazia ou só vírgulas não liga o piloto sem querer', () => {
 // ── o canal do CRM (recebe a lista de ferramentas do canal): o texto PADRÃO do AgentConfig não entra ──
 const CANAL = new Set(['pausar_ia', 'aplicar_tag']);
 // o compositor acrescenta a ressalva da rede à linha que cita pronto-socorro/red flag, em qualquer texto de base
-const PADRAO_COMO_CHEGA = travarProntoSocorroPorLinha(DEFAULT_SYSTEM_PROMPT);
 
 test('os dois textos padrão semeados são os que estão salvos nas unidades em produção (md5 medido em 10/12/2026: 25 com o atual, 5 com o anterior); mexer neles tira o reconhecimento', () => {
   const md5 = (t: string) => createHash('md5').update(t).digest('hex');
@@ -106,7 +105,7 @@ test('ehTextoPadraoSemeado: igualdade exata depois do trim; nada de heurística'
 
 test('canal do CRM: a versão ANTERIOR do texto padrão (salva em 5 unidades) também sai', () => {
   assert.equal(escolherBase(unidade(), DEFAULT_SYSTEM_PROMPT_ANTERIOR, CANAL), undefined);
-  assert.equal(escolherBase(unidade(), DEFAULT_SYSTEM_PROMPT_ANTERIOR), travarProntoSocorroPorLinha(DEFAULT_SYSTEM_PROMPT_ANTERIOR), 'no Kommo continua entrando');
+  assert.equal(escolherBase(unidade(), DEFAULT_SYSTEM_PROMPT_ANTERIOR), undefined, 'no Kommo também sai (S2, 22/12/2026)');
 });
 
 test('o texto padrão semeado é o mesmo que o painel mostra (config.ts importa o de prompt-padrao.ts)', () => {
@@ -132,10 +131,30 @@ test('canal do CRM: config escrito pela clínica (qualquer diferença do padrão
   assert.equal(escolherBase(unidade({ systemPrompt: '' }), GENERICO, CANAL), GENERICO);
 });
 
-test('sem a lista do canal (Kommo): o texto padrão entra como sempre, com e sem a chave', () => {
-  assert.equal(escolherBase(unidade(), DEFAULT_SYSTEM_PROMPT), PADRAO_COMO_CHEGA);
-  assert.equal(escolherBase(unidade(), DEFAULT_SYSTEM_PROMPT, undefined), PADRAO_COMO_CHEGA);
+test('sem a lista do canal (Kommo): o texto padrão também SAI — igual ao CRM —, com e sem a chave; o manual só entra onde a chave o põe', () => {
+  const kommo = (u: Unit, cfg: string | undefined) => escolherBase(u, cfg);
+  const crm = (u: Unit, cfg: string | undefined) => escolherBase(u, cfg, CANAL);
+  // chave desligada: o padrão (as duas versões, com espaço nas pontas) não entra, e o manual NÃO entra no lugar dele — como já era no CRM
+  for (const cfg of [DEFAULT_SYSTEM_PROMPT, DEFAULT_SYSTEM_PROMPT_ANTERIOR, `\n ${DEFAULT_SYSTEM_PROMPT} \n`]) {
+    assert.equal(kommo(unidade(), cfg), undefined);
+    assert.equal(kommo(unidade({ systemPrompt: '' }), cfg), undefined);
+  }
+  // chave ligada: o manual ganha; sem manual o padrão não volta
   process.env.PROMPT_DA_UNIDADE_SLUGS = '*';
-  assert.equal(escolherBase(unidade(), DEFAULT_SYSTEM_PROMPT), MANUAL);
-  assert.equal(escolherBase(unidade({ systemPrompt: '' }), DEFAULT_SYSTEM_PROMPT), PADRAO_COMO_CHEGA);
+  assert.equal(kommo(unidade(), DEFAULT_SYSTEM_PROMPT), MANUAL);
+  assert.equal(kommo(unidade({ systemPrompt: '' }), DEFAULT_SYSTEM_PROMPT), undefined);
+  delete process.env.PROMPT_DA_UNIDADE_SLUGS;
+  // Kommo e CRM decidem igual, em todas as combinações (a mesma regra, `escolherBase`)
+  for (const lig of [false, true]) {
+    if (lig) process.env.PROMPT_DA_UNIDADE_SLUGS = '*';
+    for (const cfg of [undefined, '', GENERICO, DEFAULT_SYSTEM_PROMPT, DEFAULT_SYSTEM_PROMPT_ANTERIOR, `${DEFAULT_SYSTEM_PROMPT}\n- a mais`]) {
+      for (const man of [MANUAL, '']) assert.equal(kommo(unidade({ systemPrompt: man }), cfg), crm(unidade({ systemPrompt: man }), cfg), `chave ${lig}, config ${String(cfg).slice(0, 20)}, manual ${man ? 'sim' : 'não'}`);
+    }
+  }
+});
+
+test('Kommo: o texto escrito pela clínica (qualquer diferença do padrão) continua entrando', () => {
+  assert.equal(escolherBase(unidade(), GENERICO), GENERICO);
+  const parecido = `${DEFAULT_SYSTEM_PROMPT}\n- Mais uma regra.`;
+  assert.equal(escolherBase(unidade(), parecido), travarProntoSocorroPorLinha(parecido));
 });

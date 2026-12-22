@@ -45,3 +45,48 @@ export function sistemaComCache(
     ],
   } as never);
 }
+
+/**
+ * Os blocos do prompt de sistema do ATENDIMENTO (Kommo) e do aquecedor do cache, com DUAS marcas de 1 h em vez de uma.
+ *
+ * `cacheable` se parte em `corteDaUnidade` (ver `composeSystemPromptParts`): o BASE (regras da rede e da clínica, ~40 mil tokens, igual entre
+ * dias) e o bloco POR UNIDADE (`<calendario>` com a data do dia, `<onde_fica>`, `<aprendizados>`, ~5 mil tokens). Antes era uma marca só no fim
+ * do bloco inteiro: a data nova trocava o hash e toda virada de dia regravava os ~45 mil tokens (140 de 142 dias-unidade na semana de 15 a 21/12).
+ * Com a marca no fim do base, o que muda de dia em dia é só o 2º bloco. O texto não muda: os dois blocos juntos são, byte a byte, `cacheable`
+ * (o bloco por unidade leva o '\n\n' que separava as partes). `dinamico` (o que muda por turno) vai por último, SEM marca.
+ *
+ * Marcas por chamada (a Anthropic aceita 4): 2 aqui (1 h, 1 h; as de 1 h têm de vir antes das de 5 min) + 1 da chave `cache-conversa`
+ * (`cache_control` no nível da chamada, graph.ts, `bindTools(..., convoCache)`, 5 min, que a API põe no último bloco) = no máximo 3. As ferramentas não
+ * levam marca própria (a do sistema as inclui no prefixo).
+ *
+ * Sem bloco por unidade (corte fora de 1..len-1: prompt único, em que o calendário vai no dinâmico) sai uma marca só, como sempre.
+ */
+export type BlocoDeTexto = { type: 'text'; text: string; cache_control?: { type: 'ephemeral'; ttl: '1h' } };
+
+export function blocosDoSistemaAnthropic(partes: { cacheable: string; corteDaUnidade: number; dinamico?: string }): BlocoDeTexto[] {
+  const { cacheable, corteDaUnidade } = partes;
+  const marca = { type: 'ephemeral', ttl: '1h' } as const;
+  const dividir = Number.isInteger(corteDaUnidade) && corteDaUnidade > 0 && corteDaUnidade < cacheable.length;
+  return [
+    ...(dividir
+      ? [
+          { type: 'text', text: cacheable.slice(0, corteDaUnidade), cache_control: marca } as const,
+          { type: 'text', text: cacheable.slice(corteDaUnidade), cache_control: marca } as const,
+        ]
+      : [{ type: 'text', text: cacheable, cache_control: marca } as const]),
+    ...(partes.dinamico ? [{ type: 'text', text: partes.dinamico } as const] : []),
+  ];
+}
+
+export function sistemaDoAtendimentoAnthropic(partes: { cacheable: string; corteDaUnidade: number; dinamico?: string }): SystemMessage {
+  return new SystemMessage({ content: blocosDoSistemaAnthropic(partes) } as never);
+}
+
+/**
+ * Junta os blocos de texto do sistema para quem não entende blocos (OpenAI, Google, plano B): com linha em branco entre eles, MENOS onde o bloco
+ * seguinte já começa por '\n\n' (o bloco por unidade de `blocosDoSistemaAnthropic` leva o separador junto) — senão o texto ganharia duas linhas em
+ * branco a mais do que tem hoje. O texto sai igual ao de antes da divisão em dois blocos.
+ */
+export function juntarBlocosDoSistema(textos: readonly string[]): string {
+  return textos.reduce((acc, t, i) => (i === 0 ? t : acc + (t.startsWith('\n\n') ? '' : '\n\n') + t), '');
+}
