@@ -2975,19 +2975,17 @@ export function renderConversationContext(_leadId: number, telefone?: string | n
 export function escolherBase(
   unit: Unit,
   agentConfigPrompt: string | undefined,
-  /** Já não decide nada aqui (o texto padrão sai em todo canal); fica na assinatura porque os chamadores a passam. */
-  _ferramentasDoCanal?: ReadonlySet<string>,
+  ferramentasDoCanal?: ReadonlySet<string>,
 ): string | undefined {
   const daUnidade = unit.systemPrompt?.trim();
   const doConfig = agentConfigPrompt?.trim();
   const ligado = automacaoLigada(unit.slug, 'prompt-da-unidade', process.env.PROMPT_DA_UNIDADE_SLUGS);
 
-  // O texto PADRÃO do AgentConfig («agente de qualificação de leads do CRM Kommo», «chame UMA tool (aplicar_tag, mover_etapa…)», «responda em UMA frase
-  // explicando o que fez») manda o modelo narrar o que fez por dentro e contradiz «nunca conte ao paciente o que fez»: não entra no prompt, em NENHUM canal.
-  // Começou no CRM/Chatwoot (que passa `ferramentasDoCanal`); o Kommo ainda o mandava (36 de 36 configs ativas em 22/12/2026 são esse texto, md5 conferido) e
-  // passou a descartá-lo igual. Só ele (as duas versões que o sistema semeou), e só por igualdade exata depois do `trim`: o que a clínica escreveu no config entra como sempre.
-  // Também não entra o manual da unidade NO LUGAR dele: quem decide que o manual vale é a chave `prompt-da-unidade`, não o texto padrão ter saído.
-  const configPadraoNoCanal = ehTextoPadraoSemeado(doConfig);
+  // Canal com lista de ferramentas (o CRM/Chatwoot; o Kommo não passa): o texto PADRÃO do AgentConfig («agente de qualificação de leads do CRM Kommo»,
+  // «chame UMA tool (aplicar_tag, mover_etapa…)», «responda em UMA frase explicando o que fez») é escrito para o Kommo e manda o modelo narrar o que fez e
+  // chamar o que o canal não tem: no CRM ele não entra (o atual e a versão anterior, que 5 unidades têm salva). Só eles, e só por igualdade exata (depois do `trim`): o que a clínica escreveu no config entra como sempre.
+  // Também não entra o manual da unidade NO LUGAR dele: quem decide que o manual vale no CRM é a chave `prompt-da-unidade`, não o texto padrão ter saído.
+  const configPadraoNoCanal = ferramentasDoCanal !== undefined && ehTextoPadraoSemeado(doConfig);
   if (configPadraoNoCanal && !ligado) return undefined;
   const configDaClinica = configPadraoNoCanal ? undefined : doConfig;
 

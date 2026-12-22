@@ -59,14 +59,16 @@ export function sistemaComCache(
  * (`cache_control` no nível da chamada, graph.ts, `bindTools(..., convoCache)`, 5 min, que a API põe no último bloco) = no máximo 3. As ferramentas não
  * levam marca própria (a do sistema as inclui no prefixo).
  *
- * Sem bloco por unidade (corte fora de 1..len-1: prompt único, em que o calendário vai no dinâmico) sai uma marca só, como sempre.
+ * Sem bloco por unidade (corte fora de 1..len-1 ou fora do separador: prompt único, em que o calendário vai no dinâmico) sai uma marca só, como sempre.
  */
 export type BlocoDeTexto = { type: 'text'; text: string; cache_control?: { type: 'ephemeral'; ttl: '1h' } };
 
 export function blocosDoSistemaAnthropic(partes: { cacheable: string; corteDaUnidade: number; dinamico?: string }): BlocoDeTexto[] {
   const { cacheable, corteDaUnidade } = partes;
   const marca = { type: 'ephemeral', ttl: '1h' } as const;
-  const dividir = Number.isInteger(corteDaUnidade) && corteDaUnidade > 0 && corteDaUnidade < cacheable.length;
+  // só divide onde o 2º bloco começa no separador que `composeSystemPromptParts` deixou ('\n\n'): se alguém mexer em `cacheable` depois do corte
+  // (trim, troca de texto), o índice não vale mais e é melhor uma marca só do que um corte no meio de uma frase
+  const dividir = Number.isInteger(corteDaUnidade) && corteDaUnidade > 0 && corteDaUnidade < cacheable.length && cacheable.startsWith('\n\n', corteDaUnidade);
   return [
     ...(dividir
       ? [

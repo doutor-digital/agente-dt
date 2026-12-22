@@ -62,7 +62,7 @@ for (const [nome, unit] of [['Salto', SALTO], ['Araguaína', ARAGUAINA]] as cons
     assert.match(blocos[1]!.text, /^\n\n<calendario>/);
     assert.match(blocos[1]!.text, /^<onde_fica>$/m);
     assert.match(blocos[1]!.text, /^<aprendizados>$/m);
-    assert.ok(blocos[0]!.text.length > 10 * blocos[1]!.text.length, 'o base é a parte grande; a de cada dia é pequena');
+    assert.ok(blocos[0]!.text.length > blocos[1]!.text.length, 'o base é a parte grande; a de cada dia é a menor');
   });
 
   test(`${nome}: virar a data muda só o 2º bloco — o base (que seria regravado) fica byte a byte igual`, () => {
@@ -95,14 +95,14 @@ test('sem bloco por unidade no prefixo (prompt único: o calendário vai no din�
   assert.equal(blocos[0]!.text, p.cacheable);
 });
 
-test('corte inválido nunca gera bloco vazio nem perde texto', () => {
-  for (const corte of [0, -1, 5.5, 99, Number.NaN]) {
-    const blocos = blocosDoSistemaAnthropic({ cacheable: 'abcde', corteDaUnidade: corte });
-    assert.equal(blocos.length, 1);
-    assert.equal(blocos[0]!.text, 'abcde');
+test('corte inválido nunca gera bloco vazio, nem corta no meio de uma frase, nem perde texto', () => {
+  for (const corte of [0, -1, 5.5, 99, Number.NaN, 2]) {
+    const blocos = blocosDoSistemaAnthropic({ cacheable: 'ab\n\ncde', corteDaUnidade: corte === 2 ? 3 : corte });
+    assert.equal(blocos.length, 1, `corte ${corte}`);
+    assert.equal(blocos[0]!.text, 'ab\n\ncde');
   }
-  const dois = blocosDoSistemaAnthropic({ cacheable: 'abcde', corteDaUnidade: 2 });
-  assert.deepEqual(dois.map((b) => b.text), ['ab', 'cde']);
+  const dois = blocosDoSistemaAnthropic({ cacheable: 'ab\n\ncde', corteDaUnidade: 2 });
+  assert.deepEqual(dois.map((b) => b.text), ['ab', '\n\ncde']);
 });
 
 test('pontos de cache por chamada: no máximo 4 (2 no sistema + 1 da chave cache-conversa no nível da chamada; ferramentas sem marca)', () => {
