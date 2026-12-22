@@ -252,13 +252,15 @@ function respostaDeErro(erro: { error?: { type?: string; message?: string } } | 
 export function criarLimitador(max: number): <T>(tarefa: () => Promise<T>) => Promise<T> {
   let rodando = 0;
   const espera: Array<() => void> = [];
+  // a vaga passa DIRETO para quem espera (sem soltar e pegar de novo): senão um chamador novo, no intervalo, ocuparia a vaga e o limite estouraria
   const liberar = () => {
-    rodando -= 1;
-    espera.shift()?.();
+    const proximo = espera.shift();
+    if (proximo) proximo();
+    else rodando -= 1;
   };
   return async <T>(tarefa: () => Promise<T>): Promise<T> => {
     if (rodando >= Math.max(1, max)) await new Promise<void>((ok) => espera.push(ok));
-    rodando += 1;
+    else rodando += 1;
     try {
       return await tarefa();
     } finally {
@@ -283,6 +285,8 @@ interface Item {
   encerrado: boolean;
   /** Já esperou o primer de outro uma vez: não espera de novo (cada pedido espera no máximo UMA volta extra, mesmo se o primer falhar). */
   jaEsperouPrimer?: boolean;
+  /** O lote em que o pedido entrou (depois de criado): se algo imprevisto derrubar a fila, ele é cancelado antes de o pedido ir para tempo real. */
+  loteId?: string;
 }
 
 export interface DependenciasDaFila {
@@ -396,6 +400,9 @@ export class FilaDeLote {
         const trabalho = this.lancar(chave, fatia).catch(async (err) => {
           // exceção que ninguém previu: ninguém pode ficar esperando até o timeout do cliente (e ser reenviado e cobrado de novo) — o que sobrou vai em tempo real
           logger.error({ err: String(err) }, 'lote: falha inesperada na fila; os pedidos pendentes seguem em tempo real');
+          // lote já criado continua rodando (e cobrando): para o que ainda não começou antes de mandar os mesmos pedidos em tempo real
+          const criados = new Set(fatia.filter((i) => !i.encerrado && i.loteId).map((i) => i.loteId as string));
+          await Promise.all([...criados].map(async (id) => { try { await this.fabrica(chave).cancelar(id); } catch { /* melhor esforço */ } }));
           await Promise.all(fatia.map((i) => this.tempoReal(i)));
         });
         this.emVoo.add(trabalho);
@@ -462,7 +469,9 @@ export class FilaDeLote {
       const meus = new Set(agora.filter((i) => i.prefixo !== null && !this.estaQuente(i.prefixo)).map((i) => i.prefixo as string));
       let liberar: () => void = () => undefined;
       const terminou = new Promise<void>((ok) => (liberar = ok));
-      for (const p of meus) this.primersEmVoo.set(p, terminou);
+      // só registra (e depois apaga) o prefixo que ainda NÃO tem primer em voo: quem já esperou sua volta e sai com o prefixo frio não pode pisar no primer de outro lote
+      const donos = [...meus].filter((p) => !this.primersEmVoo.has(p));
+      for (const p of donos) this.primersEmVoo.set(p, terminou);
       try {
         const sucessos = await this.processar(chave, agora);
         // primer que NÃO teve sucesso, por qualquer motivo (erro do item, expirado/cancelado com o tempo real também falhando, lote que nem foi criado): os irmãos saem
@@ -470,7 +479,7 @@ export class FilaDeLote {
         for (const p of meus) if (!sucessos.has(p)) this.semAquecimento.set(p, this.agora() + this.opcoes.validadeDoCacheMs);
         for (const p of sucessos) this.aquecidos.set(p, this.agora() + this.opcoes.validadeDoCacheMs);
       } finally {
-        for (const p of meus) this.primersEmVoo.delete(p);
+        for (const p of donos) if (this.primersEmVoo.get(p) === terminou) this.primersEmVoo.delete(p);
         liberar();
       }
     }
@@ -504,6 +513,7 @@ export class FilaDeLote {
       for (const { i, ok } of emTempoReal) if (ok && i.prefixo) sucessos.add(i.prefixo);
       return sucessos;
     }
+    for (const i of itens) i.loteId = loteId;
     logger.info({ lote: loteId, itens: itens.length }, 'lote enviado');
 
     try {
