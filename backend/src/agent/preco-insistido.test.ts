@@ -159,10 +159,10 @@ test('«2 horários» no fim do bloco só onde o <valor_e_horario> vale (chave p
     delete process.env.PRECO_DEPOIS_DA_DOR_SLUGS;
     const sem = composeSystemPrompt({ unit: unidade({ slug: 'doutor-hernia-maraba' } as Partial<Unit>), historico: INSISTIU });
     assert.match(sem, /<preco_insistido>[\s\S]*senão, um horário\./);
-    assert.doesNotMatch(sem, /DOIS horários reais \(chame consultar_horarios antes\) e "qual fica melhor\?"/);
+    assert.doesNotMatch(sem, /DOIS horários reais/);
     process.env.PRECO_DEPOIS_DA_DOR_SLUGS = 'doutor-hernia-maraba';
     const com = composeSystemPrompt({ unit: unidade({ slug: 'doutor-hernia-maraba' } as Partial<Unit>), historico: INSISTIU });
-    assert.match(com, /<preco_insistido>[\s\S]*senão, DOIS horários reais \(chame consultar_horarios antes\) e "qual fica melhor\?"\.\n<\/preco_insistido>/);
+    assert.match(com, /<preco_insistido>[\s\S]*senão, DOIS horários reais \(chame consultar_horarios antes\); se a cidade dele ainda não é conhecida, pergunte em qual cidade ele mora NESTA mesma mensagem; termine com "qual fica melhor\?"\.\n<\/preco_insistido>/);
     assert.doesNotMatch(com, /senão, um horário\./);
     // o valor continua na 1ª frase, igual
     assert.match(com, /na PRIMEIRA frase da resposta, inteiro/);
