@@ -9,6 +9,7 @@ import type { Unit } from '@prisma/client';
 import { renderOfertaDaCampanha } from './oferta-da-campanha.js';
 import { composeSystemPrompt, renderConsultaMarcada } from './prompt-composer.js';
 import { aplicarGuardrail } from './guardrail.js';
+import { DEFAULT_TOOL_DESCRIPTIONS } from './tools.js';
 
 const VELHA = /vou confirmar|confirmar com a equipe|confirma com a equipe|te retorno|retorna em instantes|já te retorno/i;
 
@@ -53,4 +54,11 @@ test('a frase de reserva do guardrail (marcador/lacuna sem dado) não promete re
   const r = aplicarGuardrail('Nosso endereço é [endereço da clínica].', unidade(), {});
   assert.match(r.text, /Vou pedir pra equipe te responder/);
   assert.doesNotMatch(r.text, VELHA);
+});
+
+test('a descrição padrão do pausar_ia não contradiz a regra: também vale para o que NÃO está nas fontes (sem «vou confirmar»), e continua uma lista fechada («Use APENAS quando»)', () => {
+  const d = DEFAULT_TOOL_DESCRIPTIONS.pausar_ia!;
+  assert.match(d, /\(e\) o paciente perguntar algo que NÃO está nas fontes e você não sabe/);
+  assert.match(d, /passe a conversa/);
+  assert.match(d, /Use APENAS quando/);
 });
