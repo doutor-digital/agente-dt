@@ -175,7 +175,12 @@ export const LOGICA_FILTROS_JS = String.raw`
     if (typeof m === 'number') return m;
     return d && Array.isArray(d.payload) ? d.payload.length : null;
   }
-  return { FE_GRUPOS: FE_GRUPOS, FE_CHIPS: FE_CHIPS, rotuloDoValor: rotuloDoValor, rotuloDaEscolha: rotuloDaEscolha, ramosFaltamDados: ramosFaltamDados, consultaDe: consultaDe, filtrosDaTela: filtrosDaTela, amanhaLocal: amanhaLocal, qDoChip: qDoChip, naoLidasDe: naoLidasDe, tituloComN: tituloComN, ativoDoChip: ativoDoChip, rotuloChip: rotuloChip, contagemDe: contagemDe, idsDaEspera: idsDaEspera, ouComEspera: ouComEspera, FE_ESPERA_VALE_MS: FE_ESPERA_VALE_MS, FE_ESPERA_VALE_PARCIAL_MS: FE_ESPERA_VALE_PARCIAL_MS };
+  // contagem de uma consulta feita numa página que NÃO existe (lista vazia de propósito): só vale o meta.all_count; sem ele é «não sei» (null), nunca o tamanho da lista (0)
+  function contagemSoMeta(d){
+    var m = d && d.meta && d.meta.all_count;
+    return typeof m === 'number' && isFinite(m) && m >= 0 ? m : null;
+  }
+  return { FE_GRUPOS: FE_GRUPOS, FE_CHIPS: FE_CHIPS, rotuloDoValor: rotuloDoValor, rotuloDaEscolha: rotuloDaEscolha, ramosFaltamDados: ramosFaltamDados, consultaDe: consultaDe, filtrosDaTela: filtrosDaTela, amanhaLocal: amanhaLocal, qDoChip: qDoChip, naoLidasDe: naoLidasDe, tituloComN: tituloComN, ativoDoChip: ativoDoChip, rotuloChip: rotuloChip, contagemDe: contagemDe, contagemSoMeta: contagemSoMeta, idsDaEspera: idsDaEspera, ouComEspera: ouComEspera, FE_ESPERA_VALE_MS: FE_ESPERA_VALE_MS, FE_ESPERA_VALE_PARCIAL_MS: FE_ESPERA_VALE_PARCIAL_MS };
 `;
 
 /**
@@ -190,7 +195,9 @@ export const GLUE_FILTROS_JS = String.raw`
   // devolve true quando a consulta SAIU (e o «pronto» será chamado, com ou sem erro); false quando nem saiu (sem axios ou fora de uma conta)
   function feContar(chave, q, pronto, ou){
     var ax = window.axios, conta = feContaId(); if (!ax || !ax.post || !conta) return false;
-    ax.post('/api/v1/accounts/' + conta + '/conversations/filter?page=1', LFE.consultaDe(q, ou), { timeout: 15000 }).then(function(r){ feConta[chave] = LFE.contagemDe(r && r.data); if (pronto) pronto(); }).catch(function(){ feConta[chave] = null; if (pronto) pronto(); });
+    // PÁGINA 1000000: só o número interessa (meta.all_count). Uma página que não existe volta VAZIA, mas com a contagem inteira, e o Chatwoot não monta as 25 conversas
+    // da página (era o grosso do custo: ~0,06 s no lugar de 0,25 a 1,5 s). O mesmo valor vive em chatwoot-barra-papel.ts e chatwoot-modo-whatsapp.ts (teste amarra os três).
+    ax.post('/api/v1/accounts/' + conta + '/conversations/filter?page=1000000', LFE.consultaDe(q, ou), { timeout: 15000 }).then(function(r){ feConta[chave] = LFE.contagemSoMeta(r && r.data); if (pronto) pronto(); }).catch(function(){ feConta[chave] = null; if (pronto) pronto(); });
     return true;
   }
   // a TRAVA: fePedindo guarda a hora em que a rodada saiu e só zera quando a ÚLTIMA consulta volta (certa ou com erro). Antes ela ligava e desligava na mesma volta e não segurava nada.

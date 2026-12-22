@@ -119,7 +119,7 @@ test('só LÊ o Chatwoot: a única requisição que não é GET é o POST de BUS
   const metodos = [...js.matchAll(/method:\s*'([A-Z]+)'/g)].map((m) => m[1]);
   assert.deepEqual(metodos, ['POST']);
   assert.equal((js.match(/fetch\(/g) ?? []).length, 2, 'duas chamadas: o perfil (só se o estado do Chatwoot não responder) e o contador');
-  assert.ok(js.includes("'/api/v1/accounts/' + conta + '/conversations/filter'"));
+  assert.ok(js.includes("'/api/v1/accounts/' + conta + '/conversations/filter?page=1000000'"));
   assert.ok(js.includes("'/api/v1/profile'"));
   assert.ok(!/PATCH|PUT|DELETE|custom_attributes|assignee|\/labels'/.test(js.replace('/conversations/filter', '')), 'nada de gravar etiqueta, atributo ou dono');
   // a mesma sessão do menu: o cookie do próprio Chatwoot, nunca para fora do domínio dele (URL relativa)

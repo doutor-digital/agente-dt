@@ -1099,7 +1099,8 @@ const MODO_JS = String.raw`(function(){
     if (rota === contResp.rota && Date.now() - contResp.em < 60000) return;
     if (Date.now() - contResp.em < 10000) return;
     contResp.pend = true; contResp.em = Date.now(); contResp.rota = rota;
-    cwApi('POST', 'conversations/filter?page=1', p.query).then(function(r){
+    // página 1000000 = lista vazia de propósito, com a contagem inteira (meta.all_count): o Chatwoot não monta as 25 conversas (valor único: chatwoot-contagem-leve.ts)
+    cwApi('POST', 'conversations/filter?page=1000000', p.query).then(function(r){
       var m = r && (r.meta || (r.payload && r.payload.meta)), n = m && Number(m.all_count);
       contResp.n = n > 0 ? n : null; contResp.pend = false;
     }, function(){ contResp.n = null; contResp.pend = false; });
