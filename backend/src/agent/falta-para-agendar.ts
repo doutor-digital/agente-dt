@@ -198,6 +198,13 @@ export function renderFaltaParaAgendar(
     nomeNaHoraDeMarcar?: boolean;
     /** Chave `conduzir-direto`: a queixa basta — "há quanto tempo" sai da lista. */
     conduzirDireto?: boolean;
+    /**
+     * Chave `preco-depois-da-dor` (<valor_e_horario>, conversa-direta.ts): depois da dor vai o valor + 2 horários, sem «há quanto tempo»; a cidade continua na lista, mas
+     * NÃO bloqueia a oferta (decisão da coordenação, 22/12): vai perguntada na MESMA mensagem dos horários.
+     */
+    valorEHorario?: boolean;
+    /** A unidade não consulta horário neste canal (agenda desligada): a cidade não tem horário para acompanhar. */
+    semAgenda?: boolean;
     /** Rótulos que o paciente já respondeu NA CONVERSA mesmo sem o fato gravado (pergunta-respondida.ts): saem da lista. */
     jaRespondidos?: readonly string[];
   } = {},
@@ -214,7 +221,13 @@ export function renderFaltaParaAgendar(
   const faltando = CHECKLIST.filter((i) => !(i.confere ? i.confere(f) : temAlgum(f, i.chaves)))
     .filter((i) => !opcoes.jaRespondidos?.includes(i.rotulo))
     .filter((i) => !((opcoes.semPedirNome || opcoes.nomeNaHoraDeMarcar) && i.rotulo === 'nome'))
-    .filter((i) => !(opcoes.conduzirDireto && i.rotulo === 'tempo de dor'))
+    .filter((i) => !((opcoes.conduzirDireto || opcoes.valorEHorario) && i.rotulo === 'tempo de dor'))
+    .map((i) =>
+      // <valor_e_horario>: a cidade não segura os horários — pergunta junto deles (com agenda; sem agenda não há horário para acompanhar)
+      opcoes.valorEHorario && !opcoes.conduzirDireto && !opcoes.semAgenda && i.rotulo === 'cidade'
+        ? { ...i, comoPedir: 'pergunte em qual cidade ele mora NA MESMA mensagem em que oferece os horários (a cidade não bloqueia a oferta)' }
+        : i,
+    )
     .map((i) =>
       // Nome na hora de marcar (Timbó, 11/11/2026): o pedido do nome vai junto do horário — o cadastro precisa dele.
       pedirNomeNoHorario && i.rotulo === 'horário escolhido'
@@ -249,7 +262,8 @@ export function renderFaltaParaAgendar(
   }
   if (faltando.length > 0) {
     linhas.push('- Ainda falta, nesta ordem: ' + faltando.map((i) => i.rotulo).join(' → ') + '.');
-    linhas.push(`- Próximo passo: ${faltando[0].comoPedir}. Uma pergunta por mensagem.`);
+    const cidadeJuntoDosHorarios = Boolean(opcoes.valorEHorario && !opcoes.conduzirDireto && !opcoes.semAgenda && faltando[0].rotulo === 'cidade');
+    linhas.push(`- Próximo passo: ${faltando[0].comoPedir}.${cidadeJuntoDosHorarios ? '' : ' Uma pergunta por mensagem.'}`);
   } else if (pedirNomeNoHorario) {
     linhas.push('- Você já tem tudo para marcar, menos o nome: feche o horário e peça o nome completo para deixar reservado.');
   } else {

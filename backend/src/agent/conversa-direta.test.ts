@@ -12,7 +12,7 @@ import { renderRajada } from './rajada.js';
 import type { Fala } from './repeticao.js';
 import { renderSinalDeAlerta } from './sinal-de-alerta.js';
 import { renderFaltaParaAgendar } from './falta-para-agendar.js';
-import { CONVERSA_PADRAO, jeitoDaConversa, renderConversaDireta } from './conversa-direta.js';
+import { CONVERSA_PADRAO, jeitoDaConversa, renderConversaDireta, renderValorEHorario } from './conversa-direta.js';
 
 // Pedido da dona de Timbó (10/11/2026) e decisões do João (11/11/2026): três chaves por unidade para tirar o "rodeio".
 const CHAVES = ['SEM_PERGUNTA_DE_ALERTA_SLUGS', 'NOME_NA_HORA_DE_MARCAR_SLUGS', 'CONDUZIR_DIRETO_SLUGS'] as const;
@@ -70,6 +70,8 @@ test('chaves ligadas só em Timbó: outra unidade não muda', () => {
       semPerguntaDeAlerta: true,
       nomeNaHoraDeMarcar: true,
       conduzirDireto: true,
+      valorEHorario: false,
+      semAgenda: false,
     });
     assert.deepEqual(jeitoDaConversa(unidade('doutor-hernia-outra')), CONVERSA_PADRAO);
     const outra = composeSystemPrompt({ unit: unidade('doutor-hernia-outra') });
@@ -243,4 +245,76 @@ test('review: nome já pedido 2 vezes (semPedirNome) — a chave não volta a pe
   const tudo = renderFaltaParaAgendar({ ...semNome, horario_escolhido: 'amanhã 9h' }, { nomeNaHoraDeMarcar: true, semPedirNome: true });
   assert.doesNotMatch(tudo, /menos o nome/);
   assert.match(tudo, /Você já tem tudo para marcar/);
+});
+
+// ── <valor_e_horario>: a regra da Suzanne (João 21/12/2026: dor → valor + 2 horários) ─────────────
+
+test('<valor_e_horario>: só com a chave do valor ligada e numa unidade da lista; Salto/Tatuí e outras ficam fora', () => {
+  const antes = process.env.PRECO_DEPOIS_DA_DOR_SLUGS;
+  process.env.PRECO_DEPOIS_DA_DOR_SLUGS = 'doutor-hernia-maraba,doutor-hernia-salto,doutor-hernia-timbo';
+  try {
+    assert.equal(jeitoDaConversa(unidade('doutor-hernia-maraba')).valorEHorario, true);
+    // Salto (regra da Dra. Luana) e Timbó estão fora da lista: o .env sozinho não liga
+    assert.equal(jeitoDaConversa(unidade('doutor-hernia-salto')).valorEHorario, false);
+    assert.equal(jeitoDaConversa(unidade('doutor-hernia-timbo')).valorEHorario, false);
+    const p = composeSystemPrompt({ unit: unidade('doutor-hernia-maraba') });
+    assert.match(p, /<valor_e_horario>/);
+    assert.match(p, /DOIS horários reais/);
+    assert.match(p, /SEM PERGUNTA DE IMPACTO depois da queixa/);
+    assert.doesNotMatch(p, /APROFUNDAR O IMPACTO/);
+    const salto = composeSystemPrompt({ unit: unidade('doutor-hernia-salto') });
+    assert.doesNotMatch(salto, /<valor_e_horario>/);
+  } finally {
+    if (antes === undefined) delete process.env.PRECO_DEPOIS_DA_DOR_SLUGS;
+    else process.env.PRECO_DEPOIS_DA_DOR_SLUGS = antes;
+  }
+});
+
+test('<valor_e_horario>: desligado = vazio; com conduzir-direto = vazio (o valor já vai na hora, de outro jeito)', () => {
+  assert.equal(renderValorEHorario(CONVERSA_PADRAO), '');
+  assert.equal(renderValorEHorario({ ...CONVERSA_PADRAO, valorEHorario: true, conduzirDireto: true }), '');
+  const b = renderValorEHorario({ ...CONVERSA_PADRAO, valorEHorario: true });
+  assert.match(b, /na MESMA mensagem em que pergunta o preço/);
+  assert.match(b, /consultar_horarios/);
+  // a cidade, quando ainda não é conhecida, vai na MESMA mensagem dos horários e não os bloqueia
+  assert.match(b, /cidade ele mora NESTA mesma mensagem/);
+  assert.match(b, /a cidade não bloqueia os horários/);
+  assert.match(b, /<sinal_de_alerta>/);
+  assert.doesNotMatch(b, /R\$\s?\d/);
+});
+
+test('<valor_e_horario> sem agenda (gêmeas -resgate, spine_enabled falso): só o valor depois da dor, sem instrução de horário', () => {
+  const antes = process.env.PRECO_DEPOIS_DA_DOR_SLUGS;
+  process.env.PRECO_DEPOIS_DA_DOR_SLUGS = 'acailandia-resgate,doutor-hernia-maraba';
+  try {
+    const gemea = unidade('acailandia-resgate', { spineEnabled: false } as Partial<Unit>);
+    const j = jeitoDaConversa(gemea);
+    assert.equal(j.valorEHorario, true);
+    assert.equal(j.semAgenda, true);
+    const p = composeSystemPrompt({ unit: gemea });
+    assert.match(p, /<valor_e_horario>/);
+    assert.match(p, /NUNCA ofereça dia nem\s+horário/);
+    assert.doesNotMatch(p, /DOIS horários reais/);
+    assert.doesNotMatch(p, /2 horários reais/);
+    assert.doesNotMatch(p, /consultar_horarios antes/);
+    assert.doesNotMatch(p, /qual fica melhor/);
+    assert.match(p, /sem oferecer dia nem horário/);
+    assert.match(p, /valor da consulta, sem horário/);
+    assert.doesNotMatch(p, /APROFUNDAR O IMPACTO/);
+
+    // com agenda ligada, na mesma chave: a instrução de horários continua (a regra da Suzanne)
+    const comAgenda = composeSystemPrompt({ unit: unidade('doutor-hernia-maraba', { spineEnabled: true } as Partial<Unit>) });
+    assert.match(comAgenda, /DOIS horários reais/);
+    assert.match(comAgenda, /valor da consulta \+ 2 horários reais/);
+
+    // agenda ligada mas o canal sem a ferramenta de horários: também sem instrução de horário
+    const semFerramenta = jeitoDaConversa(unidade('doutor-hernia-maraba', { spineEnabled: true } as Partial<Unit>), new Set(['pausar_ia']));
+    assert.equal(semFerramenta.semAgenda, true);
+    assert.doesNotMatch(renderValorEHorario(semFerramenta), /DOIS horários reais|consultar_horarios/);
+    const comFerramenta = jeitoDaConversa(unidade('doutor-hernia-maraba', { spineEnabled: true } as Partial<Unit>), new Set(['consultar_horarios']));
+    assert.equal(comFerramenta.semAgenda, false);
+  } finally {
+    if (antes === undefined) delete process.env.PRECO_DEPOIS_DA_DOR_SLUGS;
+    else process.env.PRECO_DEPOIS_DA_DOR_SLUGS = antes;
+  }
 });
