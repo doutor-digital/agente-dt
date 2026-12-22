@@ -152,3 +152,25 @@ test('a regra geral «SE ELE INSISTIR» também proíbe comentar a repetição (
   assert.doesNotMatch(prompt, /<preco_insistido>\n\(ALTA PRIORIDADE/);
   assert.doesNotMatch(composeSystemPrompt({ unit: unidade(), historico: INSISTIU }), /acabou o adiamento/i);
 });
+
+test('«2 horários» no fim do bloco só onde o <valor_e_horario> vale (chave preco-depois-da-dor ligada, com agenda); nas outras unidades segue «um horário»', () => {
+  const antes = process.env.PRECO_DEPOIS_DA_DOR_SLUGS;
+  try {
+    delete process.env.PRECO_DEPOIS_DA_DOR_SLUGS;
+    const sem = composeSystemPrompt({ unit: unidade({ slug: 'doutor-hernia-maraba' } as Partial<Unit>), historico: INSISTIU });
+    assert.match(sem, /<preco_insistido>[\s\S]*senão, um horário\./);
+    assert.doesNotMatch(sem, /DOIS horários reais \(chame consultar_horarios antes\) e "qual fica melhor\?"/);
+    process.env.PRECO_DEPOIS_DA_DOR_SLUGS = 'doutor-hernia-maraba';
+    const com = composeSystemPrompt({ unit: unidade({ slug: 'doutor-hernia-maraba' } as Partial<Unit>), historico: INSISTIU });
+    assert.match(com, /<preco_insistido>[\s\S]*senão, DOIS horários reais \(chame consultar_horarios antes\) e "qual fica melhor\?"\.\n<\/preco_insistido>/);
+    assert.doesNotMatch(com, /senão, um horário\./);
+    // o valor continua na 1ª frase, igual
+    assert.match(com, /na PRIMEIRA frase da resposta, inteiro/);
+    // unidade fora da lista da regra nunca recebe os 2 horários, mesmo com a chave no .env
+    const fora = composeSystemPrompt({ unit: unidade({ slug: 'doutor-hernia-salto' } as Partial<Unit>), historico: INSISTIU });
+    assert.match(fora, /senão, um horário\./);
+  } finally {
+    if (antes === undefined) delete process.env.PRECO_DEPOIS_DA_DOR_SLUGS;
+    else process.env.PRECO_DEPOIS_DA_DOR_SLUGS = antes;
+  }
+});

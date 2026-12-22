@@ -2478,7 +2478,9 @@ function blocosDoHistorico(
   // 21/10): essas unidades ficam com a regra de PREÇO do prompt.
   const frase = fraseDoValorDaConsulta(unit);
   if (frase) {
-    const preco = renderPrecoInsistido(historico, { frase });
+    // chave `preco-depois-da-dor` (e a unidade com agenda): depois do valor vão 2 horários, como no <valor_e_horario> (o bloco some com `conduzirDireto`, que manda o valor de outro jeito)
+    const jeito = jeitoDaConversa(unit);
+    const preco = renderPrecoInsistido(historico, { frase, doisHorarios: jeito.valorEHorario && !jeito.conduzirDireto && !jeito.semAgenda });
     if (preco) blocos.push(preco);
   }
   // Araguaína, 21/10/2026: o preço das SESSÕES nunca fica sem resposta (e não é o da consulta) — só clínica; e a

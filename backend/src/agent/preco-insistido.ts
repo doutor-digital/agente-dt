@@ -114,6 +114,11 @@ export function insistenciaNoPreco(falas: Fala[]): Insistencia | null {
 export interface ValorDaConsulta {
   /** Os valores, já em frase ("R$ 350 no dia, ou R$ 250 pagando antes no Pix"). Nulo quando as fontes não dão os dois com segurança. */
   frase: string | null;
+  /**
+   * Só a unidade em que o bloco <valor_e_horario> vale (chave `preco-depois-da-dor` ligada, com agenda): depois do valor vão DOIS horários, como manda aquele bloco.
+   * Ausente/falso: o texto de sempre (UM horário).
+   */
+  doisHorarios?: boolean;
 }
 
 /**
@@ -146,7 +151,9 @@ export function renderPrecoInsistido(falas: Fala[], valor: ValorDaConsulta): str
     '- NUNCA diga ao paciente que ele já perguntou, nem comente a repetição ou a insistência ("é a segunda vez",',
     '  "como eu disse", "vou direto ao ponto"). Este aviso é só para você: responda com simpatia, como se fosse a 1ª vez.',
     '- Se ele contou que tem plano e as suas fontes têm valor com a carteirinha, diga esse valor também.',
-    '- Só DEPOIS do valor, UMA pergunta curta: sobre a dor, se você ainda não sabe; senão, um horário.',
+    valor.doisHorarios
+      ? '- Só DEPOIS do valor: UMA pergunta curta sobre a dor, se você ainda não sabe; senão, DOIS horários reais (chame consultar_horarios antes) e "qual fica melhor?".'
+      : '- Só DEPOIS do valor, UMA pergunta curta: sobre a dor, se você ainda não sabe; senão, um horário.',
     '</preco_insistido>',
   ].join('\n');
 }
