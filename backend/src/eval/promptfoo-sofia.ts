@@ -32,7 +32,7 @@ ativarLoteNoProcessoSeConfigurado();
  * uma delas) NÃO passa pela fila, iria direto ao provedor com 50 em paralelo e devolveria 429 («em paralelo o provedor devolve 429», promptfooconfig.yaml). Esses
  * ficam em fila de UM por vez, como a rodada sem lote sempre foi.
  */
-const foraDoLote = criarLimitador(1);
+export const foraDoLote = criarLimitador(1); // exportado só para o teste do aninhamento usar a MESMA vaga do caso
 /**
  * O classificador da juíza tem a sua PRÓPRIA vaga, não a do `foraDoLote`: ele é chamado de DENTRO do caso (`rodarCaso`), e o caso de uma unidade não-Anthropic já está
  * segurando a vaga do `foraDoLote`. Com a mesma vaga, o caso esperaria o classificador e o classificador esperaria o caso (trava para sempre).

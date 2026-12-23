@@ -10,6 +10,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { HumanMessage, SystemMessage } from '@langchain/core/messages';
 import type { Unit } from '@prisma/client';
+import Anthropic from '@anthropic-ai/sdk';
 
 // Prova de ponta a ponta com o SDK OFICIAL da Anthropic (batches.create → retrieve → results em JSONL) contra um servidor HTTP falso:
 // o que o SDK manda e lê é o contrato real; o que o servidor decide (latência, cache) é o que NÃO se prova aqui.
@@ -134,12 +135,32 @@ test('em lote o timeout do cliente é o do lote (minutos), não os 30 s do tempo
   assert.equal(typeof c.clientOptions.fetch, 'function');
 });
 
-test('em lote o cliente NÃO repete a chamada (o prazo do cliente não conta a fila do tempo real; repetir cobraria o item duas vezes); fora do lote segue com as repetições de sempre', async () => {
+test('em lote o cliente NÃO repete depois de TIMEOUT (cobraria o item duas vezes), mas repete o item que o lote devolveu com erro (529/500: não é cobrado); fora do lote, como sempre', async () => {
   const emLote = await rodarNaSimulacao('t', { leadId: 1, nome: 'x' }, async () => createChatModel(unidade), { lote: true });
   const foraDoLote = createChatModel(unidade);
-  const tentativas = (m: unknown) => (m as { caller: { maxRetries: number } }).caller.maxRetries;
-  assert.equal(tentativas(emLote), 0);
+  type Chamador = { caller: { maxRetries: number; call: <T>(f: () => Promise<T>) => Promise<T> } };
+  const tentativas = (m: unknown) => (m as Chamador).caller.maxRetries;
+  assert.equal(tentativas(emLote), Number(process.env.OPENAI_MAX_RETRIES ?? 1), 'as novas tentativas de sempre seguem valendo');
   assert.equal(tentativas(foraDoLote), Number(process.env.OPENAI_MAX_RETRIES ?? 1));
+
+  // quantas vezes o pedido sai quando ele falha com `erro` em toda tentativa
+  const saidas = async (modelo: unknown, fazerErro: () => Error): Promise<number> => {
+    let n = 0;
+    await (modelo as Chamador).caller
+      .call(async () => {
+        n += 1;
+        throw fazerErro();
+      })
+      .catch(() => undefined);
+    return n;
+  };
+  const sobrecarga = () => Anthropic.APIError.generate(529, { type: 'error', error: { type: 'overloaded_error', message: 'cheio' } }, 'cheio', new Headers()) as Error;
+  const timeout = () => new Anthropic.APIConnectionTimeoutError();
+  assert.equal(await saidas(emLote, sobrecarga), 2, 'item do lote com erro 529: o cliente refaz uma vez, como antes do lote');
+  assert.equal(await saidas(emLote, timeout), 1, 'timeout em lote: NÃO refaz (o item pode estar rodando no lote e seria cobrado de novo)');
+  assert.equal(await saidas(emLote, () => new Anthropic.APIUserAbortError()), 1);
+  assert.equal(await saidas(foraDoLote, timeout), 2, 'fora do lote o timeout repete como sempre');
+  assert.equal(await saidas(foraDoLote, sobrecarga), 2);
 });
 
 // ── o custo ──────────────────────────────────────────────────────────────────────────────────────

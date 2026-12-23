@@ -11,7 +11,7 @@ import type { BaseMessage } from '@langchain/core/messages';
 // A ponte do Promptfoo importa o prisma e o compositor; o prisma falso evita qualquer conexão (nada aqui lê o banco).
 (globalThis as { __prisma__?: unknown }).__prisma__ = { systemLog: { create: async () => ({}) } };
 
-const { chamarClassificador } = await import('./promptfoo-sofia.js');
+const { chamarClassificador, foraDoLote } = await import('./promptfoo-sofia.js');
 const { ativarLoteNoProcessoSeConfigurado, desativarLoteNoProcesso } = await import('../lib/anthropic-lote.js');
 
 afterEach(() => desativarLoteNoProcesso());
@@ -56,17 +56,17 @@ test('sem lote: o classificador segue como sempre, sem limite, mesmo com juíza 
   assert.equal(estado.maximo, 50);
 });
 
-test('o classificador não trava quando é chamado de DENTRO de um caso que já segura a vaga de «fora do lote» (vaga própria)', async () => {
+test('o classificador não trava quando é chamado de DENTRO de um caso que já segura a vaga REAL de «fora do lote» (vaga própria)', async () => {
   ativarLoteNoProcessoSeConfigurado({ ANTHROPIC_LOTE: '1' });
   const { estado, invocar } = modeloQueConta();
   const classificar = chamarClassificador(invocar, false);
-  // o caso de uma unidade não-Anthropic roda dentro de `foraDoLote` e chama o classificador dali: as duas vagas não podem ser a mesma
-  const { criarLimitador } = await import('../lib/anthropic-lote.js');
-  const vagaDoCaso = criarLimitador(1);
+  // o caso de uma unidade não-Anthropic roda dentro do `foraDoLote` REAL (o de `rodarCaso`, exportado) e chama o classificador dali: as duas vagas não podem ser a mesma.
+  // Se alguém trocar o limitador do classificador por este, o 1º caso segura a vaga e espera o classificador, que espera a mesma vaga: o teste cai por «travou».
   const rs = await Promise.race([
-    Promise.all([1, 2, 3].map(() => vagaDoCaso(() => classificar([])))),
+    Promise.all([1, 2, 3].map(() => foraDoLote(() => classificar([])))),
     new Promise<'travou'>((ok) => setTimeout(() => ok('travou'), 2_000)),
   ]);
   assert.notEqual(rs, 'travou');
   assert.equal(estado.total, 3);
+  assert.equal(estado.maximo, 1, 'e o classificador segue UM por vez (a vaga própria dele)');
 });
