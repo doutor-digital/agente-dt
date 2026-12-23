@@ -60,13 +60,15 @@ export async function herdarPausaDoContato(a: {
   conferidas: Map<number, number>;
   portas: PortasDaPausaDoContato;
   ligada?: boolean;
-  /** a conversa vai calar por OUTRA razão que não a pausa (tratamento, grupo, interno, esperando humano): a herança não se mete */
+  /** a conversa vai calar por OUTRA razão (tratamento, grupo, interno, esperando humano): a herança não pausa nada; só grava a marca se a conversa já estava pausada */
   jaCalada?: boolean;
   agora?: () => number;
 }): Promise<'calar' | 'seguir'> {
   const { conversa, lida, portas } = a;
-  if (a.ligada === false || a.jaCalada || !portas.etiquetasDoContato) return 'seguir';
+  if (a.ligada === false || !portas.etiquetasDoContato) return 'seguir';
   if (!lida.contatoId || lida.grupo || lida.interno) return 'seguir';
+  // outra razão de calar (tratamento, grupo…) e a conversa não está pausada: não há o que herdar aqui
+  if (a.jaCalada && !lida.etiquetas.includes(ETIQUETA_PAUSA)) return 'seguir';
   // já herdou uma vez (e alguém devolveu à Sofia, ou resolveu): não herda de novo
   if (lida.attrs[ATRIBUTO_PAUSA_DO_CONTATO]) return 'seguir';
   const agora = (a.agora ?? Date.now)();
@@ -130,7 +132,11 @@ export function portaDaPausaEmFila(base: PortaDaPausa, mudar: (conversa: number,
       atributosLidos = c.attrs;
       return c;
     },
-    etiquetas: (id, lista) => mudar(id, lista.filter((e) => !etiquetasLidas.includes(e)), etiquetasLidas.filter((e) => !lista.includes(e))),
+    async etiquetas(id, lista) {
+      const lidas = etiquetasLidas;
+      await mudar(id, lista.filter((e) => !lidas.includes(e)), lidas.filter((e) => !lista.includes(e)));
+      etiquetasLidas = [...lista]; // o desfazer de `pausarSemMensagem` (atributos que falham) parte do que acabou de ser gravado
+    },
     async atributos(id, attrs) {
       const mudados = Object.fromEntries(Object.entries(attrs).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(atributosLidos[k])));
       const agora = (await base.conversa(id)).attrs;

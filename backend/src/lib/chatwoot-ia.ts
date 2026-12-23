@@ -1148,7 +1148,7 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
   // o CONTATO está com `ia-pausada` e esta conversa ainda não (contato importado): a conversa é pausada uma vez e a Sofia cala (chatwoot-pausa-do-contato.ts).
   // Outra razão de calar (paciente em tratamento, grupo, interno, esperando humano) tem a precedência e segue o desfecho que já tinha; a conversa já pausada
   // só ganha a marca da herança (para o «Devolver para a Sofia» não ser desfeito pelo contato).
-  if (await herdarPausaDoContato({ conversa: m.conversa, lida, modo, conferidas: mem.contatoConferido, portas: p, ligada: pausaDoContatoLigada(), jaCalada: !!calar && calar !== 'ia-pausada' }) === 'calar') {
+  if (await herdarPausaDoContato({ conversa: m.conversa, lida, modo, conferidas: mem.contatoConferido, portas: p, ligada: pausaDoContatoLigada(), jaCalada: !!calar }) === 'calar') {
     info.motivo = 'ia-pausada';
     return 'calada';
   }

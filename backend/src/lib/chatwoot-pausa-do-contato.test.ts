@@ -286,3 +286,30 @@ test('a pausa herdada grava pela FILA: soma só a etiqueta que ela pôs e muda s
   assert.equal(attrs[ATRIBUTO_PAUSA_DO_CONTATO], 'agora');
   assert.equal(gravouAtributos.length, 1);
 });
+
+test('se a gravação dos atributos falha, o desfazer tira a etiqueta que a pausa acabou de pôr (nada de pausa sem dono)', async () => {
+  let etiquetas = ['anuncio'];
+  const base: PortaDaPausa = {
+    conversa: async () => ({ etiquetas: [...etiquetas], atendente: null, attrs: {}, status: 'open' }),
+    etiquetas: async () => assert.fail('tem de passar pela fila'),
+    atribuir: async () => {},
+    atributos: async () => {
+      throw new Error('500 do Chatwoot');
+    },
+    nota: async () => {},
+    agora: () => new Date('2026-12-23T14:00:00Z'),
+  };
+  const mudar = async (_id: number, somar: string[], tirar: string[]) => {
+    etiquetas = [...new Set([...etiquetas.filter((e) => !tirar.includes(e)), ...somar])];
+  };
+  await assert.rejects(pausarPorHeranca(portaDaPausaEmFila(base, mudar), 12, { [ATRIBUTO_PAUSA_DO_CONTATO]: 'agora' }), /500/);
+  assert.deepEqual(etiquetas, ['anuncio'], 'a etiqueta ia-pausada foi desfeita');
+});
+
+test('conversa com «esperando-humano» E «ia-pausada» (outra razão de calar vem primeiro) e contato pausado: a marca é gravada; depois do «Devolver» não repausa', async () => {
+  const a = chatwoot({ contato: ['ia-pausada'], conversa: ['esperando-humano', 'ia-pausada'] });
+  a.c.attrs = { ia_pausada_por: 'Ana', ia_pausada_em: '2026-12-23T10:00:00.000Z' };
+  assert.equal(await rodarSofia(M, a.p, novaMemoriaDaIa()), 'calada');
+  assert.ok(a.c.attrs[ATRIBUTO_PAUSA_DO_CONTATO], 'a marca foi gravada');
+  assert.deepEqual(a.c.etiquetas.sort(), ['esperando-humano', 'ia-pausada'], 'as etiquetas ficam como estavam');
+});
