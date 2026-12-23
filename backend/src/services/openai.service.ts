@@ -1,7 +1,6 @@
 import { ChatOpenAI, type ChatOpenAICallOptions } from '@langchain/openai';
 import { emSimulacao, somarCustoDaSimulacao } from '../simulacao/contexto.js';
 import { ChatAnthropic } from '@langchain/anthropic';
-import Anthropic from '@anthropic-ai/sdk';
 import { AsyncCaller } from '@langchain/core/utils/async_caller';
 import { stampRetryable } from '@langchain/core/errors';
 import { ChatGoogleGenerativeAI } from '@langchain/google-genai';
@@ -285,10 +284,17 @@ export function resolveModelName(unit: Unit | null, override?: string | null): s
  * Tratamento de falha de UMA tentativa do cliente em lote: igual ao do LangChain (4xx não repete, 429 sem aviso não repete…), mais uma regra — timeout ou pedido
  * abortado NÃO repete. O pedido que estourou o prazo pode ainda estar rodando no lote (que cobra); mandar de novo cobraria o item duas vezes.
  */
-const tratamentoPadraoDeFalha = (new AsyncCaller({}) as unknown as { onFailedAttempt: (erro: unknown) => void }).onFailedAttempt;
+const tratamentoPadraoDeFalha = (new AsyncCaller({}) as unknown as { onFailedAttempt?: (erro: unknown) => void }).onFailedAttempt;
+/**
+ * Pelo NOME, não por `instanceof`: o `@langchain/anthropic` resolve a SUA cópia do SDK (peer `zod` diferente), então o erro de timeout que o ChatAnthropic lança não é
+ * instância da classe que este módulo importa.
+ */
+const ERROS_QUE_NAO_REPETEM_EM_LOTE = new Set(['APIConnectionTimeoutError', 'APIUserAbortError']);
 export function pararDepoisDeTimeoutEmLote(erro: unknown): void {
-  if (erro instanceof Anthropic.APIConnectionTimeoutError || erro instanceof Anthropic.APIUserAbortError) throw stampRetryable(erro, false);
-  tratamentoPadraoDeFalha(erro);
+  const nome = typeof erro === 'object' && erro !== null ? (erro as { name?: unknown }).name : undefined;
+  if (typeof nome === 'string' && ERROS_QUE_NAO_REPETEM_EM_LOTE.has(nome)) throw stampRetryable(erro, false);
+  // se uma versão nova do LangChain tirar o tratamento padrão, segue sem ele (repete como o `AsyncCaller` faria) em vez de trocar o erro real por um TypeError
+  tratamentoPadraoDeFalha?.(erro);
 }
 
 export function createChatModel(
@@ -306,8 +312,8 @@ export function createChatModel(
       maxTokens: maxTokensComFolga(modelo, overrides.maxTokens ?? unit.openaiMaxTokens ?? 1024),
       // Em lote NÃO se repete depois de TIMEOUT: o prazo do cliente (2 voltas de lote + 5 min) não conta a fila do tempo real (`tempoRealMax` por vez), então no pior
       // caso a chamada passa dele; o SDK desistiria e o LangChain mandaria o MESMO pedido de novo, e o lote cobraria o item duas vezes (`onFailedAttempt` barra só esse
-      // caso). O resto segue com as repetições de sempre: item que o lote devolve com erro (529 sobrecarga, 500, 429; `anthropic-lote.ts`, `errored`) NÃO é cobrado e
-      // volta como erro HTTP ao cliente, que refaz o pedido uma vez, como antes do lote. (A fila só manda para o tempo real o que o lote não entregou: prazo estourado,
+      // caso). O resto segue com as repetições de sempre: item que o lote devolve com erro (529 sobrecarga, 500; `anthropic-lote.ts`, `errored`) NÃO é cobrado e
+      // volta como erro HTTP ao cliente, que refaz o pedido uma vez, como antes do lote (429 sem `retry-after` o LangChain não repete, nem fora do lote). (A fila só manda para o tempo real o que o lote não entregou: prazo estourado,
       // cancelado, expirado — não o que veio com erro.)
       maxRetries: OPENAI_MAX_RETRIES,
       ...(emLote ? { onFailedAttempt: pararDepoisDeTimeoutEmLote } : {}),

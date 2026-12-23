@@ -10,7 +10,6 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { HumanMessage, SystemMessage } from '@langchain/core/messages';
 import type { Unit } from '@prisma/client';
-import Anthropic from '@anthropic-ai/sdk';
 
 // Prova de ponta a ponta com o SDK OFICIAL da Anthropic (batches.create → retrieve → results em JSONL) contra um servidor HTTP falso:
 // o que o SDK manda e lê é o contrato real; o que o servidor decide (latência, cache) é o que NÃO se prova aqui.
@@ -143,24 +142,49 @@ test('em lote o cliente NÃO repete depois de TIMEOUT (cobraria o item duas veze
   assert.equal(tentativas(emLote), Number(process.env.OPENAI_MAX_RETRIES ?? 1), 'as novas tentativas de sempre seguem valendo');
   assert.equal(tentativas(foraDoLote), Number(process.env.OPENAI_MAX_RETRIES ?? 1));
 
-  // quantas vezes o pedido sai quando ele falha com `erro` em toda tentativa
-  const saidas = async (modelo: unknown, fazerErro: () => Error): Promise<number> => {
+  // quantas vezes o pedido sai quando ele falha com `erro` em toda tentativa (erros montados à mão, com o NOME que o SDK dá)
+  const saidas = async (modelo: unknown, nome: string, status?: number): Promise<number> => {
     let n = 0;
     await (modelo as Chamador).caller
       .call(async () => {
         n += 1;
-        throw fazerErro();
+        throw Object.assign(new Error(nome), { name: nome, ...(status ? { status } : {}) });
       })
       .catch(() => undefined);
     return n;
   };
-  const sobrecarga = () => Anthropic.APIError.generate(529, { type: 'error', error: { type: 'overloaded_error', message: 'cheio' } }, 'cheio', new Headers()) as Error;
-  const timeout = () => new Anthropic.APIConnectionTimeoutError();
-  assert.equal(await saidas(emLote, sobrecarga), 2, 'item do lote com erro 529: o cliente refaz uma vez, como antes do lote');
-  assert.equal(await saidas(emLote, timeout), 1, 'timeout em lote: NÃO refaz (o item pode estar rodando no lote e seria cobrado de novo)');
-  assert.equal(await saidas(emLote, () => new Anthropic.APIUserAbortError()), 1);
-  assert.equal(await saidas(foraDoLote, timeout), 2, 'fora do lote o timeout repete como sempre');
-  assert.equal(await saidas(foraDoLote, sobrecarga), 2);
+  const comRepeticao = Number(process.env.OPENAI_MAX_RETRIES ?? 1) + 1; // o pedido + as novas tentativas configuradas
+  assert.equal(await saidas(emLote, 'InternalServerError', 529), comRepeticao, 'item do lote com erro 529: o cliente refaz uma vez, como antes do lote');
+  assert.equal(await saidas(emLote, 'APIConnectionTimeoutError'), 1, 'timeout em lote: NÃO refaz (o item pode estar rodando no lote e seria cobrado de novo)');
+  assert.equal(await saidas(emLote, 'APIUserAbortError'), 1);
+  assert.equal(await saidas(foraDoLote, 'APIConnectionTimeoutError'), comRepeticao, 'fora do lote o timeout repete como sempre');
+  assert.equal(await saidas(foraDoLote, 'InternalServerError', 529), comRepeticao);
+});
+
+test('em lote, com o ChatAnthropic de verdade (a cópia do SDK dele): timeout NÃO manda o pedido de novo; item com erro 529 manda uma vez mais', async () => {
+  const { pararDepoisDeTimeoutEmLote } = await import('./openai.service.js');
+  const { ChatAnthropic } = await import('@langchain/anthropic');
+  const chamadas = async (travar: boolean): Promise<number> => {
+    let n = 0;
+    const modelo = new ChatAnthropic({
+      apiKey: 'sk-ant-teste',
+      model: 'claude-sonnet-5',
+      maxRetries: 1,
+      onFailedAttempt: pararDepoisDeTimeoutEmLote,
+      clientOptions: {
+        timeout: 40,
+        fetch: (async (_url: unknown, init?: RequestInit) => {
+          n += 1;
+          if (!travar) return new Response(JSON.stringify({ type: 'error', error: { type: 'overloaded_error', message: 'cheio' } }), { status: 529, headers: { 'content-type': 'application/json' } });
+          return new Promise<Response>((_ok, no) => init?.signal?.addEventListener('abort', () => no(new DOMException('abortado', 'AbortError')), { once: true }));
+        }) as typeof fetch,
+      },
+    });
+    await modelo.invoke([new HumanMessage('oi')]).catch(() => undefined);
+    return n;
+  };
+  assert.equal(await chamadas(true), 1, 'estourou o prazo do cliente: o pedido sai UMA vez');
+  assert.equal(await chamadas(false), 2, 'o lote devolveu 529 (item sem cobrança): uma nova tentativa, como antes');
 });
 
 // ── o custo ──────────────────────────────────────────────────────────────────────────────────────
