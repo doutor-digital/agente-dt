@@ -6,7 +6,7 @@ import type { Unit } from '@prisma/client';
 /**
  * O follow-up precisa saber que dia é hoje.
  *
- * Serra, 24/09/2026: a paciente Cátia pediu "me procure depois do dia 05 de outubro" e o
+ * Serra, 24/09/2026: uma paciente pediu "me procure depois do dia 05 de outubro" e o
  * follow-up respondeu, no MESMO dia, "passando o dia 05/10 aqui está" e logo depois
  * "o dia 05/10 já passou!". A conversa normal nunca erra isso porque recebe o bloco
  * <calendario>; o follow-up era montado sem ele e o modelo chutava a data.
