@@ -148,12 +148,29 @@ export function prazoDoClienteEmLoteMs(opcoes: OpcoesDoLote = lerOpcoesDoLote())
 }
 
 /**
+ * Folga entre uma tentativa e a próxima do cliente do modelo (o LangChain espera 1 s, 2 s, 4 s… entre elas, mais o tempo de a fila reagrupar o pedido e de o
+ * tempo real assumir o que sobrou). Larga de propósito: errar para cima só pede um prazo maior ao processo de teste; errar para baixo cobra o lote à toa.
+ */
+export const ESPERA_ENTRE_TENTATIVAS_EM_LOTE_MS = 60_000;
+
+/**
+ * O pior prazo de UMA chamada ao modelo em lote: o item que o lote devolve com erro (529, 500) não é cobrado e o cliente refaz o pedido (`novasTentativas`
+ * vezes), e cada tentativa pode esperar dois ciclos de lote (`prazoDoClienteEmLoteMs`) — mais a espera entre elas. Timeout não repete (ver `openai.service.ts`),
+ * então este é o teto do que o grafo precisa esperar sem cair no plano B enquanto o lote ainda cobra.
+ */
+export function prazoDeUmaChamadaEmLoteMs(novasTentativas: number, opcoes: OpcoesDoLote = lerOpcoesDoLote()): number {
+  const n = Number.isFinite(novasTentativas) && novasTentativas > 0 ? Math.floor(novasTentativas) : 0;
+  return (1 + n) * prazoDoClienteEmLoteMs(opcoes) + n * ESPERA_ENTRE_TENTATIVAS_EM_LOTE_MS;
+}
+
+/**
  * Os prazos do GRAFO (35 s por chamada, 20 s do plano B, 55 s da cadeia…) são menores que qualquer lote: com eles, o grafo desistiria da espera, cairia no
  * plano B e o lote seria pago à toa. Em vez de mexer neles, o simulador em lote EXIGE que o processo do teste os tenha subido (variáveis de ambiente do contêiner
- * avulso da bateria). Devolve o nome do que está curto; vazio = serve.
+ * avulso da bateria). O mínimo é o de UMA chamada COM as novas tentativas do cliente (`prazoDeUmaChamadaEmLoteMs`), não só o de uma tentativa: o item refeito
+ * continua no lote e é cobrado, então o grafo não pode desistir antes. Devolve o nome do que está curto; vazio = serve.
  */
-export function prazosCurtosParaLote(prazos: Record<string, number>, opcoes: OpcoesDoLote = lerOpcoesDoLote()): string[] {
-  const minimo = prazoDoClienteEmLoteMs(opcoes);
+export function prazosCurtosParaLote(prazos: Record<string, number>, novasTentativas: number, opcoes: OpcoesDoLote = lerOpcoesDoLote()): string[] {
+  const minimo = prazoDeUmaChamadaEmLoteMs(novasTentativas, opcoes);
   return Object.entries(prazos)
     .filter(([, ms]) => !(ms >= minimo))
     .map(([nome]) => nome);

@@ -25,7 +25,7 @@ import { guardaInstalada } from './guarda-de-rede.js';
 import { prazosCurtosParaLote } from '../lib/anthropic-lote.js';
 import { AGENT_NODE_TIMEOUT_MS, PLANO_B_TIMEOUT_MS } from '../agent/llm-policy.js';
 import { CADEIA_PRAZO_TOTAL_MS } from '../agent/cadeia-reserva.js';
-import { LLM_TIMEOUT_MS } from '../services/openai.service.js';
+import { LLM_TIMEOUT_MS, OPENAI_MAX_RETRIES } from '../services/openai.service.js';
 import { entregaDaResposta, type EntregaSimulada } from './entrega.js';
 import { copiarEstadoDoMundo, novoEstadoDoMundo, restaurarEstadoDoMundo, simularFerramentas, type ChamadaDaSimulacao, type EstadoDoMundoSimulado } from './ferramentas-simuladas.js';
 import type { AmbienteDaSimulacao } from './ambiente.js';
@@ -290,10 +290,10 @@ export async function rodarSimulacaoDaClinica(
   // falha fechada: sem a guarda de rede instalada (server.ts), a simulação não roda — Asaas, Evolution e a franquia dependem dela
   if (!guardaInstalada()) return { ok: false, status: 500, error: 'guarda_de_rede_nao_instalada', message: 'instalarGuardaDeRede() não foi chamada neste processo' };
   // lote: falha FECHADA. Os prazos do grafo (35 s por chamada, 20 s do plano B, 55 s da cadeia) estouram antes do lote terminar: o turno cairia no plano B
-  // e o lote seria cobrado à toa. Quem liga o lote sobe esses prazos no ambiente do processo de teste (LLM_TIMEOUT_MS, AGENT_NODE_TIMEOUT_MS, AGENT_FALLBACK_TIMEOUT_MS e AGENT_CADEIA_PRAZO_MS, cada um ≥ `prazoDoClienteEmLoteMs()`; o texto da falha diz quais).
+  // e o lote seria cobrado à toa. Quem liga o lote sobe esses prazos no ambiente do processo de teste (LLM_TIMEOUT_MS, AGENT_NODE_TIMEOUT_MS, AGENT_FALLBACK_TIMEOUT_MS e AGENT_CADEIA_PRAZO_MS, cada um ≥ `prazoDeUmaChamadaEmLoteMs(OPENAI_MAX_RETRIES)`: dois ciclos de lote por tentativa, vezes (1 + novas tentativas), mais a espera entre elas; o texto da falha diz quais).
   const emLote = opcoes.lote ?? process.env.SIMULADOR_LOTE === '1';
   if (emLote) {
-    const curtos = prazosCurtosParaLote({ LLM_TIMEOUT_MS, AGENT_NODE_TIMEOUT_MS, AGENT_FALLBACK_TIMEOUT_MS: PLANO_B_TIMEOUT_MS, AGENT_CADEIA_PRAZO_MS: CADEIA_PRAZO_TOTAL_MS });
+    const curtos = prazosCurtosParaLote({ LLM_TIMEOUT_MS, AGENT_NODE_TIMEOUT_MS, AGENT_FALLBACK_TIMEOUT_MS: PLANO_B_TIMEOUT_MS, AGENT_CADEIA_PRAZO_MS: CADEIA_PRAZO_TOTAL_MS }, OPENAI_MAX_RETRIES);
     if (curtos.length > 0) return { ok: false, status: 500, error: 'lote_sem_prazo', message: `lote ligado, mas estes prazos são curtos demais para esperar um lote: ${curtos.join(', ')}` };
   }
   const anteriores = historico.slice(0, -1);

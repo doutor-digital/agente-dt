@@ -176,7 +176,7 @@ const OPENAI_TIMEOUT_MS = Number(process.env.OPENAI_TIMEOUT_MS) || 15000;
  * Google costumam demorar mais com prompt grande.
  */
 export const LLM_TIMEOUT_MS = Number(process.env.LLM_TIMEOUT_MS) || 30000;
-const OPENAI_MAX_RETRIES = Number.isFinite(Number(process.env.OPENAI_MAX_RETRIES))
+export const OPENAI_MAX_RETRIES = Number.isFinite(Number(process.env.OPENAI_MAX_RETRIES))
   ? Number(process.env.OPENAI_MAX_RETRIES)
   : 1;
 /** O prazo real de UMA chamada ao modelo de hoje: o prazo de cada tentativa vezes a primeira mais as novas tentativas (o cliente da Anthropic refaz sozinho). */
@@ -290,6 +290,10 @@ const tratamentoPadraoDeFalha = (new AsyncCaller({}) as unknown as { onFailedAtt
  * instância da classe que este módulo importa.
  */
 const ERROS_QUE_NAO_REPETEM_EM_LOTE = new Set(['APIConnectionTimeoutError', 'APIUserAbortError']);
+// `APIConnectionError` (queda de conexão, sem status) fica de fora de propósito e REPETE em lote. Em lote ele só aparece quando a queda para o tempo real perde o
+// socket (`anthropic-lote.ts`, `tempoReal`): o item não foi entregue e, se a Anthropic chegou a cobrá-lo, foi no máximo uma vez a mais, no pior caso e raro. Barrar
+// trocaria isso por perder o item da bateria numa queda de rede passageira. O prazo do grafo já conta com essa nova tentativa (`prazoDeUmaChamadaEmLoteMs`). Se a
+// medição mostrar item cobrado em dobro, é só acrescentar o nome à lista acima.
 export function pararDepoisDeTimeoutEmLote(erro: unknown): void {
   const nome = typeof erro === 'object' && erro !== null ? (erro as { name?: unknown }).name : undefined;
   if (typeof nome === 'string' && ERROS_QUE_NAO_REPETEM_EM_LOTE.has(nome)) throw stampRetryable(erro, false);

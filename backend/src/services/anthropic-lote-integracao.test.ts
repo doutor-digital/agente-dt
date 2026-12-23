@@ -157,6 +157,7 @@ test('em lote o cliente NÃO repete depois de TIMEOUT (cobraria o item duas veze
   assert.equal(await saidas(emLote, 'InternalServerError', 529), comRepeticao, 'item do lote com erro 529: o cliente refaz uma vez, como antes do lote');
   assert.equal(await saidas(emLote, 'APIConnectionTimeoutError'), 1, 'timeout em lote: NÃO refaz (o item pode estar rodando no lote e seria cobrado de novo)');
   assert.equal(await saidas(emLote, 'APIUserAbortError'), 1);
+  assert.equal(await saidas(emLote, 'APIConnectionError'), comRepeticao, 'queda de conexão em lote repete de propósito (decisão registrada em `ERROS_QUE_NAO_REPETEM_EM_LOTE`)');
   assert.equal(await saidas(foraDoLote, 'APIConnectionTimeoutError'), comRepeticao, 'fora do lote o timeout repete como sempre');
   assert.equal(await saidas(foraDoLote, 'InternalServerError', 529), comRepeticao);
 });
