@@ -2724,8 +2724,8 @@ export function renderPacienteNaFranquia(p: PacienteNaFranquia | null | undefine
  * Chave `falha-nao-e-silencio`: o aviso de que uma leitura FALHOU (vazio quando nada falhou, e então o prompt é o de sempre). Os textos moram em `lib/avisos-de-leitura.ts`,
  * que o CRM Atende também usa. Vai ao lado dos blocos que a falha fez sumir (consulta, cadastro pelo telefone, etapa).
  */
-export function renderAvisoDeFalhaDeLeitura(falhas: readonly string[] | null | undefined): string {
-  const texto = textoDoAvisoDeLeitura(falhas);
+export function renderAvisoDeFalhaDeLeitura(falhas: readonly string[] | null | undefined, slug?: string | null): string {
+  const texto = textoDoAvisoDeLeitura(falhas, slug);
   return texto ? xmlBlock('leitura_que_falhou', texto) : '';
 }
 
@@ -3159,7 +3159,7 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
     if (cartaoBlockSingle) pushVS(cartaoBlockSingle);
     const anuncioBlockSingle = renderAnuncioDeOrigem(estadoEtapa?.anuncio);
     if (etapaBlockSingle) pushVS(etapaBlockSingle);
-    const falhaBlockSingle = renderAvisoDeFalhaDeLeitura(input.falhasDeLeitura);
+    const falhaBlockSingle = renderAvisoDeFalhaDeLeitura(input.falhasDeLeitura, unit.slug);
     if (falhaBlockSingle) pushVS(falhaBlockSingle);
     if (anuncioBlockSingle) pushVS(anuncioBlockSingle);
     const ofertaBlockSingle = renderOfertaDaCampanha(input.ofertaDaCampanha, undefined, unit.slug);
@@ -3284,7 +3284,7 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
   if (cartaoBlock) pushV(cartaoBlock);
   const etapaBlock = renderEtapaLead(estadoEtapa, unit.spineTimezone, agoraLocalISO(fusoDaUnidade(unit), input.agora), unit.slug);
   if (etapaBlock) pushV(etapaBlock);
-  const falhaBlock = renderAvisoDeFalhaDeLeitura(input.falhasDeLeitura);
+  const falhaBlock = renderAvisoDeFalhaDeLeitura(input.falhasDeLeitura, unit.slug);
   if (falhaBlock) pushV(falhaBlock);
 
   // DEPOIS de <coleta_origem> de propósito: quando o rastreio já sabe o anúncio,
@@ -3408,7 +3408,7 @@ export function composeSystemPromptParts(input: ComposeInput): {
   if (cartaoBlock) dynamic.push(cartaoBlock);
   const etapaBlock = renderEtapaLead(estadoEtapa, unit.spineTimezone, agoraLocalISO(fusoDaUnidade(unit), input.agora), unit.slug);
   if (etapaBlock) dynamic.push(etapaBlock);
-  const falhaBlock = renderAvisoDeFalhaDeLeitura(input.falhasDeLeitura);
+  const falhaBlock = renderAvisoDeFalhaDeLeitura(input.falhasDeLeitura, unit.slug);
   if (falhaBlock) dynamic.push(falhaBlock);
   // O anúncio que ele clicou. Faltava aqui desde a divisão cacheável/dinâmica (17/09): só
   // `composeSystemPrompt` montava o bloco, e o caminho que a Sofia usa é este — 0 de ~5.000

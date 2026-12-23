@@ -99,6 +99,11 @@ const FRASES = {
     antes: 'Sem o link, diga que a equipe envia o Pix em instantes.',
     depois: 'Sem o link, diga que a equipe vai enviar o Pix por aqui, sem prometer prazo.',
   },
+  /** Leitura que FALHOU (agenda, etapa, cadastro na franquia): o fim da ordem «não afirme nem negue; diga que vai confirmar.» (avisos-de-leitura.ts e o aviso do CRM). */
+  'leitura-falhou': {
+    antes: 'diga que vai confirmar.',
+    depois: 'diga que vai pedir pra equipe responder e passe a conversa para a equipe (pausar_ia); sem prometer retorno nem prazo.',
+  },
   'agendar-equipe-avisada': {
     antes: 'Diga em UMA frase que vai confirmar com a equipe e responde ao paciente por aqui (sem prometer prazo).',
     depois: 'Diga em UMA frase que vai pedir pra equipe responder por aqui e passe a conversa para a equipe (pausar_ia); sem prometer retorno nem prazo.',

@@ -8,7 +8,7 @@ import type { Unit } from '@prisma/client';
 import type { ConversaLida } from './chatwoot-porta.js';
 import { novaMemoriaDaIa, rodarSofia, type Fala, type PortasDaIa } from './chatwoot-ia.js';
 import { rodarSofiaDoChatwoot, type PortaDoChatwoot, type ResultadoDaSofia } from './chatwoot-sofia.js';
-import { AVISO_DA_FRANQUIA_NAO_CONFERIDA, enxergarOPaciente, enxergarOPacienteNoChatwoot, FONTES_DO_ENXERGA, type ResultadoDoEnxerga } from './chatwoot-enxerga-paciente.js';
+import { avisoDaFranquiaNaoConferida, enxergarOPaciente, enxergarOPacienteNoChatwoot, FONTES_DO_ENXERGA, type ResultadoDoEnxerga } from './chatwoot-enxerga-paciente.js';
 import type { ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { juntarFalas } from './chatwoot-ia.js';
 import { ColetorDoContexto, type BancoDoRegistro } from './registro-do-contexto.js';
@@ -198,7 +198,7 @@ test('defeito inesperado DENTRO da chave ligada: a falha não vira silêncio —
     const entrada = { unit: { id: 'u-def', slug: SLUG } as unknown as Unit, slug: SLUG, caixa: 10, conversa: 12, mensagens: [] as any[], get telefone(): string | null { throw new Error('defeito inesperado'); } };
     const r = await enxergarOPacienteNoChatwoot(ctx, entrada, juntarFalas);
     assert.ok(r, 'a porta respondeu mesmo com o defeito');
-    assert.equal(r!.bloco, AVISO_DA_FRANQUIA_NAO_CONFERIDA);
+    assert.equal(r!.bloco, avisoDaFranquiaNaoConferida(SLUG)); // SLUG é de uma unidade da regra do «não prometer retorno»: o aviso é o da regra
     assert.equal(r!.falasDoModelo, null);
     assert.equal(r!.fontes[0]!.dados.situacao, 'falhou');
   } finally {

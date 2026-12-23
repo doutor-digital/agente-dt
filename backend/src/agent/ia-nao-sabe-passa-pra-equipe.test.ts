@@ -14,6 +14,8 @@ import { aplicarGuardrail } from './guardrail.js';
 import { DEFAULT_TOOL_DESCRIPTIONS, buildTools } from './tools.js';
 import { DEFAULTS } from './config.js';
 import { recadoSemAlvo } from './remarcacao.js';
+import { textoDoAvisoDeLeitura } from '../lib/avisos-de-leitura.js';
+import { AVISO_DA_FRANQUIA_NAO_CONFERIDA, avisoDaFranquiaNaoConferida, blocoDaFranquia } from '../lib/chatwoot-enxerga-paciente.js';
 import { textoDoSinal } from './sinal-pix-tool.js';
 import { passoDoComprovante } from './etapa-da-conversa.js';
 import { renderPerguntaDoPaciente } from './pergunta-do-paciente.js';
@@ -183,4 +185,24 @@ test('o prompt com agenda: «agenda pausada» NÃO manda pausar a IA e diz que a
   const fora = composeSystemPrompt({ unit: comAgenda('doutor-hernia-salto') });
   assert.match(fora, /você volta em instantes com os horários\. NÃO ofereça nada nesse turno\./);
   assert.match(fora, /ver o melhor encaixe pra você e já te retorno\. Pode/);
+});
+
+test('leitura que FALHOU (Kommo e CRM): dentro da regra o fim é «pedir pra equipe responder»; fora, «diga que vai confirmar», palavra por palavra', () => {
+  const todas = ['agenda', 'memoria', 'etapa', 'paciente_na_franquia'];
+  const antes = textoDoAvisoDeLeitura(todas);
+  assert.match(antes, /diga que vai confirmar\./);
+  for (const slug of FORA) assert.equal(textoDoAvisoDeLeitura(todas, slug), antes, slug);
+  const dentro = textoDoAvisoDeLeitura(todas, DENTRO);
+  assert.doesNotMatch(dentro, /vai confirmar/);
+  assert.equal(dentro.match(/vai pedir pra equipe responder e passe a conversa para a equipe \(pausar_ia\); sem prometer retorno nem prazo\./g)?.length, 3, 'as 3 linhas que falam de consulta');
+  assert.ok(dentro.includes('releia a conversa'), 'a linha da memória segue igual');
+
+  const falhou = { tipo: 'falhou', porque: 'erro' } as never;
+  assert.equal(blocoDaFranquia(falhou), AVISO_DA_FRANQUIA_NAO_CONFERIDA);
+  for (const slug of FORA) assert.equal(blocoDaFranquia(falhou, slug), AVISO_DA_FRANQUIA_NAO_CONFERIDA, slug);
+  const crm = blocoDaFranquia(falhou, DENTRO);
+  assert.equal(crm, avisoDaFranquiaNaoConferida(DENTRO));
+  assert.doesNotMatch(crm, /diga que vai confirmar/);
+  assert.match(crm, /diga que vai pedir pra equipe responder e passe a conversa para a equipe \(pausar_ia\)/);
+  assert.match(crm, /O que ele disser vale como informação dele/, 'o resto do aviso segue');
 });

@@ -190,6 +190,11 @@ const CABECALHO_DO_AVISO = '# AGENDA DA FRANQUIA: NÃO FOI POSSÍVEL CONFERIR';
 export const AVISO_DA_FRANQUIA_NAO_CONFERIDA = `${CABECALHO_DO_AVISO}
 Agora não foi possível conferir a agenda nem o tratamento deste paciente no sistema da clínica. Isto NÃO quer dizer que ele não tenha consulta ou tratamento. Não afirme nem negue consulta, horário ou tratamento, e não o trate como paciente novo por causa disso: diga que vai confirmar. O que ele disser vale como informação dele, não como confirmação.`;
 
+/** O mesmo aviso, por unidade: dentro da regra do «não prometer retorno» o fim é o pedido à equipe; fora dela é `AVISO_DA_FRANQUIA_NAO_CONFERIDA`, palavra por palavra. */
+export function avisoDaFranquiaNaoConferida(slug?: string | null): string {
+  return AVISO_DA_FRANQUIA_NAO_CONFERIDA.split(fraseDaUnidade(null, 'leitura-falhou')).join(fraseDaUnidade(slug, 'leitura-falhou'));
+}
+
 /**
  * A condição para a Sofia falar de data ou tratamento (decisão do dono em 10/12/2026: «Pode, confirmando o nome»): família divide WhatsApp, então ANTES de citar data, horário ou tratamento
  * ela pergunta e confirma em nome de quem está a consulta; nome que não bate, ou paciente que não confirma: não cita e segue como «existe cadastro». Esta regra é DIFERENTE da do Kommo
@@ -212,7 +217,7 @@ Existe um cadastro de paciente na clínica com um telefone parecido com o desta 
  * manda CONFIRMAR em nome de quem está antes de dar data ou horário a quem escreve.
  */
 export function blocoDaFranquia(l: LeituraDaFranquia, slug?: string | null): string | null {
-  if (l.tipo === 'falhou') return AVISO_DA_FRANQUIA_NAO_CONFERIDA;
+  if (l.tipo === 'falhou') return avisoDaFranquiaNaoConferida(slug);
   if (l.tipo !== 'achou' || nadaADizer(l.paciente)) return null;
   // número que não bate inteiro (outro DDD com o mesmo final) ou decisão do dono de não mostrar a agenda: só se diz que EXISTE cadastro, sem data nem tratamento
   if (oQueMostrarDoCadastro(l.numeroConfere) === 'so_existe') return BLOCO_SO_EXISTE_CADASTRO;
@@ -562,7 +567,7 @@ export async function enxergarOPacienteNoChatwoot(
     logger.error({ err: String(err), conversa: a.conversa, unit: a.slug }, `${ID_ENXERGA_PACIENTE}: defeito inesperado — a Sofia recebe o aviso de agenda não conferida`);
     return {
       falasDoModelo: null,
-      bloco: AVISO_DA_FRANQUIA_NAO_CONFERIDA,
+      bloco: avisoDaFranquiaNaoConferida(a.slug),
       fontes: [
         { nome: 'chatwoot_historico_paginas', dados: { situacao: 'falhou' } },
         { nome: 'chatwoot_autoria_das_falas', dados: { situacao: 'falhou' } },
