@@ -1,3 +1,4 @@
+import { _esquecerOBancoParaTeste } from '../lib/automacoes-estado.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Unit } from '@prisma/client';
@@ -325,11 +326,13 @@ test('<valor_e_horario> sem agenda (gêmeas -resgate, spine_enabled falso): só 
 function comValorEHorario<T>(slugs: string, fn: () => T): T {
   const antes = process.env.PRECO_DEPOIS_DA_DOR_SLUGS;
   process.env.PRECO_DEPOIS_DA_DOR_SLUGS = slugs;
+  _esquecerOBancoParaTeste(); // `automacaoLigada` guarda o estado: sem isto o resultado depende da ordem dos testes
   try {
     return fn();
   } finally {
     if (antes === undefined) delete process.env.PRECO_DEPOIS_DA_DOR_SLUGS;
     else process.env.PRECO_DEPOIS_DA_DOR_SLUGS = antes;
+    _esquecerOBancoParaTeste();
   }
 }
 

@@ -1352,8 +1352,8 @@ export function tabelaDeEstadosDoInicio(jeito: JeitoDaConversa): string {
     if (!nomeDepois) return tabela;
     const comNome = tabela.replace('  chegou agora                 →  acolher e pedir o nome. Só isso.\n', chegou);
     // <valor_e_horario> com agenda: a dor já entrega o valor + 2 horários (linha «contou a queixa»); «disse o que sente → investigar: onde dói, há quanto tempo» brigava com isso e trazia de volta
-    // o «há quanto tempo» (a UMA pergunta da dor já está na linha «chegou agora»). Só a chave do nome (sem <valor_e_horario>) continua investigando.
-    if (jeito.valorEHorario) return comNome.replace('  disse o nome                 →  investigar: onde dói, há quanto tempo\n', '');
+    // o «há quanto tempo» (a UMA pergunta da dor já está na linha «chegou agora»). Sem agenda a dor ainda vem ANTES do valor, e só a chave do nome (sem <valor_e_horario>) também continua investigando.
+    if (jeito.valorEHorario && !jeito.semAgenda) return comNome.replace('  disse o nome                 →  investigar: onde dói, há quanto tempo\n', '');
     return comNome.replace('  disse o nome                 →  investigar', '  disse o que sente            →  investigar');
   }
   const disseONome = jeito.nomeNaHoraDeMarcar

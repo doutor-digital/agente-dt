@@ -598,9 +598,12 @@ export function proximoPassoDoJeito(etapa: Etapa, jeito: JeitoDaConversa | null 
     return 'Cumprimente e entenda o motivo do contato com UMA pergunta sobre o que ele sente. NÃO peça o nome agora: o nome completo vem depois que ele escolher o horário. Não ofereça dia nem horário ainda.';
   }
   if (etapa === 'qualificar' && jeito.valorEHorario && !jeito.conduzirDireto) {
+    // as exceções do <valor_e_horario> repetidas aqui: este bloco vai no FIM do prompt e vence, então não pode calá-las
+    const excecoes = ' Exceções (<valor_e_horario>): na 2ª pergunta do preço, ou se ele disser que só quer o valor ou que não quer contar, o valor vai na 1ª frase (siga <preco_insistido>).';
+    const sinal = jeito.semPerguntaDeAlerta ? '' : ' Fala vaga de sinal de alerta («dormência», «formigamento»): a pergunta de UM sinal vem antes do valor.';
     return jeito.semAgenda
-      ? 'Entenda a queixa com UMA pergunta (onde dói e há quanto tempo; não pergunte o que atrapalha). Quando ele contar o que sente, responda na MESMA mensagem com o valor da consulta, sem oferecer dia nem horário e sem pergunta de impacto (<valor_e_horario>).'
-      : 'Entenda a queixa com UMA pergunta (onde dói e há quanto tempo; não pergunte o que atrapalha). Quando ele contar o que sente, responda na MESMA mensagem com o valor da consulta e DOIS horários (consulte a agenda ANTES de falar de dia ou horário), sem pergunta de impacto (<valor_e_horario>).';
+      ? `Entenda a queixa com UMA pergunta (onde dói e há quanto tempo; não pergunte o que atrapalha). Quando ele contar o que sente, responda na MESMA mensagem com o valor da consulta, sem oferecer dia nem horário e sem pergunta de impacto (<valor_e_horario>).${excecoes}${sinal}`
+      : `Entenda a queixa com UMA pergunta (onde dói e há quanto tempo; não pergunte o que atrapalha). Quando ele contar o que sente, responda na MESMA mensagem com o valor da consulta e DOIS horários (consulte a agenda ANTES de falar de dia ou horário), sem pergunta de impacto (<valor_e_horario>).${excecoes}${sinal}`;
   }
   return undefined;
 }

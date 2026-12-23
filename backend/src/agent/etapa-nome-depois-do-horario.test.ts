@@ -68,6 +68,14 @@ test('qualificar com <valor_e_horario>: UMA pergunta da dor; contou → valor + 
   assert.doesNotMatch(sem.replace('não pergunte o que atrapalha', ''), PEDE_IMPACTO);
 });
 
+test('qualificar com <valor_e_horario>: as EXCEÇÕES (2ª pergunta, «só quero o valor») e a pergunta de UM sinal de alerta ficam no bloco do fim do prompt', () => {
+  const t = texto(QUALIFICAR, COM_AGENDA);
+  assert.match(t, /Exceções \(<valor_e_horario>\): na 2ª pergunta do preço, ou se ele disser que só quer o valor ou que não quer contar, o valor vai na 1ª frase \(siga <preco_insistido>\)/);
+  assert.match(t, /pergunta de UM sinal vem antes do valor/);
+  assert.doesNotMatch(texto(QUALIFICAR, { ...COM_AGENDA, semPerguntaDeAlerta: true }), /pergunta de UM sinal/, 'a unidade sem pergunta de alerta não ouve isso');
+  assert.match(texto(QUALIFICAR, SEM_AGENDA), /Exceções \(<valor_e_horario>\)/);
+});
+
 test('qualificar SEM <valor_e_horario>: o texto e os exemplos de sempre (a pergunta de impacto é legítima fora da regra)', () => {
   const de_sempre = textoDaEtapaNoPrompt(QUALIFICAR, 'lead-1', { situacao: 'desconhecida' });
   assert.match(de_sempre, /Entenda a queixa \(onde dói, há quanto tempo, o que atrapalha\)/);
@@ -92,6 +100,13 @@ test('tabela de estados: com <valor_e_horario> e agenda a linha «disse o que se
   assert.match(tabelaDeEstadosDoInicio(SO_O_NOME), /disse o que sente {12}→ {2}investigar: onde dói, há quanto tempo/);
   // sem agenda: o nome segue e a linha também (a equipe marca; a pergunta da dor vem antes do valor)
   assert.match(tabelaDeEstadosDoInicio(SEM_AGENDA), /disse o nome {17}→ {2}investigar: onde dói, há quanto tempo/);
+  // sem agenda E com a chave do nome: a linha fica, só com o nome trocado por «o que sente» (como era antes do #880)
+  assert.match(tabelaDeEstadosDoInicio({ ...SEM_AGENDA, nomeNaHoraDeMarcar: true }), /disse o que sente {12}→ {2}investigar: onde dói, há quanto tempo/);
+  // o que sai com o <valor_e_horario> é SÓ o funil que ele dispensa: a tabela inteira termina nele, e a que sobra é o começo dela, sem nada depois
+  const inteira = tabelaDeEstadosDoInicio(CONVERSA_PADRAO);
+  assert.match(inteira, /contou o impacto[\s\S]*valor construído {13}→ {2}consultar horários e oferecer DUAS opções\n {34}concretas \(nunca "manhã ou tarde\?"\)\n$/, 'o funil é o FIM da tabela: cortar nele não perde linha nenhuma');
+  const cortada = tabelaDeEstadosDoInicio(SEM_AGENDA);
+  assert.equal(inteira.slice(0, inteira.indexOf('  contou o impacto')).replace('aprofundar o IMPACTO (ver abaixo)', 'valor da consulta, sem horário (ver valor_e_horario)'), cortada);
 });
 
 function unidade(slug: string): Unit {
