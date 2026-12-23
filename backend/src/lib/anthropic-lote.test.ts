@@ -467,9 +467,9 @@ test('o mínimo do grafo conta as novas tentativas do cliente: (1 + tentativas) 
   assert.equal(prazoDeUmaChamadaEmLoteMs(Number.NaN), uma, 'valor inválido não vira prazo menor que o de uma tentativa');
   assert.equal(prazoDeUmaChamadaEmLoteMs(-3), uma);
   // com 1 nova tentativa (o padrão de OPENAI_MAX_RETRIES), um prazo que só cobre UMA tentativa é curto: o grafo cairia no plano B e o item refeito seria cobrado à toa
-  assert.deepEqual(prazosCurtosParaLote({ SO_UMA_TENTATIVA: uma, COM_FOLGA_DEMAIS: uma + 1, SEM_A_ESPERA: 2 * uma, CERTO: 2 * uma + ESPERA_ENTRE_TENTATIVAS_EM_LOTE_MS }, 1), [
+  assert.deepEqual(prazosCurtosParaLote({ SO_UMA_TENTATIVA: uma, UMA_TENTATIVA_E_UM_MS: uma + 1, SEM_A_ESPERA: 2 * uma, CERTO: 2 * uma + ESPERA_ENTRE_TENTATIVAS_EM_LOTE_MS }, 1), [
     'SO_UMA_TENTATIVA',
-    'COM_FOLGA_DEMAIS',
+    'UMA_TENTATIVA_E_UM_MS',
     'SEM_A_ESPERA',
   ]);
   // opções próprias valem: prazo do lote maior pede grafo maior
