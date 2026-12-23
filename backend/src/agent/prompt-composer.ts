@@ -817,7 +817,8 @@ function renderEsperaRules(intents: Record<string, number>): string {
      **DATA EXPLÍCITA É O CASO MAIS FORTE DE TODOS.** "depois do dia 05 de outubro", "só no mês
      que vem", "a partir da semana que vem", "depois do carnaval" — aí não há dúvida nenhuma:
      mova para EM ESPERA e ponha ESSA data em ◷ Retomar em. Prometer a volta e NÃO mover é o
-     pior erro desta regra.
+     pior erro desta regra: uma paciente pediu "depois do dia 05 de outubro", ouviu "te procuro depois
+     do dia 05/10" e foi cobrada três vezes nos 23 minutos seguintes.
   2. ANTES de mover, salve os dois campos com as ferramentas de captura:
      ⊘ Motivo da espera (Exames · Vai decidir · Viajando · Financeiro agora não · Outro) e
      ◷ Retomar em. Use a data que o paciente disser; se não disser, conte a partir de hoje:
@@ -3351,8 +3352,9 @@ export function composeSystemPromptParts(input: ComposeInput): {
   // praticamente nunca, e os aprendizados quando alguém liga ou desliga uma lição
   // no console — medido: em lote, ~1× por semana. Ficavam fora do bloco cacheado
   // e eram cobrados de novo em TODA chamada. Vão pro fim do prefixo cacheado, num SEGUNDO bloco de 1 h (`corteDaUnidade`): a data nova
-  // muda só este bloco (~5 mil tokens) e o base grande (~40 mil) segue lido do cache — antes era um bloco só e a virada do dia regravava tudo
-  // (140 de 142 dias-unidade, 15–21/12/2026).
+  // muda só este bloco (~5 mil tokens) e o base grande (~40 mil) segue lido do cache — antes era um bloco só e a virada do dia regravava tudo.
+  // (As 140 regravações em 142 dias-unidade de 15–21/12/2026 eram, na maior parte, o cache expirando de madrugada — o aquecedor roda das 6 às
+  // 23 h —, não a data: o ganho vale onde há tráfego na virada do dia.)
   const porUnidade: string[] = [];
   porUnidade.push(xmlBlock('calendario', renderCalendario(input.agora ?? new Date(), fusoDaUnidade(unit))));
   const ondeFica = renderOndeFica(unit);
@@ -3991,8 +3993,8 @@ export function renderFatosDaUnidade(unit: Unit): string {
 /**
  * O prompt do follow-up precisa do calendário tanto quanto a conversa normal.
  *
- * Sem ele a Sofia não sabe que dia é hoje e inventa. Em 24/09/2026, na Serra, a paciente
- * Cátia disse "me procure depois do dia 05 de outubro" e o follow-up respondeu, no mesmo
+ * Sem ele a Sofia não sabe que dia é hoje e inventa. Em 24/09/2026, na Serra, uma
+ * paciente disse "me procure depois do dia 05 de outubro" e o follow-up respondeu, no mesmo
  * dia, "passando o dia 05/10 aqui está" e depois "o dia 05/10 já passou!" — duas vezes
  * afirmando que uma data futura tinha passado. A conversa normal acerta isso desde a
  * v1.68.0 porque recebe `<calendario>`; este caminho montava só persona + fatos + regras.

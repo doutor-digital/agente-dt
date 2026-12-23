@@ -422,7 +422,10 @@ export function mensagensParaOpenAI(mensagens: BaseMessage[]): BaseMessage[] {
     if (tipo === 'system') {
       if (typeof m.content === 'string') return m;
       // os blocos do sistema (prefixo em cache + parte dinâmica + nota da frente) separados por linha em branco, como texto corrido
-      const partes = m.content.map((b) => textoDe([b])).filter((t) => t.length > 0);
+      // (`marcado` = o bloco leva `cache_control`: é por isso, e não pelo texto, que `juntarBlocosDoSistema` cola os 2 blocos de 1 h sem linha a mais)
+      const partes = m.content
+        .map((b) => ({ text: textoDe([b]), marcado: !!b && typeof b === 'object' && 'cache_control' in (b as object) }))
+        .filter((p) => p.text.length > 0);
       return new SystemMessage(juntarBlocosDoSistema(partes));
     }
     if (tipo === 'ai') {

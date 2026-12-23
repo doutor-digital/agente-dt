@@ -54,6 +54,7 @@ function temMarcaDeCache(content: unknown): boolean {
 
 function semMarcaDeCache(m: BaseMessage): BaseMessage {
   if (!temMarcaDeCache(m.content)) return m;
+  const marcados = (m.content as unknown[]).map((b) => !!b && typeof b === 'object' && 'cache_control' in (b as object));
   const blocos = (m.content as unknown[]).map((b) => {
     if (!b || typeof b !== 'object') return b;
     const { cache_control: _marca, ...resto } = b as Record<string, unknown>;
@@ -62,7 +63,7 @@ function semMarcaDeCache(m: BaseMessage): BaseMessage {
   const soTexto = blocos.every((b) => typeof b === 'string' || (b as { type?: string })?.type === 'text');
   const content = (
     soTexto
-      ? juntarBlocosDoSistema(blocos.map((b) => (typeof b === 'string' ? b : ((b as { text?: string }).text ?? ''))))
+      ? juntarBlocosDoSistema(blocos.map((b, i) => ({ text: typeof b === 'string' ? b : ((b as { text?: string }).text ?? ''), marcado: marcados[i] })))
       : blocos
   ) as never;
   switch (m.getType()) {

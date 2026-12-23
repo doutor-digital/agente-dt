@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { SystemMessage, HumanMessage } from '@langchain/core/messages';
@@ -7,11 +7,12 @@ import type { Unit, UnitLesson } from '@prisma/client';
 import { composeSystemPromptParts } from './prompt-composer.js';
 import { mensagensParaOpenAI } from './ia-barata-na-frente.js';
 import { mensagensParaPlanoB } from './raciocinio-plano-b.js';
+import { logger } from '../lib/logger.js';
 import { blocosDoSistemaAnthropic, juntarBlocosDoSistema, sistemaDoAtendimentoAnthropic } from '../lib/system-com-cache.js';
 
 /**
  * S1 (22/12/2026): o prefixo de 1 h da Sofia (Kommo) tinha `<calendario>` com a data do dia dentro do bloco único; a virada do dia regravava
- * ~45 mil tokens por unidade (140 de 142 dias-unidade medidos). Agora são DOIS blocos de 1 h — base e por unidade — com o MESMO texto.
+ * ~45 mil tokens por unidade na chamada que pegasse a virada (as 140 regravações em 142 dias-unidade medidas em 15–21/12 eram, na maior parte, o cache expirando de madrugada — o aquecedor roda das 6 às 23 h —, não a data). Agora são DOIS blocos de 1 h — base e por unidade — com o MESMO texto.
  */
 function unidade(over: Partial<Unit> = {}): Unit {
   return {
@@ -78,12 +79,26 @@ for (const [nome, unit] of [['Salto', SALTO], ['Araguaína', ARAGUAINA]] as cons
   });
 }
 
-test('o aquecedor e o turno montam os MESMOS blocos marcados (o dinâmico e o aviso de idioma ficam depois, sem marca)', () => {
-  const p = partes(SALTO, DIA1);
-  const aquecedor = sistemaDoAtendimentoAnthropic({ cacheable: p.cacheable, corteDaUnidade: p.corteDaUnidade, dinamico: p.dynamic }).content as ReturnType<typeof blocosDoSistemaAnthropic>;
-  const turno = sistemaDoAtendimentoAnthropic({ ...p, dinamico: [p.dynamic, 'Aviso de idioma.'].filter(Boolean).join('\n\n') }).content as ReturnType<typeof blocosDoSistemaAnthropic>;
+test('o aquecedor e o turno montam os MESMOS blocos marcados, mesmo com entradas diferentes (o dinâmico e o aviso de idioma ficam depois, sem marca)', () => {
+  // o aquecedor roda sem lead, sem mensagem, ao meio-dia; o turno chega à noite, com lead, telefone, mensagem e histórico: o que é marcado não pode mudar
+  const doAquecedor = composeSystemPromptParts({ unit: SALTO, agentConfigPrompt: 'Manual da clínica.', lessons: LICOES, isFirstTurn: false, agora: new Date('2026-12-22T12:00:00Z') });
+  const doTurno = composeSystemPromptParts({
+    unit: SALTO,
+    agentConfigPrompt: 'Manual da clínica.',
+    lessons: LICOES,
+    isFirstTurn: true,
+    leadId: 42,
+    telefone: '+5511999990000',
+    userMessage: 'quanto custa?',
+    historico: [{ papel: 'paciente', texto: 'oi' }],
+    agora: new Date('2026-12-22T20:41:00Z'),
+  });
+  assert.notEqual(doAquecedor.dynamic, doTurno.dynamic, 'as entradas são mesmo diferentes (senão o teste não prova nada)');
+  const aquecedor = sistemaDoAtendimentoAnthropic({ cacheable: doAquecedor.cacheable, corteDaUnidade: doAquecedor.corteDaUnidade, dinamico: doAquecedor.dynamic }).content as ReturnType<typeof blocosDoSistemaAnthropic>;
+  const turno = sistemaDoAtendimentoAnthropic({ ...doTurno, dinamico: [doTurno.dynamic, 'Aviso de idioma.'].filter(Boolean).join('\n\n') }).content as ReturnType<typeof blocosDoSistemaAnthropic>;
   assert.deepEqual(marcados(aquecedor), marcados(turno));
   assert.equal(marcados(aquecedor).length, 2);
+  assert.equal(doAquecedor.corteDaUnidade, doTurno.corteDaUnidade);
 });
 
 test('sem bloco por unidade no prefixo (prompt único: o calendário vai no dinâmico), sai uma marca só, como sempre', () => {
@@ -105,6 +120,20 @@ test('corte inválido nunca gera bloco vazio, nem corta no meio de uma frase, ne
   }
   const dois = blocosDoSistemaAnthropic({ cacheable: 'ab\n\ncde', corteDaUnidade: 2 });
   assert.deepEqual(dois.map((b) => b.text), ['ab', '\n\ncde']);
+});
+
+test('corte inválido volta para 1 marca e AVISA no log; prompt único (corte = tamanho) e corte válido ficam calados', () => {
+  const aviso = mock.method(logger, 'warn', () => undefined);
+  try {
+    blocosDoSistemaAnthropic({ cacheable: 'ab\n\ncde', corteDaUnidade: 99 });
+    blocosDoSistemaAnthropic({ cacheable: 'ab\n\ncde', corteDaUnidade: 3 });
+    assert.equal(aviso.mock.callCount(), 2, 'um aviso por corte que não vale');
+    blocosDoSistemaAnthropic({ cacheable: 'ab\n\ncde', corteDaUnidade: 'ab\n\ncde'.length });
+    blocosDoSistemaAnthropic({ cacheable: 'ab\n\ncde', corteDaUnidade: 2 });
+    assert.equal(aviso.mock.callCount(), 2);
+  } finally {
+    aviso.mock.restore();
+  }
 });
 
 test('pontos de cache por chamada: no máximo 4 (2 no sistema + 1 da chave cache-conversa no nível da chamada; ferramentas sem marca)', () => {
@@ -137,10 +166,28 @@ test('OpenAI/plano B: o sistema vira o MESMO texto de antes (sem linha em branco
   assert.equal(marcados(msg.content as ReturnType<typeof blocosDoSistemaAnthropic>).length, 2);
 });
 
-test('juntarBlocosDoSistema: linha em branco entre os blocos, salvo onde o próximo já a traz', () => {
-  assert.equal(juntarBlocosDoSistema(['a', 'b', 'c']), 'a\n\nb\n\nc');
-  assert.equal(juntarBlocosDoSistema(['a', '\n\nb', 'c']), 'a\n\nb\n\nc');
-  assert.equal(juntarBlocosDoSistema(['a']), 'a');
+test('OpenAI/plano B: lead sem telefone no 1º turno (o dinâmico começa por \\n\\n sozinho) NÃO perde os 2 caracteres', () => {
+  // `renderConversationContext()` vazio entra na lista do dinâmico (Instagram/Facebook, lead sem telefone, 1º turno): o texto começa por '\n\n'
+  const p = composeSystemPromptParts({ unit: SALTO, agentConfigPrompt: 'Manual da clínica.', lessons: LICOES, isFirstTurn: true, leadId: 42, agora: DIA1, userMessage: 'oi, quanto custa?' });
+  assert.ok(p.dynamic.startsWith('\n\n<primeiro_turno>'), `a reprodução depende do dinâmico abrir com \\n\\n; abre com ${JSON.stringify(p.dynamic.slice(0, 20))}`);
+  const antes = `${p.cacheable}\n\n${p.dynamic}`;
+  const msg = sistemaDoAtendimentoAnthropic({ ...p, dinamico: p.dynamic });
+  // (assert.ok, não equal: 2 strings de ~47 mil caracteres diferentes fazem o `assert.equal` gastar minutos montando o diff)
+  const doOpenAI = mensagensParaOpenAI([msg])[0]!.content as string;
+  const doPlanoB = mensagensParaPlanoB('openai', [msg, new HumanMessage('oi')])[0]!.content as string;
+  assert.ok(doOpenAI === antes, `OpenAI: ${doOpenAI.length} caracteres, esperava ${antes.length}`);
+  assert.ok(doPlanoB === antes, `plano B: ${doPlanoB.length} caracteres, esperava ${antes.length}`);
+});
+
+test('juntarBlocosDoSistema: linha em branco entre os blocos; só entre 2 blocos MARCADOS seguidos o separador não vem em dobro', () => {
+  const t = (text: string, marcado = false) => ({ text, marcado });
+  assert.equal(juntarBlocosDoSistema([t('a'), t('b'), t('c')]), 'a\n\nb\n\nc');
+  assert.equal(juntarBlocosDoSistema([t('a', true), t('\n\nb', true), t('c')]), 'a\n\nb\n\nc');
+  // o conteúdo não decide: bloco que começa por '\n\n' mas não é o 2º marcado leva o separador como sempre
+  assert.equal(juntarBlocosDoSistema([t('a', true), t('\n\nb', true), t('\n\nc')]), 'a\n\nb\n\n\n\nc');
+  assert.equal(juntarBlocosDoSistema([t('a'), t('\n\nb')]), 'a\n\n\n\nb');
+  assert.equal(juntarBlocosDoSistema([t('a', true), t('b')]), 'a\n\nb');
+  assert.equal(juntarBlocosDoSistema([t('a')]), 'a');
   assert.equal(juntarBlocosDoSistema([]), '');
 });
 

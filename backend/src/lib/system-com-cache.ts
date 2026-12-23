@@ -1,6 +1,8 @@
 import { SystemMessage } from '@langchain/core/messages';
 import type { Unit } from '@prisma/client';
 
+import { logger } from './logger.js';
+
 /**
  * O prompt de sistema com o cache da Anthropic ligado, sem mudar uma letra do que o modelo lê.
  *
@@ -51,7 +53,10 @@ export function sistemaComCache(
  *
  * `cacheable` se parte em `corteDaUnidade` (ver `composeSystemPromptParts`): o BASE (regras da rede e da clínica, ~40 mil tokens, igual entre
  * dias) e o bloco POR UNIDADE (`<calendario>` com a data do dia, `<onde_fica>`, `<aprendizados>`, ~5 mil tokens). Antes era uma marca só no fim
- * do bloco inteiro: a data nova trocava o hash e toda virada de dia regravava os ~45 mil tokens (140 de 142 dias-unidade na semana de 15 a 21/12).
+ * do bloco inteiro: a data nova trocava o hash, então a chamada que pegasse a virada do dia regravava os ~45 mil tokens. Cuidado com o número:
+ * as 140 regravações em 142 dias-unidade (15 a 21/12) NÃO eram da data — a maior parte era o cache de 1 h expirando de madrugada (o aquecedor só
+ * roda das 6 às 23 h, e a virada do dia cai quando o cache já expirou). O ganho da divisão em 2 blocos vale onde há tráfego na virada do dia
+ * (ou se o aquecedor passar a rodar de noite); o efeito isolado da data não foi medido.
  * Com a marca no fim do base, o que muda de dia em dia é só o 2º bloco. O texto não muda: os dois blocos juntos são, byte a byte, `cacheable`
  * (o bloco por unidade leva o '\n\n' que separava as partes). `dinamico` (o que muda por turno) vai por último, SEM marca.
  *
@@ -69,6 +74,11 @@ export function blocosDoSistemaAnthropic(partes: { cacheable: string; corteDaUni
   // só divide onde o 2º bloco começa no separador que `composeSystemPromptParts` deixou ('\n\n'): se alguém mexer em `cacheable` depois do corte
   // (trim, troca de texto), o índice não vale mais e é melhor uma marca só do que um corte no meio de uma frase
   const dividir = Number.isInteger(corteDaUnidade) && corteDaUnidade > 0 && corteDaUnidade < cacheable.length && cacheable.startsWith('\n\n', corteDaUnidade);
+  // prompt único (corte = tamanho do texto: o bloco por unidade vai no dinâmico) é uma marca só de propósito; qualquer outro corte que não vale é
+  // um texto de `cacheable` mexido depois do corte, e a marca única custa a vantagem dos 2 blocos (a virada do dia regrava tudo) — melhor avisar
+  if (!dividir && corteDaUnidade !== cacheable.length) {
+    logger.warn({ corteDaUnidade, tamanho: cacheable.length }, 'blocosDoSistemaAnthropic: corte da unidade inválido — voltando para UMA marca de cache só');
+  }
   return [
     ...(dividir
       ? [
@@ -85,10 +95,18 @@ export function sistemaDoAtendimentoAnthropic(partes: { cacheable: string; corte
 }
 
 /**
- * Junta os blocos de texto do sistema para quem não entende blocos (OpenAI, Google, plano B): com linha em branco entre eles, MENOS onde o bloco
- * seguinte já começa por '\n\n' (o bloco por unidade de `blocosDoSistemaAnthropic` leva o separador junto) — senão o texto ganharia duas linhas em
- * branco a mais do que tem hoje. O texto sai igual ao de antes da divisão em dois blocos.
+ * Junta os blocos de texto do sistema para quem não entende blocos (OpenAI, Google, plano B): com linha em branco ('\n\n') entre eles, como
+ * sempre foi — MENOS entre dois blocos MARCADOS seguidos. É a divisão em dois blocos de `blocosDoSistemaAnthropic`: o 2º (por unidade) leva o
+ * separador junto no começo, então `base + porUnidade` já é o `cacheable` de antes e outro '\n\n' ali daria duas linhas em branco a mais.
+ *
+ * A decisão é pela ESTRUTURA (os dois blocos têm `cache_control`), não pelo conteúdo: o bloco dinâmico às vezes começa por '\n\n' sozinho (o
+ * composer põe na lista um `renderConversationContext()` vazio: lead sem telefone, Instagram/Facebook, 1º turno), e decidir pelo texto engolia
+ * 2 caracteres do que o modelo lia antes (`cacheable + "\n\n\n\n<primeiro_turno>…"` virava `"\n\n<primeiro_turno>…"`).
  */
-export function juntarBlocosDoSistema(textos: readonly string[]): string {
-  return textos.reduce((acc, t, i) => (i === 0 ? t : acc + (t.startsWith('\n\n') ? '' : '\n\n') + t), '');
+export function juntarBlocosDoSistema(blocos: readonly { text: string; marcado?: boolean }[]): string {
+  return blocos.reduce((acc, b, i) => {
+    if (i === 0) return b.text;
+    const colado = !!b.marcado && !!blocos[i - 1]!.marcado;
+    return acc + (colado ? '' : '\n\n') + b.text;
+  }, '');
 }
