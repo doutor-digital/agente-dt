@@ -12,8 +12,12 @@
  *     conversa) tira a pausa da conversa e a Sofia NÃO a repõe na mensagem seguinte, embora o contato siga com a etiqueta (a atendente decidiu; a etiqueta do
  *     contato não precisa ser tirada, e nada mais a lê).
  *
- * Custo: uma leitura das etiquetas do contato (`GET contacts/:id/labels`) por conversa por vida do processo. Conversa com a marca, já pausada ou já conferida
- * não lê nada. O aviso de mensagem do Chatwoot não traz as etiquetas do contato, por isso a leitura existe.
+ * Custo: uma leitura das etiquetas do contato (`GET contacts/:id/labels`) por conversa a cada 30 minutos de conversa ativa (a memória tem validade: a etiqueta
+ * posta no contato no meio da conversa vale na leitura seguinte). Conversa com a marca ou já pausada não lê nada.
+ *
+ * Limites conhecidos: (a) só vale na caixa em que a conversa é única por contato (WhatsApp oficial, `lock_to_single_conversation`); numa caixa em que o paciente abre
+ * conversa NOVA depois de resolver, a conversa nova herda a pausa de novo; (b) quem lê a etiqueta da conversa sem a Sofia rodar (régua, convite) só vê a pausa
+ * depois que o contato escreve e a conversa é pausada aqui. O aviso de mensagem do Chatwoot não traz as etiquetas do contato, por isso a leitura existe.
  *
  * Se a leitura falhar, a Sofia segue como antes (não cala todo mundo por um soluço da API) e tenta de novo na mensagem seguinte. Se a GRAVAÇÃO da pausa falhar, a
  * Sofia cala (o contato está pausado) e tenta de novo na mensagem seguinte. No modo «seco» a Sofia cala sem gravar nada.
@@ -22,7 +26,7 @@
  */
 
 import { logger } from './logger.js';
-import { ETIQUETA_PAUSA } from './chatwoot-pausa.js';
+import { ETIQUETA_PAUSA, pausarSemMensagem, type PortaDaPausa } from './chatwoot-pausa.js';
 import type { ConversaLida } from './chatwoot-porta.js';
 
 /** Atributo da conversa: quando a pausa do contato foi herdada. Enquanto existir, a conversa não herda de novo (nem depois de «Devolver para a Sofia»). */
@@ -40,6 +44,8 @@ export interface PortasDaPausaDoContato {
 }
 
 const TETO_DA_MEMORIA = 20_000;
+/** quanto tempo vale «o contato não tinha a etiqueta» antes de ler de novo */
+export const VALIDADE_DA_CONFERENCIA_MS = 30 * 60_000;
 
 /**
  * `calar`: o contato está pausado e a conversa ainda não tinha herdado → a Sofia não responde. `seguir`: nada a fazer aqui (o resto das travas decide).
@@ -49,9 +55,10 @@ export async function herdarPausaDoContato(a: {
   conversa: number;
   lida: ConversaLida;
   modo: 'seco' | 'ligado';
-  conferidas: Set<number>;
+  conferidas: Map<number, number>;
   portas: PortasDaPausaDoContato;
   ligada?: boolean;
+  agora?: () => number;
 }): Promise<'calar' | 'seguir'> {
   const { conversa, lida, portas } = a;
   if (a.ligada === false || !portas.etiquetasDoContato) return 'seguir';
@@ -59,7 +66,8 @@ export async function herdarPausaDoContato(a: {
   // já pausada: quem cala é `motivoDeNaoResponder`. Já herdou uma vez (e alguém devolveu à Sofia, ou resolveu): não herda de novo.
   if (lida.etiquetas.includes(ETIQUETA_PAUSA)) return 'seguir';
   if (lida.attrs[ATRIBUTO_PAUSA_DO_CONTATO]) return 'seguir';
-  if (a.conferidas.has(conversa)) return 'seguir';
+  const agora = (a.agora ?? Date.now)();
+  if ((a.conferidas.get(conversa) ?? 0) > agora) return 'seguir';
 
   let doContato: string[] | null;
   try {
@@ -71,7 +79,7 @@ export async function herdarPausaDoContato(a: {
   if (!doContato) return 'seguir';
   if (!doContato.some((e) => e.trim().toLowerCase() === ETIQUETA_PAUSA)) {
     if (a.conferidas.size >= TETO_DA_MEMORIA) a.conferidas.clear();
-    a.conferidas.add(conversa);
+    a.conferidas.set(conversa, agora + VALIDADE_DA_CONFERENCIA_MS);
     return 'seguir';
   }
 
@@ -82,10 +90,41 @@ export async function herdarPausaDoContato(a: {
   if (!portas.pausarPeloContato) return 'seguir';
   try {
     const r = await portas.pausarPeloContato(conversa);
-    logger.info({ conversa, contato: lida.contatoId, resultado: r }, 'chatwoot-pausa-do-contato: o contato está com ia-pausada — a conversa foi pausada e a Sofia fica calada');
+    // `ignorada` = a conversa não está aberta (resolvida): nada foi gravado; a Sofia cala do mesmo jeito e a mensagem seguinte tenta de novo
+    if (r === 'ignorada') logger.warn({ conversa, contato: lida.contatoId }, 'chatwoot-pausa-do-contato: o contato está com ia-pausada, mas a conversa não está aberta — nada gravado, a Sofia fica calada');
+    else logger.info({ conversa, contato: lida.contatoId, resultado: r }, 'chatwoot-pausa-do-contato: o contato está com ia-pausada — a conversa foi pausada e a Sofia fica calada');
   } catch (err) {
     // o contato ESTÁ pausado: sem a gravação a Sofia ainda assim não responde; a próxima mensagem tenta de novo
     logger.error({ err: String(err), conversa, contato: lida.contatoId }, 'chatwoot-pausa-do-contato: o contato está com ia-pausada, mas não consegui pausar a conversa — a Sofia fica calada');
   }
   return 'calar';
 }
+
+/**
+ * A porta da pausa para o tráfego AO VIVO: as gravações entram na fila de etiquetas da conversa (`mudarEtiquetas`, que relê a lista dentro da fila) e os atributos
+ * são mesclados com os que a conversa tem AGORA (só as chaves que a pausa mudou), para a pausa herdada nunca desfazer o que o anúncio, o formulário ou a origem
+ * acabaram de gravar. `base` = a porta da pausa de sempre; `mudar` = `mudarEtiquetas` da conta.
+ */
+export function portaDaPausaEmFila(base: PortaDaPausa, mudar: (conversa: number, somar: string[], tirar: string[]) => Promise<void>): PortaDaPausa {
+  let etiquetasLidas: string[] = [];
+  let atributosLidos: Record<string, unknown> = {};
+  return {
+    ...base,
+    async conversa(id) {
+      const c = await base.conversa(id);
+      etiquetasLidas = c.etiquetas;
+      atributosLidos = c.attrs;
+      return c;
+    },
+    etiquetas: (id, lista) => mudar(id, lista.filter((e) => !etiquetasLidas.includes(e)), etiquetasLidas.filter((e) => !lista.includes(e))),
+    async atributos(id, attrs) {
+      const mudados = Object.fromEntries(Object.entries(attrs).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(atributosLidos[k])));
+      const agora = (await base.conversa(id)).attrs;
+      await base.atributos(id, { ...agora, ...mudados });
+    },
+  };
+}
+
+/** A pausa herdada do contato, pela porta em fila. `extras` = a marca da herança. */
+export const pausarPorHeranca = (porta: PortaDaPausa, conversa: number, extras: Record<string, unknown>) =>
+  pausarSemMensagem(conversa, POR_PAUSA_DO_CONTATO, porta, { atributosExtras: extras });
