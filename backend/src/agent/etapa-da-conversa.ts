@@ -34,6 +34,7 @@ export const ETAPAS = ['acolher', 'qualificar', 'oferecer', 'confirmar', 'pagar'
 export type Etapa = (typeof ETAPAS)[number];
 
 import { HORAS_ATE_VENCER, mesclarConsultaDeHorarios, type ConsultaDeHorarios } from './consulta-de-horarios.js';
+import { fraseDaUnidade } from './sem-promessa-de-retorno.js';
 // reexportados: quem já importava daqui continua importando
 export { HORAS_ATE_VENCER, mesclarConsultaDeHorarios, type ConsultaDeHorarios };
 
@@ -604,7 +605,7 @@ function oQueFaltaNoComprovante(codigo: string): string {
 }
 
 /** `pagar` que veio do COMPROVANTE (taxa de reserva, Boa Vista): o comprovante JÁ chegou; não existe «Pix do sinal enviado» nem o que aguardar. */
-export function passoDoComprovante(c: SituacaoDoComprovante): string {
+export function passoDoComprovante(c: SituacaoDoComprovante, slug?: string | null): string {
   if (c.situacao === 'sem_analise') {
     return 'O paciente já mandou o comprovante: siga as regras de pagamento da unidade e, se elas mandam marcar com ele, marque com agendar_consulta; só diga que marcou depois que a ferramenta devolver.';
   }
@@ -613,7 +614,7 @@ export function passoDoComprovante(c: SituacaoDoComprovante): string {
   }
   if (c.situacao === 'recusado') {
     return c.destino === 'equipe'
-      ? 'O paciente mandou um comprovante que o código NÃO aceitou e a equipe da clínica vai conferir: não marque, não prometa a marcação e diga que a equipe confere e retorna. Não explique motivos técnicos.'
+      ? fraseDaUnidade(slug, 'comprovante-recusado-equipe')
       : `O paciente mandou um comprovante que o código NÃO aceitou: não marque. Diga com gentileza o que falta (${oQueFaltaNoComprovante(c.codigo)}) e peça o comprovante certo. Não explique motivos técnicos.`;
   }
   return 'O paciente mandou um comprovante, mas você ainda não sabe se o código o aceitou: não prometa a marcação. A conferência acontece ao chamar agendar_consulta; se ela recusar, diga o que falta e peça o comprovante certo; só diga que marcou depois que a ferramenta devolver.';
@@ -633,7 +634,7 @@ const PROXIMO_PASSO_COM_ROTEIRO: Partial<Record<Etapa, string>> = {
 };
 
 /** O bloco curto da etapa (vai no FIM do prompt, depois do que é cacheado). `comRoteiro`: chave `roteiro-conversao` ligada nesta unidade. */
-export function blocoDaEtapa(r: ResultadoDaEtapa, comprovante: SituacaoDoComprovante = { situacao: 'desconhecida' }, comRoteiro = false): string {
+export function blocoDaEtapa(r: ResultadoDaEtapa, comprovante: SituacaoDoComprovante = { situacao: 'desconhecida' }, comRoteiro = false, slug?: string | null): string {
   const agenda = r.consultaVelha
     ? `A última consulta à agenda tem ${Math.floor(r.idadeDaConsultaHoras ?? HORAS_ATE_VENCER)} h e está VENCIDA: os horários dela não valem mais (outro paciente pode ter ocupado). ` +
       'Antes de citar, repetir ou confirmar QUALQUER horário, chame consultar_horarios de novo e use só a lista nova. Se o paciente pergunta "ainda tem aquele horário?", a resposta vem da consulta nova.'
@@ -644,7 +645,7 @@ export function blocoDaEtapa(r: ResultadoDaEtapa, comprovante: SituacaoDoComprov
         : '';
   return [
     '<etapa_da_conversa>',
-    `Etapa: ${r.etapa} — ${r.etapa === 'pagar' && r.comprovanteDepoisDaOferta ? passoDoComprovante(comprovante) : ((comRoteiro && PROXIMO_PASSO_COM_ROTEIRO[r.etapa]) || PROXIMO_PASSO[r.etapa])}`,
+    `Etapa: ${r.etapa} — ${r.etapa === 'pagar' && r.comprovanteDepoisDaOferta ? passoDoComprovante(comprovante, slug) : ((comRoteiro && PROXIMO_PASSO_COM_ROTEIRO[r.etapa]) || PROXIMO_PASSO[r.etapa])}`,
     agenda,
     comRoteiro && PROXIMO_PASSO_COM_ROTEIRO[r.etapa]
       ? 'Isto é apoio: as regras da unidade valem mais (valor, convênio, endereço, o que a clínica faz). O jeito de conduzir — a ordem, o tamanho, valor e horários juntos — é o do <roteiro_de_conversa>.'
@@ -725,7 +726,7 @@ export const EXEMPLOS_DA_ETAPA: Partial<Record<Etapa, ReadonlyArray<readonly [st
     ['pode ser esse mesmo', 'Perfeito! 😊 Só confirmando: [o dia e a hora que ele escolheu]. [pede o que falta para marcar, conforme as regras da unidade: nome completo e forma de pagamento]'],
     ['Maria da Silva, vou pagar na clínica', '[chama agendar_consulta com o dia e a hora que ele escolheu e SÓ DEPOIS, com o que ela devolveu] Pronto, sua consulta está marcada para [dia e hora que a ferramenta devolveu]! 😊'],
   ],
-  pagar: [['já fiz o pix', 'Obrigada! Vou conferir o comprovante e já te confirmo por aqui. 😊']],
+  pagar: [['já fiz o pix', fraseDaUnidade(null, 'exemplo-do-comprovante')]],
 };
 
 /** `pagar` depois de o comprovante CHEGAR: nada de «aguarde» nem de pedir o comprovante. */
@@ -748,7 +749,7 @@ export function hashDaChave(chave: string): number {
 }
 
 /** Até 2 trocas da etapa, a partir de um ponto escolhido pela chave (leadId + etapa). Sem exemplo para a etapa: ''. */
-export function exemplosDaEtapa(etapa: Etapa, chave: string, comprovante: SituacaoDoComprovante | null = null, semEmoji = false): string {
+export function exemplosDaEtapa(etapa: Etapa, chave: string, comprovante: SituacaoDoComprovante | null = null, semEmoji = false, slug?: string | null): string {
   const pool =
     etapa === 'pagar' && comprovante
       ? comprovante.situacao === 'aceito'
@@ -764,7 +765,10 @@ export function exemplosDaEtapa(etapa: Etapa, chave: string, comprovante: Situac
   const inicio = hashDaChave(`${chave}:${etapa}`) % pool.length;
   const trocas = Array.from({ length: n }, (_, k) => pool[(inicio + k) % pool.length]);
   // Unidade que proíbe emoji (chave `emoji-da-unidade`): o modelo copia o 😊 do exemplo por cima do «NÃO use emoji» do papel — os exemplos entram sem emoji.
-  const fala = (t: string): string => (semEmoji ? tirarEmojiNaoAutorizado(t).texto : t);
+  // o exemplo da etapa «pagar» prometia «já te confirmo»: nas unidades da regra do «não prometer retorno» entra o da regra (fora delas, o de sempre)
+  const exemploAntes = fraseDaUnidade(null, 'exemplo-do-comprovante');
+  const exemploDaUnidade = (t: string): string => (t === exemploAntes ? fraseDaUnidade(slug, 'exemplo-do-comprovante') : t);
+  const fala = (t: string): string => (semEmoji ? tirarEmojiNaoAutorizado(exemploDaUnidade(t)).texto : exemploDaUnidade(t));
   return [
     '<exemplos_desta_etapa>',
     'Só o tom e a ordem da conversa; nunca copie deles dia, horário, valor ou nome — esses vêm das ferramentas e do paciente.',
@@ -781,12 +785,13 @@ export function textoDaEtapaNoPrompt(
   comprovante: SituacaoDoComprovante = { situacao: 'desconhecida' },
   comRoteiro = false,
   perfilDeEmoji: PerfilDeEmoji = SEM_PERFIL_DE_EMOJI,
+  slug?: string | null,
 ): string {
   // Com o roteiro ligado, os exemplos de acolher, qualificar e oferecer saem: eles mostram pedir o nome primeiro e perguntar «quer que eu veja os horários?», o contrário do roteiro.
   // Unidade com a abertura escrita no papel (chave `emoji-da-unidade`): os exemplos de acolher («Oi! 😊 Que bom te receber aqui…») também contradizem o roteiro dela.
   const semExemplos = (comRoteiro && (r.etapa === 'acolher' || r.etapa === 'qualificar' || r.etapa === 'oferecer')) || (perfilDeEmoji.aberturaFixa && r.etapa === 'acolher');
-  const exemplos = semExemplos ? '' : exemplosDaEtapa(r.etapa, chaveDosExemplos, r.comprovanteDepoisDaOferta ? comprovante : null, perfilDeEmoji.semEmoji);
-  return [blocoDaEtapa(r, comprovante, comRoteiro), exemplos].filter(Boolean).join('\n\n');
+  const exemplos = semExemplos ? '' : exemplosDaEtapa(r.etapa, chaveDosExemplos, r.comprovanteDepoisDaOferta ? comprovante : null, perfilDeEmoji.semEmoji, slug);
+  return [blocoDaEtapa(r, comprovante, comRoteiro, slug), exemplos].filter(Boolean).join('\n\n');
 }
 
 // ── a trava de agendar_consulta ─────────────────────────────────────────────────────────────────────────────────────────

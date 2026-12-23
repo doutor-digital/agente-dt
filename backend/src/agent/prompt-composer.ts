@@ -98,6 +98,7 @@ import { ehTextoPadraoSemeado } from './prompt-padrao.js';
 import { jeitoDaConversa, renderConversaDireta, renderValorEHorario, type JeitoDaConversa } from './conversa-direta.js';
 import { LINHA_DO_PROMPT } from './modelos-inteligentes.js';
 import { sorrisoColoridoLigado } from '../lib/carinha-antiga.js';
+import { fraseDaUnidade } from './sem-promessa-de-retorno.js';
 import {
   FORMAS_NO_DIA,
   PAGAMENTO_NO_DIA,
@@ -655,8 +656,7 @@ export function renderRulesGlobal(unit?: FlagsDePagamento & { category?: string 
   return xmlBlock('regras_gerais', `- ANTI-ALUCINAÇÃO: nunca invente fatos sobre a clínica (preços, horários,
   procedimentos, prazos, políticas, médicos, especialidades, endereços).
   Use APENAS o que está nas Fontes Oficiais acima OU na Base de Conhecimento.
-  Se a informação não está em nenhum dos dois, responda: "Vou confirmar isso
-  com a equipe e te retorno, tá? 😊". Pequenas variações de tom OK; inventar fatos NÃO.
+  ${fraseDaUnidade(unit?.slug, opts.semIdentidade ? 'anti-alucinacao-follow-up' : 'anti-alucinacao')}
 - CONFIRMAÇÃO: só está confirmado quando a pessoa diz, SEM condição, que vem naquele dia e hora
   ("sim, vou", "confirmado", "pode confirmar"). ${confirmacaoDoDia}
   ${linhaDoComprovante} NÃO é confirmação: "confirmo depois", "confirmo com antecedência", "vou ver", "se der eu vou", "acho que
@@ -1077,7 +1077,7 @@ function renderAgenda(unit: Unit): string {
 
   const linhaEndereco = endereco
     ? `⭐ Local: ${endereco}`
-    : '(omita a linha do local — não temos o endereço cadastrado, e inventar faz o paciente ir no lugar errado; diga que a equipe confirma o endereço)';
+    : `(omita a linha do local — não temos o endereço cadastrado, e inventar faz o paciente ir no lugar errado; ${fraseDaUnidade(unit.slug, 'endereco-faltando')})`;
 
   const linhaAntecedencia = '⏳ Chegue 15 minutos antes.';
 
@@ -1098,17 +1098,17 @@ function renderAgenda(unit: Unit): string {
       : modo === 'chave' && pix
         ? `{SÓ se ele escolheu o Pix antecipado: "Pagando antes pelo Pix, a chave é: ${pix}${favorecido ? ` (${favorecido})` : ''}. Pode pagar até a véspera." Se escolheu pagar no dia ou ainda não respondeu: omita este parágrafo (a oferta única do antecipado vem da resposta da ferramenta agendar_consulta)}`
         : modo === 'sinal' && sinalDaConfirmacao
-          ? `{SÓ se ele ACEITOU o sinal: "Para garantir pelo valor com sinal, o sinal de R$ ${fmtBRL(sinalDaConfirmacao.sinal)} é pago por este Pix: <o link que gerar_sinal_pix devolveu, copiado exatamente>". Sem o link, diga que a equipe envia o Pix em instantes. Se escolheu pagar tudo no dia ou ainda não respondeu: omita este parágrafo (a oferta do sinal vem da resposta da ferramenta agendar_consulta)}`
+          ? `{SÓ se ele ACEITOU o sinal: "Para garantir pelo valor com sinal, o sinal de R$ ${fmtBRL(sinalDaConfirmacao.sinal)} é pago por este Pix: <o link que gerar_sinal_pix devolveu, copiado exatamente>". ${fraseDaUnidade(unit.slug, 'sem-link-do-sinal')} Se escolheu pagar tudo no dia ou ainda não respondeu: omita este parágrafo (a oferta do sinal vem da resposta da ferramenta agendar_consulta)}`
       : sinalDaConfirmacao
-        ? `{SÓ se ele escolheu o sinal: "Para garantir a vaga, o sinal de R$ ${fmtBRL(sinalDaConfirmacao.sinal)} é pago por este Pix: <o link que gerar_sinal_pix devolveu, copiado exatamente>". Sem o link, diga que a equipe envia o Pix em instantes. Quem escolheu pagar tudo no dia: omita este parágrafo}`
+        ? `{SÓ se ele escolheu o sinal: "Para garantir a vaga, o sinal de R$ ${fmtBRL(sinalDaConfirmacao.sinal)} é pago por este Pix: <o link que gerar_sinal_pix devolveu, copiado exatamente>". ${fraseDaUnidade(unit.slug, 'sem-link-do-sinal')} Quem escolheu pagar tudo no dia: omita este parágrafo}`
         : pix
           ? `A vaga é garantida com o pagamento antecipado no PIX: ${pix}${favorecido ? ` (${favorecido})` : ''}.`
-          : 'A equipe envia a chave do PIX para garantir a vaga.';
+          : fraseDaUnidade(unit.slug, 'chave-pix-faltando');
   const regraDoValor = semAntecipado
     ? `- ${REGRA_SEM_ANTECIPADO}\n  NUNCA escreva "à vista". Não arredonde.`
     : modo === 'sem-oferta'
       ? `- A forma de pagamento NÃO foi perguntada: vale pagar na clínica, no dia. NÃO escreva "a vaga é garantida com o PIX", NÃO envie chave Pix e NÃO fale de valor antecipado nesta mensagem.
-  Se ELE perguntar se dá para pagar antes: diga que vai verificar com a equipe e chame resumir_lead_para_sdr (a promessa fica registrada); NUNCA prometa a chave sem registrar. NUNCA escreva "à vista". Não arredonde nem ofereça desconto.`
+  Se ELE perguntar se dá para pagar antes: ${fraseDaUnidade(unit.slug, 'pagar-antes-sem-oferta')}; NUNCA prometa a chave sem registrar. NUNCA escreva "à vista". Não arredonde nem ofereça desconto.`
       : modo === 'chave'
         ? `- A forma de pagamento NÃO foi perguntada antes de marcar. O valor menor é o ANTECIPADO (pago antes, pelo Pix, com a chave); o maior é o valor no dia. A oferta do antecipado sai UMA vez, DEPOIS de marcar, como a ferramenta agendar_consulta mandar; escolheu o dia: valor no dia, sem chave.\n  NUNCA escreva "à vista" nem "a vaga é garantida com o PIX". Não arredonde nem ofereça desconto além desse.`
         : sinalDaConfirmacao
@@ -1264,8 +1264,7 @@ QUANDO A TOOL RECUSAR (horário ocupado, bloqueado ou agenda pausada):
 - Peça desculpas em UMA frase, sem explicar o motivo técnico — nada de
   "bloqueado", "sistema", "API" ou "erro".
 - Se foi horário indisponível: consulte de novo e ofereça outro.
-- Se a agenda estiver pausada: diga que houve um imprevisto na agenda e que
-  você volta em instantes com os horários. NÃO ofereça nada nesse turno.
+${fraseDaUnidade(unit.slug, 'agenda-pausada-prompt')}
 
 QUANDO NÃO HÁ HORÁRIO QUE SIRVA (agenda cheia, ou nada bate com o paciente):
 Este é o momento de SEGURAR o paciente, nunca de soltá-lo. Um paciente quente que
@@ -1276,7 +1275,7 @@ marcar. NÃO deixe isso acontecer.
   > "Olha, nossa agenda com a especialista está bem concorrida agora — estamos até
      com lista de espera. Mas eu não quero te deixar sem, tá?"
 - Prometa o encaixe pela equipe, sem inventar dia/hora:
-  > "Vou pedir pra secretária ver o melhor encaixe pra você e já te retorno. Pode
+  > "Vou pedir pra secretária ver o melhor encaixe pra ${fraseDaUnidade(unit.slug, 'sem-horario-encaixe')}
      ser de manhã ou de tarde que fica melhor pra você?"
 - Registre a preferência de horário (registra_preferencia_horario) e a intenção
   (registra_intencao = "Aguardando encaixe"), pra a equipe saber o que buscar.
@@ -1810,14 +1809,14 @@ function renderKnockout(unit: Unit): string {
   );
 }
 
-function renderAutoChecagem(_unit: Unit): string {
+function renderAutoChecagem(unit: Unit): string {
   return xmlBlock(
     'auto_checagem',
     `(ALTA PRIORIDADE — antes de ENVIAR qualquer resposta, confira em silêncio:)
-- Tem algum VALOR, horário, endereço ou afirmação que eu não consigo confirmar nas <fontes>? Se sim, NÃO afirme — diga que confirma com a equipe ou na consulta.
+${fraseDaUnidade(unit.slug, 'autochecagem-fontes')}
 - Prometi algo (horário, agendamento) que a ferramenta ainda NÃO confirmou? Se sim, corrija — nunca dê como certo o que não fechou.
 - É um caso claramente fora do escopo desta clínica? Se sim, acolha e oriente, sem empurrar a consulta.
-Na dúvida, PREFIRA confirmar depois a inventar agora: um "vou confirmar" nunca perde o paciente; uma informação errada, sim.`,
+${fraseDaUnidade(unit.slug, 'autochecagem-na-duvida')}`,
   );
 }
 
@@ -2492,7 +2491,7 @@ function blocosDoHistorico(
   if (rajada) blocos.push(rajada);
   // Lista de Marabá, 21/10/2026: pergunta direta que o roteiro atropelava, e paciente em tratamento num cartão que
   // ainda não sabe disso (pergunta-do-paciente.ts, fala-de-paciente.ts).
-  const pergunta = renderPerguntaDoPaciente(historico, { clinica });
+  const pergunta = renderPerguntaDoPaciente(historico, { clinica, slug: unit.slug });
   if (pergunta) blocos.push(pergunta);
   const emTratamento = clinica ? renderFalaDePaciente(historico) : '';
   if (emTratamento) blocos.push(emTratamento);
@@ -2725,8 +2724,8 @@ export function renderPacienteNaFranquia(p: PacienteNaFranquia | null | undefine
  * Chave `falha-nao-e-silencio`: o aviso de que uma leitura FALHOU (vazio quando nada falhou, e então o prompt é o de sempre). Os textos moram em `lib/avisos-de-leitura.ts`,
  * que o CRM Atende também usa. Vai ao lado dos blocos que a falha fez sumir (consulta, cadastro pelo telefone, etapa).
  */
-export function renderAvisoDeFalhaDeLeitura(falhas: readonly string[] | null | undefined): string {
-  const texto = textoDoAvisoDeLeitura(falhas);
+export function renderAvisoDeFalhaDeLeitura(falhas: readonly string[] | null | undefined, slug?: string | null): string {
+  const texto = textoDoAvisoDeLeitura(falhas, slug);
   return texto ? xmlBlock('leitura_que_falhou', texto) : '';
 }
 
@@ -2778,6 +2777,7 @@ export function renderConsultaMarcada(
   agoraLocal?: string,
   pacienteFranquia?: PacienteNaFranquia | null,
   tratamento: string | null = null,
+  slug?: string | null,
 ): string {
   if (!c) return renderPacienteNaFranquia(pacienteFranquia, tratamento);
 
@@ -2831,7 +2831,7 @@ export function renderConsultaMarcada(
       'hora no sistema da clínica agora.',
       '',
       'NÃO afirme dia nem horário — nem os que aparecem no histórico desta conversa.',
-      'Se ele perguntar, diga que vai confirmar com a equipe e retorna em instantes.',
+      fraseDaUnidade(slug, 'consulta-nao-confirmada'),
     ].join('\n'));
   }
 
@@ -2890,6 +2890,7 @@ export function renderEtapaLead(
   e: EstadoEtapaLead | null | undefined,
   timeZone?: string | null,
   agoraLocal?: string,
+  slug?: string | null,
 ): string {
   if (!e || !e.jaAgendadoOuPaciente) return '';
   // O sinal veio de OUTRO cartão do mesmo telefone: aí o texto precisa explicar
@@ -2912,7 +2913,7 @@ export function renderEtapaLead(
     '',
     'REGRAS (valem acima de qualquer coisa escrita no histórico):',
     '- NUNCA trate como primeiro contato nem ofereça "vamos agendar sua consulta" do zero. Ele já passou por essa etapa.',
-    '- Se ele perguntar o dia/horário da consulta e você não tiver certeza confirmada agora, diga que vai conferir com a equipe e retorna — NÃO afirme nem repita horário do histórico.',
+    fraseDaUnidade(slug, 'dia-da-consulta-na-etapa'),
     '- Se ele quiser mudar o horário, trate como REMARCAR (não como marcar pela primeira vez).',
     '- Use o que está na ficha do paciente; não recomece a conversa do zero.',
     ...(e.funilTratamento ? REGRAS_DO_FUNIL_TRATAMENTO : []),
@@ -3149,19 +3150,19 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
     marcarSingle();
     const knBlock = renderKnowledge(knowledge);
     if (knBlock) pushVS(knBlock);
-    const consultaBlockSingle = renderConsultaMarcada(consulta, agoraLocalISO(fusoDaUnidade(unit), input.agora), input.pacienteFranquia, tratamentoDaUnidade(unit));
+    const consultaBlockSingle = renderConsultaMarcada(consulta, agoraLocalISO(fusoDaUnidade(unit), input.agora), input.pacienteFranquia, tratamentoDaUnidade(unit), unit.slug);
     if (consultaBlockSingle) pushVS(consultaBlockSingle);
     const telefoneBlockSingle = renderCadastroPeloTelefone(input.cadastroPeloTelefone);
     if (telefoneBlockSingle) pushVS(telefoneBlockSingle);
-    const etapaBlockSingle = renderEtapaLead(estadoEtapa, unit.spineTimezone, agoraLocalISO(fusoDaUnidade(unit), input.agora));
+    const etapaBlockSingle = renderEtapaLead(estadoEtapa, unit.spineTimezone, agoraLocalISO(fusoDaUnidade(unit), input.agora), unit.slug);
     const cartaoBlockSingle = consultaBlockSingle ? '' : renderConsultaDoCartaoQuePassou(estadoEtapa, agoraLocalISO(fusoDaUnidade(unit), input.agora));
     if (cartaoBlockSingle) pushVS(cartaoBlockSingle);
     const anuncioBlockSingle = renderAnuncioDeOrigem(estadoEtapa?.anuncio);
     if (etapaBlockSingle) pushVS(etapaBlockSingle);
-    const falhaBlockSingle = renderAvisoDeFalhaDeLeitura(input.falhasDeLeitura);
+    const falhaBlockSingle = renderAvisoDeFalhaDeLeitura(input.falhasDeLeitura, unit.slug);
     if (falhaBlockSingle) pushVS(falhaBlockSingle);
     if (anuncioBlockSingle) pushVS(anuncioBlockSingle);
-    const ofertaBlockSingle = renderOfertaDaCampanha(input.ofertaDaCampanha);
+    const ofertaBlockSingle = renderOfertaDaCampanha(input.ofertaDaCampanha, undefined, unit.slug);
     if (ofertaBlockSingle) pushVS(ofertaBlockSingle);
     // No fim, como no caminho montado: a hora muda por minuto e não pode ficar antes de texto estável (cache por prefixo)
     const agoraSingle = renderAgoraNoTurno(input);
@@ -3275,15 +3276,15 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
   const flaggedBlock = renderFlaggedExamples(flaggedExamples);
   if (flaggedBlock) blocks.push(flaggedBlock);
 
-  const consultaBlock = renderConsultaMarcada(consulta, agoraLocalISO(fusoDaUnidade(unit), input.agora), input.pacienteFranquia, tratamentoDaUnidade(unit));
+  const consultaBlock = renderConsultaMarcada(consulta, agoraLocalISO(fusoDaUnidade(unit), input.agora), input.pacienteFranquia, tratamentoDaUnidade(unit), unit.slug);
   if (consultaBlock) pushV(consultaBlock);
   const telefoneBlock = renderCadastroPeloTelefone(input.cadastroPeloTelefone);
   if (telefoneBlock) pushV(telefoneBlock);
   const cartaoBlock = consultaBlock ? '' : renderConsultaDoCartaoQuePassou(estadoEtapa, agoraLocalISO(fusoDaUnidade(unit), input.agora));
   if (cartaoBlock) pushV(cartaoBlock);
-  const etapaBlock = renderEtapaLead(estadoEtapa, unit.spineTimezone, agoraLocalISO(fusoDaUnidade(unit), input.agora));
+  const etapaBlock = renderEtapaLead(estadoEtapa, unit.spineTimezone, agoraLocalISO(fusoDaUnidade(unit), input.agora), unit.slug);
   if (etapaBlock) pushV(etapaBlock);
-  const falhaBlock = renderAvisoDeFalhaDeLeitura(input.falhasDeLeitura);
+  const falhaBlock = renderAvisoDeFalhaDeLeitura(input.falhasDeLeitura, unit.slug);
   if (falhaBlock) pushV(falhaBlock);
 
   // DEPOIS de <coleta_origem> de propósito: quando o rastreio já sabe o anúncio,
@@ -3291,7 +3292,7 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
   // no prefixo cacheado e não pode variar por lead sem derrubar o cache.
   const anuncioBlock = renderAnuncioDeOrigem(estadoEtapa?.anuncio);
   if (anuncioBlock) pushV(anuncioBlock);
-  const ofertaBlock = renderOfertaDaCampanha(input.ofertaDaCampanha);
+  const ofertaBlock = renderOfertaDaCampanha(input.ofertaDaCampanha, undefined, unit.slug);
   if (ofertaBlock) pushV(ofertaBlock);
   // Fala de convênio/plano + regra ensinada pela unidade sobre convênio: a regra volta junto da fala (convenio-no-turno.ts). É o mesmo
   // aviso do caminho cacheável/dinâmico (composeSystemPromptParts), para o sandbox e o grafo dizerem a mesma coisa.
@@ -3399,15 +3400,15 @@ export function composeSystemPromptParts(input: ComposeInput): {
   }
   const knowledgeBlock = renderKnowledge(knowledge);
   if (knowledgeBlock) dynamic.push(knowledgeBlock);
-  const consultaBlock = renderConsultaMarcada(consulta, agoraLocalISO(fusoDaUnidade(unit), input.agora), input.pacienteFranquia, tratamentoDaUnidade(unit));
+  const consultaBlock = renderConsultaMarcada(consulta, agoraLocalISO(fusoDaUnidade(unit), input.agora), input.pacienteFranquia, tratamentoDaUnidade(unit), unit.slug);
   if (consultaBlock) dynamic.push(consultaBlock);
   const telefoneBlock = renderCadastroPeloTelefone(input.cadastroPeloTelefone);
   if (telefoneBlock) dynamic.push(telefoneBlock);
   const cartaoBlock = consultaBlock ? '' : renderConsultaDoCartaoQuePassou(estadoEtapa, agoraLocalISO(fusoDaUnidade(unit), input.agora));
   if (cartaoBlock) dynamic.push(cartaoBlock);
-  const etapaBlock = renderEtapaLead(estadoEtapa, unit.spineTimezone, agoraLocalISO(fusoDaUnidade(unit), input.agora));
+  const etapaBlock = renderEtapaLead(estadoEtapa, unit.spineTimezone, agoraLocalISO(fusoDaUnidade(unit), input.agora), unit.slug);
   if (etapaBlock) dynamic.push(etapaBlock);
-  const falhaBlock = renderAvisoDeFalhaDeLeitura(input.falhasDeLeitura);
+  const falhaBlock = renderAvisoDeFalhaDeLeitura(input.falhasDeLeitura, unit.slug);
   if (falhaBlock) dynamic.push(falhaBlock);
   // O anúncio que ele clicou. Faltava aqui desde a divisão cacheável/dinâmica (17/09): só
   // `composeSystemPrompt` montava o bloco, e o caminho que a Sofia usa é este — 0 de ~5.000
@@ -3417,7 +3418,7 @@ export function composeSystemPromptParts(input: ComposeInput): {
   if (anuncioBlock) dynamic.push(anuncioBlock);
   // A proposta do disparo que ele recebeu (preço, prazo, condição): sem isto a Sofia responde o preço da ficha ao paciente
   // que acabou de ler outro número na mensagem da clínica (o caso do R$ 150, Outubro Rosa).
-  const ofertaBlock = renderOfertaDaCampanha(input.ofertaDaCampanha);
+  const ofertaBlock = renderOfertaDaCampanha(input.ofertaDaCampanha, undefined, unit.slug);
   if (ofertaBlock) dynamic.push(ofertaBlock);
   // Contados no histórico deste turno; por último, para serem a ordem mais recente que o modelo lê.
   dynamic.push(...doHistorico.blocos);
@@ -3835,12 +3836,12 @@ async function loadComposeInput(input: {
       const u = unitDoTurno;
       const agoraLocal = agoraLocalISO(fusoDaUnidade(u), input.agora);
       const tratamento = tratamentoDaUnidade(u);
-      const comFranquia = renderConsultaMarcada(consulta, agoraLocal, pacienteFranquia, tratamento);
-      const semFranquia = renderConsultaMarcada(consulta, agoraLocal, null, tratamento);
+      const comFranquia = renderConsultaMarcada(consulta, agoraLocal, pacienteFranquia, tratamento, u.slug);
+      const semFranquia = renderConsultaMarcada(consulta, agoraLocal, null, tratamento, u.slug);
       const franquiaEntrou = comFranquia !== semFranquia && comFranquia !== '';
       const telefoneBloco = renderCadastroPeloTelefone(cadastroPeloTelefone);
       const cartaoBloco = comFranquia ? '' : renderConsultaDoCartaoQuePassou(etapaFinal, agoraLocal);
-      const etapaBloco = renderEtapaLead(etapaFinal, u.spineTimezone, agoraLocal);
+      const etapaBloco = renderEtapaLead(etapaFinal, u.spineTimezone, agoraLocal, u.slug);
       const anuncioBloco = renderAnuncioDeOrigem(etapaFinal?.anuncio);
       coletor.confirmar('base_de_conhecimento', !!renderKnowledge(knowledge));
       // modelos_de_mensagem e licoes são confirmados onde cada compositor os põe (ou não) no prompt: o prompt único não leva modelos, e só um dos três compositores leva as lições nele
@@ -3877,7 +3878,7 @@ async function loadComposeInput(input: {
   // contradiria o bloco confirmado («use sempre o horário acima» × «não afirme nem negue»), então essas linhas ficam fora do aviso (o registro segue dizendo que a fonte falhou).
   const falhasDeLeitura = falhasQueAvisam(nt?.fontesComAviso() ?? [], () => {
     const agoraLocal = agoraLocalISO(fusoDaUnidade(unitDoTurno), input.agora);
-    return renderConsultaMarcada(consulta, agoraLocal, pacienteFranquia, tratamentoDaUnidade(unitDoTurno)) !== '' || renderCadastroPeloTelefone(cadastroPeloTelefone) !== '';
+    return renderConsultaMarcada(consulta, agoraLocal, pacienteFranquia, tratamentoDaUnidade(unitDoTurno), unitDoTurno.slug) !== '' || renderCadastroPeloTelefone(cadastroPeloTelefone) !== '';
   });
 
   return {

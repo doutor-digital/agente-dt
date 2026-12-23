@@ -54,7 +54,7 @@ import { confereCartaoNoKommo, kommoCortado, kommoNaoAtendeCaixa, tratamentoNaFr
 import { consultarFranquia } from './paciente-em-tratamento.js';
 import { agendarIndice } from './franquia-indice-telefones.js';
 import { foraDoHorarioDaIa } from './chatwoot-horario-da-ia.js';
-import { AVISO_DE_PRECO_SEGURADO, textoDosValores } from './chatwoot-preco-unico.js';
+import { avisoDePrecoSegurado, textoDosValores } from './chatwoot-preco-unico.js';
 import { dataPorExtenso } from './feriados.js';
 import { conferirSofiaParou, DESFECHOS_QUE_PARAM, estadoDoAlerta, minutosDoAlerta, retomarDoRegistro, type EventoDoRegistro } from './chatwoot-sofia-parou.js';
 import type { CartaoNoKommo } from './chatwoot-cartao-kommo.js';
@@ -1435,7 +1435,7 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
     // modelo, que erra o dia da semana), junto do aviso — sem o valor. Sem consulta marcada, só o aviso, como antes.
     const confirmacao = r.agendou ? `Sua consulta está marcada para ${dataPorExtenso(r.agendou.data)} às ${r.agendou.hora} ✅` : null;
     const avisou = await p
-      .publica(m.conversa, confirmacao ? `${confirmacao}\n\n${AVISO_DE_PRECO_SEGURADO}` : AVISO_DE_PRECO_SEGURADO)
+      .publica(m.conversa, confirmacao ? `${confirmacao}\n\n${avisoDePrecoSegurado(unit.slug)}` : avisoDePrecoSegurado(unit.slug))
       .then(() => true)
       .catch((err) => {
         logger.warn({ err: String(err), conversa: m.conversa }, `${ID_IA}: não consegui mandar o aviso de preço segurado`);

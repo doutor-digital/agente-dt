@@ -102,10 +102,6 @@ import { falaDoPacienteNoTurno, instrucaoSemObjecao, objecaoInventada, semASonda
 import { aplicarConfirmacaoNaSaida, marcarConfirmacaoAplicada, mensagemPadronizadaDoTurno, modeloDaConfirmacao } from './confirmacao-padrao.js';
 import { adiouConfirmacao, confirmacaoAdiadaEstado, travarAgendamentoAdiado, type TurnoDaConfirmacao } from './confirmacao-adiada.js';
 
-const FALLBACK_LOOP_GUARDRAIL =
-  'Deixa eu confirmar essa informação com a equipe pra não te passar nada errado 🙏 ' +
-  'Já te retorno por aqui, tá bem?';
-
 function normalizarResposta(s: string): string {
   return s.replace(/\s+/g, ' ').trim().toLowerCase();
 }
@@ -194,6 +190,7 @@ import { automacaoLigada } from '../lib/automacoes-estado.js';
 import { registrarFalhaDaIa, registrarPausaPropria } from '../lib/pausa-propria.js';
 import { handoffCaladoNaUnidade } from '../lib/pausa-equipe.js';
 import { aplicarMigrationsDoCheckpointer } from './checkpointer-setup.js';
+import { fraseDaUnidade } from './sem-promessa-de-retorno.js';
 
 let checkpointerInstance: PostgresSaver | null = null;
 
@@ -738,6 +735,8 @@ export async function buildAgentGraph(
   const sim = opcoes.simulacao;
   if (sim && !emSimulacao()) throw new Error('buildAgentGraph com simulação só roda dentro de rodarNaSimulacao');
   const config = await getActiveConfig(unit.id);
+  // O que o paciente lê quando o guardrail repetiria a mesma resposta (laço): a frase da unidade (a regra do «não prometer retorno» só vale nas 9 da Suzanne e gêmeas).
+  const FALLBACK_LOOP_GUARDRAIL = fraseDaUnidade(unit.slug, 'fallback-loop');
 
   const toolConfigByName = new Map(config.tools.map((t) => [t.name, t]));
   const descriptionOverrides: Record<string, string> = {};
@@ -1223,7 +1222,7 @@ export async function buildAgentGraph(
           : unit.spineBookingRequiresPayment
             ? { situacao: 'desconhecida' }
             : { situacao: 'sem_analise' };
-      textoDaEtapa = textoDaEtapaNoPrompt(etapaDoTurno, String(leadIdDaConversa ?? state.leadId), situacaoDoComprovante, roteiroDeConversaDaUnidade(unit) !== '', perfilDeEmojiDaUnidade(unit));
+      textoDaEtapa = textoDaEtapaNoPrompt(etapaDoTurno, String(leadIdDaConversa ?? state.leadId), situacaoDoComprovante, roteiroDeConversaDaUnidade(unit) !== '', perfilDeEmojiDaUnidade(unit), unit.slug);
       // as listas que o paciente viu e ainda valem: a do estado (já somada por turno) e o que as consultas DESTE turno devolveram
       const listasVistas = [...new Set([...(state.consultaDeHorarios?.horarios ?? []), ...(fatosAgora?.horariosOferecidos ?? [])])];
       // quem já está marcado, é paciente ou já passou tem as próprias travas: a conferência do horário é de quem está negociando

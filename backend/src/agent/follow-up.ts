@@ -30,6 +30,7 @@ import { agoraLocalISO } from './consulta-que-passou.js';
 import { REGRA_SEM_ANTECIPADO, intencaoDoDegrauParaAUnidade, unidadeSemAntecipado } from './pagamento-da-unidade.js';
 import { createKommoClient } from '../services/kommo.service.js';
 import { nomeApresentavel, semNomeDoPerfil } from '../lib/nome-apresentavel.js';
+import { intencaoSemPromessa } from './sem-promessa-de-retorno.js';
 
 /**
  * A régua dizendo "deixo um horário guardado pra você" sem consulta nenhuma.
@@ -496,7 +497,7 @@ export async function runAgentFollowUp(args: FollowUpArgs): Promise<string | nul
   const fuso = fusoDaUnidade(unit);
   const contexto = contextoDoDegrau(conversa, agora, fuso, falasDaIa, args);
   const instrucao = montarInstrucaoDoFollowUp({
-    intencaoDoDegrau: intencaoDoDegrauParaAUnidade(intencao, unit, sinalDaUnidade(unit) !== null),
+    intencaoDoDegrau: intencaoSemPromessa(intencaoDoDegrauParaAUnidade(intencao, unit, sinalDaUnidade(unit) !== null), unit.slug),
     contexto,
     regraDoNome: regraDoNome(nome),
     regraDePagamento: regraDePagamento(unit),

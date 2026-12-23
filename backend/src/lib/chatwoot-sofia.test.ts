@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { z } from 'zod';
 import { AIMessage, HumanMessage, type BaseMessage } from '@langchain/core/messages';
-import { FALLBACK_PRECO } from '../agent/guardrail.js';
+import { fraseDaUnidade } from '../agent/sem-promessa-de-retorno.js';
 import { DynamicStructuredTool } from '@langchain/core/tools';
 import type { Unit } from '@prisma/client';
 import {
@@ -118,7 +118,7 @@ function ferramenta(nome: string, recebidos: Array<Record<string, unknown>>, dev
   });
 }
 
-function montar(modo: ModoDaSofia, o: { etapa?: string; chat?: ReturnType<typeof chatFalso>; sinal?: boolean; agendarDevolve?: string; grade?: DepsDasFerramentas['grade']; consulta?: DepsDasFerramentas['consulta'] } = {}) {
+function montar(modo: ModoDaSofia, o: { unit?: Unit; etapa?: string; chat?: ReturnType<typeof chatFalso>; sinal?: boolean; agendarDevolve?: string; grade?: DepsDasFerramentas['grade']; consulta?: DepsDasFerramentas['consulta'] } = {}) {
   const chat = o.chat ?? chatFalso();
   const recebidos: Record<string, Array<Record<string, unknown>>> = { consultar_horarios: [], buscar_paciente: [], cadastrar_paciente: [], agendar_consulta: [], remarcar_consulta: [], cancelar_consulta: [], gerar_sinal_pix: [] };
   const contextos: Array<Record<string, unknown>> = [];
@@ -150,7 +150,7 @@ function montar(modo: ModoDaSofia, o: { etapa?: string; chat?: ReturnType<typeof
   const acoes: SandboxAction[] = [];
   const estado: EstadoDaRodada = { etapa: o.etapa ?? '', agendou: null, passouParaEquipe: false };
   const recorder = new RastroEmMemoria(`cw-${CONVERSA}-t`, 'u-parau');
-  const tools = montarFerramentas({ unit: unidade(), modo, conversa: CONVERSA, telefone: '+5594999990000', chat: chat.chat, recorder, estado, onCall: (a) => acoes.push(a), deps });
+  const tools = montarFerramentas({ unit: o.unit ?? unidade(), modo, conversa: CONVERSA, telefone: '+5594999990000', chat: chat.chat, recorder, estado, onCall: (a) => acoes.push(a), deps });
   const por = (nome: string) => {
     const t = tools.find((x) => x.name === nome);
     assert.ok(t, `ferramenta ${nome} não montada`);
@@ -160,6 +160,16 @@ function montar(modo: ModoDaSofia, o: { etapa?: string; chat?: ReturnType<typeof
 }
 
 const AGENDAR = { idClient: 5555, data: '2026-11-17', hora: '09:00', diaConfirmado: true, formaPagamento: 'na_clinica' };
+
+test('seco, agenda PAUSADA pela recepção: o mesmo texto da produção (sem citar a equipe, sem prometer retorno, sem mandar pausar a IA); fora da regra, o de antes', async () => {
+  const pausada = (slug: string): Unit => ({ ...unidade(), slug, spineEnabled: true, spineToken: 'tok', spineAiPaused: true }) as unknown as Unit;
+  const dentro = await montar('seco', { unit: pausada('doutor-hernia-parauapebas') }).por('agendar_consulta').invoke(AGENDAR);
+  assert.equal(dentro, `AGENDAMENTO PAUSADO pela recepção. A consulta NÃO foi marcada. Explique que ${fraseDaUnidade('doutor-hernia-parauapebas', 'agendar-agenda-pausada')}NÃO diga que está agendado.`);
+  assert.match(dentro, /por enquanto você não consegue marcar/);
+  assert.doesNotMatch(dentro.replace(/NÃO use pausar_ia[^.]*\./, '').replace('sem citar a equipe', ''), /equipe|em seguida|em instantes|passe a conversa/i);
+  const fora = await montar('seco', { unit: pausada('doutor-hernia-salto') }).por('agendar_consulta').invoke(AGENDAR);
+  assert.equal(fora, 'AGENDAMENTO PAUSADO pela recepção. A consulta NÃO foi marcada. Explique que houve uma intercorrência na agenda e que a equipe confirma o horário em seguida. NÃO diga que está agendado.');
+});
 
 test('chave de lead: faixa reservada acima dos ids do Kommo, ida e volta, e recusa conversa que não cabe', () => {
   assert.equal(leadDaConversaChatwoot(CONVERSA), LEAD);
@@ -693,7 +703,8 @@ test('valor depois da dor, DEPOIS do guardrail (CRM): reescrita de tom que levou
   assert.match(comTom, /só me conta/);
   // valor fora do catálogo: o guardrail troca TUDO por FALLBACK_PRECO; antepor o valor a ele se contradiria
   const fora = await rodarComResposta('A consulta é R$ 350 no dia, ou R$ 250 antes no Pix. O tratamento custa R$ 999. Qual horário fica melhor?');
-  assert.equal(fora, FALLBACK_PRECO.trim());
+  // Parauapebas está na regra do «não prometer retorno»: a frase de preço segurado é a da regra (a de antes é a das unidades de fora)
+  assert.equal(fora, fraseDaUnidade('doutor-hernia-parauapebas', 'fallback-preco').trim());
 }));
 
 test('trava do horário com a conduta LIGADA (produção): o gancho do laço é a composição — a trava do horário só por chave e unidade, a da promessa sempre; a continuação do «um cérebro» não leva nenhuma', async () => {
