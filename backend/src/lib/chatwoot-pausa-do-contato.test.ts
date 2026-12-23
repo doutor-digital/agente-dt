@@ -9,7 +9,7 @@ import type { Unit } from '@prisma/client';
 import { novaMemoriaDaIa, rodarSofia, type PortasDaIa } from './chatwoot-ia.js';
 import type { ConversaLida } from './chatwoot-porta.js';
 import { reativar, type PortaDaPausa } from './chatwoot-pausa.js';
-import { ATRIBUTO_PAUSA_DO_CONTATO, herdarPausaDoContato, pausarPorHeranca, portaDaPausaEmFila, POR_PAUSA_DO_CONTATO, VALIDADE_DA_CONFERENCIA_MS } from './chatwoot-pausa-do-contato.js';
+import { ATRIBUTO_PAUSA_DO_CONTATO, herdarPausaDoContato, marcarHeranca, pausarPorHeranca, portaDaPausaEmFila, POR_PAUSA_DO_CONTATO, VALIDADE_DA_CONFERENCIA_MS } from './chatwoot-pausa-do-contato.js';
 
 const M = { conversa: 12, caixa: 2, slug: 'imperatriz', audios: [] as string[], mensagem: 9001 };
 
@@ -73,6 +73,7 @@ function chatwoot(o: { contato: string[] | null | 'falha'; conversa?: string[]; 
       return o.contato;
     },
     pausarPeloContato: (conversa) => pausarPorHeranca(pausaPorta, conversa, { [ATRIBUTO_PAUSA_DO_CONTATO]: '2026-12-23T14:00:00.000Z' }),
+    marcarPeloContato: (conversa) => marcarHeranca(pausaPorta, conversa, { [ATRIBUTO_PAUSA_DO_CONTATO]: '2026-12-23T14:00:00.000Z' }),
   };
   return { p, c, leituras, gravacoes, publicas, notas, modelo, passadas, pausaPorta };
 }
@@ -134,10 +135,27 @@ test('contato SEM a etiqueta: nada muda — a Sofia responde, nada é gravado, e
   assert.ok(a.modelo.length >= 1);
 });
 
-test('conversa que JÁ tem a etiqueta: não lê o contato nem grava (quem cala é a regra de sempre)', async () => {
-  const a = chatwoot({ contato: ['ia-pausada'], conversa: ['ia-pausada'] });
+test('conversa que JÁ tem a etiqueta e o contato NÃO: lê o contato, não grava nada', async () => {
+  const a = chatwoot({ contato: ['vip'], conversa: ['ia-pausada'] });
   assert.equal(await rodarSofia(M, a.p, novaMemoriaDaIa()), 'calada');
-  assert.deepEqual(a.leituras, []);
+  assert.deepEqual(a.leituras, [77]);
+  assert.deepEqual(a.gravacoes, []);
+});
+
+test('conversa pausada POR OUTRA PESSOA e contato também pausado: só a marca é gravada (a pausa e quem a pôs ficam); depois de «Devolver para a Sofia» a Sofia NÃO é pausada de novo', async () => {
+  const a = chatwoot({ contato: ['ia-pausada'], conversa: ['ia-pausada'] });
+  a.c.attrs = { ia_pausada_por: 'Ana', ia_pausada_em: '2026-12-23T10:00:00.000Z' };
+  assert.equal(await rodarSofia(M, a.p, novaMemoriaDaIa()), 'calada');
+  assert.deepEqual(a.c.etiquetas, ['ia-pausada']);
+  assert.equal(a.c.attrs.ia_pausada_por, 'Ana', 'quem pausou continua sendo a Ana');
+  assert.ok(a.c.attrs[ATRIBUTO_PAUSA_DO_CONTATO], 'a marca foi gravada');
+  assert.deepEqual(a.notas, []);
+
+  assert.equal(await reativar(12, 'Ana', a.pausaPorta), 'reativou');
+  assert.deepEqual(a.c.etiquetas, []);
+  a.gravacoes.length = 0;
+  assert.notEqual(await rodarSofia(M, a.p, novaMemoriaDaIa()), 'calada', 'a atendente devolveu: a Sofia responde');
+  assert.deepEqual(a.c.etiquetas, [], 'não foi pausada de novo');
   assert.deepEqual(a.gravacoes, []);
 });
 

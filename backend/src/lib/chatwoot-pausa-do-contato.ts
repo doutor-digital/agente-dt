@@ -41,6 +41,8 @@ export interface PortasDaPausaDoContato {
   etiquetasDoContato?(contatoId: number): Promise<string[] | null>;
   /** pausa a conversa (etiqueta + atributos, sem nota nem mensagem) e grava a marca da herança; LANÇA se o Chatwoot falhar */
   pausarPeloContato?(conversa: number): Promise<string>;
+  /** grava SÓ a marca da herança (a conversa já estava pausada por outra pessoa: a pausa e quem a pôs ficam como estão); LANÇA se o Chatwoot falhar */
+  marcarPeloContato?(conversa: number): Promise<void>;
 }
 
 const TETO_DA_MEMORIA = 20_000;
@@ -58,13 +60,14 @@ export async function herdarPausaDoContato(a: {
   conferidas: Map<number, number>;
   portas: PortasDaPausaDoContato;
   ligada?: boolean;
+  /** a conversa vai calar por OUTRA razão que não a pausa (tratamento, grupo, interno, esperando humano): a herança não se mete */
+  jaCalada?: boolean;
   agora?: () => number;
 }): Promise<'calar' | 'seguir'> {
   const { conversa, lida, portas } = a;
-  if (a.ligada === false || !portas.etiquetasDoContato) return 'seguir';
+  if (a.ligada === false || a.jaCalada || !portas.etiquetasDoContato) return 'seguir';
   if (!lida.contatoId || lida.grupo || lida.interno) return 'seguir';
-  // já pausada: quem cala é `motivoDeNaoResponder`. Já herdou uma vez (e alguém devolveu à Sofia, ou resolveu): não herda de novo.
-  if (lida.etiquetas.includes(ETIQUETA_PAUSA)) return 'seguir';
+  // já herdou uma vez (e alguém devolveu à Sofia, ou resolveu): não herda de novo
   if (lida.attrs[ATRIBUTO_PAUSA_DO_CONTATO]) return 'seguir';
   const agora = (a.agora ?? Date.now)();
   if ((a.conferidas.get(conversa) ?? 0) > agora) return 'seguir';
@@ -80,6 +83,17 @@ export async function herdarPausaDoContato(a: {
   if (!doContato.some((e) => e.trim().toLowerCase() === ETIQUETA_PAUSA)) {
     if (a.conferidas.size >= TETO_DA_MEMORIA) a.conferidas.clear();
     a.conferidas.set(conversa, agora + VALIDADE_DA_CONFERENCIA_MS);
+    return 'seguir';
+  }
+
+  // a conversa JÁ está pausada (a equipe assumiu, ou respondeu pelo celular): quem cala é `motivoDeNaoResponder`. Mas a herança fica registrada agora: quando a
+  // atendente clicar em «Devolver para a Sofia», o contato (que segue com a etiqueta) não pode pausar a conversa de novo.
+  if (lida.etiquetas.includes(ETIQUETA_PAUSA)) {
+    if (a.modo !== 'seco' && portas.marcarPeloContato) {
+      await portas.marcarPeloContato(conversa).catch((err) =>
+        logger.warn({ err: String(err), conversa, contato: lida.contatoId }, 'chatwoot-pausa-do-contato: não consegui gravar a marca da herança numa conversa já pausada (tenta de novo na próxima mensagem)'),
+      );
+    }
     return 'seguir';
   }
 
@@ -125,6 +139,18 @@ export function portaDaPausaEmFila(base: PortaDaPausa, mudar: (conversa: number,
   };
 }
 
-/** A pausa herdada do contato, pela porta em fila. `extras` = a marca da herança. */
-export const pausarPorHeranca = (porta: PortaDaPausa, conversa: number, extras: Record<string, unknown>) =>
-  pausarSemMensagem(conversa, POR_PAUSA_DO_CONTATO, porta, { atributosExtras: extras });
+/** Grava SÓ a marca da herança, sem tocar na etiqueta nem em quem pausou. */
+export async function marcarHeranca(porta: PortaDaPausa, conversa: number, extras: Record<string, unknown>): Promise<void> {
+  const c = await porta.conversa(conversa);
+  await porta.atributos(conversa, { ...c.attrs, ...extras });
+}
+
+/**
+ * A pausa herdada do contato, pela porta em fila. `extras` = a marca da herança. Se a conversa já estava pausada (alguém pausou entre a leitura e a gravação),
+ * a pausa e quem a pôs ficam como estão e só a marca é gravada.
+ */
+export async function pausarPorHeranca(porta: PortaDaPausa, conversa: number, extras: Record<string, unknown>): Promise<string> {
+  const r = await pausarSemMensagem(conversa, POR_PAUSA_DO_CONTATO, porta, { atributosExtras: extras });
+  if (r === 'ja-pausada' || r === 'ja-pausada-nossa') await marcarHeranca(porta, conversa, extras);
+  return r;
+}

@@ -31,7 +31,7 @@ import { FERRAMENTAS_QUE_GRAVAM } from './chatwoot-um-cerebro.js';
 import { ultimaSaidaDaConversa, type UltimaSaida } from './chatwoot-trava-horario.js';
 import { aplicarEtiqueta, eventoDeEtiqueta, portasDaPonte, type PortasDaPonte } from './chatwoot-etiquetas.js';
 import { regraDaEquipe } from './equipe-entrou.js';
-import { herdarPausaDoContato, pausaDoContatoLigada, pausarPorHeranca, portaDaPausaEmFila, ATRIBUTO_PAUSA_DO_CONTATO } from './chatwoot-pausa-do-contato.js';
+import { herdarPausaDoContato, marcarHeranca, pausaDoContatoLigada, pausarPorHeranca, portaDaPausaEmFila, ATRIBUTO_PAUSA_DO_CONTATO } from './chatwoot-pausa-do-contato.js';
 import { ETIQUETA_PAUSA, eventoDePausa, eventoDeReativacao, opcoesDaPausaDoAviso, pausar, portaDaPausaDoChatwoot, reativar, comVoltaPorAnuncio, reativarPorAnuncioNovo, resolverFicaComAEquipe, type PortaDaPausa } from './chatwoot-pausa.js';
 import { aplicarResolucao, eventoDeResolucao, portasDoResolver, type PortasDoResolver } from './chatwoot-resolver.js';
 import { aplicarReferralDoKapso, mensagemParaConsultar, type ReferralDoKapso } from './kapso-referral.js';
@@ -398,6 +398,8 @@ export interface PortasDaIa {
   etiquetasDoContato?(contatoId: number): Promise<string[] | null>;
   /** pausa a conversa porque o CONTATO está com `ia-pausada` (etiqueta + atributos, sem nota nem mensagem) e grava a marca da herança; LANÇA se falhar. Opcional, como a de cima. */
   pausarPeloContato?(conversa: number): Promise<string>;
+  /** grava SÓ a marca da herança numa conversa que já estava pausada; LANÇA se falhar. Opcional, como a de cima. */
+  marcarPeloContato?(conversa: number): Promise<void>;
   /** o id do usuário dono do token desta conta (`GET /api/v1/profile`), lido uma vez por processo e guardado; null = não deu para saber. Só a retomada (chatwoot-sofia-retomada.ts) pergunta, para separar a nota privada da integração da nota de gente. */
   donoDoToken?(): Promise<number | null>;
   /** cartão ativo no Kommo da unidade para este telefone; null = nenhum (ou unidade sem Kommo); LANÇA se não deu para conferir */
@@ -578,6 +580,9 @@ async function donoDoTokenDaConta(ctx: ContextoChatwoot): Promise<number | null>
   return id;
 }
 
+/** a porta da pausa para o tráfego ao vivo (gravações na fila de etiquetas da conversa) */
+const portaDaPausaAoVivo = (ctx: ContextoChatwoot): PortaDaPausa => portaDaPausaEmFila(portaDaPausaDoChatwoot(ctx), (id, somar, tirar) => mudarEtiquetas(ctx, id, somar, tirar));
+
 export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string | null } = {}): PortasDaIa {
   const chat: PortaDoChatwoot = portaDoChatwoot(ctx);
   // Sofia como ROBÔ do Chatwoot (chatwoot-sofia-bot.ts): só com CHATWOOT_SOFIA_COMO_BOT=1 + CHATWOOT_SOFIA_BOT_TOKEN; senão, null
@@ -751,8 +756,8 @@ export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string 
       const r = (await chamar(ctx, 'GET', `contacts/${contatoId}/labels`, { origem: 'pausa-do-contato' })) as { payload?: unknown } | null;
       return r && Array.isArray(r.payload) ? r.payload.map(String) : null;
     },
-    pausarPeloContato: (conversa) =>
-      pausarPorHeranca(portaDaPausaEmFila(portaDaPausaDoChatwoot(ctx), (id, somar, tirar) => mudarEtiquetas(ctx, id, somar, tirar)), conversa, { [ATRIBUTO_PAUSA_DO_CONTATO]: new Date().toISOString() }),
+    pausarPeloContato: (conversa) => pausarPorHeranca(portaDaPausaAoVivo(ctx), conversa, { [ATRIBUTO_PAUSA_DO_CONTATO]: new Date().toISOString() }),
+    marcarPeloContato: (conversa) => marcarHeranca(portaDaPausaAoVivo(ctx), conversa, { [ATRIBUTO_PAUSA_DO_CONTATO]: new Date().toISOString() }),
     donoDoToken: () => donoDoTokenDaConta(ctx),
     cartaoNoKommo: (unit, telefone) => cartaoNoKommoDaIa(unit, telefone),
     tratamentoNaFranquia: (unit, telefone, estrito) => perguntarTratamentoNaFranquia(unit, telefone, {}, estrito),
@@ -1140,6 +1145,13 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
     }
   };
   const calar = motivoDeNaoResponder(lida);
+  // o CONTATO está com `ia-pausada` e esta conversa ainda não (contato importado): a conversa é pausada uma vez e a Sofia cala (chatwoot-pausa-do-contato.ts).
+  // Outra razão de calar (paciente em tratamento, grupo, interno, esperando humano) tem a precedência e segue o desfecho que já tinha; a conversa já pausada
+  // só ganha a marca da herança (para o «Devolver para a Sofia» não ser desfeito pelo contato).
+  if (await herdarPausaDoContato({ conversa: m.conversa, lida, modo, conferidas: mem.contatoConferido, portas: p, ligada: pausaDoContatoLigada(), jaCalada: !!calar && calar !== 'ia-pausada' }) === 'calar') {
+    info.motivo = 'ia-pausada';
+    return 'calada';
+  }
   if (calar) {
     logger.info({ conversa: m.conversa, motivo: calar }, `${ID_IA}: a Sofia fica calada`);
     info.motivo = calar;
@@ -1149,12 +1161,6 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
     if ((calar === 'em-tratamento' || calar === 'ja-compareceu') && !doFunil) {
       await paraAEquipe(calar === 'em-tratamento' ? 'paciente em tratamento na clínica — a Sofia não atende quem já é paciente' : 'paciente que já passou pela avaliação — a Sofia não atende quem já é paciente');
     }
-    return 'calada';
-  }
-  // o CONTATO está com `ia-pausada` e esta conversa ainda não (contato importado): a conversa é pausada uma vez e a Sofia cala (chatwoot-pausa-do-contato.ts).
-  // Depois das outras razões de calar, para não trocar o desfecho que elas já tinham (paciente em tratamento vai para a equipe, grupo, interno).
-  if (await herdarPausaDoContato({ conversa: m.conversa, lida, modo, conferidas: mem.contatoConferido, portas: p, ligada: pausaDoContatoLigada() }) === 'calar') {
-    info.motivo = 'ia-pausada';
     return 'calada';
   }
   if (!lida.telefone) {
