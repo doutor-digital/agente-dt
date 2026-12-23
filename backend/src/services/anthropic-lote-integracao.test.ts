@@ -134,6 +134,14 @@ test('em lote o timeout do cliente é o do lote (minutos), não os 30 s do tempo
   assert.equal(typeof c.clientOptions.fetch, 'function');
 });
 
+test('em lote o cliente NÃO repete a chamada (o prazo do cliente não conta a fila do tempo real; repetir cobraria o item duas vezes); fora do lote segue com as repetições de sempre', async () => {
+  const emLote = await rodarNaSimulacao('t', { leadId: 1, nome: 'x' }, async () => createChatModel(unidade), { lote: true });
+  const foraDoLote = createChatModel(unidade);
+  const tentativas = (m: unknown) => (m as { caller: { maxRetries: number } }).caller.maxRetries;
+  assert.equal(tentativas(emLote), 0);
+  assert.equal(tentativas(foraDoLote), Number(process.env.OPENAI_MAX_RETRIES ?? 1));
+});
+
 // ── o custo ──────────────────────────────────────────────────────────────────────────────────────
 
 test('calculateCost: lote custa EXATAMENTE metade (entrada, saída, leitura e gravação de cache); tempo real não muda', () => {

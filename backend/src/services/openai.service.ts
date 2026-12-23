@@ -291,7 +291,9 @@ export function createChatModel(
       apiKey: unit.anthropicApiKey,
       model: modelo,
       maxTokens: maxTokensComFolga(modelo, overrides.maxTokens ?? unit.openaiMaxTokens ?? 1024),
-      maxRetries: OPENAI_MAX_RETRIES,
+      // Em lote NÃO se repete: o prazo do cliente (2 voltas de lote + 5 min) não conta a fila do tempo real (`tempoRealMax` por vez), então no pior caso a chamada
+      // passa dele; o SDK desistiria e o LangChain mandaria o MESMO pedido de novo, e o lote cobraria o item duas vezes. A fila já cai sozinha para o tempo real.
+      maxRetries: emLote ? 0 : OPENAI_MAX_RETRIES,
       // Sem timeout aqui, o withTimeout do grafo corta a ESPERA mas a requisição
       // HTTP continua viva em segundo plano, segurando conexão e podendo cobrar.
       // Em lote o prazo é o do lote (minutos): com 30 s o SDK abortaria o pedido enquanto o lote ainda o processa (e cobra).
