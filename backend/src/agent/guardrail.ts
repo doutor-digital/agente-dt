@@ -281,8 +281,8 @@ function corrigirValores(
  * Verde entendeu que a clínica não sabia a própria chave Pix.
  */
 const FALLBACK_LACUNA =
-  'Esse dado eu prefiro não te passar sem ter certeza, pra não errar 🙏 ' +
-  'Vou pedir pra equipe te responder isso por aqui, tá bem?';
+  'Deixa eu confirmar esse dado com a equipe pra não te passar nada errado 🙏 ' +
+  'Já te retorno por aqui, tá bem?';
 
 const FALLBACK_CLINICO =
   'Sobre o que você está sentindo, quem avalia com segurança é a nossa especialista, na consulta — ' +

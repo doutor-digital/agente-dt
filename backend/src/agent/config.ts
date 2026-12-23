@@ -45,10 +45,8 @@ const DEFAULT_TOOLS: ToolConfig[] = [
     description:
       'Pausa o atendimento por IA neste lead, marcando a flag "IA Pausada" no ' +
       'Kommo. Use SOMENTE quando o paciente PEDIR EXPLICITAMENTE falar com um ' +
-      'humano/atendente, demonstrar irritação clara, numa EMERGÊNCIA médica ' +
-      '(red flag), ou quando ele perguntar algo que NÃO está nas fontes e você não ' +
-      'sabe (nunca diga «vou confirmar» nem «te retorno»: avise que vai pedir pra ' +
-      'equipe responder e passe a conversa, com o motivo). NÃO pause por dor, dor que piorou, urgência de tratamento ou ' +
+      'humano/atendente, demonstrar irritação clara, ou numa EMERGÊNCIA médica ' +
+      '(red flag). NÃO pause por dor, dor que piorou, urgência de tratamento ou ' +
       'resposta de follow-up — atender e reativar quem sente dor é o trabalho ' +
       'normal do agente, não motivo de transferência.',
   },

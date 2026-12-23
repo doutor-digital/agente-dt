@@ -281,8 +281,7 @@ for (const [rotulo, nomeDele, nomeDoOutro] of PARES) {
     const r = await pedir('16:00');
     assert.doesNotMatch(r, /RECUSADO|já tem consulta marcada|A partir de agora use|não está mais disponível/);
     assert.match(r, /NÃO ofereça outro horário/);
-    assert.match(r, /vai pedir pra equipe responder/);
-    assert.doesNotMatch(r, /confirmar com a equipe|retorna em instantes/);
+    assert.match(r, /confirmar com a equipe/);
     assert.deepEqual(criadas, []);
     assert.equal(links.length, 0, 'nada foi vinculado');
     // duas tarefas, de assuntos diferentes: o CADASTRO (quem é quem) e o HORÁRIO pedido (a promessa da IA)
@@ -345,12 +344,11 @@ test('lado seguro: a busca de cadastros falhou e o horário aparece ocupado — 
   const r = await pedir('16:00');
   assert.match(r, /NÃO consegui conferir/);
   assert.match(r, /NÃO ofereça outro horário/);
-  assert.match(r, /vai pedir pra equipe responder/);
-    assert.doesNotMatch(r, /confirmar com a equipe|retorna em instantes/);
+  assert.match(r, /confirmar com a equipe/);
   assert.doesNotMatch(r, /RECUSADO|já tem consulta marcada|não está mais disponível/);
   assert.ok(passos.some((p) => /não consegui conferir os cadastros/.test(p.title)));
   assert.deepEqual(criadas, []);
-  // a IA diz que vai pedir pra equipe responder: a tarefa existe, de verdade
+  // a IA promete "vou confirmar com a equipe": a tarefa existe, de verdade
   assert.equal(tarefas.length, 1);
   assert.match(tarefas[0], /CONFERIR HORÁRIO/);
   assert.match(tarefas[0], new RegExp(`${ANA}`));
@@ -416,7 +414,7 @@ test('3ª rodada, I1c: a tarefa de cadastro (aberta no pedido das 10:00) NÃO su
   assert.equal(tarefas.length, 1);
   assert.match(tarefas[0], /CONFERIR CADASTRO/);
   const r2 = await pedir('16:00');
-  assert.match(r2, /vai pedir pra equipe responder/);
+  assert.match(r2, /vai confirmar com a equipe/);
   assert.equal(tarefas.length, 2, 'uma tarefa nova, do horário');
   assert.match(tarefas[1], /CONFERIR HORÁRIO/);
   assert.ok(tarefas[1].includes(`${DIA} 16:00`), `a tarefa cita o horário pedido: ${tarefas[1]}`);
@@ -427,7 +425,7 @@ test('3ª rodada: o MESMO horário e motivo pedido de novo é tarefa repetida e 
   await pedir('10:00');
   await pedir('16:00');
   const r3 = await pedir('16:00');
-  assert.match(r3, /vai pedir pra equipe responder/);
+  assert.match(r3, /vai confirmar com a equipe/);
   assert.doesNotMatch(r3, /NÃO prometa retorno/);
   assert.equal(tarefas.length, 2, 'não abre uma terceira');
 });
@@ -448,7 +446,7 @@ test('3ª rodada: a tarefa do horário FALHA no Kommo (a de cadastro já existia
   tarefaFalha = true;
   const r = await pedir('16:00');
   assert.match(r, /NÃO prometa retorno da equipe/);
-  assert.doesNotMatch(r, /vai pedir pra equipe responder|vai confirmar com a equipe/);
+  assert.doesNotMatch(r, /vai confirmar com a equipe/);
 });
 
 test('3ª rodada, I9c: cadastro de UMA palavra ("Maria") em unidade grande (página cheia) e horário ocupado por outra pessoa — segue "não está mais disponível"', async () => {

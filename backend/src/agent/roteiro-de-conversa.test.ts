@@ -353,7 +353,7 @@ test('marcadores do roteiro na saída: {horário 1}/{valor da unidade} nunca che
   const a = g('A consulta é {valor da unidade}. Tenho {horário 1} ou {horário 2}. Qual fica melhor?');
   assert.doesNotMatch(a.text, /\{|R\$/);
   assert.ok(a.triggered.includes('lacuna:marcador_do_roteiro'));
-  assert.match(a.text, /Vou pedir pra equipe te responder/);
+  assert.match(a.text, /confirmar esse dado com a equipe/);
   const b = g('Oi, {Fulano}! Me conta: o que você está sentindo?');
   assert.equal(b.text, 'Oi! Me conta: o que você está sentindo?');
   assert.equal(b.rewritten, true);
@@ -391,7 +391,7 @@ test('trava de marcador: QUALQUER {…} é pego — «{valor da consulta}», «{
   ]) {
     const r = g(t);
     assert.doesNotMatch(r.text, /\{|\}|R\$|Titular/, t);
-    assert.match(r.text, /Vou pedir pra equipe te responder/, t);
+    assert.match(r.text, /confirmar esse dado com a equipe/, t);
     assert.ok(r.triggered.includes('lacuna:marcador_do_roteiro'), t);
   }
 });
@@ -406,7 +406,7 @@ test('trava de marcador: {Fulano} no começo ou no meio sai com a vírgula (nada
   assert.equal(g('Certo. {Fulano}, qual fica melhor?'), 'Certo. Qual fica melhor?');
 });
 
-test('trava de marcador em turno de sinal de alerta: sai a frase do passe, não «vou pedir pra equipe te responder»', () => {
+test('trava de marcador em turno de sinal de alerta: sai a frase do passe, não «vou confirmar esse dado»', () => {
   const u = unidade('doutor-hernia-taubate', { category: 'saude', spineEnabled: true });
   const ctx = { fraseDeReserva: 'FRASE-DO-PASSE', mensagensDoPaciente: ['estou sem sentir as pernas e não consigo urinar'] };
   const r = comChave('doutor-hernia-taubate', () =>
@@ -444,7 +444,7 @@ test('trava de marcador, vizinhança: só o marcador e a vírgula dele mexem; o 
   assert.equal(g('Olá {nome}!  Pix : ok .'), 'Olá!  Pix : ok .', 'espaços fora do marcador não são tocados');
   assert.equal(g('Oi {paciente}'), 'Oi');
   // consulta marcada: a sobra sem a HORA não é confirmação — vale a frase de «vou confirmar»
-  assert.match(g('Marcado! Seu horário {horário 1} está ok. Endereço: Rua A.', { consultaMarcada: true }), /Vou pedir pra equipe te responder/);
+  assert.match(g('Marcado! Seu horário {horário 1} está ok. Endereço: Rua A.', { consultaMarcada: true }), /confirmar esse dado com a equipe/);
   // abreviação não parte a frase
   assert.equal(g('Marcado com o Dr. Asaph, às 10h, na Av. Brasil. O valor é {valor}.', { consultaMarcada: true }), 'Marcado com o Dr. Asaph, às 10h, na Av. Brasil.');
 });
@@ -459,13 +459,13 @@ test('confirmação logo depois de MARCAR num turno comum (sem sinal de alerta):
   const confirmacao = 'Pronto, sua consulta ficou para terça às 9h. A gente te espera em {endereço da unidade}. Qualquer dúvida é só chamar!';
   const r = comChave('doutor-hernia-taubate', () => aplicarGuardrail(confirmacao, u, { consultaMarcada: consultaMarcadaNoTurno(doTurno) }));
   assert.equal(r.text, 'Pronto, sua consulta ficou para terça às 9h. Qualquer dúvida é só chamar!');
-  assert.doesNotMatch(r.text, /Vou pedir pra equipe te responder/);
+  assert.doesNotMatch(r.text, /confirmar esse dado/);
   // remarcou, cancelou e confirmou presença também contam; uma ferramenta que só consultou a agenda, não
   assert.equal(consultaMarcadaNoTurno(['Remarcada para quarta 10/12 às 10:00.']), true);
   assert.equal(consultaMarcadaNoTurno(['Presença confirmada para terça.']), true);
   assert.equal(consultaMarcadaNoTurno(['Horários livres: terça 9h, quarta 10h']), false);
   const semMarcar = comChave('doutor-hernia-taubate', () => aplicarGuardrail(confirmacao, u, { consultaMarcada: consultaMarcadaNoTurno(['Horários livres: terça 9h']) }));
-  assert.match(semMarcar.text, /Vou pedir pra equipe te responder/, 'sem marcação, o marcador continua virando «vou confirmar»');
+  assert.match(semMarcar.text, /confirmar esse dado com a equipe/, 'sem marcação, o marcador continua virando «vou confirmar»');
 });
 
 test('o grafo entrega o flag da marcação em QUALQUER turno (não só o de sinal de alerta)', () => {
