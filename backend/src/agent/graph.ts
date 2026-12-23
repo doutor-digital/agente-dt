@@ -102,10 +102,6 @@ import { falaDoPacienteNoTurno, instrucaoSemObjecao, objecaoInventada, semASonda
 import { aplicarConfirmacaoNaSaida, marcarConfirmacaoAplicada, mensagemPadronizadaDoTurno, modeloDaConfirmacao } from './confirmacao-padrao.js';
 import { adiouConfirmacao, confirmacaoAdiadaEstado, travarAgendamentoAdiado, type TurnoDaConfirmacao } from './confirmacao-adiada.js';
 
-const FALLBACK_LOOP_GUARDRAIL =
-  'Essa informação eu prefiro não te passar sem ter certeza, pra não errar 🙏 ' +
-  'Vou pedir pra equipe te responder isso por aqui, tá bem?';
-
 function normalizarResposta(s: string): string {
   return s.replace(/\s+/g, ' ').trim().toLowerCase();
 }
@@ -194,6 +190,7 @@ import { automacaoLigada } from '../lib/automacoes-estado.js';
 import { registrarFalhaDaIa, registrarPausaPropria } from '../lib/pausa-propria.js';
 import { handoffCaladoNaUnidade } from '../lib/pausa-equipe.js';
 import { aplicarMigrationsDoCheckpointer } from './checkpointer-setup.js';
+import { fraseDaUnidade } from './sem-promessa-de-retorno.js';
 
 let checkpointerInstance: PostgresSaver | null = null;
 
@@ -738,6 +735,8 @@ export async function buildAgentGraph(
   const sim = opcoes.simulacao;
   if (sim && !emSimulacao()) throw new Error('buildAgentGraph com simulação só roda dentro de rodarNaSimulacao');
   const config = await getActiveConfig(unit.id);
+  // O que o paciente lê quando o guardrail repetiria a mesma resposta (laço): a frase da unidade (a regra do «não prometer retorno» só vale nas 9 da Suzanne e gêmeas).
+  const FALLBACK_LOOP_GUARDRAIL = fraseDaUnidade(unit.slug, 'fallback-loop');
 
   const toolConfigByName = new Map(config.tools.map((t) => [t.name, t]));
   const descriptionOverrides: Record<string, string> = {};
@@ -1223,7 +1222,7 @@ export async function buildAgentGraph(
           : unit.spineBookingRequiresPayment
             ? { situacao: 'desconhecida' }
             : { situacao: 'sem_analise' };
-      textoDaEtapa = textoDaEtapaNoPrompt(etapaDoTurno, String(leadIdDaConversa ?? state.leadId), situacaoDoComprovante, roteiroDeConversaDaUnidade(unit) !== '', perfilDeEmojiDaUnidade(unit));
+      textoDaEtapa = textoDaEtapaNoPrompt(etapaDoTurno, String(leadIdDaConversa ?? state.leadId), situacaoDoComprovante, roteiroDeConversaDaUnidade(unit) !== '', perfilDeEmojiDaUnidade(unit), unit.slug);
       // as listas que o paciente viu e ainda valem: a do estado (já somada por turno) e o que as consultas DESTE turno devolveram
       const listasVistas = [...new Set([...(state.consultaDeHorarios?.horarios ?? []), ...(fatosAgora?.horariosOferecidos ?? [])])];
       // quem já está marcado, é paciente ou já passou tem as próprias travas: a conferência do horário é de quem está negociando
@@ -2443,7 +2442,7 @@ export async function buildAgentGraph(
         mensagensDoPaciente,
         fraseDeReserva: passouPorSinal ? fraseDoPasse(retornoDaEquipe(unit), pacienteFalouDePs(mensagensDoPaciente)) : undefined,
         // Marcou, remarcou, cancelou ou confirmou presença neste turno: a resposta é a única que o paciente recebe com o dia e a hora; o guardrail não a troca pela frase do passe
-        // (turno de alerta) nem por «vou pedir pra equipe te responder» (marcador do roteiro). Vale em QUALQUER turno, não só no de alerta.
+        // (turno de alerta) nem por «vou confirmar com a equipe» (marcador do roteiro). Vale em QUALQUER turno, não só no de alerta.
         consultaMarcada: consultaMarcadaNoTurno(doTurno),
         // 1ª resposta da conversa (`isFirstTurn`, fixado no começo do turno, E a clínica ainda não falou: `state.clinicaJaFalou` vem da rota oficial do Kommo, que `isFirstTurn` não enxerga porque
         // a fala da equipe, o salesbot de boas-vindas e o aviso de fora do horário chegam no bloco <conversa_oficial> colado na fala do paciente, nunca como AIMessage): sem «Bom dia/Boa tarde/Boa noite»

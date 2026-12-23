@@ -22,6 +22,7 @@ import { falaDeConvenio } from './convenio-no-turno.js';
 import { citaDocumentoNaoAutorizado, convenioNotaParecerSeco, documentosQueARegraAutoriza, documentosQueOsTextosAutorizam } from './convenio-nota-parecer.js';
 import { posicoesDeValorDoPaciente, posicoesDeValorNegado } from './valor-do-paciente.js';
 import { corrigirRestoDoSinal, ehTotalComSinal, type PrecosComSinal } from './total-com-sinal.js';
+import { fraseDaUnidade } from './sem-promessa-de-retorno.js';
 
 /** O que a trava de saída precisa saber além da resposta. */
 export interface ContextoDoGuardrail {
@@ -170,9 +171,8 @@ export function sinalDeclaradoNaFicha(
   return { sinal, restoNoDia: Math.round((antecipado - sinal) * 100) / 100 };
 }
 
-export const FALLBACK_PRECO =
-  'Sobre o valor, deixa eu confirmar direito pra não te passar informação errada 🙏 ' +
-  'Já te falo por aqui, tá bem?';
+/** A frase de preço segurado de ANTES (fora da regra do «não prometer retorno»); dentro dela vale `fraseDaUnidade(slug, 'fallback-preco')`. */
+export const FALLBACK_PRECO = fraseDaUnidade(null, 'fallback-preco');
 
 /**
  * Troca cada valor fora do catálogo pelo valor aprovado mais próximo.
@@ -280,9 +280,6 @@ function corrigirValores(
  * mandar "[chave das Fontes Oficiais]" — o paciente que recebeu isso em Rio
  * Verde entendeu que a clínica não sabia a própria chave Pix.
  */
-const FALLBACK_LACUNA =
-  'Esse dado eu prefiro não te passar sem ter certeza, pra não errar 🙏 ' +
-  'Vou pedir pra equipe te responder isso por aqui, tá bem?';
 
 const FALLBACK_CLINICO =
   'Sobre o que você está sentindo, quem avalia com segurança é a nossa especialista, na consulta — ' +
@@ -485,7 +482,7 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
           triggered.push('alerta_com_venda');
           return { text: contexto.fraseDeReserva, triggered, rewritten: true };
         }
-        return { text: FALLBACK_LACUNA, triggered, rewritten: true };
+        return { text: fraseDaUnidade(unit.slug, 'fallback-lacuna'), triggered, rewritten: true };
       }
       texto = marcador.texto;
       reescreveu = true;
@@ -517,7 +514,7 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
   }
   if (lac.restantes.length > 0) {
     triggered.push('lacuna:' + lac.restantes.join('/'));
-    return { text: FALLBACK_LACUNA, triggered, rewritten: true };
+    return { text: fraseDaUnidade(unit.slug, 'fallback-lacuna'), triggered, rewritten: true };
   }
 
   // Trava de reembolso (chave `sem-promessa-reembolso`, ligada por unidade; Caxias e Petrópolis nunca): ver sem-promessa-de-reembolso.ts.
@@ -667,7 +664,7 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
         return { text: mostraOferta(corrigido.texto), triggered, rewritten: true, ...(seco.length > 0 ? { seco } : {}), ...(diaDaSemana ? { diaDaSemana: diaFinal(diaDaSemana, corrigido.texto) } : {}), ...(saudacao ? { saudacao } : {}) };
       }
       triggered.push('preco:' + foraDoCatalogo.join('/'));
-      return { text: FALLBACK_PRECO, triggered, rewritten: true, ...(seco.length > 0 ? { seco } : {}) };
+      return { text: fraseDaUnidade(unit.slug, 'fallback-preco'), triggered, rewritten: true, ...(seco.length > 0 ? { seco } : {}) };
     }
   }
 

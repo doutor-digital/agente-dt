@@ -31,6 +31,7 @@ import { prisma } from '../lib/prisma.js';
 import { logger } from '../lib/logger.js';
 import { VALOR_POR_UNIDADE, falaDaCidade } from '../lib/unidade-no-cartao.js';
 import { estadoDaAutomacao } from '../lib/automacoes-estado.js';
+import { fraseDaUnidade } from './sem-promessa-de-retorno.js';
 
 /** A resposta para "é médico?" — exatamente esta, pedido do João. */
 export const FRASE_E_MEDICO = 'Somos fisioterapeutas especialistas no tratamento da coluna pelo método Doutor Hérnia.';
@@ -428,9 +429,7 @@ ${lista}
     unidade em Canaã dos Carajás, Marabá e Parauapebas"), diga qual fica mais perto dele se você souber,
     e pergunte se ele quer ser encaminhado para uma delas ou atendido aqui. Se escolher uma da lista,
     siga o caminho de "se preferir lá" acima.
-  · NÃO HÁ UNIDADE DA LISTA NO ESTADO DELE → diga que vai pedir pra equipe responder qual a unidade mais
-    próxima (sem prometer retorno) e ofereça o atendimento aqui, se ele puder vir; se ele não puder, passe a conversa
-    para a equipe (pausar_ia).
+${fraseDaUnidade(unit.slug, 'rede-sem-unidade-no-estado')}
   Nos dois casos chame criar_tarefa com o texto "Paciente pergunta se há unidade em {cidade} —
   confirmar e responder": a rede é maior que esta lista, e a equipe confirma.${perguntarCidade && propria ? `\n\n${renderOndeMora(propria)}` : ''}`;
 }

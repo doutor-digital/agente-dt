@@ -96,7 +96,12 @@ test('item 3: cidade sem unidade → as do mesmo estado, a mais próxima, o enca
   assert.match(bloco, /No Pará a gente tem\s+unidade em Canaã dos Carajás, Marabá e Parauapebas/);
   assert.match(bloco, /diga qual fica mais perto dele se você souber/);
   assert.match(bloco, /pergunte se ele quer ser encaminhado para uma delas ou atendido aqui/);
-  assert.match(bloco, /NÃO HÁ UNIDADE DA LISTA NO ESTADO DELE → diga que vai pedir pra equipe responder qual a unidade mais\s+próxima/);
+  // Araguaína está na regra do «não prometer retorno» (Suzanne, 22/12): pede pra equipe responder e passa a conversa
+  assert.match(bloco, /NÃO HÁ UNIDADE DA LISTA NO ESTADO DELE → diga que vai pedir pra equipe responder qual a unidade mais\s+próxima \(sem prometer retorno\)/);
+  assert.match(bloco, /se ele não puder, passe a conversa\s+para a equipe \(pausar_ia\)/);
+  // fora da regra (Salto, Tatuí e as outras) o texto é o de antes
+  const salto = { ...ARAGUAINA, slug: 'doutor-hernia-salto' } as unknown as Unit;
+  assert.match(renderRedeDeUnidades(salto, REDE), /NÃO HÁ UNIDADE DA LISTA NO ESTADO DELE → diga que vai confirmar com a equipe qual a unidade mais\s+próxima/);
   assert.match(bloco, /Nos dois casos chame criar_tarefa com o texto "Paciente pergunta se há unidade em \{cidade\} —\s+confirmar e responder"/);
   // continua valendo o que o #98 já dizia
   assert.match(bloco, /NUNCA diga que não existe unidade numa cidade, nem "não temos unidade aí"/);

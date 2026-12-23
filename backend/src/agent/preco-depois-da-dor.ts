@@ -31,7 +31,7 @@ import { canonizarFatos } from '../services/fatos-canonicos.js';
 import { horariosOferecidos, horariosQueJaPassaram, perguntaTurnoSemHorario } from './horario-oferecido.js';
 import { falaDeConvenio } from './convenio-no-turno.js';
 import { cobraRespostaDoValor, contarPerguntasDePrecoDaConsulta, insistenciaNoPreco, perguntaPrecoDaConsulta, precoDasSessoesEmAberto, type Insistencia } from './preco-insistido.js';
-import { FALLBACK_PRECO } from './guardrail.js';
+import { fraseDePrecoSegurado } from './sem-promessa-de-retorno.js';
 import { temQueixaClinica } from './rajada.js';
 import type { Fala } from './repeticao.js';
 
@@ -53,10 +53,10 @@ export const guardrailVenceOValor = (triggered: readonly string[]): boolean => t
 
 /**
  * Depois do guardrail: a garantia do valor deve rodar? Só quando ele REESCREVEU, a reescrita não é de segurança (`preco:` = a resposta tinha valor fora do catálogo e virou a frase «deixa eu
- * confirmar direito o valor»: antepor o valor a ela se contradiria) e o texto que ficou não é a `FALLBACK_PRECO`. Um lugar só para o Kommo (graph.ts) e o CRM (chatwoot-sofia.ts).
+ * confirmar direito o valor»: antepor o valor a ela se contradiria) e o texto que ficou não é a frase de preço segurado (`FALLBACK_PRECO`, em qualquer das duas versões). Um lugar só para o Kommo (graph.ts) e o CRM (chatwoot-sofia.ts).
  */
 export function deveGarantirDepoisDoGuardrail(g: { rewritten: boolean; triggered: readonly string[]; text: string }): boolean {
-  return g.rewritten && !guardrailVenceOValor(g.triggered) && g.text.trim() !== FALLBACK_PRECO.trim();
+  return g.rewritten && !guardrailVenceOValor(g.triggered) && !fraseDePrecoSegurado().some((f) => g.text.trim() === f.trim());
 }
 
 export type MotivoDoValor = 'contou-a-dor' | Insistencia;

@@ -43,6 +43,7 @@ import { PAGAMENTO_NO_DIA, unidadeSemAntecipado, valorDaConsultaNoDia, type Flag
 import { esquecerConfirmacaoDoTurno, modeloDaConfirmacao, montarConfirmacao, registrarConfirmacaoDoTurno } from './confirmacao-padrao.js';
 import { valorDaConfirmacao } from './precos-da-confirmacao.js';
 import { apagarDoCache, medidorDoCache } from '../lib/cache-agenda.js';
+import { fraseDaUnidade, semPromessaDeRetorno, textoDaRecusaDaFranquia } from './sem-promessa-de-retorno.js';
 import {
   agendamentoDeuCerto,
   desfechoDaRemarcacao,
@@ -298,7 +299,7 @@ export function buildConsultarHorarios({ unit, recorder, estado, kommo, semSonda
           'AGENDAMENTO PAUSADO pela recepção' +
           (fresca.spinePausedReason ? ` (${fresca.spinePausedReason})` : '') +
           '. NÃO ofereça nenhum horário. Diga ao paciente que houve uma intercorrência ' +
-          'na agenda e que vai pedir pra equipe responder com os horários; passe a conversa para a equipe (pausar_ia) — sem prometer retorno, dia nem hora.'
+          fraseDaUnidade(unit.slug, 'agenda-pausada-ferramenta')
         );
       }
       // A sondagem marca e desmarca na franquia, e oferecer a agenda de Petrópolis a paciente de Caxias já é o erro.
@@ -562,7 +563,7 @@ export function buildBuscarPaciente({ unit, recorder, kommo, telefoneDaConversa,
           'NENHUM tem o telefone deste paciente. É XARÁ, não é ele. NÃO use esses cadastros. ' +
           'Pergunte ao paciente se ele já se consultou aqui antes: se disser que NÃO, ' +
           'chame cadastrar_paciente e siga; se disser que SIM, NÃO agende — diga que a ' +
-          'equipe vai localizar o cadastro dele e retorna em seguida.'
+          fraseDaUnidade(unit.slug, 'cadastro-xara')
         );
       }
 
@@ -764,9 +765,9 @@ export function buildCadastrarPaciente({ unit, recorder, kommo, avisoSemKommo }:
             await avisarCadastroRecusado(fresca, kommo, args.leadId, args.nome, existente.ids, existente.outroNome === true, avisoSemKommo);
             return existente.outroNome
               ? 'NÃO cadastrei: este telefone já é de outro paciente da clínica, com outro nome (pode ser alguém da família ' +
-                  'usando o mesmo WhatsApp). NÃO agende — diga que a equipe vai confirmar o cadastro e retorna em seguida.'
+                  fraseDaUnidade(unit.slug, 'cadastro-recusado-outro-nome')
               : 'NÃO cadastrei: este telefone já pertence a mais de um paciente cadastrado na clínica. NÃO agende — ' +
-                  'diga que a equipe vai confirmar o cadastro e retorna em seguida.';
+                  fraseDaUnidade(unit.slug, 'cadastro-recusado-varios');
           }
           registrarSimulacao(fresca, AUTOMACAO_1610, { leadId: args.leadId, acao: 'pularia', alvo: 'cadastro do paciente na franquia', valor: existente.ids.join(', '), motivo });
         }
@@ -995,8 +996,7 @@ export function buildCancelarConsulta({ unit, recorder }: Contexto) {
       if (!atual.confirmada) {
         return (
           'NÃO CANCELEI: não consegui confirmar na clínica qual é a consulta dele agora. ' +
-          'NÃO cite dia nem hora. Diga que vai confirmar o agendamento com a equipe e ' +
-          'retornar em instantes.'
+          fraseDaUnidade(unit.slug, 'agendamento-nao-confirmado')
         );
       }
 
@@ -1186,7 +1186,7 @@ export function buildRemarcarConsulta(ctx: Contexto) {
           title: `remarcar: recusado (${alvo.tipo})`,
           payload: { leadId: args.leadId, idClient: args.idClient, alvo },
         });
-        return recadoSemAlvo(alvo);
+        return recadoSemAlvo(alvo, fresca.slug);
       }
 
       // Passo 1 — criar a nova. Nesta ordem de propósito: cancelar primeiro e falhar
@@ -1431,6 +1431,27 @@ export function orientacaoDePagamento(
     );
   }
   return '';
+}
+
+/**
+ * Recusas SEGUIDAS da franquia ao marcar (horário ocupado, quase sempre), por unidade e cartão, na memória do processo: a 1ª manda oferecer outro horário; a 2ª, dentro de
+ * 3 h, passa a conversa. Marcar com sucesso zera. Reiniciar o servidor zera também (o pior caso é oferecer mais uma vez um horário, nunca pausar sem motivo).
+ */
+const JANELA_DAS_RECUSAS_MS = 3 * 60 * 60 * 1000;
+const recusasDaFranquia = new Map<string, number>();
+const chaveDaRecusa = (slug: string, leadId: number | string | null | undefined): string => `${slug}:${leadId ?? 'sem-cartao'}`;
+
+/** Anota a recusa e diz se JÁ havia outra recente (= esta é a 2ª seguida). */
+export function registrarRecusaDaFranquia(slug: string, leadId: number | string | null | undefined, agora: number = Date.now()): boolean {
+  for (const [k, t] of recusasDaFranquia) if (agora - t >= JANELA_DAS_RECUSAS_MS) recusasDaFranquia.delete(k);
+  const chave = chaveDaRecusa(slug, leadId);
+  const jaHavia = recusasDaFranquia.has(chave);
+  recusasDaFranquia.set(chave, agora);
+  return jaHavia;
+}
+
+export function esquecerRecusasDaFranquia(slug: string, leadId: number | string | null | undefined): void {
+  recusasDaFranquia.delete(chaveDaRecusa(slug, leadId));
 }
 
 export function buildAgendarConsulta({ unit, recorder, kommo, telefoneDaConversa, avisoSemKommo }: Contexto) {
@@ -1819,7 +1840,7 @@ export function buildAgendarConsulta({ unit, recorder, kommo, telefoneDaConversa
               : `${args.hora} aparece ocupado, mas NÃO consegui conferir na clínica se esse horário é do próprio paciente (ele pode já estar marcado por outro cadastro): `) +
             'a consulta NÃO foi marcada. NÃO diga que o horário foi ocupado por outra pessoa, NÃO ofereça outro horário e NÃO afirme que ele está marcado. ' +
             (equipeAvisada
-              ? 'Diga em UMA frase que vai pedir pra equipe responder por aqui e passe a conversa para a equipe (pausar_ia); sem prometer retorno nem prazo.'
+              ? fraseDaUnidade(unit.slug, 'agendar-equipe-avisada')
               : 'O aviso à equipe NÃO saiu: NÃO prometa retorno da equipe. Diga em UMA frase que não conseguiu confirmar o horário agora e que vai verificar; se o paciente insistir, encaminhe a um atendente humano.')
           );
         }
@@ -1873,14 +1894,19 @@ export function buildAgendarConsulta({ unit, recorder, kommo, telefoneDaConversa
           title: `agendar_consulta falhou: ${r.error}`,
           payload: { ...args, error: r.error },
         });
-        return (
-          `Não consegui marcar às ${args.hora} (${r.error}). ` +
-          'PARE AQUI: não chame agendar_consulta de novo neste turno e não tente ' +
-          'outro horário agora. Responda ao paciente pedindo desculpas em UMA ' +
-          'frase, sem termo técnico, diga que vai pedir pra equipe responder e passe ' +
-          'a conversa para a equipe (pausar_ia); sem prometer retorno nem prazo.'
-        );
+        // Dentro da regra do «não prometer retorno» (as 9 da Suzanne e gêmeas): a 1ª recusa seguida manda consultar de novo e oferecer OUTRO horário, sem promessa e sem pausar;
+        // só a 2ª passa a conversa, e então a equipe é avisada por tarefa (como no ramo «agenda sem conferir»). Fora dela, o texto de antes e nada de tarefa nova.
+        const segundaVez = semPromessaDeRetorno(fresca.slug) && registrarRecusaDaFranquia(fresca.slug, args.leadId);
+        const equipeAvisada = segundaVez
+          ? await avisarEquipe(
+              'agenda_sem_conferir',
+              `a clínica recusou a marcação DUAS VEZES seguidas (${r.error}; último horário pedido: ${args.data} ${args.hora}) e a IA passou a conversa para a equipe: marcar à mão ou oferecer outro horário`,
+              `${args.data}T${args.hora}`,
+            )
+          : true;
+        return `Não consegui marcar às ${args.hora} (${r.error}). ` + textoDaRecusaDaFranquia(fresca.slug, { segundaVez, equipeAvisada });
       }
+      esquecerRecusasDaFranquia(fresca.slug, args.leadId);
 
       let especialista: string | null = null;
       try {

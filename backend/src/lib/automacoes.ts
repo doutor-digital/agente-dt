@@ -108,6 +108,31 @@ export const UNIDADES_DA_REGRA_DE_PRECO: readonly string[] = [
 
 
 /**
+ * Regra da Suzanne (22/12/2026): a IA NÃO promete «vou confirmar / te retorno / volto em instantes»; quando não sabe, avisa que vai pedir pra equipe responder e passa a conversa.
+ * Vale só nas 9 unidades dela e nas gêmeas `-resgate` (decisão do João, 23/12). FORA, de propósito: Salto e Tatuí (Dra. Luana), Caxias, Petrópolis e as outras clínicas — nelas o texto
+ * é byte a byte o de antes. Lista PRÓPRIA (não é a do preço): as duas regras podem andar separadas. Quem consulta é `agent/sem-promessa-de-retorno.ts`.
+ */
+export const UNIDADES_DA_REGRA_DO_NAO_PROMETER_RETORNO: readonly string[] = [
+  'doutor-hernia-acailandia',
+  'doutor-hernia-araguaina',
+  'doutor-hernia-balsas',
+  'doutor-hernia-canaa',
+  'doutor-hernia-imperatriz',
+  'doutor-hernia-maraba',
+  'doutor-hernia-parauapebas',
+  'doutor-hernia-porto',
+  'doutor-hernia-rioverde',
+  'acailandia-resgate',
+  'araguaina-resgate',
+  'balsas-resgate',
+  'canaa-resgate',
+  'imperatriz-resgate',
+  'maraba-resgate',
+  'parauapebas-resgate',
+  'porto-resgate',
+];
+
+/**
  * Caxias e Petrópolis ficam fora da regra «a equipe entrou» (veto do João, 15/12/2026: não mexer). Lista PRÓPRIA — o código recusa mesmo com `*` ou linha
  * gravada (`regraDaEquipe`, equipe-entrou.ts) e a tela mostra «fora».
  */
