@@ -312,7 +312,7 @@ test('etapa oferecer alinhada ao roteiro (valor e horários juntos), a linha «r
   assert.match(sem, /Isto é apoio: as regras da unidade valem mais\./, 'desligado: a linha de sempre');
   assert.match(sem, /<exemplos_desta_etapa>/);
   // a simulação passa a chave ao bloco da etapa
-  assert.match(readFileSync(new URL('../eval/simulacao/real.ts', import.meta.url), 'utf8'), /blocoDaEtapaNaSimulacao\([^\n]*roteiroDeConversaDaUnidade\(unit\) !== ''(?:, perfilDeEmojiDaUnidade\(unit\))\)/);
+  assert.match(readFileSync(new URL('../eval/simulacao/real.ts', import.meta.url), 'utf8'), /blocoDaEtapaNaSimulacao\([^\n]*roteiroDeConversaDaUnidade\(unit\) !== ''(?:, perfilDeEmojiDaUnidade\(unit\))(?:, unit\.slug)?\)/);
 });
 
 test('passo 1: quem abre perguntando «quanto custa?» ouve o valor completo e UMA pergunta; os horários vêm no passo 3, não aqui', () => {
