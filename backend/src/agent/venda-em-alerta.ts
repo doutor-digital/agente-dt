@@ -126,7 +126,7 @@ export function confirmouConsultaNoTurno(resultadosDasFerramentas: ReadonlyArray
 /**
  * O turno MARCOU, remarcou, cancelou ou confirmou presença (a ferramenta deu certo): a resposta é a única mensagem com o dia e a hora que o paciente
  * recebe. É o que o guardrail recebe em `consultaMarcada` — em QUALQUER turno, não só no de sinal de alerta (a confirmação de uma marcação comum
- * também não pode virar «vou pedir pra equipe te responder» por causa de um `{endereço da unidade}`).
+ * também não pode virar «vou confirmar com a equipe» por causa de um `{endereço da unidade}`).
  */
 export function consultaMarcadaNoTurno(resultadosDasFerramentas: ReadonlyArray<string>): boolean {
   return marcouNesteTurno(resultadosDasFerramentas) || confirmouConsultaNoTurno(resultadosDasFerramentas);

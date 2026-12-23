@@ -428,9 +428,8 @@ ${lista}
     unidade em Canaã dos Carajás, Marabá e Parauapebas"), diga qual fica mais perto dele se você souber,
     e pergunte se ele quer ser encaminhado para uma delas ou atendido aqui. Se escolher uma da lista,
     siga o caminho de "se preferir lá" acima.
-  · NÃO HÁ UNIDADE DA LISTA NO ESTADO DELE → diga que vai pedir pra equipe responder qual a unidade mais
-    próxima (sem prometer retorno) e ofereça o atendimento aqui, se ele puder vir; se ele não puder, passe a conversa
-    para a equipe (pausar_ia).
+  · NÃO HÁ UNIDADE DA LISTA NO ESTADO DELE → diga que vai confirmar com a equipe qual a unidade mais
+    próxima e ofereça o atendimento aqui, se ele puder vir.
   Nos dois casos chame criar_tarefa com o texto "Paciente pergunta se há unidade em {cidade} —
   confirmar e responder": a rede é maior que esta lista, e a equipe confirma.${perguntarCidade && propria ? `\n\n${renderOndeMora(propria)}` : ''}`;
 }

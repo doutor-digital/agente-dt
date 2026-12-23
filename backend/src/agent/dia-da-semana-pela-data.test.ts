@@ -459,9 +459,7 @@ test('convive com as outras travas: preço corrigido no mesmo texto leva a troca
   assert.equal(corrigido.rewritten, true, 'o preço foi corrigido: aí sim é texto do código');
   assert.equal(corrigido.diaDaSemana?.decisoes[0]?.trocou, true);
   const reserva = guardrail('Fica terça, 09/12. Nosso endereço é [endereço da clínica].', u, { agora: DIA_02_12 });
-  assert.match(reserva.text, /^Esse dado eu prefiro não te passar sem ter certeza/);
-  assert.match(reserva.text, /Vou pedir pra equipe te responder/);
-  assert.doesNotMatch(reserva.text, /já te retorno|confirmar/i);
+  assert.match(reserva.text, /^Deixa eu confirmar esse dado/);
   assert.equal(reserva.diaDaSemana, undefined);
 });
 

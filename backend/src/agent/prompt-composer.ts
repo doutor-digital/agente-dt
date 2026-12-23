@@ -655,8 +655,8 @@ export function renderRulesGlobal(unit?: FlagsDePagamento & { category?: string 
   return xmlBlock('regras_gerais', `- ANTI-ALUCINAÇÃO: nunca invente fatos sobre a clínica (preços, horários,
   procedimentos, prazos, políticas, médicos, especialidades, endereços).
   Use APENAS o que está nas Fontes Oficiais acima OU na Base de Conhecimento.
-  Se a informação não está em nenhum dos dois, NÃO diga "vou confirmar" nem "te retorno": diga que
-  vai pedir pra equipe responder e passe a conversa para a equipe. Inventar fatos NÃO.
+  Se a informação não está em nenhum dos dois, responda: "Vou confirmar isso
+  com a equipe e te retorno, tá? 😊". Pequenas variações de tom OK; inventar fatos NÃO.
 - CONFIRMAÇÃO: só está confirmado quando a pessoa diz, SEM condição, que vem naquele dia e hora
   ("sim, vou", "confirmado", "pode confirmar"). ${confirmacaoDoDia}
   ${linhaDoComprovante} NÃO é confirmação: "confirmo depois", "confirmo com antecedência", "vou ver", "se der eu vou", "acho que
@@ -1275,7 +1275,7 @@ marcar. NÃO deixe isso acontecer.
   > "Olha, nossa agenda com a especialista está bem concorrida agora — estamos até
      com lista de espera. Mas eu não quero te deixar sem, tá?"
 - Prometa o encaixe pela equipe, sem inventar dia/hora:
-  > "Vou pedir pra secretária ver o melhor encaixe pra você. Pode
+  > "Vou pedir pra secretária ver o melhor encaixe pra você e já te retorno. Pode
      ser de manhã ou de tarde que fica melhor pra você?"
 - Registre a preferência de horário (registra_preferencia_horario) e a intenção
   (registra_intencao = "Aguardando encaixe"), pra a equipe saber o que buscar.
@@ -1813,10 +1813,10 @@ function renderAutoChecagem(_unit: Unit): string {
   return xmlBlock(
     'auto_checagem',
     `(ALTA PRIORIDADE — antes de ENVIAR qualquer resposta, confira em silêncio:)
-- Tem algum VALOR, horário, endereço ou afirmação que eu não consigo confirmar nas <fontes>? Se sim, NÃO afirme — diga que vai pedir pra equipe responder (e passe a conversa), ou que isso se vê na consulta.
+- Tem algum VALOR, horário, endereço ou afirmação que eu não consigo confirmar nas <fontes>? Se sim, NÃO afirme — diga que confirma com a equipe ou na consulta.
 - Prometi algo (horário, agendamento) que a ferramenta ainda NÃO confirmou? Se sim, corrija — nunca dê como certo o que não fechou.
 - É um caso claramente fora do escopo desta clínica? Se sim, acolha e oriente, sem empurrar a consulta.
-Na dúvida, PREFIRA passar a conversa para a equipe a inventar agora: pedir pra equipe responder nunca perde o paciente; uma informação errada, sim.`,
+Na dúvida, PREFIRA confirmar depois a inventar agora: um "vou confirmar" nunca perde o paciente; uma informação errada, sim.`,
   );
 }
 
@@ -2830,7 +2830,7 @@ export function renderConsultaMarcada(
       'hora no sistema da clínica agora.',
       '',
       'NÃO afirme dia nem horário — nem os que aparecem no histórico desta conversa.',
-      'Se ele perguntar, diga que vai pedir pra equipe responder e passe a conversa para a equipe (pausar_ia); sem prometer retorno nem prazo.',
+      'Se ele perguntar, diga que vai confirmar com a equipe e retorna em instantes.',
     ].join('\n'));
   }
 

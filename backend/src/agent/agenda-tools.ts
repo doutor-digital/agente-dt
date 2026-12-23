@@ -298,7 +298,7 @@ export function buildConsultarHorarios({ unit, recorder, estado, kommo, semSonda
           'AGENDAMENTO PAUSADO pela recepção' +
           (fresca.spinePausedReason ? ` (${fresca.spinePausedReason})` : '') +
           '. NÃO ofereça nenhum horário. Diga ao paciente que houve uma intercorrência ' +
-          'na agenda e que vai pedir pra equipe responder com os horários; passe a conversa para a equipe (pausar_ia) — sem prometer retorno, dia nem hora.'
+          'na agenda e que você retorna em instantes com os horários — sem prometer dia nem hora.'
         );
       }
       // A sondagem marca e desmarca na franquia, e oferecer a agenda de Petrópolis a paciente de Caxias já é o erro.
@@ -1819,7 +1819,7 @@ export function buildAgendarConsulta({ unit, recorder, kommo, telefoneDaConversa
               : `${args.hora} aparece ocupado, mas NÃO consegui conferir na clínica se esse horário é do próprio paciente (ele pode já estar marcado por outro cadastro): `) +
             'a consulta NÃO foi marcada. NÃO diga que o horário foi ocupado por outra pessoa, NÃO ofereça outro horário e NÃO afirme que ele está marcado. ' +
             (equipeAvisada
-              ? 'Diga em UMA frase que vai pedir pra equipe responder por aqui e passe a conversa para a equipe (pausar_ia); sem prometer retorno nem prazo.'
+              ? 'Diga em UMA frase que vai confirmar com a equipe e responde ao paciente por aqui (sem prometer prazo).'
               : 'O aviso à equipe NÃO saiu: NÃO prometa retorno da equipe. Diga em UMA frase que não conseguiu confirmar o horário agora e que vai verificar; se o paciente insistir, encaminhe a um atendente humano.')
           );
         }
@@ -1877,8 +1877,8 @@ export function buildAgendarConsulta({ unit, recorder, kommo, telefoneDaConversa
           `Não consegui marcar às ${args.hora} (${r.error}). ` +
           'PARE AQUI: não chame agendar_consulta de novo neste turno e não tente ' +
           'outro horário agora. Responda ao paciente pedindo desculpas em UMA ' +
-          'frase, sem termo técnico, diga que vai pedir pra equipe responder e passe ' +
-          'a conversa para a equipe (pausar_ia); sem prometer retorno nem prazo.'
+          'frase, sem termo técnico, diga que vai confirmar a melhor opção e ' +
+          'que retorna em instantes. No próximo turno você consulta de novo.'
         );
       }
 
