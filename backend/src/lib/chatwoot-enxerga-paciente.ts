@@ -199,7 +199,7 @@ export const CONFIRMAR_O_NOME =
 
 /** UMA regra só para quando a franquia e a conversa não dizem a mesma coisa (nada de «vale a franquia»): na dúvida, não se afirma data. */
 const REGRA_DA_DIVERGENCIA =
-  'Se o que está aqui divergir do que a equipe ou o paciente disseram nesta conversa (outro dia, outro horário, consulta remarcada ou cancelada), NÃO afirme data nem horário: diga que vai confirmar com a equipe, ou passe a conversa para a equipe.';
+  'Se o que está aqui divergir do que a equipe ou o paciente disseram nesta conversa (outro dia, outro horário, consulta remarcada ou cancelada), NÃO afirme data nem horário: diga que vai pedir pra equipe responder e passe a conversa para a equipe.';
 
 const CABECALHO_DO_CADASTRO = '# EXISTE CADASTRO NA FRANQUIA LIGADO A ESTE TELEFONE';
 /** O que a Sofia recebe quando só se sabe que EXISTE cadastro (número que não bate inteiro, ou decisão de não mostrar a agenda): nada de data, tratamento, nome nem especialista. */

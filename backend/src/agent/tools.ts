@@ -69,7 +69,9 @@ export const DEFAULT_TOOL_DESCRIPTIONS: Record<string, string> = {
     'Kommo. Use APENAS quando: (a) o paciente pedir explicitamente pra falar ' +
     'com um humano; (b) a situação é clínica/sensível e exige atendente real; ' +
     '(c) o paciente está agitado/insatisfeito; (d) SINAL DE ALERTA clínico confirmado ' +
-    '(use sinalDeAlerta: true — etiqueta 🔴 PRIORIDADE, tarefa LIGAR AGORA e aviso ao João). ' +
+    '(use sinalDeAlerta: true — etiqueta 🔴 PRIORIDADE, tarefa LIGAR AGORA e aviso ao João); ' +
+    '(e) o paciente perguntar algo que NÃO está nas fontes e você não sabe (nunca diga «vou confirmar» nem «te retorno»: ' +
+    'avise que vai pedir pra equipe responder e passe a conversa, com o motivo). ' +
     'Após pausar, responda UMA frase avisando que um humano vai assumir.',
   atualizar_titulo_lead:
     'Atualiza o título do card do lead no Kommo com o nome do paciente. ' +

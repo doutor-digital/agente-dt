@@ -570,7 +570,7 @@ test('o ponto único da decisão: número que não bate é sempre «so_existe»;
 test('uma regra só quando a franquia diverge do que foi dito na conversa: não afirma data; sem «vale a franquia»; e o «como ler» não manda o oposto', async () => {
   const l = await lerFranquiaDoPaciente(unidade(60), TEL, { ...semIndice, busca: { indice: indiceCom(620), agora: AGORA, ficha: ficha1(TEL) } });
   const b = blocoDaFranquia(l)!;
-  assert.match(b, /divergir do que a equipe ou o paciente disseram nesta conversa[^.]*NÃO afirme data nem horário[^.]*confirmar com a equipe, ou passe a conversa para a equipe/);
+  assert.match(b, /divergir do que a equipe ou o paciente disseram nesta conversa[^.]*NÃO afirme data nem horário[^.]*vai pedir pra equipe responder e passe a conversa para a equipe/);
   assert.doesNotMatch(b, /vale a franquia|fonte que vale|Lido agora/i);
   assert.match(b, /até 10 minutos/, 'o texto diz que a leitura pode ser de até 10 minutos');
   const { r } = await rodar([

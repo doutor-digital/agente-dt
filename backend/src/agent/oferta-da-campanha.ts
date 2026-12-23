@@ -41,7 +41,7 @@ export function renderOfertaDaCampanha(o: OfertaVigente | null | undefined, agor
     oferta,
     '',
     '- Se ele perguntar de valor, prazo ou condição da proposta, responda com ESTES números e condições.',
-    '- NUNCA invente outro preço, desconto, parcelamento, brinde ou prazo. O que a oferta não diz, você não promete: diga que vai confirmar com a equipe.',
+    '- NUNCA invente outro preço, desconto, parcelamento, brinde ou prazo. O que a oferta não diz, você não promete: diga que vai pedir pra equipe responder e passe a conversa para a equipe (pausar_ia), sem prometer retorno.',
     '- A oferta não troca o roteiro da unidade (dor, consulta, agenda): ela só diz o que a clínica propôs a ele.',
     '- Se a oferta e a ficha de preços divergirem para o mesmo serviço, vale a oferta enquanto estiver dentro do prazo e das condições escritas acima; fora deles, vale a ficha.',
     '</oferta_da_campanha>',
