@@ -31,7 +31,8 @@ import { FERRAMENTAS_QUE_GRAVAM } from './chatwoot-um-cerebro.js';
 import { ultimaSaidaDaConversa, type UltimaSaida } from './chatwoot-trava-horario.js';
 import { aplicarEtiqueta, eventoDeEtiqueta, portasDaPonte, type PortasDaPonte } from './chatwoot-etiquetas.js';
 import { regraDaEquipe } from './equipe-entrou.js';
-import { ETIQUETA_PAUSA, eventoDePausa, eventoDeReativacao, opcoesDaPausaDoAviso, pausar, portaDaPausaDoChatwoot, reativar, comVoltaPorAnuncio, reativarPorAnuncioNovo, resolverFicaComAEquipe, type PortaDaPausa } from './chatwoot-pausa.js';
+import { herdarPausaDoContato, pausaDoContatoLigada, ATRIBUTO_PAUSA_DO_CONTATO, POR_PAUSA_DO_CONTATO } from './chatwoot-pausa-do-contato.js';
+import { ETIQUETA_PAUSA, eventoDePausa, eventoDeReativacao, opcoesDaPausaDoAviso, pausar, pausarSemMensagem, portaDaPausaDoChatwoot, reativar, comVoltaPorAnuncio, reativarPorAnuncioNovo, resolverFicaComAEquipe, type PortaDaPausa } from './chatwoot-pausa.js';
 import { aplicarResolucao, eventoDeResolucao, portasDoResolver, type PortasDoResolver } from './chatwoot-resolver.js';
 import { aplicarReferralDoKapso, mensagemParaConsultar, type ReferralDoKapso } from './kapso-referral.js';
 import { etiquetarAnuncio, falaParaFormulario, portasDaOrigem, portasDoFormulario, preencherFormulario, preencherOrigem, type PortasDaOrigem, type PortasDoFormulario } from './chatwoot-origem.js';
@@ -393,6 +394,10 @@ export interface PortasDaIa {
    * (chatwoot-espera-perdida.ts) pergunta; opcional: os testes que não tratam disso não precisam.
    */
   conversasComAEtiqueta?(caixa: number, etiqueta: string): Promise<Array<{ id: number; atividade: number }>>;
+  /** as etiquetas do CONTATO (`GET contacts/:id/labels`); null = não deu para ler. Só a pausa herdada do contato (chatwoot-pausa-do-contato.ts) pergunta; opcional: os testes que não tratam disso não precisam. */
+  etiquetasDoContato?(contatoId: number): Promise<string[] | null>;
+  /** pausa a conversa porque o CONTATO está com `ia-pausada` (etiqueta + atributos, sem nota nem mensagem) e grava a marca da herança; LANÇA se falhar. Opcional, como a de cima. */
+  pausarPeloContato?(conversa: number): Promise<string>;
   /** o id do usuário dono do token desta conta (`GET /api/v1/profile`), lido uma vez por processo e guardado; null = não deu para saber. Só a retomada (chatwoot-sofia-retomada.ts) pergunta, para separar a nota privada da integração da nota de gente. */
   donoDoToken?(): Promise<number | null>;
   /** cartão ativo no Kommo da unidade para este telefone; null = nenhum (ou unidade sem Kommo); LANÇA se não deu para conferir */
@@ -742,6 +747,12 @@ export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string 
       }
       return [...achadas].map(([id, atividade]) => ({ id, atividade }));
     },
+    async etiquetasDoContato(contatoId) {
+      const r = (await chamar(ctx, 'GET', `contacts/${contatoId}/labels`, { origem: 'pausa-do-contato' })) as { payload?: unknown } | null;
+      return r && Array.isArray(r.payload) ? r.payload.map(String) : null;
+    },
+    pausarPeloContato: (conversa) =>
+      pausarSemMensagem(conversa, POR_PAUSA_DO_CONTATO, portaDaPausaDoChatwoot(ctx), { atributosExtras: { [ATRIBUTO_PAUSA_DO_CONTATO]: new Date().toISOString() } }),
     donoDoToken: () => donoDoTokenDaConta(ctx),
     cartaoNoKommo: (unit, telefone) => cartaoNoKommoDaIa(unit, telefone),
     tratamentoNaFranquia: (unit, telefone, estrito) => perguntarTratamentoNaFranquia(unit, telefone, {}, estrito),
@@ -772,6 +783,8 @@ export interface MemoriaDaIa {
   registrosDeForaDoHorario: Map<number, number>;
   /** conversa → resposta recente de «a rodada vai atender?» (cartão no Kommo é uma ida à API por mensagem; vale ATENDIMENTO_CONFERIDO_MS) */
   atendimentoConferido: Map<number, { em: number; vai: Promise<boolean> }>;
+  /** conversas cujo CONTATO já foi conferido (sem `ia-pausada`) nesta vida do processo: a pausa herdada do contato lê o contato uma vez por conversa */
+  contatoConferido: Set<number>;
   /** a leitura de foto e PDF do paciente: o que já foi lido, o teto do dia e a leitura em andamento (chatwoot-leitura-de-anexo.ts) */
   anexos: EstadoDosAnexos;
 }
@@ -786,6 +799,7 @@ export const novaMemoriaDaIa = (): MemoriaDaIa => ({
   registrosDeSoEquipe: new Map(),
   registrosDeForaDoHorario: new Map(),
   atendimentoConferido: new Map(),
+  contatoConferido: new Set(),
   anexos: novoEstadoDosAnexos(),
 });
 /** Se a rodada anterior da mesma conversa ainda não acabou, tenta de novo depois disto. */
@@ -1125,6 +1139,11 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
       logger.error({ err: String(err), conversa: m.conversa }, `${ID_IA}: paciente da clínica calado, mas não consegui passar para a equipe`);
     }
   };
+  // o CONTATO está com `ia-pausada` e esta conversa ainda não (contato importado): a conversa é pausada uma vez e a Sofia cala (chatwoot-pausa-do-contato.ts)
+  if (await herdarPausaDoContato({ conversa: m.conversa, lida, modo, conferidas: mem.contatoConferido, portas: p, ligada: pausaDoContatoLigada() }) === 'calar') {
+    info.motivo = 'ia-pausada';
+    return 'calada';
+  }
   const calar = motivoDeNaoResponder(lida);
   if (calar) {
     logger.info({ conversa: m.conversa, motivo: calar }, `${ID_IA}: a Sofia fica calada`);

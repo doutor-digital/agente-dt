@@ -299,7 +299,7 @@ export async function reativarPorAnuncioNovo(
  * Só conversa ABERTA, PENDENTE ou ADIADA (a adiada volta sozinha para «aberta» e a Sofia responderia); já pausada fica como está (quem pausou antes continua sendo o dono da pausa). `simular`: só lê, não grava nada.
  * Lança se, depois de gravar, a etiqueta não está lá (a pausa que não pegou não pode passar por feita).
  */
-export async function pausarSemMensagem(conversa: number, por: string, p: PortaDaPausa, opcoes: { simular?: boolean } = {}): Promise<'pausou' | 'ja-pausada' | 'ja-pausada-nossa' | 'ignorada'> {
+export async function pausarSemMensagem(conversa: number, por: string, p: PortaDaPausa, opcoes: { simular?: boolean; /** atributos a mais, gravados JUNTO com a marca de quem pausou (ex.: a marca «esta conversa já herdou a pausa do contato») */ atributosExtras?: Record<string, unknown> } = {}): Promise<'pausou' | 'ja-pausada' | 'ja-pausada-nossa' | 'ignorada'> {
   const c = await p.conversa(conversa);
   if (c.status !== 'open' && c.status !== 'pending' && c.status !== 'snoozed') return 'ignorada';
   // já pausada: se foi ESTE `por` que pausou (uma rodada anterior que caiu no meio), o script precisa saber para guardar no estado; se foi outra pessoa, não é nossa
@@ -307,7 +307,7 @@ export async function pausarSemMensagem(conversa: number, por: string, p: PortaD
   if (opcoes.simular) return 'pausou';
   await p.etiquetas(conversa, [...c.etiquetas, ETIQUETA_PAUSA]);
   try {
-    await p.atributos(conversa, { ...c.attrs, [ATRIBUTO_PAUSADA_POR]: por, ia_pausada_em: p.agora().toISOString() });
+    await p.atributos(conversa, { ...c.attrs, ...(opcoes.atributosExtras ?? {}), [ATRIBUTO_PAUSADA_POR]: por, ia_pausada_em: p.agora().toISOString() });
   } catch (err) {
     // etiqueta sem a marca de quem pôs não pode ficar para trás (o desfazer não a reconheceria): tira a etiqueta de volta e devolve o erro
     await p.etiquetas(conversa, c.etiquetas).catch(() => undefined);
