@@ -160,6 +160,15 @@ const FRASES = {
     antes: 'a rede é maior que esta lista, e a equipe confirma.',
     depois: 'a rede é maior que esta lista, e a equipe vai responder à pergunta dele (sem prometer retorno nem prazo a ele).',
   },
+  /** Unidade sem agenda conectada (sem token): mesmo caminho da agenda pausada — sem citar a equipe, sem promessa, sem pausar. */
+  'agenda-nao-conectada-horarios': {
+    antes: 'diga que a equipe entra em contato para marcar.',
+    depois: 'diga que não consegue ver horários agora, sem citar a equipe e sem prometer retorno nem prazo. NÃO use pausar_ia por causa disso.',
+  },
+  'agenda-nao-conectada-agendar': {
+    antes: 'diga que a equipe conclui o agendamento.',
+    depois: 'diga que não consegue marcar agora, sem citar a equipe e sem prometer retorno nem prazo. NÃO use pausar_ia por causa disso.',
+  },
   'agendar-equipe-avisada': {
     antes: 'Diga em UMA frase que vai confirmar com a equipe e responde ao paciente por aqui (sem prometer prazo).',
     depois: 'Diga em UMA frase que vai pedir pra equipe responder por aqui e passe a conversa para a equipe (pausar_ia); sem prometer retorno nem prazo.',
@@ -256,17 +265,26 @@ export function fraseDePrecoSegurado(): readonly string[] {
 }
 
 /**
- * `agendar_consulta` recusado pela franquia. Dentro da regra: recusa CERTA (4xx: horário ocupado…) = 1ª vez consulta de novo e oferece outro horário (sem promessa, sem pausar); 2ª seguida =
+ * `agendar_consulta` recusado pela franquia. Dentro da regra: recusa POR HORÁRIO (409/422, ou 400 «horário não disponível») = 1ª vez consulta de novo e oferece outro horário (sem promessa, sem pausar); 2ª seguida =
  * passa a conversa e a equipe é avisada por tarefa PRÓPRIA (`agenda_recusada`). Recusa INCERTA (timeout, rede, 5xx, 408/429: a consulta pode ter sido criada) não diz «ocupado», não oferece outro
  * horário, não conta como recusa e passa a conversa com a mesma tarefa. Fora da regra: o texto de antes.
  */
-export function textoDaRecusaDaFranquia(slug: string | null | undefined, opcoes: { segundaVez: boolean; incerta?: boolean; equipeAvisada: boolean }): string {
+export function textoDaRecusaDaFranquia(slug: string | null | undefined, opcoes: { segundaVez: boolean; incerta?: boolean; foraDoHorario?: boolean; equipeAvisada: boolean }): string {
   if (!semPromessaDeRetorno(slug)) {
     return (
       'PARE AQUI: não chame agendar_consulta de novo neste turno e não tente ' +
       'outro horário agora. Responda ao paciente pedindo desculpas em UMA ' +
       'frase, sem termo técnico, diga que vai confirmar a melhor opção e ' +
       'que retorna em instantes. No próximo turno você consulta de novo.'
+    );
+  }
+  if (opcoes.foraDoHorario) {
+    // a clínica recusou (4xx) por um motivo que NÃO é o horário (token, permissão, dado inválido): a consulta NÃO foi criada e outro horário não resolve
+    return (
+      'PARE AQUI: a clínica recusou a marcação por um motivo que NÃO é o horário (a consulta NÃO foi criada). NÃO diga que marcou, NÃO diga que o horário foi ocupado, NÃO ofereça outro horário e NÃO chame agendar_consulta de novo. ' +
+      (opcoes.equipeAvisada
+        ? 'Responda pedindo desculpas em UMA frase, sem termo técnico, que não conseguiu marcar agora e que vai pedir pra equipe responder por aqui, e passe a conversa para a equipe (pausar_ia); sem prometer retorno nem prazo.'
+        : 'O aviso à equipe NÃO saiu: NÃO prometa retorno da equipe. Responda pedindo desculpas em UMA frase, sem termo técnico, que não conseguiu marcar agora; se o paciente insistir, passe a conversa para a equipe (pausar_ia).')
     );
   }
   if (opcoes.incerta) {

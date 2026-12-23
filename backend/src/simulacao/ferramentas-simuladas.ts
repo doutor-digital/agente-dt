@@ -132,7 +132,7 @@ export function simularFerramentas(p: PedidoDasFerramentasSimuladas): DynamicStr
   const conferirHorario = async (data: string, hora: string): Promise<string | null> => {
     const feriado = feriadoNacional(data);
     if (feriado) return `${dataPorExtenso(data)} é feriado nacional (${feriado}) — a clínica não abre. NÃO marque nesse dia; consulte horários em outro dia útil.`;
-    if (!unit.spineEnabled || !unit.spineToken) return 'Agenda não conectada. NÃO confirme nada — diga que a equipe conclui o agendamento.';
+    if (!unit.spineEnabled || !unit.spineToken) return `Agenda não conectada. NÃO confirme nada — ${fraseDaUnidade(unit.slug, 'agenda-nao-conectada-agendar')}`;
     if (unit.spineAiPaused) return `AGENDAMENTO PAUSADO pela recepção. A consulta NÃO foi marcada. Explique que ${fraseDaUnidade(unit.slug, 'agendar-agenda-pausada')}NÃO diga que está agendado.`;
     const { erro, slots } = await gradeDoDia(unit, data);
     if (erro) return `Não consegui confirmar a agenda (${erro}). NÃO diga que está marcado.`;

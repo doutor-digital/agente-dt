@@ -175,12 +175,13 @@ test('DENTRO: marcar com sucesso zera a conta — a recusa seguinte volta a ser 
   assert.deepEqual(tarefas, []);
 });
 
-for (const erro of ['?: timeout of 15000ms exceeded', '500: erro interno', '502: bad gateway', '408: timeout', '429: muitas chamadas', 'Error: socket hang up', '400: dados inválidos', '401: token inválido, ausente ou expirado', '403: token sem permissão']) {
-  test(`DENTRO: recusa que NÃO é de horário ocupado («${erro}»: rede, servidor ou erro de API, não conflito de horário) NÃO diz «ocupado», NÃO oferece outro horário, NÃO conta para a 2ª e passa a conversa com a tarefa`, async () => {
+for (const erro of ['?: timeout of 15000ms exceeded', '500: erro interno', '502: bad gateway', '408: timeout', '429: muitas chamadas', 'Error: socket hang up']) {
+  test(`DENTRO: recusa INCERTA («${erro}»: rede ou servidor; a consulta pode ter sido criada) NÃO diz «ocupado», NÃO oferece outro horário, NÃO conta para a 2ª e passa a conversa com a tarefa`, async () => {
     erroDaFranquia = erro;
     const r = await pedir('10:00');
     assert.match(r, /^Não consegui confirmar se a consulta das 10:00 foi marcada/);
     assert.match(r, /a clínica não confirmou a marcação/);
+    assert.match(r, /PODE ter sido criada/);
     assert.match(r, /NÃO diga que o horário foi ocupado/);
     assert.match(r, /NÃO ofereça outro horário/);
     assert.match(r, /pausar_ia/);
@@ -196,6 +197,32 @@ for (const erro of ['?: timeout of 15000ms exceeded', '500: erro interno', '502:
     assert.doesNotMatch(depois, /DE NOVO/);
   });
 }
+
+for (const erro of ['400: dados inválidos', '401: token inválido, ausente ou expirado', '403: token sem permissão', '404: endpoint não encontrado']) {
+  test(`DENTRO: recusa CERTA que NÃO é de horário («${erro}»: token, permissão, dado) NÃO diz «ocupado», NÃO oferece outro horário, NÃO conta para a 2ª, NÃO diz «pode ter sido criada» e passa a conversa com a tarefa`, async () => {
+    erroDaFranquia = erro;
+    const r = await pedir('10:00');
+    assert.match(r, /a clínica recusou a marcação por um motivo que NÃO é o horário \(a consulta NÃO foi criada\)/);
+    assert.match(r, /NÃO diga que o horário foi ocupado/);
+    assert.match(r, /NÃO ofereça outro horário/);
+    assert.match(r, /pausar_ia/);
+    assert.doesNotMatch(r, /Chame consultar_horarios|PODE ter sido criada|acabou de ser ocupado/);
+    assert.doesNotMatch(r, PROMESSA);
+    assert.equal(tarefas.length, 1);
+    assert.match(tarefas[0], /MARCAÇÃO RECUSADA/);
+    assert.match(tarefas[0], /motivo que NÃO é o horário/);
+    assert.match(tarefas[0], /a consulta NÃO foi criada/);
+    erroDaFranquia = '409: horário ocupado';
+    assert.doesNotMatch(await pedir('11:00'), /DE NOVO/, 'não entrou na conta da 2ª recusa');
+  });
+}
+
+test('DENTRO: «400: Horário não disponível» (como a franquia de verdade responde, 79 vezes em 48 h) É horário ocupado: 1ª oferece outro horário, sem tarefa', async () => {
+  erroDaFranquia = '400: Horário não disponível';
+  const r = await pedir('10:00');
+  assert.match(r, /Chame consultar_horarios/);
+  assert.deepEqual(tarefas, []);
+});
 
 test('a conta é por cartão e vale 3 h: outro cartão não herda a recusa; passadas 3 h, a recusa volta a ser a 1ª', () => {
   const t0 = Date.UTC(2026, 11, 23, 12, 0, 0);

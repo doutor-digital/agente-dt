@@ -287,7 +287,7 @@ export function buildConsultarHorarios({ unit, recorder, estado, kommo, semSonda
       if (contaDividida) return contaDividida;
 
       if (!fresca.spineEnabled || !fresca.spineToken) {
-        return 'A agenda da clínica não está conectada. NÃO ofereça horários — diga que a equipe entra em contato para marcar.';
+        return `A agenda da clínica não está conectada. NÃO ofereça horários — ${fraseDaUnidade(fresca.slug, 'agenda-nao-conectada-horarios')}`;
       }
       if (fresca.spineAiPaused) {
         await recorder.step({
@@ -1642,7 +1642,7 @@ export function buildAgendarConsulta({ unit, recorder, kommo, telefoneDaConversa
       if (contaDividida) return contaDividida;
 
       if (!fresca.spineEnabled || !fresca.spineToken) {
-        return 'Agenda não conectada. NÃO confirme nada — diga que a equipe conclui o agendamento.';
+        return `Agenda não conectada. NÃO confirme nada — ${fraseDaUnidade(fresca.slug, 'agenda-nao-conectada-agendar')}`;
       }
       const travado = await travaParaIa('agendar_consulta', fresca, args.leadId, kommo, recorder);
       if (travado) return travado;
@@ -1904,15 +1904,20 @@ export function buildAgendarConsulta({ unit, recorder, kommo, telefoneDaConversa
         const naRegra = semPromessaDeRetorno(fresca.slug);
         // «ocupado» = recusa CERTA (a franquia não criou a consulta) POR CONFLITO DE HORÁRIO (409/422, como a franquia responde). Qualquer outro erro — timeout, queda de rede, 5xx, 408, 429
         // (a consulta pode ter sido criada antes do erro) e 4xx que não é de horário (401, 403, 400…: o problema não é o horário) — não diz «ocupado», não oferece outro horário e não conta.
-        const incerta = naRegra && !(recusaCertaDaFranquia(r.error) && recusaDeHorarioOcupado(r.error));
+        const certa = recusaCertaDaFranquia(r.error);
+        const ocupado = certa && recusaDeHorarioOcupado(r.error);
+        const incerta = naRegra && !certa; // rede, servidor, 408/429: a consulta pode ter sido criada
+        const foraDoHorario = naRegra && certa && !ocupado; // 4xx que não é de horário (token, permissão, dado inválido): a consulta NÃO foi criada
         // quem recusou: o cartão; sem cartão (CRM sem lead), a conversa (o telefone dela). Sem nenhum dos dois, não conta (a chave seria de todos os pacientes da unidade).
         const quem = args.leadId ?? (fim8(foneInformado ?? foneLead) ? `tel:${fim8(foneInformado ?? foneLead)}` : null);
-        const segundaVez = naRegra && !incerta && registrarRecusaDaFranquia(fresca.slug, quem);
+        const segundaVez = naRegra && ocupado && registrarRecusaDaFranquia(fresca.slug, quem);
         const equipeAvisada =
-          segundaVez || incerta
+          segundaVez || incerta || foraDoHorario
             ? await avisarEquipe(
                 'agenda_recusada',
-                incerta
+                foraDoHorario
+                  ? `a clínica recusou a marcação por um motivo que NÃO é o horário (${r.error}); a consulta NÃO foi criada. Último horário pedido: ${args.data} ${args.hora}. A IA não disse que marcou nem que estava ocupado e passou a conversa para a equipe`
+                  : incerta
                   ? `a clínica NÃO confirmou a marcação (${r.error}): se o erro foi de rede ou do servidor, a consulta PODE ter sido criada. Último horário pedido: ${args.data} ${args.hora}. A IA não disse que marcou nem que estava ocupado e passou a conversa para a equipe`
                   : `a clínica recusou a marcação DUAS VEZES seguidas (${r.error}). Último horário pedido: ${args.data} ${args.hora}. A IA passou a conversa para a equipe`,
                 `${args.data}T${args.hora}`,
@@ -1920,7 +1925,7 @@ export function buildAgendarConsulta({ unit, recorder, kommo, telefoneDaConversa
             : true;
         return (
           (incerta ? `Não consegui confirmar se a consulta das ${args.hora} foi marcada (${r.error}). ` : `Não consegui marcar às ${args.hora} (${r.error}). `) +
-          textoDaRecusaDaFranquia(fresca.slug, { segundaVez, incerta, equipeAvisada })
+          textoDaRecusaDaFranquia(fresca.slug, { segundaVez, incerta, foraDoHorario, equipeAvisada })
         );
       }
       esquecerRecusasDaFranquia(fresca.slug, args.leadId ?? (fim8(foneInformado ?? foneLead) ? `tel:${fim8(foneInformado ?? foneLead)}` : null));

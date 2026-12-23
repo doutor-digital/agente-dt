@@ -219,8 +219,8 @@ export const PRESETS: Preset[] = [
  * unidades da regra do «não prometer retorno» a cópia nova sai sem «a equipe manda a chave em seguida»; fora delas é o próprio modelo (a mesma lista, sem copiar).
  */
 export function passosDoPresetParaUnidade(steps: Degrau[], slug: string | null | undefined): Degrau[] {
-  if (!semPromessaDeRetorno(slug)) return steps;
-  return steps.map((d) => ({ ...d, intencao: intencaoSemPromessa(d.intencao, slug) }));
+  if (!semPromessaDeRetorno(slug) || !Array.isArray(steps)) return steps;
+  return steps.map((d) => (typeof d?.intencao === 'string' ? { ...d, intencao: intencaoSemPromessa(d.intencao, slug) } : d));
 }
 
 export function ehIntocavel(lossReasonId: number | null | undefined): boolean {

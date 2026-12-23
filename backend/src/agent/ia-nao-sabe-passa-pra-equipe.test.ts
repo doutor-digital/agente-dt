@@ -268,7 +268,7 @@ test('as frases que a revisão do sênior achou (#884): exemplo da etapa «pagar
   assert.equal(intencaoSemPromessa('texto sem a frase', DENTRO), 'texto sem a frase');
   assert.match(readFileSync(new URL('./follow-up.ts', import.meta.url), 'utf8'), /intencaoDoDegrau: intencaoSemPromessa\(intencaoDoDegrauParaAUnidade\(.*\), unit\.slug\)/, 'o follow-up troca o texto gravado ao montar a mensagem');
   const controller = readFileSync(new URL('../controllers/follow-up.controller.ts', import.meta.url), 'utf8');
-  assert.equal((controller.match(/passosDoPresetParaUnidade\(/g) ?? []).length, 3, 'a tela (2x) e a criação da regra (1x) passam pela unidade');
+  assert.equal((controller.match(/passosDoPresetParaUnidade\(/g) ?? []).length, 4, 'a tela (regra salva, modelo e a comparação do «editada») e a criação da regra passam pela unidade');
 
   // CRM: a pausar_ia que falhou não manda dizer «vai verificar»
   assert.match(fraseDaUnidade('doutor-hernia-salto', 'pausar-falhou'), /diga que vai verificar\./);
@@ -280,8 +280,8 @@ test('as frases que a revisão do sênior achou (#884): exemplo da etapa «pagar
 });
 
 test('«horário ocupado» é só o conflito de horário da franquia (409/422): 400/401/403, rede e 5xx não são «ocupado»', () => {
-  for (const e of ['409: Horário indisponível', '422: data no passado']) assert.equal(recusaDeHorarioOcupado(e) && recusaCertaDaFranquia(e), true, e);
-  for (const e of ['400: x', '401: token inválido', '403: sem permissão', '404: não encontrado', '408: x', '429: x', '500: x', '502: x', '?: timeout of 15000ms exceeded', '', 'socket hang up']) assert.equal(recusaDeHorarioOcupado(e), false, e);
+  for (const e of ['409: Horário indisponível', '422: data no passado', '400: Horário não disponível', '400: horário já ocupado']) assert.equal(recusaDeHorarioOcupado(e) && recusaCertaDaFranquia(e), true, e);
+  for (const e of ['400: x', '400: dados inválidos', '400: Agendamento não pode ser cancelado', '401: token inválido', '403: sem permissão', '404: não encontrado', '408: x', '429: x', '500: x', '502: x', '?: timeout of 15000ms exceeded', '', 'socket hang up']) assert.equal(recusaDeHorarioOcupado(e), false, e);
   assert.equal(recusaDeHorarioOcupado(null), false);
   assert.equal(recusaDeHorarioOcupado(undefined), false);
 });

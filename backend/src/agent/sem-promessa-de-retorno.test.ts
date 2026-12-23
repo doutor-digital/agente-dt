@@ -44,7 +44,7 @@ test('cada frase tem as duas versões: fora do escopo sai a de ANTES (idêntica)
 
 test('o texto de ANTES está congelado: mexer nele muda o que Salto, Tatuí e as outras recebem (trocar o hash é decisão consciente)', () => {
   const hash = createHash('sha256').update(JSON.stringify(todasAsFrases().map((f) => [f.chave, f.antes]))).digest('hex');
-  assert.equal(hash, '485e4c110130b71a7afa302d0f143f154753584770785d1515f68a9f632588ee');
+  assert.equal(hash, '71d5284eddc4b504ed58fa9eaae675c66bf23a49b79e3c3b813a3d386c29782b');
 });
 
 const PROMESSA = [
@@ -57,6 +57,7 @@ const PROMESSA = [
   /já te falo por aqui/i,
   // «já te confirmo» / «vai verificar» / «vou verificar»: a promessa de voltar com a resposta, dita de outro jeito (revisão do sênior no #884)
   /já te confirmo/i,
+  /equipe (?:entra em contato|conclui o agendamento)/i,
   /\bv(?:ai|ou)\s+verificar\b/i,
   // «a equipe confirma/envia/manda/retorna … em seguida / em instantes»: a promessa de prazo da equipe, escrita de outro jeito
   /\bequipe\b[^.'`]{0,40}\b(?:confirma|confirmar|envia|enviar|te envia|manda|mandar|te manda|retorna|retornar|responde|responder)\b[^.'`]{0,60}\bem\s+(?:instantes|seguida)\b/i,
@@ -83,6 +84,8 @@ const EXCECOES: ReadonlyArray<{ arquivo: string; trecho: RegExp; motivo: string 
   { arquivo: 'agent/laco-do-modelo.ts', trecho: /diga que vai verificar e já retorna/, motivo: 'playground do painel (simulador, sem paciente): o erro da ferramenta volta ao modelo de teste, nunca ao paciente' },
   { arquivo: 'agent/confirmacao-so-com-crm.ts', trecho: /equipe (?:envia o Pix|confirma) em instantes/, motivo: 'texto da TAREFA para a equipe (descreve o que o paciente ouviu): vai ao Kommo, não ao modelo nem ao paciente' },
   { arquivo: 'eval/banco.ts', trecho: /Prometer "vou verificar a agenda" sem chamar/, motivo: 'critério do avaliador: CONDENA a promessa («vou verificar a agenda» sem consultar a agenda)' },
+  { arquivo: 'agent/tools.ts', trecho: /uma data real vale mais do que "a equipe entra em contato"/, motivo: 'PROÍBE a frase: manda oferecer data real em vez de «a equipe entra em contato»' },
+  { arquivo: 'eval/banco.ts', trecho: /naoDiz: \['volte amanha'/, motivo: 'critério do avaliador: lista do que a resposta NÃO pode dizer' },
   { arquivo: 'eval/mossoro.ts', trecho: /"vou confirmar com a equipe" aqui é venda perdida/, motivo: 'critério do avaliador: CONDENA a frase' },
   { arquivo: 'lib/automacoes.ts', trecho: /./, motivo: 'catálogo da tela de automações: texto para gente ler no painel, não vai ao modelo nem ao paciente' },
   { arquivo: 'lib/demo-hortolandia/pacientes.ts', trecho: /./, motivo: 'conversa fictícia da demonstração (dado de exemplo)' },
