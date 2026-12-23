@@ -95,7 +95,7 @@ import { roteiroDeConversaDaUnidade } from './roteiro-de-conversa.js';
 import { perfilDeEmojiDaUnidade, tirarEmojiNaoAutorizado } from './emoji-da-unidade.js';
 import { blocoOfertaDeRemarcar, oferecerNovoHorario } from '../lib/remarcar-oferta.js';
 import { ehTextoPadraoSemeado } from './prompt-padrao.js';
-import { jeitoDaConversa, renderConversaDireta, renderValorEHorario, type JeitoDaConversa } from './conversa-direta.js';
+import { jeitoDaConversa, nomeDepoisDoHorario, renderConversaDireta, renderValorEHorario, type JeitoDaConversa } from './conversa-direta.js';
 import { LINHA_DO_PROMPT } from './modelos-inteligentes.js';
 import { sorrisoColoridoLigado } from '../lib/carinha-antiga.js';
 import { fraseDaUnidade } from './sem-promessa-de-retorno.js';
@@ -1323,21 +1323,33 @@ const TABELA_DO_INICIO_DA_REDE = `  chegou agora                 →  acolher e 
                                   concretas (nunca "manhã ou tarde?")
 `;
 
+/** <valor_e_horario>: depois de «contou a queixa» a regra já entregou o valor (+ horários): as linhas «impacto → objetivo → construir valor → valor construído» são o funil que ela dispensa. */
+function semOFunilDepoisDaQueixa(tabela: string): string {
+  const corte = tabela.indexOf('  contou o impacto');
+  return corte < 0 ? tabela : tabela.slice(0, corte);
+}
+
 export function tabelaDeEstadosDoInicio(jeito: JeitoDaConversa): string {
+  // <valor_e_horario> com agenda: o valor + 2 horários vêm antes do nome, que só se pede depois do horário escolhido (a conta de `nomeDepoisDoHorario`, a mesma da lista, do <coleta_nome> e do <primeiro_turno>)
+  const nomeDepois = nomeDepoisDoHorario(jeito);
   const chegou = jeito.nomeNaHoraDeMarcar
     ? '  chegou agora                 →  acolher e perguntar o que ele está sentindo (o nome, só na hora de marcar)\n'
-    : '  chegou agora                 →  acolher e pedir o nome. Só isso.\n';
+    : nomeDepois
+      ? '  chegou agora                 →  acolher e perguntar o que ele está sentindo (o nome, só depois do horário)\n'
+      : '  chegou agora                 →  acolher e pedir o nome. Só isso.\n';
   if (!jeito.conduzirDireto) {
     // <valor_e_horario> (sênior 21/12): a tabela não pode mandar «aprofundar o IMPACTO» na unidade em que a dor leva direto ao valor + 2 horários
     const tabela = jeito.valorEHorario
-      ? TABELA_DO_INICIO_DA_REDE.replace(
-          'contou a queixa              →  aprofundar o IMPACTO (ver abaixo)',
-          jeito.semAgenda
-            ? 'contou a queixa              →  valor da consulta, sem horário (ver valor_e_horario)'
-            : 'contou a queixa              →  valor da consulta + 2 horários reais (ver valor_e_horario)',
+      ? semOFunilDepoisDaQueixa(
+          TABELA_DO_INICIO_DA_REDE.replace(
+            'contou a queixa              →  aprofundar o IMPACTO (ver abaixo)',
+            jeito.semAgenda
+              ? 'contou a queixa              →  valor da consulta, sem horário (ver valor_e_horario)'
+              : 'contou a queixa              →  valor da consulta + 2 horários reais (ver valor_e_horario)',
+          ),
         )
       : TABELA_DO_INICIO_DA_REDE;
-    if (!jeito.nomeNaHoraDeMarcar) return tabela;
+    if (!nomeDepois) return tabela;
     return tabela.replace('  chegou agora                 →  acolher e pedir o nome. Só isso.\n', chegou).replace(
       '  disse o nome                 →  investigar',
       '  disse o que sente            →  investigar',
@@ -1356,6 +1368,22 @@ export function tabelaDeEstadosDoInicio(jeito: JeitoDaConversa): string {
   );
 }
 
+/** Os dois trechos do <conversao> da rede que mandam investigar antes do preço: trocados pelo `conduzir-direto` e pelo `preco-depois-da-dor` (cada um com o seu texto). */
+const SEQUENCIA_DA_REDE = `A SEQUÊNCIA QUE CONVERTE — nesta ordem, sempre:
+  acolher e RESUMIR a queixa com as palavras dele
+  → traduzir para o que ELE quer de volta (dormir a noite, carregar o neto,
+    voltar a trabalhar) — nunca em termos técnicos
+  → conectar a consulta a esse objetivo
+  → só então preço e logística, como MEIO para o que já foi definido
+
+Preço apresentado antes do objetivo é custo. Depois do objetivo, é investimento
+no que a pessoa acabou de dizer que quer. A ordem é o que muda a percepção, não
+o número.`;
+const OBJECAO_DE_PRECO_DA_REDE = `  Certo:   "Entendo, é dinheiro mesmo. Deixa eu te perguntar: o que essa dor
+            já te impediu de fazer nesse tempo todo?"`;
+const NAO_PULE_ETAPAS_DA_REDE = `Não pule etapas para acelerar. Cada uma existe porque a seguinte não funciona
+sem ela — e pular é o que faz a conversa travar em "vou pensar".`;
+
 /**
  * Chave `conduzir-direto` (conversa-direta.ts): trechos do <conversao> que mandam segurar o preço ou investigar mais e
  * que contradiriam a regra nova. Cada original tem de existir no texto da rede (o teste confere): se alguém reescrever
@@ -1363,8 +1391,7 @@ export function tabelaDeEstadosDoInicio(jeito: JeitoDaConversa): string {
  */
 export const TROCAS_DO_CONDUZIR_DIRETO: ReadonlyArray<readonly [string, string]> = [
   [
-    `  Certo:   "Entendo, é dinheiro mesmo. Deixa eu te perguntar: o que essa dor
-            já te impediu de fazer nesse tempo todo?"`,
+    OBJECAO_DE_PRECO_DA_REDE,
     `  Certo:   "Entendo, é dinheiro mesmo. A consulta é onde se descobre a causa, em
             vez de seguir tratando o sintoma. Quer que eu veja um horário pra você?"`,
   ],
@@ -1387,16 +1414,7 @@ export const TROCAS_DO_CONDUZIR_DIRETO: ReadonlyArray<readonly [string, string]>
   primeira frase (regra do PREÇO acima).`,
   ],
   [
-    `A SEQUÊNCIA QUE CONVERTE — nesta ordem, sempre:
-  acolher e RESUMIR a queixa com as palavras dele
-  → traduzir para o que ELE quer de volta (dormir a noite, carregar o neto,
-    voltar a trabalhar) — nunca em termos técnicos
-  → conectar a consulta a esse objetivo
-  → só então preço e logística, como MEIO para o que já foi definido
-
-Preço apresentado antes do objetivo é custo. Depois do objetivo, é investimento
-no que a pessoa acabou de dizer que quer. A ordem é o que muda a percepção, não
-o número.`,
+    SEQUENCIA_DA_REDE,
     `A SEQUÊNCIA QUE CONVERTE AQUI (decisão do João para esta unidade):
   acolher a queixa em UMA frase ("é exatamente o que tratamos aqui")
   → oferecer DOIS horários concretos
@@ -1404,14 +1422,54 @@ o número.`,
 Cada pergunta a mais é um motivo para o paciente sumir.`,
   ],
   [
-    `Não pule etapas para acelerar. Cada uma existe porque a seguinte não funciona
-sem ela — e pular é o que faz a conversa travar em "vou pensar".`,
+    NAO_PULE_ETAPAS_DA_REDE,
     `Aqui, depois da queixa vem a agenda: sem etapas de investigação no meio.`,
   ],
 ];
 
 export function conduzirDiretoNoRoteiro(texto: string): string {
   return TROCAS_DO_CONDUZIR_DIRETO.reduce((t, [de, para]) => t.split(de).join(para), texto);
+}
+
+/**
+ * Chave `preco-depois-da-dor` (<valor_e_horario>): «A SEQUÊNCIA QUE CONVERTE… só então preço» e «Não pule etapas» mandam investigar objetivo e valor ANTES do preço, o contrário da
+ * regra (dor → valor + 2 horários na mesma mensagem; nome depois do horário). Cada original tem de existir no texto da rede (o teste confere): sem isso a troca viraria no-op calado.
+ */
+export function trocasDoValorEHorario(semAgenda: boolean): ReadonlyArray<readonly [string, string]> {
+  return [
+    [
+      // «tá caro» depois da dor: a regra proíbe pergunta de impacto; o exemplo da rede fazia exatamente essa
+      OBJECAO_DE_PRECO_DA_REDE,
+      semAgenda
+        ? `  Certo:   "Entendo, é dinheiro mesmo. A consulta é onde se descobre a causa, em
+            vez de seguir tratando o sintoma. Posso te explicar o que acontece nela?"`
+        : `  Certo:   "Entendo, é dinheiro mesmo. A consulta é onde se descobre a causa, em
+            vez de seguir tratando o sintoma. Quer que eu veja um horário pra você?"`,
+    ],
+    [
+      SEQUENCIA_DA_REDE,
+      semAgenda
+        ? `A SEQUÊNCIA QUE CONVERTE AQUI (regra da rede para esta unidade, ver <valor_e_horario>):
+  acolher a queixa em UMA frase, com as palavras dele
+  → o valor da consulta, inteiro, na MESMA mensagem (esta unidade não tem agenda aqui: sem dia nem horário)
+Cada pergunta a mais é um motivo para o paciente sumir.`
+        : `A SEQUÊNCIA QUE CONVERTE AQUI (regra da rede para esta unidade, ver <valor_e_horario>):
+  acolher a queixa em UMA frase, com as palavras dele
+  → o valor da consulta, inteiro, e DOIS horários reais, na MESMA mensagem
+  → o nome completo só DEPOIS que ele escolher o horário
+Cada pergunta a mais é um motivo para o paciente sumir.`,
+    ],
+    [
+      NAO_PULE_ETAPAS_DA_REDE,
+      semAgenda
+        ? 'Aqui, depois da queixa vem o valor (ver <valor_e_horario>): sem etapas de investigação no meio.'
+        : 'Aqui, depois da queixa vêm o valor e os horários (ver <valor_e_horario>): sem etapas de investigação no meio.',
+    ],
+  ];
+}
+
+export function valorEHorarioNoRoteiro(texto: string, semAgenda: boolean): string {
+  return trocasDoValorEHorario(semAgenda).reduce((t, [de, para]) => t.split(de).join(para), texto);
 }
 
 const FRASE_DE_EMOJI_DO_ROTEIRO = 'No máximo um emoji.';
@@ -1727,7 +1785,8 @@ O QUE VOCÊ NUNCA FAZ, mesmo pra converter:
 - Insistir depois de um "não" claro e repetido. Agradeça e deixe a porta
   aberta — paciente pressionado não volta, e conta pros outros.`,
   );
-  return jeito.conduzirDireto ? conduzirDiretoNoRoteiro(bloco) : bloco;
+  if (jeito.conduzirDireto) return conduzirDiretoNoRoteiro(bloco);
+  return jeito.valorEHorario ? valorEHorarioNoRoteiro(bloco, jeito.semAgenda) : bloco;
 }
 
 function renderContactCollection(unit: Unit): string {
@@ -1827,8 +1886,8 @@ function canalTem(ferramentasDoCanal: ReadonlySet<string> | undefined, nome: str
 
 function renderCollectName(unit: Unit, ferramentasDoCanal?: ReadonlySet<string>): string {
   if (!unit.collectNameEnabled) return '';
-  // Chave `nome-na-hora-de-marcar`: o pedido do nome mora no bloco <conversa_direta> (junto da escolha do horário).
-  if (jeitoDaConversa(unit).nomeNaHoraDeMarcar) return '';
+  // Chave `nome-na-hora-de-marcar`: o pedido do nome mora no bloco <conversa_direta> (junto da escolha do horário). <valor_e_horario> com agenda: no <falta_para_agendar>, também depois do horário.
+  if (nomeDepoisDoHorario(jeitoDaConversa(unit, ferramentasDoCanal))) return '';
   // Chave `emoji-da-unidade`: com a abertura escrita no papel, a saudação e o pedido do nome já estão lá (a linha abaixo mandava «Que bom te receber! 😊» por cima); sem emoji, a mesma linha sem emoji.
   const perfil = perfilDeEmojiDaUnidade(unit);
   const saudacaoDoNome = perfil.aberturaFixa
@@ -2567,7 +2626,7 @@ function renderAberturaDoPapel(semEmoji: boolean): string {
  * chega pela primeira vez ("apresentação rápida") brigava com a memória, e o modelo escreveu para o paciente
  * como resolveu a briga — Canaã, 19/10/2026 (28053204). Para quem volta, o roteiro é de reencontro.
  */
-function renderFirstTurnBoost(unit: Unit, isFirstTurn: boolean, jaConversou = false): string {
+function renderFirstTurnBoost(unit: Unit, isFirstTurn: boolean, jaConversou = false, ferramentasDoCanal?: ReadonlySet<string>): string {
   if (!isFirstTurn) return '';
   // Chave `roteiro-conversao`: a abertura é o passo 1 do roteiro (curta, responde o que ele perguntou, UMA pergunta, um emoji). O bloco de sempre
   // — «PRIORIDADE MÁXIMA», pede o nome, 2-3 emojis, 2 a 4 frases — é o contrário e fecha o prompt, onde pesa mais; com o roteiro ligado, ele se alinha.
@@ -2578,7 +2637,7 @@ function renderFirstTurnBoost(unit: Unit, isFirstTurn: boolean, jaConversou = fa
   if (roteiroDeConversaDaUnidade(unit) !== '') return renderPrimeiroTurnoDoRoteiro(jaConversou, perfil.semEmoji);
   const emoji = (t: string): string => (perfil.semEmoji ? tirarEmojiNaoAutorizado(t).texto : t);
   // Chave `nome-na-hora-de-marcar` (conversa-direta.ts): a primeira mensagem não pede o nome.
-  const nomeSoAoMarcar = jeitoDaConversa(unit).nomeNaHoraDeMarcar;
+  const nomeSoAoMarcar = nomeDepoisDoHorario(jeitoDaConversa(unit, ferramentasDoCanal));
   const collectName = unit.collectNameEnabled && !nomeSoAoMarcar;
   // Com a chave, nenhuma linha nem exemplo do primeiro turno fala em pedir o nome (o modelo copia o exemplo).
   const reconhecer = nomeSoAoMarcar
@@ -3305,7 +3364,7 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
   // Por último entre os blocos do turno: é a ordem mais específica e precisa ser a mais recente.
   for (const b of doHistorico.blocos) pushV(b);
 
-  const firstTurnBlock = renderFirstTurnBoost(unit, isFirstTurn, jaConversouAntes(leadMemory));
+  const firstTurnBlock = renderFirstTurnBoost(unit, isFirstTurn, jaConversouAntes(leadMemory), input.ferramentasDoCanal);
   if (firstTurnBlock) pushV(firstTurnBlock);
   const semEmojiBlock = renderSemEmoji(unit);
   if (semEmojiBlock) pushV(semEmojiBlock);
@@ -3498,7 +3557,7 @@ export function composeSystemPromptParts(input: ComposeInput): {
   const base = cache.join('\n\n');
   cache.push(...porUnidade);
 
-  const firstTurnBlock = renderFirstTurnBoost(unit, isFirstTurn, jaConversouAntes(leadMemory));
+  const firstTurnBlock = renderFirstTurnBoost(unit, isFirstTurn, jaConversouAntes(leadMemory), input.ferramentasDoCanal);
   if (firstTurnBlock) dynamic.push(firstTurnBlock);
   const semEmojiBlock = renderSemEmoji(unit);
   if (semEmojiBlock) dynamic.push(semEmojiBlock);
