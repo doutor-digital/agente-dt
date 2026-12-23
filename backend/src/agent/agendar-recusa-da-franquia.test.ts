@@ -173,6 +173,13 @@ test('a conta é por cartão e vale 3 h: outro cartão não herda a recusa; pass
   esquecerRecusasDaFranquia('doutor-hernia-balsas', 2);
 });
 
+test('sem cartão (leadId ausente) a recusa NUNCA conta como a 2ª: a chave não é compartilhada entre pacientes da unidade (achado do Codex)', () => {
+  const t0 = Date.UTC(2026, 11, 23, 12, 0, 0);
+  assert.equal(registrarRecusaDaFranquia('doutor-hernia-balsas', undefined, t0), false);
+  assert.equal(registrarRecusaDaFranquia('doutor-hernia-balsas', undefined, t0 + 1000), false);
+  assert.equal(registrarRecusaDaFranquia('doutor-hernia-balsas', null, t0 + 2000), false);
+});
+
 test('FORA (Salto): o texto de antes nas duas recusas, e NENHUMA tarefa nova', async () => {
   atual = fora;
   const ANTES = 'Não consegui marcar às 10:00 (horário ocupado). PARE AQUI: não chame agendar_consulta de novo neste turno e não tente outro horário agora. Responda ao paciente pedindo desculpas em UMA frase, sem termo técnico, diga que vai confirmar a melhor opção e que retorna em instantes. No próximo turno você consulta de novo.';

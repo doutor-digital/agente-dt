@@ -1439,10 +1439,14 @@ export function orientacaoDePagamento(
  */
 const JANELA_DAS_RECUSAS_MS = 3 * 60 * 60 * 1000;
 const recusasDaFranquia = new Map<string, number>();
-const chaveDaRecusa = (slug: string, leadId: number | string | null | undefined): string => `${slug}:${leadId ?? 'sem-cartao'}`;
+const chaveDaRecusa = (slug: string, leadId: number | string): string => `${slug}:${leadId}`;
 
-/** Anota a recusa e diz se JÁ havia outra recente (= esta é a 2ª seguida). */
+/**
+ * Anota a recusa e diz se JÁ havia outra recente (= esta é a 2ª seguida). Sem cartão (`leadId` ausente) NÃO conta: a chave seria a mesma para todos os pacientes da unidade e
+ * a recusa de um passaria a conversa do próximo; sem cartão, toda recusa é tratada como a 1ª.
+ */
 export function registrarRecusaDaFranquia(slug: string, leadId: number | string | null | undefined, agora: number = Date.now()): boolean {
+  if (leadId === null || leadId === undefined) return false;
   for (const [k, t] of recusasDaFranquia) if (agora - t >= JANELA_DAS_RECUSAS_MS) recusasDaFranquia.delete(k);
   const chave = chaveDaRecusa(slug, leadId);
   const jaHavia = recusasDaFranquia.has(chave);
@@ -1451,6 +1455,7 @@ export function registrarRecusaDaFranquia(slug: string, leadId: number | string 
 }
 
 export function esquecerRecusasDaFranquia(slug: string, leadId: number | string | null | undefined): void {
+  if (leadId === null || leadId === undefined) return;
   recusasDaFranquia.delete(chaveDaRecusa(slug, leadId));
 }
 
