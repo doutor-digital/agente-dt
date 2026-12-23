@@ -35,7 +35,7 @@ export type Etapa = (typeof ETAPAS)[number];
 
 import { HORAS_ATE_VENCER, mesclarConsultaDeHorarios, type ConsultaDeHorarios } from './consulta-de-horarios.js';
 import { fraseDaUnidade } from './sem-promessa-de-retorno.js';
-import { nomeDepoisDoHorario, type JeitoDaConversa } from './conversa-direta.js';
+import { nomeSoDepoisPelaRegraDoPreco, type JeitoDaConversa } from './conversa-direta.js';
 // reexportados: quem já importava daqui continua importando
 export { HORAS_ATE_VENCER, mesclarConsultaDeHorarios, type ConsultaDeHorarios };
 
@@ -587,35 +587,39 @@ const PROXIMO_PASSO: Record<Etapa, string> = {
 };
 
 /**
- * O «próximo passo» das etapas que a regra do nome e a do valor e horário (`conversa-direta.ts`) mudam. SEM isto o bloco da etapa — que vai no FIM do prompt, onde pesa mais — repetia o
- * texto da rede («peça o nome», «o que atrapalha») e contradizia o <valor_e_horario> e o <coleta_nome>. `undefined` = nenhuma das duas regras vale: o texto de sempre.
- *  - acolher: o nome só depois do horário escolhido (`nomeDepoisDoHorario`: chave `nome-na-hora-de-marcar` ou <valor_e_horario> com agenda).
- *  - qualificar com <valor_e_horario>: UMA pergunta da dor; contou, vem o valor + 2 horários (sem agenda: só o valor), sem pergunta de impacto.
+ * O «próximo passo» das etapas «acolher» e «qualificar» nas unidades com a REGRA DO PREÇO (<valor_e_horario>, `conversa-direta.ts`). SEM isto o bloco da etapa — que vai no FIM do prompt,
+ * onde pesa mais — repetia o texto da rede («peça o nome», «o que atrapalha») e contradizia o <valor_e_horario> e o <coleta_nome>. `undefined` = a regra não vale na unidade: o texto de
+ * SEMPRE, byte a byte (decisão do sênior no #882: Caxias, Timbó e as outras, mesmo com a chave `nome-na-hora-de-marcar`, ficam como na main).
+ *  - acolher: o nome só depois do horário escolhido (sem agenda: na hora de marcar); a 1ª mensagem que já traz a dor segue o <valor_e_horario>, com as exceções e o sinal vago.
+ *  - qualificar: UMA pergunta da dor; contou (e o valor ainda não foi dado), vem o valor + 2 horários (sem agenda: só o valor), sem pergunta de impacto.
  */
+const EXCECOES_DO_VALOR = ' Exceções (<valor_e_horario>): na 2ª pergunta do preço, ou se ele disser que só quer o valor ou que não quer contar, o valor vai na 1ª frase (siga <preco_insistido>).';
+const sinalVago = (jeito: JeitoDaConversa): string =>
+  jeito.semPerguntaDeAlerta
+    ? ''
+    : ' Fala vaga de sinal de alerta («dormência», «formigamento»): a pergunta de UM sinal vem antes do valor, menos na 2ª pergunta do preço ou no «só quero o valor» (aí o valor vai primeiro).';
+
+/** A regra do preço vale nesta unidade (com ou sem agenda)? */
+const comRegraDoPreco = (jeito: JeitoDaConversa | null | undefined): jeito is JeitoDaConversa => !!jeito && jeito.valorEHorario && !jeito.conduzirDireto;
+
 export function proximoPassoDoJeito(etapa: Etapa, jeito: JeitoDaConversa | null | undefined): string | undefined {
-  if (!jeito) return undefined;
-  const regime = jeito.valorEHorario && !jeito.conduzirDireto; // <valor_e_horario> ligado (com ou sem agenda)
-  if (etapa === 'acolher' && nomeDepoisDoHorario(jeito)) {
+  if (!comRegraDoPreco(jeito)) return undefined;
+  const nome = nomeSoDepoisPelaRegraDoPreco(jeito);
+  if (etapa === 'acolher' && nome) {
     // sem agenda não há horário a escolher: o nome vem na hora de marcar (a equipe marca)
-    const quando = jeito.semAgenda ? 'ele é pedido só na hora de marcar' : 'o nome completo vem depois que ele escolher o horário';
+    const quando = nome === 'marcar' ? 'ele é pedido só na hora de marcar' : 'o nome completo vem depois que ele escolher o horário';
     // 1ª mensagem que já traz a dor («tenho hérnia lombar, quanto custa?»): o <valor_e_horario> manda valor + 2 horários na MESMA mensagem; o bloco da etapa não pode calar isso
-    if (regime && !jeito.semAgenda) {
-      return `Cumprimente. Se ele ainda não disse o que sente (o texto automático de um anúncio não conta), faça UMA pergunta sobre isso e NÃO escreva dia nem hora; só se ele já contou a dor (mesmo na 1ª mensagem), siga o <valor_e_horario>: o valor da consulta e DOIS horários, que só podem vir de consultar_horarios (chame antes de escrever qualquer dia ou hora). NÃO peça o nome agora: ${quando}.`;
-    }
-    if (regime) {
-      return `Cumprimente. Se ele ainda não disse o que sente, faça UMA pergunta sobre isso; se já contou a dor, siga o <valor_e_horario>: o valor da consulta, sem oferecer dia nem horário. NÃO peça o nome agora: ${quando}.`;
-    }
-    return `Cumprimente e entenda o motivo do contato com UMA pergunta sobre o que ele sente. NÃO peça o nome agora: ${quando}. Não ofereça dia nem horário ainda.`;
+    // (nem as exceções e o sinal vago, que também valem na 1ª mensagem)
+    return nome === 'horario'
+      ? `Cumprimente. Se ele ainda não disse o que sente (o texto automático de um anúncio não conta), faça UMA pergunta sobre isso e NÃO escreva dia nem hora; só se ele já contou a dor (mesmo na 1ª mensagem), siga o <valor_e_horario>: o valor da consulta e DOIS horários, que só podem vir de consultar_horarios (chame antes de escrever qualquer dia ou hora). NÃO peça o nome agora: ${quando}.${EXCECOES_DO_VALOR}${sinalVago(jeito)}`
+      : `Cumprimente. Se ele ainda não disse o que sente (o texto automático de um anúncio não conta), faça UMA pergunta sobre isso; só se ele já contou a dor, siga o <valor_e_horario>: o valor da consulta, sem oferecer dia nem horário. NÃO peça o nome agora: ${quando}.${EXCECOES_DO_VALOR}${sinalVago(jeito)}`;
   }
-  if (etapa === 'qualificar' && regime) {
-    // as exceções do <valor_e_horario> repetidas aqui: este bloco vai no FIM do prompt e vence, então não pode calá-las
-    const excecoes = ' Exceções (<valor_e_horario>): na 2ª pergunta do preço, ou se ele disser que só quer o valor ou que não quer contar, o valor vai na 1ª frase (siga <preco_insistido>).';
-    const sinal = jeito.semPerguntaDeAlerta ? '' : ' Fala vaga de sinal de alerta («dormência», «formigamento»): a pergunta de UM sinal vem antes do valor, menos na 2ª pergunta do preço ou no «só quero o valor» (aí o valor vai primeiro).';
-    // a condição vai NA FRENTE: quem já contou a dor (agora ou numa mensagem anterior) e só agora pergunta o preço leva o valor, não outra pergunta da dor
-    const dor = 'Se você ainda não sabe o que ele sente, faça UMA pergunta (onde dói e há quanto tempo; não pergunte o que atrapalha). Se ele já contou a dor (agora ou antes), responda na MESMA mensagem com o valor da consulta';
+  if (etapa === 'qualificar') {
+    // a condição vai NA FRENTE: quem já contou a dor (agora ou numa mensagem anterior) e só agora pergunta o preço leva o valor, não outra pergunta da dor; e o valor NÃO se repete a cada resposta
+    const dor = 'Se você ainda não sabe o que ele sente, faça UMA pergunta (onde dói e há quanto tempo; não pergunte o que atrapalha). Se ele já contou a dor (agora ou antes) e você ainda NÃO deu o valor da consulta nesta conversa, responda na MESMA mensagem com o valor da consulta';
     return jeito.semAgenda
-      ? `${dor}, sem oferecer dia nem horário e sem pergunta de impacto (<valor_e_horario>).${excecoes}${sinal}`
-      : `${dor} e DOIS horários (consulte a agenda ANTES de falar de dia ou horário), sem pergunta de impacto (<valor_e_horario>).${excecoes}${sinal}`;
+      ? `${dor}, sem oferecer dia nem horário e sem pergunta de impacto (<valor_e_horario>). Se você já deu o valor, NÃO o repita: responda só o que ele perguntou.${EXCECOES_DO_VALOR}${sinalVago(jeito)}`
+      : `${dor} e DOIS horários (consulte a agenda ANTES de falar de dia ou horário), sem pergunta de impacto (<valor_e_horario>). Se você já deu o valor, NÃO o repita nem consulte a agenda de novo à toa: siga com os horários que ele viu ou com a dúvida dele; se a agenda não devolveu horário, diga isso em UMA frase.${EXCECOES_DO_VALOR}${sinalVago(jeito)}`;
   }
   return undefined;
 }
@@ -785,9 +789,10 @@ export function hashDaChave(chave: string): number {
 
 /** Os exemplos que combinam com o <valor_e_horario> e com «o nome só depois do horário» (mesma conta de `proximoPassoDoJeito`); `undefined` = os de sempre. */
 function exemplosDoJeito(etapa: Etapa, jeito: JeitoDaConversa | null | undefined): ReadonlyArray<readonly [string, string]> | undefined {
-  if (!jeito) return undefined;
-  if (etapa === 'acolher' && nomeDepoisDoHorario(jeito)) return jeito.valorEHorario && !jeito.conduzirDireto && !jeito.semAgenda ? EXEMPLOS_ACOLHER_VALOR_E_HORARIO : EXEMPLOS_ACOLHER_NOME_DEPOIS;
-  if (etapa === 'qualificar' && jeito.valorEHorario && !jeito.conduzirDireto) return jeito.semAgenda ? EXEMPLOS_QUALIFICAR_VALOR_SEM_AGENDA : EXEMPLOS_QUALIFICAR_VALOR_E_HORARIO;
+  if (!comRegraDoPreco(jeito)) return undefined;
+  const nome = nomeSoDepoisPelaRegraDoPreco(jeito);
+  if (etapa === 'acolher' && nome) return nome === 'horario' ? EXEMPLOS_ACOLHER_VALOR_E_HORARIO : EXEMPLOS_ACOLHER_NOME_DEPOIS;
+  if (etapa === 'qualificar') return jeito.semAgenda ? EXEMPLOS_QUALIFICAR_VALOR_SEM_AGENDA : EXEMPLOS_QUALIFICAR_VALOR_E_HORARIO;
   return undefined;
 }
 
@@ -832,13 +837,13 @@ const EXEMPLOS_ACOLHER_NOME_DEPOIS: ReadonlyArray<readonly [string, string]> = [
 /** acolher com <valor_e_horario> e agenda: os de cima, mais o da 1ª mensagem que JÁ traz a dor e o preço (valor + 2 horários na mesma mensagem). */
 const EXEMPLOS_ACOLHER_VALOR_E_HORARIO: ReadonlyArray<readonly [string, string]> = [
   ...EXEMPLOS_ACOLHER_NOME_DEPOIS,
-  ['tenho hérnia lombar e dói pra andar, quanto custa a consulta?', '[acolhe em UMA frase, com as palavras dele; dá o valor da consulta que está nas regras da unidade; chama consultar_horarios e oferece DOIS horários, só com o que ela devolveu] Qual desses fica melhor para você?'],
+  ['tenho hérnia lombar e dói pra andar, quanto custa a consulta?', '[o valor ainda NÃO foi dado: acolhe em UMA frase, com as palavras dele; dá o valor da consulta que está nas regras da unidade; chama consultar_horarios e oferece DOIS horários, só com o que ela devolveu] Qual desses fica melhor para você?'],
 ];
 
 /** qualificar com <valor_e_horario>: sem pergunta de impacto; a 1ª pergunta do preço (dor ainda desconhecida) leva UMA pergunta da dor, e o valor vem depois dela. */
 const EXEMPLOS_QUALIFICAR_VALOR_E_HORARIO: ReadonlyArray<readonly [string, string]> = [
   ['quanto custa a consulta?', '[só porque ele ainda NÃO contou o que sente] Já te passo o valor 😊 Só me conta antes: onde está doendo e há quanto tempo?'],
-  ['tô com dor no pescoço faz uns dois meses', '[acolhe em UMA frase, com as palavras dele; dá o valor da consulta que está nas regras da unidade; chama consultar_horarios e oferece DOIS horários, só com o que ela devolveu] Qual desses fica melhor para você?'],
+  ['tô com dor no pescoço faz uns dois meses', '[o valor ainda NÃO foi dado: acolhe em UMA frase, com as palavras dele; dá o valor da consulta que está nas regras da unidade; chama consultar_horarios e oferece DOIS horários, só com o que ela devolveu] Qual desses fica melhor para você?'],
 ];
 const EXEMPLOS_QUALIFICAR_VALOR_SEM_AGENDA: ReadonlyArray<readonly [string, string]> = [
   EXEMPLOS_QUALIFICAR_VALOR_E_HORARIO[0]!,

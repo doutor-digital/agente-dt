@@ -76,6 +76,16 @@ export function nomeDepoisDoHorario(j: Pick<JeitoDaConversa, 'nomeNaHoraDeMarcar
 }
 
 /**
+ * O nome só vem depois (do horário ou da hora de marcar) POR CAUSA DA REGRA DO PREÇO? Só então o bloco da etapa e a CONDUTA do CRM mudam (decisão do sênior no #882: fora das 17
+ * unidades, inclusive Caxias e Timbó, que têm a chave `nome-na-hora-de-marcar`, o prompt segue igual ao da main). `'horario'` = com agenda (o nome depois que ele escolher o horário);
+ * `'marcar'` = sem agenda (a equipe marca; o nome só na hora de marcar); `null` = nada muda.
+ */
+export function nomeSoDepoisPelaRegraDoPreco(j: JeitoDaConversa): 'horario' | 'marcar' | null {
+  if (!j.valorEHorario || j.conduzirDireto || !nomeDepoisDoHorario(j)) return null;
+  return j.semAgenda ? 'marcar' : 'horario';
+}
+
+/**
  * A linha do sinal de alerta do <valor_e_horario>. Fala VAGA ("dormência", "formigamento"): a pergunta de UM sinal vem ANTES do valor (a mesma de <falta_para_agendar>), a não ser
  * que a unidade tenha a chave `sem-pergunta-de-alerta` (então vale o <conversa_direta>: sem pergunta de segurança, acolhe e segue).
  */
