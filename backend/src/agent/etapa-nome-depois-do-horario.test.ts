@@ -71,7 +71,7 @@ test('qualificar com <valor_e_horario>: UMA pergunta da dor; contou → valor + 
 test('qualificar com <valor_e_horario>: as EXCEÇÕES (2ª pergunta, «só quero o valor») e a pergunta de UM sinal de alerta ficam no bloco do fim do prompt', () => {
   const t = texto(QUALIFICAR, COM_AGENDA);
   assert.match(t, /Exceções \(<valor_e_horario>\): na 2ª pergunta do preço, ou se ele disser que só quer o valor ou que não quer contar, o valor vai na 1ª frase \(siga <preco_insistido>\)/);
-  assert.match(t, /pergunta de UM sinal vem antes do valor/);
+  assert.match(t, /pergunta de UM sinal vem antes do valor, menos na 2ª pergunta do preço ou no «só quero o valor» \(aí o valor vai primeiro\)/);
   assert.doesNotMatch(texto(QUALIFICAR, { ...COM_AGENDA, semPerguntaDeAlerta: true }), /pergunta de UM sinal/, 'a unidade sem pergunta de alerta não ouve isso');
   assert.match(texto(QUALIFICAR, SEM_AGENDA), /Exceções \(<valor_e_horario>\)/);
 });
