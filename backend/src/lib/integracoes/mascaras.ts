@@ -107,7 +107,7 @@ export function temCpfColado(texto: string): boolean {
  * `ins_…` (parcelamento), `inv_…` (nota), `tra_…`, `pix_…`, `ant_…`, `acc_…`, e o nossoNumero do boleto. O diagnóstico precisa deles
  * legíveis; só vale com o prefixo colado (`cpf_123…` não é id e continua mascarado). Fonte ÚNICA: `asaas-escrita.ts` importa daqui.
  */
-export const IDS_PROTEGIDOS: RegExp[] = [/\b(?:cus|pay|sub|ins|inv|tra|pix|ant|acc)_[A-Za-z0-9]+/g, /\bnossoNumero["':=\s]{1,4}\d{1,10}(?!\d)/g];
+export const IDS_PROTEGIDOS: RegExp[] = [/\b(?:cus|pay|sub|ins|inv|tra|pix|ant|acc)_[A-Za-z0-9_]+/g, /\bnossoNumero["':=\s]{1,4}\d{1,10}(?!\d)/g];
 
 /** CPF com os dígitos verificadores certos (11 dígitos, não todos iguais). */
 export function cpfValido(d: string): boolean {

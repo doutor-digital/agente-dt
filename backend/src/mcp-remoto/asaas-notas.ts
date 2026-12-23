@@ -13,7 +13,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { Auditar } from '../franquia-mcp/ferramentas.js';
 import { ErroDeEntrada, validarData } from '../franquia-mcp/travas.js';
-import { idCobrancaValido, idClienteValido } from './asaas-ids.js';
+import { idCobrancaValido, idClienteValido, idNotaValido } from './asaas-ids.js';
 import { mascararDoc } from './asaas-limites.js';
 import { paginar, resolverContasAsaas, type ContaAsaas, type ContextoAsaas } from './asaas.js';
 import { executar } from './ferramenta.js';
@@ -63,11 +63,10 @@ export interface NotaAsaas {
 
 const reais = (n: number) => Math.round(n * 100) / 100;
 const httpStatus = (e: unknown) => (e as { status?: number | null })?.status;
-export const ID_NOTA = /^inv_[A-Za-z0-9]{6,40}$/;
 
 export function idDaNota(v: unknown): string {
   const id = String(v ?? '').trim();
-  if (!ID_NOTA.test(id)) throw new ErroDeEntrada('notaId inválido (esperado algo como inv_000000000232; veja o id em asaas_notas)');
+  if (!idNotaValido(id)) throw new ErroDeEntrada('notaId inválido (esperado algo como inv_000000000232; veja o id em asaas_notas)');
   return id;
 }
 
