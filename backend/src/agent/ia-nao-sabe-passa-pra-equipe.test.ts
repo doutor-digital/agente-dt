@@ -179,6 +179,11 @@ test('remarcar/cancelar sem a consulta confirmada, pergunta «vocês atendem iss
   const t = textoDoSinal(falhou, sinal, false, DENTRO);
   assert.match(t, /passe a conversa para a equipe \(pausar_ia\), com o motivo/);
   assert.doesNotMatch(t, /já retorna/);
+  // com a tarefa aberta a equipe cuida do Pix: a IA também passa a conversa (achado do Codex) e não promete prazo
+  const comTarefa = textoDoSinal(falhou, sinal, true, DENTRO);
+  assert.match(comTarefa, /a equipe vai enviar o Pix do sinal por aqui, sem prometer prazo, e passe a conversa para a equipe \(pausar_ia\)/);
+  assert.doesNotMatch(comTarefa, /em instantes/);
+  assert.match(textoDoSinal(falhou, sinal, true, 'doutor-hernia-salto'), /a equipe envia o Pix do sinal por aqui em instantes/);
 });
 
 test('o prompt com agenda: «agenda pausada» NÃO manda pausar a IA e diz que a equipe responde sobre o horário (dentro); fora, o de antes', () => {

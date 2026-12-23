@@ -292,7 +292,7 @@ test('NUNCA a conta de outra clínica: unidade sem chave e sem dona com chave n�
   assert.equal(chamadasAoAsaas.length, 0, 'não tocou no Asaas de ninguém');
   assert.match(r, /NÃO consegui gerar o Pix do sinal agora/);
   // Marabá-resgate está na regra do «não prometer retorno»: «vai enviar … sem prometer prazo» (fora dela: «envia … em instantes»)
-  assert.match(r, /a equipe vai enviar o Pix do sinal por aqui, sem prometer prazo/);
+  assert.match(r, /a equipe vai enviar o Pix do sinal por aqui, sem prometer prazo, e passe a conversa para a equipe \(pausar_ia\)/);
   assert.doesNotMatch(r, /em instantes/);
   assert.equal(tarefas.length, 1);
   assert.match(tarefas[0]!.text, /ENVIAR O PIX DO SINAL · maraba-resgate/);

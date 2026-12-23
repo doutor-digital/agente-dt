@@ -93,11 +93,11 @@ const FRASES = {
   },
   'sinal-equipe-confirma': {
     antes: 'Diga em UMA frase que a equipe confirma o pagamento do sinal por aqui em instantes (sem prometer prazo exato).',
-    depois: 'Diga em UMA frase que a equipe vai confirmar o pagamento do sinal por aqui, sem prometer prazo.',
+    depois: 'Diga em UMA frase que a equipe vai confirmar o pagamento do sinal por aqui, sem prometer prazo, e passe a conversa para a equipe (pausar_ia).',
   },
   'sinal-equipe-envia': {
     antes: 'Diga em UMA frase que a equipe envia o Pix do sinal por aqui em instantes (sem prometer prazo exato).',
-    depois: 'Diga em UMA frase que a equipe vai enviar o Pix do sinal por aqui, sem prometer prazo.',
+    depois: 'Diga em UMA frase que a equipe vai enviar o Pix do sinal por aqui, sem prometer prazo, e passe a conversa para a equipe (pausar_ia).',
   },
   /** `<confirmacao>` com o sinal: o link do Pix não veio. */
   'sem-link-do-sinal': {
