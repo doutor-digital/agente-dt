@@ -31,7 +31,8 @@ test('follow-up: prompt enxuto — persona e regras, sem ações, captura, fonte
   for (const bloco of ['<acoes>', '<captura_dados>', '<fontes>', '<comportamentos_ativados>', '<respostas_prontas>', '<calendario>']) {
     assert.ok(!p.includes(bloco), `não carrega ${bloco}`);
   }
-  assert.ok(p.length < 8000, `prompt do follow-up ficou grande: ${p.length} caracteres`);
+  // teto 8000 → 8100: a regra «não sei → pede pra equipe responder e passa a conversa» (Suzanne, 22/12) é ~20 caracteres mais longa que a frase antiga; o prompt segue enxuto
+  assert.ok(p.length < 8100, `prompt do follow-up ficou grande: ${p.length} caracteres`);
 });
 
 const COM_PIX = {
