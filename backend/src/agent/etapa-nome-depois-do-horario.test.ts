@@ -36,8 +36,9 @@ const texto = (r: ReturnType<typeof calcularEtapa>, jeito?: JeitoDaConversa | nu
 
 test('acolher com <valor_e_horario> e agenda: o bloco e os exemplos NÃO pedem o nome (o nome vem depois do horário)', () => {
   const t = texto(ACOLHER, COM_AGENDA);
-  assert.match(t, /Etapa: acolher — Cumprimente\. Se ele ainda não disse o que sente, faça UMA pergunta sobre isso; se já contou a dor \(mesmo na 1ª mensagem\), siga o <valor_e_horario>: o valor da consulta e DOIS horários, consultando a agenda antes\. NÃO peça o nome agora: o nome completo vem depois que ele escolher o horário\./);
-  assert.doesNotMatch(t, /Não ofereça dia nem horário ainda/, 'a 1ª mensagem com dor e preço leva valor + 2 horários (o bloco da etapa não pode proibir)');
+  assert.match(t, /Etapa: acolher — Cumprimente\. Se ele ainda não disse o que sente \(o texto automático de um anúncio não conta\), faça UMA pergunta sobre isso e NÃO escreva dia nem hora; só se ele já contou a dor \(mesmo na 1ª mensagem\), siga o <valor_e_horario>: o valor da consulta e DOIS horários, que só podem vir de consultar_horarios \(chame antes de escrever qualquer dia ou hora\)\. NÃO peça o nome agora: o nome completo vem depois que ele escolher o horário\./);
+  // sem a dor dita (ex.: o texto automático do anúncio da Meta) nada de dia nem hora: a simulação `simular` reprovou «ofereceu 01:00 sem consultar_horarios» quando o bloco só liberava os horários
+  assert.match(t, /NÃO escreva dia nem hora/);
   assert.doesNotMatch(t, /assistente virtual/, 'o <primeiro_turno> proíbe se anunciar como virtual sem ser perguntada');
   assert.doesNotMatch(t, PEDE_O_NOME);
   assert.match(t, /<exemplos_desta_etapa>/, 'os exemplos continuam, só que sem o nome');

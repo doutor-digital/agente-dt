@@ -600,7 +600,7 @@ export function proximoPassoDoJeito(etapa: Etapa, jeito: JeitoDaConversa | null 
     const quando = jeito.semAgenda ? 'ele é pedido só na hora de marcar' : 'o nome completo vem depois que ele escolher o horário';
     // 1ª mensagem que já traz a dor («tenho hérnia lombar, quanto custa?»): o <valor_e_horario> manda valor + 2 horários na MESMA mensagem; o bloco da etapa não pode calar isso
     if (regime && !jeito.semAgenda) {
-      return `Cumprimente. Se ele ainda não disse o que sente, faça UMA pergunta sobre isso; se já contou a dor (mesmo na 1ª mensagem), siga o <valor_e_horario>: o valor da consulta e DOIS horários, consultando a agenda antes. NÃO peça o nome agora: ${quando}.`;
+      return `Cumprimente. Se ele ainda não disse o que sente (o texto automático de um anúncio não conta), faça UMA pergunta sobre isso e NÃO escreva dia nem hora; só se ele já contou a dor (mesmo na 1ª mensagem), siga o <valor_e_horario>: o valor da consulta e DOIS horários, que só podem vir de consultar_horarios (chame antes de escrever qualquer dia ou hora). NÃO peça o nome agora: ${quando}.`;
     }
     if (regime) {
       return `Cumprimente. Se ele ainda não disse o que sente, faça UMA pergunta sobre isso; se já contou a dor, siga o <valor_e_horario>: o valor da consulta, sem oferecer dia nem horário. NÃO peça o nome agora: ${quando}.`;
