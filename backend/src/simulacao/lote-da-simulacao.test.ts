@@ -4,7 +4,7 @@ process.env.KOMMO_ACCESS_TOKEN ??= 'token-de-teste-123';
 process.env.OPENAI_API_KEY ??= 'sk-teste-1234567890';
 process.env.DATABASE_URL ??= 'postgresql://x:y@127.0.0.1:1/z';
 process.env.SESSION_JWT_SECRET ??= 'segredo-de-teste-com-mais-de-32-caracteres-ok';
-for (const nome of ['LLM_TIMEOUT_MS', 'AGENT_NODE_TIMEOUT_MS', 'AGENT_FALLBACK_TIMEOUT_MS', 'AGENT_CADEIA_PRAZO_MS']) process.env[nome] = '7200000';
+for (const nome of ['LLM_TIMEOUT_MS', 'AGENT_NODE_TIMEOUT_MS', 'AGENT_FALLBACK_TIMEOUT_MS', 'AGENT_CADEIA_PRAZO_MS']) process.env[nome] = '36000000'; // 10 h: acima do mínimo de uma chamada com nova tentativa (~2 h 3 min)
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

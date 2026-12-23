@@ -1,6 +1,8 @@
 import { ChatOpenAI, type ChatOpenAICallOptions } from '@langchain/openai';
 import { emSimulacao, somarCustoDaSimulacao } from '../simulacao/contexto.js';
 import { ChatAnthropic } from '@langchain/anthropic';
+import { AsyncCaller } from '@langchain/core/utils/async_caller';
+import { stampRetryable } from '@langchain/core/errors';
 import { ChatGoogleGenerativeAI } from '@langchain/google-genai';
 import { Prisma } from '@prisma/client';
 import type { Unit } from '@prisma/client';
@@ -174,7 +176,7 @@ const OPENAI_TIMEOUT_MS = Number(process.env.OPENAI_TIMEOUT_MS) || 15000;
  * Google costumam demorar mais com prompt grande.
  */
 export const LLM_TIMEOUT_MS = Number(process.env.LLM_TIMEOUT_MS) || 30000;
-const OPENAI_MAX_RETRIES = Number.isFinite(Number(process.env.OPENAI_MAX_RETRIES))
+export const OPENAI_MAX_RETRIES = Number.isFinite(Number(process.env.OPENAI_MAX_RETRIES))
   ? Number(process.env.OPENAI_MAX_RETRIES)
   : 1;
 /** O prazo real de UMA chamada ao modelo de hoje: o prazo de cada tentativa vezes a primeira mais as novas tentativas (o cliente da Anthropic refaz sozinho). */
@@ -278,6 +280,27 @@ export function resolveModelName(unit: Unit | null, override?: string | null): s
   return unit?.openaiModel ?? env.OPENAI_MODEL;
 }
 
+/**
+ * Tratamento de falha de UMA tentativa do cliente em lote: igual ao do LangChain (4xx não repete, 429 sem aviso não repete…), mais uma regra — timeout ou pedido
+ * abortado NÃO repete. O pedido que estourou o prazo pode ainda estar rodando no lote (que cobra); mandar de novo cobraria o item duas vezes.
+ */
+const tratamentoPadraoDeFalha = (new AsyncCaller({}) as unknown as { onFailedAttempt?: (erro: unknown) => void }).onFailedAttempt;
+/**
+ * Pelo NOME, não por `instanceof`: o `@langchain/anthropic` resolve a SUA cópia do SDK (peer `zod` diferente), então o erro de timeout que o ChatAnthropic lança não é
+ * instância da classe que este módulo importa.
+ */
+const ERROS_QUE_NAO_REPETEM_EM_LOTE = new Set(['APIConnectionTimeoutError', 'APIUserAbortError']);
+// `APIConnectionError` (queda de conexão, sem status) fica de fora de propósito e REPETE em lote. Em lote ele só aparece quando a queda para o tempo real perde o
+// socket (`anthropic-lote.ts`, `tempoReal`): o item não foi entregue e, se a Anthropic chegou a cobrá-lo, foi no máximo uma vez a mais, no pior caso e raro. Barrar
+// trocaria isso por perder o item da bateria numa queda de rede passageira. O prazo do grafo já conta com essa nova tentativa (`prazoDeUmaChamadaEmLoteMs`). Se a
+// medição mostrar item cobrado em dobro, é só acrescentar o nome à lista acima.
+export function pararDepoisDeTimeoutEmLote(erro: unknown): void {
+  const nome = typeof erro === 'object' && erro !== null ? (erro as { name?: unknown }).name : undefined;
+  if (typeof nome === 'string' && ERROS_QUE_NAO_REPETEM_EM_LOTE.has(nome)) throw stampRetryable(erro, false);
+  // se uma versão nova do LangChain tirar o tratamento padrão, segue sem ele (repete como o `AsyncCaller` faria) em vez de trocar o erro real por um TypeError
+  tratamentoPadraoDeFalha?.(erro);
+}
+
 export function createChatModel(
   unit: Unit | null,
   overrides: ChatOpenAIOverrides = {},
@@ -291,9 +314,13 @@ export function createChatModel(
       apiKey: unit.anthropicApiKey,
       model: modelo,
       maxTokens: maxTokensComFolga(modelo, overrides.maxTokens ?? unit.openaiMaxTokens ?? 1024),
-      // Em lote NÃO se repete: o prazo do cliente (2 voltas de lote + 5 min) não conta a fila do tempo real (`tempoRealMax` por vez), então no pior caso a chamada
-      // passa dele; o SDK desistiria e o LangChain mandaria o MESMO pedido de novo, e o lote cobraria o item duas vezes. A fila já cai sozinha para o tempo real.
-      maxRetries: emLote ? 0 : OPENAI_MAX_RETRIES,
+      // Em lote NÃO se repete depois de TIMEOUT: o prazo do cliente (2 voltas de lote + 5 min) não conta a fila do tempo real (`tempoRealMax` por vez), então no pior
+      // caso a chamada passa dele; o SDK desistiria e o LangChain mandaria o MESMO pedido de novo, e o lote cobraria o item duas vezes (`onFailedAttempt` barra só esse
+      // caso). O resto segue com as repetições de sempre: item que o lote devolve com erro (529 sobrecarga, 500; `anthropic-lote.ts`, `errored`) NÃO é cobrado e
+      // volta como erro HTTP ao cliente, que refaz o pedido uma vez, como antes do lote (429 sem `retry-after` o LangChain não repete, nem fora do lote). (A fila só manda para o tempo real o que o lote não entregou: prazo estourado,
+      // cancelado, expirado — não o que veio com erro.)
+      maxRetries: OPENAI_MAX_RETRIES,
+      ...(emLote ? { onFailedAttempt: pararDepoisDeTimeoutEmLote } : {}),
       // Sem timeout aqui, o withTimeout do grafo corta a ESPERA mas a requisição
       // HTTP continua viva em segundo plano, segurando conexão e podendo cobrar.
       // Em lote o prazo é o do lote (minutos): com 30 s o SDK abortaria o pedido enquanto o lote ainda o processa (e cobra).

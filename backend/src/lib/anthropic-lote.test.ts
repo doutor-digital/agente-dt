@@ -19,6 +19,8 @@ const {
   lerPedidoEmLote,
   loteAtivoAgora,
   prazoDoClienteEmLoteMs,
+  prazoDeUmaChamadaEmLoteMs,
+  ESPERA_ENTRE_TENTATIVAS_EM_LOTE_MS,
   prazosCurtosParaLote,
   prefixoDoCache,
 } = await import('./anthropic-lote.js');
@@ -453,7 +455,26 @@ test('lote só liga dentro de simulação que pediu, ou em processo declarado de
 test('prazos do grafo curtos demais para esperar um lote são apontados pelo nome', () => {
   const minimo = prazoDoClienteEmLoteMs();
   assert.ok(minimo > 2 * 25 * 60_000, 'cobre o lote do primer E o do irmão');
-  assert.deepEqual(prazosCurtosParaLote({ A: minimo, B: 35_000, C: minimo + 1, D: 0, E: Number.NaN }), ['B', 'D', 'E']);
+  // sem nova tentativa, o mínimo é o de uma tentativa só
+  assert.deepEqual(prazosCurtosParaLote({ A: minimo, B: 35_000, C: minimo + 1, D: 0, E: Number.NaN }, 0), ['B', 'D', 'E']);
+});
+
+test('o mínimo do grafo conta as novas tentativas do cliente: (1 + tentativas) × o prazo de uma tentativa, mais a espera entre elas', () => {
+  const uma = prazoDoClienteEmLoteMs();
+  assert.equal(prazoDeUmaChamadaEmLoteMs(0), uma);
+  assert.equal(prazoDeUmaChamadaEmLoteMs(1), 2 * uma + ESPERA_ENTRE_TENTATIVAS_EM_LOTE_MS);
+  assert.equal(prazoDeUmaChamadaEmLoteMs(2), 3 * uma + 2 * ESPERA_ENTRE_TENTATIVAS_EM_LOTE_MS);
+  assert.equal(prazoDeUmaChamadaEmLoteMs(Number.NaN), uma, 'valor inválido não vira prazo menor que o de uma tentativa');
+  assert.equal(prazoDeUmaChamadaEmLoteMs(-3), uma);
+  // com 1 nova tentativa (o padrão de OPENAI_MAX_RETRIES), um prazo que só cobre UMA tentativa é curto: o grafo cairia no plano B e o item refeito seria cobrado à toa
+  assert.deepEqual(prazosCurtosParaLote({ SO_UMA_TENTATIVA: uma, UMA_TENTATIVA_E_UM_MS: uma + 1, SEM_A_ESPERA: 2 * uma, CERTO: 2 * uma + ESPERA_ENTRE_TENTATIVAS_EM_LOTE_MS }, 1), [
+    'SO_UMA_TENTATIVA',
+    'UMA_TENTATIVA_E_UM_MS',
+    'SEM_A_ESPERA',
+  ]);
+  // opções próprias valem: prazo do lote maior pede grafo maior
+  const opcoes = { ...lerOpcoesDoLote({}), prazoMs: 60 * 60_000 };
+  assert.ok(prazoDeUmaChamadaEmLoteMs(1, opcoes) > prazoDeUmaChamadaEmLoteMs(1));
 });
 
 test('lerOpcoesDoLote: padrões e variáveis (valor inválido volta ao padrão)', () => {
