@@ -32,14 +32,14 @@ const SO_O_NOME: JeitoDaConversa = { ...CONVERSA_PADRAO, nomeNaHoraDeMarcar: tru
 const PEDE_O_NOME = /(?<!NÃO )peça o nome|como posso te chamar|qual o seu nome|qual seu nome/i;
 const PEDE_IMPACTO = /o que atrapalha|atrapalha o seu dia|para dormir ou trabalhar|sono|trabalho/i;
 
-const texto = (r: ReturnType<typeof calcularEtapa>, jeito?: JeitoDaConversa | null) => textoDaEtapaNoPrompt(r, 'lead-1', { situacao: 'desconhecida' }, false, undefined, jeito);
+const texto = (r: ReturnType<typeof calcularEtapa>, jeito?: JeitoDaConversa | null) => textoDaEtapaNoPrompt(r, 'lead-1', { situacao: 'desconhecida' }, false, undefined, undefined, jeito);
 
 test('acolher com <valor_e_horario> e agenda: o bloco e os exemplos NÃO pedem o nome (o nome vem depois do horário)', () => {
   const t = texto(ACOLHER, COM_AGENDA);
   assert.match(t, /Etapa: acolher — Cumprimente e entenda o motivo do contato com UMA pergunta sobre o que ele sente\. NÃO peça o nome agora/);
   assert.doesNotMatch(t, PEDE_O_NOME);
   assert.match(t, /<exemplos_desta_etapa>/, 'os exemplos continuam, só que sem o nome');
-  for (const chave of ['a', 'b', 'c', 'd', 'e', 'f']) assert.doesNotMatch(exemplosDaEtapa('acolher', chave, null, false, COM_AGENDA), PEDE_O_NOME, chave);
+  for (const chave of ['a', 'b', 'c', 'd', 'e', 'f']) assert.doesNotMatch(exemplosDaEtapa('acolher', chave, null, false, undefined, COM_AGENDA), PEDE_O_NOME, chave);
 });
 
 test('acolher com a chave do nome (`nome-na-hora-de-marcar`): o mesmo — a etapa não pede o nome', () => {
@@ -83,7 +83,7 @@ test('qualificar SEM <valor_e_horario>: o texto e os exemplos de sempre (a pergu
 });
 
 test('o roteiro de conversa continua mandando no bloco da etapa (nada do jeito o atropela)', () => {
-  const comRoteiro = textoDaEtapaNoPrompt(ACOLHER, 'lead-1', { situacao: 'desconhecida' }, true, undefined, COM_AGENDA);
+  const comRoteiro = textoDaEtapaNoPrompt(ACOLHER, 'lead-1', { situacao: 'desconhecida' }, true, undefined, undefined, COM_AGENDA);
   assert.equal(comRoteiro, textoDaEtapaNoPrompt(ACOLHER, 'lead-1', { situacao: 'desconhecida' }, true));
   assert.match(comRoteiro, /Siga o <roteiro_de_conversa>/);
 });
