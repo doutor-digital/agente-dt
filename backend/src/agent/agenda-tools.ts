@@ -6,7 +6,7 @@ import { valorDaConsultaAoAgendar } from '../lib/valor-consulta-agendar.js';
 import { logger } from '../lib/logger.js';
 import type { TraceRecorder } from './trace-recorder.js';
 import type { KommoClient } from '../services/kommo.service.js';
-import { SpineService } from '../services/spine.service.js';
+import { SpineService, recusaCertaDaFranquia } from '../services/spine.service.js';
 import { travaDaUnidadeDeAtendimento } from '../lib/trava-unidade-atendimento.js';
 import { esquemaDaUnidade } from '../lib/kommo-schema.js';
 import { AgendaService, DURACAO_NA_FRANQUIA_MIN, toMinutes } from '../services/agenda.service.js';
@@ -1378,7 +1378,7 @@ export function orientacaoDePagamento(
     // sem sinal: com chave Pix fixa e os dois preços, a oferta do antecipado vem depois de marcar; sem isso, só marca e vale na clínica
     const precos = unit ? precosDaConsulta(unit) : null;
     const chave = unit?.pixKey?.trim();
-    return precos && chave ? orientacaoPixDepoisComChave(precos, chave, unit?.pixHolder?.trim()) : orientacaoPixDepoisSemSinal();
+    return precos && chave ? orientacaoPixDepoisComChave(precos, chave, unit?.pixHolder?.trim()) : orientacaoPixDepoisSemSinal(unit?.slug);
   }
   // Sofia 2.0: nesta unidade NUNCA a chave fixa nem "a equipe envia a chave": o Pix do sinal é o link de gerar_sinal_pix.
   if (sinal) {
@@ -1692,7 +1692,7 @@ export function buildAgendarConsulta({ unit, recorder, kommo, telefoneDaConversa
       };
       // Tarefa para a equipe no Kommo (uma por cartão, motivo e `chaveExtra` a cada 24 h). `false` = o aviso NÃO saiu: quem
       // responde ao paciente não pode prometer retorno da equipe. «Repetida» vale como saiu: já está na mão da equipe.
-      const avisarEquipe = async (motivo: 'cadastro_duplicado' | 'agenda_sem_conferir', detalhe: string, chaveExtra?: string): Promise<boolean> => {
+      const avisarEquipe = async (motivo: 'cadastro_duplicado' | 'agenda_sem_conferir' | 'agenda_recusada', detalhe: string, chaveExtra?: string): Promise<boolean> => {
         if (!kommo || !args.leadId) {
           // conversa do Chatwoot: o aviso vira etiqueta + nota lá (a chave extra, o horário, entra no texto)
           if (!kommo && avisoSemKommo) return avisoSemKommo(motivo, chaveExtra ? `${detalhe} (horário ${chaveExtra})` : detalhe).catch(() => false);
@@ -1846,7 +1846,7 @@ export function buildAgendarConsulta({ unit, recorder, kommo, telefoneDaConversa
             'a consulta NÃO foi marcada. NÃO diga que o horário foi ocupado por outra pessoa, NÃO ofereça outro horário e NÃO afirme que ele está marcado. ' +
             (equipeAvisada
               ? fraseDaUnidade(unit.slug, 'agendar-equipe-avisada')
-              : 'O aviso à equipe NÃO saiu: NÃO prometa retorno da equipe. Diga em UMA frase que não conseguiu confirmar o horário agora e que vai verificar; se o paciente insistir, encaminhe a um atendente humano.')
+              : fraseDaUnidade(unit.slug, 'agenda-sem-conferir-sem-aviso'))
           );
         }
         return (
@@ -1901,17 +1901,28 @@ export function buildAgendarConsulta({ unit, recorder, kommo, telefoneDaConversa
         });
         // Dentro da regra do «não prometer retorno» (as 9 da Suzanne e gêmeas): a 1ª recusa seguida manda consultar de novo e oferecer OUTRO horário, sem promessa e sem pausar;
         // só a 2ª passa a conversa, e então a equipe é avisada por tarefa (como no ramo «agenda sem conferir»). Fora dela, o texto de antes e nada de tarefa nova.
-        const segundaVez = semPromessaDeRetorno(fresca.slug) && registrarRecusaDaFranquia(fresca.slug, args.leadId);
-        const equipeAvisada = segundaVez
-          ? await avisarEquipe(
-              'agenda_sem_conferir',
-              `a clínica recusou a marcação DUAS VEZES seguidas (${r.error}; último horário pedido: ${args.data} ${args.hora}) e a IA passou a conversa para a equipe: marcar à mão ou oferecer outro horário`,
-              `${args.data}T${args.hora}`,
-            )
-          : true;
-        return `Não consegui marcar às ${args.hora} (${r.error}). ` + textoDaRecusaDaFranquia(fresca.slug, { segundaVez, equipeAvisada });
+        const naRegra = semPromessaDeRetorno(fresca.slug);
+        // recusa CERTA = a franquia não criou a consulta (4xx). Timeout, queda de rede, 5xx, 408 e 429 são INCERTOS: a consulta pode ter sido criada antes do erro (`recusaCertaDaFranquia`).
+        const incerta = naRegra && !recusaCertaDaFranquia(r.error);
+        // quem recusou: o cartão; sem cartão (CRM sem lead), a conversa (o telefone dela). Sem nenhum dos dois, não conta (a chave seria de todos os pacientes da unidade).
+        const quem = args.leadId ?? (fim8(foneInformado ?? foneLead) ? `tel:${fim8(foneInformado ?? foneLead)}` : null);
+        const segundaVez = naRegra && !incerta && registrarRecusaDaFranquia(fresca.slug, quem);
+        const equipeAvisada =
+          segundaVez || incerta
+            ? await avisarEquipe(
+                'agenda_recusada',
+                incerta
+                  ? `a clínica NÃO respondeu com clareza ao marcar (${r.error}): a consulta PODE ter sido criada. Último horário pedido: ${args.data} ${args.hora}. A IA não disse que marcou nem que estava ocupado e passou a conversa para a equipe`
+                  : `a clínica recusou a marcação DUAS VEZES seguidas (${r.error}). Último horário pedido: ${args.data} ${args.hora}. A IA passou a conversa para a equipe`,
+                `${args.data}T${args.hora}`,
+              )
+            : true;
+        return (
+          (incerta ? `Não consegui confirmar se a consulta das ${args.hora} foi marcada (${r.error}). ` : `Não consegui marcar às ${args.hora} (${r.error}). `) +
+          textoDaRecusaDaFranquia(fresca.slug, { segundaVez, incerta, equipeAvisada })
+        );
       }
-      esquecerRecusasDaFranquia(fresca.slug, args.leadId);
+      esquecerRecusasDaFranquia(fresca.slug, args.leadId ?? (fim8(foneInformado ?? foneLead) ? `tel:${fim8(foneInformado ?? foneLead)}` : null));
 
       let especialista: string | null = null;
       try {

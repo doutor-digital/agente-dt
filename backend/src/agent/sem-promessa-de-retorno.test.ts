@@ -44,7 +44,7 @@ test('cada frase tem as duas versões: fora do escopo sai a de ANTES (idêntica)
 
 test('o texto de ANTES está congelado: mexer nele muda o que Salto, Tatuí e as outras recebem (trocar o hash é decisão consciente)', () => {
   const hash = createHash('sha256').update(JSON.stringify(todasAsFrases().map((f) => [f.chave, f.antes]))).digest('hex');
-  assert.equal(hash, '4770aff034cf739ea398b5b5732cd800e5fbe63848e4bab233b67080a602a9af');
+  assert.equal(hash, '782bbfd0f2f2a13630f4a09899816f1e495495e1a5b8af7b179e76a77d4e97cd');
 });
 
 const PROMESSA = [
@@ -55,8 +55,11 @@ const PROMESSA = [
   /confirma(?:r)?\s+(?:\S+\s+){0,3}com a equipe/i,
   /\b(?:e|já)\s+retorna\b/i,
   /já te falo por aqui/i,
-  // «a equipe confirma/envia/retorna … em seguida / em instantes»: a promessa de prazo da equipe, escrita de outro jeito
-  /\bequipe\b[^.'`]{0,40}\b(?:confirma|confirmar|envia|enviar|te envia|retorna|retornar|responde|responder)\b[^.'`]{0,60}\bem\s+(?:instantes|seguida)\b/i,
+  // «já te confirmo» / «vai verificar» / «vou verificar»: a promessa de voltar com a resposta, dita de outro jeito (revisão do sênior no #884)
+  /já te confirmo/i,
+  /\bv(?:ai|ou)\s+verificar\b/i,
+  // «a equipe confirma/envia/manda/retorna … em seguida / em instantes»: a promessa de prazo da equipe, escrita de outro jeito
+  /\bequipe\b[^.'`]{0,40}\b(?:confirma|confirmar|envia|enviar|te envia|manda|mandar|te manda|retorna|retornar|responde|responder)\b[^.'`]{0,60}\bem\s+(?:instantes|seguida)\b/i,
 ];
 
 test('as frases NOVAS (dentro do escopo) não prometem retorno — só citam a promessa quando é para proibi-la', () => {
@@ -79,6 +82,7 @@ const EXCECOES: ReadonlyArray<{ arquivo: string; trecho: RegExp; motivo: string 
   { arquivo: 'agent/explicar-consulta.casos.ts', trecho: /Posso confirmar o horário com a clínica e te retorno\?/, motivo: 'caso de avaliação: a frase da IA que o detector deve reconhecer (entrada)' },
   { arquivo: 'agent/laco-do-modelo.ts', trecho: /diga que vai verificar e já retorna/, motivo: 'playground do painel (simulador, sem paciente): o erro da ferramenta volta ao modelo de teste, nunca ao paciente' },
   { arquivo: 'agent/confirmacao-so-com-crm.ts', trecho: /equipe (?:envia o Pix|confirma) em instantes/, motivo: 'texto da TAREFA para a equipe (descreve o que o paciente ouviu): vai ao Kommo, não ao modelo nem ao paciente' },
+  { arquivo: 'eval/banco.ts', trecho: /Prometer "vou verificar a agenda" sem chamar/, motivo: 'critério do avaliador: CONDENA a promessa («vou verificar a agenda» sem consultar a agenda)' },
   { arquivo: 'eval/mossoro.ts', trecho: /"vou confirmar com a equipe" aqui é venda perdida/, motivo: 'critério do avaliador: CONDENA a frase' },
   { arquivo: 'lib/automacoes.ts', trecho: /./, motivo: 'catálogo da tela de automações: texto para gente ler no painel, não vai ao modelo nem ao paciente' },
   { arquivo: 'lib/demo-hortolandia/pacientes.ts', trecho: /./, motivo: 'conversa fictícia da demonstração (dado de exemplo)' },
@@ -98,14 +102,14 @@ test('VARREDURA: nenhum texto do código-fonte (fora o catálogo e as exceções
   const achados: string[] = [];
   for (const arquivo of arquivosDeCodigo(SRC)) {
     const rel = path.relative(SRC, arquivo).split(path.sep).join('/');
-    fs.readFileSync(arquivo, 'utf8').split('\n').forEach((linha, i) => {
-      const t = linha.trim();
-      if (t.startsWith('//') || t.startsWith('*') || t.startsWith('/*')) return; // comentário
-      const codigo = linha.replace(/\s\/\/\s.*$/, ''); // comentário no fim da linha
+    // comentários saem; literais vizinhos de uma concatenação ('…em ' + 'seguida.') são juntados: a frase partida em duas linhas também é achada
+    const semComentario = fs.readFileSync(arquivo, 'utf8').split('\n').map((l) => (/^\s*(?:\/\/|\*|\/\*)/.test(l) ? '' : l.replace(/\s\/\/\s.*$/, ''))).join('\n');
+    const juntado = semComentario.replace(/(['"`])\s*\+\s*\n\s*\1/g, '');
+    juntado.split('\n').forEach((codigo) => {
       if (!PROMESSA.some((re) => re.test(codigo))) return;
       const idx = EXCECOES.findIndex((x) => x.arquivo === rel && x.trecho.test(codigo));
       if (idx >= 0) usadas.add(idx);
-      else achados.push(`${rel}:${i + 1}: ${t.slice(0, 140)}`);
+      else achados.push(`${rel}: ${codigo.trim().slice(0, 140)}`);
     });
   }
   assert.deepEqual(achados, [], `texto que promete retorno fora do catálogo (use fraseDaUnidade e ponha o antes/depois em sem-promessa-de-retorno.ts):\n${achados.join('\n')}`);

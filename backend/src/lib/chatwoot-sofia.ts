@@ -675,7 +675,7 @@ export function montarFerramentas(p: PedidoDasFerramentas): DynamicStructuredToo
       const ok = await passarParaEquipe(motivo.slice(0, LIMITE_DO_MOTIVO));
       return ok
         ? `${seco ? '[SECO] ' : ''}Conversa passada para a equipe. Diga ao paciente, em uma frase, que a equipe continua o atendimento por aqui.`
-        : 'NÃO consegui avisar a equipe agora. NÃO prometa retorno; diga que vai verificar.';
+        : fraseDaUnidade(unit.slug, 'pausar-falhou');
     },
   });
 

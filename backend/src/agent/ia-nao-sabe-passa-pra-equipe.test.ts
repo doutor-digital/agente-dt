@@ -19,6 +19,11 @@ import { AVISO_DA_FRANQUIA_NAO_CONFERIDA, avisoDaFranquiaNaoConferida, blocoDaFr
 import { textoDoSinal } from './sinal-pix-tool.js';
 import { passoDoComprovante } from './etapa-da-conversa.js';
 import { renderPerguntaDoPaciente } from './pergunta-do-paciente.js';
+import { exemplosDaEtapa } from './etapa-da-conversa.js';
+import { orientacaoPixDepoisSemSinal } from './pix-depois-de-marcar.js';
+import { PRESETS, passosDoPresetParaUnidade } from '../lib/follow-up-presets.js';
+import { fraseDaUnidade } from './sem-promessa-de-retorno.js';
+import { readFileSync } from 'node:fs';
 import type { KommoClient } from '../services/kommo.service.js';
 import type { TraceRecorder } from './trace-recorder.js';
 
@@ -99,12 +104,12 @@ test('oferta da campanha: dentro manda pedir pra equipe responder; fora, o texto
   assert.match(renderOfertaDaCampanha(oferta, agora), /diga que vai confirmar com a equipe\./);
 });
 
-test('guardrail: a reserva de lacuna e a de preço dizem «vou pedir pra equipe te responder» dentro; fora, as de antes', () => {
+test('guardrail: a reserva de lacuna dentro NÃO promete resposta da equipe (nada pausa no Kommo); fora, a de antes', () => {
   const lacuna = (slug: string) => aplicarGuardrail('Nosso endereço é [endereço da clínica].', unidade(slug), {}).text;
   const dentro = lacuna(DENTRO);
   assert.match(dentro, /^Esse dado eu prefiro não te passar sem ter certeza/);
-  assert.match(dentro, /Vou pedir pra equipe te responder/);
-  assert.doesNotMatch(dentro, /já te retorno|confirmar/i);
+  assert.match(dentro, /Em que mais posso te ajudar\?$/);
+  assert.doesNotMatch(dentro, /equipe|já te retorno|confirmar/i);
   for (const slug of FORA) assert.equal(lacuna(slug), 'Deixa eu confirmar esse dado com a equipe pra não te passar nada errado 🙏 Já te retorno por aqui, tá bem?', slug);
 });
 
@@ -178,23 +183,25 @@ test('o prompt com agenda: «agenda pausada» NÃO manda pausar a IA e diz que a
   const comAgenda = (slug: string): Unit => ({ ...unidade(slug), spineEnabled: true, spineToken: 'tok', spineAiPaused: false } as unknown as Unit);
   const dentro = composeSystemPrompt({ unit: comAgenda(DENTRO) });
   const trecho = dentro.slice(dentro.indexOf('QUANDO A TOOL RECUSAR'), dentro.indexOf('QUANDO NÃO HÁ HORÁRIO QUE SIRVA'));
-  assert.match(trecho, /a equipe\s+vai responder por aqui sobre o horário \(sem prometer prazo\)/);
-  assert.match(trecho, /NÃO passe a conversa para a equipe por causa disso/);
-  assert.doesNotMatch(trecho, /volta em instantes/);
+  assert.match(trecho, /por enquanto você não consegue ver\s+horários/);
+  assert.match(trecho, /NÃO passe a conversa por causa disso/);
+  assert.doesNotMatch(trecho.replace(/\(não cite a equipe[^)]*\)/, ''), /equipe|volta em instantes/);
   assert.match(dentro, /Vou pedir pra secretária ver o melhor encaixe pra você\. Pode/);
   const fora = composeSystemPrompt({ unit: comAgenda('doutor-hernia-salto') });
   assert.match(fora, /você volta em instantes com os horários\. NÃO ofereça nada nesse turno\./);
   assert.match(fora, /ver o melhor encaixe pra você e já te retorno\. Pode/);
 });
 
-test('leitura que FALHOU (Kommo e CRM): dentro da regra o fim é «pedir pra equipe responder»; fora, «diga que vai confirmar», palavra por palavra', () => {
+test('leitura que FALHOU (Kommo e CRM): dentro da regra NÃO manda pausar sem condição (só se ele perguntar de consulta/horário); fora, «diga que vai confirmar», palavra por palavra', () => {
   const todas = ['agenda', 'memoria', 'etapa', 'paciente_na_franquia'];
   const antes = textoDoAvisoDeLeitura(todas);
   assert.match(antes, /diga que vai confirmar\./);
   for (const slug of FORA) assert.equal(textoDoAvisoDeLeitura(todas, slug), antes, slug);
   const dentro = textoDoAvisoDeLeitura(todas, DENTRO);
   assert.doesNotMatch(dentro, /vai confirmar/);
-  assert.equal(dentro.match(/vai pedir pra equipe responder e passe a conversa para a equipe \(pausar_ia\); sem prometer retorno nem prazo\./g)?.length, 3, 'as 3 linhas que falam de consulta');
+  const CONDICIONAL = /se ele perguntar da consulta, do horário ou do tratamento, diga que vai pedir pra equipe responder e passe a conversa para a equipe \(pausar_ia\), sem prometer retorno nem prazo; se não perguntou, siga o atendimento sem tocar nesse assunto e sem chamar pausar_ia\./g;
+  assert.equal(dentro.match(CONDICIONAL)?.length, 3, 'as 3 linhas que falam de consulta, todas CONDICIONAIS ao paciente ter perguntado');
+  assert.doesNotMatch(dentro, /(?<!se ele perguntar[^;]*)\(pausar_ia\); sem prometer/, 'nenhuma ordem de pausar sem a condição');
   assert.ok(dentro.includes('releia a conversa'), 'a linha da memória segue igual');
 
   const falhou = { tipo: 'falhou', porque: 'erro' } as never;
@@ -203,6 +210,54 @@ test('leitura que FALHOU (Kommo e CRM): dentro da regra o fim é «pedir pra equ
   const crm = blocoDaFranquia(falhou, DENTRO);
   assert.equal(crm, avisoDaFranquiaNaoConferida(DENTRO));
   assert.doesNotMatch(crm, /diga que vai confirmar/);
-  assert.match(crm, /diga que vai pedir pra equipe responder e passe a conversa para a equipe \(pausar_ia\)/);
+  assert.match(crm, /se ele perguntar da consulta, do horário ou do tratamento, diga que vai pedir pra equipe responder e passe a conversa para a equipe \(pausar_ia\)/);
+  assert.match(crm, /se não perguntou, siga o atendimento sem tocar nesse assunto e sem chamar pausar_ia/, 'falha técnica (timeout, índice desatualizado) não pausa a conversa');
   assert.match(crm, /O que ele disser vale como informação dele/, 'o resto do aviso segue');
+});
+
+test('as frases que a revisão do sênior achou (#884): exemplo da etapa «pagar», «posso pagar antes?», confirmar presença, o fim da escada de follow-up', () => {
+  // exemplo da etapa «pagar» (etapa-da-conversa.ts): «já te confirmo» sai dentro da regra; fora, o de sempre
+  const exemplo = (slug?: string) => exemplosDaEtapa('pagar', 'k', null, false, slug);
+  assert.match(exemplo('doutor-hernia-salto'), /Vou conferir o comprovante e já te confirmo por aqui/);
+  assert.match(exemplo(), /Vou conferir o comprovante e já te confirmo por aqui/);
+  assert.doesNotMatch(exemplo(DENTRO), /já te confirmo|Vou conferir/);
+  assert.match(exemplo(DENTRO), /Obrigada! Recebi o seu comprovante\./);
+
+  // «posso pagar antes?» sem a forma perguntada (pix-depois-de-marcar.ts e o <confirmacao> do composer)
+  assert.match(orientacaoPixDepoisSemSinal('doutor-hernia-tatui'), /diga que vai verificar com a equipe, chame resumir_lead_para_sdr dizendo que ele quer pagar antes pelo Pix \(para a promessa ficar registrada\)/);
+  assert.match(orientacaoPixDepoisSemSinal(), /diga que vai verificar com a equipe, chame resumir_lead_para_sdr/);
+  const pix = orientacaoPixDepoisSemSinal(DENTRO);
+  assert.match(pix, /diga que vai pedir pra equipe responder \(sem prometer retorno nem prazo\), chame resumir_lead_para_sdr dizendo que ele quer pagar antes pelo Pix/);
+  assert.doesNotMatch(pix, /vai verificar/);
+  const composer = readFileSync(new URL('./prompt-composer.ts', import.meta.url), 'utf8');
+  assert.match(composer, /\$\{fraseDaUnidade\(unit\.slug, 'pagar-antes-sem-oferta'\)\}/, 'o <confirmacao> lê a frase da unidade');
+
+  // confirmar_presenca sem a consulta confirmada: falha técnica não pausa (só se ele perguntar do dia/horário)
+  const presenca = fraseDaUnidade(DENTRO, 'presenca-nao-confirmada');
+  assert.match(presenca, /NÃO use pausar_ia por causa disso/);
+  assert.doesNotMatch(presenca, /em seguida|confirma em/);
+  assert.equal(fraseDaUnidade('doutor-hernia-salto', 'presenca-nao-confirmada'), 'Agradeça e diga que a equipe confirma em seguida.');
+
+  // a escada de follow-up: o modelo é COPIADO para o banco quando a unidade aplica; dentro da regra a cópia nova sai sem «a equipe manda a chave em seguida»
+  const preset = PRESETS.find((p) => p.steps.some((d) => d.intencao.includes('a equipe manda a chave em seguida')));
+  assert.ok(preset, 'o modelo do Pix antecipado ainda tem a frase de antes (é o que sai para as unidades de fora)');
+  assert.equal(passosDoPresetParaUnidade(preset.steps, 'doutor-hernia-salto'), preset.steps, 'fora da regra: a MESMA lista, sem copiar');
+  assert.equal(passosDoPresetParaUnidade(preset.steps, undefined), preset.steps);
+  assert.match(preset.steps[0]!.intencao, /Oficiais, NÃO escreva colchete nem lacuna: diga que a equipe manda a chave em seguida\. Diga que depois desse prazo vale o valor na clínica no dia/);
+  const dentroPasso = passosDoPresetParaUnidade(preset.steps, DENTRO);
+  assert.notEqual(dentroPasso, preset.steps);
+  const textoDentro = JSON.stringify(dentroPasso);
+  assert.doesNotMatch(textoDentro, /diga que a equipe manda a chave em seguida/);
+  assert.match(textoDentro, /não diga que a equipe manda a chave nem prometa retorno ou prazo; deixe a chave desta mensagem de fora\. Diga que depois desse prazo/);
+  assert.match(JSON.stringify(preset.steps), /a equipe manda a chave em seguida/, 'o modelo original NÃO foi mudado (nem o que a tela mostra fora da regra)');
+  const controller = readFileSync(new URL('../controllers/follow-up.controller.ts', import.meta.url), 'utf8');
+  assert.equal((controller.match(/passosDoPresetParaUnidade\(/g) ?? []).length, 3, 'a tela (2x) e a criação da regra (1x) passam pela unidade');
+
+  // CRM: a pausar_ia que falhou não manda dizer «vai verificar»
+  assert.match(fraseDaUnidade('doutor-hernia-salto', 'pausar-falhou'), /diga que vai verificar\./);
+  assert.doesNotMatch(fraseDaUnidade(DENTRO, 'pausar-falhou'), /vai verificar|vai responder\.|retorno;/);
+  assert.match(readFileSync(new URL('../lib/chatwoot-sofia.ts', import.meta.url), 'utf8'), /fraseDaUnidade\(unit\.slug, 'pausar-falhou'\)/);
+  // «horário ocupado que talvez seja do paciente» sem o aviso à equipe: não promete «vai verificar»
+  assert.doesNotMatch(fraseDaUnidade(DENTRO, 'agenda-sem-conferir-sem-aviso'), /vai verificar|atendente humano/);
+  assert.match(fraseDaUnidade(DENTRO, 'agenda-sem-conferir-sem-aviso'), /passe a conversa para a equipe \(pausar_ia\)/);
 });

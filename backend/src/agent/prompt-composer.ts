@@ -1108,7 +1108,7 @@ function renderAgenda(unit: Unit): string {
     ? `- ${REGRA_SEM_ANTECIPADO}\n  NUNCA escreva "à vista". Não arredonde.`
     : modo === 'sem-oferta'
       ? `- A forma de pagamento NÃO foi perguntada: vale pagar na clínica, no dia. NÃO escreva "a vaga é garantida com o PIX", NÃO envie chave Pix e NÃO fale de valor antecipado nesta mensagem.
-  Se ELE perguntar se dá para pagar antes: diga que vai verificar com a equipe e chame resumir_lead_para_sdr (a promessa fica registrada); NUNCA prometa a chave sem registrar. NUNCA escreva "à vista". Não arredonde nem ofereça desconto.`
+  Se ELE perguntar se dá para pagar antes: ${fraseDaUnidade(unit.slug, 'pagar-antes-sem-oferta')}; NUNCA prometa a chave sem registrar. NUNCA escreva "à vista". Não arredonde nem ofereça desconto.`
       : modo === 'chave'
         ? `- A forma de pagamento NÃO foi perguntada antes de marcar. O valor menor é o ANTECIPADO (pago antes, pelo Pix, com a chave); o maior é o valor no dia. A oferta do antecipado sai UMA vez, DEPOIS de marcar, como a ferramenta agendar_consulta mandar; escolheu o dia: valor no dia, sem chave.\n  NUNCA escreva "à vista" nem "a vaga é garantida com o PIX". Não arredonde nem ofereça desconto além desse.`
         : sinalDaConfirmacao

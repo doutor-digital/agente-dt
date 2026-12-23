@@ -2,7 +2,7 @@ import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
 import { logger } from '../lib/logger.js';
-import { PRESETS, MOTIVOS_INTOCAVEIS } from '../lib/follow-up-presets.js';
+import { PRESETS, MOTIVOS_INTOCAVEIS, passosDoPresetParaUnidade } from '../lib/follow-up-presets.js';
 
 async function carregarUnidade(req: Request) {
   const unitId = String(req.params.id ?? '');
@@ -52,8 +52,8 @@ export async function listFollowUpRulesHandler(req: Request, res: Response): Pro
       lossReasonName: p.lossReasonName,
       enabled: salva?.enabled ?? false,
       notes: salva?.notes ?? p.notes,
-      steps: (salva?.steps as unknown) ?? p.steps,
-      editada: salva ? JSON.stringify(salva.steps) !== JSON.stringify(p.steps) : false,
+      steps: (salva?.steps as unknown) ?? passosDoPresetParaUnidade(p.steps, unit.slug),
+      editada: salva ? JSON.stringify(salva.steps) !== JSON.stringify(passosDoPresetParaUnidade(p.steps, unit.slug)) : false,
     };
   });
 
@@ -141,7 +141,7 @@ export async function upsertFollowUpRuleHandler(req: Request, res: Response): Pr
           lossReasonName: lossReasonName ?? base?.lossReasonName ?? null,
           enabled: enabled ?? false,
           notes: notes ?? base?.notes ?? null,
-          steps: (escada ?? base?.steps ?? []) as object,
+          steps: (escada ?? (base ? passosDoPresetParaUnidade(base.steps, unit.slug) : []) ?? []) as object,
         },
       });
 

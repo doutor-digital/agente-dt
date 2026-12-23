@@ -56,26 +56,31 @@ const FRASES = {
     antes: 'você e já te retorno. Pode',
     depois: 'você. Pode',
   },
-  /** Agenda pausada pela recepção: NÃO pausa a IA por isso (ninguém tira a pausa depois); a equipe responde sobre o horário e o resto do fluxo segue. */
+  /**
+   * Agenda pausada pela recepção e agenda que não pôde ser lida (UM caminho só, para os dois canais): NÃO cita a equipe, NÃO promete retorno e NÃO pausa a IA. Citar a equipe dispara a
+   * trava da promessa do CRM (`criarTravaDaPromessa`, ligada por padrão), que manda `pausar_ia`; pausar por falha técnica da agenda pausaria a conversa de todos que pedissem horário,
+   * e ninguém tira a pausa depois. O resto do atendimento (dúvidas, valor) segue; o paciente pede o horário de novo mais tarde.
+   */
   'agenda-pausada-prompt': {
     antes: '- Se a agenda estiver pausada: diga que houve um imprevisto na agenda e que\n  você volta em instantes com os horários. NÃO ofereça nada nesse turno.',
     depois:
-      '- Se a agenda estiver pausada: diga que houve um imprevisto na agenda e que a equipe\n  vai responder por aqui sobre o horário (sem prometer prazo). NÃO ofereça nada nesse turno\n  e NÃO passe a conversa para a equipe por causa disso (é a exceção à regra de passar a conversa: a equipe já sabe da agenda).',
+      '- Se a agenda estiver pausada: diga que houve um imprevisto na agenda e que por enquanto você não consegue ver\n  horários (não cite a equipe, não prometa retorno, dia, hora nem prazo). NÃO ofereça nada nesse turno\n  e NÃO passe a conversa por causa disso; siga com as outras dúvidas dele.',
   },
   'agenda-pausada-ferramenta': {
     antes: 'na agenda e que você retorna em instantes com os horários — sem prometer dia nem hora.',
     depois:
-      'na agenda e que a equipe vai responder por aqui sobre o horário — sem prometer dia, hora nem prazo. NÃO use pausar_ia por causa da agenda pausada: o resto do atendimento segue como de costume.',
+      'na agenda e que por enquanto você não consegue ver horários — sem citar a equipe e sem prometer retorno, dia, hora nem prazo. NÃO use pausar_ia por causa disso; siga com as outras dúvidas dele (valor, tratamento) e, se ele voltar a pedir horário depois, consulte de novo.',
   },
-  /** `consultar_horarios` não conseguiu LER a agenda (erro da franquia): a equipe responde sobre o horário; não passa a conversa. */
   'agenda-sem-leitura': {
     antes: 'NÃO ofereça horários; diga que a equipe confirma em seguida.',
-    depois: 'NÃO ofereça horários; diga que a equipe vai responder por aqui sobre o horário, sem prometer retorno nem prazo.',
+    depois:
+      'NÃO ofereça horários; diga que não conseguiu ver a agenda agora e que ele pode pedir o horário de novo daqui a pouco — sem citar a equipe e sem prometer retorno nem prazo. NÃO use pausar_ia por causa disso.',
   },
-  /** `confirmar_presenca` sem a consulta confirmada na clínica. */
+  /** `confirmar_presenca` sem a consulta confirmada na clínica: falha técnica não passa a conversa; só se ele perguntar do dia ou do horário. */
   'presenca-nao-confirmada': {
     antes: 'Agradeça e diga que a equipe confirma em seguida.',
-    depois: 'Agradeça e diga que vai pedir pra equipe responder por aqui, e passe a conversa para a equipe (pausar_ia); sem prometer retorno nem prazo.',
+    depois:
+      'Agradeça, sem afirmar nada sobre a consulta e sem prometer retorno nem prazo. NÃO use pausar_ia por causa disso; só se ele perguntar do dia ou do horário, diga que vai pedir pra equipe responder e passe a conversa para a equipe.',
   },
   'dado-faltando-na-instrucao': {
     antes: 'diga que a equipe te envia em seguida.',
@@ -84,7 +89,7 @@ const FRASES = {
   /** `agendar_consulta` com a agenda pausada pela recepção: igual ao `consultar_horarios` (não pausa a IA). */
   'agendar-agenda-pausada': {
     antes: 'houve uma intercorrência na agenda e que a equipe confirma o horário em seguida. ',
-    depois: 'houve uma intercorrência na agenda e que a equipe vai responder por aqui sobre o horário, sem prometer prazo. NÃO use pausar_ia por causa disso. ',
+    depois: 'houve uma intercorrência na agenda e que por enquanto você não consegue marcar, sem citar a equipe e sem prometer retorno, dia, hora nem prazo. NÃO use pausar_ia por causa disso. ',
   },
   'sinal-equipe-confirma': {
     antes: 'Diga em UMA frase que a equipe confirma o pagamento do sinal por aqui em instantes (sem prometer prazo exato).',
@@ -99,10 +104,46 @@ const FRASES = {
     antes: 'Sem o link, diga que a equipe envia o Pix em instantes.',
     depois: 'Sem o link, diga que a equipe vai enviar o Pix por aqui, sem prometer prazo.',
   },
-  /** Leitura que FALHOU (agenda, etapa, cadastro na franquia): o fim da ordem «não afirme nem negue; diga que vai confirmar.» (avisos-de-leitura.ts e o aviso do CRM). */
+  /**
+   * Leitura que FALHOU (agenda, etapa, cadastro na franquia): o fim da ordem «não afirme nem negue; diga que vai confirmar.» (avisos-de-leitura.ts e o aviso do CRM). Falha TÉCNICA
+   * (timeout da franquia, índice de telefones desatualizado depois de reiniciar) NÃO manda pausar: só passa a conversa se o paciente perguntou de consulta ou de horário.
+   */
   'leitura-falhou': {
     antes: 'diga que vai confirmar.',
-    depois: 'diga que vai pedir pra equipe responder e passe a conversa para a equipe (pausar_ia); sem prometer retorno nem prazo.',
+    depois:
+      'se ele perguntar da consulta, do horário ou do tratamento, diga que vai pedir pra equipe responder e passe a conversa para a equipe (pausar_ia), sem prometer retorno nem prazo; se não perguntou, siga o atendimento sem tocar nesse assunto e sem chamar pausar_ia.',
+  },
+  /** «Posso pagar antes?» quando a forma de pagamento não foi perguntada (`<confirmacao>` e `pix-depois-de-marcar`): o pedido fica registrado e a IA não promete retorno. */
+  'pagar-antes-sem-oferta': {
+    antes: 'diga que vai verificar com a equipe e chame resumir_lead_para_sdr (a promessa fica registrada)',
+    depois: 'diga que vai pedir pra equipe responder (sem prometer retorno nem prazo) e chame resumir_lead_para_sdr (o pedido fica registrado)',
+  },
+  'pagar-antes-pix-depois': {
+    antes: 'diga que vai verificar com a equipe, chame resumir_lead_para_sdr dizendo que ele quer pagar antes pelo Pix ',
+    depois: 'diga que vai pedir pra equipe responder (sem prometer retorno nem prazo), chame resumir_lead_para_sdr dizendo que ele quer pagar antes pelo Pix ',
+  },
+  /** `agendar_consulta`, horário ocupado que talvez seja do próprio paciente, e o aviso à equipe não saiu. */
+  'agenda-sem-conferir-sem-aviso': {
+    antes:
+      'O aviso à equipe NÃO saiu: NÃO prometa retorno da equipe. Diga em UMA frase que não conseguiu confirmar o horário agora e que vai verificar; se o paciente insistir, encaminhe a um atendente humano.',
+    depois:
+      'O aviso à equipe NÃO saiu: NÃO prometa retorno da equipe. Diga em UMA frase que não conseguiu confirmar o horário agora, sem prometer retorno nem prazo; se o paciente insistir, passe a conversa para a equipe (pausar_ia).',
+  },
+  /** CRM: a ferramenta `pausar_ia` falhou (não conseguiu avisar a equipe). */
+  'pausar-falhou': {
+    antes: 'NÃO consegui avisar a equipe agora. NÃO prometa retorno; diga que vai verificar.',
+    depois:
+      'NÃO consegui avisar a equipe agora. NÃO prometa retorno nem prazo e NÃO diga que a equipe vai responder; diga só que não conseguiu resolver isso agora e que ele pode escrever de novo daqui a pouco.',
+  },
+  /** Modelo de follow-up (`follow-up-presets.ts`, copiado para o banco quando a unidade aplica): a chave Pix não está nas fontes. O follow-up não tem ferramenta: só «não prometa». */
+  'preset-chave-faltando': {
+    antes: 'diga que a equipe manda a chave em seguida.',
+    depois: 'não diga que a equipe manda a chave nem prometa retorno ou prazo; deixe a chave desta mensagem de fora.',
+  },
+  /** Exemplo da etapa «pagar» (sem comprovante ainda) mostrado ao modelo. */
+  'exemplo-do-comprovante': {
+    antes: 'Obrigada! Vou conferir o comprovante e já te confirmo por aqui. 😊',
+    depois: 'Obrigada! Recebi o seu comprovante. 😊',
   },
   'agendar-equipe-avisada': {
     antes: 'Diga em UMA frase que vai confirmar com a equipe e responde ao paciente por aqui (sem prometer prazo).',
@@ -162,17 +203,17 @@ const FRASES = {
   /** O que o paciente lê quando o guardrail corta a resposta por lacuna («[chave]», marcador do roteiro). */
   'fallback-lacuna': {
     antes: 'Deixa eu confirmar esse dado com a equipe pra não te passar nada errado 🙏 Já te retorno por aqui, tá bem?',
-    depois: 'Esse dado eu prefiro não te passar sem ter certeza, pra não errar 🙏 Vou pedir pra equipe te responder isso por aqui, tá bem?',
+    depois: 'Esse dado eu prefiro não te passar sem ter certeza, pra não errar 🙏 Em que mais posso te ajudar?',
   },
   /** O que o paciente lê quando o guardrail repetiria a mesma resposta (laço). */
   'fallback-loop': {
     antes: 'Deixa eu confirmar essa informação com a equipe pra não te passar nada errado 🙏 Já te retorno por aqui, tá bem?',
-    depois: 'Essa informação eu prefiro não te passar sem ter certeza, pra não errar 🙏 Vou pedir pra equipe te responder isso por aqui, tá bem?',
+    depois: 'Essa informação eu prefiro não te passar sem ter certeza, pra não errar 🙏 Em que mais posso te ajudar?',
   },
   /** O que o paciente lê quando o guardrail troca a resposta por valor fora do catálogo (Kommo). */
   'fallback-preco': {
     antes: 'Sobre o valor, deixa eu confirmar direito pra não te passar informação errada 🙏 Já te falo por aqui, tá bem?',
-    depois: 'Sobre o valor, prefiro não te passar sem ter certeza, pra não errar 🙏 Vou pedir pra equipe te responder isso por aqui, tá bem?',
+    depois: 'Sobre o valor, prefiro não te passar sem ter certeza, pra não errar 🙏 Em que mais posso te ajudar?',
   },
   /** O mesmo, no CRM (a mensagem é segurada antes de sair). */
   'aviso-de-preco-segurado': {
@@ -200,16 +241,26 @@ export function fraseDePrecoSegurado(): readonly string[] {
 }
 
 /**
- * `agendar_consulta` recusado pela franquia (horário ocupado, quase sempre). Dentro da regra: 1ª recusa = consulta de novo e oferece outro horário (sem promessa, sem pausar);
- * 2ª recusa seguida = passa a conversa (e a equipe é avisada por tarefa, como no ramo «agenda sem conferir»). Fora da regra: o texto de antes.
+ * `agendar_consulta` recusado pela franquia. Dentro da regra: recusa CERTA (4xx: horário ocupado…) = 1ª vez consulta de novo e oferece outro horário (sem promessa, sem pausar); 2ª seguida =
+ * passa a conversa e a equipe é avisada por tarefa PRÓPRIA (`agenda_recusada`). Recusa INCERTA (timeout, rede, 5xx, 408/429: a consulta pode ter sido criada) não diz «ocupado», não oferece outro
+ * horário, não conta como recusa e passa a conversa com a mesma tarefa. Fora da regra: o texto de antes.
  */
-export function textoDaRecusaDaFranquia(slug: string | null | undefined, opcoes: { segundaVez: boolean; equipeAvisada: boolean }): string {
+export function textoDaRecusaDaFranquia(slug: string | null | undefined, opcoes: { segundaVez: boolean; incerta?: boolean; equipeAvisada: boolean }): string {
   if (!semPromessaDeRetorno(slug)) {
     return (
       'PARE AQUI: não chame agendar_consulta de novo neste turno e não tente ' +
       'outro horário agora. Responda ao paciente pedindo desculpas em UMA ' +
       'frase, sem termo técnico, diga que vai confirmar a melhor opção e ' +
       'que retorna em instantes. No próximo turno você consulta de novo.'
+    );
+  }
+  if (opcoes.incerta) {
+    // timeout, queda de rede, 5xx, 408/429: a clínica pode ter criado a consulta antes do erro — não é «ocupado» e não oferece outro horário
+    return (
+      'PARE AQUI: a clínica não respondeu com clareza, então a consulta PODE ter sido criada. NÃO diga que marcou, NÃO diga que o horário foi ocupado, NÃO ofereça outro horário e NÃO chame agendar_consulta de novo. ' +
+      (opcoes.equipeAvisada
+        ? 'Responda pedindo desculpas em UMA frase, sem termo técnico, que não conseguiu confirmar a marcação agora e que vai pedir pra equipe conferir e responder por aqui, e passe a conversa para a equipe (pausar_ia); sem prometer retorno nem prazo.'
+        : 'O aviso à equipe NÃO saiu: NÃO prometa retorno da equipe. Responda pedindo desculpas em UMA frase, sem termo técnico, que não conseguiu confirmar a marcação agora; se o paciente insistir, passe a conversa para a equipe (pausar_ia).')
     );
   }
   if (!opcoes.segundaVez) {
