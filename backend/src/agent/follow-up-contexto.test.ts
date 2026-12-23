@@ -3,7 +3,8 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { contextoDoFollowUp, correcaoDoDeslize, deslizeDoFollowUp, ofertaVigente, regrasDoContexto } from './follow-up.js';
+import { readFileSync } from 'node:fs';
+import { contextoDoDegrau, contextoDoFollowUp, correcaoDoDeslize, deslizeDoFollowUp, montarInstrucaoDoFollowUp, ofertaVigente, regrasDoContexto } from './follow-up.js';
 import { agoraLocalISO } from './consulta-que-passou.js';
 
 const FUSO = 'America/Sao_Paulo';
@@ -134,4 +135,143 @@ test('áudio pendente exige a FALHA de ouvir/abrir; «arquivo recebido» + pedid
   assert.equal(pendente('Recebi seu arquivo! Pode me escrever seu nome completo?'), false);
   assert.equal(pendente('Recebi o seu áudio, obrigada! Pode repetir sua cidade por escrito?'), false);
   assert.equal(pendente('Seu exame digital chegou, o arquivo está anexo. Pode digitar seu nome?'), false);
+});
+
+// ---- acerto do #862 (sênior, 22/12): a escada de pagamento e a mídia não lida ----
+
+/** A conversa da marcação (reprodução do sênior): 5 min depois de marcar, o degrau 1 da escada de pagamento. */
+const MARCOU = new Date('2026-12-21T14:05:00Z'); // seg 11:05 BRT
+const minAtras = (min: number): Date => new Date(MARCOU.getTime() - min * 60000);
+const FALAS_DA_MARCACAO = [
+  { texto: 'Entendi, dor na lombar pra andar é bem difícil. A consulta é R$ 350 no dia ou R$ 250 no Pix. Tenho terça, 22/12, às 10h ou às 15h. Qual fica melhor?', em: minAtras(20) },
+  { texto: 'Perfeito! Me passa seu nome completo pra eu deixar marcado?', em: minAtras(15) },
+  { texto: 'Pronto, Maria! Sua consulta ficou marcada para terça, 22/12, às 10h. Você prefere pagar no Pix antecipado ou na clínica?', em: minAtras(8) },
+  { texto: 'Combinado, Pix antecipado então!', em: minAtras(6) },
+];
+const CONVERSA_DA_MARCACAO = [
+  'PACIENTE: tenho hernia na lombar e doi pra andar, quanto custa?',
+  `VOCÊ: ${FALAS_DA_MARCACAO[0].texto}`,
+  'PACIENTE: 10h',
+  `VOCÊ: ${FALAS_DA_MARCACAO[1].texto}`,
+  'PACIENTE: Maria Souza',
+  `VOCÊ: ${FALAS_DA_MARCACAO[2].texto}`,
+  'PACIENTE: pix',
+  `VOCÊ: ${FALAS_DA_MARCACAO[3].texto}`,
+].join('\n');
+
+test('(acerto #862) a conversa da marcação SEM a escada ainda lê «já ofereceu» (a base não mudou)', () => {
+  const c = contextoDoFollowUp(CONVERSA_DA_MARCACAO, MARCOU, FUSO, FALAS_DA_MARCACAO);
+  assert.equal(c.jaOfereceuHorarios, true);
+  assert.match(regrasDoContexto(c), /JÁ ofereceu horários/);
+});
+
+test('(acerto #862) escada de pagamento: quem acabou de marcar NÃO recebe «pergunte se algum daqueles horários fica bom» e «manhã ou tarde?» não é mais deslize de turno', () => {
+  const c = contextoDoFollowUp(CONVERSA_DA_MARCACAO, MARCOU, FUSO, FALAS_DA_MARCACAO, { consultaMarcada: true });
+  const regras = regrasDoContexto(c);
+  assert.equal(c.jaOfereceuHorarios, false);
+  assert.doesNotMatch(regras, /JÁ ofereceu horários/);
+  assert.doesNotMatch(regras, /algum daqueles horários/);
+  assert.match(regras, /consulta deste paciente JÁ está marcada/);
+  // lembrete do Pix passa; perguntar o turno a quem já marcou é deslize, e a correção NÃO manda «ver se algum horário fica bom»
+  assert.equal(deslizeDoFollowUp('Oi, Maria! Passando pra lembrar do Pix da consulta de amanhã.', c, agoraLocalISO(FUSO, MARCOU)), null);
+  assert.equal(deslizeDoFollowUp('Oi, Maria! Você prefere de manhã ou à tarde?', c, agoraLocalISO(FUSO, MARCOU)), 'turno-de-novo');
+  const correcao = correcaoDoDeslize('turno-de-novo', c);
+  assert.match(correcao, /JÁ está marcada/);
+  assert.doesNotMatch(correcao, /algum dos horários/);
+  // o período do dia segue vigiado
+  assert.equal(deslizeDoFollowUp('Boa noite, Maria! Lembrete do Pix.', c, agoraLocalISO(FUSO, MARCOU)), 'periodo-errado');
+});
+
+test('(acerto #862) mídia não lida pendente com horários na frase: só a linha de retomar o áudio, sem a de «veja se algum horário fica bom»', () => {
+  const audio = 'Não consegui abrir seu áudio aqui 🙏 Pode me escrever o que você queria falar? Se for sobre o horário: terça, 22/12, às 10h ou quarta, 23/12, às 15h?';
+  const c = contextoDoFollowUp(`PACIENTE: [áudio]\nVOCÊ: ${audio}`, MARCOU, FUSO, [{ texto: audio, em: minAtras(60) }]);
+  assert.equal(c.pedidoDeAudioPendente, true);
+  assert.equal(c.jaOfereceuHorarios, true, 'a frase leva horários');
+  const regras = regrasDoContexto(c);
+  assert.match(regras, /retome ESSE pedido/);
+  assert.doesNotMatch(regras, /algum daqueles horários/);
+  assert.doesNotMatch(regras, /JÁ ofereceu horários/);
+  // a checagem de turno continua valendo para o áudio pendente
+  assert.equal(deslizeDoFollowUp('Oi! Você prefere manhã ou tarde?', c, agoraLocalISO(FUSO, MARCOU)), 'turno-de-novo');
+});
+
+test('(acerto #862) escada de pagamento + áudio pendente: só a ordem do áudio, sem a linha «consulta marcada» (as duas se contradiriam)', () => {
+  const audio = 'Não consegui abrir seu áudio aqui 🙏 Pode me escrever o que você queria falar?';
+  const c = contextoDoFollowUp(`PACIENTE: [áudio]\nVOCÊ: ${audio}`, MARCOU, FUSO, [{ texto: audio, em: minAtras(60) }], { consultaMarcada: true });
+  assert.equal(c.pedidoDeAudioPendente, true);
+  const regras = regrasDoContexto(c);
+  assert.match(regras, /retome ESSE pedido/);
+  assert.doesNotMatch(regras, /JÁ está marcada/);
+  assert.match(correcaoDoDeslize('turno-de-novo', c), /áudio/);
+});
+
+// ---- acerto do #862 (sênior, 23/12): o conserto da escada tem de ter teste que caia se for desfeito ----
+
+const SEM_COMENTARIOS = (t: string): string => t.replace(/(^|\s)\/\*[\s\S]*?\*\//g, '$1').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
+const instrucaoDo = (escadaDePagamento: boolean, extra: { ultimoDegrau?: boolean; evitar?: string | null } = {}): string => {
+  const contexto = contextoDoDegrau(CONVERSA_DA_MARCACAO, MARCOU, FUSO, FALAS_DA_MARCACAO, { escadaDePagamento });
+  return montarInstrucaoDoFollowUp({
+    intencaoDoDegrau: 'Lembre o Pix da consulta.',
+    contexto,
+    regraDoNome: '- Chame-o de Maria.\n',
+    regraDePagamento: '',
+    pedidosDeNome: 0,
+    ultimoDegrau: extra.ultimoDegrau ?? false,
+    evitar: extra.evitar ?? null,
+    escadaDePagamento,
+    conversa: CONVERSA_DA_MARCACAO,
+  });
+};
+
+test('(acerto #862) a instrução da ESCADA não traz «ofereça verificar», «Ofereça VER» nem «algum daqueles»; traz «já está marcada»', () => {
+  const t = instrucaoDo(true);
+  assert.doesNotMatch(t, /ofereça verificar/);
+  assert.doesNotMatch(t, /Ofereça VER/);
+  assert.doesNotMatch(t, /algum daqueles/);
+  assert.doesNotMatch(t, /JÁ ofereceu horários/);
+  assert.match(t, /consulta deste paciente JÁ está marcada/);
+  // o resto da instrução segue inteiro
+  assert.match(t, /NÃO invente horário, preço, endereço nem disponibilidade\./);
+  assert.match(t, /esta mensagem não marca nada\./);
+  assert.match(t, /CONVERSA ATÉ AGORA:\nPACIENTE: tenho hernia/);
+});
+
+test('(acerto #862) os OUTROS degraus ficam com o texto de hoje (as duas linhas genéricas e a de «já ofereceu» no lugar)', () => {
+  const t = instrucaoDo(false);
+  assert.match(t, /NÃO invente horário, preço, endereço nem disponibilidade\. Se precisar falar de\n  horário, fale no geral e ofereça verificar\./);
+  assert.match(t, /esta mensagem não marca nada\. Ofereça VER os horários quando ele quiser\./);
+  assert.match(t, /Você JÁ ofereceu horários nesta conversa[^\n]*algum daqueles horários fica bom/);
+  assert.doesNotMatch(t, /consulta deste paciente JÁ está marcada/);
+  assert.match(instrucaoDo(false, { ultimoDegrau: true }), /ESTA É A ÚLTIMA/);
+  assert.match(instrucaoDo(true, { evitar: 'texto-recusado:hora-errada' }), /JÁ está marcada: não ofereça ver horários/);
+});
+
+test('(acerto #862) a ligação: escadaDePagamento → consulta marcada (contextoDoDegrau); sem ela o contexto é o de sempre', () => {
+  const com = contextoDoDegrau(CONVERSA_DA_MARCACAO, MARCOU, FUSO, FALAS_DA_MARCACAO, { escadaDePagamento: true });
+  assert.equal(com.consultaMarcada, true);
+  assert.equal(com.jaOfereceuHorarios, false);
+  for (const args of [{ escadaDePagamento: false }, {}]) {
+    const sem = contextoDoDegrau(CONVERSA_DA_MARCACAO, MARCOU, FUSO, FALAS_DA_MARCACAO, args);
+    assert.equal(sem.consultaMarcada, false);
+    assert.equal(sem.jaOfereceuHorarios, true);
+  }
+});
+
+test('(acerto #862) runAgentFollowUp usa essa ligação e essa instrução (padrão de saida-so-pela-porta.test.ts: lê o fonte)', () => {
+  const fonte = SEM_COMENTARIOS(readFileSync(new URL('./follow-up.ts', import.meta.url), 'utf8'));
+  const corpo = fonte.slice(fonte.indexOf('export async function runAgentFollowUp('));
+  assert.match(corpo, /contextoDoDegrau\(conversa, agora, fuso, falasDaIa, args\)/, 'o contexto não vem mais de contextoDoDegrau(…, args)');
+  assert.doesNotMatch(corpo, /contextoDoFollowUp\(/, 'runAgentFollowUp voltou a montar o contexto sem a escada');
+  assert.match(corpo, /montarInstrucaoDoFollowUp\(\{[\s\S]*contexto,[\s\S]*escadaDePagamento: args\.escadaDePagamento,[\s\S]*\}\)/, 'a instrução não sai de montarInstrucaoDoFollowUp com o contexto e a escada');
+  assert.match(corpo, /gerar\(instrucao\)/, 'o modelo não recebe a instrução montada');
+  assert.doesNotMatch(corpo, /ofereça verificar|Ofereça VER/, 'as linhas genéricas voltaram para dentro de runAgentFollowUp');
+});
+
+test('(acerto #862) a correção da escada não diz «de novo» (quem acabou de marcar não foi perguntado antes); a dos outros casos segue igual', () => {
+  const escada = correcaoDoDeslize('turno-de-novo', contextoDoDegrau(CONVERSA_DA_MARCACAO, MARCOU, FUSO, FALAS_DA_MARCACAO, { escadaDePagamento: true }));
+  assert.doesNotMatch(escada, /turno\) de novo/);
+  assert.match(escada, /JÁ está marcada/);
+  const outro = correcaoDoDeslize('turno-de-novo', contextoDoDegrau(CONVERSA_DA_MARCACAO, MARCOU, FUSO, FALAS_DA_MARCACAO, {}));
+  assert.match(outro, /perguntou «manhã ou tarde\?» \(ou o turno\) de novo/);
+  assert.match(outro, /algum dos horários que você passou fica bom/);
 });
