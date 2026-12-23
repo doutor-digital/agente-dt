@@ -191,6 +191,7 @@ import { registrarFalhaDaIa, registrarPausaPropria } from '../lib/pausa-propria.
 import { handoffCaladoNaUnidade } from '../lib/pausa-equipe.js';
 import { aplicarMigrationsDoCheckpointer } from './checkpointer-setup.js';
 import { fraseDaUnidade } from './sem-promessa-de-retorno.js';
+import { jeitoDaConversa } from './conversa-direta.js';
 
 let checkpointerInstance: PostgresSaver | null = null;
 
@@ -1222,7 +1223,7 @@ export async function buildAgentGraph(
           : unit.spineBookingRequiresPayment
             ? { situacao: 'desconhecida' }
             : { situacao: 'sem_analise' };
-      textoDaEtapa = textoDaEtapaNoPrompt(etapaDoTurno, String(leadIdDaConversa ?? state.leadId), situacaoDoComprovante, roteiroDeConversaDaUnidade(unit) !== '', perfilDeEmojiDaUnidade(unit), unit.slug);
+      textoDaEtapa = textoDaEtapaNoPrompt(etapaDoTurno, String(leadIdDaConversa ?? state.leadId), situacaoDoComprovante, roteiroDeConversaDaUnidade(unit) !== '', perfilDeEmojiDaUnidade(unit), unit.slug, jeitoDaConversa(unit));
       // as listas que o paciente viu e ainda valem: a do estado (já somada por turno) e o que as consultas DESTE turno devolveram
       const listasVistas = [...new Set([...(state.consultaDeHorarios?.horarios ?? []), ...(fatosAgora?.horariosOferecidos ?? [])])];
       // quem já está marcado, é paciente ou já passou tem as próprias travas: a conferência do horário é de quem está negociando

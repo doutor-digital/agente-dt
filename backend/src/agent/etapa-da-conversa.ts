@@ -35,6 +35,7 @@ export type Etapa = (typeof ETAPAS)[number];
 
 import { HORAS_ATE_VENCER, mesclarConsultaDeHorarios, type ConsultaDeHorarios } from './consulta-de-horarios.js';
 import { fraseDaUnidade } from './sem-promessa-de-retorno.js';
+import { nomeDepoisDoHorario, type JeitoDaConversa } from './conversa-direta.js';
 // reexportados: quem já importava daqui continua importando
 export { HORAS_ATE_VENCER, mesclarConsultaDeHorarios, type ConsultaDeHorarios };
 
@@ -586,6 +587,25 @@ const PROXIMO_PASSO: Record<Etapa, string> = {
 };
 
 /**
+ * O «próximo passo» das etapas que a regra do nome e a do valor e horário (`conversa-direta.ts`) mudam. SEM isto o bloco da etapa — que vai no FIM do prompt, onde pesa mais — repetia o
+ * texto da rede («peça o nome», «o que atrapalha») e contradizia o <valor_e_horario> e o <coleta_nome>. `undefined` = nenhuma das duas regras vale: o texto de sempre.
+ *  - acolher: o nome só depois do horário escolhido (`nomeDepoisDoHorario`: chave `nome-na-hora-de-marcar` ou <valor_e_horario> com agenda).
+ *  - qualificar com <valor_e_horario>: UMA pergunta da dor; contou, vem o valor + 2 horários (sem agenda: só o valor), sem pergunta de impacto.
+ */
+export function proximoPassoDoJeito(etapa: Etapa, jeito: JeitoDaConversa | null | undefined): string | undefined {
+  if (!jeito) return undefined;
+  if (etapa === 'acolher' && nomeDepoisDoHorario(jeito)) {
+    return 'Cumprimente e entenda o motivo do contato com UMA pergunta sobre o que ele sente. NÃO peça o nome agora: o nome completo vem depois que ele escolher o horário. Não ofereça dia nem horário ainda.';
+  }
+  if (etapa === 'qualificar' && jeito.valorEHorario && !jeito.conduzirDireto) {
+    return jeito.semAgenda
+      ? 'Entenda a queixa com UMA pergunta (onde dói e há quanto tempo; não pergunte o que atrapalha). Quando ele contar o que sente, responda na MESMA mensagem com o valor da consulta, sem oferecer dia nem horário e sem pergunta de impacto (<valor_e_horario>).'
+      : 'Entenda a queixa com UMA pergunta (onde dói e há quanto tempo; não pergunte o que atrapalha). Quando ele contar o que sente, responda na MESMA mensagem com o valor da consulta e DOIS horários (consulte a agenda ANTES de falar de dia ou horário), sem pergunta de impacto (<valor_e_horario>).';
+  }
+  return undefined;
+}
+
+/**
  * O que o CÓDIGO decidiu sobre o comprovante (lib/comprovante-pix.ts, `analisarConversa`): só ele diz se «não peça de novo» é verdade.
  * `desconhecida` = o texto do bloco não afirma nada (o nó `situar` roda antes da análise; unidade sem taxa de reserva não tem análise).
  */
@@ -634,7 +654,7 @@ const PROXIMO_PASSO_COM_ROTEIRO: Partial<Record<Etapa, string>> = {
 };
 
 /** O bloco curto da etapa (vai no FIM do prompt, depois do que é cacheado). `comRoteiro`: chave `roteiro-conversao` ligada nesta unidade. */
-export function blocoDaEtapa(r: ResultadoDaEtapa, comprovante: SituacaoDoComprovante = { situacao: 'desconhecida' }, comRoteiro = false, slug?: string | null): string {
+export function blocoDaEtapa(r: ResultadoDaEtapa, comprovante: SituacaoDoComprovante = { situacao: 'desconhecida' }, comRoteiro = false, slug?: string | null, jeito?: JeitoDaConversa | null): string {
   const agenda = r.consultaVelha
     ? `A última consulta à agenda tem ${Math.floor(r.idadeDaConsultaHoras ?? HORAS_ATE_VENCER)} h e está VENCIDA: os horários dela não valem mais (outro paciente pode ter ocupado). ` +
       'Antes de citar, repetir ou confirmar QUALQUER horário, chame consultar_horarios de novo e use só a lista nova. Se o paciente pergunta "ainda tem aquele horário?", a resposta vem da consulta nova.'
@@ -645,7 +665,7 @@ export function blocoDaEtapa(r: ResultadoDaEtapa, comprovante: SituacaoDoComprov
         : '';
   return [
     '<etapa_da_conversa>',
-    `Etapa: ${r.etapa} — ${r.etapa === 'pagar' && r.comprovanteDepoisDaOferta ? passoDoComprovante(comprovante, slug) : ((comRoteiro && PROXIMO_PASSO_COM_ROTEIRO[r.etapa]) || PROXIMO_PASSO[r.etapa])}`,
+    `Etapa: ${r.etapa} — ${r.etapa === 'pagar' && r.comprovanteDepoisDaOferta ? passoDoComprovante(comprovante, slug) : ((comRoteiro && PROXIMO_PASSO_COM_ROTEIRO[r.etapa]) || proximoPassoDoJeito(r.etapa, jeito) || PROXIMO_PASSO[r.etapa])}`,
     agenda,
     comRoteiro && PROXIMO_PASSO_COM_ROTEIRO[r.etapa]
       ? 'Isto é apoio: as regras da unidade valem mais (valor, convênio, endereço, o que a clínica faz). O jeito de conduzir — a ordem, o tamanho, valor e horários juntos — é o do <roteiro_de_conversa>.'
@@ -748,8 +768,16 @@ export function hashDaChave(chave: string): number {
   return h >>> 0;
 }
 
+/** Os exemplos que combinam com o <valor_e_horario> e com «o nome só depois do horário» (mesma conta de `proximoPassoDoJeito`); `undefined` = os de sempre. */
+function exemplosDoJeito(etapa: Etapa, jeito: JeitoDaConversa | null | undefined): ReadonlyArray<readonly [string, string]> | undefined {
+  if (!jeito) return undefined;
+  if (etapa === 'acolher' && nomeDepoisDoHorario(jeito)) return EXEMPLOS_ACOLHER_NOME_DEPOIS;
+  if (etapa === 'qualificar' && jeito.valorEHorario && !jeito.conduzirDireto) return jeito.semAgenda ? EXEMPLOS_QUALIFICAR_VALOR_SEM_AGENDA : EXEMPLOS_QUALIFICAR_VALOR_E_HORARIO;
+  return undefined;
+}
+
 /** Até 2 trocas da etapa, a partir de um ponto escolhido pela chave (leadId + etapa). Sem exemplo para a etapa: ''. */
-export function exemplosDaEtapa(etapa: Etapa, chave: string, comprovante: SituacaoDoComprovante | null = null, semEmoji = false, slug?: string | null): string {
+export function exemplosDaEtapa(etapa: Etapa, chave: string, comprovante: SituacaoDoComprovante | null = null, semEmoji = false, slug?: string | null, jeito?: JeitoDaConversa | null): string {
   const pool =
     etapa === 'pagar' && comprovante
       ? comprovante.situacao === 'aceito'
@@ -759,7 +787,7 @@ export function exemplosDaEtapa(etapa: Etapa, chave: string, comprovante: Situac
           : comprovante.situacao === 'recusado' && comprovante.destino === 'reenviar'
           ? EXEMPLOS_PAGAR_COMPROVANTE_RECUSADO
           : [] // desconhecida ou à equipe: sem exemplo é melhor que um exemplo que prometa ou peça de novo
-      : EXEMPLOS_DA_ETAPA[etapa];
+      : exemplosDoJeito(etapa, jeito) ?? EXEMPLOS_DA_ETAPA[etapa];
   if (!pool?.length) return '';
   const n = Math.min(2, pool.length);
   const inicio = hashDaChave(`${chave}:${etapa}`) % pool.length;
@@ -779,6 +807,23 @@ export function exemplosDaEtapa(etapa: Etapa, chave: string, comprovante: Situac
 }
 
 /** O texto que entra no fim do prompt do turno. */
+/** acolher quando o nome só vem depois do horário: os exemplos de sempre pedem o nome na 1ª frase («Antes de tudo, como posso te chamar?», «Qual o seu nome?»). */
+const EXEMPLOS_ACOLHER_NOME_DEPOIS: ReadonlyArray<readonly [string, string]> = [
+  ['oi, quero marcar uma consulta', 'Oi! 😊 Que bom te receber aqui. Me conta rapidinho o que está te incomodando?'],
+  ['boa tarde, vocês atendem dor nas costas?', 'Boa tarde! Atendemos sim 😊 Onde você sente essa dor e há quanto tempo ela está te incomodando?'],
+  ['oi', 'Oi! Tudo bem? 😊 Sou a assistente virtual da clínica. No que posso te ajudar hoje?'],
+];
+
+/** qualificar com <valor_e_horario>: sem pergunta de impacto; a 1ª pergunta do preço (dor ainda desconhecida) leva UMA pergunta da dor, e o valor vem depois dela. */
+const EXEMPLOS_QUALIFICAR_VALOR_E_HORARIO: ReadonlyArray<readonly [string, string]> = [
+  ['quanto custa a consulta?', 'Já te passo o valor 😊 Só me conta antes: onde está doendo e há quanto tempo?'],
+  ['tô com dor no pescoço faz uns dois meses', '[acolhe em UMA frase, com as palavras dele; dá o valor da consulta que está nas regras da unidade; chama consultar_horarios e oferece DOIS horários, só com o que ela devolveu] Qual desses fica melhor para você?'],
+];
+const EXEMPLOS_QUALIFICAR_VALOR_SEM_AGENDA: ReadonlyArray<readonly [string, string]> = [
+  EXEMPLOS_QUALIFICAR_VALOR_E_HORARIO[0]!,
+  ['tô com dor no pescoço faz uns dois meses', 'Sinto muito por isso. 😕 [dá o valor da consulta que está nas regras da unidade, sem oferecer dia nem horário]'],
+];
+
 export function textoDaEtapaNoPrompt(
   r: ResultadoDaEtapa,
   chaveDosExemplos: string,
@@ -786,12 +831,14 @@ export function textoDaEtapaNoPrompt(
   comRoteiro = false,
   perfilDeEmoji: PerfilDeEmoji = SEM_PERFIL_DE_EMOJI,
   slug?: string | null,
+  /** o jeito da conversa da unidade (`jeitoDaConversa`): o nome só depois do horário e o <valor_e_horario> mudam o passo e os exemplos de acolher e qualificar */
+  jeito?: JeitoDaConversa | null,
 ): string {
   // Com o roteiro ligado, os exemplos de acolher, qualificar e oferecer saem: eles mostram pedir o nome primeiro e perguntar «quer que eu veja os horários?», o contrário do roteiro.
   // Unidade com a abertura escrita no papel (chave `emoji-da-unidade`): os exemplos de acolher («Oi! 😊 Que bom te receber aqui…») também contradizem o roteiro dela.
   const semExemplos = (comRoteiro && (r.etapa === 'acolher' || r.etapa === 'qualificar' || r.etapa === 'oferecer')) || (perfilDeEmoji.aberturaFixa && r.etapa === 'acolher');
-  const exemplos = semExemplos ? '' : exemplosDaEtapa(r.etapa, chaveDosExemplos, r.comprovanteDepoisDaOferta ? comprovante : null, perfilDeEmoji.semEmoji, slug);
-  return [blocoDaEtapa(r, comprovante, comRoteiro, slug), exemplos].filter(Boolean).join('\n\n');
+  const exemplos = semExemplos ? '' : exemplosDaEtapa(r.etapa, chaveDosExemplos, r.comprovanteDepoisDaOferta ? comprovante : null, perfilDeEmoji.semEmoji, slug, jeito);
+  return [blocoDaEtapa(r, comprovante, comRoteiro, slug, jeito), exemplos].filter(Boolean).join('\n\n');
 }
 
 // ── a trava de agendar_consulta ─────────────────────────────────────────────────────────────────────────────────────────

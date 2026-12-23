@@ -357,7 +357,8 @@ test('<valor_e_horario> × tabela de estados: com agenda o nome sai do «chegou 
   const com = so({ valorEHorario: true });
   assert.doesNotMatch(com, /acolher e pedir o nome\. Só isso\./, 'a troca não pegou (texto da rede mudou?)');
   assert.match(com, /chegou agora {17}→ {2}acolher e perguntar o que ele está sentindo \(o nome, só depois do horário\)/);
-  assert.match(com, /disse o que sente {12}→ {2}investigar/);
+  // «disse o que sente → investigar: onde dói, há quanto tempo» SAI: a dor já leva ao valor + 2 horários (linha «contou a queixa») e a UMA pergunta da dor está em «chegou agora» (sênior, #882)
+  assert.doesNotMatch(com, /disse o que sente|investigar|há quanto tempo/);
   assert.match(com, /valor da consulta \+ 2 horários reais/);
   // o funil «impacto → objetivo → construir valor → valor construído» sai da tabela (a regra já entregou o valor); sem a chave ele continua
   for (const linha of [/contou o impacto/, /objetivo claro/, /valor construído/]) {
