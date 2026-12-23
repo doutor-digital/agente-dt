@@ -143,7 +143,17 @@ const FRASES = {
   /** Exemplo da etapa «pagar» (sem comprovante ainda) mostrado ao modelo. */
   'exemplo-do-comprovante': {
     antes: 'Obrigada! Vou conferir o comprovante e já te confirmo por aqui. 😊',
-    depois: 'Obrigada! Recebi o seu comprovante. 😊',
+    depois: 'Obrigada por avisar! 😊',
+  },
+  /** `<confirmacao>`: a unidade não tem o endereço cadastrado (a linha do local sai). */
+  'endereco-faltando': {
+    antes: 'diga que a equipe confirma o endereço',
+    depois: 'NÃO diga que a equipe vai confirmar o endereço nem prometa retorno ou prazo',
+  },
+  /** `<confirmacao>`: a unidade não tem chave Pix nas fontes. */
+  'chave-pix-faltando': {
+    antes: 'A equipe envia a chave do PIX para garantir a vaga.',
+    depois: 'Para garantir a vaga é preciso o pagamento antecipado por Pix, mas a chave NÃO está nas fontes: NÃO escreva chave nem lacuna nesta mensagem e NÃO prometa que a equipe envia.',
   },
   'agendar-equipe-avisada': {
     antes: 'Diga em UMA frase que vai confirmar com a equipe e responde ao paciente por aqui (sem prometer prazo).',

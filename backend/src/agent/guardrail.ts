@@ -275,11 +275,8 @@ function corrigirValores(
   return { texto, trocas };
 }
 
-/**
- * Sobrou lacuna que não deu pra preencher. É melhor prometer conferir do que
- * mandar "[chave das Fontes Oficiais]" — o paciente que recebeu isso em Rio
- * Verde entendeu que a clínica não sabia a própria chave Pix.
- */
+// A frase de reserva da lacuna que não deu pra preencher mora em `sem-promessa-de-retorno.ts` (`fallback-lacuna`): é melhor não dizer nada do que mandar
+// "[chave das Fontes Oficiais]" — o paciente que recebeu isso em Rio Verde entendeu que a clínica não sabia a própria chave Pix.
 
 const FALLBACK_CLINICO =
   'Sobre o que você está sentindo, quem avalia com segurança é a nossa especialista, na consulta — ' +

@@ -1077,7 +1077,7 @@ function renderAgenda(unit: Unit): string {
 
   const linhaEndereco = endereco
     ? `⭐ Local: ${endereco}`
-    : '(omita a linha do local — não temos o endereço cadastrado, e inventar faz o paciente ir no lugar errado; diga que a equipe confirma o endereço)';
+    : `(omita a linha do local — não temos o endereço cadastrado, e inventar faz o paciente ir no lugar errado; ${fraseDaUnidade(unit.slug, 'endereco-faltando')})`;
 
   const linhaAntecedencia = '⏳ Chegue 15 minutos antes.';
 
@@ -1103,7 +1103,7 @@ function renderAgenda(unit: Unit): string {
         ? `{SÓ se ele escolheu o sinal: "Para garantir a vaga, o sinal de R$ ${fmtBRL(sinalDaConfirmacao.sinal)} é pago por este Pix: <o link que gerar_sinal_pix devolveu, copiado exatamente>". ${fraseDaUnidade(unit.slug, 'sem-link-do-sinal')} Quem escolheu pagar tudo no dia: omita este parágrafo}`
         : pix
           ? `A vaga é garantida com o pagamento antecipado no PIX: ${pix}${favorecido ? ` (${favorecido})` : ''}.`
-          : 'A equipe envia a chave do PIX para garantir a vaga.';
+          : fraseDaUnidade(unit.slug, 'chave-pix-faltando');
   const regraDoValor = semAntecipado
     ? `- ${REGRA_SEM_ANTECIPADO}\n  NUNCA escreva "à vista". Não arredonde.`
     : modo === 'sem-oferta'

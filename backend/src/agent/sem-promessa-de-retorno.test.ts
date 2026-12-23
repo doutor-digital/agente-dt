@@ -44,7 +44,7 @@ test('cada frase tem as duas versões: fora do escopo sai a de ANTES (idêntica)
 
 test('o texto de ANTES está congelado: mexer nele muda o que Salto, Tatuí e as outras recebem (trocar o hash é decisão consciente)', () => {
   const hash = createHash('sha256').update(JSON.stringify(todasAsFrases().map((f) => [f.chave, f.antes]))).digest('hex');
-  assert.equal(hash, '782bbfd0f2f2a13630f4a09899816f1e495495e1a5b8af7b179e76a77d4e97cd');
+  assert.equal(hash, 'b10e69f8521718ce9ceda55e1473f5697f31fca48eb6058a3c60c2d1cfc3a47d');
 });
 
 const PROMESSA = [

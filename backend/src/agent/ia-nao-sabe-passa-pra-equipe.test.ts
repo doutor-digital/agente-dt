@@ -221,7 +221,8 @@ test('as frases que a revisão do sênior achou (#884): exemplo da etapa «pagar
   assert.match(exemplo('doutor-hernia-salto'), /Vou conferir o comprovante e já te confirmo por aqui/);
   assert.match(exemplo(), /Vou conferir o comprovante e já te confirmo por aqui/);
   assert.doesNotMatch(exemplo(DENTRO), /já te confirmo|Vou conferir/);
-  assert.match(exemplo(DENTRO), /Obrigada! Recebi o seu comprovante\./);
+  assert.match(exemplo(DENTRO), /Paciente: já fiz o pix\nSofia: Obrigada por avisar! 😊/);
+  assert.doesNotMatch(exemplo(DENTRO), /Recebi|comprovante/, 'o paciente só avisou: nada de «recebi o comprovante» (não chegou nenhum)');
 
   // «posso pagar antes?» sem a forma perguntada (pix-depois-de-marcar.ts e o <confirmacao> do composer)
   assert.match(orientacaoPixDepoisSemSinal('doutor-hernia-tatui'), /diga que vai verificar com a equipe, chame resumir_lead_para_sdr dizendo que ele quer pagar antes pelo Pix \(para a promessa ficar registrada\)/);
@@ -231,6 +232,13 @@ test('as frases que a revisão do sênior achou (#884): exemplo da etapa «pagar
   assert.doesNotMatch(pix, /vai verificar/);
   const composer = readFileSync(new URL('./prompt-composer.ts', import.meta.url), 'utf8');
   assert.match(composer, /\$\{fraseDaUnidade\(unit\.slug, 'pagar-antes-sem-oferta'\)\}/, 'o <confirmacao> lê a frase da unidade');
+
+  // <confirmacao>: sem endereço cadastrado e sem chave Pix nas fontes, a IA não diz que «a equipe confirma o endereço» nem que «a equipe envia a chave»
+  assert.match(fraseDaUnidade('doutor-hernia-salto', 'endereco-faltando'), /diga que a equipe confirma o endereço/);
+  assert.match(fraseDaUnidade('doutor-hernia-salto', 'chave-pix-faltando'), /^A equipe envia a chave do PIX para garantir a vaga\.$/);
+  assert.doesNotMatch(fraseDaUnidade(DENTRO, 'chave-pix-faltando'), /A equipe envia/);
+  assert.match(composer, /fraseDaUnidade\(unit\.slug, 'endereco-faltando'\)/);
+  assert.match(composer, /fraseDaUnidade\(unit\.slug, 'chave-pix-faltando'\)/);
 
   // confirmar_presenca sem a consulta confirmada: falha técnica não pausa (só se ele perguntar do dia/horário)
   const presenca = fraseDaUnidade(DENTRO, 'presenca-nao-confirmada');

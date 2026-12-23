@@ -70,7 +70,7 @@ export async function dependenciasReais(
         })) +
           (estruturada ? `\n\n${INSTRUCAO_RESPONDER}` : '') +
           // SIM_ETAPA=1: o bloco da etapa da conversa (PR 4, chave `etapa-no-estado`) no FIM do prompt, como na produção
-          (comEtapa && contexto ? `\n\n${blocoDaEtapaNaSimulacao(contexto.turnos, contexto.dias, contexto.chamadasDoTurno, roteiroDeConversaDaUnidade(unit) !== '', perfilDeEmojiDaUnidade(unit))}` : ''),
+          (comEtapa && contexto ? `\n\n${blocoDaEtapaNaSimulacao(contexto.turnos, contexto.dias, contexto.chamadasDoTurno, roteiroDeConversaDaUnidade(unit) !== '', perfilDeEmojiDaUnidade(unit), unit.slug)}` : ''),
       ),
     sofia: async (mensagens) => {
       const r = await sofiaComTools.invoke(mensagens);

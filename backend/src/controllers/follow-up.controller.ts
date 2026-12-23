@@ -53,7 +53,8 @@ export async function listFollowUpRulesHandler(req: Request, res: Response): Pro
       enabled: salva?.enabled ?? false,
       notes: salva?.notes ?? p.notes,
       steps: (salva?.steps as unknown) ?? passosDoPresetParaUnidade(p.steps, unit.slug),
-      editada: salva ? JSON.stringify(salva.steps) !== JSON.stringify(passosDoPresetParaUnidade(p.steps, unit.slug)) : false,
+      // regra salva ANTES da regra do «não prometer retorno» guarda o texto do modelo antigo: igual a qualquer das duas versões = não editada
+      editada: salva ? ![JSON.stringify(p.steps), JSON.stringify(passosDoPresetParaUnidade(p.steps, unit.slug))].includes(JSON.stringify(salva.steps)) : false,
     };
   });
 
