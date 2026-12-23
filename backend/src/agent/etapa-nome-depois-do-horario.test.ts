@@ -64,6 +64,12 @@ test('acolher com a regra do preço SEM agenda e com a chave do nome: o nome vem
   assert.match(semAgenda, /o valor da consulta, sem oferecer dia nem horário/);
 });
 
+test('acolher e qualificar com a regra do preço: outra pergunta junto (convênio, endereço) é respondida PRIMEIRO — o valor + 2 horários não a atropela', () => {
+  for (const [r, j] of [[ACOLHER, COM_AGENDA], [ACOLHER, { ...CONVERSA_PADRAO, valorEHorario: true, nomeNaHoraDeMarcar: true, semAgenda: true }], [QUALIFICAR, COM_AGENDA], [QUALIFICAR, SEM_AGENDA]] as const) {
+    assert.match(texto(r, j), /Se ele também perguntou outra coisa \(convênio, endereço, atestado\), responda isso primeiro, na mesma mensagem\./);
+  }
+});
+
 test('acolher com a regra do preço: as EXCEÇÕES («só quero o valor») e a pergunta de UM sinal vago valem também na 1ª mensagem (formigamento + preço)', () => {
   for (const j of [COM_AGENDA, { ...CONVERSA_PADRAO, valorEHorario: true, nomeNaHoraDeMarcar: true, semAgenda: true }]) {
     const t = texto(ACOLHER, j);
@@ -95,7 +101,7 @@ test('qualificar com <valor_e_horario>: UMA pergunta da dor; contou → valor + 
   assert.match(t, /Se você ainda não sabe o que ele sente, faça UMA pergunta \(onde dói e há quanto tempo; não pergunte o que atrapalha\)\. Se ele já contou a dor \(agora ou antes\) e você ainda NÃO deu o valor da consulta nesta conversa, responda na MESMA mensagem com o valor da consulta e DOIS horários/);
   assert.doesNotMatch(t.replace('não pergunte o que atrapalha', ''), PEDE_IMPACTO);
   // a 1ª pergunta do preço, com a dor ainda desconhecida, leva UMA pergunta da dor e NÃO o valor
-  assert.match(t, /Paciente: quanto custa a consulta\?\nSofia: \[só porque ele ainda NÃO contou o que sente\] Já te passo o valor 😊 Só me conta antes: onde está doendo e há quanto tempo\?/);
+  assert.match(t, /Paciente: quanto custa a consulta\?\nSofia: \[só porque ele ainda NÃO contou o que sente\] Claro! 😊 Pra te orientar direitinho: onde está doendo e há quanto tempo\?/);
   assert.doesNotMatch(t, /Esse é o valor da avaliação|Se quiser, já vejo um horário/);
   const sem = texto(QUALIFICAR, SEM_AGENDA);
   assert.match(sem, /valor da consulta, sem oferecer dia nem horário e sem pergunta de impacto/);
