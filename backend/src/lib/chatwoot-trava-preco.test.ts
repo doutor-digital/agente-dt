@@ -211,7 +211,9 @@ test('a ferramenta de sistema devolve a instrução com o valor DA UNIDADE (das 
   const out = String(await f.invoke({ resposta: 'Me conta antes?', motivo: 'perguntou_de_novo' }));
   assert.match(out, /Me conta antes\?/);
   assert.match(out, /R\$ 350 no dia, ou R\$ 250 pagando antes no Pix/);
-  assert.match(out, /2ª vez/);
+  // o motivo vai neutro ao modelo (#870: «2ª vez» ensinava a Sofia a comentar a repetição); a única menção é a da proibição
+  assert.match(out, /ele quer saber o valor agora/);
+  assert.doesNotMatch(out.split('NÃO comente que o paciente já perguntou')[0]!, /2ª vez|segunda vez/);
   // unidade sem os dois valores nas fontes: nenhum número escrito pelo código
   const semFontes = String(await ferramentaDoValor(unidade({ sourceProdutos: 'Consulta com o especialista. Valor sob consulta.' })).invoke({ resposta: 'x', motivo: 'contou-a-dor' }));
   assert.doesNotMatch(semFontes, /R\$ \d/);
