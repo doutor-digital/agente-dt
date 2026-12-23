@@ -369,7 +369,7 @@ export function buildConsultarHorarios({ unit, recorder, estado, kommo, semSonda
           if (i === 0) {
             logger.warn({ erro, data, unit: fresca.slug }, 'consultar_horarios: agenda indisponível');
             cache.fim(null);
-            return `Não consegui consultar a agenda agora (${erro}). NÃO ofereça horários; diga que a equipe confirma em seguida.`;
+            return `Não consegui consultar a agenda agora (${erro}). ${fraseDaUnidade(fresca.slug, 'agenda-sem-leitura')}`;
           }
           continue;
         }
@@ -1067,7 +1067,7 @@ export function buildConfirmarPresenca({ unit, recorder }: Contexto) {
       if (!atual.confirmada) {
         return (
           'NÃO confirmei: não consegui checar a consulta dele na clínica agora. ' +
-          'NÃO cite dia nem hora. Agradeça e diga que a equipe confirma em seguida.'
+          `NÃO cite dia nem hora. ${fraseDaUnidade(unit.slug, 'presenca-nao-confirmada')}`
         );
       }
 
@@ -1356,7 +1356,7 @@ export function linhaProntaDaData(dataISO: string, semAntecipado: boolean): stri
  */
 export function orientacaoDePagamento(
   forma: string | undefined,
-  unit?: Pick<Unit, 'pixKey' | 'pixHolder' | 'sourceProdutos' | 'systemPrompt'> & FlagsDePagamento,
+  unit?: Pick<Unit, 'pixKey' | 'pixHolder' | 'sourceProdutos' | 'systemPrompt'> & FlagsDePagamento & { slug?: string | null },
   /** A decisão de quem chama (o handler decide uma vez por turno, com a mesma unidade da porta); padrão: lê a unidade. */
   semAntecipado: boolean = unidadeSemAntecipado(unit),
   /** Sinal por Pix (Sofia 2.0): decidido uma vez por turno, como `semAntecipado`; padrão lê a unidade. */
@@ -1420,7 +1420,7 @@ export function orientacaoDePagamento(
       (dados.length > 0 ? ' ' + dados.join(' ') : '') +
       ' PROIBIDO escrever colchete, chave ou lacuna do tipo "[chave]", "R$ [valor]", "XXX": ' +
       (falta
-        ? 'o dado que não estiver escrito nesta instrução você NÃO manda — diga que a equipe te envia em seguida.'
+        ? `o dado que não estiver escrito nesta instrução você NÃO manda — ${fraseDaUnidade(unit?.slug, 'dado-faltando-na-instrucao')}`
         : 'use exatamente os dados escritos acima.')
     );
   }
@@ -1655,7 +1655,7 @@ export function buildAgendarConsulta({ unit, recorder, kommo, telefoneDaConversa
         });
         return (
           'AGENDAMENTO PAUSADO pela recepção. A consulta NÃO foi marcada. Explique que ' +
-          'houve uma intercorrência na agenda e que a equipe confirma o horário em seguida. ' +
+          fraseDaUnidade(fresca.slug, 'agendar-agenda-pausada') +
           'NÃO diga que está agendado.'
         );
       }

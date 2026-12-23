@@ -1098,9 +1098,9 @@ function renderAgenda(unit: Unit): string {
       : modo === 'chave' && pix
         ? `{SÓ se ele escolheu o Pix antecipado: "Pagando antes pelo Pix, a chave é: ${pix}${favorecido ? ` (${favorecido})` : ''}. Pode pagar até a véspera." Se escolheu pagar no dia ou ainda não respondeu: omita este parágrafo (a oferta única do antecipado vem da resposta da ferramenta agendar_consulta)}`
         : modo === 'sinal' && sinalDaConfirmacao
-          ? `{SÓ se ele ACEITOU o sinal: "Para garantir pelo valor com sinal, o sinal de R$ ${fmtBRL(sinalDaConfirmacao.sinal)} é pago por este Pix: <o link que gerar_sinal_pix devolveu, copiado exatamente>". Sem o link, diga que a equipe envia o Pix em instantes. Se escolheu pagar tudo no dia ou ainda não respondeu: omita este parágrafo (a oferta do sinal vem da resposta da ferramenta agendar_consulta)}`
+          ? `{SÓ se ele ACEITOU o sinal: "Para garantir pelo valor com sinal, o sinal de R$ ${fmtBRL(sinalDaConfirmacao.sinal)} é pago por este Pix: <o link que gerar_sinal_pix devolveu, copiado exatamente>". ${fraseDaUnidade(unit.slug, 'sem-link-do-sinal')} Se escolheu pagar tudo no dia ou ainda não respondeu: omita este parágrafo (a oferta do sinal vem da resposta da ferramenta agendar_consulta)}`
       : sinalDaConfirmacao
-        ? `{SÓ se ele escolheu o sinal: "Para garantir a vaga, o sinal de R$ ${fmtBRL(sinalDaConfirmacao.sinal)} é pago por este Pix: <o link que gerar_sinal_pix devolveu, copiado exatamente>". Sem o link, diga que a equipe envia o Pix em instantes. Quem escolheu pagar tudo no dia: omita este parágrafo}`
+        ? `{SÓ se ele escolheu o sinal: "Para garantir a vaga, o sinal de R$ ${fmtBRL(sinalDaConfirmacao.sinal)} é pago por este Pix: <o link que gerar_sinal_pix devolveu, copiado exatamente>". ${fraseDaUnidade(unit.slug, 'sem-link-do-sinal')} Quem escolheu pagar tudo no dia: omita este parágrafo}`
         : pix
           ? `A vaga é garantida com o pagamento antecipado no PIX: ${pix}${favorecido ? ` (${favorecido})` : ''}.`
           : 'A equipe envia a chave do PIX para garantir a vaga.';

@@ -44,7 +44,7 @@ test('cada frase tem as duas versões: fora do escopo sai a de ANTES (idêntica)
 
 test('o texto de ANTES está congelado: mexer nele muda o que Salto, Tatuí e as outras recebem (trocar o hash é decisão consciente)', () => {
   const hash = createHash('sha256').update(JSON.stringify(todasAsFrases().map((f) => [f.chave, f.antes]))).digest('hex');
-  assert.equal(hash, '9f8524ad61defc08267183f15b851829aa9e47a96b5ee946344ae6dc698b9dc7');
+  assert.equal(hash, '3bcb9ae1b5970d93ad49994fc19319c7fef9684329ca916b35460452c0eaa58d');
 });
 
 const PROMESSA = [
@@ -55,6 +55,8 @@ const PROMESSA = [
   /confirma(?:r)?\s+(?:\S+\s+){0,3}com a equipe/i,
   /\b(?:e|já)\s+retorna\b/i,
   /já te falo por aqui/i,
+  // «a equipe confirma/envia/retorna … em seguida / em instantes»: a promessa de prazo da equipe, escrita de outro jeito
+  /\bequipe\b[^.'`]{0,40}\b(?:confirma|confirmar|envia|enviar|te envia|retorna|retornar|responde|responder)\b[^.'`]{0,60}\bem\s+(?:instantes|seguida)\b/i,
 ];
 
 test('as frases NOVAS (dentro do escopo) não prometem retorno — só citam a promessa quando é para proibi-la', () => {
@@ -76,6 +78,7 @@ const EXCECOES: ReadonlyArray<{ arquivo: string; trecho: RegExp; motivo: string 
   { arquivo: 'agent/etapa-da-conversa.ts', trecho: /'te retorno\|retorno a tarde\|te aviso/, motivo: 'detector da fala do PACIENTE («te retorno à tarde»): usa a frase como entrada' },
   { arquivo: 'agent/explicar-consulta.casos.ts', trecho: /Posso confirmar o horário com a clínica e te retorno\?/, motivo: 'caso de avaliação: a frase da IA que o detector deve reconhecer (entrada)' },
   { arquivo: 'agent/laco-do-modelo.ts', trecho: /diga que vai verificar e já retorna/, motivo: 'playground do painel (simulador, sem paciente): o erro da ferramenta volta ao modelo de teste, nunca ao paciente' },
+  { arquivo: 'agent/confirmacao-so-com-crm.ts', trecho: /equipe (?:envia o Pix|confirma) em instantes/, motivo: 'texto da TAREFA para a equipe (descreve o que o paciente ouviu): vai ao Kommo, não ao modelo nem ao paciente' },
   { arquivo: 'eval/mossoro.ts', trecho: /"vou confirmar com a equipe" aqui é venda perdida/, motivo: 'critério do avaliador: CONDENA a frase' },
   { arquivo: 'lib/automacoes.ts', trecho: /./, motivo: 'catálogo da tela de automações: texto para gente ler no painel, não vai ao modelo nem ao paciente' },
   { arquivo: 'lib/demo-hortolandia/pacientes.ts', trecho: /./, motivo: 'conversa fictícia da demonstração (dado de exemplo)' },
@@ -110,7 +113,7 @@ test('VARREDURA: nenhum texto do código-fonte (fora o catálogo e as exceções
 });
 
 test('a varredura funciona: ela pegaria a frase se alguém a escrevesse de volta', () => {
-  for (const frase of ['Vou confirmar isso com a equipe', 'já te retorno por aqui', 'a equipe retorna em seguida', 'você volta em instantes com os horários', 'diga que confirma com a equipe', 'diga que vai verificar e já retorna', 'Já te falo por aqui, tá bem?']) {
+  for (const frase of ['Vou confirmar isso com a equipe', 'já te retorno por aqui', 'a equipe retorna em seguida', 'você volta em instantes com os horários', 'diga que confirma com a equipe', 'diga que vai verificar e já retorna', 'Já te falo por aqui, tá bem?', 'diga que a equipe confirma em seguida.', 'a equipe envia o Pix do sinal por aqui em instantes']) {
     assert.ok(PROMESSA.some((re) => re.test(frase)), frase);
   }
   for (const ok of ['Tente de novo em instantes.', 'retorno em 30 dias', 'a equipe vai responder por aqui', 'passe a conversa para a equipe (pausar_ia)']) {

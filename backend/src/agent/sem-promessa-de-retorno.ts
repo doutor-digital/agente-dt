@@ -5,8 +5,9 @@
  * ESCOPO (decisão do João, 23/12): só as 9 unidades da Suzanne e as gêmeas `-resgate` (`UNIDADES_DA_REGRA_DO_NAO_PROMETER_RETORNO`, em `lib/automacoes.ts`). Salto, Tatuí, Caxias,
  * Petrópolis e as outras clínicas recebem o texto de ANTES, byte a byte: cada frase aqui tem as duas versões e `fraseDaUnidade(slug, chave)` escolhe pela unidade.
  *
- * É O ÚNICO ARQUIVO do agente que pode ter a frase antiga («vou confirmar», «te retorno», «retorna em instantes»…): o teste `sem-promessa-de-retorno.test.ts` varre o código-fonte
- * e reprova a frase em qualquer outro lugar. Frase nova de «não sei» entra AQUI, com o antes e o depois.
+ * É O ÚNICO ARQUIVO do agente que pode ter a frase antiga («vou confirmar», «te retorno», «retorna em instantes», «a equipe confirma/envia … em seguida/em instantes»…): o teste
+ * `sem-promessa-de-retorno.test.ts` varre o código-fonte e reprova essas frases em qualquer outro lugar (os padrões estão lá; uma promessa escrita de outro jeito passa).
+ * Frase nova de «não sei» entra AQUI, com o antes e o depois.
  */
 import { UNIDADES_DA_REGRA_DO_NAO_PROMETER_RETORNO } from '../lib/automacoes.js';
 
@@ -59,12 +60,44 @@ const FRASES = {
   'agenda-pausada-prompt': {
     antes: '- Se a agenda estiver pausada: diga que houve um imprevisto na agenda e que\n  você volta em instantes com os horários. NÃO ofereça nada nesse turno.',
     depois:
-      '- Se a agenda estiver pausada: diga que houve um imprevisto na agenda e que a equipe\n  vai responder por aqui sobre o horário (sem prometer prazo). NÃO ofereça nada nesse turno\n  e NÃO passe a conversa para a equipe por causa disso.',
+      '- Se a agenda estiver pausada: diga que houve um imprevisto na agenda e que a equipe\n  vai responder por aqui sobre o horário (sem prometer prazo). NÃO ofereça nada nesse turno\n  e NÃO passe a conversa para a equipe por causa disso (é a exceção à regra de passar a conversa: a equipe já sabe da agenda).',
   },
   'agenda-pausada-ferramenta': {
     antes: 'na agenda e que você retorna em instantes com os horários — sem prometer dia nem hora.',
     depois:
       'na agenda e que a equipe vai responder por aqui sobre o horário — sem prometer dia, hora nem prazo. NÃO use pausar_ia por causa da agenda pausada: o resto do atendimento segue como de costume.',
+  },
+  /** `consultar_horarios` não conseguiu LER a agenda (erro da franquia): a equipe responde sobre o horário; não passa a conversa. */
+  'agenda-sem-leitura': {
+    antes: 'NÃO ofereça horários; diga que a equipe confirma em seguida.',
+    depois: 'NÃO ofereça horários; diga que a equipe vai responder por aqui sobre o horário, sem prometer retorno nem prazo.',
+  },
+  /** `confirmar_presenca` sem a consulta confirmada na clínica. */
+  'presenca-nao-confirmada': {
+    antes: 'Agradeça e diga que a equipe confirma em seguida.',
+    depois: 'Agradeça e diga que vai pedir pra equipe responder por aqui, e passe a conversa para a equipe (pausar_ia); sem prometer retorno nem prazo.',
+  },
+  'dado-faltando-na-instrucao': {
+    antes: 'diga que a equipe te envia em seguida.',
+    depois: 'diga que vai pedir pra equipe te enviar por aqui, sem prometer retorno nem prazo.',
+  },
+  /** `agendar_consulta` com a agenda pausada pela recepção: igual ao `consultar_horarios` (não pausa a IA). */
+  'agendar-agenda-pausada': {
+    antes: 'houve uma intercorrência na agenda e que a equipe confirma o horário em seguida. ',
+    depois: 'houve uma intercorrência na agenda e que a equipe vai responder por aqui sobre o horário, sem prometer prazo. NÃO use pausar_ia por causa disso. ',
+  },
+  'sinal-equipe-confirma': {
+    antes: 'Diga em UMA frase que a equipe confirma o pagamento do sinal por aqui em instantes (sem prometer prazo exato).',
+    depois: 'Diga em UMA frase que a equipe vai confirmar o pagamento do sinal por aqui, sem prometer prazo.',
+  },
+  'sinal-equipe-envia': {
+    antes: 'Diga em UMA frase que a equipe envia o Pix do sinal por aqui em instantes (sem prometer prazo exato).',
+    depois: 'Diga em UMA frase que a equipe vai enviar o Pix do sinal por aqui, sem prometer prazo.',
+  },
+  /** `<confirmacao>` com o sinal: o link do Pix não veio. */
+  'sem-link-do-sinal': {
+    antes: 'Sem o link, diga que a equipe envia o Pix em instantes.',
+    depois: 'Sem o link, diga que a equipe vai enviar o Pix por aqui, sem prometer prazo.',
   },
   'agendar-equipe-avisada': {
     antes: 'Diga em UMA frase que vai confirmar com a equipe e responde ao paciente por aqui (sem prometer prazo).',

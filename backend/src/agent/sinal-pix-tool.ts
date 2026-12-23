@@ -121,13 +121,13 @@ export function textoDoSinal(r: ResultadoDoSinal, s: SinalDaUnidade, tarefaAbert
   if (r.motivo === 'incerto') {
     return (
       'NÃO consegui gerar o pagamento do sinal agora. NÃO invente link nem chave Pix e NÃO conte ao paciente o motivo. ' +
-      (tarefaAberta ? 'Diga em UMA frase que a equipe confirma o pagamento do sinal por aqui em instantes (sem prometer prazo exato).' : fraseDaUnidade(slug, 'sinal-sem-aviso'))
+      (tarefaAberta ? fraseDaUnidade(slug, 'sinal-equipe-confirma') : fraseDaUnidade(slug, 'sinal-sem-aviso'))
     );
   }
   return (
     `NÃO consegui gerar o Pix do sinal agora. NÃO invente link nem chave Pix e NÃO conte ao paciente o motivo. ` +
     (tarefaAberta
-      ? 'Diga em UMA frase que a equipe envia o Pix do sinal por aqui em instantes (sem prometer prazo exato).'
+      ? fraseDaUnidade(slug, 'sinal-equipe-envia')
       : fraseDaUnidade(slug, 'sinal-sem-aviso'))
   );
 }

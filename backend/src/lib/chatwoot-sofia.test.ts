@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { z } from 'zod';
 import { AIMessage, HumanMessage, type BaseMessage } from '@langchain/core/messages';
-import { FALLBACK_PRECO } from '../agent/guardrail.js';
+import { fraseDaUnidade } from '../agent/sem-promessa-de-retorno.js';
 import { DynamicStructuredTool } from '@langchain/core/tools';
 import type { Unit } from '@prisma/client';
 import {
@@ -693,7 +693,8 @@ test('valor depois da dor, DEPOIS do guardrail (CRM): reescrita de tom que levou
   assert.match(comTom, /só me conta/);
   // valor fora do catálogo: o guardrail troca TUDO por FALLBACK_PRECO; antepor o valor a ele se contradiria
   const fora = await rodarComResposta('A consulta é R$ 350 no dia, ou R$ 250 antes no Pix. O tratamento custa R$ 999. Qual horário fica melhor?');
-  assert.equal(fora, FALLBACK_PRECO.trim());
+  // Parauapebas está na regra do «não prometer retorno»: a frase de preço segurado é a da regra (a de antes é a das unidades de fora)
+  assert.equal(fora, fraseDaUnidade('doutor-hernia-parauapebas', 'fallback-preco').trim());
 }));
 
 test('trava do horário com a conduta LIGADA (produção): o gancho do laço é a composição — a trava do horário só por chave e unidade, a da promessa sempre; a continuação do «um cérebro» não leva nenhuma', async () => {
