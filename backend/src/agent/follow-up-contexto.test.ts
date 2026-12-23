@@ -3,7 +3,8 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { contextoDoFollowUp, correcaoDoDeslize, deslizeDoFollowUp, ofertaVigente, regrasDoContexto } from './follow-up.js';
+import { readFileSync } from 'node:fs';
+import { contextoDoDegrau, contextoDoFollowUp, correcaoDoDeslize, deslizeDoFollowUp, montarInstrucaoDoFollowUp, ofertaVigente, regrasDoContexto } from './follow-up.js';
 import { agoraLocalISO } from './consulta-que-passou.js';
 
 const FUSO = 'America/Sao_Paulo';
@@ -202,4 +203,75 @@ test('(acerto #862) escada de pagamento + áudio pendente: só a ordem do áudio
   assert.match(regras, /retome ESSE pedido/);
   assert.doesNotMatch(regras, /JÁ está marcada/);
   assert.match(correcaoDoDeslize('turno-de-novo', c), /áudio/);
+});
+
+// ---- acerto do #862 (sênior, 23/12): o conserto da escada tem de ter teste que caia se for desfeito ----
+
+const SEM_COMENTARIOS = (t: string): string => t.replace(/(^|\s)\/\*[\s\S]*?\*\//g, '$1').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
+const instrucaoDo = (escadaDePagamento: boolean, extra: { ultimoDegrau?: boolean; evitar?: string | null } = {}): string => {
+  const contexto = contextoDoDegrau(CONVERSA_DA_MARCACAO, MARCOU, FUSO, FALAS_DA_MARCACAO, { escadaDePagamento });
+  return montarInstrucaoDoFollowUp({
+    intencaoDoDegrau: 'Lembre o Pix da consulta.',
+    contexto,
+    regraDoNome: '- Chame-o de Maria.\n',
+    regraDePagamento: '',
+    pedidosDeNome: 0,
+    ultimoDegrau: extra.ultimoDegrau ?? false,
+    evitar: extra.evitar ?? null,
+    escadaDePagamento,
+    conversa: CONVERSA_DA_MARCACAO,
+  });
+};
+
+test('(acerto #862) a instrução da ESCADA não traz «ofereça verificar», «Ofereça VER» nem «algum daqueles»; traz «já está marcada»', () => {
+  const t = instrucaoDo(true);
+  assert.doesNotMatch(t, /ofereça verificar/);
+  assert.doesNotMatch(t, /Ofereça VER/);
+  assert.doesNotMatch(t, /algum daqueles/);
+  assert.doesNotMatch(t, /JÁ ofereceu horários/);
+  assert.match(t, /consulta deste paciente JÁ está marcada/);
+  // o resto da instrução segue inteiro
+  assert.match(t, /NÃO invente horário, preço, endereço nem disponibilidade\./);
+  assert.match(t, /esta mensagem não marca nada\./);
+  assert.match(t, /CONVERSA ATÉ AGORA:\nPACIENTE: tenho hernia/);
+});
+
+test('(acerto #862) os OUTROS degraus ficam com o texto de hoje (as duas linhas genéricas e a de «já ofereceu» no lugar)', () => {
+  const t = instrucaoDo(false);
+  assert.match(t, /NÃO invente horário, preço, endereço nem disponibilidade\. Se precisar falar de\n  horário, fale no geral e ofereça verificar\./);
+  assert.match(t, /esta mensagem não marca nada\. Ofereça VER os horários quando ele quiser\./);
+  assert.match(t, /Você JÁ ofereceu horários nesta conversa[^\n]*algum daqueles horários fica bom/);
+  assert.doesNotMatch(t, /consulta deste paciente JÁ está marcada/);
+  assert.match(instrucaoDo(false, { ultimoDegrau: true }), /ESTA É A ÚLTIMA/);
+  assert.match(instrucaoDo(true, { evitar: 'texto-recusado:hora-errada' }), /JÁ está marcada: não ofereça ver horários/);
+});
+
+test('(acerto #862) a ligação: escadaDePagamento → consulta marcada (contextoDoDegrau); sem ela o contexto é o de sempre', () => {
+  const com = contextoDoDegrau(CONVERSA_DA_MARCACAO, MARCOU, FUSO, FALAS_DA_MARCACAO, { escadaDePagamento: true });
+  assert.equal(com.consultaMarcada, true);
+  assert.equal(com.jaOfereceuHorarios, false);
+  for (const args of [{ escadaDePagamento: false }, {}]) {
+    const sem = contextoDoDegrau(CONVERSA_DA_MARCACAO, MARCOU, FUSO, FALAS_DA_MARCACAO, args);
+    assert.equal(sem.consultaMarcada, false);
+    assert.equal(sem.jaOfereceuHorarios, true);
+  }
+});
+
+test('(acerto #862) runAgentFollowUp usa essa ligação e essa instrução (padrão de saida-so-pela-porta.test.ts: lê o fonte)', () => {
+  const fonte = SEM_COMENTARIOS(readFileSync(new URL('./follow-up.ts', import.meta.url), 'utf8'));
+  const corpo = fonte.slice(fonte.indexOf('export async function runAgentFollowUp('));
+  assert.match(corpo, /contextoDoDegrau\(conversa, agora, fuso, falasDaIa, args\)/, 'o contexto não vem mais de contextoDoDegrau(…, args)');
+  assert.doesNotMatch(corpo, /contextoDoFollowUp\(/, 'runAgentFollowUp voltou a montar o contexto sem a escada');
+  assert.match(corpo, /montarInstrucaoDoFollowUp\(\{[\s\S]*contexto,[\s\S]*escadaDePagamento: args\.escadaDePagamento,[\s\S]*\}\)/, 'a instrução não sai de montarInstrucaoDoFollowUp com o contexto e a escada');
+  assert.match(corpo, /gerar\(instrucao\)/, 'o modelo não recebe a instrução montada');
+  assert.doesNotMatch(corpo, /ofereça verificar|Ofereça VER/, 'as linhas genéricas voltaram para dentro de runAgentFollowUp');
+});
+
+test('(acerto #862) a correção da escada não diz «de novo» (quem acabou de marcar não foi perguntado antes); a dos outros casos segue igual', () => {
+  const escada = correcaoDoDeslize('turno-de-novo', contextoDoDegrau(CONVERSA_DA_MARCACAO, MARCOU, FUSO, FALAS_DA_MARCACAO, { escadaDePagamento: true }));
+  assert.doesNotMatch(escada, /turno\) de novo/);
+  assert.match(escada, /JÁ está marcada/);
+  const outro = correcaoDoDeslize('turno-de-novo', contextoDoDegrau(CONVERSA_DA_MARCACAO, MARCOU, FUSO, FALAS_DA_MARCACAO, {}));
+  assert.match(outro, /perguntou «manhã ou tarde\?» \(ou o turno\) de novo/);
+  assert.match(outro, /algum dos horários que você passou fica bom/);
 });

@@ -20,6 +20,8 @@ test('«boa noite de sono» de manhã não é deslize de período; «ótima noit
   assert.equal(deslizeDoFollowUp('Qualquer coisa me chama. Tenha uma boa noite de sono!', c, agora), 'periodo-errado');
   assert.equal(deslizeDoFollowUp('Te desejo uma ótima noite de sono.', c, agora), 'periodo-errado');
   assert.equal(deslizeDoFollowUp('Espero que você tenha uma boa noite de sono.', c, agora), 'periodo-errado');
+  // limite conhecido (documentado em follow-up.ts): o «ter» faz o desejo indireto parecer assunto
+  assert.equal(deslizeDoFollowUp('Espero que você consiga ter uma boa noite de sono.', c, agora), null);
   assert.equal(deslizeDoFollowUp('Quando você conseguir dormir uma boa noite de sono, me conta como foi.', c, agora), null);
   assert.equal(deslizeDoFollowUp('Tenha uma boa noite de sono hoje. Boa noite!', c, agora), 'periodo-errado', 'o «Boa noite!» solto continua pegando');
 });

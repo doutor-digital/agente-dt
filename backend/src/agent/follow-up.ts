@@ -367,10 +367,11 @@ export function regrasDoContexto(c: ContextoDoFollowUp): string {
 
 /**
  * «boa/ótima noite» em qualquer lugar do texto: de manhã é erro (Rio Verde 08:03, «Te desejo uma ótima noite»). «bom dia» / «um ótimo dia» à tarde são despedida normal e não entram.
- * «Ter uma boa noite de sono» como assunto («a dor tem te deixado ter uma boa noite de sono?») NÃO é o período do dia e serve de manhã; como DESEJO («tenha», «espero que tenha», «te desejo») continua erro.
+ * «Ter uma boa noite de sono» como assunto («a dor tem te deixado ter uma boa noite de sono?») NÃO é o período do dia e serve de manhã; como DESEJO direto («tenha», «espero que tenha», «te desejo») continua erro.
+ * LIMITE CONHECIDO: «espero que você consiga ter uma boa noite de sono» passa (o «ter» o faz parecer assunto).
  */
 const NOITE_DITA = /(?<!\p{L})(?:boa|[óo]tima|excelente|linda|aben[cç]oada)\s+noite(?!\p{L})/iu;
-/** «ter/conseguir/dormir uma boa noite de sono» é o ASSUNTO (o sono dele), não o período. «Tenha/espero que tenha/te desejo uma boa noite de sono» não casa aqui (nem «tenha» é «ter»): segue sendo erro de manhã. */
+/** «ter/conseguir/dormir uma boa noite de sono» é o ASSUNTO (o sono dele), não o período. «Tenha/espero que tenha/te desejo uma boa noite de sono» não casa aqui (nem «tenha» é «ter»): segue sendo erro de manhã; «consiga ter uma boa noite de sono» casa e passa (limite conhecido). */
 const NOITE_DE_SONO_COMO_ASSUNTO = /(?<!\p{L})(?:ter|tendo|tido|teve|tem|tinha|tive|conseguir|conseguindo|conseguiu|dormir)\s+(?:um[a]?\s+)?(?:boa|[óo]tima|excelente|linda|aben[cç]oada)\s+noite\s+de\s+sono(?!\p{L})/giu;
 
 /** O texto pronto da régua escorregou no contexto? Devolve o motivo (para a nova tentativa) ou null. */
@@ -388,12 +389,65 @@ export function deslizeDoFollowUp(texto: string, c: ContextoDoFollowUp, agoraLoc
 export function correcaoDoDeslize(motivo: 'periodo-errado' | 'turno-de-novo', c: ContextoDoFollowUp): string {
   return motivo === 'periodo-errado'
     ? `Sua tentativa anterior foi descartada porque falou do período errado do dia: agora são ${c.horaLocal}, então é «${c.cumprimento}». Escreva de novo.`
-    : 'Sua tentativa anterior foi descartada porque perguntou «manhã ou tarde?» (ou o turno) de novo. Escreva de novo sem perguntar turno: ' +
+    : c.consultaMarcada && !c.pedidoDeAudioPendente
+      ? // quem acabou de marcar não foi perguntado antes: «de novo» não vale aqui
+        'Sua tentativa anterior foi descartada porque perguntou «manhã ou tarde?» (ou o turno), e a consulta dele JÁ está marcada. Escreva de novo sem perguntar turno nem horário e sem oferecer ver outros: fale só da consulta marcada e do que a intenção pede (o pagamento).'
+      : 'Sua tentativa anterior foi descartada porque perguntou «manhã ou tarde?» (ou o turno) de novo. Escreva de novo sem perguntar turno: ' +
         (c.pedidoDeAudioPendente
           ? 'retome o pedido de ele escrever o que mandou no áudio.'
-          : c.consultaMarcada
-            ? 'a consulta dele JÁ está marcada: fale só dela e do que a intenção pede (o pagamento), sem perguntar horário nem oferecer ver outros.'
-            : 'pergunte se algum dos horários que você passou fica bom ou se ele quer que você veja outros.');
+          : 'pergunte se algum dos horários que você passou fica bom ou se ele quer que você veja outros.');
+}
+
+/** O contexto do degrau: a escada de pagamento (`escadaDePagamento`) é quem JÁ marcou (`consultaMarcada`). A ligação mora aqui para o teste pegar. */
+export function contextoDoDegrau(
+  conversa: string,
+  agora: Date,
+  fuso: string,
+  falasDaIa: readonly FalaDaIa[] | undefined,
+  args: Pick<FollowUpArgs, 'escadaDePagamento'>,
+): ContextoDoFollowUp {
+  return contextoDoFollowUp(conversa, agora, fuso, falasDaIa, { consultaMarcada: args.escadaDePagamento === true });
+}
+
+/** A instrução inteira do degrau (pura, para o teste conferir o texto: a escada de pagamento não oferece ver horários; os outros degraus ficam como sempre). */
+export function montarInstrucaoDoFollowUp(p: {
+  intencaoDoDegrau: string;
+  contexto: ContextoDoFollowUp;
+  regraDoNome: string;
+  regraDePagamento: string;
+  pedidosDeNome: number;
+  ultimoDegrau: boolean;
+  evitar?: string | null;
+  escadaDePagamento?: boolean;
+  conversa: string;
+}): string {
+  const { contexto, pedidosDeNome, conversa } = p;
+  return `
+VOCÊ ESTÁ RETOMANDO UMA CONVERSA QUE PAROU. O paciente não respondeu sua última
+mensagem. Escreva UMA mensagem curta de reengajamento.
+
+O QUE ESTA MENSAGEM PRECISA FAZER:
+${p.intencaoDoDegrau}
+
+REGRAS:
+- UMA mensagem só, curta. Duas ou três linhas no máximo.
+- NÃO se reapresente e NÃO recomece a conversa. Ele já sabe quem você é.
+- NÃO repita literalmente o que você já disse — ele leu e não respondeu.
+- NÃO cobre resposta ("você sumiu", "ainda está aí?"). Cobrança afasta.
+- NÃO invente horário, preço, endereço nem disponibilidade.${contexto.consultaMarcada ? '' : ' Se precisar falar de\n  horário, fale no geral e ofereça verificar.'}
+- NUNCA diga que deixou, deixa ou vai deixar horário reservado, guardado ou garantido:
+  esta mensagem não marca nada.${contexto.consultaMarcada ? '' : ' Ofereça VER os horários quando ele quiser.'}
+- PROIBIDO deixar lacuna: nada de "[chave]", "R$ [valor]", "{endereço}", "XXX".
+  Ou você escreve o dado exato que está nas Fontes Oficiais, ou não fala dele.
+- Retome pelo que ELE contou: a queixa, a preferência, o que ficou pendente.
+${regrasDoContexto(contexto)}
+${p.regraDoNome}${p.regraDePagamento}
+${pedidosDeNome >= LIMITE_TENTATIVAS ? `- NÃO peça o nome: você já pediu ${pedidosDeNome} vezes e ele não deu. Siga sem.\n` : ''}${p.ultimoDegrau ? '- ESTA É A ÚLTIMA. Despeça-se com a porta aberta e NÃO faça pergunta.' : ''}${p.evitar ? `\n- ${instrucaoParaEvitar(p.evitar, { ultimoDegrau: p.ultimoDegrau, escadaDePagamento: p.escadaDePagamento })}` : ''}
+
+Responda APENAS com o texto da mensagem, sem aspas e sem explicação.
+
+CONVERSA ATÉ AGORA:
+${conversa}`.trim();
 }
 
 export async function runAgentFollowUp(args: FollowUpArgs): Promise<string | null> {
@@ -440,33 +494,18 @@ export async function runAgentFollowUp(args: FollowUpArgs): Promise<string | nul
   }
 
   const fuso = fusoDaUnidade(unit);
-  const contexto = contextoDoFollowUp(conversa, agora, fuso, falasDaIa, { consultaMarcada: args.escadaDePagamento === true });
-  const instrucao = `
-VOCÊ ESTÁ RETOMANDO UMA CONVERSA QUE PAROU. O paciente não respondeu sua última
-mensagem. Escreva UMA mensagem curta de reengajamento.
-
-O QUE ESTA MENSAGEM PRECISA FAZER:
-${intencaoDoDegrauParaAUnidade(intencao, unit, sinalDaUnidade(unit) !== null)}
-
-REGRAS:
-- UMA mensagem só, curta. Duas ou três linhas no máximo.
-- NÃO se reapresente e NÃO recomece a conversa. Ele já sabe quem você é.
-- NÃO repita literalmente o que você já disse — ele leu e não respondeu.
-- NÃO cobre resposta ("você sumiu", "ainda está aí?"). Cobrança afasta.
-- NÃO invente horário, preço, endereço nem disponibilidade.${contexto.consultaMarcada ? '' : ' Se precisar falar de\n  horário, fale no geral e ofereça verificar.'}
-- NUNCA diga que deixou, deixa ou vai deixar horário reservado, guardado ou garantido:
-  esta mensagem não marca nada.${contexto.consultaMarcada ? '' : ' Ofereça VER os horários quando ele quiser.'}
-- PROIBIDO deixar lacuna: nada de "[chave]", "R$ [valor]", "{endereço}", "XXX".
-  Ou você escreve o dado exato que está nas Fontes Oficiais, ou não fala dele.
-- Retome pelo que ELE contou: a queixa, a preferência, o que ficou pendente.
-${regrasDoContexto(contexto)}
-${regraDoNome(nome)}${regraDePagamento(unit)}
-${pedidosDeNome >= LIMITE_TENTATIVAS ? `- NÃO peça o nome: você já pediu ${pedidosDeNome} vezes e ele não deu. Siga sem.\n` : ''}${args.ultimoDegrau ? '- ESTA É A ÚLTIMA. Despeça-se com a porta aberta e NÃO faça pergunta.' : ''}${args.evitar ? `\n- ${instrucaoParaEvitar(args.evitar, { ultimoDegrau: args.ultimoDegrau, escadaDePagamento: args.escadaDePagamento })}` : ''}
-
-Responda APENAS com o texto da mensagem, sem aspas e sem explicação.
-
-CONVERSA ATÉ AGORA:
-${conversa}`.trim();
+  const contexto = contextoDoDegrau(conversa, agora, fuso, falasDaIa, args);
+  const instrucao = montarInstrucaoDoFollowUp({
+    intencaoDoDegrau: intencaoDoDegrauParaAUnidade(intencao, unit, sinalDaUnidade(unit) !== null),
+    contexto,
+    regraDoNome: regraDoNome(nome),
+    regraDePagamento: regraDePagamento(unit),
+    pedidosDeNome,
+    ultimoDegrau: args.ultimoDegrau,
+    evitar: args.evitar,
+    escadaDePagamento: args.escadaDePagamento,
+    conversa,
+  });
 
   try {
     const model = createChatModel(unit, { maxTokens: 300 });
@@ -492,12 +531,12 @@ ${conversa}`.trim();
     const agoraLocal = agoraLocalISO(fuso, agora);
     const deslize = deslizeDoFollowUp(texto, contexto, agoraLocal);
     if (deslize) {
-      logger.warn({ unit: unit.slug, leadId: args.leadId, deslize }, 'follow-up: escorregou no contexto — nova tentativa');
+      logger.warn({ unit: unit.slug, leadId: args.leadId, deslize, consultaMarcada: contexto.consultaMarcada }, 'follow-up: escorregou no contexto — nova tentativa');
       texto = await gerar(`${instrucao}\n\n${correcaoDoDeslize(deslize, contexto)}`);
       // Sem 3ª tentativa e sem devolver null: null faz o worker repor o MESMO degrau (varredura a cada 60 s) = laço de chamadas (sênior, 21/12).
       // A 2ª tentativa segue pelo caminho de sempre (tratarTextoDaRegua); o deslize repetido só fica no log para medir.
       const deNovo = deslizeDoFollowUp(texto, contexto, agoraLocal);
-      if (deNovo) logger.warn({ unit: unit.slug, leadId: args.leadId, deslize: deNovo }, 'follow-up: escorregou de novo no contexto — segue a 2ª tentativa');
+      if (deNovo) logger.warn({ unit: unit.slug, leadId: args.leadId, deslize: deNovo, consultaMarcada: contexto.consultaMarcada }, 'follow-up: escorregou de novo no contexto — segue a 2ª tentativa');
     }
 
     return await tratarTextoDaRegua(texto, { unit, base, contato, rede, leadId: args.leadId, rotulo: 'follow-up' });
