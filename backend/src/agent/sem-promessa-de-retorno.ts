@@ -228,7 +228,7 @@ export function textoDaRecusaDaFranquia(slug: string | null | undefined, opcoes:
  * Acrescenta no FIM da descrição, uma vez só. Fora da regra: a descrição de antes, intacta.
  */
 const CASO_E_DO_PAUSAR_IA =
-  ' Há também o caso (e): o paciente perguntar algo que NÃO está nas fontes e você não sabe. Aí use pausar_ia com o motivo (nunca diga «vou confirmar» nem «te retorno»: ' +
+  ' Além dos casos acima (o «APENAS» deles não vale para este) há o caso (e): o paciente perguntar algo que NÃO está nas fontes e você não sabe. Aí use pausar_ia com o motivo (nunca diga «vou confirmar» nem «te retorno»: ' +
   'avise em UMA frase que vai pedir pra equipe responder por aqui, sem prometer retorno nem prazo).';
 
 export function descricaoDoPausarIa(slug: string | null | undefined, descricao: string): string {
