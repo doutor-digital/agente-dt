@@ -431,7 +431,7 @@ ${lista}
     siga o caminho de "se preferir lá" acima.
 ${fraseDaUnidade(unit.slug, 'rede-sem-unidade-no-estado')}
   Nos dois casos chame criar_tarefa com o texto "Paciente pergunta se há unidade em {cidade} —
-  confirmar e responder": a rede é maior que esta lista, e a equipe confirma.${perguntarCidade && propria ? `\n\n${renderOndeMora(propria)}` : ''}`;
+  confirmar e responder": ${fraseDaUnidade(unit.slug, 'rede-tarefa')}${perguntarCidade && propria ? `\n\n${renderOndeMora(propria)}` : ''}`;
 }
 
 /** As outras unidades agrupadas por UF ("PA — Pará:"), estados em ordem; sem UF reconhecida, no fim. */

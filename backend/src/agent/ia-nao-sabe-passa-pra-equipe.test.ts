@@ -20,8 +20,10 @@ import { textoDoSinal } from './sinal-pix-tool.js';
 import { passoDoComprovante } from './etapa-da-conversa.js';
 import { renderPerguntaDoPaciente } from './pergunta-do-paciente.js';
 import { exemplosDaEtapa } from './etapa-da-conversa.js';
+import { recusaCertaDaFranquia, recusaDeHorarioOcupado } from '../services/spine.service.js';
 import { orientacaoPixDepoisSemSinal } from './pix-depois-de-marcar.js';
 import { PRESETS, passosDoPresetParaUnidade } from '../lib/follow-up-presets.js';
+import { intencaoSemPromessa } from './sem-promessa-de-retorno.js';
 import { fraseDaUnidade } from './sem-promessa-de-retorno.js';
 import { readFileSync } from 'node:fs';
 import type { KommoClient } from '../services/kommo.service.js';
@@ -258,6 +260,13 @@ test('as frases que a revisão do sênior achou (#884): exemplo da etapa «pagar
   assert.doesNotMatch(textoDentro, /diga que a equipe manda a chave em seguida/);
   assert.match(textoDentro, /não diga que a equipe manda a chave nem prometa retorno ou prazo; deixe a chave desta mensagem de fora\. Diga que depois desse prazo/);
   assert.match(JSON.stringify(preset.steps), /a equipe manda a chave em seguida/, 'o modelo original NÃO foi mudado (nem o que a tela mostra fora da regra)');
+  // texto JÁ gravado no banco (cópia antiga do modelo): trocado na hora de montar a mensagem, só nas unidades da regra — sem tocar no banco
+  const gravado = preset.steps[0]!.intencao;
+  assert.equal(intencaoSemPromessa(gravado, 'doutor-hernia-salto'), gravado);
+  assert.equal(intencaoSemPromessa(gravado, undefined), gravado);
+  assert.doesNotMatch(intencaoSemPromessa(gravado, DENTRO), /diga que a equipe manda a chave em seguida/);
+  assert.equal(intencaoSemPromessa('texto sem a frase', DENTRO), 'texto sem a frase');
+  assert.match(readFileSync(new URL('./follow-up.ts', import.meta.url), 'utf8'), /intencaoDoDegrau: intencaoSemPromessa\(intencaoDoDegrauParaAUnidade\(.*\), unit\.slug\)/, 'o follow-up troca o texto gravado ao montar a mensagem');
   const controller = readFileSync(new URL('../controllers/follow-up.controller.ts', import.meta.url), 'utf8');
   assert.equal((controller.match(/passosDoPresetParaUnidade\(/g) ?? []).length, 3, 'a tela (2x) e a criação da regra (1x) passam pela unidade');
 
@@ -268,4 +277,16 @@ test('as frases que a revisão do sênior achou (#884): exemplo da etapa «pagar
   // «horário ocupado que talvez seja do paciente» sem o aviso à equipe: não promete «vai verificar»
   assert.doesNotMatch(fraseDaUnidade(DENTRO, 'agenda-sem-conferir-sem-aviso'), /vai verificar|atendente humano/);
   assert.match(fraseDaUnidade(DENTRO, 'agenda-sem-conferir-sem-aviso'), /passe a conversa para a equipe \(pausar_ia\)/);
+});
+
+test('«horário ocupado» é só o conflito de horário da franquia (409/422): 400/401/403, rede e 5xx não são «ocupado»', () => {
+  for (const e of ['409: Horário indisponível', '422: data no passado']) assert.equal(recusaDeHorarioOcupado(e) && recusaCertaDaFranquia(e), true, e);
+  for (const e of ['400: x', '401: token inválido', '403: sem permissão', '404: não encontrado', '408: x', '429: x', '500: x', '502: x', '?: timeout of 15000ms exceeded', '', 'socket hang up']) assert.equal(recusaDeHorarioOcupado(e), false, e);
+  assert.equal(recusaDeHorarioOcupado(null), false);
+  assert.equal(recusaDeHorarioOcupado(undefined), false);
+});
+
+test('rede: a tarefa «confirmar e responder» não faz a IA prometer à paciente (dentro); fora, «a equipe confirma» como sempre', () => {
+  assert.equal(fraseDaUnidade('doutor-hernia-salto', 'rede-tarefa'), 'a rede é maior que esta lista, e a equipe confirma.');
+  assert.match(fraseDaUnidade(DENTRO, 'rede-tarefa'), /a equipe vai responder à pergunta dele \(sem prometer retorno nem prazo a ele\)/);
 });

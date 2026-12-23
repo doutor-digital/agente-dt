@@ -1,4 +1,4 @@
-import { fraseDaUnidade, semPromessaDeRetorno } from '../agent/sem-promessa-de-retorno.js';
+import { fraseDaUnidade, intencaoSemPromessa, semPromessaDeRetorno } from '../agent/sem-promessa-de-retorno.js';
 
 export interface Degrau {
   aposMin: number;
@@ -220,9 +220,7 @@ export const PRESETS: Preset[] = [
  */
 export function passosDoPresetParaUnidade(steps: Degrau[], slug: string | null | undefined): Degrau[] {
   if (!semPromessaDeRetorno(slug)) return steps;
-  const antes = fraseDaUnidade(null, 'preset-chave-faltando');
-  const depois = fraseDaUnidade(slug, 'preset-chave-faltando');
-  return steps.map((d) => ({ ...d, intencao: d.intencao.split(antes).join(depois) }));
+  return steps.map((d) => ({ ...d, intencao: intencaoSemPromessa(d.intencao, slug) }));
 }
 
 export function ehIntocavel(lossReasonId: number | null | undefined): boolean {

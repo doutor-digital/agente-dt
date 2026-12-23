@@ -155,6 +155,11 @@ const FRASES = {
     antes: 'A equipe envia a chave do PIX para garantir a vaga.',
     depois: 'Para garantir a vaga é preciso o pagamento antecipado por Pix, mas a chave NÃO está nas fontes: NÃO escreva chave nem lacuna nesta mensagem e NÃO prometa que a equipe envia.',
   },
+  /** `renderRedeDeUnidades`, fim: a tarefa pedida ao modelo existe para a equipe responder à pergunta dele (não para ele prometer). */
+  'rede-tarefa': {
+    antes: 'a rede é maior que esta lista, e a equipe confirma.',
+    depois: 'a rede é maior que esta lista, e a equipe vai responder à pergunta dele (sem prometer retorno nem prazo a ele).',
+  },
   'agendar-equipe-avisada': {
     antes: 'Diga em UMA frase que vai confirmar com a equipe e responde ao paciente por aqui (sem prometer prazo).',
     depois: 'Diga em UMA frase que vai pedir pra equipe responder por aqui e passe a conversa para a equipe (pausar_ia); sem prometer retorno nem prazo.',
@@ -267,7 +272,7 @@ export function textoDaRecusaDaFranquia(slug: string | null | undefined, opcoes:
   if (opcoes.incerta) {
     // timeout, queda de rede, 5xx, 408/429: a clínica pode ter criado a consulta antes do erro — não é «ocupado» e não oferece outro horário
     return (
-      'PARE AQUI: a clínica não respondeu com clareza, então a consulta PODE ter sido criada. NÃO diga que marcou, NÃO diga que o horário foi ocupado, NÃO ofereça outro horário e NÃO chame agendar_consulta de novo. ' +
+      'PARE AQUI: a clínica não confirmou a marcação (se o erro foi de rede ou do servidor, a consulta PODE ter sido criada). NÃO diga que marcou, NÃO diga que o horário foi ocupado, NÃO ofereça outro horário e NÃO chame agendar_consulta de novo. ' +
       (opcoes.equipeAvisada
         ? 'Responda pedindo desculpas em UMA frase, sem termo técnico, que não conseguiu confirmar a marcação agora e que vai pedir pra equipe conferir e responder por aqui, e passe a conversa para a equipe (pausar_ia); sem prometer retorno nem prazo.'
         : 'O aviso à equipe NÃO saiu: NÃO prometa retorno da equipe. Responda pedindo desculpas em UMA frase, sem termo técnico, que não conseguiu confirmar a marcação agora; se o paciente insistir, passe a conversa para a equipe (pausar_ia).')
@@ -286,6 +291,15 @@ export function textoDaRecusaDaFranquia(slug: string | null | undefined, opcoes:
       ? 'Responda pedindo desculpas em UMA frase, sem termo técnico, que vai pedir pra equipe responder por aqui, e passe a conversa para a equipe (pausar_ia); sem prometer retorno nem prazo.'
       : 'O aviso à equipe NÃO saiu: NÃO prometa retorno da equipe. Responda pedindo desculpas em UMA frase, sem termo técnico, que não conseguiu marcar agora; se o paciente insistir, encaminhe a um atendente humano.')
   );
+}
+
+/**
+ * A intenção de um degrau de follow-up que JÁ está gravada no banco (a escada é copiada do modelo quando a unidade salva a regra): o texto antigo («a equipe manda a chave em seguida»)
+ * não muda sozinho no banco, então é trocado na hora de montar a mensagem, só nas unidades da regra. Sem a frase ou fora da regra: o mesmo texto, nada muda.
+ */
+export function intencaoSemPromessa(intencao: string, slug: string | null | undefined): string {
+  if (!semPromessaDeRetorno(slug)) return intencao;
+  return intencao.split(FRASES['preset-chave-faltando'].antes).join(FRASES['preset-chave-faltando'].depois);
 }
 
 /**

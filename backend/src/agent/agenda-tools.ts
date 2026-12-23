@@ -6,7 +6,7 @@ import { valorDaConsultaAoAgendar } from '../lib/valor-consulta-agendar.js';
 import { logger } from '../lib/logger.js';
 import type { TraceRecorder } from './trace-recorder.js';
 import type { KommoClient } from '../services/kommo.service.js';
-import { SpineService, recusaCertaDaFranquia } from '../services/spine.service.js';
+import { SpineService, recusaCertaDaFranquia, recusaDeHorarioOcupado } from '../services/spine.service.js';
 import { travaDaUnidadeDeAtendimento } from '../lib/trava-unidade-atendimento.js';
 import { esquemaDaUnidade } from '../lib/kommo-schema.js';
 import { AgendaService, DURACAO_NA_FRANQUIA_MIN, toMinutes } from '../services/agenda.service.js';
@@ -1902,8 +1902,9 @@ export function buildAgendarConsulta({ unit, recorder, kommo, telefoneDaConversa
         // Dentro da regra do «não prometer retorno» (as 9 da Suzanne e gêmeas): a 1ª recusa seguida manda consultar de novo e oferecer OUTRO horário, sem promessa e sem pausar;
         // só a 2ª passa a conversa, e então a equipe é avisada por tarefa (como no ramo «agenda sem conferir»). Fora dela, o texto de antes e nada de tarefa nova.
         const naRegra = semPromessaDeRetorno(fresca.slug);
-        // recusa CERTA = a franquia não criou a consulta (4xx). Timeout, queda de rede, 5xx, 408 e 429 são INCERTOS: a consulta pode ter sido criada antes do erro (`recusaCertaDaFranquia`).
-        const incerta = naRegra && !recusaCertaDaFranquia(r.error);
+        // «ocupado» = recusa CERTA (a franquia não criou a consulta) POR CONFLITO DE HORÁRIO (409/422, como a franquia responde). Qualquer outro erro — timeout, queda de rede, 5xx, 408, 429
+        // (a consulta pode ter sido criada antes do erro) e 4xx que não é de horário (401, 403, 400…: o problema não é o horário) — não diz «ocupado», não oferece outro horário e não conta.
+        const incerta = naRegra && !(recusaCertaDaFranquia(r.error) && recusaDeHorarioOcupado(r.error));
         // quem recusou: o cartão; sem cartão (CRM sem lead), a conversa (o telefone dela). Sem nenhum dos dois, não conta (a chave seria de todos os pacientes da unidade).
         const quem = args.leadId ?? (fim8(foneInformado ?? foneLead) ? `tel:${fim8(foneInformado ?? foneLead)}` : null);
         const segundaVez = naRegra && !incerta && registrarRecusaDaFranquia(fresca.slug, quem);
@@ -1912,7 +1913,7 @@ export function buildAgendarConsulta({ unit, recorder, kommo, telefoneDaConversa
             ? await avisarEquipe(
                 'agenda_recusada',
                 incerta
-                  ? `a clínica NÃO respondeu com clareza ao marcar (${r.error}): a consulta PODE ter sido criada. Último horário pedido: ${args.data} ${args.hora}. A IA não disse que marcou nem que estava ocupado e passou a conversa para a equipe`
+                  ? `a clínica NÃO confirmou a marcação (${r.error}): se o erro foi de rede ou do servidor, a consulta PODE ter sido criada. Último horário pedido: ${args.data} ${args.hora}. A IA não disse que marcou nem que estava ocupado e passou a conversa para a equipe`
                   : `a clínica recusou a marcação DUAS VEZES seguidas (${r.error}). Último horário pedido: ${args.data} ${args.hora}. A IA passou a conversa para a equipe`,
                 `${args.data}T${args.hora}`,
               )
