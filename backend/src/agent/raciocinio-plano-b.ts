@@ -54,7 +54,8 @@ function temMarcaDeCache(content: unknown): boolean {
 
 function semMarcaDeCache(m: BaseMessage): BaseMessage {
   if (!temMarcaDeCache(m.content)) return m;
-  const marcados = (m.content as unknown[]).map((b) => !!b && typeof b === 'object' && 'cache_control' in (b as object));
+  // só a mensagem de SISTEMA tem o desenho de 2 blocos marcados (`blocosDoSistemaAnthropic`); nas outras, os blocos seguem separados por linha em branco, como sempre
+  const marcados = (m.content as unknown[]).map((b) => m.getType() === 'system' && !!b && typeof b === 'object' && 'cache_control' in (b as object));
   const blocos = (m.content as unknown[]).map((b) => {
     if (!b || typeof b !== 'object') return b;
     const { cache_control: _marca, ...resto } = b as Record<string, unknown>;

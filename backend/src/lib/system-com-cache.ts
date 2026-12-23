@@ -54,8 +54,8 @@ export function sistemaComCache(
  * `cacheable` se parte em `corteDaUnidade` (ver `composeSystemPromptParts`): o BASE (regras da rede e da clínica, ~40 mil tokens, igual entre
  * dias) e o bloco POR UNIDADE (`<calendario>` com a data do dia, `<onde_fica>`, `<aprendizados>`, ~5 mil tokens). Antes era uma marca só no fim
  * do bloco inteiro: a data nova trocava o hash, então a chamada que pegasse a virada do dia regravava os ~45 mil tokens. Cuidado com o número:
- * as 140 regravações em 142 dias-unidade (15 a 21/12) NÃO eram da data — a maior parte era o cache de 1 h expirando de madrugada (o aquecedor só
- * roda das 6 às 23 h, e a virada do dia cai quando o cache já expirou). O ganho da divisão em 2 blocos vale onde há tráfego na virada do dia
+ * as 140 regravações em 142 dias-unidade (15 a 21/12) não eram todas da data — a maior parte era, ao que tudo indica, o cache de 1 h expirando de madrugada
+ * (o aquecedor roda das 6 às 23 h por padrão, e a virada do dia cai quando o cache já expirou); a divisão das causas não foi medida. O ganho da divisão em 2 blocos vale onde há tráfego na virada do dia
  * (ou se o aquecedor passar a rodar de noite); o efeito isolado da data não foi medido.
  * Com a marca no fim do base, o que muda de dia em dia é só o 2º bloco. O texto não muda: os dois blocos juntos são, byte a byte, `cacheable`
  * (o bloco por unidade leva o '\n\n' que separava as partes). `dinamico` (o que muda por turno) vai por último, SEM marca.
@@ -68,6 +68,15 @@ export function sistemaComCache(
  */
 export type BlocoDeTexto = { type: 'text'; text: string; cache_control?: { type: 'ephemeral'; ttl: '1h' } };
 
+// o aviso do corte inválido sai no máximo 1 vez a cada 10 min: a função roda em TODO turno e em toda varredura do aquecedor, e o log (nível ≥ warn) grava no banco
+const AVISO_DE_CORTE_A_CADA_MS = 10 * 60_000;
+let ultimoAvisoDeCorteMs = Number.NEGATIVE_INFINITY;
+const agoraMs = () => Date.now();
+/** Só para teste: zera o intervalo do aviso. */
+export function zerarAvisoDeCorte(): void {
+  ultimoAvisoDeCorteMs = Number.NEGATIVE_INFINITY;
+}
+
 export function blocosDoSistemaAnthropic(partes: { cacheable: string; corteDaUnidade: number; dinamico?: string }): BlocoDeTexto[] {
   const { cacheable, corteDaUnidade } = partes;
   const marca = { type: 'ephemeral', ttl: '1h' } as const;
@@ -76,7 +85,8 @@ export function blocosDoSistemaAnthropic(partes: { cacheable: string; corteDaUni
   const dividir = Number.isInteger(corteDaUnidade) && corteDaUnidade > 0 && corteDaUnidade < cacheable.length && cacheable.startsWith('\n\n', corteDaUnidade);
   // prompt único (corte = tamanho do texto: o bloco por unidade vai no dinâmico) é uma marca só de propósito; qualquer outro corte que não vale é
   // um texto de `cacheable` mexido depois do corte, e a marca única custa a vantagem dos 2 blocos (a virada do dia regrava tudo) — melhor avisar
-  if (!dividir && corteDaUnidade !== cacheable.length) {
+  if (!dividir && corteDaUnidade !== cacheable.length && agoraMs() - ultimoAvisoDeCorteMs >= AVISO_DE_CORTE_A_CADA_MS) {
+    ultimoAvisoDeCorteMs = agoraMs();
     logger.warn({ corteDaUnidade, tamanho: cacheable.length }, 'blocosDoSistemaAnthropic: corte da unidade inválido — voltando para UMA marca de cache só');
   }
   return [

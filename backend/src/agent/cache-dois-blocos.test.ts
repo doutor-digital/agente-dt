@@ -8,7 +8,7 @@ import { composeSystemPromptParts } from './prompt-composer.js';
 import { mensagensParaOpenAI } from './ia-barata-na-frente.js';
 import { mensagensParaPlanoB } from './raciocinio-plano-b.js';
 import { logger } from '../lib/logger.js';
-import { blocosDoSistemaAnthropic, juntarBlocosDoSistema, sistemaDoAtendimentoAnthropic } from '../lib/system-com-cache.js';
+import { blocosDoSistemaAnthropic, juntarBlocosDoSistema, sistemaDoAtendimentoAnthropic, zerarAvisoDeCorte } from '../lib/system-com-cache.js';
 
 /**
  * S1 (22/12/2026): o prefixo de 1 h da Sofia (Kommo) tinha `<calendario>` com a data do dia dentro do bloco único; a virada do dia regravava
@@ -113,24 +113,36 @@ test('sem bloco por unidade no prefixo (prompt único: o calendário vai no din�
 });
 
 test('corte inválido nunca gera bloco vazio, nem corta no meio de uma frase, nem perde texto', () => {
-  for (const corte of [0, -1, 5.5, 99, Number.NaN, 2]) {
-    const blocos = blocosDoSistemaAnthropic({ cacheable: 'ab\n\ncde', corteDaUnidade: corte === 2 ? 3 : corte });
-    assert.equal(blocos.length, 1, `corte ${corte}`);
-    assert.equal(blocos[0]!.text, 'ab\n\ncde');
+  const calado = mock.method(logger, 'warn', () => undefined);
+  try {
+    for (const corte of [0, -1, 5.5, 99, Number.NaN, 2]) {
+      const blocos = blocosDoSistemaAnthropic({ cacheable: 'ab\n\ncde', corteDaUnidade: corte === 2 ? 3 : corte });
+      assert.equal(blocos.length, 1, `corte ${corte}`);
+      assert.equal(blocos[0]!.text, 'ab\n\ncde');
+    }
+    const dois = blocosDoSistemaAnthropic({ cacheable: 'ab\n\ncde', corteDaUnidade: 2 });
+    assert.deepEqual(dois.map((b) => b.text), ['ab', '\n\ncde']);
+  } finally {
+    calado.mock.restore();
   }
-  const dois = blocosDoSistemaAnthropic({ cacheable: 'ab\n\ncde', corteDaUnidade: 2 });
-  assert.deepEqual(dois.map((b) => b.text), ['ab', '\n\ncde']);
 });
 
-test('corte inválido volta para 1 marca e AVISA no log; prompt único (corte = tamanho) e corte válido ficam calados', () => {
+test('corte inválido volta para 1 marca e AVISA no log (no máximo 1 vez por intervalo); prompt único (corte = tamanho) e corte válido ficam calados', () => {
   const aviso = mock.method(logger, 'warn', () => undefined);
+  zerarAvisoDeCorte();
   try {
     blocosDoSistemaAnthropic({ cacheable: 'ab\n\ncde', corteDaUnidade: 99 });
+    assert.equal(aviso.mock.callCount(), 1);
     blocosDoSistemaAnthropic({ cacheable: 'ab\n\ncde', corteDaUnidade: 3 });
-    assert.equal(aviso.mock.callCount(), 2, 'um aviso por corte que não vale');
+    assert.equal(aviso.mock.callCount(), 1, 'a função roda em todo turno: o aviso não pode virar uma linha de log (gravada no banco) por chamada');
+    zerarAvisoDeCorte();
+    blocosDoSistemaAnthropic({ cacheable: 'ab\n\ncde', corteDaUnidade: 3 });
+    assert.equal(aviso.mock.callCount(), 2, 'passado o intervalo, avisa de novo');
     blocosDoSistemaAnthropic({ cacheable: 'ab\n\ncde', corteDaUnidade: 'ab\n\ncde'.length });
     blocosDoSistemaAnthropic({ cacheable: 'ab\n\ncde', corteDaUnidade: 2 });
-    assert.equal(aviso.mock.callCount(), 2);
+    zerarAvisoDeCorte();
+    blocosDoSistemaAnthropic({ cacheable: 'ab\n\ncde', corteDaUnidade: 'ab\n\ncde'.length });
+    assert.equal(aviso.mock.callCount(), 2, 'prompt único e corte válido não avisam');
   } finally {
     aviso.mock.restore();
   }
@@ -177,6 +189,12 @@ test('OpenAI/plano B: lead sem telefone no 1º turno (o dinâmico começa por \\
   const doPlanoB = mensagensParaPlanoB('openai', [msg, new HumanMessage('oi')])[0]!.content as string;
   assert.ok(doOpenAI === antes, `OpenAI: ${doOpenAI.length} caracteres, esperava ${antes.length}`);
   assert.ok(doPlanoB === antes, `plano B: ${doPlanoB.length} caracteres, esperava ${antes.length}`);
+});
+
+test('plano B: só a mensagem de SISTEMA tem o par de blocos colados; 2 blocos marcados seguidos em outra mensagem seguem separados por linha em branco', () => {
+  const marca = { type: 'ephemeral', ttl: '1h' };
+  const humana = new HumanMessage({ content: [{ type: 'text', text: 'a', cache_control: marca }, { type: 'text', text: '\n\nb', cache_control: marca }] } as never);
+  assert.equal(mensagensParaPlanoB('openai', [humana])[0]!.content, 'a\n\n\n\nb');
 });
 
 test('juntarBlocosDoSistema: linha em branco entre os blocos; só entre 2 blocos MARCADOS seguidos o separador não vem em dobro', () => {
