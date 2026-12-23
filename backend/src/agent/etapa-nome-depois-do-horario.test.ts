@@ -36,14 +36,30 @@ const texto = (r: ReturnType<typeof calcularEtapa>, jeito?: JeitoDaConversa | nu
 
 test('acolher com <valor_e_horario> e agenda: o bloco e os exemplos NÃO pedem o nome (o nome vem depois do horário)', () => {
   const t = texto(ACOLHER, COM_AGENDA);
-  assert.match(t, /Etapa: acolher — Cumprimente e entenda o motivo do contato com UMA pergunta sobre o que ele sente\. NÃO peça o nome agora/);
+  assert.match(t, /Etapa: acolher — Cumprimente\. Se ele ainda não disse o que sente, faça UMA pergunta sobre isso; se já contou a dor \(mesmo na 1ª mensagem\), siga o <valor_e_horario>: o valor da consulta e DOIS horários, consultando a agenda antes\. NÃO peça o nome agora: o nome completo vem depois que ele escolher o horário\./);
+  assert.doesNotMatch(t, /Não ofereça dia nem horário ainda/, 'a 1ª mensagem com dor e preço leva valor + 2 horários (o bloco da etapa não pode proibir)');
+  assert.doesNotMatch(t, /assistente virtual/, 'o <primeiro_turno> proíbe se anunciar como virtual sem ser perguntada');
   assert.doesNotMatch(t, PEDE_O_NOME);
   assert.match(t, /<exemplos_desta_etapa>/, 'os exemplos continuam, só que sem o nome');
   for (const chave of ['a', 'b', 'c', 'd', 'e', 'f']) assert.doesNotMatch(exemplosDaEtapa('acolher', chave, null, false, undefined, COM_AGENDA), PEDE_O_NOME, chave);
 });
 
-test('acolher com a chave do nome (`nome-na-hora-de-marcar`): o mesmo — a etapa não pede o nome', () => {
-  assert.doesNotMatch(texto(ACOLHER, SO_O_NOME), PEDE_O_NOME);
+test('acolher com a chave do nome (`nome-na-hora-de-marcar`): o mesmo — a etapa não pede o nome; e sem agenda o nome vem «na hora de marcar» (não há horário a escolher)', () => {
+  const t = texto(ACOLHER, SO_O_NOME);
+  assert.doesNotMatch(t, PEDE_O_NOME);
+  assert.match(t, /Cumprimente e entenda o motivo do contato com UMA pergunta sobre o que ele sente\. NÃO peça o nome agora: o nome completo vem depois que ele escolher o horário\. Não ofereça dia nem horário ainda\./);
+  const semAgenda = texto(ACOLHER, { ...CONVERSA_PADRAO, nomeNaHoraDeMarcar: true, semAgenda: true });
+  assert.match(semAgenda, /NÃO peça o nome agora: ele é pedido só na hora de marcar\./);
+  assert.doesNotMatch(semAgenda, /escolher o horário/);
+});
+
+test('acolher com <valor_e_horario>: o exemplo da 1ª mensagem que já traz a dor e o preço entra no pool (valor + 2 horários, sem pedir o nome)', () => {
+  const todos = Array.from({ length: 12 }, (_, i) => exemplosDaEtapa('acolher', `k${i}`, null, false, undefined, COM_AGENDA)).join('\n');
+  assert.match(todos, /Paciente: tenho hérnia lombar e dói pra andar, quanto custa a consulta\?\nSofia: \[acolhe em UMA frase/);
+  assert.doesNotMatch(todos, PEDE_O_NOME);
+  // sem agenda não há horário para oferecer: o pool é o sem exemplo de horário
+  const semAgenda = Array.from({ length: 12 }, (_, i) => exemplosDaEtapa('acolher', `k${i}`, null, false, undefined, { ...CONVERSA_PADRAO, valorEHorario: true, nomeNaHoraDeMarcar: true, semAgenda: true })).join('\n');
+  assert.doesNotMatch(semAgenda, /consultar_horarios/);
 });
 
 test('acolher SEM agenda (gêmeas -resgate) e sem as regras: o texto de sempre, palavra por palavra (a equipe marca, o nome segue)', () => {
@@ -56,11 +72,10 @@ test('acolher SEM agenda (gêmeas -resgate) e sem as regras: o texto de sempre, 
 
 test('qualificar com <valor_e_horario>: UMA pergunta da dor; contou → valor + 2 horários (sem agenda: só o valor); sem «o que atrapalha» e sem exemplo de impacto', () => {
   const t = texto(QUALIFICAR, COM_AGENDA);
-  assert.match(t, /Entenda a queixa com UMA pergunta \(onde dói e há quanto tempo; não pergunte o que atrapalha\)/);
-  assert.match(t, /valor da consulta e DOIS horários/);
+  assert.match(t, /Se você ainda não sabe o que ele sente, faça UMA pergunta \(onde dói e há quanto tempo; não pergunte o que atrapalha\)\. Se ele já contou a dor \(agora ou antes\), responda na MESMA mensagem com o valor da consulta e DOIS horários/);
   assert.doesNotMatch(t.replace('não pergunte o que atrapalha', ''), PEDE_IMPACTO);
   // a 1ª pergunta do preço, com a dor ainda desconhecida, leva UMA pergunta da dor e NÃO o valor
-  assert.match(t, /Paciente: quanto custa a consulta\?\nSofia: Já te passo o valor 😊 Só me conta antes: onde está doendo e há quanto tempo\?/);
+  assert.match(t, /Paciente: quanto custa a consulta\?\nSofia: \[só porque ele ainda NÃO contou o que sente\] Já te passo o valor 😊 Só me conta antes: onde está doendo e há quanto tempo\?/);
   assert.doesNotMatch(t, /Esse é o valor da avaliação|Se quiser, já vejo um horário/);
   const sem = texto(QUALIFICAR, SEM_AGENDA);
   assert.match(sem, /valor da consulta, sem oferecer dia nem horário e sem pergunta de impacto/);
