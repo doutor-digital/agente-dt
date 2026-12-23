@@ -4,6 +4,7 @@ import type { Unit } from '@prisma/client';
 import { getActiveConfig } from '../agent/config.js';
 import { aplicarGuardrail } from '../agent/guardrail.js';
 import { composeSystemPromptForUnit, composeSystemPromptPartsForUnit, precosDaConsulta } from '../agent/prompt-composer.js';
+import { sistemaDoAtendimentoAnthropic } from '../lib/system-com-cache.js';
 import { decidirTrava, turnoDoComprovante } from '../agent/confirmacao-so-com-crm.js';
 import { buildTools } from '../agent/tools.js';
 import type { TraceRecorder } from '../agent/trace-recorder.js';
@@ -255,15 +256,10 @@ export async function rodarCaso(
 
     let system: SystemMessage;
     if (usaAnthropic) {
-      const { cacheable, dynamic } = await composeSystemPromptPartsForUnit(entrada);
+      const { cacheable, dynamic, corteDaUnidade } = await composeSystemPromptPartsForUnit(entrada);
       // Mesmo cache do atendimento (graph.ts): o prefixo estável (ferramentas + parte `cacheable`) é gravado uma vez e lido pelos casos
       // seguintes da mesma unidade — sem isto cada caso pagava ~17 mil tokens de entrada cheios. A parte dinâmica fica fora do cache.
-      system = new SystemMessage({
-        content: [
-          { type: 'text', text: cacheable, cache_control: { type: 'ephemeral', ttl: '1h' } },
-          ...(dynamic ? [{ type: 'text', text: dynamic }] : []),
-        ],
-      } as never);
+      system = sistemaDoAtendimentoAnthropic({ cacheable, corteDaUnidade, dinamico: dynamic });
     } else {
       system = new SystemMessage(await composeSystemPromptForUnit(entrada));
     }

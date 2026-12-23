@@ -43,6 +43,7 @@ import { logger } from '../lib/logger.js';
 import { LLM_TIMEOUT_MS, configurarRaciocinioAnthropic, type invokeChatModel } from '../services/openai.service.js';
 import { withTimeout } from './llm-policy.js';
 import { semRaciocinioParaPlanoB } from './raciocinio-plano-b.js';
+import { juntarBlocosDoSistema } from '../lib/system-com-cache.js';
 
 export const ID_IA_BARATA_NA_FRENTE = 'ia-barata-na-frente';
 /**
@@ -422,7 +423,7 @@ export function mensagensParaOpenAI(mensagens: BaseMessage[]): BaseMessage[] {
       if (typeof m.content === 'string') return m;
       // os blocos do sistema (prefixo em cache + parte dinâmica + nota da frente) separados por linha em branco, como texto corrido
       const partes = m.content.map((b) => textoDe([b])).filter((t) => t.length > 0);
-      return new SystemMessage(partes.join('\n\n'));
+      return new SystemMessage(juntarBlocosDoSistema(partes));
     }
     if (tipo === 'ai') {
       const ia = m as AIMessage;

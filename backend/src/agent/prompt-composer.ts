@@ -817,8 +817,7 @@ function renderEsperaRules(intents: Record<string, number>): string {
      **DATA EXPLÍCITA É O CASO MAIS FORTE DE TODOS.** "depois do dia 05 de outubro", "só no mês
      que vem", "a partir da semana que vem", "depois do carnaval" — aí não há dúvida nenhuma:
      mova para EM ESPERA e ponha ESSA data em ◷ Retomar em. Prometer a volta e NÃO mover é o
-     pior erro desta regra: a paciente Cátia, na Serra, pediu "depois do dia 05 de outubro",
-     ouviu "te procuro depois do dia 05/10" e foi cobrada três vezes nos 23 minutos seguintes.
+     pior erro desta regra.
   2. ANTES de mover, salve os dois campos com as ferramentas de captura:
      ⊘ Motivo da espera (Exames · Vai decidir · Viajando · Financeiro agora não · Outro) e
      ◷ Retomar em. Use a data que o paciente disser; se não disser, conte a partir de hoje:
@@ -3315,6 +3314,13 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
 export function composeSystemPromptParts(input: ComposeInput): {
   cacheable: string;
   dynamic: string;
+  /**
+   * Onde `cacheable` se parte em dois para o cache da Anthropic: `cacheable.slice(0, corteDaUnidade)` é o BASE (regras da rede e da clínica, igual
+   * entre dias) e `cacheable.slice(corteDaUnidade)` é o bloco por unidade (`<calendario>`, `<onde_fica>`, `<aprendizados>`), que começa com o '\n\n'
+   * que separava as partes. As duas fatias juntas são, byte a byte, `cacheable`. Sem bloco por unidade no prefixo (prompt único: ele vai no dinâmico),
+   * `corteDaUnidade === cacheable.length` e a segunda fatia é vazia. Quem marca o cache (`blocosDoSistemaAnthropic`) põe uma marca em cada fatia.
+   */
+  corteDaUnidade: number;
 } {
   const {
     unit,
@@ -3344,8 +3350,9 @@ export function composeSystemPromptParts(input: ComposeInput): {
   // por dia (renderCalendario recebe a data sem hora, de propósito), o endereço
   // praticamente nunca, e os aprendizados quando alguém liga ou desliga uma lição
   // no console — medido: em lote, ~1× por semana. Ficavam fora do bloco cacheado
-  // e eram cobrados de novo em TODA chamada. Vão pro fim do bloco de 1h: o preço
-  // é uma invalidação por dia, contra ~200 releituras por dia na Serra.
+  // e eram cobrados de novo em TODA chamada. Vão pro fim do prefixo cacheado, num SEGUNDO bloco de 1 h (`corteDaUnidade`): a data nova
+  // muda só este bloco (~5 mil tokens) e o base grande (~40 mil) segue lido do cache — antes era um bloco só e a virada do dia regravava tudo
+  // (140 de 142 dias-unidade, 15–21/12/2026).
   const porUnidade: string[] = [];
   porUnidade.push(xmlBlock('calendario', renderCalendario(input.agora ?? new Date(), fusoDaUnidade(unit))));
   const ondeFica = renderOndeFica(unit);
@@ -3425,9 +3432,11 @@ export function composeSystemPromptParts(input: ComposeInput): {
     input.coletor?.confirmar('modelos_de_mensagem', false, { detalheSeVazia: 'prompt_unico' }); // as lições entram (porUnidade, acima), os modelos não
     const semAgenda = renderSemAgenda(unit);
     // As chaves de conversa curta (conversa-direta.ts) logo depois do prompt escrito à mão, para valerem mais que ele.
+    const cacheableUnico = [(customBase ?? '').trim(), renderConversaDiretaDaUnidade(unit, input.ferramentasDoCanal), redeBlock, renderNaoPaciente(), xmlBlock('identidade_da_ia', renderIdentidadeIA(unit))].filter(Boolean).join('\n\n');
     return {
-      cacheable: [(customBase ?? '').trim(), renderConversaDiretaDaUnidade(unit, input.ferramentasDoCanal), redeBlock, renderNaoPaciente(), xmlBlock('identidade_da_ia', renderIdentidadeIA(unit))].filter(Boolean).join('\n\n'),
+      cacheable: cacheableUnico,
       dynamic: [...porUnidade, ...(semAgenda ? [semAgenda] : []), ...dynamic].join('\n\n'),
+      corteDaUnidade: cacheableUnico.length,
     };
   }
 
@@ -3481,7 +3490,9 @@ export function composeSystemPromptParts(input: ComposeInput): {
 
   // Por último dentro do cache: é o que muda mais cedo (o calendário vira à
   // meia-noite). O que quase nunca muda fica na frente, pra aproveitar o cache
-  // parcial quando o dia vira.
+  // parcial quando o dia vira. O grafo marca o cache DUAS vezes (antes e depois deste corte): quando a data vira só o
+  // bloco por unidade (~5 mil tokens) é regravado; o base (~40 mil) segue lido do cache.
+  const base = cache.join('\n\n');
   cache.push(...porUnidade);
 
   const firstTurnBlock = renderFirstTurnBoost(unit, isFirstTurn, jaConversouAntes(leadMemory));
@@ -3489,7 +3500,7 @@ export function composeSystemPromptParts(input: ComposeInput): {
   const semEmojiBlock = renderSemEmoji(unit);
   if (semEmojiBlock) dynamic.push(semEmojiBlock);
 
-  return { cacheable: cache.join('\n\n'), dynamic: dynamic.join('\n\n') };
+  return { cacheable: cache.join('\n\n'), dynamic: dynamic.join('\n\n'), corteDaUnidade: base.length };
 }
 
 function isTrivialUserMessage(text: string): boolean {
@@ -3564,7 +3575,7 @@ export async function composeSystemPromptPartsForUnit(input: {
   modelosPorFerramenta?: boolean;
   /** As ferramentas do canal (ver `ComposeInput.ferramentasDoCanal`); o caminho do Kommo não passa. */
   ferramentasDoCanal?: ReadonlySet<string>;
-}): Promise<{ cacheable: string; dynamic: string }> {
+}): Promise<{ cacheable: string; dynamic: string; corteDaUnidade: number }> {
   const inicio = Date.now();
   const partes = composeSystemPromptParts(await loadComposeInput(input));
   input.coletor?.montagem(Date.now() - inicio);

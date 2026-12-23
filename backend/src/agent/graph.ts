@@ -15,6 +15,7 @@ import { zodToJsonSchema } from 'zod-to-json-schema';
 import { TraceRecorder } from './trace-recorder.js';
 import { getActiveConfig } from './config.js';
 import { composeSystemPromptForUnit, composeSystemPromptPartsForUnit, precosDaConsulta, sinalDaUnidade } from './prompt-composer.js';
+import { sistemaDoAtendimentoAnthropic } from '../lib/system-com-cache.js';
 import { analiseSecaDoExplicarConsulta, explicarConsultaLigado, explicarConsultaSeco, promptTemExplicarConsulta } from './explicar-consulta.js';
 import { createKommoClient } from '../services/kommo.service.js';
 import { listEnabledLeadFieldRules } from '../services/lead-field-rules.service.js';
@@ -699,7 +700,7 @@ export async function montarPrefixoAnthropic(unit: Unit, recorder: TraceRecorder
       ? (baseModel as unknown as { bindTools: (t: unknown[], kw?: object) => unknown }).bindTools(tools, convoCache)
       : baseModel
   ) as Parameters<typeof invokeChatModel>[0]['model'];
-  const { cacheable, dynamic } = await composeSystemPromptPartsForUnit({
+  const { cacheable, dynamic, corteDaUnidade } = await composeSystemPromptPartsForUnit({
     unit,
     agentConfigPrompt: config.systemPrompt,
     userMessage: undefined,
@@ -707,12 +708,8 @@ export async function montarPrefixoAnthropic(unit: Unit, recorder: TraceRecorder
     leadId: undefined,
     modelosPorFerramenta: tools.some((t) => t.name === NOME_DA_FERRAMENTA_MODELOS),
   });
-  const systemMessage = new SystemMessage({
-    content: [
-      { type: 'text', text: cacheable, cache_control: { type: 'ephemeral', ttl: '1h' } },
-      ...(dynamic ? [{ type: 'text', text: dynamic }] : []),
-    ],
-  } as never);
+  // A MESMA montagem do atendimento (2 marcas de 1 h: base + bloco por unidade): senão o aquecedor aquece um prefixo que o turno não lê.
+  const systemMessage = sistemaDoAtendimentoAnthropic({ cacheable, corteDaUnidade, dinamico: dynamic });
   // Chave `ia-barata-na-frente` (piloto): o prefixo da frente (Haiku) também, montado pelo MESMO código do atendimento e com `max_tokens: 0`.
   // Sem a chave: `null` e nada muda.
   // Só a frente HAIKU é aquecida: Luna e DeepSeek (teste de 2 semanas) fazem o cache sozinhas, sem pré-aquecimento.
@@ -1066,7 +1063,7 @@ export async function buildAgentGraph(
     // nome que esteja aqui ou no que as ferramentas devolveram agora.
     let promptDoTurno = '';
     if (useAnthropic) {
-      const { cacheable, dynamic } = await composeSystemPromptPartsForUnit({
+      const { cacheable, dynamic, corteDaUnidade } = await composeSystemPromptPartsForUnit({
         unit,
         agentConfigPrompt: config.systemPrompt,
         userMessage,
@@ -1080,12 +1077,8 @@ export async function buildAgentGraph(
         modelosPorFerramenta,
       });
       promptDoTurno = `${cacheable}\n${dynamic ?? ''}`;
-      systemMessage = new SystemMessage({
-        content: [
-          { type: 'text', text: cacheable, cache_control: { type: 'ephemeral', ttl: '1h' } },
-          ...(dynamic || avisoDeIdioma ? [{ type: 'text', text: [dynamic, avisoDeIdioma].filter(Boolean).join('\n\n') }] : []),
-        ],
-      } as never);
+      // 2 marcas de 1 h (base + bloco por unidade com a data): a virada do dia regrava só o 2º (ver `blocosDoSistemaAnthropic`).
+      systemMessage = sistemaDoAtendimentoAnthropic({ cacheable, corteDaUnidade, dinamico: [dynamic, avisoDeIdioma].filter(Boolean).join('\n\n') });
     } else {
       const dynamicPrompt = await composeSystemPromptForUnit({
         unit,
