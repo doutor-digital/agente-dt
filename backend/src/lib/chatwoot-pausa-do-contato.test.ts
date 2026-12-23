@@ -347,3 +347,29 @@ test('se a gravação dos atributos falha, o desfazer tira a etiqueta que a paus
   await assert.rejects(pausarPorHeranca(portaDaPausaEmFila(base, mudar), 12), /500/);
   assert.deepEqual(etiquetas, ['anuncio'], 'a etiqueta ia-pausada foi desfeita');
 });
+
+test('«Devolver» com nome vazio ainda é uma PESSOA (não vira «automático»); resolver sem conseguir ler o contato devolve como antes e a mensagem seguinte repausa', async () => {
+  const a = chatwoot({ contato: ['ia-pausada'] });
+  assert.equal(await rodarSofia(M, a.p, novaMemoriaDaIa()), 'calada');
+  assert.equal(await reativar(12, '', a.pausaPorta), 'reativou', 'nome vazio = pessoa: limpa o contato e devolve');
+  assert.deepEqual(a.contato.etiquetas, []);
+
+  const b = chatwoot({ contato: [' IA-pausada'] });
+  b.c.etiquetas = ['ia-pausada'];
+  b.c.attrs = { ia_pausada_por: 'etiqueta do contato' };
+  assert.equal(await reativar(12, 'Ana', b.pausaPorta), 'reativou', 'a variante com espaço/maiúscula também sai do contato');
+  assert.deepEqual(b.contato.etiquetas, []);
+
+  const c = chatwoot({ contato: ['ia-pausada'] });
+  assert.equal(await rodarSofia(M, c.p, novaMemoriaDaIa()), 'calada');
+  const lerOriginal = c.pausaPorta.etiquetasDoContato!;
+  c.pausaPorta.etiquetasDoContato = async () => {
+    throw new Error('500');
+  };
+  await assert.rejects(reativar(12, 'Ana', c.pausaPorta), /500/, 'Devolver: falha fechada, a conversa segue pausada');
+  assert.deepEqual(c.c.etiquetas, ['ia-pausada']);
+  assert.equal(await reativar(12, null, c.pausaPorta), 'reativou', 'resolver: segue como antes');
+  c.pausaPorta.etiquetasDoContato = lerOriginal;
+  assert.equal(await rodarSofia(M, c.p, novaMemoriaDaIa()), 'calada', 'e a próxima mensagem repausa, porque o contato segue pausado');
+  assert.deepEqual(c.c.etiquetas, ['ia-pausada']);
+});
