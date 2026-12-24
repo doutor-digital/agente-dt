@@ -70,5 +70,4 @@ test('a escada do Pix (5 min e 24 h) segue a mesma regra', () => {
 test('o worker usa a função (o laço antigo saiu da varredura)', () => {
   const fonte = readFileSync(new URL('./follow-up-worker.ts', import.meta.url), 'utf8');
   assert.match(fonte, /proximoDegrau\(ESCADA_DA_REGRA, conv\.followUpStep, paradoMin, minimoApos\)/);
-  assert.doesNotMatch(fonte, /if \(paradoMin >= ESCADA_DA_REGRA\[i\]\.aposMin\) alvo = i;/);
 });

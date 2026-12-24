@@ -568,7 +568,7 @@ async function varrer(): Promise<void> {
         });
         if (reserva.count !== 1) continue;
 
-        await enviarDegrau(unit, conv, proximo, alvo, ESCADA_DA_REGRA.length, estado.titulo, estado.statusId, reservadoEm);
+        await enviarDegrau(unit, conv, proximo, alvo, ESCADA_DA_REGRA.length, estado.titulo, estado.statusId, reservadoEm, Math.round(paradoMin - proximo.aposMin));
       }
     }
   } catch (err) {
@@ -643,6 +643,8 @@ async function enviarDegrau(
   tituloDoCartao: string | null,
   statusId: number | null,
   reservadoEm: Date,
+  /** quantos minutos depois de vencer o degrau ele sai (silêncio noturno, teto de 2 por dia, intervalo). `pulados` agora só conta os degraus curtos que quem pediu tempo perde de propósito */
+  atrasoMin: number,
 ): Promise<void> {
   const leadId = Number(conv.leadId);
   const devolver = () =>
@@ -750,6 +752,7 @@ async function enviarDegrau(
         leadId,
         degrau: indice + 1,
         pulados: indice - conv.followUpStep,
+        atrasoMin,
         // Para medir quanto da régua sai para cartão em 143 (PERDIDO no funil COMERCIAL: regras de recuperação por motivo de perda).
         statusId,
       },
