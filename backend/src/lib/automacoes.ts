@@ -2260,6 +2260,21 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/chatwoot-agenda.ts',
   },
   {
+    id: 'chatwoot-conversa-do-lembrete',
+    chave: 'CHATWOOT_CONVERSA_DO_LEMBRETE_SLUGS',
+    nome: 'Conversa para quem tem consulta e ainda não tem conversa no CRM',
+    resumo: 'Quem tem consulta marcada e ainda não tem conversa no CRM ganha uma, para a régua mandar o lembrete.',
+    oQueFaz:
+      'A cada 15 min, na unidade que saiu da Kommo, lê a agenda da franquia (hoje + 2 dias) e, para cada paciente com consulta de Avaliação, Retorno ou Retorno com exames de pé que NÃO tem conversa na caixa, acha o contato pelo telefone do cadastro da franquia (ou cria o contato) e abre UMA conversa vazia. Não manda mensagem, não grava campo e não mexe em etapa: a «Agenda da franquia no CRM» casa a conversa pelo telefone e preenche a consulta, e a régua manda a véspera (24 h) e o lembrete do dia (3 h) pelo modelo aprovado, uma vez por consulta. «Só no papel» decide e registra «mandaria» na tela (nada é gravado no CRM, nem contato); com a régua ou a agenda fora do ligado, esta fica no papel mesmo ligada.',
+    pegadinha:
+      'Só abre conversa de verdade com a Régua e a Agenda da franquia LIGADAS na unidade (com qualquer uma delas fora do ligado, esta fica no papel). Só em unidade FORA da Kommo (CHATWOOT_KOMMO_CORTADO_SLUGS): nas outras o lembrete é do robô de lá. Só abre conversa de 08 às 20 h, de segunda a sábado e fora de feriado nacional. Pula quando o nome do paciente não tem UM WhatsApp no cadastro da franquia, quando o telefone casa com dois contatos no CRM ou quando o contato já tem conversa nesta caixa. No máximo 15 conversas por ciclo. Só em unidade com UMA caixa WhatsApp Cloud.',
+    risco: 'escreve-campo',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/chatwoot-conversa-do-lembrete.ts',
+  },
+  {
     id: 'chatwoot-duplicados',
     chave: 'CHATWOOT_DUPLICADOS_SLUGS',
     nome: 'Juntar contatos duplicados no CRM',
