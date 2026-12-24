@@ -216,13 +216,14 @@ export async function cicloDoLembrete(d: DepsDoCiclo, caixa: number, slug: strin
     }
     try {
       const contato = v.contato ?? (await d.portas.criarContato(c.nome, v.telefone!));
-      abertas.add(chave); // antes de abrir: se a resposta se perder, o próximo ciclo não abre outra (a conferência ao vivo também a pegaria)
       const conversa = await d.portas.abrirConversa(contato, caixa);
+      // só DEPOIS de abrir: se falhar, o próximo ciclo tenta de novo (o contato já criado é achado pelo telefone). Se a resposta se perder com a conversa criada, a conferência ao vivo (`caixasDoContato`) a pega.
+      abertas.add(chave);
       resumo.abertas++;
       logger.info({ slug, caixa, agendamento: c.idSchedule, dia: c.dia, contato, conversa, contatoNovo: v.contato === null }, `${ID_CONVERSA_DO_LEMBRETE}: conversa aberta — a agenda e a régua seguem daqui`);
     } catch (err) {
       logger.warn({ err: String(err), slug, caixa, agendamento: c.idSchedule }, `${ID_CONVERSA_DO_LEMBRETE}: não consegui abrir a conversa — tento no próximo ciclo`);
-      pula(c, 'erro-ao-abrir');
+      resumo.puladas['erro-ao-abrir'] = (resumo.puladas['erro-ao-abrir'] ?? 0) + 1; // (nada na tela do «só no papel»: a automação está ligada)
     }
   }
   if (resumo.abertas || resumo.abriria) logger.info({ slug, caixa, modo, ...resumo }, `${ID_CONVERSA_DO_LEMBRETE}: ciclo`);
@@ -269,7 +270,7 @@ export function portasDoChatwoot(ctx: ContextoChatwoot): PortasDoLembrete {
   };
 }
 
-const hojeEm = (tz: string): string => new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+const hojeEm = (tz: string, agora: Date): string => new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(agora);
 
 /** A caixa de WhatsApp Cloud da unidade, se for UMA só (a régua fala por ela); null = zero ou várias. */
 export function caixaUnicaDaUnidade(slug: string, regua: Readonly<Record<number, string>> = CAIXAS_REGUA, cloud: ReadonlySet<number> = CAIXAS_CLOUD): number | null {
@@ -278,6 +279,7 @@ export function caixaUnicaDaUnidade(slug: string, regua: Readonly<Record<number,
 }
 
 let timer: NodeJS.Timeout | null = null;
+let primeira: NodeJS.Timeout | null = null;
 let rodando = false;
 
 /** O ciclo de UMA unidade com o Chatwoot e a franquia de verdade (o teste troca por um espião). */
@@ -318,7 +320,7 @@ export async function cicloDaUnidade(ctx: ContextoChatwoot, slug: string, caixa:
     },
     anotar: (cand, acao, motivo) => registrarSimulacao(unit, ID_CONVERSA_DO_LEMBRETE, { leadId: cand.idSchedule, acao, alvo: 'abrir-conversa', valor: `${cand.categoria} ${cand.dia}${cand.hora ? ` ${cand.hora}` : ''}`, motivo }),
   };
-  await cicloDoLembrete(deps, caixa, slug, modo, hojeEm(tz));
+  await cicloDoLembrete(deps, caixa, slug, modo, hojeEm(tz, agora));
 }
 
 export async function varrerConversasDoLembrete(ctx: ContextoChatwoot, e: NodeJS.ProcessEnv = process.env, agora: Date = new Date(), ciclo: typeof cicloDaUnidade = cicloDaUnidade): Promise<void> {
@@ -363,7 +365,14 @@ export function startChatwootConversaDoLembreteWorker(): void {
   const conta = contaChatwootDoAmbiente();
   if (!conta) return;
   const ctx = criarContextoChatwoot(conta);
-  setTimeout(() => void varrer(ctx), PRIMEIRA_MS);
+  primeira = setTimeout(() => void varrer(ctx), PRIMEIRA_MS);
   timer = setInterval(() => void varrer(ctx), SWEEP_MS);
   logger.info(`${ID_CONVERSA_DO_LEMBRETE}: worker iniciado`);
+}
+
+export function stopChatwootConversaDoLembreteWorker(): void {
+  if (primeira) clearTimeout(primeira);
+  if (timer) clearInterval(timer);
+  primeira = null;
+  timer = null;
 }

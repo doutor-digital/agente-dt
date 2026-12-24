@@ -213,12 +213,12 @@ test('agenda ou listagem da caixa que não leu: nada a fazer (nunca abre na dúv
 test('erro ao abrir: não derruba o ciclo, conta como pulada e tenta de novo no próximo', async () => {
   let falha = true;
   const { p, log } = portasEspia({ abrirConversa: async (c, cx) => { if (falha) throw new Error('Chatwoot 500'); log.push(`abre ${c} ${cx}`); return 1; }, criarContato: async () => 900 });
-  const { d } = deps([ag('Maria Silva', '2026-12-24'), ag('Outra Pessoa', '2026-12-24')], p);
+  const { d, anotadas } = deps([ag('Maria Silva', '2026-12-24'), ag('Outra Pessoa', '2026-12-24')], p);
   const r1 = await cicloDoLembrete(d, 12, 's', 'ligado', HOJE);
   assert.equal(r1.abertas, 0);
+  assert.deepEqual(anotadas, [], 'ligado não escreve na tela do «só no papel»');
   assert.equal(r1.puladas['erro-ao-abrir'], 2);
-  falha = false;
-  _esquecerAbertas(); // (o processo guarda quem foi tentado: só o que a conferência ao vivo não pega)
+  falha = false; // (sem esquecer nada: quem falhou ao abrir NÃO fica marcado como aberto)
   const r2 = await cicloDoLembrete(d, 12, 's', 'ligado', HOJE);
   assert.equal(r2.abertas, 2);
 });
