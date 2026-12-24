@@ -36,11 +36,11 @@ export function julgarKapso(status, corpo) {
   if (status !== 200) return { estado: 'falha', resumo: `o Kapso respondeu ${status}` };
   const st = String(corpo?.status ?? '').toUpperCase();
   const q = String(corpo?.quality_rating ?? '').toUpperCase();
-  // 200 sem status NEM qualidade não prova nada (proxy que devolve outra coisa): verde falso é pior que alarme.
-  if (!st && !q) return { estado: 'falha', resumo: 'a resposta veio sem status nem qualidade (não dá para provar que o número está saudável)' };
+  // 200 sem `status` não prova nada (só a qualidade não diz se o número está conectado; proxy que devolve outra coisa): verde falso é pior que alarme.
+  if (!st) return { estado: 'falha', resumo: 'a resposta veio sem status (não dá para provar que o número está conectado)' };
   if (st && st !== 'CONNECTED') return { estado: 'falha', resumo: `status ${st}` };
   if (q === 'RED') return { estado: 'falha', resumo: 'qualidade VERMELHA na Meta' };
-  return { estado: 'ok', resumo: `${st || '?'} · ${q || '?'}` };
+  return { estado: 'ok', resumo: `${st} · ${q || '?'}` };
 }
 
 // janela «HH-HH» no horário de Brasília (UTC−3, sem horário de verão)
@@ -87,6 +87,7 @@ export function julgarBatimento(valor, agoraMs, janela, maxMin = 20, dias = '1-5
   if (desde >= 0 && desde < CARENCIA_MIN) return { estado: 'desligado', resumo: 'janela recém-aberta' };
   const seg = Number(v);
   if (!Number.isFinite(seg)) return { estado: 'falha', resumo: 'batimento ilegível' };
+  if (seg === 0) return { estado: 'falha', resumo: 'sem batimento (lock não encontrado: o vigia nunca rodou aqui, ou a pasta mudou)' }; // o script do PC grava 0 sem lock
   const min = Math.floor((agoraMs / 1000 - seg) / 60);
   return min > maxMin ? { estado: 'falha', resumo: `sem batimento há ${min} min (o PC está ligado? o cron do vigia roda? o gh do PC ainda está logado?)` } : { estado: 'ok', resumo: `${min} min` };
 }

@@ -13,6 +13,8 @@
 # Sem lock grava 0 (= sem batimento). Não lê nem imprime segredo; usa o `gh` já logado (VIGIA_GH só para teste).
 set -u
 D="${VIGIA_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
+# o cron roda sem PATH (só /usr/bin:/bin): o `gh` do João fica em ~/.local/bin
+export PATH="${HOME:-/root}/.local/bin:/usr/local/bin:$PATH"
 GH="${VIGIA_GH:-gh}"
 if [ -e "$D/PAUSADO" ]; then
   V="pausado"

@@ -19,6 +19,7 @@ test('Kapso: CONNECTED e qualidade ≠ RED', () => {
   assert.equal(julgarKapso(200, { status: 'FLAGGED' }).estado, 'falha');
   assert.equal(julgarKapso(500, null).estado, 'falha');
   assert.equal(julgarKapso(200, { id: '1' }).estado, 'falha', '200 sem status nem qualidade não prova nada');
+  assert.equal(julgarKapso(200, { quality_rating: 'GREEN' }).estado, 'falha', 'só a qualidade, sem status, também não prova que está conectado');
 });
 
 test('batimento: janela de Brasília, pausado e atraso', () => {
@@ -128,4 +129,12 @@ test('batimento: 25/12 e 01/01 não cobram (feriado fixo, configurável)', () =>
   assert.equal(ehFeriado(Date.UTC(2026, 11, 28, 13, 0, 0)), false);
   assert.equal(julgarBatimento(antigo, natal, '08-20').estado, 'desligado');
   assert.equal(julgarBatimento(antigo, natal, '08-20', 20, '1-5', '12-26').estado, 'falha', 'lista própria troca os feriados');
+});
+
+test('batimento: lock ausente (o script do PC grava 0) diz «lock não encontrado», não «29 milhões de min»', () => {
+  const agora = Date.UTC(2026, 11, 21, 13, 0, 0); // segunda 10h
+  const r = julgarBatimento('0', agora, '08-20');
+  assert.equal(r.estado, 'falha');
+  assert.match(r.resumo, /lock não encontrado/);
+  assert.ok(!/min\b/.test(r.resumo.replace(/\(.*\)/, '')), 'sem número de minutos absurdo');
 });
