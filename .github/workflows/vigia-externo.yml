@@ -78,6 +78,7 @@ jobs:
           VIGIA_BATIMENTO: ${{ vars.VIGIA_BATIMENTO }}
           VIGIA_JANELA: ${{ vars.VIGIA_JANELA }}
           VIGIA_DIAS: ${{ vars.VIGIA_DIAS }}
+          VIGIA_FERIADOS: ${{ vars.VIGIA_FERIADOS }}
           # rodada manual: as conferências extras só LEEM e mostram o resultado no log (não avisam, não contam como rodada)
           EXTRAS_SO_OBSERVAR: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
         run: node .github/scripts/vigia-externo.mjs

@@ -44,7 +44,7 @@ jobs:
           node-version: 24
 
       - name: Testes do script
-        run: node --test .github/scripts/higiene-do-pr.test.mjs .github/scripts/vigia-extra.test.mjs # vigia-extra: o vigia-externo só roda por cron
+        run: node --test .github/scripts/higiene-do-pr.test.mjs .github/scripts/vigia-extra.test.mjs .github/scripts/vigia-batimento.test.mjs # vigia-extra: o vigia-externo só roda por cron
 
       - name: Conferir o PR
         env:

@@ -2,14 +2,15 @@
 // segredo/variável não existir (nada quebra ao mesclar):
 //   evolution9103  instância Evolution do 9103 no estado «open»   → segredos EVOLUTION_URL, EVOLUTION_INSTANCIA_9103, EVOLUTION_TOKEN_9103
 //                  (use o token DA INSTÂNCIA, não a chave global da Evolution: menor privilégio)
-//   kapso          número oficial do Kapso saudável (status CONNECTED e qualidade ≠ RED), com os segredos que o vigia JÁ tem
-//                  (KAPSO_API_KEY, KAPSO_PHONE_NUMBER_ID). Nenhum segredo novo. Quem tem MAIS de um número oficial (uma clínica por
+//   kapso          número oficial do Kapso saudável (status CONNECTED e qualidade ≠ RED). NASCE DESLIGADA até
+//                  existirem os segredos KAPSO_API_KEY e KAPSO_PHONE_NUMBER_ID (hoje o repositório NÃO os tem). Quem tem MAIS de um número oficial (uma clínica por
 //                  número) cadastra o segredo opcional KAPSO_NUMEROS_VIGIADOS: «id», «id=Rótulo» separados por
 //                  vírgula; cada número vira uma conferência própria (kapso, kapso2, kapso3…) com o rótulo só no AVISO (privado).
 //   vigia          batimento do vigia de menções (PC do João): variável de repositório VIGIA_BATIMENTO = epoch em segundos, gravada
 //                  por ops/vigia-batimento-joao.sh. Só cobra dentro de VIGIA_JANELA (horário de Brasília, padrão «08-20»: o PC desliga 20h), só
 //                  em VIGIA_DIAS (dias da semana, 0=domingo, padrão «1-5»: sábado e domingo a rede está fechada) e só depois de 30 min
-//                  de janela aberta (o PC liga, o cron do batimento roda: o valor de ontem à noite não é falha).
+//                  de janela aberta (o PC liga, o cron do batimento roda: o valor de ontem à noite não é falha) e não
+//                  cobra nos feriados fixos 25/12 e 01/01 (VIGIA_FERIADOS, «MM-DD» separados por vírgula).
 // Cada conferência do Kapso guarda o estado pelo HASH do id (reordenar a lista não troca o estado de um número pelo de outro).
 // Regra de aviso: 2 rodadas seguidas falhando (≈ 20 min) → ALERTA; lembrete a cada 2 h; «voltou ao normal» quando volta. Nada de URL,
 // token ou número no log (o repositório é PÚBLICO).
@@ -58,6 +59,13 @@ export function diaVale(agoraMs, dias = '1-5') {
   return a <= b ? d >= a && d <= b : d >= a || d <= b;
 }
 
+// feriados fixos «MM-DD» (Brasília): a rede fecha e o PC pode ficar desligado
+export function ehFeriado(agoraMs, lista = '12-25,01-01') {
+  const d = new Date(agoraMs - 3 * 3600 * 1000);
+  const hoje = `${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+  return String(lista).split(',').map((x) => x.trim()).includes(hoje);
+}
+
 // minutos desde que a janela abriu hoje (só faz sentido para janela que não vira a meia-noite; senão 24 h, sem carência)
 function minutosDeJanela(agoraMs, janela) {
   const m = String(janela).match(/^(\d{1,2})-(\d{1,2})$/);
@@ -68,11 +76,12 @@ function minutosDeJanela(agoraMs, janela) {
 
 export const CARENCIA_MIN = 30;
 
-export function julgarBatimento(valor, agoraMs, janela, maxMin = 20, dias = '1-5') {
+export function julgarBatimento(valor, agoraMs, janela, maxMin = 20, dias = '1-5', feriados = '12-25,01-01') {
   const v = String(valor ?? '').trim();
   if (!v || v.startsWith('pausado')) return { estado: 'desligado', resumo: v ? 'vigia pausado de propósito' : 'sem batimento cadastrado' };
   if (!dentroDaJanela(agoraMs, janela)) return { estado: 'desligado', resumo: 'fora da janela' };
   if (!diaVale(agoraMs, dias)) return { estado: 'desligado', resumo: 'fora dos dias' };
+  if (ehFeriado(agoraMs, feriados)) return { estado: 'desligado', resumo: 'feriado' };
   // o PC liga e o cron do batimento roda: o valor de ontem à noite (ou de sexta, numa segunda) não é falha nos primeiros minutos da janela
   const desde = minutosDeJanela(agoraMs, janela);
   if (desde >= 0 && desde < CARENCIA_MIN) return { estado: 'desligado', resumo: 'janela recém-aberta' };
@@ -169,6 +178,6 @@ export async function conferirTudo(env, agoraMs = Date.now()) {
   } else res.kapso = { estado: 'desligado', resumo: 'segredos do Kapso não cadastrados' };
 
   await Promise.all(tarefas);
-  res.vigia = julgarBatimento(env('VIGIA_BATIMENTO'), agoraMs, env('VIGIA_JANELA', '08-20'), Number(env('VIGIA_BATIMENTO_MAX_MIN', '20')), env('VIGIA_DIAS', '1-5'));
+  res.vigia = julgarBatimento(env('VIGIA_BATIMENTO'), agoraMs, env('VIGIA_JANELA', '08-20'), Number(env('VIGIA_BATIMENTO_MAX_MIN', '20')), env('VIGIA_DIAS', '1-5'), env('VIGIA_FERIADOS', '12-25,01-01'));
   return res;
 }

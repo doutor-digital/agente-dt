@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { numerosDoKapso, diaVale, julgarEvolution, julgarKapso, julgarBatimento, dentroDaJanela, decidir, conferirTudo, LEMBRETE_MS } from './vigia-extra.mjs';
+import { numerosDoKapso, diaVale, ehFeriado, julgarEvolution, julgarKapso, julgarBatimento, dentroDaJanela, decidir, conferirTudo, LEMBRETE_MS } from './vigia-extra.mjs';
 
 const H = (hBrasilia) => Date.UTC(2026, 11, 17, hBrasilia + 3, 0, 0); // hora de Brasília → ms
 
@@ -118,4 +118,14 @@ test('decidir: o estado é gravado pela chave do hash e só das conferências de
   const a = decidir({}, { kapso2: { estado: 'falha', resumo: 'x', chaveEstado: 'kapso:abc' } }, H(10));
   const b = decidir(a.estado, { kapso3: { estado: 'falha', resumo: 'x', chaveEstado: 'kapso:abc' } }, H(10) + 600_000);
   assert.equal(b.avisos.length, 1, 'a 2ª falha do MESMO número avisa, mesmo em outra posição da lista');
+});
+
+test('batimento: 25/12 e 01/01 não cobram (feriado fixo, configurável)', () => {
+  const natal = Date.UTC(2026, 11, 25, 13, 0, 0); // sexta 25/12, 10h em Brasília
+  const antigo = String(Date.UTC(2026, 11, 24, 23, 0, 0) / 1000);
+  assert.equal(ehFeriado(natal), true);
+  assert.equal(ehFeriado(Date.UTC(2027, 0, 1, 13, 0, 0)), true);
+  assert.equal(ehFeriado(Date.UTC(2026, 11, 28, 13, 0, 0)), false);
+  assert.equal(julgarBatimento(antigo, natal, '08-20').estado, 'desligado');
+  assert.equal(julgarBatimento(antigo, natal, '08-20', 20, '1-5', '12-26').estado, 'falha', 'lista própria troca os feriados');
 });
