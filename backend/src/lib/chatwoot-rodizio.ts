@@ -45,6 +45,7 @@ import { fusoDaUnidade, partesNoFuso } from './fuso.js';
 import { configDaUnidade } from './chatwoot-unidades.js';
 import { ETIQUETA_PAUSA } from './chatwoot-pausa.js';
 import { ETIQUETA_SOFIA_ATENDENDO } from './chatwoot-sofia-atendendo.js';
+import { ehDeSemente } from './modo-demonstracao.js';
 
 export const ID_RODIZIO = 'chatwoot-rodizio';
 export const MAX_ATRIBUICOES_POR_CICLO = 10;
@@ -375,7 +376,7 @@ export function portasDoChatwoot(ctx: ContextoChatwoot, extra: Pick<PortasDoRodi
       const r = await chamar(ctx, 'GET', 'conversations', { query: { inbox_id: String(caixa), status: 'open', assignee_type, page: String(pg) }, baixa: true, origem: 'rodizio' });
       const l = lista(r);
       if (!l.length) break;
-      todas.push(...l);
+      todas.push(...l.filter((c) => !ehDeSemente(c))); // semente da demonstração fora, DEPOIS de ler a página (o fim se decide pela página crua)
       if (pg === MAX_PAGINAS) logger.warn({ caixa, assignee_type }, `${ID_RODIZIO}: a caixa tem mais conversas que o teto de leitura (${MAX_PAGINAS} páginas) — a carga pode estar subestimada`);
     }
     return todas;

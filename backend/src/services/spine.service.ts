@@ -5,6 +5,8 @@ import { logger } from '../lib/logger.js';
 import { lerTurnos, profissionalDoHorario } from '../lib/profissional-por-turno.js';
 import { motivoParaNaoEscrever, MOTIVO_ESCRITA_SEM_CARTAO } from '../lib/trava-escrita-franquia.js';
 import { comNonoDigito } from '../lib/nono-digito.js';
+import { ehUnidadeDemo } from '../lib/chatwoot-unidades.js';
+import { criarHttpDemo } from '../lib/agenda-demo.js';
 
 const DEFAULT_TZ = 'America/Sao_Paulo';
 
@@ -95,9 +97,28 @@ export type SpineUnit = Pick<Unit, 'spineBaseUrl' | 'spineToken' | 'spineTimezon
    * dividem um Kommo (Petrópolis + Caxias): lá, escrita sem esta marca é recusada — ver `trava-escrita-franquia.ts`.
    */
   escritaConferida?: boolean;
+  /**
+   * Identidade da unidade (a `Unit` inteira traz): é por ela que a unidade de DEMONSTRAÇÃO se reconhece (`ehUnidadeDemo`) e é a chave do que a franquia de mentira guarda.
+   * OBRIGATÓRIO de propósito: quem chama sem ela nem compila — um chamador que esquecesse o slug cairia na franquia de verdade em vez da de mentira.
+   */
+  slug: string;
 };
 
+/** O endereço é de domínio `.invalid` (reservado, nunca resolve): a marca da franquia de mentira (`persona.ts`). */
+function urlDeMentira(url: string | null | undefined): boolean {
+  try {
+    return new URL(String(url ?? '')).hostname.toLowerCase().endsWith('.invalid');
+  } catch {
+    return false;
+  }
+}
+
 function client(unit: SpineUnit): AxiosInstance | null {
+  // UNIDADE DE DEMONSTRAÇÃO (chave `demo: true` na configuração, `chatwoot-unidades.ts`): a franquia é de MENTIRA (`lib/agenda-demo.ts`). Vem ANTES de qualquer outra coisa: nem o token
+  // nem a URL da unidade são usados, e nada sai para a franquia de verdade.
+  if (ehUnidadeDemo(unit.slug)) return criarHttpDemo(unit);
+  // franquia de MENTIRA que não reconheceu a unidade (configuração fora do ar ou chave `demo` perdida): o endereço `.invalid` nunca é chamado — recusa na hora, sem DNS
+  if (urlDeMentira(unit.spineBaseUrl)) return null;
   if (!unit.spineToken) return null;
   const http = axios.create({
     baseURL: (unit.spineBaseUrl || '').replace(/\/$/, ''),
@@ -285,6 +306,19 @@ export function recusaCertaDaFranquia(error: string | null | undefined): boolean
     return n >= 400 && n < 500 && n !== 408 && n !== 429;
   }
   return e === MOTIVO_ESCRITA_SEM_CARTAO || e.startsWith('unidade sem token da API Spine') || e.startsWith('dateAttendanceLocal inválida');
+}
+
+/**
+ * A recusa certa é POR HORÁRIO (ocupado, no passado, bloqueado)? A franquia responde 409/422 (ver `agenda-demo.ts`, que a imita) e, na de verdade, também «400: Horário não disponível». Um
+ * 400/401/403/404 de outro assunto também é recusa certa — a consulta não foi criada —, mas o problema não é o horário: oferecer «outro horário» seria dar uma explicação falsa.
+ */
+export function recusaDeHorarioOcupado(error: string | null | undefined): boolean {
+  const e = String(error ?? '').trim();
+  const status = /^(\d{3}): /.exec(e);
+  if (!status) return false;
+  if (status[1] === '409' || status[1] === '422') return true;
+  // a franquia de verdade responde «400: Horário não disponível» (79 vezes em 48 h, medido em services/agenda-slots.test.ts): 400 só vale se a MENSAGEM fala do horário
+  return status[1] === '400' && /hor[aá]rio[^.]{0,30}(?:n[ãa]o dispon|indispon|ocupad)|(?:n[ãa]o dispon|indispon|ocupad)[^.]{0,30}hor[aá]rio/i.test(e);
 }
 
 export async function createSchedule(

@@ -1,5 +1,6 @@
 // Nota privada «Etiqueta» + modal da aparência «WhatsApp Web»: lógica pura, CSS escopado e sem rede, o JS sem as construções proibidas e o modal num DOM de mentira.
 import { test } from 'node:test';
+import vm from 'node:vm';
 import assert from 'node:assert/strict';
 
 process.env.KOMMO_SUBDOMAIN ??= 'teste';
@@ -11,7 +12,7 @@ process.env.SESSION_JWT_SECRET ??= 'abcdefghijklmnopqrstuvwxyz0123456789ABCD';
 const { CSS_NOTAS, LOGICA_NOTAS_JS, GLUE_NOTAS_JS } = await import('./chatwoot-aparencia-notas.js');
 
 type Anuncio = { titulo: string; campanha: string; conjunto: string } | null;
-type LN = { lerAnuncio(t: unknown): Anuncio; textoDoAnuncio(p: unknown): string[]; linkDoAnuncio(h: unknown): string; quemEscreveu(a: unknown, h: unknown): string; passouDeTres(r: unknown, a: unknown): boolean; cliqueAbreNota(i: boolean, s: boolean): boolean };
+type LN = { leituraDaNota(t: unknown): { tipo: string; corpo: string } | null; linhaDaLeitura(l: unknown, max?: number): string; mensagemDeAnuncio(m: unknown): boolean; lerAnuncio(t: unknown): Anuncio; textoDoAnuncio(p: unknown): string[]; linkDoAnuncio(h: unknown): string; quemEscreveu(a: unknown, h: unknown): string; passouDeTres(r: unknown, a: unknown): boolean; cliqueAbreNota(i: boolean, s: boolean): boolean };
 const L = new Function(LOGICA_NOTAS_JS)() as LN;
 const dados = (a: Anuncio) => (a ? { ...a } : a);
 
@@ -49,14 +50,14 @@ const linhas = CSS_NOTAS.split('\n').map((l) => l.trim()).filter(Boolean);
 const regra = (t: string) => linhas.filter((l) => l.includes(t));
 const NOTA = '.conversation-panel .message-bubble-container .bg-n-solid-amber';
 
-test('NOTAS CSS: toda nota privada é cartão creme com selo «Nota privada · o paciente não vê» no lugar do 🔒, 3 linhas, mão e hover que levanta 1 px', () => {
+test('NOTAS CSS: toda nota privada é cartão creme com selo «Nota interna · o paciente não vê» no lugar do 🔒, 3 linhas, mão e hover que levanta 1 px', () => {
   const base = regra(`${NOTA}{padding:8px 12px 6px`)[0]!;
   for (const v of ['border:1px solid #f3e2a6!important', 'border-radius:12px!important', 'background:#fff8e1!important']) assert.ok(base.includes(v), v);
   assert.ok(regra(`${NOTA}::after{display:none!important}`)[0], 'sem o rabinho');
   assert.ok(regra('[class*="grid-area:bubble"]{max-width:100%!important;min-width:0!important}')[0], 'no celular (360 px) o cartão cabe na tela: a caixa do balão não passa da largura da conversa');
   assert.ok(regra(`${NOTA} .prose > p:first-child::before{content:none!important}`)[0], 'o 🔒 do modo sai');
   const selo = regra(`${NOTA}::before{content:url("data:image/svg+xml,`)[0]!;
-  assert.ok(selo.includes('Nota privada · o paciente não vê') && selo.includes('lucide-lock'), 'selo com cadeado (Lucide embutido)');
+  assert.ok(selo.includes('Nota interna · o paciente não vê') && selo.includes('lucide-lock'), 'selo com cadeado (Lucide embutido)');
   const mao = regra(`${NOTA}{cursor:pointer!important`)[0]!; assert.ok(mao.includes('border-radius:14px!important'));
   assert.ok(regra(`${NOTA}:hover{`).some((l) => l.includes('translateY(-1px)')), 'hover levanta 1 px');
   const prose = regra(`${NOTA} .prose{display:-webkit-box!important`)[0]!; assert.ok(prose.includes('-webkit-line-clamp:3!important') && prose.includes('font-size:14.5px!important'));
@@ -92,7 +93,7 @@ test('NOTAS JS: só LÊ a tela (nada de rede nem gravação), nunca innerHTML (s
   assert.equal((j.match(/document\.addEventListener\(/g) ?? []).length, 1); assert.ok(j.includes("document.addEventListener('keydown', ntTecla, true)"));
   assert.equal((j.match(/document\.removeEventListener\(/g) ?? []).length, 1);
   assert.ok(j.includes('prose.cloneNode(true)') && j.includes("rel = 'noopener noreferrer'") && j.includes("a.target = '_blank'"));
-  for (const t of ['Nota privada · o paciente não vê', 'Copiar texto', 'Copiado ✓', 'Abrir anúncio', 'Chegou às ', 'Veio do anúncio', 'Texto do anúncio']) assert.ok(j.includes(t), t);
+  for (const t of ['Nota interna · o paciente não vê', 'Copiar texto', 'Copiado ✓', 'Abrir anúncio', 'Chegou às ', 'Veio do anúncio', 'Texto do anúncio']) assert.ok(j.includes(t), t);
 });
 
 // ── o modal num DOM de mentira: abre, mostra o que tem de mostrar e fecha por todos os caminhos ──────────────────────────────────────────
@@ -167,7 +168,7 @@ test('NOTAS modal da nota comum: selo, «Escrita por X às HH:MM», a nota clona
   const m = doc.getElementById('dd-anc-modal')!; assert.ok(m, 'o modal entrou no corpo da página');
   assert.equal(m.getAttribute('role'), 'dialog'); assert.equal(m.getAttribute('aria-modal'), 'true');
   const txt = m.textContent;
-  for (const t of ['Nota privada · o paciente não vê', 'Escrita por Ana Exemplo às 10:32', 'Paciente pediu retorno na quinta.', 'Copiar texto', 'Fechar']) assert.ok(txt.includes(t), t);
+  for (const t of ['Nota interna · o paciente não vê', 'Escrita por Ana Exemplo às 10:32', 'Paciente pediu retorno na quinta.', 'Copiar texto', 'Fechar']) assert.ok(txt.includes(t), t);
   assert.ok(m.achar('dd-m-nota')!.filhos[0]!.className === '', 'a nota é um clone do texto, sem as classes do Chatwoot');
   assert.equal(m.achar('dd-m-x')!.focado, true, 'o foco vai para o ✕ ao abrir');
   assert.equal(doc.ouvintes.keydown?.length, 1, 'um único ouvinte novo: o Esc, só com o modal aberto');
@@ -220,4 +221,139 @@ test('NOTAS limparNotas: tira o modal e as marcas; nota fora da conversa não ab
   const { b } = nota(doc, 'Texto.'); api.ntAbrir(b); assert.ok(doc.getElementById('dd-anc-modal'));
   api.limparNotas(); assert.equal(doc.getElementById('dd-anc-modal'), null); assert.equal(doc.ouvintes.keydown?.length, 0);
   const solta = new El('div', doc); assert.equal(api.ntAbrir(solta), false);
+});
+
+
+// ── NOTA DE LEITURA DA IMAGEM (21/12/2026): uma linha só; a da miniatura do anúncio some ──
+test('NOTAS leitura: reconhece a nota da visão (imagem ou arquivo), tira as aspas e junta as linhas; outra nota não é leitura', () => {
+  assert.deepEqual({ ...L.leituraDaNota('🖼️ Leitura da imagem:\n«Ressonância da coluna.\nLaudo: L4-L5»')! }, { tipo: 'imagem', corpo: 'Ressonância da coluna. Laudo: L4-L5' });
+  assert.deepEqual({ ...L.leituraDaNota('📄 Leitura do arquivo:\n«Receita médica»')! }, { tipo: 'arquivo', corpo: 'Receita médica' });
+  assert.equal(L.leituraDaNota('🖼 Leitura da imagem:\n«sem o seletor de emoji»')!.tipo, 'imagem', 'com ou sem o seletor de emoji (U+FE0F)');
+  assert.equal(L.leituraDaNota('Nota da equipe: paciente prefere ligar à tarde.'), null); assert.equal(L.leituraDaNota('Veio do anúncio «X»'), null); assert.equal(L.leituraDaNota(null), null); assert.equal(L.leituraDaNota(''), null);
+  assert.equal(L.leituraDaNota('🖼️ Leitura da imagem:')!.corpo, '', 'nota vazia ainda é leitura');
+});
+
+test('NOTAS leitura: a linha única «🖼️ Imagem lida: começo… ›» corta em palavra inteira e nunca passa do limite', () => {
+  assert.equal(L.linhaDaLeitura({ tipo: 'imagem', corpo: 'Receita médica' }), '🖼️ Imagem lida: Receita médica ›');
+  assert.equal(L.linhaDaLeitura({ tipo: 'arquivo', corpo: 'Laudo' }), '📄 Arquivo lido: Laudo ›');
+  assert.equal(L.linhaDaLeitura({ tipo: 'imagem', corpo: '' }), '🖼️ Imagem lida ›');
+  const longa = L.linhaDaLeitura({ tipo: 'imagem', corpo: 'Ressonância magnética da coluna lombar. Laudo: protrusão discal posterior em L4-L5 com leve compressão da raiz nervosa' }, 40);
+  assert.equal(longa, '🖼️ Imagem lida: Ressonância magnética da coluna lombar… ›', 'corta no limite, numa palavra inteira, sem pontuação pendurada');
+  assert.ok(!longa.includes('\n') && longa.endsWith('… ›'));
+  assert.equal(L.linhaDaLeitura({ tipo: 'imagem', corpo: 'x'.repeat(200) }, 30), '🖼️ Imagem lida: ' + 'x'.repeat(30) + '… ›', 'palavra gigante: corta seco');
+  assert.equal(L.linhaDaLeitura(null), '🖼️ Imagem lida ›');
+});
+
+const TEXTO_ANUNCIO = 'Olá! Tenho interesse.\n\n\n**Hérnia de disco tem tratamento**\nSaiba mais\nhttps://fb.me/abc123';
+const CLIQUE = { message_type: 0, content: TEXTO_ANUNCIO, attachments: [{ file_type: 'image' }] };
+test('NOTAS leitura do anúncio: só o FORMATO do clique (paciente, 1 imagem, **título**, endereço sozinho na última linha) é a miniatura do anúncio; foto comum com link na legenda, PDF, 2 anexos e mensagem nossa não', () => {
+  assert.equal(L.mensagemDeAnuncio(CLIQUE), true, 'o clique real no anúncio continua escondido');
+  assert.equal(L.mensagemDeAnuncio({ ...CLIQUE, content: TEXTO_ANUNCIO.replace('https://fb.me/abc123', 'https://www.facebook.com/ads/xyz') }), true);
+  assert.equal(L.mensagemDeAnuncio({ ...CLIQUE, content: TEXTO_ANUNCIO + '\n' }), true, 'quebra de linha no fim');
+  // foto de exame com link do Facebook na legenda: o servidor LÊ e grava a nota, então a nota fica visível
+  assert.equal(L.mensagemDeAnuncio({ message_type: 0, content: 'Segue meu exame, vi vocês aqui https://www.facebook.com/drhernia/posts/123', attachments: [{ file_type: 'image' }] }), false);
+  assert.equal(L.mensagemDeAnuncio({ message_type: 0, content: 'Segue meu exame\nhttps://www.facebook.com/drhernia/posts/123', attachments: [{ file_type: 'image' }] }), false, 'link sozinho na última linha, mas sem **título**');
+  assert.equal(L.mensagemDeAnuncio({ message_type: 0, content: 'laudo https://fb.me/abc', attachments: [{ file_type: 'file' }] }), false, 'PDF com link');
+  assert.equal(L.mensagemDeAnuncio({ ...CLIQUE, attachments: [{ file_type: 'file' }] }), false, 'o anexo não é imagem');
+  assert.equal(L.mensagemDeAnuncio({ ...CLIQUE, attachments: [{ file_type: 'image' }, { file_type: 'image' }] }), false, '2 anexos');
+  assert.equal(L.mensagemDeAnuncio({ ...CLIQUE, attachments: [] }), false); assert.equal(L.mensagemDeAnuncio({ ...CLIQUE, attachments: undefined }), false);
+  assert.equal(L.mensagemDeAnuncio({ ...CLIQUE, content: TEXTO_ANUNCIO.replace('https://fb.me/abc123', 'http://fb.me/abc123') }), false, 'http puro não vale');
+  assert.equal(L.mensagemDeAnuncio({ ...CLIQUE, content: TEXTO_ANUNCIO.replace('https://fb.me/abc123', 'https://meu-site.com/fb.me/x') }), false);
+  assert.equal(L.mensagemDeAnuncio({ ...CLIQUE, content: TEXTO_ANUNCIO.replace('https://fb.me/abc123', 'veja https://fb.me/abc123') }), false, 'palavras na mesma linha do endereço');
+  assert.equal(L.mensagemDeAnuncio({ ...CLIQUE, message_type: 1 }), false, 'mensagem da equipe não');
+  assert.equal(L.mensagemDeAnuncio({ ...CLIQUE, message_type: 'incoming' }), true, 'a forma textual do paciente também (como no servidor)'); assert.equal(L.mensagemDeAnuncio({ ...CLIQUE, message_type: 'outgoing' }), false);
+  assert.equal(L.mensagemDeAnuncio(null), false); assert.equal(L.mensagemDeAnuncio({ message_type: 0 }), false);
+});
+
+test('NOTAS leitura do anúncio: a tela e o SERVIDOR (ehMiniaturaDeAnuncio, #859) dão a MESMA resposta nos mesmos casos — o que o servidor lê a tela mostra, o que ele pula a tela esconde', async () => {
+  const { ehMiniaturaDeAnuncio } = await import('./chatwoot-leitura-de-anexo.js');
+  const casos: Array<Record<string, unknown>> = [
+    CLIQUE, { ...CLIQUE, content: TEXTO_ANUNCIO + '\n' },
+    { message_type: 0, content: 'Segue meu exame, vi vocês aqui https://www.facebook.com/drhernia/posts/123', attachments: [{ file_type: 'image' }] },
+    { message_type: 0, content: 'laudo https://fb.me/abc', attachments: [{ file_type: 'file' }] },
+    { message_type: 0, content: 'Segue meu exame\nhttps://fb.me/x', attachments: [{ file_type: 'image' }] },
+    { ...CLIQUE, attachments: [{ file_type: 'image' }, { file_type: 'image' }] }, { ...CLIQUE, attachments: [] }, { ...CLIQUE, message_type: 1 }, { ...CLIQUE, message_type: 'incoming' }, { ...CLIQUE, message_type: 'outgoing' },
+    { ...CLIQUE, content: TEXTO_ANUNCIO.replace('https://fb.me/abc123', 'http://fb.me/abc123') }, { ...CLIQUE, content: 'oi' }, { message_type: 0, content: 'x' },
+  ];
+  for (const c of casos) assert.equal(L.mensagemDeAnuncio(c), ehMiniaturaDeAnuncio(c), JSON.stringify(c));
+  assert.ok(LOGICA_NOTAS_JS.includes('/^https:\\/\\/([a-z0-9-]+\\.)*(fb\\.me|facebook\\.com)(\\/|$)/i.test(ultima)'), 'o endereço é o MESMO texto de chatwoot-endereco-de-anuncio.ts');
+});
+
+test('NOTAS leitura CSS: a nota de leitura é uma linha (sem selo, sem rodapé, sem o texto), a da miniatura do anúncio some, tudo no escopo', () => {
+  const regra = (t: string) => CSS_NOTAS.split('\n').filter((l) => l.includes(t));
+  assert.ok(regra('.message-bubble-container[data-dd-nt-oculta]{display:none!important}').length === 1);
+  assert.ok(regra('.bg-n-solid-amber.dd-nota-leitura::before').some((l) => l.includes('> .text-xs{display:none!important}')), 'sem o selo «Nota interna» e sem a linha da hora');
+  assert.ok(regra('.dd-nota-leitura > .gap-3.flex.flex-col > .overflow-hidden').some((l) => l.includes('display:none!important')), 'o texto comprido fica escondido (o modal o mostra)');
+  assert.ok(regra('.dd-leit{').some((l) => l.includes('white-space:nowrap!important') && l.includes('text-overflow:ellipsis!important')), 'uma linha com reticências');
+});
+
+// a cola num DOM de mentira: as notas da conversa, a loja com as mensagens (ids e marcas) e o que cada nota vira
+class Nt {
+  attrs = new Map<string, string>(); filhos: Nt[] = []; classes = new Set<string>(); pai: Nt | null = null; textContent = ''; innerText = ''; id = ''; filhosPorSel: Record<string, Nt | null> = {};
+  constructor(public tag = 'div') {}
+  getAttribute(k: string) { return this.attrs.has(k) ? this.attrs.get(k)! : null; } setAttribute(k: string, v: string) { this.attrs.set(k, String(v)); } hasAttribute(k: string) { return this.attrs.has(k); } removeAttribute(k: string) { this.attrs.delete(k); }
+  get classList() { const c = this.classes; return { contains: (x: string) => c.has(x), add: (...x: string[]) => x.forEach((y) => c.add(y)), remove: (...x: string[]) => x.forEach((y) => c.delete(y)), toggle: (x: string, on: boolean) => (on ? c.add(x) : c.delete(x)) }; }
+  querySelector(s: string): Nt | null { if (s === ':scope > .dd-leit') return this.filhos.find((f) => f.classes.has('dd-leit')) ?? null; return this.filhosPorSel[s] ?? null; }
+  insertBefore(n: Nt, ref: Nt | null) { n.pai = this; const i = ref ? this.filhos.indexOf(ref) : -1; if (i < 0) this.filhos.push(n); else this.filhos.splice(i, 0, n); return n; }
+  set className(v: string) { String(v).split(' ').filter(Boolean).forEach((x) => this.classes.add(x)); } get className() { return [...this.classes].join(' '); }
+  get firstChild() { return this.filhos[0] ?? null; } removeChild(n: Nt) { this.filhos = this.filhos.filter((x) => x !== n); return n; }
+}
+function cenaLeitura(msgs: Array<Record<string, unknown>>, notas: Array<{ id: number; texto: string; extra?: Record<string, unknown> }>) {
+  const itens = notas.map((n) => {
+    const cont = new Nt(), b = new Nt(), f = new Nt(), p = new Nt('span'); cont.id = 'message' + n.id; p.innerText = p.textContent = n.texto;
+    b.filhosPorSel['.prose'] = p; b.filhosPorSel[':scope > .gap-3.flex.flex-col'] = f; cont.filhosPorSel['.bg-n-solid-amber'] = b; return { cont, b, f };
+  });
+  const ctx = vm.createContext({
+    document: { querySelectorAll: (s: string) => (s === '.conversation-panel > .message-bubble-container' ? itens.map((i) => i.cont) : []), createElement: () => new Nt(), getElementById: () => null, body: new Nt('body') },
+    conversa: () => ({ messages: msgs }), visualWap: () => true, window: {}, setTimeout, clearTimeout,
+  });
+  vm.runInContext(`var LNT = (function(){${LOGICA_NOTAS_JS}})();${GLUE_NOTAS_JS}`, ctx);
+  return { itens, ler: () => vm.runInContext('ntLeituras()', ctx) };
+}
+
+test('NOTAS leitura DOM: a leitura da foto do paciente vira UMA linha (nó nosso, textContent); a da miniatura do anúncio fica oculta; não duplica ao repetir; nota comum é deixada em paz', () => {
+  const msgs = [
+    { id: 10, ...CLIQUE }, { id: 11, message_type: 1, private: true, content_attributes: { dd_leitura_de: 10, dd_leitura_n: 0 } },
+    { id: 12, message_type: 0, content: 'Segue o exame' }, { id: 13, message_type: 1, private: true, content_attributes: { dd_leitura_de: 12, dd_leitura_n: 0 } }, { id: 14, message_type: 1, private: true, content_attributes: {} },
+  ];
+  const c = cenaLeitura(msgs, [
+    { id: 11, texto: '🖼️ Leitura da imagem:\n«Não é possível extrair informações relevantes da imagem.»' }, { id: 13, texto: '🖼️ Leitura da imagem:\n«Ressonância da coluna lombar»' }, { id: 14, texto: 'Nota da equipe: ligar à tarde' },
+  ]);
+  c.ler(); c.ler(); c.ler();
+  const [anuncio, exame, comum] = c.itens as [typeof c.itens[0], typeof c.itens[0], typeof c.itens[0]];
+  assert.equal(anuncio.cont.hasAttribute('data-dd-nt-oculta'), true, 'a miniatura do anúncio não aparece');
+  assert.equal(anuncio.f.filhos.length, 0, 'e não ganha linha');
+  assert.equal(exame.cont.hasAttribute('data-dd-nt-oculta'), false); assert.equal(exame.b.classes.has('dd-nota-leitura'), true);
+  assert.equal(exame.f.filhos.length, 1, 'uma linha só, mesmo repetindo a passada'); assert.equal(exame.f.filhos[0]!.textContent, '🖼️ Imagem lida: Ressonância da coluna lombar ›');
+  assert.equal(comum.b.classes.has('dd-nota-leitura'), false); assert.equal(comum.f.filhos.length, 0);
+});
+
+test('NOTAS leitura DOM: sem a mensagem de origem na loja (ainda não carregou) a leitura vira linha e NÃO some; a marca de «oculta» sai quando a origem deixa de ser anúncio', () => {
+  const c = cenaLeitura([{ id: 31, message_type: 1, private: true, content_attributes: { dd_leitura_de: 30 } }], [{ id: 31, texto: '🖼️ Leitura da imagem:\n«Foto de uma receita»' }]);
+  c.ler(); const n = c.itens[0]!;
+  assert.equal(n.cont.hasAttribute('data-dd-nt-oculta'), false, 'sem a origem não se esconde nada: errar para o lado de mostrar'); assert.equal(n.b.classes.has('dd-nota-leitura'), true);
+  n.cont.setAttribute('data-dd-nt-oculta', '1'); c.ler(); assert.equal(n.cont.hasAttribute('data-dd-nt-oculta'), false, 'o Vue reaproveitou o contêiner para outra nota: a marca velha sai');
+});
+
+test('NOTAS leitura DOM: o contêiner reaproveitado pelo Vue para uma nota COMUM perde a linha e a classe da leitura (senão o CSS esconderia o texto da nota); e a marca de «oculta» sai', () => {
+  const c = cenaLeitura([{ id: 41, message_type: 1, private: true, content_attributes: { dd_leitura_de: 40 } }, { id: 40, message_type: 0, content: 'Segue o exame' }], [{ id: 41, texto: '🖼️ Leitura da imagem:\n«Foto de uma receita»' }]);
+  c.ler(); const n = c.itens[0]!;
+  assert.equal(n.b.classes.has('dd-nota-leitura'), true); assert.equal(n.f.filhos.length, 1);
+  n.cont.setAttribute('data-dd-nt-oculta', '1');
+  const prose = n.b.filhosPorSel['.prose']!; prose.innerText = prose.textContent = 'Nota da equipe: ligar à tarde';
+  c.ler();
+  assert.equal(n.b.classes.has('dd-nota-leitura'), false, 'a classe da leitura saiu'); assert.equal(n.f.filhos.length, 0, 'a linha da leitura saiu'); assert.equal(n.cont.hasAttribute('data-dd-nt-oculta'), false);
+  c.ler(); assert.equal(n.f.filhos.length, 0, 'e não volta');
+});
+
+test('NOTAS leitura DOM: contêiner ESCONDIDO (leitura da miniatura do anúncio) que o Vue reaproveita para uma mensagem comum (sem balão âmbar) volta a aparecer — a mensagem do paciente nunca some', () => {
+  const msgs = [{ id: 10, ...CLIQUE }, { id: 11, message_type: 1, private: true, content_attributes: { dd_leitura_de: 10, dd_leitura_n: 0 } }];
+  const c = cenaLeitura(msgs, [{ id: 11, texto: '🖼️ Leitura da imagem:\n«Não é possível extrair informações relevantes da imagem.»' }]);
+  c.ler(); const n = c.itens[0]!;
+  assert.equal(n.cont.hasAttribute('data-dd-nt-oculta'), true, 'pré: a leitura do anúncio some');
+  // o Vue põe aqui a mensagem do paciente: balão comum, sem .bg-n-solid-amber
+  n.cont.id = 'message12'; n.cont.filhosPorSel['.bg-n-solid-amber'] = null;
+  c.ler();
+  assert.equal(n.cont.hasAttribute('data-dd-nt-oculta'), false, 'a mensagem comum não pode ficar escondida');
+  c.ler(); assert.equal(n.cont.hasAttribute('data-dd-nt-oculta'), false, 'e não volta a esconder');
 });

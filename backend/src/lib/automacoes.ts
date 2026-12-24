@@ -82,6 +82,62 @@ export const UNIDADES_FORA_DAS_FALTAS: readonly string[] = ['doutor-hernia-caxia
 /** Caxias e Petrópolis: a nota fiscal vem de regra ensinada (`unit_lessons`), que o guardrail de reembolso não lê. Lista PRÓPRIA — não é a das faltas. */
 export const UNIDADES_SEM_TRAVA_DE_REEMBOLSO: readonly string[] = ['doutor-hernia-caxias', 'doutor-hernia-petropolis'];
 
+/**
+ * As 9 unidades da Suzanne e as gêmeas `-resgate` delas (a regra da clínica vale na gêmea). FORA, de propósito: Salto e Tatuí (regra própria da Dra. Luana) e as
+ * outras clínicas. É a trava de verdade: o catálogo (`automacoes.ts`) usa a mesma lista para a tela mostrar «fora».
+ */
+export const UNIDADES_DA_REGRA_DE_PRECO: readonly string[] = [
+  'doutor-hernia-acailandia',
+  'doutor-hernia-araguaina',
+  'doutor-hernia-balsas',
+  'doutor-hernia-canaa',
+  'doutor-hernia-imperatriz',
+  'doutor-hernia-maraba',
+  'doutor-hernia-parauapebas',
+  'doutor-hernia-porto',
+  'doutor-hernia-rioverde',
+  'acailandia-resgate',
+  'araguaina-resgate',
+  'balsas-resgate',
+  'canaa-resgate',
+  'imperatriz-resgate',
+  'maraba-resgate',
+  'parauapebas-resgate',
+  'porto-resgate',
+];
+
+
+/**
+ * Regra da Suzanne (22/12/2026): a IA NÃO promete «vou confirmar / te retorno / volto em instantes»; quando não sabe, avisa que vai pedir pra equipe responder e passa a conversa.
+ * Vale só nas 9 unidades dela e nas gêmeas `-resgate` (decisão do João, 23/12). FORA, de propósito: Salto e Tatuí (Dra. Luana), Caxias, Petrópolis e as outras clínicas — nelas o texto
+ * é byte a byte o de antes. Lista PRÓPRIA (não é a do preço): as duas regras podem andar separadas. Quem consulta é `agent/sem-promessa-de-retorno.ts`.
+ */
+export const UNIDADES_DA_REGRA_DO_NAO_PROMETER_RETORNO: readonly string[] = [
+  'doutor-hernia-acailandia',
+  'doutor-hernia-araguaina',
+  'doutor-hernia-balsas',
+  'doutor-hernia-canaa',
+  'doutor-hernia-imperatriz',
+  'doutor-hernia-maraba',
+  'doutor-hernia-parauapebas',
+  'doutor-hernia-porto',
+  'doutor-hernia-rioverde',
+  'acailandia-resgate',
+  'araguaina-resgate',
+  'balsas-resgate',
+  'canaa-resgate',
+  'imperatriz-resgate',
+  'maraba-resgate',
+  'parauapebas-resgate',
+  'porto-resgate',
+];
+
+/**
+ * Caxias e Petrópolis ficam fora da regra «a equipe entrou» (veto do João, 15/12/2026: não mexer). Lista PRÓPRIA — o código recusa mesmo com `*` ou linha
+ * gravada (`regraDaEquipe`, equipe-entrou.ts) e a tela mostra «fora».
+ */
+export const UNIDADES_FORA_DA_REGRA_DA_EQUIPE: readonly string[] = ['doutor-hernia-caxias', 'doutor-hernia-petropolis'];
+
 export const AUTOMACOES: readonly Automacao[] = [
   // ── movem cartão ────────────────────────────────────────────────────────────────────────────
   {
@@ -528,6 +584,36 @@ export const AUTOMACOES: readonly Automacao[] = [
     exigeSecoAntes: true,
     quandoVazio: 'desligado',
     arquivo: 'src/lib/crm-demora/ciclo.ts',
+  },
+  {
+    id: 'chatwoot-passagem-aviso-paciente',
+    chave: 'AVISO_PASSAGEM_PACIENTE_SLUGS',
+    nome: 'Quando a Sofia passa a conversa com a clínica fechada: dizer ao paciente quando a equipe volta',
+    resumo: 'Se a Sofia passa a conversa à equipe com a clínica fechada, o paciente recebe uma frase dizendo quando ela volta.',
+    oQueFaz:
+      'Em QUALQUER passagem da Sofia à equipe no CRM (ela pede atendente, agenda ou Pix com problema, valor fora da tabela, horário que diverge, paciente em tratamento…), se a clínica está FECHADA agora (noite, fim de semana ou feriado nacional), manda UMA mensagem ao paciente: «Já passei a sua conversa para a nossa equipe. Hoje é domingo e a clínica está fechada. A equipe volta a responder na segunda-feira (14/12), a partir das 6h30. Obrigada pela paciência! 🙏». Com a clínica aberta não manda nada. Uma vez por passagem: conversa que já estava passada não recebe de novo.',
+    pegadinha:
+      'NASCE DESLIGADA em toda unidade; comece em «Só no papel» (a tela mostra «mandaria» com o texto pronto). O horário vem SÓ do expediente da equipe cadastrado na unidade («business_hours_expediente», com o horário comercial ligado): unidade sem ele NÃO manda nada, porque a agenda tem horário padrão e a janela antiga é a da IA, não a da clínica — nunca se inventa horário. Feriado nacional fecha. A mensagem leva a mesma marca da mensagem de espera da demora: o CRM a rotula «mensagem automática» e ela NÃO conta como resposta da equipe (o alerta de «ninguém respondeu» continua valendo). É mensagem nova a paciente: só vale com a janela de 24 h do WhatsApp aberta (paciente que acabou de escrever). Falhar aqui nunca impede a passagem.',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/chatwoot-aviso-passagem.ts',
+  },
+  {
+    id: 'chatwoot-passagem-aviso-grupo',
+    chave: 'AVISO_PASSAGEM_GRUPO_SLUGS',
+    nome: 'Quando a Sofia passa a conversa à equipe: avisar no grupo de WhatsApp da clínica',
+    resumo: 'A cada conversa que a Sofia passa à equipe, o grupo de WhatsApp da clínica recebe nome, pedido e o link da conversa.',
+    oQueFaz:
+      'Em QUALQUER passagem da Sofia à equipe no CRM, manda UMA mensagem ao grupo de WhatsApp da unidade: «🙋 Sofia passou uma conversa para a equipe — Paciente: nome — Pedido: o motivo da passagem em uma linha — Conversa: link do Atende». Com a clínica fechada (expediente cadastrado) acrescenta «fica para quando abrirem (segunda-feira (14/12), a partir das 6h30)». Uma vez por passagem: conversa que já estava passada não avisa de novo.',
+    pegadinha:
+      'NASCE DESLIGADA em toda unidade; comece em «Só no papel» (mostra «alertaria» com o texto pronto, ou «SEM grupo configurado»). O DESTINO é o mesmo do alerta «Sofia parou»: o grupo de AVISO_CLINICA_AGENDAMENTO_DESTINOS (pela instância do aviso de agendamento) e, sem ele, o grupo da demora (CRM_DEMORA_GRUPOS, pelo canal dos alertas); unidade sem nenhum dos dois NÃO manda nada (diz no log). Nenhuma variável nova de destino. Sem teto por hora: é uma mensagem por passagem, e conversa passada não repete. O pedido é o motivo gravado na nota privada (até 160 caracteres), sem telefone. Falhar aqui nunca impede a passagem.',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/chatwoot-aviso-passagem.ts',
   },
   // ── AVISOS PELO CONTEÚDO DA MENSAGEM DO PACIENTE (quatro chaves, bloco contíguo; código em src/lib/crm-avisos-conteudo/) ──
   // Comum às quatro: NASCEM DESLIGADAS NA REDE (só a Doutor Digital liga, pelo console: a tela Robôs da clínica não as mostra nem muda). Em «só no papel» decidem tudo e só anotam
@@ -1544,15 +1630,45 @@ export const AUTOMACOES: readonly Automacao[] = [
     id: 'pausa-equipe',
     chave: 'PAUSA_EQUIPE_SLUGS',
     nome: 'A equipe falou, a Sofia para',
-    resumo: 'Quando a equipe escreve, a Sofia para e volta após 1 h sem mensagem da equipe, onde o Kommo deixa ler a conversa.',
+    resumo: 'Quando a equipe escreve, a Sofia para; quando ela volta depende da regra «A equipe entrou» da clínica.',
     oQueFaz:
-      'Quando alguém da equipe escreve para o paciente — pelo Kommo, pelo app do Kommo ou pelo celular da clínica (WhatsApp Business ou WhatsApp Lite) — a Sofia não responde por cima: marca "Pausar IA" no cartão e a conversa fica com a equipe. A Sofia VOLTA SOZINHA quando passa 1 h sem mensagem da equipe (PAUSA_EQUIPE_VOLTA_MIN, em minutos, padrão 60): desmarca "Pausar IA", deixa uma nota no cartão e só volta a responder quando o paciente escrever — não puxa conversa. Se a equipe escrever enquanto a Sofia ainda está pensando, a resposta dela é descartada e vira nota no cartão.',
+      'Quando alguém da equipe escreve para o paciente — pelo Kommo, pelo app do Kommo ou pelo celular da clínica (WhatsApp Business ou WhatsApp Lite) — a Sofia não responde por cima: marca "Pausar IA" no cartão e a conversa fica com a equipe. QUANDO ELA VOLTA é escolha da clínica (regras «A equipe entrou», 15/12/2026): no PADRÃO da rede a Sofia fica desligada até alguém desmarcar, e volta sozinha só se o paciente clicar num anúncio novo; com a regra de 24 h ela volta sozinha após 24 h sem mensagem da equipe; com as duas desligadas (como era antes; Caxias e Petrópolis) volta quando passa 1 h sem mensagem da equipe (PAUSA_EQUIPE_VOLTA_MIN, em minutos, padrão 60). Ao voltar por tempo: desmarca "Pausar IA", deixa uma nota no cartão e só volta a responder quando o paciente escrever — não puxa conversa. Se a equipe escrever enquanto a Sofia ainda está pensando, a resposta dela é descartada e vira nota no cartão.',
     pegadinha:
       'Quem decide é a conversa oficial do Kommo (a mesma que a Sofia lê): o webhook do Kommo não avisa as mensagens que saem. Só pausa a fala da equipe que veio DEPOIS da última mensagem da Sofia e nas últimas 24 h. Exceção: se a última fala é do app WhatsApp Lite, só pausa por 1 h (PAUSA_EQUIPE_VOLTA_MIN, a mesma da volta), porque a volta já teria soltado a conversa e não responde a mensagem que ficou; se a cutucada falou depois da equipe, vale 24 h a partir dela para qualquer app. Não pausa por robô (Salesbot, régua, transmissão) nem pela resposta automática do celular da clínica: no WhatsApp Business é o texto longo que sai até 20 s depois da mensagem do paciente (e, se o texto é de MODELO do app — saudação "…é especializada no tratamento…" ou ausência "horário de atendimento é…" —, até 2 min depois: 09/12, Balsas e Rio Verde); no WhatsApp Lite é o texto de ausência/saudação ("Agradecemos o seu contato!…", "Nosso atendimento é de…", e o modelo de saudação de Olímpia, que só vale com "Bem vindo (a)" E "Somos especializados no tratamento" juntos — "Seja bem-vindo(a)" sozinho é a secretária assumindo e pausa) e o aviso do sistema, sem regra de tempo (ela escondia fala humana rápida). Texto de modelo que chega minutos depois, áudio, texto curto e texto comum continuam sendo fala da equipe. LIMITES (o código faz isto): (1) no Business, pessoa que escreve texto de 120+ caracteres com "somos/é especializado(a) no tratamento", "nosso atendimento é de", "agradecemos o seu contato", "fora do (nosso) horário" ou "horário de atendimento é", de 5 s antes a 2 min depois de uma mensagem do paciente, NÃO pausa a Sofia; (2) no Lite, pessoa que escreve "bem-vindo(a)" E "somos especializados no tratamento" no mesmo texto (sem anexo), a qualquer hora, NÃO pausa; "bem-vindo(a)" sozinho pausa. NÃO tratado como automático (não dá para provar quem escreve): textos de abertura/retomada que saem pelo login "Doutor Digital" (Rio Verde, Canaã) e a retomada "Passando aqui de novo…" assinada pelo Lite (Olímpia) — os mesmos textos aparecem também assinados pelo WhatsApp Business, isto é, também são usados por gente. O robô de Retomada que sai assinado pelo Lite é tratado como robô. A volta em 1 h vale SÓ para a pausa que esta automação fez (fica registrada): a caixinha marcada por gente, a pausa com data do widget, a pausa da unidade e a pausa da própria Sofia (`pausar_ia`) nunca são desmarcadas por ela; se alguém mexer na caixinha depois, a volta automática sai de cena. Só volta se a Sofia atende na etapa do cartão (as mesmas etapas permitidas e regras globais de antes de responder; em GANHO/ALTA a pausa continua). A volta olha a última fala HUMANA (saudação/ausência do celular da clínica não contam) e é a mesma chave: em "só no papel" a lista mostra "gravaria Pausar IA (volta)"; desligada, não faz nada. Para devolver à Sofia antes disso, desmarque "Pausar IA": a fala de antes não pausa de novo; uma fala nova da equipe pausa outra vez. Em Parauapebas e Imperatriz o token não lê as conversas (403) e nada muda. Nasce em "só no papel" na rede toda: a lista mostra "gravaria Pausar IA" onde pausaria. Mesmo desligada, duas travas já valem: antes de enviar, a Sofia confere se marcaram "Pausar IA", pausaram pelo widget ou pausaram a unidade enquanto ela pensava; e a reativação de 30 min não religa quem a equipe já atendeu (inclusive pelo celular).',
     risco: 'comportamento',
     temSeco: true,
     quandoVazio: 'seco',
     arquivo: 'src/lib/pausa-equipe.ts',
+  },
+  {
+    id: 'equipe-entrou-fica',
+    chave: 'EQUIPE_ENTROU_FICA_SLUGS',
+    nome: 'A equipe entrou: a Sofia fica desligada',
+    resumo: 'Depois que a equipe entra na conversa, a Sofia só volta se alguém devolver ou se o paciente clicar num anúncio novo.',
+    oQueFaz:
+      'Regra da Dra. Luana (Salto e Tatuí, fechada em 10/12/2026), agora o PADRÃO da rede (Kommo). (1) A equipe falou com o paciente (Kommo, app ou celular da clínica): a Sofia fica desligada naquela conversa até ALGUÉM desmarcar «Pausar IA» — acaba a volta automática de 1 h da automação «A equipe falou, a Sofia para», e a fala da equipe deixa de «vencer» em 24 h (vale 90 dias; só uma resposta de verdade da Sofia a devolve a ela — follow-up, lembrete e confirmação de véspera não). (2) O paciente volta por um CLIQUE NOVO em anúncio, depois da marcação: a Sofia desmarca «Pausar IA», deixa uma nota no cartão e responde com a saudação. (3) O paciente volta SEM anúncio: nada muda, segue com a equipe. O clique novo SÓ solta a pausa de «equipe entrou» (a que a automação da equipe registrou, ou a que uma PESSOA marcou na mão); pausa de alerta, de exame, de tratamento ou de passagem da Sofia à equipe nunca é solta por anúncio. Antes de desmarcar, o cartão é lido: com 🔴 PRIORIDADE, etapa em que a Sofia não atende, pausa com data, equipe que falou depois do clique ou paciente que o cartão já mostra como paciente, nada é solto (e nenhuma nota diz que a Sofia responde). No CRM novo (Chatwoot) a regra é a mesma: a conversa RESOLVIDA deixa de devolver à Sofia (só o botão «Devolver para a Sofia», ou o anúncio novo; paciente em tratamento nunca volta por anúncio) e a nota «IA pausada» diz isso. Esta regra é a escolha PADRÃO; as outras duas são: «A Sofia volta sozinha 24 h depois da última fala da equipe» (ligue a outra chave) e «como era antes» (desligue as duas: volta em 1 h).',
+    pegadinha:
+      'ESCOLHA UMA por clínica: se as duas chaves estiverem ligadas, vale a de 24 h. As duas desligadas = o comportamento de antes (volta em 1 h). Caxias e Petrópolis ficam FORA (o código recusa). Só vale onde a automação «A equipe falou, a Sofia para» está LIGADA (é ela quem pausa quando a equipe fala); onde ela está em «só no papel» ou desligada, só vale o clique novo sobre uma caixinha que uma pessoa marcou. O CLIQUE NOVO é lido do rastreio do n8n: um clique de anúncio gravado no cartão mais de 30 s DEPOIS de a caixinha ser marcada (ou da fala da equipe), pois o n8n grava a linha até ~20 s depois da mensagem. Clínica sem rastreio no n8n (Tatuí, Boa Vista e Olímpia hoje não têm linhas) NUNCA vê clique novo e a conversa fica com a equipe até alguém desmarcar; rastreio fora do ar = a conversa fica com a equipe (lado seguro). A passagem da Sofia à equipe («IA Pausada» pelo sistema) NÃO é solta por clique: só a pausa de «equipe entrou». NO CRM a volta por anúncio só existe nas caixas em que o robô `chatwoot-origem` roda (é ele que lê o `referral` do anúncio): a caixa do Evolution (QR, sem `referral`) nunca vê anúncio novo. A reativação de 30 min do handoff (`reactivation_enabled` da unidade, decisão do João) convive com esta regra: ela só age quando a equipe NÃO falou depois do handoff. A fala da equipe só é vista nas últimas 40 mensagens da conversa e até 90 dias atrás. Ao DESLIGAR esta regra numa clínica, as pausas de «equipe entrou» registradas nos últimos 14 dias voltam na próxima varredura (5 min), como era antes: a Sofia volta a responder essas conversas quando o paciente escrever. Não tem modo «só no papel».',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'todas',
+    arquivo: 'src/lib/equipe-entrou.ts',
+    foraDasUnidades: UNIDADES_FORA_DA_REGRA_DA_EQUIPE,
+  },
+  {
+    id: 'equipe-entrou-volta-24h',
+    chave: 'EQUIPE_ENTROU_VOLTA_24H_SLUGS',
+    nome: 'A equipe entrou: a Sofia volta em 24 h',
+    resumo: 'Depois que a equipe entra na conversa, a Sofia volta sozinha quando passam 24 horas sem mensagem da equipe.',
+    oQueFaz:
+      'Alternativa à regra «A equipe entrou: a Sofia fica desligada» para a clínica que prefere que a conversa volte para a Sofia depois de um dia sem a equipe falar. Troca só o prazo da volta automática da automação «A equipe falou, a Sofia para»: em vez de 1 h sem mensagem da equipe, 24 h. Desmarca «Pausar IA», deixa a nota no cartão e só volta a responder quando o paciente escrever. Não tem a volta por anúncio novo.',
+    pegadinha:
+      'ESCOLHA UMA por clínica: com as duas chaves ligadas vale esta (24 h). Nasce desligada. Só vale onde «A equipe falou, a Sofia para» está LIGADA. No CRM novo (Chatwoot) não existe volta por tempo: lá esta chave vale como «como era antes» (resolver a conversa devolve à Sofia). Caxias e Petrópolis ficam FORA (o código recusa). Não tem modo «só no papel».',
+    risco: 'comportamento',
+    temSeco: false,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/equipe-entrou.ts',
+    foraDasUnidades: UNIDADES_FORA_DA_REGRA_DA_EQUIPE,
   },
   {
     id: 'encerramento-pergunta-motivo',
@@ -1767,11 +1883,11 @@ export const AUTOMACOES: readonly Automacao[] = [
     id: 'saudacao-pela-hora',
     chave: 'SAUDACAO_PELA_HORA_SLUGS',
     nome: 'Saudação certa para a hora',
-    resumo: 'Se a Sofia abre com «Bom dia» à tarde, o cumprimento sai trocado pelo certo para a hora.',
+    resumo: 'A Sofia abre com o cumprimento certo para a hora: troca o errado e põe o que falta na 1ª resposta.',
     oQueFaz:
-      'Quando a mensagem da Sofia ABRE com um cumprimento que não serve à hora local da unidade («Bom dia» às 15h, «Boa tarde» às 22h), troca só o cumprimento pelo que serve («Boa tarde», «Boa noite»…) antes de enviar. Usa o mesmo detector da revisora de saída e a mesma tabela de janelas dela; o substituto é o primeiro que serve, na ordem bom dia (04:00–12:29), boa tarde (12:30–18:29), boa noite (18:30–03:59), e nas faixas que se sobrepõem prefere o que ainda serve 5 minutos depois (o turno de 18:28 vira «Boa noite», não «Boa tarde»). Medido em 14 dias: 34 mensagens da rede com a saudação fora de hora (3 de régua/cutucada), todas com o cumprimento na abertura.',
+      'Quando a mensagem da Sofia ABRE com um cumprimento que não serve à hora local da unidade («Bom dia» às 15h, «Boa tarde» às 22h), troca só o cumprimento pelo que serve («Boa tarde», «Boa noite»…) antes de enviar. Usa o mesmo detector da revisora de saída e a mesma tabela de janelas dela; o substituto é o primeiro que serve, na ordem bom dia (04:00–12:29), boa tarde (12:30–18:29), boa noite (18:30–03:59), e nas faixas que se sobrepõem prefere o que ainda serve 5 minutos depois (o turno de 18:28 vira «Boa noite», não «Boa tarde»). Medido em 14 dias: 34 mensagens da rede com a saudação fora de hora (3 de régua/cutucada), todas com o cumprimento na abertura. SEGUNDA METADE (17/12/2026): a 1ª RESPOSTA da Sofia numa conversa sempre abre com «Bom dia», «Boa tarde» ou «Boa noite» pela hora da unidade, também quando o paciente já chega com nome e dor («Prazer, Carlos! 😊 Três meses com essa dor…» saía sem cumprimento na bateria noturna): se o texto não traz nenhuma saudação de hora, «Oi/Oiê/Olá» na abertura VIRA o cumprimento («Oi, Carlos!» → «Boa tarde, Carlos!») e qualquer outra abertura ganha «Boa tarde! » na frente; com saudação já no texto não faz nada (nunca duplica) e do 2º turno em diante não age.',
     pegadinha:
-      'Só a ABERTURA (primeira linha com texto, com no máximo 40 caracteres antes do cumprimento) é trocada. NÃO mexe em: despedida e desejo («tenha um bom dia», «uma boa noite»), cumprimento entre aspas ou depois de «disse/falou/escreveu/respondeu» (citação do paciente), «obrigada pelo bom dia» (só COLADO no cumprimento: «obrigada pelo seu bom dia» NÃO é reconhecida e vira «pelo seu boa tarde»), duas saudações na mesma linha, cumprimento seguido de número («fica bom dia 15 às 14h?», dia do mês), cumprimento numa linha que não é a primeira. Limite conhecido: o detector chama de saudação o cumprimento até 40 caracteres do começo da linha; uma frase curta que não é saudação e tem «bom dia» nesse trecho, sem aspas, verbo de fala nem número, seria trocada (0 casos em 34 na medição). A hora é a da unidade (Boa Vista UTC−4, demais UTC−3): no Kommo, a do início do turno; no CRM novo, na régua, na cutucada e na sugestão do assistente, a da chamada do guardrail (em produção o CRM novo não recebe o instante do pedido), não a do envio (a sugestão pode ser enviada horas depois). A troca NÃO conta como reescrita do código: o `validar` segue conferindo o turno, e a mesma troca vai para a mensagem declarada na ferramenta `responder`, senão a conferência das declarações (passa à equipe sem pausar, marcação, horário) se perderia em mensagem curta. Na unidade com `hora-no-turno`, o prompt diz o mesmo cumprimento que a regra (madrugada = «boa noite»). SECO: a resposta NÃO muda; grava em `automacao_simulacoes` só o par «de → para», a hora local e o código do motivo, um registro por cartão (a última decisão do cartão), nunca o texto. No LIGADO grava o mesmo (motivo «trocou») no Kommo, no CRM novo e na régua, e o grafo deixa também um passo no rastro (inclusive quando decide não trocar). Anota o que o guardrail decidiu, mesmo que uma trava posterior da régua ou da cutucada descarte a mensagem (a medição conta a MAIS). A confirmação padronizada de Salto e Tatuí troca o texto inteiro depois: aí a troca não chega ao paciente e o rastro diz isso. Roda no guardrail: vale no Kommo, na régua/cutucada e no CRM novo (a sugestão para o atendente recebe a troca no ligado, sem registro).',
+      'Só a ABERTURA (primeira linha com texto, com no máximo 40 caracteres antes do cumprimento) é trocada. NÃO mexe em: despedida e desejo («tenha um bom dia», «uma boa noite»), cumprimento entre aspas ou depois de «disse/falou/escreveu/respondeu» (citação do paciente), «obrigada pelo bom dia» (só COLADO no cumprimento: «obrigada pelo seu bom dia» NÃO é reconhecida e vira «pelo seu boa tarde»), duas saudações na mesma linha, cumprimento seguido de número («fica bom dia 15 às 14h?», dia do mês), cumprimento numa linha que não é a primeira. Limite conhecido: o detector chama de saudação o cumprimento até 40 caracteres do começo da linha; uma frase curta que não é saudação e tem «bom dia» nesse trecho, sem aspas, verbo de fala nem número, seria trocada (0 casos em 34 na medição). A hora é a da unidade (Boa Vista UTC−4, demais UTC−3): no Kommo, a do início do turno; no CRM novo, na régua, na cutucada e na sugestão do assistente, a da chamada do guardrail (em produção o CRM novo não recebe o instante do pedido), não a do envio (a sugestão pode ser enviada horas depois). A troca NÃO conta como reescrita do código: o `validar` segue conferindo o turno, e a mesma troca vai para a mensagem declarada na ferramenta `responder`, senão a conferência das declarações (passa à equipe sem pausar, marcação, horário) se perderia em mensagem curta. Na unidade com `hora-no-turno`, o prompt diz o mesmo cumprimento que a regra (madrugada = «boa noite»). SECO: a resposta NÃO muda; grava em `automacao_simulacoes` só o par «de → para», a hora local e o código do motivo, um registro por cartão (a última decisão do cartão), nunca o texto. No LIGADO grava o mesmo (motivo «trocou») no Kommo, no CRM novo e na régua, e o grafo deixa também um passo no rastro (inclusive quando decide não trocar). Anota o que o guardrail decidiu, mesmo que uma trava posterior da régua ou da cutucada descarte a mensagem (a medição conta a MAIS). A confirmação padronizada de Salto e Tatuí troca o texto inteiro depois: aí a troca não chega ao paciente e o rastro diz isso. Roda no guardrail: vale no Kommo, na régua/cutucada e no CRM novo (a sugestão para o atendente recebe a troca no ligado, sem registro). O cumprimento ACRESCENTADO (segunda metade) vale só na resposta da conversa, e só quando a clínica ainda NÃO falou: no Kommo, 1ª resposta do turno (`isFirstTurn`) E nenhuma saída da clínica na rota oficial (equipe, celular da clínica, salesbot de boas-vindas, aviso de «fora do horário»: qualquer uma conta; só aviso do sistema e saída vazia não); no CRM novo, nenhuma fala da clínica na página de 20 mensagens lida (equipe, Sofia e template tipo 3: boas-vindas e fora do horário da caixa). NÃO vale na régua, na cutucada, na continuação pedida pelo sistema, na sugestão do assistente nem em recado fixo (aviso urgente, comprovante, mídia sem leitura, modelo de confirmação). Registra «nenhum → boa tarde» (seco) ou «nenhum → boa tarde (trocou)» (ligado), motivo `primeira_resposta_sem_cumprimento`. «Já cumprimentou» olha o texto inteiro («Olá, Carlos! Seja bem-vindo à clínica, boa tarde!» não ganha outro). Resposta em espanhol ou inglês não ganha. «Oi oi», «*Olá*», «😊 Oi», «Oiee» são reconhecidos como a interjeição. Unidade cujo PAPEL traz a abertura fixa «Olá, bom dia {nome}!» (Salto, Tatuí) mantém o «Olá» e põe o período depois: «Olá, boa tarde, Maria!». Limites: leitura da rota oficial do Kommo que falhou = não acrescenta; no CRM, a fala da clínica fora da página de 20 mensagens não é vista; no Kommo, 1ª resposta que falhou ao enviar e é refeita já não conta como primeira; «Bom diaa» (letra repetida) não é reconhecido como saudação.',
     risco: 'comportamento',
     temSeco: true,
     exigeSecoAntes: true,
@@ -1988,9 +2104,9 @@ export const AUTOMACOES: readonly Automacao[] = [
     nome: 'Sofia do CRM salva o nome que o paciente disse no contato',
     resumo: 'No CRM, quando o paciente diz o nome e o contato está com «.», emoji ou o telefone, a Sofia grava o nome no contato.',
     oQueFaz:
-      'Depois de cada rodada da Sofia do CRM, se o nome do contato é provisório (vazio, sem nenhuma letra como «.» ou emoji, ou o próprio telefone) e o paciente DISSE o nome nas falas dele («me chamo…», «meu nome é…», ou a resposta curta a «como posso te chamar?», com a mesma prova que o Kommo usa), o nome vai para o CONTATO do Chatwoot e fica uma nota privada «👤 Nome salvo: X (o paciente disse)».',
+      'Depois de cada rodada da Sofia do CRM, se o nome do contato é provisório (vazio, sem nenhuma letra como «.» ou emoji, o próprio telefone, «Lead 01» ou um nome com a data de entrada no fim, como «Maria 16/12/26») e o paciente DISSE o nome nas falas dele («me chamo…», «meu nome é…», ou a resposta curta a «como posso te chamar?», com a mesma prova que o Kommo usa), o nome vai para o CONTATO do Chatwoot (em Title Case, sem a data) e fica uma nota privada «👤 Nome salvo: X (o paciente disse)». A Sofia também tem a ferramenta `registrar_nome_do_paciente` (o julgamento é do modelo; o nome só vale se o paciente o escreveu): quando quem escreve é a mãe, o filho ou a esposa, o contato NÃO é renomeado (a régua chamaria o filho pelo nome da mãe): só fica uma nota privada com o nome do paciente, para a equipe conferir. As duas obedecem a esta mesma chave.',
     pegadinha:
-      'NASCE DESLIGADA. Em «só no papel» anota na tela o nome que gravaria, sem gravar. Nunca sobrescreve nome com letra (o de perfil ou o que a equipe digitou); nome dito junto de outra pessoa («é para a minha mãe, Maria»), identidade negada («não sou eu») ou dois nomes diferentes na conversa: não grava. Reconfere o contato na hora de gravar. Roda a cada rodada: se algo de fora (o Evolution, com o nome do perfil) trocar o nome salvo por um provisório, a rodada seguinte o grava de novo. Só vale na Sofia do CRM (Chatwoot).',
+      'NASCE DESLIGADA. Em «só no papel» anota na tela o nome que gravaria, sem gravar. Nunca sobrescreve nome bom com letra (o de perfil ou o que a equipe digitou, mesmo em CAIXA ALTA); nome dito junto de outra pessoa («é para a minha mãe, Maria»), identidade negada («não sou eu») ou dois nomes diferentes na conversa: não grava. Reconfere o contato na hora de gravar. Roda a cada rodada: se algo de fora (o Evolution, com o nome do perfil) trocar o nome salvo por um provisório, a rodada seguinte o grava de novo. Só vale na Sofia do CRM (Chatwoot).',
     risco: 'comportamento',
     temSeco: true,
     quandoVazio: 'desligado',
@@ -2248,13 +2364,28 @@ export const AUTOMACOES: readonly Automacao[] = [
     nome: 'Vigia de caixa parada (lead que não entra no CRM)',
     resumo: 'O João é avisado quando uma caixa do CRM com movimento costumeiro para de receber mensagens, ou o número desconecta.',
     oQueFaz:
-      'A cada 15 min compara, em cada caixa do CRM, o que era esperado com o que entrou. Avisa no WhatsApp do João (e, se configurado, no grupo da clínica) quando há ZERO mensagem de paciente nas últimas 3 h dentro do horário comercial e a média das últimas 6 semanas, do MESMO dia da semana e da mesma hora, diz que deveriam ter entrado pelo menos 4; quando o Kapso tem entrega ao CRM com erro; ou quando o número está desconectado ou com o webhook falhando. Diz se o Kapso recebeu e o CRM não (entrega quebrada) ou se nem o Kapso recebeu. Um aviso por caixa a cada 3 h. «Só no papel» não manda nada e não grava nada: loga «[SECO] avisaria…».',
+      'A cada 15 min compara, em cada caixa do CRM, o que era esperado com o que entrou. Avisa no WhatsApp do João (e, se configurado, no grupo da clínica) quando há ZERO mensagem de paciente nas últimas 3 h dentro do horário comercial e a média das últimas 6 semanas, do MESMO dia da semana e da mesma hora, diz que deveriam ter entrado pelo menos 4; quando o Kapso tem entrega ao CRM com erro; ou quando o número está desconectado ou com o webhook falhando. Diz se o Kapso recebeu e o CRM não (entrega quebrada) ou se nem o Kapso recebeu. Um aviso por caixa a cada 3 h (a linha da saúde do Kapso, que quando o alarme de número caído está ligado vai só ao grupo da clínica, tem a trava de 3 h dela e não gasta a do João). «Só no papel» não manda nada e não grava nada: loga «[SECO] avisaria…».',
     pegadinha:
       'Só LÊ (relatórios do Chatwoot e a API do Kapso); a única escrita é a marca do aviso, e só ligado. O horário é o da agenda de CADA dia (spineDayHours: o sábado de Parauapebas é 7h–13h) e cada dia é comparado com o mesmo dia das 6 semanas anteriores (sábado com sábados). Sem 3 semanas comparáveis a caixa não é cobrada, e caixa que costuma ter menos de 4 mensagens nessas 3 h nunca avisa por silêncio. Problema do Kapso só acorda no horário de atendimento. Unidade cancelada (Timbó) vem ignorada de fábrica; outras em CAIXA_VIGIA_IGNORAR (ids de caixa ou slugs). A «saúde de envio» do Kapso (nome de exibição em análise, por exemplo) não gera aviso: não impede de receber. O grupo da clínica vem de CAIXA_VIGIA_DESTINOS (JSON slug → grupo); CAIXA_VIGIA=0 desliga o worker.',
     risco: 'manda-mensagem',
     temSeco: true,
     quandoVazio: 'seco',
     arquivo: 'src/lib/caixa-vigia.ts',
+  },
+  {
+    id: 'chatwoot-alarme-numero',
+    chave: 'CHATWOOT_ALARME_NUMERO_SLUGS',
+    nome: 'Alarme de número caído (WhatsApp oficial), a qualquer hora',
+    resumo: 'O João é avisado a qualquer hora, com a clínica fechada também, quando um WhatsApp oficial do CRM cai e quando volta.',
+    oQueFaz:
+      'A cada 5 min, em TODA caixa de WhatsApp oficial da unidade (com ou sem lista de automações; a de histórico nunca), lê o Kapso e o Chatwoot. SINAL FORTE (o número caiu): o Kapso mostra o número fora de CONECTADO, com o recebimento desligado, sem listá-lo, ou a saúde dele reprova um teste de receber (conexão, inscrição e verificação do webhook, ou qualquer outro que não seja o de envio). SINAL FRACO (silêncio anormal): zero mensagem de paciente nas últimas 6 h numa caixa que, nas mesmas horas do mesmo dia da semana das últimas 4 semanas, recebia em média 20 ou mais (30 quando só há 1 semana de base), e continua assim 1 h depois; feriado nacional fica de fora e caixa sem tráfego nos últimos 14 dias nunca dispara por silêncio. Não vira «silêncio» se já entrou mensagem de paciente na hora corrente (depois das 6 h cheias), nem enquanto uma queda do número já avisada e ainda ABERTA explica o mesmo silêncio. Depois do «voltou» a queda não explica mais nada: um silêncio novo avisa. UM aviso por queda no Telegram e no WhatsApp do João, lembrete a cada 12 h (só sinal forte, só caixa com tráfego, nunca de 22h às 7h) e UM «voltou» quando o Kapso mostra o número de pé e já entrou mensagem. O grupo da clínica fica atrás de ALARME_NUMERO_GRUPO=1 + ALARME_NUMERO_GRUPOS + o texto em ALARME_NUMERO_GRUPO_TEXTO (sem texto padrão: o texto precisa do «pode mandar» do João).',
+    pegadinha:
+      'NASCE DESLIGADA e exige «só no papel» antes de ligar. «Só no papel» decide tudo e só loga «[SECO] avisaria…»: não manda nada e não grava nada (o estado fica em memória). Só LÊ (Kapso e relatórios do Chatwoot); a única escrita é o estado da queda em vigia_alertas (chaves numero-caido:<caixa>:forte e :fraco), e só ligado. Ligada numa unidade, o vigia de caixa cala a frase «Número do WhatsApp com problema no Kapso» dessa unidade (era a mesma saúde, só no horário): o silêncio do horário comercial e a entrega com erro seguem lá. Leitura que falha (429 do Kapso, a vez de outra caixa, Chatwoot fora) é «não leu»: não abre queda, não prova que voltou e não fecha nenhum episódio, nem calado; a lista de números que veio incompleta, mesmo com 404 na saúde, também não vale como «o Kapso não lista mais este número». Caixa aposentada ou morta de propósito (a 3 de Parauapebas, parada desde 07/12) entra em CAIXA_VIGIA_IGNORAR, a mesma lista do vigia de caixa. A saúde do Kapso do 0153 já é lida pelo servidor (a chave está ligada em Parauapebas e no Trauma): o motivo da queda sai no próprio aviso. ALARME_NUMERO=0 desliga o worker inteiro. Só roda no líder.',
+    risco: 'manda-mensagem',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/alarme-numero.ts',
   },
   // ── AVISOS DO SISTEMA (07/12/2026): dois avisos novos, em bloco; só a Doutor Digital liga (fora da tela Robôs da clínica) ──
   {
@@ -2685,6 +2816,21 @@ export const AUTOMACOES: readonly Automacao[] = [
     foraDasUnidades: UNIDADES_SEM_TRAVA_DE_REEMBOLSO,
   },
   {
+    id: 'preco-depois-da-dor',
+    chave: 'PRECO_DEPOIS_DA_DOR_SLUGS',
+    nome: 'Valor da consulta depois da dor (regra da Suzanne)',
+    resumo: 'Quem já contou a dor, ou pergunta o valor pela 2ª vez, recebe o valor da consulta na hora, com dois horários.',
+    oQueFaz:
+      'Regra da Suzanne (18/12): quem pergunta o valor da consulta SEM ter contado o que sente ouve uma pergunta sobre a dor (1ª vez); quem JÁ contou a dor, OU pergunta o valor pela 2ª vez, OU diz que só quer o valor/não quer contar, recebe o valor NA HORA, na mesma mensagem, com 2 horários reais. O texto sozinho não segura (Salto e Tatuí têm as lições e seguram 24 de 43; as 9 da Suzanne seguraram 61 de 131 depois da dor), então o código confere a resposta pronta ANTES de enviar: se o paciente pediu o valor da CONSULTA nesta mensagem, a condição acima vale e a resposta não tem «R$», a Sofia refaz UMA vez com a instrução de dizer o valor da unidade (das fontes) e de oferecer 2 horários da agenda (consultando-a se preciso). «Já contou a dor» = queixa gravada no cartão (dado estruturado) ou fala anterior do paciente com assunto clínico; a fala da própria rajada do pedido não conta (primeiro contato «de cara»). Valor do TRATAMENTO/sessões nunca dispara. Kommo (agent/graph.ts) e CRM (lib/chatwoot-trava-preco.ts). Cada vez que age deixa UM passo no rastro «💲 Valor da consulta depois da dor» (sem texto de paciente): contar por título.',
+    pegadinha:
+      'Se a refeita TAMBÉM vier sem o valor (medido na bateria de 18/12 com o texto novo: Balsas e Marabá ainda seguraram), o CÓDIGO põe a frase do valor da unidade (a das fontes, a mesma do bloco do 2º pedido) ANTES da resposta que já ia sair: o valor é o das fontes, nunca inventado, e o paciente não fica sem resposta. Efeito colateral: a frase da Sofia que vem depois pode soar como «mas antes me conta…» logo após o valor. Fontes sem os dois valores claros: sai a resposta original. O passo no rastro diz qual caminho foi. Em «só no papel» NÃO há 2ª chamada ao modelo nem frase posta: só o passo «SECO: … seria refeita» (e uma linha em «só no papel» no CRM). O texto da regra (lição «unidade» igual nas 9) precisa estar aplicado: sem ele o modelo recebe a ordem do código e a lição contrária (Rio Verde: «nunca segure o preço»). Só vale nas 9 unidades da Suzanne e nas gêmeas -resgate; Salto, Tatuí e as outras clínicas nunca (o código recusa mesmo com linha gravada).',
+    risco: 'comportamento',
+    temSeco: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/agent/preco-depois-da-dor.ts',
+    soNasUnidades: UNIDADES_DA_REGRA_DE_PRECO,
+  },
+  {
     id: 'frase-repetida',
     chave: 'FRASE_REPETIDA_SLUGS',
     nome: 'Frase que a Sofia já disse voltando igual — só mede',
@@ -2778,9 +2924,9 @@ export const AUTOMACOES: readonly Automacao[] = [
     nome: 'Sofia do CRM enxerga o paciente (histórico completo, quem falou e a agenda da franquia)',
     resumo: 'No CRM, a Sofia lê a conversa toda sabendo quem falou e confere a consulta do paciente na franquia.',
     oQueFaz:
-      'Ligada, a Sofia do CRM Atende recebe, junto da conversa: (1) o histórico além das últimas mensagens, até 60 falas e 16 mil caracteres (nunca menos do que recebia antes); (2) nas falas da clínica, a marca de quem falou: «[Equipe da clínica]» para a recepção e o celular da unidade, «[Mensagem automática]» para modelos e avisos, e «[Sofia]» só quando uma mesma fala junta a equipe e ela; as marcas são tiradas do texto que ela escreve antes de ir ao paciente; (3) o que a franquia da PRÓPRIA unidade tem no telefone da conversa: agendamento de pé, última consulta atendida (últimos 90 dias) e tratamento em andamento, só quando o número completo (DDD e número) é o do cadastro, e com a instrução de confirmar em nome de quem está antes de citar data ou tratamento; número que não bate inteiro só rende o aviso de que existe cadastro, e cadastro sem agendamento, sem consulta nos últimos 90 dias e sem tratamento não manda bloco nenhum. Se a franquia não puder ser lida (erro, tempo de 3 s ou índice de telefones ainda não pronto), ela recebe um aviso para não afirmar nem negar consulta e dizer que vai confirmar. EXCEÇÃO: quando a franquia não acha o telefone ou não pode ser lida, mas os campos da conversa (data_consulta e hora_consulta) trazem consulta de hoje com hora ainda por vir, ou de dia futuro, com situação vazia, Agendado ou Confirmado, ela recebe no lugar o bloco «CONSULTA REGISTRADA NOS CAMPOS DESTA CONVERSA»: só dia, hora, situação e categoria, com o aviso de que nada foi conferido agora no sistema da clínica e pode estar desatualizado, e a ordem de confirmar em nome de quem está antes de citar (os campos podem vir do robô da agenda, da equipe, da Sofia ou da importação do Kommo; Remarcado fica de fora de propósito). Se o que veio da franquia divergir do que a equipe ou o paciente disseram na conversa, ela recebe a ordem de não afirmar data. Só vale na caixa que lista `chatwoot-enxerga-paciente` na lista de automações dela; caixa sem lista não recebe esta ficha, e as outras caixas da unidade seguem como estão. Nada disto foi medido em produção.',
+      'Ligada, a Sofia do CRM Atende recebe, junto da conversa: (1) o histórico além das últimas mensagens, até 60 falas e 16 mil caracteres (nunca menos do que recebia antes); (2) nas falas da clínica, a marca de quem falou: «[Equipe da clínica]» para a recepção e o celular da unidade, «[Mensagem automática]» para modelos e avisos, e «[Sofia]» só quando uma mesma fala junta a equipe e ela; as marcas são tiradas do texto que ela escreve antes de ir ao paciente; (3) o que a franquia da PRÓPRIA unidade tem no telefone da conversa: agendamento de pé, última consulta atendida (últimos 90 dias) e tratamento em andamento, só quando o número completo (DDD e número) é o do cadastro, e com a instrução de confirmar em nome de quem está antes de citar data ou tratamento; número que não bate inteiro só rende o aviso de que existe cadastro, e cadastro sem agendamento, sem consulta nos últimos 90 dias e sem tratamento não manda bloco nenhum. Se a franquia não puder ser lida (erro, tempo de 3 s ou índice de telefones ainda não pronto), ela recebe um aviso para não afirmar nem negar consulta e dizer que vai confirmar. EXCEÇÃO: quando a franquia não acha o telefone ou não pode ser lida, mas os campos da conversa (data_consulta e hora_consulta) trazem consulta de hoje com hora ainda por vir, ou de dia futuro, com situação vazia, Agendado ou Confirmado, ela recebe no lugar o bloco «CONSULTA REGISTRADA NOS CAMPOS DESTA CONVERSA»: só dia, hora, situação e categoria, com o aviso de que nada foi conferido agora no sistema da clínica e pode estar desatualizado, e a ordem de confirmar em nome de quem está antes de citar (os campos podem vir do robô da agenda, da equipe, da Sofia ou da importação do Kommo; Remarcado fica de fora de propósito). Se o que veio da franquia divergir do que a equipe ou o paciente disseram na conversa, ela recebe a ordem de não afirmar data. Vale em toda caixa da unidade em que a Sofia atende paciente: a caixa sem lista de automações recebe, e a caixa com lista só recebe se a lista citar `chatwoot-enxerga-paciente` (o 0153 cita). Nada disto foi medido em produção.',
     pegadinha:
-      'NASCE DESLIGADA. Não tem «só no papel»: ligada, muda o que a Sofia lê e diz. Só LÊ (Chatwoot e franquia), nunca escreve; vale por unidade E SÓ na caixa que lista `chatwoot-enxerga-paciente` na lista de automações dela (o alvo é o 0153 de Parauapebas, a caixa 10; ela precisa estar na lista de automações dessa caixa): caixa SEM lista NÃO recebe esta ficha, ao contrário das outras automações, em que caixa sem lista roda tudo (decisão do dono, 11/12/2026; pôr lista nas caixas antigas tiraria elas da régua, rotinas, vigia, avisos, disparos e agenda). Ligar a chave na unidade sem nenhuma caixa listá-la não muda nada. Custo: até 4 leituras a mais do Chatwoot por resposta (só em conversa com 20 mensagens ou mais; passou de 3 s, segue com o que leu) e uma leitura da franquia (3 s no máximo); o «enxerga» e o contexto do paciente rodam juntos. A franquia vale por até 10 minutos de cache. ANTES DE LIGAR NUMA UNIDADE CONFIRA: (a) o índice de telefones da franquia dela está fresco (até ficar pronto, ou se a carga foi cortada, todo telefone fora do índice recebe o aviso «não foi possível conferir» em toda resposta (salvo a EXCEÇÃO acima, da consulta nos campos da conversa); este pedido carrega o índice em segundo plano); (b) o nome da IA da unidade: a marca da fala dela dentro de fala mista é «[Sofia]» fixo, mesmo em unidade com outro nome de IA ou nome por faixa de horário; (c) como chega o eco do celular na caixa do Kapso: se vier pelo conector sem marca, o que a equipe disser pelo celular aparece como «[Mensagem automática]». LIMITES: as marcas só são tiradas da resposta quando escritas entre colchetes (formas como «(Equipe da clínica)» ou «Equipe da clínica:» passam; resposta que sobra sem texto vira falha com nota à equipe); a leitura de páginas antigas que passa de 3 s segue no limitador do Chatwoot em segundo plano (até 60 s) sem cancelar; a continuação do «um cérebro» não recebe o «enxerga»; a Central da IA mostra os nomes técnicos das 3 fontes novas e dos detalhes novos; as mensagens de modelo aprovado da régua (tipo 3 do Chatwoot) continuam invisíveis para o modelo, como antes. Esta chave NÃO substitui a `chatwoot-contexto-paciente` (que lê outras conversas do mesmo contato e o cadastro antigo do Kommo): as duas se somam. A regra de data é DIFERENTE da do Kommo (`consulta-pelo-telefone`, que só diz que existe cadastro): aqui a Sofia pode citar data e tratamento depois de confirmar o nome (decisão do João, 10/12/2026). Cada leitura entra no registro do contexto como histórico_paginas, autoria_das_falas e franquia_pelo_telefone; quando a consulta veio dos campos da conversa, franquia_pelo_telefone fica «usada» com o detalhe pela_agenda_da_conversa (franquia sem o telefone) ou pela_agenda_da_conversa_apos_falha (franquia não lida): quem contar falhas da franquia pelo registro precisa somar este segundo detalhe, e o motivo da falha fica só no log (franquiaPorque).',
+      'NASCE DESLIGADA. Não tem «só no papel»: ligada, muda o que a Sofia lê e diz. Só LÊ (Chatwoot e franquia), nunca escreve; vale por unidade e por caixa, como toda outra chave (decisão do dono, 15/12/2026, «Memória no CRM todo»): caixa SEM lista de automações recebe a ficha (em Parauapebas, o 5883 e a oficial, caixas 2 e 3; no Trauma, a 11), e caixa COM lista só recebe se a lista citar `chatwoot-enxerga-paciente` (o 0153, a caixa 10, cita). Antes, desde 11/12, valia SÓ na caixa que citava a chave; pôr lista nas caixas antigas continua proibido (tiraria elas da régua, rotinas, vigia, avisos, disparos e agenda). CUIDADO: ligar a chave numa unidade liga a ficha em TODAS as caixas dela em que a Sofia lê a conversa; caixa de histórico nunca. Custo: até 4 leituras a mais do Chatwoot por resposta (só em conversa com 20 mensagens ou mais; passou de 3 s, segue com o que leu) e uma leitura da franquia (3 s no máximo); o «enxerga» e o contexto do paciente rodam juntos. A franquia vale por até 10 minutos de cache. ANTES DE LIGAR NUMA UNIDADE CONFIRA: (a) o índice de telefones da franquia dela está fresco (até ficar pronto, ou se a carga foi cortada, todo telefone fora do índice recebe o aviso «não foi possível conferir» em toda resposta (salvo a EXCEÇÃO acima, da consulta nos campos da conversa); este pedido carrega o índice em segundo plano); (b) o nome da IA da unidade: a marca da fala dela dentro de fala mista é «[Sofia]» fixo, mesmo em unidade com outro nome de IA ou nome por faixa de horário; (c) como chega o eco do celular na caixa do Kapso: se vier pelo conector sem marca, o que a equipe disser pelo celular aparece como «[Mensagem automática]». LIMITES: as marcas só são tiradas da resposta quando escritas entre colchetes (formas como «(Equipe da clínica)» ou «Equipe da clínica:» passam; resposta que sobra sem texto vira falha com nota à equipe); a leitura de páginas antigas que passa de 3 s segue no limitador do Chatwoot em segundo plano (até 60 s) sem cancelar; a continuação do «um cérebro» não recebe o «enxerga»; a Central da IA mostra os nomes técnicos das 3 fontes novas e dos detalhes novos; as mensagens de modelo aprovado da régua (tipo 3 do Chatwoot) continuam invisíveis para o modelo, como antes. Esta chave NÃO substitui a `chatwoot-contexto-paciente` (que lê outras conversas do mesmo contato e o cadastro antigo do Kommo): as duas se somam. A regra de data é DIFERENTE da do Kommo (`consulta-pelo-telefone`, que só diz que existe cadastro): aqui a Sofia pode citar data e tratamento depois de confirmar o nome (decisão do João, 10/12/2026). Cada leitura entra no registro do contexto como histórico_paginas, autoria_das_falas e franquia_pelo_telefone; quando a consulta veio dos campos da conversa, franquia_pelo_telefone fica «usada» com o detalhe pela_agenda_da_conversa (franquia sem o telefone) ou pela_agenda_da_conversa_apos_falha (franquia não lida): quem contar falhas da franquia pelo registro precisa somar este segundo detalhe, e o motivo da falha fica só no log (franquiaPorque).',
     risco: 'comportamento',
     temSeco: false,
     quandoVazio: 'desligado',

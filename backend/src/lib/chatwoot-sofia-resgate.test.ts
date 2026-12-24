@@ -127,19 +127,22 @@ test('quem NÃO está em «Perdido» fica byte a byte como antes: o preâmbulo n
 
 test('o modelo mexeu na etapa para «Frio»: o resgate automático NÃO passa por cima', async () => {
   const ch = chat();
+  // «Frio» exige o motivo da lista da conta (auditoria de 17/12/2026)
+  const lista = ch.c.valoresDoAtributo;
+  ch.c.valoresDoAtributo = async (k) => (k === 'motivo_nao_agendamento' ? ['Não interagiu', 'Sem interesse'] : lista(k));
   const r = await rodarSofiaDoChatwoot(
     { caixa: 2, unit: unidade, falas: [{ role: 'user', content: 'não quero mais' }], conversa: 5, modo: 'ligado', lida: lida({ etapa: 'Perdido', motivo_nao_agendamento: 'Não interagiu' }), chat: ch.c },
     {
       rodarTeste: (async (_u: Unit, _f: unknown, opts: any) => {
         const tools = opts.ferramentas({ onCall: () => undefined, tz: 'America/Belem' }) as Array<{ name: string; invoke: (x: unknown) => Promise<string> }>;
-        await tools.find((t) => t.name === 'mover_etapa')!.invoke({ etapa: 'Frio' });
+        await tools.find((t) => t.name === 'mover_etapa')!.invoke({ etapa: 'Frio', motivo_nao_agendamento: 'Sem interesse' });
         return { ok: true as const, reply: 'Tudo bem, fico à disposição!', actions: [], timeline: [], meta: { base: 'vivo' as const, model: 'x', iterations: 1, totalLatencyMs: 1, tokens: null, costUsd: null } };
       }) as never,
       ferramentas: { construirAgenda: () => ({}) as never, contaDividida: async () => null, grade: async () => ({ erro: null, slots: [] }), consulta: async () => null },
     },
   );
   assert.ok(!r!.resgatar);
-  assert.deepEqual(ch.gravados, [{ etapa: 'Frio' }]);
+  assert.deepEqual(ch.gravados, [{ etapa: 'Frio', motivo_nao_agendamento: 'Sem interesse' }]);
 });
 
 test('já em «Resgate» posta pela Sofia: o «VOLTOU a escrever… reconheça» NÃO se repete nas próximas rodadas (só na 1ª, em «Perdido») e não há etapa a mover', async () => {

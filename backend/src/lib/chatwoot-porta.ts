@@ -68,6 +68,14 @@ export interface PortaDoChatwoot {
    * no meio do turno e nada foi gravado. Opcional: portas que não sabem não gravam.
    */
   salvarNomeDoContato?(contatoId: number, nome: string, provisorio: (nomeAtual: string) => boolean): Promise<'gravado' | 'ja-tem-nome'>;
+  /**
+   * Grava atributos de CONTATO (cidade, idade…): relê o contato e só grava o que MUDA (o Chatwoot mescla `custom_attributes` no PUT do contato); com `soSeVazio` só grava a chave que o contato
+   * ainda NÃO tem (o que a equipe digitou fica). Opcional: portas que não sabem não gravam. Devolve as chaves que de fato foram gravadas (`gravados`) e os atributos que o contato
+   * tinha ANTES da gravação (`contato`: a leitura que a porta já fez, para quem precisa do valor antigo não repetir o GET).
+   */
+  gravarAtributosDoContato?(contatoId: number, parcial: Record<string, unknown>, o?: { soSeVazio?: boolean }): Promise<{ gravados: string[]; contato: Record<string, unknown> }>;
+  /** Os atributos personalizados que o contato tem AGORA (só leitura; o espelho de cidade/idade no cartão usa o valor que o contato já tinha). Opcional. */
+  atributosDoContato?(contatoId: number): Promise<Record<string, unknown>>;
   /** Nota PRIVADA. `marca` vai em content_attributes (ex.: a transcrição leva o id do áudio a que pertence). */
   nota(id: number, texto: string, marca?: Record<string, unknown>): Promise<void>;
   /** Mensagem PÚBLICA: chega ao paciente. Devolve o usuário do Chatwoot que a enviou (o da integração) e o id da mensagem, se a resposta disser. */
@@ -81,6 +89,8 @@ export interface PortaDoChatwoot {
    * da caixa. null = ninguém para mencionar. Opcional: portas que não sabem não mencionam.
    */
   destinoDaPassagem?(id: number): Promise<{ id: number; nome: string } | null>;
+  /** O link da conversa no Atende (`${url}/app/accounts/${conta}/conversations/${id}`); null = a porta não sabe a conta. Opcional. */
+  linkDaConversa?(id: number): string | null;
 }
 
 /**
@@ -149,6 +159,20 @@ export function portaDoChatwoot(ctx: ContextoChatwoot): PortaDoChatwoot {
       await chamar(ctx, 'PUT', `contacts/${contatoId}`, { corpo: { name: nome } });
       return 'gravado';
     },
+    async atributosDoContato(contatoId) {
+      const r = (await chamar(ctx, 'GET', `contacts/${contatoId}`)) as { payload?: { custom_attributes?: Record<string, unknown> }; custom_attributes?: Record<string, unknown> } | null;
+      return r?.payload?.custom_attributes ?? r?.custom_attributes ?? {};
+    },
+    async gravarAtributosDoContato(contatoId, parcial, o = {}) {
+      const r = (await chamar(ctx, 'GET', `contacts/${contatoId}`)) as { payload?: { custom_attributes?: Record<string, unknown> }; custom_attributes?: Record<string, unknown> } | null;
+      const atual = r?.payload?.custom_attributes ?? r?.custom_attributes ?? {};
+      const vazio = (v: unknown): boolean => v === undefined || v === null || (typeof v === 'string' && v.trim() === '');
+      const mudou = Object.entries(parcial).filter(([k, v]) => (o.soSeVazio ? vazio(atual[k]) : JSON.stringify(atual[k] ?? null) !== JSON.stringify(v ?? null)));
+      if (!mudou.length) return { gravados: [], contato: atual };
+      // o Chatwoot MESCLA custom_attributes no PUT do contato (contacts_controller#contact_custom_attributes): só o que mudou vai
+      await chamar(ctx, 'PUT', `contacts/${contatoId}`, { corpo: { custom_attributes: Object.fromEntries(mudou) } });
+      return { gravados: mudou.map(([k]) => k), contato: atual };
+    },
     adicionarEtiquetas: (id, etiquetas) => mudarEtiquetas(ctx, id, etiquetas),
     removerEtiquetas: (id, etiquetas) => mudarEtiquetas(ctx, id, [], etiquetas),
     async nota(id, t, marca) {
@@ -177,6 +201,7 @@ export function portaDoChatwoot(ctx: ContextoChatwoot): PortaDoChatwoot {
       listas.set(chave, { em: Date.now(), valores: doChatwoot });
       return traduz(doChatwoot);
     },
+    linkDaConversa: (id) => (ctx.conta ? `${ctx.conta.url.replace(/\/+$/, '')}/app/accounts/${ctx.conta.conta}/conversations/${id}` : null),
     async destinoDaPassagem(id) {
       const raw = (await chamar(ctx, 'GET', `conversations/${id}`)) as { inbox_id?: unknown; meta?: { assignee?: { id?: unknown; name?: unknown } | null } } | null;
       const dono = Number(raw?.meta?.assignee?.id);

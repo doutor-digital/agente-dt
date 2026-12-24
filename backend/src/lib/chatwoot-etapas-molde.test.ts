@@ -8,7 +8,7 @@ process.env.OPENAI_API_KEY ??= 'sk-teste-1234567890';
 process.env.DATABASE_URL ??= 'postgresql://u:p@localhost:5432/x';
 process.env.SESSION_JWT_SECRET ??= 'abcdefghijklmnopqrstuvwxyz0123456789ABCD';
 
-const { ETAPAS_GRUPOS, ETAPAS_TRATAMENTO_GRUPO, ETAPAS_VALORES, ICONES_ETAPA, CSS_MENU_ETAPAS } = await import('./chatwoot-etapas-molde.js');
+const { ETAPAS_GRUPOS, ETAPAS_TRATAMENTO_GRUPO, ETAPAS_VALORES, ICONES_ETAPA, CSS_MENU_ETAPAS, ROTULO_DA_ETAPA, ROTULO_DA_ETIQUETA_ETAPA, rotuloDaEtapa } = await import('./chatwoot-etapas-molde.js');
 const { ETAPAS_DO_MOLDE, PAPEIS_COMERCIAIS } = await import('./chatwoot-etapas.js');
 
 test('ETAPAS molde: as 11 opções gravam exatamente os valores do CRM, em 4 grupos, na ordem do funil', () => {
@@ -20,11 +20,24 @@ test('ETAPAS molde: as 11 opções gravam exatamente os valores do CRM, em 4 gru
   assert.deepEqual(ETAPAS_GRUPOS.map((g) => [g.tit, g.itens.length]), [['Antes da consulta', 3], ['Consulta', 3], ['Depois da consulta', 3], ['Saída', 2]]);
 });
 
-test('ETAPAS molde: o que a pessoa lê é diferente do que se grava só onde combinado (Esperando a equipe, Agendou, Confirmou, Veio)', () => {
+test('ETAPAS molde: o que a pessoa lê é diferente do que se grava só onde combinado (Esperando atendimento, Agendou, Confirmou, Veio, Fechou o tratamento)', () => {
   const rot = Object.fromEntries(ETAPAS_GRUPOS.flatMap((g) => g.itens).map((x) => [x.grava, x.rot]));
-  assert.equal(rot['Esperando humano'], 'Esperando a equipe');
-  assert.equal(rot['Agendado'], 'Agendou'); assert.equal(rot['Confirmado'], 'Confirmou'); assert.equal(rot['Compareceu'], 'Veio');
-  for (const v of ['Novo lead', 'Sofia qualifica', 'Pós-consulta', 'Fechou', 'Resgate', 'Frio', 'Perdido']) assert.equal(rot[v], v);
+  assert.equal(rot['Esperando humano'], 'Esperando atendimento');
+  assert.equal(rot['Agendado'], 'Agendou'); assert.equal(rot['Confirmado'], 'Confirmou'); assert.equal(rot['Compareceu'], 'Veio'); assert.equal(rot['Fechou'], 'Fechou o tratamento');
+  for (const v of ['Novo lead', 'Sofia qualifica', 'Pós-consulta', 'Resgate', 'Frio', 'Perdido']) assert.equal(rot[v], v);
+});
+
+test('ETAPAS rótulo é SÓ exibição: o valor gravado de «Esperando atendimento» e «Fechou o tratamento» segue «Esperando humano» e «Fechou» (régua, CAPI, Sofia, filtros e relatórios comparam esses textos)', () => {
+  const grava = ETAPAS_GRUPOS.flatMap((g) => g.itens).map((x) => x.grava);
+  assert.ok(grava.includes('Esperando humano') && grava.includes('Fechou'));
+  assert.ok(!grava.includes('Esperando atendimento') && !grava.includes('Fechou o tratamento') && !grava.includes('Esperando a equipe'), 'nenhum rótulo novo virou valor');
+  assert.deepEqual([...ETAPAS_VALORES], ['Novo lead', 'Sofia qualifica', 'Esperando humano', 'Agendado', 'Confirmado', 'Compareceu', 'Pós-consulta', 'Fechou', 'Resgate', 'Frio', 'Perdido']);
+  // a tabela de exibição só tem chave que existe como valor (sem nome para etapa que não existe) e a função devolve o próprio valor quando não há nome à parte
+  for (const k of Object.keys(ROTULO_DA_ETAPA)) assert.ok(PAPEIS_COMERCIAIS.includes(k as never), k);
+  assert.equal(rotuloDaEtapa('Esperando humano'), 'Esperando atendimento'); assert.equal(rotuloDaEtapa('Fechou'), 'Fechou o tratamento');
+  assert.equal(rotuloDaEtapa('Perdido'), 'Perdido'); assert.equal(rotuloDaEtapa('Etapa Própria da Clínica'), 'Etapa Própria da Clínica');
+  // as etiquetas etapa-… do menu ☰ usam os MESMOS nomes (uma fonte só)
+  assert.equal(ROTULO_DA_ETIQUETA_ETAPA['etapa-ganho-concluido'], 'Fechou o tratamento'); assert.equal(ROTULO_DA_ETIQUETA_ETAPA['etapa-compareceu'], 'Veio'); assert.equal(ROTULO_DA_ETIQUETA_ETAPA['etapa-agendado'], 'Agendou');
 });
 
 test('ETAPAS molde: cada etapa tem ícone Lucide (máscara data:), cor e fundo; o ✓ existe', () => {

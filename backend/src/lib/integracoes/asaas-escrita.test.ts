@@ -141,3 +141,17 @@ test('8) asaasGet também não segue redirecionamento: a mesma chave vai no cabe
   await asaasGet('c8', CHAVE, '/customers', { limit: 1 }, fetcher);
   assert.equal(chamadas[0]!.init.redirect, 'error');
 });
+
+test('rotaPermitida: ids novos com "_" (pay_0_..., cus_0_..., sub_0_..., inv_0_...) passam; "/", "..", espaço e "?" continuam barrados', () => {
+  const ok: Array<['POST' | 'PUT' | 'DELETE', string]> = [
+    ['DELETE', '/payments/pay_0_bcbwo3eusl02za'], ['PUT', '/payments/pay_0_bcbwo3eusl02za'], ['POST', '/payments/pay_0_bcbwo3eusl02za/refund'],
+    ['PUT', '/customers/cus_0_abcdefghij'], ['PUT', '/subscriptions/sub_0_abcdefghij'], ['DELETE', '/subscriptions/sub_0_abcdefghij'],
+    ['POST', '/invoices/inv_0_abcdefghij/authorize'],
+  ];
+  for (const [m, c] of ok) assert.equal(rotaPermitida(m, c), true, `${m} ${c}`);
+  const ruim: Array<['POST' | 'PUT' | 'DELETE', string]> = [
+    ['DELETE', '/payments/pay_a/b123456'], ['DELETE', '/payments/pay_../x'], ['DELETE', '/payments/pay_0_abc def'], ['DELETE', '/payments/pay_0_abcdef?x=1'],
+    ['PUT', '/customers/cus_0_../x1234'], ['PUT', '/subscriptions/sub_a/b123456'], ['POST', '/invoices/inv_0_a/b12345/authorize'],
+  ];
+  for (const [m, c] of ruim) assert.equal(rotaPermitida(m, c), false, `${m} ${c}`);
+});

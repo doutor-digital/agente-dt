@@ -11,6 +11,7 @@ import {
   MODELO_TRIAGEM_IA,
   PROMPT_DA_TRIAGEM,
   avaliarPelaIa,
+  chamarAnthropic,
   interpretarDecisaoDaIa,
   limparMotivo,
   montarFalasParaIa,
@@ -94,6 +95,18 @@ test('chamada: corpo no formato da Anthropic (Haiku 5.5, sem pensar, limite de t
   assert.equal(custos[0]!.provider, 'anthropic');
   assert.equal(custos[0]!.status, 'success');
   assert.equal(custos[0]!.promptTokens, 600);
+});
+
+test('chamada: o "sem pensar" acompanha a família — Haiku 5.5 e Sonnet 5 `disabled`; Sonnet 5.5 `between_tools` (o `disabled` dá 400 nele)', async () => {
+  capturarCusto();
+  const thinkingDe = async (modelo: string) => {
+    let init: RequestInit = {};
+    await chamarAnthropic(UNIT as never, { modelo, maxTokens: 100, timeoutMs: 5000, system: 's', user: 'u' }, (_u, i) => { init = i; return resposta('{}'); });
+    return JSON.parse(String(init.body)).thinking;
+  };
+  assert.deepEqual(await thinkingDe('claude-haiku-5-5'), { type: 'disabled' });
+  assert.deepEqual(await thinkingDe('claude-sonnet-5'), { type: 'disabled' });
+  assert.deepEqual(await thinkingDe('claude-sonnet-5-5'), { type: 'between_tools' });
 });
 
 test('chamada: sem chave da unidade usa a do ambiente; sem nenhuma, é dúvida e nem chama a API', async () => {

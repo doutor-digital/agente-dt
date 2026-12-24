@@ -80,7 +80,7 @@ test('PC CSS: cada conserto está no CSS (1 a 13 da varredura)', () => {
   assert.ok(!CSS_PC.includes('max-width:1279px'), 'sem faixa que deixa 1279,x px sem regra');
   assert.ok(/flex-direction:row!important[^}]*height:64px!important/.test(CSS_PC));
   tem(`${P}[data-dd-wa-cab-compacto] .resolve-actions[data-wap-arq] > div > button:first-of-type > span.truncate{display:none!important}`, 'Arquivar vira ícone');
-  tem(`${P}[data-dd-wa-cab-compacto]:not([data-dd-wa-cab-linha]) [data-dd-wa-etapa]>button.abre .v{display:none}`, 'etapa curta, só na barra que sobe');
+  tem(`${P}[data-dd-wa-cab-compacto]:not([data-dd-wa-cab-linha]) [data-dd-wa-etapa]>button.abre .v{display:inline-block;max-width:84px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}`, 'com a ficha aberta o topo diz QUAL é a etapa (em reticências se longa), não só «Etapa ▾»');
   assert.ok(!CSS_PC.includes(`${P}[data-dd-wa-cab-compacto] .resolve-actions[data-wap-arq]`) || CSS_PC.includes(`${P}[data-dd-wa-cab-compacto] .resolve-actions[data-wap-arq] > div > button:first-of-type{padding-inline:10px!important}`), 'o «Arquivar» compacta também em LINHA (sem :not linha)');
   tem(`${P}[data-dd-wa-cab-estreito] [data-wap-cab] [class*="group/avatar"]{display:none!important}`, 'conversa de menos de 360 px: o avatar sai do cabeçalho para o nome caber');
   // com a lupa da pesquisa (#655/#693) o recuo da barra Etapa/Tarefas é MEDIDO (--dd-wa-lupa-dir): um `right` fixo com !important no modo compacto a cobriria (medido: «Tarefas» 900–944 sobre a lupa 908–948)
@@ -263,7 +263,7 @@ test('PC DOM (painel da conversa): a descrição do atributo (balão ao lado do 
   assert.equal(c.p.getAttribute('data-pc-valor'), '24/06/2026');
 });
 
-// «Arquivar» compacto vira só o ícone (texto display:none): o botão ganha nome e dica só enquanto compacto, e os perde ao sair do compacto ou ao desligar a aparência
+// o botão «Arquivar» ganha nome acessível sempre; no compacto (vira só o ícone, texto display:none) ganha também a dica, que perde ao sair do compacto; tudo sai ao desligar a aparência
 function cenaArquivar(rotulo: 'arq' | 'des') {
   const b = new No(''), ra = new No(''), marcas = new Set<string>(['data-dd-wa-cab-compacto']);
   ra.attrs.set('data-wap-arq', rotulo); ra.filhos.set(':scope > div > button:first-of-type', [b]); b.acoes = ra;
@@ -275,13 +275,16 @@ function cenaArquivar(rotulo: 'arq' | 'des') {
   return { b, marcas, doc, ...ctx };
 }
 
-test('PC DOM: «Arquivar» compacto ganha nome e dica (só enquanto compacto); «Desarquivar» também; some ao sair do compacto e ao desligar', () => {
-  const c = cenaArquivar('arq'); c.atualizarPc();
-  assert.equal(c.b.getAttribute('aria-label'), 'Arquivar'); assert.equal(c.b.getAttribute('title'), 'Arquivar');
+test('PC DOM: «Arquivar» / «Desarquivar» têm nome acessível em QUALQUER largura (o texto de dentro é «Resolver»/«Reabrir» do Chatwoot); a dica só no compacto; some ao desligar', () => {
+  const c = cenaArquivar('arq'); c.marcas.delete('data-dd-wa-cab-compacto'); c.atualizarPc();
+  assert.equal(c.b.getAttribute('aria-label'), 'Arquivar a conversa', 'fora do compacto também'); assert.equal(c.b.hasAttribute('title'), false, 'sem dica fora do compacto (o texto está à vista)');
+  c.marcas.add('data-dd-wa-cab-compacto'); c.atualizarPc();
+  assert.equal(c.b.getAttribute('aria-label'), 'Arquivar a conversa'); assert.equal(c.b.getAttribute('title'), 'Arquivar');
   c.marcas.delete('data-dd-wa-cab-compacto'); c.atualizarPc();
-  for (const a of ['aria-label', 'title', 'data-pc-arq']) assert.equal(c.b.hasAttribute(a), false, 'fora do compacto: ' + a);
+  assert.equal(c.b.hasAttribute('title'), false, 'saiu do compacto: a dica sai, o nome fica'); assert.equal(c.b.getAttribute('aria-label'), 'Arquivar a conversa');
   const d = cenaArquivar('des'); d.atualizarPc();
-  assert.equal(d.b.getAttribute('aria-label'), 'Desarquivar');
+  assert.equal(d.b.getAttribute('aria-label'), 'Desarquivar a conversa');
+  assert.ok(/^Desarquivar/.test(d.b.getAttribute('aria-label')!), 'o nome começa pelo que está escrito na tela (WCAG 2.5.3)');
   d.doc._ligada = false; d.atualizarPc();
   for (const a of ['aria-label', 'title', 'data-pc-arq']) assert.equal(d.b.hasAttribute(a), false, 'aparência desligada: ' + a);
 });
@@ -294,7 +297,7 @@ test('PC DOM: o nome do botão «Arquivar» não é regravado a cada volta do la
 
 test('PC DOM: o Vue reaproveita o botão para outro rótulo (o lote 3 tira data-wap-arq): o nome «Arquivar» velho sai do botão', () => {
   const c = cenaArquivar('arq'); c.atualizarPc();
-  assert.equal(c.b.getAttribute('aria-label'), 'Arquivar');
+  assert.equal(c.b.getAttribute('aria-label'), 'Arquivar a conversa');
   c.b.acoes!.removeAttribute('data-wap-arq');
   // a .resolve-actions deixa de casar com '.resolve-actions[data-wap-arq]': só a varredura do botão marcado o alcança
   c.doc.querySelectorAll = (s: string): No[] => s === '[data-pc-arq]' ? (c.b.hasAttribute('data-pc-arq') ? [c.b] : []) : [];

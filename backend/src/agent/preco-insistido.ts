@@ -114,6 +114,11 @@ export function insistenciaNoPreco(falas: Fala[]): Insistencia | null {
 export interface ValorDaConsulta {
   /** Os valores, já em frase ("R$ 350 no dia, ou R$ 250 pagando antes no Pix"). Nulo quando as fontes não dão os dois com segurança. */
   frase: string | null;
+  /**
+   * Só a unidade em que o bloco <valor_e_horario> vale (chave `preco-depois-da-dor` ligada, com agenda): depois do valor vão DOIS horários, como manda aquele bloco.
+   * Ausente/falso: o texto de sempre (UM horário).
+   */
+  doisHorarios?: boolean;
 }
 
 /**
@@ -127,22 +132,28 @@ export function renderPrecoInsistido(falas: Fala[], valor: ValorDaConsulta): str
   const insistiu = insistenciaNoPreco(falas);
   if (!insistiu) return '';
   if (precoDasSessoesEmAberto(falas)) return '';
+  // Recife, 22/12/2026: com "ele já tinha perguntado antes" aqui, a Sofia repetia isso ao paciente ("Essa já é a
+  // segunda vez que você pergunta, então vou direto ao ponto"), que se sentiu repreendido e pediu desculpas.
   const porque =
     insistiu === 'pediu_so_o_valor'
       ? 'Ele pediu o valor com todas as letras.'
-      : 'Ele já tinha perguntado o valor antes e está perguntando de novo.';
+      : 'O paciente quer saber o valor agora.';
   const comoDizer = valor.frase
     ? `  > "A consulta com o nosso especialista é ${valor.frase}."`
     : '  > o valor da consulta com o nosso especialista que está nas suas fontes, inteiro (os dois valores, se houver).';
   return [
     '<preco_insistido>',
     '(ALTA PRIORIDADE — neste turno vale mais que "dor primeiro")',
-    `${porque} Acabou o adiamento: o valor vem AGORA, na PRIMEIRA frase da resposta, inteiro:`,
+    `${porque} O valor vem AGORA, na PRIMEIRA frase da resposta, inteiro:`,
     comoDizer,
     '- NADA antes do valor: nem pergunta de nome, de dor, de cidade, nem horário. Não diga que "depende", que a equipe',
     '  informa ou que vai explicar depois.',
+    '- NUNCA diga ao paciente que ele já perguntou, nem comente a repetição ou a insistência ("é a segunda vez",',
+    '  "como eu disse", "vou direto ao ponto"). Este aviso é só para você: responda com simpatia, como se fosse a 1ª vez.',
     '- Se ele contou que tem plano e as suas fontes têm valor com a carteirinha, diga esse valor também.',
-    '- Só DEPOIS do valor, UMA pergunta curta: sobre a dor, se você ainda não sabe; senão, um horário.',
+    valor.doisHorarios
+      ? '- Só DEPOIS do valor: UMA pergunta curta sobre a dor, se você ainda não sabe; senão, DOIS horários reais (chame consultar_horarios antes); se a cidade dele ainda não é conhecida, pergunte em qual cidade ele mora NESTA mesma mensagem; termine com "qual fica melhor?".'
+      : '- Só DEPOIS do valor, UMA pergunta curta: sobre a dor, se você ainda não sabe; senão, um horário.',
     '</preco_insistido>',
   ].join('\n');
 }
@@ -172,6 +183,40 @@ function linhaSobreSessoes(l: string): boolean {
 /** A fala pergunta o valor das sessões / do tratamento (não o da consulta). */
 export function perguntaPrecoDasSessoes(texto: string): boolean {
   return linhas(texto).some((l) => linhaPerguntaPreco(l) && linhaSobreSessoes(l));
+}
+
+/**
+ * Outro serviço ou assunto que tem preço próprio e NÃO é o da consulta: «quanto custa a cirurgia / a ressonância / o exame / a infiltração / o plano?».
+ * A trava do valor (preco-depois-da-dor.ts) não quer responder isso com o preço da consulta. Lista curta e FECHADA de propósito; a regra da casa para
+ * reconhecedor de fala vale aqui: reprovado 2 vezes, apaga-se a lista (a trava só deixa de cobrir esses casos, que voltam ao modelo).
+ */
+const OUTRO_SERVICO = /(?<![\wÀ-ÿ])(?:cirurgi[\wÀ-ÿ]*|opera[cç][\wÀ-ÿ]*|ressonan[\wÀ-ÿ]*|resson[aâ]n[\wÀ-ÿ]*|exames?|raio[\s-]?x|tomograf[\wÀ-ÿ]*|infiltra[\wÀ-ÿ]*|bloqueio|planos?|conv[eê]nio|pilates|massagem|sinal|sinais|parcel[\wÀ-ÿ]*|desconto[\wÀ-ÿ]*|taxas?|medicament[\wÀ-ÿ]*|rem[eé]dio[\wÀ-ÿ]*|palmilha[\wÀ-ÿ]*|cinta[\wÀ-ÿ]*|colch[aã]o)(?![\wÀ-ÿ])/i;
+
+/** «Eu perguntei o valor», «responde minha pergunta»: ele cobra o valor que já pediu (mesmo sem repetir a palavra). */
+export function cobraRespostaDoValor(texto: string): boolean {
+  return COBRA_RESPOSTA.test(limpa(texto));
+}
+
+/** «quanto é o retorno?» é pergunta de quem já é paciente: fora da regra do valor da consulta (mesmo escrito «consulta de retorno»). */
+const RETORNO = /(?<![\wÀ-ÿ])retorn[\wÀ-ÿ]*/i;
+
+function linhaPrecoDaConsulta(l: string): boolean {
+  // «qual o valor da consulta e do sinal?» também pergunta a consulta: a palavra do outro serviço só tira a linha quando a consulta não está nela
+  return linhaPerguntaPreco(l) && !linhaSobreSessoes(l) && !RETORNO.test(l) && (!OUTRO_SERVICO.test(l) || CONSULTA.test(l));
+}
+
+/**
+ * A fala pergunta o valor da CONSULTA: alguma linha pergunta preço e nenhuma palavra dela é de sessões/tratamento/outro serviço
+ * («quanto custa a consulta?» e «qual o valor?» sim; «quanto custa o tratamento?», «a consulta e o tratamento?» e «quanto custa a cirurgia?» não —
+ * as de sessões são do bloco das sessões). `preco-depois-da-dor.ts` usa para saber se a trava do valor tem o que cobrar.
+ */
+export function perguntaPrecoDaConsulta(texto: string): boolean {
+  return linhas(texto).some(linhaPrecoDaConsulta);
+}
+
+/** Quantas linhas da fala perguntam o valor da CONSULTA (a 2ª pergunta de valor na mesma rajada é insistência). */
+export function contarPerguntasDePrecoDaConsulta(texto: string): number {
+  return linhas(texto).filter(linhaPrecoDaConsulta).length;
 }
 
 /** A IA respondeu: numa MESMA frase, as sessões/o tratamento e um valor (ou "é definido"). */
@@ -251,7 +296,7 @@ export function renderPrecoDasSessoes(falas: Fala[], valor: ValorDaConsulta): st
   const quando = agora
     ? [
         aberto.ignorada
-          ? '- Ela JÁ ficou sem resposta. Responda AGORA, na PRIMEIRA frase — nada de outra pergunta antes.'
+          ? '- A pergunta ainda está em aberto. Responda AGORA, na PRIMEIRA frase — nada de outra pergunta antes. Não comente que ela ficou sem resposta.'
           : '- Responda na PRIMEIRA frase — nada de outra pergunta antes. Depois, se quiser, UMA pergunta.',
         '  (Se ele acabou de contar dor ou limitação, uma frase curta de acolhimento pode vir antes.)',
       ]

@@ -111,7 +111,7 @@ function rotasPublicas(): Rota[] {
   }
   return l.filter((r) => r.caminho.startsWith('/public/'));
 }
-const COM_LOGIN = /^\/public\/(funil|robos|disparos|tarefas|relatorios|agente|assistente|aprendizados|testar-ia|historico|paciente|agendar|wa|grupos)(\/|$)/;
+const COM_LOGIN = /^\/public\/(funil|robos|disparos|tarefas|relatorios|agente|assistente|aprendizados|testar-ia|historico|paciente|agendar|wa|grupos|avisos)(\/|$)/;
 /** O resto das rotas públicas: autorizadas por código/segredo da unidade, token do widget ou HMAC — nenhuma usa o login do Chatwoot nem aceita `conta`. */
 /** Usa o login do Chatwoot, mas NÃO é de uma conta: lista as contas do PRÓPRIO perfil (o seletor «Em qual clínica entrar?»). Não aceita `conta` (ignora), então não entra no ataque de «conta=2»;
  *  quem prova que nunca devolve conta alheia é `chatwoot-seletor-conta.test.ts` («só as contas do próprio perfil … conta pedida que não é do perfil nunca aparece»). */

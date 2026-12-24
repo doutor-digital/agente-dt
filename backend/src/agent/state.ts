@@ -55,6 +55,15 @@ export const AgentState = Annotation.Root({
     default: () => null,
   }),
 
+  /**
+   * A CLÍNICA já falou com o paciente antes da 1ª resposta da Sofia (equipe, salesbot de boas-vindas, aviso de fora do horário…): quem monta o turno lê a rota oficial do Kommo e passa aqui
+   * (`clinicaJaFalouNaConversa`). Só a regra da saudação lê: com isto verdadeiro a 1ª resposta NÃO ganha «Bom dia/Boa tarde/Boa noite» (a clínica já cumprimentou). Opcional: thread antigo e quem não passa = falso.
+   */
+  clinicaJaFalou: Annotation<boolean>({
+    reducer: (_prev, next) => next,
+    default: () => false,
+  }),
+
   /** Quando `consultar_horarios` foi consultada pela última vez e o que devolveu: é daqui que se sabe que a lista envelheceu. */
   consultaDeHorarios: Annotation<ConsultaDeHorarios | null>({
     // as listas do MESMO turno (e as de turnos anteriores ainda válidas) se somam: o paciente escolhe de qualquer uma que viu

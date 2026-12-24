@@ -103,6 +103,8 @@ test('decidirSaida: modelo e leitura passam; qualquer escrita é recusada', () =
   // passam: os modelos (a Sofia precisa pensar) e as leituras
   assert.equal(ok('api.openai.com', 'POST', '/v1/chat/completions'), true);
   assert.equal(ok('api.anthropic.com', 'POST', '/v1/messages'), true);
+  assert.equal(ok('api.anthropic.com', 'POST', '/v1/messages/batches'), true, 'o lote da bateria é do mesmo provedor de modelo');
+  assert.equal(ok('api.anthropic.com', 'POST', '/v1/messages/batches/msgbatch_1/cancel'), true);
   assert.equal(ok('generativelanguage.googleapis.com', 'POST', '/v1beta/models/x:generateContent'), true);
   assert.equal(ok('doutorhernia.kommo.com', 'GET', '/api/v4/leads/1'), true);
   assert.equal(ok('franquia.example', 'POST', '/api/schedules/search'), true);
@@ -529,6 +531,22 @@ function grafoDeMentira(decisao: string, vistos: Array<{ recorder: unknown; unit
     } as never;
   };
 }
+
+test('lote ligado com os prazos do grafo curtos (35 s, 20 s, 55 s) FALHA FECHADO, sem montar o grafo nem gastar: o turno cairia no plano B e o lote seria pago à toa', async () => {
+  esquecerSessoes();
+  const vistos: Parameters<typeof grafoDeMentira>[1] = [];
+  const r = await rodarSimulacaoDaClinica(unidade, falas('Oi'), { lote: true }, { construirGrafo: grafoDeMentira('Oi!', vistos) as never, agora: () => Date.now() });
+  assert.equal(r.ok, false);
+  if (!r.ok) {
+    assert.equal(r.error, 'lote_sem_prazo');
+    assert.match(String(r.message), /AGENT_NODE_TIMEOUT_MS/);
+  }
+  assert.equal(vistos.length, 0);
+  // sem lote (a página, o padrão) o turno roda como sempre
+  const normal = await rodarSimulacaoDaClinica(unidade, falas('Oi'), { lote: false }, { construirGrafo: grafoDeMentira('Oi!', vistos) as never, agora: () => Date.now() });
+  assert.equal(normal.ok, true);
+  assert.equal(vistos.length, 1);
+});
 
 test('(a) paridade: o turno monta o grafo de PRODUÇÃO com o ambiente da simulação — memória própria, cartão de teste, dentro da simulação', async () => {
   esquecerSessoes();

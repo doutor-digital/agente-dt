@@ -154,6 +154,7 @@ import {
 import {
   funilCaixasHandler,
   funilHojeHandler,
+  funilEsperandoHandler,
   funilOportunidadesHandler,
   funilMarketingHandler,
   funilGestorHandler,
@@ -173,11 +174,12 @@ import { relatoriosLeadsHandler } from '../controllers/relatorios.controller.js'
 import { numerosHandler } from '../controllers/numeros.controller.js';
 import { seletorContaHandler } from '../controllers/seletor-conta.controller.js';
 import { gruposArquivoHandler, gruposDisponiveisHandler, gruposEnviarHandler, gruposEscolherHandler, gruposLidaHandler, gruposListaHandler, gruposMensagensHandler, gruposNaoLidasHandler } from '../controllers/crm-grupos.controller.js';
-import { resgateAcaoHandler, resgateLeadHandler, resgateLerHandler } from '../controllers/resgate-crm.controller.js';
+import { resgateAcaoHandler, resgateAcessoHandler, resgateLeadHandler, resgateLerHandler } from '../controllers/resgate-crm.controller.js';
 import { agendarDadosHandler, agendarEstadoHandler, agendarGravarHandler, agendarHorariosHandler } from '../controllers/cadastrar-agendar.controller.js';
 import { assistenteModeloPreenchidoHandler, assistenteAvaliarHandler, assistenteRespostasHandler, assistenteEstadoHandler, assistentePausaAcaoHandler, assistentePausaEstadoHandler, assistentePerguntarHandler, assistenteSugerirHandler } from '../controllers/assistente.controller.js';
 import { historicoConversaHandler } from '../controllers/historico-antigo.controller.js';
 import { secaoDaConversaHandler } from '../controllers/secao-paciente.controller.js';
+import { avisosLidoHandler, avisosListarHandler } from '../controllers/crm-avisos.controller.js';
 import { waInscreverHandler, waPresencaHandler } from '../controllers/wa-presenca.controller.js';
 import { robosAutomacaoMudarHandler, robosAutomacoesHandler, robosEnviadosHandler, robosHandler, robosMudarHandler } from '../controllers/robos.controller.js';
 import { ligarInfoHandler, ligarRegistrarHandler } from '../controllers/ligar.controller.js';
@@ -504,6 +506,7 @@ apiRouter.post('/public/central/chamados/feito', centralChamadoFeitoHandler);
 apiRouter.get('/public/funil/quadro', funilQuadroHandler);
 apiRouter.get('/public/funil/caixas', funilCaixasHandler);
 apiRouter.get('/public/funil/hoje', funilHojeHandler);
+apiRouter.get('/public/funil/esperando', funilEsperandoHandler);
 apiRouter.get('/public/funil/oportunidades', funilOportunidadesHandler);
 apiRouter.get('/public/funil/marketing', funilMarketingHandler);
 apiRouter.get('/public/funil/gestor', funilGestorHandler);
@@ -539,6 +542,8 @@ apiRouter.get('/public/funil/numeros', numerosHandler);
 apiRouter.get('/public/funil/contas-status', seletorContaHandler);
 // «Resgate» (14/12): a lista de resgate da unidade da conta, com o login do Chatwoot; lê e acrescenta linhas no RH. Chave por unidade (nasce desligada): 404 «desligado» enquanto não for ligada
 apiRouter.get('/public/funil/resgate', resgateLerHandler);
+// «posso abrir o Resgate?» (atalho da barra de baixo do celular): a mesma conferência da lista, sem ler o RH e sem devolver paciente
+apiRouter.get('/public/funil/resgate/acesso', resgateAcessoHandler);
 apiRouter.post('/public/funil/resgate/acao', resgateAcaoHandler);
 apiRouter.post('/public/funil/resgate/lead', resgateLeadHandler);
 // «Grupos» (15/12): os grupos do WhatsApp não oficial que a gestão escolheu, lidos e respondidos pela equipe, com o login do Chatwoot. Chave por unidade (nasce desligada): 404 «desligado» enquanto não for ligada.
@@ -554,6 +559,9 @@ apiRouter.get('/public/grupos-arquivo', gruposArquivoHandler);
 // O histórico antigo do paciente (mensagens de antes do CRM novo) acima da conversa: só leitura, login do Chatwoot de quem abriu a conversa.
 apiRouter.get('/public/historico/conversa', historicoConversaHandler);
 apiRouter.get('/public/paciente/conversa', secaoDaConversaHandler);
+// O SINO de avisos do CRM: a lista de quem está na tela e o «lido» (a única escrita). Login do Chatwoot; nasce desligado (CRM_AVISOS_CONTAS vazia): 404 «desligado»
+apiRouter.get('/public/avisos', avisosListarHandler);
+apiRouter.post('/public/avisos/lido', avisosLidoHandler);
 // «digitando…» e «online» do número não oficial: só leitura, login do Chatwoot de quem está na tela. Nasce desligada (CHATWOOT_WA_PRESENCA_CONTAS): 404 «desligado»
 apiRouter.get('/public/wa/presenca', waPresencaHandler);
 // fase B: ao abrir a conversa, manda ao paciente (caixa não oficial) um «parou de digitar» invisível que inscreve o número na presença dele. Chave `wa-presenca-inscrever` (catálogo), desligada por padrão: 404 «desligado»

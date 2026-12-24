@@ -11,6 +11,7 @@ import { z } from 'zod';
 import type { Auditar } from '../franquia-mcp/ferramentas.js';
 import { Cache, TTL } from '../franquia-mcp/ritmo.js';
 import { ErroDeEntrada, validarData } from '../franquia-mcp/travas.js';
+import { idCobrancaValido } from './asaas-ids.js';
 import { executar } from './ferramenta.js';
 import { acharSlug } from './unidades.js';
 
@@ -222,7 +223,7 @@ export async function asaasCobranca(ctx: ContextoAsaas, a: { unidade: string; co
   if (!!id === !!ref) throw new ErroDeEntrada('informe cobrancaId (pay_…) OU externalReference, um dos dois');
   let x: Cobranca | undefined;
   if (id) {
-    if (!/^pay_[A-Za-z0-9]{6,40}$/.test(id)) throw new ErroDeEntrada('cobrancaId inválido (esperado algo como pay_080225913252)');
+    if (!idCobrancaValido(id)) throw new ErroDeEntrada('cobrancaId inválido (esperado algo como pay_080225913252)');
     x = (await c!.fonte.get<Cobranca>(`/payments/${id}`)) ?? undefined;
   } else {
     const r = await c!.fonte.get<{ data?: Array<Cobranca & { deleted?: boolean }> }>('/payments', { externalReference: ref, limit: 20 });

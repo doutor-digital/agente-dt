@@ -703,6 +703,10 @@ test('Atende: foto e PDF do paciente neste turno aparecem como fonte (lidos = us
   assert.deepEqual(contarAnexosDoTurno([antiga, saida, foto(3), leitura(3, 0), foto(4)]), { total: 2, lidos: 1 });
   assert.deepEqual(contarAnexosDoTurno([antiga, saida, foto(3)]), { total: 1, lidos: 0 });
   assert.deepEqual(contarAnexosDoTurno([msg(0, 'só texto')]), { total: 0, lidos: 0 });
+  // o clique no anúncio traz a foto-miniatura e o endereço do anúncio: ela não é lida de propósito, então não conta como anexo que «ficou sem leitura»
+  const doAnuncio = { ...foto(5), content: 'Olá! Posso ter mais informações sobre isso?\n\n\n**AGENDAR AVALIAÇÃO!**\nESSA DOR PODE ACABAR\nhttps://fb.me/abc123' };
+  assert.deepEqual(contarAnexosDoTurno([doAnuncio, foto(6), leitura(6, 0)]), { total: 1, lidos: 1 });
+  assert.deepEqual(contarAnexosDoTurno([doAnuncio]), { total: 0, lidos: 0 });
 
   const situacaoDe = async (anexos: { total: number; lidos: number } | undefined) => {
     const banco = bancoFalso();

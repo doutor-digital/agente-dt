@@ -861,7 +861,7 @@ html.emb .lig-res::before{content:"Ligou?";font-size:13px;color:var(--wa-sub);ma
     try {
       var r = await api('GET', '/api/public/testar-ia/unidades');
       UNIDADES = r.unidades || [];
-      if (!UNIDADES.length) { aviso('Você não atende nenhuma caixa desta unidade. Peça para a Suzanne liberar a sua caixa.', true); $('unidadeNome').textContent = 'Sem unidade'; return; }
+      if (!UNIDADES.length) { aviso('Seu usuário ainda não tem acesso às tarefas desta unidade. Fale com o suporte da Doutor Digital.', true); $('unidadeNome').textContent = 'Sem unidade'; return; }
       var guardada = lerGuardado('tarefas:unidade'), u = UNIDADES.filter(function(x){ return x.slug === guardada; })[0] || UNIDADES[0];
       if (UNIDADES.length > 1) {
         var s = $('unidadeSel'); s.hidden = false; limpar(s);

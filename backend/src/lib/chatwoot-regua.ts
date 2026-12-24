@@ -18,6 +18,7 @@ import { TEXTOS_PARAU } from './chatwoot-regua-textos.js';
 import { datasDaCopia } from './chatwoot-cartao-unico-copia.js';
 import { detectarPromessa } from './prometeu-sem-marcar.js';
 import { pediuParaSair } from './campanha/metricas.js';
+import { recusaCurta } from './pediu-para-parar.js';
 import { ehEncerramento } from './encerramento.js';
 import { camposDeCopia, origensDaCopia } from './chatwoot-cartao-unico-copia.js';
 import { SEMENTE_PARAUAPEBAS, ehUsuarioCelular } from './chatwoot-unidades.js';
@@ -401,6 +402,18 @@ export function janelaAberta(agora: Date): boolean {
   return l.getUTCDay() !== 0 && h >= 8 && h < 20;
 }
 
+/**
+ * O primeiro instante em que a régua fala, a partir de `t` (o próprio `t` se a janela já está aberta): fora de 08–20 h vai para as 08:00 seguintes, e o domingo pula para
+ * a segunda. Usada pelos degraus do Perdido (F1, 21/12/2026): o degrau que vencia no domingo morria antes da segunda 08:00.
+ */
+export function proximaAbertura(t: Date): Date {
+  if (janelaAberta(t)) return t;
+  const l = new Date(t.getTime() - UTC_MENOS_3);
+  let dia = new Date(Date.UTC(l.getUTCFullYear(), l.getUTCMonth(), l.getUTCDate() + (l.getUTCHours() >= 8 ? 1 : 0), 8));
+  while (dia.getUTCDay() === 0) dia = new Date(dia.getTime() + DIA);
+  return new Date(dia.getTime() + UTC_MENOS_3);
+}
+
 export interface Momento {
   data: DataCivil;
   hora: { hh: number; mm: number } | null;
@@ -701,6 +714,8 @@ export interface Candidato {
   janela?: readonly [number, number];
   /** a regra (mesma chave) que precisa ter saído antes: «um degrau por vez, sem pular» */
   requer?: string;
+  /** a chave do degrau `requer`, quando não é a mesma deste (a 2ª retomada da espera tem chave própria e exige a 1ª) */
+  requerChave?: string;
   /** texto da nota interna, no lugar da descrição genérica da ação */
   textoInterno?: string;
   /** o modelo ORIGINAL (com a pergunta) quando este Candidato já é o «sem pedido»: serve de reserva se o «sem pedido» não estiver aprovado na Meta */
@@ -942,7 +957,8 @@ export function candidatos(c: ConversaRegua, vistos: Vistos, ajustes?: AjustesDa
   const equipeUlt = publicaUlt?.saida && ((publicaUlt.autorTipo === 'user' && !publicaUlt.daRegua) || publicaUlt.eco) ? publicaUlt : null;
   const equipeEm: Date | null = c.equipeFalouEm !== undefined ? c.equipeFalouEm : (equipeUlt?.criadaEm ?? null);
   // o paciente pediu SAIR na última mensagem; o histórico inteiro (todas as conversas do contato) é conferido pelo worker antes de mandar
-  const pediuSair = !!doPaciente && pediuParaSair(doPaciente.texto);
+  // «não quero mais» / «desisti» / «não tenho interesse» como fala CURTA também (F4, 21/12/2026); «não quero mais esperar» não entra (`recusaCurta`)
+  const pediuSair = !!doPaciente && (pediuParaSair(doPaciente.texto) || recusaCurta(doPaciente.texto));
   const pausadaPelaEquipe = c.etiquetas.includes('ia-pausada');
   const semContato =
     pediuSair || semFollowUp || pausadaPelaEquipe || MOTIVOS_DE_PERDA_ENCERRADA.has(str(a.motivo_nao_agendamento).toLowerCase()) || c.etiquetas.some((e) => ETIQUETAS_QUE_ENCERRAM_O_CONTATO.includes(e.toLowerCase()));
@@ -952,14 +968,23 @@ export function candidatos(c: ConversaRegua, vistos: Vistos, ajustes?: AjustesDa
   if (!tratamento) {
     // follow-up: perdido há 48/96/120 h (no Kommo o de 96 h está com atraso 0 — defeito; aqui 96 h)
     const perdido = etapa === 'Perdido' ? novo('etapa', 'Perdido') : null;
-    if (perdido && !semRetomada) {
+    // motivo de perda que ENCERRA o contato («Sem interesse», «Outra cidade», «Plano de saúde»…): nada de 48/96/120 h — o Kommo já respeitava (F3, 21/12/2026)
+    const perdaEncerrada = MOTIVOS_DE_PERDA_ENCERRADA.has(str(a.motivo_nao_agendamento).toLowerCase());
+    if (perdido && !semRetomada && !perdaEncerrada) {
       const chave = `perdido@${perdido.desde.toISOString()}`;
+      // F1 (21/12/2026): o degrau que vence com a régua fechada (domingo, noite) vale até 12 h DEPOIS da próxima abertura (antes morria no domingo: 14% dos degraus); e o
+      // seguinte nunca sai a menos de 24 h do anterior (o 96 h de sábado à noite e o 120 h de domingo à noite cairiam juntos na segunda 08:00)
+      let anterior: Date | null = null;
       for (const [regra, modelo] of [
         ['followup-48h', 'parau_lead_reengajamento_48h'],
         ['followup-96h', 'parau_lead_metodo_convite_96h'],
         ['followup-120h', 'parau_lead_encerramento_120h'],
       ] as const) {
-        saida.push({ regra, modelo, chave, kind: 'depois', alvo: new Date(perdido.desde.getTime() + tempo(regra)) });
+        const previsto = perdido.desde.getTime() + tempo(regra);
+        const alvo = new Date(anterior ? Math.max(previsto, anterior.getTime() + DIA) : previsto);
+        const abre = proximaAbertura(alvo);
+        saida.push({ regra, modelo, chave, kind: 'depois', alvo, limiteMs: abre.getTime() - alvo.getTime() + ATRASO_MAX_DEPOIS_MS });
+        anterior = abre;
       }
     }
     // pré-pagamento (ao entrar em Agendado e 3 h depois)
@@ -1019,10 +1044,13 @@ export function candidatos(c: ConversaRegua, vistos: Vistos, ajustes?: AjustesDa
     if (retomar && !semFollowUp) {
       const modelo = MODELO_DA_ESPERA[str(a.motivo_espera)];
       const primeira = emBelem(retomar, 9);
-      if (modelo) saida.push({ regra: 'espera-retomar', modelo, chave: `retomar@${retomar.iso}`, kind: 'depois', alvo: primeira });
-      // a 2ª retomada não vai para quem já respondeu depois da 1ª
-      const respondeu = !!c.ultima && !c.ultima.saida && !c.ultima.privada && c.ultima.criadaEm.getTime() > primeira.getTime();
-      if (!respondeu) saida.push({ regra: 'espera-retomada2', modelo: 'parau_espera_retomada2', chave: `retomar2@${retomar.iso}`, kind: 'depois', alvo: emBelem(somarDias(retomar, Math.round(tempo('espera-retomada2') / DIA)), 9) });
+      // SEM a 1ª (pelo modelo do motivo) NÃO há a 2ª: sem `motivo_espera` com modelo, a «Passando mais uma vez…» seria o PRIMEIRO contato (17/12/2026, a Sofia passou a gravar `retomar_em`).
+      // A 2ª só sai depois de a 1ª ter saído (`requer` com a chave da 1ª) e não vai para quem já respondeu depois dela.
+      if (modelo) {
+        saida.push({ regra: 'espera-retomar', modelo, chave: `retomar@${retomar.iso}`, kind: 'depois', alvo: primeira });
+        const respondeu = !!c.ultima && !c.ultima.saida && !c.ultima.privada && c.ultima.criadaEm.getTime() > primeira.getTime();
+        if (!respondeu) saida.push({ regra: 'espera-retomada2', modelo: 'parau_espera_retomada2', chave: `retomar2@${retomar.iso}`, kind: 'depois', alvo: emBelem(somarDias(retomar, Math.round(tempo('espera-retomada2') / DIA)), 9), requer: 'espera-retomar', requerChave: `retomar@${retomar.iso}` });
+      }
     }
     // internas da qualificação: quente parado 3 h; sem responder 24 h. Nota privada não conta como conversa.
     if (ETAPAS_DE_QUALIFICACAO.has(etapa)) {
@@ -1336,8 +1364,8 @@ export function decidirRegua(c: ConversaRegua, memoria: Memoria, agora: Date, un
     if (k.regra.startsWith('esquecido-') && emSequencia) continue;
     // 24 h desde o degrau anterior: o atrasado pelo teto/domingo não sai junto com o seguinte
     if (k.requer) {
-      if (disparos.some((x) => x.regra === k.requer && x.chave === k.chave)) continue;
-      const antes = memoria.feitosEm?.get(`${k.requer}|${k.chave}`);
+      if (disparos.some((x) => x.regra === k.requer && x.chave === (k.requerChave ?? k.chave))) continue;
+      const antes = memoria.feitosEm?.get(`${k.requer}|${k.requerChave ?? k.chave}`);
       if (antes && agora.getTime() - antes.getTime() < DIA) continue;
     }
     // a vida do contato: no máximo `MAX_REATIVACOES_POR_CONTATO` reativações da rotina (depois disso ele não é mais ex-lead, é caso perdido)
@@ -1348,7 +1376,7 @@ export function decidirRegua(c: ConversaRegua, memoria: Memoria, agora: Date, un
     if (k.regra === 'rotina-reativacao' && [...mandados].some((f) => f.startsWith('sdr-reativacao|'))) continue;
     if (k.regra === 'sdr-reativacao' && [...mandados].some((f) => f.startsWith('rotina-reativacao|'))) continue;
     // «um degrau por vez, sem pular»: o degrau anterior (mesma chave) precisa ter saído (no papel também conta)
-    if (k.requer && !memoria.feitos.has(`${k.requer}|${k.chave}`)) continue;
+    if (k.requer && !memoria.feitos.has(`${k.requer}|${k.requerChave ?? k.chave}`)) continue;
     // unidade sem antecipado: ninguém cobra Pix (a marca «Pagamento antecipado» na conversa não vale ali)
     if (unidade.semAntecipado && REGRAS_DE_COBRANCA.has(k.regra)) continue;
     // a hora em que SAI (agora), não a prevista: depois do último instante ou no dia da consulta, esta mensagem perdeu o sentido

@@ -5,10 +5,10 @@ import { roteiroDeConversaDaUnidade } from './roteiro-de-conversa.js';
 import { convenioDaUnidade, corrigirPrecoDoConvenio } from './preco-convenio.js';
 import { corrigirSinalErrado, corrigirValorAntecipado } from './valor-antecipado.js';
 import { corrigirTomDaSaida } from './tom-da-saida.js';
-import { corrigirLinkDeMapa } from './link-de-mapa.js';
+import { corrigirLinkDeMapa, type OutraUnidadeParaMapa } from './link-de-mapa.js';
 import { amanhaQueEHojeLigado, corrigirAmanhaQueEHoje } from './amanha-que-e-hoje.js';
 import { corrigirDiaDaSemana, diaDaSemanaPelaDataEstado, diaSegueNoTexto, type DecisaoDoDia } from './dia-da-semana-pela-data.js';
-import { corrigirSaudacaoPelaHora, saudacaoPelaHoraEstado, type DecisaoDaSaudacao } from './saudacao-pela-hora.js';
+import { corrigirSaudacaoPelaHora, garantirCumprimentoNaAbertura, saudacaoPelaHoraEstado, unidadePedeOlaComPeriodo, type DecisaoDaSaudacao } from './saudacao-pela-hora.js';
 import { horaLocalDaUnidade } from '../lib/revisora-de-saida.js';
 import { fusoDaUnidade } from '../lib/fuso.js';
 import { fmtBRL, precosDaConsulta, sinalDaUnidade } from './prompt-composer.js';
@@ -22,6 +22,7 @@ import { falaDeConvenio } from './convenio-no-turno.js';
 import { citaDocumentoNaoAutorizado, convenioNotaParecerSeco, documentosQueARegraAutoriza, documentosQueOsTextosAutorizam } from './convenio-nota-parecer.js';
 import { posicoesDeValorDoPaciente, posicoesDeValorNegado } from './valor-do-paciente.js';
 import { corrigirRestoDoSinal, ehTotalComSinal, type PrecosComSinal } from './total-com-sinal.js';
+import { fraseDaUnidade } from './sem-promessa-de-retorno.js';
 
 /** O que a trava de saída precisa saber além da resposta. */
 export interface ContextoDoGuardrail {
@@ -48,6 +49,17 @@ export interface ContextoDoGuardrail {
    * (régua, cutucada, sugestão do assistente) não passa: nada é trocado e o seco anota `data_sem_lastro`.
    */
   datasComLastro?: ReadonlyArray<string>;
+  /**
+   * As OUTRAS unidades da rede (endereço e mapa cadastrados): o link de mapa que a resposta copiou do cadastro de uma delas passa como veio e o link montado, numa resposta que
+   * fala do endereço de uma delas, não vira o desta unidade (link-de-mapa.ts). Ausente (todo chamador que não é o CRM) = o comportamento de sempre.
+   */
+  outrasUnidades?: ReadonlyArray<OutraUnidadeParaMapa>;
+  /**
+   * Esta é a 1ª RESPOSTA da Sofia na conversa (nenhuma fala da clínica antes: nem equipe, nem salesbot de boas-vindas, nem aviso de fora do horário): com a chave `saudacao-pela-hora` em seco ou ligada, a abertura que não traz «Bom dia/Boa tarde/Boa noite» ganha o da hora
+   * local da unidade (saudacao-pela-hora.ts, `garantirCumprimentoNaAbertura`). SÓ a resposta da conversa passa isto (grafo do Kommo e CRM novo); a régua, a cutucada e a sugestão do assistente não passam: ausente = nada muda.
+   * Quem chama NÃO passa em recado fixo nosso (aviso urgente, comprovante, mídia sem leitura, modelo de confirmação), que não é a fala da Sofia.
+   */
+  primeiraResposta?: boolean;
 }
 
 /** O que uma automação em SECO decidiria neste turno (a resposta NÃO muda): só motivo e contagem, nunca texto de paciente. */
@@ -159,9 +171,8 @@ export function sinalDeclaradoNaFicha(
   return { sinal, restoNoDia: Math.round((antecipado - sinal) * 100) / 100 };
 }
 
-const FALLBACK_PRECO =
-  'Sobre o valor, deixa eu confirmar direito pra não te passar informação errada 🙏 ' +
-  'Já te falo por aqui, tá bem?';
+/** A frase de preço segurado de ANTES (fora da regra do «não prometer retorno»); dentro dela vale `fraseDaUnidade(slug, 'fallback-preco')`. */
+export const FALLBACK_PRECO = fraseDaUnidade(null, 'fallback-preco');
 
 /**
  * Troca cada valor fora do catálogo pelo valor aprovado mais próximo.
@@ -264,14 +275,8 @@ function corrigirValores(
   return { texto, trocas };
 }
 
-/**
- * Sobrou lacuna que não deu pra preencher. É melhor prometer conferir do que
- * mandar "[chave das Fontes Oficiais]" — o paciente que recebeu isso em Rio
- * Verde entendeu que a clínica não sabia a própria chave Pix.
- */
-const FALLBACK_LACUNA =
-  'Deixa eu confirmar esse dado com a equipe pra não te passar nada errado 🙏 ' +
-  'Já te retorno por aqui, tá bem?';
+// A frase de reserva da lacuna que não deu pra preencher mora em `sem-promessa-de-retorno.ts` (`fallback-lacuna`): é melhor não dizer nada do que mandar
+// "[chave das Fontes Oficiais]" — o paciente que recebeu isso em Rio Verde entendeu que a clínica não sabia a própria chave Pix.
 
 const FALLBACK_CLINICO =
   'Sobre o que você está sentindo, quem avalia com segurança é a nossa especialista, na consulta — ' +
@@ -400,7 +405,7 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
   }
 
   // Link de mapa montado pela IA a partir do endereço: o Google erra o pino — ver link-de-mapa.ts.
-  const mapa = corrigirLinkDeMapa(texto, unit);
+  const mapa = corrigirLinkDeMapa(texto, unit, contexto.outrasUnidades);
   if (mapa.trocou) {
     triggered.push('mapa:link_inventado');
     texto = mapa.texto;
@@ -436,11 +441,14 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
   let saudacao: GuardrailResult['saudacao'];
   const estadoDaSaudacao = saudacaoPelaHoraEstado(unit.slug);
   if (estadoDaSaudacao !== 'desligado') {
-    const s = corrigirSaudacaoPelaHora(texto, horaLocalDaUnidade(contexto.agora ?? new Date(), fusoDaUnidade(unit)));
-    if (s.decisao) {
-      const trocou = estadoDaSaudacao === 'ligado' && s.decisao.trocou;
-      saudacao = { ...s.decisao, trocou, estado: estadoDaSaudacao };
-      if (trocou) texto = s.texto;
+    const horaLocal = horaLocalDaUnidade(contexto.agora ?? new Date(), fusoDaUnidade(unit));
+    // cumprimento ERRADO na abertura: troca. Sem nenhum cumprimento na 1ª resposta: acrescenta (as duas metades da regra, nunca as duas no mesmo texto: uma exige saudação, a outra a falta dela)
+    const s = corrigirSaudacaoPelaHora(texto, horaLocal);
+    const a = !s.decisao && contexto.primeiraResposta ? garantirCumprimentoNaAbertura(texto, horaLocal, { olaComPeriodo: unidadePedeOlaComPeriodo(unit) }) : s;
+    if (a.decisao) {
+      const trocou = estadoDaSaudacao === 'ligado' && a.decisao.trocou;
+      saudacao = { ...a.decisao, trocou, estado: estadoDaSaudacao };
+      if (trocou) texto = a.texto;
     }
   }
 
@@ -471,7 +479,7 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
           triggered.push('alerta_com_venda');
           return { text: contexto.fraseDeReserva, triggered, rewritten: true };
         }
-        return { text: FALLBACK_LACUNA, triggered, rewritten: true };
+        return { text: fraseDaUnidade(unit.slug, 'fallback-lacuna'), triggered, rewritten: true };
       }
       texto = marcador.texto;
       reescreveu = true;
@@ -503,7 +511,7 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
   }
   if (lac.restantes.length > 0) {
     triggered.push('lacuna:' + lac.restantes.join('/'));
-    return { text: FALLBACK_LACUNA, triggered, rewritten: true };
+    return { text: fraseDaUnidade(unit.slug, 'fallback-lacuna'), triggered, rewritten: true };
   }
 
   // Trava de reembolso (chave `sem-promessa-reembolso`, ligada por unidade; Caxias e Petrópolis nunca): ver sem-promessa-de-reembolso.ts.
@@ -653,7 +661,7 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
         return { text: mostraOferta(corrigido.texto), triggered, rewritten: true, ...(seco.length > 0 ? { seco } : {}), ...(diaDaSemana ? { diaDaSemana: diaFinal(diaDaSemana, corrigido.texto) } : {}), ...(saudacao ? { saudacao } : {}) };
       }
       triggered.push('preco:' + foraDoCatalogo.join('/'));
-      return { text: FALLBACK_PRECO, triggered, rewritten: true, ...(seco.length > 0 ? { seco } : {}) };
+      return { text: fraseDaUnidade(unit.slug, 'fallback-preco'), triggered, rewritten: true, ...(seco.length > 0 ? { seco } : {}) };
     }
   }
 

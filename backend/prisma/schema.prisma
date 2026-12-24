@@ -4049,3 +4049,71 @@ model CrmGrupoMidia {
   @@unique([contaId, unidade, grupoJid, waId])
   @@map("crm_grupo_midias")
 }
+
+/// A FRANQUIA DE MENTIRA da clínica de demonstração (17/12/2026, `lib/agenda-demo.ts`). Unidade com `demo: true` não chama o CRM da franquia real: pacientes, leads e agendamentos
+/// que a Sofia cria na demonstração moram aqui, presos ao `unit_id` da unidade de demonstração. `tipo`: paciente | lead | agendamento. `dados` é o corpo que a franquia real guardaria.
+/// Id público = `id` + 9.000.000 (nunca confunde com id de franquia de verdade). Tabela aditiva: nenhuma unidade de verdade lê nem escreve aqui.
+model DemoFranquiaRegistro {
+  id       Int      @id @default(autoincrement())
+  unitId   String   @map("unit_id")
+  tipo     String
+  dados    Json
+  criadoEm DateTime @default(now()) @map("criado_em")
+
+  @@index([unitId, tipo])
+  @@map("demo_franquia_registro")
+}
+
+// O SINO de avisos do CRM (PR B, 17/12/2026): o que a equipe precisa ver sem ficar abrindo conversa (mensagem que não saiu, paciente esperando, Sofia que passou, lead de anúncio, retomar hoje).
+// Só no CRM: nada daqui vai a paciente nem ao WhatsApp. Sem telefone e sem texto de conversa: `texto` é uma frase pronta («A Meta recusou…»), `contato_nome` é o nome que o CRM já mostra.
+// `chave` é única por conta: a varredura repete a leitura a cada minuto e o mesmo fato nunca vira dois avisos. Aviso não é apagado: a lista só mostra os de 7 dias.
+model CrmAviso {
+  id          String   @id @default(cuid())
+  contaId     Int      @map("conta_id")
+  caixaId     Int?     @map("caixa_id")
+  conversaId  Int?     @map("conversa_id")
+  /// Quem era o responsável pela conversa quando o aviso nasceu (id do usuário no Chatwoot); vazio = sem dono (vale a caixa).
+  atribuidoId Int?     @map("atribuido_id")
+  tipo        String
+  /// pacientes | agenda | sistema
+  grupo       String
+  urgente     Boolean  @default(false)
+  /// Quem pode ver: equipe (atendente da caixa e gerente) | gerencia (gerente e Doutor Digital) | dd (só a Doutor Digital)
+  alcance     String   @default("equipe")
+  titulo      String
+  texto       String
+  contatoNome String?  @map("contato_nome")
+  chave       String
+  /// Quando o fato aconteceu (ex.: desde quando o paciente espera); o `criado_em` é de quando o servidor viu.
+  ocorridoEm  DateTime @default(now()) @map("ocorrido_em")
+  criadoEm    DateTime @default(now()) @map("criado_em")
+
+  lidos CrmAvisoLido[]
+
+  @@unique([contaId, chave])
+  @@index([contaId, criadoEm])
+  @@map("crm_avisos")
+}
+
+/// «Lido» de UM aviso por UMA pessoa (id do usuário no Chatwoot). É a única coisa que a tela grava.
+model CrmAvisoLido {
+  avisoId   String   @map("aviso_id")
+  usuarioId Int      @map("usuario_id")
+  lidoEm    DateTime @default(now()) @map("lido_em")
+
+  aviso CrmAviso @relation(fields: [avisoId], references: [id])
+
+  @@id([avisoId, usuarioId])
+  @@index([usuarioId])
+  @@map("crm_avisos_lidos")
+}
+
+/// «Marcar tudo como lido»: tudo o que nasceu até `lido_ate` conta como lido para a pessoa naquela conta (uma linha por pessoa e conta, não uma por aviso).
+model CrmAvisoMarca {
+  contaId   Int      @map("conta_id")
+  usuarioId Int      @map("usuario_id")
+  lidoAte   DateTime @map("lido_ate")
+
+  @@id([contaId, usuarioId])
+  @@map("crm_avisos_marca")
+}

@@ -417,6 +417,23 @@ test('o tipo vai ao cartão como a agenda automática o escreveria (Reavaliaçã
   assert.deepEqual(Object.keys(a).sort(), ['categoria_consulta', 'data_consulta', 'hora_consulta', 'situacao_consulta'], 'campo vazio não é gravado (nunca apaga o que a equipe pôs)');
 });
 
+test('quem marca pelo cartão é «Quente» — só quando a qualificação está VAZIA (a da equipe fica) e só se quem chama diz qual é a de agora', () => {
+  const base = { dia: '2026-12-15', hora: '09:30', tipo: 'Avaliação', valor: null, quemAgendou: null, pagamento: null, observacao: null, etapa: 'Agendado' as const };
+  assert.equal(atributosDoCartao({ ...base, qualificacaoAtual: '' }).qualificacao, 'Quente');
+  assert.equal(atributosDoCartao({ ...base, qualificacaoAtual: '  ' }).qualificacao, 'Quente');
+  for (const q of ['Quente', 'Frio']) assert.equal('qualificacao' in atributosDoCartao({ ...base, qualificacaoAtual: q }), false, q);
+  // o Morno do sistema NÃO impede o Quente de quem a atendente acabou de marcar
+  assert.equal(atributosDoCartao({ ...base, qualificacaoAtual: 'Morno' }).qualificacao, 'Quente');
+  // a etapa: a que esta gravação põe (Agendado) ou, sem ela, a de agora; Compareceu/Fechou/Pós-consulta/Perdido/Frio SEM virar Agendado não ganham Quente (igual à agenda)
+  for (const etapaAtual of ['Compareceu', 'Fechou', 'Pós-consulta', 'Perdido', 'Frio']) assert.equal('qualificacao' in atributosDoCartao({ ...base, etapa: null, etapaAtual, qualificacaoAtual: '' }), false, etapaAtual);
+  for (const etapaAtual of ['', 'Sofia qualifica', 'Agendado', 'Confirmado']) assert.equal(atributosDoCartao({ ...base, etapa: null, etapaAtual, qualificacaoAtual: '' }).qualificacao, 'Quente', etapaAtual);
+  // Frio/Perdido que o clique PROMOVE a Agendado (a decisão da pessoa que marcou) ganham o Quente junto da etapa
+  assert.equal(atributosDoCartao({ ...base, etapa: 'Agendado', etapaAtual: 'Frio', qualificacaoAtual: '' }).qualificacao, 'Quente');
+  assert.equal('qualificacao' in atributosDoCartao(base), false, 'sem a informação de agora não decide (o comportamento de antes)');
+  // paciente em tratamento (Sessão / Retorno após tratamento) não é lead a qualificar
+  for (const tipo of ['Sessão', 'Retorno após tratamento']) assert.equal('qualificacao' in atributosDoCartao({ ...base, tipo, qualificacaoAtual: '' }), false, tipo);
+});
+
 test('valor: aceita 250, 250,00 e 1.250,50; recusa lixo; vazio = sem valor', () => {
   assert.equal(lerValor('250'), 250);
   assert.equal(lerValor('250,00'), 250);

@@ -21,6 +21,7 @@ import { TraceRecorder, syncRecorderSequence } from '../agent/trace-recorder.js'
 import { createKommoClient, isLeadPaused, temPalavra } from '../services/kommo.service.js';
 import { leadPausadoPorJanela } from '../lib/pausa-lead.js';
 import { MOTIVO_HANDOFF_CALADO, portaDaEquipe, travaAntesDeEnviar } from '../lib/pausa-equipe.js';
+import { liberarPorCliqueNovo } from '../lib/equipe-entrou-clique.js';
 import { pausouSozinhaDesde, segurarRespostaAtropelada } from '../lib/pausa-propria.js';
 import { conferirNoInstanteDoEnvio, naoSegurarTurnoQueConfirmou, turnoConfirmouAlgo, turnoMudouEtapa } from '../lib/atropelada-no-envio.js';
 import { avisarErroDoTurno, avisarSeguradaDoTurnoPulado, avisarSeguradaSemEntrega, comPrazo, motivoDoFimDoTurno } from '../lib/segurada-nao-some.js';
@@ -81,7 +82,7 @@ import { blocoDaConversaOficial } from '../lib/conversa-oficial.js';
 import { temMidiaSemArquivo } from '../lib/conversa-oficial.js';
 import { audioDoTurnoFoiTranscrito, contarFalhaDoLite, esquecerFalhasDoLite, idsDeAudioNaoLido, liteAudioSemLeitura, midiaNaoLidaLigada, oQueEleEscreveu } from '../agent/midia-nao-lida.js';
 import { avisarComprovanteComIaPausada, avisarComprovanteDoLiteComIaPausada, entregarAnexosDoTurno, lerAnexosDoTurno, type ComprovanteComIaPausada } from '../lib/anexos-do-turno.js';
-import type { MensagemOficial } from '../services/kommo-talks-normalizar.js';
+import { clinicaJaFalouNaConversa, type MensagemOficial } from '../services/kommo-talks-normalizar.js';
 import { extrairBotoes } from '../lib/botoes.js';
 import { tentarBotoes } from '../lib/resposta-com-botoes.js';
 import { agendaMexidaNoTurno, consultaMarcadaNoTurno, consultaMarcadaSemConsumir, enviarCartaoDeChegada } from '../lib/cartao-de-chegada.js';
@@ -1733,7 +1734,10 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
     return TURNO_PULADO;
   }
 
-  if ((await isLeadPaused(unit, leadId)) || (await leadPausadoPorJanela(unit.id, leadId))) {
+  // Regra «a equipe entrou: a Sofia fica desligada» (equipe-entrou.ts): caixinha marcada + paciente que chegou por um ANÚNCIO NOVO depois da marcação = desmarca e segue o turno.
+  const caixinhaMarcada = await isLeadPaused(unit, leadId);
+  const liberadaPeloAnuncio = caixinhaMarcada && (await liberarPorCliqueNovo({ unit, leadId, recorder }));
+  if ((caixinhaMarcada && !liberadaPeloAnuncio) || (await leadPausadoPorJanela(unit.id, leadId))) {
     carimbarContato(unit.id, leadId, { desfecho: 'pediu_humano' });
     await finishWidgetSilently();
 
@@ -2169,6 +2173,8 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
         leadId,
         traceId,
         messages: [new HumanMessage(entradaDoModelo)],
+        // a clínica já falou antes da Sofia (equipe, salesbot de boas-vindas, aviso de fora do horário)? Lido da conversa inteira da rota oficial, não só do bloco do prompt: a 1ª resposta não cumprimenta de novo
+        clinicaJaFalou: clinicaJaFalouNaConversa(conversaLida.msgs),
       },
       {
         configurable: { thread_id: threadId },

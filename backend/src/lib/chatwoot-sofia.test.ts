@@ -10,6 +10,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { z } from 'zod';
 import { AIMessage, HumanMessage, type BaseMessage } from '@langchain/core/messages';
+import { fraseDaUnidade } from '../agent/sem-promessa-de-retorno.js';
 import { DynamicStructuredTool } from '@langchain/core/tools';
 import type { Unit } from '@prisma/client';
 import {
@@ -34,6 +35,21 @@ import { RastroEmMemoria } from './chatwoot-sofia.js';
 import { guardarPixDoTurno } from '../agent/sinal-pix-tool.js';
 import { marcarConsultaNoTurno } from './cartao-de-chegada.js';
 import type { SandboxAction } from '../controllers/playground.controller.js';
+
+/**
+ * Estes testes olham as OPÇÕES que o laço recebe, como eram antes da conduta (chatwoot-sofia-conduta.ts, que põe a trava da promessa e o `aoMontarPrompt` em toda rodada). Com
+ * `CHATWOOT_SOFIA_CONDUTA=0` o laço é o de sempre; a conduta ligada tem o teste dela em `chatwoot-sofia-conduta.test.ts`.
+ */
+async function semConduta<T>(corpo: () => Promise<T>): Promise<T> {
+  const antes = process.env.CHATWOOT_SOFIA_CONDUTA;
+  process.env.CHATWOOT_SOFIA_CONDUTA = '0';
+  try {
+    return await corpo();
+  } finally {
+    if (antes === undefined) delete process.env.CHATWOOT_SOFIA_CONDUTA;
+    else process.env.CHATWOOT_SOFIA_CONDUTA = antes;
+  }
+}
 
 const CONVERSA = 77;
 const LEAD = BASE_LEAD_CHATWOOT + CONVERSA;
@@ -102,7 +118,7 @@ function ferramenta(nome: string, recebidos: Array<Record<string, unknown>>, dev
   });
 }
 
-function montar(modo: ModoDaSofia, o: { etapa?: string; chat?: ReturnType<typeof chatFalso>; sinal?: boolean; agendarDevolve?: string; grade?: DepsDasFerramentas['grade']; consulta?: DepsDasFerramentas['consulta'] } = {}) {
+function montar(modo: ModoDaSofia, o: { unit?: Unit; etapa?: string; chat?: ReturnType<typeof chatFalso>; sinal?: boolean; agendarDevolve?: string; grade?: DepsDasFerramentas['grade']; consulta?: DepsDasFerramentas['consulta'] } = {}) {
   const chat = o.chat ?? chatFalso();
   const recebidos: Record<string, Array<Record<string, unknown>>> = { consultar_horarios: [], buscar_paciente: [], cadastrar_paciente: [], agendar_consulta: [], remarcar_consulta: [], cancelar_consulta: [], gerar_sinal_pix: [] };
   const contextos: Array<Record<string, unknown>> = [];
@@ -134,7 +150,7 @@ function montar(modo: ModoDaSofia, o: { etapa?: string; chat?: ReturnType<typeof
   const acoes: SandboxAction[] = [];
   const estado: EstadoDaRodada = { etapa: o.etapa ?? '', agendou: null, passouParaEquipe: false };
   const recorder = new RastroEmMemoria(`cw-${CONVERSA}-t`, 'u-parau');
-  const tools = montarFerramentas({ unit: unidade(), modo, conversa: CONVERSA, telefone: '+5594999990000', chat: chat.chat, recorder, estado, onCall: (a) => acoes.push(a), deps });
+  const tools = montarFerramentas({ unit: o.unit ?? unidade(), modo, conversa: CONVERSA, telefone: '+5594999990000', chat: chat.chat, recorder, estado, onCall: (a) => acoes.push(a), deps });
   const por = (nome: string) => {
     const t = tools.find((x) => x.name === nome);
     assert.ok(t, `ferramenta ${nome} não montada`);
@@ -144,6 +160,16 @@ function montar(modo: ModoDaSofia, o: { etapa?: string; chat?: ReturnType<typeof
 }
 
 const AGENDAR = { idClient: 5555, data: '2026-11-17', hora: '09:00', diaConfirmado: true, formaPagamento: 'na_clinica' };
+
+test('seco, agenda PAUSADA pela recepção: o mesmo texto da produção (sem citar a equipe, sem prometer retorno, sem mandar pausar a IA); fora da regra, o de antes', async () => {
+  const pausada = (slug: string): Unit => ({ ...unidade(), slug, spineEnabled: true, spineToken: 'tok', spineAiPaused: true }) as unknown as Unit;
+  const dentro = await montar('seco', { unit: pausada('doutor-hernia-parauapebas') }).por('agendar_consulta').invoke(AGENDAR);
+  assert.equal(dentro, `AGENDAMENTO PAUSADO pela recepção. A consulta NÃO foi marcada. Explique que ${fraseDaUnidade('doutor-hernia-parauapebas', 'agendar-agenda-pausada')}NÃO diga que está agendado.`);
+  assert.match(dentro, /por enquanto você não consegue marcar/);
+  assert.doesNotMatch(dentro.replace(/NÃO use pausar_ia[^.]*\./, '').replace('sem citar a equipe', ''), /equipe|em seguida|em instantes|passe a conversa/i);
+  const fora = await montar('seco', { unit: pausada('doutor-hernia-salto') }).por('agendar_consulta').invoke(AGENDAR);
+  assert.equal(fora, 'AGENDAMENTO PAUSADO pela recepção. A consulta NÃO foi marcada. Explique que houve uma intercorrência na agenda e que a equipe confirma o horário em seguida. NÃO diga que está agendado.');
+});
 
 test('chave de lead: faixa reservada acima dos ids do Kommo, ida e volta, e recusa conversa que não cabe', () => {
   assert.equal(leadDaConversaChatwoot(CONVERSA), LEAD);
@@ -385,22 +411,25 @@ test('Pix do sinal que NÃO sai no ligado: vira aviso à equipe (etiqueta + nota
   assert.match(chat.notas[0]!, /o Pix do sinal não saiu\. Motivo: o Asaas recusou/);
 });
 
-test('mover_etapa: só as etapas da Sofia; Perdido exige motivo da lista; etapa protegida não muda; seco não grava', async () => {
+test('mover_etapa: só as etapas da Sofia; Frio e Perdido exigem motivo da lista; etapa protegida não muda; seco não grava', async () => {
   const m = montar('ligado', { etapa: 'Sofia qualifica' });
   assert.match(await m.por('mover_etapa').invoke({ etapa: 'Perdido' }), /exige motivo_nao_agendamento/);
   assert.match(await m.por('mover_etapa').invoke({ etapa: 'Perdido', motivo_nao_agendamento: 'inventado' }), /exige motivo_nao_agendamento/);
   assert.equal(m.chat.escreveu(), 0);
+  // Perdido esfria também a qualificação (a decisão do modelo; o sistema não passa por cima na mesma rodada)
   assert.match(await m.por('mover_etapa').invoke({ etapa: 'Perdido', motivo_nao_agendamento: 'Preço' }), /Etapa → Perdido/);
-  assert.deepEqual(m.chat.gravados, [{ etapa: 'Perdido', motivo_nao_agendamento: 'Preço' }]);
+  assert.deepEqual(m.chat.gravados, [{ etapa: 'Perdido', motivo_nao_agendamento: 'Preço', qualificacao: 'Frio' }]);
+  assert.equal(m.estado.qualificouNoTurno, true);
   // 'Agendado' / 'Esperando humano' nem passam pelo esquema
   await assert.rejects(() => m.por('mover_etapa').invoke({ etapa: 'Agendado' }));
   // protegida
   const p = montar('ligado', { etapa: 'Agendado' });
-  assert.match(await p.por('mover_etapa').invoke({ etapa: 'Frio' }), /RECUSADO: esta conversa está em «Agendado»/);
+  assert.match(await p.por('mover_etapa').invoke({ etapa: 'Frio', motivo_nao_agendamento: 'Sem tempo' }), /RECUSADO: esta conversa está em «Agendado»/);
   assert.equal(p.chat.escreveu(), 0);
-  // seco
+  // Frio SEM motivo é recusado (a auditoria de 17/12: Frio sem motivo); no seco também
   const s = montar('seco', { etapa: 'Sofia qualifica' });
-  assert.match(await s.por('mover_etapa').invoke({ etapa: 'Frio' }), /^\[SECO\] Etapa → Frio/);
+  assert.match(await s.por('mover_etapa').invoke({ etapa: 'Frio' }), /RECUSADO: «Frio» exige motivo_nao_agendamento/);
+  assert.match(await s.por('mover_etapa').invoke({ etapa: 'Frio', motivo_nao_agendamento: 'Sem tempo' }), /^\[SECO\] Etapa → Frio/);
   assert.equal(s.chat.escreveu(), 0);
 });
 
@@ -571,7 +600,7 @@ test('o modelo que falha devolve null (nada é enviado por quem chama)', async (
   assert.equal(r, null);
 });
 
-test('trava do horário: DESLIGADA o laço não recebe o gancho (o resultado é o de sempre); ligada recebe; a continuação do «um cérebro» nunca recebe', async () => {
+test('trava do horário: DESLIGADA o laço não recebe o gancho (o resultado é o de sempre); ligada recebe; a continuação do «um cérebro» nunca recebe', () => semConduta(async () => {
   const pedido = (extra: { unit?: Unit; continuacao?: string } = {}) => ({ unit: unidade(), falas: [{ role: 'user' as const, content: 'quero marcar' }], conversa: CONVERSA, modo: 'ligado' as const, lida: lida(), caixa: 2, chat: chatFalso().chat, ...extra });
   const captura = () => {
     const vistas: Array<Record<string, unknown>> = [];
@@ -600,6 +629,109 @@ test('trava do horário: DESLIGADA o laço não recebe o gancho (o resultado é 
   const fora = captura();
   await rodarSofiaDoChatwoot(pedido({ unit: unidade({ spineEnabled: false }) }), { rodarTeste: fora.rodarTeste, travaHorario: 'ligado' });
   assert.equal('travaDaResposta' in fora.vistas[0], false, 'sem agenda conectada: sem gancho');
+}));
+
+test('valor da consulta depois da dor (chave `preco-depois-da-dor`): DESLIGADA o laço não recebe o gancho nem a ferramenta de sistema; ligada recebe os dois e a ação de sistema não vira ação da Sofia', () => semConduta(async () => {
+  const falas = [
+    { role: 'user' as const, content: 'Oi, bom dia' },
+    { role: 'assistant' as const, content: 'Bom dia! Como posso te ajudar?' },
+    { role: 'user' as const, content: 'Olá, tenho hérnia de disco na lombar, dói muito para andar' },
+    { role: 'assistant' as const, content: 'Sinto muito! Há quanto tempo você sente isso?' },
+    { role: 'user' as const, content: 'Quanto é a consulta?' },
+  ];
+  const pedido = (extra: { continuacao?: string } = {}) => ({ unit: unidade(), falas, conversa: CONVERSA, modo: 'ligado' as const, lida: lida(), caixa: 2, chat: chatFalso().chat, ...extra });
+  const captura = () => {
+    const vistas: Array<Record<string, any>> = [];
+    const nomes: string[][] = [];
+    const rodarTeste = (async (_u: Unit, _f: unknown, opts: Record<string, any>) => {
+      vistas.push(opts);
+      nomes.push((opts.ferramentas({ onCall: () => undefined, tz: 'America/Belem' }) as DynamicStructuredTool[]).map((t) => t.name));
+      return { ok: true as const, reply: 'Só me conta antes: há quanto tempo?', actions: [{ tool: 'conferir_valor_da_consulta', args: {}, result: 'x' }], timeline: [], meta: { base: 'vivo' as const, model: 'x', iterations: 1, totalLatencyMs: 1, tokens: null, costUsd: null } };
+    }) as never;
+    return { vistas, nomes, rodarTeste };
+  };
+  const desligada = captura();
+  await rodarSofiaDoChatwoot(pedido(), { rodarTeste: desligada.rodarTeste, precoDepoisDaDor: 'desligado' });
+  assert.equal('travaDaResposta' in desligada.vistas[0], false, 'desligada: sem gancho');
+  assert.equal(desligada.nomes[0].includes('conferir_valor_da_consulta'), false, 'desligada: sem a ferramenta de sistema');
+  const ligada = captura();
+  const r = await rodarSofiaDoChatwoot(pedido(), { rodarTeste: ligada.rodarTeste, precoDepoisDaDor: 'ligado' });
+  assert.equal(typeof ligada.vistas[0].travaDaResposta, 'function', 'ligada: o laço recebe o gancho');
+  assert.equal(ligada.nomes[0].includes('conferir_valor_da_consulta'), true, 'ligada: a ferramenta de sistema existe');
+  assert.equal(r!.acoes.some((a) => a.tool === 'conferir_valor_da_consulta'), false, 'a ferramenta de sistema não aparece como ação da Sofia');
+  // o gancho de verdade: a resposta sem valor depois da dor volta ao modelo com a chamada da ferramenta
+  const g = ligada.vistas[0].travaDaResposta as (p: { texto: string; historico: BaseMessage[]; voltasRestantes: number }) => { acao: string; chamada?: AIMessage };
+  const v = g({ texto: 'Só me conta antes: há quanto tempo?', historico: [new HumanMessage('Quanto é a consulta?'), new AIMessage('Só me conta antes: há quanto tempo?')], voltasRestantes: 6 });
+  assert.equal(v.acao, 'consultar');
+  assert.equal(v.chamada!.tool_calls![0].name, 'conferir_valor_da_consulta');
+  const seco = captura();
+  await rodarSofiaDoChatwoot(pedido(), { rodarTeste: seco.rodarTeste, precoDepoisDaDor: 'seco', simular: (() => undefined) as never });
+  assert.equal(typeof seco.vistas[0].travaDaResposta, 'function', 'só no papel: o gancho existe (só anota)');
+  const cont = captura();
+  await rodarSofiaDoChatwoot(pedido({ continuacao: 'lembre a consulta' }), { rodarTeste: cont.rodarTeste, precoDepoisDaDor: 'ligado' });
+  assert.equal('travaDaResposta' in cont.vistas[0], false, 'a continuação do portão não passa pela trava');
+  // cartão com consulta de pé / funil Tratamento: fora
+  const marcada = captura();
+  await rodarSofiaDoChatwoot({ ...pedido(), lida: lida({ attrs: { data_consulta: '2099-01-10', situacao_consulta: 'Agendado' } }) }, { rodarTeste: marcada.rodarTeste, precoDepoisDaDor: 'ligado' });
+  assert.equal('travaDaResposta' in marcada.vistas[0], false, 'consulta de pé no cartão: sem gancho');
+  const tratamento = captura();
+  await rodarSofiaDoChatwoot({ ...pedido(), lida: lida({ attrs: { funil: 'Tratamento' } }) }, { rodarTeste: tratamento.rodarTeste, precoDepoisDaDor: 'ligado' });
+  assert.equal('travaDaResposta' in tratamento.vistas[0], false, 'funil Tratamento: sem gancho');
+}));
+
+test('valor depois da dor, DEPOIS do guardrail (CRM): reescrita de tom que levou o valor → a frase volta; FALLBACK_PRECO («deixa eu confirmar o valor») → NÃO antepõe o valor', () => semConduta(async () => {
+  const falas = [
+    { role: 'user' as const, content: 'Oi, bom dia' },
+    { role: 'assistant' as const, content: 'Bom dia! Como posso te ajudar?' },
+    { role: 'user' as const, content: 'Olá, tenho hérnia de disco na lombar, dói muito para andar' },
+    { role: 'assistant' as const, content: 'Sinto muito! Há quanto tempo você sente isso?' },
+    { role: 'user' as const, content: 'Quanto é a consulta?' },
+  ];
+  const pedido = { unit: unidade(), falas, conversa: CONVERSA, modo: 'ligado' as const, lida: lida(), caixa: 2, chat: chatFalso().chat };
+  // o «laço» de mentira faz a trava AGIR (a resposta sem valor volta ao modelo) e termina com o texto `reply`
+  const rodarComResposta = async (reply: string) => {
+    const rodarTeste = (async (_u: Unit, _f: unknown, opts: Record<string, any>) => {
+      const v = opts.travaDaResposta({ texto: 'Só me conta antes: há quanto tempo?', historico: [new HumanMessage('Quanto é a consulta?'), new AIMessage('Só me conta antes: há quanto tempo?')], voltasRestantes: 6 });
+      assert.equal(v.acao, 'consultar', 'a trava agiu');
+      return { ok: true as const, reply, actions: [], timeline: [], meta: { base: 'vivo' as const, model: 'x', iterations: 1, totalLatencyMs: 1, tokens: null, costUsd: null } };
+    }) as never;
+    return (await rodarSofiaDoChatwoot(pedido, { rodarTeste, precoDepoisDaDor: 'ligado' }))!.resposta;
+  };
+  // tom (só→only): o guardrail reescreve sem tirar de segurança; o texto não tem o valor → a frase das fontes vem na frente
+  const comTom = await rodarComResposta('Entendi, only me conta há quanto tempo você sente isso?');
+  assert.match(comTom, /^A consulta com o nosso especialista é R\$ 350 no dia, ou R\$ 250/);
+  assert.match(comTom, /só me conta/);
+  // valor fora do catálogo: o guardrail troca TUDO por FALLBACK_PRECO; antepor o valor a ele se contradiria
+  const fora = await rodarComResposta('A consulta é R$ 350 no dia, ou R$ 250 antes no Pix. O tratamento custa R$ 999. Qual horário fica melhor?');
+  // Parauapebas está na regra do «não prometer retorno»: a frase de preço segurado é a da regra (a de antes é a das unidades de fora)
+  assert.equal(fora, fraseDaUnidade('doutor-hernia-parauapebas', 'fallback-preco').trim());
+}));
+
+test('trava do horário com a conduta LIGADA (produção): o gancho do laço é a composição — a trava do horário só por chave e unidade, a da promessa sempre; a continuação do «um cérebro» não leva nenhuma', async () => {
+  const pedido = (extra: { unit?: Unit; continuacao?: string } = {}) => ({ unit: unidade(), falas: [{ role: 'user' as const, content: 'quero marcar' }], conversa: CONVERSA, modo: 'ligado' as const, lida: lida(), caixa: 2, chat: chatFalso().chat, ...extra });
+  const captura = () => {
+    const vistas: Array<Record<string, unknown>> = [];
+    const rodarTeste = (async (_u: Unit, _f: unknown, opts: Record<string, unknown>) => {
+      vistas.push(opts);
+      return { ok: true as const, reply: 'Oi! Me conta o que você sente?', actions: [], timeline: [], meta: { base: 'vivo' as const, model: 'x', iterations: 1, totalLatencyMs: 1, tokens: null, costUsd: null } };
+    }) as never;
+    return { vistas, rodarTeste };
+  };
+  for (const travaHorario of [undefined, 'desligado', 'seco', 'ligado'] as const) {
+    const c = captura();
+    await rodarSofiaDoChatwoot(pedido(), { rodarTeste: c.rodarTeste, ...(travaHorario ? { travaHorario } : {}) });
+    assert.equal(typeof c.vistas[0].travaDaResposta, 'function', `${travaHorario ?? 'sem chave'}: a promessa da equipe está sempre no gancho`);
+    // sem horário a tratar nem equipe citada, a resposta passa como veio
+    const g = c.vistas[0].travaDaResposta as (p: { texto: string; historico: BaseMessage[]; voltasRestantes: number }) => { acao: string; texto?: string };
+    assert.deepEqual(g({ texto: 'Oi! Me conta o que você sente?', historico: [new HumanMessage('oi'), new AIMessage('Oi!')], voltasRestantes: 5 }), { acao: 'seguir', texto: 'Oi! Me conta o que você sente?' });
+  }
+  const cont = captura();
+  await rodarSofiaDoChatwoot(pedido({ continuacao: 'lembre a consulta' }), { rodarTeste: cont.rodarTeste, travaHorario: 'ligado' });
+  assert.equal('travaDaResposta' in cont.vistas[0], false, 'a continuação do portão não passa por trava nenhuma');
+  const fora = captura();
+  await rodarSofiaDoChatwoot(pedido({ unit: unidade({ spineEnabled: false }) }), { rodarTeste: fora.rodarTeste, travaHorario: 'ligado' });
+  const gf = fora.vistas[0].travaDaResposta as (p: { texto: string; historico: BaseMessage[]; voltasRestantes: number }) => { acao: string };
+  assert.equal(gf({ texto: 'Tenho quinta, 10/12, às 8h ou às 15h.', historico: [new HumanMessage('oi'), new AIMessage('x')], voltasRestantes: 5 }).acao, 'seguir', 'sem agenda conectada a trava do horário não age (a da promessa segue)');
 });
 
 test('IA barata na frente no CRM: DESLIGADA a opção nem chega ao laço; ligada em Parauapebas chega (e o passo vai ao rastro); a continuação do «um cérebro», o modo seco e outra unidade nunca recebem', async () => {
@@ -639,7 +771,8 @@ test('IA barata na frente no CRM: DESLIGADA a opção nem chega ao laço; ligada
   }
 });
 
-test('trava do horário: a fiação entrega as falas, a última saída da clínica e o relógio à trava (o gancho decide como a trava decide)', async () => {
+/** a bateria da fiação da trava do horário: roda com a conduta DESLIGADA (o laço de antes) e LIGADA (produção: a trava do horário composta com a da promessa da equipe) */
+async function bateriaDaFiacaoDaTravaDoHorario(condutaLigada: boolean) {
   const AGORA = new Date('2026-12-09T13:00:00Z'); // 10:00 em Belém
   const OFERTA = 'Tenho quinta-feira, 10/12, às 8h ou às 15h. Qual fica melhor?';
   const CONFIRMA = 'Pode ser quinta 10/12 às 8h? Me confirma seu nome completo.';
@@ -683,8 +816,13 @@ test('trava do horário: a fiação entrega as falas, a última saída da clíni
   // o paciente agradeceu/encerrou: as falas chegam à trava e ela nem entra
   gancho = undefined;
   await rodarSofiaDoChatwoot(pedido({ falas: [{ role: 'user' as const, content: 'quero marcar' }, { role: 'assistant' as const, content: 'Sua consulta está marcada para amanhã às 9h.' }, { role: 'user' as const, content: 'Obrigado!' }] }), { rodarTeste, travaHorario: 'ligado', agora: () => AGORA });
-  assert.equal(gancho, undefined);
-});
+  // com a conduta ligada o gancho existe sempre (a trava da promessa), mas sem a do horário ele só deixa passar a resposta que não cita a equipe
+  if (condutaLigada) assert.deepEqual(gancho!({ texto: CONFIRMA, historico: [new HumanMessage('Obrigado!'), new AIMessage(CONFIRMA)], voltasRestantes: 5 }), { acao: 'seguir', texto: CONFIRMA });
+  else assert.equal(gancho, undefined);
+}
+
+test('trava do horário: a fiação entrega as falas, a última saída da clínica e o relógio à trava (conduta DESLIGADA: o laço de antes)', () => semConduta(() => bateriaDaFiacaoDaTravaDoHorario(false)));
+test('trava do horário: a MESMA bateria com a conduta LIGADA (produção): a trava do horário composta com a da promessa decide como antes', () => bateriaDaFiacaoDaTravaDoHorario(true));
 
 test('baixa do sinal de conversa do Chatwoot: pago = etiqueta «pagou-antecipado» + nota; vencido = só a nota; nunca mexe em atributo', async () => {
   const feito: string[] = [];
@@ -711,7 +849,7 @@ test('com as ferramentas REAIS montadas (sem Kommo): o conjunto, o sinal só em 
   const com = montarReal(unidade());
   assert.deepEqual(
     com.map((t) => t.name).sort(),
-    ['agendar_consulta', 'aplicar_tag', 'buscar_paciente', 'cadastrar_paciente', 'cancelar_consulta', 'consultar_horarios', 'gerar_sinal_pix', 'mover_etapa', 'pausar_ia', 'registrar_qualificacao', 'remarcar_consulta'],
+    ['agendar_consulta', 'aplicar_tag', 'buscar_paciente', 'cadastrar_paciente', 'cancelar_consulta', 'consultar_horarios', 'gerar_sinal_pix', 'mover_etapa', 'pausar_ia', 'registrar_dados_do_paciente', 'registrar_nome_do_paciente', 'registrar_qualificacao', 'remarcar_consulta'],
   );
   assert.ok(!montarReal(unidade({ sinalPixCentavos: null })).some((t) => t.name === 'gerar_sinal_pix'));
   for (const t of com) assert.ok(!('leadId' in ((t.schema as unknown as { shape?: Record<string, unknown> }).shape ?? {})), `${t.name} mostra leadId ao modelo`);
@@ -816,7 +954,8 @@ test('a rodada entrega ao compositor do prompt a lista de ferramentas do canal (
     recebida = opts.ferramentasDoCanal;
     // as ferramentas que a rodada monta de verdade estão todas dentro da lista
     const tools = opts.ferramentas({ onCall: () => undefined, tz: 'America/Belem' }) as DynamicStructuredTool[];
-    for (const t of tools) assert.ok(FERRAMENTAS_DO_CHATWOOT.has(t.name), `${t.name} montada mas fora da lista do canal`);
+    // a ferramenta da conferência da equipe é do SISTEMA (a trava a chama; o prompt não a cita): fica fora da lista do canal de propósito
+    for (const t of tools) assert.ok(FERRAMENTAS_DO_CHATWOOT.has(t.name) || t.name === 'conferir_promessa_de_equipe', `${t.name} montada mas fora da lista do canal`);
     return { ok: true as const, reply: 'Oi!', actions: [], timeline: [], meta: { base: 'vivo' as const, model: 'x', iterations: 1, totalLatencyMs: 1, tokens: null, costUsd: null } };
   };
   await rodarSofiaDoChatwoot({ caixa: 2, unit: unidade(), falas: [{ role: 'user', content: 'Luiz' }], conversa: CONVERSA, modo: 'ligado', lida: lida({ attrs: {} }), chat: chatFalso().chat }, { rodarTeste: rodarTeste as never, ferramentas: ferramentasFalsas() });

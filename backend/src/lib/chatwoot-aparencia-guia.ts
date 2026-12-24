@@ -7,7 +7,7 @@
  * GRAVA DE VERDADE, só com o clique/escolha da pessoa, pelo caminho do modo (`gravarAtributos`: lê a conversa, junta, POST `custom_attributes`; o contato, só a «Origem», GET + PUT mesclando).
  * Cada gravação oferece «Desfazer» por 8 s (a mesma barra única do modo: nunca há duas). Nada grava sozinho.
  *
- * TRAVA: no menu «Etapa», escolher uma etapa que exige campos (Agendou, Confirmou, Pós-consulta, Fechou, Frio, Resgate, Esperando a equipe, Perdido; a lista está em chatwoot-etapa-exige.ts, a única fonte) com campo GRAVADO faltando não passa: o cartão abre pedindo o que falta e o botão
+ * TRAVA: no menu «Etapa», escolher uma etapa que exige campos (Agendou, Confirmou, Pós-consulta, Fechou, Frio, Resgate, Esperando atendimento, Perdido; a lista está em chatwoot-etapa-exige.ts, a única fonte) com campo GRAVADO faltando não passa: o cartão abre pedindo o que falta e o botão
  * «Mudar para …» só liga com tudo preenchido. Aí os campos e a etapa (e a situação da consulta que a etapa marca sozinha, só se o CRM tem essa opção) vão num POST SÓ: data solta não dispara a régua.
  * «Fechou» NÃO marca «Fechou tratamento» sozinha: isso viraria Purchase na Meta pela CAPI e compra falsa não tem desfazer (decisão da coordenação em 11/12; o João decide de manhã).
  * Sem as definições dos atributos lidas (falha de rede) a trava NÃO segura nada: o menu segue como sempre foi. Campo que o CRM da conta não tem não é exigido.
@@ -32,12 +32,16 @@ ${P} ${G} .pill:hover,${P} ${G} .pill[aria-expanded="true"]{background:#f5f6f6}
 ${P} ${G} .pill::before{content:"";width:16px;height:16px;background:${ico(LISTA, '#008069')} center/contain no-repeat}
 ${P} ${G} .pill b{position:absolute;top:-5px;right:-5px;min-width:17px;height:17px;padding:0 4px;box-sizing:border-box;border-radius:9px;background:#b45f06;color:#fff;font-size:10.5px;line-height:17px;font-weight:700;text-align:center;box-shadow:0 0 0 2px #fff;font-variant-numeric:tabular-nums}
 ${P} ${G} .pill b.ok{background:#008069}
+${P} ${G} .pill::after{content:"Guia";position:absolute;top:calc(100% + 2px);left:50%;transform:translateX(-50%);height:14px;padding:0 5px;border-radius:7px;background:rgba(255,255,255,.94);color:#3b4a54;font:600 10.5px/14px var(--dd-wa-fonte);white-space:nowrap;pointer-events:none;box-shadow:0 1px 2px rgba(17,27,33,.18)}
 ${P} ${G} .pill .dica{position:absolute;right:calc(100% + 8px);top:50%;transform:translateY(-50%);padding:6px 10px;border-radius:8px;background:#233138;color:#fff;font-size:12.5px;font-weight:500;line-height:16px;white-space:nowrap;pointer-events:none;opacity:0;transition:opacity .12s}
 ${P} ${G} .pill:hover .dica,${P} ${G} .pill:focus-visible .dica{opacity:1}
 ${P} ${G}.ab .pill .dica{display:none}
 ${P} ${G} .pill:focus-visible,${P} ${G} .min:focus-visible,${P} ${G} .ir:focus-visible,${P} ${G} .ir2:focus-visible,${P} ${G} .cancel:focus-visible{outline:2px solid #00a884;outline-offset:2px}
 ${P} ${G} .card{display:none;box-sizing:border-box;width:min(312px,calc(100vw - 32px));overflow:hidden auto;overscroll-behavior:contain;scrollbar-width:thin;border:1px solid #e9edef;border-radius:14px;background:#fff;box-shadow:0 1px 2px rgba(11,20,26,.06),0 8px 24px rgba(11,20,26,.10)}
-${P} ${G}.ab .card{display:block;animation:ddGuEntra .18s cubic-bezier(.2,.8,.2,1)}
+${P} ${G}.ab .card{display:block;margin-top:14px;animation:ddGuEntra .18s cubic-bezier(.2,.8,.2,1)}
+${P} ${G}[data-modo="doca"] .card{position:fixed;width:auto;margin:0}
+${P}[data-dd-gu="lado"] ul.conversation-panel{padding-right:var(--dd-gu-reserva,16px)!important}
+${P}[data-dd-gu="doca"] ul.conversation-panel{margin-bottom:var(--dd-gu-reserva,0px)!important}
 ${P} ${G} .cab{display:flex;align-items:center;gap:10px;padding:14px 8px 0 16px}
 ${P} ${G} .ic{flex:0 0 32px;height:32px;border-radius:10px;background:#e7f8f2 ${ico(LISTA, '#008069')} center/17px no-repeat}
 ${P} ${G} .tt{flex:1;min-width:0}
@@ -94,12 +98,20 @@ ${P} ${G} .ir2{flex:0 0 auto;height:32px;padding:0 12px;border:1px solid #00a884
 ${P} ${G} .ir2:hover{background:#e7f8f2}
 ${P} ${G} .fim{margin:8px 16px 14px;font-size:12px;color:#667781}
 @media (max-width:767px){
-${P} ${G} .pill{width:40px;height:40px}
-${P} ${G} .min{flex-basis:40px;height:40px;line-height:40px}
+${P} ${G} .pill{width:44px;height:44px}
+${P} ${G} .min{flex-basis:44px;height:44px;line-height:44px}
 ${P} ${G} .seg button,${P} ${G} .ir,${P} ${G} .cancel{height:44px}
 ${P} ${G} .in,${P} ${G} .lin.com-ch .ch button{height:44px;font-size:16px}
 ${P} ${G} .rs::before{line-height:44px}
-${P} ${G} .ch button,${P} ${G} .ir2{height:40px}
+${P} ${G} .ch button,${P} ${G} .ir2{height:44px}
+}
+/* CELULAR PEQUENO (≤ 480 px; o Poco C85 tem 360): fica DEPOIS das regras base de mesmo peso (.cab, .bar, .faz, .fds, .fim), senão elas vencem pela ordem e só o .cab mudava */
+@media (max-width:480px){
+${P} ${G} .cab{padding:10px 6px 0 12px}
+${P} ${G} .bar{padding:8px 12px 0}
+${P} ${G} .faz{margin:8px 12px 2px;font-size:12.5px;line-height:17px}
+${P} ${G} .fds{padding:2px 12px 2px}
+${P} ${G} .fim{margin:6px 12px 10px}
 }
 @media (prefers-reduced-motion: reduce){
 ${P} ${G}.ab .card{animation:none}
@@ -128,10 +140,16 @@ export const LOGICA_GUIA_JS = String.raw`
     Confirmado: { faz: 'Confirmou que vem. Confira a data e a hora.', extras: [], prox: ['Compareceu', 'quando o paciente chegar'] },
     Compareceu: { faz: 'Veio à avaliação. Agora é a decisão do tratamento.', extras: [], prox: ['Pós-consulta', 'se ainda está decidindo'] },
     'Pós-consulta': { faz: 'Avaliou e está decidindo. Anote o motivo e o dia de voltar a falar.', extras: [['motivo_espera', true]], prox: ['Fechou', 'quando fechar o tratamento'] },
-    Fechou: { faz: 'Fechou o tratamento. O programa vai na mensagem de boas-vindas.', extras: [], prox: null },
+    Fechou: { faz: 'Fechou o tratamento. O programa vai na mensagem de boas-vindas.', extras: [], prox: null, fim: 'Quando o tratamento começar, mude a etapa para «Entrada» no botão «Etapa».' },
     Resgate: { faz: 'Voltar a chamar: até 3 ligações, em dias diferentes, antes de Perdido.', extras: [['ligacoes', true], ['motivo_espera', true]], prox: ['Agendado', 'se o paciente marcar'] },
     Frio: { faz: 'Sem interesse agora. Anote o motivo e quando voltar a falar.', extras: [['retomar_em', true]], prox: ['Resgate', 'no dia de voltar a falar'] },
-    Perdido: { faz: 'Perdido. Anote o motivo e as ligações (3, salvo os motivos em que não há quem ligar).', extras: [], prox: null }
+    Perdido: { faz: 'Perdido. Anote o motivo e as ligações (3, salvo os motivos em que não há quem ligar).', extras: [], prox: null, fim: 'Se o paciente voltar, mude a etapa no botão «Etapa».' },
+    // o funil TRATAMENTO (etapa_tratamento): conversa que já fechou. Sem campos e SEM «Próximo»: o botão do guia grava a etapa COMERCIAL (o atributo etapa), e quem muda a etapa do tratamento é o menu «Etapa» (conversa 2843, 18/12/2026:
+    // o cabeçalho dizia «Em tratamento» e o guia «Novo lead» porque só lia o atributo etapa)
+    Entrada: { faz: 'Fechou o tratamento e vai começar. Combine a 1ª sessão.', extras: [], prox: null, fim: 'Quando começarem as sessões, mude para «Em tratamento» no botão «Etapa».' },
+    'Em tratamento': { faz: 'Fazendo as sessões.', extras: [], prox: null, fim: 'Ao terminar as sessões, mude para «Alta» no botão «Etapa».' },
+    Alta: { faz: 'Terminou o tratamento. A régua cuida do retorno.', extras: [], prox: null, fim: 'Não há mais etapa depois da Alta.' },
+    'Tratamento cancelado': { faz: 'Parou o tratamento e não volta.', extras: [], prox: null, fim: 'Não há mais etapa depois desta.' }
   };
   (function(){ for (var e in GUIA) if (Object.prototype.hasOwnProperty.call(GUIA, e)) { var rq = Object.prototype.hasOwnProperty.call(EXIGE, e) ? EXIGE[e] : [], c = [], i; for (i = 0; i < rq.length; i++) c.push([rq[i], false]); GUIA[e].campos = c.concat(GUIA[e].extras || []); } })();
   var REQ = EXIGE;
@@ -184,6 +202,22 @@ export const LOGICA_GUIA_JS = String.raw`
     var a = AUTOV[novo]; if (!a || !valido(a.k, a.v)) return '';
     return 'Ao mudar, ' + a.txt + ' sozinha.' + (a.aviso ? ' ' + a.aviso : '');
   }
+  // ONDE o cartão aberto fica, para nunca cobrir mensagem: LADO (área das mensagens com 820 px ou mais: o cartão vive numa coluna à direita e as mensagens ganham uma folga igual) ou
+  // DOCA (área mais estreita: ficha aberta, tablet, celular: o cartão encosta embaixo, logo acima da caixa de resposta, e a LISTA de mensagens ENCOLHE do tamanho dele: margem embaixo, nada fica por trás do cartão, esteja a lista no fim ou não)
+  var GU_LARGURA_LADO = 820, GU_VAO = 12, GU_CARTAO_MIN = 160;
+  function modoDoGuia(larguraDaArea){ return larguraDaArea >= GU_LARGURA_LADO ? 'lado' : 'doca'; }
+  // a folga (px) que a lista de mensagens reserva: no LADO, da borda esquerda do cartão até a borda direita da área; na DOCA, a altura do cartão
+  function reservaDoGuia(modo, areaDireita, cartaoEsquerda, cartaoAltura){
+    var v = modo === 'lado' ? areaDireita - cartaoEsquerda + GU_VAO : cartaoAltura + GU_VAO;
+    return v > 0 ? Math.round(v) : 0;
+  }
+  // a altura máxima do cartão (ele rola por dentro): no LADO vai do topo dele até um vão acima da caixa de resposta; na DOCA, no máximo 40% da área (a lista encolhe esse tanto) e sempre deixando 120 px de mensagens à vista
+  // CELULAR (área de até 480 px de largura, o Poco C85 tem 360): o cartão fecha em 32% da área, não 40% (em 360 px ele tomava um terço da tela e as mensagens ficavam espremidas); ele rola por dentro
+  function alturaMaxDoGuia(modo, areaTopo, areaAltura, baseTopo, cartaoTopo, areaLargura){
+    var fracao = areaLargura > 0 && areaLargura <= 480 ? 0.32 : 0.4;
+    var h = modo === 'lado' ? baseTopo - 8 - cartaoTopo : Math.min(Math.round(areaAltura * fracao), baseTopo - areaTopo - 120);
+    return Math.max(GU_CARTAO_MIN, Math.round(h));
+  }
   function textoFalta(rotuloDaEtapa, nomes){ return 'Para mudar para ' + rotuloDaEtapa + ' falta' + (nomes.length > 1 ? 'm' : '') + ': ' + nomes.join(', ') + '.'; }
   function pilula(falta){ return falta ? 'falta' + (falta > 1 ? 'm' : '') + ' ' + falta : 'pronto'; }
   function percentual(total, feitos){ return total ? Math.round(feitos / total * 100) : 100; }
@@ -194,11 +228,11 @@ export const LOGICA_GUIA_JS = String.raw`
     for (k in mud) if (Object.prototype.hasOwnProperty.call(mud, k)) { antes[k] = Object.prototype.hasOwnProperty.call(atual, k) ? atual[k] : undefined; novo[k] = mud[k]; }
     return { antes: antes, novo: novo };
   }
-  return { GUIA: GUIA, REQ: REQ, EXIGE: EXIGE, satisfeito: satisfeito, dispensado: dispensado, exigidos: exigidos, faltam: faltam, ramosFaltam: ramosFaltam, AUTOV: AUTOV, ONDE: ONDE, NOME: NOME, cheio: cheio, mostraV: mostraV, guiaDa: guiaDa, tipoDoCampo: tipoDoCampo, horaGravavel: horaGravavel, dataValida: dataValida, dataDe: dataDe, semValor: semValor, dadosGuia: dadosGuia, faltaPara: faltaPara, mudancaDaEtapa: mudancaDaEtapa, autoDaEtapa: autoDaEtapa, textoFalta: textoFalta, pilula: pilula, percentual: percentual, rotuloBarra: rotuloBarra, juntar: juntar };
+  return { modoDoGuia: modoDoGuia, reservaDoGuia: reservaDoGuia, alturaMaxDoGuia: alturaMaxDoGuia, GUIA: GUIA, REQ: REQ, EXIGE: EXIGE, satisfeito: satisfeito, dispensado: dispensado, exigidos: exigidos, faltam: faltam, ramosFaltam: ramosFaltam, AUTOV: AUTOV, ONDE: ONDE, NOME: NOME, cheio: cheio, mostraV: mostraV, guiaDa: guiaDa, tipoDoCampo: tipoDoCampo, horaGravavel: horaGravavel, dataValida: dataValida, dataDe: dataDe, semValor: semValor, dadosGuia: dadosGuia, faltaPara: faltaPara, mudancaDaEtapa: mudancaDaEtapa, autoDaEtapa: autoDaEtapa, textoFalta: textoFalta, pilula: pilula, percentual: percentual, rotuloBarra: rotuloBarra, juntar: juntar };
 `;
 
 /**
- * A cola com o DOM. Entra no MESMO bloco do modo, por isso usa `conversa()`, `chatComSobre()`, `etapaAtual()`, `nomeDaEtapa()`, `carregarDefs()`, `defsCw`, `cwApi()`, `gravarAtributos()`,
+ * A cola com o DOM. Entra no MESMO bloco do modo, por isso usa `conversa()`, `chatComSobre()`, `etapaAtual()`, `emTratamento()`, `etapaDoTrat()`, `nomeDaEtapa()`, `carregarDefs()`, `defsCw`, `cwApi()`, `gravarAtributos()`,
  * `mostrarDesfazer()`, `mostrarAviso()`, `salvando`, `fecharEtapa()`, `telaDeCelular()`. As ÚNICAS escritas: `gravarAtributos` (conversa) e o PUT do contato (só a Origem), sempre depois de um clique.
  */
 export const GLUE_GUIA_JS = String.raw`
@@ -207,8 +241,10 @@ export const GLUE_GUIA_JS = String.raw`
   function guKk(c, k){ return (c && c.id) + '|' + k; }
   function guEstadoDe(c){ var r = {}, p = c.id + '|', k; for (k in guEstado) if (Object.prototype.hasOwnProperty.call(guEstado, k) && k.indexOf(p) === 0) r[k] = guEstado[k]; return r; }
   function guNo(tag, cls, txt){ var e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; }
-  function guTirar(){ var l = document.querySelectorAll('#dd-gu'); for (var i = 0; i < l.length; i++) if (l[i].parentNode) l[i].parentNode.removeChild(l[i]); guEl = null; guAssin = ''; guSujo = false; guDe = 0; }
+  function guTirar(){ var l = document.querySelectorAll('#dd-gu'); for (var i = 0; i < l.length; i++) if (l[i].parentNode) l[i].parentNode.removeChild(l[i]); guEl = null; guAssin = ''; guSujo = false; guDe = 0; guSemReserva(); }
   function guRotulo(grava){ return nomeDaEtapa(grava); }
+  // a etapa que o guia mostra: a MESMA regra do cabeçalho, do menu «Etapa» e dos extras (funil Tratamento = a etapa do tratamento; senão a comercial, ou «Novo lead» quando ainda não tem)
+  function guEtapaDe(c){ return emTratamento(c) ? etapaDoTrat(c) : (etapaAtual(c) || 'Novo lead'); }
   // as definições dos atributos DO CONTATO (só para a Origem): uma leitura a cada 10 min, no máximo
   function guCarregarContato(){
     if (guDefsCPend || (guDefsC && Date.now() - guDefsCEm < 600000)) return;
@@ -332,7 +368,7 @@ export const GLUE_GUIA_JS = String.raw`
   }
   function guNoLugar(c){
     if (!guEl || !c) return;
-    var etapa = etapaAtual(c) || 'Novo lead', d = LGU.dadosGuia(etapa, guAlvo, function(k){ return guValor(c, k); }, guTem), i;
+    var etapa = guEtapaDe(c), d = LGU.dadosGuia(etapa, guAlvo, function(k){ return guValor(c, k); }, guTem), i;
     var ir = guEl.querySelector('.ir'); if (ir && guAlvo) ir.disabled = d.falta > 0 || salvando;
     var sp = guEl.querySelector('.bar span'); if (sp) sp.textContent = LGU.rotuloBarra(d.total, d.feitos);
     var fi = guEl.querySelector('.bar .tr i'); if (fi) fi.style.width = LGU.percentual(d.total, d.feitos) + '%';
@@ -436,17 +472,45 @@ export const GLUE_GUIA_JS = String.raw`
   function guAncora(){
     var b = document.querySelector('[data-dd-wa-reg-btn]'); if (!b || b.hidden) return null;
     var r = b.getBoundingClientRect();
-    if (r && r.width > 0) return { top: Math.round(r.bottom + 10), right: Math.max(0, Math.round((window.innerWidth || 0) - r.right)) };
+    if (r && r.width > 0) return { top: Math.round(r.bottom + 24), right: Math.max(0, Math.round((window.innerWidth || 0) - r.right)) }; // 24 = 10 de vão + 14 do nome «Registros» escrito embaixo do 🕘
     var st = document.documentElement.style, topo = parseFloat(st.getPropertyValue('--dd-wa-ferr-topo')), dir = parseFloat(st.getPropertyValue('--dd-wa-ferr-dir'));
     if (!(topo >= 0) || !(dir >= 0)) return null;
-    return { top: Math.round(topo + 40), right: Math.round(dir) };
+    return { top: Math.round(topo + 56), right: Math.round(dir) };
   }
   function guPosicionar(anc){
     if (!guEl) return;
     var t = anc.top + 'px', r = anc.right + 'px';
     if (guEl.style.top !== t) guEl.style.top = t;
     if (guEl.style.right !== r) guEl.style.right = r;
-    var cd = guEl.querySelector('.card'); if (cd) { var mh = Math.max(240, (window.innerHeight || 768) - anc.top - 24 - 42) + 'px'; if (cd.style.maxHeight !== mh) cd.style.maxHeight = mh; }
+    guEncaixar();
+  }
+  // o cartão ABERTO nunca cobre mensagem nem a caixa de resposta (21/12): LADO ou DOCA (LGU.modoDoGuia), a lista de mensagens reserva a folga (marca data-dd-gu e variável --dd-gu-reserva no <html>) e o cartão rola por dentro
+  function guSemReserva(){
+    var h = document.documentElement; if (h.hasAttribute('data-dd-gu')) h.removeAttribute('data-dd-gu'); if (h.style && h.style.removeProperty && h.style.getPropertyValue('--dd-gu-reserva')) h.style.removeProperty('--dd-gu-reserva');
+  }
+  function guEncaixar(){
+    var cd = guEl && guEl.querySelector('.card'), area = document.querySelector('.conversation-details-wrap > div.h-full.min-h-0'), aberto = !!guEl && /(^|\s)ab(\s|$)/.test(guEl.className);
+    if (!cd) { guSemReserva(); return; }
+    var ar = area && area.getBoundingClientRect();
+    if (!aberto || !ar || !(ar.width > 0)) { guSemReserva(); return; }
+    var resp = document.querySelector('.reply-box'), rr = resp && resp.getBoundingClientRect(), base = rr && rr.height > 0 && rr.top > ar.top ? rr.top : ar.bottom, modo = LGU.modoDoGuia(ar.width), est = cd.style;
+    if (guEl.getAttribute('data-modo') !== modo) guEl.setAttribute('data-modo', modo);
+    var larg = window.innerWidth || 0, alt = window.innerHeight || 0, mh;
+    if (modo === 'doca') {
+      var e = Math.round(ar.left + 8) + 'px', d = Math.round(larg - ar.right + 8) + 'px', b = Math.round(alt - base + 8) + 'px';
+      if (est.left !== e) est.left = e; if (est.right !== d) est.right = d; if (est.bottom !== b) est.bottom = b; if (est.top) est.top = '';
+      mh = LGU.alturaMaxDoGuia('doca', ar.top, ar.height, base, 0, ar.width);
+    } else {
+      if (est.left) est.left = ''; if (est.right) est.right = ''; if (est.bottom) est.bottom = '';
+      mh = LGU.alturaMaxDoGuia('lado', ar.top, ar.height, base, cd.getBoundingClientRect().top);
+    }
+    var mhs = mh + 'px'; if (est.maxHeight !== mhs) est.maxHeight = mhs;
+    var cr = cd.getBoundingClientRect(), v = LGU.reservaDoGuia(modo, ar.right, cr.left, cr.height) + 'px', h = document.documentElement;
+    if (h.getAttribute('data-dd-gu') === modo && h.style.getPropertyValue('--dd-gu-reserva') === v) return;
+    // a lista de mensagens está colada no fim? então continua colada no fim depois da folga (a última mensagem não fica atrás do cartão)
+    var ul = document.querySelector('ul.conversation-panel'), colada = !!ul && ul.scrollHeight - ul.scrollTop - ul.clientHeight < 48;
+    h.setAttribute('data-dd-gu', modo); h.style.setProperty('--dd-gu-reserva', v);
+    if (colada && ul) ul.scrollTop = ul.scrollHeight;
   }
   function guFechar(foco){
     if (guAlvo) { var c = conversa(); if (c) delete guSim[c.id]; guAlvo = null; guMsg = ''; }
@@ -458,7 +522,7 @@ export const GLUE_GUIA_JS = String.raw`
     var c = conversa(), anc = guAncora(), cel = telaDeCelular();
     if (guParou || !visualWap() || !c || !c.id || !anc || !defsCw || (cel && document.querySelector('section > div.max-w-sm.fixed'))) { guTirar(); return; }
     if (guChat !== c.id) { guChat = c.id; guAlvo = null; guMsg = ''; guAberto = false; guSim = {}; } // outro paciente: nada do anterior (rascunho) vem junto; selos e valores no ar são por conversa e não vazam
-    var etapa = etapaAtual(c) || 'Novo lead', d = LGU.dadosGuia(etapa, guAlvo, function(k){ return guValor(c, k); }, guTem);
+    var etapa = guEtapaDe(c), d = LGU.dadosGuia(etapa, guAlvo, function(k){ return guValor(c, k); }, guTem);
     var ass = [c.id, etapa, guAberto, guAlvo, guMsg, JSON.stringify(guSim[c.id] || {}), JSON.stringify(guEstadoDe(c)), JSON.stringify(chatComSobre(c).custom_attributes || {}), JSON.stringify(guAtributosContato(c)), !!guDefsC, salvando].join('|');
     var existentes = document.querySelectorAll('#dd-gu'), i;
     for (i = 1; i < existentes.length; i++) if (existentes[i].parentNode) existentes[i].parentNode.removeChild(existentes[i]); // sobra de reaplicação: nunca dois
@@ -500,7 +564,7 @@ export const GLUE_GUIA_JS = String.raw`
       ir2.addEventListener('click', function(){ guVolta = true; guAlvo = d.G.prox[0]; guMsg = ''; guAssin = ''; guDesenhar(true); });
       pr.appendChild(guNo('small', '', d.G.prox[1].charAt(0).toUpperCase() + d.G.prox[1].slice(1))); pr.appendChild(ir2); card.appendChild(pr);
       }
-    } else card.appendChild(guNo('div', 'fim', 'Última etapa: não há próximo passo.'));
+    } else card.appendChild(guNo('div', 'fim', d.G.fim || 'Não há próximo passo nesta etapa.'));
     gu.appendChild(card);
     // o foco saiu do cartão (e não foi para outro lugar dentro dele): se ficou algo por refazer, refaz agora
     gu.addEventListener('focusout', function(e){

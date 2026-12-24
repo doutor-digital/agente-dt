@@ -59,6 +59,7 @@ export function criarLeituraDoBanco(): Leitura {
          WHERE c.status = 'error'
            AND coalesce(c.endpoint, '') NOT LIKE 'joaoof.%'
            AND c.provider NOT LIKE 'simulador:%'
+           AND c.provider NOT LIKE '%:lote'
            AND c.created_at >= t.agora - (${janelaMin}::int * interval '1 minute')
            AND c.created_at <= t.agora
            AND c.model !~* '^(models/)?(gemini|gemma)'
@@ -84,6 +85,7 @@ export function criarLeituraDoBanco(): Leitura {
           CROSS JOIN t
          WHERE coalesce(c.endpoint, '') NOT LIKE 'joaoof.%'
          AND c.provider NOT LIKE 'simulador:%'
+         AND c.provider NOT LIKE '%:lote'
            AND c.created_at >= t.agora - (${janelaMin}::int * interval '1 minute')
            AND c.created_at <= t.agora
            AND c.model !~* '^(models/)?(gemini|gemma)'
@@ -103,6 +105,7 @@ export function criarLeituraDoBanco(): Leitura {
          WHERE c.status = 'success'
            AND coalesce(c.endpoint, '') NOT LIKE 'joaoof.%'
            AND c.provider NOT LIKE 'simulador:%'
+           AND c.provider NOT LIKE '%:lote'
            AND c.created_at >= t.agora - interval '24 hours'
            AND c.created_at <= t.agora
            AND c.model !~* '^(models/)?(gemini|gemma)'
@@ -121,6 +124,7 @@ export function criarLeituraDoBanco(): Leitura {
                  WHERE c.status = 'success'
                    AND coalesce(c.endpoint, '') NOT LIKE 'joaoof.%'
                    AND c.provider NOT LIKE 'simulador:%'
+                   AND c.provider NOT LIKE '%:lote'
                    AND c.created_at >= t.agora - (g.d * interval '7 days') - (${janelaMin}::int * interval '1 minute')
                    AND c.created_at < t.agora - (g.d * interval '7 days')) AS n
           FROM t, generate_series(1, ${semanas}::int) AS g(d)`;

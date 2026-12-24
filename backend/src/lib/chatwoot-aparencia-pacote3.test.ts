@@ -12,7 +12,7 @@ process.env.OPENAI_API_KEY ??= 'sk-teste-1234567890';
 process.env.DATABASE_URL ??= 'postgresql://u:p@localhost:5432/x';
 process.env.SESSION_JWT_SECRET ??= 'abcdefghijklmnopqrstuvwxyz0123456789ABCD';
 
-const { CSS_GUIA, LOGICA_GUIA_JS, logicaGuiaJs } = await import('./chatwoot-aparencia-guia.js');
+const { CSS_GUIA, LOGICA_GUIA_JS, GLUE_GUIA_JS, logicaGuiaJs } = await import('./chatwoot-aparencia-guia.js');
 const { CSS_ORGANIZAR, LOGICA_ORGANIZAR_JS, logicaOrganizarJs } = await import('./chatwoot-aparencia-organizar.js');
 const { CSS_LINHA } = await import('./chatwoot-aparencia-linha.js');
 const { CSS_PACOTE2, logicaPacote2Js } = await import('./chatwoot-aparencia-pacote2.js');
@@ -120,7 +120,7 @@ test('ORGANIZAR lógica: o relatório não leva Treinamento, respeita a faixa, n
   assert.deepEqual(cs.map((c) => c.id), [1, 5], 'sem Treinamento, só a faixa, uma conversa por pessoa');
   const txt = L.relatorioTexto(cs, { nome: 'Conversas', aba: 'Todos 5', faixa: f, per: '7d', rotulo: 'Última semana' });
   assert.match(txt, /^\*Conversas · última semana \(05\/12 a 11\/12\)\*\n2 conversas/);
-  assert.match(txt, /\*Por etapa\*\n• Esperando a equipe: 1\n• Agendou: 1/);
+  assert.match(txt, /\*Por etapa\*\n• Esperando atendimento: 1\n• Agendou: 1/);
   assert.match(txt, /• Ana Teste · Agendou · consulta 15\/12 09:30/);
   assert.equal(L.relatorioTexto([], { nome: 'Conversas', aba: '', faixa: null, per: 'qualquer', rotulo: '' }), '*Conversas*\n0 conversas');
 });
@@ -163,10 +163,20 @@ test('PACOTE 3 CSS: todo seletor escopado em html[data-dd-wap][data-dd-wa], sem 
   assert.equal((CSS_PACOTE2.match(/#app \[data-fe-barra\]\{flex-wrap:nowrap/g) ?? []).length, 1, 'a fileira em uma linha entra UMA vez no CSS do pacote');
 });
 
-test('PACOTE 3 CSS: celular (360 px) — cartão do guia cabe na tela, botão redondo de 40 px, alvos de 44 px, rodapé da lista com altura de toque', () => {
+test('GUIA CSS (22/12): as chaves fecham e o bloco do celular pequeno (≤ 480 px) vem DEPOIS das regras base de mesmo peso — senão só a .cab mudava e o resto perdia pela ordem', () => {
+  const sem = CSS_GUIA.replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.equal((sem.match(/\{/g) ?? []).length, (sem.match(/\}/g) ?? []).length, 'chaves abertas e fechadas em igual número');
+  let fundo = 0; for (const ch of sem) { if (ch === '{') fundo++; if (ch === '}') fundo--; assert.ok(fundo >= 0, 'nenhuma `}` solta'); }
+  const ini = CSS_GUIA.indexOf('@media (max-width:480px){'); assert.ok(ini > 0, 'o bloco existe');
+  for (const base of ['.cab{display:flex', '.bar{display:flex', '.faz{margin:12px 16px 4px', '.fds{display:flex', '.fim{margin:8px 16px 14px']) { const b = CSS_GUIA.indexOf(base); assert.ok(b > 0 && b < ini, `regra base «${base}» vem antes do bloco do celular`); }
+  const bloco = CSS_GUIA.slice(ini, CSS_GUIA.indexOf('\n}\n', ini));
+  for (const mudou of ['.cab{padding:10px 6px 0 12px}', '.bar{padding:8px 12px 0}', '.faz{margin:8px 12px 2px;font-size:12.5px;line-height:17px}', '.fds{padding:2px 12px 2px}', '.fim{margin:6px 12px 10px}']) assert.ok(bloco.includes(mudou), mudou);
+});
+
+test('PACOTE 3 CSS: celular (360 px) — cartão do guia cabe na tela, botão redondo de 44 px, alvos de 44 px, rodapé da lista com altura de toque', () => {
   assert.match(CSS_GUIA, /width:min\(312px,calc\(100vw - 32px\)\)/, 'o cartão nunca passa da largura da tela');
   const mob = CSS_GUIA.slice(CSS_GUIA.indexOf('@media (max-width:767px)'));
-  assert.match(mob, /\.pill\{width:40px;height:40px\}/); assert.match(mob, /\.seg button,[^{]*\.ir,[^{]*\.cancel\{height:44px\}/); assert.match(mob, /font-size:16px/, '16 px no campo: o iPhone não dá zoom');
+  assert.match(mob, /\.pill\{width:44px;height:44px\}/); assert.match(mob, /\.min\{flex-basis:44px;height:44px/); assert.match(mob, /\.ch button,[^{]*\.ir2\{height:44px\}/); assert.match(mob, /\.seg button,[^{]*\.ir,[^{]*\.cancel\{height:44px\}/); assert.match(mob, /font-size:16px/, '16 px no campo: o iPhone não dá zoom');
   assert.match(CSS_ORGANIZAR, /\.dd-org-pe\{[^}]*height:46px/); assert.match(CSS_ORGANIZAR, /\.dd-org-pe button\{[^}]*height:32px/);
 });
 
@@ -294,7 +304,7 @@ test('GUIA: botão redondo com o número (ou ✓), o texto só na dica e no aria
   const gu = c.doc.querySelector('#dd-gu')!; assert.ok(gu, 'o guia entrou');
   const p = pilula(c.doc); assert.equal(p.tag, 'button'); assert.equal(p.textContent.replace(/\s+/g, ' ').trim().startsWith('Agendado · faltam 4'), true, 'o texto («Agendado · faltam 4») vive na dica da pílula');
   assert.equal(p.getAttribute('aria-label'), 'Guia da etapa: Agendado · faltam 4'); assert.equal(p.querySelector('.dica')!.textContent, 'Agendado · faltam 4'); assert.equal(p.querySelector('b')!.textContent, '4'); assert.equal(p.getAttribute('aria-expanded'), 'false');
-  assert.equal(gu.style.top, '122px', 'embaixo do 🕘 (112 + 10)'); assert.equal(gu.style.right, '34px', 'alinhado à direita do 🕘 (1366 - 1332)');
+  assert.equal(gu.style.top, '136px', 'embaixo do 🕘 (112 + 24: vão de 10 e o nome «Registros» escrito embaixo dele)'); assert.equal(gu.style.right, '34px', 'alinhado à direita do 🕘 (1366 - 1332)');
   for (let i = 0; i < 5; i++) await c.passar();
   assert.equal(contar(c.doc, '#dd-gu'), 1, 'reaplicar não duplica');
   const extra = c.doc.createElement('div'); extra.id = 'dd-gu'; c.doc.body.appendChild(extra); await c.passar(); assert.equal(contar(c.doc, '#dd-gu'), 1, 'sobra de reaplicação é removida');
@@ -311,7 +321,7 @@ test('GUIA: etapa sem pendência mostra ✓ verde (sem número); pílula some se
   const d = cena({ chat: chatBase() }); const gd = paraOGuia(d, { ancora: false }); await d.passar(); assert.equal(contar(d.doc, '#dd-gu'), 0, 'sem o 🕘 na tela: nada flutuando solto');
   gd.reg.rectP = rect(0, 0, 0, 0); d.doc.body.appendChild(gd.reg); await d.passar(); assert.equal(contar(d.doc, '#dd-gu'), 0, '🕘 escondido e sem as variáveis do modo: sem âncora, sem guia');
   d.doc.documentElement.style.setProperty('--dd-wa-ferr-topo', '120px'); d.doc.documentElement.style.setProperty('--dd-wa-ferr-dir', '16px'); await d.passar();
-  assert.equal(d.doc.querySelector('#dd-gu')!.style.top, '160px', 'no celular o 🕘 está escondido: usa o lugar medido pelo modo (+40)'); assert.equal(d.doc.querySelector('#dd-gu')!.style.right, '16px');
+  assert.equal(d.doc.querySelector('#dd-gu')!.style.top, '176px', 'no celular o 🕘 está escondido: usa o lugar medido pelo modo (+56, o 2º círculo)'); assert.equal(d.doc.querySelector('#dd-gu')!.style.right, '16px');
   const e = cena({ chat: chatBase(), largura: 360 }); const g = paraOGuia(e); g.reg.rectP = rect(0, 0, 0, 0); e.doc.documentElement.style.setProperty('--dd-wa-ferr-topo', '100px'); e.doc.documentElement.style.setProperty('--dd-wa-ferr-dir', '12px'); await e.passar();
   assert.equal(contar(e.doc, '#dd-gu'), 1, '360 px: o botão existe'); const sec = no(e.doc, 'section', '', {}, [no(e.doc, 'div', 'max-w-sm fixed')]); e.doc.body.appendChild(sec); await e.passar(); assert.equal(contar(e.doc, '#dd-gu'), 0, 'painel do contato aberto no celular: o guia sai da frente');
 });
@@ -479,7 +489,7 @@ test('ORGANIZAR copiar: lê a lista pela consulta de filtro (só leitura), junta
   const cp = botao(c.doc, 'dd-org-cp'); cp.click(); cp.click(); await esperar(12);
   const posts = c.T.chamadas.filter((x) => x.m === 'POST'); assert.deepEqual(posts.map((x) => x.c), ['conversations/filter?page=1', 'conversations/filter?page=2'], 'duas páginas, uma vez cada (o 2º clique esperou)');
   assert.ok((posts[0]!.b as { payload: Array<{ values: unknown }> }).payload.every((x) => Array.isArray(x.values)), 'values em lista também no relatório'); assert.deepEqual(c.T.chamadas.filter((x) => x.m !== 'POST'), [], 'nada além da consulta');
-  assert.equal(c.T.copiado.length, 1); assert.match(c.T.copiado[0]!, /^\*Conversas\*\n2 conversas/, 'Treinamento fora; Ana Teste só uma vez'); assert.match(c.T.copiado[0]!, /• Esperando a equipe: 1/); assert.match(c.T.copiado[0]!, /• Ana Teste · Agendou · consulta 15\/12 09:30/);
+  assert.equal(c.T.copiado.length, 1); assert.match(c.T.copiado[0]!, /^\*Conversas\*\n2 conversas/, 'Treinamento fora; Ana Teste só uma vez'); assert.match(c.T.copiado[0]!, /• Esperando atendimento: 1/); assert.match(c.T.copiado[0]!, /• Ana Teste · Agendou · consulta 15\/12 09:30/);
   const toast = c.doc.querySelector('#dd-org-toast')!; assert.equal(toast.textContent, 'Copiado: 2 conversas. É só colar no grupo.'); assert.equal(toast.getAttribute('role'), 'status'); assert.equal(cp.getAttribute('aria-busy'), null);
   await c.timers(); assert.equal(contar(c.doc, '#dd-org-toast'), 0, 'o aviso some sozinho');
   assert.equal(c.T.despachos.length, 0, 'copiar não mexe na lista da tela');
@@ -1261,15 +1271,93 @@ test('TRAVA + TRATAMENTO: Tratamento → Perdido passa pelo cartão e grava a sa
   assert.doesNotMatch(e.doc.querySelector('#dd-gu')!.textContent, /volta para o Comercial/, 'Cancelar solta o aviso');
 });
 
-test('TRATAMENTO no botão «Próximo: …» do guia: conversa do Tratamento mostra o aviso e o «Mudar» grava a saída junto; conversa comum não tem aviso nem saída', async () => {
+test('TRATAMENTO no guia: conversa do Tratamento mostra a etapa DO TRATAMENTO (a mesma do cabeçalho), sem «Próximo» (que gravaria etapa comercial); conversa comum segue com o «Próximo» e sem aviso nem saída', async () => {
   const attrs = { ...EM_TRATAMENTO, data_consulta: '2026-12-15', hora_consulta: '10:00' };
   const c = cena({ chat: chatBase({ etapa: 'Agendado', attrs }) }); paraOGuia(c); await c.passar(); pilula(c.doc).click(); await c.passar();
-  c.doc.querySelector('#dd-gu .ir2')!.click(); await c.passar();
-  assert.match(c.doc.querySelector('#dd-gu')!.textContent, /volta para o Comercial/, 'o aviso vale também por este caminho');
-  c.doc.querySelector('#dd-gu .ir')!.click(); await esperar();
-  assert.equal(c.T.gravou.length, 1); assert.equal(c.T.gravou[0]!.mud.etapa, 'Confirmado'); assert.equal(c.T.gravou[0]!.mud.funil, 'Comercial'); assert.ok('etapa_tratamento' in c.T.gravou[0]!.mud);
+  assert.match(c.doc.querySelector('#dd-gu .et')!.textContent, /^Em tratamento$/, 'o guia diz a etapa do tratamento, não a comercial que ficou gravada');
+  assert.equal(c.doc.querySelector('#dd-gu .ir2'), null, 'sem «Próximo: …» (ele gravaria a etapa comercial)'); assert.equal(c.T.gravou.length, 0);
   const d = cena({ chat: chatBase({ etapa: 'Agendado', attrs: { data_consulta: '2026-12-15', hora_consulta: '10:00' } }) }); paraOGuia(d); await d.passar(); pilula(d.doc).click(); await d.passar();
   d.doc.querySelector('#dd-gu .ir2')!.click(); await d.passar();
   assert.doesNotMatch(d.doc.querySelector('#dd-gu')!.textContent, /volta para o Comercial/); d.doc.querySelector('#dd-gu .ir')!.click(); await esperar();
   assert.equal('funil' in d.T.gravou[0]!.mud, false);
+});
+
+test('GUIA × TRATAMENTO (conversa 2843, 18/12/2026): sem etapa comercial e com funil Tratamento o guia diz a etapa do tratamento («Em tratamento», nada para preencher, sem «Próximo»), não «Novo lead / Sofia qualifica»', async () => {
+  const c = cena({ chat: chatBase({ etapa: '', attrs: { funil: 'Tratamento', etapa_tratamento: 'Em tratamento', situacao_consulta: 'Agendado', categoria_consulta: 'Sessão' } }) }); paraOGuia(c); await c.passar();
+  assert.match(c.doc.querySelector('#dd-gu .pill .dica')!.textContent, /^Em tratamento · pronto$/);
+  pilula(c.doc).click(); await c.passar();
+  const gu = c.doc.querySelector('#dd-gu')!; assert.match(gu.querySelector('.et')!.textContent, /^Em tratamento$/);
+  assert.doesNotMatch(gu.textContent, /Novo lead|Sofia qualifica/); assert.match(gu.querySelector('.bar span')!.textContent, /Nada para preencher/);
+  assert.equal(gu.querySelector('.ir2'), null, 'sem «Próximo»'); assert.equal(c.T.gravou.length, 0, 'abrir o guia não grava nada');
+  // etapa_tratamento vazia com funil Tratamento = «Entrada», como o cabeçalho
+  const d = cena({ chat: chatBase({ etapa: '', attrs: { funil: 'Tratamento' } }) }); paraOGuia(d); await d.passar(); pilula(d.doc).click(); await d.passar();
+  assert.match(d.doc.querySelector('#dd-gu .et')!.textContent, /^Entrada$/);
+  // conversa comum (funil Comercial) e conversa sem etapa seguem como antes
+  const e = cena({ chat: chatBase({ etapa: '', attrs: {} }) }); paraOGuia(e); await e.passar(); pilula(e.doc).click(); await e.passar();
+  assert.match(e.doc.querySelector('#dd-gu .et')!.textContent, /^Novo lead$/);
+});
+
+test('GUIA lógica: as 4 etapas do TRATAMENTO têm guia próprio (não caem no «Novo lead»), sem campo e sem «Próximo» (o botão do guia grava a etapa comercial)', () => {
+  const g = pura<{ guiaDa(e: string): { faz: string; campos: unknown[]; prox: unknown } }>(LOGICA_GUIA_JS);
+  const novo = g.guiaDa('Novo lead').faz;
+  for (const e of ['Entrada', 'Em tratamento', 'Alta', 'Tratamento cancelado']) { const x = g.guiaDa(e); assert.notEqual(x.faz, novo, e); assert.deepEqual(x.campos, [], e); assert.equal(x.prox, null, e); }
+  assert.equal(g.guiaDa('etapa que não existe').faz, novo, 'o que o guia não conhece continua caindo em «Novo lead»');
+});
+
+// ── O GUIA ABERTO NUNCA COBRE MENSAGEM NEM A CAIXA DE RESPOSTA (21/12/2026) ──
+test('GUIA encaixe lógica: área larga = cartão ao LADO; área estreita (ficha aberta, tablet, celular) = cartão na DOCA, em cima da caixa de resposta; a folga (lado) ou o encolhimento da lista (doca) e a altura máxima saem da medida', () => {
+  const L = pura<{ modoDoGuia(l: number): string; reservaDoGuia(m: string, areaDir: number, cartaoEsq: number, cartaoAlt: number): number; alturaMaxDoGuia(m: string, areaTopo: number, areaAlt: number, baseTopo: number, cartaoTopo: number, areaLarg?: number): number; GUIA: Record<string, { fim?: string; prox: unknown }> }>(LOGICA_GUIA_JS);
+  assert.equal(L.modoDoGuia(943), 'lado'); assert.equal(L.modoDoGuia(820), 'lado'); assert.equal(L.modoDoGuia(819), 'doca'); assert.equal(L.modoDoGuia(583), 'doca', 'com a ficha aberta (583 px) o cartão não aperta as mensagens: vai para a doca'); assert.equal(L.modoDoGuia(390), 'doca');
+  // lado: a folga vai da borda esquerda do cartão até a direita da área, mais 12 px de vão (as mensagens nunca passam por baixo dele)
+  assert.equal(L.reservaDoGuia('lado', 1440, 1121, 600), 331); assert.equal(L.reservaDoGuia('doca', 1440, 1121, 418), 430, 'doca: a folga é a altura do cartão + 12 px'); assert.equal(L.reservaDoGuia('lado', 1000, 1100, 0), 0, 'nunca negativa');
+  // lado: o cartão termina 8 px acima da caixa de resposta e rola por dentro; doca: no máximo metade da área e sempre sobram 120 px de mensagens
+  assert.equal(L.alturaMaxDoGuia('lado', 64, 836, 809, 296), 505); assert.equal(L.alturaMaxDoGuia('doca', 64, 836, 809, 0), 334); assert.equal(L.alturaMaxDoGuia('doca', 117, 727, 745, 0), 291); assert.equal(L.alturaMaxDoGuia('doca', 64, 836, 300, 0), 160, 'nunca menor que 160 px');
+  // celular (área de até 480 px; o Poco C85 tem 360): 32% da área, não 40% (10 de 10, 21/12: em 360 px o cartão tomava um terço da tela); tablet e ficha aberta (área larga) seguem em 40%
+  assert.equal(L.alturaMaxDoGuia('doca', 64, 836, 809, 0, 360), 268, '32% de 836'); assert.equal(L.alturaMaxDoGuia('doca', 64, 836, 809, 0, 480), 268); assert.equal(L.alturaMaxDoGuia('doca', 64, 836, 809, 0, 583), 334, 'área de 583 px: 40% como antes'); assert.equal(L.alturaMaxDoGuia('lado', 64, 836, 809, 296, 360), 505, 'o lado não muda com a largura');
+  // a última linha do cartão diz o que fazer em cada etapa SEM próximo passo (antes: «Última etapa: não há próximo passo», que contradizia o «Alta» do menu)
+  for (const e of ['Fechou', 'Perdido', 'Entrada', 'Em tratamento', 'Alta', 'Tratamento cancelado']) { assert.equal(L.GUIA[e]!.prox, null, e); assert.ok(L.GUIA[e]!.fim && !/Última etapa/i.test(L.GUIA[e]!.fim!), 'frase própria em ' + e); }
+  assert.match(L.GUIA['Em tratamento']!.fim!, /Alta/, 'Em tratamento aponta para «Alta», que existe no menu');
+  assert.ok(GLUE_GUIA_JS.includes("d.G.fim || 'Não há próximo passo nesta etapa.'"));
+  assert.ok(!GLUE_GUIA_JS.includes('Última etapa: não há próximo passo'));
+});
+
+function paraOEncaixe(c: ReturnType<typeof cena>, area: { l: number; t: number; w: number; h: number }, resp: { t: number; h: number } | null) {
+  const { doc } = c;
+  const a = no(doc, 'div', 'h-full min-h-0'); a.rectP = rect(area.l, area.t, area.w, area.h);
+  const wrap = no(doc, 'div', 'conversation-details-wrap', {}, [a]); doc.body.appendChild(wrap);
+  if (resp) { const r = no(doc, 'div', 'reply-box'); r.rectP = rect(area.l, resp.t, area.w, resp.h); doc.body.appendChild(r); }
+  return { a, wrap };
+}
+
+test('GUIA encaixe DOM: aberto numa área larga fica AO LADO e as mensagens reservam a folga; a ficha aberta (área estreita) manda para a DOCA acima da caixa de resposta; fechar devolve tudo', async () => {
+  const c = cena({ chat: chatBase({ etapa: 'Agendado' }), largura: 1440, altura: 900 }); paraOGuia(c); c.doc.documentElement.rectP = rect(0, 0, 1440, 900);
+  const { a } = paraOEncaixe(c, { l: 497, t: 64, w: 943, h: 836 }, { t: 809, h: 91 });
+  await c.passar(); assert.equal(c.doc.documentElement.hasAttribute('data-dd-gu'), false, 'fechado: nenhuma folga reservada');
+  pilula(c.doc).click(); await c.passar();
+  const card = () => c.doc.querySelector('#dd-gu .card')!; card().rectP = rect(1121, 296, 312, 500); await c.passar();
+  assert.equal(c.doc.documentElement.getAttribute('data-dd-gu'), 'lado'); assert.equal(c.doc.querySelector('#dd-gu')!.getAttribute('data-modo'), 'lado');
+  assert.equal(c.doc.documentElement.style.getPropertyValue('--dd-gu-reserva'), '331px', 'área vai até 1440; o cartão começa em 1121: as mensagens ganham 319 + 12');
+  assert.equal(card().style.maxHeight, '505px', 'o cartão termina 8 px acima da caixa de resposta (809) e rola por dentro');
+  // ficha do paciente aberta: a área fica com 583 px
+  a.rectP = rect(497, 64, 583, 836); const reply = c.doc.querySelector('.reply-box')!; reply.rectP = rect(497, 809, 583, 91); card().rectP = rect(505, 480, 567, 320); await c.passar();
+  assert.equal(c.doc.documentElement.getAttribute('data-dd-gu'), 'doca'); assert.equal(c.doc.querySelector('#dd-gu')!.getAttribute('data-modo'), 'doca');
+  assert.equal(card().style.left, '505px'); assert.equal(card().style.right, '368px', 'encostado nas duas bordas da área (janela 1440 − direita da área 1080 + 8)'); assert.equal(card().style.bottom, '99px', 'logo acima da caixa de resposta (900 − 809 + 8)');
+  assert.equal(card().style.maxHeight, '334px'); assert.equal(c.doc.documentElement.style.getPropertyValue('--dd-gu-reserva'), '332px', 'a folga de baixo é a altura do cartão (320) + 12');
+  // de volta à área larga o cartão solta as bordas da doca
+  a.rectP = rect(497, 64, 943, 836); reply.rectP = rect(497, 809, 943, 91); card().rectP = rect(1121, 296, 312, 500); await c.passar();
+  assert.equal(c.doc.documentElement.getAttribute('data-dd-gu'), 'lado'); assert.equal(card().style.left, ''); assert.equal(card().style.bottom, '');
+  pilula(c.doc).click(); await c.passar();
+  assert.equal(c.doc.documentElement.hasAttribute('data-dd-gu'), false, 'recolhido: as mensagens voltam ao tamanho inteiro'); assert.equal(c.doc.documentElement.style.getPropertyValue('--dd-gu-reserva'), '');
+});
+
+test('GUIA encaixe DOM: sem a área das mensagens, ou sem conversa, nada é reservado; a caixa de resposta escondida (Ampliar) usa o fim da área; o CSS da folga só vale com a marca', async () => {
+  const c = cena({ chat: chatBase({ etapa: 'Agendado' }), largura: 1440, altura: 900 }); paraOGuia(c); await c.passar(); pilula(c.doc).click(); await c.passar();
+  assert.equal(c.doc.documentElement.hasAttribute('data-dd-gu'), false, 'sem área medida: não inventa folga');
+  const e = cena({ chat: chatBase({ etapa: 'Agendado' }), largura: 1440, altura: 900 }); paraOGuia(e); paraOEncaixe(e, { l: 497, t: 64, w: 943, h: 836 }, null); await e.passar(); pilula(e.doc).click(); await e.passar();
+  e.doc.querySelector('#dd-gu .card')!.rectP = rect(1121, 296, 312, 500); await e.passar();
+  assert.equal(e.doc.querySelector('#dd-gu .card')!.style.maxHeight, '596px', 'sem caixa de resposta: até 8 px acima do fim da área (900)');
+  assert.match(CSS_GUIA, /\[data-dd-gu="lado"\] ul\.conversation-panel\{padding-right:var\(--dd-gu-reserva,16px\)!important\}/);
+  assert.match(CSS_GUIA, /\[data-dd-gu="doca"\] ul\.conversation-panel\{margin-bottom:var\(--dd-gu-reserva,0px\)!important\}/, 'na doca a LISTA encolhe (margem embaixo): nada fica por trás do cartão, nem com a lista longe do fim');
+  assert.match(CSS_GUIA, /\[data-modo="doca"\] \.card\{position:fixed;width:auto;margin:0\}/);
+  assert.match(CSS_GUIA, /\.pill::after\{content:"Guia"/, 'o nome «Guia» fica escrito embaixo do círculo (também no celular)');
 });

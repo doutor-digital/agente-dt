@@ -1283,3 +1283,44 @@ test('CONVERSA ACABOU — a despedida foi há mais de 15 min: o «tá bem» é c
   assert.equal(await rodarSofia(M, a.p, novaMemoriaDaIa()), 'enviada');
 });
 
+
+// ── a conduta (chatwoot-sofia-conduta.ts): comprovante de pagamento vai para a equipe (conversa 3086, 16/12/2026) ──
+
+test('COMPROVANTE (3086): a rodada trouxe a passagem obrigatória → o servidor a passa (o mesmo passarParaEquipe do alerta), conta uma vez, tira o «Sofia atendendo» e o recado SAI', async () => {
+  const motivo = 'o paciente mandou comprovante de pagamento — a equipe (financeiro) confere no extrato; a Sofia nunca confirma pagamento';
+  // depois de passada a conversa fica com a marca «esperando humano»: é dela, não da equipe assumindo — o recado sai
+  const a = portas({ estado: 'ligado', lidaDepois: { etiquetas: ['esperando-humano'] }, sofia: { resposta: 'Recebi o comprovante, a equipe confere 🙏', passagemObrigatoria: { codigo: 'valor-pagamento', motivo } } });
+  const eventos: Array<{ tipo: string; detalhe?: string | null }> = [];
+  a.p.registrarEvento = async (e) => void eventos.push({ tipo: e.tipo, detalhe: e.detalhe });
+  assert.equal(await rodarSofia(M, a.p, novaMemoriaDaIa()), 'enviada');
+  assert.deepEqual(a.equipe, [{ conversa: 12, motivo }]);
+  assert.deepEqual(a.publicas.map((x) => x.texto), ['Recebi o comprovante, a equipe confere 🙏']);
+  assert.deepEqual(eventos.filter((e) => e.tipo === 'equipe'), [{ tipo: 'equipe', detalhe: 'valor-pagamento' }]);
+  assert.deepEqual(a.encerradas, [12]);
+});
+
+test('COMPROVANTE (3086): a passagem falhou → nota para a equipe pegar a conversa, e o recado ao paciente sai mesmo assim; o modelo que já passou não é passado duas vezes; no seco nada é passado', async () => {
+  const falha = portas({ estado: 'ligado', sofia: { resposta: 'Recebi, a equipe confere 🙏', passagemObrigatoria: { codigo: 'valor-pagamento', motivo: 'comprovante' } } });
+  falha.p.passarParaEquipe = async () => {
+    throw new Error('chatwoot fora');
+  };
+  assert.equal(await rodarSofia(M, falha.p, novaMemoriaDaIa()), 'enviada');
+  assert.ok(falha.notas.some((n) => /comprovante de pagamento e eu não consegui passar/.test(n.texto)));
+  assert.equal(falha.publicas.length, 1);
+  assert.deepEqual(falha.encerradas, [], 'sem passagem, a conversa segue com a Sofia atendendo');
+  // o modelo chamou pausar_ia nesta rodada: o resultado já vem com passouParaEquipe e sem a passagem obrigatória
+  const jaPassou = portas({ estado: 'ligado', lidaDepois: { etiquetas: ['esperando-humano'] }, sofia: { passouParaEquipe: true, motivoDaPassagem: 'valor-pagamento', resposta: 'Já chamei a equipe 🙏' } });
+  assert.equal(await rodarSofia(M, jaPassou.p, novaMemoriaDaIa()), 'enviada');
+  assert.deepEqual(jaPassou.equipe, [], 'quem passou foi a ferramenta do modelo (a passagem dela já está feita)');
+  // seco: a rodada não traz a passagem (só anota a ação) e o servidor só deixa a nota do seco
+  const seco = portas({ estado: 'seco', sofia: { resposta: 'Recebi 🙏', acoes: [{ tool: 'pausar_ia', args: { motivo: 'comprovante', automatico: true } }], passouParaEquipe: true } });
+  assert.equal(await rodarSofia(M, seco.p, novaMemoriaDaIa()), 'nota');
+  assert.deepEqual(seco.equipe, []);
+});
+
+test('COMPROVANTE + preço segurado na mesma rodada: a conversa é passada UMA vez só (uma nota de passagem, não duas)', async () => {
+  const a = portas({ estado: 'ligado', sofia: { resposta: 'A consulta é R$ 100.', precoSegurado: { valores: [100], texto: 'A consulta é R$ 100.' }, passagemObrigatoria: { codigo: 'valor-pagamento', motivo: 'comprovante de pagamento' } } });
+  await rodarSofia(M, a.p, novaMemoriaDaIa());
+  assert.equal(a.equipe.length, 1, 'uma passagem');
+  assert.equal(a.equipe[0]!.motivo, 'comprovante de pagamento');
+});

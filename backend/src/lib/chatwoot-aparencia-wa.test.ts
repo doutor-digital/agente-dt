@@ -33,7 +33,7 @@ function vmLogica() {
   // eslint-disable-next-line @typescript-eslint/no-implied-eval
   return new Function('return ' + logicaAparenciaJs())() as {
     rabos(i: Array<{ dir: string; dia?: boolean }>): boolean[];
-    canal(t: unknown): string; agrupar(c: unknown): { zap: number[]; ig: number[]; fb: number[] }; pastaSemTreinamento(p: unknown, c: unknown, zap?: number[]): { custom_filter: { name: string; filter_type: string; query: { payload: Array<Record<string, unknown>> } } } | null; pasta(ids: number[]): { custom_filter: { name: string; filter_type: string; query: { payload: Array<Record<string, unknown>> } } };
+    canal(t: unknown): string; agrupar(c: unknown): { zap: number[]; ig: number[]; fb: number[] }; pastaSoAbertas(p: unknown, c: unknown, zap?: number[]): { custom_filter: { name: string; filter_type: string; query: { payload: Array<Record<string, unknown>> } } } | null; pastaSemTreinamento(p: unknown, c: unknown, zap?: number[]): { custom_filter: { name: string; filter_type: string; query: { payload: Array<Record<string, unknown>> } } } | null; pasta(ids: number[]): { custom_filter: { name: string; filter_type: string; query: { payload: Array<Record<string, unknown>> } } };
     fonePt(t: unknown): string; ehIos(ua: unknown, plat: unknown, toques: unknown): boolean;
     visto(m: unknown): string; reacoes(ms: unknown): { alvos: Record<string, string>; soltas: Record<string, number> }; rotuloN(n: number): string;
     fechado(l: unknown): boolean; naoLidas(l: unknown, g: unknown): { zap: number; ig: number; fb: number }; ehIA(r: unknown): boolean; ultimaMsg(c: unknown): unknown; nomeCurto(n: unknown): string; quemMandou(m: unknown, tipo?: unknown): { lado: string; nome: string; st?: string } | null; rotuloN(n: number): string; resumoNota(t: unknown): string; ativo(c: string, caminho: string, pastaId: number | null, ids: number[]): boolean; claroCss(p: Array<[string, unknown]>): string;
@@ -284,7 +284,41 @@ test('APARÊNCIA lógica (canais): Instagram e Facebook pelo tipo da caixa, o re
   assert.deepEqual(L.agrupar('x'), { zap: [], ig: [], fb: [] });
   const p = L.pasta([4, 7]).custom_filter;
   assert.equal(p.name, 'WhatsApp'); assert.equal(p.filter_type, 'conversation');
-  assert.deepEqual(p.query.payload, [{ attribute_key: 'inbox_id', attribute_model: 'standard', filter_operator: 'equal_to', values: [4, 7], query_operator: null, custom_attribute_type: '' }]);
+  // só conversa ABERTA: sem o status a pasta devolvia aberta + resolvida e o chip «Tudo» (limpar filtros → volta à pasta) mostrava as arquivadas
+  assert.deepEqual(p.query.payload, [
+    { attribute_key: 'inbox_id', attribute_model: 'standard', filter_operator: 'equal_to', values: [4, 7], query_operator: 'and', custom_attribute_type: '' },
+    { attribute_key: 'status', attribute_model: 'standard', filter_operator: 'equal_to', values: ['open'], query_operator: null, custom_attribute_type: '' },
+  ]);
+});
+
+test('APARÊNCIA lógica (pasta sem status): a «WhatsApp» antiga ganha «status = aberta»; faz junto o conserto da Treinamento; só mexe no formato que nós criamos; não altera o objeto do Chatwoot', () => {
+  const cx = [{ id: 1, name: 'Clínica', channel_type: 'Channel::Whatsapp' }, { id: 5, name: '🎬 Treinamento', channel_type: 'Channel::Api' }];
+  const cond = (values: number[], extra: Record<string, unknown> = {}) => ({ attribute_key: 'inbox_id', attribute_model: 'standard', filter_operator: 'equal_to', values, query_operator: null, custom_attribute_type: '', ...extra });
+  const aberta = { attribute_key: 'status', attribute_model: 'standard', filter_operator: 'equal_to', values: ['open'], query_operator: null, custom_attribute_type: '' };
+  const antiga = (values: number[]) => ({ id: 9, name: '📱 WhatsApp', query: { payload: [cond(values)] } });
+  const r = L.pastaSoAbertas(antiga([1]), cx, [1])!;
+  assert.equal(r.custom_filter.name, '📱 WhatsApp'); assert.equal(r.custom_filter.filter_type, 'conversation');
+  assert.deepEqual(r.custom_filter.query.payload, [cond([1], { query_operator: 'and' }), aberta]);
+  // a mesma forma que a pasta NOVA nasce: o conserto converge para o que `pasta()` cria
+  assert.deepEqual(r.custom_filter.query.payload, L.pasta([1]).custom_filter.query.payload);
+  // pasta com a Treinamento E sem status: um corpo só, com os dois consertos
+  assert.deepEqual(L.pastaSoAbertas(antiga([1, 5]), cx, [1])!.custom_filter.query.payload, [cond([1], { query_operator: 'and' }), aberta]);
+  // pasta só de Treinamento e sem caixa de clínica: fica COMO ESTÁ (1 condição); se ganhasse o status agora, o conserto da Treinamento (que só olha pasta de 1 condição) nunca mais a alcançaria
+  assert.equal(L.pastaSoAbertas(antiga([5]), cx, []), null, 'só Treinamento e nada de clínica: não mexe');
+  assert.equal(L.pastaSoAbertas(antiga([5]), cx), null);
+  assert.deepEqual(L.pastaSoAbertas(antiga([5]), cx, [1, 7])!.custom_filter.query.payload, [cond([1, 7], { query_operator: 'and' }), aberta], 'ganhou caixa de clínica: troca a Treinamento pelas caixas dela e já entra o status');
+  // sem a lista de caixas, ainda põe o status (não depende da Treinamento)
+  assert.deepEqual(L.pastaSoAbertas(antiga([1]), [], [1])!.custom_filter.query.payload, [cond([1], { query_operator: 'and' }), aberta]);
+  // já tem status (a nossa nova, ou escolha da pessoa): não toca
+  assert.equal(L.pastaSoAbertas(L.pasta([1]).custom_filter, cx, [1]), null);
+  assert.equal(L.pastaSoAbertas({ id: 9, name: 'x', query: { payload: [cond([1], { query_operator: 'and' }), { ...aberta, values: ['resolved'] }] } }, cx, [1]), null);
+  // formato que não é o nosso: não toca
+  assert.equal(L.pastaSoAbertas({ id: 9, name: 'x', query: { payload: [cond([1], { filter_operator: 'not_equal_to' })] } }, cx, [1]), null);
+  assert.equal(L.pastaSoAbertas({ id: 9, name: 'x', query: { payload: [cond([1], { attribute_key: 'labels' })] } }, cx, [1]), null);
+  assert.equal(L.pastaSoAbertas({ id: 9, name: 'x', query: { payload: [cond([1], { query_operator: 'and' })] } }, cx, [1]), null);
+  assert.equal(L.pastaSoAbertas({ id: 9 }, cx), null); assert.equal(L.pastaSoAbertas(null, cx), null);
+  const orig = antiga([1, 5]); L.pastaSoAbertas(orig, cx, [1]);
+  assert.deepEqual(orig.query.payload, [cond([1, 5])], 'não altera o objeto do Chatwoot (o estado dele)');
 });
 
 test('APARÊNCIA lógica (pasta antiga): a «WhatsApp» criada antes de a Treinamento sair do filtro perde SÓ o id da Treinamento; só mexe em pasta do formato que nós criamos', () => {
@@ -327,16 +361,16 @@ test('APARÊNCIA lógica (trilho): fechado = menos de 100 px; o canal ativo é o
   assert.equal(L.ativo('zap', '/app/accounts/1/dashboard', 5, [1]), false);
 });
 
-test('APARÊNCIA lógica (menu claro e ícones): as variáveis do tema claro viram UMA regra no escopo do visual; os 4 ícones e nomes estão completos', () => {
+test('APARÊNCIA lógica (menu claro e ícones): as variáveis do tema claro viram UMA regra no escopo do visual; os 7 ícones e nomes estão completos (com «Grupos», «Resgate» e «Contatos» da barra do celular)', () => {
   const r = L.claroCss([['--slate-1', ' 252 252 253 '], ['--vazia', ''], ['--nula', null], ['--slate-12', '32 32 32']]);
   assert.equal(r, 'html[data-dd-wap][data-dd-wa] aside.bg-n-background.z-40.dark{--slate-1:252 252 253;--slate-12:32 32 32}');
   assert.equal(L.claroCss([]), '', 'sem variáveis: nenhuma regra');
   assert.equal(L.claroCss([['--x', '']]), '');
   assert.ok(r.startsWith(P + ' '), 'escopo do visual: «Atual» não é tocado');
-  assert.deepEqual(Object.keys(L.ICONES).sort(), ['fb', 'ia', 'ig', 'zap']);
+  assert.deepEqual(Object.keys(L.ICONES).sort(), ['ct', 'fb', 'gr', 'ia', 'ig', 'rs', 'zap']);
   for (const [c, ds] of Object.entries(L.ICONES)) { assert.ok(ds.length > 0, c); for (const d of ds) assert.ok(['path', 'rect', 'circle'].includes(d[0]) && Object.keys(d[1]).length > 0, c); }
-  assert.deepEqual(L.NOMES, { zap: 'WhatsApp', ig: 'Instagram', fb: 'Facebook', ia: 'Sofia' });
-  assert.deepEqual(Object.keys(L.DICAS).sort(), ['fb', 'ia', 'ig', 'zap']);
+  assert.deepEqual(L.NOMES, { zap: 'WhatsApp', gr: 'Grupos', ig: 'Instagram', fb: 'Facebook', rs: 'Resgate', ct: 'Contatos', ia: 'Sofia' });
+  assert.deepEqual(Object.keys(L.DICAS).sort(), ['ct', 'fb', 'gr', 'ia', 'ig', 'rs', 'zap']);
   assert.ok(!LOGICA_APARENCIA_JS.includes('`') && !LOGICA_APARENCIA_JS.includes('${'), 'sem crase nem interpolação: o texto vai dentro de outro String.raw');
 });
 
@@ -464,7 +498,31 @@ test('APARÊNCIA CSS (bolha): a bolha é flex em linha — o texto ocupa o que s
   assert.ok(regras.some((l) => seletores(l) === `${P} .left-bubble img,${P} .right-bubble img` && corpo(l) === 'max-width:min(330px,60vw)!important'));
 });
 
-test('APARÊNCIA CSS (celular, até 767 px): topo numa linha, abas/etapa/registros/flutuantes escondidos (a aba só aparece fora de «Mensagens»), rodapé de app, «Mensagem Privada» vira «Nota», lista como o app, barra de baixo', () => {
+test('APARÊNCIA CSS (celular, 10 de 10): lista com foto redonda e respiro até o nome, nome colado na mensagem, sem «Capitalizar» o nome; barra de baixo com 5 a 7 atalhos que cabem em 360 px e têm ≥ 44 px de toque', () => {
+  const blocos = CSS_APARENCIA_WA.split('@media (max-width:767px){').slice(1).map((b) => b.slice(0, b.indexOf('\n}\n')));
+  const m = blocos.find((b) => b.includes('lista do celular (21/12, 10 de 10)'));
+  assert.ok(m, 'o bloco da lista do celular existe, dentro de max-width:767px');
+  assert.ok(m!.includes(`${P} .conversations-list .relative.flex.items-start > div.py-3{padding-left:14px!important}`), 'respiro entre a foto e o nome');
+  assert.ok(m!.includes(`${P} .conversations-list .relative.flex.items-start > div.py-3 > h4{flex:none!important}`), 'o h4 deixa de crescer (abria 17 px de vão)');
+  assert.ok(m!.includes('[class*="group/avatar"] > span{border-radius:50%!important}'), 'foto redonda');
+  assert.ok(CSS_APARENCIA_WA.includes('> div.py-3 > h4{order:1;text-transform:none!important;'), '«(teste)» fica como foi escrito (o Chatwoot capitaliza no celular)');
+  assert.ok(CSS_APARENCIA_WA.includes(`${P} [data-wap-nav] a{min-width:0;min-height:56px}`), 'cada atalho tem 56 px de altura de toque');
+  assert.ok(CSS_APARENCIA_WA.includes(`${P} [data-wap-nav]:has(a:nth-child(6)) b{font-size:11px}`) && CSS_APARENCIA_WA.includes('overflow:hidden;text-overflow:ellipsis;white-space:nowrap'), '6 ou 7 atalhos: o rótulo encolhe e nunca estoura');
+  // a barra tem os atalhos da recepção: Resgate e Contatos, antes da Sofia, só se o item existe no menu da pessoa
+  const js = modoWhatsappJs({ CHATWOOT_MODO_WHATSAPP_CONTAS: '1' } as NodeJS.ProcessEnv, 'https://agente.exemplo');
+  assert.ok(js.includes("extrasNav.push('rs')") && js.includes("extrasNav.push('ct')") && js.includes('a[href="#resgate"]'), 'rs e ct entram só com o item no menu');
+  assert.ok(js.indexOf("ordemNav.indexOf('ia')") > 0 && js.includes('marcarNav(ordemNav, g);'), 'entram antes da Sofia e só na barra de baixo (o trilho do computador segue com os canais)');
+  assert.ok(js.includes("if (c === 'rs')") && js.includes("if (c === 'ct')"), 'os dois sabem para onde ir');
+  assert.ok(!/contacts\?page=1'\)/.test(js), 'o endereço dos contatos vem do item do menu, não de uma rota escrita à mão');
+  // «Resgate» só para quem pode abrir (22/12): pergunta ao servidor UMA vez por conta, guarda a resposta, esconde no 403 (barra de baixo e ☰/trilho) e só mostra o atalho com resposta positiva
+  assert.ok(js.includes("fetch(AGENTE + '/api/public/funil/resgate/acesso?conta=' + conta"), 'uma pergunta barata ao servidor, só GET');
+  assert.ok(js.includes('if (r.ok) rsAcesso = true; else if (r.status === 429 || r.status >= 500) rsTentaEm = Date.now() + 60000; else rsAcesso = false;'), '200 libera; 401/403/404/409 escondem de vez (não mudam sozinhos); só rede, 429 e 5xx tentam de novo em 60 s');
+  assert.ok(js.includes("if (rsAcesso !== null || rsVoo || !s || conta === null") && js.includes('if (conta !== rsConta) { rsConta = conta; rsAcesso = null;'), 'a resposta é guardada (não pergunta a cada passada) e é por conta');
+  assert.ok(js.includes("rsAcesso === true && as.querySelector('a[href=\"#resgate\"]')) extrasNav.push('rs')"), 'sem resposta positiva o atalho da barra de baixo não aparece');
+  assert.ok(js.includes('[data-dd-rs-sem]{display:none!important}') && js.includes("li.setAttribute('data-dd-rs-sem', '')") && js.includes("rss[rz].removeAttribute('data-dd-rs-sem')"), 'o item do ☰/trilho some no 403 e volta ao sair do modo');
+});
+
+test('APARÊNCIA CSS (celular, até 767 px): topo numa linha, abas/etapa/registros/flutuantes escondidos (a aba só aparece fora de «Mensagens»), rodapé de app, a aba é «Nota interna» (JS), lista como o app, barra de baixo', () => {
   const ini = CSS_APARENCIA_WA.indexOf('/* topo do app: ← foto nome/status … ✓ ⋮ */'); assert.ok(ini > 0);
   const media = CSS_APARENCIA_WA.slice(CSS_APARENCIA_WA.lastIndexOf('@media (max-width:767px){', ini), CSS_APARENCIA_WA.indexOf('\n}\n', ini) + 3);
   assert.ok(media.startsWith('@media (max-width:767px){'));
@@ -482,9 +540,9 @@ test('APARÊNCIA CSS (celular, até 767 px): topo numa linha, abas/etapa/registr
   assert.ok(r(`${P} .conversations-list-wrap h1`)!.includes('color:#1daa61!important;font-size:24px!important'));
   assert.ok(r(`${P} .conversation div:has(> div > div.label)`)!.includes('display:none!important'), 'etiquetas em cima do nome escondidas');
   assert.ok(r(`${P} .conversations-list`)!.includes('padding-bottom:84px!important'));
-  // o rodapé: Responder | Nota
-  assert.ok(r(`${P} .reply-box > div:first-child > button > div:nth-child(2)`)!.includes('font-size:0!important'));
-  assert.ok(r(`${P} .reply-box > div:first-child > button > div:nth-child(2)::after`)!.includes('content:"Nota";font-size:12.5px'), '«Mensagem Privada» vira «Nota» (senão o chip do número encosta no seletor em 360 px)');
+  // o rodapé: Responder | Nota interna (o nome vem do JS dos restos; o CSS não esconde mais o texto do botão nem desenha um «Nota» por cima)
+  assert.equal(r(`${P} .reply-box > div:first-child > button > div:nth-child(2)`), undefined, 'sem a regra que zerava a fonte da aba');
+  assert.equal(r(`${P} .reply-box > div:first-child > button > div:nth-child(2)::after`), undefined, 'sem o «Nota» desenhado por CSS (o nome é um só nos dois tamanhos de tela)');
   // «Enviar por» não é mais um chip: a escolha simples ○/● mora no aperfeiçoar (a regra antiga do chip e do ⇄ saiu daqui)
   assert.ok(!CSS_APARENCIA_WA.includes('[data-dd-via] button') && !CSS_APARENCIA_WA.includes('⇄'), 'o chip antigo do «Enviar por» não existe mais no visual base');
   // o composer em grade: 😊 | campo | 📎 | modelo | FAB verde de 48 px; placeholders do celular

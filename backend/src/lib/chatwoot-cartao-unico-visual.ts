@@ -81,6 +81,63 @@ export const LOGICA_CARTAO_UNICO_VISUAL_JS = String.raw`
     for (k in porPessoa) if (Object.prototype.hasOwnProperty.call(porPessoa, k)) for (p = 0; p < (pares || []).length; p++) { g = grupoDaPessoa(porPessoa[k], pares[p]); if (g.length) saida.push(g); }
     return saida;
   }
+  // A PESSOA NA LISTA, NO FILTRO E NA BUSCA (21/12): UMA linha, também quando uma das conversas está ARQUIVADA (o cartão aberto continua só com as abertas, acima). Vale as conversas que a tela já tem
+  // (numa lista filtrada ou na busca, só as que casam): a que fica é a ABERTA (a que a equipe atende) e, entre iguais, a mais recente; se só uma casa, a pessoa aparece por ela (nunca some).
+  function melhorDaCaixa(a, b){
+    var ab = a.status !== 'resolved', bb = b.status !== 'resolved';
+    if (ab !== bb) return ab ? a : b;
+    return atividade(b) > atividade(a) || (atividade(b) === atividade(a) && Number(b.id) > Number(a.id)) ? b : a;
+  }
+  function grupoDaPessoaNaLista(convs, par){
+    var porCaixa = {}, i, c, k, lista = [];
+    if (!par) return [];
+    for (i = 0; i < (convs || []).length; i++) {
+      c = convs[i]; if (!c || ehGrupo(c) || par.indexOf(Number(c.inbox_id)) < 0) continue;
+      k = String(c.inbox_id); porCaixa[k] = porCaixa[k] ? melhorDaCaixa(porCaixa[k], c) : c;
+    }
+    for (k in porCaixa) if (Object.prototype.hasOwnProperty.call(porCaixa, k)) lista.push(porCaixa[k]);
+    lista.sort(function(a, b){ var x = a.status !== 'resolved', y = b.status !== 'resolved'; return x !== y ? (x ? -1 : 1) : atividade(b) - atividade(a) || Number(b.id) - Number(a.id); });
+    return lista.length >= 2 ? lista : [];
+  }
+  function gruposDaListaVista(convs, pares){
+    var porPessoa = {}, i, c, id, saida = [], k, p, g;
+    for (i = 0; i < (convs || []).length; i++) {
+      c = convs[i]; id = c && c.meta && c.meta.sender && c.meta.sender.id; if (!id) continue;
+      (porPessoa[id] = porPessoa[id] || []).push(c);
+    }
+    for (k in porPessoa) if (Object.prototype.hasOwnProperty.call(porPessoa, k)) for (p = 0; p < (pares || []).length; p++) { g = grupoDaPessoaNaLista(porPessoa[k], pares[p]); if (g.length) saida.push(g); }
+    return saida;
+  }
+  // a BUSCA (/search): itens = [{ id, contato, caixa, quando, status }] (um por conversa achada). Por pessoa com 2 ou mais caixas do MESMO par: fica UMA (as outras somem) e o rótulo mostra as caixas.
+  // A regra é a da lista: a ABERTA (a que a equipe atende) primeiro; entre iguais, a de maior «quando». SEM o status de uma das conversas do par (a busca nem sempre o traz) NÃO se esconde nada: a pessoa aparece como está.
+  // Quem tem uma conversa só (ou nas caixas de pares diferentes) e resultado sem contato (nem se sabe se é a mesma pessoa) ficam como estão: nada some sem outra linha da mesma pessoa à vista.
+  function statusConhecido(x){ return typeof x.status === 'string' && x.status !== ''; }
+  function melhorDaBusca(a, b){
+    var ab = a.status !== 'resolved', bb = b.status !== 'resolved';
+    if (ab !== bb) return ab ? a : b;
+    return Number(b.quando) > Number(a.quando) || (Number(b.quando) === Number(a.quando) && Number(b.id) > Number(a.id)) ? b : a;
+  }
+  function gruposDaBusca(itens, pares){
+    var porPessoa = {}, i, it, saida = [], k, p, par, doPar, porCaixa, c, lista, fica, esconde, caixas;
+    for (i = 0; i < (itens || []).length; i++) { it = itens[i]; if (!it || !it.contato) continue; (porPessoa[it.contato] = porPessoa[it.contato] || []).push(it); }
+    for (k in porPessoa) if (Object.prototype.hasOwnProperty.call(porPessoa, k)) for (p = 0; p < (pares || []).length; p++) {
+      par = pares[p]; doPar = porPessoa[k].filter(function(x){ return par.indexOf(Number(x.caixa)) >= 0; }); porCaixa = {};
+      for (i = 0; i < doPar.length; i++) { c = doPar[i]; porCaixa[c.caixa] = porCaixa[c.caixa] ? melhorDaBusca(porCaixa[c.caixa], c) : c; }
+      lista = []; for (var cx in porCaixa) if (Object.prototype.hasOwnProperty.call(porCaixa, cx)) lista.push(porCaixa[cx]);
+      if (lista.length < 2) continue;
+      if (!doPar.every(statusConhecido)) continue; // sem saber quem está aberta e quem está arquivada, não se escolhe (podia esconder a aberta e mostrar a arquivada)
+      lista.sort(function(a, b){ return melhorDaBusca(a, b) === a ? -1 : 1; });
+      fica = lista[0].id; esconde = doPar.filter(function(x){ return x.id !== fica; }).map(function(x){ return x.id; }); caixas = lista.map(function(x){ return x.caixa; });
+      saida.push({ fica: fica, esconde: esconde, caixas: caixas });
+    }
+    return saida;
+  }
+  // o rótulo das caixas de um grupo da busca («API oficial 0153 · API não oficial 5883»); caixa desconhecida fica de fora
+  function rotuloDasCaixas(ids, caixas){
+    var l = [], i, cx; for (i = 0; i < (ids || []).length; i++) { cx = caixas && caixas[ids[i]]; if (cx) l.push(cx); }
+    l.sort(function(a, b){ return (a.tipo === 'of' ? 0 : 1) - (b.tipo === 'of' ? 0 : 1); });
+    return l.map(function(x){ return x.texto; }).join(' · ');
+  }
   // a lista: fica a linha da conversa MAIS RECENTE (grupo[0]); as outras somem; a que fica soma as não lidas de TODAS (quem escreveu no outro número nunca some da vista).
   // GUARDA (a do #784): só esconde se a linha que FICA está desenhada agora (linhasPresentes = { [id da conversa]: true } das linhas que a tela mostra): numa lista filtrada
   // («Minhas», uma caixa, uma pasta) ou virtual, a que ficaria pode não estar lá, e esconder a outra faria a pessoa sumir. Sem a que fica na tela: null (as duas ficam como estão).
@@ -106,7 +163,27 @@ export const LOGICA_CARTAO_UNICO_VISUAL_JS = String.raw`
     return { acao: 'entrar', entrouNovo: est.pessoa !== sel.pessoa && est.trocaPara !== sel.id };
   }
   // a linha que fica ganhou «active» de nós quando a conversa aberta é a da outra linha; ao desfazer, só se tira o que é nosso e a linha NÃO virou a seleção de verdade (o «active» é do Vue)
-  function tirarAtiva(idDaLinha, selId){ return Number(idDaLinha) !== Number(selId); }
+  // Sem seleção (selId nulo/zero/vazio: desmontou, trocou de aparência ou de conta) TODA marca nossa sai: Number(null) e Number(0) são iguais, então o nulo é tratado antes.
+  function tirarAtiva(idDaLinha, selId){ if (selId == null || selId === '' || !(Number(selId) > 0)) return true; return Number(idDaLinha) !== Number(selId); }
+  // a rota da outra conversa: mantém o caminho de agora (etiqueta, equipe, pasta, menções…) e a busca, trocando SÓ o id. Só sob o filtro de uma CAIXA (/inbox/N/…) vai para a rota da conta:
+  // a conversa do outro número não pertence à lista daquela caixa.
+  function rotaDaConversa(pathname, search, conta, id){
+    var p = String(pathname || ''), noConta = '/app/accounts/' + conta + '/conversations/' + id;
+    if (/\/inbox\/\d+(\/|$)/.test(p) || !/\/conversations\/\d+/.test(p)) return noConta;
+    return p.replace(/(\/conversations\/)\d+/, '$1' + id) + String(search || '');
+  }
+  // o «Enviar por» para a pessoa com 1 conversa lida: uma conversa ABERTA dela no outro número que a loja já tem (chegou depois da última leitura) também vale
+  function acharAlvo(grupo, convsDaLoja, pessoa, caixa, selId){
+    var i, c;
+    for (i = 0; i < (grupo || []).length; i++) if (Number(grupo[i].inbox_id) === Number(caixa) && grupo[i].id !== selId) return grupo[i];
+    var melhor = null;
+    for (i = 0; i < (convsDaLoja || []).length; i++) {
+      c = convsDaLoja[i];
+      if (!aberta(c) || c.id === selId || Number(c.inbox_id) !== Number(caixa) || !(c.meta && c.meta.sender && String(c.meta.sender.id) === String(pessoa))) continue;
+      if (!melhor || atividade(c) > atividade(melhor)) melhor = c;
+    }
+    return melhor;
+  }
   // a outra conversa só é relida de tempos em tempos: com a pessoa em 2 caixas, 7 s (20 s depois de 3 min parado); pessoa com uma caixa só, 60 s
   function intervaloDeLeitura(temGrupo, agora, mudouEm){ return !temGrupo ? 60000 : (agora - mudouEm < 180000 ? 7000 : 20000); }
   // «API oficial 0153 · API não oficial 5883»: a oficial primeiro, uma vez por caixa
@@ -230,8 +307,8 @@ export const LOGICA_CARTAO_UNICO_VISUAL_JS = String.raw`
     }
     return saida;
   }
-  return { ultimos4: ultimos4, rotuloDaCaixa: rotuloDaCaixa, parDaCaixa: parDaCaixa, grupoDaPessoa: grupoDaPessoa, gruposDaLista: gruposDaLista, decidirLista: decidirLista,
-    rotuloDaLinha: rotuloDaLinha, classeDoBadge: function(){ return CLASSE_BADGE; }, planoDaBolinha: planoDaBolinha, passoDaSelecao: passoDaSelecao, tirarAtiva: tirarAtiva, intervaloDeLeitura: intervaloDeLeitura, numeroPadrao: numeroPadrao, mensagensDaOutra: mensagensDaOutra, visiveisDaOutra: visiveisDaOutra, precisaMais: precisaMais, ancoras: ancoras,
+  return { grupoDaPessoaNaLista: grupoDaPessoaNaLista, gruposDaListaVista: gruposDaListaVista, gruposDaBusca: gruposDaBusca, rotuloDasCaixas: rotuloDasCaixas, ultimos4: ultimos4, rotuloDaCaixa: rotuloDaCaixa, parDaCaixa: parDaCaixa, grupoDaPessoa: grupoDaPessoa, gruposDaLista: gruposDaLista, decidirLista: decidirLista,
+    rotuloDaLinha: rotuloDaLinha, classeDoBadge: function(){ return CLASSE_BADGE; }, planoDaBolinha: planoDaBolinha, passoDaSelecao: passoDaSelecao, tirarAtiva: tirarAtiva, rotaDaConversa: rotaDaConversa, acharAlvo: acharAlvo, intervaloDeLeitura: intervaloDeLeitura, numeroPadrao: numeroPadrao, mensagensDaOutra: mensagensDaOutra, visiveisDaOutra: visiveisDaOutra, precisaMais: precisaMais, ancoras: ancoras,
     chaveDia: chaveDia, planoDosDias: planoDosDias, rotuloDoDia: rotuloDoDia, iniciais: iniciais, urlSegura: urlSegura, casarLinha: casarLinha, resolvidasAEsconder: resolvidasAEsconder };
 `;
 
@@ -251,14 +328,15 @@ const VISUAL_JS = String.raw`(function(){
   function contaDaUrl(){ var m = location.pathname.match(/\/accounts\/(\d+)/); return m ? m[1] : null; }
   function ligado(){ var c = contaDaUrl(); return document.documentElement.hasAttribute('data-dd-wap') && c !== null && CONTAS.indexOf(Number(c)) >= 0 && PARES.length > 0; }
   // toda leitura tem prazo (15 s): uma que trava não pode segurar «ocupado» e parar a tela inteira
-  function comTempo(faz){
+  function comTempo(faz, ler){ // ler = o que se faz com a resposta (ex.: ler o corpo): o prazo vale até ele acabar
     var ctl = typeof AbortController === 'function' ? new AbortController() : null, t = ctl ? setTimeout(function(){ ctl.abort(); }, 15000) : 0;
     var p = faz(ctl ? ctl.signal : undefined);
+    if (ler) p = p.then(ler);
     return p.then(function(r){ if (t) clearTimeout(t); return r; }, function(e){ if (t) clearTimeout(t); throw e; });
   }
   function api(caminho){
     var s = sessao(), c = contaDaUrl(); if (!s || !c) return Promise.reject(new Error('sem sessão'));
-    return comTempo(function(sinal){ return fetch('/api/v1/accounts/' + c + '/' + caminho, { headers: s, signal: sinal }); }).then(function(r){ if (!r.ok) throw new Error('http ' + r.status); return r.json(); });
+    return comTempo(function(sinal){ return fetch('/api/v1/accounts/' + c + '/' + caminho, { headers: s, signal: sinal }); }, function(r){ if (!r.ok) throw new Error('http ' + r.status); return r.json(); });
   }
   // a ÚNICA escrita: marcar a OUTRA conversa como lida (o que o Chatwoot faz ao abrir uma). Nunca envia mensagem.
   function marcarLida(id){
@@ -282,8 +360,7 @@ const VISUAL_JS = String.raw`(function(){
   }
   function irPara(id, substituir){
     var r = roteador(); if (!r) return false;
-    // sempre a rota da conta: sob o filtro de uma caixa (/inbox/2/conversations/…) a conversa da outra caixa não pertence àquela lista
-    var alvo = '/app/accounts/' + contaDaUrl() + '/conversations/' + id;
+    var alvo = L.rotaDaConversa(location.pathname, location.search, contaDaUrl(), id);
     try { var p = substituir ? r.replace(alvo) : r.push(alvo); if (p && p.catch) p.catch(function(){}); return true; } catch (e) { return false; }
   }
 
@@ -302,6 +379,8 @@ const VISUAL_JS = String.raw`(function(){
       + P + 'span.bg-n-teal-9[data-dd-cu-nl]{font-size:0!important}'
       + P + 'span.bg-n-teal-9[data-dd-cu-nl]::after{content:attr(data-dd-cu-nl);font-size:12px;line-height:20px;font-weight:600;color:#fff}'
       + P + '.dd-cu-badge{display:inline-block;margin-top:6px;min-width:20px;height:20px;padding:0 4px;border-radius:9999px;background:var(--dd-wa-verde,#1daa61);color:#fff;font:600 12px/20px sans-serif;text-align:center;box-sizing:border-box}'
+      + P + '.dd-cu-selo{display:inline-block;margin-left:8px;padding:1px 7px;border-radius:4px;background:#e2f6ef;color:#00795f;font-size:11.5px;line-height:16px;font-weight:600;vertical-align:middle}'
+      + D + '.dd-cu-selo{background:rgba(33,192,99,.18);color:#7ee2a8}'
       + P + '.dd-cu-nome{font-size:12.5px;font-weight:600;margin-bottom:2px;opacity:.75}'
       + P + '.dd-cu-anexos{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px;max-width:100%;min-width:0}'
       + P + '.dd-cu-anexos img{display:block;max-width:min(240px,100%);max-height:240px;border-radius:12px;object-fit:cover}'
@@ -553,7 +632,7 @@ const VISUAL_JS = String.raw`(function(){
   function trocouSelecao(sel){
     var pessoa = sel ? sel.meta.sender.id : null;
     S.entrouNovo = !!sel && L.passoDaSelecao(S, sel.id, { id: sel.id, pessoa: pessoa }).entrouNovo === true;
-    if (!sel || S.trocaPara === sel.id) S.trocaPara = null;
+    S.trocaPara = null; // sempre, DEPOIS de calcular entrouNovo: um pulo que ficou pendente (a atendente foi para outra pessoa no meio) não pode calar a próxima entrada
     S.pessoa = pessoa; S.sel = sel ? sel.id : null; S.entrouEm = Date.now(); S.grupo = []; S.carregado = false; S.outras = {}; S.decidiu = false; mudouEm = Date.now(); pollEm = 0;
     limparMistura();
   }
@@ -580,6 +659,8 @@ const VISUAL_JS = String.raw`(function(){
       itens.push({ id: g.id, entrada: g.id === sel.id ? Math.max(ultimaEntradaNativa(sel), S.outras[g.id] ? ultimaEntradaDe(S.outras[g.id]) : 0) : ultimaEntradaDe(S.outras[g.id] || novaOutra(g)), atividade: Number(g.last_activity_at) || 0 });
     }
     var id = L.numeroPadrao(itens);
+    var rt = location.pathname.match(/\/conversations\/(\d+)/);
+    if (!rt || Number(rt[1]) !== sel.id) return; // a rota já mudou (a atendente foi para outro lugar enquanto lia): nada de replace
     if (id && id !== sel.id) { S.trocaPara = id; irPara(id, true); }
   }
   function cuidarDaOutraLida(sel, st){
@@ -657,12 +738,12 @@ const VISUAL_JS = String.raw`(function(){
   // A lista e a tela do contato têm cada uma o seu atributo: nenhuma das duas desfaz a marca da outra.
   var OCULTA_LISTA = MARCA + '-oculta', OCULTA_CONTATO = MARCA + '-oculta-c';
   function esconder(no, attr){ if (!no.hasAttribute(attr)) no.setAttribute(attr, '1'); }
-  function limparLinha(no, idDaLinha){
+  function limparLinha(no, idDaLinha, selAgora){
     if (no.hasAttribute(OCULTA_LISTA)) no.removeAttribute(OCULTA_LISTA);
     var pai = no.querySelector('[data-dd-cu-pai]'); if (pai) { var m = pai.querySelector('[data-dd-cu-num]'); if (m) m.remove(); pai.removeAttribute('data-dd-cu-pai'); }
     var b = no.querySelector('[data-dd-cu-badge]'); if (b) b.remove();
     var nl = no.querySelector('[data-dd-cu-nl]'); if (nl) nl.removeAttribute('data-dd-cu-nl');
-    if (no.hasAttribute('data-dd-cu-ativa')) { no.removeAttribute('data-dd-cu-ativa'); if (L.tirarAtiva(idDaLinha, S.sel)) no.classList.remove('active'); }
+    if (no.hasAttribute('data-dd-cu-ativa')) { no.removeAttribute('data-dd-cu-ativa'); if (L.tirarAtiva(idDaLinha, selAgora)) no.classList.remove('active'); }
   }
   function numeroDaLinha(no, texto){
     var sp = no.querySelector('[data-dd-num-pintado]') || no.querySelector('.truncate.text-label-small'), pai = sp && sp.parentElement; if (!pai) return;
@@ -686,7 +767,7 @@ const VISUAL_JS = String.raw`(function(){
     }
   }
   function cuidarDaLista(st, caixas){
-    var convs = convsDaLoja(st), grupos = L.gruposDaLista(convs, PARES), dec = {}, i, g, d, sel = null;
+    var convs = convsDaLoja(st), grupos = L.gruposDaListaVista(convs, PARES), dec = {}, i, g, d, sel = null;
     // a conversa aberta AGORA (loja e rota de acordo), não a que a passada anterior guardou: o «active» tem de seguir a seleção real no mesmo ciclo
     try { var sc = st.getters.getSelectedChat, rt = location.pathname.match(/\/conversations\/(\d+)/); if (sc && sc.id && rt && Number(rt[1]) === sc.id) sel = sc.id; } catch (e) {}
     // ninguém para unir e nada nosso na tela: nem percorre as linhas
@@ -700,7 +781,7 @@ const VISUAL_JS = String.raw`(function(){
     }
     for (i = 0; i < linhas.length; i++) {
       var l = linhas[i], x = dec[l.id];
-      if (!x) { limparLinha(l.no, l.id); continue; }
+      if (!x) { limparLinha(l.no, l.id, sel); continue; }
       if (!x.fica) { esconder(l.no, OCULTA_LISTA); continue; }
       if (l.no.hasAttribute(OCULTA_LISTA)) l.no.removeAttribute(OCULTA_LISTA);
       numeroDaLinha(l.no, L.rotuloDaLinha(x.g, caixas));
@@ -711,6 +792,52 @@ const VISUAL_JS = String.raw`(function(){
       if (abertaNoGrupo) { if (!l.no.classList.contains('active')) { l.no.classList.add('active'); l.no.setAttribute('data-dd-cu-ativa', '1'); } }
       else if (l.no.hasAttribute('data-dd-cu-ativa')) { l.no.removeAttribute('data-dd-cu-ativa'); if (L.tirarAtiva(l.id, sel)) l.no.classList.remove('active'); }
     }
+  }
+
+  // ── a BUSCA (/search): uma linha por pessoa que está nos 2 números ──
+  // os resultados vêm do componente da seção «Conversas» (props.conversations: id, contact.id, inbox.id): nunca por texto. O resultado que fica ganha o selo com os números; os outros somem (atributo nosso + CSS).
+  function resultadosDaBusca(){
+    var a = document.getElementById('app'), v = a && a._vnode, pilha = [], vistos = 0; if (!v) return null; pilha.push(v);
+    while (pilha.length && vistos < 80000) {
+      var x = pilha.pop(); vistos++;
+      if (!x || typeof x !== 'object') continue;
+      if (x.component) {
+        var pr = x.component.props; if (pr && Array.isArray(pr.conversations) && pr.conversations.length && pr.conversations[0] && pr.conversations[0].contact) return pr.conversations;
+        if (x.component.subTree) pilha.push(x.component.subTree);
+      }
+      if (Array.isArray(x.children)) for (var i = 0; i < x.children.length; i++) if (x.children[i] && typeof x.children[i] === 'object') pilha.push(x.children[i]);
+    }
+    return null;
+  }
+  function linhaDaBusca(id){
+    var as = document.querySelectorAll('main a[href*="/conversations/' + id + '"]');
+    // a seção «Mensagens» (vem ANTES de «Conversas» na busca do Chatwoot 4.19.1) também liga à conversa, mas com ?messageId=: não é a linha da conversa
+    for (var i = 0; i < as.length; i++) { var h = String(as[i].getAttribute('href') || ''); if (/[?&]messageId=/i.test(h)) continue; if (new RegExp('/conversations/' + id + '(?!\\d)').test(h)) return as[i].closest('li') || as[i]; }
+    return null;
+  }
+  var buscaMarcou = false; // a busca já escondeu alguma linha (o selo pode nem existir: linha sem h5)
+  function limparBusca(){
+    var ss = document.querySelectorAll('[data-dd-cu-selo]'); for (var i = 0; i < ss.length; i++) ss[i].remove();
+    var os = document.querySelectorAll('main [' + OCULTA_LISTA + ']'); for (i = 0; i < os.length; i++) os[i].removeAttribute(OCULTA_LISTA);
+  }
+  function cuidarDaBusca(caixas, lojaConvs){
+    if (!/\/search(\/|$|\?)/.test(location.pathname)) { if (buscaMarcou || document.querySelector('[data-dd-cu-selo]')) { limparBusca(); buscaMarcou = false; } return; } // sai da busca: tira o que ela pôs, com ou sem selo (a linha sem h5 fica escondida e sem selo)
+    var rs = resultadosDaBusca();
+    if (!rs) { if (buscaMarcou) { limparBusca(); buscaMarcou = false; } return; } // sem resultados à vista (outra busca carregando, ou nenhum): o que a busca anterior escondeu volta
+    var daLoja = {}; (lojaConvs || []).forEach(function(x){ daLoja[x.id] = x; });
+    var itens = rs.map(function(c){ var st = typeof c.status === 'string' && c.status ? c.status : (daLoja[c.id] && typeof daLoja[c.id].status === 'string' ? daLoja[c.id].status : ''); return { id: Number(c.id), contato: c.contact && c.contact.id, caixa: c.inbox && c.inbox.id, quando: Number((c.message && c.message.createdAt) || c.createdAt) || 0, status: st }; });
+    var gs = L.gruposDaBusca(itens, PARES), viva = {}, i, j, g, li, h5, selo, tx;
+    for (i = 0; i < gs.length; i++) {
+      g = gs[i]; li = linhaDaBusca(g.fica); if (!li) continue; // a que ficaria não está na tela: as duas ficam
+      viva[g.fica] = true;
+      for (j = 0; j < g.esconde.length; j++) { var lo = linhaDaBusca(g.esconde[j]); if (lo) { esconder(lo, OCULTA_LISTA); buscaMarcou = true; } }
+      h5 = li.querySelector('h5'); if (!h5) continue; tx = L.rotuloDasCaixas(g.caixas, caixas); selo = h5.querySelector('[data-dd-cu-selo]');
+      if (!selo) { selo = el('span', 'dd-cu-selo'); selo.setAttribute('data-dd-cu-selo', '1'); h5.appendChild(selo); }
+      if (selo.textContent !== tx) selo.textContent = tx;
+    }
+    // quem deixou de ser da busca atual (outro texto digitado): selo e «oculta» saem das linhas que já não são de grupo
+    var ss = document.querySelectorAll('[data-dd-cu-selo]'); for (i = 0; i < ss.length; i++) { var l2 = ss[i].closest('li') || ss[i].closest('a[href*="/conversations/"]'), ida = l2 && (l2.matches('a[href*="/conversations/"]') ? l2 : l2.querySelector('a[href*="/conversations/"]')), m2 = ida && /\/conversations\/(\d+)/.exec(String(ida.getAttribute('href'))); if (!m2 || !viva[Number(m2[1])]) ss[i].remove(); }
+    var oc = document.querySelectorAll('main [' + OCULTA_LISTA + ']'); for (i = 0; i < oc.length; i++) { var a2 = oc[i].matches('a[href*="/conversations/"]') ? oc[i] : oc[i].querySelector('a[href*="/conversations/"]'), m3 = a2 && /\/conversations\/(\d+)/.exec(String(a2.getAttribute('href'))), esc = false; if (m3) for (j = 0; j < gs.length; j++) if (gs[j].esconde.indexOf(Number(m3[1])) >= 0 && viva[gs[j].fica]) esc = true; if (!esc) oc[i].removeAttribute(OCULTA_LISTA); }
   }
 
   // ── tela do contato (como no #784): só as resolvidas saem ──
@@ -740,7 +867,8 @@ const VISUAL_JS = String.raw`(function(){
       var par = L.parDaCaixa(PARES, sel.inbox_id);
       if (par.indexOf(Number(caixa)) < 0) return false; // número fora do par desta pessoa (a caixa 3, por exemplo): Nova conversa, como hoje
       if (!S.carregado) return Date.now() - S.entrouEm < 6000; // ainda lendo a pessoa: engole o clique em vez de abrir um cartão novo; a leitura falhou há mais de 6 s: Nova conversa, como hoje
-      var alvo = null; for (var i = 0; i < S.grupo.length; i++) if (S.grupo[i].inbox_id === Number(caixa) && S.grupo[i].id !== sel.id) alvo = S.grupo[i];
+      var convsLoja = []; try { convsLoja = st.getters.getAllConversations || []; } catch (e) {}
+      var alvo = L.acharAlvo(S.grupo, convsLoja, S.pessoa, caixa, sel.id);
       if (!alvo) return false; // sem conversa ABERTA da pessoa nesse número: Nova conversa, como hoje
       S.trocaPara = alvo.id; return irPara(alvo.id, false);
     }
@@ -751,7 +879,8 @@ const VISUAL_JS = String.raw`(function(){
   function desmontar(){
     if (!montado) return; montado = false;
     limparMistura(); S.sel = null; S.pessoa = null; S.grupo = []; S.outras = {};
-    var ls = document.querySelectorAll('.conversations-list .conversation'); for (var i = 0; i < ls.length; i++) { limparLinha(ls[i], 0); ls[i].removeAttribute(OCULTA_CONTATO); }
+    var ls = document.querySelectorAll('.conversations-list .conversation'); for (var i = 0; i < ls.length; i++) { limparLinha(ls[i], 0, null); ls[i].removeAttribute(OCULTA_CONTATO); }
+    try { limparBusca(); } catch (e2) {}
     var e = document.querySelector('style[' + ESTILO + ']'); if (e) e.remove();
   }
   function passada(){
@@ -762,6 +891,7 @@ const VISUAL_JS = String.raw`(function(){
     ocupado = true; garantirEstilo();
     var caixas = caixasDaLoja(st);
     try { cuidarDaLista(st, caixas); } catch (e) {}
+    try { cuidarDaBusca(caixas, convsDaLoja(st)); } catch (e) {}
     Promise.resolve().then(function(){ return cuidarDaConversa(st, caixas); }).then(function(){ return cuidarDoContato(caixas, convsDaLoja(st)); }).catch(function(){}).then(function(){ ocupado = false; });
   }
   setInterval(passada, 1000);

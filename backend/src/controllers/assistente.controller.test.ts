@@ -252,6 +252,19 @@ test('CORS do botão: só GET de estado, só da origem do Chatwoot, sem credenci
   assert.equal(corsDoAssistente('/api/public/assistente/estado', cw, undefined), null);
 });
 
+test('CORS do botão: «Esperando atendimento» e o acesso ao Resgate aceitam o login do Chatwoot (X-CW-*), só GET, só da origem do Chatwoot', () => {
+  const cw = 'https://chatwoot.exemplo.test';
+  for (const rota of ['/api/public/funil/esperando', '/api/public/funil/resgate/acesso']) {
+    const ok = corsDoAssistente(rota, cw, cw);
+    assert.deepEqual(ok?.allowedHeaders, ['X-CW-Token', 'X-CW-Client', 'X-CW-Uid'], rota);
+    assert.deepEqual(ok?.methods, ['GET', 'OPTIONS'], rota);
+    assert.equal(ok?.credentials, false, rota);
+    assert.equal(corsDoAssistente(rota, 'https://outro.exemplo.test', cw), null, rota);
+  }
+  // a lista do Resgate (com dado de paciente) continua fora: ela abre na página do próprio servidor, não no Chatwoot
+  assert.equal(corsDoAssistente('/api/public/funil/resgate', cw, cw), null);
+});
+
 test('perguntar com conversa de caixa sem a assistente: a dúvida vale (cai para as caixas dela); sugerir não', async () => {
   const { porta } = leituraFalsa({ caixa: 9, caixas: [2, 9] });
   const { h, modelo } = montar({ leitura: porta });

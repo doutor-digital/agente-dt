@@ -31,6 +31,7 @@ import { prisma } from '../lib/prisma.js';
 import { logger } from '../lib/logger.js';
 import { VALOR_POR_UNIDADE, falaDaCidade } from '../lib/unidade-no-cartao.js';
 import { estadoDaAutomacao } from '../lib/automacoes-estado.js';
+import { fraseDaUnidade } from './sem-promessa-de-retorno.js';
 
 /** A resposta para "é médico?" — exatamente esta, pedido do João. */
 export const FRASE_E_MEDICO = 'Somos fisioterapeutas especialistas no tratamento da coluna pelo método Doutor Hérnia.';
@@ -67,6 +68,8 @@ export interface UnidadeDaRede {
   /** WhatsApp público da unidade, já no formato de mostrar: "(94) 99123-4567". */
   whatsapp: string | null;
   endereco: string | null;
+  /** O `clinicMapUrl` da unidade: serve só para a trava de saída reconhecer o link de mapa de OUTRA clínica como cadastrado (não vai ao prompt). */
+  mapa?: string | null;
 }
 
 type UnidadeParaDH = Pick<Unit, 'slug' | 'name' | 'personaCompanyName' | 'kommoSubdomain'> & {
@@ -189,6 +192,7 @@ export interface LinhaDeUnidade {
   isActive?: boolean | null;
   kommoSubdomain: string | null;
   clinicAddress: string | null;
+  clinicMapUrl?: string | null;
   igWhatsappNumber: string | null;
   fbWhatsappNumber: string | null;
   crmCompartilhado?: { contaUnitId: string; ativo: boolean } | null;
@@ -205,11 +209,13 @@ export function montarRede(linhas: ReadonlyArray<LinhaDeUnidade>): UnidadeDaRede
     if (!chave) continue;
     const whatsapp = telefoneParaPaciente(u.igWhatsappNumber) ?? telefoneParaPaciente(u.fbWhatsappNumber);
     const endereco = u.clinicAddress?.trim() || null;
+    const mapa = u.clinicMapUrl?.trim() || null;
     const ja = porCidade.get(chave);
     if (ja) {
       // Duas linhas da mesma cidade: fica a primeira, mas o contato que só a outra tem não se perde.
       ja.whatsapp ??= whatsapp;
       ja.endereco ??= endereco;
+      ja.mapa ??= mapa;
       continue;
     }
     porCidade.set(chave, {
@@ -220,6 +226,7 @@ export function montarRede(linhas: ReadonlyArray<LinhaDeUnidade>): UnidadeDaRede
       contaDoCrm: u.crmCompartilhado?.ativo ? u.crmCompartilhado.contaUnitId : null,
       whatsapp,
       endereco,
+      mapa,
     });
   }
   return [...porCidade.values()].sort((a, b) => a.cidade.localeCompare(b.cidade, 'pt-BR'));
@@ -241,6 +248,7 @@ async function buscarNoBanco(): Promise<LinhaDeUnidade[]> {
       isActive: true,
       kommoSubdomain: true,
       clinicAddress: true,
+      clinicMapUrl: true,
       igWhatsappNumber: true,
       fbWhatsappNumber: true,
       crmCompartilhado: { select: { contaUnitId: true, ativo: true } },
@@ -421,10 +429,9 @@ ${lista}
     unidade em Canaã dos Carajás, Marabá e Parauapebas"), diga qual fica mais perto dele se você souber,
     e pergunte se ele quer ser encaminhado para uma delas ou atendido aqui. Se escolher uma da lista,
     siga o caminho de "se preferir lá" acima.
-  · NÃO HÁ UNIDADE DA LISTA NO ESTADO DELE → diga que vai confirmar com a equipe qual a unidade mais
-    próxima e ofereça o atendimento aqui, se ele puder vir.
+${fraseDaUnidade(unit.slug, 'rede-sem-unidade-no-estado')}
   Nos dois casos chame criar_tarefa com o texto "Paciente pergunta se há unidade em {cidade} —
-  confirmar e responder": a rede é maior que esta lista, e a equipe confirma.${perguntarCidade && propria ? `\n\n${renderOndeMora(propria)}` : ''}`;
+  confirmar e responder": ${fraseDaUnidade(unit.slug, 'rede-tarefa')}${perguntarCidade && propria ? `\n\n${renderOndeMora(propria)}` : ''}`;
 }
 
 /** As outras unidades agrupadas por UF ("PA — Pará:"), estados em ordem; sem UF reconhecida, no fim. */

@@ -44,6 +44,7 @@ import {
 } from './sinal-de-alerta.js';
 import { avisoRecente, marcarAviso } from '../lib/aviso-dedupe.js';
 import { TIPOS_NAO_PACIENTE, marcarNaoPaciente, textoParaOModelo } from '../lib/nao-paciente.js';
+import { descricaoDoPausarIa } from './sem-promessa-de-retorno.js';
 
 /** No Kommo, 142 e 143 existem em TODO funil: ganho e perdido. */
 /** Motivo de pausa com cara de sinal de alerta, além de CONDICAO_SINAL_DE_ALERTA — só para a origem da pausa (#393). */
@@ -178,7 +179,12 @@ export function buildTools({
   evidenciaDoNome,
   seco,
 }: BuildToolsArgs) {
-  const desc = (name: string) => descriptionOverrides[name] || DEFAULT_TOOL_DESCRIPTIONS[name];
+  // A descrição que vale é a gravada em `agent_configs` (copiada do padrão na 1ª rodada da unidade): ela vence o padrão daqui. O caso (e) do `pausar_ia` («não sei e não está
+  // nas fontes») entra, por isso, NA HORA DE MONTAR a ferramenta, e só nas unidades da regra (ver sem-promessa-de-retorno.ts).
+  const desc = (name: string) => {
+    const texto = descriptionOverrides[name] || DEFAULT_TOOL_DESCRIPTIONS[name];
+    return name === 'pausar_ia' && texto ? descricaoDoPausarIa(unit?.slug, texto) : texto;
+  };
 
   // Ponte entre `consultar_horarios` e o safety-net do `pausar_ia`. Preenchida mais
   // abaixo, quando as tools de agenda são montadas — por isso é um objeto mutável e

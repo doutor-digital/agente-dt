@@ -1,3 +1,5 @@
+import { fraseDaUnidade, intencaoSemPromessa, semPromessaDeRetorno } from '../agent/sem-promessa-de-retorno.js';
+
 export interface Degrau {
   aposMin: number;
   intencao: string;
@@ -99,8 +101,9 @@ export const PRESETS: Preset[] = [
           'tranquila, com três coisas: a chave Pix da unidade copiada caractere por caractere ' +
           'das Fontes Oficiais (com o nome do titular), o valor antecipado e até quando pagar ' +
           '(a véspera da consulta). Se a chave ou o valor não estiverem escritos nas Fontes ' +
-          'Oficiais, NÃO escreva colchete nem lacuna: diga que a equipe manda a chave em ' +
-          'seguida. Diga que ' +
+          'Oficiais, NÃO escreva colchete nem lacuna: ' +
+          fraseDaUnidade(null, 'preset-chave-faltando') +
+          ' Diga que ' +
           'depois desse prazo vale o valor na clínica no dia, sem drama. NÃO fale em vagas ' +
           'concorridas, NÃO peça comprovante agora, NÃO repita endereço nem o resumo do ' +
           'agendamento — ele acabou de receber.',
@@ -210,6 +213,15 @@ export const PRESETS: Preset[] = [
     ],
   },
 ];
+
+/**
+ * Os degraus do modelo para ESTA unidade. O texto do modelo é COPIADO para `follow_up_rules.steps` quando a unidade salva a regra: mudar o modelo não muda o que já está gravado. Nas
+ * unidades da regra do «não prometer retorno» a cópia nova sai sem «a equipe manda a chave em seguida»; fora delas é o próprio modelo (a mesma lista, sem copiar).
+ */
+export function passosDoPresetParaUnidade(steps: Degrau[], slug: string | null | undefined): Degrau[] {
+  if (!semPromessaDeRetorno(slug) || !Array.isArray(steps)) return steps;
+  return steps.map((d) => (typeof d?.intencao === 'string' ? { ...d, intencao: intencaoSemPromessa(d.intencao, slug) } : d));
+}
 
 export function ehIntocavel(lossReasonId: number | null | undefined): boolean {
   if (lossReasonId == null) return false;

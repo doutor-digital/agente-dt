@@ -41,9 +41,14 @@ const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 // Renovado de propósito (feat/trava-etapa-guarda, 14/12): a janela «Antes de resolver» (que vai dentro do menu.js) aplica a exigência da etapa escolhida, com a regra da fonte única, e mostra/esconde os campos extras ao trocar o motivo (+7.565 caracteres, os mesmos do teste da janela em chatwoot-resolver.test.ts); o resto do arquivo é o de main.
 // Renovado de propósito (fix/lista-quem-regra-unica, 15/12): a prévia da lista usa a MESMA regra do rótulo do balão (tipoDaMensagem, levada ao modo WhatsApp
 // como TIPO_MSG) e marca a mensagem que falhou (data-wap-quem-st); só o bloco do modo WhatsApp mudou (+390 caracteres), o resto do arquivo é o mesmo.
+// Renovado de propósito (feat/crm-grupos-tela, 15/12): entrou o item «Grupos» (todos os papéis, só nas contas de CONTAS_GRU = unidades com a chave chatwoot-grupos LIGADA; vazia = nunca aparece), o ícone dele e a
+// condição em `permitido` (+941 caracteres); o bloco da bolinha NÃO entra no arquivo sem conta ligada (teste próprio em crm-grupos-tela.test.ts); o resto do arquivo é o mesmo.
+// Renovado de propósito (fix/sofia-campos-cartao-2112, 21/12): o mapa do «cartão enxuto» (CARTAO_PADRAO.QUALIFICAR) ganhou `cidade` e `idade` (+51 caracteres), para a atendente ver no cartão da conversa o que a Sofia registra; o resto do arquivo é o mesmo.
+// Renovado de propósito (fix/selo-robo-regua-texto-livre-2112, 21/12): a regra do rótulo do balão (tipoDaMensagem, dentro do menu.js) ganhou a mensagem da RÉGUA em texto livre (`content_attributes.regua === true` do conector = «Robô · mensagem automática»; +407 caracteres); o resto do arquivo é o mesmo.
+// Renovado de propósito (feat/resgate-abrir-conversa-2112, 21/12): o menu.js atende o «Abrir conversa» do Resgate (`funil:acha-conversa` e `funil:abrir-contato`, mais o ajudante `acharConversaPorTelefone`, só leitura com o login da pessoa; +4.260 caracteres); o resto do arquivo é o mesmo.
 const DE_MAIN: Array<[readonly number[], number, string]> = [
-  [[], 132845, '9a500771dad652d9472abbae1038535c7ada51750b31b3a36a369868b4210315'],
-  [[3, 7], 132851, 'feec88cb01624563c1c65d460a9de6d6b3d8fbd9d480c1ce79103d91f5d27836'],
+  [[], 138504, 'd2f4d9a562ab0fe91a6bd9111cee1e08f53e7a7d288bb5f1eb88455f58e43d60'],
+  [[3, 7], 138510, '534e398fb897bddaac96cc678589f0307f4f0a9b84f03b6e4703e85cee6ad753'],
 ];
 const DOMINIOS = { 'x.exemplo.test': 5 };
 
@@ -114,7 +119,7 @@ test('só LÊ o Chatwoot: a única requisição que não é GET é o POST de BUS
   const metodos = [...js.matchAll(/method:\s*'([A-Z]+)'/g)].map((m) => m[1]);
   assert.deepEqual(metodos, ['POST']);
   assert.equal((js.match(/fetch\(/g) ?? []).length, 2, 'duas chamadas: o perfil (só se o estado do Chatwoot não responder) e o contador');
-  assert.ok(js.includes("'/api/v1/accounts/' + conta + '/conversations/filter'"));
+  assert.ok(js.includes("'/api/v1/accounts/' + conta + '/conversations/filter?page=1000000'"));
   assert.ok(js.includes("'/api/v1/profile'"));
   assert.ok(!/PATCH|PUT|DELETE|custom_attributes|assignee|\/labels'/.test(js.replace('/conversations/filter', '')), 'nada de gravar etiqueta, atributo ou dono');
   // a mesma sessão do menu: o cookie do próprio Chatwoot, nunca para fora do domínio dele (URL relativa)

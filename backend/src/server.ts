@@ -102,6 +102,7 @@ import { startLigacaoWhatsappWorker, stopLigacaoWhatsappWorker } from './control
 import { startChatwootReguaWorker, stopChatwootReguaWorker } from './lib/chatwoot-regua-worker.js';
 import { startRevisaoDiariaWorker, stopRevisaoDiariaWorker } from './lib/revisao-diaria-worker.js';
 import { startVigiaDeCaixa, stopVigiaDeCaixa } from './lib/caixa-vigia.js';
+import { startAlarmeDeNumero, stopAlarmeDeNumero } from './lib/alarme-numero.js';
 import { startAgendadosSemPixWorker, stopAgendadosSemPixWorker } from './lib/agendados-sem-pix-worker.js';
 import { contaChatwootDoAmbiente, criarContextoChatwoot } from './mcp-remoto/chatwoot.js';
 import { startCrmTarefasWorker, stopCrmTarefasWorker } from './lib/crm-tarefas-worker.js';
@@ -112,8 +113,10 @@ import { paginaTarefasHandler } from './controllers/tarefas.controller.js';
 import { paginaMetricasHandler } from './controllers/metricas-v1.controller.js';
 import { paginaNumerosHandler } from './controllers/numeros.controller.js';
 import { paginaResgateHandler } from './controllers/resgate-crm.controller.js';
+import { paginaGruposHandler } from './controllers/crm-grupos-pagina.controller.js';
 import { paginaRelatoriosHandler } from './controllers/relatorios.controller.js';
 import { startChatwootAgendaWorker } from './lib/chatwoot-agenda.js';
+import { startCrmAvisosWorker, stopCrmAvisosWorker } from './lib/crm-avisos-worker.js';
 import { retomarVigiasDoRegistro } from './lib/chatwoot-ia.js';
 import { startChatwootSofiaRetomadaWorker, stopChatwootSofiaRetomadaWorker } from './lib/chatwoot-sofia-retomada-worker.js';
 import { startChatwootSofiaModeloWorker, stopChatwootSofiaModeloWorker } from './lib/chatwoot-sofia-modelo-worker.js';
@@ -123,6 +126,7 @@ import { startChatwootCartaoUnicoWorker, stopChatwootCartaoUnicoWorker } from '.
 import { startChatwootRodizioWorker, stopChatwootRodizioWorker } from './lib/chatwoot-rodizio.js';
 import { startChatwootPresencaWorker, stopChatwootPresencaWorker } from './lib/chatwoot-presenca.js';
 import { startChatwootCapiWorker, stopChatwootCapiWorker } from './lib/chatwoot-capi.js';
+import { startChatwootCapiDemoWorker, stopChatwootCapiDemoWorker } from './lib/chatwoot-capi-demo.js';
 import { origemDaExtensaoPermitida } from './lib/extensao-origem.js';
 import { instalarGuardaDeRede } from './simulacao/guarda-de-rede.js';
 
@@ -262,6 +266,7 @@ async function main(): Promise<void> {
   // «Números» (11/12): os números de WhatsApp da conta (oficial × não oficial, conectado, última mensagem). SÓ gestão; a página é só a moldura (a API confere o papel).
   app.get('/funil/numeros', paginaNumerosHandler);
   app.get('/funil/resgate', paginaResgateHandler);
+  app.get('/funil/grupos', paginaGruposHandler);
   // Assistente da atendente: a página do painel (iframe do botão que entra pelo menu.js).
   app.get('/assistente', paginaAssistenteHandler);
 
@@ -392,6 +397,7 @@ async function main(): Promise<void> {
       startChatwootReguaWorker();
       startRevisaoDiariaWorker(); // sinais de erro + revisão das 7h: nasce desligada (CHATWOOT_SINAIS_SLUGS), só Parauapebas, só lê
       startVigiaDeCaixa(criarContextoChatwoot(contaChatwootDoAmbiente())); // vigia de caixa parada: nasce em seco (chave por unidade)
+      startAlarmeDeNumero(criarContextoChatwoot(contaChatwootDoAmbiente())); // alarme de número caído, 24 h: nasce DESLIGADO (chave por unidade)
       startAgendadosSemPixWorker(); // lista da manhã «agendados sem Pix» (chave por unidade; nasce em seco; sem PLUGGY_ITENS não faz nada)
       startCrmTarefasWorker();
       startCrmDemoraWorker();
@@ -400,6 +406,7 @@ async function main(): Promise<void> {
       startFotosContatosWorker(); // fotos dos contatos (WhatsApp) pela Evolution da unidade: nasce desligado (CHATWOOT_FOTOS_CONTATOS_CONTAS vazia); com a conta e sem MODO=ligado só conta (seco)
       startListaFaltamDadosWorker(); // lista diária «Faltam dados» no grupo da clínica: nasce desligada (chave por unidade), manda WhatsApp só ligada
       startChatwootAgendaWorker();
+      startCrmAvisosWorker(); // o SINO de avisos do CRM: lê as conversas abertas e grava os avisos novos (só leitura no Chatwoot); sem CRM_AVISOS_CONTAS não faz nada
       // o alerta «Sofia parou» guarda os pendentes em memória e um deploy os apaga: 90 s depois de subir, reconstrói do Registro (sofia_evento, 24 h)
       retomadaDaVigia = setTimeout(() => void retomarVigiasDoRegistro(), 90_000);
       retomadaDaVigia.unref();
@@ -411,6 +418,7 @@ async function main(): Promise<void> {
       startChatwootPresencaWorker(); // relógio de presença: usa a configuração do rodízio; destino em CRM_PRESENCA_DESTINO
       startChatwootRodizioWorker(); // rodízio pelo turno: só roda com CHATWOOT_RODIZIO_CONFIG; estado por unidade na tela de automações
       startChatwootCapiWorker();
+      startChatwootCapiDemoWorker(); // a vitrine da API de Conversões: só nota «📈 Enviado à Meta (demonstração)» em unidade com `demo: true`; NUNCA chama a Meta
       iniciarVigiaDeQualidade();
     },
     parar: () => {
@@ -446,6 +454,7 @@ async function main(): Promise<void> {
       stopChatwootReguaWorker();
       stopRevisaoDiariaWorker();
       stopVigiaDeCaixa();
+      stopAlarmeDeNumero();
       stopAgendadosSemPixWorker();
       stopCrmTarefasWorker();
       stopCrmDemoraWorker();
@@ -456,8 +465,10 @@ async function main(): Promise<void> {
       stopChatwootDuplicadosWorker();
       stopChatwootCartaoUnicoWorker();
       stopChatwootRodizioWorker();
+      stopCrmAvisosWorker();
       stopChatwootPresencaWorker();
       stopChatwootCapiWorker();
+      stopChatwootCapiDemoWorker();
       stopChatwootSofiaRetomadaWorker();
       stopChatwootSofiaModeloWorker();
       stopChatwootEsperaPerdidaWorker();

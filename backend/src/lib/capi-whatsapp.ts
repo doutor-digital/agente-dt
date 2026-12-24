@@ -34,6 +34,7 @@ import { prisma } from './prisma.js';
 import { estadoDaAutomacao, type Estado } from './automacoes-estado.js';
 import { configDaUnidade, type PortaDaMeta, type ResultadoDaMeta } from './chatwoot-capi.js';
 import { referraisGuardados } from './kapso-referral.js';
+import { ehUnidadeDemo } from './chatwoot-unidades.js';
 
 export const ID_CAPI_WHATSAPP = 'capi-whatsapp';
 export const estadoDoCapiWhatsapp = (slug: string): Estado => estadoDaAutomacao(slug, ID_CAPI_WHATSAPP, process.env.CAPI_WHATSAPP_SLUGS);
@@ -261,6 +262,8 @@ const semToken = (t: string, token: string) => (token ? t.split(token).join('***
  */
 export async function registrarSinal(deps: DepsDoSinal, p: { slug: string; caixa: number; conversa: number; tipo: TipoDeSinal; waba: string | null }): Promise<ResultadoDoSinal> {
   const { slug, caixa, conversa, tipo } = p;
+  // DEMONSTRAÇÃO: o botão do CRM nunca manda evento à Meta numa unidade fictícia (dado inventado poluiria o dataset); responde «anotado» sem gravar nada nem chamar ninguém
+  if (ehUnidadeDemo(slug)) return { tipo: 'seco', evento: EVENTO_PADRAO[tipo] };
   const modo = deps.estado(slug);
   if (modo === 'desligado') return { tipo: 'desligado' };
   const cfg = deps.config(slug);

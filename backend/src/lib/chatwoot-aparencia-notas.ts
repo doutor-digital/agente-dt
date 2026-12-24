@@ -1,13 +1,17 @@
 /**
  * NOTA PRIVADA da aparência «WhatsApp Web» (versão «2 · Etiqueta», escolhida pelo João), em TODA nota privada (`.bg-n-solid-amber`):
- *  - cartão creme com o selo «Nota privada · o paciente não vê» em cima (no lugar do «🔒 » do modo), letra de 14,5 px, no máximo 3 linhas; passou disso, o rodapé ganha «Ver nota inteira ›»;
+ *  - cartão creme com o selo «Nota interna · o paciente não vê» em cima (no lugar do «🔒 » do modo), letra de 14,5 px, no máximo 3 linhas; passou disso, o rodapé ganha «Ver nota inteira ›»;
  *  - clicar (ou Enter/Espaço na nota) abre um MODAL com a nota inteira (clonada do `.prose`: links seguem clicáveis; nunca innerHTML), «Copiar texto» e «Fechar»;
  *    fecha com Esc, clique no fundo, ✕ e «Fechar», e devolve o foco; não abre se o clique caiu em link/botão/imagem/vídeo/áudio/campo, nem com texto selecionado;
  *  - a nota «Veio do anúncio» (1ª linha com «título», «Campanha:» e «· Conjunto:») vira, na conversa, selo + chip azul «Anúncio» + título + setinha; o modal mostra a foto, o título,
  *    a hora, Campanha e Conjunto, o texto do anúncio (sem as linhas só de link) e «Abrir anúncio ↗» (fb.me ou facebook.com).
+ *  - as notas «🖼️ Leitura da imagem» / «📄 Leitura do arquivo» (a leitura da visão, uma por anexo do paciente) ficam numa LINHA SÓ («🖼️ Imagem lida: «começo do texto…» ›»), abrem no modal ao clicar; e a leitura da
+ *    MINIATURA DO ANÚNCIO (a 1ª mensagem do clique no anúncio traz o link fb.me e a foto do anúncio; a leitura dizia «Não é possível extrair informações relevantes») some da conversa (21/12).
  * Só LÊ a tela: nada é gravado no Chatwoot. Ícones: Lucide embutidos (data:), sem rede. `prefers-reduced-motion` respeitado.
  * O clique e o teclado da nota passam pelos MESMOS ouvintes do modo (`clicou` e `tecladoEnxuto` chamam `ntAbrir`); o único ouvinte novo é o Esc do modal, que só existe com o modal aberto.
  */
+import { ENDERECO_DE_ANUNCIO_FONTE } from './chatwoot-endereco-de-anuncio.js';
+
 const P = 'html[data-dd-wap][data-dd-wa]';
 const D = `${P}[data-wap-escuro]`;
 
@@ -26,7 +30,7 @@ const LINHAS_NOTA = [
   `${P} #app .conversation-panel .message-bubble-container.dd-ap-anuncio .bg-n-solid-amber{max-width:440px!important}`,
   `${P} #app .conversation-panel .message-bubble-container .bg-n-solid-amber{padding:8px 12px 6px!important;border:1px solid #f3e2a6!important;border-radius:12px!important;background:#fff8e1!important;box-shadow:none!important;color:#3d3200!important}`,
   `${P} #app .conversation-panel .message-bubble-container .bg-n-solid-amber > .text-xs{margin-top:4px!important;font-size:11px!important;color:#a08a3c!important}`,
-  `${P} #app .conversation-panel .message-bubble-container .bg-n-solid-amber::before{content:url("data:image/svg+xml,%3Csvg%20class%3D%22lucide%20lucide-lock%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2212%22%20height%3D%2212%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%237a5d00%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20%3E%20%3Crect%20width%3D%2218%22%20height%3D%2211%22%20x%3D%223%22%20y%3D%2211%22%20rx%3D%222%22%20ry%3D%222%22%20%2F%3E%20%3Cpath%20d%3D%22M7%2011V7a5%205%200%200%201%2010%200v4%22%20%2F%3E%20%3C%2Fsvg%3E") " Nota privada · o paciente não vê"!important;display:flex!important;align-items:center!important;gap:5px!important;width:auto!important;height:auto!important;position:static!important;margin:0 0 5px!important;padding:0!important;background:none!important;font-size:11px!important;font-weight:700!important;line-height:14px!important;letter-spacing:.02em!important;color:#7a5d00!important;width:max-content!important;padding:3px 10px 3px 8px!important;border-radius:999px!important;background:#fdeaa7!important;margin-bottom:6px!important;font-size:11.5px!important}`,
+  `${P} #app .conversation-panel .message-bubble-container .bg-n-solid-amber::before{content:url("data:image/svg+xml,%3Csvg%20class%3D%22lucide%20lucide-lock%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2212%22%20height%3D%2212%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%237a5d00%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20%3E%20%3Crect%20width%3D%2218%22%20height%3D%2211%22%20x%3D%223%22%20y%3D%2211%22%20rx%3D%222%22%20ry%3D%222%22%20%2F%3E%20%3Cpath%20d%3D%22M7%2011V7a5%205%200%200%201%2010%200v4%22%20%2F%3E%20%3C%2Fsvg%3E") " Nota interna · o paciente não vê"!important;display:flex!important;align-items:center!important;gap:5px!important;width:auto!important;height:auto!important;position:static!important;margin:0 0 5px!important;padding:0!important;background:none!important;font-size:11px!important;font-weight:700!important;line-height:14px!important;letter-spacing:.02em!important;color:#7a5d00!important;width:max-content!important;padding:3px 10px 3px 8px!important;border-radius:999px!important;background:#fdeaa7!important;margin-bottom:6px!important;font-size:11.5px!important}`,
   `${P} #app .conversation-panel .message-bubble-container.dd-ap-anuncio .bg-n-solid-amber{display:block!important;max-width:460px!important;padding:8px 14px 8px 10px!important;border-radius:18px!important;cursor:pointer!important;transition:box-shadow .18s,transform .18s,border-color .18s!important}`,
   `${P} #app .conversation-panel .message-bubble-container.dd-ap-anuncio .bg-n-solid-amber:hover{border-color:#e9cf74!important;box-shadow:0 4px 14px rgba(122,93,0,.14)!important;transform:translateY(-1px)!important}`,
   `${P} #app .conversation-panel .message-bubble-container.dd-ap-anuncio .bg-n-solid-amber::before{margin:0 0 7px!important}`,
@@ -46,11 +50,17 @@ const LINHAS_NOTA = [
   `${P} #app .conversation-panel .message-bubble-container .bg-n-solid-amber.dd-nota-corta > .text-xs{display:flex!important;align-items:center!important}`,
   `${P} #app .conversation-panel .message-bubble-container .bg-n-solid-amber.dd-nota-corta > .text-xs::before{content:"Ver nota inteira"!important;display:inline-flex!important;align-items:center!important;margin-right:auto!important;padding-right:14px!important;background:url("data:image/svg+xml,%3Csvg%20class%3D%22lucide%20lucide-chevron-right%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%237a5d00%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20%3E%20%3Cpath%20d%3D%22m9%2018%206-6-6-6%22%20%2F%3E%20%3C%2Fsvg%3E") right center/12px no-repeat!important;color:#7a5d00!important;font-size:12px!important;font-weight:600!important}`,
   `${D} #app .conversation-panel .message-bubble-container .bg-n-solid-amber{background:#3b3320!important;border-color:#5c4a1d!important;color:#e9d9a6!important}`,
-  `${D} #app .conversation-panel .message-bubble-container .bg-n-solid-amber::before{content:url("data:image/svg+xml,%3Csvg%20class%3D%22lucide%20lucide-lock%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2212%22%20height%3D%2212%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%23ffd279%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20%3E%20%3Crect%20width%3D%2218%22%20height%3D%2211%22%20x%3D%223%22%20y%3D%2211%22%20rx%3D%222%22%20ry%3D%222%22%20%2F%3E%20%3Cpath%20d%3D%22M7%2011V7a5%205%200%200%201%2010%200v4%22%20%2F%3E%20%3C%2Fsvg%3E") " Nota privada · o paciente não vê"!important;background:#5a4a1a!important;color:#ffd279!important}`,
+  `${D} #app .conversation-panel .message-bubble-container .bg-n-solid-amber::before{content:url("data:image/svg+xml,%3Csvg%20class%3D%22lucide%20lucide-lock%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2212%22%20height%3D%2212%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%23ffd279%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20%3E%20%3Crect%20width%3D%2218%22%20height%3D%2211%22%20x%3D%223%22%20y%3D%2211%22%20rx%3D%222%22%20ry%3D%222%22%20%2F%3E%20%3Cpath%20d%3D%22M7%2011V7a5%205%200%200%201%2010%200v4%22%20%2F%3E%20%3C%2Fsvg%3E") " Nota interna · o paciente não vê"!important;background:#5a4a1a!important;color:#ffd279!important}`,
   `${D} #app .conversation-panel .message-bubble-container .bg-n-solid-amber > .text-xs{color:#b9a35a!important}`,
   `${D} #app .conversation-panel .message-bubble-container .bg-n-solid-amber:hover{border-color:#7a6128!important;box-shadow:0 4px 14px rgba(0,0,0,.35)!important}`,
   `${D} #app .conversation-panel .message-bubble-container .bg-n-solid-amber.dd-nota-corta > .text-xs::before{color:#ffd279!important;background-image:url("data:image/svg+xml,%3Csvg%20class%3D%22lucide%20lucide-chevron-right%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%23ffd279%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20%3E%20%3Cpath%20d%3D%22m9%2018%206-6-6-6%22%20%2F%3E%20%3C%2Fsvg%3E")!important}`,
   `${D} #app .conversation-panel .message-bubble-container .bg-n-solid-amber .prose a{color:#53bdeb!important}`,
+  `${P} #app .conversation-panel .message-bubble-container[data-dd-nt-oculta]{display:none!important}`,
+  `${P} #app .conversation-panel .message-bubble-container .bg-n-solid-amber.dd-nota-leitura{padding:6px 12px!important;max-width:460px!important}`,
+  `${P} #app .conversation-panel .message-bubble-container .bg-n-solid-amber.dd-nota-leitura::before,${P} #app .conversation-panel .message-bubble-container .bg-n-solid-amber.dd-nota-leitura > .text-xs{display:none!important}`,
+  `${P} #app .conversation-panel .message-bubble-container .bg-n-solid-amber.dd-nota-leitura > .gap-3.flex.flex-col > .overflow-hidden,${P} #app .conversation-panel .message-bubble-container .bg-n-solid-amber.dd-nota-leitura > .gap-3.flex.flex-col > .gap-2.flex.flex-wrap{display:none!important}`,
+  `${P} #app .conversation-panel .message-bubble-container .bg-n-solid-amber.dd-nota-leitura > .gap-3.flex.flex-col > .dd-leit{display:block!important;margin:0!important;overflow:hidden!important;white-space:nowrap!important;text-overflow:ellipsis!important;font-size:13.5px!important;line-height:20px!important;font-weight:500!important}`,
+  `${D} #app .conversation-panel .message-bubble-container .bg-n-solid-amber.dd-nota-leitura > .gap-3.flex.flex-col > .dd-leit{color:#e9d9a6!important}`,
   `@media (prefers-reduced-motion:reduce){${P} #app .conversation-panel .message-bubble-container .bg-n-solid-amber{transition:none!important}${P} #app .conversation-panel .message-bubble-container .bg-n-solid-amber:hover{transform:none!important}}`,
 ];
 
@@ -141,7 +151,7 @@ export const LOGICA_NOTAS_JS = String.raw`
     return out;
   }
   function linkDoAnuncio(hrefs){
-    var l = hrefs || [], i; for (i = 0; i < l.length; i++) if (/^https:\/\/([a-z0-9-]+\.)*(fb\.me|facebook\.com)(\/|$)/i.test(String(l[i]))) return String(l[i]);
+    var l = hrefs || [], i; for (i = 0; i < l.length; i++) if (/^${ENDERECO_DE_ANUNCIO_FONTE}/i.test(String(l[i]))) return String(l[i]);
     return '';
   }
   function quemEscreveu(autor, hora){
@@ -151,9 +161,34 @@ export const LOGICA_NOTAS_JS = String.raw`
     if (h) return 'Escrita às ' + h;
     return '';
   }
+  // a nota da leitura da visão: «🖼️ Leitura da imagem:\n«texto»» (ou «📄 Leitura do arquivo»). Devolve { tipo, corpo } com o texto sem as aspas e numa linha só, ou null se a nota é outra coisa
+  function leituraDaNota(texto){
+    var t = String(texto == null ? '' : texto).replace(/^\s+/, ''), m = /^(?:🖼\uFE0F?|📄)\s*Leitura d[ao] (imagem|arquivo)\s*:?\s*/.exec(t);
+    if (!m) return null;
+    var c = t.slice(m[0].length).replace(/^«\s*/, '').replace(/\s*»\s*$/, '').replace(/\s+/g, ' ').replace(/^\s+|\s+$/g, '');
+    return { tipo: m[1] === 'arquivo' ? 'arquivo' : 'imagem', corpo: c };
+  }
+  // a linha única da nota: «🖼️ Imagem lida: começo do texto… ›» (o começo vai até «max» letras, cortado numa palavra inteira; o CSS ainda põe reticências se a linha não couber)
+  function linhaDaLeitura(l, max){
+    var rot = l && l.tipo === 'arquivo' ? '📄 Arquivo lido' : '🖼️ Imagem lida', c = l ? String(l.corpo) : '', lim = max > 0 ? max : 70;
+    if (!c) return rot + ' ›';
+    if (c.length > lim) { var corte = c.slice(0, lim), esp = corte.lastIndexOf(' '); c = (esp > lim * 0.5 ? corte.slice(0, esp) : corte).replace(/[\s.,;:!?-]+$/, '') + '…'; }
+    return rot + ': ' + c + ' ›';
+  }
+  // a mensagem do paciente que a leitura leu é a MINIATURA DO ANÚNCIO? A MESMA regra do servidor (ehMiniaturaDeAnuncio, chatwoot-leitura-de-anexo.ts): o servidor só deixa de ler a foto nesse formato, então a tela só esconde a nota nele
+  // (senão a nota de uma foto de exame que o servidor LEU sumiria da tela). Valem ao mesmo tempo: mensagem do paciente; UM anexo só, imagem; a ÚLTIMA linha é o endereço do anúncio, sozinha; antes dela há o título em negrito (**título**)
+  function mensagemDeAnuncio(m){
+    if (!m || (m.message_type !== 0 && m.message_type !== 'incoming')) return false; // o servidor aceita as duas formas de «paciente»
+    var anexos = Array.isArray(m.attachments) ? m.attachments : [];
+    if (anexos.length !== 1 || !anexos[0] || anexos[0].file_type !== 'image') return false;
+    if (typeof m.content !== 'string') return false;
+    var linhas = m.content.replace(/\s+$/, '').split(/\r?\n/), ultima = String(linhas[linhas.length - 1] == null ? '' : linhas[linhas.length - 1]).replace(/^\s+|\s+$/g, '');
+    if (!/^\S+$/.test(ultima) || !/^${ENDERECO_DE_ANUNCIO_FONTE}/i.test(ultima)) return false;
+    return linhas.slice(0, -1).some(function(l){ return /^\s*\*\*[^*\n]+\*\*\s*$/.test(l); });
+  }
   function passouDeTres(rolagem, altura){ return Number(rolagem) > Number(altura) + 2; }
   function cliqueAbreNota(emInterativo, temSelecao){ return !emInterativo && !temSelecao; }
-  return { lerAnuncio: lerAnuncio, textoDoAnuncio: textoDoAnuncio, linkDoAnuncio: linkDoAnuncio, quemEscreveu: quemEscreveu, passouDeTres: passouDeTres, cliqueAbreNota: cliqueAbreNota };
+  return { leituraDaNota: leituraDaNota, linhaDaLeitura: linhaDaLeitura, mensagemDeAnuncio: mensagemDeAnuncio, lerAnuncio: lerAnuncio, textoDoAnuncio: textoDoAnuncio, linkDoAnuncio: linkDoAnuncio, quemEscreveu: quemEscreveu, passouDeTres: passouDeTres, cliqueAbreNota: cliqueAbreNota };
 `;
 
 /**
@@ -178,7 +213,7 @@ export const GLUE_NOTAS_JS = String.raw`
     if (rotulo) m.setAttribute('aria-label', rotulo); else m.setAttribute('aria-labelledby', 'dd-m-tit');
     var fundo = ntEl('div', 'dd-m-fundo'); fundo.addEventListener('click', function(){ ntFechar(false); });
     var cx = ntEl('div', 'dd-m-caixa');
-    var topo = ntEl('div', 'dd-m-topo'); topo.appendChild(ntEl('span', 'dd-m-priv', 'Nota privada · o paciente não vê'));
+    var topo = ntEl('div', 'dd-m-topo'); topo.appendChild(ntEl('span', 'dd-m-priv', 'Nota interna · o paciente não vê'));
     var x = ntEl('button', 'dd-m-x'); x.type = 'button'; x.setAttribute('aria-label', 'Fechar'); x.addEventListener('click', function(){ ntFechar(false); }); topo.appendChild(x);
     m.appendChild(fundo); m.appendChild(cx);
     return { m: m, cx: cx, topo: topo, x: x };
@@ -210,7 +245,7 @@ export const GLUE_NOTAS_JS = String.raw`
   // a nota comum: quem escreveu e a hora, a nota inteira (clone do texto, com os links), «Copiar texto» e «Fechar»
   function ntAbrirNota(b){
     var prose = b.querySelector('.prose'); if (!prose) return;
-    var c = ntCaixa('Nota privada'), cx = c.cx;
+    var c = ntCaixa('Nota interna'), cx = c.cx;
     var bc = b.closest('.message-bubble-container'), av = bc && bc.querySelector('[class*="grid-area:avatar"] img');
     var quem = LNT.quemEscreveu(av ? av.getAttribute('alt') : '', ntHora(b));
     cx.appendChild(c.topo); if (quem) cx.appendChild(ntEl('div', 'dd-m-quem', quem));
@@ -254,6 +289,33 @@ export const GLUE_NOTAS_JS = String.raw`
       f.insertBefore(el, f.firstChild);
     }
   }
+  // as notas de leitura da visão: a da miniatura do anúncio some; as outras viram UMA linha (o modal mostra a leitura inteira)
+  function ntLeituras(){
+    var cs = document.querySelectorAll('.conversation-panel > .message-bubble-container'), i, porId = null;
+    for (i = 0; i < cs.length; i++) {
+      var c = cs[i], b = c.querySelector('.bg-n-solid-amber');
+      if (!b) { if (c.hasAttribute('data-dd-nt-oculta')) c.removeAttribute('data-dd-nt-oculta'); continue; } // o Vue reaproveitou o contêiner escondido para uma mensagem que NÃO é nota (sem âmbar): ela não pode continuar escondida
+      var p = b.querySelector('.prose'), lt = p ? LNT.leituraDaNota(p.innerText || p.textContent || '') : null;
+      if (!lt) { // o Vue reaproveitou o contêiner para uma nota que NÃO é leitura: o que pusemos nele sai (senão o CSS esconderia o texto da nota comum)
+        if (b.classList.contains('dd-nota-leitura')) {
+          b.classList.remove('dd-nota-leitura'); var ff = b.querySelector(':scope > .gap-3.flex.flex-col'), velho = ff && ff.querySelector(':scope > .dd-leit'); if (velho) ff.removeChild(velho);
+        }
+        if (c.hasAttribute('data-dd-nt-oculta')) c.removeAttribute('data-dd-nt-oculta');
+        continue;
+      }
+      if (porId === null) {
+        porId = {}; try { var ch = conversa(); var ms = (ch && ch.messages) || []; for (var k = 0; k < ms.length; k++) porId[ms[k].id] = ms[k]; } catch (e) {}
+      }
+      var id = String(c.id || '').replace(/^message/, ''), m = porId[id], de = m && m.content_attributes && m.content_attributes.dd_leitura_de, origem = de != null ? porId[de] : null;
+      if (origem && LNT.mensagemDeAnuncio(origem)) { if (!c.hasAttribute('data-dd-nt-oculta')) c.setAttribute('data-dd-nt-oculta', '1'); continue; }
+      if (c.hasAttribute('data-dd-nt-oculta')) c.removeAttribute('data-dd-nt-oculta');
+      var f = b.querySelector(':scope > .gap-3.flex.flex-col'); if (!f) continue;
+      var tx = LNT.linhaDaLeitura(lt, 70), no = f.querySelector(':scope > .dd-leit');
+      if (!no) { no = ntEl('div', 'dd-leit'); f.insertBefore(no, f.firstChild); }
+      if (no.textContent !== tx) no.textContent = tx;
+      if (!b.classList.contains('dd-nota-leitura')) b.classList.add('dd-nota-leitura');
+    }
+  }
   function ntCortes(){
     var l = document.querySelectorAll(NT_NOTAS), i;
     for (i = 0; i < l.length; i++) {
@@ -266,13 +328,16 @@ export const GLUE_NOTAS_JS = String.raw`
     clearTimeout(ntSaiT); ntFechar(true);
     var m = document.getElementById('dd-anc-modal'); if (m && m.parentNode) m.parentNode.removeChild(m);
     var l = document.querySelectorAll('.dd-anc'), i; for (i = 0; i < l.length; i++) if (l[i].parentNode) l[i].parentNode.removeChild(l[i]);
-    l = document.querySelectorAll('.dd-ap-anuncio, .dd-nota-corta'); for (i = 0; i < l.length; i++) l[i].classList.remove('dd-ap-anuncio', 'dd-nota-corta');
+    l = document.querySelectorAll('.dd-leit'); for (i = 0; i < l.length; i++) if (l[i].parentNode) l[i].parentNode.removeChild(l[i]);
+    l = document.querySelectorAll('[data-dd-nt-oculta]'); for (i = 0; i < l.length; i++) l[i].removeAttribute('data-dd-nt-oculta');
+    l = document.querySelectorAll('.dd-ap-anuncio, .dd-nota-corta, .dd-nota-leitura'); for (i = 0; i < l.length; i++) l[i].classList.remove('dd-ap-anuncio', 'dd-nota-corta', 'dd-nota-leitura');
     l = document.querySelectorAll('.bg-n-solid-amber[aria-haspopup]'); for (i = 0; i < l.length; i++) l[i].removeAttribute('aria-haspopup');
   }
   function atualizarNotas(){
     if (!visualWap()) { if (ntAtivo) { ntAtivo = false; limparNotas(); } return; }
     ntAtivo = true;
     try { ntMontar(); } catch (e) {}
+    try { ntLeituras(); } catch (e) {}
     try { ntCortes(); } catch (e) {}
   }
 `;

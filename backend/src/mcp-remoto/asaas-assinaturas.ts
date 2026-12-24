@@ -8,6 +8,7 @@
  * Cliente: só um cadastro que JÁ existe (clienteId ou CPF/CNPJ); cadastrar é asaas_criar_cliente. Cartão nunca entra pelo chat.
  */
 import { ErroDeEntrada } from '../franquia-mcp/travas.js';
+import { idAssinaturaValido } from './asaas-ids.js';
 import { mascararDigitosSeguidos } from '../lib/pii.js';
 import { STATUS as STATUS_COBRANCA, type ContaAsaas } from './asaas.js';
 import {
@@ -48,7 +49,7 @@ export function cicloValido(v: unknown): Ciclo {
 
 function idDaAssinatura(v: unknown): string {
   const id = String(v ?? '').trim();
-  if (!/^sub_[A-Za-z0-9]{6,40}$/.test(id)) throw new ErroDeEntrada('assinaturaId inválido (esperado algo como sub_VXJBYgP2u0eO; veja em asaas_assinaturas)');
+  if (!idAssinaturaValido(id)) throw new ErroDeEntrada('assinaturaId inválido (esperado algo como sub_VXJBYgP2u0eO; veja em asaas_assinaturas)');
   return id;
 }
 
