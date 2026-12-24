@@ -649,8 +649,10 @@ export interface ResumoDoCiclo {
   candidatoCalaria: number;
   /** mensagens ao paciente que NÃO saíram (nem foram registradas como mandadas) porque a caixa não entrega */
   semEntrega: number;
-  /** mensagens (retomada, encerramento, rotinas) seguradas por etiqueta do CONTATO ou por não ter dado para ler as etiquetas dele */
+  /** mensagens (retomada, encerramento, rotinas) seguradas por etiqueta do CONTATO */
   noContato: number;
+  /** mensagens (idem) que esperaram o ciclo seguinte porque não deu para ler as etiquetas do contato (erro do Chatwoot ou teto de leituras do ciclo) */
+  contatoSemLeitura: number;
 }
 
 /**
@@ -886,7 +888,7 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
     });
   }
   const leiturasDeContato = { feitas: 0 };
-  const resumo: ResumoDoCiclo = { conversas: conversas.length, truncada, disparos: 0, faltando: 0, perdidas: {}, etiquetas: 0, falhas: 0, primeiraVez, noKommo: 0, comTemplate: 0, semTemplate: 0, desligados: 0, noTeto: 0, candidatoCalado: 0, candidatoCalaria: 0, cerebroCalou: 0, cerebroAdaptou: 0, semEntrega: 0, noContato: 0 };
+  const resumo: ResumoDoCiclo = { conversas: conversas.length, truncada, disparos: 0, faltando: 0, perdidas: {}, etiquetas: 0, falhas: 0, primeiraVez, noKommo: 0, comTemplate: 0, semTemplate: 0, desligados: 0, noTeto: 0, candidatoCalado: 0, candidatoCalaria: 0, cerebroCalou: 0, cerebroAdaptou: 0, semEntrega: 0, noContato: 0, contatoSemLeitura: 0 };
   const mudancas: Array<Mudanca & { conversationId: number }> = [];
   if (primeiraVez) mudancas.push({ conversationId: 0, tipo: 'criar', campo: CAMPO_PARTIDA, valor: '1', desde: agora, inicial: true });
   const pendentes: Array<{ c: ConversaRegua; vistos: ReadonlyMap<string, Visto> }> = [];
@@ -1105,14 +1107,14 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
         // Vale no seco também (o seco não deve «enviar» o que o ligado seguraria). Não deu para ler / teto de leituras = não manda neste ciclo (lado seguro: a regra vive horas).
         if ((falaComOPaciente || retomadaAoPaciente) && deps.etiquetasDoContato && c.contatoId) {
           const v = await conferirEtiquetasDoContato({ chave: `${caixa}|${c.contatoId}`, contatoId: c.contatoId, ler: deps.etiquetasDoContato, memoria: memoriaDosContatos, leituras: leiturasDeContato, agora: agora.getTime() });
-          if (v.tipo !== 'livre') {
+          if (v.tipo === 'segura') {
             resumo.noContato++;
-            const motivo = v.tipo === 'segura' ? `o contato tem a etiqueta «${v.etiqueta}»` : v.motivo;
-            if (notarCandidato(`contato|${slug}|${caixa}|${c.id}|${d.regra}|${d.chave}|${v.tipo}`)) {
-              const campos = { caixa, slug, conversa: c.id, contato: c.contatoId, regra: d.regra, modo };
-              if (v.tipo === 'segura') logger.info(campos, `${ID_REGUA}: degrau barrado — ${motivo}`);
-              else logger.warn(campos, `${ID_REGUA}: degrau barrado — ${motivo}`);
-            }
+            if (notarCandidato(`contato|${slug}|${caixa}|${c.id}|${d.regra}|${d.chave}`)) logger.info({ caixa, slug, conversa: c.id, contato: c.contatoId, regra: d.regra, modo }, `${ID_REGUA}: degrau barrado — o contato tem a etiqueta «${v.etiqueta}»`);
+            continue;
+          }
+          if (v.tipo === 'sem-leitura') {
+            // uma linha por ciclo (numa queda do Chatwoot seriam centenas): o resto fica só na contagem
+            if (resumo.contatoSemLeitura++ === 0) logger.warn({ caixa, slug, conversa: c.id, contato: c.contatoId, regra: d.regra, modo }, `${ID_REGUA}: retomada/rotina espera o próximo ciclo — ${v.motivo}`);
             continue;
           }
         }

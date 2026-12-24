@@ -49,6 +49,7 @@ import { falasDaConversa, portaoDoCartao, type Fala, type PortasDaIa, type Memor
 import { candidatasDoRegistro, notaDeGenteDepois, pausouDesde, type EventoDoRegistro } from './chatwoot-sofia-retomada.js';
 import { janelaDe24hAberta, primeiroNome, proximaDataDaConversa, renderizar, variaveisDoModeloCampoACampo, type ConversaRegua, type DadosDaUnidade } from './chatwoot-regua.js';
 import { nomeDoModeloAprovado } from './chatwoot-unidades.js';
+import { camposDoTexto } from './chatwoot-modelos.js';
 import { FINALIDADE_DA_REGUA } from './modelos-finalidades.js';
 import type { EnvioTemplate } from './chatwoot-regua-worker.js';
 
@@ -126,7 +127,8 @@ export function candidatosAprovados(aprovados: AprovadosDaCaixa, u: DadosDaUnida
   const r: CandidatoAprovado[] = [];
   for (const modelo of MODELOS_ESCOLHIVEIS) {
     if (textos[modelo.base] === undefined) continue;
-    const nomeNaMeta = nomeDoModeloAprovado(modelo.base, u.prefixoModelos, u.prefixoMetaCurto, aprovados);
+    // havendo mais de uma versão aprovada da chave (Kapso recria o modelo com outro sufixo), vale a que pede as variáveis que o texto tem
+    const nomeNaMeta = nomeDoModeloAprovado(modelo.base, u.prefixoModelos, u.prefixoMetaCurto, aprovados, camposDoTexto(textos[modelo.base]!).length);
     if (!aprovados.has(nomeNaMeta)) continue;
     r.push({ modelo, nomeNaMeta, naMeta: aprovados.get(nomeNaMeta) ?? null });
   }

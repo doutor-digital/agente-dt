@@ -15,14 +15,17 @@
 
 import { ETIQUETAS_QUE_SEGURAM_NO_ENVIO } from './chatwoot-regua.js';
 
-/** quanto vale «o contato não tem etiqueta» (uma etiqueta posta agora é vista em até isto) */
-export const VALIDADE_DO_LIVRE_MS = 5 * 60_000;
-/** quanto vale «o contato está marcado» (marcado segura; tirar a etiqueta libera em até isto — o lado seguro é demorar) */
-export const VALIDADE_DO_MARCADO_MS = 30 * 60_000;
+/** quanto vale «o contato não tem etiqueta» (uma etiqueta posta agora é vista em até isto); não menor que o intervalo do ciclo (10 min), senão cada ciclo relê todo mundo */
+export const VALIDADE_DO_LIVRE_MS = 10 * 60_000;
+/** quanto vale «o contato está marcado» (marcado segura; tirar a etiqueta libera em até isto — o lado seguro é demorar; o «Devolver para a Sofia» é raro e a regra vive horas) */
+export const VALIDADE_DO_MARCADO_MS = 2 * 3600_000;
 /** quanto vale «não consegui ler» (não martela o Chatwoot durante uma queda) */
 export const VALIDADE_DA_FALHA_MS = 60_000;
-/** teto de leituras de contato por ciclo e caixa: o excedente espera o ciclo seguinte (primeira rodada com 994 contatos marcados não faz 994 chamadas de uma vez) */
-export const MAX_LEITURAS_DE_CONTATO_POR_CICLO = 40;
+/**
+ * teto de leituras de contato por ciclo e caixa: o excedente espera o ciclo seguinte (primeira rodada com 994 contatos marcados não faz 994 chamadas de uma vez). Contato já na memória
+ * (marcado ou livre) NÃO gasta o teto: só gasta quem nunca foi lido ou venceu a validade, então os marcados saem da frente em poucos ciclos.
+ */
+export const MAX_LEITURAS_DE_CONTATO_POR_CICLO = 100;
 const TETO_DA_MEMORIA = 20_000;
 
 export type VeredictoDoContato = { tipo: 'livre' } | { tipo: 'segura'; etiqueta: string } | { tipo: 'sem-leitura'; motivo: string };

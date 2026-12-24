@@ -1581,7 +1581,8 @@ test('lado seguro: não deu para ler as etiquetas do contato (erro ou null) → 
   };
   const r1 = await perdidoComContato(lido);
   assert.equal(r1.mensagens.length, 0);
-  assert.ok(r1.resumo.noContato >= 1);
+  assert.equal(r1.resumo.noContato, 0, 'falha de leitura não é «contato marcado»');
+  assert.ok(r1.resumo.contatoSemLeitura >= 1);
   estado = 'nulo';
   assert.equal((await perdidoComContato(lido)).mensagens.length, 0);
   estado = 'ok';

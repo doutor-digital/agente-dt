@@ -184,3 +184,12 @@ test('configDaLinha guarda o curto válido e descarta o inválido (o resto da un
   assert.equal('prefixoMetaCurto' in configDaLinha(linha({ ...base, prefixoMetaCurto: 7 })).dadosModelos, false);
   assert.equal('prefixoMetaCurto' in configDaLinha(linha(base)).dadosModelos, false);
 });
+
+test('guarda do desenho: nenhuma chave da régua é «outra chave + _ + 6 letras/dígitos» (senão o curto confundiria as duas)', () => {
+  for (const a of BASES) {
+    for (const b of BASES) {
+      if (a === b || !b.startsWith(`${a}_`)) continue;
+      assert.ok(!/^[a-z0-9]{6}$/.test(b.slice(a.length + 1)), `${b} seria lido como a chave ${a} com sufixo da Kapso`);
+    }
+  }
+});
