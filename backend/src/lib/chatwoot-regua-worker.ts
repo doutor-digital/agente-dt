@@ -86,7 +86,7 @@ import { ehConversaJunta, maisTarde, reguaPorPessoa, ultimaDaPessoa } from './ch
 import { caixasDoCartaoUnicoNaLista } from './chatwoot-cartao-unico-caixas.js';
 import { ultimoPedidoDeSaidaDoContato } from './disparo/chatwoot/mensagens.js';
 import { classificarMensagem } from './crm-demora/regras.js';
-import { USUARIO_ROBO, pausaDoContatoLigada } from './chatwoot-pausa.js';
+import { USUARIO_ROBO, _esquecerConectores, pausaDoContatoLigada, robosDaConta } from './chatwoot-pausa.js';
 import { atributosParaGravar, etapasDaCaixa, etapasDoContexto } from './chatwoot-etapas.js';
 import { textosDoSlug } from './chatwoot-modelos.js';
 import { modoDaDemora, numeroDaGerenteNoBanco } from './crm-demora/gerente.js';
@@ -454,36 +454,9 @@ async function lerUltimaDoPaciente(ctx: ContextoChatwoot, conversationId: number
   return null;
 }
 
-/**
- * Os usuários que são ROBÔ nesta conta: o 2 de sempre (`classificarMensagem` já o trata como robô) e o conector que o Chatwoot disser (uma clínica de conta própria tem
- * outro id) — o mesmo padrão de `crm-demora/ciclo.ts` (`robosDaConta`). A leitura do `/api/v1/profile` (fora do caminho da conta, 5 s no máximo) é guardada UMA vez por
- * conta: o sucesso por 1 h; a FALHA por 5 min (um ciclo), seguindo com o conjunto padrão — nunca uma chamada por conversa. A chave leva a conta e o token (conta própria por clínica).
- */
-const conectoresPorConta = new Map<string, { id: number | null; ate: number }>();
-const DURACAO_DO_CONECTOR_MS = 3600_000;
-const DURACAO_DA_FALHA_DO_CONECTOR_MS = 5 * 60_000;
-export const _esquecerConectores = (): void => conectoresPorConta.clear();
-export async function robosDaContaDaRegua(ctx: ContextoChatwoot, agora: number = Date.now()): Promise<ReadonlySet<number>> {
-  const robos = new Set<number>([USUARIO_ROBO]);
-  const conta = ctx.conta;
-  if (!conta) return robos;
-  const k = `${conta.url}|${conta.conta}|${conta.token}`;
-  let g = conectoresPorConta.get(k);
-  if (!g || g.ate < agora) {
-    let id: number | null = null;
-    try {
-      const r = await ctx.fetch(`${conta.url}/api/v1/profile`, { headers: { api_access_token: conta.token, Accept: 'application/json' }, signal: AbortSignal.timeout(5_000) });
-      const n = r.ok ? Number(((await r.json().catch(() => null)) as { id?: unknown } | null)?.id) : NaN;
-      id = Number.isInteger(n) && n > 0 ? n : null;
-    } catch {
-      id = null;
-    }
-    g = { id, ate: agora + (id === null ? DURACAO_DA_FALHA_DO_CONECTOR_MS : DURACAO_DO_CONECTOR_MS) };
-    conectoresPorConta.set(k, g);
-  }
-  if (g.id !== null) robos.add(g.id);
-  return robos;
-}
+/** Os usuários que são ROBÔ nesta conta (o 2 e o conector da conta, com cache): ver `robosDaConta` em chatwoot-pausa.ts — a pausa da Sofia usa a MESMA leitura. */
+export const robosDaContaDaRegua = robosDaConta;
+export { _esquecerConectores };
 
 /**
  * Esta mensagem é fala HUMANA da equipe? A MESMA classificação do CRM-demora (`classificarMensagem`): usuário do CRM e o eco do celular da unidade (sem remetente,
