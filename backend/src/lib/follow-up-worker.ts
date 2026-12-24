@@ -584,12 +584,29 @@ async function varrer(): Promise<void> {
   }
 }
 
-/** Até quanto tempo DEPOIS de a janela fechar a varredura ainda procura escada interrompida (cobre a noite, em que a unidade não varre). */
-const MARGEM_DA_JANELA_MIN = 24 * 60;
+/**
+ * Até quanto tempo DEPOIS de a janela fechar a varredura ainda procura escada interrompida: 72 h cobrem sexta → segunda (a unidade só varre em horário comercial; a rede
+ * da Suzanne, seg–sex) e o feriado, e é o alcance da leitura de cartões (`etapasDosLeads`, 3 dias): mais velho que isso o cartão nem está na leitura.
+ */
+export const MARGEM_DA_JANELA_MIN = 72 * 60;
+/** Por volta e por unidade: leitura barata (até 200 conversas), mas só estas fecham — cada uma lê e grava no Kommo, e o `varrer` espera. */
+const MAX_FECHAMENTOS_POR_VOLTA = 20;
+
+/** A faixa de `lastMessageAt` das conversas cuja janela de 23 h fechou, e há no máximo `MARGEM_DA_JANELA_MIN`. PURA. */
+export function faixaDaJanelaFechada(agora: Date): { depoisDe: Date; ate: Date } {
+  const ate = inicioDaJanela(agora);
+  return { depoisDe: new Date(ate.getTime() - MARGEM_DA_JANELA_MIN * 60_000), ate };
+}
 
 /** Alguma etapa desta regra tem degrau de PAGAMENTO (Pix antecipado / «pula se pagou»)? A escada do Pix tem degrau de 24 h que nunca cabe na janela de 23 h: não se carimba. */
 export function etapaComEscadaDePagamento(regras: ReadonlyArray<{ statusId: number; steps: unknown }>, statusId: number): boolean {
   return regras.some((r) => r.statusId === statusId && Array.isArray(r.steps) && (r.steps as Degrau[]).some((d) => d.pularSePagou === true || d.soPix === true));
+}
+
+/** A escada do cartão (mesma escolha da cobrança: regra do motivo, senão a da etapa; sem degraus = sem escada). Não olha o funil: aqui só interessa a escada que JÁ andou. */
+function escadaDoCartao(regras: ReadonlyArray<{ statusId: number; lossReasonId?: number | null; steps: unknown }>, statusId: number, lossReasonId: number | null): Degrau[] | null {
+  const r = regras.find((x) => x.statusId === statusId && (x.lossReasonId ?? null) === lossReasonId) ?? regras.find((x) => x.statusId === statusId && (x.lossReasonId ?? null) === null);
+  return r && Array.isArray(r.steps) && r.steps.length > 0 ? (r.steps as Degrau[]) : null;
 }
 
 /**
@@ -597,70 +614,96 @@ export function etapaComEscadaDePagamento(regras: ReadonlyArray<{ statusId: numb
  * mas o cartão precisa terminar como terminava quando o salto levava ao último degrau: `escada concluída` + «Sem resposta» + `sumiu`. Sem isso o `parados-worker`
  * (que só lê `escada concluída`) nunca leva o cartão para PERDIDO «Não interagiu».
  *
- * PURA. Só escada SEM pagamento e só quem a régua ainda poderia ter cobrado: sem motivo de parada (concluída/parada ficam como estão), cartão sem pausa, sem
- * opt-out, sem «já é paciente» e sem motivo de perda intocável. A consulta marcada é conferida por quem chama (precisa do banco).
+ * PURA. Só escada SEM pagamento e só quem a régua ainda poderia ter cobrado: degrau de fato enviado (`followUpLastAt`; pular degrau de Pix avança o passo sem enviar),
+ * sem motivo de parada (concluída/parada ficam como estão), cartão sem pausa, sem opt-out, sem «já é paciente», sem motivo de perda intocável, com escada para a etapa e
+ * motivo e com degrau faltando. Os bloqueios que precisam do banco/Kommo (consulta marcada, pausa com data, equipe falou, pediu para sair) vêm de `DepsDaJanela.barrar`.
  */
 export function escadaFechadaPelaJanela(
-  conv: { followUpStep: number; followUpStoppedReason: string | null; lastMessageAt: Date },
+  conv: { followUpStep: number; followUpLastAt: Date | null; followUpStoppedReason: string | null; lastMessageAt: Date },
   estado: Pick<EstadoDoLead, 'statusId' | 'lossReasonId' | 'pausada' | 'naoContatar' | 'paciente'> | undefined,
-  regras: ReadonlyArray<{ statusId: number; steps: unknown }>,
+  regras: ReadonlyArray<{ statusId: number; lossReasonId?: number | null; steps: unknown }>,
   agora: Date,
 ): boolean {
-  if (conv.followUpStep < 1 || conv.followUpStoppedReason !== null) return false;
+  if (conv.followUpStep < 1 || conv.followUpLastAt === null || conv.followUpStoppedReason !== null) return false;
   if ((agora.getTime() - conv.lastMessageAt.getTime()) / 60_000 <= JANELA_WHATSAPP_MIN) return false;
   if (!estado || estado.statusId == null) return false;
   if (estado.pausada || estado.naoContatar || estado.paciente || ehIntocavel(estado.lossReasonId)) return false;
-  if (!regras.some((r) => r.statusId === estado.statusId)) return false;
+  const escada = escadaDoCartao(regras, estado.statusId, estado.lossReasonId);
+  if (!escada || conv.followUpStep >= escada.length) return false;
   return !etapaComEscadaDePagamento(regras, estado.statusId);
 }
 
 export interface DepsDaJanela {
   /** conversas com degrau enviado, sem motivo de parada, cuja janela fechou há no máximo `MARGEM_DA_JANELA_MIN` (as mais novas primeiro) */
-  conversas(): Promise<Array<{ id: string; leadId: string; followUpStep: number; followUpStoppedReason: string | null; lastMessageAt: Date }>>;
-  temConsultaMarcada(leadId: number): Promise<boolean>;
+  conversas(): Promise<Array<{ id: string; leadId: string; followUpStep: number; followUpLastAt: Date | null; followUpStoppedReason: string | null; lastMessageAt: Date }>>;
+  /**
+   * As travas que o laço principal aplica antes de cobrar e que precisam do banco/Kommo: consulta marcada, pausa com data (widget), paciente de rede social calado,
+   * pedido de SAIR, equipe falou por último / não entregue. null = pode fechar. `{ motivo }` = NÃO carimba; com motivo, grava-o como parada (como o laço principal faz),
+   * sem motivo (pausa temporária) só pula.
+   */
+  barrar(conv: { id: string; leadId: string }): Promise<{ motivo: string | null } | null>;
   /** marca `escada concluída` SE a conversa ainda está como foi lida (atômico); false = outro processo mexeu */
   concluir(conv: { id: string; followUpStep: number }): Promise<boolean>;
-  /** os mesmos carimbos do último degrau: `sumiu` e «Sem resposta» no cartão */
+  /** grava o motivo de parada de quem a trava barrou (só se a conversa ainda não tem) */
+  pararPor(conv: { id: string }, motivo: string): Promise<void>;
+  /** os mesmos carimbos do último degrau: `sumiu` e «Sem resposta» no cartão (as falhas do Kommo são engolidas lá dentro, como no último degrau) */
   carimbarSemResposta(leadId: number): Promise<void>;
   agora(): Date;
 }
 
-/** Devolve quantas escadas fechou. Não envia nada. */
+/** Devolve quantas escadas fechou (no máximo `MAX_FECHAMENTOS_POR_VOLTA`). Não envia nada. Uma conversa que falha não derruba o resto. */
 export async function fecharEscadasInterrompidas(
   d: DepsDaJanela,
-  regras: ReadonlyArray<{ statusId: number; steps: unknown }>,
+  regras: ReadonlyArray<{ statusId: number; lossReasonId?: number | null; steps: unknown }>,
   etapas: ReadonlyMap<number, Pick<EstadoDoLead, 'statusId' | 'lossReasonId' | 'pausada' | 'naoContatar' | 'paciente'>>,
+  maximo: number = MAX_FECHAMENTOS_POR_VOLTA,
 ): Promise<number> {
   let fechadas = 0;
   for (const conv of await d.conversas()) {
+    if (fechadas >= maximo) break;
     const leadId = Number(conv.leadId);
     if (!Number.isFinite(leadId)) continue;
     if (!escadaFechadaPelaJanela(conv, etapas.get(leadId), regras, d.agora())) continue;
-    if (await d.temConsultaMarcada(leadId)) continue;
-    if (!(await d.concluir(conv))) continue;
-    await d.carimbarSemResposta(leadId);
-    fechadas++;
+    try {
+      const barrada = await d.barrar(conv);
+      if (barrada) {
+        if (barrada.motivo) await d.pararPor(conv, barrada.motivo);
+        continue;
+      }
+      if (!(await d.concluir(conv))) continue;
+      await d.carimbarSemResposta(leadId);
+      fechadas++;
+    } catch (err) {
+      logger.warn({ err: String(err), conversationId: conv.id }, 'follow-up: falha ao fechar uma escada interrompida pela janela — segue');
+    }
   }
   return fechadas;
 }
 
-async function fecharEscadasQueAJanelaEncerrou(unit: Unit, regras: ReadonlyArray<{ statusId: number; steps: unknown }>, etapas: ReadonlyMap<number, EstadoDoLead>): Promise<void> {
+async function fecharEscadasQueAJanelaEncerrou(unit: Unit, regras: ReadonlyArray<{ statusId: number; lossReasonId: number | null; steps: unknown }>, etapas: ReadonlyMap<number, EstadoDoLead>): Promise<void> {
+  const parar = (convId: string, motivo: string) => prisma.conversation.updateMany({ where: { id: convId, followUpStoppedReason: null }, data: { followUpStoppedReason: motivo } });
   const fechadas = await fecharEscadasInterrompidas(
     {
-      conversas: () =>
-        prisma.conversation.findMany({
-          where: {
-            unitId: unit.id,
-            followUpStep: { gte: 1 },
-            followUpStoppedReason: null,
-            lastMessageAt: { lte: inicioDaJanela(), gt: new Date(inicioDaJanela().getTime() - MARGEM_DA_JANELA_MIN * 60_000) },
-          },
+      conversas: () => {
+        const { depoisDe, ate } = faixaDaJanelaFechada(new Date());
+        return prisma.conversation.findMany({
+          where: { unitId: unit.id, followUpStep: { gte: 1 }, followUpStoppedReason: null, followUpLastAt: { not: null }, lastMessageAt: { lte: ate, gt: depoisDe } },
           orderBy: { lastMessageAt: 'desc' },
-          take: 60,
-          select: { id: true, leadId: true, followUpStep: true, followUpStoppedReason: true, lastMessageAt: true },
-        }),
-      temConsultaMarcada: async (leadId) =>
-        (await prisma.spineLeadLink.findFirst({ where: { unitId: unit.id, kommoLeadId: leadId, spineIdSchedule: { not: null } }, select: { id: true } })) !== null,
+          take: 200,
+          select: { id: true, leadId: true, followUpStep: true, followUpLastAt: true, followUpStoppedReason: true, lastMessageAt: true },
+        });
+      },
+      barrar: async (conv) => {
+        const leadId = Number(conv.leadId);
+        if (await leadPausadoPorJanela(unit.id, leadId)) return { motivo: null };
+        if (await pacienteDeRedeSocialCalado(unit, conv.leadId)) return { motivo: null };
+        if (conversaPediuParaSair(await textosDoPaciente(conv.id))) return { motivo: MOTIVO_PEDIU_PARA_SAIR };
+        const temConsulta = await prisma.spineLeadLink.findFirst({ where: { unitId: unit.id, kommoLeadId: leadId, spineIdSchedule: { not: null } }, select: { id: true } });
+        if (temConsulta) return { motivo: 'consulta marcada' }; // o mesmo motivo que o laço principal grava
+        const cobranca = await decisaoDeCobrancaDoLead(unit, leadId).catch(() => 'cobrar' as const);
+        if (cobranca === 'cobrar' || cobranca === 'esperar_leitura') return null;
+        return { motivo: MOTIVO_PARADA_LEITURA[cobranca] };
+      },
       concluir: async (conv) =>
         (
           await prisma.conversation.updateMany({
@@ -668,10 +711,13 @@ async function fecharEscadasQueAJanelaEncerrou(unit: Unit, regras: ReadonlyArray
             data: { followUpStoppedReason: MOTIVO_ESCADA_CONCLUIDA },
           })
         ).count === 1,
+      pararPor: async (conv, motivo) => {
+        await parar(conv.id, motivo);
+      },
       carimbarSemResposta: async (leadId) => {
         carimbarContato(unit.id, leadId, { desfecho: 'sumiu' });
         await carimbarSemResposta(unit, leadId, createKommoClient(unit));
-        logger.info({ unit: unit.slug, leadId }, 'follow-up: a janela de 24 h fechou com a escada incompleta — fechada e marcada «Sem resposta»');
+        logger.info({ unit: unit.slug, leadId }, 'follow-up: a janela de 24 h fechou com a escada incompleta — escada concluída; carimbo «Sem resposta» pedido ao Kommo');
       },
       agora: () => new Date(),
     },
