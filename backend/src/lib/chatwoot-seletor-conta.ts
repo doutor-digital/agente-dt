@@ -13,7 +13,8 @@
  * QUANDO APARECE (só quando o servidor deixa: e-mail em `CHATWOOT_SELETOR_CONTA_EMAILS`; o bloco inteiro nem entra no `menu.js` com a lista vazia, que é o padrão):
  *  - na CHEGADA depois do login: o Chatwoot entra em /app/accounts/N/dashboard SEM recarregar; a tela abre uma vez por aba (sessionStorage `dd-seletor-visto`), só se a pessoa tem 2 contas ou mais.
  *    Link direto de conversa/contato (/conversations/123…) nunca abre a tela;
- *  - quando a pessoa pede: o endereço termina em `#clinicas`, ou `window.ddAbrirSeletorDeClinica()`;
+ *  - quando a pessoa pede: o ITEM «Trocar de clínica» do menu da esquerda (como a aba «Grupos»; só existe para quem o servidor liberou e que tem 2 contas ou mais), o endereço
+ *    terminado em `#clinicas`, ou `window.ddAbrirSeletorDeClinica()`;
  *  - o «✕», a tecla Esc e o clique na clínica em que já está fecham; o clique em outra clínica ABRE a conta dela (`/app/accounts/N/dashboard`, carregando a página: a loja do Chatwoot é de uma conta só).
  *
  * Cuidados (testados): CSS escopado em `html[data-dd-seletor]` e SEM barra invertida; nós novos fora do `#app` do Vue (nenhum nó do Chatwoot é trocado ou movido); todo texto vindo do servidor ou do
@@ -348,8 +349,9 @@ const SELETOR_JS = String.raw`(function(){
   // explicito = a pessoa pediu (#clinicas); senão é a chegada depois do login (uma vez por aba, só com 2 contas ou mais, e falha em silêncio)
   function abrir(explicito){
     if (estado || liberado === false) return;
-    if (!explicito) { if (jaVisto()) return; tentou = true; }
-    if (!sessao()) return;
+    if (!explicito && jaVisto()) return;
+    if (!sessao()) return; // ainda sem login (a página de entrada): não gasta a chance da chegada, que vale quando a sessão existir
+    if (!explicito) tentou = true;
     pedir().then(function(r){
       if (r.desligado) { liberado = false; marcarVisto(); return; }
       if (estado) return;
@@ -362,6 +364,67 @@ const SELETOR_JS = String.raw`(function(){
   }
   window.ddAbrirSeletorDeClinica = function(){ abrir(true); };
 
+  // ── O item «Trocar de clínica» no menu da esquerda (como a aba «Grupos»): copiado do «Contatos», com o mesmo visual. Só nasce depois de o SERVIDOR liberar (e-mail da lista) e de a pessoa ter 2 contas
+  // ou mais; antes disso, e para todo o resto do mundo, o menu fica exatamente como está. O clique abre a tela (o endereço #clinicas é o reserva: Ctrl+clique e «abrir em nova aba» também funcionam).
+  var MARCA_MENU = 'data-dd-clinicas-menu', CONTATOS = 'aside a[href*="/contacts"], nav a[href*="/contacts"]', NOSSOS = '[data-numeros-menu],[data-relatorios-menu],[data-resgate-menu],[data-ia-menu],[data-grupos-menu]';
+  var ICONE_MENU = '<path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z"/><path d="M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/><path d="M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2"/><path d="M10 6h4"/><path d="M10 10h4"/><path d="M10 14h4"/><path d="M10 18h4"/>';
+  var podeTrocar = false, consultouMenu = false, tentarMenuDepoisDe = 0, vigiaMenu = null;
+  function itemAtual(){ return document.querySelector('[' + MARCA_MENU + ']'); }
+  function primeiroTexto(n){
+    for (var i = 0; i < n.childNodes.length; i++) {
+      var c = n.childNodes[i];
+      if (c.nodeType === 3 && c.nodeValue.trim()) return c;
+      if (c.nodeType === 1) { var f = primeiroTexto(c); if (f) return f; }
+    }
+    return null;
+  }
+  function itemDoMenu(){
+    var ja = itemAtual();
+    if (!podeTrocar) { if (ja && ja.parentNode) ja.parentNode.removeChild(ja); return; }
+    if (ja && ja.isConnected !== false) return;
+    var contatos = document.querySelector(CONTATOS); if (!contatos) return;
+    var base = contatos.closest('li') || contatos, novo = base.cloneNode(true);
+    novo.setAttribute(MARCA_MENU, '1');
+    var link = novo.tagName === 'A' ? novo : novo.querySelector('a');
+    if (link) {
+      link.setAttribute('href', HASH); link.removeAttribute('aria-current'); link.removeAttribute('target');
+      ['router-link-active', 'router-link-exact-active', 'text-n-slate-12', 'bg-n-alpha-2', 'font-medium'].forEach(function(k){ link.classList.remove(k); });
+      link.classList.add('text-n-slate-11');
+    }
+    [].slice.call(novo.querySelectorAll('ul, [role="group"]')).forEach(function(u){ if (u.parentNode) u.parentNode.removeChild(u); });
+    var t = primeiroTexto(novo); if (t) t.nodeValue = 'Trocar de clínica';
+    var velho = novo.querySelector('svg, [class^="i-"], [class*=" i-"]');
+    if (velho && velho.parentNode) {
+      var orig = base.querySelector('svg, [class^="i-"], [class*=" i-"]'), r = orig && orig.getBoundingClientRect ? orig.getBoundingClientRect() : null, lado = r && r.width ? Math.round(r.width) : 16;
+      var svg = document.createElementNS(NS, 'svg');
+      svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('width', String(lado)); svg.setAttribute('height', String(lado)); svg.setAttribute('fill', 'none'); svg.setAttribute('stroke', 'currentColor');
+      svg.setAttribute('stroke-width', '2'); svg.setAttribute('stroke-linecap', 'round'); svg.setAttribute('stroke-linejoin', 'round'); svg.setAttribute('aria-hidden', 'true'); svg.style.flexShrink = '0';
+      var cls = String(velho.getAttribute('class') || '').split(/\s+/).filter(function(k){ return k && !/^i-/.test(k); }).join(' ');
+      if (cls) svg.setAttribute('class', cls);
+      svg.innerHTML = ICONE_MENU; velho.parentNode.replaceChild(svg, velho);
+    }
+    novo.addEventListener('click', function(ev){
+      if (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.button === 1) return; // nova aba/janela: o navegador abre o #clinicas
+      ev.preventDefault(); ev.stopPropagation(); abrir(true);
+    }, true);
+    var nossos = document.querySelectorAll(NOSSOS), depois = nossos.length ? nossos[nossos.length - 1] : base;
+    depois.parentNode.insertBefore(novo, depois.nextSibling);
+  }
+  // o servidor diz se esta pessoa pode (e se tem 2 contas ou mais); uma pergunta por página, e só quando o menu do Chatwoot já nasceu (sem menu não há onde pôr o item)
+  function prepararMenu(){
+    if (consultouMenu || liberado === false || Date.now() < tentarMenuDepoisDe) return;
+    if (!/\/app\/accounts\//.test(location.pathname) || !sessao() || !document.querySelector(CONTATOS)) return;
+    consultouMenu = true;
+    pedir().then(function(r){
+      if (r.desligado) { liberado = false; marcarVisto(); if (vigiaMenu) { vigiaMenu.disconnect(); vigiaMenu = null; } return; }
+      if (!r.ok) { consultouMenu = false; tentarMenuDepoisDe = Date.now() + 30000; return; } // falha passageira: tenta de novo daqui a 30 s, não a cada mudança da tela
+      liberado = true; podeTrocar = r.dados.contas.length >= 2; itemDoMenu();
+      if (!podeTrocar && vigiaMenu) { vigiaMenu.disconnect(); vigiaMenu = null; } // uma conta só: não há o que trocar, o vigia do menu não tem mais serviço
+    });
+  }
+  function passarMenu(){ try { if (podeTrocar) itemDoMenu(); else prepararMenu(); } catch (e) {} }
+  try { if (typeof MutationObserver === 'function') { vigiaMenu = new MutationObserver(passarMenu); vigiaMenu.observe(document.documentElement, { childList: true, subtree: true }); } } catch (e) {}
+
   // o Chatwoot troca de rota sem recarregar: confere o endereço a cada troca (a Navigation API avisa de todas; sem ela, de reserva, a cada 1,2 s só comparando texto)
   var temNavegacao = false, relogio = 0;
   function ver(){
@@ -370,6 +433,7 @@ const SELETOR_JS = String.raw`(function(){
       var pedido = location.hash === HASH;
       if (pedido) { if (!hashTratado) { hashTratado = true; abrir(true); } }
       else { hashTratado = false; if (!estado && L.ehChegada(location.pathname, jaVisto())) abrir(false); }
+      passarMenu();
     } catch (e) {}
   }
   window.addEventListener('hashchange', ver);

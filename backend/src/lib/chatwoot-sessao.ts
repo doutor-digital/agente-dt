@@ -91,17 +91,13 @@ export async function conferirSessao(req: Request, res: Response, sessao: Sessao
 }
 
 /**
- * Só a PESSOA (o perfil da sessão), sem conta pedida: para a tela que lista TODAS as contas dela (o seletor de clínica). Mesma conferência, o mesmo cache de 5 min
- * e o mesmo teto de consultas de `conferirSessao`; quem chama decide o que fazer com cada conta (a lista vem do perfil, nunca do pedido).
+ * Só a PESSOA (o perfil da sessão), sem conta pedida e SEM escrever a resposta: para a tela que lista TODAS as contas dela (o seletor de clínica), que responde com a PRÓPRIA
+ * recusa (não revela se está ligada). Mesma conferência, o mesmo cache de 5 min e o mesmo teto de consultas de `conferirSessao`; quem chama decide o que fazer com cada conta
+ * (a lista vem do perfil, nunca do pedido). Devolve o perfil ou o motivo de não valer.
  */
-export async function conferirPerfil(res: Response, sessao: SessaoChatwoot, statusInvalida: 401 | 403): Promise<PerfilDoChatwoot | null> {
+export async function perfilDoAmbiente(sessao: SessaoChatwoot): Promise<PerfilDoChatwoot | Exclude<Conferencia, QuemEsta | 'sem-conta'>> {
   const base = contextoDoAmbiente();
-  const perfil = base ? await perfilDaSessao(base, sessao) : 'indisponivel';
-  if (typeof perfil === 'string') {
-    recusarSessao(res, perfil, statusInvalida);
-    return null;
-  }
-  return perfil;
+  return base ? perfilDaSessao(base, sessao) : 'indisponivel';
 }
 
 /** A resposta para uma sessão que não passou. O funil recusa login inválido com 403; a assistente, com 401. */

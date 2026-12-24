@@ -9,7 +9,7 @@
  *   Rastreio      = `chatwoot-origem`  (origem e campanha no contato)
  * O estado é o MESMO que o console e as portas do código usam (`panoramaDaUnidade`: linha da tela, senão o `.env`, senão o padrão do catálogo; `fora` conta como desligado), nunca uma
  * cópia: o selo não pode dizer «ativa» numa unidade em que a porta diz «seco». Conta com mais de uma unidade (a conta do ambiente pode abrigar várias): todas iguais = esse estado;
- * diferentes = `misto`. Conta SEM unidade cadastrada (ex.: ainda sem linha em `units`) vai com os três estados `null`: a tela diz «sem dados de status» em vez de inventar «a ligar».
+ * diferentes = `misto`. Só contam as unidades com configuração (um slug do mapa sem unidade cadastrada não entra no selo). Conta SEM unidade cadastrada (ex.: ainda sem linha em `units`) vai com os três estados `null`: a tela diz «sem dados de status» em vez de inventar «a ligar».
  *
  * Só leitura; nada é gravado. O número de conversas abertas NÃO vem daqui: o navegador pergunta ao próprio Chatwoot (conta a conta, com o login da pessoa), então o servidor não faz
  * 14 chamadas por abertura da tela.
@@ -94,7 +94,10 @@ export function contasDoSeletor(perfil: unknown, portas: PortasDoSeletor): Conta
     const primeira = unidades[0];
     const nome = texto(a?.name, 80) || (slugs.length === 1 ? primeira?.nomeDaClinica ?? '' : '') || `Conta ${conta}`;
     const cidade = slugs.length === 1 && primeira?.cidade ? [primeira.cidade, ufDoEndereco(primeira.endereco)].filter(Boolean).join(' · ') : null;
-    const selo = (k: ChaveDoSelo) => agrupar(slugs.map((s) => portas.estado(s, AUTOMACAO_DO_SELO[k])));
+    // os selos só leem unidades que o servidor CONHECE (têm configuração): um slug do mapa de contas sem unidade cadastrada não tem estado de verdade, e a porta
+    // devolveria «desligado» — o selo mentiria «a ligar» (ou «em parte» ao lado de uma unidade boa). Nenhuma unidade resolvida = sem dado (`null`).
+    const resolvidos = slugs.filter((s) => !!portas.unidade(s));
+    const selo = (k: ChaveDoSelo) => agrupar(resolvidos.map((s) => portas.estado(s, AUTOMACAO_DO_SELO[k])));
     saida.push({
       conta,
       nome,

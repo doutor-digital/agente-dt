@@ -95,6 +95,15 @@ test('DADOS: conta com várias unidades — iguais = esse estado; diferentes = m
   assert.equal(dados.contasDoSeletor({ accounts: [{ id: 5 }] }, portas)[0]!.papel, 'agent', 'sem papel no perfil = o menor');
 });
 
+test('DADOS: os selos só leem unidades RESOLVIDAS — um slug do mapa sem unidade cadastrada não vira «desligado» nem «misto»; nenhum resolvido = sem dado', () => {
+  const comFantasma: PortasDoSeletor = { ...portas, unidadesDaConta: (c) => (c === 1 ? ['doutor-hernia-cidade-um', 'slug-sem-cadastro'] : c === 3 ? ['slug-sem-cadastro'] : portas.unidadesDaConta(c)) };
+  const r = dados.contasDoSeletor(PERFIS.admin, comFantasma);
+  const um = r.find((c) => c.conta === 1)!;
+  assert.deepEqual([um.ia, um.capi, um.origem], ['ligado', 'ligado', 'ligado'], 'o slug fantasma não rebaixa a unidade boa para «misto»');
+  const so = r.find((c) => c.conta === 3)!;
+  assert.deepEqual([so.ia, so.capi, so.origem], [null, null, null], 'só slug sem cadastro: «Sem dados de status», não «a ligar»');
+});
+
 test('PORTÃO: sem lista de e-mails o seletor está desligado; e-mail confere em minúsculas e sem espaço; lixo é ignorado', () => {
   assert.deepEqual(dados.emailsDoSeletor({}), []);
   assert.deepEqual(dados.emailsDoSeletor({ CHATWOOT_SELETOR_CONTA_EMAILS: ' Ana@Exemplo.test ; "bia@exemplo.test", lixo ' }), ['ana@exemplo.test', 'bia@exemplo.test']);
@@ -131,13 +140,19 @@ test('API: DESLIGADA por padrão — 404 «desligado» sem nem conferir a sessã
   assert.equal(r.cab['Cache-Control'], 'no-store');
 });
 
-test('API: sem login = 401; login inválido = 401; e-mail FORA da lista = a mesma resposta de desligado (ninguém descobre quem está na lista), sem nenhum dado de conta', async () => {
+test('API: sem login, login inválido e e-mail FORA da lista dão a MESMA resposta que o desligado (404 «desligado»): ligado não se denuncia, e ninguém descobre quem está na lista', async () => {
+  const desligado = resp(); await seletorContaHandler(pedido('admin'), asRes(desligado)); // chave vazia
   process.env.CHATWOOT_SELETOR_CONTA_EMAILS = 'ana@exemplo.test';
-  const sem = resp(); await seletorContaHandler(pedido(null), asRes(sem)); assert.equal(sem.codigo, 401);
-  const ruim = resp(); await seletorContaHandler(pedido('naoexiste'), asRes(ruim)); assert.equal(ruim.codigo, 401);
+  const sem = resp(); await seletorContaHandler(pedido(null), asRes(sem));
+  const ruim = resp(); await seletorContaHandler(pedido('naoexiste'), asRes(ruim));
   const fora = resp(); await seletorContaHandler(pedido('fora'), asRes(fora));
-  assert.equal(fora.codigo, 404);
-  assert.deepEqual(fora.corpo, { desligado: true });
+  for (const [nome, r] of [['sem login', sem], ['login inválido', ruim], ['fora da lista', fora]] as const) {
+    assert.equal(r.codigo, desligado.codigo, nome);
+    assert.deepEqual(r.corpo, desligado.corpo, nome);
+    assert.equal(r.cab['Cache-Control'], 'no-store', nome);
+  }
+  assert.equal(desligado.codigo, 404);
+  assert.deepEqual(desligado.corpo, { desligado: true });
   assert.ok(!JSON.stringify(fora.corpo).includes('Cidade'));
 });
 
@@ -250,6 +265,13 @@ class No {
   value = ''; hidden = false; href = ''; src = ''; alt = ''; id = ''; type = ''; title = ''; placeholder = ''; autocomplete = '';
   ouvintes = new Map<string, Array<(ev: any) => void>>();
   constructor(tag: string, public doc?: Doc) { this.tagName = tag.toUpperCase(); }
+  get childNodes(): Array<No | Texto> { return this.children; }
+  get classList() { const o = this; return { add: (k: string) => { if (!o.classes.includes(k)) o.className = [...o.classes, k].join(' '); }, remove: (k: string) => { o.className = o.classes.filter((c) => c !== k).join(' '); } }; }
+  get nextSibling(): No | Texto | null { const i = this.parentNode ? this.parentNode.children.indexOf(this) : -1; return i >= 0 ? this.parentNode!.children[i + 1] ?? null : null; }
+  get isConnected(): boolean { for (let n: No | null = this; n; n = n.parentNode) if (n.tagName === 'HTML') return true; return false; }
+  insertBefore<T extends No | Texto>(n: T, ref: No | Texto | null): T { this.solta(n); const i = ref ? this.children.indexOf(ref) : -1; if (i < 0) this.children.push(n); else this.children.splice(i, 0, n); return n; }
+  replaceChild(novo: No, velho: No) { this.solta(novo); const i = this.children.indexOf(velho); this.children[i] = novo; velho.parentNode = null; return velho; }
+  cloneNode(fundo: boolean): No { const c = new No(this.tagName, this.doc); c.attrs = { ...this.attrs }; c.href = this.href; if (fundo) for (const f of this.children) c.appendChild(f instanceof No ? f.cloneNode(true) : new Texto(f.nodeValue)); return c; }
   get className(): string { return this.attrs.class ?? ''; }
   set className(v: string) { this.attrs.class = v; }
   get classes(): string[] { return this.className.split(/\s+/).filter(Boolean); }
@@ -268,8 +290,16 @@ class No {
   querySelector(sel: string): No | null { return this.querySelectorAll(sel)[0] ?? null; }
   matches(sel: string): boolean {
     return sel.split(',').some((g) => {
-      const cs = g.trim().split(/\s+/); let n: No | null = this;
-      const um = (x: No, c: string) => { const m = /^([a-zA-Z0-9]*)((?:\.[\w-]+)*)$/.exec(c); if (!m) throw new Error('seletor que o DOM de teste não entende: ' + c); if (m[1] && x.tagName !== m[1].toUpperCase()) return false; return (m[2]!.match(/\.[\w-]+/g) ?? []).every((p) => x.classes.includes(p.slice(1))); };
+      const cs = g.trim().split(/\s+(?=(?:[^"]*"[^"]*")*[^"]*$)/); let n: No | null = this;
+      const um = (x: No, c: string) => {
+        const m = /^([a-zA-Z0-9]*)((?:\.[\w-]+|\[[^\]]+\])*)$/.exec(c); if (!m) throw new Error('seletor que o DOM de teste não entende: ' + c);
+        if (m[1] && x.tagName !== m[1].toUpperCase()) return false;
+        return (m[2]!.match(/\.[\w-]+|\[[^\]]+\]/g) ?? []).every((p) => {
+          if (p[0] === '.') return x.classes.includes(p.slice(1));
+          const a = /^\[([\w-]+)(?:([*^]?)="([^"]*)")?\]$/.exec(p); if (!a) throw new Error('atributo que o DOM de teste não entende: ' + p);
+          const v = x.attrs[a[1]!]; if (a[3] === undefined) return v !== undefined; return a[2] === '*' ? (v ?? '').includes(a[3]) : a[2] === '^' ? (v ?? '').startsWith(a[3]) : v === a[3];
+        });
+      };
       if (!um(this, cs[cs.length - 1]!)) return false;
       for (let i = cs.length - 2; i >= 0; i--) { n = n.parentNode; while (n && !um(n, cs[i]!)) n = n.parentNode; if (!n) return false; }
       return true;
@@ -286,6 +316,8 @@ class Doc {
   documentElement = new No('html', this); head = new No('head', this); body = new No('body', this); activeElement: No | null = null; cookie = '';
   ouvintes = new Map<string, Set<Ouvinte>>();
   constructor() { this.documentElement.appendChild(this.head); this.documentElement.appendChild(this.body); }
+  querySelector(sel: string) { return this.documentElement.querySelector(sel); }
+  querySelectorAll(sel: string) { return this.documentElement.querySelectorAll(sel); }
   createElement(t: string) { return new No(t, this); }
   createElementNS(_n: string, t: string) { return new No(t, this); }
   createTextNode(t: string) { return new Texto(t); }
@@ -298,7 +330,7 @@ class Doc {
 const SESSAO = 'cw_d_session_info=' + encodeURIComponent(JSON.stringify({ 'access-token': 'tk', client: 'cl', uid: 'ana@exemplo.test' }));
 type Mundo = ReturnType<typeof mundo>;
 type Opcoes = {
-  caminho?: string; hash?: string; semSessao?: boolean; visto?: boolean; storageQuebrado?: boolean;
+  caminho?: string; hash?: string; semSessao?: boolean; menu?: boolean; visto?: boolean; storageQuebrado?: boolean;
   servidor?: { status?: number; corpo?: unknown; cai?: boolean; pendura?: boolean }; abertas?: Record<number, number | 'erro'>;
 };
 const RESPOSTA_PADRAO = () => ({
@@ -340,11 +372,26 @@ function mundo(op: Opcoes = {}) {
   Object.assign(janela, { top: janela, addEventListener: (t: string, f: () => void) => ouvintesJanela.push([t, f]), navigation: { addEventListener: (t: string, f: () => void) => navegacao.push([t, f]) } });
   const history = { state: null, replaceState(_s: unknown, _t: string, u: string) { location.hash = u.includes('#') ? u.slice(u.indexOf('#')) : ''; } };
   const intervalos: Array<() => void> = [];
-  const rodar = (js: string) => new Function('window', 'document', 'location', 'sessionStorage', 'localStorage', 'fetch', 'history', 'setInterval', 'clearInterval', js)(
-    janela, doc, location, sessionStorage, localStorage, fetchF, history, (f: () => void) => { intervalos.push(f); return intervalos.length; }, () => {},
+  // o menu da esquerda do Chatwoot (aside > nav > ul): «Contatos» e, se pedido, o item «Grupos» que a gente já põe (o seletor entra depois dos nossos)
+  const menuDoCrm = () => {
+    const aside = doc.createElement('aside'), nav = doc.createElement('nav'), ul = doc.createElement('ul'); aside.appendChild(nav); nav.appendChild(ul);
+    const li = doc.createElement('li'), a = doc.createElement('a'), ic = doc.createElement('span'), tx = doc.createElement('span');
+    a.setAttribute('href', '/app/accounts/1/contacts'); a.className = 'router-link-active text-n-slate-12 bg-n-alpha-2 font-medium'; ic.className = 'i-lucide-contact size-4'; tx.textContent = 'Contatos';
+    a.appendChild(ic); a.appendChild(tx); li.appendChild(a); ul.appendChild(li);
+    const gr = doc.createElement('li'); gr.setAttribute('data-grupos-menu', '1'); gr.textContent = 'Grupos'; ul.appendChild(gr);
+    const fim = doc.createElement('li'); fim.textContent = 'Configurações'; ul.appendChild(fim);
+    doc.body.appendChild(aside);
+    return { aside, ul, li, gr, fim };
+  };
+  const menu = op.menu ? menuDoCrm() : null;
+  const observadores: Array<{ cb: () => void; ativo: boolean }> = [];
+  class FalsoObservador { o = { cb: () => {}, ativo: false }; constructor(cb: () => void) { this.o.cb = cb; observadores.push(this.o); } observe() { this.o.ativo = true; } disconnect() { this.o.ativo = false; } }
+  const rodar = (js: string) => new Function('window', 'document', 'location', 'sessionStorage', 'localStorage', 'fetch', 'history', 'setInterval', 'clearInterval', 'MutationObserver', js)(
+    janela, doc, location, sessionStorage, localStorage, fetchF, history, (f: () => void) => { intervalos.push(f); return intervalos.length; }, () => {}, FalsoObservador,
   );
   return {
-    doc, location, assinados, gravacoesSessao, pedidos, voo, janela, ouvintesJanela, navegacao, intervalos, armazem, rodar,
+    doc, location, assinados, gravacoesSessao, pedidos, voo, janela, ouvintesJanela, navegacao, intervalos, armazem, rodar, menu, observadores, criarMenu: menuDoCrm,
+    mutar() { for (const o of observadores) if (o.ativo) o.cb(); },
     avisarRota(caminho?: string) { if (caminho) location.pathname = caminho; for (const [, f] of navegacao) f(); },
     avisarHash(h: string) { location.hash = h; for (const [t, f] of ouvintesJanela) if (t === 'hashchange') f(); },
     raiz: () => doc.body.children.find((c): c is No => c instanceof No && c.id === 'dd-seletor') ?? null,
@@ -359,7 +406,7 @@ const selosDe = (c: No) => c.querySelectorAll('.dd-sc-chip').map((x) => x.textCo
 const classesDosSelos = (c: No) => c.querySelectorAll('.dd-sc-chip').map((x) => x.classes.filter((k) => k !== 'dd-sc-chip').join(','));
 function tecla(m: Mundo, key: string, extra: Record<string, unknown> = {}) { let impediu = false; m.doc.disparar('keydown', { type: 'keydown', key, preventDefault() { impediu = true; }, ...extra }); return impediu; }
 function clicar(alvo: No, extra: Record<string, unknown> = {}) {
-  let impediu = false; const ev = { type: 'click', target: alvo, button: 0, preventDefault() { impediu = true; }, ...extra };
+  let impediu = false; const ev = { type: 'click', target: alvo, button: 0, preventDefault() { impediu = true; }, stopPropagation() {}, ...extra };
   for (let n: No | null = alvo; n; n = n.parentNode) for (const f of n.ouvintes.get('click') ?? []) f(ev);
   return impediu;
 }
@@ -370,6 +417,8 @@ test('TELA: o servidor desligado (lista vazia) = o bloco NEM entra no menu.js, n
   assert.equal(ui.seletorContaLigado({ CHATWOOT_SELETOR_CONTA_EMAILS: ' , ; ' }), false);
   const sem = montarMenuJs('https://agente.exemplo.test');
   assert.ok(!sem.includes('__ddSeletorConta'));
+  for (const marca of ['data-dd-clinicas-menu', 'Trocar de clínica', 'ddAbrirSeletorDeClinica', '#clinicas', 'dd-seletor', 'contas-status']) assert.ok(!sem.includes(marca), `sem a lista nem «${marca}» entra no menu.js`);
+  assert.equal(montarMenuJs('https://agente.exemplo.test', [], {}, [], []), sem, 'só os dados do ambiente mudam o menu: a chave do seletor desligada não deixa rastro');
   new Function(sem); // parseia
   process.env.CHATWOOT_SELETOR_CONTA_EMAILS = 'ana@exemplo.test';
   try {
@@ -378,6 +427,8 @@ test('TELA: o servidor desligado (lista vazia) = o bloco NEM entra no menu.js, n
     new Function(com); // erro de sintaxe derrubaria o menu, a assistente e o guia
     assert.ok(com.includes(';try{\n(function(){\n  if (window.top !== window || window.__ddSeletorConta)'), 'bloco independente: um try só dele');
     assert.ok(!com.includes('ana@exemplo.test'), 'e-mail de ninguém vai no arquivo público');
+    // PROVA DO «0 BYTE»: ligado = o desligado + o bloco do seletor NO FIM, e mais nada (nem uma linha no menu em si)
+    assert.equal(com, sem + ';try{\n' + ui.seletorContaJs('"https://agente.exemplo.test"', process.env) + '\n}catch(e){}\n');
   } finally { delete process.env.CHATWOOT_SELETOR_CONTA_EMAILS; }
   new Function(JS);
 });
@@ -623,4 +674,76 @@ test('EXPOSTO: window.ddAbrirSeletorDeClinica() abre a tela em qualquer rota (pa
   assert.ok(m.raiz());
   (m.janela.ddAbrirSeletorDeClinica as () => void)(); await tick();
   assert.equal(m.doc.body.children.filter((c) => c instanceof No && c.id === 'dd-seletor').length, 1);
+});
+
+// ───────────── 6. o item «Trocar de clínica» no menu (como a aba Grupos) e a chegada sem sessão ─────────────
+const itemDoMenu = (m: Mundo) => m.doc.querySelector('[data-dd-clinicas-menu]');
+
+test('MENU: com a lista e 2 contas ou mais nasce o item «Trocar de clínica» logo depois dos itens nossos (Grupos), copiado do «Contatos» (texto, ícone e destaque trocados); o clique abre a tela', async () => {
+  const m = mundo({ caminho: '/app/accounts/1/conversations/55', menu: true }); m.rodar(JS); await tick();
+  const item = itemDoMenu(m)!;
+  assert.ok(item, 'o item entrou, mesmo numa rota que NÃO é a chegada (link direto não abre a tela, mas o menu ganha o item)');
+  assert.equal(m.raiz(), null, 'e a tela não abriu sozinha');
+  const lis = m.menu!.ul.children as No[];
+  assert.deepEqual(lis.map((l) => l.textContent), ['Contatos', 'Grupos', 'Trocar de clínica', 'Configurações'], 'depois do Grupos e antes do resto');
+  const link = item.querySelector('a')!;
+  assert.equal(link.getAttribute('href'), '#clinicas');
+  assert.ok(!link.classes.includes('router-link-active') && !link.classes.includes('bg-n-alpha-2') && link.classes.includes('text-n-slate-11'), 'sem o destaque do «Contatos»');
+  assert.equal(item.querySelectorAll('svg').length, 1, 'o ícone de Contatos foi trocado pelo nosso');
+  assert.ok(!item.querySelector('.i-lucide-contact'));
+  assert.equal(m.menu!.li.textContent, 'Contatos', 'o item original não foi tocado');
+  assert.equal(m.pedidos.filter((p) => p.url.includes('contas-status')).length, 1, 'uma pergunta ao servidor para o menu');
+  assert.equal(clicar(item.querySelector('span')!), true, 'o clique é nosso (não segue o href)');
+  await tick();
+  assert.ok(m.raiz(), 'o clique abre «Em qual clínica você quer entrar?»');
+  assert.equal(m.pedidos.filter((p) => p.url.includes('contas-status')).length, 2, 'a tela pede dados frescos (os selos mudam)');
+  clicar(m.raiz()!.querySelector('.dd-sc-x')!);
+  assert.equal(m.raiz(), null);
+  assert.ok(itemDoMenu(m), 'fechar a tela não tira o item');
+  assert.equal(clicar(item.querySelector('span')!, { ctrlKey: true }), false, 'Ctrl+clique: o navegador abre o #clinicas numa aba nova');
+});
+
+test('MENU: sem o item quando não é para a pessoa — servidor diz «desligado» (404), só 1 conta, sem sessão, ou o menu do Chatwoot ainda não nasceu (nada é perguntado)', async () => {
+  const desligado = mundo({ menu: true, servidor: { status: 404, corpo: { desligado: true } } }); desligado.rodar(JS); await tick();
+  assert.equal(itemDoMenu(desligado), null);
+  assert.equal(desligado.observadores.every((o) => !o.ativo), true, 'servidor dispensou: o vigia do menu para');
+  desligado.mutar(); await tick();
+  assert.equal(desligado.pedidos.filter((p) => p.url.includes('contas-status')).length, 1, 'perguntou uma vez e parou');
+  const uma = mundo({ menu: true, servidor: { corpo: { quem: {}, contas: RESPOSTA_PADRAO().contas.slice(0, 1) } } }); uma.rodar(JS); await tick();
+  assert.equal(itemDoMenu(uma), null, 'uma conta só: nada para trocar');
+  assert.equal(uma.observadores.every((o) => !o.ativo), true);
+  const sem = mundo({ menu: true, semSessao: true }); sem.rodar(JS); await tick();
+  assert.equal(itemDoMenu(sem), null); assert.equal(sem.pedidos.length, 0);
+  const semMenu = mundo({ caminho: '/app/accounts/1/conversations/5' }); semMenu.rodar(JS); await tick();
+  assert.equal(semMenu.pedidos.length, 0, 'sem menu na tela não há o que perguntar');
+  const login = mundo({ caminho: '/app/login', menu: true }); login.rodar(JS); await tick();
+  assert.equal(login.pedidos.length, 0); assert.equal(itemDoMenu(login), null);
+});
+
+test('MENU: o menu do Chatwoot é redesenhado (o item some) → o item volta uma vez só, sem duplicar; o menu nasce DEPOIS do bloco → o item entra quando ele nasce', async () => {
+  const m = mundo({ menu: true }); m.rodar(JS); await tick();
+  assert.equal(m.doc.querySelectorAll('[data-dd-clinicas-menu]').length, 1);
+  m.mutar(); m.mutar(); await tick();
+  assert.equal(m.doc.querySelectorAll('[data-dd-clinicas-menu]').length, 1, 'mexida na tela não duplica');
+  const item = itemDoMenu(m)!; item.parentNode!.removeChild(item);
+  m.mutar(); await tick();
+  assert.equal(m.doc.querySelectorAll('[data-dd-clinicas-menu]').length, 1, 'o Chatwoot jogou o item fora: ele volta');
+  assert.equal(m.pedidos.filter((p) => p.url.includes('contas-status')).length, 1, 'sem perguntar de novo ao servidor');
+  // o bloco carregou antes do menu existir
+  const tarde = mundo({ caminho: '/app/accounts/1/conversations/5' }); tarde.rodar(JS); await tick();
+  assert.equal(tarde.pedidos.length, 0, 'sem menu na tela, nada é perguntado');
+  tarde.criarMenu(); tarde.mutar(); await tick();
+  assert.ok(itemDoMenu(tarde), 'o menu nasceu: o item entra');
+  assert.equal(tarde.pedidos.filter((p) => p.url.includes('contas-status')).length, 1);
+});
+
+test('CHEGADA: sem sessão ainda (a página de entrada) NÃO gasta a chance — o login chega, o painel abre e a tela aparece uma vez (a marca «tentou» só vale depois da sessão)', async () => {
+  const m = mundo({ semSessao: true }); m.rodar(JS); await tick();
+  assert.equal(m.raiz(), null); assert.equal(m.pedidos.length, 0);
+  m.avisarRota('/app/accounts/1/dashboard'); await tick();
+  assert.equal(m.raiz(), null, 'ainda sem sessão: nada');
+  m.doc.cookie = SESSAO; // o login terminou
+  m.avisarRota('/app/accounts/1/dashboard'); await tick();
+  assert.ok(m.raiz(), 'agora abre: a tentativa sem sessão não contou');
+  assert.equal(m.pedidos.filter((p) => p.url.includes('contas-status')).length, 1);
 });

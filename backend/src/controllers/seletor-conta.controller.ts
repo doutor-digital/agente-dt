@@ -5,11 +5,11 @@
  * `lib/chatwoot-seletor-conta-dados.ts`. SÓ LEITURA, nada se grava, nada se envia.
  *
  * Portão: o seletor nasce DESLIGADO. Só abre para e-mail listado em `CHATWOOT_SELETOR_CONTA_EMAILS`; lista vazia, ou pessoa fora dela, recebe 404 `{ desligado: true }` (a mesma
- * resposta nos dois casos, para ninguém descobrir quem está na lista). A sessão é conferida ANTES (sem login válido = 401), o e-mail vem do perfil que o Chatwoot devolveu, nunca do pedido.
+ * resposta nos dois casos, para ninguém descobrir quem está na lista). A sessão é conferida ANTES (sem login válido = a mesma 404 de «desligado», para a função ligada não se denunciar), o e-mail vem do perfil que o Chatwoot devolveu, nunca do pedido.
  * Sem cache de navegador/proxy (`no-store`): o estado das automações muda na hora em que o console grava.
  */
 import type { Request, Response } from 'express';
-import { conferirPerfil } from '../lib/chatwoot-sessao.js';
+import { perfilDoAmbiente, recusarSessao } from '../lib/chatwoot-sessao.js';
 import { emailDoPerfil } from '../lib/chatwoot-gestor.js';
 import { sessaoDosCabecalhos } from '../lib/funil-chatwoot.js';
 import { contasDoSeletor, emailsDoSeletor, seletorLiberadoParaEmail, type PortasDoSeletor } from '../lib/chatwoot-seletor-conta-dados.js';
@@ -51,16 +51,26 @@ export async function seletorContaHandler(req: Request, res: Response): Promise<
     res.status(404).json({ desligado: true });
     return;
   }
+  // «ligado» NÃO pode se denunciar a quem não tem login: sem sessão, sessão inválida e e-mail fora da lista dão a MESMA resposta que o desligado (404 «desligado»), senão um 401 diria
+  // «a função existe» a qualquer visitante. O que sobra de diferente (429 do teto de consultas, 502 com o Chatwoot fora do ar) é transitório e só aparece com a função ligada.
+  const recusa = () => { res.status(404).json({ desligado: true }); };
   const sessao = sessaoDosCabecalhos((n) => req.get(n));
   if (!sessao) {
-    res.status(401).json({ error: 'entre no CRM de novo', sessao: 'invalida' });
+    recusa();
     return;
   }
-  const perfil = await conferirPerfil(res, sessao, 401);
-  if (!perfil) return;
+  const perfil = await perfilDoAmbiente(sessao);
+  if (perfil === 'invalida') {
+    recusa();
+    return;
+  }
+  if (typeof perfil === 'string') {
+    recusarSessao(res, perfil, 401);
+    return;
+  }
   const email = emailDoPerfil(perfil);
   if (!seletorLiberadoParaEmail(email)) {
-    res.status(404).json({ desligado: true });
+    recusa();
     return;
   }
   const nome = typeof perfil.name === 'string' ? perfil.name.trim().slice(0, 80) : '';
