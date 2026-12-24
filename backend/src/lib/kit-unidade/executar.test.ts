@@ -239,7 +239,7 @@ test('unidade existente INATIVA com valores diferentes: só preenche campo vazio
   if (cfg) {
     const parcial = (cfg[1] as { cfg: Record<string, unknown>; criar: boolean });
     assert.equal(parcial.criar, false);
-    assert.deepEqual(Object.keys(parcial.cfg), ['subdominio', 'dadosModelos']);
+    assert.deepEqual(Object.keys(parcial.cfg), ['subdominio', 'reguaJanela', 'dadosModelos'], 'Parauapebas é da rede da Suzanne: a janela de follow-up que faltava entra (só o campo vazio)');
     assert.equal((parcial.cfg.dadosModelos as Record<string, unknown>).endereco, 'Endereço editado nos modelos', 'o endereço dos modelos fica');
   }
   const depois = JSON.parse(p.snapshot()) as typeof antes;
@@ -256,7 +256,8 @@ test('config existente com Kapso/WABA vazios: preenche só eles, sem apagar o pr
   await rodar(f.banco);
   const c = f.chamadas.find((x) => x[0] === 'gravarConfigChatwoot')![1] as { cfg: Record<string, unknown>; criar: boolean };
   assert.equal(c.criar, false);
-  assert.deepEqual(Object.keys(c.cfg).sort(), ['dadosModelos', 'kapsoPhoneNumberId', 'subdominio', 'wabaId']);
+  assert.deepEqual(Object.keys(c.cfg).sort(), ['dadosModelos', 'kapsoPhoneNumberId', 'reguaJanela', 'subdominio', 'wabaId']);
+  assert.deepEqual(c.cfg.reguaJanela, { dias: [1, 2, 3, 4, 5], inicio: 7, fim: 21, feriados: true }, 'a rede da Suzanne nasce com seg–sex 07–21 h');
   assert.equal(f.estado.config!.prefixoModelos, 'parau_');
   assert.equal(f.estado.config!.metaAgendamentosDia, 8, 'a meta que já estava fica');
   assert.equal(f.estado.config!.dadosModelos.endereco, 'Endereço editado', 'o endereço já escrito nos modelos fica');
