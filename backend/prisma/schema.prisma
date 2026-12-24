@@ -396,6 +396,8 @@ model Unit {
   /// Conexão com o Bling (ERP) — só a unidade que vende pelo Bling tem (HM Tecnologia). Ver `BlingConexao`.
   blingConexao      BlingConexao?
   chavesDeIntegracao ChaveDeIntegracao[]
+  checklistClinica   ChecklistClinica?
+  checklistMarcacoes ChecklistClinicaMarcacao[]
   sinaisPix          SinalPix[]
   disparoOndas      DisparoOnda[]
 
@@ -4119,4 +4121,33 @@ model CrmAvisoMarca {
 
   @@id([contaId, usuarioId])
   @@map("crm_avisos_marca")
+}
+
+/// «Checklist da clínica» (24/12/2026): a data de entrega da clínica nova, de onde saem os prazos dos itens. Uma linha por unidade.
+model ChecklistClinica {
+  unitId        String    @id @map("unit_id")
+  /// dia da entrega (D). D-15 pedir tudo, D-8 semana 1, D-1 semana 2, D entrega/treinamento.
+  dataEntrega   DateTime? @map("data_entrega") @db.Date
+  atualizadoEm  DateTime  @default(now()) @map("atualizado_em")
+  atualizadoPor String?   @map("atualizado_por")
+
+  unit Unit @relation(fields: [unitId], references: [id], onDelete: Cascade)
+
+  @@map("checklist_clinica")
+}
+
+/// Marcação À MÃO de um item do checklist (id do catálogo `lib/checklist-clinica/itens.ts`, ex.: «0.3»). status: feito | nao_se_aplica | falta (desfaz).
+/// Só vale para item sem conferência automática ou quando ela não tem dado; o motor nunca deixa a marcação vencer um dado do banco.
+model ChecklistClinicaMarcacao {
+  unitId     String   @map("unit_id")
+  itemId     String   @map("item_id")
+  status     String
+  obs        String?
+  marcadoPor String   @map("marcado_por")
+  marcadoEm  DateTime @default(now()) @map("marcado_em")
+
+  unit Unit @relation(fields: [unitId], references: [id], onDelete: Cascade)
+
+  @@id([unitId, itemId])
+  @@map("checklist_clinica_marcacao")
 }

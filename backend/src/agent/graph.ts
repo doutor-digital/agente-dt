@@ -2139,7 +2139,7 @@ export async function buildAgentGraph(
             valorObrigatorio = true;
             valorMotivo = motivo;
             valorTextoOriginal = textoFinal;
-            const instrucao = instrucaoRefazerComOValor({ motivo, frase: fraseDoValorDaConsulta(unit) });
+            const instrucao = instrucaoRefazerComOValor({ motivo, frase: fraseDoValorDaConsulta(unit), taxaObrigatoria: !!unit.spineBookingRequiresPayment });
             const r = await refazerComInstrucao(instrucao);
             const chamadas = r.msg?.tool_calls ?? [];
             if (r.msg && chamadas.length > 0) {

@@ -906,9 +906,9 @@ export function fraseDePrecoComSinal(s: SinalDaUnidade): string {
 export function valoresDaConsulta(unit: Unit, oferta?: string | null): number[] {
   const precos = precosDaConsulta(unit);
   if (!precos) return [];
-  const valores = [precos.noDia, precos.antecipado];
-  // taxa de reserva (Boa Vista, Petrópolis): o total é a soma da parte antecipada com a do dia (mesma conta de `fraseDoValorDaConsulta`)
-  if (unit.spineBookingRequiresPayment) valores.push(precos.antecipado + precos.noDia);
+  // taxa de reserva (Boa Vista, Petrópolis): o total é a soma da parte antecipada com a do dia (mesma conta de `fraseDoValorDaConsulta`). Lá as PARTES não são «o valor da consulta»:
+  // «R$ 100 para garantir o horário» sozinho é a taxa, não o preço (a trava do valor deixava passar a resposta que só dizia isso e o paciente ficava sem saber que a consulta custa R$ 350).
+  const valores = unit.spineBookingRequiresPayment ? [precos.antecipado + precos.noDia] : [precos.noDia, precos.antecipado];
   const sinal = sinalDaUnidade(unit);
   if (sinal) valores.push(sinal.noDia, sinal.comSinal);
   // só o que cabe como preço de consulta: um «R$ 2.000» da oferta (tratamento, «a partir de») e um «sinal de R$ 50» não são o valor da consulta
@@ -1484,7 +1484,7 @@ function renderConversaDiretaDaUnidade(unit: Unit, ferramentasDoCanal?: Readonly
   const roteiro = roteiroDeConversaDaUnidade(unit);
   const roteiroDaUnidade = roteiro && perfilDeEmojiDaUnidade(unit).semEmoji ? roteiro.replace(FRASE_DE_EMOJI_DO_ROTEIRO, 'Sem emoji (esta unidade não usa).') : roteiro;
   // <valor_e_horario> (regra da Suzanne, unidades com a chave do valor ligada): por último, vence o roteiro e o prompt da unidade no que fala de preço e de perguntas depois da dor.
-  return [roteiroDaUnidade, direta, renderValorEHorario(jeitoDaConversa(unit, ferramentasDoCanal))].filter(Boolean).join('\n\n');
+  return [roteiroDaUnidade, direta, renderValorEHorario(jeitoDaConversa(unit, ferramentasDoCanal), fraseDoValorDaConsulta(unit))].filter(Boolean).join('\n\n');
 }
 
 function renderConversao(unit: Unit, ferramentasDoCanal?: ReadonlySet<string>): string {
@@ -2539,7 +2539,7 @@ function blocosDoHistorico(
   if (frase) {
     // chave `preco-depois-da-dor` (e a unidade com agenda): depois do valor vão 2 horários, como no <valor_e_horario> (o bloco some com `conduzirDireto`, que manda o valor de outro jeito)
     const jeito = jeitoDaConversa(unit);
-    const preco = renderPrecoInsistido(historico, { frase, doisHorarios: jeito.valorEHorario && !jeito.conduzirDireto && !jeito.semAgenda });
+    const preco = renderPrecoInsistido(historico, { frase, doisHorarios: jeito.valorEHorario && !jeito.conduzirDireto && !jeito.semAgenda, taxaObrigatoria: !!jeito.taxaObrigatoria });
     if (preco) blocos.push(preco);
   }
   // Araguaína, 21/10/2026: o preço das SESSÕES nunca fica sem resposta (e não é o da consulta) — só clínica; e a

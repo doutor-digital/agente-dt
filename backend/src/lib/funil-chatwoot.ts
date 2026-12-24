@@ -6,6 +6,7 @@
  *
  * Aqui só a lógica pura (chave, montar o quadro); quem fala HTTP é `controllers/funil.controller.ts`.
  */
+import { conversaNaoEhLead } from './nao-lead.js';
 import { ehMensagemDeEspera } from './crm-demora/marca.js';
 import { semFalaDoPaciente } from './chatwoot-lembrete-marca.js';
 import { ehMolde, nomeDoTratamentoParaGravar, nomeParaGravar, papelDaEtapa, papelDaEtapaDoTratamento, type MapaDeEtapas } from './chatwoot-etapas.js';
@@ -215,12 +216,18 @@ export function cartaoDaConversa(c: any, etapas: string[], tarefa: SituacaoTaref
 export function montarQuadro(paginas: unknown[], etapas: string[], tarefas: Map<number, SituacaoTarefa> = new Map(), etapasDoTrat: readonly string[] = [], funil: FunilDoQuadro = 'comercial', mapa?: MapaDeEtapas | null) {
   const vistos = new Set<number>();
   const cartoes: Cartao[] = [];
+  /** conversas que NÃO são lead (etiqueta `nao-lead`/`curriculo`/`interno`, ou contato interno): fora do quadro e da contagem (`nao-lead.ts`) */
+  let naoLead = 0;
   for (const p of paginas) {
     const lista = (p as any)?.data?.payload ?? (p as any)?.payload ?? [];
     for (const c of Array.isArray(lista) ? lista : []) {
       const k = Number(c?.id);
       if (!Number.isInteger(k) || vistos.has(k)) continue;
       vistos.add(k);
+      if (conversaNaoEhLead(c)) {
+        naoLead++;
+        continue;
+      }
       cartoes.push(cartaoDaConversa(c, etapas, tarefas.get(k), etapasDoTrat, mapa));
     }
   }
@@ -234,7 +241,7 @@ export function montarQuadro(paginas: unknown[], etapas: string[], tarefas: Map<
     return { etapa, soma: Math.round(cs.reduce((t, c) => t + c.valor, 0) * 100) / 100, cartoes: cs };
   });
   const funis = separa ? (['comercial', 'tratamento'] as const).map((id) => ({ id, nome: NOME_DO_FUNIL[id], total: cartoes.filter((c) => c.funil === id).length })) : [];
-  return { etapas: etapasDoFunil, total: doFunil.length, colunas, funil: funilPedido, funis };
+  return { etapas: etapasDoFunil, total: doFunil.length, colunas, funil: funilPedido, funis, naoLead };
 }
 
 /** Os ids das conversas que aparecem nas páginas (para buscar as tarefas delas de uma vez). */
