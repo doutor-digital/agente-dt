@@ -20,6 +20,7 @@ import { registrarSimulacao } from './so-no-papel.js';
 import { desfechoImpossivel, motivoParaEvitar, passarPeloPortaoDoDegrau } from './follow-up-um-cerebro.js';
 import { optOut } from './etiquetas-auto.js';
 import { conversaPediuParaSair, MOTIVO_OPT_OUT_NO_CARTAO, MOTIVO_PEDIU_PARA_SAIR, vereditoNaHoraDoEnvio } from './follow-up-trava-final.js';
+import { funisDaConta } from './rotina-nucleo.js';
 
 const SWEEP_MS = 60_000;
 
@@ -67,6 +68,8 @@ export function inicioDaJanela(agora: Date = new Date()): Date {
 }
 
 interface EstadoDoLead {
+  /** O funil do cartão. 142 e 143 existem em TODO funil (no TRATAMENTO são ALTA e TRATAMENTO CANCELADO): só o par (funil, etapa) identifica a etapa. */
+  pipelineId: number | null;
   statusId: number | null;
   lossReasonId: number | null;
   /** Campo "Pausar IA" marcado no cartao: um humano assumiu a conversa. */
@@ -188,6 +191,7 @@ async function etapasDosLeads(unit: {
         ? l.custom_fields_values?.find((f) => f.field_id === pausaId)
         : undefined;
       mapa.set(l.id, {
+        pipelineId: l.pipeline_id ?? null,
         statusId: l.status_id ?? null,
         lossReasonId: l.loss_reason_id ?? null,
         pausada: campoMarcado(campoPausa?.values?.[0]?.value),
@@ -204,11 +208,20 @@ async function etapasDosLeads(unit: {
   return mapa;
 }
 
-function regraPara(
+/**
+ * A escada que vale para este cartão, ou null. As regras (`follow_up_rules`) são do funil COMERCIAL da unidade: um cartão em outro funil NUNCA casa com elas.
+ *
+ * Os ids 142 e 143 (GANHO e PERDIDO) valem nos DOIS funis. No TRATAMENTO, 142 é ALTA e 143 é TRATAMENTO CANCELADO: um cartão ali com o motivo «Não interagiu»
+ * casava com a regra do PERDIDO comercial e recebia a escada de recuperação de lead frio. `funilComercialId` null (não deu para saber qual é) também não casa:
+ * na dúvida a régua não fala.
+ */
+export function regraPara(
   regras: Array<{ statusId: number; lossReasonId: number | null; steps: unknown }>,
-  estado: EstadoDoLead,
+  estado: Pick<EstadoDoLead, 'pipelineId' | 'statusId' | 'lossReasonId'>,
+  funilComercialId: number | null,
 ): Degrau[] | null {
   if (estado.statusId == null) return null;
+  if (funilComercialId == null || estado.pipelineId !== funilComercialId) return null;
   const doMotivo = regras.find(
     (r) => r.statusId === estado.statusId && r.lossReasonId === estado.lossReasonId,
   );
@@ -217,6 +230,17 @@ function regraPara(
   if (!escolhida) return null;
   const passos = escolhida.steps as Degrau[];
   return Array.isArray(passos) && passos.length > 0 ? passos : null;
+}
+
+/** O funil COMERCIAL da conta da unidade (o principal; cache de 10 min em `funisDaConta`). null = não consegui ler: a régua da unidade não manda nada nesta volta. */
+async function funilComercialDaUnidade(unit: Parameters<typeof funisDaConta>[0]): Promise<number | null> {
+  try {
+    const funis = await funisDaConta(unit, createKommoClient(unit));
+    return funis?.comercialId ?? null;
+  } catch (err) {
+    logger.warn({ err: String(err), unit: unit.slug }, 'follow-up: não consegui ler o funil comercial — pulei a unidade nesta volta');
+    return null;
+  }
 }
 
 let timer: NodeJS.Timeout | null = null;
@@ -326,6 +350,10 @@ async function varrer(): Promise<void> {
       });
       if (regras.length === 0) continue;
 
+      // As regras são do funil COMERCIAL: sem saber qual é, não se casa regra nenhuma (142/143 existem nos dois funis).
+      const funilComercialId = await funilComercialDaUnidade(unit);
+      if (funilComercialId == null) continue;
+
       const etapas = await etapasDosLeads(unit);
 
       const candidatas = await prisma.conversation.findMany({
@@ -394,7 +422,7 @@ async function varrer(): Promise<void> {
           continue;
         }
 
-        const ESCADA_DA_REGRA = regraPara(regras, estado);
+        const ESCADA_DA_REGRA = regraPara(regras, estado, funilComercialId);
         if (!ESCADA_DA_REGRA) continue;
         if (conv.followUpStep >= ESCADA_DA_REGRA.length) continue;
 
