@@ -102,6 +102,8 @@ test('DADOS: os selos só leem unidades RESOLVIDAS — um slug do mapa sem unida
   assert.deepEqual([um.ia, um.capi, um.origem], ['ligado', 'ligado', 'ligado'], 'o slug fantasma não rebaixa a unidade boa para «misto»');
   const so = r.find((c) => c.conta === 3)!;
   assert.deepEqual([so.ia, so.capi, so.origem], [null, null, null], 'só slug sem cadastro: «Sem dados de status», não «a ligar»');
+  const hernia = dados.contasDoSeletor({ accounts: [{ id: 7, name: 'Nova', role: 'agent' }] }, { ...portas, unidadesDaConta: () => ['doutor-hernia-nova'] })[0]!;
+  assert.deepEqual([hernia.slug, hernia.marca, hernia.cidade, hernia.numeros, hernia.demo], [null, 'outra', null, null, false], 'slug sem cadastro não afirma logo da franquia nem «conta própria»');
 });
 
 test('PORTÃO: sem lista de e-mails o seletor está desligado; e-mail confere em minúsculas e sem espaço; lixo é ignorado', () => {
@@ -390,7 +392,7 @@ function mundo(op: Opcoes = {}) {
     janela, doc, location, sessionStorage, localStorage, fetchF, history, (f: () => void) => { intervalos.push(f); return intervalos.length; }, () => {}, FalsoObservador,
   );
   return {
-    doc, location, assinados, gravacoesSessao, pedidos, voo, janela, ouvintesJanela, navegacao, intervalos, armazem, rodar, menu, observadores, criarMenu: menuDoCrm,
+    doc, location, assinados, gravacoesSessao, pedidos, voo, janela, ouvintesJanela, navegacao, intervalos, armazem, rodar, menu, observadores, criarMenu: menuDoCrm, op,
     mutar() { for (const o of observadores) if (o.ativo) o.cb(); },
     avisarRota(caminho?: string) { if (caminho) location.pathname = caminho; for (const [, f] of navegacao) f(); },
     avisarHash(h: string) { location.hash = h; for (const [t, f] of ouvintesJanela) if (t === 'hashchange') f(); },
@@ -404,7 +406,8 @@ const cartoes = (m: Mundo) => m.raiz()!.querySelectorAll('.dd-sc-card');
 const nomeDe = (c: No) => c.querySelector('.dd-sc-nome')!.textContent;
 const selosDe = (c: No) => c.querySelectorAll('.dd-sc-chip').map((x) => x.textContent);
 const classesDosSelos = (c: No) => c.querySelectorAll('.dd-sc-chip').map((x) => x.classes.filter((k) => k !== 'dd-sc-chip').join(','));
-function tecla(m: Mundo, key: string, extra: Record<string, unknown> = {}) { let impediu = false; m.doc.disparar('keydown', { type: 'keydown', key, preventDefault() { impediu = true; }, ...extra }); return impediu; }
+let ultimoStop = false;
+function tecla(m: Mundo, key: string, extra: Record<string, unknown> = {}) { let impediu = false; ultimoStop = false; m.doc.disparar('keydown', { type: 'keydown', key, preventDefault() { impediu = true; }, stopPropagation() { ultimoStop = true; }, ...extra }); return impediu; }
 function clicar(alvo: No, extra: Record<string, unknown> = {}) {
   let impediu = false; const ev = { type: 'click', target: alvo, button: 0, preventDefault() { impediu = true; }, stopPropagation() {}, ...extra };
   for (let n: No | null = alvo; n; n = n.parentNode) for (const f of n.ouvintes.get('click') ?? []) f(ev);
@@ -651,7 +654,7 @@ test('CHEGADA: a marca «já mostrei» da aba só é gravada com resposta defini
   assert.ok(depois.raiz(), 'a página recarregada abre a tela');
   assert.deepEqual(depois.gravacoesSessao, [['dd-seletor-visto', '1']]);
   const desligada = mundo({ servidor: { status: 404, corpo: { desligado: true } } }); desligada.rodar(JS); await tick();
-  assert.deepEqual(desligada.gravacoesSessao, [['dd-seletor-visto', '1']], 'quem o servidor dispensou não é consultado de novo na aba');
+  assert.deepEqual(desligada.gravacoesSessao, [], '404 vale só para este login e só na memória: nada vai para o sessionStorage (a mesma 404 serve para sessão vencida, e o relogin na mesma aba tem de funcionar)');
   const uma = mundo({ servidor: { corpo: { quem: {}, contas: RESPOSTA_PADRAO().contas.slice(0, 1) } } }); uma.rodar(JS); await tick();
   assert.deepEqual(uma.gravacoesSessao, [['dd-seletor-visto', '1']]);
 });
@@ -706,7 +709,6 @@ test('MENU: com a lista e 2 contas ou mais nasce o item «Trocar de clínica» l
 test('MENU: sem o item quando não é para a pessoa — servidor diz «desligado» (404), só 1 conta, sem sessão, ou o menu do Chatwoot ainda não nasceu (nada é perguntado)', async () => {
   const desligado = mundo({ menu: true, servidor: { status: 404, corpo: { desligado: true } } }); desligado.rodar(JS); await tick();
   assert.equal(itemDoMenu(desligado), null);
-  assert.equal(desligado.observadores.every((o) => !o.ativo), true, 'servidor dispensou: o vigia do menu para');
   desligado.mutar(); await tick();
   assert.equal(desligado.pedidos.filter((p) => p.url.includes('contas-status')).length, 1, 'perguntou uma vez e parou');
   const uma = mundo({ menu: true, servidor: { corpo: { quem: {}, contas: RESPOSTA_PADRAO().contas.slice(0, 1) } } }); uma.rodar(JS); await tick();
@@ -746,4 +748,41 @@ test('CHEGADA: sem sessão ainda (a página de entrada) NÃO gasta a chance — 
   m.avisarRota('/app/accounts/1/dashboard'); await tick();
   assert.ok(m.raiz(), 'agora abre: a tentativa sem sessão não contou');
   assert.equal(m.pedidos.filter((p) => p.url.includes('contas-status')).length, 1);
+});
+
+test('404 NÃO é «desligado para sempre»: sessão vencida (a mesma 404) e login de novo na MESMA aba — o login novo pergunta de novo, abre a tela e mostra o item; o mesmo login velho não é martelado', async () => {
+  const m = mundo({ caminho: '/app/login', menu: true, servidor: { status: 404, corpo: { desligado: true } } }); m.rodar(JS); await tick();
+  m.avisarRota('/app/accounts/1/dashboard'); await tick();
+  assert.equal(m.raiz(), null);
+  assert.equal(itemDoMenu(m), null);
+  const perguntas = () => m.pedidos.filter((p) => p.url.includes('contas-status')).length;
+  assert.equal(perguntas(), 1, 'login vencido: perguntou uma vez e parou');
+  m.avisarRota('/app/accounts/1/conversations/9'); m.mutar(); await tick();
+  assert.equal(perguntas(), 1, 'o mesmo login não é martelado');
+  assert.deepEqual(m.gravacoesSessao, [], 'e a aba não fica marcada como «já vista»');
+  // a pessoa entra de novo (outro login = outro client) e o servidor agora responde direito
+  m.doc.cookie = 'cw_d_session_info=' + encodeURIComponent(JSON.stringify({ 'access-token': 'tk2', client: 'cl2', uid: 'ana@exemplo.test' }));
+  m.op.servidor = undefined; // o servidor agora conhece a pessoa (resposta padrão: lista liberada, 4 contas)
+  m.avisarRota('/app/accounts/1/dashboard'); m.mutar(); await tick();
+  assert.equal(perguntas(), 2, 'o login novo perguntou de novo');
+  assert.ok(m.raiz(), 'a tela da chegada abre');
+  assert.ok(itemDoMenu(m), 'e o item «Trocar de clínica» entra no menu');
+});
+
+test('sessionStorage BLOQUEADO: a janela lembra que a tela já foi vista (window.name) — clicar numa clínica recarrega o painel e a tela NÃO reabre em loop', async () => {
+  const a = mundo({ storageQuebrado: true }); a.rodar(JS); await tick();
+  assert.ok(a.raiz(), 'abre na chegada');
+  assert.match(String(a.janela.name), /dd-seletor-visto/, 'sem sessionStorage a marca vai para window.name');
+  const depois = mundo({ storageQuebrado: true }); depois.janela.name = String(a.janela.name); // a página recarregada (location.assign) na mesma janela
+  depois.rodar(JS); await tick();
+  assert.equal(depois.raiz(), null, 'não reabre');
+  assert.equal(depois.pedidos.length, 0);
+  const normal = mundo(); normal.rodar(JS); await tick();
+  assert.ok(normal.raiz()); assert.equal(normal.janela.name, undefined, 'com sessionStorage funcionando, window.name nem é tocado');
+});
+
+test('Esc fecha só o seletor: não vaza para os atalhos e painéis do Chatwoot por trás', async () => {
+  const m = await abertoPorHash();
+  assert.equal(tecla(m, 'Escape'), true);
+  assert.equal(ultimoStop, true);
 });

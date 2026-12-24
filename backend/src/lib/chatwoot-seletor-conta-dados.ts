@@ -92,21 +92,21 @@ export function contasDoSeletor(perfil: unknown, portas: PortasDoSeletor): Conta
     const slugs = portas.unidadesDaConta(conta);
     const unidades = slugs.map((s) => portas.unidade(s)).filter((u): u is UnidadeParaOSeletor => !!u);
     const primeira = unidades[0];
-    const nome = texto(a?.name, 80) || (slugs.length === 1 ? primeira?.nomeDaClinica ?? '' : '') || `Conta ${conta}`;
-    const cidade = slugs.length === 1 && primeira?.cidade ? [primeira.cidade, ufDoEndereco(primeira.endereco)].filter(Boolean).join(' · ') : null;
-    // os selos só leem unidades que o servidor CONHECE (têm configuração): um slug do mapa de contas sem unidade cadastrada não tem estado de verdade, e a porta
-    // devolveria «desligado» — o selo mentiria «a ligar» (ou «em parte» ao lado de uma unidade boa). Nenhuma unidade resolvida = sem dado (`null`).
+    // slug, marca, demonstração, cidade e números só da(s) unidade(s) que o servidor CONHECE: um slug do mapa sem cadastro não afirma logo nem «conta própria»
     const resolvidos = slugs.filter((s) => !!portas.unidade(s));
+    const nome = texto(a?.name, 80) || (resolvidos.length === 1 ? primeira?.nomeDaClinica ?? '' : '') || `Conta ${conta}`;
+    const cidade = resolvidos.length === 1 && primeira?.cidade ? [primeira.cidade, ufDoEndereco(primeira.endereco)].filter(Boolean).join(' · ') : null;
+    // os selos só leem unidades resolvidas: o estado de um slug sem cadastro seria «desligado» (a porta não o conhece) e o selo mentiria «a ligar» (ou «em parte» ao lado de uma unidade boa)
     const selo = (k: ChaveDoSelo) => agrupar(resolvidos.map((s) => portas.estado(s, AUTOMACAO_DO_SELO[k])));
     saida.push({
       conta,
       nome,
       papel: texto(a?.role, 30) || 'agent',
-      slug: slugs.length === 1 ? slugs[0]! : null,
-      demo: slugs.length > 0 && slugs.every(ehDemonstracao),
-      marca: slugs.length > 0 && slugs.every((s) => s.startsWith('doutor-hernia')) ? 'hernia' : 'outra',
+      slug: resolvidos.length === 1 ? resolvidos[0]! : null,
+      demo: resolvidos.length > 0 && resolvidos.every(ehDemonstracao),
+      marca: resolvidos.length > 0 && resolvidos.every((s) => s.startsWith('doutor-hernia')) ? 'hernia' : 'outra',
       cidade,
-      numeros: slugs.length === 1 && primeira ? primeira.numeros : null,
+      numeros: resolvidos.length === 1 && primeira ? primeira.numeros : null,
       ia: selo('ia'),
       capi: selo('capi'),
       origem: selo('origem'),

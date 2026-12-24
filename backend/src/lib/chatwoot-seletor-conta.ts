@@ -176,6 +176,7 @@ const SELETOR_JS = String.raw`(function(){
   var estado = null;           // só existe enquanto a tela está aberta
   var liberado = null;         // null = ainda não sei; false = o servidor disse que não é para esta pessoa; true = pode
   var pedindo = null, tentou = false, gravou = false, hashTratado = false, sequencia = 0;
+  var clienteNegado = null;    // o login (X-CW-Client) para o qual o servidor disse 404: a MESMA resposta vale para «desligado», «sessão vencida» e «fora da lista», então só vale para ESTE login; outro login pergunta de novo
 
   function sessao(){
     var m = document.cookie.match(/(?:^|; )cw_d_session_info=([^;]*)/); if (!m) return null;
@@ -183,8 +184,17 @@ const SELETOR_JS = String.raw`(function(){
   }
   // «já tratei a chegada»: na MEMÓRIA desta página assim que tenta (não martela o servidor a cada volta ao painel) e no sessionStorage SÓ com resposta definitiva (tela mostrada,
   // servidor «desligado», menos de 2 contas): uma falha passageira, ou a página recarregada no meio (o endereço da clínica redireciona na chegada), não gasta a chance da aba
-  function jaVisto(){ if (tentou) return true; try { return sessionStorage.getItem(VISTO) === '1'; } catch (e) { return false; } }
-  function marcarVisto(){ tentou = true; if (gravou) return; gravou = true; try { sessionStorage.setItem(VISTO, '1'); } catch (e) {} }
+  function jaVisto(){
+    if (tentou) return true;
+    try { return sessionStorage.getItem(VISTO) === '1'; } catch (e) { return String(window.name || '').indexOf(VISTO) >= 0; } // sessionStorage bloqueado: a janela lembra (senão cada clique numa clínica reabriria a tela)
+  }
+  function marcarVisto(){
+    tentou = true; if (gravou) return; gravou = true;
+    try { sessionStorage.setItem(VISTO, '1'); } catch (e) { try { if (String(window.name || '').indexOf(VISTO) < 0) window.name = (String(window.name || '') + ' ' + VISTO).trim(); } catch (e2) {} }
+  }
+  // 404 = «não é para este login» (desligado, sessão vencida ou fora da lista; o servidor não diz qual): vale só para este login, e só na memória desta página
+  function negar(){ var s = sessao(); liberado = false; tentou = false; clienteNegado = s ? s.client : null; } // tentou volta a false: o login NOVO tem direito à chegada
+  function bloqueado(){ var s = sessao(); return liberado === false && !!s && s.client === clienteNegado; }
 
   // as contas e os selos: SÓ leitura, com o login de quem está na tela
   function pedir(){
@@ -263,7 +273,7 @@ const SELETOR_JS = String.raw`(function(){
   function foco(e){ return [].slice.call(e.raiz.querySelectorAll('button,a,input')).filter(function(n){ return !n.hidden; }); }
   function aoTeclar(ev){
     var e = estado; if (!e) return;
-    if (ev.key === 'Escape') { ev.preventDefault(); fechar(); return; }
+    if (ev.key === 'Escape') { ev.preventDefault(); if (ev.stopPropagation) ev.stopPropagation(); fechar(); return; } // o Esc é só do seletor: não fecha o painel do Chatwoot que está por trás
     if (ev.key === 'Tab') {
       var f = foco(e); if (!f.length) return;
       var dentro = e.raiz.contains ? e.raiz.contains(document.activeElement) : true;
@@ -348,15 +358,15 @@ const SELETOR_JS = String.raw`(function(){
 
   // explicito = a pessoa pediu (#clinicas); senão é a chegada depois do login (uma vez por aba, só com 2 contas ou mais, e falha em silêncio)
   function abrir(explicito){
-    if (estado || liberado === false) return;
+    if (estado || bloqueado()) return;
     if (!explicito && jaVisto()) return;
     if (!sessao()) return; // ainda sem login (a página de entrada): não gasta a chance da chegada, que vale quando a sessão existir
     if (!explicito) tentou = true;
     pedir().then(function(r){
-      if (r.desligado) { liberado = false; marcarVisto(); return; }
+      if (r.desligado) { negar(); return; }
       if (estado) return;
       if (!r.ok) { if (explicito) montar(null, true); return; }
-      liberado = true;
+      liberado = true; clienteNegado = null;
       if (!explicito && r.dados.contas.length < 2) { marcarVisto(); return; } // com uma conta só não há o que escolher
       if (!explicito && !L.ehChegada(location.pathname, false)) return; // quem já saiu do painel enquanto a resposta vinha não é interrompido
       montar(r.dados, false);
@@ -412,13 +422,13 @@ const SELETOR_JS = String.raw`(function(){
   }
   // o servidor diz se esta pessoa pode (e se tem 2 contas ou mais); uma pergunta por página, e só quando o menu do Chatwoot já nasceu (sem menu não há onde pôr o item)
   function prepararMenu(){
-    if (consultouMenu || liberado === false || Date.now() < tentarMenuDepoisDe) return;
+    if (consultouMenu || bloqueado() || Date.now() < tentarMenuDepoisDe) return;
     if (!/\/app\/accounts\//.test(location.pathname) || !sessao() || !document.querySelector(CONTATOS)) return;
     consultouMenu = true;
     pedir().then(function(r){
-      if (r.desligado) { liberado = false; marcarVisto(); if (vigiaMenu) { vigiaMenu.disconnect(); vigiaMenu = null; } return; }
+      if (r.desligado) { negar(); consultouMenu = false; return; } // só para este login: outro login (ou o mesmo, depois de entrar de novo) pergunta outra vez
       if (!r.ok) { consultouMenu = false; tentarMenuDepoisDe = Date.now() + 30000; return; } // falha passageira: tenta de novo daqui a 30 s, não a cada mudança da tela
-      liberado = true; podeTrocar = r.dados.contas.length >= 2; itemDoMenu();
+      liberado = true; clienteNegado = null; podeTrocar = r.dados.contas.length >= 2; itemDoMenu();
       if (!podeTrocar && vigiaMenu) { vigiaMenu.disconnect(); vigiaMenu = null; } // uma conta só: não há o que trocar, o vigia do menu não tem mais serviço
     });
   }
@@ -429,7 +439,7 @@ const SELETOR_JS = String.raw`(function(){
   var temNavegacao = false, relogio = 0;
   function ver(){
     try {
-      if (liberado === false) { if (relogio) { clearInterval(relogio); relogio = 0; } }
+      if (bloqueado()) { if (relogio) { clearInterval(relogio); relogio = 0; } }
       var pedido = location.hash === HASH;
       if (pedido) { if (!hashTratado) { hashTratado = true; abrir(true); } }
       else { hashTratado = false; if (!estado && L.ehChegada(location.pathname, jaVisto())) abrir(false); }
