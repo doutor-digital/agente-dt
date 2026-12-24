@@ -10,7 +10,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { reabrirContato, type DepsDaReabertura } from './reactivation-worker.js';
+import { anotarFalhaDeEnvio, esquecerFalhasDeEnvio, INTENCAO_DA_REABERTURA, MAX_FALHAS_POR_CONVERSA, reabrirContato, reativacaoPermitida, type DepsDaReabertura } from './reactivation-worker.js';
 import { motivoQueBarraAReativacao } from './follow-up-worker.js';
 import { MOTIVO_OPT_OUT_NO_CARTAO, MOTIVO_PEDIU_PARA_SAIR, vereditoNaHoraDoEnvio, type EstadoNaHoraDoEnvio } from './follow-up-trava-final.js';
 
@@ -43,6 +43,7 @@ function montar(over: Partial<DepsDaReabertura> = {}) {
     },
     enviar: async () => {
       chamadas.push('enviar');
+      return 'entregue';
     },
     agora: () => new Date('2026-12-24T14:00:00Z'),
     ...over,
@@ -101,6 +102,50 @@ test('o envio falhou depois de tirar a pausa: a pausa volta e o erro sobe (não 
   });
   await assert.rejects(reabrirContato(deps), /janela fechada/);
   assert.deepEqual(chamadas, ['escrever', 'portao', 'veredito', 'despausar', 'enviar', 'repausar']);
+});
+
+test('o Kommo não tem canal (só grava NOTA no cartão): a pausa volta e a reabertura ACABA — não vira laço de 5 em 5 minutos', async () => {
+  const { deps, chamadas } = montar({
+    enviar: async () => {
+      chamadas.push('enviar');
+      return 'sem_canal';
+    },
+  });
+  assert.deepEqual(await reabrirContato(deps), { tipo: 'sem_canal' });
+  assert.deepEqual(chamadas, ['escrever', 'portao', 'veredito', 'despausar', 'enviar', 'repausar']);
+});
+
+test('quem recebe `sem_canal` no worker encerra a conversa (handoffAt = null): ela não volta na varredura seguinte', () => {
+  const fonte = readFileSync(new URL('./reactivation-worker.ts', import.meta.url), 'utf8');
+  assert.match(fonte, /case 'sem_canal':[\s\S]*?await encerrar\(conv\.id\);\s+continue;/);
+  assert.match(fonte, /r\.via === 'lead_note' \? 'sem_canal' : 'entregue'/);
+});
+
+test('falha de envio repetida: depois de 3 na mesma conversa o worker desiste dela (contador)', () => {
+  esquecerFalhasDeEnvio();
+  assert.equal(MAX_FALHAS_POR_CONVERSA, 3);
+  assert.equal(anotarFalhaDeEnvio('c1'), 1);
+  assert.equal(anotarFalhaDeEnvio('c1'), 2);
+  assert.equal(anotarFalhaDeEnvio('c2'), 1);
+  assert.equal(anotarFalhaDeEnvio('c1'), 3);
+  esquecerFalhasDeEnvio();
+  const fonte = readFileSync(new URL('./reactivation-worker.ts', import.meta.url), 'utf8');
+  assert.match(fonte, /anotarFalhaDeEnvio\(conv\.id\) >= MAX_FALHAS_POR_CONVERSA\) \{[\s\S]*?await encerrar\(conv\.id\);/);
+});
+
+test('a unidade é relida antes de CADA conversa: desligar a reativação ou pausar a unidade no meio da varredura vale na hora', () => {
+  const base = { reactivationEnabled: true, pausaDesde: null, pausaAte: null };
+  assert.equal(reativacaoPermitida(base), true);
+  assert.equal(reativacaoPermitida({ ...base, reactivationEnabled: false }), false);
+  const daquiUmaHora = new Date(Date.now() + 3600_000);
+  assert.equal(reativacaoPermitida({ ...base, pausaAte: daquiUmaHora }), false, 'unidade pausada no meio da varredura');
+  const fonte = readFileSync(new URL('./reactivation-worker.ts', import.meta.url), 'utf8');
+  assert.match(fonte, /for \(const conv of candidatas\) \{[\s\S]*?prisma\.unit\.findUnique\(\{ where: \{ id: unit\.id \} \}\);[\s\S]*?reativacaoPermitida\(unitAgora\)[\s\S]*?return;[\s\S]*?unit = unitAgora;/);
+});
+
+test('a intenção da reabertura não manda a IA falar em «encaixe»/«vaga» (o portão ligado em Araguaína recusa como promessa de vaga)', () => {
+  assert.doesNotMatch(INTENCAO_DA_REABERTURA, /encaix|vaga|surgiu/i);
+  assert.match(INTENCAO_DA_REABERTURA, /conduza pro agendamento/);
 });
 
 test('a IA não escreveu: segura, sem mexer na pausa', async () => {

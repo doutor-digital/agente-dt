@@ -21,6 +21,25 @@ const ESPERA_MIN = 30;
 const JANELA_WHATSAPP_MIN = 23 * 60;
 const MAX_REATIVACOES = 2;
 
+/** Falhas seguidas (em memória; zera no reinício) por conversa antes de a reativação desistir dela. */
+export const MAX_FALHAS_POR_CONVERSA = 3;
+const falhasDeEnvio = new Map<string, number>();
+/** Soma uma falha e devolve quantas a conversa já tem. */
+export function anotarFalhaDeEnvio(convId: string): number {
+  if (falhasDeEnvio.size > 5000) falhasDeEnvio.clear();
+  const n = (falhasDeEnvio.get(convId) ?? 0) + 1;
+  falhasDeEnvio.set(convId, n);
+  return n;
+}
+export function esquecerFalhasDeEnvio(): void {
+  falhasDeEnvio.clear();
+}
+
+/** A unidade ainda quer a reativação AGORA (chave ligada e fora de pausa)? Relida do banco a cada conversa: desligar no meio da varredura vale na hora. */
+export function reativacaoPermitida(unit: Pick<Unit, 'reactivationEnabled'> & Parameters<typeof emPausa>[0]): boolean {
+  return unit.reactivationEnabled && !emPausa(unit);
+}
+
 let timer: NodeJS.Timeout | null = null;
 let rodando = false;
 
@@ -77,6 +96,19 @@ async function encerrar(convId: string): Promise<void> {
 }
 
 /**
+ * O que a IA recebe para reabrir o contato. SEM «encaixe»/«vaga»: o portão `follow-up-um-cerebro` (ligado em Araguaína) recusa «encaixe», «posso te encaixar» e
+ * «surgiu uma vaga» como promessa de vaga sem olhar a agenda; mandar a IA falar nisso só gasta as duas tentativas do portão e encerra a reabertura.
+ */
+export const INTENCAO_DA_REABERTURA =
+  'REABERTURA PÓS-HANDOFF. Este paciente é QUENTE, demonstrou interesse e tinha ' +
+  'queixa de coluna, mas a consulta NÃO foi marcada e a equipe não deu sequência. ' +
+  'Reabra o contato com acolhimento, retome de onde parou e conduza pro agendamento. ' +
+  'Uma mensagem curta, calorosa e humana — ' +
+  'sem parecer automática, sem cobrar, sem citar que houve pausa ou transferência. ' +
+  'Ex: "Oi {nome}, aqui é a Sofia 😊 não quero te deixar sem sua consulta — consegui ' +
+  'um retorno pra ver seu horário. Quer que eu veja as opções pra você?"';
+
+/**
  * O «degrau» da reativação no portão `follow-up-um-cerebro` (a memória de recusas e a linha da tela são por conversa e degrau): 90 e tantos nunca colide com os degraus
  * reais da escada (no máximo 5) e a tela mostra «follow-up:d91» para ela.
  */
@@ -90,7 +122,9 @@ export type DesfechoDaReabertura =
   /** o portão `follow-up-um-cerebro` recusou o texto duas vezes: esta reabertura acaba aqui */
   | { tipo: 'encerrada'; motivo: string }
   /** nada saiu agora e a conversa continua candidata: tenta de novo na próxima varredura (a IA escreve outra vez) */
-  | { tipo: 'segurada'; motivo: string };
+  | { tipo: 'segurada'; motivo: string }
+  /** o Kommo não tem canal para falar com este paciente e gravou só uma NOTA no cartão: nada foi entregue; a pausa voltou e a reabertura acaba aqui (senão volta a cada 5 min) */
+  | { tipo: 'sem_canal' };
 
 export interface DepsDaReabertura {
   /** as falas do paciente desta conversa, da mais nova para a mais velha */
@@ -108,7 +142,8 @@ export interface DepsDaReabertura {
   despausar(): Promise<void>;
   /** devolve a pausa que `despausar` tirou: o envio falhou, o cartão volta ao estado em que estava (senão a Sofia fica solta e sem ter falado) */
   repausar(): Promise<void>;
-  enviar(texto: string): Promise<void>;
+  /** envia o texto; `sem_canal` = o Kommo só gravou uma nota no cartão (nada chegou ao paciente) */
+  enviar(texto: string): Promise<'entregue' | 'sem_canal'>;
   agora(): Date;
 }
 
@@ -147,16 +182,22 @@ export async function reabrirContato(d: DepsDaReabertura): Promise<DesfechoDaRea
   if (veredito.tipo === 'esperar') return { tipo: 'segurada', motivo: veredito.motivo };
 
   await d.despausar();
+  let entrega: 'entregue' | 'sem_canal';
   try {
-    await d.enviar(texto);
+    entrega = await d.enviar(texto);
   } catch (err) {
     await d.repausar();
     throw err;
   }
+  if (entrega === 'sem_canal') {
+    await d.repausar();
+    return { tipo: 'sem_canal' };
+  }
   return { tipo: 'enviada', texto };
 }
 
-async function reativarUnidade(unit: Unit): Promise<void> {
+async function reativarUnidade(unidadeDoInicio: Unit): Promise<void> {
+  let unit = unidadeDoInicio;
   if (!dentroDoHorario(unit)) return;
 
   const limite = new Date(Date.now() - ESPERA_MIN * 60_000);
@@ -175,6 +216,15 @@ async function reativarUnidade(unit: Unit): Promise<void> {
   const kommo = createKommoClient(unit);
 
   for (const conv of candidatas) {
+    // a unidade lida no começo da varredura pode ter sido desligada ou pausada enquanto as conversas anteriores eram atendidas (cada uma chama a IA e o Kommo):
+    // relê antes de cada conversa, como a régua faz com `unitCompleta`
+    const unitAgora = await prisma.unit.findUnique({ where: { id: unit.id } });
+    if (!unitAgora || !reativacaoPermitida(unitAgora)) {
+      logger.info({ unit: unit.slug }, 'reativação: a unidade foi desligada ou pausada no meio da varredura — paro aqui');
+      return;
+    }
+    unit = unitAgora;
+
     const leadId = Number(conv.leadId);
     if (!Number.isFinite(leadId)) {
       await encerrar(conv.id);
@@ -267,14 +317,7 @@ async function reativarUnidade(unit: Unit): Promise<void> {
             unitId: unit.id,
             leadId,
             conversationId: conv.id,
-            intencao:
-              'REABERTURA PÓS-HANDOFF. Este paciente é QUENTE, demonstrou interesse e tinha ' +
-              'queixa de coluna, mas a consulta NÃO foi marcada e a equipe não deu sequência. ' +
-              'Reabra o contato com acolhimento, retome de onde parou e conduza pro agendamento ' +
-              '(ou encaixe, se a agenda estava cheia). Uma mensagem curta, calorosa e humana — ' +
-              'sem parecer automática, sem cobrar, sem citar que houve pausa ou transferência. ' +
-              'Ex: "Oi {nome}, aqui é a Sofia 😊 não quero te deixar sem sua consulta — consegui ' +
-              'um retorno pra ver seu horário. Quer que eu veja as opções pra você?"',
+            intencao: INTENCAO_DA_REABERTURA,
             ultimoDegrau: false,
             // depois de uma recusa do portão (chave ligada) o modelo recebe o motivo e escreve outro texto; sem recusa é `null` e o prompt é o de sempre
             evitar: motivoParaEvitar(unit.slug, conv.id, INDICE_DO_PORTAO_DA_REATIVACAO + conv.reactivations),
@@ -299,7 +342,7 @@ async function reativarUnidade(unit: Unit): Promise<void> {
         enviar: async (texto) => {
           const r = await kommo.sendChatReply({ leadId, text: texto, chatId: null, talkId: null, contactId: null });
           // sem canal para falar com o paciente o Kommo grava só uma NOTA no cartão e devolve normalmente: não foi entregue
-          if (r.via === 'lead_note') throw new Error('a mensagem não foi entregue (caiu na nota do cartão)');
+          return r.via === 'lead_note' ? 'sem_canal' : 'entregue';
         },
         agora: () => new Date(),
       });
@@ -316,7 +359,12 @@ async function reativarUnidade(unit: Unit): Promise<void> {
         case 'segurada':
           logger.info({ unit: unit.slug, leadId, motivo: desfecho.motivo }, 'reativação: nada saiu agora — tenta na próxima varredura');
           continue;
+        case 'sem_canal':
+          logger.warn({ unit: unit.slug, leadId }, 'reativação: o Kommo não tem canal para este paciente (só gravou nota no cartão) — pausa devolvida, reabertura encerrada');
+          await encerrar(conv.id);
+          continue;
         case 'enviada':
+          falhasDeEnvio.delete(conv.id);
           break;
         default:
           return desfechoImpossivel(desfecho);
@@ -337,6 +385,11 @@ async function reativarUnidade(unit: Unit): Promise<void> {
       );
     } catch (err) {
       logger.warn({ err: String(err), unit: unit.slug, leadId }, 'reativação: falha — segue');
+      // o mesmo erro a cada 5 min gastaria uma chamada à IA por volta até a janela de 23 h fechar: depois de 3 falhas na conversa, desiste dela
+      if (anotarFalhaDeEnvio(conv.id) >= MAX_FALHAS_POR_CONVERSA) {
+        logger.warn({ unit: unit.slug, leadId, falhas: MAX_FALHAS_POR_CONVERSA }, 'reativação: desisto desta conversa depois de falhas seguidas');
+        await encerrar(conv.id);
+      }
     }
   }
 }
