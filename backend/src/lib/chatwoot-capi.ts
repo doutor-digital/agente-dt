@@ -30,6 +30,7 @@
  * Dataset e token: o dataset é o da WABA da caixa (`GET /{WABA}/dataset`, o mesmo que o rastreio do Kommo usa) ou
  * `META_DATASET_ID_<UNIDADE>`; o token é `META_ADS_TOKEN_<UNIDADE>` (o mesmo do rastreio no n8n) ou `META_CAPI_TOKEN_<UNIDADE>`.
  */
+import { ehNaoLead } from './nao-lead.js';
 import { createHash } from 'node:crypto';
 import { logger } from './logger.js';
 import { prisma } from './prisma.js';
@@ -593,6 +594,7 @@ export async function cicloDoCapi(deps: DepsDoCapi, caixa: number, slug: string,
     deps.rastreio && numeroDaCaixaCapi && c.telefone ? deps.rastreio.cliqueDoTelefone({ telefone: c.telefone, numero: numeroDaCaixaCapi, conversaCriadaEm: c.criadaEm, ate }) : null;
 
   for (const c of conversas) {
+    if (ehNaoLead(c.etiquetas)) continue; // não é lead (`nao-lead`/`curriculo`/`interno`, nao-lead.ts): nada vai para a Meta — nem ViewContent nem LeadSubmitted
     const eventos = eventosAlcancados(c.attrs);
     if (!eventos.length) continue;
     const minhas = porConversa.get(c.id) ?? new Map<string, LinhaCapi>();

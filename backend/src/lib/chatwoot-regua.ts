@@ -14,6 +14,7 @@
  *  - NUNCA REPETE: a `chave` amarra a ocorrência (a consulta, o `desde` da etapa…). Remarcou → chave nova → avisa de novo.
  *  - Campo faltando no texto → não manda; o seco deixa UMA nota dizendo o que falta (por chave).
  */
+import { ETIQUETAS_NAO_LEAD_GENERICA, temEtiquetaNaoLead } from './nao-lead.js';
 import { TEXTOS_PARAU } from './chatwoot-regua-textos.js';
 import { datasDaCopia } from './chatwoot-cartao-unico-copia.js';
 import { detectarPromessa } from './prometeu-sem-marcar.js';
@@ -28,6 +29,7 @@ export { CAIXAS_REGUA, CAIXAS_CLOUD, CAIXAS_HISTORICO, GERENTE_DA_CAIXA } from '
 import { padraoMin } from './robos-tempo.js';
 import { ehMolde, nomeParaGravar, papelDaEtapa, papelDaEtapaDoTratamento, papeisDosAtributos, type MapaDeEtapas } from './chatwoot-etapas.js';
 import { ehMensagemDeEspera } from './crm-demora/marca.js';
+import { aniversarioCala, escadaDePerdidoCala, roboComercialCala, type PoliticaDeMotivos } from './motivos-canonicos.js';
 
 export const ID_REGUA = 'chatwoot-regua';
 /** O idioma em que os 33 templates `parau_*` foram criados na Meta (o mesmo das outras unidades). */
@@ -804,13 +806,11 @@ const ETAPAS_DA_CONSULTA = new Set(['Agendado', 'Confirmado', 'Fechou']);
 const ETAPAS_DE_QUALIFICACAO = new Set(['Sofia qualifica', 'Esperando humano']);
 /** situação em que a consulta ainda está de pé */
 const SITUACOES_DE_PE = new Set(['', 'Agendado', 'Confirmado', 'Remarcado']);
-/** Motivos de perda que encerram o contato (os mesmos que a Kommo respeita): nunca recebem rotina nem reativação. */
-const MOTIVOS_DE_PERDA_ENCERRADA = new Set(['outra cidade', 'clicou por engano', 'outra patologia', 'plano de saúde', 'sem interesse', 'bandeira vermelha', 'assinou contrato']);
 /** Etapas em que o paciente já está marcado, atendido ou fechado: a reativação de «Em espera» não vale. */
 const ETAPAS_COM_PACIENTE_ANDANDO = new Set(['Agendado', 'Confirmado', 'Compareceu', 'Pós-consulta', 'Fechou']);
 /** A etiqueta de candidato a vaga: a regra «📄 Currículo ou vaga de emprego» do próprio CRM a põe (nada novo reconhece fala aqui). */
 export const ETIQUETAS_DE_CANDIDATO: readonly string[] = ['curriculo', 'currículo'];
-const ETIQUETAS_QUE_ENCERRAM_O_CONTATO = [...ETIQUETAS_DE_CANDIDATO, 'fora-do-escopo', 'nao-perturbar', 'não-perturbar'];
+const ETIQUETAS_QUE_ENCERRAM_O_CONTATO = [...ETIQUETAS_DE_CANDIDATO, ...ETIQUETAS_NAO_LEAD_GENERICA, 'fora-do-escopo', 'nao-perturbar', 'não-perturbar'];
 /** A conversa é de candidato a vaga (etiqueta posta pela regra do CRM ou pela equipe)? */
 export const conversaDeCandidato = (etiquetas: readonly string[]): boolean => etiquetas.some((e) => ETIQUETAS_DE_CANDIDATO.includes(e.toLowerCase()));
 const PEDE_RESPOSTA = /\b(oi|ol[aá]|bom dia|boa tarde|boa noite|sim|n[aã]o)\b/i;
@@ -888,6 +888,8 @@ export interface AjustesDaRegua {
    * e as retomadas da SDR); «seco» = recebe como sempre e a decisão volta em `Decisao.candidato.calaria`. Ausente = a régua de sempre (o worker só põe quando a unidade é do piloto).
    */
   calarCandidato?: 'seco' | 'ligado';
+  /** o encaixe por unidade da tabela de motivos (hoje só «Sem condições»: `cala` por padrão; a ficha da clínica a troca). Ausente = o padrão. Sem tela ainda. */
+  politicaDeMotivos?: PoliticaDeMotivos;
 }
 
 /** "X horas antes" de um compromisso (consulta ou sessão): sem hora, a véspera vale 09:00 do dia anterior e as outras duas não existem. */
@@ -962,17 +964,27 @@ export function candidatos(c: ConversaRegua, vistos: Vistos, ajustes?: AjustesDa
   // «não quero mais» / «desisti» / «não tenho interesse» como fala CURTA também (F4, 21/12/2026); «não quero mais esperar» não entra (`recusaCurta`)
   const pediuSair = !!doPaciente && (pediuParaSair(doPaciente.texto) || recusaCurta(doPaciente.texto));
   const pausadaPelaEquipe = c.etiquetas.includes('ia-pausada');
+  // Quem decide se o motivo cala o robô é a tabela canônica (`motivos-canonicos.ts`, fase 0 do follow-up, 24/12/2026) — era `MOTIVOS_DE_PERDA_ENCERRADA` (7 motivos, só
+  // `motivo_nao_agendamento`). Agora vale também para `motivo_nao_fechamento`, para «Não perturbar», «Informação para terceiro», «Caso enviado…», «Financeiramente vulnerável»,
+  // «Cancelamento de tratamento», currículo/fornecedor, «Sem condições» (padrão: cala; encaixe por unidade) e, só na escada de 48/96/120 h, «Lead morto».
+  const politica = ajustes?.politicaDeMotivos;
+  const motivos = [str(a.motivo_nao_agendamento), str(a.motivo_nao_fechamento)];
+  const motivoCala = motivos.some((m) => roboComercialCala(m, politica));
+  const motivoCalaAEscada = motivos.some((m) => escadaDePerdidoCala(m, politica));
+  const motivoCalaOAniversario = motivos.some((m) => aniversarioCala(m, politica));
+  // a decisão pós-consulta olha o motivo da ETAPA: em Perdido, os dois campos (o de Perdido é `motivo_nao_agendamento`, o da avaliação é `motivo_nao_fechamento`); em
+  // Compareceu/Pós-consulta, só `motivo_nao_fechamento` — um `motivo_nao_agendamento` velho de quem depois agendou e foi atendido não pode calar quem já avaliou
+  const motivoCalaADecisao = etapa === 'Perdido' ? motivoCala : roboComercialCala(str(a.motivo_nao_fechamento), politica);
   const semContato =
-    pediuSair || semFollowUp || pausadaPelaEquipe || MOTIVOS_DE_PERDA_ENCERRADA.has(str(a.motivo_nao_agendamento).toLowerCase()) || c.etiquetas.some((e) => ETIQUETAS_QUE_ENCERRAM_O_CONTATO.includes(e.toLowerCase()));
+    pediuSair || semFollowUp || pausadaPelaEquipe || motivoCala || c.etiquetas.some((e) => ETIQUETAS_QUE_ENCERRAM_O_CONTATO.includes(e.toLowerCase()));
   /** retomada de lead (Perdido 48/96/120 h, falta 48 h, decisão 4/7 d): para no SAIR da última fala, na pausa da equipe e no «não perturbar» (fase 2a, 14/12).
    *  Candidato a vaga NÃO entra aqui: tem a chave própria (`curriculo`), com seco/ligado. */
   const semRetomada = semFollowUp || pediuSair || pausadaPelaEquipe || c.etiquetas.some((e) => ['nao-perturbar', 'não-perturbar'].includes(e.toLowerCase()));
   if (!tratamento) {
     // follow-up: perdido há 48/96/120 h (no Kommo o de 96 h está com atraso 0 — defeito; aqui 96 h)
     const perdido = etapa === 'Perdido' ? novo('etapa', 'Perdido') : null;
-    // motivo de perda que ENCERRA o contato («Sem interesse», «Outra cidade», «Plano de saúde»…): nada de 48/96/120 h — o Kommo já respeitava (F3, 21/12/2026)
-    const perdaEncerrada = MOTIVOS_DE_PERDA_ENCERRADA.has(str(a.motivo_nao_agendamento).toLowerCase());
-    if (perdido && !semRetomada && !perdaEncerrada) {
+    // motivo de perda que ENCERRA o contato («Sem interesse», «Outra cidade», «Plano de saúde», «Não perturbar»…) ou é «Lead morto»: nada de 48/96/120 h (F3, 21/12/2026; tabela canônica, 24/12)
+    if (perdido && !semRetomada && !motivoCalaAEscada) {
       const chave = `perdido@${perdido.desde.toISOString()}`;
       // F1 (21/12/2026): o degrau que vence com a régua fechada (domingo, noite) vale até 12 h DEPOIS da próxima abertura (antes morria no domingo: 14% dos degraus); e o
       // seguinte nunca sai a menos de 24 h do anterior (o 96 h de sábado à noite e o 120 h de domingo à noite cairiam juntos na segunda 08:00)
@@ -1031,7 +1043,9 @@ export function candidatos(c: ConversaRegua, vistos: Vistos, ajustes?: AjustesDa
       const base = instante(consulta, HORA_PADRAO_DEPOIS).getTime();
       const posConsulta = etapa === 'Compareceu' || etapa === 'Pós-consulta';
       if (etapa === 'Compareceu') saida.push({ regra: 'pos-atendimento', modelo: 'parau_consulta_pos_atendimento', chave: consulta.chave, kind: 'depois', alvo: new Date(base + tempo('pos-atendimento')) });
-      if (!semRetomada) {
+      // decisão 4/7/30 d: também param no motivo que encerra (`motivoCalaADecisao`; antes só o SAIR/pausa/etiqueta: o Perdido pós-consulta com «Plano de saúde»
+      // ainda recebia o «faz um mês…»)
+      if (!semRetomada && !motivoCalaADecisao) {
         if (posConsulta) {
           saida.push({ regra: 'decisao-4d', modelo: 'parau_decisao_retomada_4d', chave: consulta.chave, kind: 'depois', alvo: new Date(base + tempo('decisao-4d')) });
           saida.push({ regra: 'decisao-7d', modelo: 'parau_decisao_encerramento_7d', chave: consulta.chave, kind: 'depois', alvo: new Date(base + tempo('decisao-7d')) });
@@ -1167,7 +1181,7 @@ export function candidatos(c: ConversaRegua, vistos: Vistos, ajustes?: AjustesDa
   }
   // 3) Aniversário: a data veio da franquia com casamento seguro (o worker preencheu `aniversarioEm`); 9–12 h, até 3 dias de atraso, 1 por ano.
   // VALE para paciente em tratamento (é só parabéns, sem convite), MAS respeita a pausa da equipe (`ia-pausada`) e o SAIR, como as outras rotinas.
-  if (c.aniversarioEm && !semFollowUp && !pausadaPelaEquipe && !pediuSair && !MOTIVOS_DE_PERDA_ENCERRADA.has(str(a.motivo_nao_agendamento).toLowerCase()) && !c.etiquetas.some((e) => ETIQUETAS_QUE_ENCERRAM_O_CONTATO.includes(e.toLowerCase()))) {
+  if (c.aniversarioEm && !semFollowUp && !pausadaPelaEquipe && !pediuSair && !motivoCalaOAniversario && !c.etiquetas.some((e) => ETIQUETAS_QUE_ENCERRAM_O_CONTATO.includes(e.toLowerCase()))) {
     const dia = lerData(c.aniversarioEm);
     if (dia) {
       const emTratamento = etapaTratamento === 'Em tratamento';
@@ -1401,6 +1415,9 @@ export function decidirRegua(c: ConversaRegua, memoria: Memoria, agora: Date, un
       if (!seguradas.includes(k.regra)) seguradas.push(k.regra);
       continue;
     }
+    // retomada de lead para quem NÃO é lead (etiqueta `nao-lead`: clínica, fornecedor, spam — nao-lead.ts, 24/12/2026): não sai. Como a guarda acima, não registra nada:
+    // se a equipe tirar a etiqueta, a regra volta a valer dentro do prazo.
+    if (RETOMADAS_DE_LEAD.has(k.regra) && temEtiquetaNaoLead(c.etiquetas)) continue;
     // retomada de lead para candidato a vaga: quem pede emprego não é lead de paciente. Vem DEPOIS da guarda da consulta (quem voltou como paciente e marcou nunca chega aqui) e,
     // como ela, não registra nada: se a equipe tirar a etiqueta, a regra ainda vale dentro do prazo. Em «seco» a mensagem sai como sempre e só se anota que a chave calaria.
     if (ajustes?.calarCandidato && RETOMADAS_DE_LEAD.has(k.regra) && conversaDeCandidato(c.etiquetas)) {

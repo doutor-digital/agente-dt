@@ -25,6 +25,37 @@ export const ETIQUETA_PAUSA = 'ia-pausada';
 export const ATRIBUTO_PAUSADA_POR = 'ia_pausada_por';
 /** O usuário "Conector Claude": por ele saem a Sofia e a régua. Mensagem dele NÃO pausa. */
 export const USUARIO_ROBO = 2;
+
+/**
+ * Os usuários que são ROBÔ nesta conta: o 2 de sempre e o conector que o Chatwoot disser (uma clínica de conta própria tem outro id: 61 em Imperatriz, 22 no Trauma).
+ * A leitura do `/api/v1/profile` (fora do caminho da conta, 5 s no máximo) é guardada UMA vez por conta: o sucesso por 1 h; a FALHA por 5 min (um ciclo), seguindo com
+ * o conjunto padrão — nunca uma chamada por conversa/mensagem. A chave leva a conta e o token (conta própria por clínica). Usada pela régua e pela pausa.
+ */
+const conectoresPorConta = new Map<string, { id: number | null; ate: number }>();
+const DURACAO_DO_CONECTOR_MS = 3600_000;
+const DURACAO_DA_FALHA_DO_CONECTOR_MS = 5 * 60_000;
+export const _esquecerConectores = (): void => conectoresPorConta.clear();
+export async function robosDaConta(ctx: ContextoChatwoot, agora: number = Date.now()): Promise<ReadonlySet<number>> {
+  const robos = new Set<number>([USUARIO_ROBO]);
+  const conta = ctx.conta;
+  if (!conta) return robos;
+  const k = `${conta.url}|${conta.conta}|${conta.token}`;
+  let g = conectoresPorConta.get(k);
+  if (!g || g.ate < agora) {
+    let id: number | null = null;
+    try {
+      const r = await ctx.fetch(`${conta.url}/api/v1/profile`, { headers: { api_access_token: conta.token, Accept: 'application/json' }, signal: AbortSignal.timeout(5_000) });
+      const n = r.ok ? Number(((await r.json().catch(() => null)) as { id?: unknown } | null)?.id) : NaN;
+      id = Number.isInteger(n) && n > 0 ? n : null;
+    } catch {
+      id = null;
+    }
+    g = { id, ate: agora + (id === null ? DURACAO_DA_FALHA_DO_CONECTOR_MS : DURACAO_DO_CONECTOR_MS) };
+    conectoresPorConta.set(k, g);
+  }
+  if (g.id !== null) robos.add(g.id);
+  return robos;
+}
 export const NOTA_PAUSA = '⏸ IA pausada nesta conversa';
 export const NOTA_REATIVADA = '▶ IA reativada nesta conversa';
 export const NOTA_SEGUE_PAUSADA = '⏸ A conversa foi resolvida, mas a IA segue pausada: este contato já é paciente (tratamento/avaliação) — a equipe segue com ele.';

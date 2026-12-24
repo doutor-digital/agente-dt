@@ -119,6 +119,11 @@ export interface ValorDaConsulta {
    * Ausente/falso: o texto de sempre (UM horário).
    */
   doisHorarios?: boolean;
+  /**
+   * Unidade com TAXA DE RESERVA OBRIGATÓRIA (Boa Vista): junto dos horários vai o pedido do antecipado por Pix (que abate do total), e nunca a escolha «Pix ou na clínica».
+   * Só tem efeito com `doisHorarios`; ausente/falso: o texto de sempre.
+   */
+  taxaObrigatoria?: boolean;
 }
 
 /**
@@ -151,7 +156,9 @@ export function renderPrecoInsistido(falas: Fala[], valor: ValorDaConsulta): str
     '- NUNCA diga ao paciente que ele já perguntou, nem comente a repetição ou a insistência ("é a segunda vez",',
     '  "como eu disse", "vou direto ao ponto"). Este aviso é só para você: responda com simpatia, como se fosse a 1ª vez.',
     '- Se ele contou que tem plano e as suas fontes têm valor com a carteirinha, diga esse valor também.',
-    valor.doisHorarios
+    valor.doisHorarios && valor.taxaObrigatoria
+      ? '- Só DEPOIS do valor: UMA pergunta curta sobre a dor, se você ainda não sabe; senão, DOIS horários reais (chame consultar_horarios antes) e, em UMA frase, o pedido do antecipado no Pix para garantir o horário (ele abate do total, não é um acréscimo; aqui a vaga só existe depois desse pagamento: nunca ofereça pagar tudo na clínica nem escolher entre Pix e no dia; a chave Pix só vai na mensagem seguinte, depois que ele escolher o horário); se a cidade dele ainda não é conhecida, pergunte em qual cidade ele mora NESTA mesma mensagem; termine com "qual fica melhor?".'
+      : valor.doisHorarios
       ? '- Só DEPOIS do valor: UMA pergunta curta sobre a dor, se você ainda não sabe; senão, DOIS horários reais (chame consultar_horarios antes); se a cidade dele ainda não é conhecida, pergunte em qual cidade ele mora NESTA mesma mensagem; termine com "qual fica melhor?".'
       : '- Só DEPOIS do valor, UMA pergunta curta: sobre a dor, se você ainda não sabe; senão, um horário.',
     '</preco_insistido>',

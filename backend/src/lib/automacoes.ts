@@ -106,6 +106,18 @@ export const UNIDADES_DA_REGRA_DE_PRECO: readonly string[] = [
   'porto-resgate',
 ];
 
+/**
+ * Unidades com REGRA DE PREÇO PRÓPRIA, que NÃO são das 9 da Suzanne (decisão do João, 24/12/2026): Boa Vista. A regra do momento é a mesma (1ª pergunta do valor: a dor
+ * primeiro; contou a dor ou insistiu: o valor sai na hora, com 2 horários), mas o MODELO DE PREÇO é outro: taxa de reserva obrigatória (`spineBookingRequiresPayment`), R$ 350 no total
+ * = parte antecipada por Pix + resto no dia, e a vaga só existe depois da taxa. Por isso é uma lista à parte: `UNIDADES_DA_REGRA_DE_PRECO` (a da Suzanne) segue intacta. Quem decide «a chave do valor vale nesta unidade?» chama `unidadeTemATravaDoValor`, que une as duas na hora.
+ */
+export const UNIDADES_COM_REGRA_DE_PRECO_PROPRIA: readonly string[] = ['doutor-hernia-boa-vista'];
+
+/** A chave `preco-depois-da-dor` pode valer nesta unidade? As da Suzanne (e gêmeas) OU as de regra própria. Lida na hora da chamada (as duas listas), nunca copiada. */
+export function unidadeTemATravaDoValor(slug: string | null | undefined): boolean {
+  return !!slug && (UNIDADES_DA_REGRA_DE_PRECO.includes(slug) || UNIDADES_COM_REGRA_DE_PRECO_PROPRIA.includes(slug));
+}
+
 
 /**
  * Regra da Suzanne (22/12/2026): a IA NÃO promete «vou confirmar / te retorno / volto em instantes»; quando não sabe, avisa que vai pedir pra equipe responder e passa a conversa.
@@ -2838,12 +2850,12 @@ export const AUTOMACOES: readonly Automacao[] = [
     oQueFaz:
       'Regra da Suzanne (18/12): quem pergunta o valor da consulta SEM ter contado o que sente ouve uma pergunta sobre a dor (1ª vez); quem JÁ contou a dor, OU pergunta o valor pela 2ª vez, OU diz que só quer o valor/não quer contar, recebe o valor NA HORA, na mesma mensagem, com 2 horários reais. O texto sozinho não segura (Salto e Tatuí têm as lições e seguram 24 de 43; as 9 da Suzanne seguraram 61 de 131 depois da dor), então o código confere a resposta pronta ANTES de enviar: se o paciente pediu o valor da CONSULTA nesta mensagem, a condição acima vale e a resposta não tem «R$», a Sofia refaz UMA vez com a instrução de dizer o valor da unidade (das fontes) e de oferecer 2 horários da agenda (consultando-a se preciso). «Já contou a dor» = queixa gravada no cartão (dado estruturado) ou fala anterior do paciente com assunto clínico; a fala da própria rajada do pedido não conta (primeiro contato «de cara»). Valor do TRATAMENTO/sessões nunca dispara. Kommo (agent/graph.ts) e CRM (lib/chatwoot-trava-preco.ts). Cada vez que age deixa UM passo no rastro «💲 Valor da consulta depois da dor» (sem texto de paciente): contar por título.',
     pegadinha:
-      'Se a refeita TAMBÉM vier sem o valor (medido na bateria de 18/12 com o texto novo: Balsas e Marabá ainda seguraram), o CÓDIGO põe a frase do valor da unidade (a das fontes, a mesma do bloco do 2º pedido) ANTES da resposta que já ia sair: o valor é o das fontes, nunca inventado, e o paciente não fica sem resposta. Efeito colateral: a frase da Sofia que vem depois pode soar como «mas antes me conta…» logo após o valor. Fontes sem os dois valores claros: sai a resposta original. O passo no rastro diz qual caminho foi. Em «só no papel» NÃO há 2ª chamada ao modelo nem frase posta: só o passo «SECO: … seria refeita» (e uma linha em «só no papel» no CRM). O texto da regra (lição «unidade» igual nas 9) precisa estar aplicado: sem ele o modelo recebe a ordem do código e a lição contrária (Rio Verde: «nunca segure o preço»). Só vale nas 9 unidades da Suzanne e nas gêmeas -resgate; Salto, Tatuí e as outras clínicas nunca (o código recusa mesmo com linha gravada).',
+      'Se a refeita TAMBÉM vier sem o valor (medido na bateria de 18/12 com o texto novo: Balsas e Marabá ainda seguraram), o CÓDIGO põe a frase do valor da unidade (a das fontes, a mesma do bloco do 2º pedido) ANTES da resposta que já ia sair: o valor é o das fontes, nunca inventado, e o paciente não fica sem resposta. Efeito colateral: a frase da Sofia que vem depois pode soar como «mas antes me conta…» logo após o valor. Fontes sem os dois valores claros: sai a resposta original. O passo no rastro diz qual caminho foi. Em «só no papel» NÃO há 2ª chamada ao modelo nem frase posta: só o passo «SECO: … seria refeita» (e uma linha em «só no papel» no CRM). O texto da regra (lição «unidade» igual nas 9) precisa estar aplicado: sem ele o modelo recebe a ordem do código e a lição contrária (Rio Verde: «nunca segure o preço»). Só vale nas 9 unidades da Suzanne, nas gêmeas -resgate e em Boa Vista (regra de preço própria, taxa de reserva obrigatória: a frase do valor é «R$ 350 no total: R$ 100 antecipado no Pix + R$ 250 no dia», nunca a da Suzanne, e depois dos horários vai o pedido do antecipado); Salto, Tatuí e as outras clínicas nunca (o código recusa mesmo com linha gravada).',
     risco: 'comportamento',
     temSeco: true,
     quandoVazio: 'desligado',
     arquivo: 'src/agent/preco-depois-da-dor.ts',
-    soNasUnidades: UNIDADES_DA_REGRA_DE_PRECO,
+    soNasUnidades: [...UNIDADES_DA_REGRA_DE_PRECO, ...UNIDADES_COM_REGRA_DE_PRECO_PROPRIA],
   },
   {
     id: 'frase-repetida',
