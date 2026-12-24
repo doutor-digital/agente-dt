@@ -12,6 +12,7 @@ name: vigia-externo
 #   HEALTH_URL, HEALTH_IA_TOKEN                          (obrigatórios; o mesmo HEALTH_IA_TOKEN tem de estar no servidor)
 #   KAPSO_API_KEY, KAPSO_PHONE_NUMBER_ID, ALERTA_WHATSAPP_NUMERO, KAPSO_TEMPLATE   (WhatsApp)
 #   TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID                 (canal de reserva; basta um dos dois canais para o aviso sair)
+#   KAPSO_NUMEROS_VIGIADOS (E4, opcional): os números do Kapso a vigiar além do que envia o alerta, «id=Rótulo» separados por vírgula
 #   EVOLUTION_URL, EVOLUTION_INSTANCIA_9103, EVOLUTION_TOKEN_9103   (E4, opcional: 9103 «open»; token DA INSTÂNCIA, não a chave global)
 #   variáveis VIGIA_BATIMENTO (gravada pelo PC: ops/vigia-batimento-joao.sh) e VIGIA_JANELA (padrão 08-20, horário de Brasília)
 on:
@@ -70,6 +71,7 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           # E4 (17/12): extras, cada um desligado enquanto o segredo/variável não existir (ver .github/scripts/vigia-extra.mjs)
+          KAPSO_NUMEROS_VIGIADOS: ${{ secrets.KAPSO_NUMEROS_VIGIADOS }}
           EVOLUTION_URL: ${{ secrets.EVOLUTION_URL }}
           EVOLUTION_INSTANCIA_9103: ${{ secrets.EVOLUTION_INSTANCIA_9103 }}
           EVOLUTION_TOKEN_9103: ${{ secrets.EVOLUTION_TOKEN_9103 }}

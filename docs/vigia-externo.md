@@ -57,6 +57,8 @@ No GitHub: Settings > Secrets and variables > Actions > New repository secret.
 | `KAPSO_PHONE_NUMBER_ID` | o `phone_number_id` do número do Kapso que ENVIA o alerta | para o WhatsApp |
 | `ALERTA_WHATSAPP_NUMERO` | o WhatsApp do João com DDI e DDD, só números (ex. `5511999999999`) | para o WhatsApp |
 | `KAPSO_TEMPLATE` | nome do modelo aprovado (padrão `alerta_sistema`) | opcional |
+| `KAPSO_NUMEROS_VIGIADOS` | (E4) os números do Kapso a conferir, `phone_number_id` ou `id=Rótulo`, separados por vírgula. Hoje: Trauma `315757824954110`, Parauapebas 0153 `1143581958837087`, Parauapebas 5883 `1212928641906230`, Imperatriz `1192220830640227`. Sem ele o vigia confere só o número que envia o alerta (`KAPSO_PHONE_NUMBER_ID`). Cada número vira uma conferência (`kapso`, `kapso2`…); o rótulo só aparece no aviso privado, nunca no log público | opcional |
+| `EVOLUTION_URL`, `EVOLUTION_INSTANCIA_9103`, `EVOLUTION_TOKEN_9103` | (E4) a Evolution do 9103; token DA INSTÂNCIA, não a chave global. Sem os três, a conferência do 9103 fica desligada | opcional |
 
 Basta **um** canal configurado para o aviso sair; os dois juntos dão redundância.
 
@@ -69,6 +71,8 @@ Mensagem livre só entra na janela de 24 h depois de o João ter escrito para o 
 ```
 
 (uma única variável com o texto inteiro; o script manda em uma linha só, sem quebra de linha, como a Meta exige). Se a Meta recusar um corpo que seja só a variável, use `Alerta do sistema Doutor Digital: {{1}}` e ajuste o prefixo. Enquanto o modelo não é aprovado o script ainda tenta texto livre, mas **isso nunca conta como entrega**: fora da janela de 24 h a Meta devolve 200, aceita e descarta depois (o erro 131047 só chega pelo webhook). Só o modelo aprovado ou o Telegram confirmam; se nenhum confirmou, a rodada (e o TESTE) fica vermelha. O Telegram cobre enquanto isso.
+
+**E4: prova ao mesclar.** A conferência do Kapso entra LIGADA com os segredos que o vigia já tem. Logo depois do merge, rode o workflow à mão (Actions > vigia-externo > Run workflow, sem «teste») e leia o log: `"extras":{"kapso":"ok",...}` (e `kapso2`… `ok` se `KAPSO_NUMEROS_VIGIADOS` estiver cadastrado). Se aparecer `"kapso":"falha"`, o Kapso não devolve `status`/`quality_rating` nessa rota ou o número está mesmo ruim: reverter o PR ou conferir o número antes de deixar o cron rodar (a 2ª rodada seguida em falha já avisa o João).
 
 **O que NÃO está provado**: o envio real pelo Kapso. O formato (`POST /meta/whatsapp/v24.0/<phone_number_id>/messages`, `X-API-Key`, corpo de modelo da Meta) segue o que o repositório já usa para o Kapso e foi testado contra um servidor falso, mas não foi chamado de verdade (não toquei em produção). A primeira prova é rodar o workflow à mão com «teste» marcado.
 

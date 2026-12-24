@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { julgarEvolution, julgarKapso, julgarBatimento, dentroDaJanela, decidir, conferirTudo, LEMBRETE_MS } from './vigia-extra.mjs';
+import { numerosDoKapso, julgarEvolution, julgarKapso, julgarBatimento, dentroDaJanela, decidir, conferirTudo, LEMBRETE_MS } from './vigia-extra.mjs';
 
 const H = (hBrasilia) => Date.UTC(2026, 11, 17, hBrasilia + 3, 0, 0); // hora de Brasília → ms
 
@@ -18,6 +18,7 @@ test('Kapso: CONNECTED e qualidade ≠ RED', () => {
   assert.equal(julgarKapso(200, { status: 'CONNECTED', quality_rating: 'RED' }).estado, 'falha');
   assert.equal(julgarKapso(200, { status: 'FLAGGED' }).estado, 'falha');
   assert.equal(julgarKapso(500, null).estado, 'falha');
+  assert.equal(julgarKapso(200, { id: '1' }).estado, 'falha', '200 sem status nem qualidade não prova nada');
 });
 
 test('batimento: janela de Brasília, pausado e atraso', () => {
@@ -60,6 +61,36 @@ test('sem segredo nenhum: tudo desligado e nenhuma chamada de rede', async () =>
     const r = await conferirTudo(() => '', H(10));
     assert.deepEqual(Object.values(r).map((x) => x.estado), ['desligado', 'desligado', 'desligado']);
     assert.equal(chamadas, 0);
+  } finally {
+    globalThis.fetch = orig;
+  }
+});
+
+test('numerosDoKapso: principal primeiro, sem repetição, rótulo opcional, lixo ignorado', () => {
+  assert.deepEqual(numerosDoKapso('111111', ''), [{ id: '111111', rotulo: '' }]);
+  assert.deepEqual(numerosDoKapso('', ''), []);
+  assert.deepEqual(numerosDoKapso('111111', '222222=Trauma, 111111=repetido\n333333 ; abc=lixo,=sem-id'), [
+    { id: '111111', rotulo: '' },
+    { id: '222222', rotulo: 'Trauma' },
+    { id: '333333', rotulo: '' },
+  ]);
+});
+
+test('conferirTudo: um status por número, na ordem; falha de UM não derruba os outros; o rótulo vai no título (aviso), a chave é por posição', async () => {
+  const orig = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const id = String(url).split('?')[0].split('/').pop();
+    const corpo = id === '333333' ? { status: 'DISCONNECTED' } : { status: 'CONNECTED', quality_rating: 'GREEN' };
+    return new Response(JSON.stringify(corpo), { status: 200 });
+  };
+  const env = (k) => ({ KAPSO_API_KEY: 'k', KAPSO_PHONE_NUMBER_ID: '111111', KAPSO_NUMEROS_VIGIADOS: '222222=Trauma,333333=Imperatriz' })[k] ?? '';
+  try {
+    const r = await conferirTudo(env, H(10));
+    assert.deepEqual([r.kapso.estado, r.kapso2.estado, r.kapso3.estado], ['ok', 'ok', 'falha']);
+    assert.equal(r.kapso3.titulo, 'número oficial do Kapso (Imperatriz)');
+    const { avisos } = decidir({ kapso3: { falhas: 1, avisadoEm: null } }, r, H(10));
+    assert.equal(avisos.length, 1);
+    assert.match(avisos[0].texto, /Kapso \(Imperatriz\) com problema: status DISCONNECTED/);
   } finally {
     globalThis.fetch = orig;
   }

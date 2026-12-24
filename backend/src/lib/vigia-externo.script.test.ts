@@ -25,7 +25,9 @@ interface Pedido {
 let saude: { status: number; corpo: unknown } = { status: 200, corpo: { estado: 'ok', causa: null, motivo: 'IA respondendo' } };
 let kapso: { modelo: number; texto: number } = { modelo: 200, texto: 200 };
 let telegram = 200;
-const recebidos: Pedido[] = [];
+const recebidos: Pedido[] = []; // só o que MANDA aviso (POST): é o que os testes contam
+const consultas: Pedido[] = []; // as leituras (GET) das conferências extras do E4 (status do número do Kapso)
+let numerosKapso: Record<string, { status: number; corpo: unknown }> = {};
 const servidores: Server[] = [];
 const portas: Record<string, number> = {};
 
@@ -41,7 +43,7 @@ function subir(nome: string, tratar: (req: IncomingMessage, corpo: any) => { sta
         } catch {
           corpo = txt;
         }
-        if (nome !== 'saude') recebidos.push({ rota: `${nome}${req.url}`, cabecalhos: req.headers, corpo });
+        if (nome !== 'saude') (req.method === 'GET' ? consultas : recebidos).push({ rota: `${nome}${req.url}`, cabecalhos: req.headers, corpo });
         const r = tratar(req, corpo);
         if (r.status === 0) {
           req.socket.destroy(); // o servidor corta a conexão no meio: o `fetch` do script LANÇA
@@ -61,7 +63,11 @@ function subir(nome: string, tratar: (req: IncomingMessage, corpo: any) => { sta
 
 before(async () => {
   await subir('saude', () => saude);
-  await subir('kapso', (_r, c) => {
+  await subir('kapso', (r, c) => {
+    if (r.method === 'GET') {
+      const id = String(r.url).split('?')[0].split('/').pop() ?? '';
+      return numerosKapso[id] ?? { status: 200, corpo: { status: 'CONNECTED', quality_rating: 'GREEN' } };
+    }
     const status = c?.type === 'template' ? kapso.modelo : kapso.texto;
     return { status, corpo: status < 400 ? { messages: [{ id: 'wamid.X' }] } : { error: { code: 132001, message: 'Template does not exist' } } };
   });
@@ -75,6 +81,7 @@ function rodar(dir: string, extra: Record<string, string> = {}): Promise<{ codig
       env: {
         PATH: process.env.PATH ?? '',
         ESTADO_ARQUIVO: join(dir, 'estado/vigia.json'),
+        ESTADO_EXTRA_ARQUIVO: join(dir, 'estado/vigia-extra.json'), // sem isto o teste gravaria em backend/estado/
         ESPERA_ENTRE_TENTATIVAS_MS: '5',
         VIGIA_PERMITE_HTTP: '1', // os servidores falsos são http://127.0.0.1
         HEALTH_URL: `http://127.0.0.1:${portas.saude}/api/health/ia`,
@@ -100,6 +107,8 @@ const FORA = { status: 200, corpo: { estado: 'fora', causa: 'credito', motivo: '
 const OK = { status: 200, corpo: { estado: 'ok', causa: null, motivo: 'IA respondendo' } };
 const reset = () => {
   recebidos.length = 0;
+  consultas.length = 0;
+  numerosKapso = {};
   kapso = { modelo: 200, texto: 200 };
   telegram = 200;
 };
@@ -262,4 +271,45 @@ test('MODO_TESTE manda o aviso de teste pelos canais, sem consultar a saúde nem
   assert.equal(r.codigo, 0, r.saida);
   assert.match(recebidos.find((x) => x.rota.startsWith('telegram'))!.corpo.text, /TESTE do vigia externo/);
   assert.ok(!existsSync(join(dir, 'estado/vigia.json')));
+});
+
+test('E4: a rodada confere o status do número que envia o alerta e a rodada fica verde; o log público só traz «kapso»: «ok»', { skip: PULAR }, async () => {
+  reset();
+  saude = OK;
+  const r = await rodar(mkdtempSync(join(tmpdir(), 'vigia-')));
+  assert.equal(r.codigo, 0, r.saida);
+  assert.equal(recebidos.length, 0, 'ler o status não manda mensagem nenhuma');
+  assert.equal(consultas.length, 1);
+  assert.equal(consultas[0].rota, 'kapso/meta/whatsapp/v24.0/123456789012345?fields=status,quality_rating');
+  assert.equal(consultas[0].cabecalhos['x-api-key'], 'chave-kapso-teste');
+  assert.match(r.saida, /"kapso":"ok"/);
+  for (const s of ['123456789012345', 'chave-kapso-teste']) assert.ok(!r.saida.includes(s), `vazou ${s} no log`);
+});
+
+test('E4: com KAPSO_NUMEROS_VIGIADOS cada número (inclusive o novo da Imperatriz) é conferido; número fora do ar avisa na 2ª rodada, com o rótulo só no aviso', { skip: PULAR }, async () => {
+  reset();
+  saude = OK;
+  const extra = { KAPSO_NUMEROS_VIGIADOS: '315757824954110=Trauma, 1143581958837087=Pbas 0153, 1212928641906230=Pbas 5883, 1192220830640227=Imperatriz' };
+  numerosKapso['1192220830640227'] = { status: 200, corpo: { status: 'DISCONNECTED', quality_rating: 'GREEN' } };
+  const dir = mkdtempSync(join(tmpdir(), 'vigia-'));
+  const a = await rodar(dir, extra);
+  assert.equal(a.codigo, 0, a.saida);
+  assert.deepEqual(consultas.map((c) => c.rota.split('?')[0].split('/').pop()), ['123456789012345', '315757824954110', '1143581958837087', '1212928641906230', '1192220830640227']);
+  assert.equal(recebidos.length, 0, '1 rodada ruim só não acorda ninguém');
+  assert.match(a.saida, /"kapso5":"falha"/);
+  for (const proibido of ['Imperatriz', '1192220830640227', 'DISCONNECTED']) assert.ok(!a.saida.includes(proibido), `o log público trouxe «${proibido}»`);
+
+  await rodar(dir, extra);
+  const aviso = recebidos.find((x) => x.rota.startsWith('telegram'))!.corpo.text;
+  assert.match(aviso, /número oficial do Kapso \(Imperatriz\)/);
+  assert.match(aviso, /DISCONNECTED/);
+  assert.ok(!/Trauma|Pbas/.test(aviso), 'os outros 3 estão bem: só o da Imperatriz entra no aviso');
+});
+
+test('E4: resposta 200 sem status nem qualidade NÃO é «ok» (verde falso); a prova manual do deploy exige «kapso»: «ok»', { skip: PULAR }, async () => {
+  reset();
+  saude = OK;
+  numerosKapso['123456789012345'] = { status: 200, corpo: { id: '123456789012345' } };
+  const r = await rodar(mkdtempSync(join(tmpdir(), 'vigia-')));
+  assert.match(r.saida, /"kapso":"falha"/);
 });
