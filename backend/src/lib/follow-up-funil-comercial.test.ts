@@ -10,7 +10,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { regraPara } from './follow-up-worker.js';
+import { etapaValeNoFunil, regraPara } from './follow-up-worker.js';
 
 const COMERCIAL = 13795955;
 const TRATAMENTO = 14304439;
@@ -71,6 +71,16 @@ test('regra vazia ou sem degraus não casa', () => {
 test('a varredura lê o funil do cartão e o funil comercial da unidade (o worker não é executável no teste: confere a fiação)', () => {
   const fonte = readFileSync(new URL('./follow-up-worker.ts', import.meta.url), 'utf8');
   assert.match(fonte, /pipelineId: l\.pipeline_id \?\? null/);
+  // o ciclo que derrubou o boot: follow-up-worker → rotina-nucleo → nao-paciente → trava-perda → follow-up-worker. Nunca mais importa rotina-nucleo (nem estático nem dinâmico)
+  assert.doesNotMatch(fonte, /from '\.\/rotina-nucleo\.js'|import\('\.\/rotina-nucleo/);
   assert.match(fonte, /const funilComercialId = await funilComercialDaUnidade\(unit, regras\);/);
   assert.match(fonte, /regraPara\(regras, estado, funilComercialId\)/);
+});
+
+test('etapaValeNoFunil: só 142/143 dependem do funil', () => {
+  assert.equal(etapaValeNoFunil(143, COMERCIAL, COMERCIAL), true);
+  assert.equal(etapaValeNoFunil(143, TRATAMENTO, COMERCIAL), false);
+  assert.equal(etapaValeNoFunil(142, TRATAMENTO, COMERCIAL), false);
+  assert.equal(etapaValeNoFunil(143, COMERCIAL, null), false);
+  assert.equal(etapaValeNoFunil(EM_QUALIFICACAO, TRATAMENTO, null), true);
 });
