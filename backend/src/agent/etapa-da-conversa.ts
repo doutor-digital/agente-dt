@@ -605,7 +605,7 @@ const sinalVago = (jeito: JeitoDaConversa): string =>
  * Taxa de reserva OBRIGATÓRIA (Boa Vista): o valor da consulta é o total com as duas partes e, junto dos horários, vai o pedido do antecipado no Pix (abate do total; a vaga só existe depois dele).
  * Só com agenda (sem agenda não há horário a garantir) e só quando o jeito traz `taxaObrigatoria`; em qualquer outra unidade o texto é o de sempre, byte a byte.
  */
-const AVISO_DA_TAXA_NA_ETAPA = ' Esta unidade tem taxa de reserva obrigatória: depois dos horários, em UMA frase, o antecipado no Pix garante a vaga (ele abate do total; a chave Pix só vai depois que ele escolher o horário); nunca ofereça pagar na clínica.';
+const AVISO_DA_TAXA_NA_ETAPA = ' Esta unidade tem taxa de reserva obrigatória: depois dos horários, em UMA frase, o antecipado no Pix (a «taxa de agendamento») garante a vaga (ele abate do total; a chave Pix só vai depois que ele escolher o horário); nunca ofereça pagar na clínica.';
 const taxaNaEtapa = (jeito: JeitoDaConversa): string => (jeito.taxaObrigatoria && !jeito.semAgenda ? AVISO_DA_TAXA_NA_ETAPA : '');
 
 /** A regra do preço vale nesta unidade (com ou sem agenda)? */

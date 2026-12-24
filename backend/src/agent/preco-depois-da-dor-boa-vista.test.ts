@@ -186,7 +186,7 @@ test('instrução para refazer e «valor pelo código»: a frase é a de Boa Vis
   assert.match(instrucao, /R\$ 350 no total: R\$ 100 antecipado no Pix \(garante o horário\) \+ R\$ 250 no dia/);
   assert.doesNotMatch(instrucao, FRASE_DA_SUZANNE);
   assert.match(instrucao, /dois horários REAIS/);
-  assert.match(instrucao, /valor antecipado no Pix, que já faz parte do total/);
+  assert.match(instrucao, /valor antecipado no Pix \(a «taxa de agendamento»\), que já faz parte do total/);
   assert.match(instrucao, /NÃO ofereça pagar a consulta inteira na clínica/);
   assert.match(instrucao, /NÃO pergunte «Pix ou na clínica»/);
   assert.match(instrucao, /chave Pix agora/);
@@ -198,7 +198,7 @@ test('instrução para refazer e «valor pelo código»: a frase é a de Boa Vis
   assert.doesNotMatch(posta, FRASE_DA_SUZANNE);
   // sem a taxa (as 9 da Suzanne) a instrução é a de sempre: sem o texto da taxa
   const deSempre = instrucaoRefazerComOValor({ motivo: 'contou-a-dor', frase: 'R$ 350 no dia, ou R$ 250 pagando antes no Pix' });
-  assert.doesNotMatch(deSempre, /antecipado no Pix, que já faz parte/);
+  assert.doesNotMatch(deSempre, /taxa de agendamento/);
   assert.match(deSempre, /4\. termine com UMA pergunta curta/);
 });
 
@@ -266,8 +266,21 @@ test('a etapa «acolher» e «qualificar» e os exemplos, com a chave ligada em 
     assert.match(t, /nunca ofereça pagar na clínica/, etapa);
     assert.doesNotMatch(semOsTrechosNegados(t), OFERTA_QUE_CONTRADIZ_A_TAXA, etapa);
   }
-  const q = textoDaEtapaNoPrompt({ etapa: 'qualificar', comprovanteDepoisDaOferta: false } as never, 'chave-2', undefined, false, undefined, BOA_VISTA, jeito);
-  assert.match(q, /o antecipado no Pix garante o horário e abate do total/);
+  // os exemplos de «valor + 2 horários» (as duas etapas) trocam o texto por replace: se alguém reescrever o exemplo, a troca vira no-op calado. Varre várias chaves até ver os dois exemplos.
+  const exemplos = Array.from({ length: 40 }, (_, i) => ['acolher', 'qualificar'].map((etapa) => textoDaEtapaNoPrompt({ etapa, comprovanteDepoisDaOferta: false } as never, `chave-${i}`, undefined, false, undefined, BOA_VISTA, jeito)).join('\n')).join('\n');
+  assert.match(exemplos, /dá o valor da consulta inteiro \(o total e as duas partes/);
+  assert.match(exemplos, /o antecipado no Pix garante o horário e abate do total\] Qual desses fica melhor/);
+  assert.doesNotMatch(exemplos, /dá o valor da consulta que está nas regras da unidade;/, 'nenhum exemplo ficou sem a troca da taxa');
+  assert.doesNotMatch(exemplos, /só com o que ela devolveu\] /, 'nenhum exemplo de horários ficou sem o pedido do antecipado');
+});
+
+test('<valor_e_horario> SEM agenda em Boa Vista (canal sem consultar_horarios): continua sem horário, mas a regra da taxa obrigatória vale; sem taxa o bloco é o de sempre', () => {
+  const sem = renderValorEHorario({ ...CONVERSA_PADRAO, valorEHorario: true, semAgenda: true, taxaObrigatoria: true }, fraseDoValorDaConsulta(unidadeBoaVista()));
+  assert.match(sem, /NUNCA ofereça dia nem\s+horário/);
+  assert.match(sem, /TAXA DE RESERVA OBRIGATÓRIA/);
+  assert.match(sem, /NUNCA ofereça pagar a consulta inteira na clínica ou no dia/);
+  assert.doesNotMatch(semOsTrechosNegados(sem), OFERTA_QUE_CONTRADIZ_A_TAXA);
+  assert.doesNotMatch(renderValorEHorario({ ...CONVERSA_PADRAO, valorEHorario: true, semAgenda: true }), /TAXA DE RESERVA/);
 });
 
 test('chave DESLIGADA em Boa Vista: o jeito e o prompt são os de sempre (sem <valor_e_horario>, sem texto de taxa da regra); ligar a chave de outra unidade não muda Boa Vista', () => {
@@ -347,7 +360,7 @@ test('CRM: o modelo segurou o valor em Boa Vista → refaz UMA vez com a frase d
   assert.equal(pedidos.length, 2);
   const instrucao = String(pedidos[1]![pedidos[1]!.length - 1]!.content);
   assert.match(instrucao, /R\$ 350 no total: R\$ 100 antecipado no Pix/);
-  assert.match(instrucao, /valor antecipado no Pix, que já faz parte do total/);
+  assert.match(instrucao, /valor antecipado no Pix \(a «taxa de agendamento»\), que já faz parte do total/);
   assert.doesNotMatch(instrucao, FRASE_DA_SUZANNE);
   assert.match(passos.at(-1)!, /refeita com o valor/);
 });

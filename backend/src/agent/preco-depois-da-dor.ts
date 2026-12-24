@@ -285,7 +285,7 @@ function comoDizerOValor(frase: string | null): string {
  * junto dos horários, no passo 4 da instrução (sem número aqui: o valor é o da frase das fontes) e a conversa não oferece pagar tudo na clínica nem escolher entre Pix e no dia.
  */
 export const AVISO_DA_TAXA_DOS_HORARIOS =
-  '4. logo depois dos horários, em UMA frase, diga que para garantir o horário é preciso o valor antecipado no Pix, que já faz parte do total (não é um acréscimo). ' +
+  '4. logo depois dos horários, em UMA frase, diga que para garantir o horário é preciso o valor antecipado no Pix (a «taxa de agendamento»), que já faz parte do total (não é um acréscimo). ' +
   'Aqui a vaga só existe depois desse pagamento: NÃO ofereça pagar a consulta inteira na clínica ou no dia, NÃO pergunte «Pix ou na clínica», NÃO diga que dá para marcar e pagar depois. Sem a chave Pix agora: ela vai na mensagem seguinte, depois que ele escolher o horário;';
 
 /**

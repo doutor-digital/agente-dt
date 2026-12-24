@@ -104,6 +104,14 @@ function linhaDoSinalDeAlerta(j: JeitoDaConversa): string {
 }
 
 /**
+ * A linha da TAXA DE RESERVA OBRIGATÓRIA (Boa Vista): nos dois blocos, com e sem agenda, a regra «nunca pagar na clínica» vale mais que as linhas antigas do prompt da unidade («Na clínica — passe o
+ * endereço…»). «Antecipado» e «taxa de agendamento» são a MESMA cobrança (o <agendamento> da unidade a chama de taxa): dito aqui para o paciente não entender duas.
+ */
+const linhaDaTaxaObrigatoria = `- TAXA DE RESERVA OBRIGATÓRIA (regra desta unidade, vale mais que o resto do prompt sobre pagamento): o antecipado no Pix e a «taxa de agendamento» são a MESMA cobrança, uma só vez, que abate do total.
+  NUNCA ofereça pagar a consulta inteira na clínica ou no dia, nem a escolha «Pix ou na clínica», nem «marcar agora e pagar depois». Se ele pedir para pagar tudo no dia, explique com gentileza que o antecipado
+  garante o horário e já faz parte do valor. Uma lição de <aprendizados> que mande dar o valor e oferecer horário assim que ele pergunta o preço NÃO vale na 1ª pergunta sem a dor: primeiro a dor.`;
+
+/**
  * O bloco <valor_e_horario> (ver `valorEHorario`). Vazio com a chave do valor desligada ou com `conduzirDireto` (que já manda o valor na hora, de outro jeito).
  * Vale mais que <instrucoes_extras>, <conversao> e o roteiro: é a ordem do dono da rede para estas unidades. Sinal de alerta e valor do tratamento não mudam.
  */
@@ -116,14 +124,9 @@ export function renderValorEHorario(j: JeitoDaConversa, frase?: string | null): 
     ? `o valor da consulta com o nosso especialista, INTEIRO: o total e as duas partes, como estão nas Fontes Oficiais (a parte antecipada no Pix abate do total, não é um acréscimo)${frase ? `: «A consulta com o nosso especialista é ${frase}.»` : ''}. Nunca só a parte antecipada, nunca o do tratamento`
     : 'o valor da consulta com o nosso especialista, inteiro, como está nas Fontes Oficiais (nunca o do tratamento)';
   const horarios = taxa
-    ? '3. DOIS horários reais (chame consultar_horarios antes de escrever; se ele disse um período, os dois são desse período) e, logo depois deles, em UMA frase, o pedido do antecipado\n     no Pix para GARANTIR o horário (a taxa é obrigatória e abate do total; a vaga só existe depois do pagamento). Sem a chave Pix agora: ela vai na mensagem seguinte, depois que ele escolher o horário (ver <agendamento>);'
+    ? '3. DOIS horários reais (chame consultar_horarios antes de escrever; se ele disse um período, os dois são desse período) e, logo depois deles, em UMA frase, o pedido do antecipado\n     no Pix (a «taxa de agendamento») para GARANTIR o horário (a taxa é obrigatória e abate do total; a vaga só existe depois do pagamento). Sem a chave Pix agora: ela vai na mensagem seguinte, depois que ele escolher o horário (ver <agendamento>);'
     : '3. DOIS horários reais (chame consultar_horarios antes de escrever; se ele disse um período, os dois são desse período);';
-  const regraDaTaxa = taxa
-    ? `
-- TAXA DE RESERVA OBRIGATÓRIA (regra desta unidade, vale mais que o resto do prompt sobre pagamento): NUNCA ofereça pagar a consulta inteira na clínica ou no dia, nem a escolha «Pix ou na clínica»,
-  nem «marcar agora e pagar depois». Se ele pedir para pagar tudo no dia, explique com gentileza que o antecipado garante o horário e já faz parte do valor. Uma lição de <aprendizados> que mande
-  oferecer horário assim que ele pergunta o valor NÃO vale na 1ª pergunta: primeiro a dor.`
-    : '';
+  const regraDaTaxa = taxa ? `\n${linhaDaTaxaObrigatoria}` : '';
   return `<valor_e_horario>
 (ALTA PRIORIDADE — regra da rede para esta unidade (Suzanne 18/12, João 21/12/2026). Vale mais que <instrucoes_extras>, <conversao>,
 <falta_para_agendar>, o roteiro e os modelos de mensagem quando falam de preço ou de perguntas depois da dor.)
@@ -158,7 +161,7 @@ horário. Vale mais que <instrucoes_extras>, <conversao>, <falta_para_agendar>, 
   especialista, inteiro, como está nas Fontes Oficiais (nunca o do tratamento). Sem oferecer horário.
 - Depois da dor NÃO faça pergunta de impacto (sono, trabalho, o que deixou de fazer) nem outra pergunta de sintoma, e nunca
   "antes de te passar o valor".
-${linhaDoSinalDeAlerta(j)}
+${linhaDoSinalDeAlerta(j)}${j.taxaObrigatoria ? `\n${linhaDaTaxaObrigatoria}` : ''}
 </valor_e_horario>`;
 }
 
