@@ -1068,12 +1068,14 @@ export function candidatos(c: ConversaRegua, vistos: Vistos, ajustes?: AjustesDa
     if (retomar && !semFollowUp) {
       const modelo = MODELO_DA_ESPERA[str(a.motivo_espera)];
       const primeira = emBelem(retomar, 9);
+      // a 2ª nunca sai a menos de 24 h da 1ª (`requer`): se a 1ª espera a abertura (feriado, fim de semana), a 2ª conta DAÍ — senão o prazo dela (alvo + 12 h) acabava antes das 24 h e ela nunca saía
+      const abertura = (t: Date): Date => (ajustes?.janelas ? proximaAberturaDa(t, ajustes.janelas.followUp) : proximaAbertura(t));
       // SEM a 1ª (pelo modelo do motivo) NÃO há a 2ª: sem `motivo_espera` com modelo, a «Passando mais uma vez…» seria o PRIMEIRO contato (17/12/2026, a Sofia passou a gravar `retomar_em`).
       // A 2ª só sai depois de a 1ª ter saído (`requer` com a chave da 1ª) e não vai para quem já respondeu depois dela.
       if (modelo) {
         saida.push({ regra: 'espera-retomar', modelo, chave: `retomar@${retomar.iso}`, kind: 'depois', alvo: primeira });
         const respondeu = !!c.ultima && !c.ultima.saida && !c.ultima.privada && c.ultima.criadaEm.getTime() > primeira.getTime();
-        if (!respondeu) saida.push({ regra: 'espera-retomada2', modelo: 'parau_espera_retomada2', chave: `retomar2@${retomar.iso}`, kind: 'depois', alvo: emBelem(somarDias(retomar, Math.round(tempo('espera-retomada2') / DIA)), 9), requer: 'espera-retomar', requerChave: `retomar@${retomar.iso}` });
+        if (!respondeu) saida.push({ regra: 'espera-retomada2', modelo: 'parau_espera_retomada2', chave: `retomar2@${retomar.iso}`, kind: 'depois', alvo: new Date(Math.max(emBelem(somarDias(retomar, Math.round(tempo('espera-retomada2') / DIA)), 9).getTime(), abertura(primeira).getTime() + DIA)), requer: 'espera-retomar', requerChave: `retomar@${retomar.iso}` });
       }
     }
     // internas da qualificação: quente parado 3 h; sem responder 24 h. Nota privada não conta como conversa.
@@ -1357,15 +1359,16 @@ function paraRenderizar(regra: string, c: ConversaRegua): ConversaRegua {
 }
 
 /**
- * Até quando a regra ainda vale. Com `janelas` PRÓPRIAS (a unidade fecha sábado e domingo), o follow-up que vence com a régua fechada espera a próxima abertura
- * (+12 h), como o degrau do Perdido já fazia (F1): sem isso, um degrau que vence no sábado morria antes da segunda. As regras que falam de «hoje» não esperam.
+ * Até quando a regra ainda vale. Com `janelas` PRÓPRIAS (a unidade fecha sábado e domingo e feriado), o follow-up que vence com a régua fechada espera a próxima abertura:
+ * vale até 12 h DEPOIS dela, como o degrau do Perdido já fazia (F1). Isso vale TAMBÉM para as regras com prazo próprio (`limiteMs`: reativação, esquecidos, aniversário), cujo
+ * prazo contado do alvo ficava menor que o fechamento (feriado colado no fim de semana fecha a janela por mais de 3 dias e, como cada degrau exige o anterior, matava a escada
+ * inteira): o prazo é o MAIOR entre o dele e «abertura + 12 h». As regras que falam de «hoje» não esperam.
  */
 export function limiteDe(k: Candidato, janelas?: JanelasDaRegua): Date {
-  if (k.limiteMs !== undefined) return new Date(k.alvo.getTime() + k.limiteMs);
-  if (k.kind === 'depois') {
-    const espera = janelas?.propria && tipoDaRegra(k.regra) === 'follow-up' && !REGRAS_QUE_NAO_ESPERAM.has(k.regra);
-    const base = espera ? proximaAberturaDa(k.alvo, janelas.followUp) : k.alvo;
-    return new Date(base.getTime() + ATRASO_MAX_DEPOIS_MS);
+  if (k.kind === 'depois' || k.limiteMs !== undefined) {
+    const proprio = k.alvo.getTime() + (k.limiteMs ?? ATRASO_MAX_DEPOIS_MS);
+    const espera = k.kind === 'depois' && janelas?.propria && tipoDaRegra(k.regra) === 'follow-up' && !REGRAS_QUE_NAO_ESPERAM.has(k.regra);
+    return new Date(espera ? Math.max(proprio, proximaAberturaDa(k.alvo, janelas.followUp).getTime() + ATRASO_MAX_DEPOIS_MS) : proprio);
   }
   const ate = k.alvo.getTime() + ATRASO_MAX_ANTES_MS;
   // exclusivo: na hora da própria consulta o lembrete já não faz sentido

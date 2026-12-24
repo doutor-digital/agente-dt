@@ -11,6 +11,7 @@ import { gerenteDaConta, novoEstado, passoAtendentes, passoAutomacoesDaConta, pa
 import { ErroSoLeitura, type PortasExternas } from './portas.js';
 import { CAMPOS_SO_NA_CRIACAO, camposDaSofia, camposDaUnidade, licoesDaAssistente } from './molde-sofia.js';
 import { aGravar, dadosDosModelosAGravar } from './protecao.js';
+import { reguaJanelaDaUnidade } from './janela-da-rede.js';
 import { automacoesEmSeco, conflitoDoSoCrm, type Passo, type Plano } from './plano.js';
 import { configChatwootDoQuestionario, type Questionario } from './questionario.js';
 
@@ -28,6 +29,8 @@ export interface ConfigGravada {
   subdominio?: string | null;
   gerenteId?: number | null;
   usuarioCelularId?: number | null;
+  /** janela de follow-up da régua (`unit_chatwoot.regua_janela`): a rede da Suzanne nasce com seg–sex 07–21 h (`janela-da-rede.ts`); as outras, nula */
+  reguaJanela?: Record<string, unknown> | null;
 }
 
 export interface BancoPorta {
@@ -223,7 +226,7 @@ async function aplicarPasso(p: Passo, q: Questionario, o: OpcoesDeExecucao, unit
     case 'config-chatwoot': {
       const id = await garantirUnidade();
       const c = configChatwootDoQuestionario(q);
-      const novos: ConfigGravada = { subdominio: c.subdominio ?? null, prefixoModelos: c.prefixoModelos, metaAgendamentosDia: c.metaAgendamentosDia, kapsoPhoneNumberId: c.kapsoPhoneNumberId, wabaId: c.wabaId, envSufixo: c.envSufixo, dadosModelos: { ...c.dadosModelos } };
+      const novos: ConfigGravada = { subdominio: c.subdominio ?? null, prefixoModelos: c.prefixoModelos, metaAgendamentosDia: c.metaAgendamentosDia, kapsoPhoneNumberId: c.kapsoPhoneNumberId, wabaId: c.wabaId, envSufixo: c.envSufixo, dadosModelos: { ...c.dadosModelos }, ...(reguaJanelaDaUnidade(q.unidade.slug) ? { reguaJanela: reguaJanelaDaUnidade(q.unidade.slug) as unknown as Record<string, unknown> } : {}) };
       const atual = await banco.lerConfigChatwoot(id);
       if (!atual) {
         await banco.gravarConfigChatwoot(id, novos, true);

@@ -32,6 +32,9 @@ export type ConfigDaJanela = Pick<JanelaDaRegua, 'dias' | 'inicio' | 'fim' | 'fe
 /** A janela de sempre: segunda a sábado, 08–20 h, sem olhar feriado. */
 export const JANELA_DE_SEMPRE: ConfigDaJanela = { dias: [1, 2, 3, 4, 5, 6], inicio: 8, fim: 20, feriados: false };
 
+/** A janela da rede da Suzanne (decisão do João, 24/12/2026): seg–sex, 07–21 h, sem feriado nacional. Só o DADO: quem a recebe é a coluna `regua_janela` (migration, kit de unidade nova). */
+export const JANELA_DA_REDE_SUZANNE: ConfigDaJanela = { dias: [1, 2, 3, 4, 5], inicio: 7, fim: 21, feriados: true };
+
 export interface JanelasDaRegua {
   servico: JanelaDaRegua;
   followUp: JanelaDaRegua;

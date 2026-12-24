@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { janelaDeSempre, janelaEstaAberta, janelasDaUnidade, lerJanelaConfigurada, proximaAberturaDa, REGRAS_DE_SERVICO, REGRAS_INTERNAS, tipoDaRegra, type JanelaDaRegua } from './chatwoot-regua-janela.js';
-import { decidirRegua, janelaAberta, proximaAbertura, type AjustesDaRegua, type ConversaRegua, type DadosDaUnidade, type Visto } from './chatwoot-regua.js';
+import { decidirRegua, janelaAberta, limiteDe, proximaAbertura, type AjustesDaRegua, type ConversaRegua, type DadosDaUnidade, type Visto } from './chatwoot-regua.js';
 
 process.env.KOMMO_SUBDOMAIN ??= 'teste';
 process.env.KOMMO_ACCESS_TOKEN ??= 'token-de-teste-123';
@@ -237,7 +237,7 @@ test('configDaLinha: a janela só entra se for válida; sem ela a configuração
 test('dadosDaUnidadeDaRegua: leva o fuso da unidade e a janela do banco para a régua; sem janela no banco, só o fuso', () => {
   const unit = { name: 'Doutor Hérnia Parauapebas', pixKey: null, spineTimezone: BV } as unknown as Parameters<typeof dadosDaUnidadeDaRegua>[0];
   try {
-    aplicarConfigs([SEMENTE_PARAUAPEBAS]);
+    aplicarConfigs([{ ...SEMENTE_PARAUAPEBAS, reguaJanela: undefined }]);
     const sem = dadosDaUnidadeDaRegua(unit, 'doutor-hernia-parauapebas', null).janelas!;
     assert.equal(sem.propria, false);
     assert.equal(sem.followUp.fuso, BV);
@@ -255,4 +255,96 @@ test('dadosDaUnidadeDaRegua: leva o fuso da unidade e a janela do banco para a r
 test('o tipo JanelaDaRegua tem os 5 campos que o JSON e o fuso preenchem', () => {
   const x: JanelaDaRegua = { fuso: SP, dias: [1], inicio: 8, fim: 20, feriados: false };
   assert.deepEqual(Object.keys(x).sort(), ['dias', 'feriados', 'fim', 'fuso', 'inicio']);
+});
+
+// ── revisão do sênior (24/12, sobre o #895): prazo das regras com `limiteMs`, 2ª espera depois de feriado, Natal e Carnaval ──────────────
+
+/** o instante, no relógio de Brasília, como texto curto («seg 28/12 07:00») */
+const fmt = (d: Date | undefined) => (d ? new Intl.DateTimeFormat('pt-BR', { timeZone: SP, weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(d).replace('.,', '').replace(',', '') : 'não saiu');
+
+test('R1 reativação 30/60/90 d: o degrau que vence na quinta 24/12 21:30 (janela fechada) sai na SEGUNDA 28/12 07:00 na Suzanne (antes se perdia: prazo de 3 d acabava no domingo)', () => {
+  const vistos = { ...BASE, etapa: visto('Perdido', '2026-11-25T00:30:00Z') }; // Perdido em 24/11 21:30 BRT
+  const attrs = { etapa: 'Perdido', motivo_nao_agendamento: 'Não interagiu' };
+  const suz = varrer(conv(attrs), vistos, '2026-12-24T12:00:00Z', 7, SUZ);
+  assert.equal(fmt(suz.get('rotina-reativacao')), 'seg 28/12 07:00');
+  const padrao = varrer(conv(attrs), vistos, '2026-12-24T12:00:00Z', 7, PADRAO);
+  assert.equal(fmt(padrao.get('rotina-reativacao')), 'sex 25/12 08:00', 'unidade padrão: como sempre (sexta 08:00)');
+});
+
+test('R2 Carnaval (seg 08 e ter 09/02/2027) colado no fim de semana: a escada 30/60/90 d inteira sobrevive (cada degrau exige o anterior)', () => {
+  // Perdido em qui 07/01/2027 10:00 → o 30 d vence sábado 06/02 10:00; a janela só reabre na quarta 10/02 07:00 (3 dias e meio fechada)
+  const entrada = '2027-01-07T13:00:00Z';
+  const suz = varrer(conv({ etapa: 'Perdido', motivo_nao_agendamento: 'Não interagiu' }), { ...BASE, etapa: visto('Perdido', entrada) }, entrada, 100, SUZ);
+  assert.equal(fmt(suz.get('rotina-reativacao')), 'qua 10/02 07:00');
+  for (const r of ['rotina-reativacao', 'exlead-60', 'exlead-90']) {
+    const t = suz.get(r);
+    assert.ok(t, `${r} perdido (a escada morreu)`);
+    assert.ok(janelaEstaAberta(t!, j().followUp), `${r} saiu fora da janela: ${fmt(t)}`);
+  }
+});
+
+test('R3 esquecidos 2/5/9 d e aniversário também esperam a abertura depois do Carnaval', () => {
+  const entrou = '2027-02-04T13:00:00Z'; // qui 04/02 10:00: o 2º dia cai no sábado 06/02 10:00
+  const neg = varrer(conv({ etapa: 'Pós-consulta' }), { ...BASE, etapa: visto('Pós-consulta', entrou) }, entrou, 12, SUZ);
+  assert.equal(fmt(neg.get('esquecido-neg-1')), 'qua 10/02 07:00');
+  // aniversário no sábado 06/02: o parabéns espera a quarta e sai na faixa 9–12 h dela
+  const c = { ...conv({}), aniversarioEm: '2027-02-06' } as ConversaRegua;
+  const dia = (agora: string, aj: AjustesDaRegua) => decidirRegua(c, { vistos: new Map(), feitos: new Set() }, Z(agora), U, aj).disparos.map((d) => d.regra);
+  assert.deepEqual(dia('2027-02-10T12:30:00Z', SUZ), ['aniversario'], 'quarta 09:30');
+  assert.deepEqual(dia('2027-02-10T10:30:00Z', SUZ), [], 'quarta 07:30: janela aberta, mas o parabéns só sai entre 9 e 12 h');
+  assert.deepEqual(dia('2027-02-10T12:30:00Z', PADRAO), [], 'unidade padrão: passou dos 3 dias de atraso (como sempre)');
+});
+
+test('R4 «Retomar em» no Natal (sexta 25/12): a 1ª sai segunda 28/12 07:00 e a 2ª terça 29/12 07:00 (antes a 2ª NUNCA saía); unidade padrão como sempre', () => {
+  const attrs = { etapa: 'Frio', motivo_nao_agendamento: 'Vai se organizar', retomar_em: '2026-12-25', motivo_espera: 'Exames' };
+  const suz = varrer(conv(attrs), BASE, '2026-12-24T12:00:00Z', 9, SUZ);
+  assert.equal(fmt(suz.get('espera-retomar')), 'seg 28/12 07:00');
+  assert.equal(fmt(suz.get('espera-retomada2')), 'ter 29/12 07:00');
+  const padrao = varrer(conv(attrs), BASE, '2026-12-24T12:00:00Z', 9, PADRAO);
+  assert.equal(fmt(padrao.get('espera-retomar')), 'sex 25/12 09:00');
+  assert.equal(fmt(padrao.get('espera-retomada2')), 'seg 28/12 09:00', 'sem janela própria a 2ª continua nos 3 dias de sempre');
+});
+
+test('R5 «Retomar em» na segunda de Carnaval (08/02/2027): as duas mensagens saem', () => {
+  const attrs = { etapa: 'Frio', motivo_nao_agendamento: 'Vai se organizar', retomar_em: '2027-02-08', motivo_espera: 'Exames' };
+  const suz = varrer(conv(attrs), BASE, '2027-02-05T12:00:00Z', 9, SUZ);
+  assert.equal(fmt(suz.get('espera-retomar')), 'qua 10/02 07:00');
+  assert.ok(suz.get('espera-retomada2'), 'a 2ª também sai');
+  assert.ok(janelaEstaAberta(suz.get('espera-retomada2')!, j().followUp));
+});
+
+test('R6 `limiteDe`: o prazo de regra com `limiteMs` vira «abertura + 12 h» quando é maior; falta do dia continua sem esperar; sem janela própria nada muda', () => {
+  const k = (regra: string, extra: object = {}) => ({ regra, modelo: 'm', chave: 'c', kind: 'depois' as const, alvo: Z('2026-12-25T00:30:00Z'), ...extra }); // qui 21:30 BRT
+  const seg0700 = Z('2026-12-28T10:00:00Z').getTime();
+  assert.equal(limiteDe(k('rotina-reativacao', { limiteMs: 3 * 24 * HORA }), j()).getTime(), seg0700 + 12 * HORA);
+  assert.equal(limiteDe(k('decisao-4d'), j()).getTime(), seg0700 + 12 * HORA);
+  assert.equal(limiteDe(k('falta-mesmo-dia'), j()).getTime(), Z('2026-12-25T00:30:00Z').getTime() + 12 * HORA, 'o texto fala de «hoje»');
+  assert.equal(limiteDe(k('consulta-dia', { kind: 'antes', teto: Z('2026-12-25T02:00:00Z') }), j()).getTime(), Z('2026-12-25T02:00:00Z').getTime() - 1, 'serviço: o de sempre');
+  assert.equal(limiteDe(k('rotina-reativacao', { limiteMs: 3 * 24 * HORA }), j(SP, null)).getTime(), Z('2026-12-25T00:30:00Z').getTime() + 3 * 24 * HORA, 'sem janela própria');
+  assert.equal(limiteDe(k('rotina-reativacao', { limiteMs: 3 * 24 * HORA })).getTime(), Z('2026-12-25T00:30:00Z').getTime() + 3 * 24 * HORA, 'sem janelas');
+});
+
+test('R7 a coluna da migration e o kit de unidade nova batem com a rede da Suzanne (sem lista de slugs solta)', async () => {
+  const { readFileSync, readdirSync } = await import('node:fs');
+  const { reguaJanelaDaUnidade } = await import('./kit-unidade/janela-da-rede.js');
+  const { UNIDADES_DA_REGRA_DE_PRECO } = await import('./automacoes.js');
+  const { JANELA_DA_REDE_SUZANNE } = await import('./chatwoot-regua-janela.js');
+  const pasta = new URL('../../prisma/migrations/', import.meta.url);
+  const dir = readdirSync(pasta).filter((d) => d.endsWith('_regua_janela_por_unidade'));
+  assert.equal(dir.length, 1);
+  assert.ok(dir[0]! > '20261224120000_checklist_clinica', 'o carimbo é posterior ao da checklist_clinica (já em produção)');
+  const sql = readFileSync(new URL(`${dir[0]}/migration.sql`, pasta), 'utf8');
+  assert.match(sql, /^-- rollback: UPDATE "unit_chatwoot" SET "regua_janela" = NULL/m, 'o guarda do CI lê «-- rollback:»');
+  const naMigration = [...sql.slice(sql.indexOf('UPDATE "unit_chatwoot"\nSET')).matchAll(/'(doutor-hernia-[a-z]+)'/g)].map((m) => m[1]!).sort();
+  const daRede = UNIDADES_DA_REGRA_DE_PRECO.filter((s) => s.startsWith('doutor-hernia-')).sort();
+  assert.deepEqual(naMigration, daRede, 'as 9 unidades da migration são as da rede');
+  assert.match(sql, /'\{"dias": \[1, 2, 3, 4, 5\], "inicio": 7, "fim": 21, "feriados": true\}'/);
+  assert.deepEqual(JSON.parse(sql.match(/'(\{"dias".*?\})'::jsonb/)![1]!), JANELA_DA_REDE_SUZANNE);
+  // unidade nova da rede (Porto, que não tem linha) nasce com a janela; as outras, não
+  for (const s of daRede) assert.deepEqual(reguaJanelaDaUnidade(s), JANELA_DA_REDE_SUZANNE, s);
+  for (const s of ['doutor-hernia-salto', 'doutor-hernia-tatui', 'doutor-hernia-boa-vista', 'instituto-trauma']) assert.equal(reguaJanelaDaUnidade(s), null, s);
+});
+
+test('R8 a semente de Parauapebas (banco fora do ar no boot) já traz a janela da rede', () => {
+  assert.deepEqual(SEMENTE_PARAUAPEBAS.reguaJanela, SUZANNE);
 });

@@ -19,7 +19,7 @@
  * SEGREDO NUNCA MORA AQUI: o token da Meta e o dataset ficam no ambiente (`META_ADS_TOKEN_<SUFIXO>`); aqui só o SUFIXO.
  */
 
-import { lerJanelaConfigurada, type ConfigDaJanela } from './chatwoot-regua-janela.js';
+import { JANELA_DA_REDE_SUZANNE, lerJanelaConfigurada, type ConfigDaJanela } from './chatwoot-regua-janela.js';
 
 export type TipoDeCaixa = 'cloud' | 'evolution' | 'historico';
 
@@ -141,6 +141,8 @@ export const SEMENTE_PARAUAPEBAS: ConfigChatwootUnidade = {
     { id: 3, tipo: 'cloud' }, // WhatsApp Cloud via Kapso (13/11/2026)
     { id: 4, tipo: 'historico' }, // histórico antigo do app do celular, importado do Kapso (canal API, não envia nada)
   ],
+  // Parauapebas é da rede da Suzanne: sem linha no banco (boot, banco fora do ar) a régua dela NÃO volta a mandar follow-up no sábado (24/12/2026; a migration grava o mesmo no banco)
+  reguaJanela: JANELA_DA_REDE_SUZANNE,
 };
 
 // ── validação (pura) ─────────────────────────────────────────────────────────────────────────────
