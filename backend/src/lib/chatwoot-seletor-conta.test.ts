@@ -332,7 +332,7 @@ class Doc {
 const SESSAO = 'cw_d_session_info=' + encodeURIComponent(JSON.stringify({ 'access-token': 'tk', client: 'cl', uid: 'ana@exemplo.test' }));
 type Mundo = ReturnType<typeof mundo>;
 type Opcoes = {
-  caminho?: string; hash?: string; semSessao?: boolean; menu?: boolean; visto?: boolean; storageQuebrado?: boolean;
+  caminho?: string; hash?: string; semSessao?: boolean; menu?: boolean; visto?: boolean; storageQuebrado?: boolean; setItemFalha?: boolean;
   servidor?: { status?: number; corpo?: unknown; cai?: boolean; pendura?: boolean }; abertas?: Record<number, number | 'erro'>;
 };
 const RESPOSTA_PADRAO = () => ({
@@ -348,6 +348,8 @@ function mundo(op: Opcoes = {}) {
   const gravacoesSessao: Array<[string, string]> = [];
   const sessionStorage = op.storageQuebrado
     ? { getItem() { throw new Error('bloqueado'); }, setItem() { throw new Error('bloqueado'); } }
+    : op.setItemFalha
+    ? { getItem: (k: string) => armazem.get(k) ?? null, setItem() { throw new Error('QuotaExceededError'); } }
     : { getItem: (k: string) => armazem.get(k) ?? null, setItem: (k: string, v: string) => { gravacoesSessao.push([k, v]); armazem.set(k, v); } };
   const localStorage = { getItem() { throw new Error('o seletor não lê o localStorage'); }, setItem() { throw new Error('o seletor não grava no localStorage'); }, removeItem() { throw new Error('o seletor não mexe no localStorage'); } };
   const pedidos: Array<{ url: string; metodo: string; cab: Record<string, string> }> = [];
@@ -785,4 +787,23 @@ test('Esc fecha só o seletor: não vaza para os atalhos e painéis do Chatwoot 
   const m = await abertoPorHash();
   assert.equal(tecla(m, 'Escape'), true);
   assert.equal(ultimoStop, true);
+});
+
+test('armazenamento CHEIO (setItem falha, getItem funciona e devolve null): a marca vai para window.name e a tela NÃO reabre a cada troca de clínica', async () => {
+  const a = mundo({ setItemFalha: true }); a.rodar(JS); await tick();
+  assert.ok(a.raiz(), 'abre na chegada');
+  assert.match(String(a.janela.name), /dd-seletor-visto/);
+  const depois = mundo({ setItemFalha: true }); depois.janela.name = String(a.janela.name); // a página recarregada na mesma janela
+  depois.rodar(JS); await tick();
+  assert.equal(depois.raiz(), null, 'getItem devolve null, mas o window.name lembra: não reabre');
+  assert.equal(depois.pedidos.length, 0);
+});
+
+test('negar (404 num login que já tinha o item) tira o item do menu', async () => {
+  const m = mundo({ menu: true, caminho: '/app/accounts/1/conversations/9' }); m.rodar(JS); await tick();
+  assert.ok(itemDoMenu(m));
+  m.op.servidor = { status: 404, corpo: { desligado: true } };
+  m.doc.cookie = 'cw_d_session_info=' + encodeURIComponent(JSON.stringify({ 'access-token': 'tk2', client: 'cl2', uid: 'ana@exemplo.test' }));
+  (m.janela.ddAbrirSeletorDeClinica as () => void)(); await tick();
+  assert.ok(!itemDoMenu(m), 'o servidor deixou de liberar esta pessoa: o item sai');
 });

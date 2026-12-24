@@ -33,6 +33,7 @@
  * Dependências do Chatwoot 4.19.1 (o que quebra se atualizar): ver os seletores em CSS_MODO_WHATSAPP e o JS; todos falham «aberto» (sem efeito, nunca sem tela).
  */
 
+import { emailsDoSeletor } from './chatwoot-seletor-conta-dados.js';
 import { CSS_LOTE3, logicaLote3Js } from './chatwoot-aparencia-lote3.js';
 import { tipoDaMensagemJs } from './chatwoot-rotulo-robo.js';
 import { CSS_MIDIA, logicaMidiaJs } from './chatwoot-aparencia-midia.js';
@@ -572,6 +573,16 @@ const REGRAS: string[] = [
 ];
 
 export const CSS_MODO_WHATSAPP = REGRAS.join('\n');
+
+/**
+ * O item «Trocar de clínica» do seletor de clínica (`data-dd-clinicas-menu`) tem de aparecer no menu enxuto do modo WhatsApp, como o «Contatos» (decisão do João, 23/12): é uma
+ * exceção a mais na regra que esconde os itens do menu. Só entra com `CHATWOOT_SELETOR_CONTA_EMAILS` preenchida: com o seletor desligado o CSS do modo WhatsApp é BYTE A BYTE o de sempre.
+ * Troca o texto da regra (e não soma uma regra por cima) para a especificidade continuar a mesma. Devolve o CSS sem mudança se a regra não for achada (o teste acusa).
+ */
+const FIM_DA_REGRA_DO_MENU = ':not([data-resgate-menu]):not(:has([data-resgate-menu])){display:none!important}';
+export function cssDoModoComSeletor(css: string): string {
+  return css.replace(FIM_DA_REGRA_DO_MENU, ':not([data-resgate-menu]):not(:has([data-resgate-menu])):not([data-dd-clinicas-menu]){display:none!important}');
+}
 
 // String.raw: o que está aqui é o JavaScript que o navegador recebe. Sem crases nem «${» aqui dentro.
 const MODO_JS = String.raw`(function(){
@@ -2713,5 +2724,5 @@ export function modoWhatsappJs(env: NodeJS.ProcessEnv = process.env, agente = ''
   if (contas.length === 0) return '';
   // JSON dentro de <script>: «<» escapado para o CSS/ids nunca fecharem a tag por acidente
   const seguro = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c');
-  return MODO_JS.split('__CONTAS__').join(seguro(contas)).split('__CSS__').join(seguro(CSS_MODO_WHATSAPP + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA + '\n' + CSS_PC + '\n' + CSS_TEMA + '\n' + CSS_PESQUISA + '\n' + CSS_APERFEICOAR + '\n' + CSS_FILTROS + '\n' + CSS_ANIMA + '\n' + CSS_NOTAS + '\n' + CSS_RESP + '\n' + CSS_MENU_ETAPAS + '\n' + CSS_PACOTE2 + '\n' + CSS_VENDA + '\n' + CSS_RESTOS + '\n' + CSS_MOTIVO_FALHA)).split('__LOGICA__').join(logicaCrmEnxutoJs()).split('__APAR__').join(logicaAparenciaJs()).split('__TIPO_MSG__').join(tipoDaMensagemJs(env)).split('__LOTE3__').join(logicaLote3Js()).split('__MIDIA__').join(logicaMidiaJs()).split('__PC__').join(logicaPcJs()).split('__TEMA__').join(logicaTemaJs()).split('__PESQUISA__').join(logicaPesquisaJs()).split('__APERF__').join(logicaAperfeicoarJs()).split('__FILTROS__').join(logicaFiltrosJs()).split('__ANIMA__').join(logicaAnimaJs()).split('__NOTAS__').join(logicaNotasJs()).split('__RESP__').join(logicaRespJs()).split('__PACOTE2__').join(logicaPacote2Js()).split('__VENDA__').join(logicaVendaJs()).split('__RESTOS__').join(logicaRestosJs(env.CHATWOOT_MENU_SEM_ETAPAS !== '0')).split('__MOTIVO__').join(logicaMotivoFalhaJs(env)).split('__ETAPAS_TRAT__').join(JSON.stringify(ETAPAS_TRATAMENTO_GRUPO).replace(/</g, '\\u003c')).split('__ETAPAS__').join(JSON.stringify(ETAPAS_GRUPOS).replace(/</g, '\\u003c')).split('__AGENTE__').join(seguro(agente)).split('__SEM_ENVIO__').join(seguro(caixasSemEnvio(env)));
+  return MODO_JS.split('__CONTAS__').join(seguro(contas)).split('__CSS__').join(seguro((emailsDoSeletor(env).length ? cssDoModoComSeletor(CSS_MODO_WHATSAPP) : CSS_MODO_WHATSAPP) + '\n' + CSS_APARENCIA_WA + '\n' + CSS_LOTE3 + '\n' + CSS_MIDIA + '\n' + CSS_PC + '\n' + CSS_TEMA + '\n' + CSS_PESQUISA + '\n' + CSS_APERFEICOAR + '\n' + CSS_FILTROS + '\n' + CSS_ANIMA + '\n' + CSS_NOTAS + '\n' + CSS_RESP + '\n' + CSS_MENU_ETAPAS + '\n' + CSS_PACOTE2 + '\n' + CSS_VENDA + '\n' + CSS_RESTOS + '\n' + CSS_MOTIVO_FALHA)).split('__LOGICA__').join(logicaCrmEnxutoJs()).split('__APAR__').join(logicaAparenciaJs()).split('__TIPO_MSG__').join(tipoDaMensagemJs(env)).split('__LOTE3__').join(logicaLote3Js()).split('__MIDIA__').join(logicaMidiaJs()).split('__PC__').join(logicaPcJs()).split('__TEMA__').join(logicaTemaJs()).split('__PESQUISA__').join(logicaPesquisaJs()).split('__APERF__').join(logicaAperfeicoarJs()).split('__FILTROS__').join(logicaFiltrosJs()).split('__ANIMA__').join(logicaAnimaJs()).split('__NOTAS__').join(logicaNotasJs()).split('__RESP__').join(logicaRespJs()).split('__PACOTE2__').join(logicaPacote2Js()).split('__VENDA__').join(logicaVendaJs()).split('__RESTOS__').join(logicaRestosJs(env.CHATWOOT_MENU_SEM_ETAPAS !== '0')).split('__MOTIVO__').join(logicaMotivoFalhaJs(env)).split('__ETAPAS_TRAT__').join(JSON.stringify(ETAPAS_TRATAMENTO_GRUPO).replace(/</g, '\\u003c')).split('__ETAPAS__').join(JSON.stringify(ETAPAS_GRUPOS).replace(/</g, '\\u003c')).split('__AGENTE__').join(seguro(agente)).split('__SEM_ENVIO__').join(seguro(caixasSemEnvio(env)));
 }

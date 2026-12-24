@@ -20,7 +20,7 @@
  * Cuidados (testados): CSS escopado em `html[data-dd-seletor]` e SEM barra invertida; nós novos fora do `#app` do Vue (nenhum nó do Chatwoot é trocado ou movido); todo texto vindo do servidor ou do
  * Chatwoot entra por `textContent`; só LÊ (GET); nada no localStorage; a única escrita é a marca «já mostrei» no sessionStorage; ao fechar, desmonta tudo (atributo, style, nós, ouvintes).
  * Respeita `prefers-reduced-motion`. Sem rede ou com erro, a tela de erro tem «Tentar de novo» e «Fechar» (só quando a pessoa pediu; na chegada, falha em silêncio).
- * Custo de ligar a chave: o bloco (CSS, lógica e as duas logos, ~25 KB) vai no `menu.js` de TODAS as pessoas e cada aba que chega ao painel faz 1 GET à API (404 para quem não está na lista; o sessionStorage
+ * Custo de ligar a chave: o bloco (CSS, lógica e as duas logos, ~45 KB) vai no `menu.js` de TODAS as pessoas e cada aba que chega ao painel faz 1 GET à API (404 para quem não está na lista; o sessionStorage
  * evita repetir na mesma aba). É pequeno com a lista curta; se a rede crescer, a saída é uma sondagem leve antes de carregar o bloco.
  * Bloco INDEPENDENTE dentro do `menu.js` (`;try{ … }catch(e){}`): se falhar ao executar, o menu, a assistente e o guia seguem.
  */
@@ -186,14 +186,17 @@ const SELETOR_JS = String.raw`(function(){
   // servidor «desligado», menos de 2 contas): uma falha passageira, ou a página recarregada no meio (o endereço da clínica redireciona na chegada), não gasta a chance da aba
   function jaVisto(){
     if (tentou) return true;
-    try { return sessionStorage.getItem(VISTO) === '1'; } catch (e) { return String(window.name || '').indexOf(VISTO) >= 0; } // sessionStorage bloqueado: a janela lembra (senão cada clique numa clínica reabriria a tela)
+    // lê as DUAS marcas: se o setItem falhou (armazenamento cheio) mas o getItem funciona e devolve null, a marca está em window.name
+    var marcada = false;
+    try { marcada = sessionStorage.getItem(VISTO) === '1'; } catch (e) {}
+    return marcada || String(window.name || '').indexOf(VISTO) >= 0;
   }
   function marcarVisto(){
     tentou = true; if (gravou) return; gravou = true;
     try { sessionStorage.setItem(VISTO, '1'); } catch (e) { try { if (String(window.name || '').indexOf(VISTO) < 0) window.name = (String(window.name || '') + ' ' + VISTO).trim(); } catch (e2) {} }
   }
   // 404 = «não é para este login» (desligado, sessão vencida ou fora da lista; o servidor não diz qual): vale só para este login, e só na memória desta página
-  function negar(){ var s = sessao(); liberado = false; tentou = false; clienteNegado = s ? s.client : null; } // tentou volta a false: o login NOVO tem direito à chegada
+  function negar(){ var s = sessao(); liberado = false; tentou = false; podeTrocar = false; itemDoMenu(); clienteNegado = s ? s.client : null; } // tentou volta a false: o login NOVO tem direito à chegada
   function bloqueado(){ var s = sessao(); return liberado === false && !!s && s.client === clienteNegado; }
 
   // as contas e os selos: SÓ leitura, com o login de quem está na tela
