@@ -4,6 +4,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { ESTADO_VAZIO, avancar, avisoDeTeste, observar, umaLinha } from '../../backend/src/lib/watchdog-decisao.ts';
+import { conferirTudo, decidir } from './vigia-extra.mjs';
 
 const env = (k, padrao = '') => String(process.env[k] || padrao).trim(); // secret vazio no Actions chega como '', não como ausente
 const ARQUIVO = env('ESTADO_ARQUIVO', 'estado/vigia.json');
@@ -155,4 +156,42 @@ async function main() {
   return 1;
 }
 
-process.exitCode = await main();
+// ── 4. conferências extras (E4: Evolution do 9103, número do Kapso, batimento do vigia); cada uma desligada sem o seu segredo ──
+// EXTRAS_SO_OBSERVAR=1 (rodada manual): lê, mostra o resultado no log («kapso»: «ok»…) e NÃO avisa nem mexe no estado: uma rodada à mão não conta como «2ª rodada seguida».
+async function extras() {
+  const arq = env('ESTADO_EXTRA_ARQUIVO', 'estado/vigia-extra.json');
+  try {
+    let anterior = {};
+    try {
+      if (existsSync(arq)) anterior = JSON.parse(readFileSync(arq, 'utf8'));
+    } catch {
+      anterior = {};
+    }
+    const resultados = await conferirTudo(env);
+    const { avisos, estado } = decidir(anterior, resultados, Date.now());
+    const soObservar = ['1', 'true'].includes(env('EXTRAS_SO_OBSERVAR').toLowerCase());
+    log({ extras: Object.fromEntries(Object.entries(resultados).map(([k, r]) => [k, r.estado])), avisos: soObservar ? 0 : avisos.length, ...(soObservar ? { observando: true } : {}) });
+    if (soObservar) return 0;
+    let entregue = true;
+    for (const a of avisos) {
+      if (await avisar(a.texto)) continue;
+      entregue = false;
+      // o aviso que NÃO chegou não gasta o throttle (a próxima rodada tenta de novo); os que chegaram ficam gravados, senão sairiam de novo
+      estado[a.chave] = { falhas: estado[a.chave]?.falhas ?? 0, avisadoEm: anterior[a.chave]?.avisadoEm ?? null };
+    }
+    try {
+      mkdirSync(dirname(arq), { recursive: true });
+      writeFileSync(arq, JSON.stringify(estado));
+    } catch {
+      console.log('::warning::o estado das conferências extras não pôde ser gravado: os mesmos avisos podem se repetir na próxima rodada');
+    }
+    return entregue ? 0 : 1;
+  } catch (e) {
+    log({ extras: 'erro', motivo: String(e?.name || 'erro') }); // nunca derruba a ronda principal
+    return 0;
+  }
+}
+
+const codigo = await main();
+const codigoExtra = MODO_TESTE ? 0 : await extras();
+process.exitCode = codigo || codigoExtra;
