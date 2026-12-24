@@ -3,6 +3,7 @@
  * Segredo nunca sai daqui: token vira «presente/ausente», telefone nem é lido.
  */
 import type { PrismaClient } from '@prisma/client';
+import { precoDepoisDaDorEstado } from '../../agent/preco-depois-da-dor.js';
 import { estadoDaAutomacao, garantirLeituraDoBanco } from '../automacoes-estado.js';
 import { automacaoPorId } from '../automacoes.js';
 import { logger } from '../logger.js';
@@ -60,7 +61,7 @@ export async function lerUnidade(prisma: PrismaClient, slugOuId: string, hoje: s
       : null,
     bloqueios: { total: bTotal, ultimoCriadoEm: bUltimo?.createdAt ?? null, diasInteirosAFrente: dias.length, proximoDiaInteiro: dias[0] ?? null },
     baseIa: { entradas: base },
-    chaves: { ia: estado(u.slug, 'chatwoot-ia'), agenda: estado(u.slug, 'chatwoot-agenda'), travaPreco: estado(u.slug, 'preco-depois-da-dor') },
+    chaves: { ia: estado(u.slug, 'chatwoot-ia'), agenda: estado(u.slug, 'chatwoot-agenda'), travaPreco: precoDepoisDaDorEstado(u.slug) /* mesma regra do código: fora de UNIDADES_DA_REGRA_DE_PRECO = desligado */ },
     iaMensagens7d: ia7,
   };
 }
