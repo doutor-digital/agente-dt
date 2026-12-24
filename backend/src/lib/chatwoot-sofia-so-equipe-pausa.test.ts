@@ -21,6 +21,7 @@ const marcar = (soEquipe: boolean) => U.aplicarConfigs([{ ...U.SEMENTE_PARAUAPEB
 afterEach(() => {
   U.aplicarConfigs([U.SEMENTE_PARAUAPEBAS]);
   IA.esquecerEstadosDaIa();
+  P._esquecerConectores();
   delete process.env.EQUIPE_ENTROU_FICA_SLUGS;
 });
 
@@ -81,11 +82,13 @@ test('opcoesDaPausaDoAviso: só a caixa marcada pede «sem nota»; lê a caixa d
 // ── o aviso de verdade, pelo handler do Chatwoot ────────────────────────────────────────────────────────────────
 
 /** Um Chatwoot de mentira: a conversa 5 (caixa 2) com o que cada teste pedir; anota as escritas. */
-function chatwootFalso(estado: { labels: string[]; status: string }, escritas: string[]) {
+function chatwootFalso(estado: { labels: string[]; status: string }, escritas: string[], conector?: number) {
   return (async (url: string, o: { method?: string; body?: string } = {}) => {
     const u = new URL(url);
     const metodo = o.method ?? 'GET';
-    const corpo = (j: unknown) => ({ ok: true, status: 200, text: async () => JSON.stringify(j) }) as Response;
+    const corpo = (j: unknown) => ({ ok: true, status: 200, json: async () => j, text: async () => JSON.stringify(j) }) as Response;
+    // o usuário dono do token da conta = o conector (`/api/v1/profile`)
+    if (/\/api\/v1\/profile$/.test(u.pathname)) return conector ? corpo({ id: conector }) : ({ ok: false, status: 500, json: async () => ({}), text: async () => '' } as Response);
     if (metodo === 'GET' && /\/conversations\/5$/.test(u.pathname)) return corpo({ id: 5, inbox_id: 2, status: estado.status, labels: estado.labels, meta: { sender: { name: 'Maria', phone_number: '+5594999990000' }, assignee: { id: 4 } }, custom_attributes: {} });
     if (metodo === 'GET') return corpo({ payload: [] });
     const b = o.body ? JSON.parse(o.body) : {};
@@ -98,14 +101,14 @@ function chatwootFalso(estado: { labels: string[]; status: string }, escritas: s
   }) as unknown as typeof fetch;
 }
 
-async function dispararAviso(corpo: Record<string, unknown>, estado: { labels: string[]; status: string }) {
+async function dispararAviso(corpo: Record<string, unknown>, estado: { labels: string[]; status: string }, o: { conta?: number; conector?: number } = {}) {
   const salvo = { ...process.env };
-  Object.assign(process.env, ENV);
+  Object.assign(process.env, ENV, o.conta ? { CHATWOOT_CONTA_ID: String(o.conta) } : {});
   const escritas: string[] = [];
-  const f = mock.method(globalThis, 'fetch', chatwootFalso(estado, escritas) as never);
+  const f = mock.method(globalThis, 'fetch', chatwootFalso(estado, escritas, o.conector) as never);
   try {
     const res = { json: () => undefined, status: () => ({ json: () => undefined }) } as never;
-    IA.eventoChatwootHandler({ query: { k: IA.chaveDoEvento(ENV.CHATWOOT_API_TOKEN!) }, body: { account: { id: 1 }, ...corpo } } as never, res);
+    IA.eventoChatwootHandler({ query: { k: IA.chaveDoEvento(ENV.CHATWOOT_API_TOKEN!) }, body: { account: { id: o.conta ?? 1 }, ...corpo } } as never, res);
     // espera o trabalho em segundo plano acabar (nenhuma escrita nova por alguns ciclos)
     let ultima = -1;
     for (let i = 0; i < 200 && ultima !== escritas.length; i++) {
@@ -174,4 +177,25 @@ test('handler: a nota da pausa pela equipe, no padrão da rede, diz que resolver
   assert.ok(notaAntiga, antes.join(' | '));
   assert.match(notaAntiga!, /até alguém reativar ou a conversa ser resolvida/);
   assert.doesNotMatch(notaAntiga!, /anúncio novo/);
+});
+
+test('handler, conta própria (6): a mensagem pública que sai pelo usuário CONECTOR da conta (61) NÃO pausa; um humano da conta 6 pausa; o usuário 2 não pausa; o eco do celular continua «celular»', async () => {
+  comoEraAntes();
+  const pelo = (id: number, extra: Record<string, unknown> = {}) => ({ ...RESPOSTA_DA_EQUIPE, sender: { id, type: 'user', name: 'Conector · Doutor Hérnia Imperatriz' }, ...extra });
+  const conta6 = { conta: 6, conector: 61 };
+  // o caso do bug (conversa 19 da caixa 12 de Imperatriz, 24/12): a Sofia saiu como usuário 61 e a conversa se pausou sozinha
+  assert.deepEqual(await dispararAviso(pelo(61), { labels: [], status: 'open' }, conta6), [], 'conector da conta: nenhuma escrita (nem etiqueta, nem nota, nem atribuição)');
+  P._esquecerConectores();
+  const humano = await dispararAviso(pelo(77), { labels: [], status: 'open' }, conta6);
+  assert.ok(humano.includes(`etiquetas ${P.ETIQUETA_PAUSA}`), `humano da conta 6 pausa: ${humano.join(' | ')}`);
+  assert.ok(humano.includes('atribuiu 77'));
+  P._esquecerConectores();
+  assert.deepEqual(await dispararAviso(pelo(2), { labels: [], status: 'open' }, conta6), [], 'o usuário 2 de sempre segue sem pausar');
+  P._esquecerConectores();
+  const celular = await dispararAviso({ ...RESPOSTA_DA_EQUIPE, sender: null, content_attributes: { external_echo: true } }, { labels: [], status: 'open' }, conta6);
+  assert.ok(celular.includes(`etiquetas ${P.ETIQUETA_PAUSA}`), `eco do celular pausa: ${celular.join(' | ')}`);
+  // o /profile fora do ar: segue como antes (pausa), sem travar
+  P._esquecerConectores();
+  const semProfile = await dispararAviso(pelo(61), { labels: [], status: 'open' }, { conta: 6 });
+  assert.ok(semProfile.includes(`etiquetas ${P.ETIQUETA_PAUSA}`), 'sem saber o conector, o comportamento de antes');
 });
