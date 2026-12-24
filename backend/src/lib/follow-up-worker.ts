@@ -208,12 +208,16 @@ async function etapasDosLeads(unit: {
   return mapa;
 }
 
+/** Os dois ids que existem em TODO funil do Kommo: 142 (GANHO; no TRATAMENTO é ALTA) e 143 (PERDIDO; no TRATAMENTO é TRATAMENTO CANCELADO). Qualquer outro id de etapa é de um funil só. */
+export const ETAPAS_DE_TODO_FUNIL: ReadonlySet<number> = new Set([142, 143]);
+
 /**
- * A escada que vale para este cartão, ou null. As regras (`follow_up_rules`) são do funil COMERCIAL da unidade: um cartão em outro funil NUNCA casa com elas.
+ * A escada que vale para este cartão, ou null. As regras (`follow_up_rules`) são do funil COMERCIAL da unidade.
  *
- * Os ids 142 e 143 (GANHO e PERDIDO) valem nos DOIS funis. No TRATAMENTO, 142 é ALTA e 143 é TRATAMENTO CANCELADO: um cartão ali com o motivo «Não interagiu»
- * casava com a regra do PERDIDO comercial e recebia a escada de recuperação de lead frio. `funilComercialId` null (não deu para saber qual é) também não casa:
- * na dúvida a régua não fala.
+ * 142 e 143 valem nos DOIS funis: um cartão em TRATAMENTO › TRATAMENTO CANCELADO (143) com o motivo «Não interagiu» casava com a regra do PERDIDO comercial e
+ * recebia a escada de recuperação de lead frio. Para esses dois ids a regra só vale se o cartão está no funil comercial; `funilComercialId` null (não deu para ler
+ * qual é) = não casa: na dúvida a régua não fala. Os demais ids de etapa são de um funil só (medido: as 50 etapas com regra ligada, em 13 unidades, estão no funil
+ * COMERCIAL): o id já diz o funil e nada muda para eles, nem quando o funil comercial não pôde ser lido.
  */
 export function regraPara(
   regras: Array<{ statusId: number; lossReasonId: number | null; steps: unknown }>,
@@ -221,7 +225,7 @@ export function regraPara(
   funilComercialId: number | null,
 ): Degrau[] | null {
   if (estado.statusId == null) return null;
-  if (funilComercialId == null || estado.pipelineId !== funilComercialId) return null;
+  if (ETAPAS_DE_TODO_FUNIL.has(estado.statusId) && (funilComercialId == null || estado.pipelineId !== funilComercialId)) return null;
   const doMotivo = regras.find(
     (r) => r.statusId === estado.statusId && r.lossReasonId === estado.lossReasonId,
   );
@@ -232,13 +236,25 @@ export function regraPara(
   return Array.isArray(passos) && passos.length > 0 ? passos : null;
 }
 
-/** O funil COMERCIAL da conta da unidade (o principal; cache de 10 min em `funisDaConta`). null = não consegui ler: a régua da unidade não manda nada nesta volta. */
-async function funilComercialDaUnidade(unit: Parameters<typeof funisDaConta>[0]): Promise<number | null> {
+const FALHA_DO_FUNIL_MS = 5 * 60_000;
+const falhasDoFunil = new Map<string, number>();
+
+/**
+ * O funil COMERCIAL da conta da unidade (o principal; cache de 10 min em `funisDaConta`). null = não consegui ler: só as regras de 142/143 ficam de fora nesta volta.
+ * Só lê quando a unidade TEM regra de 142/143 ligada (as outras não dependem dele); uma falha não se repete a cada varredura de 60 s (5 min de descanso, um aviso).
+ */
+async function funilComercialDaUnidade(unit: Parameters<typeof funisDaConta>[0], regras: ReadonlyArray<{ statusId: number }>): Promise<number | null> {
+  if (!regras.some((r) => ETAPAS_DE_TODO_FUNIL.has(r.statusId))) return null;
+  const falhouEm = falhasDoFunil.get(unit.id);
+  if (falhouEm && Date.now() - falhouEm < FALHA_DO_FUNIL_MS) return null;
   try {
     const funis = await funisDaConta(unit, createKommoClient(unit));
-    return funis?.comercialId ?? null;
+    if (!funis) throw new Error('a conta não tem funil principal nem COMERCIAL');
+    falhasDoFunil.delete(unit.id);
+    return funis.comercialId;
   } catch (err) {
-    logger.warn({ err: String(err), unit: unit.slug }, 'follow-up: não consegui ler o funil comercial — pulei a unidade nesta volta');
+    falhasDoFunil.set(unit.id, Date.now());
+    logger.warn({ err: String(err), unit: unit.slug }, 'follow-up: não consegui ler o funil comercial — as regras de GANHO/PERDIDO (142/143) ficam de fora por 5 min');
     return null;
   }
 }
@@ -350,9 +366,8 @@ async function varrer(): Promise<void> {
       });
       if (regras.length === 0) continue;
 
-      // As regras são do funil COMERCIAL: sem saber qual é, não se casa regra nenhuma (142/143 existem nos dois funis).
-      const funilComercialId = await funilComercialDaUnidade(unit);
-      if (funilComercialId == null) continue;
+      // 142/143 existem nos dois funis: a regra deles só vale para cartão do funil COMERCIAL (as demais etapas não dependem disto).
+      const funilComercialId = await funilComercialDaUnidade(unit, regras);
 
       const etapas = await etapasDosLeads(unit);
 

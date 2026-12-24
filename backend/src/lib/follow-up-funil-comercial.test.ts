@@ -42,9 +42,11 @@ test('ALTA (142 do TRATAMENTO) também não pega regra de 142 do comercial', () 
   assert.deepEqual(regraPara(regras, { pipelineId: COMERCIAL, statusId: 142, lossReasonId: null }, COMERCIAL), ESCADA_QUALIFICACAO);
 });
 
-test('etapa do comercial (id próprio) segue valendo; fora do comercial não vale nem com id próprio', () => {
+test('etapa de id próprio (um funil só) não depende do funil: nada muda para ela, nem sem saber o funil comercial', () => {
   assert.deepEqual(regraPara(REGRAS, { pipelineId: COMERCIAL, statusId: EM_QUALIFICACAO, lossReasonId: null }, COMERCIAL), ESCADA_QUALIFICACAO);
-  assert.equal(regraPara(REGRAS, { pipelineId: TRATAMENTO, statusId: EM_QUALIFICACAO, lossReasonId: null }, COMERCIAL), null);
+  assert.deepEqual(regraPara(REGRAS, { pipelineId: COMERCIAL, statusId: EM_QUALIFICACAO, lossReasonId: null }, null), ESCADA_QUALIFICACAO);
+  // regra numa etapa de OUTRO funil com id próprio continua valendo (antes e agora)
+  assert.deepEqual(regraPara(REGRAS, { pipelineId: TRATAMENTO, statusId: EM_QUALIFICACAO, lossReasonId: null }, COMERCIAL), ESCADA_QUALIFICACAO);
 });
 
 test('o fallback «etapa sem motivo» e a precedência do motivo continuam como eram, dentro do comercial', () => {
@@ -56,7 +58,7 @@ test('o fallback «etapa sem motivo» e a precedência do motivo continuam como 
   assert.deepEqual(regraPara(regras, { pipelineId: COMERCIAL, statusId: 143, lossReasonId: 1 }, COMERCIAL), ESCADA_QUALIFICACAO);
 });
 
-test('na dúvida a régua não fala: sem o funil comercial da unidade ou sem o funil do cartão, nenhuma regra casa', () => {
+test('na dúvida a régua não fala em GANHO/PERDIDO: sem o funil comercial da unidade ou sem o funil do cartão, 142/143 não casam', () => {
   assert.equal(regraPara(REGRAS, { pipelineId: COMERCIAL, statusId: 143, lossReasonId: NAO_INTERAGIU }, null), null);
   assert.equal(regraPara(REGRAS, { pipelineId: null, statusId: 143, lossReasonId: NAO_INTERAGIU }, COMERCIAL), null);
   assert.equal(regraPara(REGRAS, { pipelineId: COMERCIAL, statusId: null, lossReasonId: null }, COMERCIAL), null);
@@ -69,6 +71,6 @@ test('regra vazia ou sem degraus não casa', () => {
 test('a varredura lê o funil do cartão e o funil comercial da unidade (o worker não é executável no teste: confere a fiação)', () => {
   const fonte = readFileSync(new URL('./follow-up-worker.ts', import.meta.url), 'utf8');
   assert.match(fonte, /pipelineId: l\.pipeline_id \?\? null/);
-  assert.match(fonte, /const funilComercialId = await funilComercialDaUnidade\(unit\);\s+if \(funilComercialId == null\) continue;/);
+  assert.match(fonte, /const funilComercialId = await funilComercialDaUnidade\(unit, regras\);/);
   assert.match(fonte, /regraPara\(regras, estado, funilComercialId\)/);
 });
