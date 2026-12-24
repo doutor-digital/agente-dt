@@ -98,8 +98,9 @@ test('CONTRATOS que não mudam: MOTIVOS_MORTOS (Sofia/rotina/recuperação) = os
 
 test('CONTRATO da trava de etapa: MOTIVOS_SEM_LIGACOES continua sendo os mesmos 7 (marca `semLigacoes`, não a classe)', () => {
   const sete = ['Não perturbar', 'Currículo', 'Fornecedor/propaganda', 'Clicou por engano', 'Informação para terceiro', 'Caso enviado para a franquia', 'Cancelamento de tratamento'];
-  assert.deepEqual([...MOTIVOS_SEM_LIGACOES].sort(), [...sete].sort());
-  assert.deepEqual(motivosSemLigacoes().sort(), [...sete].sort());
+  // MESMA ORDEM: a lista entra no JS do navegador (`menu.js`), que os testes de barra-papel e de resolver comparam byte a byte com o de antes
+  assert.deepEqual([...MOTIVOS_SEM_LIGACOES], sete);
+  assert.deepEqual(motivosSemLigacoes(), sete);
   // «Sem interesse» e «Plano de saúde» calam o robô e AINDA pedem as 3 ligações: classe ≠ dispensa de ligação
   for (const n of ['Sem interesse', 'Plano de saúde', 'Outra cidade']) assert.equal(MOTIVOS_SEM_LIGACOES.includes(n), false, n);
 });

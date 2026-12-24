@@ -44,8 +44,12 @@ export interface MotivoCanonico {
   readonly classe: ClasseDoMotivo;
   /** outras grafias que as contas usam (Kommo, Timbó, Rio Verde): comparadas pelo nome normalizado */
   readonly aliases?: readonly string[];
-  /** a trava de etapa do CRM dispensa as 3 ligações de «Perdido» com este motivo (não há paciente para ligar de novo) — NÃO é o mesmo que «o robô não fala» */
-  readonly semLigacoes?: boolean;
+  /**
+   * A trava de etapa do CRM dispensa as 3 ligações de «Perdido» com este motivo (não há paciente para ligar de novo) — NÃO é o mesmo que «o robô não fala».
+   * O número é a POSIÇÃO na lista da trava: a lista entra, texto por texto, no JavaScript que o navegador recebe (`LOGICA_EXIGE_JS`), e a ordem não pode mudar
+   * (os testes comparam o `menu.js` byte a byte com o de antes).
+   */
+  readonly semLigacoes?: number;
 }
 
 /** A tabela. A ordem é a de leitura (por classe); quem precisa de outra ordem ordena. */
@@ -54,22 +58,22 @@ export const MOTIVOS_CANONICOS: readonly MotivoCanonico[] = [
   { id: 'sem-interesse', nome: 'Sem interesse', classe: 'encerra' },
   { id: 'outra-cidade', nome: 'Outra cidade', classe: 'encerra', aliases: ['Mora em outra cidade'] },
   { id: 'outra-patologia', nome: 'Outra patologia', classe: 'encerra' },
-  { id: 'clicou-por-engano', nome: 'Clicou por engano', classe: 'encerra', semLigacoes: true },
-  { id: 'informacao-para-terceiro', nome: 'Informação para terceiro', classe: 'encerra', semLigacoes: true },
-  { id: 'caso-enviado-franquia', nome: 'Caso enviado para a franquia', classe: 'encerra', aliases: ['Caso enviado à franquia'], semLigacoes: true },
+  { id: 'clicou-por-engano', nome: 'Clicou por engano', classe: 'encerra', semLigacoes: 4 },
+  { id: 'informacao-para-terceiro', nome: 'Informação para terceiro', classe: 'encerra', semLigacoes: 5 },
+  { id: 'caso-enviado-franquia', nome: 'Caso enviado para a franquia', classe: 'encerra', aliases: ['Caso enviado à franquia'], semLigacoes: 6 },
   { id: 'assinou-contrato', nome: 'Assinou contrato', classe: 'encerra' },
   { id: 'financeiramente-vulneravel', nome: 'Financeiramente vulnerável', classe: 'encerra' },
-  { id: 'nao-perturbar', nome: 'Não perturbar', classe: 'encerra', semLigacoes: true },
+  { id: 'nao-perturbar', nome: 'Não perturbar', classe: 'encerra', semLigacoes: 1 },
   // Plano de saúde: encerra. Exceção futura «clínica com texto de convênio» (a Imperatriz tem `imp_espera_convenio`): NÃO implementada; o encaixe é
   // trocar a classe por unidade quando existir a ficha (como `politica.semCondicoes`).
   { id: 'plano-de-saude', nome: 'Plano de saúde', classe: 'encerra' },
   // precisa de gente
   { id: 'bandeira-vermelha', nome: 'Bandeira vermelha', classe: 'precisa-de-gente' },
   // não é paciente
-  { id: 'curriculo', nome: 'Currículo', classe: 'nao-e-paciente', aliases: ['Currículo / Não é paciente', 'Não é paciente (currículo)', 'Não é paciente', 'Currículo / vaga'], semLigacoes: true },
-  { id: 'fornecedor-propaganda', nome: 'Fornecedor/propaganda', classe: 'nao-e-paciente', semLigacoes: true },
+  { id: 'curriculo', nome: 'Currículo', classe: 'nao-e-paciente', aliases: ['Currículo / Não é paciente', 'Não é paciente (currículo)', 'Não é paciente', 'Currículo / vaga'], semLigacoes: 2 },
+  { id: 'fornecedor-propaganda', nome: 'Fornecedor/propaganda', classe: 'nao-e-paciente', semLigacoes: 3 },
   // tratamento
-  { id: 'cancelamento-de-tratamento', nome: 'Cancelamento de tratamento', classe: 'tratamento', semLigacoes: true },
+  { id: 'cancelamento-de-tratamento', nome: 'Cancelamento de tratamento', classe: 'tratamento', semLigacoes: 7 },
   // sem condições (depende da clínica)
   { id: 'sem-condicoes', nome: 'Sem condições', classe: 'sem-condicoes', aliases: ['Sem condições financeiras', 'Sem condições financeira'] },
   // frio
@@ -108,7 +112,9 @@ export function motivosDaClasse(...classes: readonly ClasseDoMotivo[]): string[]
 
 /** Os motivos de «Perdido» que a trava de etapa deixa passar sem as 3 ligações (a lista que era `MOTIVOS_SEM_LIGACOES`). */
 export function motivosSemLigacoes(): string[] {
-  return MOTIVOS_CANONICOS.filter((m) => m.semLigacoes).map((m) => m.nome);
+  return MOTIVOS_CANONICOS.filter((m) => m.semLigacoes !== undefined)
+    .sort((a, b) => a.semLigacoes! - b.semLigacoes!)
+    .map((m) => m.nome);
 }
 
 /** O encaixe por unidade (ainda sem tela): o que o robô faz com «Sem condições». */
