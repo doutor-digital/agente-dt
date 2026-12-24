@@ -30,7 +30,7 @@ const { CSS_MOTIVO_FALHA, logicaMotivoFalhaJs } = await import('./chatwoot-motiv
 const { CSS_VENDA } = await import('./chatwoot-aparencia-venda.js');
 const { CSS_RESTOS } = await import('./chatwoot-aparencia-restos.js');
 
-const { modoWhatsappJs, caixasSemEnvio, modoWhatsappContas, modoWhatsappLigado, CSS_MODO_WHATSAPP } = await import('./chatwoot-modo-whatsapp.js');
+const { modoWhatsappJs, caixasSemEnvio, modoWhatsappContas, modoWhatsappLigado, CSS_MODO_WHATSAPP, cssDoModoComSeletor } = await import('./chatwoot-modo-whatsapp.js');
 const { montarMenuJs } = await import('../controllers/funil.controller.js');
 const { seloSofiaJs } = await import('./chatwoot-selo-sofia.js');
 
@@ -4121,4 +4121,36 @@ test('ETAPA no celular JS: só quando a aba «Tarefas» não existe, com convers
 test('CÍRCULOS: o botão «ir para o fim» e a folga do guia — o botão sobe/recua a folga que o guia reserva (não fica em cima do cartão)', () => {
   const js = modoWhatsappJs({ CHATWOOT_MODO_WHATSAPP_CONTAS: '1' } as NodeJS.ProcessEnv, 'https://agente.exemplo');
   assert.ok(js.includes("var gm = document.documentElement.getAttribute('data-dd-gu')") && js.includes("(gm === 'lado' ? gr : 0)") && !js.includes("(gm === 'doca' ? gr : 0)"), 'no lado o botão recua a folga; na doca a lista já encolheu e o botão acompanha o fim dela');
+});
+
+// ───────────── modo WhatsApp + seletor de clínica: o item «Trocar de clínica» aparece no menu enxuto ─────────────
+const ENV_WA = { CHATWOOT_MODO_WHATSAPP_CONTAS: '1' };
+
+test('MODO WHATSAPP + SELETOR: com as duas chaves a regra do menu enxuto ganha a exceção do item «Trocar de clínica» (mesma regra, mesma especificidade)', () => {
+  const comSeletor = cssDoModoComSeletor(CSS_MODO_WHATSAPP);
+  assert.notEqual(comSeletor, CSS_MODO_WHATSAPP, 'a regra foi ACHADA e trocada (se o texto da regra mudar, este teste acusa)');
+  assert.equal(comSeletor.split('[data-dd-clinicas-menu]').length - 1, 1, 'uma exceção só');
+  assert.equal(comSeletor.replace(':not([data-dd-clinicas-menu])', ''), CSS_MODO_WHATSAPP, 'a única diferença é essa exceção');
+  const regra = comSeletor.split('\n').find((l) => l.includes('[data-dd-clinicas-menu]'))!;
+  assert.ok(regra.includes(':not(:has(.i-lucide-contact))') && regra.endsWith('{display:none!important}'), 'é a regra que esconde os itens do menu, com as outras exceções');
+  const ligado = modoWhatsappJs({ ...ENV_WA, CHATWOOT_SELETOR_CONTA_EMAILS: 'ana@exemplo.test' });
+  assert.ok(ligado.includes(':not([data-dd-clinicas-menu])'));
+  new Function(ligado);
+});
+
+test('MODO WHATSAPP com o seletor DESLIGADO: byte a byte o de sempre (nem a exceção, nem o nome do item)', () => {
+  const desligado = modoWhatsappJs(ENV_WA);
+  assert.ok(desligado.length > 1000);
+  assert.ok(!desligado.includes('dd-clinicas-menu'));
+  assert.ok(desligado.includes(JSON.stringify(CSS_MODO_WHATSAPP).slice(0, -1).replace(/</g, '\\u003c')), 'o CSS do modo WhatsApp entra inteiro e sem mudança');
+  assert.equal(modoWhatsappJs({ ...ENV_WA, CHATWOOT_SELETOR_CONTA_EMAILS: ' , ; ' }), desligado, 'lista vazia/lixo = desligado');
+});
+
+test('MENU.JS com as DUAS chaves ligadas: o seletor e o modo WhatsApp entram, parseia, e o item continua dentro do bloco do seletor', () => {
+  process.env.CHATWOOT_MODO_WHATSAPP_CONTAS = '1'; process.env.CHATWOOT_SELETOR_CONTA_EMAILS = 'ana@exemplo.test';
+  try {
+    const js = montarMenuJs('https://agente.exemplo.test');
+    new Function(js);
+    assert.ok(js.includes('__ddSeletorConta') && js.includes(':not([data-dd-clinicas-menu])'));
+  } finally { delete process.env.CHATWOOT_MODO_WHATSAPP_CONTAS; delete process.env.CHATWOOT_SELETOR_CONTA_EMAILS; }
 });
