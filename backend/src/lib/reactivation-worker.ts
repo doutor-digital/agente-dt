@@ -3,7 +3,7 @@ import { prisma } from './prisma.js';
 import { logger } from './logger.js';
 import { ehFeriadoNacionalAgora } from './feriados.js';
 import { emPausa } from './pausa-unidade.js';
-import { createKommoClient } from '../services/kommo.service.js';
+import { createKommoClient, type KommoClient, type KommoLead } from '../services/kommo.service.js';
 import { estadoEtapaDoLead } from '../services/lead-stage.service.js';
 import { leadPausadoPorJanela } from './pausa-lead.js';
 import { falaDaEquipeDesde } from './pausa-equipe.js';
@@ -103,7 +103,7 @@ function dentroDoHorario(unit: Unit): boolean {
 async function encerrar(convId: string): Promise<void> {
   await prisma.conversation
     .update({ where: { id: convId }, data: { handoffAt: null } })
-    .catch(() => undefined);
+    .catch((err) => logger.warn({ err: String(err), conversationId: convId }, 'reativação: NÃO consegui encerrar a conversa (handoffAt continua) — pode voltar na próxima varredura'));
 }
 
 /**
@@ -135,7 +135,12 @@ export type DesfechoDaReabertura =
   /** nada saiu agora e a conversa continua candidata: tenta de novo na próxima varredura (a IA escreve outra vez) */
   | { tipo: 'segurada'; motivo: string }
   /** o Kommo não tem canal para falar com este paciente e gravou só uma NOTA no cartão: nada foi entregue; a pausa voltou e a reabertura acaba aqui (senão volta a cada 5 min) */
-  | { tipo: 'sem_canal' };
+  | { tipo: 'sem_canal' }
+  /**
+   * A unidade TEM canal, mas o Kommo gravou uma nota no cartão: o envio falhou no meio. No bypass o texto vai em pedaços (um PATCH por pedaço, sem repetição) — o paciente
+   * pode ter recebido parte dele. Mandar um texto NOVO repetiria a mensagem (e criaria outra nota «🤖 IA»): a pausa volta e a reabertura acaba aqui, sem repetir.
+   */
+  | { tipo: 'incerto'; texto: string };
 
 export interface DepsDaReabertura {
   /** as falas do paciente desta conversa, da mais nova para a mais velha */
@@ -153,8 +158,11 @@ export interface DepsDaReabertura {
   despausar(): Promise<void>;
   /** devolve a pausa que `despausar` tirou: o envio falhou, o cartão volta ao estado em que estava (senão a Sofia fica solta e sem ter falado) */
   repausar(): Promise<void>;
-  /** envia o texto; `sem_canal` = o Kommo só gravou uma nota no cartão (nada chegou ao paciente) */
-  enviar(texto: string): Promise<'entregue' | 'sem_canal'>;
+  /**
+   * envia o texto. `sem_canal` = a unidade não tem canal (o Kommo só gravou uma nota; nada chegou); `incerto` = a unidade tem canal e o Kommo gravou a nota mesmo assim
+   * (parte do texto pode ter chegado). Se LANÇAR, é `FalhaDeEnvio` (conta para o teto de 3 por conversa).
+   */
+  enviar(texto: string): Promise<'entregue' | 'sem_canal' | 'incerto'>;
   agora(): Date;
 }
 
@@ -167,6 +175,14 @@ export interface DepsDaReabertura {
  *   4. último portão: relê a conversa e o cartão agora (paciente escreveu durante a escrita? pediu para sair? a equipe pausou com data?);
  *   5. SÓ ENTÃO tira «Pausar IA» e envia. Antes a pausa era tirada ANTES de tudo: se qualquer trava barrasse depois, o cartão já tinha ficado sem pausa.
  */
+/** O envio lançou erro (depois de a IA escrever e de a pausa sair): é o único erro que conta para o teto de falhas por conversa. Falha de LEITURA (Kommo fora ao ler o cartão) volta a tentar, como antes. */
+export class FalhaDeEnvio extends Error {
+  constructor(readonly causa: unknown) {
+    super(`falha ao enviar a reabertura: ${String(causa)}`);
+    this.name = 'FalhaDeEnvio';
+  }
+}
+
 export async function reabrirContato(d: DepsDaReabertura): Promise<DesfechoDaReabertura> {
   if (d.motivoDeParada) return { tipo: 'encerrada', motivo: `a conversa tem motivo de parada: ${d.motivoDeParada}` };
   if (conversaPediuParaSair(await d.textosDoPaciente())) return { tipo: 'parada', motivo: MOTIVO_PEDIU_PARA_SAIR, quando: 'decisao' };
@@ -193,28 +209,98 @@ export async function reabrirContato(d: DepsDaReabertura): Promise<DesfechoDaRea
   if (veredito.tipo === 'esperar') return { tipo: 'segurada', motivo: veredito.motivo };
 
   await d.despausar();
-  let entrega: 'entregue' | 'sem_canal';
+  let entrega: 'entregue' | 'sem_canal' | 'incerto';
   try {
     entrega = await d.enviar(texto);
   } catch (err) {
     await d.repausar();
-    throw err;
+    throw new FalhaDeEnvio(err);
   }
-  if (entrega === 'sem_canal') {
+  if (entrega !== 'entregue') {
     await d.repausar();
-    return { tipo: 'sem_canal' };
+    return entrega === 'sem_canal' ? { tipo: 'sem_canal' } : { tipo: 'incerto', texto };
   }
   return { tipo: 'enviada', texto };
 }
 
+/** O pedaço do cliente do Kommo que a reativação usa (o teste entrega um falso). */
+export type KommoDaReativacao = Pick<KommoClient, 'getLead' | 'setLeadFieldFlag' | 'sendChatReply'>;
+
+/** Tudo o que o laço lê e escreve, para o teste rodar o laço de verdade com falsos. `depsReais` (abaixo) é o que o worker usa. */
+export interface DepsDaVarredura {
+  relerUnidade(id: string): Promise<Unit | null>;
+  noHorario(unit: Unit): boolean;
+  kommoDe(unit: Unit): KommoDaReativacao;
+  redeSocialCalada(unit: Unit, leadId: number): Promise<boolean>;
+  temConsulta(unit: Unit, leadId: number): Promise<boolean>;
+  jaAgendadoOuPaciente(unit: Unit, leadId: number): Promise<boolean>;
+  pausadoPorJanela(unitId: string, leadId: number): Promise<boolean>;
+  falaDaEquipeDesde(unit: Unit, leadId: number, desde: Date): Promise<{ autorNome?: string | null } | null>;
+  textosDoPaciente(convId: string): Promise<string[]>;
+  escrever(unit: Unit, conv: ConversaDaReativacao, leadId: number): Promise<string | null>;
+  portao(unit: Unit, conv: ConversaDaReativacao, leadId: number, texto: string): Promise<ResultadoDoPortao>;
+  veredito(unit: Unit, conv: ConversaDaReativacao, leadId: number, reservadoEm: Date, kommo: KommoDaReativacao): Promise<VereditoDoEnvio>;
+  encerrar(convId: string): Promise<void>;
+  pararPorSaida(unit: Unit, conv: ConversaDaReativacao, motivo: string, quando: 'decisao' | 'envio'): Promise<void>;
+  /** registra o envio (e encerra o handoff). `incerto`: o texto pode ter chegado só em parte — fica no histórico marcado como tal, para a próxima fala da Sofia ter contexto. */
+  gravarEnvio(conv: ConversaDaReativacao, texto: string, incerto?: boolean): Promise<void>;
+  agora(): Date;
+}
+
+export interface ConversaDaReativacao {
+  id: string;
+  leadId: string;
+  handoffAt: Date | null;
+  lastMessageAt: Date;
+  reactivations: number;
+  followUpStep: number;
+  followUpStoppedReason: string | null;
+}
+
+const depsReais: DepsDaVarredura = {
+  relerUnidade: (id) => prisma.unit.findUnique({ where: { id } }),
+  noHorario: (u) => dentroDoHorario(u),
+  kommoDe: (u) => createKommoClient(u),
+  redeSocialCalada: (u, leadId) => pacienteDeRedeSocialCalado(u, leadId),
+  temConsulta: async (u, leadId) =>
+    (await prisma.spineLeadLink.findFirst({ where: { unitId: u.id, kommoLeadId: leadId, spineIdSchedule: { not: null } }, select: { id: true } })) !== null,
+  jaAgendadoOuPaciente: async (u, leadId) => !!(await estadoEtapaDoLead(u, leadId))?.jaAgendadoOuPaciente,
+  pausadoPorJanela: (unitId, leadId) => leadPausadoPorJanela(unitId, leadId),
+  falaDaEquipeDesde: (u, leadId, desde) => falaDaEquipeDesde(u, leadId, desde),
+  textosDoPaciente: (convId) => textosDoPaciente(convId),
+  escrever: async (u, conv, leadId) => {
+    const { runAgentFollowUp } = await import('../agent/follow-up.js');
+    return runAgentFollowUp({
+      unitId: u.id,
+      leadId,
+      conversationId: conv.id,
+      intencao: INTENCAO_DA_REABERTURA,
+      ultimoDegrau: false,
+      // depois de uma recusa do portão (chave ligada) o modelo recebe o motivo e escreve outro texto; sem recusa é `null` e o prompt é o de sempre
+      evitar: motivoParaEvitar(u.slug, conv.id, INDICE_DO_PORTAO_DA_REATIVACAO + conv.reactivations),
+    });
+  },
+  portao: (u, conv, leadId, texto) => passarPeloPortaoDoDegrau({ unit: u, leadId, conversationId: conv.id, indice: INDICE_DO_PORTAO_DA_REATIVACAO + conv.reactivations, texto }),
+  veredito: (u, conv, leadId, reservadoEm, kommo) =>
+    vereditoAgora({ ...u, followUpEnabled: u.reactivationEnabled }, conv.id, leadId, conv.followUpStep, reservadoEm, kommo as ReturnType<typeof createKommoClient>, { reativacao: true }),
+  encerrar: (convId) => encerrar(convId),
+  pararPorSaida: (u, conv, motivo, quando) => pararPorSaida(u.slug, conv, motivo, quando, 'reativacao'),
+  gravarEnvio: async (conv, texto, incerto) => {
+    await prisma.conversation.update({ where: { id: conv.id }, data: { handoffAt: null, reactivations: { increment: 1 } } });
+    await prisma.message.create({
+      data: { conversationId: conv.id, role: 'assistant', content: texto, meta: incerto ? { reactivation: conv.reactivations + 1, entregaIncerta: true } : { reactivation: conv.reactivations + 1 } },
+    });
+  },
+  agora: () => new Date(),
+};
+
 async function reativarUnidade(unidadeDoInicio: Unit): Promise<void> {
-  let unit = unidadeDoInicio;
-  if (!dentroDoHorario(unit)) return;
+  if (!dentroDoHorario(unidadeDoInicio)) return;
 
   const limite = new Date(Date.now() - ESPERA_MIN * 60_000);
   const candidatas = await prisma.conversation.findMany({
     where: {
-      unitId: unit.id,
+      unitId: unidadeDoInicio.id,
       handoffAt: { not: null, lte: limite },
       convertedAt: null,
       reactivations: { lt: MAX_REATIVACOES },
@@ -223,15 +309,26 @@ async function reativarUnidade(unidadeDoInicio: Unit): Promise<void> {
     take: 40,
   });
   if (candidatas.length === 0) return;
+  await reativarConversas(unidadeDoInicio, candidatas, depsReais);
+}
 
-  const kommo = createKommoClient(unit);
+/**
+ * O laço de verdade, com as dependências injetadas (`DepsDaVarredura`). Regras de falha, por quê:
+ *  - falha de LEITURA (Kommo 5xx ao ler o cartão, banco…): loga e a conversa volta na próxima varredura, quantas vezes for preciso — uma queda de 10 min do Kommo não pode
+ *    descartar paciente nenhum;
+ *  - falha de ENVIO (`FalhaDeEnvio`: a IA escreveu, a pausa saiu, o envio lançou): conta; na 3ª em 30 min a conversa é encerrada (sem isso: uma chamada de IA a cada 5 min até a janela fechar);
+ *  - nota no cartão (`sem_canal`/`incerto`): encerra de uma vez, sem repetir;
+ *  - a mensagem foi entregue e a gravação do banco falhou: encerra (senão reenviaria a cada 5 min).
+ */
+export async function reativarConversas(unidadeDoInicio: Unit, candidatas: ConversaDaReativacao[], d: DepsDaVarredura): Promise<void> {
+  let unit = unidadeDoInicio;
 
   for (const conv of candidatas) {
     // a unidade lida no começo da varredura pode ter sido desligada ou pausada enquanto as conversas anteriores eram atendidas (cada uma chama a IA e o Kommo):
-    // relê antes de cada conversa, como a régua faz com `unitCompleta`
-    const unitAgora = await prisma.unit.findUnique({ where: { id: unit.id } }).catch(() => null);
+    // relê antes de cada conversa, como a régua faz com `unitCompleta`; o cliente do Kommo nasce da unidade relida (credenciais e campo de pausa de agora)
+    const unitAgora = await d.relerUnidade(unit.id).catch(() => null);
     if (!unitAgora) continue; // não deu para reler agora: esta conversa fica para a próxima varredura
-    if (!reativacaoPermitida(unitAgora) || !dentroDoHorario(unitAgora)) {
+    if (!reativacaoPermitida(unitAgora) || !d.noHorario(unitAgora)) {
       logger.info({ unit: unit.slug }, 'reativação: a unidade foi desligada, pausada ou saiu do horário no meio da varredura — paro aqui');
       return;
     }
@@ -239,43 +336,39 @@ async function reativarUnidade(unidadeDoInicio: Unit): Promise<void> {
 
     const leadId = Number(conv.leadId);
     if (!Number.isFinite(leadId)) {
-      await encerrar(conv.id);
+      await d.encerrar(conv.id);
       continue;
     }
 
-    const paradoMin = (Date.now() - conv.lastMessageAt.getTime()) / 60_000;
+    const paradoMin = (d.agora().getTime() - conv.lastMessageAt.getTime()) / 60_000;
     if (paradoMin > JANELA_WHATSAPP_MIN) {
-      await encerrar(conv.id);
+      await d.encerrar(conv.id);
       continue;
     }
-
-    // Chave `sofia-so-whatsapp` (Salto e Tatuí): paciente de Instagram/Facebook é da equipe — a Sofia não reabre o contato. ANTES de despausar o
-    // cartão e de gerar texto. Só pula (não limpa o handoff): se a chave for desligada a conversa volta a ser candidata; a janela de 24 h acima
-    // é quem a encerra quando vence.
-    if (await pacienteDeRedeSocialCalado(unit, leadId)) continue;
 
     try {
-      const temConsulta = await prisma.spineLeadLink.findFirst({
-        where: { unitId: unit.id, kommoLeadId: leadId, spineIdSchedule: { not: null } },
-        select: { id: true },
-      });
-      if (temConsulta) {
-        await encerrar(conv.id);
+      const kommo = d.kommoDe(unit); // pode lançar (credenciais apagadas no meio da varredura): é falha de leitura, volta a tentar
+      // Chave `sofia-so-whatsapp` (Salto e Tatuí): paciente de Instagram/Facebook é da equipe — a Sofia não reabre o contato. ANTES de despausar o
+      // cartão e de gerar texto. Só pula (não limpa o handoff): se a chave for desligada a conversa volta a ser candidata; a janela de 24 h acima
+      // é quem a encerra quando vence.
+      if (await d.redeSocialCalada(unit, leadId)) continue;
+
+      if (await d.temConsulta(unit, leadId)) {
+        await d.encerrar(conv.id);
         continue;
       }
 
-      const etapa = await estadoEtapaDoLead(unit, leadId);
-      if (etapa?.jaAgendadoOuPaciente) {
-        await encerrar(conv.id);
+      if (await d.jaAgendadoOuPaciente(unit, leadId)) {
+        await d.encerrar(conv.id);
         continue;
       }
 
       // Sinal de alerta (🔴 PRIORIDADE) é da equipe, que tem de LIGAR: a Sofia não religa nem reabre a conversa, mesmo que
       // ninguém tenha assumido em 30 min. Antes religava: Araguaína 30463676 (03/12/2026) — perda de força às 11:20, IA
       // despausada e "Fiquei pensando em você…" às 11:53, e a Sofia combinou "semana que vem" sozinha num caso de alerta.
-      const lead = await kommo.getLead(leadId);
+      const lead: KommoLead = await kommo.getLead(leadId);
       if (temEtiquetaDePrioridade((lead?._embedded?.tags ?? []).map((t) => t.name))) {
-        await encerrar(conv.id);
+        await d.encerrar(conv.id);
         logger.info({ unit: unit.slug, leadId }, 'reativação: cartão com 🔴 PRIORIDADE (sinal de alerta) — não religa a IA');
         continue;
       }
@@ -284,7 +377,7 @@ async function reativarUnidade(unidadeDoInicio: Unit): Promise<void> {
         const tags = (lead?._embedded?.tags ?? []).map((t) => (t.name ?? '').toLowerCase());
         const alvo = (unit.qualificationHotTag ?? 'Quente').toLowerCase();
         if (!tags.includes(alvo)) {
-          await encerrar(conv.id);
+          await d.encerrar(conv.id);
           continue;
         }
       }
@@ -292,13 +385,13 @@ async function reativarUnidade(unidadeDoInicio: Unit): Promise<void> {
       // A reativação só existe para quando NINGUÉM assumiu. Pausa com data (widget) = a equipe decidiu até
       // quando; fala da equipe depois do handoff = gente assumiu — inclusive pelo celular da clínica, que o
       // webhook não avisa (Bebedouro, lead 6374469, 20/10). Falha ao ler a conversa = segue como antes.
-      if (await leadPausadoPorJanela(unit.id, leadId)) {
-        await encerrar(conv.id);
+      if (await d.pausadoPorJanela(unit.id, leadId)) {
+        await d.encerrar(conv.id);
         continue;
       }
-      const daEquipe = await falaDaEquipeDesde(unit, leadId, conv.handoffAt as Date);
+      const daEquipe = await d.falaDaEquipeDesde(unit, leadId, conv.handoffAt as Date);
       if (daEquipe) {
-        await encerrar(conv.id);
+        await d.encerrar(conv.id);
         logger.info(
           { unit: unit.slug, leadId, autor: daEquipe.autorNome || null },
           'reativação: a equipe falou com o paciente depois do handoff (rota oficial) — não reativa',
@@ -308,36 +401,24 @@ async function reativarUnidade(unidadeDoInicio: Unit): Promise<void> {
 
       // Chave `ja-e-paciente`: o cartão já diz que a consulta foi feita ou o tratamento fechado — não é lead a reabrir. Por último dos filtros
       // (só o que REABRIRIA chega aqui), como o `jaAgendadoOuPaciente` acima: encerra a conversa. No papel, anota «pularia» e reabre como hoje.
-      const pac = decisaoDaTrava(estadoDoJaEPaciente(unit.slug), lead ? pacienteNoCartao(lead, Math.floor(Date.now() / 1000)) : null);
+      const pac = decisaoDaTrava(estadoDoJaEPaciente(unit.slug), lead ? pacienteNoCartao(lead, Math.floor(d.agora().getTime() / 1000)) : null);
       if (pac.bloqueia) {
-        await encerrar(conv.id);
+        await d.encerrar(conv.id);
         logger.info({ unit: unit.slug, leadId, motivo: pac.bloqueia.texto }, 'reativação: já é paciente — não reabre');
         continue;
       }
       if (pac.anota) registrarSimulacao(unit, 'ja-e-paciente', { leadId, acao: 'pularia', alvo: 'reativacao', motivo: pac.anota.texto });
 
-      const { runAgentFollowUp } = await import('../agent/follow-up.js');
       const estavaPausada = unit.kommoPausedFieldId
         ? campoMarcado(lead?.custom_fields_values?.find((f) => f.field_id === unit.kommoPausedFieldId)?.values?.[0]?.value)
         : false;
       const desfecho = await reabrirContato({
-        textosDoPaciente: () => textosDoPaciente(conv.id),
+        textosDoPaciente: () => d.textosDoPaciente(conv.id),
         cartaoNaoContatar: lead ? optOut(lead) : false,
         motivoDeParada: motivoQueBarraAReativacao(conv.followUpStoppedReason),
-        escrever: () =>
-          runAgentFollowUp({
-            unitId: unit.id,
-            leadId,
-            conversationId: conv.id,
-            intencao: INTENCAO_DA_REABERTURA,
-            ultimoDegrau: false,
-            // depois de uma recusa do portão (chave ligada) o modelo recebe o motivo e escreve outro texto; sem recusa é `null` e o prompt é o de sempre
-            evitar: motivoParaEvitar(unit.slug, conv.id, INDICE_DO_PORTAO_DA_REATIVACAO + conv.reactivations),
-          }),
-        portao: (texto) =>
-          passarPeloPortaoDoDegrau({ unit, leadId, conversationId: conv.id, indice: INDICE_DO_PORTAO_DA_REATIVACAO + conv.reactivations, texto }),
-        veredito: (reservadoEm) =>
-          vereditoAgora({ ...unit, followUpEnabled: unit.reactivationEnabled }, conv.id, leadId, conv.followUpStep, reservadoEm, kommo, { reativacao: true }),
+        escrever: () => d.escrever(unit, conv, leadId),
+        portao: (texto) => d.portao(unit, conv, leadId, texto),
+        veredito: (reservadoEm) => d.veredito(unit, conv, leadId, reservadoEm, kommo),
         despausar: async () => {
           if (!unit.kommoPausedFieldId) return;
           await kommo
@@ -353,63 +434,62 @@ async function reativarUnidade(unidadeDoInicio: Unit): Promise<void> {
         },
         enviar: async (texto) => {
           const r = await kommo.sendChatReply({ leadId, text: texto, chatId: null, talkId: null, contactId: null });
-          // o Kommo grava só uma NOTA no cartão e devolve normalmente quando não há canal OU quando o canal falhou na hora (5xx, timeout): nos dois casos nada chegou ao paciente.
-          // Sem canal configurado nunca se resolve (`sem_canal`: encerra); com canal configurado foi falha passageira: erro (devolve a pausa, tenta na próxima volta, até 3 vezes).
+          // o Kommo grava só uma NOTA no cartão e devolve normalmente quando não há canal OU quando o canal falhou no meio (5xx, timeout num pedaço do bypass).
           if (r.via !== 'lead_note') return 'entregue';
-          if (unidadeTemCanalDeEnvio(unit)) throw new Error('o canal do Kommo falhou na hora: a mensagem caiu na nota do cartão');
-          return 'sem_canal';
+          if (!unidadeTemCanalDeEnvio(unit)) return 'sem_canal';
+          // com canal: no bypass o texto vai em pedaços (um PATCH por pedaço, sem repetição) e parte pode ter chegado → `incerto` (encerra sem repetir);
+          // só salesbot: o disparo que falha não entrega nada → falha de envio comum (devolve a pausa, tenta de novo, até 3 vezes)
+          if (unit.kommoBypassSalesbot) return 'incerto';
+          throw new Error('o salesbot do Kommo falhou na hora: a mensagem caiu na nota do cartão');
         },
-        agora: () => new Date(),
+        agora: () => d.agora(),
       });
 
       esquecerFalhasDaConversa(conv.id); // voltou sem exceção: as falhas passadas não contam
       switch (desfecho.tipo) {
         case 'parada':
-          await pararPorSaida(unit.slug, conv, desfecho.motivo, desfecho.quando, 'reativacao');
-          await encerrar(conv.id);
+          await d.pararPorSaida(unit, conv, desfecho.motivo, desfecho.quando);
+          await d.encerrar(conv.id);
           continue;
         case 'encerrada':
           logger.info({ unit: unit.slug, leadId, motivo: desfecho.motivo }, 'reativação: não reabre');
-          await encerrar(conv.id);
+          await d.encerrar(conv.id);
           continue;
         case 'segurada':
           logger.info({ unit: unit.slug, leadId, motivo: desfecho.motivo }, 'reativação: nada saiu agora — tenta na próxima varredura');
           continue;
         case 'sem_canal':
           logger.warn({ unit: unit.slug, leadId }, 'reativação: o Kommo não tem canal para este paciente (só gravou nota no cartão) — pausa devolvida, reabertura encerrada');
-          await encerrar(conv.id);
+          await d.encerrar(conv.id);
+          continue;
+        case 'incerto':
+          logger.warn({ unit: unit.slug, leadId }, 'reativação: a unidade tem canal mas o Kommo gravou só nota no cartão (parte do texto pode ter chegado) — pausa devolvida, reabertura encerrada SEM repetir');
+          // fica no histórico (marcado como incerto) e encerra o handoff: se o paciente respondeu a um pedaço, a Sofia tem contexto
+          await d.gravarEnvio(conv, desfecho.texto, true).catch(async () => d.encerrar(conv.id));
           continue;
         case 'enviada':
           break;
         default:
           return desfechoImpossivel(desfecho);
       }
-      const texto = desfecho.texto;
 
-      // A mensagem JÁ foi entregue: uma falha do banco aqui NÃO é falha de envio (não entra na conta das 3) e não pode derrubar o resto da volta.
+      // A mensagem JÁ foi entregue: uma falha do banco aqui NÃO é falha de envio (não entra na conta das 3) e não pode derrubar o resto da volta. Encerra a conversa: se o
+      // `handoffAt` ficasse, a mesma conversa receberia uma reabertura nova a cada 5 min.
       try {
-        await prisma.conversation.update({
-          where: { id: conv.id },
-          data: { handoffAt: null, reactivations: { increment: 1 } },
-        });
-        await prisma.message.create({
-          data: { conversationId: conv.id, role: 'assistant', content: texto, meta: { reactivation: conv.reactivations + 1 } },
-        });
+        await d.gravarEnvio(conv, desfecho.texto);
       } catch (err) {
-        logger.error({ err: String(err), unit: unit.slug, leadId }, 'reativação: a mensagem foi ENTREGUE mas não consegui gravar (handoffAt/mensagem) — a conversa pode receber a reabertura de novo');
+        logger.error({ err: String(err), unit: unit.slug, leadId }, 'reativação: a mensagem foi ENTREGUE mas não consegui gravar (handoffAt/mensagem) — encerro a conversa para não reenviar');
+        await d.encerrar(conv.id).catch(() => undefined);
         continue;
       }
 
-      logger.info(
-        { unit: unit.slug, leadId, tentativa: conv.reactivations + 1 },
-        'reativação: lead quente reaberto pela IA',
-      );
+      logger.info({ unit: unit.slug, leadId, tentativa: conv.reactivations + 1 }, 'reativação: lead quente reaberto pela IA');
     } catch (err) {
       logger.warn({ err: String(err), unit: unit.slug, leadId }, 'reativação: falha — segue');
-      // o mesmo erro a cada 5 min gastaria uma chamada à IA por volta até a janela de 23 h fechar: depois de 3 falhas na conversa, desiste dela
-      if (anotarFalhaDeEnvio(conv.id) >= MAX_FALHAS_POR_CONVERSA) {
-        logger.warn({ unit: unit.slug, leadId, falhas: MAX_FALHAS_POR_CONVERSA }, 'reativação: desisto desta conversa depois de falhas seguidas');
-        await encerrar(conv.id);
+      // só a falha de ENVIO conta para desistir da conversa; falha de leitura (Kommo fora…) volta a tentar na próxima varredura
+      if (err instanceof FalhaDeEnvio && anotarFalhaDeEnvio(conv.id) >= MAX_FALHAS_POR_CONVERSA) {
+        logger.warn({ unit: unit.slug, leadId, falhas: MAX_FALHAS_POR_CONVERSA }, 'reativação: desisto desta conversa depois de falhas de envio seguidas');
+        await d.encerrar(conv.id);
       }
     }
   }
