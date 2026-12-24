@@ -14,6 +14,7 @@
  *  - NUNCA REPETE: a `chave` amarra a ocorrência (a consulta, o `desde` da etapa…). Remarcou → chave nova → avisa de novo.
  *  - Campo faltando no texto → não manda; o seco deixa UMA nota dizendo o que falta (por chave).
  */
+import { ETIQUETAS_NAO_LEAD_GENERICA, temEtiquetaNaoLead } from './nao-lead.js';
 import { TEXTOS_PARAU } from './chatwoot-regua-textos.js';
 import { datasDaCopia } from './chatwoot-cartao-unico-copia.js';
 import { detectarPromessa } from './prometeu-sem-marcar.js';
@@ -810,7 +811,7 @@ const MOTIVOS_DE_PERDA_ENCERRADA = new Set(['outra cidade', 'clicou por engano',
 const ETAPAS_COM_PACIENTE_ANDANDO = new Set(['Agendado', 'Confirmado', 'Compareceu', 'Pós-consulta', 'Fechou']);
 /** A etiqueta de candidato a vaga: a regra «📄 Currículo ou vaga de emprego» do próprio CRM a põe (nada novo reconhece fala aqui). */
 export const ETIQUETAS_DE_CANDIDATO: readonly string[] = ['curriculo', 'currículo'];
-const ETIQUETAS_QUE_ENCERRAM_O_CONTATO = [...ETIQUETAS_DE_CANDIDATO, 'fora-do-escopo', 'nao-perturbar', 'não-perturbar'];
+const ETIQUETAS_QUE_ENCERRAM_O_CONTATO = [...ETIQUETAS_DE_CANDIDATO, ...ETIQUETAS_NAO_LEAD_GENERICA, 'fora-do-escopo', 'nao-perturbar', 'não-perturbar'];
 /** A conversa é de candidato a vaga (etiqueta posta pela regra do CRM ou pela equipe)? */
 export const conversaDeCandidato = (etiquetas: readonly string[]): boolean => etiquetas.some((e) => ETIQUETAS_DE_CANDIDATO.includes(e.toLowerCase()));
 const PEDE_RESPOSTA = /\b(oi|ol[aá]|bom dia|boa tarde|boa noite|sim|n[aã]o)\b/i;
@@ -1401,6 +1402,9 @@ export function decidirRegua(c: ConversaRegua, memoria: Memoria, agora: Date, un
       if (!seguradas.includes(k.regra)) seguradas.push(k.regra);
       continue;
     }
+    // retomada de lead para quem NÃO é lead (etiqueta `nao-lead`: clínica, fornecedor, spam — nao-lead.ts, 24/12/2026): não sai. Como a guarda acima, não registra nada:
+    // se a equipe tirar a etiqueta, a regra volta a valer dentro do prazo.
+    if (RETOMADAS_DE_LEAD.has(k.regra) && temEtiquetaNaoLead(c.etiquetas)) continue;
     // retomada de lead para candidato a vaga: quem pede emprego não é lead de paciente. Vem DEPOIS da guarda da consulta (quem voltou como paciente e marcou nunca chega aqui) e,
     // como ela, não registra nada: se a equipe tirar a etiqueta, a regra ainda vale dentro do prazo. Em «seco» a mensagem sai como sempre e só se anota que a chave calaria.
     if (ajustes?.calarCandidato && RETOMADAS_DE_LEAD.has(k.regra) && conversaDeCandidato(c.etiquetas)) {
