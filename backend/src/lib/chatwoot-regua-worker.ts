@@ -39,7 +39,7 @@ import { fichaDoPaciente, searchClients } from '../services/spine.service.js';
 import { createKommoClientSemFreio } from '../services/kommo.service.js';
 import { mudarEtiquetas } from './chatwoot-porta.js';
 import { ETIQUETA_SOFIA_ATENDENDO } from './chatwoot-sofia-atendendo.js';
-import { conferirEtiquetasDoContato, type MemoriaDoContato } from './chatwoot-regua-contato.js';
+import { anotarCicloSemLeitura, conferirEtiquetasDoContato, PREFIXO_DO_AVISO_SEM_LEITURA, validadeDoLivre, type MemoriaDoContato } from './chatwoot-regua-contato.js';
 import { chamar, contaChatwootDoAmbiente, contextoDaCaixa, criarContextoChatwoot, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { paginasDaCaixa } from './chatwoot-caixa-lista.js';
 import { caixaSemEntrega, memoriaNoBanco, portasDaNota, type PortasDaNota } from './chatwoot-regua-caixa-parada.js';
@@ -86,7 +86,7 @@ import { ehConversaJunta, maisTarde, reguaPorPessoa, ultimaDaPessoa } from './ch
 import { caixasDoCartaoUnicoNaLista } from './chatwoot-cartao-unico-caixas.js';
 import { ultimoPedidoDeSaidaDoContato } from './disparo/chatwoot/mensagens.js';
 import { classificarMensagem } from './crm-demora/regras.js';
-import { USUARIO_ROBO, pausaDoContatoLigada, portaDaPausaDoChatwoot } from './chatwoot-pausa.js';
+import { USUARIO_ROBO, pausaDoContatoLigada } from './chatwoot-pausa.js';
 import { atributosParaGravar, etapasDaCaixa, etapasDoContexto } from './chatwoot-etapas.js';
 import { textosDoSlug } from './chatwoot-modelos.js';
 import { modoDaDemora, numeroDaGerenteNoBanco } from './crm-demora/gerente.js';
@@ -105,7 +105,12 @@ export const MAX_LEITURAS_DO_CEREBRO_POR_CICLO = 20;
 const esperaDoCerebro = new Map<string, number>();
 /** o que a régua sabe das etiquetas de cada contato (`chatwoot-regua-contato.ts`): vale entre ciclos, para 994 contatos marcados não virarem 994 leituras por ciclo */
 const memoriaDosContatos: MemoriaDoContato = new Map();
-export const _esquecerContatos = (): void => memoriaDosContatos.clear();
+/** ciclos seguidos, por caixa, com leitura de contato que não deu (aviso aos 3) */
+const semLeituraSeguidos = new Map<number, number>();
+export const _esquecerContatos = (): void => {
+  memoriaDosContatos.clear();
+  semLeituraSeguidos.clear();
+};
 export const _esquecerEsperaDoCerebro = (): void => esperaDoCerebro.clear();
 /** A rua (1º trecho do endereço) que o lembrete adaptado pela Sofia tem de citar. */
 function ruaDaUnidade(slug: string): string[] {
@@ -653,6 +658,8 @@ export interface ResumoDoCiclo {
   noContato: number;
   /** mensagens (idem) que esperaram o ciclo seguinte porque não deu para ler as etiquetas do contato (erro do Chatwoot ou teto de leituras do ciclo) */
   contatoSemLeitura: number;
+  /** quantas leituras de etiqueta de contato este ciclo fez de fato (o resto veio da memória) */
+  leiturasContato: number;
 }
 
 /**
@@ -888,7 +895,7 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
     });
   }
   const leiturasDeContato = { feitas: 0 };
-  const resumo: ResumoDoCiclo = { conversas: conversas.length, truncada, disparos: 0, faltando: 0, perdidas: {}, etiquetas: 0, falhas: 0, primeiraVez, noKommo: 0, comTemplate: 0, semTemplate: 0, desligados: 0, noTeto: 0, candidatoCalado: 0, candidatoCalaria: 0, cerebroCalou: 0, cerebroAdaptou: 0, semEntrega: 0, noContato: 0, contatoSemLeitura: 0 };
+  const resumo: ResumoDoCiclo = { conversas: conversas.length, truncada, disparos: 0, faltando: 0, perdidas: {}, etiquetas: 0, falhas: 0, primeiraVez, noKommo: 0, comTemplate: 0, semTemplate: 0, desligados: 0, noTeto: 0, candidatoCalado: 0, candidatoCalaria: 0, cerebroCalou: 0, cerebroAdaptou: 0, semEntrega: 0, noContato: 0, contatoSemLeitura: 0, leiturasContato: 0 };
   const mudancas: Array<Mudanca & { conversationId: number }> = [];
   if (primeiraVez) mudancas.push({ conversationId: 0, tipo: 'criar', campo: CAMPO_PARTIDA, valor: '1', desde: agora, inicial: true });
   const pendentes: Array<{ c: ConversaRegua; vistos: ReadonlyMap<string, Visto> }> = [];
@@ -1102,22 +1109,6 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
         // não só para as rotinas — inclusive o «SAIR» respondido a uma onda de disparo. O lembrete da consulta marcada segue (é serviço, não cobrança).
         // (só retomada/encerramento: Pix do sinal, pós-atendimento, alta e retorno são serviço do que o paciente marcou — revisão do sênior, #801)
         const retomadaAoPaciente = !d.interna && d.texto !== null && ['retomada', 'encerramento'].includes(categoriaDaRegra(d.regra, d.texto));
-        // A ETIQUETA DO CONTATO (`ia-pausada`, `sem-follow-up`, `nao-perturbar`, posta na importação ou à mão no contato): a régua só lia a da conversa. Vale para o que a etiqueta da
-        // conversa já segura (retomada, encerramento, rotinas); o lembrete de consulta, o Pix do sinal, a alta e o pós-atendimento seguem (são serviço do que o paciente marcou).
-        // Vale no seco também (o seco não deve «enviar» o que o ligado seguraria). Não deu para ler / teto de leituras = não manda neste ciclo (lado seguro: a regra vive horas).
-        if ((falaComOPaciente || retomadaAoPaciente) && deps.etiquetasDoContato && c.contatoId) {
-          const v = await conferirEtiquetasDoContato({ chave: `${caixa}|${c.contatoId}`, contatoId: c.contatoId, ler: deps.etiquetasDoContato, memoria: memoriaDosContatos, leituras: leiturasDeContato, agora: agora.getTime() });
-          if (v.tipo === 'segura') {
-            resumo.noContato++;
-            if (notarCandidato(`contato|${slug}|${caixa}|${c.id}|${d.regra}|${d.chave}`)) logger.info({ caixa, slug, conversa: c.id, contato: c.contatoId, regra: d.regra, modo }, `${ID_REGUA}: degrau barrado — o contato tem a etiqueta «${v.etiqueta}»`);
-            continue;
-          }
-          if (v.tipo === 'sem-leitura') {
-            // uma linha por ciclo (numa queda do Chatwoot seriam centenas): o resto fica só na contagem
-            if (resumo.contatoSemLeitura++ === 0) logger.warn({ caixa, slug, conversa: c.id, contato: c.contatoId, regra: d.regra, modo }, `${ID_REGUA}: retomada/rotina espera o próximo ciclo — ${v.motivo}`);
-            continue;
-          }
-        }
         if ((falaComOPaciente || retomadaAoPaciente) && modo === 'ligado' && deps.pediuSair) {
           let sair = pedidosDeSair.get(c.id);
           if (!sair) {
@@ -1273,6 +1264,23 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
         // (lembrete de consulta fica FORA do teto: nunca espera por causa de outras conversas — o prazo dele é curto; ele nem conta nas leituras)
         const ehLembrete = categoriaDaRegra(d.regra, d.texto) === 'lembrete';
         if (vaiAoPortao && !ehLembrete && porta!.estado === 'ligado' && leiturasDoCerebro >= MAX_LEITURAS_DO_CEREBRO_POR_CICLO) continue;
+        // A ETIQUETA DO CONTATO (`ia-pausada`, `sem-follow-up`, `nao-perturbar`, posta na importação ou à mão no contato): a régua só lia a da conversa. Vale para o que a etiqueta da
+        // conversa já segura (retomada, encerramento, rotinas); o lembrete de consulta, o Pix do sinal, a alta e o pós-atendimento seguem (são serviço do que o paciente marcou).
+        // Conferida DEPOIS de todos os portões que seguram sem registrar (teto do dia, SAIR, teto de mensagens, caixa parada, espera e teto de leituras do cérebro): o que eles seguram a cada ciclo
+        // (o cérebro relê por 12 h quem calou) não pode gastar o teto de leituras de contato e deixar o resto da caixa sem leitura. Vale no seco também (o seco não deve «enviar» o que o ligado seguraria). Não deu para ler / teto de leituras = não manda neste ciclo (lado seguro: a regra vive horas).
+        if ((falaComOPaciente || retomadaAoPaciente) && deps.etiquetasDoContato && c.contatoId) {
+          const v = await conferirEtiquetasDoContato({ chave: `${caixa}|${c.contatoId}`, contatoId: c.contatoId, ler: deps.etiquetasDoContato, memoria: memoriaDosContatos, leituras: leiturasDeContato, agora: agora.getTime(), validadeDoLivreMs: validadeDoLivre(SWEEP_MS) });
+          if (v.tipo === 'segura') {
+            resumo.noContato++;
+            if (notarCandidato(`contato|${slug}|${caixa}|${c.id}|${d.regra}|${d.chave}`)) logger.info({ caixa, slug, conversa: c.id, contato: c.contatoId, regra: d.regra, modo }, `${ID_REGUA}: degrau barrado — o contato tem a etiqueta «${v.etiqueta}»`);
+            continue;
+          }
+          if (v.tipo === 'sem-leitura') {
+            // uma linha por ciclo (numa queda do Chatwoot seriam centenas): o resto fica só na contagem
+            if (resumo.contatoSemLeitura++ === 0) logger.warn({ caixa, slug, conversa: c.id, contato: c.contatoId, regra: d.regra, modo }, `${ID_REGUA}: retomada/rotina espera o próximo ciclo — ${v.motivo}`);
+            continue;
+          }
+        }
         if (vaiAoPortao && porta) {
           if (!ehLembrete) leiturasDoCerebro++;
           const r = await passarPeloPortao(porta, { caixa, conversa: c.id, regra: d.regra, chave: d.chave, texto: d.texto, foraDaJanela: !!template, obrigatorios: ruaDaUnidade(slug), prazoAte: d.limite ?? null, gastarAdaptacao: () => adaptacoesDoCiclo++ < MAX_ADAPTACOES_POR_CICLO });
@@ -1416,6 +1424,9 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
       logger.warn({ err: String(err), caixa, conversa: c.id }, `${ID_REGUA}: falhou numa conversa — sigo com as outras`);
     }
   }
+  resumo.leiturasContato = leiturasDeContato.feitas;
+  const seguidos = anotarCicloSemLeitura(semLeituraSeguidos, caixa, resumo.contatoSemLeitura);
+  if (seguidos !== null) logger.warn({ slug, caixa, ciclosSeguidos: seguidos, contatoSemLeitura: resumo.contatoSemLeitura }, `${PREFIXO_DO_AVISO_SEM_LEITURA}: ${seguidos} ciclos seguidos sem conseguir ler as etiquetas do contato — retomada e rotinas desta caixa estão paradas`);
   logger.info({ slug, caixa, modo: modoDaCaixa, ...resumo }, `${ID_REGUA}: ciclo`);
   return resumo;
 }
@@ -1437,6 +1448,12 @@ function depsDaFranquia(unit: Parameters<typeof searchClients>[0]): DepsDoAniver
   };
 }
 
+/** O leitor das etiquetas do contato da régua: leitura de FUNDO (`baixa: true`, passa pelo freio do Chatwoot) e conta própria no log (`regua-contato`, não `pausa-do-contato`). Lança se não deu para ler. */
+export const etiquetasDoContatoDaRegua = (ctx: ContextoChatwoot) => async (contatoId: number): Promise<string[]> => {
+  const r = (await chamar(ctx, 'GET', `contacts/${contatoId}/labels`, { baixa: true, origem: 'regua-contato' })) as { payload?: unknown } | null;
+  if (!r || !Array.isArray(r.payload)) throw new Error(`não consegui ler as etiquetas do contato ${contatoId}`);
+  return r.payload.map(String);
+};
 export const estadoDaRegua = (slug: string): Estado => estadoDaAutomacao(slug, ID_REGUA, process.env.CHATWOOT_REGUA_SLUGS);
 
 let timer: NodeJS.Timeout | null = null;
@@ -1515,8 +1532,8 @@ async function varrer(ctx: ContextoChatwoot): Promise<void> {
         if (semEntrega?.parada) {
           logger.warn({ slug, caixa: Number(caixaTxt), motivo: semEntrega.motivo, saidasSemId: semEntrega.n, desde: semEntrega.desde ? new Date(semEntrega.desde).toISOString() : null }, `${ID_REGUA}: a caixa ${caixaTxt} NÃO entrega mensagem — a régua não fala por ela`);
         }
-        // a leitura das etiquetas do CONTATO é a mesma da pausa da Sofia (`portaDaPausaDoChatwoot`); `CHATWOOT_PAUSA_DO_CONTATO=0` desliga aqui também
-        const etiquetasDoContato = ctxDaCaixa && pausaDoContatoLigada() ? portaDaPausaDoChatwoot(ctxDaCaixa).etiquetasDoContato : undefined;
+        // leitura das etiquetas do CONTATO própria da régua (trabalho de FUNDO, pelo freio, com origem `regua-contato`); `CHATWOOT_PAUSA_DO_CONTATO=0` desliga aqui também
+        const etiquetasDoContato = ctxDaCaixa && pausaDoContatoLigada() ? etiquetasDoContatoDaRegua(ctxDaCaixa) : undefined;
         await cicloDaCaixa({ ...deps, caixaParada, chat, kommo, aniversariantes, pediuSair, etiquetasDoContato, cerebro: ctxDaCaixa ? portaDoCerebro({ slug, caixa: Number(caixaTxt), ctx: ctxDaCaixa, robos: () => robosDaContaDaRegua(ctxDaCaixa), valores: [unidade.valorAntecipado, unidade.valorNoDia].filter((v): v is number => typeof v === 'number') }) : undefined, avisarGerente: avisoDaGerente(slug) ?? avisoDaGerenteDoBanco(slug, Number(caixaTxt), conta) }, Number(caixaTxt), slug, modo, unidade, new Date());
       } catch (err) {
         logger.warn({ err: String(err), slug }, `${ID_REGUA}: ciclo falhou — tento no próximo`);

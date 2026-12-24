@@ -8,7 +8,9 @@ import assert from 'node:assert/strict';
 import { automacaoPorId, verificarCatalogo } from './automacoes.js';
 import { AUTOMACAO_DA_REGRA, CAIXAS_REGUA } from './chatwoot-regua.js';
 import { chaveDoTelefone, mesmoTelefone } from './chatwoot-lida.js';
-import { _esquecerContatos, _esquecerConectores, ehFalaHumanaDaEquipe, robosDaContaDaRegua, cicloDaCaixa, finalDoTelefone, paramsDoTemplate, SUFIXO_SEM_TEMPLATE, type EnvioTemplate, numeroDaGerente, avisoDaGerenteDoBanco, MAX_ETIQUETAS_POR_CICLO, MAX_MENSAGENS_POR_CICLO, quemFalaPorTelefone, type Armazem, type Chat, type DepsDoCiclo, type LinhaVista } from './chatwoot-regua-worker.js';
+import { anotarCicloSemLeitura, PREFIXO_DO_AVISO_SEM_LEITURA, validadeDoLivre } from './chatwoot-regua-contato.js';
+import { limitadorDoChatwoot } from './chatwoot-limite.js';
+import { _esquecerContatos, _esquecerConectores, etiquetasDoContatoDaRegua, ehFalaHumanaDaEquipe, robosDaContaDaRegua, cicloDaCaixa, finalDoTelefone, paramsDoTemplate, SUFIXO_SEM_TEMPLATE, type EnvioTemplate, numeroDaGerente, avisoDaGerenteDoBanco, MAX_ETIQUETAS_POR_CICLO, MAX_MENSAGENS_POR_CICLO, quemFalaPorTelefone, type Armazem, type Chat, type DepsDoCiclo, type LinhaVista } from './chatwoot-regua-worker.js';
 import type { DadosDaUnidade, MensagemResumo, Mudanca } from './chatwoot-regua.js';
 
 const U: DadosDaUnidade = { nome: 'Doutor Hérnia Parauapebas', pixKey: 'pix@parau.com', valorAntecipado: 250 };
@@ -1605,4 +1607,76 @@ test('o lembrete de consulta marcada segue saindo para contato com ia-pausada (s
   await cicloDaCaixa(d, 2, 'x', 'ligado', U, VESPERA);
   assert.ok(mensagens.some((m) => !m.privada), 'o lembrete saiu');
   assert.deepEqual(lidos, []);
+});
+
+// ── revisão do sênior no #887: o leitor próprio, a ordem dos portões e o ciclo no log ─────────────────────────────────
+test('leitor do contato da régua: leitura de FUNDO com origem «regua-contato» (nunca «pausa-do-contato»); payload fora do formato lança', async () => {
+  const antes = { ...limitadorDoChatwoot.contagem() };
+  const resposta = (corpo: unknown) => ({ ok: true, status: 200, json: async () => corpo, text: async () => JSON.stringify(corpo), headers: new Headers() });
+  let corpo: unknown = { payload: ['ia-pausada', 'vip'] };
+  const ctx = { conta: { url: 'https://crm.exemplo.test', token: 't', conta: 6 }, fetch: (async () => resposta(corpo)) as never, agora: () => Date.now() } as never;
+  assert.deepEqual(await etiquetasDoContatoDaRegua(ctx)(5), ['ia-pausada', 'vip']);
+  const depois = limitadorDoChatwoot.contagem();
+  assert.equal((depois['regua-contato'] ?? 0) - (antes['regua-contato'] ?? 0), 1);
+  assert.equal((depois['pausa-do-contato'] ?? 0) - (antes['pausa-do-contato'] ?? 0), 0);
+  corpo = { erro: 'x' };
+  await assert.rejects(etiquetasDoContatoDaRegua(ctx)(5), /não consegui ler as etiquetas do contato 5/);
+});
+
+test('a conferência do contato vem DEPOIS dos portões que seguram sem registrar: quem o SAIR segura (a cada ciclo) não gasta leitura de contato', async () => {
+  // o SAIR segurando a conversa: nenhuma leitura de contato
+  _esquecerContatos();
+  const { armazem } = armazemFalso();
+  let etapa = '';
+  const c = chatFalso(() => [bruta(1, { attrs: etapa ? { etapa } : {}, contato: 77 })]);
+  const lidos: number[] = [];
+  const d: DepsDoCiclo = { ...deps(armazem, c.chat), pediuSair: async () => new Date('2026-11-16T11:00:00Z'), etiquetasDoContato: async (id) => { lidos.push(id); return []; } };
+  await cicloDaCaixa(d, 2, 'x', 'ligado', U, new Date('2026-11-16T12:00:00Z'));
+  etapa = 'Perdido';
+  await cicloDaCaixa(d, 2, 'x', 'ligado', U, new Date('2026-11-16T12:10:00Z'));
+  const resumo = await cicloDaCaixa(d, 2, 'x', 'ligado', U, new Date('2026-11-18T12:10:00Z'));
+  assert.deepEqual(lidos, []);
+  assert.equal(resumo.leiturasContato, 0);
+  assert.equal(c.mensagens.length, 0);
+});
+
+test('caixa que não entrega: a retomada segurada por ela não gasta leitura de contato', async () => {
+  _esquecerContatos();
+  const { armazem } = armazemFalso();
+  let etapa = '';
+  const c = chatFalso(() => [bruta(1, { attrs: etapa ? { etapa } : {}, contato: 77 })]);
+  const lidos: number[] = [];
+  const parada = { motivo: 'sem-id', nota: { outraCaixaAtiva: async () => true, nomeDoNumero: async () => null } } as unknown as DepsDoCiclo['caixaParada'];
+  const d: DepsDoCiclo = { ...deps(armazem, c.chat), pediuSair: async () => null, caixaParada: parada, etiquetasDoContato: async (id) => { lidos.push(id); return []; } };
+  await cicloDaCaixa(d, 2, 'x', 'ligado', U, new Date('2026-11-16T12:00:00Z'));
+  etapa = 'Perdido';
+  await cicloDaCaixa(d, 2, 'x', 'ligado', U, new Date('2026-11-16T12:10:00Z'));
+  await cicloDaCaixa(d, 2, 'x', 'ligado', U, new Date('2026-11-18T12:10:00Z'));
+  assert.deepEqual(lidos, []);
+  assert.equal(c.mensagens.length, 0);
+});
+
+test('o resumo do ciclo traz as leituras de contato que o ciclo fez', async () => {
+  const chamadas: number[] = [];
+  const r = await perdidoComContato(async () => ['vip'], { chamadas });
+  assert.deepEqual(chamadas, [77]);
+  assert.equal(r.resumo.leiturasContato, 1);
+});
+
+test('aviso de contato sem leitura: só no 3º ciclo seguido na mesma caixa, com prefixo fixo; um ciclo bom zera', () => {
+  const m = new Map<number, number>();
+  assert.equal(anotarCicloSemLeitura(m, 12, 5), null);
+  assert.equal(anotarCicloSemLeitura(m, 12, 1), null);
+  assert.equal(anotarCicloSemLeitura(m, 3, 9), null); // outra caixa tem a sua conta
+  assert.equal(anotarCicloSemLeitura(m, 12, 2), 3);
+  assert.equal(anotarCicloSemLeitura(m, 12, 2), 4);
+  assert.equal(anotarCicloSemLeitura(m, 12, 0), null);
+  assert.equal(anotarCicloSemLeitura(m, 12, 1), null); // recomeçou
+  assert.equal(PREFIXO_DO_AVISO_SEM_LEITURA, 'chatwoot-regua: CONTATO-SEM-LEITURA');
+});
+
+test('validade do contato livre derivada do ciclo: 3 ciclos, nunca menos de 30 min', () => {
+  assert.equal(validadeDoLivre(10 * 60_000), 30 * 60_000);
+  assert.equal(validadeDoLivre(20 * 60_000), 60 * 60_000);
+  assert.equal(validadeDoLivre(60_000), 30 * 60_000);
 });

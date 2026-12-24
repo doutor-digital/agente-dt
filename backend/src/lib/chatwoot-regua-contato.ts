@@ -15,8 +15,10 @@
 
 import { ETIQUETAS_QUE_SEGURAM_NO_ENVIO } from './chatwoot-regua.js';
 
-/** quanto vale «o contato não tem etiqueta» (uma etiqueta posta agora é vista em até isto); não menor que o intervalo do ciclo (10 min), senão cada ciclo relê todo mundo */
-export const VALIDADE_DO_LIVRE_MS = 10 * 60_000;
+/** quanto vale «o contato não tem etiqueta» no mínimo (uma etiqueta posta agora é vista em até isto) */
+export const VALIDADE_DO_LIVRE_MS = 30 * 60_000;
+/** A validade do «livre» derivada do ciclo da régua: pelo menos 3 ciclos (senão cada ciclo relê quase todo mundo) e nunca menos que `VALIDADE_DO_LIVRE_MS`. */
+export const validadeDoLivre = (cicloMs: number): number => Math.max(3 * cicloMs, VALIDADE_DO_LIVRE_MS);
 /** quanto vale «o contato está marcado» (marcado segura; tirar a etiqueta libera em até isto — o lado seguro é demorar; o «Devolver para a Sofia» é raro e a regra vive horas) */
 export const VALIDADE_DO_MARCADO_MS = 2 * 3600_000;
 /** quanto vale «não consegui ler» (não martela o Chatwoot durante uma queda) */
@@ -48,6 +50,8 @@ export interface ConferenciaDoContato {
   leituras: { feitas: number };
   agora: number;
   maxLeituras?: number;
+  /** validade do «livre» (padrão `VALIDADE_DO_LIVRE_MS`; o worker passa `validadeDoLivre(ciclo)`) */
+  validadeDoLivreMs?: number;
 }
 
 /** O que a régua sabe do contato AGORA. Nunca lança. `sem-leitura` = quem chama NÃO manda. */
@@ -66,7 +70,7 @@ export async function conferirEtiquetasDoContato(a: ConferenciaDoContato): Promi
     } else {
       const segura = etiquetaDoContatoQueSegura(etiquetas);
       veredicto = segura ? { tipo: 'segura', etiqueta: segura } : { tipo: 'livre' };
-      validade = segura ? VALIDADE_DO_MARCADO_MS : VALIDADE_DO_LIVRE_MS;
+      validade = segura ? VALIDADE_DO_MARCADO_MS : (a.validadeDoLivreMs ?? VALIDADE_DO_LIVRE_MS);
     }
   } catch (err) {
     veredicto = { tipo: 'sem-leitura', motivo: `falha ao ler as etiquetas do contato (${String(err).slice(0, 120)})` };
@@ -75,4 +79,22 @@ export async function conferirEtiquetasDoContato(a: ConferenciaDoContato): Promi
   if (a.memoria.size >= TETO_DA_MEMORIA) a.memoria.clear();
   a.memoria.set(a.chave, { ate: a.agora + validade, veredicto });
   return veredicto;
+}
+
+/** Quantos ciclos seguidos com leitura de contato que não deu, por caixa, até o aviso. */
+export const CICLOS_SEGUIDOS_ATE_O_AVISO = 3;
+/** Prefixo FIXO do aviso (para buscar no log). */
+export const PREFIXO_DO_AVISO_SEM_LEITURA = 'chatwoot-regua: CONTATO-SEM-LEITURA';
+
+/**
+ * Anota o resultado de um ciclo da caixa: `semLeitura` > 0 soma à sequência, 0 zera. Devolve a sequência quando chegou (ou passou) de `CICLOS_SEGUIDOS_ATE_O_AVISO`, senão null.
+ */
+export function anotarCicloSemLeitura(sequencias: Map<number, number>, caixa: number, semLeitura: number): number | null {
+  if (semLeitura <= 0) {
+    sequencias.delete(caixa);
+    return null;
+  }
+  const n = (sequencias.get(caixa) ?? 0) + 1;
+  sequencias.set(caixa, n);
+  return n >= CICLOS_SEGUIDOS_ATE_O_AVISO ? n : null;
 }
