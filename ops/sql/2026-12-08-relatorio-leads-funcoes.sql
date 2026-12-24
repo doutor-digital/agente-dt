@@ -63,6 +63,9 @@ AS $function$
     LEFT JOIN users us ON us.id = c.assignee_id
    WHERE c.account_id = p_conta
      AND i.channel_type IN ('Channel::Whatsapp', 'Channel::Instagram', 'Channel::FacebookPage')
+     -- conversa aberta pelo lembrete de consulta em que o paciente ainda não falou (etiqueta `lembrete-consulta`, tirada na 1ª mensagem dele) não é lead
+     AND NOT EXISTS (SELECT 1 FROM taggings g JOIN tags tg ON tg.id = g.tag_id
+                      WHERE g.taggable_type = 'Conversation' AND g.taggable_id = c.id AND g.context = 'labels' AND tg.name = 'lembrete-consulta')
      AND c.created_at >= ((p_de::timestamp AT TIME ZONE 'America/Belem') AT TIME ZONE 'UTC')
      AND c.created_at <  (((p_ate + 1)::timestamp AT TIME ZONE 'America/Belem') AT TIME ZONE 'UTC')
    ORDER BY c.created_at DESC, c.id DESC

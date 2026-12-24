@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   chaveDoNumero,
+  criadaNaJanela,
   credenciaisDeAnuncio,
   diasDoPeriodo,
   montarAnunciosMeta,
@@ -286,6 +287,22 @@ test('relatório do marketing: cartões, qualificação, quem agendou e variaç�
   // sem a janela anterior (leitura cortada) não há comparação
   const sem = montarMarketing({ conversas, referrals: new Map(), periodo, agendaramNoPeriodo: new Set([1]) }, AGORA);
   assert.equal(sem.anterior, null);
+});
+
+test('Marketing/Gestor: a conversa aberta pelo lembrete (etiqueta, paciente calado) não amanhece, não interage, não agenda e não entra como lead', () => {
+  const periodo = resolverPeriodo('hoje', AGORA);
+  const conversas = [
+    conv(1, { custom_attributes: { etapa: 'Agendado', qualificacao: 'Quente' } }),
+    conv(2, { labels: ['lembrete-consulta'], custom_attributes: { etapa: 'Agendado', qualificacao: 'Quente' } }),
+  ];
+  const r = montarMarketing({ conversas, referrals: new Map(), periodo, agendaramNoPeriodo: new Set([1, 2]) }, AGORA);
+  assert.equal(r.cartoes.amanheceram, 1);
+  assert.equal(r.cartoes.agendaram, 1);
+  assert.equal(r.total.leads, 1);
+  assert.equal(criadaNaJanela(conversas[1], periodo), false);
+  assert.equal(criadaNaJanela(conversas[0], periodo), true);
+  // depois da 1ª fala (a etiqueta sai) ela conta como qualquer outra
+  assert.equal(criadaNaJanela({ ...conversas[1], labels: [] }, periodo), true);
 });
 
 test('relatório do marketing sem conversa nenhuma: zeros, tabela vazia, sem erro', () => {

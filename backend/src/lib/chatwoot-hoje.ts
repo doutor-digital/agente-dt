@@ -15,6 +15,7 @@
 import { META_AGENDAMENTOS_POR_CAIXA } from './chatwoot-unidades.js';
 import { ehMensagemDeEspera } from './crm-demora/marca.js';
 import { nomeParaGravar, type MapaDeEtapas } from './chatwoot-etapas.js';
+import { semFalaDoPaciente } from './chatwoot-lembrete-marca.js';
 import { agendadosPorPagamento, type AgendadosPorPagamento } from './agendados-pagamento.js';
 
 const DIA = 86_400_000;
@@ -93,7 +94,10 @@ export function semInteracao(c: any, agora: number): boolean {
   return etiquetas.includes('sem-resposta') || (ETAPAS_QUALIFICACAO.has(etapa) && !!ultimaNossa && agora - ultimaEm > DIA);
 }
 
-export function montarHoje(conversas: any[], agora: number, agendadasHoje: ReadonlySet<number>, mapa?: MapaDeEtapas | null, semAntecipado = false): Hoje {
+export function montarHoje(conversas: any[], agora: number, agendadasBrutas: ReadonlySet<number>, mapa?: MapaDeEtapas | null, semAntecipado = false): Hoje {
+  // a etapa «Agendado» de hoje de uma conversa aberta pelo lembrete (paciente ainda calado) é da agenda da franquia, não um agendamento feito agora: não conta em «Agendaram hoje»
+  const caladas = new Set(conversas.filter((c) => semFalaDoPaciente(c?.labels)).map((c) => Number(c?.id)));
+  const agendadasHoje: ReadonlySet<number> = caladas.size ? new Set([...agendadasBrutas].filter((id) => !caladas.has(id))) : agendadasBrutas;
   // `conversas` chegam com a etapa em PAPEL; na tela vai o nome que a conta usa
   const nomeDaEtapa = (papel: string): string => nomeParaGravar(mapa, papel) ?? papel;
   const dia = diaEmBelem(agora);
@@ -123,14 +127,16 @@ export function montarHoje(conversas: any[], agora: number, agendadasHoje: Reado
     const caixa = Number(c?.inbox_id);
     if (Number.isInteger(caixa)) caixas.add(caixa);
 
-    if (criada && diaEmBelem(criada) === dia) n.chegaram++;
-    const esperando = Number.isFinite(esperandoDesde) && esperandoDesde > 0 && c?.status !== 'resolved';
+    // conversa aberta pelo lembrete de consulta em que o paciente ainda não falou (etiqueta `lembrete-consulta`): não chegou, não espera, não agendou (o Chatwoot grava `waiting_since` na criação)
+    const delaAinda = semFalaDoPaciente(etiquetas);
+    if (criada && diaEmBelem(criada) === dia && !delaAinda) n.chegaram++;
+    const esperando = !delaAinda && Number.isFinite(esperandoDesde) && esperandoDesde > 0 && c?.status !== 'resolved';
     if (esperando) {
       n.esperando++;
       facaAgora.push({ id, nome, quente, esperandoMin: Math.round((agora - esperandoDesde) / 60_000), detalhe: `${quente ? 'Quente · ' : ''}esperando você há ${minutos(agora - esperandoDesde)}${etapa ? ` · ${etapa}` : ''}` });
     }
-    if (semInteracao(c, agora)) n.naoInteragiram++;
-    if (agendadasHoje.has(id)) n.agendaram++;
+    if (!delaAinda && semInteracao(c, agora)) n.naoInteragiram++;
+    if (!delaAinda && agendadasHoje.has(id)) n.agendaram++;
 
     const consulta = data10(a.data_consulta);
     const situ = str(a.situacao_consulta);
@@ -148,7 +154,7 @@ export function montarHoje(conversas: any[], agora: number, agendadasHoje: Reado
     if (c?.status !== 'resolved') u.conversas++;
     if (esperando) u.esperando++;
     if (ultimaNossa && ultimaEm && diaEmBelem(ultimaEm) === dia) u.responderamHoje++;
-    if (agendadasHoje.has(id)) u.agendaram++;
+    if (!delaAinda && agendadasHoje.has(id)) u.agendaram++;
     porUsuario.set(responsavel, u);
   }
   // quentes primeiro, depois quem espera há mais tempo

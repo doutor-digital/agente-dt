@@ -21,6 +21,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { Request, Response } from 'express';
 import type { Unit } from '@prisma/client';
 import { logger } from './logger.js';
+import { ETIQUETA_LEMBRETE, eventoDePrimeiraFala } from './chatwoot-lembrete-marca.js';
 import { ehDeSemente } from './modo-demonstracao.js';
 import { prisma } from './prisma.js';
 import { estadoDaAutomacao, type Estado } from './automacoes-estado.js';
@@ -1848,6 +1849,12 @@ export function eventoChatwootHandler(req: Request, res: Response): void {
   if (fala && formularioR) {
     const antes = anuncioPronto;
     anuncioPronto = antes.then(() => preencherFormulario(fala, formularioR.formulario)).catch(() => undefined);
+  }
+  // a 1ª fala do paciente numa conversa aberta pelo lembrete de consulta: tira a etiqueta `lembrete-consulta` (a conversa passa a contar como qualquer outra). Independe da Sofia. Nunca lança.
+  const primeiraFala = eventoDePrimeiraFala(req.body);
+  if (primeiraFala) {
+    const cx = contextoDaContaDoEvento(conta);
+    if (cx) void mudarEtiquetas(cx, primeiraFala.conversa, [], [ETIQUETA_LEMBRETE]).catch((err) => logger.warn({ err: String(err), conversa: primeiraFala.conversa }, 'chatwoot-conversa-do-lembrete: não consegui tirar a etiqueta lembrete-consulta na 1ª fala do paciente'));
   }
   const m = mensagemDoPaciente(req.body);
   if (!m) return;
