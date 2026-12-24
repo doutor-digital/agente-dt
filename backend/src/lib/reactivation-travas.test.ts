@@ -10,7 +10,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { anotarFalhaDeEnvio, esquecerFalhasDeEnvio, INTENCAO_DA_REABERTURA, MAX_FALHAS_POR_CONVERSA, reabrirContato, reativacaoPermitida, type DepsDaReabertura } from './reactivation-worker.js';
+import { anotarFalhaDeEnvio, esquecerFalhasDaConversa, esquecerFalhasDeEnvio, unidadeTemCanalDeEnvio, INTENCAO_DA_REABERTURA, MAX_FALHAS_POR_CONVERSA, reabrirContato, reativacaoPermitida, type DepsDaReabertura } from './reactivation-worker.js';
 import { motivoQueBarraAReativacao } from './follow-up-worker.js';
 import { MOTIVO_OPT_OUT_NO_CARTAO, MOTIVO_PEDIU_PARA_SAIR, vereditoNaHoraDoEnvio, type EstadoNaHoraDoEnvio } from './follow-up-trava-final.js';
 
@@ -118,7 +118,17 @@ test('o Kommo não tem canal (só grava NOTA no cartão): a pausa volta e a reab
 test('quem recebe `sem_canal` no worker encerra a conversa (handoffAt = null): ela não volta na varredura seguinte', () => {
   const fonte = readFileSync(new URL('./reactivation-worker.ts', import.meta.url), 'utf8');
   assert.match(fonte, /case 'sem_canal':[\s\S]*?await encerrar\(conv\.id\);\s+continue;/);
-  assert.match(fonte, /r\.via === 'lead_note' \? 'sem_canal' : 'entregue'/);
+  // canal configurado que falhou na hora NÃO é «sem canal»: lança (a pausa volta e a conversa tenta na próxima volta)
+  assert.match(fonte, /if \(unidadeTemCanalDeEnvio\(unit\)\) throw new Error\('o canal do Kommo falhou na hora/);
+  assert.match(fonte, /return 'sem_canal';/);
+});
+
+test('só é «sem canal» de verdade quem não tem salesbot/bypass + campo de resposta configurados', () => {
+  assert.equal(unidadeTemCanalDeEnvio({ kommoBypassSalesbot: false, kommoSalesbotId: null, kommoReplyFieldId: null }), false);
+  assert.equal(unidadeTemCanalDeEnvio({ kommoBypassSalesbot: false, kommoSalesbotId: 123, kommoReplyFieldId: null }), false, 'salesbot sem campo de resposta');
+  assert.equal(unidadeTemCanalDeEnvio({ kommoBypassSalesbot: false, kommoSalesbotId: null, kommoReplyFieldId: 9 }), false, 'campo sem salesbot nem bypass');
+  assert.equal(unidadeTemCanalDeEnvio({ kommoBypassSalesbot: true, kommoSalesbotId: null, kommoReplyFieldId: 9 }), true);
+  assert.equal(unidadeTemCanalDeEnvio({ kommoBypassSalesbot: false, kommoSalesbotId: 123, kommoReplyFieldId: 9 }), true);
 });
 
 test('falha de envio repetida: depois de 3 na mesma conversa o worker desiste dela (contador)', () => {
@@ -128,9 +138,15 @@ test('falha de envio repetida: depois de 3 na mesma conversa o worker desiste de
   assert.equal(anotarFalhaDeEnvio('c1'), 2);
   assert.equal(anotarFalhaDeEnvio('c2'), 1);
   assert.equal(anotarFalhaDeEnvio('c1'), 3);
+  // volta sem exceção: zera; falha antiga (mais de 30 min) recomeça a conta — três falhas espalhadas ao longo do dia não encerram
+  esquecerFalhasDaConversa('c1');
+  assert.equal(anotarFalhaDeEnvio('c1', 0), 1);
+  assert.equal(anotarFalhaDeEnvio('c1', 5 * 60_000), 2);
+  assert.equal(anotarFalhaDeEnvio('c1', 3 * 3600_000), 1, 'falha de 3 h depois recomeça');
   esquecerFalhasDeEnvio();
   const fonte = readFileSync(new URL('./reactivation-worker.ts', import.meta.url), 'utf8');
   assert.match(fonte, /anotarFalhaDeEnvio\(conv\.id\) >= MAX_FALHAS_POR_CONVERSA\) \{[\s\S]*?await encerrar\(conv\.id\);/);
+  assert.match(fonte, /esquecerFalhasDaConversa\(conv\.id\);/);
 });
 
 test('a unidade é relida antes de CADA conversa: desligar a reativação ou pausar a unidade no meio da varredura vale na hora', () => {
@@ -140,11 +156,11 @@ test('a unidade é relida antes de CADA conversa: desligar a reativação ou pau
   const daquiUmaHora = new Date(Date.now() + 3600_000);
   assert.equal(reativacaoPermitida({ ...base, pausaAte: daquiUmaHora }), false, 'unidade pausada no meio da varredura');
   const fonte = readFileSync(new URL('./reactivation-worker.ts', import.meta.url), 'utf8');
-  assert.match(fonte, /for \(const conv of candidatas\) \{[\s\S]*?prisma\.unit\.findUnique\(\{ where: \{ id: unit\.id \} \}\);[\s\S]*?reativacaoPermitida\(unitAgora\)[\s\S]*?return;[\s\S]*?unit = unitAgora;/);
+  assert.match(fonte, /for \(const conv of candidatas\) \{[\s\S]*?prisma\.unit\.findUnique\(\{ where: \{ id: unit\.id \} \}\)[\s\S]*?reativacaoPermitida\(unitAgora\)[\s\S]*?return;[\s\S]*?unit = unitAgora;/);
 });
 
 test('a intenção da reabertura não manda a IA falar em «encaixe»/«vaga» (o portão ligado em Araguaína recusa como promessa de vaga)', () => {
-  assert.doesNotMatch(INTENCAO_DA_REABERTURA, /encaix|vaga|surgiu/i);
+  assert.doesNotMatch(INTENCAO_DA_REABERTURA, /encaix|vaga|surgiu|consegui/i);
   assert.match(INTENCAO_DA_REABERTURA, /conduza pro agendamento/);
 });
 
@@ -195,7 +211,7 @@ test('o worker só mexe na pausa dentro de `despausar` e `repausar` (as únicas 
   assert.equal((fonte.match(/setLeadFieldFlag/g) ?? []).length, 2);
   assert.match(fonte, /despausar: async \(\) => \{[\s\S]*?setLeadFieldFlag\(leadId, unit\.kommoPausedFieldId, false\)[\s\S]*?\},\s+repausar:/);
   assert.match(fonte, /repausar: async \(\) => \{[\s\S]*?setLeadFieldFlag\(leadId, unit\.kommoPausedFieldId, true\)[\s\S]*?\},\s+enviar:/);
-  assert.match(fonte, /r\.via === 'lead_note'/);
+  assert.match(fonte, /r\.via !== 'lead_note'/);
   assert.match(fonte, /motivoParaEvitar\(unit\.slug, conv\.id,/);
   assert.match(fonte, /vereditoAgora\(/);
   assert.match(fonte, /passarPeloPortaoDoDegrau\(/);

@@ -21,18 +21,29 @@ const ESPERA_MIN = 30;
 const JANELA_WHATSAPP_MIN = 23 * 60;
 const MAX_REATIVACOES = 2;
 
-/** Falhas seguidas (em memória; zera no reinício) por conversa antes de a reativação desistir dela. */
+/** Falhas da mesma conversa dentro de `JANELA_DAS_FALHAS_MS` (em memória; zera no reinício e a cada varredura da conversa que termina sem exceção). */
 export const MAX_FALHAS_POR_CONVERSA = 3;
-const falhasDeEnvio = new Map<string, number>();
-/** Soma uma falha e devolve quantas a conversa já tem. */
-export function anotarFalhaDeEnvio(convId: string): number {
+const JANELA_DAS_FALHAS_MS = 30 * 60_000;
+const falhasDeEnvio = new Map<string, { n: number; em: number }>();
+/** Soma uma falha e devolve quantas a conversa já tem na janela (falha antiga, de mais de 30 min, recomeça a conta). */
+export function anotarFalhaDeEnvio(convId: string, agora: number = Date.now()): number {
   if (falhasDeEnvio.size > 5000) falhasDeEnvio.clear();
-  const n = (falhasDeEnvio.get(convId) ?? 0) + 1;
-  falhasDeEnvio.set(convId, n);
+  const antes = falhasDeEnvio.get(convId);
+  const n = antes && agora - antes.em <= JANELA_DAS_FALHAS_MS ? antes.n + 1 : 1;
+  falhasDeEnvio.set(convId, { n, em: agora });
   return n;
+}
+/** A conversa terminou uma volta sem exceção: as falhas anteriores não contam mais. */
+export function esquecerFalhasDaConversa(convId: string): void {
+  falhasDeEnvio.delete(convId);
 }
 export function esquecerFalhasDeEnvio(): void {
   falhasDeEnvio.clear();
+}
+
+/** A unidade tem por onde falar com o paciente (salesbot ou bypass + campo de resposta)? Sem isso o Kommo só grava NOTA no cartão — e isso nunca se resolve sozinho. */
+export function unidadeTemCanalDeEnvio(unit: Pick<Unit, 'kommoBypassSalesbot' | 'kommoSalesbotId' | 'kommoReplyFieldId'>): boolean {
+  return !!unit.kommoReplyFieldId && (!!unit.kommoBypassSalesbot || !!unit.kommoSalesbotId);
 }
 
 /** A unidade ainda quer a reativação AGORA (chave ligada e fora de pausa)? Relida do banco a cada conversa: desligar no meio da varredura vale na hora. */
@@ -105,8 +116,8 @@ export const INTENCAO_DA_REABERTURA =
   'Reabra o contato com acolhimento, retome de onde parou e conduza pro agendamento. ' +
   'Uma mensagem curta, calorosa e humana — ' +
   'sem parecer automática, sem cobrar, sem citar que houve pausa ou transferência. ' +
-  'Ex: "Oi {nome}, aqui é a Sofia 😊 não quero te deixar sem sua consulta — consegui ' +
-  'um retorno pra ver seu horário. Quer que eu veja as opções pra você?"';
+  'Ex: "Oi {nome}, aqui é a Sofia 😊 vi que você queria marcar sua consulta. ' +
+  'Posso te ajudar com os horários?"';
 
 /**
  * O «degrau» da reativação no portão `follow-up-um-cerebro` (a memória de recusas e a linha da tela são por conversa e degrau): 90 e tantos nunca colide com os degraus
@@ -218,9 +229,10 @@ async function reativarUnidade(unidadeDoInicio: Unit): Promise<void> {
   for (const conv of candidatas) {
     // a unidade lida no começo da varredura pode ter sido desligada ou pausada enquanto as conversas anteriores eram atendidas (cada uma chama a IA e o Kommo):
     // relê antes de cada conversa, como a régua faz com `unitCompleta`
-    const unitAgora = await prisma.unit.findUnique({ where: { id: unit.id } });
-    if (!unitAgora || !reativacaoPermitida(unitAgora)) {
-      logger.info({ unit: unit.slug }, 'reativação: a unidade foi desligada ou pausada no meio da varredura — paro aqui');
+    const unitAgora = await prisma.unit.findUnique({ where: { id: unit.id } }).catch(() => null);
+    if (!unitAgora) continue; // não deu para reler agora: esta conversa fica para a próxima varredura
+    if (!reativacaoPermitida(unitAgora) || !dentroDoHorario(unitAgora)) {
+      logger.info({ unit: unit.slug }, 'reativação: a unidade foi desligada, pausada ou saiu do horário no meio da varredura — paro aqui');
       return;
     }
     unit = unitAgora;
@@ -341,12 +353,16 @@ async function reativarUnidade(unidadeDoInicio: Unit): Promise<void> {
         },
         enviar: async (texto) => {
           const r = await kommo.sendChatReply({ leadId, text: texto, chatId: null, talkId: null, contactId: null });
-          // sem canal para falar com o paciente o Kommo grava só uma NOTA no cartão e devolve normalmente: não foi entregue
-          return r.via === 'lead_note' ? 'sem_canal' : 'entregue';
+          // o Kommo grava só uma NOTA no cartão e devolve normalmente quando não há canal OU quando o canal falhou na hora (5xx, timeout): nos dois casos nada chegou ao paciente.
+          // Sem canal configurado nunca se resolve (`sem_canal`: encerra); com canal configurado foi falha passageira: erro (devolve a pausa, tenta na próxima volta, até 3 vezes).
+          if (r.via !== 'lead_note') return 'entregue';
+          if (unidadeTemCanalDeEnvio(unit)) throw new Error('o canal do Kommo falhou na hora: a mensagem caiu na nota do cartão');
+          return 'sem_canal';
         },
         agora: () => new Date(),
       });
 
+      esquecerFalhasDaConversa(conv.id); // voltou sem exceção: as falhas passadas não contam
       switch (desfecho.tipo) {
         case 'parada':
           await pararPorSaida(unit.slug, conv, desfecho.motivo, desfecho.quando, 'reativacao');
@@ -364,20 +380,25 @@ async function reativarUnidade(unidadeDoInicio: Unit): Promise<void> {
           await encerrar(conv.id);
           continue;
         case 'enviada':
-          falhasDeEnvio.delete(conv.id);
           break;
         default:
           return desfechoImpossivel(desfecho);
       }
       const texto = desfecho.texto;
 
-      await prisma.conversation.update({
-        where: { id: conv.id },
-        data: { handoffAt: null, reactivations: { increment: 1 } },
-      });
-      await prisma.message.create({
-        data: { conversationId: conv.id, role: 'assistant', content: texto, meta: { reactivation: conv.reactivations + 1 } },
-      });
+      // A mensagem JÁ foi entregue: uma falha do banco aqui NÃO é falha de envio (não entra na conta das 3) e não pode derrubar o resto da volta.
+      try {
+        await prisma.conversation.update({
+          where: { id: conv.id },
+          data: { handoffAt: null, reactivations: { increment: 1 } },
+        });
+        await prisma.message.create({
+          data: { conversationId: conv.id, role: 'assistant', content: texto, meta: { reactivation: conv.reactivations + 1 } },
+        });
+      } catch (err) {
+        logger.error({ err: String(err), unit: unit.slug, leadId }, 'reativação: a mensagem foi ENTREGUE mas não consegui gravar (handoffAt/mensagem) — a conversa pode receber a reabertura de novo');
+        continue;
+      }
 
       logger.info(
         { unit: unit.slug, leadId, tentativa: conv.reactivations + 1 },
