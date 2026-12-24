@@ -19,6 +19,8 @@
  * SEGREDO NUNCA MORA AQUI: o token da Meta e o dataset ficam no ambiente (`META_ADS_TOKEN_<SUFIXO>`); aqui só o SUFIXO.
  */
 
+import { lerJanelaConfigurada, type ConfigDaJanela } from './chatwoot-regua-janela.js';
+
 export type TipoDeCaixa = 'cloud' | 'evolution' | 'historico';
 
 export interface CaixaConfig {
@@ -108,6 +110,11 @@ export interface ConfigChatwootUnidade {
   envSufixo: string;
   dadosModelos: DadosDosModelos;
   caixas: CaixaConfig[];
+  /**
+   * Janela de envio de follow-up/resgate da régua do CRM (`unit_chatwoot.regua_janela`): `{ dias: [1..5], inicio: 7, fim: 21, feriados: true }`. Ausente = a de sempre
+   * (seg–sáb, 08–20 h). Serviço (lembrete, confirmação, sinal) NÃO usa esta janela. Ver `chatwoot-regua-janela.ts`.
+   */
+  reguaJanela?: ConfigDaJanela;
 }
 
 /** O que estava escrito no código antes desta mudança. Não editar para "ajustar": o teste compara com o comportamento antigo. */
@@ -648,6 +655,8 @@ export type LinhaDoBanco = {
   subdominio?: string | null;
   /** coluna nova (etapas por conta): ver `chatwoot-etapas.ts` */
   etapas?: unknown;
+  /** coluna nova (janela da régua por unidade): ver `chatwoot-regua-janela.ts`; linha lida antes dela existir vem sem o campo */
+  reguaJanela?: unknown;
   prefixoModelos: string;
   usuarioCelularId: number | null;
   gerenteId: number | null;
@@ -663,7 +672,10 @@ export type LinhaDoBanco = {
 
 export function configDaLinha(l: LinhaDoBanco): ConfigChatwootUnidade {
   const d = (l.dadosModelos && typeof l.dadosModelos === 'object' ? l.dadosModelos : {}) as Partial<DadosDosModelos>;
+  // janela de follow-up: só entra se for VÁLIDA (a inválida some e a unidade segue com a de sempre, nunca uma janela absurda); sem ela o objeto é IDÊNTICO ao de antes
+  const janela = lerJanelaConfigurada(l.reguaJanela);
   return {
+    ...(janela ? { reguaJanela: janela } : {}),
     slug: l.unit.slug,
     contaId: l.contaId ?? null,
     subdominio: l.subdominio ?? null,

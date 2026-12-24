@@ -2060,6 +2060,9 @@ model UnitChatwoot {
   subdominio String? @map("subdominio")
   /// Etapas do CRM desta conta com o nome que ela usa (igual ao da Kommo): { comercial: [{papel, nome}], tratamento: [{papel, nome}] }, na ordem do quadro. Null = o molde da rede (Parauapebas). Ver lib/chatwoot-etapas.ts.
   etapas Json? @map("etapas")
+  /// Janela de envio de FOLLOW-UP/RESGATE da régua do CRM desta unidade: { dias: [1,2,3,4,5], inicio: 7, fim: 21, feriados: true } (dias 0=domingo…6=sábado; horas no fuso da unidade). Null = a de sempre (seg–sáb, 08–20 h).
+  /// Lembrete e confirmação de consulta/sessão, cobrança do sinal e notas internas NÃO usam esta janela. Ver lib/chatwoot-regua-janela.ts.
+  reguaJanela Json? @map("regua_janela")
   /// Dados que entram NO TEXTO dos modelos: { nome, cidade, endereco, mapa, telefone?, valorConsulta?, valorComSinal? }.
   dadosModelos Json @map("dados_modelos")
   atualizadoPor String?  @map("atualizado_por")

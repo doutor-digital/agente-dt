@@ -28,6 +28,7 @@ export { CAIXAS_REGUA, CAIXAS_CLOUD, CAIXAS_HISTORICO, GERENTE_DA_CAIXA } from '
 import { padraoMin } from './robos-tempo.js';
 import { ehMolde, nomeParaGravar, papelDaEtapa, papelDaEtapaDoTratamento, papeisDosAtributos, type MapaDeEtapas } from './chatwoot-etapas.js';
 import { ehMensagemDeEspera } from './crm-demora/marca.js';
+import { janelaDaRegra, janelaEstaAberta, proximaAberturaDa, REGRAS_QUE_NAO_ESPERAM, tipoDaRegra, type JanelasDaRegua } from './chatwoot-regua-janela.js';
 
 export const ID_REGUA = 'chatwoot-regua';
 /** O idioma em que os 33 templates `parau_*` foram criados na Meta (o mesmo das outras unidades). */
@@ -277,6 +278,8 @@ export interface DadosDaUnidade {
    * Ausente = como sempre (Parauapebas e as demais).
    */
   semAntecipado?: boolean;
+  /** as janelas de envio desta unidade (serviço × follow-up, no fuso dela): o worker e a prévia as põem em `AjustesDaRegua.janelas`. Ausente = a janela de sempre. */
+  janelas?: JanelasDaRegua;
 }
 
 /** As regras que COBRAM um Pix (a chave, o valor «com pagamento antecipado»): nunca saem em unidade sem antecipado. */
@@ -888,6 +891,11 @@ export interface AjustesDaRegua {
    * e as retomadas da SDR); «seco» = recebe como sempre e a decisão volta em `Decisao.candidato.calaria`. Ausente = a régua de sempre (o worker só põe quando a unidade é do piloto).
    */
   calarCandidato?: 'seco' | 'ligado';
+  /**
+   * As janelas de envio da unidade (`chatwoot-regua-janela.ts`): a de SERVIÇO (lembrete, confirmação, sinal, notas internas) e a de follow-up/resgate, no fuso dela.
+   * Ausente = a janela de sempre (seg–sáb, 08–20 h, Belém) para todas as regras. O worker preenche a partir de `unit_chatwoot.regua_janela` e do fuso da unidade.
+   */
+  janelas?: JanelasDaRegua;
 }
 
 /** "X horas antes" de um compromisso (consulta ou sessão): sem hora, a véspera vale 09:00 do dia anterior e as outras duas não existem. */
@@ -983,8 +991,8 @@ export function candidatos(c: ConversaRegua, vistos: Vistos, ajustes?: AjustesDa
         ['followup-120h', 'parau_lead_encerramento_120h'],
       ] as const) {
         const previsto = perdido.desde.getTime() + tempo(regra);
-        const alvo = new Date(anterior ? Math.max(previsto, anterior.getTime() + DIA) : previsto);
-        const abre = proximaAbertura(alvo);
+        const alvo: Date = new Date(anterior ? Math.max(previsto, anterior.getTime() + DIA) : previsto);
+        const abre: Date = ajustes?.janelas ? proximaAberturaDa(alvo, ajustes.janelas.followUp) : proximaAbertura(alvo);
         saida.push({ regra, modelo, chave, kind: 'depois', alvo, limiteMs: abre.getTime() - alvo.getTime() + ATRASO_MAX_DEPOIS_MS });
         anterior = abre;
       }
@@ -1334,10 +1342,17 @@ function paraRenderizar(regra: string, c: ConversaRegua): ConversaRegua {
   return regra === 'rotina-reativacao' ? { ...c, atendente: primeiroNome(c.atendente ?? '') ?? 'a equipe' } : c;
 }
 
-/** Até quando a regra ainda vale. */
-export function limiteDe(k: Candidato): Date {
+/**
+ * Até quando a regra ainda vale. Com `janelas` PRÓPRIAS (a unidade fecha sábado e domingo), o follow-up que vence com a régua fechada espera a próxima abertura
+ * (+12 h), como o degrau do Perdido já fazia (F1): sem isso, um degrau que vence no sábado morria antes da segunda. As regras que falam de «hoje» não esperam.
+ */
+export function limiteDe(k: Candidato, janelas?: JanelasDaRegua): Date {
   if (k.limiteMs !== undefined) return new Date(k.alvo.getTime() + k.limiteMs);
-  if (k.kind === 'depois') return new Date(k.alvo.getTime() + ATRASO_MAX_DEPOIS_MS);
+  if (k.kind === 'depois') {
+    const espera = janelas?.propria && tipoDaRegra(k.regra) === 'follow-up' && !REGRAS_QUE_NAO_ESPERAM.has(k.regra);
+    const base = espera ? proximaAberturaDa(k.alvo, janelas.followUp) : k.alvo;
+    return new Date(base.getTime() + ATRASO_MAX_DEPOIS_MS);
+  }
   const ate = k.alvo.getTime() + ATRASO_MAX_ANTES_MS;
   // exclusivo: na hora da própria consulta o lembrete já não faz sentido
   return new Date(k.teto ? Math.min(ate, k.teto.getTime() - 1) : ate);
@@ -1384,12 +1399,13 @@ export function decidirRegua(c: ConversaRegua, memoria: Memoria, agora: Date, un
     // a hora em que SAI (agora), não a prevista: depois do último instante ou no dia da consulta, esta mensagem perdeu o sentido
     if (k.saiAte && agora.getTime() > k.saiAte.getTime()) continue;
     if (k.saiAntesDoDia && diaEmBelem(agora) >= k.saiAntesDoDia) continue;
-    const limite = limiteDe(k);
+    const limite = limiteDe(k, ajustes?.janelas);
     if (agora.getTime() > limite.getTime()) {
       if (agora.getTime() - limite.getTime() <= JANELA_DO_LOG_PERDIDA_MS) perdidas.push(k.regra);
       continue;
     }
-    if (!aberta) continue;
+    // a janela da REGRA: serviço e notas internas na de sempre; follow-up/resgate na da unidade (seg–sex 07–21 h na rede da Suzanne). Sem `janelas`, a de sempre para todos.
+    if (!(ajustes?.janelas ? janelaEstaAberta(agora, janelaDaRegra(k.regra, ajustes.janelas)) : aberta)) continue;
     // horário próprio do robô (aniversário: 9–12 h de Belém), além da janela de sempre
     if (k.janela) {
       const h = new Date(agora.getTime() - UTC_MENOS_3).getUTCHours();
