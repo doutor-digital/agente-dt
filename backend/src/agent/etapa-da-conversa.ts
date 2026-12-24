@@ -35,7 +35,7 @@ export type Etapa = (typeof ETAPAS)[number];
 
 import { HORAS_ATE_VENCER, mesclarConsultaDeHorarios, type ConsultaDeHorarios } from './consulta-de-horarios.js';
 import { fraseDaUnidade } from './sem-promessa-de-retorno.js';
-import { nomeSoDepoisPelaRegraDoPreco, type JeitoDaConversa } from './conversa-direta.js';
+import { nomeSoDepoisPelaRegraDoPreco, PASSO_DA_TAXA_DEPOIS_DO_HORARIO, type JeitoDaConversa } from './conversa-direta.js';
 // reexportados: quem já importava daqui continua importando
 export { HORAS_ATE_VENCER, mesclarConsultaDeHorarios, type ConsultaDeHorarios };
 
@@ -605,7 +605,7 @@ const sinalVago = (jeito: JeitoDaConversa): string =>
  * Taxa de reserva OBRIGATÓRIA (Boa Vista): o valor da consulta é o total com as duas partes e, junto dos horários, vai o pedido do antecipado no Pix (abate do total; a vaga só existe depois dele).
  * Só com agenda (sem agenda não há horário a garantir) e só quando o jeito traz `taxaObrigatoria`; em qualquer outra unidade o texto é o de sempre, byte a byte.
  */
-const AVISO_DA_TAXA_NA_ETAPA = ' Esta unidade tem taxa de reserva obrigatória: depois dos horários, em UMA frase, o antecipado no Pix (a «taxa de agendamento») garante a vaga (ele abate do total; a chave Pix só vai depois que ele escolher o horário); nunca ofereça pagar na clínica.';
+const AVISO_DA_TAXA_NA_ETAPA = ` Esta unidade tem taxa de reserva obrigatória: depois dos horários, em UMA frase, o antecipado no Pix (a «taxa de agendamento») garante a vaga (ele abate do total; a chave Pix só vai depois que ele escolher o horário); nunca ofereça pagar na clínica; ${PASSO_DA_TAXA_DEPOIS_DO_HORARIO}.`;
 const taxaNaEtapa = (jeito: JeitoDaConversa): string => (jeito.taxaObrigatoria && !jeito.semAgenda ? AVISO_DA_TAXA_NA_ETAPA : '');
 
 /** A regra do preço vale nesta unidade (com ou sem agenda)? */
@@ -616,10 +616,10 @@ export function proximoPassoDoJeito(etapa: Etapa, jeito: JeitoDaConversa | null 
   const nome = nomeSoDepoisPelaRegraDoPreco(jeito);
   if (etapa === 'acolher' && nome) {
     // sem agenda não há horário a escolher: o nome vem na hora de marcar (a equipe marca)
-    const quando = nome === 'marcar' ? 'ele é pedido só na hora de marcar' : 'o nome completo vem depois que ele escolher o horário';
+    const quando = nome === 'marcar' ? 'ele é pedido só na hora de marcar' : nome === 'taxa' ? 'o nome completo só vem depois do comprovante da taxa' : 'o nome completo vem depois que ele escolher o horário';
     // 1ª mensagem que já traz a dor («tenho hérnia lombar, quanto custa?»): o <valor_e_horario> manda valor + 2 horários na MESMA mensagem; o bloco da etapa não pode calar isso
     // (nem as exceções e o sinal vago, que também valem na 1ª mensagem)
-    return nome === 'horario'
+    return nome !== 'marcar'
       ? `Cumprimente. Se ele ainda não disse o que sente (o texto automático de um anúncio não conta), faça UMA pergunta sobre isso e NÃO escreva dia nem hora; só se ele já contou a dor (mesmo na 1ª mensagem), siga o <valor_e_horario>: o valor da consulta e DOIS horários, que só podem vir de consultar_horarios (chame antes de escrever qualquer dia ou hora). NÃO peça o nome agora: ${quando}.${taxaNaEtapa(jeito)}${OUTRA_PERGUNTA}${EXCECOES_DO_VALOR}${sinalVago(jeito)}`
       : `Cumprimente. Se ele ainda não disse o que sente (o texto automático de um anúncio não conta), faça UMA pergunta sobre isso; só se ele já contou a dor, siga o <valor_e_horario>: o valor da consulta, sem oferecer dia nem horário. NÃO peça o nome agora: ${quando}.${OUTRA_PERGUNTA}${EXCECOES_DO_VALOR}${sinalVago(jeito)}`;
   }
@@ -691,11 +691,15 @@ export function blocoDaEtapa(r: ResultadoDaEtapa, comprovante: SituacaoDoComprov
       : r.etapa === 'acolher' || r.etapa === 'qualificar' || r.etapa === 'oferecer'
         ? 'Você AINDA NÃO consultou a agenda neste atendimento: nunca escreva dia nem horário de consulta sem antes chamar consultar_horarios — horário que não saiu dela é inventado.'
         : '';
+  // Roteiro ligado + regra do valor + taxa obrigatória (Boa Vista): o «próximo passo» é o da REGRA (dor antes do valor, valor + 2 horários + taxa, cidade sem bloquear, nome só depois do comprovante),
+  // não o texto «siga o roteiro» (que mandava as perguntas exigidas, a cidade inclusive, ANTES dos horários e vem no fim do prompt, onde pesa mais). O roteiro segue valendo no jeito (tamanho, tom).
+  const regraDoValorNoRoteiro = comRoteiro && comRegraDoPreco(jeito) && !!jeito.taxaObrigatoria && !jeito.semAgenda && (r.etapa === 'acolher' || r.etapa === 'qualificar' || r.etapa === 'oferecer');
+  const passoDoRoteiro = regraDoValorNoRoteiro && r.etapa === 'oferecer' ? `${PROXIMO_PASSO_COM_ROTEIRO.oferecer}${taxaNaEtapa(jeito)}` : regraDoValorNoRoteiro ? undefined : comRoteiro ? PROXIMO_PASSO_COM_ROTEIRO[r.etapa] : undefined;
   return [
     '<etapa_da_conversa>',
-    `Etapa: ${r.etapa} — ${r.etapa === 'pagar' && r.comprovanteDepoisDaOferta ? passoDoComprovante(comprovante, slug) : ((comRoteiro && PROXIMO_PASSO_COM_ROTEIRO[r.etapa]) || proximoPassoDoJeito(r.etapa, jeito) || PROXIMO_PASSO[r.etapa])}`,
+    `Etapa: ${r.etapa} — ${r.etapa === 'pagar' && r.comprovanteDepoisDaOferta ? passoDoComprovante(comprovante, slug) : (passoDoRoteiro || proximoPassoDoJeito(r.etapa, jeito) || PROXIMO_PASSO[r.etapa])}`,
     agenda,
-    comRoteiro && PROXIMO_PASSO_COM_ROTEIRO[r.etapa]
+    passoDoRoteiro
       ? 'Isto é apoio: as regras da unidade valem mais (valor, convênio, endereço, o que a clínica faz). O jeito de conduzir — a ordem, o tamanho, valor e horários juntos — é o do <roteiro_de_conversa>.'
       : 'Isto é apoio: as regras da unidade valem mais.',
     '</etapa_da_conversa>',
@@ -801,7 +805,7 @@ function exemplosDoJeito(etapa: Etapa, jeito: JeitoDaConversa | null | undefined
   if (!comRegraDoPreco(jeito)) return undefined;
   const nome = nomeSoDepoisPelaRegraDoPreco(jeito);
   const comTaxa = (pool: ReadonlyArray<readonly [string, string]>) => (jeito.taxaObrigatoria && !jeito.semAgenda ? pool.map(([p, f]) => [p, f.replace(ENTRADA_DO_VALOR_DO_EXEMPLO, SAIDA_DO_VALOR_DO_EXEMPLO_COM_TAXA).replace(FIM_DOS_HORARIOS_DO_EXEMPLO, FIM_DOS_HORARIOS_DO_EXEMPLO_COM_TAXA)] as const) : pool);
-  if (etapa === 'acolher' && nome) return nome === 'horario' ? comTaxa(EXEMPLOS_ACOLHER_VALOR_E_HORARIO) : EXEMPLOS_ACOLHER_NOME_DEPOIS;
+  if (etapa === 'acolher' && nome) return nome !== 'marcar' ? comTaxa(EXEMPLOS_ACOLHER_VALOR_E_HORARIO) : EXEMPLOS_ACOLHER_NOME_DEPOIS;
   if (etapa === 'qualificar') return jeito.semAgenda ? EXEMPLOS_QUALIFICAR_VALOR_SEM_AGENDA : comTaxa(EXEMPLOS_QUALIFICAR_VALOR_E_HORARIO);
   return undefined;
 }

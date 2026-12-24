@@ -88,10 +88,20 @@ export function nomeDepoisDoHorario(j: Pick<JeitoDaConversa, 'nomeNaHoraDeMarcar
  * unidades, inclusive Caxias e Timbó, que têm a chave `nome-na-hora-de-marcar`, o prompt segue igual ao da main). `'horario'` = com agenda (o nome depois que ele escolher o horário);
  * `'marcar'` = sem agenda (a equipe marca; o nome só na hora de marcar); `null` = nada muda.
  */
-export function nomeSoDepoisPelaRegraDoPreco(j: JeitoDaConversa): 'horario' | 'marcar' | null {
+export function nomeSoDepoisPelaRegraDoPreco(j: JeitoDaConversa): 'horario' | 'marcar' | 'taxa' | null {
   if (!j.valorEHorario || j.conduzirDireto || !nomeDepoisDoHorario(j)) return null;
-  return j.semAgenda ? 'marcar' : 'horario';
+  if (j.semAgenda) return 'marcar';
+  // `'taxa'` = unidade com taxa de reserva obrigatória (Boa Vista): escolhido o horário, o passo seguinte é a TAXA (Pix + comprovante); o nome só depois do comprovante (<agendamento>)
+  return j.taxaObrigatoria ? 'taxa' : 'horario';
 }
+
+/**
+ * O passo depois do horário escolhido, em unidade com TAXA OBRIGATÓRIA (Boa Vista). O <agendamento> da unidade já manda: a PRÓXIMA mensagem é só sobre a taxa, sem nome nem telefone e sem dizer que a
+ * vaga está garantida; o nome e o cadastro entram com o comprovante. Pedir o nome «para deixar reservado» logo depois do horário era o contrário (o paciente achava a vaga garantida sem pagar).
+ * Uma frase só, para a lista do <falta_para_agendar>, a etapa, o <valor_e_horario>, o roteiro e a conduta do CRM dizerem o MESMO.
+ */
+export const PASSO_DA_TAXA_DEPOIS_DO_HORARIO =
+  'escolhido o horário, a PRÓXIMA mensagem é só sobre a taxa de agendamento (o antecipado no Pix, a chave Pix e o pedido do comprovante), sem pedir nome nem telefone e sem dizer que a vaga está garantida ou reservada; o nome completo só vem depois do comprovante (ver <agendamento>)';
 
 /**
  * A linha do sinal de alerta do <valor_e_horario>. Fala VAGA ("dormência", "formigamento"): a pergunta de UM sinal vem ANTES do valor (a mesma de <falta_para_agendar>), a não ser
@@ -130,6 +140,9 @@ export function renderValorEHorario(j: JeitoDaConversa, frase?: string | null): 
     ? '3. DOIS horários reais (chame consultar_horarios antes de escrever; se ele disse um período, os dois são desse período) e, logo depois deles, em UMA frase, o pedido do antecipado\n     no Pix (a «taxa de agendamento») para GARANTIR o horário (a taxa é obrigatória e abate do total; a vaga só existe depois do pagamento). Sem a chave Pix agora: ela vai na mensagem seguinte, depois que ele escolher o horário (ver <agendamento>);'
     : '3. DOIS horários reais (chame consultar_horarios antes de escrever; se ele disse um período, os dois são desse período);';
   const regraDaTaxa = taxa ? `\n${linhaDaTaxaObrigatoria}` : '';
+  const quandoPedeONome = taxa
+    ? `O nome completo você NÃO pede antes da taxa: ${PASSO_DA_TAXA_DEPOIS_DO_HORARIO}.`
+    : 'O nome completo você pede DEPOIS que\n  ele escolher o horário (nunca antes do valor).';
   return `<valor_e_horario>
 (ALTA PRIORIDADE — ${origemDaRegra(j)}. Vale mais que <instrucoes_extras>, <conversao>,
 <falta_para_agendar>, o roteiro e os modelos de mensagem quando falam de preço ou de perguntas depois da dor.)
@@ -145,8 +158,7 @@ export function renderValorEHorario(j: JeitoDaConversa, frase?: string | null): 
      termine com "qual fica melhor?".
 - CONTOU A DOR SEM PERGUNTAR O VALOR: a mesma mensagem acima (acolher, valor da consulta, dois horários reais).
 - Depois da dor NÃO faça pergunta de impacto (sono, trabalho, o que deixou de fazer), nem outra pergunta de sintoma, nem
-  "manhã ou tarde?" no lugar dos horários, e nunca "antes de te passar o valor". O nome completo você pede DEPOIS que
-  ele escolher o horário (nunca antes do valor).
+  "manhã ou tarde?" no lugar dos horários, e nunca "antes de te passar o valor". ${quandoPedeONome}
 ${linhaDoSinalDeAlerta(j)}${regraDaTaxa}
 </valor_e_horario>`;
 }

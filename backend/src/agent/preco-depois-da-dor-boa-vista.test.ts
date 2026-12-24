@@ -7,7 +7,10 @@
  *  2. `respostaTemOValor` reconhece as frases que a Sofia de Boa Vista escreve (senão o preço sairia duplicado) e NÃO conta a taxa sozinha como «o valor da consulta»;
  *  3. a decisão (`avaliarValorDaConsulta`), a instrução para refazer e o «valor pelo código» usam a frase de Boa Vista, nunca a da Suzanne;
  *  4. com a chave ligada o prompt composto não ganha NENHUMA linha que contradiga a taxa obrigatória (nada de «pagar na clínica», «Pix ou no dia», «marcar e pagar depois»);
- *  5. com a chave desligada o prompt de Boa Vista é o de hoje, e a regra da Suzanne não ganha nenhum texto de taxa.
+ *  5. com a chave desligada o prompt de Boa Vista é o de hoje, e a regra da Suzanne não ganha nenhum texto de taxa;
+ *  6. o ESTADO REAL de Boa Vista é com `roteiro-conversao` LIGADO (graph.ts monta a etapa e o prompt com o roteiro): o roteiro não contradiz a regra do valor e o aviso da taxa chega ao prompt;
+ *  7. depois do horário escolhido o passo é a TAXA (Pix + comprovante), nunca o nome «para deixar reservado»;
+ *  8. a trava cobre o paciente que responde à pergunta da dor sem pedir o valor de novo (só nas unidades de regra própria; nas da Suzanne a decisão é a de sempre).
  * Dados de teste: os textos de produtos e do prompt são trechos da ficha de Boa Vista, sem chave Pix nem dado de paciente.
  */
 import { test } from 'node:test';
@@ -16,11 +19,15 @@ import type { Unit } from '@prisma/client';
 import { AIMessage, type BaseMessage } from '@langchain/core/messages';
 import { automacaoPorId, UNIDADES_COM_REGRA_DE_PRECO_PROPRIA, UNIDADES_DA_REGRA_DE_PRECO, unidadeTemATravaDoValor, verificarCatalogo } from '../lib/automacoes.js';
 import { criarTravaDoValor, ferramentaDoValor } from '../lib/chatwoot-trava-preco.js';
+import { unidadeTemRegraDePrecoPropria } from '../lib/automacoes.js';
 import { comporTravas } from '../lib/chatwoot-sofia-conduta.js';
 import { rodarLacoDoModelo } from './laco-do-modelo.js';
-import { CONVERSA_PADRAO, jeitoDaConversa, renderValorEHorario } from './conversa-direta.js';
+import { CONVERSA_PADRAO, jeitoDaConversa, nomeSoDepoisPelaRegraDoPreco, PASSO_DA_TAXA_DEPOIS_DO_HORARIO, renderValorEHorario } from './conversa-direta.js';
 import { anteporOValor, avaliarValorDaConsulta, instrucaoRefazerComOValor, precoDepoisDaDorEstado, respostaTemOValor } from './preco-depois-da-dor.js';
-import { composeSystemPrompt, fraseDoValorDaConsulta, valoresDaConsulta } from './prompt-composer.js';
+import { composeSystemPrompt, composeSystemPromptParts, fraseDoValorDaConsulta, roteiroComARegraDoValor, valoresDaConsulta } from './prompt-composer.js';
+import { renderRoteiroDeConversa, roteiroDeConversaDaUnidade, TROCAS_DO_ROTEIRO_COM_A_REGRA_DO_VALOR } from './roteiro-de-conversa.js';
+import { renderFaltaParaAgendar } from './falta-para-agendar.js';
+import { regrasDeCondutaNoPreambulo } from '../lib/chatwoot-sofia-conduta.js';
 import { textoDaEtapaNoPrompt } from './etapa-da-conversa.js';
 import { renderPrecoInsistido } from './preco-insistido.js';
 import type { Fala } from './repeticao.js';
@@ -69,17 +76,25 @@ function unidadeDaSuzanne(slug = 'doutor-hernia-maraba', extra: Record<string, u
   return { id: `u-${slug}`, slug, name: slug, category: 'saude', personaEmojis: [], handoffKeywords: [], collectNameEnabled: true, spineEnabled: true, sourceProdutos: 'Consulta com o especialista: R$ 350 no dia, ou R$ 250 pagando antes no Pix.', systemPrompt: 'Prompt da unidade.', ...extra } as unknown as Unit;
 }
 
-function comAChave<T>(valor: string | undefined, fn: () => T): T {
-  const antes = process.env[CHAVE];
-  if (valor === undefined) delete process.env[CHAVE];
-  else process.env[CHAVE] = valor;
+const CHAVE_DO_ROTEIRO = 'ROTEIRO_CONVERSAO_SLUGS';
+
+/** A chave do valor e, se pedido, o roteiro de conversa (`roteiro-conversao`, ligado em Boa Vista em produção) pelo `.env`, devolvendo tudo como estava. */
+function comAmbiente<T>(env: { valor?: string; roteiro?: string }, fn: () => T): T {
+  const antes = { valor: process.env[CHAVE], roteiro: process.env[CHAVE_DO_ROTEIRO] };
+  for (const [k, v] of [[CHAVE, env.valor], [CHAVE_DO_ROTEIRO, env.roteiro]] as const) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
   try {
     return fn();
   } finally {
-    if (antes === undefined) delete process.env[CHAVE];
-    else process.env[CHAVE] = antes;
+    for (const [k, v] of [[CHAVE, antes.valor], [CHAVE_DO_ROTEIRO, antes.roteiro]] as const) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
   }
 }
+const comAChave = <T,>(valor: string | undefined, fn: () => T): T => comAmbiente({ valor }, fn);
 
 const P = (texto: string): Fala => ({ papel: 'paciente', texto });
 const IA = (texto: string): Fala => ({ papel: 'ia', texto });
@@ -134,6 +149,18 @@ test('as fontes de Boa Vista dão o valor inteiro (350) e a frase de Boa Vista; 
   assert.deepEqual(valoresDaConsulta(u), [350]);
   assert.equal(fraseDoValorDaConsulta(u), 'R$ 350 no total: R$ 100 antecipado no Pix (garante o horário) + R$ 250 no dia');
   assert.doesNotMatch(fraseDoValorDaConsulta(u) ?? '', FRASE_DA_SUZANNE);
+});
+
+test('oferta de campanha em Boa Vista: «R$ 100 antecipado + R$ 250 no dia» NÃO traz as partes de volta (só o total vale); uma oferta de consulta entre as partes e o total (R$ 300) vale; sem taxa nada muda', () => {
+  const bv = unidadeBoaVista();
+  assert.deepEqual(valoresDaConsulta(bv, 'Consulta R$ 350: R$ 100 antecipado + R$ 250 no dia, até sexta'), [350]);
+  assert.deepEqual(valoresDaConsulta(bv, 'Consulta com 100 antecipado e 250 no dia'), [350]);
+  assert.deepEqual(valoresDaConsulta(bv, 'Consulta por R$ 300 até sexta, garantindo com R$ 100 de taxa'), [350, 300]);
+  assert.deepEqual(valoresDaConsulta(bv, 'Tratamento a partir de R$ 2.000'), [350]);
+  // sem taxa (as da Suzanne): o cálculo é o de sempre
+  const suzanne = unidadeDaSuzanne('doutor-hernia-maraba', { sourceProdutos: 'Consulta: R$ 350 no dia, ou R$ 250 com pagamento antecipado.' });
+  assert.deepEqual(valoresDaConsulta(suzanne, 'Consulta por R$ 200 até 21/12'), [350, 250, 200]);
+  assert.deepEqual(valoresDaConsulta(suzanne), [350, 250]);
 });
 
 test('respostaTemOValor reconhece as 3 frases reais da Sofia de Boa Vista (o preço não sai duplicado) e não confunde a taxa sozinha com o valor', () => {
@@ -229,10 +256,11 @@ function semOsTrechosNegados(texto: string): string {
     .join('\n');
 }
 
-test('chave LIGADA em Boa Vista: o texto que ela ACRESCENTA ao prompt não oferece pagar na clínica, nem «Pix ou no dia», nem «marcar e pagar depois», e pede o antecipado junto dos 2 horários', () => {
+for (const roteiro of [undefined, BOA_VISTA]) {
+test(`chave LIGADA em Boa Vista (roteiro ${roteiro ? 'LIGADO, o estado real' : 'desligado'}): o texto que ela ACRESCENTA ao prompt não oferece pagar na clínica, nem «Pix ou no dia», nem «marcar e pagar depois», e pede o antecipado junto dos 2 horários`, () => {
   const unit = unidadeBoaVista();
-  const desligada = comAChave(undefined, () => composeSystemPrompt({ unit, agora: AGORA }));
-  const ligada = comAChave(BOA_VISTA, () => composeSystemPrompt({ unit, agora: AGORA }));
+  const desligada = comAmbiente({ roteiro }, () => composeSystemPrompt({ unit, agora: AGORA }));
+  const ligada = comAmbiente({ valor: BOA_VISTA, roteiro }, () => composeSystemPrompt({ unit, agora: AGORA }));
   const antes = new Set(desligada.split('\n'));
   const acrescentado = ligada.split('\n').filter((l) => !antes.has(l)).join('\n');
   assert.notEqual(ligada, desligada);
@@ -242,7 +270,7 @@ test('chave LIGADA em Boa Vista: o texto que ela ACRESCENTA ao prompt não ofere
   assert.doesNotMatch(acrescentado, FRASE_DA_SUZANNE, 'a frase da Suzanne nunca entra em Boa Vista');
   assert.doesNotMatch(acrescentado, /R\$ ?350 no dia/);
   // e o bloco pede o antecipado junto dos horários, com o valor inteiro de Boa Vista
-  const bloco = ligada.slice(ligada.indexOf('<valor_e_horario>'), ligada.indexOf('</valor_e_horario>'));
+  const bloco = ligada.slice(ligada.lastIndexOf('<valor_e_horario>\n(ALTA'), ligada.indexOf('</valor_e_horario>'));
   assert.match(bloco, /R\$ 350 no total: R\$ 100 antecipado no Pix \(garante o horário\) \+ R\$ 250 no dia/);
   assert.match(bloco, /DOIS horários reais/);
   assert.match(bloco, /logo depois deles, em UMA frase, o pedido do antecipado/);
@@ -254,6 +282,7 @@ test('chave LIGADA em Boa Vista: o texto que ela ACRESCENTA ao prompt não ofere
   // o sinal obrigatório do próprio prompt da unidade segue no prompt composto
   assert.match(ligada, /SINAL OBRIGATÓRIO NESTA UNIDADE/);
 });
+}
 
 test('a etapa «acolher» e «qualificar» e os exemplos, com a chave ligada em Boa Vista, falam do antecipado e não de pagar na clínica', () => {
   const unit = unidadeBoaVista();
@@ -382,4 +411,248 @@ test('CRM: o modelo JÁ disse o valor de Boa Vista (as 3 frases reais) → a tra
     assert.equal(pedidos.length, 1, f);
     assert.deepEqual(passos, [], f);
   }
+});
+
+
+// ── 6. O ESTADO REAL: Boa Vista tem o roteiro-conversao LIGADO ──────────────────────────────────────────────
+
+/** Os textos do roteiro (sem a regra) que mandavam o contrário da regra do valor e da taxa. */
+const ROTEIRO_ORIGINAL = {
+  valorNaAbertura: 'o valor da consulta é essa frase, completo como está nas Fontes, ainda SEM horários',
+  perguntasExigidasAntes: 'continuam e vêm ANTES do passo 3, uma por mensagem',
+  valorNaPrimeiraFrase: 'Se ele perguntou o preço, o valor é a PRIMEIRA frase da resposta',
+  nomeLogoDepoisDoHorario: 'pede só o que falta para marcar (nome completo, se ainda não tem)',
+};
+
+test('o roteiro alinhado à regra: cada troca tem o ORIGINAL no texto do roteiro (senão viraria no-op calado) e o resultado não traz mais os trechos que mandam o contrário', () => {
+  const roteiro = renderRoteiroDeConversa();
+  for (const [de] of TROCAS_DO_ROTEIRO_COM_A_REGRA_DO_VALOR) assert.ok(roteiro.includes(de), `o original sumiu do roteiro: ${de.slice(0, 70)}…`);
+  const jeito = comAmbiente({ valor: BOA_VISTA, roteiro: BOA_VISTA }, () => jeitoDaConversa(unidadeBoaVista()));
+  const alinhado = roteiroComARegraDoValor(roteiro, jeito);
+  for (const trecho of Object.values(ROTEIRO_ORIGINAL)) {
+    assert.ok(roteiro.includes(trecho), `o roteiro de sempre tem: ${trecho}`);
+    assert.ok(!alinhado.includes(trecho), `o roteiro de Boa Vista não pode mais ter: ${trecho}`);
+  }
+  assert.match(alinhado, /NÃO diga o valor ainda \(regra desta unidade, <valor_e_horario>\)/);
+  assert.match(alinhado, /vale menos que <conversa_direta> e que <valor_e_horario>/);
+  assert.match(alinhado, /a cidade NÃO bloqueia os horários/);
+  assert.match(alinhado, /Escolheu um horário: a PRÓXIMA mensagem é só sobre a taxa de agendamento/);
+  assert.doesNotMatch(alinhado, /R\$/, 'o roteiro continua sem número de dinheiro');
+  // as outras unidades (sem taxa): o roteiro fica byte a byte como está
+  const suzanne = comAmbiente({ valor: 'doutor-hernia-maraba', roteiro: 'doutor-hernia-maraba' }, () => jeitoDaConversa(unidadeDaSuzanne()));
+  assert.equal(roteiroComARegraDoValor(roteiro, suzanne), roteiro);
+  assert.equal(roteiroComARegraDoValor(roteiro, CONVERSA_PADRAO), roteiro);
+  assert.equal(roteiroComARegraDoValor('', jeito), '');
+});
+
+test('Boa Vista com o roteiro LIGADO e a chave do valor LIGADA (o estado real): o prompt composto (1º turno e turnos seguintes) não manda o valor na 1ª pergunta, nem a cidade antes dos horários, nem o nome antes da taxa', () => {
+  const unit = unidadeBoaVista();
+  for (const isFirstTurn of [true, false]) {
+    const partes = comAmbiente({ valor: BOA_VISTA, roteiro: BOA_VISTA }, () => composeSystemPromptParts({ unit, agora: AGORA, isFirstTurn, historico: [P('Qual o valor da consulta?')] }));
+    const prompt = `${partes.cacheable}\n${partes.dynamic}`;
+    assert.match(prompt, /<roteiro_de_conversa>/, 'o roteiro está no prompt (é o estado real)');
+    assert.match(prompt, /<valor_e_horario>\n\(ALTA/);
+    for (const trecho of Object.values(ROTEIRO_ORIGINAL)) assert.ok(!prompt.includes(trecho), `sobrou no prompt: ${trecho}`);
+    if (isFirstTurn) {
+      assert.match(prompt, /Se foi só o valor e ele ainda não contou o que sente, NÃO diga o valor ainda/);
+      assert.match(prompt, /NÃO peça o nome agora: ele só vem depois do comprovante da taxa/);
+      assert.doesNotMatch(prompt, /o roteiro o pede só ao fechar o horário/);
+    }
+    // nenhuma frase do prompt manda pedir o nome «para deixar reservado» logo depois do horário (as linhas que NEGAM não contam)
+    assert.doesNotMatch(semOsTrechosNegados(prompt.split('\n').filter((l) => !/Pra deixar esse horário reservado no seu nome/.test(l)).join('\n')), /(?:pe[çc]a|pede|pergunte|me\s+passa)[^.\n]{0,60}nome[^.\n]{0,80}(?:deixar reservado|quando ele escolher)/i);
+  }
+});
+
+test('o roteiro de Boa Vista com a chave DESLIGADA fica como está (só a chave do valor muda o roteiro)', () => {
+  const unit = unidadeBoaVista();
+  const desligada = comAmbiente({ roteiro: BOA_VISTA }, () => roteiroDeConversaDaUnidade(unit as never));
+  assert.equal(desligada, renderRoteiroDeConversa());
+  const composto = comAmbiente({ roteiro: BOA_VISTA }, () => composeSystemPrompt({ unit, agora: AGORA }));
+  for (const trecho of Object.values(ROTEIRO_ORIGINAL)) assert.ok(composto.includes(trecho), `com a chave desligada o roteiro é o de sempre: ${trecho}`);
+  assert.doesNotMatch(composto, /<valor_e_horario>\n\(ALTA/);
+});
+
+test('o bloco da etapa com o roteiro LIGADO: acolher/qualificar seguem a REGRA (dor antes do valor, valor + 2 horários + taxa, nome só depois do comprovante); «siga o roteiro» não aparece; as outras unidades com roteiro ficam como estão', () => {
+  const unit = unidadeBoaVista();
+  const jeito = comAmbiente({ valor: BOA_VISTA, roteiro: BOA_VISTA }, () => jeitoDaConversa(unit));
+  const comRoteiro = comAmbiente({ valor: BOA_VISTA, roteiro: BOA_VISTA }, () => roteiroDeConversaDaUnidade(unit as never) !== '');
+  assert.equal(comRoteiro, true);
+  for (const etapa of ['acolher', 'qualificar'] as const) {
+    const t = textoDaEtapaNoPrompt({ etapa, comprovanteDepoisDaOferta: false } as never, 'chave-r', undefined, comRoteiro, undefined, BOA_VISTA, jeito);
+    assert.match(t, /taxa de reserva obrigatória/, etapa);
+    assert.match(t, /nunca ofereça pagar na clínica/, etapa);
+    assert.match(t, /siga o <valor_e_horario>|responda na MESMA mensagem com o valor da consulta e DOIS horários/, etapa);
+    assert.doesNotMatch(t, /Siga o <roteiro_de_conversa>/, etapa);
+    assert.doesNotMatch(t, /no máximo duas perguntas de queixa; as perguntas que a unidade exige antes de marcar \(cidade/, etapa);
+    assert.doesNotMatch(semOsTrechosNegados(t), OFERTA_QUE_CONTRADIZ_A_TAXA, etapa);
+    assert.doesNotMatch(t, /peça o nome completo para deixar reservado/, etapa);
+  }
+  // «oferecer» continua no roteiro (valor + 2 opções), agora com o aviso da taxa
+  const oferecer = textoDaEtapaNoPrompt({ etapa: 'oferecer', comprovanteDepoisDaOferta: false } as never, 'chave-r', undefined, comRoteiro, undefined, BOA_VISTA, jeito);
+  assert.match(oferecer, /Siga o <roteiro_de_conversa>: ofereça só os horários/);
+  assert.match(oferecer, /taxa de reserva obrigatória/);
+  // uma unidade da Suzanne com o roteiro ligado (Araguaína tem os dois ligados em produção): o bloco da etapa é o de sempre
+  const jeitoSuzanne = comAmbiente({ valor: 'doutor-hernia-araguaina', roteiro: 'doutor-hernia-araguaina' }, () => jeitoDaConversa(unidadeDaSuzanne('doutor-hernia-araguaina')));
+  for (const etapa of ['acolher', 'qualificar'] as const) {
+    const t = textoDaEtapaNoPrompt({ etapa, comprovanteDepoisDaOferta: false } as never, 'chave-r', undefined, true, undefined, 'doutor-hernia-araguaina', jeitoSuzanne);
+    assert.match(t, /Siga o <roteiro_de_conversa>/, etapa);
+    assert.doesNotMatch(t, /taxa de reserva/, etapa);
+  }
+});
+
+// ── 7. depois do horário escolhido, o passo é a TAXA; o nome vem com o comprovante ─────────────────────────
+
+const FATOS_ATE_O_HORARIO = { queixa: 'dor lombar', cidade: 'Boa Vista' };
+
+test('<falta_para_agendar> em Boa Vista (chave ligada): depois do horário vem a TAXA, nunca «peça o nome para deixar reservado»; nas da Suzanne o texto é o de sempre', () => {
+  const jeitoBV = comAChave(BOA_VISTA, () => jeitoDaConversa(unidadeBoaVista()));
+  // ainda falta escolher o horário
+  const faltando = renderFaltaParaAgendar(FATOS_ATE_O_HORARIO, { ...jeitoBV });
+  assert.match(faltando, /Próximo passo: consulte a agenda e ofereça DOIS horários reais; escolhido o horário, a PRÓXIMA mensagem é só sobre a taxa de agendamento/);
+  assert.match(faltando, /sem pedir nome nem telefone e sem dizer que a vaga está garantida ou reservada/);
+  assert.doesNotMatch(faltando, /deixar reservado/);
+  // já escolheu o horário e nome ainda não há: a lista manda a taxa, não o nome
+  const escolheu = renderFaltaParaAgendar({ ...FATOS_ATE_O_HORARIO, horario_escolhido: 'quinta 9h' }, { ...jeitoBV });
+  assert.match(escolheu, /Você já tem tudo para pedir a taxa: escolhido o horário, a PRÓXIMA mensagem é só sobre a taxa de agendamento/);
+  assert.doesNotMatch(escolheu, /deixar reservado|peça o nome completo/);
+  // as unidades da Suzanne (e Caxias, com taxa e fora da regra): o texto de antes
+  const jeitoSuzanne = comAChave('doutor-hernia-maraba', () => jeitoDaConversa(unidadeDaSuzanne()));
+  assert.match(renderFaltaParaAgendar(FATOS_ATE_O_HORARIO, { ...jeitoSuzanne }), /quando ele escolher, peça o nome completo para deixar reservado/);
+  assert.match(renderFaltaParaAgendar({ ...FATOS_ATE_O_HORARIO, horario_escolhido: 'quinta 9h' }, { ...jeitoSuzanne }), /feche o horário e peça o nome completo para deixar reservado/);
+});
+
+test('o nome só depois do comprovante da taxa em TODOS os lugares de Boa Vista: etapa, conduta do CRM, tabela de estados e sequência; as da Suzanne seguem «depois do horário»', () => {
+  const jeitoBV = comAChave(BOA_VISTA, () => jeitoDaConversa(unidadeBoaVista()));
+  assert.equal(nomeSoDepoisPelaRegraDoPreco(jeitoBV), 'taxa');
+  const jeitoSuzanne = comAChave('doutor-hernia-maraba', () => jeitoDaConversa(unidadeDaSuzanne()));
+  assert.equal(nomeSoDepoisPelaRegraDoPreco(jeitoSuzanne), 'horario');
+  // a conduta do CRM (a última coisa do preâmbulo): o nome depois do comprovante, e a mensagem seguinte ao horário é a da taxa
+  const env = {} as NodeJS.ProcessEnv;
+  const condutaBV = regrasDeCondutaNoPreambulo(env, { nomeSoDepois: nomeSoDepoisPelaRegraDoPreco(jeitoBV) });
+  assert.match(condutaBV, /o nome completo você pede só depois do comprovante da taxa de agendamento/);
+  assert.doesNotMatch(condutaBV, /depois que ele escolher o horário/);
+  assert.match(regrasDeCondutaNoPreambulo(env, { nomeSoDepois: 'horario' }), /depois que ele escolher o horário/);
+  // a etapa acolher (sem roteiro): o nome só com o comprovante
+  const etapa = textoDaEtapaNoPrompt({ etapa: 'acolher', comprovanteDepoisDaOferta: false } as never, 'c', undefined, false, undefined, BOA_VISTA, jeitoBV);
+  assert.match(etapa, /o nome completo só vem depois do comprovante da taxa/);
+  assert.doesNotMatch(etapa, /o nome completo vem depois que ele escolher o horário/);
+  // o bloco do valor, a tabela de estados e a sequência que converte
+  const prompt = comAmbiente({ valor: BOA_VISTA }, () => composeSystemPrompt({ unit: unidadeBoaVista(), agora: AGORA }));
+  assert.match(prompt, /O nome completo você NÃO pede antes da taxa: escolhido o horário, a PRÓXIMA mensagem é só sobre a taxa/);
+  assert.match(prompt, /\(o nome, só depois do comprovante da taxa\)/);
+  assert.match(prompt, /escolhido o horário, a mensagem seguinte é só sobre a taxa \(Pix e comprovante\); o nome completo só DEPOIS do comprovante/);
+  assert.doesNotMatch(prompt, /o nome completo só DEPOIS que ele escolher o horário/);
+  const dasSuzanne = comAmbiente({ valor: 'doutor-hernia-maraba' }, () => composeSystemPrompt({ unit: unidadeDaSuzanne(), agora: AGORA }));
+  assert.match(dasSuzanne, /o nome completo só DEPOIS que ele escolher o horário/);
+  assert.match(dasSuzanne, /\(o nome, só depois do horário\)/);
+  assert.ok(PASSO_DA_TAXA_DEPOIS_DO_HORARIO.includes('só sobre a taxa de agendamento'));
+});
+
+// ── 8. a trava cobre quem responde à pergunta da dor sem pedir o valor de novo (só Boa Vista) ─────────────
+
+const VALORES_BV = valoresDaConsulta(unidadeBoaVista());
+const SEM_VALOR_DA_SOFIA = 'Entendi, obrigada por contar. Quer que eu veja os horários?';
+/** o caso do simulador: «Qual o valor da consulta?» → a Sofia pergunta da dor → «é na lombar, faz uns 2 meses» */
+const SIMULADOR = [P('Qual o valor da consulta?'), IA('Claro! Pra te orientar direitinho: onde está doendo e há quanto tempo?'), P('é na lombar, faz uns 2 meses')];
+
+test('trava em Boa Vista: pedido do valor em aberto + o paciente responde à pergunta da dor, sem pedir o valor de novo → DISPARA («contou-a-dor»); com ou sem queixa no cartão', () => {
+  for (const fatos of [undefined, { queixa: 'dor lombar' }]) {
+    const v = avaliarValorDaConsulta({ falas: SIMULADOR, fatos, resposta: SEM_VALOR_DA_SOFIA, valores: VALORES_BV, valorAoContarADor: true });
+    assert.equal(v.dispara, true, JSON.stringify(fatos));
+    assert.equal(v.motivo, 'contou-a-dor');
+    assert.equal(v.dorVia, 'conversa');
+  }
+  // outras respostas à pergunta da dor, no formato do paciente real
+  for (const resposta of ['dói na lombar e desce pra perna', 'minha lombar dói faz 2 anos', 'tenho hérnia de disco na cervical', 'na coluna, faz 3 meses']) {
+    const v = avaliarValorDaConsulta({ falas: [P('Quanto custa a consulta?'), IA('Antes me conta: onde dói e há quanto tempo?'), P(resposta)], resposta: SEM_VALOR_DA_SOFIA, valores: VALORES_BV, valorAoContarADor: true });
+    assert.equal(v.dispara, true, resposta);
+  }
+  // com o valor já na resposta do modelo: nada a refazer (nada duplicado)
+  for (const f of FRASES_DE_BOA_VISTA) {
+    const v = avaliarValorDaConsulta({ falas: SIMULADOR, resposta: `${f} Tenho quinta às 9h ou às 14h; pra garantir vale o antecipado no Pix.`, valores: VALORES_BV, valorAoContarADor: true });
+    assert.equal(v.dispara, false, f);
+    assert.equal(v.semTrava, 'ja-tem-valor');
+  }
+});
+
+test('trava em Boa Vista, casos NEGATIVOS: pedido já respondido com R$ 350, sem pedido de valor antes, despedida, resposta que não conta a dor, pergunta, tratamento, 1ª pergunta sem dor', () => {
+  const avaliar = (falas: Fala[], resposta = SEM_VALOR_DA_SOFIA) => avaliarValorDaConsulta({ falas, resposta, valores: VALORES_BV, valorAoContarADor: true });
+  // o valor já foi dito antes (qualquer das 3 frases): a pergunta de agora é outra
+  const jaDito = avaliar([P('Qual o valor da consulta?'), IA(FRASES_DE_BOA_VISTA[0]!), IA('Onde dói?'), P('na lombar, faz 2 meses')]);
+  assert.equal(jaDito.dispara, false);
+  assert.equal(jaDito.semTrava, 'sem-pedido', 'o pedido não está mais em aberto: a Sofia já respondeu com o valor');
+  // o paciente nunca pediu o valor: contar a dor sozinho não dispara nada
+  const semPedido = avaliar([P('Oi, bom dia'), IA('Bom dia! Onde dói e há quanto tempo?'), P('é na lombar, faz uns 2 meses')]);
+  assert.equal(semPedido.dispara, false);
+  assert.equal(semPedido.semTrava, 'sem-pedido');
+  // despedida
+  for (const despedida of ['obrigado, vou pensar e te aviso', 'tá bom, valeu, depois eu volto']) {
+    assert.equal(avaliar([P('Qual o valor da consulta?'), IA('Onde dói e há quanto tempo?'), P(despedida)]).dispara, false, despedida);
+  }
+  // a resposta não conta a dor (outro assunto) ou é pergunta
+  assert.equal(avaliar([P('Qual o valor da consulta?'), IA('Onde dói e há quanto tempo?'), P('vocês atendem aos sábados?')]).dispara, false);
+  assert.equal(avaliar([P('Qual o valor da consulta?'), IA('Onde dói e há quanto tempo?'), P('vocês tratam lombar?')]).dispara, false);
+  // a Sofia não perguntou da dor e a fala é só uma menção: só o relato de sintoma vale
+  assert.equal(avaliar([P('Qual o valor da consulta?'), IA('Vou te explicar como funciona.'), P('lombar')]).dispara, false);
+  // o pedido em aberto era do TRATAMENTO/sessões: não é a trava do valor da consulta
+  const tratamento = avaliar([P('Quanto custa o tratamento?'), IA('O valor do tratamento é definido na consulta. Onde dói?'), P('tenho dor na lombar faz 2 meses')]);
+  assert.equal(tratamento.dispara, false);
+  // 1ª pergunta do valor, ainda sem dor (a dor primeiro): continua segurando
+  assert.equal(avaliar([P('Qual o valor da consulta?')]).dispara, false);
+});
+
+test('trava: nas unidades da Suzanne (e sem a opção) a decisão do simulador continua IDÊNTICA à de sempre: não dispara; só liga a opção em Boa Vista', () => {
+  const v = avaliarValorDaConsulta({ falas: SIMULADOR, resposta: SEM_VALOR_DA_SOFIA, valores: VALORES_BV });
+  assert.deepEqual(v, { dispara: false, semTrava: 'sem-pedido' });
+  assert.deepEqual(avaliarValorDaConsulta({ falas: SIMULADOR, fatos: { queixa: 'dor lombar' }, resposta: SEM_VALOR_DA_SOFIA, valores: VALORES_BV, valorAoContarADor: false }), { dispara: false, semTrava: 'sem-pedido' });
+  // a opção só liga pela lista própria
+  assert.equal(unidadeTemRegraDePrecoPropria(BOA_VISTA), true);
+  for (const slug of [...UNIDADES_DA_REGRA_DE_PRECO, 'doutor-hernia-salto', 'doutor-hernia-caxias', 'doutor-hernia-petropolis', null, undefined]) assert.equal(unidadeTemRegraDePrecoPropria(slug), false, String(slug));
+  // e as conversas que já disparavam na Suzanne seguem disparando do mesmo jeito, com ou sem a opção
+  const dorEPreco = [P('Oi, bom dia'), IA('Bom dia! Como posso te ajudar?'), P('Olá, tenho hérnia de disco na lombar, dói muito para andar'), IA('Sinto muito! Há quanto tempo você sente isso?'), P('Quanto é a consulta?')];
+  const a = avaliarValorDaConsulta({ falas: dorEPreco, resposta: SEM_VALOR, valores: [350, 250] });
+  const b = avaliarValorDaConsulta({ falas: dorEPreco, resposta: SEM_VALOR, valores: [350, 250], valorAoContarADor: true });
+  assert.deepEqual(a, b);
+  assert.equal(a.dispara, true);
+});
+
+async function rodarNoCrmCom(unit: Unit, falas: FalaDoCrm[], roteiro: string[]) {
+  const pedidos: BaseMessage[][] = [];
+  const trava = criarTravaDoValor({ unit, conversa: 5152, falas, attrs: {}, estado: 'ligado', agora: () => AGORA, registrarPasso: () => undefined, simular: (() => undefined) as never });
+  assert.ok(trava);
+  const fila = [...roteiro];
+  const r = await rodarLacoDoModelo({
+    historico: [],
+    tools: [ferramentaDoValor(unit)] as never,
+    maxVoltas: 8,
+    invocar: async (h) => {
+      pedidos.push([...h]);
+      return new AIMessage(fila.shift() ?? 'fim do roteiro');
+    },
+    travaDaResposta: comporTravas(trava),
+  });
+  return { r, pedidos };
+}
+
+const FALAS_DO_SIMULADOR: FalaDoCrm[] = [
+  { role: 'user', content: 'Qual o valor da consulta?' },
+  { role: 'assistant', content: 'Claro! Pra te orientar direitinho: onde está doendo e há quanto tempo?' },
+  { role: 'user', content: 'é na lombar, faz uns 2 meses' },
+];
+
+test('CRM, o caso do simulador em Boa Vista: a resposta sem valor é REFEITA e sai com o valor inteiro; numa unidade da Suzanne a mesma conversa NÃO é refeita', async () => {
+  const COM_VALOR = `Entendi, dois meses com dor na lombar cansa mesmo. ${FRASES_DE_BOA_VISTA[2]} Pra garantir o horário vale o antecipado no Pix. Quer que eu veja os horários pra você?`;
+  const bv = await rodarNoCrmCom(unidadeBoaVista(), FALAS_DO_SIMULADOR, [SEM_VALOR_DA_SOFIA, COM_VALOR]);
+  assert.equal(bv.pedidos.length, 2, 'o modelo foi chamado de novo, com a instrução');
+  assert.equal(bv.r.resposta, COM_VALOR);
+  const instrucao = String(bv.pedidos[1]![bv.pedidos[1]!.length - 1]!.content);
+  assert.match(instrucao, /R\$ 350 no total: R\$ 100 antecipado no Pix/);
+  assert.match(instrucao, /valor antecipado no Pix \(a «taxa de agendamento»\)/);
+  // a mesma conversa numa unidade da Suzanne: a trava segue como sempre (não age: o paciente só respondeu a dor)
+  const suzanne = await rodarNoCrmCom(unidadeDaSuzanne('doutor-hernia-parauapebas'), FALAS_DO_SIMULADOR, [SEM_VALOR_DA_SOFIA]);
+  assert.equal(suzanne.pedidos.length, 1);
+  assert.equal(suzanne.r.resposta, SEM_VALOR_DA_SOFIA);
+  // despedida em Boa Vista: nada refeito
+  const despedida = await rodarNoCrmCom(unidadeBoaVista(), [FALAS_DO_SIMULADOR[0]!, FALAS_DO_SIMULADOR[1]!, { role: 'user', content: 'obrigado, vou pensar' }], ['Claro, fico à disposição!']);
+  assert.equal(despedida.pedidos.length, 1);
 });

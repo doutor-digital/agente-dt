@@ -113,6 +113,11 @@ export const UNIDADES_DA_REGRA_DE_PRECO: readonly string[] = [
  */
 export const UNIDADES_COM_REGRA_DE_PRECO_PROPRIA: readonly string[] = ['doutor-hernia-boa-vista'];
 
+/** A unidade tem regra de preço PRÓPRIA (Boa Vista), fora das 9 da Suzanne e das gêmeas? É o que liga o pedido do valor «em aberto» da trava (`avaliarValorDaConsulta`). */
+export function unidadeTemRegraDePrecoPropria(slug: string | null | undefined): boolean {
+  return !!slug && UNIDADES_COM_REGRA_DE_PRECO_PROPRIA.includes(slug);
+}
+
 /** A chave `preco-depois-da-dor` pode valer nesta unidade? As da Suzanne (e gêmeas) OU as de regra própria. Lida na hora da chamada (as duas listas), nunca copiada. */
 export function unidadeTemATravaDoValor(slug: string | null | undefined): boolean {
   return !!slug && (UNIDADES_DA_REGRA_DE_PRECO.includes(slug) || UNIDADES_COM_REGRA_DE_PRECO_PROPRIA.includes(slug));

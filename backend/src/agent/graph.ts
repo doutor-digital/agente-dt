@@ -54,7 +54,7 @@ import { carregarRede, semDraSofiaNaDH, type UnidadeDaRede } from './rede-doutor
 import { semNomeForaDaAgenda } from './nome-na-resposta.js';
 import { semVocativoInventado } from './vocativo-inventado.js';
 import { avaliarChamadaFinal, INSTRUCAO_REFAZER_CTA } from './cta-final.js';
-import { anteporOValor, avaliarValorDaConsulta, valorDoPlanoDaUnidade, valoresComOPlano, deveGarantirDepoisDoGuardrail, instrucaoRefazerComOValor, precoDepoisDaDorEstado, refeitaSemHorarioInventado, respostaTemOValor, tituloDoPasso, type MotivoDoValor } from './preco-depois-da-dor.js';
+import { anteporOValor, avaliarValorDaConsulta, unidadeTemRegraDePrecoPropria, valorDoPlanoDaUnidade, valoresComOPlano, deveGarantirDepoisDoGuardrail, instrucaoRefazerComOValor, precoDepoisDaDorEstado, refeitaSemHorarioInventado, respostaTemOValor, tituloDoPasso, type MotivoDoValor } from './preco-depois-da-dor.js';
 import { fraseDoValorDaConsulta, valoresDaConsulta } from './prompt-composer.js';
 import { falaDePacienteEmTratamento } from './fala-de-paciente.js';
 import { registrarSimulacao } from '../lib/so-no-papel.js';
@@ -2084,7 +2084,7 @@ export async function buildAgentGraph(
           });
           return comFrase;
         };
-        const doValor = foraDoEscopo ? null : avaliarValorDaConsulta({ falas, fatos: fatosDoTurno.valor, resposta: textoFinal, valores: valoresDaUnidade });
+        const doValor = foraDoEscopo ? null : avaliarValorDaConsulta({ falas, fatos: fatosDoTurno.valor, resposta: textoFinal, valores: valoresDaUnidade, valorAoContarADor: unidadeTemRegraDePrecoPropria(unit.slug) });
         if (valorJaRefeito && !valorResultadoGravado) {
           // Segunda passagem do turno (a refeita foi consultar a agenda e voltou, já com a instrução no fim do sistema): agora a resposta tem de trazer o valor; se não trouxe, volta a ORIGINAL
           // (a que ia sair antes de a trava agir). A agenda dela já foi conferida pela trava da agenda, acima, nesta mesma passagem.

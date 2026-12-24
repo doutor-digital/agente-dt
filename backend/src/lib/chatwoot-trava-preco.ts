@@ -19,7 +19,7 @@ import { z } from 'zod';
 import type { Unit } from '@prisma/client';
 import { agoraLocalISO } from '../agent/consulta-que-passou.js';
 import { consultasDaAgenda } from '../agent/horario-oferecido.js';
-import { anteporOValor, avaliarValorDaConsulta, ID_PRECO_DEPOIS_DA_DOR, PORQUE_DO_VALOR, instrucaoRefazerComOValor, precoDepoisDaDorEstado, refeitaSemHorarioInventado, respostaTemOValor, tituloDoPasso, type MotivoDoValor } from '../agent/preco-depois-da-dor.js';
+import { anteporOValor, avaliarValorDaConsulta, ID_PRECO_DEPOIS_DA_DOR, unidadeTemRegraDePrecoPropria, PORQUE_DO_VALOR, instrucaoRefazerComOValor, precoDepoisDaDorEstado, refeitaSemHorarioInventado, respostaTemOValor, tituloDoPasso, type MotivoDoValor } from '../agent/preco-depois-da-dor.js';
 import { fraseDoValorDaConsulta, valoresDaConsulta } from '../agent/prompt-composer.js';
 import { linhasSemResposta } from '../agent/rajada.js';
 import { falaDePacienteEmTratamento } from '../agent/fala-de-paciente.js';
@@ -137,7 +137,7 @@ export function criarTravaDoValor(d: PedidoDaTravaDoValor): TravaDoValor | null 
       if (feitas.some((f) => FERRAMENTAS_QUE_ENCERRAM.includes(f))) return seguir;
       // só a rajada de AGORA (como no Kommo, que olha as mensagens do turno): uma fala antiga de sinal de alerta não desliga a regra para sempre
       if (sinalNaFala(linhasSemResposta(falas)) || falaDePacienteEmTratamento(falas)) return seguir;
-      const v = avaliarValorDaConsulta({ falas, fatos: { queixa: d.attrs.queixa }, resposta: texto, valores });
+      const v = avaliarValorDaConsulta({ falas, fatos: { queixa: d.attrs.queixa }, resposta: texto, valores, valorAoContarADor: unidadeTemRegraDePrecoPropria(d.unit.slug) });
       if (!v.dispara || !v.motivo) return seguir;
       const dados = { motivo: v.motivo, dorVia: v.dorVia ?? null, unidade: d.unit.slug };
       if (estado === 'seco') {

@@ -25,18 +25,19 @@
  * NUNCA mexe quando: o pedido é do tratamento/sessões (renderPrecoDasSessoes cuida), a conversa já foi passada à equipe/marcada neste turno, há sinal de alerta
  * (o passe troca a resposta), o paciente já faz tratamento ou o turno é de despedida.
  */
-import { UNIDADES_COM_REGRA_DE_PRECO_PROPRIA, UNIDADES_DA_REGRA_DE_PRECO, unidadeTemATravaDoValor } from '../lib/automacoes.js';
+import { UNIDADES_COM_REGRA_DE_PRECO_PROPRIA, UNIDADES_DA_REGRA_DE_PRECO, unidadeTemATravaDoValor, unidadeTemRegraDePrecoPropria } from '../lib/automacoes.js';
 import { estadoDaAutomacao, type Estado } from '../lib/automacoes-estado.js';
 import { canonizarFatos } from '../services/fatos-canonicos.js';
 import { horariosOferecidos, horariosQueJaPassaram, perguntaTurnoSemHorario } from './horario-oferecido.js';
 import { falaDeConvenio } from './convenio-no-turno.js';
+import { pacienteEncerrou } from './paciente-encerrou.js';
 import { cobraRespostaDoValor, contarPerguntasDePrecoDaConsulta, insistenciaNoPreco, perguntaPrecoDaConsulta, precoDasSessoesEmAberto, type Insistencia } from './preco-insistido.js';
 import { fraseDePrecoSegurado } from './sem-promessa-de-retorno.js';
 import { temQueixaClinica } from './rajada.js';
 import type { Fala } from './repeticao.js';
 
 export const ID_PRECO_DEPOIS_DA_DOR = 'preco-depois-da-dor';
-export { UNIDADES_COM_REGRA_DE_PRECO_PROPRIA, UNIDADES_DA_REGRA_DE_PRECO };
+export { UNIDADES_COM_REGRA_DE_PRECO_PROPRIA, UNIDADES_DA_REGRA_DE_PRECO, unidadeTemRegraDePrecoPropria };
 
 /**
  * O estado da chave numa unidade. Fora das listas é SEMPRE `desligado` (a tela mostra «fora», o código também recusa); sem linha gravada e sem `.env`, desligado.
@@ -222,6 +223,41 @@ export interface EntradaDoValor {
   resposta: string;
   /** O valor da consulta da unidade (e o da oferta vigente): ver `respostaTemOValor`. Ausente = qualquer «R$ N» vale. */
   valores?: readonly number[];
+  /**
+   * SÓ as unidades de regra de preço própria (Boa Vista; `unidadeTemRegraDePrecoPropria`): o paciente que RESPONDE à pergunta da dor, sem pedir o valor de novo, recebe o valor nessa resposta quando o
+   * pedido do valor da CONSULTA ficou em aberto (decisão do João, 24/12/2026: «já passa logo pro paciente não desistir e oferecer vaga mediante ao sinal obrigatório»). Ausente/falso (as 9 da Suzanne e
+   * gêmeas): a decisão é a de sempre, byte a byte (um pedido do valor nesta rajada, ou a insistência).
+   */
+  valorAoContarADor?: boolean;
+}
+
+/**
+ * O pedido do valor da CONSULTA ficou EM ABERTO? O paciente perguntou em fala anterior à rajada atual e nenhuma resposta da Sofia desde então trouxe o valor (quem já o recebeu cai em `ja-tem-valor`, antes).
+ * Pedido de sessões/tratamento não entra (`perguntaPrecoDaConsulta` é só da consulta; o do tratamento já saiu como `tratamento`).
+ */
+function pedidoDoValorEmAberto(falas: readonly Fala[], ini: number, valores?: readonly number[]): boolean {
+  let pedido = -1;
+  for (let i = 0; i < ini; i++) {
+    if (falas[i].papel === 'paciente' && perguntaPrecoDaConsulta(falas[i].texto.replace(SEM_MARCAS, ' '))) pedido = i;
+  }
+  if (pedido < 0) return false;
+  return !falas.slice(pedido + 1, ini).some((f) => f.papel === 'ia' && respostaTemOValor(f.texto, valores));
+}
+
+/** A fala da Sofia que veio logo antes da rajada perguntou da dor («onde dói e há quanto tempo?», «o que você está sentindo?»). */
+const PERGUNTA_DA_DOR = /(?:onde\s+(?:est[aá]\s+)?d[oó]i|onde\s+(?:est[aá]\s+)?doendo|h[aá]\s+quanto\s+tempo|o\s+que\s+(?:voc[eê]|o\s+senhor|a\s+senhora)\s+(?:est[aá]\s+)?sentindo|me\s+conta[^.?!]*(?:sente|d[oó]i|incomod))/i;
+
+/**
+ * A rajada atual CONTA a dor? Dois caminhos, o primeiro é o de sempre (`relatouSintoma`: relato em 1ª pessoa ou sintoma explícito). O segundo é a RESPOSTA CURTA à pergunta da dor da Sofia («é na lombar, faz uns 2 meses»:
+ * sem verbo de 1ª pessoa, o primeiro caminho não a reconhece): a fala da Sofia logo antes perguntou da dor, a rajada tem assunto clínico (`temQueixaClinica`) e não é pergunta. A regra da casa vale aqui: se este
+ * segundo caminho for reprovado em 2 revisões, apaga-se (fica o relato de sintoma), não se remenda.
+ */
+function rajadaContaADor(falas: readonly Fala[], ini: number, rajada: string): boolean {
+  if (relatouSintoma(rajada)) return true;
+  const anterior = falas[ini - 1];
+  if (!anterior || anterior.papel !== 'ia' || !PERGUNTA_DA_DOR.test(anterior.texto)) return false;
+  const linhas = rajada.split('\n').map((l) => l.trim()).filter(Boolean);
+  return linhas.some((l) => temQueixaClinica(l)) && !linhas.some((l) => l.endsWith('?'));
 }
 
 /**
@@ -244,14 +280,20 @@ export function avaliarValorDaConsulta(e: EntradaDoValor): VereditoDoValor {
     if (!antes && contarPerguntasDePrecoDaConsulta(rajada) < 2) insistiu = null;
   }
   // Sem pedido do valor da consulta NESTA rajada, só vale o «eu já perguntei o valor» (cobra a resposta): «e a cirurgia, quanto custa?» ou «e o sinal?» não são insistência no valor da consulta.
-  if (!pediuAgora && !(insistiu && cobraRespostaDoValor(rajada))) return { dispara: false, semTrava: 'sem-pedido' };
+  // Exceto nas unidades de regra própria (`valorAoContarADor`): pedido do valor da consulta em aberto + a rajada conta a dor (e não é despedida) = o valor sai nesta resposta.
+  let viaPedidoEmAberto = false;
+  if (!pediuAgora && !(insistiu && cobraRespostaDoValor(rajada))) {
+    viaPedidoEmAberto = !!e.valorAoContarADor && !pacienteEncerrou([...e.falas]) && rajadaContaADor(e.falas, lim.ini, rajada) && pedidoDoValorEmAberto(e.falas, lim.ini, e.valores);
+    if (!viaPedidoEmAberto) return { dispara: false, semTrava: 'sem-pedido' };
+  }
   // A Sofia JÁ disse o valor da consulta antes: a pergunta de agora é outra («e no Pix?», «e o sinal?») e a resposta é do modelo; a trava só cobra o valor de quem ainda não o recebeu.
   if (e.falas.slice(0, lim.ini).some((f) => f.papel === 'ia' && respostaTemOValor(f.texto, e.valores))) return { dispara: false, semTrava: 'ja-tem-valor' };
 
   // Quem insistiu (2ª vez, «só quero o valor», «não quero contar») tem o valor agora, com ou sem dor. Quem pediu pela 1ª vez só depois de contar a dor.
-  let motivo: MotivoDoValor | null = insistiu;
+  let motivo: MotivoDoValor | null = viaPedidoEmAberto ? 'contou-a-dor' : insistiu;
   let dorVia: DorVia | null = null;
-  if (dorNoCartao(e.fatos)) dorVia = 'cartao';
+  if (viaPedidoEmAberto) dorVia = 'conversa';
+  else if (dorNoCartao(e.fatos)) dorVia = 'cartao';
   else if (dorNaConversa(e.falas, lim.ini)) dorVia = 'conversa';
   if (!motivo && dorVia) motivo = 'contou-a-dor';
   if (!motivo) return { dispara: false, semTrava: 'de-cara' };

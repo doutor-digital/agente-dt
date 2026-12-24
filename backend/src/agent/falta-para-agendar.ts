@@ -20,7 +20,7 @@
  */
 
 import { canonizarFatos } from '../services/fatos-canonicos.js';
-import { nomeDepoisDoHorario as nomeDepoisDoHorarioDaRede } from './conversa-direta.js';
+import { nomeDepoisDoHorario as nomeDepoisDoHorarioDaRede, PASSO_DA_TAXA_DEPOIS_DO_HORARIO } from './conversa-direta.js';
 
 export type Fatos = Record<string, unknown>;
 
@@ -207,6 +207,11 @@ export function renderFaltaParaAgendar(
     valorEHorario?: boolean;
     /** A unidade não consulta horário neste canal (agenda desligada): a cidade não tem horário para acompanhar. */
     semAgenda?: boolean;
+    /**
+     * Taxa de reserva OBRIGATÓRIA (Boa Vista; `jeitoDaConversa(...).taxaObrigatoria`): escolhido o horário, o passo seguinte é a TAXA (Pix e comprovante), não o nome «para deixar reservado»
+     * (o paciente achava a vaga garantida sem pagar). Só vale com `valorEHorario` e com agenda; sem ela o texto é o de sempre.
+     */
+    taxaObrigatoria?: boolean;
     /** Rótulos que o paciente já respondeu NA CONVERSA mesmo sem o fato gravado (pergunta-respondida.ts): saem da lista. */
     jaRespondidos?: readonly string[];
   } = {},
@@ -222,6 +227,8 @@ export function renderFaltaParaAgendar(
   // <valor_e_horario> com agenda: o valor + 2 horários vêm ANTES do nome («nome DEPOIS do horário»), igual a `nome-na-hora-de-marcar`. Sem agenda (a equipe marca) o nome segue na lista.
   const nomeDepoisDoHorario = nomeDepoisDoHorarioDaRede({ nomeNaHoraDeMarcar: !!opcoes.nomeNaHoraDeMarcar, valorEHorario: !!opcoes.valorEHorario, conduzirDireto: !!opcoes.conduzirDireto, semAgenda: !!opcoes.semAgenda }); // UMA conta só (conversa-direta.ts)
   const pedirNomeNoHorario = Boolean(nomeDepoisDoHorario && !opcoes.semPedirNome && !temAlgum(f, ['nome']));
+  // taxa obrigatória + <valor_e_horario> com agenda: depois do horário vem a TAXA; o nome só com o comprovante
+  const taxaDepoisDoHorario = Boolean(opcoes.taxaObrigatoria && opcoes.valorEHorario && !opcoes.conduzirDireto && !opcoes.semAgenda);
   const faltando = CHECKLIST.filter((i) => !(i.confere ? i.confere(f) : temAlgum(f, i.chaves)))
     .filter((i) => !opcoes.jaRespondidos?.includes(i.rotulo))
     .filter((i) => !((opcoes.semPedirNome || nomeDepoisDoHorario) && i.rotulo === 'nome'))
@@ -240,9 +247,11 @@ export function renderFaltaParaAgendar(
     )
     .map((i) =>
       // Nome na hora de marcar (Timbó, 11/11/2026): o pedido do nome vai junto do horário — o cadastro precisa dele.
-      pedirNomeNoHorario && i.rotulo === 'horário escolhido'
-        ? { ...i, comoPedir: `${i.comoPedir}; quando ele escolher, peça o nome completo para deixar reservado` }
-        : i,
+      taxaDepoisDoHorario && i.rotulo === 'horário escolhido'
+        ? { ...i, comoPedir: `${i.comoPedir}; ${PASSO_DA_TAXA_DEPOIS_DO_HORARIO}` }
+        : pedirNomeNoHorario && i.rotulo === 'horário escolhido'
+          ? { ...i, comoPedir: `${i.comoPedir}; quando ele escolher, peça o nome completo para deixar reservado` }
+          : i,
     );
 
   // Sinal neurológico sem resposta registrada é o item mais urgente da lista:
@@ -274,6 +283,8 @@ export function renderFaltaParaAgendar(
     linhas.push('- Ainda falta, nesta ordem: ' + faltando.map((i) => i.rotulo).join(' → ') + '.');
     const cidadeJuntoDosHorarios = Boolean(opcoes.valorEHorario && !opcoes.conduzirDireto && !opcoes.semAgenda && faltando[0].rotulo === 'cidade');
     linhas.push(`- Próximo passo: ${faltando[0].comoPedir}.${cidadeJuntoDosHorarios ? '' : ' Uma pergunta por mensagem.'}`);
+  } else if (taxaDepoisDoHorario) {
+    linhas.push(`- Você já tem tudo para pedir a taxa: ${PASSO_DA_TAXA_DEPOIS_DO_HORARIO}.`);
   } else if (pedirNomeNoHorario) {
     linhas.push('- Você já tem tudo para marcar, menos o nome: feche o horário e peça o nome completo para deixar reservado.');
   } else {

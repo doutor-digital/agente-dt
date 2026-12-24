@@ -18,9 +18,40 @@
 import type { Unit } from '@prisma/client';
 import { estadoDaAutomacao } from '../lib/automacoes-estado.js';
 import { UNIDADES_FORA_DAS_FALTAS } from '../lib/automacoes.js';
+import { PASSO_DA_TAXA_DEPOIS_DO_HORARIO } from './conversa-direta.js';
 import { ehClinicaParaSinalDeAlerta } from './sinal-de-alerta.js';
 
 export const ID_ROTEIRO_CONVERSAO = 'roteiro-conversao';
+
+
+/**
+ * UNIDADE COM A REGRA DO VALOR (<valor_e_horario>, chave `preco-depois-da-dor`) E TAXA DE RESERVA OBRIGATÓRIA (Boa Vista) COM O ROTEIRO LIGADO: o roteiro manda o contrário da regra em três
+ * pontos (o valor na 1ª frase de quem só perguntou «quanto custa?», as perguntas exigidas, a cidade inclusive, ANTES dos horários, e o nome logo depois do horário escolhido). O <valor_e_horario> diz
+ * que vale mais que o roteiro, mas o roteiro vinha antes no prompt e o bloco da etapa, no fim, mandava «siga o roteiro». Aqui o PRÓPRIO roteiro é alinhado à regra: cada original tem de existir
+ * no texto (o teste confere; sem isso a troca viraria no-op calado). Só entra com o jeito `taxaObrigatoria` (hoje só Boa Vista); os outros roteiros ligados ficam byte a byte como estão.
+ */
+export const TROCAS_DO_ROTEIRO_COM_A_REGRA_DO_VALOR: ReadonlyArray<readonly [string, string]> = [
+  [
+    'vale menos que <conversa_direta>, se ela existir, inclusive sobre as perguntas exigidas abaixo.',
+    'vale menos que <conversa_direta> e que <valor_e_horario>, se existirem, inclusive sobre as perguntas exigidas abaixo.',
+  ],
+  [
+    'As perguntas que a unidade EXIGE antes de marcar (cidade, convênio, o que a lista <falta_para_agendar> pede, segurança clínica) continuam e vêm ANTES do passo 3, uma por mensagem; só a <conversa_direta> pode dispensá-las. O roteiro só corta as perguntas a mais: impacto no dia a dia, "o que já tentou", exames, intensidade.)',
+    'Nesta unidade as perguntas exigidas seguem o <valor_e_horario>, que vale mais que este roteiro: a cidade NÃO bloqueia os horários (vai perguntada na mesma mensagem deles) e só a pergunta de UM sinal de alerta, se a fala for vaga, vem antes do valor. O roteiro só corta as perguntas a mais: impacto no dia a dia, "o que já tentou", exames, intensidade.)',
+  ],
+  [
+    'Se foi o valor («quanto custa?»), o valor da consulta é essa frase, completo como está nas Fontes, ainda SEM horários (ele não disse o que sente nem passou pelas perguntas exigidas): os horários vêm junto do valor quando o passo 3 chegar. Depois acolha e faça UMA pergunta: o que ele está sentindo (ou a que a unidade já faz primeiro).',
+    'Se foi o valor («quanto custa?») e ele ainda NÃO contou o que sente, NÃO diga o valor ainda (regra desta unidade, <valor_e_horario>): acolha e faça UMA pergunta: onde dói e há quanto tempo. Se ele insistir no valor ou disser que só quer o valor, o valor da consulta, completo como está nas Fontes, vai na 1ª frase.',
+  ],
+  [
+    'assim que as perguntas exigidas (cidade, convênio, sinal de alerta, <falta_para_agendar>) estiverem respondidas. Se ele perguntou o preço, o valor é a PRIMEIRA frase da resposta, do jeito que está nas Fontes (ou na <oferta_da_campanha>, se vigente e se for da consulta), com o sinal, o antecipado ou o convênio se a unidade tem. ÚNICA exceção: ainda falta uma pergunta exigida (é o caso do passo 1, quando a abertura é «quanto custa?»). Aí a mensagem é o valor (se ele perguntou) em UMA frase mais só essa pergunta, e o par valor + horários vem na mensagem seguinte, na primeira em que não falte nenhuma.',
+    'assim que ele contar a dor (agora ou antes, também respondendo à sua pergunta), mesmo sem pedir o valor de novo: o valor da consulta, completo como está nas Fontes (ou na <oferta_da_campanha>, se vigente e se for da consulta), é a PRIMEIRA frase, e os horários vão na MESMA mensagem, com o pedido do antecipado no Pix para garantir o horário (<valor_e_horario>). Se ele ainda NÃO contou a dor, vale o passo 1: a pergunta da dor primeiro.',
+  ],
+  [
+    'Escolheu um horário: UMA mensagem que repete dia e hora e pede só o que falta para marcar (nome completo, se ainda não tem). O resto (cadastro, agendar_consulta, sinal) é o fluxo da unidade, sem mudar.',
+    `Escolheu um horário: ${PASSO_DA_TAXA_DEPOIS_DO_HORARIO.replace(/^escolhido o horário, /, '')}. O resto (cadastro, agendar_consulta) é o fluxo da unidade, sem mudar.`,
+  ],
+];
 
 /** A chave está ligada nesta unidade? (Caxias e Petrópolis nunca, mesmo com linha gravada ou `*`.) */
 export function roteiroDeConversaLigado(slug: string | null | undefined, env: NodeJS.ProcessEnv = process.env): boolean {
