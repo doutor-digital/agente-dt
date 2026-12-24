@@ -269,6 +269,8 @@ export interface DadosDaUnidade {
   textos?: Readonly<Record<string, string>>;
   /** prefixo dos modelos desta unidade na Meta ("parau_"); sem isto o nome na Meta é o nome base */
   prefixoModelos?: string;
+  /** prefixo curto dos modelos criados pela Kapso («imp_»), quando a unidade tem (`dadosModelos.prefixoMetaCurto`); o nome real vem de `nomeDoModeloAprovado` */
+  prefixoMetaCurto?: string;
   /**
    * Unidade que NÃO recebe pagamento antecipado (`unidadeSemAntecipado`: Timbó, só paga no dia). Nela a régua nunca cobra Pix: `prepagamento` e
    * `prepagamento-pendente` não saem, mesmo que alguém tenha marcado «Pagamento antecipado» na conversa (ou que a marca tenha vindo de uma importação).
