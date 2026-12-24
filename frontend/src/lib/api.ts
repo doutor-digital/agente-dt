@@ -83,6 +83,43 @@ const apiBase = import.meta.env.VITE_API_URL
 
 /** O que a carga de implantação faria, sem escrever nada. */
 /** Uma automação do catálogo, com o estado desta unidade. Espelha `backend/src/lib/automacoes.ts`. */
+// ── checklist da clínica nova (CRM Atende + IA): espelha backend/src/lib/checklist-clinica/conferir.ts ──
+export type StatusChecklist = 'feito' | 'falta' | 'nao_se_aplica' | 'sem_dado';
+export interface ItemChecklist {
+  id: string;
+  bloco: number;
+  blocoNome: string;
+  titulo: string;
+  quem: string[];
+  quando: string;
+  licao: string | null;
+  robo: boolean;
+  condicional: string | null;
+  aviso: string | null;
+  status: StatusChecklist;
+  manual: boolean;
+  prova: string;
+  prazo: string | null;
+  vencido: boolean;
+  obs: string | null;
+  marcadoPor: string | null;
+  marcadoEm: string | null;
+}
+export interface BlocoChecklist {
+  bloco: number;
+  nome: string;
+  itens: ItemChecklist[];
+}
+export interface ChecklistClinica {
+  unidade: { slug: string; nome: string };
+  dataEntrega: string | null;
+  hoje: string;
+  faltam: number;
+  proximoVencido: ItemChecklist | null;
+  avisos: string[];
+  blocos: BlocoChecklist[];
+}
+
 export type EstadoAutomacao = 'ligado' | 'seco' | 'desligado';
 export type RiscoAutomacao = 'move-cartao' | 'manda-mensagem' | 'escreve-campo' | 'cria-tarefa' | 'manda-dado-externo' | 'comportamento';
 
@@ -389,6 +426,19 @@ export const api = {
       { aplicar: true, ...(meses ? { meses } : {}) },
       { timeout: 600_000 }, // criar 180 cartões leva minutos, com pausa entre cada um
     );
+    return data;
+  },
+  // ── checklist da clínica nova: só leitura + marcação à mão (tabela checklist_clinica_marcacao) ──
+  async checklistClinica(unitId: string): Promise<ChecklistClinica> {
+    const { data } = await http.get<ChecklistClinica>(`/units/${unitId}/checklist`, { timeout: 60_000 });
+    return data;
+  },
+  async checklistMarcar(unitId: string, itemId: string, status: 'feito' | 'nao_se_aplica' | 'falta', obs?: string): Promise<ChecklistClinica> {
+    const { data } = await http.put<ChecklistClinica>(`/units/${unitId}/checklist/itens/${encodeURIComponent(itemId)}`, { status, obs });
+    return data;
+  },
+  async checklistEntrega(unitId: string, dataEntrega: string | null): Promise<ChecklistClinica> {
+    const { data } = await http.put<ChecklistClinica>(`/units/${unitId}/checklist/entrega`, { data: dataEntrega });
     return data;
   },
   // ── automações: o que está ligado em cada unidade (a tela que substitui abrir o .env da VPS) ──

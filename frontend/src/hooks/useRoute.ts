@@ -27,6 +27,7 @@ const TAB_TO_SLUG: Record<AppTab, string> = {
   'follow-up': 'follow-up',
   'crm-franquia': 'crm-franquia',
   implantacao: 'implantacao',
+  checklist: 'checklist',
   automacoes: 'automacoes',
   'saude-ia': 'saude-ia',
   resultados: 'resultados',
