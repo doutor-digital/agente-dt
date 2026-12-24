@@ -54,7 +54,7 @@ import { carregarRede, semDraSofiaNaDH, type UnidadeDaRede } from './rede-doutor
 import { semNomeForaDaAgenda } from './nome-na-resposta.js';
 import { semVocativoInventado } from './vocativo-inventado.js';
 import { avaliarChamadaFinal, INSTRUCAO_REFAZER_CTA } from './cta-final.js';
-import { anteporOValor, avaliarValorDaConsulta, unidadeTemRegraDePrecoPropria, valorDoPlanoDaUnidade, valoresComOPlano, deveGarantirDepoisDoGuardrail, instrucaoRefazerComOValor, precoDepoisDaDorEstado, refeitaSemHorarioInventado, respostaTemOValor, tituloDoPasso, type MotivoDoValor } from './preco-depois-da-dor.js';
+import { anteporOValor, avaliarValorDaConsulta, valorDoPlanoDaUnidade, valoresComOPlano, deveGarantirDepoisDoGuardrail, instrucaoRefazerComOValor, precoDepoisDaDorEstado, refeitaSemHorarioInventado, respostaTemOValor, tituloDoPasso, type MotivoDoValor } from './preco-depois-da-dor.js';
 import { fraseDoValorDaConsulta, valoresDaConsulta } from './prompt-composer.js';
 import { falaDePacienteEmTratamento } from './fala-de-paciente.js';
 import { registrarSimulacao } from '../lib/so-no-papel.js';
@@ -191,7 +191,7 @@ import { registrarFalhaDaIa, registrarPausaPropria } from '../lib/pausa-propria.
 import { handoffCaladoNaUnidade } from '../lib/pausa-equipe.js';
 import { aplicarMigrationsDoCheckpointer } from './checkpointer-setup.js';
 import { fraseDaUnidade } from './sem-promessa-de-retorno.js';
-import { jeitoDaConversa } from './conversa-direta.js';
+import { chavePixJaEnviada, jeitoDaConversa } from './conversa-direta.js';
 
 let checkpointerInstance: PostgresSaver | null = null;
 
@@ -1211,9 +1211,12 @@ export async function buildAgentGraph(
     if (etapaLigada && paraEtapa.atual) {
       const fatosAgora = fatosDoTurnoAtual(state.fatosDoTurno, state.traceId || recorder.traceId);
       const consultouNesteTurno = (fatosAgora?.horariosOferecidos?.length ?? 0) > 0;
-      const etapaDoTurno: ResultadoDaEtapa = consultouNesteTurno
+      const etapaDoTurnoBase: ResultadoDaEtapa = consultouNesteTurno
         ? { ...paraEtapa.atual, consultaVelha: false, consultouAgenda: true, idadeDaConsultaHoras: 0, horariosVencidos: [] }
         : paraEtapa.atual;
+      // taxa obrigatória (Boa Vista): a chave Pix já foi enviada? (só muda o texto de «confirmar» com a chave do valor ligada)
+      const etapaDoTurno: ResultadoDaEtapa =
+        unit.spineBookingRequiresPayment && chavePixJaEnviada(nonSystemMessages.filter((m) => m.getType() === 'ai').map((m) => aiTextFromContent(m.content)), unit.pixKey) ? { ...etapaDoTurnoBase, chavePixJaEnviada: true } : etapaDoTurnoBase;
       // o que o CÓDIGO decidiu sobre o comprovante (só ele sabe se «não peça de novo» vale)
       const a = comprovante.analise;
       const situacaoDoComprovante: SituacaoDoComprovante = a?.aceito
@@ -2084,7 +2087,7 @@ export async function buildAgentGraph(
           });
           return comFrase;
         };
-        const doValor = foraDoEscopo ? null : avaliarValorDaConsulta({ falas, fatos: fatosDoTurno.valor, resposta: textoFinal, valores: valoresDaUnidade, valorAoContarADor: unidadeTemRegraDePrecoPropria(unit.slug), segurarFalaVagaDeSinal: !jeitoDaConversa(unit).semPerguntaDeAlerta });
+        const doValor = foraDoEscopo ? null : avaliarValorDaConsulta({ falas, fatos: fatosDoTurno.valor, resposta: textoFinal, valores: valoresDaUnidade });
         if (valorJaRefeito && !valorResultadoGravado) {
           // Segunda passagem do turno (a refeita foi consultar a agenda e voltou, já com a instrução no fim do sistema): agora a resposta tem de trazer o valor; se não trouxe, volta a ORIGINAL
           // (a que ia sair antes de a trava agir). A agenda dela já foi conferida pela trava da agenda, acima, nesta mesma passagem.

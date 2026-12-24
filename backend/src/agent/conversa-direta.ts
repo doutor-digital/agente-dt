@@ -104,6 +104,20 @@ export const PASSO_DA_TAXA_DEPOIS_DO_HORARIO =
   'escolhido o horário, a PRÓXIMA mensagem é só sobre a taxa de agendamento (o antecipado no Pix, a chave Pix e o pedido do comprovante), sem pedir nome nem telefone e sem dizer que a vaga está garantida ou reservada; o nome completo só vem depois do comprovante (ver <agendamento>)';
 
 /**
+ * O mesmo passo DEPOIS que a chave Pix já foi enviada (Boa Vista): a etapa fica em «confirmar» até a leitura de imagem aceitar o comprovante, e dizer a cada turno «a próxima mensagem é só a taxa» fazia a Sofia
+ * reenviar a chave a quem só perguntou o endereço. Com a chave já enviada: responde o que ele perguntou, lembra do comprovante em UMA frase e só reenvia a chave se ele pedir.
+ */
+export const PASSO_DA_TAXA_COM_A_CHAVE_JA_ENVIADA =
+  'a chave Pix JÁ foi enviada nesta conversa: NÃO a reenvie, nem repita o pedido da taxa por inteiro; responda o que ele perguntou (endereço, dúvida) e lembre do comprovante em UMA frase, sem pedir nome nem telefone e sem dizer que a vaga está garantida ou reservada; reenvie a chave só se ele pedir; o nome completo só vem depois do comprovante (ver <agendamento>)';
+
+/** Alguma fala da Sofia já trouxe a chave Pix da unidade? Compara só letras e números (CPF/CNPJ com ou sem pontuação, e-mail, telefone). Sem chave cadastrada: falso. */
+export function chavePixJaEnviada(falasDaSofia: readonly string[], pixKey: string | null | undefined): boolean {
+  const norma = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}@]/gu, '');
+  const chave = norma(pixKey ?? '');
+  return chave.length >= 8 && falasDaSofia.some((t) => norma(t).includes(chave));
+}
+
+/**
  * A linha do sinal de alerta do <valor_e_horario>. Fala VAGA ("dormência", "formigamento"): a pergunta de UM sinal vem ANTES do valor (a mesma de <falta_para_agendar>), a não ser
  * que a unidade tenha a chave `sem-pergunta-de-alerta` (então vale o <conversa_direta>: sem pergunta de segurança, acolhe e segue).
  */

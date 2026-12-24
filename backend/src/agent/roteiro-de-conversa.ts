@@ -51,6 +51,14 @@ export const TROCAS_DO_ROTEIRO_COM_A_REGRA_DO_VALOR: ReadonlyArray<readonly [str
     'Escolheu um horário: UMA mensagem que repete dia e hora e pede só o que falta para marcar (nome completo, se ainda não tem). O resto (cadastro, agendar_consulta, sinal) é o fluxo da unidade, sem mudar.',
     `Escolheu um horário: ${PASSO_DA_TAXA_DEPOIS_DO_HORARIO.replace(/^escolhido o horário, /, '')}. O resto (cadastro, agendar_consulta) é o fluxo da unidade, sem mudar.`,
   ],
+  [
+    'o valor só vai antes dos horários na exceção abaixo',
+    'o valor só vai sozinho, sem os horários, quando ele insiste no valor antes de contar a dor (passo 1)',
+  ],
+  [
+    'A pergunta de sinal de alerta da unidade, quando ela existe, continua e vem antes dos horários (salvo <conversa_direta> mandar não perguntar).',
+    'A pergunta de UM sinal de alerta só vem quando a fala é vaga («formigamento», «dormência», «perna fraca»), e vem ANTES do valor e dos horários (<valor_e_horario>); dor dita com clareza e sem sinal vago vai direto ao passo 3.',
+  ],
 ];
 
 /** A chave está ligada nesta unidade? (Caxias e Petrópolis nunca, mesmo com linha gravada ou `*`.) */
