@@ -15,6 +15,8 @@ import { prisma } from '../lib/prisma.js';
 import { CAIXAS_REGUA, CAMPO_VISTO_CONVERSA, type Vistos, type Visto } from '../lib/chatwoot-regua.js';
 import { chatDoChatwoot } from '../lib/chatwoot-regua-worker.js';
 import { ajustesDaUnidade, bancoDosRobos } from '../lib/robos-estado.js';
+import { janelasDaUnidade } from '../lib/chatwoot-regua-janela.js';
+import { fusoDaUnidade } from '../lib/fuso.js';
 import { recarregarAutomacoes } from '../lib/automacoes-estado.js';
 import { portaDoChatwoot } from '../lib/chatwoot-porta.js';
 import { createKommoClientSemFreio } from '../services/kommo.service.js';
@@ -95,7 +97,11 @@ async function portasReais(caixa: number, slug: string): Promise<PortasDosCampos
       return chat.valoresDoAtributo('motivo_nao_agendamento');
     },
     async ajustesDaRegua() {
-      return (await ajustesDaUnidade(bancoDosRobos(), slug)).regua;
+      // com as janelas da unidade (fuso e follow-up seg–sex da rede da Suzanne): o prazo de cada regra tem de ser o MESMO do worker (`limiteDe`)
+      const regua = (await ajustesDaUnidade(bancoDosRobos(), slug)).regua;
+      const u = await unidade();
+      const cfg = await prisma.unitChatwoot.findUnique({ where: { unitId: u.id }, select: { reguaJanela: true } });
+      return { ...regua, janelas: janelasDaUnidade(fusoDaUnidade(u), cfg?.reguaJanela) };
     },
     async marcarVisto(id, campo, valor, agora) {
       if (campo === CAMPO_VISTO_CONVERSA) throw new Error('marca da conversa inteira não é desta ferramenta');

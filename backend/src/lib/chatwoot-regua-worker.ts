@@ -81,6 +81,9 @@ import {
   type Mudanca,
   type Visto,
 } from './chatwoot-regua.js';
+import type { Unit } from '@prisma/client';
+import { janelasDaUnidade } from './chatwoot-regua-janela.js';
+import { fusoDaUnidade } from './fuso.js';
 import { configDaUnidade, nomeDoModeloAprovado, prefixoCurtoDaCaixa, prefixoCurtoDaUnidade, prefixoDaCaixa } from './chatwoot-unidades.js';
 import { ehConversaJunta, maisTarde, reguaPorPessoa, ultimaDaPessoa } from './chatwoot-regua-pessoa.js';
 import { caixasDoCartaoUnicoNaLista } from './chatwoot-cartao-unico-caixas.js';
@@ -784,7 +787,9 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
   const ajustes = deps.ajustes ? await deps.ajustes(slug) : SEM_AJUSTES;
   // a chave `chatwoot-regua-sem-candidato`: desligada (ou fora do piloto) o objeto é o MESMO de antes, sem o campo novo
   const estadoDoCandidato = estadoDaReguaSemCandidato(slug, deps.estadoDaRotina);
-  const ajustesDoCiclo = ajustesComCandidato(ajustes.regua, estadoDoCandidato);
+  // as janelas de envio da unidade entram nos ajustes da régua (só quando a unidade as trouxe; sem elas, o objeto é o MESMO de antes)
+  const ajustesDaCandidata = ajustesComCandidato(ajustes.regua, estadoDoCandidato);
+  const ajustesDoCiclo = unidade.janelas ? { ...ajustesDaCandidata, janelas: unidade.janelas } : ajustesDaCandidata;
   const { conversas, atividades, truncada } = await lerConversas(chat, caixa, agora);
   const quemFala = quemFalaPorTelefone(conversas.map((c) => ({ c, atividade: atividades.get(c.id) ?? 0 })));
 
@@ -1446,7 +1451,7 @@ export function chatDaCaixa(ctx: ContextoChatwoot, caixa: number): Chat | null {
  * O que a régua precisa saber da unidade (nome, Pix, valor antecipado, textos e prefixo dos modelos DESTA unidade). Uma função só: o ciclo da régua e o
  * preenchimento do modelo mandado à mão pela atendente usam a MESMA montagem, para nunca divergirem.
  */
-export function dadosDaUnidadeDaRegua(unit: Parameters<typeof precosDaConsulta>[0] & { name: string; pixKey: string | null } & FlagsDePagamento, slug: string, caixa: number | null): DadosDaUnidade {
+export function dadosDaUnidadeDaRegua(unit: Parameters<typeof precosDaConsulta>[0] & { name: string; pixKey: string | null } & FlagsDePagamento & Partial<Pick<Unit, 'businessHoursTimezone' | 'spineTimezone'>>, slug: string, caixa: number | null): DadosDaUnidade {
   const curto = caixa ? prefixoCurtoDaCaixa(caixa) : prefixoCurtoDaUnidade(slug);
   return {
     nome: unit.name,
@@ -1461,6 +1466,8 @@ export function dadosDaUnidadeDaRegua(unit: Parameters<typeof precosDaConsulta>[
     ...(curto ? { prefixoMetaCurto: curto } : {}),
     // unidade que só recebe no dia: a régua não cobra Pix (nenhuma outra unidade muda: o campo só aparece quando é verdade)
     ...(unidadeSemAntecipado(unit) ? { semAntecipado: true } : {}),
+    // a janela de envio: o fuso da unidade (Boa Vista é UTC−4) e, se ela escreveu `unit_chatwoot.regua_janela`, a de follow-up/resgate dela (rede da Suzanne: seg–sex 07–21 h, sem feriado)
+    janelas: janelasDaUnidade(fusoDaUnidade(unit), configDaUnidade(slug)?.reguaJanela),
   };
 }
 
