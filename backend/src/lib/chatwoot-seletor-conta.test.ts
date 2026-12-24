@@ -807,3 +807,21 @@ test('negar (404 num login que já tinha o item) tira o item do menu', async () 
   (m.janela.ddAbrirSeletorDeClinica as () => void)(); await tick();
   assert.ok(!itemDoMenu(m), 'o servidor deixou de liberar esta pessoa: o item sai');
 });
+
+test('CAMADAS: o seletor fica ACIMA do painel do Funil (Gestor etc.) e do «Cadastrar e agendar», e ABAIXO do modal de notas e do menu extra (z-index lidos dos blocos de verdade)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const ler = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
+  const zDe = (fonte: string, ancora: string): number => {
+    const i = fonte.indexOf(ancora); assert.ok(i >= 0, `âncora não achada: ${ancora}`);
+    const m = /z-index:\s*(\d{9,10})/.exec(fonte.slice(i, i + 400)); assert.ok(m, `sem z-index perto de: ${ancora}`);
+    return Number(m[1]);
+  };
+  const funil = zDe(ler('../controllers/funil.controller.ts'), "cam.style.cssText = 'position:fixed;top:0;right:0;bottom:0;z-index:");
+  const cadastrar = zDe(ler('./chatwoot-cadastrar-agendar-ui.ts'), 'z-index:2147483000');
+  const notas = zDe(ler('./chatwoot-aparencia-notas.ts'), 'z-index:2147483100');
+  const extras = zDe(ler('./chatwoot-aparencia-extras.ts'), 'z-index:2147483200');
+  const seletor = Number(/#dd-seletor\{[^}]*z-index:(\d+)/.exec(ui.CSS_SELETOR_CONTA.replace(/\$\{R\}/g, '#dd-seletor'))?.[1] ?? /z-index:(\d+)/.exec(ui.CSS_SELETOR_CONTA)![1]);
+  assert.ok(seletor > funil && seletor > cadastrar, `o seletor (${seletor}) tem de cobrir o painel do Funil (${funil}) e o «Cadastrar e agendar» (${cadastrar}): senão o Gestor cobre a tela e o foco fica preso numa tela invisível`);
+  assert.ok(seletor < notas && seletor < extras, `o seletor (${seletor}) fica abaixo do modal de notas (${notas}) e do menu extra (${extras})`);
+  assert.equal(seletor, 2147483050);
+});
