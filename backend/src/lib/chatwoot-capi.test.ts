@@ -1502,3 +1502,14 @@ test('evento de cópia bloqueado para sempre NÃO consulta o Chatwoot de novo a 
   assert.equal(leituras, 1, 'uma consulta só; as outras decisões vêm da memória');
   assert.deepEqual(compras(t), ['chatwoot-10-Purchase']);
 }));
+
+test('NÃO É LEAD (etiqueta nao-lead/curriculo/interno): chega em Agendado e nada vai para a Meta (nem lê o clique)', async () => {
+  const comEtiqueta = (id: number, etapa: string, labels: string[]) => ({ ...bruta(id, { etapa }), labels });
+  const t = montar({ conversas: [comEtiqueta(10, 'Novo lead', ['nao-lead']), comEtiqueta(11, 'Novo lead', ['curriculo']), comEtiqueta(12, 'Novo lead', ['interno'])], cliques: { 10: CLIQUE, 11: CLIQUE, 12: CLIQUE } });
+  await t.ciclo('ligado', T0);
+  t.estado.conversas = [comEtiqueta(10, 'Agendado', ['nao-lead']), comEtiqueta(11, 'Agendado', ['curriculo']), comEtiqueta(12, 'Agendado', ['interno'])];
+  const r = await t.ciclo('ligado', min(10));
+  assert.equal(r.enviados, 0);
+  assert.equal(t.enviados.length, 0);
+  assert.deepEqual(t.buscasDeClique, [], 'nem lê o clique do anúncio');
+});
