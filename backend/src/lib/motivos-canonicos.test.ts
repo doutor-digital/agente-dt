@@ -4,7 +4,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MOTIVOS_CANONICOS, aniversarioCala, classeDoMotivo, escadaDePerdidoCala, motivoCanonico, motivosDaClasse, motivosSemLigacoes, normalizarMotivo, roboComercialCala, type ClasseDoMotivo } from './motivos-canonicos.js';
+import { MOTIVOS_CANONICOS, PADRAO_SEM_CONDICOES_COM_DATA, aniversarioCala, ehNaoPerturbar, roboDeEsperaCala, classeDoMotivo, escadaDePerdidoCala, motivoCanonico, motivosDaClasse, motivosSemLigacoes, normalizarMotivo, roboComercialCala, type ClasseDoMotivo } from './motivos-canonicos.js';
 
 // os módulos abaixo carregam o ambiente (logger/env): só depois de pôr os valores de teste
 process.env.KOMMO_SUBDOMAIN ??= 'teste';
@@ -112,4 +112,25 @@ test('motivosDaClasse devolve os nomes (para o lado Kommo, depois)', () => {
 
 test('a normalização local é a MESMA do kommo-schema (cópia deliberada para a régua pura não puxar o ambiente)', () => {
   for (const t of ['Não interagiu', 'NAOINTERAGIU', ' Plano de Saúde ', 'Currículo / Não é paciente', 'Fornecedor/propaganda', 'ÇÃO-éíü 12', '']) assert.equal(normalizarMotivo(t), normalizarNome(t), t);
+});
+
+test('espera com «Retomar em»: «Sem condições» manda na data ATUAL (padrão do João, 24/12), data velha cala; os que encerram calam mesmo com data; a troca é uma linha', () => {
+  assert.equal(PADRAO_SEM_CONDICOES_COM_DATA, 'manda');
+  assert.equal(roboDeEsperaCala('Sem condições'), false);
+  assert.equal(roboDeEsperaCala('Sem condições financeiras', undefined, true), false);
+  assert.equal(roboDeEsperaCala('Sem condições', undefined, false), true, 'data velha: calado');
+  for (const n of [...DECIDIDOS.encerra, ...DECIDIDOS['precisa-de-gente'], ...DECIDIDOS['nao-e-paciente'], ...DECIDIDOS.tratamento]) assert.equal(roboDeEsperaCala(n), true, n);
+  for (const n of [...DECIDIDOS.trabalha, 'Lead morto']) assert.equal(roboDeEsperaCala(n), false, n);
+  assert.equal(roboDeEsperaCala('Sem condições', { semCondicoes: 'cala', semCondicoesComData: 'cala' }), true, 'a troca de uma linha');
+  assert.equal(roboDeEsperaCala('Sem condições', { semCondicoes: 'trabalha', semCondicoesComData: 'cala' }), false, '«trabalha» da unidade vence');
+  assert.equal(roboComercialCala('Sem condições'), true, 'a reativação e o resto seguem calados: a data NUNCA os libera');
+});
+
+test('ehNaoPerturbar reconhece as grafias; o aniversário de «Cancelamento de tratamento» segue saindo', () => {
+  assert.equal(ehNaoPerturbar(' não  perturbar '), true);
+  assert.equal(ehNaoPerturbar('NAO PERTURBAR'), true);
+  assert.equal(ehNaoPerturbar('Sem interesse'), false);
+  assert.equal(ehNaoPerturbar(null), false);
+  assert.equal(aniversarioCala('Cancelamento de tratamento'), false);
+  assert.equal(aniversarioCala('Plano de saúde'), true);
 });

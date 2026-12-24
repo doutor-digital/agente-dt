@@ -7,7 +7,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { decidirRegua, type ConversaRegua, type DadosDaUnidade, type MensagemResumo, type Visto, type AjustesDaRegua } from './chatwoot-regua.js';
+import { candidatos, decidirRegua, type ConversaRegua, type DadosDaUnidade, type MensagemResumo, type Visto, type AjustesDaRegua } from './chatwoot-regua.js';
 
 const U: DadosDaUnidade = { nome: 'Doutor Hérnia Parauapebas', pixKey: 'pix@parau.com', valorAntecipado: 250 };
 const Z = (s: string) => new Date(s);
@@ -35,6 +35,7 @@ const AS_11: Array<[number, string, string[]]> = [
 function conv(attrs: Record<string, unknown>, etiquetas: string[] = [], ultima: MensagemResumo | null = null): ConversaRegua {
   return { id: 10, nome: 'maria da silva', etiquetas, attrs, criadaEm: Z('2026-10-01T12:00:00Z'), atendente: 'Ana', ultima };
 }
+const pub = (quando: string, saida = false, privada = false, texto?: string): MensagemResumo => ({ saida, privada, autorId: saida ? 7 : null, autorTipo: saida ? 'user' : 'contact', criadaEm: Z(quando), ...(texto ? { texto } : {}) });
 const visto = (valor: string, desde: string, inicial = false): Visto => ({ valor, desde: Z(desde), inicial });
 
 /** varre de `de` até `ate` de 30 em 30 min (como o worker, acumulando o «feitos») e devolve as regras que saíram */
@@ -150,4 +151,108 @@ test('aniversário: motivo que encerra segura (agora também «Não perturbar»)
   assert.deepEqual(dec({ motivo_nao_agendamento: 'Não perturbar' }), []);
   assert.deepEqual(dec({ motivo_nao_agendamento: 'Sem interesse' }), []);
   assert.deepEqual(dec({ motivo_nao_agendamento: 'Cancelamento de tratamento' }), ['aniversario']);
+});
+
+
+// ── a regra simplificada depois da 2ª revisão do sênior (24/12, #900) ───────────────────────────────────────────────────
+//  R1 o `motivo_nao_agendamento` é ATUAL em toda etapa de ANTES da avaliação; só é velho depois (Pós-consulta, Compareceu, Fechou, tratamento);
+//  R2 «Sem condições» + data: só `espera-retomar` e `espera-retomada2`, e só com a data atual; NUNCA a reativação;
+//  R3 os 7 motivos antigos no campo velho calam SÓ os esquecidos; R4 quem já é paciente só é calado por «Não perturbar» e SAIR no parabéns; R5 o tempo corre pelo `decidirRegua`.
+
+const aqui = (attrs: Record<string, unknown>, vistos: Record<string, Visto> = BASE, extra: Partial<ConversaRegua> = {}, ajustes?: AjustesDaRegua) =>
+  [...new Set(candidatos({ ...conv(attrs), ...extra } as ConversaRegua, new Map(Object.entries(vistos)), ajustes).map((k) => k.regra))].sort();
+const ESPERA = { retomar_em: '2027-01-10', motivo_espera: 'Exames' };
+const ESP = ['espera-retomada2', 'espera-retomar']; // em ordem alfabética (o que `aqui` devolve)
+const ESP_NO_TEMPO = ['espera-retomar', 'espera-retomada2']; // na ordem em que saem (o que `varrer` devolve)
+const REA = ['rotina-reativacao', 'exlead-60', 'exlead-90'];
+const CLASSES_QUE_ENCERRAM = ['Informação para terceiro', 'Currículo', 'Financeiramente vulnerável', 'Caso enviado para a franquia', 'Sem interesse', 'Plano de saúde', 'Bandeira vermelha', 'Fornecedor/propaganda', 'Cancelamento de tratamento', 'Não perturbar'];
+
+test('R1 antes da avaliação o motivo de não agendar é ATUAL: a espera e a reativação calam nas classes que encerram, em TODA etapa de antes (a medida do sênior)', () => {
+  for (const etapa of ['Em espera', 'Resgate', 'Sofia qualifica', 'Esperando humano', 'Novo lead', 'Frio', 'Perdido', 'Agendado', '']) {
+    for (const m of CLASSES_QUE_ENCERRAM) {
+      const r = aqui({ ...(etapa ? { etapa } : {}), motivo_nao_agendamento: m, ...ESPERA });
+      assert.deepEqual(r.filter((x) => [...ESP, ...REA].includes(x)), [], `${etapa || 'sem etapa'} · ${m}`);
+    }
+    // controle: motivo que trabalha segue com a espera
+    assert.deepEqual(aqui({ ...(etapa ? { etapa } : {}), motivo_nao_agendamento: 'Vai se organizar', ...ESPERA }).filter((x) => ESP.includes(x)), ESP, `${etapa || 'sem etapa'} · controle`);
+  }
+});
+
+test('R1b depois da avaliação o motivo de não agendar é VELHO: não cala a espera nem a decisão (Pós-consulta, Compareceu, Fechou, tratamento); o da avaliação cala', () => {
+  const vPos = { ...BASE, etapa: visto('Pós-consulta', '2026-11-18T12:00:00Z') };
+  for (const etapa of ['Pós-consulta', 'Compareceu', 'Fechou']) {
+    for (const velho of CLASSES_QUE_ENCERRAM.filter((m) => m !== 'Não perturbar')) {
+      assert.deepEqual(aqui({ etapa, motivo_nao_agendamento: velho, ...ESPERA }, vPos).filter((x) => ESP.includes(x)), ESP, `${etapa} · velho ${velho}`);
+    }
+    assert.deepEqual(aqui({ etapa, motivo_nao_fechamento: 'Plano de saúde', ...ESPERA }, vPos).filter((x) => ESP.includes(x)), [], `${etapa} · motivo da avaliação cala`);
+  }
+  assert.deepEqual(aqui({ funil: 'Tratamento', etapa_tratamento: 'Em tratamento', motivo_nao_agendamento: 'Sem interesse', ...ESPERA }), [], 'em tratamento a régua comercial nem roda');
+});
+
+test('R2 «Sem condições» + «Retomar em»: manda SÓ as duas da espera, SÓ com a data atual, e NUNCA a reativação; data velha e sem data: nada', () => {
+  const PERD = { ...BASE, etapa: visto('Perdido', '2026-12-01T12:00:00Z') };
+  const attrs = { etapa: 'Perdido', motivo_nao_agendamento: 'Sem condições', motivo_espera: 'Exames' };
+  // o caso do sênior: data de 01/09/2026, anterior à entrada em Perdido (01/12): nada sai
+  assert.deepEqual(aqui({ ...attrs, retomar_em: '2026-09-01' }, PERD), []);
+  assert.deepEqual(aqui({ ...attrs }, PERD), [], 'sem data');
+  // data atual: as duas da espera, nenhuma reativação
+  assert.deepEqual(aqui({ ...attrs, retomar_em: '2027-01-10' }, PERD), ESP);
+  for (const m of ['Sem condições', 'Sem condições financeiras']) assert.deepEqual(aqui({ etapa: 'Frio', motivo_nao_agendamento: m, ...ESPERA }), ESP, `Frio · ${m}`);
+  // política da unidade: «cala» também a espera
+  assert.deepEqual(aqui({ ...attrs, retomar_em: '2027-01-10' }, PERD, {}, { politicaDeMotivos: { semCondicoes: 'cala', semCondicoesComData: 'cala' } }), []);
+  // pelo tempo (decidirRegua): só a espera sai, a reativação nunca
+  const saiu = varrer(conv({ ...attrs, retomar_em: '2027-01-12' }), PERD, '2026-12-02T12:00:00Z', '2027-05-15T00:00:00Z');
+  assert.deepEqual(saiu, ESP_NO_TEMPO);
+  assert.deepEqual(varrer(conv({ ...attrs, retomar_em: '2026-09-01' }), PERD, '2026-12-02T12:00:00Z', '2027-05-15T00:00:00Z'), [], 'data velha: nada, nunca');
+});
+
+test('R3 os 7 motivos antigos no campo velho calam SÓ os esquecidos; a espera sai igual à main (Pós-consulta, «Sem interesse» velho, «me chama dia 10»)', () => {
+  const vPos = { ...BASE, etapa: visto('Pós-consulta', '2026-11-18T12:00:00Z') };
+  const NEG = ['esquecido-neg-1', 'esquecido-neg-2', 'esquecido-neg-3'];
+  const r = aqui({ etapa: 'Pós-consulta', motivo_nao_agendamento: 'Sem interesse', ...ESPERA }, vPos);
+  assert.deepEqual(r.filter((x) => ESP.includes(x)), ESP, 'a espera sai');
+  assert.deepEqual(r.filter((x) => NEG.includes(x)), [], 'os esquecidos calam (paridade com o teste de «esquecidos»)');
+  // um velho que NÃO é dos 7 não cala nem os esquecidos
+  assert.deepEqual(aqui({ etapa: 'Pós-consulta', motivo_nao_agendamento: 'Sem condições', motivo_nao_fechamento: 'Decidir com a familia' }, vPos).filter((x) => NEG.includes(x)), NEG);
+  assert.deepEqual(aqui({ etapa: 'Pós-consulta', motivo_nao_agendamento: 'Informação para terceiro' }, vPos).filter((x) => NEG.includes(x)), NEG);
+});
+
+test('R4 aniversário de quem é paciente (Entrada, Em tratamento, Alta, Fechou): só «Não perturbar» e SAIR calam; motivo de perda velho NÃO cala', () => {
+  const com = (attrs: Record<string, unknown>, extra: Partial<ConversaRegua> = {}) => aqui(attrs, BASE, { aniversarioEm: '2026-11-17', ...extra }).filter((x) => x.startsWith('aniversario'));
+  const pacientes: Array<Record<string, unknown>> = [
+    { funil: 'Tratamento', etapa_tratamento: 'Entrada' },
+    { funil: 'Tratamento', etapa_tratamento: 'Em tratamento' },
+    { funil: 'Tratamento', etapa_tratamento: 'Alta' },
+    { etapa: 'Fechou' },
+  ];
+  for (const p of pacientes) {
+    for (const campo of ['motivo_nao_fechamento', 'motivo_nao_agendamento']) {
+      for (const velho of ['Sem condições financeiras', 'Sem condições', 'Plano de saúde', 'Sem interesse', 'Financeiramente vulnerável']) {
+        assert.equal(com({ ...p, [campo]: velho }).length, 1, `${JSON.stringify(p)} ${campo} ${velho}`);
+      }
+      assert.deepEqual(com({ ...p, [campo]: 'Não perturbar' }), [], `${JSON.stringify(p)} ${campo} Não perturbar`);
+    }
+    // SAIR na última fala do paciente
+    assert.deepEqual(com(p, { ultima: pub('2026-11-17T11:00:00Z', false, false, 'sair') } as Partial<ConversaRegua>), [], `SAIR ${JSON.stringify(p)}`);
+  }
+  // quem ainda NÃO é paciente: o motivo atual cala (Perdido «Sem condições»; Pós-consulta com «Sem condições» da avaliação), o velho não
+  assert.deepEqual(com({ etapa: 'Perdido', motivo_nao_agendamento: 'Sem condições' }), []);
+  assert.deepEqual(com({ etapa: 'Pós-consulta', motivo_nao_fechamento: 'Sem condições financeiras' }), []);
+  assert.equal(com({ etapa: 'Pós-consulta', motivo_nao_agendamento: 'Sem condições' }).length, 1);
+});
+
+test('R5 pelo `decidirRegua` ao longo do tempo: as classes que encerram nunca mandam nada com data; «Sem condições» só as 2 da espera; o controle mostra o que sai e o que NUNCA sai (comportamento antigo, registrado)', () => {
+  const PERD = { ...BASE, etapa: visto('Perdido', '2026-12-01T12:00:00Z') };
+  const FRIO = { ...BASE, etapa: visto('Frio', '2026-12-01T12:00:00Z') };
+  const ate = '2027-05-15T00:00:00Z';
+  for (const m of CLASSES_QUE_ENCERRAM) {
+    assert.deepEqual(varrer(conv({ etapa: 'Perdido', motivo_nao_agendamento: m, retomar_em: '2027-01-12', motivo_espera: 'Exames' }), PERD, '2026-12-02T12:00:00Z', ate), [], `Perdido · ${m}`);
+    assert.deepEqual(varrer(conv({ etapa: 'Frio', motivo_nao_agendamento: m, retomar_em: '2027-01-12', motivo_espera: 'Exames' }), FRIO, '2026-12-02T12:00:00Z', ate), [], `Frio · ${m}`);
+  }
+  assert.deepEqual(varrer(conv({ etapa: 'Frio', motivo_nao_agendamento: 'Sem condições', retomar_em: '2027-01-12', motivo_espera: 'Exames' }), FRIO, '2026-12-02T12:00:00Z', ate), ESP_NO_TEMPO);
+  // controle em Frio: a escada inteira da espera e da reativação sai
+  assert.deepEqual(varrer(conv({ etapa: 'Frio', motivo_nao_agendamento: 'Vai se organizar', retomar_em: '2027-01-12', motivo_espera: 'Exames' }), FRIO, '2026-12-02T12:00:00Z', ate), [...ESP_NO_TEMPO, ...REA]);
+  // controle em Perdido COM data futura: a escada 48/96/120 h e a espera saem, mas a reativação de 30 d (contada da entrada em Perdido) cai ANTES da data e fica segurada
+  // (`retomarFuturo`); como o de 60 e o de 90 exigem o de 30, NUNCA saem. É o comportamento de ANTES deste PR, não mudou: fica registrado aqui.
+  assert.deepEqual(varrer(conv({ etapa: 'Perdido', motivo_nao_agendamento: 'Não interagiu', retomar_em: '2027-01-12', motivo_espera: 'Exames' }), PERD, '2026-12-02T12:00:00Z', ate), [...ESCADA, ...ESP_NO_TEMPO]);
 });
