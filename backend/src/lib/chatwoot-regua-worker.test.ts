@@ -8,19 +8,19 @@ import assert from 'node:assert/strict';
 import { automacaoPorId, verificarCatalogo } from './automacoes.js';
 import { AUTOMACAO_DA_REGRA, CAIXAS_REGUA } from './chatwoot-regua.js';
 import { chaveDoTelefone, mesmoTelefone } from './chatwoot-lida.js';
-import { _esquecerConectores, ehFalaHumanaDaEquipe, robosDaContaDaRegua, cicloDaCaixa, finalDoTelefone, paramsDoTemplate, SUFIXO_SEM_TEMPLATE, type EnvioTemplate, numeroDaGerente, avisoDaGerenteDoBanco, MAX_ETIQUETAS_POR_CICLO, MAX_MENSAGENS_POR_CICLO, quemFalaPorTelefone, type Armazem, type Chat, type DepsDoCiclo, type LinhaVista } from './chatwoot-regua-worker.js';
+import { _esquecerContatos, _esquecerConectores, ehFalaHumanaDaEquipe, robosDaContaDaRegua, cicloDaCaixa, finalDoTelefone, paramsDoTemplate, SUFIXO_SEM_TEMPLATE, type EnvioTemplate, numeroDaGerente, avisoDaGerenteDoBanco, MAX_ETIQUETAS_POR_CICLO, MAX_MENSAGENS_POR_CICLO, quemFalaPorTelefone, type Armazem, type Chat, type DepsDoCiclo, type LinhaVista } from './chatwoot-regua-worker.js';
 import type { DadosDaUnidade, MensagemResumo, Mudanca } from './chatwoot-regua.js';
 
 const U: DadosDaUnidade = { nome: 'Doutor Hérnia Parauapebas', pixKey: 'pix@parau.com', valorAntecipado: 250 };
 const unix = (s: string) => Math.floor(new Date(s).getTime() / 1000);
 
-function bruta(id: number, o: { attrs?: Record<string, unknown>; labels?: string[]; ultima?: { tipo: number; autor: number; privada?: boolean; quando?: string }; nome?: string; telefone?: string } = {}) {
+function bruta(id: number, o: { attrs?: Record<string, unknown>; labels?: string[]; ultima?: { tipo: number; autor: number; privada?: boolean; quando?: string }; nome?: string; telefone?: string; contato?: number } = {}) {
   return {
     id,
     created_at: unix('2026-10-01T12:00:00Z'),
     labels: o.labels ?? [],
     custom_attributes: o.attrs ?? {},
-    meta: { sender: { name: o.nome ?? 'Maria da Silva', phone_number: o.telefone ?? (id <= 1 ? '+5594999990000' : `+55949${String(90000000 + id).slice(-8)}`) }, assignee: { name: 'Ana' } },
+    meta: { sender: { ...(o.contato ? { id: o.contato } : {}), name: o.nome ?? 'Maria da Silva', phone_number: o.telefone ?? (id <= 1 ? '+5594999990000' : `+55949${String(90000000 + id).slice(-8)}`) }, assignee: { name: 'Ana' } },
     last_non_activity_message: o.ultima ? { message_type: o.ultima.tipo, private: o.ultima.privada ?? false, created_at: unix(o.ultima.quando ?? '2026-11-16T10:00:00Z'), sender: { id: o.ultima.autor, type: 'user' } } : null,
   };
 }
@@ -1103,6 +1103,20 @@ test('SAIR: quem pediu (em qualquer conversa, qualquer data) não recebe rotina;
   assert.equal(c.mensagens.filter((m) => !m.privada).length, 1);
 });
 
+test('rotina (aniversário): contato com «nao-perturbar» no CONTATO não recebe; tirou a etiqueta, sai (depois da validade da leitura)', async () => {
+  _esquecerContatos();
+  const f = armazemFalso();
+  const c = chatFalso(() => [bruta(9, { attrs: { etapa: 'Esperando humano' }, contato: 55 })], { aprovados: ['parau_rotina_aniversario'] });
+  let doContato: string[] = ['nao-perturbar'];
+  await cicloDeAniversario(f, c, 3, 'ligado', { pediuSair: async () => null, etiquetasDoContato: async () => doContato });
+  assert.equal(c.mensagens.length, 0);
+  assert.equal(f.disparos.some((x) => x.regra === 'aniversario'), false);
+  doContato = [];
+  _esquecerContatos(); // a validade da leitura (30 min com a etiqueta) passou
+  await cicloDeAniversario(f, c, 3, 'ligado', { pediuSair: async () => null, etiquetasDoContato: async () => doContato });
+  assert.equal(c.mensagens.filter((m) => !m.privada).length, 1);
+});
+
 test('usuário do conector: o profile falhando = UMA chamada por ciclo (não uma por conversa), seguindo com o conjunto padrão; sucesso fica guardado; a chave leva o token', async () => {
   _esquecerConectores();
   let chamadas = 0;
@@ -1472,4 +1486,122 @@ test('fase 2a (revisão do sênior): o Pix do sinal (prepagamento) SAI mesmo com
   etapa = 'Agendado';
   await cicloDaCaixa(d, 2, 'x', 'ligado', U, new Date('2026-11-16T12:10:00Z'));
   assert.ok(c.mensagens.some((m) => !m.privada), 'o Pix do sinal saiu');
+});
+
+// ── Imperatriz (23/12/2026): modelos da Kapso com prefixo curto + sufixo aleatório ──────────────────────────────────
+// No código antigo o nome procurado era `imperatriz_consulta_lembrete_vespera`: a Meta só tem `imp_consulta_lembrete_vespera_5avbzs` e a régua calava com «template não aprovado».
+const IMP = { ...U, nome: 'Doutor Hérnia Imperatriz', prefixoModelos: 'imperatriz_' };
+const VESP_IMP = 'imp_consulta_lembrete_vespera_5avbzs';
+async function vesperaDaImperatriz(unidade: DadosDaUnidade, aprovados: Record<string, number | null>) {
+  const arm = armazemFalso();
+  const c = chatFalso(() => [bruta(1, { attrs: CONSULTA, ultima: CLINICA })], { aprovados, ultimaDoPaciente: new Date('2026-11-14T10:00:00Z') });
+  await cicloDaCaixa(deps(arm.armazem, c.chat), 3, SLUG, 'ligado', unidade, ANTES_DA_VESPERA);
+  const resumo = await cicloDaCaixa(deps(arm.armazem, c.chat), 3, SLUG, 'ligado', unidade, VESPERA);
+  return { ...arm, ...c, resumo };
+}
+
+test('Imperatriz: com o prefixo curto na configuração, o lembrete da véspera sai pelo modelo REAL da Kapso (imp_…_sufixo)', async () => {
+  const { mensagens, resumo } = await vesperaDaImperatriz({ ...IMP, prefixoMetaCurto: 'imp_' }, { [VESP_IMP]: 2, imp_consulta_confirmada_xjgk61: 3 });
+  assert.equal(resumo.comTemplate, 1);
+  assert.equal(mensagens.length, 1);
+  assert.equal(mensagens[0]!.privada, false);
+  assert.deepEqual(mensagens[0]!.template, { nome: VESP_IMP, idioma: 'pt_BR', variaveis: [MARIA.nome, MARIA.quando] });
+});
+
+test('Imperatriz SEM o prefixo curto: segue como antes (nota «não aprovado», nada sai) — o conserto só vale onde a configuração o escreve', async () => {
+  const { mensagens, resumo } = await vesperaDaImperatriz(IMP, { [VESP_IMP]: 2 });
+  assert.equal(resumo.comTemplate, 0);
+  assert.equal(resumo.semTemplate, 1);
+  assert.equal(mensagens.length, 1);
+  assert.equal(mensagens[0]!.privada, true);
+  assert.match(mensagens[0]!.texto, /template imperatriz_consulta_lembrete_vespera ainda não aprovado na Meta/);
+});
+
+test('Imperatriz: o modelo real pede outro número de variáveis → a nota cita o NOME REAL (imp_…) e o problema, e nada sai', async () => {
+  const { mensagens, resumo } = await vesperaDaImperatriz({ ...IMP, prefixoMetaCurto: 'imp_' }, { [VESP_IMP]: 3 });
+  assert.equal(resumo.comTemplate, 0);
+  assert.equal(mensagens[0]!.privada, true);
+  assert.match(mensagens[0]!.texto, new RegExp(`template ${VESP_IMP} na Meta pede 3 variável\\(is\\) e a régua tem 2`));
+});
+
+test('a unidade do prefixo curto NÃO usa o modelo de outra unidade da mesma WABA', async () => {
+  const { mensagens, resumo } = await vesperaDaImperatriz({ ...IMP, prefixoMetaCurto: 'imp_' }, { mar_consulta_lembrete_vespera_abc123: 2 });
+  assert.equal(resumo.comTemplate, 0);
+  assert.equal(mensagens[0]!.privada, true);
+});
+
+// ── a régua respeita as etiquetas do CONTATO (retomada, encerramento, rotinas); lembrete de consulta não ──────────────────
+// No código antigo a régua só lia a etiqueta da CONVERSA: o contato importado com `ia-pausada` recebia a retomada de Perdido assim que uma conversa nascia.
+async function perdidoComContato(contatoDeEtiquetas: (id: number) => Promise<string[] | null>, o: { modo?: 'seco' | 'ligado'; ligarPorta?: boolean; chamadas?: number[] } = {}) {
+  _esquecerContatos();
+  const { armazem, disparos } = armazemFalso();
+  let etapa = '';
+  const c = chatFalso(() => [bruta(1, { attrs: etapa ? { etapa } : {}, contato: 77 })]);
+  const lidos = o.chamadas ?? [];
+  const d: DepsDoCiclo = {
+    ...deps(armazem, c.chat),
+    pediuSair: async () => null,
+    ...(o.ligarPorta === false ? {} : { etiquetasDoContato: async (id: number) => { lidos.push(id); return contatoDeEtiquetas(id); } }),
+  };
+  const modo = o.modo ?? 'ligado';
+  await cicloDaCaixa(d, 2, 'x', modo, U, new Date('2026-11-16T12:00:00Z'));
+  etapa = 'Perdido';
+  await cicloDaCaixa(d, 2, 'x', modo, U, new Date('2026-11-16T12:10:00Z'));
+  const resumo = await cicloDaCaixa(d, 2, 'x', modo, U, new Date('2026-11-18T12:10:00Z'));
+  return { mensagens: c.mensagens, disparos, resumo, lidos };
+}
+
+test('contato com ia-pausada / sem-follow-up / nao-perturbar: a retomada de Perdido 48 h NÃO sai (a conversa não tem etiqueta nenhuma)', async () => {
+  for (const etiqueta of ['ia-pausada', 'sem-follow-up', 'nao-perturbar', 'não-perturbar', ' IA-Pausada ']) {
+    const r = await perdidoComContato(async () => ['importado', etiqueta]);
+    assert.equal(r.mensagens.length, 0, etiqueta);
+    assert.deepEqual(r.disparos, [], etiqueta);
+    assert.ok(r.resumo.noContato >= 1, etiqueta);
+  }
+});
+
+test('controle: contato SEM essas etiquetas (ou régua sem a porta) → a mesma retomada sai', async () => {
+  const livre = await perdidoComContato(async () => ['importado', 'vip']);
+  assert.equal(livre.mensagens.length, 1);
+  const semPorta = await perdidoComContato(async () => ['ia-pausada'], { ligarPorta: false });
+  assert.equal(semPorta.mensagens.length, 1);
+});
+
+test('no SECO o contato marcado também não vira «enviaria» no registro', async () => {
+  const r = await perdidoComContato(async () => ['ia-pausada'], { modo: 'seco' });
+  assert.deepEqual(r.disparos, []);
+  assert.equal(r.mensagens.length, 0);
+});
+
+test('lado seguro: não deu para ler as etiquetas do contato (erro ou null) → a retomada NÃO sai; quando voltar a ler, sai', async () => {
+  let estado: 'erro' | 'nulo' | 'ok' = 'erro';
+  const lido = async () => {
+    if (estado === 'erro') throw new Error('Chatwoot 502');
+    return estado === 'nulo' ? null : [];
+  };
+  const r1 = await perdidoComContato(lido);
+  assert.equal(r1.mensagens.length, 0);
+  assert.ok(r1.resumo.noContato >= 1);
+  estado = 'nulo';
+  assert.equal((await perdidoComContato(lido)).mensagens.length, 0);
+  estado = 'ok';
+  assert.equal((await perdidoComContato(lido)).mensagens.length, 1);
+});
+
+test('custo: o contato é lido UMA vez por validade, mesmo com vários ciclos e várias regras', async () => {
+  const chamadas: number[] = [];
+  await perdidoComContato(async () => ['ia-pausada'], { chamadas });
+  assert.deepEqual(chamadas, [77]); // 2 ciclos com candidato a cada um, 1 leitura
+});
+
+test('o lembrete de consulta marcada segue saindo para contato com ia-pausada (serviço do que o paciente marcou) e nem lê o contato', async () => {
+  _esquecerContatos();
+  const { armazem } = armazemFalso();
+  const lidos: number[] = [];
+  const { chat, mensagens } = chatFalso(() => [bruta(1, { attrs: CONSULTA, contato: 77 })]);
+  const d: DepsDoCiclo = { ...deps(armazem, chat), pediuSair: async () => null, etiquetasDoContato: async (id) => { lidos.push(id); return ['ia-pausada']; } };
+  await cicloDaCaixa(d, 2, 'x', 'ligado', U, new Date('2026-11-16T12:00:00Z'));
+  await cicloDaCaixa(d, 2, 'x', 'ligado', U, VESPERA);
+  assert.ok(mensagens.some((m) => !m.privada), 'o lembrete saiu');
+  assert.deepEqual(lidos, []);
 });

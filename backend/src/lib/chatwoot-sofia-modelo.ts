@@ -48,7 +48,7 @@ import { idsDaIntegracao } from './chatwoot-horario-combinado.js';
 import { falasDaConversa, portaoDoCartao, type Fala, type PortasDaIa, type MemoriaDaIa } from './chatwoot-ia.js';
 import { candidatasDoRegistro, notaDeGenteDepois, pausouDesde, type EventoDoRegistro } from './chatwoot-sofia-retomada.js';
 import { janelaDe24hAberta, primeiroNome, proximaDataDaConversa, renderizar, variaveisDoModeloCampoACampo, type ConversaRegua, type DadosDaUnidade } from './chatwoot-regua.js';
-import { nomeDoModeloNaMeta } from './chatwoot-unidades.js';
+import { nomeDoModeloAprovado } from './chatwoot-unidades.js';
 import { FINALIDADE_DA_REGUA } from './modelos-finalidades.js';
 import type { EnvioTemplate } from './chatwoot-regua-worker.js';
 
@@ -126,7 +126,7 @@ export function candidatosAprovados(aprovados: AprovadosDaCaixa, u: DadosDaUnida
   const r: CandidatoAprovado[] = [];
   for (const modelo of MODELOS_ESCOLHIVEIS) {
     if (textos[modelo.base] === undefined) continue;
-    const nomeNaMeta = nomeDoModeloNaMeta(modelo.base, u.prefixoModelos);
+    const nomeNaMeta = nomeDoModeloAprovado(modelo.base, u.prefixoModelos, u.prefixoMetaCurto, aprovados);
     if (!aprovados.has(nomeNaMeta)) continue;
     r.push({ modelo, nomeNaMeta, naMeta: aprovados.get(nomeNaMeta) ?? null });
   }
