@@ -21,6 +21,7 @@ import { registrarSimulacao } from './so-no-papel.js';
 import { desfechoImpossivel, motivoParaEvitar, passarPeloPortaoDoDegrau } from './follow-up-um-cerebro.js';
 import { optOut } from './etiquetas-auto.js';
 import { conversaPediuParaSair, MOTIVO_OPT_OUT_NO_CARTAO, MOTIVO_PEDIU_PARA_SAIR, vereditoNaHoraDoEnvio } from './follow-up-trava-final.js';
+import { funilComercial } from './ponte-cartao.js';
 
 const SWEEP_MS = 60_000;
 
@@ -82,6 +83,8 @@ export function inicioDaJanela(agora: Date = new Date()): Date {
 }
 
 interface EstadoDoLead {
+  /** O funil do cartão. 142 e 143 existem em TODO funil (no TRATAMENTO são ALTA e TRATAMENTO CANCELADO): só o par (funil, etapa) identifica a etapa. */
+  pipelineId: number | null;
   statusId: number | null;
   lossReasonId: number | null;
   /** Campo "Pausar IA" marcado no cartao: um humano assumiu a conversa. */
@@ -203,6 +206,7 @@ async function etapasDosLeads(unit: {
         ? l.custom_fields_values?.find((f) => f.field_id === pausaId)
         : undefined;
       mapa.set(l.id, {
+        pipelineId: l.pipeline_id ?? null,
         statusId: l.status_id ?? null,
         lossReasonId: l.loss_reason_id ?? null,
         pausada: campoMarcado(campoPausa?.values?.[0]?.value),
@@ -219,11 +223,33 @@ async function etapasDosLeads(unit: {
   return mapa;
 }
 
-function regraPara(
+/** Os dois ids que existem em TODO funil do Kommo: 142 (GANHO; no TRATAMENTO é ALTA) e 143 (PERDIDO; no TRATAMENTO é TRATAMENTO CANCELADO). Qualquer outro id de etapa é de um funil só. */
+export const ETAPAS_DE_TODO_FUNIL: ReadonlySet<number> = new Set([142, 143]);
+
+/**
+ * A etapa do cartão conta como a da regra? Para 142/143 só se o cartão está no funil COMERCIAL da unidade (`funilComercialId` null = não deu para ler = não conta);
+ * os demais ids de etapa são de um funil só e contam sempre. Usada pela cobrança (`regraPara`) e pelo fechamento da escada interrompida pela janela.
+ */
+export function etapaValeNoFunil(statusId: number, pipelineId: number | null, funilComercialId: number | null): boolean {
+  if (!ETAPAS_DE_TODO_FUNIL.has(statusId)) return true;
+  return funilComercialId != null && pipelineId === funilComercialId;
+}
+
+/**
+ * A escada que vale para este cartão, ou null. As regras (`follow_up_rules`) são do funil COMERCIAL da unidade.
+ *
+ * 142 e 143 valem nos DOIS funis: um cartão em TRATAMENTO › TRATAMENTO CANCELADO (143) com o motivo «Não interagiu» casava com a regra do PERDIDO comercial e
+ * recebia a escada de recuperação de lead frio. Para esses dois ids a regra só vale se o cartão está no funil comercial; `funilComercialId` null (não deu para ler
+ * qual é) = não casa: na dúvida a régua não fala. Os demais ids de etapa são de um funil só (medido: as 50 etapas com regra ligada, em 13 unidades, estão no funil
+ * COMERCIAL): o id já diz o funil e nada muda para eles, nem quando o funil comercial não pôde ser lido.
+ */
+export function regraPara(
   regras: Array<{ statusId: number; lossReasonId: number | null; steps: unknown }>,
-  estado: EstadoDoLead,
+  estado: Pick<EstadoDoLead, 'pipelineId' | 'statusId' | 'lossReasonId'>,
+  funilComercialId: number | null,
 ): Degrau[] | null {
   if (estado.statusId == null) return null;
+  if (!etapaValeNoFunil(estado.statusId, estado.pipelineId, funilComercialId)) return null;
   const doMotivo = regras.find(
     (r) => r.statusId === estado.statusId && r.lossReasonId === estado.lossReasonId,
   );
@@ -232,6 +258,39 @@ function regraPara(
   if (!escolhida) return null;
   const passos = escolhida.steps as Degrau[];
   return Array.isArray(passos) && passos.length > 0 ? passos : null;
+}
+
+const FALHA_DO_FUNIL_MS = 5 * 60_000;
+const FUNIL_TTL_MS = 10 * 60_000;
+const falhasDoFunil = new Map<string, number>();
+const cacheDoFunil = new Map<string, { em: number; id: number }>();
+const ultimoAvisoDeFunil = new Map<string, number>();
+
+/**
+ * O funil COMERCIAL da conta da unidade, pelo MESMO critério da Ponte (`funilComercial`, ponte-cartao.ts): o que se chama COMERCIAL; sem esse nome, o principal.
+ * Pelo nome vem primeiro porque é onde as regras vivem (medido: 13 unidades com régua, cada uma com UM funil COMERCIAL e um TRATAMENTO; as etapas das regras são todas do
+ * COMERCIAL) e não depende de o `is_main` da conta estar certo. Cache de 10 min. null = não consegui ler: só as regras de 142/143 ficam de fora nesta volta (uma falha não
+ * se repete a cada varredura de 60 s: 5 min de descanso, um aviso). Só lê quando a unidade TEM regra de 142/143 (as outras não dependem dele).
+ *
+ * Não usa `funisDaConta` (rotina-nucleo.ts): ele puxa `rotina-nucleo → nao-paciente → trava-perda → follow-up-worker`, um ciclo de import que derrubava o servidor no boot.
+ */
+async function funilComercialDaUnidade(unit: Parameters<typeof createKommoClient>[0] & { id: string; slug: string }, regras: ReadonlyArray<{ statusId: number }>): Promise<number | null> {
+  if (!regras.some((r) => ETAPAS_DE_TODO_FUNIL.has(r.statusId))) return null;
+  const hit = cacheDoFunil.get(unit.id);
+  if (hit && Date.now() - hit.em < FUNIL_TTL_MS) return hit.id;
+  const falhouEm = falhasDoFunil.get(unit.id);
+  if (falhouEm && Date.now() - falhouEm < FALHA_DO_FUNIL_MS) return null;
+  try {
+    const f = funilComercial(await createKommoClient(unit).listPipelines());
+    if (!f) throw new Error('a conta não tem funil COMERCIAL nem principal');
+    falhasDoFunil.delete(unit.id);
+    cacheDoFunil.set(unit.id, { em: Date.now(), id: f.id });
+    return f.id;
+  } catch (err) {
+    falhasDoFunil.set(unit.id, Date.now());
+    logger.warn({ err: String(err), unit: unit.slug }, 'follow-up: não consegui ler o funil comercial — as regras de GANHO/PERDIDO (142/143) ficam de fora por 5 min');
+    return null;
+  }
 }
 
 let timer: NodeJS.Timeout | null = null;
@@ -359,7 +418,11 @@ async function varrer(): Promise<void> {
       });
       if (regras.length === 0) continue;
 
+      // 142/143 existem nos dois funis: a regra deles só vale para cartão do funil COMERCIAL (as demais etapas não dependem disto).
+      const funilComercialId = await funilComercialDaUnidade(unit, regras);
+
       const etapas = await etapasDosLeads(unit);
+      let barradosPorFunil = 0;
 
       const candidatas = await prisma.conversation.findMany({
         where: {
@@ -427,8 +490,12 @@ async function varrer(): Promise<void> {
           continue;
         }
 
-        const ESCADA_DA_REGRA = regraPara(regras, estado);
-        if (!ESCADA_DA_REGRA) continue;
+        const ESCADA_DA_REGRA = regraPara(regras, estado, funilComercialId);
+        if (!ESCADA_DA_REGRA) {
+          // cartão em 142/143 de OUTRO funil (TRATAMENTO) com regra de 142/143 na unidade: é o que este filtro barra — conta, para dar para ver em produção
+          if (estado.statusId != null && !etapaValeNoFunil(estado.statusId, estado.pipelineId, funilComercialId) && regras.some((r) => r.statusId === estado.statusId)) barradosPorFunil++;
+          continue;
+        }
         if (conv.followUpStep >= ESCADA_DA_REGRA.length) continue;
 
         const paradoMin = (Date.now() - conv.lastMessageAt.getTime()) / 60_000;
@@ -586,8 +653,13 @@ async function varrer(): Promise<void> {
         await enviarDegrau(unit, conv, proximo, alvo, ESCADA_DA_REGRA.length, estado.titulo, estado.statusId, reservadoEm, Math.round(paradoMin - proximo.aposMin));
       }
 
+      if (barradosPorFunil > 0 && Date.now() - (ultimoAvisoDeFunil.get(unit.id) ?? 0) > 30 * 60_000) {
+        ultimoAvisoDeFunil.set(unit.id, Date.now());
+        logger.info({ unit: unit.slug, barrados: barradosPorFunil, funilComercialId }, 'follow-up: cartões em 142/143 fora do funil comercial NÃO recebem a escada do PERDIDO (por volta; aviso a cada 30 min)');
+      }
+
       // Escada que a janela de 24 h interrompeu no meio: fecha e marca «Sem resposta», como o último degrau (a despedida NÃO sai fora de hora).
-      await fecharEscadasQueAJanelaEncerrou(unit, regras, etapas).catch((err) =>
+      await fecharEscadasQueAJanelaEncerrou(unit, regras, etapas, funilComercialId).catch((err) =>
         logger.warn({ err: String(err), unit: unit.slug }, 'follow-up: falha ao fechar escadas interrompidas pela janela — segue'),
       );
     }
@@ -634,13 +706,16 @@ function escadaDoCartao(regras: ReadonlyArray<{ statusId: number; lossReasonId?:
  */
 export function escadaFechadaPelaJanela(
   conv: { followUpStep: number; followUpLastAt: Date | null; followUpStoppedReason: string | null; lastMessageAt: Date },
-  estado: Pick<EstadoDoLead, 'statusId' | 'lossReasonId' | 'pausada' | 'naoContatar' | 'paciente'> | undefined,
+  estado: Pick<EstadoDoLead, 'pipelineId' | 'statusId' | 'lossReasonId' | 'pausada' | 'naoContatar' | 'paciente'> | undefined,
   regras: ReadonlyArray<{ statusId: number; lossReasonId?: number | null; steps: unknown }>,
   agora: Date,
+  funilComercialId: number | null,
 ): boolean {
   if (conv.followUpStep < 1 || conv.followUpLastAt === null || conv.followUpStoppedReason !== null) return false;
   if ((agora.getTime() - conv.lastMessageAt.getTime()) / 60_000 <= JANELA_WHATSAPP_MIN) return false;
   if (!estado || estado.statusId == null) return false;
+  // a mesma regra de funil da cobrança: um cartão em TRATAMENTO CANCELADO (143) não tem a escada do PERDIDO comercial, então não ganha o fechamento dela
+  if (!etapaValeNoFunil(estado.statusId, estado.pipelineId, funilComercialId)) return false;
   if (estado.pausada || estado.naoContatar || estado.paciente || ehIntocavel(estado.lossReasonId)) return false;
   const escada = escadaDoCartao(regras, estado.statusId, estado.lossReasonId);
   if (!escada || conv.followUpStep >= escada.length) return false;
@@ -669,7 +744,8 @@ export interface DepsDaJanela {
 export async function fecharEscadasInterrompidas(
   d: DepsDaJanela,
   regras: ReadonlyArray<{ statusId: number; lossReasonId?: number | null; steps: unknown }>,
-  etapas: ReadonlyMap<number, Pick<EstadoDoLead, 'statusId' | 'lossReasonId' | 'pausada' | 'naoContatar' | 'paciente'>>,
+  etapas: ReadonlyMap<number, Pick<EstadoDoLead, 'pipelineId' | 'statusId' | 'lossReasonId' | 'pausada' | 'naoContatar' | 'paciente'>>,
+  funilComercialId: number | null,
   maximo: number = MAX_FECHAMENTOS_POR_VOLTA,
 ): Promise<number> {
   let fechadas = 0;
@@ -677,7 +753,7 @@ export async function fecharEscadasInterrompidas(
     if (fechadas >= maximo) break;
     const leadId = Number(conv.leadId);
     if (!Number.isFinite(leadId)) continue;
-    if (!escadaFechadaPelaJanela(conv, etapas.get(leadId), regras, d.agora())) continue;
+    if (!escadaFechadaPelaJanela(conv, etapas.get(leadId), regras, d.agora(), funilComercialId)) continue;
     try {
       const barrada = await d.barrar(conv);
       if (barrada) {
@@ -694,7 +770,7 @@ export async function fecharEscadasInterrompidas(
   return fechadas;
 }
 
-async function fecharEscadasQueAJanelaEncerrou(unit: Unit, regras: ReadonlyArray<{ statusId: number; lossReasonId: number | null; steps: unknown }>, etapas: ReadonlyMap<number, EstadoDoLead>): Promise<void> {
+async function fecharEscadasQueAJanelaEncerrou(unit: Unit, regras: ReadonlyArray<{ statusId: number; lossReasonId: number | null; steps: unknown }>, etapas: ReadonlyMap<number, EstadoDoLead>, funilComercialId: number | null): Promise<void> {
   const parar = (convId: string, motivo: string) => prisma.conversation.updateMany({ where: { id: convId, followUpStoppedReason: null }, data: { followUpStoppedReason: motivo } });
   const fechadas = await fecharEscadasInterrompidas(
     {
@@ -737,6 +813,7 @@ async function fecharEscadasQueAJanelaEncerrou(unit: Unit, regras: ReadonlyArray
     },
     regras,
     etapas,
+    funilComercialId,
   );
   if (fechadas > 0) logger.info({ unit: unit.slug, fechadas }, 'follow-up: escadas interrompidas pela janela fechadas nesta volta');
 }
