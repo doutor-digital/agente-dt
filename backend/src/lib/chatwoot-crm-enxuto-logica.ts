@@ -61,7 +61,10 @@ export const LOGICA_CRM_ENXUTO_JS = String.raw`(function(){
       if (respostaAutomatica(m)) continue;
       humano = true; break;
     }
-    if (!humano) { var ws = Number(chat.waiting_since) || 0; if (ws > 0 && (t === null || ws < t)) t = ws; }
+    // conversa aberta pelo lembrete de consulta (etiqueta lembrete-consulta) sem fala do paciente: o waiting_since é o da CRIAÇÃO, não de um paciente esperando
+    var marcada = false, rot = chat.labels || [];
+    for (var r = 0; r < rot.length; r++) if (String(rot[r]).replace(/^\s+|\s+$/g, '').toLowerCase() === 'lembrete-consulta') marcada = true;
+    if (!humano && !marcada) { var ws = Number(chat.waiting_since) || 0; if (ws > 0 && (t === null || ws < t)) t = ws; }
     return t;
   }
   function segundosEsperando(chat, agoraMs){

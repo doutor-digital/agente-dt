@@ -19,6 +19,7 @@
  */
 import { createHash } from 'node:crypto';
 import { sufixoEnvDaUnidade } from './chatwoot-unidades.js';
+import { semFalaDoPaciente } from './chatwoot-lembrete-marca.js';
 import { nomeParaGravar, type MapaDeEtapas } from './chatwoot-etapas.js';
 import { agendadosPorPagamento, agendadosAgoraEPassou, type AgendadosPorPagamento } from './agendados-pagamento.js';
 import { DIA_MS, data10, diaEmBelem, nomeDe, semInteracao, somar, str, sim } from './chatwoot-hoje.js';
@@ -260,6 +261,8 @@ export function leadDaConversa(c: any, ref: Referral | null): LeadAnalisado {
 
 /** Conversa criada dentro da janela. */
 export const criadaNaJanela = (c: any, p: JanelaDoPeriodo) => {
+  // conversa aberta pelo lembrete de consulta em que o paciente ainda não falou (etiqueta `lembrete-consulta`) não é lead: não amanhece, não agenda, não custa consulta
+  if (semFalaDoPaciente(c?.labels)) return false;
   const t = Number(c?.created_at) * 1000;
   return Number.isFinite(t) && t >= p.inicioMs && t <= p.fimMs;
 };
@@ -430,7 +433,7 @@ interface Cartoes {
 function cartoesDa(conversas: any[], janela: JanelaDoPeriodo, agora: number, agendaram: ReadonlySet<number>): Cartoes {
   const coorte = conversas.filter((c) => criadaNaJanela(c, janela));
   const nao = coorte.filter((c) => semInteracao(c, agora)).length;
-  const porId = new Set(conversas.map((c) => Number(c.id)));
+  const porId = new Set(conversas.filter((c) => !semFalaDoPaciente(c?.labels)).map((c) => Number(c.id)));
   const pagaram = conversas.filter((c) => {
     if (!etiquetasDe(c).includes('pagou-antecipado')) return false;
     const t = Number(c?.last_activity_at ?? c?.timestamp) * 1000;

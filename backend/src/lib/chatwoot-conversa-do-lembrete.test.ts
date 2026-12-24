@@ -16,7 +16,7 @@ import {
   portasDoChatwoot,
   varrerConversasDoLembrete,
   _esquecerAbertas,
-  DIAS_A_FRENTE,
+  ultimoDiaDaJanela,
   MAX_ABERTURAS_POR_CICLO,
   type DepsDoCiclo,
   type PortasDoLembrete,
@@ -56,7 +56,22 @@ test('candidatos: consulta comercial de pé em hoje..+2 dias; um por pessoa; for
   ];
   const nomes = candidatosDaAgenda(agenda, HOJE).map((c) => c.nome);
   assert.deepEqual(nomes, ['José Souza', 'Maria Silva', 'Ana Lima']); // por dia e hora
-  assert.equal(DIAS_A_FRENTE, 3);
+});
+
+test('véspera de segunda: a janela vai até o PRÓXIMO dia útil + 1 (sexta enxerga a segunda; quinta de Natal também)', () => {
+  assert.equal(ultimoDiaDaJanela('2026-12-23'), '2026-12-25'); // quarta → quinta + 1
+  assert.equal(ultimoDiaDaJanela('2026-12-18'), '2026-12-22'); // sexta → segunda + 1
+  assert.equal(ultimoDiaDaJanela('2026-12-24'), '2026-12-29'); // quinta: 25 é Natal, 26–27 fim de semana → segunda 28 + 1
+  assert.equal(ultimoDiaDaJanela('2026-12-27'), '2026-12-29'); // domingo → segunda + 1
+  // a consulta de segunda às 08h de quem não tem conversa: na sexta ela já entra (antes só abria na segunda 08h, depois da véspera)
+  const sexta = candidatosDaAgenda([ag('Cliente Segunda', '2026-12-21', { timeLocal: '08:00' }), ag('Cliente Terca', '2026-12-22'), ag('Cliente Quarta', '2026-12-23')], '2026-12-18');
+  assert.deepEqual(sexta.map((c) => c.nome), ['Cliente Segunda', 'Cliente Terca']);
+});
+
+test('consulta de HOJE que já passou não ganha conversa; a que ainda vai acontecer, sim', () => {
+  const agenda = [ag('Ja Passou', HOJE, { timeLocal: '10:00' }), ag('Vai Vir', HOJE, { timeLocal: '16:30' }), ag('Amanha Cedo', '2026-12-24', { timeLocal: '07:00' })];
+  assert.deepEqual(candidatosDaAgenda(agenda, HOJE, '14:00').map((c) => c.nome), ['Vai Vir', 'Amanha Cedo']);
+  assert.deepEqual(candidatosDaAgenda(agenda, HOJE).map((c) => c.nome).sort(), ['Amanha Cedo', 'Ja Passou', 'Vai Vir']); // sem relógio, como antes
 });
 
 test('candidatos: agendamento sem id, sem nome ou sem dia não entra', () => {
@@ -147,6 +162,15 @@ test('decidir: dois contatos com o mesmo telefone = não adivinha; leitura do CR
   assert.deepEqual(novo, { tipo: 'abrir', contato: null, telefone: '+5599981110001' });
 });
 
+test('telefone do cadastro que não é celular do Brasil → «telefone-invalido» (sem tentar criar contato a cada 15 min)', async () => {
+  let leituras = 0;
+  const p = { contatosPorTelefone: async () => { leituras++; return []; }, caixasDoContato: async () => [] };
+  for (const f of ['1234567890123', '5599', '5599981110', '551181110001999']) assert.deepEqual(await decidirCandidato([f], [], 12, p), { tipo: 'pular', motivo: 'telefone-invalido' }, f);
+  assert.equal(leituras, 0);
+  assert.equal((await decidirCandidato(['5599981110001'], [], 12, p)).tipo, 'abrir');
+  assert.equal((await decidirCandidato(['559981110001'], [], 12, p)).tipo, 'abrir'); // sem o 9: celular antigo, vale
+});
+
 test('tratamento e alta: contato com funil Tratamento, etapa_tratamento preenchida ou etapa Fechou NÃO ganha conversa', async () => {
   assert.equal(ehPacienteDeTratamentoOuAlta({ funil: 'Tratamento' }), true);
   assert.equal(ehPacienteDeTratamentoOuAlta({ etapa_tratamento: 'Em tratamento' }), true);
@@ -160,6 +184,14 @@ test('tratamento e alta: contato com funil Tratamento, etapa_tratamento preenchi
   }
   const lead = { contatosPorTelefone: async () => [{ id: 7, telefone: '+559981110001', attrs: { etapa: 'Novo lead', funil: 'Comercial' } }], caixasDoContato: async () => [] };
   assert.equal((await decidirCandidato(['5599981110001'], [], 12, lead)).tipo, 'abrir');
+});
+
+test('homônimo com lista cheia: a busca da franquia devolve no máximo 20; lista cheia = pode haver outro cadastro igual que não veio → sem palpite', () => {
+  const c = (name: string, whatsapp: string | null) => ({ name, whatsapp });
+  const cheia = [c('Maria Silva', '99981110001'), ...Array.from({ length: 19 }, (_, i) => c(`Maria Silvana ${i}`, '99981110002'))];
+  assert.equal(cheia.length, 20);
+  assert.deepEqual(fonesDoCadastroSemPalpite(cheia, 'Maria Silva'), []);
+  assert.deepEqual(fonesDoCadastroSemPalpite(cheia.slice(0, 19), 'Maria Silva'), ['5599981110001']); // 19: a lista não estourou o limite
 });
 
 test('palpite de identidade: duas «Maria Silva» (uma sem WhatsApp, ou com telefones diferentes) → não casa; o mesmo telefone nos dois cadastros ou um cadastro só → casa', () => {

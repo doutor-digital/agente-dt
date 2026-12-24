@@ -5,7 +5,7 @@
  * conversas da caixa (atributos `data_consulta`, `hora_consulta`, `situacao_consulta`, `etapa`). A agenda da franquia só entra pela `chatwoot-agenda`, que casa o agendamento
  * com uma conversa que JÁ EXISTE pelo telefone. Resultado medido: 101 agendamentos nos próximos 14 dias e 0 casados — ninguém recebia véspera nem lembrete do dia.
  *
- * O que faz. Para cada paciente com consulta COMERCIAL de pé (Avaliação, Retorno, Retorno com exames) nos próximos `DIAS_A_FRENTE` dias e SEM conversa na caixa, abre UMA conversa
+ * O que faz. Para cada paciente com consulta COMERCIAL de pé (Avaliação, Retorno, Retorno com exames) de hoje até o próximo dia útil + 1 (`ultimoDiaDaJanela`) e SEM conversa na caixa, abre UMA conversa
  * vazia (acha o contato pelo telefone ou o cria). Só isso. NÃO manda mensagem, NÃO grava atributo e NÃO mexe em etapa:
  *   - a `chatwoot-agenda` (15 min) enxerga a conversa nova, casa pelo telefone e grava data, hora, situação, categoria e etapa — a mesma fonte, o mesmo escritor de sempre;
  *   - a régua (10 min) vê a consulta de pé e manda a véspera (24 h) e o lembrete do dia (3 h) pelo MODELO aprovado (janela de 24 h fechada: só modelo), com todas as travas dela:
@@ -51,8 +51,19 @@ import { searchClients, searchSchedules, somarDias, type SpineSchedule } from '.
 export const ID_CONVERSA_DO_LEMBRETE = 'chatwoot-conversa-do-lembrete';
 const SWEEP_MS = 15 * 60_000;
 const PRIMEIRA_MS = 260_000;
-/** quantos dias à frente (contando hoje) a consulta pode estar: cobre a véspera de segunda (domingo fechado) e feriado, e a régua decide a hora de falar */
-export const DIAS_A_FRENTE = 3;
+/**
+ * O último dia (AAAA-MM-DD) cuja consulta já merece conversa aberta HOJE: o PRÓXIMO dia útil (segunda a sexta, fora de feriado nacional) + 1. A conversa tem de existir antes da véspera
+ * da consulta; na sexta, a consulta de segunda tem a véspera no domingo (a régua fecha), então ela abre na sexta; na quinta de Natal, a de segunda abre na quinta. A régua decide a hora de falar.
+ */
+export function ultimoDiaDaJanela(hoje: string): string {
+  let dia = somarDias(hoje, 1);
+  for (let i = 0; i < 10; i++) {
+    const semana = new Date(`${dia}T00:00:00Z`).getUTCDay();
+    if (semana !== 0 && semana !== 6 && !ehFeriadoNacional(dia)) break;
+    dia = somarDias(dia, 1);
+  }
+  return somarDias(dia, 1);
+}
 export const MAX_ABERTURAS_POR_CICLO = 15;
 const MAX_PAGINAS = 40;
 const VALIDADE_DA_LISTA_MS = 7 * 60_000;
@@ -69,16 +80,16 @@ export interface Candidato {
 }
 
 /**
- * Quem tem consulta comercial de pé nos próximos `DIAS_A_FRENTE` dias (hoje incluso). Um agendamento por pessoa (o próximo de pé, `agendamentoQueVale`); sem id de agendamento, sem nome ou
- * sem dia não entra. Puro.
+ * Quem tem consulta comercial de pé de hoje até `ultimoDiaDaJanela(hoje)`. Um agendamento por pessoa (o próximo de pé, `agendamentoQueVale`); sem id de agendamento, sem nome ou sem dia não
+ * entra, e a consulta de HOJE que já passou (`horaAgora` = «HH:mm» na unidade) também não: abrir conversa para ela não lembra de nada. Puro.
  */
-export function candidatosDaAgenda(agenda: readonly SpineSchedule[], hoje: string): Candidato[] {
+export function candidatosDaAgenda(agenda: readonly SpineSchedule[], hoje: string, horaAgora: string | null = null): Candidato[] {
   const porNome = new Map<string, SpineSchedule[]>();
   for (const s of agenda) {
     const n = normalizar(s.clientName);
     if (n) porNome.set(n, [...(porNome.get(n) ?? []), s]);
   }
-  const ate = somarDias(hoje, DIAS_A_FRENTE - 1);
+  const ate = ultimoDiaDaJanela(hoje);
   const saida: Candidato[] = [];
   for (const lista of porNome.values()) {
     const s = agendamentoQueVale([...lista], hoje);
@@ -86,7 +97,9 @@ export function candidatosDaAgenda(agenda: readonly SpineSchedule[], hoje: strin
     if (s.dayLocal < hoje || s.dayLocal > ate || !['Agendado', 'Confirmado'].includes(situacaoDoChatwoot(s))) continue;
     const categoria = categoriaDoChatwoot(s.categoryName);
     if (!categoria || !CATEGORIAS_COM_LEMBRETE.has(categoria)) continue;
-    saida.push({ idSchedule: s.idSchedule, nome: s.clientName, dia: s.dayLocal, hora: s.timeLocal && /^\d{2}:\d{2}/.test(s.timeLocal) ? s.timeLocal.slice(0, 5) : null, categoria });
+    const hora = s.timeLocal && /^\d{2}:\d{2}/.test(s.timeLocal) ? s.timeLocal.slice(0, 5) : null;
+    if (horaAgora && s.dayLocal === hoje && hora && hora <= horaAgora) continue; // a consulta de hoje que já passou
+    saida.push({ idSchedule: s.idSchedule, nome: s.clientName, dia: s.dayLocal, hora, categoria });
   }
   return saida.sort((a, b) => `${a.dia} ${a.hora ?? ''}`.localeCompare(`${b.dia} ${b.hora ?? ''}`) || a.idSchedule - b.idSchedule);
 }
@@ -144,7 +157,7 @@ export interface PortasDoLembrete {
 
 export type Veredito =
   | { tipo: 'abrir'; contato: number | null }
-  | { tipo: 'pular'; motivo: 'sem-whatsapp-unico' | 'cadastro-nao-lido' | 'ja-tem-conversa' | 'contatos-parecidos' | 'sem-leitura-do-crm' | 'em-tratamento-ou-alta' };
+  | { tipo: 'pular'; motivo: 'sem-whatsapp-unico' | 'cadastro-nao-lido' | 'ja-tem-conversa' | 'contatos-parecidos' | 'sem-leitura-do-crm' | 'em-tratamento-ou-alta' | 'telefone-invalido' };
 
 /**
  * A decisão de UM candidato: o WhatsApp único do cadastro, o contato único do CRM e a conversa ao vivo. Lê o CRM; não escreve nada. `conversasDaListagem` = as conversas que a listagem da
@@ -159,6 +172,8 @@ export async function decidirCandidato(
   if (!fones) return { tipo: 'pular', motivo: 'cadastro-nao-lido' };
   if (fones.length !== 1) return { tipo: 'pular', motivo: 'sem-whatsapp-unico' };
   const telefone = fones[0]!;
+  // só celular do Brasil (55 + DDD + 8 ou 9 dígitos): o resto o Chatwoot recusa («phone number should be in e164 format») a cada 15 min; pula uma vez e anota
+  if (!/^55\d{10,11}$/.test(telefone.replace(/\D/g, ''))) return { tipo: 'pular', motivo: 'telefone-invalido' };
   if (conversasDaListagem.some((c) => mesmoTelefone(c.telefone, telefone))) return { tipo: 'pular', motivo: 'ja-tem-conversa' };
   let contatos: ContatoDoCrm[];
   try {
@@ -207,19 +222,19 @@ export interface DepsDoCiclo {
 const abertas = new Set<string>();
 export const _esquecerAbertas = (): void => abertas.clear();
 
-export async function cicloDoLembrete(d: DepsDoCiclo, caixa: number, slug: string, modo: Exclude<Estado, 'desligado'>, hoje: string): Promise<ResumoDoCiclo> {
+export async function cicloDoLembrete(d: DepsDoCiclo, caixa: number, slug: string, modo: Exclude<Estado, 'desligado'>, hoje: string, horaAgora: string | null = null): Promise<ResumoDoCiclo> {
   const resumo: ResumoDoCiclo = { agenda: 0, candidatos: 0, abertas: 0, abriria: 0, puladas: {}, semMarca: 0 };
   const pula = (c: Candidato, motivo: string): void => {
     resumo.puladas[motivo] = (resumo.puladas[motivo] ?? 0) + 1;
     d.anotar?.(c, 'pularia', motivo);
   };
-  const agenda = await d.agenda(somarDias(hoje, -1), somarDias(hoje, DIAS_A_FRENTE));
+  const agenda = await d.agenda(somarDias(hoje, -1), ultimoDiaDaJanela(hoje));
   if (!agenda) {
     logger.warn({ slug }, `${ID_CONVERSA_DO_LEMBRETE}: não li a agenda da franquia — nada a fazer neste ciclo`);
     return resumo;
   }
   resumo.agenda = agenda.length;
-  const candidatos = candidatosDaAgenda(agenda, hoje);
+  const candidatos = candidatosDaAgenda(agenda, hoje, horaAgora);
   resumo.candidatos = candidatos.length;
   if (!candidatos.length) return resumo;
   let listagem: Array<Pick<ConversaDaCaixa, 'telefone'>>;
@@ -322,7 +337,9 @@ export function portasDoChatwoot(ctx: ContextoChatwoot): PortasDoLembrete {
  * sem telefone, = não dá para saber de qual é a consulta (duas «Maria Silva», uma com WhatsApp): devolve []. (`whatsDoCadastro`, da agenda, devolveria o único que existe — para gravar data numa
  * conversa já existente serve; para ABRIR conversa com uma pessoa, não.) Puro.
  */
-export function fonesDoCadastroSemPalpite(clientes: Array<{ name: string | null; whatsapp: string | null }>, nome: string): string[] {
+export function fonesDoCadastroSemPalpite(clientes: Array<{ name: string | null; whatsapp: string | null }>, nome: string, limiteDaBusca = 20): string[] {
+  // a busca da franquia é por nome PARCIAL e devolve no máximo `limiteDaBusca`: lista cheia = pode haver outro cadastro com o mesmo nome que não veio («demais»): sem palpite
+  if (clientes.length >= limiteDaBusca) return [];
   const n = normalizar(nome);
   const iguais = clientes.filter((c) => normalizar(c.name) === n);
   if (!iguais.length) return [];
@@ -339,6 +356,7 @@ export function fonesDoCadastroSemPalpite(clientes: Array<{ name: string | null;
 const cacheDeFones = new Map<string, { fones: string[]; ate: number }>();
 export const _esquecerFones = (): void => cacheDeFones.clear();
 
+const horaEm = (tz: string, agora: Date): string => new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(agora);
 const hojeEm = (tz: string, agora: Date): string => new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(agora);
 
 /** A caixa de WhatsApp Cloud da unidade, se for UMA só (a régua fala por ela); null = zero ou várias. */
@@ -390,7 +408,7 @@ export async function cicloDaUnidade(ctx: ContextoChatwoot, slug: string, caixa:
     },
     anotar: (cand, acao, motivo) => registrarSimulacao(unit, ID_CONVERSA_DO_LEMBRETE, { leadId: cand.idSchedule, acao, alvo: 'abrir-conversa', valor: `${cand.categoria} ${cand.dia}${cand.hora ? ` ${cand.hora}` : ''}`, motivo }),
   };
-  await cicloDoLembrete(deps, caixa, slug, modo, hojeEm(tz, agora));
+  await cicloDoLembrete(deps, caixa, slug, modo, hojeEm(tz, agora), horaEm(tz, agora));
 }
 
 export async function varrerConversasDoLembrete(ctx: ContextoChatwoot, e: NodeJS.ProcessEnv = process.env, agora: Date = new Date(), ciclo: typeof cicloDaUnidade = cicloDaUnidade): Promise<void> {

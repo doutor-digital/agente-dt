@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 const { logicaCrmEnxutoJs, PREFIXOS_REGISTRO_AUTOMATICO } = await import('./chatwoot-crm-enxuto-logica.js');
 
 type Msg = { message_type: number; private?: boolean; content?: string; created_at?: number; sender?: { type: string } };
-type Chat = { status?: string; waiting_since?: number; messages?: Msg[]; custom_attributes?: Record<string, unknown>; meta?: { sender?: { name?: string } } };
+type Chat = { status?: string; labels?: string[]; waiting_since?: number; messages?: Msg[]; custom_attributes?: Record<string, unknown>; meta?: { sender?: { name?: string } } };
 interface Logica {
   notaAutomatica(t: string): boolean;
   registroAutomatico(m: Msg | null): boolean;
@@ -233,4 +233,13 @@ test('«Não veio» grava situacao_consulta = «Não compareceu» (a etapa NUNCA
   assert.deepEqual(L.gravarNaoVeio({ etapa: { attribute_values: ['Agendado', 'Perdido'] }, situacao_consulta: { attribute_values: ['Compareceu'] } }), {});
   assert.deepEqual(L.gravarNaoVeio({}), {});
   assert.deepEqual(L.gravarNaoVeio(undefined as never), {});
+});
+
+test('ESPERA: conversa aberta pelo lembrete (etiqueta lembrete-consulta) ignora o waiting_since da CRIAÇÃO; com fala do paciente volta a contar', () => {
+  assert.equal(L.segundosEsperando({ waiting_since: seg(40), messages: [] }, AGORA), 40 * 60);
+  assert.equal(L.segundosEsperando({ labels: ['lembrete-consulta'], waiting_since: seg(40), messages: [] }, AGORA), 0);
+  assert.equal(L.esperaDesde({ labels: [' Lembrete-Consulta '], waiting_since: seg(40), messages: [] }), null);
+  assert.equal(L.segundosEsperando({ labels: ['outra'], waiting_since: seg(40), messages: [] }, AGORA), 40 * 60);
+  // o paciente escreveu e a etiqueta ainda não saiu (o webhook demora um instante): a espera dele conta
+  assert.equal(L.segundosEsperando({ labels: ['lembrete-consulta'], waiting_since: seg(40), messages: [entra(10)] }, AGORA), 10 * 60);
 });

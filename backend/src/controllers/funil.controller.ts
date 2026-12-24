@@ -25,6 +25,7 @@ import { conferirSessao, podeVerGestaoNaConta } from '../lib/chatwoot-sessao.js'
 import { contaPedida, contextoDaRequisicao, filtroDeCaixas } from '../lib/conta-da-requisicao.js';
 import { prisma } from '../lib/prisma.js';
 import { conversasDasPaginas, diaEmBelem, montarHoje } from '../lib/chatwoot-hoje.js';
+import { semFalaDoPaciente } from '../lib/chatwoot-lembrete-marca.js';
 import { conversaCrua, ehMolde, etapasDoContexto } from '../lib/chatwoot-etapas.js';
 import {
   montarAnunciosMeta,
@@ -573,7 +574,8 @@ export const slugDaCaixa = (c: any): string | null => CAIXAS_REGUA[Number(c?.inb
 export async function conversasDasUnidades(a: Acesso, caixa: number): Promise<{ conversas: any[]; slugs: string[]; cortou: boolean }> {
   const { paginas, cortou } = await lerCaixas(a, caixa, 24, true, 4);
   const mapa = etapasDoContexto(a.c);
-  const conversas = conversasDasPaginas(paginas).filter((c) => slugDaCaixa(c)).map((c) => conversaCrua(mapa, c));
+  // (conversa aberta pelo lembrete de consulta, paciente ainda calado, não é lead: fica fora de Marketing e Gestor)
+  const conversas = conversasDasPaginas(paginas).filter((c) => slugDaCaixa(c) && !semFalaDoPaciente(c?.labels)).map((c) => conversaCrua(mapa, c));
   return { conversas, slugs: [...new Set(conversas.map(slugDaCaixa).filter((s): s is string => !!s))], cortou };
 }
 
@@ -584,7 +586,7 @@ export async function conversasDasUnidades(a: Acesso, caixa: number): Promise<{ 
 export async function conversasDePacientes(a: Acesso, caixa: number): Promise<any[]> {
   const { paginas } = await lerCaixas(a, caixa, 24, 'pacientes', 4);
   const mapa = etapasDoContexto(a.c);
-  return conversasDasPaginas(paginas).filter((c) => unidadeDaCaixaDePaciente(Number(c?.inbox_id))).map((c) => conversaCrua(mapa, c));
+  return conversasDasPaginas(paginas).filter((c) => unidadeDaCaixaDePaciente(Number(c?.inbox_id)) && !semFalaDoPaciente(c?.labels)).map((c) => conversaCrua(mapa, c));
 }
 
 /** As conversas criadas na janela, as mais novas primeiro (é a ordem em que a campanha é lida). */
