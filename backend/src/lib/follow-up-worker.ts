@@ -23,6 +23,20 @@ import { conversaPediuParaSair, MOTIVO_OPT_OUT_NO_CARTAO, MOTIVO_PEDIU_PARA_SAIR
 
 const SWEEP_MS = 60_000;
 
+const MOTIVO_JANELA_FECHOU = 'janela de 24h do WhatsApp fechou';
+const MOTIVO_CONSULTA_MARCADA = 'consulta marcada';
+
+/**
+ * Motivos que a ESCADA grava sobre o ESTADO dela (acabou, a janela de 24 h fechou, houve consulta/equipe/resposta por fora naquele momento) — não são uma decisão sobre o
+ * paciente, e `addMessage` nunca os limpa. Não impedem a reativação pós-handoff: ela tem as travas dela, com data (consulta no vínculo, fala da equipe DESDE o handoff).
+ */
+const MOTIVOS_DE_ESTADO_DA_ESCADA: ReadonlySet<string> = new Set([MOTIVO_ESCADA_CONCLUIDA, MOTIVO_JANELA_FECHOU, MOTIVO_CONSULTA_MARCADA, ...Object.values(MOTIVO_PARADA_LEITURA)]);
+
+/** O motivo de parada que TAMBÉM barra a reativação (SAIR, irritação, opt-out, já é paciente, motivo de perda que não recebe follow-up…), ou null. */
+export function motivoQueBarraAReativacao(motivo: string | null | undefined): string | null {
+  return motivo && !MOTIVOS_DE_ESTADO_DA_ESCADA.has(motivo) ? motivo : null;
+}
+
 interface Degrau {
   aposMin: number;
   intencao: string;
@@ -461,7 +475,7 @@ async function varrer(): Promise<void> {
           await prisma.conversation
             .update({
               where: { id: conv.id },
-              data: { followUpStoppedReason: 'janela de 24h do WhatsApp fechou' },
+              data: { followUpStoppedReason: MOTIVO_JANELA_FECHOU },
             })
             .catch(() => undefined);
           continue;
@@ -536,7 +550,7 @@ async function varrer(): Promise<void> {
           });
           if (temConsulta) {
             await prisma.conversation
-              .update({ where: { id: conv.id }, data: { followUpStoppedReason: 'consulta marcada' } })
+              .update({ where: { id: conv.id }, data: { followUpStoppedReason: MOTIVO_CONSULTA_MARCADA } })
               .catch(() => undefined);
             continue;
           }
@@ -578,7 +592,10 @@ export async function textosDoPaciente(conversationId: string): Promise<string[]
 /** Para a escada desta conversa de vez (pedido de saída / opt-out). O log é a prova em produção: «degrau barrado». */
 export async function pararPorSaida(slug: string, conv: { id: string; leadId: string }, motivo: string, quando: 'decisao' | 'envio', origem: 'regua' | 'reativacao' = 'regua'): Promise<void> {
   await prisma.conversation.update({ where: { id: conv.id }, data: { followUpStoppedReason: motivo } }).catch(() => undefined);
-  logger.info({ unit: slug, conversationId: conv.id, leadId: conv.leadId, motivo, quando, origem }, 'follow-up: degrau barrado — paciente pediu para sair ou tem opt-out');
+  logger.info(
+    { unit: slug, conversationId: conv.id, leadId: conv.leadId, motivo, quando, origem },
+    origem === 'reativacao' ? 'reativação: barrada — paciente pediu para sair ou tem opt-out' : 'follow-up: degrau barrado — paciente pediu para sair ou tem opt-out',
+  );
 }
 
 /**
@@ -612,7 +629,7 @@ export async function vereditoAgora(
     logger.warn({ err: String(err), leadId }, 'follow-up: não consegui reler o cartão antes de enviar');
   }
   return vereditoNaHoraDoEnvio({
-    conversa,
+    conversa: opcoes.reativacao && conversa ? { ...conversa, followUpStoppedReason: motivoQueBarraAReativacao(conversa.followUpStoppedReason) } : conversa,
     passoReservado,
     ultima,
     reservadoEm,

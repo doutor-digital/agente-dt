@@ -12,9 +12,9 @@ import { temEtiquetaDePrioridade } from '../agent/sinal-de-alerta.js';
 import { decisaoDaTrava, estadoDoJaEPaciente, pacienteNoCartao } from './ja-e-paciente.js';
 import { registrarSimulacao } from './so-no-papel.js';
 import { optOut } from './etiquetas-auto.js';
-import { desfechoImpossivel, passarPeloPortaoDoDegrau, type ResultadoDoPortao } from './follow-up-um-cerebro.js';
+import { desfechoImpossivel, motivoParaEvitar, passarPeloPortaoDoDegrau, type ResultadoDoPortao } from './follow-up-um-cerebro.js';
 import { conversaPediuParaSair, MOTIVO_OPT_OUT_NO_CARTAO, MOTIVO_PEDIU_PARA_SAIR, type VereditoDoEnvio } from './follow-up-trava-final.js';
-import { pararPorSaida, textosDoPaciente, vereditoAgora } from './follow-up-worker.js';
+import { campoMarcado, motivoQueBarraAReativacao, pararPorSaida, textosDoPaciente, vereditoAgora } from './follow-up-worker.js';
 
 const SWEEP_MS = 5 * 60_000;
 const ESPERA_MIN = 30;
@@ -255,10 +255,13 @@ async function reativarUnidade(unit: Unit): Promise<void> {
       if (pac.anota) registrarSimulacao(unit, 'ja-e-paciente', { leadId, acao: 'pularia', alvo: 'reativacao', motivo: pac.anota.texto });
 
       const { runAgentFollowUp } = await import('../agent/follow-up.js');
+      const estavaPausada = unit.kommoPausedFieldId
+        ? campoMarcado(lead?.custom_fields_values?.find((f) => f.field_id === unit.kommoPausedFieldId)?.values?.[0]?.value)
+        : false;
       const desfecho = await reabrirContato({
         textosDoPaciente: () => textosDoPaciente(conv.id),
         cartaoNaoContatar: lead ? optOut(lead) : false,
-        motivoDeParada: conv.followUpStoppedReason,
+        motivoDeParada: motivoQueBarraAReativacao(conv.followUpStoppedReason),
         escrever: () =>
           runAgentFollowUp({
             unitId: unit.id,
@@ -273,6 +276,8 @@ async function reativarUnidade(unit: Unit): Promise<void> {
               'Ex: "Oi {nome}, aqui é a Sofia 😊 não quero te deixar sem sua consulta — consegui ' +
               'um retorno pra ver seu horário. Quer que eu veja as opções pra você?"',
             ultimoDegrau: false,
+            // depois de uma recusa do portão (chave ligada) o modelo recebe o motivo e escreve outro texto; sem recusa é `null` e o prompt é o de sempre
+            evitar: motivoParaEvitar(unit.slug, conv.id, INDICE_DO_PORTAO_DA_REATIVACAO + conv.reactivations),
           }),
         portao: (texto) =>
           passarPeloPortaoDoDegrau({ unit, leadId, conversationId: conv.id, indice: INDICE_DO_PORTAO_DA_REATIVACAO + conv.reactivations, texto }),
@@ -285,13 +290,16 @@ async function reativarUnidade(unit: Unit): Promise<void> {
             .catch((e) => logger.warn({ err: String(e), leadId }, 'reativação: falha ao despausar'));
         },
         repausar: async () => {
-          if (!unit.kommoPausedFieldId) return;
+          // só devolve a pausa que ESTAVA no cartão (lido antes): se a equipe já a tinha tirado, o envio que falhou não a põe de volta
+          if (!unit.kommoPausedFieldId || !estavaPausada) return;
           await kommo
             .setLeadFieldFlag(leadId, unit.kommoPausedFieldId, true)
             .catch((e) => logger.warn({ err: String(e), leadId }, 'reativação: falha ao devolver a pausa depois do envio que falhou'));
         },
         enviar: async (texto) => {
-          await kommo.sendChatReply({ leadId, text: texto, chatId: null, talkId: null, contactId: null });
+          const r = await kommo.sendChatReply({ leadId, text: texto, chatId: null, talkId: null, contactId: null });
+          // sem canal para falar com o paciente o Kommo grava só uma NOTA no cartão e devolve normalmente: não foi entregue
+          if (r.via === 'lead_note') throw new Error('a mensagem não foi entregue (caiu na nota do cartão)');
         },
         agora: () => new Date(),
       });

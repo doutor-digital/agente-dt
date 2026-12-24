@@ -44,8 +44,8 @@ export interface EstadoNaHoraDoEnvio {
   cartao: { pausada: boolean; naoContatar: boolean } | null;
   /**
    * É a REATIVAÇÃO pós-handoff (`reactivation-worker.ts`), não um degrau da escada. Muda UMA coisa: o handoff costuma deixar a última fala como do PACIENTE
-   * (29 de 49 envios em 30 dias), então «a última fala é nossa» não se exige. Todo o resto vale igual: SAIR, opt-out, motivo de parada da conversa, mensagem nova
-   * durante a escrita, passo mudado.
+   * (29 de 49 envios em 30 dias), então «a última fala é nossa» não se exige. Todo o resto vale igual: SAIR, opt-out, motivo de parada (quem chama já tirou os que são só
+   * o estado da escada: `motivoQueBarraAReativacao`), mensagem nova durante a escrita, passo mudado.
    */
   reativacao?: boolean;
 }

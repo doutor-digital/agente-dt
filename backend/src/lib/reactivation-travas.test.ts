@@ -11,6 +11,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { reabrirContato, type DepsDaReabertura } from './reactivation-worker.js';
+import { motivoQueBarraAReativacao } from './follow-up-worker.js';
 import { MOTIVO_OPT_OUT_NO_CARTAO, MOTIVO_PEDIU_PARA_SAIR, vereditoNaHoraDoEnvio, type EstadoNaHoraDoEnvio } from './follow-up-trava-final.js';
 
 const MANDAR = { decisao: { tipo: 'mandar', motivo: 'ok' }, aplicar: { tipo: 'mandar', motivo: 'ok' } } as const;
@@ -79,6 +80,18 @@ test('conversa com motivo de parada (irritação, consulta marcada, equipe assum
   }
 });
 
+test('quais motivos de parada barram a reativação: decisão sobre o paciente barra; estado da escada não', () => {
+  // decisão sobre o paciente (nunca limpa): barra
+  for (const m of [MOTIVO_PEDIU_PARA_SAIR, MOTIVO_OPT_OUT_NO_CARTAO, 'paciente pediu para parar', 'paciente: já é paciente', 'motivo de perda não recebe follow-up']) {
+    assert.equal(motivoQueBarraAReativacao(m), m, m);
+  }
+  // o que a ESCADA grava sobre si mesma: o paciente que terminou a escada, voltou e foi para a equipe PODE ser reativado
+  for (const m of ['escada concluída', 'janela de 24h do WhatsApp fechou', 'consulta marcada', 'equipe assumiu a conversa (rota oficial)', 'última mensagem não entregue (rota oficial)', 'paciente respondeu por fora (rota oficial)']) {
+    assert.equal(motivoQueBarraAReativacao(m), null, m);
+  }
+  assert.equal(motivoQueBarraAReativacao(null), null);
+});
+
 test('o envio falhou depois de tirar a pausa: a pausa volta e o erro sobe (não fica Sofia solta e muda)', async () => {
   const { deps, chamadas } = montar({
     enviar: async () => {
@@ -137,6 +150,8 @@ test('o worker só mexe na pausa dentro de `despausar` e `repausar` (as únicas 
   assert.equal((fonte.match(/setLeadFieldFlag/g) ?? []).length, 2);
   assert.match(fonte, /despausar: async \(\) => \{[\s\S]*?setLeadFieldFlag\(leadId, unit\.kommoPausedFieldId, false\)[\s\S]*?\},\s+repausar:/);
   assert.match(fonte, /repausar: async \(\) => \{[\s\S]*?setLeadFieldFlag\(leadId, unit\.kommoPausedFieldId, true\)[\s\S]*?\},\s+enviar:/);
+  assert.match(fonte, /r\.via === 'lead_note'/);
+  assert.match(fonte, /motivoParaEvitar\(unit\.slug, conv\.id,/);
   assert.match(fonte, /vereditoAgora\(/);
   assert.match(fonte, /passarPeloPortaoDoDegrau\(/);
 });
