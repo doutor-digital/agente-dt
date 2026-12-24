@@ -43,9 +43,9 @@ export interface EstadoNaHoraDoEnvio {
   /** o cartão relido agora no Kommo (null = não deu para ler: NÃO manda) */
   cartao: { pausada: boolean; naoContatar: boolean } | null;
   /**
-   * É a REATIVAÇÃO pós-handoff (`reactivation-worker.ts`), não um degrau da escada. Muda só o que não se aplica a ela: o handoff costuma deixar a última fala como
-   * do PACIENTE (29 de 49 envios em 30 dias), e a escada da régua não é dela — um motivo de parada da escada («escada concluída», «equipe assumiu…») não a barra
-   * por si só (a reativação tem as travas dela). SAIR, opt-out, mensagem nova durante a escrita e passo mudado valem igual.
+   * É a REATIVAÇÃO pós-handoff (`reactivation-worker.ts`), não um degrau da escada. Muda UMA coisa: o handoff costuma deixar a última fala como do PACIENTE
+   * (29 de 49 envios em 30 dias), então «a última fala é nossa» não se exige. Todo o resto vale igual: SAIR, opt-out, motivo de parada da conversa, mensagem nova
+   * durante a escrita, passo mudado.
    */
   reativacao?: boolean;
 }
@@ -66,7 +66,7 @@ export function vereditoNaHoraDoEnvio(e: EstadoNaHoraDoEnvio): VereditoDoEnvio {
   if (e.cartao?.naoContatar) return { tipo: 'parar', motivo: MOTIVO_OPT_OUT_NO_CARTAO };
   if (!e.conversa) return { tipo: 'esperar', motivo: 'conversa sumiu', devolverPasso: false };
   // outra trava parou a escada enquanto a IA escrevia (consulta marcada, irritação, outro processo)
-  if (e.conversa.followUpStoppedReason && !e.reativacao) return { tipo: 'esperar', motivo: `escada parada: ${e.conversa.followUpStoppedReason}`, devolverPasso: false };
+  if (e.conversa.followUpStoppedReason) return { tipo: 'esperar', motivo: `escada parada: ${e.conversa.followUpStoppedReason}`, devolverPasso: false };
   // a resposta do paciente zera a escada (`addMessage`): o passo não é mais o reservado — não se devolve nada, a escada já recomeçou
   if (e.conversa.followUpStep !== e.passoReservado) return { tipo: 'esperar', motivo: 'a escada mudou enquanto a IA escrevia (paciente respondeu?)', devolverPasso: false };
   if (!e.ultima || (e.ultima.role !== 'assistant' && !e.reativacao) || e.ultima.createdAt > e.reservadoEm) {

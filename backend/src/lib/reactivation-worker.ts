@@ -97,6 +97,8 @@ export interface DepsDaReabertura {
   textosDoPaciente(): Promise<string[]>;
   /** o cartão (lido antes) diz «não contatar» */
   cartaoNaoContatar: boolean;
+  /** `follow_up_stopped_reason` da conversa: alguém (SAIR, irritação, consulta marcada, equipe assumiu…) já decidiu parar o automático nela */
+  motivoDeParada: string | null;
   /** a IA escreve o texto; null = não saiu texto */
   escrever(): Promise<string | null>;
   portao(texto: string): Promise<ResultadoDoPortao>;
@@ -104,12 +106,15 @@ export interface DepsDaReabertura {
   veredito(reservadoEm: Date): Promise<VereditoDoEnvio>;
   /** tira «Pausar IA» do cartão — o handoff pausou, e a reativação é justamente a IA voltar; só chamada quando TUDO acima deixou passar */
   despausar(): Promise<void>;
+  /** devolve a pausa que `despausar` tirou: o envio falhou, o cartão volta ao estado em que estava (senão a Sofia fica solta e sem ter falado) */
+  repausar(): Promise<void>;
   enviar(texto: string): Promise<void>;
   agora(): Date;
 }
 
 /**
  * Reabre o contato pelas MESMAS travas da régua da Sofia (A1), nesta ordem, e só no fim mexe no cartão:
+ *   0. conversa com motivo de parada (a régua também não fala nela) — antes de gastar uma chamada ao modelo;
  *   1. SAIR em qualquer fala do paciente, ou opt-out no cartão (a reativação não olhava nenhum dos dois: 49 envios em 30 dias);
  *   2. a IA escreve;
  *   3. portão `follow-up-um-cerebro` (desligado: passa; só no papel: registra e passa; ligado: pode recusar);
@@ -117,6 +122,7 @@ export interface DepsDaReabertura {
  *   5. SÓ ENTÃO tira «Pausar IA» e envia. Antes a pausa era tirada ANTES de tudo: se qualquer trava barrasse depois, o cartão já tinha ficado sem pausa.
  */
 export async function reabrirContato(d: DepsDaReabertura): Promise<DesfechoDaReabertura> {
+  if (d.motivoDeParada) return { tipo: 'encerrada', motivo: `a conversa tem motivo de parada: ${d.motivoDeParada}` };
   if (conversaPediuParaSair(await d.textosDoPaciente())) return { tipo: 'parada', motivo: MOTIVO_PEDIU_PARA_SAIR, quando: 'decisao' };
   if (d.cartaoNaoContatar) return { tipo: 'parada', motivo: MOTIVO_OPT_OUT_NO_CARTAO, quando: 'decisao' };
 
@@ -141,7 +147,12 @@ export async function reabrirContato(d: DepsDaReabertura): Promise<DesfechoDaRea
   if (veredito.tipo === 'esperar') return { tipo: 'segurada', motivo: veredito.motivo };
 
   await d.despausar();
-  await d.enviar(texto);
+  try {
+    await d.enviar(texto);
+  } catch (err) {
+    await d.repausar();
+    throw err;
+  }
   return { tipo: 'enviada', texto };
 }
 
@@ -247,6 +258,7 @@ async function reativarUnidade(unit: Unit): Promise<void> {
       const desfecho = await reabrirContato({
         textosDoPaciente: () => textosDoPaciente(conv.id),
         cartaoNaoContatar: lead ? optOut(lead) : false,
+        motivoDeParada: conv.followUpStoppedReason,
         escrever: () =>
           runAgentFollowUp({
             unitId: unit.id,
@@ -272,6 +284,12 @@ async function reativarUnidade(unit: Unit): Promise<void> {
             .setLeadFieldFlag(leadId, unit.kommoPausedFieldId, false)
             .catch((e) => logger.warn({ err: String(e), leadId }, 'reativação: falha ao despausar'));
         },
+        repausar: async () => {
+          if (!unit.kommoPausedFieldId) return;
+          await kommo
+            .setLeadFieldFlag(leadId, unit.kommoPausedFieldId, true)
+            .catch((e) => logger.warn({ err: String(e), leadId }, 'reativação: falha ao devolver a pausa depois do envio que falhou'));
+        },
         enviar: async (texto) => {
           await kommo.sendChatReply({ leadId, text: texto, chatId: null, talkId: null, contactId: null });
         },
@@ -280,7 +298,7 @@ async function reativarUnidade(unit: Unit): Promise<void> {
 
       switch (desfecho.tipo) {
         case 'parada':
-          await pararPorSaida(unit.slug, conv, desfecho.motivo, desfecho.quando);
+          await pararPorSaida(unit.slug, conv, desfecho.motivo, desfecho.quando, 'reativacao');
           await encerrar(conv.id);
           continue;
         case 'encerrada':

@@ -4,7 +4,7 @@
  * Medido em 30 dias (nosso banco): 49 envios da reativação em 6 unidades. O código não olhava o pedido de SAIR nem o opt-out do cartão, não tinha o último portão
  * antes do envio, não passava pelo portão `follow-up-um-cerebro` e TIRAVA «Pausar IA» do cartão ANTES de qualquer conferência — se uma trava barrasse depois, o cartão
  * já tinha ficado sem pausa. Em 29 dos 49 envios a última fala antes era do paciente (o handoff acontece logo depois de ele falar): o último portão da régua exigia
- * «última fala é nossa» e precisou de um ajuste para a reativação (`reativacao: true`).
+ * «última fala é nossa» e precisou de um ajuste para a reativação (`reativacao: true`: só isso muda).
  * No código antigo `reabrirContato` não existe: este arquivo nem importa.
  */
 import { test } from 'node:test';
@@ -21,6 +21,7 @@ function montar(over: Partial<DepsDaReabertura> = {}) {
   const deps: DepsDaReabertura = {
     textosDoPaciente: async () => ['Oi, quero marcar a consulta'],
     cartaoNaoContatar: false,
+    motivoDeParada: null,
     escrever: async () => {
       chamadas.push('escrever');
       return 'Oi Maria, aqui é a Sofia. Quer que eu veja as opções?';
@@ -35,6 +36,9 @@ function montar(over: Partial<DepsDaReabertura> = {}) {
     },
     despausar: async () => {
       chamadas.push('despausar');
+    },
+    repausar: async () => {
+      chamadas.push('repausar');
     },
     enviar: async () => {
       chamadas.push('enviar');
@@ -64,6 +68,26 @@ test('opt-out no cartão: nada é escrito, a pausa NÃO é tirada, nada é envia
   const { deps, chamadas } = montar({ cartaoNaoContatar: true });
   assert.deepEqual(await reabrirContato(deps), { tipo: 'parada', motivo: MOTIVO_OPT_OUT_NO_CARTAO, quando: 'decisao' });
   assert.deepEqual(chamadas, []);
+});
+
+test('conversa com motivo de parada (irritação, consulta marcada, equipe assumiu…): nem chama o modelo, nem mexe na pausa', async () => {
+  for (const motivo of ['paciente pediu para parar', 'consulta marcada', 'equipe assumiu a conversa (rota oficial)', 'motivo de perda não recebe follow-up']) {
+    const { deps, chamadas } = montar({ motivoDeParada: motivo });
+    const r = await reabrirContato(deps);
+    assert.equal(r.tipo, 'encerrada', motivo);
+    assert.deepEqual(chamadas, [], motivo);
+  }
+});
+
+test('o envio falhou depois de tirar a pausa: a pausa volta e o erro sobe (não fica Sofia solta e muda)', async () => {
+  const { deps, chamadas } = montar({
+    enviar: async () => {
+      chamadas.push('enviar');
+      throw new Error('janela fechada');
+    },
+  });
+  await assert.rejects(reabrirContato(deps), /janela fechada/);
+  assert.deepEqual(chamadas, ['escrever', 'portao', 'veredito', 'despausar', 'enviar', 'repausar']);
 });
 
 test('a IA não escreveu: segura, sem mexer na pausa', async () => {
@@ -108,10 +132,11 @@ test('último portão manda esperar (chegou mensagem nova / pausa com data): nã
   assert.ok(!chamadas.includes('despausar') && !chamadas.includes('enviar'));
 });
 
-test('o worker só tira a pausa dentro de `despausar` (a única chamada de setLeadFieldFlag), e usa o portão da régua', () => {
+test('o worker só mexe na pausa dentro de `despausar` e `repausar` (as únicas chamadas de setLeadFieldFlag), e usa o portão da régua', () => {
   const fonte = readFileSync(new URL('./reactivation-worker.ts', import.meta.url), 'utf8');
-  assert.equal((fonte.match(/setLeadFieldFlag/g) ?? []).length, 1);
-  assert.match(fonte, /despausar: async \(\) => \{[\s\S]*?setLeadFieldFlag[\s\S]*?\},\s+enviar:/);
+  assert.equal((fonte.match(/setLeadFieldFlag/g) ?? []).length, 2);
+  assert.match(fonte, /despausar: async \(\) => \{[\s\S]*?setLeadFieldFlag\(leadId, unit\.kommoPausedFieldId, false\)[\s\S]*?\},\s+repausar:/);
+  assert.match(fonte, /repausar: async \(\) => \{[\s\S]*?setLeadFieldFlag\(leadId, unit\.kommoPausedFieldId, true\)[\s\S]*?\},\s+enviar:/);
   assert.match(fonte, /vereditoAgora\(/);
   assert.match(fonte, /passarPeloPortaoDoDegrau\(/);
 });
@@ -142,12 +167,12 @@ test('portão final, reativação: mensagem que chegou DURANTE a escrita ainda s
   assert.equal(v.tipo, 'esperar');
 });
 
-test('portão final, reativação: SAIR e opt-out param de vez, motivo de parada da escada antiga não barra', () => {
+test('portão final, reativação: SAIR e opt-out param de vez; motivo de parada da conversa segura igual à régua', () => {
   assert.deepEqual(vereditoNaHoraDoEnvio(limpo({ textosDoPaciente: ['SAIR'] })), { tipo: 'parar', motivo: MOTIVO_PEDIU_PARA_SAIR });
   assert.deepEqual(vereditoNaHoraDoEnvio(limpo({ cartao: { pausada: false, naoContatar: true } })), { tipo: 'parar', motivo: MOTIVO_OPT_OUT_NO_CARTAO });
-  const concluida = limpo({ conversa: { followUpStoppedReason: 'escada concluída', followUpStep: 0 } });
-  assert.equal(vereditoNaHoraDoEnvio(concluida).tipo, 'mandar');
-  assert.equal(vereditoNaHoraDoEnvio({ ...concluida, reativacao: false }).tipo, 'esperar');
+  for (const motivo of ['paciente pediu para parar', 'consulta marcada', 'motivo de perda não recebe follow-up']) {
+    assert.equal(vereditoNaHoraDoEnvio(limpo({ conversa: { followUpStoppedReason: motivo, followUpStep: 0 } })).tipo, 'esperar', motivo);
+  }
 });
 
 test('portão final, reativação: cartão ilegível, pausa com data e unidade em pausa seguram', () => {

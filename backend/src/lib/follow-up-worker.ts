@@ -576,9 +576,9 @@ export async function textosDoPaciente(conversationId: string): Promise<string[]
 }
 
 /** Para a escada desta conversa de vez (pedido de saída / opt-out). O log é a prova em produção: «degrau barrado». */
-export async function pararPorSaida(slug: string, conv: { id: string; leadId: string }, motivo: string, quando: 'decisao' | 'envio'): Promise<void> {
+export async function pararPorSaida(slug: string, conv: { id: string; leadId: string }, motivo: string, quando: 'decisao' | 'envio', origem: 'regua' | 'reativacao' = 'regua'): Promise<void> {
   await prisma.conversation.update({ where: { id: conv.id }, data: { followUpStoppedReason: motivo } }).catch(() => undefined);
-  logger.info({ unit: slug, conversationId: conv.id, leadId: conv.leadId, motivo, quando }, 'follow-up: degrau barrado — paciente pediu para sair ou tem opt-out');
+  logger.info({ unit: slug, conversationId: conv.id, leadId: conv.leadId, motivo, quando, origem }, 'follow-up: degrau barrado — paciente pediu para sair ou tem opt-out');
 }
 
 /**
