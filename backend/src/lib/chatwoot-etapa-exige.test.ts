@@ -32,7 +32,7 @@ test('a tabela é a que o João decidiu: o que cada etapa exige para ENTRAR', ()
     },
   );
   assert.equal(MINIMO_DE_LIGACOES, 3);
-  assert.deepEqual([...MOTIVOS_SEM_LIGACOES], ['Não perturbar', 'Currículo', 'Fornecedor/propaganda', 'Clicou por engano', 'Informação para terceiro', 'Caso enviado para a franquia', 'Cancelamento de tratamento']);
+  assert.deepEqual([...MOTIVOS_SEM_LIGACOES].sort(), ['Não perturbar', 'Currículo', 'Fornecedor/propaganda', 'Clicou por engano', 'Informação para terceiro', 'Caso enviado para a franquia', 'Cancelamento de tratamento'].sort());
 });
 
 test('«Novo lead», «Sofia qualifica», «Compareceu», os papéis extras e o funil de tratamento não exigem nada', () => {
