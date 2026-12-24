@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ehChaveSecreta, limparRegistro, mascararArgumentos, mascararCelula, mascararCnpj, mascararCpf, mascararErro, mascararTelefone, mascararTexto, temCpfColado } from './mascaras.js';
+import { ehChaveSecreta, IDS_PROTEGIDOS, limparRegistro, mascararArgumentos, mascararCelula, mascararCnpj, mascararCpf, mascararErro, mascararTelefone, mascararTexto, temCpfColado } from './mascaras.js';
 
 // Tudo aqui é inventado: CPFs de exemplo e senhas que não existem.
 
@@ -145,4 +145,11 @@ test('mascararErro: a mesma máscara dos argumentos, sem comer o resto da mensag
   assert.equal(mascararErro('404 em /v1/processos/123.456.789-09: não encontrado'), '404 em /v1/processos/***.***.***-09: não encontrado');
   assert.equal(mascararErro('CNPJ 12345678000195 e fone 11987654321'), 'CNPJ **.***.***/****-95 e fone (**) *****-4321');
   assert.equal(mascararErro('plano Ouro exigido'), 'plano Ouro exigido');
+});
+
+test('IDS_PROTEGIDOS cobre o id inteiro, inclusive com "_" no miolo (pay_0_bcbwo3eusl02za)', () => {
+  for (const id of ['pay_0_bcbwo3eusl02za', 'pay_080225913252', 'sub_0_abcdefghij', 'cus_0_abcdefghij', 'inv_0_abcdefghij']) {
+    const re = new RegExp(IDS_PROTEGIDOS[0]!.source, 'g');
+    assert.equal(`id ${id} fim`.match(re)?.[0], id);
+  }
 });

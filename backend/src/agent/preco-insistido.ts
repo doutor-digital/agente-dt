@@ -114,6 +114,11 @@ export function insistenciaNoPreco(falas: Fala[]): Insistencia | null {
 export interface ValorDaConsulta {
   /** Os valores, já em frase ("R$ 350 no dia, ou R$ 250 pagando antes no Pix"). Nulo quando as fontes não dão os dois com segurança. */
   frase: string | null;
+  /**
+   * Só a unidade em que o bloco <valor_e_horario> vale (chave `preco-depois-da-dor` ligada, com agenda): depois do valor vão DOIS horários, como manda aquele bloco.
+   * Ausente/falso: o texto de sempre (UM horário).
+   */
+  doisHorarios?: boolean;
 }
 
 /**
@@ -127,22 +132,28 @@ export function renderPrecoInsistido(falas: Fala[], valor: ValorDaConsulta): str
   const insistiu = insistenciaNoPreco(falas);
   if (!insistiu) return '';
   if (precoDasSessoesEmAberto(falas)) return '';
+  // Recife, 22/12/2026: com "ele já tinha perguntado antes" aqui, a Sofia repetia isso ao paciente ("Essa já é a
+  // segunda vez que você pergunta, então vou direto ao ponto"), que se sentiu repreendido e pediu desculpas.
   const porque =
     insistiu === 'pediu_so_o_valor'
       ? 'Ele pediu o valor com todas as letras.'
-      : 'Ele já tinha perguntado o valor antes e está perguntando de novo.';
+      : 'O paciente quer saber o valor agora.';
   const comoDizer = valor.frase
     ? `  > "A consulta com o nosso especialista é ${valor.frase}."`
     : '  > o valor da consulta com o nosso especialista que está nas suas fontes, inteiro (os dois valores, se houver).';
   return [
     '<preco_insistido>',
     '(ALTA PRIORIDADE — neste turno vale mais que "dor primeiro")',
-    `${porque} Acabou o adiamento: o valor vem AGORA, na PRIMEIRA frase da resposta, inteiro:`,
+    `${porque} O valor vem AGORA, na PRIMEIRA frase da resposta, inteiro:`,
     comoDizer,
     '- NADA antes do valor: nem pergunta de nome, de dor, de cidade, nem horário. Não diga que "depende", que a equipe',
     '  informa ou que vai explicar depois.',
+    '- NUNCA diga ao paciente que ele já perguntou, nem comente a repetição ou a insistência ("é a segunda vez",',
+    '  "como eu disse", "vou direto ao ponto"). Este aviso é só para você: responda com simpatia, como se fosse a 1ª vez.',
     '- Se ele contou que tem plano e as suas fontes têm valor com a carteirinha, diga esse valor também.',
-    '- Só DEPOIS do valor, UMA pergunta curta: sobre a dor, se você ainda não sabe; senão, um horário.',
+    valor.doisHorarios
+      ? '- Só DEPOIS do valor: UMA pergunta curta sobre a dor, se você ainda não sabe; senão, DOIS horários reais (chame consultar_horarios antes); se a cidade dele ainda não é conhecida, pergunte em qual cidade ele mora NESTA mesma mensagem; termine com "qual fica melhor?".'
+      : '- Só DEPOIS do valor, UMA pergunta curta: sobre a dor, se você ainda não sabe; senão, um horário.',
     '</preco_insistido>',
   ].join('\n');
 }
@@ -285,7 +296,7 @@ export function renderPrecoDasSessoes(falas: Fala[], valor: ValorDaConsulta): st
   const quando = agora
     ? [
         aberto.ignorada
-          ? '- Ela JÁ ficou sem resposta. Responda AGORA, na PRIMEIRA frase — nada de outra pergunta antes.'
+          ? '- A pergunta ainda está em aberto. Responda AGORA, na PRIMEIRA frase — nada de outra pergunta antes. Não comente que ela ficou sem resposta.'
           : '- Responda na PRIMEIRA frase — nada de outra pergunta antes. Depois, se quiser, UMA pergunta.',
         '  (Se ele acabou de contar dor ou limitação, uma frase curta de acolhimento pode vir antes.)',
       ]

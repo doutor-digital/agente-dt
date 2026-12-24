@@ -4,13 +4,14 @@ import type { Unit } from '@prisma/client';
 import { getActiveConfig } from '../agent/config.js';
 import { aplicarGuardrail } from '../agent/guardrail.js';
 import { composeSystemPromptForUnit, composeSystemPromptPartsForUnit, precosDaConsulta } from '../agent/prompt-composer.js';
+import { sistemaDoAtendimentoAnthropic } from '../lib/system-com-cache.js';
 import { decidirTrava, turnoDoComprovante } from '../agent/confirmacao-so-com-crm.js';
 import { buildTools } from '../agent/tools.js';
 import type { TraceRecorder } from '../agent/trace-recorder.js';
 import { env } from '../lib/env.js';
 import { prisma } from '../lib/prisma.js';
 import { listEnabledLeadFieldRules } from '../services/lead-field-rules.service.js';
-import { createChatModel } from '../services/openai.service.js';
+import { createChatModel, servicoDaUso } from '../services/openai.service.js';
 import type { Caso } from './banco.js';
 import { conferir, type Falha, type FerramentaChamada, type OutraUnidade } from './checks.js';
 import { cortarAberturaMetanarrativa } from '../services/vazamento.js';
@@ -84,7 +85,14 @@ export const kommoDeMentira = new Proxy(
 ) as never;
 
 /** Soma o uso de UMA chamada (LangChain: `usage_metadata`, com o cache em `input_token_details`). Sem a contagem do provedor, não soma. */
-export function somarUso(uso: UsoDoCaso, resposta: { usage_metadata?: { input_tokens?: number; output_tokens?: number; input_token_details?: { cache_read?: number; cache_creation?: number } } }): void {
+export function somarUso(
+  uso: UsoDoCaso,
+  resposta: {
+    usage_metadata?: { input_tokens?: number; output_tokens?: number; input_token_details?: { cache_read?: number; cache_creation?: number } };
+    /** A Anthropic (e a fila de lote) marcam `usage.service_tier = "batch"`: a rodada em lote custa metade e o relatório do Promptfoo tem de dizer isso. */
+    response_metadata?: unknown;
+  },
+): void {
   const u = resposta.usage_metadata;
   if (!u) return;
   const entrada = u.input_tokens ?? 0;
@@ -96,7 +104,7 @@ export function somarUso(uso: UsoDoCaso, resposta: { usage_metadata?: { input_to
   uso.saida += saida;
   uso.cacheLeitura += leitura;
   uso.cacheEscrita += escrita;
-  uso.usd += custoComCacheEmUsd(uso.modelo, { entrada, saida, cacheLeitura: leitura, cacheEscrita1h: escrita });
+  uso.usd += custoComCacheEmUsd(uso.modelo, { entrada, saida, cacheLeitura: leitura, cacheEscrita1h: escrita }, servicoDaUso((resposta.response_metadata as { usage?: { service_tier?: unknown } } | undefined)?.usage));
 }
 
 /**
@@ -248,15 +256,10 @@ export async function rodarCaso(
 
     let system: SystemMessage;
     if (usaAnthropic) {
-      const { cacheable, dynamic } = await composeSystemPromptPartsForUnit(entrada);
+      const { cacheable, dynamic, corteDaUnidade } = await composeSystemPromptPartsForUnit(entrada);
       // Mesmo cache do atendimento (graph.ts): o prefixo estável (ferramentas + parte `cacheable`) é gravado uma vez e lido pelos casos
       // seguintes da mesma unidade — sem isto cada caso pagava ~17 mil tokens de entrada cheios. A parte dinâmica fica fora do cache.
-      system = new SystemMessage({
-        content: [
-          { type: 'text', text: cacheable, cache_control: { type: 'ephemeral', ttl: '1h' } },
-          ...(dynamic ? [{ type: 'text', text: dynamic }] : []),
-        ],
-      } as never);
+      system = sistemaDoAtendimentoAnthropic({ cacheable, corteDaUnidade, dinamico: dynamic });
     } else {
       system = new SystemMessage(await composeSystemPromptForUnit(entrada));
     }

@@ -308,6 +308,19 @@ export function recusaCertaDaFranquia(error: string | null | undefined): boolean
   return e === MOTIVO_ESCRITA_SEM_CARTAO || e.startsWith('unidade sem token da API Spine') || e.startsWith('dateAttendanceLocal inválida');
 }
 
+/**
+ * A recusa certa é POR HORÁRIO (ocupado, no passado, bloqueado)? A franquia responde 409/422 (ver `agenda-demo.ts`, que a imita) e, na de verdade, também «400: Horário não disponível». Um
+ * 400/401/403/404 de outro assunto também é recusa certa — a consulta não foi criada —, mas o problema não é o horário: oferecer «outro horário» seria dar uma explicação falsa.
+ */
+export function recusaDeHorarioOcupado(error: string | null | undefined): boolean {
+  const e = String(error ?? '').trim();
+  const status = /^(\d{3}): /.exec(e);
+  if (!status) return false;
+  if (status[1] === '409' || status[1] === '422') return true;
+  // a franquia de verdade responde «400: Horário não disponível» (79 vezes em 48 h, medido em services/agenda-slots.test.ts): 400 só vale se a MENSAGEM fala do horário
+  return status[1] === '400' && /hor[aá]rio[^.]{0,30}(?:n[ãa]o dispon|indispon|ocupad)|(?:n[ãa]o dispon|indispon|ocupad)[^.]{0,30}hor[aá]rio/i.test(e);
+}
+
 export async function createSchedule(
   unit: SpineUnit,
   input: SpineCreateSchedule,

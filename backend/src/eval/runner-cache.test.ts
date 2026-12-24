@@ -22,7 +22,11 @@ test('somarUso: soma as chamadas do caso (voltas incluídas) com o cache em sepa
 
 test('runner: o prompt do Anthropic leva cache_control de 1 h no prefixo estável, como o graph.ts (guarda contra voltar ao texto solto)', () => {
   const fonte = readFileSync(new URL('./runner.ts', import.meta.url), 'utf8');
-  assert.match(fonte, /cache_control: \{ type: 'ephemeral', ttl: '1h' \}/);
+  // a marca de 1 h mora no helper compartilhado com o atendimento (S1, 22/12/2026: 2 marcas, base + bloco por unidade); o runner tem de usá-lo
+  assert.match(fonte, /sistemaDoAtendimentoAnthropic\(\{ cacheable, corteDaUnidade, dinamico: dynamic \}\)/);
+  const helper = readFileSync(new URL('../lib/system-com-cache.ts', import.meta.url), 'utf8');
+  assert.match(helper, /cache_control: marca/);
+  assert.match(helper, /const marca = \{ type: 'ephemeral', ttl: '1h' \} as const/);
   assert.doesNotMatch(fonte, /new SystemMessage\(\[cacheable, dynamic\]/, 'voltou a juntar o prompt em texto: o cache some e o caso paga a entrada cheia');
 });
 

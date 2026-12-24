@@ -86,6 +86,8 @@ import { carregarRede, ehDoutorHernia, type UnidadeDaRede } from '../agent/rede-
 import { deveGarantirDepoisDoGuardrail } from '../agent/preco-depois-da-dor.js';
 import { criarTravaDoValor, ferramentaDoValor, FERRAMENTA_DO_VALOR } from './chatwoot-trava-preco.js';
 import { comporTravas, comprovanteNaConversa, condutaLigada, criarTravaDaPromessa, ferramentaDaConferencia, FERRAMENTA_DA_CONFERENCIA, guardaDoNome, outrasUnidadesParaMapa, passagemObrigatoria, regrasDeCondutaNoPreambulo, type PassagemObrigatoria } from './chatwoot-sofia-conduta.js';
+import { fraseDaUnidade } from '../agent/sem-promessa-de-retorno.js';
+import { jeitoDaConversa, nomeSoDepoisPelaRegraDoPreco } from '../agent/conversa-direta.js';
 
 export type { ConversaLida, PortaDoChatwoot };
 
@@ -457,8 +459,8 @@ export function montarFerramentas(p: PedidoDasFerramentas): DynamicStructuredToo
     const conferirHorario = async (data: string, hora: string): Promise<string | null> => {
       const feriado = feriadoNacional(data);
       if (feriado) return `${dataPorExtenso(data)} é feriado nacional (${feriado}) — a clínica não abre. NÃO marque nesse dia; consulte horários em outro dia útil.`;
-      if (!unit.spineEnabled || !unit.spineToken) return 'Agenda não conectada. NÃO confirme nada — diga que a equipe conclui o agendamento.';
-      if (unit.spineAiPaused) return 'AGENDAMENTO PAUSADO pela recepção. A consulta NÃO foi marcada. Explique que houve uma intercorrência na agenda e que a equipe confirma o horário em seguida. NÃO diga que está agendado.';
+      if (!unit.spineEnabled || !unit.spineToken) return `Agenda não conectada. NÃO confirme nada — ${fraseDaUnidade(unit.slug, 'agenda-nao-conectada-agendar')}`;
+      if (unit.spineAiPaused) return `AGENDAMENTO PAUSADO pela recepção. A consulta NÃO foi marcada. Explique que ${fraseDaUnidade(unit.slug, 'agendar-agenda-pausada')}NÃO diga que está agendado.`;
       const dividida = await deps.contaDividida(unit);
       if (dividida) return dividida;
       const { erro, slots } = await deps.grade(unit, data);
@@ -674,7 +676,7 @@ export function montarFerramentas(p: PedidoDasFerramentas): DynamicStructuredToo
       const ok = await passarParaEquipe(motivo.slice(0, LIMITE_DO_MOTIVO));
       return ok
         ? `${seco ? '[SECO] ' : ''}Conversa passada para a equipe. Diga ao paciente, em uma frase, que a equipe continua o atendimento por aqui.`
-        : 'NÃO consegui avisar a equipe agora. NÃO prometa retorno; diga que vai verificar.';
+        : fraseDaUnidade(unit.slug, 'pausar-falhou');
     },
   });
 
@@ -1031,7 +1033,7 @@ async function rodarSofiaDoChatwootNoTurno(p: PedidoDaSofia, deps: DepsDaRodada,
       ...(travaDoValor ? [ferramentaDoValor(p.unit)] : []),
     ],
     // o «VOLTOU a escrever… reconheça» é só da 1ª rodada (a conversa ainda em «Perdido»); em «Resgate» a Sofia já o acolheu e não repete
-    preambulo: preambuloDoChatwoot({ modo: p.modo, unitNome: p.unit.name, telefone: p.lida.telefone, resgate: valendo && resgate?.mover ? resgate : null, continuacao: p.continuacao, contexto: p.contexto, jaRespondido: p.jaRespondido, leituraDeAnexo: temLeituraDeAnexo(p.falas), cidadeSabida: cidadeSabida || !!p.continuacao, cidadeDoCartao }) + (conduta ? regrasDeCondutaNoPreambulo() : ''),
+    preambulo: preambuloDoChatwoot({ modo: p.modo, unitNome: p.unit.name, telefone: p.lida.telefone, resgate: valendo && resgate?.mover ? resgate : null, continuacao: p.continuacao, contexto: p.contexto, jaRespondido: p.jaRespondido, leituraDeAnexo: temLeituraDeAnexo(p.falas), cidadeSabida: cidadeSabida || !!p.continuacao, cidadeDoCartao }) + (conduta ? regrasDeCondutaNoPreambulo(process.env, { nomeSoDepois: nomeSoDepoisPelaRegraDoPreco(jeitoDaConversa(p.unit, FERRAMENTAS_DO_CHATWOOT)) }) : ''),
     maxVoltas: 8,
     ...(p.coletor ? { coletor: p.coletor } : {}),
     // o trace do banco (só quando o rastro abriu): as chamadas ao modelo ficam em llm_calls ligadas ao turno; ausente = `trace_id` nulo, como sempre

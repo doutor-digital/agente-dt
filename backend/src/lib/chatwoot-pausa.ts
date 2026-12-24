@@ -129,7 +129,12 @@ export interface ConversaDaPausa {
    * NÃO devolve à Sofia (incidente da conversa 2842, 13/12/2026).
    */
   emTratamento?: boolean;
+  /** o contato da conversa (`meta.sender.id`): a pausa que veio do CONTATO (chatwoot-pausa-do-contato.ts) só acaba no «Devolver para a Sofia» */
+  contatoId?: number;
 }
+
+/** Chave de emergência da pausa herdada do contato: `CHATWOOT_PAUSA_DO_CONTATO=0` desliga (ligada por padrão). */
+export const pausaDoContatoLigada = (env: NodeJS.ProcessEnv = process.env): boolean => String(env.CHATWOOT_PAUSA_DO_CONTATO ?? '').trim() !== '0';
 
 export interface PortaDaPausa {
   conversa(id: number): Promise<ConversaDaPausa>;
@@ -138,6 +143,10 @@ export interface PortaDaPausa {
   /** grava os atributos da conversa (o Chatwoot SUBSTITUI o objeto: mandar todos) */
   atributos(id: number, attrs: Record<string, unknown>): Promise<void>;
   nota(id: number, texto: string): Promise<void>;
+  /** as etiquetas do CONTATO (`GET contacts/:id/labels`); LANÇA se falhar. Opcional: os testes e quem não trata de contato não precisam. */
+  etiquetasDoContato?(contatoId: number): Promise<string[]>;
+  /** grava a lista de etiquetas do CONTATO (o Chatwoot substitui a lista); LANÇA se falhar */
+  gravarEtiquetasDoContato?(contatoId: number, lista: string[]): Promise<void>;
   agora(): Date;
 }
 
@@ -149,6 +158,7 @@ export function conversaDaPausaDeRaw(raw: any): ConversaDaPausa {
     atendente: numero(raw?.meta?.assignee?.id),
     attrs: raw.custom_attributes && typeof raw.custom_attributes === 'object' ? { ...raw.custom_attributes } : {},
     status: typeof raw.status === 'string' ? raw.status : null,
+    ...(numero(raw?.meta?.sender?.id) ? { contatoId: numero(raw.meta.sender.id)! } : {}),
     ...(motivoDePaciente(raw.custom_attributes && typeof raw.custom_attributes === 'object' ? raw.custom_attributes : {}, fichaEmTratamento(raw?.meta?.sender?.custom_attributes)) ? { emTratamento: true } : {}),
   };
 }
@@ -171,6 +181,14 @@ export function portaDaPausaDoChatwoot(ctx: ContextoChatwoot, sessao: SessaoDoCh
     },
     async nota(id, texto) {
       await chamar(ctx, 'POST', `conversations/${id}/messages`, { ...o, corpo: { content: texto, message_type: 'outgoing', private: true } });
+    },
+    async etiquetasDoContato(contatoId) {
+      const r = (await chamar(ctx, 'GET', `contacts/${contatoId}/labels`, { ...o, origem: 'pausa-do-contato' })) as { payload?: unknown } | null;
+      if (!r || !Array.isArray(r.payload)) throw new Error(`não consegui ler as etiquetas do contato ${contatoId}`);
+      return r.payload.map(String);
+    },
+    async gravarEtiquetasDoContato(contatoId, lista) {
+      await chamar(ctx, 'POST', `contacts/${contatoId}/labels`, { ...o, corpo: { labels: lista }, origem: 'pausa-do-contato' });
     },
     agora: () => new Date(),
   };
@@ -237,6 +255,26 @@ async function reativarAgora(conversa: number, quem: string | null, p: PortaDaPa
       await p.nota(conversa, o.motivo ? NOTA_SEGUE_PAUSADA_ANUNCIO : NOTA_SEGUE_PAUSADA).catch(() => undefined);
     }
     return 'segue-pausada';
+  }
+  // A PAUSA QUE VEIO DO CONTATO (importado do Kommo com `ia-pausada` no contato): só uma PESSOA clicando em «Devolver para a Sofia» a encerra. Resolver a conversa e o
+  // anúncio novo (`quem` = null) não devolvem; e o «Devolver» tira a etiqueta do contato TAMBÉM, senão a Sofia a herdaria de novo (chatwoot-pausa-do-contato.ts).
+  // A etiqueta do contato sai ANTES da da conversa: se falhar, o erro sobe e a conversa segue pausada (a pessoa tenta de novo).
+  if (c.contatoId && p.etiquetasDoContato && pausaDoContatoLigada()) {
+    const ehPausa = (e: string) => e.trim().toLowerCase() === ETIQUETA_PAUSA; // a mesma comparação de `herdarPausaDoContato`
+    let doContato: string[] | null = null;
+    try {
+      doContato = await p.etiquetasDoContato(c.contatoId);
+    } catch (err) {
+      // «Devolver» (uma pessoa): sem saber do contato a volta não seguraria — o erro sobe e a conversa segue pausada (ela tenta de novo).
+      // Resolver / anúncio novo: segue como sempre foi; se o contato estiver pausado, a próxima mensagem pausa a conversa de novo (herdarPausaDoContato).
+      if (quem !== null) throw err;
+      logger.warn({ err: String(err), conversa }, 'chatwoot-pausa: não consegui ler as etiquetas do contato — a conversa é devolvida como antes');
+    }
+    if (doContato?.some(ehPausa)) {
+      if (quem === null) return 'segue-pausada';
+      if (!p.gravarEtiquetasDoContato) throw new Error('a porta não sabe gravar as etiquetas do contato');
+      await p.gravarEtiquetasDoContato(c.contatoId, doContato.filter((e) => !ehPausa(e)));
+    }
   }
   await p.etiquetas(conversa, c.etiquetas.filter((e) => e !== ETIQUETA_PAUSA));
   const { ia_pausada_por: _por, ia_pausada_em: _em, ...resto } = c.attrs;

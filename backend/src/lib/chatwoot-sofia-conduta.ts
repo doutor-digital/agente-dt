@@ -212,13 +212,21 @@ export function comporTravas(...travas: ReadonlyArray<TravaDaResposta | null | u
 
 // ── o que o modelo lê ────────────────────────────────────────────────────────────────────────────
 
-/** As regras de conduta que vão no fim do preâmbulo do CRM (vazio com `CHATWOOT_SOFIA_CONDUTA=0`). */
-export function regrasDeCondutaNoPreambulo(env: NodeJS.ProcessEnv = process.env): string {
+/**
+ * As regras de conduta que vão no fim do preâmbulo do CRM (vazio com `CHATWOOT_SOFIA_CONDUTA=0`).
+ * `nomeSoDepois`: a unidade tem a regra do preço (<valor_e_horario>) e o nome só vem depois do horário (`'horario'`) ou na hora de marcar (`'marcar'`, sem agenda). A linha NOME é a
+ * última coisa do prompt («vale mais que qualquer roteiro») e mandava perguntar «como posso te chamar?», contra o «NÃO pergunte o nome» do <primeiro_turno> (sênior, #882). Sem a
+ * opção (as outras unidades, inclusive as da chave `nome-na-hora-de-marcar`) o texto é o de sempre, byte a byte.
+ */
+export function regrasDeCondutaNoPreambulo(env: NodeJS.ProcessEnv = process.env, opcoes: { nomeSoDepois?: 'horario' | 'marcar' | null } = {}): string {
   if (!condutaLigada(env)) return '';
+  const linhaDoNome = opcoes.nomeSoDepois
+    ? `- NOME: chame o paciente só pelo nome que ELE disse nesta conversa. Não sabe? Não use nome e NÃO pergunte «como posso te chamar?»: o nome completo você pede só ${opcoes.nomeSoDepois === 'marcar' ? 'na hora de marcar' : 'depois que ele escolher o horário'}. Nunca escreva um palpite e nunca se corrija no meio da frase («Ana… ops»).`
+    : `- NOME: chame o paciente só pelo nome que ELE disse nesta conversa. Não sabe? Não use nome — pergunte «como posso te chamar?». Nunca escreva um palpite e nunca se corrija no meio da frase («Ana… ops»).`;
   return `
 
 # CONDUTA (vale mais que qualquer roteiro de venda)
-- NOME: chame o paciente só pelo nome que ELE disse nesta conversa. Não sabe? Não use nome — pergunte «como posso te chamar?». Nunca escreva um palpite e nunca se corrija no meio da frase («Ana… ops»).
+${linhaDoNome}
 - OUTRA UNIDADE: endereço, WhatsApp e mapa de outra unidade só como estão na linha DELA na lista da rede. O «Mapa» do bloco da sua unidade é SÓ da sua: nunca o mande como se fosse de outra. Unidade sem endereço nem contato na lista: diga que não tem esse dado aqui e chame pausar_ia.
 - EQUIPE: sempre que você disser que a equipe vai responder, conferir, ligar ou retornar, chame pausar_ia NO MESMO TURNO. Vão direto para a equipe, sem vender nem qualificar: quem já é ou já foi paciente (ele diz, a ficha ou o histórico mostram) falando de pagamento, cobrança, reembolso, nota fiscal ou reclamação; e todo comprovante de pagamento (a equipe confere; você nunca confirma).
 - COMPROVANTE de pagamento nunca é «Perdido» nem «não perturbar»: não use mover_etapa por causa dele.`;

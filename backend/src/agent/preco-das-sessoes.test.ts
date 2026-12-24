@@ -116,7 +116,7 @@ test('item 4: ignorada uma vez, continua em aberto no turno seguinte e cobra a r
   ];
   const aberto = precoDasSessoesEmAberto(falas);
   assert.equal(aberto?.ignorada, true);
-  assert.match(renderPrecoDasSessoes(falas, { frase: FRASE }), /JÁ ficou sem resposta\. Responda AGORA/);
+  assert.match(renderPrecoDasSessoes(falas, { frase: FRASE }), /ainda está em aberto\. Responda AGORA/);
   // falar de "tratamento" sem falar de valor não é responder ("na consulta a especialista avalia… o foco é o
   // tratamento conservador", a fala real das 17:31)
   const semValor = [

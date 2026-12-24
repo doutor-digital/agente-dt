@@ -17,16 +17,17 @@
  */
 import { mascararDigitosSeguidos, mascararPii } from '../pii.js';
 import { ASAAS_API, ErroAsaas, ritmoDaConta } from './asaas.js';
+import { MIOLO_ID_ASAAS } from './asaas-ids.js';
 import { IDS_PROTEGIDOS, protegendo } from './mascaras.js';
 
 const AGENTE = 'DoutorDigital-Conector/1.0';
 
 export type MetodoDeEscrita = 'POST' | 'PUT' | 'DELETE';
 // ids com o prefixo certo do Asaas (cus_ cliente, pay_ cobrança): "/payments/webhook" ou "/customers/myAccount" não são rotas de escrita
-const CLIENTE = 'cus_[A-Za-z0-9]{6,40}';
-const COBRANCA = 'pay_[A-Za-z0-9]{6,40}';
-const NOTA = 'inv_[A-Za-z0-9]{6,40}';
-const ASSINATURA = 'sub_[A-Za-z0-9]{6,40}';
+const CLIENTE = `cus_${MIOLO_ID_ASAAS}`;
+const COBRANCA = `pay_${MIOLO_ID_ASAAS}`;
+const NOTA = `inv_${MIOLO_ID_ASAAS}`;
+const ASSINATURA = `sub_${MIOLO_ID_ASAAS}`;
 /** As ÚNICAS rotas em que este cliente escreve (método + caminho inteiro, sem query). */
 export const ROTAS_DE_ESCRITA: ReadonlyArray<{ metodo: MetodoDeEscrita; caminho: RegExp; nome: string }> = [
   { metodo: 'POST', caminho: /^\/customers$/, nome: 'cadastrar cliente' },

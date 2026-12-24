@@ -15,6 +15,7 @@ import { zodToJsonSchema } from 'zod-to-json-schema';
 import { TraceRecorder } from './trace-recorder.js';
 import { getActiveConfig } from './config.js';
 import { composeSystemPromptForUnit, composeSystemPromptPartsForUnit, precosDaConsulta, sinalDaUnidade } from './prompt-composer.js';
+import { sistemaDoAtendimentoAnthropic } from '../lib/system-com-cache.js';
 import { analiseSecaDoExplicarConsulta, explicarConsultaLigado, explicarConsultaSeco, promptTemExplicarConsulta } from './explicar-consulta.js';
 import { createKommoClient } from '../services/kommo.service.js';
 import { listEnabledLeadFieldRules } from '../services/lead-field-rules.service.js';
@@ -100,10 +101,6 @@ import { semPerguntaMuletaNoFim } from '../lib/encerramento.js';
 import { falaDoPacienteNoTurno, instrucaoSemObjecao, objecaoInventada, semASonda } from './objecao-inventada.js';
 import { aplicarConfirmacaoNaSaida, marcarConfirmacaoAplicada, mensagemPadronizadaDoTurno, modeloDaConfirmacao } from './confirmacao-padrao.js';
 import { adiouConfirmacao, confirmacaoAdiadaEstado, travarAgendamentoAdiado, type TurnoDaConfirmacao } from './confirmacao-adiada.js';
-
-const FALLBACK_LOOP_GUARDRAIL =
-  'Deixa eu confirmar essa informação com a equipe pra não te passar nada errado 🙏 ' +
-  'Já te retorno por aqui, tá bem?';
 
 function normalizarResposta(s: string): string {
   return s.replace(/\s+/g, ' ').trim().toLowerCase();
@@ -193,6 +190,8 @@ import { automacaoLigada } from '../lib/automacoes-estado.js';
 import { registrarFalhaDaIa, registrarPausaPropria } from '../lib/pausa-propria.js';
 import { handoffCaladoNaUnidade } from '../lib/pausa-equipe.js';
 import { aplicarMigrationsDoCheckpointer } from './checkpointer-setup.js';
+import { fraseDaUnidade } from './sem-promessa-de-retorno.js';
+import { jeitoDaConversa } from './conversa-direta.js';
 
 let checkpointerInstance: PostgresSaver | null = null;
 
@@ -699,7 +698,7 @@ export async function montarPrefixoAnthropic(unit: Unit, recorder: TraceRecorder
       ? (baseModel as unknown as { bindTools: (t: unknown[], kw?: object) => unknown }).bindTools(tools, convoCache)
       : baseModel
   ) as Parameters<typeof invokeChatModel>[0]['model'];
-  const { cacheable, dynamic } = await composeSystemPromptPartsForUnit({
+  const { cacheable, dynamic, corteDaUnidade } = await composeSystemPromptPartsForUnit({
     unit,
     agentConfigPrompt: config.systemPrompt,
     userMessage: undefined,
@@ -707,12 +706,8 @@ export async function montarPrefixoAnthropic(unit: Unit, recorder: TraceRecorder
     leadId: undefined,
     modelosPorFerramenta: tools.some((t) => t.name === NOME_DA_FERRAMENTA_MODELOS),
   });
-  const systemMessage = new SystemMessage({
-    content: [
-      { type: 'text', text: cacheable, cache_control: { type: 'ephemeral', ttl: '1h' } },
-      ...(dynamic ? [{ type: 'text', text: dynamic }] : []),
-    ],
-  } as never);
+  // A MESMA montagem do atendimento (2 marcas de 1 h: base + bloco por unidade): senão o aquecedor aquece um prefixo que o turno não lê.
+  const systemMessage = sistemaDoAtendimentoAnthropic({ cacheable, corteDaUnidade, dinamico: dynamic });
   // Chave `ia-barata-na-frente` (piloto): o prefixo da frente (Haiku) também, montado pelo MESMO código do atendimento e com `max_tokens: 0`.
   // Sem a chave: `null` e nada muda.
   // Só a frente HAIKU é aquecida: Luna e DeepSeek (teste de 2 semanas) fazem o cache sozinhas, sem pré-aquecimento.
@@ -741,6 +736,8 @@ export async function buildAgentGraph(
   const sim = opcoes.simulacao;
   if (sim && !emSimulacao()) throw new Error('buildAgentGraph com simulação só roda dentro de rodarNaSimulacao');
   const config = await getActiveConfig(unit.id);
+  // O que o paciente lê quando o guardrail repetiria a mesma resposta (laço): a frase da unidade (a regra do «não prometer retorno» só vale nas 9 da Suzanne e gêmeas).
+  const FALLBACK_LOOP_GUARDRAIL = fraseDaUnidade(unit.slug, 'fallback-loop');
 
   const toolConfigByName = new Map(config.tools.map((t) => [t.name, t]));
   const descriptionOverrides: Record<string, string> = {};
@@ -1066,7 +1063,7 @@ export async function buildAgentGraph(
     // nome que esteja aqui ou no que as ferramentas devolveram agora.
     let promptDoTurno = '';
     if (useAnthropic) {
-      const { cacheable, dynamic } = await composeSystemPromptPartsForUnit({
+      const { cacheable, dynamic, corteDaUnidade } = await composeSystemPromptPartsForUnit({
         unit,
         agentConfigPrompt: config.systemPrompt,
         userMessage,
@@ -1080,12 +1077,8 @@ export async function buildAgentGraph(
         modelosPorFerramenta,
       });
       promptDoTurno = `${cacheable}\n${dynamic ?? ''}`;
-      systemMessage = new SystemMessage({
-        content: [
-          { type: 'text', text: cacheable, cache_control: { type: 'ephemeral', ttl: '1h' } },
-          ...(dynamic || avisoDeIdioma ? [{ type: 'text', text: [dynamic, avisoDeIdioma].filter(Boolean).join('\n\n') }] : []),
-        ],
-      } as never);
+      // 2 marcas de 1 h (base + bloco por unidade com a data): a virada do dia regrava só o 2º (ver `blocosDoSistemaAnthropic`).
+      systemMessage = sistemaDoAtendimentoAnthropic({ cacheable, corteDaUnidade, dinamico: [dynamic, avisoDeIdioma].filter(Boolean).join('\n\n') });
     } else {
       const dynamicPrompt = await composeSystemPromptForUnit({
         unit,
@@ -1230,7 +1223,7 @@ export async function buildAgentGraph(
           : unit.spineBookingRequiresPayment
             ? { situacao: 'desconhecida' }
             : { situacao: 'sem_analise' };
-      textoDaEtapa = textoDaEtapaNoPrompt(etapaDoTurno, String(leadIdDaConversa ?? state.leadId), situacaoDoComprovante, roteiroDeConversaDaUnidade(unit) !== '', perfilDeEmojiDaUnidade(unit));
+      textoDaEtapa = textoDaEtapaNoPrompt(etapaDoTurno, String(leadIdDaConversa ?? state.leadId), situacaoDoComprovante, roteiroDeConversaDaUnidade(unit) !== '', perfilDeEmojiDaUnidade(unit), unit.slug, jeitoDaConversa(unit));
       // as listas que o paciente viu e ainda valem: a do estado (já somada por turno) e o que as consultas DESTE turno devolveram
       const listasVistas = [...new Set([...(state.consultaDeHorarios?.horarios ?? []), ...(fatosAgora?.horariosOferecidos ?? [])])];
       // quem já está marcado, é paciente ou já passou tem as próprias travas: a conferência do horário é de quem está negociando

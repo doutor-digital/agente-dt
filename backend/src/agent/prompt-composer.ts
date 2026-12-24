@@ -95,9 +95,10 @@ import { roteiroDeConversaDaUnidade } from './roteiro-de-conversa.js';
 import { perfilDeEmojiDaUnidade, tirarEmojiNaoAutorizado } from './emoji-da-unidade.js';
 import { blocoOfertaDeRemarcar, oferecerNovoHorario } from '../lib/remarcar-oferta.js';
 import { ehTextoPadraoSemeado } from './prompt-padrao.js';
-import { jeitoDaConversa, renderConversaDireta, type JeitoDaConversa } from './conversa-direta.js';
+import { jeitoDaConversa, nomeDepoisDoHorario, renderConversaDireta, renderValorEHorario, type JeitoDaConversa } from './conversa-direta.js';
 import { LINHA_DO_PROMPT } from './modelos-inteligentes.js';
 import { sorrisoColoridoLigado } from '../lib/carinha-antiga.js';
+import { fraseDaUnidade } from './sem-promessa-de-retorno.js';
 import {
   FORMAS_NO_DIA,
   PAGAMENTO_NO_DIA,
@@ -655,8 +656,7 @@ export function renderRulesGlobal(unit?: FlagsDePagamento & { category?: string 
   return xmlBlock('regras_gerais', `- ANTI-ALUCINAÇÃO: nunca invente fatos sobre a clínica (preços, horários,
   procedimentos, prazos, políticas, médicos, especialidades, endereços).
   Use APENAS o que está nas Fontes Oficiais acima OU na Base de Conhecimento.
-  Se a informação não está em nenhum dos dois, responda: "Vou confirmar isso
-  com a equipe e te retorno, tá? 😊". Pequenas variações de tom OK; inventar fatos NÃO.
+  ${fraseDaUnidade(unit?.slug, opts.semIdentidade ? 'anti-alucinacao-follow-up' : 'anti-alucinacao')}
 - CONFIRMAÇÃO: só está confirmado quando a pessoa diz, SEM condição, que vem naquele dia e hora
   ("sim, vou", "confirmado", "pode confirmar"). ${confirmacaoDoDia}
   ${linhaDoComprovante} NÃO é confirmação: "confirmo depois", "confirmo com antecedência", "vou ver", "se der eu vou", "acho que
@@ -817,8 +817,8 @@ function renderEsperaRules(intents: Record<string, number>): string {
      **DATA EXPLÍCITA É O CASO MAIS FORTE DE TODOS.** "depois do dia 05 de outubro", "só no mês
      que vem", "a partir da semana que vem", "depois do carnaval" — aí não há dúvida nenhuma:
      mova para EM ESPERA e ponha ESSA data em ◷ Retomar em. Prometer a volta e NÃO mover é o
-     pior erro desta regra: a paciente Cátia, na Serra, pediu "depois do dia 05 de outubro",
-     ouviu "te procuro depois do dia 05/10" e foi cobrada três vezes nos 23 minutos seguintes.
+     pior erro desta regra: uma paciente pediu "depois do dia 05 de outubro", ouviu "te procuro depois
+     do dia 05/10" e foi cobrada três vezes nos 23 minutos seguintes.
   2. ANTES de mover, salve os dois campos com as ferramentas de captura:
      ⊘ Motivo da espera (Exames · Vai decidir · Viajando · Financeiro agora não · Outro) e
      ◷ Retomar em. Use a data que o paciente disser; se não disser, conte a partir de hoje:
@@ -1077,7 +1077,7 @@ function renderAgenda(unit: Unit): string {
 
   const linhaEndereco = endereco
     ? `⭐ Local: ${endereco}`
-    : '(omita a linha do local — não temos o endereço cadastrado, e inventar faz o paciente ir no lugar errado; diga que a equipe confirma o endereço)';
+    : `(omita a linha do local — não temos o endereço cadastrado, e inventar faz o paciente ir no lugar errado; ${fraseDaUnidade(unit.slug, 'endereco-faltando')})`;
 
   const linhaAntecedencia = '⏳ Chegue 15 minutos antes.';
 
@@ -1098,17 +1098,17 @@ function renderAgenda(unit: Unit): string {
       : modo === 'chave' && pix
         ? `{SÓ se ele escolheu o Pix antecipado: "Pagando antes pelo Pix, a chave é: ${pix}${favorecido ? ` (${favorecido})` : ''}. Pode pagar até a véspera." Se escolheu pagar no dia ou ainda não respondeu: omita este parágrafo (a oferta única do antecipado vem da resposta da ferramenta agendar_consulta)}`
         : modo === 'sinal' && sinalDaConfirmacao
-          ? `{SÓ se ele ACEITOU o sinal: "Para garantir pelo valor com sinal, o sinal de R$ ${fmtBRL(sinalDaConfirmacao.sinal)} é pago por este Pix: <o link que gerar_sinal_pix devolveu, copiado exatamente>". Sem o link, diga que a equipe envia o Pix em instantes. Se escolheu pagar tudo no dia ou ainda não respondeu: omita este parágrafo (a oferta do sinal vem da resposta da ferramenta agendar_consulta)}`
+          ? `{SÓ se ele ACEITOU o sinal: "Para garantir pelo valor com sinal, o sinal de R$ ${fmtBRL(sinalDaConfirmacao.sinal)} é pago por este Pix: <o link que gerar_sinal_pix devolveu, copiado exatamente>". ${fraseDaUnidade(unit.slug, 'sem-link-do-sinal')} Se escolheu pagar tudo no dia ou ainda não respondeu: omita este parágrafo (a oferta do sinal vem da resposta da ferramenta agendar_consulta)}`
       : sinalDaConfirmacao
-        ? `{SÓ se ele escolheu o sinal: "Para garantir a vaga, o sinal de R$ ${fmtBRL(sinalDaConfirmacao.sinal)} é pago por este Pix: <o link que gerar_sinal_pix devolveu, copiado exatamente>". Sem o link, diga que a equipe envia o Pix em instantes. Quem escolheu pagar tudo no dia: omita este parágrafo}`
+        ? `{SÓ se ele escolheu o sinal: "Para garantir a vaga, o sinal de R$ ${fmtBRL(sinalDaConfirmacao.sinal)} é pago por este Pix: <o link que gerar_sinal_pix devolveu, copiado exatamente>". ${fraseDaUnidade(unit.slug, 'sem-link-do-sinal')} Quem escolheu pagar tudo no dia: omita este parágrafo}`
         : pix
           ? `A vaga é garantida com o pagamento antecipado no PIX: ${pix}${favorecido ? ` (${favorecido})` : ''}.`
-          : 'A equipe envia a chave do PIX para garantir a vaga.';
+          : fraseDaUnidade(unit.slug, 'chave-pix-faltando');
   const regraDoValor = semAntecipado
     ? `- ${REGRA_SEM_ANTECIPADO}\n  NUNCA escreva "à vista". Não arredonde.`
     : modo === 'sem-oferta'
       ? `- A forma de pagamento NÃO foi perguntada: vale pagar na clínica, no dia. NÃO escreva "a vaga é garantida com o PIX", NÃO envie chave Pix e NÃO fale de valor antecipado nesta mensagem.
-  Se ELE perguntar se dá para pagar antes: diga que vai verificar com a equipe e chame resumir_lead_para_sdr (a promessa fica registrada); NUNCA prometa a chave sem registrar. NUNCA escreva "à vista". Não arredonde nem ofereça desconto.`
+  Se ELE perguntar se dá para pagar antes: ${fraseDaUnidade(unit.slug, 'pagar-antes-sem-oferta')}; NUNCA prometa a chave sem registrar. NUNCA escreva "à vista". Não arredonde nem ofereça desconto.`
       : modo === 'chave'
         ? `- A forma de pagamento NÃO foi perguntada antes de marcar. O valor menor é o ANTECIPADO (pago antes, pelo Pix, com a chave); o maior é o valor no dia. A oferta do antecipado sai UMA vez, DEPOIS de marcar, como a ferramenta agendar_consulta mandar; escolheu o dia: valor no dia, sem chave.\n  NUNCA escreva "à vista" nem "a vaga é garantida com o PIX". Não arredonde nem ofereça desconto além desse.`
         : sinalDaConfirmacao
@@ -1264,8 +1264,7 @@ QUANDO A TOOL RECUSAR (horário ocupado, bloqueado ou agenda pausada):
 - Peça desculpas em UMA frase, sem explicar o motivo técnico — nada de
   "bloqueado", "sistema", "API" ou "erro".
 - Se foi horário indisponível: consulte de novo e ofereça outro.
-- Se a agenda estiver pausada: diga que houve um imprevisto na agenda e que
-  você volta em instantes com os horários. NÃO ofereça nada nesse turno.
+${fraseDaUnidade(unit.slug, 'agenda-pausada-prompt')}
 
 QUANDO NÃO HÁ HORÁRIO QUE SIRVA (agenda cheia, ou nada bate com o paciente):
 Este é o momento de SEGURAR o paciente, nunca de soltá-lo. Um paciente quente que
@@ -1276,7 +1275,7 @@ marcar. NÃO deixe isso acontecer.
   > "Olha, nossa agenda com a especialista está bem concorrida agora — estamos até
      com lista de espera. Mas eu não quero te deixar sem, tá?"
 - Prometa o encaixe pela equipe, sem inventar dia/hora:
-  > "Vou pedir pra secretária ver o melhor encaixe pra você e já te retorno. Pode
+  > "Vou pedir pra secretária ver o melhor encaixe pra ${fraseDaUnidade(unit.slug, 'sem-horario-encaixe')}
      ser de manhã ou de tarde que fica melhor pra você?"
 - Registre a preferência de horário (registra_preferencia_horario) e a intenção
   (registra_intencao = "Aguardando encaixe"), pra a equipe saber o que buscar.
@@ -1324,16 +1323,38 @@ const TABELA_DO_INICIO_DA_REDE = `  chegou agora                 →  acolher e 
                                   concretas (nunca "manhã ou tarde?")
 `;
 
+/** <valor_e_horario>: depois de «contou a queixa» a regra já entregou o valor (+ horários): as linhas «impacto → objetivo → construir valor → valor construído» são o funil que ela dispensa. */
+function semOFunilDepoisDaQueixa(tabela: string): string {
+  const corte = tabela.indexOf('  contou o impacto');
+  return corte < 0 ? tabela : tabela.slice(0, corte);
+}
+
 export function tabelaDeEstadosDoInicio(jeito: JeitoDaConversa): string {
+  // <valor_e_horario> com agenda: o valor + 2 horários vêm antes do nome, que só se pede depois do horário escolhido (a conta de `nomeDepoisDoHorario`, a mesma da lista, do <coleta_nome> e do <primeiro_turno>)
+  const nomeDepois = nomeDepoisDoHorario(jeito);
   const chegou = jeito.nomeNaHoraDeMarcar
     ? '  chegou agora                 →  acolher e perguntar o que ele está sentindo (o nome, só na hora de marcar)\n'
-    : '  chegou agora                 →  acolher e pedir o nome. Só isso.\n';
+    : nomeDepois
+      ? '  chegou agora                 →  acolher e perguntar o que ele está sentindo (o nome, só depois do horário)\n'
+      : '  chegou agora                 →  acolher e pedir o nome. Só isso.\n';
   if (!jeito.conduzirDireto) {
-    if (!jeito.nomeNaHoraDeMarcar) return TABELA_DO_INICIO_DA_REDE;
-    return TABELA_DO_INICIO_DA_REDE.replace('  chegou agora                 →  acolher e pedir o nome. Só isso.\n', chegou).replace(
-      '  disse o nome                 →  investigar',
-      '  disse o que sente            →  investigar',
-    );
+    // <valor_e_horario> (sênior 21/12): a tabela não pode mandar «aprofundar o IMPACTO» na unidade em que a dor leva direto ao valor + 2 horários
+    const tabela = jeito.valorEHorario
+      ? semOFunilDepoisDaQueixa(
+          TABELA_DO_INICIO_DA_REDE.replace(
+            'contou a queixa              →  aprofundar o IMPACTO (ver abaixo)',
+            jeito.semAgenda
+              ? 'contou a queixa              →  valor da consulta, sem horário (ver valor_e_horario)'
+              : 'contou a queixa              →  valor da consulta + 2 horários reais (ver valor_e_horario)',
+          ),
+        )
+      : TABELA_DO_INICIO_DA_REDE;
+    if (!nomeDepois) return tabela;
+    const comNome = tabela.replace('  chegou agora                 →  acolher e pedir o nome. Só isso.\n', chegou);
+    // <valor_e_horario> com agenda: a dor já entrega o valor + 2 horários (linha «contou a queixa»); «disse o que sente → investigar: onde dói, há quanto tempo» brigava com isso e trazia de volta
+    // o «há quanto tempo» (a UMA pergunta da dor já está na linha «chegou agora»). Sem agenda a dor ainda vem ANTES do valor, e só a chave do nome (sem <valor_e_horario>) também continua investigando.
+    if (jeito.valorEHorario && !jeito.semAgenda) return comNome.replace('  disse o nome                 →  investigar: onde dói, há quanto tempo\n', '');
+    return comNome.replace('  disse o nome                 →  investigar', '  disse o que sente            →  investigar');
   }
   const disseONome = jeito.nomeNaHoraDeMarcar
     ? ''
@@ -1348,6 +1369,22 @@ export function tabelaDeEstadosDoInicio(jeito: JeitoDaConversa): string {
   );
 }
 
+/** Os dois trechos do <conversao> da rede que mandam investigar antes do preço: trocados pelo `conduzir-direto` e pelo `preco-depois-da-dor` (cada um com o seu texto). */
+const SEQUENCIA_DA_REDE = `A SEQUÊNCIA QUE CONVERTE — nesta ordem, sempre:
+  acolher e RESUMIR a queixa com as palavras dele
+  → traduzir para o que ELE quer de volta (dormir a noite, carregar o neto,
+    voltar a trabalhar) — nunca em termos técnicos
+  → conectar a consulta a esse objetivo
+  → só então preço e logística, como MEIO para o que já foi definido
+
+Preço apresentado antes do objetivo é custo. Depois do objetivo, é investimento
+no que a pessoa acabou de dizer que quer. A ordem é o que muda a percepção, não
+o número.`;
+const OBJECAO_DE_PRECO_DA_REDE = `  Certo:   "Entendo, é dinheiro mesmo. Deixa eu te perguntar: o que essa dor
+            já te impediu de fazer nesse tempo todo?"`;
+const NAO_PULE_ETAPAS_DA_REDE = `Não pule etapas para acelerar. Cada uma existe porque a seguinte não funciona
+sem ela — e pular é o que faz a conversa travar em "vou pensar".`;
+
 /**
  * Chave `conduzir-direto` (conversa-direta.ts): trechos do <conversao> que mandam segurar o preço ou investigar mais e
  * que contradiriam a regra nova. Cada original tem de existir no texto da rede (o teste confere): se alguém reescrever
@@ -1355,8 +1392,7 @@ export function tabelaDeEstadosDoInicio(jeito: JeitoDaConversa): string {
  */
 export const TROCAS_DO_CONDUZIR_DIRETO: ReadonlyArray<readonly [string, string]> = [
   [
-    `  Certo:   "Entendo, é dinheiro mesmo. Deixa eu te perguntar: o que essa dor
-            já te impediu de fazer nesse tempo todo?"`,
+    OBJECAO_DE_PRECO_DA_REDE,
     `  Certo:   "Entendo, é dinheiro mesmo. A consulta é onde se descobre a causa, em
             vez de seguir tratando o sintoma. Quer que eu veja um horário pra você?"`,
   ],
@@ -1379,16 +1415,7 @@ export const TROCAS_DO_CONDUZIR_DIRETO: ReadonlyArray<readonly [string, string]>
   primeira frase (regra do PREÇO acima).`,
   ],
   [
-    `A SEQUÊNCIA QUE CONVERTE — nesta ordem, sempre:
-  acolher e RESUMIR a queixa com as palavras dele
-  → traduzir para o que ELE quer de volta (dormir a noite, carregar o neto,
-    voltar a trabalhar) — nunca em termos técnicos
-  → conectar a consulta a esse objetivo
-  → só então preço e logística, como MEIO para o que já foi definido
-
-Preço apresentado antes do objetivo é custo. Depois do objetivo, é investimento
-no que a pessoa acabou de dizer que quer. A ordem é o que muda a percepção, não
-o número.`,
+    SEQUENCIA_DA_REDE,
     `A SEQUÊNCIA QUE CONVERTE AQUI (decisão do João para esta unidade):
   acolher a queixa em UMA frase ("é exatamente o que tratamos aqui")
   → oferecer DOIS horários concretos
@@ -1396,8 +1423,7 @@ o número.`,
 Cada pergunta a mais é um motivo para o paciente sumir.`,
   ],
   [
-    `Não pule etapas para acelerar. Cada uma existe porque a seguinte não funciona
-sem ela — e pular é o que faz a conversa travar em "vou pensar".`,
+    NAO_PULE_ETAPAS_DA_REDE,
     `Aqui, depois da queixa vem a agenda: sem etapas de investigação no meio.`,
   ],
 ];
@@ -1406,17 +1432,59 @@ export function conduzirDiretoNoRoteiro(texto: string): string {
   return TROCAS_DO_CONDUZIR_DIRETO.reduce((t, [de, para]) => t.split(de).join(para), texto);
 }
 
+/**
+ * Chave `preco-depois-da-dor` (<valor_e_horario>): «A SEQUÊNCIA QUE CONVERTE… só então preço» e «Não pule etapas» mandam investigar objetivo e valor ANTES do preço, o contrário da
+ * regra (dor → valor + 2 horários na mesma mensagem; nome depois do horário). Cada original tem de existir no texto da rede (o teste confere): sem isso a troca viraria no-op calado.
+ */
+export function trocasDoValorEHorario(semAgenda: boolean): ReadonlyArray<readonly [string, string]> {
+  return [
+    [
+      // «tá caro» depois da dor: a regra proíbe pergunta de impacto; o exemplo da rede fazia exatamente essa
+      OBJECAO_DE_PRECO_DA_REDE,
+      semAgenda
+        ? `  Certo:   "Entendo, é dinheiro mesmo. A consulta é onde se descobre a causa, em
+            vez de seguir tratando o sintoma. Posso te explicar o que acontece nela?"`
+        : `  Certo:   "Entendo, é dinheiro mesmo. A consulta é onde se descobre a causa, em
+            vez de seguir tratando o sintoma. Quer que eu veja um horário pra você?"`,
+    ],
+    [
+      SEQUENCIA_DA_REDE,
+      semAgenda
+        ? `A SEQUÊNCIA QUE CONVERTE AQUI (regra da rede para esta unidade, ver <valor_e_horario>):
+  acolher a queixa em UMA frase, com as palavras dele
+  → o valor da consulta, inteiro, na MESMA mensagem (esta unidade não tem agenda aqui: sem dia nem horário)
+Cada pergunta a mais é um motivo para o paciente sumir.`
+        : `A SEQUÊNCIA QUE CONVERTE AQUI (regra da rede para esta unidade, ver <valor_e_horario>):
+  acolher a queixa em UMA frase, com as palavras dele
+  → o valor da consulta, inteiro, e DOIS horários reais, na MESMA mensagem
+  → o nome completo só DEPOIS que ele escolher o horário
+Cada pergunta a mais é um motivo para o paciente sumir.`,
+    ],
+    [
+      NAO_PULE_ETAPAS_DA_REDE,
+      semAgenda
+        ? 'Aqui, depois da queixa vem o valor (ver <valor_e_horario>): sem etapas de investigação no meio.'
+        : 'Aqui, depois da queixa vêm o valor e os horários (ver <valor_e_horario>): sem etapas de investigação no meio.',
+    ],
+  ];
+}
+
+export function valorEHorarioNoRoteiro(texto: string, semAgenda: boolean): string {
+  return trocasDoValorEHorario(semAgenda).reduce((t, [de, para]) => t.split(de).join(para), texto);
+}
+
 const FRASE_DE_EMOJI_DO_ROTEIRO = 'No máximo um emoji.';
 
 /** Os blocos de jeito de conversa da unidade: <roteiro_de_conversa> (chave `roteiro-conversao`) e <conversa_direta> (as três chaves de conversa-direta.ts), esta por último. Vazio com todas desligadas. */
 function renderConversaDiretaDaUnidade(unit: Unit, ferramentasDoCanal?: ReadonlySet<string>): string {
-  const direta = renderConversaDireta(jeitoDaConversa(unit), { clinica: ehClinicaParaSinalDeAlerta(unit), ...(canalTem(ferramentasDoCanal, 'atualizar_titulo_lead') ? {} : { semTitulo: true }), ...(canalTem(ferramentasDoCanal, 'resumir_lead_para_sdr') ? {} : { semResumo: true }) });
+  const direta = renderConversaDireta(jeitoDaConversa(unit, ferramentasDoCanal), { clinica: ehClinicaParaSinalDeAlerta(unit), ...(canalTem(ferramentasDoCanal, 'atualizar_titulo_lead') ? {} : { semTitulo: true }), ...(canalTem(ferramentasDoCanal, 'resumir_lead_para_sdr') ? {} : { semResumo: true }) });
   // Chave `roteiro-conversao` (roteiro-de-conversa.ts): a ordem e o tamanho da conversa, sem nenhum fato novo. Vazio com a chave desligada.
   // Vem ANTES da conversa direta: o que está por último no prompt pesa mais, e `<conversa_direta>` (decisão do João) vence o roteiro.
   // Chave `emoji-da-unidade`: o roteiro diz «No máximo um emoji»; numa unidade que proíbe emoji ele vira «Sem emoji».
   const roteiro = roteiroDeConversaDaUnidade(unit);
   const roteiroDaUnidade = roteiro && perfilDeEmojiDaUnidade(unit).semEmoji ? roteiro.replace(FRASE_DE_EMOJI_DO_ROTEIRO, 'Sem emoji (esta unidade não usa).') : roteiro;
-  return [roteiroDaUnidade, direta].filter(Boolean).join('\n\n');
+  // <valor_e_horario> (regra da Suzanne, unidades com a chave do valor ligada): por último, vence o roteiro e o prompt da unidade no que fala de preço e de perguntas depois da dor.
+  return [roteiroDaUnidade, direta, renderValorEHorario(jeitoDaConversa(unit, ferramentasDoCanal))].filter(Boolean).join('\n\n');
 }
 
 function renderConversao(unit: Unit, ferramentasDoCanal?: ReadonlySet<string>): string {
@@ -1471,7 +1539,7 @@ function renderConversao(unit: Unit, ferramentasDoCanal?: ReadonlySet<string>): 
       : `A consulta é ${precoPix} antecipado e é onde a gente`;
 
   // Chaves de conversa curta (Timbó, 11/11/2026, conversa-direta.ts). Desligadas, o texto é o de sempre, letra por letra.
-  const jeito = jeitoDaConversa(unit);
+  const jeito = jeitoDaConversa(unit, ferramentasDoCanal);
   const precoTexto = jeito.conduzirDireto
     ? `PERGUNTOU O PREÇO, O VALOR VAI NA HORA (decisão do João para esta unidade).
 O valor da consulta é a PRIMEIRA frase da resposta, inteiro e sem rodeio, mesmo que
@@ -1505,7 +1573,19 @@ rodeio, ancorado no que ele acabou de contar:
 unidade): nada de "tem te tirado o sono?", "há quanto tempo?", "o que já tentou?".
 Contou a dor e é coluna, você reconhece em UMA frase e conduz para a consulta.
 `
-    : `APROFUNDAR O IMPACTO — a pergunta que muda a conversa.
+    : jeito.valorEHorario
+      ? jeito.semAgenda
+        ? `SEM PERGUNTA DE IMPACTO depois da queixa (regra da rede para esta unidade, ver
+<valor_e_horario>): contou a dor, na MESMA mensagem vão o acolhimento com as palavras
+dele e o valor da consulta. Esta unidade não tem agenda aqui: sem oferecer dia nem horário.
+Nada de "tem te tirado o sono?" nem "atrapalha no trabalho?".
+`
+        : `SEM PERGUNTA DE IMPACTO depois da queixa (regra da rede para esta unidade, ver
+<valor_e_horario>): contou a dor, na MESMA mensagem vão o acolhimento com as palavras
+dele, o valor da consulta e DOIS horários reais (consultar_horarios antes). Nada de
+"tem te tirado o sono?", "atrapalha no trabalho?" nem "manhã ou tarde?".
+`
+      : `APROFUNDAR O IMPACTO — a pergunta que muda a conversa.
 Depois que ele contar a queixa, NÃO vá direto ao horário. Faça uma pergunta
 sobre o que a dor tirou dele. É o passo que a maioria pula, e é o que
 transforma "dor nas costas" em motivo para agir:
@@ -1540,10 +1620,13 @@ volta atrás.
 
 ${precoTexto}
 SE ELE INSISTIR, RESPONDA NA HORA. "Só me diz o valor", "não quero contar
-nada", perguntou duas vezes — acabou o adiamento. Enrolar de novo destrói mais
+nada", perguntou duas vezes — o valor vem agora. Enrolar de novo destrói mais
 confiança do que qualquer preço, e a pessoa tem direito de saber quanto custa.
 NUNCA diga que não pode informar, que "depende da consulta" ou que a equipe
 informa depois. Você sabe o valor e ele é o mesmo para todos.
+NUNCA comente a repetição ao paciente: nada de "como eu disse", "vou direto ao
+ponto", "é a segunda vez" nem "você já perguntou". Isso é só para você; responda
+com simpatia, como se fosse a 1ª vez.
   (ALTA PRIORIDADE) Na 2ª pergunta de preço o valor inteiro é a PRIMEIRA frase da
   resposta. Nenhuma pergunta antes dele: nem nome, nem dor, nem cidade, nem
   "manhã ou tarde?". Oferecer horário no lugar do valor também é desviar. Depois do
@@ -1703,7 +1786,8 @@ O QUE VOCÊ NUNCA FAZ, mesmo pra converter:
 - Insistir depois de um "não" claro e repetido. Agradeça e deixe a porta
   aberta — paciente pressionado não volta, e conta pros outros.`,
   );
-  return jeito.conduzirDireto ? conduzirDiretoNoRoteiro(bloco) : bloco;
+  if (jeito.conduzirDireto) return conduzirDiretoNoRoteiro(bloco);
+  return jeito.valorEHorario ? valorEHorarioNoRoteiro(bloco, jeito.semAgenda) : bloco;
 }
 
 function renderContactCollection(unit: Unit): string {
@@ -1785,14 +1869,14 @@ function renderKnockout(unit: Unit): string {
   );
 }
 
-function renderAutoChecagem(_unit: Unit): string {
+function renderAutoChecagem(unit: Unit): string {
   return xmlBlock(
     'auto_checagem',
     `(ALTA PRIORIDADE — antes de ENVIAR qualquer resposta, confira em silêncio:)
-- Tem algum VALOR, horário, endereço ou afirmação que eu não consigo confirmar nas <fontes>? Se sim, NÃO afirme — diga que confirma com a equipe ou na consulta.
+${fraseDaUnidade(unit.slug, 'autochecagem-fontes')}
 - Prometi algo (horário, agendamento) que a ferramenta ainda NÃO confirmou? Se sim, corrija — nunca dê como certo o que não fechou.
 - É um caso claramente fora do escopo desta clínica? Se sim, acolha e oriente, sem empurrar a consulta.
-Na dúvida, PREFIRA confirmar depois a inventar agora: um "vou confirmar" nunca perde o paciente; uma informação errada, sim.`,
+${fraseDaUnidade(unit.slug, 'autochecagem-na-duvida')}`,
   );
 }
 
@@ -1803,8 +1887,8 @@ function canalTem(ferramentasDoCanal: ReadonlySet<string> | undefined, nome: str
 
 function renderCollectName(unit: Unit, ferramentasDoCanal?: ReadonlySet<string>): string {
   if (!unit.collectNameEnabled) return '';
-  // Chave `nome-na-hora-de-marcar`: o pedido do nome mora no bloco <conversa_direta> (junto da escolha do horário).
-  if (jeitoDaConversa(unit).nomeNaHoraDeMarcar) return '';
+  // Chave `nome-na-hora-de-marcar`: o pedido do nome mora no bloco <conversa_direta> (junto da escolha do horário). <valor_e_horario> com agenda: no <falta_para_agendar>, também depois do horário.
+  if (nomeDepoisDoHorario(jeitoDaConversa(unit, ferramentasDoCanal))) return '';
   // Chave `emoji-da-unidade`: com a abertura escrita no papel, a saudação e o pedido do nome já estão lá (a linha abaixo mandava «Que bom te receber! 😊» por cima); sem emoji, a mesma linha sem emoji.
   const perfil = perfilDeEmojiDaUnidade(unit);
   const saudacaoDoNome = perfil.aberturaFixa
@@ -2453,7 +2537,9 @@ function blocosDoHistorico(
   // 21/10): essas unidades ficam com a regra de PREÇO do prompt.
   const frase = fraseDoValorDaConsulta(unit);
   if (frase) {
-    const preco = renderPrecoInsistido(historico, { frase });
+    // chave `preco-depois-da-dor` (e a unidade com agenda): depois do valor vão 2 horários, como no <valor_e_horario> (o bloco some com `conduzirDireto`, que manda o valor de outro jeito)
+    const jeito = jeitoDaConversa(unit);
+    const preco = renderPrecoInsistido(historico, { frase, doisHorarios: jeito.valorEHorario && !jeito.conduzirDireto && !jeito.semAgenda });
     if (preco) blocos.push(preco);
   }
   // Araguaína, 21/10/2026: o preço das SESSÕES nunca fica sem resposta (e não é o da consulta) — só clínica; e a
@@ -2465,7 +2551,7 @@ function blocosDoHistorico(
   if (rajada) blocos.push(rajada);
   // Lista de Marabá, 21/10/2026: pergunta direta que o roteiro atropelava, e paciente em tratamento num cartão que
   // ainda não sabe disso (pergunta-do-paciente.ts, fala-de-paciente.ts).
-  const pergunta = renderPerguntaDoPaciente(historico, { clinica });
+  const pergunta = renderPerguntaDoPaciente(historico, { clinica, slug: unit.slug });
   if (pergunta) blocos.push(pergunta);
   const emTratamento = clinica ? renderFalaDePaciente(historico) : '';
   if (emTratamento) blocos.push(emTratamento);
@@ -2541,7 +2627,7 @@ function renderAberturaDoPapel(semEmoji: boolean): string {
  * chega pela primeira vez ("apresentação rápida") brigava com a memória, e o modelo escreveu para o paciente
  * como resolveu a briga — Canaã, 19/10/2026 (28053204). Para quem volta, o roteiro é de reencontro.
  */
-function renderFirstTurnBoost(unit: Unit, isFirstTurn: boolean, jaConversou = false): string {
+function renderFirstTurnBoost(unit: Unit, isFirstTurn: boolean, jaConversou = false, ferramentasDoCanal?: ReadonlySet<string>): string {
   if (!isFirstTurn) return '';
   // Chave `roteiro-conversao`: a abertura é o passo 1 do roteiro (curta, responde o que ele perguntou, UMA pergunta, um emoji). O bloco de sempre
   // — «PRIORIDADE MÁXIMA», pede o nome, 2-3 emojis, 2 a 4 frases — é o contrário e fecha o prompt, onde pesa mais; com o roteiro ligado, ele se alinha.
@@ -2552,7 +2638,7 @@ function renderFirstTurnBoost(unit: Unit, isFirstTurn: boolean, jaConversou = fa
   if (roteiroDeConversaDaUnidade(unit) !== '') return renderPrimeiroTurnoDoRoteiro(jaConversou, perfil.semEmoji);
   const emoji = (t: string): string => (perfil.semEmoji ? tirarEmojiNaoAutorizado(t).texto : t);
   // Chave `nome-na-hora-de-marcar` (conversa-direta.ts): a primeira mensagem não pede o nome.
-  const nomeSoAoMarcar = jeitoDaConversa(unit).nomeNaHoraDeMarcar;
+  const nomeSoAoMarcar = nomeDepoisDoHorario(jeitoDaConversa(unit, ferramentasDoCanal));
   const collectName = unit.collectNameEnabled && !nomeSoAoMarcar;
   // Com a chave, nenhuma linha nem exemplo do primeiro turno fala em pedir o nome (o modelo copia o exemplo).
   const reconhecer = nomeSoAoMarcar
@@ -2698,8 +2784,8 @@ export function renderPacienteNaFranquia(p: PacienteNaFranquia | null | undefine
  * Chave `falha-nao-e-silencio`: o aviso de que uma leitura FALHOU (vazio quando nada falhou, e então o prompt é o de sempre). Os textos moram em `lib/avisos-de-leitura.ts`,
  * que o CRM Atende também usa. Vai ao lado dos blocos que a falha fez sumir (consulta, cadastro pelo telefone, etapa).
  */
-export function renderAvisoDeFalhaDeLeitura(falhas: readonly string[] | null | undefined): string {
-  const texto = textoDoAvisoDeLeitura(falhas);
+export function renderAvisoDeFalhaDeLeitura(falhas: readonly string[] | null | undefined, slug?: string | null): string {
+  const texto = textoDoAvisoDeLeitura(falhas, slug);
   return texto ? xmlBlock('leitura_que_falhou', texto) : '';
 }
 
@@ -2751,6 +2837,7 @@ export function renderConsultaMarcada(
   agoraLocal?: string,
   pacienteFranquia?: PacienteNaFranquia | null,
   tratamento: string | null = null,
+  slug?: string | null,
 ): string {
   if (!c) return renderPacienteNaFranquia(pacienteFranquia, tratamento);
 
@@ -2804,7 +2891,7 @@ export function renderConsultaMarcada(
       'hora no sistema da clínica agora.',
       '',
       'NÃO afirme dia nem horário — nem os que aparecem no histórico desta conversa.',
-      'Se ele perguntar, diga que vai confirmar com a equipe e retorna em instantes.',
+      fraseDaUnidade(slug, 'consulta-nao-confirmada'),
     ].join('\n'));
   }
 
@@ -2863,6 +2950,7 @@ export function renderEtapaLead(
   e: EstadoEtapaLead | null | undefined,
   timeZone?: string | null,
   agoraLocal?: string,
+  slug?: string | null,
 ): string {
   if (!e || !e.jaAgendadoOuPaciente) return '';
   // O sinal veio de OUTRO cartão do mesmo telefone: aí o texto precisa explicar
@@ -2885,7 +2973,7 @@ export function renderEtapaLead(
     '',
     'REGRAS (valem acima de qualquer coisa escrita no histórico):',
     '- NUNCA trate como primeiro contato nem ofereça "vamos agendar sua consulta" do zero. Ele já passou por essa etapa.',
-    '- Se ele perguntar o dia/horário da consulta e você não tiver certeza confirmada agora, diga que vai conferir com a equipe e retorna — NÃO afirme nem repita horário do histórico.',
+    fraseDaUnidade(slug, 'dia-da-consulta-na-etapa'),
     '- Se ele quiser mudar o horário, trate como REMARCAR (não como marcar pela primeira vez).',
     '- Use o que está na ficha do paciente; não recomece a conversa do zero.',
     ...(e.funilTratamento ? REGRAS_DO_FUNIL_TRATAMENTO : []),
@@ -3122,19 +3210,19 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
     marcarSingle();
     const knBlock = renderKnowledge(knowledge);
     if (knBlock) pushVS(knBlock);
-    const consultaBlockSingle = renderConsultaMarcada(consulta, agoraLocalISO(fusoDaUnidade(unit), input.agora), input.pacienteFranquia, tratamentoDaUnidade(unit));
+    const consultaBlockSingle = renderConsultaMarcada(consulta, agoraLocalISO(fusoDaUnidade(unit), input.agora), input.pacienteFranquia, tratamentoDaUnidade(unit), unit.slug);
     if (consultaBlockSingle) pushVS(consultaBlockSingle);
     const telefoneBlockSingle = renderCadastroPeloTelefone(input.cadastroPeloTelefone);
     if (telefoneBlockSingle) pushVS(telefoneBlockSingle);
-    const etapaBlockSingle = renderEtapaLead(estadoEtapa, unit.spineTimezone, agoraLocalISO(fusoDaUnidade(unit), input.agora));
+    const etapaBlockSingle = renderEtapaLead(estadoEtapa, unit.spineTimezone, agoraLocalISO(fusoDaUnidade(unit), input.agora), unit.slug);
     const cartaoBlockSingle = consultaBlockSingle ? '' : renderConsultaDoCartaoQuePassou(estadoEtapa, agoraLocalISO(fusoDaUnidade(unit), input.agora));
     if (cartaoBlockSingle) pushVS(cartaoBlockSingle);
     const anuncioBlockSingle = renderAnuncioDeOrigem(estadoEtapa?.anuncio);
     if (etapaBlockSingle) pushVS(etapaBlockSingle);
-    const falhaBlockSingle = renderAvisoDeFalhaDeLeitura(input.falhasDeLeitura);
+    const falhaBlockSingle = renderAvisoDeFalhaDeLeitura(input.falhasDeLeitura, unit.slug);
     if (falhaBlockSingle) pushVS(falhaBlockSingle);
     if (anuncioBlockSingle) pushVS(anuncioBlockSingle);
-    const ofertaBlockSingle = renderOfertaDaCampanha(input.ofertaDaCampanha);
+    const ofertaBlockSingle = renderOfertaDaCampanha(input.ofertaDaCampanha, undefined, unit.slug);
     if (ofertaBlockSingle) pushVS(ofertaBlockSingle);
     // No fim, como no caminho montado: a hora muda por minuto e não pode ficar antes de texto estável (cache por prefixo)
     const agoraSingle = renderAgoraNoTurno(input);
@@ -3200,7 +3288,7 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
   // própria IA grava; sem isso ela sabe o que já foi dito e não o que falta.
   const faltaBlock = renderFaltaParaAgendar(
     (leadMemory?.facts as Record<string, unknown> | null) ?? null,
-    { semPedirNome: doHistorico.semPedirNome, jaRespondidos: doHistorico.jaRespondidos, ...jeitoDaConversa(unit) },
+    { semPedirNome: doHistorico.semPedirNome, jaRespondidos: doHistorico.jaRespondidos, ...jeitoDaConversa(unit, input.ferramentasDoCanal) },
   );
   if (lessonsBlock) blocks.push(lessonsBlock);
   const memoryBlock = renderLeadMemory(leadMemory, fusoDaUnidade(unit), agoraLocalISO(fusoDaUnidade(unit), input.agora));
@@ -3248,15 +3336,15 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
   const flaggedBlock = renderFlaggedExamples(flaggedExamples);
   if (flaggedBlock) blocks.push(flaggedBlock);
 
-  const consultaBlock = renderConsultaMarcada(consulta, agoraLocalISO(fusoDaUnidade(unit), input.agora), input.pacienteFranquia, tratamentoDaUnidade(unit));
+  const consultaBlock = renderConsultaMarcada(consulta, agoraLocalISO(fusoDaUnidade(unit), input.agora), input.pacienteFranquia, tratamentoDaUnidade(unit), unit.slug);
   if (consultaBlock) pushV(consultaBlock);
   const telefoneBlock = renderCadastroPeloTelefone(input.cadastroPeloTelefone);
   if (telefoneBlock) pushV(telefoneBlock);
   const cartaoBlock = consultaBlock ? '' : renderConsultaDoCartaoQuePassou(estadoEtapa, agoraLocalISO(fusoDaUnidade(unit), input.agora));
   if (cartaoBlock) pushV(cartaoBlock);
-  const etapaBlock = renderEtapaLead(estadoEtapa, unit.spineTimezone, agoraLocalISO(fusoDaUnidade(unit), input.agora));
+  const etapaBlock = renderEtapaLead(estadoEtapa, unit.spineTimezone, agoraLocalISO(fusoDaUnidade(unit), input.agora), unit.slug);
   if (etapaBlock) pushV(etapaBlock);
-  const falhaBlock = renderAvisoDeFalhaDeLeitura(input.falhasDeLeitura);
+  const falhaBlock = renderAvisoDeFalhaDeLeitura(input.falhasDeLeitura, unit.slug);
   if (falhaBlock) pushV(falhaBlock);
 
   // DEPOIS de <coleta_origem> de propósito: quando o rastreio já sabe o anúncio,
@@ -3264,7 +3352,7 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
   // no prefixo cacheado e não pode variar por lead sem derrubar o cache.
   const anuncioBlock = renderAnuncioDeOrigem(estadoEtapa?.anuncio);
   if (anuncioBlock) pushV(anuncioBlock);
-  const ofertaBlock = renderOfertaDaCampanha(input.ofertaDaCampanha);
+  const ofertaBlock = renderOfertaDaCampanha(input.ofertaDaCampanha, undefined, unit.slug);
   if (ofertaBlock) pushV(ofertaBlock);
   // Fala de convênio/plano + regra ensinada pela unidade sobre convênio: a regra volta junto da fala (convenio-no-turno.ts). É o mesmo
   // aviso do caminho cacheável/dinâmico (composeSystemPromptParts), para o sandbox e o grafo dizerem a mesma coisa.
@@ -3277,7 +3365,7 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
   // Por último entre os blocos do turno: é a ordem mais específica e precisa ser a mais recente.
   for (const b of doHistorico.blocos) pushV(b);
 
-  const firstTurnBlock = renderFirstTurnBoost(unit, isFirstTurn, jaConversouAntes(leadMemory));
+  const firstTurnBlock = renderFirstTurnBoost(unit, isFirstTurn, jaConversouAntes(leadMemory), input.ferramentasDoCanal);
   if (firstTurnBlock) pushV(firstTurnBlock);
   const semEmojiBlock = renderSemEmoji(unit);
   if (semEmojiBlock) pushV(semEmojiBlock);
@@ -3288,6 +3376,13 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
 export function composeSystemPromptParts(input: ComposeInput): {
   cacheable: string;
   dynamic: string;
+  /**
+   * Onde `cacheable` se parte em dois para o cache da Anthropic: `cacheable.slice(0, corteDaUnidade)` é o BASE (regras da rede e da clínica, igual
+   * entre dias) e `cacheable.slice(corteDaUnidade)` é o bloco por unidade (`<calendario>`, `<onde_fica>`, `<aprendizados>`), que começa com o '\n\n'
+   * que separava as partes. As duas fatias juntas são, byte a byte, `cacheable`. Sem bloco por unidade no prefixo (prompt único: ele vai no dinâmico),
+   * `corteDaUnidade === cacheable.length` e a segunda fatia é vazia. Quem marca o cache (`blocosDoSistemaAnthropic`) põe uma marca em cada fatia.
+   */
+  corteDaUnidade: number;
 } {
   const {
     unit,
@@ -3317,8 +3412,10 @@ export function composeSystemPromptParts(input: ComposeInput): {
   // por dia (renderCalendario recebe a data sem hora, de propósito), o endereço
   // praticamente nunca, e os aprendizados quando alguém liga ou desliga uma lição
   // no console — medido: em lote, ~1× por semana. Ficavam fora do bloco cacheado
-  // e eram cobrados de novo em TODA chamada. Vão pro fim do bloco de 1h: o preço
-  // é uma invalidação por dia, contra ~200 releituras por dia na Serra.
+  // e eram cobrados de novo em TODA chamada. Vão pro fim do prefixo cacheado, num SEGUNDO bloco de 1 h (`corteDaUnidade`): a data nova
+  // muda só este bloco (~5 mil tokens) e o base grande (~40 mil) segue lido do cache — antes era um bloco só e a virada do dia regravava tudo.
+  // (As 140 regravações em 142 dias-unidade de 15–21/12/2026 eram, na maior parte, o cache expirando de madrugada — o aquecedor roda das 6 às
+  // 23 h —, não a data: o ganho vale onde há tráfego na virada do dia.)
   const porUnidade: string[] = [];
   porUnidade.push(xmlBlock('calendario', renderCalendario(input.agora ?? new Date(), fusoDaUnidade(unit))));
   const ondeFica = renderOndeFica(unit);
@@ -3348,7 +3445,7 @@ export function composeSystemPromptParts(input: ComposeInput): {
   if (outraSofiaBlock) dynamic.push(outraSofiaBlock);
   const faltaBlock = renderFaltaParaAgendar(
     (leadMemory?.facts as Record<string, unknown> | null) ?? null,
-    { semPedirNome: doHistorico.semPedirNome, jaRespondidos: doHistorico.jaRespondidos, ...jeitoDaConversa(unit) },
+    { semPedirNome: doHistorico.semPedirNome, jaRespondidos: doHistorico.jaRespondidos, ...jeitoDaConversa(unit, input.ferramentasDoCanal) },
   );
   if (faltaBlock) dynamic.push(faltaBlock);
   // Se a resposta anterior não chegou, ela precisa saber ANTES de responder:
@@ -3363,15 +3460,15 @@ export function composeSystemPromptParts(input: ComposeInput): {
   }
   const knowledgeBlock = renderKnowledge(knowledge);
   if (knowledgeBlock) dynamic.push(knowledgeBlock);
-  const consultaBlock = renderConsultaMarcada(consulta, agoraLocalISO(fusoDaUnidade(unit), input.agora), input.pacienteFranquia, tratamentoDaUnidade(unit));
+  const consultaBlock = renderConsultaMarcada(consulta, agoraLocalISO(fusoDaUnidade(unit), input.agora), input.pacienteFranquia, tratamentoDaUnidade(unit), unit.slug);
   if (consultaBlock) dynamic.push(consultaBlock);
   const telefoneBlock = renderCadastroPeloTelefone(input.cadastroPeloTelefone);
   if (telefoneBlock) dynamic.push(telefoneBlock);
   const cartaoBlock = consultaBlock ? '' : renderConsultaDoCartaoQuePassou(estadoEtapa, agoraLocalISO(fusoDaUnidade(unit), input.agora));
   if (cartaoBlock) dynamic.push(cartaoBlock);
-  const etapaBlock = renderEtapaLead(estadoEtapa, unit.spineTimezone, agoraLocalISO(fusoDaUnidade(unit), input.agora));
+  const etapaBlock = renderEtapaLead(estadoEtapa, unit.spineTimezone, agoraLocalISO(fusoDaUnidade(unit), input.agora), unit.slug);
   if (etapaBlock) dynamic.push(etapaBlock);
-  const falhaBlock = renderAvisoDeFalhaDeLeitura(input.falhasDeLeitura);
+  const falhaBlock = renderAvisoDeFalhaDeLeitura(input.falhasDeLeitura, unit.slug);
   if (falhaBlock) dynamic.push(falhaBlock);
   // O anúncio que ele clicou. Faltava aqui desde a divisão cacheável/dinâmica (17/09): só
   // `composeSystemPrompt` montava o bloco, e o caminho que a Sofia usa é este — 0 de ~5.000
@@ -3381,7 +3478,7 @@ export function composeSystemPromptParts(input: ComposeInput): {
   if (anuncioBlock) dynamic.push(anuncioBlock);
   // A proposta do disparo que ele recebeu (preço, prazo, condição): sem isto a Sofia responde o preço da ficha ao paciente
   // que acabou de ler outro número na mensagem da clínica (o caso do R$ 150, Outubro Rosa).
-  const ofertaBlock = renderOfertaDaCampanha(input.ofertaDaCampanha);
+  const ofertaBlock = renderOfertaDaCampanha(input.ofertaDaCampanha, undefined, unit.slug);
   if (ofertaBlock) dynamic.push(ofertaBlock);
   // Contados no histórico deste turno; por último, para serem a ordem mais recente que o modelo lê.
   dynamic.push(...doHistorico.blocos);
@@ -3398,9 +3495,11 @@ export function composeSystemPromptParts(input: ComposeInput): {
     input.coletor?.confirmar('modelos_de_mensagem', false, { detalheSeVazia: 'prompt_unico' }); // as lições entram (porUnidade, acima), os modelos não
     const semAgenda = renderSemAgenda(unit);
     // As chaves de conversa curta (conversa-direta.ts) logo depois do prompt escrito à mão, para valerem mais que ele.
+    const cacheableUnico = [(customBase ?? '').trim(), renderConversaDiretaDaUnidade(unit, input.ferramentasDoCanal), redeBlock, renderNaoPaciente(), xmlBlock('identidade_da_ia', renderIdentidadeIA(unit))].filter(Boolean).join('\n\n');
     return {
-      cacheable: [(customBase ?? '').trim(), renderConversaDiretaDaUnidade(unit, input.ferramentasDoCanal), redeBlock, renderNaoPaciente(), xmlBlock('identidade_da_ia', renderIdentidadeIA(unit))].filter(Boolean).join('\n\n'),
+      cacheable: cacheableUnico,
       dynamic: [...porUnidade, ...(semAgenda ? [semAgenda] : []), ...dynamic].join('\n\n'),
+      corteDaUnidade: cacheableUnico.length,
     };
   }
 
@@ -3454,15 +3553,17 @@ export function composeSystemPromptParts(input: ComposeInput): {
 
   // Por último dentro do cache: é o que muda mais cedo (o calendário vira à
   // meia-noite). O que quase nunca muda fica na frente, pra aproveitar o cache
-  // parcial quando o dia vira.
+  // parcial quando o dia vira. O grafo marca o cache DUAS vezes (antes e depois deste corte): quando a data vira só o
+  // bloco por unidade (~5 mil tokens) é regravado; o base (~40 mil) segue lido do cache.
+  const base = cache.join('\n\n');
   cache.push(...porUnidade);
 
-  const firstTurnBlock = renderFirstTurnBoost(unit, isFirstTurn, jaConversouAntes(leadMemory));
+  const firstTurnBlock = renderFirstTurnBoost(unit, isFirstTurn, jaConversouAntes(leadMemory), input.ferramentasDoCanal);
   if (firstTurnBlock) dynamic.push(firstTurnBlock);
   const semEmojiBlock = renderSemEmoji(unit);
   if (semEmojiBlock) dynamic.push(semEmojiBlock);
 
-  return { cacheable: cache.join('\n\n'), dynamic: dynamic.join('\n\n') };
+  return { cacheable: cache.join('\n\n'), dynamic: dynamic.join('\n\n'), corteDaUnidade: base.length };
 }
 
 function isTrivialUserMessage(text: string): boolean {
@@ -3537,7 +3638,7 @@ export async function composeSystemPromptPartsForUnit(input: {
   modelosPorFerramenta?: boolean;
   /** As ferramentas do canal (ver `ComposeInput.ferramentasDoCanal`); o caminho do Kommo não passa. */
   ferramentasDoCanal?: ReadonlySet<string>;
-}): Promise<{ cacheable: string; dynamic: string }> {
+}): Promise<{ cacheable: string; dynamic: string; corteDaUnidade: number }> {
   const inicio = Date.now();
   const partes = composeSystemPromptParts(await loadComposeInput(input));
   input.coletor?.montagem(Date.now() - inicio);
@@ -3795,12 +3896,12 @@ async function loadComposeInput(input: {
       const u = unitDoTurno;
       const agoraLocal = agoraLocalISO(fusoDaUnidade(u), input.agora);
       const tratamento = tratamentoDaUnidade(u);
-      const comFranquia = renderConsultaMarcada(consulta, agoraLocal, pacienteFranquia, tratamento);
-      const semFranquia = renderConsultaMarcada(consulta, agoraLocal, null, tratamento);
+      const comFranquia = renderConsultaMarcada(consulta, agoraLocal, pacienteFranquia, tratamento, u.slug);
+      const semFranquia = renderConsultaMarcada(consulta, agoraLocal, null, tratamento, u.slug);
       const franquiaEntrou = comFranquia !== semFranquia && comFranquia !== '';
       const telefoneBloco = renderCadastroPeloTelefone(cadastroPeloTelefone);
       const cartaoBloco = comFranquia ? '' : renderConsultaDoCartaoQuePassou(etapaFinal, agoraLocal);
-      const etapaBloco = renderEtapaLead(etapaFinal, u.spineTimezone, agoraLocal);
+      const etapaBloco = renderEtapaLead(etapaFinal, u.spineTimezone, agoraLocal, u.slug);
       const anuncioBloco = renderAnuncioDeOrigem(etapaFinal?.anuncio);
       coletor.confirmar('base_de_conhecimento', !!renderKnowledge(knowledge));
       // modelos_de_mensagem e licoes são confirmados onde cada compositor os põe (ou não) no prompt: o prompt único não leva modelos, e só um dos três compositores leva as lições nele
@@ -3837,7 +3938,7 @@ async function loadComposeInput(input: {
   // contradiria o bloco confirmado («use sempre o horário acima» × «não afirme nem negue»), então essas linhas ficam fora do aviso (o registro segue dizendo que a fonte falhou).
   const falhasDeLeitura = falhasQueAvisam(nt?.fontesComAviso() ?? [], () => {
     const agoraLocal = agoraLocalISO(fusoDaUnidade(unitDoTurno), input.agora);
-    return renderConsultaMarcada(consulta, agoraLocal, pacienteFranquia, tratamentoDaUnidade(unitDoTurno)) !== '' || renderCadastroPeloTelefone(cadastroPeloTelefone) !== '';
+    return renderConsultaMarcada(consulta, agoraLocal, pacienteFranquia, tratamentoDaUnidade(unitDoTurno), unitDoTurno.slug) !== '' || renderCadastroPeloTelefone(cadastroPeloTelefone) !== '';
   });
 
   return {
@@ -3953,8 +4054,8 @@ export function renderFatosDaUnidade(unit: Unit): string {
 /**
  * O prompt do follow-up precisa do calendário tanto quanto a conversa normal.
  *
- * Sem ele a Sofia não sabe que dia é hoje e inventa. Em 24/09/2026, na Serra, a paciente
- * Cátia disse "me procure depois do dia 05 de outubro" e o follow-up respondeu, no mesmo
+ * Sem ele a Sofia não sabe que dia é hoje e inventa. Em 24/09/2026, na Serra, uma
+ * paciente disse "me procure depois do dia 05 de outubro" e o follow-up respondeu, no mesmo
  * dia, "passando o dia 05/10 aqui está" e depois "o dia 05/10 já passou!" — duas vezes
  * afirmando que uma data futura tinha passado. A conversa normal acerta isso desde a
  * v1.68.0 porque recebe `<calendario>`; este caminho montava só persona + fatos + regras.
