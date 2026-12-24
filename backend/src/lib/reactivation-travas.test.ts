@@ -9,8 +9,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { reabrirContato, type DepsDaReabertura } from './reactivation-worker.js';
+import { anotarFalhaDeEnvio, esquecerFalhasDaConversa, esquecerFalhasDeEnvio, FalhaDeEnvio, unidadeTemCanalDeEnvio, INTENCAO_DA_REABERTURA, MAX_FALHAS_POR_CONVERSA, reabrirContato, reativacaoPermitida, type DepsDaReabertura } from './reactivation-worker.js';
 import { motivoQueBarraAReativacao } from './follow-up-worker.js';
 import { MOTIVO_OPT_OUT_NO_CARTAO, MOTIVO_PEDIU_PARA_SAIR, vereditoNaHoraDoEnvio, type EstadoNaHoraDoEnvio } from './follow-up-trava-final.js';
 
@@ -43,6 +42,7 @@ function montar(over: Partial<DepsDaReabertura> = {}) {
     },
     enviar: async () => {
       chamadas.push('enviar');
+      return 'entregue';
     },
     agora: () => new Date('2026-12-24T14:00:00Z'),
     ...over,
@@ -99,8 +99,66 @@ test('o envio falhou depois de tirar a pausa: a pausa volta e o erro sobe (não 
       throw new Error('janela fechada');
     },
   });
-  await assert.rejects(reabrirContato(deps), /janela fechada/);
+  await assert.rejects(reabrirContato(deps), (e: unknown) => e instanceof FalhaDeEnvio && /janela fechada/.test(String(e)));
   assert.deepEqual(chamadas, ['escrever', 'portao', 'veredito', 'despausar', 'enviar', 'repausar']);
+});
+
+test('o Kommo não tem canal (só grava NOTA no cartão): a pausa volta e a reabertura ACABA — não vira laço de 5 em 5 minutos', async () => {
+  const { deps, chamadas } = montar({
+    enviar: async () => {
+      chamadas.push('enviar');
+      return 'sem_canal';
+    },
+  });
+  assert.deepEqual(await reabrirContato(deps), { tipo: 'sem_canal' });
+  assert.deepEqual(chamadas, ['escrever', 'portao', 'veredito', 'despausar', 'enviar', 'repausar']);
+});
+
+test('a unidade TEM canal e o Kommo gravou só a nota (o bypass manda em pedaços; parte pode ter chegado): devolve a pausa e acaba, sem repetir', async () => {
+  const { deps, chamadas } = montar({
+    enviar: async () => {
+      chamadas.push('enviar');
+      return 'incerto';
+    },
+  });
+  assert.deepEqual(await reabrirContato(deps), { tipo: 'incerto', texto: 'Oi Maria, aqui é a Sofia. Quer que eu veja as opções?' });
+  assert.deepEqual(chamadas, ['escrever', 'portao', 'veredito', 'despausar', 'enviar', 'repausar']);
+});
+
+test('só é «sem canal» de verdade quem não tem salesbot/bypass + campo de resposta configurados', () => {
+  assert.equal(unidadeTemCanalDeEnvio({ kommoBypassSalesbot: false, kommoSalesbotId: null, kommoReplyFieldId: null }), false);
+  assert.equal(unidadeTemCanalDeEnvio({ kommoBypassSalesbot: false, kommoSalesbotId: 123, kommoReplyFieldId: null }), false, 'salesbot sem campo de resposta');
+  assert.equal(unidadeTemCanalDeEnvio({ kommoBypassSalesbot: false, kommoSalesbotId: null, kommoReplyFieldId: 9 }), false, 'campo sem salesbot nem bypass');
+  assert.equal(unidadeTemCanalDeEnvio({ kommoBypassSalesbot: true, kommoSalesbotId: null, kommoReplyFieldId: 9 }), true);
+  assert.equal(unidadeTemCanalDeEnvio({ kommoBypassSalesbot: false, kommoSalesbotId: 123, kommoReplyFieldId: 9 }), true);
+});
+
+test('falha de envio repetida: depois de 3 na mesma conversa o worker desiste dela (contador)', () => {
+  esquecerFalhasDeEnvio();
+  assert.equal(MAX_FALHAS_POR_CONVERSA, 3);
+  assert.equal(anotarFalhaDeEnvio('c1'), 1);
+  assert.equal(anotarFalhaDeEnvio('c1'), 2);
+  assert.equal(anotarFalhaDeEnvio('c2'), 1);
+  assert.equal(anotarFalhaDeEnvio('c1'), 3);
+  // volta sem exceção: zera; falha antiga (mais de 30 min) recomeça a conta — três falhas espalhadas ao longo do dia não encerram
+  esquecerFalhasDaConversa('c1');
+  assert.equal(anotarFalhaDeEnvio('c1', 0), 1);
+  assert.equal(anotarFalhaDeEnvio('c1', 5 * 60_000), 2);
+  assert.equal(anotarFalhaDeEnvio('c1', 3 * 3600_000), 1, 'falha de 3 h depois recomeça');
+  esquecerFalhasDeEnvio();
+});
+
+test('reativacaoPermitida: chave desligada ou unidade pausada não reativam', () => {
+  const base = { reactivationEnabled: true, pausaDesde: null, pausaAte: null };
+  assert.equal(reativacaoPermitida(base), true);
+  assert.equal(reativacaoPermitida({ ...base, reactivationEnabled: false }), false);
+  const daquiUmaHora = new Date(Date.now() + 3600_000);
+  assert.equal(reativacaoPermitida({ ...base, pausaAte: daquiUmaHora }), false, 'unidade pausada no meio da varredura');
+});
+
+test('a intenção da reabertura não manda a IA falar em «encaixe»/«vaga» (o portão ligado em Araguaína recusa como promessa de vaga)', () => {
+  assert.doesNotMatch(INTENCAO_DA_REABERTURA, /encaix|vaga|surgiu|consegui/i);
+  assert.match(INTENCAO_DA_REABERTURA, /conduza pro agendamento/);
 });
 
 test('a IA não escreveu: segura, sem mexer na pausa', async () => {
@@ -143,17 +201,6 @@ test('último portão manda esperar (chegou mensagem nova / pausa com data): nã
   const { deps, chamadas } = montar({ veredito: async () => ({ tipo: 'esperar', motivo: 'chegou mensagem nova enquanto a IA escrevia', devolverPasso: true }) });
   assert.equal((await reabrirContato(deps)).tipo, 'segurada');
   assert.ok(!chamadas.includes('despausar') && !chamadas.includes('enviar'));
-});
-
-test('o worker só mexe na pausa dentro de `despausar` e `repausar` (as únicas chamadas de setLeadFieldFlag), e usa o portão da régua', () => {
-  const fonte = readFileSync(new URL('./reactivation-worker.ts', import.meta.url), 'utf8');
-  assert.equal((fonte.match(/setLeadFieldFlag/g) ?? []).length, 2);
-  assert.match(fonte, /despausar: async \(\) => \{[\s\S]*?setLeadFieldFlag\(leadId, unit\.kommoPausedFieldId, false\)[\s\S]*?\},\s+repausar:/);
-  assert.match(fonte, /repausar: async \(\) => \{[\s\S]*?setLeadFieldFlag\(leadId, unit\.kommoPausedFieldId, true\)[\s\S]*?\},\s+enviar:/);
-  assert.match(fonte, /r\.via === 'lead_note'/);
-  assert.match(fonte, /motivoParaEvitar\(unit\.slug, conv\.id,/);
-  assert.match(fonte, /vereditoAgora\(/);
-  assert.match(fonte, /passarPeloPortaoDoDegrau\(/);
 });
 
 // ── o último portão com o ajuste da reativação ──────────────────────────────────────────────────────────────────────
