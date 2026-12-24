@@ -21,7 +21,7 @@
  */
 import type { Unit } from '@prisma/client';
 import { automacaoLigada } from '../lib/automacoes-estado.js';
-import { UNIDADES_DA_REGRA_DE_PRECO } from '../lib/automacoes.js';
+import { unidadeTemATravaDoValor } from '../lib/automacoes.js';
 import { MOTIVO_DE_SINAL_NO_CRM } from './sinal-de-alerta.js';
 
 export interface JeitoDaConversa {
@@ -39,6 +39,12 @@ export interface JeitoDaConversa {
    * `consultar_horarios`). Com `valorEHorario`, o bloco vira «valor depois da dor» SEM oferecer horário: lá outra regra manda «nunca ofereça dia nem horário».
    */
   semAgenda: boolean;
+  /**
+   * A unidade com a chave do valor LIGADA tem TAXA DE RESERVA OBRIGATÓRIA (`units.spine_booking_requires_payment`: Boa Vista): o valor é «R$ N no total = antecipado no Pix + resto no dia» e a vaga só
+   * existe depois do antecipado. Só muda o texto do <valor_e_horario> (e dos blocos irmãos) para pedir o antecipado junto dos horários e proibir «pagar na clínica». Ausente (nunca `false`) nas
+   * outras: o objeto do jeito fica idêntico ao de antes para quem não tem taxa, e só é true com `valorEHorario`.
+   */
+  taxaObrigatoria?: boolean;
 }
 
 export const CONVERSA_PADRAO: JeitoDaConversa = {
@@ -51,19 +57,21 @@ export const CONVERSA_PADRAO: JeitoDaConversa = {
 
 /** As três chaves para a unidade. Sem slug (unidade de teste, prévia sem unidade) = tudo desligado. */
 export function jeitoDaConversa(
-  unit: (Pick<Unit, 'slug'> & Partial<Pick<Unit, 'spineEnabled'>>) | null | undefined,
+  unit: (Pick<Unit, 'slug'> & Partial<Pick<Unit, 'spineEnabled' | 'spineBookingRequiresPayment'>>) | null | undefined,
   /** as ferramentas do canal (o CRM não tem todas); sem o conjunto, vale só a agenda da unidade */
   ferramentasDoCanal?: ReadonlySet<string>,
 ): JeitoDaConversa {
   const slug = unit?.slug;
   if (!slug) return CONVERSA_PADRAO;
+  // a mesma conta de `precoDepoisDaDorEstado` (preco-depois-da-dor.ts), sem importar o módulo da trava: fora das listas (as 9 da Suzanne e gêmeas + as de regra própria) é sempre desligado
+  const valorEHorario = unidadeTemATravaDoValor(slug) && automacaoLigada(slug, 'preco-depois-da-dor', process.env.PRECO_DEPOIS_DA_DOR_SLUGS);
   return {
     semAgenda: unit?.spineEnabled === false || (ferramentasDoCanal !== undefined && !ferramentasDoCanal.has('consultar_horarios')),
     semPerguntaDeAlerta: automacaoLigada(slug, 'sem-pergunta-de-alerta', process.env.SEM_PERGUNTA_DE_ALERTA_SLUGS),
     nomeNaHoraDeMarcar: automacaoLigada(slug, 'nome-na-hora-de-marcar', process.env.NOME_NA_HORA_DE_MARCAR_SLUGS),
     conduzirDireto: automacaoLigada(slug, 'conduzir-direto', process.env.CONDUZIR_DIRETO_SLUGS),
-    // a mesma conta de `precoDepoisDaDorEstado` (preco-depois-da-dor.ts), sem importar o módulo da trava: fora da lista é sempre desligado
-    valorEHorario: UNIDADES_DA_REGRA_DE_PRECO.includes(slug) && automacaoLigada(slug, 'preco-depois-da-dor', process.env.PRECO_DEPOIS_DA_DOR_SLUGS),
+    valorEHorario,
+    ...(valorEHorario && unit?.spineBookingRequiresPayment ? { taxaObrigatoria: true } : {}),
   };
 }
 
@@ -99,9 +107,23 @@ function linhaDoSinalDeAlerta(j: JeitoDaConversa): string {
  * O bloco <valor_e_horario> (ver `valorEHorario`). Vazio com a chave do valor desligada ou com `conduzirDireto` (que já manda o valor na hora, de outro jeito).
  * Vale mais que <instrucoes_extras>, <conversao> e o roteiro: é a ordem do dono da rede para estas unidades. Sinal de alerta e valor do tratamento não mudam.
  */
-export function renderValorEHorario(j: JeitoDaConversa): string {
+export function renderValorEHorario(j: JeitoDaConversa, frase?: string | null): string {
   if (!j.valorEHorario || j.conduzirDireto) return '';
   if (j.semAgenda) return renderValorSemHorario(j);
+  const taxa = !!j.taxaObrigatoria;
+  // Taxa de reserva obrigatória (Boa Vista): o valor é o TOTAL com as duas partes (a frase das fontes, a mesma da trava), e o pedido do antecipado vai junto dos horários.
+  const valorDaConsulta = taxa
+    ? `o valor da consulta com o nosso especialista, INTEIRO: o total e as duas partes, como estão nas Fontes Oficiais (a parte antecipada no Pix abate do total, não é um acréscimo)${frase ? `: «A consulta com o nosso especialista é ${frase}.»` : ''}. Nunca só a parte antecipada, nunca o do tratamento`
+    : 'o valor da consulta com o nosso especialista, inteiro, como está nas Fontes Oficiais (nunca o do tratamento)';
+  const horarios = taxa
+    ? '3. DOIS horários reais (chame consultar_horarios antes de escrever; se ele disse um período, os dois são desse período) e, logo depois deles, em UMA frase, o pedido do antecipado\n     no Pix para GARANTIR o horário (a taxa é obrigatória e abate do total; a vaga só existe depois do pagamento). Sem a chave Pix agora: ela vai na mensagem seguinte, depois que ele escolher o horário (ver <agendamento>);'
+    : '3. DOIS horários reais (chame consultar_horarios antes de escrever; se ele disse um período, os dois são desse período);';
+  const regraDaTaxa = taxa
+    ? `
+- TAXA DE RESERVA OBRIGATÓRIA (regra desta unidade, vale mais que o resto do prompt sobre pagamento): NUNCA ofereça pagar a consulta inteira na clínica ou no dia, nem a escolha «Pix ou na clínica»,
+  nem «marcar agora e pagar depois». Se ele pedir para pagar tudo no dia, explique com gentileza que o antecipado garante o horário e já faz parte do valor. Uma lição de <aprendizados> que mande
+  oferecer horário assim que ele pergunta o valor NÃO vale na 1ª pergunta: primeiro a dor.`
+    : '';
   return `<valor_e_horario>
 (ALTA PRIORIDADE — regra da rede para esta unidade (Suzanne 18/12, João 21/12/2026). Vale mais que <instrucoes_extras>, <conversao>,
 <falta_para_agendar>, o roteiro e os modelos de mensagem quando falam de preço ou de perguntas depois da dor.)
@@ -111,15 +133,15 @@ export function renderValorEHorario(j: JeitoDaConversa): string {
 - ELE JÁ CONTOU A DOR — na MESMA mensagem em que pergunta o preço ("tenho hérnia na lombar e dói pra andar, quanto
   custa?"), antes, ou respondendo à sua pergunta: você JÁ sabe a queixa. Na MESMA mensagem, nesta ordem:
   1. uma frase curta que acolhe com as palavras dele (sem perguntar da dor de novo);
-  2. o valor da consulta com o nosso especialista, inteiro, como está nas Fontes Oficiais (nunca o do tratamento);
-  3. DOIS horários reais (chame consultar_horarios antes de escrever; se ele disse um período, os dois são desse período);
+  2. ${valorDaConsulta};
+  ${horarios}
   4. se a cidade dele ainda não é conhecida, pergunte em qual cidade ele mora NESTA mesma mensagem (a cidade não bloqueia os horários);
      termine com "qual fica melhor?".
 - CONTOU A DOR SEM PERGUNTAR O VALOR: a mesma mensagem acima (acolher, valor da consulta, dois horários reais).
 - Depois da dor NÃO faça pergunta de impacto (sono, trabalho, o que deixou de fazer), nem outra pergunta de sintoma, nem
   "manhã ou tarde?" no lugar dos horários, e nunca "antes de te passar o valor". O nome completo você pede DEPOIS que
   ele escolher o horário (nunca antes do valor).
-${linhaDoSinalDeAlerta(j)}
+${linhaDoSinalDeAlerta(j)}${regraDaTaxa}
 </valor_e_horario>`;
 }
 

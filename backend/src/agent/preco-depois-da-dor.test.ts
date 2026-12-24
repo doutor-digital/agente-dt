@@ -335,10 +335,11 @@ test('«eu já perguntei o valor» (cobra a resposta, sem repetir a palavra) ain
   assert.equal(v.motivo, 'perguntou_de_novo');
 });
 
-test('valoresDaConsulta: só soma o total (R$ 600) quando a unidade tem taxa de reserva; senão são o do dia e o antecipado', () => {
+test('valoresDaConsulta: com taxa de reserva só vale o TOTAL (R$ 600), não as partes; senão são o do dia e o antecipado', () => {
   const unit = (over: Record<string, unknown>) => ({ sourceProdutos: 'Consulta: R$ 350 no dia, ou R$ 250 com pagamento antecipado.', systemPrompt: '', ...over }) as unknown as Unit;
   assert.deepEqual(valoresDaConsulta(unit({})), [350, 250]);
-  assert.deepEqual(valoresDaConsulta(unit({ spineBookingRequiresPayment: true })), [350, 250, 600]);
+  // as partes (a taxa antecipada e o resto do dia) sozinhas NÃO são «o valor da consulta»: «R$ 250 para garantir o horário» deixava a trava calada com o paciente sem saber o total
+  assert.deepEqual(valoresDaConsulta(unit({ spineBookingRequiresPayment: true })), [600]);
   assert.deepEqual(valoresDaConsulta(unit({ sourceProdutos: 'Consulta de avaliação. Valor sob consulta.' })), [], 'sem os dois valores nas fontes: vazio (qualquer R$ vale)');
   assert.deepEqual(valoresDaConsulta(unit({}), 'Consulta por R$ 200 até 21/12'), [350, 250, 200], 'o valor da oferta vigente também vale');
 });
