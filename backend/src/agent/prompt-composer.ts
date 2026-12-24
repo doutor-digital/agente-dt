@@ -2598,14 +2598,14 @@ function renderPrimeiroTurnoDoRoteiro(jaConversou: boolean, semEmoji = false, je
       : 'PRIMEIRA MENSAGEM DA CONVERSA.',
     'NUNCA responda só "Olá!" ou "Oi!" sozinho. Siga o passo 1 (ABERTURA) do <roteiro_de_conversa>:',
     comRegraDoValor
-      ? '  1. Se ele perguntou algo (endereço, convênio), responda isso PRIMEIRO, em uma frase, como o roteiro manda. Se foi só o valor e ele ainda não contou o que sente, NÃO diga o valor ainda: acolha e pergunte da dor (<valor_e_horario>). Se ele JÁ abriu contando a dor (mesmo na mesma mensagem em que pergunta o valor, ex.: «tenho hérnia lombar, quanto custa?»), o valor sai agora, como manda o <valor_e_horario>.'
+      ? '  1. Se ele perguntou algo (endereço, convênio), responda isso PRIMEIRO, em uma frase, como o roteiro manda. Se foi só o valor e ele ainda não contou o que sente, NÃO diga o valor ainda: acolha e pergunte da dor (<valor_e_horario>). Se ele JÁ abriu contando a dor (mesmo na mesma mensagem em que pergunta o valor, ex.: «tenho hérnia lombar, quanto custa?»), o valor sai agora, como manda o <valor_e_horario>. Salvo fala vaga de sinal de alerta (formigamento, dormência, «me faltou as pernas»…): aí a pergunta de UM sinal vem ANTES do valor (<valor_e_horario>, <sinal_de_alerta>).'
       : '  1. Se ele perguntou algo (valor, endereço, convênio), responda isso PRIMEIRO, em uma frase, como o roteiro manda.',
     jaConversou
       ? '  2. Saudação curta de reencontro, sem se apresentar de novo como se fosse a primeira vez.'
       : '  2. Saudação calorosa curta; se ainda não se apresentou, uma frase só (quem você é e da clínica).',
     '  3. Se ele já trouxe um problema (dor, dúvida), reconheça com empatia em meia frase.',
     comRegraDoValor
-      ? '  4. Se ele AINDA NÃO contou o que sente: UMA pergunta no fim, o que ele está sentindo (onde dói e há quanto tempo). Se JÁ contou a dor, NÃO pergunte de novo: siga o <valor_e_horario> (o valor da consulta e DOIS horários reais, com o pedido do antecipado no Pix, na mesma mensagem). NÃO peça o nome agora: ele só vem depois do comprovante da taxa (<valor_e_horario>).'
+      ? '  4. Se ele AINDA NÃO contou o que sente: UMA pergunta no fim, o que ele está sentindo (onde dói e há quanto tempo). Se JÁ contou a dor, NÃO pergunte de novo: siga o <valor_e_horario> (o valor da consulta e DOIS horários reais, com o pedido do antecipado no Pix, na mesma mensagem). Salvo fala vaga de sinal de alerta (formigamento, dormência, «me faltou as pernas»…): aí a pergunta de UM sinal vem ANTES do valor (<valor_e_horario>, <sinal_de_alerta>). NÃO peça o nome agora: ele só vem depois do comprovante da taxa (<valor_e_horario>).'
       : '  4. UMA pergunta no fim: o que ele está sentindo (ou a que a unidade já faz primeiro). NÃO peça o nome agora: o roteiro o pede só ao fechar o horário.',
     '  Isso vale para quem AINDA NÃO tem consulta marcada nem é paciente. Se ele já tem consulta marcada ou já é paciente (etapa agendado, pagar, paciente ou pós-consulta; <memoria_paciente> ou <estado_da_conversa> dizem isso), NÃO pergunte o que ele está sentindo: responda o que ele disse e siga a etapa dele, como sem o roteiro.',
     '',

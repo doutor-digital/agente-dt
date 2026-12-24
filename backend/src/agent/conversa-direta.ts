@@ -124,14 +124,16 @@ export function chavePixJaEnviada(falas: ReadonlyArray<{ papel: string; texto: s
   const chaves = /^55\d{10,11}$/.test(chave) ? [chave, chave.slice(2)] : [chave];
   // A janela abre na última fala da Sofia que traz um horário DIFERENTE dos da oferta em curso: o lembrete que repete o MESMO horário escolhido (ou a própria mensagem da chave, que o cita) não reabre a janela
   let ultimaOferta = -1;
-  let emCurso = new Set<string>();
+  let emCurso: Array<{ data: string | null; hora: string }> = [];
+  // o mesmo horário escrito com e sem a data («quinta, 08/01, às 9h» e «às 9h») é o MESMO horário
+  const mesmo = (a: { data: string | null; hora: string }, b: { data: string | null; hora: string }) => a.hora === b.hora && (a.data === null || b.data === null || a.data === b.data);
   falas.forEach((f, i) => {
     if (f.papel !== 'ia') return;
-    const chaves = horariosOferecidos(f.texto, agoraLocal).map((h) => `${h.data ?? ''}|${h.hora}`);
-    if (chaves.length === 0) return;
-    if (ultimaOferta < 0 || chaves.some((k) => !emCurso.has(k))) {
+    const ofertas = horariosOferecidos(f.texto, agoraLocal);
+    if (ofertas.length === 0) return;
+    if (ultimaOferta < 0 || ofertas.some((h) => !emCurso.some((c) => mesmo(h, c)))) {
       ultimaOferta = i;
-      emCurso = new Set(chaves);
+      emCurso = ofertas.map((h) => ({ data: h.data, hora: h.hora }));
     }
   });
   if (ultimaOferta < 0) return false;
@@ -176,7 +178,7 @@ export function renderValorEHorario(j: JeitoDaConversa, frase?: string | null): 
     : '3. DOIS horários reais (chame consultar_horarios antes de escrever; se ele disse um período, os dois são desse período);';
   const regraDaTaxa = taxa ? `\n${linhaDaTaxaObrigatoria}` : '';
   const quandoPedeONome = taxa
-    ? `O nome completo você NÃO pede antes da taxa: ${PASSO_DA_TAXA_DEPOIS_DO_HORARIO}.`
+    ? `O nome completo você NÃO pede antes da taxa: ${PASSO_DA_TAXA_DEPOIS_DO_HORARIO}. Se a chave Pix JÁ foi enviada nesta conversa (veja as suas mensagens anteriores), NÃO a reenvie nem repita o pedido da taxa: responda o que ele perguntou e só lembre do comprovante; reenvie a chave só se ele pedir.`
     : 'O nome completo você pede DEPOIS que\n  ele escolher o horário (nunca antes do valor).';
   return `<valor_e_horario>
 (ALTA PRIORIDADE — ${origemDaRegra(j)}. Vale mais que <instrucoes_extras>, <conversao>,

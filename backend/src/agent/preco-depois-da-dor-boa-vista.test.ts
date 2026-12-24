@@ -28,6 +28,7 @@ import { composeSystemPrompt, composeSystemPromptParts, fraseDoValorDaConsulta, 
 import { renderRoteiroDeConversa, roteiroDeConversaDaUnidade, TROCAS_DO_ROTEIRO_COM_A_REGRA_DO_VALOR } from './roteiro-de-conversa.js';
 import { renderFaltaParaAgendar } from './falta-para-agendar.js';
 import { regrasDeCondutaNoPreambulo } from '../lib/chatwoot-sofia-conduta.js';
+import { FERRAMENTAS_DO_CHATWOOT } from '../lib/chatwoot-sofia.js';
 import { textoDaEtapaNoPrompt } from './etapa-da-conversa.js';
 import { renderPrecoInsistido } from './preco-insistido.js';
 import type { Fala } from './repeticao.js';
@@ -679,6 +680,8 @@ test('chavePixJaEnviada: só conta a chave dita DEPOIS da última oferta de hor�
   assert.equal(chavePixJaEnviada([OFERTA, P('quinta 9h'), comChave, P('ok'), lembrete], chave, HOJE_LOCAL), true, 'lembrete do mesmo horário');
   assert.equal(chavePixJaEnviada([OFERTA, P('quinta 9h'), comChave, P('ok'), IA('Se preferir, tenho também quinta, 08/01, às 16h. Qual fica melhor?')], chave, HOJE_LOCAL), false, 'horário novo reabre');
   assert.equal(chavePixJaEnviada([OFERTA, P('quinta 9h'), comChave, P('ok'), lembrete, IA('Tenho também sexta, 09/01, às 10h.')], chave, HOJE_LOCAL), false, 'depois do lembrete, um horário novo reabre');
+  // o mesmo horário escrito sem a data («às 9h») não reabre a janela
+  assert.equal(chavePixJaEnviada([OFERTA, P('quinta 9h'), comChave, IA('Lembrete: te espero às 9h. Me manda o comprovante do Pix?')], chave, HOJE_LOCAL), true, 'mesmo horário sem a data');
   // celular como chave: escrito com ou sem o 55
   assert.equal(chavePixJaEnviada([OFERTA, IA('A chave Pix é o celular (95) 99123-4567')], '+5595991234567', HOJE_LOCAL), true);
   assert.equal(chavePixJaEnviada([OFERTA, IA('A chave Pix é o celular +55 95 99123-4567')], '95991234567', HOJE_LOCAL), true);
@@ -736,7 +739,8 @@ test('<falta_para_agendar> com a CHAVE JÁ ENVIADA: não manda pedir a taxa de n
   const partes = comAmbiente({ valor: BOA_VISTA, roteiro: BOA_VISTA }, () =>
     composeSystemPromptParts({ unit, agora: AGORA, historico, leadMemory: { facts: { ...FATOS_ATE_O_HORARIO, horario_escolhido: 'quinta 9h' } } as never }));
   const prompt = `${partes.cacheable}\n${partes.dynamic}`;
-  assert.match(prompt, /<falta_para_agendar>[^]*a chave Pix JÁ foi enviada nesta conversa[^]*<\/falta_para_agendar>/);
+  const lista0 = prompt.slice(prompt.lastIndexOf('<falta_para_agendar>\n'));
+  assert.match(lista0, /^<falta_para_agendar>\n[^]*a chave Pix JÁ foi enviada nesta conversa[^]*<\/falta_para_agendar>/);
   // sem o envio da chave no histórico, o pedido da taxa segue
   const semChave = comAmbiente({ valor: BOA_VISTA, roteiro: BOA_VISTA }, () =>
     composeSystemPromptParts({ unit, agora: AGORA, historico: historico.slice(0, 5), leadMemory: { facts: { ...FATOS_ATE_O_HORARIO, horario_escolhido: 'quinta 9h' } } as never }));
@@ -747,7 +751,7 @@ test('<falta_para_agendar> com a CHAVE JÁ ENVIADA: não manda pedir a taxa de n
     composeSystemPromptParts({ unit, agora: AGORA, historico: remarcando, leadMemory: { facts: { ...FATOS_ATE_O_HORARIO, horario_escolhido: 'sexta 10h' } } as never }));
   const textoDenovo = `${denovo.cacheable}\n${denovo.dynamic}`;
   assert.match(textoDenovo, /Você já tem tudo para pedir a taxa/);
-  assert.doesNotMatch(textoDenovo.slice(textoDenovo.indexOf('<falta_para_agendar>')), /JÁ foi enviada nesta conversa/);
+  assert.doesNotMatch(textoDenovo.slice(textoDenovo.lastIndexOf('<falta_para_agendar>\n')), /JÁ foi enviada nesta conversa/);
 });
 
 // ── a caminho novo da trava (resposta à pergunta da dor) foi APAGADO: nada dele existe mais ────────────────────
@@ -767,7 +771,7 @@ test('<primeiro_turno> com o roteiro + regra do valor em Boa Vista: a pergunta d
   for (const primeira of ['Olá, tenho hérnia lombar, quanto custa a consulta?', 'quanto custa a consulta?', 'oi']) {
     const partes = comAmbiente({ valor: BOA_VISTA, roteiro: BOA_VISTA }, () => composeSystemPromptParts({ unit, agora: AGORA, isFirstTurn: true, historico: [P(primeira)] }));
     const prompt = `${partes.cacheable}\n${partes.dynamic}`;
-    const bloco = prompt.slice(prompt.indexOf('<primeiro_turno>'), prompt.indexOf('</primeiro_turno>'));
+    const bloco = prompt.slice(prompt.lastIndexOf('<primeiro_turno>\n'), prompt.indexOf('</primeiro_turno>'));
     assert.ok(bloco.length > 0, primeira);
     assert.match(bloco, /4\. Se ele AINDA NÃO contou o que sente: UMA pergunta no fim/, primeira);
     assert.match(bloco, /Se JÁ contou a dor, NÃO pergunte de novo: siga o <valor_e_horario> \(o valor da consulta e DOIS horários reais, com o pedido do antecipado no Pix/, primeira);
@@ -779,4 +783,34 @@ test('<primeiro_turno> com o roteiro + regra do valor em Boa Vista: a pergunta d
   // sem a chave do valor (só o roteiro): o bloco é o de sempre
   const so = comAmbiente({ roteiro: BOA_VISTA }, () => composeSystemPromptParts({ unit, agora: AGORA, isFirstTurn: true, historico: [P('oi')] }));
   assert.match(`${so.cacheable}\n${so.dynamic}`, /4\. UMA pergunta no fim: o que ele está sentindo \(ou a que a unidade já faz primeiro\)/);
+});
+
+// ── r7: a exceção da fala vaga no <primeiro_turno> (o último bloco do caminho do CRM) e a chave já enviada no <valor_e_horario> ──────────
+
+test('<primeiro_turno> do roteiro com a regra do valor: os itens 1 e 4 trazem a exceção da fala VAGA de sinal (a pergunta de UM sinal antes do valor), no caminho do CRM e no do Kommo', () => {
+  const unit = unidadeBoaVista();
+  for (const [canal, ferramentasDoCanal] of [['Kommo', undefined], ['CRM', FERRAMENTAS_DO_CHATWOOT]] as const) {
+    for (const primeira of ['Olá, tenho hérnia lombar, quanto custa a consulta?', 'sinto formigamento na perna, quanto custa?']) {
+      const partes = comAmbiente({ valor: BOA_VISTA, roteiro: BOA_VISTA }, () => composeSystemPromptParts({ unit, agora: AGORA, isFirstTurn: true, historico: [P(primeira)], ...(ferramentasDoCanal ? { ferramentasDoCanal } : {}) }));
+      const prompt = `${partes.cacheable}\n${partes.dynamic}`;
+      const bloco = prompt.slice(prompt.lastIndexOf('<primeiro_turno>\n'), prompt.indexOf('</primeiro_turno>'));
+      const onde = `${canal}: ${primeira}`;
+      assert.ok(bloco.length > 0, onde);
+      const item1 = bloco.slice(bloco.indexOf('  1. '), bloco.indexOf('  2. '));
+      const item4 = bloco.slice(bloco.indexOf('  4. '), bloco.indexOf('  Isso vale'));
+      for (const item of [item1, item4]) {
+        assert.match(item, /Salvo fala vaga de sinal de alerta \(formigamento, dormência, «me faltou as pernas»…\): aí a pergunta de UM sinal vem ANTES do valor \(<valor_e_horario>, <sinal_de_alerta>\)/, onde);
+      }
+      assert.match(item4, /Se JÁ contou a dor, NÃO pergunte de novo: siga o <valor_e_horario>/, onde);
+      assert.ok(prompt.lastIndexOf('<primeiro_turno>\n') > prompt.length * 0.9, 'o primeiro turno está no fim do prompt (onde pesa mais)');
+    }
+  }
+});
+
+test('<valor_e_horario> de Boa Vista: com a chave Pix JÁ enviada o bloco manda responder e lembrar do comprovante, sem repetir o pedido da taxa (texto fixo: o bloco mora no prefixo cacheável); as outras unidades não ganham a frase', () => {
+  const ligada = comAmbiente({ valor: BOA_VISTA, roteiro: BOA_VISTA }, () => composeSystemPrompt({ unit: unidadeBoaVista(), agora: AGORA }));
+  const bloco = ligada.slice(ligada.lastIndexOf('<valor_e_horario>\n(ALTA'), ligada.indexOf('</valor_e_horario>'));
+  assert.match(bloco, /Se a chave Pix JÁ foi enviada nesta conversa \(veja as suas mensagens anteriores\), NÃO a reenvie nem repita o pedido da taxa: responda o que ele perguntou e só lembre do comprovante; reenvie a chave só se ele pedir/);
+  const suzanne = comAmbiente({ valor: 'doutor-hernia-maraba' }, () => composeSystemPrompt({ unit: unidadeDaSuzanne(), agora: AGORA }));
+  assert.doesNotMatch(suzanne, /JÁ foi enviada nesta conversa/);
 });
