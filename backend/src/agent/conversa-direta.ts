@@ -103,6 +103,9 @@ function linhaDoSinalDeAlerta(j: JeitoDaConversa): string {
     : '- Sinal de alerta clínico continua com a regra <sinal_de_alerta>; se a fala for vaga ("dormência", "formigamento") e você ainda não perguntou, a pergunta de UM sinal (uma coisa por vez, ver <falta_para_agendar>) vem ANTES do valor — menos na 2ª pergunta do preço ou no «só quero o valor», em que o valor vai primeiro e a pergunta do sinal depois dele. Plano de saúde continua com a regra da unidade.';
 }
 
+/** De quem é a regra, para o cabeçalho dos blocos: Boa Vista (taxa obrigatória) tem regra própria, decidida pelo João em 24/12/2026; as outras são as da rede da Suzanne. */
+const origemDaRegra = (j: JeitoDaConversa): string => (j.taxaObrigatoria ? 'regra desta unidade (João, 24/12/2026)' : 'regra da rede para esta unidade (Suzanne 18/12, João 21/12/2026)');
+
 /**
  * A linha da TAXA DE RESERVA OBRIGATÓRIA (Boa Vista): nos dois blocos, com e sem agenda, a regra «nunca pagar na clínica» vale mais que as linhas antigas do prompt da unidade («Na clínica — passe o
  * endereço…»). «Antecipado» e «taxa de agendamento» são a MESMA cobrança (o <agendamento> da unidade a chama de taxa): dito aqui para o paciente não entender duas.
@@ -128,7 +131,7 @@ export function renderValorEHorario(j: JeitoDaConversa, frase?: string | null): 
     : '3. DOIS horários reais (chame consultar_horarios antes de escrever; se ele disse um período, os dois são desse período);';
   const regraDaTaxa = taxa ? `\n${linhaDaTaxaObrigatoria}` : '';
   return `<valor_e_horario>
-(ALTA PRIORIDADE — regra da rede para esta unidade (Suzanne 18/12, João 21/12/2026). Vale mais que <instrucoes_extras>, <conversao>,
+(ALTA PRIORIDADE — ${origemDaRegra(j)}. Vale mais que <instrucoes_extras>, <conversao>,
 <falta_para_agendar>, o roteiro e os modelos de mensagem quando falam de preço ou de perguntas depois da dor.)
 - PERGUNTOU O VALOR DA CONSULTA E VOCÊ AINDA NÃO SABE O QUE ELE SENTE: acolha e faça UMA pergunta sobre a dor (onde dói
   e há quanto tempo). Uma só, sem o valor ainda. EXCEÇÕES — 2ª pergunta do preço, ou ele pediu só o valor ("só quero o
@@ -151,7 +154,7 @@ ${linhaDoSinalDeAlerta(j)}${regraDaTaxa}
 /** `<valor_e_horario>` sem agenda (as gêmeas -resgate): só o valor depois da dor; horário não existe aqui, e quem marca é a equipe. */
 function renderValorSemHorario(j: JeitoDaConversa): string {
   return `<valor_e_horario>
-(ALTA PRIORIDADE — regra da rede para esta unidade (Suzanne 18/12, João 21/12/2026). Esta unidade NÃO tem agenda neste atendimento: NUNCA ofereça dia nem
+(ALTA PRIORIDADE — ${origemDaRegra(j)}. Esta unidade NÃO tem agenda neste atendimento: NUNCA ofereça dia nem
 horário. Vale mais que <instrucoes_extras>, <conversao>, <falta_para_agendar>, o roteiro e os modelos de mensagem quando falam de preço ou de perguntas depois da dor.)
 - PERGUNTOU O VALOR DA CONSULTA E VOCÊ AINDA NÃO SABE O QUE ELE SENTE: acolha e faça UMA pergunta sobre a dor (onde dói
   e há quanto tempo). Uma só, sem o valor ainda. EXCEÇÕES — 2ª pergunta do preço, ou ele pediu só o valor ("só quero o
