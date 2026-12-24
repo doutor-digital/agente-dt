@@ -245,19 +245,22 @@ function pedidoDoValorEmAberto(falas: readonly Fala[], ini: number, valores?: re
 }
 
 /** A fala da Sofia que veio logo antes da rajada perguntou da dor («onde dói e há quanto tempo?», «o que você está sentindo?»). */
-const PERGUNTA_DA_DOR = /(?:onde\s+(?:est[aá]\s+)?d[oó]i|onde\s+(?:est[aá]\s+)?doendo|h[aá]\s+quanto\s+tempo|o\s+que\s+(?:voc[eê]|o\s+senhor|a\s+senhora)\s+(?:est[aá]\s+)?sentindo|me\s+conta[^.?!]*(?:sente|d[oó]i|incomod))/i;
+const PERGUNTA_DA_DOR = /(?:onde\s+(?:est[aá]\s+)?d[oó]i|onde\s+(?:est[aá]\s+)?doendo|h[aá]\s+quanto\s+tempo|o\s+que\s+(?:voc[eê]|o\s+senhor|a\s+senhora)\s+(?:est[aá]\s+)?sentindo|o\s+que\s+(?:est[aá]\s+)?(?:te\s+|lhe\s+)?(?:incomod|aflig|traz)|qual\s+(?:[eé]\s+)?a\s+sua\s+(?:queixa|dor)|me\s+conta[^.?!]*(?:sente|d[oó]i|incomod))/i;
+/** Resposta que só traz o TEMPO da dor («faz uns 2 meses», «há 3 anos»): é parte da resposta à pergunta «onde dói e há quanto tempo?». */
+const SO_O_TEMPO_DA_DOR = /\b(?:faz|h[aá]|desde)\b[^?]*\b(?:\d+|um|uma|dois|duas|tr[eê]s|quatro|cinco|seis|v[aá]rios?|alguns?|muit[oa]s?)\s*(?:dias?|semanas?|mes(?:es)?|anos?)\b|\b\d+\s*(?:dias?|semanas?|mes(?:es)?|anos?)\b/i;
 
 /**
- * A rajada atual CONTA a dor? Dois caminhos, o primeiro é o de sempre (`relatouSintoma`: relato em 1ª pessoa ou sintoma explícito). O segundo é a RESPOSTA CURTA à pergunta da dor da Sofia («é na lombar, faz uns 2 meses»:
- * sem verbo de 1ª pessoa, o primeiro caminho não a reconhece): a fala da Sofia logo antes perguntou da dor, a rajada tem assunto clínico (`temQueixaClinica`) e não é pergunta. A regra da casa vale aqui: se este
+ * A rajada atual RESPONDE à pergunta da dor? A fala da Sofia logo antes perguntou da dor E a rajada a conta: relato de sintoma (`relatouSintoma`, o de sempre) ou a RESPOSTA CURTA («é na lombar, faz uns 2 meses», «faz uns 2 meses»:
+ * sem verbo de 1ª pessoa o relato não a reconhece), com assunto clínico (`temQueixaClinica`) ou só o tempo da dor, e sem pergunta. A regra da casa vale aqui: se este
  * segundo caminho for reprovado em 2 revisões, apaga-se (fica o relato de sintoma), não se remenda.
  */
 function rajadaContaADor(falas: readonly Fala[], ini: number, rajada: string): boolean {
-  if (relatouSintoma(rajada)) return true;
+  // vale como RESPOSTA: a fala da Sofia logo antes perguntou da dor (um «minha lombar dói» solto numa conversa de convênio não força valor e horários)
   const anterior = falas[ini - 1];
   if (!anterior || anterior.papel !== 'ia' || !PERGUNTA_DA_DOR.test(anterior.texto)) return false;
+  if (relatouSintoma(rajada)) return true;
   const linhas = rajada.split('\n').map((l) => l.trim()).filter(Boolean);
-  return linhas.some((l) => temQueixaClinica(l)) && !linhas.some((l) => l.endsWith('?'));
+  return linhas.some((l) => temQueixaClinica(l) || SO_O_TEMPO_DA_DOR.test(l)) && !linhas.some((l) => l.endsWith('?'));
 }
 
 /**

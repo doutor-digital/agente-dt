@@ -914,7 +914,7 @@ export function valoresDaConsulta(unit: Unit, oferta?: string | null): number[] 
   // só o que cabe como preço de consulta: um «R$ 2.000» da oferta (tratamento, «a partir de») e um «sinal de R$ 50» não são o valor da consulta
   const texto = oferta ?? '';
   // taxa de reserva: o teto do «preço de consulta» da oferta é o TOTAL (R$ 300 numa oferta de R$ 350 é consulta), e as PARTES (o antecipado e o resto do dia) escritas na oferta («R$ 100 antecipado + R$ 250 no dia»)
-  // NÃO voltam como «o valor da consulta»: só o total vale (sem isso a brecha das partes reaparecia pela oferta da campanha)
+  // NÃO voltam como «o valor da consulta» (sem isso a brecha das partes reaparecia pela oferta da campanha); um «R$ 250» que a oferta dá como preço da consulta, sem dizer «no dia»/«antecipado», continua valendo
   const taxa = !!unit.spineBookingRequiresPayment;
   const teto = taxa ? precos.antecipado + precos.noDia : precos.noDia;
   for (const m of texto.matchAll(/R\$\s*(\d[\d.]*(?:,\d{1,2})?)/gi)) {
@@ -924,7 +924,9 @@ export function valoresDaConsulta(unit: Unit, oferta?: string | null): number[] 
     if (/(?:sinal|entrada|taxa|reserva)[^.;]{0,16}$/i.test(antes) || /^\s*(?:de\s+|como\s+)?(?:sinal|entrada|taxa|reserva)/i.test(depois)) continue;
     const bruto = m[1];
     const n = /^\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?$/.test(bruto) ? Number(bruto.replace(/\./g, '').replace(',', '.')) : Number(bruto.replace(',', '.'));
-    if (Number.isFinite(n) && n > 0 && n <= teto && !(taxa && (n === precos.antecipado || n === precos.noDia)) && !valores.includes(n)) valores.push(n);
+    // só sai a PARTE escrita como parte («R$ 100 antecipado», «R$ 250 no dia»); «consulta por R$ 250» é uma oferta de consulta e vale
+    const ehParteDaTaxa = taxa && (n === precos.antecipado || n === precos.noDia) && /^\s*(?:de\s+)?(?:antecipad|no\s+dia|na\s+cl[ií]nica|no\s+ato|restantes?|resto)/i.test(depois);
+    if (Number.isFinite(n) && n > 0 && n <= teto && !ehParteDaTaxa && !valores.includes(n)) valores.push(n);
   }
   return valores;
 }
@@ -1502,7 +1504,11 @@ function renderConversaDiretaDaUnidade(unit: Unit, ferramentasDoCanal?: Readonly
 /** O roteiro alinhado à regra do valor quando a unidade tem a regra + taxa obrigatória (ver `TROCAS_DO_ROTEIRO_COM_A_REGRA_DO_VALOR`); vazio ou outra unidade: o texto como veio. */
 export function roteiroComARegraDoValor(roteiro: string, jeito: JeitoDaConversa): string {
   if (!roteiro || !jeito.valorEHorario || jeito.conduzirDireto || !jeito.taxaObrigatoria || jeito.semAgenda) return roteiro;
-  return TROCAS_DO_ROTEIRO_COM_A_REGRA_DO_VALOR.reduce((t, [de, para]) => t.split(de).join(para), roteiro);
+  return TROCAS_DO_ROTEIRO_COM_A_REGRA_DO_VALOR.reduce((t, [de, para]) => {
+    // alguém reescreveu um trecho do roteiro: a troca viraria no-op calado e Boa Vista voltaria ao roteiro contrário à regra; o teste confere, e em produção isto avisa no log
+    if (!t.includes(de)) logger.warn({ trecho: de.slice(0, 80) }, 'roteiro de conversa: trecho a alinhar à regra do valor não foi encontrado — Boa Vista segue com o roteiro antigo nesse ponto');
+    return t.split(de).join(para);
+  }, roteiro);
 }
 
 function renderConversao(unit: Unit, ferramentasDoCanal?: ReadonlySet<string>): string {

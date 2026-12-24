@@ -154,7 +154,9 @@ test('as fontes de Boa Vista dão o valor inteiro (350) e a frase de Boa Vista; 
 test('oferta de campanha em Boa Vista: «R$ 100 antecipado + R$ 250 no dia» NÃO traz as partes de volta (só o total vale); uma oferta de consulta entre as partes e o total (R$ 300) vale; sem taxa nada muda', () => {
   const bv = unidadeBoaVista();
   assert.deepEqual(valoresDaConsulta(bv, 'Consulta R$ 350: R$ 100 antecipado + R$ 250 no dia, até sexta'), [350]);
-  assert.deepEqual(valoresDaConsulta(bv, 'Consulta com 100 antecipado e 250 no dia'), [350]);
+  assert.deepEqual(valoresDaConsulta(bv, 'Consulta com R$ 100 antecipados e R$ 250 no dia da consulta'), [350]);
+  // uma oferta que dá o preço da consulta num número igual a uma das partes, sem dizer «antecipado» nem «no dia», é oferta de consulta e vale
+  assert.deepEqual(valoresDaConsulta(bv, 'Consulta por R$ 250 até sexta'), [350, 250]);
   assert.deepEqual(valoresDaConsulta(bv, 'Consulta por R$ 300 até sexta, garantindo com R$ 100 de taxa'), [350, 300]);
   assert.deepEqual(valoresDaConsulta(bv, 'Tratamento a partir de R$ 2.000'), [350]);
   // sem taxa (as da Suzanne): o cálculo é o de sempre
@@ -514,6 +516,7 @@ test('<falta_para_agendar> em Boa Vista (chave ligada): depois do horário vem a
   // já escolheu o horário e nome ainda não há: a lista manda a taxa, não o nome
   const escolheu = renderFaltaParaAgendar({ ...FATOS_ATE_O_HORARIO, horario_escolhido: 'quinta 9h' }, { ...jeitoBV });
   assert.match(escolheu, /Você já tem tudo para pedir a taxa: escolhido o horário, a PRÓXIMA mensagem é só sobre a taxa de agendamento/);
+  assert.match(escolheu, /Se o comprovante JÁ chegou, vale o <agendamento> \(nome, cadastro e agendar_consulta\)/);
   assert.doesNotMatch(escolheu, /deixar reservado|peça o nome completo/);
   // as unidades da Suzanne (e Caxias, com taxa e fora da regra): o texto de antes
   const jeitoSuzanne = comAChave('doutor-hernia-maraba', () => jeitoDaConversa(unidadeDaSuzanne()));
@@ -562,8 +565,8 @@ test('trava em Boa Vista: pedido do valor em aberto + o paciente responde à per
     assert.equal(v.motivo, 'contou-a-dor');
     assert.equal(v.dorVia, 'conversa');
   }
-  // outras respostas à pergunta da dor, no formato do paciente real
-  for (const resposta of ['dói na lombar e desce pra perna', 'minha lombar dói faz 2 anos', 'tenho hérnia de disco na cervical', 'na coluna, faz 3 meses']) {
+  // outras respostas à pergunta da dor, no formato do paciente real (a última só dá o tempo, parte da resposta a «onde dói e há quanto tempo?»)
+  for (const resposta of ['dói na lombar e desce pra perna', 'minha lombar dói faz 2 anos', 'tenho hérnia de disco na cervical', 'na coluna, faz 3 meses', 'faz uns 2 meses']) {
     const v = avaliarValorDaConsulta({ falas: [P('Quanto custa a consulta?'), IA('Antes me conta: onde dói e há quanto tempo?'), P(resposta)], resposta: SEM_VALOR_DA_SOFIA, valores: VALORES_BV, valorAoContarADor: true });
     assert.equal(v.dispara, true, resposta);
   }
@@ -592,8 +595,9 @@ test('trava em Boa Vista, casos NEGATIVOS: pedido já respondido com R$ 350, sem
   // a resposta não conta a dor (outro assunto) ou é pergunta
   assert.equal(avaliar([P('Qual o valor da consulta?'), IA('Onde dói e há quanto tempo?'), P('vocês atendem aos sábados?')]).dispara, false);
   assert.equal(avaliar([P('Qual o valor da consulta?'), IA('Onde dói e há quanto tempo?'), P('vocês tratam lombar?')]).dispara, false);
-  // a Sofia não perguntou da dor e a fala é só uma menção: só o relato de sintoma vale
+  // a Sofia NÃO acabou de perguntar da dor: nem a menção solta nem o relato forçam o valor (conversa de convênio, de endereço…)
   assert.equal(avaliar([P('Qual o valor da consulta?'), IA('Vou te explicar como funciona.'), P('lombar')]).dispara, false);
+  assert.equal(avaliar([P('Qual o valor da consulta?'), IA('Atendemos só particular, sem convênio.'), P('minha lombar dói muito')]).dispara, false);
   // o pedido em aberto era do TRATAMENTO/sessões: não é a trava do valor da consulta
   const tratamento = avaliar([P('Quanto custa o tratamento?'), IA('O valor do tratamento é definido na consulta. Onde dói?'), P('tenho dor na lombar faz 2 meses')]);
   assert.equal(tratamento.dispara, false);
