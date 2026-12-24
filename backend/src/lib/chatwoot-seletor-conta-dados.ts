@@ -15,6 +15,8 @@
  * 14 chamadas por abertura da tela.
  */
 
+import { ehUnidadeDemo, slugDeDemonstracao } from './chatwoot-unidades.js';
+
 export type EstadoDaAutomacao = 'ligado' | 'seco' | 'desligado';
 /** `misto` = a conta tem mais de uma unidade e elas não estão iguais. */
 export type EstadoDoSelo = EstadoDaAutomacao | 'misto';
@@ -78,7 +80,8 @@ function agrupar(estados: EstadoDaAutomacao[]): EstadoDoSelo | null {
   return estados.every((e) => e === estados[0]) ? estados[0]! : 'misto';
 }
 
-const ehDemonstracao = (slug: string): boolean => /demonstra/i.test(slug);
+// a conta de treino da equipe: pelo cadastro (`demo: true`) OU pelo nome do slug (`demo-hortolandia`, o antigo `clinica-demonstracao`): as mesmas duas regras que o resto do servidor usa
+const ehDemonstracao = (slug: string): boolean => ehUnidadeDemo(slug) || slugDeDemonstracao(slug);
 
 /** As contas do perfil, prontas para a tela: a demonstração por último, o resto pela ordem do número da conta. */
 export function contasDoSeletor(perfil: unknown, portas: PortasDoSeletor): ContaDoSeletor[] {

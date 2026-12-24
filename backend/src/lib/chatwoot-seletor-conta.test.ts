@@ -44,10 +44,10 @@ manterOLacoVivoNoArquivo();
 type Cfg = { cidade: string; endereco: string; numeros: number; nome?: string; estados?: Partial<Record<string, EstadoDaAutomacao>> };
 const UNIDADES: Record<string, Cfg> = {
   'doutor-hernia-cidade-um': { nome: 'Doutor Hérnia Cidade Um', cidade: 'Cidade Um', endereco: 'Rua A, 1 — Centro, Cidade Um/PA, 68000-000', numeros: 2, estados: { 'chatwoot-ia': 'ligado', 'chatwoot-capi': 'ligado', 'chatwoot-origem': 'ligado' } },
-  'clinica-demonstracao': { nome: 'Clínica Demonstração', cidade: '', endereco: '', numeros: 1, estados: { 'chatwoot-ia': 'seco', 'chatwoot-capi': 'seco', 'chatwoot-origem': 'seco' } },
+  'demo-hortolandia': { nome: 'Clínica Demonstração', cidade: '', endereco: '', numeros: 1, estados: { 'chatwoot-ia': 'seco', 'chatwoot-capi': 'seco', 'chatwoot-origem': 'seco' } },
   'instituto-exemplo': { nome: 'Instituto Exemplo', cidade: '', endereco: '', numeros: 1, estados: { 'chatwoot-ia': 'ligado', 'chatwoot-capi': 'desligado', 'chatwoot-origem': 'seco' } },
 };
-const CONTAS: Record<number, string[]> = { 1: ['doutor-hernia-cidade-um'], 2: ['clinica-demonstracao'], 3: [], 4: ['instituto-exemplo'] };
+const CONTAS: Record<number, string[]> = { 1: ['doutor-hernia-cidade-um'], 2: ['demo-hortolandia'], 3: [], 4: ['instituto-exemplo'] };
 const portas: PortasDoSeletor = {
   unidadesDaConta: (c) => CONTAS[c] ?? [],
   unidade: (s) => { const u = UNIDADES[s]; return u ? { nomeDaClinica: u.nome ?? '', cidade: u.cidade, endereco: u.endereco, numeros: u.numeros } : undefined; },
@@ -104,6 +104,21 @@ test('DADOS: os selos só leem unidades RESOLVIDAS — um slug do mapa sem unida
   assert.deepEqual([so.ia, so.capi, so.origem], [null, null, null], 'só slug sem cadastro: «Sem dados de status», não «a ligar»');
   const hernia = dados.contasDoSeletor({ accounts: [{ id: 7, name: 'Nova', role: 'agent' }] }, { ...portas, unidadesDaConta: () => ['doutor-hernia-nova'] })[0]!;
   assert.deepEqual([hernia.slug, hernia.marca, hernia.cidade, hernia.numeros, hernia.demo], [null, 'outra', null, null, false], 'slug sem cadastro não afirma logo da franquia nem «conta própria»');
+});
+
+test('DADOS: a conta de treino é reconhecida pelo slug REAL (demo-hortolandia) e pelo antigo (clinica-demonstracao): por último, demo=true, sem selos de status', () => {
+  for (const slug of ['demo-hortolandia', 'clinica-demonstracao']) {
+    const p: PortasDoSeletor = { ...portas, unidadesDaConta: (c) => (c === 2 ? [slug] : portas.unidadesDaConta(c)), unidade: (s) => (s === slug ? { nomeDaClinica: 'Clínica Demonstração', cidade: '', endereco: '', numeros: 1 } : portas.unidade(s)), estado: () => 'ligado' };
+    const r = dados.contasDoSeletor(PERFIS.admin, p);
+    assert.equal(r[r.length - 1]!.conta, 2, `${slug}: a demonstração sai por último`);
+    assert.equal(r[r.length - 1]!.demo, true, slug);
+    assert.equal(r.find((c) => c.conta === 1)!.demo, false);
+  }
+  const demo = dados.contasDoSeletor(PERFIS.admin, portas).find((c) => c.conta === 2)!;
+  assert.equal(demo.slug, 'demo-hortolandia');
+  assert.equal(demo.demo, true, 'a conta 2 de verdade (slug do treino) é a demonstração');
+  assert.equal(ui.LOGICA_SELETOR_CONTA.includes('Modo treino'), true);
+  assert.deepEqual(LOGICA.selosDaConta!(demo), [{ classe: 'neutro', texto: 'Modo treino' }], 'e a tela mostra «Modo treino», não «IA ativa»');
 });
 
 test('PORTÃO: sem lista de e-mails o seletor está desligado; e-mail confere em minúsculas e sem espaço; lixo é ignorado', () => {
