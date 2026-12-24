@@ -611,8 +611,22 @@ const taxaNaEtapa = (jeito: JeitoDaConversa): string => (jeito.taxaObrigatoria &
 /** A regra do preço vale nesta unidade (com ou sem agenda)? */
 const comRegraDoPreco = (jeito: JeitoDaConversa | null | undefined): jeito is JeitoDaConversa => !!jeito && jeito.valorEHorario && !jeito.conduzirDireto;
 
+/**
+ * Etapa «confirmar» em unidade com TAXA obrigatória (Boa Vista) e a chave do valor ligada: escolhido o horário, o passo é a TAXA (Pix + comprovante). O texto de sempre manda «junte o que falta (nome,
+ * forma de pagamento) e só então chame agendar_consulta» e o exemplo «Maria da Silva, vou pagar na clínica» marca a consulta: o contrário do `<agendamento>` da unidade (a vaga só existe com o comprovante).
+ */
+const CONFIRMAR_COM_TAXA = `O paciente escolheu um horário oferecido: ${PASSO_DA_TAXA_DEPOIS_DO_HORARIO}. Não peça forma de pagamento (só existe o Pix da taxa), não ofereça pagar na clínica e NÃO chame agendar_consulta antes do comprovante: ela recusa sem a prova do pagamento.`;
+const EXEMPLOS_CONFIRMAR_COM_TAXA: ReadonlyArray<readonly [string, string]> = [
+  ['pode ser esse mesmo', '[confirma o dia e a hora que ele escolheu e pede SÓ a taxa, sem nome nem forma de pagamento] Perfeito! Pra garantir esse horário, a taxa de agendamento é [o valor antecipado das regras da unidade] por Pix. [passa a chave Pix da unidade] Me manda o comprovante aqui?'],
+  ['posso pagar tudo na clínica?', '[explica com gentileza que aqui o horário só é garantido com a taxa antecipada no Pix, que já faz parte do valor, e que o resto é no dia; não oferece pagar na clínica e não chama agendar_consulta] Pra garantir esse horário a taxa vai por Pix; me manda o comprovante aqui?'],
+];
+
 export function proximoPassoDoJeito(etapa: Etapa, jeito: JeitoDaConversa | null | undefined): string | undefined {
   if (!comRegraDoPreco(jeito)) return undefined;
+  if (jeito.taxaObrigatoria && !jeito.semAgenda) {
+    if (etapa === 'confirmar') return CONFIRMAR_COM_TAXA;
+    if (etapa === 'oferecer') return `${PROXIMO_PASSO.oferecer}${AVISO_DA_TAXA_NA_ETAPA}`;
+  }
   const nome = nomeSoDepoisPelaRegraDoPreco(jeito);
   if (etapa === 'acolher' && nome) {
     // sem agenda não há horário a escolher: o nome vem na hora de marcar (a equipe marca)
@@ -803,6 +817,7 @@ export function hashDaChave(chave: string): number {
 /** Os exemplos que combinam com o <valor_e_horario> e com «o nome só depois do horário» (mesma conta de `proximoPassoDoJeito`); `undefined` = os de sempre. */
 function exemplosDoJeito(etapa: Etapa, jeito: JeitoDaConversa | null | undefined): ReadonlyArray<readonly [string, string]> | undefined {
   if (!comRegraDoPreco(jeito)) return undefined;
+  if (etapa === 'confirmar' && jeito.taxaObrigatoria && !jeito.semAgenda) return EXEMPLOS_CONFIRMAR_COM_TAXA;
   const nome = nomeSoDepoisPelaRegraDoPreco(jeito);
   const comTaxa = (pool: ReadonlyArray<readonly [string, string]>) => (jeito.taxaObrigatoria && !jeito.semAgenda ? pool.map(([p, f]) => [p, f.replace(ENTRADA_DO_VALOR_DO_EXEMPLO, SAIDA_DO_VALOR_DO_EXEMPLO_COM_TAXA).replace(FIM_DOS_HORARIOS_DO_EXEMPLO, FIM_DOS_HORARIOS_DO_EXEMPLO_COM_TAXA)] as const) : pool);
   if (etapa === 'acolher' && nome) return nome !== 'marcar' ? comTaxa(EXEMPLOS_ACOLHER_VALOR_E_HORARIO) : EXEMPLOS_ACOLHER_NOME_DEPOIS;

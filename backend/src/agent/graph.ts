@@ -2084,7 +2084,7 @@ export async function buildAgentGraph(
           });
           return comFrase;
         };
-        const doValor = foraDoEscopo ? null : avaliarValorDaConsulta({ falas, fatos: fatosDoTurno.valor, resposta: textoFinal, valores: valoresDaUnidade, valorAoContarADor: unidadeTemRegraDePrecoPropria(unit.slug) });
+        const doValor = foraDoEscopo ? null : avaliarValorDaConsulta({ falas, fatos: fatosDoTurno.valor, resposta: textoFinal, valores: valoresDaUnidade, valorAoContarADor: unidadeTemRegraDePrecoPropria(unit.slug), segurarFalaVagaDeSinal: !jeitoDaConversa(unit).semPerguntaDeAlerta });
         if (valorJaRefeito && !valorResultadoGravado) {
           // Segunda passagem do turno (a refeita foi consultar a agenda e voltou, já com a instrução no fim do sistema): agora a resposta tem de trazer o valor; se não trouxe, volta a ORIGINAL
           // (a que ia sair antes de a trava agir). A agenda dela já foi conferida pela trava da agenda, acima, nesta mesma passagem.

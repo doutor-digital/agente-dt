@@ -924,8 +924,9 @@ export function valoresDaConsulta(unit: Unit, oferta?: string | null): number[] 
     if (/(?:sinal|entrada|taxa|reserva)[^.;]{0,16}$/i.test(antes) || /^\s*(?:de\s+|como\s+)?(?:sinal|entrada|taxa|reserva)/i.test(depois)) continue;
     const bruto = m[1];
     const n = /^\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?$/.test(bruto) ? Number(bruto.replace(/\./g, '').replace(',', '.')) : Number(bruto.replace(',', '.'));
-    // só sai a PARTE escrita como parte («R$ 100 antecipado», «R$ 250 no dia»); «consulta por R$ 250» é uma oferta de consulta e vale
-    const ehParteDaTaxa = taxa && (n === precos.antecipado || n === precos.noDia) && /^\s*(?:de\s+)?(?:antecipad|no\s+dia|na\s+cl[ií]nica|no\s+ato|restantes?|resto)/i.test(depois);
+    // o valor da TAXA (o antecipado das fontes) NUNCA é o valor da consulta, escrito como estiver na oferta («R$ 100 no Pix», «R$ 100 para garantir…»). O resto do dia só sai quando a oferta o escreve
+    // como parte («R$ 250 no dia»); «consulta por R$ 250» é uma oferta de consulta e vale
+    const ehParteDaTaxa = taxa && (n === precos.antecipado || (n === precos.noDia && /^\s*(?:de\s+)?(?:antecipad|no\s+dia|na\s+cl[ií]nica|no\s+ato|restantes?|resto)/i.test(depois)));
     if (Number.isFinite(n) && n > 0 && n <= teto && !ehParteDaTaxa && !valores.includes(n)) valores.push(n);
   }
   return valores;

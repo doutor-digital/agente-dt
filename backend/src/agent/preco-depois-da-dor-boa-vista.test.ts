@@ -26,7 +26,7 @@ import { CONVERSA_PADRAO, jeitoDaConversa, nomeSoDepoisPelaRegraDoPreco, PASSO_D
 import { anteporOValor, avaliarValorDaConsulta, instrucaoRefazerComOValor, precoDepoisDaDorEstado, respostaTemOValor } from './preco-depois-da-dor.js';
 import { composeSystemPrompt, composeSystemPromptParts, fraseDoValorDaConsulta, roteiroComARegraDoValor, valoresDaConsulta } from './prompt-composer.js';
 import { renderRoteiroDeConversa, roteiroDeConversaDaUnidade, TROCAS_DO_ROTEIRO_COM_A_REGRA_DO_VALOR } from './roteiro-de-conversa.js';
-import { renderFaltaParaAgendar } from './falta-para-agendar.js';
+import { falaVagaDeSinal, renderFaltaParaAgendar } from './falta-para-agendar.js';
 import { regrasDeCondutaNoPreambulo } from '../lib/chatwoot-sofia-conduta.js';
 import { textoDaEtapaNoPrompt } from './etapa-da-conversa.js';
 import { renderPrecoInsistido } from './preco-insistido.js';
@@ -158,6 +158,11 @@ test('oferta de campanha em Boa Vista: «R$ 100 antecipado + R$ 250 no dia» NÃ
   // uma oferta que dá o preço da consulta num número igual a uma das partes, sem dizer «antecipado» nem «no dia», é oferta de consulta e vale
   assert.deepEqual(valoresDaConsulta(bv, 'Consulta por R$ 250 até sexta'), [350, 250]);
   assert.deepEqual(valoresDaConsulta(bv, 'Consulta por R$ 300 até sexta, garantindo com R$ 100 de taxa'), [350, 300]);
+  // o valor da TAXA (o antecipado das fontes) nunca é o valor da consulta, venha escrito como vier na oferta
+  for (const oferta of ['R$ 100 no Pix + R$ 250 no dia', 'Consulta: R$ 100 para garantir o horário e R$ 250 no dia', 'Garanta com R$ 100 e pague o resto na clínica', 'R$ 100']) {
+    assert.ok(!valoresDaConsulta(bv, oferta).includes(100), `a taxa não conta: ${oferta}`);
+    assert.equal(respostaTemOValor('A taxa pra garantir o horário é R$ 100 no Pix.', valoresDaConsulta(bv, oferta)), false, oferta);
+  }
   assert.deepEqual(valoresDaConsulta(bv, 'Tratamento a partir de R$ 2.000'), [350]);
   // sem taxa (as da Suzanne): o cálculo é o de sempre
   const suzanne = unidadeDaSuzanne('doutor-hernia-maraba', { sourceProdutos: 'Consulta: R$ 350 no dia, ou R$ 250 com pagamento antecipado.' });
@@ -659,4 +664,104 @@ test('CRM, o caso do simulador em Boa Vista: a resposta sem valor é REFEITA e s
   // despedida em Boa Vista: nada refeito
   const despedida = await rodarNoCrmCom(unidadeBoaVista(), [FALAS_DO_SIMULADOR[0]!, FALAS_DO_SIMULADOR[1]!, { role: 'user', content: 'obrigado, vou pensar' }], ['Claro, fico à disposição!']);
   assert.equal(despedida.pedidos.length, 1);
+});
+
+
+// ── etapas inteiras com a chave ligada: o passo depois do horário é a TAXA (também em «confirmar» e «oferecer») ───────────────────
+
+const ETAPAS = ['acolher', 'qualificar', 'oferecer', 'confirmar', 'pagar', 'agendado', 'paciente', 'pos_consulta'] as const;
+
+test('TODAS as etapas de Boa Vista (chave ligada, com e sem o roteiro): nenhuma manda pedir o nome ou a forma de pagamento antes do comprovante, oferecer pagar na clínica, nem marcar com «vou pagar na clínica»', () => {
+  const unit = unidadeBoaVista();
+  for (const roteiro of [BOA_VISTA, undefined]) {
+    const jeito = comAmbiente({ valor: BOA_VISTA, roteiro }, () => jeitoDaConversa(unit));
+    const comRoteiro = comAmbiente({ valor: BOA_VISTA, roteiro }, () => roteiroDeConversaDaUnidade(unit as never) !== '');
+    assert.equal(comRoteiro, !!roteiro);
+    for (const etapa of ETAPAS) {
+      for (let i = 0; i < 6; i++) {
+        const t = textoDaEtapaNoPrompt({ etapa, comprovanteDepoisDaOferta: false } as never, `chave-e${i}`, undefined, comRoteiro, undefined, BOA_VISTA, jeito);
+        const onde = `${etapa} (roteiro ${roteiro ? 'ligado' : 'desligado'}, exemplos ${i})`;
+        assert.doesNotMatch(semOsTrechosNegados(t), OFERTA_QUE_CONTRADIZ_A_TAXA, onde);
+        assert.doesNotMatch(t, /vou pagar na clínica/i, onde);
+        assert.doesNotMatch(t, /junte o que falta \(nome, forma de pagamento\)|nome completo e forma de pagamento/, onde);
+        assert.doesNotMatch(semOsTrechosNegados(t), /(?:pe[çc]a|pede|pergunte)[^.\n]{0,40}\bnome\b/i, onde);
+      }
+    }
+    const confirmar = textoDaEtapaNoPrompt({ etapa: 'confirmar', comprovanteDepoisDaOferta: false } as never, 'chave-c', undefined, comRoteiro, undefined, BOA_VISTA, jeito);
+    assert.match(confirmar, /a PRÓXIMA mensagem é só sobre a taxa de agendamento/);
+    assert.match(confirmar, /NÃO chame agendar_consulta antes do comprovante/);
+    assert.match(confirmar, /Pra garantir esse horário, a taxa de agendamento é/);
+    const oferecer = textoDaEtapaNoPrompt({ etapa: 'oferecer', comprovanteDepoisDaOferta: false } as never, 'chave-o', undefined, comRoteiro, undefined, BOA_VISTA, jeito);
+    assert.match(oferecer, /taxa de reserva obrigatória/);
+  }
+});
+
+test('«confirmar» com a chave DESLIGADA em Boa Vista, e nas da Suzanne, é o texto de sempre (o princípio: desligada = a main)', () => {
+  const desligada = comAmbiente({}, () => jeitoDaConversa(unidadeBoaVista()));
+  const suzanne = comAmbiente({ valor: 'doutor-hernia-maraba' }, () => jeitoDaConversa(unidadeDaSuzanne()));
+  for (const [jeito, slug] of [[desligada, BOA_VISTA], [suzanne, 'doutor-hernia-maraba'], [CONVERSA_PADRAO, BOA_VISTA]] as const) {
+    const t = textoDaEtapaNoPrompt({ etapa: 'confirmar', comprovanteDepoisDaOferta: false } as never, 'chave-c', undefined, false, undefined, slug, jeito);
+    assert.match(t, /junte o que falta \(nome, forma de pagamento\) e só então chame agendar_consulta/, slug);
+    assert.doesNotMatch(t, /taxa de agendamento/, slug);
+  }
+});
+
+// ── a trava não passa por cima da pergunta de segurança ──────────────────────────────────────────────────────
+
+test('trava em Boa Vista: fala VAGA de sinal («formigamento», «dormência», «perna fraca») NÃO dispara o caminho novo (o <valor_e_horario> manda a pergunta de UM sinal antes do valor); sem a pergunta de segurança na unidade, dispara', () => {
+  const avaliar = (resposta: string, segurar: boolean) =>
+    avaliarValorDaConsulta({ falas: [P('Quanto custa a consulta?'), IA('Antes me conta: onde dói e há quanto tempo?'), P(resposta)], resposta: SEM_VALOR_DA_SOFIA, valores: VALORES_BV, valorAoContarADor: true, segurarFalaVagaDeSinal: segurar });
+  for (const vaga of ['sinto formigamento na perna', 'tenho dormência na perna esquerda', 'minha perna está fraca faz uns 2 meses', 'a perna bambeou, é na lombar faz 3 meses', 'dor na lombar com formigamento, faz 1 mês']) {
+    assert.equal(avaliar(vaga, true).dispara, false, `segura: ${vaga}`);
+    assert.equal(avaliar(vaga, true).semTrava, 'sem-pedido', vaga);
+    assert.equal(avaliar(vaga, false).dispara, true, `unidade sem a pergunta de segurança: ${vaga}`);
+  }
+  // sem fala vaga o caminho novo segue disparando
+  assert.equal(avaliar('é na lombar, faz uns 2 meses', true).dispara, true);
+  // o reconhecedor é o da lista do <falta_para_agendar>, e a triagem dele NÃO mudou (formigamento comum e perna fraca continuam sem perguntar por turno)
+  assert.equal(falaVagaDeSinal('sinto formigamento na perna'), true);
+  const triagem = renderFaltaParaAgendar({ queixa: 'formigamento na perna' }, {});
+  assert.doesNotMatch(triagem, /ANTES DE QUALQUER COISA/);
+  assert.match(renderFaltaParaAgendar({ queixa: 'dormência na perna' }, {}), /ANTES DE QUALQUER COISA/);
+});
+
+test('CRM: o paciente responde «sinto formigamento na perna» à pergunta da dor em Boa Vista → a trava NÃO refaz com valor + horários; a unidade com `sem-pergunta-de-alerta` não segura', async () => {
+  const falas: FalaDoCrm[] = [{ role: 'user', content: 'Qual o valor da consulta?' }, { role: 'assistant', content: 'Claro! Onde está doendo e há quanto tempo?' }, { role: 'user', content: 'sinto formigamento na perna faz 2 meses' }];
+  const r = await rodarNoCrmCom(unidadeBoaVista(), falas, ['Entendi. Esse formigamento chega até o pé?']);
+  assert.equal(r.pedidos.length, 1);
+  assert.equal(r.r.resposta, 'Entendi. Esse formigamento chega até o pé?');
+});
+
+// ── os reconhecedores do caminho da resposta curta (1ª reprovação: acertados com teste de cada frase) ─────────
+
+test('a resposta SÓ com o tempo da dor conta, com e sem acento: «faz um mês», «faz 1 mês», «há uns dois meses», «há mais ou menos um ano»', () => {
+  for (const tempo of ['faz uns 2 meses', 'faz um mês', 'faz 1 mês', 'há uns dois meses', 'há mais ou menos um ano', 'ha 3 semanas', 'faz alguns meses', 'faz uns 10 dias']) {
+    const v = avaliarValorDaConsulta({ falas: [P('Quanto custa a consulta?'), IA('Antes me conta: onde dói e há quanto tempo?'), P(tempo)], resposta: SEM_VALOR_DA_SOFIA, valores: VALORES_BV, valorAoContarADor: true });
+    assert.equal(v.dispara, true, tempo);
+  }
+  for (const nao of ['faz tempo que não vou ao médico', 'vocês abrem às 8h?', 'há vagas amanhã']) {
+    const v = avaliarValorDaConsulta({ falas: [P('Quanto custa a consulta?'), IA('Antes me conta: onde dói e há quanto tempo?'), P(nao)], resposta: SEM_VALOR_DA_SOFIA, valores: VALORES_BV, valorAoContarADor: true });
+    assert.equal(v.dispara, false, nao);
+  }
+});
+
+test('a pergunta da dor da Sofia é reconhecida nas redações reais: «o que você tá sentindo?», «O que está sentindo?», «Me fala onde sente dor», «Como é essa dor?», «Ela é mais na lombar ou no pescoço?»', () => {
+  const perguntas = [
+    'Claro! Pra te orientar direitinho: onde está doendo e há quanto tempo?',
+    'Claro! Mas antes, o que você tá sentindo?',
+    'Posso te ajudar sim. O que está sentindo?',
+    'Me fala onde sente dor, por favor.',
+    'Entendi. Como é essa dor?',
+    'Ela é mais na lombar ou no pescoço?',
+    'Me conta o que está te incomodando?',
+  ];
+  for (const pergunta of perguntas) {
+    const v = avaliarValorDaConsulta({ falas: [P('Quanto custa a consulta?'), IA(pergunta), P('é na lombar, faz uns 2 meses')], resposta: SEM_VALOR_DA_SOFIA, valores: VALORES_BV, valorAoContarADor: true });
+    assert.equal(v.dispara, true, pergunta);
+  }
+  // fala da Sofia que NÃO pergunta da dor: não vale
+  for (const outra of ['Atendemos só particular.', 'Qual a sua cidade?', 'Quer que eu veja os horários?']) {
+    const v = avaliarValorDaConsulta({ falas: [P('Quanto custa a consulta?'), IA(outra), P('é na lombar, faz uns 2 meses')], resposta: SEM_VALOR_DA_SOFIA, valores: VALORES_BV, valorAoContarADor: true });
+    assert.equal(v.dispara, false, outra);
+  }
 });

@@ -30,6 +30,7 @@ import { estadoDaAutomacao, type Estado } from '../lib/automacoes-estado.js';
 import { canonizarFatos } from '../services/fatos-canonicos.js';
 import { horariosOferecidos, horariosQueJaPassaram, perguntaTurnoSemHorario } from './horario-oferecido.js';
 import { falaDeConvenio } from './convenio-no-turno.js';
+import { falaVagaDeSinal } from './falta-para-agendar.js';
 import { pacienteEncerrou } from './paciente-encerrou.js';
 import { cobraRespostaDoValor, contarPerguntasDePrecoDaConsulta, insistenciaNoPreco, perguntaPrecoDaConsulta, precoDasSessoesEmAberto, type Insistencia } from './preco-insistido.js';
 import { fraseDePrecoSegurado } from './sem-promessa-de-retorno.js';
@@ -229,6 +230,11 @@ export interface EntradaDoValor {
    * gêmeas): a decisão é a de sempre, byte a byte (um pedido do valor nesta rajada, ou a insistência).
    */
   valorAoContarADor?: boolean;
+  /**
+   * Só vale com `valorAoContarADor`: a unidade FAZ a pergunta de sinal de alerta (não tem a chave `sem-pergunta-de-alerta`). Então a fala VAGA («formigamento», «dormência», «perna fraca»; `falaVagaDeSinal`) não dispara
+   * o caminho novo: o <valor_e_horario> manda a pergunta de UM sinal ANTES do valor, e a refeita (valor + horários) passaria por cima dela. Ausente = não segura.
+   */
+  segurarFalaVagaDeSinal?: boolean;
 }
 
 /**
@@ -245,9 +251,25 @@ function pedidoDoValorEmAberto(falas: readonly Fala[], ini: number, valores?: re
 }
 
 /** A fala da Sofia que veio logo antes da rajada perguntou da dor («onde dói e há quanto tempo?», «o que você está sentindo?»). */
-const PERGUNTA_DA_DOR = /(?:onde\s+(?:est[aá]\s+)?d[oó]i|onde\s+(?:est[aá]\s+)?doendo|h[aá]\s+quanto\s+tempo|o\s+que\s+(?:voc[eê]|o\s+senhor|a\s+senhora)\s+(?:est[aá]\s+)?sentindo|o\s+que\s+(?:est[aá]\s+)?(?:te\s+|lhe\s+)?(?:incomod|aflig|traz)|qual\s+(?:[eé]\s+)?a\s+sua\s+(?:queixa|dor)|me\s+conta[^.?!]*(?:sente|d[oó]i|incomod))/i;
-/** Resposta que só traz o TEMPO da dor («faz uns 2 meses», «há 3 anos»): é parte da resposta à pergunta «onde dói e há quanto tempo?». */
-const SO_O_TEMPO_DA_DOR = /\b(?:faz|h[aá]|desde)\b[^?]*\b(?:\d+|um|uma|dois|duas|tr[eê]s|quatro|cinco|seis|v[aá]rios?|alguns?|muit[oa]s?)\s*(?:dias?|semanas?|mes(?:es)?|anos?)\b|\b\d+\s*(?:dias?|semanas?|mes(?:es)?|anos?)\b/i;
+const SUJEITO = String.raw`(?:(?:voc[eê]|vc|o\s+senhor|a\s+senhora)\s+)?`;
+const PERGUNTA_DA_DOR = new RegExp(
+  [
+    String.raw`onde\s+(?:[eé]\s+que\s+)?(?:est[aá]\s+|t[aá]\s+)?(?:d[oó]i|doendo)`,
+    String.raw`h[aá]\s+quanto\s+tempo`,
+    String.raw`o\s+que\s+${SUJEITO}(?:est[aá]\s+|t[aá]\s+)?sentindo`,
+    String.raw`o\s+que\s+(?:est[aá]\s+)?(?:te\s+|lhe\s+)?(?:incomod|aflig|traz)`,
+    String.raw`qual\s+(?:[eé]\s+)?a\s+sua\s+(?:queixa|dor)`,
+    String.raw`como\s+[eé]\s+(?:essa|a|sua)\s+dor`,
+    String.raw`me\s+(?:conta|fala|diz|explica)[^.?!]*(?:sente|sentindo|d[oó]i|dor|incomod)`,
+    String.raw`[eé]\s+mais\s+(?:n[ao]s?|em)\s+[\p{L}\s]{1,30}?\s+ou\s+(?:mais\s+)?(?:n[ao]s?|em)\s+`,
+  ].join('|'),
+  'iu',
+);
+/** Resposta que só traz o TEMPO da dor («faz uns 2 meses», «faz um mês», «há uns dois meses», «há mais ou menos um ano»): é parte da resposta a «onde dói e há quanto tempo?». Unicode: «há» e «mês» levam acento. */
+const SO_O_TEMPO_DA_DOR = new RegExp(
+  String.raw`(?<![\p{L}\d])(?:faz|h[aá]|desde)(?![\p{L}\d])[^?]*?(?<![\p{L}\d])(?:\d+|um|uma|dois|duas|tr[eê]s|quatro|cinco|seis|sete|oito|nove|dez|doze|v[aá]rios?|alguns|algumas|muit[oa]s?)\s*(?:dias?|semanas?|m[eê]s(?:es)?|anos?)(?![\p{L}\d])|(?<![\p{L}\d])\d+\s*(?:dias?|semanas?|m[eê]s(?:es)?|anos?)(?![\p{L}\d])`,
+  'iu',
+);
 
 /**
  * A rajada atual RESPONDE à pergunta da dor? A fala da Sofia logo antes perguntou da dor E a rajada a conta: relato de sintoma (`relatouSintoma`, o de sempre) ou a RESPOSTA CURTA («é na lombar, faz uns 2 meses», «faz uns 2 meses»:
@@ -286,7 +308,12 @@ export function avaliarValorDaConsulta(e: EntradaDoValor): VereditoDoValor {
   // Exceto nas unidades de regra própria (`valorAoContarADor`): pedido do valor da consulta em aberto + a rajada conta a dor (e não é despedida) = o valor sai nesta resposta.
   let viaPedidoEmAberto = false;
   if (!pediuAgora && !(insistiu && cobraRespostaDoValor(rajada))) {
-    viaPedidoEmAberto = !!e.valorAoContarADor && !pacienteEncerrou([...e.falas]) && rajadaContaADor(e.falas, lim.ini, rajada) && pedidoDoValorEmAberto(e.falas, lim.ini, e.valores);
+    viaPedidoEmAberto =
+      !!e.valorAoContarADor &&
+      !pacienteEncerrou([...e.falas]) &&
+      !(e.segurarFalaVagaDeSinal && falaVagaDeSinal(rajada)) &&
+      rajadaContaADor(e.falas, lim.ini, rajada) &&
+      pedidoDoValorEmAberto(e.falas, lim.ini, e.valores);
     if (!viaPedidoEmAberto) return { dispara: false, semTrava: 'sem-pedido' };
   }
   // A Sofia JÁ disse o valor da consulta antes: a pergunta de agora é outra («e no Pix?», «e o sinal?») e a resposta é do modelo; a trava só cobra o valor de quem ainda não o recebeu.

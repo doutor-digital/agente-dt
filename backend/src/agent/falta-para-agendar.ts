@@ -34,6 +34,16 @@ const SINAL_NEUROLOGICO = /dorm[êe]nc|fraquez|perda de for[çc]a|sem for[çc]a|
 const FORMIGAMENTO_PERIGOSO =
   /formigament\w*[^.;\n]{0,40}(?:virilha|[íi]ntim|entre as pernas|per[íi]neo|genita|[aâ]nus|\bsela\b)|(?:virilha|[íi]ntim|entre as pernas|per[íi]neo|genita|[aâ]nus|\bsela\b)[^.;\n]{0,40}formigament/i;
 
+/**
+ * FALA VAGA de sinal de alerta, a que o <valor_e_horario> manda perguntar ANTES do valor («dormência», «formigamento»; a lista da regra <sinal_de_alerta>: perna fraca, bamba, falhando). É o reconhecedor desta lista
+ * (`SINAL_NEUROLOGICO` e `FORMIGAMENTO_PERIGOSO`, que decidem a triagem do <falta_para_agendar> e NÃO mudaram) MAIS as duas falas que o próprio bloco nomeia e a lista de triagem deixa passar de propósito
+ * (formigamento comum e perna fraca): a triagem por turno continua sem perguntar por elas (decisão de 10/11), mas a trava do valor, que mandaria valor + horários por cima da pergunta de segurança, as segura.
+ */
+const FALA_VAGA_ALEM_DA_TRIAGEM = /formig|(?:perna|pernas|bra[çc]o)[^.;!?\n]{0,20}(?:fraca|fracas|fraco|bamba|bambas|bambeou|falhando|falhou|mole)|(?:fraca|fracas|bamba|bambas)[^.;!?\n]{0,20}(?:perna|pernas)|travou|trav[ao]d[ao]/i;
+export function falaVagaDeSinal(texto: string): boolean {
+  return SINAL_NEUROLOGICO.test(texto) || FORMIGAMENTO_PERIGOSO.test(texto) || FALA_VAGA_ALEM_DA_TRIAGEM.test(texto);
+}
+
 /** Fatos que registram a resposta do paciente sobre força/bexiga/intestino. */
 const CHAVES_RED_FLAG = ['red_flag', 'redflag', 'perda_forca', 'perda_de_forca', 'bexiga', 'intestino', 'sinal_alerta'];
 
