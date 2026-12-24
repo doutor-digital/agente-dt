@@ -222,6 +222,24 @@ function regraPara(
 let timer: NodeJS.Timeout | null = null;
 let rodando = false;
 
+/**
+ * Qual degrau sai AGORA: o PRÓXIMO da escada, nunca um mais adiante. -1 = o próximo ainda não venceu (ou não há mais degrau).
+ *
+ * Antes a varredura percorria os degraus a partir do passo atual e ficava com o ÚLTIMO vencido. Entre 21h e 8h nada sai (silêncio noturno), então às 08h
+ * vários degraus (5/60/180/540 min) já estavam vencidos e a régua pulava direto para o último — o «encerramento» (despedida), sem os toques antes.
+ * Medido em 30 dias (nosso banco): 1.660 de 3.727 envios (45%) saíram pulando degrau, 1.183 deles na abertura das 08h; o degrau 4 era 35% de tudo.
+ *
+ * `minimoApos`: quem pediu tempo («vou falar com meu marido») perde os degraus CURTOS de propósito (só o de 20 h sobra) — esses não contam como «próximo».
+ * Os que sobram saem em ordem, um por vez; o intervalo entre eles continua sendo o de `intervaloNatural` (varrer).
+ */
+export function proximoDegrau(escada: ReadonlyArray<{ aposMin: number }>, passoAtual: number, paradoMin: number, minimoApos = 0): number {
+  for (let i = passoAtual; i < escada.length; i++) {
+    if (escada[i].aposMin < minimoApos) continue;
+    return paradoMin >= escada[i].aposMin ? i : -1;
+  }
+  return -1;
+}
+
 export const COBRANCA_INICIO_MIN = 8 * 60;
 export const COBRANCA_FIM_MIN = 21 * 60;
 
@@ -412,11 +430,7 @@ async function varrer(): Promise<void> {
           (conv.messages[0]?.meta as { pediuTempo?: boolean } | null)?.pediuTempo === true;
         const minimoApos = pediuTempo ? APOS_MIN_DEPOIS_DE_PEDIR_TEMPO : 0;
 
-        let alvo = -1;
-        for (let i = conv.followUpStep; i < ESCADA_DA_REGRA.length; i++) {
-          if (ESCADA_DA_REGRA[i].aposMin < minimoApos) continue;
-          if (paradoMin >= ESCADA_DA_REGRA[i].aposMin) alvo = i;
-        }
+        const alvo = proximoDegrau(ESCADA_DA_REGRA, conv.followUpStep, paradoMin, minimoApos);
         if (alvo < 0) continue;
         const proximo = ESCADA_DA_REGRA[alvo];
 
