@@ -10,6 +10,7 @@
  * Quem tem uma delas SAI da contagem de lead: quadro do funil do console (`funil-chatwoot.ts`), alerta «esperando atendimento»,
  * eventos à Meta (`chatwoot-capi.ts`: não vira ViewContent/LeadSubmitted) e retomadas de lead da régua (só `nao-lead`; o
  * `curriculo` na régua segue a chave `chatwoot-regua-sem-candidato`, que já existe). Tirar a etiqueta devolve tudo como era.
+ * O ATRIBUTO `interno` do contato vale no quadro e na espera (que já o liam); a Meta e a régua leem só a ETIQUETA da conversa.
  */
 
 /** A etiqueta nova (criada em toda conta pelo kit: `kit-unidade/catalogo.ts`). */
