@@ -286,24 +286,24 @@ test('E4: a rodada confere o status do número que envia o alerta e a rodada fic
   for (const s of ['123456789012345', 'chave-kapso-teste']) assert.ok(!r.saida.includes(s), `vazou ${s} no log`);
 });
 
-test('E4: com KAPSO_NUMEROS_VIGIADOS cada número (inclusive o novo da Imperatriz) é conferido; número fora do ar avisa na 2ª rodada, com o rótulo só no aviso', { skip: PULAR }, async () => {
+test('E4: com KAPSO_NUMEROS_VIGIADOS cada número da lista (inclusive um novo, o 4º) é conferido; número fora do ar avisa na 2ª rodada, com o rótulo só no aviso', { skip: PULAR }, async () => {
   reset();
   saude = OK;
-  const extra = { KAPSO_NUMEROS_VIGIADOS: '315757824954110=Trauma, 1143581958837087=Pbas 0153, 1212928641906230=Pbas 5883, 1192220830640227=Imperatriz' };
-  numerosKapso['1192220830640227'] = { status: 200, corpo: { status: 'DISCONNECTED', quality_rating: 'GREEN' } };
+  const extra = { KAPSO_NUMEROS_VIGIADOS: '111111111111111=Clínica A, 222222222222222=Clínica B, 333333333333333=Clínica C, 444444444444444=Clínica D' };
+  numerosKapso['444444444444444'] = { status: 200, corpo: { status: 'DISCONNECTED', quality_rating: 'GREEN' } };
   const dir = mkdtempSync(join(tmpdir(), 'vigia-'));
   const a = await rodar(dir, extra);
   assert.equal(a.codigo, 0, a.saida);
-  assert.deepEqual(consultas.map((c) => c.rota.split('?')[0].split('/').pop()), ['123456789012345', '315757824954110', '1143581958837087', '1212928641906230', '1192220830640227']);
+  assert.deepEqual(consultas.map((c) => c.rota.split('?')[0].split('/').pop()), ['123456789012345', '111111111111111', '222222222222222', '333333333333333', '444444444444444']);
   assert.equal(recebidos.length, 0, '1 rodada ruim só não acorda ninguém');
   assert.match(a.saida, /"kapso5":"falha"/);
-  for (const proibido of ['Imperatriz', '1192220830640227', 'DISCONNECTED']) assert.ok(!a.saida.includes(proibido), `o log público trouxe «${proibido}»`);
+  for (const proibido of ['Clínica D', '444444444444444', 'DISCONNECTED']) assert.ok(!a.saida.includes(proibido), `o log público trouxe «${proibido}»`);
 
   await rodar(dir, extra);
   const aviso = recebidos.find((x) => x.rota.startsWith('telegram'))!.corpo.text;
-  assert.match(aviso, /número oficial do Kapso \(Imperatriz\)/);
+  assert.match(aviso, /número oficial do Kapso \(Clínica D\)/);
   assert.match(aviso, /DISCONNECTED/);
-  assert.ok(!/Trauma|Pbas/.test(aviso), 'os outros 3 estão bem: só o da Imperatriz entra no aviso');
+  assert.ok(!/Clínica [ABC]/.test(aviso), 'os outros 3 estão bem: só o da Clínica D entra no aviso');
 });
 
 test('E4: resposta 200 sem status nem qualidade NÃO é «ok» (verde falso); a prova manual do deploy exige «kapso»: «ok»', { skip: PULAR }, async () => {
@@ -312,4 +312,21 @@ test('E4: resposta 200 sem status nem qualidade NÃO é «ok» (verde falso); a 
   numerosKapso['123456789012345'] = { status: 200, corpo: { id: '123456789012345' } };
   const r = await rodar(mkdtempSync(join(tmpdir(), 'vigia-')));
   assert.match(r.saida, /"kapso":"falha"/);
+});
+
+test('E4: rodada MANUAL (EXTRAS_SO_OBSERVAR) só LÊ e mostra o resultado: não avisa, não grava estado e não conta como «2ª rodada»', { skip: PULAR }, async () => {
+  reset();
+  saude = OK;
+  numerosKapso['123456789012345'] = { status: 200, corpo: { status: 'DISCONNECTED' } };
+  const dir = mkdtempSync(join(tmpdir(), 'vigia-'));
+  for (let i = 0; i < 3; i++) await rodar(dir, { EXTRAS_SO_OBSERVAR: '1' });
+  const r = await rodar(dir, { EXTRAS_SO_OBSERVAR: '1' });
+  assert.equal(r.codigo, 0, r.saida);
+  assert.match(r.saida, /"kapso":"falha"/, 'a prova manual MOSTRA a falha');
+  assert.equal(recebidos.length, 0, 'mas não manda aviso nenhum, por mais rodadas manuais que haja');
+  assert.ok(!existsSync(join(dir, 'estado/vigia-extra.json')), 'e não grava o estado');
+  reset();
+  numerosKapso['123456789012345'] = { status: 200, corpo: { status: 'DISCONNECTED' } };
+  await rodar(dir); await rodar(dir); // as do cron: a 2ª avisa
+  assert.equal(recebidos.filter((x) => x.rota.startsWith('telegram')).length, 1);
 });

@@ -14,7 +14,7 @@ name: vigia-externo
 #   TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID                 (canal de reserva; basta um dos dois canais para o aviso sair)
 #   KAPSO_NUMEROS_VIGIADOS (E4, opcional): os números do Kapso a vigiar além do que envia o alerta, «id=Rótulo» separados por vírgula
 #   EVOLUTION_URL, EVOLUTION_INSTANCIA_9103, EVOLUTION_TOKEN_9103   (E4, opcional: 9103 «open»; token DA INSTÂNCIA, não a chave global)
-#   variáveis VIGIA_BATIMENTO (gravada pelo PC: ops/vigia-batimento-joao.sh) e VIGIA_JANELA (padrão 08-20, horário de Brasília)
+#   variáveis VIGIA_BATIMENTO (gravada pelo PC: ops/vigia-batimento-joao.sh), VIGIA_JANELA (padrão 08-20, horário de Brasília) e VIGIA_DIAS (padrão 1-5: seg–sex)
 on:
   schedule:
     - cron: "*/10 * * * *"
@@ -77,6 +77,9 @@ jobs:
           EVOLUTION_TOKEN_9103: ${{ secrets.EVOLUTION_TOKEN_9103 }}
           VIGIA_BATIMENTO: ${{ vars.VIGIA_BATIMENTO }}
           VIGIA_JANELA: ${{ vars.VIGIA_JANELA }}
+          VIGIA_DIAS: ${{ vars.VIGIA_DIAS }}
+          # rodada manual: as conferências extras só LEEM e mostram o resultado no log (não avisam, não contam como rodada)
+          EXTRAS_SO_OBSERVAR: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
         run: node .github/scripts/vigia-externo.mjs
 
       - uses: actions/cache/save@v4
