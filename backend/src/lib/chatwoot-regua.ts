@@ -30,7 +30,7 @@ import { padraoMin } from './robos-tempo.js';
 import { ehMolde, nomeParaGravar, papelDaEtapa, papelDaEtapaDoTratamento, papeisDosAtributos, type MapaDeEtapas } from './chatwoot-etapas.js';
 import { ehMensagemDeEspera } from './crm-demora/marca.js';
 import { janelaDaRegra, janelaEstaAberta, proximaAberturaDa, REGRAS_QUE_NAO_ESPERAM, tipoDaRegra, type JanelasDaRegua } from './chatwoot-regua-janela.js';
-import { aniversarioCala, escadaDePerdidoCala, roboComercialCala, type PoliticaDeMotivos } from './motivos-canonicos.js';
+import { aniversarioCala, ehEncerramentoDeAntes, ehNaoPerturbar, escadaDePerdidoCala, roboComercialCala, roboDeEsperaCala, type PoliticaDeMotivos } from './motivos-canonicos.js';
 
 export const ID_REGUA = 'chatwoot-regua';
 /** O idioma em que os 33 templates `parau_*` foram criados na Meta (o mesmo das outras unidades). */
@@ -973,18 +973,31 @@ export function candidatos(c: ConversaRegua, vistos: Vistos, ajustes?: AjustesDa
   const pediuSair = !!doPaciente && (pediuParaSair(doPaciente.texto) || recusaCurta(doPaciente.texto));
   const pausadaPelaEquipe = c.etiquetas.includes('ia-pausada');
   // Quem decide se o motivo cala o robô é a tabela canônica (`motivos-canonicos.ts`, fase 0 do follow-up, 24/12/2026) — era `MOTIVOS_DE_PERDA_ENCERRADA` (7 motivos, só
-  // `motivo_nao_agendamento`). Agora vale também para `motivo_nao_fechamento`, para «Não perturbar», «Informação para terceiro», «Caso enviado…», «Financeiramente vulnerável»,
+  // `motivo_nao_agendamento`). Vale também para `motivo_nao_fechamento`, para «Não perturbar», «Informação para terceiro», «Caso enviado…», «Financeiramente vulnerável»,
   // «Cancelamento de tratamento», currículo/fornecedor, «Sem condições» (padrão: cala; encaixe por unidade) e, só na escada de 48/96/120 h, «Lead morto».
+  //
+  // QUAL campo vale (UMA regra): o `motivo_nao_agendamento` é o motivo ATUAL em toda etapa de ANTES da avaliação (Perdido, Frio, sem etapa, Em espera, Resgate, Sofia qualifica,
+  // Esperando humano, Novo lead, Agendado…) e só é VELHO nas etapas de DEPOIS dela (Pós-consulta, Compareceu, Fechou e todo o tratamento, Alta inclusive): ali vale só o
+  // `motivo_nao_fechamento`. «Não perturbar» é pedido explícito: vale em qualquer campo e etapa, como a etiqueta.
   const politica = ajustes?.politicaDeMotivos;
-  const motivos = [str(a.motivo_nao_agendamento), str(a.motivo_nao_fechamento)];
-  const motivoCala = motivos.some((m) => roboComercialCala(m, politica));
-  const motivoCalaAEscada = motivos.some((m) => escadaDePerdidoCala(m, politica));
-  const motivoCalaOAniversario = motivos.some((m) => aniversarioCala(m, politica));
-  // a decisão pós-consulta olha o motivo da ETAPA: em Perdido, os dois campos (o de Perdido é `motivo_nao_agendamento`, o da avaliação é `motivo_nao_fechamento`); em
-  // Compareceu/Pós-consulta, só `motivo_nao_fechamento` — um `motivo_nao_agendamento` velho de quem depois agendou e foi atendido não pode calar quem já avaliou
-  const motivoCalaADecisao = etapa === 'Perdido' ? motivoCala : roboComercialCala(str(a.motivo_nao_fechamento), politica);
-  const semContato =
-    pediuSair || semFollowUp || pausadaPelaEquipe || motivoCala || c.etiquetas.some((e) => ETIQUETAS_QUE_ENCERRAM_O_CONTATO.includes(e.toLowerCase()));
+  const motivoDeAgendar = str(a.motivo_nao_agendamento);
+  const motivoDeFechar = str(a.motivo_nao_fechamento);
+  const depoisDaAvaliacao = tratamento || etapa === 'Pós-consulta' || etapa === 'Compareceu' || etapa === 'Fechou';
+  const motivosAtuais = depoisDaAvaliacao ? [motivoDeFechar] : [motivoDeAgendar, motivoDeFechar];
+  const pediuNaoPerturbar = ehNaoPerturbar(motivoDeAgendar) || ehNaoPerturbar(motivoDeFechar);
+  const motivoCala = pediuNaoPerturbar || motivosAtuais.some((m) => roboComercialCala(m, politica));
+  const motivoCalaAEscada = pediuNaoPerturbar || motivosAtuais.some((m) => escadaDePerdidoCala(m, politica));
+  /**
+   * Os esquecidos 2/5/9 d (e só eles) seguem calando pelos 7 motivos que já calavam antes da tabela única, mesmo no campo velho (paridade com o teste de «esquecidos»).
+   * Não vale para a espera nem para a reativação.
+   */
+  const encerramentoDeAntesNoCampoVelho = depoisDaAvaliacao && ehEncerramentoDeAntes(motivoDeAgendar);
+  /** quem já é paciente (tratamento, ou Fechou) só é calado no parabéns por «Não perturbar» (e pelo SAIR): motivo de perda é velho, de antes de ele fechar */
+  const motivoCalaOAniversario = pediuNaoPerturbar || (!(tratamento || etapa === 'Fechou') && motivosAtuais.some((m) => aniversarioCala(m, politica)));
+  const semContatoPorOutroMotivo = pediuSair || semFollowUp || pausadaPelaEquipe || c.etiquetas.some((e) => ETIQUETAS_QUE_ENCERRAM_O_CONTATO.includes(e.toLowerCase()));
+  /** esquecidos e reativação 30/60/90 d: «Sem condições» NUNCA os libera (nem com «Retomar em»), até existir a ficha da clínica */
+  const semContato = semContatoPorOutroMotivo || motivoCala;
+  const semContatoNosEsquecidos = semContato || encerramentoDeAntesNoCampoVelho;
   /** retomada de lead (Perdido 48/96/120 h, falta 48 h, decisão 4/7 d): para no SAIR da última fala, na pausa da equipe e no «não perturbar» (fase 2a, 14/12).
    *  Candidato a vaga NÃO entra aqui: tem a chave própria (`curriculo`), com seco/ligado. */
   const semRetomada = semFollowUp || pediuSair || pausadaPelaEquipe || c.etiquetas.some((e) => ['nao-perturbar', 'não-perturbar'].includes(e.toLowerCase()));
@@ -1051,9 +1064,9 @@ export function candidatos(c: ConversaRegua, vistos: Vistos, ajustes?: AjustesDa
       const base = instante(consulta, HORA_PADRAO_DEPOIS).getTime();
       const posConsulta = etapa === 'Compareceu' || etapa === 'Pós-consulta';
       if (etapa === 'Compareceu') saida.push({ regra: 'pos-atendimento', modelo: 'parau_consulta_pos_atendimento', chave: consulta.chave, kind: 'depois', alvo: new Date(base + tempo('pos-atendimento')) });
-      // decisão 4/7/30 d: também param no motivo que encerra (`motivoCalaADecisao`; antes só o SAIR/pausa/etiqueta: o Perdido pós-consulta com «Plano de saúde»
+      // decisão 4/7/30 d: também param no motivo que encerra (`motivoCala`; antes só o SAIR/pausa/etiqueta: o Perdido pós-consulta com «Plano de saúde»
       // ainda recebia o «faz um mês…»)
-      if (!semRetomada && !motivoCalaADecisao) {
+      if (!semRetomada && !motivoCala) {
         if (posConsulta) {
           saida.push({ regra: 'decisao-4d', modelo: 'parau_decisao_retomada_4d', chave: consulta.chave, kind: 'depois', alvo: new Date(base + tempo('decisao-4d')) });
           saida.push({ regra: 'decisao-7d', modelo: 'parau_decisao_encerramento_7d', chave: consulta.chave, kind: 'depois', alvo: new Date(base + tempo('decisao-7d')) });
@@ -1065,7 +1078,12 @@ export function candidatos(c: ConversaRegua, vistos: Vistos, ajustes?: AjustesDa
     }
     // em espera: no dia de `retomar_em` às 09:00 (texto pelo motivo) e 81 h depois da meia-noite (= D+3 09:00)
     const retomar = lerData(a.retomar_em);
-    if (retomar && !semFollowUp) {
+    // a espera para na classe que encerra (encerra, precisa de gente, não é paciente, tratamento) MESMO com data. «Sem condições» (decisão do João): manda na data que o PACIENTE pediu,
+    // só `espera-retomar` e `espera-retomada2` (as presas à data), e só se a data é a ATUAL (não anterior à entrada na etapa de agora: data velha não vale). Nunca libera a reativação.
+    const entradaNaEtapa = novo('etapa');
+    const dataAtual = !!retomar && (!entradaNaEtapa || retomar.iso >= diaEmBelem(entradaNaEtapa.desde));
+    const motivoCalaAEspera = pediuNaoPerturbar || motivosAtuais.some((m) => roboDeEsperaCala(m, politica, dataAtual));
+    if (retomar && !semFollowUp && !motivoCalaAEspera) {
       const modelo = MODELO_DA_ESPERA[str(a.motivo_espera)];
       const primeira = emBelem(retomar, 9);
       // a 2ª nunca sai a menos de 24 h da 1ª (`requer`): se a 1ª espera a abertura (feriado, fim de semana), a 2ª conta DAÍ — senão o prazo dela (alvo + 12 h) acabava antes das 24 h e ela nunca saía
@@ -1151,7 +1169,7 @@ export function candidatos(c: ConversaRegua, vistos: Vistos, ajustes?: AjustesDa
     });
   };
   // 1) Esquecidos: NÃO COMPARECEU 1/3/6 dias (da falta) e EM NEGOCIAÇÃO (Pós-consulta) 2/5/9 dias (da entrada na etapa)
-  if (!tratamento && !semContato && !ehSessao) {
+  if (!tratamento && !semContatoNosEsquecidos && !ehSessao) {
     const faltou = ETAPAS_DA_CONSULTA.has(etapa) && situ === 'Não compareceu' && consulta && !consultaAnteriorAVista(consulta) ? consulta : null;
     if (faltou) {
       const marcada = novo('situacao_consulta', 'Não compareceu');
