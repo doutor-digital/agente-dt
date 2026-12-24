@@ -16,7 +16,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Unit } from '@prisma/client';
-import { AIMessage, type BaseMessage } from '@langchain/core/messages';
+import { AIMessage, HumanMessage, type BaseMessage } from '@langchain/core/messages';
+import { falasDoHistorico } from './repeticao.js';
 import { automacaoPorId, UNIDADES_COM_REGRA_DE_PRECO_PROPRIA, UNIDADES_DA_REGRA_DE_PRECO, unidadeTemATravaDoValor, verificarCatalogo } from '../lib/automacoes.js';
 import { criarTravaDoValor, ferramentaDoValor } from '../lib/chatwoot-trava-preco.js';
 import { comporTravas } from '../lib/chatwoot-sofia-conduta.js';
@@ -154,6 +155,7 @@ test('oferta de campanha em Boa Vista: «R$ 100 antecipado + R$ 250 no dia» NÃ
   const bv = unidadeBoaVista();
   assert.deepEqual(valoresDaConsulta(bv, 'Consulta R$ 350: R$ 100 antecipado + R$ 250 no dia, até sexta'), [350]);
   assert.deepEqual(valoresDaConsulta(bv, 'Consulta com R$ 100 antecipados e R$ 250 no dia da consulta'), [350]);
+  assert.deepEqual(valoresDaConsulta(bv, 'Consulta R$ 350: R$ 100 antecipados e R$ 250 pagos no dia'), [350]);
   // uma oferta que dá o preço da consulta num número igual a uma das partes, sem dizer «antecipado» nem «no dia», é oferta de consulta e vale
   assert.deepEqual(valoresDaConsulta(bv, 'Consulta por R$ 250 até sexta'), [350, 250]);
   assert.deepEqual(valoresDaConsulta(bv, 'Consulta por R$ 300 até sexta, garantindo com R$ 100 de taxa'), [350, 300]);
@@ -652,13 +654,43 @@ test('«confirmar» com a chave DESLIGADA em Boa Vista, e nas da Suzanne, é o t
 
 // ── a chave Pix já foi enviada: não se reenvia a quem só perguntou o endereço ──────────────────────────────────
 
-test('chavePixJaEnviada: acha a chave da unidade nas falas da Sofia (com ou sem pontuação); sem chave cadastrada ou sem o envio, é falso', () => {
+const HOJE_LOCAL = '2026-12-24T10:00:00';
+const OFERTA = IA('Tenho quinta, 08/01, às 9h ou às 14h. Qual fica melhor?');
+
+test('chavePixJaEnviada: só conta a chave dita DEPOIS da última oferta de horários (com ou sem pontuação, celular com ou sem o 55); sem chave, sem envio ou sem oferta é falso; chave antiga + oferta nova = não enviada', () => {
   const chave = '12.345.678/0001-90';
-  assert.equal(chavePixJaEnviada(['Pra garantir, a taxa é R$ 100 por Pix. A chave é 12.345.678/0001-90 (CNPJ).'], chave), true);
-  assert.equal(chavePixJaEnviada(['A chave é 12345678000190'], chave), true);
-  assert.equal(chavePixJaEnviada(['Pra garantir esse horário, a taxa é por Pix. Me manda o comprovante?'], chave), false);
-  assert.equal(chavePixJaEnviada(['12345678000190'], null), false);
-  assert.equal(chavePixJaEnviada([], chave), false);
+  const comChave = IA('Pra garantir, a taxa é R$ 100 por Pix. A chave é 12.345.678/0001-90 (CNPJ). Me manda o comprovante?');
+  assert.equal(chavePixJaEnviada([P('quero'), OFERTA, P('quinta 9h'), comChave], chave, HOJE_LOCAL), true);
+  assert.equal(chavePixJaEnviada([OFERTA, IA('A chave é 12345678000190')], chave, HOJE_LOCAL), true);
+  assert.equal(chavePixJaEnviada([OFERTA, IA('Pra garantir esse horário, a taxa é por Pix. Me manda o comprovante?')], chave, HOJE_LOCAL), false);
+  assert.equal(chavePixJaEnviada([OFERTA, IA('12345678000190')], null, HOJE_LOCAL), false);
+  assert.equal(chavePixJaEnviada([], chave, HOJE_LOCAL), false);
+  // a chave só no paciente não conta (é fala dele, não envio da Sofia)
+  assert.equal(chavePixJaEnviada([OFERTA, P('12345678000190')], chave, HOJE_LOCAL), false);
+  // sem oferta de horários na conversa: falso
+  assert.equal(chavePixJaEnviada([comChave], chave, HOJE_LOCAL), false);
+  // chave de um agendamento antigo + oferta NOVA (voltou para remarcar): não enviada; depois de enviar de novo, enviada
+  const antigo = [OFERTA, P('quinta 9h'), comChave, P('[comprovante]'), IA('Consulta marcada!')];
+  const novaOferta = IA('Sem problema, tenho sexta, 09/01, às 10h ou às 15h. Qual fica melhor?');
+  assert.equal(chavePixJaEnviada([...antigo, P('quero remarcar'), novaOferta], chave, HOJE_LOCAL), false);
+  assert.equal(chavePixJaEnviada([...antigo, P('quero remarcar'), novaOferta, P('sexta 10h'), comChave], chave, HOJE_LOCAL), true);
+  // celular como chave: escrito com ou sem o 55
+  assert.equal(chavePixJaEnviada([OFERTA, IA('A chave Pix é o celular (95) 99123-4567')], '+5595991234567', HOJE_LOCAL), true);
+  assert.equal(chavePixJaEnviada([OFERTA, IA('A chave Pix é o celular +55 95 99123-4567')], '95991234567', HOJE_LOCAL), true);
+  assert.equal(chavePixJaEnviada([OFERTA, IA('Pix para outro celular (95) 98888-0000')], '+5595991234567', HOJE_LOCAL), false);
+});
+
+test('a chave só numa resposta SEGURADA (que o paciente nunca leu) conta como NÃO enviada: as falas entregues são a única fonte da etapa e da lista', () => {
+  const chave = '12.345.678/0001-90';
+  const mensagens = [
+    new HumanMessage('Qual o valor?'),
+    new AIMessage({ content: 'Tenho quinta, 08/01, às 9h ou às 14h. Qual fica melhor?', id: 'r1' }),
+    new HumanMessage('quinta 9h'),
+    new AIMessage({ content: 'A taxa é R$ 100 por Pix. A chave é 12.345.678/0001-90. Me manda o comprovante?', id: 'segurada' }),
+    new HumanMessage('qual o endereço de vocês?'),
+  ];
+  assert.equal(chavePixJaEnviada(falasDoHistorico(mensagens, ['segurada']), chave, HOJE_LOCAL), false, 'a chave estava numa resposta segurada');
+  assert.equal(chavePixJaEnviada(falasDoHistorico(mensagens, []), chave, HOJE_LOCAL), true, 'entregue: conta');
 });
 
 test('a etapa «confirmar» com a CHAVE JÁ ENVIADA (Boa Vista, chave ligada): responde o que ele perguntou e lembra do comprovante, sem reenviar a chave; sem o envio, pede a taxa como antes', () => {
@@ -670,9 +702,16 @@ test('a etapa «confirmar» com a CHAVE JÁ ENVIADA (Boa Vista, chave ligada): r
     assert.match(enviada, /reenvie a chave só se ele pedir/);
     assert.match(enviada, /NÃO chame agendar_consulta antes do comprovante/);
     assert.doesNotMatch(enviada, /a PRÓXIMA mensagem é só sobre a taxa/);
+    // os EXEMPLOS no fim do prompt (confirmar não os perde com o roteiro): nenhum manda passar a chave de novo; mostram responder a dúvida e lembrar do comprovante
+    const exemplosEnviada = enviada.slice(enviada.indexOf('<exemplos_desta_etapa>'));
+    assert.ok(exemplosEnviada.length > 0 && enviada.includes('<exemplos_desta_etapa>'), 'a etapa traz exemplos');
+    assert.doesNotMatch(exemplosEnviada, /passa a chave Pix da unidade/);
+    assert.match(exemplosEnviada, /responde o endereço que está nas regras da unidade, sem repetir a chave Pix/);
+    assert.match(exemplosEnviada, /me manda o comprovante aqui/);
     const semEnvio = textoDaEtapaNoPrompt({ etapa: 'confirmar', comprovanteDepoisDaOferta: false } as never, 'k', undefined, comRoteiro, undefined, BOA_VISTA, jeito);
     assert.match(semEnvio, /a PRÓXIMA mensagem é só sobre a taxa de agendamento/);
     assert.doesNotMatch(semEnvio, /JÁ foi enviada/);
+    assert.match(semEnvio, /passa a chave Pix da unidade/, 'sem o envio, o exemplo ainda passa a chave');
   }
   // com a chave desligada o texto é o da main, mesmo com a chave já enviada
   const desligada = textoDaEtapaNoPrompt({ etapa: 'confirmar', comprovanteDepoisDaOferta: false, chavePixJaEnviada: true } as never, 'k', undefined, false, undefined, BOA_VISTA, CONVERSA_PADRAO);
@@ -697,6 +736,13 @@ test('<falta_para_agendar> com a CHAVE JÁ ENVIADA: não manda pedir a taxa de n
   const semChave = comAmbiente({ valor: BOA_VISTA, roteiro: BOA_VISTA }, () =>
     composeSystemPromptParts({ unit, agora: AGORA, historico: historico.slice(0, 5), leadMemory: { facts: { ...FATOS_ATE_O_HORARIO, horario_escolhido: 'quinta 9h' } } as never }));
   assert.match(`${semChave.cacheable}\n${semChave.dynamic}`, /Você já tem tudo para pedir a taxa/);
+  // voltou para remarcar: a chave do agendamento antigo + uma oferta NOVA = a lista volta a pedir a taxa (e a chave)
+  const remarcando = [...historico, IA('Consulta marcada!'), P('preciso remarcar'), IA('Tenho sexta, 09/01, às 10h ou às 15h. Qual fica melhor?'), P('sexta 10h')];
+  const denovo = comAmbiente({ valor: BOA_VISTA, roteiro: BOA_VISTA }, () =>
+    composeSystemPromptParts({ unit, agora: AGORA, historico: remarcando, leadMemory: { facts: { ...FATOS_ATE_O_HORARIO, horario_escolhido: 'sexta 10h' } } as never }));
+  const textoDenovo = `${denovo.cacheable}\n${denovo.dynamic}`;
+  assert.match(textoDenovo, /Você já tem tudo para pedir a taxa/);
+  assert.doesNotMatch(textoDenovo.slice(textoDenovo.indexOf('<falta_para_agendar>')), /JÁ foi enviada nesta conversa/);
 });
 
 // ── a caminho novo da trava (resposta à pergunta da dor) foi APAGADO: nada dele existe mais ────────────────────

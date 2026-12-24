@@ -624,6 +624,12 @@ const EXEMPLOS_CONFIRMAR_COM_TAXA: ReadonlyArray<readonly [string, string]> = [
   ['posso pagar tudo na clínica?', '[explica com gentileza que aqui o horário só é garantido com a taxa antecipada no Pix, que já faz parte do valor, e que o resto é no dia; não oferece pagar na clínica e não chama agendar_consulta] Pra garantir esse horário a taxa vai por Pix; me manda o comprovante aqui?'],
 ];
 
+/** «confirmar» com a chave Pix JÁ enviada: nenhum exemplo mostra a chave de novo (o texto da etapa diz «NÃO a reenvie»); respondem a dúvida e lembram do comprovante. */
+const EXEMPLOS_CONFIRMAR_COM_A_CHAVE_JA_ENVIADA: ReadonlyArray<readonly [string, string]> = [
+  ['qual o endereço de vocês?', '[responde o endereço que está nas regras da unidade, sem repetir a chave Pix] Fica em [endereço da unidade]. Assim que fizer o Pix, me manda o comprovante aqui pra eu garantir o seu horário?'],
+  ['posso pagar tudo na clínica?', '[explica com gentileza que aqui o horário só é garantido com a taxa antecipada no Pix, que já faz parte do valor, e que o resto é no dia; não oferece pagar na clínica, não reenvia a chave e não chama agendar_consulta] A taxa vai por Pix e já abate do total. Quando fizer, me manda o comprovante aqui?'],
+];
+
 export function proximoPassoDoJeito(etapa: Etapa, jeito: JeitoDaConversa | null | undefined, chaveJaEnviada = false): string | undefined {
   if (!comRegraDoPreco(jeito)) return undefined;
   if (jeito.taxaObrigatoria && !jeito.semAgenda) {
@@ -818,9 +824,9 @@ export function hashDaChave(chave: string): number {
 }
 
 /** Os exemplos que combinam com o <valor_e_horario> e com «o nome só depois do horário» (mesma conta de `proximoPassoDoJeito`); `undefined` = os de sempre. */
-function exemplosDoJeito(etapa: Etapa, jeito: JeitoDaConversa | null | undefined): ReadonlyArray<readonly [string, string]> | undefined {
+function exemplosDoJeito(etapa: Etapa, jeito: JeitoDaConversa | null | undefined, chaveJaEnviada = false): ReadonlyArray<readonly [string, string]> | undefined {
   if (!comRegraDoPreco(jeito)) return undefined;
-  if (etapa === 'confirmar' && jeito.taxaObrigatoria && !jeito.semAgenda) return EXEMPLOS_CONFIRMAR_COM_TAXA;
+  if (etapa === 'confirmar' && jeito.taxaObrigatoria && !jeito.semAgenda) return chaveJaEnviada ? EXEMPLOS_CONFIRMAR_COM_A_CHAVE_JA_ENVIADA : EXEMPLOS_CONFIRMAR_COM_TAXA;
   const nome = nomeSoDepoisPelaRegraDoPreco(jeito);
   const comTaxa = (pool: ReadonlyArray<readonly [string, string]>) => (jeito.taxaObrigatoria && !jeito.semAgenda ? pool.map(([p, f]) => [p, f.replace(ENTRADA_DO_VALOR_DO_EXEMPLO, SAIDA_DO_VALOR_DO_EXEMPLO_COM_TAXA).replace(FIM_DOS_HORARIOS_DO_EXEMPLO, FIM_DOS_HORARIOS_DO_EXEMPLO_COM_TAXA)] as const) : pool);
   if (etapa === 'acolher' && nome) return nome !== 'marcar' ? comTaxa(EXEMPLOS_ACOLHER_VALOR_E_HORARIO) : EXEMPLOS_ACOLHER_NOME_DEPOIS;
@@ -835,7 +841,7 @@ const FIM_DOS_HORARIOS_DO_EXEMPLO = 'só com o que ela devolveu]';
 const FIM_DOS_HORARIOS_DO_EXEMPLO_COM_TAXA = 'só com o que ela devolveu; em UMA frase, diz que o antecipado no Pix garante o horário e abate do total]';
 
 /** Até 2 trocas da etapa, a partir de um ponto escolhido pela chave (leadId + etapa). Sem exemplo para a etapa: ''. */
-export function exemplosDaEtapa(etapa: Etapa, chave: string, comprovante: SituacaoDoComprovante | null = null, semEmoji = false, slug?: string | null, jeito?: JeitoDaConversa | null): string {
+export function exemplosDaEtapa(etapa: Etapa, chave: string, comprovante: SituacaoDoComprovante | null = null, semEmoji = false, slug?: string | null, jeito?: JeitoDaConversa | null, chavePixJaEnviada = false): string {
   const pool =
     etapa === 'pagar' && comprovante
       ? comprovante.situacao === 'aceito'
@@ -845,7 +851,7 @@ export function exemplosDaEtapa(etapa: Etapa, chave: string, comprovante: Situac
           : comprovante.situacao === 'recusado' && comprovante.destino === 'reenviar'
           ? EXEMPLOS_PAGAR_COMPROVANTE_RECUSADO
           : [] // desconhecida ou à equipe: sem exemplo é melhor que um exemplo que prometa ou peça de novo
-      : exemplosDoJeito(etapa, jeito) ?? EXEMPLOS_DA_ETAPA[etapa];
+      : exemplosDoJeito(etapa, jeito, chavePixJaEnviada) ?? EXEMPLOS_DA_ETAPA[etapa];
   if (!pool?.length) return '';
   const n = Math.min(2, pool.length);
   const inicio = hashDaChave(`${chave}:${etapa}`) % pool.length;
@@ -901,7 +907,7 @@ export function textoDaEtapaNoPrompt(
   // Com o roteiro ligado, os exemplos de acolher, qualificar e oferecer saem: eles mostram pedir o nome primeiro e perguntar «quer que eu veja os horários?», o contrário do roteiro.
   // Unidade com a abertura escrita no papel (chave `emoji-da-unidade`): os exemplos de acolher («Oi! 😊 Que bom te receber aqui…») também contradizem o roteiro dela.
   const semExemplos = (comRoteiro && (r.etapa === 'acolher' || r.etapa === 'qualificar' || r.etapa === 'oferecer')) || (perfilDeEmoji.aberturaFixa && r.etapa === 'acolher');
-  const exemplos = semExemplos ? '' : exemplosDaEtapa(r.etapa, chaveDosExemplos, r.comprovanteDepoisDaOferta ? comprovante : null, perfilDeEmoji.semEmoji, slug, jeito);
+  const exemplos = semExemplos ? '' : exemplosDaEtapa(r.etapa, chaveDosExemplos, r.comprovanteDepoisDaOferta ? comprovante : null, perfilDeEmoji.semEmoji, slug, jeito, !!r.chavePixJaEnviada);
   return [blocoDaEtapa(r, comprovante, comRoteiro, slug, jeito), exemplos].filter(Boolean).join('\n\n');
 }
 

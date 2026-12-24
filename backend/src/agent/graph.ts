@@ -1216,7 +1216,7 @@ export async function buildAgentGraph(
         : paraEtapa.atual;
       // taxa obrigatória (Boa Vista): a chave Pix já foi enviada? (só muda o texto de «confirmar» com a chave do valor ligada)
       const etapaDoTurno: ResultadoDaEtapa =
-        unit.spineBookingRequiresPayment && chavePixJaEnviada(nonSystemMessages.filter((m) => m.getType() === 'ai').map((m) => aiTextFromContent(m.content)), unit.pixKey) ? { ...etapaDoTurnoBase, chavePixJaEnviada: true } : etapaDoTurnoBase;
+        unit.spineBookingRequiresPayment && chavePixJaEnviada(falas, unit.pixKey, agoraLocalISO(fusoDaUnidade(unit), agoraDoTurno)) ? { ...etapaDoTurnoBase, chavePixJaEnviada: true } : etapaDoTurnoBase;
       // o que o CÓDIGO decidiu sobre o comprovante (só ele sabe se «não peça de novo» vale)
       const a = comprovante.analise;
       const situacaoDoComprovante: SituacaoDoComprovante = a?.aceito

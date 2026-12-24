@@ -22,6 +22,7 @@
 import type { Unit } from '@prisma/client';
 import { automacaoLigada } from '../lib/automacoes-estado.js';
 import { unidadeTemATravaDoValor } from '../lib/automacoes.js';
+import { horariosOferecidos } from './horario-oferecido.js';
 import { MOTIVO_DE_SINAL_NO_CRM } from './sinal-de-alerta.js';
 
 export interface JeitoDaConversa {
@@ -110,11 +111,23 @@ export const PASSO_DA_TAXA_DEPOIS_DO_HORARIO =
 export const PASSO_DA_TAXA_COM_A_CHAVE_JA_ENVIADA =
   'a chave Pix JÁ foi enviada nesta conversa: NÃO a reenvie, nem repita o pedido da taxa por inteiro; responda o que ele perguntou (endereço, dúvida) e lembre do comprovante em UMA frase, sem pedir nome nem telefone e sem dizer que a vaga está garantida ou reservada; reenvie a chave só se ele pedir; o nome completo só vem depois do comprovante (ver <agendamento>)';
 
-/** Alguma fala da Sofia já trouxe a chave Pix da unidade? Compara só letras e números (CPF/CNPJ com ou sem pontuação, e-mail, telefone). Sem chave cadastrada: falso. */
-export function chavePixJaEnviada(falasDaSofia: readonly string[], pixKey: string | null | undefined): boolean {
+/**
+ * A Sofia já mandou a chave Pix da unidade NESTA negociação? UMA conta só, sobre as `falas` ENTREGUES (sem as respostas seguradas que o paciente nunca leu), usada pela etapa, pelo `<falta_para_agendar>`
+ * e pelos exemplos: a mesma fonte, para a etapa e a lista nunca discordarem (uma dizendo «não reenvie» e a outra «peça a taxa»). Só conta a chave dita DEPOIS da última oferta de horários (quem volta para remarcar,
+ * com uma chave de um agendamento antigo na conversa, recebe a chave de novo); sem oferta de horários na conversa: falso. Compara só letras e números (CPF/CNPJ com ou sem pontuação, e-mail, telefone,
+ * inclusive o celular escrito sem o 55). Sem chave cadastrada: falso.
+ */
+export function chavePixJaEnviada(falas: ReadonlyArray<{ papel: string; texto: string }>, pixKey: string | null | undefined, agoraLocal: string): boolean {
   const norma = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}@]/gu, '');
   const chave = norma(pixKey ?? '');
-  return chave.length >= 8 && falasDaSofia.some((t) => norma(t).includes(chave));
+  if (chave.length < 8) return false;
+  const chaves = /^55\d{10,11}$/.test(chave) ? [chave, chave.slice(2)] : [chave];
+  let ultimaOferta = -1;
+  falas.forEach((f, i) => {
+    if (f.papel === 'ia' && horariosOferecidos(f.texto, agoraLocal).length > 0) ultimaOferta = i;
+  });
+  if (ultimaOferta < 0) return false;
+  return falas.slice(ultimaOferta).some((f) => f.papel === 'ia' && chaves.some((c) => norma(f.texto).includes(c)));
 }
 
 /**

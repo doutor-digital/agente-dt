@@ -926,7 +926,7 @@ export function valoresDaConsulta(unit: Unit, oferta?: string | null): number[] 
     const n = /^\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?$/.test(bruto) ? Number(bruto.replace(/\./g, '').replace(',', '.')) : Number(bruto.replace(',', '.'));
     // o valor da TAXA (o antecipado das fontes) NUNCA é o valor da consulta, escrito como estiver na oferta («R$ 100 no Pix», «R$ 100 para garantir…»). O resto do dia só sai quando a oferta o escreve
     // como parte («R$ 250 no dia»); «consulta por R$ 250» é uma oferta de consulta e vale
-    const ehParteDaTaxa = taxa && (n === precos.antecipado || (n === precos.noDia && /^\s*(?:de\s+)?(?:antecipad|no\s+dia|na\s+cl[ií]nica|no\s+ato|restantes?|resto)/i.test(depois)));
+    const ehParteDaTaxa = taxa && (n === precos.antecipado || (n === precos.noDia && /^\s*(?:de\s+)?(?:(?:pagos?|a\s+pagar)\s+)?(?:antecipad|no\s+dia|na\s+cl[ií]nica|no\s+ato|restantes?|resto)/i.test(depois)));
     if (Number.isFinite(n) && n > 0 && n <= teto && !ehParteDaTaxa && !valores.includes(n)) valores.push(n);
   }
   return valores;
@@ -3319,7 +3319,7 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
   // própria IA grava; sem isso ela sabe o que já foi dito e não o que falta.
   const faltaBlock = renderFaltaParaAgendar(
     (leadMemory?.facts as Record<string, unknown> | null) ?? null,
-    { semPedirNome: doHistorico.semPedirNome, jaRespondidos: doHistorico.jaRespondidos, ...jeitoDaConversa(unit, input.ferramentasDoCanal), ...(unit.spineBookingRequiresPayment && chavePixJaEnviada((input.historico ?? []).filter((f) => f.papel === 'ia').map((f) => f.texto), unit.pixKey) ? { chavePixJaEnviada: true } : {}) },
+    { semPedirNome: doHistorico.semPedirNome, jaRespondidos: doHistorico.jaRespondidos, ...jeitoDaConversa(unit, input.ferramentasDoCanal), ...(unit.spineBookingRequiresPayment && chavePixJaEnviada(input.historico ?? [], unit.pixKey, agoraLocalISO(fusoDaUnidade(unit), input.agora)) ? { chavePixJaEnviada: true } : {}) },
   );
   if (lessonsBlock) blocks.push(lessonsBlock);
   const memoryBlock = renderLeadMemory(leadMemory, fusoDaUnidade(unit), agoraLocalISO(fusoDaUnidade(unit), input.agora));
@@ -3476,7 +3476,7 @@ export function composeSystemPromptParts(input: ComposeInput): {
   if (outraSofiaBlock) dynamic.push(outraSofiaBlock);
   const faltaBlock = renderFaltaParaAgendar(
     (leadMemory?.facts as Record<string, unknown> | null) ?? null,
-    { semPedirNome: doHistorico.semPedirNome, jaRespondidos: doHistorico.jaRespondidos, ...jeitoDaConversa(unit, input.ferramentasDoCanal), ...(unit.spineBookingRequiresPayment && chavePixJaEnviada((input.historico ?? []).filter((f) => f.papel === 'ia').map((f) => f.texto), unit.pixKey) ? { chavePixJaEnviada: true } : {}) },
+    { semPedirNome: doHistorico.semPedirNome, jaRespondidos: doHistorico.jaRespondidos, ...jeitoDaConversa(unit, input.ferramentasDoCanal), ...(unit.spineBookingRequiresPayment && chavePixJaEnviada(input.historico ?? [], unit.pixKey, agoraLocalISO(fusoDaUnidade(unit), input.agora)) ? { chavePixJaEnviada: true } : {}) },
   );
   if (faltaBlock) dynamic.push(faltaBlock);
   // Se a resposta anterior não chegou, ela precisa saber ANTES de responder:
