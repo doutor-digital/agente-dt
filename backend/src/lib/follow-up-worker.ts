@@ -565,7 +565,7 @@ async function varrer(): Promise<void> {
 }
 
 /** As falas do paciente desta conversa (as 200 mais novas): é nelas que se procura o pedido de saída. */
-async function textosDoPaciente(conversationId: string): Promise<string[]> {
+export async function textosDoPaciente(conversationId: string): Promise<string[]> {
   const msgs = await prisma.message.findMany({
     where: { conversationId, role: 'user' },
     orderBy: { createdAt: 'desc' },
@@ -576,19 +576,26 @@ async function textosDoPaciente(conversationId: string): Promise<string[]> {
 }
 
 /** Para a escada desta conversa de vez (pedido de saída / opt-out). O log é a prova em produção: «degrau barrado». */
-async function pararPorSaida(slug: string, conv: { id: string; leadId: string }, motivo: string, quando: 'decisao' | 'envio'): Promise<void> {
+export async function pararPorSaida(slug: string, conv: { id: string; leadId: string }, motivo: string, quando: 'decisao' | 'envio'): Promise<void> {
   await prisma.conversation.update({ where: { id: conv.id }, data: { followUpStoppedReason: motivo } }).catch(() => undefined);
   logger.info({ unit: slug, conversationId: conv.id, leadId: conv.leadId, motivo, quando }, 'follow-up: degrau barrado — paciente pediu para sair ou tem opt-out');
 }
 
-/** Relê tudo o que pode ter mudado enquanto a IA escrevia o degrau e devolve o veredito (`follow-up-trava-final.ts`). */
-async function vereditoAgora(
+/**
+ * Relê tudo o que pode ter mudado enquanto a IA escrevia o degrau e devolve o veredito (`follow-up-trava-final.ts`).
+ *
+ * `reativacao` (a reativação pós-handoff usa o MESMO portão): o cartão chega pausado — foi o próprio handoff que pausou, e quem despausa é a reativação, DEPOIS deste
+ * portão —, então a caixinha «Pausar IA» não conta como «a equipe assumiu»; a pausa com data (widget) conta, porque essa é decisão da equipe. A reativação passa
+ * `followUpEnabled` = `reactivationEnabled` da unidade.
+ */
+export async function vereditoAgora(
   unit: Parameters<typeof emPausa>[0] & { id: string; followUpEnabled: boolean; kommoPausedFieldId: number | null },
   conversationId: string,
   leadId: number,
   passoReservado: number,
   reservadoEm: Date,
   kommo: ReturnType<typeof createKommoClient>,
+  opcoes: { reativacao?: boolean } = {},
 ) {
   const [conversa, ultima, textos, pausadaPorJanela] = await Promise.all([
     prisma.conversation.findUnique({ where: { id: conversationId }, select: { followUpStoppedReason: true, followUpStep: true } }),
@@ -600,7 +607,7 @@ async function vereditoAgora(
   try {
     const lead = await kommo.getLead(leadId);
     const campoPausa = unit.kommoPausedFieldId ? lead.custom_fields_values?.find((f) => f.field_id === unit.kommoPausedFieldId) : undefined;
-    cartao = { pausada: campoMarcado(campoPausa?.values?.[0]?.value) || pausadaPorJanela, naoContatar: optOut(lead) };
+    cartao = { pausada: (!opcoes.reativacao && campoMarcado(campoPausa?.values?.[0]?.value)) || pausadaPorJanela, naoContatar: optOut(lead) };
   } catch (err) {
     logger.warn({ err: String(err), leadId }, 'follow-up: não consegui reler o cartão antes de enviar');
   }
@@ -612,6 +619,7 @@ async function vereditoAgora(
     textosDoPaciente: textos,
     unidade: { followUpEnabled: unit.followUpEnabled, emPausa: emPausa(unit) },
     cartao,
+    reativacao: opcoes.reativacao,
   });
 }
 

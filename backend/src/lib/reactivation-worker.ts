@@ -11,6 +11,10 @@ import { pacienteDeRedeSocialCalado } from './sofia-so-whatsapp.js';
 import { temEtiquetaDePrioridade } from '../agent/sinal-de-alerta.js';
 import { decisaoDaTrava, estadoDoJaEPaciente, pacienteNoCartao } from './ja-e-paciente.js';
 import { registrarSimulacao } from './so-no-papel.js';
+import { optOut } from './etiquetas-auto.js';
+import { desfechoImpossivel, passarPeloPortaoDoDegrau, type ResultadoDoPortao } from './follow-up-um-cerebro.js';
+import { conversaPediuParaSair, MOTIVO_OPT_OUT_NO_CARTAO, MOTIVO_PEDIU_PARA_SAIR, type VereditoDoEnvio } from './follow-up-trava-final.js';
+import { pararPorSaida, textosDoPaciente, vereditoAgora } from './follow-up-worker.js';
 
 const SWEEP_MS = 5 * 60_000;
 const ESPERA_MIN = 30;
@@ -70,6 +74,75 @@ async function encerrar(convId: string): Promise<void> {
   await prisma.conversation
     .update({ where: { id: convId }, data: { handoffAt: null } })
     .catch(() => undefined);
+}
+
+/**
+ * O «degrau» da reativação no portão `follow-up-um-cerebro` (a memória de recusas e a linha da tela são por conversa e degrau): 90 e tantos nunca colide com os degraus
+ * reais da escada (no máximo 5) e a tela mostra «follow-up:d91» para ela.
+ */
+export const INDICE_DO_PORTAO_DA_REATIVACAO = 90;
+
+export type DesfechoDaReabertura =
+  /** o texto saiu (e a «Pausar IA» foi tirada logo antes) */
+  | { tipo: 'enviada'; texto: string }
+  /** SAIR / opt-out: a conversa não volta a receber nada automático; `quando` diz se foi na decisão ou na hora do envio */
+  | { tipo: 'parada'; motivo: string; quando: 'decisao' | 'envio' }
+  /** o portão `follow-up-um-cerebro` recusou o texto duas vezes: esta reabertura acaba aqui */
+  | { tipo: 'encerrada'; motivo: string }
+  /** nada saiu agora e a conversa continua candidata: tenta de novo na próxima varredura (a IA escreve outra vez) */
+  | { tipo: 'segurada'; motivo: string };
+
+export interface DepsDaReabertura {
+  /** as falas do paciente desta conversa, da mais nova para a mais velha */
+  textosDoPaciente(): Promise<string[]>;
+  /** o cartão (lido antes) diz «não contatar» */
+  cartaoNaoContatar: boolean;
+  /** a IA escreve o texto; null = não saiu texto */
+  escrever(): Promise<string | null>;
+  portao(texto: string): Promise<ResultadoDoPortao>;
+  /** o último portão, o MESMO da régua (`vereditoAgora`), com a conversa e o cartão relidos agora */
+  veredito(reservadoEm: Date): Promise<VereditoDoEnvio>;
+  /** tira «Pausar IA» do cartão — o handoff pausou, e a reativação é justamente a IA voltar; só chamada quando TUDO acima deixou passar */
+  despausar(): Promise<void>;
+  enviar(texto: string): Promise<void>;
+  agora(): Date;
+}
+
+/**
+ * Reabre o contato pelas MESMAS travas da régua da Sofia (A1), nesta ordem, e só no fim mexe no cartão:
+ *   1. SAIR em qualquer fala do paciente, ou opt-out no cartão (a reativação não olhava nenhum dos dois: 49 envios em 30 dias);
+ *   2. a IA escreve;
+ *   3. portão `follow-up-um-cerebro` (desligado: passa; só no papel: registra e passa; ligado: pode recusar);
+ *   4. último portão: relê a conversa e o cartão agora (paciente escreveu durante a escrita? pediu para sair? a equipe pausou com data?);
+ *   5. SÓ ENTÃO tira «Pausar IA» e envia. Antes a pausa era tirada ANTES de tudo: se qualquer trava barrasse depois, o cartão já tinha ficado sem pausa.
+ */
+export async function reabrirContato(d: DepsDaReabertura): Promise<DesfechoDaReabertura> {
+  if (conversaPediuParaSair(await d.textosDoPaciente())) return { tipo: 'parada', motivo: MOTIVO_PEDIU_PARA_SAIR, quando: 'decisao' };
+  if (d.cartaoNaoContatar) return { tipo: 'parada', motivo: MOTIVO_OPT_OUT_NO_CARTAO, quando: 'decisao' };
+
+  const reservadoEm = d.agora();
+  const texto = await d.escrever();
+  if (!texto) return { tipo: 'segurada', motivo: 'a IA não escreveu texto' };
+
+  const portao = await d.portao(texto);
+  switch (portao.aplicar.tipo) {
+    case 'mandar':
+      break;
+    case 'calar':
+      return portao.aplicar.tentarDeNovo
+        ? { tipo: 'segurada', motivo: `portão recusou o texto: ${portao.aplicar.motivo}` }
+        : { tipo: 'encerrada', motivo: `portão recusou o texto duas vezes: ${portao.aplicar.motivo}` };
+    default:
+      return desfechoImpossivel(portao.aplicar);
+  }
+
+  const veredito = await d.veredito(reservadoEm);
+  if (veredito.tipo === 'parar') return { tipo: 'parada', motivo: veredito.motivo, quando: 'envio' };
+  if (veredito.tipo === 'esperar') return { tipo: 'segurada', motivo: veredito.motivo };
+
+  await d.despausar();
+  await d.enviar(texto);
+  return { tipo: 'enviada', texto };
 }
 
 async function reativarUnidade(unit: Unit): Promise<void> {
@@ -170,32 +243,59 @@ async function reativarUnidade(unit: Unit): Promise<void> {
       }
       if (pac.anota) registrarSimulacao(unit, 'ja-e-paciente', { leadId, acao: 'pularia', alvo: 'reativacao', motivo: pac.anota.texto });
 
-      if (unit.kommoPausedFieldId) {
-        await kommo
-          .setLeadFieldFlag(leadId, unit.kommoPausedFieldId, false)
-          .catch((e) => logger.warn({ err: String(e), leadId }, 'reativação: falha ao despausar'));
-      }
-
       const { runAgentFollowUp } = await import('../agent/follow-up.js');
-      const texto = await runAgentFollowUp({
-        unitId: unit.id,
-        leadId,
-        conversationId: conv.id,
-        intencao:
-          'REABERTURA PÓS-HANDOFF. Este paciente é QUENTE, demonstrou interesse e tinha ' +
-          'queixa de coluna, mas a consulta NÃO foi marcada e a equipe não deu sequência. ' +
-          'Reabra o contato com acolhimento, retome de onde parou e conduza pro agendamento ' +
-          '(ou encaixe, se a agenda estava cheia). Uma mensagem curta, calorosa e humana — ' +
-          'sem parecer automática, sem cobrar, sem citar que houve pausa ou transferência. ' +
-          'Ex: "Oi {nome}, aqui é a Sofia 😊 não quero te deixar sem sua consulta — consegui ' +
-          'um retorno pra ver seu horário. Quer que eu veja as opções pra você?"',
-        ultimoDegrau: false,
+      const desfecho = await reabrirContato({
+        textosDoPaciente: () => textosDoPaciente(conv.id),
+        cartaoNaoContatar: lead ? optOut(lead) : false,
+        escrever: () =>
+          runAgentFollowUp({
+            unitId: unit.id,
+            leadId,
+            conversationId: conv.id,
+            intencao:
+              'REABERTURA PÓS-HANDOFF. Este paciente é QUENTE, demonstrou interesse e tinha ' +
+              'queixa de coluna, mas a consulta NÃO foi marcada e a equipe não deu sequência. ' +
+              'Reabra o contato com acolhimento, retome de onde parou e conduza pro agendamento ' +
+              '(ou encaixe, se a agenda estava cheia). Uma mensagem curta, calorosa e humana — ' +
+              'sem parecer automática, sem cobrar, sem citar que houve pausa ou transferência. ' +
+              'Ex: "Oi {nome}, aqui é a Sofia 😊 não quero te deixar sem sua consulta — consegui ' +
+              'um retorno pra ver seu horário. Quer que eu veja as opções pra você?"',
+            ultimoDegrau: false,
+          }),
+        portao: (texto) =>
+          passarPeloPortaoDoDegrau({ unit, leadId, conversationId: conv.id, indice: INDICE_DO_PORTAO_DA_REATIVACAO + conv.reactivations, texto }),
+        veredito: (reservadoEm) =>
+          vereditoAgora({ ...unit, followUpEnabled: unit.reactivationEnabled }, conv.id, leadId, conv.followUpStep, reservadoEm, kommo, { reativacao: true }),
+        despausar: async () => {
+          if (!unit.kommoPausedFieldId) return;
+          await kommo
+            .setLeadFieldFlag(leadId, unit.kommoPausedFieldId, false)
+            .catch((e) => logger.warn({ err: String(e), leadId }, 'reativação: falha ao despausar'));
+        },
+        enviar: async (texto) => {
+          await kommo.sendChatReply({ leadId, text: texto, chatId: null, talkId: null, contactId: null });
+        },
+        agora: () => new Date(),
       });
-      if (!texto) {
-        continue;
-      }
 
-      await kommo.sendChatReply({ leadId, text: texto, chatId: null, talkId: null, contactId: null });
+      switch (desfecho.tipo) {
+        case 'parada':
+          await pararPorSaida(unit.slug, conv, desfecho.motivo, desfecho.quando);
+          await encerrar(conv.id);
+          continue;
+        case 'encerrada':
+          logger.info({ unit: unit.slug, leadId, motivo: desfecho.motivo }, 'reativação: não reabre');
+          await encerrar(conv.id);
+          continue;
+        case 'segurada':
+          logger.info({ unit: unit.slug, leadId, motivo: desfecho.motivo }, 'reativação: nada saiu agora — tenta na próxima varredura');
+          continue;
+        case 'enviada':
+          break;
+        default:
+          return desfechoImpossivel(desfecho);
+      }
+      const texto = desfecho.texto;
 
       await prisma.conversation.update({
         where: { id: conv.id },
