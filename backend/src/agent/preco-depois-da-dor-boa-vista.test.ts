@@ -674,6 +674,11 @@ test('chavePixJaEnviada: só conta a chave dita DEPOIS da última oferta de hor�
   const novaOferta = IA('Sem problema, tenho sexta, 09/01, às 10h ou às 15h. Qual fica melhor?');
   assert.equal(chavePixJaEnviada([...antigo, P('quero remarcar'), novaOferta], chave, HOJE_LOCAL), false);
   assert.equal(chavePixJaEnviada([...antigo, P('quero remarcar'), novaOferta, P('sexta 10h'), comChave], chave, HOJE_LOCAL), true);
+  // lembrete que repete o MESMO horário escolhido depois da chave: a janela NÃO reabre (continua enviada); horário NOVO: reabre
+  const lembrete = IA('Passando pra lembrar: seu horário é quinta, 08/01, às 9h. Me manda o comprovante do Pix?');
+  assert.equal(chavePixJaEnviada([OFERTA, P('quinta 9h'), comChave, P('ok'), lembrete], chave, HOJE_LOCAL), true, 'lembrete do mesmo horário');
+  assert.equal(chavePixJaEnviada([OFERTA, P('quinta 9h'), comChave, P('ok'), IA('Se preferir, tenho também quinta, 08/01, às 16h. Qual fica melhor?')], chave, HOJE_LOCAL), false, 'horário novo reabre');
+  assert.equal(chavePixJaEnviada([OFERTA, P('quinta 9h'), comChave, P('ok'), lembrete, IA('Tenho também sexta, 09/01, às 10h.')], chave, HOJE_LOCAL), false, 'depois do lembrete, um horário novo reabre');
   // celular como chave: escrito com ou sem o 55
   assert.equal(chavePixJaEnviada([OFERTA, IA('A chave Pix é o celular (95) 99123-4567')], '+5595991234567', HOJE_LOCAL), true);
   assert.equal(chavePixJaEnviada([OFERTA, IA('A chave Pix é o celular +55 95 99123-4567')], '95991234567', HOJE_LOCAL), true);
@@ -753,4 +758,25 @@ test('o caminho «valorAoContarADor» foi apagado por inteiro: a decisão da tra
     const t = readFileSync(new URL(`./${arq}`, import.meta.url), 'utf8');
     assert.doesNotMatch(t, /valorAoContarADor|segurarFalaVagaDeSinal|PERGUNTA_DA_DOR|SO_O_TEMPO_DA_DOR|FALA_VAGA_ALEM_DA_TRIAGEM|falaVagaDeSinal|pedidoDoValorEmAberto/, arq);
   }
+});
+
+// ── o <primeiro_turno> do roteiro com a regra do valor: quem já abre contando a dor não leva outra pergunta da dor ─────
+
+test('<primeiro_turno> com o roteiro + regra do valor em Boa Vista: a pergunta da dor é só para quem ainda não contou a dor; quem já abriu contando segue o <valor_e_horario>; as outras unidades ficam como estão', () => {
+  const unit = unidadeBoaVista();
+  for (const primeira of ['Olá, tenho hérnia lombar, quanto custa a consulta?', 'quanto custa a consulta?', 'oi']) {
+    const partes = comAmbiente({ valor: BOA_VISTA, roteiro: BOA_VISTA }, () => composeSystemPromptParts({ unit, agora: AGORA, isFirstTurn: true, historico: [P(primeira)] }));
+    const prompt = `${partes.cacheable}\n${partes.dynamic}`;
+    const bloco = prompt.slice(prompt.indexOf('<primeiro_turno>'), prompt.indexOf('</primeiro_turno>'));
+    assert.ok(bloco.length > 0, primeira);
+    assert.match(bloco, /4\. Se ele AINDA NÃO contou o que sente: UMA pergunta no fim/, primeira);
+    assert.match(bloco, /Se JÁ contou a dor, NÃO pergunte de novo: siga o <valor_e_horario> \(o valor da consulta e DOIS horários reais, com o pedido do antecipado no Pix/, primeira);
+    assert.match(bloco, /Se ele JÁ abriu contando a dor \(mesmo na mesma mensagem em que pergunta o valor/, primeira);
+    assert.match(bloco, /Se foi só o valor e ele ainda não contou o que sente, NÃO diga o valor ainda/, primeira);
+    assert.doesNotMatch(bloco, /4\. UMA pergunta no fim/, 'a pergunta da dor não é mais incondicional');
+    assert.match(bloco, /NÃO peça o nome agora: ele só vem depois do comprovante da taxa/, primeira);
+  }
+  // sem a chave do valor (só o roteiro): o bloco é o de sempre
+  const so = comAmbiente({ roteiro: BOA_VISTA }, () => composeSystemPromptParts({ unit, agora: AGORA, isFirstTurn: true, historico: [P('oi')] }));
+  assert.match(`${so.cacheable}\n${so.dynamic}`, /4\. UMA pergunta no fim: o que ele está sentindo \(ou a que a unidade já faz primeiro\)/);
 });

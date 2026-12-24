@@ -113,7 +113,7 @@ export const PASSO_DA_TAXA_COM_A_CHAVE_JA_ENVIADA =
 
 /**
  * A Sofia já mandou a chave Pix da unidade NESTA negociação? UMA conta só, sobre as `falas` ENTREGUES (sem as respostas seguradas que o paciente nunca leu), usada pela etapa, pelo `<falta_para_agendar>`
- * e pelos exemplos: a mesma fonte, para a etapa e a lista nunca discordarem (uma dizendo «não reenvie» e a outra «peça a taxa»). Só conta a chave dita DEPOIS da última oferta de horários (quem volta para remarcar,
+ * e pelos exemplos: a mesma fonte, para a etapa e a lista nunca discordarem (uma dizendo «não reenvie» e a outra «peça a taxa»). Só conta a chave dita DEPOIS da última oferta de horários DIFERENTES (um lembrete do mesmo horário não reabre a janela; quem volta para remarcar,
  * com uma chave de um agendamento antigo na conversa, recebe a chave de novo); sem oferta de horários na conversa: falso. Compara só letras e números (CPF/CNPJ com ou sem pontuação, e-mail, telefone,
  * inclusive o celular escrito sem o 55). Sem chave cadastrada: falso.
  */
@@ -122,9 +122,17 @@ export function chavePixJaEnviada(falas: ReadonlyArray<{ papel: string; texto: s
   const chave = norma(pixKey ?? '');
   if (chave.length < 8) return false;
   const chaves = /^55\d{10,11}$/.test(chave) ? [chave, chave.slice(2)] : [chave];
+  // A janela abre na última fala da Sofia que traz um horário DIFERENTE dos da oferta em curso: o lembrete que repete o MESMO horário escolhido (ou a própria mensagem da chave, que o cita) não reabre a janela
   let ultimaOferta = -1;
+  let emCurso = new Set<string>();
   falas.forEach((f, i) => {
-    if (f.papel === 'ia' && horariosOferecidos(f.texto, agoraLocal).length > 0) ultimaOferta = i;
+    if (f.papel !== 'ia') return;
+    const chaves = horariosOferecidos(f.texto, agoraLocal).map((h) => `${h.data ?? ''}|${h.hora}`);
+    if (chaves.length === 0) return;
+    if (ultimaOferta < 0 || chaves.some((k) => !emCurso.has(k))) {
+      ultimaOferta = i;
+      emCurso = new Set(chaves);
+    }
   });
   if (ultimaOferta < 0) return false;
   return falas.slice(ultimaOferta).some((f) => f.papel === 'ia' && chaves.some((c) => norma(f.texto).includes(c)));
