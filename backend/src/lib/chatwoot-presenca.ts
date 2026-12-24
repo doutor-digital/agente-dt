@@ -22,6 +22,7 @@
  * Tetos por ciclo: leituras de conversas (12 páginas por caixa) e, no resumo, 150 leituras de mensagens; no máximo 5 envios por ciclo.
  */
 import { logger } from './logger.js';
+import { semFalaDoPaciente } from './chatwoot-lembrete-marca.js';
 import { prisma } from './prisma.js';
 import { estadoDaAutomacao, type Estado } from './automacoes-estado.js';
 import { chamar, contaChatwootDoAmbiente, contextoDaUnidade, criarContextoChatwoot, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
@@ -93,7 +94,7 @@ export function conversaEmEsperaDeRaw(raw: any): ConversaEmEspera | null {
     donoId: Number.isInteger(dono) && dono > 0 ? dono : null,
     etiquetas: Array.isArray(raw?.labels) ? raw.labels.map(String) : [],
     status: String(raw?.status ?? ''),
-    esperaDesde: Number.isFinite(w) && w > 0 ? (w < 1e12 ? w * 1000 : w) : null,
+    esperaDesde: !semFalaDoPaciente(raw?.labels) && Number.isFinite(w) && w > 0 ? (w < 1e12 ? w * 1000 : w) : null,
   };
 }
 

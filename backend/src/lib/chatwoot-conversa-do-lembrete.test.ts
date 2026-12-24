@@ -7,6 +7,8 @@ import assert from 'node:assert/strict';
 import {
   caixaUnicaDaUnidade,
   candidatosDaAgenda,
+  ehPacienteDeTratamentoOuAlta,
+  fonesDoCadastroSemPalpite,
   cicloDoLembrete,
   decidirCandidato,
   estadoEfetivo,
@@ -72,14 +74,26 @@ test('estado efetivo: só LIGA com a chave própria, a régua e a agenda ligadas
   assert.equal(estadoEfetivo('desligado', 'desligado', 'desligado'), 'desligado');
 });
 
-test('janela: 08–20 h de Belém, segunda a sábado, fora de feriado nacional', () => {
-  const belem = (s: string) => new Date(`${s}-03:00`);
+test('janela: segunda a SEXTA, 08–20 h de Belém, fora de feriado nacional (a rede fecha no sábado)', () => {
+  const belem = (x: string) => new Date(`${x}-03:00`);
   assert.equal(podeAbrirAgora(belem('2026-12-23T10:00:00')), true); // quarta
   assert.equal(podeAbrirAgora(belem('2026-12-23T07:59:00')), false);
   assert.equal(podeAbrirAgora(belem('2026-12-23T20:00:00')), false);
+  assert.equal(podeAbrirAgora(belem('2026-12-26T10:00:00')), false); // SÁBADO
   assert.equal(podeAbrirAgora(belem('2026-12-27T10:00:00')), false); // domingo
-  assert.equal(podeAbrirAgora(belem('2026-12-25T10:00:00')), false); // Natal
-  assert.equal(podeAbrirAgora(belem('2026-12-26T10:00:00')), true); // sábado
+  assert.equal(podeAbrirAgora(belem('2026-12-25T10:00:00')), false); // Natal (sexta)
+  assert.equal(podeAbrirAgora(belem('2026-12-28T10:00:00')), true); // segunda
+  assert.equal(podeAbrirAgora(belem('2026-12-24T19:59:00')), true);
+});
+
+test('janela: com expediente cadastrado na unidade vale ele (além da janela da régua)', () => {
+  const belem = (x: string) => new Date(`${x}-03:00`);
+  const exp = { mon: { inicio: 9 * 60, fim: 12 * 60 }, sat: { inicio: 8 * 60, fim: 12 * 60 } };
+  assert.equal(podeAbrirAgora(belem('2026-12-28T10:00:00'), 'America/Belem', exp), true);
+  assert.equal(podeAbrirAgora(belem('2026-12-28T13:00:00'), 'America/Belem', exp), false); // fora do expediente, dentro da régua
+  assert.equal(podeAbrirAgora(belem('2026-12-29T10:00:00'), 'America/Belem', exp), false); // terça sem expediente
+  assert.equal(podeAbrirAgora(belem('2026-12-26T10:00:00'), 'America/Belem', exp), true); // se a unidade cadastrou o sábado, vale
+  assert.equal(podeAbrirAgora(belem('2026-12-28T08:30:00'), 'America/Belem', exp), false);
 });
 
 test('caixa única: só unidade com UMA caixa Cloud na régua', () => {
@@ -97,6 +111,7 @@ const portas = (o: Partial<PortasDoLembrete> = {}): PortasDoLembrete => ({
   caixasDoContato: async () => [],
   criarContato: async () => 900,
   abrirConversa: async () => 5000,
+  marcarConversa: async () => undefined,
   ...o,
 });
 
@@ -132,6 +147,32 @@ test('decidir: dois contatos com o mesmo telefone = não adivinha; leitura do CR
   assert.deepEqual(novo, { tipo: 'abrir', contato: null, telefone: '+5599981110001' });
 });
 
+test('tratamento e alta: contato com funil Tratamento, etapa_tratamento preenchida ou etapa Fechou NÃO ganha conversa', async () => {
+  assert.equal(ehPacienteDeTratamentoOuAlta({ funil: 'Tratamento' }), true);
+  assert.equal(ehPacienteDeTratamentoOuAlta({ etapa_tratamento: 'Em tratamento' }), true);
+  assert.equal(ehPacienteDeTratamentoOuAlta({ etapa: 'Fechou' }), true);
+  assert.equal(ehPacienteDeTratamentoOuAlta({ funil: 'Comercial', etapa: 'Agendado', etapa_tratamento: '  ' }), false);
+  assert.equal(ehPacienteDeTratamentoOuAlta({}), false);
+  assert.equal(ehPacienteDeTratamentoOuAlta(undefined), false);
+  for (const attrs of [{ funil: 'Tratamento' }, { etapa_tratamento: 'Alta' }, { etapa: 'Fechou' }]) {
+    const p = { contatosPorTelefone: async () => [{ id: 7, telefone: '+559981110001', attrs }], caixasDoContato: async () => [] };
+    assert.deepEqual(await decidirCandidato(['5599981110001'], [], 12, p), { tipo: 'pular', motivo: 'em-tratamento-ou-alta' }, JSON.stringify(attrs));
+  }
+  const lead = { contatosPorTelefone: async () => [{ id: 7, telefone: '+559981110001', attrs: { etapa: 'Novo lead', funil: 'Comercial' } }], caixasDoContato: async () => [] };
+  assert.equal((await decidirCandidato(['5599981110001'], [], 12, lead)).tipo, 'abrir');
+});
+
+test('palpite de identidade: duas «Maria Silva» (uma sem WhatsApp, ou com telefones diferentes) → não casa; o mesmo telefone nos dois cadastros ou um cadastro só → casa', () => {
+  const c = (name: string, whatsapp: string | null) => ({ name, whatsapp });
+  assert.deepEqual(fonesDoCadastroSemPalpite([c('Maria Silva', '99981110001'), c('Maria Silva', null)], 'Maria Silva'), []); // o caso do sênior
+  assert.deepEqual(fonesDoCadastroSemPalpite([c('Maria Silva', '99981110001'), c('Maria Silva', '99981110002')], 'maria silva'), []);
+  assert.deepEqual(fonesDoCadastroSemPalpite([c('Maria Silva', '(99) 98111-0001'), c('MARIA SILVA', '5599981110001')], 'Maria Silva'), ['5599981110001']); // cadastro duplicado da mesma pessoa
+  assert.deepEqual(fonesDoCadastroSemPalpite([c('Maria Silva', '99981110001'), c('Maria Souza', '99981110002')], 'Maria Silva'), ['5599981110001']);
+  assert.deepEqual(fonesDoCadastroSemPalpite([c('Maria Silva', null)], 'Maria Silva'), []);
+  assert.deepEqual(fonesDoCadastroSemPalpite([c('Maria Souza', '99981110002')], 'Maria Silva'), []);
+  assert.deepEqual(fonesDoCadastroSemPalpite([c('Maria Silva', '123')], 'Maria Silva'), []);
+});
+
 // ── o ciclo ──────────────────────────────────────────────────────────────────────────────────
 function deps(agenda: SpineSchedule[] | null, p: PortasDoLembrete, o: Partial<DepsDoCiclo> = {}, fones: Record<string, string[] | null> = {}) {
   const anotadas: Array<{ idSchedule: number; acao: string; motivo: string }> = [];
@@ -152,6 +193,7 @@ function portasEspia(o: Partial<PortasDoLembrete> = {}) {
     caixasDoContato: async () => [],
     criarContato: async (n, t) => { log.push(`cria ${n} ${t}`); return 900; },
     abrirConversa: async (c, cx) => { log.push(`abre ${c} ${cx}`); return 5000; },
+    marcarConversa: async (v) => { log.push(`marca ${v}`); },
     ...o,
   };
   return { p, log };
@@ -161,15 +203,27 @@ test('LIGADO: abre UMA conversa para quem tem consulta e não tem conversa (cria
   const { p, log } = portasEspia();
   const { d } = deps([ag('Maria Silva', '2026-12-24')], p);
   const r = await cicloDoLembrete(d, 12, 'doutor-hernia-imperatriz', 'ligado', HOJE);
-  assert.deepEqual(log, ['busca 5599981110001', 'cria Maria Silva +5599981110001', 'abre 900 12']);
+  assert.deepEqual(log, ['busca 5599981110001', 'cria Maria Silva +5599981110001', 'abre 900 12', 'marca 5000']);
   assert.equal(r.abertas, 1);
-  assert.deepEqual(Object.keys(p).sort(), ['abrirConversa', 'caixasDoContato', 'contatosPorTelefone', 'criarContato']); // a porta nem tem «mandar mensagem» nem «gravar atributo»
+  assert.deepEqual(Object.keys(p).sort(), ['abrirConversa', 'caixasDoContato', 'contatosPorTelefone', 'criarContato', 'marcarConversa']); // a porta nem tem «mandar mensagem» nem «gravar atributo»
+});
+
+test('a conversa aberta é MARCADA; se a marca falha duas vezes, o erro grave fica no resumo (e a conversa não é perdida: não abre outra)', async () => {
+  let tentativas = 0;
+  const { p } = portasEspia({ marcarConversa: async () => { tentativas++; throw new Error('Chatwoot 500'); } });
+  const { d } = deps([ag('Maria Silva', '2026-12-24')], p);
+  const r = await cicloDoLembrete(d, 12, 's', 'ligado', HOJE);
+  assert.equal(tentativas, 2);
+  assert.equal(r.abertas, 1);
+  assert.equal(r.semMarca, 1);
+  await cicloDoLembrete(d, 12, 's', 'ligado', HOJE);
+  assert.equal(tentativas, 2, 'o agendamento já foi aberto: nada de segunda conversa');
 });
 
 test('LIGADO: contato que já existe (importado, sem conversa) → abre a conversa dele, sem criar contato', async () => {
   const { p, log } = portasEspia({ contatosPorTelefone: async () => [{ id: 77, telefone: '+559981110001' }] });
   await cicloDoLembrete(deps([ag('Maria Silva', '2026-12-24')], p).d, 12, 's', 'ligado', HOJE);
-  assert.deepEqual(log, ['abre 77 12']);
+  assert.deepEqual(log, ['abre 77 12', 'marca 5000']);
 });
 
 test('1 abertura por consulta: o ciclo seguinte (listagem ainda velha, mesmo agendamento) não abre outra', async () => {
@@ -283,7 +337,9 @@ test('portas do Chatwoot: o que cada chamada pede (busca pelos 8 últimos dígit
     const u = new URL(url);
     chamadas.push(`${init?.method ?? 'GET'} ${u.pathname.replace('/api/v1/accounts/6/', '')}${u.search}${init?.body ? ` ${init.body}` : ''}`);
     if (u.pathname.endsWith('/contacts/search')) return resposta({ payload: [{ id: 1, phone_number: '+559981110001' }, { id: 2, phone_number: '+559881110001' }] });
-    if (u.pathname.endsWith('/contacts/1/conversations')) return resposta({ payload: [{ inbox_id: 3 }, { inbox_id: 12 }] });
+    if (u.pathname.endsWith('/contacts/1/conversations')) return resposta({ payload: [{ inbox_id: 3 }, { inbox_id: 12 }, { inbox_id: 3, labels: ['historico'], status: 'open' }, { inbox_id: 9, labels: ['historico'] }] });
+    if (u.pathname.endsWith('/conversations/4321') && (init?.method ?? 'GET') === 'GET') return resposta({ id: 4321, labels: [] });
+    if (u.pathname.endsWith('/conversations/4321/labels')) return resposta({ payload: ['lembrete-consulta'] });
     if (u.pathname.endsWith('/contactable_inboxes')) return resposta({ payload: [{ inbox: { id: 3 }, source_id: 'x' }, { inbox: { id: 12 }, source_id: '559981110001' }] });
     if (u.pathname.endsWith('/conversations') && init?.method === 'POST') return resposta({ id: 4321 });
     if (u.pathname.endsWith('/contacts') && init?.method === 'POST') return resposta({ payload: { contact: { id: 88 } } });
@@ -291,12 +347,14 @@ test('portas do Chatwoot: o que cada chamada pede (busca pelos 8 últimos dígit
   }) as never;
   const ctx = { conta: { url: 'https://crm.exemplo.test', token: 't', conta: 6 }, fetch: fetchFalso, agora: () => Date.now() } as never;
   const porta = portasDoChatwoot(ctx);
-  assert.deepEqual(await porta.contatosPorTelefone('5599981110001'), [{ id: 1, telefone: '+559981110001' }]); // o de outro DDD não entra
-  assert.deepEqual(await porta.caixasDoContato(1), [3, 12]);
+  assert.deepEqual((await porta.contatosPorTelefone('5599981110001')).map((c) => [c.id, c.telefone]), [[1, '+559981110001']]); // o de outro DDD não entra
+  assert.deepEqual(await porta.caixasDoContato(1), [3, 12]); // as duas de ARQUIVO (etiqueta historico) não contam
   assert.equal(await porta.criarContato('Maria', '+5599981110001'), 88);
   assert.equal(await porta.abrirConversa(1, 12), 4321);
+  await porta.marcarConversa(4321);
   assert.ok(chamadas.includes('GET contacts/search?q=81110001'));
   assert.ok(chamadas.some((c) => c.startsWith('POST conversations ') && c.includes('"source_id":"559981110001"') && c.includes('"inbox_id":12') && c.includes('"contact_id":1')));
+  assert.ok(chamadas.some((c) => c.startsWith('POST conversations/4321/labels') && c.includes('lembrete-consulta')), 'a etiqueta foi posta');
   assert.ok(!chamadas.some((c) => /messages|custom_attributes/.test(c)), 'nenhuma mensagem nem atributo');
 });
 

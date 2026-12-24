@@ -188,7 +188,8 @@ function OQueFaria({ unitId, automacao }: { unitId: string; automacao: string })
             </thead>
             <tbody className="divide-y divide-zinc-800/60 text-zinc-300">
               {itens.map((i) => {
-                const url = link(i.leadId);
+                // o número desta automação é o id do AGENDAMENTO na franquia, não um cartão do Kommo: sem link
+                const url = automacao === 'chatwoot-conversa-do-lembrete' ? null : link(i.leadId);
                 return (
                   <tr key={`${i.leadId}-${i.acao}-${i.alvo}`} className="align-top">
                     <td className="px-3 py-2 font-mono">

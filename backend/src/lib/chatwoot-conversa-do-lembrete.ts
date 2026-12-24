@@ -13,13 +13,19 @@
  * Decisão de desenho (a pedida era «abrir a conversa com o modelo»): UM remetente só. Mandar o modelo daqui seria o segundo escritor da mesma mensagem — a régua mandaria a véspera
  * de novo ao ver a consulta. Aqui a abertura é só a «porta»; quem fala com o paciente continua sendo quem já sabe não repetir.
  *
+ * A conversa nasce MARCADA com a etiqueta `lembrete-consulta` (`chatwoot-lembrete-marca.ts`): o Chatwoot grava `waiting_since` na criação e a caixa atribui sozinha, então sem a marca ela apareceria
+ * como «paciente esperando», «chegou hoje», «agendou hoje», lead e sino. Telas e sino IGNORAM a conversa marcada; na 1ª mensagem do paciente o webhook tira a etiqueta e ela conta como qualquer outra.
+ * IMPORTANTE: abrir a conversa põe o paciente na régua INTEIRA (véspera, dia, preparo, depois da consulta…), não só no lembrete; e, como toda unidade cortada da Kommo com conta própria nasce em
+ * «só no papel», o seco liga sozinho nelas (só lê e anota).
+ *
  * Travas (todas FECHADAS: na dúvida, não abre):
  *  - só unidade FORA da Kommo (`CHATWOOT_KOMMO_CORTADO_SLUGS`): nas outras o lembrete é do robô do Kommo e abrir conversa duplicaria;
  *  - só abre de verdade com a `chatwoot-agenda` e a `chatwoot-regua` LIGADAS na unidade (sem elas a conversa ficaria vazia e inútil); com qualquer uma fora do ligado esta fica no papel (seco: só lê e anota);
- *  - só dentro da janela de abertura da régua (08–20 h, segunda a sábado, fora de feriado nacional): o paciente nunca vê uma conversa nova de madrugada;
- *  - só se achar UM WhatsApp no cadastro da franquia para o nome (nome repetido com telefones diferentes não casa: nada de palpite virar identidade);
+ *  - só de segunda a sexta, 08–20 h, fora de feriado nacional (a rede fecha no sábado; se a unidade tem expediente cadastrado, vale ele): o paciente nunca vê uma conversa nova de madrugada;
+ *  - só se achar UM WhatsApp no cadastro da franquia para o nome; se há mais de um cadastro com o mesmo nome e os telefones diferem (ou algum não tem), pula: nada de palpite virar identidade;
+ *  - nunca para paciente em tratamento ou de alta (contato com `funil` = Tratamento, `etapa_tratamento` preenchida ou etapa Fechou): não é lead;
  *  - só se o telefone casar com UM contato no CRM (ou com nenhum, e então o contato é criado); dois contatos parecidos = pula e avisa (o `chatwoot-duplicados` os junta);
- *  - nunca se o contato já tem conversa NESTA caixa (conferido ao vivo, não só pela listagem, que pode estar velha ou cortada);
+ *  - nunca se o contato já tem conversa NESTA caixa (conferido ao vivo, não só pela listagem, que pode estar velha ou cortada; as de arquivo/histórico não contam como conversa);
  *  - só em unidade com UMA caixa WhatsApp Cloud (com duas não há como saber por qual a clínica fala com este paciente);
  *  - 1 abertura por consulta (`idSchedule`, memória do processo + conferência ao vivo), no máximo `MAX_ABERTURAS_POR_CICLO` por ciclo.
  * Seco: decide, registra «mandaria» na tela das automações e no log; NÃO escreve nada no Chatwoot (nem contato, nem conversa).
@@ -29,12 +35,15 @@ import { prisma } from './prisma.js';
 import { estadoDaAutomacao, type Estado } from './automacoes-estado.js';
 import { chamar, contaChatwootDoAmbiente, contextoDaCaixa, criarContextoChatwoot, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { CAIXAS_REGUA, ID_REGUA, ehArquivo, janelaAberta } from './chatwoot-regua.js';
+import { ETIQUETA_LEMBRETE } from './chatwoot-lembrete-marca.js';
+import { dentroDoExpediente, lerExpediente, type Expediente } from './expediente.js';
 import { CAIXAS_CLOUD } from './chatwoot-unidades.js';
-import { ID_AGENDA, agendamentoQueVale, categoriaDoChatwoot, fonesDoNomeEmCache, guardarFonesDoNome, situacaoDoChatwoot, whatsDoCadastro, type ConversaDaCaixa } from './chatwoot-agenda.js';
+import { ID_AGENDA, agendamentoQueVale, categoriaDoChatwoot, situacaoDoChatwoot, type ConversaDaCaixa } from './chatwoot-agenda.js';
 import { paginasDaCaixa } from './chatwoot-caixa-lista.js';
+import { mudarEtiquetas } from './chatwoot-porta.js';
 import { mesmoTelefone } from './chatwoot-lida.js';
 import { kommoCortado } from './kommo-cortado.js';
-import { ehFeriadoNacionalAgora } from './feriados.js';
+import { dataLocalISO, ehFeriadoNacional } from './feriados.js';
 import { normalizar } from './franquia-sync.js';
 import { registrarSimulacao } from './so-no-papel.js';
 import { searchClients, searchSchedules, somarDias, type SpineSchedule } from '../services/spine.service.js';
@@ -92,15 +101,33 @@ export function estadoEfetivo(proprio: Estado, regua: Estado, agenda: Estado): E
   return proprio === 'ligado' && regua === 'ligado' && agenda === 'ligado' ? 'ligado' : 'seco';
 }
 
-/** Pode abrir conversa AGORA? A janela de abertura da régua (08–20 h, segunda a sábado) e dia que não é feriado nacional. Puro. */
-export function podeAbrirAgora(agora: Date, tz = 'America/Belem'): boolean {
-  return janelaAberta(agora) && !ehFeriadoNacionalAgora(agora, tz);
+/**
+ * Pode abrir conversa AGORA? Sem expediente cadastrado: segunda a SEXTA, 08–20 h (a janela da régua, sem o sábado: a rede fecha no sábado), fora de feriado nacional. Com expediente cadastrado na
+ * unidade (`business_hours_expediente`): a janela da régua E o expediente (que já exclui feriado). Puro.
+ */
+export function podeAbrirAgora(agora: Date, tz = 'America/Belem', expediente: Expediente | null = null): boolean {
+  if (!janelaAberta(agora)) return false;
+  const partes = new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(agora);
+  const pega = (t: string): string => partes.find((x) => x.type === t)?.value ?? '';
+  const dia = pega('weekday').slice(0, 3).toLowerCase();
+  const feriado = ehFeriadoNacional(dataLocalISO(agora, tz));
+  if (expediente) return dentroDoExpediente(expediente, dia, Number(pega('hour')) * 60 + Number(pega('minute')), feriado);
+  return !feriado && dia !== 'sat' && dia !== 'sun';
 }
 
 /** O contato do CRM que é a pessoa deste telefone. */
 export interface ContatoDoCrm {
   id: number;
   telefone: string;
+  /** os atributos personalizados do CONTATO (na conta 6 o funil e a etapa vieram da Kommo para o contato) */
+  attrs?: Record<string, unknown>;
+}
+
+const txt = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
+/** Paciente em tratamento ou de alta (o estado que veio da Kommo para o contato): não é lead, não ganha conversa. */
+export function ehPacienteDeTratamentoOuAlta(attrs: Record<string, unknown> | undefined): boolean {
+  if (!attrs) return false;
+  return txt(attrs.funil) === 'Tratamento' || txt(attrs.etapa_tratamento) !== '' || txt(attrs.etapa) === 'Fechou';
 }
 
 export interface PortasDoLembrete {
@@ -111,11 +138,13 @@ export interface PortasDoLembrete {
   criarContato(nome: string, telefone: string): Promise<number>;
   /** abre a conversa vazia na caixa; devolve o id dela */
   abrirConversa(contatoId: number, caixa: number): Promise<number>;
+  /** põe a etiqueta `lembrete-consulta` na conversa recém-aberta (a marca que as telas e o sino respeitam) */
+  marcarConversa(conversa: number): Promise<void>;
 }
 
 export type Veredito =
   | { tipo: 'abrir'; contato: number | null }
-  | { tipo: 'pular'; motivo: 'sem-whatsapp-unico' | 'cadastro-nao-lido' | 'ja-tem-conversa' | 'contatos-parecidos' | 'sem-leitura-do-crm' };
+  | { tipo: 'pular'; motivo: 'sem-whatsapp-unico' | 'cadastro-nao-lido' | 'ja-tem-conversa' | 'contatos-parecidos' | 'sem-leitura-do-crm' | 'em-tratamento-ou-alta' };
 
 /**
  * A decisão de UM candidato: o WhatsApp único do cadastro, o contato único do CRM e a conversa ao vivo. Lê o CRM; não escreve nada. `conversasDaListagem` = as conversas que a listagem da
@@ -139,6 +168,7 @@ export async function decidirCandidato(
   }
   if (contatos.length > 1) return { tipo: 'pular', motivo: 'contatos-parecidos' };
   if (contatos.length === 1) {
+    if (ehPacienteDeTratamentoOuAlta(contatos[0]!.attrs)) return { tipo: 'pular', motivo: 'em-tratamento-ou-alta' };
     try {
       if ((await portas.caixasDoContato(contatos[0]!.id)).includes(caixa)) return { tipo: 'pular', motivo: 'ja-tem-conversa' };
     } catch {
@@ -156,6 +186,8 @@ export interface ResumoDoCiclo {
   /** quantas abriria (seco) */
   abriria: number;
   puladas: Record<string, number>;
+  /** conversas abertas em que a etiqueta NÃO foi posta (aparecem como «paciente esperando» até alguém tirar do alerta): erro grave, vai no log */
+  semMarca: number;
 }
 
 export interface DepsDoCiclo {
@@ -176,7 +208,7 @@ const abertas = new Set<string>();
 export const _esquecerAbertas = (): void => abertas.clear();
 
 export async function cicloDoLembrete(d: DepsDoCiclo, caixa: number, slug: string, modo: Exclude<Estado, 'desligado'>, hoje: string): Promise<ResumoDoCiclo> {
-  const resumo: ResumoDoCiclo = { agenda: 0, candidatos: 0, abertas: 0, abriria: 0, puladas: {} };
+  const resumo: ResumoDoCiclo = { agenda: 0, candidatos: 0, abertas: 0, abriria: 0, puladas: {}, semMarca: 0 };
   const pula = (c: Candidato, motivo: string): void => {
     resumo.puladas[motivo] = (resumo.puladas[motivo] ?? 0) + 1;
     d.anotar?.(c, 'pularia', motivo);
@@ -220,6 +252,17 @@ export async function cicloDoLembrete(d: DepsDoCiclo, caixa: number, slug: strin
       // só DEPOIS de abrir: se falhar, o próximo ciclo tenta de novo (o contato já criado é achado pelo telefone). Se a resposta se perder com a conversa criada, a conferência ao vivo (`caixasDoContato`) a pega.
       abertas.add(chave);
       resumo.abertas++;
+      // a marca vem logo depois (o Chatwoot não cria conversa com etiqueta): uma segunda tentativa antes de desistir; sem ela a conversa apareceria como «paciente esperando»
+      try {
+        try {
+          await d.portas.marcarConversa(conversa);
+        } catch {
+          await d.portas.marcarConversa(conversa);
+        }
+      } catch (err) {
+        resumo.semMarca++;
+        logger.error({ err: String(err), slug, caixa, conversa, agendamento: c.idSchedule }, `${ID_CONVERSA_DO_LEMBRETE}: ABERTA SEM A ETIQUETA ${ETIQUETA_LEMBRETE} — vai aparecer como «paciente esperando» até alguém pôr a etiqueta`);
+      }
       logger.info({ slug, caixa, agendamento: c.idSchedule, dia: c.dia, contato, conversa, contatoNovo: v.contato === null }, `${ID_CONVERSA_DO_LEMBRETE}: conversa aberta — a agenda e a régua seguem daqui`);
     } catch (err) {
       logger.warn({ err: String(err), slug, caixa, agendamento: c.idSchedule }, `${ID_CONVERSA_DO_LEMBRETE}: não consegui abrir a conversa — tento no próximo ciclo`);
@@ -244,13 +287,14 @@ export function portasDoChatwoot(ctx: ContextoChatwoot): PortasDoLembrete {
       const busca = await chamar(ctx, 'GET', 'contacts/search', { query: { q: telefone.replace(/\D/g, '').slice(-8) }, baixa: true, origem });
       return lista(busca)
         .filter((c) => typeof c?.phone_number === 'string' && mesmoTelefone(c.phone_number, telefone))
-        .map((c) => ({ id: Number(c.id), telefone: String(c.phone_number) }))
+        .map((c) => ({ id: Number(c.id), telefone: String(c.phone_number), attrs: (c.custom_attributes && typeof c.custom_attributes === 'object' ? c.custom_attributes : {}) as Record<string, unknown> }))
         .filter((c) => Number.isInteger(c.id) && c.id > 0);
     },
     async caixasDoContato(contatoId) {
       const r = await chamar(ctx, 'GET', `contacts/${contatoId}/conversations`, { baixa: true, origem });
       if (!Array.isArray((r as any)?.payload)) throw new Error(`não consegui ler as conversas do contato ${contatoId}`);
-      return lista(r).map((v) => Number(v?.inbox_id)).filter((n) => Number.isInteger(n));
+      // a conversa de ARQUIVO (etiqueta `historico`, importação) não é conversa: não impede de abrir uma viva
+      return lista(r).filter((v) => !ehArquivo(v)).map((v) => Number(v?.inbox_id)).filter((n) => Number.isInteger(n));
     },
     async criarContato(nome, telefone) {
       const r = (await chamar(ctx, 'POST', 'contacts', { corpo: { name: nome, phone_number: telefone }, origem })) as any;
@@ -267,8 +311,33 @@ export function portasDoChatwoot(ctx: ContextoChatwoot): PortasDoLembrete {
       if (!Number.isInteger(id) || id <= 0) throw new Error('o CRM não devolveu a conversa criada');
       return id;
     },
+    async marcarConversa(conversa) {
+      await mudarEtiquetas(ctx, conversa, [ETIQUETA_LEMBRETE]);
+    },
   };
 }
+
+/**
+ * O WhatsApp do cadastro da franquia SEM palpite. Mais de um cadastro com o MESMO nome: só vale se todos têm o mesmo telefone (cadastro duplicado da mesma pessoa); telefones diferentes, ou algum
+ * sem telefone, = não dá para saber de qual é a consulta (duas «Maria Silva», uma com WhatsApp): devolve []. (`whatsDoCadastro`, da agenda, devolveria o único que existe — para gravar data numa
+ * conversa já existente serve; para ABRIR conversa com uma pessoa, não.) Puro.
+ */
+export function fonesDoCadastroSemPalpite(clientes: Array<{ name: string | null; whatsapp: string | null }>, nome: string): string[] {
+  const n = normalizar(nome);
+  const iguais = clientes.filter((c) => normalizar(c.name) === n);
+  if (!iguais.length) return [];
+  const fones = iguais.map((c) => {
+    const d = String(c.whatsapp ?? '').replace(/\D/g, '');
+    return d.length >= 10 ? (d.length <= 11 ? `55${d}` : d) : '';
+  });
+  if (iguais.length > 1 && fones.some((f) => !f)) return [];
+  const unicos = [...new Set(fones.filter(Boolean))];
+  return iguais.length > 1 && unicos.length !== 1 ? [] : unicos;
+}
+
+/** nome (normalizado) → fones sem palpite, 6 h. Próprio: não é o cache da agenda (ela guarda a leitura mais frouxa). */
+const cacheDeFones = new Map<string, { fones: string[]; ate: number }>();
+export const _esquecerFones = (): void => cacheDeFones.clear();
 
 const hojeEm = (tz: string, agora: Date): string => new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(agora);
 
@@ -288,7 +357,7 @@ export async function cicloDaUnidade(ctx: ContextoChatwoot, slug: string, caixa:
   if (!unit?.spineToken) return;
   const tz = unit.spineTimezone || 'America/Belem';
   // fora da janela de abertura (noite, domingo, feriado) nem o seco decide: o que ele conta tem de ser o que o ligado faria
-  if (!podeAbrirAgora(agora, tz)) return;
+  if (!podeAbrirAgora(agora, tz, lerExpediente(unit.businessHoursExpediente, slug))) return;
   const deps: DepsDoCiclo = {
     portas: portasDoChatwoot(ctx),
     agenda: async (ini, fim) => {
@@ -297,13 +366,14 @@ export async function cicloDaUnidade(ctx: ContextoChatwoot, slug: string, caixa:
       return r.data.schedules;
     },
     fonesDoNome: async (nome) => {
-      const n = normalizar(nome);
-      const guardado = fonesDoNomeEmCache(slug, n);
-      if (guardado) return guardado;
+      const k = `${slug}:${normalizar(nome)}`;
+      const guardado = cacheDeFones.get(k);
+      if (guardado && guardado.ate > Date.now()) return guardado.fones;
       const busca = await searchClients(unit, nome, 20);
       if (!busca.ok || !busca.data) return null;
-      const fones = whatsDoCadastro(busca.data.clients, nome);
-      guardarFonesDoNome(slug, n, fones);
+      const fones = fonesDoCadastroSemPalpite(busca.data.clients, nome);
+      if (cacheDeFones.size >= 5000) cacheDeFones.clear();
+      cacheDeFones.set(k, { fones, ate: Date.now() + 6 * 3600_000 });
       await new Promise((ok) => setTimeout(ok, 250));
       return fones;
     },

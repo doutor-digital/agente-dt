@@ -15,6 +15,7 @@
  * EXPEDIENTE: 07h–20h no fuso da unidade. Os campos `businessHours*` da unidade NÃO servem aqui: eles dizem quando a IA cobre (e na Caxias e Petrópolis o sentido é o inverso).
  */
 import { motivoDaFalha } from './falha-envio-motivo.js';
+import { semFalaDoPaciente } from './chatwoot-lembrete-marca.js';
 
 export const TIPOS_DE_AVISO = ['nao_enviada', 'esperando', 'sofia_passou', 'lead_anuncio', 'retomar_hoje'] as const;
 export type TipoDeAviso = (typeof TIPOS_DE_AVISO)[number] | (string & {});
@@ -119,7 +120,8 @@ export function lerConversa(raw: unknown): ConversaVarrida | null {
     canal: txt(c.meta?.channel, 60) || null,
     criadaEmSeg: Number(c.created_at) || 0,
     atividadeEmSeg: Number(c.last_activity_at ?? c.timestamp) || 0,
-    esperandoDesdeSeg: num(c.waiting_since),
+    // conversa aberta pelo lembrete de consulta (etiqueta `lembrete-consulta`) em que o paciente ainda não falou: o `waiting_since` da criação não é paciente esperando
+    esperandoDesdeSeg: semFalaDoPaciente(c.labels) ? null : num(c.waiting_since),
     etiquetas: Array.isArray(c.labels) ? c.labels.map((l: unknown) => String(l)) : [],
     etapa: txt(attrs.etapa, 60),
     retomarEm: txt(attrs.retomar_em, 10),
