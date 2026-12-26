@@ -20,8 +20,9 @@ const CHAVE_FONTE = String.raw`\{\{[^{}\n]{0,120}\}\}|\{[^{}\n]{0,120}\}`;
 const QUALQUER_CHAVE = new RegExp(CHAVE_FONTE, 'gu');
 const SO_NOME = /^\s*(?:fulano|beltrano|nome(?:\s+(?:do|da|dele|dela|completo|paciente|cliente))*|(?:primeiro\s+|seu\s+)?nome|paciente|cliente)\s*$/iu;
 // «{nome não sei ainda}», «{nome desconhecido}», «{nome ainda não informado}» (Imperatriz 24/12, copiado do «Há quanto tempo, {nome}?» do manual): o modelo
-// escreve o marcador de nome com a FALTA do dado dentro. Continua sendo marcador de nome — «{nome da clínica}» não entra (não começa por nome + ausência).
-const NOME_QUE_FALTA = /^\s*(?:(?:o\s+|seu\s+)?nome(?:\s+do\s+paciente)?\s*[-:,(]?\s*)?(?:(?:eu\s+)?n[aã]o\s+sei(?:\s+ainda)?|ainda\s+n[aã]o\s+(?:sei|informado|disse)|n[aã]o\s+informado(?:\s+ainda)?|desconhecido|indefinido|sem\s+nome)\s*\)?\s*$/iu;
+// escreve o marcador de nome com a FALTA do dado dentro. Continua sendo marcador de nome — «{nome da clínica}» não entra (não começa por nome + ausência), e a
+// palavra «nome» é OBRIGATÓRIA: «{não sei}», «{desconhecido}» sozinhos podem estar no lugar do preço ou do endereço (sênior #906) e seguem recusados.
+const NOME_QUE_FALTA = /^\s*(?:o\s+|seu\s+)?nome(?:\s+do\s+paciente)?\s*[-:,(]?\s*(?:(?:eu\s+)?n[aã]o\s+sei(?:\s+ainda)?|ainda\s+n[aã]o\s+(?:sei|informado|disse)|n[aã]o\s+informado(?:\s+ainda)?|desconhecido|indefinido|sem\s+nome)\s*\)?\s*$/iu;
 const CAPITALIZAR = '\u0001';
 
 function ehMarcadorDeNome(chave: string): boolean {

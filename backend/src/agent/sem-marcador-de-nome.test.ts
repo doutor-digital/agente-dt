@@ -32,6 +32,10 @@ test('sem marcador, ou com marcador de outro dado, não mexe (devolve null e as 
   assert.equal(semMarcadorDeNome('Tenho {horário 1} ou {horário 2}, {nome}.'), null);
   assert.equal(semMarcadorDeNome('Aqui é a {nome da clínica}.'), null);
   assert.equal(semMarcadorDeNome('O valor é {preço}.'), null);
+  // sem a palavra «nome», a falta pode ser do preço ou do endereço: não é marcador de nome (sênior #906)
+  assert.equal(semMarcadorDeNome('O valor da consulta é {não sei}.'), null);
+  assert.equal(semMarcadorDeNome('O endereço é {desconhecido}, te confirmo já.'), null);
+  assert.equal(semMarcadorDeNome('O preço é {não informado}.'), null);
 });
 
 test('guardrail fora do roteiro: a fala com {nome não sei ainda} não vira «prefiro não te passar»', () => {
