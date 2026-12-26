@@ -1,8 +1,8 @@
 /**
- * A JANELA DE ENVIO DA RÉGUA DO CRM, por unidade (decisão do João, 24/12/2026).
+ * A JANELA DE ENVIO DA RÉGUA DO CRM, por unidade (decisão do João, 24/12/2026; a da rede da Suzanne mudou em 26/12/2026).
  *
- * Antes: fixa, segunda a sábado, 08–20 h, horário de Belém (UTC−3), para toda unidade e toda regra. Pedido da rede da Suzanne (19/12): as 9 unidades dela fecham
- * sábado e domingo — follow-up e resgate só saem de SEGUNDA A SEXTA, 07–21 h, e nada em feriado nacional.
+ * Antes: fixa, segunda a sábado, 08–20 h, horário de Belém (UTC−3), para toda unidade e toda regra. Rede da Suzanne: de 24 a 26/12 follow-up e resgate saíam de segunda
+ * a sexta, 07–21 h, sem feriado; desde 26/12 saem TODO DIA, 08–21 h, inclusive sábado, domingo e feriado (como o modo «24h» do Kommo).
  *
  * Agora há duas janelas por unidade:
  *  - `servico`: a de sempre (seg–sáb, 08–20 h), só que no FUSO DA UNIDADE (Boa Vista é UTC−4). Vale para o que é SERVIÇO: lembrete e confirmação de consulta e de
@@ -32,8 +32,8 @@ export type ConfigDaJanela = Pick<JanelaDaRegua, 'dias' | 'inicio' | 'fim' | 'fe
 /** A janela de sempre: segunda a sábado, 08–20 h, sem olhar feriado. */
 export const JANELA_DE_SEMPRE: ConfigDaJanela = { dias: [1, 2, 3, 4, 5, 6], inicio: 8, fim: 20, feriados: false };
 
-/** A janela da rede da Suzanne (decisão do João, 24/12/2026): seg–sex, 07–21 h, sem feriado nacional. Só o DADO: quem a recebe é a coluna `regua_janela` (migration, kit de unidade nova). */
-export const JANELA_DA_REDE_SUZANNE: ConfigDaJanela = { dias: [1, 2, 3, 4, 5], inicio: 7, fim: 21, feriados: true };
+/** A janela da rede da Suzanne (decisão do João, 26/12/2026, no lugar do seg–sex 07–21 h de 24/12): todo dia, 08–21 h, inclusive sábado, domingo e feriado. Só o DADO: quem a recebe é a coluna `regua_janela` (migration, kit de unidade nova). */
+export const JANELA_DA_REDE_SUZANNE: ConfigDaJanela = { dias: [0, 1, 2, 3, 4, 5, 6], inicio: 8, fim: 21, feriados: false };
 
 export interface JanelasDaRegua {
   servico: JanelaDaRegua;

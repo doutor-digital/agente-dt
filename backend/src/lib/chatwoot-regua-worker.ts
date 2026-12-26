@@ -1466,7 +1466,7 @@ export function dadosDaUnidadeDaRegua(unit: Parameters<typeof precosDaConsulta>[
     ...(curto ? { prefixoMetaCurto: curto } : {}),
     // unidade que só recebe no dia: a régua não cobra Pix (nenhuma outra unidade muda: o campo só aparece quando é verdade)
     ...(unidadeSemAntecipado(unit) ? { semAntecipado: true } : {}),
-    // a janela de envio: o fuso da unidade (Boa Vista é UTC−4) e, se ela escreveu `unit_chatwoot.regua_janela`, a de follow-up/resgate dela (rede da Suzanne: seg–sex 07–21 h, sem feriado)
+    // a janela de envio: o fuso da unidade (Boa Vista é UTC−4) e, se ela escreveu `unit_chatwoot.regua_janela`, a de follow-up/resgate dela (rede da Suzanne: todo dia, 08–21 h)
     janelas: janelasDaUnidade(fusoDaUnidade(unit), configDaUnidade(slug)?.reguaJanela),
   };
 }

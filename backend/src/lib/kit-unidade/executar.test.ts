@@ -257,7 +257,7 @@ test('config existente com Kapso/WABA vazios: preenche só eles, sem apagar o pr
   const c = f.chamadas.find((x) => x[0] === 'gravarConfigChatwoot')![1] as { cfg: Record<string, unknown>; criar: boolean };
   assert.equal(c.criar, false);
   assert.deepEqual(Object.keys(c.cfg).sort(), ['dadosModelos', 'kapsoPhoneNumberId', 'reguaJanela', 'subdominio', 'wabaId']);
-  assert.deepEqual(c.cfg.reguaJanela, { dias: [1, 2, 3, 4, 5], inicio: 7, fim: 21, feriados: true }, 'a rede da Suzanne nasce com seg–sex 07–21 h');
+  assert.deepEqual(c.cfg.reguaJanela, { dias: [0, 1, 2, 3, 4, 5, 6], inicio: 8, fim: 21, feriados: false }, 'a rede da Suzanne nasce com todo dia 08–21 h');
   assert.equal(f.estado.config!.prefixoModelos, 'parau_');
   assert.equal(f.estado.config!.metaAgendamentosDia, 8, 'a meta que já estava fica');
   assert.equal(f.estado.config!.dadosModelos.endereco, 'Endereço editado', 'o endereço já escrito nos modelos fica');

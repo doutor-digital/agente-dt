@@ -29,7 +29,7 @@ export interface ConfigGravada {
   subdominio?: string | null;
   gerenteId?: number | null;
   usuarioCelularId?: number | null;
-  /** janela de follow-up da régua (`unit_chatwoot.regua_janela`): a rede da Suzanne nasce com seg–sex 07–21 h (`janela-da-rede.ts`); as outras, nula */
+  /** janela de follow-up da régua (`unit_chatwoot.regua_janela`): a rede da Suzanne nasce com todo dia 08–21 h (`janela-da-rede.ts`); as outras, nula */
   reguaJanela?: Record<string, unknown> | null;
 }
 
