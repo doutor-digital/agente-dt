@@ -36,9 +36,11 @@ falso('spineLeadLink', { findFirst: async () => null, findUnique: async () => nu
 
 /** O cartão como o Kommo (falso) o devolve; null = Kommo fora do ar. */
 let cartao: { id: number; custom_fields_values: unknown[]; _embedded: { tags: Array<{ id: number; name: string }> } } | null;
+let aoLerCartao: () => void = () => {};
 const cartaoLimpo = () => ({ id: 555, custom_fields_values: [], _embedded: { tags: [] } });
 // o cliente do Kommo usa axios (não o `fetch`): sem isto o teste bateria no Kommo de verdade
 axios.defaults.adapter = async (config) => {
+  aoLerCartao();
   if (!cartao) throw new Error('Kommo fora do ar (teste)');
   return { data: cartao, status: 200, statusText: 'OK', headers: {}, config };
 };
@@ -70,6 +72,7 @@ beforeEach(() => {
   carimbos = 0;
   pedidos = [];
   cartao = cartaoLimpo();
+  aoLerCartao = () => {};
   delete process.env.FOLLOW_UP_UM_CEREBRO_SLUGS;
   esquecerTodasAsRecusas();
 });
@@ -197,6 +200,14 @@ for (const [quem, portao] of [['a trava', false], ['o portão', true]] as const)
     assert.equal(carimbos, 0);
   });
 }
+
+test('paciente escreveu enquanto o cartão era relido: o degrau não volta por cima da escada que recomeçou', async () => {
+  await pularOUltimo(false, () => {
+    cartao = null;
+    aoLerCartao = () => void Object.assign(banco, { followUpStep: 0, followUpLastAt: null });
+  });
+  assert.deepEqual(escada(), [0, null, null]);
+});
 
 test('degrau que não pôde fechar não ganha mais 5 chamadas de IA: na releitura boa, uma barrada basta', async () => {
   await pularOUltimo(false, () => void (cartao = null));

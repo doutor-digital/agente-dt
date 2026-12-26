@@ -934,7 +934,10 @@ export async function enviarDegrau(
         if (veredito.tipo === 'parar') {
           await prisma.conversation.updateMany({ where: { id: conv.id, followUpStep: indice + 1 }, data: { followUpLastAt: conv.followUpLastAt } });
           await pararPorSaida(unit.slug, conv, veredito.motivo, 'envio');
-        } else if (veredito.devolverPasso) await devolver();
+        } else if (veredito.devolverPasso) {
+          // condicionado, ao contrário do `devolver()`: se o paciente escreveu durante a releitura, a escada já recomeçou e o passo antigo não pode voltar por cima
+          await prisma.conversation.updateMany({ where: { id: conv.id, followUpStep: indice + 1, followUpStoppedReason: null }, data: { followUpStep: conv.followUpStep, followUpLastAt: conv.followUpLastAt } });
+        }
         return false;
       }
     }
