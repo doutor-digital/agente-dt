@@ -191,7 +191,7 @@ import { registrarFalhaDaIa, registrarPausaPropria } from '../lib/pausa-propria.
 import { handoffCaladoNaUnidade } from '../lib/pausa-equipe.js';
 import { aplicarMigrationsDoCheckpointer } from './checkpointer-setup.js';
 import { fraseDaUnidade } from './sem-promessa-de-retorno.js';
-import { jeitoDaConversa } from './conversa-direta.js';
+import { chavePixJaEnviada, jeitoDaConversa } from './conversa-direta.js';
 
 let checkpointerInstance: PostgresSaver | null = null;
 
@@ -1211,9 +1211,12 @@ export async function buildAgentGraph(
     if (etapaLigada && paraEtapa.atual) {
       const fatosAgora = fatosDoTurnoAtual(state.fatosDoTurno, state.traceId || recorder.traceId);
       const consultouNesteTurno = (fatosAgora?.horariosOferecidos?.length ?? 0) > 0;
-      const etapaDoTurno: ResultadoDaEtapa = consultouNesteTurno
+      const etapaDoTurnoBase: ResultadoDaEtapa = consultouNesteTurno
         ? { ...paraEtapa.atual, consultaVelha: false, consultouAgenda: true, idadeDaConsultaHoras: 0, horariosVencidos: [] }
         : paraEtapa.atual;
+      // taxa obrigatória (Boa Vista): a chave Pix já foi enviada? (só muda o texto de «confirmar» com a chave do valor ligada)
+      const etapaDoTurno: ResultadoDaEtapa =
+        unit.spineBookingRequiresPayment && chavePixJaEnviada(falas, unit.pixKey, agoraLocalISO(fusoDaUnidade(unit), agoraDoTurno)) ? { ...etapaDoTurnoBase, chavePixJaEnviada: true } : etapaDoTurnoBase;
       // o que o CÓDIGO decidiu sobre o comprovante (só ele sabe se «não peça de novo» vale)
       const a = comprovante.analise;
       const situacaoDoComprovante: SituacaoDoComprovante = a?.aceito

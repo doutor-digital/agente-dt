@@ -91,11 +91,11 @@ import { descreverExpediente, dentroDoExpediente, lerExpediente } from '../lib/e
 import { capturaUnificada } from './captura-unificada.js';
 import { ehSoCumprimento } from '../lib/pediu-para-parar.js';
 import { automacaoLigada } from '../lib/automacoes-estado.js';
-import { roteiroDeConversaDaUnidade } from './roteiro-de-conversa.js';
+import { roteiroDeConversaDaUnidade, TROCAS_DO_ROTEIRO_COM_A_REGRA_DO_VALOR } from './roteiro-de-conversa.js';
 import { perfilDeEmojiDaUnidade, tirarEmojiNaoAutorizado } from './emoji-da-unidade.js';
 import { blocoOfertaDeRemarcar, oferecerNovoHorario } from '../lib/remarcar-oferta.js';
 import { ehTextoPadraoSemeado } from './prompt-padrao.js';
-import { jeitoDaConversa, nomeDepoisDoHorario, renderConversaDireta, renderValorEHorario, type JeitoDaConversa } from './conversa-direta.js';
+import { chavePixJaEnviada, jeitoDaConversa, nomeDepoisDoHorario, renderConversaDireta, renderValorEHorario, type JeitoDaConversa } from './conversa-direta.js';
 import { LINHA_DO_PROMPT } from './modelos-inteligentes.js';
 import { sorrisoColoridoLigado } from '../lib/carinha-antiga.js';
 import { fraseDaUnidade } from './sem-promessa-de-retorno.js';
@@ -913,6 +913,10 @@ export function valoresDaConsulta(unit: Unit, oferta?: string | null): number[] 
   if (sinal) valores.push(sinal.noDia, sinal.comSinal);
   // só o que cabe como preço de consulta: um «R$ 2.000» da oferta (tratamento, «a partir de») e um «sinal de R$ 50» não são o valor da consulta
   const texto = oferta ?? '';
+  // taxa de reserva: o teto do «preço de consulta» da oferta é o TOTAL (R$ 300 numa oferta de R$ 350 é consulta), e as PARTES (o antecipado e o resto do dia) escritas na oferta («R$ 100 antecipado + R$ 250 no dia»)
+  // NÃO voltam como «o valor da consulta» (sem isso a brecha das partes reaparecia pela oferta da campanha); um «R$ 250» que a oferta dá como preço da consulta, sem dizer «no dia»/«antecipado», continua valendo
+  const taxa = !!unit.spineBookingRequiresPayment;
+  const teto = taxa ? precos.antecipado + precos.noDia : precos.noDia;
   for (const m of texto.matchAll(/R\$\s*(\d[\d.]*(?:,\d{1,2})?)/gi)) {
     const idx = m.index ?? 0;
     const antes = texto.slice(Math.max(0, idx - 24), idx);
@@ -920,7 +924,10 @@ export function valoresDaConsulta(unit: Unit, oferta?: string | null): number[] 
     if (/(?:sinal|entrada|taxa|reserva)[^.;]{0,16}$/i.test(antes) || /^\s*(?:de\s+|como\s+)?(?:sinal|entrada|taxa|reserva)/i.test(depois)) continue;
     const bruto = m[1];
     const n = /^\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?$/.test(bruto) ? Number(bruto.replace(/\./g, '').replace(',', '.')) : Number(bruto.replace(',', '.'));
-    if (Number.isFinite(n) && n > 0 && n <= precos.noDia) valores.push(n);
+    // o valor da TAXA (o antecipado das fontes) NUNCA é o valor da consulta, escrito como estiver na oferta («R$ 100 no Pix», «R$ 100 para garantir…»). O resto do dia só sai quando a oferta o escreve
+    // como parte («R$ 250 no dia»); «consulta por R$ 250» é uma oferta de consulta e vale
+    const ehParteDaTaxa = taxa && (n === precos.antecipado || (n === precos.noDia && /^\s*(?:de\s+)?(?:(?:pagos?|a\s+pagar)\s+)?(?:antecipad|no\s+dia|na\s+cl[ií]nica|no\s+ato|restantes?|resto)/i.test(depois)));
+    if (Number.isFinite(n) && n > 0 && n <= teto && !ehParteDaTaxa && !valores.includes(n)) valores.push(n);
   }
   return valores;
 }
@@ -1335,7 +1342,7 @@ export function tabelaDeEstadosDoInicio(jeito: JeitoDaConversa): string {
   const chegou = jeito.nomeNaHoraDeMarcar
     ? '  chegou agora                 →  acolher e perguntar o que ele está sentindo (o nome, só na hora de marcar)\n'
     : nomeDepois
-      ? '  chegou agora                 →  acolher e perguntar o que ele está sentindo (o nome, só depois do horário)\n'
+      ? `  chegou agora                 →  acolher e perguntar o que ele está sentindo (o nome, só depois ${jeito.taxaObrigatoria && !jeito.semAgenda ? 'do comprovante da taxa' : 'do horário'})\n`
       : '  chegou agora                 →  acolher e pedir o nome. Só isso.\n';
   if (!jeito.conduzirDireto) {
     // <valor_e_horario> (sênior 21/12): a tabela não pode mandar «aprofundar o IMPACTO» na unidade em que a dor leva direto ao valor + 2 horários
@@ -1436,7 +1443,7 @@ export function conduzirDiretoNoRoteiro(texto: string): string {
  * Chave `preco-depois-da-dor` (<valor_e_horario>): «A SEQUÊNCIA QUE CONVERTE… só então preço» e «Não pule etapas» mandam investigar objetivo e valor ANTES do preço, o contrário da
  * regra (dor → valor + 2 horários na mesma mensagem; nome depois do horário). Cada original tem de existir no texto da rede (o teste confere): sem isso a troca viraria no-op calado.
  */
-export function trocasDoValorEHorario(semAgenda: boolean): ReadonlyArray<readonly [string, string]> {
+export function trocasDoValorEHorario(semAgenda: boolean, taxaObrigatoria = false): ReadonlyArray<readonly [string, string]> {
   return [
     [
       // «tá caro» depois da dor: a regra proíbe pergunta de impacto; o exemplo da rede fazia exatamente essa
@@ -1454,7 +1461,13 @@ export function trocasDoValorEHorario(semAgenda: boolean): ReadonlyArray<readonl
   acolher a queixa em UMA frase, com as palavras dele
   → o valor da consulta, inteiro, na MESMA mensagem (esta unidade não tem agenda aqui: sem dia nem horário)
 Cada pergunta a mais é um motivo para o paciente sumir.`
-        : `A SEQUÊNCIA QUE CONVERTE AQUI (regra da rede para esta unidade, ver <valor_e_horario>):
+        : taxaObrigatoria
+          ? `A SEQUÊNCIA QUE CONVERTE AQUI (regra desta unidade, ver <valor_e_horario>):
+  acolher a queixa em UMA frase, com as palavras dele
+  → o valor da consulta, inteiro, e DOIS horários reais, na MESMA mensagem, com o pedido do antecipado no Pix para garantir o horário
+  → escolhido o horário, a mensagem seguinte é só sobre a taxa (Pix e comprovante); o nome completo só DEPOIS do comprovante
+Cada pergunta a mais é um motivo para o paciente sumir.`
+          : `A SEQUÊNCIA QUE CONVERTE AQUI (regra da rede para esta unidade, ver <valor_e_horario>):
   acolher a queixa em UMA frase, com as palavras dele
   → o valor da consulta, inteiro, e DOIS horários reais, na MESMA mensagem
   → o nome completo só DEPOIS que ele escolher o horário
@@ -1469,8 +1482,8 @@ Cada pergunta a mais é um motivo para o paciente sumir.`,
   ];
 }
 
-export function valorEHorarioNoRoteiro(texto: string, semAgenda: boolean): string {
-  return trocasDoValorEHorario(semAgenda).reduce((t, [de, para]) => t.split(de).join(para), texto);
+export function valorEHorarioNoRoteiro(texto: string, semAgenda: boolean, taxaObrigatoria = false): string {
+  return trocasDoValorEHorario(semAgenda, taxaObrigatoria).reduce((t, [de, para]) => t.split(de).join(para), texto);
 }
 
 const FRASE_DE_EMOJI_DO_ROTEIRO = 'No máximo um emoji.';
@@ -1481,10 +1494,22 @@ function renderConversaDiretaDaUnidade(unit: Unit, ferramentasDoCanal?: Readonly
   // Chave `roteiro-conversao` (roteiro-de-conversa.ts): a ordem e o tamanho da conversa, sem nenhum fato novo. Vazio com a chave desligada.
   // Vem ANTES da conversa direta: o que está por último no prompt pesa mais, e `<conversa_direta>` (decisão do João) vence o roteiro.
   // Chave `emoji-da-unidade`: o roteiro diz «No máximo um emoji»; numa unidade que proíbe emoji ele vira «Sem emoji».
-  const roteiro = roteiroDeConversaDaUnidade(unit);
+  const jeito = jeitoDaConversa(unit, ferramentasDoCanal);
+  // Roteiro + regra do valor + taxa obrigatória (Boa Vista): o roteiro é alinhado à regra (dor antes do valor, cidade sem bloquear, taxa antes do nome); nas outras unidades ele fica como está
+  const roteiro = roteiroComARegraDoValor(roteiroDeConversaDaUnidade(unit), jeito);
   const roteiroDaUnidade = roteiro && perfilDeEmojiDaUnidade(unit).semEmoji ? roteiro.replace(FRASE_DE_EMOJI_DO_ROTEIRO, 'Sem emoji (esta unidade não usa).') : roteiro;
   // <valor_e_horario> (regra da Suzanne, unidades com a chave do valor ligada): por último, vence o roteiro e o prompt da unidade no que fala de preço e de perguntas depois da dor.
-  return [roteiroDaUnidade, direta, renderValorEHorario(jeitoDaConversa(unit, ferramentasDoCanal), fraseDoValorDaConsulta(unit))].filter(Boolean).join('\n\n');
+  return [roteiroDaUnidade, direta, renderValorEHorario(jeito, fraseDoValorDaConsulta(unit))].filter(Boolean).join('\n\n');
+}
+
+/** O roteiro alinhado à regra do valor quando a unidade tem a regra + taxa obrigatória (ver `TROCAS_DO_ROTEIRO_COM_A_REGRA_DO_VALOR`); vazio ou outra unidade: o texto como veio. */
+export function roteiroComARegraDoValor(roteiro: string, jeito: JeitoDaConversa): string {
+  if (!roteiro || !jeito.valorEHorario || jeito.conduzirDireto || !jeito.taxaObrigatoria || jeito.semAgenda) return roteiro;
+  return TROCAS_DO_ROTEIRO_COM_A_REGRA_DO_VALOR.reduce((t, [de, para]) => {
+    // alguém reescreveu um trecho do roteiro: a troca viraria no-op calado e Boa Vista voltaria ao roteiro contrário à regra; o teste confere, e em produção isto avisa no log
+    if (!t.includes(de)) logger.warn({ trecho: de.slice(0, 80) }, 'roteiro de conversa: trecho a alinhar à regra do valor não foi encontrado — Boa Vista segue com o roteiro antigo nesse ponto');
+    return t.split(de).join(para);
+  }, roteiro);
 }
 
 function renderConversao(unit: Unit, ferramentasDoCanal?: ReadonlySet<string>): string {
@@ -1787,7 +1812,7 @@ O QUE VOCÊ NUNCA FAZ, mesmo pra converter:
   aberta — paciente pressionado não volta, e conta pros outros.`,
   );
   if (jeito.conduzirDireto) return conduzirDiretoNoRoteiro(bloco);
-  return jeito.valorEHorario ? valorEHorarioNoRoteiro(bloco, jeito.semAgenda) : bloco;
+  return jeito.valorEHorario ? valorEHorarioNoRoteiro(bloco, jeito.semAgenda, !!jeito.taxaObrigatoria) : bloco;
 }
 
 function renderContactCollection(unit: Unit): string {
@@ -2564,18 +2589,24 @@ function blocosDoHistorico(
 }
 
 /** O `<primeiro_turno>` com o roteiro de conversa ligado: a mesma abertura do passo 1 do roteiro, sem a ordem de pedir o nome nem o tamanho de antes. */
-function renderPrimeiroTurnoDoRoteiro(jaConversou: boolean, semEmoji = false): string {
+function renderPrimeiroTurnoDoRoteiro(jaConversou: boolean, semEmoji = false, jeito?: JeitoDaConversa): string {
+  // roteiro + regra do valor + taxa (Boa Vista): o valor só na 1ª frase de quem insistiu; o nome só depois do comprovante da taxa
+  const comRegraDoValor = !!jeito && !!jeito.valorEHorario && !jeito.conduzirDireto && !!jeito.taxaObrigatoria && !jeito.semAgenda;
   const lines: string[] = [
     jaConversou
       ? 'PRIMEIRA RESPOSTA DESTA CONVERSA — mas a pessoa JÁ falou com a gente antes (ver <memoria_paciente>).'
       : 'PRIMEIRA MENSAGEM DA CONVERSA.',
     'NUNCA responda só "Olá!" ou "Oi!" sozinho. Siga o passo 1 (ABERTURA) do <roteiro_de_conversa>:',
-    '  1. Se ele perguntou algo (valor, endereço, convênio), responda isso PRIMEIRO, em uma frase, como o roteiro manda.',
+    comRegraDoValor
+      ? '  1. Se ele perguntou algo (endereço, convênio), responda isso PRIMEIRO, em uma frase, como o roteiro manda. Se foi só o valor e ele ainda não contou o que sente, NÃO diga o valor ainda: acolha e pergunte da dor (<valor_e_horario>). Se ele JÁ abriu contando a dor (mesmo na mesma mensagem em que pergunta o valor, ex.: «tenho hérnia lombar, quanto custa?»), o valor sai agora, como manda o <valor_e_horario>. Salvo fala vaga de sinal de alerta (formigamento, dormência, «me faltou as pernas»…): aí a pergunta de UM sinal vem ANTES do valor (<valor_e_horario>, <sinal_de_alerta>).'
+      : '  1. Se ele perguntou algo (valor, endereço, convênio), responda isso PRIMEIRO, em uma frase, como o roteiro manda.',
     jaConversou
       ? '  2. Saudação curta de reencontro, sem se apresentar de novo como se fosse a primeira vez.'
       : '  2. Saudação calorosa curta; se ainda não se apresentou, uma frase só (quem você é e da clínica).',
     '  3. Se ele já trouxe um problema (dor, dúvida), reconheça com empatia em meia frase.',
-    '  4. UMA pergunta no fim: o que ele está sentindo (ou a que a unidade já faz primeiro). NÃO peça o nome agora: o roteiro o pede só ao fechar o horário.',
+    comRegraDoValor
+      ? '  4. Se ele AINDA NÃO contou o que sente: UMA pergunta no fim, o que ele está sentindo (onde dói e há quanto tempo). Se JÁ contou a dor, NÃO pergunte de novo: siga o <valor_e_horario> (o valor da consulta e DOIS horários reais, com o pedido do antecipado no Pix, na mesma mensagem). Salvo fala vaga de sinal de alerta (formigamento, dormência, «me faltou as pernas»…): aí a pergunta de UM sinal vem ANTES do valor (<valor_e_horario>, <sinal_de_alerta>). NÃO peça o nome agora: ele só vem depois do comprovante da taxa (<valor_e_horario>).'
+      : '  4. UMA pergunta no fim: o que ele está sentindo (ou a que a unidade já faz primeiro). NÃO peça o nome agora: o roteiro o pede só ao fechar o horário.',
     '  Isso vale para quem AINDA NÃO tem consulta marcada nem é paciente. Se ele já tem consulta marcada ou já é paciente (etapa agendado, pagar, paciente ou pós-consulta; <memoria_paciente> ou <estado_da_conversa> dizem isso), NÃO pergunte o que ele está sentindo: responda o que ele disse e siga a etapa dele, como sem o roteiro.',
     '',
     `Tamanho e tom: até 3 linhas, ${semEmoji ? 'sem emoji (esta unidade não usa)' : 'no máximo um emoji'}; nada de lista nem de texto-livro. Escreva SÓ a mensagem que o paciente vai ler.`,
@@ -2635,7 +2666,7 @@ function renderFirstTurnBoost(unit: Unit, isFirstTurn: boolean, jaConversou = fa
   // (nem o do roteiro: a saudação do papel vem primeiro, como a Dra. Luana pediu).
   const perfil = perfilDeEmojiDaUnidade(unit);
   if (perfil.aberturaFixa && !jaConversou) return renderAberturaDoPapel(perfil.semEmoji);
-  if (roteiroDeConversaDaUnidade(unit) !== '') return renderPrimeiroTurnoDoRoteiro(jaConversou, perfil.semEmoji);
+  if (roteiroDeConversaDaUnidade(unit) !== '') return renderPrimeiroTurnoDoRoteiro(jaConversou, perfil.semEmoji, jeitoDaConversa(unit, ferramentasDoCanal));
   const emoji = (t: string): string => (perfil.semEmoji ? tirarEmojiNaoAutorizado(t).texto : t);
   // Chave `nome-na-hora-de-marcar` (conversa-direta.ts): a primeira mensagem não pede o nome.
   const nomeSoAoMarcar = nomeDepoisDoHorario(jeitoDaConversa(unit, ferramentasDoCanal));
@@ -3288,7 +3319,7 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
   // própria IA grava; sem isso ela sabe o que já foi dito e não o que falta.
   const faltaBlock = renderFaltaParaAgendar(
     (leadMemory?.facts as Record<string, unknown> | null) ?? null,
-    { semPedirNome: doHistorico.semPedirNome, jaRespondidos: doHistorico.jaRespondidos, ...jeitoDaConversa(unit, input.ferramentasDoCanal) },
+    { semPedirNome: doHistorico.semPedirNome, jaRespondidos: doHistorico.jaRespondidos, ...jeitoDaConversa(unit, input.ferramentasDoCanal), ...(unit.spineBookingRequiresPayment && chavePixJaEnviada(input.historico ?? [], unit.pixKey, agoraLocalISO(fusoDaUnidade(unit), input.agora)) ? { chavePixJaEnviada: true } : {}) },
   );
   if (lessonsBlock) blocks.push(lessonsBlock);
   const memoryBlock = renderLeadMemory(leadMemory, fusoDaUnidade(unit), agoraLocalISO(fusoDaUnidade(unit), input.agora));
@@ -3445,7 +3476,7 @@ export function composeSystemPromptParts(input: ComposeInput): {
   if (outraSofiaBlock) dynamic.push(outraSofiaBlock);
   const faltaBlock = renderFaltaParaAgendar(
     (leadMemory?.facts as Record<string, unknown> | null) ?? null,
-    { semPedirNome: doHistorico.semPedirNome, jaRespondidos: doHistorico.jaRespondidos, ...jeitoDaConversa(unit, input.ferramentasDoCanal) },
+    { semPedirNome: doHistorico.semPedirNome, jaRespondidos: doHistorico.jaRespondidos, ...jeitoDaConversa(unit, input.ferramentasDoCanal), ...(unit.spineBookingRequiresPayment && chavePixJaEnviada(input.historico ?? [], unit.pixKey, agoraLocalISO(fusoDaUnidade(unit), input.agora)) ? { chavePixJaEnviada: true } : {}) },
   );
   if (faltaBlock) dynamic.push(faltaBlock);
   // Se a resposta anterior não chegou, ela precisa saber ANTES de responder:

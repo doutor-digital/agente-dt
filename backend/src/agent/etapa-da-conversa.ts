@@ -35,7 +35,7 @@ export type Etapa = (typeof ETAPAS)[number];
 
 import { HORAS_ATE_VENCER, mesclarConsultaDeHorarios, type ConsultaDeHorarios } from './consulta-de-horarios.js';
 import { fraseDaUnidade } from './sem-promessa-de-retorno.js';
-import { nomeSoDepoisPelaRegraDoPreco, type JeitoDaConversa } from './conversa-direta.js';
+import { nomeSoDepoisPelaRegraDoPreco, PASSO_DA_TAXA_COM_A_CHAVE_JA_ENVIADA, PASSO_DA_TAXA_DEPOIS_DO_HORARIO, type JeitoDaConversa } from './conversa-direta.js';
 // reexportados: quem já importava daqui continua importando
 export { HORAS_ATE_VENCER, mesclarConsultaDeHorarios, type ConsultaDeHorarios };
 
@@ -89,6 +89,8 @@ export interface ResultadoDaEtapa {
   comprovanteDepoisDaOferta: boolean;
   /** «HH:MM» que só existem na consulta vencida (para o `validar`). */
   horariosVencidos: string[];
+  /** Unidade com taxa obrigatória: alguma fala da Sofia já trouxe a chave Pix da unidade (o nó do agente calcula; sem ele, falso). Só muda o texto de «confirmar» com a chave do valor ligada. */
+  chavePixJaEnviada?: boolean;
 }
 
 // ── horas ───────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -605,21 +607,42 @@ const sinalVago = (jeito: JeitoDaConversa): string =>
  * Taxa de reserva OBRIGATÓRIA (Boa Vista): o valor da consulta é o total com as duas partes e, junto dos horários, vai o pedido do antecipado no Pix (abate do total; a vaga só existe depois dele).
  * Só com agenda (sem agenda não há horário a garantir) e só quando o jeito traz `taxaObrigatoria`; em qualquer outra unidade o texto é o de sempre, byte a byte.
  */
-const AVISO_DA_TAXA_NA_ETAPA = ' Esta unidade tem taxa de reserva obrigatória: depois dos horários, em UMA frase, o antecipado no Pix (a «taxa de agendamento») garante a vaga (ele abate do total; a chave Pix só vai depois que ele escolher o horário); nunca ofereça pagar na clínica.';
+const AVISO_DA_TAXA_NA_ETAPA = ` Esta unidade tem taxa de reserva obrigatória: depois dos horários, em UMA frase, o antecipado no Pix (a «taxa de agendamento») garante a vaga (ele abate do total; a chave Pix só vai depois que ele escolher o horário); nunca ofereça pagar na clínica; ${PASSO_DA_TAXA_DEPOIS_DO_HORARIO}.`;
 const taxaNaEtapa = (jeito: JeitoDaConversa): string => (jeito.taxaObrigatoria && !jeito.semAgenda ? AVISO_DA_TAXA_NA_ETAPA : '');
 
 /** A regra do preço vale nesta unidade (com ou sem agenda)? */
 const comRegraDoPreco = (jeito: JeitoDaConversa | null | undefined): jeito is JeitoDaConversa => !!jeito && jeito.valorEHorario && !jeito.conduzirDireto;
 
-export function proximoPassoDoJeito(etapa: Etapa, jeito: JeitoDaConversa | null | undefined): string | undefined {
+/**
+ * Etapa «confirmar» em unidade com TAXA obrigatória (Boa Vista) e a chave do valor ligada: escolhido o horário, o passo é a TAXA (Pix + comprovante). O texto de sempre manda «junte o que falta (nome,
+ * forma de pagamento) e só então chame agendar_consulta» e o exemplo «Maria da Silva, vou pagar na clínica» marca a consulta: o contrário do `<agendamento>` da unidade (a vaga só existe com o comprovante).
+ */
+const CONFIRMAR_COM_TAXA_E_CHAVE_ENVIADA = `O paciente escolheu um horário oferecido e a taxa está em andamento: ${PASSO_DA_TAXA_COM_A_CHAVE_JA_ENVIADA}. Não peça forma de pagamento, não ofereça pagar na clínica e NÃO chame agendar_consulta antes do comprovante: ela recusa sem a prova do pagamento.`;
+const CONFIRMAR_COM_TAXA = `O paciente escolheu um horário oferecido: ${PASSO_DA_TAXA_DEPOIS_DO_HORARIO}. Não peça forma de pagamento (só existe o Pix da taxa), não ofereça pagar na clínica e NÃO chame agendar_consulta antes do comprovante: ela recusa sem a prova do pagamento.`;
+const EXEMPLOS_CONFIRMAR_COM_TAXA: ReadonlyArray<readonly [string, string]> = [
+  ['pode ser esse mesmo', '[confirma o dia e a hora que ele escolheu e pede SÓ a taxa, sem nome nem forma de pagamento] Perfeito! Pra garantir esse horário, a taxa de agendamento é [o valor antecipado das regras da unidade] por Pix. [passa a chave Pix da unidade] Me manda o comprovante aqui?'],
+  ['posso pagar tudo na clínica?', '[explica com gentileza que aqui o horário só é garantido com a taxa antecipada no Pix, que já faz parte do valor, e que o resto é no dia; não oferece pagar na clínica e não chama agendar_consulta] Pra garantir esse horário a taxa vai por Pix; me manda o comprovante aqui?'],
+];
+
+/** «confirmar» com a chave Pix JÁ enviada: nenhum exemplo mostra a chave de novo (o texto da etapa diz «NÃO a reenvie»); respondem a dúvida e lembram do comprovante. */
+const EXEMPLOS_CONFIRMAR_COM_A_CHAVE_JA_ENVIADA: ReadonlyArray<readonly [string, string]> = [
+  ['qual o endereço de vocês?', '[responde o endereço que está nas regras da unidade, sem repetir a chave Pix] Fica em [endereço da unidade]. Assim que fizer o Pix, me manda o comprovante aqui pra eu garantir o seu horário?'],
+  ['posso pagar tudo na clínica?', '[explica com gentileza que aqui o horário só é garantido com a taxa antecipada no Pix, que já faz parte do valor, e que o resto é no dia; não oferece pagar na clínica, não reenvia a chave e não chama agendar_consulta] A taxa vai por Pix e já abate do total. Quando fizer, me manda o comprovante aqui?'],
+];
+
+export function proximoPassoDoJeito(etapa: Etapa, jeito: JeitoDaConversa | null | undefined, chaveJaEnviada = false): string | undefined {
   if (!comRegraDoPreco(jeito)) return undefined;
+  if (jeito.taxaObrigatoria && !jeito.semAgenda) {
+    if (etapa === 'confirmar') return chaveJaEnviada ? CONFIRMAR_COM_TAXA_E_CHAVE_ENVIADA : CONFIRMAR_COM_TAXA;
+    if (etapa === 'oferecer') return `${PROXIMO_PASSO.oferecer}${AVISO_DA_TAXA_NA_ETAPA}`;
+  }
   const nome = nomeSoDepoisPelaRegraDoPreco(jeito);
   if (etapa === 'acolher' && nome) {
     // sem agenda não há horário a escolher: o nome vem na hora de marcar (a equipe marca)
-    const quando = nome === 'marcar' ? 'ele é pedido só na hora de marcar' : 'o nome completo vem depois que ele escolher o horário';
+    const quando = nome === 'marcar' ? 'ele é pedido só na hora de marcar' : nome === 'taxa' ? 'o nome completo só vem depois do comprovante da taxa' : 'o nome completo vem depois que ele escolher o horário';
     // 1ª mensagem que já traz a dor («tenho hérnia lombar, quanto custa?»): o <valor_e_horario> manda valor + 2 horários na MESMA mensagem; o bloco da etapa não pode calar isso
     // (nem as exceções e o sinal vago, que também valem na 1ª mensagem)
-    return nome === 'horario'
+    return nome !== 'marcar'
       ? `Cumprimente. Se ele ainda não disse o que sente (o texto automático de um anúncio não conta), faça UMA pergunta sobre isso e NÃO escreva dia nem hora; só se ele já contou a dor (mesmo na 1ª mensagem), siga o <valor_e_horario>: o valor da consulta e DOIS horários, que só podem vir de consultar_horarios (chame antes de escrever qualquer dia ou hora). NÃO peça o nome agora: ${quando}.${taxaNaEtapa(jeito)}${OUTRA_PERGUNTA}${EXCECOES_DO_VALOR}${sinalVago(jeito)}`
       : `Cumprimente. Se ele ainda não disse o que sente (o texto automático de um anúncio não conta), faça UMA pergunta sobre isso; só se ele já contou a dor, siga o <valor_e_horario>: o valor da consulta, sem oferecer dia nem horário. NÃO peça o nome agora: ${quando}.${OUTRA_PERGUNTA}${EXCECOES_DO_VALOR}${sinalVago(jeito)}`;
   }
@@ -691,11 +714,15 @@ export function blocoDaEtapa(r: ResultadoDaEtapa, comprovante: SituacaoDoComprov
       : r.etapa === 'acolher' || r.etapa === 'qualificar' || r.etapa === 'oferecer'
         ? 'Você AINDA NÃO consultou a agenda neste atendimento: nunca escreva dia nem horário de consulta sem antes chamar consultar_horarios — horário que não saiu dela é inventado.'
         : '';
+  // Roteiro ligado + regra do valor + taxa obrigatória (Boa Vista): o «próximo passo» é o da REGRA (dor antes do valor, valor + 2 horários + taxa, cidade sem bloquear, nome só depois do comprovante),
+  // não o texto «siga o roteiro» (que mandava as perguntas exigidas, a cidade inclusive, ANTES dos horários e vem no fim do prompt, onde pesa mais). O roteiro segue valendo no jeito (tamanho, tom).
+  const regraDoValorNoRoteiro = comRoteiro && comRegraDoPreco(jeito) && !!jeito.taxaObrigatoria && !jeito.semAgenda && (r.etapa === 'acolher' || r.etapa === 'qualificar' || r.etapa === 'oferecer');
+  const passoDoRoteiro = regraDoValorNoRoteiro && r.etapa === 'oferecer' ? `${PROXIMO_PASSO_COM_ROTEIRO.oferecer}${taxaNaEtapa(jeito)}` : regraDoValorNoRoteiro ? undefined : comRoteiro ? PROXIMO_PASSO_COM_ROTEIRO[r.etapa] : undefined;
   return [
     '<etapa_da_conversa>',
-    `Etapa: ${r.etapa} — ${r.etapa === 'pagar' && r.comprovanteDepoisDaOferta ? passoDoComprovante(comprovante, slug) : ((comRoteiro && PROXIMO_PASSO_COM_ROTEIRO[r.etapa]) || proximoPassoDoJeito(r.etapa, jeito) || PROXIMO_PASSO[r.etapa])}`,
+    `Etapa: ${r.etapa} — ${r.etapa === 'pagar' && r.comprovanteDepoisDaOferta ? passoDoComprovante(comprovante, slug) : (passoDoRoteiro || proximoPassoDoJeito(r.etapa, jeito, !!r.chavePixJaEnviada) || PROXIMO_PASSO[r.etapa])}`,
     agenda,
-    comRoteiro && PROXIMO_PASSO_COM_ROTEIRO[r.etapa]
+    passoDoRoteiro
       ? 'Isto é apoio: as regras da unidade valem mais (valor, convênio, endereço, o que a clínica faz). O jeito de conduzir — a ordem, o tamanho, valor e horários juntos — é o do <roteiro_de_conversa>.'
       : 'Isto é apoio: as regras da unidade valem mais.',
     '</etapa_da_conversa>',
@@ -797,11 +824,12 @@ export function hashDaChave(chave: string): number {
 }
 
 /** Os exemplos que combinam com o <valor_e_horario> e com «o nome só depois do horário» (mesma conta de `proximoPassoDoJeito`); `undefined` = os de sempre. */
-function exemplosDoJeito(etapa: Etapa, jeito: JeitoDaConversa | null | undefined): ReadonlyArray<readonly [string, string]> | undefined {
+function exemplosDoJeito(etapa: Etapa, jeito: JeitoDaConversa | null | undefined, chaveJaEnviada = false): ReadonlyArray<readonly [string, string]> | undefined {
   if (!comRegraDoPreco(jeito)) return undefined;
+  if (etapa === 'confirmar' && jeito.taxaObrigatoria && !jeito.semAgenda) return chaveJaEnviada ? EXEMPLOS_CONFIRMAR_COM_A_CHAVE_JA_ENVIADA : EXEMPLOS_CONFIRMAR_COM_TAXA;
   const nome = nomeSoDepoisPelaRegraDoPreco(jeito);
   const comTaxa = (pool: ReadonlyArray<readonly [string, string]>) => (jeito.taxaObrigatoria && !jeito.semAgenda ? pool.map(([p, f]) => [p, f.replace(ENTRADA_DO_VALOR_DO_EXEMPLO, SAIDA_DO_VALOR_DO_EXEMPLO_COM_TAXA).replace(FIM_DOS_HORARIOS_DO_EXEMPLO, FIM_DOS_HORARIOS_DO_EXEMPLO_COM_TAXA)] as const) : pool);
-  if (etapa === 'acolher' && nome) return nome === 'horario' ? comTaxa(EXEMPLOS_ACOLHER_VALOR_E_HORARIO) : EXEMPLOS_ACOLHER_NOME_DEPOIS;
+  if (etapa === 'acolher' && nome) return nome !== 'marcar' ? comTaxa(EXEMPLOS_ACOLHER_VALOR_E_HORARIO) : EXEMPLOS_ACOLHER_NOME_DEPOIS;
   if (etapa === 'qualificar') return jeito.semAgenda ? EXEMPLOS_QUALIFICAR_VALOR_SEM_AGENDA : comTaxa(EXEMPLOS_QUALIFICAR_VALOR_E_HORARIO);
   return undefined;
 }
@@ -813,7 +841,7 @@ const FIM_DOS_HORARIOS_DO_EXEMPLO = 'só com o que ela devolveu]';
 const FIM_DOS_HORARIOS_DO_EXEMPLO_COM_TAXA = 'só com o que ela devolveu; em UMA frase, diz que o antecipado no Pix garante o horário e abate do total]';
 
 /** Até 2 trocas da etapa, a partir de um ponto escolhido pela chave (leadId + etapa). Sem exemplo para a etapa: ''. */
-export function exemplosDaEtapa(etapa: Etapa, chave: string, comprovante: SituacaoDoComprovante | null = null, semEmoji = false, slug?: string | null, jeito?: JeitoDaConversa | null): string {
+export function exemplosDaEtapa(etapa: Etapa, chave: string, comprovante: SituacaoDoComprovante | null = null, semEmoji = false, slug?: string | null, jeito?: JeitoDaConversa | null, chavePixJaEnviada = false): string {
   const pool =
     etapa === 'pagar' && comprovante
       ? comprovante.situacao === 'aceito'
@@ -823,7 +851,7 @@ export function exemplosDaEtapa(etapa: Etapa, chave: string, comprovante: Situac
           : comprovante.situacao === 'recusado' && comprovante.destino === 'reenviar'
           ? EXEMPLOS_PAGAR_COMPROVANTE_RECUSADO
           : [] // desconhecida ou à equipe: sem exemplo é melhor que um exemplo que prometa ou peça de novo
-      : exemplosDoJeito(etapa, jeito) ?? EXEMPLOS_DA_ETAPA[etapa];
+      : exemplosDoJeito(etapa, jeito, chavePixJaEnviada) ?? EXEMPLOS_DA_ETAPA[etapa];
   if (!pool?.length) return '';
   const n = Math.min(2, pool.length);
   const inicio = hashDaChave(`${chave}:${etapa}`) % pool.length;
@@ -879,7 +907,7 @@ export function textoDaEtapaNoPrompt(
   // Com o roteiro ligado, os exemplos de acolher, qualificar e oferecer saem: eles mostram pedir o nome primeiro e perguntar «quer que eu veja os horários?», o contrário do roteiro.
   // Unidade com a abertura escrita no papel (chave `emoji-da-unidade`): os exemplos de acolher («Oi! 😊 Que bom te receber aqui…») também contradizem o roteiro dela.
   const semExemplos = (comRoteiro && (r.etapa === 'acolher' || r.etapa === 'qualificar' || r.etapa === 'oferecer')) || (perfilDeEmoji.aberturaFixa && r.etapa === 'acolher');
-  const exemplos = semExemplos ? '' : exemplosDaEtapa(r.etapa, chaveDosExemplos, r.comprovanteDepoisDaOferta ? comprovante : null, perfilDeEmoji.semEmoji, slug, jeito);
+  const exemplos = semExemplos ? '' : exemplosDaEtapa(r.etapa, chaveDosExemplos, r.comprovanteDepoisDaOferta ? comprovante : null, perfilDeEmoji.semEmoji, slug, jeito, !!r.chavePixJaEnviada);
   return [blocoDaEtapa(r, comprovante, comRoteiro, slug, jeito), exemplos].filter(Boolean).join('\n\n');
 }
 

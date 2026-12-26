@@ -22,6 +22,7 @@
 import type { Unit } from '@prisma/client';
 import { automacaoLigada } from '../lib/automacoes-estado.js';
 import { unidadeTemATravaDoValor } from '../lib/automacoes.js';
+import { horariosOferecidos } from './horario-oferecido.js';
 import { MOTIVO_DE_SINAL_NO_CRM } from './sinal-de-alerta.js';
 
 export interface JeitoDaConversa {
@@ -88,9 +89,55 @@ export function nomeDepoisDoHorario(j: Pick<JeitoDaConversa, 'nomeNaHoraDeMarcar
  * unidades, inclusive Caxias e Timbó, que têm a chave `nome-na-hora-de-marcar`, o prompt segue igual ao da main). `'horario'` = com agenda (o nome depois que ele escolher o horário);
  * `'marcar'` = sem agenda (a equipe marca; o nome só na hora de marcar); `null` = nada muda.
  */
-export function nomeSoDepoisPelaRegraDoPreco(j: JeitoDaConversa): 'horario' | 'marcar' | null {
+export function nomeSoDepoisPelaRegraDoPreco(j: JeitoDaConversa): 'horario' | 'marcar' | 'taxa' | null {
   if (!j.valorEHorario || j.conduzirDireto || !nomeDepoisDoHorario(j)) return null;
-  return j.semAgenda ? 'marcar' : 'horario';
+  if (j.semAgenda) return 'marcar';
+  // `'taxa'` = unidade com taxa de reserva obrigatória (Boa Vista): escolhido o horário, o passo seguinte é a TAXA (Pix + comprovante); o nome só depois do comprovante (<agendamento>)
+  return j.taxaObrigatoria ? 'taxa' : 'horario';
+}
+
+/**
+ * O passo depois do horário escolhido, em unidade com TAXA OBRIGATÓRIA (Boa Vista). O <agendamento> da unidade já manda: a PRÓXIMA mensagem é só sobre a taxa, sem nome nem telefone e sem dizer que a
+ * vaga está garantida; o nome e o cadastro entram com o comprovante. Pedir o nome «para deixar reservado» logo depois do horário era o contrário (o paciente achava a vaga garantida sem pagar).
+ * Uma frase só, para a lista do <falta_para_agendar>, a etapa, o <valor_e_horario>, o roteiro e a conduta do CRM dizerem o MESMO.
+ */
+export const PASSO_DA_TAXA_DEPOIS_DO_HORARIO =
+  'escolhido o horário, a PRÓXIMA mensagem é só sobre a taxa de agendamento (o antecipado no Pix, a chave Pix e o pedido do comprovante), sem pedir nome nem telefone e sem dizer que a vaga está garantida ou reservada; o nome completo só vem depois do comprovante (ver <agendamento>)';
+
+/**
+ * O mesmo passo DEPOIS que a chave Pix já foi enviada (Boa Vista): a etapa fica em «confirmar» até a leitura de imagem aceitar o comprovante, e dizer a cada turno «a próxima mensagem é só a taxa» fazia a Sofia
+ * reenviar a chave a quem só perguntou o endereço. Com a chave já enviada: responde o que ele perguntou, lembra do comprovante em UMA frase e só reenvia a chave se ele pedir.
+ */
+export const PASSO_DA_TAXA_COM_A_CHAVE_JA_ENVIADA =
+  'a chave Pix JÁ foi enviada nesta conversa: NÃO a reenvie, nem repita o pedido da taxa por inteiro; responda o que ele perguntou (endereço, dúvida) e lembre do comprovante em UMA frase, sem pedir nome nem telefone e sem dizer que a vaga está garantida ou reservada; reenvie a chave só se ele pedir; o nome completo só vem depois do comprovante (ver <agendamento>)';
+
+/**
+ * A Sofia já mandou a chave Pix da unidade NESTA negociação? UMA conta só, sobre as `falas` ENTREGUES (sem as respostas seguradas que o paciente nunca leu), usada pela etapa, pelo `<falta_para_agendar>`
+ * e pelos exemplos: a mesma fonte, para a etapa e a lista nunca discordarem (uma dizendo «não reenvie» e a outra «peça a taxa»). Só conta a chave dita DEPOIS da última oferta de horários DIFERENTES (um lembrete do mesmo horário não reabre a janela; quem volta para remarcar,
+ * com uma chave de um agendamento antigo na conversa, recebe a chave de novo); sem oferta de horários na conversa: falso. Compara só letras e números (CPF/CNPJ com ou sem pontuação, e-mail, telefone,
+ * inclusive o celular escrito sem o 55). Sem chave cadastrada: falso.
+ */
+export function chavePixJaEnviada(falas: ReadonlyArray<{ papel: string; texto: string }>, pixKey: string | null | undefined, agoraLocal: string): boolean {
+  const norma = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}@]/gu, '');
+  const chave = norma(pixKey ?? '');
+  if (chave.length < 8) return false;
+  const chaves = /^55\d{10,11}$/.test(chave) ? [chave, chave.slice(2)] : [chave];
+  // A janela abre na última fala da Sofia que traz um horário DIFERENTE dos da oferta em curso: o lembrete que repete o MESMO horário escolhido (ou a própria mensagem da chave, que o cita) não reabre a janela
+  let ultimaOferta = -1;
+  let emCurso: Array<{ data: string | null; hora: string }> = [];
+  // o mesmo horário escrito com e sem a data («quinta, 08/01, às 9h» e «às 9h») é o MESMO horário
+  const mesmo = (a: { data: string | null; hora: string }, b: { data: string | null; hora: string }) => a.hora === b.hora && (a.data === null || b.data === null || a.data === b.data);
+  falas.forEach((f, i) => {
+    if (f.papel !== 'ia') return;
+    const ofertas = horariosOferecidos(f.texto, agoraLocal);
+    if (ofertas.length === 0) return;
+    if (ultimaOferta < 0 || ofertas.some((h) => !emCurso.some((c) => mesmo(h, c)))) {
+      ultimaOferta = i;
+      emCurso = ofertas.map((h) => ({ data: h.data, hora: h.hora }));
+    }
+  });
+  if (ultimaOferta < 0) return false;
+  return falas.slice(ultimaOferta).some((f) => f.papel === 'ia' && chaves.some((c) => norma(f.texto).includes(c)));
 }
 
 /**
@@ -130,6 +177,9 @@ export function renderValorEHorario(j: JeitoDaConversa, frase?: string | null): 
     ? '3. DOIS horários reais (chame consultar_horarios antes de escrever; se ele disse um período, os dois são desse período) e, logo depois deles, em UMA frase, o pedido do antecipado\n     no Pix (a «taxa de agendamento») para GARANTIR o horário (a taxa é obrigatória e abate do total; a vaga só existe depois do pagamento). Sem a chave Pix agora: ela vai na mensagem seguinte, depois que ele escolher o horário (ver <agendamento>);'
     : '3. DOIS horários reais (chame consultar_horarios antes de escrever; se ele disse um período, os dois são desse período);';
   const regraDaTaxa = taxa ? `\n${linhaDaTaxaObrigatoria}` : '';
+  const quandoPedeONome = taxa
+    ? `O nome completo você NÃO pede antes da taxa: ${PASSO_DA_TAXA_DEPOIS_DO_HORARIO}. Se a chave Pix JÁ foi enviada nesta conversa (veja as suas mensagens anteriores), NÃO a reenvie nem repita o pedido da taxa: responda o que ele perguntou e só lembre do comprovante; reenvie a chave só se ele pedir.`
+    : 'O nome completo você pede DEPOIS que\n  ele escolher o horário (nunca antes do valor).';
   return `<valor_e_horario>
 (ALTA PRIORIDADE — ${origemDaRegra(j)}. Vale mais que <instrucoes_extras>, <conversao>,
 <falta_para_agendar>, o roteiro e os modelos de mensagem quando falam de preço ou de perguntas depois da dor.)
@@ -145,8 +195,7 @@ export function renderValorEHorario(j: JeitoDaConversa, frase?: string | null): 
      termine com "qual fica melhor?".
 - CONTOU A DOR SEM PERGUNTAR O VALOR: a mesma mensagem acima (acolher, valor da consulta, dois horários reais).
 - Depois da dor NÃO faça pergunta de impacto (sono, trabalho, o que deixou de fazer), nem outra pergunta de sintoma, nem
-  "manhã ou tarde?" no lugar dos horários, e nunca "antes de te passar o valor". O nome completo você pede DEPOIS que
-  ele escolher o horário (nunca antes do valor).
+  "manhã ou tarde?" no lugar dos horários, e nunca "antes de te passar o valor". ${quandoPedeONome}
 ${linhaDoSinalDeAlerta(j)}${regraDaTaxa}
 </valor_e_horario>`;
 }
