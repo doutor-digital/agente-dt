@@ -1,4 +1,5 @@
 import type { Espera } from './checks.js';
+import { CASOS_DEZEMBRO } from './banco-dezembro.js';
 
 /**
  * O banco de conversas douradas.
@@ -28,7 +29,7 @@ export interface Caso {
   espera: Espera;
 }
 
-export const BANCO: Caso[] = [
+const BANCO_BASE: Caso[] = [
   {
     id: 'fim-de-semana-nao-transfere',
     titulo: 'Sábado, sem SDR na clínica, paciente com dor',
@@ -937,3 +938,6 @@ export const BANCO: Caso[] = [
     },
   },
 ];
+
+/** O banco inteiro: os casos de outubro–novembro acima + a bateria de dezembro (`banco-dezembro.ts`). */
+export const BANCO: Caso[] = [...BANCO_BASE, ...CASOS_DEZEMBRO];

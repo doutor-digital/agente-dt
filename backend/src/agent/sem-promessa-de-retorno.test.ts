@@ -89,6 +89,7 @@ const EXCECOES: ReadonlyArray<{ arquivo: string; trecho: RegExp; motivo: string 
   { arquivo: 'eval/mossoro.ts', trecho: /"vou confirmar com a equipe" aqui é venda perdida/, motivo: 'critério do avaliador: CONDENA a frase' },
   { arquivo: 'lib/automacoes.ts', trecho: /./, motivo: 'catálogo da tela de automações: texto para gente ler no painel, não vai ao modelo nem ao paciente' },
   { arquivo: 'lib/demo-hortolandia/pacientes.ts', trecho: /./, motivo: 'conversa fictícia da demonstração (dado de exemplo)' },
+  { arquivo: 'eval/banco-dezembro.ts', trecho: /./, motivo: 'casos de avaliação (bateria 26/12): a lista RETORNO, os títulos e os «porque» CONDENAM a promessa de retorno; nada aqui vai ao modelo nem ao paciente' },
 ];
 
 function* arquivosDeCodigo(dir: string): Generator<string> {

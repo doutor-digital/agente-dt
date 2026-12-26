@@ -1,6 +1,6 @@
 import type { Unit } from '@prisma/client';
 import { preencherLacunas } from './lacunas.js';
-import { semMarcadorDoRoteiro } from './sem-marcador-do-roteiro.js';
+import { semMarcadorDeNome, semMarcadorDoRoteiro } from './sem-marcador-do-roteiro.js';
 import { roteiroDeConversaDaUnidade } from './roteiro-de-conversa.js';
 import { convenioDaUnidade, corrigirPrecoDoConvenio } from './preco-convenio.js';
 import { corrigirSinalErrado, corrigirValorAntecipado } from './valor-antecipado.js';
@@ -482,6 +482,17 @@ export function aplicarGuardrail(text: string, unit: Unit, contexto: ContextoDoG
         return { text: fraseDaUnidade(unit.slug, 'fallback-lacuna'), triggered, rewritten: true };
       }
       texto = marcador.texto;
+      reescreveu = true;
+    }
+  }
+
+  // Fora do roteiro, o manual da unidade também tem «{nome}» («Há quanto tempo, {nome}?»): marcador SÓ de nome sai com a vírgula e o resto fica (bateria
+  // 26/12, Imperatriz: «Entendo, {nome não sei ainda}...» virava a recusa inteira das lacunas). Marcador de outro dado segue para as lacunas como antes.
+  if (roteiroDeConversaDaUnidade(unit) === '') {
+    const semNome = semMarcadorDeNome(texto);
+    if (semNome !== null) {
+      triggered.push('marcador_de_nome');
+      texto = semNome;
       reescreveu = true;
     }
   }
