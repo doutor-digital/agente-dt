@@ -1377,7 +1377,7 @@ function paraRenderizar(regra: string, c: ConversaRegua): ConversaRegua {
 }
 
 /**
- * Até quando a regra ainda vale. Com `janelas` PRÓPRIAS (a unidade fecha sábado e domingo e feriado), o follow-up que vence com a régua fechada espera a próxima abertura:
+ * Até quando a regra ainda vale. Com `janelas` PRÓPRIAS (a unidade escreveu a sua, que pode fechar fim de semana e feriado), o follow-up que vence com a régua fechada espera a próxima abertura:
  * vale até 12 h DEPOIS dela, como o degrau do Perdido já fazia (F1). Isso vale TAMBÉM para as regras com prazo próprio (`limiteMs`: reativação, esquecidos, aniversário), cujo
  * prazo contado do alvo ficava menor que o fechamento (feriado colado no fim de semana fecha a janela por mais de 3 dias e, como cada degrau exige o anterior, matava a escada
  * inteira): o prazo é o MAIOR entre o dele e «abertura + 12 h». As regras que falam de «hoje» não esperam.
@@ -1439,7 +1439,7 @@ export function decidirRegua(c: ConversaRegua, memoria: Memoria, agora: Date, un
       if (agora.getTime() - limite.getTime() <= JANELA_DO_LOG_PERDIDA_MS) perdidas.push(k.regra);
       continue;
     }
-    // a janela da REGRA: serviço e notas internas na de sempre; follow-up/resgate na da unidade (seg–sex 07–21 h na rede da Suzanne). Sem `janelas`, a de sempre para todos.
+    // a janela da REGRA: serviço e notas internas na de sempre; follow-up/resgate na da unidade (todo dia 08–21 h na rede da Suzanne). Sem `janelas`, a de sempre para todos.
     if (!(ajustes?.janelas ? janelaEstaAberta(agora, janelaDaRegra(k.regra, ajustes.janelas)) : aberta)) continue;
     // horário próprio do robô (aniversário: 9–12 h de Belém), além da janela de sempre
     if (k.janela) {

@@ -97,7 +97,7 @@ async function portasReais(caixa: number, slug: string): Promise<PortasDosCampos
       return chat.valoresDoAtributo('motivo_nao_agendamento');
     },
     async ajustesDaRegua() {
-      // com as janelas da unidade (fuso e follow-up seg–sex da rede da Suzanne): o prazo de cada regra tem de ser o MESMO do worker (`limiteDe`)
+      // com as janelas da unidade (fuso e janela de follow-up própria): o prazo de cada regra tem de ser o MESMO do worker (`limiteDe`)
       const regua = (await ajustesDaUnidade(bancoDosRobos(), slug)).regua;
       const u = await unidade();
       const cfg = await prisma.unitChatwoot.findUnique({ where: { unitId: u.id }, select: { reguaJanela: true } });
