@@ -94,8 +94,11 @@ export interface FollowUpArgs {
   /** O degrau é da escada de pagamento (a consulta JÁ está marcada): a nova tentativa não oferece ver horários. */
   escadaDePagamento?: boolean;
   /** o modelo RESPONDEU e nada passou pelas travas da régua (inclui resposta vazia: a chamada foi paga do mesmo jeito). O retorno é `null` como nos outros casos (modelo fora do ar, teto do mês…): é isto que os separa. */
-  aoBarrar?: () => void;
+  aoBarrar?: (motivo: MotivoDaBarrada) => void;
 }
+
+/** Qual trava barrou, nas chaves que `instrucaoParaEvitar` entende (vai para o modelo na nova tentativa da escada). */
+export type MotivoDaBarrada = 'tamanho' | 'bastidor' | 'promessa-de-vaga' | 'hora-errada' | 'preco-ou-lacuna';
 
 /**
  * A linha da instrução sobre o NOME (item 15 da lista da rede, 21/10/2026). O modelo só vê a conversa; o nome
@@ -162,14 +165,18 @@ export function regraDePagamento(unit: Pick<Unit, 'acceptsAdvancePayment' | 'spi
  */
 export async function tratarTextoDaRegua(
   texto: string,
-  args: { unit: Unit; base: string; contato: string | null; rede: UnidadeDaRede[]; leadId: number; rotulo: string },
+  args: { unit: Unit; base: string; contato: string | null; rede: UnidadeDaRede[]; leadId: number; rotulo: string; aoBarrar?: (motivo: MotivoDaBarrada) => void },
 ): Promise<string | null> {
   const { unit, base, contato, rede } = args;
   // A régua sai pelo Salesbot, sem botões: a linha [[botoes: …]] da regra global
   // vazou como texto em Taubaté (12/09/2026). Aqui ela só é removida.
   // "Dra. Sofia" → "Sofia" nas clínicas Doutor Hérnia (decisão do João, 21/10) — ver rede-doutor-hernia.ts.
   const limpo = semDraSofiaNaDH(extrairBotoes(texto).texto.replace(/^["']|["']$/g, ''), unit, rede);
-  if (!limpo || limpo.length > 600) return null;
+  const barrar = (motivo: MotivoDaBarrada): null => {
+    args.aoBarrar?.(motivo);
+    return null;
+  };
+  if (!limpo || limpo.length > 600) return barrar('tamanho');
 
   // A régua não passava pelo guardrail: ia do modelo direto pro Kommo, sem
   // checagem de preço nem de lacuna. Aqui ela passa — e com uma diferença do
@@ -195,7 +202,7 @@ export async function tratarTextoDaRegua(
       { unit: unit.slug, leadId: args.leadId, tipo: vazou.tipo, trecho: vazou.trecho },
       `${args.rotulo}: ${explicarVazamento(vazou)} — nada enviado`,
     );
-    return null;
+    return barrar('bastidor');
   }
   // "Deixo um horário guardado pra você" sem consulta: silêncio e o próximo degrau, como no vazamento.
   const reservaFalsa = await reservaFalsaNoDegrau(tratado, { unitId: unit.id, leadId: args.leadId, fuso: fusoDaUnidade(unit) });
@@ -204,7 +211,7 @@ export async function tratarTextoDaRegua(
       { unit: unit.slug, leadId: args.leadId, trecho: reservaFalsa },
       `${args.rotulo}: disse que deixou horário reservado e não há consulta — nada enviado`,
     );
-    return null;
+    return barrar('promessa-de-vaga');
   }
   // Dia e hora oferecidos sem consulta: a régua não vê a agenda, então é inventado — silêncio e o próximo degrau.
   const inventado = await horarioInventadoNoDegrau(tratado, { unitId: unit.id, leadId: args.leadId, fuso: fusoDaUnidade(unit) });
@@ -213,7 +220,7 @@ export async function tratarTextoDaRegua(
       { unit: unit.slug, leadId: args.leadId, horarios: inventado, texto: tratado },
       `${args.rotulo}: ofereceu horário sem consultar a agenda — nada enviado`,
     );
-    return null;
+    return barrar('hora-errada');
   }
   // A régua também fala com quem recebeu o disparo de campanha: o R$ da oferta dele não pode virar o da ficha (o bug do R$ 150).
   const oferta = await ofertaDoLead(unit.id, args.leadId).catch((err) => {
@@ -226,7 +233,7 @@ export async function tratarTextoDaRegua(
       { unit: unit.slug, leadId: args.leadId, motivos: guard.triggered, texto: tratado },
       `${args.rotulo}: guardrail barrou o degrau — nada enviado`,
     );
-    return null;
+    return barrar('preco-ou-lacuna');
   }
   // O guardrail da régua não recebe lastro de data (buscá-lo seria uma consulta nova ao banco): a chave `dia-da-semana-pela-data` NÃO troca aqui, só anota `data_sem_lastro` (ver dia-da-semana-lastro.ts).
   // a troca da saudação pela hora e a do dia da semana pela data não contam como `rewritten` (guardrail.ts), mas o texto delas vale aqui; anotam (códigos, par e data, por cartão), no seco e no ligado
@@ -250,9 +257,15 @@ export function instrucaoParaEvitar(rotulo: string, contexto: { ultimoDegrau?: b
     'promessa-de-vaga': 'uma vaga ou um horário disponível',
     'endereco-outro': 'um endereço ou cidade',
     'link-de-fora': 'um link',
+    'preco-ou-lacuna': 'um preço ou um dado que você não tem, ou deixava uma lacuna',
+  };
+  // barradas da trava da régua que não são «afirmar dado»
+  const frases: Record<string, string> = {
+    bastidor: 'trazia bastidor (anotação para a equipe ou raciocínio) em vez de só a mensagem ao paciente',
+    tamanho: 'vinha vazia ou longa demais (o limite é 600 caracteres)',
   };
   const motivo = rotulo.replace(/^texto-recusado:/, '');
-  const porque = `Sua tentativa anterior foi descartada porque afirmava ${o[motivo] ?? 'um dado que você não tem'}.`;
+  const porque = `Sua tentativa anterior foi descartada porque ${frases[motivo] ?? `afirmava ${o[motivo] ?? 'um dado que você não tem'}`}.`;
   if (contexto.escadaDePagamento) {
     return `${porque} A consulta deste paciente JÁ está marcada: não ofereça ver horários. Fale só da consulta marcada e do prazo para pagar (a véspera da consulta); não cite outra data, outro horário, dia da semana, endereço, link nem vaga.${contexto.ultimoDegrau ? ' Não faça pergunta.' : ''}`;
   }
@@ -542,10 +555,11 @@ export async function runAgentFollowUp(args: FollowUpArgs): Promise<string | nul
       if (deNovo) logger.warn({ unit: unit.slug, leadId: args.leadId, deslize: deNovo, consultaMarcada: contexto.consultaMarcada }, 'follow-up: escorregou de novo no contexto — segue a 2ª tentativa');
     }
 
-    const tratado = await tratarTextoDaRegua(texto, { unit, base, contato, rede, leadId: args.leadId, rotulo: 'follow-up' });
+    let motivo: MotivoDaBarrada = 'tamanho'; // sem trava que se anuncie, o que sobra é texto vazio
+    const tratado = await tratarTextoDaRegua(texto, { unit, base, contato, rede, leadId: args.leadId, rotulo: 'follow-up', aoBarrar: (m) => void (motivo = m) });
     // `!tratado`, não `=== null`: se as travas esvaziarem o texto ('') nada sai e a chamada foi paga do mesmo jeito
     if (tratado) return tratado;
-    args.aoBarrar?.();
+    args.aoBarrar?.(motivo);
     return null;
   } catch (err) {
     logger.warn({ err: String(err), unit: unit.slug, leadId: args.leadId }, 'follow-up: modelo falhou');

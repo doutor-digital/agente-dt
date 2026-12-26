@@ -5,7 +5,7 @@ import { logger } from './logger.js';
 import { createKommoClient } from '../services/kommo.service.js';
 import { decisaoDeCobrancaDoLead, MOTIVO_PARADA_LEITURA } from '../services/kommo-talks.service.js';
 import { emPausa } from './pausa-unidade.js';
-import { MOTIVO_ESCADA_CONCLUIDA, ehIntocavel } from './follow-up-presets.js';
+import { MOTIVO_ESCADA_CONCLUIDA, MOTIVO_PULADO_SEM_ENVIO, ehIntocavel } from './follow-up-presets.js';
 import { ehFeriadoNacionalAgora } from './feriados.js';
 import { carimbarContato } from '../services/lead-memory.service.js';
 import { carimbarSemResposta } from '../services/lead-metrics.service.js';
@@ -19,7 +19,8 @@ import { sinalDaUnidade } from '../agent/prompt-composer.js';
 import { decisaoDaTrava, estadoDoJaEPaciente, pacienteNoCartao, type MotivoDePaciente } from './ja-e-paciente.js';
 import { registrarSimulacao } from './so-no-papel.js';
 import { desfechoImpossivel, motivoParaEvitar, passarPeloPortaoDoDegrau } from './follow-up-um-cerebro.js';
-import { anotarBarrado, esquecerBarrado } from './follow-up-um-cerebro-recusas.js';
+import { anotarBarrado, esquecerBarrado, motivoDaBarrada } from './follow-up-um-cerebro-recusas.js';
+import type { MotivoDaBarrada } from '../agent/follow-up.js';
 import { optOut } from './etiquetas-auto.js';
 import { conversaPediuParaSair, MOTIVO_OPT_OUT_NO_CARTAO, MOTIVO_PEDIU_PARA_SAIR, vereditoNaHoraDoEnvio } from './follow-up-trava-final.js';
 import { funilComercial } from './ponte-cartao.js';
@@ -33,7 +34,7 @@ const MOTIVO_CONSULTA_MARCADA = 'consulta marcada';
  * Motivos que a ESCADA grava sobre o ESTADO dela (acabou, a janela de 24 h fechou, houve consulta/equipe/resposta por fora naquele momento) — não são uma decisão sobre o
  * paciente, e `addMessage` nunca os limpa. Não impedem a reativação pós-handoff: ela tem as travas dela, com data (consulta no vínculo, fala da equipe DESDE o handoff).
  */
-const MOTIVOS_DE_ESTADO_DA_ESCADA: ReadonlySet<string> = new Set([MOTIVO_ESCADA_CONCLUIDA, MOTIVO_JANELA_FECHOU, MOTIVO_CONSULTA_MARCADA, ...Object.values(MOTIVO_PARADA_LEITURA)]);
+const MOTIVOS_DE_ESTADO_DA_ESCADA: ReadonlySet<string> = new Set([MOTIVO_ESCADA_CONCLUIDA, MOTIVO_PULADO_SEM_ENVIO, MOTIVO_JANELA_FECHOU, MOTIVO_CONSULTA_MARCADA, ...Object.values(MOTIVO_PARADA_LEITURA)]);
 
 /** O motivo de parada que TAMBÉM barra a reativação (SAIR, irritação, opt-out, já é paciente, motivo de perda que não recebe follow-up…), ou null. */
 export function motivoQueBarraAReativacao(motivo: string | null | undefined): string | null {
@@ -882,10 +883,11 @@ export async function vereditoAgora(
 }
 
 /**
- * Textos SEGUIDOS de um degrau que a trava da régua pode barrar antes de o degrau ser pulado (o mesmo teto da reativação). Sem isso o degrau volta a cada varredura (60 s) com 1 ou 2
- * chamadas de IA por volta. Modelo fora do ar, leitura que falhou e «esperar» do último portão não contam.
+ * Textos SEGUIDOS de um degrau que a trava da régua pode barrar antes de o degrau ser pulado. Sem teto o degrau volta a cada varredura (60 s) com 1 ou 2 chamadas de IA por volta.
+ * 5, e não 3: medido em 30 dias, o degrau barrado muitas vezes acaba saindo numa tentativa seguinte; e agora o modelo recebe o motivo da barrada na nova tentativa.
+ * Modelo fora do ar, leitura que falhou e «esperar» do último portão não contam.
  */
-export const MAX_BARRADOS_POR_DEGRAU = 3;
+export const MAX_BARRADOS_POR_DEGRAU = 5;
 
 /**
  * Gera e envia um degrau. O degrau JÁ foi reservado na conversa (followUpStep
@@ -918,22 +920,27 @@ export async function enviarDegrau(
   }
 
   // O degrau fica pulado (o passo já foi reservado: não se devolve). Se era o ÚLTIMO, a escada fecha como se tivesse saído (parados e o carimbo «Sem resposta» dependem disto).
-  // Só fecha se a conversa ainda está como foi reservada: enquanto a IA escrevia, o paciente pode ter respondido ou outra trava ter gravado o motivo de parada.
-  const reservada = { id: conv.id, followUpStep: indice + 1, followUpStoppedReason: null };
+  // Degrau PULADO (portão ou trava): o passo fica avançado, mas nada saiu. `followUpLastAt` volta ao do último envio de verdade (como no degrau de Pix pulado) e, no
+  // último degrau, só quem já foi cobrado vira «escada concluída» + «Sem resposta» (senão os parados levam a PERDIDO quem nunca recebeu nada). A escrita só vale se a
+  // conversa ainda está como foi reservada: enquanto a IA escrevia, o paciente pode ter respondido ou outra trava ter gravado o motivo de parada.
   const pularDegrau = async (u: Unit) => {
-    if (indice + 1 < totalDegraus) return;
-    const fechou = await prisma.conversation.updateMany({ where: reservada, data: { followUpStoppedReason: MOTIVO_ESCADA_CONCLUIDA } });
-    if (fechou.count !== 1) return;
+    const ultimo = indice + 1 >= totalDegraus;
+    const houveEnvio = conv.followUpLastAt !== null;
+    const gravou = await prisma.conversation.updateMany({
+      where: { id: conv.id, followUpStep: indice + 1, followUpStoppedReason: null },
+      data: { followUpLastAt: conv.followUpLastAt, ...(ultimo ? { followUpStoppedReason: houveEnvio ? MOTIVO_ESCADA_CONCLUIDA : MOTIVO_PULADO_SEM_ENVIO } : {}) },
+    });
+    if (gravou.count !== 1 || !ultimo || !houveEnvio) return;
     carimbarContato(unit.id, leadId, { desfecho: 'sumiu' });
     void carimbarSemResposta(u, leadId, createKommoClient(u));
   };
 
   try {
     const { runAgentFollowUp } = await import('../agent/follow-up.js');
-    let barrado = false;
+    let barrado: MotivoDaBarrada | null = null;
     const texto = await runAgentFollowUp({
-      aoBarrar: () => {
-        barrado = true;
+      aoBarrar: (motivo) => {
+        barrado = motivo;
       },
       unitId: unit.id,
       leadId,
@@ -941,23 +948,20 @@ export async function enviarDegrau(
       intencao: degrau.intencao,
       ultimoDegrau: indice === totalDegraus - 1,
       tituloDoCartao,
-      // só existe depois de uma recusa do portão (chave ligada): sem ela é `null` e o prompt é o de sempre
-      evitar: motivoParaEvitar(unit.slug, conv.id, indice),
+      // só existe depois de uma barrada da trava ou de uma recusa do portão (chave ligada): sem elas é `null` e o prompt é o de sempre
+      evitar: motivoDaBarrada(conv.id, indice) ?? motivoParaEvitar(unit.slug, conv.id, indice),
       escadaDePagamento: degrau.pularSePagou === true || degrau.soPix === true,
     });
     if (!texto) {
-      // o modelo escreveu e a trava barrou: conta. Na 3ª seguida o degrau é pulado, como na 2ª recusa do portão.
-      if (barrado && anotarBarrado(conv.id, indice) >= MAX_BARRADOS_POR_DEGRAU) {
+      // o modelo escreveu e a trava barrou: conta. Na 5ª seguida o degrau é pulado, como na 2ª recusa do portão.
+      if (barrado && anotarBarrado(conv.id, indice, barrado) >= MAX_BARRADOS_POR_DEGRAU) {
         const u = await prisma.unit.findUnique({ where: { id: unit.id } });
         if (u) {
           logger.warn(
-            { unit: unit.slug, leadId, degrau: indice + 1, barrados: MAX_BARRADOS_POR_DEGRAU, ultimo: indice + 1 >= totalDegraus },
-            'follow-up: degrau pulado — a trava da régua barrou o texto 3 vezes seguidas',
+            { unit: unit.slug, leadId, degrau: indice + 1, barrados: MAX_BARRADOS_POR_DEGRAU, motivo: barrado, ultimo: indice + 1 >= totalDegraus },
+            `follow-up: degrau pulado — a trava da régua barrou o texto ${MAX_BARRADOS_POR_DEGRAU} vezes seguidas`,
           );
-          // Nada saiu neste degrau: `followUpLastAt` volta a ser o do último envio de verdade (como no degrau de Pix pulado). Sem nenhum envio, não há
-          // «Sem resposta» para carimbar: o fechamento pela janela e os parados levariam para PERDIDO quem nunca recebeu cobrança.
-          await prisma.conversation.updateMany({ where: reservada, data: { followUpLastAt: conv.followUpLastAt } });
-          if (conv.followUpLastAt !== null) await pularDegrau(u);
+          await pularDegrau(u);
           esquecerBarrado(conv.id, indice);
           return;
         }
