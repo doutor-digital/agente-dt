@@ -32,7 +32,7 @@ const MOTIVO_CONSULTA_MARCADA = 'consulta marcada';
 
 /**
  * Motivos que a ESCADA grava sobre o ESTADO dela (acabou, a janela de 24 h fechou, houve consulta/equipe/resposta por fora naquele momento) — não são uma decisão sobre o
- * paciente, e `addMessage` nunca os limpa. Não impedem a reativação pós-handoff: ela tem as travas dela, com data (consulta no vínculo, fala da equipe DESDE o handoff).
+ * paciente. `addMessage` só limpa o «degrau pulado sem envio anterior» (o paciente voltou a escrever); os outros ficam. Não impedem a reativação pós-handoff: ela tem as travas dela, com data (consulta no vínculo, fala da equipe DESDE o handoff).
  */
 const MOTIVOS_DE_ESTADO_DA_ESCADA: ReadonlySet<string> = new Set([MOTIVO_ESCADA_CONCLUIDA, MOTIVO_PULADO_SEM_ENVIO, MOTIVO_JANELA_FECHOU, MOTIVO_CONSULTA_MARCADA, ...Object.values(MOTIVO_PARADA_LEITURA)]);
 
@@ -922,16 +922,34 @@ export async function enviarDegrau(
   // Degrau PULADO (portão ou trava): o passo fica avançado, mas nada saiu. `followUpLastAt` volta ao do último envio de verdade (como no degrau de Pix pulado) e, no
   // último degrau, só quem já foi cobrado vira «escada concluída» + «Sem resposta» (senão os parados levam a PERDIDO quem nunca recebeu nada). A escrita só vale se a
   // conversa ainda está como foi reservada: enquanto a IA escrevia, o paciente pode ter respondido ou outra trava ter gravado o motivo de parada.
-  const pularDegrau = async (u: Unit) => {
+  // Antes de FECHAR a escada vale o mesmo último portão do envio (`vereditoAgora`): os parados não olham pausa, então o carimbo em quem a equipe assumiu levaria a PERDIDO.
+  // false = o portão não deixou fechar (o degrau voltou, ou a escada parou por pedido de saída / opt-out).
+  const pularDegrau = async (u: Unit): Promise<boolean> => {
     const ultimo = indice + 1 >= totalDegraus;
     const houveEnvio = conv.followUpLastAt !== null;
+    if (ultimo && houveEnvio) {
+      const veredito = await vereditoAgora(u, conv.id, leadId, indice + 1, reservadoEm, createKommoClient(u));
+      if (veredito.tipo !== 'mandar') {
+        logger.info({ unit: unit.slug, conversationId: conv.id, leadId, degrau: indice + 1, motivo: veredito.motivo }, 'follow-up: último degrau pulado, mas a escada não fechou agora');
+        if (veredito.tipo === 'parar') {
+          await prisma.conversation.updateMany({ where: { id: conv.id, followUpStep: indice + 1 }, data: { followUpLastAt: conv.followUpLastAt } });
+          await pararPorSaida(unit.slug, conv, veredito.motivo, 'envio');
+        } else if (veredito.devolverPasso) {
+          // condicionado, ao contrário do `devolver()`: se o paciente escreveu durante a releitura, a escada já recomeçou e o passo antigo não pode voltar por cima
+          await prisma.conversation.updateMany({ where: { id: conv.id, followUpStep: indice + 1, followUpStoppedReason: null }, data: { followUpStep: conv.followUpStep, followUpLastAt: conv.followUpLastAt } });
+        }
+        return false;
+      }
+    }
     const gravou = await prisma.conversation.updateMany({
       where: { id: conv.id, followUpStep: indice + 1, followUpStoppedReason: null },
       data: { followUpLastAt: conv.followUpLastAt, ...(ultimo ? { followUpStoppedReason: houveEnvio ? MOTIVO_ESCADA_CONCLUIDA : MOTIVO_PULADO_SEM_ENVIO } : {}) },
     });
-    if (gravou.count !== 1 || !ultimo || !houveEnvio) return;
-    carimbarContato(unit.id, leadId, { desfecho: 'sumiu' });
-    void carimbarSemResposta(u, leadId, createKommoClient(u));
+    if (gravou.count === 1 && ultimo && houveEnvio) {
+      carimbarContato(unit.id, leadId, { desfecho: 'sumiu' });
+      void carimbarSemResposta(u, leadId, createKommoClient(u));
+    }
+    return true;
   };
 
   try {
@@ -956,12 +974,14 @@ export async function enviarDegrau(
       if (barrado && anotarBarrado(conv.id, indice, barrado) >= MAX_BARRADOS_POR_DEGRAU) {
         const u = await prisma.unit.findUnique({ where: { id: unit.id } });
         if (u) {
-          logger.warn(
-            { unit: unit.slug, leadId, degrau: indice + 1, barrados: MAX_BARRADOS_POR_DEGRAU, motivo: barrado, ultimo: indice + 1 >= totalDegraus },
-            `follow-up: degrau pulado — a trava da régua barrou o texto ${MAX_BARRADOS_POR_DEGRAU} vezes seguidas`,
-          );
-          await pularDegrau(u);
-          esquecerBarrado(conv.id, indice);
+          // o portão final não deixou fechar: a conta fica, senão o degrau devolvido ganharia mais 5 chamadas de IA
+          if (await pularDegrau(u)) {
+            logger.warn(
+              { unit: unit.slug, leadId, degrau: indice + 1, barrados: MAX_BARRADOS_POR_DEGRAU, motivo: barrado, ultimo: indice + 1 >= totalDegraus },
+              `follow-up: degrau pulado — a trava da régua barrou o texto ${MAX_BARRADOS_POR_DEGRAU} vezes seguidas`,
+            );
+            esquecerBarrado(conv.id, indice);
+          }
           return;
         }
       }

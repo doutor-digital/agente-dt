@@ -11,15 +11,16 @@ import { runAgentFollowUp } from '../agent/follow-up.js';
 import { addMessage } from '../services/conversations.service.js';
 import { enviarDegrau, motivoQueBarraAReativacao } from './follow-up-worker.js';
 import { esquecerRecusasDaConversa, esquecerTodasAsRecusas } from './follow-up-um-cerebro-recusas.js';
+import { MOTIVO_OPT_OUT_NO_CARTAO } from './follow-up-trava-final.js';
 
-const unit = { id: 'u1', slug: 'doutor-hernia-teste', name: 'Teste', llmProvider: 'openai', llmModel: 'gpt-4o-mini', openaiApiKey: null, spineTimezone: 'America/Sao_Paulo', kommoSubdomain: 'teste', kommoAccessToken: 'token-falso-de-teste' };
+const unit = { id: 'u1', slug: 'doutor-hernia-teste', name: 'Teste', llmProvider: 'openai', llmModel: 'gpt-4o-mini', openaiApiKey: null, spineTimezone: 'America/Sao_Paulo', kommoSubdomain: 'teste', kommoAccessToken: 'token-falso-de-teste', followUpEnabled: true, kommoPausedFieldId: 99 };
 const falso = (nome: string, valor: unknown) => Object.defineProperty(prisma, nome, { value: valor, configurable: true });
 
 let contactName = 'Maria';
 /** A conversa como o banco a guarda. */
 const banco = { followUpStep: 0, followUpLastAt: null as Date | null, followUpStoppedReason: null as string | null };
 falso('unit', { findUnique: async () => unit, findMany: async () => [] });
-falso('message', { create: async () => ({}), findMany: async () => [{ role: 'user', content: 'Quero marcar a consulta', createdAt: new Date() }], findFirst: async () => null });
+falso('message', { create: async () => ({}), findMany: async () => [{ role: 'user', content: 'Quero marcar a consulta', createdAt: new Date() }], findFirst: async () => ({ role: 'assistant', createdAt: new Date(0) }) });
 falso('conversation', {
   findUnique: async () => ({ contactName, ...banco }),
   update: async ({ data }: { data: Partial<typeof banco> }) => Object.assign(banco, data),
@@ -33,9 +34,15 @@ let carimbos = 0;
 falso('leadMemory', { findUnique: async () => null, upsert: async () => void carimbos++ });
 falso('spineLeadLink', { findFirst: async () => null, findUnique: async () => null, findMany: async () => [] });
 
+/** O cartão como o Kommo (falso) o devolve; null = Kommo fora do ar. */
+let cartao: { id: number; custom_fields_values: unknown[]; _embedded: { tags: Array<{ id: number; name: string }> } } | null;
+let aoLerCartao: () => void = () => {};
+const cartaoLimpo = () => ({ id: 555, custom_fields_values: [], _embedded: { tags: [] } });
 // o cliente do Kommo usa axios (não o `fetch`): sem isto o teste bateria no Kommo de verdade
-axios.defaults.adapter = async () => {
-  throw new Error('Kommo fora do ar (teste)');
+axios.defaults.adapter = async (config) => {
+  aoLerCartao();
+  if (!cartao) throw new Error('Kommo fora do ar (teste)');
+  return { data: cartao, status: 200, statusText: 'OK', headers: {}, config };
 };
 
 let chamadasDeIa = 0;
@@ -64,6 +71,8 @@ beforeEach(() => {
   chamadasDeIa = 0;
   carimbos = 0;
   pedidos = [];
+  cartao = cartaoLimpo();
+  aoLerCartao = () => {};
   delete process.env.FOLLOW_UP_UM_CEREBRO_SLUGS;
   esquecerTodasAsRecusas();
 });
@@ -160,6 +169,54 @@ test('o portão pula o último degrau de quem já foi cobrado: escada concluída
   assert.equal(carimbos, 1);
 });
 
+/** Já houve um envio e o último degrau vai ser pulado; `antesDoPulo` mexe no mundo entre a reserva e o pulo (dentro da última chamada de IA). */
+async function pularOUltimo(portao: boolean, antesDoPulo: () => void): Promise<void> {
+  banco.followUpLastAt = ENVIO_ANTERIOR;
+  if (portao) ligarPortao();
+  const resposta = portao ? LINK : BARRADO;
+  for (let i = 1; i < (portao ? 2 : 5); i++) await varredura(resposta, 1);
+  await varredura(() => {
+    antesDoPulo();
+    return resposta();
+  }, 1);
+}
+
+for (const [quem, portao] of [['a trava', false], ['o portão', true]] as const) {
+  test(`${quem} pula o último degrau com a IA pausada no meio: não carimba, o degrau volta`, async () => {
+    await pularOUltimo(portao, () => void (cartao!.custom_fields_values = [{ field_id: 99, values: [{ value: true }] }]));
+    assert.deepEqual(escada(), [0, null, ENVIO_ANTERIOR]);
+    assert.equal(carimbos, 0);
+  });
+
+  test(`${quem} pula o último degrau de quem ganhou opt-out no meio: para com o motivo do opt-out`, async () => {
+    await pularOUltimo(portao, () => void (cartao!._embedded.tags = [{ id: 1, name: 'NAO_PERTURBAR' }]));
+    assert.deepEqual(escada(), [1, MOTIVO_OPT_OUT_NO_CARTAO, ENVIO_ANTERIOR]);
+    assert.equal(carimbos, 0);
+  });
+
+  test(`${quem} pula o último degrau e a releitura do cartão falha: não fecha agora`, async () => {
+    await pularOUltimo(portao, () => void (cartao = null));
+    assert.deepEqual(escada(), [0, null, ENVIO_ANTERIOR]);
+    assert.equal(carimbos, 0);
+  });
+}
+
+test('paciente escreveu enquanto o cartão era relido: o degrau não volta por cima da escada que recomeçou', async () => {
+  await pularOUltimo(false, () => {
+    cartao = null;
+    aoLerCartao = () => void Object.assign(banco, { followUpStep: 0, followUpLastAt: null });
+  });
+  assert.deepEqual(escada(), [0, null, null]);
+});
+
+test('degrau que não pôde fechar não ganha mais 5 chamadas de IA: na releitura boa, uma barrada basta', async () => {
+  await pularOUltimo(false, () => void (cartao = null));
+  cartao = cartaoLimpo();
+  await varredura(BARRADO, 1);
+  assert.deepEqual([...escada(), chamadasDeIa], [1, 'escada concluída', ENVIO_ANTERIOR, 6]);
+  assert.equal(carimbos, 1);
+});
+
 test('outra trava parou a escada enquanto a IA escrevia: o motivo dela não é sobrescrito', async () => {
   banco.followUpLastAt = ENVIO_ANTERIOR;
   for (let i = 0; i < 4; i++) await varredura(BARRADO, 1);
@@ -190,7 +247,8 @@ test('modelo fora do ar no meio não soma nem zera', async () => {
 });
 
 test('texto barrado e depois texto bom (segurado no último portão): a conta zera', async () => {
-  // o Kommo do teste está fora do ar: o texto bom é escrito, mas o último portão manda esperar e devolve o degrau
+  // Kommo fora do ar: o texto bom é escrito, mas o último portão manda esperar e devolve o degrau
+  cartao = null;
   for (const r of [BARRADO, BARRADO, BARRADO, BARRADO, BOM, BARRADO, BARRADO, BARRADO, BARRADO, BOM]) await varredura(r);
   assert.equal(banco.followUpStep, 0);
   assert.equal(chamadasDeIa, 10);
