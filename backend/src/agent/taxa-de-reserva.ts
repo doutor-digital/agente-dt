@@ -406,6 +406,11 @@ export function insistenciaJaTratada(respostasDaIA: ReadonlyArray<string>): bool
   return respostasDaIA.some(jaEncaminhouAInsistencia);
 }
 
+/** A chave JÁ foi enviada e a resposta pede o nome antes do comprovante: o lembrete do comprovante, sem repetir a chave (o nome só vem depois do comprovante). */
+function lembreteDoComprovante(): string {
+  return 'Assim que você fizer o Pix da taxa, me manda o comprovante aqui pra eu garantir o seu horário. 🙏';
+}
+
 /** O paciente ainda quer pagar na clínica e o modelo disse que pode: o lembrete da taxa, sem repetir a chave nem avisar a equipe de novo. */
 function lembreteDaTaxa(d: DadosDaTaxa): string {
   return `Só lembrando que o horário só fica separado com a taxa de agendamento de ${reais(d.valor)}, por Pix. Quando quiser garantir, é só me avisar que eu te passo a chave. 🙏`;
@@ -778,6 +783,12 @@ export function travaDaTaxaDeReserva(texto: string, dados: DadosDaTaxa | null, c
     return { ...r, motivo: 'horario_sem_comprovante' };
   }
   // A chave já foi enviada (o paciente vai pagar): pedir o nome agora não repete o bloco da taxa a cada turno.
+  // Boa Vista (fonte única da chave): a chave JÁ foi enviada e a resposta pede o nome antes do comprovante → o lembrete do comprovante, sem colar a chave (regra: nome só depois do comprovante).
+  // Só quando o contexto traz a fonte única (`chaveJaEnviada` definido): Caxias e as outras ficam como eram.
+  if (chaveJaEnviada && ctx.chaveJaEnviada !== undefined && pedeDadosAntesDaTaxa(texto, ctx)) {
+    const r = conservandoOResto(texto, dados, (t) => pedeDadosNoTrecho(normalizar(t)) || afirmaNoTrecho(t), lembreteDoComprovante(), lembreteDoComprovante());
+    return { ...r, motivo: 'dados_antes_da_taxa' };
+  }
   if (!chaveJaEnviada && pedeDadosAntesDaTaxa(texto, ctx)) {
     // Sem sobra aproveitável, o pedido da taxa vem sozinho: o texto «o seu horário ainda não está garantido» corrigiria uma promessa que a
     // resposta (só um pedido de nome) não fez.

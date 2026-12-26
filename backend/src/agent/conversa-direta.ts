@@ -21,8 +21,8 @@
  */
 import type { Unit } from '@prisma/client';
 import { automacaoLigada } from '../lib/automacoes-estado.js';
-import { unidadeTemATravaDoValor } from '../lib/automacoes.js';
-import { ehTranscricaoDeComprovante } from '../lib/pagamento-antecipado.js';
+import { UNIDADES_COM_REGRA_DE_PRECO_PROPRIA, unidadeTemATravaDoValor } from '../lib/automacoes.js';
+import { MARCA_ANEXO_NAO_LIDO_DO_TURNO } from './midia-nao-lida.js';
 import { horariosOferecidos } from './horario-oferecido.js';
 import { MOTIVO_DE_SINAL_NO_CRM } from './sinal-de-alerta.js';
 
@@ -114,28 +114,36 @@ export const PASSO_DA_TAXA_COM_A_CHAVE_JA_ENVIADA =
 
 /**
  * O estado da taxa nas falas ENTREGUES (sem as respostas seguradas que o paciente nunca leu): UMA conta só, usada pela etapa, pelo `<falta_para_agendar>`, pelos exemplos e pela trava da chave
- * (`taxa-de-reserva.ts`), para nenhum deles discordar. Três fatos:
- *  - `sinalJaPago`: o paciente JÁ mandou um comprovante lido (foto/PDF, de qualquer data: a mesma prova que a trava da taxa usa). Na REMARCAÇÃO vale o sinal que ele já pagou: nenhum pedido de taxa nem de chave;
+ * (`taxa-de-reserva.ts`), para nenhum deles discordar. Os fatos:
+ *  - `sinalJaPago`: o CÓDIGO ACEITOU o comprovante DESTA negociação (`comprovante.analise.aceito`, lib/comprovante-pix.ts: depois da última marcação/cancelamento, favorecido, valor, data e E2E conferidos),
+ *    passado pelo grafo em `externo.sinalAceito`. NUNCA por texto: comprovante recusado, texto digitado no formato de comprovante e sinal já gasto numa consulta atendida não valem. Vale o sinal: nenhum pedido de taxa nem de chave;
+ *  - `faltouPassada`: o cartão diz que ele faltou à consulta passada (`externo.faltouPassada`). Quem faltou não é decidido aqui (nem taxa, nem «vale o sinal»): passa para a equipe;
  *  - `chavePixJaEnviada`: a Sofia mandou a chave Pix da unidade depois da última oferta de horários DIFERENTES (um lembrete do mesmo horário, com ou sem a data, não reabre a janela; quem volta para
  *    remarcar e AINDA NÃO pagou recebe a chave de novo). Compara só letras e números (CPF/CNPJ com ou sem pontuação, e-mail, telefone, o celular com ou sem o 55). Sem chave cadastrada, sem oferta: falso;
- *  - `anexoDepoisDaChave`: depois da chave chegou foto/PDF do paciente que ainda não é um comprovante lido (a leitura da imagem demora ou falhou): pode ser o comprovante, e pedir a taxa de novo seria errado.
- * Quem já pagou não tem os outros dois (nada é pedido).
+ *  - `anexoDepoisDaChave`: a ÚLTIMA fala do paciente é a marca «[cliente mandou uma imagem ou um arquivo, mas não foi possível ler]» (a leitura falhou) e a chave já foi enviada: pode ser o comprovante e
+ *    ele precisa reenviar; imagem JÁ lida (exame, foto qualquer) não é isto.
+ * Quem já pagou ou faltou não tem os outros fatos (nada é pedido).
  */
 export interface SituacaoDaTaxa {
   sinalJaPago: boolean;
   chavePixJaEnviada: boolean;
   anexoDepoisDaChave: boolean;
+  faltouPassada: boolean;
 }
 
-const ANEXO_DO_PACIENTE = /\[(?:imagem|arquivo) do cliente\]/i;
+const NADA: SituacaoDaTaxa = { sinalJaPago: false, chavePixJaEnviada: false, anexoDepoisDaChave: false, faltouPassada: false };
 
-export function situacaoDaTaxa(falas: ReadonlyArray<{ papel: string; texto: string }>, pixKey: string | null | undefined, agoraLocal: string): SituacaoDaTaxa {
-  if (falas.some((f) => f.papel === 'paciente' && f.texto.split(/(?=\[(?:imagem|arquivo) do cliente\]:)/).some((seg) => ehTranscricaoDeComprovante(seg)))) {
-    return { sinalJaPago: true, chavePixJaEnviada: false, anexoDepoisDaChave: false };
-  }
+export function situacaoDaTaxa(
+  falas: ReadonlyArray<{ papel: string; texto: string }>,
+  pixKey: string | null | undefined,
+  agoraLocal: string,
+  externo: { sinalAceito?: boolean; faltouPassada?: boolean } = {},
+): SituacaoDaTaxa {
+  if (externo.faltouPassada) return { ...NADA, faltouPassada: true };
+  if (externo.sinalAceito) return { ...NADA, sinalJaPago: true };
   const norma = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}@]/gu, '');
   const chave = norma(pixKey ?? '');
-  if (chave.length < 8) return { sinalJaPago: false, chavePixJaEnviada: false, anexoDepoisDaChave: false };
+  if (chave.length < 8) return NADA;
   const chaves = /^55\d{10,11}$/.test(chave) ? [chave, chave.slice(2)] : [chave];
   // A janela abre na última fala da Sofia que traz um horário DIFERENTE dos da oferta em curso: o lembrete que repete o MESMO horário escolhido (ou a própria mensagem da chave, que o cita) não reabre a janela
   let ultimaOferta = -1;
@@ -151,11 +159,30 @@ export function situacaoDaTaxa(falas: ReadonlyArray<{ papel: string; texto: stri
       emCurso = ofertas.map((h) => ({ data: h.data, hora: h.hora }));
     }
   });
-  if (ultimaOferta < 0) return { sinalJaPago: false, chavePixJaEnviada: false, anexoDepoisDaChave: false };
+  if (ultimaOferta < 0) return NADA;
   const janela = falas.slice(ultimaOferta);
   const iChave = janela.findIndex((f) => f.papel === 'ia' && chaves.some((c) => norma(f.texto).includes(c)));
-  if (iChave < 0) return { sinalJaPago: false, chavePixJaEnviada: false, anexoDepoisDaChave: false };
-  return { sinalJaPago: false, chavePixJaEnviada: true, anexoDepoisDaChave: janela.slice(iChave + 1).some((f) => f.papel === 'paciente' && ANEXO_DO_PACIENTE.test(f.texto)) };
+  if (iChave < 0) return NADA;
+  // só a ÚLTIMA fala do paciente (a que o turno vai responder), e só a marca de leitura que FALHOU
+  const ultimaDoPaciente = [...falas].reverse().find((f) => f.papel === 'paciente');
+  const anexo = !!ultimaDoPaciente && janela.indexOf(ultimaDoPaciente) > iChave && ultimaDoPaciente.texto.includes(MARCA_ANEXO_NAO_LIDO_DO_TURNO);
+  return { ...NADA, chavePixJaEnviada: true, anexoDepoisDaChave: anexo };
+}
+
+/**
+ * O que a TRAVA DA CHAVE (`taxa-de-reserva.ts`) recebe como «a chave já foi enviada». SÓ para as unidades de regra de preço própria (Boa Vista): Caxias e as outras (que também têm taxa obrigatória
+ * e a trava) ficam com a conta antiga (devolve `{}`, o contexto não traz o campo). Em Boa Vista vale a fonte única OU a conta antiga (a última resposta da Sofia traz a chave): a chave que saiu antes
+ * de uma oferta de horários reconhecida a janela não vê, a última resposta vê; as duas contas juntas nunca colam a chave onde qualquer uma delas diz que já foi.
+ */
+export function chaveParaATrava(
+  slug: string,
+  falas: ReadonlyArray<{ papel: string; texto: string }>,
+  chave: string,
+  agoraLocal: string,
+  respostaAnterior: string,
+): { chaveJaEnviada?: boolean } {
+  if (!UNIDADES_COM_REGRA_DE_PRECO_PROPRIA.includes(slug)) return {};
+  return { chaveJaEnviada: chavePixJaEnviada(falas, chave, agoraLocal) || respostaAnterior.includes(chave) };
 }
 
 /** A Sofia já mandou a chave Pix da unidade NESTA negociação, e o paciente ainda não pagou? (ver `situacaoDaTaxa`) */
@@ -170,8 +197,11 @@ export function chavePixJaEnviada(falas: ReadonlyArray<{ papel: string; texto: s
  */
 export const PASSO_DO_SINAL_JA_PAGO =
   'o comprovante do sinal JÁ está nesta conversa (remarcação ou novo horário de quem já pagou): vale o sinal que ele já pagou; NÃO peça outra taxa e NÃO mande a chave Pix; confirme o dia e a hora e siga o <agendamento> (cadastro e remarcar_consulta/agendar_consulta)';
+/** Quem FALTOU à consulta passada: não se decide sozinho se algum sinal vale. Nem pede a taxa, nem diz que vale o sinal antigo, nem manda a chave: passa para a equipe. */
+export const PASSO_DE_QUEM_FALTOU =
+  'ele FALTOU à consulta anterior (o cartão diz «não compareceu»): NÃO decida sozinha se algum sinal vale: NÃO peça taxa, NÃO diga que vale o sinal antigo e NÃO mande a chave Pix; diga em UMA frase que a equipe vai ajudar a remarcar e passe para a equipe (pausar_ia com o motivo)';
 export const PASSO_DO_ANEXO_DEPOIS_DA_CHAVE =
-  'a chave Pix JÁ foi enviada e DEPOIS dela chegou um anexo (foto/PDF) que pode ser o comprovante e ainda não foi conferido: NÃO peça a taxa de novo e NÃO reenvie a chave; diga em UMA frase que vai conferir o comprovante; não diga que a vaga está garantida e não chame agendar_consulta até o código aceitar o comprovante';
+  'a chave Pix JÁ foi enviada e DEPOIS dela o paciente mandou um anexo (foto/PDF) que o sistema NÃO conseguiu abrir: pode ser o comprovante. NÃO peça a taxa de novo e NÃO reenvie a chave; diga em UMA frase que ainda não conseguiu abrir o arquivo e peça para ele reenviar o comprovante (ou passe para a equipe se ele não conseguir); NÃO prometa «vou conferir e te falo», não diga que a vaga está garantida e não chame agendar_consulta';
 
 /**
  * A linha do sinal de alerta do <valor_e_horario>. Fala VAGA ("dormência", "formigamento"): a pergunta de UM sinal vem ANTES do valor (a mesma de <falta_para_agendar>), a não ser
