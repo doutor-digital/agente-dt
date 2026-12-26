@@ -182,33 +182,30 @@ function conferirHoras(texto: string, f: FatosDoTexto, achados: Set<MotivoDeRecu
 const TIPOS_DE_VIA: Readonly<Record<string, string>> = { r: 'rua', rua: 'rua', av: 'avenida', avenida: 'avenida', travessa: 'travessa', tv: 'travessa', alameda: 'alameda', rodovia: 'rodovia', rod: 'rodovia', praca: 'praca', estrada: 'estrada' };
 
 /**
- * As ÚNICAS formas em que a cidade de outra unidade passa (texto já normalizado, uma frase por vez; o que sobrar citando a cidade é recusado):
- *  - alternativa com a nossa: «[aqui [mesmo] em] Balsas [mesmo] ou [lá] [em] X», «entre Balsas e X»;
- *  - «lá em X» abrindo a frase, «temos unidade em X», «a unidade de X» — só em frase que não fala de consulta, atendimento, endereço, ir ou esperar.
- * Lista curta de propósito: fraseado novo é recusado. Não acrescente lista de proibidos para alargar; se uma destas deixar passar invenção, apague a exceção.
+ * As ÚNICAS formas em que a cidade de outra unidade passa (uma frase por vez, já normalizada; o que sobrar citando a cidade é recusado):
+ *  - a ESCOLHA entre a nossa e a outra, puxada por «prefere / decidir / escolher» e só com as palavras de `ENTRE_O_VERBO_E_A_CIDADE` no meio («prefere marcar sua consulta
+ *    aqui mesmo em Balsas ou em X», «decidir entre Balsas ou X»), ou sendo a frase inteira («Balsas ou X?»);
+ *  - a frase INTEIRA «temos unidade em X»;
+ *  - a frase INTEIRA que oferece o contato: «quer / posso te passar o contato da unidade de X» (ou «de lá em X»).
+ * Nenhuma forma casa solta no meio da frase. Fraseado novo é recusado; se uma destas deixar passar invenção, apague a exceção em vez de remendar.
  */
-function formasNeutras(nossa: string, cidade: string): { alternativa: RegExp; avulsas: RegExp } {
-  // a alternativa não vale logo depois de «fica / ficamos / será / confirmada / te esperamos / atendemos [aqui] [em]»
-  const semAfirmar = '(?<!\\b(?:fica|ficamos|estamos|sera|esta|confirmad[oa]|marcad[oa]|agendad[oa]|esperamos|atendemos) (?:(?:aqui|mesmo|em|para) )*)';
-  return {
-    alternativa: new RegExp(
-      `${semAfirmar}\\b(?:${nossa}(?: mesmo)? ou (?:la )?(?:(?:em|na) )?${cidade}|entre ${nossa} (?:e|ou) ${cidade})\\b`,
-      'g',
-    ),
-    avulsas: new RegExp(`(?:^(?:(?:ja|mas) )?la em|\\btemos (?:uma )?unidade em|\\ba unidade de) ${cidade}\\b`, 'g'),
-  };
+const ENTRE_O_VERBO_E_A_CIDADE = '(?: (?:marcar|ser|atendid[oa]|sua|a|consulta|avaliacao|aqui|mesmo|em|entre))*';
+
+function formasNeutras(nossa: string, cidade: string): RegExp[] {
+  const escolha = `${nossa}(?: mesmo)? (?:ou|e) (?:la )?(?:(?:em|na) )?${cidade}`;
+  return [
+    new RegExp(`\\b(?:prefere|decidir|escolher)${ENTRE_O_VERBO_E_A_CIDADE} ${escolha}\\b`, 'g'),
+    new RegExp(`^(?:(?:aqui|mesmo|em|entre) )*${escolha}$`),
+    new RegExp(`^(?:sim )?temos (?:uma )?unidade em ${cidade}(?: sim)?$`),
+    new RegExp(`^(?:(?:voce )?quer|posso te (?:passar|mandar|enviar)) o (?:contato|numero|telefone|whatsapp) (?:da unidade de|de la em) ${cidade}$`),
+  ];
 }
-const FRASE_QUE_AFIRMA = /\b(?:consulta|avaliacao|sessao|atendimento|atende\w*|clinica|endereco|horario|fica\w*|estamos|sera|esper\w*|confirmad\w*|marc\w*|agend\w*|receb\w*|aguard\w*|vir|vem|venha|hoje|amanha)\b/;
 
 /** A cidade só aparece nas formas neutras? */
 function soEmFormaNeutra(texto: string, nossa: string, cidade: string): boolean {
-  const { alternativa, avulsas } = formasNeutras(nossa, cidade);
+  const formas = formasNeutras(nossa, cidade);
   const citada = new RegExp(`\\b${cidade}\\b`);
-  return texto.split(/[.!?\n]+/).every((bruta) => {
-    let frase = normalizar(bruta).replace(alternativa, ' ');
-    if (!FRASE_QUE_AFIRMA.test(frase)) frase = frase.replace(avulsas, ' ');
-    return !citada.test(frase);
-  });
+  return texto.split(/[.!?\n]+/).every((bruta) => !citada.test(formas.reduce((frase, forma) => frase.replace(forma, ' '), normalizar(bruta))));
 }
 
 function conferirEndereco(texto: string, f: FatosDoTexto, achados: Set<MotivoDeRecusa>): void {

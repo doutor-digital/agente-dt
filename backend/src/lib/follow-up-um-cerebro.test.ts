@@ -405,9 +405,27 @@ test('dizer que a clínica, a consulta ou o atendimento é em outra cidade conti
   }
 });
 
-test('as formas neutras avulsas: «lá em X», «temos unidade em X», «a unidade de X»', () => {
-  for (const texto of ['Lá em Araguaína o contato é outro.', 'Temos uma unidade em Araguaína. Quer o contato?', 'Posso te passar o número: a unidade de Araguaína responde por lá.']) {
+test('as outras formas neutras valem só como a frase inteira: «temos unidade em X», o contato da unidade de X, «X ou Y?»', () => {
+  for (const texto of ['Temos uma unidade em Araguaína. Posso te passar o contato da unidade de Araguaína?', 'Sim, temos unidade em Araguaína!', 'Quer o número de lá em Araguaína?', 'Balsas ou Araguaína?']) {
     assert.equal(decidirDoDegrau(texto, ctxVizinho('balsas', PERGUNTOU_DE_ARAGUAINA), 0).tipo, 'mandar', texto);
+  }
+});
+
+test('achados da revisão: a mesma forma solta no meio de uma frase que afirma continua recusada', () => {
+  for (const texto of [
+    'Aqui é a unidade de Araguaína.',
+    'Somos a unidade de Araguaína.',
+    'Só temos unidade em Araguaína.',
+    'Não temos unidade em Araguaína.',
+    'Lá em Araguaína você vai ser atendida.',
+    'As suas sessões são com a unidade de Araguaína.',
+    'Temos unidade em Araguaína, pode ir lá na terça.',
+    'Sua consulta com o Dr. Paulo é com a unidade de Araguaína.',
+    'Te esperamos na clínica em Balsas ou em Araguaína.',
+    'Atendemos você em Balsas ou em Araguaína.',
+    'Em Balsas ou em Araguaína te esperamos.',
+  ]) {
+    assert.equal(decidirDoDegrau(texto, ctxVizinho('balsas', PERGUNTOU_DE_ARAGUAINA), 0).motivo, 'texto-recusado:endereco-outro', texto);
   }
 });
 
@@ -424,5 +442,5 @@ test('cidade que o paciente NÃO citou, rua de outra unidade, consulta marcada e
 
 test('o portão lê as falas do paciente da conversa: a cidade citada nelas passa', async () => {
   const { d } = deps('ligado', { falasDoPaciente: async () => ['e em Balsas, tem clínica?'] });
-  assert.equal((await passar('Temos uma unidade em Balsas. Quer o contato?', d, 'conversa-cidade')).aplicar.tipo, 'mandar');
+  assert.equal((await passar('Temos uma unidade em Balsas. Posso ajudar em algo mais?', d, 'conversa-cidade')).aplicar.tipo, 'mandar');
 });
