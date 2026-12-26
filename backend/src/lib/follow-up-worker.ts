@@ -918,9 +918,12 @@ export async function enviarDegrau(
   }
 
   // O degrau fica pulado (o passo já foi reservado: não se devolve). Se era o ÚLTIMO, a escada fecha como se tivesse saído (parados e o carimbo «Sem resposta» dependem disto).
+  // Só fecha se a conversa ainda está como foi reservada: enquanto a IA escrevia, o paciente pode ter respondido ou outra trava ter gravado o motivo de parada.
+  const reservada = { id: conv.id, followUpStep: indice + 1, followUpStoppedReason: null };
   const pularDegrau = async (u: Unit) => {
     if (indice + 1 < totalDegraus) return;
-    await prisma.conversation.update({ where: { id: conv.id }, data: { followUpStoppedReason: MOTIVO_ESCADA_CONCLUIDA } });
+    const fechou = await prisma.conversation.updateMany({ where: reservada, data: { followUpStoppedReason: MOTIVO_ESCADA_CONCLUIDA } });
+    if (fechou.count !== 1) return;
     carimbarContato(unit.id, leadId, { desfecho: 'sumiu' });
     void carimbarSemResposta(u, leadId, createKommoClient(u));
   };
@@ -951,7 +954,10 @@ export async function enviarDegrau(
             { unit: unit.slug, leadId, degrau: indice + 1, barrados: MAX_BARRADOS_POR_DEGRAU, ultimo: indice + 1 >= totalDegraus },
             'follow-up: degrau pulado — a trava da régua barrou o texto 3 vezes seguidas',
           );
-          await pularDegrau(u);
+          // Nada saiu neste degrau: `followUpLastAt` volta a ser o do último envio de verdade (como no degrau de Pix pulado). Sem nenhum envio, não há
+          // «Sem resposta» para carimbar: o fechamento pela janela e os parados levariam para PERDIDO quem nunca recebeu cobrança.
+          await prisma.conversation.updateMany({ where: reservada, data: { followUpLastAt: conv.followUpLastAt } });
+          if (conv.followUpLastAt !== null) await pularDegrau(u);
           esquecerBarrado(conv.id, indice);
           return;
         }

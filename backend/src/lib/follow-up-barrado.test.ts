@@ -20,6 +20,11 @@ falso('message', { findMany: async () => [{ role: 'user', content: 'Quero marcar
 falso('conversation', {
   findUnique: async () => ({ contactName, ...banco }),
   update: async ({ data }: { data: Partial<typeof banco> }) => Object.assign(banco, data),
+  updateMany: async ({ where, data }: { where: Partial<typeof banco>; data: Partial<typeof banco> }) => {
+    const bate = where.followUpStep === banco.followUpStep && where.followUpStoppedReason === banco.followUpStoppedReason;
+    if (bate) Object.assign(banco, data);
+    return { count: bate ? 1 : 0 };
+  },
 });
 falso('leadMemory', { findUnique: async () => null, upsert: async () => ({}) });
 
@@ -67,9 +72,28 @@ test('3 textos barrados seguidos: o degrau é pulado, com 3 chamadas de IA no m�
   assert.deepEqual([banco.followUpStep, banco.followUpStoppedReason, chamadasDeIa], [1, null, 3]);
 });
 
-test('no ÚLTIMO degrau, a 3ª barrada encerra a escada (o mesmo que o portão do um-cérebro faz)', async () => {
+const ENVIO_ANTERIOR = new Date('2026-12-26T12:00:00Z');
+
+test('no ÚLTIMO degrau, com cobrança já enviada antes: a 3ª barrada encerra a escada (o mesmo que o portão do um-cérebro faz)', async () => {
+  banco.followUpLastAt = ENVIO_ANTERIOR;
   for (let i = 0; i < 6; i++) await varredura(BARRADO, 1);
   assert.deepEqual([banco.followUpStep, banco.followUpStoppedReason, chamadasDeIa], [1, 'escada concluída', 3]);
+  assert.equal(banco.followUpLastAt, ENVIO_ANTERIOR, 'o degrau pulado não conta como envio');
+});
+
+test('nunca saiu nada: o degrau é pulado sem virar envio e sem «escada concluída» (ninguém vai para PERDIDO sem ter sido cobrado)', async () => {
+  for (let i = 0; i < 6; i++) await varredura(BARRADO, 1);
+  assert.deepEqual([banco.followUpStep, banco.followUpStoppedReason, banco.followUpLastAt, chamadasDeIa], [1, null, null, 3]);
+});
+
+test('outra trava parou a escada enquanto a IA escrevia: o motivo dela não é sobrescrito', async () => {
+  banco.followUpLastAt = ENVIO_ANTERIOR;
+  for (const r of [BARRADO, BARRADO]) await varredura(r, 1);
+  await varredura(() => {
+    banco.followUpStoppedReason = 'não é paciente';
+    return BARRADO();
+  }, 1);
+  assert.equal(banco.followUpStoppedReason, 'não é paciente');
 });
 
 test('resposta vazia conta como barrada', async () => {
