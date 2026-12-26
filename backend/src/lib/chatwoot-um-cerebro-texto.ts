@@ -178,6 +178,12 @@ function conferirHoras(texto: string, f: FatosDoTexto, achados: Set<MotivoDeRecu
 
 const TIPOS_DE_VIA: Readonly<Record<string, string>> = { r: 'rua', rua: 'rua', av: 'avenida', avenida: 'avenida', travessa: 'travessa', tv: 'travessa', alameda: 'alameda', rodovia: 'rodovia', rod: 'rodovia', praca: 'praca', estrada: 'estrada' };
 
+/** «ficamos em X», «nossa clínica (fica) em X», «sua consulta … em X» (texto já normalizado; «não ficamos em X» não conta): o NOSSO endereço dado em outra cidade. */
+const dizQueEhLa = (cidade: string): RegExp =>
+  new RegExp(
+    `(?<!\\bnao )\\b(?:ficamos|estamos|nossa (?:clinica|unidade)(?: (?:fica|esta|e))?|a (?:clinica|unidade) (?:fica|esta|e)|(?:sua|tua|a) (?:consulta|avaliacao|sessao)\\b.{0,60}?) (?:aqui )?(?:em|na cidade de|na (?:nossa )?(?:unidade|clinica) (?:de|em)) ${cidade}\\b`,
+  );
+
 function conferirEndereco(texto: string, f: FatosDoTexto, achados: Set<MotivoDeRecusa>): void {
   // o endereço cadastrado usa abreviação («R. das Flores», «Trav.», «Pç.»); o texto da Sofia escreve por extenso: compara os dois por extenso
   const enderecoNorm = normalizar(f.unidade.endereco ?? '')
@@ -199,13 +205,16 @@ function conferirEndereco(texto: string, f: FatosDoTexto, achados: Set<MotivoDeR
   // CEP
   const digitosDoEndereco = (f.unidade.endereco ?? '').replace(/\D/g, '');
   for (const mt of t.matchAll(/(?<!\d)(\d{5})-?(\d{3})(?!\d)/g)) if (!digitosDoEndereco.includes(`${mt[1]}${mt[2]}`)) achados.add('endereco-outro');
-  // cidade de outra unidade da rede (e que não é a desta). Se o PACIENTE a citou, o texto está respondendo sobre ela. Rua e CEP (acima) não têm essa saída.
+  // cidade de outra unidade da rede (e que não é a desta). Se o PACIENTE a citou, o texto pode responder sobre ela — mas não dizer que a clínica ou a consulta é lá.
+  // Rua e CEP (acima) não têm essa saída.
+  const frases = texto.split(/[.!?\n]+/).map(normalizar);
   const falas = (f.falasDoPaciente ?? []).map(normalizar);
   for (const cidade of f.unidade.outrasCidades ?? []) {
     const c = normalizar(cidade);
     if (!c || enderecoNorm.includes(c)) continue;
     const citada = new RegExp(`\\b${c}\\b`);
-    if (citada.test(normalizar(texto)) && !falas.some((fala) => citada.test(fala))) achados.add('endereco-outro');
+    if (!citada.test(normalizar(texto))) continue;
+    if (!falas.some((fala) => citada.test(fala)) || frases.some((frase) => dizQueEhLa(c).test(frase))) achados.add('endereco-outro');
   }
 }
 

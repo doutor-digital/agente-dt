@@ -11,7 +11,8 @@
  * O QUE PASSA, mesmo parecendo dado inventado (medido em 7 e 30 dias de cobranças reais; ver o corpo do PR):
  *  - a OFERTA de consultar a agenda («Consigo ver os horários desta semana?»): é o que o prompt da régua pede, não promessa de vaga;
  *  - horário de FUNCIONAMENTO («das 8h às 18h», «atendemos até as 18h») e hora que o PRÓPRIO paciente disse (sem consulta marcada);
- *  - a VÉSPERA da consulta gravada («pague até quinta, 11/12», consulta dia 12): é o prazo que a intenção da cobrança do Pix pede.
+ *  - a VÉSPERA da consulta gravada («pague até quinta, 11/12», consulta dia 12): é o prazo que a intenção da cobrança do Pix pede;
+ *  - a cidade de outra unidade que o PACIENTE citou, desde que o texto não diga que a clínica ou a consulta é lá.
  *
  * A decisão sai de UM lugar (`decidirDoDegrau`) como união discriminada; quem envia e quem registra fazem `switch` exaustivo em `Decisao['tipo']`
  * (follow-up-worker.ts → `enviarDegrau`; `registrarDecisaoDoDegrau`). Acrescentar um desfecho (por ex. `{ tipo: 'modelo', … }`) é uma variante aqui e um `case` em cada um.

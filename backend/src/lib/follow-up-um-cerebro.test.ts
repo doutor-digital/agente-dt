@@ -389,5 +389,21 @@ test('citar a cidade não libera rua nem CEP que não são da unidade', () => {
 
 test('o portão lê as falas do paciente da conversa: a cidade citada nelas passa', async () => {
   const { d } = deps('ligado', { falasDoPaciente: async () => ['e em Balsas, tem clínica?'] });
-  assert.equal((await passar(OUTRA_CIDADE, d, 'conversa-cidade')).aplicar.tipo, 'mandar');
+  assert.equal((await passar('Temos uma unidade em Balsas. Quer o contato de lá?', d, 'conversa-cidade')).aplicar.tipo, 'mandar');
+});
+
+test('citar a cidade não libera dizer que a clínica ou a consulta é LÁ', () => {
+  const c = ctxVizinho('balsas', ['vocês ficam em Araguaína?']);
+  for (const texto of [
+    'Sim, nossa clínica fica em Araguaína.',
+    'Ficamos em Araguaína, posso ajudar?',
+    'A clínica fica na cidade de Araguaína.',
+    'Sua consulta é amanhã em Araguaína.',
+    'Sua avaliação pode ser na nossa unidade de Araguaína.',
+  ]) {
+    assert.equal(decidirDoDegrau(texto, c, 0).motivo, 'texto-recusado:endereco-outro', texto);
+  }
+  for (const texto of ['Não ficamos em Araguaína, e sim em Balsas.', 'Temos uma unidade em Araguaína. Quer o contato de lá?']) {
+    assert.equal(decidirDoDegrau(texto, c, 0).tipo, 'mandar', texto);
+  }
 });
