@@ -250,3 +250,23 @@ test('só Alta e Tratamento cancelado (as etapas que a régua observa) pedem con
   assert.ok(exigeConfirmacao('Alta') && exigeConfirmacao('Tratamento cancelado'));
   for (const e of ['Entrada', 'Em tratamento', 'Falta de retorno', 'alta']) assert.equal(exigeConfirmacao(e), false, e);
 });
+
+test('quadro: conversa que NÃO é lead (nao-lead, curriculo, interno, contato interno) sai das colunas e do total, e vem contada em naoLead', () => {
+  const etapas = ['Novo', 'Agendado'];
+  const p = {
+    data: {
+      payload: [
+        conv(1),
+        conv(2, { labels: ['nao-lead'] }),
+        conv(3, { labels: ['curriculo'] }),
+        conv(4, { labels: ['interno'] }),
+        conv(5, { meta: { sender: { name: 'Clínica X', custom_attributes: { interno: 'sim' } } } }),
+        conv(6, { labels: ['quente'], custom_attributes: { etapa: 'Agendado' } }),
+      ],
+    },
+  };
+  const q = montarQuadro([p], etapas);
+  assert.equal(q.total, 2);
+  assert.equal(q.naoLead, 4);
+  assert.deepEqual(q.colunas.flatMap((c) => c.cartoes.map((x) => x.id)).sort(), [1, 6]);
+});

@@ -4,6 +4,7 @@ import { Router } from 'express';
 import { handleKommoWebhook } from '../controllers/webhook.controller.js';
 import { sessionStatsHandler } from '../controllers/session-stats.controller.js';
 import { resultadosHandler, recalcularResultadosHandler } from '../controllers/resultados.controller.js';
+import { checklistHandler, marcarItemHandler, definirEntregaHandler } from '../controllers/checklist-clinica.controller.js';
 import { funcionamentoHandler } from '../controllers/funcionamento.controller.js';
 import { slaReportHandler } from '../controllers/sla-report.controller.js';
 import { handleSalesbotWebhook } from '../controllers/salesbot.controller.js';
@@ -749,6 +750,10 @@ apiRouter.get('/units/:id/stats', requireUnitAccess, unitStatsHandler);
 // Livro de resultados: o que a IA fez por conversa e o que aconteceu depois (Kommo + franquia).
 apiRouter.get('/units/:id/resultados', requireUnitAccess, resultadosHandler);
 apiRouter.post('/units/:id/resultados/recalcular', requireUnitAccess, recalcularResultadosHandler);
+// Checklist da clínica nova (CRM Atende + IA): uso interno da Doutor Digital, só administrador geral.
+apiRouter.get('/units/:id/checklist', requireSuperAdmin, checklistHandler);
+apiRouter.put('/units/:id/checklist/itens/:itemId', requireSuperAdmin, marcarItemHandler);
+apiRouter.put('/units/:id/checklist/entrega', requireSuperAdmin, definirEntregaHandler);
 apiRouter.get('/units/:id/funcionamento', requireUnitAccess, funcionamentoHandler);
 apiRouter.get('/units/:id/pausa', requireUnitAccess, unitPausaGetHandler);
 apiRouter.post('/units/:id/pausa', requireUnitAccess, unitPausarHandler);

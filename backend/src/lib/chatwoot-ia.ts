@@ -33,7 +33,7 @@ import { ultimaSaidaDaConversa, type UltimaSaida } from './chatwoot-trava-horari
 import { aplicarEtiqueta, eventoDeEtiqueta, portasDaPonte, type PortasDaPonte } from './chatwoot-etiquetas.js';
 import { regraDaEquipe } from './equipe-entrou.js';
 import { herdarPausaDoContato, pausaDoContatoLigada, pausarPorHeranca, portaDaPausaEmFila } from './chatwoot-pausa-do-contato.js';
-import { ETIQUETA_PAUSA, eventoDePausa, eventoDeReativacao, opcoesDaPausaDoAviso, pausar, portaDaPausaDoChatwoot, reativar, comVoltaPorAnuncio, reativarPorAnuncioNovo, resolverFicaComAEquipe, type PortaDaPausa } from './chatwoot-pausa.js';
+import { ETIQUETA_PAUSA, eventoDePausa, eventoDeReativacao, opcoesDaPausaDoAviso, robosDaConta, pausar, portaDaPausaDoChatwoot, reativar, comVoltaPorAnuncio, reativarPorAnuncioNovo, resolverFicaComAEquipe, type PortaDaPausa } from './chatwoot-pausa.js';
 import { aplicarResolucao, eventoDeResolucao, portasDoResolver, type PortasDoResolver } from './chatwoot-resolver.js';
 import { aplicarReferralDoKapso, mensagemParaConsultar, type ReferralDoKapso } from './kapso-referral.js';
 import { etiquetarAnuncio, falaParaFormulario, portasDaOrigem, portasDoFormulario, preencherFormulario, preencherOrigem, type PortasDaOrigem, type PortasDoFormulario } from './chatwoot-origem.js';
@@ -1569,6 +1569,8 @@ export interface EstadoDaConta {
   mem: MemoriaDaIa;
   ponte: PortasDaPonte;
   pausa: PortaDaPausa;
+  /** o contexto da conta (url/token): para descobrir o conector DA CONTA (`robosDaConta`) */
+  ctx: ContextoChatwoot;
   resolver: PortasDoResolver;
   origem: PortasDaOrigem;
   /** Origem «Formulário» pelo texto pronto (chatwoot-origem.ts) */
@@ -1614,6 +1616,7 @@ export function estadoDoReceptor(conta: number, e: NodeJS.ProcessEnv = process.e
     mem: guardado?.estado.mem ?? novaMemoriaDaIa(),
     ponte: portasDaPonte(ctx),
     pausa: portaDaPausaDoChatwoot(ctx),
+    ctx,
     resolver: portasDoResolver(ctx),
     origem,
     formulario: portasDoFormulario(ctx, origem, (c, et) => chat.adicionarEtiquetas(c, et)),
@@ -1771,6 +1774,9 @@ export function eventoChatwootHandler(req: Request, res: Response): void {
     const e = estadoDoReceptor(conta);
     if (e) {
       void (async () => {
+        // a Sofia/régua saem, numa conta própria (Imperatriz 61, Trauma 22), pelo usuário CONECTOR daquela conta, que não é o 2: mensagem dele NÃO é gente respondendo
+        // (senão a Sofia se pausa sozinha na 1ª resposta). O conector sai do cache de 1 h; só consulta quando o autor é «pessoa».
+        if (pausa.autor.tipo === 'pessoa' && (await robosDaConta(e.ctx)).has(pausa.autor.id)) return;
         const falhou = (o: string) => (err: unknown) => logger.warn({ err: String(err), conversa: pausa.conversa }, `chatwoot-pausa: não consegui ${o}`);
         await pausar(pausa.conversa, pausa.autor, e.pausa, { ...opcoesDaPausaDoAviso(req.body), ficaAteDevolver: regraDaEquipe(pausa.slug) === 'fica' }).catch(falhou('pausar'));
         // cada passo é independente: pausar falhar (atribuição, nota) não deixa a conversa em «Pendentes» nem com «Sofia atendendo»
