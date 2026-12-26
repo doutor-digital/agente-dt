@@ -1056,35 +1056,6 @@ export async function buildAgentGraph(
     // Os fatos do cartão, deixados pelo prompt pela mesma razão: a trava de pergunta repetida (pergunta-respondida.ts) lê o mesmo cartão.
     const fatosDoTurno: { valor?: Record<string, unknown> | null } = {};
 
-    // Unidade com taxa de reserva: o comprovante DESTA negociação, conferido com o histórico inteiro (a ordem das mensagens e as
-    // respostas das ferramentas dizem se ele é de antes de uma consulta anterior). Recalculado a cada volta. Os CAMPOS do comprovante
-    // vêm do banco (leitura guardada pelo servidor, presa a este cartão): o texto da conversa só diz onde cada leitura apareceu.
-    if (unit.spineBookingRequiresPayment) {
-      const mensagensDaConversa = nonSystemMessages.map((m) => ({
-        tipo: m.getType(),
-        texto: m.getType() === 'human' ? (typeof m.content === 'string' ? m.content : JSON.stringify(m.content)) : aiTextFromContent(m.content),
-      }));
-      const citadas = referenciasNoTexto(mensagensDaConversa.filter((m) => m.tipo === 'human').map((m) => m.texto).join('\n'));
-      // o que o banco não devolveu (inventado, de outro cartão, banco fora) também não é procurado de novo a cada volta do agente
-      const faltam = citadas.filter((id) => !leiturasJaProcuradas.has(id));
-      if (faltam.length > 0) {
-        try {
-          for (const [id, l] of await carregarLeituras(prisma, unit.id, leadIdDaConversa ?? Number(state.leadId), faltam)) leiturasDoTurno.set(id, l);
-          for (const id of faltam) leiturasJaProcuradas.add(id);
-        } catch (err) {
-          // não consegui perguntar ao banco: nenhum comprovante vale NESTA volta, e a próxima pergunta de novo
-          logger.warn({ err: String(err), unit: unit.slug }, 'comprovante: não consegui ler as leituras guardadas — nenhum comprovante vale nesta volta');
-        }
-      }
-      comprovante.analise = analisarConversa(
-        mensagensDaConversa,
-        { taxa: taxaDaUnidade, pixKey: unit.pixKey ?? null, pixHolder: unit.pixHolder ?? null, agora: Date.now() },
-        leiturasDoTurno,
-      );
-    }
-
-    // O que o CÓDIGO sabe da taxa e o prompt não lê no histórico: o comprovante ACEITO desta negociação (a única prova de que vale o sinal) e se faltou à consulta passada
-    const taxaParaOPrompt = unit.spineBookingRequiresPayment ? { sinalAceito: !!comprovante.analise?.aceito, faltouPassada: !!paraEtapa.atual?.faltouPassada } : undefined;
     let systemMessage: SystemMessage;
     // Áudio nunca muda o idioma (Taubaté, 04/12): quando o turno traz fala transcrita, o aviso vai no bloco DINÂMICO (o prefixo cacheável não muda).
     const avisoDeIdioma = avisoDeIdiomaDoTurno(state.traceId || recorder.traceId, unit.personaLanguage);
@@ -1099,7 +1070,6 @@ export async function buildAgentGraph(
         isFirstTurn,
         leadId: state.leadId,
         historico: falas,
-        ...(taxaParaOPrompt ? { taxaDoTurno: taxaParaOPrompt } : {}),
         ofertaSaida: ofertaDoTurno,
         fatosSaida: fatosDoTurno,
         agora: agoraDoTurno,
@@ -1117,7 +1087,6 @@ export async function buildAgentGraph(
         isFirstTurn,
         leadId: state.leadId,
         historico: falas,
-        ...(taxaParaOPrompt ? { taxaDoTurno: taxaParaOPrompt } : {}),
         ofertaSaida: ofertaDoTurno,
         fatosSaida: fatosDoTurno,
         agora: agoraDoTurno,
@@ -1185,7 +1154,32 @@ export async function buildAgentGraph(
         promptTemConsulta(promptDoTurno),
       ),
     );
-    // (a análise do comprovante da taxa roda mais acima, ANTES de montar o prompt: o prompt precisa saber se o código ACEITOU o comprovante desta negociação)
+    // Unidade com taxa de reserva: o comprovante DESTA negociação, conferido com o histórico inteiro (a ordem das mensagens e as
+    // respostas das ferramentas dizem se ele é de antes de uma consulta anterior). Recalculado a cada volta. Os CAMPOS do comprovante
+    // vêm do banco (leitura guardada pelo servidor, presa a este cartão): o texto da conversa só diz onde cada leitura apareceu.
+    if (unit.spineBookingRequiresPayment) {
+      const mensagensDaConversa = nonSystemMessages.map((m) => ({
+        tipo: m.getType(),
+        texto: m.getType() === 'human' ? (typeof m.content === 'string' ? m.content : JSON.stringify(m.content)) : aiTextFromContent(m.content),
+      }));
+      const citadas = referenciasNoTexto(mensagensDaConversa.filter((m) => m.tipo === 'human').map((m) => m.texto).join('\n'));
+      // o que o banco não devolveu (inventado, de outro cartão, banco fora) também não é procurado de novo a cada volta do agente
+      const faltam = citadas.filter((id) => !leiturasJaProcuradas.has(id));
+      if (faltam.length > 0) {
+        try {
+          for (const [id, l] of await carregarLeituras(prisma, unit.id, leadIdDaConversa ?? Number(state.leadId), faltam)) leiturasDoTurno.set(id, l);
+          for (const id of faltam) leiturasJaProcuradas.add(id);
+        } catch (err) {
+          // não consegui perguntar ao banco: nenhum comprovante vale NESTA volta, e a próxima pergunta de novo
+          logger.warn({ err: String(err), unit: unit.slug }, 'comprovante: não consegui ler as leituras guardadas — nenhum comprovante vale nesta volta');
+        }
+      }
+      comprovante.analise = analisarConversa(
+        mensagensDaConversa,
+        { taxa: taxaDaUnidade, pixKey: unit.pixKey ?? null, pixHolder: unit.pixHolder ?? null, agora: Date.now() },
+        leiturasDoTurno,
+      );
+    }
     // Chamada de ferramenta sem resultado (turno cortado no meio) deixaria o lead preso pra sempre no 400 do modelo:
     // o histórico vive no checkpoint. Sanea-se o histórico INTEIRO antes da janela (a poda não pode separar a chamada
     // do resultado e fazer o saneamento inventar "interrompida" para uma ação que deu certo) e só o que VAI ao modelo
@@ -1221,7 +1215,7 @@ export async function buildAgentGraph(
         ? { ...paraEtapa.atual, consultaVelha: false, consultouAgenda: true, idadeDaConsultaHoras: 0, horariosVencidos: [] }
         : paraEtapa.atual;
       // taxa obrigatória (Boa Vista): a chave Pix já foi enviada? (só muda o texto de «confirmar» com a chave do valor ligada)
-      const situacaoDaTaxaDoTurno = unit.spineBookingRequiresPayment ? situacaoDaTaxa(falas, unit.pixKey, agoraLocalISO(fusoDaUnidade(unit), agoraDoTurno), taxaParaOPrompt) : null;
+      const situacaoDaTaxaDoTurno = unit.spineBookingRequiresPayment ? situacaoDaTaxa(falas, unit.pixKey, agoraLocalISO(fusoDaUnidade(unit), agoraDoTurno)) : null;
       const etapaDoTurno: ResultadoDaEtapa = situacaoDaTaxaDoTurno ? { ...etapaDoTurnoBase, ...situacaoDaTaxaDoTurno } : etapaDoTurnoBase;
       // o que o CÓDIGO decidiu sobre o comprovante (só ele sabe se «não peça de novo» vale)
       const a = comprovante.analise;
@@ -1804,7 +1798,6 @@ export async function buildAgentGraph(
       const taxaDoTurno = dadosDaTaxaDaUnidade
         ? {
             respostaAnterior: respostaAnteriorDaIA(nonSystemMessages.map((m) => ({ tipo: m.getType(), texto: aiTextFromContent(m.content) }))),
-            // a MESMA fonte da etapa e do <falta_para_agendar> (falas entregues, desde a última oferta de horários diferentes), não só a última resposta
             // SÓ Boa Vista (Caxias e as outras ficam com a conta antiga): a fonte única OU a última resposta (ver `chaveParaATrava`)
             ...chaveParaATrava(unit.slug, falas, dadosDaTaxaDaUnidade.chave, agoraLocalISO(fusoDaUnidade(unit), agoraDoTurno), respostaAnteriorDaIA(nonSystemMessages.map((m) => ({ tipo: m.getType(), texto: aiTextFromContent(m.content) })))),
             // comprovante lido em QUALQUER data: quem já pagou não paga de novo porque a equipe demorou mais de 24 h para criar a consulta

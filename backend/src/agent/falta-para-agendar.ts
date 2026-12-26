@@ -20,7 +20,7 @@
  */
 
 import { canonizarFatos } from '../services/fatos-canonicos.js';
-import { nomeDepoisDoHorario as nomeDepoisDoHorarioDaRede, PASSO_DA_TAXA_COM_A_CHAVE_JA_ENVIADA, PASSO_DA_TAXA_DEPOIS_DO_HORARIO, PASSO_DE_QUEM_FALTOU, PASSO_DO_ANEXO_DEPOIS_DA_CHAVE, PASSO_DO_SINAL_JA_PAGO } from './conversa-direta.js';
+import { nomeDepoisDoHorario as nomeDepoisDoHorarioDaRede, PASSO_DA_TAXA_COM_A_CHAVE_JA_ENVIADA, PASSO_DA_TAXA_DEPOIS_DO_HORARIO, PASSO_DO_ANEXO_DEPOIS_DA_CHAVE } from './conversa-direta.js';
 
 export type Fatos = Record<string, unknown>;
 
@@ -214,12 +214,8 @@ export function renderFaltaParaAgendar(
     taxaObrigatoria?: boolean;
     /** Taxa obrigatória: alguma fala da Sofia já trouxe a chave Pix (`chavePixJaEnviada`): a lista não manda «pedir a taxa» de novo, manda responder o que ele perguntou e lembrar do comprovante. */
     chavePixJaEnviada?: boolean;
-    /** Taxa obrigatória: o paciente JÁ mandou o comprovante (`situacaoDaTaxa`): remarcação ou novo horário de quem já pagou; vale o sinal, nenhum pedido de taxa nem de chave. */
-    sinalJaPago?: boolean;
-    /** Taxa obrigatória: depois da chave chegou foto/PDF que pode ser o comprovante e ainda não foi lido: não pede a taxa de novo, diz que vai conferir. */
+    /** Taxa obrigatória: depois da chave o paciente mandou um anexo que não foi possível ler: não pede a taxa de novo; diz que não conseguiu abrir e pede para reenviar. */
     anexoDepoisDaChave?: boolean;
-    /** Taxa obrigatória: o cartão diz que faltou à consulta passada: nem taxa nem «vale o sinal»; passa para a equipe. */
-    faltouPassada?: boolean;
     /** Rótulos que o paciente já respondeu NA CONVERSA mesmo sem o fato gravado (pergunta-respondida.ts): saem da lista. */
     jaRespondidos?: readonly string[];
   } = {},
@@ -236,11 +232,8 @@ export function renderFaltaParaAgendar(
   const nomeDepoisDoHorario = nomeDepoisDoHorarioDaRede({ nomeNaHoraDeMarcar: !!opcoes.nomeNaHoraDeMarcar, valorEHorario: !!opcoes.valorEHorario, conduzirDireto: !!opcoes.conduzirDireto, semAgenda: !!opcoes.semAgenda }); // UMA conta só (conversa-direta.ts)
   const pedirNomeNoHorario = Boolean(nomeDepoisDoHorario && !opcoes.semPedirNome && !temAlgum(f, ['nome']));
   // taxa obrigatória + <valor_e_horario> com agenda: depois do horário vem a TAXA; o nome só com o comprovante
-  const passoDaTaxa = opcoes.faltouPassada
-    ? PASSO_DE_QUEM_FALTOU
-    : opcoes.sinalJaPago
-    ? PASSO_DO_SINAL_JA_PAGO
-    : opcoes.chavePixJaEnviada && opcoes.anexoDepoisDaChave
+  const passoDaTaxa =
+    opcoes.chavePixJaEnviada && opcoes.anexoDepoisDaChave
       ? PASSO_DO_ANEXO_DEPOIS_DA_CHAVE
       : opcoes.chavePixJaEnviada
         ? PASSO_DA_TAXA_COM_A_CHAVE_JA_ENVIADA
@@ -265,7 +258,7 @@ export function renderFaltaParaAgendar(
     .map((i) =>
       // Nome na hora de marcar (Timbó, 11/11/2026): o pedido do nome vai junto do horário — o cadastro precisa dele.
       taxaDepoisDoHorario && i.rotulo === 'horário escolhido'
-        ? { ...i, comoPedir: `${i.comoPedir}; ${opcoes.chavePixJaEnviada || opcoes.sinalJaPago || opcoes.faltouPassada ? 'escolhido o horário, ' : ''}${passoDaTaxa}` }
+        ? { ...i, comoPedir: `${i.comoPedir}; ${opcoes.chavePixJaEnviada ? 'escolhido o horário, ' : ''}${passoDaTaxa}` }
         : pedirNomeNoHorario && i.rotulo === 'horário escolhido'
           ? { ...i, comoPedir: `${i.comoPedir}; quando ele escolher, peça o nome completo para deixar reservado` }
           : i,
@@ -301,7 +294,7 @@ export function renderFaltaParaAgendar(
     const cidadeJuntoDosHorarios = Boolean(opcoes.valorEHorario && !opcoes.conduzirDireto && !opcoes.semAgenda && faltando[0].rotulo === 'cidade');
     linhas.push(`- Próximo passo: ${faltando[0].comoPedir}.${cidadeJuntoDosHorarios ? '' : ' Uma pergunta por mensagem.'}`);
   } else if (taxaDepoisDoHorario) {
-    linhas.push(`- Você já tem tudo para ${opcoes.faltouPassada ? 'passar para a equipe' : opcoes.sinalJaPago ? 'marcar com o sinal já pago' : opcoes.chavePixJaEnviada ? 'esperar o comprovante' : 'pedir a taxa'}: ${passoDaTaxa}.${opcoes.sinalJaPago || opcoes.faltouPassada ? '' : ' Se o comprovante JÁ chegou, vale o <agendamento> (nome, cadastro e agendar_consulta), não este passo.'}`);
+    linhas.push(`- Você já tem tudo para ${opcoes.chavePixJaEnviada ? 'esperar o comprovante' : 'pedir a taxa'}: ${passoDaTaxa}. Se o comprovante JÁ chegou, vale o <agendamento> (nome, cadastro e agendar_consulta), não este passo.`);
   } else if (pedirNomeNoHorario) {
     linhas.push('- Você já tem tudo para marcar, menos o nome: feche o horário e peça o nome completo para deixar reservado.');
   } else {
