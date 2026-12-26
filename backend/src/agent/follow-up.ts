@@ -93,7 +93,7 @@ export interface FollowUpArgs {
   evitar?: string | null;
   /** O degrau é da escada de pagamento (a consulta JÁ está marcada): a nova tentativa não oferece ver horários. */
   escadaDePagamento?: boolean;
-  /** o modelo ESCREVEU e as travas da régua barraram o texto. O retorno é `null` como nos outros casos (modelo fora do ar, teto do mês…): é isto que os separa. */
+  /** o modelo RESPONDEU e nada passou pelas travas da régua (inclui resposta vazia: a chamada foi paga do mesmo jeito). O retorno é `null` como nos outros casos (modelo fora do ar, teto do mês…): é isto que os separa. */
   aoBarrar?: () => void;
 }
 

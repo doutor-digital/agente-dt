@@ -292,3 +292,12 @@ test('um texto que passa (mas espera no último portão) zera a conta: barrados 
   for (let i = 0; i < 5; i++) await reativarConversas(unit, [conversa()], deps);
   assert.deepEqual(r.encerradas, []);
 });
+
+test('modelo fora do ar no meio não zera a conta: barrado, barrado, sem texto, barrado encerra', async () => {
+  let volta = 0;
+  const { r, deps, unit } = montar({ deps: { escrever: async () => (volta++ === 2 ? null : TEXTO_BARRADO) } });
+  for (let i = 0; i < 3; i++) await reativarConversas(unit, [conversa()], deps);
+  assert.deepEqual(r.encerradas, []);
+  await reativarConversas(unit, [conversa()], deps);
+  assert.deepEqual(r.encerradas, ['c1']);
+});

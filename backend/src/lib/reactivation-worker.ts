@@ -23,7 +23,7 @@ const MAX_REATIVACOES = 2;
 
 /**
  * Tentativas SEGUIDAS da mesma conversa que gastaram a IA e não saíram, dentro de `JANELA_DAS_FALHAS_MS`: envio que lançou ou texto barrado (trava da régua ou portão).
- * Em memória: zera no reinício e quando uma volta termina sem exceção e sem texto barrado.
+ * Em memória: zera no reinício e quando uma volta termina com outro desfecho (sem texto da IA não soma nem zera).
  */
 export const MAX_FALHAS_POR_CONVERSA = 3;
 const JANELA_DAS_FALHAS_MS = 30 * 60_000;
@@ -139,7 +139,7 @@ export type DesfechoDaReabertura =
    * nada saiu agora e a conversa continua candidata: tenta de novo na próxima varredura (a IA escreve outra vez). `textoBarrado`: a IA escreveu e uma trava recusou —
    * conta para o teto de 3 (sem isso repete a cada volta)
    */
-  | { tipo: 'segurada'; motivo: string; textoBarrado?: true }
+  | { tipo: 'segurada'; motivo: string; textoBarrado?: true; semTexto?: true }
   /** o Kommo não tem canal para falar com este paciente e gravou só uma NOTA no cartão: nada foi entregue; a pausa voltou e a reabertura acaba aqui (senão volta a cada 5 min) */
   | { tipo: 'sem_canal' }
   /**
@@ -201,7 +201,7 @@ export async function reabrirContato(d: DepsDaReabertura): Promise<DesfechoDaRea
   const reservadoEm = d.agora();
   const texto = await d.escrever();
   if (texto === TEXTO_BARRADO) return { tipo: 'segurada', motivo: 'a trava da régua barrou o texto', textoBarrado: true };
-  if (!texto) return { tipo: 'segurada', motivo: 'a IA não escreveu texto' };
+  if (!texto) return { tipo: 'segurada', motivo: 'a IA não escreveu texto', semTexto: true };
 
   const portao = await d.portao(texto);
   switch (portao.aplicar.tipo) {
@@ -333,7 +333,7 @@ async function reativarUnidade(unidadeDoInicio: Unit): Promise<void> {
  *  - falha de LEITURA (Kommo 5xx ao ler o cartão, banco…): loga e a conversa volta na próxima varredura, quantas vezes for preciso — uma queda de 10 min do Kommo não pode
  *    descartar paciente nenhum;
  *  - falha de ENVIO (`FalhaDeEnvio`: a IA escreveu, a pausa saiu, o envio lançou): conta; na 3ª em 30 min a conversa é encerrada (sem isso: uma chamada de IA a cada 5 min até a janela fechar);
- *  - texto BARRADO (trava da régua ou portão; a pausa nem saiu): conta na MESMA conta das falhas de envio. Modelo fora do ar e «esperar» do último portão não contam;
+ *  - texto BARRADO (trava da régua ou portão; a pausa nem saiu): conta na MESMA conta das falhas de envio. Modelo fora do ar não soma nem zera; «esperar» do último portão zera;
  *  - nota no cartão (`sem_canal`/`incerto`): encerra de uma vez, sem repetir;
  *  - a mensagem foi entregue e a gravação do banco falhou: encerra (senão reenviaria a cada 5 min).
  */
@@ -463,9 +463,9 @@ export async function reativarConversas(unidadeDoInicio: Unit, candidatas: Conve
         agora: () => d.agora(),
       });
 
-      // voltou sem exceção: as tentativas passadas não contam — salvo se o texto foi barrado, que é mais uma tentativa gasta
+      // voltou sem exceção: as tentativas passadas não contam — salvo texto barrado (mais uma tentativa gasta) e IA sem texto (não diz nada sobre a conversa)
       const barrada = desfecho.tipo === 'segurada' && desfecho.textoBarrado === true;
-      if (!barrada) esquecerFalhasDaConversa(conv.id);
+      if (!barrada && !(desfecho.tipo === 'segurada' && desfecho.semTexto)) esquecerFalhasDaConversa(conv.id);
       switch (desfecho.tipo) {
         case 'parada':
           await d.pararPorSaida(unit, conv, desfecho.motivo, desfecho.quando);
