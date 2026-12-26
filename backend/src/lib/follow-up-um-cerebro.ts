@@ -12,7 +12,7 @@
  *  - a OFERTA de consultar a agenda («Consigo ver os horários desta semana?»): é o que o prompt da régua pede, não promessa de vaga;
  *  - horário de FUNCIONAMENTO («das 8h às 18h», «atendemos até as 18h») e hora que o PRÓPRIO paciente disse (sem consulta marcada);
  *  - a VÉSPERA da consulta gravada («pague até quinta, 11/12», consulta dia 12): é o prazo que a intenção da cobrança do Pix pede;
- *  - a cidade de outra unidade que o PACIENTE citou, desde que o texto não diga que a clínica ou a consulta é lá.
+ *  - a cidade de outra unidade que o PACIENTE citou, sem consulta marcada e só nas formas neutras («aqui em Balsas ou em X?»).
  *
  * A decisão sai de UM lugar (`decidirDoDegrau`) como união discriminada; quem envia e quem registra fazem `switch` exaustivo em `Decisao['tipo']`
  * (follow-up-worker.ts → `enviarDegrau`; `registrarDecisaoDoDegrau`). Acrescentar um desfecho (por ex. `{ tipo: 'modelo', … }`) é uma variante aqui e um `case` em cada um.
@@ -156,7 +156,7 @@ export interface ContextoDoDegrau {
   consulta: string | null;
   rede: ReadonlyArray<UnidadeDaRede>;
   agora: Date;
-  /** as últimas falas do paciente (a hora que ELE disse não conta como hora nossa; a cidade que ELE citou não é endereço trocado) */
+  /** as últimas falas do paciente (a hora que ELE disse não conta como hora nossa; a cidade que ELE citou passa nas formas neutras) */
   falasDoPaciente: readonly string[];
   /**
    * O degrau é da escada de PAGAMENTO (`pularSePagou`/`soPix`): a consulta JÁ está marcada, mas o vínculo com a franquia só a tem em 23 de 135 cobranças de Pix
@@ -183,7 +183,8 @@ export function fatosDoDegrau(c: ContextoDoDegrau): FatosDoTexto {
     // a cobrança nunca promete vaga nem horário novo (o prompt da régua já proíbe)
     podeFalarDeVaga: false,
     textoPronto: null,
-    falasDoPaciente: c.falasDoPaciente,
+    // com a consulta já marcada (no vínculo, ou degrau de pagamento) outra cidade é sempre recusada
+    ...(minhaCidade && !c.consulta && !c.pagamento ? { excecaoDaCidade: { nossaCidade: minhaCidade, falasDoPaciente: c.falasDoPaciente } } : {}),
   };
 }
 

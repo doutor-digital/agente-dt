@@ -536,9 +536,6 @@ function atributosDaConsulta(attrs: Readonly<Record<string, unknown>>, alvo: { d
   return alvo ? { ...attrs, data_consulta: alvo.data, hora_consulta: alvo.hora ?? attrs.hora_consulta } : attrs;
 }
 
-/** «Falas recentes» do paciente na conferência do texto (o mesmo tanto que a régua do Kommo lê). */
-const FALAS_DO_PACIENTE_NA_CONFERENCIA = 6;
-
 function conferirOTexto(
   texto: string,
   a: { regra: string; textoPronto: string | null; estado: EstadoReal; alvo: { data: string; hora: string | null } | null; unidade: FatosDoTexto['unidade'] | undefined },
@@ -546,8 +543,7 @@ function conferirOTexto(
   if (!a.unidade) return null; // sem os dados da unidade (testes antigos, unidade sem cadastro): só a conferência de sempre
   // a mensagem é sobre uma consulta quando a regra fala de consulta; senão (retomada) qualquer data/hora concreta é invenção
   const consulta = falaDeConsulta(a.regra) && a.alvo ? consultaParaTexto(a.alvo.data, a.alvo.hora) : null;
-  const falasDoPaciente = a.estado.linhas.filter((l) => l.papel === 'paciente').slice(-FALAS_DO_PACIENTE_NA_CONFERENCIA).map((l) => l.texto);
-  const r = recusarTexto(texto, { agora: a.estado.agora, consulta, unidade: a.unidade, podeFalarDeVaga: podeFalarDeVaga(a.regra), textoPronto: a.textoPronto, falasDoPaciente });
+  const r = recusarTexto(texto, { agora: a.estado.agora, consulta, unidade: a.unidade, podeFalarDeVaga: podeFalarDeVaga(a.regra), textoPronto: a.textoPronto });
   return r ? r.motivo : null;
 }
 

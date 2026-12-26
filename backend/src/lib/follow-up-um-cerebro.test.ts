@@ -361,49 +361,68 @@ test('o «evitar» só vai ao agente com a chave LIGADA: desligada (ou em papel)
   assert.match(motivoParaEvitar(unit.slug, 'c12', 0, AGORA.getTime()) ?? '', /^texto-recusado:/);
 });
 
-// ── a cidade que o PACIENTE citou (26/12: as 3 recusas medidas nas unidades em teste eram falso alarme) ───────────────
+// ── a cidade que o PACIENTE citou: só em forma NEUTRA, sem consulta marcada, só na régua do Kommo ─────────────────────
 const comCidade = (slug: string, cidade: string): UnidadeDaRede => ({ id: slug, slug, cidade, kommoSubdomain: null, contaDoCrm: null, whatsapp: null, endereco: `Avenida Central, 50, Centro, ${cidade}` });
-const redeVizinha = [comCidade('acailandia', 'Açailândia/MA'), comCidade('maraba', 'Marabá/PA'), comCidade('balsas', 'Balsas/MA'), comCidade('araguaina', 'Araguaína/TO')];
-const ctxVizinho = (slug: string, falasDoPaciente: string[]) => ({ slug, consulta: null, rede: redeVizinha, agora: AGORA, falasDoPaciente });
+const redeVizinha = [comCidade('acailandia', 'Açailândia/MA'), comCidade('maraba', 'Marabá/PA'), comCidade('balsas', 'Balsas/MA'), comCidade('araguaina', 'Araguaína/TO'), comCidade('imperatriz', 'Imperatriz/MA')];
+const ctxVizinho = (slug: string, falasDoPaciente: string[], consulta: string | null = null) => ({ slug, consulta, rede: redeVizinha, agora: AGORA, falasDoPaciente });
+const PERGUNTOU_DE_MARABA = ['vocês têm unidade em Marabá?'];
+const PERGUNTOU_DE_ARAGUAINA = ['Sendo se caso precisa é retorno tiver como ser atendida em Araguaína'];
 
-test('a paciente perguntou de Marabá e o degrau responde «Açailândia ou Marabá»: MANDAR (mesmo sem acento na fala dela)', () => {
-  const texto = 'Oi! Você prefere ser atendida em Açailândia ou Marabá?';
-  assert.equal(decidirDoDegrau(texto, ctxVizinho('acailandia', ['voces atendem em maraba?']), 0).tipo, 'mandar');
+// textos reais de 24 e 25/12, sem o nome do paciente
+const REAIS: Array<[string, string, string[]]> = [
+  ['balsas', 'só pra eu te ajudar certo: prefere marcar sua consulta aqui mesmo em Balsas ou em Araguaína? ☺', PERGUNTOU_DE_ARAGUAINA],
+  ['acailandia', 'pra te ajudar melhor: prefere ser atendida aqui em Açailândia mesmo, ou lá em Marabá? ☺', PERGUNTOU_DE_MARABA],
+  ['acailandia', 'fico à disposição pra marcar assim que você decidir entre Açailândia ou Marabá ☺ Quer que eu veja os horários livres de um desses dias que te passei, ou prefere outro horário?', PERGUNTOU_DE_MARABA],
+];
+
+test('os 3 textos reais saem quando as falas do paciente citam a outra cidade', () => {
+  for (const [slug, texto, falas] of REAIS) assert.equal(decidirDoDegrau(texto, ctxVizinho(slug, falas), 0).tipo, 'mandar', texto);
 });
 
-test('o paciente disse que ia para Araguaína e o degrau fala de Araguaína: MANDAR', () => {
-  const texto = 'Oi! Conseguiu se organizar para a ida a Araguaína?';
-  assert.equal(decidirDoDegrau(texto, ctxVizinho('balsas', ['semana que vem eu vou pra Araguaína']), 0).tipo, 'mandar');
+test('os mesmos textos com o áudio sem transcrição (o que há no banco para Açailândia) continuam recusados', () => {
+  for (const [slug, texto] of REAIS) assert.equal(decidirDoDegrau(texto, ctxVizinho(slug, ['', '', 'quero agendar uma consulta']), 0).motivo, 'texto-recusado:endereco-outro', texto);
 });
 
-test('cidade que o paciente NÃO citou continua recusada, mesmo que ele tenha citado outra', () => {
-  const d = decidirDoDegrau('Oi! Nossa clínica fica em Marabá.', ctxVizinho('balsas', ['vou pra Araguaína']), 0);
-  assert.deepEqual([d.tipo, d.motivo], ['calar', 'texto-recusado:endereco-outro']);
-});
-
-test('citar a cidade não libera rua nem CEP que não são da unidade', () => {
-  for (const texto of ['Em Marabá ficamos na Rua dos Cravos, 9.', 'Em Marabá, CEP 68500-111.']) {
-    assert.equal(decidirDoDegrau(texto, ctxVizinho('acailandia', ['e em Marabá?']), 0).motivo, 'texto-recusado:endereco-outro', texto);
+test('dizer que a clínica, a consulta ou o atendimento é em outra cidade continua recusado, mesmo que o paciente a tenha citado', () => {
+  for (const texto of [
+    'Atendemos em Araguaína',
+    'Estamos localizados em Araguaína',
+    'Nossa clínica fica localizada em Araguaína',
+    'Te esperamos em Araguaína',
+    'Pode vir aqui em Araguaína',
+    'Posso marcar para você em Araguaína?',
+    'O nosso endereço é no centro de Araguaína',
+    'Não, ficamos em Araguaína',
+    'Sua consulta está confirmada para amanhã. Fica em Araguaína.',
+    'Nossa clínica fica na Avenida Central, em Araguaína',
+    'Sua avaliação será lá em Araguaína.',
+    'Lá em Araguaína te esperamos.',
+    'Sua consulta é com a unidade de Araguaína.',
+    'Te esperamos em Balsas ou em Araguaína.',
+    'Prefere Balsas ou em Araguaína? Sua consulta está em Araguaína.',
+  ]) {
+    assert.equal(decidirDoDegrau(texto, ctxVizinho('balsas', PERGUNTOU_DE_ARAGUAINA), 0).motivo, 'texto-recusado:endereco-outro', texto);
   }
+});
+
+test('as formas neutras avulsas: «lá em X», «temos unidade em X», «a unidade de X»', () => {
+  for (const texto of ['Lá em Araguaína o contato é outro.', 'Temos uma unidade em Araguaína. Quer o contato?', 'Posso te passar o número: a unidade de Araguaína responde por lá.']) {
+    assert.equal(decidirDoDegrau(texto, ctxVizinho('balsas', PERGUNTOU_DE_ARAGUAINA), 0).tipo, 'mandar', texto);
+  }
+});
+
+test('cidade que o paciente NÃO citou, rua de outra unidade, consulta marcada e degrau de pagamento: recusados', () => {
+  const alternativa = 'Prefere Balsas ou Araguaína?';
+  const recusados = [
+    decidirDoDegrau('Prefere Balsas ou Imperatriz?', ctxVizinho('balsas', PERGUNTOU_DE_ARAGUAINA), 0),
+    decidirDoDegrau('Temos unidade em Araguaína, na Rua dos Cravos, 9.', ctxVizinho('balsas', PERGUNTOU_DE_ARAGUAINA), 0),
+    decidirDoDegrau(alternativa, ctxVizinho('balsas', PERGUNTOU_DE_ARAGUAINA, '2026-12-15T14:30'), 0),
+    decidirDoDegrau(alternativa, { ...ctxVizinho('balsas', PERGUNTOU_DE_ARAGUAINA), pagamento: true }, 0),
+  ];
+  for (const d of recusados) assert.equal(d.motivo, 'texto-recusado:endereco-outro');
 });
 
 test('o portão lê as falas do paciente da conversa: a cidade citada nelas passa', async () => {
   const { d } = deps('ligado', { falasDoPaciente: async () => ['e em Balsas, tem clínica?'] });
-  assert.equal((await passar('Temos uma unidade em Balsas. Quer o contato de lá?', d, 'conversa-cidade')).aplicar.tipo, 'mandar');
-});
-
-test('citar a cidade não libera dizer que a clínica ou a consulta é LÁ', () => {
-  const c = ctxVizinho('balsas', ['vocês ficam em Araguaína?']);
-  for (const texto of [
-    'Sim, nossa clínica fica em Araguaína.',
-    'Ficamos em Araguaína, posso ajudar?',
-    'A clínica fica na cidade de Araguaína.',
-    'Sua consulta é amanhã em Araguaína.',
-    'Sua avaliação pode ser na nossa unidade de Araguaína.',
-  ]) {
-    assert.equal(decidirDoDegrau(texto, c, 0).motivo, 'texto-recusado:endereco-outro', texto);
-  }
-  for (const texto of ['Não ficamos em Araguaína, e sim em Balsas.', 'Temos uma unidade em Araguaína. Quer o contato de lá?']) {
-    assert.equal(decidirDoDegrau(texto, c, 0).tipo, 'mandar', texto);
-  }
+  assert.equal((await passar('Temos uma unidade em Balsas. Quer o contato?', d, 'conversa-cidade')).aplicar.tipo, 'mandar');
 });

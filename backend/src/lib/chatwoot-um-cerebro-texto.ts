@@ -35,8 +35,11 @@ export interface FatosDoTexto {
   podeFalarDeVaga: boolean;
   /** o texto PRONTO da régua (o que sairia se a Sofia não escrevesse): o que ele já traz (valor, link) não é invenção */
   textoPronto?: string | null;
-  /** as falas recentes do paciente: a cidade de outra unidade que ELE citou pode ser respondida (não é endereço trocado) */
-  falasDoPaciente?: readonly string[];
+  /**
+   * Só o portão da régua do Kommo, e sem consulta marcada: a cidade de outra unidade que o PACIENTE citou passa nas formas NEUTRAS (`formasNeutras`).
+   * Ausente (portão do CRM, degrau com consulta) = qualquer citação de outra cidade é recusada.
+   */
+  excecaoDaCidade?: { nossaCidade: string; falasDoPaciente: readonly string[] };
 }
 
 export interface Recusa {
@@ -178,11 +181,35 @@ function conferirHoras(texto: string, f: FatosDoTexto, achados: Set<MotivoDeRecu
 
 const TIPOS_DE_VIA: Readonly<Record<string, string>> = { r: 'rua', rua: 'rua', av: 'avenida', avenida: 'avenida', travessa: 'travessa', tv: 'travessa', alameda: 'alameda', rodovia: 'rodovia', rod: 'rodovia', praca: 'praca', estrada: 'estrada' };
 
-/** «ficamos em X», «nossa clínica (fica) em X», «sua consulta … em X» (texto já normalizado; «não ficamos em X» não conta): o NOSSO endereço dado em outra cidade. */
-const dizQueEhLa = (cidade: string): RegExp =>
-  new RegExp(
-    `(?<!\\bnao )\\b(?:ficamos|estamos|nossa (?:clinica|unidade)(?: (?:fica|esta|e))?|a (?:clinica|unidade) (?:fica|esta|e)|(?:sua|tua|a) (?:consulta|avaliacao|sessao)\\b.{0,60}?) (?:aqui )?(?:em|na cidade de|na (?:nossa )?(?:unidade|clinica) (?:de|em)) ${cidade}\\b`,
-  );
+/**
+ * As ÚNICAS formas em que a cidade de outra unidade passa (texto já normalizado, uma frase por vez; o que sobrar citando a cidade é recusado):
+ *  - alternativa com a nossa: «[aqui [mesmo] em] Balsas [mesmo] ou [lá] [em] X», «entre Balsas e X»;
+ *  - «lá em X» abrindo a frase, «temos unidade em X», «a unidade de X» — só em frase que não fala de consulta, atendimento, endereço, ir ou esperar.
+ * Lista curta de propósito: fraseado novo é recusado. Não acrescente lista de proibidos para alargar; se uma destas deixar passar invenção, apague a exceção.
+ */
+function formasNeutras(nossa: string, cidade: string): { alternativa: RegExp; avulsas: RegExp } {
+  // a alternativa não vale logo depois de «fica / ficamos / será / confirmada / te esperamos / atendemos [aqui] [em]»
+  const semAfirmar = '(?<!\\b(?:fica|ficamos|estamos|sera|esta|confirmad[oa]|marcad[oa]|agendad[oa]|esperamos|atendemos) (?:(?:aqui|mesmo|em|para) )*)';
+  return {
+    alternativa: new RegExp(
+      `${semAfirmar}\\b(?:${nossa}(?: mesmo)? ou (?:la )?(?:(?:em|na) )?${cidade}|entre ${nossa} (?:e|ou) ${cidade})\\b`,
+      'g',
+    ),
+    avulsas: new RegExp(`(?:^(?:(?:ja|mas) )?la em|\\btemos (?:uma )?unidade em|\\ba unidade de) ${cidade}\\b`, 'g'),
+  };
+}
+const FRASE_QUE_AFIRMA = /\b(?:consulta|avaliacao|sessao|atendimento|atende\w*|clinica|endereco|horario|fica\w*|estamos|sera|esper\w*|confirmad\w*|marc\w*|agend\w*|receb\w*|aguard\w*|vir|vem|venha|hoje|amanha)\b/;
+
+/** A cidade só aparece nas formas neutras? */
+function soEmFormaNeutra(texto: string, nossa: string, cidade: string): boolean {
+  const { alternativa, avulsas } = formasNeutras(nossa, cidade);
+  const citada = new RegExp(`\\b${cidade}\\b`);
+  return texto.split(/[.!?\n]+/).every((bruta) => {
+    let frase = normalizar(bruta).replace(alternativa, ' ');
+    if (!FRASE_QUE_AFIRMA.test(frase)) frase = frase.replace(avulsas, ' ');
+    return !citada.test(frase);
+  });
+}
 
 function conferirEndereco(texto: string, f: FatosDoTexto, achados: Set<MotivoDeRecusa>): void {
   // o endereço cadastrado usa abreviação («R. das Flores», «Trav.», «Pç.»); o texto da Sofia escreve por extenso: compara os dois por extenso
@@ -205,16 +232,16 @@ function conferirEndereco(texto: string, f: FatosDoTexto, achados: Set<MotivoDeR
   // CEP
   const digitosDoEndereco = (f.unidade.endereco ?? '').replace(/\D/g, '');
   for (const mt of t.matchAll(/(?<!\d)(\d{5})-?(\d{3})(?!\d)/g)) if (!digitosDoEndereco.includes(`${mt[1]}${mt[2]}`)) achados.add('endereco-outro');
-  // cidade de outra unidade da rede (e que não é a desta). Se o PACIENTE a citou, o texto pode responder sobre ela — mas não dizer que a clínica ou a consulta é lá.
-  // Rua e CEP (acima) não têm essa saída.
-  const frases = texto.split(/[.!?\n]+/).map(normalizar);
-  const falas = (f.falasDoPaciente ?? []).map(normalizar);
+  // cidade de outra unidade da rede (e que não é a desta); a exceção (`excecaoDaCidade`) não vale para rua nem CEP, acima
+  const nossa = normalizar(f.excecaoDaCidade?.nossaCidade ?? '');
+  const falas = (f.excecaoDaCidade?.falasDoPaciente ?? []).map(normalizar);
   for (const cidade of f.unidade.outrasCidades ?? []) {
     const c = normalizar(cidade);
     if (!c || enderecoNorm.includes(c)) continue;
     const citada = new RegExp(`\\b${c}\\b`);
     if (!citada.test(normalizar(texto))) continue;
-    if (!falas.some((fala) => citada.test(fala)) || frases.some((frase) => dizQueEhLa(c).test(frase))) achados.add('endereco-outro');
+    if (nossa && falas.some((fala) => citada.test(fala)) && soEmFormaNeutra(texto, nossa, c)) continue;
+    achados.add('endereco-outro');
   }
 }
 
