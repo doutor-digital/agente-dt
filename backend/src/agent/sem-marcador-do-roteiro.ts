@@ -19,10 +19,14 @@ import { juntarFrases } from './horario-oferecido.js';
 const CHAVE_FONTE = String.raw`\{\{[^{}\n]{0,120}\}\}|\{[^{}\n]{0,120}\}`;
 const QUALQUER_CHAVE = new RegExp(CHAVE_FONTE, 'gu');
 const SO_NOME = /^\s*(?:fulano|beltrano|nome(?:\s+(?:do|da|dele|dela|completo|paciente|cliente))*|(?:primeiro\s+|seu\s+)?nome|paciente|cliente)\s*$/iu;
+// «{nome não sei ainda}», «{nome desconhecido}», «{nome ainda não informado}» (Imperatriz 24/12, copiado do «Há quanto tempo, {nome}?» do manual): o modelo
+// escreve o marcador de nome com a FALTA do dado dentro. Continua sendo marcador de nome — «{nome da clínica}» não entra (não começa por nome + ausência).
+const NOME_QUE_FALTA = /^\s*(?:(?:o\s+|seu\s+)?nome(?:\s+do\s+paciente)?\s*[-:,(]?\s*)?(?:(?:eu\s+)?n[aã]o\s+sei(?:\s+ainda)?|ainda\s+n[aã]o\s+(?:sei|informado|disse)|n[aã]o\s+informado(?:\s+ainda)?|desconhecido|indefinido|sem\s+nome)\s*\)?\s*$/iu;
 const CAPITALIZAR = '\u0001';
 
 function ehMarcadorDeNome(chave: string): boolean {
-  return SO_NOME.test(chave.replace(/^\{+/, '').replace(/\}+$/, ''));
+  const dentro = chave.replace(/^\{+/, '').replace(/\}+$/, '');
+  return SO_NOME.test(dentro) || NOME_QUE_FALTA.test(dentro);
 }
 
 function tiraMarcadoresDeNome(texto: string): string {
@@ -89,4 +93,18 @@ export function semMarcadorDoRoteiro(
   // sobrou chave solta («{» sem par, chave aninhada): não vai ao paciente
   if (/[{}]/.test(sem)) return { texto: null, trocou: true };
   return { texto: sem || null, trocou: true };
+}
+
+/**
+ * Para a unidade SEM roteiro de conversa (o manual escrito da unidade também tem «{nome}»: «Há quanto tempo, {nome}?», 7 unidades + 6 resgates em 26/12):
+ * se TODOS os marcadores do texto são de nome, devolve o texto sem eles (o resto fica); se não houver marcador, ou houver marcador de outro dado, devolve
+ * null e o texto segue para as lacunas como antes. Imperatriz 24/12: «Entendo, {nome não sei ainda}... um ano com dor na lombar» ia para as lacunas e a
+ * resposta INTEIRA virava «Esse dado eu prefiro não te passar sem ter certeza».
+ */
+export function semMarcadorDeNome(texto: string): string | null {
+  if (!texto || !texto.includes('{')) return null;
+  const chaves = texto.match(QUALQUER_CHAVE) ?? [];
+  if (chaves.length === 0 || chaves.some((c) => !ehMarcadorDeNome(c))) return null;
+  const sem = tiraMarcadoresDeNome(texto).trim();
+  return sem && !/[{}]/.test(sem) ? sem : null;
 }
