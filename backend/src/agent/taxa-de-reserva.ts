@@ -406,6 +406,11 @@ export function insistenciaJaTratada(respostasDaIA: ReadonlyArray<string>): bool
   return respostasDaIA.some(jaEncaminhouAInsistencia);
 }
 
+/** A chave JÁ foi enviada e a resposta pede o nome antes do comprovante: o lembrete do comprovante, sem repetir a chave (o nome só vem depois do comprovante). */
+function lembreteDoComprovante(): string {
+  return 'Assim que você fizer o Pix da taxa, me manda o comprovante aqui pra eu garantir o seu horário. 🙏';
+}
+
 /** O paciente ainda quer pagar na clínica e o modelo disse que pode: o lembrete da taxa, sem repetir a chave nem avisar a equipe de novo. */
 function lembreteDaTaxa(d: DadosDaTaxa): string {
   return `Só lembrando que o horário só fica separado com a taxa de agendamento de ${reais(d.valor)}, por Pix. Quando quiser garantir, é só me avisar que eu te passo a chave. 🙏`;
@@ -425,6 +430,11 @@ export interface ContextoDaTaxa {
   emTratamento: boolean;
   /** a última resposta da IA antes deste turno (`respostaAnteriorDaIA`): se já tinha a chave, o paciente insiste */
   respostaAnterior: string;
+  /**
+   * A chave Pix já foi enviada NESTA negociação (`chavePixJaEnviada`, em conversa-direta.ts: as falas entregues, desde a última oferta de horários diferentes): a MESMA fonte da etapa e do
+   * `<falta_para_agendar>`. Ausente = a conta antiga, só a última resposta da Sofia (`respostaAnterior`): quem a lia assim colava a chave de novo se um turno qualquer viesse no meio.
+   */
+  chaveJaEnviada?: boolean;
   /** há comprovante lido na conversa (neste turno ou nas últimas 24 h): quem trata é a espera da equipe */
   comprovanteLido: boolean;
   /** há comprovante lido em QUALQUER ponto da conversa, de qualquer data (`pacienteJaMandouComprovante`): ele já pagou */
@@ -708,7 +718,7 @@ export function soOPedidoDaChave(texto: string, dados: DadosDaTaxa, ctx: Context
  */
 export function travaDaTaxaDeReserva(texto: string, dados: DadosDaTaxa | null, ctx: ContextoDaTaxa): TrocaDaTaxa | null {
   if (!dados || ctx.consultaDePe || ctx.emTratamento || ctx.comprovanteLido) return null;
-  const chaveJaEnviada = ctx.respostaAnterior.includes(dados.chave);
+  const chaveJaEnviada = ctx.chaveJaEnviada ?? ctx.respostaAnterior.includes(dados.chave);
   // Já mandou comprovante (em qualquer data) ou o cartão diz que pagou: NADA é pedido por conta da Sofia (nem "horário não garantido",
   // nem a taxa de quem quer pagar na clínica). Só o pedido EXPLÍCITO da chave ("qual o pix?") é atendido — ele pediu, e a resposta
   // "a equipe te envia a chave" seria a falha que esta trava existe para evitar.
@@ -773,6 +783,12 @@ export function travaDaTaxaDeReserva(texto: string, dados: DadosDaTaxa | null, c
     return { ...r, motivo: 'horario_sem_comprovante' };
   }
   // A chave já foi enviada (o paciente vai pagar): pedir o nome agora não repete o bloco da taxa a cada turno.
+  // Boa Vista (fonte única da chave): a chave JÁ foi enviada e a resposta pede o nome antes do comprovante → o lembrete do comprovante, sem colar a chave (regra: nome só depois do comprovante).
+  // Só quando o contexto traz a fonte única (`chaveJaEnviada` definido): Caxias e as outras ficam como eram.
+  if (chaveJaEnviada && ctx.chaveJaEnviada !== undefined && pedeDadosAntesDaTaxa(texto, ctx)) {
+    const r = conservandoOResto(texto, dados, (t) => pedeDadosNoTrecho(normalizar(t)) || afirmaNoTrecho(t), lembreteDoComprovante(), lembreteDoComprovante());
+    return { ...r, motivo: 'dados_antes_da_taxa' };
+  }
   if (!chaveJaEnviada && pedeDadosAntesDaTaxa(texto, ctx)) {
     // Sem sobra aproveitável, o pedido da taxa vem sozinho: o texto «o seu horário ainda não está garantido» corrigiria uma promessa que a
     // resposta (só um pedido de nome) não fez.

@@ -95,7 +95,7 @@ import { roteiroDeConversaDaUnidade, TROCAS_DO_ROTEIRO_COM_A_REGRA_DO_VALOR } fr
 import { perfilDeEmojiDaUnidade, tirarEmojiNaoAutorizado } from './emoji-da-unidade.js';
 import { blocoOfertaDeRemarcar, oferecerNovoHorario } from '../lib/remarcar-oferta.js';
 import { ehTextoPadraoSemeado } from './prompt-padrao.js';
-import { chavePixJaEnviada, jeitoDaConversa, nomeDepoisDoHorario, renderConversaDireta, renderValorEHorario, type JeitoDaConversa } from './conversa-direta.js';
+import { jeitoDaConversa, situacaoDaTaxa, nomeDepoisDoHorario, renderConversaDireta, renderValorEHorario, type JeitoDaConversa } from './conversa-direta.js';
 import { LINHA_DO_PROMPT } from './modelos-inteligentes.js';
 import { sorrisoColoridoLigado } from '../lib/carinha-antiga.js';
 import { fraseDaUnidade } from './sem-promessa-de-retorno.js';
@@ -3323,7 +3323,7 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
   // própria IA grava; sem isso ela sabe o que já foi dito e não o que falta.
   const faltaBlock = renderFaltaParaAgendar(
     (leadMemory?.facts as Record<string, unknown> | null) ?? null,
-    { semPedirNome: doHistorico.semPedirNome, jaRespondidos: doHistorico.jaRespondidos, ...jeitoDaConversa(unit, input.ferramentasDoCanal), ...(unit.spineBookingRequiresPayment && chavePixJaEnviada(input.historico ?? [], unit.pixKey, agoraLocalISO(fusoDaUnidade(unit), input.agora)) ? { chavePixJaEnviada: true } : {}) },
+    { semPedirNome: doHistorico.semPedirNome, jaRespondidos: doHistorico.jaRespondidos, ...jeitoDaConversa(unit, input.ferramentasDoCanal), ...(unit.spineBookingRequiresPayment ? situacaoDaTaxa(input.historico ?? [], unit.pixKey, agoraLocalISO(fusoDaUnidade(unit), input.agora)) : {}) },
   );
   if (lessonsBlock) blocks.push(lessonsBlock);
   const memoryBlock = renderLeadMemory(leadMemory, fusoDaUnidade(unit), agoraLocalISO(fusoDaUnidade(unit), input.agora));
@@ -3480,7 +3480,7 @@ export function composeSystemPromptParts(input: ComposeInput): {
   if (outraSofiaBlock) dynamic.push(outraSofiaBlock);
   const faltaBlock = renderFaltaParaAgendar(
     (leadMemory?.facts as Record<string, unknown> | null) ?? null,
-    { semPedirNome: doHistorico.semPedirNome, jaRespondidos: doHistorico.jaRespondidos, ...jeitoDaConversa(unit, input.ferramentasDoCanal), ...(unit.spineBookingRequiresPayment && chavePixJaEnviada(input.historico ?? [], unit.pixKey, agoraLocalISO(fusoDaUnidade(unit), input.agora)) ? { chavePixJaEnviada: true } : {}) },
+    { semPedirNome: doHistorico.semPedirNome, jaRespondidos: doHistorico.jaRespondidos, ...jeitoDaConversa(unit, input.ferramentasDoCanal), ...(unit.spineBookingRequiresPayment ? situacaoDaTaxa(input.historico ?? [], unit.pixKey, agoraLocalISO(fusoDaUnidade(unit), input.agora)) : {}) },
   );
   if (faltaBlock) dynamic.push(faltaBlock);
   // Se a resposta anterior não chegou, ela precisa saber ANTES de responder:
