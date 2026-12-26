@@ -162,7 +162,7 @@ test('decisão 4 d (follow-up) que vence no SÁBADO espera a segunda 07:00 na re
     const saiu = varrer(conv(ATENDIDO), { ...BASE }, '2026-11-18T12:00:00Z', 9, aj);
     return ['decisao-4d', 'decisao-7d'].map((r) => saiu.get(r)?.toISOString());
   };
-  assert.deepEqual(regras(RES), ['2026-11-23T10:00:00.000Z', '2026-11-24T17:30:00.000Z'], 'Suzanne: segunda 07:00 e terça 14:30');
+  assert.deepEqual(regras(RES), ['2026-11-23T10:00:00.000Z', '2026-11-24T17:30:00.000Z'], 'restrita: segunda 07:00 e terça 14:30');
   assert.deepEqual(regras(PADRAO), ['2026-11-21T17:30:00.000Z', '2026-11-24T17:30:00.000Z'], 'padrão: sábado 14:30, como sempre');
 });
 
@@ -186,7 +186,7 @@ test('SERVIÇO: o lembrete saindo às 07:30 (fora de 08–20 h) NÃO sai na rest
   const seteEMeia = Z('2026-11-17T10:30:00Z'); // terça 07:30
   const servico = decidirRegua(consultaAs7, { vistos: new Map(), feitos: new Set(['consulta-vespera|2026-11-17T10:30']) }, seteEMeia, U, RES);
   assert.deepEqual(servico.disparos.map((d) => d.regra), [], 'consulta-dia (serviço) às 07:30: janela do serviço é 08–20');
-  // follow-up às 07:30 de terça: a decisão 4 d da consulta de sexta 13/11 às 07:30 vence nesse minuto. Na Suzanne (07–21 h) sai; na janela de sempre (08–20 h), não
+  // follow-up às 07:30 de terça: a decisão 4 d da consulta de sexta 13/11 às 07:30 vence nesse minuto. Na restrita (07–21 h) sai; na janela de sempre (08–20 h), não
   const quatroDias = { etapa: 'Pós-consulta', situacao_consulta: 'Atendido', data_consulta: '2026-11-13', hora_consulta: '07:30' };
   const f = (aj: AjustesDaRegua) => decidirRegua(conv(quatroDias), { vistos: new Map(), feitos: new Set() }, seteEMeia, U, aj).disparos.map((d) => d.regra);
   assert.deepEqual(f(RES), ['decisao-4d']);

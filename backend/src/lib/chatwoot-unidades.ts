@@ -111,7 +111,7 @@ export interface ConfigChatwootUnidade {
   dadosModelos: DadosDosModelos;
   caixas: CaixaConfig[];
   /**
-   * Janela de envio de follow-up/resgate da régua do CRM (`unit_chatwoot.regua_janela`): `{ dias: [1..5], inicio: 7, fim: 21, feriados: true }`. Ausente = a de sempre
+   * Janela de envio de follow-up/resgate da régua do CRM (`unit_chatwoot.regua_janela`): `{ dias: [0..6], inicio: 8, fim: 21, feriados: false }` (rede da Suzanne desde 26/12/2026). Ausente = a de sempre
    * (seg–sáb, 08–20 h). Serviço (lembrete, confirmação, sinal) NÃO usa esta janela. Ver `chatwoot-regua-janela.ts`.
    */
   reguaJanela?: ConfigDaJanela;
