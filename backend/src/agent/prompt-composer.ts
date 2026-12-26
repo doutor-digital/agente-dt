@@ -1960,12 +1960,16 @@ ${exemplos}
   facilitar o filtro no Kommo. Tag silenciosa — NÃO mencione na resposta.`);
 }
 
-function renderFollowUp(unit: Unit): string {
+// Exportada só para o teste (follow-up.test.ts). Até 24/12/2026 o texto padrão estava entre aspas simples e o modelo recebia
+// «daqui ${unit.followUpAfterHours}h» ao pé da letra (Boa Vista e Bebedouro, as que não têm mensagem própria; nenhuma mensagem com «${» chegou a paciente).
+// O exemplo NÃO traz hora: `followUpAfterHours` não é lido por nenhum envio (a régua do Kommo, `follow_up_rules`, tem os próprios tempos; a do CRM
+// também), então «daqui 24h» seria promessa que o sistema não cumpre (sênior, revisão do #889).
+export function renderFollowUp(unit: Unit): string {
   if (!unit.followUpEnabled) return '';
   const msg = unit.followUpMessage?.trim();
   return xmlBlock('follow_up', `- Se a conversa terminar sem fechar (cliente ficou em dúvida, pediu pra pensar),
   ofereça um follow-up cordial. Exemplo de mensagem de fechamento:
-  ${msg ? `"${msg}"` : '"Sem pressão, fica à vontade. Te chamo daqui ${unit.followUpAfterHours}h pra ver se posso ajudar em algo, ok?"'}`);
+  ${msg ? `"${msg}"` : '"Sem pressão, fica à vontade. Te chamo depois pra ver se posso ajudar em algo, ok?"'}`);
 }
 
 function renderTemplates(templates: MessageTemplate[], porFerramenta?: boolean): string {
