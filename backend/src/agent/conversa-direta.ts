@@ -22,6 +22,7 @@
 import type { Unit } from '@prisma/client';
 import { automacaoLigada } from '../lib/automacoes-estado.js';
 import { unidadeTemATravaDoValor } from '../lib/automacoes.js';
+import { ehTranscricaoDeComprovante } from '../lib/pagamento-antecipado.js';
 import { horariosOferecidos } from './horario-oferecido.js';
 import { MOTIVO_DE_SINAL_NO_CRM } from './sinal-de-alerta.js';
 
@@ -102,7 +103,7 @@ export function nomeSoDepoisPelaRegraDoPreco(j: JeitoDaConversa): 'horario' | 'm
  * Uma frase só, para a lista do <falta_para_agendar>, a etapa, o <valor_e_horario>, o roteiro e a conduta do CRM dizerem o MESMO.
  */
 export const PASSO_DA_TAXA_DEPOIS_DO_HORARIO =
-  'escolhido o horário, a PRÓXIMA mensagem é só sobre a taxa de agendamento (o antecipado no Pix, a chave Pix e o pedido do comprovante), sem pedir nome nem telefone e sem dizer que a vaga está garantida ou reservada; o nome completo só vem depois do comprovante (ver <agendamento>)';
+  'escolhido o horário, a PRÓXIMA mensagem é só sobre a taxa de agendamento (o antecipado no Pix, a chave Pix e o pedido do comprovante), sem pedir nome nem telefone e sem dizer que a vaga está garantida ou reservada; o nome completo só vem depois do comprovante (ver <agendamento>); se o comprovante JÁ está na conversa (remarcação), vale o sinal que ele já pagou: não peça outra taxa nem a chave';
 
 /**
  * O mesmo passo DEPOIS que a chave Pix já foi enviada (Boa Vista): a etapa fica em «confirmar» até a leitura de imagem aceitar o comprovante, e dizer a cada turno «a próxima mensagem é só a taxa» fazia a Sofia
@@ -112,15 +113,29 @@ export const PASSO_DA_TAXA_COM_A_CHAVE_JA_ENVIADA =
   'a chave Pix JÁ foi enviada nesta conversa: NÃO a reenvie, nem repita o pedido da taxa por inteiro; responda o que ele perguntou (endereço, dúvida) e lembre do comprovante em UMA frase, sem pedir nome nem telefone e sem dizer que a vaga está garantida ou reservada; reenvie a chave só se ele pedir; o nome completo só vem depois do comprovante (ver <agendamento>)';
 
 /**
- * A Sofia já mandou a chave Pix da unidade NESTA negociação? UMA conta só, sobre as `falas` ENTREGUES (sem as respostas seguradas que o paciente nunca leu), usada pela etapa, pelo `<falta_para_agendar>`
- * e pelos exemplos: a mesma fonte, para a etapa e a lista nunca discordarem (uma dizendo «não reenvie» e a outra «peça a taxa»). Só conta a chave dita DEPOIS da última oferta de horários DIFERENTES (um lembrete do mesmo horário não reabre a janela; quem volta para remarcar,
- * com uma chave de um agendamento antigo na conversa, recebe a chave de novo); sem oferta de horários na conversa: falso. Compara só letras e números (CPF/CNPJ com ou sem pontuação, e-mail, telefone,
- * inclusive o celular escrito sem o 55). Sem chave cadastrada: falso.
+ * O estado da taxa nas falas ENTREGUES (sem as respostas seguradas que o paciente nunca leu): UMA conta só, usada pela etapa, pelo `<falta_para_agendar>`, pelos exemplos e pela trava da chave
+ * (`taxa-de-reserva.ts`), para nenhum deles discordar. Três fatos:
+ *  - `sinalJaPago`: o paciente JÁ mandou um comprovante lido (foto/PDF, de qualquer data: a mesma prova que a trava da taxa usa). Na REMARCAÇÃO vale o sinal que ele já pagou: nenhum pedido de taxa nem de chave;
+ *  - `chavePixJaEnviada`: a Sofia mandou a chave Pix da unidade depois da última oferta de horários DIFERENTES (um lembrete do mesmo horário, com ou sem a data, não reabre a janela; quem volta para
+ *    remarcar e AINDA NÃO pagou recebe a chave de novo). Compara só letras e números (CPF/CNPJ com ou sem pontuação, e-mail, telefone, o celular com ou sem o 55). Sem chave cadastrada, sem oferta: falso;
+ *  - `anexoDepoisDaChave`: depois da chave chegou foto/PDF do paciente que ainda não é um comprovante lido (a leitura da imagem demora ou falhou): pode ser o comprovante, e pedir a taxa de novo seria errado.
+ * Quem já pagou não tem os outros dois (nada é pedido).
  */
-export function chavePixJaEnviada(falas: ReadonlyArray<{ papel: string; texto: string }>, pixKey: string | null | undefined, agoraLocal: string): boolean {
+export interface SituacaoDaTaxa {
+  sinalJaPago: boolean;
+  chavePixJaEnviada: boolean;
+  anexoDepoisDaChave: boolean;
+}
+
+const ANEXO_DO_PACIENTE = /\[(?:imagem|arquivo) do cliente\]/i;
+
+export function situacaoDaTaxa(falas: ReadonlyArray<{ papel: string; texto: string }>, pixKey: string | null | undefined, agoraLocal: string): SituacaoDaTaxa {
+  if (falas.some((f) => f.papel === 'paciente' && f.texto.split(/(?=\[(?:imagem|arquivo) do cliente\]:)/).some((seg) => ehTranscricaoDeComprovante(seg)))) {
+    return { sinalJaPago: true, chavePixJaEnviada: false, anexoDepoisDaChave: false };
+  }
   const norma = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}@]/gu, '');
   const chave = norma(pixKey ?? '');
-  if (chave.length < 8) return false;
+  if (chave.length < 8) return { sinalJaPago: false, chavePixJaEnviada: false, anexoDepoisDaChave: false };
   const chaves = /^55\d{10,11}$/.test(chave) ? [chave, chave.slice(2)] : [chave];
   // A janela abre na última fala da Sofia que traz um horário DIFERENTE dos da oferta em curso: o lembrete que repete o MESMO horário escolhido (ou a própria mensagem da chave, que o cita) não reabre a janela
   let ultimaOferta = -1;
@@ -136,9 +151,27 @@ export function chavePixJaEnviada(falas: ReadonlyArray<{ papel: string; texto: s
       emCurso = ofertas.map((h) => ({ data: h.data, hora: h.hora }));
     }
   });
-  if (ultimaOferta < 0) return false;
-  return falas.slice(ultimaOferta).some((f) => f.papel === 'ia' && chaves.some((c) => norma(f.texto).includes(c)));
+  if (ultimaOferta < 0) return { sinalJaPago: false, chavePixJaEnviada: false, anexoDepoisDaChave: false };
+  const janela = falas.slice(ultimaOferta);
+  const iChave = janela.findIndex((f) => f.papel === 'ia' && chaves.some((c) => norma(f.texto).includes(c)));
+  if (iChave < 0) return { sinalJaPago: false, chavePixJaEnviada: false, anexoDepoisDaChave: false };
+  return { sinalJaPago: false, chavePixJaEnviada: true, anexoDepoisDaChave: janela.slice(iChave + 1).some((f) => f.papel === 'paciente' && ANEXO_DO_PACIENTE.test(f.texto)) };
 }
+
+/** A Sofia já mandou a chave Pix da unidade NESTA negociação, e o paciente ainda não pagou? (ver `situacaoDaTaxa`) */
+export function chavePixJaEnviada(falas: ReadonlyArray<{ papel: string; texto: string }>, pixKey: string | null | undefined, agoraLocal: string): boolean {
+  return situacaoDaTaxa(falas, pixKey, agoraLocal).chavePixJaEnviada;
+}
+
+/**
+ * Os passos da taxa quando o caso NÃO é o de sempre (Boa Vista, chave do valor ligada). Texto fixo, usado na etapa e no `<falta_para_agendar>`.
+ *  - sinal JÁ PAGO (remarcação): vale o sinal; nenhum pedido de taxa nem de chave;
+ *  - ANEXO depois da chave: pode ser o comprovante ainda não lido; não pede a taxa de novo, diz que vai conferir.
+ */
+export const PASSO_DO_SINAL_JA_PAGO =
+  'o comprovante do sinal JÁ está nesta conversa (remarcação ou novo horário de quem já pagou): vale o sinal que ele já pagou; NÃO peça outra taxa e NÃO mande a chave Pix; confirme o dia e a hora e siga o <agendamento> (cadastro e remarcar_consulta/agendar_consulta)';
+export const PASSO_DO_ANEXO_DEPOIS_DA_CHAVE =
+  'a chave Pix JÁ foi enviada e DEPOIS dela chegou um anexo (foto/PDF) que pode ser o comprovante e ainda não foi conferido: NÃO peça a taxa de novo e NÃO reenvie a chave; diga em UMA frase que vai conferir o comprovante; não diga que a vaga está garantida e não chame agendar_consulta até o código aceitar o comprovante';
 
 /**
  * A linha do sinal de alerta do <valor_e_horario>. Fala VAGA ("dormência", "formigamento"): a pergunta de UM sinal vem ANTES do valor (a mesma de <falta_para_agendar>), a não ser

@@ -191,7 +191,7 @@ import { registrarFalhaDaIa, registrarPausaPropria } from '../lib/pausa-propria.
 import { handoffCaladoNaUnidade } from '../lib/pausa-equipe.js';
 import { aplicarMigrationsDoCheckpointer } from './checkpointer-setup.js';
 import { fraseDaUnidade } from './sem-promessa-de-retorno.js';
-import { chavePixJaEnviada, jeitoDaConversa } from './conversa-direta.js';
+import { chavePixJaEnviada, jeitoDaConversa, situacaoDaTaxa } from './conversa-direta.js';
 
 let checkpointerInstance: PostgresSaver | null = null;
 
@@ -1215,8 +1215,8 @@ export async function buildAgentGraph(
         ? { ...paraEtapa.atual, consultaVelha: false, consultouAgenda: true, idadeDaConsultaHoras: 0, horariosVencidos: [] }
         : paraEtapa.atual;
       // taxa obrigatória (Boa Vista): a chave Pix já foi enviada? (só muda o texto de «confirmar» com a chave do valor ligada)
-      const etapaDoTurno: ResultadoDaEtapa =
-        unit.spineBookingRequiresPayment && chavePixJaEnviada(falas, unit.pixKey, agoraLocalISO(fusoDaUnidade(unit), agoraDoTurno)) ? { ...etapaDoTurnoBase, chavePixJaEnviada: true } : etapaDoTurnoBase;
+      const situacaoDaTaxaDoTurno = unit.spineBookingRequiresPayment ? situacaoDaTaxa(falas, unit.pixKey, agoraLocalISO(fusoDaUnidade(unit), agoraDoTurno)) : null;
+      const etapaDoTurno: ResultadoDaEtapa = situacaoDaTaxaDoTurno ? { ...etapaDoTurnoBase, ...situacaoDaTaxaDoTurno } : etapaDoTurnoBase;
       // o que o CÓDIGO decidiu sobre o comprovante (só ele sabe se «não peça de novo» vale)
       const a = comprovante.analise;
       const situacaoDoComprovante: SituacaoDoComprovante = a?.aceito
@@ -1798,6 +1798,8 @@ export async function buildAgentGraph(
       const taxaDoTurno = dadosDaTaxaDaUnidade
         ? {
             respostaAnterior: respostaAnteriorDaIA(nonSystemMessages.map((m) => ({ tipo: m.getType(), texto: aiTextFromContent(m.content) }))),
+            // a MESMA fonte da etapa e do <falta_para_agendar> (falas entregues, desde a última oferta de horários diferentes), não só a última resposta
+            chaveJaEnviada: chavePixJaEnviada(falas, dadosDaTaxaDaUnidade.chave, agoraLocalISO(fusoDaUnidade(unit), agoraDoTurno)),
             // comprovante lido em QUALQUER data: quem já pagou não paga de novo porque a equipe demorou mais de 24 h para criar a consulta
             jaMandouComprovante: pacienteJaMandouComprovante(
               nonSystemMessages.filter((m) => m.getType() === 'human').map((m) => aiTextFromContent(m.content)),
@@ -1808,6 +1810,7 @@ export async function buildAgentGraph(
       const contextoDaTaxa = () => ({
         falasDoPaciente: mensagensDoPaciente,
         respostaAnterior: taxaDoTurno?.respostaAnterior ?? '',
+        ...(taxaDoTurno ? { chaveJaEnviada: taxaDoTurno.chaveJaEnviada } : {}),
         consultaDePe: promptTemConsulta(promptDoTurno) || marcouAgora,
         emTratamento: promptDizEmTratamento(promptDoTurno),
         comprovanteLido: comprovante.pendente,

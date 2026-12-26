@@ -425,6 +425,11 @@ export interface ContextoDaTaxa {
   emTratamento: boolean;
   /** a última resposta da IA antes deste turno (`respostaAnteriorDaIA`): se já tinha a chave, o paciente insiste */
   respostaAnterior: string;
+  /**
+   * A chave Pix já foi enviada NESTA negociação (`chavePixJaEnviada`, em conversa-direta.ts: as falas entregues, desde a última oferta de horários diferentes): a MESMA fonte da etapa e do
+   * `<falta_para_agendar>`. Ausente = a conta antiga, só a última resposta da Sofia (`respostaAnterior`): quem a lia assim colava a chave de novo se um turno qualquer viesse no meio.
+   */
+  chaveJaEnviada?: boolean;
   /** há comprovante lido na conversa (neste turno ou nas últimas 24 h): quem trata é a espera da equipe */
   comprovanteLido: boolean;
   /** há comprovante lido em QUALQUER ponto da conversa, de qualquer data (`pacienteJaMandouComprovante`): ele já pagou */
@@ -708,7 +713,7 @@ export function soOPedidoDaChave(texto: string, dados: DadosDaTaxa, ctx: Context
  */
 export function travaDaTaxaDeReserva(texto: string, dados: DadosDaTaxa | null, ctx: ContextoDaTaxa): TrocaDaTaxa | null {
   if (!dados || ctx.consultaDePe || ctx.emTratamento || ctx.comprovanteLido) return null;
-  const chaveJaEnviada = ctx.respostaAnterior.includes(dados.chave);
+  const chaveJaEnviada = ctx.chaveJaEnviada ?? ctx.respostaAnterior.includes(dados.chave);
   // Já mandou comprovante (em qualquer data) ou o cartão diz que pagou: NADA é pedido por conta da Sofia (nem "horário não garantido",
   // nem a taxa de quem quer pagar na clínica). Só o pedido EXPLÍCITO da chave ("qual o pix?") é atendido — ele pediu, e a resposta
   // "a equipe te envia a chave" seria a falha que esta trava existe para evitar.
