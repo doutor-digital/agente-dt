@@ -31,7 +31,7 @@ Object.defineProperty(prisma, 'automacaoSimulacao', {
 });
 
 Object.defineProperty(prisma, 'message', { value: { create: async () => ({ id: 'm1' }) }, configurable: true });
-Object.defineProperty(prisma, 'conversation', { value: { update: async () => ({}) }, configurable: true });
+Object.defineProperty(prisma, 'conversation', { value: { update: async () => ({}), updateMany: async () => ({ count: 0 }) }, configurable: true });
 
 const rede: UnidadeDaRede[] = [
   { id: '1', slug: 'doutor-hernia-araguaina', cidade: 'Araguaína/TO', kommoSubdomain: null, contaDoCrm: null, whatsapp: null, endereco: 'Rua das Flores, 123, Centro, Araguaína/TO' },
