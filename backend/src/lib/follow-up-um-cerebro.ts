@@ -155,7 +155,7 @@ export interface ContextoDoDegrau {
   consulta: string | null;
   rede: ReadonlyArray<UnidadeDaRede>;
   agora: Date;
-  /** as últimas falas do paciente (para a hora que ELE disse não contar como hora nossa) */
+  /** as últimas falas do paciente (a hora que ELE disse não conta como hora nossa; a cidade que ELE citou não é endereço trocado) */
   falasDoPaciente: readonly string[];
   /**
    * O degrau é da escada de PAGAMENTO (`pularSePagou`/`soPix`): a consulta JÁ está marcada, mas o vínculo com a franquia só a tem em 23 de 135 cobranças de Pix
@@ -182,6 +182,7 @@ export function fatosDoDegrau(c: ContextoDoDegrau): FatosDoTexto {
     // a cobrança nunca promete vaga nem horário novo (o prompt da régua já proíbe)
     podeFalarDeVaga: false,
     textoPronto: null,
+    falasDoPaciente: c.falasDoPaciente,
   };
 }
 

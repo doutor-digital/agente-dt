@@ -610,3 +610,16 @@ test('cadastro com 2 WhatsApp só marca «incompleta» para nome do DIA da consu
   const r = await criarConferidor(franquiaFalsa({ agenda, clientes }).portas, semPausa).conferir(pedido());
   assert.equal(r.tipo, 'confere');
 });
+
+test('portão do CRM: a cidade de outra unidade que o PACIENTE citou não é endereço trocado; citada só pela equipe, continua recusada', async () => {
+  const agora = new Date('2026-12-07T15:00:00Z');
+  const sofia = 'Oi! Ainda posso te ajudar: você prefere Parauapebas ou Marabá?';
+  const retomada = async (conversa: number, linhas: LinhaDaConversa[]) => {
+    const f = portaFalsa({ ...estadoDoLembrete(), agora, linhas, attrs: { etapa: 'Perdido' } }, { sofia });
+    return (await passarPeloPortao(f.porta, { caixa: 3, conversa, regra: 'followup-48h', chave: 'perdido@x', texto: 'pronto', foraDaJanela: false }))!;
+  };
+  const citou = await retomada(301, [{ ...L('paciente', new Date(agora.getTime() - 20 * H)), texto: 'vocês atendem em Marabá?' }, L('humano', new Date(agora.getTime() - 19 * H))]);
+  assert.deepEqual([citou.textoNovo, citou.recusa ?? null], [sofia, null]);
+  const soEquipe = await retomada(302, [L('paciente', new Date(agora.getTime() - 20 * H)), { ...L('humano', new Date(agora.getTime() - 19 * H)), texto: 'temos em Marabá também' }]);
+  assert.equal(soEquipe.recusa, 'texto-recusado:endereco-outro');
+});

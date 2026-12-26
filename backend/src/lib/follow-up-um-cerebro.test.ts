@@ -360,3 +360,34 @@ test('o «evitar» só vai ao agente com a chave LIGADA: desligada (ou em papel)
   _semearParaTeste([{ slug: unit.slug, automacao: 'follow-up-um-cerebro', estado: 'ligado' }]);
   assert.match(motivoParaEvitar(unit.slug, 'c12', 0, AGORA.getTime()) ?? '', /^texto-recusado:/);
 });
+
+// ── a cidade que o PACIENTE citou (26/12: as 3 recusas medidas nas unidades em teste eram falso alarme) ───────────────
+const comCidade = (slug: string, cidade: string): UnidadeDaRede => ({ id: slug, slug, cidade, kommoSubdomain: null, contaDoCrm: null, whatsapp: null, endereco: `Avenida Central, 50, Centro, ${cidade}` });
+const redeVizinha = [comCidade('acailandia', 'Açailândia/MA'), comCidade('maraba', 'Marabá/PA'), comCidade('balsas', 'Balsas/MA'), comCidade('araguaina', 'Araguaína/TO')];
+const ctxVizinho = (slug: string, falasDoPaciente: string[]) => ({ slug, consulta: null, rede: redeVizinha, agora: AGORA, falasDoPaciente });
+
+test('a paciente perguntou de Marabá e o degrau responde «Açailândia ou Marabá»: MANDAR (mesmo sem acento na fala dela)', () => {
+  const texto = 'Oi! Você prefere ser atendida em Açailândia ou Marabá?';
+  assert.equal(decidirDoDegrau(texto, ctxVizinho('acailandia', ['voces atendem em maraba?']), 0).tipo, 'mandar');
+});
+
+test('o paciente disse que ia para Araguaína e o degrau fala de Araguaína: MANDAR', () => {
+  const texto = 'Oi! Conseguiu se organizar para a ida a Araguaína?';
+  assert.equal(decidirDoDegrau(texto, ctxVizinho('balsas', ['semana que vem eu vou pra Araguaína']), 0).tipo, 'mandar');
+});
+
+test('cidade que o paciente NÃO citou continua recusada, mesmo que ele tenha citado outra', () => {
+  const d = decidirDoDegrau('Oi! Nossa clínica fica em Marabá.', ctxVizinho('balsas', ['vou pra Araguaína']), 0);
+  assert.deepEqual([d.tipo, d.motivo], ['calar', 'texto-recusado:endereco-outro']);
+});
+
+test('citar a cidade não libera rua nem CEP que não são da unidade', () => {
+  for (const texto of ['Em Marabá ficamos na Rua dos Cravos, 9.', 'Em Marabá, CEP 68500-111.']) {
+    assert.equal(decidirDoDegrau(texto, ctxVizinho('acailandia', ['e em Marabá?']), 0).motivo, 'texto-recusado:endereco-outro', texto);
+  }
+});
+
+test('o portão lê as falas do paciente da conversa: a cidade citada nelas passa', async () => {
+  const { d } = deps('ligado', { falasDoPaciente: async () => ['e em Balsas, tem clínica?'] });
+  assert.equal((await passar(OUTRA_CIDADE, d, 'conversa-cidade')).aplicar.tipo, 'mandar');
+});

@@ -35,6 +35,8 @@ export interface FatosDoTexto {
   podeFalarDeVaga: boolean;
   /** o texto PRONTO da régua (o que sairia se a Sofia não escrevesse): o que ele já traz (valor, link) não é invenção */
   textoPronto?: string | null;
+  /** as falas recentes do paciente: a cidade de outra unidade que ELE citou pode ser respondida (não é endereço trocado) */
+  falasDoPaciente?: readonly string[];
 }
 
 export interface Recusa {
@@ -197,10 +199,13 @@ function conferirEndereco(texto: string, f: FatosDoTexto, achados: Set<MotivoDeR
   // CEP
   const digitosDoEndereco = (f.unidade.endereco ?? '').replace(/\D/g, '');
   for (const mt of t.matchAll(/(?<!\d)(\d{5})-?(\d{3})(?!\d)/g)) if (!digitosDoEndereco.includes(`${mt[1]}${mt[2]}`)) achados.add('endereco-outro');
-  // cidade de outra unidade da rede (e que não é a desta)
+  // cidade de outra unidade da rede (e que não é a desta). Se o PACIENTE a citou, o texto está respondendo sobre ela. Rua e CEP (acima) não têm essa saída.
+  const falas = (f.falasDoPaciente ?? []).map(normalizar);
   for (const cidade of f.unidade.outrasCidades ?? []) {
     const c = normalizar(cidade);
-    if (c && !enderecoNorm.includes(c) && new RegExp(`\\b${c}\\b`).test(normalizar(texto))) achados.add('endereco-outro');
+    if (!c || enderecoNorm.includes(c)) continue;
+    const citada = new RegExp(`\\b${c}\\b`);
+    if (citada.test(normalizar(texto)) && !falas.some((fala) => citada.test(fala))) achados.add('endereco-outro');
   }
 }
 
