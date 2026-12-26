@@ -919,7 +919,6 @@ export async function enviarDegrau(
     return;
   }
 
-  // O degrau fica pulado (o passo já foi reservado: não se devolve). Se era o ÚLTIMO, a escada fecha como se tivesse saído (parados e o carimbo «Sem resposta» dependem disto).
   // Degrau PULADO (portão ou trava): o passo fica avançado, mas nada saiu. `followUpLastAt` volta ao do último envio de verdade (como no degrau de Pix pulado) e, no
   // último degrau, só quem já foi cobrado vira «escada concluída» + «Sem resposta» (senão os parados levam a PERDIDO quem nunca recebeu nada). A escrita só vale se a
   // conversa ainda está como foi reservada: enquanto a IA escrevia, o paciente pode ter respondido ou outra trava ter gravado o motivo de parada.

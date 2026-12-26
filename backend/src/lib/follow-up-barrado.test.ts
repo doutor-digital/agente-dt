@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import axios from 'axios';
 import { prisma } from './prisma.js';
 import { runAgentFollowUp } from '../agent/follow-up.js';
+import { addMessage } from '../services/conversations.service.js';
 import { enviarDegrau, motivoQueBarraAReativacao } from './follow-up-worker.js';
 import { esquecerRecusasDaConversa, esquecerTodasAsRecusas } from './follow-up-um-cerebro-recusas.js';
 
@@ -18,12 +19,12 @@ let contactName = 'Maria';
 /** A conversa como o banco a guarda. */
 const banco = { followUpStep: 0, followUpLastAt: null as Date | null, followUpStoppedReason: null as string | null };
 falso('unit', { findUnique: async () => unit, findMany: async () => [] });
-falso('message', { findMany: async () => [{ role: 'user', content: 'Quero marcar a consulta', createdAt: new Date() }], findFirst: async () => null });
+falso('message', { create: async () => ({}), findMany: async () => [{ role: 'user', content: 'Quero marcar a consulta', createdAt: new Date() }], findFirst: async () => null });
 falso('conversation', {
   findUnique: async () => ({ contactName, ...banco }),
   update: async ({ data }: { data: Partial<typeof banco> }) => Object.assign(banco, data),
   updateMany: async ({ where, data }: { where: Partial<typeof banco>; data: Partial<typeof banco> }) => {
-    const bate = where.followUpStep === banco.followUpStep && where.followUpStoppedReason === banco.followUpStoppedReason;
+    const bate = (['followUpStep', 'followUpStoppedReason'] as const).every((k) => where[k] === undefined || where[k] === banco[k]);
     if (bate) Object.assign(banco, data);
     return { count: bate ? 1 : 0 };
   },
@@ -122,6 +123,14 @@ test('nunca saiu nada: o último degrau pulado para com motivo próprio, sem «e
   assert.deepEqual([...escada(), chamadasDeIa], [1, PULADO_SEM_ENVIO, null, 5]);
   assert.equal(carimbos, 0);
   assert.equal(motivoQueBarraAReativacao(PULADO_SEM_ENVIO), null, 'é estado da escada: não barra a reativação');
+});
+
+test('parado sem envio anterior: quando o paciente volta a escrever, a escada recomeça; os outros motivos ficam', async () => {
+  for (const [motivo, depois] of [[PULADO_SEM_ENVIO, null], ['escada concluída', 'escada concluída']] as const) {
+    Object.assign(banco, { followUpStep: 1, followUpStoppedReason: motivo });
+    await addMessage({ conversationId: 'c1', role: 'user', content: 'Oi, ainda tem vaga?' });
+    assert.deepEqual(escada(), [0, depois, null]);
+  }
 });
 
 test('o portão pula o degrau 1 e a trava barra o último: não vai a PERDIDO', async () => {

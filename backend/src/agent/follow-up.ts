@@ -266,6 +266,8 @@ export function instrucaoParaEvitar(rotulo: string, contexto: { ultimoDegrau?: b
   };
   const motivo = rotulo.replace(/^texto-recusado:/, '');
   const porque = `Sua tentativa anterior foi descartada porque ${frases[motivo] ?? `afirmava ${o[motivo] ?? 'um dado que você não tem'}`}.`;
+  // erro de FORMA (bastidor, tamanho): pede a mesma mensagem, limpa — sem mudar o que o degrau tem de fazer
+  if (frases[motivo]) return `${porque} Escreva só a mensagem ao paciente, curta.${contexto.ultimoDegrau ? ' Não faça pergunta.' : ''}`;
   if (contexto.escadaDePagamento) {
     return `${porque} A consulta deste paciente JÁ está marcada: não ofereça ver horários. Fale só da consulta marcada e do prazo para pagar (a véspera da consulta); não cite outra data, outro horário, dia da semana, endereço, link nem vaga.${contexto.ultimoDegrau ? ' Não faça pergunta.' : ''}`;
   }
