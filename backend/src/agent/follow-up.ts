@@ -543,8 +543,10 @@ export async function runAgentFollowUp(args: FollowUpArgs): Promise<string | nul
     }
 
     const tratado = await tratarTextoDaRegua(texto, { unit, base, contato, rede, leadId: args.leadId, rotulo: 'follow-up' });
-    if (tratado === null) args.aoBarrar?.();
-    return tratado;
+    // `!tratado`, não `=== null`: se as travas esvaziarem o texto ('') nada sai e a chamada foi paga do mesmo jeito
+    if (tratado) return tratado;
+    args.aoBarrar?.();
+    return null;
   } catch (err) {
     logger.warn({ err: String(err), unit: unit.slug, leadId: args.leadId }, 'follow-up: modelo falhou');
     return null;

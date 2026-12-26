@@ -39,11 +39,35 @@ export function motivoDaRecusaAnterior(conversationId: string, indice: number, a
   return r && r.ate > agora ? r.motivo : null;
 }
 
-/** A escada desta conversa recomeçou: nada do que foi recusado vale mais. */
+/**
+ * Textos SEGUIDOS de um degrau barrados pelas travas da régua (`tratarTextoDaRegua`). Conta separada da do portão: esta vale com a chave `follow-up-um-cerebro`
+ * em qualquer estado e não vira `evitar` no prompt. Mesma validade de 1 h.
+ */
+const barrados = new Map<string, { n: number; ate: number }>();
+
+/** Anota mais um texto barrado neste degrau e devolve quantos seguidos já são. */
+export function anotarBarrado(conversationId: string, indice: number, agora: number = Date.now()): number {
+  if (barrados.size > 5000) barrados.clear();
+  const k = chave(conversationId, indice);
+  const b = barrados.get(k);
+  const n = (b && b.ate > agora ? b.n : 0) + 1;
+  barrados.set(k, { n, ate: agora + VALIDADE_DAS_RECUSAS_MS });
+  return n;
+}
+
+/** Um texto deste degrau passou pelas travas: a sequência acabou. */
+export function esquecerBarrado(conversationId: string, indice: number): void {
+  barrados.delete(chave(conversationId, indice));
+}
+
+/** A escada desta conversa recomeçou: nada do que foi recusado ou barrado vale mais. */
 export function esquecerRecusasDaConversa(conversationId: string): void {
   const prefixo = `${conversationId}|`;
-  for (const k of recusas.keys()) if (k.startsWith(prefixo)) recusas.delete(k);
+  for (const mapa of [recusas, barrados]) for (const k of mapa.keys()) if (k.startsWith(prefixo)) mapa.delete(k);
 }
 
 /** Só para teste. */
-export const esquecerTodasAsRecusas = (): void => recusas.clear();
+export const esquecerTodasAsRecusas = (): void => {
+  recusas.clear();
+  barrados.clear();
+};
