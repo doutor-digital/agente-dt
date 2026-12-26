@@ -93,6 +93,8 @@ export interface FollowUpArgs {
   evitar?: string | null;
   /** O degrau é da escada de pagamento (a consulta JÁ está marcada): a nova tentativa não oferece ver horários. */
   escadaDePagamento?: boolean;
+  /** o modelo ESCREVEU e as travas da régua barraram o texto. O retorno é `null` como nos outros casos (modelo fora do ar, teto do mês…): é isto que os separa. */
+  aoBarrar?: () => void;
 }
 
 /**
@@ -540,7 +542,9 @@ export async function runAgentFollowUp(args: FollowUpArgs): Promise<string | nul
       if (deNovo) logger.warn({ unit: unit.slug, leadId: args.leadId, deslize: deNovo, consultaMarcada: contexto.consultaMarcada }, 'follow-up: escorregou de novo no contexto — segue a 2ª tentativa');
     }
 
-    return await tratarTextoDaRegua(texto, { unit, base, contato, rede, leadId: args.leadId, rotulo: 'follow-up' });
+    const tratado = await tratarTextoDaRegua(texto, { unit, base, contato, rede, leadId: args.leadId, rotulo: 'follow-up' });
+    if (tratado === null) args.aoBarrar?.();
+    return tratado;
   } catch (err) {
     logger.warn({ err: String(err), unit: unit.slug, leadId: args.leadId }, 'follow-up: modelo falhou');
     return null;

@@ -4,6 +4,7 @@
  * O que isto prova (cada ponto foi um furo apontado pelo sênior):
  *  - uma queda curta do Kommo (falha de LEITURA do cartão) em 3 varreduras NÃO encerra a conversa;
  *  - 3 falhas de ENVIO encerram (e só a partir da 3ª);
+ *  - 3 textos BARRADOS seguidos (trava da régua ou portão) encerram; modelo fora do ar e «esperar» do último portão não contam;
  *  - sem canal no Kommo (só nota no cartão): encerra uma vez só;
  *  - nota no cartão numa unidade COM canal (o bypass manda em pedaços; parte pode ter chegado): encerra SEM repetir;
  *  - a mensagem foi entregue e o banco falhou: encerra (não reenvia a cada 5 min);
@@ -12,7 +13,7 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Unit } from '@prisma/client';
-import { esquecerFalhasDeEnvio, MAX_FALHAS_POR_CONVERSA, reativarConversas, type ConversaDaReativacao, type DepsDaVarredura, type KommoDaReativacao } from './reactivation-worker.js';
+import { esquecerFalhasDeEnvio, MAX_FALHAS_POR_CONVERSA, reativarConversas, TEXTO_BARRADO, type ConversaDaReativacao, type DepsDaVarredura, type KommoDaReativacao } from './reactivation-worker.js';
 import type { KommoLead } from '../services/kommo.service.js';
 
 const CAMPO_PAUSA = 77;
@@ -167,7 +168,7 @@ test('nota no cartão numa unidade com BYPASS (texto em pedaços): encerra SEM r
   assert.deepEqual(r.flags, [false, true]);
 });
 
-test('nota no cartão numa unidade só com SALESBOT (o disparo que falha não entrega nada): é falha de envio comum — tenta de novo e só encerra na 3ª', async () => {
+test('nota no cartão numa unidade só com SALESBOT (não dá para saber se o disparo saiu): é tratada como falha de envio comum — tenta de novo e só encerra na 3ª', async () => {
   const { r, deps, unit } = montar({ unit: unidade({ kommoBypassSalesbot: false, kommoSalesbotId: 5 }), sendChatReply: async () => ({ via: 'lead_note' }) });
   await reativarConversas(unit, [conversa()], deps);
   await reativarConversas(unit, [conversa()], deps);
@@ -239,4 +240,55 @@ test('unidade fora do horário no meio da varredura: para sem encerrar nada', as
   await reativarConversas(unit, [conversa('c1'), conversa('c2')], deps);
   assert.deepEqual(r.encerradas, []);
   assert.equal(r.envios, 0);
+});
+
+// ── teto para texto barrado (26/12: sobra do #901): sem ele a IA escrevia de novo a cada 5 min até a janela fechar ────
+const barrado: Partial<DepsDaVarredura> = { escrever: async () => TEXTO_BARRADO };
+const portaoRecusa: Partial<DepsDaVarredura> = {
+  portao: async () => ({ decisao: { tipo: 'calar', motivo: 'x', tentarDeNovo: true }, aplicar: { tipo: 'calar', motivo: 'x', tentarDeNovo: true } }),
+};
+
+for (const [nome, deps_] of [['pela trava da régua', barrado], ['pelo portão', portaoRecusa]] as const) {
+  test(`3 textos barrados seguidos ${nome} encerram — e só na 3ª; a pausa nunca é tocada`, async () => {
+    const { r, deps, unit } = montar({ deps: deps_ });
+    await reativarConversas(unit, [conversa()], deps);
+    await reativarConversas(unit, [conversa()], deps);
+    assert.deepEqual(r.encerradas, []);
+    await reativarConversas(unit, [conversa()], deps);
+    assert.deepEqual(r.encerradas, ['c1']);
+    assert.deepEqual([r.envios, r.flags], [0, []]);
+  });
+}
+
+test('modelo fora do ar (sem texto) e «esperar» do último portão NÃO contam: a conversa continua candidata', async () => {
+  for (const deps_ of [{ escrever: async () => null }, { veredito: async () => ({ tipo: 'esperar' as const, motivo: 'não consegui reler o cartão no Kommo', devolverPasso: true }) }]) {
+    const { r, deps, unit } = montar({ deps: deps_ });
+    for (let i = 0; i < MAX_FALHAS_POR_CONVERSA + 2; i++) await reativarConversas(unit, [conversa()], deps);
+    assert.deepEqual(r.encerradas, []);
+  }
+});
+
+test('barrado e falha de envio são a mesma conta: alternar os dois não escapa do teto', async () => {
+  let volta = 0;
+  const { r, deps, unit } = montar({
+    deps: { escrever: async () => (volta++ === 1 ? TEXTO_BARRADO : 'Oi Maria, posso te ajudar?') },
+    sendChatReply: async () => {
+      throw new Error('Kommo 500');
+    },
+  });
+  for (let i = 0; i < 3; i++) await reativarConversas(unit, [conversa()], deps);
+  assert.deepEqual(r.encerradas, ['c1']);
+  assert.equal(r.envios, 2);
+});
+
+test('um texto que passa (mas espera no último portão) zera a conta: barrados não seguidos não encerram', async () => {
+  let volta = 0;
+  const { r, deps, unit } = montar({
+    deps: {
+      escrever: async () => (volta++ === 2 ? 'Oi Maria, posso te ajudar?' : TEXTO_BARRADO),
+      veredito: async () => ({ tipo: 'esperar', motivo: 'chegou mensagem nova', devolverPasso: true }),
+    },
+  });
+  for (let i = 0; i < 5; i++) await reativarConversas(unit, [conversa()], deps);
+  assert.deepEqual(r.encerradas, []);
 });
