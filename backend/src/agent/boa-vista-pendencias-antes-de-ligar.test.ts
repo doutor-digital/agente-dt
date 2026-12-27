@@ -27,7 +27,7 @@ const COMPROVANTE = P('[imagem do cliente]: COMPROVANTE: R$ 100,00 Pix recebido 
 const EXAME_LIDO = P('[imagem do cliente]: ressonância magnética da coluna lombar, laudo com hérnia L4-L5');
 const ANEXO_NAO_LIDO = P(MARCA_ANEXO_NAO_LIDO_DO_TURNO);
 const REMARCAR = [IA('Consulta marcada para quinta 9h!'), P('preciso remarcar'), IA('Sem problema, tenho sexta, 09/01, às 10h ou às 15h. Qual fica melhor?'), P('sexta 10h')];
-const NADA = { chavePixJaEnviada: false, anexoDepoisDaChave: false };
+const NADA = { chavePixJaEnviada: false, anexoDepoisDaChave: false, sinalJaPago: false, faltouPassada: false };
 const SEM_CONTEUDO_LEGIVEL = P('[imagem do cliente]: [imagem sem conteúdo legível]');
 
 function unidade(extra: Record<string, unknown> = {}): Unit {
@@ -55,11 +55,11 @@ const etapaDe = (r: Record<string, unknown>, comRoteiro = false) =>
 
 // ── 1. a janela da chave e o passo da taxa (sem a regra do sinal na remarcação) ─────────────────────
 
-test('situacaoDaTaxa: só a chave dita depois da última oferta de horários DIFERENTES conta; comprovante no texto não muda nada aqui (a regra do sinal saiu deste PR)', () => {
+test('situacaoDaTaxa: só a chave dita depois da última oferta de horários DIFERENTES conta; comprovante no texto não muda nada aqui (o sinal pago vem do código, ver boa-vista-sinal-na-remarcacao.test.ts)', () => {
   assert.equal(situacaoDaTaxa([OFERTA, P('quinta 9h'), COM_A_CHAVE], CHAVE, HOJE).chavePixJaEnviada, true);
   assert.deepEqual(situacaoDaTaxa([OFERTA, P('quinta 9h'), COM_A_CHAVE, P('desisti'), ...REMARCAR], CHAVE, HOJE), NADA, 'oferta nova reabre a janela');
   assert.deepEqual(situacaoDaTaxa([OFERTA, P('quinta 9h'), COM_A_CHAVE, COMPROVANTE], CHAVE, HOJE), { ...NADA, chavePixJaEnviada: true }, 'o comprovante é lido por quem decide o aceite, não por esta conta');
-  assert.equal('sinalJaPago' in situacaoDaTaxa([OFERTA, COM_A_CHAVE], CHAVE, HOJE), false);
+  assert.equal(situacaoDaTaxa([OFERTA, COM_A_CHAVE], CHAVE, HOJE).sinalJaPago, false, 'só o código (grafo) diz que o sinal está pago, nunca o texto');
 });
 
 test('o passo da taxa fica como na main: sem a oração «se o comprovante JÁ está na conversa (remarcação), vale o sinal que ele já pagou» (a Sofia julgaria por qualquer comprovante, inclusive gasto ou recusado)', () => {

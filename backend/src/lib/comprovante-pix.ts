@@ -393,7 +393,7 @@ export function ehMarcoDaNegociacao(textoDaFerramenta: string): boolean {
 export interface AnaliseDoComprovante {
   /** há leitura guardada de comprovante (foto/PDF) DESTA negociação — depois da última consulta marcada, remarcada ou cancelada */
   temComprovante: boolean;
-  aceito?: Aceito & { dados: DadosDoComprovante; posicao: number };
+  aceito?: Aceito & { dados: DadosDoComprovante; posicao: number; /** o sinal de uma consulta que NÃO se realizou (desmarcada/cancelada) vale para a nova: ver `analisarConversa` (opção `reuso`) */ reaproveitado?: boolean };
   /** a falha do comprovante mais recente, quando nenhum passou */
   falha?: Rejeicao & { dados: DadosDoComprovante | null };
   /** comprovantes lidos que ficaram de fora por serem de antes da última consulta marcada, remarcada ou cancelada */
@@ -418,11 +418,23 @@ export interface AnaliseDoComprovante {
  * jogaria fora o comprovante de quem pagou certo (e foi justamente a queixa de Boa Vista).
  * Dos que passam, o MAIS RECENTE vale; se nenhum passar, a falha do mais recente é a que se explica.
  */
-export function analisarConversa(
+/**
+ * O comprovante lido mais recente que ficou FORA desta negociação (veio antes da última consulta marcada, remarcada ou cancelada): o candidato ao reaproveitamento do sinal quando a consulta que ele pagou foi
+ * desmarcada ou cancelada (`sinal-reaproveitavel.ts`). `null` = nenhum. Mesmo critério de escopo de `analisarConversa`.
+ */
+export function comprovanteDeNegociacaoAnterior(
   mensagens: ReadonlyArray<MensagemDaConversa>,
-  ctx: Omit<ContextoDaAvaliacao, 'recebidoEm'>,
   leituras: ReadonlyMap<string, LeituraGuardada>,
-): AnaliseDoComprovante {
+): { e2e: string; dados: DadosDoComprovante; recebidoEm: number } | null {
+  const { foraDoEscopo } = separarPorNegociacao(mensagens, leituras);
+  for (const c of [...foraDoEscopo].reverse()) {
+    const e2e = normalizarE2E(c.dados?.idTransacao);
+    if (c.dados && e2e) return { e2e, dados: c.dados, recebidoEm: c.recebidoEm };
+  }
+  return null;
+}
+
+function separarPorNegociacao(mensagens: ReadonlyArray<MensagemDaConversa>, leituras: ReadonlyMap<string, LeituraGuardada>) {
   let ultimaFala = -1;
   mensagens.forEach((m, i) => {
     if (m.tipo === 'human') ultimaFala = i;
@@ -433,23 +445,35 @@ export function analisarConversa(
   });
   // a leitura vale se nenhum marco veio depois dela — a menos que ela seja da última fala (os marcos depois são deste turno)
   const valeNestaNegociacao = (i: number) => i === ultimaFala || !marcos.some((m) => m > i);
-
   // a leitura vale onde a referência aparece pela ÚLTIMA vez (citar de novo uma antiga não a rejuvenesce além disso: o E2E já usado barra)
   const lugar = new Map<string, number>();
   mensagens.forEach((m, i) => {
     if (m.tipo !== 'human') return;
     for (const ref of referenciasNoTexto(m.texto)) if (leituras.has(ref)) lugar.set(ref, i);
   });
-
   const doEscopo: Array<LeituraGuardada & { posicao: number }> = [];
-  let deOutraNegociacao = 0;
+  const foraDoEscopo: Array<LeituraGuardada & { posicao: number }> = [];
   [...lugar.entries()]
     .sort((x, y) => x[1] - y[1])
     .forEach(([ref, i], posicao) => {
       const l = leituras.get(ref) as LeituraGuardada;
-      if (valeNestaNegociacao(i)) doEscopo.push({ ...l, posicao });
-      else deOutraNegociacao++;
+      (valeNestaNegociacao(i) ? doEscopo : foraDoEscopo).push({ ...l, posicao });
     });
+  return { doEscopo, foraDoEscopo };
+}
+
+export function analisarConversa(
+  mensagens: ReadonlyArray<MensagemDaConversa>,
+  ctx: Omit<ContextoDaAvaliacao, 'recebidoEm'>,
+  leituras: ReadonlyMap<string, LeituraGuardada>,
+  /**
+   * O sinal de uma consulta que NÃO se realizou (desmarcada/cancelada) vale para a nova: o E2E que `sinal-reaproveitavel.ts` PROVOU ser o da consulta cancelada (linha do banco com a data dela). Só
+   * este comprovante de negociação anterior entra, e a conferência é a de quando ele chegou (a idade das 48 h é medida até a chegada, não até hoje: ele já foi aceito uma vez). Sem a opção, nada muda.
+   */
+  reuso?: { e2e: string },
+): AnaliseDoComprovante {
+  const { doEscopo, foraDoEscopo } = separarPorNegociacao(mensagens, leituras);
+  const deOutraNegociacao = foraDoEscopo.length;
 
   const analise: AnaliseDoComprovante = { temComprovante: doEscopo.length > 0, deOutraNegociacao };
   for (const c of [...doEscopo].reverse()) {
@@ -460,6 +484,18 @@ export function analisarConversa(
       return analise;
     }
     analise.falha ??= { ...r, dados: c.dados };
+  }
+  // sinal de consulta que não se realizou: só o E2E provado, e só se nada desta negociação foi aceito
+  if (reuso) {
+    const alvo = normalizarE2E(reuso.e2e);
+    const c = [...foraDoEscopo].reverse().find((x) => !!alvo && normalizarE2E(x.dados?.idTransacao) === alvo);
+    if (c) {
+      const r = avaliarComprovante(c.dados, { ...ctx, agora: c.recebidoEm, recebidoEm: c.recebidoEm });
+      if (r.ok) {
+        analise.aceito = { ...r, dados: c.dados as DadosDoComprovante, posicao: c.posicao, reaproveitado: true };
+        delete analise.falha;
+      }
+    }
   }
   return analise;
 }

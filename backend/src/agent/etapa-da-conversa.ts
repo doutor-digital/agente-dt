@@ -35,7 +35,7 @@ export type Etapa = (typeof ETAPAS)[number];
 
 import { HORAS_ATE_VENCER, mesclarConsultaDeHorarios, type ConsultaDeHorarios } from './consulta-de-horarios.js';
 import { fraseDaUnidade } from './sem-promessa-de-retorno.js';
-import { nomeSoDepoisPelaRegraDoPreco, PASSO_DA_TAXA_COM_A_CHAVE_JA_ENVIADA, PASSO_DA_TAXA_DEPOIS_DO_HORARIO, PASSO_DO_ANEXO_DEPOIS_DA_CHAVE, type JeitoDaConversa } from './conversa-direta.js';
+import { nomeSoDepoisPelaRegraDoPreco, PASSO_DA_TAXA_COM_A_CHAVE_JA_ENVIADA, PASSO_DA_TAXA_DEPOIS_DO_HORARIO, PASSO_DE_QUEM_FALTOU, PASSO_DO_ANEXO_DEPOIS_DA_CHAVE, PASSO_DO_SINAL_JA_PAGO, type JeitoDaConversa } from './conversa-direta.js';
 // reexportados: quem já importava daqui continua importando
 export { HORAS_ATE_VENCER, mesclarConsultaDeHorarios, type ConsultaDeHorarios };
 
@@ -89,10 +89,20 @@ export interface ResultadoDaEtapa {
   comprovanteDepoisDaOferta: boolean;
   /** «HH:MM» que só existem na consulta vencida (para o `validar`). */
   horariosVencidos: string[];
+  /**
+   * O que o cartão e a consulta dizem e a decisão do SINAL precisa (`sinal-reaproveitavel.ts`); só existe quando algum deles vale (o objeto fica igual para as outras conversas).
+   * `faltou`: só «não compareceu|faltou|no-show» com a consulta passada; `consultaCanceladaEm`: a consulta desmarcada/cancelada («AAAA-MM-DDTHH:mm»);
+   * `ehPaciente`: funil de tratamento/ganho; `consultaPorVir`: já existe consulta ainda por vir (é remarcar).
+   */
+  contextoDoSinal?: { faltou: boolean; consultaCanceladaEm: string | null; ehPaciente: boolean; consultaPorVir: boolean };
   /** Unidade com taxa obrigatória: alguma fala da Sofia já trouxe a chave Pix da unidade (o nó do agente calcula; sem ele, falso). Só muda o texto de «confirmar» com a chave do valor ligada. */
   chavePixJaEnviada?: boolean;
   /** Unidade com taxa obrigatória: depois da chave o paciente mandou um anexo que não foi possível ler (`situacaoDaTaxa`): não pede a taxa de novo; diz que não conseguiu abrir e pede para reenviar. */
   anexoDepoisDaChave?: boolean;
+  /** Unidade com taxa obrigatória: o código ACEITOU o comprovante (desta negociação, ou o sinal de uma consulta desmarcada/cancelada que `sinal-reaproveitavel.ts` provou): nenhuma taxa nem chave (`situacaoDaTaxa`). */
+  sinalJaPago?: boolean;
+  /** Unidade com taxa obrigatória: o cartão diz que faltou à consulta passada e nenhum comprovante desta negociação foi aceito: passa para a equipe (`situacaoDaTaxa`). */
+  faltouPassada?: boolean;
 }
 
 // ── horas ───────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -146,6 +156,10 @@ const ehComprovanteRecente = (agora: Date) => (m: MensagemSimples) =>
   m.tipo === 'human' && comprovantesDoTexto(m.texto).some((c) => c.recebidoEm == null || (agora.getTime() - c.recebidoEm >= 0 && agora.getTime() - c.recebidoEm <= IDADE_MAXIMA_DO_COMPROVANTE_MS));
 /** A etapa do Kommo de quem FALTOU/desmarcou: não tem consulta marcada. */
 const ETAPA_SEM_CONSULTA = /n[aã]o\s+compareceu|faltou|no[\s-]?show|desmarc|cancelad/i;
+/** A etapa do Kommo de quem FALTOU (nunca «desmarcou»/«cancelada», que são consultas que não aconteceram, sem culpa dele). */
+const ETAPA_DE_FALTA = /n[aã]o\s+compareceu|faltou|no[\s-]?show/i;
+/** A etapa do Kommo de quem DESMARCOU/cancelou: a consulta não se realizou. */
+const ETAPA_DESMARCADA = /desmarc|cancelad/i;
 const temTexto = (m: MensagemSimples) => m.tipo === 'ai' && m.texto.trim().length > 0;
 
 /**
@@ -520,6 +534,23 @@ export function calcularEtapa(e: EntradaDaEtapa): ResultadoDaEtapa {
   const comprovanteDepoisDaOferta = iComprovante >= 0 && iComprovante > ultimoIndice(ms, ehSinal);
   // quem já pagou o sinal, marcou, é paciente ou já passou não precisa mais da lista: a validade da consulta só vale enquanto a venda não andou
   const vence = (etapa: Etapa) => etapa === 'acolher' || etapa === 'qualificar' || etapa === 'oferecer' || etapa === 'confirmar';
+  // o que o cartão e a consulta dizem do sinal (ver `ResultadoDaEtapa.contextoDoSinal`); lido na hora de montar o resultado, quando as consultas abaixo já foram contadas
+  const contextoDoSinalDaConversa = (): Pick<ResultadoDaEtapa, 'contextoDoSinal'> => {
+    const etapaDoCartao = e.cartao?.etapaDoCartao ?? '';
+    const noCartao = e.cartao?.consultaNoCartao ?? null;
+    const faltou = ETAPA_DE_FALTA.test(etapaDoCartao) && !!noCartao && passou(noCartao, e.agoraLocal);
+    const consultaCanceladaEm =
+      e.consultaMarcada?.estado === 'cancelada' && e.consultaMarcada.quando
+        ? e.consultaMarcada.quando
+        : ETAPA_DESMARCADA.test(etapaDoCartao) && !ETAPA_DE_FALTA.test(etapaDoCartao) && noCartao
+          ? noCartao
+          : null;
+    const ehPaciente = !!e.cartao?.ehPaciente;
+    const daFranquiaPorVir = !!e.consultaMarcada && e.consultaMarcada.estado !== 'cancelada' && !!e.consultaMarcada.quando && !passou(e.consultaMarcada.quando, e.agoraLocal);
+    const daSofiaPorVir = iMarcou >= 0 && iMarcou > iCancelou && !passou(quandoDaMarcacao(ms[iMarcou].texto, e.agoraLocal), e.agoraLocal);
+    const consultaPorVir = daFranquiaPorVir || daSofiaPorVir;
+    return faltou || consultaCanceladaEm || ehPaciente || consultaPorVir ? { contextoDoSinal: { faltou, consultaCanceladaEm, ehPaciente, consultaPorVir } } : {};
+  };
   const r = (etapa: Etapa, motivo: string): ResultadoDaEtapa => ({
     etapa,
     motivo,
@@ -531,6 +562,7 @@ export function calcularEtapa(e: EntradaDaEtapa): ResultadoDaEtapa {
     respondeA,
     comprovanteDepoisDaOferta,
     horariosVencidos: consultaVelha && vence(etapa) ? horariosVencidos : [],
+    ...contextoDoSinalDaConversa(),
   });
 
   // Cancelada: a franquia diz «cancelada» OU o último evento da conversa é o cancelamento (e nada foi marcado depois). Nesse caso a data que ficou no
@@ -714,6 +746,20 @@ const PROXIMO_PASSO_COM_ROTEIRO: Partial<Record<Etapa, string>> = {
     'Siga o <roteiro_de_conversa>: no máximo duas perguntas de queixa; as perguntas que a unidade exige antes de marcar (cidade, convênio, sinal de alerta, <falta_para_agendar>) vêm ANTES e continuam valendo. Só depois de cumpri-las, chame consultar_horarios por iniciativa sua e ofereça o valor e DUAS opções de horário juntos, sem esperar o paciente pedir para marcar. Dia e horário só os que a consulta devolveu.',
 };
 
+/**
+ * O passo das etapas de venda (acolher, qualificar, oferecer, confirmar) de quem JÁ TEM o sinal pago (remarcação: vale o sinal da consulta que não se realizou) ou FALTOU à consulta passada, numa unidade com taxa
+ * obrigatória e a chave do valor ligada. Vence o texto do roteiro e o aviso da taxa: nenhum pede a taxa nem a chave. `undefined` = o caso de sempre.
+ */
+function passoDoSinalOuDaFalta(r: Pick<ResultadoDaEtapa, 'etapa' | 'sinalJaPago' | 'faltouPassada'>, jeito: JeitoDaConversa | null | undefined): string | undefined {
+  if (!comRegraDoPreco(jeito) || !jeito.taxaObrigatoria || jeito.semAgenda) return undefined;
+  if (r.etapa !== 'acolher' && r.etapa !== 'qualificar' && r.etapa !== 'oferecer' && r.etapa !== 'confirmar') return undefined;
+  if (r.faltouPassada) return `Ele quer marcar, mas ${PASSO_DE_QUEM_FALTOU}.`;
+  if (!r.sinalJaPago) return undefined;
+  if (r.etapa === 'confirmar') return `O paciente escolheu um horário oferecido e ${PASSO_DO_SINAL_JA_PAGO}. Não peça forma de pagamento nem ofereça pagar na clínica.`;
+  if (r.etapa === 'oferecer') return `${PROXIMO_PASSO.oferecer} Aqui ${PASSO_DO_SINAL_JA_PAGO}.`;
+  return `Siga o <valor_e_horario> (a dor primeiro; contou a dor: o valor da consulta e DOIS horários reais), mas SEM o pedido do antecipado: ${PASSO_DO_SINAL_JA_PAGO}.`;
+}
+
 /** O bloco curto da etapa (vai no FIM do prompt, depois do que é cacheado). `comRoteiro`: chave `roteiro-conversao` ligada nesta unidade. */
 export function blocoDaEtapa(r: ResultadoDaEtapa, comprovante: SituacaoDoComprovante = { situacao: 'desconhecida' }, comRoteiro = false, slug?: string | null, jeito?: JeitoDaConversa | null): string {
   const agenda = r.consultaVelha
@@ -727,10 +773,11 @@ export function blocoDaEtapa(r: ResultadoDaEtapa, comprovante: SituacaoDoComprov
   // Roteiro ligado + regra do valor + taxa obrigatória (Boa Vista): o «próximo passo» é o da REGRA (dor antes do valor, valor + 2 horários + taxa, cidade sem bloquear, nome só depois do comprovante),
   // não o texto «siga o roteiro» (que mandava as perguntas exigidas, a cidade inclusive, ANTES dos horários e vem no fim do prompt, onde pesa mais). O roteiro segue valendo no jeito (tamanho, tom).
   const regraDoValorNoRoteiro = comRoteiro && comRegraDoPreco(jeito) && !!jeito.taxaObrigatoria && !jeito.semAgenda && (r.etapa === 'acolher' || r.etapa === 'qualificar' || r.etapa === 'oferecer');
-  const passoDoRoteiro = regraDoValorNoRoteiro && r.etapa === 'oferecer' ? `${PROXIMO_PASSO_COM_ROTEIRO.oferecer}${taxaNaEtapa(jeito)}` : regraDoValorNoRoteiro ? undefined : comRoteiro ? PROXIMO_PASSO_COM_ROTEIRO[r.etapa] : undefined;
+  const passoEspecial = passoDoSinalOuDaFalta(r, jeito);
+  const passoDoRoteiro = passoEspecial ? undefined : regraDoValorNoRoteiro && r.etapa === 'oferecer' ? `${PROXIMO_PASSO_COM_ROTEIRO.oferecer}${taxaNaEtapa(jeito)}` : regraDoValorNoRoteiro ? undefined : comRoteiro ? PROXIMO_PASSO_COM_ROTEIRO[r.etapa] : undefined;
   return [
     '<etapa_da_conversa>',
-    `Etapa: ${r.etapa} — ${r.etapa === 'pagar' && r.comprovanteDepoisDaOferta ? passoDoComprovante(comprovante, slug) : (passoDoRoteiro || proximoPassoDoJeito(r.etapa, jeito, !!r.chavePixJaEnviada, { anexoDepoisDaChave: r.anexoDepoisDaChave }) || PROXIMO_PASSO[r.etapa])}`,
+    `Etapa: ${r.etapa} — ${r.etapa === 'pagar' && r.comprovanteDepoisDaOferta ? passoDoComprovante(comprovante, slug) : (passoEspecial || passoDoRoteiro || proximoPassoDoJeito(r.etapa, jeito, !!r.chavePixJaEnviada, { anexoDepoisDaChave: r.anexoDepoisDaChave }) || PROXIMO_PASSO[r.etapa])}`,
     agenda,
     passoDoRoteiro
       ? 'Isto é apoio: as regras da unidade valem mais (valor, convênio, endereço, o que a clínica faz). O jeito de conduzir — a ordem, o tamanho, valor e horários juntos — é o do <roteiro_de_conversa>.'
@@ -917,7 +964,9 @@ export function textoDaEtapaNoPrompt(
   // Com o roteiro ligado, os exemplos de acolher, qualificar e oferecer saem: eles mostram pedir o nome primeiro e perguntar «quer que eu veja os horários?», o contrário do roteiro.
   // Unidade com a abertura escrita no papel (chave `emoji-da-unidade`): os exemplos de acolher («Oi! 😊 Que bom te receber aqui…») também contradizem o roteiro dela.
   const semExemplos = (comRoteiro && (r.etapa === 'acolher' || r.etapa === 'qualificar' || r.etapa === 'oferecer')) || (perfilDeEmoji.aberturaFixa && r.etapa === 'acolher');
-  const exemplos = semExemplos ? '' : exemplosDaEtapa(r.etapa, chaveDosExemplos, r.comprovanteDepoisDaOferta ? comprovante : null, perfilDeEmoji.semEmoji, slug, jeito, !!r.chavePixJaEnviada, { anexoDepoisDaChave: r.anexoDepoisDaChave });
+  // quem já tem o sinal pago ou faltou: nenhum exemplo (os de venda pedem a taxa e a chave)
+  const semExemplosDaTaxa = passoDoSinalOuDaFalta(r, jeito) !== undefined;
+  const exemplos = semExemplos || semExemplosDaTaxa ? '' : exemplosDaEtapa(r.etapa, chaveDosExemplos, r.comprovanteDepoisDaOferta ? comprovante : null, perfilDeEmoji.semEmoji, slug, jeito, !!r.chavePixJaEnviada, { anexoDepoisDaChave: r.anexoDepoisDaChave });
   return [blocoDaEtapa(r, comprovante, comRoteiro, slug, jeito), exemplos].filter(Boolean).join('\n\n');
 }
 
