@@ -218,10 +218,10 @@ export function comporTravas(...travas: ReadonlyArray<TravaDaResposta | null | u
  * última coisa do prompt («vale mais que qualquer roteiro») e mandava perguntar «como posso te chamar?», contra o «NÃO pergunte o nome» do <primeiro_turno> (sênior, #882). Sem a
  * opção (as outras unidades, inclusive as da chave `nome-na-hora-de-marcar`) o texto é o de sempre, byte a byte.
  */
-export function regrasDeCondutaNoPreambulo(env: NodeJS.ProcessEnv = process.env, opcoes: { nomeSoDepois?: 'horario' | 'marcar' | null } = {}): string {
+export function regrasDeCondutaNoPreambulo(env: NodeJS.ProcessEnv = process.env, opcoes: { nomeSoDepois?: 'horario' | 'marcar' | 'taxa' | null } = {}): string {
   if (!condutaLigada(env)) return '';
   const linhaDoNome = opcoes.nomeSoDepois
-    ? `- NOME: chame o paciente só pelo nome que ELE disse nesta conversa. Não sabe? Não use nome e NÃO pergunte «como posso te chamar?»: o nome completo você pede só ${opcoes.nomeSoDepois === 'marcar' ? 'na hora de marcar' : 'depois que ele escolher o horário'}. Nunca escreva um palpite e nunca se corrija no meio da frase («Ana… ops»).`
+    ? `- NOME: chame o paciente só pelo nome que ELE disse nesta conversa. Não sabe? Não use nome e NÃO pergunte «como posso te chamar?»: o nome completo você pede só ${opcoes.nomeSoDepois === 'marcar' ? 'na hora de marcar' : opcoes.nomeSoDepois === 'taxa' ? 'depois do comprovante da taxa de agendamento (escolhido o horário, a mensagem seguinte é só sobre a taxa: Pix e comprovante, sem pedir nome e sem dizer que a vaga está garantida)' : 'depois que ele escolher o horário'}. Nunca escreva um palpite e nunca se corrija no meio da frase («Ana… ops»).`
     : `- NOME: chame o paciente só pelo nome que ELE disse nesta conversa. Não sabe? Não use nome — pergunte «como posso te chamar?». Nunca escreva um palpite e nunca se corrija no meio da frase («Ana… ops»).`;
   return `
 

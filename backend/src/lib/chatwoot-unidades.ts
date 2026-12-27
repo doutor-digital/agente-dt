@@ -111,7 +111,7 @@ export interface ConfigChatwootUnidade {
   dadosModelos: DadosDosModelos;
   caixas: CaixaConfig[];
   /**
-   * Janela de envio de follow-up/resgate da régua do CRM (`unit_chatwoot.regua_janela`): `{ dias: [1..5], inicio: 7, fim: 21, feriados: true }`. Ausente = a de sempre
+   * Janela de envio de follow-up/resgate da régua do CRM (`unit_chatwoot.regua_janela`): `{ dias: [0..6], inicio: 8, fim: 21, feriados: false }` (rede da Suzanne desde 26/12/2026). Ausente = a de sempre
    * (seg–sáb, 08–20 h). Serviço (lembrete, confirmação, sinal) NÃO usa esta janela. Ver `chatwoot-regua-janela.ts`.
    */
   reguaJanela?: ConfigDaJanela;
@@ -141,7 +141,7 @@ export const SEMENTE_PARAUAPEBAS: ConfigChatwootUnidade = {
     { id: 3, tipo: 'cloud' }, // WhatsApp Cloud via Kapso (13/11/2026)
     { id: 4, tipo: 'historico' }, // histórico antigo do app do celular, importado do Kapso (canal API, não envia nada)
   ],
-  // Parauapebas é da rede da Suzanne: sem linha no banco (boot, banco fora do ar) a régua dela NÃO volta a mandar follow-up no sábado (24/12/2026; a migration grava o mesmo no banco)
+  // Parauapebas é da rede da Suzanne: sem linha no banco (boot, banco fora do ar) a régua dela usa a mesma janela de follow-up da rede (todo dia, 08–21 h; o banco foi ajustado em 26/12/2026)
   reguaJanela: JANELA_DA_REDE_SUZANNE,
 };
 

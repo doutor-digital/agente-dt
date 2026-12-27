@@ -78,7 +78,8 @@ test('código: a régua confere o SAIR antes de reservar e relê tudo antes do s
   assert.ok(varrer.indexOf('conversaPediuParaSair(') > 0 && varrer.indexOf('conversaPediuParaSair(') < varrer.indexOf('await enviarDegrau('), 'SAIR conferido antes do degrau');
   assert.ok(varrer.indexOf('estado.naoContatar') > 0 && varrer.indexOf('estado.naoContatar') < varrer.indexOf('await enviarDegrau('), 'opt-out do cartão conferido antes do degrau');
   const enviar = worker.slice(worker.indexOf('async function enviarDegrau('));
-  assert.ok(enviar.indexOf('await vereditoAgora(') > 0 && enviar.indexOf('await vereditoAgora(') < enviar.indexOf('kommo.sendChatReply('), 'relê antes do envio');
+  // o ÚLTIMO `vereditoAgora` antes do envio é o do envio (o primeiro da função é o do fechamento do degrau pulado)
+  assert.ok(enviar.lastIndexOf('const veredito = await vereditoAgora(unitCompleta', enviar.indexOf('kommo.sendChatReply(')) > 0, 'relê antes do envio');
   const conversas = readFileSync(new URL('../services/conversations.service.ts', import.meta.url), 'utf8');
   assert.match(conversas, /pediuParaSair\(p\.content\)/);
   assert.match(conversas, /pediuSair \? \{ followUpStoppedReason: MOTIVO_PEDIU_PARA_SAIR \}/);

@@ -234,3 +234,5 @@ export function ehIntocavel(lossReasonId: number | null | undefined): boolean {
  * solto nos dois lados (foi o desencontro que deixou a regra sem disparar; auditoria 16/10, item 12).
  */
 export const MOTIVO_ESCADA_CONCLUIDA = 'escada concluída';
+/** O último degrau foi pulado (portão ou trava) e NENHUMA cobrança tinha saído: a escada acaba sem «Sem resposta» (os parados só leem «escada concluída»). Contável no banco. */
+export const MOTIVO_PULADO_SEM_ENVIO = 'degrau pulado sem envio anterior';
