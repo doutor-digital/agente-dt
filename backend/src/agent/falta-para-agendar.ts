@@ -20,7 +20,7 @@
  */
 
 import { canonizarFatos } from '../services/fatos-canonicos.js';
-import { nomeDepoisDoHorario as nomeDepoisDoHorarioDaRede, PASSO_DA_TAXA_COM_A_CHAVE_JA_ENVIADA, PASSO_DA_TAXA_DEPOIS_DO_HORARIO } from './conversa-direta.js';
+import { nomeDepoisDoHorario as nomeDepoisDoHorarioDaRede, PASSO_DA_TAXA_COM_A_CHAVE_JA_ENVIADA, PASSO_DA_TAXA_DEPOIS_DO_HORARIO, PASSO_DO_ANEXO_DEPOIS_DA_CHAVE } from './conversa-direta.js';
 
 export type Fatos = Record<string, unknown>;
 
@@ -214,6 +214,8 @@ export function renderFaltaParaAgendar(
     taxaObrigatoria?: boolean;
     /** Taxa obrigatória: alguma fala da Sofia já trouxe a chave Pix (`chavePixJaEnviada`): a lista não manda «pedir a taxa» de novo, manda responder o que ele perguntou e lembrar do comprovante. */
     chavePixJaEnviada?: boolean;
+    /** Taxa obrigatória: depois da chave o paciente mandou um anexo que não foi possível ler: não pede a taxa de novo; diz que não conseguiu abrir e pede para reenviar. */
+    anexoDepoisDaChave?: boolean;
     /** Rótulos que o paciente já respondeu NA CONVERSA mesmo sem o fato gravado (pergunta-respondida.ts): saem da lista. */
     jaRespondidos?: readonly string[];
   } = {},
@@ -230,7 +232,12 @@ export function renderFaltaParaAgendar(
   const nomeDepoisDoHorario = nomeDepoisDoHorarioDaRede({ nomeNaHoraDeMarcar: !!opcoes.nomeNaHoraDeMarcar, valorEHorario: !!opcoes.valorEHorario, conduzirDireto: !!opcoes.conduzirDireto, semAgenda: !!opcoes.semAgenda }); // UMA conta só (conversa-direta.ts)
   const pedirNomeNoHorario = Boolean(nomeDepoisDoHorario && !opcoes.semPedirNome && !temAlgum(f, ['nome']));
   // taxa obrigatória + <valor_e_horario> com agenda: depois do horário vem a TAXA; o nome só com o comprovante
-  const passoDaTaxa = opcoes.chavePixJaEnviada ? PASSO_DA_TAXA_COM_A_CHAVE_JA_ENVIADA : PASSO_DA_TAXA_DEPOIS_DO_HORARIO;
+  const passoDaTaxa =
+    opcoes.chavePixJaEnviada && opcoes.anexoDepoisDaChave
+      ? PASSO_DO_ANEXO_DEPOIS_DA_CHAVE
+      : opcoes.chavePixJaEnviada
+        ? PASSO_DA_TAXA_COM_A_CHAVE_JA_ENVIADA
+        : PASSO_DA_TAXA_DEPOIS_DO_HORARIO;
   const taxaDepoisDoHorario = Boolean(opcoes.taxaObrigatoria && opcoes.valorEHorario && !opcoes.conduzirDireto && !opcoes.semAgenda);
   const faltando = CHECKLIST.filter((i) => !(i.confere ? i.confere(f) : temAlgum(f, i.chaves)))
     .filter((i) => !opcoes.jaRespondidos?.includes(i.rotulo))
