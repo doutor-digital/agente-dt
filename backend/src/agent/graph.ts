@@ -1086,7 +1086,7 @@ export async function buildAgentGraph(
     }
     // O que o CÓDIGO sabe da taxa e o prompt não lê no histórico (só Boa Vista): a análise do comprovante achou comprovante lido de OUTRA negociação e nenhum aceito desta (sinal já pago antes: a equipe confere),
     // e se faltou à consulta passada; «o comprovante aceito DESTA negociação vence uma falta antiga»
-    const taxaParaOPrompt = UNIDADES_COM_REGRA_DE_PRECO_PROPRIA.includes(unit.slug) ? taxaDoTurnoDaAnalise(comprovante.analise, !!paraEtapa.atual?.faltou) : undefined;
+    const taxaParaOPrompt = UNIDADES_COM_REGRA_DE_PRECO_PROPRIA.includes(unit.slug) ? taxaDoTurnoDaAnalise(comprovante.analise, !!paraEtapa.atual?.faltou, paraEtapa.atual?.etapa) : undefined;
 
     let systemMessage: SystemMessage;
     // Áudio nunca muda o idioma (Taubaté, 04/12): quando o turno traz fala transcrita, o aviso vai no bloco DINÂMICO (o prefixo cacheável não muda).

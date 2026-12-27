@@ -95,7 +95,7 @@ import { roteiroDeConversaDaUnidade, TROCAS_DO_ROTEIRO_COM_A_REGRA_DO_VALOR } fr
 import { perfilDeEmojiDaUnidade, tirarEmojiNaoAutorizado } from './emoji-da-unidade.js';
 import { blocoOfertaDeRemarcar, oferecerNovoHorario } from '../lib/remarcar-oferta.js';
 import { ehTextoPadraoSemeado } from './prompt-padrao.js';
-import { jeitoDaConversa, situacaoDaTaxa, nomeDepoisDoHorario, renderConversaDireta, renderValorEHorario, type JeitoDaConversa } from './conversa-direta.js';
+import { jeitoDaConversa, situacaoDaTaxa, nomeDepoisDoHorario, renderConversaDireta, renderValorEHorario, type JeitoDaConversa, type TaxaDoTurno } from './conversa-direta.js';
 import { LINHA_DO_PROMPT } from './modelos-inteligentes.js';
 import { sorrisoColoridoLigado } from '../lib/carinha-antiga.js';
 import { fraseDaUnidade } from './sem-promessa-de-retorno.js';
@@ -2409,7 +2409,7 @@ export interface ComposeInput {
    * Unidade com taxa obrigatória (Boa Vista): o que o CÓDIGO sabe e o prompt não lê no histórico. `sinalDeOutraNegociacao`: a análise do código achou comprovante lido de OUTRA negociação e nenhum aceito desta
    * (sinal já pago antes: a equipe confere); `faltouPassada`: o cartão/a franquia diz que faltou à consulta passada e nenhum comprovante desta negociação foi aceito. Só o grafo do Kommo passa; ausente = nada disto.
    */
-  taxaDoTurno?: { sinalDeOutraNegociacao?: boolean; faltouPassada?: boolean };
+  taxaDoTurno?: TaxaDoTurno;
   flaggedExamples?: Array<{ content: string }>;
   knowledge?: Array<KnowledgeBaseEntry & { score: number }>;
   actions?: UnitAction[];
@@ -3636,7 +3636,7 @@ export async function composeSystemPromptForUnit(input: {
   coletor?: ColetorDoContexto | null;
   /** O grafo avisa que a ferramenta `consultar_modelos` foi oferecida neste turno (ver `ComposeInput.modelosPorFerramenta`). */
   modelosPorFerramenta?: boolean;
-  taxaDoTurno?: { sinalDeOutraNegociacao?: boolean; faltouPassada?: boolean };
+  taxaDoTurno?: TaxaDoTurno;
   /** As ferramentas do canal (ver `ComposeInput.ferramentasDoCanal`): só o CRM passa. */
   ferramentasDoCanal?: ReadonlySet<string>;
 }): Promise<string> {
@@ -3678,7 +3678,7 @@ export async function composeSystemPromptPartsForUnit(input: {
   /** O grafo avisa que a ferramenta `consultar_modelos` foi oferecida neste turno (ver `ComposeInput.modelosPorFerramenta`). */
   modelosPorFerramenta?: boolean;
   /** O que o código sabe da taxa (ver `ComposeInput.taxaDoTurno`); só o grafo do Kommo passa. */
-  taxaDoTurno?: { sinalDeOutraNegociacao?: boolean; faltouPassada?: boolean };
+  taxaDoTurno?: TaxaDoTurno;
   /** As ferramentas do canal (ver `ComposeInput.ferramentasDoCanal`); o caminho do Kommo não passa. */
   ferramentasDoCanal?: ReadonlySet<string>;
 }): Promise<{ cacheable: string; dynamic: string; corteDaUnidade: number }> {
@@ -3708,7 +3708,7 @@ async function loadComposeInput(input: {
   /** Registro da montagem de contexto (`registro-do-contexto`): só anota o que entrou e o que falhou; ausente (chave desligada), nada muda. */
   coletor?: ColetorDoContexto | null;
   modelosPorFerramenta?: boolean;
-  taxaDoTurno?: { sinalDeOutraNegociacao?: boolean; faltouPassada?: boolean };
+  taxaDoTurno?: TaxaDoTurno;
   /** As ferramentas do canal (ver `ComposeInput.ferramentasDoCanal`): só o CRM passa. */
   ferramentasDoCanal?: ReadonlySet<string>;
 }): Promise<ComposeInput> {

@@ -301,7 +301,7 @@ export function renderFaltaParaAgendar(
     const cidadeJuntoDosHorarios = Boolean(opcoes.valorEHorario && !opcoes.conduzirDireto && !opcoes.semAgenda && faltando[0].rotulo === 'cidade');
     linhas.push(`- Próximo passo: ${faltando[0].comoPedir}.${cidadeJuntoDosHorarios ? '' : ' Uma pergunta por mensagem.'}`);
   } else if (taxaDepoisDoHorario) {
-    linhas.push(`- Você já tem tudo para ${opcoes.faltouPassada ? 'passar para a equipe' : opcoes.sinalDeOutraNegociacao ? 'passar para a equipe conferir o sinal já pago' : opcoes.chavePixJaEnviada ? 'esperar o comprovante' : 'pedir a taxa'}: ${passoDaTaxa}. ${opcoes.sinalDeOutraNegociacao || opcoes.faltouPassada ? '' : 'Se o comprovante JÁ chegou, vale o <agendamento> (nome, cadastro e agendar_consulta), não este passo.'}`);
+    linhas.push(`- Você já tem tudo para ${opcoes.faltouPassada ? 'passar para a equipe' : opcoes.sinalDeOutraNegociacao ? 'passar para a equipe conferir o sinal já pago' : opcoes.chavePixJaEnviada ? 'esperar o comprovante' : 'pedir a taxa'}: ${passoDaTaxa}.${opcoes.sinalDeOutraNegociacao || opcoes.faltouPassada ? '' : ' Se o comprovante JÁ chegou, vale o <agendamento> (nome, cadastro e agendar_consulta), não este passo.'}`);
   } else if (pedirNomeNoHorario) {
     linhas.push('- Você já tem tudo para marcar, menos o nome: feche o horário e peça o nome completo para deixar reservado.');
   } else {

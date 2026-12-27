@@ -146,6 +146,26 @@ test('sinal de outra negociação só vale quando ele QUER MARCAR e só em Boa V
   assert.deepEqual(taxaDoTurnoDaAnalise(analise(comNovo), false), { sinalDeOutraNegociacao: false, faltouPassada: false });
 });
 
+test('comprovante NOVO recusado desta negociação (valor menor) NÃO vai para a equipe: vale a instrução de recusa do código; e as flags não apagam o que o histórico prova (chave já enviada)', () => {
+  const recusadoNovo = [...PAGOU_MARCOU_DESMARCOU().slice(0, -1), humano(fala({ ...dados(), valor: 50, idTransacao: 'E60746948202612271000bbb222CCC11' }, AGORA - 60_000)), humano('quinta 9h')];
+  const a = analise(recusadoNovo);
+  assert.equal(a.deOutraNegociacao, 1);
+  assert.equal(a.falha?.codigo, 'valor_menor');
+  assert.deepEqual(taxaDoTurnoDaAnalise(a, false), { sinalDeOutraNegociacao: false, faltouPassada: false });
+  assert.deepEqual(taxaDoTurnoDaAnalise(a, true), { sinalDeOutraNegociacao: false, faltouPassada: false }, 'quem faltou e mandou comprovante recusado também segue a recusa');
+  // a etapa decide: fora de oferecer/confirmar (ex.: pagar) as flags não valem; etapa desconhecida não corta
+  const rara = analise(PAGOU_MARCOU_DESMARCOU());
+  assert.deepEqual(taxaDoTurnoDaAnalise(rara, false, 'pagar'), { sinalDeOutraNegociacao: false, faltouPassada: false });
+  assert.equal(taxaDoTurnoDaAnalise(rara, false, 'confirmar').sinalDeOutraNegociacao, true);
+  assert.equal(taxaDoTurnoDaAnalise(rara, false, null).sinalDeOutraNegociacao, true);
+  // a chave que a recepção já mandou continua provada no histórico mesmo com a flag do código
+  const oferta = { papel: 'ia', texto: 'Tenho quinta, 31/12, às 9h ou às 14h.' };
+  const comAChave = { papel: 'ia', texto: `Quinta, 31/12, às 9h. A chave Pix é ${CNPJ}.` };
+  const sit = situacaoDaTaxa([oferta, { papel: 'paciente', texto: 'quinta 9h' }, comAChave], CNPJ, AGORA_LOCAL, { faltouPassada: true });
+  assert.equal(sit.chavePixJaEnviada, true);
+  assert.equal(sit.faltouPassada, true);
+});
+
 // ── faltou ───────────────────────────────────────────────────────────────────────────────────────
 
 test('FALTOU: a falta do cartão E a da franquia («não compareceu», que a reconciliação devolve como estado `cancelada`) são FALTA, nunca cancelamento; só quando ele quer marcar vai para a equipe', () => {
