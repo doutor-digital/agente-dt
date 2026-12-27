@@ -1,6 +1,6 @@
 /**
  * As PENDÊNCIAS «antes de ligar» a trava do valor em Boa Vista (depois do #899): a chave Pix numa fonte só (a trava da chave deixa de olhar só a última resposta), o nome antes do comprovante e o anexo que
- * não foi possível ler. A regra do sinal na REMARCAÇÃO saiu para PR próprio (2 reprovações): aqui NÃO há `sinalJaPago` nem `faltouPassada`.
+ * não foi possível ler.
  * A mudança da trava vale SÓ em Boa Vista (Caxias fica como estava); com a chave já enviada o nome antes do comprovante vira o lembrete do comprovante.
  * Dados de teste fictícios (a chave é inventada).
  */

@@ -95,7 +95,7 @@ import { roteiroDeConversaDaUnidade, TROCAS_DO_ROTEIRO_COM_A_REGRA_DO_VALOR } fr
 import { perfilDeEmojiDaUnidade, tirarEmojiNaoAutorizado } from './emoji-da-unidade.js';
 import { blocoOfertaDeRemarcar, oferecerNovoHorario } from '../lib/remarcar-oferta.js';
 import { ehTextoPadraoSemeado } from './prompt-padrao.js';
-import { jeitoDaConversa, situacaoDaTaxa, nomeDepoisDoHorario, renderConversaDireta, renderValorEHorario, type JeitoDaConversa } from './conversa-direta.js';
+import { jeitoDaConversa, situacaoDaTaxa, nomeDepoisDoHorario, renderConversaDireta, renderValorEHorario, type JeitoDaConversa, type TaxaDoTurno } from './conversa-direta.js';
 import { LINHA_DO_PROMPT } from './modelos-inteligentes.js';
 import { sorrisoColoridoLigado } from '../lib/carinha-antiga.js';
 import { fraseDaUnidade } from './sem-promessa-de-retorno.js';
@@ -2405,6 +2405,11 @@ export interface ComposeInput {
   templates?: MessageTemplate[];
   /** A ferramenta `consultar_modelos` foi oferecida neste turno: a lista de respostas prontas vira uma linha (chave `modelos-inteligentes` ligada). Ausente = a lista de sempre. */
   modelosPorFerramenta?: boolean;
+  /**
+   * Unidade com taxa obrigatória (Boa Vista): o que o CÓDIGO sabe e o prompt não lê no histórico. `sinalDeOutraNegociacao`: a análise do código achou comprovante lido de OUTRA negociação e nenhum aceito desta
+   * (sinal já pago antes: a equipe confere); `faltouPassada`: o cartão/a franquia diz que faltou à consulta passada e nenhum comprovante desta negociação foi aceito. Só o grafo do Kommo passa; ausente = nada disto.
+   */
+  taxaDoTurno?: TaxaDoTurno;
   flaggedExamples?: Array<{ content: string }>;
   knowledge?: Array<KnowledgeBaseEntry & { score: number }>;
   actions?: UnitAction[];
@@ -3323,7 +3328,7 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
   // própria IA grava; sem isso ela sabe o que já foi dito e não o que falta.
   const faltaBlock = renderFaltaParaAgendar(
     (leadMemory?.facts as Record<string, unknown> | null) ?? null,
-    { semPedirNome: doHistorico.semPedirNome, jaRespondidos: doHistorico.jaRespondidos, ...jeitoDaConversa(unit, input.ferramentasDoCanal), ...(unit.spineBookingRequiresPayment ? situacaoDaTaxa(input.historico ?? [], unit.pixKey, agoraLocalISO(fusoDaUnidade(unit), input.agora)) : {}) },
+    { semPedirNome: doHistorico.semPedirNome, jaRespondidos: doHistorico.jaRespondidos, ...jeitoDaConversa(unit, input.ferramentasDoCanal), ...(unit.spineBookingRequiresPayment ? situacaoDaTaxa(input.historico ?? [], unit.pixKey, agoraLocalISO(fusoDaUnidade(unit), input.agora), input.taxaDoTurno) : {}) },
   );
   if (lessonsBlock) blocks.push(lessonsBlock);
   const memoryBlock = renderLeadMemory(leadMemory, fusoDaUnidade(unit), agoraLocalISO(fusoDaUnidade(unit), input.agora));
@@ -3480,7 +3485,7 @@ export function composeSystemPromptParts(input: ComposeInput): {
   if (outraSofiaBlock) dynamic.push(outraSofiaBlock);
   const faltaBlock = renderFaltaParaAgendar(
     (leadMemory?.facts as Record<string, unknown> | null) ?? null,
-    { semPedirNome: doHistorico.semPedirNome, jaRespondidos: doHistorico.jaRespondidos, ...jeitoDaConversa(unit, input.ferramentasDoCanal), ...(unit.spineBookingRequiresPayment ? situacaoDaTaxa(input.historico ?? [], unit.pixKey, agoraLocalISO(fusoDaUnidade(unit), input.agora)) : {}) },
+    { semPedirNome: doHistorico.semPedirNome, jaRespondidos: doHistorico.jaRespondidos, ...jeitoDaConversa(unit, input.ferramentasDoCanal), ...(unit.spineBookingRequiresPayment ? situacaoDaTaxa(input.historico ?? [], unit.pixKey, agoraLocalISO(fusoDaUnidade(unit), input.agora), input.taxaDoTurno) : {}) },
   );
   if (faltaBlock) dynamic.push(faltaBlock);
   // Se a resposta anterior não chegou, ela precisa saber ANTES de responder:
@@ -3631,6 +3636,7 @@ export async function composeSystemPromptForUnit(input: {
   coletor?: ColetorDoContexto | null;
   /** O grafo avisa que a ferramenta `consultar_modelos` foi oferecida neste turno (ver `ComposeInput.modelosPorFerramenta`). */
   modelosPorFerramenta?: boolean;
+  taxaDoTurno?: TaxaDoTurno;
   /** As ferramentas do canal (ver `ComposeInput.ferramentasDoCanal`): só o CRM passa. */
   ferramentasDoCanal?: ReadonlySet<string>;
 }): Promise<string> {
@@ -3671,6 +3677,8 @@ export async function composeSystemPromptPartsForUnit(input: {
   coletor?: ColetorDoContexto | null;
   /** O grafo avisa que a ferramenta `consultar_modelos` foi oferecida neste turno (ver `ComposeInput.modelosPorFerramenta`). */
   modelosPorFerramenta?: boolean;
+  /** O que o código sabe da taxa (ver `ComposeInput.taxaDoTurno`); só o grafo do Kommo passa. */
+  taxaDoTurno?: TaxaDoTurno;
   /** As ferramentas do canal (ver `ComposeInput.ferramentasDoCanal`); o caminho do Kommo não passa. */
   ferramentasDoCanal?: ReadonlySet<string>;
 }): Promise<{ cacheable: string; dynamic: string; corteDaUnidade: number }> {
@@ -3700,6 +3708,7 @@ async function loadComposeInput(input: {
   /** Registro da montagem de contexto (`registro-do-contexto`): só anota o que entrou e o que falhou; ausente (chave desligada), nada muda. */
   coletor?: ColetorDoContexto | null;
   modelosPorFerramenta?: boolean;
+  taxaDoTurno?: TaxaDoTurno;
   /** As ferramentas do canal (ver `ComposeInput.ferramentasDoCanal`): só o CRM passa. */
   ferramentasDoCanal?: ReadonlySet<string>;
 }): Promise<ComposeInput> {
@@ -4000,6 +4009,7 @@ async function loadComposeInput(input: {
     // Chave `falha-nao-e-silencio`: o que não pôde ser conferido (só com a chave ligada e alguma falha; senão a chave nem existe no objeto)
     ...(falhasDeLeitura.length > 0 ? { falhasDeLeitura } : {}),
     modelosPorFerramenta: input.modelosPorFerramenta,
+    taxaDoTurno: input.taxaDoTurno,
     // Só pergunta; quem escreve o texto é renderAgoraNoTurno, e só no bloco do turno
     horaNoTurno: automacaoLigada(input.unit.slug, 'hora-no-turno', process.env.HORA_NO_TURNO_SLUGS),
     // Só ligada (seco não): a madrugada do prompt só vira «boa noite» quando a troca de saída também vale na unidade
