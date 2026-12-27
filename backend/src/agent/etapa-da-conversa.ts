@@ -35,7 +35,7 @@ export type Etapa = (typeof ETAPAS)[number];
 
 import { HORAS_ATE_VENCER, mesclarConsultaDeHorarios, type ConsultaDeHorarios } from './consulta-de-horarios.js';
 import { fraseDaUnidade } from './sem-promessa-de-retorno.js';
-import { nomeSoDepoisPelaRegraDoPreco, PASSO_DA_TAXA_COM_A_CHAVE_JA_ENVIADA, PASSO_DA_TAXA_DEPOIS_DO_HORARIO, PASSO_DE_QUEM_FALTOU, PASSO_DO_ANEXO_DEPOIS_DA_CHAVE, PASSO_DO_SINAL_JA_PAGO, type JeitoDaConversa } from './conversa-direta.js';
+import { nomeSoDepoisPelaRegraDoPreco, PASSO_DA_TAXA_COM_A_CHAVE_JA_ENVIADA, PASSO_DA_TAXA_DEPOIS_DO_HORARIO, PASSO_DE_QUEM_FALTOU, PASSO_DO_ANEXO_DEPOIS_DA_CHAVE, PASSO_DO_SINAL_DE_OUTRA_NEGOCIACAO, type JeitoDaConversa } from './conversa-direta.js';
 // reexportados: quem já importava daqui continua importando
 export { HORAS_ATE_VENCER, mesclarConsultaDeHorarios, type ConsultaDeHorarios };
 
@@ -60,7 +60,7 @@ export interface EntradaDaEtapa {
     etapaDoCartao?: string | null;
   } | null;
   /** A consulta que a franquia/vínculo conhece (`consultaDoLead`). `quando` em hora local da unidade. */
-  consultaMarcada?: { quando: string | null; estado: 'confirmada' | 'cancelada' | 'nao_confirmada' } | null;
+  consultaMarcada?: { quando: string | null; estado: 'confirmada' | 'cancelada' | 'nao_confirmada'; /** a franquia deu baixa como «não compareceu» (o `estado` vem 'cancelada', mas é FALTA) */ faltou?: boolean } | null;
   /** «AAAA-MM-DDTHH:mm» na hora local da unidade (mesmo relógio de `quando`). */
   agoraLocal: string;
 }
@@ -90,17 +90,16 @@ export interface ResultadoDaEtapa {
   /** «HH:MM» que só existem na consulta vencida (para o `validar`). */
   horariosVencidos: string[];
   /**
-   * O que o cartão e a consulta dizem e a decisão do SINAL precisa (`sinal-reaproveitavel.ts`); só existe quando algum deles vale (o objeto fica igual para as outras conversas).
-   * `faltou`: só «não compareceu|faltou|no-show» com a consulta passada; `consultaCanceladaEm`: a consulta desmarcada/cancelada («AAAA-MM-DDTHH:mm»);
-   * `ehPaciente`: funil de tratamento/ganho; `consultaPorVir`: já existe consulta ainda por vir (é remarcar).
+   * O cartão ou a franquia dizem que ele FALTOU à consulta passada («não compareceu|faltou|no-show»; a franquia pelo status «não compareceu», que a reconciliação devolve como `estado: 'cancelada'` mas com
+   * `faltou`: falta NUNCA é lida como cancelamento). Só existe quando é verdade (o objeto fica igual para as outras conversas). Quem decide o que fazer é `passoDoSinalOuDaFalta`.
    */
-  contextoDoSinal?: { faltou: boolean; consultaCanceladaEm: string | null; ehPaciente: boolean; consultaPorVir: boolean };
+  faltou?: boolean;
   /** Unidade com taxa obrigatória: alguma fala da Sofia já trouxe a chave Pix da unidade (o nó do agente calcula; sem ele, falso). Só muda o texto de «confirmar» com a chave do valor ligada. */
   chavePixJaEnviada?: boolean;
   /** Unidade com taxa obrigatória: depois da chave o paciente mandou um anexo que não foi possível ler (`situacaoDaTaxa`): não pede a taxa de novo; diz que não conseguiu abrir e pede para reenviar. */
   anexoDepoisDaChave?: boolean;
-  /** Unidade com taxa obrigatória: o código ACEITOU o comprovante (desta negociação, ou o sinal de uma consulta desmarcada/cancelada que `sinal-reaproveitavel.ts` provou): nenhuma taxa nem chave (`situacaoDaTaxa`). */
-  sinalJaPago?: boolean;
+  /** Unidade com taxa obrigatória: a análise do código achou comprovante lido de OUTRA negociação e nenhum aceito desta (sinal já pago antes): nem taxa, nem chave, nem «vale»; passa para a equipe (`situacaoDaTaxa`). */
+  sinalDeOutraNegociacao?: boolean;
   /** Unidade com taxa obrigatória: o cartão diz que faltou à consulta passada e nenhum comprovante desta negociação foi aceito: passa para a equipe (`situacaoDaTaxa`). */
   faltouPassada?: boolean;
 }
@@ -158,8 +157,6 @@ const ehComprovanteRecente = (agora: Date) => (m: MensagemSimples) =>
 const ETAPA_SEM_CONSULTA = /n[aã]o\s+compareceu|faltou|no[\s-]?show|desmarc|cancelad/i;
 /** A etapa do Kommo de quem FALTOU (nunca «desmarcou»/«cancelada», que são consultas que não aconteceram, sem culpa dele). */
 const ETAPA_DE_FALTA = /n[aã]o\s+compareceu|faltou|no[\s-]?show/i;
-/** A etapa do Kommo de quem DESMARCOU/cancelou: a consulta não se realizou. */
-const ETAPA_DESMARCADA = /desmarc|cancelad/i;
 const temTexto = (m: MensagemSimples) => m.tipo === 'ai' && m.texto.trim().length > 0;
 
 /**
@@ -534,22 +531,11 @@ export function calcularEtapa(e: EntradaDaEtapa): ResultadoDaEtapa {
   const comprovanteDepoisDaOferta = iComprovante >= 0 && iComprovante > ultimoIndice(ms, ehSinal);
   // quem já pagou o sinal, marcou, é paciente ou já passou não precisa mais da lista: a validade da consulta só vale enquanto a venda não andou
   const vence = (etapa: Etapa) => etapa === 'acolher' || etapa === 'qualificar' || etapa === 'oferecer' || etapa === 'confirmar';
-  // o que o cartão e a consulta dizem do sinal (ver `ResultadoDaEtapa.contextoDoSinal`); lido na hora de montar o resultado, quando as consultas abaixo já foram contadas
-  const contextoDoSinalDaConversa = (): Pick<ResultadoDaEtapa, 'contextoDoSinal'> => {
-    const etapaDoCartao = e.cartao?.etapaDoCartao ?? '';
+  // faltou à consulta passada (ver `ResultadoDaEtapa.faltou`); lido na hora de montar o resultado
+  const faltouNaConversa = (): Pick<ResultadoDaEtapa, 'faltou'> => {
     const noCartao = e.cartao?.consultaNoCartao ?? null;
-    const faltou = ETAPA_DE_FALTA.test(etapaDoCartao) && !!noCartao && passou(noCartao, e.agoraLocal);
-    const consultaCanceladaEm =
-      e.consultaMarcada?.estado === 'cancelada' && e.consultaMarcada.quando
-        ? e.consultaMarcada.quando
-        : ETAPA_DESMARCADA.test(etapaDoCartao) && !ETAPA_DE_FALTA.test(etapaDoCartao) && noCartao
-          ? noCartao
-          : null;
-    const ehPaciente = !!e.cartao?.ehPaciente;
-    const daFranquiaPorVir = !!e.consultaMarcada && e.consultaMarcada.estado !== 'cancelada' && !!e.consultaMarcada.quando && !passou(e.consultaMarcada.quando, e.agoraLocal);
-    const daSofiaPorVir = iMarcou >= 0 && iMarcou > iCancelou && !passou(quandoDaMarcacao(ms[iMarcou].texto, e.agoraLocal), e.agoraLocal);
-    const consultaPorVir = daFranquiaPorVir || daSofiaPorVir;
-    return faltou || consultaCanceladaEm || ehPaciente || consultaPorVir ? { contextoDoSinal: { faltou, consultaCanceladaEm, ehPaciente, consultaPorVir } } : {};
+    const doCartao = ETAPA_DE_FALTA.test(e.cartao?.etapaDoCartao ?? '') && !!noCartao && passou(noCartao, e.agoraLocal);
+    return doCartao || e.consultaMarcada?.faltou ? { faltou: true } : {};
   };
   const r = (etapa: Etapa, motivo: string): ResultadoDaEtapa => ({
     etapa,
@@ -562,7 +548,7 @@ export function calcularEtapa(e: EntradaDaEtapa): ResultadoDaEtapa {
     respondeA,
     comprovanteDepoisDaOferta,
     horariosVencidos: consultaVelha && vence(etapa) ? horariosVencidos : [],
-    ...contextoDoSinalDaConversa(),
+    ...faltouNaConversa(),
   });
 
   // Cancelada: a franquia diz «cancelada» OU o último evento da conversa é o cancelamento (e nada foi marcado depois). Nesse caso a data que ficou no
@@ -747,17 +733,20 @@ const PROXIMO_PASSO_COM_ROTEIRO: Partial<Record<Etapa, string>> = {
 };
 
 /**
- * O passo das etapas de venda (acolher, qualificar, oferecer, confirmar) de quem JÁ TEM o sinal pago (remarcação: vale o sinal da consulta que não se realizou) ou FALTOU à consulta passada, numa unidade com taxa
- * obrigatória e a chave do valor ligada. Vence o texto do roteiro e o aviso da taxa: nenhum pede a taxa nem a chave. `undefined` = o caso de sempre.
+ * O passo de quem QUER MARCAR (oferecer: a agenda foi consultada; confirmar: escolheu o horário) e (a) já pagou um sinal em OUTRA negociação (o código achou um comprovante lido «de outra negociação» e nenhum aceito
+ * desta) ou (b) FALTOU à consulta passada, numa unidade com taxa obrigatória e a chave do valor ligada. Nenhum dos dois pede a taxa, manda a chave ou diz que o sinal «vale»: a equipe confere. Pergunta comum
+ * («qual o endereço?») segue com resposta normal. `undefined` = o caso de sempre.
  */
-function passoDoSinalOuDaFalta(r: Pick<ResultadoDaEtapa, 'etapa' | 'sinalJaPago' | 'faltouPassada'>, jeito: JeitoDaConversa | null | undefined): string | undefined {
+function passoDoSinalOuDaFalta(r: Pick<ResultadoDaEtapa, 'etapa' | 'sinalDeOutraNegociacao' | 'faltouPassada'>, jeito: JeitoDaConversa | null | undefined): string | undefined {
   if (!comRegraDoPreco(jeito) || !jeito.taxaObrigatoria || jeito.semAgenda) return undefined;
-  if (r.etapa !== 'acolher' && r.etapa !== 'qualificar' && r.etapa !== 'oferecer' && r.etapa !== 'confirmar') return undefined;
-  if (r.faltouPassada) return `Ele quer marcar, mas ${PASSO_DE_QUEM_FALTOU}.`;
-  if (!r.sinalJaPago) return undefined;
-  if (r.etapa === 'confirmar') return `O paciente escolheu um horário oferecido e ${PASSO_DO_SINAL_JA_PAGO}. Não peça forma de pagamento nem ofereça pagar na clínica.`;
-  if (r.etapa === 'oferecer') return `${PROXIMO_PASSO.oferecer} Aqui ${PASSO_DO_SINAL_JA_PAGO}.`;
-  return `Siga o <valor_e_horario> (a dor primeiro; contou a dor: o valor da consulta e DOIS horários reais), mas SEM o pedido do antecipado: ${PASSO_DO_SINAL_JA_PAGO}.`;
+  // só quando ele QUER MARCAR (a agenda foi consultada: oferecer; escolheu o horário: confirmar). Pergunta comum («qual o endereço?») tem resposta normal.
+  if (r.etapa !== 'oferecer' && r.etapa !== 'confirmar') return undefined;
+  const passo = r.faltouPassada ? PASSO_DE_QUEM_FALTOU : r.sinalDeOutraNegociacao ? PASSO_DO_SINAL_DE_OUTRA_NEGOCIACAO : null;
+  if (!passo) return undefined;
+  // escolheu o horário: já quer marcar. Só oferecendo: pergunta comum (endereço, dúvida) tem resposta normal; a equipe entra quando ele escolher um horário ou pedir para marcar
+  return r.etapa === 'confirmar'
+    ? `O paciente escolheu um horário oferecido, mas ${passo}.`
+    : `${PROXIMO_PASSO.oferecer} Pergunta comum dele (endereço, dúvida) tem resposta normal. Se ele escolher um horário ou pedir para marcar, atenção: ${passo}.`;
 }
 
 /** O bloco curto da etapa (vai no FIM do prompt, depois do que é cacheado). `comRoteiro`: chave `roteiro-conversao` ligada nesta unidade. */

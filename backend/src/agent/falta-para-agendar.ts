@@ -20,7 +20,7 @@
  */
 
 import { canonizarFatos } from '../services/fatos-canonicos.js';
-import { nomeDepoisDoHorario as nomeDepoisDoHorarioDaRede, PASSO_DA_TAXA_COM_A_CHAVE_JA_ENVIADA, PASSO_DA_TAXA_DEPOIS_DO_HORARIO, PASSO_DE_QUEM_FALTOU, PASSO_DO_ANEXO_DEPOIS_DA_CHAVE, PASSO_DO_SINAL_JA_PAGO } from './conversa-direta.js';
+import { nomeDepoisDoHorario as nomeDepoisDoHorarioDaRede, PASSO_DA_TAXA_COM_A_CHAVE_JA_ENVIADA, PASSO_DA_TAXA_DEPOIS_DO_HORARIO, PASSO_DE_QUEM_FALTOU, PASSO_DO_ANEXO_DEPOIS_DA_CHAVE, PASSO_DO_SINAL_DE_OUTRA_NEGOCIACAO } from './conversa-direta.js';
 
 export type Fatos = Record<string, unknown>;
 
@@ -216,8 +216,8 @@ export function renderFaltaParaAgendar(
     chavePixJaEnviada?: boolean;
     /** Taxa obrigatória: depois da chave o paciente mandou um anexo que não foi possível ler: não pede a taxa de novo; diz que não conseguiu abrir e pede para reenviar. */
     anexoDepoisDaChave?: boolean;
-    /** Taxa obrigatória: o código aceitou o comprovante (na remarcação vale o sinal da consulta desmarcada/cancelada): nenhum pedido de taxa nem de chave. */
-    sinalJaPago?: boolean;
+    /** Taxa obrigatória: a análise do código achou comprovante de OUTRA negociação (sinal já pago antes): nem taxa, nem chave, nem «vale»; a equipe confere e o caso passa para ela. */
+    sinalDeOutraNegociacao?: boolean;
     /** Taxa obrigatória: faltou à consulta passada e nenhum comprovante desta negociação foi aceito: nem taxa nem «vale o sinal»; passa para a equipe. */
     faltouPassada?: boolean;
     /** Rótulos que o paciente já respondeu NA CONVERSA mesmo sem o fato gravado (pergunta-respondida.ts): saem da lista. */
@@ -238,8 +238,8 @@ export function renderFaltaParaAgendar(
   // taxa obrigatória + <valor_e_horario> com agenda: depois do horário vem a TAXA; o nome só com o comprovante
   const passoDaTaxa = opcoes.faltouPassada
     ? PASSO_DE_QUEM_FALTOU
-    : opcoes.sinalJaPago
-      ? PASSO_DO_SINAL_JA_PAGO
+    : opcoes.sinalDeOutraNegociacao
+      ? PASSO_DO_SINAL_DE_OUTRA_NEGOCIACAO
       : opcoes.chavePixJaEnviada && opcoes.anexoDepoisDaChave
       ? PASSO_DO_ANEXO_DEPOIS_DA_CHAVE
       : opcoes.chavePixJaEnviada
@@ -265,7 +265,7 @@ export function renderFaltaParaAgendar(
     .map((i) =>
       // Nome na hora de marcar (Timbó, 11/11/2026): o pedido do nome vai junto do horário — o cadastro precisa dele.
       taxaDepoisDoHorario && i.rotulo === 'horário escolhido'
-        ? { ...i, comoPedir: `${i.comoPedir}; ${opcoes.chavePixJaEnviada || opcoes.sinalJaPago || opcoes.faltouPassada ? 'escolhido o horário, ' : ''}${passoDaTaxa}` }
+        ? { ...i, comoPedir: `${i.comoPedir}; ${opcoes.chavePixJaEnviada || opcoes.sinalDeOutraNegociacao || opcoes.faltouPassada ? 'escolhido o horário, ' : ''}${passoDaTaxa}` }
         : pedirNomeNoHorario && i.rotulo === 'horário escolhido'
           ? { ...i, comoPedir: `${i.comoPedir}; quando ele escolher, peça o nome completo para deixar reservado` }
           : i,
@@ -301,7 +301,7 @@ export function renderFaltaParaAgendar(
     const cidadeJuntoDosHorarios = Boolean(opcoes.valorEHorario && !opcoes.conduzirDireto && !opcoes.semAgenda && faltando[0].rotulo === 'cidade');
     linhas.push(`- Próximo passo: ${faltando[0].comoPedir}.${cidadeJuntoDosHorarios ? '' : ' Uma pergunta por mensagem.'}`);
   } else if (taxaDepoisDoHorario) {
-    linhas.push(`- Você já tem tudo para ${opcoes.faltouPassada ? 'passar para a equipe' : opcoes.sinalJaPago ? 'marcar com o sinal já pago' : opcoes.chavePixJaEnviada ? 'esperar o comprovante' : 'pedir a taxa'}: ${passoDaTaxa}. ${opcoes.sinalJaPago || opcoes.faltouPassada ? '' : 'Se o comprovante JÁ chegou, vale o <agendamento> (nome, cadastro e agendar_consulta), não este passo.'}`);
+    linhas.push(`- Você já tem tudo para ${opcoes.faltouPassada ? 'passar para a equipe' : opcoes.sinalDeOutraNegociacao ? 'passar para a equipe conferir o sinal já pago' : opcoes.chavePixJaEnviada ? 'esperar o comprovante' : 'pedir a taxa'}: ${passoDaTaxa}. ${opcoes.sinalDeOutraNegociacao || opcoes.faltouPassada ? '' : 'Se o comprovante JÁ chegou, vale o <agendamento> (nome, cadastro e agendar_consulta), não este passo.'}`);
   } else if (pedirNomeNoHorario) {
     linhas.push('- Você já tem tudo para marcar, menos o nome: feche o horário e peça o nome completo para deixar reservado.');
   } else {

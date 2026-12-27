@@ -49,21 +49,7 @@ export interface RegistroDeE2E {
    * Reserva o E2E para ESTA marcação, de forma atômica no banco (vale entre processos): a linha nasce já com `consultaEm` — a hora da
    * consulta que vai ser marcada. Quem chega depois, no mesmo instante ou se o processo cair no meio, a encontra como «já marcou».
    */
-  reservar(info: {
-    e2e: string;
-    unitId: string;
-    leadId: number;
-    valorCentavos: number;
-    favorecido: string | null;
-    consultaEm: string;
-    /**
-     * REMARCAÇÃO com o sinal já pago (`sinal-reaproveitavel.ts`): a data da consulta CANCELADA que este E2E pagou. Se a linha do E2E é deste paciente e ainda tem EXATAMENTE essa data, o comprovante troca de
-     * consulta (a antiga não se realizou) e a reserva vale, em vez de `mesmo_paciente_ja_marcou`. Ausente = o comprovante nunca marca duas consultas, como sempre.
-     */
-    reaproveitaDaConsultaEm?: string | null;
-  }): Promise<ResultadoDaReserva>;
-  /** A linha do E2E (para a decisão de reaproveitar o sinal), ou `null`; o banco fora do ar também é `null` (nada é reaproveitado). */
-  linhaDoE2E?(e2e: string): Promise<{ unitId: string; kommoLeadId: number; consultaEm: string | null } | null>;
+  reservar(info: { e2e: string; unitId: string; leadId: number; valorCentavos: number; favorecido: string | null; consultaEm: string }): Promise<ResultadoDaReserva>;
   concluir(e2e: string, info: { idSchedule: number | null; consultaEm: string | null }): Promise<void>;
   /** A franquia não marcou (horário ocupado, erro): desfaz a reserva, o comprovante volta a valer para a nova tentativa DESTE paciente. */
   liberar(e2e: string): Promise<void>;
@@ -93,18 +79,13 @@ const jaMarcou = (r: Pick<Linha, 'idSchedule' | 'consultaEm'>) => r.idSchedule !
 
 export function criarRegistroNoBanco(db: BancoDeComprovantes = prisma): RegistroDeE2E {
   return {
-    async reservar({ e2e, unitId, leadId, valorCentavos, favorecido, consultaEm, reaproveitaDaConsultaEm }) {
+    async reservar({ e2e, unitId, leadId, valorCentavos, favorecido, consultaEm }) {
       const chave = chaveDoE2E(e2e);
       const meu = (r: Pick<Linha, 'unitId' | 'kommoLeadId'>) => r.unitId === unitId && r.kommoLeadId === leadId;
       try {
         // o MESMO E2E, qualquer que seja o valor lido (a visão pode errar o valor numa segunda leitura da mesma imagem)
         const igual = await db.comprovantePixUsado.findUnique({ where: { e2e: chave }, select: { e2e: true, unitId: true, kommoLeadId: true, idSchedule: true, consultaEm: true } });
         if (igual) {
-          // o sinal de uma consulta CANCELADA vale para a nova (só deste paciente, e só se a linha ainda é a da consulta que a Sofia provou cancelada): a troca é um UPDATE condicional na data antiga
-          if (meu(igual) && jaMarcou(igual) && reaproveitaDaConsultaEm && igual.consultaEm === reaproveitaDaConsultaEm) {
-            const trocou = await db.comprovantePixUsado.updateMany({ where: { e2e: chave, consultaEm: reaproveitaDaConsultaEm }, data: { consultaEm, idSchedule: null } });
-            return trocou.count === 1 ? 'reservado' : 'mesmo_paciente_ja_marcou';
-          }
           if (!meu(igual) || jaMarcou(igual)) return meu(igual) ? 'mesmo_paciente_ja_marcou' : 'outro_paciente';
           // meu, sem consulta (uma tentativa anterior foi desfeita): a reserva é um UPDATE condicional — só uma chamada o ganha
           const ganhou = await db.comprovantePixUsado.updateMany({ where: { e2e: chave, consultaEm: null, idSchedule: null }, data: { consultaEm } });
@@ -145,15 +126,6 @@ export function criarRegistroNoBanco(db: BancoDeComprovantes = prisma): Registro
       } catch (err) {
         logger.error({ err: String(err), unitId, leadId }, 'comprovante: registro do E2E indisponível — a consulta NÃO é marcada por comprovante');
         return 'indisponivel';
-      }
-    },
-    async linhaDoE2E(e2e) {
-      try {
-        const r = await db.comprovantePixUsado.findUnique({ where: { e2e: chaveDoE2E(e2e) }, select: { unitId: true, kommoLeadId: true, consultaEm: true } });
-        return r ? { unitId: r.unitId, kommoLeadId: r.kommoLeadId, consultaEm: r.consultaEm } : null;
-      } catch (err) {
-        logger.warn({ err: String(err) }, 'comprovante: não consegui ler a linha do E2E — o sinal não é reaproveitado');
-        return null;
       }
     },
     async concluir(e2e, info) {
@@ -288,8 +260,6 @@ export function criarGanchosDaTaxa(ctx: ContextoDosGanchos): GanchosDoComprovant
         valorCentavos: Math.round(aceito.valor * 100),
         favorecido: aceito.favorecido,
         consultaEm: `${String(args.data ?? '')}T${String(args.hora ?? '')}`,
-        // o sinal de uma consulta cancelada (provado por `sinal-reaproveitavel.ts` antes de a análise aceitar): a reserva troca a linha do E2E para a consulta nova
-        reaproveitaDaConsultaEm: aceito.reaproveitado ? (ctx.turno.reuso?.consultaEm ?? null) : null,
       });
       if (r === 'reservado') return { libera: true as const };
 

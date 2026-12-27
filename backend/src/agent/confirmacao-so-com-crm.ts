@@ -171,8 +171,6 @@ export interface TurnoDoComprovante {
    * recalcula a cada volta, com o histórico inteiro (incluindo as respostas das ferramentas).
    */
   analise?: AnaliseDoComprovante;
-  /** o sinal de uma consulta CANCELADA que vale para a nova (`sinal-reaproveitavel.ts`): o E2E e a data da consulta que ele pagou; a reserva do E2E em `comprovante-da-taxa.ts` só troca de consulta com ela */
-  reuso?: { e2e: string; consultaEm: string };
   /** `agendar_consulta` marcou neste turno com um comprovante aceito: a tarefa «conferir no extrato» substitui a «conferir comprovante». */
   marcouPorComprovante?: boolean;
 }
@@ -333,7 +331,7 @@ export interface OpcoesDaTrava {
 }
 
 /** Comprovante que passou nas checagens de código. */
-export type ComprovanteAceito = Aceito & { dados: DadosDoComprovante; reaproveitado?: boolean };
+export type ComprovanteAceito = Aceito & { dados: DadosDoComprovante };
 export type ComprovanteRecusado = Rejeicao & { dados: DadosDoComprovante | null };
 
 /**
