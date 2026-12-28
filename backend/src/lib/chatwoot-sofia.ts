@@ -181,7 +181,9 @@ export function resgateDaConversa(attrs: Record<string, unknown>, env: NodeJS.Pr
  * Grava a etapa do resgate (e a marca «resgate da Sofia»). Quem recusou de vez volta para «Perdido» COM `sem-follow-up`: a etiqueta entra ANTES da etapa, para a
  * régua nunca ver «Perdido» sem ela e mandar os follow-ups de 48/96/120 h a quem pediu para parar.
  */
-export async function gravarEtapaDoResgate(chat: PortaDoChatwoot, conversa: number, etapa: string, opcoes?: { semFollowUp?: boolean }): Promise<void> {
+export async function gravarEtapaDoResgate(chat: PortaDoChatwoot, conversa: number, etapa: string, opcoes?: { semFollowUp?: boolean; pediuParaParar?: boolean }): Promise<void> {
+  // pedido explícito: segura também o lembrete, e fica mesmo que a etapa não grave (não sai no `catch`)
+  if (opcoes?.pediuParaParar) await chat.adicionarEtiquetas(conversa, ['nao-perturbar']);
   if (opcoes?.semFollowUp) await chat.adicionarEtiquetas(conversa, ['sem-follow-up']);
   try {
     await chat.gravarAtributos(conversa, { etapa, [MARCA_DO_RESGATE]: etapa === ETAPA_RESGATE ? 'sim' : 'nao' });
@@ -208,6 +210,9 @@ export function recusouDeVez(falas: readonly Fala[], forte = false): boolean {
   if (classe !== 'recusa') return false;
   return !(forte && turno.length > 0 && turno.every((t) => NAO_SECO.test(t)));
 }
+
+/** pediu para parar de receber («pare de me mandar»), e não apenas recusou */
+export const pediuParaParar = (falas: readonly Fala[]): boolean => classificarFala(falasDoUltimoTurno(soODigitado(falas))) === 'parar-contato';
 
 /** o paciente falou de falecimento/luto: caso para a equipe, a etapa não anda (nem para «Resgate», nem de volta a «Perdido») */
 export const falouDeLuto = (falas: readonly Fala[]): boolean => classificarFala(falasDoUltimoTurno(soODigitado(falas))) === 'obito';
@@ -821,6 +826,8 @@ export interface ResultadoDaSofia {
   resgatar?: boolean;
   /** só no LIGADO: a conversa que a Sofia pôs em «Resgate» e o paciente recusou de vez volta para «Perdido» DEPOIS de a resposta sair (quem envia grava) */
   devolverAPerdido?: boolean;
+  /** a última fala pede para parar de receber mensagem (não é só recusa): a volta a «Perdido» leva `nao-perturbar` */
+  pediuParaParar?: boolean;
   /** só no LIGADO: o paciente mandou comprovante de pagamento e a Sofia não passou a conversa — quem envia a resposta a passa para a equipe (o mesmo `passarParaEquipe` do alerta) */
   passagemObrigatoria?: PassagemObrigatoria;
 }
@@ -1216,6 +1223,7 @@ async function rodarSofiaDoChatwootNoTurno(p: PedidoDaSofia, deps: DepsDaRodada,
     precoSegurado,
     resgatar,
     devolverAPerdido,
+    pediuParaParar: devolverAPerdido && pediuParaParar(p.falas),
     // só no LIGADO: o comprovante que a rodada viu e o modelo não passou — quem envia a resposta passa a conversa
     ...(passagem && p.modo === 'ligado' ? { passagemObrigatoria: passagem } : {}),
     ...(soMarca && !mensagemPadrao ? { soMarca: true as const } : {}),

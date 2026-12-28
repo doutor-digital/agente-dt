@@ -446,7 +446,7 @@ export interface PortasDaIa {
   /** o instante de agora (horário da clínica, feriado); opcional: o teste fixa, o real usa o relógio */
   agora?(): Date;
   /** grava a etapa da conversa (o resgate de «Perdido» → «Resgate», depois de a resposta sair); opcional: os testes que não tratam disso não precisam */
-  gravarEtapa?(conversa: number, etapa: string, opcoes?: { semFollowUp?: boolean }): Promise<void>;
+  gravarEtapa?(conversa: number, etapa: string, opcoes?: { semFollowUp?: boolean; pediuParaParar?: boolean }): Promise<void>;
   /** só com o robô ligado: tira a conversa de «Pendentes» (a Sofia não respondeu; a equipe precisa ver) */
   abrirParaEquipe?(conversa: number): Promise<void>;
   /**
@@ -1538,7 +1538,7 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
   const mudanca = r.resgatar && etapaDeAgora === 'Perdido' ? { de: 'Perdido', para: 'Resgate' } : r.devolverAPerdido && etapaDeAgora === 'Resgate' ? { de: 'Resgate', para: 'Perdido' } : null;
   if (mudanca && p.gravarEtapa) {
     try {
-      await p.gravarEtapa(m.conversa, mudanca.para, mudanca.para === 'Perdido' ? { semFollowUp: true } : undefined);
+      await p.gravarEtapa(m.conversa, mudanca.para, mudanca.para === 'Perdido' ? { semFollowUp: true, ...(r.pediuParaParar ? { pediuParaParar: true } : {}) } : undefined);
       r.acoes.push({ tool: 'mover_etapa', args: { etapa: mudanca.para, de: mudanca.de, automatico: true } });
     } catch (err) {
       logger.warn({ err: String(err), conversa: m.conversa }, `${ID_IA}: respondi o paciente, mas não consegui pôr a conversa em «${mudanca.para}»`);

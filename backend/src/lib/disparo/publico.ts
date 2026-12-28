@@ -4,7 +4,7 @@
  * A seleção continua sendo do Kommo (etiqueta da onda): quem decide QUEM entra na campanha é gente; este código só
  * tira dessa lista quem não pode receber (ver `regras.ts`).
  */
-import { optOut } from '../etiquetas-auto.js';
+import { pediuParaNaoReceberNoCartao } from '../etiquetas-auto.js';
 import type { Unit } from '@prisma/client';
 import { prisma } from '../prisma.js';
 import { logger } from '../logger.js';
@@ -107,7 +107,7 @@ export async function candidatosDaEtiqueta(unit: Unit, etiqueta: string): Promis
   const contatos = await kommo.contatosBasicos([...contatoDoCartao.values()]);
   const candidatos = nossos.map((l): Candidato => {
     const c = contatos.get(contatoDoCartao.get(l.id) ?? -1);
-    return { leadId: l.id, nome: c?.nome ?? null, telefoneBruto: c?.telefone ?? null, numeroErrado: temNumeroErrado(l._embedded?.tags), naoContatar: optOut(l) };
+    return { leadId: l.id, nome: c?.nome ?? null, telefoneBruto: c?.telefone ?? null, numeroErrado: temNumeroErrado(l._embedded?.tags), naoContatar: pediuParaNaoReceberNoCartao(l) };
   });
   return { candidatos, foraDoKommoDividido: (resumo.deOutraUnidade ?? 0) + (resumo.semUnidade ?? 0) };
 }

@@ -15,6 +15,7 @@
  *
  * Aqui: o que o paciente disse (puro) e o que fazer com o cartão. A decisão em si mora em `trava-perda.ts`.
  */
+import { pediuParaNaoReceber } from './nao-contatar.js';
 import type { Unit } from '@prisma/client';
 import type { KommoClient, KommoLead } from '../services/kommo.service.js';
 import { invalidarEtapa } from '../services/lead-stage.service.js';
@@ -173,6 +174,8 @@ export function falasDoUltimoTurno(msgs: ReadonlyArray<{ role: string; content: 
  */
 // Esta é a ordem de ESCRITA (qual etiqueta pôr). Quem LÊ para decidir envio usa a lista única de `nao-contatar.ts`.
 export const ETIQUETAS_PARA_MARCAR_NAO_CONTATAR = ['NO_FOLLOW_UP', 'NAO_PERTURBAR', 'Fluxo · Opt-out WhatsApp'] as const;
+/** Em ordem de preferência; conta sem nenhuma ganha a primeira (o Kommo cria a etiqueta). */
+const ETIQUETAS_DO_PEDIDO = ['NAO_PERTURBAR', 'Fluxo · Não perturbar', 'Fluxo · Opt-out WhatsApp'] as const;
 const cacheDaEtiqueta = new Map<string, { em: number; nome: string; existentes: ReadonlySet<string> | null; normalizados: ReadonlySet<string> | null }>();
 const CACHE_ETIQUETA_MS = 60 * 60_000;
 
@@ -207,8 +210,11 @@ export async function contaTemEtiqueta(unit: Pick<Unit, 'id'>, kommo: Pick<Kommo
 export async function etiquetarNaoContatar(unit: Pick<Unit, 'id' | 'slug'>, kommo: Pick<KommoClient, 'listLeadTags' | 'addTag'>, leadId: number): Promise<string | null> {
   try {
     const nome = await etiquetaDeNaoContatar(unit, kommo);
-    await kommo.addTag({ leadId, tags: [nome] });
-    logger.info({ unit: unit.slug, leadId, etiqueta: nome }, 'sofia-fecha: o paciente pediu para parar — etiqueta de não contatar aplicada');
+    // NO_FOLLOW_UP é o que os gatilhos de PERDIDO leem, mas não segura lembrete nem onda: o pedido do paciente leva também uma etiqueta explícita
+    const existentes = cacheDaEtiqueta.get(unit.id)?.existentes;
+    const tags = pediuParaNaoReceber([nome]) ? [nome] : [nome, ETIQUETAS_DO_PEDIDO.find((n) => existentes?.has(n)) ?? ETIQUETAS_DO_PEDIDO[0]];
+    await kommo.addTag({ leadId, tags });
+    logger.info({ unit: unit.slug, leadId, etiquetas: tags }, 'sofia-fecha: o paciente pediu para parar — etiqueta de não contatar aplicada');
     return nome;
   } catch (err) {
     logger.warn({ err: String(err), unit: unit.slug, leadId }, 'sofia-fecha: não consegui pôr a etiqueta de não contatar');

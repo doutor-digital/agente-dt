@@ -48,7 +48,7 @@ export const ROTULO_DA_EXCLUSAO: Record<MotivoDeExclusao, string> = {
   'repetido-na-lista': 'mesmo telefone mais de uma vez na lista',
   'ja-na-campanha': 'já está nesta campanha (não manda duas vezes)',
   'pediu-sair': 'pediu para sair (SAIR)',
-  'nao-contatar': 'etiqueta de não contatar ou opt-out no cartão',
+  'nao-contatar': 'pediu para não receber (etiqueta ou opt-out no cartão)',
   'numero-errado': 'cartão marcado «número errado» (mensagem automática de empresa ou engano)',
   'consulta-futura': 'tem consulta marcada na franquia',
   'tratamento-aberto': 'tem tratamento aberto na franquia',
@@ -125,7 +125,7 @@ export interface Candidato {
   leadId: number | null;
   /** o cartão tem a etiqueta «número errado» (a automação da resposta ao disparo, ou a equipe à mão) */
   numeroErrado?: boolean;
-  /** o cartão diz «não contatar» (lista única `nao-contatar.ts` ou «✓ Opt-out WhatsApp») */
+  /** o paciente PEDIU para não receber (`pediuParaNaoReceber` ou «✓ Opt-out WhatsApp»); NO_FOLLOW_UP sozinha não tira da onda */
   naoContatar?: boolean;
   /** nome do CONTATO (não o título do cartão, que a SDR enche de data e origem) */
   nome: string | null;
