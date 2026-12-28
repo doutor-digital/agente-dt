@@ -1,0 +1,88 @@
+import test, { beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import type { LeadFieldRule, Unit } from '@prisma/client';
+import { prisma } from './prisma.js';
+import { aplicarReguaNaEscrita, PASSO_SEGUROU, PASSO_SUBIU, subirQuemProvouDepois } from './regua-quente-leitura.js';
+
+const unit = { id: 'u1', slug: 'doutor-hernia-salto' } as Unit;
+const rule = {
+  kommoFieldId: 7,
+  kommoFieldName: '★ Qualificação (Quente/Morno/Frio)',
+  kommoFieldType: 'select',
+  kommoFieldEnums: [{ id: 1, value: 'Quente' }, { id: 2, value: 'Morno' }, { id: 3, value: 'Frio' }],
+} as unknown as LeadFieldRule;
+
+let linhas: unknown[] = [];
+let leituras = 0;
+const trace = (fala: string, resposta: string | null, titulos: string[] = []) => ({
+  input: { message: { add: [{ text: fala, type: 'incoming' }] } },
+  iaDecision: resposta,
+  createdAt: new Date('2026-12-28T13:00:00Z'),
+  steps: titulos.map((title) => ({ kind: 'THINKING', title, payload: null })),
+});
+(prisma.executionTrace as unknown as { findMany: unknown }).findMany = async () => {
+  leituras++;
+  return linhas;
+};
+(prisma.leadFieldRule as unknown as { findMany: unknown }).findMany = async () => [rule];
+
+let cartao = '';
+let gravado: unknown[] = [];
+let passos: string[] = [];
+const kommo = {
+  getLead: async () => ({ custom_fields_values: cartao ? [{ field_id: 7, values: [{ value: cartao }] }] : [] }),
+  setLeadCustomFieldValue: async (...a: unknown[]) => void gravado.push(a[3]),
+} as never;
+const recorder = { step: async (s: { title: string }) => void passos.push(s.title) } as never;
+const escrever = () => aplicarReguaNaEscrita({ unit, rule, value: 'Quente', leadId: 1, kommo, recorder });
+
+beforeEach(() => {
+  process.env.REGUA_QUENTE_SLUGS = 'doutor-hernia-salto';
+  linhas = [trace('Quero agendar uma avaliação', null)];
+  cartao = '';
+  gravado = [];
+  passos = [];
+  leituras = 0;
+});
+
+test('chave desligada: grava o que o modelo pediu e não lê nada', async () => {
+  process.env.REGUA_QUENTE_SLUGS = '';
+  assert.deepEqual(await escrever(), { acao: 'gravar', valor: 'Quente' });
+  assert.equal(await subirQuemProvouDepois({ unit, leadId: 1, kommo, recorder }), false);
+  assert.equal(leituras, 0);
+});
+
+test('sem prova: grava Morno e deixa o motivo no histórico', async () => {
+  const d = await escrever();
+  assert.equal(d.acao, 'segurar');
+  assert.equal(d.acao === 'segurar' && d.valor, 'Morno');
+  assert.ok(passos[0]!.startsWith(PASSO_SEGUROU));
+});
+
+test('cartão que já está Quente não desce', async () => {
+  cartao = 'Quente';
+  assert.equal((await escrever()).acao, 'nao-gravar');
+});
+
+test('falha ao ler a conversa: vale o do modelo', async () => {
+  linhas = null as never;
+  assert.deepEqual(await escrever(), { acao: 'gravar', valor: 'Quente' });
+});
+
+test('quem foi segurado e depois pede para marcar sobe uma vez', async () => {
+  linhas = [trace('anúncio', 'Onde dói?', [`${PASSO_SEGUROU} (x)`]), trace('quero marcar', null)];
+  cartao = 'Morno';
+  assert.equal(await subirQuemProvouDepois({ unit, leadId: 1, kommo, recorder }), true);
+  assert.deepEqual(gravado, ['Quente']);
+  linhas = [...linhas, trace('ok', null, [`${PASSO_SUBIU} (x)`])];
+  assert.equal(await subirQuemProvouDepois({ unit, leadId: 1, kommo, recorder }), false);
+});
+
+test('não sobe quem a equipe pôs em Frio nem quem a régua nunca segurou', async () => {
+  linhas = [trace('anúncio', 'Onde dói?', [`${PASSO_SEGUROU} (x)`]), trace('quero marcar', null)];
+  cartao = 'Frio';
+  assert.equal(await subirQuemProvouDepois({ unit, leadId: 1, kommo, recorder }), false);
+  cartao = 'Morno';
+  linhas = [trace('anúncio', 'Onde dói?'), trace('quero marcar', null)];
+  assert.equal(await subirQuemProvouDepois({ unit, leadId: 1, kommo, recorder }), false);
+});

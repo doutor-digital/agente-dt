@@ -1,0 +1,155 @@
+/**
+ * A régua do «Quente» (`regua-quente.ts`) ligada ao banco e ao Kommo. Chave `regua-quente` por unidade, nasce DESLIGADA; «seco» só anota.
+ *
+ * São duas portas: a escrita do modelo (`aplicarReguaNaEscrita`, chamada por `gravarCampoDaRegra`) e o fim do turno
+ * (`subirQuemProvouDepois`): quem a régua segurou em «Morno» e depois pediu horário sobe a «Quente» sem depender de o modelo chamar a ferramenta
+ * de novo (medido em 14 dias: sem isto, só 32 de 180 «Quente» passariam; com isto, 72). Sobe UMA vez e nunca desce ninguém.
+ */
+import type { LeadFieldRule, Unit } from '@prisma/client';
+import { coergirValor } from '../agent/captura-unificada.js';
+import { ehRegraDeQualificacao } from '../agent/carimbos-do-agendamento.js';
+import type { TraceRecorder } from '../agent/trace-recorder.js';
+import type { KommoClient, KommoFieldType, KommoLead } from '../services/kommo.service.js';
+import { estadoDaAutomacao, type Estado } from './automacoes-estado.js';
+import { fusoDaUnidade, partesNoFuso } from './fuso.js';
+import { logger } from './logger.js';
+import { prisma } from './prisma.js';
+import { PREFIXOS_DE_PASSO } from './qualificacao-por-sinal.js';
+import { avaliarQuente, ID_REGUA_QUENTE, type TurnoDaRegua, type VereditoDaRegua } from './regua-quente.js';
+
+export const PASSO_SEGUROU = 'Régua do Quente: gravado Morno';
+export const PASSO_SUBIU = 'Régua do Quente: subiu para Quente';
+const JANELA_DIAS = 45;
+
+export function reguaQuenteEstado(slug: string | null | undefined): Estado {
+  return slug ? estadoDaAutomacao(slug, ID_REGUA_QUENTE, process.env.REGUA_QUENTE_SLUGS) : 'desligado';
+}
+
+interface LinhaDeTrace {
+  input: unknown;
+  iaDecision: unknown;
+  createdAt: Date;
+  steps: Array<{ kind: string; title: string; payload: unknown }>;
+}
+
+export function montarTurnos(linhas: LinhaDeTrace[], tz: string): TurnoDaRegua[] {
+  const dois = (n: number) => String(n).padStart(2, '0');
+  return linhas.map((l) => {
+    const msgs = (l.input as { message?: { add?: Array<{ text?: unknown; type?: string }> } } | null)?.message?.add;
+    const carga = (p: unknown) => (p ?? {}) as { value?: unknown; transcript?: unknown };
+    const falas = [
+      ...(Array.isArray(msgs) ? msgs.filter((m) => (m.type ?? 'incoming') === 'incoming').map((m) => m.text) : []),
+      ...l.steps.filter((s) => s.title.startsWith('Áudio transcrito')).map((s) => carga(s.payload).transcript),
+    ].filter((t): t is string => typeof t === 'string' && t.trim() !== '');
+    const p = partesNoFuso(l.createdAt, tz);
+    return {
+      falas,
+      resposta: typeof l.iaDecision === 'string' ? l.iaDecision : null,
+      passos: l.steps.map((s) => {
+        const v = carga(s.payload).value;
+        return { kind: s.kind, title: s.title, valor: typeof v === 'string' ? v : null };
+      }),
+      quando: `${p.ano}-${dois(p.mes)}-${dois(p.dia)}T${dois(p.hora)}:${dois(p.min)}`,
+    };
+  });
+}
+
+async function carregarTurnos(unit: Unit, leadId: number): Promise<TurnoDaRegua[]> {
+  const linhas = await prisma.executionTrace.findMany({
+    where: { unitId: unit.id, leadId: String(leadId), createdAt: { gte: new Date(Date.now() - JANELA_DIAS * 86_400_000) } },
+    orderBy: { createdAt: 'asc' },
+    select: {
+      input: true,
+      iaDecision: true,
+      createdAt: true,
+      steps: {
+        where: {
+          OR: [...PREFIXOS_DE_PASSO, 'Decisão: registra_cidade', 'Decisão: registra_motivo_perda', 'Áudio transcrito', 'Régua do Quente:'].map((p) => ({
+            title: { startsWith: p },
+          })),
+        },
+        orderBy: { sequence: 'asc' },
+        select: { kind: true, title: true, payload: true },
+      },
+    },
+  });
+  return montarTurnos(linhas, fusoDaUnidade(unit));
+}
+
+/** O veredito da régua para o lead; null se o histórico não pôde ser lido (aí vale o que o chamador ia fazer). */
+export async function avaliarLead(unit: Unit, leadId: number): Promise<VereditoDaRegua | null> {
+  try {
+    return avaliarQuente(unit.slug, await carregarTurnos(unit, leadId));
+  } catch (err) {
+    logger.warn({ err: String(err), leadId, unit: unit.slug }, `${ID_REGUA_QUENTE}: não consegui ler a conversa`);
+    return null;
+  }
+}
+
+const valorNoCartao = (lead: KommoLead, fieldId: number): string =>
+  String(lead.custom_fields_values?.find((c) => c.field_id === fieldId)?.values?.[0]?.value ?? '');
+
+export type DecisaoDaEscrita =
+  | { acao: 'gravar'; valor: string | number | string[] }
+  /** a régua segurou: grava «Morno» */
+  | { acao: 'segurar'; valor: string; porque: string }
+  /** não há prova, mas o cartão JÁ está Quente (equipe ou agendamento): não se desce ninguém */
+  | { acao: 'nao-gravar'; porque: string };
+
+export async function aplicarReguaNaEscrita(a: {
+  unit: Unit;
+  rule: LeadFieldRule;
+  value: string | number | string[];
+  leadId: number;
+  kommo: Pick<KommoClient, 'getLead'>;
+  recorder: TraceRecorder;
+}): Promise<DecisaoDaEscrita> {
+  const passa: DecisaoDaEscrita = { acao: 'gravar', valor: a.value };
+  const estado = reguaQuenteEstado(a.unit.slug);
+  if (estado === 'desligado' || !ehRegraDeQualificacao(a.rule.kommoFieldName) || !/^\s*quente/i.test(String(a.value))) return passa;
+  const v = await avaliarLead(a.unit, a.leadId);
+  const morno = coergirValor(a.rule, 'Morno');
+  if (!v || v.quente || !morno.ok) return passa;
+  if (estado === 'seco') {
+    await a.recorder.step({ kind: 'THINKING', title: `SECO: a régua do Quente gravaria Morno (${v.porque})`, payload: { leadId: a.leadId } });
+    return passa;
+  }
+  let atual: string;
+  try {
+    atual = valorNoCartao(await a.kommo.getLead(a.leadId), a.rule.kommoFieldId);
+  } catch (err) {
+    logger.warn({ err: String(err), leadId: a.leadId }, `${ID_REGUA_QUENTE}: não li o cartão — nada gravado`);
+    return { acao: 'nao-gravar', porque: 'não consegui ler o cartão' };
+  }
+  if (/^\s*quente/i.test(atual)) return { acao: 'nao-gravar', porque: 'o cartão já está Quente' };
+  await a.recorder.step({ kind: 'THINKING', title: `${PASSO_SEGUROU} (${v.porque})`, payload: { leadId: a.leadId, pedido: a.value } });
+  return { acao: 'segurar', valor: String(morno.valor), porque: v.porque };
+}
+
+/** Fim do turno: sobe a «Quente» quem a régua segurou e agora tem a prova. Só age no cartão que continua «Morno». Nunca lança. */
+export async function subirQuemProvouDepois(a: {
+  unit: Unit;
+  leadId: number;
+  kommo: Pick<KommoClient, 'getLead' | 'setLeadCustomFieldValue'>;
+  recorder: TraceRecorder;
+}): Promise<boolean> {
+  if (a.leadId <= 0 || reguaQuenteEstado(a.unit.slug) !== 'ligado') return false;
+  try {
+    const turnos = await carregarTurnos(a.unit, a.leadId);
+    const passos = turnos.flatMap((t) => t.passos);
+    if (!passos.some((p) => p.title.startsWith(PASSO_SEGUROU)) || passos.some((p) => p.title.startsWith(PASSO_SUBIU))) return false;
+    const v = avaliarQuente(a.unit.slug, turnos);
+    if (!v.quente) return false;
+    const rule = (await prisma.leadFieldRule.findMany({ where: { unitId: a.unit.id, enabled: true } })).find((r) => ehRegraDeQualificacao(r.kommoFieldName));
+    if (!rule) return false;
+    const quente = coergirValor(rule, 'Quente');
+    if (!quente.ok || !/^\s*morno/i.test(valorNoCartao(await a.kommo.getLead(a.leadId), rule.kommoFieldId))) return false;
+    const enums = (rule.kommoFieldEnums as Array<{ id: number; value: string }> | null) ?? [];
+    await a.kommo.setLeadCustomFieldValue(a.leadId, rule.kommoFieldId, rule.kommoFieldType as KommoFieldType, quente.valor, enums);
+    await a.recorder.step({ kind: 'KOMMO_ACTION', title: `${PASSO_SUBIU} (${v.porque})`, payload: { leadId: a.leadId } });
+    return true;
+  } catch (err) {
+    logger.warn({ err: String(err), leadId: a.leadId, unit: a.unit.slug }, `${ID_REGUA_QUENTE}: não consegui reavaliar`);
+    return false;
+  }
+}

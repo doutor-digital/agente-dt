@@ -18,6 +18,7 @@ import { fusoDaUnidade } from '../lib/fuso.js';
 import { capturaUnificada, coergirValor, descricaoRegistrarCampo } from './captura-unificada.js';
 import { sofiaNaoGravaTipoDeLead } from '../lib/tipo-lead-chegada.js';
 import { ehRegraDeQualificacao } from './carimbos-do-agendamento.js';
+import { aplicarReguaNaEscrita } from '../lib/regua-quente-leitura.js';
 import { aguardarMarcacaoDaIa, ehCarimboDeMarcacaoDaIa } from '../lib/marcacao-da-ia-no-turno.js';
 import { classificarMotivoHandoff } from '../lib/motivo-handoff.js';
 import { CAMPOS_DIGITAL, carimbarHumanoAssumiu, gravarCampoDigital } from '../services/lead-metrics.service.js';
@@ -1672,6 +1673,15 @@ export async function gravarCampoDaRegra({
     payload: { leadId, fieldId: rule.kommoFieldId, fieldName: rule.kommoFieldName, fieldType, value },
   });
 
+  // Chave `regua-quente`: «Quente» sem prova de intenção vira «Morno», seja qual for o modelo. Desligada: `gravar` = o pedido, sem ler nada.
+  let nota = '';
+  if (unit) {
+    const regua = await aplicarReguaNaEscrita({ unit, rule, value, leadId, kommo, recorder });
+    if (regua.acao === 'nao-gravar') return `OK — "${rule.kommoFieldName}" mantido como está (${regua.porque}).`;
+    if (regua.acao === 'segurar') nota = ` Gravado como "${regua.valor}" (${regua.porque}).`;
+    value = regua.valor;
+  }
+
   try {
     await kommo.setLeadCustomFieldValue(
       leadId,
@@ -1736,7 +1746,7 @@ export async function gravarCampoDaRegra({
       }
     }
 
-    return `OK — "${rule.kommoFieldName}" gravado (${latency}ms)${titleNote}.`;
+    return `OK — "${rule.kommoFieldName}" gravado (${latency}ms)${titleNote}.${nota}`;
   } catch (err) {
     const latency = Math.round(performance.now() - t0);
     const msg = err instanceof Error ? err.message : String(err);

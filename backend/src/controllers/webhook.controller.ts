@@ -18,6 +18,7 @@ import { anotarConversaOficial, anotarFalhaDaConversaOficial, criarColetorDoKomm
 import { comTurnoEmAndamento } from '../lib/turnos-em-andamento.js';
 import { rodarTurnoDoBurst } from '../lib/turno-do-burst.js';
 import { TraceRecorder, syncRecorderSequence } from '../agent/trace-recorder.js';
+import { reguaQuenteEstado, subirQuemProvouDepois } from '../lib/regua-quente-leitura.js';
 import { createKommoClient, isLeadPaused, temPalavra } from '../services/kommo.service.js';
 import { leadPausadoPorJanela } from '../lib/pausa-lead.js';
 import { MOTIVO_HANDOFF_CALADO, portaDaEquipe, travaAntesDeEnviar } from '../lib/pausa-equipe.js';
@@ -2525,6 +2526,11 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
         pausouSozinha: pausouSozinhaDesde(unit, leadId, inicioDoTurno),
       });
       await comPrazo((prazo) => avisarSeguradaSemEntrega({ unit, leadId, motivo, recorder, prazo }));
+    }
+
+    // Chave `regua-quente`: quem a régua segurou em Morno e já mostrou que quer marcar sobe a Quente. Desligada: nada é lido.
+    if (isChatMessage && leadId > 0 && reguaQuenteEstado(unit.slug) === 'ligado') {
+      await subirQuemProvouDepois({ unit, leadId, kommo: createKommoClient(unit), recorder });
     }
 
     const totalLatency = Math.round(performance.now() - requestStart);
