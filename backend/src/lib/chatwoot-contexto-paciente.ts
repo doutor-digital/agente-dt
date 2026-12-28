@@ -31,6 +31,7 @@ import { mesmoTelefone } from './chatwoot-lida.js';
 import { ehMensagemDeEspera } from './crm-demora/marca.js';
 import { resumoDaPassagem } from './chatwoot-resumo-passagem.js';
 import type { Fala } from './chatwoot-sofia.js';
+import { vemDoHistoricoDaKapso } from './chatwoot-regua.js';
 
 export const ID_CONTEXTO = 'chatwoot-contexto-paciente';
 
@@ -75,6 +76,8 @@ export interface ConversaDoContato {
   contatoId: number | null;
   /** epoch em segundos */
   ultimaAtividade: number;
+  /** histórico do WhatsApp copiado na virada: as falas dele não entram no que a Sofia lê */
+  arquivoDaKapso?: boolean;
 }
 export interface MensagemCrua {
   id: number;
@@ -369,6 +372,8 @@ async function montar(porta: PortaDoContexto, e: EntradaDoContexto): Promise<Res
   for (const { c, lista } of dosContatos) {
     for (const v of lista) {
       if (v.id === e.conversa || candidatas.has(v.id) || v.ultimaAtividade < corte) continue;
+      // o histórico copiado na virada é arquivo: não muda o que a Sofia lê (e sai ANTES do limite de conversas, para não ocupar o lugar de uma viva)
+      if (v.arquivoDaKapso) continue;
       // só caixa DESTA unidade: o Chatwoot da conta guarda caixas de outras clínicas, e a fala de uma nunca vai para a Sofia de outra
       if (e.daUnidade && !e.daUnidade.caixa(v.caixa)) continue;
       // a conversa tem de ser DESTE contato: o Chatwoot que diz outro dono (ou nenhum) descarta
@@ -466,6 +471,7 @@ export function portaDoContextoNoChatwoot(ctx: ContextoChatwoot, extras: { histo
           caixa: Number(v?.inbox_id),
           contatoId: Number(v?.meta?.sender?.id ?? v?.contact_id) || null,
           ultimaAtividade: Number(v?.last_activity_at) || 0,
+          arquivoDaKapso: vemDoHistoricoDaKapso(v),
         }))
         .filter((v) => Number.isInteger(v.id) && v.id > 0 && Number.isInteger(v.caixa));
     },

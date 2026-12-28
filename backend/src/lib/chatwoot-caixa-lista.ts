@@ -14,6 +14,7 @@
  */
 import { chamar, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { ehDeSemente } from './modo-demonstracao.js';
+import { ehArquivo, vemDoHistoricoDaKapso } from './chatwoot-regua.js';
 
 /** Nenhuma leitura guardada vive mais que isto (memória: uma caixa grande são alguns MB de JSON). */
 export const VIDA_MAXIMA_MS = 8 * 60_000;
@@ -21,7 +22,7 @@ export const VIDA_MAXIMA_MS = 8 * 60_000;
 interface Leitura {
   /** só as páginas NÃO vazias, na ordem */
   paginas: unknown[][];
-  /** chegou a uma página vazia (a caixa acabou antes do teto) */
+  /** chegou ao fim: página vazia (a caixa acabou antes do teto) ou página só de histórico da Kapso (dali para trás é arquivo) */
   fim: boolean;
   /** quantas páginas ela estava autorizada a ler */
   teto: number;
@@ -79,6 +80,9 @@ function servir(l: Leitura, maxPaginas: number): { paginas: unknown[][]; truncad
   return null;
 }
 
+/** Histórico do WhatsApp copiado na virada e ainda arquivado (resolvido, com a etiqueta `historico`): nenhum leitor de fundo age nele. */
+const ehHistoricoArquivado = (c: unknown): boolean => vemDoHistoricoDaKapso(c) && ehArquivo(c);
+
 /**
  * As páginas da caixa SEM as conversas de SEMENTE da clínica de demonstração (`modo-demonstracao.ts`): régua, CAPI, agenda e os outros leitores de fundo nunca as veem.
  * O filtro vem DEPOIS de juntar as páginas (a leitura crua decide o fim pela página vazia; uma página só de sementes, filtrada antes, pareceria o fim da caixa e esconderia as
@@ -86,8 +90,9 @@ function servir(l: Leitura, maxPaginas: number): { paginas: unknown[][]; truncad
  */
 export async function paginasDaCaixa(ctx: ContextoChatwoot, caixa: number, o: OpcoesDaLista): Promise<PaginasLidas> {
   const r = await paginasDaCaixaCruas(ctx, caixa, o);
-  if (!r.paginas.some((p) => p.some(ehDeSemente))) return r;
-  return { ...r, paginas: r.paginas.map((p) => p.filter((c) => !ehDeSemente(c))).filter((p) => p.length > 0) };
+  const fora = (c: unknown): boolean => ehDeSemente(c) || ehHistoricoArquivado(c);
+  if (!r.paginas.some((p) => p.some(fora))) return r;
+  return { ...r, paginas: r.paginas.map((p) => p.filter((c) => !fora(c))).filter((p) => p.length > 0) };
 }
 
 async function paginasDaCaixaCruas(ctx: ContextoChatwoot, caixa: number, o: OpcoesDaLista): Promise<PaginasLidas> {
@@ -121,7 +126,9 @@ async function paginasDaCaixaCruas(ctx: ContextoChatwoot, caixa: number, o: Opco
     let fim = false;
     for (let p = 1; p <= teto; p++) {
       const pagina = await ler(p);
-      if (pagina.length === 0) {
+      // A lista vem da atividade mais nova para a mais velha e o histórico é anterior à virada, ou seja, mais velho que toda conversa da caixa: uma página só dele
+      // quer dizer que dali para trás é tudo histórico. Sem parar aqui, milhares de conversas arquivadas estouram o teto e multiplicam o custo de cada varredura.
+      if (pagina.length === 0 || pagina.every(ehHistoricoArquivado)) {
         fim = true;
         break;
       }

@@ -143,6 +143,14 @@ export function historicoSilencia(raw: any): boolean {
   if (!etiquetas.some((e) => String(e) === ETIQUETA_HISTORICO)) return false;
   return importadaDaKommo(raw) ? intactaDesdeAImportacao(raw) : true;
 }
+/**
+ * Conversa do histórico do WhatsApp copiado da Kapso na virada (`ops/historico-kapso-crm`): é a marca `meta_conversation_id = 'kapso:<telefone>'` que o importador grava.
+ * Sozinha diz só de onde a conversa veio; quem precisa saber se ela segue arquivada combina com `ehArquivo`.
+ */
+export function vemDoHistoricoDaKapso(raw: any): boolean {
+  const marca: unknown = raw?.additional_attributes?.meta_conversation_id;
+  return typeof marca === 'string' && marca.startsWith('kapso:');
+}
 /** Arquivo que mesmo assim vale no funil: tem etapa (a do Kommo, gravada na unificação). */
 export function arquivoComEtapa(raw: any, agora: Date = new Date()): boolean {
   const etapa = raw?.custom_attributes?.etapa;
