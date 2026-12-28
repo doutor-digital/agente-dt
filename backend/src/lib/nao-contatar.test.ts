@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { ETIQUETAS_DE_NAO_CONTATAR, pediuParaNaoReceber, temNaoContatar } from './nao-contatar.js';
 import { optOut, pediuParaNaoReceberNoCartao } from './etiquetas-auto.js';
 import { porQueNaoTocar } from './rotina-nucleo.js';
+import { normalizarNome } from './kommo-schema.js';
 import { motivoParaSegurarNoEnvio } from './chatwoot-regua.js';
 import { etiquetaDoContatoQueSegura } from './chatwoot-regua-contato.js';
 import { triar, type Candidato } from './disparo/regras.js';
@@ -17,6 +18,7 @@ test('a lista única tem as 4 de antes + «Fluxo · Não perturbar»', () => {
 test('toda grafia tira do follow-up, da rotina/resgate e da régua do CRM (conversa e contato)', () => {
   for (const e of GRAFIAS) {
     assert.ok(temNaoContatar(['Quente', e]), e);
+    assert.ok(temNaoContatar([normalizarNome(e)]), `normalizada: ${e}`);
     assert.ok(optOut(cartao(e)), e);
     assert.equal(porQueNaoTocar(cartao(e), { agora: 0, tz: 'America/Sao_Paulo', pausarIaFieldId: null })?.codigo, 'nao-contatar', e);
     assert.ok(motivoParaSegurarNoEnvio({ limite: new Date(), pacienteAgora: null, sairEm: null, etiquetas: [e], ligada: true }), e);

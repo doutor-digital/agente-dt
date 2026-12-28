@@ -19,7 +19,7 @@ export type MotivoDoCrm = 'acima-do-maximo' | 'nao-e-paciente' | 'sem-follow-up'
 export const ROTULO_DO_CRM: Record<MotivoDoCrm, string> = {
   'acima-do-maximo': 'ficou acima do máximo de pessoas deste disparo (não recebe; entra num próximo)',
   'nao-e-paciente': 'grupo ou número da própria unidade',
-  'sem-follow-up': 'etiqueta «sem-follow-up» (a equipe pediu para não chamar)',
+  'sem-follow-up': 'etiqueta «sem-follow-up» ou de não contatar (pediram para não chamar)',
   interno: 'contato interno (a equipe falando com o número da unidade)',
   'outra-conversa': 'tem outra conversa mais recente com o mesmo telefone',
   'recebeu-disparo-recente': 'recebeu outro disparo nos últimos 7 dias',

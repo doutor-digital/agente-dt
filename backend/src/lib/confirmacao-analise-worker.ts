@@ -535,7 +535,9 @@ async function tratarUma(ctx: ContextoDoCiclo, deps: DepsDoCiclo, rodada: Rodada
   }
   const semCartao = semCartaoDe(busca, a.nome);
 
-  if (cartao && pediuParaNaoReceberNoCartao(cartao.lead)) {
+  // a mensagem vai para o TELEFONE: o pedido vale em qualquer cartão dele, perdido inclusive
+  const doTelefoneNoKommo = busca.tipo === 'achados' ? [...busca.candidatos, ...busca.adiante, ...busca.perdidos] : [];
+  if (doTelefoneNoKommo.some((c) => pediuParaNaoReceberNoCartao(c.lead))) {
     await naoEnviei(ctx, deps, rodada, r, a, marcas, dono, [motivo('nao-contatar')], cartao, { nota: null, remarcada });
     return;
   }

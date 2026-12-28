@@ -11,14 +11,13 @@ export const ETIQUETAS_DE_NAO_CONTATAR: readonly string[] = ['NO_FOLLOW_UP', 'NA
 /** A etiqueta do CRM para «não chamar de novo» (o NO_FOLLOW_UP de lá). */
 export const ETIQUETA_CRM_SEM_FOLLOW_UP = 'sem-follow-up';
 
-/** Sem acento, caixa nem pontuação: «Fluxo · Nao perturbar» = «fluxo-nao-perturbar»; «NAO_PERTURBAR» = «nao-perturbar» (a do CRM). */
+/** Sem acento, caixa, espaço nem pontuação: «Fluxo · Nao perturbar» = «fluxo-nao-perturbar»; «NAO_PERTURBAR» = «nao-perturbar» (a do CRM) = «naoperturbar». */
 export const chaveDeEtiqueta = (nome: string | null | undefined): string =>
   (nome ?? '')
     .normalize('NFD')
     .replace(/\p{M}/gu, '')
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '');
+    .replace(/[^a-z0-9]+/g, '');
 
 /** Só dizem «sem follow-up»: não são pedido do paciente para parar de receber (o robô as põe em perdido velho e currículo). */
 const SO_FOLLOW_UP: ReadonlySet<string> = new Set(['NO_FOLLOW_UP', ETIQUETA_CRM_SEM_FOLLOW_UP].map(chaveDeEtiqueta));
